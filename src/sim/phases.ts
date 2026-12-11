@@ -1,11 +1,15 @@
-// 5페이즈 던전 붕괴. 전투 중에도 시간은 흐른다.
-// 페이즈마다 랜덤 탈출구가 열리고, 페이즈가 넘어갈 때 바깥쪽 방부터 무너진다. 5페이즈가 끝나면 남아 있으면 사망.
+// 4페이즈 던전 붕괴. 전투 중에도 시간은 흐른다.
+// 1페이즈는 탐험 시간(탈출구 없음), 2페이즈 중반에 첫 탈출구가 열리고, 페이즈가 넘어갈 때 바깥쪽 방부터 무너진다.
+// 마지막 페이즈가 끝날 때 남아 있으면 사망.
 import {
   COLLAPSE_DAMAGE_INTERVAL,
   COLLAPSE_DAMAGE_PCT,
   COLLAPSE_ROOMS,
   COLLAPSE_WARN_TICKS,
+  EXIT_COUNT,
   EXIT_HINT_JITTER,
+  EXIT_MIN_DISTANCE,
+  EXIT_OPEN_PCT,
   EXTRACT_NOISE_RADIUS,
   EXTRACT_TICKS,
   MIN_STANDING_ROOMS,
@@ -40,8 +44,25 @@ export function isLastPhase(state: GameState): boolean {
 export function initPhases(state: GameState): void {
   state.phaseIdx = 0;
   state.phaseEndTick = state.phaseLengths[0];
-  spawnExits(state);
+  scheduleExits(state, 0);
   planNextCollapse(state);
+}
+
+/** 이번 페이즈 탈출구가 열릴 시점을 정한다 (phaseStart: 이번 페이즈가 시작한 틱) */
+function scheduleExits(state: GameState, phaseStart: number): void {
+  const pctAt = EXIT_OPEN_PCT[state.phaseIdx] ?? 0;
+  state.nextExitTick = pctAt < 0 ? -1 : phaseStart + Math.floor((state.phaseLengths[state.phaseIdx] * pctAt) / 100);
+}
+
+/** 첫 탈출구가 열리는 틱 (아직 판 시작 전 안내용) */
+export function firstExitTick(state: GameState): number {
+  let start = 0;
+  for (let i = 0; i < state.phaseLengths.length; i++) {
+    const p = EXIT_OPEN_PCT[i] ?? 0;
+    if (p >= 0) return start + Math.floor((state.phaseLengths[i] * p) / 100);
+    start += state.phaseLengths[i];
+  }
+  return -1;
 }
 
 /** 매 틱 (탐험·전투 공통) */
@@ -57,6 +78,10 @@ export function stepPhases(state: GameState): void {
   }
   if (remaining <= 0) advancePhase(state);
   if (phaseOf(state) === 'dead') return;
+  if (state.nextExitTick >= 0 && state.tick >= state.nextExitTick) {
+    state.nextExitTick = -1;
+    spawnExits(state);
+  }
 
   const h = state.hero;
   if (isCollapsedAt(state, h.x, h.y) && state.tick % COLLAPSE_DAMAGE_INTERVAL === 0) {
@@ -84,10 +109,13 @@ function advancePhase(state: GameState): void {
   const falling = state.rooms.filter((r) => r.collapseNext);
   for (const r of falling) collapseRoom(state, r);
   if (falling.length > 0) log(state, 'collapse', `붕괴: ${falling.map((r) => `방 ${r.id + 1}`).join(', ')}이 무너졌다`);
+  const phaseStart = state.phaseEndTick;
   state.phaseIdx++;
   state.phaseEndTick += state.phaseLengths[state.phaseIdx];
-  log(state, 'phase', `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} 시작`);
-  spawnExits(state);
+  const pctAt = EXIT_OPEN_PCT[state.phaseIdx] ?? 0;
+  const note = pctAt > 0 ? ` · ${Math.round((state.phaseLengths[state.phaseIdx] * pctAt * TICK_MS) / 100 / 1000)}초 뒤 탈출구가 열린다` : '';
+  log(state, 'phase', `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} 시작${note}`);
+  scheduleExits(state, phaseStart);
   planNextCollapse(state);
 }
 
@@ -120,12 +148,14 @@ function planNextCollapse(state: GameState): void {
   for (const r of standing.slice(0, n)) r.collapseNext = true;
 }
 
-/** 이번 페이즈의 탈출구: 무너지지 않을 방 중 가급적 멀리 있는 곳에 1~2개 (마지막 페이즈는 2~3개) */
+/** 이번 페이즈의 탈출구: 무너지지 않을 방 중 가급적 멀리 있는 곳에 (페이즈별 개수는 EXIT_COUNT) */
 function spawnExits(state: GameState): void {
   const h = state.hero;
-  const count = isLastPhase(state) ? randInt(state, 2, 3) : randInt(state, 1, 2);
+  const [lo, hi] = EXIT_COUNT[state.phaseIdx] ?? [1, 2];
+  const count = randInt(state, lo, hi);
+  if (count <= 0) return;
   let candidates = state.rooms.filter((r) => !r.collapsed && !r.collapseNext);
-  const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= 10);
+  const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
   if (far.length > 0) candidates = far;
   let made = 0;
   for (let k = 0; k < count && candidates.length > 0; k++) {

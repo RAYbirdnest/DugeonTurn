@@ -19,8 +19,9 @@ export interface ExploreInfo {
   padDir: Dir | null;
 }
 
+/** 한 칸에 걸리는 평균 시간 (남은 게이지가 다음 칸으로 넘어가므로 나눗셈 그대로) */
 function secondsPerAction(fill: number): string {
-  return ((Math.ceil(GAUGE_MAX / fill) * TICK_MS) / 1000).toFixed(1);
+  return ((GAUGE_MAX / fill) * (TICK_MS / 1000)).toFixed(2);
 }
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false): void {
@@ -67,6 +68,19 @@ function thumbButton(ctx: CanvasRenderingContext2D, r: Rect, label: string, sub:
   ctx.stroke();
   text(ctx, label, r.x + r.w / 2, r.y + r.h / 2 - 12, 16, '#f0e8ff', 'center', true);
   if (sub !== '') text(ctx, sub, r.x + r.w / 2, r.y + r.h / 2 + 8, 12, '#a9a6c2', 'center');
+}
+
+/** 터치: 달리기 켜기/끄기 + 스테미너 막대 */
+function drawSprintToggle(ctx: CanvasRenderingContext2D, r: Rect, on: boolean, winded: boolean, ratio: number): void {
+  ctx.fillStyle = on ? 'rgba(60,48,12,0.85)' : 'rgba(10,9,16,0.72)';
+  ctx.beginPath();
+  ctx.roundRect(r.x, r.y, r.w, r.h, 10);
+  ctx.fill();
+  ctx.strokeStyle = on ? (winded ? '#ff9a4a' : '#ffd24a') : 'rgba(255,255,255,0.3)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  text(ctx, on ? (winded ? '달리기 · 숨참' : '달리기 켬 ×2') : '달리기 끔', r.x + r.w / 2, r.y + 7, 14, on ? '#ffe9a8' : '#cfcbe0', 'center', true);
+  drawBar(ctx, r.x + 10, r.y + r.h - 11, r.w - 20, ratio, winded ? '#ff9a4a' : '#ffd24a', 5);
 }
 
 /** 가상 방향 패드: 반투명 십자, 누르는 방향은 밝게 */
@@ -201,11 +215,15 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.arc(cx, cy, TS * (m.kind === 'stalker' ? 0.44 : 0.38), 0, Math.PI * 2);
     ctx.fillStyle = def.color;
     ctx.fill();
-    ctx.lineWidth = near ? 4 : 2;
-    ctx.strokeStyle = m.stun > 0 ? '#8a8a8a' : m.active ? '#ff5a5a' : 'rgba(255,255,255,0.25)';
+    const regroup = m.regroup > 0;
+    ctx.lineWidth = near && !regroup ? 4 : 2;
+    ctx.strokeStyle = regroup ? '#7fd8ff' : m.stun > 0 ? '#8a8a8a' : m.active ? '#ff5a5a' : 'rgba(255,255,255,0.25)';
     ctx.stroke();
     text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
-    if (m.active) drawBar(ctx, cx - TS * 0.35, cy + TS * 0.42, TS * 0.7, m.moveGauge / GAUGE_MAX, '#ff5a5a');
+    if (regroup) {
+      // 후퇴로 떼어 낸 상대: 재정비 중에는 쫓아오지도, 다시 싸우지도 않는다
+      text(ctx, `재정비 ${Math.ceil((m.regroup * TICK_MS) / 1000)}`, cx, cy - TS * 0.95, 11, '#7fd8ff', 'center', true);
+    } else if (m.active) drawBar(ctx, cx - TS * 0.35, cy + TS * 0.42, TS * 0.7, m.moveGauge / GAUGE_MAX, '#ff5a5a');
   }
 
   // 플레이어
@@ -221,6 +239,9 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   ctx.stroke();
   text(ctx, cls.short, px, py - 8, 13, '#ffffff', 'center', true);
   drawBar(ctx, px - TS * 0.35, py + TS * 0.42, TS * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff');
+  // 스테미너 (달리기)
+  drawBar(ctx, px - TS * 0.35, py + TS * 0.42 + 6, TS * 0.7, hero.stamina / hero.derived.staminaMax, hero.winded ? '#ff9a4a' : '#ffd24a', 3);
+  if (hero.sprint) text(ctx, hero.winded ? '숨참' : '달리기', px, py - TS * 0.95, 11, hero.winded ? '#ff9a4a' : '#ffd24a', 'center', true);
 
   // HUD
   const alive = state.monsters.filter((m) => m.alive).length;
@@ -228,14 +249,15 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const bagItems = state.bag.map((e) => e.item);
   const lines = [
     `${cls.name}  ·  체력 ${hero.hp} / ${hero.maxHp}  ·  방어도 ${hero.gear.armor}`,
-    `탐지력 ${hero.stats.det} → 한 칸 ${secondsPerAction(hero.derived.moveFill)}초`,
+    `탐지력 ${hero.stats.det} → 한 칸 ${secondsPerAction(hero.derived.moveFill)}초 · 달리기 ${hero.sprint ? (hero.winded ? '숨참' : '켬 (2칸)') : '끔'}${UI.touch ? '' : ' (Shift)'}`,
+    `스테미너 ${Math.floor(hero.stamina / 10)}/${Math.floor(hero.derived.staminaMax / 10)} (민첩 ${hero.stats.agi})`,
     `가방 ${usedCells(state.bag)}/${BAG_COLS * BAG_ROWS}칸 · 주머니 ${usedCells(state.pocket)}/${POCKET_COLS * POCKET_ROWS} · 가치 ${valueOf(bagItems)}`,
     `무기 ${wpn.name}  ·  물약 ${bagCount(state, 'potion')}${bagCount(state, 'axe') > 0 ? `  ·  손도끼 ${bagCount(state, 'axe')}` : ''}`,
     `${state.currentRoom >= 0 ? `방 ${state.currentRoom + 1}` : '복도'}  ·  몬스터 ${alive}마리  ·  시드 ${info.seed}`,
   ];
   if (hero.encounterImmune > 0) lines.push(`도주 중 ${((hero.encounterImmune * TICK_MS) / 1000).toFixed(1)}초`);
   // 작은 화면에서는 줄 간격과 폭을 줄이고, 시드 줄은 뺀다
-  const hudLines = UI.compact ? lines.filter((_, i) => i !== 4 && i !== 1) : lines;
+  const hudLines = UI.compact ? lines.filter((_, i) => i !== 5 && i !== 1) : lines;
   const lh = UI.compact ? 18 : 20;
   const hudW = UI.compact ? Math.min(300, w * 0.36) : 330;
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -251,6 +273,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${BAG_COLS * BAG_ROWS}`, 'rgba(255,255,255,0.3)');
     thumbButton(ctx, L.potion, '물약', `${bagCount(state, 'potion')}개`, bagCount(state, 'potion') > 0 ? '#5fd16a' : 'rgba(255,255,255,0.2)');
     thumbButton(ctx, L.swap, '⇄ 교체', WEAPONS[hero.weapons[hero.weaponIdx === 0 ? 1 : 0]].name, '#5aa0ff');
+    if (L.sprint !== null) drawSprintToggle(ctx, L.sprint, hero.sprint, hero.winded, hero.stamina / hero.derived.staminaMax);
   } else {
     button(ctx, L.map, '지도', 'M');
     button(ctx, L.bag, '가방', 'B');
@@ -267,7 +290,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch) {
-    text(ctx, '이동: WASD / 방향키 (누르고 있기) · 마우스: 화면을 누르고 있기 · 1: 물약 · E: 무기 교체 · M: 지도 · B: 가방', w / 2, h - 26, 12, 'rgba(255,255,255,0.55)', 'center');
+    text(ctx, '이동: WASD / 방향키 (누르고 있기) · 마우스: 화면을 누르고 있기 · Shift: 달리기 · 1: 물약 · E: 무기 교체 · M: 지도 · B: 가방', w / 2, h - 26, 12, 'rgba(255,255,255,0.55)', 'center');
     text(ctx, '상자·시체 위에 서면 루팅 창이 열린다 · 탈출구 위에서 15초를 버티면 탈출 · 주황색 방은 곧 무너진다', w / 2, h - 44, 12, 'rgba(255,255,255,0.4)', 'center');
   }
   // 터치 화면에서는 패드와 버튼 사이 가운데 아래에 알림을 띄운다

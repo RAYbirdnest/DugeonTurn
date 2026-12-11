@@ -285,8 +285,18 @@ function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
 /** pool: any 전부 · valuable 보물만 · equip 장비만 (상점 장비 상자) */
 export function rollItem(state: LootCtx, floor: Rarity = 'common', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
   const rarity = rollRarity(state, floor);
-  const tier = RARITIES.indexOf(rarity);
   const ids = pool === 'valuable' ? VALUABLE_IDS : pool === 'equip' ? EQUIP_IDS : DROP_IDS;
+  return rollItemOf(state, ids, rarity);
+}
+
+/** 조건에 맞는 아이템 베이스 id 목록 (상인 판매 목록 등) */
+export function baseIdsWhere(pred: (b: ItemBase) => boolean): string[] {
+  return ITEM_BASE_IDS.filter((id) => pred(ITEM_BASES[id]));
+}
+
+/** 정해진 베이스 목록에서 정해진 등급으로 하나 (등급에 맞는 랜덤 옵션 포함) */
+export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarity): Item {
+  const tier = RARITIES.indexOf(rarity);
   const baseId = ids[lootInt(state, 0, ids.length - 1)];
   const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
   if (ITEM_BASES[baseId].slot === 'valuable') return item;

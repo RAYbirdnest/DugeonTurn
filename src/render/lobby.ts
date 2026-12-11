@@ -1,14 +1,29 @@
-// 로비: 위쪽 탭(직업 · 창고·장비 · 상점) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
+// 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
+import {
+  affinityLevel,
+  buyPrice,
+  consumablePrice,
+  currentQuest,
+  fetchHave,
+  levelPerk,
+  MERCHANT_IDS,
+  MERCHANTS,
+  nextLevelAt,
+  questDone,
+  questText,
+  type MerchantId,
+  type MerchantsState,
+} from '../merchants';
 import { CLASSES, CLASS_IDS, SKILLS, type ClassId } from '../sim/data';
 import { accessibleContainer } from '../sim/inventory';
-import { ITEM_BASES, itemBase, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
+import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Item } from '../sim/types';
-import { drawButton, drawFx, drawShine, REVEAL_MS, spawnRevealFx, type InvUi } from './inventory';
+import { drawButton, drawFx, drawShine, type InvUi } from './inventory';
 import { FONT, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 
-export type LobbyTab = 'class' | 'gear' | 'shop';
-export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'shop'];
-const TAB_LABEL: Record<LobbyTab, string> = { class: '직업', gear: '창고·장비', shop: '상점' };
+export type LobbyTab = 'class' | 'gear' | 'merchant' | 'social';
+export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'merchant', 'social'];
+const TAB_LABEL: Record<LobbyTab, string> = { class: '직업', gear: '창고·장비', merchant: '상인', social: '소셜' };
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, baseline: CanvasTextBaseline = 'top'): void {
   ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
@@ -44,7 +59,8 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
   if (UI.compact) {
     // 작은 화면: 탭·입장 버튼 모두 44px 이상
     const tabs = {} as Record<LobbyTab, Rect>;
-    const tw = Math.min(100, (w - 8 * 2 - 150) / 4);
+    // 탭 4개 + 오른쪽 골드 글자(약 150px) + 입장 버튼(150px)
+    const tw = Math.min(100, (w - 8 * 2 - 150 - 150) / 4);
     LOBBY_TABS.forEach((t, i) => (tabs[t] = { x: 8 + i * (tw + 6), y: 4, w: tw, h: MIN_TOUCH }));
     return { s: 1, top: MIN_TOUCH + 8, tabs, enter: { x: w - 8 - 140, y: 4, w: 140, h: MIN_TOUCH } };
   }
@@ -207,243 +223,284 @@ export function hitClassTab(w: number, h: number, x: number, y: number): ClassHi
   return null;
 }
 
-// ---- 상점 탭 ----------------------------------------------------------------
+// ---- 상인 탭 ----------------------------------------------------------------
 
-export type GoodId = 'potion' | 'axe' | 'box' | 'bigBox';
-
-export interface ShopGood {
-  id: GoodId;
-  name: string;
-  desc: string;
-  price: number;
-  classOnly: ClassId | null;
-}
-
-export const SHOP_GOODS: readonly ShopGood[] = [
-  { id: 'potion', name: '회복 물약', desc: '창고로 들어간다 · 체력 35% 회복 · 3개씩 겹침', price: 30, classOnly: null },
-  { id: 'axe', name: '작은 손도끼', desc: '창고로 들어간다 · 던져서 피해 · 전사만 사용', price: 20, classOnly: null },
-  { id: 'box', name: '수상한 장비 상자', desc: '언커먼 이상 무작위 장비 1개 → 창고', price: 150, classOnly: null },
-  { id: 'bigBox', name: '고급 장비 상자', desc: '레어 이상 무작위 장비 1개 → 창고', price: 500, classOnly: null },
-];
-
-export interface ShopUi {
+export interface MerchUi {
+  merchant: MerchantId;
+  mode: 'buy' | 'sell';
   page: number;
-  /** 판매하려고 고른 창고 아이템 */
-  sel: number | null;
-  /** 방금 연 장비 상자 */
-  opened: { item: Item; born: number; fxDone: boolean } | null;
+  /** 고른 줄: 'c:potion'(소모품) 또는 'i:<아이템 id>' */
+  sel: string | null;
   message: string;
   messageUntil: number;
 }
 
-export function createShopUi(): ShopUi {
-  return { page: 0, sel: null, opened: null, message: '', messageUntil: 0 };
+export function createMerchUi(): MerchUi {
+  return { merchant: 'potion', mode: 'buy', page: 0, sel: null, message: '', messageUntil: 0 };
 }
 
-interface ShopLayout {
+/** 상인 탭에 필요한 저장 정보 */
+export interface MerchInfo {
+  gold: number;
+  merchants: MerchantsState;
+}
+
+interface MerchLayout {
   s: number;
-  goods: Rect[];
-  result: Rect;
-  sellPanel: Rect;
-  rowsTop: number;
+  cards: Rect[];
+  modeBuy: Rect;
+  modeSell: Rect;
+  list: Rect;
   rowH: number;
   rowsPerPage: number;
-  sell: Rect;
-  sellValuables: Rect;
   prev: Rect;
   next: Rect;
+  detail: Rect;
+  action: Rect;
+  extra: Rect;
+  quest: Rect;
+  questBtn: Rect;
 }
 
-/**
- * 작은 화면 상점: 왼쪽 상품 4줄(구매 버튼만 누르면 산다), 오른쪽 판매 목록.
- * 연 장비 상자는 가운데 팝업으로 보여 주고 누르면 닫힌다.
- */
-function shopLayoutCompact(w: number, h: number): ShopLayout {
+/** 왼쪽 상인 3명 · 가운데 [사기|팔기] 목록과 상세 · 오른쪽 의뢰와 우호도 */
+function merchLayout(w: number, h: number): MerchLayout {
   const L = lobbyLayout(w, h);
-  const pad = 8;
-  const leftW = Math.min(420, w * 0.46);
-  const y0 = L.top + 30;
-  const gh = Math.max(56, Math.min(72, (h - y0 - pad - 3 * 6) / 4));
-  const goods: Rect[] = SHOP_GOODS.map((_, i) => ({ x: pad, y: y0 + i * (gh + 6), w: leftW, h: gh }));
-  const pw = Math.min(480, w - 40);
-  const ph = Math.min(230, h - L.top - 16);
-  const result = { x: (w - pw) / 2, y: Math.max(L.top + 8, (h - ph) / 2), w: pw, h: ph };
-  const sellPanel = { x: pad * 2 + leftW, y: L.top + 4, w: w - pad * 3 - leftW, h: h - L.top - 4 - pad };
-  const rowH = 48;
-  const rowsTop = sellPanel.y + 36;
-  const rowsPerPage = Math.max(1, Math.floor((sellPanel.h - 36 - MIN_TOUCH - 14) / rowH));
-  const by = sellPanel.y + sellPanel.h - 6 - MIN_TOUCH;
-  const nav = 46;
-  return {
-    s: 1,
-    goods,
-    result,
-    sellPanel,
-    rowsTop,
-    rowH,
-    rowsPerPage,
-    sell: { x: sellPanel.x + 6, y: by, w: 100, h: MIN_TOUCH },
-    sellValuables: { x: sellPanel.x + 112, y: by, w: 116, h: MIN_TOUCH },
-    prev: { x: sellPanel.x + sellPanel.w - 6 - nav * 2 - 6, y: by, w: nav, h: MIN_TOUCH },
-    next: { x: sellPanel.x + sellPanel.w - 6 - nav, y: by, w: nav, h: MIN_TOUCH },
-  };
+  const compact = UI.compact;
+  const s = compact ? 1 : L.s;
+  const pad = compact ? 8 : 14 * s;
+  const top = L.top + (compact ? 4 : 12 * s);
+  const availH = h - top - pad;
+  const cardsW = compact ? Math.max(130, Math.min(170, w * 0.19)) : 230 * s;
+  const questW = compact ? Math.max(200, Math.min(280, w * 0.3)) : 310 * s;
+  const gap = compact ? 6 : 10 * s;
+  const ch = compact ? (availH - gap * 2) / 3 : Math.min(116 * s, (availH - gap * 2) / 3);
+  const cards = [0, 1, 2].map((i) => ({ x: pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
+  const mx = pad + cardsW + pad;
+  const mw = w - mx - pad - questW - pad;
+  const bh = compact ? MIN_TOUCH : 36 * s;
+  const tw = compact ? 80 : 100 * s;
+  const modeBuy = { x: mx, y: top, w: tw, h: bh };
+  const modeSell = { x: mx + tw + 6, y: top, w: tw, h: bh };
+  const nav = compact ? 46 : 52 * s;
+  const prev = { x: mx + mw - nav * 2 - 6, y: top, w: nav, h: bh };
+  const next = { x: mx + mw - nav, y: top, w: nav, h: bh };
+  const dh = compact ? 108 : 150 * s;
+  const detail = { x: mx, y: h - pad - dh, w: mw, h: dh };
+  const abh = compact ? MIN_TOUCH : 38 * s;
+  const action = { x: detail.x + detail.w - 8 - (compact ? 132 : 170 * s), y: detail.y + detail.h - 8 - abh, w: compact ? 132 : 170 * s, h: abh };
+  const extra = { x: detail.x + 8, y: action.y, w: compact ? 128 : 150 * s, h: abh };
+  const list = { x: mx, y: top + bh + 6, w: mw, h: detail.y - 6 - (top + bh + 6) };
+  const rowH = compact ? 46 : 40 * s;
+  const quest = { x: w - pad - questW, y: top, w: questW, h: availH };
+  const questBtn = { x: quest.x + 8, y: quest.y + quest.h - 8 - abh, w: quest.w - 16, h: abh };
+  return { s, cards, modeBuy, modeSell, list, rowH, rowsPerPage: Math.max(1, Math.floor(list.h / rowH)), prev, next, detail, action, extra, quest, questBtn };
 }
 
-/** 작은 화면: 상품 줄 오른쪽의 구매 버튼 */
-function goodButton(S: ShopLayout, i: number): Rect {
-  const r = S.goods[i];
-  return UI.compact ? { x: r.x + r.w - 96 - 6, y: r.y + (r.h - MIN_TOUCH) / 2, w: 96, h: MIN_TOUCH } : { x: r.x + r.w - 120 * S.s, y: r.y + 14 * S.s, w: 106 * S.s, h: 38 * S.s };
+function rowRectM(M: MerchLayout, i: number): Rect {
+  return { x: M.list.x, y: M.list.y + i * M.rowH, w: M.list.w, h: M.rowH - 5 };
 }
 
 /** 폭에 맞게 자르고 …를 붙인다 */
-function fitText(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number): string {
-  ctx.font = `${fontPx(size)}px ${FONT}`;
+function fitText(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false): string {
+  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
   if (ctx.measureText(str).width <= maxW) return str;
   let out = str;
   while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) out = out.slice(0, -1);
   return `${out}…`;
 }
 
-function shopLayout(w: number, h: number): ShopLayout {
-  if (UI.compact) return shopLayoutCompact(w, h);
-  const L = lobbyLayout(w, h);
-  const s = L.s;
-  const pad = 14 * s;
-  const leftW = Math.min(460 * s, w * 0.45);
-  const goods: Rect[] = SHOP_GOODS.map((_, i) => ({ x: pad, y: L.top + 48 * s + i * 74 * s, w: leftW, h: 66 * s }));
-  const resultY = goods[goods.length - 1].y + 66 * s + 16 * s;
-  const result = { x: pad, y: resultY, w: leftW, h: Math.max(90 * s, h - pad - resultY) };
-  const sellPanel = { x: pad * 2 + leftW, y: L.top + 14 * s, w: w - pad * 3 - leftW, h: h - L.top - 14 * s - pad };
-  const rowH = 40 * s;
-  const rowsTop = sellPanel.y + 44 * s;
-  const rowsPerPage = Math.max(1, Math.floor((sellPanel.h - 44 * s - 100 * s) / rowH));
-  const by = sellPanel.y + sellPanel.h - 46 * s;
-  return {
-    s,
-    goods,
-    result,
-    sellPanel,
-    rowsTop,
-    rowH,
-    rowsPerPage,
-    sell: { x: sellPanel.x + 10 * s, y: by, w: 150 * s, h: 36 * s },
-    sellValuables: { x: sellPanel.x + 170 * s, y: by, w: 170 * s, h: 36 * s },
-    prev: { x: sellPanel.x + sellPanel.w - 150 * s, y: by, w: 66 * s, h: 36 * s },
-    next: { x: sellPanel.x + sellPanel.w - 76 * s, y: by, w: 66 * s, h: 36 * s },
-  };
+/** 폭에 맞게 여러 줄로 나눈다 (글자 단위) */
+function wrapText(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number): string[] {
+  ctx.font = `${fontPx(size)}px ${FONT}`;
+  const lines: string[] = [];
+  let cur = '';
+  for (const ch of str) {
+    if (ctx.measureText(cur + ch).width > maxW && cur !== '') {
+      lines.push(cur);
+      cur = ch.trimStart();
+    } else cur += ch;
+  }
+  if (cur !== '') lines.push(cur);
+  return lines;
 }
 
-function sellRow(S: ShopLayout, i: number): Rect {
-  return { x: S.sellPanel.x + 10 * S.s, y: S.rowsTop + i * S.rowH, w: S.sellPanel.w - 20 * S.s, h: S.rowH - 5 * S.s };
+interface Row {
+  key: string;
+  title: string;
+  color: string;
+  price: number;
+  item: Item | null;
+  /** 소모품 줄일 때 소모품 id */
+  consumable: string | null;
 }
 
 function stashItems(state: GameState): Item[] {
   return accessibleContainer(state)?.items ?? [];
 }
 
-/** 매 프레임: 연 상자가 다 열리면(등급별 시간) 연출을 낸다 */
-export function updateShop(shop: ShopUi, fx: InvUi, w: number, h: number, now: number): void {
-  const o = shop.opened;
-  if (o === null || o.fxDone) return;
-  if (now - o.born < REVEAL_MS[o.item.rarity] * 1.5) return;
-  o.fxDone = true;
-  const S = shopLayout(w, h);
-  spawnRevealFx(fx, o.item.rarity, S.result.x + 60 * S.s, S.result.y + S.result.h / 2, now, S.s);
+/** 지금 목록에 보여 줄 줄들 */
+function rowsFor(state: GameState, ui: MerchUi, info: MerchInfo): Row[] {
+  const id = ui.merchant;
+  const st = info.merchants[id];
+  if (ui.mode === 'sell') {
+    return stashItems(state).map((it) => ({ key: `i:${it.id}`, title: itemTitle(it), color: RARITY_COLOR[it.rarity], price: itemValue(it), item: it, consumable: null }));
+  }
+  const rows: Row[] = MERCHANTS[id].consumables.map((c) => ({
+    key: `c:${c.id}`,
+    title: `${ITEM_BASES[c.id].name} (늘 있음)`,
+    color: '#e8e6f2',
+    price: consumablePrice(id, c.price, st.affinity),
+    item: null,
+    consumable: c.id,
+  }));
+  for (const it of st.stock) rows.push({ key: `i:${it.id}`, title: itemTitle(it), color: RARITY_COLOR[it.rarity], price: buyPrice(it), item: it, consumable: null });
+  return rows;
 }
 
-export function drawShopTab(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, shop: ShopUi, gold: number, fx: InvUi, now: number): void {
+/** 고른 줄 (없으면 null) */
+export function selectedRow(state: GameState, ui: MerchUi, info: MerchInfo): Row | null {
+  return rowsFor(state, ui, info).find((r) => r.key === ui.sel) ?? null;
+}
+
+export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, ui: MerchUi, info: MerchInfo, fx: InvUi, now: number): void {
+  const M = merchLayout(w, h);
+  const s = M.s;
   const L = lobbyLayout(w, h);
-  const S = shopLayout(w, h);
-  const s = S.s;
-  text(ctx, '상인 — 사기', S.goods[0].x, UI.compact ? L.top + 8 : L.top + 16 * s, 16 * s, '#f0e8ff', 'left', true);
-  SHOP_GOODS.forEach((g, i) => {
-    const r = S.goods[i];
-    const locked = g.classOnly !== null && g.classOnly !== state.hero.classId;
-    const poor = gold < g.price;
-    const btn = goodButton(S, i);
-    box(ctx, r, 'rgba(18,16,28,0.95)', 'rgba(255,255,255,0.15)');
-    ctx.save();
-    if (locked) ctx.globalAlpha = 0.4;
-    const ty = UI.compact ? r.y + r.h / 2 - 20 : r.y + 10 * s;
-    text(ctx, g.name, r.x + 12 * s, ty, 15 * s, '#f0e8ff', 'left', true);
-    const desc = locked ? `${CLASSES[g.classOnly ?? 'warrior'].name} 전용` : g.desc;
-    text(ctx, UI.compact ? fitText(ctx, desc, btn.x - r.x - 20, 12) : desc, r.x + 12 * s, UI.compact ? ty + 24 : r.y + 34 * s, 12 * s, '#a9a6c2');
-    ctx.restore();
-    drawButton(ctx, btn, `${g.price} 골드`, s, locked || poor ? 'normal' : 'primary');
+  // 상인 카드
+  MERCHANT_IDS.forEach((id, i) => {
+    const r = M.cards[i];
+    const def = MERCHANTS[id];
+    const st = info.merchants[id];
+    const on = ui.merchant === id;
+    box(ctx, r, on ? 'rgba(40,34,58,0.96)' : 'rgba(16,14,24,0.95)', on ? def.color : 'rgba(255,255,255,0.15)', on ? 2.5 : 1);
+    const q = currentQuest(id, st);
+    const ready = q !== null && questDone(st, q, stashItems(state));
+    text(ctx, fitText(ctx, def.name, r.w - 16, 14 * s, true), r.x + 8, r.y + 8, 14 * s, def.color, 'left', true);
+    text(ctx, def.title, r.x + 8, r.y + 8 + 20 * s, 12 * s, '#cfcbe0');
+    const lv = affinityLevel(st.affinity);
+    const nx = nextLevelAt(st.affinity);
+    text(ctx, `우호도 Lv${lv}${nx === null ? ' (최고)' : ` · ${st.affinity}/${nx}`}`, r.x + 8, r.y + r.h - 30 * s, 11 * s, '#ffe9a8');
+    const ratio = nx === null ? 1 : st.affinity / nx;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(r.x + 8, r.y + r.h - 12 * s, r.w - 16, 5 * s);
+    ctx.fillStyle = def.color;
+    ctx.fillRect(r.x + 8, r.y + r.h - 12 * s, (r.w - 16) * Math.min(1, ratio), 5 * s);
+    if (ready) text(ctx, '! 의뢰 완료', r.x + r.w - 8, r.y + 8, 11 * s, '#6fe08a', 'right', true);
   });
-  // 방금 연 상자 (작은 화면은 팝업으로, 열렸을 때만)
-  const res = S.result;
-  const o = shop.opened;
-  if (UI.compact && o !== null) {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(0, 0, w, h);
+
+  // 사기 / 팔기
+  drawModeTab(ctx, M.modeBuy, '사기', ui.mode === 'buy', s);
+  drawModeTab(ctx, M.modeSell, '팔기', ui.mode === 'sell', s);
+  const rows = rowsFor(state, ui, info);
+  const pages = Math.max(1, Math.ceil(rows.length / M.rowsPerPage));
+  const page = Math.min(ui.page, pages - 1);
+  if (pages > 1) {
+    drawButton(ctx, M.prev, '◀', s);
+    drawButton(ctx, M.next, '▶', s);
+    text(ctx, `${page + 1}/${pages}`, M.prev.x - 8, M.prev.y + M.prev.h / 2, 12 * s, '#cfcbe0', 'right', false, 'middle');
   }
-  if (!UI.compact || o !== null) box(ctx, res, 'rgba(14,12,22,0.97)', UI.compact ? 'rgba(255,210,74,0.5)' : 'rgba(255,255,255,0.12)', UI.compact ? 2 : 1);
-  if (o === null) {
-    if (!UI.compact)
-    text(ctx, '장비 상자를 사면 여기서 열립니다', res.x + res.w / 2, res.y + 20 * s, 12 * s, '#6f6b88', 'center');
-  } else if (!o.fxDone) {
-    const p = Math.min(1, (now - o.born) / (REVEAL_MS[o.item.rarity] * 1.5));
-    const tint = p > 0.6 && (o.item.rarity === 'rare' || o.item.rarity === 'unique') ? RARITY_COLOR[o.item.rarity] : '#8d89a5';
-    text(ctx, '상자를 여는 중…', res.x + 20 * s, res.y + 18 * s, 15 * s, tint, 'left', true);
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(res.x + 20 * s, res.y + 46 * s, res.w - 40 * s, 8 * s);
-    ctx.fillStyle = tint;
-    ctx.fillRect(res.x + 20 * s, res.y + 46 * s, (res.w - 40 * s) * p, 8 * s);
-  } else {
-    const color = RARITY_COLOR[o.item.rarity];
-    const card = { x: res.x + 10 * s, y: res.y + 10 * s, w: res.w - 20 * s, h: res.h - 20 * s };
-    box(ctx, card, 'rgba(30,27,44,0.98)', color, 2);
-    if (o.item.rarity === 'unique') drawShine(ctx, card, now);
-    text(ctx, itemTitle(o.item), card.x + 12 * s, card.y + 10 * s, 15 * s, color, 'left', true);
-    itemLines(o.item)
-      .slice(0, Math.max(1, Math.floor((card.h - 40 * s) / (16 * s))))
-      .forEach((ln, i) => text(ctx, ln, card.x + 12 * s, card.y + (34 + i * 16) * s, 11 * s, i === 0 ? '#9d99b5' : '#e0dcef'));
-    text(ctx, UI.compact ? '→ 창고 · 눌러서 닫기' : '→ 창고에 들어갔다', card.x + card.w - 12 * s, card.y + 12 * s, 11 * s, '#9d99b5', 'right');
-  }
-  if (UI.compact && o !== null) {
-    // 팝업이 판매 목록 위에 뜨므로 연출과 알림만 그린다
-    drawToast(ctx, w, L.top, shop, now);
-    drawFx(ctx, w, h, fx, now, s);
-    return;
+  box(ctx, M.list, 'rgba(12,11,20,0.9)', 'rgba(255,255,255,0.1)');
+  rows.slice(page * M.rowsPerPage, (page + 1) * M.rowsPerPage).forEach((row, i) => {
+    const r = rowRectM(M, i);
+    const sel = ui.sel === row.key;
+    box(ctx, r, sel ? 'rgba(50,44,70,0.98)' : 'rgba(26,24,38,0.95)', sel ? '#ffffff' : row.color, sel ? 2 : 1);
+    if (row.item !== null && row.item.rarity === 'unique') drawShine(ctx, r, now);
+    const priceText = `${row.price} 골드`;
+    text(ctx, fitText(ctx, row.title, r.w - 110, 12 * s, true), r.x + 10, r.y + r.h / 2, 12 * s, row.color, 'left', true, 'middle');
+    text(ctx, priceText, r.x + r.w - 10, r.y + r.h / 2, 12 * s, ui.mode === 'buy' && row.price > info.gold ? '#ff8a8a' : '#ffd24a', 'right', false, 'middle');
+  });
+  if (rows.length === 0) {
+    const empty = ui.mode === 'sell' ? '창고가 비어 있다' : '오늘은 들여놓은 물건이 없다';
+    text(ctx, empty, M.list.x + M.list.w / 2, M.list.y + 24, 12 * s, '#6f6b88', 'center');
   }
 
-  // 판매
-  const sp = S.sellPanel;
-  box(ctx, sp, 'rgba(14,12,22,0.95)', 'rgba(255,255,255,0.12)');
-  const items = stashItems(state);
-  text(ctx, `창고 물건 팔기 (${items.length}개 · 가치 ${valueOf(items)})`, sp.x + 12 * s, sp.y + 12 * s, 15 * s, '#f0e8ff', 'left', true);
-  const pages = Math.max(1, Math.ceil(items.length / S.rowsPerPage));
-  const page = Math.min(shop.page, pages - 1);
-  if (UI.compact && pages > 1) text(ctx, `${page + 1}/${pages}`, sp.x + sp.w - 10, sp.y + 12, 12, '#cfcbe0', 'right');
-  items.slice(page * S.rowsPerPage, (page + 1) * S.rowsPerPage).forEach((it, i) => {
-    const r = sellRow(S, i);
-    const sel = shop.sel === it.id;
-    const color = RARITY_COLOR[it.rarity];
-    box(ctx, r, sel ? 'rgba(50,44,70,0.98)' : 'rgba(26,24,38,0.95)', sel ? '#ffffff' : color, sel ? 2 : 1);
-    if (it.rarity === 'unique') drawShine(ctx, r, now);
-    text(ctx, UI.compact ? fitText(ctx, itemTitle(it), r.w - 110, 12) : itemTitle(it), r.x + 10 * s, r.y + r.h / 2, 12 * s, color, 'left', true, 'middle');
-    text(ctx, `${itemBase(it).slot === 'valuable' ? '보물 · ' : ''}${itemValue(it)} 골드`, r.x + r.w - 10 * s, r.y + r.h / 2, 12 * s, '#ffd24a', 'right', false, 'middle');
-  });
-  if (items.length === 0) text(ctx, '창고가 비어 있다. 던전에서 가져온 물건이 여기에 쌓인다.', sp.x + sp.w / 2, sp.y + 70 * s, 12 * s, '#6f6b88', 'center');
-  const selItem = items.find((it) => it.id === shop.sel);
-  const sellLabel = selItem === undefined ? (UI.compact ? '팔기' : '고른 것 팔기') : `${itemValue(selItem)}골드에 팔기`;
-  drawButton(ctx, S.sell, UI.compact ? fitText(ctx, sellLabel, S.sell.w - 8, 13) : sellLabel, s, selItem === undefined ? 'normal' : 'primary');
-  drawButton(ctx, S.sellValuables, '보물 전부 팔기', s);
-  if (pages > 1) {
-    drawButton(ctx, S.prev, '◀', s);
-    drawButton(ctx, S.next, '▶', s);
-    if (!UI.compact) text(ctx, `${page + 1}/${pages}`, S.prev.x - 10 * s, S.prev.y + S.prev.h / 2, 12 * s, '#cfcbe0', 'right', false, 'middle');
+  // 상세 + 사기/팔기 버튼
+  box(ctx, M.detail, 'rgba(16,14,24,0.97)', 'rgba(255,255,255,0.15)');
+  const row = selectedRow(state, ui, info);
+  const dx = M.detail.x + 10;
+  const maxW = M.detail.w - 20;
+  if (row === null) {
+    text(ctx, ui.mode === 'buy' ? '줄을 눌러 고른 뒤 구매 · 산 물건은 창고로 들어간다' : '팔 물건을 고르세요 · 가치만큼 골드를 받는다', dx, M.detail.y + 10, 12 * s, '#8d89a5');
+  } else {
+    const lines = row.item !== null ? itemLines(row.item) : [ITEM_BASES[row.consumable ?? 'potion'].desc, '3개씩 겹쳐 쌓인다 · 창고로 들어간다'];
+    const maxLines = Math.max(1, Math.floor((M.action.y - M.detail.y - 14) / (15 * s)));
+    lines.slice(0, maxLines).forEach((ln, i) => text(ctx, fitText(ctx, ln, maxW, 11 * s), dx, M.detail.y + 8 + i * 15 * s, 11 * s, i === 0 ? '#9d99b5' : '#e0dcef'));
   }
-  if (UI.compact) drawToast(ctx, w, L.top, shop, now);
-  else if (now < shop.messageUntil) text(ctx, shop.message, sp.x + sp.w / 2, sp.y + sp.h - 70 * s, 14 * s, '#ffe9a8', 'center', true);
+  if (ui.mode === 'buy') {
+    const can = row !== null && row.price <= info.gold;
+    drawButton(ctx, M.action, row === null ? '구매' : `구매 ${row.price}골드`, s, can ? 'primary' : 'normal');
+  } else {
+    drawButton(ctx, M.action, row === null ? '팔기' : `${row.price}골드에 팔기`, s, row !== null ? 'primary' : 'normal');
+    drawButton(ctx, M.extra, '보물 전부 팔기', s);
+  }
+
+  drawQuestPanel(ctx, M, state, ui, info);
+  if (now < ui.messageUntil) drawToast(ctx, w, L.top, ui.message);
   drawFx(ctx, w, h, fx, now, s);
 }
 
-/** 작은 화면: 알림을 탭 줄 바로 아래 가운데에 띄운다 */
-function drawToast(ctx: CanvasRenderingContext2D, w: number, top: number, shop: ShopUi, now: number): void {
-  if (now >= shop.messageUntil) return;
-  const msg = fitText(ctx, shop.message, w - 60, 14);
+function drawModeTab(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: boolean, s: number): void {
+  box(ctx, r, on ? '#2a2440' : 'rgba(20,18,30,0.9)', on ? '#ffd24a' : 'rgba(255,255,255,0.15)', on ? 2 : 1);
+  text(ctx, label, r.x + r.w / 2, r.y + r.h / 2, 14 * s, on ? '#ffe9a8' : '#cfcbe0', 'center', true, 'middle');
+}
+
+/** 오른쪽: 상인 소개 · 우호도와 혜택 · 지금 의뢰와 진행 · 완료 버튼 */
+function drawQuestPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: GameState, ui: MerchUi, info: MerchInfo): void {
+  const s = M.s;
+  const r = M.quest;
+  const id = ui.merchant;
+  const def = MERCHANTS[id];
+  const st = info.merchants[id];
+  box(ctx, r, 'rgba(14,12,22,0.95)', def.color, 1.5);
+  const x = r.x + 10;
+  const maxW = r.w - 20;
+  let y = r.y + 10;
+  text(ctx, fitText(ctx, `${def.name} · ${def.title}`, maxW, 14 * s, true), x, y, 14 * s, def.color, 'left', true);
+  y += 22 * s;
+  for (const ln of wrapText(ctx, `“${def.greeting}”`, maxW, 11 * s).slice(0, 3)) {
+    text(ctx, ln, x, y, 11 * s, '#a9a6c2');
+    y += 15 * s;
+  }
+  y += 6 * s;
+  const lv = affinityLevel(st.affinity);
+  const nx = nextLevelAt(st.affinity);
+  text(ctx, `우호도 Lv${lv} · ${levelPerk(id, st.affinity)}`, x, y, 12 * s, '#ffe9a8', 'left', true);
+  y += 18 * s;
+  text(ctx, nx === null ? `우호도 ${st.affinity} (최고 레벨)` : `우호도 ${st.affinity} / ${nx} (다음 레벨)`, x, y, 11 * s, '#cfcbe0');
+  y += 22 * s;
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + maxW, y);
+  ctx.stroke();
+  y += 8 * s;
+  const q = currentQuest(id, st);
+  if (q === null) {
+    text(ctx, '모든 의뢰를 마쳤다', x, y, 13 * s, '#6fe08a', 'left', true);
+    text(ctx, '새 의뢰와 이야기는 추후 추가된다', x, y + 20 * s, 11 * s, '#8d89a5');
+    drawButton(ctx, M.questBtn, '의뢰 없음', s);
+    return;
+  }
+  text(ctx, `의뢰 ${st.questIdx + 1}/${def.quests.length}`, x, y, 11 * s, '#9d99b5');
+  y += 16 * s;
+  for (const ln of wrapText(ctx, questText(q), maxW, 13 * s).slice(0, 2)) {
+    text(ctx, ln, x, y, 13 * s, '#f0e8ff', 'left', true);
+    y += 18 * s;
+  }
+  const have = q.kind === 'fetch' ? fetchHave(stashItems(state), q) : st.progress;
+  const done = questDone(st, q, stashItems(state));
+  text(ctx, q.kind === 'fetch' ? `창고에 ${Math.min(have, q.count)}/${q.count}개` : `처치 ${have}/${q.count}`, x, y + 2 * s, 12 * s, done ? '#6fe08a' : '#cfcbe0');
+  y += 20 * s;
+  text(ctx, `보상: 우호도 +${q.affinity} · ${q.gold}골드`, x, y, 11 * s, '#ffd24a');
+  y += 16 * s;
+  const hint = q.kind === 'kill' ? '처치 수는 탈출에 성공해야 반영된다' : '창고에 있는 물건을 낸다 (등급 무관)';
+  if (y + 14 * s < M.questBtn.y - 4) text(ctx, fitText(ctx, hint, maxW, 10 * s), x, y, 10 * s, '#8d89a5');
+  drawButton(ctx, M.questBtn, done ? (q.kind === 'fetch' ? '물건 내기 · 의뢰 완료' : '보고 · 의뢰 완료') : '아직 끝나지 않았다', s, done ? 'primary' : 'normal');
+}
+
+/** 작은 알림 (탭 줄 바로 아래 가운데) */
+function drawToast(ctx: CanvasRenderingContext2D, w: number, top: number, message: string): void {
+  const msg = fitText(ctx, message, w - 60, 14, true);
   ctx.font = `bold ${fontPx(14)}px ${FONT}`;
   const tw = ctx.measureText(msg).width + 28;
   const r = { x: (w - tw) / 2, y: top + 4, w: tw, h: 32 };
@@ -451,29 +508,72 @@ function drawToast(ctx: CanvasRenderingContext2D, w: number, top: number, shop: 
   text(ctx, msg, w / 2, r.y + r.h / 2, 14, '#ffe9a8', 'center', true, 'middle');
 }
 
-export type ShopHit =
-  | { kind: 'buy'; good: ShopGood }
-  | { kind: 'selectStash'; itemId: number }
+export type MerchHit =
+  | { kind: 'merchant'; id: MerchantId }
+  | { kind: 'mode'; mode: 'buy' | 'sell' }
+  | { kind: 'select'; key: string }
+  | { kind: 'page'; delta: number }
+  | { kind: 'buy' }
   | { kind: 'sell' }
   | { kind: 'sellValuables' }
-  | { kind: 'page'; delta: number }
-  | { kind: 'closeResult' }
+  | { kind: 'quest' }
   | null;
 
-export function hitShop(state: GameState, shop: ShopUi, w: number, h: number, x: number, y: number): ShopHit {
-  const S = shopLayout(w, h);
-  if (UI.compact && shop.opened !== null) return shop.opened.fxDone ? { kind: 'closeResult' } : null;
-  // 작은 화면은 구매 버튼만, PC는 상품 줄 전체
-  for (let i = 0; i < SHOP_GOODS.length; i++) if (inRect(UI.compact ? goodButton(S, i) : S.goods[i], x, y)) return { kind: 'buy', good: SHOP_GOODS[i] };
-  if (inRect(S.sell, x, y)) return { kind: 'sell' };
-  if (inRect(S.sellValuables, x, y)) return { kind: 'sellValuables' };
-  if (inRect(S.prev, x, y)) return { kind: 'page', delta: -1 };
-  if (inRect(S.next, x, y)) return { kind: 'page', delta: 1 };
-  const items = stashItems(state);
-  const start = shop.page * S.rowsPerPage;
-  for (let i = 0; i < S.rowsPerPage; i++) {
-    const it = items[start + i];
-    if (it !== undefined && inRect(sellRow(S, i), x, y)) return { kind: 'selectStash', itemId: it.id };
+export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: number, h: number, x: number, y: number): MerchHit {
+  const M = merchLayout(w, h);
+  for (let i = 0; i < MERCHANT_IDS.length; i++) if (inRect(M.cards[i], x, y)) return { kind: 'merchant', id: MERCHANT_IDS[i] };
+  if (inRect(M.modeBuy, x, y)) return { kind: 'mode', mode: 'buy' };
+  if (inRect(M.modeSell, x, y)) return { kind: 'mode', mode: 'sell' };
+  if (inRect(M.prev, x, y)) return { kind: 'page', delta: -1 };
+  if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
+  if (inRect(M.action, x, y)) return ui.mode === 'buy' ? { kind: 'buy' } : { kind: 'sell' };
+  if (ui.mode === 'sell' && inRect(M.extra, x, y)) return { kind: 'sellValuables' };
+  if (inRect(M.questBtn, x, y)) return { kind: 'quest' };
+  const rows = rowsFor(state, ui, info);
+  const start = ui.page * M.rowsPerPage;
+  for (let i = 0; i < M.rowsPerPage; i++) {
+    const row = rows[start + i];
+    if (row !== undefined && inRect(rowRectM(M, i), x, y)) return { kind: 'select', key: row.key };
   }
   return null;
+}
+
+/** 구매 연출 위치 (구매 버튼 가운데) */
+export function merchFxPoint(w: number, h: number): { x: number; y: number; s: number } {
+  const M = merchLayout(w, h);
+  return { x: M.action.x + M.action.w / 2, y: M.action.y, s: M.s };
+}
+
+// ---- 소셜 탭 (자리만) ------------------------------------------------------------
+
+const SOCIAL_PANELS: readonly { title: string; lines: readonly string[]; button: string }[] = [
+  { title: '친구', lines: ['친구 코드로 추가하고 접속 상태를 본다', '친구의 창고·장비 구경 (예정)'], button: '친구 추가' },
+  { title: '파티', lines: ['친구와 파티를 꾸려 같은 던전에 들어간다', '파티원끼리 탈출구·지도 공유 (예정)'], button: '파티 만들기' },
+  { title: '채팅', lines: ['로비 전체 채팅 · 파티 채팅 · 귓속말', '거래 제안 (예정)'], button: '채팅 열기' },
+  { title: '결투장', lines: ['1:1 결투 (비동기 고스트부터)', '체급 리그와 명예 보상 (기획서 8장)'], button: '결투 신청' },
+];
+
+export function drawSocialTab(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const L = lobbyLayout(w, h);
+  const s = UI.compact ? 1 : L.s;
+  const pad = UI.compact ? 8 : 16 * s;
+  const top = L.top + (UI.compact ? 30 : 46 * s);
+  text(ctx, '소셜 · 서버(Firebase) 연결 후 열립니다', w / 2, L.top + (UI.compact ? 8 : 14 * s), 15 * s, '#f0e8ff', 'center', true);
+  const cw = (w - pad * 3) / 2;
+  const ch = (h - top - pad * 2) / 2;
+  SOCIAL_PANELS.forEach((p, i) => {
+    const r = { x: pad + (i % 2) * (cw + pad), y: top + Math.floor(i / 2) * (ch + pad), w: cw, h: ch };
+    box(ctx, r, 'rgba(16,14,24,0.95)', 'rgba(255,255,255,0.15)');
+    text(ctx, p.title, r.x + 12, r.y + 10, 16 * s, '#f0e8ff', 'left', true);
+    text(ctx, '준비 중', r.x + r.w - 12, r.y + 12, 11 * s, '#ff9a4a', 'right', true);
+    p.lines.forEach((ln, k) => text(ctx, fitText(ctx, ln, r.w - 24, 12 * s), r.x + 12, r.y + 38 * s + k * 18 * s, 12 * s, '#a9a6c2'));
+    const bh = UI.compact ? MIN_TOUCH : 34 * s;
+    const b = { x: r.x + 12, y: r.y + r.h - 10 - bh, w: Math.min(160, r.w - 24), h: bh };
+    if (b.y > r.y + 38 * s + p.lines.length * 18 * s) {
+      ctx.save();
+      ctx.globalAlpha = 0.4;
+      drawButton(ctx, b, p.button, s);
+      ctx.restore();
+    }
+  });
 }

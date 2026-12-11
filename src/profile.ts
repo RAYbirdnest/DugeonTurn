@@ -1,13 +1,14 @@
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드. 지금은 브라우저(localStorage)에 저장한다.
 // 기획서대로라면 Firebase 서버에 두고 입장·탈출 때 서버가 검증한다 (다음 단계).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
+import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
 import { CLASS_IDS, type ClassId } from './sim/data';
 import { EQUIP_SLOTS } from './sim/inventory';
 import { compactStacks, ITEM_BASES, RARITIES } from './sim/items';
 import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
 
 export interface Profile {
-  version: 2;
+  version: 3;
   stash: Item[];
   pocket: Item[];
   loadouts: Partial<Record<ClassId, Partial<Record<EquipSlot, Item>>>>;
@@ -15,6 +16,8 @@ export interface Profile {
   lastClass: ClassId;
   runs: number;
   escapes: number;
+  /** 상인별 우호도·의뢰 진행·입고 */
+  merchants: MerchantsState;
 }
 
 const KEY = 'dungeonturn.profile.v1';
@@ -22,7 +25,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 2, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0 };
+  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants() };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -68,9 +71,9 @@ function supplyItems(baseId: string, n: number): Item[] {
   return out;
 }
 
-/** v1·v2 저장본을 v2로 맞춘다. v1의 "사 둔 소모품" 카운터는 창고 아이템으로 바꾼다 */
+/** v1~v3 저장본을 v3로 맞춘다. v1의 "사 둔 소모품" 카운터는 창고 아이템으로, 상인 정보가 없으면 처음 상태로 */
 function migrate(raw: unknown): Profile | null {
-  if (!isObj(raw) || (raw.version !== 1 && raw.version !== 2)) return null;
+  if (!isObj(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3)) return null;
   const p = emptyProfile();
   p.stash = cleanList(raw.stash);
   p.pocket = cleanList(raw.pocket);
@@ -94,6 +97,7 @@ function migrate(raw: unknown): Profile | null {
     p.stash.push(...supplyItems('potion', num(raw.supplies.potion, 0)), ...supplyItems('axe', num(raw.supplies.axe, 0)));
   }
   p.stash = compactStacks(p.stash);
+  p.merchants = cleanMerchants(raw.merchants, cleanItem);
   return p;
 }
 
@@ -169,15 +173,20 @@ export function onEnter(p: Profile, state: GameState): Profile {
   };
 }
 
-/** 판이 끝났을 때: 탈출하면 장비 유지 + 가방(남은 소모품 포함)은 창고로. 사망하면 안전 주머니만 남는다 */
+/**
+ * 판이 끝났을 때: 탈출하면 장비 유지 + 가방(남은 소모품 포함)은 창고로 + 처치 수가 상인 의뢰에 반영된다.
+ * 사망하면 안전 주머니만 남는다. 어느 쪽이든 상인들은 새로 들여놓는다.
+ */
 export function onEnd(p: Profile, state: GameState): Profile {
   const pocket = state.pocket.map((e) => e.item);
-  if (state.phase !== 'escaped') return { ...p, stash: compactStacks(state.stashLeft), pocket };
+  const merchants = markRestock(p.merchants);
+  if (state.phase !== 'escaped') return { ...p, stash: compactStacks(state.stashLeft), pocket, merchants };
   return {
     ...p,
     stash: compactStacks([...state.stashLeft, ...state.bag.map((e) => e.item)]),
     pocket,
     loadouts: { ...p.loadouts, [state.hero.classId]: equipmentOf(state) },
     escapes: p.escapes + 1,
+    merchants: applyKills(merchants, state.kills),
   };
 }

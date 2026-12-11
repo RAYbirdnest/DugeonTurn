@@ -62,20 +62,30 @@ function moveToward(state: GameState, m: Monster, field: Int16Array): void {
   }
 }
 
-/** 활성 몬스터를 각자의 이동 게이지(이동 속도)대로 한 칸씩 플레이어 쪽으로 움직인다 */
+/**
+ * 활성 몬스터를 각자의 이동 게이지(이동 속도)대로 한 칸씩 플레이어 쪽으로 움직인다.
+ * 남은 게이지는 다음 칸으로 넘어가서 속도가 틱 단위로 뭉개지지 않는다.
+ * 재정비 중(후퇴로 떼어 낸 상대)은 제자리에서 숨을 고른다.
+ */
 export function stepWorldMonsters(state: GameState, exclude: ReadonlySet<number> | null): void {
   const h = state.hero;
   let field: Int16Array | null = null;
   for (const m of state.monsters) {
-    if (!m.alive || !m.active) continue;
+    if (!m.alive) continue;
+    if (m.regroup > 0) {
+      m.regroup--;
+      m.moveGauge = 0;
+      continue;
+    }
+    if (!m.active) continue;
     if (exclude !== null && exclude.has(m.id)) continue;
     if (m.stun > 0) {
       m.stun--;
       continue;
     }
-    m.moveGauge += MONSTERS[m.kind].moveFill;
+    m.moveGauge = Math.min(GAUGE_MAX * 2, m.moveGauge + MONSTERS[m.kind].moveFill);
     if (m.moveGauge < GAUGE_MAX) continue;
-    m.moveGauge = 0;
+    m.moveGauge -= GAUGE_MAX;
     if (manhattan(m.x, m.y, h.x, h.y) <= 1) continue;
     if (field === null) field = distanceField(state);
     moveToward(state, m, field);

@@ -1,7 +1,7 @@
 import { HERO_COMBAT_BASE_FILL, HERO_MOVE_BASE_FILL } from './constants';
 
 export interface Stats {
-  /** 민첩: 전투 행동 속도 */
+  /** 민첩: 전투 행동 속도, 스테미너(달리기) */
   agi: number;
   /** 탐지력: 맵 이동 속도 */
   det: number;
@@ -46,9 +46,25 @@ export function curve(points: Curve, x: number): number {
 
 /** 시작값. 기준점(15) 이후로는 오를수록 효율이 떨어진다. */
 export const CURVES: Record<
-  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce' | 'armor',
+  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce' | 'armor' | 'staminaMax' | 'staminaRegen',
   Curve
 > = {
+  /** 민첩 → 최대 스테미너 (10배 정수. 달리기 한 번 = 100) */
+  staminaMax: [
+    [0, 800],
+    [12, 1000],
+    [25, 1300],
+    [50, 1700],
+    [100, 2100],
+  ],
+  /** 민첩 → 틱당 스테미너 회복 (10배 정수) */
+  staminaRegen: [
+    [0, 7],
+    [12, 10],
+    [25, 13],
+    [50, 17],
+    [100, 21],
+  ],
   /** 장비 방어도 합 → 받는 피해 감소 % */
   armor: [
     [0, 0],
@@ -127,6 +143,9 @@ export interface Derived {
   cdrPct: number;
   /** 상대 방어 숙련도 감소 %p (재주 + 장비 코스트) */
   guardPierce: number;
+  /** 최대 스테미너·틱당 회복 (민첩, 10배 정수) */
+  staminaMax: number;
+  staminaRegen: number;
 }
 
 function fillRate(base: number, bonusPct: number): number {
@@ -142,5 +161,7 @@ export function deriveStats(stats: Stats, equipCost: number): Derived {
     powerPct: curve(CURVES.physPower, stats.str),
     cdrPct: curve(CURVES.cdr, stats.dex),
     guardPierce: curve(CURVES.guardPierce, stats.dex) + Math.floor(equipCost / 5),
+    staminaMax: curve(CURVES.staminaMax, stats.agi),
+    staminaRegen: curve(CURVES.staminaRegen, stats.agi),
   };
 }

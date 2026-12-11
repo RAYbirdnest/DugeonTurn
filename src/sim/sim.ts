@@ -1,4 +1,4 @@
-import { ENCOUNTER_RANGE, GAUGE_MAX, PHASE_TICKS, TILE_WALL } from './constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_WALL } from './constants';
 import { CLASSES, SKILL_IDS, type ClassId, type ItemId, type SkillId } from './data';
 import { startEncounter, stepCombat, tickHeroCooldowns, trySwap, useItem } from './combat';
 import { generateDungeon } from './dungeon';
@@ -16,7 +16,7 @@ import {
   slotsForItem,
 } from './inventory';
 import { cloneItem, CONSUMABLE_STACK, makeItem, stackCount } from './items';
-import { initPhases, isCollapsedAt, stepPhases, updateExtraction } from './phases';
+import { firstExitTick, initPhases, isCollapsedAt, openExitAt, stepPhases, updateExtraction } from './phases';
 import { createRng } from './rng';
 import { deriveStats } from './stats';
 import type { Cmd, Dir, EquipSlot, GameState, InputLogEntry, Item, Monster, Phase } from './types';
@@ -81,6 +81,9 @@ export function createGame(opts: GameOptions): GameState {
       retreatCd: 0,
       backstepCd: 0,
       encounterImmune: 0,
+      stamina: 0,
+      sprint: false,
+      winded: false,
     },
     monsters: layout.monsters,
     phase: opts.lobby === true ? 'lobby' : 'explore',
@@ -96,6 +99,7 @@ export function createGame(opts: GameOptions): GameState {
     collapsed: new Uint8Array(layout.width * layout.height),
     exits: [],
     nextExitId: 1,
+    nextExitTick: -1,
     containers: [],
     nextContainerId: 1,
     bag: [],
@@ -105,6 +109,7 @@ export function createGame(opts: GameOptions): GameState {
     nextItemId: 1,
     extract: null,
     stalkerSpawned: false,
+    kills: {},
     endReason: '',
   };
   for (const c of layout.chests) addChest(state, c.x, c.y);
@@ -119,6 +124,7 @@ export function createGame(opts: GameOptions): GameState {
   if (opts.lobby === true) addStash(state, stashItems);
   else state.stashLeft = stashItems;
   recomputeHero(state);
+  state.hero.stamina = state.hero.derived.staminaMax;
   if (startRoom >= 0) state.rooms[startRoom].entered = true;
   initPhases(state);
   revealAround(state);
@@ -171,7 +177,9 @@ export function enterDungeon(state: GameState): void {
   state.containers = state.containers.filter((c) => c.kind !== 'stash');
   state.phase = 'explore';
   state.events.length = 0;
-  state.events.push({ type: 'phase', text: '던전에 들어섰다. 페이즈 1/5' });
+  const first = firstExitTick(state);
+  const at = first < 0 ? '' : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
+  state.events.push({ type: 'phase', text: `던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at}` });
 }
 
 /** 1틱 진행. 같은 시드와 같은 입력 열이면 항상 같은 결과가 나온다. */
@@ -270,10 +278,14 @@ function stepExplore(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   if (h.encounterImmune > 0) h.encounterImmune--;
   // 이동 게이지: 탐지력에 따라 차고, 가득 차면 입력을 기다린다
-  h.moveGauge = Math.min(GAUGE_MAX, h.moveGauge + h.derived.moveFill);
+  // 걷는 동안 남은 게이지가 다음 칸으로 넘어가도록 최대치를 한 틱 분량만큼 넉넉히 둔다
+  h.moveGauge = Math.min(GAUGE_MAX + h.derived.moveFill - 1, h.moveGauge + h.derived.moveFill);
   if (cmd !== null) {
-    if (cmd.kind === 'move' && h.moveGauge >= GAUGE_MAX) movePlayer(state, cmd.dir);
-    else if (cmd.kind === 'item') useItem(state, cmd.item);
+    if (cmd.kind === 'move' && h.moveGauge >= GAUGE_MAX) moveStep(state, cmd.dir);
+    else if (cmd.kind === 'sprint') {
+      h.sprint = cmd.on;
+      state.events.push({ type: 'sprint', text: cmd.on ? '달리기 켬 (한 번에 2칸)' : '달리기 끔' });
+    } else if (cmd.kind === 'item') useItem(state, cmd.item);
     else if (cmd.kind === 'swap') trySwap(state);
     else handleInventoryCmd(state, cmd);
   }
@@ -283,23 +295,45 @@ function stepExplore(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) === 'explore') updateExtraction(state);
 }
 
-function movePlayer(state: GameState, dir: Dir): void {
+/**
+ * 이동 게이지가 찼을 때의 한 걸음. 달리기를 켜 두었고 스테미너가 있으면 같은 방향으로 한 칸 더 간다.
+ * 상자·시체·탈출구 위에 서거나 조우가 일어나면 두 번째 칸은 가지 않는다.
+ * 남은 게이지는 다음 걸음으로 넘어간다 (평균 이동 시간이 틱 단위로 뭉개지지 않게).
+ */
+function moveStep(state: GameState, dir: Dir): void {
+  const h = state.hero;
+  if (!movePlayer(state, dir)) return;
+  h.moveGauge -= GAUGE_MAX;
+  if (!h.sprint || h.winded || h.stamina < SPRINT_COST) return;
+  if (state.containers.some((c) => c.kind !== 'stash' && c.x === h.x && c.y === h.y) || openExitAt(state, h.x, h.y) !== undefined) return;
+  detectEncounter(state);
+  if (phaseOf(state) !== 'explore') return;
+  if (!movePlayer(state, dir)) return;
+  h.stamina -= SPRINT_COST;
+  if (h.stamina < SPRINT_COST) {
+    h.winded = true;
+    state.events.push({ type: 'sprint', text: '숨이 찬다: 스테미너가 조금 찰 때까지 달릴 수 없다' });
+  }
+}
+
+/** 한 칸 이동. 움직였으면 true */
+function movePlayer(state: GameState, dir: Dir): boolean {
   const h = state.hero;
   const [dx, dy] = DIRS[dir];
   const nx = h.x + dx;
   const ny = h.y + dy;
-  if (nx < 0 || ny < 0 || nx >= state.width || ny >= state.height) return;
-  if (state.tiles[ny * state.width + nx] === TILE_WALL) return;
+  if (nx < 0 || ny < 0 || nx >= state.width || ny >= state.height) return false;
+  if (state.tiles[ny * state.width + nx] === TILE_WALL) return false;
   // 무너진 곳으로는 들어갈 수 없다 (안에 있었다면 빠져나오는 건 가능)
-  if (isCollapsedAt(state, nx, ny) && !isCollapsedAt(state, h.x, h.y)) return;
-  if (monsterAt(state, nx, ny)) return;
+  if (isCollapsedAt(state, nx, ny) && !isCollapsedAt(state, h.x, h.y)) return false;
+  if (monsterAt(state, nx, ny)) return false;
 
   h.x = nx;
   h.y = ny;
-  h.moveGauge = 0;
   revealAround(state);
   enterRoomIfNeeded(state);
   openContainerHere(state);
+  return true;
 }
 
 /** 방에 처음 도착하면 그 방의 몬스터를 깨운다 */
@@ -332,7 +366,8 @@ function detectEncounter(state: GameState): void {
   let leader: Monster | null = null;
   let best = 99;
   for (const m of state.monsters) {
-    if (!m.alive || !m.active) continue;
+    // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸우지 않는다
+    if (!m.alive || !m.active || m.regroup > 0) continue;
     const d = manhattan(m.x, m.y, h.x, h.y);
     if (d > ENCOUNTER_RANGE || !isVisible(state, m.x, m.y)) continue;
     if (d < best || (d === best && leader !== null && m.id < leader.id)) {

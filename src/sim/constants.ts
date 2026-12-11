@@ -3,9 +3,12 @@
 
 export const TICK_MS = 100;
 
-export const MAP_W = 48;
-export const MAP_H = 32;
-export const ROOM_TARGET = 7;
+/** 던전 크기 (탐험하는 맛이 나도록 크게). 방은 최소 신장 트리로 잇고 순환 길을 몇 개 더한다 */
+export const MAP_W = 96;
+export const MAP_H = 64;
+export const ROOM_TARGET = 22;
+/** 순환 경로용으로 더 잇는 방 쌍 수 */
+export const EXTRA_LINKS = 5;
 
 export const TILE_WALL = 0;
 export const TILE_FLOOR = 1;
@@ -24,8 +27,13 @@ export const REINFORCE_RANGE = 2;
 export const GAUGE_MAX = 1000;
 /** 민첩 보너스 0%일 때 전투 행동 게이지 충전량 (2.5초마다 행동) */
 export const HERO_COMBAT_BASE_FILL = 40;
-/** 탐지력 보너스 0%일 때 이동 게이지 충전량 (0.8초마다 한 칸) */
-export const HERO_MOVE_BASE_FILL = 125;
+/** 탐지력 보너스 0%일 때 이동 게이지 충전량 (평균 0.45초마다 한 칸. 남은 게이지는 다음 칸으로 넘어간다) */
+export const HERO_MOVE_BASE_FILL = 222;
+
+/** 달리기: 켜 두면 한 번에 2칸 이동하고, 그때마다 스테미너를 쓴다 (스테미너는 10배 정수로 다룬다) */
+export const SPRINT_COST = 100;
+/** 스테미너가 이만큼 차야 다시 달릴 수 있다 (바닥나면 잠깐 숨을 고른다) */
+export const SPRINT_RESUME = 300;
 
 /** 전투 거리: 1 근접 · 2 중거리 · 3 원거리 */
 export const MAX_DISTANCE = 3;
@@ -57,17 +65,33 @@ export const BACKSTEP_CD_TICKS = 40;
 export const RETREAT_STUN_TICKS = 15;
 /** 후퇴 성공 후 조우가 일어나지 않는 시간 */
 export const RETREAT_IMMUNE_TICKS = 25;
+/** 후퇴로 떼어 낸 상대는 이 시간 동안 재정비: 쫓아오지 않고 다시 싸울 수 없다 (20초) */
+export const REGROUP_TICKS = 200;
 
 // ---- 페이즈와 던전 붕괴 -------------------------------------------------------
 
-/** 페이즈 길이(틱): 4분 · 4분 · 3분 · 2분 30초 · 2분. 5페이즈가 끝나면 던전이 완전히 무너진다 */
-export const PHASE_TICKS: readonly number[] = [2400, 2400, 1800, 1500, 1200];
+/** 페이즈 길이(틱): 6분 · 5분 · 4분 · 3분. 4페이즈가 끝나면 던전이 완전히 무너진다 */
+export const PHASE_TICKS: readonly number[] = [3600, 3000, 2400, 1800];
+/**
+ * 페이즈별 탈출구가 열리는 시점 (페이즈 길이의 %, -1이면 열리지 않음).
+ * 1페이즈는 탐험 시간이라 탈출구가 없고, 2페이즈 중반에 첫 탈출구가 열린다.
+ */
+export const EXIT_OPEN_PCT: readonly number[] = [-1, 50, 0, 0];
+/** 페이즈별 탈출구 수 [최소, 최대] */
+export const EXIT_COUNT: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [1, 1],
+  [1, 2],
+  [2, 3],
+];
+/** 탈출구는 열리는 순간 플레이어에게서 이만큼(맨해튼) 이상 떨어진 방에 생긴다 */
+export const EXIT_MIN_DISTANCE = 20;
 /** 붕괴 경고 시점 (페이즈 종료 30초 전) */
 export const COLLAPSE_WARN_TICKS = 300;
 /** 페이즈가 넘어갈 때 무너지는 방 수 (바깥쪽 방부터) */
-export const COLLAPSE_ROOMS: readonly number[] = [1, 1, 2, 2];
+export const COLLAPSE_ROOMS: readonly number[] = [4, 5, 5];
 /** 마지막 페이즈 전까지 남겨 둘 최소 방 수 */
-export const MIN_STANDING_ROOMS = 2;
+export const MIN_STANDING_ROOMS = 5;
 /** 무너진 곳에 서 있으면 1초마다 최대 체력의 4% 피해 */
 export const COLLAPSE_DAMAGE_INTERVAL = 10;
 export const COLLAPSE_DAMAGE_PCT = 4;

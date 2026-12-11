@@ -13,6 +13,10 @@ export type Cmd =
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
+  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다) */
+  | { kind: 'act'; action: HeroAction }
+  /** 탐험: 달리기 켜기/끄기 */
+  | { kind: 'sprint'; on: boolean }
   | { kind: 'retreat' }
   // 인벤토리 (탐험·로비에서만)
   | { kind: 'take'; containerId: number; itemId: number }
@@ -124,6 +128,9 @@ export interface Extraction {
   progress: number;
 }
 
+/** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 · 무기 스킬 · 이동(근접 무기는 다가가기, 원거리는 물러나기) */
+export type HeroAction = 'basic' | 'classSkill' | 'weaponSkill' | 'move';
+
 export interface Hero {
   x: number;
   y: number;
@@ -148,6 +155,12 @@ export interface Hero {
   backstepCd: number;
   /** 후퇴 직후 조우가 일어나지 않는 남은 틱 */
   encounterImmune: number;
+  /** 스테미너 (10배 정수). 달리기에 쓰고 민첩에 따라 차오른다 */
+  stamina: number;
+  /** 달리기 켜짐 */
+  sprint: boolean;
+  /** 스테미너가 바닥나 숨 고르는 중 (SPRINT_RESUME까지 달릴 수 없다) */
+  winded: boolean;
 }
 
 export interface Monster {
@@ -170,6 +183,8 @@ export interface Monster {
   combatGauge: number;
   /** 멈춰 있는 남은 틱 (후퇴 성공 시) */
   stun: number;
+  /** 재정비 남은 틱: 플레이어가 후퇴로 떼어 낸 상대. 쫓아오지 않고 다시 싸울 수 없다 */
+  regroup: number;
   /** 스킬별 남은 쿨타임 (MONSTERS[kind].skills 순서) */
   skillCds: number[];
   /** 시전 중인 대응 창 id, 없으면 -1 */
@@ -223,6 +238,8 @@ export type EventType =
   | 'distance'
   | 'swap'
   | 'item'
+  | 'heroAct'
+  | 'sprint'
   | 'loot'
   | 'container'
   | 'inventory'
@@ -233,10 +250,22 @@ export type EventType =
   | 'escaped'
   | 'dead';
 
+/** 전투 연출용 정보 (화면이 피해 숫자·번쩍임·기술 이름을 띄운다) */
+export interface CombatFx {
+  /** 누가 맞았는지 / 누가 썼는지 */
+  target: 'hero' | 'enemy';
+  kind: 'hit' | 'crit' | 'blocked' | 'evade' | 'heal' | 'cast';
+  amount: number;
+  label: string;
+  /** 원거리 공격인지 (화살 연출) */
+  ranged?: boolean;
+}
+
 export interface GameEvent {
   type: EventType;
   text: string;
   grade?: Grade;
+  fx?: CombatFx;
 }
 
 export interface GameState {
@@ -273,6 +302,8 @@ export interface GameState {
   collapsed: Uint8Array;
   exits: Exit[];
   nextExitId: number;
+  /** 이번 페이즈 탈출구가 열릴 틱 (-1이면 이미 열렸거나 이번 페이즈에는 없음) */
+  nextExitTick: number;
   /** 상자·시체·버린 물건 더미·창고 */
   containers: Container[];
   nextContainerId: number;
@@ -289,4 +320,6 @@ export interface GameState {
   stalkerSpawned: boolean;
   /** 사망·탈출 사유 */
   endReason: string;
+  /** 이번 판에 처치한 몬스터 수 (탈출하면 상인 처치 퀘스트에 반영) */
+  kills: Partial<Record<MonsterKind, number>>;
 }

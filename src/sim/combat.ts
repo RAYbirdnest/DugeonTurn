@@ -1,4 +1,5 @@
-// 1:1 결투. 행동 게이지 자동 전투 + 거리·사거리 + 스킬체크(받아치기) + 반격·체간·그로기 + 무리(후위·증원).
+// 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
+// 거리·사거리 + 스킬체크(받아치기) + 반격·체간·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import {
   BACKSTEP_CD_TICKS,
   CHECK_GAP_TICKS,
@@ -13,9 +14,11 @@ import {
   MAX_DISTANCE,
   REDUCTION_PCT,
   REINFORCE_RANGE,
+  REGROUP_TICKS,
   RETREAT_CD_TICKS,
   RETREAT_IMMUNE_TICKS,
   RETREAT_STUN_TICKS,
+  SPRINT_RESUME,
   SUPPORT_CAST_TICKS,
   SWAP_CD_TICKS,
   TICK_MS,
@@ -37,7 +40,7 @@ import {
 import { bagCount, consumeFromBag, createCorpse } from './inventory';
 import { ITEM_BASES, monsterLoot } from './items';
 import { rngNext, rngPercent } from './rng';
-import type { Check, Cmd, Encounter, EventType, GameState, Hero, Monster } from './types';
+import type { Check, Cmd, CombatFx, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster } from './types';
 import { clamp, manhattan, pct } from './util';
 import { stepWorldMonsters } from './world';
 
@@ -57,20 +60,41 @@ export function effectiveGuard(state: GameState, m: Monster): number {
   return Math.max(0, MONSTERS[m.kind].guardPct - state.hero.derived.guardPierce);
 }
 
-export type HeroPlan = { kind: 'skill'; id: SkillId } | { kind: 'backstep' } | { kind: 'approach' } | { kind: 'basic'; penaltyPct: number };
+export interface ActionInfo {
+  /** 버튼에 쓸 이름 */
+  label: string;
+  /** 지금 누르면 실행되는지 (게이지와 별개: 쿨타임·사거리) */
+  ok: boolean;
+  /** 못 쓰는 이유나 덧붙일 말 */
+  note: string;
+}
 
-/** 행동 게이지가 찼을 때 할 행동. 예약 순서(직업 스킬 → 무기 스킬) 중 쿨타임이 끝나고 사거리 안인 첫 스킬 */
-export function planHeroAction(state: GameState, enc: Encounter): HeroPlan {
+/** 행동 게이지가 가득 차서 행동을 기다리는 중인지 */
+export function heroReady(h: Hero): boolean {
+  return h.combatGauge >= GAUGE_MAX;
+}
+
+/** 전투 행동 4가지의 지금 상태 (화면 버튼과 sim이 같은 규칙을 쓴다) */
+export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAction, ActionInfo> {
   const h = state.hero;
   const w = currentWeapon(h);
   const d = enc.distance;
-  for (const id of [CLASSES[h.classId].classSkill, w.skill]) {
+  const skill = (id: SkillId): ActionInfo => {
     const s = SKILLS[id];
-    if (h.skillCds[id] === 0 && d >= s.minRange && d <= s.maxRange) return { kind: 'skill', id };
-  }
-  if (w.ranged && d < w.minRange && h.backstepCd === 0) return { kind: 'backstep' };
-  if (d > w.maxRange) return { kind: 'approach' };
-  return { kind: 'basic', penaltyPct: d < w.minRange ? 50 : 100 };
+    if (h.skillCds[id] > 0) return { label: s.name, ok: false, note: `${((h.skillCds[id] * TICK_MS) / 1000).toFixed(1)}초` };
+    if (d < s.minRange || d > s.maxRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
+    return { label: s.name, ok: true, note: `거리 ${s.minRange}~${s.maxRange}` };
+  };
+  const basic: ActionInfo =
+    d > w.maxRange
+      ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
+      : { label: '기본 공격', ok: true, note: d < w.minRange ? '너무 가까움: 피해 절반' : `${w.name}` };
+  const move: ActionInfo = w.ranged
+    ? h.backstepCd > 0
+      ? { label: '물러나기', ok: false, note: `${((h.backstepCd * TICK_MS) / 1000).toFixed(1)}초` }
+      : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 가장 멂' }
+    : { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 붙어 있음' };
+  return { basic, classSkill: skill(CLASSES[h.classId].classSkill), weaponSkill: skill(w.skill), move };
 }
 
 export function retreatChance(state: GameState, enc: Encounter): number {
@@ -82,6 +106,9 @@ export function retreatChance(state: GameState, enc: Encounter): number {
 }
 
 export function tickHeroCooldowns(h: Hero): void {
+  // 스테미너는 민첩에 따라 늘 차오른다. 바닥났으면 일정량 찰 때까지 숨을 고른다
+  h.stamina = Math.min(h.derived.staminaMax, h.stamina + h.derived.staminaRegen);
+  if (h.winded && h.stamina >= SPRINT_RESUME) h.winded = false;
   for (const id of SKILL_IDS) if (h.skillCds[id] > 0) h.skillCds[id]--;
   if (h.swapCd > 0) h.swapCd--;
   if (h.itemCd > 0) h.itemCd--;
@@ -94,7 +121,7 @@ export function tickHeroCooldowns(h: Hero): void {
 export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambush: boolean): void {
   const h = state.hero;
   const followers = state.monsters
-    .filter((m) => m.alive && m.active && m.id !== leader.id && manhattan(m.x, m.y, h.x, h.y) <= FOLLOWER_RANGE)
+    .filter((m) => m.alive && m.active && m.regroup === 0 && m.id !== leader.id && manhattan(m.x, m.y, h.x, h.y) <= FOLLOWER_RANGE)
     .sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
   const distance = ambush ? 1 : clamp(tileDistance, 1, MAX_DISTANCE);
   state.phase = 'combat';
@@ -115,7 +142,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   h.combatGauge = firstStrike ? GAUGE_MAX : 0;
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
-  const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '원거리 선공권' : '대치';
+  const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '원거리 선공권: 바로 행동할 수 있다' : '대치';
   log(state, 'encounter', `조우: ${MONSTERS[leader.kind].name}${tail} · 거리 ${distance} · ${how}`);
 }
 
@@ -130,7 +157,7 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   handleCombatCmd(state, enc, cmd);
   if (!inCombat(state)) return;
   tickMonsterCds(state, enc);
-  heroTurn(state, enc);
+  heroTurn(state);
   if (!inCombat(state)) return;
   leaderTurn(state, enc);
   if (!inCombat(state)) return;
@@ -164,7 +191,10 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
     case 'retreat':
       tryRetreat(state, enc);
       return;
-    case 'move':
+    case 'act':
+      heroAct(state, enc, cmd.action);
+      return;
+    default:
       return;
   }
 }
@@ -183,29 +213,51 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
 
 // ---- 영웅 행동 --------------------------------------------------------------
 
-function heroTurn(state: GameState, enc: Encounter): void {
+/** 행동 게이지를 채운다. 가득 차면 플레이어가 행동을 고를 때까지 기다린다 (자동 행동 없음) */
+function heroTurn(state: GameState): void {
   const h = state.hero;
+  if (h.combatGauge >= GAUGE_MAX) return;
   h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + h.derived.combatFill);
-  if (h.combatGauge < GAUGE_MAX) return;
-  h.combatGauge = 0;
-  const plan = planHeroAction(state, enc);
+  if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
+}
+
+/** 플레이어가 고른 행동. 게이지가 덜 찼거나(예약 불가) 쓸 수 없는 행동이면 아무 일도 없다 */
+function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
+  const h = state.hero;
+  if (!heroReady(h)) return;
+  const info = heroActionInfo(state, enc)[action];
+  if (!info.ok) return;
   const w = currentWeapon(h);
-  switch (plan.kind) {
-    case 'skill':
-      useHeroSkill(state, enc, plan.id);
+  h.combatGauge = 0;
+  switch (action) {
+    case 'classSkill':
+    case 'weaponSkill': {
+      const id = action === 'classSkill' ? CLASSES[h.classId].classSkill : w.skill;
+      log(state, 'heroAct', `${SKILLS[id].name}!`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: SKILLS[id].name, ranged: w.ranged } });
+      useHeroSkill(state, enc, id);
       return;
-    case 'backstep':
-      changeDistance(enc, 1);
-      h.backstepCd = BACKSTEP_CD_TICKS;
-      log(state, 'distance', `뒤로 물러났다 (거리 ${enc.distance})`);
+    }
+    case 'move':
+      if (w.ranged) {
+        changeDistance(enc, 1);
+        h.backstepCd = BACKSTEP_CD_TICKS;
+        log(state, 'heroAct', `뒤로 물러났다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '물러나기' } });
+      } else {
+        changeDistance(enc, -1);
+        log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
+      }
       return;
-    case 'approach':
-      changeDistance(enc, -1);
-      log(state, 'distance', `다가갔다 (거리 ${enc.distance})`);
+    case 'basic': {
+      const d = enc.distance;
+      if (d > w.maxRange) {
+        changeDistance(enc, -1);
+        log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
+        return;
+      }
+      log(state, 'heroAct', '기본 공격', { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged } });
+      heroStrike(state, enc, state.monsters[enc.leaderId], pct(w.damage, d < w.minRange ? 50 : 100), 100, 5, `${w.name} 공격`);
       return;
-    case 'basic':
-      heroStrike(state, enc, state.monsters[enc.leaderId], pct(w.damage, plan.penaltyPct), 100, 5, `${w.name} 공격`);
-      return;
+    }
   }
 }
 
@@ -234,21 +286,24 @@ function heroStrike(state: GameState, enc: Encounter, target: Monster, base: num
   let dmg = pct(pct(base, powerPct), 100 + h.derived.powerPct);
   let p = poise;
   let note = '';
+  let kind: CombatFx['kind'] = 'hit';
   if (target.groggy > 0) {
     dmg = pct(dmg, GROGGY_CRIT_PCT);
     note = ' (치명타)';
+    kind = 'crit';
   } else if (rngPercent(state) < effectiveGuard(state, target)) {
     dmg = Math.floor(dmg / 2);
     p = Math.floor(p / 2);
     note = ' (막힘)';
+    kind = 'blocked';
   }
-  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`);
+  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind);
 }
 
-function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number, poise: number, label: string): void {
+function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number, poise: number, label: string, kind: CombatFx['kind'] = 'hit'): void {
   const def = MONSTERS[m.kind];
   m.hp -= dmg;
-  log(state, 'heroHit', `${label}: ${def.name}에게 ${dmg}`);
+  log(state, 'heroHit', `${label}: ${def.name}에게 ${dmg}`, { fx: { target: 'enemy', kind, amount: dmg, label } });
   if (m.hp <= 0) {
     killMonster(state, enc, m);
     return;
@@ -268,6 +323,7 @@ function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number
 function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.hp = 0;
   m.alive = false;
+  state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
   cancelChecks(enc, m);
   log(state, 'kill', `${MONSTERS[m.kind].name} 처치`);
   // 쓰러진 자리에 시체가 남는다. 전투가 끝난 뒤 걸어가서 뒤진다
@@ -327,11 +383,11 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   // 기본 공격은 대응 없이 들어온다 (사거리보다 가까우면 절반)
   const h = state.hero;
   if (rngPercent(state) < CLASSES[h.classId].evadePct) {
-    log(state, 'monsterHit', `${def.name} 공격: 회피!`);
+    log(state, 'monsterHit', `${def.name} 공격: 회피!`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: `${def.name} 공격`, ranged: def.minRange > 1 } });
     return;
   }
   const dmg = mitigate(h, pct(def.atk, d < def.minRange ? 50 : 100));
-  log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`);
+  log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1 } });
   hurtHero(state, dmg);
 }
 
@@ -403,7 +459,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   // 받아쳐도 피해가 0이 되지는 않는다
   const dmg = mitigate(h, pct(c.damage, 100 - REDUCTION_PCT[grade]));
   const counter = grade === 'perfect' && c.type !== 'support';
-  log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, grade);
+  log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name } });
   hurtHero(state, dmg);
   if (!inCombat(state)) return;
   if (counter) {
@@ -416,7 +472,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
 function joinReinforcements(state: GameState, enc: Encounter): void {
   const h = state.hero;
   for (const m of state.monsters) {
-    if (!m.alive || !m.active || m.stun > 0) continue;
+    if (!m.alive || !m.active || m.stun > 0 || m.regroup > 0) continue;
     if (m.id === enc.leaderId || enc.followerIds.includes(m.id)) continue;
     if (manhattan(m.x, m.y, h.x, h.y) > REINFORCE_RANGE) continue;
     enc.followerIds.push(m.id);
@@ -454,7 +510,7 @@ export function useItem(state: GameState, item: ItemId): void {
     h.itemCd = ITEM_CD_TICKS;
     const heal = pct(h.maxHp, 35);
     h.hp = Math.min(h.maxHp, h.hp + heal);
-    log(state, 'item', `회복 물약: 체력 +${heal}`);
+    log(state, 'item', `회복 물약: 체력 +${heal}`, { fx: { target: 'hero', kind: 'heal', amount: heal, label: '회복 물약' } });
     return;
   }
   const enc = state.encounter;
@@ -466,6 +522,7 @@ export function useItem(state: GameState, item: ItemId): void {
   }
   consumeFromBag(state, 'axe');
   h.itemCd = ITEM_CD_TICKS;
+  log(state, 'heroAct', '작은 손도끼!', { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '작은 손도끼', ranged: true } });
   heroStrike(state, enc, state.monsters[enc.leaderId], 12, 100, 10, '작은 손도끼');
 }
 
@@ -475,19 +532,21 @@ function tryRetreat(state: GameState, enc: Encounter): void {
   h.retreatCd = RETREAT_CD_TICKS;
   const chance = retreatChance(state, enc);
   if (rngPercent(state) < chance) {
+    // 떼어 낸 상대는 재정비: 한동안 쫓아오지 않고 다시 싸울 수 없다
     for (const id of [enc.leaderId, ...enc.followerIds]) {
       const m = state.monsters[id];
       m.stun = RETREAT_STUN_TICKS;
+      m.regroup = REGROUP_TICKS;
       m.moveGauge = 0;
     }
     endEncounter(state);
     h.moveGauge = GAUGE_MAX;
     h.encounterImmune = RETREAT_IMMUNE_TICKS;
-    log(state, 'retreat', `후퇴 성공 (${chance}%) · 지금 거리를 벌려야 한다`);
+    log(state, 'retreat', `후퇴 성공 (${chance}%) · 상대는 ${(REGROUP_TICKS * TICK_MS) / 1000}초 동안 재정비 (다시 싸울 수 없음)`);
     return;
   }
   const dmg = MONSTERS[state.monsters[enc.leaderId].kind].atk;
-  log(state, 'retreat', `후퇴 실패 (${chance}%) · 피해 ${dmg}`);
+  log(state, 'retreat', `후퇴 실패 (${chance}%) · 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: '후퇴 실패' } });
   hurtHero(state, dmg);
 }
 
@@ -523,6 +582,9 @@ function endEncounter(state: GameState): void {
   for (const m of state.monsters) m.castingCheckId = -1;
 }
 
-function log(state: GameState, type: EventType, text: string, grade?: Grade): void {
-  state.events.push(grade === undefined ? { type, text } : { type, text, grade });
+function log(state: GameState, type: EventType, text: string, extra?: { grade?: Grade; fx?: CombatFx }): void {
+  const ev: GameEvent = { type, text };
+  if (extra?.grade !== undefined) ev.grade = extra.grade;
+  if (extra?.fx !== undefined) ev.fx = extra.fx;
+  state.events.push(ev);
 }

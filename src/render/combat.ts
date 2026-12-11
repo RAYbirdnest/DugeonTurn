@@ -1,10 +1,11 @@
 // 전투 화면 (임시 그림). 배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다.
+// 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { activeCheck, beatTimesMs } from '../judge';
 import { GAUGE_MAX, TICK_MS } from '../sim/constants';
-import { currentWeapon, effectiveCd, effectiveGuard, planHeroAction, retreatChance } from '../sim/combat';
-import { CLASSES, MONSTERS, SKILLS, WEAPONS, type CheckType, type Grade } from '../sim/data';
+import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
+import { CLASSES, MONSTERS, WEAPONS, type CheckType, type Grade } from '../sim/data';
 import { bagCount } from '../sim/inventory';
-import type { Encounter, GameState, Monster } from '../sim/types';
+import type { CombatFx, Encounter, GameState, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
 
@@ -25,7 +26,21 @@ export interface CombatView {
   logLines: readonly string[];
   /** 연속 터치에서 지금까지 판정된 박자 */
   beatGrades: readonly Grade[];
+  /** 최근 전투 연출 (born: 실제 시각 ms) */
+  fx: readonly FxView[];
+  /** 방금 누른 행동 버튼 (눌림 효과) */
+  pressed: { index: number; at: number } | null;
 }
+
+export type FxView = CombatFx & { born: number };
+
+/** 행동 버튼 순서 (layout.actions와 같은 순서) */
+export const ACTION_ORDER: readonly HeroAction[] = ['basic', 'classSkill', 'weaponSkill', 'move'];
+const ACTION_TAG = ['공격', '직업', '무기', '이동'];
+const ACTION_KEY = ['Q', 'W', 'R', 'F'];
+
+/** 연출이 화면에 남는 시간(ms) */
+export const FX_LIFE_MS = 1000;
 
 export const GRADE_COLOR: Record<Grade, string> = { perfect: '#ffd24a', good: '#5aa0ff', miss: '#ff5a5a' };
 
@@ -43,8 +58,12 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const enc = state.encounter;
   if (enc === null) return;
   const L = combatLayout(w, h);
+  const now = view.realMs;
+  // 가장 최근 연출들
+  const lastEnemyHit = latest(view.fx, (f) => f.target === 'enemy' && f.kind !== 'cast');
+  const lastHeroHit = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
   drawBackground(ctx, w, h);
-  drawEnemies(ctx, L, h, state, enc, view);
+  drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : now - lastEnemyHit.born);
   drawTopBar(ctx, L, state, enc);
   // 페이즈와 붕괴 시간은 전투 중에도 항상 보인다
   const pad = 12 * L.s;
@@ -52,11 +71,25 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawInfo(ctx, L, state, enc);
   drawLog(ctx, L, view.logLines);
   drawDistance(ctx, L, state, enc);
-  drawPortrait(ctx, L, state);
-  drawSkills(ctx, L, state, enc);
+  // 맞으면 내 초상화가 흔들린다
+  const heroAge = lastHeroHit === null ? 9999 : now - lastHeroHit.born;
+  ctx.save();
+  if (heroAge < 260) ctx.translate(Math.sin(heroAge / 18) * 7 * (1 - heroAge / 260), 0);
+  drawPortrait(ctx, L, state, now);
+  ctx.restore();
+  drawActions(ctx, L, state, enc, view);
   drawButtons(ctx, L, state, enc, view);
+  drawCastFx(ctx, L, w, h, enc, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
+  drawDamageNumbers(ctx, L, h, enc, view);
   drawPopups(ctx, L, h, enc, view);
+  // 맞은 순간 화면 가장자리가 붉게 번쩍인다
+  if (heroAge < 320) drawHurtVignette(ctx, w, h, (1 - heroAge / 320) * 0.45);
+}
+
+function latest(list: readonly FxView[], pred: (f: FxView) => boolean): FxView | null {
+  for (let i = list.length - 1; i >= 0; i--) if (pred(list[i])) return list[i];
+  return null;
 }
 
 // ---- 기본 도형 --------------------------------------------------------------
@@ -174,8 +207,11 @@ function drawFigure(
   ctx.restore();
 }
 
-function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, state: GameState, enc: Encounter, view: CombatView): void {
-  const g = enemyGeom(L, h, enc.distance);
+function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, state: GameState, enc: Encounter, view: CombatView, hitAge: number): void {
+  const g0 = enemyGeom(L, h, enc.distance);
+  // 맞은 직후 좌우로 흔들린다
+  const shake = hitAge < 220 ? Math.sin(hitAge / 16) * g0.size * 0.04 * (1 - hitAge / 220) : 0;
+  const g = { ...g0, cx: g0.cx + shake };
   const followers = enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive);
   followers.slice(0, 4).forEach((m, i) => {
     const side = i % 2 === 0 ? -1 : 1;
@@ -186,6 +222,19 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
   const leader = state.monsters[enc.leaderId];
   const def = MONSTERS[leader.kind];
   drawFigure(ctx, g.cx, g.ground, g.size, def.color, def.glyph, false, leader.castingCheckId !== -1);
+  if (hitAge < 160) {
+    // 흰 번쩍임
+    ctx.save();
+    ctx.globalAlpha = (1 - hitAge / 160) * 0.7;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(g.cx, g.ground - g.size * 0.38, g.size * 0.27, g.size * 0.39, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(g.cx, g.ground - g.size * 0.86, g.size * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   const headY = g.ground - g.size * 1.08;
   if (leader.groggy > 0) {
     text(ctx, `★ 그로기 ${((leader.groggy * TICK_MS) / 1000).toFixed(1)}초 ★`, g.cx, headY - 26 * L.s, 18 * L.s, '#ffd24a', 'center', true);
@@ -270,18 +319,7 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const r = L.distance;
   const s = L.s;
   const w = currentWeapon(state.hero);
-  const plan = planHeroAction(state, enc);
-  const planText =
-    plan.kind === 'skill'
-      ? SKILLS[plan.id].name
-      : plan.kind === 'backstep'
-        ? '뒤로 물러나기'
-        : plan.kind === 'approach'
-          ? '다가가기'
-          : plan.penaltyPct < 100
-            ? '기본 공격 (너무 가까움: 피해 절반)'
-            : '기본 공격';
-  text(ctx, `거리 ${enc.distance}  ·  ${w.name} 사거리 ${w.minRange}~${w.maxRange}  ·  다음 행동: ${planText}`, r.x + r.w / 2, r.y - 18 * s, 12 * s, '#e8e6f2', 'center');
+  text(ctx, `거리 ${enc.distance}  ·  ${w.name} 사거리 ${w.minRange}~${w.maxRange}`, r.x + r.w / 2, r.y - 18 * s, 12 * s, '#e8e6f2', 'center');
   const cw = r.w / 3;
   for (let i = 0; i < 3; i++) {
     const on = enc.distance === i + 1;
@@ -292,12 +330,13 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   }
 }
 
-function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState): void {
+function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, now: number): void {
   const r = L.portrait;
   const s = L.s;
   const h = state.hero;
   const cls = CLASSES[h.classId];
-  panel(ctx, r, 0.7);
+  const ready = heroReady(h);
+  panel(ctx, r, 0.7, ready ? `rgba(255,210,74,${0.5 + 0.4 * Math.sin(now / 140)})` : 'rgba(255,255,255,0.12)');
   const av = r.h - 16 * s;
   ctx.fillStyle = cls.color;
   ctx.fillRect(r.x + 8 * s, r.y + 8 * s, av, av);
@@ -307,8 +346,9 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   text(ctx, cls.name, x, r.y + 8 * s, 15 * s, '#f0e8ff', 'left', true);
   text(ctx, `${h.hp} / ${h.maxHp}`, x + bw, r.y + 10 * s, 12 * s, '#f0b0b0', 'right');
   bar(ctx, x, r.y + 30 * s, bw, 11 * s, h.hp / h.maxHp, '#4fbf6f');
-  text(ctx, '행동', x, r.y + 46 * s, 10 * s, '#a9a6c2');
-  bar(ctx, x + 28 * s, r.y + 48 * s, bw - 28 * s, 7 * s, h.combatGauge / GAUGE_MAX, '#5aa0ff');
+  text(ctx, ready ? '행동!' : '행동', x, r.y + 46 * s, 10 * s, ready ? '#ffd24a' : '#a9a6c2', 'left', ready);
+  bar(ctx, x + 28 * s, r.y + 48 * s, bw - 28 * s, 7 * s, h.combatGauge / GAUGE_MAX, ready ? '#ffd24a' : '#5aa0ff');
+  if (UI.compact) return; // 작은 화면은 체력·게이지만
   const st = h.stats;
   text(ctx, `민첩 ${st.agi} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit}`, x, r.y + 66 * s, 11 * s, '#cfcbe0');
   const wpn = currentWeapon(h);
@@ -316,33 +356,64 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   text(ctx, `방어도 ${h.gear.armor} (-${h.gear.armorPct}%) · 장비 코스트 ${h.gear.equipCost}`, x, r.y + 102 * s, 11 * s, '#9d99b5');
 }
 
-function drawSkills(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter): void {
+/** 행동 버튼 4개: 게이지가 차면 쓸 수 있는 버튼이 금색으로 빛나고, 덜 찼으면 아래에서 차오르는 게이지가 보인다 */
+function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
   const s = L.s;
   const h = state.hero;
   const w = currentWeapon(h);
-  const plan = planHeroAction(state, enc);
-  const classSkill = CLASSES[h.classId].classSkill;
-  const icons = [
-    { tag: '직업', name: SKILLS[classSkill].name, range: `${SKILLS[classSkill].minRange}~${SKILLS[classSkill].maxRange}`, cd: h.skillCds[classSkill], max: effectiveCd(h, classSkill), next: plan.kind === 'skill' && plan.id === classSkill },
-    { tag: '무기', name: SKILLS[w.skill].name, range: `${SKILLS[w.skill].minRange}~${SKILLS[w.skill].maxRange}`, cd: h.skillCds[w.skill], max: effectiveCd(h, w.skill), next: plan.kind === 'skill' && plan.id === w.skill },
-    { tag: '평타', name: '기본 공격', range: `${w.minRange}~${w.maxRange}`, cd: 0, max: 1, next: plan.kind === 'basic' },
-  ];
-  icons.forEach((ic, i) => {
-    const r = L.skills[i];
-    panel(ctx, r, 0.75, ic.next ? '#ffd24a' : 'rgba(255,255,255,0.15)');
-    if (ic.next) {
-      ctx.strokeStyle = '#ffd24a';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+  const info = heroActionInfo(state, enc);
+  const ready = heroReady(h);
+  const pulse = 0.55 + 0.45 * Math.sin(view.realMs / 120);
+  const cds: Partial<Record<HeroAction, { cd: number; max: number }>> = {
+    classSkill: { cd: h.skillCds[CLASSES[h.classId].classSkill], max: effectiveCd(h, CLASSES[h.classId].classSkill) },
+    weaponSkill: { cd: h.skillCds[w.skill], max: effectiveCd(h, w.skill) },
+  };
+  ACTION_ORDER.forEach((act, i) => {
+    const r = L.actions[i];
+    const a = info[act];
+    const usable = ready && a.ok;
+    panel(ctx, r, 0.82, usable ? `rgba(255,210,74,${pulse})` : 'rgba(255,255,255,0.15)');
+    if (!ready) {
+      // 게이지가 차오르는 중: 아래에서부터 채운다
+      ctx.fillStyle = 'rgba(90,160,255,0.18)';
+      const fh = r.h * (h.combatGauge / GAUGE_MAX);
+      ctx.fillRect(r.x, r.y + r.h - fh, r.w, fh);
     }
-    text(ctx, ic.tag, r.x + 4 * s, r.y + 3 * s, 9 * s, '#9d99b5');
-    const parts = ic.name.split(' ');
-    parts.forEach((p, k) => text(ctx, p, r.x + r.w / 2, r.y + r.h * 0.36 + k * 14 * s, 12 * s, '#f0e8ff', 'center', true));
-    text(ctx, `거리 ${ic.range}`, r.x + r.w / 2, r.y + r.h - 14 * s, 9 * s, '#a9a6c2', 'center');
-    cdOverlay(ctx, r, ic.cd / ic.max);
-    if (ic.cd > 0) text(ctx, ((ic.cd * TICK_MS) / 1000).toFixed(1), r.x + r.w / 2, r.y + r.h / 2, 16 * s, '#ffffff', 'center', true, 'middle');
+    if (usable) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(255,210,74,${pulse})`;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
+      ctx.restore();
+    }
+    ctx.save();
+    if (!a.ok) ctx.globalAlpha = 0.45;
+    text(ctx, ACTION_TAG[i], r.x + 5 * s, r.y + 4 * s, 9 * s, usable ? '#ffe9a8' : '#9d99b5');
+    const parts = a.label.split(' ');
+    const fs = (UI.compact ? 13 : 12) * s;
+    parts.forEach((p, k) => text(ctx, p, r.x + r.w / 2, r.y + r.h * 0.3 + k * (fs + 2), fs, '#f0e8ff', 'center', true));
+    text(ctx, a.note, r.x + r.w / 2, r.y + r.h - 14 * s, 9 * s, a.ok ? '#a9a6c2' : '#ff9a9a', 'center');
+    ctx.restore();
+    const cd = cds[act];
+    if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);
+    if (!UI.touch) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 4 * s, 9 * s, '#8d89a5', 'right');
+    // 눌림 효과
+    if (view.pressed !== null && view.pressed.index === i) {
+      const age = view.realMs - view.pressed.at;
+      if (age < 220) {
+        ctx.fillStyle = `rgba(255,255,255,${0.45 * (1 - age / 220)})`;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+      }
+    }
   });
-  text(ctx, '예약 순서대로 자동 사용', L.skills[0].x, L.skills[0].y - 16 * s, 10 * s, '#9d99b5');
+  // 지금 상황 한 줄
+  const top = Math.min(...L.actions.map((r) => r.y));
+  const left = Math.min(...L.actions.map((r) => r.x));
+  const msg = ready ? '▶ 내 차례: 행동을 고르세요' : `행동 게이지 ${Math.floor((h.combatGauge / GAUGE_MAX) * 100)}%  ·  다 차면 직접 고른다`;
+  // 작은 화면은 행동 버튼 위가 후퇴 버튼이라 내 초상화 위에 띄운다
+  const tx = UI.compact ? L.portrait.x : left;
+  const ty = UI.compact ? L.portrait.y - 20 : top - 18 * s;
+  text(ctx, msg, tx, ty, (ready ? 13 : 11) * s, ready ? `rgba(255,210,74,${0.6 + 0.4 * pulse})` : '#9d99b5', 'left', ready);
 }
 
 function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
@@ -484,4 +555,135 @@ function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, e
     if (p.sub !== '') text(ctx, p.sub, g.cx, y + 30 * s, 18 * s, '#ffffff', 'center', true, 'middle');
     ctx.restore();
   });
+}
+
+// ---- 타격 연출 --------------------------------------------------------------
+
+/** 내가 쓴 행동: 가운데 위에 기술 이름, 근접은 베기 궤적, 원거리는 화살 궤적 */
+function drawCastFx(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, enc: Encounter, view: CombatView): void {
+  const s = L.s;
+  const g = enemyGeom(L, h, enc.distance);
+  const cy = g.ground - g.size * 0.5;
+  for (const f of view.fx) {
+    const age = view.realMs - f.born;
+    if (f.target === 'enemy' && f.kind === 'cast' && age < 700) {
+      const t = age / 700;
+      // 기술 이름: 커지며 나타났다가 흐려진다
+      ctx.save();
+      ctx.globalAlpha = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+      const size = (UI.compact ? 22 : 28) * s * (t < 0.15 ? 0.7 + 2 * t : 1);
+      text(ctx, f.label, w / 2, L.topBar.y + L.topBar.h + 24 * s, size, '#fff3c4', 'center', true);
+      ctx.restore();
+      if (f.label === '다가가기' || f.label === '물러나기' || age > 260) continue;
+      const k = age / 260;
+      ctx.save();
+      ctx.globalAlpha = 1 - k;
+      ctx.lineCap = 'round';
+      if (f.ranged === true) {
+        // 화살: 아래(나)에서 상대로
+        const sx = w / 2;
+        const sy = h - 10;
+        const ex = g.cx;
+        const ey = cy;
+        const hx = sx + (ex - sx) * Math.min(1, k * 1.6);
+        const hy = sy + (ey - sy) * Math.min(1, k * 1.6);
+        ctx.strokeStyle = '#dff1ff';
+        ctx.lineWidth = 3 * s;
+        ctx.beginPath();
+        ctx.moveTo(sx + (hx - sx) * 0.6, sy + (hy - sy) * 0.6);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+      } else {
+        // 베기: 상대를 가로지르는 호 두 줄
+        ctx.strokeStyle = '#ffffff';
+        for (const [off, lw] of [
+          [0, 7],
+          [g.size * 0.08, 3],
+        ] as const) {
+          ctx.lineWidth = lw * s;
+          ctx.beginPath();
+          ctx.arc(g.cx - g.size * 0.35, cy - g.size * 0.35 + off, g.size * 0.7, Math.PI * 0.05, Math.PI * 0.05 + Math.PI * 0.45 * Math.min(1, k * 2.2));
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    // 상대가 나를 때림: 상대에게서 아래로 붉은 궤적
+    if (f.target === 'hero' && f.kind === 'hit' && age < 220) {
+      ctx.save();
+      ctx.globalAlpha = 1 - age / 220;
+      ctx.strokeStyle = '#ff5a5a';
+      ctx.lineWidth = 5 * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(g.cx, cy);
+      ctx.lineTo(L.portrait.x + L.portrait.w / 2, L.portrait.y + 10);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+/** 피해 숫자: 상대 머리 위(내가 준 피해)와 내 초상화 위(받은 피해·회복·회피) */
+function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, enc: Encounter, view: CombatView): void {
+  const s = L.s;
+  const g = enemyGeom(L, h, enc.distance);
+  const headY = g.ground - g.size * 1.0;
+  let ei = 0;
+  let hi = 0;
+  for (const f of view.fx) {
+    const age = view.realMs - f.born;
+    if (age >= FX_LIFE_MS || f.kind === 'cast') continue;
+    const t = age / FX_LIFE_MS;
+    const rise = t * 46 * s;
+    ctx.save();
+    ctx.globalAlpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
+    if (f.target === 'enemy') {
+      const x = g.cx + ((ei % 3) - 1) * g.size * 0.28;
+      ei++;
+      const pop = age < 120 ? 1.4 - (age / 120) * 0.4 : 1;
+      const big = f.kind === 'crit';
+      const color = big ? '#ffb347' : f.kind === 'blocked' ? '#a9a6c2' : '#ffffff';
+      outlinedText(ctx, `${f.amount}${big ? '!' : ''}`, x, headY - rise, (big ? 34 : 26) * s * pop, color);
+      if (f.kind !== 'hit') outlinedText(ctx, big ? '치명타' : '막힘', x, headY - rise + 24 * s, 13 * s, color);
+    } else {
+      const x = L.portrait.x + L.portrait.w * 0.6 + (hi % 2) * 40 * s;
+      hi++;
+      const y = L.portrait.y - 8 * s - rise;
+      if (f.kind === 'heal') outlinedText(ctx, `+${f.amount}`, x, y, 24 * s, '#6fe08a');
+      else if (f.kind === 'evade') outlinedText(ctx, '회피!', x, y, 20 * s, '#7fd8ff');
+      else {
+        outlinedText(ctx, `-${f.amount}`, x, y, 26 * s, '#ff6a6a');
+        outlinedText(ctx, f.label, x, y + 22 * s, 12 * s, '#ffc0c0');
+      }
+    }
+    ctx.restore();
+  }
+}
+
+function outlinedText(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string): void {
+  ctx.font = `bold ${fontPx(size)}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = Math.max(3, size * 0.16);
+  ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+  ctx.strokeText(str, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(str, x, y);
+}
+
+/** 맞은 순간 화면 가장자리 붉은 테두리 (흐림 효과 없이 그라디언트 띠 4개) */
+function drawHurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, alpha: number): void {
+  const band = Math.min(w, h) * 0.12;
+  const edge = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number): void => {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, `rgba(255,40,40,${alpha})`);
+    g.addColorStop(1, 'rgba(255,40,40,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(rx, ry, rw, rh);
+  };
+  edge(0, 0, 0, band, 0, 0, w, band);
+  edge(0, h, 0, h - band, 0, h - band, w, band);
+  edge(0, 0, band, 0, 0, 0, band, h);
+  edge(w, 0, w - band, 0, w - band, 0, band, h);
 }

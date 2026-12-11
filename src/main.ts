@@ -1,6 +1,6 @@
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, type Profile } from './profile';
-import { drawCombat, GRADE_COLOR, type Popup } from './render/combat';
+import { ACTION_ORDER, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
   closePopup,
@@ -9,33 +9,36 @@ import {
   invPointerDown,
   invPointerMove,
   invPointerUp,
+  spawnRevealFx,
   takeAllCmds,
   updateReveal,
   type InvUi,
 } from './render/inventory';
 import { combatLayout, dpadDir, exploreLayout, inRect, UI } from './render/layout';
 import {
-  createShopUi,
+  createMerchUi,
   drawClassTab,
   drawLobbyChrome,
-  drawShopTab,
+  drawMerchantTab,
+  drawSocialTab,
   hitClassTab,
   hitLobbyChrome,
-  hitShop,
+  hitMerchant,
   lobbyLayout,
-  updateShop,
+  merchFxPoint,
+  selectedRow,
   type LobbyTab,
-  type ShopGood,
-  type ShopUi,
+  type MerchUi,
 } from './render/lobby';
+import { affinityLevel, currentQuest, levelPerk, MERCHANT_IDS, MERCHANTS, questDone, rollStock, type MerchantId } from './merchants';
 import { drawMap } from './render/overlays';
 import { drawEndOverlay, drawExplore } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASS_IDS, type ClassId, type Grade, type ItemId } from './sim/data';
 import { accessibleContainer, pushStacked } from './sim/inventory';
-import { itemBase, itemTitle, itemValue, makeItem, rollItem } from './sim/items';
+import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem } from './sim/items';
 import { applyLobbyCmd, createGame, enterDungeon, step } from './sim/sim';
-import type { Check, Cmd, Dir, GameEvent, GameState, InputLogEntry, SwipeDir } from './sim/types';
+import type { Check, Cmd, Dir, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -90,12 +93,16 @@ let inputLog: InputLogEntry[] = [];
 const pending: Exclude<Cmd, null>[] = [];
 let logLines: string[] = [];
 let popups: Popup[] = [];
+/** 전투 연출 (피해 숫자·번쩍임·기술 이름) */
+let combatFx: FxView[] = [];
+/** 방금 누른 행동 버튼 */
+let pressedAction: { index: number; at: number } | null = null;
 /** 탐험 화면 알림 */
 let feed: { text: string; until: number }[] = [];
 let mapOpen = false;
 let invOpen = false;
 let inv: InvUi = createInvUi();
-let shop: ShopUi = createShopUi();
+let merch: MerchUi = createMerchUi();
 /** 지금 판정 중인 대응 창 */
 let judge: { id: number; beats: Grade[]; sent: boolean } | null = null;
 
@@ -126,6 +133,8 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   pending.length = 0;
   logLines = [];
   popups = [];
+  combatFx = [];
+  pressedAction = null;
   judge = null;
   held.length = 0;
   pointer = null;
@@ -135,7 +144,8 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   mapOpen = false;
   invOpen = false;
   inv = createInvUi();
-  shop = createShopUi();
+  merch = { ...createMerchUi(), merchant: merch.merchant };
+  restockIfNeeded();
   finalized = false;
   // 창고 물건은 이미 아는 것이라 바로 보인다
   const stash = accessibleContainer(state);
@@ -177,52 +187,78 @@ function finalizeRun(): void {
   mapOpen = false;
 }
 
-function shopMessage(text: string): void {
-  shop.message = text;
-  shop.messageUntil = performance.now() + 2500;
+// ---- 상인 ------------------------------------------------------------------
+
+function merchMessage(text: string): void {
+  merch.message = text;
+  merch.messageUntil = performance.now() + 2600;
 }
 
-function buy(good: ShopGood): void {
-  if (profile.gold < good.price) return shopMessage('골드가 부족하다');
+/** 판이 끝났거나 처음이면 상인들이 새로 들여놓는다 (Firebase 연동 후에는 서버가 정한다) */
+function restockIfNeeded(): void {
+  let changed = false;
+  const merchants = { ...profile.merchants };
+  for (const id of MERCHANT_IDS) {
+    const st = merchants[id];
+    if (st.stocked) continue;
+    merchants[id] = { ...st, stock: rollStock(id, st.affinity), stocked: true };
+    changed = true;
+  }
+  if (!changed) return;
+  profile = { ...profile, merchants };
+  saveProfile(profile);
+}
+
+/** 아이템을 이번 로비 상태의 새 id로 만들어 창고에 넣는다 */
+function addToStash(make: (ctx: { lootRng: number; nextItemId: number; phaseIdx: number }) => Item): Item | null {
   const stash = accessibleContainer(state);
-  if (stash === undefined) return;
-  profile.gold -= good.price;
-  switch (good.id) {
-    case 'potion':
-    case 'axe': {
-      // 소모품도 창고로 들어간다. 판에는 가방에 챙긴 것만 들고 간다
-      const lootCtx = { lootRng: 0, nextItemId: state.nextItemId, phaseIdx: 0 };
-      const item = makeItem(lootCtx, good.id);
-      state.nextItemId = lootCtx.nextItemId;
-      pushStacked(stash.items, item);
-      inv.revealed.add(item.id);
-      shopMessage(`${good.name}을(를) 샀다 → 창고 (창고·장비 탭에서 가방에 챙기기)`);
-      break;
-    }
-    case 'box':
-    case 'bigBox': {
-      // 판 밖에서 굴리는 상자 (실제 서비스에서는 서버가 굴린다)
-      const lootCtx = { lootRng: (Math.random() * 4294967296) >>> 0, nextItemId: state.nextItemId, phaseIdx: 0 };
-      const item = rollItem(lootCtx, good.id === 'box' ? 'uncommon' : 'rare', 'equip');
-      state.nextItemId = lootCtx.nextItemId;
-      stash.items.push(item);
-      inv.revealed.add(item.id);
-      shop.opened = { item, born: performance.now(), fxDone: false };
-      break;
-    }
+  if (stash === undefined) return null;
+  const ctx2 = { lootRng: 0, nextItemId: state.nextItemId, phaseIdx: 0 };
+  const item = make(ctx2);
+  state.nextItemId = ctx2.nextItemId;
+  inv.revealed.add(item.id);
+  pushStacked(stash.items, item);
+  return item;
+}
+
+function merchInfo(): { gold: number; merchants: typeof profile.merchants } {
+  return { gold: profile.gold, merchants: profile.merchants };
+}
+
+function merchBuy(): void {
+  const row = selectedRow(state, merch, merchInfo());
+  if (row === null) return merchMessage('살 물건을 먼저 고르세요');
+  if (profile.gold < row.price) return merchMessage('골드가 부족하다');
+  const id = merch.merchant;
+  if (row.consumable !== null) {
+    const cid = row.consumable;
+    addToStash((c) => makeItem(c, cid));
+    profile.gold -= row.price;
+    merchMessage(`${ITEM_BASES[cid].name}을(를) 샀다 → 창고 (창고·장비 탭에서 가방에 챙기기)`);
+  } else if (row.item !== null) {
+    const bought = row.item;
+    const item = addToStash((c) => cloneItem(c, bought));
+    if (item === null) return;
+    profile.gold -= row.price;
+    const st = profile.merchants[id];
+    profile = { ...profile, merchants: { ...profile.merchants, [id]: { ...st, stock: st.stock.filter((it) => it !== bought) } } };
+    merch.sel = null;
+    const p = merchFxPoint(cssW, cssH);
+    spawnRevealFx(inv, item.rarity, p.x, p.y, performance.now(), p.s);
+    merchMessage(`${itemTitle(item)}을(를) 샀다 → 창고`);
   }
   saveLobby();
 }
 
-function sell(itemId: number): void {
+function merchSell(): void {
   const stash = accessibleContainer(state);
-  if (stash === undefined) return;
-  const i = stash.items.findIndex((it) => it.id === itemId);
-  if (i < 0) return;
-  const [item] = stash.items.splice(i, 1);
+  const row = selectedRow(state, merch, merchInfo());
+  if (stash === undefined || row === null || row.item === null) return merchMessage('팔 물건을 먼저 고르세요');
+  const item = row.item;
+  stash.items = stash.items.filter((it) => it !== item);
   profile.gold += itemValue(item);
-  shop.sel = null;
-  shopMessage(`${itemTitle(item)}을(를) ${itemValue(item)}골드에 팔았다`);
+  merch.sel = null;
+  merchMessage(`${itemTitle(item)}을(를) ${itemValue(item)}골드에 팔았다`);
   saveLobby();
 }
 
@@ -230,11 +266,49 @@ function sellValuables(): void {
   const stash = accessibleContainer(state);
   if (stash === undefined) return;
   const sold = stash.items.filter((it) => itemBase(it).slot === 'valuable');
-  if (sold.length === 0) return shopMessage('창고에 보물이 없다');
+  if (sold.length === 0) return merchMessage('창고에 보물이 없다');
   const total = sold.reduce((a, it) => a + itemValue(it), 0);
   stash.items = stash.items.filter((it) => itemBase(it).slot !== 'valuable');
   profile.gold += total;
-  shopMessage(`보물 ${sold.length}개를 ${total}골드에 팔았다`);
+  merchMessage(`보물 ${sold.length}개를 ${total}골드에 팔았다`);
+  saveLobby();
+}
+
+/** 의뢰 완료: 물건 의뢰는 창고에서 싼 것부터 내고, 보상(우호도·골드)을 받는다. 레벨이 오르면 바로 새로 들여놓는다 */
+function completeQuest(id: MerchantId): void {
+  const stash = accessibleContainer(state);
+  if (stash === undefined) return;
+  const st = profile.merchants[id];
+  const q = currentQuest(id, st);
+  if (q === null) return;
+  if (!questDone(st, q, stash.items)) {
+    return merchMessage(q.kind === 'fetch' ? '창고에 의뢰 물건이 모자라다' : '처치 수가 모자라다 (탈출해야 반영된다)');
+  }
+  if (q.kind === 'fetch') {
+    let need = q.count;
+    const wanted = stash.items.filter((it) => it.baseId === q.baseId).sort((a, b) => itemValue(a) - itemValue(b));
+    for (const it of wanted) {
+      if (need <= 0) break;
+      const n = it.count ?? 1;
+      if (n <= need) {
+        stash.items = stash.items.filter((x) => x !== it);
+        need -= n;
+      } else {
+        it.count = n - need;
+        need = 0;
+      }
+    }
+  }
+  const before = affinityLevel(st.affinity);
+  const affinity = st.affinity + q.affinity;
+  const leveled = affinityLevel(affinity) > before;
+  const next = { ...st, affinity, questIdx: st.questIdx + 1, progress: 0, stock: leveled ? rollStock(id, affinity) : st.stock };
+  profile = { ...profile, gold: profile.gold + q.gold, merchants: { ...profile.merchants, [id]: next } };
+  merchMessage(
+    leveled
+      ? `${MERCHANTS[id].name} 우호도 Lv${affinityLevel(affinity)}! ${levelPerk(id, affinity)} · 새 물건을 들여놓았다`
+      : `의뢰 완료: 우호도 +${q.affinity} · ${q.gold}골드`,
+  );
   saveLobby();
 }
 
@@ -336,6 +410,19 @@ function useItem(item: ItemId): void {
   pending.push({ kind: 'item', item });
 }
 
+/** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 · 2 무기 스킬 · 3 이동). 게이지가 덜 찼으면 sim이 무시한다 (예약 불가) */
+function heroAction(index: number): void {
+  const action = ACTION_ORDER[index];
+  if (action === undefined || state.phase !== 'combat') return;
+  pressedAction = { index, at: performance.now() };
+  pending.push({ kind: 'act', action });
+}
+
+function toggleSprint(): void {
+  if (state.phase !== 'explore') return;
+  pending.push({ kind: 'sprint', on: !state.hero.sprint });
+}
+
 // ---- 인벤토리 ----------------------------------------------------------------
 
 /** 인벤토리 화면 위쪽 여백 (로비에서는 탭 줄) */
@@ -423,7 +510,8 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Enter') startRun();
     if (e.code === 'Digit1') lobbyTab = 'class';
     if (e.code === 'Digit2') lobbyTab = 'gear';
-    if (e.code === 'Digit3') lobbyTab = 'shop';
+    if (e.code === 'Digit3') lobbyTab = 'merchant';
+    if (e.code === 'Digit4') lobbyTab = 'social';
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
@@ -459,6 +547,18 @@ window.addEventListener('keydown', (e) => {
       case 'Digit2':
         useItem('axe');
         break;
+      case 'KeyQ':
+        heroAction(0);
+        break;
+      case 'KeyW':
+        heroAction(1);
+        break;
+      case 'KeyR':
+        heroAction(2);
+        break;
+      case 'KeyF':
+        heroAction(3);
+        break;
       case 'KeyX':
         pending.push({ kind: 'retreat' });
         break;
@@ -484,6 +584,10 @@ window.addEventListener('keydown', (e) => {
   if (dir !== undefined) {
     e.preventDefault();
     if (!held.includes(dir)) held.push(dir);
+    return;
+  }
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+    if (!e.repeat) toggleSprint();
     return;
   }
   if (e.code === 'Digit1') useItem('potion');
@@ -523,30 +627,39 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     case 'gear':
       onInventoryDown(x, y, touch);
       return;
-    case 'shop': {
-      const hit = hitShop(state, shop, cssW, cssH, x, y);
+    case 'merchant': {
+      const hit = hitMerchant(state, merch, merchInfo(), cssW, cssH, x, y);
       if (hit === null) return;
       switch (hit.kind) {
-        case 'buy':
-          buy(hit.good);
+        case 'merchant':
+          if (merch.merchant !== hit.id) merch = { ...merch, merchant: hit.id, page: 0, sel: null };
           return;
-        case 'selectStash':
-          shop.sel = hit.itemId;
+        case 'mode':
+          merch = { ...merch, mode: hit.mode, page: 0, sel: null };
+          return;
+        case 'select':
+          merch.sel = hit.key;
+          return;
+        case 'page':
+          merch.page = Math.max(0, merch.page + hit.delta);
+          return;
+        case 'buy':
+          merchBuy();
           return;
         case 'sell':
-          if (shop.sel !== null) sell(shop.sel);
+          merchSell();
           return;
         case 'sellValuables':
           sellValuables();
           return;
-        case 'page':
-          shop.page = Math.max(0, shop.page + hit.delta);
-          return;
-        case 'closeResult':
-          shop.opened = null;
+        case 'quest':
+          completeQuest(merch.merchant);
           return;
       }
+      return;
     }
+    case 'social':
+      return;
   }
 }
 
@@ -578,6 +691,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (state.phase === 'combat') {
     // 버튼이 아닌 곳은 어디든 탭 (받아치기·다단 히트), 끌면 범위 공격 대응
     const L = combatLayout(cssW, cssH);
+    for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
     if (inRect(L.swap, x, y)) return onSwap();
     if (inRect(L.potion, x, y)) return useItem('potion');
     if (inRect(L.axe, x, y)) return useItem('axe');
@@ -597,6 +711,10 @@ canvas.addEventListener('pointerdown', (e) => {
   const L = exploreLayout(cssW, cssH);
   if (inRect(L.map, x, y)) {
     mapOpen = true;
+    return;
+  }
+  if (L.sprint !== null && inRect(L.sprint, x, y)) {
+    toggleSprint();
     return;
   }
   if (inRect(L.bag, x, y)) {
@@ -683,6 +801,10 @@ function addPopup(text: string, sub: string, color: string, ms: number): void {
 const FEED_TYPES: readonly string[] = ['room', 'victory', 'retreat', 'item', 'swap', 'loot', 'inventory', 'phase', 'collapse', 'exit', 'extract', 'escaped'];
 
 function handleEvent(ev: GameEvent): void {
+  if (ev.fx !== undefined) {
+    combatFx.push({ ...ev.fx, born: performance.now() });
+    if (combatFx.length > 24) combatFx.shift();
+  }
   logLines.push(ev.text);
   if (logLines.length > 40) logLines.shift();
   switch (ev.type) {
@@ -797,6 +919,7 @@ function frame(now: number): void {
     acc = 0;
   }
   popups = popups.filter((p) => p.until > now);
+  combatFx = combatFx.filter((f) => now - f.born < FX_LIFE_MS);
   feed = feed.filter((f) => f.until > now);
 
   if (isLobby()) {
@@ -808,9 +931,10 @@ function frame(now: number): void {
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
+    } else if (lobbyTab === 'merchant') {
+      drawMerchantTab(ctx, cssW, cssH, state, merch, merchInfo(), inv, now);
     } else {
-      updateShop(shop, inv, cssW, cssH, now);
-      drawShopTab(ctx, cssW, cssH, state, shop, profile.gold, inv, now);
+      drawSocialTab(ctx, cssW, cssH);
     }
   } else if (state.encounter !== null && (state.phase === 'combat' || state.phase === 'dead')) {
     drawCombat(ctx, cssW, cssH, state, {
@@ -819,6 +943,8 @@ function frame(now: number): void {
       popups,
       logLines,
       beatGrades: judge !== null ? judge.beats : [],
+      fx: combatFx,
+      pressed: pressedAction,
     });
     if (state.phase === 'dead') drawEndOverlay(ctx, cssW, cssH, state);
   } else {

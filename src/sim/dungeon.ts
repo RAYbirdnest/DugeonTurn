@@ -1,4 +1,4 @@
-import { CHEST_ROOM_PCT, MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_WALL } from './constants';
+import { CHEST_ROOM_PCT, EXTRA_LINKS, MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_WALL } from './constants';
 import { MONSTERS, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import type { Rng } from './rng';
 import type { Monster, Room } from './types';
@@ -39,6 +39,7 @@ export function createMonster(id: number, kind: MonsterKind, x: number, y: numbe
     moveGauge: 0,
     combatGauge: 0,
     stun: 0,
+    regroup: 0,
     skillCds: def.skills.map(() => 0),
     castingCheckId: -1,
     backstepCd: 0,
@@ -53,9 +54,9 @@ export function generateDungeon(rng: Rng): DungeonLayout {
   const roomOf = new Int16Array(width * height).fill(-1);
   const rooms: Room[] = [];
 
-  for (let attempt = 0; attempt < 600 && rooms.length < ROOM_TARGET; attempt++) {
-    const w = rng.int(5, 9);
-    const h = rng.int(4, 7);
+  for (let attempt = 0; attempt < 3000 && rooms.length < ROOM_TARGET; attempt++) {
+    const w = rng.int(5, 11);
+    const h = rng.int(4, 8);
     const x = rng.int(1, width - w - 2);
     const y = rng.int(1, height - h - 2);
     const overlaps = rooms.some((r) => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y);
@@ -96,12 +97,34 @@ export function generateDungeon(rng: Rng): DungeonLayout {
     }
   };
 
-  for (let i = 0; i + 1 < rooms.length; i++) connect(rooms[i], rooms[i + 1]);
+  // 가까운 방끼리 잇는다 (최소 신장 트리): 넓은 맵에서도 복도가 맵을 가로지르며 엉키지 않는다
+  const dist = (a: Room, b: Room): number => Math.abs(center(a).x - center(b).x) + Math.abs(center(a).y - center(b).y);
+  const linked = [rooms[0]];
+  const rest = rooms.slice(1);
+  while (rest.length > 0) {
+    let bi = 0;
+    let bj = 0;
+    let bd = Infinity;
+    for (let i = 0; i < linked.length; i++) {
+      for (let j = 0; j < rest.length; j++) {
+        const d = dist(linked[i], rest[j]);
+        if (d < bd) {
+          bd = d;
+          bi = i;
+          bj = j;
+        }
+      }
+    }
+    connect(linked[bi], rest[bj]);
+    linked.push(rest.splice(bj, 1)[0]);
+  }
   // 순환 경로를 위해 임의의 방 쌍을 추가로 연결
-  for (let k = 0; k < 2; k++) {
-    const a = rng.int(0, rooms.length - 1);
-    const b = rng.int(0, rooms.length - 1);
-    if (a !== b) connect(rooms[a], rooms[b]);
+  // 너무 먼 방을 이으면 맵을 가로지르는 복도가 생기므로 가까운 방 2~4번째 중에서 고른다
+  for (let k = 0; k < EXTRA_LINKS; k++) {
+    const a = rooms[rng.int(0, rooms.length - 1)];
+    const near = rooms.filter((r) => r !== a).sort((x, y) => dist(a, x) - dist(a, y) || x.id - y.id);
+    if (near.length < 2) continue;
+    connect(a, near[rng.int(1, Math.min(3, near.length - 1))]);
   }
 
   const startRoom = rooms[0];
