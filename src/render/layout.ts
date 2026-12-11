@@ -200,3 +200,11 @@ export function formatTicks(ticks: number, tickMs: number): string {
   const s = total % 60;
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
+
+/** 전체화면 버튼 자리. 로비는 입장 버튼 왼쪽, 탐험·전투는 오른쪽 위 구석 (PC 탐험은 지도·가방 버튼 왼쪽) */
+export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat', lobbyEnterX = 0, lobbyTop = 0): Rect {
+  const size = UI.touch ? MIN_TOUCH : 38;
+  if (where === 'lobby') return { x: lobbyEnterX - 6 - size, y: Math.max(4, (lobbyTop - size) / 2), w: size, h: size };
+  if (where === 'explore' && !UI.touch) return { x: w - 12 - 84 * 2 - 8 - 8 - size, y: 12, w: size, h: size };
+  return { x: w - 10 - size, y: 10, w: size, h: size };
+}

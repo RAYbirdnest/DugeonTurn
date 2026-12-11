@@ -1,8 +1,8 @@
-// 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드. 지금은 브라우저(localStorage)에 저장한다.
-// 기획서대로라면 Firebase 서버에 두고 입장·탈출 때 서버가 검증한다 (다음 단계).
+// 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
+// 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
 import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
-import { CLASS_IDS, type ClassId } from './sim/data';
+import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS } from './sim/inventory';
 import { compactStacks, ITEM_BASES, RARITIES } from './sim/items';
 import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
@@ -90,7 +90,8 @@ function migrate(raw: unknown): Profile | null {
     }
   }
   p.gold = num(raw.gold, p.gold);
-  p.lastClass = CLASS_IDS.includes(raw.lastClass as ClassId) ? (raw.lastClass as ClassId) : p.lastClass;
+  // 임시로 뺀 직업(레인저)으로 마지막에 놀았으면 전사로
+  p.lastClass = PLAYABLE_CLASSES.includes(raw.lastClass as ClassId) ? (raw.lastClass as ClassId) : p.lastClass;
   p.runs = num(raw.runs, 0);
   p.escapes = num(raw.escapes, 0);
   if (raw.version === 1 && isObj(raw.supplies)) {
@@ -125,12 +126,25 @@ export function loadProfile(): Profile {
   return emptyProfile();
 }
 
+/** 저장될 때마다 불린다 (로그인했으면 서버에도 올린다) */
+let onSaved: ((p: Profile) => void) | null = null;
+
+export function setProfileSaveHook(fn: ((p: Profile) => void) | null): void {
+  onSaved = fn;
+}
+
 export function saveProfile(p: Profile): void {
   try {
     window.localStorage.setItem(KEY, JSON.stringify(p));
   } catch {
     // 저장 실패는 무시 (다음 판에 반영되지 않을 뿐)
   }
+  onSaved?.(p);
+}
+
+/** 서버에 있던 저장본을 검사·변환한다 (모양이 어긋나면 null) */
+export function profileFromData(raw: unknown): Profile | null {
+  return migrate(raw);
 }
 
 // ---- 판 앞뒤 ----------------------------------------------------------------

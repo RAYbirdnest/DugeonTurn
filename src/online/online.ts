@@ -1,0 +1,665 @@
+// Firebase 연동 (처음 화면이 뜬 뒤에 따로 불러온다). Google 로그인 · 프로필 서버 저장 · 경매장(즉시 구매가) · 1:1 거래.
+//
+// 무료 요금제(Spark)라 서버 함수 없이 클라이언트가 Firestore 트랜잭션으로 처리한다.
+// 규칙(firestore.rules)이 막을 수 있는 것: 남의 프로필 읽기·쓰기, 남의 매물 가로채기, 남의 거래 칸 고치기.
+// 막을 수 없는 것: 조작된 클라이언트가 자기 프로필(골드·창고)을 마음대로 고치는 것. 정식 서비스 전에 서버 함수로 옮긴다.
+//
+// 문서 구조
+//   users/{uid}     본인만 읽고 쓰는 프로필 { profile, updatedAt }
+//   players/{uid}   공개 정보 { name, code, updatedAt } — 거래 상대를 코드로 찾는다
+//   listings/{id}   경매장 매물 { sellerUid, sellerName, item, price, status(open|sold|cancelled), buyerUid, buyerName, collected, ... }
+//   trades/{id}     1:1 거래 { a, b, 이름, status(pending|open|locked|done|cancelled), 양쪽 제안·골드·맡김·확정·받음 }
+import { initializeApp } from 'firebase/app';
+import {
+  browserLocalPersistence,
+  getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  setPersistence,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut as fbSignOut,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  initializeFirestore,
+  limit,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type DocumentData,
+  type Firestore,
+  type Transaction,
+} from 'firebase/firestore';
+import { profileFromData, type Profile } from '../profile';
+import { compactStacks } from '../sim/items';
+import type { Item } from '../sim/types';
+import { AUCTION_FEE_PCT, firebaseConfig, MAX_LISTINGS, MAX_PRICE } from './config';
+
+export interface Account {
+  uid: string;
+  name: string;
+  /** 거래 상대에게 알려 줄 6자리 코드 */
+  code: string;
+}
+
+export interface Listing {
+  id: string;
+  sellerUid: string;
+  sellerName: string;
+  item: Item;
+  price: number;
+  status: 'open' | 'sold' | 'cancelled';
+  buyerUid: string | null;
+  buyerName: string;
+  collected: boolean;
+  createdAt: number;
+}
+
+export type Side = 'a' | 'b';
+
+export interface Trade {
+  id: string;
+  a: string;
+  b: string;
+  aName: string;
+  bName: string;
+  status: 'pending' | 'open' | 'locked' | 'done' | 'cancelled';
+  aItems: Item[];
+  bItems: Item[];
+  aGold: number;
+  bGold: number;
+  /** 제안을 창고에서 빼서 거래에 맡겼는지 */
+  aEscrowed: boolean;
+  bEscrowed: boolean;
+  /** 이 조건으로 확정했는지 (양쪽 다 확정하면 locked) */
+  aLocked: boolean;
+  bLocked: boolean;
+  /** 상대 물건을 받아 갔는지 */
+  aClaimed: boolean;
+  bClaimed: boolean;
+  createdAt: number;
+}
+
+export interface OnlineCallbacks {
+  onAccount(acc: Account | null): void;
+  /** 로그인 직후 서버 프로필 (없으면 null: 지금 기기의 프로필을 올린다) */
+  onServerProfile(p: Profile | null): void;
+  onTrades(list: Trade[]): void;
+  onMyListings(list: Listing[]): void;
+  onError(message: string): void;
+}
+
+export interface OnlineApi {
+  signIn(): Promise<void>;
+  signOut(): Promise<void>;
+  /** 저장할 때마다 부른다 (0.8초 모아서 올림) */
+  pushProfile(p: Profile): void;
+  flush(): Promise<void>;
+  fetchListings(): Promise<Listing[]>;
+  createListing(itemId: number, price: number): Promise<Profile>;
+  buyListing(id: string): Promise<Profile>;
+  cancelListing(id: string): Promise<Profile>;
+  /** 팔린 매물의 대금을 받는다 (수수료 제외) */
+  collectSales(): Promise<{ profile: Profile; gold: number; count: number } | null>;
+  requestTrade(code: string): Promise<void>;
+  respondTrade(id: string, accept: boolean): Promise<void>;
+  setOffer(id: string, items: Item[], gold: number): Promise<void>;
+  lockOffer(id: string): Promise<Profile>;
+  unlockOffer(id: string, refund: boolean): Promise<Profile>;
+  cancelTrade(id: string): Promise<Profile | null>;
+  /** 거래가 끝났거나 취소됐을 때 내 몫을 정리한다 (받기·돌려받기). 할 일이 없으면 null */
+  settleTrade(id: string): Promise<Profile | null>;
+}
+
+// ---- 도우미 ----------------------------------------------------------------
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** uid로 6자리 코드를 만든다 (헷갈리는 글자 제외) */
+function codeOf(uid: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < uid.length; i++) h = Math.imul(h ^ uid.charCodeAt(i), 16777619) >>> 0;
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += CODE_CHARS[h % CODE_CHARS.length];
+    h = Math.imul(h ^ (h >>> 13), 2654435761) >>> 0;
+  }
+  return out;
+}
+
+function nameOf(u: User): string {
+  const n = (u.displayName ?? u.email?.split('@')[0] ?? '모험가').trim();
+  return n.slice(0, 12) || '모험가';
+}
+
+function millis(v: unknown): number {
+  if (typeof v === 'object' && v !== null && 'toMillis' in v && typeof (v as { toMillis: unknown }).toMillis === 'function') {
+    return (v as { toMillis(): number }).toMillis();
+  }
+  return 0;
+}
+
+/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0) */
+function plainItem(it: Item): Item {
+  const out: Item = { id: 0, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
+  if (it.count !== undefined) out.count = it.count;
+  return out;
+}
+
+/** 창고에 넣을 때 겹치지 않는 id를 붙인다 */
+function withIds(stash: Item[], items: readonly Item[]): Item[] {
+  let next = stash.reduce((m, it) => Math.max(m, it.id), 0) + 1;
+  return compactStacks([...stash, ...items.map((it) => ({ ...plainItem(it), id: next++ }))]);
+}
+
+function toListing(id: string, d: DocumentData): Listing {
+  return {
+    id,
+    sellerUid: String(d.sellerUid ?? ''),
+    sellerName: String(d.sellerName ?? '?'),
+    item: d.item as Item,
+    price: Number(d.price ?? 0),
+    status: d.status as Listing['status'],
+    buyerUid: (d.buyerUid as string | null) ?? null,
+    buyerName: String(d.buyerName ?? ''),
+    collected: d.collected === true,
+    createdAt: millis(d.createdAt),
+  };
+}
+
+function toTrade(id: string, d: DocumentData): Trade {
+  const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]) : []);
+  return {
+    id,
+    a: String(d.a),
+    b: String(d.b),
+    aName: String(d.aName ?? '?'),
+    bName: String(d.bName ?? '?'),
+    status: d.status as Trade['status'],
+    aItems: items(d.aItems),
+    bItems: items(d.bItems),
+    aGold: Number(d.aGold ?? 0),
+    bGold: Number(d.bGold ?? 0),
+    aEscrowed: d.aEscrowed === true,
+    bEscrowed: d.bEscrowed === true,
+    aLocked: d.aLocked === true,
+    bLocked: d.bLocked === true,
+    aClaimed: d.aClaimed === true,
+    bClaimed: d.bClaimed === true,
+    createdAt: millis(d.createdAt),
+  };
+}
+
+export function sideOf(t: Trade, uid: string): Side {
+  return t.a === uid ? 'a' : 'b';
+}
+
+export function other(s: Side): Side {
+  return s === 'a' ? 'b' : 'a';
+}
+
+// ---- 시작 ------------------------------------------------------------------
+
+export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db: Firestore = initializeFirestore(app, { ignoreUndefinedProperties: true });
+  await setPersistence(auth, browserLocalPersistence).catch(() => undefined);
+  let account: Account | null = null;
+  let unsub: (() => void)[] = [];
+  let pending: Profile | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  /** 로그인 직후 서버 프로필을 받기 전에는 올리지 않는다 (서버 것을 덮어쓰지 않게) */
+  let synced = false;
+
+  const fail = (e: unknown): never => {
+    const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+    if (code === 'permission-denied') throw new Error('서버가 거절했다 (보안 규칙을 확인해 주세요)');
+    if (code === 'unavailable') throw new Error('서버에 연결할 수 없다 (인터넷 연결 확인)');
+    throw e instanceof Error ? e : new Error(String(e));
+  };
+
+  const userRef = (uid: string) => doc(db, 'users', uid);
+
+  /** 트랜잭션 안에서 내 프로필을 읽는다 */
+  async function readProfile(tx: Transaction, uid: string): Promise<Profile> {
+    const snap = await tx.get(userRef(uid));
+    const p = profileFromData(snap.data()?.profile);
+    if (p === null) throw new Error('서버 프로필이 없다. 잠시 뒤 다시 시도해 주세요');
+    return p;
+  }
+
+  function writeProfile(tx: Transaction, uid: string, p: Profile): void {
+    tx.set(userRef(uid), { profile: p, updatedAt: serverTimestamp() }, { merge: true });
+  }
+
+  function me(): Account {
+    if (account === null) throw new Error('먼저 Google로 로그인해 주세요');
+    return account;
+  }
+
+  async function flush(): Promise<void> {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    const p = pending;
+    pending = null;
+    if (p === null || account === null || !synced) return;
+    await setDoc(userRef(account.uid), { profile: p, updatedAt: serverTimestamp() }, { merge: true }).catch((e: unknown) => cb.onError(e instanceof Error ? e.message : String(e)));
+  }
+
+  function listen(uid: string): void {
+    unsub.forEach((u) => u());
+    unsub = [];
+    const tradesA = new Map<string, Trade>();
+    const tradesB = new Map<string, Trade>();
+    const emit = (): void => cb.onTrades([...tradesA.values(), ...tradesB.values()].sort((x, y) => y.createdAt - x.createdAt));
+    const onErr = (e: Error): void => cb.onError(e.message);
+    unsub.push(
+      onSnapshot(
+        query(collection(db, 'trades'), where('a', '==', uid)),
+        (snap) => {
+          tradesA.clear();
+          snap.forEach((d) => tradesA.set(d.id, toTrade(d.id, d.data())));
+          emit();
+        },
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'trades'), where('b', '==', uid)),
+        (snap) => {
+          tradesB.clear();
+          snap.forEach((d) => tradesB.set(d.id, toTrade(d.id, d.data())));
+          emit();
+        },
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'listings'), where('sellerUid', '==', uid)),
+        (snap) => {
+          const list: Listing[] = [];
+          snap.forEach((d) => list.push(toListing(d.id, d.data())));
+          cb.onMyListings(list.sort((x, y) => y.createdAt - x.createdAt));
+        },
+        onErr,
+      ),
+    );
+  }
+
+  onAuthStateChanged(auth, (u) => {
+    void (async () => {
+      if (u === null) {
+        account = null;
+        synced = false;
+        unsub.forEach((f) => f());
+        unsub = [];
+        cb.onAccount(null);
+        return;
+      }
+      account = { uid: u.uid, name: nameOf(u), code: codeOf(u.uid) };
+      cb.onAccount(account);
+      try {
+        await setDoc(doc(db, 'players', u.uid), { name: account.name, code: account.code, updatedAt: serverTimestamp() });
+        const snap = await getDoc(userRef(u.uid));
+        const server = profileFromData(snap.data()?.profile);
+        synced = true;
+        cb.onServerProfile(server);
+        listen(u.uid);
+      } catch (e) {
+        cb.onError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  });
+  // 모바일에서 팝업 대신 이동 방식으로 로그인했다가 돌아온 경우
+  getRedirectResult(auth).catch((e: unknown) => cb.onError(e instanceof Error ? e.message : String(e)));
+
+  const api: OnlineApi = {
+    async signIn() {
+      const provider = new GoogleAuthProvider();
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (e) {
+        const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+        // 팝업이 막히는 브라우저(일부 모바일·앱 안 브라우저)는 페이지 이동 방식으로
+        if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+        if (code === 'auth/unauthorized-domain') throw new Error('이 주소가 Firebase 승인된 도메인에 없다 (Authentication → 설정 → 승인된 도메인)');
+        fail(e);
+      }
+    },
+
+    async signOut() {
+      await flush();
+      await fbSignOut(auth);
+    },
+
+    pushProfile(p: Profile) {
+      if (account === null) return;
+      pending = p;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => void flush(), 800);
+    },
+
+    flush,
+
+    async fetchListings() {
+      me();
+      try {
+        const snap = await getDocs(query(collection(db, 'listings'), where('status', '==', 'open'), limit(200)));
+        const list: Listing[] = [];
+        snap.forEach((d) => list.push(toListing(d.id, d.data())));
+        return list.sort((x, y) => y.createdAt - x.createdAt);
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async createListing(itemId, price) {
+      const acc = me();
+      if (!Number.isInteger(price) || price <= 0 || price > MAX_PRICE) throw new Error(`가격은 1~${MAX_PRICE}골드`);
+      await flush();
+      const mine = await getDocs(query(collection(db, 'listings'), where('sellerUid', '==', acc.uid)));
+      let open = 0;
+      mine.forEach((d) => {
+        if (d.data().status === 'open') open++;
+      });
+      if (open >= MAX_LISTINGS) throw new Error(`동시에 ${MAX_LISTINGS}개까지만 올릴 수 있다`);
+      const ref = doc(collection(db, 'listings'));
+      try {
+        return await runTransaction(db, async (tx) => {
+          const p = await readProfile(tx, acc.uid);
+          const item = p.stash.find((it) => it.id === itemId);
+          if (item === undefined) throw new Error('창고에서 그 물건을 찾지 못했다 (새로고침 후 다시)');
+          const next: Profile = { ...p, stash: p.stash.filter((it) => it !== item) };
+          writeProfile(tx, acc.uid, next);
+          tx.set(ref, {
+            sellerUid: acc.uid,
+            sellerName: acc.name,
+            item: plainItem(item),
+            price,
+            status: 'open',
+            buyerUid: null,
+            buyerName: '',
+            collected: false,
+            createdAt: serverTimestamp(),
+          });
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async buyListing(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'listings', id);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error('없는 매물이다');
+          const l = toListing(id, snap.data());
+          const p = await readProfile(tx, acc.uid);
+          if (l.status !== 'open') throw new Error('이미 팔렸거나 내려간 매물이다');
+          if (l.sellerUid === acc.uid) throw new Error('내 매물은 살 수 없다 (내 물건 탭에서 취소)');
+          if (p.gold < l.price) throw new Error('골드가 부족하다');
+          tx.update(ref, { status: 'sold', buyerUid: acc.uid, buyerName: acc.name, soldAt: serverTimestamp() });
+          const next: Profile = { ...p, gold: p.gold - l.price, stash: withIds(p.stash, [l.item]) };
+          writeProfile(tx, acc.uid, next);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async cancelListing(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'listings', id);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error('없는 매물이다');
+          const l = toListing(id, snap.data());
+          const p = await readProfile(tx, acc.uid);
+          if (l.sellerUid !== acc.uid) throw new Error('내 매물이 아니다');
+          if (l.status !== 'open') throw new Error('이미 팔렸다 (대금 받기)');
+          tx.update(ref, { status: 'cancelled' });
+          const next: Profile = { ...p, stash: withIds(p.stash, [l.item]) };
+          writeProfile(tx, acc.uid, next);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async collectSales() {
+      const acc = me();
+      await flush();
+      const mine = await getDocs(query(collection(db, 'listings'), where('sellerUid', '==', acc.uid)));
+      const todo: string[] = [];
+      mine.forEach((d) => {
+        const v = d.data();
+        if (v.status === 'sold' && v.collected !== true) todo.push(d.id);
+      });
+      if (todo.length === 0) return null;
+      let profile: Profile | null = null;
+      let gold = 0;
+      for (const id of todo) {
+        try {
+          const r = await runTransaction(db, async (tx) => {
+            const ref = doc(db, 'listings', id);
+            const snap = await tx.get(ref);
+            const l = toListing(id, snap.data() ?? {});
+            const p = await readProfile(tx, acc.uid);
+            if (l.status !== 'sold' || l.collected) return { p, net: 0 };
+            const net = l.price - Math.floor((l.price * AUCTION_FEE_PCT) / 100);
+            tx.update(ref, { collected: true });
+            const next: Profile = { ...p, gold: p.gold + net };
+            writeProfile(tx, acc.uid, next);
+            return { p: next, net };
+          });
+          profile = r.p;
+          gold += r.net;
+        } catch (e) {
+          return fail(e);
+        }
+      }
+      return profile === null ? null : { profile, gold, count: todo.length };
+    },
+
+    async requestTrade(code) {
+      const acc = me();
+      const c = code.trim().toUpperCase();
+      if (c === acc.code) throw new Error('내 코드다');
+      const snap = await getDocs(query(collection(db, 'players'), where('code', '==', c), limit(1)));
+      if (snap.empty) throw new Error('그 코드의 플레이어가 없다');
+      const target = snap.docs[0];
+      const name = String(target.data().name ?? '?');
+      try {
+        await setDoc(doc(collection(db, 'trades')), {
+          a: acc.uid,
+          b: target.id,
+          aName: acc.name,
+          bName: name,
+          status: 'pending',
+          aItems: [],
+          bItems: [],
+          aGold: 0,
+          bGold: 0,
+          aEscrowed: false,
+          bEscrowed: false,
+          aLocked: false,
+          bLocked: false,
+          aClaimed: false,
+          bClaimed: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async respondTrade(id, accept) {
+      me();
+      try {
+        await updateDoc(doc(db, 'trades', id), { status: accept ? 'open' : 'cancelled' });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async setOffer(id, items, gold) {
+      const acc = me();
+      try {
+        await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const s = sideOf(t, acc.uid);
+          if (t.status !== 'open') throw new Error('지금은 제안을 바꿀 수 없다');
+          if (t[`${s}Escrowed`]) throw new Error('맡긴 물건을 먼저 내려 주세요');
+          // 내 제안이 바뀌면 상대는 다시 확정해야 한다
+          tx.update(ref, { [`${s}Items`]: items.map((it) => ({ ...plainItem(it), id: it.id })), [`${s}Gold`]: Math.max(0, Math.floor(gold)), [`${other(s)}Locked`]: false });
+        });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async lockOffer(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const p = await readProfile(tx, acc.uid);
+          const s = sideOf(t, acc.uid);
+          const o = other(s);
+          if (t.status !== 'open') throw new Error('지금은 확정할 수 없다');
+          let next = p;
+          const upd: Record<string, unknown> = { [`${s}Locked`]: true };
+          if (!t[`${s}Escrowed`]) {
+            // 제안한 물건과 골드를 창고에서 빼서 거래에 맡긴다
+            const offer = t[`${s}Items`];
+            const gold = t[`${s}Gold`];
+            if (p.gold < gold) throw new Error('골드가 부족하다');
+            let stash = p.stash;
+            for (const it of offer) {
+              const found = stash.find((x) => x.id === it.id);
+              if (found === undefined) throw new Error('제안한 물건이 창고에 없다 (다시 골라 주세요)');
+              stash = stash.filter((x) => x !== found);
+            }
+            next = { ...p, gold: p.gold - gold, stash };
+            writeProfile(tx, acc.uid, next);
+            upd[`${s}Escrowed`] = true;
+          }
+          if (t[`${o}Locked`]) upd.status = 'locked';
+          tx.update(ref, upd);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async unlockOffer(id, refund) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const p = await readProfile(tx, acc.uid);
+          const s = sideOf(t, acc.uid);
+          if (t.status !== 'open') throw new Error('이미 확정된 거래다');
+          const upd: Record<string, unknown> = { [`${s}Locked`]: false, [`${other(s)}Locked`]: false };
+          let next = p;
+          if (refund && t[`${s}Escrowed`]) {
+            next = { ...p, gold: p.gold + t[`${s}Gold`], stash: withIds(p.stash, t[`${s}Items`]) };
+            writeProfile(tx, acc.uid, next);
+            upd[`${s}Escrowed`] = false;
+          }
+          tx.update(ref, upd);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async cancelTrade(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const p = await readProfile(tx, acc.uid);
+          const s = sideOf(t, acc.uid);
+          if (t.status !== 'pending' && t.status !== 'open') throw new Error('이미 확정되어 취소할 수 없다');
+          const upd: Record<string, unknown> = { status: 'cancelled' };
+          let next: Profile | null = null;
+          if (t[`${s}Escrowed`]) {
+            next = { ...p, gold: p.gold + t[`${s}Gold`], stash: withIds(p.stash, t[`${s}Items`]) };
+            writeProfile(tx, acc.uid, next);
+            upd[`${s}Escrowed`] = false;
+          }
+          tx.update(ref, upd);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async settleTrade(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const s = sideOf(t, acc.uid);
+          const o = other(s);
+          if (t.status === 'locked' && !t[`${s}Claimed`]) {
+            // 양쪽이 확정했다: 상대가 맡긴 물건과 골드를 내 창고로
+            const p = await readProfile(tx, acc.uid);
+            const next: Profile = { ...p, gold: p.gold + t[`${o}Gold`], stash: withIds(p.stash, t[`${o}Items`]) };
+            writeProfile(tx, acc.uid, next);
+            tx.update(ref, { [`${s}Claimed`]: true, ...(t[`${o}Claimed`] ? { status: 'done' } : {}) });
+            return next;
+          }
+          if (t.status === 'cancelled' && t[`${s}Escrowed`]) {
+            // 취소된 거래: 내가 맡긴 것을 돌려받는다
+            const p = await readProfile(tx, acc.uid);
+            const next: Profile = { ...p, gold: p.gold + t[`${s}Gold`], stash: withIds(p.stash, t[`${s}Items`]) };
+            writeProfile(tx, acc.uid, next);
+            tx.update(ref, { [`${s}Escrowed`]: false });
+            return next;
+          }
+          return null;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  };
+  return api;
+}

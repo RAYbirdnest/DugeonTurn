@@ -8,6 +8,7 @@ import { bagCount } from '../sim/inventory';
 import type { CombatFx, Encounter, GameState, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
+import { drawFaceFrame, drawHeroFace } from './portrait';
 
 export interface Popup {
   text: string;
@@ -23,7 +24,6 @@ export interface CombatView {
   /** 실제 시각(ms) */
   realMs: number;
   popups: readonly Popup[];
-  logLines: readonly string[];
   /** 연속 터치에서 지금까지 판정된 박자 */
   beatGrades: readonly Grade[];
   /** 최근 전투 연출 (born: 실제 시각 ms) */
@@ -68,14 +68,12 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   // 페이즈와 붕괴 시간은 전투 중에도 항상 보인다
   const pad = 12 * L.s;
   drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
-  drawInfo(ctx, L, state, enc);
-  drawLog(ctx, L, view.logLines);
   drawDistance(ctx, L, state, enc);
   // 맞으면 내 초상화가 흔들린다
   const heroAge = lastHeroHit === null ? 9999 : now - lastHeroHit.born;
   ctx.save();
   if (heroAge < 260) ctx.translate(Math.sin(heroAge / 18) * 7 * (1 - heroAge / 260), 0);
-  drawPortrait(ctx, L, state, now);
+  drawPortrait(ctx, L, state, view);
   ctx.restore();
   drawActions(ctx, L, state, enc, view);
   drawButtons(ctx, L, state, enc, view);
@@ -262,6 +260,8 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const members: Monster[] = [leader, ...enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive)];
   const tail = members.length > 1 ? `  ·  무리 ${members.length}마리` : '';
   text(ctx, `${def.name}${tail}`, r.x + 10 * s, r.y + 6 * s, 15 * s, '#f0e8ff', 'left', true);
+  // 상대 특징은 한 줄로만 (사거리 · 방어 숙련도)
+  text(ctx, `사거리 ${def.minRange}~${def.maxRange} · 방어 ${effectiveGuard(state, leader)}%`, r.x + r.w - 10 * s, r.y + 8 * s, 11 * s, '#a9a6c2', 'right');
   // 몹 수만큼 칸을 나눈 체력 바 (칸 폭은 각자의 최대 체력 비례)
   const bx = r.x + 10 * s;
   const bw = r.w - 20 * s;
@@ -282,39 +282,6 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   bar(ctx, bx + half + 40 * s, ly, half - 30 * s, 7 * s, leader.combatGauge / GAUGE_MAX, '#8b84c9');
 }
 
-function drawInfo(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter): void {
-  const r = L.info;
-  const s = L.s;
-  panel(ctx, r, 0.55);
-  const leader = state.monsters[enc.leaderId];
-  const def = MONSTERS[leader.kind];
-  const guard = effectiveGuard(state, leader);
-  const diff = def.difficulty >= 30 ? '어려움' : def.difficulty >= 15 ? '보통' : '쉬움';
-  const lines = [
-    `등급  일반`,
-    `특성  ${def.traits.join(' · ')}`,
-    `사거리  ${def.minRange}~${def.maxRange}`,
-    `방어 숙련도  ${guard}% (기본 ${def.guardPct}%)`,
-    `체간  ${leader.poise} / ${leader.maxPoise}`,
-    `대응 난이도  ${diff}`,
-    `후위  ${enc.followerIds.length}마리`,
-  ];
-  text(ctx, '상대 정보', r.x + 10 * s, r.y + 8 * s, 14 * s, '#f0e8ff', 'left', true);
-  lines.forEach((ln, i) => text(ctx, ln, r.x + 10 * s, r.y + (32 + i * 22) * s, 12 * s, '#cfcbe0'));
-}
-
-function drawLog(ctx: CanvasRenderingContext2D, L: CombatLayout, lines: readonly string[]): void {
-  const r = L.log;
-  const s = L.s;
-  panel(ctx, r, 0.35, 'rgba(255,255,255,0.06)');
-  const lh = 18 * s;
-  const n = Math.max(1, Math.floor((r.h - 8 * s) / lh));
-  lines.slice(-n).forEach((ln, i, arr) => {
-    const alpha = 0.45 + (0.55 * (i + 1)) / arr.length;
-    text(ctx, ln, r.x + 8 * s, r.y + 6 * s + i * lh, 12 * s, `rgba(232,230,242,${alpha})`);
-  });
-}
-
 function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter): void {
   const r = L.distance;
   const s = L.s;
@@ -330,30 +297,28 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   }
 }
 
-function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, now: number): void {
+/** 내 얼굴(둠 상태 얼굴처럼 체력에 따라 피범벅이 된다) + 체력 막대 + 행동 게이지. 글자 정보는 두지 않는다 */
+function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, view: CombatView): void {
   const r = L.portrait;
   const s = L.s;
   const h = state.hero;
-  const cls = CLASSES[h.classId];
   const ready = heroReady(h);
-  panel(ctx, r, 0.7, ready ? `rgba(255,210,74,${0.5 + 0.4 * Math.sin(now / 140)})` : 'rgba(255,255,255,0.12)');
-  const av = r.h - 16 * s;
-  ctx.fillStyle = cls.color;
-  ctx.fillRect(r.x + 8 * s, r.y + 8 * s, av, av);
-  text(ctx, cls.short, r.x + 8 * s + av / 2, r.y + 8 * s + av / 2, av * 0.5, 'rgba(255,255,255,0.9)', 'center', true, 'middle');
-  const x = r.x + av + 18 * s;
-  const bw = r.w - av - 28 * s;
-  text(ctx, cls.name, x, r.y + 8 * s, 15 * s, '#f0e8ff', 'left', true);
-  text(ctx, `${h.hp} / ${h.maxHp}`, x + bw, r.y + 10 * s, 12 * s, '#f0b0b0', 'right');
-  bar(ctx, x, r.y + 30 * s, bw, 11 * s, h.hp / h.maxHp, '#4fbf6f');
-  text(ctx, ready ? '행동!' : '행동', x, r.y + 46 * s, 10 * s, ready ? '#ffd24a' : '#a9a6c2', 'left', ready);
-  bar(ctx, x + 28 * s, r.y + 48 * s, bw - 28 * s, 7 * s, h.combatGauge / GAUGE_MAX, ready ? '#ffd24a' : '#5aa0ff');
-  if (UI.compact) return; // 작은 화면은 체력·게이지만
-  const st = h.stats;
-  text(ctx, `민첩 ${st.agi} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit}`, x, r.y + 66 * s, 11 * s, '#cfcbe0');
-  const wpn = currentWeapon(h);
-  text(ctx, `무기 ${wpn.name} (사거리 ${wpn.minRange}~${wpn.maxRange})`, x, r.y + 84 * s, 11 * s, '#cfcbe0');
-  text(ctx, `방어도 ${h.gear.armor} (-${h.gear.armorPct}%) · 장비 코스트 ${h.gear.equipCost}`, x, r.y + 102 * s, 11 * s, '#9d99b5');
+  const now = view.realMs;
+  panel(ctx, r, 0.75, ready ? `rgba(255,210,74,${0.5 + 0.4 * Math.sin(now / 140)})` : 'rgba(255,255,255,0.12)');
+  const pad = 6 * s;
+  const face = { x: r.x + pad, y: r.y + pad, w: r.h - pad * 2, h: r.h - pad * 2 };
+  drawFaceFrame(ctx, face, h.hp, h.maxHp, now);
+  const hurt = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
+  const heal = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'heal');
+  drawHeroFace(ctx, face, { hp: h.hp, maxHp: h.maxHp, hurtAge: hurt === null ? 9999 : now - hurt.born, healAge: heal === null ? 9999 : now - heal.born, now });
+  const x = face.x + face.w + 10 * s;
+  const bw = r.x + r.w - pad - x;
+  // 체력: 굵은 막대 + 숫자 (둠처럼 숫자만 크게)
+  const hpRatio = h.hp / Math.max(1, h.maxHp);
+  const hpColor = hpRatio > 0.6 ? '#4fbf6f' : hpRatio > 0.3 ? '#e0b040' : '#e04a4a';
+  text(ctx, `${h.hp}`, x, r.y + pad, 22 * s, hpColor, 'left', true);
+  bar(ctx, x, r.y + r.h * 0.48, bw, 12 * s, hpRatio, hpColor);
+  bar(ctx, x, r.y + r.h * 0.48 + 18 * s, bw, 8 * s, h.combatGauge / GAUGE_MAX, ready ? '#ffd24a' : '#5aa0ff');
 }
 
 /** 행동 버튼 4개: 게이지가 차면 쓸 수 있는 버튼이 금색으로 빛나고, 덜 찼으면 아래에서 차오르는 게이지가 보인다 */
@@ -406,14 +371,6 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
       }
     }
   });
-  // 지금 상황 한 줄
-  const top = Math.min(...L.actions.map((r) => r.y));
-  const left = Math.min(...L.actions.map((r) => r.x));
-  const msg = ready ? '▶ 내 차례: 행동을 고르세요' : `행동 게이지 ${Math.floor((h.combatGauge / GAUGE_MAX) * 100)}%  ·  다 차면 직접 고른다`;
-  // 작은 화면은 행동 버튼 위가 후퇴 버튼이라 내 초상화 위에 띄운다
-  const tx = UI.compact ? L.portrait.x : left;
-  const ty = UI.compact ? L.portrait.y - 20 : top - 18 * s;
-  text(ctx, msg, tx, ty, (ready ? 13 : 11) * s, ready ? `rgba(255,210,74,${0.6 + 0.4 * pulse})` : '#9d99b5', 'left', ready);
 }
 
 function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
@@ -523,19 +480,22 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
     ctx.restore();
   }
 
+  // 무엇을 해야 하는지만 짧게 (키 안내는 키보드 화면에서만)
+  const key = (k: string): string => (UI.touch ? '' : `  (${k})`);
   const label =
     c.type === 'swap'
-      ? '스왑!  (E 또는 스왑 버튼)'
+      ? `스왑!${key('E')}`
       : c.type === 'swipe'
         ? c.dir === 'left'
-          ? '← 왼쪽으로 드래그  (A / ←)'
-          : '오른쪽으로 드래그 →  (D / →)'
+          ? `← 왼쪽으로 긋기${key('A / ←')}`
+          : `오른쪽으로 긋기 →${key('D / →')}`
         : c.type === 'multi'
-          ? `박자에 맞춰 연속 터치 ×${c.beats}  (Space)`
+          ? `박자마다 터치 ×${c.beats}${key('Space')}`
           : c.type === 'parry'
-            ? '받아치기!  타이밍에 터치 (Space)'
-            : '지원 공격 · 터치 (Space)';
-  text(ctx, label, cx, cy - R0 * 3.6, 18 * s, color, 'center', true);
+            ? `받아치기! 타이밍에 터치${key('Space')}`
+            : `지원 공격 · 터치${key('Space')}`;
+  // 위쪽 체력 막대와 겹치지 않게 그 아래로 내린다
+  text(ctx, label, cx, Math.max(L.topBar.y + L.topBar.h + 8 * s, cy - R0 * 3.6), 18 * s, color, 'center', true);
   text(ctx, c.name, cx, cy + R0 + (c.type === 'multi' ? 38 : 14) * s, 13 * s, '#e8e6f2', 'center');
   const waiting = enc.checks.filter((x) => x.grade === null).length - 1;
   if (waiting > 0) text(ctx, `대기 ${waiting}`, cx + R0 * 1.4, cy - R0, 12 * s, '#cfcbe0', 'left');

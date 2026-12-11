@@ -1,5 +1,5 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
-import { BAG_COLS, BAG_ROWS, ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, POCKET_COLS, POCKET_ROWS, TICK_MS, TILE_WALL } from '../sim/constants';
+import { BAG_COLS, BAG_ROWS, ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, TICK_MS, TILE_WALL } from '../sim/constants';
 import { CLASSES, MONSTERS, WEAPONS } from '../sim/data';
 import { bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
@@ -7,21 +7,18 @@ import type { Dir, GameState, Item } from '../sim/types';
 import { isVisible } from '../sim/vision';
 import { exploreLayout, FONT, fontPx, UI, type DPad, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
+import { drawFaceFrame, drawHeroFace } from './portrait';
 
 const TS = 32; // 타일 한 칸의 화면 크기(px)
 
 export interface ExploreInfo {
-  /** 최근 알림 (오래된 것부터) */
-  feed: readonly string[];
   seed: number;
+  /** 마지막으로 체력이 줄었을/늘었을 때 (실제 시각 ms, 얼굴 표정용) */
+  hurtAt: number;
+  healAt: number;
   realMs: number;
   /** 방향 패드에서 누르고 있는 방향 (터치) */
   padDir: Dir | null;
-}
-
-/** 한 칸에 걸리는 평균 시간 (남은 게이지가 다음 칸으로 넘어가므로 나눗셈 그대로) */
-function secondsPerAction(fill: number): string {
-  return ((GAUGE_MAX / fill) * (TICK_MS / 1000)).toFixed(2);
 }
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false): void {
@@ -111,6 +108,24 @@ function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null): v
     ctx.textBaseline = 'middle';
     ctx.fillText(a.arrow, a.x + k / 2, a.y + k / 2 + 1);
   }
+}
+
+/** 왼쪽 위: 얼굴 + 체력(숫자·막대) + 스테미너 막대 */
+function drawHeroHud(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo): void {
+  const hero = state.hero;
+  const size = UI.compact ? 64 : 84;
+  const face = { x: 10, y: 10, w: size, h: size };
+  const barW = UI.compact ? 120 : 150;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(4, 4, size + barW + 22, size + 12);
+  drawFaceFrame(ctx, face, hero.hp, hero.maxHp, info.realMs);
+  drawHeroFace(ctx, face, { hp: hero.hp, maxHp: hero.maxHp, hurtAge: info.realMs - info.hurtAt, healAge: info.realMs - info.healAt, now: info.realMs });
+  const x = face.x + size + 8;
+  const ratio = hero.hp / Math.max(1, hero.maxHp);
+  const color = ratio > 0.6 ? '#4fbf6f' : ratio > 0.3 ? '#e0b040' : '#e04a4a';
+  text(ctx, `${hero.hp}`, x, face.y + 2, UI.compact ? 20 : 24, color, 'left', true);
+  drawBar(ctx, x, face.y + size * 0.5, barW, ratio, color, 10);
+  drawBar(ctx, x, face.y + size * 0.5 + 16, barW, hero.stamina / hero.derived.staminaMax, hero.winded ? '#ff9a4a' : '#ffd24a', 6);
 }
 
 function valueOf(items: readonly Item[]): number {
@@ -243,29 +258,22 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   drawBar(ctx, px - TS * 0.35, py + TS * 0.42 + 6, TS * 0.7, hero.stamina / hero.derived.staminaMax, hero.winded ? '#ff9a4a' : '#ffd24a', 3);
   if (hero.sprint) text(ctx, hero.winded ? '숨참' : '달리기', px, py - TS * 0.95, 11, hero.winded ? '#ff9a4a' : '#ffd24a', 'center', true);
 
-  // HUD
-  const alive = state.monsters.filter((m) => m.alive).length;
-  const wpn = WEAPONS[hero.weapons[hero.weaponIdx]];
-  const bagItems = state.bag.map((e) => e.item);
-  const lines = [
-    `${cls.name}  ·  체력 ${hero.hp} / ${hero.maxHp}  ·  방어도 ${hero.gear.armor}`,
-    `탐지력 ${hero.stats.det} → 한 칸 ${secondsPerAction(hero.derived.moveFill)}초 · 달리기 ${hero.sprint ? (hero.winded ? '숨참' : '켬 (2칸)') : '끔'}${UI.touch ? '' : ' (Shift)'}`,
-    `스테미너 ${Math.floor(hero.stamina / 10)}/${Math.floor(hero.derived.staminaMax / 10)} (민첩 ${hero.stats.agi})`,
-    `가방 ${usedCells(state.bag)}/${BAG_COLS * BAG_ROWS}칸 · 주머니 ${usedCells(state.pocket)}/${POCKET_COLS * POCKET_ROWS} · 가치 ${valueOf(bagItems)}`,
-    `무기 ${wpn.name}  ·  물약 ${bagCount(state, 'potion')}${bagCount(state, 'axe') > 0 ? `  ·  손도끼 ${bagCount(state, 'axe')}` : ''}`,
-    `${state.currentRoom >= 0 ? `방 ${state.currentRoom + 1}` : '복도'}  ·  몬스터 ${alive}마리  ·  시드 ${info.seed}`,
-  ];
-  if (hero.encounterImmune > 0) lines.push(`도주 중 ${((hero.encounterImmune * TICK_MS) / 1000).toFixed(1)}초`);
-  // 작은 화면에서는 줄 간격과 폭을 줄이고, 시드 줄은 뺀다
-  const hudLines = UI.compact ? lines.filter((_, i) => i !== 5 && i !== 1) : lines;
-  const lh = UI.compact ? 18 : 20;
-  const hudW = UI.compact ? Math.min(300, w * 0.36) : 330;
-  ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(8, 8, hudW, hudLines.length * lh + 12);
-  hudLines.forEach((line, i) => text(ctx, line, 16, 14 + i * lh, UI.compact ? 12 : 13, '#e8e6f2'));
+  // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대
+  drawHeroHud(ctx, state, info);
 
   const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
-  drawPhaseBadge(ctx, { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 }, 14, state, info.realMs);
+  const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };
+  drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  // 열린 탈출구가 있으면 배지 옆에 초록 표시 (위치는 지도에서 대략)
+  const open = state.exits.filter((e) => e.open).length;
+  if (open > 0) {
+    const pill = { x: badge.x + badge.w + 6, y: badge.y, w: 92, h: badge.h };
+    ctx.fillStyle = `rgba(30,90,50,${0.75 + 0.2 * Math.sin(info.realMs / 300)})`;
+    ctx.beginPath();
+    ctx.roundRect(pill.x, pill.y, pill.w, pill.h, 8);
+    ctx.fill();
+    text(ctx, `탈출구 ${open}`, pill.x + pill.w / 2, pill.y + 8, 13, '#c8ffd8', 'center', true);
+  }
   const L = exploreLayout(w, h);
   if (L.dpad !== null && L.potion !== null && L.swap !== null) {
     drawDPad(ctx, L.dpad, info.padDir);
@@ -285,7 +293,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const by = h * 0.68;
     ctx.fillStyle = 'rgba(0,0,0,0.7)';
     ctx.fillRect(w / 2 - bw / 2 - 10, by - 30, bw + 20, 56);
-    text(ctx, `탈출 중  ${((state.extract.progress * TICK_MS) / 1000).toFixed(1)} / ${(EXTRACT_TICKS * TICK_MS) / 1000}초  ·  움직이면 취소`, w / 2, by - 24, 14, '#d8c8ff', 'center', true);
+    text(ctx, `탈출 ${(((EXTRACT_TICKS - state.extract.progress) * TICK_MS) / 1000).toFixed(1)}초`, w / 2, by - 24, 14, '#d8c8ff', 'center', true);
     drawBar(ctx, w / 2 - bw / 2, by, bw, state.extract.progress / EXTRACT_TICKS, '#8a5cff', 12);
   }
 
@@ -293,13 +301,6 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     text(ctx, '이동: WASD / 방향키 (누르고 있기) · 마우스: 화면을 누르고 있기 · Shift: 달리기 · 1: 물약 · E: 무기 교체 · M: 지도 · B: 가방', w / 2, h - 26, 12, 'rgba(255,255,255,0.55)', 'center');
     text(ctx, '상자·시체 위에 서면 루팅 창이 열린다 · 탈출구 위에서 15초를 버티면 탈출 · 주황색 방은 곧 무너진다', w / 2, h - 44, 12, 'rgba(255,255,255,0.4)', 'center');
   }
-  // 터치 화면에서는 패드와 버튼 사이 가운데 아래에 알림을 띄운다
-  const feed = info.feed.slice(UI.compact ? -3 : -4);
-  const feedBottom = UI.touch ? h - 24 : h - 72;
-  feed.forEach((ln, i) => {
-    const fromEnd = feed.length - 1 - i;
-    text(ctx, ln, w / 2, feedBottom - fromEnd * 20, fromEnd === 0 ? 15 : 13, fromEnd === 0 ? '#ffe9a8' : 'rgba(255,233,168,0.6)', 'center', fromEnd === 0);
-  });
 }
 
 // ---- 종료 ------------------------------------------------------------------

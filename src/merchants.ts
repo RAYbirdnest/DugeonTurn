@@ -4,7 +4,7 @@
 // 입고는 판이 끝날 때마다 바뀐다. 지금은 브라우저에서 굴리고, Firebase 연동 후에는 서버가 정한다.
 import type { ItemId, MonsterKind } from './sim/data';
 import { MONSTERS } from './sim/data';
-import { baseIdsWhere, ITEM_BASES, itemValue, RARITIES, rollItemOf, type LootCtx } from './sim/items';
+import { baseIdsWhere, isPlayableBase, ITEM_BASES, itemValue, RARITIES, rollItemOf, type LootCtx } from './sim/items';
 import type { Item, Rarity } from './sim/types';
 
 export type MerchantId = 'potion' | 'weapon' | 'armor';
@@ -30,8 +30,8 @@ export interface MerchantDef {
   quests: readonly QuestDef[];
 }
 
-const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon');
-const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable');
+const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b));
+const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && isPlayableBase(b));
 
 export const MERCHANTS: Record<MerchantId, MerchantDef> = {
   potion: {

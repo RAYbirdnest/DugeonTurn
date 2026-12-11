@@ -1,0 +1,79 @@
+rules_version = '2';
+
+// DungeonTurn Firestore 보안 규칙 (무료 요금제용: 서버 함수 없이 클라이언트가 트랜잭션으로 처리)
+// 막는 것: 남의 프로필 읽기·쓰기, 남의 매물 가로채기·조작, 거래에서 상대 칸 고치기
+// 못 막는 것: 조작된 클라이언트가 자기 프로필(골드·창고)을 고치는 것 → 정식 서비스 전에 Cloud Functions로 옮긴다
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function me() {
+      return request.auth.uid;
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // 내 프로필: 본인만
+    match /users/{uid} {
+      allow read, write: if signedIn() && me() == uid
+        && (request.method == 'get' || request.resource.data.keys().hasOnly(['profile', 'updatedAt']));
+    }
+
+    // 공개 정보: 이름과 거래 코드 (로그인한 사람은 누구나 읽기, 쓰기는 본인만)
+    match /players/{uid} {
+      allow read: if signedIn();
+      allow write: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['name', 'code', 'updatedAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 24
+        && request.resource.data.code is string && request.resource.data.code.size() == 6;
+    }
+
+    // 경매장 매물
+    match /listings/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.sellerUid == me()
+        && request.resource.data.status == 'open'
+        && request.resource.data.price is int
+        && request.resource.data.price > 0 && request.resource.data.price <= 1000000
+        && request.resource.data.buyerUid == null
+        && request.resource.data.collected == false;
+      allow update: if signedIn() && (
+        // 구매: 열린 매물을 판매자가 아닌 사람이 산다
+        (resource.data.status == 'open' && resource.data.sellerUid != me()
+          && request.resource.data.status == 'sold' && request.resource.data.buyerUid == me()
+          && changed().hasOnly(['status', 'buyerUid', 'buyerName', 'soldAt']))
+        // 내리기: 판매자만, 열려 있을 때만
+        || (resource.data.status == 'open' && resource.data.sellerUid == me()
+          && request.resource.data.status == 'cancelled'
+          && changed().hasOnly(['status']))
+        // 대금 받기: 판매자만, 한 번만
+        || (resource.data.status == 'sold' && resource.data.sellerUid == me()
+          && resource.data.collected == false && request.resource.data.collected == true
+          && changed().hasOnly(['collected']))
+      );
+      allow delete: if false;
+    }
+
+    // 1:1 거래: 두 사람만 읽고 쓴다. 각자 자기 칸만 고치고, 상대의 '확정'은 풀기만 할 수 있다
+    match /trades/{id} {
+      allow read: if signedIn() && (me() == resource.data.a || me() == resource.data.b);
+      allow create: if signedIn()
+        && request.resource.data.a == me() && request.resource.data.b != me()
+        && request.resource.data.status == 'pending';
+      allow update: if signedIn()
+        && request.resource.data.a == resource.data.a && request.resource.data.b == resource.data.b
+        && (
+          (me() == resource.data.a
+            && changed().hasOnly(['aItems', 'aGold', 'aEscrowed', 'aLocked', 'aClaimed', 'bLocked', 'status'])
+            && (!('bLocked' in changed()) || request.resource.data.bLocked == false))
+          || (me() == resource.data.b
+            && changed().hasOnly(['bItems', 'bGold', 'bEscrowed', 'bLocked', 'bClaimed', 'aLocked', 'status'])
+            && (!('aLocked' in changed()) || request.resource.data.aLocked == false))
+        );
+      allow delete: if false;
+    }
+  }
+}

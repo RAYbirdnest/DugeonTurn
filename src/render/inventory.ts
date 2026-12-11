@@ -6,6 +6,8 @@ import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
 import {
   accessibleContainer,
   bagCount,
+  SORT_LABEL,
+  type SortMode,
   EQUIP_SLOT_LABEL,
   EQUIP_SLOTS,
   entryDims,
@@ -87,6 +89,8 @@ export interface InvUi {
   popup: boolean;
   /** 이 시각이 되면 팝업을 연다 (더블탭을 기다리는 중) */
   popupAt: number;
+  /** 창고를 마지막으로 정렬한 기준 (버튼을 누를 때마다 다음 기준으로) */
+  sortMode: SortMode | null;
   lastTap: { key: string; t: number } | null;
 }
 
@@ -105,6 +109,7 @@ export function createInvUi(): InvUi {
     view: 'bag',
     popup: false,
     popupAt: 0,
+    sortMode: null,
     lastTap: null,
   };
 }
@@ -137,6 +142,8 @@ export interface InvLayout {
   close: Rect;
   container: Rect;
   takeAll: Rect;
+  /** 창고 정렬 버튼 (로비) */
+  sort: Rect;
   pagePrev: Rect;
   pageNext: Rect;
   rowsPerPage: number;
@@ -215,7 +222,8 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip')
     summary,
     close,
     container,
-    takeAll: { x: container.x + container.w - 6 - 118, y: container.y + 5, w: 118, h: MIN_TOUCH },
+    takeAll: { x: container.x + container.w - 6 - 100, y: container.y + 5, w: 100, h: MIN_TOUCH },
+    sort: { x: container.x + container.w - 6 - 100 - 6 - 88, y: container.y + 5, w: 88, h: MIN_TOUCH },
     pagePrev: { x: container.x + 6, y: container.y + container.h - 6 - MIN_TOUCH, w: 64, h: MIN_TOUCH },
     pageNext: { x: container.x + container.w - 6 - 64, y: container.y + container.h - 6 - MIN_TOUCH, w: 64, h: MIN_TOUCH },
     rowsPerPage,
@@ -276,6 +284,7 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
     close: { x: w - pad - 46 * s, y: top + pad, w: 46 * s, h: 32 * s },
     container,
     takeAll: { x: container.x + container.w - 118 * s, y: container.y + 6 * s, w: 110 * s, h: 28 * s },
+    sort: { x: container.x + container.w - 118 * s - 98 * s, y: container.y + 6 * s, w: 92 * s, h: 28 * s },
     pagePrev: { x: container.x + 8 * s, y: container.y + container.h - 34 * s, w: 70 * s, h: 28 * s },
     pageNext: { x: container.x + container.w - 78 * s, y: container.y + container.h - 34 * s, w: 70 * s, h: 28 * s },
     rowsPerPage,
@@ -651,8 +660,11 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
     text(ctx, '상자나 시체 위에 서면 여기에 내용물이 나온다', r.x + r.w / 2, r.y + 42 * s, 11 * s, '#6f6b88', 'center');
     return;
   }
-  text(ctx, c.label, r.x + 10 * s, r.y + 12 * s, 14 * s, '#f0e8ff', 'left', true);
+  const isStash = c.kind === 'stash';
+  // 작은 화면의 창고는 탭 이름이 이미 '창고'라 제목 대신 정렬 버튼을 둔다
+  if (!(L.compact && isStash)) text(ctx, c.label, r.x + 10 * s, r.y + 12 * s, 14 * s, '#f0e8ff', 'left', true);
   if (c.items.length > 0) drawButton(ctx, L.takeAll, state.phase === 'lobby' ? '모두 꺼내기' : '모두 가져가기', s);
+  if (isStash && c.items.length > 1) drawButton(ctx, L.sort, ui.sortMode === null ? '정렬' : `정렬: ${SORT_LABEL[ui.sortMode]}`, s);
   if (c.items.length === 0) {
     text(ctx, '비어 있다', r.x + r.w / 2, r.y + 60 * s, 13 * s, '#8d89a5', 'center');
     return;
@@ -922,6 +934,7 @@ export function drawFx(ctx: CanvasRenderingContext2D, w: number, h: number, ui: 
 export type InvHit =
   | { kind: 'close' }
   | { kind: 'takeAll' }
+  | { kind: 'sort' }
   | { kind: 'page'; delta: number }
   | { kind: 'select'; sel: InvSel }
   | { kind: 'action'; index: number }
@@ -948,6 +961,7 @@ export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, 
   const c = accessibleContainer(state);
   if (c !== undefined && c.items.length > 0) {
     if (inRect(L.takeAll, x, y)) return { kind: 'takeAll' };
+    if (c.kind === 'stash' && c.items.length > 1 && inRect(L.sort, x, y)) return { kind: 'sort' };
     if (inRect(L.pagePrev, x, y)) return { kind: 'page', delta: -1 };
     if (inRect(L.pageNext, x, y)) return { kind: 'page', delta: 1 };
     const start = ui.page * L.rowsPerPage;

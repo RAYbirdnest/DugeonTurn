@@ -1,5 +1,8 @@
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
-import { emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, type Profile } from './profile';
+import type { Account, Listing, OnlineApi, Trade } from './online/online';
+import { emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, setProfileSaveHook, type Profile } from './profile';
+import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
+import { askText, isAsking } from './ui/prompt';
 import { ACTION_ORDER, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
@@ -14,7 +17,7 @@ import {
   updateReveal,
   type InvUi,
 } from './render/inventory';
-import { combatLayout, dpadDir, exploreLayout, inRect, UI } from './render/layout';
+import { combatLayout, dpadDir, exploreLayout, fullscreenButton, inRect, UI } from './render/layout';
 import {
   createMerchUi,
   drawClassTab,
@@ -31,11 +34,11 @@ import {
   type MerchUi,
 } from './render/lobby';
 import { affinityLevel, currentQuest, levelPerk, MERCHANT_IDS, MERCHANTS, questDone, rollStock, type MerchantId } from './merchants';
-import { drawMap } from './render/overlays';
+import { drawFullscreenButton, drawHint, drawMap } from './render/overlays';
 import { drawEndOverlay, drawExplore } from './render/render';
 import { TICK_MS } from './sim/constants';
-import { CLASS_IDS, type ClassId, type Grade, type ItemId } from './sim/data';
-import { accessibleContainer, pushStacked } from './sim/inventory';
+import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId, type Grade, type ItemId } from './sim/data';
+import { accessibleContainer, pushStacked, SORT_MODES, sortItems } from './sim/inventory';
 import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem } from './sim/items';
 import { applyLobbyCmd, createGame, enterDungeon, step } from './sim/sim';
 import type { Check, Cmd, Dir, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
@@ -91,14 +94,15 @@ let finalized = false;
 // 서버 검증에 쓸 입력 로그 (지금은 쌓기만 한다)
 let inputLog: InputLogEntry[] = [];
 const pending: Exclude<Cmd, null>[] = [];
-let logLines: string[] = [];
 let popups: Popup[] = [];
 /** 전투 연출 (피해 숫자·번쩍임·기술 이름) */
 let combatFx: FxView[] = [];
 /** 방금 누른 행동 버튼 */
 let pressedAction: { index: number; at: number } | null = null;
-/** 탐험 화면 알림 */
-let feed: { text: string; until: number }[] = [];
+/** 얼굴 표정용: 마지막으로 체력이 줄었을/늘었을 때 */
+let hurtAt = -99999;
+let healAt = -99999;
+let lastHp = -1;
 let mapOpen = false;
 let invOpen = false;
 let inv: InvUi = createInvUi();
@@ -131,7 +135,6 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   lobbyTab = tab;
   inputLog = [];
   pending.length = 0;
-  logLines = [];
   popups = [];
   combatFx = [];
   pressedAction = null;
@@ -140,7 +143,9 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   pointer = null;
   pad = null;
   primaryId = null;
-  feed = [];
+  hurtAt = -99999;
+  healAt = -99999;
+  lastHp = -1;
   mapOpen = false;
   invOpen = false;
   inv = createInvUi();
@@ -451,6 +456,18 @@ function onInventoryDown(x: number, y: number, touch: boolean): void {
     case 'takeAll':
       for (const cmd of takeAllCmds(state, inv)) invCmd(cmd);
       return;
+    case 'sort': {
+      // 누를 때마다 종류 → 등급 → 가치 순으로 기준을 바꿔 정렬한다
+      const stash = accessibleContainer(state);
+      if (stash === undefined || stash.kind !== 'stash') return;
+      const next = SORT_MODES[(inv.sortMode === null ? -1 : SORT_MODES.indexOf(inv.sortMode)) + 1] ?? SORT_MODES[0];
+      inv.sortMode = next;
+      stash.items = sortItems(stash.items, next);
+      inv.page = 0;
+      inv.sel = null;
+      saveLobby();
+      return;
+    }
     case 'page':
       inv.page = Math.max(0, inv.page + hit.delta);
       return;
@@ -506,6 +523,7 @@ function inventoryActive(): boolean {
 }
 
 window.addEventListener('keydown', (e) => {
+  if (isAsking()) return; // 입력 창이 떠 있으면 게임 키를 쓰지 않는다
   if (isLobby()) {
     if (e.code === 'Enter') startRun();
     if (e.code === 'Digit1') lobbyTab = 'class';
@@ -601,13 +619,55 @@ window.addEventListener('keyup', (e) => {
   if (i >= 0) held.splice(i, 1);
 });
 
+// ---- 전체화면 ----------------------------------------------------------------
+
+/** 화면 위쪽 짧은 안내 */
+let hint: { text: string; until: number } | null = null;
+
+function showHint(text: string, ms = 3500): void {
+  hint = { text, until: performance.now() + ms };
+}
+
+function isFullscreen(): boolean {
+  const d = document as Document & { webkitFullscreenElement?: Element | null };
+  return (document.fullscreenElement ?? d.webkitFullscreenElement ?? null) !== null;
+}
+
+/** 브라우저 주소창·탭을 숨기고 게임만 꽉 채운다. 휴대폰은 가로로 고정까지 시도한다 */
+function toggleFullscreen(): void {
+  const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+  const d = document as Document & { webkitExitFullscreen?: () => void };
+  if (isFullscreen()) {
+    if (document.exitFullscreen !== undefined) void document.exitFullscreen().catch(() => undefined);
+    else d.webkitExitFullscreen?.();
+    return;
+  }
+  if (el.requestFullscreen !== undefined) {
+    el.requestFullscreen({ navigationUI: 'hide' })
+      .then(() => {
+        const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+        if (UI.touch && o.lock !== undefined) o.lock('landscape').catch(() => undefined);
+      })
+      .catch(() => showHint('전체화면을 쓸 수 없는 브라우저예요. 공유 → 홈 화면에 추가로 앱처럼 열어 주세요'));
+    return;
+  }
+  if (el.webkitRequestFullscreen !== undefined) {
+    el.webkitRequestFullscreen();
+    return;
+  }
+  // 아이폰 사파리는 웹 페이지 전체화면을 막아 둔다: 홈 화면에 추가하면 전체화면 앱으로 열린다
+  showHint('아이폰은 공유 → 홈 화면에 추가로 열면 전체화면이 됩니다', 5000);
+}
+
 function onLobbyDown(x: number, y: number, touch: boolean): void {
   const chrome = hitLobbyChrome(cssW, cssH, x, y);
   if (chrome !== null) {
     if (chrome.kind === 'enter') startRun();
+    else if (chrome.kind === 'fullscreen') toggleFullscreen();
     else {
       lobbyTab = chrome.tab;
       closePopup(inv);
+      if (chrome.tab === 'trade' && account !== null) void refreshListings();
     }
     return;
   }
@@ -658,6 +718,9 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       }
       return;
     }
+    case 'trade':
+      onTradeDown(x, y);
+      return;
     case 'social':
       return;
   }
@@ -689,6 +752,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (state.phase === 'combat') {
+    if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
     // 버튼이 아닌 곳은 어디든 탭 (받아치기·다단 히트), 끌면 범위 공격 대응
     const L = combatLayout(cssW, cssH);
     for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
@@ -708,6 +772,7 @@ canvas.addEventListener('pointerdown', (e) => {
     mapOpen = false;
     return;
   }
+  if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
   const L = exploreLayout(cssW, cssH);
   if (inRect(L.map, x, y)) {
     mapOpen = true;
@@ -798,15 +863,11 @@ function addPopup(text: string, sub: string, color: string, ms: number): void {
   popups.push({ text, sub, color, born: now, until: now + ms });
 }
 
-const FEED_TYPES: readonly string[] = ['room', 'victory', 'retreat', 'item', 'swap', 'loot', 'inventory', 'phase', 'collapse', 'exit', 'extract', 'escaped'];
-
 function handleEvent(ev: GameEvent): void {
   if (ev.fx !== undefined) {
     combatFx.push({ ...ev.fx, born: performance.now() });
     if (combatFx.length > 24) combatFx.shift();
   }
-  logLines.push(ev.text);
-  if (logLines.length > 40) logLines.shift();
   switch (ev.type) {
     case 'checkResolved':
       if (ev.grade !== undefined) {
@@ -823,7 +884,6 @@ function handleEvent(ev: GameEvent): void {
       mapOpen = false;
       invOpen = false;
       inv.drag = null;
-      logLines = [ev.text];
       break;
     case 'container':
       // 상자·시체 위에 서면 루팅 창이 열린다
@@ -841,10 +901,6 @@ function handleEvent(ev: GameEvent): void {
       break;
     default:
       break;
-  }
-  if (FEED_TYPES.includes(ev.type)) {
-    feed.push({ text: ev.text, until: performance.now() + 5000 });
-    if (feed.length > 8) feed.shift();
   }
 }
 
@@ -893,7 +949,7 @@ window.visualViewport?.addEventListener('resize', resize);
 resize();
 
 const urlClass = params.get('class');
-if ((urlClass === 'warrior' || urlClass === 'ranger') && urlClass !== state.hero.classId) openLobby(urlClass, 'gear');
+if (urlClass !== null && PLAYABLE_CLASSES.includes(urlClass as ClassId) && urlClass !== state.hero.classId) openLobby(urlClass as ClassId, 'gear');
 else openLobby(state.hero.classId, lobbyTab);
 
 function frame(now: number): void {
@@ -905,8 +961,7 @@ function frame(now: number): void {
     held.length = 0;
     pointer = null;
     pad = null;
-    requestAnimationFrame(frame);
-    return;
+        return;
   }
   acc += dt;
   if (!isLobby()) {
@@ -920,42 +975,353 @@ function frame(now: number): void {
   }
   popups = popups.filter((p) => p.until > now);
   combatFx = combatFx.filter((f) => now - f.born < FX_LIFE_MS);
-  feed = feed.filter((f) => f.until > now);
+  // 체력 변화로 얼굴 표정을 바꾼다 (전투·붕괴 피해, 물약 모두)
+  if (lastHp >= 0 && state.hero.hp < lastHp) hurtAt = now;
+  if (lastHp >= 0 && state.hero.hp > lastHp) healAt = now;
+  lastHp = state.hero.hp;
 
   if (isLobby()) {
-    drawLobbyChrome(ctx, cssW, cssH, lobbyTab, profile.gold, state.hero.classId);
+    // 판 도중에 확정·취소된 거래가 있으면 로비에 돌아왔을 때 정리한다
+    if (now > nextSettleCheck) {
+      nextSettleCheck = now + 2000;
+      autoSettle();
+    }
+    drawLobbyChrome(ctx, cssW, cssH, lobbyTab, profile.gold, state.hero.classId, isFullscreen(), account === null ? '' : account.name);
     if (lobbyTab === 'class') {
       const savedGear: Partial<Record<ClassId, number>> = {};
       for (const id of CLASS_IDS) savedGear[id] = Object.keys(profile.loadouts[id] ?? {}).length;
-      drawClassTab(ctx, cssW, cssH, { latencyMs, selected: state.hero.classId, savedGear, stash: profile.stash, pocket: profile.pocket, runs: profile.runs, escapes: profile.escapes });
+      drawClassTab(ctx, cssW, cssH, { latencyMs, now, selected: state.hero.classId, savedGear, stash: profile.stash, pocket: profile.pocket, runs: profile.runs, escapes: profile.escapes });
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
     } else if (lobbyTab === 'merchant') {
       drawMerchantTab(ctx, cssW, cssH, state, merch, merchInfo(), inv, now);
     } else {
-      drawSocialTab(ctx, cssW, cssH);
+      if (lobbyTab === 'trade') drawTradeTab(ctx, cssW, cssH, tradeUi, tradeInfo(), now);
+      else drawSocialTab(ctx, cssW, cssH);
     }
   } else if (state.encounter !== null && (state.phase === 'combat' || state.phase === 'dead')) {
     drawCombat(ctx, cssW, cssH, state, {
       simMs: simNowMs(),
       realMs: now,
       popups,
-      logLines,
       beatGrades: judge !== null ? judge.beats : [],
       fx: combatFx,
       pressed: pressedAction,
     });
     if (state.phase === 'dead') drawEndOverlay(ctx, cssW, cssH, state);
+    else drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
-    drawExplore(ctx, cssW, cssH, state, { feed: feed.map((f) => f.text), seed, realMs: now, padDir: pad?.dir ?? null });
+    drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
     if (state.phase === 'dead' || state.phase === 'escaped') drawEndOverlay(ctx, cssW, cssH, state);
     else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
     else if (invOpen) {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
-    }
+    } else drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
+  }
+  if (hint !== null) {
+    if (now > hint.until) hint = null;
+    else drawHint(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top + 40 : 52, hint.text);
   }
   requestAnimationFrame(frame);
 }
+
+// ---- 온라인 (Firebase: Google 로그인 · 서버 저장 · 경매장 · 1:1 거래) ---------------------------
+
+let api: OnlineApi | null = null;
+let onlineStatus: OnlineStatus = 'loading';
+let account: Account | null = null;
+let listings: Listing[] = [];
+let myListings: Listing[] = [];
+let trades: Trade[] = [];
+let tradeUi: TradeUi = createTradeUi();
+/** 지금 정리(받기·돌려받기) 중인 거래 */
+const settling = new Set<string>();
+let nextSettleCheck = 0;
+
+function tradeMessage(text: string): void {
+  tradeUi.message = text;
+  tradeUi.messageUntil = performance.now() + 3200;
+}
+
+function tradeInfo(): TradeInfo {
+  return { status: onlineStatus, account, listings, myListings, trades, stash: accessibleContainer(state)?.items ?? [], gold: profile.gold };
+}
+
+/**
+ * 서버 작업 결과(창고·골드가 바뀐 프로필)를 받아들인다. 로비를 다시 만들지 않고 창고만 바꿔서,
+ * 진행 중인 1:1 거래 제안이 가리키는 아이템 id가 그대로 유지되게 한다.
+ */
+function adoptStash(p: Profile): void {
+  const stash = accessibleContainer(state);
+  profile = { ...profile, gold: p.gold };
+  if (!isLobby() || stash === undefined) {
+    profile = { ...profile, stash: p.stash };
+    saveProfile(profile);
+    return;
+  }
+  const used = new Set<number>();
+  for (const e of state.bag) used.add(e.item.id);
+  for (const e of state.pocket) used.add(e.item.id);
+  for (const it of Object.values(state.equipment)) if (it !== null) used.add(it.id);
+  const maxId = Math.max(state.nextItemId, ...p.stash.map((it) => it.id + 1));
+  state.nextItemId = maxId;
+  stash.items = p.stash.map((it) => {
+    const copy = { ...it };
+    if (copy.id <= 0 || used.has(copy.id)) copy.id = state.nextItemId++;
+    used.add(copy.id);
+    inv.revealed.add(copy.id);
+    return copy;
+  });
+  tradeUi.sel = null;
+  saveLobby();
+}
+
+/** 서버 작업 하나 (그동안 거래 탭 입력을 막는다) */
+async function runOnline<T>(fn: (a: OnlineApi) => Promise<T>): Promise<T | null> {
+  if (api === null) {
+    tradeMessage('서버에 아직 연결되지 않았다');
+    return null;
+  }
+  if (tradeUi.busy) return null;
+  tradeUi.busy = true;
+  try {
+    return await fn(api);
+  } catch (e) {
+    tradeMessage(e instanceof Error ? e.message : String(e));
+    return null;
+  } finally {
+    tradeUi.busy = false;
+  }
+}
+
+async function refreshListings(): Promise<void> {
+  const list = await runOnline((a) => a.fetchListings());
+  if (list !== null) listings = list;
+}
+
+/** 확정된 거래는 받고, 취소된 거래는 맡긴 것을 돌려받는다 (로비에 있을 때 자동으로) */
+function autoSettle(): void {
+  if (api === null || account === null || !isLobby()) return;
+  for (const t of trades) {
+    const me = t.a === account.uid ? 'a' : 'b';
+    const need = (t.status === 'locked' && !t[`${me}Claimed`]) || (t.status === 'cancelled' && t[`${me}Escrowed`]);
+    if (!need || settling.has(t.id)) continue;
+    settling.add(t.id);
+    const a = api;
+    void a
+      .settleTrade(t.id)
+      .then((p) => {
+        if (p === null) return;
+        adoptStash(p);
+        tradeMessage(t.status === 'locked' ? '거래 완료: 받은 물건이 창고에 들어왔다' : '거래 취소: 맡긴 것을 돌려받았다');
+      })
+      .catch((e: unknown) => tradeMessage(e instanceof Error ? e.message : String(e)))
+      .finally(() => settling.delete(t.id));
+  }
+}
+
+function startOnline(): void {
+  setProfileSaveHook((p) => api?.pushProfile(p));
+  import('./online/online')
+    .then((m) =>
+      m.initOnline({
+        onAccount(acc) {
+          account = acc;
+          onlineStatus = acc === null ? 'signedOut' : 'signedIn';
+          if (acc === null) {
+            trades = [];
+            myListings = [];
+            listings = [];
+          }
+        },
+        onServerProfile(p) {
+          if (p === null || !isLobby()) {
+            // 계정에 저장본이 없거나 판 도중이면 지금 기기의 기록을 올린다
+            api?.pushProfile(profile);
+            void api?.flush();
+            return;
+          }
+          profile = p;
+          saveProfile(profile);
+          openLobby(PLAYABLE_CLASSES.includes(p.lastClass) ? p.lastClass : 'warrior', lobbyTab);
+          tradeMessage(`${account?.name ?? ''} 계정의 기록을 불러왔다`);
+          if (lobbyTab === 'trade') void refreshListings();
+        },
+        onTrades(list) {
+          trades = list;
+          autoSettle();
+        },
+        onMyListings(list) {
+          myListings = list;
+        },
+        onError(message) {
+          tradeMessage(message);
+        },
+      }),
+    )
+    .then((a) => {
+      api = a;
+      if (account === null) onlineStatus = 'signedOut';
+    })
+    .catch(() => {
+      onlineStatus = 'offline';
+    });
+}
+
+function onTradeDown(x: number, y: number): void {
+  const hit = hitTrade(tradeUi, tradeInfo(), cssW, cssH, x, y);
+  if (hit === null) return;
+  const stash = accessibleContainer(state);
+  switch (hit.kind) {
+    case 'view':
+      tradeUi = { ...tradeUi, view: hit.view, page: 0, sel: null };
+      return;
+    case 'login':
+      if (account === null) void runOnline((a) => a.signIn());
+      else void runOnline((a) => a.signOut());
+      return;
+    case 'mode':
+      tradeUi = { ...tradeUi, mode: hit.mode, page: 0, sel: null };
+      if (hit.mode === 'buy') void refreshListings();
+      return;
+    case 'filter':
+      tradeUi = { ...tradeUi, filter: hit.filter, page: 0, sel: null };
+      return;
+    case 'refresh':
+      void refreshListings();
+      return;
+    case 'select': {
+      tradeUi.sel = hit.key;
+      // 팔기: 고르면 상인 구매가(가치의 3배)를 기본 가격으로
+      if (tradeUi.mode === 'sell' && hit.key.startsWith('i:')) {
+        const it = stash?.items.find((i2) => `i:${i2.id}` === hit.key);
+        if (it !== undefined) tradeUi.price = Math.max(1, itemValue(it) * 3);
+      }
+      return;
+    }
+    case 'page':
+      tradeUi.page = Math.max(0, tradeUi.page + hit.delta);
+      return;
+    case 'buy': {
+      const id = tradeUi.sel;
+      if (id === null) return tradeMessage('살 매물을 고르세요');
+      void runOnline((a) => a.buyListing(id)).then((p) => {
+        if (p === null) return;
+        adoptStash(p);
+        listings = listings.filter((l) => l.id !== id);
+        tradeMessage('구매했다 → 창고');
+      });
+      return;
+    }
+    case 'price':
+      tradeUi.price = Math.max(1, tradeUi.price + hit.delta);
+      return;
+    case 'priceInput':
+      void askText({ title: '판매 가격 (골드)', numeric: true, initial: String(tradeUi.price), maxLength: 7 }).then((v) => {
+        const n = Number(v);
+        if (v !== null && Number.isInteger(n) && n > 0) tradeUi.price = n;
+      });
+      return;
+    case 'list': {
+      const key = tradeUi.sel;
+      if (key === null || !key.startsWith('i:')) return tradeMessage('올릴 물건을 고르세요');
+      const itemId = Number(key.slice(2));
+      const price = tradeUi.price;
+      void runOnline((a) => a.createListing(itemId, price)).then((p) => {
+        if (p === null) return;
+        adoptStash(p);
+        tradeMessage(`${price}골드에 올렸다 (내 물건 탭에서 확인)`);
+      });
+      return;
+    }
+    case 'collect':
+      void runOnline((a) => a.collectSales()).then((r) => {
+        if (r === null) return tradeMessage('받을 대금이 없다');
+        adoptStash(r.profile);
+        tradeMessage(`대금 ${r.gold}골드를 받았다 (${r.count}건, 수수료 제외)`);
+      });
+      return;
+    case 'cancelListing': {
+      const id = tradeUi.sel;
+      const l = myListings.find((x) => x.id === id);
+      if (id === null || l === undefined || l.status !== 'open') return tradeMessage('내릴 매물을 고르세요');
+      void runOnline((a) => a.cancelListing(id)).then((p) => {
+        if (p === null) return;
+        adoptStash(p);
+        tradeMessage('내렸다 → 창고');
+      });
+      return;
+    }
+    case 'requestTrade':
+      if (activeTrade(tradeInfo()) !== null) return tradeMessage('진행 중인 거래를 먼저 끝내 주세요');
+      void askText({ title: '거래할 상대의 코드 (6자리)', placeholder: '예: AB3CDE', maxLength: 6 }).then((code) => {
+        if (code === null || code === '') return;
+        void runOnline((a) => a.requestTrade(code)).then((r) => {
+          if (r !== null) tradeMessage('거래를 신청했다. 상대가 수락하면 시작된다');
+        });
+      });
+      return;
+    case 'respond':
+      if (hit.accept && activeTrade(tradeInfo()) !== null) return tradeMessage('진행 중인 거래를 먼저 끝내 주세요');
+      void runOnline((a) => a.respondTrade(hit.id, hit.accept));
+      return;
+    case 'toggleOffer':
+    case 'gold': {
+      const t = activeTrade(tradeInfo());
+      if (t === null || account === null || stash === undefined) return;
+      const me = t.a === account.uid ? 'a' : 'b';
+      let items = [...t[`${me}Items`]];
+      let gold = t[`${me}Gold`];
+      if (hit.kind === 'toggleOffer') {
+        const has = items.some((it) => it.id === hit.itemId);
+        const it = stash.items.find((x) => x.id === hit.itemId);
+        if (has) items = items.filter((x) => x.id !== hit.itemId);
+        else if (it !== undefined) items.push(it);
+      } else {
+        gold = Math.max(0, Math.min(profile.gold, gold + hit.delta));
+      }
+      void runOnline((a) => a.setOffer(t.id, items, gold));
+      return;
+    }
+    case 'lock': {
+      const t = activeTrade(tradeInfo());
+      if (t === null || account === null || t.status !== 'open') return;
+      const me = t.a === account.uid ? 'a' : 'b';
+      if (t[`${me}Locked`]) {
+        void runOnline((a) => a.unlockOffer(t.id, false)).then((p) => {
+          if (p !== null) adoptStash(p);
+        });
+      } else {
+        void runOnline((a) => a.lockOffer(t.id)).then((p) => {
+          if (p === null) return;
+          adoptStash(p);
+          tradeMessage('확정했다: 제안한 물건과 골드를 거래에 맡겼다. 상대도 확정하면 교환된다');
+        });
+      }
+      return;
+    }
+    case 'cancelTrade': {
+      const t = activeTrade(tradeInfo());
+      if (t === null) return;
+      if (hit.refundOnly) {
+        void runOnline((a) => a.unlockOffer(t.id, true)).then((p) => {
+          if (p === null) return;
+          adoptStash(p);
+          tradeMessage('맡긴 것을 돌려받았다. 제안을 다시 고를 수 있다');
+        });
+      } else {
+        void runOnline((a) => a.cancelTrade(t.id)).then((p) => {
+          if (p !== null) adoptStash(p);
+          tradeMessage('거래를 취소했다');
+        });
+      }
+      return;
+    }
+  }
+}
+
+startOnline();
+
 requestAnimationFrame(frame);

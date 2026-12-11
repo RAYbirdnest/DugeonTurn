@@ -87,6 +87,11 @@ export interface ClassDef {
 }
 
 export const CLASS_IDS: readonly ClassId[] = ['warrior', 'ranger'];
+/**
+ * 지금 고를 수 있는 직업. 원거리 직업(레인저)은 거리·선공권 규칙이 정리될 때까지 임시로 뺀다.
+ * 데이터는 남겨 두고, 원거리 전용 장비(단궁)도 드랍·상인 입고에서 뺀다.
+ */
+export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior'];
 
 export const CLASSES: Record<ClassId, ClassDef> = {
   warrior: {

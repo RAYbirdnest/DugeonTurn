@@ -1,7 +1,7 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
 import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, MONSTERS, type ItemId } from './data';
-import { canStack, isConsumable, itemBase, itemTitle, MATERIAL_COST, moveStack, rollChestItems, stackCount } from './items';
+import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, RARITIES, rollChestItems, stackCount } from './items';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GridEntry, Item, ItemOption, Monster } from './types';
 import { clamp } from './util';
@@ -178,6 +178,31 @@ export function usedCells(entries: readonly GridEntry[]): number {
   let n = 0;
   for (const e of entries) n += itemBase(e.item).w * itemBase(e.item).h;
   return n;
+}
+
+// ---- 정렬 (창고) -------------------------------------------------------------
+
+export type SortMode = 'kind' | 'rarity' | 'value';
+export const SORT_MODES: readonly SortMode[] = ['kind', 'rarity', 'value'];
+export const SORT_LABEL: Record<SortMode, string> = { kind: '종류', rarity: '등급', value: '가치' };
+
+/** 종류 순서: 무기 → 방어구(머리~망토) → 장신구 → 소모품 → 보물 */
+const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'consumable', 'valuable'];
+
+/** 창고 목록을 정렬한 새 배열. 같으면 등급 높은 것·비싼 것·이름 순 */
+export function sortItems(items: readonly Item[], mode: SortMode): Item[] {
+  const kind = (it: Item): number => KIND_ORDER.indexOf(itemBase(it).slot);
+  const rar = (it: Item): number => -RARITIES.indexOf(it.rarity);
+  const val = (it: Item): number => -itemValue(it);
+  const name = (a: Item, b: Item): number => itemBase(a).name.localeCompare(itemBase(b).name, 'ko');
+  const keys: ((it: Item) => number)[] = mode === 'kind' ? [kind, rar, val] : mode === 'rarity' ? [rar, kind, val] : [val, rar, kind];
+  return [...items].sort((a, b) => {
+    for (const k of keys) {
+      const d = k(a) - k(b);
+      if (d !== 0) return d;
+    }
+    return name(a, b) || a.id - b.id;
+  });
 }
 
 // ---- 규칙 ------------------------------------------------------------------

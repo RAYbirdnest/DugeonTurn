@@ -2,7 +2,7 @@
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 import { CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT } from './constants';
-import type { ClassId } from './data';
+import { PLAYABLE_CLASSES, type ClassId } from './data';
 import { rngNext } from './rng';
 import type { GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
@@ -104,8 +104,13 @@ export const ITEM_BASES: Record<string, ItemBase> = {
 };
 
 const ITEM_BASE_IDS: readonly string[] = Object.keys(ITEM_BASES);
+/** 지금 고를 수 있는 직업 중 하나라도 쓸 수 있는 아이템인지 (임시로 뺀 직업 전용 장비는 나오지 않게) */
+export function isPlayableBase(b: ItemBase): boolean {
+  return b.classes === null || b.classes.some((c) => PLAYABLE_CLASSES.includes(c));
+}
+
 /** 무작위 드랍 후보 (소모품은 따로 나온다) */
-const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'consumable');
+const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'consumable' && isPlayableBase(ITEM_BASES[id]));
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
 

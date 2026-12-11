@@ -90,3 +90,49 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   const legendY = oy + ts * state.height + 14;
   text(ctx, '● 현재 위치   ■ 금색: 상자 · 회색: 시체   ◯ 탈출구 근처(대략)   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a9a6c2', 'center');
 }
+
+// ---- 전체화면 버튼·안내 ----------------------------------------------------------
+
+/** 네 모서리 꺾쇠 아이콘 (전체화면이면 안쪽으로 꺾인 모양) */
+export function drawFullscreenButton(ctx: CanvasRenderingContext2D, r: Rect, isFull: boolean): void {
+  ctx.fillStyle = 'rgba(10,9,16,0.75)';
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+  const m = r.w * 0.26;
+  const l = r.w * 0.18;
+  ctx.strokeStyle = '#f0e8ff';
+  ctx.lineWidth = 2;
+  const corners: [number, number, number, number][] = [
+    [r.x + m, r.y + m, 1, 1],
+    [r.x + r.w - m, r.y + m, -1, 1],
+    [r.x + m, r.y + r.h - m, 1, -1],
+    [r.x + r.w - m, r.y + r.h - m, -1, -1],
+  ];
+  for (const [cx, cy, sx, sy] of corners) {
+    // 전체화면이 아니면 바깥으로 벌어진 꺾쇠, 전체화면이면 안으로 오므린 꺾쇠
+    const dx = isFull ? -sx : sx;
+    const dy = isFull ? -sy : sy;
+    const ox = isFull ? cx + sx * l : cx;
+    const oy = isFull ? cy + sy * l : cy;
+    ctx.beginPath();
+    ctx.moveTo(ox + dx * l, oy);
+    ctx.lineTo(ox, oy);
+    ctx.lineTo(ox, oy + dy * l);
+    ctx.stroke();
+  }
+}
+
+/** 화면 위쪽 가운데 짧은 안내 (몇 초 뒤 사라짐) */
+export function drawHint(ctx: CanvasRenderingContext2D, w: number, y: number, message: string): void {
+  ctx.font = `bold ${fontPx(14)}px ${FONT}`;
+  const tw = Math.min(w - 20, ctx.measureText(message).width + 28);
+  const r = { x: (w - tw) / 2, y, w: tw, h: 34 };
+  ctx.fillStyle = 'rgba(20,18,30,0.96)';
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = 'rgba(255,210,74,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
+  text(ctx, message, w / 2, r.y + 9, 14, '#ffe9a8', 'center', true);
+}
