@@ -1,0 +1,135 @@
+import { MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_PORTAL, TILE_WALL } from './constants';
+import { MONSTERS, MONSTER_KIND_LIST, type MonsterKind } from './data';
+import type { Rng } from './rng';
+import type { Monster, Room } from './types';
+
+export interface DungeonLayout {
+  width: number;
+  height: number;
+  tiles: Uint8Array;
+  roomOf: Int16Array;
+  rooms: Room[];
+  start: { x: number; y: number };
+  monsters: Monster[];
+}
+
+export function createMonster(id: number, kind: MonsterKind, x: number, y: number, roomId: number): Monster {
+  const def = MONSTERS[kind];
+  return {
+    id,
+    kind,
+    x,
+    y,
+    roomId,
+    active: false,
+    alive: true,
+    seen: false,
+    hp: def.hp,
+    maxHp: def.hp,
+    poise: def.poise,
+    maxPoise: def.poise,
+    groggy: 0,
+    moveGauge: 0,
+    combatGauge: 0,
+    stun: 0,
+    skillCds: def.skills.map(() => 0),
+    castingCheckId: -1,
+    backstepCd: 0,
+  };
+}
+
+/** 시드 기반 절차 생성: 겹치지 않는 방 + 복도 + 시작 방 + 가장 먼 방의 포탈 + 방별 몬스터 */
+export function generateDungeon(rng: Rng): DungeonLayout {
+  const width = MAP_W;
+  const height = MAP_H;
+  const tiles = new Uint8Array(width * height);
+  const roomOf = new Int16Array(width * height).fill(-1);
+  const rooms: Room[] = [];
+
+  for (let attempt = 0; attempt < 600 && rooms.length < ROOM_TARGET; attempt++) {
+    const w = rng.int(5, 9);
+    const h = rng.int(4, 7);
+    const x = rng.int(1, width - w - 2);
+    const y = rng.int(1, height - h - 2);
+    const overlaps = rooms.some((r) => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y);
+    if (overlaps) continue;
+    rooms.push({ id: rooms.length, x, y, w, h, entered: false });
+  }
+  if (rooms.length < 2) throw new Error('던전 생성 실패: 방이 부족합니다');
+
+  for (const r of rooms) {
+    for (let yy = r.y; yy < r.y + r.h; yy++) {
+      for (let xx = r.x; xx < r.x + r.w; xx++) {
+        tiles[yy * width + xx] = TILE_FLOOR;
+        roomOf[yy * width + xx] = r.id;
+      }
+    }
+  }
+
+  const carve = (x: number, y: number): void => {
+    const i = y * width + x;
+    if (tiles[i] === TILE_WALL) tiles[i] = TILE_FLOOR;
+  };
+  const center = (r: Room): { x: number; y: number } => ({ x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) });
+  const carveH = (x0: number, x1: number, y: number): void => {
+    for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) carve(x, y);
+  };
+  const carveV = (y0: number, y1: number, x: number): void => {
+    for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) carve(x, y);
+  };
+  const connect = (a: Room, b: Room): void => {
+    const ca = center(a);
+    const cb = center(b);
+    if (rng.next() < 0.5) {
+      carveH(ca.x, cb.x, ca.y);
+      carveV(ca.y, cb.y, cb.x);
+    } else {
+      carveV(ca.y, cb.y, ca.x);
+      carveH(ca.x, cb.x, cb.y);
+    }
+  };
+
+  for (let i = 0; i + 1 < rooms.length; i++) connect(rooms[i], rooms[i + 1]);
+  // 순환 경로를 위해 임의의 방 쌍을 추가로 연결
+  for (let k = 0; k < 2; k++) {
+    const a = rng.int(0, rooms.length - 1);
+    const b = rng.int(0, rooms.length - 1);
+    if (a !== b) connect(rooms[a], rooms[b]);
+  }
+
+  const startRoom = rooms[0];
+  const sc = center(startRoom);
+
+  // 시작 방에서 가장 먼 방에 포탈 (페이즈별 랜덤 탈출구는 3단계)
+  let portalRoom = rooms[1];
+  let best = -1;
+  for (const r of rooms) {
+    const c = center(r);
+    const d = Math.abs(c.x - sc.x) + Math.abs(c.y - sc.y);
+    if (d > best) {
+      best = d;
+      portalRoom = r;
+    }
+  }
+  const pc = center(portalRoom);
+  tiles[pc.y * width + pc.x] = TILE_PORTAL;
+
+  const monsters: Monster[] = [];
+  for (const room of rooms) {
+    if (room.id === startRoom.id) continue;
+    const count = rng.int(1, 3);
+    for (let n = 0; n < count; n++) {
+      for (let tries = 0; tries < 20; tries++) {
+        // 방 가장자리 한 칸은 비워 둔다
+        const x = rng.int(room.x + 1, room.x + room.w - 2);
+        const y = rng.int(room.y + 1, room.y + room.h - 2);
+        if (tiles[y * width + x] !== TILE_FLOOR) continue;
+        if (monsters.some((m) => m.x === x && m.y === y)) continue;
+        monsters.push(createMonster(monsters.length, rng.pick(MONSTER_KIND_LIST), x, y, room.id));
+        break;
+      }
+    }
+  }
+
+  return { width, height, tiles, roomOf, rooms, start: sc, monsters };
+}

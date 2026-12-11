@@ -1,0 +1,65 @@
+// 스킬체크 판정 (클라이언트 전용). 로컬 시계로 오차를 재고 등급만 sim에 보낸다.
+import { MULTI_BEAT_GAP_TICKS, TICK_MS } from './sim/constants';
+import type { Grade } from './sim/data';
+import type { Check, GameState } from './sim/types';
+
+export interface Windows {
+  perfect: number;
+  good: number;
+}
+
+/** 이보다 이른 입력은 무시한다 (연타 방지를 위해 이 안의 첫 입력이 판정된다) */
+export const EARLY_IGNORE_MS = 600;
+export const BEAT_EARLY_IGNORE_MS = 300;
+
+/** 판정 창(±ms). 대응 난이도가 높을수록 좁아지지만 하한(Perfect 80ms, Good 200ms)은 보장한다 */
+export function windowsFor(c: Check): Windows {
+  if (c.type === 'support') return { perfect: 120, good: 300 };
+  const d = c.difficulty;
+  return {
+    perfect: Math.max(80, 110 - Math.floor((d * 30) / 100)),
+    good: Math.max(200, 260 - Math.floor((d * 60) / 100)),
+  };
+}
+
+export function gradeOf(offsetMs: number, w: Windows): Grade {
+  const a = Math.abs(offsetMs);
+  if (a <= w.perfect) return 'perfect';
+  if (a <= w.good) return 'good';
+  return 'miss';
+}
+
+/** 연속 터치의 박자 시각(ms). 마지막 박자가 충돌 시점이다 */
+export function beatTimesMs(c: Check): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < c.beats; i++) out.push((c.impactTick - (c.beats - 1 - i) * MULTI_BEAT_GAP_TICKS) * TICK_MS);
+  return out;
+}
+
+/** 박자별 결과를 하나의 등급으로: 3분의 2 이상 Perfect이고 Miss가 없으면 Perfect */
+export function combineBeats(grades: readonly Grade[]): Grade {
+  let p = 0;
+  let g = 0;
+  let m = 0;
+  for (const x of grades) {
+    if (x === 'perfect') p++;
+    else if (x === 'good') g++;
+    else m++;
+  }
+  const need = Math.ceil((grades.length * 2) / 3);
+  if (m === 0 && p >= need) return 'perfect';
+  if (p + g >= need) return 'good';
+  return 'miss';
+}
+
+/** 지금 판정 대상인 대응 창: 결과가 없는 것 중 충돌 시점이 가장 빠른 것 */
+export function activeCheck(state: GameState): Check | null {
+  const enc = state.encounter;
+  if (enc === null) return null;
+  let best: Check | null = null;
+  for (const c of enc.checks) {
+    if (c.grade !== null) continue;
+    if (best === null || c.impactTick < best.impactTick || (c.impactTick === best.impactTick && c.id < best.id)) best = c;
+  }
+  return best;
+}

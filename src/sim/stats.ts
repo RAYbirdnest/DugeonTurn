@@ -1,0 +1,138 @@
+import { HERO_COMBAT_BASE_FILL, HERO_MOVE_BASE_FILL } from './constants';
+
+export interface Stats {
+  /** 민첩: 전투 행동 속도 */
+  agi: number;
+  /** 탐지력: 맵 이동 속도 */
+  det: number;
+  /** 재주: 상대 받아치기 난이도 증가, 쿨타임 감소 */
+  dex: number;
+  /** 힘: 약간의 체력, 물리 공격력 */
+  str: number;
+  /** 지능: 주문력, 시전 시간 */
+  int: number;
+  /** 활력: 체력 */
+  vit: number;
+  /** 의지: 약간의 주문력, 디버프 지속·해체 시간 */
+  wil: number;
+}
+
+export type StatKey = keyof Stats;
+
+export const STAT_NAMES: Record<StatKey, string> = {
+  agi: '민첩',
+  det: '탐지력',
+  dex: '재주',
+  str: '힘',
+  int: '지능',
+  vit: '활력',
+  wil: '의지',
+};
+
+/** [스탯 값, 효과] 구간 표. 구간 사이는 선형 보간하고 정수로 내림한다. */
+export type Curve = readonly (readonly [number, number])[];
+
+export function curve(points: Curve, x: number): number {
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [x1, y1] = points[i];
+    if (x <= x1) {
+      const [x0, y0] = points[i - 1];
+      return y0 + Math.floor(((y1 - y0) * (x - x0)) / (x1 - x0));
+    }
+  }
+  return points[points.length - 1][1];
+}
+
+/** 시작값. 기준점(15) 이후로는 오를수록 효율이 떨어진다. */
+export const CURVES: Record<
+  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce',
+  Curve
+> = {
+  /** 민첩 → 전투 행동 속도 % */
+  combatSpeed: [
+    [0, -10],
+    [15, 0],
+    [35, 12],
+    [60, 20],
+    [100, 25],
+  ],
+  /** 탐지력 → 맵 이동 속도 % */
+  moveSpeed: [
+    [0, -15],
+    [15, 0],
+    [35, 15],
+    [60, 24],
+    [100, 30],
+  ],
+  /** 활력 → 체력 */
+  hpFromVit: [
+    [0, 60],
+    [15, 100],
+    [35, 150],
+    [60, 185],
+    [100, 210],
+  ],
+  /** 힘 → 추가 체력 */
+  hpFromStr: [
+    [0, 0],
+    [15, 8],
+    [35, 18],
+    [60, 24],
+    [100, 28],
+  ],
+  /** 힘 → 물리 피해 % */
+  physPower: [
+    [0, -10],
+    [15, 0],
+    [35, 15],
+    [60, 24],
+    [100, 30],
+  ],
+  /** 재주 → 쿨타임 감소 % */
+  cdr: [
+    [0, 0],
+    [15, 3],
+    [35, 12],
+    [60, 20],
+    [100, 30],
+  ],
+  /** 재주 → 상대 방어 숙련도 감소 %p */
+  guardPierce: [
+    [0, 0],
+    [15, 3],
+    [35, 8],
+    [60, 12],
+    [100, 15],
+  ],
+};
+
+export interface Derived {
+  maxHp: number;
+  /** 전투 행동 게이지 충전량 / 틱 */
+  combatFill: number;
+  /** 이동 게이지 충전량 / 틱 */
+  moveFill: number;
+  /** 물리 피해 보너스 % */
+  powerPct: number;
+  /** 쿨타임 감소 % */
+  cdrPct: number;
+  /** 상대 방어 숙련도 감소 %p (재주 + 장비 코스트) */
+  guardPierce: number;
+}
+
+function fillRate(base: number, bonusPct: number): number {
+  return Math.max(1, Math.floor((base * (100 + bonusPct)) / 100));
+}
+
+/** 장비 코스트가 높을수록 상대가 내 공격을 받아치기 어려워진다 (방어 숙련도 감소) */
+export function deriveStats(stats: Stats, equipCost: number): Derived {
+  return {
+    maxHp: curve(CURVES.hpFromVit, stats.vit) + curve(CURVES.hpFromStr, stats.str),
+    combatFill: fillRate(HERO_COMBAT_BASE_FILL, curve(CURVES.combatSpeed, stats.agi)),
+    moveFill: fillRate(HERO_MOVE_BASE_FILL, curve(CURVES.moveSpeed, stats.det)),
+    powerPct: curve(CURVES.physPower, stats.str),
+    cdrPct: curve(CURVES.cdr, stats.dex),
+    guardPierce: curve(CURVES.guardPierce, stats.dex) + Math.floor(equipCost / 5),
+  };
+}
