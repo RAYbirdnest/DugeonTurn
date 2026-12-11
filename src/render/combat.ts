@@ -310,7 +310,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   text(ctx, `민첩 ${st.agi} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit}`, x, r.y + 66 * s, 11 * s, '#cfcbe0');
   const wpn = currentWeapon(h);
   text(ctx, `무기 ${wpn.name} (사거리 ${wpn.minRange}~${wpn.maxRange})`, x, r.y + 84 * s, 11 * s, '#cfcbe0');
-  text(ctx, cls.armor, x, r.y + 102 * s, 11 * s, '#9d99b5');
+  text(ctx, `방어도 ${h.gear.armor} (-${h.gear.armorPct}%) · 장비 코스트 ${h.gear.equipCost}`, x, r.y + 102 * s, 11 * s, '#9d99b5');
 }
 
 function drawSkills(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter): void {

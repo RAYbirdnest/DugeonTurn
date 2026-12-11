@@ -2,11 +2,23 @@ import { ENCOUNTER_RANGE, GAUGE_MAX, PHASE_TICKS, TILE_WALL } from './constants'
 import { CLASSES, SKILL_IDS, type ClassId, type SkillId } from './data';
 import { startEncounter, stepCombat, tickHeroCooldowns, trySwap, useItem } from './combat';
 import { generateDungeon } from './dungeon';
-import { effectiveMoveFill, openChest } from './items';
+import {
+  addChest,
+  addStash,
+  EQUIP_SLOTS,
+  emptyEquipment,
+  handleInventoryCmd,
+  openContainerHere,
+  placeInBag,
+  placeInPocket,
+  recomputeHero,
+  slotsForItem,
+} from './inventory';
+import { cloneItem, makeItem } from './items';
 import { initPhases, isCollapsedAt, stepPhases, updateExtraction } from './phases';
 import { createRng } from './rng';
 import { deriveStats } from './stats';
-import type { Cmd, Dir, GameState, InputLogEntry, Monster, Phase } from './types';
+import type { Cmd, Dir, EquipSlot, GameState, InputLogEntry, Item, Monster, Phase } from './types';
 import { manhattan } from './util';
 import { isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
@@ -16,6 +28,14 @@ export interface GameOptions {
   classId: ClassId;
   /** 페이즈 길이 배율 % (테스트용으로 줄일 때 25 등). 기본 100 */
   timeScalePct?: number;
+  /** 입장 전 로비에서 시작 (창고·장비 정리) */
+  lobby?: boolean;
+  /** 저장된 장비. 없거나 무기가 빠지면 기본 장비로 채운다 */
+  loadout?: Partial<Record<EquipSlot, Item>> | null;
+  /** 안전 주머니에 들어 있던 아이템 */
+  pocket?: readonly Item[];
+  /** 창고 아이템 (로비에서만 꺼낼 수 있다) */
+  stash?: readonly Item[];
 }
 
 const DIRS: Record<Dir, readonly [number, number]> = {
@@ -29,7 +49,6 @@ export function createGame(opts: GameOptions): GameState {
   const rng = createRng(opts.seed);
   const layout = generateDungeon(rng);
   const cls = CLASSES[opts.classId];
-  const derived = deriveStats(cls.stats, cls.equipCost);
   const skillCds = {} as Record<SkillId, number>;
   for (const id of SKILL_IDS) skillCds[id] = 0;
   const scale = opts.timeScalePct ?? 100;
@@ -47,13 +66,14 @@ export function createGame(opts: GameOptions): GameState {
       y: layout.start.y,
       classId: opts.classId,
       stats: { ...cls.stats },
-      derived,
-      hp: derived.maxHp,
-      maxHp: derived.maxHp,
+      derived: deriveStats(cls.stats, 0),
+      hp: 0,
+      maxHp: 0,
       moveGauge: GAUGE_MAX,
       combatGauge: 0,
-      weapons: cls.weapons,
+      weapons: ['shortsword', 'shortsword'],
       weaponIdx: 0,
+      gear: { armor: 0, armorPct: 0, equipCost: 0, judgeMs: 0, counterPct: 0, retreatPct: 0 },
       skillCds,
       swapCd: 0,
       itemCd: 0,
@@ -63,7 +83,7 @@ export function createGame(opts: GameOptions): GameState {
       encounterImmune: 0,
     },
     monsters: layout.monsters,
-    phase: 'explore',
+    phase: opts.lobby === true ? 'lobby' : 'explore',
     encounter: null,
     currentRoom: startRoom,
     explored: new Uint8Array(layout.width * layout.height),
@@ -76,13 +96,29 @@ export function createGame(opts: GameOptions): GameState {
     collapsed: new Uint8Array(layout.width * layout.height),
     exits: [],
     nextExitId: 1,
-    chests: layout.chests,
+    containers: [],
+    nextContainerId: 1,
     bag: [],
+    pocket: [],
+    equipment: emptyEquipment(),
+    stashLeft: [],
     nextItemId: 1,
     extract: null,
     stalkerSpawned: false,
     endReason: '',
   };
+  for (const c of layout.chests) addChest(state, c.x, c.y);
+  equipLoadout(state, opts.loadout ?? null);
+  const stashItems = [...state.stashLeft, ...(opts.stash ?? []).map((it) => cloneItem(state, it))];
+  state.stashLeft = [];
+  // 안전 주머니에 안 들어가는 것(규칙이 바뀐 경우 등)은 창고로 돌린다
+  for (const it of opts.pocket ?? []) {
+    const copy = cloneItem(state, it);
+    if (!placeInPocket(state, copy)) stashItems.push(copy);
+  }
+  if (opts.lobby === true) addStash(state, stashItems);
+  else state.stashLeft = stashItems;
+  recomputeHero(state);
   if (startRoom >= 0) state.rooms[startRoom].entered = true;
   initPhases(state);
   revealAround(state);
@@ -90,8 +126,46 @@ export function createGame(opts: GameOptions): GameState {
   return state;
 }
 
+/** 저장된 장비를 끼우고, 빈 무기 칸은 직업 기본 장비로 채운다 (저장된 장비가 없으면 기본 장비 전부) */
+function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>> | null): void {
+  const starter = CLASSES[state.hero.classId].starter;
+  for (const slot of EQUIP_SLOTS) {
+    const saved = loadout?.[slot];
+    if (saved !== undefined) {
+      const it = cloneItem(state, saved);
+      if (slotsForItem(state, it).includes(slot)) {
+        state.equipment[slot] = it;
+        continue;
+      }
+      if (!placeInBag(state, it)) state.stashLeft.push(it);
+    }
+    const base = starter[slot];
+    const needsWeapon = slot === 'main' || slot === 'sub';
+    if (base !== undefined && (loadout === null || needsWeapon)) state.equipment[slot] = makeItem(state, base);
+  }
+}
+
+/** 로비: 인벤토리 정리 명령 (시간이 흐르지 않고 입력 로그에도 들어가지 않는다) */
+export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
+  if (phaseOf(state) !== 'lobby') return;
+  state.events.length = 0;
+  handleInventoryCmd(state, cmd);
+}
+
+/** 던전 입장: 창고에 남긴 것은 따로 보관하고 시간이 흐르기 시작한다 */
+export function enterDungeon(state: GameState): void {
+  if (phaseOf(state) !== 'lobby') return;
+  const stash = state.containers.find((c) => c.kind === 'stash');
+  state.stashLeft = stash === undefined ? [] : stash.items;
+  state.containers = state.containers.filter((c) => c.kind !== 'stash');
+  state.phase = 'explore';
+  state.events.length = 0;
+  state.events.push({ type: 'phase', text: '던전에 들어섰다. 페이즈 1/5' });
+}
+
 /** 1틱 진행. 같은 시드와 같은 입력 열이면 항상 같은 결과가 나온다. */
 export function step(state: GameState, cmd: Cmd): void {
+  if (phaseOf(state) === 'lobby') return;
   state.events.length = 0;
   state.tick++;
   if (isOver(state)) return;
@@ -108,7 +182,7 @@ export function step(state: GameState, cmd: Cmd): void {
 
 /** 입력 로그를 처음부터 재생한다. 서버 검증과 리플레이에서 같은 함수를 쓴다. */
 export function replay(opts: GameOptions, log: readonly InputLogEntry[], endTick: number): GameState {
-  const state = createGame(opts);
+  const state = createGame({ ...opts, lobby: false });
   let p = 0;
   for (let t = 1; t <= endTick; t++) {
     while (p < log.length && log[p].tick < t) p++;
@@ -139,7 +213,14 @@ export function stateHash(state: GameState): number {
   mix(h.moveGauge);
   mix(h.combatGauge);
   mix(h.weaponIdx);
-  mix(state.bag.length);
+  for (const e of state.bag) {
+    mix(e.item.id);
+    mix(e.x);
+    mix(e.y);
+  }
+  for (const e of state.pocket) mix(e.item.id);
+  for (const s of EQUIP_SLOTS) mix(state.equipment[s]?.id ?? 0);
+  mix(state.containers.length);
   mix(state.exits.length);
   mix(state.extract === null ? -1 : state.extract.progress);
   for (const m of state.monsters) {
@@ -152,7 +233,7 @@ export function stateHash(state: GameState): number {
     mix((m.active ? 1 : 0) | (m.alive ? 2 : 0));
   }
   const phase = phaseOf(state);
-  mix(phase === 'explore' ? 0 : phase === 'combat' ? 1 : phase === 'escaped' ? 2 : 3);
+  mix(phase === 'explore' ? 0 : phase === 'combat' ? 1 : phase === 'escaped' ? 2 : phase === 'dead' ? 3 : 4);
   const enc = state.encounter;
   if (enc !== null) {
     mix(enc.leaderId);
@@ -177,12 +258,13 @@ function isOver(state: GameState): boolean {
 function stepExplore(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   if (h.encounterImmune > 0) h.encounterImmune--;
-  // 이동 게이지: 탐지력에 따라 차고(가방이 무거우면 느려짐), 가득 차면 입력을 기다린다
-  h.moveGauge = Math.min(GAUGE_MAX, h.moveGauge + effectiveMoveFill(state));
+  // 이동 게이지: 탐지력에 따라 차고, 가득 차면 입력을 기다린다
+  h.moveGauge = Math.min(GAUGE_MAX, h.moveGauge + h.derived.moveFill);
   if (cmd !== null) {
     if (cmd.kind === 'move' && h.moveGauge >= GAUGE_MAX) movePlayer(state, cmd.dir);
     else if (cmd.kind === 'item') useItem(state, cmd.item);
     else if (cmd.kind === 'swap') trySwap(state);
+    else handleInventoryCmd(state, cmd);
   }
   stepWorldMonsters(state, null);
   detectEncounter(state);
@@ -206,8 +288,7 @@ function movePlayer(state: GameState, dir: Dir): void {
   h.moveGauge = 0;
   revealAround(state);
   enterRoomIfNeeded(state);
-  const chest = state.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
-  if (chest !== undefined) openChest(state, chest);
+  openContainerHere(state);
 }
 
 /** 방에 처음 도착하면 그 방의 몬스터를 깨운다 */

@@ -14,7 +14,32 @@ export type Cmd =
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
   | { kind: 'retreat' }
+  // 인벤토리 (탐험·로비에서만)
+  | { kind: 'take'; containerId: number; itemId: number }
+  | { kind: 'equip'; itemId: number; slot: EquipSlot }
+  | { kind: 'unequip'; slot: EquipSlot }
+  | { kind: 'drop'; itemId: number }
+  | { kind: 'pocket'; itemId: number }
+  | { kind: 'unpocket'; itemId: number }
   | null;
+
+export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck';
+
+/** 장비에서 오는 보너스 */
+export interface GearBonus {
+  /** 방어도 합 */
+  armor: number;
+  /** 받는 피해 감소 % (방어도 커브) */
+  armorPct: number;
+  /** 총 장비 착용 코스트 (높을수록 상대가 받아치기 어려움) */
+  equipCost: number;
+  /** 유니크: 판정 창 +ms */
+  judgeMs: number;
+  /** 유니크: 반격 피해 +% */
+  counterPct: number;
+  /** 유니크: 후퇴 확률 +%p */
+  retreatPct: number;
+}
 
 /** 서버 검증용 입력 로그 항목. tick은 해당 입력이 처리되는 틱 번호다. */
 export interface InputLogEntry {
@@ -66,11 +91,25 @@ export interface Exit {
   hintY: number;
 }
 
-export interface Chest {
+/** 칸 인벤토리 위의 아이템 (x, y는 왼쪽 위 칸) */
+export interface GridEntry {
+  item: Item;
   x: number;
   y: number;
-  roomId: number;
-  opened: boolean;
+}
+
+/** chest 보물상자 · corpse 몬스터 시체 · pile 버린 물건 더미 · stash 창고(로비에서만) */
+export type ContainerKind = 'chest' | 'corpse' | 'pile' | 'stash';
+
+export interface Container {
+  id: number;
+  kind: ContainerKind;
+  x: number;
+  y: number;
+  label: string;
+  items: Item[];
+  /** 상자는 처음 열 때 내용물이 정해진다 */
+  generated: boolean;
 }
 
 export interface Extraction {
@@ -90,9 +129,11 @@ export interface Hero {
   moveGauge: number;
   /** 전투 행동 게이지 (민첩) */
   combatGauge: number;
-  weapons: readonly [WeaponId, WeaponId];
+  /** [주무기, 보조무기] — 장착한 무기에서 정해진다 */
+  weapons: [WeaponId, WeaponId];
   /** 0 주무기 · 1 보조무기 */
   weaponIdx: 0 | 1;
+  gear: GearBonus;
   skillCds: Record<SkillId, number>;
   swapCd: number;
   itemCd: number;
@@ -157,7 +198,8 @@ export interface Encounter {
   lastImpactTick: number;
 }
 
-export type Phase = 'explore' | 'combat' | 'escaped' | 'dead';
+/** lobby: 입장 전 준비 (창고·장비 정리, 시간이 흐르지 않음) */
+export type Phase = 'lobby' | 'explore' | 'combat' | 'escaped' | 'dead';
 
 export type EventType =
   | 'info'
@@ -176,6 +218,8 @@ export type EventType =
   | 'swap'
   | 'item'
   | 'loot'
+  | 'container'
+  | 'inventory'
   | 'phase'
   | 'collapse'
   | 'exit'
@@ -223,8 +267,16 @@ export interface GameState {
   collapsed: Uint8Array;
   exits: Exit[];
   nextExitId: number;
-  chests: Chest[];
-  bag: Item[];
+  /** 상자·시체·버린 물건 더미·창고 */
+  containers: Container[];
+  nextContainerId: number;
+  /** 가방 (칸 인벤토리) */
+  bag: GridEntry[];
+  /** 안전 주머니 (죽어도 남음) */
+  pocket: GridEntry[];
+  equipment: Record<EquipSlot, Item | null>;
+  /** 입장할 때 창고에 남겨 둔 아이템 */
+  stashLeft: Item[];
   nextItemId: number;
   /** 탈출 충전 중이면 진행 상황 */
   extract: Extraction | null;

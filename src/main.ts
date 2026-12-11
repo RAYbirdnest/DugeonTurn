@@ -1,11 +1,14 @@
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
+import { emptyProfile, loadProfile, onEnd, onEnter, saveProfile, type Profile } from './profile';
 import { drawCombat, GRADE_COLOR, type Popup } from './render/combat';
-import { combatLayout, exploreButtons, inRect, selectLayout } from './render/layout';
-import { drawBag, drawMap } from './render/overlays';
+import { actionsFor, createInvUi, drawInventory, hitInventory, takeAllCmds, updateReveal, type InvUi } from './render/inventory';
+import { combatLayout, exploreButtons, inRect, selectLayout, selectResetRect } from './render/layout';
+import { drawMap } from './render/overlays';
 import { drawEndOverlay, drawExplore, drawSelect } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASS_IDS, type ClassId, type Grade, type ItemId } from './sim/data';
-import { createGame, step } from './sim/sim';
+import { accessibleContainer } from './sim/inventory';
+import { applyLobbyCmd, createGame, enterDungeon, step } from './sim/sim';
 import type { Check, Cmd, Dir, GameEvent, GameState, InputLogEntry, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -13,7 +16,7 @@ const maybeCtx = canvas.getContext('2d');
 if (maybeCtx === null) throw new Error('Canvas 2D를 사용할 수 없습니다');
 const ctx: CanvasRenderingContext2D = maybeCtx;
 
-// ?seed=123 같은 던전 · ?class=warrior|ranger 바로 시작 · ?latency=40 입력 지연 보정(ms) · ?fast=1 페이즈 시간 1/4
+// ?seed=123 같은 던전 · ?class=warrior|ranger 바로 준비 화면 · ?latency=40 입력 지연 보정(ms) · ?fast=1 페이즈 시간 1/4
 const params = new URLSearchParams(window.location.search);
 const fixedSeed = Number(params.get('seed')) || 0;
 const latencyMs = Number(params.get('latency')) || 0;
@@ -22,6 +25,8 @@ const timeScalePct = params.get('fast') === '1' ? 25 : 100;
 type Mode = 'select' | 'game';
 let mode: Mode = 'select';
 let state: GameState | null = null;
+let profile: Profile = loadProfile();
+let finalized = false;
 let seed = 0;
 // 서버 검증에 쓸 입력 로그 (지금은 쌓기만 한다)
 let inputLog: InputLogEntry[] = [];
@@ -31,13 +36,22 @@ let popups: Popup[] = [];
 /** 탐험 화면 알림 */
 let feed: { text: string; until: number }[] = [];
 let mapOpen = false;
-let bagOpen = false;
+let invOpen = false;
+let inv: InvUi = createInvUi();
 /** 지금 판정 중인 대응 창 */
 let judge: { id: number; beats: Grade[]; sent: boolean } | null = null;
 
-function startGame(classId: ClassId): void {
+function startLobby(classId: ClassId): void {
   seed = fixedSeed || Date.now() >>> 0;
-  state = createGame({ seed, classId, timeScalePct });
+  state = createGame({
+    seed,
+    classId,
+    timeScalePct,
+    lobby: true,
+    loadout: profile.loadouts[classId] ?? null,
+    pocket: profile.pocket,
+    stash: profile.stash,
+  });
   mode = 'game';
   inputLog = [];
   pending.length = 0;
@@ -48,12 +62,39 @@ function startGame(classId: ClassId): void {
   pointer = null;
   feed = [];
   mapOpen = false;
-  bagOpen = false;
+  inv = createInvUi();
+  invOpen = true;
+  finalized = false;
+  // 창고 물건은 이미 아는 것이라 바로 보인다
+  const stash = accessibleContainer(state);
+  if (stash !== undefined) for (const it of stash.items) inv.revealed.add(it.id);
 }
 
 function backToSelect(): void {
   mode = 'select';
   state = null;
+  invOpen = false;
+  mapOpen = false;
+}
+
+function startRun(): void {
+  if (state === null || state.phase !== 'lobby') return;
+  enterDungeon(state);
+  profile = onEnter(profile, state);
+  saveProfile(profile);
+  invOpen = false;
+  inv.sel = null;
+  for (const ev of state.events) handleEvent(ev);
+}
+
+/** 판이 끝나면 한 번만 결과를 저장한다 */
+function finalizeRun(): void {
+  if (state === null || finalized) return;
+  finalized = true;
+  profile = onEnd(profile, state);
+  saveProfile(profile);
+  invOpen = false;
+  mapOpen = false;
 }
 
 // ---- 시간 ------------------------------------------------------------------
@@ -83,6 +124,10 @@ function judgeFor(c: Check): { id: number; beats: Grade[]; sent: boolean } {
   return judge;
 }
 
+function bonusMs(): number {
+  return state === null ? 0 : state.hero.gear.judgeMs;
+}
+
 function sendGrade(c: Check, grade: Grade, offsetMs: number): void {
   judgeFor(c).sent = true;
   pending.unshift({ kind: 'check', id: c.id, grade, offsetMs: Math.round(offsetMs) });
@@ -95,7 +140,7 @@ function syncJudge(): void {
   const j = judgeFor(c);
   if (j.sent) return;
   const beats = beatTimesMs(c);
-  const win = windowsFor(c);
+  const win = windowsFor(c, bonusMs());
   const now = inputMs();
   while (j.beats.length < beats.length && now > beats[j.beats.length] + win.good) j.beats.push('miss');
   if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), 0);
@@ -107,7 +152,7 @@ function onTap(): void {
   const j = judgeFor(c);
   if (j.sent) return;
   const now = inputMs();
-  const win = windowsFor(c);
+  const win = windowsFor(c, bonusMs());
   if (c.type === 'multi') {
     const beats = beatTimesMs(c);
     const i = j.beats.length;
@@ -131,7 +176,7 @@ function onSwap(): void {
     if (j.sent) return;
     const off = inputMs() - c.impactTick * TICK_MS;
     if (off < -EARLY_IGNORE_MS) return;
-    sendGrade(c, gradeOf(off, windowsFor(c)), off);
+    sendGrade(c, gradeOf(off, windowsFor(c, bonusMs())), off);
     return;
   }
   pending.push({ kind: 'swap' });
@@ -144,11 +189,60 @@ function onSwipe(dir: SwipeDir): void {
   if (j.sent) return;
   const off = inputMs() - c.impactTick * TICK_MS;
   if (off < -EARLY_IGNORE_MS) return;
-  sendGrade(c, dir === c.dir ? gradeOf(off, windowsFor(c)) : 'miss', off);
+  sendGrade(c, dir === c.dir ? gradeOf(off, windowsFor(c, bonusMs())) : 'miss', off);
 }
 
 function useItem(item: ItemId): void {
   pending.push({ kind: 'item', item });
+}
+
+// ---- 인벤토리 ----------------------------------------------------------------
+
+/** 로비에서는 바로 적용, 던전에서는 다음 틱에 sim으로 보낸다 */
+function invCmd(cmd: Exclude<Cmd, null>): void {
+  if (state === null) return;
+  if (cmd.kind === 'drop') inv.revealed.add(cmd.itemId);
+  if (state.phase === 'lobby') {
+    applyLobbyCmd(state, cmd);
+    for (const ev of state.events) handleEvent(ev);
+  } else {
+    pending.push(cmd);
+  }
+}
+
+function onInventoryTap(x: number, y: number): void {
+  if (state === null) return;
+  const hit = hitInventory(state, inv, cssW, cssH, x, y);
+  switch (hit.kind) {
+    case 'close':
+      invOpen = false;
+      return;
+    case 'enter':
+      startRun();
+      return;
+    case 'reselect':
+      backToSelect();
+      return;
+    case 'takeAll':
+      for (const cmd of takeAllCmds(state, inv)) invCmd(cmd);
+      return;
+    case 'page':
+      inv.page = Math.max(0, inv.page + hit.delta);
+      return;
+    case 'select':
+      inv.sel = hit.sel;
+      return;
+    case 'action': {
+      const a = actionsFor(state, inv)[hit.index];
+      if (a === undefined) return;
+      invCmd(a.cmd);
+      if (a.cmd.kind !== 'equip') inv.sel = null;
+      return;
+    }
+    case 'none':
+      inv.sel = null;
+      return;
+  }
 }
 
 // ---- 입력 ------------------------------------------------------------------
@@ -168,8 +262,12 @@ let swipe: { x0: number; y0: number; used: boolean } | null = null;
 
 window.addEventListener('keydown', (e) => {
   if (mode === 'select' || state === null) {
-    if (e.code === 'Digit1') startGame('warrior');
-    if (e.code === 'Digit2') startGame('ranger');
+    if (e.code === 'Digit1') startLobby('warrior');
+    if (e.code === 'Digit2') startLobby('ranger');
+    return;
+  }
+  if (state.phase === 'lobby') {
+    if (e.code === 'Enter') startRun();
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
@@ -213,17 +311,17 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyM') {
     mapOpen = !mapOpen;
-    bagOpen = false;
+    invOpen = false;
     return;
   }
-  if (e.code === 'KeyB') {
-    bagOpen = !bagOpen;
+  if (e.code === 'KeyB' || e.code === 'KeyI') {
+    invOpen = !invOpen;
     mapOpen = false;
     return;
   }
   if (e.code === 'Escape') {
     mapOpen = false;
-    bagOpen = false;
+    invOpen = false;
     return;
   }
   const dir = KEY_DIRS[e.code];
@@ -248,13 +346,24 @@ canvas.addEventListener('pointerdown', (e) => {
   const x = e.clientX;
   const y = e.clientY;
   if (mode === 'select' || state === null) {
+    if (inRect(selectResetRect(cssW, cssH), x, y)) {
+      if (window.confirm('창고·장비·안전 주머니 기록을 모두 지울까요?')) {
+        profile = emptyProfile();
+        saveProfile(profile);
+      }
+      return;
+    }
     selectLayout(cssW, cssH).forEach((r, i) => {
-      if (inRect(r, x, y)) startGame(CLASS_IDS[i]);
+      if (inRect(r, x, y)) startLobby(CLASS_IDS[i]);
     });
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
     backToSelect();
+    return;
+  }
+  if (state.phase === 'lobby' || (invOpen && state.phase === 'explore')) {
+    onInventoryTap(x, y);
     return;
   }
   if (state.phase === 'combat') {
@@ -270,10 +379,9 @@ canvas.addEventListener('pointerdown', (e) => {
     onTap();
     return;
   }
-  // 탐험: 지도·가방이 열려 있으면 터치로 닫고, 버튼이면 연다. 나머지는 이동
-  if (mapOpen || bagOpen) {
+  // 탐험: 지도가 열려 있으면 터치로 닫고, 버튼이면 연다. 나머지는 이동
+  if (mapOpen) {
     mapOpen = false;
-    bagOpen = false;
     return;
   }
   const btn = exploreButtons(cssW);
@@ -282,7 +390,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (inRect(btn.bag, x, y)) {
-    bagOpen = true;
+    invOpen = true;
     return;
   }
   pointer = { x, y };
@@ -332,6 +440,8 @@ function addPopup(text: string, sub: string, color: string, ms: number): void {
   popups.push({ text, sub, color, born: now, until: now + ms });
 }
 
+const FEED_TYPES: readonly string[] = ['room', 'victory', 'retreat', 'item', 'swap', 'loot', 'inventory', 'phase', 'collapse', 'exit', 'extract', 'escaped'];
+
 function handleEvent(ev: GameEvent): void {
   logLines.push(ev.text);
   if (logLines.length > 40) logLines.shift();
@@ -348,13 +458,25 @@ function handleEvent(ev: GameEvent): void {
       held.length = 0;
       pointer = null;
       mapOpen = false;
-      bagOpen = false;
+      invOpen = false;
       logLines = [ev.text];
+      break;
+    case 'container':
+      // 상자·시체 위에 서면 루팅 창이 열린다
+      invOpen = true;
+      mapOpen = false;
+      held.length = 0;
+      pointer = null;
+      inv.sel = null;
+      inv.page = 0;
+      break;
+    case 'escaped':
+    case 'dead':
+      finalizeRun();
       break;
     default:
       break;
   }
-  const FEED_TYPES: readonly string[] = ['room', 'victory', 'retreat', 'item', 'swap', 'loot', 'phase', 'collapse', 'exit', 'extract', 'escaped'];
   if (FEED_TYPES.includes(ev.type)) {
     feed.push({ text: ev.text, until: performance.now() + 5000 });
     if (feed.length > 8) feed.shift();
@@ -385,12 +507,13 @@ window.addEventListener('resize', resize);
 resize();
 
 const urlClass = params.get('class');
-if (urlClass === 'warrior' || urlClass === 'ranger') startGame(urlClass);
+if (urlClass === 'warrior' || urlClass === 'ranger') startLobby(urlClass);
 
 function frame(now: number): void {
-  acc += Math.min(now - lastFrame, 250);
+  const dt = Math.min(now - lastFrame, 250);
+  acc += dt;
   lastFrame = now;
-  if (mode === 'game' && state !== null) {
+  if (mode === 'game' && state !== null && state.phase !== 'lobby') {
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
@@ -403,7 +526,12 @@ function frame(now: number): void {
   feed = feed.filter((f) => f.until > now);
 
   if (mode === 'select' || state === null) {
-    drawSelect(ctx, cssW, cssH);
+    const savedGear: Partial<Record<ClassId, number>> = {};
+    for (const id of CLASS_IDS) savedGear[id] = Object.keys(profile.loadouts[id] ?? {}).length;
+    drawSelect(ctx, cssW, cssH, { stash: profile.stash, pocket: profile.pocket, savedGear, runs: profile.runs, escapes: profile.escapes });
+  } else if (state.phase === 'lobby') {
+    updateReveal(state, inv, dt, cssW, cssH, now);
+    drawInventory(ctx, cssW, cssH, state, inv, now);
   } else if (state.encounter !== null && (state.phase === 'combat' || state.phase === 'dead')) {
     drawCombat(ctx, cssW, cssH, state, {
       simMs: simNowMs(),
@@ -417,7 +545,10 @@ function frame(now: number): void {
     drawExplore(ctx, cssW, cssH, state, { feed: feed.map((f) => f.text), seed, realMs: now });
     if (state.phase === 'dead' || state.phase === 'escaped') drawEndOverlay(ctx, cssW, cssH, state);
     else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
-    else if (bagOpen) drawBag(ctx, cssW, cssH, state);
+    else if (invOpen) {
+      updateReveal(state, inv, dt, cssW, cssH, now);
+      drawInventory(ctx, cssW, cssH, state, inv, now);
+    }
   }
   requestAnimationFrame(frame);
 }

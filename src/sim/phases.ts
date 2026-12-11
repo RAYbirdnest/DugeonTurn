@@ -134,7 +134,7 @@ function spawnExits(state: GameState): void {
       const x = randInt(state, room.x, room.x + room.w - 1);
       const y = randInt(state, room.y, room.y + room.h - 1);
       if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
-      if (state.chests.some((c) => c.x === x && c.y === y)) continue;
+      if (state.containers.some((c) => c.x === x && c.y === y)) continue;
       if (state.exits.some((e) => e.open && e.x === x && e.y === y)) continue;
       if (state.monsters.some((m) => m.alive && m.x === x && m.y === y)) continue;
       if (x === h.x && y === h.y) continue;

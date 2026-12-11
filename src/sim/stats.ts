@@ -46,9 +46,17 @@ export function curve(points: Curve, x: number): number {
 
 /** 시작값. 기준점(15) 이후로는 오를수록 효율이 떨어진다. */
 export const CURVES: Record<
-  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce',
+  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce' | 'armor',
   Curve
 > = {
+  /** 장비 방어도 합 → 받는 피해 감소 % */
+  armor: [
+    [0, 0],
+    [10, 8],
+    [25, 18],
+    [50, 30],
+    [80, 38],
+  ],
   /** 민첩 → 전투 행동 속도 % */
   combatSpeed: [
     [0, -10],

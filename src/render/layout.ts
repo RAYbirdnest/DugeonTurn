@@ -87,6 +87,11 @@ export function formatTicks(ticks: number, tickMs: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
+/** 직업 선택 화면의 "기록 초기화" 버튼 */
+export function selectResetRect(w: number, h: number): Rect {
+  return { x: w - 12 - 130, y: h - 12 - 34, w: 130, h: 34 };
+}
+
 export function selectLayout(w: number, h: number): Rect[] {
   const cw = Math.min(360, w * 0.43);
   const ch = Math.min(320, h * 0.66);

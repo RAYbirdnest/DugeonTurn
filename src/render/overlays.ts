@@ -1,6 +1,5 @@
-// 지도, 가방, 페이즈 배지
-import { BAG_SLOTS, COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_WALL } from '../sim/constants';
-import { bagValue, bagWeight, itemLines, itemTitle, RARITY_COLOR, weightPenaltyPct } from '../sim/items';
+// 지도, 페이즈 배지
+import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_WALL } from '../sim/constants';
 import { isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
 import { FONT, formatTicks, type Rect } from './layout';
@@ -56,10 +55,11 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     ctx.lineWidth = 2;
     ctx.strokeRect(ox + r.x * ts, oy + r.y * ts, r.w * ts, r.h * ts);
   }
-  // 상자 (본 것만)
-  for (const c of state.chests) {
-    if (state.explored[c.y * state.width + c.x] === 0) continue;
-    ctx.fillStyle = c.opened ? '#5a4a30' : '#d9a441';
+  // 상자·시체 (본 것만, 아직 남은 게 있으면 밝게)
+  for (const c of state.containers) {
+    if (c.kind === 'stash' || state.explored[c.y * state.width + c.x] === 0) continue;
+    const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
+    ctx.fillStyle = c.kind === 'chest' ? (full ? '#d9a441' : '#5a4a30') : full ? '#b0a89a' : '#4a463e';
     ctx.fillRect(ox + c.x * ts + ts * 0.2, oy + c.y * ts + ts * 0.2, ts * 0.6, ts * 0.6);
   }
   // 탈출구: 실제 위치가 아니라 대략적인 원
@@ -88,33 +88,5 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.stroke();
 
   const legendY = oy + ts * state.height + 14;
-  text(ctx, '● 현재 위치   ■ 상자   ◯ 탈출구 근처(대략)   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a9a6c2', 'center');
-}
-
-// ---- 가방 ------------------------------------------------------------------
-
-export function drawBag(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
-  ctx.fillStyle = 'rgba(5,4,10,0.9)';
-  ctx.fillRect(0, 0, w, h);
-  const weight = bagWeight(state);
-  const pen = weightPenaltyPct(weight);
-  text(ctx, `가방  ${state.bag.length}/${BAG_SLOTS}칸  ·  무게 ${weight}${pen > 0 ? ` (이동 속도 -${pen}%)` : ''}  ·  가치 ${bagValue(state)}골드`, w / 2, 24, 16, '#f0e8ff', 'center', true);
-  text(ctx, '죽으면 모두 잃습니다. 착용은 다음 단계(창고)에서 · B 또는 화면 터치로 닫기', w / 2, 50, 12, '#a9a6c2', 'center');
-  const cols = w > 900 ? 3 : w > 600 ? 2 : 1;
-  const cw = Math.min(300, (w - 40) / cols - 12);
-  const ch = 118;
-  const x0 = (w - cols * (cw + 12) + 12) / 2;
-  state.bag.forEach((it, i) => {
-    const x = x0 + (i % cols) * (cw + 12);
-    const y = 80 + Math.floor(i / cols) * (ch + 10);
-    if (y + ch > h) return;
-    ctx.fillStyle = 'rgba(20,18,30,0.95)';
-    ctx.fillRect(x, y, cw, ch);
-    ctx.strokeStyle = RARITY_COLOR[it.rarity];
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2);
-    text(ctx, itemTitle(it), x + 10, y + 8, 14, RARITY_COLOR[it.rarity], 'left', true);
-    itemLines(it).forEach((ln, k) => text(ctx, ln, x + 10, y + 30 + k * 16, 12, k === 0 ? '#9d99b5' : '#e0dcef'));
-  });
-  if (state.bag.length === 0) text(ctx, '비어 있다. 상자를 열거나 몬스터를 잡으면 장비가 들어온다.', w / 2, 120, 14, '#8d89a5', 'center');
+  text(ctx, '● 현재 위치   ■ 금색: 상자 · 회색: 시체   ◯ 탈출구 근처(대략)   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a9a6c2', 'center');
 }

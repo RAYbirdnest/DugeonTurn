@@ -1,5 +1,6 @@
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
+import type { EquipSlot } from './types';
 
 export type Grade = 'perfect' | 'good' | 'miss';
 /** swap 스왑 · swipe 드래그 · multi 연속 터치 · parry 타이밍 받아치기 · support 후위 지원 공격(터치) */
@@ -75,16 +76,13 @@ export interface ClassDef {
   short: string;
   color: string;
   trait: string;
-  armor: string;
   stats: Stats;
-  /** [주무기, 보조무기] */
-  weapons: readonly [WeaponId, WeaponId];
   classSkill: SkillId;
-  /** 총 장비 착용 코스트 (높을수록 상대가 받아치기 어려움) */
-  equipCost: number;
   /** 기본 공격 회피 확률 % */
   evadePct: number;
   items: Record<ItemId, number>;
+  /** 저장된 장비가 없을 때 주는 기본 장비 (아이템 베이스 id, 커먼) */
+  starter: Partial<Record<EquipSlot, string>>;
 }
 
 export const CLASS_IDS: readonly ClassId[] = ['warrior', 'ranger'];
@@ -94,29 +92,29 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '전사',
     short: '전',
     color: '#d9534f',
-    trait: '판금 착용 · 방패를 들면 받는 피해 -15%',
-    armor: '판금 (장비 코스트 30)',
+    trait: '판금 착용 가능 · 방패를 들면 받는 피해 -15%',
     stats: { agi: 12, det: 10, dex: 10, str: 22, int: 5, vit: 24, wil: 10 },
-    weapons: ['longsword', 'roundShield'],
     classSkill: 'crushingBlow',
-    equipCost: 30,
     evadePct: 0,
     items: { potion: 3, axe: 3 },
+    starter: { main: 'longsword', sub: 'roundShield', head: 'plateHelm', chest: 'plateCuirass', legs: 'leatherPants', feet: 'leatherBoots' },
   },
   ranger: {
     name: '레인저',
     short: '레',
     color: '#4fae6f',
     trait: '원거리 선공권 · 회피 12% · 빠른 이동',
-    armor: '가죽 (장비 코스트 12)',
     stats: { agi: 24, det: 30, dex: 20, str: 12, int: 8, vit: 12, wil: 10 },
-    weapons: ['shortbow', 'shortsword'],
     classSkill: 'backstepShot',
-    equipCost: 12,
     evadePct: 12,
     items: { potion: 3, axe: 0 },
+    starter: { main: 'shortbow', sub: 'shortsword', head: 'leatherCap', chest: 'leatherArmor', legs: 'leatherPants', feet: 'clothShoes' },
   },
 };
+
+export function isWeaponId(id: string): id is WeaponId {
+  return id in WEAPONS;
+}
 
 export const ITEMS: Record<ItemId, { name: string }> = {
   potion: { name: '회복 물약' },

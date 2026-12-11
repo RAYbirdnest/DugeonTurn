@@ -82,12 +82,15 @@ export const EXIT_HINT_JITTER = 3;
 
 // ---- 파밍 ------------------------------------------------------------------
 
-export const BAG_SLOTS = 12;
-/** 이 무게까지는 느려지지 않는다 */
-export const BAG_FREE_WEIGHT = 10;
-/** 초과 무게 1당 맵 이동 속도 -2% (최대 -40%) */
-export const BAG_WEIGHT_PENALTY_PER = 2;
-export const BAG_WEIGHT_PENALTY_MAX = 40;
+/** 가방 6×5칸. 아이템마다 차지하는 칸이 다르다 (무게 시스템은 없음) */
+export const BAG_COLS = 6;
+export const BAG_ROWS = 5;
+/** 안전 주머니 3칸. 죽어도 남는다. 보물(잡템)·반지·목걸이만 넣을 수 있다 */
+export const POCKET_COLS = 3;
+export const POCKET_ROWS = 1;
+/** 상자 하나에 든 아이템 수 */
+export const CHEST_ITEM_MIN = 2;
+export const CHEST_ITEM_MAX = 4;
 /** 방마다 상자가 있을 확률 */
 export const CHEST_ROOM_PCT = 70;
 /** 상자에서 회복 물약이 함께 나올 확률 */

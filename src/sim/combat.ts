@@ -34,7 +34,8 @@ import {
   type SkillId,
   type WeaponDef,
 } from './data';
-import { effectiveMoveFill, monsterDrop } from './items';
+import { createCorpse } from './inventory';
+import { monsterLoot } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Check, Cmd, Encounter, EventType, GameState, Hero, Monster } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -74,10 +75,9 @@ export function planHeroAction(state: GameState, enc: Encounter): HeroPlan {
 
 export function retreatChance(state: GameState, enc: Encounter): number {
   const leader = state.monsters[enc.leaderId];
-  // 가방이 무거우면 도망치기도 어렵다
-  const heroFill = effectiveMoveFill(state);
+  const heroFill = state.hero.derived.moveFill;
   const monFill = MONSTERS[leader.kind].moveFill;
-  const chance = 40 + (enc.distance - 1) * 15 + Math.trunc(((heroFill - monFill) * 50) / monFill);
+  const chance = 40 + (enc.distance - 1) * 15 + Math.trunc(((heroFill - monFill) * 50) / monFill) + state.hero.gear.retreatPct;
   return clamp(chance, 10, 90);
 }
 
@@ -270,7 +270,8 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.alive = false;
   cancelChecks(enc, m);
   log(state, 'kill', `${MONSTERS[m.kind].name} 처치`);
-  monsterDrop(state, m);
+  // 쓰러진 자리에 시체가 남는다. 전투가 끝난 뒤 걸어가서 뒤진다
+  createCorpse(state, m, monsterLoot(state, m));
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
   if (m.id !== enc.leaderId) return;
   const next = enc.followerIds.shift();
@@ -329,7 +330,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     log(state, 'monsterHit', `${def.name} 공격: 회피!`);
     return;
   }
-  const dmg = Math.max(1, pct(pct(def.atk, d < def.minRange ? 50 : 100), 100 - currentWeapon(h).guardPct));
+  const dmg = mitigate(h, pct(def.atk, d < def.minRange ? 50 : 100));
   log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`);
   hurtHero(state, dmg);
 }
@@ -400,14 +401,15 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   if (!m.alive) return;
   const h = state.hero;
   // 받아쳐도 피해가 0이 되지는 않는다
-  const dmg = Math.max(1, pct(pct(c.damage, 100 - REDUCTION_PCT[grade]), 100 - currentWeapon(h).guardPct));
+  const dmg = mitigate(h, pct(c.damage, 100 - REDUCTION_PCT[grade]));
   const counter = grade === 'perfect' && c.type !== 'support';
   log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, grade);
   hurtHero(state, dmg);
   if (!inCombat(state)) return;
   if (counter) {
     const parry = c.type === 'parry';
-    heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, parry ? 150 : 80, parry ? 35 : 20, parry ? '받아치기 반격' : '반격');
+    const power = pct(parry ? 150 : 80, 100 + h.gear.counterPct);
+    heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, power, parry ? 35 : 20, parry ? '받아치기 반격' : '반격');
   }
 }
 
@@ -483,6 +485,11 @@ function tryRetreat(state: GameState, enc: Encounter): void {
 
 function inCombat(state: GameState): boolean {
   return state.phase === 'combat' && state.encounter !== null;
+}
+
+/** 들고 있는 무기(방패)의 피해 감소와 방어도에 따른 피해 감소를 적용한다 */
+function mitigate(h: Hero, dmg: number): number {
+  return Math.max(1, pct(pct(dmg, 100 - currentWeapon(h).guardPct), 100 - h.gear.armorPct));
 }
 
 function changeDistance(enc: Encounter, delta: number): void {

@@ -12,13 +12,16 @@ export interface Windows {
 export const EARLY_IGNORE_MS = 600;
 export const BEAT_EARLY_IGNORE_MS = 300;
 
-/** 판정 창(±ms). 대응 난이도가 높을수록 좁아지지만 하한(Perfect 80ms, Good 200ms)은 보장한다 */
-export function windowsFor(c: Check): Windows {
-  if (c.type === 'support') return { perfect: 120, good: 300 };
+/**
+ * 판정 창(±ms). 대응 난이도가 높을수록 좁아지지만 하한(Perfect 80ms, Good 200ms)은 보장한다.
+ * bonusMs: 장비의 유니크 옵션 "판정 창 +ms"
+ */
+export function windowsFor(c: Check, bonusMs = 0): Windows {
+  if (c.type === 'support') return { perfect: 120 + bonusMs, good: 300 + bonusMs };
   const d = c.difficulty;
   return {
-    perfect: Math.max(80, 110 - Math.floor((d * 30) / 100)),
-    good: Math.max(200, 260 - Math.floor((d * 60) / 100)),
+    perfect: Math.max(80, 110 - Math.floor((d * 30) / 100)) + bonusMs,
+    good: Math.max(200, 260 - Math.floor((d * 60) / 100)) + bonusMs,
   };
 }
 

@@ -1,20 +1,12 @@
-// 장비와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 가방 칸과 무게.
-// 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다.
-import {
-  BAG_FREE_WEIGHT,
-  BAG_SLOTS,
-  BAG_WEIGHT_PENALTY_MAX,
-  BAG_WEIGHT_PENALTY_PER,
-  CHEST_POTION_PCT,
-  MONSTER_DROP_PCT,
-} from './constants';
+// 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
+// 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
+import { CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT } from './constants';
 import type { ClassId } from './data';
 import { rngNext } from './rng';
-import type { Chest, EventType, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
-import { pct } from './util';
+import type { GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
-export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'weapon';
+export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'weapon' | 'valuable';
 
 export const SLOT_LABEL: Record<SlotKind, string> = {
   head: '머리',
@@ -26,16 +18,22 @@ export const SLOT_LABEL: Record<SlotKind, string> = {
   ring: '반지',
   neck: '목걸이',
   weapon: '무기',
+  valuable: '보물',
 };
 
 export const MATERIAL_LABEL: Record<Material, string> = { cloth: '천', leather: '가죽', plate: '판금' };
+/** 장비 착용 코스트 (부위당) */
+export const MATERIAL_COST: Record<Material, number> = { cloth: 1, leather: 3, plate: 6 };
 
 export interface ItemBase {
   name: string;
+  /** 칸 인벤토리에서 표시할 짧은 이름 */
+  short: string;
   slot: SlotKind;
   material: Material | null;
-  /** 가방 무게 */
-  weight: number;
+  /** 차지하는 칸 (가로 × 세로) */
+  w: number;
+  h: number;
   /** 기본 가치(골드) */
   value: number;
   armor: number;
@@ -44,35 +42,53 @@ export interface ItemBase {
   classes: readonly ClassId[] | null;
 }
 
-const PLATE_CLASSES: readonly ClassId[] = ['warrior'];
+const PLATE: readonly ClassId[] = ['warrior'];
+
+function eq(name: string, short: string, slot: SlotKind, material: Material | null, w: number, h: number, value: number, armor: number, classes: readonly ClassId[] | null = null): ItemBase {
+  return { name, short, slot, material, w, h, value, armor, damage: 0, classes };
+}
+
+function weapon(name: string, short: string, w: number, h: number, value: number, damage: number, classes: readonly ClassId[]): ItemBase {
+  return { name, short, slot: 'weapon', material: null, w, h, value, armor: 0, damage, classes };
+}
+
+function valuable(name: string, short: string, w: number, h: number, value: number): ItemBase {
+  return { name, short, slot: 'valuable', material: null, w, h, value, armor: 0, damage: 0, classes: null };
+}
 
 export const ITEM_BASES: Record<string, ItemBase> = {
-  hood: { name: '천 두건', slot: 'head', material: 'cloth', weight: 1, value: 8, armor: 1, damage: 0, classes: null },
-  leatherCap: { name: '가죽 모자', slot: 'head', material: 'leather', weight: 2, value: 12, armor: 3, damage: 0, classes: null },
-  plateHelm: { name: '판금 투구', slot: 'head', material: 'plate', weight: 4, value: 20, armor: 6, damage: 0, classes: PLATE_CLASSES },
-  robe: { name: '천 로브', slot: 'chest', material: 'cloth', weight: 2, value: 12, armor: 2, damage: 0, classes: null },
-  leatherArmor: { name: '가죽 갑옷', slot: 'chest', material: 'leather', weight: 3, value: 18, armor: 5, damage: 0, classes: null },
-  plateCuirass: { name: '판금 흉갑', slot: 'chest', material: 'plate', weight: 6, value: 30, armor: 10, damage: 0, classes: PLATE_CLASSES },
-  clothPants: { name: '천 바지', slot: 'legs', material: 'cloth', weight: 1, value: 8, armor: 1, damage: 0, classes: null },
-  leatherPants: { name: '가죽 바지', slot: 'legs', material: 'leather', weight: 2, value: 12, armor: 3, damage: 0, classes: null },
-  plateGreaves: { name: '판금 각반', slot: 'legs', material: 'plate', weight: 4, value: 20, armor: 6, damage: 0, classes: PLATE_CLASSES },
-  clothShoes: { name: '천 신발', slot: 'feet', material: 'cloth', weight: 1, value: 6, armor: 1, damage: 0, classes: null },
-  leatherBoots: { name: '가죽 장화', slot: 'feet', material: 'leather', weight: 2, value: 10, armor: 2, damage: 0, classes: null },
-  plateSabatons: { name: '판금 철화', slot: 'feet', material: 'plate', weight: 3, value: 16, armor: 4, damage: 0, classes: PLATE_CLASSES },
-  clothGloves: { name: '천 장갑', slot: 'hands', material: 'cloth', weight: 1, value: 6, armor: 1, damage: 0, classes: null },
-  leatherGloves: { name: '가죽 장갑', slot: 'hands', material: 'leather', weight: 1, value: 10, armor: 2, damage: 0, classes: null },
-  gauntlets: { name: '판금 건틀릿', slot: 'hands', material: 'plate', weight: 3, value: 16, armor: 4, damage: 0, classes: PLATE_CLASSES },
-  travelCloak: { name: '여행자 망토', slot: 'cloak', material: 'cloth', weight: 1, value: 10, armor: 1, damage: 0, classes: null },
-  copperRing: { name: '구리 반지', slot: 'ring', material: null, weight: 0, value: 14, armor: 0, damage: 0, classes: null },
-  silverRing: { name: '은 반지', slot: 'ring', material: null, weight: 0, value: 22, armor: 0, damage: 0, classes: null },
-  boneNecklace: { name: '뼈 목걸이', slot: 'neck', material: null, weight: 0, value: 18, armor: 0, damage: 0, classes: null },
-  longsword: { name: '한손검', slot: 'weapon', material: null, weight: 3, value: 20, armor: 0, damage: 14, classes: ['warrior'] },
-  roundShield: { name: '원형 방패', slot: 'weapon', material: null, weight: 4, value: 16, armor: 0, damage: 7, classes: ['warrior'] },
-  shortbow: { name: '단궁', slot: 'weapon', material: null, weight: 2, value: 20, armor: 0, damage: 12, classes: ['ranger'] },
-  shortsword: { name: '숏소드', slot: 'weapon', material: null, weight: 2, value: 14, armor: 0, damage: 10, classes: ['warrior', 'ranger'] },
+  hood: eq('천 두건', '두건', 'head', 'cloth', 2, 2, 8, 1),
+  leatherCap: eq('가죽 모자', '가죽모자', 'head', 'leather', 2, 2, 12, 3),
+  plateHelm: eq('판금 투구', '투구', 'head', 'plate', 2, 2, 20, 6, PLATE),
+  robe: eq('천 로브', '로브', 'chest', 'cloth', 2, 3, 12, 2),
+  leatherArmor: eq('가죽 갑옷', '가죽갑옷', 'chest', 'leather', 2, 3, 18, 5),
+  plateCuirass: eq('판금 흉갑', '흉갑', 'chest', 'plate', 2, 3, 30, 10, PLATE),
+  clothPants: eq('천 바지', '천바지', 'legs', 'cloth', 2, 2, 8, 1),
+  leatherPants: eq('가죽 바지', '가죽바지', 'legs', 'leather', 2, 2, 12, 3),
+  plateGreaves: eq('판금 각반', '각반', 'legs', 'plate', 2, 2, 20, 6, PLATE),
+  clothShoes: eq('천 신발', '천신발', 'feet', 'cloth', 2, 2, 6, 1),
+  leatherBoots: eq('가죽 장화', '장화', 'feet', 'leather', 2, 2, 10, 2),
+  plateSabatons: eq('판금 철화', '철화', 'feet', 'plate', 2, 2, 16, 4, PLATE),
+  clothGloves: eq('천 장갑', '천장갑', 'hands', 'cloth', 2, 2, 6, 1),
+  leatherGloves: eq('가죽 장갑', '가죽장갑', 'hands', 'leather', 2, 2, 10, 2),
+  gauntlets: eq('판금 건틀릿', '건틀릿', 'hands', 'plate', 2, 2, 16, 4, PLATE),
+  travelCloak: eq('여행자 망토', '망토', 'cloak', 'cloth', 2, 2, 10, 1),
+  copperRing: eq('구리 반지', '구리반지', 'ring', null, 1, 1, 14, 0),
+  silverRing: eq('은 반지', '은반지', 'ring', null, 1, 1, 22, 0),
+  boneNecklace: eq('뼈 목걸이', '목걸이', 'neck', null, 1, 1, 18, 0),
+  longsword: weapon('한손검', '한손검', 1, 3, 20, 14, ['warrior']),
+  roundShield: weapon('원형 방패', '방패', 2, 2, 16, 7, ['warrior']),
+  shortbow: weapon('단궁', '단궁', 2, 3, 20, 12, ['ranger']),
+  shortsword: weapon('숏소드', '숏소드', 1, 2, 14, 10, ['warrior', 'ranger']),
+  goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
+  ruby: valuable('루비', '루비', 1, 1, 40),
+  silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
+  ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),
+  goldIdol: valuable('황금 우상', '우상', 2, 2, 120),
 };
 
 const ITEM_BASE_IDS: readonly string[] = Object.keys(ITEM_BASES);
+const VALUABLE_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 
 export const RARITIES: readonly Rarity[] = ['common', 'uncommon', 'rare', 'unique'];
 export const RARITY_LABEL: Record<Rarity, string> = { common: '커먼', uncommon: '언커먼', rare: '레어', unique: '유니크' };
@@ -124,34 +140,21 @@ export function itemLines(item: Item): string[] {
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
   if (b.damage > 0) head.push(`피해 ${b.damage}`);
-  head.push(`무게 ${b.weight}`);
+  head.push(`${b.w}×${b.h}칸`);
+  head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
   for (const o of item.options) lines.push(optionText(o));
   if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
   return lines;
 }
 
-// ---- 가방 ------------------------------------------------------------------
-
-export function bagWeight(state: GameState): number {
-  let w = 0;
-  for (const it of state.bag) w += itemBase(it).weight;
-  return w;
+export function makeItem(state: GameState, baseId: string, rarity: Rarity = 'common'): Item {
+  return { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
 }
 
-export function weightPenaltyPct(weight: number): number {
-  return Math.min(BAG_WEIGHT_PENALTY_MAX, Math.max(0, weight - BAG_FREE_WEIGHT) * BAG_WEIGHT_PENALTY_PER);
-}
-
-/** 가방 무게를 반영한 맵 이동 게이지 충전량 */
-export function effectiveMoveFill(state: GameState): number {
-  return Math.max(1, pct(state.hero.derived.moveFill, 100 - weightPenaltyPct(bagWeight(state))));
-}
-
-export function bagValue(state: GameState): number {
-  let v = 0;
-  for (const it of state.bag) v += itemValue(it);
-  return v;
+/** 저장된 아이템을 새 판에 들여올 때 id만 새로 붙인다 */
+export function cloneItem(state: GameState, it: Item): Item {
+  return { id: state.nextItemId++, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
 }
 
 // ---- 드랍 ------------------------------------------------------------------
@@ -198,57 +201,41 @@ function optionValue(state: GameState, key: OptionKey, tier: number): number {
   }
 }
 
-export function rollItem(state: GameState, floor: Rarity = 'common'): Item {
+/** 보물(잡템)은 옵션 없이 등급에 따라 가치만 달라진다 */
+export function rollItem(state: GameState, floor: Rarity = 'common', valuableOnly = false): Item {
   const rarity = rollRarity(state, floor);
   const tier = RARITIES.indexOf(rarity);
-  const baseId = ITEM_BASE_IDS[lootInt(state, 0, ITEM_BASE_IDS.length - 1)];
+  const pool = valuableOnly ? VALUABLE_IDS : ITEM_BASE_IDS;
+  const baseId = pool[lootInt(state, 0, pool.length - 1)];
+  const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
+  if (ITEM_BASES[baseId].slot === 'valuable') return item;
   const [lo, hi] = OPTION_COUNT[rarity];
   const count = lootInt(state, lo, hi);
-  const pool = [...NORMAL_OPTIONS];
-  const options: ItemOption[] = [];
-  for (let i = 0; i < count && pool.length > 0; i++) {
-    const key = pool.splice(lootInt(state, 0, pool.length - 1), 1)[0];
-    options.push({ key, value: optionValue(state, key, tier) });
+  const keys = [...NORMAL_OPTIONS];
+  for (let i = 0; i < count && keys.length > 0; i++) {
+    const key = keys.splice(lootInt(state, 0, keys.length - 1), 1)[0];
+    item.options.push({ key, value: optionValue(state, key, tier) });
   }
-  let unique: ItemOption | null = null;
   if (rarity === 'unique') {
     const key = UNIQUE_OPTIONS[lootInt(state, 0, UNIQUE_OPTIONS.length - 1)];
-    unique = { key, value: optionValue(state, key, tier) };
+    item.unique = { key, value: optionValue(state, key, tier) };
   }
-  return { id: state.nextItemId++, baseId, rarity, options, unique };
+  return item;
 }
 
-function log(state: GameState, type: EventType, text: string): void {
-  state.events.push({ type, text });
+/** 보물상자 내용물 (처음 열 때 정해진다). 회복 물약은 바로 소모품으로 들어간다 */
+export function rollChestItems(state: GameState): { items: Item[]; potion: boolean } {
+  const n = lootInt(state, CHEST_ITEM_MIN, CHEST_ITEM_MAX);
+  const items: Item[] = [];
+  for (let i = 0; i < n; i++) items.push(rollItem(state));
+  return { items, potion: lootInt(state, 0, 99) < CHEST_POTION_PCT };
 }
 
-/** 가방에 넣는다. 칸이 없으면 버린다 */
-export function addLoot(state: GameState, item: Item): void {
-  if (state.bag.length >= BAG_SLOTS) {
-    log(state, 'loot', `가방이 가득 차서 버렸다: ${itemTitle(item)}`);
-    return;
-  }
-  state.bag.push(item);
-  log(state, 'loot', `획득: ${itemTitle(item)}`);
-}
-
-export function openChest(state: GameState, chest: Chest): void {
-  if (chest.opened) return;
-  chest.opened = true;
-  log(state, 'loot', '상자를 열었다');
-  const n = lootInt(state, 1, 2);
-  for (let i = 0; i < n; i++) addLoot(state, rollItem(state));
-  if (lootInt(state, 0, 99) < CHEST_POTION_PCT) {
-    state.hero.items.potion++;
-    log(state, 'loot', '획득: 회복 물약');
-  }
-}
-
-export function monsterDrop(state: GameState, m: Monster): void {
-  if (m.kind === 'stalker') {
-    addLoot(state, rollItem(state, 'rare'));
-    addLoot(state, rollItem(state, 'rare'));
-    return;
-  }
-  if (lootInt(state, 0, 99) < MONSTER_DROP_PCT) addLoot(state, rollItem(state));
+/** 몬스터 시체에 남는 것. 추격자는 레어 이상 2개 + 보물 1개 */
+export function monsterLoot(state: GameState, m: Monster): Item[] {
+  if (m.kind === 'stalker') return [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', true)];
+  const items: Item[] = [];
+  if (lootInt(state, 0, 99) < MONSTER_DROP_PCT) items.push(rollItem(state));
+  if (lootInt(state, 0, 99) < MONSTER_DROP_PCT / 2) items.push(rollItem(state));
+  return items;
 }

@@ -1,7 +1,13 @@
 import { CHEST_ROOM_PCT, MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_WALL } from './constants';
 import { MONSTERS, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import type { Rng } from './rng';
-import type { Chest, Monster, Room } from './types';
+import type { Monster, Room } from './types';
+
+export interface ChestSpot {
+  x: number;
+  y: number;
+  roomId: number;
+}
 
 export interface DungeonLayout {
   width: number;
@@ -11,7 +17,7 @@ export interface DungeonLayout {
   rooms: Room[];
   start: { x: number; y: number };
   monsters: Monster[];
-  chests: Chest[];
+  chests: ChestSpot[];
 }
 
 export function createMonster(id: number, kind: MonsterKind, x: number, y: number, roomId: number): Monster {
@@ -102,7 +108,7 @@ export function generateDungeon(rng: Rng): DungeonLayout {
   const sc = center(startRoom);
 
   const monsters: Monster[] = [];
-  const chests: Chest[] = [];
+  const chests: ChestSpot[] = [];
   for (const room of rooms) {
     if (room.id === startRoom.id) continue;
     const count = rng.int(1, 3);
@@ -122,7 +128,7 @@ export function generateDungeon(rng: Rng): DungeonLayout {
         const x = rng.int(room.x, room.x + room.w - 1);
         const y = rng.int(room.y, room.y + room.h - 1);
         if (monsters.some((m) => m.x === x && m.y === y)) continue;
-        chests.push({ x, y, roomId: room.id, opened: false });
+        chests.push({ x, y, roomId: room.id });
         break;
       }
     }
