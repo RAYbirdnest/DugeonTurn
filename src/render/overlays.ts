@@ -2,10 +2,10 @@
 import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_WALL } from '../sim/constants';
 import { isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
-import { FONT, formatTicks, type Rect } from './layout';
+import { FONT, fontPx, formatTicks, type Rect } from './layout';
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false): void {
-  ctx.font = `${bold ? 'bold ' : ''}${Math.round(size)}px ${FONT}`;
+  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = 'top';

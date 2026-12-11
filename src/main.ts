@@ -3,6 +3,7 @@ import { emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, 
 import { drawCombat, GRADE_COLOR, type Popup } from './render/combat';
 import {
   actionsFor,
+  closePopup,
   createInvUi,
   drawInventory,
   invPointerDown,
@@ -12,7 +13,7 @@ import {
   updateReveal,
   type InvUi,
 } from './render/inventory';
-import { combatLayout, exploreButtons, inRect } from './render/layout';
+import { combatLayout, dpadDir, exploreLayout, inRect, UI } from './render/layout';
 import {
   createShopUi,
   drawClassTab,
@@ -42,17 +43,48 @@ if (maybeCtx === null) throw new Error('Canvas 2D를 사용할 수 없습니다'
 const ctx: CanvasRenderingContext2D = maybeCtx;
 
 // ?seed=123 같은 던전 · ?class=warrior|ranger 직업 지정 · ?latency=40 입력 지연 보정(ms) · ?fast=1 페이즈 시간 1/4
+// ?ui=mobile|pc 화면 모드 강제 (기본은 기기에 맞춰 자동)
 const params = new URLSearchParams(window.location.search);
 const fixedSeed = Number(params.get('seed')) || 0;
-const latencyMs = Number(params.get('latency')) || 0;
 const timeScalePct = params.get('fast') === '1' ? 25 : 100;
+const forcedUi = params.get('ui');
+
+// ---- 설정 (입력 지연 보정) ---------------------------------------------------------
+const SETTINGS_KEY = 'dungeonturn.settings';
+const LATENCY_MIN = -100;
+const LATENCY_MAX = 250;
+
+function loadLatency(): number {
+  const fromUrl = params.get('latency');
+  if (fromUrl !== null && Number.isFinite(Number(fromUrl))) return Number(fromUrl);
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    const v = raw === null ? 0 : Number((JSON.parse(raw) as { latencyMs?: unknown }).latencyMs);
+    return Number.isFinite(v) ? Math.max(LATENCY_MIN, Math.min(LATENCY_MAX, v)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function setLatency(v: number): void {
+  latencyMs = Math.max(LATENCY_MIN, Math.min(LATENCY_MAX, Math.round(v)));
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ latencyMs }));
+  } catch {
+    // 저장 실패는 무시
+  }
+}
+
+/** 스킬체크 판정에서 빼 주는 입력 지연 (로비 직업 탭에서 조절) */
+let latencyMs = loadLatency();
 
 let profile: Profile = loadProfile();
+/** 지금 판의 던전 시드 (createLobbyState가 정한다) */
+let seed = 0;
 /** 로비에서는 phase === 'lobby'인 상태를 쓴다 (창고·장비 정리용) */
 let state: GameState = createLobbyState(profile.lastClass);
 let lobbyTab: LobbyTab = profile.runs === 0 ? 'class' : 'gear';
 let finalized = false;
-let seed = 0;
 // 서버 검증에 쓸 입력 로그 (지금은 쌓기만 한다)
 let inputLog: InputLogEntry[] = [];
 const pending: Exclude<Cmd, null>[] = [];
@@ -97,6 +129,8 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   judge = null;
   held.length = 0;
   pointer = null;
+  pad = null;
+  primaryId = null;
   feed = [];
   mapOpen = false;
   invOpen = false;
@@ -321,8 +355,8 @@ function invCmd(cmd: Exclude<Cmd, null>): void {
   }
 }
 
-function onInventoryDown(x: number, y: number): void {
-  const hit = invPointerDown(state, inv, cssW, cssH, invTop(), x, y);
+function onInventoryDown(x: number, y: number, touch: boolean): void {
+  const hit = invPointerDown(state, inv, cssW, cssH, invTop(), x, y, touch);
   switch (hit.kind) {
     case 'close':
       invOpen = false;
@@ -340,6 +374,7 @@ function onInventoryDown(x: number, y: number): void {
       if (a === undefined) return;
       invCmd(a.cmd);
       if (a.cmd.kind !== 'equip') inv.sel = null;
+      closePopup(inv);
       return;
     }
     case 'none':
@@ -349,10 +384,11 @@ function onInventoryDown(x: number, y: number): void {
 }
 
 function onInventoryUp(): void {
-  const cmd = invPointerUp(state, inv, cssW, cssH, invTop());
+  const cmd = invPointerUp(state, inv, cssW, cssH, invTop(), performance.now());
   if (cmd === null) return;
   invCmd(cmd);
   inv.sel = null;
+  closePopup(inv);
 }
 
 // ---- 입력 ------------------------------------------------------------------
@@ -367,8 +403,20 @@ const KEY_DIRS: Record<string, Dir> = {
   ArrowRight: 'right',
 };
 const held: Dir[] = [];
-let pointer: { x: number; y: number } | null = null;
-let swipe: { x0: number; y0: number; used: boolean } | null = null;
+/** 마우스로 화면을 누르고 있는 이동 (PC) */
+let pointer: { id: number; x: number; y: number } | null = null;
+/** 가상 방향 패드를 누르고 있는 손가락 (터치) */
+let pad: { id: number; dir: Dir | null } | null = null;
+let swipe: { id: number; x0: number; y0: number; used: boolean } | null = null;
+/** 로비·인벤토리를 다루는 손가락 하나 (다른 손가락은 무시) */
+let primaryId: number | null = null;
+/** 캔버스의 화면 위치 (안전 영역 여백만큼 밀려 있을 수 있다) */
+let canvasLeft = 0;
+let canvasTop = 0;
+
+function inventoryActive(): boolean {
+  return (isLobby() && lobbyTab === 'gear') || (invOpen && state.phase === 'explore');
+}
 
 window.addEventListener('keydown', (e) => {
   if (isLobby()) {
@@ -449,11 +497,14 @@ window.addEventListener('keyup', (e) => {
   if (i >= 0) held.splice(i, 1);
 });
 
-function onLobbyDown(x: number, y: number): void {
+function onLobbyDown(x: number, y: number, touch: boolean): void {
   const chrome = hitLobbyChrome(cssW, cssH, x, y);
   if (chrome !== null) {
     if (chrome.kind === 'enter') startRun();
-    else lobbyTab = chrome.tab;
+    else {
+      lobbyTab = chrome.tab;
+      closePopup(inv);
+    }
     return;
   }
   switch (lobbyTab) {
@@ -461,6 +512,7 @@ function onLobbyDown(x: number, y: number): void {
       const hit = hitClassTab(cssW, cssH, x, y);
       if (hit === null) return;
       if (hit.kind === 'class') switchClass(hit.id);
+      else if (hit.kind === 'latency') setLatency(latencyMs + hit.delta);
       else if (window.confirm('창고·장비·안전 주머니·골드 기록을 모두 지울까요?')) {
         profile = emptyProfile();
         saveProfile(profile);
@@ -469,7 +521,7 @@ function onLobbyDown(x: number, y: number): void {
       return;
     }
     case 'gear':
-      onInventoryDown(x, y);
+      onInventoryDown(x, y, touch);
       return;
     case 'shop': {
       const hit = hitShop(state, shop, cssW, cssH, x, y);
@@ -490,17 +542,27 @@ function onLobbyDown(x: number, y: number): void {
         case 'page':
           shop.page = Math.max(0, shop.page + hit.delta);
           return;
+        case 'closeResult':
+          shop.opened = null;
+          return;
       }
     }
   }
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  canvas.setPointerCapture(e.pointerId);
-  const x = e.clientX;
-  const y = e.clientY;
+  try {
+    canvas.setPointerCapture(e.pointerId);
+  } catch {
+    // 일부 브라우저에서 합성 이벤트는 잡을 수 없다
+  }
+  const x = e.clientX - canvasLeft;
+  const y = e.clientY - canvasTop;
+  const touch = e.pointerType !== 'mouse';
   if (isLobby()) {
-    onLobbyDown(x, y);
+    if (primaryId !== null) return; // 두 번째 손가락은 무시
+    primaryId = e.pointerId;
+    onLobbyDown(x, y, touch);
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
@@ -508,10 +570,13 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (invOpen && state.phase === 'explore') {
-    onInventoryDown(x, y);
+    if (primaryId !== null) return;
+    primaryId = e.pointerId;
+    onInventoryDown(x, y, touch);
     return;
   }
   if (state.phase === 'combat') {
+    // 버튼이 아닌 곳은 어디든 탭 (받아치기·다단 히트), 끌면 범위 공격 대응
     const L = combatLayout(cssW, cssH);
     if (inRect(L.swap, x, y)) return onSwap();
     if (inRect(L.potion, x, y)) return useItem('potion');
@@ -520,53 +585,75 @@ canvas.addEventListener('pointerdown', (e) => {
       pending.push({ kind: 'retreat' });
       return;
     }
-    swipe = { x0: x, y0: y, used: false };
+    swipe = { id: e.pointerId, x0: x, y0: y, used: false };
     onTap();
     return;
   }
-  // 탐험: 지도가 열려 있으면 터치로 닫고, 버튼이면 연다. 나머지는 이동
+  // 탐험: 지도가 열려 있으면 터치로 닫고, 버튼이면 누른 것을 한다
   if (mapOpen) {
     mapOpen = false;
     return;
   }
-  const btn = exploreButtons(cssW);
-  if (inRect(btn.map, x, y)) {
+  const L = exploreLayout(cssW, cssH);
+  if (inRect(L.map, x, y)) {
     mapOpen = true;
     return;
   }
-  if (inRect(btn.bag, x, y)) {
+  if (inRect(L.bag, x, y)) {
     invOpen = true;
     return;
   }
-  pointer = { x, y };
+  if (L.potion !== null && inRect(L.potion, x, y)) return useItem('potion');
+  if (L.swap !== null && inRect(L.swap, x, y)) {
+    pending.push({ kind: 'swap' });
+    return;
+  }
+  if (L.dpad !== null && inRect(L.dpad.area, x, y)) {
+    pad = { id: e.pointerId, dir: dpadDir(L.dpad, x, y) };
+    return;
+  }
+  // 마우스(또는 패드가 없는 화면): 누른 방향으로 이동
+  if (!touch || L.dpad === null) pointer = { id: e.pointerId, x, y };
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  const x = e.clientX;
-  const y = e.clientY;
-  if ((isLobby() && lobbyTab === 'gear') || (invOpen && state.phase === 'explore')) {
-    invPointerMove(state, inv, cssW, cssH, invTop(), x, y);
+  const x = e.clientX - canvasLeft;
+  const y = e.clientY - canvasTop;
+  if (inventoryActive()) {
+    if (e.pointerId === primaryId || (primaryId === null && e.pointerType === 'mouse')) invPointerMove(state, inv, cssW, cssH, invTop(), x, y);
     return;
   }
-  if (swipe !== null && !swipe.used) {
+  if (pad !== null && e.pointerId === pad.id) {
+    const L = exploreLayout(cssW, cssH);
+    if (L.dpad !== null) pad.dir = dpadDir(L.dpad, x, y);
+  }
+  if (swipe !== null && e.pointerId === swipe.id && !swipe.used) {
     const dx = x - swipe.x0;
     const dy = y - swipe.y0;
-    if (Math.hypot(dx, dy) > 40) {
+    // 터치는 짧게 그어도 인식한다
+    if (Math.hypot(dx, dy) > (UI.touch ? 24 : 40)) {
       swipe.used = true;
       if (Math.abs(dx) > Math.abs(dy)) onSwipe(dx > 0 ? 'right' : 'left');
     }
   }
-  if (pointer !== null) pointer = { x, y };
+  if (pointer !== null && e.pointerId === pointer.id) pointer = { id: pointer.id, x, y };
 });
 
-const releasePointer = (): void => {
-  if ((isLobby() && lobbyTab === 'gear') || (invOpen && state.phase === 'explore')) onInventoryUp();
-  else inv.drag = null;
-  pointer = null;
-  swipe = null;
+const releasePointer = (e: PointerEvent): void => {
+  if (e.pointerId === primaryId) {
+    if (inventoryActive()) onInventoryUp();
+    primaryId = null;
+  } else if (primaryId === null && e.pointerType === 'mouse' && inventoryActive()) {
+    onInventoryUp();
+  }
+  if (!inventoryActive()) inv.drag = null;
+  if (pointer !== null && e.pointerId === pointer.id) pointer = null;
+  if (pad !== null && e.pointerId === pad.id) pad = null;
+  if (swipe !== null && e.pointerId === swipe.id) swipe = null;
 };
 canvas.addEventListener('pointerup', releasePointer);
 canvas.addEventListener('pointercancel', releasePointer);
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /** 플레이어는 항상 화면 중앙이므로, 누른 위치의 방향(우세한 축)으로 이동한다 */
 function pointerDir(): Dir | null {
@@ -582,7 +669,7 @@ function nextCmd(): Cmd {
   const queued = pending.shift();
   if (queued !== undefined) return queued;
   if (state.phase !== 'explore') return null;
-  const dir = pointerDir() ?? (held.length > 0 ? held[held.length - 1] : null);
+  const dir = pointerDir() ?? pad?.dir ?? (held.length > 0 ? held[held.length - 1] : null);
   return dir === null ? null : { kind: 'move', dir };
 }
 
@@ -610,6 +697,7 @@ function handleEvent(ev: GameEvent): void {
     case 'encounter':
       held.length = 0;
       pointer = null;
+      pad = null;
       mapOpen = false;
       invOpen = false;
       inv.drag = null;
@@ -621,6 +709,7 @@ function handleEvent(ev: GameEvent): void {
       mapOpen = false;
       held.length = 0;
       pointer = null;
+      pad = null;
       inv.sel = null;
       inv.page = 0;
       break;
@@ -648,15 +737,37 @@ function tickOnce(): void {
 
 let cssW = 0;
 let cssH = 0;
+/** 휴대폰 세로 화면이면 가로 안내를 띄우고(HTML) 게임을 멈춘다 */
+const portraitQuery = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
+
+/** 화면 모드: 손가락 조작인지, 휴대폰처럼 작은 화면인지 (?ui=mobile|pc로 강제 가능) */
+function detectUi(): void {
+  const coarse = window.matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !window.matchMedia('(pointer: fine)').matches);
+  if (forcedUi === 'mobile' || forcedUi === 'pc') {
+    UI.touch = forcedUi === 'mobile';
+    UI.compact = forcedUi === 'mobile';
+    return;
+  }
+  UI.touch = coarse;
+  UI.compact = coarse && Math.min(cssW, cssH) < 600;
+}
+
 function resize(): void {
-  const dpr = window.devicePixelRatio || 1;
-  cssW = window.innerWidth;
-  cssH = window.innerHeight;
+  // 고해상도 화면은 2배까지만 (3배 화면에서 그리는 양이 너무 늘어난다)
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const rect = canvas.getBoundingClientRect();
+  cssW = Math.max(1, Math.round(rect.width));
+  cssH = Math.max(1, Math.round(rect.height));
+  canvasLeft = rect.left;
+  canvasTop = rect.top;
   canvas.width = Math.floor(cssW * dpr);
   canvas.height = Math.floor(cssH * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  detectUi();
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 150));
+window.visualViewport?.addEventListener('resize', resize);
 resize();
 
 const urlClass = params.get('class');
@@ -665,8 +776,17 @@ else openLobby(state.hero.classId, lobbyTab);
 
 function frame(now: number): void {
   const dt = Math.min(now - lastFrame, 250);
-  acc += dt;
   lastFrame = now;
+  if (portraitQuery.matches) {
+    // 세로 화면: 시간을 멈추고 누르던 입력을 놓는다 (가로 안내가 화면을 덮는다)
+    acc = 0;
+    held.length = 0;
+    pointer = null;
+    pad = null;
+    requestAnimationFrame(frame);
+    return;
+  }
+  acc += dt;
   if (!isLobby()) {
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
@@ -684,7 +804,7 @@ function frame(now: number): void {
     if (lobbyTab === 'class') {
       const savedGear: Partial<Record<ClassId, number>> = {};
       for (const id of CLASS_IDS) savedGear[id] = Object.keys(profile.loadouts[id] ?? {}).length;
-      drawClassTab(ctx, cssW, cssH, { selected: state.hero.classId, savedGear, stash: profile.stash, pocket: profile.pocket, runs: profile.runs, escapes: profile.escapes });
+      drawClassTab(ctx, cssW, cssH, { latencyMs, selected: state.hero.classId, savedGear, stash: profile.stash, pocket: profile.pocket, runs: profile.runs, escapes: profile.escapes });
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
@@ -702,7 +822,7 @@ function frame(now: number): void {
     });
     if (state.phase === 'dead') drawEndOverlay(ctx, cssW, cssH, state);
   } else {
-    drawExplore(ctx, cssW, cssH, state, { feed: feed.map((f) => f.text), seed, realMs: now });
+    drawExplore(ctx, cssW, cssH, state, { feed: feed.map((f) => f.text), seed, realMs: now, padDir: pad?.dir ?? null });
     if (state.phase === 'dead' || state.phase === 'escaped') drawEndOverlay(ctx, cssW, cssH, state);
     else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
     else if (invOpen) {

@@ -1,4 +1,20 @@
 // 화면 배치. 렌더러와 입력(버튼 영역)이 같은 값을 쓴다.
+import type { Dir } from '../sim/types';
+
+/**
+ * 화면 모드. main이 창 크기가 바뀔 때마다 정한다.
+ * touch: 손가락 조작 (가상 방향 패드·엄지 버튼·끌기 미리보기 띄우기)
+ * compact: 휴대폰 가로 화면처럼 작은 화면 (모바일 전용 배치, 터치 영역 44px 이상)
+ */
+export const UI = { touch: false, compact: false };
+
+/** 손가락으로 누르기 편한 최소 크기 (px) */
+export const MIN_TOUCH = 44;
+
+/** 글자 크기: 작은 화면에서는 읽을 수 있게 하한을 둔다 */
+export function fontPx(size: number): number {
+  return Math.round(UI.compact ? Math.max(12, size) : size);
+}
 
 export const FONT = '"Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif';
 
@@ -36,6 +52,7 @@ export interface CombatLayout {
 
 /** 블랙서바이벌식 대치 화면: 중앙 상대, 위 체력, 오른쪽 상대 정보, 왼쪽 아래 내 초상화, 아래 스킬·버튼 (가로 화면 기준) */
 export function combatLayout(w: number, h: number): CombatLayout {
+  if (UI.compact) return combatLayoutCompact(w, h);
   const s = Math.max(0.55, Math.min(1.1, Math.min(w / 1100, h / 640)));
   const pad = 12 * s;
   const btn = 68 * s;
@@ -71,12 +88,94 @@ export function combatLayout(w: number, h: number): CombatLayout {
   };
 }
 
-/** 탐험 화면 오른쪽 위 버튼 */
-export function exploreButtons(w: number): { map: Rect; bag: Rect } {
+/**
+ * 휴대폰 가로 화면용 전투 배치: 글자는 키우고, 버튼은 엄지가 닿는 곳에 크게.
+ * 오른손 엄지: 스왑(가장 크게, 맨 오른쪽 아래) 위로 물약·손도끼. 왼손 엄지: 후퇴(실수로 누르지 않게 반대쪽).
+ */
+function combatLayoutCompact(w: number, h: number): CombatLayout {
+  const s = Math.max(0.78, Math.min(1, Math.min(w / 900, h / 420)));
+  const pad = 10;
+  const big = Math.max(64, Math.round(72 * s));
+  const mid = Math.max(MIN_TOUCH + 12, Math.round(60 * s));
+  const swap = { x: w - pad - big * 1.75, y: h - pad - big, w: big * 1.75, h: big };
+  const potion = { x: swap.x, y: swap.y - pad - mid, w: (swap.w - pad) / 2, h: mid };
+  const axe = { x: potion.x + potion.w + pad, y: potion.y, w: potion.w, h: mid };
+  const retreat = { x: pad, y: h - pad - mid, w: Math.max(96, mid * 1.6), h: mid };
+  const portrait = { x: pad, y: retreat.y - pad - 92 * s, w: 230 * s, h: 92 * s };
+  const icon = Math.max(MIN_TOUCH, Math.round(48 * s));
+  const skills: Rect[] = [];
+  for (let i = 0; i < 3; i++) skills.push({ x: retreat.x + retreat.w + pad * 1.5 + i * (icon + 6), y: h - pad - icon, w: icon, h: icon });
+  const topBar = { x: w * 0.24, y: pad, w: w * 0.52, h: 54 * s };
+  const info = { x: w - pad - 200 * s, y: topBar.y + topBar.h + pad, w: 200 * s, h: Math.max(60, potion.y - pad - (topBar.y + topBar.h + pad)) };
+  const log = { x: pad, y: topBar.y + topBar.h + pad, w: 250 * s, h: Math.max(40, portrait.y - pad - (topBar.y + topBar.h + pad)) };
+  const distance = { x: w / 2 - 120 * s, y: h - pad - 30 * s, w: 240 * s, h: 30 * s };
   return {
-    map: { x: w - 12 - 84, y: 12, w: 84, h: 38 },
-    bag: { x: w - 12 - 84 * 2 - 8, y: 12, w: 84, h: 38 },
+    s,
+    topBar,
+    info,
+    log,
+    portrait,
+    skills,
+    swap,
+    axe,
+    potion,
+    retreat,
+    distance,
+    enemyX: w / 2,
+    enemyGround: distance.y - pad * 2,
+    enemySize: Math.min(h * 0.46, w * 0.3),
   };
+}
+
+export interface DPad {
+  /** 패드 전체 (이 안에서 누르면 방향 입력) */
+  area: Rect;
+  cx: number;
+  cy: number;
+  /** 버튼 한 칸 크기 */
+  key: number;
+}
+
+export interface ExploreLayout {
+  map: Rect;
+  bag: Rect;
+  /** 터치 화면에서만: 물약·무기 교체 버튼과 방향 패드 */
+  potion: Rect | null;
+  swap: Rect | null;
+  dpad: DPad | null;
+}
+
+/** 탐험 화면 버튼. PC: 오른쪽 위 지도·가방. 터치: 왼쪽 아래 방향 패드 + 오른쪽 아래 엄지 버튼 4개 */
+export function exploreLayout(w: number, h: number): ExploreLayout {
+  if (!UI.touch) {
+    return {
+      map: { x: w - 12 - 84, y: 12, w: 84, h: 38 },
+      bag: { x: w - 12 - 84 * 2 - 8, y: 12, w: 84, h: 38 },
+      potion: null,
+      swap: null,
+      dpad: null,
+    };
+  }
+  const pad = 12;
+  const b = Math.max(60, Math.min(76, Math.round(h * 0.17)));
+  const gap = 10;
+  const swap = { x: w - pad - b, y: h - pad - b, w: b, h: b };
+  const potion = { x: swap.x - gap - b, y: swap.y, w: b, h: b };
+  const bag = { x: swap.x, y: swap.y - gap - b, w: b, h: b };
+  const map = { x: potion.x, y: bag.y, w: b, h: b };
+  const key = Math.max(52, Math.min(64, Math.round(h * 0.15)));
+  const size = key * 3;
+  const area = { x: pad, y: h - pad - size, w: size, h: size };
+  return { map, bag, potion, swap, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key } };
+}
+
+/** 방향 패드에서 누른 위치의 방향 (가운데 작은 원 안은 멈춤) */
+export function dpadDir(p: DPad, x: number, y: number): Dir | null {
+  const dx = x - p.cx;
+  const dy = y - p.cy;
+  if (Math.hypot(dx, dy) < p.key * 0.35) return null;
+  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'right' : 'left';
+  return dy > 0 ? 'down' : 'up';
 }
 
 /** 틱 → m:ss */

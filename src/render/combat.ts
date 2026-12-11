@@ -5,7 +5,7 @@ import { currentWeapon, effectiveCd, effectiveGuard, planHeroAction, retreatChan
 import { CLASSES, MONSTERS, SKILLS, WEAPONS, type CheckType, type Grade } from '../sim/data';
 import { bagCount } from '../sim/inventory';
 import type { Encounter, GameState, Monster } from '../sim/types';
-import { combatLayout, FONT, type CombatLayout, type Rect } from './layout';
+import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
 
 export interface Popup {
@@ -72,7 +72,7 @@ function text(
   bold = false,
   baseline: CanvasTextBaseline = 'top',
 ): void {
-  ctx.font = `${bold ? 'bold ' : ''}${Math.round(size)}px ${FONT}`;
+  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
@@ -147,8 +147,11 @@ function drawFigure(
   ctx.ellipse(cx, ground, size * 0.34, size * 0.06, 0, 0, Math.PI * 2);
   ctx.fill();
   if (casting) {
-    ctx.shadowColor = '#ff6a3a';
-    ctx.shadowBlur = size * 0.15;
+    // shadowBlur는 모바일에서 무거워서 반투명 테두리로 대신한다
+    ctx.fillStyle = 'rgba(255,106,58,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(cx, ground - size * 0.4, size * 0.34, size * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.fillStyle = silhouette ? '#1b1826' : color;
   ctx.strokeStyle = color;
@@ -161,7 +164,6 @@ function drawFigure(
   ctx.arc(cx, ground - size * 0.86, size * 0.16, 0, Math.PI * 2);
   ctx.fill();
   if (silhouette) ctx.stroke();
-  ctx.shadowBlur = 0;
   ctx.fillStyle = '#ff4a4a';
   for (const dx of [-0.06, 0.06]) {
     ctx.beginPath();
@@ -361,9 +363,9 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     ctx.strokeRect(L.swap.x - 2, L.swap.y - 2, L.swap.w + 4, L.swap.h + 4);
     ctx.restore();
   }
-  text(ctx, '⇄ 스왑', L.swap.x + L.swap.w / 2, L.swap.y + 10 * s, 15 * s, '#f0e8ff', 'center', true);
-  text(ctx, `${cur.name} → ${other.name}`, L.swap.x + L.swap.w / 2, L.swap.y + 34 * s, 11 * s, '#cfcbe0', 'center');
-  text(ctx, 'E', L.swap.x + L.swap.w - 6 * s, L.swap.y + L.swap.h - 14 * s, 10 * s, '#8d89a5', 'right');
+  text(ctx, '⇄ 스왑', L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.16, (UI.compact ? 18 : 15) * s, '#f0e8ff', 'center', true);
+  text(ctx, `${cur.name} → ${other.name}`, L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.56, 11 * s, '#cfcbe0', 'center');
+  if (!UI.touch) text(ctx, 'E', L.swap.x + L.swap.w - 6 * s, L.swap.y + L.swap.h - 14 * s, 10 * s, '#8d89a5', 'right');
   cdOverlay(ctx, L.swap, h.swapCd / 20);
 
   // 소모품
@@ -371,10 +373,10 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     panel(ctx, r, 0.75);
     ctx.save();
     if (count <= 0) ctx.globalAlpha = 0.35;
-    text(ctx, label, r.x + r.w / 2, r.y + 12 * s, 13 * s, '#f0e8ff', 'center', true);
-    text(ctx, `×${count}`, r.x + r.w / 2, r.y + 34 * s, 14 * s, '#cfcbe0', 'center');
+    text(ctx, label, r.x + r.w / 2, r.y + r.h * 0.17, 13 * s, '#f0e8ff', 'center', true);
+    text(ctx, `×${count}`, r.x + r.w / 2, r.y + r.h * 0.52, 14 * s, '#cfcbe0', 'center');
     ctx.restore();
-    text(ctx, key, r.x + r.w - 6 * s, r.y + r.h - 14 * s, 10 * s, '#8d89a5', 'right');
+    if (!UI.touch) text(ctx, key, r.x + r.w - 6 * s, r.y + r.h - 14 * s, 10 * s, '#8d89a5', 'right');
     cdOverlay(ctx, r, h.itemCd / 10);
   };
   itemBtn(L.axe, '손도끼', bagCount(state, 'axe'), '2');
@@ -382,9 +384,9 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
 
   // 후퇴
   panel(ctx, L.retreat, 0.75, 'rgba(255,120,120,0.4)');
-  text(ctx, '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + 10 * s, 16 * s, '#ffd0d0', 'center', true);
-  text(ctx, `성공 ${retreatChance(state, enc)}%`, L.retreat.x + L.retreat.w / 2, L.retreat.y + 34 * s, 12 * s, '#cfcbe0', 'center');
-  text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#8d89a5', 'right');
+  text(ctx, '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.15, 16 * s, '#ffd0d0', 'center', true);
+  text(ctx, `성공 ${retreatChance(state, enc)}%`, L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.52, 12 * s, '#cfcbe0', 'center');
+  if (!UI.touch) text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#8d89a5', 'right');
   cdOverlay(ctx, L.retreat, h.retreatCd / 50);
 }
 

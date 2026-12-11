@@ -3,9 +3,9 @@ import { BAG_COLS, BAG_ROWS, ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, POCKET_C
 import { CLASSES, MONSTERS, WEAPONS } from '../sim/data';
 import { bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
-import type { GameState, Item } from '../sim/types';
+import type { Dir, GameState, Item } from '../sim/types';
 import { isVisible } from '../sim/vision';
-import { exploreButtons, FONT, type Rect } from './layout';
+import { exploreLayout, FONT, fontPx, UI, type DPad, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
 
 const TS = 32; // 타일 한 칸의 화면 크기(px)
@@ -15,6 +15,8 @@ export interface ExploreInfo {
   feed: readonly string[];
   seed: number;
   realMs: number;
+  /** 방향 패드에서 누르고 있는 방향 (터치) */
+  padDir: Dir | null;
 }
 
 function secondsPerAction(fill: number): string {
@@ -22,7 +24,7 @@ function secondsPerAction(fill: number): string {
 }
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false): void {
-  ctx.font = `${bold ? 'bold ' : ''}${Math.round(size)}px ${FONT}`;
+  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = 'top';
@@ -52,6 +54,49 @@ function button(ctx: CanvasRenderingContext2D, r: Rect, label: string, key: stri
   ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
   text(ctx, label, r.x + r.w / 2 - 6, r.y + 10, 14, '#f0e8ff', 'center', true);
   text(ctx, key, r.x + r.w - 8, r.y + r.h - 16, 10, '#8d89a5', 'right');
+}
+
+/** 터치용 큰 버튼: 위에 이름, 아래에 작은 보조 글자 */
+function thumbButton(ctx: CanvasRenderingContext2D, r: Rect, label: string, sub: string, accent: string): void {
+  ctx.fillStyle = 'rgba(10,9,16,0.72)';
+  ctx.beginPath();
+  ctx.roundRect(r.x, r.y, r.w, r.h, 12);
+  ctx.fill();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  text(ctx, label, r.x + r.w / 2, r.y + r.h / 2 - 12, 16, '#f0e8ff', 'center', true);
+  if (sub !== '') text(ctx, sub, r.x + r.w / 2, r.y + r.h / 2 + 8, 12, '#a9a6c2', 'center');
+}
+
+/** 가상 방향 패드: 반투명 십자, 누르는 방향은 밝게 */
+function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null): void {
+  const k = p.key;
+  const arms: { dir: Dir; x: number; y: number; arrow: string }[] = [
+    { dir: 'up', x: p.cx - k / 2, y: p.cy - k * 1.5, arrow: '▲' },
+    { dir: 'down', x: p.cx - k / 2, y: p.cy + k / 2, arrow: '▼' },
+    { dir: 'left', x: p.cx - k * 1.5, y: p.cy - k / 2, arrow: '◀' },
+    { dir: 'right', x: p.cx + k / 2, y: p.cy - k / 2, arrow: '▶' },
+  ];
+  ctx.fillStyle = 'rgba(10,9,16,0.45)';
+  ctx.beginPath();
+  ctx.arc(p.cx, p.cy, k * 1.55, 0, Math.PI * 2);
+  ctx.fill();
+  for (const a of arms) {
+    const on = a.dir === active;
+    ctx.fillStyle = on ? 'rgba(255,210,74,0.55)' : 'rgba(40,36,58,0.8)';
+    ctx.beginPath();
+    ctx.roundRect(a.x + 3, a.y + 3, k - 6, k - 6, 10);
+    ctx.fill();
+    ctx.strokeStyle = on ? '#ffd24a' : 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.font = `bold 20px ${FONT}`;
+    ctx.fillStyle = on ? '#fff3c4' : 'rgba(240,232,255,0.85)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(a.arrow, a.x + k / 2, a.y + k / 2 + 1);
+  }
 }
 
 function valueOf(items: readonly Item[]): number {
@@ -189,14 +234,27 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     `${state.currentRoom >= 0 ? `방 ${state.currentRoom + 1}` : '복도'}  ·  몬스터 ${alive}마리  ·  시드 ${info.seed}`,
   ];
   if (hero.encounterImmune > 0) lines.push(`도주 중 ${((hero.encounterImmune * TICK_MS) / 1000).toFixed(1)}초`);
+  // 작은 화면에서는 줄 간격과 폭을 줄이고, 시드 줄은 뺀다
+  const hudLines = UI.compact ? lines.filter((_, i) => i !== 4 && i !== 1) : lines;
+  const lh = UI.compact ? 18 : 20;
+  const hudW = UI.compact ? Math.min(300, w * 0.36) : 330;
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(8, 8, 330, lines.length * 20 + 12);
-  lines.forEach((line, i) => text(ctx, line, 16, 14 + i * 20, 13, '#e8e6f2'));
+  ctx.fillRect(8, 8, hudW, hudLines.length * lh + 12);
+  hudLines.forEach((line, i) => text(ctx, line, 16, 14 + i * lh, UI.compact ? 12 : 13, '#e8e6f2'));
 
-  drawPhaseBadge(ctx, { x: w / 2 - 150, y: 10, w: 300, h: 30 }, 14, state, info.realMs);
-  const btn = exploreButtons(w);
-  button(ctx, btn.map, '지도', 'M');
-  button(ctx, btn.bag, '가방', 'B');
+  const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
+  drawPhaseBadge(ctx, { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 }, 14, state, info.realMs);
+  const L = exploreLayout(w, h);
+  if (L.dpad !== null && L.potion !== null && L.swap !== null) {
+    drawDPad(ctx, L.dpad, info.padDir);
+    thumbButton(ctx, L.map, '지도', '', 'rgba(255,255,255,0.3)');
+    thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${BAG_COLS * BAG_ROWS}`, 'rgba(255,255,255,0.3)');
+    thumbButton(ctx, L.potion, '물약', `${bagCount(state, 'potion')}개`, bagCount(state, 'potion') > 0 ? '#5fd16a' : 'rgba(255,255,255,0.2)');
+    thumbButton(ctx, L.swap, '⇄ 교체', WEAPONS[hero.weapons[hero.weaponIdx === 0 ? 1 : 0]].name, '#5aa0ff');
+  } else {
+    button(ctx, L.map, '지도', 'M');
+    button(ctx, L.bag, '가방', 'B');
+  }
 
   // 탈출 충전
   if (state.extract !== null) {
@@ -208,12 +266,16 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     drawBar(ctx, w / 2 - bw / 2, by, bw, state.extract.progress / EXTRACT_TICKS, '#8a5cff', 12);
   }
 
-  text(ctx, '이동: WASD / 방향키 (누르고 있기) · 터치: 화면을 누르고 있기 · 1: 물약 · E: 무기 교체 · M: 지도 · B: 가방', w / 2, h - 26, 12, 'rgba(255,255,255,0.55)', 'center');
-  text(ctx, '상자·시체 위에 서면 루팅 창이 열린다 · 탈출구 위에서 15초를 버티면 탈출 · 주황색 방은 곧 무너진다', w / 2, h - 44, 12, 'rgba(255,255,255,0.4)', 'center');
-  const feed = info.feed.slice(-4);
+  if (!UI.touch) {
+    text(ctx, '이동: WASD / 방향키 (누르고 있기) · 마우스: 화면을 누르고 있기 · 1: 물약 · E: 무기 교체 · M: 지도 · B: 가방', w / 2, h - 26, 12, 'rgba(255,255,255,0.55)', 'center');
+    text(ctx, '상자·시체 위에 서면 루팅 창이 열린다 · 탈출구 위에서 15초를 버티면 탈출 · 주황색 방은 곧 무너진다', w / 2, h - 44, 12, 'rgba(255,255,255,0.4)', 'center');
+  }
+  // 터치 화면에서는 패드와 버튼 사이 가운데 아래에 알림을 띄운다
+  const feed = info.feed.slice(UI.compact ? -3 : -4);
+  const feedBottom = UI.touch ? h - 24 : h - 72;
   feed.forEach((ln, i) => {
     const fromEnd = feed.length - 1 - i;
-    text(ctx, ln, w / 2, h - 72 - fromEnd * 22, fromEnd === 0 ? 15 : 13, fromEnd === 0 ? '#ffe9a8' : 'rgba(255,233,168,0.6)', 'center', fromEnd === 0);
+    text(ctx, ln, w / 2, feedBottom - fromEnd * 20, fromEnd === 0 ? 15 : 13, fromEnd === 0 ? '#ffe9a8' : 'rgba(255,233,168,0.6)', 'center', fromEnd === 0);
   });
 }
 
