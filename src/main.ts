@@ -1,6 +1,7 @@
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { drawCombat, GRADE_COLOR, type Popup } from './render/combat';
-import { combatLayout, inRect, selectLayout } from './render/layout';
+import { combatLayout, exploreButtons, inRect, selectLayout } from './render/layout';
+import { drawBag, drawMap } from './render/overlays';
 import { drawEndOverlay, drawExplore, drawSelect } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASS_IDS, type ClassId, type Grade, type ItemId } from './sim/data';
@@ -12,10 +13,11 @@ const maybeCtx = canvas.getContext('2d');
 if (maybeCtx === null) throw new Error('Canvas 2D를 사용할 수 없습니다');
 const ctx: CanvasRenderingContext2D = maybeCtx;
 
-// ?seed=123 같은 던전 · ?class=warrior|ranger 바로 시작 · ?latency=40 입력 지연 보정(ms)
+// ?seed=123 같은 던전 · ?class=warrior|ranger 바로 시작 · ?latency=40 입력 지연 보정(ms) · ?fast=1 페이즈 시간 1/4
 const params = new URLSearchParams(window.location.search);
 const fixedSeed = Number(params.get('seed')) || 0;
 const latencyMs = Number(params.get('latency')) || 0;
+const timeScalePct = params.get('fast') === '1' ? 25 : 100;
 
 type Mode = 'select' | 'game';
 let mode: Mode = 'select';
@@ -26,14 +28,16 @@ let inputLog: InputLogEntry[] = [];
 const pending: Exclude<Cmd, null>[] = [];
 let logLines: string[] = [];
 let popups: Popup[] = [];
-let message = '';
-let messageUntil = 0;
+/** 탐험 화면 알림 */
+let feed: { text: string; until: number }[] = [];
+let mapOpen = false;
+let bagOpen = false;
 /** 지금 판정 중인 대응 창 */
 let judge: { id: number; beats: Grade[]; sent: boolean } | null = null;
 
 function startGame(classId: ClassId): void {
   seed = fixedSeed || Date.now() >>> 0;
-  state = createGame({ seed, classId });
+  state = createGame({ seed, classId, timeScalePct });
   mode = 'game';
   inputLog = [];
   pending.length = 0;
@@ -42,7 +46,9 @@ function startGame(classId: ClassId): void {
   judge = null;
   held.length = 0;
   pointer = null;
-  message = '';
+  feed = [];
+  mapOpen = false;
+  bagOpen = false;
 }
 
 function backToSelect(): void {
@@ -205,6 +211,21 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (e.code === 'KeyM') {
+    mapOpen = !mapOpen;
+    bagOpen = false;
+    return;
+  }
+  if (e.code === 'KeyB') {
+    bagOpen = !bagOpen;
+    mapOpen = false;
+    return;
+  }
+  if (e.code === 'Escape') {
+    mapOpen = false;
+    bagOpen = false;
+    return;
+  }
   const dir = KEY_DIRS[e.code];
   if (dir !== undefined) {
     e.preventDefault();
@@ -247,6 +268,21 @@ canvas.addEventListener('pointerdown', (e) => {
     }
     swipe = { x0: x, y0: y, used: false };
     onTap();
+    return;
+  }
+  // 탐험: 지도·가방이 열려 있으면 터치로 닫고, 버튼이면 연다. 나머지는 이동
+  if (mapOpen || bagOpen) {
+    mapOpen = false;
+    bagOpen = false;
+    return;
+  }
+  const btn = exploreButtons(cssW);
+  if (inRect(btn.map, x, y)) {
+    mapOpen = true;
+    return;
+  }
+  if (inRect(btn.bag, x, y)) {
+    bagOpen = true;
     return;
   }
   pointer = { x, y };
@@ -311,14 +347,17 @@ function handleEvent(ev: GameEvent): void {
     case 'encounter':
       held.length = 0;
       pointer = null;
+      mapOpen = false;
+      bagOpen = false;
       logLines = [ev.text];
       break;
     default:
       break;
   }
-  if (ev.type === 'room' || ev.type === 'victory' || ev.type === 'retreat' || ev.type === 'item' || ev.type === 'swap' || ev.type === 'escaped') {
-    message = ev.text;
-    messageUntil = performance.now() + 4000;
+  const FEED_TYPES: readonly string[] = ['room', 'victory', 'retreat', 'item', 'swap', 'loot', 'phase', 'collapse', 'exit', 'extract', 'escaped'];
+  if (FEED_TYPES.includes(ev.type)) {
+    feed.push({ text: ev.text, until: performance.now() + 5000 });
+    if (feed.length > 8) feed.shift();
   }
 }
 
@@ -361,6 +400,7 @@ function frame(now: number): void {
     acc = 0;
   }
   popups = popups.filter((p) => p.until > now);
+  feed = feed.filter((f) => f.until > now);
 
   if (mode === 'select' || state === null) {
     drawSelect(ctx, cssW, cssH);
@@ -374,8 +414,10 @@ function frame(now: number): void {
     });
     if (state.phase === 'dead') drawEndOverlay(ctx, cssW, cssH, state);
   } else {
-    drawExplore(ctx, cssW, cssH, state, { message: now < messageUntil ? message : '', seed });
+    drawExplore(ctx, cssW, cssH, state, { feed: feed.map((f) => f.text), seed, realMs: now });
     if (state.phase === 'dead' || state.phase === 'escaped') drawEndOverlay(ctx, cssW, cssH, state);
+    else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
+    else if (bagOpen) drawBag(ctx, cssW, cssH, state);
   }
   requestAnimationFrame(frame);
 }

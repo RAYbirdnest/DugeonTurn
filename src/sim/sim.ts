@@ -1,7 +1,9 @@
-import { ENCOUNTER_RANGE, GAUGE_MAX, TILE_PORTAL, TILE_WALL } from './constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, PHASE_TICKS, TILE_WALL } from './constants';
 import { CLASSES, SKILL_IDS, type ClassId, type SkillId } from './data';
 import { startEncounter, stepCombat, tickHeroCooldowns, trySwap, useItem } from './combat';
 import { generateDungeon } from './dungeon';
+import { effectiveMoveFill, openChest } from './items';
+import { initPhases, isCollapsedAt, stepPhases, updateExtraction } from './phases';
 import { createRng } from './rng';
 import { deriveStats } from './stats';
 import type { Cmd, Dir, GameState, InputLogEntry, Monster, Phase } from './types';
@@ -12,6 +14,8 @@ import { monsterAt, stepWorldMonsters } from './world';
 export interface GameOptions {
   seed: number;
   classId: ClassId;
+  /** 페이즈 길이 배율 % (테스트용으로 줄일 때 25 등). 기본 100 */
+  timeScalePct?: number;
 }
 
 const DIRS: Record<Dir, readonly [number, number]> = {
@@ -28,6 +32,7 @@ export function createGame(opts: GameOptions): GameState {
   const derived = deriveStats(cls.stats, cls.equipCost);
   const skillCds = {} as Record<SkillId, number>;
   for (const id of SKILL_IDS) skillCds[id] = 0;
+  const scale = opts.timeScalePct ?? 100;
   const startRoom = layout.roomOf[layout.start.y * layout.width + layout.start.x];
   const state: GameState = {
     seed: opts.seed,
@@ -64,8 +69,22 @@ export function createGame(opts: GameOptions): GameState {
     explored: new Uint8Array(layout.width * layout.height),
     events: [],
     rng: (opts.seed ^ 0x9e3779b9) >>> 0,
+    lootRng: (opts.seed ^ 0x85ebca6b) >>> 0,
+    phaseIdx: 0,
+    phaseEndTick: 0,
+    phaseLengths: PHASE_TICKS.map((t) => Math.max(100, Math.floor((t * scale) / 100))),
+    collapsed: new Uint8Array(layout.width * layout.height),
+    exits: [],
+    nextExitId: 1,
+    chests: layout.chests,
+    bag: [],
+    nextItemId: 1,
+    extract: null,
+    stalkerSpawned: false,
+    endReason: '',
   };
   if (startRoom >= 0) state.rooms[startRoom].entered = true;
+  initPhases(state);
   revealAround(state);
   updateSeen(state);
   return state;
@@ -75,10 +94,12 @@ export function createGame(opts: GameOptions): GameState {
 export function step(state: GameState, cmd: Cmd): void {
   state.events.length = 0;
   state.tick++;
-  const phase = phaseOf(state);
-  if (phase === 'escaped' || phase === 'dead') return;
+  if (isOver(state)) return;
   tickHeroCooldowns(state.hero);
-  if (phase === 'combat') {
+  // 던전 붕괴 시간은 탐험 중이든 전투 중이든 흐른다
+  stepPhases(state);
+  if (isOver(state)) return;
+  if (phaseOf(state) === 'combat') {
     stepCombat(state, cmd);
     return;
   }
@@ -110,12 +131,17 @@ export function stateHash(state: GameState): number {
   const h = state.hero;
   mix(state.tick);
   mix(state.rng);
+  mix(state.lootRng);
+  mix(state.phaseIdx);
   mix(h.x);
   mix(h.y);
   mix(h.hp);
   mix(h.moveGauge);
   mix(h.combatGauge);
   mix(h.weaponIdx);
+  mix(state.bag.length);
+  mix(state.exits.length);
+  mix(state.extract === null ? -1 : state.extract.progress);
   for (const m of state.monsters) {
     mix(m.x);
     mix(m.y);
@@ -143,20 +169,25 @@ function phaseOf(state: GameState): Phase {
   return state.phase;
 }
 
+function isOver(state: GameState): boolean {
+  const p = phaseOf(state);
+  return p === 'escaped' || p === 'dead';
+}
+
 function stepExplore(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   if (h.encounterImmune > 0) h.encounterImmune--;
-  // 이동 게이지: 탐지력에 따라 차고, 가득 차면 입력을 기다린다
-  h.moveGauge = Math.min(GAUGE_MAX, h.moveGauge + h.derived.moveFill);
+  // 이동 게이지: 탐지력에 따라 차고(가방이 무거우면 느려짐), 가득 차면 입력을 기다린다
+  h.moveGauge = Math.min(GAUGE_MAX, h.moveGauge + effectiveMoveFill(state));
   if (cmd !== null) {
     if (cmd.kind === 'move' && h.moveGauge >= GAUGE_MAX) movePlayer(state, cmd.dir);
     else if (cmd.kind === 'item') useItem(state, cmd.item);
     else if (cmd.kind === 'swap') trySwap(state);
   }
-  if (phaseOf(state) !== 'explore') return;
   stepWorldMonsters(state, null);
   detectEncounter(state);
   updateSeen(state);
+  if (phaseOf(state) === 'explore') updateExtraction(state);
 }
 
 function movePlayer(state: GameState, dir: Dir): void {
@@ -165,8 +196,9 @@ function movePlayer(state: GameState, dir: Dir): void {
   const nx = h.x + dx;
   const ny = h.y + dy;
   if (nx < 0 || ny < 0 || nx >= state.width || ny >= state.height) return;
-  const tile = state.tiles[ny * state.width + nx];
-  if (tile === TILE_WALL) return;
+  if (state.tiles[ny * state.width + nx] === TILE_WALL) return;
+  // 무너진 곳으로는 들어갈 수 없다 (안에 있었다면 빠져나오는 건 가능)
+  if (isCollapsedAt(state, nx, ny) && !isCollapsedAt(state, h.x, h.y)) return;
   if (monsterAt(state, nx, ny)) return;
 
   h.x = nx;
@@ -174,12 +206,8 @@ function movePlayer(state: GameState, dir: Dir): void {
   h.moveGauge = 0;
   revealAround(state);
   enterRoomIfNeeded(state);
-
-  if (tile === TILE_PORTAL) {
-    // 임시: 포탈에 닿으면 즉시 탈출. 페이즈별 랜덤 탈출구와 충전 시퀀스는 3단계.
-    state.phase = 'escaped';
-    state.events.push({ type: 'escaped', text: '포탈로 탈출했다' });
-  }
+  const chest = state.chests.find((c) => !c.opened && c.x === nx && c.y === ny);
+  if (chest !== undefined) openChest(state, chest);
 }
 
 /** 방에 처음 도착하면 그 방의 몬스터를 깨운다 */
@@ -198,7 +226,7 @@ function enterRoomIfNeeded(state: GameState): void {
       activated++;
     }
   }
-  const text = activated > 0 ? `방에 들어섰다: 몬스터 ${activated}마리가 깨어났다` : '방에 들어섰다: 비어 있다';
+  const text = activated > 0 ? `방 ${r + 1}에 들어섰다: 몬스터 ${activated}마리가 깨어났다` : `방 ${r + 1}에 들어섰다: 비어 있다`;
   state.events.push({ type: 'room', text });
 }
 

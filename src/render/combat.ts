@@ -5,6 +5,7 @@ import { currentWeapon, effectiveCd, effectiveGuard, planHeroAction, retreatChan
 import { CLASSES, MONSTERS, SKILLS, WEAPONS, type CheckType, type Grade } from '../sim/data';
 import type { Encounter, GameState, Monster } from '../sim/types';
 import { combatLayout, FONT, type CombatLayout, type Rect } from './layout';
+import { drawPhaseBadge } from './overlays';
 
 export interface Popup {
   text: string;
@@ -44,6 +45,9 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawBackground(ctx, w, h);
   drawEnemies(ctx, L, h, state, enc, view);
   drawTopBar(ctx, L, state, enc);
+  // 페이즈와 붕괴 시간은 전투 중에도 항상 보인다
+  const pad = 12 * L.s;
+  drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
   drawInfo(ctx, L, state, enc);
   drawLog(ctx, L, view.logLines);
   drawDistance(ctx, L, state, enc);

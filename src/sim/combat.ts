@@ -34,6 +34,7 @@ import {
   type SkillId,
   type WeaponDef,
 } from './data';
+import { effectiveMoveFill, monsterDrop } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Check, Cmd, Encounter, EventType, GameState, Hero, Monster } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -73,7 +74,8 @@ export function planHeroAction(state: GameState, enc: Encounter): HeroPlan {
 
 export function retreatChance(state: GameState, enc: Encounter): number {
   const leader = state.monsters[enc.leaderId];
-  const heroFill = state.hero.derived.moveFill;
+  // 가방이 무거우면 도망치기도 어렵다
+  const heroFill = effectiveMoveFill(state);
   const monFill = MONSTERS[leader.kind].moveFill;
   const chance = 40 + (enc.distance - 1) * 15 + Math.trunc(((heroFill - monFill) * 50) / monFill);
   return clamp(chance, 10, 90);
@@ -268,6 +270,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.alive = false;
   cancelChecks(enc, m);
   log(state, 'kill', `${MONSTERS[m.kind].name} 처치`);
+  monsterDrop(state, m);
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
   if (m.id !== enc.leaderId) return;
   const next = enc.followerIds.shift();
@@ -491,6 +494,7 @@ function hurtHero(state: GameState, dmg: number): void {
   h.hp = Math.max(0, h.hp - dmg);
   if (h.hp === 0) {
     state.phase = 'dead';
+    state.endReason = '전투에서 쓰러졌다';
     log(state, 'dead', '쓰러졌다… 모든 장비를 잃었다');
   }
 }

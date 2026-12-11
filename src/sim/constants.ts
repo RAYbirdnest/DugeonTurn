@@ -57,3 +57,40 @@ export const BACKSTEP_CD_TICKS = 40;
 export const RETREAT_STUN_TICKS = 15;
 /** 후퇴 성공 후 조우가 일어나지 않는 시간 */
 export const RETREAT_IMMUNE_TICKS = 25;
+
+// ---- 페이즈와 던전 붕괴 -------------------------------------------------------
+
+/** 페이즈 길이(틱): 4분 · 4분 · 3분 · 2분 30초 · 2분. 5페이즈가 끝나면 던전이 완전히 무너진다 */
+export const PHASE_TICKS: readonly number[] = [2400, 2400, 1800, 1500, 1200];
+/** 붕괴 경고 시점 (페이즈 종료 30초 전) */
+export const COLLAPSE_WARN_TICKS = 300;
+/** 페이즈가 넘어갈 때 무너지는 방 수 (바깥쪽 방부터) */
+export const COLLAPSE_ROOMS: readonly number[] = [1, 1, 2, 2];
+/** 마지막 페이즈 전까지 남겨 둘 최소 방 수 */
+export const MIN_STANDING_ROOMS = 2;
+/** 무너진 곳에 서 있으면 1초마다 최대 체력의 4% 피해 */
+export const COLLAPSE_DAMAGE_INTERVAL = 10;
+export const COLLAPSE_DAMAGE_PCT = 4;
+
+/** 탈출 충전 시간 (15초) */
+export const EXTRACT_TICKS = 150;
+/** 탈출을 시작하면 이 거리 안의 몬스터가 소리를 듣고 깨어난다 */
+export const EXTRACT_NOISE_RADIUS = 12;
+/** 지도의 탈출구 표시: 실제 위치를 포함하는 반경 6칸 원, 중심은 최대 3칸 어긋남 */
+export const EXIT_HINT_RADIUS = 6;
+export const EXIT_HINT_JITTER = 3;
+
+// ---- 파밍 ------------------------------------------------------------------
+
+export const BAG_SLOTS = 12;
+/** 이 무게까지는 느려지지 않는다 */
+export const BAG_FREE_WEIGHT = 10;
+/** 초과 무게 1당 맵 이동 속도 -2% (최대 -40%) */
+export const BAG_WEIGHT_PENALTY_PER = 2;
+export const BAG_WEIGHT_PENALTY_MAX = 40;
+/** 방마다 상자가 있을 확률 */
+export const CHEST_ROOM_PCT = 70;
+/** 상자에서 회복 물약이 함께 나올 확률 */
+export const CHEST_POTION_PCT = 25;
+/** 일반 몬스터가 장비를 떨어뜨릴 확률 */
+export const MONSTER_DROP_PCT = 40;

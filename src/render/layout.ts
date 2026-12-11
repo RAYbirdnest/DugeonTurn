@@ -71,6 +71,22 @@ export function combatLayout(w: number, h: number): CombatLayout {
   };
 }
 
+/** 탐험 화면 오른쪽 위 버튼 */
+export function exploreButtons(w: number): { map: Rect; bag: Rect } {
+  return {
+    map: { x: w - 12 - 84, y: 12, w: 84, h: 38 },
+    bag: { x: w - 12 - 84 * 2 - 8, y: 12, w: 84, h: 38 },
+  };
+}
+
+/** 틱 → m:ss */
+export function formatTicks(ticks: number, tickMs: number): string {
+  const total = Math.max(0, Math.ceil((ticks * tickMs) / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
 export function selectLayout(w: number, h: number): Rect[] {
   const cw = Math.min(360, w * 0.43);
   const ch = Math.min(320, h * 0.66);

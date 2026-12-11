@@ -1,0 +1,237 @@
+// 5페이즈 던전 붕괴. 전투 중에도 시간은 흐른다.
+// 페이즈마다 랜덤 탈출구가 열리고, 페이즈가 넘어갈 때 바깥쪽 방부터 무너진다. 5페이즈가 끝나면 남아 있으면 사망.
+import {
+  COLLAPSE_DAMAGE_INTERVAL,
+  COLLAPSE_DAMAGE_PCT,
+  COLLAPSE_ROOMS,
+  COLLAPSE_WARN_TICKS,
+  EXIT_HINT_JITTER,
+  EXTRACT_NOISE_RADIUS,
+  EXTRACT_TICKS,
+  MIN_STANDING_ROOMS,
+  TICK_MS,
+  TILE_FLOOR,
+} from './constants';
+import { createMonster } from './dungeon';
+import { rngNext } from './rng';
+import type { EventType, Exit, GameState, Phase, Room } from './types';
+import { clamp, manhattan, pct } from './util';
+
+// ---- 조회 ------------------------------------------------------------------
+
+export function isCollapsedAt(state: GameState, x: number, y: number): boolean {
+  return state.collapsed[y * state.width + x] === 1;
+}
+
+export function openExitAt(state: GameState, x: number, y: number): Exit | undefined {
+  return state.exits.find((e) => e.open && e.x === x && e.y === y);
+}
+
+export function phaseRemainingTicks(state: GameState): number {
+  return Math.max(0, state.phaseEndTick - state.tick);
+}
+
+export function isLastPhase(state: GameState): boolean {
+  return state.phaseIdx >= state.phaseLengths.length - 1;
+}
+
+// ---- 진행 ------------------------------------------------------------------
+
+export function initPhases(state: GameState): void {
+  state.phaseIdx = 0;
+  state.phaseEndTick = state.phaseLengths[0];
+  spawnExits(state);
+  planNextCollapse(state);
+}
+
+/** 매 틱 (탐험·전투 공통) */
+export function stepPhases(state: GameState): void {
+  const remaining = state.phaseEndTick - state.tick;
+  if (remaining === COLLAPSE_WARN_TICKS) {
+    if (isLastPhase(state)) {
+      log(state, 'collapse', '30초 뒤 던전이 완전히 무너진다! 탈출구로 가라');
+    } else {
+      const names = state.rooms.filter((r) => r.collapseNext).map((r) => `방 ${r.id + 1}`);
+      if (names.length > 0) log(state, 'collapse', `30초 뒤 붕괴: ${names.join(', ')}`);
+    }
+  }
+  if (remaining <= 0) advancePhase(state);
+  if (phaseOf(state) === 'dead') return;
+
+  const h = state.hero;
+  if (isCollapsedAt(state, h.x, h.y) && state.tick % COLLAPSE_DAMAGE_INTERVAL === 0) {
+    const dmg = Math.max(1, pct(h.maxHp, COLLAPSE_DAMAGE_PCT));
+    log(state, 'collapse', `무너지는 돌에 맞았다: 피해 ${dmg}`);
+    hurtHeroByEnvironment(state, dmg, '무너진 던전에 깔렸다');
+  }
+}
+
+function advancePhase(state: GameState): void {
+  for (const e of state.exits) if (e.open && e.phaseIdx === state.phaseIdx) e.open = false;
+  if (state.extract !== null) {
+    const ex = state.exits.find((e) => e.id === state.extract?.exitId);
+    if (ex === undefined || !ex.open) {
+      state.extract = null;
+      log(state, 'extract', '탈출구가 닫혔다: 탈출 준비 취소');
+    }
+  }
+  if (isLastPhase(state)) {
+    state.phase = 'dead';
+    state.endReason = '던전이 완전히 무너졌다';
+    log(state, 'dead', '던전이 완전히 무너졌다… 모든 장비를 잃었다');
+    return;
+  }
+  const falling = state.rooms.filter((r) => r.collapseNext);
+  for (const r of falling) collapseRoom(state, r);
+  if (falling.length > 0) log(state, 'collapse', `붕괴: ${falling.map((r) => `방 ${r.id + 1}`).join(', ')}이 무너졌다`);
+  state.phaseIdx++;
+  state.phaseEndTick += state.phaseLengths[state.phaseIdx];
+  log(state, 'phase', `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} 시작`);
+  spawnExits(state);
+  planNextCollapse(state);
+}
+
+function collapseRoom(state: GameState, r: Room): void {
+  r.collapsed = true;
+  r.collapseNext = false;
+  for (let y = r.y; y < r.y + r.h; y++) {
+    for (let x = r.x; x < r.x + r.w; x++) state.collapsed[y * state.width + x] = 1;
+  }
+  // 무너진 방에 있던 몬스터는 깔린다 (지금 싸우는 상대는 제외)
+  const enc = state.encounter;
+  const fighting = enc === null ? [] : [enc.leaderId, ...enc.followerIds];
+  for (const m of state.monsters) {
+    if (!m.alive || fighting.includes(m.id)) continue;
+    if (m.x >= r.x && m.x < r.x + r.w && m.y >= r.y && m.y < r.y + r.h) m.alive = false;
+  }
+}
+
+/** 다음 페이즈 전환 때 무너질 방: 서 있는 방 중 지도 중심에서 가장 먼 방부터 */
+function planNextCollapse(state: GameState): void {
+  for (const r of state.rooms) r.collapseNext = false;
+  if (state.phaseIdx >= COLLAPSE_ROOMS.length) return;
+  const standing = state.rooms.filter((r) => !r.collapsed);
+  const n = Math.min(COLLAPSE_ROOMS[state.phaseIdx], standing.length - MIN_STANDING_ROOMS);
+  if (n <= 0) return;
+  const cx = Math.floor(state.width / 2);
+  const cy = Math.floor(state.height / 2);
+  const far = (r: Room): number => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), cx, cy);
+  standing.sort((a, b) => far(b) - far(a) || a.id - b.id);
+  for (const r of standing.slice(0, n)) r.collapseNext = true;
+}
+
+/** 이번 페이즈의 탈출구: 무너지지 않을 방 중 가급적 멀리 있는 곳에 1~2개 (마지막 페이즈는 2~3개) */
+function spawnExits(state: GameState): void {
+  const h = state.hero;
+  const count = isLastPhase(state) ? randInt(state, 2, 3) : randInt(state, 1, 2);
+  let candidates = state.rooms.filter((r) => !r.collapsed && !r.collapseNext);
+  const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= 10);
+  if (far.length > 0) candidates = far;
+  let made = 0;
+  for (let k = 0; k < count && candidates.length > 0; k++) {
+    const room = candidates.splice(randInt(state, 0, candidates.length - 1), 1)[0];
+    for (let tries = 0; tries < 20; tries++) {
+      const x = randInt(state, room.x, room.x + room.w - 1);
+      const y = randInt(state, room.y, room.y + room.h - 1);
+      if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
+      if (state.chests.some((c) => c.x === x && c.y === y)) continue;
+      if (state.exits.some((e) => e.open && e.x === x && e.y === y)) continue;
+      if (state.monsters.some((m) => m.alive && m.x === x && m.y === y)) continue;
+      if (x === h.x && y === h.y) continue;
+      state.exits.push({
+        id: state.nextExitId++,
+        x,
+        y,
+        open: true,
+        phaseIdx: state.phaseIdx,
+        hintX: clamp(x + randInt(state, -EXIT_HINT_JITTER, EXIT_HINT_JITTER), 0, state.width - 1),
+        hintY: clamp(y + randInt(state, -EXIT_HINT_JITTER, EXIT_HINT_JITTER), 0, state.height - 1),
+      });
+      made++;
+      break;
+    }
+  }
+  if (made > 0) log(state, 'exit', `탈출구 ${made}개가 열렸다 (지도에 대략 표시, 이번 페이즈 동안만)`);
+}
+
+// ---- 탈출 ------------------------------------------------------------------
+
+/** 탐험 중 매 틱: 열린 탈출구 위에 서 있으면 충전, 벗어나면 취소. 전투 중에는 멈춰 있다 */
+export function updateExtraction(state: GameState): void {
+  const h = state.hero;
+  const exit = openExitAt(state, h.x, h.y);
+  if (state.extract !== null && (exit === undefined || exit.id !== state.extract.exitId)) {
+    state.extract = null;
+    log(state, 'extract', '탈출 준비 취소 (탈출구를 벗어남)');
+  }
+  if (exit === undefined) return;
+  if (state.extract === null) {
+    startExtraction(state, exit);
+    return;
+  }
+  state.extract.progress++;
+  if (state.extract.progress >= EXTRACT_TICKS) {
+    state.phase = 'escaped';
+    state.endReason = '탈출 성공';
+    state.extract = null;
+    log(state, 'escaped', '탈출 성공!');
+  }
+}
+
+function startExtraction(state: GameState, exit: Exit): void {
+  const h = state.hero;
+  state.extract = { exitId: exit.id, progress: 0 };
+  // 탈출을 시작하면 소리가 퍼져 주변 몬스터가 깨어난다
+  let woke = 0;
+  for (const m of state.monsters) {
+    if (!m.alive || m.active) continue;
+    if (manhattan(m.x, m.y, h.x, h.y) > EXTRACT_NOISE_RADIUS) continue;
+    m.active = true;
+    woke++;
+  }
+  log(state, 'extract', `탈출 준비 시작: ${(EXTRACT_TICKS * TICK_MS) / 1000}초 동안 이 자리를 지켜라${woke > 0 ? ` · 소리에 ${woke}마리가 깨어났다` : ''}`);
+  if (!state.stalkerSpawned) spawnStalker(state);
+}
+
+/** 플레이어에게서 가장 먼, 무너지지 않은 방에서 추격자가 깨어난다 */
+function spawnStalker(state: GameState): void {
+  const h = state.hero;
+  const rooms = state.rooms
+    .filter((r) => !r.collapsed)
+    .map((r) => ({ r, cx: r.x + Math.floor(r.w / 2), cy: r.y + Math.floor(r.h / 2) }))
+    .sort((a, b) => manhattan(b.cx, b.cy, h.x, h.y) - manhattan(a.cx, a.cy, h.x, h.y) || a.r.id - b.r.id);
+  for (const { r, cx, cy } of rooms) {
+    if (cx === h.x && cy === h.y) continue;
+    if (state.monsters.some((m) => m.alive && m.x === cx && m.y === cy)) continue;
+    const m = createMonster(state.monsters.length, 'stalker', cx, cy, r.id);
+    m.active = true;
+    state.monsters.push(m);
+    state.stalkerSpawned = true;
+    log(state, 'extract', '어딘가에서 추격자가 깨어났다… 빠르게 다가온다');
+    return;
+  }
+}
+
+// ---- 내부 ------------------------------------------------------------------
+
+function phaseOf(state: GameState): Phase {
+  return state.phase;
+}
+
+function randInt(state: GameState, lo: number, hi: number): number {
+  return lo + Math.floor(rngNext(state) * (hi - lo + 1));
+}
+
+function hurtHeroByEnvironment(state: GameState, dmg: number, reason: string): void {
+  const h = state.hero;
+  h.hp = Math.max(0, h.hp - dmg);
+  if (h.hp === 0) {
+    state.phase = 'dead';
+    state.endReason = reason;
+    log(state, 'dead', `${reason}… 모든 장비를 잃었다`);
+  }
+}
+
+function log(state: GameState, type: EventType, text: string): void {
+  state.events.push({ type, text });
+}

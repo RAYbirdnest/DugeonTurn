@@ -1,7 +1,7 @@
-import { MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_PORTAL, TILE_WALL } from './constants';
+import { CHEST_ROOM_PCT, MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_WALL } from './constants';
 import { MONSTERS, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import type { Rng } from './rng';
-import type { Monster, Room } from './types';
+import type { Chest, Monster, Room } from './types';
 
 export interface DungeonLayout {
   width: number;
@@ -11,6 +11,7 @@ export interface DungeonLayout {
   rooms: Room[];
   start: { x: number; y: number };
   monsters: Monster[];
+  chests: Chest[];
 }
 
 export function createMonster(id: number, kind: MonsterKind, x: number, y: number, roomId: number): Monster {
@@ -38,7 +39,7 @@ export function createMonster(id: number, kind: MonsterKind, x: number, y: numbe
   };
 }
 
-/** 시드 기반 절차 생성: 겹치지 않는 방 + 복도 + 시작 방 + 가장 먼 방의 포탈 + 방별 몬스터 */
+/** 시드 기반 절차 생성: 겹치지 않는 방 + 복도 + 시작 방 + 방별 몬스터와 상자. 탈출구는 페이즈마다 따로 열린다 */
 export function generateDungeon(rng: Rng): DungeonLayout {
   const width = MAP_W;
   const height = MAP_H;
@@ -53,7 +54,7 @@ export function generateDungeon(rng: Rng): DungeonLayout {
     const y = rng.int(1, height - h - 2);
     const overlaps = rooms.some((r) => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y);
     if (overlaps) continue;
-    rooms.push({ id: rooms.length, x, y, w, h, entered: false });
+    rooms.push({ id: rooms.length, x, y, w, h, entered: false, collapsed: false, collapseNext: false });
   }
   if (rooms.length < 2) throw new Error('던전 생성 실패: 방이 부족합니다');
 
@@ -100,21 +101,8 @@ export function generateDungeon(rng: Rng): DungeonLayout {
   const startRoom = rooms[0];
   const sc = center(startRoom);
 
-  // 시작 방에서 가장 먼 방에 포탈 (페이즈별 랜덤 탈출구는 3단계)
-  let portalRoom = rooms[1];
-  let best = -1;
-  for (const r of rooms) {
-    const c = center(r);
-    const d = Math.abs(c.x - sc.x) + Math.abs(c.y - sc.y);
-    if (d > best) {
-      best = d;
-      portalRoom = r;
-    }
-  }
-  const pc = center(portalRoom);
-  tiles[pc.y * width + pc.x] = TILE_PORTAL;
-
   const monsters: Monster[] = [];
+  const chests: Chest[] = [];
   for (const room of rooms) {
     if (room.id === startRoom.id) continue;
     const count = rng.int(1, 3);
@@ -129,7 +117,16 @@ export function generateDungeon(rng: Rng): DungeonLayout {
         break;
       }
     }
+    if (rng.int(0, 99) < CHEST_ROOM_PCT) {
+      for (let tries = 0; tries < 20; tries++) {
+        const x = rng.int(room.x, room.x + room.w - 1);
+        const y = rng.int(room.y, room.y + room.h - 1);
+        if (monsters.some((m) => m.x === x && m.y === y)) continue;
+        chests.push({ x, y, roomId: room.id, opened: false });
+        break;
+      }
+    }
   }
 
-  return { width, height, tiles, roomOf, rooms, start: sc, monsters };
+  return { width, height, tiles, roomOf, rooms, start: sc, monsters, chests };
 }

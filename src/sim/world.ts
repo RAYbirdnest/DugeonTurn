@@ -36,7 +36,8 @@ export function distanceField(state: GameState): Int16Array {
       const ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
       const ni = ny * width + nx;
-      if (tiles[ni] === TILE_WALL || dist[ni] !== INF) continue;
+      // 무너진 곳은 몬스터도 지나가지 못한다
+      if (tiles[ni] === TILE_WALL || state.collapsed[ni] === 1 || dist[ni] !== INF) continue;
       dist[ni] = d + 1;
       queue[tail++] = ni;
     }

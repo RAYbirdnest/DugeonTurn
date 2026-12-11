@@ -7,7 +7,7 @@ export type CheckType = 'swap' | 'swipe' | 'multi' | 'parry' | 'support';
 export type ClassId = 'warrior' | 'ranger';
 export type WeaponId = 'longsword' | 'roundShield' | 'shortbow' | 'shortsword';
 export type SkillId = 'crushingBlow' | 'backstepShot' | 'cleave' | 'shieldBash' | 'piercingShot' | 'doubleSlash';
-export type MonsterKind = 'goblin' | 'skeletonArcher' | 'ghoul';
+export type MonsterKind = 'goblin' | 'skeletonArcher' | 'ghoul' | 'stalker';
 export type ItemId = 'potion' | 'axe';
 
 export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', good: 'Good', miss: 'Miss' };
@@ -157,6 +157,7 @@ export interface MonsterDef {
   skills: readonly MonsterSkillDef[];
 }
 
+/** 던전에 무작위로 배치되는 일반 몬스터 (추격자는 탈출을 시작하면 등장) */
 export const MONSTER_KIND_LIST: readonly MonsterKind[] = ['goblin', 'skeletonArcher', 'ghoul'];
 
 export const MONSTERS: Record<MonsterKind, MonsterDef> = {
@@ -218,6 +219,27 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     skills: [
       { name: '내려찍기', check: 'parry', castTicks: 18, damage: 24, cd: 100, minRange: 1, maxRange: 1, beats: 1 },
       { name: '물어뜯기', check: 'swap', castTicks: 12, damage: 15, cd: 80, minRange: 1, maxRange: 1, beats: 1 },
+    ],
+  },
+  stalker: {
+    name: '추격자',
+    glyph: '추',
+    color: '#ff3a5a',
+    hp: 120,
+    poise: 80,
+    atk: 11,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 40,
+    moveFill: 190,
+    guardPct: 20,
+    difficulty: 45,
+    supportDamage: 8,
+    traits: ['매우 빠름', '탈출을 노림', '처치 시 레어 이상 2개'],
+    skills: [
+      { name: '도약 베기', check: 'parry', castTicks: 16, damage: 26, cd: 90, minRange: 1, maxRange: 2, beats: 1 },
+      { name: '연속 할퀴기', check: 'multi', castTicks: 18, damage: 24, cd: 110, minRange: 1, maxRange: 1, beats: 4 },
+      { name: '그림자 휩쓸기', check: 'swipe', castTicks: 14, damage: 22, cd: 100, minRange: 1, maxRange: 3, beats: 1 },
     ],
   },
 };

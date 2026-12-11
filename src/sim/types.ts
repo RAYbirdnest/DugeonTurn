@@ -30,6 +30,52 @@ export interface Room {
   h: number;
   /** 플레이어가 한 번이라도 들어왔는지 (몬스터 활성화는 최초 진입 시) */
   entered: boolean;
+  /** 무너짐 (들어갈 수 없고, 안에 있으면 지속 피해) */
+  collapsed: boolean;
+  /** 이번 페이즈가 끝나면 무너질 예정 */
+  collapseNext: boolean;
+}
+
+export type Rarity = 'common' | 'uncommon' | 'rare' | 'unique';
+
+/** 랜덤 옵션 종류. judge·counter·retreat는 유니크 전용 */
+export type OptionKey = 'agi' | 'det' | 'dex' | 'str' | 'int' | 'vit' | 'wil' | 'hp' | 'power' | 'cdr' | 'judge' | 'counter' | 'retreat';
+
+export interface ItemOption {
+  key: OptionKey;
+  value: number;
+}
+
+export interface Item {
+  id: number;
+  baseId: string;
+  rarity: Rarity;
+  options: ItemOption[];
+  /** 유니크 전용 스탯 (다른 장비에 없는 추가 스탯) */
+  unique: ItemOption | null;
+}
+
+/** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */
+export interface Exit {
+  id: number;
+  x: number;
+  y: number;
+  open: boolean;
+  phaseIdx: number;
+  hintX: number;
+  hintY: number;
+}
+
+export interface Chest {
+  x: number;
+  y: number;
+  roomId: number;
+  opened: boolean;
+}
+
+export interface Extraction {
+  exitId: number;
+  progress: number;
 }
 
 export interface Hero {
@@ -129,6 +175,11 @@ export type EventType =
   | 'distance'
   | 'swap'
   | 'item'
+  | 'loot'
+  | 'phase'
+  | 'collapse'
+  | 'exit'
+  | 'extract'
   | 'escaped'
   | 'dead';
 
@@ -158,6 +209,26 @@ export interface GameState {
   explored: Uint8Array;
   /** 직전 step에서 발생한 이벤트 (UI 표시용, 매 step 초기화) */
   events: GameEvent[];
-  /** 전투 난수 상태 */
+  /** 전투·탈출구 난수 상태 */
   rng: number;
+  /** 드랍 난수 상태. 실제 서비스에서는 서버만 아는 드랍 시드로 판정한다 (기획서 9.4절) */
+  lootRng: number;
+
+  /** 0부터 시작하는 현재 페이즈 */
+  phaseIdx: number;
+  /** 현재 페이즈가 끝나는 틱 */
+  phaseEndTick: number;
+  phaseLengths: number[];
+  /** 무너진 타일 (1) */
+  collapsed: Uint8Array;
+  exits: Exit[];
+  nextExitId: number;
+  chests: Chest[];
+  bag: Item[];
+  nextItemId: number;
+  /** 탈출 충전 중이면 진행 상황 */
+  extract: Extraction | null;
+  stalkerSpawned: boolean;
+  /** 사망·탈출 사유 */
+  endReason: string;
 }
