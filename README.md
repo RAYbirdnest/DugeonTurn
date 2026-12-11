@@ -2,7 +2,13 @@
 
 던전 익스트랙션 RPG의 프로토타입입니다. 기획 내용은 `기획서.md`를 참고하세요. 그림은 모두 임시입니다.
 
-## 실행
+## 바로 플레이
+
+https://raybirdnest.github.io/DugeonTurn/
+
+`main` 브랜치에 올라갈 때마다 GitHub Actions가 빌드해서 위 주소에 자동으로 배포합니다 (`.github/workflows/deploy.yml`). 처음 한 번은 저장소 **Settings → Pages → Source**를 **GitHub Actions**로 설정해야 합니다.
+
+## 로컬 실행
 
 Node.js 20.19 이상 또는 22.12 이상이 필요합니다 (Vite 요구 사항).
 
