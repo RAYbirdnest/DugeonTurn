@@ -1,13 +1,38 @@
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
-import { emptyProfile, loadProfile, onEnd, onEnter, saveProfile, type Profile } from './profile';
+import { emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, type Profile } from './profile';
 import { drawCombat, GRADE_COLOR, type Popup } from './render/combat';
-import { actionsFor, createInvUi, drawInventory, hitInventory, takeAllCmds, updateReveal, type InvUi } from './render/inventory';
-import { combatLayout, exploreButtons, inRect, selectLayout, selectResetRect } from './render/layout';
+import {
+  actionsFor,
+  createInvUi,
+  drawInventory,
+  invPointerDown,
+  invPointerMove,
+  invPointerUp,
+  takeAllCmds,
+  updateReveal,
+  type InvUi,
+} from './render/inventory';
+import { combatLayout, exploreButtons, inRect } from './render/layout';
+import {
+  createShopUi,
+  drawClassTab,
+  drawLobbyChrome,
+  drawShopTab,
+  hitClassTab,
+  hitLobbyChrome,
+  hitShop,
+  lobbyLayout,
+  updateShop,
+  type LobbyTab,
+  type ShopGood,
+  type ShopUi,
+} from './render/lobby';
 import { drawMap } from './render/overlays';
-import { drawEndOverlay, drawExplore, drawSelect } from './render/render';
+import { drawEndOverlay, drawExplore } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASS_IDS, type ClassId, type Grade, type ItemId } from './sim/data';
 import { accessibleContainer } from './sim/inventory';
+import { itemBase, itemTitle, itemValue, rollItem } from './sim/items';
 import { applyLobbyCmd, createGame, enterDungeon, step } from './sim/sim';
 import type { Check, Cmd, Dir, GameEvent, GameState, InputLogEntry, SwipeDir } from './sim/types';
 
@@ -16,16 +41,16 @@ const maybeCtx = canvas.getContext('2d');
 if (maybeCtx === null) throw new Error('Canvas 2D를 사용할 수 없습니다');
 const ctx: CanvasRenderingContext2D = maybeCtx;
 
-// ?seed=123 같은 던전 · ?class=warrior|ranger 바로 준비 화면 · ?latency=40 입력 지연 보정(ms) · ?fast=1 페이즈 시간 1/4
+// ?seed=123 같은 던전 · ?class=warrior|ranger 직업 지정 · ?latency=40 입력 지연 보정(ms) · ?fast=1 페이즈 시간 1/4
 const params = new URLSearchParams(window.location.search);
 const fixedSeed = Number(params.get('seed')) || 0;
 const latencyMs = Number(params.get('latency')) || 0;
 const timeScalePct = params.get('fast') === '1' ? 25 : 100;
 
-type Mode = 'select' | 'game';
-let mode: Mode = 'select';
-let state: GameState | null = null;
 let profile: Profile = loadProfile();
+/** 로비에서는 phase === 'lobby'인 상태를 쓴다 (창고·장비 정리용) */
+let state: GameState = createLobbyState(profile.lastClass);
+let lobbyTab: LobbyTab = profile.runs === 0 ? 'class' : 'gear';
 let finalized = false;
 let seed = 0;
 // 서버 검증에 쓸 입력 로그 (지금은 쌓기만 한다)
@@ -38,12 +63,15 @@ let feed: { text: string; until: number }[] = [];
 let mapOpen = false;
 let invOpen = false;
 let inv: InvUi = createInvUi();
+let shop: ShopUi = createShopUi();
 /** 지금 판정 중인 대응 창 */
 let judge: { id: number; beats: Grade[]; sent: boolean } | null = null;
 
-function startLobby(classId: ClassId): void {
+// ---- 로비 ------------------------------------------------------------------
+
+function createLobbyState(classId: ClassId): GameState {
   seed = fixedSeed || Date.now() >>> 0;
-  state = createGame({
+  return createGame({
     seed,
     classId,
     timeScalePct,
@@ -51,8 +79,18 @@ function startLobby(classId: ClassId): void {
     loadout: profile.loadouts[classId] ?? null,
     pocket: profile.pocket,
     stash: profile.stash,
+    supplies: profile.supplies,
   });
-  mode = 'game';
+}
+
+function isLobby(): boolean {
+  return state.phase === 'lobby';
+}
+
+/** 로비 상태를 새로 만든다 (직업을 바꿀 때, 판이 끝나고 돌아올 때) */
+function openLobby(classId: ClassId, tab: LobbyTab): void {
+  state = createLobbyState(classId);
+  lobbyTab = tab;
   inputLog = [];
   pending.length = 0;
   logLines = [];
@@ -62,23 +100,32 @@ function startLobby(classId: ClassId): void {
   pointer = null;
   feed = [];
   mapOpen = false;
+  invOpen = false;
   inv = createInvUi();
-  invOpen = true;
+  shop = createShopUi();
   finalized = false;
   // 창고 물건은 이미 아는 것이라 바로 보인다
   const stash = accessibleContainer(state);
   if (stash !== undefined) for (const it of stash.items) inv.revealed.add(it.id);
+  saveLobby();
 }
 
-function backToSelect(): void {
-  mode = 'select';
-  state = null;
-  invOpen = false;
-  mapOpen = false;
+/** 로비에서 바꾼 것은 바로 저장한다 */
+function saveLobby(): void {
+  if (!isLobby()) return;
+  profile = lobbySnapshot(profile, state);
+  saveProfile(profile);
+}
+
+function switchClass(classId: ClassId): void {
+  if (classId === state.hero.classId) return;
+  saveLobby();
+  openLobby(classId, 'class');
 }
 
 function startRun(): void {
-  if (state === null || state.phase !== 'lobby') return;
+  if (!isLobby()) return;
+  saveLobby();
   enterDungeon(state);
   profile = onEnter(profile, state);
   saveProfile(profile);
@@ -89,12 +136,71 @@ function startRun(): void {
 
 /** 판이 끝나면 한 번만 결과를 저장한다 */
 function finalizeRun(): void {
-  if (state === null || finalized) return;
+  if (finalized) return;
   finalized = true;
   profile = onEnd(profile, state);
   saveProfile(profile);
   invOpen = false;
   mapOpen = false;
+}
+
+function shopMessage(text: string): void {
+  shop.message = text;
+  shop.messageUntil = performance.now() + 2500;
+}
+
+function buy(good: ShopGood): void {
+  if (good.classOnly !== null && good.classOnly !== state.hero.classId) return shopMessage('이 직업은 쓸 수 없다');
+  if (profile.gold < good.price) return shopMessage('골드가 부족하다');
+  profile.gold -= good.price;
+  switch (good.id) {
+    case 'potion':
+      profile.supplies.potion++;
+      state.hero.items.potion++;
+      shopMessage('회복 물약을 샀다 (다음 판에 들고 간다)');
+      break;
+    case 'axe':
+      profile.supplies.axe++;
+      state.hero.items.axe++;
+      shopMessage('작은 손도끼를 샀다 (다음 판에 들고 간다)');
+      break;
+    case 'box':
+    case 'bigBox': {
+      // 판 밖에서 굴리는 상자 (실제 서비스에서는 서버가 굴린다)
+      const lootCtx = { lootRng: (Math.random() * 4294967296) >>> 0, nextItemId: state.nextItemId, phaseIdx: 0 };
+      const item = rollItem(lootCtx, good.id === 'box' ? 'uncommon' : 'rare', 'equip');
+      state.nextItemId = lootCtx.nextItemId;
+      accessibleContainer(state)?.items.push(item);
+      inv.revealed.add(item.id);
+      shop.opened = { item, born: performance.now(), fxDone: false };
+      break;
+    }
+  }
+  saveLobby();
+}
+
+function sell(itemId: number): void {
+  const stash = accessibleContainer(state);
+  if (stash === undefined) return;
+  const i = stash.items.findIndex((it) => it.id === itemId);
+  if (i < 0) return;
+  const [item] = stash.items.splice(i, 1);
+  profile.gold += itemValue(item);
+  shop.sel = null;
+  shopMessage(`${itemTitle(item)}을(를) ${itemValue(item)}골드에 팔았다`);
+  saveLobby();
+}
+
+function sellValuables(): void {
+  const stash = accessibleContainer(state);
+  if (stash === undefined) return;
+  const sold = stash.items.filter((it) => itemBase(it).slot === 'valuable');
+  if (sold.length === 0) return shopMessage('창고에 보물이 없다');
+  const total = sold.reduce((a, it) => a + itemValue(it), 0);
+  stash.items = stash.items.filter((it) => itemBase(it).slot !== 'valuable');
+  profile.gold += total;
+  shopMessage(`보물 ${sold.length}개를 ${total}골드에 팔았다`);
+  saveLobby();
 }
 
 // ---- 시간 ------------------------------------------------------------------
@@ -103,7 +209,6 @@ let acc = 0;
 
 /** sim 기준 현재 시각(ms). 틱 사이도 보간한다 */
 function simNowMs(): number {
-  if (state === null) return 0;
   return state.tick * TICK_MS + acc + (performance.now() - lastFrame);
 }
 
@@ -115,7 +220,7 @@ function inputMs(): number {
 // ---- 스킬체크 판정 -----------------------------------------------------------
 
 function currentCheck(): Check | null {
-  if (state === null || state.phase !== 'combat') return null;
+  if (state.phase !== 'combat') return null;
   return activeCheck(state);
 }
 
@@ -125,7 +230,7 @@ function judgeFor(c: Check): { id: number; beats: Grade[]; sent: boolean } {
 }
 
 function bonusMs(): number {
-  return state === null ? 0 : state.hero.gear.judgeMs;
+  return state.hero.gear.judgeMs;
 }
 
 function sendGrade(c: Check, grade: Grade, offsetMs: number): void {
@@ -198,30 +303,28 @@ function useItem(item: ItemId): void {
 
 // ---- 인벤토리 ----------------------------------------------------------------
 
-/** 로비에서는 바로 적용, 던전에서는 다음 틱에 sim으로 보낸다 */
+/** 인벤토리 화면 위쪽 여백 (로비에서는 탭 줄) */
+function invTop(): number {
+  return isLobby() ? lobbyLayout(cssW, cssH).top : 0;
+}
+
+/** 로비에서는 바로 적용하고 저장, 던전에서는 다음 틱에 sim으로 보낸다 */
 function invCmd(cmd: Exclude<Cmd, null>): void {
-  if (state === null) return;
   if (cmd.kind === 'drop') inv.revealed.add(cmd.itemId);
-  if (state.phase === 'lobby') {
+  if (isLobby()) {
     applyLobbyCmd(state, cmd);
     for (const ev of state.events) handleEvent(ev);
+    saveLobby();
   } else {
     pending.push(cmd);
   }
 }
 
-function onInventoryTap(x: number, y: number): void {
-  if (state === null) return;
-  const hit = hitInventory(state, inv, cssW, cssH, x, y);
+function onInventoryDown(x: number, y: number): void {
+  const hit = invPointerDown(state, inv, cssW, cssH, invTop(), x, y);
   switch (hit.kind) {
     case 'close':
       invOpen = false;
-      return;
-    case 'enter':
-      startRun();
-      return;
-    case 'reselect':
-      backToSelect();
       return;
     case 'takeAll':
       for (const cmd of takeAllCmds(state, inv)) invCmd(cmd);
@@ -230,7 +333,6 @@ function onInventoryTap(x: number, y: number): void {
       inv.page = Math.max(0, inv.page + hit.delta);
       return;
     case 'select':
-      inv.sel = hit.sel;
       return;
     case 'action': {
       const a = actionsFor(state, inv)[hit.index];
@@ -243,6 +345,13 @@ function onInventoryTap(x: number, y: number): void {
       inv.sel = null;
       return;
   }
+}
+
+function onInventoryUp(): void {
+  const cmd = invPointerUp(state, inv, cssW, cssH, invTop());
+  if (cmd === null) return;
+  invCmd(cmd);
+  inv.sel = null;
 }
 
 // ---- 입력 ------------------------------------------------------------------
@@ -261,19 +370,17 @@ let pointer: { x: number; y: number } | null = null;
 let swipe: { x0: number; y0: number; used: boolean } | null = null;
 
 window.addEventListener('keydown', (e) => {
-  if (mode === 'select' || state === null) {
-    if (e.code === 'Digit1') startLobby('warrior');
-    if (e.code === 'Digit2') startLobby('ranger');
-    return;
-  }
-  if (state.phase === 'lobby') {
+  if (isLobby()) {
     if (e.code === 'Enter') startRun();
+    if (e.code === 'Digit1') lobbyTab = 'class';
+    if (e.code === 'Digit2') lobbyTab = 'gear';
+    if (e.code === 'Digit3') lobbyTab = 'shop';
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
     if (e.code === 'KeyR' || e.code === 'Enter' || e.code === 'Space') {
       e.preventDefault();
-      backToSelect();
+      openLobby(state.hero.classId, 'gear');
     }
     return;
   }
@@ -341,29 +448,66 @@ window.addEventListener('keyup', (e) => {
   if (i >= 0) held.splice(i, 1);
 });
 
+function onLobbyDown(x: number, y: number): void {
+  const chrome = hitLobbyChrome(cssW, cssH, x, y);
+  if (chrome !== null) {
+    if (chrome.kind === 'enter') startRun();
+    else lobbyTab = chrome.tab;
+    return;
+  }
+  switch (lobbyTab) {
+    case 'class': {
+      const hit = hitClassTab(cssW, cssH, x, y);
+      if (hit === null) return;
+      if (hit.kind === 'class') switchClass(hit.id);
+      else if (window.confirm('창고·장비·안전 주머니·골드 기록을 모두 지울까요?')) {
+        profile = emptyProfile();
+        saveProfile(profile);
+        openLobby(profile.lastClass, 'class');
+      }
+      return;
+    }
+    case 'gear':
+      onInventoryDown(x, y);
+      return;
+    case 'shop': {
+      const hit = hitShop(state, shop, cssW, cssH, x, y);
+      if (hit === null) return;
+      switch (hit.kind) {
+        case 'buy':
+          buy(hit.good);
+          return;
+        case 'selectStash':
+          shop.sel = hit.itemId;
+          return;
+        case 'sell':
+          if (shop.sel !== null) sell(shop.sel);
+          return;
+        case 'sellValuables':
+          sellValuables();
+          return;
+        case 'page':
+          shop.page = Math.max(0, shop.page + hit.delta);
+          return;
+      }
+    }
+  }
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   const x = e.clientX;
   const y = e.clientY;
-  if (mode === 'select' || state === null) {
-    if (inRect(selectResetRect(cssW, cssH), x, y)) {
-      if (window.confirm('창고·장비·안전 주머니 기록을 모두 지울까요?')) {
-        profile = emptyProfile();
-        saveProfile(profile);
-      }
-      return;
-    }
-    selectLayout(cssW, cssH).forEach((r, i) => {
-      if (inRect(r, x, y)) startLobby(CLASS_IDS[i]);
-    });
+  if (isLobby()) {
+    onLobbyDown(x, y);
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
-    backToSelect();
+    openLobby(state.hero.classId, 'gear');
     return;
   }
-  if (state.phase === 'lobby' || (invOpen && state.phase === 'explore')) {
-    onInventoryTap(x, y);
+  if (invOpen && state.phase === 'explore') {
+    onInventoryDown(x, y);
     return;
   }
   if (state.phase === 'combat') {
@@ -397,18 +541,26 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  const x = e.clientX;
+  const y = e.clientY;
+  if ((isLobby() && lobbyTab === 'gear') || (invOpen && state.phase === 'explore')) {
+    invPointerMove(state, inv, cssW, cssH, invTop(), x, y);
+    return;
+  }
   if (swipe !== null && !swipe.used) {
-    const dx = e.clientX - swipe.x0;
-    const dy = e.clientY - swipe.y0;
+    const dx = x - swipe.x0;
+    const dy = y - swipe.y0;
     if (Math.hypot(dx, dy) > 40) {
       swipe.used = true;
       if (Math.abs(dx) > Math.abs(dy)) onSwipe(dx > 0 ? 'right' : 'left');
     }
   }
-  if (pointer !== null) pointer = { x: e.clientX, y: e.clientY };
+  if (pointer !== null) pointer = { x, y };
 });
 
 const releasePointer = (): void => {
+  if ((isLobby() && lobbyTab === 'gear') || (invOpen && state.phase === 'explore')) onInventoryUp();
+  else inv.drag = null;
   pointer = null;
   swipe = null;
 };
@@ -428,7 +580,7 @@ function pointerDir(): Dir | null {
 function nextCmd(): Cmd {
   const queued = pending.shift();
   if (queued !== undefined) return queued;
-  if (state === null || state.phase !== 'explore') return null;
+  if (state.phase !== 'explore') return null;
   const dir = pointerDir() ?? (held.length > 0 ? held[held.length - 1] : null);
   return dir === null ? null : { kind: 'move', dir };
 }
@@ -459,6 +611,7 @@ function handleEvent(ev: GameEvent): void {
       pointer = null;
       mapOpen = false;
       invOpen = false;
+      inv.drag = null;
       logLines = [ev.text];
       break;
     case 'container':
@@ -484,7 +637,6 @@ function handleEvent(ev: GameEvent): void {
 }
 
 function tickOnce(): void {
-  if (state === null) return;
   const cmd = nextCmd();
   if (cmd !== null) inputLog.push({ tick: state.tick + 1, cmd });
   step(state, cmd);
@@ -507,13 +659,14 @@ window.addEventListener('resize', resize);
 resize();
 
 const urlClass = params.get('class');
-if (urlClass === 'warrior' || urlClass === 'ranger') startLobby(urlClass);
+if ((urlClass === 'warrior' || urlClass === 'ranger') && urlClass !== state.hero.classId) openLobby(urlClass, 'gear');
+else openLobby(state.hero.classId, lobbyTab);
 
 function frame(now: number): void {
   const dt = Math.min(now - lastFrame, 250);
   acc += dt;
   lastFrame = now;
-  if (mode === 'game' && state !== null && state.phase !== 'lobby') {
+  if (!isLobby()) {
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
@@ -525,13 +678,19 @@ function frame(now: number): void {
   popups = popups.filter((p) => p.until > now);
   feed = feed.filter((f) => f.until > now);
 
-  if (mode === 'select' || state === null) {
-    const savedGear: Partial<Record<ClassId, number>> = {};
-    for (const id of CLASS_IDS) savedGear[id] = Object.keys(profile.loadouts[id] ?? {}).length;
-    drawSelect(ctx, cssW, cssH, { stash: profile.stash, pocket: profile.pocket, savedGear, runs: profile.runs, escapes: profile.escapes });
-  } else if (state.phase === 'lobby') {
-    updateReveal(state, inv, dt, cssW, cssH, now);
-    drawInventory(ctx, cssW, cssH, state, inv, now);
+  if (isLobby()) {
+    drawLobbyChrome(ctx, cssW, cssH, lobbyTab, profile.gold, state.hero.classId);
+    if (lobbyTab === 'class') {
+      const savedGear: Partial<Record<ClassId, number>> = {};
+      for (const id of CLASS_IDS) savedGear[id] = Object.keys(profile.loadouts[id] ?? {}).length;
+      drawClassTab(ctx, cssW, cssH, { selected: state.hero.classId, savedGear, stash: profile.stash, pocket: profile.pocket, runs: profile.runs, escapes: profile.escapes });
+    } else if (lobbyTab === 'gear') {
+      updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
+      drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
+    } else {
+      updateShop(shop, inv, cssW, cssH, now);
+      drawShopTab(ctx, cssW, cssH, state, shop, profile.gold, inv, now);
+    }
   } else if (state.encounter !== null && (state.phase === 'combat' || state.phase === 'dead')) {
     drawCombat(ctx, cssW, cssH, state, {
       simMs: simNowMs(),
@@ -546,8 +705,8 @@ function frame(now: number): void {
     if (state.phase === 'dead' || state.phase === 'escaped') drawEndOverlay(ctx, cssW, cssH, state);
     else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
     else if (invOpen) {
-      updateReveal(state, inv, dt, cssW, cssH, now);
-      drawInventory(ctx, cssW, cssH, state, inv, now);
+      updateReveal(state, inv, dt, cssW, cssH, 0, now);
+      drawInventory(ctx, cssW, cssH, state, inv, now, 0);
     }
   }
   requestAnimationFrame(frame);

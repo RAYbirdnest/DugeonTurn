@@ -26,32 +26,100 @@ export function emptyEquipment(): Record<EquipSlot, Item | null> {
   return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null };
 }
 
-// ---- 칸 배치 ----------------------------------------------------------------
+// ---- 칸 배치 (자동 회전) -------------------------------------------------------
 
-function occupied(entries: readonly GridEntry[], x: number, y: number): boolean {
-  return entries.some((e) => {
-    const b = itemBase(e.item);
-    return x >= e.x && x < e.x + b.w && y >= e.y && y < e.y + b.h;
-  });
+/** 칸 위에서의 실제 가로·세로 (돌려 놓았으면 바뀐다) */
+export function entryDims(e: GridEntry): [number, number] {
+  const b = itemBase(e.item);
+  return e.rot ? [b.h, b.w] : [b.w, b.h];
 }
 
-/** 왼쪽 위부터 차례로 훑어 들어갈 첫 자리를 찾는다 */
-export function findFreeSpot(entries: readonly GridEntry[], cols: number, rows: number, w: number, h: number): { x: number; y: number } | null {
-  for (let y = 0; y + h <= rows; y++) {
-    for (let x = 0; x + w <= cols; x++) {
-      let ok = true;
-      for (let dy = 0; dy < h && ok; dy++) for (let dx = 0; dx < w && ok; dx++) if (occupied(entries, x + dx, y + dy)) ok = false;
-      if (ok) return { x, y };
+export function gridSize(target: 'bag' | 'pocket'): [number, number] {
+  return target === 'bag' ? [BAG_COLS, BAG_ROWS] : [POCKET_COLS, POCKET_ROWS];
+}
+
+/** (x, y)에 w×h가 들어가는지. ignoreId는 옮기는 중인 자기 자신 */
+export function fitsAt(entries: readonly GridEntry[], cols: number, rows: number, x: number, y: number, w: number, h: number, ignoreId = -1): boolean {
+  if (x < 0 || y < 0 || x + w > cols || y + h > rows) return false;
+  for (const e of entries) {
+    if (e.item.id === ignoreId) continue;
+    const [ew, eh] = entryDims(e);
+    if (x < e.x + ew && x + w > e.x && y < e.y + eh && y + h > e.y) return false;
+  }
+  return true;
+}
+
+/** 놓으려는 자리에 맞춰 자동 회전: 원하는 방향부터 맞춰 보고, 안 되면 돌려서 맞춰 본다 */
+/**
+ * 끌어서 놓을 자리 찾기 (손가락이 있는 칸 fx,fy와 잡은 칸 gx,gy 기준).
+ * 1) 지금 방향 그대로 → 2) 돌려서(잡은 칸도 같이 돌림) → 3) 둘 다 격자 안으로 밀어 넣어서 → 4) 바로 옆 칸까지.
+ * 화면 미리보기와 sim이 같은 결과를 쓰도록 결과(x, y, rot)를 명령에 그대로 담는다.
+ */
+export function autoPlace(
+  entries: readonly GridEntry[],
+  cols: number,
+  rows: number,
+  item: Item,
+  fx: number,
+  fy: number,
+  gx: number,
+  gy: number,
+  preferRot: boolean,
+  ignoreId = -1,
+): { x: number; y: number; rot: boolean } | null {
+  const b = itemBase(item);
+  const orient = b.w === b.h ? [preferRot] : [preferRot, !preferRot];
+  const cands = orient.map((rot) => {
+    const w = rot ? b.h : b.w;
+    const h = rot ? b.w : b.h;
+    // 다른 방향으로 돌리면 잡은 칸도 같이 돌아간다
+    const sameDir = rot === preferRot;
+    const ox = Math.min(w - 1, Math.max(0, sameDir ? gx : gy));
+    const oy = Math.min(h - 1, Math.max(0, sameDir ? gy : gx));
+    return { rot, w, h, x: fx - ox, y: fy - oy };
+  });
+  const tryAt = (c: (typeof cands)[number], x: number, y: number): { x: number; y: number; rot: boolean } | null =>
+    fitsAt(entries, cols, rows, x, y, c.w, c.h, ignoreId) ? { x, y, rot: c.rot } : null;
+  for (const c of cands) {
+    const r = tryAt(c, c.x, c.y);
+    if (r !== null) return r;
+  }
+  const clampX = (c: (typeof cands)[number], x: number): number => Math.max(0, Math.min(cols - c.w, x));
+  const clampY = (c: (typeof cands)[number], y: number): number => Math.max(0, Math.min(rows - c.h, y));
+  for (const c of cands) {
+    if (c.w > cols || c.h > rows) continue;
+    const r = tryAt(c, clampX(c, c.x), clampY(c, c.y));
+    if (r !== null) return r;
+  }
+  const near: [number, number][] = [[0, -1], [-1, 0], [1, 0], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+  for (const c of cands) {
+    if (c.w > cols || c.h > rows) continue;
+    for (const [dx, dy] of near) {
+      const r = tryAt(c, clampX(c, c.x + dx), clampY(c, c.y + dy));
+      if (r !== null) return r;
+    }
+  }
+  return null;
+}
+
+/** 빈자리를 왼쪽 위부터 찾는다. 그대로 안 들어가면 돌려서 찾는다 */
+export function findFreeSpot(entries: readonly GridEntry[], cols: number, rows: number, item: Item): { x: number; y: number; rot: boolean } | null {
+  const b = itemBase(item);
+  const options = b.w === b.h ? [false] : [false, true];
+  for (const rot of options) {
+    const w = rot ? b.h : b.w;
+    const h = rot ? b.w : b.h;
+    for (let y = 0; y + h <= rows; y++) {
+      for (let x = 0; x + w <= cols; x++) if (fitsAt(entries, cols, rows, x, y, w, h)) return { x, y, rot };
     }
   }
   return null;
 }
 
 function placeIn(entries: GridEntry[], cols: number, rows: number, item: Item): boolean {
-  const b = itemBase(item);
-  const spot = findFreeSpot(entries, cols, rows, b.w, b.h);
+  const spot = findFreeSpot(entries, cols, rows, item);
   if (spot === null) return false;
-  entries.push({ item, x: spot.x, y: spot.y });
+  entries.push({ item, x: spot.x, y: spot.y, rot: spot.rot });
   return true;
 }
 
@@ -222,54 +290,109 @@ function dropToGround(state: GameState, item: Item): void {
   newContainer(state, 'pile', h.x, h.y, '버린 물건', [item], true);
 }
 
-// ---- 명령 ------------------------------------------------------------------
+// ---- 아이템 위치 찾기 ----------------------------------------------------------
 
-function removeEntry(entries: GridEntry[], itemId: number): Item | null {
-  const i = entries.findIndex((e) => e.item.id === itemId);
-  if (i < 0) return null;
-  return entries.splice(i, 1)[0].item;
-}
+type Source =
+  | { from: 'bag' | 'pocket'; item: Item; entry: GridEntry }
+  | { from: 'equip'; item: Item; slot: EquipSlot }
+  | { from: 'container'; item: Item; container: Container };
 
-function findEquipped(state: GameState, itemId: number): EquipSlot | null {
-  for (const s of EQUIP_SLOTS) if (state.equipment[s]?.id === itemId) return s;
+function findSource(state: GameState, itemId: number): Source | null {
+  const b = state.bag.find((e) => e.item.id === itemId);
+  if (b !== undefined) return { from: 'bag', item: b.item, entry: b };
+  const p = state.pocket.find((e) => e.item.id === itemId);
+  if (p !== undefined) return { from: 'pocket', item: p.item, entry: p };
+  for (const slot of EQUIP_SLOTS) {
+    const it = state.equipment[slot];
+    if (it !== null && it.id === itemId) return { from: 'equip', item: it, slot };
+  }
+  const c = accessibleContainer(state);
+  const ci = c?.items.find((it) => it.id === itemId);
+  if (c !== undefined && ci !== undefined) return { from: 'container', item: ci, container: c };
   return null;
 }
+
+function removeFromSource(state: GameState, src: Source): void {
+  switch (src.from) {
+    case 'bag':
+      state.bag.splice(state.bag.indexOf(src.entry), 1);
+      return;
+    case 'pocket':
+      state.pocket.splice(state.pocket.indexOf(src.entry), 1);
+      return;
+    case 'equip':
+      state.equipment[src.slot] = null;
+      recomputeHero(state);
+      return;
+    case 'container':
+      src.container.items.splice(src.container.items.indexOf(src.item), 1);
+      return;
+  }
+}
+
+function isWeaponSlot(slot: EquipSlot): boolean {
+  return slot === 'main' || slot === 'sub';
+}
+
+// ---- 명령 ------------------------------------------------------------------
 
 /** 인벤토리 명령을 처리했으면 true */
 export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
   if (cmd === null) return false;
   switch (cmd.kind) {
     case 'take': {
-      const c = accessibleContainer(state);
-      if (c === undefined || c.id !== cmd.containerId) return true;
-      const i = c.items.findIndex((it) => it.id === cmd.itemId);
-      if (i < 0) return true;
-      const item = c.items[i];
-      if (!placeInBag(state, item)) {
-        log(state, 'inventory', `가방에 자리가 없다: ${itemTitle(item)}`);
+      const src = findSource(state, cmd.itemId);
+      if (src === null || src.from !== 'container' || src.container.id !== cmd.containerId) return true;
+      if (!placeInBag(state, src.item)) {
+        log(state, 'inventory', `가방에 자리가 없다: ${itemTitle(src.item)}`);
         return true;
       }
-      c.items.splice(i, 1);
-      log(state, 'loot', `획득: ${itemTitle(item)}`);
+      removeFromSource(state, src);
+      log(state, 'loot', `획득: ${itemTitle(src.item)}`);
+      return true;
+    }
+    case 'place': {
+      const src = findSource(state, cmd.itemId);
+      if (src === null) return true;
+      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true; // 무기는 다른 무기로 바꿔서만 교체
+      if (cmd.target === 'pocket' && !pocketAllowed(src.item)) {
+        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
+        return true;
+      }
+      const grid = cmd.target === 'bag' ? state.bag : state.pocket;
+      const [cols, rows] = gridSize(cmd.target);
+      const b = itemBase(src.item);
+      const w = cmd.rot ? b.h : b.w;
+      const h = cmd.rot ? b.w : b.h;
+      if (!fitsAt(grid, cols, rows, cmd.x, cmd.y, w, h, src.from === cmd.target ? src.item.id : -1)) {
+        log(state, 'inventory', '그 자리에는 들어가지 않는다');
+        return true;
+      }
+      removeFromSource(state, src);
+      grid.push({ item: src.item, x: cmd.x, y: cmd.y, rot: cmd.rot });
+      if (src.from === 'container') log(state, 'loot', `획득: ${itemTitle(src.item)}`);
       return true;
     }
     case 'equip': {
-      const entry = state.bag.find((e) => e.item.id === cmd.itemId);
-      if (entry === undefined || !slotsForItem(state, entry.item).includes(cmd.slot)) return true;
-      const item = removeEntry(state.bag, cmd.itemId);
-      if (item === null) return true;
+      const src = findSource(state, cmd.itemId);
+      if (src === null || src.from === 'equip') return true;
+      if (!slotsForItem(state, src.item).includes(cmd.slot)) {
+        log(state, 'inventory', '그 칸에는 낄 수 없다');
+        return true;
+      }
+      removeFromSource(state, src);
       const old = state.equipment[cmd.slot];
-      state.equipment[cmd.slot] = item;
+      state.equipment[cmd.slot] = src.item;
       if (old !== null && !placeInBag(state, old)) {
         dropToGround(state, old);
         log(state, 'inventory', `가방에 자리가 없어 내려놓았다: ${itemTitle(old)}`);
       }
       recomputeHero(state);
-      log(state, 'inventory', `장착: ${itemTitle(item)}`);
+      log(state, 'inventory', `장착: ${itemTitle(src.item)}`);
       return true;
     }
     case 'unequip': {
-      if (cmd.slot === 'main' || cmd.slot === 'sub') return true; // 무기는 다른 무기로 바꿔서만 교체
+      if (isWeaponSlot(cmd.slot)) return true;
       const item = state.equipment[cmd.slot];
       if (item === null) return true;
       if (!placeInBag(state, item)) {
@@ -282,47 +405,39 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       return true;
     }
     case 'drop': {
-      let item = removeEntry(state.bag, cmd.itemId) ?? removeEntry(state.pocket, cmd.itemId);
-      if (item === null) {
-        const slot = findEquipped(state, cmd.itemId);
-        if (slot === null || slot === 'main' || slot === 'sub') return true;
-        item = state.equipment[slot];
-        state.equipment[slot] = null;
-        recomputeHero(state);
-      }
-      if (item === null) return true;
-      dropToGround(state, item);
-      log(state, 'inventory', `${state.phase === 'lobby' ? '창고에 넣었다' : '버렸다'}: ${itemTitle(item)}`);
+      const src = findSource(state, cmd.itemId);
+      if (src === null || src.from === 'container') return true;
+      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
+      removeFromSource(state, src);
+      dropToGround(state, src.item);
+      log(state, 'inventory', `${state.phase === 'lobby' ? '창고에 넣었다' : '버렸다'}: ${itemTitle(src.item)}`);
       return true;
     }
     case 'pocket': {
-      const entry = state.bag.find((e) => e.item.id === cmd.itemId);
-      if (entry === undefined) return true;
-      if (!pocketAllowed(entry.item)) {
+      const src = findSource(state, cmd.itemId);
+      if (src === null || src.from !== 'bag') return true;
+      if (!pocketAllowed(src.item)) {
         log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
         return true;
       }
-      const b = itemBase(entry.item);
-      if (findFreeSpot(state.pocket, POCKET_COLS, POCKET_ROWS, b.w, b.h) === null) {
+      if (findFreeSpot(state.pocket, POCKET_COLS, POCKET_ROWS, src.item) === null) {
         log(state, 'inventory', '안전 주머니에 자리가 없다');
         return true;
       }
-      const item = removeEntry(state.bag, cmd.itemId);
-      if (item === null) return true;
-      placeInPocket(state, item);
-      log(state, 'inventory', `안전 주머니에 넣었다: ${itemTitle(item)}`);
+      removeFromSource(state, src);
+      placeInPocket(state, src.item);
+      log(state, 'inventory', `안전 주머니에 넣었다: ${itemTitle(src.item)}`);
       return true;
     }
     case 'unpocket': {
-      const entry = state.pocket.find((e) => e.item.id === cmd.itemId);
-      if (entry === undefined) return true;
-      const b = itemBase(entry.item);
-      if (findFreeSpot(state.bag, BAG_COLS, BAG_ROWS, b.w, b.h) === null) {
+      const src = findSource(state, cmd.itemId);
+      if (src === null || src.from !== 'pocket') return true;
+      if (findFreeSpot(state.bag, BAG_COLS, BAG_ROWS, src.item) === null) {
         log(state, 'inventory', '가방에 자리가 없다');
         return true;
       }
-      const item = removeEntry(state.pocket, cmd.itemId);
-      if (item !== null) placeInBag(state, item);
+      removeFromSource(state, src);
+      placeInBag(state, src.item);
       return true;
     }
     default:

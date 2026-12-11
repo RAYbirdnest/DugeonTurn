@@ -1,5 +1,5 @@
 import { ENCOUNTER_RANGE, GAUGE_MAX, PHASE_TICKS, TILE_WALL } from './constants';
-import { CLASSES, SKILL_IDS, type ClassId, type SkillId } from './data';
+import { CLASSES, SKILL_IDS, type ClassId, type ItemId, type SkillId } from './data';
 import { startEncounter, stepCombat, tickHeroCooldowns, trySwap, useItem } from './combat';
 import { generateDungeon } from './dungeon';
 import {
@@ -36,6 +36,8 @@ export interface GameOptions {
   pocket?: readonly Item[];
   /** 창고 아이템 (로비에서만 꺼낼 수 있다) */
   stash?: readonly Item[];
+  /** 상점에서 사 둔 소모품 (직업 기본 소모품에 더해진다) */
+  supplies?: Partial<Record<ItemId, number>>;
 }
 
 const DIRS: Record<Dir, readonly [number, number]> = {
@@ -79,7 +81,8 @@ export function createGame(opts: GameOptions): GameState {
       itemCd: 0,
       retreatCd: 0,
       backstepCd: 0,
-      items: { ...cls.items },
+      // 손도끼는 던질 수 있는 직업만 들고 간다
+      items: { potion: cls.items.potion + (opts.supplies?.potion ?? 0), axe: cls.items.axe > 0 ? cls.items.axe + (opts.supplies?.axe ?? 0) : 0 },
       encounterImmune: 0,
     },
     monsters: layout.monsters,

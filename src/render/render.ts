@@ -1,11 +1,11 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { BAG_COLS, BAG_ROWS, ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, POCKET_COLS, POCKET_ROWS, TICK_MS, TILE_WALL } from '../sim/constants';
-import { CLASSES, CLASS_IDS, MONSTERS, SKILLS, WEAPONS, type ClassId } from '../sim/data';
+import { CLASSES, MONSTERS, WEAPONS } from '../sim/data';
 import { EQUIP_SLOTS, usedCells } from '../sim/inventory';
-import { ITEM_BASES, itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
+import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Item } from '../sim/types';
 import { isVisible } from '../sim/vision';
-import { exploreButtons, FONT, selectLayout, selectResetRect, type Rect } from './layout';
+import { exploreButtons, FONT, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
 
 const TS = 32; // 타일 한 칸의 화면 크기(px)
@@ -217,66 +217,6 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   });
 }
 
-// ---- 직업 선택 --------------------------------------------------------------
-
-export interface SelectInfo {
-  stash: readonly Item[];
-  pocket: readonly Item[];
-  /** 직업별로 저장된(지난 탈출 때) 장비 수 */
-  savedGear: Partial<Record<ClassId, number>>;
-  runs: number;
-  escapes: number;
-}
-
-export function drawSelect(ctx: CanvasRenderingContext2D, w: number, h: number, info: SelectInfo): void {
-  ctx.fillStyle = '#0b0a12';
-  ctx.fillRect(0, 0, w, h);
-  const cards = selectLayout(w, h);
-  text(ctx, 'DungeonTurn 프로토타입 · 4단계 (루팅·인벤토리·창고)', w / 2, cards[0].y - 84, 22, '#f0e8ff', 'center', true);
-  text(
-    ctx,
-    `창고 ${info.stash.length}개 (가치 ${valueOf(info.stash)}) · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`,
-    w / 2,
-    cards[0].y - 52,
-    14,
-    '#d8c8ff',
-    'center',
-  );
-  text(ctx, '직업을 고르면 준비 화면으로 갑니다 (클릭/터치 또는 1·2 키)', w / 2, cards[0].y - 28, 13, '#a9a6c2', 'center');
-  CLASS_IDS.forEach((id, i) => {
-    const r = cards[i];
-    const cls = CLASSES[id];
-    panel(ctx, r, cls.color);
-    const x = r.x + 16;
-    let y = r.y + 14;
-    text(ctx, `[${i + 1}] ${cls.name}`, x, y, 20, cls.color, 'left', true);
-    y += 34;
-    text(ctx, cls.trait, x, y, 13, '#e8e6f2');
-    y += 26;
-    const st = cls.stats;
-    text(ctx, `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex}`, x, y, 13, '#cfcbe0');
-    y += 20;
-    text(ctx, `힘 ${st.str} · 활력 ${st.vit}`, x, y, 13, '#cfcbe0');
-    y += 26;
-    text(ctx, `직업 스킬: ${SKILLS[cls.classSkill].name}`, x, y, 13, '#cfcbe0');
-    y += 26;
-    const saved = info.savedGear[id] ?? 0;
-    text(ctx, saved > 0 ? `장비: 지난 탈출 때 장비 ${saved}개` : '장비: 기본 장비 (커먼)', x, y, 13, saved > 0 ? '#ffd24a' : '#9d99b5', 'left', saved > 0);
-    y += 20;
-    const weapons = [cls.starter.main, cls.starter.sub]
-      .filter((b): b is string => b !== undefined)
-      .map((b) => ITEM_BASES[b].name)
-      .join(' / ');
-    text(ctx, `기본 무기: ${weapons}`, x, y, 12, '#8d89a5');
-  });
-  const reset = selectResetRect(w, h);
-  ctx.strokeStyle = 'rgba(255,120,120,0.5)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(reset.x + 0.5, reset.y + 0.5, reset.w - 1, reset.h - 1);
-  text(ctx, '기록 초기화', reset.x + reset.w / 2, reset.y + 9, 13, '#ffb0b0', 'center');
-  text(ctx, 'URL: ?seed=숫자 같은 던전 · ?fast=1 페이즈 시간 1/4 · ?latency=ms 입력 지연 보정', w / 2, cards[0].y + cards[0].h + 20, 12, '#6f6b88', 'center');
-}
-
 // ---- 종료 ------------------------------------------------------------------
 
 export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
@@ -302,5 +242,5 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     ctx.restore();
   });
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 128 + shown.length * 20, 12, '#9d99b5', 'center');
-  text(ctx, 'R 또는 화면 터치: 직업 선택으로', w / 2, r.y + ph - 28, 13, 'rgba(255,255,255,0.7)', 'center');
+  text(ctx, 'R 또는 화면 터치: 로비로', w / 2, r.y + ph - 28, 13, 'rgba(255,255,255,0.7)', 'center');
 }

@@ -1,7 +1,18 @@
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
+// 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
 import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
-import { accessibleContainer, EQUIP_SLOT_LABEL, EQUIP_SLOTS, pocketAllowed, slotsForItem, usedCells } from '../sim/inventory';
+import {
+  accessibleContainer,
+  EQUIP_SLOT_LABEL,
+  EQUIP_SLOTS,
+  entryDims,
+  autoPlace,
+  gridSize,
+  pocketAllowed,
+  slotsForItem,
+  usedCells,
+} from '../sim/inventory';
 import { itemBase, itemLines, itemTitle, RARITY_COLOR } from '../sim/items';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { FONT, inRect, type Rect } from './layout';
@@ -33,6 +44,20 @@ interface Burst {
   rays: boolean;
 }
 
+/** 끌고 있는 아이템 */
+interface DragState {
+  itemId: number;
+  from: 'bag' | 'pocket' | 'container' | 'equip';
+  /** 잡은 칸 (아이템 왼쪽 위 기준) */
+  grabDx: number;
+  grabDy: number;
+  w: number;
+  h: number;
+  rot: boolean;
+  px: number;
+  py: number;
+}
+
 export interface InvUi {
   sel: InvSel;
   page: number;
@@ -44,10 +69,12 @@ export interface InvUi {
   bursts: Burst[];
   /** 유니크 등장 시 화면 번쩍임 */
   flashUntil: number;
+  press: { x0: number; y0: number } | null;
+  drag: DragState | null;
 }
 
 export function createInvUi(): InvUi {
-  return { sel: null, page: 0, revealed: new Set(), revealingId: -1, revealMs: 0, particles: [], bursts: [], flashUntil: 0 };
+  return { sel: null, page: 0, revealed: new Set(), revealingId: -1, revealMs: 0, particles: [], bursts: [], flashUntil: 0, press: null, drag: null };
 }
 
 /** 등급별로 드러나는 데 걸리는 시간 */
@@ -58,8 +85,6 @@ export const REVEAL_MS: Record<Rarity, number> = { common: 350, uncommon: 550, r
 export interface InvLayout {
   s: number;
   close: Rect;
-  enter: Rect;
-  reselect: Rect;
   container: Rect;
   takeAll: Rect;
   pagePrev: Rect;
@@ -76,20 +101,22 @@ export interface InvLayout {
   actions: Rect[];
 }
 
-export function invLayout(w: number, h: number): InvLayout {
-  const s = Math.max(0.55, Math.min(1.15, Math.min(w / 1180, h / 700)));
+/** top: 위쪽에 비워 둘 높이 (로비 탭 줄) */
+export function invLayout(w: number, h: number, top = 0): InvLayout {
+  const s = Math.max(0.55, Math.min(1.15, Math.min(w / 1180, (h - top) / 700)));
   const pad = 14 * s;
-  const headerH = 40 * s;
+  const headerH = 36 * s;
   const cell = 46 * s;
-  const container = { x: pad, y: pad + headerH, w: 300 * s, h: h - pad * 2 - headerH };
+  const cy = top + pad + headerH;
+  const container = { x: pad, y: cy, w: 300 * s, h: h - pad - cy };
   const midX = container.x + container.w + pad * 1.5;
-  const bag = { x: midX, y: container.y + 22 * s, w: cell * BAG_COLS, h: cell * BAG_ROWS };
+  const bag = { x: midX, y: cy + 22 * s, w: cell * BAG_COLS, h: cell * BAG_ROWS };
   const pocket = { x: midX, y: bag.y + bag.h + 34 * s, w: cell * POCKET_COLS, h: cell * POCKET_ROWS };
   const rightX = bag.x + bag.w + pad * 1.5;
   const rightW = Math.max(220 * s, w - pad - rightX);
   const slotW = (rightW - 8 * s) / 2;
   const slotH = 42 * s;
-  const y0 = container.y + 22 * s;
+  const y0 = cy + 22 * s;
   const colA: EquipSlot[] = ['main', 'sub', 'ring1', 'ring2', 'neck', 'cloak'];
   const colB: EquipSlot[] = ['head', 'chest', 'legs', 'feet', 'hands'];
   const equip = {} as Record<EquipSlot, Rect>;
@@ -110,9 +137,7 @@ export function invLayout(w: number, h: number): InvLayout {
   const rowsPerPage = Math.max(1, Math.floor((container.h - 42 * s - 40 * s) / rowH));
   return {
     s,
-    close: { x: w - pad - 46 * s, y: pad, w: 46 * s, h: 32 * s },
-    enter: { x: w - pad - 180 * s, y: pad - 2 * s, w: 180 * s, h: 36 * s },
-    reselect: { x: w - pad - 180 * s - 10 * s - 130 * s, y: pad - 2 * s, w: 130 * s, h: 36 * s },
+    close: { x: w - pad - 46 * s, y: top + pad, w: 46 * s, h: 32 * s },
     container,
     takeAll: { x: container.x + container.w - 118 * s, y: container.y + 6 * s, w: 110 * s, h: 28 * s },
     pagePrev: { x: container.x + 8 * s, y: container.y + container.h - 34 * s, w: 70 * s, h: 28 * s },
@@ -135,8 +160,8 @@ function rowRect(L: InvLayout, i: number): Rect {
 }
 
 function entryRect(grid: Rect, cell: number, e: GridEntry): Rect {
-  const b = itemBase(e.item);
-  return { x: grid.x + e.x * cell + 2, y: grid.y + e.y * cell + 2, w: b.w * cell - 4, h: b.h * cell - 4 };
+  const [w, h] = entryDims(e);
+  return { x: grid.x + e.x * cell + 2, y: grid.y + e.y * cell + 2, w: w * cell - 4, h: h * cell - 4 };
 }
 
 // ---- 선택과 행동 --------------------------------------------------------------
@@ -161,6 +186,20 @@ export interface InvAction {
   danger?: boolean;
 }
 
+function equipActions(state: GameState, item: Item): InvAction[] {
+  const out: InvAction[] = [];
+  const slots = slotsForItem(state, item);
+  if (slots.includes('main')) out.push({ label: '주무기로 장착', cmd: { kind: 'equip', itemId: item.id, slot: 'main' } });
+  if (slots.includes('sub')) out.push({ label: '보조무기로 장착', cmd: { kind: 'equip', itemId: item.id, slot: 'sub' } });
+  if (slots.includes('ring1')) {
+    const slot: EquipSlot = state.equipment.ring1 === null ? 'ring1' : state.equipment.ring2 === null ? 'ring2' : 'ring1';
+    out.push({ label: '장착', cmd: { kind: 'equip', itemId: item.id, slot } });
+  } else if (slots.length === 1 && slots[0] !== 'sub') {
+    out.push({ label: '장착', cmd: { kind: 'equip', itemId: item.id, slot: slots[0] } });
+  }
+  return out;
+}
+
 export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
   const sel = ui.sel;
   const item = selectedItem(state, sel);
@@ -171,23 +210,16 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
   switch (sel.where) {
     case 'container': {
       const c = accessibleContainer(state);
-      if (c !== undefined && ui.revealed.has(item.id)) out.push({ label: '가져가기', cmd: { kind: 'take', containerId: c.id, itemId: item.id } });
-      return out;
+      if (c === undefined || !ui.revealed.has(item.id)) return out;
+      out.push({ label: lobby ? '가방으로 꺼내기' : '가져가기', cmd: { kind: 'take', containerId: c.id, itemId: item.id } });
+      out.push(...equipActions(state, item));
+      return out.slice(0, 4);
     }
-    case 'bag': {
-      const slots = slotsForItem(state, item);
-      if (slots.includes('main')) out.push({ label: '주무기로 장착', cmd: { kind: 'equip', itemId: item.id, slot: 'main' } });
-      if (slots.includes('sub')) out.push({ label: '보조무기로 장착', cmd: { kind: 'equip', itemId: item.id, slot: 'sub' } });
-      if (slots.includes('ring1')) {
-        const slot: EquipSlot = state.equipment.ring1 === null ? 'ring1' : state.equipment.ring2 === null ? 'ring2' : 'ring1';
-        out.push({ label: '장착', cmd: { kind: 'equip', itemId: item.id, slot } });
-      } else if (slots.length === 1 && slots[0] !== 'sub') {
-        out.push({ label: '장착', cmd: { kind: 'equip', itemId: item.id, slot: slots[0] } });
-      }
+    case 'bag':
+      out.push(...equipActions(state, item));
       if (pocketAllowed(item)) out.push({ label: '주머니에 넣기', cmd: { kind: 'pocket', itemId: item.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out.slice(0, 4);
-    }
     case 'pocket':
       out.push({ label: '가방으로', cmd: { kind: 'unpocket', itemId: item.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
@@ -210,7 +242,7 @@ export function takeAllCmds(state: GameState, ui: InvUi): Exclude<Cmd, null>[] {
 // ---- 드러내기와 연출 -----------------------------------------------------------
 
 /** 매 프레임: 컨테이너의 다음 아이템을 살펴보고, 다 살펴보면 등급에 맞는 연출을 낸다 */
-export function updateReveal(state: GameState, ui: InvUi, dtMs: number, w: number, h: number, nowMs: number): void {
+export function updateReveal(state: GameState, ui: InvUi, dtMs: number, w: number, h: number, top: number, nowMs: number): void {
   for (const e of state.bag) ui.revealed.add(e.item.id);
   for (const e of state.pocket) ui.revealed.add(e.item.id);
   for (const s of EQUIP_SLOTS) {
@@ -227,7 +259,7 @@ export function updateReveal(state: GameState, ui: InvUi, dtMs: number, w: numbe
     ui.revealingId = -1;
     return;
   }
-  const L = invLayout(w, h);
+  const L = invLayout(w, h, top);
   const idx = c.items.indexOf(next);
   if (ui.revealingId !== next.id) {
     ui.revealingId = next.id;
@@ -242,7 +274,8 @@ export function updateReveal(state: GameState, ui: InvUi, dtMs: number, w: numbe
   spawnRevealFx(ui, next.rarity, r.x + 26 * L.s, r.y + r.h / 2, nowMs, L.s);
 }
 
-function spawnRevealFx(ui: InvUi, rarity: Rarity, x: number, y: number, now: number, s: number): void {
+/** 등급별 등장 연출: 언커먼 초록 불꽃, 레어 파란 불꽃과 고리, 유니크 금빛 빛줄기와 화면 번쩍임 */
+export function spawnRevealFx(ui: InvUi, rarity: Rarity, x: number, y: number, now: number, s: number): void {
   const add = (n: number, colors: readonly string[], speed: number, life: number, size: number): void => {
     for (let i = 0; i < n; i++) {
       const a = (Math.PI * 2 * i) / n + Math.random() * 0.4;
@@ -286,14 +319,14 @@ function box(ctx: CanvasRenderingContext2D, r: Rect, fill: string, border: strin
   ctx.strokeRect(r.x + lw / 2, r.y + lw / 2, r.w - lw, r.h - lw);
 }
 
-function button(ctx: CanvasRenderingContext2D, r: Rect, label: string, s: number, kind: 'normal' | 'primary' | 'danger' = 'normal'): void {
+export function drawButton(ctx: CanvasRenderingContext2D, r: Rect, label: string, s: number, kind: 'normal' | 'primary' | 'danger' = 'normal'): void {
   const border = kind === 'primary' ? '#ffd24a' : kind === 'danger' ? '#ff7a7a' : 'rgba(255,255,255,0.3)';
   box(ctx, r, 'rgba(24,22,36,0.95)', border, 1.5);
   text(ctx, label, r.x + r.w / 2, r.y + r.h / 2, 13 * s, kind === 'danger' ? '#ffc0c0' : '#f0e8ff', 'center', true, 'middle');
 }
 
 /** 유니크 아이템 위를 지나가는 금빛 반짝임 */
-function shine(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
+export function drawShine(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
   const t = (now % 1800) / 1800;
   const x = r.x - r.w + t * r.w * 3;
   const g = ctx.createLinearGradient(x - 30, r.y, x + 30, r.y + r.h);
@@ -309,18 +342,19 @@ function shine(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
   ctx.restore();
 }
 
-function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, selected: boolean, s: number, now: number): void {
+function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, selected: boolean, s: number, now: number, alpha = 1): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
   const color = RARITY_COLOR[item.rarity];
   box(ctx, r, 'rgba(30,27,44,0.98)', color, selected ? 3 : 1.5);
-  if (item.rarity === 'unique') shine(ctx, r, now);
+  if (item.rarity === 'unique') drawShine(ctx, r, now);
   if (item.rarity === 'rare' || item.rarity === 'unique') {
-    ctx.save();
     ctx.shadowColor = color;
     ctx.shadowBlur = 10 * s;
     ctx.strokeStyle = color;
     ctx.lineWidth = 1;
     ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
-    ctx.restore();
+    ctx.shadowBlur = 0;
   }
   const name = itemBase(item).short;
   text(ctx, name, r.x + r.w / 2, r.y + r.h / 2, Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6), color, 'center', true, 'middle');
@@ -329,6 +363,7 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     ctx.lineWidth = 2;
     ctx.strokeRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
   }
+  ctx.restore();
 }
 
 function drawGrid(ctx: CanvasRenderingContext2D, grid: Rect, cols: number, rows: number, cell: number): void {
@@ -350,29 +385,34 @@ function drawGrid(ctx: CanvasRenderingContext2D, grid: Rect, cols: number, rows:
   }
 }
 
-export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, ui: InvUi, now: number): void {
-  const L = invLayout(w, h);
+export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, ui: InvUi, now: number, top = 0): void {
+  const L = invLayout(w, h, top);
   const s = L.s;
   const lobby = state.phase === 'lobby';
   ctx.fillStyle = 'rgba(5,4,10,0.93)';
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(0, top, w, h - top);
 
-  text(ctx, lobby ? '준비 — 창고에서 장비를 챙기고 던전에 들어가세요' : '인벤토리  (게임은 계속 진행됩니다 · B 또는 ✕로 닫기)', 14 * s, 18 * s, 16 * s, '#f0e8ff', 'left', true);
-  if (lobby) {
-    button(ctx, L.enter, '던전 입장 ▶', s, 'primary');
-    button(ctx, L.reselect, '직업 다시 고르기', s);
-  } else {
-    button(ctx, L.close, '✕', s);
-  }
+  text(
+    ctx,
+    lobby ? '창고에서 장비를 챙기세요 · 눌러서 보기 · 끌어서 옮기기' : '인벤토리 (게임은 계속 진행됩니다) · 눌러서 보기 · 끌어서 옮기기',
+    14 * s,
+    top + 16 * s,
+    15 * s,
+    '#f0e8ff',
+    'left',
+    true,
+  );
+  if (!lobby) drawButton(ctx, L.close, '✕', s);
 
-  drawContainerPanel(ctx, L, state, ui, now);
+  const dragId = ui.drag?.itemId ?? -1;
+  drawContainerPanel(ctx, L, state, ui, now, dragId);
 
   // 가방
   text(ctx, `가방  ${usedCells(state.bag)}/${BAG_COLS * BAG_ROWS}칸`, L.bag.x, L.bag.y - 20 * s, 13 * s, '#cfcbe0', 'left', true);
   drawGrid(ctx, L.bag, BAG_COLS, BAG_ROWS, L.cell);
   for (const e of state.bag) {
     const sel = ui.sel !== null && ui.sel.where === 'bag' && ui.sel.itemId === e.item.id;
-    drawItemTile(ctx, entryRect(L.bag, L.cell, e), e.item, sel, s, now);
+    drawItemTile(ctx, entryRect(L.bag, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1);
   }
   // 안전 주머니
   text(ctx, `안전 주머니  ${usedCells(state.pocket)}/${POCKET_COLS * POCKET_ROWS}칸 · 죽어도 남음 · 보물·반지·목걸이만`, L.pocket.x, L.pocket.y - 20 * s, 12 * s, '#d8c8ff', 'left', true);
@@ -382,37 +422,45 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
   ctx.strokeRect(L.pocket.x, L.pocket.y, L.pocket.w, L.pocket.h);
   for (const e of state.pocket) {
     const sel = ui.sel !== null && ui.sel.where === 'pocket' && ui.sel.itemId === e.item.id;
-    drawItemTile(ctx, entryRect(L.pocket, L.cell, e), e.item, sel, s, now);
+    drawItemTile(ctx, entryRect(L.pocket, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1);
   }
 
   // 장비
   text(ctx, '장비', L.equip.main.x, L.equip.main.y - 20 * s, 13 * s, '#cfcbe0', 'left', true);
+  const dragItem = ui.drag === null ? null : findDragItem(state, ui.drag.itemId);
   for (const slot of EQUIP_SLOTS) {
     const r = L.equip[slot];
     const it = state.equipment[slot];
     const sel = ui.sel !== null && ui.sel.where === 'equip' && ui.sel.slot === slot;
-    box(ctx, r, 'rgba(18,16,28,0.95)', it === null ? 'rgba(255,255,255,0.12)' : RARITY_COLOR[it.rarity], sel ? 3 : 1.5);
-    if (it !== null && it.rarity === 'unique') shine(ctx, r, now);
+    const canDrop = dragItem !== null && ui.drag?.from !== 'equip' && slotsForItem(state, dragItem).includes(slot);
+    box(ctx, r, canDrop ? 'rgba(40,70,40,0.95)' : 'rgba(18,16,28,0.95)', it === null ? 'rgba(255,255,255,0.12)' : RARITY_COLOR[it.rarity], sel ? 3 : 1.5);
+    if (it !== null && it.rarity === 'unique') drawShine(ctx, r, now);
     text(ctx, EQUIP_SLOT_LABEL[slot], r.x + 6 * s, r.y + 4 * s, 9 * s, '#8d89a5');
+    ctx.save();
+    if (it !== null && it.id === dragId) ctx.globalAlpha = 0.3;
     text(ctx, it === null ? '—' : itemBase(it).name, r.x + 6 * s, r.y + 18 * s, 12 * s, it === null ? '#55516a' : RARITY_COLOR[it.rarity], 'left', true);
+    ctx.restore();
   }
   drawStats(ctx, L, state);
   drawDetail(ctx, L, state, ui);
+  drawDragGhost(ctx, L, state, ui, now);
   drawFx(ctx, w, h, ui, now, s);
 }
 
-function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi, now: number): void {
+function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi, now: number, dragId: number): void {
   const s = L.s;
   const r = L.container;
-  box(ctx, r, 'rgba(14,12,22,0.95)', 'rgba(255,255,255,0.12)');
+  const dropping = ui.drag !== null && ui.drag.from !== 'container';
+  box(ctx, r, dropping ? 'rgba(40,30,30,0.95)' : 'rgba(14,12,22,0.95)', dropping ? '#ff9a7a' : 'rgba(255,255,255,0.12)');
   const c = accessibleContainer(state);
+  if (dropping) text(ctx, state.phase === 'lobby' ? '여기에 놓으면 창고에 넣기' : '여기에 놓으면 버리기', r.x + r.w / 2, r.y + r.h - 60 * s, 12 * s, '#ffb0a0', 'center', true);
   if (c === undefined) {
     text(ctx, '발밑에 뒤질 것이 없다', r.x + r.w / 2, r.y + 20 * s, 13 * s, '#8d89a5', 'center');
     text(ctx, '상자나 시체 위에 서면 여기에 내용물이 나온다', r.x + r.w / 2, r.y + 42 * s, 11 * s, '#6f6b88', 'center');
     return;
   }
   text(ctx, c.label, r.x + 10 * s, r.y + 12 * s, 14 * s, '#f0e8ff', 'left', true);
-  if (c.items.length > 0) button(ctx, L.takeAll, '모두 가져가기', s);
+  if (c.items.length > 0) drawButton(ctx, L.takeAll, state.phase === 'lobby' ? '모두 꺼내기' : '모두 가져가기', s);
   if (c.items.length === 0) {
     text(ctx, '비어 있다', r.x + r.w / 2, r.y + 60 * s, 13 * s, '#8d89a5', 'center');
     return;
@@ -425,14 +473,17 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
     const revealed = ui.revealed.has(it.id);
     const selected = ui.sel !== null && ui.sel.where === 'container' && ui.sel.itemId === it.id;
     if (revealed) {
+      ctx.save();
+      if (it.id === dragId) ctx.globalAlpha = 0.3;
       const color = RARITY_COLOR[it.rarity];
       box(ctx, rr, 'rgba(30,27,44,0.98)', color, selected ? 3 : 1.5);
-      if (it.rarity === 'unique') shine(ctx, rr, now);
+      if (it.rarity === 'unique') drawShine(ctx, rr, now);
       const b = itemBase(it);
       ctx.fillStyle = color;
       ctx.fillRect(rr.x + 8 * s, rr.y + rr.h / 2 - 10 * s, 20 * s, 20 * s);
       text(ctx, itemTitle(it), rr.x + 36 * s, rr.y + 6 * s, 12 * s, color, 'left', true);
       text(ctx, `${b.w}×${b.h}칸`, rr.x + 36 * s, rr.y + 22 * s, 10 * s, '#9d99b5');
+      ctx.restore();
       return;
     }
     box(ctx, rr, 'rgba(20,18,28,0.95)', 'rgba(255,255,255,0.1)');
@@ -456,8 +507,8 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
     }
   });
   if (pages > 1) {
-    button(ctx, L.pagePrev, '◀', s);
-    button(ctx, L.pageNext, '▶', s);
+    drawButton(ctx, L.pagePrev, '◀', s);
+    drawButton(ctx, L.pageNext, '▶', s);
     text(ctx, `${page + 1} / ${pages}`, r.x + r.w / 2, L.pagePrev.y + L.pagePrev.h / 2, 12 * s, '#cfcbe0', 'center', false, 'middle');
   }
 }
@@ -472,13 +523,14 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
     `체력 ${h.hp}/${h.maxHp} · 방어도 ${g.armor} (받는 피해 -${g.armorPct}%)`,
     `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit}`,
     `장비 코스트 ${g.equipCost} (상대가 받아치기 어려움) · 물리 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
+    `물약 ${h.items.potion}${h.items.axe > 0 ? ` · 손도끼 ${h.items.axe}` : ''}`,
   ];
   const uniq: string[] = [];
   if (g.judgeMs > 0) uniq.push(`판정 창 +${g.judgeMs}ms`);
   if (g.counterPct > 0) uniq.push(`반격 피해 +${g.counterPct}%`);
   if (g.retreatPct > 0) uniq.push(`후퇴 +${g.retreatPct}%p`);
   if (uniq.length > 0) lines.push(`★ ${uniq.join(' · ')}`);
-  lines.forEach((ln, i) => text(ctx, ln, r.x, r.y + i * 18 * s, 11 * s, i === 3 ? '#ffd24a' : '#cfcbe0'));
+  lines.forEach((ln, i) => text(ctx, ln, r.x, r.y + i * 18 * s, 11 * s, ln.startsWith('★') ? '#ffd24a' : '#cfcbe0'));
 }
 
 function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi): void {
@@ -487,7 +539,8 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   box(ctx, r, 'rgba(16,14,24,0.97)', 'rgba(255,255,255,0.15)');
   const item = selectedItem(state, ui.sel);
   if (item === null || (ui.sel?.where === 'container' && !ui.revealed.has(item.id))) {
-    text(ctx, '아이템을 누르면 자세히 볼 수 있습니다', r.x + 14 * s, r.y + 14 * s, 12 * s, '#8d89a5');
+    text(ctx, '아이템을 누르면 자세히 볼 수 있고, 끌어서 가방·주머니·장비 칸·왼쪽 칸으로 옮길 수 있습니다', r.x + 14 * s, r.y + 14 * s, 12 * s, '#8d89a5');
+    text(ctx, '놓을 자리에 그대로 안 들어가면 자동으로 돌려서 넣습니다', r.x + 14 * s, r.y + 34 * s, 12 * s, '#6f6b88');
     return;
   }
   const color = RARITY_COLOR[item.rarity];
@@ -498,17 +551,86 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   if (ui.sel?.where === 'equip' && (ui.sel.slot === 'main' || ui.sel.slot === 'sub')) {
     text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', r.x + 14 * s, r.y + r.h - 22 * s, 11 * s, '#a9a6c2');
   }
-  actionsFor(state, ui).forEach((a, i) => button(ctx, L.actions[i], a.label, s, a.danger === true ? 'danger' : i === 0 ? 'primary' : 'normal'));
+  actionsFor(state, ui).forEach((a, i) => drawButton(ctx, L.actions[i], a.label, s, a.danger === true ? 'danger' : i === 0 ? 'primary' : 'normal'));
 }
 
-function drawFx(ctx: CanvasRenderingContext2D, w: number, h: number, ui: InvUi, now: number, s: number): void {
+// ---- 끌어서 옮기기 -------------------------------------------------------------
+
+function findDragItem(state: GameState, itemId: number): Item | null {
+  for (const e of state.bag) if (e.item.id === itemId) return e.item;
+  for (const e of state.pocket) if (e.item.id === itemId) return e.item;
+  for (const s of EQUIP_SLOTS) if (state.equipment[s]?.id === itemId) return state.equipment[s];
+  return accessibleContainer(state)?.items.find((it) => it.id === itemId) ?? null;
+}
+
+type Drop =
+  | { kind: 'grid'; target: 'bag' | 'pocket'; x: number; y: number; rot: boolean; ok: boolean }
+  | { kind: 'equip'; slot: EquipSlot; ok: boolean }
+  | { kind: 'container'; ok: boolean };
+
+/** 손을 떼면 어디에 놓일지. 가방·주머니는 잡은 칸 기준으로 맞추고, 안 맞으면 자동 회전을 시도한다 */
+function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): Drop | null {
+  for (const target of ['bag', 'pocket'] as const) {
+    const grid = target === 'bag' ? L.bag : L.pocket;
+    const margin = L.cell * 0.5;
+    if (d.px < grid.x - margin || d.px > grid.x + grid.w + margin || d.py < grid.y - margin || d.py > grid.y + grid.h + margin) continue;
+    const fx = Math.floor((d.px - grid.x) / L.cell);
+    const fy = Math.floor((d.py - grid.y) / L.cell);
+    const entries = target === 'bag' ? state.bag : state.pocket;
+    const [cols, rows] = gridSize(target);
+    const allowed = target === 'bag' || pocketAllowed(item);
+    const spot = allowed ? autoPlace(entries, cols, rows, item, fx, fy, d.grabDx, d.grabDy, d.rot, d.from === target ? item.id : -1) : null;
+    if (spot !== null) return { kind: 'grid', target, x: spot.x, y: spot.y, rot: spot.rot, ok: true };
+    return { kind: 'grid', target, x: fx - d.grabDx, y: fy - d.grabDy, rot: d.rot, ok: false };
+  }
+  for (const slot of EQUIP_SLOTS) {
+    if (inRect(L.equip[slot], d.px, d.py)) return { kind: 'equip', slot, ok: d.from !== 'equip' && slotsForItem(state, item).includes(slot) };
+  }
+  if (inRect(L.container, d.px, d.py)) return { kind: 'container', ok: d.from !== 'container' };
+  return null;
+}
+
+function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi, now: number): void {
+  const d = ui.drag;
+  if (d === null) return;
+  const item = findDragItem(state, d.itemId);
+  if (item === null) return;
+  const drop = dropTarget(state, L, d, item);
+  const b = itemBase(item);
+  if (drop !== null && drop.kind === 'grid') {
+    const grid = drop.target === 'bag' ? L.bag : L.pocket;
+    const w = drop.rot ? b.h : b.w;
+    const h = drop.rot ? b.w : b.h;
+    const r = { x: grid.x + drop.x * L.cell, y: grid.y + drop.y * L.cell, w: w * L.cell, h: h * L.cell };
+    ctx.fillStyle = drop.ok ? 'rgba(80,200,110,0.35)' : 'rgba(230,70,70,0.35)';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = drop.ok ? '#6fe08a' : '#ff6a6a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+    drawItemTile(ctx, { x: r.x + 3, y: r.y + 3, w: r.w - 6, h: r.h - 6 }, item, false, L.s, now, 0.85);
+    if (drop.ok && drop.rot !== d.rot) text(ctx, '↻ 자동 회전', r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, '#6fe08a', 'center', true);
+    return;
+  }
+  const w = (d.rot ? b.h : b.w) * L.cell;
+  const h = (d.rot ? b.w : b.h) * L.cell;
+  const r = { x: d.px - (d.grabDx + 0.5) * L.cell, y: d.py - (d.grabDy + 0.5) * L.cell, w, h };
+  drawItemTile(ctx, r, item, false, L.s, now, 0.8);
+  if (drop !== null) {
+    const ok = drop.ok;
+    const label = drop.kind === 'equip' ? (ok ? `${EQUIP_SLOT_LABEL[drop.slot]}에 장착` : '여기에는 낄 수 없다') : ok ? (state.phase === 'lobby' ? '창고에 넣기' : '버리기') : '';
+    if (label !== '') text(ctx, label, d.px, r.y - 18 * L.s, 12 * L.s, ok ? '#6fe08a' : '#ff8a8a', 'center', true);
+  }
+}
+
+/** 이펙트(불꽃·고리·빛줄기·번쩍임) 그리기 */
+export function drawFx(ctx: CanvasRenderingContext2D, w: number, h: number, ui: InvUi, now: number, s: number): void {
   ui.particles = ui.particles.filter((p) => now - p.born < p.life);
   ui.bursts = ui.bursts.filter((b) => now < b.until);
   for (const b of ui.bursts) {
     const t = (now - b.born) / (b.until - b.born);
-    ctx.save();
     if (b.rays) {
       // 유니크: 회전하는 빛줄기
+      ctx.save();
       ctx.translate(b.x, b.y);
       ctx.rotate(now / 900);
       const len = 140 * s * (0.6 + 0.4 * Math.sin(t * Math.PI));
@@ -526,8 +648,8 @@ function drawFx(ctx: CanvasRenderingContext2D, w: number, h: number, ui: InvUi, 
         ctx.closePath();
         ctx.fill();
       }
+      ctx.restore();
     }
-    ctx.restore();
     ctx.save();
     ctx.globalAlpha = 1 - t;
     ctx.strokeStyle = b.color;
@@ -560,8 +682,6 @@ function drawFx(ctx: CanvasRenderingContext2D, w: number, h: number, ui: InvUi, 
 
 export type InvHit =
   | { kind: 'close' }
-  | { kind: 'enter' }
-  | { kind: 'reselect' }
   | { kind: 'takeAll' }
   | { kind: 'page'; delta: number }
   | { kind: 'select'; sel: InvSel }
@@ -573,17 +693,14 @@ function hitGrid(entries: readonly GridEntry[], grid: Rect, cell: number, x: num
   const cx = Math.floor((x - grid.x) / cell);
   const cy = Math.floor((y - grid.y) / cell);
   return entries.find((e) => {
-    const b = itemBase(e.item);
-    return cx >= e.x && cx < e.x + b.w && cy >= e.y && cy < e.y + b.h;
+    const [w, h] = entryDims(e);
+    return cx >= e.x && cx < e.x + w && cy >= e.y && cy < e.y + h;
   });
 }
 
-export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, x: number, y: number): InvHit {
-  const L = invLayout(w, h);
-  const lobby = state.phase === 'lobby';
-  if (lobby && inRect(L.enter, x, y)) return { kind: 'enter' };
-  if (lobby && inRect(L.reselect, x, y)) return { kind: 'reselect' };
-  if (!lobby && inRect(L.close, x, y)) return { kind: 'close' };
+export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, top: number, x: number, y: number): InvHit {
+  const L = invLayout(w, h, top);
+  if (state.phase !== 'lobby' && inRect(L.close, x, y)) return { kind: 'close' };
   const acts = actionsFor(state, ui);
   for (let i = 0; i < acts.length; i++) if (inRect(L.actions[i], x, y)) return { kind: 'action', index: i };
   const c = accessibleContainer(state);
@@ -605,4 +722,75 @@ export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, 
     if (inRect(L.equip[slot], x, y) && state.equipment[slot] !== null) return { kind: 'select', sel: { where: 'equip', slot } };
   }
   return { kind: 'none' };
+}
+
+/** 누르는 순간: 아이템이면 선택하고 끌기를 준비한다. 버튼 등은 그대로 돌려준다 */
+export function invPointerDown(state: GameState, ui: InvUi, w: number, h: number, top: number, x: number, y: number): InvHit {
+  const hit = hitInventory(state, ui, w, h, top, x, y);
+  ui.press = null;
+  ui.drag = null;
+  if (hit.kind === 'select') {
+    ui.sel = hit.sel;
+    ui.press = { x0: x, y0: y };
+  }
+  return hit;
+}
+
+/** 손가락이 8px 이상 움직이면 끌기 시작 */
+export function invPointerMove(state: GameState, ui: InvUi, w: number, h: number, top: number, x: number, y: number): void {
+  if (ui.drag !== null) {
+    ui.drag.px = x;
+    ui.drag.py = y;
+    return;
+  }
+  if (ui.press === null || ui.sel === null) return;
+  if (Math.hypot(x - ui.press.x0, y - ui.press.y0) < 8) return;
+  const L = invLayout(w, h, top);
+  const sel = ui.sel;
+  const item = selectedItem(state, sel);
+  if (item === null) return;
+  const b = itemBase(item);
+  let grabDx = Math.floor((b.w - 1) / 2);
+  let grabDy = Math.floor((b.h - 1) / 2);
+  let rot = false;
+  switch (sel.where) {
+    case 'container':
+      if (!ui.revealed.has(item.id)) return; // 아직 살펴보지 않은 것은 못 꺼낸다
+      break;
+    case 'equip':
+      if (sel.slot === 'main' || sel.slot === 'sub') return; // 무기는 교체로만
+      break;
+    case 'bag':
+    case 'pocket': {
+      const grid = sel.where === 'bag' ? L.bag : L.pocket;
+      const e = (sel.where === 'bag' ? state.bag : state.pocket).find((x2) => x2.item.id === item.id);
+      if (e === undefined) return;
+      const [ew, eh] = entryDims(e);
+      rot = e.rot;
+      grabDx = Math.max(0, Math.min(ew - 1, Math.floor((ui.press.x0 - grid.x) / L.cell) - e.x));
+      grabDy = Math.max(0, Math.min(eh - 1, Math.floor((ui.press.y0 - grid.y) / L.cell) - e.y));
+      break;
+    }
+  }
+  ui.drag = { itemId: item.id, from: sel.where, grabDx, grabDy, w: b.w, h: b.h, rot, px: x, py: y };
+}
+
+/** 손을 뗄 때: 끌던 중이면 놓은 자리에 맞는 명령을 돌려준다 */
+export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, top: number): Exclude<Cmd, null> | null {
+  const d = ui.drag;
+  ui.press = null;
+  ui.drag = null;
+  if (d === null) return null;
+  const item = findDragItem(state, d.itemId);
+  if (item === null) return null;
+  const drop = dropTarget(state, invLayout(w, h, top), d, item);
+  if (drop === null || !drop.ok) return null;
+  switch (drop.kind) {
+    case 'grid':
+      return { kind: 'place', itemId: item.id, target: drop.target, x: drop.x, y: drop.y, rot: drop.rot };
+    case 'equip':
+      return { kind: 'equip', itemId: item.id, slot: drop.slot };
+    case 'container':
+      return { kind: 'drop', itemId: item.id };
+  }
 }

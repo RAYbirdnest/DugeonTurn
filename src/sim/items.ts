@@ -89,6 +89,7 @@ export const ITEM_BASES: Record<string, ItemBase> = {
 
 const ITEM_BASE_IDS: readonly string[] = Object.keys(ITEM_BASES);
 const VALUABLE_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
+const EQUIP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
 
 export const RARITIES: readonly Rarity[] = ['common', 'uncommon', 'rare', 'unique'];
 export const RARITY_LABEL: Record<Rarity, string> = { common: '커먼', uncommon: '언커먼', rare: '레어', unique: '유니크' };
@@ -148,30 +149,37 @@ export function itemLines(item: Item): string[] {
   return lines;
 }
 
-export function makeItem(state: GameState, baseId: string, rarity: Rarity = 'common'): Item {
+/** 드랍을 굴리는 데 필요한 것. GameState가 그대로 맞고, 상점처럼 판 밖에서 굴릴 때는 따로 만든다 */
+export interface LootCtx {
+  lootRng: number;
+  nextItemId: number;
+  phaseIdx: number;
+}
+
+export function makeItem(state: LootCtx, baseId: string, rarity: Rarity = 'common'): Item {
   return { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
 }
 
 /** 저장된 아이템을 새 판에 들여올 때 id만 새로 붙인다 */
-export function cloneItem(state: GameState, it: Item): Item {
+export function cloneItem(state: LootCtx, it: Item): Item {
   return { id: state.nextItemId++, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
 }
 
 // ---- 드랍 ------------------------------------------------------------------
 
-function lootRandom(state: GameState): number {
+function lootRandom(state: LootCtx): number {
   const holder = { rng: state.lootRng };
   const v = rngNext(holder);
   state.lootRng = holder.rng;
   return v;
 }
 
-function lootInt(state: GameState, lo: number, hi: number): number {
+function lootInt(state: LootCtx, lo: number, hi: number): number {
   return lo + Math.floor(lootRandom(state) * (hi - lo + 1));
 }
 
 /** 일반 난이도: 커먼 55 / 언커먼 28 / 레어 13 / 유니크 4 (%). 페이즈가 오를수록 레어·유니크가 2%p씩 늘어난다 */
-function rollRarity(state: GameState, floor: Rarity): Rarity {
+function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 99);
   const shift = state.phaseIdx * 2;
   const unique = 4 + shift;
@@ -182,7 +190,7 @@ function rollRarity(state: GameState, floor: Rarity): Rarity {
   return rarity;
 }
 
-function optionValue(state: GameState, key: OptionKey, tier: number): number {
+function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
   switch (key) {
     case 'hp':
       return lootInt(state, 4 + 3 * tier, 8 + 5 * tier);
@@ -202,11 +210,12 @@ function optionValue(state: GameState, key: OptionKey, tier: number): number {
 }
 
 /** 보물(잡템)은 옵션 없이 등급에 따라 가치만 달라진다 */
-export function rollItem(state: GameState, floor: Rarity = 'common', valuableOnly = false): Item {
+/** pool: any 전부 · valuable 보물만 · equip 장비만 (상점 장비 상자) */
+export function rollItem(state: LootCtx, floor: Rarity = 'common', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
   const rarity = rollRarity(state, floor);
   const tier = RARITIES.indexOf(rarity);
-  const pool = valuableOnly ? VALUABLE_IDS : ITEM_BASE_IDS;
-  const baseId = pool[lootInt(state, 0, pool.length - 1)];
+  const ids = pool === 'valuable' ? VALUABLE_IDS : pool === 'equip' ? EQUIP_IDS : ITEM_BASE_IDS;
+  const baseId = ids[lootInt(state, 0, ids.length - 1)];
   const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
   if (ITEM_BASES[baseId].slot === 'valuable') return item;
   const [lo, hi] = OPTION_COUNT[rarity];
@@ -233,7 +242,7 @@ export function rollChestItems(state: GameState): { items: Item[]; potion: boole
 
 /** 몬스터 시체에 남는 것. 추격자는 레어 이상 2개 + 보물 1개 */
 export function monsterLoot(state: GameState, m: Monster): Item[] {
-  if (m.kind === 'stalker') return [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', true)];
+  if (m.kind === 'stalker') return [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable')];
   const items: Item[] = [];
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT) items.push(rollItem(state));
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT / 2) items.push(rollItem(state));

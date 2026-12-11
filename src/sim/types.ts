@@ -16,6 +16,8 @@ export type Cmd =
   | { kind: 'retreat' }
   // 인벤토리 (탐험·로비에서만)
   | { kind: 'take'; containerId: number; itemId: number }
+  /** 가방·주머니의 원하는 칸에 놓기 (안 들어가면 자동으로 돌려서 맞춰 본다) */
+  | { kind: 'place'; itemId: number; target: 'bag' | 'pocket'; x: number; y: number; rot: boolean }
   | { kind: 'equip'; itemId: number; slot: EquipSlot }
   | { kind: 'unequip'; slot: EquipSlot }
   | { kind: 'drop'; itemId: number }
@@ -91,11 +93,12 @@ export interface Exit {
   hintY: number;
 }
 
-/** 칸 인벤토리 위의 아이템 (x, y는 왼쪽 위 칸) */
+/** 칸 인벤토리 위의 아이템 (x, y는 왼쪽 위 칸, rot이면 가로세로가 바뀐다) */
 export interface GridEntry {
   item: Item;
   x: number;
   y: number;
+  rot: boolean;
 }
 
 /** chest 보물상자 · corpse 몬스터 시체 · pile 버린 물건 더미 · stash 창고(로비에서만) */
