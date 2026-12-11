@@ -1,12 +1,13 @@
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
+// 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 import { CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT } from './constants';
 import type { ClassId } from './data';
 import { rngNext } from './rng';
 import type { GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
-export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'weapon' | 'valuable';
+export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'weapon' | 'valuable' | 'consumable';
 
 export const SLOT_LABEL: Record<SlotKind, string> = {
   head: '머리',
@@ -19,6 +20,7 @@ export const SLOT_LABEL: Record<SlotKind, string> = {
   neck: '목걸이',
   weapon: '무기',
   valuable: '보물',
+  consumable: '소모품',
 };
 
 export const MATERIAL_LABEL: Record<Material, string> = { cloth: '천', leather: '가죽', plate: '판금' };
@@ -38,23 +40,35 @@ export interface ItemBase {
   value: number;
   armor: number;
   damage: number;
-  /** 착용 가능 직업 (null이면 전 직업) */
+  /** 착용(소모품은 사용) 가능 직업 (null이면 전 직업) */
   classes: readonly ClassId[] | null;
+  /** 한 칸에 겹쳐 쌓을 수 있는 최대 개수 (소모품 3, 나머지 1) */
+  stack: number;
+  /** 소모품 설명 */
+  desc: string;
 }
 
 const PLATE: readonly ClassId[] = ['warrior'];
 
 function eq(name: string, short: string, slot: SlotKind, material: Material | null, w: number, h: number, value: number, armor: number, classes: readonly ClassId[] | null = null): ItemBase {
-  return { name, short, slot, material, w, h, value, armor, damage: 0, classes };
+  return { name, short, slot, material, w, h, value, armor, damage: 0, classes, stack: 1, desc: '' };
 }
 
 function weapon(name: string, short: string, w: number, h: number, value: number, damage: number, classes: readonly ClassId[]): ItemBase {
-  return { name, short, slot: 'weapon', material: null, w, h, value, armor: 0, damage, classes };
+  return { name, short, slot: 'weapon', material: null, w, h, value, armor: 0, damage, classes, stack: 1, desc: '' };
 }
 
 function valuable(name: string, short: string, w: number, h: number, value: number): ItemBase {
-  return { name, short, slot: 'valuable', material: null, w, h, value, armor: 0, damage: 0, classes: null };
+  return { name, short, slot: 'valuable', material: null, w, h, value, armor: 0, damage: 0, classes: null, stack: 1, desc: '' };
 }
+
+/** 소모품: 1×1, 3개까지 겹침. classes는 사용할 수 있는 직업 */
+function consumable(name: string, short: string, value: number, desc: string, classes: readonly ClassId[] | null = null): ItemBase {
+  return { name, short, slot: 'consumable', material: null, w: 1, h: 1, value, armor: 0, damage: 0, classes, stack: CONSUMABLE_STACK, desc };
+}
+
+/** 소모품 한 칸에 쌓이는 최대 개수 */
+export const CONSUMABLE_STACK = 3;
 
 export const ITEM_BASES: Record<string, ItemBase> = {
   hood: eq('천 두건', '두건', 'head', 'cloth', 2, 2, 8, 1),
@@ -85,11 +99,15 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),
   goldIdol: valuable('황금 우상', '우상', 2, 2, 120),
+  potion: consumable('회복 물약', '물약', 10, '체력 35% 회복 · 탐험·전투 중 사용 (1번 키)'),
+  axe: consumable('작은 손도끼', '손도끼', 6, '던져서 피해 12 · 전사만 사용 (2번 키)', ['warrior']),
 };
 
 const ITEM_BASE_IDS: readonly string[] = Object.keys(ITEM_BASES);
-const VALUABLE_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
-const EQUIP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
+/** 무작위 드랍 후보 (소모품은 따로 나온다) */
+const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'consumable');
+const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
+const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
 
 export const RARITIES: readonly Rarity[] = ['common', 'uncommon', 'rare', 'unique'];
 export const RARITY_LABEL: Record<Rarity, string> = { common: '커먼', uncommon: '언커먼', rare: '레어', unique: '유니크' };
@@ -126,17 +144,67 @@ export function itemBase(item: Item): ItemBase {
   return ITEM_BASES[item.baseId];
 }
 
+export function isConsumable(item: Item): boolean {
+  return itemBase(item).slot === 'consumable';
+}
+
+/** 겹쳐 있는 개수 (소모품이 아니면 1) */
+export function stackCount(item: Item): number {
+  return item.count ?? 1;
+}
+
+/** 이 칸에 더 쌓을 수 있는 개수 */
+export function stackRoom(item: Item): number {
+  return Math.max(0, itemBase(item).stack - stackCount(item));
+}
+
+/** 같은 소모품끼리 합칠 수 있는지 */
+export function canStack(a: Item, b: Item): boolean {
+  return a !== b && a.baseId === b.baseId && isConsumable(a) && stackRoom(b) > 0;
+}
+
+/** src에서 into로 들어갈 만큼 옮긴다. 옮긴 개수를 돌려준다 (src가 0개가 되면 호출한 쪽이 치운다) */
+export function moveStack(src: Item, into: Item): number {
+  if (!canStack(src, into)) return 0;
+  const moved = Math.min(stackRoom(into), stackCount(src));
+  into.count = stackCount(into) + moved;
+  src.count = stackCount(src) - moved;
+  return moved;
+}
+
+/**
+ * 목록 안의 같은 소모품을 최대 개수까지 합친 새 목록 (원본 아이템은 건드리지 않는다).
+ * 창고처럼 칸이 없는 목록을 저장할 때 쓴다.
+ */
+export function compactStacks(items: readonly Item[]): Item[] {
+  const out: Item[] = [];
+  for (const it of items) {
+    const copy: Item = { ...it };
+    if (isConsumable(copy)) {
+      for (const kept of out) if (stackCount(copy) > 0) moveStack(copy, kept);
+      if (stackCount(copy) <= 0) continue;
+    }
+    out.push(copy);
+  }
+  return out;
+}
+
 export function itemTitle(item: Item): string {
+  if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
   return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}`;
 }
 
+/** 가치(골드). 소모품은 개수만큼 */
 export function itemValue(item: Item): number {
-  return itemBase(item).value * RARITY_VALUE_MULT[item.rarity];
+  return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item);
 }
 
 /** 기본 정보 한 줄 + 옵션 줄들 */
 export function itemLines(item: Item): string[] {
   const b = itemBase(item);
+  if (b.slot === 'consumable') {
+    return [`소모품 · ${b.w}×${b.h}칸 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
+  }
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
@@ -156,13 +224,17 @@ export interface LootCtx {
   phaseIdx: number;
 }
 
-export function makeItem(state: LootCtx, baseId: string, rarity: Rarity = 'common'): Item {
-  return { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
+export function makeItem(state: LootCtx, baseId: string, rarity: Rarity = 'common', count = 1): Item {
+  const it: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
+  if (ITEM_BASES[baseId].slot === 'consumable') it.count = Math.max(1, Math.min(ITEM_BASES[baseId].stack, count));
+  return it;
 }
 
 /** 저장된 아이템을 새 판에 들여올 때 id만 새로 붙인다 */
 export function cloneItem(state: LootCtx, it: Item): Item {
-  return { id: state.nextItemId++, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
+  const copy: Item = { id: state.nextItemId++, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
+  if (it.count !== undefined) copy.count = it.count;
+  return copy;
 }
 
 // ---- 드랍 ------------------------------------------------------------------
@@ -214,7 +286,7 @@ function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
 export function rollItem(state: LootCtx, floor: Rarity = 'common', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
   const rarity = rollRarity(state, floor);
   const tier = RARITIES.indexOf(rarity);
-  const ids = pool === 'valuable' ? VALUABLE_IDS : pool === 'equip' ? EQUIP_IDS : ITEM_BASE_IDS;
+  const ids = pool === 'valuable' ? VALUABLE_IDS : pool === 'equip' ? EQUIP_IDS : DROP_IDS;
   const baseId = ids[lootInt(state, 0, ids.length - 1)];
   const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
   if (ITEM_BASES[baseId].slot === 'valuable') return item;
@@ -232,12 +304,13 @@ export function rollItem(state: LootCtx, floor: Rarity = 'common', pool: 'any' |
   return item;
 }
 
-/** 보물상자 내용물 (처음 열 때 정해진다). 회복 물약은 바로 소모품으로 들어간다 */
-export function rollChestItems(state: GameState): { items: Item[]; potion: boolean } {
+/** 보물상자 내용물 (처음 열 때 정해진다). 확률로 회복 물약 1개가 같이 들어 있다 */
+export function rollChestItems(state: GameState): Item[] {
   const n = lootInt(state, CHEST_ITEM_MIN, CHEST_ITEM_MAX);
   const items: Item[] = [];
   for (let i = 0; i < n; i++) items.push(rollItem(state));
-  return { items, potion: lootInt(state, 0, 99) < CHEST_POTION_PCT };
+  if (lootInt(state, 0, 99) < CHEST_POTION_PCT) items.push(makeItem(state, 'potion'));
+  return items;
 }
 
 /** 몬스터 시체에 남는 것. 추격자는 레어 이상 2개 + 보물 1개 */

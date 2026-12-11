@@ -1,38 +1,122 @@
-// 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 사 둔 소모품. 지금은 브라우저(localStorage)에 저장한다.
+// 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드. 지금은 브라우저(localStorage)에 저장한다.
 // 기획서대로라면 Firebase 서버에 두고 입장·탈출 때 서버가 검증한다 (다음 단계).
-import { CLASSES, type ClassId, type ItemId } from './sim/data';
+// 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
+import { CLASS_IDS, type ClassId } from './sim/data';
 import { EQUIP_SLOTS } from './sim/inventory';
-import type { EquipSlot, GameState, Item } from './sim/types';
+import { compactStacks, ITEM_BASES, RARITIES } from './sim/items';
+import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
 
 export interface Profile {
-  version: 1;
+  version: 2;
   stash: Item[];
   pocket: Item[];
   loadouts: Partial<Record<ClassId, Partial<Record<EquipSlot, Item>>>>;
   gold: number;
-  /** 상점에서 사서 다음 판에 들고 갈 소모품 */
-  supplies: Record<ItemId, number>;
   lastClass: ClassId;
   runs: number;
   escapes: number;
 }
 
 const KEY = 'dungeonturn.profile.v1';
+/** 읽을 수 없는 저장본은 지우지 않고 여기로 옮겨 둔다 */
+const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 1, stash: [], pocket: [], loadouts: {}, gold: 100, supplies: { potion: 0, axe: 0 }, lastClass: 'warrior', runs: 0, escapes: 0 };
+  return { version: 2, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0 };
+}
+
+// ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null;
+}
+
+function cleanOption(v: unknown): ItemOption | null {
+  if (!isObj(v) || typeof v.key !== 'string' || typeof v.value !== 'number') return null;
+  return { key: v.key as ItemOption['key'], value: Math.floor(v.value) };
+}
+
+/** 저장된 아이템을 검사한다. 모르는 아이템은 버리고, 소모품 개수는 1~최대로 맞춘다 */
+function cleanItem(v: unknown): Item | null {
+  if (!isObj(v) || typeof v.baseId !== 'string' || !(v.baseId in ITEM_BASES)) return null;
+  const base = ITEM_BASES[v.baseId];
+  const rarity = RARITIES.includes(v.rarity as Item['rarity']) ? (v.rarity as Item['rarity']) : 'common';
+  const it: Item = {
+    id: typeof v.id === 'number' ? v.id : 0,
+    baseId: v.baseId,
+    rarity: base.slot === 'consumable' ? 'common' : rarity,
+    options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null) : [],
+    unique: cleanOption(v.unique),
+  };
+  if (base.slot === 'consumable') it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
+  return it;
+}
+
+function cleanList(v: unknown): Item[] {
+  return Array.isArray(v) ? v.map(cleanItem).filter((it): it is Item => it !== null) : [];
+}
+
+function num(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : fallback;
+}
+
+/** 소모품 n개를 최대 개수씩 나눈 아이템들 (id는 판에 들어갈 때 새로 붙는다) */
+function supplyItems(baseId: string, n: number): Item[] {
+  const out: Item[] = [];
+  const stack = ITEM_BASES[baseId].stack;
+  for (let left = Math.min(n, 99); left > 0; left -= stack) out.push({ id: 0, baseId, rarity: 'common', options: [], unique: null, count: Math.min(stack, left) });
+  return out;
+}
+
+/** v1·v2 저장본을 v2로 맞춘다. v1의 "사 둔 소모품" 카운터는 창고 아이템으로 바꾼다 */
+function migrate(raw: unknown): Profile | null {
+  if (!isObj(raw) || (raw.version !== 1 && raw.version !== 2)) return null;
+  const p = emptyProfile();
+  p.stash = cleanList(raw.stash);
+  p.pocket = cleanList(raw.pocket);
+  if (isObj(raw.loadouts)) {
+    for (const cls of CLASS_IDS) {
+      const lo = raw.loadouts[cls];
+      if (!isObj(lo)) continue;
+      const out: Partial<Record<EquipSlot, Item>> = {};
+      for (const slot of EQUIP_SLOTS) {
+        const it = cleanItem(lo[slot]);
+        if (it !== null) out[slot] = it;
+      }
+      p.loadouts[cls] = out;
+    }
+  }
+  p.gold = num(raw.gold, p.gold);
+  p.lastClass = CLASS_IDS.includes(raw.lastClass as ClassId) ? (raw.lastClass as ClassId) : p.lastClass;
+  p.runs = num(raw.runs, 0);
+  p.escapes = num(raw.escapes, 0);
+  if (raw.version === 1 && isObj(raw.supplies)) {
+    p.stash.push(...supplyItems('potion', num(raw.supplies.potion, 0)), ...supplyItems('axe', num(raw.supplies.axe, 0)));
+  }
+  p.stash = compactStacks(p.stash);
+  return p;
 }
 
 export function loadProfile(): Profile {
+  let raw: string | null = null;
   try {
-    const raw = window.localStorage.getItem(KEY);
-    if (raw !== null) {
-      const p = JSON.parse(raw) as Partial<Profile>;
-      // 예전 저장본에 없던 항목은 기본값으로 채운다
-      if (p !== null && p.version === 1) return { ...emptyProfile(), ...p, supplies: { ...emptyProfile().supplies, ...(p.supplies ?? {}) } };
-    }
+    raw = window.localStorage.getItem(KEY);
   } catch {
-    // 저장소를 못 쓰는 환경이면 빈 프로필로 진행
+    return emptyProfile(); // 저장소를 못 쓰는 환경이면 빈 프로필로 진행
+  }
+  if (raw === null) return emptyProfile();
+  let p: Profile | null = null;
+  try {
+    p = migrate(JSON.parse(raw));
+  } catch {
+    p = null;
+  }
+  if (p !== null) return p;
+  // 읽을 수 없는 저장본: 백업해 두고 새로 시작한다
+  try {
+    window.localStorage.setItem(BACKUP_KEY, raw);
+  } catch {
+    // 백업 실패는 무시
   }
   return emptyProfile();
 }
@@ -45,6 +129,8 @@ export function saveProfile(p: Profile): void {
   }
 }
 
+// ---- 판 앞뒤 ----------------------------------------------------------------
+
 function equipmentOf(state: GameState): Partial<Record<EquipSlot, Item>> {
   const out: Partial<Record<EquipSlot, Item>> = {};
   for (const s of EQUIP_SLOTS) {
@@ -54,12 +140,12 @@ function equipmentOf(state: GameState): Partial<Record<EquipSlot, Item>> {
   return out;
 }
 
-/** 로비에서 바꾼 것을 바로 저장한다. 가방에 꺼내 둔 것은 로비를 떠나면 창고로 돌아간다 */
+/** 로비에서 바꾼 것을 바로 저장한다. 가방에 꺼내 둔 것(소모품 포함)은 로비를 떠나면 창고로 돌아간다 */
 export function lobbySnapshot(p: Profile, state: GameState): Profile {
   const stash = state.containers.find((c) => c.kind === 'stash');
   return {
     ...p,
-    stash: [...(stash?.items ?? []), ...state.bag.map((e) => e.item)],
+    stash: compactStacks([...(stash?.items ?? []), ...state.bag.map((e) => e.item)]),
     pocket: state.pocket.map((e) => e.item),
     loadouts: { ...p.loadouts, [state.hero.classId]: equipmentOf(state) },
     lastClass: state.hero.classId,
@@ -67,35 +153,31 @@ export function lobbySnapshot(p: Profile, state: GameState): Profile {
 }
 
 /**
- * 입장 순간: 착용 장비와 가방, 사 둔 소모품은 위험에 노출된다. 도중에 창을 닫으면 사망과 같다.
+ * 입장 순간: 착용 장비와 가방(소모품 포함)은 위험에 노출된다. 도중에 창을 닫으면 사망과 같다.
  * 창고에 남긴 것과 안전 주머니만 저장해 둔다.
  */
 export function onEnter(p: Profile, state: GameState): Profile {
   const loadouts = { ...p.loadouts };
   delete loadouts[state.hero.classId];
-  const tookAxes = CLASSES[state.hero.classId].items.axe > 0;
   return {
     ...p,
-    stash: [...state.stashLeft],
+    stash: compactStacks(state.stashLeft),
     pocket: state.pocket.map((e) => e.item),
     loadouts,
-    supplies: { potion: 0, axe: tookAxes ? 0 : p.supplies.axe },
     lastClass: state.hero.classId,
     runs: p.runs + 1,
   };
 }
 
-/** 판이 끝났을 때: 탈출하면 장비 유지 + 가방은 창고로 + 남은 소모품(기본 지급분 초과)은 다음 판으로. 사망하면 안전 주머니만 남는다 */
+/** 판이 끝났을 때: 탈출하면 장비 유지 + 가방(남은 소모품 포함)은 창고로. 사망하면 안전 주머니만 남는다 */
 export function onEnd(p: Profile, state: GameState): Profile {
   const pocket = state.pocket.map((e) => e.item);
-  if (state.phase !== 'escaped') return { ...p, stash: [...state.stashLeft], pocket };
-  const base = CLASSES[state.hero.classId].items;
+  if (state.phase !== 'escaped') return { ...p, stash: compactStacks(state.stashLeft), pocket };
   return {
     ...p,
-    stash: [...state.stashLeft, ...state.bag.map((e) => e.item)],
+    stash: compactStacks([...state.stashLeft, ...state.bag.map((e) => e.item)]),
     pocket,
     loadouts: { ...p.loadouts, [state.hero.classId]: equipmentOf(state) },
-    supplies: { potion: Math.max(0, state.hero.items.potion - base.potion), axe: base.axe > 0 ? Math.max(0, state.hero.items.axe - base.axe) : p.supplies.axe },
     escapes: p.escapes + 1,
   };
 }

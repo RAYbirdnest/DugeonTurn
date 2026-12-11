@@ -4,6 +4,7 @@
 import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
 import {
   accessibleContainer,
+  bagCount,
   EQUIP_SLOT_LABEL,
   EQUIP_SLOTS,
   entryDims,
@@ -13,7 +14,7 @@ import {
   slotsForItem,
   usedCells,
 } from '../sim/inventory';
-import { itemBase, itemLines, itemTitle, RARITY_COLOR } from '../sim/items';
+import { canStack, isConsumable, itemBase, itemLines, itemTitle, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { FONT, inRect, type Rect } from './layout';
 
@@ -216,6 +217,7 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       return out.slice(0, 4);
     }
     case 'bag':
+      if (!lobby && item.baseId === 'potion') out.push({ label: '사용', cmd: { kind: 'item', item: 'potion' } });
       out.push(...equipActions(state, item));
       if (pocketAllowed(item)) out.push({ label: '주머니에 넣기', cmd: { kind: 'pocket', itemId: item.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
@@ -358,6 +360,7 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
   }
   const name = itemBase(item).short;
   text(ctx, name, r.x + r.w / 2, r.y + r.h / 2, Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6), color, 'center', true, 'middle');
+  if (isConsumable(item)) text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + r.h - 2, 11 * s, '#ffe9a8', 'right', true, 'bottom');
   if (selected) {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
@@ -523,7 +526,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
     `체력 ${h.hp}/${h.maxHp} · 방어도 ${g.armor} (받는 피해 -${g.armorPct}%)`,
     `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit}`,
     `장비 코스트 ${g.equipCost} (상대가 받아치기 어려움) · 물리 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
-    `물약 ${h.items.potion}${h.items.axe > 0 ? ` · 손도끼 ${h.items.axe}` : ''}`,
+    `가방 소모품: 물약 ${bagCount(state, 'potion')}${bagCount(state, 'axe') > 0 ? ` · 손도끼 ${bagCount(state, 'axe')}` : ''}`,
   ];
   const uniq: string[] = [];
   if (g.judgeMs > 0) uniq.push(`판정 창 +${g.judgeMs}ms`);
@@ -547,7 +550,7 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   text(ctx, itemTitle(item), r.x + 14 * s, r.y + 12 * s, 15 * s, color, 'left', true);
   itemLines(item).forEach((ln, i) => text(ctx, ln, r.x + 14 * s, r.y + (36 + i * 17) * s, 11.5 * s, i === 0 ? '#9d99b5' : '#e0dcef'));
   const b = itemBase(item);
-  if (b.slot !== 'valuable' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, r.y + r.h - 22 * s, 11 * s, '#ff9a9a');
+  if (b.slot !== 'valuable' && b.slot !== 'consumable' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, r.y + r.h - 22 * s, 11 * s, '#ff9a9a');
   if (ui.sel?.where === 'equip' && (ui.sel.slot === 'main' || ui.sel.slot === 'sub')) {
     text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', r.x + 14 * s, r.y + r.h - 22 * s, 11 * s, '#a9a6c2');
   }
@@ -564,12 +567,18 @@ function findDragItem(state: GameState, itemId: number): Item | null {
 }
 
 type Drop =
+  | { kind: 'stack'; targetId: number; ok: boolean }
   | { kind: 'grid'; target: 'bag' | 'pocket'; x: number; y: number; rot: boolean; ok: boolean }
   | { kind: 'equip'; slot: EquipSlot; ok: boolean }
   | { kind: 'container'; ok: boolean };
 
 /** 손을 떼면 어디에 놓일지. 가방·주머니는 잡은 칸 기준으로 맞추고, 안 맞으면 자동 회전을 시도한다 */
 function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): Drop | null {
+  // 같은 소모품 위에 놓으면 합친다
+  if (isConsumable(item)) {
+    const under = hitGrid(state.bag, L.bag, L.cell, d.px, d.py);
+    if (under !== undefined && under.item.id !== item.id && under.item.baseId === item.baseId) return { kind: 'stack', targetId: under.item.id, ok: canStack(item, under.item) };
+  }
   for (const target of ['bag', 'pocket'] as const) {
     const grid = target === 'bag' ? L.bag : L.pocket;
     const margin = L.cell * 0.5;
@@ -597,6 +606,19 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
   if (item === null) return;
   const drop = dropTarget(state, L, d, item);
   const b = itemBase(item);
+  if (drop !== null && drop.kind === 'stack') {
+    const e = state.bag.find((x) => x.item.id === drop.targetId);
+    if (e !== undefined) {
+      const r = entryRect(L.bag, L.cell, e);
+      ctx.fillStyle = drop.ok ? 'rgba(80,200,110,0.35)' : 'rgba(230,70,70,0.35)';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = drop.ok ? '#6fe08a' : '#ff6a6a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+      const n = Math.min(stackRoom(e.item), stackCount(item));
+      text(ctx, drop.ok ? `합치기 +${n}` : '가득 찼다', r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, drop.ok ? '#6fe08a' : '#ff8a8a', 'center', true);
+    }
+  }
   if (drop !== null && drop.kind === 'grid') {
     const grid = drop.target === 'bag' ? L.bag : L.pocket;
     const w = drop.rot ? b.h : b.w;
@@ -615,7 +637,7 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
   const h = (d.rot ? b.w : b.h) * L.cell;
   const r = { x: d.px - (d.grabDx + 0.5) * L.cell, y: d.py - (d.grabDy + 0.5) * L.cell, w, h };
   drawItemTile(ctx, r, item, false, L.s, now, 0.8);
-  if (drop !== null) {
+  if (drop !== null && drop.kind !== 'stack') {
     const ok = drop.ok;
     const label = drop.kind === 'equip' ? (ok ? `${EQUIP_SLOT_LABEL[drop.slot]}에 장착` : '여기에는 낄 수 없다') : ok ? (state.phase === 'lobby' ? '창고에 넣기' : '버리기') : '';
     if (label !== '') text(ctx, label, d.px, r.y - 18 * L.s, 12 * L.s, ok ? '#6fe08a' : '#ff8a8a', 'center', true);
@@ -786,6 +808,8 @@ export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, 
   const drop = dropTarget(state, invLayout(w, h, top), d, item);
   if (drop === null || !drop.ok) return null;
   switch (drop.kind) {
+    case 'stack':
+      return { kind: 'stack', itemId: item.id, targetId: drop.targetId };
     case 'grid':
       return { kind: 'place', itemId: item.id, target: drop.target, x: drop.x, y: drop.y, rot: drop.rot };
     case 'equip':

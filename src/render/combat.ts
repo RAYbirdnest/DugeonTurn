@@ -3,6 +3,7 @@ import { activeCheck, beatTimesMs } from '../judge';
 import { GAUGE_MAX, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, planHeroAction, retreatChance } from '../sim/combat';
 import { CLASSES, MONSTERS, SKILLS, WEAPONS, type CheckType, type Grade } from '../sim/data';
+import { bagCount } from '../sim/inventory';
 import type { Encounter, GameState, Monster } from '../sim/types';
 import { combatLayout, FONT, type CombatLayout, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
@@ -376,8 +377,8 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     text(ctx, key, r.x + r.w - 6 * s, r.y + r.h - 14 * s, 10 * s, '#8d89a5', 'right');
     cdOverlay(ctx, r, h.itemCd / 10);
   };
-  itemBtn(L.axe, '손도끼', h.items.axe, '2');
-  itemBtn(L.potion, '물약', h.items.potion, '1');
+  itemBtn(L.axe, '손도끼', bagCount(state, 'axe'), '2');
+  itemBtn(L.potion, '물약', bagCount(state, 'potion'), '1');
 
   // 후퇴
   panel(ctx, L.retreat, 0.75, 'rgba(255,120,120,0.4)');

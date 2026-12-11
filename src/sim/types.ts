@@ -18,6 +18,8 @@ export type Cmd =
   | { kind: 'take'; containerId: number; itemId: number }
   /** 가방·주머니의 원하는 칸에 놓기 (안 들어가면 자동으로 돌려서 맞춰 본다) */
   | { kind: 'place'; itemId: number; target: 'bag' | 'pocket'; x: number; y: number; rot: boolean }
+  /** 같은 소모품 칸 위에 놓아 합치기 (targetId는 가방 안의 소모품) */
+  | { kind: 'stack'; itemId: number; targetId: number }
   | { kind: 'equip'; itemId: number; slot: EquipSlot }
   | { kind: 'unequip'; slot: EquipSlot }
   | { kind: 'drop'; itemId: number }
@@ -80,6 +82,8 @@ export interface Item {
   options: ItemOption[];
   /** 유니크 전용 스탯 (다른 장비에 없는 추가 스탯) */
   unique: ItemOption | null;
+  /** 소모품 개수 (겹쳐 쌓기). 소모품이 아니면 없다 */
+  count?: number;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */
@@ -142,7 +146,6 @@ export interface Hero {
   itemCd: number;
   retreatCd: number;
   backstepCd: number;
-  items: Record<ItemId, number>;
   /** 후퇴 직후 조우가 일어나지 않는 남은 틱 */
   encounterImmune: number;
 }

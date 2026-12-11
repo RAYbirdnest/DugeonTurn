@@ -31,8 +31,8 @@ import { drawMap } from './render/overlays';
 import { drawEndOverlay, drawExplore } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASS_IDS, type ClassId, type Grade, type ItemId } from './sim/data';
-import { accessibleContainer } from './sim/inventory';
-import { itemBase, itemTitle, itemValue, rollItem } from './sim/items';
+import { accessibleContainer, pushStacked } from './sim/inventory';
+import { itemBase, itemTitle, itemValue, makeItem, rollItem } from './sim/items';
 import { applyLobbyCmd, createGame, enterDungeon, step } from './sim/sim';
 import type { Check, Cmd, Dir, GameEvent, GameState, InputLogEntry, SwipeDir } from './sim/types';
 
@@ -79,7 +79,6 @@ function createLobbyState(classId: ClassId): GameState {
     loadout: profile.loadouts[classId] ?? null,
     pocket: profile.pocket,
     stash: profile.stash,
-    supplies: profile.supplies,
   });
 }
 
@@ -150,27 +149,29 @@ function shopMessage(text: string): void {
 }
 
 function buy(good: ShopGood): void {
-  if (good.classOnly !== null && good.classOnly !== state.hero.classId) return shopMessage('이 직업은 쓸 수 없다');
   if (profile.gold < good.price) return shopMessage('골드가 부족하다');
+  const stash = accessibleContainer(state);
+  if (stash === undefined) return;
   profile.gold -= good.price;
   switch (good.id) {
     case 'potion':
-      profile.supplies.potion++;
-      state.hero.items.potion++;
-      shopMessage('회복 물약을 샀다 (다음 판에 들고 간다)');
+    case 'axe': {
+      // 소모품도 창고로 들어간다. 판에는 가방에 챙긴 것만 들고 간다
+      const lootCtx = { lootRng: 0, nextItemId: state.nextItemId, phaseIdx: 0 };
+      const item = makeItem(lootCtx, good.id);
+      state.nextItemId = lootCtx.nextItemId;
+      pushStacked(stash.items, item);
+      inv.revealed.add(item.id);
+      shopMessage(`${good.name}을(를) 샀다 → 창고 (창고·장비 탭에서 가방에 챙기기)`);
       break;
-    case 'axe':
-      profile.supplies.axe++;
-      state.hero.items.axe++;
-      shopMessage('작은 손도끼를 샀다 (다음 판에 들고 간다)');
-      break;
+    }
     case 'box':
     case 'bigBox': {
       // 판 밖에서 굴리는 상자 (실제 서비스에서는 서버가 굴린다)
       const lootCtx = { lootRng: (Math.random() * 4294967296) >>> 0, nextItemId: state.nextItemId, phaseIdx: 0 };
       const item = rollItem(lootCtx, good.id === 'box' ? 'uncommon' : 'rare', 'equip');
       state.nextItemId = lootCtx.nextItemId;
-      accessibleContainer(state)?.items.push(item);
+      stash.items.push(item);
       inv.revealed.add(item.id);
       shop.opened = { item, born: performance.now(), fxDone: false };
       break;

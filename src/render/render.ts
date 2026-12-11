@@ -1,7 +1,7 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { BAG_COLS, BAG_ROWS, ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, POCKET_COLS, POCKET_ROWS, TICK_MS, TILE_WALL } from '../sim/constants';
 import { CLASSES, MONSTERS, WEAPONS } from '../sim/data';
-import { EQUIP_SLOTS, usedCells } from '../sim/inventory';
+import { bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Item } from '../sim/types';
 import { isVisible } from '../sim/vision';
@@ -185,7 +185,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     `${cls.name}  ·  체력 ${hero.hp} / ${hero.maxHp}  ·  방어도 ${hero.gear.armor}`,
     `탐지력 ${hero.stats.det} → 한 칸 ${secondsPerAction(hero.derived.moveFill)}초`,
     `가방 ${usedCells(state.bag)}/${BAG_COLS * BAG_ROWS}칸 · 주머니 ${usedCells(state.pocket)}/${POCKET_COLS * POCKET_ROWS} · 가치 ${valueOf(bagItems)}`,
-    `무기 ${wpn.name}  ·  물약 ${hero.items.potion}${hero.items.axe > 0 ? `  ·  손도끼 ${hero.items.axe}` : ''}`,
+    `무기 ${wpn.name}  ·  물약 ${bagCount(state, 'potion')}${bagCount(state, 'axe') > 0 ? `  ·  손도끼 ${bagCount(state, 'axe')}` : ''}`,
     `${state.currentRoom >= 0 ? `방 ${state.currentRoom + 1}` : '복도'}  ·  몬스터 ${alive}마리  ·  시드 ${info.seed}`,
   ];
   if (hero.encounterImmune > 0) lines.push(`도주 중 ${((hero.encounterImmune * TICK_MS) / 1000).toFixed(1)}초`);

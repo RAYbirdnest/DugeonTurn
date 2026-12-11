@@ -5,6 +5,7 @@ import { generateDungeon } from './dungeon';
 import {
   addChest,
   addStash,
+  addToBag,
   EQUIP_SLOTS,
   emptyEquipment,
   handleInventoryCmd,
@@ -14,7 +15,7 @@ import {
   recomputeHero,
   slotsForItem,
 } from './inventory';
-import { cloneItem, makeItem } from './items';
+import { cloneItem, CONSUMABLE_STACK, makeItem, stackCount } from './items';
 import { initPhases, isCollapsedAt, stepPhases, updateExtraction } from './phases';
 import { createRng } from './rng';
 import { deriveStats } from './stats';
@@ -36,8 +37,6 @@ export interface GameOptions {
   pocket?: readonly Item[];
   /** 창고 아이템 (로비에서만 꺼낼 수 있다) */
   stash?: readonly Item[];
-  /** 상점에서 사 둔 소모품 (직업 기본 소모품에 더해진다) */
-  supplies?: Partial<Record<ItemId, number>>;
 }
 
 const DIRS: Record<Dir, readonly [number, number]> = {
@@ -81,8 +80,6 @@ export function createGame(opts: GameOptions): GameState {
       itemCd: 0,
       retreatCd: 0,
       backstepCd: 0,
-      // 손도끼는 던질 수 있는 직업만 들고 간다
-      items: { potion: cls.items.potion + (opts.supplies?.potion ?? 0), axe: cls.items.axe > 0 ? cls.items.axe + (opts.supplies?.axe ?? 0) : 0 },
       encounterImmune: 0,
     },
     monsters: layout.monsters,
@@ -145,6 +142,17 @@ function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>
     const base = starter[slot];
     const needsWeapon = slot === 'main' || slot === 'sub';
     if (base !== undefined && (loadout === null || needsWeapon)) state.equipment[slot] = makeItem(state, base);
+  }
+  if (loadout !== null) return;
+  // 기본 장비를 받을 때(처음·사망 후)는 기본 소모품도 가방에 넣어 준다
+  const supplies = CLASSES[state.hero.classId].supplies;
+  for (const id of Object.keys(supplies) as ItemId[]) {
+    let left = supplies[id] ?? 0;
+    while (left > 0) {
+      const it = makeItem(state, id, 'common', Math.min(CONSUMABLE_STACK, left));
+      left -= stackCount(it);
+      if (addToBag(state, it) === 'none') state.stashLeft.push(it);
+    }
   }
 }
 

@@ -34,8 +34,8 @@ import {
   type SkillId,
   type WeaponDef,
 } from './data';
-import { createCorpse } from './inventory';
-import { monsterLoot } from './items';
+import { bagCount, consumeFromBag, createCorpse } from './inventory';
+import { ITEM_BASES, monsterLoot } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Check, Cmd, Encounter, EventType, GameState, Hero, Monster } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -440,12 +440,17 @@ function forceSwap(state: GameState): void {
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
 }
 
+/** 소모품 사용: 가방 안의 해당 아이템을 1개 쓴다 */
 export function useItem(state: GameState, item: ItemId): void {
   const h = state.hero;
-  if (h.itemCd > 0 || h.items[item] <= 0) return;
+  if (h.itemCd > 0) return;
+  if (bagCount(state, item) <= 0) {
+    log(state, 'item', `가방에 ${ITEM_BASES[item].name}이(가) 없다`);
+    return;
+  }
   if (item === 'potion') {
     if (h.hp >= h.maxHp) return;
-    h.items.potion--;
+    consumeFromBag(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
     const heal = pct(h.maxHp, 35);
     h.hp = Math.min(h.maxHp, h.hp + heal);
@@ -454,7 +459,12 @@ export function useItem(state: GameState, item: ItemId): void {
   }
   const enc = state.encounter;
   if (enc === null || !inCombat(state)) return;
-  h.items.axe--;
+  const users = ITEM_BASES.axe.classes;
+  if (users !== null && !users.includes(h.classId)) {
+    log(state, 'item', '손도끼는 전사만 던질 수 있다');
+    return;
+  }
+  consumeFromBag(state, 'axe');
   h.itemCd = ITEM_CD_TICKS;
   heroStrike(state, enc, state.monsters[enc.leaderId], 12, 100, 10, '작은 손도끼');
 }

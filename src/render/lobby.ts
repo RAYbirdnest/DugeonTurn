@@ -171,8 +171,8 @@ export interface ShopGood {
 }
 
 export const SHOP_GOODS: readonly ShopGood[] = [
-  { id: 'potion', name: '회복 물약', desc: '다음 판에 들고 간다 · 체력 35% 회복', price: 30, classOnly: null },
-  { id: 'axe', name: '작은 손도끼', desc: '다음 판에 들고 간다 · 전사 투척용', price: 20, classOnly: 'warrior' },
+  { id: 'potion', name: '회복 물약', desc: '창고로 들어간다 · 체력 35% 회복 · 3개씩 겹침', price: 30, classOnly: null },
+  { id: 'axe', name: '작은 손도끼', desc: '창고로 들어간다 · 던져서 피해 · 전사만 사용', price: 20, classOnly: null },
   { id: 'box', name: '수상한 장비 상자', desc: '언커먼 이상 무작위 장비 1개 → 창고', price: 150, classOnly: null },
   { id: 'bigBox', name: '고급 장비 상자', desc: '레어 이상 무작위 장비 1개 → 창고', price: 500, classOnly: null },
 ];

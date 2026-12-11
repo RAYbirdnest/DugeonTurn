@@ -1,7 +1,7 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
 import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
-import { CLASSES, isWeaponId, MONSTERS } from './data';
-import { itemBase, itemTitle, MATERIAL_COST, rollChestItems } from './items';
+import { CLASSES, isWeaponId, MONSTERS, type ItemId } from './data';
+import { canStack, isConsumable, itemBase, itemTitle, MATERIAL_COST, moveStack, rollChestItems, stackCount } from './items';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GridEntry, Item, ItemOption, Monster } from './types';
 import { clamp } from './util';
@@ -127,6 +127,49 @@ export function placeInBag(state: GameState, item: Item): boolean {
   return placeIn(state.bag, BAG_COLS, BAG_ROWS, item);
 }
 
+/**
+ * 가방에 넣는다. 소모품은 먼저 가방 안의 같은 소모품에 합치고, 남은 것만 빈칸에 놓는다.
+ * all: 전부 들어감 (다 합쳐졌으면 item은 0개) · some: 일부만 합쳐짐 (item에 남은 개수) · none: 못 넣음
+ */
+export function addToBag(state: GameState, item: Item): 'all' | 'some' | 'none' {
+  let merged = 0;
+  if (isConsumable(item)) {
+    for (const e of state.bag) if (stackCount(item) > 0) merged += moveStack(item, e.item);
+    if (stackCount(item) <= 0) return 'all';
+  }
+  if (placeInBag(state, item)) return 'all';
+  return merged > 0 ? 'some' : 'none';
+}
+
+/** 칸 없는 목록(창고·바닥)에 넣는다. 소모품은 같은 것에 먼저 합친다 */
+export function pushStacked(list: Item[], item: Item): void {
+  if (isConsumable(item)) {
+    for (const it of list) if (stackCount(item) > 0) moveStack(item, it);
+    if (stackCount(item) <= 0) return;
+  }
+  list.push(item);
+}
+
+/** 가방 안 소모품 개수 */
+export function bagCount(state: GameState, id: ItemId): number {
+  let n = 0;
+  for (const e of state.bag) if (e.item.baseId === id) n += stackCount(e.item);
+  return n;
+}
+
+/** 가방에서 소모품 1개를 쓴다 (가장 적게 남은 칸부터). 0개가 된 칸은 치운다 */
+export function consumeFromBag(state: GameState, id: ItemId): boolean {
+  let pick: GridEntry | null = null;
+  for (const e of state.bag) {
+    if (e.item.baseId !== id || stackCount(e.item) <= 0) continue;
+    if (pick === null || stackCount(e.item) < stackCount(pick.item)) pick = e;
+  }
+  if (pick === null) return false;
+  pick.item.count = stackCount(pick.item) - 1;
+  if (pick.item.count <= 0) state.bag.splice(state.bag.indexOf(pick), 1);
+  return true;
+}
+
 export function placeInPocket(state: GameState, item: Item): boolean {
   return placeIn(state.pocket, POCKET_COLS, POCKET_ROWS, item);
 }
@@ -149,13 +192,14 @@ export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
     case 'ring':
       return ['ring1', 'ring2'];
     case 'valuable':
+    case 'consumable':
       return [];
     default:
       return [b.slot];
   }
 }
 
-/** 안전 주머니: 비싼 잡템(보물)·반지·목걸이만. 무기와 방어구는 안 된다 */
+/** 안전 주머니: 비싼 잡템(보물)·반지·목걸이만. 무기·방어구·소모품은 안 된다 */
 export function pocketAllowed(item: Item): boolean {
   const s = itemBase(item).slot;
   return s === 'valuable' || s === 'ring' || s === 'neck';
@@ -268,13 +312,8 @@ export function openContainerHere(state: GameState): void {
   const c = accessibleContainer(state);
   if (c === undefined) return;
   if (c.kind === 'chest' && !c.generated) {
-    const roll = rollChestItems(state);
-    c.items = roll.items;
+    c.items = rollChestItems(state);
     c.generated = true;
-    if (roll.potion) {
-      state.hero.items.potion++;
-      log(state, 'loot', '상자에서 회복 물약을 챙겼다');
-    }
   }
   if (c.items.length > 0 || c.kind === 'chest') log(state, 'container', `${c.label}${c.items.length === 0 ? ' (비어 있다)' : ''}`);
 }
@@ -283,7 +322,7 @@ export function openContainerHere(state: GameState): void {
 function dropToGround(state: GameState, item: Item): void {
   const here = accessibleContainer(state);
   if (here !== undefined) {
-    here.items.push(item);
+    pushStacked(here.items, item);
     return;
   }
   const h = state.hero;
@@ -343,12 +382,27 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'take': {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'container' || src.container.id !== cmd.containerId) return true;
-      if (!placeInBag(state, src.item)) {
+      const before = stackCount(src.item);
+      const res = addToBag(state, src.item);
+      if (res === 'none') {
         log(state, 'inventory', `가방에 자리가 없다: ${itemTitle(src.item)}`);
         return true;
       }
+      if (res === 'some') {
+        log(state, 'loot', `${before - stackCount(src.item)}개만 합쳐 넣었다 (가방에 자리가 없다): ${itemBase(src.item).name}`);
+        return true;
+      }
       removeFromSource(state, src);
-      log(state, 'loot', `획득: ${itemTitle(src.item)}`);
+      log(state, 'loot', `획득: ${isConsumable(src.item) ? `${itemBase(src.item).name} ×${before}` : itemTitle(src.item)}`);
+      return true;
+    }
+    case 'stack': {
+      const src = findSource(state, cmd.itemId);
+      const target = state.bag.find((e) => e.item.id === cmd.targetId);
+      if (src === null || target === undefined || src.from === 'equip' || !canStack(src.item, target.item)) return true;
+      const moved = moveStack(src.item, target.item);
+      if (stackCount(src.item) <= 0) removeFromSource(state, src);
+      log(state, src.from === 'container' ? 'loot' : 'inventory', `합쳤다: ${itemBase(target.item).name} +${moved} (${stackCount(target.item)}개)`);
       return true;
     }
     case 'place': {
@@ -356,7 +410,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       if (src === null) return true;
       if (src.from === 'equip' && isWeaponSlot(src.slot)) return true; // 무기는 다른 무기로 바꿔서만 교체
       if (cmd.target === 'pocket' && !pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
+        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다 (소모품 불가)');
         return true;
       }
       const grid = cmd.target === 'bag' ? state.bag : state.pocket;
@@ -417,7 +471,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'bag') return true;
       if (!pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
+        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다 (소모품 불가)');
         return true;
       }
       if (findFreeSpot(state.pocket, POCKET_COLS, POCKET_ROWS, src.item) === null) {

@@ -80,7 +80,8 @@ export interface ClassDef {
   classSkill: SkillId;
   /** 기본 공격 회피 확률 % */
   evadePct: number;
-  items: Record<ItemId, number>;
+  /** 기본 장비를 줄 때 가방에 같이 넣어 주는 소모품 (처음 시작·사망 후) */
+  supplies: Partial<Record<ItemId, number>>;
   /** 저장된 장비가 없을 때 주는 기본 장비 (아이템 베이스 id, 커먼) */
   starter: Partial<Record<EquipSlot, string>>;
 }
@@ -96,7 +97,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     stats: { agi: 12, det: 10, dex: 10, str: 22, int: 5, vit: 24, wil: 10 },
     classSkill: 'crushingBlow',
     evadePct: 0,
-    items: { potion: 3, axe: 3 },
+    supplies: { potion: 3, axe: 3 },
     starter: { main: 'longsword', sub: 'roundShield', head: 'plateHelm', chest: 'plateCuirass', legs: 'leatherPants', feet: 'leatherBoots' },
   },
   ranger: {
@@ -107,7 +108,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     stats: { agi: 24, det: 30, dex: 20, str: 12, int: 8, vit: 12, wil: 10 },
     classSkill: 'backstepShot',
     evadePct: 12,
-    items: { potion: 3, axe: 0 },
+    supplies: { potion: 3 },
     starter: { main: 'shortbow', sub: 'shortsword', head: 'leatherCap', chest: 'leatherArmor', legs: 'leatherPants', feet: 'clothShoes' },
   },
 };
@@ -115,11 +116,6 @@ export const CLASSES: Record<ClassId, ClassDef> = {
 export function isWeaponId(id: string): id is WeaponId {
   return id in WEAPONS;
 }
-
-export const ITEMS: Record<ItemId, { name: string }> = {
-  potion: { name: '회복 물약' },
-  axe: { name: '작은 손도끼' },
-};
 
 // ---- 몬스터 ----------------------------------------------------------------
 
