@@ -19,7 +19,7 @@ import { cloneItem, CONSUMABLE_STACK, makeItem, stackCount } from './items';
 import { firstExitTick, initPhases, isCollapsedAt, openExitAt, stepPhases, updateExtraction } from './phases';
 import { createRng } from './rng';
 import { deriveStats } from './stats';
-import type { Cmd, Dir, EquipSlot, GameState, InputLogEntry, Item, Monster, Phase } from './types';
+import type { Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase } from './types';
 import { manhattan } from './util';
 import { isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
@@ -46,12 +46,39 @@ const DIRS: Record<Dir, readonly [number, number]> = {
   right: [1, 0],
 };
 
+/** 직업 기본 스탯의 새 영웅 (장비·체력은 equipLoadout + recomputeHero에서) */
+export function newHero(classId: ClassId, x: number, y: number): Hero {
+  const cls = CLASSES[classId];
+  const skillCds = {} as Record<SkillId, number>;
+  for (const id of SKILL_IDS) skillCds[id] = 0;
+  return {
+    x,
+    y,
+    classId,
+    stats: { ...cls.stats },
+    derived: deriveStats(cls.stats, 0),
+    hp: 0,
+    maxHp: 0,
+    moveGauge: GAUGE_MAX,
+    combatGauge: 0,
+    weapons: ['shortsword', 'shortsword'],
+    weaponIdx: 0,
+    gear: { armor: 0, armorPct: 0, equipCost: 0, judgeMs: 0, counterPct: 0, retreatPct: 0 },
+    skillCds,
+    swapCd: 0,
+    itemCd: 0,
+    retreatCd: 0,
+    backstepCd: 0,
+    encounterImmune: 0,
+    stamina: 0,
+    sprint: false,
+    winded: false,
+  };
+}
+
 export function createGame(opts: GameOptions): GameState {
   const rng = createRng(opts.seed);
   const layout = generateDungeon(rng);
-  const cls = CLASSES[opts.classId];
-  const skillCds = {} as Record<SkillId, number>;
-  for (const id of SKILL_IDS) skillCds[id] = 0;
   const scale = opts.timeScalePct ?? 100;
   const startRoom = layout.roomOf[layout.start.y * layout.width + layout.start.x];
   const state: GameState = {
@@ -63,29 +90,7 @@ export function createGame(opts: GameOptions): GameState {
     tiles: layout.tiles,
     roomOf: layout.roomOf,
     rooms: layout.rooms,
-    hero: {
-      x: layout.start.x,
-      y: layout.start.y,
-      classId: opts.classId,
-      stats: { ...cls.stats },
-      derived: deriveStats(cls.stats, 0),
-      hp: 0,
-      maxHp: 0,
-      moveGauge: GAUGE_MAX,
-      combatGauge: 0,
-      weapons: ['shortsword', 'shortsword'],
-      weaponIdx: 0,
-      gear: { armor: 0, armorPct: 0, equipCost: 0, judgeMs: 0, counterPct: 0, retreatPct: 0 },
-      skillCds,
-      swapCd: 0,
-      itemCd: 0,
-      retreatCd: 0,
-      backstepCd: 0,
-      encounterImmune: 0,
-      stamina: 0,
-      sprint: false,
-      winded: false,
-    },
+    hero: newHero(opts.classId, layout.start.x, layout.start.y),
     monsters: layout.monsters,
     phase: opts.lobby === true ? 'lobby' : 'explore',
     encounter: null,
@@ -112,6 +117,10 @@ export function createGame(opts: GameOptions): GameState {
     stalkerSpawned: false,
     kills: {},
     endReason: '',
+    party: null,
+    me: 0,
+    collapsedAll: false,
+    mates: null,
   };
   for (const c of layout.chests) addChest(state, c.x, c.y);
   equipLoadout(state, opts.loadout ?? null);
@@ -134,7 +143,7 @@ export function createGame(opts: GameOptions): GameState {
 }
 
 /** 저장된 장비를 끼우고, 빈 무기 칸은 직업 기본 장비로 채운다 (저장된 장비가 없으면 기본 장비 전부) */
-function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>> | null): void {
+export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>> | null): void {
   const starter = CLASSES[state.hero.classId].starter;
   // 가방을 먼저 끼워야 가방 크기가 정해진다 (뒤에서 가방에 넣는 것들이 들어갈 자리)
   for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag')]) {
@@ -214,6 +223,7 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
     skillCds: def.skills.map(() => 0),
     castingCheckId: -1,
     backstepCd: 0,
+    engaged: -1,
   };
   state.monsters = [m];
   startEncounter(state, m, 1, false);
@@ -332,7 +342,16 @@ function isOver(state: GameState): boolean {
   return p === 'escaped' || p === 'dead';
 }
 
+export { isOver as isRunOver };
+
 function stepExplore(state: GameState, cmd: Cmd): void {
+  exploreCmd(state, cmd);
+  stepWorldMonsters(state, null);
+  exploreAfter(state);
+}
+
+/** 탐험 1틱의 앞부분: 이동 게이지와 입력 (몬스터 이동 전) */
+export function exploreCmd(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   if (h.encounterImmune > 0) h.encounterImmune--;
   // 이동 게이지: 탐지력에 따라 차고, 가득 차면 입력을 기다린다
@@ -347,9 +366,12 @@ function stepExplore(state: GameState, cmd: Cmd): void {
     else if (cmd.kind === 'swap') trySwap(state);
     else handleInventoryCmd(state, cmd);
   }
-  stepWorldMonsters(state, null);
+}
+
+/** 탐험 1틱의 뒷부분: 조우 판정 · 시야 · 탈출 충전 (몬스터 이동 후) */
+export function exploreAfter(state: GameState): void {
   detectEncounter(state);
-  updateSeen(state);
+  if (state.party === null) updateSeen(state);
   if (phaseOf(state) === 'explore') updateExtraction(state);
 }
 
@@ -426,6 +448,7 @@ function detectEncounter(state: GameState): void {
   for (const m of state.monsters) {
     // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸우지 않는다
     if (!m.alive || !m.active || m.regroup > 0) continue;
+    if (m.engaged >= 0 && m.engaged !== state.me) continue; // 다른 파티원과 싸우는 몬스터
     const d = manhattan(m.x, m.y, h.x, h.y);
     if (d > ENCOUNTER_RANGE || !isVisible(state, m.x, m.y)) continue;
     if (d < best || (d === best && leader !== null && m.id < leader.id)) {
@@ -437,7 +460,7 @@ function detectEncounter(state: GameState): void {
   startEncounter(state, leader, best, !leader.seen && best === 1);
 }
 
-function updateSeen(state: GameState): void {
+export function updateSeen(state: GameState): void {
   for (const m of state.monsters) {
     if (m.alive) m.seen = isVisible(state, m.x, m.y);
   }

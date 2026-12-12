@@ -20,16 +20,15 @@ import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Item } from '../sim/types';
 import { drawFx, drawShine, type InvUi } from './inventory';
-import { fullscreenButton, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
-import { button, coin, divider, drawBackdrop, fit, floatText, font, hot, meter, panel, rowPlate, smooth, T, tabs, txt, wrap } from './theme';
+import { badge, button, coin, divider, dot, drawBackdrop, fit, floatText, font, hot, meter, panel, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap } from './theme';
 
-export type LobbyTab = 'class' | 'gear' | 'merchant' | 'trade' | 'social';
+export type LobbyTab = 'home' | 'class' | 'gear' | 'merchant' | 'trade' | 'social' | 'options';
+/** 숫자 키로 바로 가는 화면 */
 export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'merchant', 'trade', 'social'];
-const TAB_LABEL: Record<LobbyTab, string> = { class: '직업', gear: '창고·장비', merchant: '상인', trade: '거래', social: '소셜' };
-/** 작은 화면은 탭 이름을 짧게 */
-const TAB_SHORT: Record<LobbyTab, string> = { class: '직업', gear: '창고', merchant: '상인', trade: '거래', social: '소셜' };
+const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '직업', gear: '창고·장비', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
 
 function scaleOf(w: number, h: number): number {
   return Math.max(0.55, Math.min(1.15, Math.min(w / 1180, h / 700)));
@@ -39,30 +38,30 @@ function scaleOf(w: number, h: number): number {
 
 export interface LobbyLayout {
   s: number;
-  /** 탭 줄 높이 (아래 내용은 이 아래부터) */
+  /** 위쪽 띠 높이 (아래 내용은 이 아래부터) */
   top: number;
-  /** 왼쪽 위 게임 이름 자리 (좁으면 없음) */
-  emblem: Rect | null;
-  tabs: Record<LobbyTab, Rect>;
+  /** 하위 화면: 로비로 돌아가기 */
+  back: Rect;
+  /** 하위 화면 오른쪽 위 작은 입장 버튼 (로비 홈에서는 가운데 큰 버튼) */
   enter: Rect;
+  options: Rect;
+  fullscreen: Rect;
 }
 
 export function lobbyLayout(w: number, h: number): LobbyLayout {
   if (UI.compact) {
-    // 작은 화면: 탭·입장 버튼 모두 44px 이상
-    const tabs = {} as Record<LobbyTab, Rect>;
-    // 탭 5개 + 골드 글자(약 120px) + 전체화면 버튼(50px) + 입장 버튼(140px)
-    const tw = Math.min(88, (w - 8 * 2 - 120 - 50 - 146) / LOBBY_TABS.length);
-    LOBBY_TABS.forEach((t, i) => (tabs[t] = { x: 8 + i * (tw + 4), y: 4, w: tw, h: MIN_TOUCH }));
-    return { s: 1, top: MIN_TOUCH + 10, emblem: null, tabs, enter: { x: w - 8 - 136, y: 4, w: 136, h: MIN_TOUCH } };
+    const enter = { x: w - 8 - 128, y: 5, w: 128, h: MIN_TOUCH };
+    const fullscreen = { x: enter.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
+    const options = { x: fullscreen.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
+    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen };
   }
   const s = scaleOf(w, h);
   const pad = 12 * s;
-  const emblem = w >= 980 ? { x: pad, y: 6 * s, w: 150 * s, h: 42 * s } : null;
-  const x0 = emblem === null ? pad : emblem.x + emblem.w + 8 * s;
-  const tabs = {} as Record<LobbyTab, Rect>;
-  LOBBY_TABS.forEach((t, i) => (tabs[t] = { x: x0 + i * 110 * s, y: 9 * s, w: 104 * s, h: 38 * s }));
-  return { s, top: 58 * s, emblem, tabs, enter: { x: w - pad - 168 * s, y: 8 * s, w: 168 * s, h: 40 * s } };
+  const bh = 40 * s;
+  const enter = { x: w - pad - 160 * s, y: 9 * s, w: 160 * s, h: bh };
+  const fullscreen = { x: enter.x - 8 * s - bh, y: 9 * s, w: bh, h: bh };
+  const options = { x: fullscreen.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
+  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen };
 }
 
 export interface ChromeInfo {
@@ -71,11 +70,29 @@ export interface ChromeInfo {
   classId: ClassId;
   isFull: boolean;
   account: string;
-  badges: Partial<Record<LobbyTab, number>>;
   now: number;
 }
 
 let shownGold = -1;
+
+/** 톱니바퀴 아이콘 */
+function gearIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 16; i++) {
+    const a = (Math.PI * 2 * i) / 16;
+    const rr = i % 2 === 0 ? r : r * 0.78;
+    ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.36, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
 
 export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: number, info: ChromeInfo): void {
   const L = lobbyLayout(w, h);
@@ -90,56 +107,59 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   ctx.fillRect(0, L.top, w, 4);
   divider(ctx, 0, L.top - 1, w, 'rgba(168,131,76,0.7)', false);
-  if (L.emblem !== null) {
-    const e = L.emblem;
-    txt(ctx, 'DUNGEON', e.x + 2, e.y + 3 * s, 11 * s, T.bronze, { bold: true, title: true });
-    txt(ctx, '던전턴', e.x, e.y + 15 * s, 22 * s, T.goldHi, { bold: true, title: true, shadow: true });
+  const home = info.tab === 'home';
+  let leftEnd: number;
+  if (home) {
+    // 로비: 왼쪽 위 게임 이름
+    const x = UI.compact ? 12 : 14 * s;
+    txt(ctx, 'DUNGEON TURN', x + 1, L.back.y + 1 * s, (UI.compact ? 10 : 11) * s, T.bronze, { bold: true, title: true });
+    txt(ctx, '던전턴', x, L.back.y + (UI.compact ? 13 : 14 * s), (UI.compact ? 20 : 22) * s, T.goldHi, { bold: true, title: true, shadow: true });
+    leftEnd = x + 140 * s;
+  } else {
+    button(ctx, L.back, '◀ 로비', { s, kind: 'ghost', title: true });
+    txt(ctx, TAB_TITLE[info.tab], L.back.x + L.back.w + 14 * s, L.back.y + L.back.h / 2 + 1, (UI.compact ? 18 : 20) * s, T.goldHi, { bold: true, title: true, shadow: true, baseline: 'middle' });
+    ctx.font = font((UI.compact ? 18 : 20) * s, true, true);
+    leftEnd = L.back.x + L.back.w + 14 * s + ctx.measureText(TAB_TITLE[info.tab]).width;
   }
-  const labels = LOBBY_TABS.map((t) => (UI.compact ? TAB_SHORT[t] : TAB_LABEL[t]));
-  tabs(
-    ctx,
-    LOBBY_TABS.map((t) => L.tabs[t]),
-    labels,
-    LOBBY_TABS.indexOf(info.tab),
-    'lobby.tabs',
-    { s, badges: LOBBY_TABS.map((t) => info.badges[t] ?? 0) },
-  );
-  // 던전 입장: 은은하게 숨 쉬는 빛
-  const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
-  ctx.save();
-  ctx.globalAlpha = 0.18 + 0.2 * pulse;
-  ctx.fillStyle = T.gold;
-  ctx.fillRect(L.enter.x - 3, L.enter.y - 3, L.enter.w + 6, L.enter.h + 6);
-  ctx.restore();
-  button(ctx, L.enter, '던전 입장  ▶', { kind: 'primary', s, size: UI.compact ? 15 : 15, title: true });
-  const fs = fullscreenButton(w, 'lobby', L.enter.x, L.top);
-  drawFullscreenButton(ctx, fs, info.isFull);
+  if (!home && info.tab !== 'options') {
+    const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
+    ctx.save();
+    ctx.globalAlpha = 0.12 + 0.16 * pulse;
+    ctx.fillStyle = T.gold;
+    ctx.fillRect(L.enter.x - 3, L.enter.y - 3, L.enter.w + 6, L.enter.h + 6);
+    ctx.restore();
+    button(ctx, L.enter, '던전 입장  ▶', { kind: 'primary', s, size: 14, title: true });
+  }
+  button(ctx, L.options, '', { s, kind: 'ghost', active: info.tab === 'options' });
+  gearIcon(ctx, L.options.x + L.options.w / 2, L.options.y + L.options.h / 2, L.options.w * 0.27, info.tab === 'options' ? T.goldHi : T.textSub);
+  drawFullscreenButton(ctx, L.fullscreen, info.isFull);
   // 골드: 바뀌면 숫자가 굴러가고, 늘면 +N이 떠오른다
+  const right = L.options.x - 12 * s;
   if (shownGold >= 0 && info.gold !== shownGold) {
     const d = info.gold - shownGold;
-    floatText(fs.x - 50 * s, L.enter.y + L.enter.h, `${d > 0 ? '+' : ''}${d}`, d > 0 ? T.goldHi : '#ff9a7a');
+    floatText(right - 40 * s, L.top + 4, `${d > 0 ? '+' : ''}${d}`, d > 0 ? T.goldHi : '#ff9a7a');
   }
   shownGold = info.gold;
   const goldNow = Math.round(smooth('lobby.gold', info.gold, 9));
-  const cls = CLASSES[info.classId];
-  const lastTab = L.tabs[LOBBY_TABS[LOBBY_TABS.length - 1]];
-  const right = fs.x - 10;
-  const room = right - (lastTab.x + lastTab.w) - 30;
-  const cy = L.enter.y + L.enter.h / 2 - (info.account === '' ? 0 : 8 * s);
-  const goldStr = fit(ctx, `${goldNow.toLocaleString('ko-KR')}`, room - 20, 16 * s, true);
+  const room = right - leftEnd - 20;
+  const cy = L.options.y + L.options.h / 2 - (info.account === '' ? 0 : 8 * s);
+  const goldStr = `${goldNow.toLocaleString('ko-KR')}`;
   txt(ctx, goldStr, right, cy, 16 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', shadow: true });
   ctx.font = font(16 * s, true);
   const gw = ctx.measureText(goldStr).width;
   coin(ctx, right - gw - 12 * s, cy, 7 * s);
-  if (!UI.compact && room > 170 * s) txt(ctx, cls.name, right - gw - 26 * s, cy, 12 * s, T.textDim, { align: 'right', baseline: 'middle' });
-  if (info.account !== '') txt(ctx, fit(ctx, info.account, room, 11 * s), right, cy + 17 * s, 11 * s, T.textDim, { align: 'right', baseline: 'middle' });
+  if (info.account !== '' && room > 60) txt(ctx, fit(ctx, info.account, room, 11 * s), right, cy + 17 * s, 11 * s, T.textDim, { align: 'right', baseline: 'middle' });
+  void CLASSES;
 }
 
-export function hitLobbyChrome(w: number, h: number, x: number, y: number): { kind: 'tab'; tab: LobbyTab } | { kind: 'enter' } | { kind: 'fullscreen' } | null {
+export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | null;
+
+export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number): ChromeHit {
   const L = lobbyLayout(w, h);
-  if (inRect(L.enter, x, y)) return { kind: 'enter' };
-  if (inRect(fullscreenButton(w, 'lobby', L.enter.x, L.top), x, y)) return { kind: 'fullscreen' };
-  for (const t of LOBBY_TABS) if (inRect(L.tabs[t], x, y)) return { kind: 'tab', tab: t };
+  if (tab !== 'home' && tab !== 'options' && inRect(L.enter, x, y)) return { kind: 'enter' };
+  if (inRect(L.fullscreen, x, y)) return { kind: 'fullscreen' };
+  if (inRect(L.options, x, y)) return { kind: 'options' };
+  if (tab !== 'home' && inRect(L.back, x, y)) return { kind: 'back' };
   return null;
 }
 
@@ -149,13 +169,360 @@ export function contentRect(w: number, h: number): Rect {
   return { x: 0, y: L.top, w, h: h - L.top };
 }
 
+// ---- 로비 홈 ---------------------------------------------------------------
+
+export interface PartyMemberView {
+  name: string;
+  leader: boolean;
+  ready: boolean;
+  /** 방장과 연결됐는지 (방장 자신은 true) */
+  linked: boolean;
+  me: boolean;
+}
+
+export interface HomeInfo {
+  now: number;
+  classId: ClassId;
+  hp: number;
+  armorPct: number;
+  equipCost: number;
+  equipCount: number;
+  bagUsed: number;
+  bagCap: number;
+  stashCount: number;
+  runs: number;
+  escapes: number;
+  duelRating: number;
+  signedIn: boolean;
+  onlineFriends: number;
+  badges: Partial<Record<LobbyTab | 'party', number>>;
+  /** 의뢰를 마칠 수 있는 상인 수 */
+  questsReady: number;
+  party: { members: PartyMemberView[]; amLeader: boolean } | null;
+}
+
+type HomeCard = { key: LobbyTab | 'party'; title: string; sub: string; icon: string };
+
+interface HomeLayout {
+  s: number;
+  left: Rect[];
+  right: Rect[];
+  center: Rect;
+  enter: Rect;
+  solo: Rect | null;
+}
+
+function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout {
+  const L = lobbyLayout(w, h);
+  const s = UI.compact ? 1 : L.s;
+  const pad = UI.compact ? 8 : 18 * s;
+  const top = L.top + (UI.compact ? 8 : 18 * s);
+  const availH = h - pad - top;
+  const sideW = UI.compact ? Math.max(150, Math.min(210, w * 0.25)) : Math.min(270 * s, w * 0.24);
+  const gap = UI.compact ? 6 : 12 * s;
+  const ch = Math.min(UI.compact ? 120 : 132 * s, (availH - gap * 2) / 3);
+  const col = (x: number): Rect[] => [0, 1, 2].map((i) => ({ x, y: top + i * (ch + gap), w: sideW, h: ch }));
+  const left = col(pad);
+  const right = col(w - pad - sideW);
+  const cx0 = pad + sideW + pad;
+  const center = { x: cx0, y: top, w: w - cx0 * 2, h: availH };
+  const ew = Math.min(center.w - 20, UI.compact ? 260 : 320 * s);
+  const eh = UI.compact ? 52 : 62 * s;
+  const guest = party !== null && !party.amLeader;
+  const enter = { x: center.x + (center.w - ew) / 2, y: center.y + center.h - eh, w: ew, h: eh };
+  const solo = guest ? { x: enter.x + enter.w * 0.18, y: enter.y - (UI.compact ? 50 : 46 * s), w: enter.w * 0.64, h: UI.compact ? MIN_TOUCH : 36 * s } : null;
+  return { s, left, right, center, enter, solo };
+}
+
+function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
+  const cls = CLASSES[info.classId];
+  const p = info.party;
+  return {
+    left: [
+      { key: 'class', title: '직업', sub: `${cls.name} · 장비 ${info.equipCount}/12`, icon: 'helm' },
+      { key: 'gear', title: '창고·장비', sub: `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`, icon: 'chest' },
+      { key: 'party', title: '파티', sub: p === null ? '친구를 초대해 함께 입장' : `${p.members.length}/4명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}`, icon: 'party' },
+    ],
+    right: [
+      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : '물약·무기·방어구·배낭', icon: 'coin' },
+      { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
+      { key: 'social', title: '소셜', sub: info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
+    ],
+  };
+}
+
+/** 메뉴 카드 아이콘 (간단한 그림) */
+function cardIcon(ctx: CanvasRenderingContext2D, kind: string, cx: number, cy: number, r: number, color: string): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.5, r * 0.12);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  switch (kind) {
+    case 'helm':
+      ctx.arc(cx, cy + r * 0.1, r * 0.7, Math.PI, 0);
+      ctx.lineTo(cx + r * 0.7, cy + r * 0.7);
+      ctx.lineTo(cx - r * 0.7, cy + r * 0.7);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.45, cy + r * 0.2);
+      ctx.lineTo(cx + r * 0.45, cy + r * 0.2);
+      ctx.moveTo(cx, cy - r * 0.6);
+      ctx.lineTo(cx, cy + r * 0.7);
+      ctx.stroke();
+      break;
+    case 'chest':
+      ctx.strokeRect(cx - r * 0.8, cy - r * 0.35, r * 1.6, r * 1.0);
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.8, cy - r * 0.35);
+      ctx.quadraticCurveTo(cx, cy - r * 1.05, cx + r * 0.8, cy - r * 0.35);
+      ctx.stroke();
+      ctx.fillRect(cx - r * 0.12, cy - r * 0.1, r * 0.24, r * 0.3);
+      break;
+    case 'party':
+      for (const [dx, k] of [
+        [-0.55, 0.75],
+        [0.55, 0.75],
+        [0, 1],
+      ] as const) {
+        ctx.beginPath();
+        ctx.arc(cx + dx * r, cy - r * 0.25 * k, r * 0.26 * k, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx + dx * r, cy + r * 0.55, r * 0.45 * k, Math.PI, 0);
+        ctx.fill();
+      }
+      break;
+    case 'coin':
+      ctx.arc(cx, cy, r * 0.75, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.42, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'scale':
+      ctx.moveTo(cx - r * 0.8, cy - r * 0.2);
+      ctx.lineTo(cx + r * 0.5, cy - r * 0.2);
+      ctx.lineTo(cx + r * 0.25, cy - r * 0.45);
+      ctx.moveTo(cx + r * 0.8, cy + r * 0.25);
+      ctx.lineTo(cx - r * 0.5, cy + r * 0.25);
+      ctx.lineTo(cx - r * 0.25, cy + r * 0.5);
+      ctx.stroke();
+      break;
+    default:
+      ctx.moveTo(cx - r * 0.8, cy - r * 0.55);
+      ctx.lineTo(cx + r * 0.8, cy - r * 0.55);
+      ctx.lineTo(cx + r * 0.8, cy + r * 0.3);
+      ctx.lineTo(cx - r * 0.1, cy + r * 0.3);
+      ctx.lineTo(cx - r * 0.5, cy + r * 0.75);
+      ctx.lineTo(cx - r * 0.45, cy + r * 0.3);
+      ctx.lineTo(cx - r * 0.8, cy + r * 0.3);
+      ctx.closePath();
+      ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: number, s: number, alignRight: boolean): void {
+  const hov = hot(r);
+  panel(ctx, r, { tone: 'raised', accent: hov ? 'rgba(224,183,90,0.85)' : undefined, glow: hov });
+  ripplesIn(ctx, r, 2);
+  const ir = Math.min(r.h * 0.22, 26 * s);
+  const ix = alignRight ? r.x + r.w - 14 * s - ir : r.x + 14 * s + ir;
+  const iy = r.y + r.h / 2;
+  ctx.save();
+  ctx.globalAlpha = 0.18;
+  ctx.fillStyle = T.gold;
+  ctx.beginPath();
+  ctx.arc(ix, iy, ir * 1.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  cardIcon(ctx, c.icon, ix, iy, ir, hov ? T.goldHi : T.gold);
+  const tx = alignRight ? ix - ir * 1.6 : ix + ir * 1.6;
+  const maxW = r.w - ir * 2 - 44 * s;
+  const ts = (UI.compact ? 17 : 19) * s;
+  txt(ctx, c.title, tx, iy - ts * 0.45, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle' });
+  txt(ctx, fit(ctx, c.sub, maxW, 11.5 * s), tx, iy + ts * 0.75, 11.5 * s, T.textDim, { align: alignRight ? 'right' : 'left', baseline: 'middle' });
+  if (badgeN > 0) badge(ctx, alignRight ? r.x + 16 : r.x + r.w - 16, r.y + 14, badgeN);
+}
+
+export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, info: HomeInfo): void {
+  const H = homeLayout(w, h, info.party);
+  const s = H.s;
+  const cards = homeCards(info);
+  cards.left.forEach((c, i) => drawCard(ctx, H.left[i], c, info.badges[c.key] ?? 0, s, false));
+  cards.right.forEach((c, i) => drawCard(ctx, H.right[i], c, info.badges[c.key] ?? 0, s, true));
+  // 가운데: 내 영웅
+  const C = H.center;
+  const cls = CLASSES[info.classId];
+  const nameS = (UI.compact ? 22 : 30) * s;
+  const below = UI.compact ? 96 : 150 * s;
+  const fs = Math.max(64, Math.min(UI.compact ? 130 : 200 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0)));
+  const fx = C.x + (C.w - fs) / 2;
+  const fy = C.y + (UI.compact ? 2 : 6 * s);
+  // 발밑 빛
+  const glow = ctx.createRadialGradient(C.x + C.w / 2, fy + fs * 0.6, fs * 0.1, C.x + C.w / 2, fy + fs * 0.6, fs * 1.1);
+  glow.addColorStop(0, 'rgba(224,160,80,0.22)');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(C.x, fy - fs * 0.3, C.w, fs * 1.9);
+  const fr = { x: fx, y: fy, w: fs, h: fs };
+  drawFaceFrame(ctx, fr, 1, 1, info.now);
+  drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now });
+  let y = fy + fs + 10 * s;
+  txt(ctx, cls.name, C.x + C.w / 2, y, nameS, cls.color, { align: 'center', bold: true, title: true, shadow: true });
+  y += nameS + 8 * s;
+  txt(ctx, fit(ctx, `체력 ${info.hp} · 받는 피해 -${info.armorPct}% · 장비 코스트 ${info.equipCost}`, C.w - 10, 12.5 * s), C.x + C.w / 2, y, 12.5 * s, T.textSub, { align: 'center' });
+  y += 20 * s;
+  txt(ctx, fit(ctx, `탈출 ${info.escapes}/${info.runs}판 · 결투 ${info.duelRating}점`, C.w - 10, 11.5 * s), C.x + C.w / 2, y, 11.5 * s, T.textDim, { align: 'center' });
+  y += 22 * s;
+  // 파티 줄
+  const p = info.party;
+  if (p !== null && y + 30 * s < (H.solo ?? H.enter).y) {
+    const n = p.members.length;
+    const pw = Math.min(C.w - 10, n * (UI.compact ? 72 : 96 * s));
+    const each = pw / n;
+    p.members.forEach((m, i) => {
+      const px = C.x + (C.w - pw) / 2 + i * each + each / 2;
+      dot(ctx, px - each * 0.32, y + 8 * s, 3.5 * s, m.linked ? '#6fd05a' : '#8a7a5a');
+      txt(ctx, fit(ctx, `${m.leader ? '♛' : ''}${m.name}`, each * 0.62, 11 * s, true), px - each * 0.22, y + 2 * s, 11 * s, m.me ? T.goldHi : T.text, { bold: true });
+      txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', px - each * 0.22, y + 16 * s, 9.5 * s, m.leader ? T.gold : m.ready ? T.ok : T.textFaint);
+    });
+  }
+  // 입장 버튼
+  const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
+  ctx.save();
+  ctx.globalAlpha = 0.14 + 0.2 * pulse;
+  ctx.fillStyle = T.gold;
+  roundRect(ctx, H.enter.x - 5, H.enter.y - 5, H.enter.w + 10, H.enter.h + 10, 8);
+  ctx.fill();
+  ctx.restore();
+  let label = '던전 입장  ▶';
+  let sub: string | undefined;
+  if (p !== null && p.amLeader) {
+    const ready = p.members.filter((m) => !m.leader && m.ready && m.linked).length;
+    label = ready > 0 ? `파티와 입장 (${ready + 1}명)  ▶` : '던전 입장  ▶';
+    sub = ready > 0 ? '준비하고 연결된 파티원이 함께 들어간다' : p.members.length > 1 ? '준비한 파티원이 없다: 혼자 입장' : undefined;
+  } else if (p !== null) {
+    const me = p.members.find((m) => m.me);
+    label = me?.ready === true ? '준비 완료 (취소하려면 누르기)' : '준비';
+    sub = me?.linked === true ? '방장이 입장하면 함께 들어간다' : '방장과 연결 중…';
+  }
+  button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 17 : 20, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
+  if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
+}
+
+export type HomeHit = { kind: 'card'; key: LobbyTab | 'party' } | { kind: 'enter' } | { kind: 'solo' } | null;
+
+export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: number, y: number): HomeHit {
+  const H = homeLayout(w, h, info.party);
+  const keysL: (LobbyTab | 'party')[] = ['class', 'gear', 'party'];
+  const keysR: LobbyTab[] = ['merchant', 'trade', 'social'];
+  for (let i = 0; i < 3; i++) {
+    if (inRect(H.left[i], x, y)) return { kind: 'card', key: keysL[i] };
+    if (inRect(H.right[i], x, y)) return { kind: 'card', key: keysR[i] };
+  }
+  if (inRect(H.enter, x, y)) return { kind: 'enter' };
+  if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
+  return null;
+}
+
+// ---- 옵션 ------------------------------------------------------------------
+
+export interface OptionsInfo {
+  latencyMs: number;
+  vibrate: boolean;
+  touch: boolean;
+  signedIn: boolean;
+  account: string;
+  classId: ClassId;
+}
+
+export type OptionsHit = 'latMinus' | 'latPlus' | 'vibrate' | 'login' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+
+interface OL {
+  s: number;
+  cols: Rect[];
+  rows: Record<Exclude<OptionsHit, null>, Rect>;
+}
+
+function optionsLayout(w: number, h: number): OL {
+  const L = lobbyLayout(w, h);
+  const s = UI.compact ? 1 : L.s;
+  const pad = UI.compact ? 8 : 18 * s;
+  const top = L.top + (UI.compact ? 8 : 18 * s);
+  const gap = UI.compact ? 8 : 14 * s;
+  const cw = (w - pad * 2 - gap * 2) / 3;
+  const ch = Math.min(h - pad - top, UI.compact ? 320 : 360 * s);
+  const cols = [0, 1, 2].map((i) => ({ x: pad + i * (cw + gap), y: top, w: cw, h: ch }));
+  const bh = UI.compact ? MIN_TOUCH : 40 * s;
+  const y0 = (c: Rect, k: number): number => c.y + (UI.compact ? 46 : 54 * s) + k * (bh + (UI.compact ? 30 : 36 * s));
+  const full = (c: Rect, k: number): Rect => ({ x: c.x + 14, y: y0(c, k), w: c.w - 28, h: bh });
+  const c0 = cols[0];
+  const small = UI.compact ? MIN_TOUCH + 4 : 46 * s;
+  const latY = y0(c0, 1);
+  return {
+    s,
+    cols,
+    rows: {
+      vibrate: full(c0, 0),
+      latMinus: { x: c0.x + 14, y: latY, w: small, h: bh },
+      latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh },
+      login: full(cols[1], 0),
+      resetClass: full(cols[2], 0),
+      resetAll: full(cols[2], 1),
+      withdraw: full(cols[2], 2),
+    },
+  };
+}
+
+export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number, info: OptionsInfo): void {
+  const O = optionsLayout(w, h);
+  const s = O.s;
+  const R = O.rows;
+  const note = (r: Rect, str: string, color: string = T.textDim): void => txt(ctx, fit(ctx, str, r.w, 11 * s), r.x, r.y + r.h + 7 * s, 11 * s, color);
+  panel(ctx, O.cols[0], { title: '조작', s });
+  button(ctx, R.vibrate, info.touch ? (info.vibrate ? '진동 켜짐' : '진동 꺼짐') : '진동 (휴대폰 전용)', { s, active: info.vibrate && info.touch, disabled: !info.touch });
+  note(R.vibrate, info.touch ? '누를 때·성공·실패에 짧게 (안드로이드)' : 'PC에서는 진동이 없다');
+  button(ctx, R.latMinus, '−', { s });
+  button(ctx, R.latPlus, '+', { s });
+  txt(ctx, `${info.latencyMs}ms`, (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h / 2 - 7 * s, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
+  txt(ctx, '입력 지연 보정', (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h / 2 + 11 * s, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
+  note(R.latMinus, '판정이 늦게 느껴지면 + (터치는 보통 30~80ms)');
+
+  panel(ctx, O.cols[1], { title: '계정', s });
+  button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
+  note(R.login, info.signedIn ? `${info.account} 계정으로 저장 중` : '로그인하면 기록이 계정에 저장된다');
+  const c1 = O.cols[1];
+  const lines = ['로그인하면 창고·장비·골드·상인·결투 기록이', '계정(Firebase)에 저장되어 다른 기기에서', '이어서 할 수 있다. 로그인하지 않으면', '이 브라우저에만 저장된다.'];
+  lines.forEach((ln, i) => txt(ctx, fit(ctx, ln, c1.w - 28, 11 * s), c1.x + 14, R.login.y + R.login.h + 34 * s + i * 17 * s, 11 * s, T.textFaint));
+
+  panel(ctx, O.cols[2], { title: '초기화', s, accent: 'rgba(224,98,74,0.7)' });
+  button(ctx, R.resetClass, `${CLASSES[info.classId].name} 초기화`, { s });
+  note(R.resetClass, '이 직업 장비를 기본으로 · 끼던 장비는 창고로');
+  button(ctx, R.resetAll, '모든 기록 초기화', { s, kind: 'danger' });
+  note(R.resetAll, '창고·장비·골드·상인·전적 전부 (되돌릴 수 없음)', '#ff9a8a');
+  button(ctx, R.withdraw, '회원 탈퇴', { s, kind: 'danger', disabled: !info.signedIn });
+  note(R.withdraw, info.signedIn ? '계정과 서버 기록을 지운다 (되돌릴 수 없음)' : '로그인했을 때만', info.signedIn ? '#ff9a8a' : T.textFaint);
+}
+
+export function hitOptions(w: number, h: number, info: Pick<OptionsInfo, 'touch' | 'signedIn'>, x: number, y: number): OptionsHit {
+  const O = optionsLayout(w, h);
+  for (const [k, r] of Object.entries(O.rows) as [Exclude<OptionsHit, null>, Rect][]) {
+    if (!inRect(r, x, y)) continue;
+    if (k === 'vibrate' && !info.touch) return null;
+    if (k === 'withdraw' && !info.signedIn) return null;
+    return k;
+  }
+  return null;
+}
+
 // ---- 직업 탭 ----------------------------------------------------------------
 
 export interface ClassTabInfo {
-  /** 스킬체크 입력 지연 보정 (ms) */
-  latencyMs: number;
-  /** 휴대폰 진동 */
-  vibrate: boolean;
   /** 실제 시각 (얼굴 애니메이션) */
   now: number;
   selected: ClassId;
@@ -166,61 +533,29 @@ export interface ClassTabInfo {
   escapes: number;
 }
 
-interface ClassLayout {
-  cards: Rect[];
-  bar: Rect;
-  reset: Rect;
-  latMinus: Rect;
-  latPlus: Rect;
-  vibrate: Rect | null;
-}
-
-function classLayout(w: number, h: number): ClassLayout {
+function classCards(w: number, h: number): Rect[] {
   const L = lobbyLayout(w, h);
   const s = L.s;
   if (UI.compact) {
     const pad = 8;
     const cw = Math.min(380, (w - pad * 3) / 2);
     const y = L.top + 30;
-    const barH = MIN_TOUCH + 10;
-    const ch = h - y - pad * 2 - barH;
+    const ch = h - y - pad * 2;
     const x0 = (w - cw * 2 - pad) / 2;
-    const bar = { x: pad, y: h - pad - barH, w: w - pad * 2, h: barH };
-    const by = bar.y + 5;
-    const lx = bar.x + 110;
-    return {
-      cards: [
-        { x: x0, y, w: cw, h: ch },
-        { x: x0 + cw + pad, y, w: cw, h: ch },
-      ],
-      bar,
-      reset: { x: bar.x + bar.w - 6 - 112, y: by, w: 112, h: MIN_TOUCH },
-      latMinus: { x: lx, y: by, w: MIN_TOUCH + 4, h: MIN_TOUCH },
-      latPlus: { x: lx + MIN_TOUCH + 4 + 70, y: by, w: MIN_TOUCH + 4, h: MIN_TOUCH },
-      vibrate: UI.touch ? { x: lx + (MIN_TOUCH + 4) * 2 + 70 + 12, y: by, w: 104, h: MIN_TOUCH } : null,
-    };
+    return [
+      { x: x0, y, w: cw, h: ch },
+      { x: x0 + cw + pad, y, w: cw, h: ch },
+    ];
   }
-  const barH = 50 * s;
-  const bar = { x: 14 * s, y: h - 12 * s - barH, w: w - 28 * s, h: barH };
-  const bh = 34 * s;
-  const by = bar.y + (barH - bh) / 2;
   const cw = Math.min(380 * s, w * 0.43);
-  const ch = Math.min(350 * s, bar.y - L.top - 110 * s);
+  const ch = Math.min(380 * s, h - L.top - 150 * s);
   const gap = 28 * s;
   const x0 = (w - cw * 2 - gap) / 2;
   const y = L.top + 76 * s;
-  const lx = bar.x + 150 * s;
-  return {
-    cards: [
-      { x: x0, y, w: cw, h: ch },
-      { x: x0 + cw + gap, y, w: cw, h: ch },
-    ],
-    bar,
-    reset: { x: bar.x + bar.w - 10 * s - 130 * s, y: by, w: 130 * s, h: bh },
-    latMinus: { x: lx, y: by, w: 44 * s, h: bh },
-    latPlus: { x: lx + 44 * s + 78 * s, y: by, w: 44 * s, h: bh },
-    vibrate: UI.touch ? { x: lx + 44 * s * 2 + 78 * s + 190 * s, y: by, w: 120 * s, h: bh } : null,
-  };
+  return [
+    { x: x0, y, w: cw, h: ch },
+    { x: x0 + cw + gap, y, w: cw, h: ch },
+  ];
 }
 
 function valueOf(items: readonly Item[]): number {
@@ -230,7 +565,7 @@ function valueOf(items: readonly Item[]): number {
 export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number, info: ClassTabInfo): void {
   const L = lobbyLayout(w, h);
   const s = L.s;
-  const C = classLayout(w, h);
+  const cards = classCards(w, h);
   const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`;
   if (UI.compact) {
     txt(ctx, fit(ctx, summary, w - 20, 13), w / 2, L.top + 7, 13, T.textSub, { align: 'center' });
@@ -240,7 +575,7 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
     txt(ctx, summary, w / 2, L.top + 54 * s, 12 * s, T.textDim, { align: 'center' });
   }
   CLASS_IDS.forEach((id, i) => {
-    const r = C.cards[i];
+    const r = cards[i];
     const cls = CLASSES[id];
     const on = id === info.selected;
     if (!PLAYABLE_CLASSES.includes(id)) {
@@ -254,7 +589,6 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
     }
     const hov = hot(r);
     panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? cls.color : hov ? 'rgba(201,160,82,0.75)' : undefined, glow: on });
-    // 오른쪽 아래 얼굴
     const fs = Math.min(UI.compact ? 64 : 96 * s, r.h * 0.42);
     const fr = { x: r.x + r.w - fs - 12, y: r.y + r.h - fs - 12, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, info.now);
@@ -285,28 +619,14 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
       .join(' / ');
     txt(ctx, fit(ctx, `기본 무기: ${weapons}`, fr.x - x - 8, 12 * s), x, y, 12 * s, T.textFaint);
   });
-  if (!UI.compact) txt(ctx, '직업을 바꿔도 창고와 안전 주머니는 같이 씁니다 · 장비는 직업마다 따로 저장됩니다', w / 2, C.cards[0].y + C.cards[0].h + 16 * s, 12 * s, T.textDim, { align: 'center' });
-  // 아래 설정 띠: 입력 지연 보정 · 진동 · 기록 초기화
-  panel(ctx, C.bar, { corners: false });
-  const mid = C.latMinus.y + C.latMinus.h / 2;
-  txt(ctx, UI.compact ? '입력 지연' : '입력 지연 보정', C.latMinus.x - 10, mid, 13 * s, T.textSub, { align: 'right', bold: true, baseline: 'middle' });
-  button(ctx, C.latMinus, '−', { s });
-  button(ctx, C.latPlus, '+', { s });
-  txt(ctx, `${info.latencyMs}ms`, (C.latMinus.x + C.latMinus.w + C.latPlus.x) / 2, mid, 15 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
-  if (!UI.compact) txt(ctx, '판정이 늦게 느껴지면 +', C.latPlus.x + C.latPlus.w + 10, mid, 12 * s, T.textDim, { baseline: 'middle' });
-  if (C.vibrate !== null) button(ctx, C.vibrate, info.vibrate ? '진동 켜짐' : '진동 꺼짐', { s, active: info.vibrate });
-  button(ctx, C.reset, '기록 초기화', { s, kind: 'danger' });
+  if (!UI.compact) txt(ctx, '직업을 바꿔도 창고와 안전 주머니는 같이 씁니다 · 장비는 직업마다 따로 저장됩니다 · 설정은 오른쪽 위 ⚙', w / 2, cards[0].y + cards[0].h + 16 * s, 12 * s, T.textDim, { align: 'center' });
 }
 
-export type ClassHit = { kind: 'class'; id: ClassId } | { kind: 'reset' } | { kind: 'latency'; delta: number } | { kind: 'vibrate' } | null;
+export type ClassHit = { kind: 'class'; id: ClassId } | null;
 
 export function hitClassTab(w: number, h: number, x: number, y: number): ClassHit {
-  const C = classLayout(w, h);
-  if (inRect(C.reset, x, y)) return { kind: 'reset' };
-  if (inRect(C.latMinus, x, y)) return { kind: 'latency', delta: -10 };
-  if (inRect(C.latPlus, x, y)) return { kind: 'latency', delta: 10 };
-  if (C.vibrate !== null && inRect(C.vibrate, x, y)) return { kind: 'vibrate' };
-  for (let i = 0; i < CLASS_IDS.length; i++) if (inRect(C.cards[i], x, y) && PLAYABLE_CLASSES.includes(CLASS_IDS[i])) return { kind: 'class', id: CLASS_IDS[i] };
+  const cards = classCards(w, h);
+  for (let i = 0; i < CLASS_IDS.length; i++) if (inRect(cards[i], x, y) && PLAYABLE_CLASSES.includes(CLASS_IDS[i])) return { kind: 'class', id: CLASS_IDS[i] };
   return null;
 }
 

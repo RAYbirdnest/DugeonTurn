@@ -36,7 +36,8 @@ import { cleanLoadout } from '../profile';
 import { PLAYABLE_CLASSES, type ClassId } from '../sim/data';
 import type { EquipSlot, Item } from '../sim/types';
 
-import { CHAT_MAX, ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type Party, type SocialState } from './socialTypes';
+import { guestLink, hostLink } from './p2p';
+import { CHAT_MAX, ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type NetHandlers, type NetLink, type Party, type SocialState } from './socialTypes';
 
 export type { ChatChannel, ChatMsg, Friend, Party, SocialState };
 export { CHAT_MAX, ONLINE_MS, PARTY_MAX };
@@ -61,6 +62,8 @@ export interface SocialApi {
   leaveParty(): Promise<void>;
   setReady(on: boolean): Promise<void>;
   kick(uid: string): Promise<void>;
+  /** 파티 플레이 연결: 방장은 파티원 전부와, 파티원은 방장과 (지금 파티 기준) */
+  link(h: NetHandlers): NetLink | null;
 }
 
 function millis(v: unknown): number {
@@ -105,6 +108,8 @@ export interface SocialHandle {
   api: SocialApi;
   start(uid: string, name: string, code: string): void;
   stop(): void;
+  /** 회원 탈퇴: 친구 관계·파티·받은 편지함을 지운다 */
+  wipe(): Promise<void>;
 }
 
 export function createSocial(db: Firestore, onChange: (s: SocialState) => void, onError: (msg: string) => void, fail: (e: unknown) => never): SocialHandle {
@@ -462,8 +467,18 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     async inviteParty(uid) {
       const u = user();
       const p = st.party;
-      if (p === null) throw new Error('먼저 파티를 만드세요');
-      if (p.leader !== u.uid) throw new Error('파티장만 초대할 수 있다');
+      // 파티가 없으면 초대한 사람이 방장인 파티를 새로 만든다
+      if (p === null) {
+        try {
+          const ref = doc(collection(db, 'parties'));
+          await setDoc(ref, { leader: u.uid, members: [u.uid], names: { [u.uid]: u.name }, ready: { [u.uid]: false }, invites: [], at: serverTimestamp() });
+          await updateDoc(ref, { invites: arrayUnion(uid) });
+        } catch (e) {
+          fail(e);
+        }
+        return;
+      }
+      if (p.leader !== u.uid) throw new Error('방장만 초대할 수 있다');
       if (p.members.includes(uid)) throw new Error('이미 파티원이다');
       if (p.members.length + p.invites.length >= PARTY_MAX) throw new Error(`파티는 최대 ${PARTY_MAX}명이다 (초대 중인 사람 포함)`);
       try {
@@ -518,6 +533,14 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
       }
     },
 
+    link(h) {
+      const u = user();
+      const p = st.party;
+      if (p === null || p.members.length < 2) return null;
+      if (p.leader === u.uid) return hostLink(db, p.id, (uid) => st.party?.members.includes(uid) === true && uid !== u.uid, h);
+      return guestLink(db, p.id, u.uid, p.leader, h);
+    },
+
     async kick(uid) {
       const u = user();
       const p = st.party;
@@ -530,5 +553,22 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     },
   };
 
-  return { api, start, stop };
+  async function wipe(): Promise<void> {
+    const u = user();
+    await api.leaveParty().catch(() => undefined);
+    const b = writeBatch(db);
+    let n = 0;
+    for (const f of st.friends) {
+      b.delete(doc(db, 'friends', f.id));
+      n++;
+    }
+    const inbox = await getDocs(query(collection(db, 'users', u.uid, 'inbox'), limit(400)));
+    inbox.forEach((d) => {
+      if (n < 450) b.delete(d.ref);
+      n++;
+    });
+    await b.commit();
+  }
+
+  return { api, start, stop, wipe };
 }

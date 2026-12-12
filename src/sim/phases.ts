@@ -65,8 +65,15 @@ export function firstExitTick(state: GameState): number {
   return -1;
 }
 
-/** 매 틱 (탐험·전투 공통) */
+/** 매 틱 (탐험·전투 공통): 판 전체(페이즈·탈출구) + 지금 영웅(붕괴 피해) */
 export function stepPhases(state: GameState): void {
+  stepPhasesWorld(state);
+  if (phaseOf(state) === 'dead') return;
+  stepPhasesHero(state);
+}
+
+/** 판 전체: 경고, 페이즈 넘김(방 붕괴·탈출구 닫기), 탈출구 열기. 파티 플레이에서는 한 틱에 한 번 */
+export function stepPhasesWorld(state: GameState): void {
   const remaining = state.phaseEndTick - state.tick;
   if (remaining === COLLAPSE_WARN_TICKS) {
     if (isLastPhase(state)) {
@@ -76,13 +83,35 @@ export function stepPhases(state: GameState): void {
       if (names.length > 0) log(state, 'collapse', `30초 뒤 붕괴: ${names.join(', ')}`);
     }
   }
-  if (remaining <= 0) advancePhase(state);
-  if (phaseOf(state) === 'dead') return;
+  if (remaining <= 0 && !state.collapsedAll) advancePhase(state);
+  if (state.collapsedAll) {
+    // 혼자 하는 판은 바로 사망 처리 (파티는 영웅마다 stepPhasesHero에서)
+    if (state.party === null) stepPhasesHero(state);
+    return;
+  }
   if (state.nextExitTick >= 0 && state.tick >= state.nextExitTick) {
     state.nextExitTick = -1;
     spawnExits(state);
   }
+}
 
+/** 지금 영웅: 닫힌 탈출구의 충전 취소, 무너진 곳 피해, 완전 붕괴 시 사망 */
+export function stepPhasesHero(state: GameState): void {
+  if (phaseOf(state) === 'dead' || phaseOf(state) === 'escaped') return;
+  if (state.collapsedAll) {
+    state.phase = 'dead';
+    state.endReason = '던전이 완전히 무너졌다';
+    log(state, 'dead', '던전이 완전히 무너졌다… 모든 장비를 잃었다');
+    return;
+  }
+  if (state.extract !== null) {
+    const ex = state.exits.find((e) => e.id === state.extract?.exitId);
+    if (ex === undefined || !ex.open) {
+      state.extract = null;
+      log(state, 'extract', '탈출구가 닫혔다: 탈출 준비 취소');
+    }
+  }
+  if (phaseOf(state) === 'downed') return;
   const h = state.hero;
   if (isCollapsedAt(state, h.x, h.y) && state.tick % COLLAPSE_DAMAGE_INTERVAL === 0) {
     const dmg = Math.max(1, pct(h.maxHp, COLLAPSE_DAMAGE_PCT));
@@ -93,17 +122,8 @@ export function stepPhases(state: GameState): void {
 
 function advancePhase(state: GameState): void {
   for (const e of state.exits) if (e.open && e.phaseIdx === state.phaseIdx) e.open = false;
-  if (state.extract !== null) {
-    const ex = state.exits.find((e) => e.id === state.extract?.exitId);
-    if (ex === undefined || !ex.open) {
-      state.extract = null;
-      log(state, 'extract', '탈출구가 닫혔다: 탈출 준비 취소');
-    }
-  }
   if (isLastPhase(state)) {
-    state.phase = 'dead';
-    state.endReason = '던전이 완전히 무너졌다';
-    log(state, 'dead', '던전이 완전히 무너졌다… 모든 장비를 잃었다');
+    state.collapsedAll = true;
     return;
   }
   const falling = state.rooms.filter((r) => r.collapseNext);

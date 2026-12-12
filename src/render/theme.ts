@@ -512,8 +512,8 @@ export interface BtnOpts {
   title?: boolean;
 }
 
-/** 물결: 이 버튼 안에서 누른 것만, 버튼 모양 안에 퍼진다 */
-function ripplesIn(ctx: CanvasRenderingContext2D, r: Rect, rad: number): void {
+/** 물결: 이 버튼 안에서 누른 것만, 버튼 모양 안에 퍼진다 (직접 그린 카드에도 쓸 수 있다) */
+export function ripplesIn(ctx: CanvasRenderingContext2D, r: Rect, rad: number): void {
   for (const rp of ripples) {
     if (!inRect(r, rp.x, rp.y)) continue;
     const p = (now - rp.t) / RIPPLE_MS;

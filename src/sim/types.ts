@@ -192,6 +192,8 @@ export interface Monster {
   /** 시전 중인 대응 창 id, 없으면 -1 */
   castingCheckId: number;
   backstepCd: number;
+  /** 파티 플레이: 이 몬스터와 싸우는 영웅 칸 번호 (-1이면 아무와도 싸우지 않음) */
+  engaged: number;
 }
 
 /** 적 스킬 하나에 대한 대응 창 (스킬체크) */
@@ -222,7 +224,7 @@ export interface Encounter {
 }
 
 /** lobby: 입장 전 준비 (창고·장비 정리, 시간이 흐르지 않음) */
-export type Phase = 'lobby' | 'explore' | 'combat' | 'escaped' | 'dead';
+export type Phase = 'lobby' | 'explore' | 'combat' | 'escaped' | 'dead' | 'downed';
 
 export type EventType =
   | 'info'
@@ -250,7 +252,11 @@ export type EventType =
   | 'exit'
   | 'extract'
   | 'escaped'
-  | 'dead';
+  | 'dead'
+  /** 파티: 쓰러짐 · 살아남 · 파티원 소식 */
+  | 'downed'
+  | 'revived'
+  | 'party';
 
 /** 전투 연출용 정보 (화면이 피해 숫자·번쩍임·기술 이름을 띄운다) */
 export interface CombatFx {
@@ -329,4 +335,57 @@ export interface GameState {
   endReason: string;
   /** 이번 판에 처치한 몬스터 수 (탈출하면 상인 처치 퀘스트에 반영) */
   kills: Partial<Record<MonsterKind, number>>;
+
+  /** 파티 플레이: 영웅별 칸 (혼자면 null). 위의 hero·phase·encounter·가방 등은 지금 불러온 칸(me)의 것이다 */
+  party: PartySlot[] | null;
+  /** 지금 불러온 칸 번호 (혼자면 0) */
+  me: number;
+  /** 마지막 페이즈가 끝나 던전이 완전히 무너졌다 (남은 영웅은 모두 사망) */
+  collapsedAll: boolean;
+  /** 파티원 기기: 방장이 보내 준 다른 파티원 모습 (방장 기기는 party에서 만든다) */
+  mates: MateView[] | null;
+}
+
+/** 화면에 그릴 다른 파티원 */
+export interface MateView {
+  uid: string;
+  name: string;
+  classId: ClassId;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  phase: Phase;
+  downTicks: number;
+  revive: number;
+  sprint: boolean;
+  gone: boolean;
+}
+
+/** 파티 플레이에서 영웅 한 명의 몫 (방장 기기의 sim이 모두 들고 돌린다) */
+export interface PartySlot {
+  uid: string;
+  name: string;
+  hero: Hero;
+  /** downed: 쓰러져서 파티원이 살려 주기를 기다리는 중 */
+  phase: Phase;
+  encounter: Encounter | null;
+  bag: GridEntry[];
+  pocket: GridEntry[];
+  equipment: Record<EquipSlot, Item | null>;
+  extract: Extraction | null;
+  kills: Partial<Record<MonsterKind, number>>;
+  endReason: string;
+  currentRoom: number;
+  /** 쓰러진 뒤 남은 틱 (0이 되면 사망) */
+  downTicks: number;
+  /** 살리는 진행 틱 */
+  revive: number;
+  /** 연결이 끊긴 파티원 */
+  gone: boolean;
+  /** 직전 틱 위치 (살리는 사람이 가만히 있는지) */
+  lastX: number;
+  lastY: number;
+  /** 이번 틱에 이 칸에서 생긴 이벤트 */
+  events: GameEvent[];
 }

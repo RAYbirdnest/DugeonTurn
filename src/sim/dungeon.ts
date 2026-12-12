@@ -43,6 +43,7 @@ export function createMonster(id: number, kind: MonsterKind, x: number, y: numbe
     skillCds: def.skills.map(() => 0),
     castingCheckId: -1,
     backstepCd: 0,
+    engaged: -1,
   };
 }
 

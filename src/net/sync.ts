@@ -1,0 +1,167 @@
+// 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
+// 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
+import { mateViews } from '../sim/party';
+import type { GameEvent, GameState } from '../sim/types';
+
+/** 보내지 않는 칸: 파티 정보(방장만), 내 창고(파티원 것), 이번 틱 이벤트(따로 보냄), 난수 */
+const SKIP = new Set(['party', 'stashLeft', 'events', 'rng', 'lootRng', 'rival', 'mates']);
+/** 원소마다 따로 비교하는 목록 */
+const LISTS = new Set(['monsters', 'containers', 'rooms']);
+/** 칸마다 비교하는 숫자 배열 */
+const ARRS = new Set(['tiles', 'roomOf', 'explored', 'collapsed']);
+
+type Typed = Uint8Array | Int16Array;
+
+export interface ViewCache {
+  fields: Map<string, string>;
+  lists: Map<string, string[]>;
+  arrs: Map<string, Typed>;
+}
+
+export interface ListDelta {
+  n: number;
+  /** [번호, 값] */
+  c: [number, unknown][];
+}
+
+export interface ArrDelta {
+  /** 통째로 (base64) */
+  full?: string;
+  kind?: 'u8' | 'i16';
+  /** 바뀐 칸만: [번호, 값, 번호, 값, …] */
+  p?: number[];
+}
+
+export interface ViewDelta {
+  f?: Record<string, unknown>;
+  l?: Record<string, ListDelta>;
+  a?: Record<string, ArrDelta>;
+}
+
+export function newCache(): ViewCache {
+  return { fields: new Map(), lists: new Map(), arrs: new Map() };
+}
+
+function b64(a: Typed): string {
+  const u8 = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function unb64(s: string, kind: 'u8' | 'i16'): Typed {
+  const bin = atob(s);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return kind === 'u8' ? u8 : new Int16Array(u8.buffer);
+}
+
+/**
+ * 지금 불러온 칸(state.me)이 보는 판에서 지난번 보낸 것과 달라진 부분. 바뀐 게 없으면 null.
+ * 처음(빈 cache)이면 판 전체가 나온다.
+ */
+export function diffView(state: GameState, cache: ViewCache, extra: Record<string, unknown>): ViewDelta | null {
+  const d: ViewDelta = {};
+  let any = false;
+  const rec = state as unknown as Record<string, unknown>;
+  const fields: Record<string, unknown> = { ...extra, mates: mateViews(state) };
+  for (const k of Object.keys(rec)) {
+    if (SKIP.has(k) || LISTS.has(k) || ARRS.has(k)) continue;
+    fields[k] = rec[k];
+  }
+  for (const [k, v] of Object.entries(fields)) {
+    const s = JSON.stringify(v ?? null);
+    if (cache.fields.get(k) === s) continue;
+    cache.fields.set(k, s);
+    (d.f ??= {})[k] = v ?? null;
+    any = true;
+  }
+  for (const k of LISTS) {
+    const list = rec[k] as unknown[];
+    const prev = cache.lists.get(k) ?? [];
+    const next: string[] = new Array<string>(list.length);
+    const c: [number, unknown][] = [];
+    for (let i = 0; i < list.length; i++) {
+      const s = JSON.stringify(list[i]);
+      next[i] = s;
+      if (prev[i] !== s) c.push([i, list[i]]);
+    }
+    if (c.length > 0 || prev.length !== list.length) {
+      (d.l ??= {})[k] = { n: list.length, c };
+      any = true;
+    }
+    cache.lists.set(k, next);
+  }
+  for (const k of ARRS) {
+    const a = rec[k] as Typed;
+    const prev = cache.arrs.get(k);
+    const kind = a instanceof Int16Array ? 'i16' : 'u8';
+    if (prev === undefined || prev.length !== a.length) {
+      (d.a ??= {})[k] = { full: b64(a), kind };
+      cache.arrs.set(k, a.slice());
+      any = true;
+      continue;
+    }
+    const p: number[] = [];
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== prev[i]) {
+        p.push(i, a[i]);
+        prev[i] = a[i];
+      }
+    }
+    if (p.length > 0) {
+      (d.a ??= {})[k] = p.length > a.length / 2 ? { full: b64(a), kind } : { p };
+      any = true;
+    }
+  }
+  return any ? d : null;
+}
+
+/** 받은 조각을 state에 덮어쓴다 (처음에는 빈 객체에 판 전체) */
+export function applyView(state: GameState, d: ViewDelta): void {
+  const rec = state as unknown as Record<string, unknown>;
+  if (d.f !== undefined) for (const [k, v] of Object.entries(d.f)) rec[k] = v;
+  if (d.l !== undefined) {
+    for (const [k, ld] of Object.entries(d.l)) {
+      const list = ((rec[k] as unknown[] | undefined) ?? []).slice(0, ld.n);
+      for (const [i, v] of ld.c) list[i] = v;
+      rec[k] = list;
+    }
+  }
+  if (d.a !== undefined) {
+    for (const [k, ad] of Object.entries(d.a)) {
+      if (ad.full !== undefined) rec[k] = unb64(ad.full, ad.kind ?? 'u8');
+      else if (ad.p !== undefined) {
+        const a = rec[k] as Typed;
+        for (let i = 0; i < ad.p.length; i += 2) a[ad.p[i]] = ad.p[i + 1];
+      }
+    }
+  }
+}
+
+// ---- 주고받는 말 ----------------------------------------------------------------
+
+import type { ClassId } from '../sim/data';
+import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
+
+/** 파티원 → 방장 */
+export type GuestMsg =
+  | { t: 'join'; run: string; name: string; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
+  | { t: 'nojoin'; run: string; why: string }
+  | { t: 'cmd'; c: Exclude<Cmd, null> }
+  | { t: 'dir'; d: Dir | null }
+  | { t: 'leave' };
+
+/** 방장 → 파티원 */
+export type HostMsg =
+  | { t: 'prep'; run: string }
+  | { t: 'start'; run: string; v: ViewDelta }
+  | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
+  | { t: 'cancel'; why: string }
+  | { t: 'end'; why: string };
+
+/** 파티원 칸의 쓰러짐 정보 (보는 판에 덧붙여 보낸다) */
+export interface SlotExtra {
+  downTicks: number;
+  revive: number;
+}

@@ -121,7 +121,7 @@ export function tickHeroCooldowns(h: Hero): void {
 export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambush: boolean): void {
   const h = state.hero;
   const followers = state.monsters
-    .filter((m) => m.alive && m.active && m.regroup === 0 && m.id !== leader.id && manhattan(m.x, m.y, h.x, h.y) <= FOLLOWER_RANGE)
+    .filter((m) => m.alive && m.active && m.regroup === 0 && m.id !== leader.id && (m.engaged < 0 || m.engaged === state.me) && manhattan(m.x, m.y, h.x, h.y) <= FOLLOWER_RANGE)
     .sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
   const distance = ambush ? 1 : clamp(tileDistance, 1, MAX_DISTANCE);
   state.phase = 'combat';
@@ -136,6 +136,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   for (const m of [leader, ...followers]) {
     m.combatGauge = 0;
     m.castingCheckId = -1;
+    m.engaged = state.me;
   }
   // 원거리 무기는 선공권 (기습당하면 몬스터가 선공)
   const firstStrike = !ambush && currentWeapon(h).ranged;
@@ -165,7 +166,8 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   resolveChecks(state, enc);
   if (!inCombat(state)) return;
   // 전투 중에도 시간은 흐른다: 전투에 끼지 않은 몬스터는 계속 다가오고, 가까워지면 증원으로 합류
-  stepWorldMonsters(state, new Set([enc.leaderId, ...enc.followerIds]));
+  // (파티 플레이에서는 몬스터 이동을 판 전체에서 한 번만 돌린다)
+  if (state.party === null) stepWorldMonsters(state, new Set([enc.leaderId, ...enc.followerIds]));
   joinReinforcements(state, enc);
 }
 
@@ -323,6 +325,7 @@ function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number
 function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.hp = 0;
   m.alive = false;
+  m.engaged = -1;
   state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
   cancelChecks(enc, m);
   log(state, 'kill', `${defOf(state, m).name} 처치`);
@@ -449,7 +452,9 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   enc.checks.sort((a, b) => a.impactTick - b.impactTick || a.id - b.id);
   const c = enc.checks[0];
   if (state.tick < c.impactTick) return;
-  if (c.grade === null && state.tick < c.impactTick + CHECK_GRACE_TICKS) return;
+  // 파티 판은 파티원 입력이 인터넷을 거쳐 오므로 조금 더 기다린다
+  const grace = state.party !== null ? CHECK_GRACE_TICKS * 2 : CHECK_GRACE_TICKS;
+  if (c.grade === null && state.tick < c.impactTick + grace) return;
   enc.checks.shift();
   const grade: Grade = c.grade ?? 'miss';
   const m = state.monsters[c.monsterId];
@@ -474,8 +479,10 @@ function joinReinforcements(state: GameState, enc: Encounter): void {
   for (const m of state.monsters) {
     if (!m.alive || !m.active || m.stun > 0 || m.regroup > 0) continue;
     if (m.id === enc.leaderId || enc.followerIds.includes(m.id)) continue;
+    if (m.engaged >= 0 && m.engaged !== state.me) continue; // 다른 파티원과 싸우는 몬스터
     if (manhattan(m.x, m.y, h.x, h.y) > REINFORCE_RANGE) continue;
     enc.followerIds.push(m.id);
+    m.engaged = state.me;
     m.combatGauge = 0;
     m.castingCheckId = -1;
     log(state, 'reinforce', `증원 합류: ${defOf(state, m).name}`);
@@ -576,10 +583,21 @@ function hurtHero(state: GameState, dmg: number): void {
 }
 
 function endEncounter(state: GameState): void {
+  const enc = state.encounter;
   state.phase = 'explore';
   state.encounter = null;
   state.hero.combatGauge = 0;
-  for (const m of state.monsters) m.castingCheckId = -1;
+  if (enc !== null) releaseMonsters(state, enc);
+}
+
+/** 전투에서 풀려난 몬스터 (전투 끝·후퇴·파티원이 쓰러짐): 시전을 멈추고 다른 상대를 찾을 수 있게 */
+export function releaseMonsters(state: GameState, enc: Encounter): void {
+  for (const id of [enc.leaderId, ...enc.followerIds]) {
+    const m = state.monsters[id];
+    if (m === undefined) continue;
+    m.castingCheckId = -1;
+    if (m.engaged === state.me) m.engaged = -1;
+  }
 }
 
 function log(state: GameState, type: EventType, text: string, extra?: { grade?: Grade; fx?: CombatFx }): void {

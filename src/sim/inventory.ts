@@ -459,6 +459,17 @@ export function openContainerHere(state: GameState): void {
   if (c.items.length > 0 || c.kind === 'chest') log(state, 'container', `${c.label}${c.items.length === 0 ? ' (비어 있다)' : ''}`);
 }
 
+/** 파티원이 끝내 쓰러진 자리: 가방과 착용 장비가 유해로 남아 다른 파티원이 챙길 수 있다 */
+export function createRemains(state: GameState, x: number, y: number, label: string, items: Item[]): void {
+  if (items.length === 0) return;
+  newContainer(state, 'corpse', x, y, label, items, true);
+}
+
+/** 발밑(로비는 창고)에 놓는다 */
+export function dropItemHere(state: GameState, item: Item): void {
+  dropToGround(state, item);
+}
+
 /** 버린 물건은 발밑 컨테이너에 쌓인다. 로비에서는 창고로 */
 function dropToGround(state: GameState, item: Item): void {
   const here = accessibleContainer(state);

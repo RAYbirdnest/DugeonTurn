@@ -17,15 +17,18 @@ service cloud.firestore {
 
     // 내 프로필: 본인만
     match /users/{uid} {
-      allow read, write: if signedIn() && me() == uid
-        && (request.method == 'get' || request.resource.data.keys().hasOnly(['profile', 'updatedAt']));
+      allow read: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid && request.resource.data.keys().hasOnly(['profile', 'updatedAt']);
+      // 회원 탈퇴
+      allow delete: if signedIn() && me() == uid;
     }
 
     // 공개 정보: 이름·거래 코드·접속 신호·결투 카드 (로그인한 사람은 누구나 읽기, 쓰기는 본인만)
     // chatAt은 채팅을 보낼 때 같은 묶음 쓰기로 지금 시각으로만 바꿀 수 있다 (도배 제한에 쓴다)
     match /players/{uid} {
       allow read: if signedIn();
-      allow write: if signedIn() && me() == uid
+      allow delete: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid
         && request.resource.data.keys().hasOnly(['name', 'code', 'updatedAt', 'seen', 'chatAt', 'duel', 'duelAt'])
         && request.resource.data.name is string && request.resource.data.name.size() <= 24
         && request.resource.data.code is string && request.resource.data.code.size() == 6
@@ -123,6 +126,25 @@ service cloud.firestore {
           && onlyMine('ready') && onlyMine('names'))
       );
       allow delete: if signedIn() && me() == resource.data.leader;
+
+      // 파티 플레이 연결 정보 (WebRTC SDP): 문서 id = 파티원 uid. 파티원이 offer를, 방장이 answer를 쓴다
+      match /rtc/{uid} {
+        function party() {
+          return get(/databases/$(database)/documents/parties/$(id)).data;
+        }
+        function sdp(v) {
+          return v is string && v.size() <= 20000;
+        }
+        allow read: if signedIn() && (me() == uid || me() == party().leader);
+        allow create, update: if signedIn() && me() == uid && me() in party().members && me() != party().leader
+          && request.resource.data.keys().hasOnly(['sid', 'offer', 'answer', 'at'])
+          && request.resource.data.sid is string && request.resource.data.sid.size() <= 16
+          && sdp(request.resource.data.offer) && request.resource.data.answer == '';
+        allow update: if signedIn() && me() == party().leader && uid in party().members
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer'])
+          && sdp(request.resource.data.answer);
+        allow delete: if signedIn() && (me() == uid || me() == party().leader);
+      }
 
       // 파티 채팅: 파티원만
       match /msgs/{mid} {

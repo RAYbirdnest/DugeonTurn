@@ -151,6 +151,8 @@ export interface MonsterDef {
   guardPct: number;
   /** 대응 난이도 0~100 (판정 창이 좁아짐) */
   difficulty: number;
+  /** 보스: 전투 화면 위쪽에 큰 체력바 (일반 몹은 머리 옆 작은 판) */
+  boss?: boolean;
   supportDamage: number;
   traits: readonly string[];
   skills: readonly MonsterSkillDef[];
@@ -235,6 +237,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 45,
     supportDamage: 8,
     traits: ['매우 빠름', '탈출을 노림', '처치 시 레어 이상 2개'],
+    boss: true,
     skills: [
       { name: '도약 베기', check: 'parry', castTicks: 16, damage: 26, cd: 90, minRange: 1, maxRange: 2, beats: 1 },
       { name: '연속 할퀴기', check: 'multi', castTicks: 18, damage: 24, cd: 110, minRange: 1, maxRange: 1, beats: 4 },
@@ -257,6 +260,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 30,
     supportDamage: 6,
     traits: ['고스트'],
+    boss: true,
     skills: [{ name: '베기', check: 'parry', castTicks: 16, damage: 18, cd: 90, minRange: 1, maxRange: 1, beats: 1 }],
   },
 };

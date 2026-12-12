@@ -13,8 +13,10 @@ import { initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence,
   getAuth,
+  deleteUser,
   getRedirectResult,
   GoogleAuthProvider,
+  reauthenticateWithPopup,
   onAuthStateChanged,
   setPersistence,
   signInWithPopup,
@@ -24,6 +26,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -124,6 +127,8 @@ export interface OnlineApi {
   cancelTrade(id: string): Promise<Profile | null>;
   /** 거래가 끝났거나 취소됐을 때 내 몫을 정리한다 (받기·돌려받기). 할 일이 없으면 null */
   settleTrade(id: string): Promise<Profile | null>;
+  /** 회원 탈퇴: 다시 로그인을 확인한 뒤 서버 기록(프로필·공개 정보·친구·편지함·파티)과 계정을 지운다 */
+  deleteAccount(): Promise<void>;
 }
 
 // ---- 도우미 ----------------------------------------------------------------
@@ -492,6 +497,35 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         }
       }
       return profile === null ? null : { profile, gold, count: todo.length };
+    },
+
+    async deleteAccount() {
+      const acc = me();
+      const u = auth.currentUser;
+      if (u === null) throw new Error('먼저 Google로 로그인해 주세요');
+      // 지우기 전에 본인 확인 (최근에 로그인하지 않았으면 Firebase가 계정 삭제를 거절한다)
+      try {
+        await reauthenticateWithPopup(u, new GoogleAuthProvider());
+      } catch (e) {
+        const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') throw new Error('본인 확인을 취소했다');
+        fail(e);
+      }
+      // 지우는 동안 프로필을 다시 올리지 않게
+      synced = false;
+      pending = null;
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      try {
+        await social.wipe();
+        const mine = await getDocs(query(collection(db, 'listings'), where('sellerUid', '==', acc.uid)));
+        for (const d of mine.docs) if (d.data().status === 'open') await updateDoc(d.ref, { status: 'cancelled' });
+        await deleteDoc(doc(db, 'players', acc.uid));
+        await deleteDoc(userRef(acc.uid));
+        await deleteUser(u);
+      } catch (e) {
+        fail(e);
+      }
     },
 
     async requestTrade(code) {

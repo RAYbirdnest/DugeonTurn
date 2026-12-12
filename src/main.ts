@@ -1,11 +1,13 @@
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
-import type { SocialState } from './online/socialTypes';
-import { emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, setProfileSaveHook, type Profile } from './profile';
+import type { NetLink, SocialState } from './online/socialTypes';
+import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
+import { addMember, dropMember, initParty, isDone, loadSlot, partyStep, saveSlot } from './sim/party';
+import { cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, setProfileSaveHook, type Profile } from './profile';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
-import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
+import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askText, isAsking } from './ui/prompt';
 import { ACTION_ORDER, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
@@ -27,9 +29,15 @@ import {
   contentRect,
   createMerchUi,
   drawClassTab,
+  drawHome,
   drawLobbyChrome,
   drawMerchantTab,
+  drawOptions,
   hitClassTab,
+  hitHome,
+  hitOptions,
+  type HomeInfo,
+  type OptionsInfo,
   hitLobbyChrome,
   hitMerchant,
   lobbyLayout,
@@ -43,13 +51,13 @@ import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { drawSlash, slashEnd, slashMove, slashStart } from './render/slash';
 import { defOf } from './sim/monsters';
-import { drawEndOverlay, drawExplore } from './render/render';
+import { drawEndOverlay, drawExplore, setGuestDown } from './render/render';
 import { TICK_MS } from './sim/constants';
-import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId, type Grade, type ItemId } from './sim/data';
-import { accessibleContainer, pushStacked, SORT_LABEL, SORT_MODES, sortItems, type SortMode } from './sim/inventory';
+import { CLASSES, CLASS_IDS, PLAYABLE_CLASSES, type ClassId, type Grade, type ItemId } from './sim/data';
+import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, SORT_MODES, sortItems, usedCells, type SortMode } from './sim/inventory';
 import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem } from './sim/items';
 import { applyLobbyCmd, createDuel, createGame, enterDungeon, step } from './sim/sim';
-import type { Check, Cmd, Dir, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -126,7 +134,7 @@ let profile: Profile = loadProfile();
 let seed = 0;
 /** 로비에서는 phase === 'lobby'인 상태를 쓴다 (창고·장비 정리용) */
 let state: GameState = createLobbyState(profile.lastClass);
-let lobbyTab: LobbyTab = profile.runs === 0 ? 'class' : 'gear';
+let lobbyTab: LobbyTab = 'home';
 /** 탭을 바꾼 시각 (내용이 어둠에서 떠오르는 연출) */
 let tabChangedAt = -9999;
 let finalized = false;
@@ -253,6 +261,8 @@ function finalizeRun(): void {
   saveProfile(profile);
   invOpen = false;
   mapOpen = false;
+  if (guest !== null) guest.stage = 'over';
+  if (host !== null && matesStillIn() > 0) toast('파티원이 아직 던전에 있다 · 이 화면을 열어 두면 판이 계속 흐른다', 'info');
 }
 
 // ---- 상인 ------------------------------------------------------------------
@@ -464,14 +474,16 @@ function onSwap(): void {
   pending.push({ kind: 'swap' });
 }
 
-function onSwipe(dir: SwipeDir): void {
+/** 범위 공격 대응 긋기. 판정을 보냈으면 true (아직 대응할 게 없거나 너무 이르면 false: 같은 획을 계속 그어도 된다) */
+function onSwipe(dir: SwipeDir): boolean {
   const c = currentCheck();
-  if (c === null || c.type !== 'swipe') return;
+  if (c === null || c.type !== 'swipe') return false;
   const j = judgeFor(c);
-  if (j.sent) return;
+  if (j.sent) return false;
   const off = inputMs() - c.impactTick * TICK_MS;
-  if (off < -EARLY_IGNORE_MS) return;
+  if (off < -EARLY_IGNORE_MS) return false;
   sendGrade(c, dir === c.dir ? gradeOf(off, windowsFor(c, bonusMs())) : 'miss', off);
+  return true;
 }
 
 function useItem(item: ItemId): void {
@@ -600,9 +612,10 @@ window.addEventListener('keydown', (e) => {
   if (isAsking() || isTyping()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
   if (isLobby()) {
     if (e.code === 'Enter') startRun();
-    const keys: Record<string, LobbyTab> = { Digit1: 'class', Digit2: 'gear', Digit3: 'merchant', Digit4: 'trade', Digit5: 'social' };
+    const keys: Record<string, LobbyTab> = { Digit1: 'class', Digit2: 'gear', Digit3: 'merchant', Digit4: 'trade', Digit5: 'social', Digit0: 'options' };
     const t = keys[e.code];
     if (t !== undefined) setLobbyTab(t);
+    if (e.code === 'Escape' || e.code === 'Backspace') setLobbyTab('home');
     return;
   }
   if (duelCtx !== null && duelCtx.result !== null) {
@@ -612,7 +625,7 @@ window.addEventListener('keydown', (e) => {
   if (state.phase === 'dead' || state.phase === 'escaped') {
     if (e.code === 'KeyR' || e.code === 'Enter' || e.code === 'Space') {
       e.preventDefault();
-      openLobby(state.hero.classId, 'gear');
+      leaveEndedRun();
     }
     return;
   }
@@ -734,30 +747,24 @@ function toggleFullscreen(): void {
 }
 
 function onLobbyDown(x: number, y: number, touch: boolean): void {
-  const chrome = hitLobbyChrome(cssW, cssH, x, y);
+  const chrome = hitLobbyChrome(cssW, cssH, lobbyTab, x, y);
   if (chrome !== null) {
     if (chrome.kind === 'enter') startRun();
     else if (chrome.kind === 'fullscreen') toggleFullscreen();
-    else setLobbyTab(chrome.tab);
+    else if (chrome.kind === 'options') setLobbyTab(lobbyTab === 'options' ? 'home' : 'options');
+    else setLobbyTab('home');
     return;
   }
   switch (lobbyTab) {
+    case 'home':
+      onHomeDown(x, y);
+      return;
+    case 'options':
+      onOptionsDown(x, y);
+      return;
     case 'class': {
       const hit = hitClassTab(cssW, cssH, x, y);
-      if (hit === null) return;
-      if (hit.kind === 'class') switchClass(hit.id);
-      else if (hit.kind === 'latency') setLatency(latencyMs + hit.delta);
-      else if (hit.kind === 'vibrate') {
-        settings.vibrate = !settings.vibrate;
-        feedback.vibrate = settings.vibrate;
-        saveSettings();
-        toast(settings.vibrate ? '진동을 켰다' : '진동을 껐다', 'info');
-      }
-      else if (window.confirm('창고·장비·안전 주머니·골드 기록을 모두 지울까요?')) {
-        profile = emptyProfile();
-        saveProfile(profile);
-        openLobby(profile.lastClass, 'class');
-      }
+      if (hit !== null) switchClass(hit.id);
       return;
     }
     case 'gear':
@@ -803,6 +810,163 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
   }
 }
 
+// ---- 로비 홈 · 옵션 -----------------------------------------------------------
+
+function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
+  const h = state.hero;
+  const stash = accessibleContainer(state);
+  const equipCount = EQUIP_SLOTS.filter((s2) => state.equipment[s2] !== null).length;
+  const questsReady = MERCHANT_IDS.filter((id) => {
+    const st = profile.merchants[id];
+    const q = currentQuest(id, st);
+    return q !== null && questDone(st, q, stash?.items ?? []);
+  }).length;
+  return {
+    now,
+    classId: h.classId,
+    hp: h.maxHp,
+    armorPct: h.gear.armorPct,
+    equipCost: h.gear.equipCost,
+    equipCount,
+    bagUsed: usedCells(state.bag),
+    bagCap: bagCapacity(state),
+    stashCount: stash?.items.length ?? 0,
+    runs: profile.runs,
+    escapes: profile.escapes,
+    duelRating: profile.duel.rating,
+    signedIn: account !== null,
+    onlineFriends: social.friends.filter((f) => f.status === 'accepted' && f.online).length,
+    badges: { social: sb.friends + sb.chat, trade: tradeBadge(), merchant: questsReady, party: sb.party },
+    questsReady,
+    party: partyView(),
+  };
+}
+
+/** 로비에 보일 파티 (혼자면 null) */
+function partyView(): HomeInfo['party'] {
+  const p = social.party;
+  if (p === null || account === null) return null;
+  const me = account.uid;
+  return {
+    amLeader: p.leader === me,
+    members: p.members.map((uid) => ({
+      name: p.names[uid] ?? '?',
+      leader: uid === p.leader,
+      ready: p.ready[uid] === true,
+      // 방장은 파티원마다 연결을 안다. 파티원은 방장과의 연결만 안다 (다른 파티원은 방장 쪽에서 확인)
+      linked: p.leader === me ? uid === me || linkOpen(uid) : uid === me || uid === p.leader ? linkOpen(p.leader) : true,
+      me: uid === me,
+    })),
+  };
+}
+
+function onHomeDown(x: number, y: number): void {
+  const hit = hitHome(cssW, cssH, { party: partyView() }, x, y);
+  if (hit === null) return;
+  if (hit.kind === 'card') {
+    if (hit.key === 'party') {
+      socialUi = { ...socialUi, view: 'party', sel: null, page: 0 };
+      setLobbyTab('social');
+    } else setLobbyTab(hit.key);
+    return;
+  }
+  if (hit.kind === 'solo') {
+    startRun();
+    return;
+  }
+  // 큰 버튼: 방장은 파티와 입장, 파티원은 준비, 혼자면 입장
+  const pv = partyView();
+  if (pv === null) return startRun();
+  if (pv.amLeader) {
+    const ready = pv.members.filter((m) => !m.leader && m.ready && m.linked).length;
+    if (ready === 0) return startRun();
+    return startPartyRun();
+  }
+  const meReady = pv.members.find((m) => m.me)?.ready === true;
+  void runSocial((a) => a.social.setReady(!meReady)).then((r) => {
+    if (r !== null) toast(meReady ? '준비를 풀었다' : '준비 완료: 방장이 입장하면 함께 들어간다', meReady ? 'info' : 'ok');
+  });
+}
+
+function optionsInfo(): OptionsInfo {
+  return { latencyMs, vibrate: settings.vibrate, touch: UI.touch, signedIn: account !== null, account: account?.name ?? '', classId: state.hero.classId };
+}
+
+function onOptionsDown(x: number, y: number): void {
+  const hit = hitOptions(cssW, cssH, { touch: UI.touch, signedIn: account !== null }, x, y);
+  switch (hit) {
+    case null:
+      return;
+    case 'latMinus':
+      setLatency(latencyMs - 10);
+      return;
+    case 'latPlus':
+      setLatency(latencyMs + 10);
+      return;
+    case 'vibrate':
+      settings.vibrate = !settings.vibrate;
+      feedback.vibrate = settings.vibrate;
+      saveSettings();
+      toast(settings.vibrate ? '진동을 켰다' : '진동을 껐다', 'info');
+      return;
+    case 'login':
+      if (account === null) void runOnline((a) => a.signIn());
+      else void runOnline((a) => a.signOut()).then(() => toast('로그아웃했다 (이 기기의 기록으로 계속)', 'info'));
+      return;
+    case 'resetClass':
+      resetClass();
+      return;
+    case 'resetAll':
+      void askText({ title: '모든 기록을 지우려면 "초기화"라고 입력하세요', placeholder: '초기화', maxLength: 6 }).then((v) => {
+        if (v !== '초기화') {
+          if (v !== null) toast('입력이 맞지 않아 취소했다', 'err');
+          return;
+        }
+        profile = emptyProfile();
+        saveProfile(profile);
+        openLobby(profile.lastClass, 'options');
+        toast('모든 기록을 초기화했다', 'info');
+      });
+      return;
+    case 'withdraw':
+      void askText({ title: '회원 탈퇴: 계정과 서버 기록이 지워집니다. "탈퇴"라고 입력하세요', placeholder: '탈퇴', maxLength: 4 }).then((v) => {
+        if (v !== '탈퇴') {
+          if (v !== null) toast('입력이 맞지 않아 취소했다', 'err');
+          return;
+        }
+        void runOnline((a) => a.deleteAccount()).then((r) => {
+          if (r === null) return;
+          profile = emptyProfile();
+          saveProfile(profile);
+          openLobby(profile.lastClass, 'home');
+          toast('탈퇴했다: 계정과 서버 기록을 지웠다', 'info');
+        });
+      });
+      return;
+  }
+}
+
+/** 지금 직업 초기화: 끼던 장비는 창고로, 이 직업은 기본 장비로 */
+function resetClass(): void {
+  const cls = state.hero.classId;
+  if (!window.confirm(`${CLASSES[cls].name} 장비를 기본 장비로 되돌릴까요? (끼던 장비는 창고로 갑니다)`)) return;
+  const stash = accessibleContainer(state);
+  if (stash === undefined) return;
+  for (const slot of EQUIP_SLOTS) {
+    const it = state.equipment[slot];
+    if (it === null) continue;
+    state.equipment[slot] = null;
+    stash.items.push(it);
+  }
+  saveLobby();
+  const loadouts = { ...profile.loadouts };
+  delete loadouts[cls];
+  profile = { ...profile, loadouts };
+  saveProfile(profile);
+  openLobby(cls, 'options');
+  toast(`${CLASSES[cls].name}을(를) 기본 장비로 되돌렸다 · 끼던 장비는 창고에`, 'ok');
+}
+
 /** 로비 탭 바꾸기 (거래 탭은 매물을, 결투장은 상대를 새로 불러온다) */
 function setLobbyTab(tab: LobbyTab): void {
   if (tab !== lobbyTab) tabChangedAt = performance.now();
@@ -835,7 +999,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
-    openLobby(state.hero.classId, 'gear');
+    leaveEndedRun();
     return;
   }
   if (invOpen && state.phase === 'explore') {
@@ -909,10 +1073,14 @@ canvas.addEventListener('pointermove', (e) => {
   if (swipe !== null && e.pointerId === swipe.id && !swipe.used) {
     const dx = x - swipe.x0;
     const dy = y - swipe.y0;
-    // 터치는 짧게 그어도 인식한다
-    if (Math.hypot(dx, dy) > (UI.touch ? 24 : 40)) {
-      swipe.used = true;
-      if (Math.abs(dx) > Math.abs(dy)) onSwipe(dx > 0 ? 'right' : 'left');
+    // 짧게 그어도 인식한다 (터치 24px · 마우스 28px). 조금 비스듬해도 가로 성분이 크면 좌우로 본다
+    if (Math.hypot(dx, dy) > (UI.touch ? 24 : 28)) {
+      if (Math.abs(dx) >= Math.abs(dy) * 0.7 && onSwipe(dx > 0 ? 'right' : 'left')) swipe.used = true;
+      else {
+        // 대응할 게 아직 없거나 너무 일렀으면 이 자리부터 다시 잰다 (같은 획으로 계속 그을 수 있게)
+        swipe.x0 = x;
+        swipe.y0 = y;
+      }
     }
   }
   if (pointer !== null && e.pointerId === pointer.id) pointer = { id: pointer.id, x, y };
@@ -1018,6 +1186,22 @@ function handleEvent(ev: GameEvent): void {
     case 'inventory':
       if (ev.text.includes('정리')) toast(ev.text, ev.text.startsWith('가방을') ? 'ok' : 'err');
       break;
+    case 'party':
+      toast(ev.text, 'info');
+      break;
+    case 'downed':
+      addPopup('쓰러졌다', '파티원이 살려 줄 수 있다', '#ff8a72', 1600);
+      haptic('heavy');
+      held.length = 0;
+      pointer = null;
+      pad = null;
+      invOpen = false;
+      mapOpen = false;
+      break;
+    case 'revived':
+      addPopup('살아났다!', '체력 30%', '#8fe06a', 1400);
+      haptic('ok');
+      break;
     default:
       break;
   }
@@ -1025,6 +1209,10 @@ function handleEvent(ev: GameEvent): void {
 
 function tickOnce(): void {
   const cmd = nextCmd();
+  if (state.party !== null && host !== null) {
+    hostTick(cmd);
+    return;
+  }
   if (cmd !== null) inputLog.push({ tick: state.tick + 1, cmd });
   step(state, cmd);
   for (const ev of state.events) handleEvent(ev);
@@ -1086,7 +1274,12 @@ function frame(now: number): void {
   }
   beginUiFrame(now);
   acc += dt;
-  if (!isLobby() && !(duelCtx !== null && duelCtx.result !== null)) {
+  syncLink();
+  pumpHostPrep(now);
+  if (guest !== null) {
+    guestFrame(now);
+    if (guest?.stage === 'run') syncJudge();
+  } else if (!isLobby() && !(duelCtx !== null && duelCtx.result !== null)) {
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
@@ -1118,13 +1311,16 @@ function frame(now: number): void {
       classId: state.hero.classId,
       isFull: isFullscreen(),
       account: account === null ? '' : account.name,
-      badges: { social: sb.friends + sb.chat + sb.party, trade: tradeBadge() },
       now,
     });
-    if (lobbyTab === 'class') {
+    if (lobbyTab === 'home') {
+      drawHome(ctx, cssW, cssH, homeInfo(now, sb));
+    } else if (lobbyTab === 'options') {
+      drawOptions(ctx, cssW, cssH, optionsInfo());
+    } else if (lobbyTab === 'class') {
       const savedGear: Partial<Record<ClassId, number>> = {};
       for (const id of CLASS_IDS) savedGear[id] = Object.keys(profile.loadouts[id] ?? {}).length;
-      drawClassTab(ctx, cssW, cssH, { latencyMs, vibrate: settings.vibrate, now, selected: state.hero.classId, savedGear, stash: profile.stash, pocket: profile.pocket, runs: profile.runs, escapes: profile.escapes });
+      drawClassTab(ctx, cssW, cssH, { now, selected: state.hero.classId, savedGear, stash: profile.stash, pocket: profile.pocket, runs: profile.runs, escapes: profile.escapes });
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
@@ -1138,6 +1334,11 @@ function frame(now: number): void {
       chatRect = chatInputRectNow();
     }
     fadeIn(ctx, contentRect(cssW, cssH), tabChangedAt);
+  } else if (guest !== null && guest.stage === 'joining') {
+    drawBackdrop(ctx, cssW, cssH);
+    const dots = '.'.repeat(1 + (Math.floor(now / 400) % 3));
+    txt(ctx, `방장의 던전으로 들어가는 중${dots}`, cssW / 2, cssH / 2 - 10, 20, TH.gold, { align: 'center', bold: true, title: true, shadow: true });
+    txt(ctx, `${partyName(guest.leader)}님 기기에서 판이 열린다`, cssW / 2, cssH / 2 + 22, 13, TH.textDim, { align: 'center' });
   } else if (duelCtx !== null && state.encounter === null) {
     // 결투가 끝나 상대가 쓰러졌다: 결과 화면만
     drawBackdrop(ctx, cssW, cssH);
@@ -1935,6 +2136,412 @@ function drawDuelHud(now: number): void {
   txt(ctx, `전적 ${profile.duel.wins}승 ${profile.duel.losses}패 · 아이템은 그대로`, cssW / 2, r.y + 142, 13, TH.textDim, { align: 'center' });
   button(ctx, { x: cssW / 2 - 110, y: r.y + r.h - 64, w: 220, h: 44 }, '결투장으로 돌아가기', { kind: 'primary', title: true });
 }
+
+// ---- 파티 플레이 (임시: 아래 partyplay 연결 전) ----------------------------------
+// ---- 파티 플레이 (방장 기기가 서버, WebRTC로 파티원과 직접 연결) ----------------------------
+// 방장: 판 전체를 돌리고 파티원마다 보이는 모습을 매 틱 보낸다. 파티원: 입력만 보내고 받은 모습을 그린다.
+// 방장이 나가거나 연결이 끊기면 파티원 판은 취소되고 들고 간 것은 그대로 돌려받는다.
+
+let link: NetLink | null = null;
+let linkKey = '';
+
+interface HostRun {
+  run: string;
+  stage: 'prep' | 'run';
+  waiting: Set<string>;
+  joins: Map<string, Extract<GuestMsg, { t: 'join' }>>;
+  deadline: number;
+  /** uid → 칸 번호 */
+  slots: Map<string, number>;
+  caches: Map<string, ViewCache>;
+  queues: Map<number, Exclude<Cmd, null>[]>;
+  dirs: Map<number, Dir | null>;
+}
+let host: HostRun | null = null;
+let hostLeaveArmedAt = -9999;
+
+interface GuestRun {
+  run: string;
+  stage: 'joining' | 'run' | 'over';
+  leader: string;
+  /** 입장 전 기록 (판이 취소되면 이것으로 되돌린다) */
+  preRun: Profile;
+  stashLeft: Item[];
+  deadline: number;
+  lastDir: Dir | null;
+}
+let guest: GuestRun | null = null;
+
+function randId(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+/** 파티가 바뀌면 연결을 다시 잇는다 (판 도중에는 그대로 둔다) */
+function syncLink(): void {
+  if (host !== null || guest !== null) return;
+  const p = social.party;
+  const key = api === null || account === null || p === null || p.members.length < 2 ? '' : `${p.id}|${p.leader}|${account.uid}`;
+  if (key === linkKey) return;
+  link?.close();
+  link = null;
+  linkKey = key;
+  if (key === '' || api === null) return;
+  const amLeader = p?.leader === account?.uid;
+  try {
+    link = api.social.link({
+      onOpen: () => undefined,
+      onClose: (uid) => (amLeader ? onGuestGone(uid) : guestAbort('방장과 연결이 끊겼다')),
+      onMessage: (uid, m) => (amLeader ? onGuestMsg(uid, m as GuestMsg) : onHostMsg(m as HostMsg)),
+    });
+  } catch {
+    link = null;
+  }
+}
+
+function linkOpen(uid: string): boolean {
+  return link?.isOpen(uid) === true;
+}
+
+function partyName(uid: string): string {
+  return social.party?.names[uid] ?? '파티원';
+}
+
+// -- 방장 --
+
+/** 방장: 준비한 파티원에게 입장을 알리고, 받아 주면 함께 들어간다 */
+function startPartyRun(): void {
+  const p = social.party;
+  if (!isLobby() || p === null || account === null || link === null) return startRun();
+  if (host !== null) {
+    toast('파티원을 기다리는 중…', 'info');
+    return;
+  }
+  const me = account.uid;
+  const want = p.members.filter((u) => u !== me && p.ready[u] === true && linkOpen(u));
+  if (want.length === 0) return startRun();
+  const run = randId();
+  host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), dirs: new Map() };
+  for (const u of want) link.send(u, { t: 'prep', run } satisfies HostMsg);
+  toast(`파티원 ${want.length}명을 기다리는 중…`, 'info');
+}
+
+/** 매 프레임: 모두 답했거나 시간이 지나면 출발 */
+function pumpHostPrep(now: number): void {
+  if (host === null || host.stage !== 'prep') return;
+  if (host.waiting.size > 0 && now < host.deadline) return;
+  const h = host;
+  for (const u of h.waiting) link?.send(u, { t: 'cancel', why: '시간 안에 준비되지 않았다' } satisfies HostMsg);
+  const joins = [...h.joins.entries()];
+  if (joins.length === 0 || account === null || !isLobby()) {
+    host = null;
+    for (const [u] of joins) link?.send(u, { t: 'cancel', why: '방장이 입장하지 못했다' } satisfies HostMsg);
+    if (isLobby()) {
+      toast('함께 들어올 파티원이 없어 혼자 입장한다', 'info');
+      startRun();
+    }
+    return;
+  }
+  startRun();
+  if (isLobby()) {
+    host = null;
+    for (const [u] of joins) link?.send(u, { t: 'cancel', why: '방장이 입장하지 못했다' } satisfies HostMsg);
+    return;
+  }
+  initParty(state, account.uid, account.name);
+  for (const [uid, j] of joins) {
+    const classId = PLAYABLE_CLASSES.includes(j.classId) ? j.classId : 'warrior';
+    const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]).slice(0, 80) : []);
+    const slot = addMember(state, { uid, name: String(j.name).slice(0, 24), classId, loadout: cleanLoadout(j.loadout), bag: items(j.bag), pocket: items(j.pocket) });
+    h.slots.set(uid, slot);
+    h.caches.set(uid, newCache());
+    h.queues.set(slot, []);
+    h.dirs.set(slot, null);
+  }
+  h.stage = 'run';
+  for (const [uid, slot] of h.slots) sendView(uid, slot, true);
+  toast(`파티 ${h.slots.size + 1}명이 함께 입장했다`, 'ok');
+}
+
+/** 파티원 한 명이 보는 판을 보낸다 (처음이면 전체, 아니면 바뀐 것만) */
+function sendView(uid: string, slot: number, first: boolean): void {
+  if (host === null || state.party === null || link === null) return;
+  const cache = host.caches.get(uid);
+  if (cache === undefined) return;
+  const back = state.me;
+  saveSlot(state);
+  loadSlot(state, slot);
+  const p = state.party[slot];
+  const v = diffView(state, cache, { _slot: { downTicks: p.downTicks, revive: p.revive } satisfies SlotExtra });
+  const ev = state.events;
+  loadSlot(state, back);
+  if (first) link.send(uid, { t: 'start', run: host.run, v: v ?? {} } satisfies HostMsg);
+  else if (v !== null || ev.length > 0) link.send(uid, { t: 'snap', v, ev } satisfies HostMsg);
+}
+
+/** 방장 1틱: 모든 칸을 함께 돌리고 파티원에게 보낸다 */
+function hostTick(cmd: Cmd): void {
+  const h = host as HostRun;
+  const P = state.party ?? [];
+  const cmds: Cmd[] = P.map((p, i) => {
+    if (i === state.me) return cmd;
+    const q = h.queues.get(i);
+    const next = q?.shift();
+    if (next !== undefined) return next;
+    const d = h.dirs.get(i) ?? null;
+    return p.phase === 'explore' && d !== null ? { kind: 'move', dir: d } : null;
+  });
+  partyStep(state, cmds, state.me);
+  for (const ev of state.events) handleEvent(ev);
+  for (const [uid, slot] of h.slots) if (!P[slot].gone && linkOpen(uid)) sendView(uid, slot, false);
+}
+
+function onGuestMsg(uid: string, m: GuestMsg): void {
+  if (typeof m !== 'object' || m === null) return;
+  if (host === null) {
+    if (m.t === 'join') link?.send(uid, { t: 'cancel', why: '방장이 아직 입장하지 않았다' } satisfies HostMsg);
+    return;
+  }
+  const slot = host.slots.get(uid);
+  switch (m.t) {
+    case 'join':
+      if (host.stage === 'prep' && m.run === host.run && host.waiting.has(uid)) {
+        host.waiting.delete(uid);
+        host.joins.set(uid, m);
+      } else link?.send(uid, { t: 'cancel', why: '이미 출발했다' } satisfies HostMsg);
+      return;
+    case 'nojoin':
+      if (m.run === host.run && host.waiting.delete(uid)) toast(`${partyName(uid)}: ${String(m.why).slice(0, 40)}`, 'info');
+      return;
+    case 'cmd': {
+      if (slot === undefined) return;
+      const q = host.queues.get(slot) ?? [];
+      if (q.length >= 20) return;
+      // 판정 결과는 다른 입력보다 먼저
+      if (m.c.kind === 'check') q.unshift(m.c);
+      else q.push(m.c);
+      host.queues.set(slot, q);
+      return;
+    }
+    case 'dir':
+      if (slot !== undefined) host.dirs.set(slot, m.d ?? null);
+      return;
+    case 'leave':
+      onGuestGone(uid);
+      return;
+    default:
+      return;
+  }
+}
+
+/** 파티원 연결이 끊기거나 나갔다 */
+function onGuestGone(uid: string): void {
+  if (host === null) return;
+  if (host.stage === 'prep') {
+    host.waiting.delete(uid);
+    host.joins.delete(uid);
+    return;
+  }
+  const slot = host.slots.get(uid);
+  if (slot === undefined || state.party === null) return;
+  const p = state.party[slot];
+  const wasPlaying = !isDone(p) && !p.gone;
+  dropMember(state, slot);
+  host.slots.delete(uid);
+  host.queues.delete(slot);
+  host.dirs.delete(slot);
+  if (wasPlaying) toast(`${p.name}님과 연결이 끊겼다`, 'err');
+}
+
+/** 방장이 판을 떠난다: 남은 파티원 판은 취소 */
+function endHostRun(why: string): void {
+  if (host === null) return;
+  for (const uid of host.slots.keys()) link?.send(uid, { t: 'end', why } satisfies HostMsg);
+  host = null;
+}
+
+/** 방장: 아직 던전에 있는 파티원 수 */
+function matesStillIn(): number {
+  if (host === null || state.party === null) return 0;
+  return state.party.filter((p, i) => i !== state.me && !isDone(p) && !p.gone).length;
+}
+
+// -- 파티원 --
+
+function onHostMsg(m: HostMsg): void {
+  if (typeof m !== 'object' || m === null) return;
+  switch (m.t) {
+    case 'prep':
+      guestPrep(m.run);
+      return;
+    case 'start':
+      guestStart(m.run, m.v);
+      return;
+    case 'snap':
+      guestSnap(m.v, Array.isArray(m.ev) ? m.ev : []);
+      return;
+    case 'cancel':
+      guestAbort(`판이 취소됐다 (${String(m.why).slice(0, 40)})`);
+      return;
+    case 'end':
+      guestAbort('방장이 던전을 나갔다');
+      return;
+    default:
+      return;
+  }
+}
+
+/** 방장이 입장한다: 지금 장비·가방을 챙겨 들어간다 (입장과 같다) */
+function guestPrep(run: string): void {
+  const p = social.party;
+  if (p === null || account === null || link === null) return;
+  const no = (why: string): void => link?.send(p.leader, { t: 'nojoin', run, why } satisfies GuestMsg);
+  if (!isLobby() || duelCtx !== null || guest !== null) return no('다른 걸 하는 중이다');
+  if (p.ready[account.uid] !== true) return no('준비하지 않았다');
+  if (isAsking()) return no('다른 창을 보고 있다');
+  saveLobby();
+  const preRun = profile;
+  enterDungeon(state);
+  const loadout: Partial<Record<EquipSlot, Item>> = {};
+  for (const s2 of EQUIP_SLOTS) {
+    const it = state.equipment[s2];
+    if (it !== null) loadout[s2] = it;
+  }
+  const join: GuestMsg = {
+    t: 'join',
+    run,
+    name: account.name,
+    classId: state.hero.classId,
+    loadout,
+    bag: state.bag.map((e) => e.item),
+    pocket: state.pocket.map((e) => e.item),
+  };
+  guest = { run, stage: 'joining', leader: p.leader, preRun, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastDir: null };
+  profile = onEnter(profile, state);
+  saveProfile(profile);
+  invOpen = false;
+  mapOpen = false;
+  link.send(p.leader, join);
+  void runSocial((a) => a.social.setReady(false));
+}
+
+function guestStart(run: string, v: ViewDelta): void {
+  if (guest === null || guest.stage !== 'joining' || run !== guest.run) return;
+  const s2 = {} as GameState;
+  applyView(s2, v);
+  s2.party = null;
+  s2.stashLeft = guest.stashLeft;
+  s2.events = [];
+  s2.rival = null;
+  s2.rng = 0;
+  s2.lootRng = 0;
+  s2.mates ??= [];
+  state = s2;
+  seed = s2.seed;
+  guest.stage = 'run';
+  inputLog = [];
+  pending.length = 0;
+  popups = [];
+  combatFx = [];
+  pressedAction = null;
+  judge = null;
+  held.length = 0;
+  pointer = null;
+  pad = null;
+  hurtAt = -99999;
+  healAt = -99999;
+  lastHp = -1;
+  mapOpen = false;
+  invOpen = false;
+  inv = createInvUi();
+  inv.sortMode = settings.stashSort;
+  finalized = false;
+  acc = 0;
+  applySlotExtra();
+  toast('방장의 던전에 들어왔다', 'ok');
+}
+
+function applySlotExtra(): void {
+  const ex = (state as unknown as { _slot?: SlotExtra })._slot;
+  setGuestDown(ex?.downTicks ?? 0, ex?.revive ?? 0);
+}
+
+function guestSnap(v: ViewDelta | null, ev: GameEvent[]): void {
+  if (guest === null || guest.stage === 'joining') return;
+  const before = state.tick;
+  if (v !== null) applyView(state, v);
+  applySlotExtra();
+  // 방장 시계에 맞춘다 (틱 사이는 보간)
+  acc = Math.max(-100, Math.min(300, acc - (state.tick - before) * TICK_MS));
+  state.events = ev;
+  for (const e of ev) handleEvent(e);
+}
+
+/** 매 프레임: 입력을 방장에게 보낸다 */
+function guestFrame(now: number): void {
+  if (guest === null) return;
+  if (guest.stage === 'joining') {
+    if (now > guest.deadline) guestAbort('방장이 응답하지 않는다');
+    return;
+  }
+  if (guest.stage !== 'run' || link === null) return;
+  acc = Math.min(acc, 300);
+  while (pending.length > 0) {
+    const c = pending.shift() as Exclude<Cmd, null>;
+    link.send(guest.leader, { t: 'cmd', c } satisfies GuestMsg);
+  }
+  const d = state.phase === 'explore' ? (pointerDir() ?? pad?.dir ?? (held.length > 0 ? held[held.length - 1] : null)) : null;
+  if (d !== guest.lastDir) {
+    guest.lastDir = d;
+    link.send(guest.leader, { t: 'dir', d } satisfies GuestMsg);
+  }
+}
+
+/** 파티원: 판이 취소됐다 (방장이 나감·연결 끊김). 이미 끝난 판이면 결과는 그대로 */
+function guestAbort(msg: string): void {
+  if (guest === null) return;
+  const g = guest;
+  guest = null;
+  if (g.stage === 'over') {
+    toast(msg, 'info');
+    return;
+  }
+  profile = g.preRun;
+  saveProfile(profile);
+  openLobby(profile.lastClass, 'home');
+  toast(`${msg} · 들고 간 것은 그대로 돌려받았다`, 'err');
+}
+
+/** 판이 끝난 화면에서 로비로 (파티 판이면 방장은 남은 파티원을 확인한다) */
+function leaveEndedRun(): void {
+  if (host !== null) {
+    const n = matesStillIn();
+    const now = performance.now();
+    if (n > 0 && now - hostLeaveArmedAt > 3000) {
+      hostLeaveArmedAt = now;
+      toast(`파티원 ${n}명이 아직 던전에 있다 · 지금 나가면 그들의 판은 취소된다 (한 번 더 누르면 나간다)`, 'err');
+      return;
+    }
+    endHostRun('방장이 던전을 나갔다');
+  }
+  if (guest !== null) {
+    link?.send(guest.leader, { t: 'leave' } satisfies GuestMsg);
+    guest = null;
+  }
+  openLobby(state.hero.classId, 'gear');
+  syncLink();
+}
+
+// 화면을 내려도(다른 탭) 방장 판은 계속 흐르게 (브라우저가 1초에 한 번쯤으로 늦춘다)
+setInterval(() => {
+  if (!document.hidden || host === null || host.stage !== 'run') return;
+  const now = performance.now();
+  acc += Math.min(now - lastFrame, 1500);
+  lastFrame = now;
+  while (acc >= TICK_MS) {
+    acc -= TICK_MS;
+    tickOnce();
+  }
+}, 250);
 
 startOnline();
 // 제목용 명조 글꼴을 미리 불러 둔다 (못 불러오면 기본 명조로)

@@ -4,10 +4,11 @@ import { ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, TICK_MS, TILE_WALL } from '.
 import { CLASSES, WEAPONS } from '../sim/data';
 import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
-import type { Dir, GameState, Item } from '../sim/types';
+import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
-import { exploreLayout, UI, type DPad, type Rect } from './layout';
-import { button, meter, panel, roundRect, T, txt, type BtnKind } from './theme';
+import { exploreLayout, statusRowY, UI, type DPad, type Rect } from './layout';
+import { button, fit, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
+import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 
@@ -100,6 +101,259 @@ function drawHeroHud(ctx: CanvasRenderingContext2D, state: GameState, info: Expl
   txt(ctx, `/ ${hero.maxHp}`, x + (UI.compact ? 40 : 48), face.y + (UI.compact ? 8 : 10), 12, T.textDim);
   meter(ctx, x, face.y + size * 0.5, barW, 10, ratio, color, 'hud.hp');
   meter(ctx, x, face.y + size * 0.5 + 17, barW, 6, hero.stamina / hero.derived.staminaMax, hero.winded ? '#e08a3a' : T.gold, 'hud.stamina');
+}
+
+// ---- 상태 표시 (글 대신 그림) ------------------------------------------------------
+
+let facing: { x: number; y: number; dx: number; dy: number } = { x: -1, y: -1, dx: 1, dy: 0 };
+
+/** 마지막으로 움직인 방향 (바람 줄기를 뒤쪽에 그리려고) */
+function trackFacing(x: number, y: number): void {
+  if (facing.x >= 0 && (x !== facing.x || y !== facing.y)) {
+    facing = { x, y, dx: Math.sign(x - facing.x), dy: Math.sign(y - facing.y) };
+  } else if (facing.x < 0) facing = { ...facing, x, y };
+}
+
+function drawSpeedLines(ctx: CanvasRenderingContext2D, px: number, py: number, now: number): void {
+  const bx = -facing.dx;
+  const by = -facing.dy;
+  const nx = -by;
+  const ny = bx;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 4; i++) {
+    const off = (i - 1.5) * TS * 0.2;
+    const t = ((now / 140 + i * 0.37) % 1);
+    const start = TS * (0.45 + t * 0.2);
+    const len = TS * (0.35 + 0.25 * (1 - t));
+    ctx.globalAlpha = 0.65 * (1 - t);
+    ctx.strokeStyle = i % 2 === 0 ? '#ffe9a8' : '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px + bx * start + nx * off, py + by * start + ny * off);
+    ctx.lineTo(px + bx * (start + len) + nx * off, py + by * (start + len) + ny * off);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSweat(ctx: CanvasRenderingContext2D, px: number, py: number, now: number): void {
+  ctx.save();
+  for (let i = 0; i < 2; i++) {
+    const t = ((now / 700 + i * 0.5) % 1);
+    const x = px + (i === 0 ? TS * 0.42 : -TS * 0.38);
+    const y = py - TS * 0.45 + t * TS * 0.35;
+    ctx.globalAlpha = 1 - t;
+    ctx.fillStyle = '#9ad0ff';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 5);
+    ctx.quadraticCurveTo(x + 4, y + 1, x, y + 3);
+    ctx.quadraticCurveTo(x - 4, y + 1, x, y - 5);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** 쓰러진 영웅 자리: 해골 */
+function drawSkull(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, rim: string): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + r * 0.85, r * 0.9, r * 0.25, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e8e0cc';
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.1, r * 0.75, Math.PI * 0.85, Math.PI * 2.15);
+  ctx.lineTo(cx + r * 0.45, cy + r * 0.6);
+  ctx.lineTo(cx - r * 0.45, cy + r * 0.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#1a120c';
+  for (const dx of [-0.3, 0.3]) {
+    ctx.beginPath();
+    ctx.arc(cx + dx * r, cy - r * 0.05, r * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillRect(cx - r * 0.05, cy + r * 0.2, r * 0.1, r * 0.18);
+  ctx.restore();
+}
+
+/** 다른 파티원 (이름표 · 체력 · 쓰러지면 해골과 남은 시간·살리는 진행) */
+function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: number, now: number, visible: boolean): void {
+  const cls = CLASSES[m.classId];
+  ctx.save();
+  if (!visible) ctx.globalAlpha = 0.55;
+  if (m.phase === 'downed') {
+    drawSkull(ctx, x, y, TS * 0.4, cls.color);
+    const left = m.downTicks / DOWN_TICKS;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    ctx.beginPath();
+    ctx.arc(x, y, TS * 0.62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = left < 0.25 ? '#ff5a3a' : '#e0b75a';
+    ctx.beginPath();
+    ctx.arc(x, y, TS * 0.62, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left);
+    ctx.stroke();
+    if (m.revive > 0) {
+      ctx.strokeStyle = '#8fe06a';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(x, y, TS * 0.78, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (m.revive / REVIVE_TICKS));
+      ctx.stroke();
+    }
+    txt(ctx, `${Math.ceil((m.downTicks * TICK_MS) / 1000)}초`, x, y + TS * 0.62, 10, '#ffd6c8', { align: 'center', bold: true, shadow: true });
+    txt(ctx, m.revive > 0 ? '살리는 중…' : '옆에 서서 살리기', x, y - TS * 1.15, 10, m.revive > 0 ? '#bdf0a0' : '#ffd6c8', { align: 'center', bold: true, shadow: true });
+  } else {
+    if (m.sprint) {
+      ctx.strokeStyle = 'rgba(246,210,106,0.6)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, TS * 0.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, TS * 0.33, 0, Math.PI * 2);
+    ctx.fillStyle = cls.color;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#b9e0ff';
+    ctx.stroke();
+    drawBar(ctx, x - TS * 0.35, y + TS * 0.42, TS * 0.7, m.hp / Math.max(1, m.maxHp), m.phase === 'combat' ? '#e0602a' : '#5fbf5a', 3);
+    if (m.phase === 'combat') txt(ctx, '⚔', x + TS * 0.38, y - TS * 0.55, 11, '#ffb08a', { bold: true });
+  }
+  txt(ctx, m.name, x, y - TS * 0.85, 10, '#b9e0ff', { align: 'center', bold: true, shadow: true });
+  ctx.restore();
+  void now;
+}
+
+/** 얼굴 판 아래 상태 줄: 달리기(PC는 눌러서 켜고 끔) · 숨참 · 안전 · 탈출 중 · 곧 무너짐. 끝나는 y를 돌려준다 */
+function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo): number {
+  const h = state.hero;
+  const y = statusRowY();
+  const ph = UI.compact ? 26 : 28;
+  let x = 4;
+  const pill = (label: string, color: string, on: boolean, icon: (cx: number, cy: number) => void, minW = 0): void => {
+    ctx.font = `bold ${UI.compact ? 12 : 12}px sans-serif`;
+    const pw = Math.max(minW, ctx.measureText(label).width + 40);
+    ctx.save();
+    ctx.fillStyle = on ? 'rgba(40,30,16,0.88)' : 'rgba(14,11,8,0.72)';
+    roundRect(ctx, x, y, pw, ph, ph / 2);
+    ctx.fill();
+    ctx.strokeStyle = on ? color : 'rgba(120,95,62,0.5)';
+    ctx.lineWidth = on ? 1.6 : 1;
+    ctx.stroke();
+    ctx.restore();
+    icon(x + 15, y + ph / 2);
+    txt(ctx, label, x + 28, y + ph / 2 + 1, 12, on ? color : T.textDim, { bold: on, baseline: 'middle' });
+    x += pw + 6;
+  };
+  const runIcon = (color: string) => (cx: number, cy: number): void => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (const off of [-4, 2]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + off - 3, cy - 5);
+      ctx.lineTo(cx + off + 2, cy);
+      ctx.lineTo(cx + off - 3, cy + 5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+  const dotIcon = (color: string) => (cx: number, cy: number): void => {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  if (state.phase === 'downed') return y;
+  const L = exploreLayout(1, 1);
+  const runLabel = h.winded ? '숨참 · 회복 중' : h.sprint ? '달리기 ×2' : '걷기';
+  const runColor = h.winded ? '#ff9a4a' : '#f6d26a';
+  if (!UI.touch && L.sprint !== null) {
+    // PC: 눌러서 켜고 끄는 버튼 (Shift)
+    const r = { x, y, w: L.sprint.w, h: ph };
+    pressFx(ctx, r, ph / 2);
+    pill(`${runLabel}`, runColor, h.sprint, runIcon(h.sprint ? runColor : T.textDim), L.sprint.w);
+    txt(ctx, 'Shift', r.x + r.w - 10, r.y + ph / 2 + 1, 9, T.textFaint, { align: 'right', baseline: 'middle' });
+  } else if (h.sprint || h.winded) {
+    pill(runLabel, runColor, true, runIcon(runColor));
+  }
+  if (h.encounterImmune > 0) pill(`안전 ${Math.ceil((h.encounterImmune * TICK_MS) / 1000)}초`, '#8fd0ff', true, dotIcon('#8fd0ff'));
+  if (state.extract !== null) pill(`탈출 ${(((EXTRACT_TICKS - state.extract.progress) * TICK_MS) / 1000).toFixed(0)}초`, T.arcane, true, dotIcon(T.arcane));
+  const r = state.roomOf[h.y * state.width + h.x];
+  if (r >= 0 && state.rooms[r].collapseNext) {
+    const blink = 0.5 + 0.5 * Math.sin(info.realMs / 140);
+    pill('곧 무너짐', `rgba(255,120,60,${0.6 + 0.4 * blink})`, true, dotIcon('#ff7a3a'));
+  }
+  return y + ph;
+}
+
+/** 왼쪽: 파티원 얼굴·이름·체력 (쓰러짐·탈출·사망 표시) */
+function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo, y0: number): void {
+  const mates = mateViews(state);
+  if (mates.length === 0) return;
+  const fs = UI.compact ? 30 : 34;
+  const w = UI.compact ? 150 : 170;
+  mates.forEach((m, i) => {
+    const y = y0 + 8 + i * (fs + 8);
+    panel(ctx, { x: 4, y, w, h: fs + 4 }, { corners: false });
+    const face = { x: 6, y: y + 2, w: fs, h: fs };
+    drawHeroFace(ctx, face, { hp: Math.max(0, m.hp), maxHp: Math.max(1, m.maxHp), hurtAge: 9999, healAge: 9999, now: info.realMs + i * 700 });
+    if (m.phase === 'downed' || m.phase === 'dead' || m.gone) {
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(face.x, face.y, face.w, face.h);
+    }
+    const tx = face.x + fs + 6;
+    txt(ctx, fit(ctx, m.name, w - fs - 16, 11, true), tx, y + 3, 11, '#b9e0ff', { bold: true });
+    const status =
+      m.gone ? '연결 끊김' : m.phase === 'downed' ? `쓰러짐 ${Math.ceil((m.downTicks * TICK_MS) / 1000)}초` : m.phase === 'escaped' ? '탈출' : m.phase === 'dead' ? '사망' : m.phase === 'combat' ? '전투 중' : '';
+    if (status !== '') txt(ctx, status, 4 + w - 6, y + 3, 10, m.phase === 'downed' ? '#ff9a7a' : m.phase === 'escaped' ? T.arcane : T.textDim, { align: 'right', bold: true });
+    if (m.phase === 'explore' || m.phase === 'combat') meter(ctx, tx, y + fs - 8, w - fs - 16, 6, m.hp / Math.max(1, m.maxHp), m.hp / Math.max(1, m.maxHp) > 0.3 ? '#5fbf5a' : '#e04a3a', `mate.${m.uid}`);
+  });
+}
+
+/** 내가 쓰러졌을 때: 붉게 어두워지고, 남은 시간과 살리는 진행 */
+function drawDownedOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): void {
+  const me = state.party?.[state.me] ?? null;
+  const down = me?.downTicks ?? downedTicksOf(state);
+  const revive = me?.revive ?? reviveOf(state);
+  ctx.save();
+  const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.2, w / 2, h / 2, Math.max(w, h) * 0.7);
+  g.addColorStop(0, 'rgba(40,0,0,0.25)');
+  g.addColorStop(1, 'rgba(60,0,0,0.75)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+  const pulse = 1 + 0.04 * Math.sin(info.realMs / 200);
+  txt(ctx, '쓰러졌다', w / 2, h * 0.28, 30 * pulse, '#ff8a72', { align: 'center', bold: true, title: true, shadow: true });
+  txt(ctx, `파티원이 옆에서 5초 가만히 있으면 살아난다 · 남은 시간 ${Math.ceil((down * TICK_MS) / 1000)}초`, w / 2, h * 0.28 + 44, 14, '#ffd6c8', { align: 'center', bold: true, shadow: true });
+  if (revive > 0) {
+    const bw = Math.min(320, w * 0.5);
+    meter(ctx, w / 2 - bw / 2, h * 0.28 + 72, bw, 10, revive / REVIVE_TICKS, '#8fe06a');
+    txt(ctx, '살아나는 중…', w / 2, h * 0.28 + 88, 12, '#bdf0a0', { align: 'center', bold: true, shadow: true });
+  }
+}
+
+/** 파티원 기기: 내 쓰러짐 정보는 상태에 따로 들고 있다 */
+let guestDown = { downTicks: 0, revive: 0 };
+export function setGuestDown(downTicks: number, revive: number): void {
+  guestDown = { downTicks, revive };
+}
+function downedTicksOf(state: GameState): number {
+  void state;
+  return guestDown.downTicks;
+}
+function reviveOf(state: GameState): number {
+  void state;
+  return guestDown.revive;
 }
 
 function valueOf(items: readonly Item[]): number {
@@ -215,22 +469,48 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     } else if (m.active) drawBar(ctx, cx - TS * 0.35, cy + TS * 0.42, TS * 0.7, m.moveGauge / GAUGE_MAX, '#ff5a5a');
   }
 
+  // 파티원 (쓰러지면 해골 + 남은 시간·살리는 진행 고리)
+  for (const m of mateViews(state)) {
+    if (m.phase === 'escaped' || m.phase === 'dead') continue;
+    drawMate(ctx, m, m.x * TS - camX + TS / 2, m.y * TS - camY + TS / 2, info.realMs, isVisible(state, m.x, m.y));
+  }
+
   // 플레이어
   const cls = CLASSES[hero.classId];
   const px = hero.x * TS - camX + TS / 2;
   const py = hero.y * TS - camY + TS / 2;
-  ctx.beginPath();
-  ctx.arc(px, py, TS * 0.36, 0, Math.PI * 2);
-  ctx.fillStyle = cls.color;
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#ffffff';
-  ctx.stroke();
-  text(ctx, cls.short, px, py - 8, 13, '#ffffff', 'center', true);
-  drawBar(ctx, px - TS * 0.35, py + TS * 0.42, TS * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff');
-  // 스테미너 (달리기)
-  drawBar(ctx, px - TS * 0.35, py + TS * 0.42 + 6, TS * 0.7, hero.stamina / hero.derived.staminaMax, hero.winded ? '#ff9a4a' : '#ffd24a', 3);
-  if (hero.sprint) text(ctx, hero.winded ? '숨참' : '달리기', px, py - TS * 0.95, 11, hero.winded ? '#ff9a4a' : '#ffd24a', 'center', true);
+  trackFacing(hero.x, hero.y);
+  if (state.phase === 'downed') {
+    drawSkull(ctx, px, py, TS * 0.42, cls.color);
+  } else {
+    // 달리기: 뒤로 바람 줄기 + 금빛 테 · 숨참: 주황 맥박 + 땀방울
+    if (hero.sprint && !hero.winded) drawSpeedLines(ctx, px, py, info.realMs);
+    ctx.beginPath();
+    ctx.arc(px, py, TS * 0.36, 0, Math.PI * 2);
+    ctx.fillStyle = cls.color;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    text(ctx, cls.short, px, py - 8, 13, '#ffffff', 'center', true);
+    // 스테미너 고리 (가득 차 있고 걷는 중이면 숨긴다)
+    const st = hero.stamina / hero.derived.staminaMax;
+    if (hero.sprint || st < 0.999) {
+      ctx.save();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.beginPath();
+      ctx.arc(px, py, TS * 0.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = hero.winded ? `rgba(255,140,60,${0.6 + 0.4 * Math.sin(info.realMs / 120)})` : hero.sprint ? '#f6d26a' : 'rgba(246,210,106,0.55)';
+      ctx.beginPath();
+      ctx.arc(px, py, TS * 0.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * st);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (hero.winded) drawSweat(ctx, px, py, info.realMs);
+    drawBar(ctx, px - TS * 0.35, py + TS * 0.42 + 4, TS * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
+  }
 
   // 횃불빛: 플레이어 둘레는 따뜻하게, 화면 가장자리는 어둡게
   const torch = ctx.createRadialGradient(px, py, TS * 1.5, px, py, Math.max(w, h) * 0.65);
@@ -240,8 +520,11 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   ctx.fillStyle = torch;
   ctx.fillRect(0, 0, w, h);
 
-  // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대
+  // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대 + 상태 줄 + 파티원
   drawHeroHud(ctx, state, info);
+  const rowEnd = drawStatusRow(ctx, state, info);
+  drawMatesHud(ctx, state, info, rowEnd);
+  if (state.phase === 'downed') drawDownedOverlay(ctx, w, h, state, info);
 
   const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
   const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };

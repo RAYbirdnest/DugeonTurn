@@ -1,5 +1,6 @@
 // 지도, 페이즈 배지
 import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_WALL } from '../sim/constants';
+import { mateViews } from '../sim/party';
 import { isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
 import { FONT, fontPx, formatTicks, type Rect } from './layout';
@@ -88,6 +89,29 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     ctx.stroke();
     text(ctx, '탈출구 근처', cx, cy - 7, 12, '#d8c8ff', 'center', true);
   }
+  // 파티원 (하늘색, 쓰러졌으면 붉은 X)
+  for (const m of mateViews(state)) {
+    if (m.phase === 'escaped' || m.phase === 'dead') continue;
+    const mx = ox + (m.x + 0.5) * ts;
+    const my = oy + (m.y + 0.5) * ts;
+    const r = Math.max(3, ts * 0.55);
+    if (m.phase === 'downed') {
+      ctx.strokeStyle = '#ff6a4a';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(mx - r, my - r);
+      ctx.lineTo(mx + r, my + r);
+      ctx.moveTo(mx + r, my - r);
+      ctx.lineTo(mx - r, my + r);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(mx, my, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#8fd8ff';
+      ctx.fill();
+    }
+    text(ctx, m.name, mx, my - r - 9, 11, '#b9e0ff', 'center', true);
+  }
   // 현재 위치 (정확)
   const hx = ox + (state.hero.x + 0.5) * ts;
   const hy = oy + (state.hero.y + 0.5) * ts;
@@ -100,7 +124,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.stroke();
 
   const legendY = oy + ts * state.height + 14;
-  text(ctx, '● 현재 위치   ■ 금색: 상자 · 회색: 시체   ◯ 탈출구 근처(대략)   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a89a7c', 'center');
+  text(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 금색: 상자 · 회색: 시체   ◯ 탈출구 근처(대략)   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a89a7c', 'center');
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------

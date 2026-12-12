@@ -80,6 +80,7 @@ export function rivalDef(card: DuelCard): MonsterDef {
     difficulty: clamp(10 + Math.round(h.gear.equipCost / 2), 10, 70),
     supportDamage: pow(0.4),
     traits: ['고스트', cls.name, `장비 코스트 ${h.gear.equipCost}`],
+    boss: true,
     skills,
   };
 }

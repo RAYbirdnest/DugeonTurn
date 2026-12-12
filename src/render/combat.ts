@@ -66,7 +66,9 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const lastHeroHit = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
   drawBackground(ctx, w, h);
   drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : now - lastEnemyHit.born);
-  drawTopBar(ctx, L, state, enc);
+  // 보스만 위쪽에 큰 체력바, 일반 몹은 머리 옆 작은 판 하나만
+  const boss = defOf(state, state.monsters[enc.leaderId]).boss === true;
+  if (boss) drawTopBar(ctx, L, state, enc);
   // 페이즈와 붕괴 시간은 전투 중에도 항상 보인다
   const pad = 12 * L.s;
   if (state.rival === null) drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
@@ -250,7 +252,7 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
     ctx.fill();
     ctx.restore();
   }
-  drawHeadBars(ctx, L, g, leader, view.realMs);
+  if (def.boss !== true) drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs);
   const headY = g.ground - g.size * 1.08;
   if (leader.groggy > 0) {
     text(ctx, `★ 그로기 ${((leader.groggy * TICK_MS) / 1000).toFixed(1)}초 ★`, g.cx, headY - 26 * L.s, 18 * L.s, '#ffd24a', 'center', true);
@@ -544,30 +546,38 @@ function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, e
  * 상대 머리 오른쪽 작은 판: 체력 막대(숫자) + 행동 게이지. 게이지가 75%를 넘으면 주황으로 맥박치며 "곧 행동"
  * 조우하자마자 상대가 언제 움직일지 눈에 들어오게 한다 (위쪽 띠의 같은 정보를 가까이에 한 번 더)
  */
-function drawHeadBars(ctx: CanvasRenderingContext2D, L: CombatLayout, g: { cx: number; ground: number; size: number }, m: Monster, now: number): void {
+function drawHeadBars(ctx: CanvasRenderingContext2D, L: CombatLayout, g: { cx: number; ground: number; size: number }, m: Monster, name: string, followers: number, guard: number, now: number): void {
   const s = L.s;
-  const bw = Math.max(74 * s, Math.min(130 * s, g.size * 0.42));
-  const bx = g.cx + g.size * 0.22 + 10 * s;
-  const by = g.ground - g.size * 0.98;
+  const bw = Math.max(96 * s, Math.min(150 * s, g.size * 0.46));
+  const bx = g.cx + g.size * 0.22 + 12 * s;
+  const by = g.ground - g.size * 1.02;
   const gauge = m.combatGauge / GAUGE_MAX;
   const casting = m.castingCheckId !== -1;
   const soon = !casting && gauge >= 0.75;
   const pulse = 0.5 + 0.5 * Math.sin(now / 90);
+  const ph = 70 * s;
   ctx.save();
-  ctx.fillStyle = 'rgba(10,8,6,0.72)';
-  roundRect(ctx, bx - 7 * s, by - 7 * s, bw + 14 * s, 42 * s, 5 * s);
+  ctx.fillStyle = 'rgba(10,8,6,0.76)';
+  roundRect(ctx, bx - 8 * s, by - 8 * s, bw + 16 * s, ph, 5 * s);
   ctx.fill();
   ctx.strokeStyle = soon ? `rgba(255,138,58,${0.5 + 0.5 * pulse})` : 'rgba(168,131,76,0.55)';
   ctx.lineWidth = soon ? 2 : 1;
   ctx.stroke();
   ctx.restore();
-  bar(ctx, bx, by, bw, 9 * s, m.hp / m.maxHp, '#d84a3a', `head.hp.${m.id}`);
-  text(ctx, `${m.hp}`, bx + bw, by - 1 * s, 9 * s, '#ffd6c8', 'right', true);
-  bar(ctx, bx, by + 15 * s, bw, 7 * s, gauge, soon ? '#ff8a3a' : '#a07cff');
+  // 이름 (무리면 마릿수) · 방어 숙련
+  text(ctx, followers > 0 ? `${name} 외 ${followers}` : name, bx, by - 2 * s, 11 * s, '#ece0c2', 'left', true);
+  text(ctx, `방어 ${guard}%`, bx + bw, by - 1 * s, 9 * s, '#a89a7c', 'right');
+  // 체력
+  bar(ctx, bx, by + 14 * s, bw, 9 * s, m.hp / m.maxHp, '#d84a3a', `head.hp.${m.id}`);
+  text(ctx, `${m.hp}`, bx + bw - 3 * s, by + 14.5 * s, 8.5 * s, '#fff0e8', 'right', true);
+  // 체간 (그로기면 금빛)
+  bar(ctx, bx, by + 26 * s, bw, 4 * s, m.poise / m.maxPoise, m.groggy > 0 ? '#ffd24a' : '#c9a640');
+  // 행동 게이지
+  bar(ctx, bx, by + 34 * s, bw, 7 * s, gauge, soon ? '#ff8a3a' : '#a07cff');
   const label = casting ? '시전 중' : soon ? '곧 행동!' : '행동';
   ctx.save();
   if (soon) ctx.globalAlpha = 0.6 + 0.4 * pulse;
-  text(ctx, label, bx, by + 24 * s, 9.5 * s, casting ? '#ffb08a' : soon ? '#ffb08a' : '#b9a0ff', 'left', soon || casting);
+  text(ctx, label, bx, by + 44 * s, 10 * s, casting || soon ? '#ffb08a' : '#b9a0ff', 'left', soon || casting);
   ctx.restore();
 }
 

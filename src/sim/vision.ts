@@ -37,13 +37,22 @@ export function isVisible(state: GameState, x: number, y: number): boolean {
 
 /** 현재 보이는 타일을 탐험 기록에 추가 */
 export function revealAround(state: GameState): void {
-  const h = state.hero;
+  revealAroundAt(state, state.hero);
+}
+
+/** 이 자리에서 보이는 타일을 탐험 기록에 추가 (파티원 시야도 지도에 함께 쌓인다) */
+export function revealAroundAt(state: GameState, h: { x: number; y: number }): void {
+  const visible = (x: number, y: number): boolean => {
+    const dx = x - h.x;
+    const dy = y - h.y;
+    return dx * dx + dy * dy <= LIGHT_RADIUS * LIGHT_RADIUS && hasLineOfSight(state, h.x, h.y, x, y);
+  };
   for (let dy = -LIGHT_RADIUS; dy <= LIGHT_RADIUS; dy++) {
     for (let dx = -LIGHT_RADIUS; dx <= LIGHT_RADIUS; dx++) {
       const x = h.x + dx;
       const y = h.y + dy;
       if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
-      if (isVisible(state, x, y)) state.explored[y * state.width + x] = 1;
+      if (visible(x, y)) state.explored[y * state.width + x] = 1;
     }
   }
 }

@@ -166,7 +166,8 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
       bag: { x: w - 12 - 84 * 2 - 8, y: 12, w: 84, h: 38 },
       potion: null,
       swap: null,
-      sprint: null,
+      // PC: 얼굴 판 아래 상태 줄의 첫 칸 (눌러서 켜고 끈다)
+      sprint: { x: 4, y: statusRowY(), w: 128, h: 30 },
       dpad: null,
     };
   }
@@ -182,6 +183,11 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const area = { x: pad, y: h - pad - size, w: size, h: size };
   const sprint = { x: pad, y: area.y - 10 - MIN_TOUCH, w: size, h: MIN_TOUCH };
   return { map, bag, potion, swap, sprint, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key } };
+}
+
+/** 탐험 화면 왼쪽 위 얼굴 판 아래 상태 줄의 y */
+export function statusRowY(): number {
+  return (UI.compact ? 64 : 84) + 22;
 }
 
 /** 방향 패드에서 누른 위치의 방향 (가운데 작은 원 안은 멈춤) */

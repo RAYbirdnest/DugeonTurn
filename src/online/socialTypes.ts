@@ -55,3 +55,18 @@ export interface SocialState {
   invites: Party[];
 }
 
+
+// ---- 파티 플레이 연결 (WebRTC, 방장 기기가 서버) ------------------------------------
+
+export interface NetHandlers {
+  onOpen(uid: string): void;
+  onMessage(uid: string, msg: unknown): void;
+  onClose(uid: string): void;
+}
+
+export interface NetLink {
+  /** 연결이 열려 있는 상대 */
+  isOpen(uid: string): boolean;
+  send(uid: string, msg: unknown): void;
+  close(): void;
+}
