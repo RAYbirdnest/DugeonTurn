@@ -1,6 +1,7 @@
 // 전투 화면 몬스터 전용 24×24 픽셀 아트 (19종: 일반 10 · 미믹 · 보스 2 · 네임드 4 · 추격자 · 고스트).
 // 오프스크린 캔버스에 한 번 그려 캐시해서 매 프레임 drawImage 한 번으로 빠르게 그린다 (shadowBlur 미사용).
 import type { MonsterKind } from '../sim/data';
+import { drawMonsterImage } from './monsterImages';
 
 const N = 24;
 
@@ -597,7 +598,11 @@ export function drawMonsterArt(
   rimColor: string,
   silhouette: boolean,
   flashAlpha = 0,
+  outlineColor: string | null = null,
 ): void {
+  if (drawMonsterImage(ctx, kind, cx, ground, size, rimColor, silhouette, flashAlpha, outlineColor)) {
+    return;
+  }
   const w = size * 1.02;
   const h = size * 1.02;
   const x = cx - w / 2;
