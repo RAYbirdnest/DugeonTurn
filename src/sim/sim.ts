@@ -94,6 +94,8 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     lockpickUsed: false,
     cheatDeathUsed: false,
     debuffs: [],
+    once: [],
+    nextCrit: false,
   };
 }
 
@@ -207,8 +209,8 @@ export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot
  * 결투장: 상대 장비로 만든 고스트와 바로 붙는다 (거리 1, 대치).
  * 내 장비로 싸우고 소모품은 없다. 페이즈·붕괴·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
  */
-export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef }): GameState {
-  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout });
+export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[] }): GameState {
+  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks });
   state.phase = 'explore';
   state.containers = [];
   state.stashLeft = [];
@@ -598,12 +600,14 @@ function detectEncounter(state: GameState): void {
   if (h.encounterImmune > 0) return;
   let leader: Monster | null = null;
   let best = 99;
+  // 퍽 '그림자 걸음': 달리는 동안에는 바로 옆에 와야 조우
+  const range = (h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded ? 1 : ENCOUNTER_RANGE;
   for (const m of state.monsters) {
     // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸우지 않는다
     if (!m.alive || !m.active || m.regroup > 0) continue;
     if (m.engaged >= 0 && m.engaged !== state.me) continue; // 다른 파티원과 싸우는 몬스터
     const d = manhattan(m.x, m.y, h.x, h.y);
-    if (d > ENCOUNTER_RANGE || !isVisible(state, m.x, m.y)) continue;
+    if (d > range || !isVisible(state, m.x, m.y)) continue;
     if (d < best || (d === best && leader !== null && m.id < leader.id)) {
       best = d;
       leader = m;

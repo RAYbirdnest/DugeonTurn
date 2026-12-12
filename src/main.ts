@@ -272,7 +272,7 @@ function togglePerk(id: string): void {
     next = cur.filter((x) => x !== id);
     toast(`퍽을 뺐다: ${def.name}`, 'info');
   } else if (def.level > lv) {
-    toast(`${def.name}: Lv ${def.level}에 열린다 (지금 Lv ${lv})`, 'err');
+    toast(`${def.name} (Lv ${def.level}에 열림, 지금 Lv ${lv}): ${def.desc}`, 'err');
     return;
   } else if (cur.length >= perkSlots(lv)) {
     toast('퍽 칸이 가득 찼다 · 낀 퍽을 눌러 빼고 다시 끼우세요', 'err');
@@ -1406,6 +1406,16 @@ function handleEvent(ev: GameEvent): void {
       if (!ev.text.startsWith('잠긴 문')) haptic('heavy');
       if (ev.text.includes('미믹')) addPopup('미믹!', '보물상자가 덤벼든다', '#ffb08a', 1300);
       break;
+    case 'perk': {
+      // 퍽 발동: "이름! 설명" → 큰 글씨 + 작은 설명
+      const k = ev.text.indexOf('!');
+      const title = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
+      const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
+      addPopup(title, sub, '#ffd27a', 1100);
+      if (state.phase !== 'combat') toast(ev.text, 'gold');
+      haptic('ok');
+      break;
+    }
     case 'site':
       // 선택지 결과 (창이 열릴 때의 설명은 창에 이미 보인다)
       if (openSite(state) === null) toast(ev.text, 'info');
@@ -2473,7 +2483,7 @@ function startDuel(card: DuelCard): void {
   const lobby = state;
   const classId = state.hero.classId;
   if (!duelPublished) void publishCard(true);
-  state = createDuel({ seed: Date.now() >>> 0 || 1, classId, loadout: profile.loadouts[classId] ?? null, rival: rivalDef(card) });
+  state = createDuel({ seed: Date.now() >>> 0 || 1, classId, loadout: profile.loadouts[classId] ?? null, rival: rivalDef(card), perks: classPerks(profile, classId) });
   duelCtx = { card, lobby, result: null, startedAt: performance.now() };
   placeChatInput(null, '', sendChat);
   inputLog = [];

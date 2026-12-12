@@ -70,8 +70,8 @@ export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', good: 'G
 
 // ---- 디버프 ----------------------------------------------------------------
 
-/** bleed 출혈(초당 피해) · poison 독(초당 피해, 3중첩) · slow 둔화(게이지 -30%) · weaken 약화(주는 피해 -25%) */
-export type DebuffKind = 'bleed' | 'poison' | 'slow' | 'weaken';
+/** bleed 출혈(초당 피해) · poison 독(초당 피해, 3중첩) · slow 둔화(게이지 -30%) · weaken 약화(주는 피해 -25%) · pain 억눌린 고통(바바리안 퍽: 나눠 받는 피해) */
+export type DebuffKind = 'bleed' | 'poison' | 'slow' | 'weaken' | 'pain';
 
 /** 거는 디버프: 기본 지속(틱)과 세기(초당 피해, 둔화·약화는 0) */
 export interface DebuffSpec {
@@ -80,8 +80,8 @@ export interface DebuffSpec {
   power: number;
 }
 
-export const DEBUFF_LABEL: Record<DebuffKind, string> = { bleed: '출혈', poison: '독', slow: '둔화', weaken: '약화' };
-export const DEBUFF_COLOR: Record<DebuffKind, string> = { bleed: '#ff5a4a', poison: '#8ad04a', slow: '#6ab0ff', weaken: '#c08ae8' };
+export const DEBUFF_LABEL: Record<DebuffKind, string> = { bleed: '출혈', poison: '독', slow: '둔화', weaken: '약화', pain: '고통' };
+export const DEBUFF_COLOR: Record<DebuffKind, string> = { bleed: '#ff5a4a', poison: '#8ad04a', slow: '#6ab0ff', weaken: '#c08ae8', pain: '#e0a060' };
 /** 둔화: 게이지 충전 -% · 약화: 주는 피해 -% · 독 최대 중첩 */
 export const SLOW_PCT = 30;
 export const WEAKEN_PCT = 25;

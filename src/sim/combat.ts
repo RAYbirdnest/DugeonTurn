@@ -43,8 +43,8 @@ import {
   type SkillId,
   type WeaponDef,
 } from './data';
-import { bagCount, consumeFromBag, createCorpse } from './inventory';
-import { ITEM_BASES, monsterLoot, THROW_STATS } from './items';
+import { addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere } from './inventory';
+import { ITEM_BASES, itemTitle, makeItem, monsterLoot, rollItem, THROW_STATS } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Check, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -85,10 +85,16 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const h = state.hero;
   const w = currentWeapon(h);
   const d = enc.distance;
-  const skill = (id: SkillId): ActionInfo => {
+  const skill = (id: SkillId, cls: boolean): ActionInfo => {
     const s = SKILLS[id];
-    if (h.skillCds[id] > 0) return { label: s.name, ok: false, note: `${((h.skillCds[id] * TICK_MS) / 1000).toFixed(1)}초` };
-    if (d < s.minRange || d > s.maxRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
+    const outOfRange = d < s.minRange || d > s.maxRange;
+    if (h.skillCds[id] > 0) {
+      // 퍽 '피의 대가': 직업 스킬은 쿨타임 중에도 체력을 내고 쓴다
+      const price = cls ? (h.mods?.bloodPricePct ?? 0) : 0;
+      if (price > 0 && !outOfRange) return { label: s.name, ok: true, note: `체력 -${Math.max(1, pct(h.maxHp, price))}` };
+      return { label: s.name, ok: false, note: `${((h.skillCds[id] * TICK_MS) / 1000).toFixed(1)}초` };
+    }
+    if (outOfRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
     return { label: s.name, ok: true, note: `거리 ${s.minRange}~${s.maxRange}` };
   };
   const basic: ActionInfo =
@@ -100,10 +106,13 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       ? { label: '물러나기', ok: false, note: `${((h.backstepCd * TICK_MS) / 1000).toFixed(1)}초` }
       : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 가장 멂' }
     : { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 붙어 있음' };
-  return { basic, classSkill: skill(CLASSES[h.classId].classSkill), weaponSkill: skill(w.skill), move };
+  return { basic, classSkill: skill(CLASSES[h.classId].classSkill, true), weaponSkill: skill(w.skill, false), move };
 }
 
 export function retreatChance(state: GameState, enc: Encounter): number {
+  const h0 = state.hero;
+  // 퍽 '연막탄': 전투마다 한 번 반드시 성공
+  if ((h0.mods?.smokeBomb ?? 0) > 0 && !(h0.once ?? []).includes('smoke')) return 100;
   const leader = state.monsters[enc.leaderId];
   const heroFill = state.hero.derived.moveFill;
   const monFill = defOf(state, leader).moveFill;
@@ -132,16 +141,16 @@ export function hasDebuff(list: readonly Debuff[] | undefined, kind: DebuffKind)
  * 디버프를 건다. 지속은 durPct만큼 늘거나 준다 (내가 거는 것: +옵션·의지 / 받는 것: -옵션·의지).
  * 같은 종류가 있으면 남은 시간은 긴 쪽, 세기는 큰 쪽. 독은 최대 3중첩
  */
-export function applyDebuff(list: Debuff[], spec: DebuffSpec, durPct: number, stacks = 1): Debuff {
+export function applyDebuff(list: Debuff[], spec: DebuffSpec, durPct: number, stacks = 1, maxStacks = POISON_MAX_STACKS): Debuff {
   const ticks = Math.max(5, Math.floor((spec.ticks * (100 + durPct)) / 100));
   const cur = list.find((d) => d.kind === spec.kind);
   if (cur !== undefined) {
     cur.ticks = Math.max(cur.ticks, ticks);
     cur.power = Math.max(cur.power, spec.power);
-    if (spec.kind === 'poison') cur.stacks = Math.min(POISON_MAX_STACKS, cur.stacks + stacks);
+    if (spec.kind === 'poison') cur.stacks = Math.min(maxStacks, cur.stacks + stacks);
     return cur;
   }
-  const d: Debuff = { kind: spec.kind, ticks, power: spec.power, stacks: spec.kind === 'poison' ? Math.min(POISON_MAX_STACKS, stacks) : 1 };
+  const d: Debuff = { kind: spec.kind, ticks, power: spec.power, stacks: spec.kind === 'poison' ? Math.min(maxStacks, stacks) : 1 };
   list.push(d);
   return d;
 }
@@ -150,7 +159,7 @@ export function applyDebuff(list: Debuff[], spec: DebuffSpec, durPct: number, st
 function tickDebuffs(list: Debuff[], onDot: (kind: DebuffKind, dmg: number) => void): Debuff[] {
   for (const d of list) {
     d.ticks--;
-    if ((d.kind === 'bleed' || d.kind === 'poison') && d.ticks >= 0 && d.ticks % 10 === 0) onDot(d.kind, Math.max(1, d.power * (d.kind === 'poison' ? d.stacks : 1)));
+    if ((d.kind === 'bleed' || d.kind === 'poison' || d.kind === 'pain') && d.ticks >= 0 && d.ticks % 10 === 0) onDot(d.kind, Math.max(1, d.power * (d.kind === 'poison' ? d.stacks : 1)));
   }
   return list.filter((d) => d.ticks > 0);
 }
@@ -166,13 +175,93 @@ export function tickHeroDebuffs(state: GameState): void {
   });
 }
 
-/** 내가 상대에게 거는 디버프 (살아 있을 때만) */
+/** 내가 상대에게 거는 디버프 (살아 있을 때만). 퍽 '독의 대가'면 독이 5중첩까지 */
 function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 1): void {
   if (!m.alive) return;
   m.debuffs ??= [];
-  const d = applyDebuff(m.debuffs, spec, state.hero.gear.debuffDurPct ?? 0, stacks);
+  const maxStacks = (state.hero.mods?.venomMaster ?? 0) > 0 ? 5 : POISON_MAX_STACKS;
+  const d = applyDebuff(m.debuffs, spec, state.hero.gear.debuffDurPct ?? 0, stacks, maxStacks);
   const tail = d.kind === 'poison' ? ` ${d.stacks}중첩` : '';
   log(state, 'info', `${defOf(state, m).name}: ${DEBUFF_LABEL[d.kind]}${tail} ${((d.ticks * TICK_MS) / 1000).toFixed(1)}초`);
+}
+
+/** 몬스터가 영웅에게 거는 디버프 (퍽 '굳건함': 둔화·약화 무시) */
+function debuffHero(state: GameState, spec: DebuffSpec): void {
+  const h = state.hero;
+  if ((spec.kind === 'slow' || spec.kind === 'weaken') && (h.mods?.steadfast ?? 0) > 0) {
+    log(state, 'info', `굳건함: ${DEBUFF_LABEL[spec.kind]}에 걸리지 않았다`);
+    return;
+  }
+  h.debuffs ??= [];
+  const dd = applyDebuff(h.debuffs, spec, -(h.gear.debuffResPct ?? 0));
+  log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
+}
+
+/**
+ * 전투에서 맞는 피해 (몬스터 공격·스킬). 퍽 '고통 무시'면 일부를 5초에 걸쳐 나눠 받는다.
+ * 그 뒤 체력이 낮아지면 발동하는 퍽(두 번째 숨결·광전사·수호의 맹세)을 확인한다
+ */
+function takeHit(state: GameState, dmg: number): void {
+  const h = state.hero;
+  const split = h.mods?.painSplitPct ?? 0;
+  let now = dmg;
+  if (split > 0 && dmg >= 2) {
+    const later = pct(dmg, split);
+    now = dmg - later;
+    h.debuffs ??= [];
+    const cur = h.debuffs.find((d) => d.kind === 'pain');
+    const left = cur === undefined ? 0 : cur.power * Math.ceil(cur.ticks / 10);
+    const total = left + later;
+    const pain: Debuff = { kind: 'pain', ticks: 50, power: Math.max(1, Math.ceil(total / 5)), stacks: 1 };
+    h.debuffs = [...h.debuffs.filter((d) => d.kind !== 'pain'), pain];
+  }
+  hurtHero(state, now);
+}
+
+/** 체력이 낮아질 때 발동하는 퍽 (전투마다 한 번씩) */
+function lowHpPerks(state: GameState): void {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined || h.hp <= 0 || !inCombat(state)) return;
+  h.once ??= [];
+  if (m.secondWindPct > 0 && h.hp * 100 < h.maxHp * 30 && !h.once.includes('secondWind')) {
+    h.once.push('secondWind');
+    const amt = Math.max(1, pct(h.maxHp, m.secondWindPct));
+    h.hp = Math.min(h.maxHp, h.hp + amt);
+    log(state, 'perk', `두 번째 숨결! 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '두 번째 숨결' } });
+  }
+  if (m.berserk > 0 && h.hp * 100 < h.maxHp * 50 && !h.once.includes('berserk')) {
+    h.once.push('berserk');
+    h.combatGauge = GAUGE_MAX;
+    log(state, 'perk', '광전사! 행동 게이지가 가득 찼다');
+  }
+  if (m.oathPct > 0 && h.hp * 100 < h.maxHp * 50 && !h.once.includes('oath')) {
+    h.once.push('oath');
+    log(state, 'perk', `수호의 맹세! 이번 전투 동안 받는 피해 -${m.oathPct}%`);
+  }
+}
+
+/** 상대를 바로 그로기에 빠뜨린다 (분쇄) */
+function makeGroggy(state: GameState, enc: Encounter, m: Monster, why: string): void {
+  if (!m.alive || m.groggy > 0) return;
+  m.poise = 0;
+  m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
+  m.combatGauge = 0;
+  cancelChecks(enc, m);
+  log(state, 'groggy', `${why}: ${defOf(state, m).name} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초간 치명타`);
+  onGroggy(state, enc);
+}
+
+/** 퍽 '전장의 지배자': 그로기를 만들면 무리 전체의 행동 게이지 0 · 시전 취소 */
+function onGroggy(state: GameState, enc: Encounter): void {
+  if ((state.hero.mods?.warlord ?? 0) === 0) return;
+  for (const id of [enc.leaderId, ...enc.followerIds]) {
+    const x = state.monsters[id];
+    if (!x.alive) continue;
+    x.combatGauge = 0;
+    cancelChecks(enc, x);
+  }
+  log(state, 'perk', '전장의 지배자! 무리 전체가 움찔했다');
 }
 
 /** 게이지 충전량: 둔화면 -30% */
@@ -215,10 +304,46 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0);
   h.combatGauge = firstStrike ? GAUGE_MAX : 0;
   h.openerReady = true;
+  h.once = [];
+  h.nextCrit = false;
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
   const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';
   log(state, 'encounter', `조우: ${defOf(state, leader).name}${tail} · 거리 ${distance} · ${how}`);
+  encounterPerks(state, state.encounter, leader);
+}
+
+/** 조우하는 순간 발동하는 퍽: 전투 함성 · 야만의 포효 · 도전자 */
+function encounterPerks(state: GameState, enc: Encounter, leader: Monster): void {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined || state.rival !== null) return;
+  if (m.warCry > 0) {
+    debuffMonster(state, leader, { kind: 'weaken', ticks: 50, power: 0 });
+    log(state, 'perk', `전투 함성! ${defOf(state, leader).name} 약화`);
+  }
+  if (m.roarPct > 0 && enc.followerIds.length > 0) {
+    const fled: string[] = [];
+    for (const id of [...enc.followerIds]) {
+      const f = state.monsters[id];
+      if (isStrong(state, f) || rngPercent(state) >= m.roarPct) continue;
+      // 겁먹고 달아난다: 재정비 (쫓아오지도, 다시 싸우지도 않는다)
+      f.engaged = -1;
+      f.castingCheckId = -1;
+      f.stun = RETREAT_STUN_TICKS;
+      f.regroup = REGROUP_TICKS;
+      f.moveGauge = 0;
+      enc.followerIds = enc.followerIds.filter((x) => x !== id);
+      fled.push(defOf(state, f).name);
+    }
+    log(state, 'perk', fled.length > 0 ? `야만의 포효! ${fled.join('·')}이(가) 겁먹고 달아났다` : '야만의 포효! (아무도 달아나지 않았다)');
+  }
+  if (m.challengerPct > 0 && isStrong(state, leader)) {
+    const amt = Math.min(h.maxHp - h.hp, pct(h.maxHp, m.challengerPct));
+    h.hp += amt;
+    h.nextCrit = true;
+    log(state, 'perk', `도전자! 체력 +${amt} · 첫 공격 치명타`, amt > 0 ? { fx: { target: 'hero', kind: 'heal', amount: amt, label: '도전자' } } : undefined);
+  }
 }
 
 // ---- 전투 1틱 --------------------------------------------------------------
@@ -318,8 +443,14 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
     case 'classSkill':
     case 'weaponSkill': {
       const id = action === 'classSkill' ? CLASSES[h.classId].classSkill : w.skill;
+      if (h.skillCds[id] > 0) {
+        // 퍽 '피의 대가': 쿨타임 중인 직업 스킬을 체력으로 산다
+        const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
+        h.hp = Math.max(1, h.hp - cost);
+        log(state, 'perk', `피의 대가! 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '피의 대가' } });
+      }
       log(state, 'heroAct', `${SKILLS[id].name}!`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: SKILLS[id].name, ranged: w.ranged } });
-      useHeroSkill(state, enc, id);
+      useHeroSkill(state, enc, id, action === 'classSkill');
       return;
     }
     case 'move':
@@ -341,25 +472,51 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
       }
       log(state, 'heroAct', '기본 공격', { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged } });
       const target = state.monsters[enc.leaderId];
-      heroStrike(state, enc, target, pct(w.damage, d < w.minRange ? 50 : 100), 100, 5, `${w.name} 공격`, { extraPct: takeOpener(h) });
+      const opener = takeOpener(state, target);
+      // 퍽 '처형': 체력이 낮은 상대는 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
+      const exec = h.mods?.executePct ?? 0;
+      if (exec > 0 && target.hp * 100 <= target.maxHp * exec) {
+        const td = defOf(state, target);
+        if (td.boss !== true && td.named === undefined) {
+          log(state, 'perk', `처형! ${td.name}`);
+          damageMonster(state, enc, target, target.hp, 0, '처형', 'crit');
+          return;
+        }
+        heroStrike(state, enc, target, pct(w.damage, d < w.minRange ? 50 : 100), 200, 5, `${w.name} 처형 일격`, { opener });
+      } else heroStrike(state, enc, target, pct(w.damage, d < w.minRange ? 50 : 100), 100, 5, `${w.name} 공격`, { opener });
       if (w.onHit !== undefined && inCombat(state) && target.alive && rngPercent(state) < w.onHit.pct) debuffMonster(state, target, w.onHit.debuff);
       return;
     }
   }
 }
 
-function useHeroSkill(state: GameState, enc: Encounter, id: SkillId): void {
+function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill: boolean): void {
   const h = state.hero;
   const s = SKILLS[id];
   const w = currentWeapon(h);
   h.skillCds[id] = effectiveCd(h, id);
-  const extra = takeOpener(h) + (h.mods?.skillPowerPct ?? 0);
+  const first = state.monsters[enc.leaderId];
+  const opener = takeOpener(state, first);
+  const extra = h.mods?.skillPowerPct ?? 0;
   const targets = enc.followerIds.map((fid) => state.monsters[fid]).filter((m) => m.alive);
   const hits = Math.max(1, s.hits ?? 1);
-  const first = state.monsters[enc.leaderId];
+  // 퍽 '분쇄': 체간이 절반 이하인 상대는 기술을 맞기 전에 그로기
+  if ((h.mods?.shatter ?? 0) > 0 && first.groggy === 0 && first.poise * 2 <= first.maxPoise) makeGroggy(state, enc, first, '분쇄');
+  // 퍽 '암살': 그로기 상대에게 쓴 직업 스킬은 체력이 낮으면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
+  const assassin = h.mods?.assassinatePct ?? 0;
+  let mult = 100;
+  if (classSkill && assassin > 0 && first.groggy > 0 && first.hp * 100 <= first.maxHp * assassin) {
+    const td = defOf(state, first);
+    if (td.boss !== true && td.named === undefined) {
+      log(state, 'perk', `암살! ${td.name}`);
+      damageMonster(state, enc, first, first.hp, 0, '암살', 'crit');
+      return;
+    }
+    mult = 200;
+  }
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
-    heroStrike(state, enc, target, w.damage, s.powerPct, s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, { extraPct: extra, pierceGuard: s.pierceGuard === true });
+    heroStrike(state, enc, target, w.damage, pct(s.powerPct, mult), s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, { extraPct: extra, pierceGuard: s.pierceGuard === true, opener: i === 0 && opener });
     if (!inCombat(state)) return;
   }
   if (s.debuff !== undefined && first.alive) debuffMonster(state, first, s.debuff, s.debuff.stacks ?? 1);
@@ -379,11 +536,19 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId): void {
   }
 }
 
-/** 퍽 '첫 공격 피해': 이번 전투 첫 공격이면 보너스를 쓰고 없앤다 */
-function takeOpener(h: Hero): number {
-  if (!h.openerReady) return 0;
+/** 이번 전투의 첫 공격인지 (퍽 '급소 찌르기' · '소매치기'). 첫 공격이면 소매치기를 굴린다 */
+function takeOpener(state: GameState, target: Monster): boolean {
+  const h = state.hero;
+  if (!h.openerReady) return false;
   h.openerReady = false;
-  return h.mods?.openerPct ?? 0;
+  const pick = h.mods?.pickpocketPct ?? 0;
+  if (pick > 0 && target.kind !== 'rival' && rngPercent(state) < pick) {
+    const it = rollItem(state, 'common', 'valuable');
+    const res = addToBag(state, it);
+    if (res === 'none') dropItemHere(state, it);
+    log(state, 'perk', `소매치기! ${itemTitle(it)}${res === 'none' ? ' (가방이 가득 차 발밑에)' : ''}`);
+  }
+  return true;
 }
 
 /**
@@ -398,7 +563,7 @@ function heroStrike(
   powerPct: number,
   poise: number,
   label: string,
-  opts: { extraPct?: number; pierceGuard?: boolean } = {},
+  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number } = {},
 ): void {
   const h = state.hero;
   const mods = h.mods;
@@ -406,15 +571,21 @@ function heroStrike(
   if (mods !== undefined) {
     if (mods.lowHpPowerPct > 0 && h.hp * 100 <= h.maxHp * 35) bonus += mods.lowHpPowerPct;
     if (mods.bossPct > 0 && isStrong(state, target)) bonus += mods.bossPct;
+    // 퍽 '찢어발기기': 출혈 걸린 상대
+    if (mods.rendPct > 0 && hasDebuff(target.debuffs, 'bleed')) bonus += mods.rendPct;
   }
   let dmg = weakened(pct(pct(base, powerPct), 100 + bonus), h.debuffs);
   const pp = h.gear.poisePct ?? 0;
-  let p = pp > 0 ? pct(poise, 100 + pp) : poise;
+  let p = pct(pp > 0 ? pct(poise, 100 + pp) : poise, opts.poiseMult ?? 100);
   let note = '';
   let kind: CombatFx['kind'] = 'hit';
-  if (target.groggy > 0) {
+  // 치명타: 그로기 상대 · 다음 공격 치명타(그림자 회피·도전자) · 첫 공격(급소 찌르기)
+  const vital = opts.opener === true && (mods?.vitalStrike ?? 0) > 0;
+  const forced = h.nextCrit || vital;
+  if (h.nextCrit) h.nextCrit = false;
+  if (target.groggy > 0 || forced) {
     dmg = pct(dmg, GROGGY_CRIT_PCT + (h.gear.critPct ?? 0));
-    note = ' (치명타)';
+    note = vital ? ' (급소 · 치명타)' : ' (치명타)';
     kind = 'crit';
   } else if (opts.pierceGuard !== true && rngPercent(state) < effectiveGuard(state, target)) {
     dmg = Math.floor(dmg / 2);
@@ -441,6 +612,7 @@ function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number
       m.combatGauge = 0;
       cancelChecks(enc, m);
       log(state, 'groggy', `${def.name} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초간 치명타`);
+      onGroggy(state, enc);
     }
   }
 }
@@ -464,9 +636,19 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
     h.hp = Math.min(h.maxHp, h.hp + amt);
     log(state, 'item', `처치 회복: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '처치 회복' } });
   }
+  // 퍽 '피의 광란': 처치하면 행동 게이지가 찬다
+  const frenzy = h.mods?.frenzyGaugePct ?? 0;
+  if (frenzy > 0) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, frenzy));
+  // 퍽 '독의 대가': 독 걸린 상대가 쓰러지면 남은 무리에게 옮는다
+  const poison = (m.debuffs ?? []).find((d) => d.kind === 'poison' && d.ticks > 0);
   // 쓰러진 자리에 시체가 남는다. 전투가 끝난 뒤 걸어가서 뒤진다
   createCorpse(state, m, monsterLoot(state, m));
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
+  if (poison !== undefined && (h.mods?.venomMaster ?? 0) > 0) {
+    const rest = [enc.leaderId, ...enc.followerIds].filter((id) => id !== m.id && state.monsters[id].alive);
+    for (const id of rest) debuffMonster(state, state.monsters[id], { kind: 'poison', ticks: Math.max(30, poison.ticks), power: poison.power }, poison.stacks);
+    if (rest.length > 0) log(state, 'perk', `독의 대가! 독이 ${rest.length}마리에게 옮았다`);
+  }
   if (m.id !== enc.leaderId) return;
   const next = enc.followerIds.shift();
   if (next === undefined) {
@@ -523,11 +705,17 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   const h = state.hero;
   if (rngPercent(state) < CLASSES[h.classId].evadePct + (h.gear.evadePct ?? 0)) {
     log(state, 'monsterHit', `${def.name} 공격: 회피!`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: `${def.name} 공격`, ranged: def.minRange > 1 } });
+    // 퍽 '그림자 회피': 회피하면 다음 공격이 치명타
+    if ((h.mods?.shadowDodge ?? 0) > 0 && !h.nextCrit) {
+      h.nextCrit = true;
+      log(state, 'perk', '그림자 회피! 다음 공격이 치명타');
+    }
     return;
   }
   const dmg = mitigate(h, weakened(pct(def.atk, d < def.minRange ? 50 : 100), m.debuffs));
   log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1 } });
-  hurtHero(state, dmg);
+  takeHit(state, dmg);
+  lowHpPerks(state);
 }
 
 /** 후위는 이동하지 않고, 느린 게이지로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 */
@@ -602,19 +790,27 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   const dmg = mitigate(h, pct(pct(weakened(c.damage, m.debuffs), 100 - REDUCTION_PCT[grade]), 100 - missCut));
   const counter = grade === 'perfect' && c.type !== 'support';
   log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
-  hurtHero(state, dmg);
+  takeHit(state, dmg);
   if (!inCombat(state)) return;
+  lowHpPerks(state);
   // 막지 못한 공격의 디버프: Miss는 그대로, Good은 절반 시간, Perfect는 없음 (받는 디버프 지속 옵션·의지로 짧아진다)
-  if (c.debuff !== undefined && grade !== 'perfect') {
-    const spec = grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff;
-    h.debuffs ??= [];
-    const dd = applyDebuff(h.debuffs, spec, -(h.gear.debuffResPct ?? 0));
-    log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
+  if (c.debuff !== undefined && grade !== 'perfect') debuffHero(state, grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
+  // 퍽 '방패 반사': 방패를 든 채 스왑 대응을 막으면 받은 피해의 일부를 되돌려 준다
+  const reflect = h.mods?.shieldReflectPct ?? 0;
+  if (reflect > 0 && c.type === 'swap' && grade !== 'miss' && currentWeapon(h).guardPct > 0 && m.alive) {
+    const back = Math.max(1, pct(pct(weakened(c.damage, m.debuffs), 100 - REDUCTION_PCT[grade]), reflect));
+    damageMonster(state, enc, m, back, 0, '방패 반사');
+    if (!inCombat(state)) return;
   }
   if (counter) {
     const parry = c.type === 'parry';
     const power = pct(parry ? 150 : 80, 100 + h.gear.counterPct);
-    heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, power, parry ? 35 : 20, parry ? '받아치기 반격' : '반격');
+    // 퍽 '철벽 응수': 받아치기 반격의 체간 피해 2배
+    const poiseMult = parry && (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100;
+    heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, power, parry ? 35 : 20, parry ? '받아치기 반격' : '반격', { poiseMult });
+    // 퍽 '연속 응수': 반격하면 행동 게이지가 찬다
+    const chain = h.mods?.chainCounterPct ?? 0;
+    if (chain > 0 && inCombat(state)) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, chain));
   }
 }
 
@@ -656,14 +852,15 @@ export function useItem(state: GameState, item: ItemId): void {
     return;
   }
   if (item === 'potion') {
-    if (h.hp >= h.maxHp && !(h.debuffs ?? []).some((d) => d.kind === 'bleed' || d.kind === 'poison')) return;
+    const dot = (k: string): boolean => k === 'bleed' || k === 'poison' || k === 'pain';
+    if (h.hp >= h.maxHp && !(h.debuffs ?? []).some((d) => dot(d.kind))) return;
     consumeFromBag(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
     const heal = pct(pct(h.maxHp, 35), 100 + (h.gear.potionPct ?? 0));
     h.hp = Math.min(h.maxHp, h.hp + heal);
     // 물약은 출혈과 독을 멎게 한다
-    const cured = (h.debuffs ?? []).some((d) => d.kind === 'bleed' || d.kind === 'poison');
-    h.debuffs = (h.debuffs ?? []).filter((d) => d.kind !== 'bleed' && d.kind !== 'poison');
+    const cured = (h.debuffs ?? []).some((d) => dot(d.kind));
+    h.debuffs = (h.debuffs ?? []).filter((d) => !dot(d.kind));
     log(state, 'item', `회복 물약: 체력 +${heal}${cured ? ' · 출혈·독이 멎었다' : ''}`, { fx: { target: 'hero', kind: 'heal', amount: heal, label: '회복 물약' } });
     return;
   }
@@ -680,7 +877,17 @@ export function useItem(state: GameState, item: ItemId): void {
   consumeFromBag(state, item);
   h.itemCd = ITEM_CD_TICKS;
   log(state, 'heroAct', `${name}!`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: name, ranged: true } });
-  heroStrike(state, enc, state.monsters[enc.leaderId], t.damage, 100, t.poise, name, { extraPct: h.mods?.throwPct ?? 0 });
+  const target = state.monsters[enc.leaderId];
+  heroStrike(state, enc, target, t.damage, 100, t.poise, name, { extraPct: h.mods?.throwPct ?? 0 });
+  // 퍽 '도끼 회수': 손도끼가 돌아오고, 맞은 상대의 행동을 끊는다
+  const ret = h.mods?.axeReturnPct ?? 0;
+  if (item === 'axe' && ret > 0) {
+    if (inCombat(state) && target.alive) {
+      target.combatGauge = 0;
+      if (target.castingCheckId !== -1) cancelChecks(enc, target);
+    }
+    if (rngPercent(state) < ret && addToBag(state, makeItem(state, 'axe')) !== 'none') log(state, 'perk', '도끼 회수! 손도끼가 돌아왔다');
+  }
 }
 
 function tryRetreat(state: GameState, enc: Encounter): void {
@@ -688,6 +895,10 @@ function tryRetreat(state: GameState, enc: Encounter): void {
   if (h.retreatCd > 0) return;
   h.retreatCd = RETREAT_CD_TICKS;
   const chance = retreatChance(state, enc);
+  if (chance >= 100 && (h.mods?.smokeBomb ?? 0) > 0) {
+    (h.once ??= []).push('smoke');
+    log(state, 'perk', '연막탄! 연기 속으로 사라졌다');
+  }
   if (rngPercent(state) < chance) {
     // 떼어 낸 상대는 재정비: 한동안 쫓아오지 않고 다시 싸울 수 없다
     for (const id of [enc.leaderId, ...enc.followerIds]) {
@@ -704,7 +915,8 @@ function tryRetreat(state: GameState, enc: Encounter): void {
   }
   const dmg = defOf(state, state.monsters[enc.leaderId]).atk;
   log(state, 'retreat', `후퇴 실패 (${chance}%) · 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: '후퇴 실패' } });
-  hurtHero(state, dmg);
+  takeHit(state, dmg);
+  lowHpPerks(state);
 }
 
 // ---- 내부 헬퍼 --------------------------------------------------------------
@@ -715,7 +927,9 @@ function inCombat(state: GameState): boolean {
 
 /** 들고 있는 무기(방패)의 피해 감소와 방어도에 따른 피해 감소를 적용한다 (퍽 '불굴': 체력이 낮으면 더) */
 function mitigate(h: Hero, dmg: number): number {
-  const low = (h.mods?.lowHpArmorPct ?? 0) > 0 && h.hp * 100 <= h.maxHp * 35 ? h.mods.lowHpArmorPct : 0;
+  // 퍽 '수호의 맹세'가 발동했으면 이번 전투 동안 받는 피해 감소
+  const oath = (h.once ?? []).includes('oath') ? (h.mods?.oathPct ?? 0) : 0;
+  const low = ((h.mods?.lowHpArmorPct ?? 0) > 0 && h.hp * 100 <= h.maxHp * 35 ? h.mods.lowHpArmorPct : 0) + oath;
   return Math.max(1, pct(pct(pct(dmg, 100 - currentWeapon(h).guardPct), 100 - h.gear.armorPct), 100 - low));
 }
 
@@ -731,7 +945,7 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
   if ((h.mods?.cheatDeath ?? 0) > 0 && !h.cheatDeathUsed) {
     h.cheatDeathUsed = true;
     h.hp = 1;
-    log(state, 'warn', '불사! 쓰러지지 않고 버텼다 (체력 1)');
+    log(state, 'perk', '불사! 쓰러지지 않고 버텼다 (체력 1)');
     return;
   }
   state.phase = 'dead';

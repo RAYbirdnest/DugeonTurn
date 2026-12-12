@@ -262,6 +262,10 @@ export interface Hero {
   cheatDeathUsed: boolean;
   /** 걸려 있는 디버프 (전투가 끝나도 남는다) */
   debuffs: Debuff[];
+  /** 이번 전투에서 이미 쓴 퍽 효과 (두 번째 숨결·광전사·연막탄·소매치기·수호의 맹세 등). 조우할 때 비운다 */
+  once: string[];
+  /** 다음 공격이 치명타 (그림자 회피·도전자) */
+  nextCrit: boolean;
 }
 
 export interface Monster {
@@ -367,7 +371,9 @@ export type EventType =
   /** 크게 알릴 일 (네임드·보스·미믹·숨겨진 상자) */
   | 'warn'
   /** 이벤트 결과 */
-  | 'site';
+  | 'site'
+  /** 퍽 발동 (전투 화면에 크게) */
+  | 'perk';
 
 /** 전투 연출용 정보 (화면이 피해 숫자·번쩍임·기술 이름을 띄운다) */
 export interface CombatFx {
