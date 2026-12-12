@@ -1,7 +1,7 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
-import { CLASSES, TIER_COLOR, WEAPONS } from '../sim/data';
+import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
@@ -291,6 +291,11 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
   if (h.encounterImmune > 0) pill(`안전 ${Math.ceil((h.encounterImmune * TICK_MS) / 1000)}초`, '#8fd0ff', true, dotIcon('#8fd0ff'));
   if (state.extract !== null) pill(`탈출 ${(((extractTicks(h) - state.extract.progress) * TICK_MS) / 1000).toFixed(0)}초`, T.arcane, true, dotIcon(T.arcane));
   if ((h.buffPower ?? 0) > 0) pill(`피해 +${h.buffPower}%`, '#ff9a5a', true, dotIcon('#ff9a5a'));
+  for (const d of h.debuffs ?? []) {
+    if (d.ticks <= 0) continue;
+    const col = DEBUFF_COLOR[d.kind];
+    pill(`${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? ` ×${d.stacks}` : ''} ${Math.ceil((d.ticks * TICK_MS) / 1000)}초`, col, true, dotIcon(col));
+  }
   const r = state.roomOf[h.y * state.width + h.x];
   if (r >= 0 && state.rooms[r].collapseNext) {
     const blink = 0.5 + 0.5 * Math.sin(info.realMs / 140);

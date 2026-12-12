@@ -1,6 +1,6 @@
 import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASSES, DIFFICULTY_LABEL, SKILL_IDS, type ClassId, type Difficulty, type ItemId, type MonsterDef, type SkillId } from './data';
-import { startEncounter, stepCombat, tickHeroCooldowns, trySwap, useItem } from './combat';
+import { slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   addChest,
@@ -10,6 +10,7 @@ import {
   consumeFromBag,
   EQUIP_SLOTS,
   emptyEquipment,
+  emptyGear,
   handleInventoryCmd,
   openContainerHere,
   placeInBag,
@@ -73,7 +74,7 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     combatGauge: 0,
     weapons: ['shortsword', 'shortsword'],
     weaponIdx: 0,
-    gear: { armor: 0, armorPct: 0, equipCost: 0, judgeMs: 0, counterPct: 0, retreatPct: 0 },
+    gear: emptyGear(),
     skillCds,
     swapCd: 0,
     itemCd: 0,
@@ -92,6 +93,7 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     openerReady: false,
     lockpickUsed: false,
     cheatDeathUsed: false,
+    debuffs: [],
   };
 }
 
@@ -253,6 +255,7 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
     castingCheckId: -1,
     backstepCd: 0,
     engaged: -1,
+    debuffs: [],
   };
   state.monsters = [m];
   startEncounter(state, m, 1, false);
@@ -296,6 +299,9 @@ export function step(state: GameState, cmd: Cmd): void {
   state.tick++;
   if (isOver(state)) return;
   tickHeroCooldowns(state.hero);
+  // 출혈·독은 전투가 끝나도 흐른다
+  tickHeroDebuffs(state);
+  if (isOver(state)) return;
   // 던전 붕괴 시간은 탐험 중이든 전투 중이든 흐른다
   stepPhases(state);
   if (isOver(state)) return;
@@ -433,7 +439,8 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
   if (h.encounterImmune > 0) h.encounterImmune--;
   // 이동 게이지: 탐지력에 따라 차고, 가득 차면 입력을 기다린다
   // 걷는 동안 남은 게이지가 다음 칸으로 넘어가도록 최대치를 한 틱 분량만큼 넉넉히 둔다
-  h.moveGauge = Math.min(GAUGE_MAX + h.derived.moveFill - 1, h.moveGauge + h.derived.moveFill);
+  const fill = slowedFill(h.derived.moveFill, h.debuffs);
+  h.moveGauge = Math.min(GAUGE_MAX + fill - 1, h.moveGauge + fill);
   if (cmd !== null) {
     if (cmd.kind === 'move' && h.moveGauge >= GAUGE_MAX) moveStep(state, cmd.dir);
     else if (cmd.kind === 'sprint') {

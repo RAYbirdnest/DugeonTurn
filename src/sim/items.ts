@@ -89,9 +89,32 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   leatherGloves: eq('가죽 장갑', '가죽장갑', 'hands', 'leather', 2, 2, 10, 2),
   gauntlets: eq('판금 건틀릿', '건틀릿', 'hands', 'plate', 2, 2, 16, 4, PLATE),
   travelCloak: eq('여행자 망토', '망토', 'cloak', 'cloth', 2, 2, 10, 1),
+  // 0.15: 부위·재질마다 한두 종류 더
+  wizardHat: eq('마법사 모자', '마법모자', 'head', 'cloth', 2, 2, 10, 1),
+  hornedHelm: eq('뿔 투구', '뿔투구', 'head', 'leather', 2, 2, 16, 4),
+  greatHelm: eq('대투구', '대투구', 'head', 'plate', 2, 2, 26, 8, PLATE),
+  paddedJacket: eq('누비 갑옷', '누비갑옷', 'chest', 'cloth', 2, 3, 14, 3),
+  studdedArmor: eq('징 박힌 가죽 갑옷', '징갑옷', 'chest', 'leather', 2, 3, 24, 7),
+  chainMail: eq('사슬 갑옷', '사슬갑옷', 'chest', 'plate', 2, 3, 26, 8, PLATE),
+  fullPlate: eq('풀 플레이트', '풀판금', 'chest', 'plate', 2, 3, 40, 13, PLATE),
+  silkPants: eq('비단 바지', '비단바지', 'legs', 'cloth', 2, 2, 10, 1),
+  studdedPants: eq('징 박힌 바지', '징바지', 'legs', 'leather', 2, 2, 16, 4),
+  chainLeggings: eq('사슬 각반', '사슬각반', 'legs', 'plate', 2, 2, 18, 5, PLATE),
+  softBoots: eq('부드러운 장화', '부드러운화', 'feet', 'cloth', 2, 2, 9, 1),
+  ridingBoots: eq('승마 장화', '승마장화', 'feet', 'leather', 2, 2, 14, 3),
+  ironBoots: eq('강철 장화', '강철장화', 'feet', 'plate', 2, 2, 20, 5, PLATE),
+  silkGloves: eq('비단 장갑', '비단장갑', 'hands', 'cloth', 2, 2, 9, 1),
+  studdedGloves: eq('징 박힌 장갑', '징장갑', 'hands', 'leather', 2, 2, 14, 3),
+  chainGauntlets: eq('사슬 건틀릿', '사슬장갑', 'hands', 'plate', 2, 2, 20, 5, PLATE),
+  shadowCloak: eq('그림자 망토', '그림자망토', 'cloak', 'cloth', 2, 2, 16, 1),
+  furCloak: eq('모피 망토', '모피망토', 'cloak', 'leather', 2, 2, 18, 2),
   copperRing: eq('구리 반지', '구리반지', 'ring', null, 1, 1, 14, 0),
   silverRing: eq('은 반지', '은반지', 'ring', null, 1, 1, 22, 0),
+  goldRing: eq('금반지', '금반지', 'ring', null, 1, 1, 30, 0),
+  garnetRing: eq('석류석 반지', '석류반지', 'ring', null, 1, 1, 36, 0),
   boneNecklace: eq('뼈 목걸이', '목걸이', 'neck', null, 1, 1, 18, 0),
+  silverAmulet: eq('은 부적', '은부적', 'neck', null, 1, 1, 26, 0),
+  holyPendant: eq('성스러운 펜던트', '펜던트', 'neck', null, 1, 1, 40, 0),
   // 가방: 장비 가방 칸에 끼우면 등급에 따라 가방이 커진다 (능력치·랜덤 옵션 없음)
   backpack: eq('모험가 배낭', '배낭', 'bag', null, 2, 2, 15, 0),
   longsword: weapon('한손검', '한손검', 1, 3, 20, 14, ['warrior']),
@@ -101,11 +124,30 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   greataxe: weapon('양손 전투도끼', '전투도끼', 2, 4, 26, 20, ['barbarian']),
   handaxe: weapon('한손 도끼', '한손도끼', 1, 3, 18, 13, ['barbarian']),
   dagger: weapon('단검', '단검', 1, 2, 14, 10, ['rogue']),
+  broadsword: weapon('브로드소드', '브로드', 1, 3, 26, 16, ['warrior']),
+  falchion: weapon('팔시온', '팔시온', 1, 3, 24, 15, ['warrior', 'barbarian']),
+  kiteShield: weapon('카이트 실드', '카이트', 2, 3, 24, 6, ['warrior']),
+  zweihander: weapon('양손검', '양손검', 1, 4, 30, 22, ['warrior', 'barbarian']),
+  rapier: weapon('레이피어', '레이피어', 1, 3, 24, 12, ['rogue']),
+  stiletto: weapon('스틸레토', '스틸레토', 1, 2, 18, 9, ['rogue']),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),
   goldIdol: valuable('황금 우상', '우상', 2, 2, 120),
+  silverCoins: valuable('은화 꾸러미', '은화', 1, 1, 12),
+  spices: valuable('향신료 주머니', '향신료', 1, 1, 20),
+  goldChain: valuable('금사슬', '금사슬', 1, 1, 30),
+  ancientCoin: valuable('고대 동전', '고대동전', 1, 1, 35),
+  sapphire: valuable('사파이어', '사파이어', 1, 1, 45),
+  emerald: valuable('에메랄드', '에메랄드', 1, 1, 55),
+  manaCrystal: valuable('마력 수정', '수정', 1, 1, 65),
+  silverCandle: valuable('은 촛대', '촛대', 1, 2, 40),
+  ivoryFigure: valuable('상아 조각상', '조각상', 1, 2, 60),
+  skullChalice: valuable('해골 성배', '성배', 1, 2, 70),
+  oldMap: valuable('낡은 보물 지도', '보물지도', 2, 1, 30),
+  dragonScale: valuable('용의 비늘', '용비늘', 2, 2, 140),
+  jeweledCrown: valuable('보석 왕관', '왕관', 2, 2, 160),
   potion: consumable('회복 물약', '물약', 10, '체력 35% 회복 · 탐험·전투 중 사용 (1번 키)'),
   axe: consumable('작은 손도끼', '손도끼', 6, '던져서 피해 12 · 전사·바바리안 사용 (2번 키)', ['warrior', 'barbarian']),
   star: consumable('투척 표창', '표창', 6, '던져서 피해 9 · 체간 피해 큼 · 도적만 사용 (2번 키)', ['rogue']),
@@ -133,11 +175,25 @@ export const RARITIES: readonly Rarity[] = ['common', 'uncommon', 'rare', 'uniqu
 export const RARITY_LABEL: Record<Rarity, string> = { common: '커먼', uncommon: '언커먼', rare: '레어', unique: '유니크' };
 export const RARITY_COLOR: Record<Rarity, string> = { common: '#c8c8c8', uncommon: '#5fd16a', rare: '#5aa0ff', unique: '#ffb347' };
 const RARITY_VALUE_MULT: Record<Rarity, number> = { common: 1, uncommon: 2, rare: 4, unique: 10 };
-/** 등급별 랜덤 옵션 수 [최소, 최대]. 최대 5개 규칙 안에서 유니크는 3~4 + 유니크 전용 스탯 1 */
-const OPTION_COUNT: Record<Rarity, readonly [number, number]> = { common: [0, 1], uncommon: [1, 2], rare: [2, 3], unique: [3, 4] };
+/**
+ * 등급별 랜덤 옵션 수 [최소, 최대] (장착 장비만, 보물·가방·소모품은 없음). 랜덤 옵션은 최대 5개.
+ * 커먼 1 · 언커먼 1~2 · 레어 2~3 · 유니크 3~4 + 유니크 전용 1 · 네임드 유니크 4~5 + 고정 고유 옵션
+ */
+const OPTION_COUNT: Record<Rarity, readonly [number, number]> = { common: [1, 1], uncommon: [1, 2], rare: [2, 3], unique: [3, 4] };
+const NAMED_OPTION_COUNT: readonly [number, number] = [4, 5];
 
-const NORMAL_OPTIONS: readonly OptionKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil', 'hp', 'power', 'cdr'];
-const UNIQUE_OPTIONS: readonly OptionKey[] = ['judge', 'counter', 'retreat'];
+const STAT_OPTIONS: readonly OptionKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
+/** 부위별 옵션 풀: 무기는 공격 쪽, 방어구는 방어·탐험 쪽, 장신구는 전부 */
+const WEAPON_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'power', 'atkSpd', 'poise', 'crit', 'cdr', 'debuffDur'];
+const ARMOR_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'reduce', 'evade', 'debuffRes', 'cdr', 'extract', 'potion'];
+const JEWEL_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'power', 'reduce', 'atkSpd', 'crit', 'evade', 'cdr', 'debuffDur', 'debuffRes', 'extract', 'potion'];
+const UNIQUE_OPTIONS: readonly OptionKey[] = ['judge', 'counter', 'retreat', 'killHeal'];
+
+function optionPool(slot: SlotKind): readonly OptionKey[] {
+  if (slot === 'weapon') return WEAPON_OPTIONS;
+  if (slot === 'ring' || slot === 'neck') return JEWEL_OPTIONS;
+  return ARMOR_OPTIONS;
+}
 
 const OPTION_NAME: Record<OptionKey, string> = {
   agi: '민첩',
@@ -147,17 +203,32 @@ const OPTION_NAME: Record<OptionKey, string> = {
   int: '지능',
   vit: '활력',
   wil: '의지',
+  all: '모든 스탯',
   hp: '최대 체력',
-  power: '물리 피해',
-  cdr: '쿨타임 감소',
+  power: '주는 피해',
+  reduce: '받는 피해',
+  cdr: '쿨타임',
+  atkSpd: '행동 속도',
+  poise: '체간 피해',
+  crit: '그로기 치명타 피해',
+  evade: '회피',
+  debuffDur: '거는 디버프 지속',
+  debuffRes: '받는 디버프 지속',
+  extract: '탈출 충전 시간',
+  potion: '물약 회복량',
   judge: '판정 창',
   counter: '반격 피해',
   retreat: '후퇴 확률',
+  killHeal: '처치 시 체력 회복',
 };
 
+/** 줄어드는 쪽이 좋은 옵션 (- 로 표시) */
+const MINUS_OPTIONS: ReadonlySet<OptionKey> = new Set<OptionKey>(['reduce', 'cdr', 'debuffRes', 'extract']);
+const PCT_OPTIONS: ReadonlySet<OptionKey> = new Set<OptionKey>(['power', 'reduce', 'cdr', 'atkSpd', 'poise', 'crit', 'debuffDur', 'debuffRes', 'extract', 'potion', 'counter', 'killHeal']);
+
 export function optionText(o: ItemOption): string {
-  const unit = o.key === 'power' || o.key === 'cdr' || o.key === 'counter' ? '%' : o.key === 'judge' ? 'ms' : o.key === 'retreat' ? '%p' : '';
-  return `${OPTION_NAME[o.key]} +${o.value}${unit}`;
+  const unit = PCT_OPTIONS.has(o.key) ? '%' : o.key === 'judge' ? 'ms' : o.key === 'retreat' || o.key === 'evade' ? '%p' : '';
+  return `${OPTION_NAME[o.key] ?? o.key} ${MINUS_OPTIONS.has(o.key) ? '-' : '+'}${o.value}${unit}`;
 }
 
 export function itemBase(item: Item): ItemBase {
@@ -300,20 +371,42 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   return rarity;
 }
 
+/** 옵션 수치 (tier: 커먼 0 ~ 유니크·네임드 3) */
 function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
   switch (key) {
+    case 'all':
+      return lootInt(state, 1, 1 + tier);
     case 'hp':
       return lootInt(state, 4 + 3 * tier, 8 + 5 * tier);
     case 'power':
       return lootInt(state, 1 + tier, 3 + 2 * tier);
+    case 'reduce':
+      return lootInt(state, 1 + tier, 2 + tier);
     case 'cdr':
       return lootInt(state, 1, 2 + tier);
+    case 'atkSpd':
+      return lootInt(state, 1 + tier, 2 + 2 * tier);
+    case 'poise':
+      return lootInt(state, 4 + 2 * tier, 8 + 4 * tier);
+    case 'crit':
+      return lootInt(state, 5 + 3 * tier, 10 + 5 * tier);
+    case 'evade':
+      return lootInt(state, 1, 1 + tier);
+    case 'debuffDur':
+    case 'debuffRes':
+      return lootInt(state, 6 + 3 * tier, 12 + 5 * tier);
+    case 'extract':
+      return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
+    case 'potion':
+      return lootInt(state, 5 + 3 * tier, 10 + 5 * tier);
     case 'judge':
       return lootInt(state, 10, 20);
     case 'counter':
       return lootInt(state, 10, 25);
     case 'retreat':
       return lootInt(state, 5, 12);
+    case 'killHeal':
+      return lootInt(state, 2, 4);
     default:
       return lootInt(state, 1 + tier, 2 + 2 * tier);
   }
@@ -332,15 +425,16 @@ export function baseIdsWhere(pred: (b: ItemBase) => boolean): string[] {
   return ITEM_BASE_IDS.filter((id) => pred(ITEM_BASES[id]));
 }
 
-/** 정해진 베이스 목록에서 정해진 등급으로 하나 (등급에 맞는 랜덤 옵션 포함) */
-export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarity): Item {
+/** 정해진 베이스 목록에서 정해진 등급으로 하나 (등급에 맞는 랜덤 옵션 포함). count: 옵션 수 [최소, 최대]를 바꿀 때 */
+export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarity, count0?: readonly [number, number]): Item {
   const tier = RARITIES.indexOf(rarity);
   const baseId = ids[lootInt(state, 0, ids.length - 1)];
   const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
-  if (ITEM_BASES[baseId].slot === 'valuable' || ITEM_BASES[baseId].slot === 'bag') return item;
-  const [lo, hi] = OPTION_COUNT[rarity];
-  const count = lootInt(state, lo, hi);
-  const keys = [...NORMAL_OPTIONS];
+  const slot = ITEM_BASES[baseId].slot;
+  if (slot === 'valuable' || slot === 'bag' || slot === 'consumable') return item;
+  const [lo, hi] = count0 ?? OPTION_COUNT[rarity];
+  const count = Math.min(5, lootInt(state, lo, hi));
+  const keys = [...optionPool(slot)];
   for (let i = 0; i < count && keys.length > 0; i++) {
     const key = keys.splice(lootInt(state, 0, keys.length - 1), 1)[0];
     item.options.push({ key, value: optionValue(state, key, tier) });
@@ -399,7 +493,7 @@ function rerollAt(state: LootCtx, it: Item, rarity: Rarity): Item {
 
 /** 네임드 고유 유니크: 유니크 랜덤 옵션 + 고정된 고유 옵션 + 고유 이름 */
 export function namedItem(state: LootCtx, loot: NamedLoot): Item {
-  const it = rollItemOf(state, [loot.baseId], 'unique');
+  const it = rollItemOf(state, [loot.baseId], 'unique', NAMED_OPTION_COUNT);
   it.unique = { key: loot.unique.key, value: loot.unique.value };
   it.name = loot.title;
   return it;

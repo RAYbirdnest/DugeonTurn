@@ -43,9 +43,9 @@ export function isLastPhase(state: GameState): boolean {
   return state.phaseIdx >= state.phaseLengths.length - 1;
 }
 
-/** 탈출 충전에 걸리는 틱 (퍽 '탈출 전문가'로 줄어든다) */
+/** 탈출 충전에 걸리는 틱 (옵션 '탈출 충전 시간'·퍽 '탈출 전문가'로 줄어든다, 최대 -60%) */
 export function extractTicks(h: Hero): number {
-  return Math.max(30, Math.floor((EXTRACT_TICKS * (100 - (h.mods?.extractPct ?? 0))) / 100));
+  return Math.max(30, Math.floor((EXTRACT_TICKS * (100 - Math.min(60, h.gear.extractPct ?? 0))) / 100));
 }
 
 // ---- 진행 ------------------------------------------------------------------

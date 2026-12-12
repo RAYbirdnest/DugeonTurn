@@ -5,7 +5,7 @@ import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
-import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GridEntry, Item, ItemOption, Monster } from './types';
+import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster } from './types';
 import { clamp } from './util';
 
 export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck', 'bag'];
@@ -330,7 +330,7 @@ export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
   if (b.classes !== null && !b.classes.includes(state.hero.classId)) return [];
   switch (b.slot) {
     case 'weapon':
-      return item.baseId === 'roundShield' ? ['sub'] : ['main', 'sub'];
+      return item.baseId === 'roundShield' || item.baseId === 'kiteShield' ? ['sub'] : ['main', 'sub'];
     case 'ring':
       return ['ring1', 'ring2'];
     case 'valuable':
@@ -356,6 +356,26 @@ export function accessibleContainer(state: GameState): Container | undefined {
 
 // ---- 장비 스탯 --------------------------------------------------------------
 
+export function emptyGear(): GearBonus {
+  return {
+    armor: 0,
+    armorPct: 0,
+    equipCost: 0,
+    judgeMs: 0,
+    counterPct: 0,
+    retreatPct: 0,
+    evadePct: 0,
+    poisePct: 0,
+    critPct: 0,
+    atkSpdPct: 0,
+    debuffDurPct: 0,
+    debuffResPct: 0,
+    killHealPct: 0,
+    extractPct: 0,
+    potionPct: 0,
+  };
+}
+
 /** 장착한 장비와 퍽을 스탯에 반영한다: 랜덤 옵션 · 방어도 · 장비 코스트 · 유니크 옵션 · 무기 · 퍽 */
 export function recomputeHero(state: GameState): void {
   const h = state.hero;
@@ -371,14 +391,11 @@ export function recomputeHero(state: GameState): void {
     vit: base.vit + mods.vit,
     wil: base.wil + mods.wil,
   };
+  const g = emptyGear();
   let hp = 0;
   let power = 0;
   let cdr = 0;
-  let judge = 0;
-  let counter = 0;
-  let retreat = 0;
-  let armor = 0;
-  let cost = 0;
+  let reduce = 0;
   const apply = (o: ItemOption): void => {
     switch (o.key) {
       case 'agi':
@@ -390,39 +407,76 @@ export function recomputeHero(state: GameState): void {
       case 'wil':
         stats[o.key] += o.value;
         return;
+      case 'all':
+        for (const k of ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'] as const) stats[k] += o.value;
+        return;
       case 'hp':
         hp += o.value;
         return;
       case 'power':
         power += o.value;
         return;
+      case 'reduce':
+        reduce += o.value;
+        return;
       case 'cdr':
         cdr += o.value;
         return;
+      case 'atkSpd':
+        g.atkSpdPct += o.value;
+        return;
+      case 'poise':
+        g.poisePct += o.value;
+        return;
+      case 'crit':
+        g.critPct += o.value;
+        return;
+      case 'evade':
+        g.evadePct += o.value;
+        return;
+      case 'debuffDur':
+        g.debuffDurPct += o.value;
+        return;
+      case 'debuffRes':
+        g.debuffResPct += o.value;
+        return;
+      case 'extract':
+        g.extractPct += o.value;
+        return;
+      case 'potion':
+        g.potionPct += o.value;
+        return;
       case 'judge':
-        judge += o.value;
+        g.judgeMs += o.value;
         return;
       case 'counter':
-        counter += o.value;
+        g.counterPct += o.value;
         return;
       case 'retreat':
-        retreat += o.value;
+        g.retreatPct += o.value;
         return;
+      case 'killHeal':
+        g.killHealPct += o.value;
+        return;
+      default:
+        return; // 모르는 옵션(옛 저장본 등)은 무시
     }
   };
   for (const slot of EQUIP_SLOTS) {
     const it = state.equipment[slot];
     if (it === null) continue;
     const b = itemBase(it);
-    armor += b.armor;
-    if (b.material !== null) cost += MATERIAL_COST[b.material];
+    g.armor += b.armor;
+    if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
     it.options.forEach(apply);
     if (it.unique !== null) apply(it.unique);
   }
-  const d = deriveStats(stats, cost);
+  const d = deriveStats(stats, g.equipCost);
   d.maxHp += hp;
   if (mods.hpPct > 0) d.maxHp += Math.floor((d.maxHp * mods.hpPct) / 100);
   if (mods.staminaRegenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * mods.staminaRegenPct) / 100);
+  // 행동 속도 옵션
+  if (g.atkSpdPct > 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + Math.min(40, g.atkSpdPct))) / 100));
   // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
   d.powerPct += power + mods.powerPct;
@@ -432,14 +486,23 @@ export function recomputeHero(state: GameState): void {
   h.derived = d;
   h.maxHp = d.maxHp;
   h.hp = oldMax > 0 ? clamp(h.hp + (h.maxHp - oldMax), 1, h.maxHp) : h.maxHp;
-  h.gear = {
-    armor,
-    armorPct: Math.min(75, curve(CURVES.armor, armor) + mods.armorPct),
-    equipCost: cost,
-    judgeMs: judge + mods.judgeMs,
-    counterPct: counter + mods.counterPct,
-    retreatPct: retreat + mods.retreatPct,
-  };
+  // 의지: 내가 거는 디버프는 길게, 받는 디버프는 짧게
+  const wil = curve(CURVES.debuffWil, stats.wil);
+  g.armorPct = Math.min(75, curve(CURVES.armor, g.armor) + reduce + mods.armorPct);
+  g.evadePct = Math.min(30, g.evadePct);
+  g.debuffDurPct += wil;
+  g.debuffResPct = Math.min(80, g.debuffResPct + wil);
+  g.extractPct = Math.min(50, g.extractPct);
+  g.judgeMs += mods.judgeMs;
+  g.counterPct += mods.counterPct;
+  g.retreatPct += mods.retreatPct;
+  g.potionPct += mods.potionPct;
+  g.extractPct += mods.extractPct;
+  g.killHealPct += mods.killHealPct;
+  g.critPct += mods.groggyCritPct;
+  g.poisePct += mods.poisePct;
+  g.evadePct += mods.evadePct;
+  h.gear = g;
   const main = state.equipment.main;
   const sub = state.equipment.sub;
   const mainId = main !== null && isWeaponId(main.baseId) ? main.baseId : 'shortsword';

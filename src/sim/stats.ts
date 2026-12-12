@@ -46,7 +46,7 @@ export function curve(points: Curve, x: number): number {
 
 /** 시작값. 기준점(15) 이후로는 오를수록 효율이 떨어진다. */
 export const CURVES: Record<
-  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce' | 'armor' | 'staminaMax' | 'staminaRegen',
+  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce' | 'armor' | 'staminaMax' | 'staminaRegen' | 'debuffWil',
   Curve
 > = {
   /** 민첩 → 최대 스테미너 (10배 정수. 달리기 한 번 = 100) */
@@ -120,6 +120,14 @@ export const CURVES: Record<
     [35, 12],
     [60, 20],
     [100, 30],
+  ],
+  /** 의지 → 내가 거는 디버프 지속 +% 이자 받는 디버프 지속 -% */
+  debuffWil: [
+    [0, 0],
+    [15, 5],
+    [35, 15],
+    [60, 25],
+    [100, 35],
   ],
   /** 재주 → 상대 방어 숙련도 감소 %p */
   guardPierce: [

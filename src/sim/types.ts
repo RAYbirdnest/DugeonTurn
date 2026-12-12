@@ -1,4 +1,4 @@
-import type { CheckType, ClassId, Difficulty, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
+import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
 
@@ -38,12 +38,38 @@ export type Cmd =
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag';
 
+/** 걸려 있는 디버프 (남은 틱 · 초당 피해 · 독 중첩) */
+export interface Debuff {
+  kind: DebuffKind;
+  ticks: number;
+  power: number;
+  stacks: number;
+}
+
 /** 장비에서 오는 보너스 */
 export interface GearBonus {
   /** 방어도 합 */
   armor: number;
-  /** 받는 피해 감소 % (방어도 커브) */
+  /** 받는 피해 감소 % (방어도 커브 + 피해 감소 옵션 + 퍽) */
   armorPct: number;
+  /** 회피 +%p (옵션) */
+  evadePct: number;
+  /** 체간 피해 +% */
+  poisePct: number;
+  /** 그로기 치명타 피해 +% */
+  critPct: number;
+  /** 행동 속도 +% */
+  atkSpdPct: number;
+  /** 내가 거는 디버프 지속 +% (옵션 + 의지) */
+  debuffDurPct: number;
+  /** 받는 디버프 지속 -% (옵션 + 의지) */
+  debuffResPct: number;
+  /** 처치하면 최대 체력 % 회복 (유니크) */
+  killHealPct: number;
+  /** 탈출 충전 시간 -% */
+  extractPct: number;
+  /** 회복 물약 회복량 +% */
+  potionPct: number;
   /** 총 장비 착용 코스트 (높을수록 상대가 받아치기 어려움) */
   equipCost: number;
   /** 유니크: 판정 창 +ms */
@@ -78,8 +104,36 @@ export interface Room {
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'unique';
 
-/** 랜덤 옵션 종류. judge·counter·retreat는 유니크 전용 */
-export type OptionKey = 'agi' | 'det' | 'dex' | 'str' | 'int' | 'vit' | 'wil' | 'hp' | 'power' | 'cdr' | 'judge' | 'counter' | 'retreat';
+/**
+ * 랜덤 옵션 종류. judge·counter·retreat·killHeal은 유니크 전용.
+ * all 모든 스탯 · power 주는 피해 · reduce 받는 피해 감소 · atkSpd 행동 속도 · poise 체간 피해 · crit 그로기 치명타 ·
+ * evade 회피 · debuffDur 내 디버프 지속 · debuffRes 받는 디버프 지속 감소 · extract 탈출 충전 · potion 물약 회복
+ */
+export type OptionKey =
+  | 'agi'
+  | 'det'
+  | 'dex'
+  | 'str'
+  | 'int'
+  | 'vit'
+  | 'wil'
+  | 'all'
+  | 'hp'
+  | 'power'
+  | 'reduce'
+  | 'cdr'
+  | 'atkSpd'
+  | 'poise'
+  | 'crit'
+  | 'evade'
+  | 'debuffDur'
+  | 'debuffRes'
+  | 'extract'
+  | 'potion'
+  | 'judge'
+  | 'counter'
+  | 'retreat'
+  | 'killHeal';
 
 export interface ItemOption {
   key: OptionKey;
@@ -206,6 +260,8 @@ export interface Hero {
   /** 퍽 1회 효과를 이번 판에 썼다 (자물쇠 따기 · 불사) */
   lockpickUsed: boolean;
   cheatDeathUsed: boolean;
+  /** 걸려 있는 디버프 (전투가 끝나도 남는다) */
+  debuffs: Debuff[];
 }
 
 export interface Monster {
@@ -241,6 +297,8 @@ export interface Monster {
   backstepCd: number;
   /** 파티 플레이: 이 몬스터와 싸우는 영웅 칸 번호 (-1이면 아무와도 싸우지 않음) */
   engaged: number;
+  /** 걸려 있는 디버프 (전투가 끝나면 사라진다) */
+  debuffs: Debuff[];
 }
 
 /** 적 스킬 하나에 대한 대응 창 (스킬체크) */
@@ -258,6 +316,8 @@ export interface Check {
   dir: SwipeDir;
   difficulty: number;
   grade: Grade | null;
+  /** 막지 못하면 거는 디버프 */
+  debuff?: DebuffSpec;
 }
 
 export interface Encounter {

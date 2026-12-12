@@ -39,6 +39,7 @@ export function createMonster(id: number, kind: MonsterKind, x: number, y: numbe
     castingCheckId: -1,
     backstepCd: 0,
     engaged: -1,
+    debuffs: [],
   };
 }
 

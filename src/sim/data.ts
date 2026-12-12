@@ -6,7 +6,20 @@ export type Grade = 'perfect' | 'good' | 'miss';
 /** swap 스왑 · swipe 드래그 · multi 연속 터치 · parry 타이밍 받아치기 · support 후위 지원 공격(터치) */
 export type CheckType = 'swap' | 'swipe' | 'multi' | 'parry' | 'support';
 export type ClassId = 'warrior' | 'barbarian' | 'rogue' | 'ranger';
-export type WeaponId = 'longsword' | 'roundShield' | 'shortbow' | 'shortsword' | 'greataxe' | 'handaxe' | 'dagger';
+export type WeaponId =
+  | 'longsword'
+  | 'roundShield'
+  | 'shortbow'
+  | 'shortsword'
+  | 'greataxe'
+  | 'handaxe'
+  | 'dagger'
+  | 'broadsword'
+  | 'falchion'
+  | 'kiteShield'
+  | 'zweihander'
+  | 'rapier'
+  | 'stiletto';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -18,7 +31,10 @@ export type SkillId =
   | 'whirlwind'
   | 'skullCrack'
   | 'shadowStab'
-  | 'flurry';
+  | 'flurry'
+  | 'overhead'
+  | 'lunge'
+  | 'venomStab';
 export type MonsterKind =
   | 'goblin'
   | 'skeletonArcher'
@@ -52,6 +68,29 @@ export const TIER_COLOR: Record<MonsterTier, string> = { normal: '#c8c8c8', elit
 
 export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', good: 'Good', miss: 'Miss' };
 
+// ---- 디버프 ----------------------------------------------------------------
+
+/** bleed 출혈(초당 피해) · poison 독(초당 피해, 3중첩) · slow 둔화(게이지 -30%) · weaken 약화(주는 피해 -25%) */
+export type DebuffKind = 'bleed' | 'poison' | 'slow' | 'weaken';
+
+/** 거는 디버프: 기본 지속(틱)과 세기(초당 피해, 둔화·약화는 0) */
+export interface DebuffSpec {
+  kind: DebuffKind;
+  ticks: number;
+  power: number;
+}
+
+export const DEBUFF_LABEL: Record<DebuffKind, string> = { bleed: '출혈', poison: '독', slow: '둔화', weaken: '약화' };
+export const DEBUFF_COLOR: Record<DebuffKind, string> = { bleed: '#ff5a4a', poison: '#8ad04a', slow: '#6ab0ff', weaken: '#c08ae8' };
+/** 둔화: 게이지 충전 -% · 약화: 주는 피해 -% · 독 최대 중첩 */
+export const SLOW_PCT = 30;
+export const WEAKEN_PCT = 25;
+export const POISON_MAX_STACKS = 3;
+
+function db(kind: DebuffKind, sec: number, power = 0): DebuffSpec {
+  return { kind, ticks: sec * 10, power };
+}
+
 export const CHECK_LABEL: Record<CheckType, string> = {
   swap: '스왑',
   swipe: '드래그',
@@ -72,6 +111,8 @@ export interface WeaponDef {
   skill: SkillId;
   /** 들고 있는 동안 받는 피해 감소 % */
   guardPct: number;
+  /** 기본 공격이 확률로 거는 디버프 */
+  onHit?: { pct: number; debuff: DebuffSpec };
 }
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
@@ -81,7 +122,13 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   shortsword: { name: '숏소드', ranged: false, minRange: 1, maxRange: 1, damage: 10, skill: 'doubleSlash', guardPct: 0 },
   greataxe: { name: '양손 전투도끼', ranged: false, minRange: 1, maxRange: 1, damage: 20, skill: 'whirlwind', guardPct: 0 },
   handaxe: { name: '한손 도끼', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'skullCrack', guardPct: 0 },
-  dagger: { name: '단검', ranged: false, minRange: 1, maxRange: 1, damage: 10, skill: 'flurry', guardPct: 0 },
+  dagger: { name: '단검', ranged: false, minRange: 1, maxRange: 1, damage: 10, skill: 'flurry', guardPct: 0, onHit: { pct: 40, debuff: db('poison', 5, 2) } },
+  broadsword: { name: '브로드소드', ranged: false, minRange: 1, maxRange: 1, damage: 16, skill: 'cleave', guardPct: 0 },
+  falchion: { name: '팔시온', ranged: false, minRange: 1, maxRange: 1, damage: 15, skill: 'doubleSlash', guardPct: 0, onHit: { pct: 30, debuff: db('bleed', 4, 3) } },
+  kiteShield: { name: '카이트 실드', ranged: false, minRange: 1, maxRange: 1, damage: 6, skill: 'shieldBash', guardPct: 20 },
+  zweihander: { name: '양손검', ranged: false, minRange: 1, maxRange: 1, damage: 22, skill: 'overhead', guardPct: 0 },
+  rapier: { name: '레이피어', ranged: false, minRange: 1, maxRange: 1, damage: 12, skill: 'lunge', guardPct: 0 },
+  stiletto: { name: '스틸레토', ranged: false, minRange: 1, maxRange: 1, damage: 9, skill: 'venomStab', guardPct: 0, onHit: { pct: 60, debuff: db('poison', 5, 2) } },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------
@@ -106,6 +153,8 @@ export interface HeroSkillDef {
   hits?: number;
   /** 설명 한 줄 (직업 화면) */
   desc?: string;
+  /** 맞은 상대에게 거는 디버프 (stacks: 독 중첩 수) */
+  debuff?: DebuffSpec & { stacks?: number };
 }
 
 export const SKILL_IDS: readonly SkillId[] = [
@@ -120,20 +169,26 @@ export const SKILL_IDS: readonly SkillId[] = [
   'skullCrack',
   'shadowStab',
   'flurry',
+  'overhead',
+  'lunge',
+  'venomStab',
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
-  crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0 },
+  crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '200% · 약화(상대 피해 -25%) 5초', debuff: db('weaken', 5) },
   backstepShot: { name: '백스텝 사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 5, distanceDelta: 1, pierceFollowersPct: 0 },
-  cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0 },
-  shieldBash: { name: '방패 밀치기', cd: 80, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0 },
+  cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) },
+  shieldBash: { name: '방패 밀치기', cd: 80, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) },
   piercingShot: { name: '관통 사격', cd: 70, minRange: 2, maxRange: 3, powerPct: 160, poise: 10, distanceDelta: 0, pierceFollowersPct: 50 },
   doubleSlash: { name: '연속 베기', cd: 60, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 },
-  savageStrike: { name: '야만의 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '무기 피해 240% · 체간 큰 피해' },
-  whirlwind: { name: '회전 베기', cd: 80, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '선두 130% + 후위 모두 60%' },
-  skullCrack: { name: '두개골 깨기', cd: 70, minRange: 1, maxRange: 1, powerPct: 110, poise: 60, distanceDelta: 0, pierceFollowersPct: 0, desc: '체간을 크게 깎는다' },
-  shadowStab: { name: '그림자 찌르기', cd: 70, minRange: 1, maxRange: 1, powerPct: 180, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 찌르기 180%' },
+  savageStrike: { name: '야만의 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '240% · 체간 큰 피해 · 출혈', debuff: db('bleed', 5, 4) },
+  whirlwind: { name: '회전 베기', cd: 80, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '선두 130% + 후위 모두 60% · 출혈', debuff: db('bleed', 4, 3) },
+  skullCrack: { name: '두개골 깨기', cd: 70, minRange: 1, maxRange: 1, powerPct: 110, poise: 60, distanceDelta: 0, pierceFollowersPct: 0, desc: '체간을 크게 깎는다 · 둔화', debuff: db('slow', 4) },
+  shadowStab: { name: '그림자 찌르기', cd: 70, minRange: 1, maxRange: 1, powerPct: 180, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 180% · 독 2중첩', debuff: { ...db('poison', 6, 2), stacks: 2 } },
   flurry: { name: '연속 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 70, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '70%씩 3번' },
+  overhead: { name: '내려찍기', cd: 110, minRange: 1, maxRange: 1, powerPct: 210, poise: 70, distanceDelta: 0, pierceFollowersPct: 0, desc: '느리지만 체간 파괴력이 크다' },
+  lunge: { name: '찌르고 빠지기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 150% · 출혈', debuff: db('bleed', 4, 3) },
+  venomStab: { name: '독 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 110, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, desc: '110% · 독 3중첩', debuff: { ...db('poison', 6, 2), stacks: 3 } },
 };
 
 // ---- 직업 ------------------------------------------------------------------
@@ -229,6 +284,8 @@ export interface MonsterSkillDef {
   maxRange: number;
   /** 연속 터치 박자 수 (그 외 1) */
   beats: number;
+  /** 막지 못하면 거는 디버프 (Miss 전부 · Good 절반 시간 · Perfect 없음) */
+  debuff?: DebuffSpec;
 }
 
 export interface MonsterDef {
@@ -273,8 +330,10 @@ export const BOSS_KINDS: readonly MonsterKind[] = ['boneKing', 'fleshGolem'];
 export const NAMED_KINDS: readonly MonsterKind[] = ['namedGoblin', 'namedGhoul', 'namedWraith', 'namedOrc'];
 
 type Sk = MonsterSkillDef;
-function sk(name: string, check: Sk['check'], castTicks: number, damage: number, cd: number, minRange = 1, maxRange = 1, beats = 1): Sk {
-  return { name, check, castTicks, damage, cd, minRange, maxRange, beats };
+function sk(name: string, check: Sk['check'], castTicks: number, damage: number, cd: number, minRange = 1, maxRange = 1, beats = 1, debuff?: DebuffSpec): Sk {
+  const out: Sk = { name, check, castTicks, damage, cd, minRange, maxRange, beats };
+  if (debuff !== undefined) out.debuff = debuff;
+  return out;
 }
 
 export const MONSTERS: Record<MonsterKind, MonsterDef> = {
@@ -293,7 +352,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 0,
     supportDamage: 4,
     traits: ['빠름', '근접'],
-    skills: [sk('기습 찌르기', 'swap', 12, 13, 70), sk('난도질', 'multi', 14, 15, 110, 1, 1, 3)],
+    skills: [sk('기습 찌르기', 'swap', 12, 13, 70), sk('난도질', 'multi', 14, 15, 110, 1, 1, 3, db('bleed', 4, 2))],
     xp: 8,
   },
   skeletonArcher: {
@@ -311,7 +370,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 20,
     supportDamage: 5,
     traits: ['원거리', '방어 숙련 높음'],
-    skills: [sk('화살 비', 'swipe', 16, 15, 100, 1, 3), sk('조준 사격', 'parry', 20, 20, 130, 2, 3)],
+    skills: [sk('화살 비', 'swipe', 16, 15, 100, 1, 3), sk('조준 사격', 'parry', 20, 20, 130, 2, 3, 1, db('bleed', 4, 2))],
     xp: 10,
   },
   ghoul: {
@@ -329,7 +388,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 30,
     supportDamage: 6,
     traits: ['느림', '체간 높음'],
-    skills: [sk('내려찍기', 'parry', 18, 24, 100), sk('물어뜯기', 'swap', 12, 15, 80)],
+    skills: [sk('내려찍기', 'parry', 18, 24, 100), sk('물어뜯기', 'swap', 12, 15, 80, 1, 1, 1, db('poison', 6, 2))],
     xp: 14,
   },
   rat: {
@@ -347,7 +406,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 0,
     supportDamage: 3,
     traits: ['매우 빠름', '약함'],
-    skills: [sk('물어뜯기', 'swap', 10, 10, 60), sk('할퀴기', 'multi', 12, 11, 100, 1, 1, 2)],
+    skills: [sk('물어뜯기', 'swap', 10, 10, 60, 1, 1, 1, db('poison', 5, 1)), sk('할퀴기', 'multi', 12, 11, 100, 1, 1, 2)],
     xp: 6,
   },
   spider: {
@@ -365,7 +424,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 15,
     supportDamage: 4,
     traits: ['독니', '거미줄'],
-    skills: [sk('거미줄 뱉기', 'swipe', 14, 12, 90, 1, 2), sk('독니', 'multi', 14, 15, 110, 1, 1, 2)],
+    skills: [sk('거미줄 뱉기', 'swipe', 14, 12, 90, 1, 2, 1, db('slow', 5)), sk('독니', 'multi', 14, 15, 110, 1, 1, 2, db('poison', 6, 2))],
     xp: 9,
   },
   skeletonWarrior: {
@@ -401,7 +460,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 30,
     supportDamage: 7,
     traits: ['느림', '강한 한 방'],
-    skills: [sk('도끼 내려찍기', 'parry', 22, 30, 120), sk('휘두르기', 'swipe', 16, 20, 100)],
+    skills: [sk('도끼 내려찍기', 'parry', 22, 30, 120, 1, 1, 1, db('bleed', 5, 3)), sk('휘두르기', 'swipe', 16, 20, 100)],
     xp: 16,
   },
   cultist: {
@@ -419,7 +478,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 25,
     supportDamage: 6,
     traits: ['원거리 주문', '저주'],
-    skills: [sk('저주의 화살', 'swipe', 18, 18, 100, 1, 3), sk('핏빛 의식', 'parry', 24, 26, 140, 1, 3)],
+    skills: [sk('저주의 화살', 'swipe', 18, 18, 100, 1, 3, 1, db('weaken', 6)), sk('핏빛 의식', 'parry', 24, 26, 140, 1, 3, 1, db('bleed', 5, 3))],
     xp: 13,
   },
   wraith: {
@@ -437,7 +496,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 40,
     supportDamage: 6,
     traits: ['빠름', '읽기 어려움'],
-    skills: [sk('영혼 할퀴기', 'multi', 14, 18, 100, 1, 1, 4), sk('비명', 'swipe', 12, 16, 90, 1, 2), sk('그림자 찌르기', 'swap', 10, 20, 110)],
+    skills: [sk('영혼 할퀴기', 'multi', 14, 18, 100, 1, 1, 4), sk('비명', 'swipe', 12, 16, 90, 1, 2, 1, db('slow', 4)), sk('그림자 찌르기', 'swap', 10, 20, 110)],
     xp: 15,
   },
   slime: {
@@ -455,7 +514,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 10,
     supportDamage: 4,
     traits: ['아주 느림', '체간 매우 높음'],
-    skills: [sk('산성 분출', 'swipe', 18, 16, 100), sk('덮치기', 'parry', 20, 20, 120)],
+    skills: [sk('산성 분출', 'swipe', 18, 16, 100, 1, 1, 1, db('poison', 6, 2)), sk('덮치기', 'parry', 20, 20, 120)],
     xp: 10,
   },
   mimic: {
@@ -473,7 +532,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 35,
     supportDamage: 6,
     traits: ['보물상자로 위장', '처치하면 상자 내용물'],
-    skills: [sk('집어삼키기', 'parry', 18, 26, 100), sk('혀 채찍', 'swipe', 12, 18, 80), sk('이빨 연타', 'multi', 16, 22, 120, 1, 1, 3)],
+    skills: [sk('집어삼키기', 'parry', 18, 26, 100), sk('혀 채찍', 'swipe', 12, 18, 80, 1, 1, 1, db('slow', 4)), sk('이빨 연타', 'multi', 16, 22, 120, 1, 1, 3)],
     xp: 30,
   },
   boneKing: {
@@ -492,7 +551,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     supportDamage: 8,
     boss: true,
     traits: ['보스', '방어 숙련 높음', '처치 시 레어 이상 3개'],
-    skills: [sk('왕의 일격', 'parry', 22, 34, 110), sk('뼈 폭풍', 'swipe', 16, 26, 100, 1, 2), sk('연속 찌르기', 'multi', 18, 28, 120, 1, 1, 4), sk('방패 밀치기', 'swap', 12, 20, 90)],
+    skills: [sk('왕의 일격', 'parry', 22, 34, 110), sk('뼈 폭풍', 'swipe', 16, 26, 100, 1, 2, 1, db('bleed', 5, 4)), sk('연속 찌르기', 'multi', 18, 28, 120, 1, 1, 4), sk('방패 밀치기', 'swap', 12, 20, 90, 1, 1, 1, db('weaken', 5))],
     xp: 150,
   },
   fleshGolem: {
@@ -511,7 +570,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     supportDamage: 9,
     boss: true,
     traits: ['보스', '느림', '체간 매우 높음', '처치 시 레어 이상 3개'],
-    skills: [sk('대지 강타', 'parry', 26, 40, 130), sk('휩쓸기', 'swipe', 18, 28, 100), sk('짓뭉개기', 'swap', 14, 24, 100)],
+    skills: [sk('대지 강타', 'parry', 26, 40, 130, 1, 1, 1, db('slow', 5)), sk('휩쓸기', 'swipe', 18, 28, 100), sk('짓뭉개기', 'swap', 14, 24, 100)],
     xp: 150,
   },
   namedGoblin: {
@@ -530,7 +589,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     supportDamage: 6,
     named: { baseId: 'leatherGloves', title: '그루크의 끈적한 장갑', unique: { key: 'judge', value: 35 } },
     traits: ['네임드', '매우 빠름', '처치 시 고유 유니크'],
-    skills: [sk('기습 찌르기', 'swap', 10, 18, 60), sk('난도질', 'multi', 14, 22, 100, 1, 1, 4), sk('독 바른 단검', 'parry', 16, 24, 110)],
+    skills: [sk('기습 찌르기', 'swap', 10, 18, 60), sk('난도질', 'multi', 14, 22, 100, 1, 1, 4), sk('독 바른 단검', 'parry', 16, 24, 110, 1, 1, 1, db('poison', 8, 3))],
     xp: 120,
   },
   namedGhoul: {
@@ -549,7 +608,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     supportDamage: 7,
     named: { baseId: 'boneNecklace', title: '모르그의 이빨 목걸이', unique: { key: 'counter', value: 45 } },
     traits: ['네임드', '체간 높음', '처치 시 고유 유니크'],
-    skills: [sk('내려찍기', 'parry', 18, 32, 100), sk('물어뜯기', 'swap', 12, 22, 80), sk('광란', 'multi', 18, 30, 130, 1, 1, 4)],
+    skills: [sk('내려찍기', 'parry', 18, 32, 100), sk('물어뜯기', 'swap', 12, 22, 80), sk('광란', 'multi', 18, 30, 130, 1, 1, 4, db('bleed', 5, 4))],
     xp: 120,
   },
   namedWraith: {
@@ -568,7 +627,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     supportDamage: 7,
     named: { baseId: 'travelCloak', title: '에델의 수의', unique: { key: 'retreat', value: 25 } },
     traits: ['네임드', '빠름', '읽기 매우 어려움', '처치 시 고유 유니크'],
-    skills: [sk('영혼 할퀴기', 'multi', 14, 22, 100, 1, 1, 5), sk('통곡', 'swipe', 12, 22, 90, 1, 2), sk('그림자 찌르기', 'swap', 10, 24, 100)],
+    skills: [sk('영혼 할퀴기', 'multi', 14, 22, 100, 1, 1, 5), sk('통곡', 'swipe', 12, 22, 90, 1, 2, 1, db('weaken', 6)), sk('그림자 찌르기', 'swap', 10, 24, 100)],
     xp: 120,
   },
   namedOrc: {
@@ -587,7 +646,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     supportDamage: 8,
     named: { baseId: 'silverRing', title: '크랄의 도살자 인장', unique: { key: 'power', value: 12 } },
     traits: ['네임드', '강한 한 방', '처치 시 고유 유니크'],
-    skills: [sk('도살', 'parry', 22, 40, 120), sk('휘두르기', 'swipe', 16, 28, 100), sk('발길질', 'swap', 12, 20, 80)],
+    skills: [sk('도살', 'parry', 22, 40, 120, 1, 1, 1, db('bleed', 6, 4)), sk('휘두르기', 'swipe', 16, 28, 100), sk('발길질', 'swap', 12, 20, 80)],
     xp: 120,
   },
   stalker: {
@@ -606,7 +665,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     supportDamage: 8,
     traits: ['매우 빠름', '탈출을 노림', '처치 시 레어 이상 2개'],
     boss: true,
-    skills: [sk('도약 베기', 'parry', 16, 26, 90, 1, 2), sk('연속 할퀴기', 'multi', 18, 24, 110, 1, 1, 4), sk('그림자 휩쓸기', 'swipe', 14, 22, 100, 1, 3)],
+    skills: [sk('도약 베기', 'parry', 16, 26, 90, 1, 2), sk('연속 할퀴기', 'multi', 18, 24, 110, 1, 1, 4, db('bleed', 5, 3)), sk('그림자 휩쓸기', 'swipe', 14, 22, 100, 1, 3)],
     xp: 60,
   },
   // 결투장 고스트: 실제 값은 상대 장비로 만든 정의(GameState.rival)를 쓴다. 이건 자리용 기본값

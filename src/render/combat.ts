@@ -4,10 +4,10 @@ import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs } from '../judge';
 import { GAUGE_MAX, REDUCTION_PCT, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
-import { CLASSES, TIER_COLOR, WEAPONS, type CheckType, type Grade } from '../sim/data';
+import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type Grade } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount } from '../sim/inventory';
-import type { CombatFx, Encounter, GameState, HeroAction, Monster } from '../sim/types';
+import type { CombatFx, Debuff, Encounter, GameState, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
@@ -324,6 +324,7 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   bar(ctx, bx + 30 * s, ly, half - 30 * s, 7 * s, leader.poise / leader.maxPoise, leader.groggy > 0 ? '#ffd24a' : '#c9a640');
   text(ctx, '행동', bx + half + 10 * s, ly - 1 * s, 10 * s, '#a89a7c');
   bar(ctx, bx + half + 40 * s, ly, half - 30 * s, 7 * s, leader.combatGauge / GAUGE_MAX, '#8b84c9');
+  drawDebuffChips(ctx, leader.debuffs, r.x, r.y + r.h + 4 * s, s, 0);
 }
 
 function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter): void {
@@ -363,6 +364,31 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   text(ctx, `${h.hp}`, x, r.y + pad, 22 * s, hpColor, 'left', true);
   bar(ctx, x, r.y + r.h * 0.48, bw, 12 * s, hpRatio, hpColor, 'combat.hero.hp');
   bar(ctx, x, r.y + r.h * 0.48 + 18 * s, bw, 8 * s, h.combatGauge / GAUGE_MAX, ready ? '#ffd24a' : '#5aa0ff');
+  // 내게 걸린 디버프: 초상화 위쪽
+  drawDebuffChips(ctx, h.debuffs, r.x, r.y - 22 * s, s, now);
+}
+
+/** 디버프 칩: 색 + 이름 + 남은 초 (독은 중첩 수) */
+export function drawDebuffChips(ctx: CanvasRenderingContext2D, list: readonly Debuff[] | undefined, x0: number, y: number, s: number, now: number): void {
+  let x = x0;
+  for (const d of list ?? []) {
+    if (d.ticks <= 0) continue;
+    const label = `${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? `×${d.stacks}` : ''} ${Math.ceil((d.ticks * TICK_MS) / 1000)}`;
+    ctx.font = `bold ${fontPx(10 * s)}px ${FONT}`;
+    const w = ctx.measureText(label).width + 12 * s;
+    const hgt = 17 * s;
+    ctx.save();
+    ctx.globalAlpha = d.ticks < 20 ? 0.55 + 0.45 * Math.sin(now / 90) : 1;
+    ctx.fillStyle = 'rgba(10,8,6,0.85)';
+    roundRect(ctx, x, y, w, hgt, hgt / 2);
+    ctx.fill();
+    ctx.strokeStyle = DEBUFF_COLOR[d.kind];
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+    text(ctx, label, x + w / 2, y + 3 * s, 10 * s, DEBUFF_COLOR[d.kind], 'center', true);
+    x += w + 4 * s;
+  }
 }
 
 /** 행동 버튼 4개: 게이지가 차면 쓸 수 있는 버튼이 금색으로 빛나고, 덜 찼으면 아래에서 차오르는 게이지가 보인다 */
@@ -614,6 +640,7 @@ function drawHeadBars(
   if (soon) ctx.globalAlpha = 0.6 + 0.4 * pulse;
   text(ctx, label, bx, by + 44 * s, 10 * s, casting || soon ? '#ffb08a' : '#b9a0ff', 'left', soon || casting);
   ctx.restore();
+  drawDebuffChips(ctx, m.debuffs, bx - 8 * s, by - 8 * s + ph + 4 * s, s, now);
 }
 
 /** 방패 모양 (윗변이 살짝 휜 카이트 방패) */

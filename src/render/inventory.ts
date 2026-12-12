@@ -831,6 +831,16 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   if (g.judgeMs > 0) uniq.push(`판정 창 +${g.judgeMs}ms`);
   if (g.counterPct > 0) uniq.push(`반격 피해 +${g.counterPct}%`);
   if (g.retreatPct > 0) uniq.push(`후퇴 +${g.retreatPct}%p`);
+  // 장비 옵션 합계 (있는 것만)
+  if (g.evadePct > 0) uniq.push(`회피 +${g.evadePct}%p`);
+  if (g.atkSpdPct > 0) uniq.push(`행동 속도 +${Math.min(40, g.atkSpdPct)}%`);
+  if (g.poisePct > 0) uniq.push(`체간 피해 +${g.poisePct}%`);
+  if (g.critPct > 0) uniq.push(`그로기 치명타 +${g.critPct}%`);
+  if (g.debuffDurPct > 0) uniq.push(`거는 디버프 +${g.debuffDurPct}%`);
+  if (g.debuffResPct > 0) uniq.push(`받는 디버프 -${g.debuffResPct}%`);
+  if (g.extractPct > 0) uniq.push(`탈출 충전 -${g.extractPct}%`);
+  if (g.potionPct > 0) uniq.push(`물약 회복 +${g.potionPct}%`);
+  if (g.killHealPct > 0) uniq.push(`처치 회복 ${g.killHealPct}%`);
   if (L.compact) {
     panel(ctx, { x: r.x - 2, y: r.y, w: r.w + 2, h: r.h }, { corners: false });
     const short = [
@@ -852,12 +862,13 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   panel(ctx, r, { tone: 'inset' });
   const lines = [
     `체력 ${h.hp}/${h.maxHp} · 방어도 ${g.armor} (받는 피해 -${g.armorPct}%)`,
-    `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit}`,
+    `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit} · 지능 ${st.int} · 의지 ${st.wil}`,
     `장비 코스트 ${g.equipCost} (상대가 받아치기 어려움) · 물리 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
     `가방 소모품: ${consumableLine(state)}`,
   ];
-  if (uniq.length > 0) lines.push(`★ ${uniq.join(' · ')}`);
-  lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 20 * s, 11 * s), r.x + 10 * s, r.y + 8 * s + i * 18 * s, 11 * s, ln.startsWith('★') ? T.goldHi : T.textSub));
+  for (let i = 0; i < uniq.length; i += 4) lines.push(`★ ${uniq.slice(i, i + 4).join(' · ')}`);
+  const lh = Math.min(18 * s, (r.h - 12 * s) / Math.max(1, lines.length));
+  lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 20 * s, Math.min(11 * s, lh - 3)), r.x + 10 * s, r.y + 6 * s + i * lh, Math.min(11 * s, lh - 3), ln.startsWith('★') ? T.goldHi : T.textSub));
 }
 
 function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi): void {
