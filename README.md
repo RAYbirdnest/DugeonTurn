@@ -185,6 +185,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.23단계 (v0.23, 직접 QA 2차)**
+
+- 옵션 최대치(`OPTION_MAX`, `clampOption`), 글 겹침 해결(`drawLineBlock`), 회복 너프, 이벤트 재조정·4종 추가(`sites.ts`), 나이트메어 강화(`TIER_WEIGHTS`, `TIER_SCALE`, `populate.ts`), 조우 거리 1칸(`ENCOUNTER_RANGE`)
+
 **4.22단계 (v0.22, 직접 QA 반영)**
 
 - 전투 판정 레인·큰 키·테두리 신호·처음 판정 설명 카드(`src/render/combat.ts`), PC 행동 버튼 가운데(`combatLayout`)

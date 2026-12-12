@@ -325,7 +325,9 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
     m.engaged = state.me;
   }
   // 원거리 무기는 선공권 (기습당하면 몬스터가 선공). 퍽 '선수 필승'도 선공권
-  const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0);
+  // 퍽 '그림자 걸음': 달리다가 조우하면 먼저 행동한다
+  const sprintFirst = (h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded;
+  const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0 || sprintFirst);
   h.combatGauge = firstStrike ? GAUGE_MAX : 0;
   h.openerReady = true;
   h.once = [];

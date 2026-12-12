@@ -29,7 +29,7 @@ import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
 import { megaphoneIcon } from './news';
-import { badge, button, chip, coin, divider, dot, drawBackdrop, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
+import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
 
 export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options';
 /** 숫자 키로 바로 가는 화면 */
@@ -1194,8 +1194,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
   } else {
     txt(ctx, fit(ctx, row.title, maxW, 14 * s, true), dx, M.detail.y + 10, 14 * s, row.color, { bold: true });
     const lines = row.item !== null ? itemLines(row.item) : [ITEM_BASES[row.consumable ?? 'potion'].desc, '3개씩 겹쳐 쌓인다 · 창고로 들어간다'];
-    const maxLines = Math.max(1, Math.floor((M.action.y - M.detail.y - 34 * s) / (15 * s)));
-    lines.slice(0, maxLines).forEach((ln, i) => txt(ctx, fit(ctx, ln, maxW, 11 * s), dx, M.detail.y + 32 * s + i * 15 * s, 11 * s, i === 0 ? T.textDim : T.textSub));
+    drawLineBlock(ctx, lines, { x: dx, y: M.detail.y + 32 * s, w: maxW, h: M.action.y - 4 * s - (M.detail.y + 32 * s) }, 11 * s, { first: T.textDim, rest: T.textSub, star: T.goldHi });
   }
   if (ui.mode === 'buy') {
     const can = row !== null && row.price <= info.gold;

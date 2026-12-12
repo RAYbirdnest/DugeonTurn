@@ -34,7 +34,7 @@ import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, chip, divider, fit, font, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
+import { button, chip, divider, drawLineBlock, fit, font, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
 
 export type InvSel =
   | { where: 'container'; itemId: number }
@@ -912,14 +912,14 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   const g = h.gear;
   const st = h.stats;
   const uniq: string[] = [];
-  if (g.judgeMs > 0) uniq.push(`판정 창 +${g.judgeMs}ms`);
+  if (g.judgeMs > 0) uniq.push(`판정 여유 +${g.judgeMs}ms`);
   if (g.counterPct > 0) uniq.push(`반격 피해 +${g.counterPct}%`);
   if (g.retreatPct > 0) uniq.push(`후퇴 +${g.retreatPct}%p`);
   // 장비 옵션 합계 (있는 것만)
   if (g.evadePct > 0) uniq.push(`회피 +${g.evadePct}%p`);
   if (g.atkSpdPct > 0) uniq.push(`행동 속도 +${Math.min(40, g.atkSpdPct)}%`);
   if (g.poisePct > 0) uniq.push(`무력화 피해 +${g.poisePct}%`);
-  if (g.critPct > 0) uniq.push(`그로기 치명타 +${g.critPct}%`);
+  if (g.critPct > 0) uniq.push(`치명타 피해 +${g.critPct}%`);
   if (g.debuffDurPct > 0) uniq.push(`거는 디버프 +${g.debuffDurPct}%`);
   if (g.debuffResPct > 0) uniq.push(`받는 디버프 -${g.debuffResPct}%`);
   if (g.extractPct > 0) uniq.push(`탈출 충전 -${g.extractPct}%`);
@@ -950,9 +950,14 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
     `장비 코스트 ${g.equipCost} (상대가 받아치기 어려움) · 물리 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
     `가방 소모품: ${consumableLine(state)}`,
   ];
-  for (let i = 0; i < uniq.length; i += 4) lines.push(`★ ${uniq.slice(i, i + 4).join(' · ')}`);
-  const lh = Math.min(18 * s, (r.h - 12 * s) / Math.max(1, lines.length));
-  lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 20 * s, Math.min(11 * s, lh - 3)), r.x + 10 * s, r.y + 6 * s + i * lh, Math.min(11 * s, lh - 3), ln.startsWith('★') ? T.goldHi : T.textSub));
+  // 기본 4줄은 고정, 장비 옵션 합계는 남은 자리에 여러 열로 (옵션이 많아도 겹치지 않게)
+  const lh = Math.min(17 * s, (r.h - 12 * s) / (lines.length + (uniq.length > 0 ? 1.6 : 0)));
+  const fs = Math.min(11 * s, lh - 3);
+  lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 20 * s, fs), r.x + 10 * s, r.y + 6 * s + i * lh, fs, T.textSub));
+  if (uniq.length > 0) {
+    const y0 = r.y + 6 * s + lines.length * lh;
+    drawLineBlock(ctx, ['★ 장비 옵션 합계', ...uniq], { x: r.x + 10 * s, y: y0, w: r.w - 20 * s, h: r.y + r.h - 4 * s - y0 }, fs, { first: T.goldHi, rest: T.goldHi });
+  }
 }
 
 function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi): void {
@@ -976,9 +981,12 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   const c = RARITY_COLOR[item.rarity];
   txt(ctx, fit(ctx, itemTitle(item), r.w - 28 * s - (L.compact ? 50 : 0), 15 * s, true, true), r.x + 14 * s, r.y + 12 * s, 15 * s, c, { bold: true, title: true });
   divider(ctx, r.x + 14 * s, r.y + 34 * s, Math.min(260 * s, r.w * 0.5), c);
-  itemLines(item).forEach((ln, i) => text(ctx, ln, r.x + 14 * s, r.y + (42 + i * 17) * s, 11.5 * s, i === 0 ? T.textDim : '#e3d6b6'));
   const b = itemBase(item);
   const warnY = L.compact ? L.actions[0].y - 24 : r.y + r.h - 22 * s;
+  // 옵션이 많아도 겹치지 않게: 글 영역은 행동 버튼 왼쪽(PC) · 위(작은 화면)까지만, 넘치면 여러 열로 나누고 글자를 줄인다
+  const textRight = L.compact ? r.x + r.w - 14 * s : Math.min(r.x + r.w - 14 * s, Math.min(...L.actions.map((a) => a.x)) - 12 * s);
+  const textBottom = warnY - 4 * s;
+  drawLineBlock(ctx, itemLines(item), { x: r.x + 14 * s, y: r.y + 40 * s, w: textRight - (r.x + 14 * s), h: textBottom - (r.y + 40 * s) }, 11.5 * s, { first: T.textDim, rest: '#e3d6b6', star: T.goldHi });
   if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, warnY, 11 * s, '#ff9a8a');
   if (ui.sel?.where === 'equip' && (ui.sel.slot === 'main' || ui.sel.slot === 'sub')) {
     text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', r.x + 14 * s, warnY, 11 * s, T.textDim);

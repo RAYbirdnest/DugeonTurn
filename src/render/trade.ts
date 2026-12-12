@@ -9,7 +9,7 @@ import type { Item } from '../sim/types';
 import { drawButton } from './inventory';
 import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
-import { chip, coin, divider, fit, panel, rowPlate, T as TH, tabs, txt } from './theme';
+import { chip, coin, divider, drawLineBlock, fit, panel, rowPlate, T as TH, tabs, txt } from './theme';
 
 export type TradeFilter = ItemCategory;
 const FILTERS: readonly TradeFilter[] = CATEGORIES;
@@ -272,11 +272,7 @@ function drawItemDetail(ctx: CanvasRenderingContext2D, T: TL, item: Item | null,
   divider(ctx, r.x + 12, r.y + 33 * s, r.w * 0.5, RARITY_COLOR[item.rarity]);
   const lines = [...itemLines(item), ...extra];
   const maxY = T.buttons[0].y - 6;
-  lines.forEach((ln, i) => {
-    const y = r.y + 40 * s + i * 16 * s;
-    if (y + 14 * s > maxY) return;
-    text(ctx, fit(ctx, ln, r.w - 24, 11.5 * s), r.x + 12, y, 11.5 * s, i === 0 ? TH.textDim : i >= lines.length - extra.length ? TH.goldHi : '#e3d6b6');
-  });
+  drawLineBlock(ctx, lines, { x: r.x + 12, y: r.y + 40 * s, w: r.w - 24, h: maxY - (r.y + 40 * s) }, 11.5 * s, { first: TH.textDim, rest: '#e3d6b6', star: TH.goldHi, tail: extra.length, tailColor: TH.goldHi });
 }
 
 function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: TradeInfo, now: number): void {

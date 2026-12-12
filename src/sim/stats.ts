@@ -191,20 +191,20 @@ function statEffectLines(key: StatKey, v: number): string[] {
       return [
         `전투 행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% (행동 게이지가 차는 속도)`,
         `최대 스테미너 ${Math.floor(curve(CURVES.staminaMax, v) / 10)} · 초당 회복 ${((curve(CURVES.staminaRegen, v) * 10) / 10).toFixed(0)}`,
-        '스테미너는 달리기(한 번에 2칸)에 쓴다',
+        '스테미너는 달리기(한 번에 2칸)에 쓴다 · 이벤트 확률 (보급 창고 틈)',
       ];
     case 'det':
-      return [`던전 이동 속도 ${sign(curve(CURVES.moveSpeed, v))}% (이동 게이지가 차는 속도)`, '이벤트 선택지 조건 (재를 뒤진다 등)'];
+      return [`던전 이동 속도 ${sign(curve(CURVES.moveSpeed, v))}% (이동 게이지가 차는 속도)`, '이벤트 조건 (모닥불 재 뒤지기) · 확률 (쓰러진 모험가 짐 뒤지기)'];
     case 'dex':
-      return [`쿨타임 감소 ${curve(CURVES.cdr, v)}%`, `상대 방어(막기) 확률 -${curve(CURVES.guardPierce, v)}%p (장비 코스트로 더 줄어듦)`, '이벤트 확률 (자물쇠 따기·조심히 파내기)'];
+      return [`쿨타임 감소 ${curve(CURVES.cdr, v)}%`, `상대 방어(막기) 확률 -${curve(CURVES.guardPierce, v)}%p (장비 코스트로 더 줄어듦)`, '이벤트 조건 (성소 헌금함) · 확률 (자물쇠 따기·조심히 파내기)'];
     case 'str':
-      return [`물리 피해 ${sign(curve(CURVES.physPower, v))}%`, `최대 체력 +${curve(CURVES.hpFromStr, v)}`, '이벤트 조건 (석상 들기·금고 부수기)'];
+      return [`물리 피해 ${sign(curve(CURVES.physPower, v))}%`, `최대 체력 +${curve(CURVES.hpFromStr, v)}`, '이벤트 조건 (석상 들기·금고 부수기·판자 뜯기·거울 깨기)'];
     case 'int':
-      return ['주문력·시전 시간 (마법 직업과 함께 추가 예정)', '이벤트 조건 (봉인 문자 해독·정체 살피기)'];
+      return ['주문력·시전 시간 (마법 직업과 함께 추가 예정)', '이벤트 조건 (봉인 문자 해독·정체 살피기) · 확률 (검은 거울 들여다보기)'];
     case 'vit':
       return [`기본 최대 체력 ${curve(CURVES.hpFromVit, v)} (힘·장비·퍽·은신처로 더 오름)`, '이벤트 확률 (이상한 샘 마시기)'];
     case 'wil':
-      return [`내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}%`, `받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`, '이벤트 조건·확률 (제단·모험가·문자)'];
+      return [`내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}%`, `받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`, '이벤트 조건 (제단·악마 거절·묻어 주기) · 확률 (모험가 풀어 주기·문자 만지기·기도)'];
   }
 }
 

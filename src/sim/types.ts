@@ -194,7 +194,7 @@ export interface Container {
 }
 
 /** 던전 이벤트 종류 (스탯 조건이 붙은 선택지) */
-export type SiteKind = 'altar' | 'fountain' | 'rubble' | 'strongbox' | 'prisoner' | 'runes' | 'campfire' | 'demon';
+export type SiteKind = 'altar' | 'fountain' | 'rubble' | 'strongbox' | 'prisoner' | 'runes' | 'campfire' | 'demon' | 'shrine' | 'fallen' | 'cache' | 'mirror';
 
 /** 던전 이벤트 자리: 밟으면 선택지 창이 뜬다. 한 번 고르면 끝 (그냥 지나가면 다시 올 수 있다) */
 export interface Site {

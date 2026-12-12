@@ -8,7 +8,7 @@ import { createRng, type Rng } from './rng';
 import type { GameState, Room, SiteKind } from './types';
 import { manhattan } from './util';
 
-const SITE_POOL: readonly SiteKind[] = ['altar', 'fountain', 'rubble', 'strongbox', 'prisoner', 'runes', 'campfire'];
+const SITE_POOL: readonly SiteKind[] = ['altar', 'fountain', 'rubble', 'strongbox', 'prisoner', 'runes', 'campfire', 'shrine', 'fallen', 'cache', 'mirror'];
 
 function center(r: Room): { x: number; y: number } {
   return { x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) };
@@ -140,15 +140,16 @@ export function populateDungeon(state: GameState): void {
       const c = center(room);
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
-      addMon(rng.pick(BOSS_KINDS), room, diff === 'nightmare' ? 'elite' : 'normal', at);
-      const guards = rng.int(1, 2);
+      // 나이트메어: 보스도 나이트메어 등급, 호위 2~3 (2026-12-13 QA)
+      addMon(rng.pick(BOSS_KINDS), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
+      const guards = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 2);
       for (let n = 0; n < guards; n++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
     } else if (room.locked) {
       // 잠긴 방: 엘리트 이상 수비대 + 좋은 상자
       const n = rng.int(2, 3);
       for (let k = 0; k < n; k++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff, 'elite'));
     } else {
-      const n = rng.int(1, 3);
+      const n = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 3);
       for (let k = 0; k < n; k++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
       if (room === namedRoom) addMon(rng.pick(NAMED_KINDS), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }

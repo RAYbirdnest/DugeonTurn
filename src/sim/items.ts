@@ -389,13 +389,55 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   return rarity;
 }
 
+/**
+ * 옵션 최대치 [확정, 2026-12-13 QA]: 스탯(힘·민첩…) 3 · 모든 스탯 2 · %로 오르는 것 15% · 처치 회복 1%.
+ * 저장된 예전 아이템도 불러올 때 이 안으로 자른다 (clampOption).
+ */
+export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
+  agi: 3,
+  det: 3,
+  dex: 3,
+  str: 3,
+  int: 3,
+  vit: 3,
+  wil: 3,
+  all: 2,
+  power: 15,
+  reduce: 15,
+  cdr: 15,
+  atkSpd: 15,
+  poise: 15,
+  crit: 15,
+  debuffDur: 15,
+  debuffRes: 15,
+  extract: 15,
+  potion: 15,
+  counter: 15,
+  killHeal: 1,
+  hp: 20,
+  evade: 5,
+  retreat: 15,
+  judge: 30,
+};
+
+export function clampOption(o: ItemOption): ItemOption {
+  const max = OPTION_MAX[o.key];
+  return max === undefined ? o : { key: o.key, value: Math.max(1, Math.min(max, o.value)) };
+}
+
 /** 옵션 수치 (tier: 커먼 0 ~ 유니크·네임드 3) */
 function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
+  const v = optionRoll(state, key, tier);
+  return clampOption({ key, value: v }).value;
+}
+
+function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
   switch (key) {
     case 'all':
-      return lootInt(state, 1, 1 + tier);
+      // 커먼·언커먼 1 · 레어 이상 1~2
+      return lootInt(state, 1, tier >= 2 ? 2 : 1);
     case 'hp':
-      return lootInt(state, 4 + 3 * tier, 8 + 5 * tier);
+      return lootInt(state, 3 + 2 * tier, 6 + 4 * tier);
     case 'power':
       return lootInt(state, 1 + tier, 3 + 2 * tier);
     case 'reduce':
@@ -405,28 +447,26 @@ function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
     case 'atkSpd':
       return lootInt(state, 1 + tier, 2 + 2 * tier);
     case 'poise':
-      return lootInt(state, 4 + 2 * tier, 8 + 4 * tier);
     case 'crit':
-      return lootInt(state, 5 + 3 * tier, 10 + 5 * tier);
-    case 'evade':
-      return lootInt(state, 1, 1 + tier);
     case 'debuffDur':
     case 'debuffRes':
-      return lootInt(state, 6 + 3 * tier, 12 + 5 * tier);
     case 'extract':
-      return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
     case 'potion':
-      return lootInt(state, 5 + 3 * tier, 10 + 5 * tier);
+      // 3~6 (커먼) … 9~15 (유니크)
+      return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
+    case 'evade':
+      return lootInt(state, 1, 1 + tier);
     case 'judge':
       return lootInt(state, 10, 20);
     case 'counter':
-      return lootInt(state, 10, 25);
+      return lootInt(state, 8, 15);
     case 'retreat':
       return lootInt(state, 5, 12);
     case 'killHeal':
-      return lootInt(state, 2, 4);
+      return 1;
     default:
-      return lootInt(state, 1 + tier, 2 + 2 * tier);
+      // 스탯 1개: 커먼 1 · 언커먼 1~2 · 레어 1~3 · 유니크 2~3
+      return lootInt(state, tier >= 3 ? 2 : 1, Math.min(3, 1 + tier));
   }
 }
 

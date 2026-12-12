@@ -653,7 +653,7 @@ function enterRoomIfNeeded(state: GameState): void {
 }
 
 /**
- * 보이는 활성 몬스터가 3칸 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
+ * 보이는 활성 몬스터가 ENCOUNTER_RANGE(지금 1칸) 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
  * 직전 틱에 안 보이던 몬스터가 갑자기 바로 옆에 나타나면 기습이다.
  */
 function detectEncounter(state: GameState): void {
@@ -661,8 +661,7 @@ function detectEncounter(state: GameState): void {
   if (h.encounterImmune > 0) return;
   let leader: Monster | null = null;
   let best = 99;
-  // 퍽 '그림자 걸음': 달리는 동안에는 바로 옆에 와야 조우
-  const range = (h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded ? 1 : ENCOUNTER_RANGE;
+  const range = ENCOUNTER_RANGE;
   for (const m of state.monsters) {
     // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸우지 않는다
     if (!m.alive || !m.active || m.regroup > 0) continue;

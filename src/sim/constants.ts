@@ -23,8 +23,11 @@ export function isBlockingTile(t: number): boolean {
 
 /** 광원 반경(타일) */
 export const LIGHT_RADIUS = 6;
-/** 보이는 몬스터가 이 거리(맨해튼) 안에 들어오면 조우 */
-export const ENCOUNTER_RANGE = 3;
+/**
+ * 보이는 몬스터가 이 거리(맨해튼) 안에 들어오면 조우.
+ * 2026-12-13 QA: 지금은 근접 직업뿐이라 바로 옆 칸(1)까지 와야 전투가 걸린다 (예전 3). 원거리 직업을 다시 넣을 때 다시 정한다
+ */
+export const ENCOUNTER_RANGE = 1;
 /** 전투 시작 시 후위로 합류하는 거리 */
 export const FOLLOWER_RANGE = 4;
 /** 전투 중 맵에서 다가온 몬스터가 증원으로 합류하는 거리 */
@@ -149,14 +152,15 @@ export const MIMIC_PCT = 7;
 /** 던전 난이도별 몬스터 등급 확률 [일반, 엘리트, 나이트메어] (%) */
 export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [number, number, number]>> = {
   normal: [85, 15, 0],
-  nightmare: [50, 40, 10],
+  // 2026-12-13 QA: 나이트메어가 너무 쉬웠다 → 엘리트·나이트메어 등급 비율을 올림 (예전 50·40·10)
+  nightmare: [30, 50, 20],
 };
 /** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
-export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 8, nightmare: 15 };
+export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 8, nightmare: 25 };
 /** 잠긴 방 수 */
 export const LOCKED_ROOMS: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 1, nightmare: 2 };
 /** 이벤트 장소 수 */
-export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 3, nightmare: 4 };
+export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 4, nightmare: 5 };
 
 // ---- 성장 ------------------------------------------------------------------
 

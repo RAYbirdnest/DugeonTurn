@@ -4,7 +4,7 @@
 import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS } from './sim/inventory';
-import { compactStacks, ITEM_BASES, RARITIES } from './sim/items';
+import { clampOption, compactStacks, ITEM_BASES, RARITIES } from './sim/items';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, trainingPct, type HideoutState } from './hideout';
 import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, type SkillId } from './sim/data';
@@ -91,8 +91,9 @@ function cleanItem(v: unknown): Item | null {
     id: typeof v.id === 'number' ? v.id : 0,
     baseId: v.baseId,
     rarity: base.stack > 1 ? 'common' : rarity,
-    options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null) : [],
-    unique: cleanOption(v.unique),
+    // 옵션 최대치가 바뀌면(2026-12-13 QA) 예전 아이템도 불러올 때 새 최대치 안으로 자른다
+    options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null).map(clampOption) : [],
+    unique: ((u) => (u === null ? null : clampOption(u)))(cleanOption(v.unique)),
   };
   if (typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1) it.name = v.name.slice(0, 40);
   if (base.stack > 1) it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));

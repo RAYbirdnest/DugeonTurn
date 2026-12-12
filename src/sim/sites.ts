@@ -4,10 +4,11 @@
 // 결과는 체력 회복·피해 · 아이템(발밑 더미) · 열쇠 · 이 판 버프·저주 · 소음 · 기습 · 지도 공개.
 // 한 번 고르면 그 자리는 끝난다. '그냥 지나간다'는 창만 닫는다 (다시 와서 고를 수 있다).
 import { hurtHero, startEncounter } from './combat';
-import { MONSTER_KIND_LIST, type MonsterKind } from './data';
+import { CLASSES, MONSTER_KIND_LIST, type MonsterKind } from './data';
+import { defOf } from './monsters';
 import { createMonster } from './dungeon';
 import { addToBag, giveHere, recomputeHero } from './inventory';
-import { makeItem, rewardItems } from './items';
+import { makeItem, MATERIAL_IDS, rewardItems } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Stats } from './stats';
 import type { EventType, GameState, Site, SiteKind } from './types';
@@ -30,6 +31,11 @@ export const SITE_INFO: Record<SiteKind, SiteInfo> = {
   runes: { name: '봉인 문자', desc: '벽에 새겨진 문자가 푸르게 깜빡인다.', glyph: '문', color: '#7a9aff' },
   campfire: { name: '꺼진 모닥불', desc: '아직 온기가 남은 잿더미. 누군가 서둘러 떠났다.', glyph: '불', color: '#e08a3a' },
   demon: { name: '악마의 거래', desc: '그림자 속 목소리가 거래를 제안한다. "피를 조금만 다오."', glyph: '악', color: '#ff3a6a' },
+  // ---- 2026-12-13 추가 ----
+  shrine: { name: '잊힌 성소', desc: '이끼 낀 작은 성소. 헌금함에 녹슨 동전이 몇 닢 남아 있다.', glyph: '성', color: '#e8d27a' },
+  fallen: { name: '쓰러진 모험가', desc: '먼저 온 누군가가 벽에 기댄 채 숨을 거두었다. 짐이 그대로다.', glyph: '유', color: '#a8b0b8' },
+  cache: { name: '무너진 보급 창고', desc: '무너진 판자 너머로 상자 몇 개가 보인다. 틈새가 좁다.', glyph: '창', color: '#b88a4a' },
+  mirror: { name: '검은 거울', desc: '벽에 걸린 검은 거울에 던전의 다른 곳이 어른거린다.', glyph: '경', color: '#9a7ae0' },
 };
 
 type StatKey = keyof Stats;
@@ -50,35 +56,51 @@ interface OptDef {
 const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
   altar: [
     { label: '피를 바친다', hpCost: 25, hint: '현재 체력 25% → 레어 이상 1개 (유니크 확률 높음)' },
-    { label: '속삭임을 버틴다', gate: { stat: 'wil', min: 12 }, hint: '이 판 동안 주는 피해 +10%' },
+    { label: '속삭임을 버틴다', gate: { stat: 'wil', min: 16 }, hint: '이 판 동안 주는 피해 +10%' },
   ],
   fountain: [
-    { label: '마신다', chance: { stat: 'vit', base: 40, per: 1 }, hint: '성공: 체력 모두 회복 · 실패: 독 (체력 15% 피해)' },
+    { label: '마신다', chance: { stat: 'vit', base: 25, per: 2 }, hint: '성공: 체력 25% 회복 · 실패: 독 (체력 15% 피해)' },
     { label: '병에 담는다', hint: '회복 물약 1개 (가방에 자리 필요)' },
   ],
   rubble: [
-    { label: '힘으로 들어 올린다', gate: { stat: 'str', min: 20 }, hint: '보물 2개' },
-    { label: '조심히 파낸다', chance: { stat: 'dex', base: 35, per: 1.5 }, hint: '성공: 보물 1개 · 실패: 돌에 깔림(체력 10%) + 소음' },
+    { label: '힘으로 들어 올린다', gate: { stat: 'str', min: 18 }, hint: '보물 2개' },
+    { label: '조심히 파낸다', chance: { stat: 'dex', base: 20, per: 2 }, hint: '성공: 보물 1개 · 실패: 돌에 깔림(체력 10%) + 소음' },
   ],
   strongbox: [
-    { label: '자물쇠를 딴다', chance: { stat: 'dex', base: 30, per: 1.5 }, hint: '성공: 레어 이상 1개 · 실패: 독침 (체력 12%)' },
-    { label: '부순다', gate: { stat: 'str', min: 18 }, hint: '언커먼 이상 1개 · 큰 소음 (주변 몬스터가 깨어남)' },
+    { label: '자물쇠를 딴다', chance: { stat: 'dex', base: 15, per: 2 }, hint: '성공: 레어 이상 1개 · 실패: 독침 (체력 12%)' },
+    { label: '부순다', gate: { stat: 'str', min: 17 }, hint: '언커먼 이상 1개 · 큰 소음 (주변 몬스터가 깨어남)' },
   ],
   prisoner: [
-    { label: '풀어 준다', chance: { stat: 'wil', base: 55, per: 1 }, hint: '성공: 열쇠나 물약 · 실패: 함정 (엘리트에게 기습)' },
-    { label: '정체를 살핀다', gate: { stat: 'int', min: 10 }, hint: '안전하게 물약 1개와 이야기를 듣는다' },
+    { label: '풀어 준다', chance: { stat: 'wil', base: 40, per: 2 }, hint: '성공: 열쇠나 물약 · 실패: 함정 (엘리트에게 기습)' },
+    { label: '정체를 살핀다', gate: { stat: 'int', min: 14 }, hint: '안전하게 물약 1개와 이야기를 듣는다' },
   ],
   runes: [
-    { label: '해독한다', gate: { stat: 'int', min: 8 }, hint: '지도에 탈출구 위치가 정확히 드러난다' },
-    { label: '만져 본다', chance: { stat: 'wil', base: 45, per: 1 }, hint: '성공: 이 판 피해 +15% · 실패: 최대 체력 -10%' },
+    { label: '해독한다', gate: { stat: 'int', min: 15 }, hint: '지도에 탈출구 위치가 정확히 드러난다' },
+    { label: '만져 본다', chance: { stat: 'wil', base: 30, per: 2 }, hint: '성공: 이 판 피해 +15% · 실패: 최대 체력 -10%' },
   ],
   campfire: [
-    { label: '잠시 쉰다', hint: '체력 40% 회복 · 연기로 주변 몬스터가 깨어남' },
-    { label: '재를 뒤진다', gate: { stat: 'det', min: 15 }, hint: '숨겨 둔 보물 1개' },
+    { label: '잠시 쉰다', hint: '체력 20% 회복 · 연기로 주변 몬스터가 깨어남' },
+    { label: '재를 뒤진다', gate: { stat: 'det', min: 17 }, hint: '숨겨 둔 보물 1개' },
   ],
   demon: [
     { label: '계약한다', hint: '이 판 최대 체력 -20% → 유니크 1개 확정' },
-    { label: '거절하고 빼앗는다', gate: { stat: 'wil', min: 15 }, hint: '레어 이상 1개' },
+    { label: '거절하고 빼앗는다', gate: { stat: 'wil', min: 17 }, hint: '레어 이상 1개' },
+  ],
+  shrine: [
+    { label: '기도한다', chance: { stat: 'wil', base: 30, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +5% · 30초 동안 조우하지 않음 · 실패: 아무 일도 없다' },
+    { label: '헌금함을 턴다', gate: { stat: 'dex', min: 16 }, hint: '보물 1개 · 하지만 성소의 저주 (이 판 최대 체력 -5%)' },
+  ],
+  fallen: [
+    { label: '짐을 뒤진다', chance: { stat: 'det', base: 30, per: 2 }, hint: '성공: 재료 2~3개 + 물약 1개 · 실패: 시체에 깃든 독 (체력 8% 피해)' },
+    { label: '묻어 준다', gate: { stat: 'wil', min: 14 }, hint: '시간이 걸린다(소음) · 그가 남긴 열쇠나 장비 1개' },
+  ],
+  cache: [
+    { label: '판자를 뜯는다', gate: { stat: 'str', min: 16 }, hint: '회복 물약 1개 + 투척 무기 2개 · 큰 소음' },
+    { label: '틈으로 손을 넣는다', chance: { stat: 'agi', base: 25, per: 2 }, hint: '성공: 재료 3개 · 실패: 숨어 있던 거미에 물림 (체력 8% 피해)' },
+  ],
+  mirror: [
+    { label: '들여다본다', chance: { stat: 'int', base: 25, per: 2 }, hint: '성공: 보스방·잠긴 방·탈출구가 지도에 드러난다 · 실패: 거울 속 환영이 기습' },
+    { label: '깨뜨린다', gate: { stat: 'str', min: 15 }, hint: '거울 뒤의 보물 1개 (레어 이상) · 소음' },
   ],
 };
 
@@ -176,8 +198,9 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
     case 'fountain':
       if (opt === 0) {
         if (ok) {
-          const heal = h.maxHp - h.hp;
-          h.hp = h.maxHp;
+          // 회복은 물약이 주인공: 샘은 조금만 (2026-12-13 QA)
+          const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 25));
+          h.hp += heal;
           say(state, `${name}: 상쾌하다! 체력 +${heal}`, heal);
         } else {
           const dmg = Math.max(1, pct(h.maxHp, 15));
@@ -250,7 +273,7 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
       return;
     case 'campfire':
       if (opt === 0) {
-        const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 40));
+        const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 20));
         h.hp += heal;
         const woke = wake(state, 12);
         say(state, `${name}: 몸을 녹였다 · 체력 +${heal}${woke > 0 ? ` · 연기에 ${woke}마리가 깨어났다` : ''}`, heal);
@@ -270,6 +293,84 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         giveHere(state, `${name}`, rewardItems(state, 1, 'rare'));
       }
       return;
+    case 'shrine':
+      if (opt === 0) {
+        if (ok) {
+          h.buffPower = (h.buffPower ?? 0) + 5;
+          h.encounterImmune = Math.max(h.encounterImmune, 300);
+          say(state, `${name}: 따뜻한 빛이 감싼다 · 이 판 동안 주는 피해 +5% · 30초 동안 몬스터가 다가오지 않는다`);
+        } else {
+          say(state, `${name}: 아무 대답도 없다`);
+        }
+      } else {
+        h.hpCutPct = Math.min(40, h.hpCutPct + 5);
+        recomputeHero(state);
+        say(state, `${name}: 동전을 챙겼다 · 등 뒤가 서늘하다 (이 판 최대 체력 -5%)`);
+        giveHere(state, `${name}의 헌금함`, rewardItems(state, 1, 'uncommon', 'valuable'));
+      }
+      return;
+    case 'fallen':
+      if (opt === 0) {
+        if (ok) {
+          const n = 2 + (rngNext(state) < 0.5 ? 1 : 0);
+          const mats = Array.from({ length: n }, () => makeItem(state, MATERIAL_IDS[Math.floor(rngNext(state) * MATERIAL_IDS.length)], 'common', 1));
+          say(state, `${name}: 쓸 만한 것을 찾았다`);
+          giveHere(state, `${name}의 짐`, [...mats, makeItem(state, 'potion')]);
+        } else {
+          const dmg = Math.max(1, pct(h.maxHp, 8));
+          say(state, `${name}: 시체에서 독기가 피어올랐다 · 피해 ${dmg}`);
+          hurtHero(state, dmg, '시체의 독기를 마셨다');
+        }
+      } else {
+        const woke = wake(state, 8);
+        say(state, `${name}: 그를 묻어 주었다. 품에서 무언가가 나왔다${woke > 0 ? ` · 그사이 ${woke}마리가 깨어났다` : ''}`);
+        giveHere(state, `${name}의 유품`, rngNext(state) < 0.4 ? [makeItem(state, 'key')] : rewardItems(state, 1, 'uncommon', 'equip'));
+      }
+      return;
+    case 'cache':
+      if (opt === 0) {
+        const woke = wake(state, 12);
+        const t = CLASSES[h.classId].throwable;
+        const items = [makeItem(state, 'potion'), ...(t !== null ? [makeItem(state, t, 'common', 2)] : [])];
+        say(state, `${name}: 판자를 뜯어냈다 · 쿵!${woke > 0 ? ` ${woke}마리가 깨어났다` : ''}`);
+        giveHere(state, `${name}`, items);
+      } else if (ok) {
+        const mats = Array.from({ length: 3 }, () => makeItem(state, MATERIAL_IDS[Math.floor(rngNext(state) * MATERIAL_IDS.length)], 'common', 1));
+        say(state, `${name}: 손끝에 재료 꾸러미가 걸렸다`);
+        giveHere(state, `${name}`, mats);
+      } else {
+        const dmg = Math.max(1, pct(h.maxHp, 8));
+        say(state, `${name}: 틈 속의 거미에게 물렸다! 피해 ${dmg}`);
+        hurtHero(state, dmg, '보급 창고의 거미에게 물렸다');
+      }
+      return;
+    case 'mirror':
+      if (opt === 0) {
+        if (ok) {
+          revealExits(state);
+          revealSpecialRooms(state);
+          say(state, `${name}: 거울 속에 던전이 비친다 · 보스방·잠긴 방·탈출구가 지도에 드러났다`);
+        } else {
+          say(state, `${name}: 거울 속의 무언가가 손을 뻗었다!`);
+          ambush(state);
+        }
+      } else {
+        wake(state, 10);
+        say(state, `${name}: 거울이 산산조각 났다 · 뒤에 숨겨진 것이 있다`);
+        giveHere(state, `${name} 뒤`, rewardItems(state, 1, 'rare', 'valuable'));
+      }
+      return;
+  }
+}
+
+/** 검은 거울: 보스방·잠긴 방을 지도에 드러낸다 */
+function revealSpecialRooms(state: GameState): void {
+  const bossRoom = state.monsters.find((m) => m.roomSpawn && defOf(state, m).boss === true)?.roomId ?? -1;
+  for (const r of state.rooms) {
+    if (!r.locked && r.id !== bossRoom) continue;
+    for (let y = Math.max(0, r.y - 1); y <= Math.min(state.height - 1, r.y + r.h); y++) {
+      for (let x = Math.max(0, r.x - 1); x <= Math.min(state.width - 1, r.x + r.w); x++) state.explored[y * state.width + x] = 1;
+    }
   }
 }
 

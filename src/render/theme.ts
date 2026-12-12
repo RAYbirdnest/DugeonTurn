@@ -87,6 +87,51 @@ export function richText(ctx: CanvasRenderingContext2D, segs: readonly Seg[], x:
   return used;
 }
 
+/**
+ * 아이템 정보처럼 줄 수가 들쭉날쭉한 글 묶음을 칸 안에 겹치지 않게 그린다.
+ * 첫 줄은 한 줄 전체, 나머지(옵션)는 칸에 맞춰 1~3열로 나누고, 그래도 넘치면 글자를 줄인다 (최소 9px). 끝내 넘치는 줄은 '외 N개'로.
+ */
+export function drawLineBlock(
+  ctx: CanvasRenderingContext2D,
+  lines: readonly string[],
+  box: { x: number; y: number; w: number; h: number },
+  size: number,
+  colors: { first: string; rest: string; star?: string; tail?: number; tailColor?: string },
+): void {
+  if (lines.length === 0 || box.h <= 0 || box.w <= 0) return;
+  const [first, ...rest] = lines;
+  const minFs = Math.min(size, 9);
+  let pick = { cols: 3, fs: minFs };
+  search: for (const cols of [1, 2, 3]) {
+    for (let fs = size; fs >= minFs; fs -= 0.5) {
+      const lh = fs + 5;
+      const rows = Math.ceil(rest.length / cols);
+      if (lh + rows * lh <= box.h) {
+        pick = { cols, fs };
+        break search;
+      }
+    }
+  }
+  const { cols, fs } = pick;
+  const lh = fs + 5;
+  txt(ctx, fit(ctx, first, box.w, fs), box.x, box.y, fs, colors.first);
+  const gap = 10;
+  const cw = (box.w - gap * (cols - 1)) / cols;
+  const maxRows = Math.max(0, Math.floor((box.h - lh) / lh));
+  const rows = Math.ceil(rest.length / cols);
+  const tail = colors.tail ?? 0;
+  rest.forEach((ln, i) => {
+    const col = Math.floor(i / Math.max(1, rows));
+    const row = i % Math.max(1, rows);
+    if (row >= maxRows) return;
+    const last = row === maxRows - 1 && rows > maxRows && col === cols - 1;
+    const str = last ? `외 ${rest.length - i}개…` : ln;
+    const isTail = i >= rest.length - tail;
+    const color = isTail ? (colors.tailColor ?? colors.rest) : ln.startsWith('★') ? (colors.star ?? colors.rest) : colors.rest;
+    txt(ctx, fit(ctx, str, cw, fs), box.x + col * (cw + gap), box.y + lh + row * lh, fs, color);
+  });
+}
+
 /** 폭에 맞게 자르고 …를 붙인다 */
 export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, title = false): string {
   ctx.font = font(size, bold, title);
