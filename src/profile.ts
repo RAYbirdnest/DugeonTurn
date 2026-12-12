@@ -6,6 +6,10 @@ import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS } from './sim/inventory';
 import { compactStacks, ITEM_BASES, RARITIES } from './sim/items';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
+import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, trainingPct, type HideoutState } from './hideout';
+import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, type SkillId } from './sim/data';
+import { TRAIN_KEYS } from './sim/camp';
+import type { TrainKey } from './sim/types';
 import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
 
 export interface Profile {
@@ -27,6 +31,10 @@ export interface Profile {
   ads: AdCounts;
   /** 다음 판 경험치 +50%가 남은 횟수 (일일 보상, 최대 3) */
   xpBoost: number;
+  /** 은신처 시설 레벨과 약초밭 */
+  hideout: HideoutState;
+  /** 훈련 스킬 누적 경험치 (모든 직업 공통) */
+  trainXp: Partial<Record<TrainKey, number>>;
 }
 
 export interface AdCounts {
@@ -45,6 +53,8 @@ export interface ClassProgress {
   xp: number;
   /** 낀 퍽 (열린 칸 수만큼) */
   perks: string[];
+  /** 들고 가는 직업 스킬 (최대 2개) */
+  skills?: SkillId[];
 }
 
 export interface DuelRecord {
@@ -58,7 +68,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0 };
+  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {} };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -147,12 +157,18 @@ function migrate(raw: unknown): Profile | null {
   if (isObj(raw.duel)) p.duel = { rating: Math.min(5000, num(raw.duel.rating, 1000)), wins: num(raw.duel.wins, 0), losses: num(raw.duel.losses, 0) };
   if (isObj(raw.ads) && typeof raw.ads.day === 'string') p.ads = { day: raw.ads.day.slice(0, 10), daily: Math.min(99, num(raw.ads.daily, 0)), restock: Math.min(99, num(raw.ads.restock, 0)) };
   p.xpBoost = Math.min(XP_BOOST_MAX, num(raw.xpBoost, 0));
+  if (isObj(raw.hideout)) {
+    const lv = (v: unknown): number => Math.min(FACILITY_MAX, num(v, 0));
+    p.hideout = { bed: lv(raw.hideout.bed), herb: lv(raw.hideout.herb), mapTable: lv(raw.hideout.mapTable), training: lv(raw.hideout.training), herbHalves: Math.min(16, num(raw.hideout.herbHalves, 0)) };
+  }
+  if (isObj(raw.trainXp)) for (const k of TRAIN_KEYS) p.trainXp[k] = Math.min(1_000_000, num(raw.trainXp[k], 0));
   if (isObj(raw.progress)) {
     for (const cls of CLASS_IDS) {
       const pr = raw.progress[cls];
       if (!isObj(pr)) continue;
       const xp = Math.min(10_000_000, num(pr.xp, 0));
-      p.progress[cls] = { xp, perks: validPerks(cls, levelOf(xp).level, Array.isArray(pr.perks) ? pr.perks : []) };
+      const level = levelOf(xp).level;
+      p.progress[cls] = { xp, perks: validPerks(cls, level, Array.isArray(pr.perks) ? pr.perks : []), skills: validSkills(cls, level, Array.isArray(pr.skills) ? pr.skills : []) };
     }
   }
   return p;
@@ -176,6 +192,30 @@ export function classPerks(p: Profile, cls: ClassId): string[] {
 export function withPerks(p: Profile, cls: ClassId, perks: readonly string[]): Profile {
   const cur = p.progress[cls] ?? { xp: 0, perks: [] };
   return { ...p, progress: { ...p.progress, [cls]: { ...cur, perks: validPerks(cls, levelOf(cur.xp).level, perks) } } };
+}
+
+/** 열린 직업 스킬만, 최대 2개 (없으면 첫 스킬) */
+export function validSkills(cls: ClassId, level: number, ids: readonly unknown[]): SkillId[] {
+  const pool = CLASS_SKILLS[cls];
+  const out: SkillId[] = [];
+  for (const id of ids) {
+    if (typeof id !== 'string' || out.includes(id as SkillId)) continue;
+    const i = pool.indexOf(id as SkillId);
+    if (i < 0 || (CLASS_SKILL_LEVELS[i] ?? 99) > level) continue;
+    if (out.length >= 2) break;
+    out.push(id as SkillId);
+  }
+  if (out.length === 0) out.push(CLASSES[cls].classSkill);
+  return out;
+}
+
+export function classSkillsOf(p: Profile, cls: ClassId): SkillId[] {
+  return validSkills(cls, classLevel(p, cls), p.progress[cls]?.skills ?? []);
+}
+
+export function withSkills(p: Profile, cls: ClassId, ids: readonly SkillId[]): Profile {
+  const cur = p.progress[cls] ?? { xp: 0, perks: [] };
+  return { ...p, progress: { ...p.progress, [cls]: { ...cur, skills: validSkills(cls, levelOf(cur.xp).level, ids) } } };
 }
 
 export function withXp(p: Profile, cls: ClassId, gained: number): Profile {
@@ -293,7 +333,13 @@ export function onEnter(p: Profile, state: GameState): Profile {
  */
 export function onEnd(p0: Profile, state: GameState): Profile {
   const xp = runXpGain(p0, state);
-  const p = { ...withXp(p0, state.hero.classId, xp.gained), xpBoost: xp.boosted ? p0.xpBoost - 1 : p0.xpBoost };
+  // 직업 경험치 · 훈련 스킬 경험치(훈련장 보너스, 죽어도 모두) · 약초밭 자람
+  const p = {
+    ...withXp(p0, state.hero.classId, xp.gained),
+    xpBoost: xp.boosted ? p0.xpBoost - 1 : p0.xpBoost,
+    trainXp: addTrainXpTo(p0.trainXp, state.hero.trainXp ?? {}, trainingPct(p0.hideout)),
+    hideout: growHerbs(p0.hideout),
+  };
   const pocket = state.pocket.map((e) => e.item);
   const merchants = markRestock(p.merchants);
   if (state.phase !== 'escaped') return { ...p, stash: compactStacks(state.stashLeft), pocket, merchants };

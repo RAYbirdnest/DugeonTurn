@@ -15,12 +15,14 @@ import {
   type MerchantId,
   type MerchantsState,
 } from '../merchants';
-import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, type ClassId, type Difficulty } from '../sim/data';
+import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, type ClassId, type Difficulty, type SkillId } from '../sim/data';
+import { skillDamage } from '../sim/combat';
+import { STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { PERK_SLOT_LEVELS } from '../sim/constants';
 import { CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
-import type { GameState, Item } from '../sim/types';
+import type { GameState, Hero, Item } from '../sim/types';
 import { drawFx, drawShine, type InvUi } from './inventory';
 import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawFullscreenButton } from './overlays';
@@ -29,10 +31,10 @@ import { PARTY_MAX } from '../online/socialTypes';
 import { megaphoneIcon } from './news';
 import { badge, button, chip, coin, divider, dot, drawBackdrop, fit, floatText, font, hot, meter, panel, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap } from './theme';
 
-export type LobbyTab = 'home' | 'class' | 'gear' | 'merchant' | 'trade' | 'social' | 'options';
+export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options';
 /** 숫자 키로 바로 가는 화면 */
-export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'merchant', 'trade', 'social'];
-const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '직업·퍽', gear: '창고·장비', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
+export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'hideout', 'merchant', 'trade', 'social'];
+const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '직업·퍽·스킬', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
 
 function scaleOf(w: number, h: number): number {
   return Math.max(0.55, Math.min(1.15, Math.min(w / 1180, h / 700)));
@@ -254,6 +256,8 @@ export interface HomeInfo {
   perkSlots: number;
   /** 다음 판 경험치 +50% 남은 횟수 */
   xpBoost: number;
+  /** 은신처 한 줄 (시설 레벨) */
+  hideoutLine: string;
 }
 
 export interface HomeChatLine {
@@ -404,14 +408,14 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
   const p = info.party;
   return {
     left: [
-      { key: 'class', title: '직업·퍽', sub: `${cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`, icon: 'helm' },
+      { key: 'class', title: '직업·퍽·스킬', sub: `${cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`, icon: 'helm' },
       { key: 'gear', title: '창고·장비', sub: `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`, icon: 'chest' },
-      { key: 'party', title: '파티', sub: p === null ? '친구를 초대해 함께 입장' : `${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}`, icon: 'party' },
+      { key: 'hideout', title: '은신처', sub: info.hideoutLine, icon: 'camp' },
     ],
     right: [
       { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : '물약·무기·방어구·배낭', icon: 'coin' },
       { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
-      { key: 'social', title: '소셜', sub: info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
+      { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
     ],
   };
 }
@@ -460,6 +464,19 @@ function cardIcon(ctx: CanvasRenderingContext2D, kind: string, cx: number, cy: n
         ctx.arc(cx + dx * r, cy + r * 0.55, r * 0.45 * k, Math.PI, 0);
         ctx.fill();
       }
+      break;
+    case 'camp':
+      // 천막 + 모닥불
+      ctx.moveTo(cx - r * 0.85, cy + r * 0.7);
+      ctx.lineTo(cx, cy - r * 0.75);
+      ctx.lineTo(cx + r * 0.85, cy + r * 0.7);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.22, cy + r * 0.7);
+      ctx.lineTo(cx, cy + r * 0.05);
+      ctx.lineTo(cx + r * 0.22, cy + r * 0.7);
+      ctx.fill();
       break;
     case 'coin':
       ctx.arc(cx, cy, r * 0.75, 0, Math.PI * 2);
@@ -615,7 +632,7 @@ export type HomeHit =
 
 export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: number, y: number): HomeHit {
   const H = homeLayout(w, h, info.party);
-  const keysL: (LobbyTab | 'party')[] = ['class', 'gear', 'party'];
+  const keysL: (LobbyTab | 'party')[] = ['class', 'gear', 'hideout'];
   const keysR: LobbyTab[] = ['merchant', 'trade', 'social'];
   for (let i = 0; i < 3; i++) {
     if (inRect(H.left[i], x, y)) return { kind: 'card', key: keysL[i] };
@@ -749,6 +766,14 @@ export interface ClassTabInfo {
   levels: Partial<Record<ClassId, ClassLevelView>>;
   /** 고른 직업에 낀 퍽 */
   perks: readonly string[];
+  /** 고른 직업이 들고 가는 직업 스킬 (최대 2) */
+  skills: readonly SkillId[];
+  /** 지금 영웅 (장비·퍽·은신처가 반영된 스탯, 스킬 예상 피해) */
+  hero: Hero;
+  /** 오른쪽 아래 보기: 퍽 · 스킬 */
+  view: 'perk' | 'skill';
+  /** 눌러서 설명을 보는 스탯 */
+  statSel: StatKey | null;
 }
 
 interface ClassLayout {
@@ -756,8 +781,11 @@ interface ClassLayout {
   list: Rect[];
   detail: Rect;
   head: Rect;
+  chips: Rect[];
+  tabs: Rect[];
   slots: Rect[];
-  perks: Rect[];
+  rows: Rect[];
+  grid: Rect[];
 }
 
 function classLayout(w: number, h: number): ClassLayout {
@@ -767,27 +795,38 @@ function classLayout(w: number, h: number): ClassLayout {
   const top = L.top + (UI.compact ? 6 : 14 * s);
   const availH = h - top - pad;
   const listW = UI.compact ? Math.max(130, Math.min(190, w * 0.23)) : Math.min(250 * s, w * 0.22);
-  const gap = UI.compact ? 5 : 8 * s;
+  const gap = UI.compact ? 4 : 8 * s;
   const n = CLASS_IDS.length;
   const ch = (availH - gap * (n - 1)) / n;
   const list = CLASS_IDS.map((_, i) => ({ x: pad, y: top + i * (ch + gap), w: listW, h: ch }));
   const dx = pad + listW + pad;
   const detail = { x: dx, y: top, w: w - dx - pad, h: availH };
   const inner = UI.compact ? 8 : 14 * s;
-  const headH = UI.compact ? 74 : 112 * s;
-  const head = { x: detail.x + inner, y: detail.y + inner * 0.6, w: detail.w - inner * 2, h: headH };
-  const slotLabel = UI.compact ? 16 : 20 * s;
-  const slotH = UI.compact ? 30 : 36 * s;
-  const sy = head.y + head.h + slotLabel;
-  const sw = (head.w - gap * 3) / 4;
-  const slots = [0, 1, 2, 3].map((i) => ({ x: head.x + i * (sw + gap), y: sy, w: sw, h: slotH }));
-  const gy = sy + slotH + (UI.compact ? 8 : 14 * s);
-  const rows = 5;
-  const ph = Math.max(UI.compact ? 30 : 36, Math.min(UI.compact ? 44 : 54 * s, (detail.y + detail.h - inner * 0.6 - gy - gap * (rows - 1)) / rows));
+  const headH = UI.compact ? 84 : 118 * s;
+  const head = { x: detail.x + inner, y: detail.y + (UI.compact ? 5 : 8 * s), w: detail.w - inner * 2, h: headH };
+  // 스탯 칩 7개 (눌러서 설명)
+  const chipH = UI.compact ? 24 : 28 * s;
+  const cg = UI.compact ? 4 : 6 * s;
+  const cw = (head.w - cg * 6) / 7;
+  const chipY = head.y + head.h - chipH;
+  const chips = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ x: head.x + i * (cw + cg), y: chipY, w: cw, h: chipH }));
+  // [퍽 | 스킬] 탭 + 칸
+  const rowY = head.y + head.h + (UI.compact ? 6 : 12 * s);
+  const tabH = UI.compact ? 28 : 32 * s;
+  const tw = UI.compact ? 64 : 84 * s;
+  const tabs = [0, 1].map((i) => ({ x: head.x + i * (tw + 4), y: rowY, w: tw, h: tabH }));
+  const slotsX = head.x + tw * 2 + 12;
+  const sw = (head.x + head.w - slotsX - gap * 3) / 4;
+  const slots = [0, 1, 2, 3].map((i) => ({ x: slotsX + i * (sw + gap), y: rowY, w: sw, h: tabH }));
+  const gy = rowY + tabH + (UI.compact ? 6 : 12 * s);
+  const bottom = detail.y + detail.h - (UI.compact ? 4 : 8 * s);
+  // 퍽: 2열 5줄 · 스킬: 1열 5줄
+  const ph = Math.max(UI.compact ? 26 : 34, Math.min(UI.compact ? 44 : 58 * s, (bottom - gy - gap * 4) / 5));
   const pw = (head.w - gap) / 2;
-  const perks: Rect[] = [];
-  for (let i = 0; i < 10; i++) perks.push({ x: head.x + (i % 2) * (pw + gap), y: gy + Math.floor(i / 2) * (ph + gap), w: pw, h: ph });
-  return { s, list, detail, head, slots, perks };
+  const grid: Rect[] = [];
+  for (let i = 0; i < 10; i++) grid.push({ x: head.x + (i % 2) * (pw + gap), y: gy + Math.floor(i / 2) * (ph + gap), w: pw, h: ph });
+  const rows = [0, 1, 2, 3, 4].map((i) => ({ x: head.x, y: gy + i * (ph + gap), w: head.w, h: ph }));
+  return { s, list, detail, head, chips, tabs, slots, rows, grid };
 }
 
 function valueOf(items: readonly Item[]): number {
@@ -824,85 +863,154 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
     if (on) txt(ctx, '선택됨', tx, r.y + r.h / 2 + 15 * s, 9.5 * s, T.goldHi, { bold: true });
   });
 
-  // 오른쪽: 고른 직업 정보 + 퍽
+  // 오른쪽: 고른 직업 정보
   const id = info.selected;
   const cls = CLASSES[id];
   const lv = info.levels[id] ?? { level: 1, into: 0, need: 100 };
   panel(ctx, C.detail, { tone: 'base', accent: cls.color });
   const H = C.head;
-  const ts = (UI.compact ? 19 : 24) * s;
+  const ts = (UI.compact ? 18 : 24) * s;
   txt(ctx, cls.name, H.x, H.y, ts, cls.color, { bold: true, title: true, shadow: true });
   ctx.font = font(ts, true, true);
   const nameW = ctx.measureText(cls.name).width;
   txt(ctx, `Lv ${lv.level}`, H.x + nameW + 10 * s, H.y + ts * 0.25, 14 * s, T.goldHi, { bold: true });
-  const bw = Math.min(220 * s, H.w * 0.4);
-  meter(ctx, H.x + H.w - bw, H.y + ts * 0.35, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
-  txt(ctx, lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + ts * 0.35 + 11 * s, 10 * s, T.textDim, { align: 'right' });
-  const st = cls.stats;
-  const lh = UI.compact ? 15 : 20 * s;
-  let y = H.y + ts + (UI.compact ? 6 : 10 * s);
-  txt(ctx, fit(ctx, cls.trait, H.w, 12 * s), H.x, y, 12 * s, T.text);
-  y += lh;
-  txt(ctx, fit(ctx, `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit} · 의지 ${st.wil} · 지능 ${st.int}`, H.w, 11.5 * s), H.x, y, 11.5 * s, T.textSub);
-  y += lh;
-  const skill = SKILLS[cls.classSkill];
-  const weapons = [cls.starter.main, cls.starter.sub]
-    .filter((b): b is string => b !== undefined)
-    .map((b) => ITEM_BASES[b].name)
-    .join(' / ');
+  const bw = Math.min(220 * s, H.w * 0.38);
+  meter(ctx, H.x + H.w - bw, H.y + ts * 0.3, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
+  txt(ctx, lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + ts * 0.3 + 11 * s, 10 * s, T.textDim, { align: 'right' });
   const saved = info.savedGear[id] ?? 0;
-  txt(ctx, fit(ctx, `직업 스킬 ${skill.name}${skill.desc !== undefined ? ` (${skill.desc})` : ''} · 기본 무기 ${weapons} · ${saved > 0 ? `저장된 장비 ${saved}개` : '기본 장비'}`, H.w, 11 * s), H.x, y, 11 * s, T.textDim);
+  const ty = H.y + ts + (UI.compact ? 4 : 10 * s);
+  txt(ctx, fit(ctx, `${cls.trait} · ${saved > 0 ? `저장된 장비 ${saved}개` : '기본 장비'}`, H.w, 11.5 * s), H.x, ty, 11.5 * s, T.text);
+  if (!UI.compact) txt(ctx, '스탯을 누르면 무엇이 오르는지 보여 준다 (장비·퍽·은신처가 반영된 지금 값)', H.x, ty + 18 * s, 10.5 * s, T.textFaint);
+  // 스탯 칩
+  const st = info.hero.stats;
+  STAT_KEYS.forEach((k, i) => {
+    const r = C.chips[i];
+    chip(ctx, r, `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k]}`, info.statSel === k, { s });
+  });
 
-  // 퍽 칸 4개
-  const slots = perkSlots(lv.level);
-  txt(ctx, `퍽 칸 ${info.perks.length}/${slots}  ·  퍽과 칸은 레벨이 오르면 열린다 (칸: Lv ${PERK_SLOT_LEVELS.join(' · ')})`, H.x, C.slots[0].y - (UI.compact ? 14 : 18 * s), 10.5 * s, T.textSub);
+  // [퍽 | 스킬]
+  tabs(ctx, C.tabs, ['퍽', '스킬'], info.view === 'perk' ? 0 : 1, 'class.view', { s });
+  if (info.view === 'perk') drawPerkView(ctx, C, info, lv.level, cls.color);
+  else drawSkillView(ctx, C, info, lv.level, cls.color);
+
+  // 스탯 설명 (칩 아래에 띄운다)
+  if (info.statSel !== null) {
+    const k = info.statSel;
+    const lines = statEffects(k, st[k]);
+    const bx = H.x;
+    const by = C.chips[0].y + C.chips[0].h + 4;
+    const bwd = Math.min(H.w, UI.compact ? 460 : 520 * s);
+    const lh = (UI.compact ? 15 : 17) * s;
+    const bh = 26 * s + lines.length * lh;
+    panel(ctx, { x: bx, y: by, w: bwd, h: bh }, { tone: 'raised', accent: T.goldHi, glow: true });
+    txt(ctx, `${STAT_NAMES[k]} ${st[k]} (기본 ${cls.stats[k]})`, bx + 10 * s, by + 6 * s, 12.5 * s, T.goldHi, { bold: true });
+    lines.forEach((ln, i) => txt(ctx, fit(ctx, `· ${ln}`, bwd - 20 * s, 11.5 * s), bx + 10 * s, by + 24 * s + i * lh, 11.5 * s, T.text));
+  }
+  const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`;
+  if (!UI.compact) txt(ctx, summary, C.detail.x + C.detail.w - 12 * s, C.detail.y + C.detail.h + 2 * s, 10.5 * s, T.textFaint, { align: 'right' });
+}
+
+function drawPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: ClassTabInfo, level: number, color: string): void {
+  const s = C.s;
+  const slots = perkSlots(level);
   C.slots.forEach((r, i) => {
     const open = i < slots;
     const pid = info.perks[i];
     const def = pid !== undefined ? perkDef(pid) : undefined;
     if (!open) {
       panel(ctx, r, { tone: 'inset' });
-      txt(ctx, `🔒 Lv ${PERK_SLOT_LEVELS[i]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 11 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      txt(ctx, `🔒 Lv ${PERK_SLOT_LEVELS[i]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
       return;
     }
-    rowPlate(ctx, r, { selected: def !== undefined, accent: def !== undefined ? cls.color : undefined });
-    txt(ctx, fit(ctx, def?.name ?? '빈 칸', r.w - 12 * s, 12 * s, def !== undefined), r.x + r.w / 2, r.y + r.h / 2 + 1, 12 * s, def !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: def !== undefined, baseline: 'middle' });
+    rowPlate(ctx, r, { selected: def !== undefined, accent: def !== undefined ? color : undefined });
+    txt(ctx, fit(ctx, def?.name ?? '빈 퍽 칸', r.w - 10 * s, 11.5 * s, def !== undefined), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, def !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: def !== undefined, baseline: 'middle' });
   });
-
-  // 퍽 10개 (눌러서 끼우기·빼기)
-  const list = CLASS_PERKS[id];
-  list.forEach((p, i) => {
-    const r = C.perks[i];
+  CLASS_PERKS[info.selected].forEach((p, i) => {
+    const r = C.grid[i];
     if (r === undefined) return;
-    const unlocked = p.level <= lv.level;
+    const unlocked = p.level <= level;
     const on = info.perks.includes(p.id);
-    rowPlate(ctx, r, { selected: on, accent: on ? cls.color : undefined, dim: !unlocked });
-    const nx = r.x + 10 * s;
+    rowPlate(ctx, r, { selected: on, accent: on ? color : undefined, dim: !unlocked });
     const fs1 = (UI.compact ? 12 : 13) * s;
     const fs2 = (UI.compact ? 10 : 11) * s;
     const two = r.h >= fs1 + fs2 + 10;
     ctx.save();
     if (!unlocked) ctx.globalAlpha = 0.5;
-    const tag = unlocked ? (on ? '장착' : '') : `Lv ${p.level}`;
-    txt(ctx, fit(ctx, p.name, r.w - 70 * s, fs1, true), nx, two ? r.y + 5 * s : r.y + r.h / 2 - fs1 / 2, fs1, on ? T.goldHi : T.text, { bold: true });
-    if (two) txt(ctx, fit(ctx, p.desc, r.w - 20 * s, fs2), nx, r.y + r.h - fs2 - 6 * s, fs2, T.textDim);
+    txt(ctx, fit(ctx, p.name, r.w - 60 * s, fs1, true), r.x + 10 * s, two ? r.y + 5 * s : r.y + r.h / 2 - fs1 / 2, fs1, on ? T.goldHi : T.text, { bold: true });
+    if (two) txt(ctx, fit(ctx, p.desc, r.w - 20 * s, fs2), r.x + 10 * s, r.y + r.h - fs2 - 6 * s, fs2, T.textDim);
     ctx.restore();
+    const tag = unlocked ? (on ? '장착' : '') : `Lv ${p.level}`;
     if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 5 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true });
   });
-  if (list.length === 0) txt(ctx, '이 직업은 아직 퍽이 없다', H.x, C.perks[0].y, 12 * s, T.textDim);
-  const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`;
-  if (!UI.compact) txt(ctx, summary, C.detail.x + C.detail.w - 12 * s, C.detail.y + C.detail.h + 2 * s, 10.5 * s, T.textFaint, { align: 'right' });
 }
 
-export type ClassHit = { kind: 'class'; id: ClassId } | { kind: 'perk'; id: string } | { kind: 'slot'; index: number } | null;
+function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: ClassTabInfo, level: number, color: string): void {
+  const s = C.s;
+  // 칸 2개 (오른쪽 두 칸은 비워 둔다)
+  C.slots.slice(0, 2).forEach((r, i) => {
+    const sid = info.skills[i];
+    const open = level >= (CLASS_SKILL_LEVELS[i] ?? 1);
+    if (!open && sid === undefined) {
+      panel(ctx, r, { tone: 'inset' });
+      txt(ctx, `🔒 Lv ${CLASS_SKILL_LEVELS[1]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      return;
+    }
+    rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? color : undefined });
+    txt(ctx, fit(ctx, sid !== undefined ? `${i + 1}. ${SKILLS[sid].name}` : '빈 스킬 칸', r.w - 10 * s, 11.5 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, sid !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: true, baseline: 'middle' });
+  });
+  const note = { x: C.slots[2].x, y: C.slots[2].y, w: C.slots[3].x + C.slots[3].w - C.slots[2].x, h: C.slots[2].h };
+  txt(ctx, fit(ctx, '전투 버튼: 직업 1 · 직업 2', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
+  const pool = CLASS_SKILLS[info.selected];
+  pool.forEach((sid, i) => {
+    const r = C.rows[i];
+    if (r === undefined) return;
+    const sk = SKILLS[sid];
+    const need = CLASS_SKILL_LEVELS[i] ?? 1;
+    const unlocked = level >= need;
+    const slot = info.skills.indexOf(sid);
+    const on = slot >= 0;
+    rowPlate(ctx, r, { selected: on, accent: on ? color : undefined, dim: !unlocked });
+    const fs1 = (UI.compact ? 12 : 13) * s;
+    const fs2 = (UI.compact ? 10 : 11) * s;
+    const two = r.h >= fs1 + fs2 + 10;
+    const dmg = sk.noHit === true ? '' : ` · 예상 ${skillDamage(info.hero, sid)}${(sk.hits ?? 1) > 1 ? `×${sk.hits}` : ''}`;
+    const head = `${sk.name}  ${skillCoef(sid)}${dmg} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`;
+    ctx.save();
+    if (!unlocked) ctx.globalAlpha = 0.5;
+    txt(ctx, fit(ctx, head, r.w - 70 * s, fs1, true), r.x + 10 * s, two ? r.y + 5 * s : r.y + r.h / 2 - fs1 / 2, fs1, on ? T.goldHi : T.text, { bold: true });
+    if (two) txt(ctx, fit(ctx, sk.desc ?? '', r.w - 20 * s, fs2), r.x + 10 * s, r.y + r.h - fs2 - 6 * s, fs2, T.textDim);
+    ctx.restore();
+    const tag = !unlocked ? `Lv ${need}` : on ? `직업 ${slot + 1}` : '';
+    if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 5 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true });
+  });
+}
 
-export function hitClassTab(w: number, h: number, selected: ClassId, x: number, y: number): ClassHit {
+export type ClassHit =
+  | { kind: 'class'; id: ClassId }
+  | { kind: 'perk'; id: string }
+  | { kind: 'slot'; index: number }
+  | { kind: 'skill'; id: SkillId }
+  | { kind: 'skillSlot'; index: number }
+  | { kind: 'view'; view: 'perk' | 'skill' }
+  | { kind: 'stat'; key: StatKey }
+  | { kind: 'none' }
+  | null;
+
+export function hitClassTab(w: number, h: number, selected: ClassId, view: 'perk' | 'skill', x: number, y: number): ClassHit {
   const C = classLayout(w, h);
   for (let i = 0; i < CLASS_IDS.length; i++) if (inRect(C.list[i], x, y) && PLAYABLE_CLASSES.includes(CLASS_IDS[i])) return { kind: 'class', id: CLASS_IDS[i] };
-  for (let i = 0; i < C.slots.length; i++) if (inRect(C.slots[i], x, y)) return { kind: 'slot', index: i };
-  const list = CLASS_PERKS[selected];
-  for (let i = 0; i < list.length && i < C.perks.length; i++) if (inRect(C.perks[i], x, y)) return { kind: 'perk', id: list[i].id };
-  return null;
+  for (let i = 0; i < C.chips.length; i++) if (inRect(C.chips[i], x, y)) return { kind: 'stat', key: STAT_KEYS[i] };
+  for (let i = 0; i < C.tabs.length; i++) if (inRect(C.tabs[i], x, y)) return { kind: 'view', view: i === 0 ? 'perk' : 'skill' };
+  if (view === 'perk') {
+    for (let i = 0; i < C.slots.length; i++) if (inRect(C.slots[i], x, y)) return { kind: 'slot', index: i };
+    const list = CLASS_PERKS[selected];
+    for (let i = 0; i < list.length && i < C.grid.length; i++) if (inRect(C.grid[i], x, y)) return { kind: 'perk', id: list[i].id };
+  } else {
+    for (let i = 0; i < 2; i++) if (inRect(C.slots[i], x, y)) return { kind: 'skillSlot', index: i };
+    const pool = CLASS_SKILLS[selected];
+    for (let i = 0; i < pool.length && i < C.rows.length; i++) if (inRect(C.rows[i], x, y)) return { kind: 'skill', id: pool[i] };
+  }
+  return { kind: 'none' };
 }
 
 // ---- 상인 탭 ----------------------------------------------------------------

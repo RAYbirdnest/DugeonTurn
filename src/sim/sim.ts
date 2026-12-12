@@ -1,5 +1,5 @@
 import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
-import { CLASSES, DIFFICULTY_LABEL, SKILL_IDS, type ClassId, type Difficulty, type ItemId, type MonsterDef, type SkillId } from './data';
+import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, type ClassId, type Difficulty, type ItemId, type MonsterDef, type SkillId } from './data';
 import { slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
@@ -21,11 +21,12 @@ import {
 import { cloneItem, CONSUMABLE_STACK, makeItem, stackCount } from './items';
 import { firstExitTick, initPhases, isCollapsedAt, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
+import { addTrainXp, emptyCamp } from './camp';
 import { populateDungeon } from './populate';
 import { createRng } from './rng';
 import { chooseSite, openSiteHere } from './sites';
 import { deriveStats } from './stats';
-import type { Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
+import type { CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
 import { manhattan } from './util';
 import { isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
@@ -48,6 +49,21 @@ export interface GameOptions {
   difficulty?: Difficulty;
   /** 낀 퍽 (레벨·칸 수는 부르는 쪽에서 맞춰서 넘긴다) */
   perks?: readonly string[];
+  /** 들고 가는 직업 스킬 (최대 2개) */
+  classSkills?: readonly SkillId[];
+  /** 은신처·훈련 스킬 보너스 */
+  camp?: CampBonus;
+  /** 은신처 지도 탁자 레벨 (탈출구 힌트·입장 시 지도) */
+  mapTable?: number;
+}
+
+/** 이 직업이 들고 갈 수 있는 스킬만, 최대 2개 (없으면 첫 직업 스킬) */
+export function cleanClassSkills(classId: ClassId, ids: readonly unknown[] | undefined): SkillId[] {
+  const pool = CLASS_SKILLS[classId];
+  const out: SkillId[] = [];
+  for (const id of ids ?? []) if (typeof id === 'string' && pool.includes(id as SkillId) && !out.includes(id as SkillId) && out.length < 2) out.push(id as SkillId);
+  if (out.length === 0) out.push(CLASSES[classId].classSkill);
+  return out;
 }
 
 const DIRS: Record<Dir, readonly [number, number]> = {
@@ -96,6 +112,9 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     debuffs: [],
     once: [],
     nextCrit: false,
+    classSkills: [cls.classSkill],
+    camp: emptyCamp(),
+    trainXp: {},
   };
 }
 
@@ -107,6 +126,7 @@ export function createGame(opts: GameOptions): GameState {
   const state: GameState = {
     seed: opts.seed,
     difficulty: opts.difficulty ?? 'normal',
+    mapTable: opts.mapTable ?? 0,
     rival: null,
     tick: 0,
     width: layout.width,
@@ -150,6 +170,8 @@ export function createGame(opts: GameOptions): GameState {
     mates: null,
   };
   state.hero.perks = [...(opts.perks ?? [])];
+  state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
+  state.hero.camp = { ...(opts.camp ?? emptyCamp()) };
   equipLoadout(state, opts.loadout ?? null);
   const stashItems = [...state.stashLeft, ...(opts.stash ?? []).map((it) => cloneItem(state, it))];
   state.stashLeft = [];
@@ -167,6 +189,7 @@ export function createGame(opts: GameOptions): GameState {
   if (opts.lobby !== true) {
     populateDungeon(state);
     initPhases(state);
+    revealByMapTable(state);
   }
   revealAround(state);
   updateSeen(state);
@@ -209,8 +232,8 @@ export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot
  * 결투장: 상대 장비로 만든 고스트와 바로 붙는다 (거리 1, 대치).
  * 내 장비로 싸우고 소모품은 없다. 페이즈·붕괴·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
  */
-export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[] }): GameState {
-  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks });
+export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus }): GameState {
+  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp });
   state.phase = 'explore';
   state.containers = [];
   state.stashLeft = [];
@@ -271,6 +294,42 @@ export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
   handleInventoryCmd(state, cmd);
 }
 
+/**
+ * 은신처 지도 탁자: Lv2부터 시작 방 가까운 방 3개, Lv3이면 보스방·잠긴 방도 입장할 때 지도에 보인다
+ */
+function revealByMapTable(state: GameState): void {
+  const lv = state.mapTable ?? 0;
+  if (lv < 2) return;
+  const h = state.hero;
+  const here = state.roomOf[h.y * state.width + h.x];
+  const cx = (r: Room): number => r.x + Math.floor(r.w / 2);
+  const cy = (r: Room): number => r.y + Math.floor(r.h / 2);
+  const near = state.rooms.filter((r) => r.id !== here).sort((a, b) => manhattan(cx(a), cy(a), h.x, h.y) - manhattan(cx(b), cy(b), h.x, h.y) || a.id - b.id);
+  const show: Room[] = near.slice(0, 3);
+  if (lv >= 3) {
+    for (const r of state.rooms) if (r.locked && !show.includes(r)) show.push(r);
+    const bossRoom = state.monsters.find((m) => m.roomSpawn && defOf(state, m).boss === true)?.roomId ?? -1;
+    if (bossRoom >= 0 && !show.includes(state.rooms[bossRoom])) show.push(state.rooms[bossRoom]);
+  }
+  for (const r of show) {
+    for (let y = Math.max(0, r.y - 1); y <= Math.min(state.height - 1, r.y + r.h); y++) {
+      for (let x = Math.max(0, r.x - 1); x <= Math.min(state.width - 1, r.x + r.w); x++) state.explored[y * state.width + x] = 1;
+    }
+  }
+}
+
+/** 로비: 직업 스킬 2개를 바꾼다 */
+export function setClassSkills(state: GameState, ids: readonly SkillId[]): void {
+  state.hero.classSkills = cleanClassSkills(state.hero.classId, ids);
+}
+
+/** 로비: 은신처·훈련 보너스를 바꾼다 (체력은 가득 찬 채로) */
+export function setCamp(state: GameState, camp: CampBonus): void {
+  state.hero.camp = { ...camp };
+  recomputeHero(state);
+  if (phaseOf(state) === 'lobby') state.hero.hp = state.hero.maxHp;
+}
+
 /** 로비: 퍽을 바꾼다 (체력은 가득 찬 채로) */
 export function setPerks(state: GameState, perks: readonly string[]): void {
   state.hero.perks = [...perks];
@@ -287,6 +346,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.difficulty = difficulty;
   populateDungeon(state);
   initPhases(state);
+  revealByMapTable(state);
   state.phase = 'explore';
   state.events.length = 0;
   const first = firstExitTick(state);
@@ -478,6 +538,7 @@ function moveStep(state: GameState, dir: Dir): void {
   if (phaseOf(state) !== 'explore') return;
   if (!movePlayer(state, dir)) return;
   h.stamina -= SPRINT_COST;
+  addTrainXp(state, 'endurance', 1);
   if (h.stamina < SPRINT_COST) {
     h.winded = true;
     state.events.push({ type: 'sprint', text: '숨이 찬다: 스테미너가 조금 찰 때까지 달릴 수 없다' });

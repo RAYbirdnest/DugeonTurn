@@ -7,7 +7,7 @@ import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, 
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type Grade } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount } from '../sim/inventory';
-import type { CombatFx, Debuff, Encounter, GameState, HeroAction, Monster } from '../sim/types';
+import type { CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
@@ -37,10 +37,15 @@ export interface CombatView {
 
 export type FxView = CombatFx & { born: number };
 
-/** 행동 버튼 순서 (layout.actions와 같은 순서) */
-export const ACTION_ORDER: readonly HeroAction[] = ['basic', 'classSkill', 'weaponSkill', 'move'];
-const ACTION_TAG = ['공격', '직업', '무기', '이동'];
+/**
+ * 행동 버튼 순서 (layout.actions와 같은 순서): 기본 공격 · 직업 스킬 1 · 무기 스킬 · 직업 스킬 2.
+ * 근접 무기는 기본 공격이 사거리 밖이면 다가가므로 넷째 칸을 직업 스킬 2로 쓰고, 원거리 무기는 물러나기
+ */
+export function actionOrder(h: Hero): readonly HeroAction[] {
+  return currentWeapon(h).ranged ? ['basic', 'classSkill', 'weaponSkill', 'move'] : ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
+}
 const ACTION_KEY = ['Q', 'W', 'R', 'F'];
+const TAG: Record<HeroAction, string> = { basic: '공격', classSkill: '직업 1', classSkill2: '직업 2', weaponSkill: '무기', move: '이동' };
 
 /** 연출이 화면에 남는 시간(ms) */
 export const FX_LIFE_MS = 1000;
@@ -399,11 +404,14 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   const info = heroActionInfo(state, enc);
   const ready = heroReady(h);
   const pulse = 0.55 + 0.45 * Math.sin(view.realMs / 120);
+  const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
+  const cdOf = (id: (typeof cs)[number] | undefined): { cd: number; max: number } | undefined => (id === undefined ? undefined : { cd: h.skillCds[id], max: effectiveCd(h, id) });
   const cds: Partial<Record<HeroAction, { cd: number; max: number }>> = {
-    classSkill: { cd: h.skillCds[CLASSES[h.classId].classSkill], max: effectiveCd(h, CLASSES[h.classId].classSkill) },
-    weaponSkill: { cd: h.skillCds[w.skill], max: effectiveCd(h, w.skill) },
+    classSkill: cdOf(cs[0]),
+    classSkill2: cdOf(cs[1]),
+    weaponSkill: cdOf(w.skill),
   };
-  ACTION_ORDER.forEach((act, i) => {
+  actionOrder(h).forEach((act, i) => {
     const r = L.actions[i];
     const a = info[act];
     const usable = ready && a.ok;
@@ -423,11 +431,14 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     }
     ctx.save();
     if (!a.ok) ctx.globalAlpha = 0.45;
-    text(ctx, ACTION_TAG[i], r.x + 5 * s, r.y + 4 * s, 9 * s, usable ? '#ffe9a8' : '#978a6f');
+    text(ctx, TAG[act], r.x + 5 * s, r.y + 4 * s, 9 * s, usable ? '#ffe9a8' : '#978a6f');
     const parts = a.label.split(' ');
     const fs = (UI.compact ? 13 : 12) * s;
     parts.forEach((p, k) => text(ctx, p, r.x + r.w / 2, r.y + r.h * 0.3 + k * (fs + 2), fs, '#ece0c2', 'center', true));
-    text(ctx, a.note, r.x + r.w / 2, r.y + r.h - 14 * s, 9 * s, a.ok ? '#a89a7c' : '#ff9a9a', 'center');
+    ctx.font = `${fontPx(9 * s)}px ${FONT}`;
+    let note = a.note;
+    while (note.length > 3 && ctx.measureText(note).width > r.w - 6) note = note.slice(0, -1);
+    text(ctx, note === a.note ? note : `${note}…`, r.x + r.w / 2, r.y + r.h - 14 * s, 9 * s, a.ok ? '#d8c08a' : '#ff9a9a', 'center');
     ctx.restore();
     const cd = cds[act];
     if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);

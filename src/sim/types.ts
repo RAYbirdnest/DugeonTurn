@@ -211,7 +211,7 @@ export interface Extraction {
 }
 
 /** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 · 무기 스킬 · 이동(근접 무기는 다가가기, 원거리는 물러나기) */
-export type HeroAction = 'basic' | 'classSkill' | 'weaponSkill' | 'move';
+export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'move';
 
 export interface Hero {
   x: number;
@@ -266,6 +266,28 @@ export interface Hero {
   once: string[];
   /** 다음 공격이 치명타 (그림자 회피·도전자) */
   nextCrit: boolean;
+  /** 들고 간 직업 스킬 (최대 2개, 첫째가 '직업' 버튼, 둘째가 '직업 2' 버튼) */
+  classSkills: SkillId[];
+  /** 은신처·훈련 스킬 보너스 (판 밖에서 계산해 넣는다) */
+  camp: CampBonus;
+  /** 이번 판에 쌓은 훈련 스킬 경험치 */
+  trainXp: Partial<Record<TrainKey, number>>;
+}
+
+/** 훈련 스킬 (모든 직업 공통, 쓰면서 오른다: 타르코프식) */
+export type TrainKey = 'endurance' | 'strength' | 'vitality' | 'reflex' | 'search' | 'firstAid';
+
+/** 은신처 시설과 훈련 스킬에서 오는 보너스 */
+export interface CampBonus {
+  hpPct: number;
+  staminaMaxPct: number;
+  staminaRegenPct: number;
+  powerPct: number;
+  judgeMs: number;
+  lootPct: number;
+  potionPct: number;
+  /** 훈련 스킬 경험치 +% (훈련장) */
+  trainXpPct: number;
 }
 
 export interface Monster {
@@ -400,6 +422,8 @@ export interface GameState {
   seed: number;
   /** 던전 난이도 (일반 · 나이트메어) */
   difficulty: Difficulty;
+  /** 은신처 지도 탁자 레벨 (방장 것): 탈출구 힌트가 정확해진다 */
+  mapTable: number;
   /** 결투장: 상대 장비로 만든 고스트 정의 (일반 던전은 null) */
   rival: MonsterDef | null;
   tick: number;

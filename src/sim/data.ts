@@ -34,7 +34,20 @@ export type SkillId =
   | 'flurry'
   | 'overhead'
   | 'lunge'
-  | 'venomStab';
+  | 'venomStab'
+  // 0.18 직업 스킬 (직업마다 5개, 레벨로 열림)
+  | 'shieldCharge'
+  | 'rally'
+  | 'sweep'
+  | 'judgment'
+  | 'leapSmash'
+  | 'bloodRoar'
+  | 'frenzyBlows'
+  | 'decapitate'
+  | 'poisonDart'
+  | 'vanish'
+  | 'throatCut'
+  | 'deathDance';
 export type MonsterKind =
   | 'goblin'
   | 'skeletonArcher'
@@ -155,6 +168,18 @@ export interface HeroSkillDef {
   desc?: string;
   /** 맞은 상대에게 거는 디버프 (stacks: 독 중첩 수) */
   debuff?: DebuffSpec & { stacks?: number };
+  /** 때리지 않는 기술 (회복·버프만) */
+  noHit?: boolean;
+  /** 쓰면 최대 체력 % 회복 */
+  healPct?: number;
+  /** 맞은 상대의 시전을 끊고 행동 게이지를 0으로 */
+  interrupt?: boolean;
+  /** 쓰고 나면 행동 게이지를 % 돌려받는다 */
+  gaugeRefundPct?: number;
+  /** 다음 공격이 치명타 */
+  nextCrit?: boolean;
+  /** 상대 체력이 50% 이하면 피해 +% */
+  executeBonusPct?: number;
 }
 
 export const SKILL_IDS: readonly SkillId[] = [
@@ -172,6 +197,18 @@ export const SKILL_IDS: readonly SkillId[] = [
   'overhead',
   'lunge',
   'venomStab',
+  'shieldCharge',
+  'rally',
+  'sweep',
+  'judgment',
+  'leapSmash',
+  'bloodRoar',
+  'frenzyBlows',
+  'decapitate',
+  'poisonDart',
+  'vanish',
+  'throatCut',
+  'deathDance',
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
@@ -189,7 +226,40 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   overhead: { name: '내려찍기', cd: 110, minRange: 1, maxRange: 1, powerPct: 210, poise: 70, distanceDelta: 0, pierceFollowersPct: 0, desc: '느리지만 체간 파괴력이 크다' },
   lunge: { name: '찌르고 빠지기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 150% · 출혈', debuff: db('bleed', 4, 3) },
   venomStab: { name: '독 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 110, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, desc: '110% · 독 3중첩', debuff: { ...db('poison', 6, 2), stacks: 3 } },
+  // ---- 0.18 직업 스킬 ----
+  shieldCharge: { name: '방패 돌진', cd: 90, minRange: 1, maxRange: 2, powerPct: 120, poise: 25, distanceDelta: -1, pierceFollowersPct: 0, interrupt: true, desc: '거리 2에서도 돌진 · 상대 시전을 끊는다' },
+  rally: { name: '전투 의지', cd: 160, minRange: 1, maxRange: 3, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, healPct: 15, desc: '80%로 치고 최대 체력 15% 회복' },
+  sweep: { name: '휩쓸기', cd: 110, minRange: 1, maxRange: 1, powerPct: 110, poise: 15, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, desc: '선두 110% + 후위 모두 80%' },
+  judgment: { name: '심판의 일격', cd: 180, minRange: 1, maxRange: 1, powerPct: 300, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 300% · 체간 큰 피해' },
+  leapSmash: { name: '도약 내려찍기', cd: 100, minRange: 1, maxRange: 3, powerPct: 160, poise: 30, distanceDelta: -2, pierceFollowersPct: 0, desc: '거리 3에서도 뛰어들어 160% · 거리 1로 붙는다' },
+  bloodRoar: { name: '피의 포효', cd: 170, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 20, debuff: db('weaken', 6), desc: '최대 체력 20% 회복 · 선두 약화 6초' },
+  frenzyBlows: { name: '광란의 연타', cd: 120, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, desc: '60%씩 4번' },
+  decapitate: { name: '처단', cd: 180, minRange: 1, maxRange: 1, powerPct: 280, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, executeBonusPct: 50, desc: '280% · 상대 체력 50% 이하면 피해 +50%' },
+  poisonDart: { name: '독침 투척', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, debuff: { ...db('poison', 7, 2), stacks: 3 }, desc: '거리 3까지 · 90% · 독 3중첩' },
+  vanish: { name: '그림자 숨기', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '다음 공격 치명타 · 행동 게이지 60% 돌려받음' },
+  throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '130% · 시전을 끊고 출혈' },
+  deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막히지 않는 55%씩 5번' },
 };
+
+/** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
+export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
+  warrior: ['crushingBlow', 'shieldCharge', 'rally', 'sweep', 'judgment'],
+  barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate'],
+  rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance'],
+  ranger: ['backstepShot'],
+};
+/** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
+export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
+
+/** 스킬 계수 한 줄: 240% · 70%×3 · 회복 20% */
+export function skillCoef(id: SkillId): string {
+  const s = SKILLS[id];
+  const parts: string[] = [];
+  if (s.noHit !== true) parts.push(`${s.powerPct}%${(s.hits ?? 1) > 1 ? `×${s.hits}` : ''}`);
+  if (s.healPct !== undefined) parts.push(`회복 ${s.healPct}%`);
+  if (s.noHit === true && s.nextCrit === true) parts.push('다음 치명타');
+  return parts.join(' · ');
+}
 
 // ---- 직업 ------------------------------------------------------------------
 

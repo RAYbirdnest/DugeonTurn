@@ -173,3 +173,30 @@ export function deriveStats(stats: Stats, equipCost: number): Derived {
     staminaRegen: curve(CURVES.staminaRegen, stats.agi),
   };
 }
+
+/** 스탯 하나가 무엇을 올리는지 (지금 값 기준, 화면 설명용) */
+export function statEffects(key: StatKey, v: number): string[] {
+  const sign = (n: number): string => `${n >= 0 ? '+' : ''}${n}`;
+  switch (key) {
+    case 'agi':
+      return [
+        `전투 행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% (행동 게이지가 차는 속도)`,
+        `최대 스테미너 ${Math.floor(curve(CURVES.staminaMax, v) / 10)} · 초당 회복 ${((curve(CURVES.staminaRegen, v) * 10) / 10).toFixed(0)}`,
+        '스테미너는 달리기(한 번에 2칸)에 쓴다',
+      ];
+    case 'det':
+      return [`던전 이동 속도 ${sign(curve(CURVES.moveSpeed, v))}% (이동 게이지가 차는 속도)`, '이벤트 선택지 조건 (재를 뒤진다 등)'];
+    case 'dex':
+      return [`쿨타임 감소 ${curve(CURVES.cdr, v)}%`, `상대 방어(막기) 확률 -${curve(CURVES.guardPierce, v)}%p (장비 코스트로 더 줄어듦)`, '이벤트 확률 (자물쇠 따기·조심히 파내기)'];
+    case 'str':
+      return [`물리 피해 ${sign(curve(CURVES.physPower, v))}%`, `최대 체력 +${curve(CURVES.hpFromStr, v)}`, '이벤트 조건 (석상 들기·금고 부수기)'];
+    case 'int':
+      return ['주문력·시전 시간 (마법 직업과 함께 추가 예정)', '이벤트 조건 (봉인 문자 해독·정체 살피기)'];
+    case 'vit':
+      return [`기본 최대 체력 ${curve(CURVES.hpFromVit, v)} (힘·장비·퍽·은신처로 더 오름)`, '이벤트 확률 (이상한 샘 마시기)'];
+    case 'wil':
+      return [`내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}%`, `받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`, '이벤트 조건·확률 (제단·모험가·문자)'];
+  }
+}
+
+export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];

@@ -226,6 +226,8 @@ function spawnExits(state: GameState): void {
   const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
   if (far.length > 0) candidates = far;
   let made = 0;
+  // 은신처 지도 탁자: 힌트가 덜 어긋난다
+  const jitter = Math.max(0, EXIT_HINT_JITTER - (state.mapTable ?? 0));
   // 지난 페이즈에 닫힌 탈출구 자리는 다시 쓸 수 있다
   state.exits = state.exits.filter((e) => e.open || e.fixed);
   for (let k = 0; k < count && candidates.length > 0; k++) {
@@ -239,8 +241,8 @@ function spawnExits(state: GameState): void {
       open: true,
       phaseIdx: state.phaseIdx,
       fixed: false,
-      hintX: clamp(spot.x + randInt(state, -EXIT_HINT_JITTER, EXIT_HINT_JITTER), 0, state.width - 1),
-      hintY: clamp(spot.y + randInt(state, -EXIT_HINT_JITTER, EXIT_HINT_JITTER), 0, state.height - 1),
+      hintX: clamp(spot.x + randInt(state, -jitter, jitter), 0, state.width - 1),
+      hintY: clamp(spot.y + randInt(state, -jitter, jitter), 0, state.height - 1),
     });
     made++;
   }

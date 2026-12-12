@@ -4,6 +4,7 @@ import { BAG_COLS, BAG_DIMS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './consta
 import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
+import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster } from './types';
 import { clamp } from './util';
@@ -475,8 +476,13 @@ export function recomputeHero(state: GameState): void {
   }
   const d = deriveStats(stats, g.equipCost);
   d.maxHp += hp;
-  if (mods.hpPct > 0) d.maxHp += Math.floor((d.maxHp * mods.hpPct) / 100);
-  if (mods.staminaRegenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * mods.staminaRegenPct) / 100);
+  // 퍽 + 은신처(침상)·훈련 스킬(활력 단련·지구력)
+  const camp = h.camp;
+  const hpPct = mods.hpPct + (camp?.hpPct ?? 0);
+  if (hpPct > 0) d.maxHp += Math.floor((d.maxHp * hpPct) / 100);
+  const regenPct = mods.staminaRegenPct + (camp?.staminaRegenPct ?? 0);
+  if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
+  if ((camp?.staminaMaxPct ?? 0) > 0) d.staminaMax += Math.floor((d.staminaMax * (camp?.staminaMaxPct ?? 0)) / 100);
   // 행동 속도 옵션
   if (g.atkSpdPct > 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + Math.min(40, g.atkSpdPct))) / 100));
   // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
@@ -495,7 +501,7 @@ export function recomputeHero(state: GameState): void {
   g.debuffDurPct += wil;
   g.debuffResPct = Math.min(80, g.debuffResPct + wil);
   g.extractPct = Math.min(50, g.extractPct);
-  g.judgeMs += mods.judgeMs;
+  g.judgeMs += mods.judgeMs + (camp?.judgeMs ?? 0);
   g.counterPct += mods.counterPct;
   g.retreatPct += mods.retreatPct;
   g.potionPct += mods.potionPct;
@@ -557,8 +563,9 @@ export function openContainerHere(state: GameState): void {
   const c = accessibleContainer(state);
   if (c === undefined) return;
   if (c.kind === 'chest' && !c.generated) {
-    c.items = rollChestItems(state, c, state.hero.mods?.lootPct ?? 0);
+    c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0));
     c.generated = true;
+    addTrainXp(state, 'search', 3);
   }
   if (c.items.length > 0 || c.kind === 'chest') log(state, 'container', `${c.label}${c.items.length === 0 ? ' (비어 있다)' : ''}`);
 }
@@ -649,6 +656,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         return true;
       }
       removeFromSource(state, src);
+      addTrainXp(state, 'search', 2);
       log(state, 'loot', `획득: ${isConsumable(src.item) ? `${itemBase(src.item).name} ×${before}` : itemTitle(src.item)}`);
       return true;
     }
@@ -686,7 +694,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       }
       removeFromSource(state, src);
       grid.push({ item: src.item, x: cmd.x, y: cmd.y, rot: cmd.rot });
-      if (src.from === 'container') log(state, 'loot', `획득: ${itemTitle(src.item)}`);
+      if (src.from === 'container') {
+        addTrainXp(state, 'search', 2);
+        log(state, 'loot', `획득: ${itemTitle(src.item)}`);
+      }
       return true;
     }
     case 'equip': {

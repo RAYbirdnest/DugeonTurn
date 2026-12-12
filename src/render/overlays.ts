@@ -151,7 +151,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       continue;
     }
     ctx.beginPath();
-    ctx.arc(cx, cy, EXIT_HINT_RADIUS * ts, 0, Math.PI * 2);
+    ctx.arc(cx, cy, Math.max(2, EXIT_HINT_RADIUS - (state.mapTable ?? 0)) * ts, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(138,92,255,0.18)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(170,130,255,0.8)';

@@ -159,9 +159,9 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   potion: consumable('회복 물약', '물약', 10, '체력 35% 회복 · 탐험·전투 중 사용 (1번 키)'),
   axe: consumable('작은 손도끼', '손도끼', 6, '던져서 피해 12 · 전사·바바리안 사용 (2번 키)', ['warrior', 'barbarian']),
   star: consumable('투척 표창', '표창', 6, '던져서 피해 9 · 체간 피해 큼 · 도적만 사용 (2번 키)', ['rogue']),
-  ironScrap: material('철 조각', '철조각', 5, '장비 제작·강화 재료 (제작·강화는 다음 업데이트) · 무기·판금'),
-  toughLeather: material('질긴 가죽', '가죽', 5, '장비 제작·강화 재료 (제작·강화는 다음 업데이트) · 가죽·천'),
-  arcaneDust: material('마력 가루', '마력가루', 8, '장비 제작·강화 재료 (제작·강화는 다음 업데이트) · 장신구·옵션'),
+  ironScrap: material('철 조각', '철조각', 5, '은신처 시설 재료 (침상·지도 탁자·훈련장) · 제작·강화는 다음 업데이트'),
+  toughLeather: material('질긴 가죽', '가죽', 5, '은신처 시설 재료 (침상·약초밭·훈련장) · 제작·강화는 다음 업데이트'),
+  arcaneDust: material('마력 가루', '마력가루', 8, '은신처 시설 재료 (약초밭·지도 탁자) · 제작·강화는 다음 업데이트'),
   key: consumable('녹슨 열쇠', '열쇠', 60, '잠긴 방의 문으로 걸어가면 열린다 (1개 소모) · 드물게 엘리트·네임드·보스·상자에서'),
 };
 
@@ -469,6 +469,13 @@ function bump(r: Rarity): Rarity {
   return RARITIES[Math.min(RARITIES.length - 1, RARITIES.indexOf(r) + 1)];
 }
 
+/** 확률(%)로 재료 1~max개 (은신처·제작용) */
+function maybeMaterial(state: GameState, pct: number, max: number, out: Item[]): void {
+  if (pct <= 0 || lootInt(state, 0, 99) >= pct || MATERIAL_IDS.length === 0) return;
+  const id = MATERIAL_IDS[lootInt(state, 0, MATERIAL_IDS.length - 1)];
+  out.push(makeItem(state, id, 'common', lootInt(state, 1, max)));
+}
+
 /** 확률(%)로 녹슨 열쇠 1개 */
 function maybeKey(state: GameState, pct: number, out: Item[]): void {
   if (pct > 0 && lootInt(state, 0, 99) < pct) out.push(makeItem(state, 'key'));
@@ -486,6 +493,7 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
     for (let i = 0; i < 3; i++) items.push(rollItem(state, 'rare'));
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 35, items);
+    maybeMaterial(state, 100, 4, items);
     return items;
   }
   if (c?.tier === 'vault') {
@@ -495,12 +503,14 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
       items.push(lootInt(state, 0, 99) < 25 && it.rarity !== 'unique' ? rerollAt(state, it, bump(it.rarity)) : it);
     }
     maybeKey(state, 10, items);
+    maybeMaterial(state, 100, 3, items);
     return items;
   }
   const n = lootInt(state, CHEST_ITEM_MIN, CHEST_ITEM_MAX) + (bonusPct > 0 && lootInt(state, 0, 99) < bonusPct ? 1 : 0);
   for (let i = 0; i < n; i++) items.push(rollItem(state));
   if (lootInt(state, 0, 99) < CHEST_POTION_PCT) items.push(makeItem(state, 'potion'));
   maybeKey(state, state.difficulty === 'nightmare' ? 4 : 2, items);
+  maybeMaterial(state, state.difficulty === 'nightmare' ? 45 : 30, 2, items);
   return items;
 }
 
@@ -529,6 +539,7 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
   if (def.named !== undefined) {
     items.push(namedItem(state, def.named), rollItem(state, 'rare'));
     maybeKey(state, 25, items);
+    maybeMaterial(state, 100, 4, items);
     return items;
   }
   if (def.boss === true) {
@@ -536,6 +547,7 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     if (lootInt(state, 0, 99) < 30) items[0] = rollItem(state, 'unique', 'equip');
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
+    maybeMaterial(state, 100, 5, items);
     return items;
   }
   if (m.kind === 'mimic') {
@@ -547,16 +559,19 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
   if (m.tier === 'nightmare') {
     items.push(rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable'));
     maybeKey(state, 8, items);
+    maybeMaterial(state, 60, 3, items);
     return items;
   }
   if (m.tier === 'elite') {
     items.push(rollItem(state, 'uncommon'));
     if (lootInt(state, 0, 99) < 40) items.push(rollItem(state));
     maybeKey(state, 3, items);
+    maybeMaterial(state, 30, 2, items);
     return items;
   }
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT) items.push(rollItem(state));
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT / 2) items.push(rollItem(state));
+  maybeMaterial(state, 8, 1, items);
   return items;
 }
 

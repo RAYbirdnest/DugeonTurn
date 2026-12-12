@@ -13,9 +13,10 @@ import { isBlockingTile, LIGHT_RADIUS } from './constants';
 import { addToBag, createRemains, dropItemHere, emptyEquipment, EQUIP_SLOTS, placeInPocket, recomputeHero } from './inventory';
 import { cloneItem } from './items';
 import { stepPhasesHero, stepPhasesWorld } from './phases';
-import { checkCleared, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
-import type { ClassId } from './data';
-import type { Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
+import { checkCleared, cleanClassSkills, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
+import { emptyCamp } from './camp';
+import type { ClassId, SkillId } from './data';
+import type { CampBonus, Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight, revealAround } from './vision';
 import { stepWorldMonsters } from './world';
@@ -106,6 +107,9 @@ export interface MemberInfo {
   classId: ClassId;
   /** 그 파티원이 낀 퍽 */
   perks: readonly string[];
+  /** 들고 온 직업 스킬 · 은신처·훈련 보너스 */
+  classSkills?: readonly SkillId[];
+  camp?: CampBonus;
   loadout: Partial<Record<EquipSlot, Item>>;
   bag: readonly Item[];
   pocket: readonly Item[];
@@ -160,6 +164,8 @@ export function addMember(state: GameState, m: MemberInfo): number {
   });
   loadSlot(state, P.length - 1);
   state.hero.perks = [...m.perks];
+  state.hero.classSkills = cleanClassSkills(m.classId, m.classSkills ?? []);
+  state.hero.camp = m.camp !== undefined ? { ...m.camp } : emptyCamp();
   // 장비에서 넘친 것(직업에 안 맞는 장비 등)은 equipLoadout이 stashLeft로 보내므로 잠시 따로 받는다
   const hostLeft = state.stashLeft;
   state.stashLeft = [];

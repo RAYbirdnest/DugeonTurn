@@ -146,7 +146,7 @@ import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
 
 /** 파티원 → 방장 */
 export type GuestMsg =
-  | { t: 'join'; run: string; name: string; classId: ClassId; perks: string[]; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
+  | { t: 'join'; run: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'dir'; d: Dir | null }

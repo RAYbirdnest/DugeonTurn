@@ -7,7 +7,11 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, classLevel, classPerks, classXp, cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withXp, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adsToday, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withXp, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { campBonusOf, FACILITIES, FACILITY_MAX, herbStored, type FacilityId } from './hideout';
+import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainLevel } from './sim/camp';
+import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
+import type { StatKey } from './sim/stats';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
@@ -19,7 +23,7 @@ import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fa
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askConfirm, askText, isAsking } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { ACTION_ORDER, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
+import { actionOrder, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
   closePopup,
@@ -63,10 +67,10 @@ import { drawSlash, slashEnd, slashMove, slashStart } from './render/slash';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, endXpAdRect, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId } from './sim/data';
+import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, SKILLS, skillCoef, type SkillId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, SORT_MODES, sortItems, usedCells, type SortMode } from './sim/inventory';
 import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS } from './sim/items';
-import { applyLobbyCmd, createDuel, createGame, enterDungeon, setPerks, step } from './sim/sim';
+import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -157,6 +161,9 @@ let seed = 0;
 /** 로비에서는 phase === 'lobby'인 상태를 쓴다 (창고·장비 정리용) */
 let state: GameState = createLobbyState(profile.lastClass);
 let lobbyTab: LobbyTab = 'home';
+/** 직업 탭: 아래 보기(퍽·스킬)와 눌러 본 스탯 */
+let classView: 'perk' | 'skill' = 'perk';
+let statSel: StatKey | null = null;
 /** 탭을 바꾼 시각 (내용이 어둠에서 떠오르는 연출) */
 let tabChangedAt = -9999;
 let finalized = false;
@@ -217,6 +224,9 @@ function createLobbyState(classId: ClassId): GameState {
     pocket: profile.pocket,
     stash: profile.stash,
     perks: classPerks(profile, classId),
+    classSkills: classSkillsOf(profile, classId),
+    camp: campBonusOf(profile.hideout, profile.trainXp),
+    mapTable: profile.hideout.mapTable,
   });
 }
 
@@ -290,6 +300,111 @@ function togglePerk(id: string): void {
   saveLobby();
 }
 
+/** 직업 스킬 들고 가기·빼기 (열린 스킬만, 최대 2개) */
+function toggleSkill(id: SkillId): void {
+  const cls = state.hero.classId;
+  const pool = CLASS_SKILLS[cls];
+  const i = pool.indexOf(id);
+  if (i < 0) return;
+  const lv = classLevel(profile, cls);
+  const need = CLASS_SKILL_LEVELS[i] ?? 1;
+  const sk = SKILLS[id];
+  const cur = classSkillsOf(profile, cls);
+  let next: SkillId[];
+  if (cur.includes(id)) {
+    if (cur.length <= 1) return void toast('직업 스킬은 적어도 1개를 들고 가야 한다', 'err');
+    next = cur.filter((x) => x !== id);
+    toast(`스킬을 뺐다: ${sk.name}`, 'info');
+  } else if (need > lv) {
+    return void toast(`${sk.name} (Lv ${need}에 열림, 지금 Lv ${lv}): ${skillCoef(id)} · ${sk.desc ?? ''}`, 'err');
+  } else if (cur.length >= 2) {
+    // 둘 다 차 있으면 두 번째 칸을 바꾼다
+    next = [cur[0], id];
+    toast(`직업 2 교체: ${SKILLS[cur[1]].name} → ${sk.name}`, 'ok');
+  } else {
+    next = [...cur, id];
+    toast(`직업 ${next.length} 장착: ${sk.name} · ${skillCoef(id)}`, 'ok');
+  }
+  profile = withSkills(profile, cls, next);
+  setClassSkills(state, classSkillsOf(profile, cls));
+  saveLobby();
+}
+
+// ---- 은신처 ----------------------------------------------------------------
+
+/** 창고에 있는 재료 개수 */
+function stashMats(): Record<string, number> {
+  const out: Record<string, number> = {};
+  const stash = accessibleContainer(state);
+  for (const it of stash?.items ?? []) if (MATERIAL_IDS.includes(it.baseId)) out[it.baseId] = (out[it.baseId] ?? 0) + (it.count ?? 1);
+  return out;
+}
+
+function hideoutInfo(): HideoutInfo {
+  return { hideout: profile.hideout, gold: profile.gold, mats: stashMats(), trainXp: profile.trainXp };
+}
+
+/** 은신처·훈련 보너스를 로비 영웅에 다시 반영 */
+function refreshCamp(): void {
+  setCamp(state, campBonusOf(profile.hideout, profile.trainXp));
+  state.mapTable = profile.hideout.mapTable;
+}
+
+function upgradeFacility(id: FacilityId): void {
+  const info = hideoutInfo();
+  const lv = profile.hideout[id];
+  const def = FACILITIES[id];
+  if (lv >= FACILITY_MAX) return void toast(`${def.name}은(는) 이미 최고 레벨이다`, 'info');
+  const cost = def.cost[lv];
+  if (!canAfford(info, id)) {
+    const miss: string[] = [];
+    if (profile.gold < cost.gold) miss.push(`골드 ${cost.gold - profile.gold}`);
+    for (const [m, n] of Object.entries(cost.mats)) {
+      const have = info.mats[m] ?? 0;
+      if (have < (n ?? 0)) miss.push(`${ITEM_BASES[m].name} ${(n ?? 0) - have}`);
+    }
+    return void toast(`모자란 것: ${miss.join(' · ')} (재료는 던전 상자·몬스터·일일 보상에서)`, 'err');
+  }
+  void askConfirm({
+    title: `${def.name} Lv ${lv + 1}`,
+    lines: [def.effect[lv + 1], `비용: ${cost.gold}골드 · ${Object.entries(cost.mats).map(([m, n]) => `${ITEM_BASES[m].name} ${n}`).join(' · ')}`],
+    ok: '업그레이드',
+    cancel: '취소',
+  }).then((go) => {
+    if (!go || !isLobby() || !canAfford(hideoutInfo(), id) || profile.hideout[id] !== lv) return;
+    const stash = accessibleContainer(state);
+    if (stash === undefined) return;
+    // 재료를 창고에서 덜어 낸다 (작은 더미부터)
+    for (const [m, n] of Object.entries(cost.mats)) {
+      let left = n ?? 0;
+      const piles = stash.items.filter((it) => it.baseId === m).sort((a, b) => (a.count ?? 1) - (b.count ?? 1));
+      for (const it of piles) {
+        if (left <= 0) break;
+        const c = it.count ?? 1;
+        const take = Math.min(c, left);
+        left -= take;
+        if (take >= c) stash.items = stash.items.filter((x) => x !== it);
+        else it.count = c - take;
+      }
+    }
+    profile = { ...profile, gold: profile.gold - cost.gold, hideout: { ...profile.hideout, [id]: lv + 1 } };
+    refreshCamp();
+    saveLobby();
+    toast(`${def.name} Lv ${lv + 1}: ${def.effect[lv + 1]}`, 'gold');
+    haptic('ok');
+  });
+}
+
+function harvestHerbs(): void {
+  const n = herbStored(profile.hideout);
+  if (n <= 0) return void toast(profile.hideout.herb > 0 ? '아직 다 자란 물약이 없다 · 판을 마치면 자란다' : '약초밭을 먼저 지으세요', 'info');
+  addToStash((c) => makeItem(c, 'potion', 'common', n));
+  profile = { ...profile, hideout: { ...profile.hideout, herbHalves: profile.hideout.herbHalves - n * 2 } };
+  saveLobby();
+  toast(`약초밭 수확: 회복 물약 ${n}개 → 창고`, 'ok');
+  haptic('ok');
+}
+
 function switchClass(classId: ClassId): void {
   if (classId === state.hero.classId) return;
   saveLobby();
@@ -320,7 +435,13 @@ function finalizeRun(): void {
   const cls = state.hero.classId;
   const before = classLevel(profile, cls);
   const xp = runXpGain(profile, state);
+  const trainBefore = { ...profile.trainXp };
+  const herbBefore = profile.hideout.herbHalves;
   profile = onEnd(profile, state);
+  // 훈련 스킬 레벨 업 · 약초밭
+  const trainUps = TRAIN_KEYS.filter((k) => trainLevel(profile.trainXp[k] ?? 0).level > trainLevel(trainBefore[k] ?? 0).level).map((k) => `${TRAIN_INFO[k].name} Lv ${trainLevel(profile.trainXp[k] ?? 0).level}`);
+  if (trainUps.length > 0) toast(`훈련 스킬 레벨 업: ${trainUps.join(' · ')}`, 'ok');
+  if (profile.hideout.herbHalves > herbBefore && herbStored(profile.hideout) > Math.floor(herbBefore / 2)) toast(`약초밭: 물약이 자랐다 (수확 가능 ${herbStored(profile.hideout)}개)`, 'info');
   saveProfile(profile);
   const after = classLevel(profile, cls);
   const unlocked: string[] = [];
@@ -432,7 +553,7 @@ function claimDaily(): void {
       '광고를 끝까지 보면 받는다 (지금은 테스트 광고)',
       `회복 물약 2개 · 재료 2개(철 조각·질긴 가죽·마력 가루 중) → 창고`,
       `다음 판 경험치 +${XP_BOOST_PCT}% (최대 ${XP_BOOST_MAX}번까지 쌓임, 지금 ${profile.xpBoost}번)`,
-      '재료는 다음 업데이트의 장비 제작·강화에 쓴다',
+      '재료는 은신처 시설을 짓는 데 쓴다 (장비 제작·강화는 다음 업데이트)',
     ],
     ok: '광고 보기',
     cancel: '닫기',
@@ -660,7 +781,7 @@ function chooseSite(opt: number): void {
 
 /** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 · 2 무기 스킬 · 3 이동). 게이지가 덜 찼으면 sim이 무시한다 (예약 불가) */
 function heroAction(index: number): void {
-  const action = ACTION_ORDER[index];
+  const action = actionOrder(state.hero)[index];
   if (action === undefined || state.phase !== 'combat') return;
   pressedAction = { index, at: performance.now() };
   pending.push({ kind: 'act', action });
@@ -970,15 +1091,53 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       onOptionsDown(x, y);
       return;
     case 'class': {
-      const hit = hitClassTab(cssW, cssH, state.hero.classId, x, y);
+      const hit = hitClassTab(cssW, cssH, state.hero.classId, classView, x, y);
       if (hit === null) return;
-      if (hit.kind === 'class') switchClass(hit.id);
-      else if (hit.kind === 'perk') togglePerk(hit.id);
+      if (hit.kind !== 'stat') statSel = null;
+      switch (hit.kind) {
+        case 'class':
+          switchClass(hit.id);
+          return;
+        case 'perk':
+          togglePerk(hit.id);
+          return;
+        case 'skill':
+          toggleSkill(hit.id);
+          return;
+        case 'view':
+          classView = hit.view;
+          return;
+        case 'stat':
+          statSel = statSel === hit.key ? null : hit.key;
+          return;
+        case 'skillSlot': {
+          const cur = classSkillsOf(profile, state.hero.classId);
+          const id = cur[hit.index];
+          if (id !== undefined) toggleSkill(id);
+          else toast(`아래 목록에서 스킬을 눌러 넣으세요 (2번째 칸은 Lv ${CLASS_SKILL_LEVELS[1]}에 열리는 스킬부터)`, 'info');
+          return;
+        }
+        case 'slot': {
+          const cur = classPerks(profile, state.hero.classId);
+          const id = cur[hit.index];
+          if (id !== undefined) togglePerk(id);
+          else if (hit.index >= perkSlots(classLevel(profile, state.hero.classId))) toast('아직 잠긴 퍽 칸이다 · 레벨을 올리면 열린다', 'info');
+          return;
+        }
+        case 'none':
+          return;
+      }
+      return;
+    }
+    case 'hideout': {
+      const hit = hitHideout(cssW, cssH, x, y);
+      if (hit === null) return;
+      if (hit.kind === 'upgrade') upgradeFacility(hit.id);
+      else if (hit.kind === 'harvest') harvestHerbs();
       else {
-        const cur = classPerks(profile, state.hero.classId);
-        const id = cur[hit.index];
-        if (id !== undefined) togglePerk(id);
-        else if (hit.index >= perkSlots(classLevel(profile, state.hero.classId))) toast('아직 잠긴 퍽 칸이다 · 레벨을 올리면 열린다', 'info');
+        const t = TRAIN_INFO[hit.key];
+        const lv = trainLevel(profile.trainXp[hit.key] ?? 0);
+        toast(`${t.name} Lv ${lv.level}: ${t.per} · 오르는 법: ${t.how}`, 'info');
       }
       return;
     }
@@ -1054,7 +1213,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     duelRating: profile.duel.rating,
     signedIn: account !== null,
     onlineFriends: social.friends.filter((f) => f.status === 'accepted' && f.online).length,
-    badges: { social: sb.friends + sb.chat, trade: tradeBadge(), merchant: questsReady, party: sb.party },
+    badges: { social: sb.friends + sb.chat + sb.party, trade: tradeBadge(), merchant: questsReady, hideout: herbStored(profile.hideout) },
     questsReady,
     party: partyView(),
     chat: homeChat(),
@@ -1064,7 +1223,16 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     perkCount: classPerks(profile, h.classId).length,
     perkSlots: perkSlots(classLevel(profile, h.classId)),
     xpBoost: profile.xpBoost,
+    hideoutLine: hideoutLine(),
   };
+}
+
+function hideoutLine(): string {
+  const hd = profile.hideout;
+  const n = herbStored(hd);
+  if (n > 0) return `약초밭 수확 ${n}개 · 시설 Lv ${hd.bed + hd.herb + hd.mapTable + hd.training}/12`;
+  const built = hd.bed + hd.herb + hd.mapTable + hd.training;
+  return built === 0 ? '시설을 지어 던전에서 작은 이점' : `침상 ${hd.bed} · 약초 ${hd.herb} · 지도 ${hd.mapTable} · 훈련 ${hd.training}`;
 }
 
 /** 로비에 보일 파티 (혼자면 null) */
@@ -1089,7 +1257,7 @@ function onHomeDown(x: number, y: number): void {
   const hit = hitHome(cssW, cssH, { party: partyView() }, x, y);
   if (hit === null) return;
   if (hit.kind === 'card') {
-    if (hit.key === 'party') {
+    if (hit.key === 'party' || (hit.key === 'social' && social.party !== null)) {
       socialUi = { ...socialUi, view: 'party', sel: null, page: 0 };
       setLobbyTab('social');
     } else setLobbyTab(hit.key);
@@ -1667,7 +1835,13 @@ function frame(now: number): void {
         escapes: profile.escapes,
         levels,
         perks: classPerks(profile, state.hero.classId),
+        skills: classSkillsOf(profile, state.hero.classId),
+        hero: state.hero,
+        view: classView,
+        statSel,
       });
+    } else if (lobbyTab === 'hideout') {
+      drawHideout(ctx, cssW, cssH, hideoutInfo());
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
@@ -2580,7 +2754,8 @@ function startDuel(card: DuelCard): void {
   const lobby = state;
   const classId = state.hero.classId;
   if (!duelPublished) void publishCard(true);
-  state = createDuel({ seed: Date.now() >>> 0 || 1, classId, loadout: profile.loadouts[classId] ?? null, rival: rivalDef(card), perks: classPerks(profile, classId) });
+  // 결투장은 공정하게: 은신처·훈련 보너스는 빼고 직업 스킬·퍽만 가져간다
+  state = createDuel({ seed: Date.now() >>> 0 || 1, classId, loadout: profile.loadouts[classId] ?? null, rival: rivalDef(card), perks: classPerks(profile, classId), classSkills: classSkillsOf(profile, classId) });
   duelCtx = { card, lobby, result: null, startedAt: performance.now() };
   placeChatInput(null, '', sendChat);
   inputLog = [];
@@ -2807,7 +2982,8 @@ function pumpHostPrep(now: number): void {
     const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]).slice(0, 80) : []);
     // 파티원이 보낸 퍽은 그 직업 것만, 최대 4개 (레벨은 그 기기를 믿는다)
     const perks = validPerks(classId, 20, Array.isArray(j.perks) ? j.perks.slice(0, 4) : []);
-    const slot = addMember(state, { uid, name: String(j.name).slice(0, 24), classId, perks, loadout: cleanLoadout(j.loadout), bag: items(j.bag), pocket: items(j.pocket) });
+    const classSkills = cleanClassSkills(classId, Array.isArray(j.skills) ? j.skills.slice(0, 2) : []);
+    const slot = addMember(state, { uid, name: String(j.name).slice(0, 24), classId, perks, classSkills, camp: cleanCamp(j.camp), loadout: cleanLoadout(j.loadout), bag: items(j.bag), pocket: items(j.pocket) });
     h.slots.set(uid, slot);
     h.caches.set(uid, newCache());
     h.queues.set(slot, []);
@@ -3134,6 +3310,8 @@ function guestPrep(run: string): void {
     name: account.name,
     classId: state.hero.classId,
     perks: state.hero.perks,
+    skills: state.hero.classSkills,
+    camp: state.hero.camp,
     loadout,
     bag: state.bag.map((e) => e.item),
     pocket: state.pocket.map((e) => e.item),
