@@ -10,6 +10,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '0.20',
+    date: '2026-12-12',
+    title: '몬스터 일러스트 (시작)',
+    items: [
+      '전투 화면 몬스터를 손그림 일러스트로 바꾸기 시작: 해골 전사 · 해골 왕',
+      '아직 일러스트가 없는 몬스터는 지금처럼 픽셀 그림으로 나온다 (차례로 바꿀 예정)',
+    ],
+  },
+  {
     version: '0.19',
     date: '2026-12-12',
     title: '몬스터 픽셀 아트와 직업별 얼굴',
