@@ -3,15 +3,17 @@
 // 1:1 거래: 코드로 신청 → 수락 → 양쪽이 창고 물건·골드를 제안 → 확정(창고에서 빠져 거래에 맡겨짐) → 둘 다 확정하면 서로 받는다.
 import { AUCTION_FEE_PCT } from '../online/config';
 import type { Account, Listing, Trade } from '../online/online';
-import { itemBase, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
+import { CATEGORIES, CATEGORY_LABEL, inCategory, type ItemCategory } from '../sim/inventory';
+import { itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Item } from '../sim/types';
 import { drawButton } from './inventory';
-import { FONT, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
+import { chip, coin, divider, fit, panel, rowPlate, T as TH, tabs, txt } from './theme';
 
-export type TradeFilter = 'all' | 'weapon' | 'armor' | 'jewel' | 'valuable' | 'consumable';
-const FILTERS: readonly TradeFilter[] = ['all', 'weapon', 'armor', 'jewel', 'valuable', 'consumable'];
-const FILTER_LABEL: Record<TradeFilter, string> = { all: '전체', weapon: '무기', armor: '방어구', jewel: '장신구', valuable: '보물', consumable: '소모품' };
+export type TradeFilter = ItemCategory;
+const FILTERS: readonly TradeFilter[] = CATEGORIES;
+const FILTER_LABEL: Record<TradeFilter, string> = CATEGORY_LABEL;
 
 export interface TradeUi {
   view: 'market' | 'direct';
@@ -24,12 +26,10 @@ export interface TradeUi {
   price: number;
   /** 서버와 주고받는 중 */
   busy: boolean;
-  message: string;
-  messageUntil: number;
 }
 
 export function createTradeUi(): TradeUi {
-  return { view: 'market', mode: 'buy', filter: 'all', page: 0, sel: null, price: 0, busy: false, message: '', messageUntil: 0 };
+  return { view: 'market', mode: 'buy', filter: 'all', page: 0, sel: null, price: 0, busy: false };
 }
 
 export type OnlineStatus = 'loading' | 'signedOut' | 'signedIn' | 'offline';
@@ -47,32 +47,7 @@ export interface TradeInfo {
 // ---- 기본 그리기 -------------------------------------------------------------
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, baseline: CanvasTextBaseline = 'top'): void {
-  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
-  ctx.fillStyle = color;
-  ctx.textAlign = align;
-  ctx.textBaseline = baseline;
-  ctx.fillText(str, x, y);
-}
-
-function box(ctx: CanvasRenderingContext2D, r: Rect, fill: string, border: string, lw = 1): void {
-  ctx.fillStyle = fill;
-  ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.strokeStyle = border;
-  ctx.lineWidth = lw;
-  ctx.strokeRect(r.x + lw / 2, r.y + lw / 2, r.w - lw, r.h - lw);
-}
-
-function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false): string {
-  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
-  if (ctx.measureText(str).width <= maxW) return str;
-  let out = str;
-  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) out = out.slice(0, -1);
-  return `${out}…`;
-}
-
-function tab(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: boolean, s: number): void {
-  box(ctx, r, on ? '#2a2440' : 'rgba(20,18,30,0.9)', on ? '#ffd24a' : 'rgba(255,255,255,0.15)', on ? 2 : 1);
-  text(ctx, label, r.x + r.w / 2, r.y + r.h / 2, 13 * s, on ? '#ffe9a8' : '#cfcbe0', 'center', true, 'middle');
+  txt(ctx, str, x, y, size, color, { align, bold, baseline });
 }
 
 // ---- 배치 ------------------------------------------------------------------
@@ -173,15 +148,6 @@ function colRow(c: Rect, T: TL, i: number, topOffset: number): Rect {
 
 // ---- 데이터 ----------------------------------------------------------------
 
-function kindOf(it: Item): TradeFilter {
-  const slot = itemBase(it).slot;
-  if (slot === 'weapon') return 'weapon';
-  if (slot === 'ring' || slot === 'neck') return 'jewel';
-  if (slot === 'valuable') return 'valuable';
-  if (slot === 'consumable') return 'consumable';
-  return 'armor';
-}
-
 interface Row {
   key: string;
   title: string;
@@ -193,7 +159,7 @@ interface Row {
 function rowsFor(ui: TradeUi, info: TradeInfo): Row[] {
   if (ui.mode === 'buy') {
     return info.listings
-      .filter((l) => l.status === 'open' && (ui.filter === 'all' || kindOf(l.item) === ui.filter))
+      .filter((l) => l.status === 'open' && inCategory(l.item, ui.filter))
       .map((l) => ({ key: l.id, title: itemTitle(l.item), color: RARITY_COLOR[l.item.rarity], right: `${l.price}골드 · ${l.sellerName}`, item: l.item }));
   }
   if (ui.mode === 'sell') {
@@ -229,82 +195,87 @@ function incoming(info: TradeInfo): Trade[] {
 export function drawTradeTab(ctx: CanvasRenderingContext2D, w: number, h: number, ui: TradeUi, info: TradeInfo, now: number): void {
   const T = layout(w, h);
   const s = T.s;
-  tab(ctx, T.viewMarket, '경매장', ui.view === 'market', s);
-  tab(ctx, T.viewDirect, `1:1 거래${incoming(info).length > 0 ? ' !' : ''}`, ui.view === 'direct', s);
+  tabs(ctx, [T.viewMarket, T.viewDirect], ['경매장', '1:1 거래'], ui.view === 'market' ? 0 : 1, 'trade.view', { s, badges: [0, incoming(info).length] });
   const acc = info.account;
   if (info.status === 'signedIn' && acc !== null) {
-    text(ctx, fit(ctx, `${acc.name} · 내 코드 ${acc.code}`, T.account.w, 13 * s, true), T.account.x + T.account.w, T.account.y + T.account.h / 2, 13 * s, '#ffe9a8', 'right', true, 'middle');
-    drawButton(ctx, T.login, '로그아웃', s);
+    text(ctx, fit(ctx, `${acc.name} · 내 코드 ${acc.code}`, T.account.w, 13 * s, true), T.account.x + T.account.w, T.account.y + T.account.h / 2, 13 * s, TH.goldHi, 'right', true, 'middle');
+    drawButton(ctx, T.login, '로그아웃', s, 'ghost');
   } else {
-    drawButton(ctx, T.login, info.status === 'loading' ? '연결 중…' : 'Google 로그인', s, info.status === 'signedOut' ? 'primary' : 'normal');
+    drawButton(ctx, T.login, info.status === 'loading' ? '연결 중…' : 'Google 로그인', s, info.status === 'signedOut' ? 'primary' : 'normal', info.status === 'loading');
   }
   if (info.status !== 'signedIn') {
-    const r = { x: w * 0.2, y: T.list.y + 10, w: w * 0.6, h: Math.min(200, T.detail.h - 20) };
-    box(ctx, r, 'rgba(16,14,24,0.95)', 'rgba(255,210,74,0.5)', 1.5);
-    const lines =
-      info.status === 'offline'
-        ? ['서버에 연결하지 못했다', '인터넷 연결을 확인하고 새로고침해 주세요']
-        : ['경매장과 1:1 거래는 Google 로그인이 필요합니다', '로그인하면 창고·골드·상인 정보가 계정에 저장되어', '다른 기기에서도 이어서 할 수 있어요', '(처음 로그인하면 이 기기의 기록이 계정으로 올라갑니다)'];
-    lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 24, 14 * s, i === 0), r.x + r.w / 2, r.y + 20 + i * 26 * s, 14 * s, i === 0 ? '#f0e8ff' : '#a9a6c2', 'center', i === 0));
-    drawToast(ctx, w, T, ui, now);
+    drawSignInCard(ctx, w, T.list.y + 10, Math.min(220, T.detail.h - 20), info.status === 'offline', s);
     return;
   }
   if (ui.view === 'market') drawMarket(ctx, T, ui, info, now);
   else drawDirect(ctx, T, ui, info);
-  if (ui.busy) {
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.fillRect(0, T.viewMarket.y + T.bh, w, h);
-    text(ctx, '서버와 주고받는 중…', w / 2, h / 2, 16, '#ffe9a8', 'center', true, 'middle');
-  }
-  drawToast(ctx, w, T, ui, now);
+  if (ui.busy) drawBusy(ctx, { x: 0, y: T.viewMarket.y + T.bh, w, h: h - T.viewMarket.y - T.bh }, now);
 }
 
-function drawToast(ctx: CanvasRenderingContext2D, w: number, T: TL, ui: TradeUi, now: number): void {
-  if (now >= ui.messageUntil) return;
-  const msg = fit(ctx, ui.message, w - 60, 14, true);
-  ctx.font = `bold ${fontPx(14)}px ${FONT}`;
-  const tw = ctx.measureText(msg).width + 28;
-  const r = { x: (w - tw) / 2, y: T.list.y + 6, w: tw, h: 32 };
-  box(ctx, r, 'rgba(20,18,30,0.97)', 'rgba(255,210,74,0.7)', 1.5);
-  text(ctx, msg, w / 2, r.y + r.h / 2, 14, '#ffe9a8', 'center', true, 'middle');
+/** 로그인이 필요할 때 가운데 안내 카드 (소셜 탭도 같이 쓴다) */
+export function drawSignInCard(ctx: CanvasRenderingContext2D, w: number, y: number, h: number, offline: boolean, s: number): void {
+  const r = { x: w * 0.2, y, w: w * 0.6, h };
+  const cy = panel(ctx, r, { title: offline ? '서버에 연결하지 못했다' : 'Google 로그인이 필요합니다', s, tone: 'raised' });
+  const lines = offline
+    ? ['인터넷 연결을 확인하고 새로고침해 주세요']
+    : ['경매장·1:1 거래·친구·채팅·결투장·파티는 로그인해야 쓸 수 있어요', '로그인하면 창고·골드·상인 정보가 계정에 저장되어', '다른 기기에서도 이어서 할 수 있어요', '(처음 로그인하면 이 기기의 기록이 계정으로 올라갑니다)'];
+  lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 24, 13 * s), r.x + r.w / 2, cy + 10 + i * 24 * s, 13 * s, i === 0 ? TH.text : TH.textDim, 'center'));
+}
+
+/** 서버와 주고받는 중: 화면을 살짝 덮고 가운데 도는 고리 */
+export function drawBusy(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  const cx = r.x + r.w / 2;
+  const cy = r.y + r.h / 2;
+  const a = (now / 160) % (Math.PI * 2);
+  ctx.save();
+  ctx.strokeStyle = TH.goldHi;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy - 14, 14, a, a + Math.PI * 1.4);
+  ctx.stroke();
+  ctx.restore();
+  text(ctx, '서버와 주고받는 중…', cx, cy + 16, 14, TH.goldHi, 'center', true, 'middle');
 }
 
 function drawList(ctx: CanvasRenderingContext2D, T: TL, rows: readonly Row[], ui: TradeUi, empty: string): void {
   const s = T.s;
-  box(ctx, T.list, 'rgba(12,11,20,0.9)', 'rgba(255,255,255,0.1)');
+  panel(ctx, T.list, { tone: 'inset' });
   const pages = Math.max(1, Math.ceil(rows.length / T.rowsPerPage));
   const page = Math.min(ui.page, pages - 1);
   rows.slice(page * T.rowsPerPage, (page + 1) * T.rowsPerPage).forEach((row, i) => {
     const r = rowRect(T, i);
     const sel = ui.sel === row.key;
-    box(ctx, r, sel ? 'rgba(50,44,70,0.98)' : 'rgba(26,24,38,0.95)', sel ? '#ffffff' : row.color, sel ? 2 : 1);
+    rowPlate(ctx, r, { selected: sel, accent: row.color });
     const rightW = Math.min(r.w * 0.45, 190 * s);
-    text(ctx, fit(ctx, row.title, r.w - rightW - 20, 12 * s, true), r.x + 8, r.y + r.h / 2, 12 * s, row.color, 'left', true, 'middle');
-    text(ctx, fit(ctx, row.right, rightW, 11 * s), r.x + r.w - 8, r.y + r.h / 2, 11 * s, '#ffd24a', 'right', false, 'middle');
+    text(ctx, fit(ctx, row.title, r.w - rightW - 24, 12 * s, true), r.x + 12, r.y + r.h / 2 + 1, 12 * s, row.color, 'left', true, 'middle');
+    text(ctx, fit(ctx, row.right, rightW, 11 * s), r.x + r.w - 10, r.y + r.h / 2 + 1, 11 * s, TH.goldHi, 'right', false, 'middle');
   });
-  if (rows.length === 0) text(ctx, empty, T.list.x + T.list.w / 2, T.list.y + 30, 13 * s, '#6f6b88', 'center');
+  if (rows.length === 0) text(ctx, empty, T.list.x + T.list.w / 2, T.list.y + 30, 13 * s, TH.textFaint, 'center');
   if (pages > 1) {
-    drawButton(ctx, T.prev, '◀', s);
-    drawButton(ctx, T.next, '▶', s);
-    text(ctx, `${page + 1} / ${pages}`, T.list.x + T.list.w / 2, T.prev.y + T.prev.h / 2, 12 * s, '#cfcbe0', 'center', false, 'middle');
+    drawButton(ctx, T.prev, '◀', s, 'normal', page === 0);
+    drawButton(ctx, T.next, '▶', s, 'normal', page >= pages - 1);
+    text(ctx, `${page + 1} / ${pages}`, T.list.x + T.list.w / 2, T.prev.y + T.prev.h / 2, 12 * s, TH.textSub, 'center', false, 'middle');
   }
 }
 
 function drawItemDetail(ctx: CanvasRenderingContext2D, T: TL, item: Item | null, extra: readonly string[]): void {
   const s = T.s;
   const r = T.detail;
-  box(ctx, r, 'rgba(16,14,24,0.97)', 'rgba(255,255,255,0.15)');
+  panel(ctx, r, { accent: item === null ? undefined : RARITY_COLOR[item.rarity] });
   if (item === null) {
-    extra.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 20, 12 * s), r.x + 10, r.y + 10 + i * 18 * s, 12 * s, '#8d89a5'));
+    extra.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 24, 12 * s), r.x + 12, r.y + 12 + i * 18 * s, 12 * s, TH.textDim));
     return;
   }
-  text(ctx, fit(ctx, itemTitle(item), r.w - 20, 15 * s, true), r.x + 10, r.y + 10, 15 * s, RARITY_COLOR[item.rarity], 'left', true);
+  txt(ctx, fit(ctx, itemTitle(item), r.w - 24, 15 * s, true, true), r.x + 12, r.y + 11, 15 * s, RARITY_COLOR[item.rarity], { bold: true, title: true });
+  divider(ctx, r.x + 12, r.y + 33 * s, r.w * 0.5, RARITY_COLOR[item.rarity]);
   const lines = [...itemLines(item), ...extra];
   const maxY = T.buttons[0].y - 6;
   lines.forEach((ln, i) => {
-    const y = r.y + 34 * s + i * 16 * s;
+    const y = r.y + 40 * s + i * 16 * s;
     if (y + 14 * s > maxY) return;
-    text(ctx, fit(ctx, ln, r.w - 20, 11.5 * s), r.x + 10, y, 11.5 * s, i === 0 ? '#9d99b5' : i >= lines.length - extra.length ? '#ffe9a8' : '#e0dcef');
+    text(ctx, fit(ctx, ln, r.w - 24, 11.5 * s), r.x + 12, y, 11.5 * s, i === 0 ? TH.textDim : i >= lines.length - extra.length ? TH.goldHi : '#e3d6b6');
   });
 }
 
@@ -312,9 +283,9 @@ function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
   void now;
   const s = T.s;
   const sold = info.myListings.filter((l) => l.status === 'sold' && !l.collected).length;
-  ['사기', '팔기', sold > 0 ? `내 물건 !` : '내 물건'].forEach((label, i) => tab(ctx, T.modes[i], label, ui.mode === (['buy', 'sell', 'mine'] as const)[i], s));
-  if (ui.mode === 'buy') FILTERS.forEach((f, i) => tab(ctx, T.filters[i], FILTER_LABEL[f], ui.filter === f, s));
-  drawButton(ctx, T.refresh, '새로고침', s);
+  tabs(ctx, T.modes, ['사기', '팔기', '내 물건'], (['buy', 'sell', 'mine'] as const).indexOf(ui.mode), 'trade.mode', { s, badges: [0, 0, sold] });
+  if (ui.mode === 'buy') FILTERS.forEach((f, i) => chip(ctx, T.filters[i], FILTER_LABEL[f], ui.filter === f, { s }));
+  drawButton(ctx, T.refresh, '새로고침', s, 'ghost');
   const rows = rowsFor(ui, info);
   const selRow = rows.find((r) => r.key === ui.sel) ?? null;
   if (ui.mode === 'buy') {
@@ -323,7 +294,7 @@ function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
     drawItemDetail(ctx, T, selRow?.item ?? null, l === null ? ['매물을 고르세요', '산 물건은 창고로 들어간다'] : [`판매자 ${l.sellerName}`, `가격 ${l.price}골드 · 내 골드 ${info.gold}`]);
     const mine = l !== null && info.account !== null && l.sellerUid === info.account.uid;
     const big = T.buttons[5];
-    drawButton(ctx, big, l === null ? '구매' : mine ? '내 매물 (내 물건에서 내리기)' : `구매 ${l.price}골드`, s, l !== null && !mine && l.price <= info.gold ? 'primary' : 'normal');
+    drawButton(ctx, big, l === null ? '구매' : mine ? '내 매물 (내 물건에서 내리기)' : `구매 · ${l.price}골드`, s, l !== null && !mine && l.price <= info.gold ? 'primary' : 'normal', l === null || mine);
     return;
   }
   if (ui.mode === 'sell') {
@@ -333,14 +304,14 @@ function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
     if (selRow !== null) {
       ['-100', '-10', `${ui.price}`, '+10', '+100'].forEach((label, i) => drawButton(ctx, T.buttons[i], label, s, i === 2 ? 'primary' : 'normal'));
     }
-    drawButton(ctx, T.buttons[5], selRow === null ? '등록' : `${ui.price}골드에 등록`, s, selRow !== null ? 'primary' : 'normal');
+    drawButton(ctx, T.buttons[5], selRow === null ? '등록' : `${ui.price}골드에 등록`, s, selRow !== null ? 'primary' : 'normal', selRow === null);
     return;
   }
   drawList(ctx, T, rows, ui, '올려 둔 물건이 없다');
   const l = info.myListings.find((x) => x.id === ui.sel) ?? null;
   drawItemDetail(ctx, T, selRow?.item ?? null, l === null ? [sold > 0 ? `팔린 물건 ${sold}개: 대금을 받으세요` : '내 매물을 고르세요'] : l.status === 'open' ? [`판매 중 · ${l.price}골드`] : [`${l.buyerName}에게 팔림 · 받을 돈 ${netOf(l.price)}골드`]);
-  drawButton(ctx, T.buttons[3], '대금 받기', s, sold > 0 ? 'primary' : 'normal');
-  drawButton(ctx, T.buttons[4], '내리기', s, l !== null && l.status === 'open' ? 'danger' : 'normal');
+  drawButton(ctx, T.buttons[3], '대금 받기', s, sold > 0 ? 'primary' : 'normal', sold === 0);
+  drawButton(ctx, T.buttons[4], '내리기', s, l !== null && l.status === 'open' ? 'danger' : 'normal', l === null || l.status !== 'open');
 }
 
 function sideOfLocal(t: Trade, uid: string): 'a' | 'b' {
@@ -353,18 +324,18 @@ function drawDirect(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
   if (acc === null) return;
   const t = activeTrade(info);
   const inc = incoming(info);
-  drawButton(ctx, T.modes[0], '코드로 신청', s, t === null ? 'primary' : 'normal');
+  drawButton(ctx, T.modes[0], '코드로 신청', s, t === null ? 'primary' : 'normal', t !== null);
   if (t === null) {
     // 받은 신청 목록
     const r = { x: T.colStash.x, y: T.colStash.y, w: T.colTheirs.x + T.colTheirs.w - T.colStash.x, h: T.colStash.h };
-    box(ctx, r, 'rgba(14,12,22,0.95)', 'rgba(255,255,255,0.12)');
-    text(ctx, `상대에게 내 코드 ${acc.code}를 알려 주거나, 상대 코드로 신청하세요`, r.x + 12, r.y + 10, 13 * s, '#cfcbe0');
-    if (inc.length === 0) text(ctx, '받은 거래 신청이 없다', r.x + r.w / 2, r.y + 60, 13 * s, '#6f6b88', 'center');
+    const cy = panel(ctx, r, { title: '받은 거래 신청', note: `내 코드 ${acc.code}`, s });
+    text(ctx, '상대에게 내 코드를 알려 주거나, 상대 코드로 신청하세요 · 친구는 소셜 탭에서 바로 신청할 수 있어요', r.x + 12, cy + 4, 12 * s, TH.textDim);
+    if (inc.length === 0) text(ctx, '받은 거래 신청이 없다', r.x + r.w / 2, cy + 50, 13 * s, TH.textFaint, 'center');
     inc.slice(0, 5).forEach((x, i) => {
-      const row = { x: r.x + 10, y: r.y + 40 + i * (T.rowH + 6), w: r.w - 20, h: T.rowH };
-      box(ctx, row, 'rgba(26,24,38,0.95)', '#ffd24a');
-      text(ctx, `${x.aName}님의 거래 신청`, row.x + 10, row.y + row.h / 2, 13 * s, '#ffe9a8', 'left', true, 'middle');
-      drawButton(ctx, incomingButtons(T, i)[0], '수락', s, 'primary');
+      const row = { x: r.x + 10, y: r.y + 40 + i * (T.rowH + 6) + 26 * s, w: r.w - 20, h: T.rowH };
+      rowPlate(ctx, row, { accent: TH.gold });
+      text(ctx, `${x.aName}님의 거래 신청`, row.x + 14, row.y + row.h / 2 + 1, 13 * s, TH.goldHi, 'left', true, 'middle');
+      drawButton(ctx, incomingButtons(T, i)[0], '수락', s, 'ok');
       drawButton(ctx, incomingButtons(T, i)[1], '거절', s, 'danger');
     });
     return;
@@ -374,8 +345,8 @@ function drawDirect(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
   const theirName = me === 'a' ? t.bName : t.aName;
   if (t.status === 'pending') {
     const r = { x: T.colStash.x, y: T.colStash.y, w: T.colTheirs.x + T.colTheirs.w - T.colStash.x, h: 120 };
-    box(ctx, r, 'rgba(14,12,22,0.95)', 'rgba(255,210,74,0.5)');
-    text(ctx, `${theirName}님에게 거래를 신청했다. 수락을 기다리는 중…`, r.x + 12, r.y + 14, 14 * s, '#ffe9a8', 'left', true);
+    const cy = panel(ctx, r, { title: '거래 신청 보냄', s, accent: TH.gold });
+    text(ctx, `${theirName}님에게 거래를 신청했다. 수락을 기다리는 중…`, r.x + 12, cy + 8, 14 * s, TH.goldHi, 'left', true);
     drawButton(ctx, directButtons(T).cancel, '신청 취소', s, 'danger');
     return;
   }
@@ -385,48 +356,49 @@ function drawDirect(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
   const myItems = t[`${me}Items`];
   // 왼쪽: 내 창고 (눌러서 제안에 넣기/빼기)
   const offeredIds = new Set(myItems.map((it) => it.id));
-  box(ctx, T.colStash, 'rgba(12,11,20,0.9)', 'rgba(255,255,255,0.1)');
-  text(ctx, escrowed ? '내 창고 (제안을 맡겨서 못 바꿈)' : '내 창고 · 눌러서 제안에 넣기', T.colStash.x + 8, T.colStash.y + 8, 12 * s, '#cfcbe0', 'left', true);
+  panel(ctx, T.colStash, { tone: 'inset' });
+  text(ctx, escrowed ? '내 창고 (제안을 맡겨서 못 바꿈)' : '내 창고 · 눌러서 제안에 넣기', T.colStash.x + 10, T.colStash.y + 9, 12 * s, TH.textSub, 'left', true);
   const stashRows = Math.max(1, Math.floor((T.colStash.h - 30 - T.bh - 8) / T.rowH));
   const pages = Math.max(1, Math.ceil(info.stash.length / stashRows));
   const page = Math.min(ui.page, pages - 1);
   info.stash.slice(page * stashRows, (page + 1) * stashRows).forEach((it, i) => {
     const r = colRow(T.colStash, T, i, 30);
     const on = offeredIds.has(it.id);
-    box(ctx, r, on ? 'rgba(50,70,50,0.95)' : 'rgba(26,24,38,0.95)', on ? '#6fe08a' : RARITY_COLOR[it.rarity], on ? 2 : 1);
-    text(ctx, fit(ctx, `${on ? '✔ ' : ''}${itemTitle(it)}`, r.w - 14, 12 * s, true), r.x + 7, r.y + r.h / 2, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
+    rowPlate(ctx, r, { selected: on, accent: on ? TH.ok : RARITY_COLOR[it.rarity], dim: escrowed });
+    text(ctx, fit(ctx, `${on ? '✔ ' : ''}${itemTitle(it)}`, r.w - 18, 12 * s, true), r.x + 11, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
   });
   const db = directButtons(T);
   if (pages > 1) {
-    drawButton(ctx, db.stashPrev, '◀', s);
-    drawButton(ctx, db.stashNext, '▶', s);
+    drawButton(ctx, db.stashPrev, '◀', s, 'normal', page === 0);
+    drawButton(ctx, db.stashNext, '▶', s, 'normal', page >= pages - 1);
   }
   // 가운데: 내 제안
-  drawOffer(ctx, T, T.colMine, `내 제안${locked ? ' · 확정함' : escrowed ? ' · 맡김' : ''}`, myItems, t[`${me}Gold`], locked ? '#6fe08a' : '#ffd24a');
+  drawOffer(ctx, T, T.colMine, `내 제안${locked ? ' · 확정함' : escrowed ? ' · 맡김' : ''}`, myItems, t[`${me}Gold`], locked ? TH.ok : TH.gold);
   if (!escrowed) {
-    drawButton(ctx, db.goldMinus, '골드 -', s);
-    drawButton(ctx, db.goldPlus, '골드 +', s);
+    drawButton(ctx, db.goldMinus, '골드 −10', s);
+    drawButton(ctx, db.goldPlus, '골드 +10', s);
   }
-  drawButton(ctx, db.lock, t.status === 'locked' ? '교환 중…' : locked ? '확정 풀기' : '이 조건으로 확정', s, locked ? 'normal' : 'primary');
+  drawButton(ctx, db.lock, t.status === 'locked' ? '교환 중…' : locked ? '확정 풀기' : '이 조건으로 확정', s, locked ? 'normal' : 'primary', t.status === 'locked');
   // 오른쪽: 상대 제안
-  drawOffer(ctx, T, T.colTheirs, `${theirName}${theirLocked ? ' · 확정함' : ' · 고르는 중'}`, t[`${them}Items`], t[`${them}Gold`], theirLocked ? '#6fe08a' : '#a9a6c2');
+  drawOffer(ctx, T, T.colTheirs, `${theirName}${theirLocked ? ' · 확정함' : ' · 고르는 중'}`, t[`${them}Items`], t[`${them}Gold`], theirLocked ? TH.ok : TH.textDim);
   if (t.status === 'open') drawButton(ctx, db.cancel, escrowed ? '내리기 (돌려받기)' : '거래 취소', s, 'danger');
   if (escrowed && t.status === 'open') drawButton(ctx, db.cancelAll, '거래 취소', s, 'danger');
 }
 
 function drawOffer(ctx: CanvasRenderingContext2D, T: TL, c: Rect, title: string, items: readonly Item[], gold: number, color: string): void {
   const s = T.s;
-  box(ctx, c, 'rgba(14,12,22,0.95)', color, 1.5);
-  text(ctx, fit(ctx, title, c.w - 16, 13 * s, true), c.x + 8, c.y + 8, 13 * s, color, 'left', true);
-  text(ctx, `골드 ${gold}`, c.x + 8, c.y + 30 * s, 13 * s, '#ffd24a', 'left', true);
+  panel(ctx, c, { accent: color });
+  txt(ctx, fit(ctx, title, c.w - 20, 13 * s, true, true), c.x + 10, c.y + 9, 13 * s, color, { bold: true, title: true });
+  coin(ctx, c.x + 17, c.y + 37 * s, 6 * s);
+  text(ctx, `${gold}`, c.x + 29, c.y + 30 * s, 13 * s, TH.goldHi, 'left', true);
   const maxRows = Math.max(1, Math.floor((c.h - 56 * s - T.bh * 2 - 16) / T.rowH));
   items.slice(0, maxRows).forEach((it, i) => {
     const r = colRow(c, T, i, 54 * s);
-    box(ctx, r, 'rgba(26,24,38,0.95)', RARITY_COLOR[it.rarity]);
-    text(ctx, fit(ctx, itemTitle(it), r.w - 14, 12 * s, true), r.x + 7, r.y + r.h / 2, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
+    rowPlate(ctx, r, { accent: RARITY_COLOR[it.rarity] });
+    text(ctx, fit(ctx, itemTitle(it), r.w - 18, 12 * s, true), r.x + 11, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
   });
-  if (items.length > maxRows) text(ctx, `외 ${items.length - maxRows}개`, c.x + 8, c.y + 54 * s + maxRows * T.rowH, 11 * s, '#9d99b5');
-  if (items.length === 0 && gold === 0) text(ctx, '아직 없음', c.x + c.w / 2, c.y + 60 * s, 12 * s, '#6f6b88', 'center');
+  if (items.length > maxRows) text(ctx, `외 ${items.length - maxRows}개`, c.x + 10, c.y + 54 * s + maxRows * T.rowH, 11 * s, TH.textDim);
+  if (items.length === 0 && gold === 0) text(ctx, '아직 없음', c.x + c.w / 2, c.y + 60 * s, 12 * s, TH.textFaint, 'center');
 }
 
 function directButtons(T: TL): { goldMinus: Rect; goldPlus: Rect; lock: Rect; cancel: Rect; cancelAll: Rect; stashPrev: Rect; stashNext: Rect } {
@@ -448,7 +420,7 @@ function directButtons(T: TL): { goldMinus: Rect; goldPlus: Rect; lock: Rect; ca
 
 function incomingButtons(T: TL, i: number): [Rect, Rect] {
   const x1 = T.colTheirs.x + T.colTheirs.w - 10;
-  const y = T.colStash.y + 40 + i * (T.rowH + 6);
+  const y = T.colStash.y + 40 + i * (T.rowH + 6) + 26 * T.s;
   const bw = UI.compact ? 80 : 90 * T.s;
   return [
     { x: x1 - bw * 2 - 6, y, w: bw, h: T.rowH },

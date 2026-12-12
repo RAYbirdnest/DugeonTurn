@@ -44,6 +44,7 @@ import { profileFromData, type Profile } from '../profile';
 import { compactStacks } from '../sim/items';
 import type { Item } from '../sim/types';
 import { AUCTION_FEE_PCT, firebaseConfig, MAX_LISTINGS, MAX_PRICE } from './config';
+import { createSocial, type SocialApi, type SocialState } from './social';
 
 export interface Account {
   uid: string;
@@ -96,10 +97,14 @@ export interface OnlineCallbacks {
   onServerProfile(p: Profile | null): void;
   onTrades(list: Trade[]): void;
   onMyListings(list: Listing[]): void;
+  /** 친구·채팅·파티가 바뀔 때마다 */
+  onSocial(s: SocialState): void;
   onError(message: string): void;
 }
 
 export interface OnlineApi {
+  /** 친구·채팅·결투 카드·파티 */
+  social: SocialApi;
   signIn(): Promise<void>;
   signOut(): Promise<void>;
   /** 저장할 때마다 부른다 (0.8초 모아서 올림) */
@@ -230,6 +235,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
   };
 
   const userRef = (uid: string) => doc(db, 'users', uid);
+  const social = createSocial(db, (st) => cb.onSocial(st), (m) => cb.onError(m), fail);
 
   /** 트랜잭션 안에서 내 프로필을 읽는다 */
   async function readProfile(tx: Transaction, uid: string): Promise<Profile> {
@@ -304,18 +310,21 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         synced = false;
         unsub.forEach((f) => f());
         unsub = [];
+        social.stop();
         cb.onAccount(null);
         return;
       }
       account = { uid: u.uid, name: nameOf(u), code: codeOf(u.uid) };
       cb.onAccount(account);
       try {
-        await setDoc(doc(db, 'players', u.uid), { name: account.name, code: account.code, updatedAt: serverTimestamp() });
+        // merge: 결투 카드·채팅 시각 같은 다른 칸은 남긴다
+        await setDoc(doc(db, 'players', u.uid), { name: account.name, code: account.code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
         const snap = await getDoc(userRef(u.uid));
         const server = profileFromData(snap.data()?.profile);
         synced = true;
         cb.onServerProfile(server);
         listen(u.uid);
+        social.start(u.uid, account.name, account.code);
       } catch (e) {
         cb.onError(e instanceof Error ? e.message : String(e));
       }
@@ -325,6 +334,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
   getRedirectResult(auth).catch((e: unknown) => cb.onError(e instanceof Error ? e.message : String(e)));
 
   const api: OnlineApi = {
+    social: social.api,
     async signIn() {
       const provider = new GoogleAuthProvider();
       try {

@@ -1,4 +1,5 @@
-// 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
+// 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
+// 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
   affinityLevel,
   buyPrice,
@@ -18,32 +19,17 @@ import { CLASSES, CLASS_IDS, PLAYABLE_CLASSES, SKILLS, type ClassId } from '../s
 import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Item } from '../sim/types';
-import { drawButton, drawFx, drawShine, type InvUi } from './inventory';
-import { FONT, fontPx, fullscreenButton, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { drawFx, drawShine, type InvUi } from './inventory';
+import { fullscreenButton, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
+import { button, coin, divider, drawBackdrop, fit, floatText, font, hot, meter, panel, rowPlate, smooth, T, tabs, txt, wrap } from './theme';
 
 export type LobbyTab = 'class' | 'gear' | 'merchant' | 'trade' | 'social';
 export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'merchant', 'trade', 'social'];
 const TAB_LABEL: Record<LobbyTab, string> = { class: '직업', gear: '창고·장비', merchant: '상인', trade: '거래', social: '소셜' };
 /** 작은 화면은 탭 이름을 짧게 */
 const TAB_SHORT: Record<LobbyTab, string> = { class: '직업', gear: '창고', merchant: '상인', trade: '거래', social: '소셜' };
-
-function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, baseline: CanvasTextBaseline = 'top'): void {
-  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
-  ctx.fillStyle = color;
-  ctx.textAlign = align;
-  ctx.textBaseline = baseline;
-  ctx.fillText(str, x, y);
-}
-
-function box(ctx: CanvasRenderingContext2D, r: Rect, fill: string, border: string, lw = 1): void {
-  ctx.fillStyle = fill;
-  ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.strokeStyle = border;
-  ctx.lineWidth = lw;
-  ctx.strokeRect(r.x + lw / 2, r.y + lw / 2, r.w - lw, r.h - lw);
-}
 
 function scaleOf(w: number, h: number): number {
   return Math.max(0.55, Math.min(1.15, Math.min(w / 1180, h / 700)));
@@ -55,6 +41,8 @@ export interface LobbyLayout {
   s: number;
   /** 탭 줄 높이 (아래 내용은 이 아래부터) */
   top: number;
+  /** 왼쪽 위 게임 이름 자리 (좁으면 없음) */
+  emblem: Rect | null;
   tabs: Record<LobbyTab, Rect>;
   enter: Rect;
 }
@@ -63,40 +51,88 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
   if (UI.compact) {
     // 작은 화면: 탭·입장 버튼 모두 44px 이상
     const tabs = {} as Record<LobbyTab, Rect>;
-    // 탭 5개 + 골드 글자(약 130px) + 전체화면 버튼(50px) + 입장 버튼(150px)
-    const tw = Math.min(90, (w - 8 * 2 - 130 - 50 - 150) / LOBBY_TABS.length);
-    LOBBY_TABS.forEach((t, i) => (tabs[t] = { x: 8 + i * (tw + 6), y: 4, w: tw, h: MIN_TOUCH }));
-    return { s: 1, top: MIN_TOUCH + 8, tabs, enter: { x: w - 8 - 140, y: 4, w: 140, h: MIN_TOUCH } };
+    // 탭 5개 + 골드 글자(약 120px) + 전체화면 버튼(50px) + 입장 버튼(140px)
+    const tw = Math.min(88, (w - 8 * 2 - 120 - 50 - 146) / LOBBY_TABS.length);
+    LOBBY_TABS.forEach((t, i) => (tabs[t] = { x: 8 + i * (tw + 4), y: 4, w: tw, h: MIN_TOUCH }));
+    return { s: 1, top: MIN_TOUCH + 10, emblem: null, tabs, enter: { x: w - 8 - 136, y: 4, w: 136, h: MIN_TOUCH } };
   }
   const s = scaleOf(w, h);
   const pad = 12 * s;
+  const emblem = w >= 980 ? { x: pad, y: 6 * s, w: 150 * s, h: 42 * s } : null;
+  const x0 = emblem === null ? pad : emblem.x + emblem.w + 8 * s;
   const tabs = {} as Record<LobbyTab, Rect>;
-  LOBBY_TABS.forEach((t, i) => (tabs[t] = { x: pad + i * 112 * s, y: 8 * s, w: 106 * s, h: 38 * s }));
-  return { s, top: 54 * s, tabs, enter: { x: w - pad - 170 * s, y: 8 * s, w: 170 * s, h: 38 * s } };
+  LOBBY_TABS.forEach((t, i) => (tabs[t] = { x: x0 + i * 110 * s, y: 9 * s, w: 104 * s, h: 38 * s }));
+  return { s, top: 58 * s, emblem, tabs, enter: { x: w - pad - 168 * s, y: 8 * s, w: 168 * s, h: 40 * s } };
 }
 
-export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: number, tab: LobbyTab, gold: number, classId: ClassId, isFull: boolean, account: string): void {
+export interface ChromeInfo {
+  tab: LobbyTab;
+  gold: number;
+  classId: ClassId;
+  isFull: boolean;
+  account: string;
+  badges: Partial<Record<LobbyTab, number>>;
+  now: number;
+}
+
+let shownGold = -1;
+
+export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: number, info: ChromeInfo): void {
   const L = lobbyLayout(w, h);
   const s = L.s;
-  ctx.fillStyle = '#0b0a12';
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#14121e';
+  drawBackdrop(ctx, w, h);
+  // 위쪽 띠
+  const g = ctx.createLinearGradient(0, 0, 0, L.top);
+  g.addColorStop(0, 'rgba(30,24,18,0.96)');
+  g.addColorStop(1, 'rgba(14,11,8,0.96)');
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, L.top);
-  for (const t of LOBBY_TABS) {
-    const r = L.tabs[t];
-    const on = t === tab;
-    box(ctx, r, on ? '#2a2440' : 'rgba(20,18,30,0.9)', on ? '#ffd24a' : 'rgba(255,255,255,0.15)', on ? 2 : 1);
-    text(ctx, UI.compact ? TAB_SHORT[t] : TAB_LABEL[t], r.x + r.w / 2, r.y + r.h / 2, 14 * s, on ? '#ffe9a8' : '#cfcbe0', 'center', true, 'middle');
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0, L.top, w, 4);
+  divider(ctx, 0, L.top - 1, w, 'rgba(168,131,76,0.7)', false);
+  if (L.emblem !== null) {
+    const e = L.emblem;
+    txt(ctx, 'DUNGEON', e.x + 2, e.y + 3 * s, 11 * s, T.bronze, { bold: true, title: true });
+    txt(ctx, '던전턴', e.x, e.y + 15 * s, 22 * s, T.goldHi, { bold: true, title: true, shadow: true });
   }
-  drawButton(ctx, L.enter, '던전 입장 ▶', s, 'primary');
+  const labels = LOBBY_TABS.map((t) => (UI.compact ? TAB_SHORT[t] : TAB_LABEL[t]));
+  tabs(
+    ctx,
+    LOBBY_TABS.map((t) => L.tabs[t]),
+    labels,
+    LOBBY_TABS.indexOf(info.tab),
+    'lobby.tabs',
+    { s, badges: LOBBY_TABS.map((t) => info.badges[t] ?? 0) },
+  );
+  // 던전 입장: 은은하게 숨 쉬는 빛
+  const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
+  ctx.save();
+  ctx.globalAlpha = 0.18 + 0.2 * pulse;
+  ctx.fillStyle = T.gold;
+  ctx.fillRect(L.enter.x - 3, L.enter.y - 3, L.enter.w + 6, L.enter.h + 6);
+  ctx.restore();
+  button(ctx, L.enter, '던전 입장  ▶', { kind: 'primary', s, size: UI.compact ? 15 : 15, title: true });
   const fs = fullscreenButton(w, 'lobby', L.enter.x, L.top);
-  drawFullscreenButton(ctx, fs, isFull);
-  const cls = CLASSES[classId];
+  drawFullscreenButton(ctx, fs, info.isFull);
+  // 골드: 바뀌면 숫자가 굴러가고, 늘면 +N이 떠오른다
+  if (shownGold >= 0 && info.gold !== shownGold) {
+    const d = info.gold - shownGold;
+    floatText(fs.x - 50 * s, L.enter.y + L.enter.h, `${d > 0 ? '+' : ''}${d}`, d > 0 ? T.goldHi : '#ff9a7a');
+  }
+  shownGold = info.gold;
+  const goldNow = Math.round(smooth('lobby.gold', info.gold, 9));
+  const cls = CLASSES[info.classId];
   const lastTab = L.tabs[LOBBY_TABS[LOBBY_TABS.length - 1]];
-  const goldX = fs.x - 10;
-  const room = goldX - (lastTab.x + lastTab.w) - 10;
-  text(ctx, fitText(ctx, `${UI.compact ? '' : `${cls.name}  ·  `}${gold} 골드`, room, 15 * s, true), goldX, L.enter.y + L.enter.h / 2 - (account === '' ? 0 : 8 * s), 15 * s, '#ffd24a', 'right', true, 'middle');
-  if (account !== '') text(ctx, fitText(ctx, account, room, 11 * s), goldX, L.enter.y + L.enter.h / 2 + 10 * s, 11 * s, '#9d99b5', 'right', false, 'middle');
+  const right = fs.x - 10;
+  const room = right - (lastTab.x + lastTab.w) - 30;
+  const cy = L.enter.y + L.enter.h / 2 - (info.account === '' ? 0 : 8 * s);
+  const goldStr = fit(ctx, `${goldNow.toLocaleString('ko-KR')}`, room - 20, 16 * s, true);
+  txt(ctx, goldStr, right, cy, 16 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', shadow: true });
+  ctx.font = font(16 * s, true);
+  const gw = ctx.measureText(goldStr).width;
+  coin(ctx, right - gw - 12 * s, cy, 7 * s);
+  if (!UI.compact && room > 170 * s) txt(ctx, cls.name, right - gw - 26 * s, cy, 12 * s, T.textDim, { align: 'right', baseline: 'middle' });
+  if (info.account !== '') txt(ctx, fit(ctx, info.account, room, 11 * s), right, cy + 17 * s, 11 * s, T.textDim, { align: 'right', baseline: 'middle' });
 }
 
 export function hitLobbyChrome(w: number, h: number, x: number, y: number): { kind: 'tab'; tab: LobbyTab } | { kind: 'enter' } | { kind: 'fullscreen' } | null {
@@ -107,11 +143,19 @@ export function hitLobbyChrome(w: number, h: number, x: number, y: number): { ki
   return null;
 }
 
+/** 탭 내용이 그려지는 영역 */
+export function contentRect(w: number, h: number): Rect {
+  const L = lobbyLayout(w, h);
+  return { x: 0, y: L.top, w, h: h - L.top };
+}
+
 // ---- 직업 탭 ----------------------------------------------------------------
 
 export interface ClassTabInfo {
   /** 스킬체크 입력 지연 보정 (ms) */
   latencyMs: number;
+  /** 휴대폰 진동 */
+  vibrate: boolean;
   /** 실제 시각 (얼굴 애니메이션) */
   now: number;
   selected: ClassId;
@@ -124,9 +168,11 @@ export interface ClassTabInfo {
 
 interface ClassLayout {
   cards: Rect[];
+  bar: Rect;
   reset: Rect;
   latMinus: Rect;
   latPlus: Rect;
+  vibrate: Rect | null;
 }
 
 function classLayout(w: number, h: number): ClassLayout {
@@ -135,35 +181,45 @@ function classLayout(w: number, h: number): ClassLayout {
   if (UI.compact) {
     const pad = 8;
     const cw = Math.min(380, (w - pad * 3) / 2);
-    const y = L.top + 34;
-    const ch = h - y - pad * 2 - MIN_TOUCH;
+    const y = L.top + 30;
+    const barH = MIN_TOUCH + 10;
+    const ch = h - y - pad * 2 - barH;
     const x0 = (w - cw * 2 - pad) / 2;
-    const by = h - pad - MIN_TOUCH;
+    const bar = { x: pad, y: h - pad - barH, w: w - pad * 2, h: barH };
+    const by = bar.y + 5;
+    const lx = bar.x + 110;
     return {
       cards: [
         { x: x0, y, w: cw, h: ch },
         { x: x0 + cw + pad, y, w: cw, h: ch },
       ],
-      reset: { x: w - pad - 120, y: by, w: 120, h: MIN_TOUCH },
-      latMinus: { x: pad + 132, y: by, w: MIN_TOUCH + 8, h: MIN_TOUCH },
-      latPlus: { x: pad + 132 + MIN_TOUCH + 8 + 76, y: by, w: MIN_TOUCH + 8, h: MIN_TOUCH },
+      bar,
+      reset: { x: bar.x + bar.w - 6 - 112, y: by, w: 112, h: MIN_TOUCH },
+      latMinus: { x: lx, y: by, w: MIN_TOUCH + 4, h: MIN_TOUCH },
+      latPlus: { x: lx + MIN_TOUCH + 4 + 70, y: by, w: MIN_TOUCH + 4, h: MIN_TOUCH },
+      vibrate: UI.touch ? { x: lx + (MIN_TOUCH + 4) * 2 + 70 + 12, y: by, w: 104, h: MIN_TOUCH } : null,
     };
   }
+  const barH = 50 * s;
+  const bar = { x: 14 * s, y: h - 12 * s - barH, w: w - 28 * s, h: barH };
   const bh = 34 * s;
-  const by = h - 12 * s - bh;
+  const by = bar.y + (barH - bh) / 2;
   const cw = Math.min(380 * s, w * 0.43);
-  const ch = Math.min(340 * s, h - L.top - 150 * s);
+  const ch = Math.min(350 * s, bar.y - L.top - 110 * s);
   const gap = 28 * s;
   const x0 = (w - cw * 2 - gap) / 2;
-  const y = L.top + 80 * s;
+  const y = L.top + 76 * s;
+  const lx = bar.x + 150 * s;
   return {
     cards: [
       { x: x0, y, w: cw, h: ch },
       { x: x0 + cw + gap, y, w: cw, h: ch },
     ],
-    reset: { x: w - 12 * s - 130 * s, y: by, w: 130 * s, h: bh },
-    latMinus: { x: 12 * s + 150 * s, y: by, w: 44 * s, h: bh },
-    latPlus: { x: 12 * s + 150 * s + 44 * s + 80 * s, y: by, w: 44 * s, h: bh },
+    bar,
+    reset: { x: bar.x + bar.w - 10 * s - 130 * s, y: by, w: 130 * s, h: bh },
+    latMinus: { x: lx, y: by, w: 44 * s, h: bh },
+    latPlus: { x: lx + 44 * s + 78 * s, y: by, w: 44 * s, h: bh },
+    vibrate: UI.touch ? { x: lx + 44 * s * 2 + 78 * s + 190 * s, y: by, w: 120 * s, h: bh } : null,
   };
 }
 
@@ -175,12 +231,13 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   const L = lobbyLayout(w, h);
   const s = L.s;
   const C = classLayout(w, h);
-  const summary = `창고 ${info.stash.length}개 (가치 ${valueOf(info.stash)}) · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`;
+  const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`;
   if (UI.compact) {
-    text(ctx, `직업 고르기 · ${summary}`, w / 2, L.top + 8, 13, '#d8c8ff', 'center');
+    txt(ctx, fit(ctx, summary, w - 20, 13), w / 2, L.top + 7, 13, T.textSub, { align: 'center' });
   } else {
-    text(ctx, '직업을 고르세요', w / 2, L.top + 18 * s, 20 * s, '#f0e8ff', 'center', true);
-    text(ctx, summary, w / 2, L.top + 48 * s, 13 * s, '#d8c8ff', 'center');
+    txt(ctx, '직업을 고르세요', w / 2, L.top + 16 * s, 22 * s, T.goldHi, { align: 'center', bold: true, title: true, shadow: true });
+    divider(ctx, w / 2 - 120 * s, L.top + 48 * s, 240 * s);
+    txt(ctx, summary, w / 2, L.top + 54 * s, 12 * s, T.textDim, { align: 'center' });
   }
   CLASS_IDS.forEach((id, i) => {
     const r = C.cards[i];
@@ -188,64 +245,67 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
     const on = id === info.selected;
     if (!PLAYABLE_CLASSES.includes(id)) {
       // 임시로 뺀 직업: 흐린 카드에 "준비 중"
-      box(ctx, r, 'rgba(12,11,18,0.9)', 'rgba(255,255,255,0.08)', 1);
-      text(ctx, cls.name, r.x + 18 * s, r.y + 16, 22 * s, 'rgba(160,156,180,0.5)', 'left', true);
-      text(ctx, '준비 중', r.x + r.w - 14, r.y + 18, 13 * s, '#ff9a4a', 'right', true);
-      text(ctx, '원거리 직업은 거리·선공권 규칙이 정리될 때까지', r.x + 18 * s, r.y + r.h / 2 - 10, 12 * s, '#6f6b88');
-      text(ctx, '임시로 고를 수 없습니다', r.x + 18 * s, r.y + r.h / 2 + 10, 12 * s, '#6f6b88');
+      panel(ctx, r, { tone: 'inset' });
+      txt(ctx, cls.name, r.x + 18 * s, r.y + 16, 22 * s, 'rgba(160,145,120,0.45)', { bold: true, title: true });
+      txt(ctx, '준비 중', r.x + r.w - 14, r.y + 20, 12 * s, '#d08a4a', { align: 'right', bold: true });
+      txt(ctx, '원거리 직업은 거리·선공권 규칙이', r.x + 18 * s, r.y + r.h / 2 - 10, 12 * s, T.textFaint);
+      txt(ctx, '정리될 때까지 임시로 고를 수 없습니다', r.x + 18 * s, r.y + r.h / 2 + 10, 12 * s, T.textFaint);
       return;
     }
-    box(ctx, r, on ? 'rgba(40,34,58,0.95)' : 'rgba(16,14,24,0.95)', on ? cls.color : 'rgba(255,255,255,0.15)', on ? 3 : 1);
-    // 오른쪽 아래 얼굴 (멀쩡한 상태). 긴 특성 줄과 겹치지 않게 아래쪽에 둔다
-    const fs = Math.min(UI.compact ? 60 : 90 * s, r.h * 0.4);
-    const fr = { x: r.x + r.w - fs - 10, y: r.y + r.h - fs - 10, w: fs, h: fs };
+    const hov = hot(r);
+    panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? cls.color : hov ? 'rgba(201,160,82,0.75)' : undefined, glow: on });
+    // 오른쪽 아래 얼굴
+    const fs = Math.min(UI.compact ? 64 : 96 * s, r.h * 0.42);
+    const fr = { x: r.x + r.w - fs - 12, y: r.y + r.h - fs - 12, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, info.now);
     drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now });
     const x = r.x + 18 * s;
-    // 작은 화면은 카드 높이에 맞춰 줄 간격을 줄인다
     const k = UI.compact ? Math.max(0.6, Math.min(1, (r.h - 20) / 200)) : s;
     let y = r.y + 14 * k;
-    text(ctx, `${cls.name}${on ? '  ✔ 선택됨' : ''}`, x, y, 22 * s, cls.color, 'left', true);
+    txt(ctx, cls.name, x, y, 24 * s, cls.color, { bold: true, title: true, shadow: true });
+    if (on) txt(ctx, '✔ 선택됨', r.x + r.w - 14, y + 6, 12 * s, T.goldHi, { align: 'right', bold: true });
     y += 36 * k;
-    text(ctx, cls.trait, x, y, 13 * s, '#e8e6f2');
-    y += 26 * k;
+    txt(ctx, fit(ctx, cls.trait, r.w - 36 * s, 13 * s), x, y, 13 * s, T.text);
+    y += 24 * k;
+    divider(ctx, x, y, r.w * 0.55);
+    y += 10 * k;
     const st = cls.stats;
-    text(ctx, `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex}`, x, y, 13 * s, '#cfcbe0');
-    y += 22 * k;
-    text(ctx, `힘 ${st.str} · 활력 ${st.vit}`, x, y, 13 * s, '#cfcbe0');
-    y += 26 * k;
-    text(ctx, `직업 스킬: ${SKILLS[cls.classSkill].name}`, x, y, 13 * s, '#cfcbe0');
-    y += 26 * k;
+    txt(ctx, `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex}`, x, y, 13 * s, T.textSub);
+    y += 21 * k;
+    txt(ctx, `힘 ${st.str} · 활력 ${st.vit}`, x, y, 13 * s, T.textSub);
+    y += 25 * k;
+    txt(ctx, `직업 스킬  ${SKILLS[cls.classSkill].name}`, x, y, 13 * s, T.textSub);
+    y += 25 * k;
     const saved = info.savedGear[id] ?? 0;
-    text(ctx, saved > 0 ? `장비: 저장된 장비 ${saved}개` : '장비: 기본 장비 (커먼)', x, y, 13 * s, saved > 0 ? '#ffd24a' : '#9d99b5', 'left', saved > 0);
-    y += 22 * k;
+    txt(ctx, saved > 0 ? `저장된 장비 ${saved}개` : '기본 장비 (커먼)', x, y, 13 * s, saved > 0 ? T.goldHi : T.textDim, { bold: saved > 0 });
+    y += 21 * k;
     const weapons = [cls.starter.main, cls.starter.sub]
       .filter((b): b is string => b !== undefined)
       .map((b) => ITEM_BASES[b].name)
       .join(' / ');
-    text(ctx, `기본 무기: ${weapons}`, x, y, 12 * s, '#8d89a5');
+    txt(ctx, fit(ctx, `기본 무기: ${weapons}`, fr.x - x - 8, 12 * s), x, y, 12 * s, T.textFaint);
   });
-  if (!UI.compact) text(ctx, '직업을 바꿔도 창고와 안전 주머니는 같이 씁니다. 장비는 직업마다 따로 저장됩니다.', w / 2, C.cards[0].y + C.cards[0].h + 18 * s, 12 * s, '#8d89a5', 'center');
-  box(ctx, C.reset, 'rgba(30,14,14,0.9)', 'rgba(255,120,120,0.5)');
-  text(ctx, '기록 초기화', C.reset.x + C.reset.w / 2, C.reset.y + C.reset.h / 2, 13 * s, '#ffb0b0', 'center', false, 'middle');
-  // 입력 지연 보정: 판정이 늦게 느껴지면 + (터치 화면은 보통 30~80ms)
+  if (!UI.compact) txt(ctx, '직업을 바꿔도 창고와 안전 주머니는 같이 씁니다 · 장비는 직업마다 따로 저장됩니다', w / 2, C.cards[0].y + C.cards[0].h + 16 * s, 12 * s, T.textDim, { align: 'center' });
+  // 아래 설정 띠: 입력 지연 보정 · 진동 · 기록 초기화
+  panel(ctx, C.bar, { corners: false });
   const mid = C.latMinus.y + C.latMinus.h / 2;
-  text(ctx, '입력 지연 보정', C.latMinus.x - 10, mid, 13 * s, '#cfcbe0', 'right', true, 'middle');
-  drawButton(ctx, C.latMinus, '−', s);
-  drawButton(ctx, C.latPlus, '+', s);
-  text(ctx, `${info.latencyMs}ms`, (C.latMinus.x + C.latMinus.w + C.latPlus.x) / 2, mid, 15 * s, '#ffe9a8', 'center', true, 'middle');
-  if (!UI.compact || w > 760) {
-    text(ctx, '판정이 늦게 느껴지면 +', C.latPlus.x + C.latPlus.w + 10, mid, 12 * s, '#8d89a5', 'left', false, 'middle');
-  }
+  txt(ctx, UI.compact ? '입력 지연' : '입력 지연 보정', C.latMinus.x - 10, mid, 13 * s, T.textSub, { align: 'right', bold: true, baseline: 'middle' });
+  button(ctx, C.latMinus, '−', { s });
+  button(ctx, C.latPlus, '+', { s });
+  txt(ctx, `${info.latencyMs}ms`, (C.latMinus.x + C.latMinus.w + C.latPlus.x) / 2, mid, 15 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
+  if (!UI.compact) txt(ctx, '판정이 늦게 느껴지면 +', C.latPlus.x + C.latPlus.w + 10, mid, 12 * s, T.textDim, { baseline: 'middle' });
+  if (C.vibrate !== null) button(ctx, C.vibrate, info.vibrate ? '진동 켜짐' : '진동 꺼짐', { s, active: info.vibrate });
+  button(ctx, C.reset, '기록 초기화', { s, kind: 'danger' });
 }
 
-export type ClassHit = { kind: 'class'; id: ClassId } | { kind: 'reset' } | { kind: 'latency'; delta: number } | null;
+export type ClassHit = { kind: 'class'; id: ClassId } | { kind: 'reset' } | { kind: 'latency'; delta: number } | { kind: 'vibrate' } | null;
 
 export function hitClassTab(w: number, h: number, x: number, y: number): ClassHit {
   const C = classLayout(w, h);
   if (inRect(C.reset, x, y)) return { kind: 'reset' };
   if (inRect(C.latMinus, x, y)) return { kind: 'latency', delta: -10 };
   if (inRect(C.latPlus, x, y)) return { kind: 'latency', delta: 10 };
+  if (C.vibrate !== null && inRect(C.vibrate, x, y)) return { kind: 'vibrate' };
   for (let i = 0; i < CLASS_IDS.length; i++) if (inRect(C.cards[i], x, y) && PLAYABLE_CLASSES.includes(CLASS_IDS[i])) return { kind: 'class', id: CLASS_IDS[i] };
   return null;
 }
@@ -258,12 +318,10 @@ export interface MerchUi {
   page: number;
   /** 고른 줄: 'c:potion'(소모품) 또는 'i:<아이템 id>' */
   sel: string | null;
-  message: string;
-  messageUntil: number;
 }
 
 export function createMerchUi(): MerchUi {
-  return { merchant: 'potion', mode: 'buy', page: 0, sel: null, message: '', messageUntil: 0 };
+  return { merchant: 'potion', mode: 'buy', page: 0, sel: null };
 }
 
 /** 상인 탭에 필요한 저장 정보 */
@@ -295,12 +353,12 @@ function merchLayout(w: number, h: number): MerchLayout {
   const compact = UI.compact;
   const s = compact ? 1 : L.s;
   const pad = compact ? 8 : 14 * s;
-  const top = L.top + (compact ? 4 : 12 * s);
+  const top = L.top + (compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const cardsW = compact ? Math.max(130, Math.min(170, w * 0.19)) : 230 * s;
+  const cardsW = compact ? Math.max(130, Math.min(170, w * 0.19)) : 232 * s;
   const questW = compact ? Math.max(200, Math.min(280, w * 0.3)) : 310 * s;
   const gap = compact ? 6 : 10 * s;
-  const ch = compact ? (availH - gap * 2) / 3 : Math.min(116 * s, (availH - gap * 2) / 3);
+  const ch = compact ? (availH - gap * 2) / 3 : Math.min(118 * s, (availH - gap * 2) / 3);
   const cards = [0, 1, 2].map((i) => ({ x: pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
   const mx = pad + cardsW + pad;
   const mw = w - mx - pad - questW - pad;
@@ -308,47 +366,23 @@ function merchLayout(w: number, h: number): MerchLayout {
   const tw = compact ? 80 : 100 * s;
   const modeBuy = { x: mx, y: top, w: tw, h: bh };
   const modeSell = { x: mx + tw + 6, y: top, w: tw, h: bh };
-  const nav = compact ? 46 : 52 * s;
+  const nav = compact ? 46 : 46 * s;
   const prev = { x: mx + mw - nav * 2 - 6, y: top, w: nav, h: bh };
   const next = { x: mx + mw - nav, y: top, w: nav, h: bh };
   const dh = compact ? 108 : 150 * s;
   const detail = { x: mx, y: h - pad - dh, w: mw, h: dh };
   const abh = compact ? MIN_TOUCH : 38 * s;
-  const action = { x: detail.x + detail.w - 8 - (compact ? 132 : 170 * s), y: detail.y + detail.h - 8 - abh, w: compact ? 132 : 170 * s, h: abh };
-  const extra = { x: detail.x + 8, y: action.y, w: compact ? 128 : 150 * s, h: abh };
-  const list = { x: mx, y: top + bh + 6, w: mw, h: detail.y - 6 - (top + bh + 6) };
+  const action = { x: detail.x + detail.w - 10 - (compact ? 132 : 170 * s), y: detail.y + detail.h - 10 - abh, w: compact ? 132 : 170 * s, h: abh };
+  const extra = { x: detail.x + 10, y: action.y, w: compact ? 128 : 150 * s, h: abh };
+  const list = { x: mx, y: top + bh + 8, w: mw, h: detail.y - 8 - (top + bh + 8) };
   const rowH = compact ? 46 : 40 * s;
   const quest = { x: w - pad - questW, y: top, w: questW, h: availH };
-  const questBtn = { x: quest.x + 8, y: quest.y + quest.h - 8 - abh, w: quest.w - 16, h: abh };
-  return { s, cards, modeBuy, modeSell, list, rowH, rowsPerPage: Math.max(1, Math.floor(list.h / rowH)), prev, next, detail, action, extra, quest, questBtn };
+  const questBtn = { x: quest.x + 10, y: quest.y + quest.h - 10 - abh, w: quest.w - 20, h: abh };
+  return { s, cards, modeBuy, modeSell, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
 }
 
 function rowRectM(M: MerchLayout, i: number): Rect {
-  return { x: M.list.x, y: M.list.y + i * M.rowH, w: M.list.w, h: M.rowH - 5 };
-}
-
-/** 폭에 맞게 자르고 …를 붙인다 */
-function fitText(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false): string {
-  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
-  if (ctx.measureText(str).width <= maxW) return str;
-  let out = str;
-  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) out = out.slice(0, -1);
-  return `${out}…`;
-}
-
-/** 폭에 맞게 여러 줄로 나눈다 (글자 단위) */
-function wrapText(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number): string[] {
-  ctx.font = `${fontPx(size)}px ${FONT}`;
-  const lines: string[] = [];
-  let cur = '';
-  for (const ch of str) {
-    if (ctx.measureText(cur + ch).width > maxW && cur !== '') {
-      lines.push(cur);
-      cur = ch.trimStart();
-    } else cur += ch;
-  }
-  if (cur !== '') lines.push(cur);
-  return lines;
+  return { x: M.list.x + 5, y: M.list.y + 5 + i * M.rowH, w: M.list.w - 10, h: M.rowH - 5 };
 }
 
 interface Row {
@@ -375,7 +409,7 @@ function rowsFor(state: GameState, ui: MerchUi, info: MerchInfo): Row[] {
   const rows: Row[] = MERCHANTS[id].consumables.map((c) => ({
     key: `c:${c.id}`,
     title: `${ITEM_BASES[c.id].name} (늘 있음)`,
-    color: '#e8e6f2',
+    color: T.text,
     price: consumablePrice(id, c.price, st.affinity),
     item: null,
     consumable: c.id,
@@ -392,87 +426,78 @@ export function selectedRow(state: GameState, ui: MerchUi, info: MerchInfo): Row
 export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, ui: MerchUi, info: MerchInfo, fx: InvUi, now: number): void {
   const M = merchLayout(w, h);
   const s = M.s;
-  const L = lobbyLayout(w, h);
   // 상인 카드
   MERCHANT_IDS.forEach((id, i) => {
     const r = M.cards[i];
     const def = MERCHANTS[id];
     const st = info.merchants[id];
     const on = ui.merchant === id;
-    box(ctx, r, on ? 'rgba(40,34,58,0.96)' : 'rgba(16,14,24,0.95)', on ? def.color : 'rgba(255,255,255,0.15)', on ? 2.5 : 1);
+    const hov = hot(r);
+    panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? def.color : hov ? 'rgba(201,160,82,0.75)' : undefined, glow: on, corners: on });
     const q = currentQuest(id, st);
     const ready = q !== null && questDone(st, q, stashItems(state));
-    // 얼굴 칸 (왼쪽 위) + 이름·직함
     const fs = Math.min(56, Math.max(36, r.h * 0.45));
-    drawNpcFace(ctx, { x: r.x + 6, y: r.y + 6, w: fs, h: fs }, id, now);
-    const tx = r.x + 6 + fs + 8;
-    text(ctx, fitText(ctx, def.name, r.x + r.w - 8 - tx, 14 * s, true), tx, r.y + 8, 14 * s, def.color, 'left', true);
-    text(ctx, fitText(ctx, def.title, r.x + r.w - 8 - tx, 12 * s), tx, r.y + 8 + 20 * s, 12 * s, '#cfcbe0');
+    drawNpcFace(ctx, { x: r.x + 8, y: r.y + 8, w: fs, h: fs }, id, now);
+    const tx = r.x + 8 + fs + 8;
+    txt(ctx, fit(ctx, def.name, r.x + r.w - 8 - tx, 14 * s, true, true), tx, r.y + 10, 14 * s, on ? def.color : T.text, { bold: true, title: true });
+    txt(ctx, fit(ctx, def.title, r.x + r.w - 8 - tx, 12 * s), tx, r.y + 10 + 20 * s, 12 * s, T.textDim);
     const lv = affinityLevel(st.affinity);
     const nx = nextLevelAt(st.affinity);
-    text(ctx, `우호도 Lv${lv}${nx === null ? ' (최고)' : ` · ${st.affinity}/${nx}`}`, r.x + 8, r.y + r.h - 30 * s, 11 * s, '#ffe9a8');
-    const ratio = nx === null ? 1 : st.affinity / nx;
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(r.x + 8, r.y + r.h - 12 * s, r.w - 16, 5 * s);
-    ctx.fillStyle = def.color;
-    ctx.fillRect(r.x + 8, r.y + r.h - 12 * s, (r.w - 16) * Math.min(1, ratio), 5 * s);
-    if (ready) text(ctx, '! 의뢰 완료', r.x + r.w - 8, r.y + r.h - 30 * s, 11 * s, '#6fe08a', 'right', true);
+    txt(ctx, `우호도 Lv${lv}${nx === null ? ' (최고)' : ` · ${st.affinity}/${nx}`}`, r.x + 10, r.y + r.h - 30 * s, 11 * s, T.goldHi);
+    meter(ctx, r.x + 10, r.y + r.h - 13 * s, r.w - 20, 5 * s, nx === null ? 1 : st.affinity / nx, def.color, `merch.aff.${id}`);
+    if (ready) txt(ctx, '! 의뢰 완료', r.x + r.w - 10, r.y + r.h - 30 * s, 11 * s, T.ok, { align: 'right', bold: true });
   });
 
   // 사기 / 팔기
-  drawModeTab(ctx, M.modeBuy, '사기', ui.mode === 'buy', s);
-  drawModeTab(ctx, M.modeSell, '팔기', ui.mode === 'sell', s);
+  tabs(ctx, [M.modeBuy, M.modeSell], ['사기', '팔기'], ui.mode === 'buy' ? 0 : 1, 'merch.mode', { s });
   const rows = rowsFor(state, ui, info);
   const pages = Math.max(1, Math.ceil(rows.length / M.rowsPerPage));
   const page = Math.min(ui.page, pages - 1);
   if (pages > 1) {
-    drawButton(ctx, M.prev, '◀', s);
-    drawButton(ctx, M.next, '▶', s);
-    text(ctx, `${page + 1}/${pages}`, M.prev.x - 8, M.prev.y + M.prev.h / 2, 12 * s, '#cfcbe0', 'right', false, 'middle');
+    button(ctx, M.prev, '◀', { s, disabled: page === 0 });
+    button(ctx, M.next, '▶', { s, disabled: page >= pages - 1 });
+    txt(ctx, `${page + 1} / ${pages}`, M.prev.x - 10, M.prev.y + M.prev.h / 2, 12 * s, T.textSub, { align: 'right', baseline: 'middle' });
   }
-  box(ctx, M.list, 'rgba(12,11,20,0.9)', 'rgba(255,255,255,0.1)');
+  panel(ctx, M.list, { tone: 'inset' });
   rows.slice(page * M.rowsPerPage, (page + 1) * M.rowsPerPage).forEach((row, i) => {
     const r = rowRectM(M, i);
     const sel = ui.sel === row.key;
-    box(ctx, r, sel ? 'rgba(50,44,70,0.98)' : 'rgba(26,24,38,0.95)', sel ? '#ffffff' : row.color, sel ? 2 : 1);
+    rowPlate(ctx, r, { selected: sel, accent: row.color });
     if (row.item !== null && row.item.rarity === 'unique') drawShine(ctx, r, now);
-    const priceText = `${row.price} 골드`;
-    text(ctx, fitText(ctx, row.title, r.w - 110, 12 * s, true), r.x + 10, r.y + r.h / 2, 12 * s, row.color, 'left', true, 'middle');
-    text(ctx, priceText, r.x + r.w - 10, r.y + r.h / 2, 12 * s, ui.mode === 'buy' && row.price > info.gold ? '#ff8a8a' : '#ffd24a', 'right', false, 'middle');
+    txt(ctx, fit(ctx, row.title, r.w - 120, 12 * s, true), r.x + 14, r.y + r.h / 2 + 1, 12 * s, row.color, { bold: true, baseline: 'middle' });
+    const short = ui.mode === 'buy' && row.price > info.gold;
+    txt(ctx, `${row.price}`, r.x + r.w - 12, r.y + r.h / 2 + 1, 13 * s, short ? '#ff8a7a' : T.goldHi, { align: 'right', bold: true, baseline: 'middle' });
+    ctx.font = font(13 * s, true);
+    coin(ctx, r.x + r.w - 12 - ctx.measureText(`${row.price}`).width - 10, r.y + r.h / 2, 5 * s);
   });
   if (rows.length === 0) {
     const empty = ui.mode === 'sell' ? '창고가 비어 있다' : '오늘은 들여놓은 물건이 없다';
-    text(ctx, empty, M.list.x + M.list.w / 2, M.list.y + 24, 12 * s, '#6f6b88', 'center');
+    txt(ctx, empty, M.list.x + M.list.w / 2, M.list.y + 24, 12 * s, T.textFaint, { align: 'center' });
   }
 
   // 상세 + 사기/팔기 버튼
-  box(ctx, M.detail, 'rgba(16,14,24,0.97)', 'rgba(255,255,255,0.15)');
+  panel(ctx, M.detail, {});
   const row = selectedRow(state, ui, info);
-  const dx = M.detail.x + 10;
-  const maxW = M.detail.w - 20;
+  const dx = M.detail.x + 12;
+  const maxW = M.detail.w - 24;
   if (row === null) {
-    text(ctx, ui.mode === 'buy' ? '줄을 눌러 고른 뒤 구매 · 산 물건은 창고로 들어간다' : '팔 물건을 고르세요 · 가치만큼 골드를 받는다', dx, M.detail.y + 10, 12 * s, '#8d89a5');
+    txt(ctx, ui.mode === 'buy' ? '물건을 골라 구매 · 산 물건은 창고로 들어간다' : '팔 물건을 고르세요 · 가치만큼 골드를 받는다', dx, M.detail.y + 12, 12 * s, T.textDim);
   } else {
+    txt(ctx, fit(ctx, row.title, maxW, 14 * s, true), dx, M.detail.y + 10, 14 * s, row.color, { bold: true });
     const lines = row.item !== null ? itemLines(row.item) : [ITEM_BASES[row.consumable ?? 'potion'].desc, '3개씩 겹쳐 쌓인다 · 창고로 들어간다'];
-    const maxLines = Math.max(1, Math.floor((M.action.y - M.detail.y - 14) / (15 * s)));
-    lines.slice(0, maxLines).forEach((ln, i) => text(ctx, fitText(ctx, ln, maxW, 11 * s), dx, M.detail.y + 8 + i * 15 * s, 11 * s, i === 0 ? '#9d99b5' : '#e0dcef'));
+    const maxLines = Math.max(1, Math.floor((M.action.y - M.detail.y - 34 * s) / (15 * s)));
+    lines.slice(0, maxLines).forEach((ln, i) => txt(ctx, fit(ctx, ln, maxW, 11 * s), dx, M.detail.y + 32 * s + i * 15 * s, 11 * s, i === 0 ? T.textDim : T.textSub));
   }
   if (ui.mode === 'buy') {
     const can = row !== null && row.price <= info.gold;
-    drawButton(ctx, M.action, row === null ? '구매' : `구매 ${row.price}골드`, s, can ? 'primary' : 'normal');
+    button(ctx, M.action, row === null ? '구매' : `구매 · ${row.price}골드`, { s, kind: can ? 'primary' : 'normal', disabled: row === null });
   } else {
-    drawButton(ctx, M.action, row === null ? '팔기' : `${row.price}골드에 팔기`, s, row !== null ? 'primary' : 'normal');
-    drawButton(ctx, M.extra, '보물 전부 팔기', s);
+    button(ctx, M.action, row === null ? '팔기' : `${row.price}골드에 팔기`, { s, kind: row !== null ? 'primary' : 'normal', disabled: row === null });
+    button(ctx, M.extra, '보물 전부 팔기', { s });
   }
 
   drawQuestPanel(ctx, M, state, ui, info, now);
-  if (now < ui.messageUntil) drawToast(ctx, w, L.top, ui.message);
   drawFx(ctx, w, h, fx, now, s);
-}
-
-function drawModeTab(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: boolean, s: number): void {
-  box(ctx, r, on ? '#2a2440' : 'rgba(20,18,30,0.9)', on ? '#ffd24a' : 'rgba(255,255,255,0.15)', on ? 2 : 1);
-  text(ctx, label, r.x + r.w / 2, r.y + r.h / 2, 14 * s, on ? '#ffe9a8' : '#cfcbe0', 'center', true, 'middle');
 }
 
 /** 오른쪽: 상인 소개 · 우호도와 혜택 · 지금 의뢰와 진행 · 완료 버튼 */
@@ -482,65 +507,52 @@ function drawQuestPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: Ga
   const id = ui.merchant;
   const def = MERCHANTS[id];
   const st = info.merchants[id];
-  box(ctx, r, 'rgba(14,12,22,0.95)', def.color, 1.5);
-  const x = r.x + 10;
-  const maxW = r.w - 20;
-  let y = r.y + 10;
-  // 상인 얼굴 칸 + 이름
+  panel(ctx, r, { accent: def.color });
+  const x = r.x + 12;
+  const maxW = r.w - 24;
+  let y = r.y + 12;
   const fs = UI.compact ? 52 : 64 * s;
   drawNpcFace(ctx, { x, y, w: fs, h: fs }, id, now);
-  text(ctx, fitText(ctx, def.name, maxW - fs - 10, 14 * s, true), x + fs + 10, y + 4, 14 * s, def.color, 'left', true);
-  text(ctx, def.title, x + fs + 10, y + 4 + 20 * s, 12 * s, '#cfcbe0');
+  txt(ctx, fit(ctx, def.name, maxW - fs - 10, 15 * s, true, true), x + fs + 10, y + 4, 15 * s, def.color, { bold: true, title: true });
+  txt(ctx, def.title, x + fs + 10, y + 6 + 20 * s, 12 * s, T.textDim);
   y += fs + 8;
-  for (const ln of wrapText(ctx, `“${def.greeting}”`, maxW, 11 * s).slice(0, 3)) {
-    text(ctx, ln, x, y, 11 * s, '#a9a6c2');
+  for (const ln of wrap(ctx, `“${def.greeting}”`, maxW, 11 * s).slice(0, 3)) {
+    txt(ctx, ln, x, y, 11 * s, T.textSub);
     y += 15 * s;
   }
   y += 6 * s;
   const lv = affinityLevel(st.affinity);
   const nx = nextLevelAt(st.affinity);
-  text(ctx, `우호도 Lv${lv} · ${levelPerk(id, st.affinity)}`, x, y, 12 * s, '#ffe9a8', 'left', true);
+  txt(ctx, fit(ctx, `우호도 Lv${lv} · ${levelPerk(id, st.affinity)}`, maxW, 12 * s, true), x, y, 12 * s, T.goldHi, { bold: true });
   y += 18 * s;
-  text(ctx, nx === null ? `우호도 ${st.affinity} (최고 레벨)` : `우호도 ${st.affinity} / ${nx} (다음 레벨)`, x, y, 11 * s, '#cfcbe0');
-  y += 22 * s;
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x + maxW, y);
-  ctx.stroke();
-  y += 8 * s;
+  txt(ctx, nx === null ? `우호도 ${st.affinity} (최고 레벨)` : `우호도 ${st.affinity} / ${nx} (다음 레벨)`, x, y, 11 * s, T.textSub);
+  y += 20 * s;
+  divider(ctx, x, y, maxW, def.color);
+  y += 10 * s;
   const q = currentQuest(id, st);
   if (q === null) {
-    text(ctx, '모든 의뢰를 마쳤다', x, y, 13 * s, '#6fe08a', 'left', true);
-    text(ctx, '새 의뢰와 이야기는 추후 추가된다', x, y + 20 * s, 11 * s, '#8d89a5');
-    drawButton(ctx, M.questBtn, '의뢰 없음', s);
+    txt(ctx, '모든 의뢰를 마쳤다', x, y, 13 * s, T.ok, { bold: true });
+    txt(ctx, '새 의뢰와 이야기는 추후 추가된다', x, y + 20 * s, 11 * s, T.textDim);
+    button(ctx, M.questBtn, '의뢰 없음', { s, disabled: true });
     return;
   }
-  text(ctx, `의뢰 ${st.questIdx + 1}/${def.quests.length}`, x, y, 11 * s, '#9d99b5');
+  txt(ctx, `의뢰 ${st.questIdx + 1}/${def.quests.length}`, x, y, 11 * s, T.textDim);
   y += 16 * s;
-  for (const ln of wrapText(ctx, questText(q), maxW, 13 * s).slice(0, 2)) {
-    text(ctx, ln, x, y, 13 * s, '#f0e8ff', 'left', true);
+  for (const ln of wrap(ctx, questText(q), maxW, 13 * s, true).slice(0, 2)) {
+    txt(ctx, ln, x, y, 13 * s, T.text, { bold: true });
     y += 18 * s;
   }
   const have = q.kind === 'fetch' ? fetchHave(stashItems(state), q) : st.progress;
   const done = questDone(st, q, stashItems(state));
-  text(ctx, q.kind === 'fetch' ? `창고에 ${Math.min(have, q.count)}/${q.count}개` : `처치 ${have}/${q.count}`, x, y + 2 * s, 12 * s, done ? '#6fe08a' : '#cfcbe0');
-  y += 20 * s;
-  text(ctx, `보상: 우호도 +${q.affinity} · ${q.gold}골드`, x, y, 11 * s, '#ffd24a');
+  txt(ctx, q.kind === 'fetch' ? `창고에 ${Math.min(have, q.count)}/${q.count}개` : `처치 ${have}/${q.count}`, x, y + 2 * s, 12 * s, done ? T.ok : T.textSub, { bold: done });
+  y += 18 * s;
+  meter(ctx, x, y, maxW, 5 * s, Math.min(1, have / Math.max(1, q.count)), done ? '#7fc05a' : T.bronze, `quest.${id}`);
+  y += 12 * s;
+  txt(ctx, `보상: 우호도 +${q.affinity} · ${q.gold}골드`, x, y, 11 * s, T.goldHi);
   y += 16 * s;
   const hint = q.kind === 'kill' ? '처치 수는 탈출에 성공해야 반영된다' : '창고에 있는 물건을 낸다 (등급 무관)';
-  if (y + 14 * s < M.questBtn.y - 4) text(ctx, fitText(ctx, hint, maxW, 10 * s), x, y, 10 * s, '#8d89a5');
-  drawButton(ctx, M.questBtn, done ? (q.kind === 'fetch' ? '물건 내기 · 의뢰 완료' : '보고 · 의뢰 완료') : '아직 끝나지 않았다', s, done ? 'primary' : 'normal');
-}
-
-/** 작은 알림 (탭 줄 바로 아래 가운데) */
-function drawToast(ctx: CanvasRenderingContext2D, w: number, top: number, message: string): void {
-  const msg = fitText(ctx, message, w - 60, 14, true);
-  ctx.font = `bold ${fontPx(14)}px ${FONT}`;
-  const tw = ctx.measureText(msg).width + 28;
-  const r = { x: (w - tw) / 2, y: top + 4, w: tw, h: 32 };
-  box(ctx, r, 'rgba(20,18,30,0.96)', 'rgba(255,210,74,0.6)', 1.5);
-  text(ctx, msg, w / 2, r.y + r.h / 2, 14, '#ffe9a8', 'center', true, 'middle');
+  if (y + 14 * s < M.questBtn.y - 4) txt(ctx, fit(ctx, hint, maxW, 10 * s), x, y, 10 * s, T.textFaint);
+  button(ctx, M.questBtn, done ? (q.kind === 'fetch' ? '물건 내기 · 의뢰 완료' : '보고 · 의뢰 완료') : '아직 끝나지 않았다', { s, kind: done ? 'primary' : 'normal', disabled: !done });
 }
 
 export type MerchHit =
@@ -577,38 +589,4 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
 export function merchFxPoint(w: number, h: number): { x: number; y: number; s: number } {
   const M = merchLayout(w, h);
   return { x: M.action.x + M.action.w / 2, y: M.action.y, s: M.s };
-}
-
-// ---- 소셜 탭 (자리만) ------------------------------------------------------------
-
-const SOCIAL_PANELS: readonly { title: string; lines: readonly string[]; button: string }[] = [
-  { title: '친구', lines: ['친구 코드로 추가하고 접속 상태를 본다', '친구의 창고·장비 구경 (예정)'], button: '친구 추가' },
-  { title: '파티', lines: ['친구와 파티를 꾸려 같은 던전에 들어간다', '파티원끼리 탈출구·지도 공유 (예정)'], button: '파티 만들기' },
-  { title: '채팅', lines: ['로비 전체 채팅 · 파티 채팅 · 귓속말', '거래 제안 (예정)'], button: '채팅 열기' },
-  { title: '결투장', lines: ['1:1 결투 (비동기 고스트부터)', '체급 리그와 명예 보상 (기획서 8장)'], button: '결투 신청' },
-];
-
-export function drawSocialTab(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const L = lobbyLayout(w, h);
-  const s = UI.compact ? 1 : L.s;
-  const pad = UI.compact ? 8 : 16 * s;
-  const top = L.top + (UI.compact ? 30 : 46 * s);
-  text(ctx, '소셜 · 준비 중 (1:1 거래와 경매장은 거래 탭에서)', w / 2, L.top + (UI.compact ? 8 : 14 * s), 15 * s, '#f0e8ff', 'center', true);
-  const cw = (w - pad * 3) / 2;
-  const ch = (h - top - pad * 2) / 2;
-  SOCIAL_PANELS.forEach((p, i) => {
-    const r = { x: pad + (i % 2) * (cw + pad), y: top + Math.floor(i / 2) * (ch + pad), w: cw, h: ch };
-    box(ctx, r, 'rgba(16,14,24,0.95)', 'rgba(255,255,255,0.15)');
-    text(ctx, p.title, r.x + 12, r.y + 10, 16 * s, '#f0e8ff', 'left', true);
-    text(ctx, '준비 중', r.x + r.w - 12, r.y + 12, 11 * s, '#ff9a4a', 'right', true);
-    p.lines.forEach((ln, k) => text(ctx, fitText(ctx, ln, r.w - 24, 12 * s), r.x + 12, r.y + 38 * s + k * 18 * s, 12 * s, '#a9a6c2'));
-    const bh = UI.compact ? MIN_TOUCH : 34 * s;
-    const b = { x: r.x + 12, y: r.y + r.h - 10 - bh, w: Math.min(160, r.w - 24), h: bh };
-    if (b.y > r.y + 38 * s + p.lines.length * 18 * s) {
-      ctx.save();
-      ctx.globalAlpha = 0.4;
-      drawButton(ctx, b, p.button, s);
-      ctx.restore();
-    }
-  });
 }

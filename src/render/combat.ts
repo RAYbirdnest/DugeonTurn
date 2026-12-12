@@ -1,14 +1,16 @@
 // 전투 화면 (임시 그림). 배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다.
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
+import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs } from '../judge';
 import { GAUGE_MAX, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
-import { CLASSES, MONSTERS, WEAPONS, type CheckType, type Grade } from '../sim/data';
+import { CLASSES, WEAPONS, type CheckType, type Grade } from '../sim/data';
 import { bagCount } from '../sim/inventory';
 import type { CombatFx, Encounter, GameState, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
+import { meter, pressFx, roundRect } from './theme';
 
 export interface Popup {
   text: string;
@@ -67,7 +69,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawTopBar(ctx, L, state, enc);
   // 페이즈와 붕괴 시간은 전투 중에도 항상 보인다
   const pad = 12 * L.s;
-  drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
+  if (state.rival === null) drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
   drawDistance(ctx, L, state, enc);
   // 맞으면 내 초상화가 흔들린다
   const heroAge = lastHeroHit === null ? 9999 : now - lastHeroHit.born;
@@ -110,19 +112,28 @@ function text(
   ctx.fillText(str, x, y);
 }
 
-function panel(ctx: CanvasRenderingContext2D, r: Rect, alpha = 0.6, border = 'rgba(255,255,255,0.12)'): void {
-  ctx.fillStyle = `rgba(10,9,16,${alpha})`;
-  ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.strokeStyle = border;
+function panel(ctx: CanvasRenderingContext2D, r: Rect, alpha = 0.6, border = 'rgba(168,131,76,0.45)'): void {
+  ctx.save();
+  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
+  g.addColorStop(0, `rgba(40,32,24,${alpha})`);
+  g.addColorStop(1, `rgba(14,11,8,${alpha})`);
+  ctx.fillStyle = g;
+  roundRect(ctx, r.x, r.y, r.w, r.h, 4);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+  roundRect(ctx, r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1, 4);
+  ctx.stroke();
+  ctx.strokeStyle = border;
+  roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,226,170,0.08)';
+  ctx.fillRect(r.x + 4, r.y + 1, r.w - 8, 1);
+  ctx.restore();
 }
 
-function bar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, ratio: number, color: string): void {
-  ctx.fillStyle = 'rgba(0,0,0,0.6)';
-  ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = color;
-  ctx.fillRect(x, y, w * Math.max(0, Math.min(1, ratio)), h);
+function bar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, ratio: number, color: string, key?: string): void {
+  meter(ctx, x, y, w, h, ratio, color, key);
 }
 
 function cdOverlay(ctx: CanvasRenderingContext2D, r: Rect, ratio: number): void {
@@ -146,8 +157,8 @@ function ring(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, co
 
 function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const g = ctx.createRadialGradient(w / 2, h * 0.45, h * 0.05, w / 2, h * 0.45, Math.max(w, h) * 0.75);
-  g.addColorStop(0, '#2e2a3f');
-  g.addColorStop(1, '#09080d');
+  g.addColorStop(0, '#3a2a1c');
+  g.addColorStop(1, '#080605');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
   // 바닥과 기둥 (임시 배경)
@@ -214,11 +225,11 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
   followers.slice(0, 4).forEach((m, i) => {
     const side = i % 2 === 0 ? -1 : 1;
     const k = Math.floor(i / 2) + 1;
-    const def = MONSTERS[m.kind];
+    const def = defOf(state, m);
     drawFigure(ctx, g.cx + side * k * g.size * 0.5, g.ground - h * 0.04, g.size * 0.55, def.color, def.glyph, true, m.castingCheckId !== -1);
   });
   const leader = state.monsters[enc.leaderId];
-  const def = MONSTERS[leader.kind];
+  const def = defOf(state, leader);
   drawFigure(ctx, g.cx, g.ground, g.size, def.color, def.glyph, false, leader.castingCheckId !== -1);
   if (hitAge < 160) {
     // 흰 번쩍임
@@ -256,12 +267,12 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const s = L.s;
   panel(ctx, r, 0.65);
   const leader = state.monsters[enc.leaderId];
-  const def = MONSTERS[leader.kind];
+  const def = defOf(state, leader);
   const members: Monster[] = [leader, ...enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive)];
   const tail = members.length > 1 ? `  ·  무리 ${members.length}마리` : '';
-  text(ctx, `${def.name}${tail}`, r.x + 10 * s, r.y + 6 * s, 15 * s, '#f0e8ff', 'left', true);
+  text(ctx, `${def.name}${tail}`, r.x + 10 * s, r.y + 6 * s, 15 * s, '#ece0c2', 'left', true);
   // 상대 특징은 한 줄로만 (사거리 · 방어 숙련도)
-  text(ctx, `사거리 ${def.minRange}~${def.maxRange} · 방어 ${effectiveGuard(state, leader)}%`, r.x + r.w - 10 * s, r.y + 8 * s, 11 * s, '#a9a6c2', 'right');
+  text(ctx, `사거리 ${def.minRange}~${def.maxRange} · 방어 ${effectiveGuard(state, leader)}%`, r.x + r.w - 10 * s, r.y + 8 * s, 11 * s, '#a89a7c', 'right');
   // 몹 수만큼 칸을 나눈 체력 바 (칸 폭은 각자의 최대 체력 비례)
   const bx = r.x + 10 * s;
   const bw = r.w - 20 * s;
@@ -271,14 +282,14 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   let x = bx;
   for (const m of members) {
     const segW = (bw * m.maxHp) / total;
-    bar(ctx, x, by, Math.max(1, segW - 3 * s), bh, m.hp / m.maxHp, m === leader ? '#e05555' : '#8f3c3c');
+    bar(ctx, x, by, Math.max(1, segW - 3 * s), bh, m.hp / m.maxHp, m === leader ? '#d84a3a' : '#8f3c3c', `combat.mon.${m.id}`);
     x += segW;
   }
   const half = (bw - 10 * s) / 2;
   const ly = r.y + 45 * s;
   text(ctx, '체간', bx, ly - 1 * s, 10 * s, '#cbbf8a');
   bar(ctx, bx + 30 * s, ly, half - 30 * s, 7 * s, leader.poise / leader.maxPoise, leader.groggy > 0 ? '#ffd24a' : '#c9a640');
-  text(ctx, '행동', bx + half + 10 * s, ly - 1 * s, 10 * s, '#a9a6c2');
+  text(ctx, '행동', bx + half + 10 * s, ly - 1 * s, 10 * s, '#a89a7c');
   bar(ctx, bx + half + 40 * s, ly, half - 30 * s, 7 * s, leader.combatGauge / GAUGE_MAX, '#8b84c9');
 }
 
@@ -286,14 +297,14 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const r = L.distance;
   const s = L.s;
   const w = currentWeapon(state.hero);
-  text(ctx, `거리 ${enc.distance}  ·  ${w.name} 사거리 ${w.minRange}~${w.maxRange}`, r.x + r.w / 2, r.y - 18 * s, 12 * s, '#e8e6f2', 'center');
+  text(ctx, `거리 ${enc.distance}  ·  ${w.name} 사거리 ${w.minRange}~${w.maxRange}`, r.x + r.w / 2, r.y - 18 * s, 12 * s, '#e3d6b6', 'center');
   const cw = r.w / 3;
   for (let i = 0; i < 3; i++) {
     const on = enc.distance === i + 1;
     const inRange = i + 1 >= w.minRange && i + 1 <= w.maxRange;
     ctx.fillStyle = on ? '#ffd24a' : inRange ? 'rgba(90,160,255,0.25)' : 'rgba(255,255,255,0.08)';
     ctx.fillRect(r.x + i * cw + 2 * s, r.y, cw - 4 * s, r.h);
-    text(ctx, DIST_LABEL[i], r.x + i * cw + cw / 2, r.y + r.h / 2, 13 * s, on ? '#1a1520' : '#cfcbe0', 'center', on, 'middle');
+    text(ctx, DIST_LABEL[i], r.x + i * cw + cw / 2, r.y + r.h / 2, 13 * s, on ? '#1a120c' : '#c9bb98', 'center', on, 'middle');
   }
 }
 
@@ -317,7 +328,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const hpRatio = h.hp / Math.max(1, h.maxHp);
   const hpColor = hpRatio > 0.6 ? '#4fbf6f' : hpRatio > 0.3 ? '#e0b040' : '#e04a4a';
   text(ctx, `${h.hp}`, x, r.y + pad, 22 * s, hpColor, 'left', true);
-  bar(ctx, x, r.y + r.h * 0.48, bw, 12 * s, hpRatio, hpColor);
+  bar(ctx, x, r.y + r.h * 0.48, bw, 12 * s, hpRatio, hpColor, 'combat.hero.hp');
   bar(ctx, x, r.y + r.h * 0.48 + 18 * s, bw, 8 * s, h.combatGauge / GAUGE_MAX, ready ? '#ffd24a' : '#5aa0ff');
 }
 
@@ -353,15 +364,16 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     }
     ctx.save();
     if (!a.ok) ctx.globalAlpha = 0.45;
-    text(ctx, ACTION_TAG[i], r.x + 5 * s, r.y + 4 * s, 9 * s, usable ? '#ffe9a8' : '#9d99b5');
+    text(ctx, ACTION_TAG[i], r.x + 5 * s, r.y + 4 * s, 9 * s, usable ? '#ffe9a8' : '#978a6f');
     const parts = a.label.split(' ');
     const fs = (UI.compact ? 13 : 12) * s;
-    parts.forEach((p, k) => text(ctx, p, r.x + r.w / 2, r.y + r.h * 0.3 + k * (fs + 2), fs, '#f0e8ff', 'center', true));
-    text(ctx, a.note, r.x + r.w / 2, r.y + r.h - 14 * s, 9 * s, a.ok ? '#a9a6c2' : '#ff9a9a', 'center');
+    parts.forEach((p, k) => text(ctx, p, r.x + r.w / 2, r.y + r.h * 0.3 + k * (fs + 2), fs, '#ece0c2', 'center', true));
+    text(ctx, a.note, r.x + r.w / 2, r.y + r.h - 14 * s, 9 * s, a.ok ? '#a89a7c' : '#ff9a9a', 'center');
     ctx.restore();
     const cd = cds[act];
     if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);
-    if (!UI.touch) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 4 * s, 9 * s, '#8d89a5', 'right');
+    pressFx(ctx, r);
+    if (!UI.touch) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 4 * s, 9 * s, '#978a6f', 'right');
     // 눌림 효과
     if (view.pressed !== null && view.pressed.index === i) {
       const age = view.realMs - view.pressed.at;
@@ -391,31 +403,35 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     ctx.strokeRect(L.swap.x - 2, L.swap.y - 2, L.swap.w + 4, L.swap.h + 4);
     ctx.restore();
   }
-  text(ctx, '⇄ 스왑', L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.16, (UI.compact ? 18 : 15) * s, '#f0e8ff', 'center', true);
-  text(ctx, `${cur.name} → ${other.name}`, L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.56, 11 * s, '#cfcbe0', 'center');
-  if (!UI.touch) text(ctx, 'E', L.swap.x + L.swap.w - 6 * s, L.swap.y + L.swap.h - 14 * s, 10 * s, '#8d89a5', 'right');
+  text(ctx, '⇄ 스왑', L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.16, (UI.compact ? 18 : 15) * s, '#ece0c2', 'center', true);
+  text(ctx, `${cur.name} → ${other.name}`, L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.56, 11 * s, '#c9bb98', 'center');
+  if (!UI.touch) text(ctx, 'E', L.swap.x + L.swap.w - 6 * s, L.swap.y + L.swap.h - 14 * s, 10 * s, '#978a6f', 'right');
   cdOverlay(ctx, L.swap, h.swapCd / 20);
+  pressFx(ctx, L.swap);
 
   // 소모품
   const itemBtn = (r: Rect, label: string, count: number, key: string): void => {
     panel(ctx, r, 0.75);
     ctx.save();
     if (count <= 0) ctx.globalAlpha = 0.35;
-    text(ctx, label, r.x + r.w / 2, r.y + r.h * 0.17, 13 * s, '#f0e8ff', 'center', true);
-    text(ctx, `×${count}`, r.x + r.w / 2, r.y + r.h * 0.52, 14 * s, '#cfcbe0', 'center');
+    text(ctx, label, r.x + r.w / 2, r.y + r.h * 0.17, 13 * s, '#ece0c2', 'center', true);
+    text(ctx, `×${count}`, r.x + r.w / 2, r.y + r.h * 0.52, 14 * s, '#c9bb98', 'center');
     ctx.restore();
-    if (!UI.touch) text(ctx, key, r.x + r.w - 6 * s, r.y + r.h - 14 * s, 10 * s, '#8d89a5', 'right');
+    if (!UI.touch) text(ctx, key, r.x + r.w - 6 * s, r.y + r.h - 14 * s, 10 * s, '#978a6f', 'right');
     cdOverlay(ctx, r, h.itemCd / 10);
+    pressFx(ctx, r);
   };
   itemBtn(L.axe, '손도끼', bagCount(state, 'axe'), '2');
   itemBtn(L.potion, '물약', bagCount(state, 'potion'), '1');
 
   // 후퇴
-  panel(ctx, L.retreat, 0.75, 'rgba(255,120,120,0.4)');
-  text(ctx, '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.15, 16 * s, '#ffd0d0', 'center', true);
-  text(ctx, `성공 ${retreatChance(state, enc)}%`, L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.52, 12 * s, '#cfcbe0', 'center');
-  if (!UI.touch) text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#8d89a5', 'right');
+  panel(ctx, L.retreat, 0.75, 'rgba(224,98,74,0.6)');
+  const duel = state.rival !== null;
+  text(ctx, duel ? '항복' : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.15, 16 * s, '#ffd0d0', 'center', true);
+  text(ctx, duel ? '결투 포기' : `성공 ${retreatChance(state, enc)}%`, L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.52, 12 * s, '#c9bb98', 'center');
+  if (!UI.touch) text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#978a6f', 'right');
   cdOverlay(ctx, L.retreat, h.retreatCd / 50);
+  pressFx(ctx, L.retreat);
 }
 
 // ---- 스킬체크 ---------------------------------------------------------------
@@ -496,9 +512,9 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
             : `지원 공격 · 터치${key('Space')}`;
   // 위쪽 체력 막대와 겹치지 않게 그 아래로 내린다
   text(ctx, label, cx, Math.max(L.topBar.y + L.topBar.h + 8 * s, cy - R0 * 3.6), 18 * s, color, 'center', true);
-  text(ctx, c.name, cx, cy + R0 + (c.type === 'multi' ? 38 : 14) * s, 13 * s, '#e8e6f2', 'center');
+  text(ctx, c.name, cx, cy + R0 + (c.type === 'multi' ? 38 : 14) * s, 13 * s, '#e3d6b6', 'center');
   const waiting = enc.checks.filter((x) => x.grade === null).length - 1;
-  if (waiting > 0) text(ctx, `대기 ${waiting}`, cx + R0 * 1.4, cy - R0, 12 * s, '#cfcbe0', 'left');
+  if (waiting > 0) text(ctx, `대기 ${waiting}`, cx + R0 * 1.4, cy - R0, 12 * s, '#c9bb98', 'left');
 }
 
 function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, enc: Encounter, view: CombatView): void {
@@ -603,7 +619,7 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
       ei++;
       const pop = age < 120 ? 1.4 - (age / 120) * 0.4 : 1;
       const big = f.kind === 'crit';
-      const color = big ? '#ffb347' : f.kind === 'blocked' ? '#a9a6c2' : '#ffffff';
+      const color = big ? '#ffb347' : f.kind === 'blocked' ? '#a89a7c' : '#ffffff';
       outlinedText(ctx, `${f.amount}${big ? '!' : ''}`, x, headY - rise, (big ? 34 : 26) * s * pop, color);
       if (f.kind !== 'hit') outlinedText(ctx, big ? '치명타' : '막힘', x, headY - rise + 24 * s, 13 * s, color);
     } else {

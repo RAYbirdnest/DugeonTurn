@@ -20,10 +20,10 @@ export function askText(opts: AskOptions): Promise<string | null> {
     wrap.style.cssText =
       'position:fixed;inset:0;z-index:20;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;user-select:auto;-webkit-user-select:auto;touch-action:auto';
     const box = document.createElement('div');
-    box.style.cssText = 'background:#16121e;border:2px solid #ffd24a;padding:18px;min-width:min(340px,88vw);color:#f0e8ff;display:flex;flex-direction:column;gap:12px';
+    box.style.cssText = 'background:linear-gradient(#2a2219,#15110d);border:1.5px solid #c9a052;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:18px;min-width:min(340px,88vw);color:#ece0c2;display:flex;flex-direction:column;gap:12px';
     const title = document.createElement('div');
     title.textContent = opts.title;
-    title.style.cssText = 'font-weight:700;font-size:16px';
+    title.style.cssText = 'font-weight:700;font-size:17px;color:#f6dc96;font-family:"Gowun Batang","Batang",serif';
     const input = document.createElement('input');
     input.type = 'text';
     if (opts.numeric === true) {
@@ -33,13 +33,13 @@ export function askText(opts: AskOptions): Promise<string | null> {
     input.placeholder = opts.placeholder ?? '';
     input.value = opts.initial ?? '';
     if (opts.maxLength !== undefined) input.maxLength = opts.maxLength;
-    input.style.cssText = 'font-size:18px;padding:10px;background:#0b0a12;color:#fff;border:1px solid #555;outline:none';
+    input.style.cssText = 'font-size:18px;padding:10px;background:#0d0b09;color:#f6e9c8;border:1px solid #6b5337;border-radius:4px;outline:none';
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end';
     const mk = (label: string, primary: boolean): HTMLButtonElement => {
       const b = document.createElement('button');
       b.textContent = label;
-      b.style.cssText = `min-width:96px;min-height:44px;font-size:15px;font-weight:700;background:#1c1828;color:${primary ? '#ffe9a8' : '#cfcbe0'};border:1.5px solid ${primary ? '#ffd24a' : '#555'}`;
+      b.style.cssText = `min-width:96px;min-height:44px;font-size:15px;font-weight:700;background:${primary ? 'linear-gradient(#7d5c22,#3e2c0f)' : 'linear-gradient(#3b3125,#221b14)'};color:${primary ? '#fff1c8' : '#ecdfbe'};border:1.2px solid ${primary ? '#c9a052' : '#6b5337'};border-radius:5px`;
       return b;
     };
     const cancel = mk('취소', false);

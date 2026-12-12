@@ -1,5 +1,5 @@
 import { ENCOUNTER_RANGE, GAUGE_MAX, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_WALL } from './constants';
-import { CLASSES, SKILL_IDS, type ClassId, type ItemId, type SkillId } from './data';
+import { CLASSES, SKILL_IDS, type ClassId, type ItemId, type MonsterDef, type SkillId } from './data';
 import { startEncounter, stepCombat, tickHeroCooldowns, trySwap, useItem } from './combat';
 import { generateDungeon } from './dungeon';
 import {
@@ -56,6 +56,7 @@ export function createGame(opts: GameOptions): GameState {
   const startRoom = layout.roomOf[layout.start.y * layout.width + layout.start.x];
   const state: GameState = {
     seed: opts.seed,
+    rival: null,
     tick: 0,
     width: layout.width,
     height: layout.height,
@@ -163,6 +164,62 @@ function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>
 }
 
 /** 로비: 인벤토리 정리 명령 (시간이 흐르지 않고 입력 로그에도 들어가지 않는다) */
+/**
+ * 결투장: 상대 장비로 만든 고스트와 바로 붙는다 (거리 1, 대치).
+ * 내 장비로 싸우고 소모품은 없다. 페이즈·붕괴·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
+ */
+export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef }): GameState {
+  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout });
+  state.phase = 'explore';
+  state.containers = [];
+  state.stashLeft = [];
+  state.bag = [];
+  state.pocket = [];
+  state.exits = [];
+  state.nextExitTick = -1;
+  state.phaseLengths = [1_000_000_000];
+  state.phaseEndTick = 1_000_000_000;
+  state.rival = opts.rival;
+  const h = state.hero;
+  h.hp = h.maxHp;
+  let spot: { x: number; y: number } = { x: h.x, y: h.y };
+  for (const [dx, dy] of Object.values(DIRS)) {
+    const x = h.x + dx;
+    const y = h.y + dy;
+    if (x >= 0 && y >= 0 && x < state.width && y < state.height && state.tiles[y * state.width + x] !== TILE_WALL) {
+      spot = { x, y };
+      break;
+    }
+  }
+  const def = opts.rival;
+  const m: Monster = {
+    id: 0,
+    kind: 'rival',
+    x: spot.x,
+    y: spot.y,
+    roomId: state.roomOf[spot.y * state.width + spot.x],
+    active: true,
+    alive: true,
+    seen: true,
+    hp: def.hp,
+    maxHp: def.hp,
+    poise: def.poise,
+    maxPoise: def.poise,
+    groggy: 0,
+    moveGauge: 0,
+    combatGauge: 0,
+    stun: 0,
+    regroup: 0,
+    skillCds: def.skills.map(() => 0),
+    castingCheckId: -1,
+    backstepCd: 0,
+  };
+  state.monsters = [m];
+  startEncounter(state, m, 1, false);
+  state.events.length = 0;
+  return state;
+}
+
 export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) !== 'lobby') return;
   state.events.length = 0;

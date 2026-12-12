@@ -21,13 +21,129 @@ service cloud.firestore {
         && (request.method == 'get' || request.resource.data.keys().hasOnly(['profile', 'updatedAt']));
     }
 
-    // 공개 정보: 이름과 거래 코드 (로그인한 사람은 누구나 읽기, 쓰기는 본인만)
+    // 공개 정보: 이름·거래 코드·접속 신호·결투 카드 (로그인한 사람은 누구나 읽기, 쓰기는 본인만)
+    // chatAt은 채팅을 보낼 때 같은 묶음 쓰기로 지금 시각으로만 바꿀 수 있다 (도배 제한에 쓴다)
     match /players/{uid} {
       allow read: if signedIn();
       allow write: if signedIn() && me() == uid
-        && request.resource.data.keys().hasOnly(['name', 'code', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['name', 'code', 'updatedAt', 'seen', 'chatAt', 'duel', 'duelAt'])
         && request.resource.data.name is string && request.resource.data.name.size() <= 24
-        && request.resource.data.code is string && request.resource.data.code.size() == 6;
+        && request.resource.data.code is string && request.resource.data.code.size() == 6
+        && (!('chatAt' in request.resource.data)
+            || (resource != null && 'chatAt' in resource.data && request.resource.data.chatAt == resource.data.chatAt)
+            || request.resource.data.chatAt == request.time)
+        && (!('duel' in request.resource.data)
+            || (request.resource.data.duel is map
+                && request.resource.data.duel.keys().hasOnly(['classId', 'loadout', 'rating', 'wins', 'losses'])
+                && request.resource.data.duel.loadout is map
+                && request.resource.data.duel.loadout.size() <= 11));
+    }
+
+    // 채팅 도배 제한: 이번 쓰기에서 chatAt을 지금 시각으로 바꾸고, 직전 채팅이 2초보다 오래됐어야 한다
+    function chatAllowed() {
+      return getAfter(/databases/$(database)/documents/players/$(me())).data.chatAt == request.time
+        && get(/databases/$(database)/documents/players/$(me())).data.get('chatAt', timestamp.value(0)) < request.time - duration.value(2, 's');
+    }
+    function chatText(d) {
+      return d.text is string && d.text.size() > 0 && d.text.size() <= 120 && d.at == request.time;
+    }
+
+    // 친구: 문서 id는 두 uid를 정렬해서 이은 것. a가 신청, b만 수락, 둘 다 끊을 수 있다
+    match /friends/{id} {
+      allow read: if signedIn() && (resource == null || me() == resource.data.a || me() == resource.data.b);
+      allow create: if signedIn()
+        && request.resource.data.a == me() && request.resource.data.b != me()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['a', 'b', 'aName', 'bName', 'status', 'at'])
+        && (id == request.resource.data.a + '_' + request.resource.data.b || id == request.resource.data.b + '_' + request.resource.data.a);
+      allow update: if signedIn() && me() == resource.data.b
+        && resource.data.status == 'pending' && request.resource.data.status == 'accepted'
+        && changed().hasOnly(['status', 'at']);
+      allow delete: if signedIn() && (me() == resource.data.a || me() == resource.data.b);
+    }
+
+    // 전체 채팅: 누구나 읽고, 자기 이름으로만 쓴다. 고치거나 지우지 못한다
+    match /chat/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at'])
+        && request.resource.data.uid == me()
+        && request.resource.data.name is string && request.resource.data.name.size() <= 24
+        && chatText(request.resource.data) && chatAllowed();
+      allow update, delete: if false;
+    }
+
+    // 귓속말 받은 편지함: 주인만 읽고 지운다. 보낸 사람은 상대 편지함과 자기 편지함(사본)에만 쓴다
+    match /users/{uid}/inbox/{id} {
+      allow read, delete: if signedIn() && me() == uid;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'fromName', 'to', 'toName', 'text', 'at', 'out'])
+        && request.resource.data.from == me()
+        && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 24
+        && request.resource.data.toName is string && request.resource.data.toName.size() <= 24
+        && ((me() == uid && request.resource.data.out == true)
+            || (me() != uid && request.resource.data.out == false && request.resource.data.to == uid))
+        && chatText(request.resource.data) && chatAllowed();
+      allow update: if false;
+    }
+
+    // 파티(대기실): 최대 4명. 파티장은 초대·내보내기·해산, 초대받은 사람은 들어오거나 거절, 파티원은 자기 준비만 바꾸고 나간다
+    match /parties/{id} {
+      function p() {
+        return request.resource.data;
+      }
+      function onlyMine(field) {
+        return p()[field].diff(resource.data[field]).affectedKeys().hasOnly([me()]);
+      }
+      allow read: if signedIn() && (resource == null || me() in resource.data.members || me() in resource.data.invites);
+      allow create: if signedIn()
+        && p().keys().hasOnly(['leader', 'members', 'names', 'ready', 'invites', 'at'])
+        && p().leader == me() && p().members == [me()] && p().invites.size() == 0;
+      allow update: if signedIn() && p().leader == resource.data.leader && p().members.size() + p().invites.size() <= 4 && (
+        // 파티장: 초대 목록을 바꾸고, 파티원을 내보낸다 (새로 넣지는 못한다)
+        (me() == resource.data.leader
+          && changed().hasOnly(['members', 'invites', 'names', 'ready'])
+          && me() in p().members
+          && resource.data.members.toSet().hasAll(p().members.toSet()))
+        // 초대받은 사람: 자기를 파티원에 넣고 초대 목록에서 뺀다
+        || (me() in resource.data.invites && !(me() in resource.data.members)
+          && changed().hasOnly(['members', 'invites', 'names', 'ready'])
+          && p().members.toSet() == resource.data.members.toSet().union([me()].toSet())
+          && p().invites.toSet() == resource.data.invites.toSet().difference([me()].toSet())
+          && onlyMine('names') && onlyMine('ready'))
+        // 초대 거절
+        || (me() in resource.data.invites
+          && changed().hasOnly(['invites'])
+          && p().invites.toSet() == resource.data.invites.toSet().difference([me()].toSet()))
+        // 파티원: 준비 상태를 바꾸거나 나간다
+        || (me() in resource.data.members && me() != resource.data.leader
+          && changed().hasOnly(['ready', 'members', 'names'])
+          && (p().members == resource.data.members
+              || p().members.toSet() == resource.data.members.toSet().difference([me()].toSet()))
+          && onlyMine('ready') && onlyMine('names'))
+      );
+      allow delete: if signedIn() && me() == resource.data.leader;
+
+      // 파티 채팅: 파티원만
+      match /msgs/{mid} {
+        allow read: if signedIn() && me() in get(/databases/$(database)/documents/parties/$(id)).data.members;
+        allow create: if signedIn()
+          && me() in get(/databases/$(database)/documents/parties/$(id)).data.members
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at'])
+          && request.resource.data.uid == me()
+          && request.resource.data.name is string && request.resource.data.name.size() <= 24
+          && chatText(request.resource.data) && chatAllowed();
+        allow update, delete: if false;
+      }
+    }
+
+    // 신고: 쓰기만 (읽기는 콘솔에서)
+    match /reports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['by', 'target', 'targetName', 'text', 'at'])
+        && request.resource.data.by == me()
+        && request.resource.data.text is string && request.resource.data.text.size() <= 200;
+      allow read, update, delete: if false;
     }
 
     // 경매장 매물

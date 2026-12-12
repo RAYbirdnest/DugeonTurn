@@ -1,5 +1,6 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기) + 반격·체간·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
+import { defOf } from './monsters';
 import {
   BACKSTEP_CD_TICKS,
   CHECK_GAP_TICKS,
@@ -27,7 +28,6 @@ import {
   CHECK_LABEL,
   CLASSES,
   GRADE_LABEL,
-  MONSTERS,
   SKILLS,
   SKILL_IDS,
   WEAPONS,
@@ -57,7 +57,7 @@ export function effectiveCd(h: Hero, id: SkillId): number {
 
 /** 몬스터가 내 공격을 받아칠 확률 (재주·장비 코스트로 감소) */
 export function effectiveGuard(state: GameState, m: Monster): number {
-  return Math.max(0, MONSTERS[m.kind].guardPct - state.hero.derived.guardPierce);
+  return Math.max(0, defOf(state, m).guardPct - state.hero.derived.guardPierce);
 }
 
 export interface ActionInfo {
@@ -100,7 +100,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
 export function retreatChance(state: GameState, enc: Encounter): number {
   const leader = state.monsters[enc.leaderId];
   const heroFill = state.hero.derived.moveFill;
-  const monFill = MONSTERS[leader.kind].moveFill;
+  const monFill = defOf(state, leader).moveFill;
   const chance = 40 + (enc.distance - 1) * 15 + Math.trunc(((heroFill - monFill) * 50) / monFill) + state.hero.gear.retreatPct;
   return clamp(chance, 10, 90);
 }
@@ -143,7 +143,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
   const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '원거리 선공권: 바로 행동할 수 있다' : '대치';
-  log(state, 'encounter', `조우: ${MONSTERS[leader.kind].name}${tail} · 거리 ${distance} · ${how}`);
+  log(state, 'encounter', `조우: ${defOf(state, leader).name}${tail} · 거리 ${distance} · ${how}`);
 }
 
 // ---- 전투 1틱 --------------------------------------------------------------
@@ -301,7 +301,7 @@ function heroStrike(state: GameState, enc: Encounter, target: Monster, base: num
 }
 
 function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number, poise: number, label: string, kind: CombatFx['kind'] = 'hit'): void {
-  const def = MONSTERS[m.kind];
+  const def = defOf(state, m);
   m.hp -= dmg;
   log(state, 'heroHit', `${label}: ${def.name}에게 ${dmg}`, { fx: { target: 'enemy', kind, amount: dmg, label } });
   if (m.hp <= 0) {
@@ -325,7 +325,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.alive = false;
   state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
   cancelChecks(enc, m);
-  log(state, 'kill', `${MONSTERS[m.kind].name} 처치`);
+  log(state, 'kill', `${defOf(state, m).name} 처치`);
   // 쓰러진 자리에 시체가 남는다. 전투가 끝난 뒤 걸어가서 뒤진다
   createCorpse(state, m, monsterLoot(state, m));
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
@@ -340,7 +340,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   enc.leaderId = next;
   changeDistance(enc, 1);
   state.monsters[next].combatGauge = 0;
-  log(state, 'info', `선두 교체: ${MONSTERS[state.monsters[next].kind].name} (거리 ${enc.distance})`);
+  log(state, 'info', `선두 교체: ${defOf(state, state.monsters[next]).name} (거리 ${enc.distance})`);
 }
 
 // ---- 몬스터 행동 ------------------------------------------------------------
@@ -348,14 +348,14 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
 function leaderTurn(state: GameState, enc: Encounter): void {
   const m = state.monsters[enc.leaderId];
   if (m.groggy > 0 || m.castingCheckId !== -1) return;
-  m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + MONSTERS[m.kind].combatFill);
+  m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + defOf(state, m).combatFill);
   if (m.combatGauge < GAUGE_MAX) return;
   m.combatGauge = 0;
   monsterAct(state, enc, m);
 }
 
 function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
-  const def = MONSTERS[m.kind];
+  const def = defOf(state, m);
   const d = enc.distance;
   if (enc.checks.length < CHECK_QUEUE_MAX) {
     for (let i = 0; i < def.skills.length; i++) {
@@ -395,7 +395,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
 function followersTurn(state: GameState, enc: Encounter): void {
   for (const id of enc.followerIds) {
     const m = state.monsters[id];
-    const def = MONSTERS[m.kind];
+    const def = defOf(state, m);
     if (!m.alive || m.groggy > 0 || m.castingCheckId !== -1) continue;
     m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + pct(def.combatFill, FOLLOWER_FILL_PCT));
     if (m.combatGauge < GAUGE_MAX) continue;
@@ -478,7 +478,7 @@ function joinReinforcements(state: GameState, enc: Encounter): void {
     enc.followerIds.push(m.id);
     m.combatGauge = 0;
     m.castingCheckId = -1;
-    log(state, 'reinforce', `증원 합류: ${MONSTERS[m.kind].name}`);
+    log(state, 'reinforce', `증원 합류: ${defOf(state, m).name}`);
   }
 }
 
@@ -545,7 +545,7 @@ function tryRetreat(state: GameState, enc: Encounter): void {
     log(state, 'retreat', `후퇴 성공 (${chance}%) · 상대는 ${(REGROUP_TICKS * TICK_MS) / 1000}초 동안 재정비 (다시 싸울 수 없음)`);
     return;
   }
-  const dmg = MONSTERS[state.monsters[enc.leaderId].kind].atk;
+  const dmg = defOf(state, state.monsters[enc.leaderId]).atk;
   log(state, 'retreat', `후퇴 실패 (${chance}%) · 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: '후퇴 실패' } });
   hurtHero(state, dmg);
 }

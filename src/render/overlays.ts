@@ -3,6 +3,7 @@ import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_WALL } from '../si
 import { isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
 import { FONT, fontPx, formatTicks, type Rect } from './layout';
+import { button, T } from './theme';
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false): void {
   ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
@@ -18,33 +19,44 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
   const urgent = remain <= COLLAPSE_WARN_TICKS;
   const label = isLastPhase(state) ? '완전 붕괴까지' : '붕괴까지';
   const str = `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} · ${label} ${formatTicks(remain, TICK_MS)}`;
-  ctx.fillStyle = urgent ? `rgba(120,20,20,${0.6 + 0.3 * Math.sin(realMs / 150)})` : 'rgba(0,0,0,0.6)';
+  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
+  if (urgent) {
+    const a = 0.65 + 0.25 * Math.sin(realMs / 150);
+    g.addColorStop(0, `rgba(120,24,16,${a})`);
+    g.addColorStop(1, `rgba(60,10,8,${a})`);
+  } else {
+    g.addColorStop(0, 'rgba(34,27,20,0.88)');
+    g.addColorStop(1, 'rgba(14,11,8,0.88)');
+  }
+  ctx.fillStyle = g;
   ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.strokeStyle = urgent ? '#ff5a5a' : 'rgba(255,255,255,0.15)';
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
   ctx.lineWidth = 1;
+  ctx.strokeRect(r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1);
+  ctx.strokeStyle = urgent ? '#ff6a4a' : 'rgba(168,131,76,0.7)';
   ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-  text(ctx, str, r.x + r.w / 2, r.y + (r.h - fontSize) / 2, fontSize, urgent ? '#ffd0d0' : '#f0e8ff', 'center', true);
+  text(ctx, str, r.x + r.w / 2, r.y + (r.h - fontSize) / 2, fontSize, urgent ? '#ffd6c8' : T.text, 'center', true);
 }
 
 // ---- 지도 ------------------------------------------------------------------
 
 /** 현재 위치는 정확히, 지나간 길은 탐험 기록으로, 탈출구는 대략적인 원으로만 보여준다. 게임은 멈추지 않는다 */
 export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, realMs: number): void {
-  ctx.fillStyle = 'rgba(5,4,10,0.9)';
+  ctx.fillStyle = 'rgba(8,6,4,0.93)';
   ctx.fillRect(0, 0, w, h);
   const pad = 40;
   const ts = Math.max(4, Math.floor(Math.min((w - pad * 2) / state.width, (h - pad * 2 - 60) / state.height)));
   const ox = Math.floor((w - ts * state.width) / 2);
   const oy = Math.floor((h - ts * state.height) / 2) + 20;
 
-  text(ctx, '지도  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)', w / 2, oy - 46, 15, '#f0e8ff', 'center', true);
+  text(ctx, '지도  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)', w / 2, oy - 46, 15, '#ece0c2', 'center', true);
 
   for (let y = 0; y < state.height; y++) {
     for (let x = 0; x < state.width; x++) {
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
       const wall = state.tiles[i] === TILE_WALL;
-      ctx.fillStyle = wall ? '#2a2638' : state.collapsed[i] === 1 ? '#5a1c1c' : '#5c5874';
+      ctx.fillStyle = wall ? '#2a2219' : state.collapsed[i] === 1 ? '#5a1c1c' : '#6a5a44';
       ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
     }
   }
@@ -88,21 +100,17 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.stroke();
 
   const legendY = oy + ts * state.height + 14;
-  text(ctx, '● 현재 위치   ■ 금색: 상자 · 회색: 시체   ◯ 탈출구 근처(대략)   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a9a6c2', 'center');
+  text(ctx, '● 현재 위치   ■ 금색: 상자 · 회색: 시체   ◯ 탈출구 근처(대략)   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a89a7c', 'center');
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------
 
 /** 네 모서리 꺾쇠 아이콘 (전체화면이면 안쪽으로 꺾인 모양) */
 export function drawFullscreenButton(ctx: CanvasRenderingContext2D, r: Rect, isFull: boolean): void {
-  ctx.fillStyle = 'rgba(10,9,16,0.75)';
-  ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-  const m = r.w * 0.26;
-  const l = r.w * 0.18;
-  ctx.strokeStyle = '#f0e8ff';
+  button(ctx, r, '', { kind: 'ghost' });
+  const m = r.w * 0.27;
+  const l = r.w * 0.17;
+  ctx.strokeStyle = T.goldHi;
   ctx.lineWidth = 2;
   const corners: [number, number, number, number][] = [
     [r.x + m, r.y + m, 1, 1],
@@ -122,17 +130,4 @@ export function drawFullscreenButton(ctx: CanvasRenderingContext2D, r: Rect, isF
     ctx.lineTo(ox, oy + dy * l);
     ctx.stroke();
   }
-}
-
-/** 화면 위쪽 가운데 짧은 안내 (몇 초 뒤 사라짐) */
-export function drawHint(ctx: CanvasRenderingContext2D, w: number, y: number, message: string): void {
-  ctx.font = `bold ${fontPx(14)}px ${FONT}`;
-  const tw = Math.min(w - 20, ctx.measureText(message).width + 28);
-  const r = { x: (w - tw) / 2, y, w: tw, h: 34 };
-  ctx.fillStyle = 'rgba(20,18,30,0.96)';
-  ctx.fillRect(r.x, r.y, r.w, r.h);
-  ctx.strokeStyle = 'rgba(255,210,74,0.6)';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
-  text(ctx, message, w / 2, r.y + 9, 14, '#ffe9a8', 'center', true);
 }

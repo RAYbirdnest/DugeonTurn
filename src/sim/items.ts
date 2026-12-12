@@ -330,6 +330,7 @@ export function rollChestItems(state: GameState): Item[] {
 
 /** 몬스터 시체에 남는 것. 추격자는 레어 이상 2개 + 보물 1개 */
 export function monsterLoot(state: GameState, m: Monster): Item[] {
+  if (m.kind === 'rival') return [];
   if (m.kind === 'stalker') return [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable')];
   const items: Item[] = [];
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT) items.push(rollItem(state));

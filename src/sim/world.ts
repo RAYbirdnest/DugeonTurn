@@ -1,6 +1,6 @@
 // 맵 위 몬스터 이동. 탐험 중에도, 전투 중에도(전투에 참여하지 않은 몬스터) 돌아간다.
+import { defOf } from './monsters';
 import { GAUGE_MAX, TILE_WALL } from './constants';
-import { MONSTERS } from './data';
 import type { GameState, Monster } from './types';
 import { manhattan } from './util';
 
@@ -83,7 +83,7 @@ export function stepWorldMonsters(state: GameState, exclude: ReadonlySet<number>
       m.stun--;
       continue;
     }
-    m.moveGauge = Math.min(GAUGE_MAX * 2, m.moveGauge + MONSTERS[m.kind].moveFill);
+    m.moveGauge = Math.min(GAUGE_MAX * 2, m.moveGauge + defOf(state, m).moveFill);
     if (m.moveGauge < GAUGE_MAX) continue;
     m.moveGauge -= GAUGE_MAX;
     if (manhattan(m.x, m.y, h.x, h.y) <= 1) continue;

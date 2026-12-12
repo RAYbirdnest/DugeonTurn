@@ -1,6 +1,7 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
+import { defOf } from './monsters';
 import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
-import { CLASSES, isWeaponId, MONSTERS, type ItemId } from './data';
+import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, RARITIES, rollChestItems, stackCount } from './items';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GridEntry, Item, ItemOption, Monster } from './types';
@@ -180,6 +181,68 @@ export function usedCells(entries: readonly GridEntry[]): number {
   return n;
 }
 
+// ---- 종류 (창고 보기·경매장 필터) ---------------------------------------------------
+
+export type ItemCategory = 'all' | 'weapon' | 'armor' | 'jewel' | 'consumable' | 'valuable';
+export const CATEGORIES: readonly ItemCategory[] = ['all', 'weapon', 'armor', 'jewel', 'consumable', 'valuable'];
+export const CATEGORY_LABEL: Record<ItemCategory, string> = { all: '전체', weapon: '무기', armor: '방어구', jewel: '장신구', consumable: '소모품', valuable: '보물' };
+
+export function categoryOf(it: Item): Exclude<ItemCategory, 'all'> {
+  const slot = itemBase(it).slot;
+  if (slot === 'weapon') return 'weapon';
+  if (slot === 'ring' || slot === 'neck') return 'jewel';
+  if (slot === 'valuable') return 'valuable';
+  if (slot === 'consumable') return 'consumable';
+  return 'armor';
+}
+
+export function inCategory(it: Item, cat: ItemCategory): boolean {
+  return cat === 'all' || categoryOf(it) === cat;
+}
+
+// ---- 가방 정리 ---------------------------------------------------------------
+
+/**
+ * 가방을 빈틈없이 다시 놓는다: 큰 것 → 긴 것 → 종류 순으로 왼쪽 위부터 채운다.
+ * 이 순서로 다 안 들어가면(드문 모양) 아무것도 바꾸지 않는다.
+ */
+export function tidyBag(state: GameState): boolean {
+  const order = [...state.bag].sort((a, b) => {
+    const ba = itemBase(a.item);
+    const bb = itemBase(b.item);
+    return (
+      bb.w * bb.h - ba.w * ba.h ||
+      Math.max(bb.w, bb.h) - Math.max(ba.w, ba.h) ||
+      KIND_ORDER.indexOf(ba.slot) - KIND_ORDER.indexOf(bb.slot) ||
+      RARITIES.indexOf(b.item.rarity) - RARITIES.indexOf(a.item.rarity) ||
+      a.item.id - b.item.id
+    );
+  });
+  const out: GridEntry[] = [];
+  for (const e of order) {
+    // 세로로 긴 칸을 기본으로 (가방은 가로가 넓어서 세운 것부터 채우면 틈이 적다)
+    const b = itemBase(e.item);
+    const prefer = b.w > b.h;
+    let placed = false;
+    for (const rot of b.w === b.h ? [false] : [prefer, !prefer]) {
+      const w = rot ? b.h : b.w;
+      const h = rot ? b.w : b.h;
+      for (let x = 0; x + w <= BAG_COLS && !placed; x++) {
+        for (let y = 0; y + h <= BAG_ROWS && !placed; y++) {
+          if (fitsAt(out, BAG_COLS, BAG_ROWS, x, y, w, h)) {
+            out.push({ item: e.item, x, y, rot });
+            placed = true;
+          }
+        }
+      }
+      if (placed) break;
+    }
+    if (!placed) return false;
+  }
+  state.bag = out;
+  return true;
+}
+
 // ---- 정렬 (창고) -------------------------------------------------------------
 
 export type SortMode = 'kind' | 'rarity' | 'value';
@@ -328,8 +391,8 @@ export function addStash(state: GameState, items: Item[]): void {
 /** 몬스터가 쓰러진 자리에 시체가 남는다 (가져갈 것이 있을 때만) */
 export function createCorpse(state: GameState, m: Monster, items: Item[]): void {
   if (items.length === 0) return;
-  newContainer(state, 'corpse', m.x, m.y, `${MONSTERS[m.kind].name}의 시체`, items, true);
-  log(state, 'loot', `${MONSTERS[m.kind].name}의 시체에 무언가 남아 있다`);
+  newContainer(state, 'corpse', m.x, m.y, `${defOf(state, m).name}의 시체`, items, true);
+  log(state, 'loot', `${defOf(state, m).name}의 시체에 무언가 남아 있다`);
 }
 
 /** 발밑 컨테이너를 연다. 보물상자는 이때 내용물이 정해진다 */
@@ -419,6 +482,11 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       }
       removeFromSource(state, src);
       log(state, 'loot', `획득: ${isConsumable(src.item) ? `${itemBase(src.item).name} ×${before}` : itemTitle(src.item)}`);
+      return true;
+    }
+    case 'tidy': {
+      if (state.bag.length === 0) return true;
+      log(state, 'inventory', tidyBag(state) ? '가방을 정리했다' : '이 모양으로는 더 정리할 수 없다');
       return true;
     }
     case 'stack': {

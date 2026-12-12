@@ -1,4 +1,4 @@
-import type { CheckType, ClassId, Grade, ItemId, MonsterKind, SkillId, WeaponId } from './data';
+import type { CheckType, ClassId, Grade, ItemId, MonsterDef, MonsterKind, SkillId, WeaponId } from './data';
 import type { Derived, Stats } from './stats';
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
@@ -29,6 +29,8 @@ export type Cmd =
   | { kind: 'drop'; itemId: number }
   | { kind: 'pocket'; itemId: number }
   | { kind: 'unpocket'; itemId: number }
+  /** 가방 정리: 큰 것부터 빈틈없이 다시 놓는다 (다 안 들어가면 그대로 둔다) */
+  | { kind: 'tidy' }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck';
@@ -270,6 +272,8 @@ export interface GameEvent {
 
 export interface GameState {
   seed: number;
+  /** 결투장: 상대 장비로 만든 고스트 정의 (일반 던전은 null) */
+  rival: MonsterDef | null;
   tick: number;
   width: number;
   height: number;

@@ -8,7 +8,7 @@ export type CheckType = 'swap' | 'swipe' | 'multi' | 'parry' | 'support';
 export type ClassId = 'warrior' | 'ranger';
 export type WeaponId = 'longsword' | 'roundShield' | 'shortbow' | 'shortsword';
 export type SkillId = 'crushingBlow' | 'backstepShot' | 'cleave' | 'shieldBash' | 'piercingShot' | 'doubleSlash';
-export type MonsterKind = 'goblin' | 'skeletonArcher' | 'ghoul' | 'stalker';
+export type MonsterKind = 'goblin' | 'skeletonArcher' | 'ghoul' | 'stalker' | 'rival';
 export type ItemId = 'potion' | 'axe';
 
 export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', good: 'Good', miss: 'Miss' };
@@ -240,5 +240,23 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
       { name: '연속 할퀴기', check: 'multi', castTicks: 18, damage: 24, cd: 110, minRange: 1, maxRange: 1, beats: 4 },
       { name: '그림자 휩쓸기', check: 'swipe', castTicks: 14, damage: 22, cd: 100, minRange: 1, maxRange: 3, beats: 1 },
     ],
+  },
+  // 결투장 고스트: 실제 값은 상대 장비로 만든 정의(GameState.rival)를 쓴다. 이건 자리용 기본값
+  rival: {
+    name: '고스트',
+    glyph: '혼',
+    color: '#b9a0ff',
+    hp: 120,
+    poise: 70,
+    atk: 10,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 38,
+    moveFill: 250,
+    guardPct: 15,
+    difficulty: 30,
+    supportDamage: 6,
+    traits: ['고스트'],
+    skills: [{ name: '베기', check: 'parry', castTicks: 16, damage: 18, cd: 90, minRange: 1, maxRange: 1, beats: 1 }],
   },
 };

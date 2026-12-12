@@ -18,6 +18,14 @@ export interface Profile {
   escapes: number;
   /** 상인별 우호도·의뢰 진행·입고 */
   merchants: MerchantsState;
+  /** 결투장 점수와 전적 (보상 없음, 명예용) */
+  duel: DuelRecord;
+}
+
+export interface DuelRecord {
+  rating: number;
+  wins: number;
+  losses: number;
 }
 
 const KEY = 'dungeonturn.profile.v1';
@@ -25,7 +33,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants() };
+  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 } };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -53,6 +61,17 @@ function cleanItem(v: unknown): Item | null {
   };
   if (base.slot === 'consumable') it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
   return it;
+}
+
+/** 다른 사람이 올린 장비(결투 카드)를 검사한다: 모르는 아이템·칸은 버린다 */
+export function cleanLoadout(v: unknown): Partial<Record<EquipSlot, Item>> {
+  const out: Partial<Record<EquipSlot, Item>> = {};
+  if (!isObj(v)) return out;
+  for (const slot of EQUIP_SLOTS) {
+    const it = cleanItem(v[slot]);
+    if (it !== null && ITEM_BASES[it.baseId].slot !== 'consumable') out[slot] = it;
+  }
+  return out;
 }
 
 function cleanList(v: unknown): Item[] {
@@ -99,6 +118,7 @@ function migrate(raw: unknown): Profile | null {
   }
   p.stash = compactStacks(p.stash);
   p.merchants = cleanMerchants(raw.merchants, cleanItem);
+  if (isObj(raw.duel)) p.duel = { rating: Math.min(5000, num(raw.duel.rating, 1000)), wins: num(raw.duel.wins, 0), losses: num(raw.duel.losses, 0) };
   return p;
 }
 
