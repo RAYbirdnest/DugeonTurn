@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 b57c80f (v0.23). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 20개 · 7123줄
+# neon-context-01-sim.txt · 코드 기준 커밋 61821a3 (v0.24). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 20개 · 7180줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -24,7 +24,7 @@ export const TRAIN_INFO: Record<TrainKey, TrainDef> = {
   endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '최대 스테미너와 스테미너 회복이 늘어난다' },
   strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '주는 피해가 늘어난다' },
   vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '최대 체력이 늘어난다' },
-  reflex: { name: '반사 신경', how: '판정을 Perfect·Good으로 막을 때마다', per: '판정 타이밍이 조금씩 너그러워진다' },
+  reflex: { name: '반사 신경', how: '판정을 Good 이상으로 막을 때마다', per: '판정 타이밍이 조금씩 너그러워진다' },
   search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '상자에서 물건이 하나 더 나올 확률이 오른다' },
   firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '물약 회복량이 늘어난다' },
 };
@@ -99,7 +99,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1042줄) =====
+===== FILE: src/sim/combat.ts (1053줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
@@ -116,6 +116,8 @@ import {
   ITEM_CD_TICKS,
   MAX_DISTANCE,
   REDUCTION_PCT,
+  SWAP_SUCCESS_PCT,
+  FOLLOWER_DMG_PCT,
   REINFORCE_RANGE,
   REGROUP_TICKS,
   RETREAT_CD_TICKS,
@@ -159,8 +161,11 @@ import { stepWorldMonsters } from './world';
 
 // ---- 공개 헬퍼 (UI도 사용) ----------------------------------------------------
 
+/** 지금 든 무기. 무기 옵션 '물리 공격력 +N'이 기본 피해에 더해져 있다 */
 export function currentWeapon(h: Hero): WeaponDef {
-  return WEAPONS[h.weapons[h.weaponIdx]];
+  const def = WEAPONS[h.weapons[h.weaponIdx]];
+  const atk = h.weaponIdx === 0 ? (h.gear.atkMain ?? 0) : (h.gear.atkSub ?? 0);
+  return atk > 0 ? { ...def, damage: def.damage + atk } : def;
 }
 
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
@@ -945,21 +950,27 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   if (m.castingCheckId === c.id) m.castingCheckId = -1;
   if (!m.alive) return;
   const h = state.hero;
-  // 받아쳐도 피해가 0이 되지는 않는다 (퍽 '굳건함': Miss 피해 감소)
+  // 등급별 피해 감소: Perfect 0 · Great -70% · Good -40% · Bad -20% · Miss 그대로. 스왑 대응은 Miss만 아니면 0 (퍽 '굳건함': Miss 피해 감소)
+  const cut = c.type === 'swap' && grade !== 'miss' ? SWAP_SUCCESS_PCT : REDUCTION_PCT[grade];
   const missCut = grade === 'miss' ? (h.mods?.missReducePct ?? 0) : 0;
-  const dmg = mitigate(h, pct(pct(weakened(c.damage, m.debuffs), 100 - REDUCTION_PCT[grade]), 100 - missCut));
+  // 후위(선두가 아닌) 몬스터의 공격은 피해 절반 [2026-12-13 QA]
+  const rear = c.type === 'support' || m.id !== enc.leaderId;
+  const raw = weakened(rear ? pct(c.damage, FOLLOWER_DMG_PCT) : c.damage, m.debuffs);
+  const dmg = cut >= 100 ? 0 : mitigate(h, pct(pct(raw, 100 - cut), 100 - missCut));
   const counter = grade === 'perfect' && c.type !== 'support';
-  addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'good' ? 1 : 0);
-  log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
-  takeHit(state, dmg);
-  if (!inCombat(state)) return;
-  lowHpPerks(state);
-  // 막지 못한 공격의 디버프: Miss는 그대로, Good은 절반 시간, Perfect는 없음 (받는 디버프 지속 옵션·의지로 짧아진다)
-  if (c.debuff !== undefined && grade !== 'perfect') debuffHero(state, grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
-  // 퍽 '방패 반사': 방패를 든 채 스왑 대응을 막으면 받은 피해의 일부를 되돌려 준다
+  addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'great' ? 2 : grade === 'good' ? 1 : 0);
+  log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
+  if (dmg > 0) {
+    takeHit(state, dmg);
+    if (!inCombat(state)) return;
+    lowHpPerks(state);
+  }
+  // 막지 못한 공격의 디버프: 피해를 다 막으면 없음 · Great/Good 절반 시간 · Bad/Miss 그대로 (받는 디버프 지속 옵션·의지로 짧아진다)
+  if (c.debuff !== undefined && dmg > 0) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
+  // 퍽 '방패 반사': 방패를 든 채 스왑 대응을 막으면 원래 피해의 일부를 되돌려 준다
   const reflect = h.mods?.shieldReflectPct ?? 0;
   if (reflect > 0 && c.type === 'swap' && grade !== 'miss' && currentWeapon(h).guardPct > 0 && m.alive) {
-    const back = Math.max(1, pct(pct(weakened(c.damage, m.debuffs), 100 - REDUCTION_PCT[grade]), reflect));
+    const back = Math.max(1, pct(weakened(c.damage, m.debuffs), reflect));
     damageMonster(state, enc, m, back, 0, '방패 반사');
     if (!inCombat(state)) return;
   }
@@ -1143,7 +1154,7 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
 }
 
 
-===== FILE: src/sim/constants.ts (177줄) =====
+===== FILE: src/sim/constants.ts (189줄) =====
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
 // sim 폴더는 DOM, Math.random, Date, Math.exp/pow를 쓰지 않는다 (서버 검증용으로 그대로 재사용하기 위해).
 
@@ -1207,8 +1218,15 @@ export const SUPPORT_CAST_TICKS = 10;
 /** 후위의 행동 게이지 충전 비율(%) */
 export const FOLLOWER_FILL_PCT = 50;
 
-/** 판정 등급별 피해 경감(%) */
-export const REDUCTION_PCT = { perfect: 70, good: 35, miss: 0 } as const;
+/**
+ * 판정 등급별 받는 피해 감소(%) [확정, 2026-12-13 QA]: Perfect 피해 0 · Great 70 · Good 40 · Bad 20 · Miss 0.
+ * 스왑 대응은 Miss만 아니면 피해 0 (SWAP_SUCCESS_PCT).
+ */
+export const REDUCTION_PCT = { perfect: 100, great: 70, good: 40, bad: 20, miss: 0 } as const;
+/** 스왑 대응을 Miss 없이 해내면 받는 피해 감소(%) */
+export const SWAP_SUCCESS_PCT = 100;
+/** 후위 몬스터가 영웅에게 주는 피해 (%) [확정, 2026-12-13 QA: 50% 감소] */
+export const FOLLOWER_DMG_PCT = 50;
 
 export const GROGGY_TICKS = 30;
 export const GROGGY_CRIT_PCT = 150;
@@ -1297,12 +1315,13 @@ export const MONSTER_DROP_PCT = 40;
 export const MIMIC_PCT = 7;
 /** 던전 난이도별 몬스터 등급 확률 [일반, 엘리트, 나이트메어] (%) */
 export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [number, number, number]>> = {
-  normal: [85, 15, 0],
-  // 2026-12-13 QA: 나이트메어가 너무 쉬웠다 → 엘리트·나이트메어 등급 비율을 올림 (예전 50·40·10)
-  nightmare: [30, 50, 20],
+  // 2026-12-13 QA 3차: 일반·나이트메어 모두 살짝 너프 (예전 일반 85·15·0, 나이트메어 30·50·20)
+  normal: [90, 10, 0],
+  // 2026-12-13 QA 2차: 나이트메어가 너무 쉬웠다 → 엘리트·나이트메어 등급 비율을 올림 (예전 50·40·10)
+  nightmare: [35, 50, 15],
 };
 /** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
-export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 8, nightmare: 25 };
+export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 6, nightmare: 20 };
 /** 잠긴 방 수 */
 export const LOCKED_ROOMS: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 1, nightmare: 2 };
 /** 이벤트 장소 수 */
@@ -1321,13 +1340,18 @@ export const ESCAPE_XP_BONUS_PCT = 20;
 /** 사망하면 이번 판 경험치의 이만큼만 받는다 (%) */
 export const DEATH_XP_PCT = 50;
 
+/** 판금 패널티 [확정, 2026-12-13 QA]: 판금 부위 하나마다 민첩 -1, 행동 속도 -3% (다섯 부위면 민첩 -5, 행동 속도 -15%) */
+export const PLATE_AGI_PENALTY = 1;
+export const PLATE_SPEED_PENALTY_PCT = 3;
 
-===== FILE: src/sim/data.ts (787줄) =====
+
+===== FILE: src/sim/data.ts (790줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
 
-export type Grade = 'perfect' | 'good' | 'miss';
+/** 판정 등급 [확정, 2026-12-13 QA]: Perfect > Great > Good > Bad > Miss */
+export type Grade = 'perfect' | 'great' | 'good' | 'bad' | 'miss';
 /** swap 스왑 · swipe 드래그 · multi 연속 터치 · parry 타이밍 받아치기 · support 후위 지원 공격(터치) */
 export type CheckType = 'swap' | 'swipe' | 'multi' | 'parry' | 'support';
 export type ClassId = 'warrior' | 'barbarian' | 'rogue' | 'ranger';
@@ -1404,7 +1428,9 @@ export const DIFFICULTY_LABEL: Record<Difficulty, string> = { normal: '일반', 
 export const TIER_LABEL: Record<MonsterTier, string> = { normal: '일반', elite: '엘리트', nightmare: '나이트메어' };
 export const TIER_COLOR: Record<MonsterTier, string> = { normal: '#c8c8c8', elite: '#ffcf4a', nightmare: '#ff3a6a' };
 
-export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', good: 'Good', miss: 'Miss' };
+export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', great: 'Great', good: 'Good', bad: 'Bad', miss: 'Miss' };
+/** 좋은 순서 (판정 계산·UI 공통) */
+export const GRADE_ORDER: readonly Grade[] = ['perfect', 'great', 'good', 'bad', 'miss'];
 
 // ---- 디버프 ----------------------------------------------------------------
 
@@ -1704,7 +1730,7 @@ export interface MonsterSkillDef {
   maxRange: number;
   /** 연속 터치 박자 수 (그 외 1) */
   beats: number;
-  /** 막지 못하면 거는 디버프 (Miss 전부 · Good 절반 시간 · Perfect 없음) */
+  /** 막지 못하면 거는 디버프 (피해를 다 막으면 없음 · Great/Good 절반 시간 · Bad/Miss 전부) */
   debuff?: DebuffSpec;
 }
 
@@ -2243,10 +2269,10 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (878줄) =====
+===== FILE: src/sim/inventory.ts (892줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
-import { BAG_COLS, BAG_DIMS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
+import { BAG_COLS, BAG_DIMS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
@@ -2679,6 +2705,9 @@ export function emptyGear(): GearBonus {
     killHealPct: 0,
     extractPct: 0,
     potionPct: 0,
+    atkMain: 0,
+    atkSub: 0,
+    platePieces: 0,
   };
 }
 
@@ -2764,6 +2793,8 @@ export function recomputeHero(state: GameState): void {
       case 'killHeal':
         g.killHealPct += o.value;
         return;
+      case 'atk':
+        return; // 무기마다 따로 센다 (아래)
       default:
         return; // 모르는 옵션(옛 저장본 등)은 무시
     }
@@ -2774,9 +2805,16 @@ export function recomputeHero(state: GameState): void {
     const b = itemBase(it);
     g.armor += b.armor;
     if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
+    if (b.material === 'plate') g.platePieces++;
     it.options.forEach(apply);
     if (it.unique !== null) apply(it.unique);
+    const atk = it.options.reduce((n, o) => n + (o.key === 'atk' ? o.value : 0), 0);
+    if (slot === 'main') g.atkMain = atk;
+    if (slot === 'sub') g.atkSub = atk;
   }
+  if (state.equipment.sub === null) g.atkSub = g.atkMain;
+  // 판금 패널티: 부위마다 민첩 고정 감소 (최저 1)
+  stats.agi = Math.max(1, stats.agi - g.platePieces * PLATE_AGI_PENALTY);
   const d = deriveStats(stats, g.equipCost);
   d.maxHp += hp;
   // 퍽 + 은신처(침상)·훈련 스킬(활력 단련·지구력)
@@ -2787,7 +2825,9 @@ export function recomputeHero(state: GameState): void {
   if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
   if ((camp?.staminaMaxPct ?? 0) > 0) d.staminaMax += Math.floor((d.staminaMax * (camp?.staminaMaxPct ?? 0)) / 100);
   // 행동 속도 옵션
-  if (g.atkSpdPct > 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + Math.min(40, g.atkSpdPct))) / 100));
+  // 행동 속도 옵션 - 판금 패널티 (부위마다 고정 -%)
+  g.atkSpdPct = Math.max(-50, Math.min(40, g.atkSpdPct - g.platePieces * PLATE_SPEED_PENALTY_PCT));
+  if (g.atkSpdPct !== 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + g.atkSpdPct)) / 100));
   // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
   d.powerPct += power + mods.powerPct;
@@ -3123,11 +3163,11 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (624줄) =====
+===== FILE: src/sim/items.ts (633줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
-import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT } from './constants';
+import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { PLAYABLE_CLASSES, type ClassId, type Difficulty, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { rngNext } from './rng';
@@ -3323,7 +3363,8 @@ const NAMED_OPTION_COUNT: readonly [number, number] = [4, 5];
 
 const STAT_OPTIONS: readonly OptionKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 /** 부위별 옵션 풀: 무기는 공격 쪽, 방어구는 방어·탐험 쪽, 장신구는 전부 */
-const WEAPON_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'power', 'atkSpd', 'poise', 'crit', 'cdr', 'debuffDur'];
+/** 무기에는 '모든 스탯'이 붙지 않고, 대신 '물리 공격력'(최대 3)이 붙는다 [2026-12-13 QA] */
+const WEAPON_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'atk', 'power', 'atkSpd', 'poise', 'crit', 'cdr', 'debuffDur'];
 const ARMOR_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'reduce', 'evade', 'debuffRes', 'cdr', 'extract', 'potion'];
 const JEWEL_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'power', 'reduce', 'atkSpd', 'crit', 'evade', 'cdr', 'debuffDur', 'debuffRes', 'extract', 'potion'];
 const UNIQUE_OPTIONS: readonly OptionKey[] = ['judge', 'counter', 'retreat', 'killHeal'];
@@ -3343,6 +3384,7 @@ export const OPTION_NAME: Record<OptionKey, string> = {
   vit: '활력',
   wil: '의지',
   all: '모든 스탯',
+  atk: '물리 공격력',
   hp: '최대 체력',
   power: '주는 피해',
   reduce: '받는 피해',
@@ -3424,6 +3466,8 @@ export function compactStacks(items: readonly Item[]): Item[] {
 export function itemTitle(item: Item): string {
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
   if (item.name !== undefined) return `[네임드] ${item.name}`;
+  // 보물(팔아서 돈이 되는 잡템)은 이름 옆에 표시한다 [2026-12-13 QA]
+  if (itemBase(item).slot === 'valuable') return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name} (보물)`;
   return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}`;
 }
 
@@ -3437,26 +3481,27 @@ export function itemValue(item: Item): number {
   return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item);
 }
 
-/** 기본 정보 한 줄 + 옵션 줄들 */
+/** 기본 정보 한 줄 + 옵션 줄들. 아이템이 차지하는 칸 수는 적지 않는다 (칸 그림으로 보인다) [2026-12-13 QA] */
 export function itemLines(item: Item): string[] {
   const b = itemBase(item);
   if (b.slot === 'consumable') {
-    return [`소모품 · ${b.w}×${b.h}칸 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
+    return [`소모품 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
   }
   if (b.slot === 'material') {
-    return [`재료 · ${b.w}×${b.h}칸 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 재료 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
+    return [`재료 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 재료 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
   }
   if (b.slot === 'bag') {
     const [c, r] = BAG_DIMS[item.rarity];
-    return [`가방 · 가방 크기 ${c}×${r} = ${c * r}칸 · ${b.w}×${b.h}칸 · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 6×5 = 30칸)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (40 · 45 · 50 · 60칸)'];
+    return [`가방 · 담는 양 ${c * r} · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 30)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (40 · 45 · 50 · 60)'];
   }
+  if (b.slot === 'valuable') return [`보물 · ${itemValue(item)}골드`, '팔면 골드가 된다 (상인에게 판다)'];
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
   if (b.damage > 0) head.push(`물리 피해 ${b.damage}`);
-  head.push(`${b.w}×${b.h}칸`);
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
+  if (b.material === 'plate') lines.push(`판금: 민첩 -${PLATE_AGI_PENALTY} · 행동 속도 -${PLATE_SPEED_PENALTY_PCT}%`);
   if (item.name !== undefined) lines.push(`네임드 유니크 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));
   if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
@@ -3528,6 +3573,7 @@ export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
   vit: 3,
   wil: 3,
   all: 2,
+  atk: 3,
   power: 15,
   reduce: 15,
   cdr: 15,
@@ -3562,6 +3608,9 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'all':
       // 커먼·언커먼 1 · 레어 이상 1~2
       return lootInt(state, 1, tier >= 2 ? 2 : 1);
+    case 'atk':
+      // 커먼 1 · 언커먼 1~2 · 레어 이상 1~3
+      return lootInt(state, 1, Math.min(3, 1 + tier));
     case 'hp':
       return lootInt(state, 3 + 2 * tier, 6 + 4 * tier);
     case 'power':
@@ -3759,8 +3808,8 @@ import type { GameState, Monster } from './types';
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
   normal: { hp: 100, dmg: 100, poise: 100, speed: 0, guard: 0, diff: 0, xp: 100 },
   elite: { hp: 170, dmg: 125, poise: 140, speed: 10, guard: 5, diff: 10, xp: 250 },
-  // 2026-12-13 QA로 강화 (예전 260·155·180·20·10·20·500)
-  nightmare: { hp: 300, dmg: 170, poise: 200, speed: 25, guard: 12, diff: 25, xp: 550 },
+  // 2026-12-13 QA 2차로 강화 (예전 260·155·180·20·10·20·500) → QA 3차로 살짝 너프 (체력 300→270, 피해 170→155)
+  nightmare: { hp: 270, dmg: 155, poise: 190, speed: 22, guard: 10, diff: 25, xp: 550 },
 };
 
 const cache = new Map<string, MonsterDef>();
@@ -4447,7 +4496,7 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
   warrior: perks('warrior', [
     ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격의 무력화 피해가 2배가 된다', { ironRiposte: 1 }],
     ['w2_war_cry', '전투 함성', '조우하는 순간 함성을 질러 선두 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', { warCry: 1 }],
-    ['w2_reflect', '방패 반사', '방패를 든 채 스왑 판정을 Good 이상으로 막으면, 막은 피해의 60%를 상대에게 되돌려 준다', { shieldReflectPct: 60 }],
+    ['w2_reflect', '방패 반사', '방패를 든 채 스왑 판정을 막아내면(Miss가 아니면), 원래 피해의 30%를 상대에게 되돌려 준다', { shieldReflectPct: 30 }],
     ['w2_second_wind', '두 번째 숨결', '전투마다 한 번, 체력이 30% 아래로 떨어지면 최대 체력의 10%를 회복', { secondWindPct: 10 }],
     ['w2_steadfast', '굳건함', '둔화·약화에 걸리지 않는다', { steadfast: 1 }],
     ['w2_chain', '연속 응수', '반격할 때마다 행동 게이지가 50% 찬다', { chainCounterPct: 50 }],
@@ -4876,7 +4925,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/populate.ts (179줄) =====
+===== FILE: src/sim/populate.ts (180줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
@@ -5021,7 +5070,8 @@ export function populateDungeon(state: GameState): void {
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
       // 나이트메어: 보스도 나이트메어 등급, 호위 2~3 (2026-12-13 QA)
       addMon(rng.pick(BOSS_KINDS), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
-      const guards = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 2);
+      // 보스 호위: 나이트메어 2 · 일반 1 (2026-12-13 QA 3차: 살짝 너프, 예전 2~3 · 1~2)
+      const guards = diff === 'nightmare' ? 2 : 1;
       for (let n = 0; n < guards; n++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
     } else if (room.locked) {
       // 잠긴 방: 엘리트 이상 수비대 + 좋은 상자
@@ -6440,7 +6490,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (541줄) =====
+===== FILE: src/sim/types.ts (548줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -6521,6 +6571,11 @@ export interface GearBonus {
   counterPct: number;
   /** 유니크: 후퇴 확률 +%p */
   retreatPct: number;
+  /** 무기 옵션 '물리 공격력': 주무기·보조 무기 각각의 기본 피해 +N */
+  atkMain: number;
+  atkSub: number;
+  /** 입은 판금 부위 수 (부위마다 민첩·행동 속도가 고정으로 줄어든다) */
+  platePieces: number;
 }
 
 /** 서버 검증용 입력 로그 항목. tick은 해당 입력이 처리되는 틱 번호다. */
@@ -6561,6 +6616,8 @@ export type OptionKey =
   | 'vit'
   | 'wil'
   | 'all'
+  /** 무기 전용: 그 무기의 물리 공격력 +N (최대 3) */
+  | 'atk'
   | 'hp'
   | 'power'
   | 'reduce'

@@ -1,12 +1,12 @@
-# neon-context-02-render.txt · 코드 기준 커밋 b57c80f (v0.23). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 17개 · 9395줄
+# neon-context-02-render.txt · 코드 기준 커밋 61821a3 (v0.24). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 18개 · 9713줄
 
 
-===== FILE: src/render/combat.ts (1034줄) =====
+===== FILE: src/render/combat.ts (1153줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
-import { GAUGE_MAX, REDUCTION_PCT, TICK_MS } from '../sim/constants';
+import { GAUGE_MAX, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
@@ -49,13 +49,13 @@ export type FxView = CombatFx & { born: number };
 export function actionOrder(h: Hero): readonly HeroAction[] {
   return currentWeapon(h).ranged ? ['basic', 'classSkill', 'weaponSkill', 'move'] : ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
 }
-const ACTION_KEY = ['Q', 'W', 'R', 'F'];
+const ACTION_KEY = ['Q', 'W', 'E', 'F'];
 const TAG: Record<HeroAction, string> = { basic: '공격', classSkill: '직업 1', classSkill2: '직업 2', weaponSkill: '무기', move: '이동' };
 
 /** 연출이 화면에 남는 시간(ms) */
 export const FX_LIFE_MS = 1000;
 
-export const GRADE_COLOR: Record<Grade, string> = { perfect: '#ffd24a', good: '#5aa0ff', miss: '#ff5a5a' };
+export const GRADE_COLOR: Record<Grade, string> = { perfect: '#ffd24a', great: '#7ee07a', good: '#5aa0ff', bad: '#b08ae0', miss: '#ff5a5a' };
 
 const TYPE_COLOR: Record<CheckType, string> = {
   swap: '#5aa0ff',
@@ -97,6 +97,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawShieldFx(ctx, L, h, enc, view);
   drawCheckEdge(ctx, w, h, state, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
+  drawQuickSwap(ctx, L, w, h, state, view.realMs);
   drawDamageNumbers(ctx, L, h, enc, view);
   drawPopups(ctx, L, h, enc, view);
   // 맞은 순간 화면 가장자리가 붉게 번쩍인다
@@ -171,6 +172,44 @@ function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: number): vo
   ctx.fillRect(0, h * 0.72, w, h * 0.28);
   ctx.fillStyle = 'rgba(255,255,255,0.03)';
   for (let i = 0; i < 6; i++) ctx.fillRect(w * (0.08 + i * 0.17), h * 0.12, w * 0.035, h * 0.6);
+}
+
+/**
+ * 모바일: 스왑 대응이 오면 상대 바로 옆에 큰 스왑 버튼을 띄운다 [2026-12-13 QA] (오른쪽 아래 버튼까지 손이 안 가도 되게).
+ * 그리기와 누르기 판정이 같이 쓴다. 없으면 null
+ */
+export function quickSwapRect(w: number, h: number, state: GameState): Rect | null {
+  if (!UI.touch) return null;
+  const enc = state.encounter;
+  if (enc === null) return null;
+  const c = activeCheck(state);
+  if (c === null || c.type !== 'swap') return null;
+  const L = combatLayout(w, h);
+  const g = enemyGeom(L, h, enc.distance);
+  const size = Math.max(64, Math.min(96, g.size * 0.42));
+  const cx = g.cx - g.size * 0.62 - size / 2;
+  const cy = g.ground - g.size * 0.45;
+  return { x: Math.max(4, cx - size / 2), y: cy - size / 2, w: size, h: size };
+}
+
+function drawQuickSwap(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, state: GameState, realMs: number): void {
+  const r = quickSwapRect(w, h, state);
+  if (r === null) return;
+  const pulse = 1 + Math.sin(realMs / 110) * 0.05;
+  const cx = r.x + r.w / 2;
+  const cy = r.y + r.h / 2;
+  const rad = (r.w / 2) * pulse;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(16,24,40,0.9)';
+  ctx.fill();
+  ctx.lineWidth = 4 * L.s;
+  ctx.strokeStyle = TYPE_COLOR.swap;
+  ctx.stroke();
+  text(ctx, '⇄', cx, cy - rad * 0.16, rad * 0.8, '#d8e8ff', 'center', true, 'middle');
+  text(ctx, '스왑', cx, cy + rad * 0.45, Math.max(12, rad * 0.32), '#d8e8ff', 'center', true, 'middle');
+  ctx.restore();
 }
 
 function enemyGeom(L: CombatLayout, h: number, dist: number): { cx: number; ground: number; size: number } {
@@ -458,7 +497,7 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   }
   text(ctx, '⇄ 스왑', L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.16, (UI.compact ? 18 : 15) * s, '#ece0c2', 'center', true);
   text(ctx, `${cur.name} → ${other.name}`, L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.56, 11 * s, '#c9bb98', 'center');
-  if (!UI.touch) text(ctx, 'E', L.swap.x + L.swap.w - 6 * s, L.swap.y + L.swap.h - 14 * s, 10 * s, '#978a6f', 'right');
+  if (!UI.touch) text(ctx, 'R', L.swap.x + L.swap.w - 6 * s, L.swap.y + L.swap.h - 14 * s, 10 * s, '#978a6f', 'right');
   cdOverlay(ctx, L.swap, h.swapCd / 20);
   pressFx(ctx, L.swap);
 
@@ -494,7 +533,7 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
 function keyGlyph(c: Check): { key: string; touch: string; verb: string } {
   switch (c.type) {
     case 'swap':
-      return { key: 'E', touch: '스왑', verb: '스왑!' };
+      return { key: 'R', touch: '스왑', verb: '스왑!' };
     case 'swipe':
       return c.dir === 'left' ? { key: '←', touch: '← 긋기', verb: '왼쪽으로 긋기' } : { key: '→', touch: '긋기 →', verb: '오른쪽으로 긋기' };
     case 'multi':
@@ -548,14 +587,15 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
-  const capH = lane.h - 10 * s;
-  const capW = Math.max(capH, (UI.touch ? 64 : 76) * s);
-  const lineX = lane.x + 6 * s + capW / 2;
+  // 리듬게임 노트 방식 [2026-12-13 QA]: 왼쪽 판정 원(과녁)으로 둥근 노트가 흘러와 겹치는 순간 누른다
+  const R = Math.min(lane.h * 0.42, 30 * s);
+  const lineX = lane.x + 10 * s + R * 1.6;
   const cy = lane.y + lane.h / 2;
-  const span = lane.x + lane.w - 14 * s - lineX;
+  const span = lane.x + lane.w - 14 * s - R - lineX;
+  const keyName = UI.touch ? '탭' : 'SPACE';
   if (c === null) {
-    keycap(ctx, lineX, cy, capW, capH, UI.touch ? '판정' : 'SPACE', 'rgba(201,160,82,0.35)', 0.8, 'rgba(18,14,10,0.6)');
-    text(ctx, '공격이 오면 여기로 흘러온다', lineX + capW / 2 + 12 * s, cy, 11 * s, 'rgba(201,160,82,0.45)', 'left', false, 'middle');
+    receptor(ctx, lineX, cy, R, 'rgba(201,160,82,0.4)', 0.8, s);
+    text(ctx, '공격이 오면 노트가 흘러온다', lineX + R + 14 * s, cy, 12 * s, 'rgba(201,160,82,0.5)', 'left', false, 'middle');
     return;
   }
   const color = TYPE_COLOR[c.type];
@@ -570,7 +610,7 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
     const ax = lead ? eg.cx : eg.cx + (enc.followerIds.indexOf(c.monsterId) % 2 === 0 ? -1 : 1) * eg.size * 0.5;
     const ay = (lead ? eg.ground - eg.size * 1.05 : eg.ground - h * 0.04 - eg.size * 0.62) - 6 * s;
     const bob = Math.sin(view.realMs / 90) * 3 * s;
-    keycap(ctx, ax, ay + bob, 26 * s, 26 * s, '!', color, 0.95);
+    note(ctx, ax, ay + bob, 14 * s, '!', color, 0.95);
   }
 
   // 판정 시각들 (여러 박자면 박자마다)
@@ -580,66 +620,145 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
     if (k.type === 'multi') beatTimesMs(k).forEach((t, i) => marks.push({ t, c: k, beat: i }));
     else marks.push({ t: k.impactTick * TICK_MS, c: k, beat: 0 });
   }
-  // Perfect 구간 띠
-  const pw = Math.max(4 * s, (win.perfect / LANE_MS) * span);
+  // 등급 구간 띠: 판정 원 둘레에 Good·Great·Perfect 순으로 좁아지는 띠 (노트가 이 안에 있을 때 누르면 그 등급)
+  const bands: [number, string, number][] = [
+    [win.good, GRADE_COLOR.good, 0.12],
+    [win.great, GRADE_COLOR.great, 0.16],
+    [win.perfect, GRADE_COLOR.perfect, 0.28],
+  ];
   ctx.save();
-  ctx.fillStyle = color;
-  ctx.globalAlpha = 0.22;
-  ctx.fillRect(lineX - pw, lane.y + 4 * s, pw * 2, lane.h - 8 * s);
+  for (const [ms, col, a] of bands) {
+    const bw = Math.max(3 * s, (ms / LANE_MS) * span);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = col;
+    ctx.fillRect(lineX - bw, lane.y + 4 * s, bw * 2, lane.h - 8 * s);
+  }
   ctx.restore();
-  // 흘러오는 작은 키 (먼 것부터 그려서 가까운 것이 위로)
+  // 노트 길: 판정 원에서 오른쪽 끝까지 가는 줄
+  ctx.save();
+  ctx.strokeStyle = 'rgba(201,160,82,0.25)';
+  ctx.lineWidth = 2 * s;
+  ctx.beginPath();
+  ctx.moveTo(lineX, cy);
+  ctx.lineTo(lane.x + lane.w - 10 * s, cy);
+  ctx.stroke();
+  ctx.restore();
+  // 판정 원 (과녁): 지금 판정할 공격의 색. 노트가 가까울수록 안쪽이 밝아진다
+  const nextT = c.type === 'multi' ? (beatTimesMs(c)[view.beatGrades.length] ?? c.impactTick * TICK_MS) : c.impactTick * TICK_MS;
+  const close = Math.max(0, 1 - Math.max(0, nextT - now) / 900);
+  receptor(ctx, lineX, cy, R, color, 1, s, close);
+  // 흘러오는 노트 (먼 것부터 그려서 가까운 것이 위로)
   marks.sort((a, b) => b.t - a.t);
   for (const m of marks) {
     const dt = m.t - now;
     // 아직 먼 것은 레인에 올리지 않는다 ('뒤에 N개 더'로 센다)
-    if (dt < -win.good || dt > LANE_MS) continue;
+    if (dt < -win.bad || dt > LANE_MS) continue;
     const judged = m.c.id === c.id && m.c.type === 'multi' && m.beat < view.beatGrades.length;
     if (judged) continue;
-    const x = lineX + Math.min(1, Math.max(-0.05, dt / LANE_MS)) * span;
+    const x = lineX + Math.min(1, Math.max(-0.08, dt / LANE_MS)) * span;
     const kg = keyGlyph(m.c);
     const active = m.c.id === c.id;
-    const size = (active ? 0.78 : 0.6) * capH;
-    const lab = UI.touch ? kg.touch : kg.key;
-    ctx.font = `bold ${fontPx(lab.length > 2 ? size * 0.34 : size * 0.52)}px ${FONT}`;
-    keycap(ctx, x, cy, Math.max(size, ctx.measureText(lab).width + size * 0.45), size, lab, TYPE_COLOR[m.c.type], active ? 1 : 0.7);
+    const r = R * (active ? 0.78 : 0.6);
+    const lab = m.c.type === 'swipe' || m.c.type === 'swap' ? (UI.touch && m.c.type === 'swap' ? '⇄' : kg.key) : '';
+    note(ctx, x, cy, r, lab, TYPE_COLOR[m.c.type], dt < 0 ? 0.5 : active ? 1 : 0.7);
   }
-  // 큰 키 (판정선) + 줄어드는 원
-  const nextT = c.type === 'multi' ? (beatTimesMs(c)[view.beatGrades.length] ?? c.impactTick * TICK_MS) : c.impactTick * TICK_MS;
-  const lead = c.type === 'multi' ? Math.max(300, (beatTimesMs(c)[1] ?? nextT) - (beatTimesMs(c)[0] ?? nextT)) : (c.impactTick - c.startTick) * TICK_MS;
-  const t = (nextT - now) / Math.max(1, lead);
-  const close = Math.max(0, 1 - Math.max(0, nextT - now) / 900);
-  keycap(ctx, lineX, cy, capW, capH, UI.touch ? g.touch : g.key, color, 1, `rgba(${Math.round(18 + 50 * close)},${Math.round(14 + 36 * close)},10,0.95)`);
-  if (t > -0.2) {
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = t < 0 ? 0.4 : 0.95;
-    ctx.lineWidth = 3 * s;
-    // 레인 높이 안에서 양옆으로만 좁혀 온다 (글자·버튼을 가리지 않게)
-    const k = Math.min(1, Math.max(0, t));
-    const gx = k * capW * 0.8;
-    const gy = k * 3 * s;
-    roundRect(ctx, lineX - capW / 2 - gx, cy - capH / 2 - gy, capW + gx * 2, capH + gy * 2, 8);
-    ctx.stroke();
-    ctx.restore();
-  }
-  // 무엇을 할지 한 줄 (큰 키 위) + 공격 이름
-  const verb = `${g.verb}${UI.touch ? '' : `  (${g.key})`}`;
-  text(ctx, verb, lineX - capW / 2, lane.y - 20 * s, 15 * s, color, 'left', true);
+  // 판정 원 아래 키 이름
+  const keyLab = c.type === 'swap' ? (UI.touch ? '스왑 버튼' : 'R') : c.type === 'swipe' ? (UI.touch ? '긋기' : g.key) : keyName;
+  text(ctx, keyLab, lineX, lane.y + lane.h + 2 * s, 11 * s, color, 'center', true);
+  // 무엇을 할지 한 줄 (레인 위) + 공격 이름
+  const verb = `${g.verb}${UI.touch ? '' : `  (${keyLab})`}`;
+  text(ctx, verb, lineX - R, lane.y - 20 * s, 15 * s, color, 'left', true);
   ctx.font = `bold ${fontPx(15 * s)}px ${FONT}`;
-  text(ctx, c.name, lineX - capW / 2 + ctx.measureText(verb).width + 10 * s, lane.y - 17 * s, 11 * s, '#e3d6b6', 'left');
+  text(ctx, c.name, lineX - R + ctx.measureText(verb).width + 10 * s, lane.y - 17 * s, 11 * s, '#e3d6b6', 'left');
   // 여러 박자: 박자 결과 점
   if (c.type === 'multi') {
     const beats = beatTimesMs(c);
     for (let k = 0; k < beats.length; k++) {
       const gk = view.beatGrades[k];
       ctx.beginPath();
-      ctx.arc(lineX - capW / 2 + 6 * s + k * 12 * s, lane.y + lane.h + 6 * s, 4 * s, 0, Math.PI * 2);
+      ctx.arc(lineX + R + 12 * s + k * 12 * s, lane.y + lane.h + 8 * s, 4 * s, 0, Math.PI * 2);
       ctx.fillStyle = gk !== undefined ? GRADE_COLOR[gk] : k === view.beatGrades.length ? color : '#444050';
       ctx.fill();
     }
   }
+  // 모바일 일반 던전: 긋는 방향 실루엣 (손에 익도록. 나이트메어는 보여 주지 않는다)
+  if (c.type === 'swipe' && UI.touch && state.difficulty === 'normal') drawSwipeGhost(ctx, L, h, c.dir, color, nextT - now, s, view.realMs);
   const waiting = enc.checks.filter((x) => x.grade === null).length - 1;
   if (waiting > 0) text(ctx, `뒤에 ${waiting}개 더`, lane.x + lane.w - 8 * s, lane.y - 17 * s, 11 * s, '#c9bb98', 'right');
+}
+
+/** 판정 원(과녁): 두 겹 고리. lit(0~1)이 클수록 안쪽이 밝다 */
+function receptor(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string, alpha: number, s: number, lit = 0): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(${Math.round(18 + 60 * lit)},${Math.round(14 + 44 * lit)},10,0.92)`;
+  ctx.fill();
+  ctx.lineWidth = 3 * s;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
+  ctx.lineWidth = 1.5 * s;
+  ctx.globalAlpha = alpha * 0.6;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 흘러오는 노트: 색 원 + 가운데 글자(방향·스왑만) */
+function note(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, label: string, color: string, alpha = 1): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 2, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.5, r * 0.14);
+  ctx.strokeStyle = 'rgba(255,248,230,0.9)';
+  ctx.stroke();
+  if (label !== '') text(ctx, label, cx, cy + 1, label.length > 1 ? r * 0.7 : r * 1.05, '#1a120a', 'center', true, 'middle');
+  ctx.restore();
+}
+
+/** 긋기 방향 실루엣: 화면 가운데를 가로지르는 반투명 화살표가 그을 방향으로 흐른다 */
+function drawSwipeGhost(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, dir: 'left' | 'right', color: string, dtMs: number, s: number, realMs: number): void {
+  if (dtMs > 1500 || dtMs < -200) return;
+  const w = L.lane.x * 2 + L.lane.w;
+  const y = L.lane.y - h * 0.16;
+  const x0 = w * 0.2;
+  const x1 = w * 0.8;
+  const from = dir === 'right' ? x0 : x1;
+  const to = dir === 'right' ? x1 : x0;
+  const sign = dir === 'right' ? 1 : -1;
+  ctx.save();
+  ctx.globalAlpha = 0.22;
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 16 * s;
+  ctx.beginPath();
+  ctx.moveTo(from, y);
+  ctx.lineTo(to - sign * 26 * s, y);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(to + sign * 6 * s, y);
+  ctx.lineTo(to - sign * 34 * s, y - 26 * s);
+  ctx.lineTo(to - sign * 34 * s, y + 26 * s);
+  ctx.closePath();
+  ctx.fill();
+  // 손가락 점이 시작에서 끝으로 되풀이해 움직인다
+  const k = (realMs % 900) / 900;
+  ctx.globalAlpha = 0.55 * (1 - k);
+  ctx.beginPath();
+  ctx.arc(from + (to - from) * k, y, 12 * s, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff4dc';
+  ctx.fill();
+  ctx.restore();
 }
 
 /** 화면 테두리 신호: 공격 종류 색으로, 판정 시각이 가까울수록 진하게 */
@@ -834,9 +953,9 @@ function drawShieldFx(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number,
   ctx.restore();
   ctx.save();
   ctx.globalAlpha = Math.max(0, alpha);
-  const cut = REDUCTION_PCT[f.grade === 'perfect' ? 'perfect' : 'good'];
-  outlinedText(ctx, perfect ? '완벽 방어!' : '막음!', cx, cy + r * 1.25, 20 * s, perfect ? '#ffe9a8' : '#dfe8f6');
-  outlinedText(ctx, `피해 -${cut}%`, cx, cy + r * 1.25 + 22 * s, 14 * s, '#ffffff');
+  // 스왑 대응은 Miss만 아니면 피해 0 [2026-12-13 QA]
+  outlinedText(ctx, perfect ? '완벽 방어! 반격' : '막음!', cx, cy + r * 1.25, 20 * s, perfect ? '#ffe9a8' : '#dfe8f6');
+  outlinedText(ctx, '피해 없음', cx, cy + r * 1.25 + 22 * s, 14 * s, '#ffffff');
   ctx.restore();
 }
 
@@ -976,28 +1095,28 @@ function drawHurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, a
 const INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }> = {
   parry: {
     title: '받아치기',
-    pc: ['상대가 크게 공격한다.', '아래 판정 줄에서 키 표시가 흘러와 왼쪽 큰 키에 닿는 순간 SPACE를 누른다.', 'Perfect로 막으면 피해를 막고 반격한다.'],
-    touch: ['상대가 크게 공격한다.', '아래 판정 줄에서 표시가 흘러와 왼쪽 큰 칸에 닿는 순간 화면 아무 곳이나 탭한다.', 'Perfect로 막으면 피해를 막고 반격한다.'],
+    pc: ['상대가 크게 공격한다.', '아래 판정 줄에서 노트(동그라미)가 흘러와 왼쪽 과녁에 겹치는 순간 SPACE를 누른다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
+    touch: ['상대가 크게 공격한다.', '아래 판정 줄에서 노트(동그라미)가 흘러와 왼쪽 과녁에 겹치는 순간 화면 아무 곳이나 탭한다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
   },
   multi: {
     title: '연속 공격',
-    pc: ['여러 번 이어서 때린다.', '표시가 큰 키에 닿을 때마다 SPACE를 한 번씩 누른다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
-    touch: ['여러 번 이어서 때린다.', '표시가 큰 칸에 닿을 때마다 화면을 한 번씩 탭한다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
+    pc: ['여러 번 이어서 때린다.', '노트가 과녁에 겹칠 때마다 SPACE를 한 번씩 누른다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
+    touch: ['여러 번 이어서 때린다.', '노트가 과녁에 겹칠 때마다 화면을 한 번씩 탭한다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
   },
   swipe: {
     title: '휩쓸기 피하기',
-    pc: ['넓게 휩쓰는 공격이다.', '표시가 큰 키에 닿을 때 화살표 방향 키(← 또는 →, A·D)를 누른다.', '방향이 틀리면 맞는다.'],
-    touch: ['넓게 휩쓰는 공격이다.', '표시가 큰 칸에 닿을 때 화살표 방향으로 화면을 짧게 긋는다.', '방향이 틀리면 맞는다.'],
+    pc: ['넓게 휩쓰는 공격이다.', '노트가 과녁에 겹칠 때 화살표 방향 키(← 또는 →, A·D)를 누른다.', '방향이 틀리면 맞는다.'],
+    touch: ['넓게 휩쓰는 공격이다.', '노트가 과녁에 겹칠 때 화살표 방향으로 화면을 짧게 긋는다.', '방향이 틀리면 맞는다.'],
   },
   swap: {
     title: '스왑 막기',
-    pc: ['무기를 바꿔 들어야 막을 수 있는 공격이다.', '표시가 큰 키에 닿을 때 E를 누른다 (스왑).', '방패를 들고 있으면 더 잘 막는다.'],
-    touch: ['무기를 바꿔 들어야 막을 수 있는 공격이다.', '표시가 큰 칸에 닿을 때 오른쪽 아래 스왑 버튼을 누른다.', '방패를 들고 있으면 더 잘 막는다.'],
+    pc: ['무기를 바꿔 들어야 막을 수 있는 공격이다.', '노트가 과녁에 겹칠 때 R을 누른다 (스왑).', 'Miss만 아니면 피해를 전부 막는다.'],
+    touch: ['무기를 바꿔 들어야 막을 수 있는 공격이다.', '노트가 과녁에 겹칠 때 상대 옆에 뜨는 스왑 버튼을 누른다.', 'Miss만 아니면 피해를 전부 막는다.'],
   },
   support: {
     title: '후위의 지원 공격',
-    pc: ['뒤에 있는 상대가 끼어들어 공격한다.', '표시가 큰 키에 닿을 때 SPACE를 눌러 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
-    touch: ['뒤에 있는 상대가 끼어들어 공격한다.', '표시가 큰 칸에 닿을 때 화면을 탭해 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
+    pc: ['뒤에 있는 상대가 끼어들어 공격한다.', '노트가 과녁에 겹칠 때 SPACE를 눌러 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
+    touch: ['뒤에 있는 상대가 끼어들어 공격한다.', '노트가 과녁에 겹칠 때 화면을 탭해 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
   },
 };
 
@@ -1028,7 +1147,7 @@ export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.restore();
   text(ctx, `처음 보는 공격 · ${info.title}`, x + 18 * s, y + 14 * s, 18 * s, color, 'left', true);
   // 큰 키 그림
-  const key = type === 'swap' ? (UI.touch ? '스왑' : 'E') : type === 'swipe' ? (UI.touch ? '← 긋기 →' : '← / →') : UI.touch ? '탭' : 'SPACE';
+  const key = type === 'swap' ? (UI.touch ? '스왑' : 'R') : type === 'swipe' ? (UI.touch ? '← 긋기 →' : '← / →') : UI.touch ? '탭' : 'SPACE';
   const kh = 54 * s;
   const pulse = 1 + 0.06 * Math.sin(now / 160);
   keycap(ctx, x + 18 * s + 56 * s, y + 52 * s + kh / 2, 112 * s * pulse, kh * pulse, key, color);
@@ -1200,21 +1319,18 @@ export function hitHideout(w: number, h: number, x: number, y: number): HideoutH
 }
 
 
-===== FILE: src/render/inventory.ts (1353줄) =====
+===== FILE: src/render/inventory.ts (1382줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
 // 작은 터치 화면: [창고·상자 | 가방·장비 전환] 2패널, 상세는 팝업, 더블탭으로 빠른 이동, 끌 때 미리보기를 손가락 위로 띄운다.
-import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
+import { BAG_COLS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
 import {
   accessibleContainer,
   bagCapacity,
   bagCount,
   bagDims,
   bagDimsOf,
-  CATEGORIES,
-  CATEGORY_LABEL,
-  inCategory,
   SORT_KEYS,
   SORT_LABEL,
   SORT_STATS,
@@ -1453,11 +1569,10 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip',
   const headH = 54;
   const rowsTop = container.y + headH;
   const rowsPerPage = Math.max(1, Math.floor((container.h - headH - MIN_TOUCH - 12) / rowH));
-  const chipH = 40;
-  const fw = (container.w - 12 - 4 * (CATEGORIES.length - 1)) / CATEGORIES.length;
-  const filters = CATEGORIES.map((_, i) => ({ x: container.x + 6 + i * (fw + 4), y: container.y + headH, w: fw, h: chipH }));
-  const stashRowsTop = rowsTop + chipH + 6;
-  const stashRowsPerPage = Math.max(1, Math.floor((container.h - headH - chipH - 6 - MIN_TOUCH - 12) / rowH));
+  // 창고 종류 칩(전체·무기…)은 정렬과 겹쳐서 없앴다 [2026-12-13 QA]
+  const filters: Rect[] = [];
+  const stashRowsTop = rowsTop;
+  const stashRowsPerPage = rowsPerPage;
   const tidyX = tabEquip.x + tabEquip.w + 8;
   const tidy = showBag && close.x - 8 - tidyX >= 76 ? { x: tidyX, y: top + pad, w: Math.min(96, close.x - 8 - tidyX), h: MIN_TOUCH } : OFF;
   return {
@@ -1528,11 +1643,10 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
   const rowH = 44 * s;
   const rowsTop = container.y + 44 * s;
   const rowsPerPage = Math.max(1, Math.floor((container.h - 44 * s - 40 * s) / rowH));
-  const chipH = 26 * s;
-  const fw = (container.w - 16 * s - 4 * (CATEGORIES.length - 1)) / CATEGORIES.length;
-  const filters = CATEGORIES.map((_, i) => ({ x: container.x + 8 * s + i * (fw + 4), y: container.y + 42 * s, w: fw, h: chipH }));
-  const stashRowsTop = rowsTop + chipH + 6 * s;
-  const stashRowsPerPage = Math.max(1, Math.floor((container.h - 44 * s - chipH - 6 * s - 40 * s) / rowH));
+  // 창고 종류 칩은 없앴다 [2026-12-13 QA]
+  const filters: Rect[] = [];
+  const stashRowsTop = rowsTop;
+  const stashRowsPerPage = rowsPerPage;
   const tidy = { x: bag.x + bag.w - 74 * s, y: bag.y - 25 * s, w: 74 * s, h: 22 * s };
   return {
     filters,
@@ -1573,9 +1687,14 @@ function perPage(L: InvLayout, stash: boolean): number {
   return stash ? L.stashRowsPerPage : L.rowsPerPage;
 }
 
-/** 컨테이너 목록에 보이는 것 (창고는 고른 종류만) */
-export function visibleItems(c: { kind: string; items: readonly Item[] }, ui: InvUi): readonly Item[] {
-  return c.kind === 'stash' ? c.items.filter((it) => inCategory(it, ui.filter)) : c.items;
+/** 컨테이너 목록에 보이는 것 (창고 종류 칩은 없앴다: 정렬로 모아 본다) */
+export function visibleItems(c: { kind: string; items: readonly Item[] }, _ui: InvUi): readonly Item[] {
+  return c.items;
+}
+
+/** 창고 '모두 넣기'로 옮길 가방 물건 수 (소모품은 다음 판 준비물이라 남긴다) */
+export function storableCount(state: GameState): number {
+  return state.phase === 'lobby' ? state.bag.filter((e) => !isConsumable(e.item)).length : 0;
 }
 
 function entryRect(grid: Rect, cell: number, e: GridEntry): Rect {
@@ -1958,9 +2077,15 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
   if (!(L.compact && isStash)) {
     txt(ctx, fit(ctx, c.label, r.w * 0.4, 14 * s, true, true), r.x + 12 * s, r.y + 12 * s, 14 * s, T.goldHi, { bold: true, title: true });
   }
-  if (c.items.length > 0) button(ctx, L.takeAll, state.phase === 'lobby' ? '모두 꺼내기' : '모두 가져가기', { s, size: L.compact ? 13 : 12 });
+  // 창고: '모두 넣기'(가방 → 창고, 소모품은 남긴다) · 발밑: '모두 가져가기' [2026-12-13 QA: 모두 꺼내기는 잘 안 써서 없앴다]
+  if (isStash) {
+    if (storableCount(state) > 0) button(ctx, L.takeAll, '모두 넣기', { s, size: L.compact ? 13 : 12 });
+  } else if (c.items.length > 0) button(ctx, L.takeAll, '모두 가져가기', { s, size: L.compact ? 13 : 12 });
   if (isStash && c.items.length > 1) {
-    button(ctx, L.sort, `정렬 ${ui.sortOpen ? '▴' : '▾'}`, { s, size: L.compact ? 13 : 12, active: sortActive(ui.sort) || ui.sortOpen });
+    // 켜 둔 정렬 기준은 버튼 글자에 넣는다 (따로 글을 쓰면 개수 글과 겹쳤다)
+    const fsz = (L.compact ? 13 : 12) * s;
+    const lab = sortActive(ui.sort) ? fit(ctx, `${sortSummary(ui.sort)} ${ui.sortOpen ? '▴' : '▾'}`, L.sort.w - 10 * s, fsz, true) : `정렬 ${ui.sortOpen ? '▴' : '▾'}`;
+    button(ctx, L.sort, lab, { s, size: L.compact ? 13 : 12, active: sortActive(ui.sort) || ui.sortOpen });
   }
   if (isStash) {
     // 창고 개수: 넘치면 빨갛게 (탈출 전리품은 넘쳐도 들어온다)
@@ -1970,16 +2095,8 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
     const cx = L.compact ? r.x + 8 : r.x + 12 * s + ctx.measureText(c.label).width + 8 * s;
     const cy = L.compact ? L.sort.y + L.sort.h / 2 - 6 : r.y + 15 * s;
     txt(ctx, `${n}/${STASH_MAX}${over ? ' · 넘침: 정리 필요' : ''}`, cx, cy, (L.compact ? 11 : 11.5) * s, over ? T.dangerHi : n >= STASH_MAX * 0.9 ? '#ffcf6a' : T.textDim, { bold: over || n >= STASH_MAX * 0.9 });
-    if (sortActive(ui.sort) && !ui.sortOpen && !L.compact) txt(ctx, fit(ctx, `정렬: ${sortSummary(ui.sort)}`, r.w * 0.35, 10 * s), L.sort.x - 6 * s, L.sort.y + L.sort.h / 2, 10 * s, T.textFaint, { align: 'right', baseline: 'middle' });
   }
   const items = visibleItems(c, ui);
-  if (isStash) {
-    CATEGORIES.forEach((cat, i) => {
-      const n = cat === 'all' ? c.items.length : c.items.filter((it) => inCategory(it, cat)).length;
-      const label = L.compact ? CATEGORY_LABEL[cat].slice(0, 2) : CATEGORY_LABEL[cat];
-      chip(ctx, L.filters[i], label, ui.filter === cat, { s, count: L.compact || n === 0 ? undefined : n });
-    });
-  }
   const rows = perPage(L, isStash);
   if (items.length === 0) {
     text(ctx, c.items.length === 0 ? '비어 있다' : '이 종류는 없다', r.x + r.w / 2, (isStash ? L.stashRowsTop : L.rowsTop) + 18 * s, 13 * s, T.textFaint, 'center');
@@ -2012,7 +2129,7 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       ctx.fillRect(ic.x + 3, ic.y + 3, cw * b.w, cw * b.h);
       ctx.globalAlpha = it.id === dragId ? 0.3 : 1;
       text(ctx, fit(ctx, itemTitle(it), rr.w - 48 * s, 12 * s, true), rr.x + 40 * s, rr.y + 6 * s, 12 * s, color, 'left', true);
-      text(ctx, `${b.w}×${b.h}칸${isConsumable(it) ? ` · ${stackCount(it)}개` : ''} · 가치 ${itemValue(it)}`, rr.x + 40 * s, rr.y + 22 * s, 10 * s, T.textDim);
+      text(ctx, `${isConsumable(it) ? `${stackCount(it)}개 · ` : ''}가치 ${itemValue(it)}`, rr.x + 40 * s, rr.y + 22 * s, 10 * s, T.textDim);
       ctx.restore();
       return;
     }
@@ -2120,7 +2237,8 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   if (g.retreatPct > 0) uniq.push(`후퇴 +${g.retreatPct}%p`);
   // 장비 옵션 합계 (있는 것만)
   if (g.evadePct > 0) uniq.push(`회피 +${g.evadePct}%p`);
-  if (g.atkSpdPct > 0) uniq.push(`행동 속도 +${Math.min(40, g.atkSpdPct)}%`);
+  if (g.atkSpdPct !== 0) uniq.push(`행동 속도 ${g.atkSpdPct > 0 ? '+' : ''}${g.atkSpdPct}%${g.platePieces > 0 ? ' (판금 포함)' : ''}`);
+  if (g.atkMain > 0 || g.atkSub > 0) uniq.push(`무기 물리 공격력 +${g.atkMain}${g.atkSub !== g.atkMain ? ` / 보조 +${g.atkSub}` : ''}`);
   if (g.poisePct > 0) uniq.push(`무력화 피해 +${g.poisePct}%`);
   if (g.critPct > 0) uniq.push(`치명타 피해 +${g.critPct}%`);
   if (g.debuffDurPct > 0) uniq.push(`거는 디버프 +${g.debuffDurPct}%`);
@@ -2134,6 +2252,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       `체력 ${h.hp}/${h.maxHp}`,
       `방어도 ${g.armor} (-${g.armorPct}%)`,
       `장비 코스트 ${g.equipCost}`,
+      ...(g.platePieces > 0 ? [`판금 ${g.platePieces}부위: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`] : []),
       `민첩 ${st.agi} · 탐지 ${st.det}`,
       `재주 ${st.dex} · 힘 ${st.str}`,
       `활력 ${st.vit} · 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
@@ -2147,19 +2266,49 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
     return;
   }
   panel(ctx, r, { tone: 'inset' });
-  const lines = [
-    `체력 ${h.hp}/${h.maxHp} · 방어도 ${g.armor} (받는 피해 -${g.armorPct}%)`,
-    `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit} · 지능 ${st.int} · 의지 ${st.wil}`,
-    `장비 코스트 ${g.equipCost} (상대가 받아치기 어려움) · 물리 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
-    `가방 소모품: ${consumableLine(state)}`,
+  // 2026-12-13 QA: 줄줄이 쓰던 것을 옆으로 나열한다 (능력치는 칸마다 이름 + 큰 숫자, 밝은 색)
+  const pad = 10 * s;
+  const iw = r.w - pad * 2;
+  let y = r.y + 6 * s;
+  // 1) 핵심 수치 4칸
+  const core: [string, string][] = [
+    ['체력', `${h.hp}/${h.maxHp}`],
+    ['방어도', `${g.armor} (-${g.armorPct}%)`],
+    ['물리 피해', `${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`],
+    ['장비 코스트', `${g.equipCost}`],
   ];
-  // 기본 4줄은 고정, 장비 옵션 합계는 남은 자리에 여러 열로 (옵션이 많아도 겹치지 않게)
-  const lh = Math.min(17 * s, (r.h - 12 * s) / (lines.length + (uniq.length > 0 ? 1.6 : 0)));
-  const fs = Math.min(11 * s, lh - 3);
-  lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 20 * s, fs), r.x + 10 * s, r.y + 6 * s + i * lh, fs, T.textSub));
-  if (uniq.length > 0) {
-    const y0 = r.y + 6 * s + lines.length * lh;
-    drawLineBlock(ctx, ['★ 장비 옵션 합계', ...uniq], { x: r.x + 10 * s, y: y0, w: r.w - 20 * s, h: r.y + r.h - 4 * s - y0 }, fs, { first: T.goldHi, rest: T.goldHi });
+  const cellH = 30 * s;
+  const cw = iw / core.length;
+  core.forEach(([k, v], i) => {
+    const x = r.x + pad + i * cw;
+    text(ctx, k, x, y, 10 * s, T.textDim);
+    text(ctx, fit(ctx, v, cw - 6 * s, 13 * s, true), x, y + 12 * s, 13 * s, T.text, 'left', true);
+  });
+  y += cellH + 2 * s;
+  // 2) 능력치 7칸 (15보다 높으면 초록, 낮으면 빨강)
+  const keys = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'] as const;
+  const names: Record<(typeof keys)[number], string> = { agi: '민첩', det: '탐지', dex: '재주', str: '힘', int: '지능', vit: '활력', wil: '의지' };
+  const sw = iw / keys.length;
+  keys.forEach((k, i) => {
+    const x = r.x + pad + i * sw;
+    const v = st[k];
+    text(ctx, names[k], x + sw / 2, y, 10 * s, T.textDim, 'center');
+    text(ctx, String(v), x + sw / 2, y + 12 * s, 14 * s, v > 15 ? '#a8e88a' : v < 15 ? '#ff9a86' : T.text, 'center', true);
+  });
+  y += cellH + 2 * s;
+  // 3) 판금 패널티 · 가방 소모품
+  const extra: string[] = [];
+  if (g.platePieces > 0) extra.push(`판금 ${g.platePieces}부위: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 행동 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`);
+  extra.push(`소모품: ${consumableLine(state)}`);
+  const fs = 11 * s;
+  for (const ln of extra) {
+    if (y + fs > r.y + r.h - 4 * s) break;
+    text(ctx, fit(ctx, ln, iw, fs), r.x + pad, y, fs, ln.startsWith('판금') ? '#ffcf8a' : T.textSub);
+    y += fs + 5 * s;
+  }
+  // 4) 장비 옵션 합계: 남은 자리에 여러 열로 (옵션이 많아도 겹치지 않게)
+  if (uniq.length > 0 && y < r.y + r.h - 14 * s) {
+    drawLineBlock(ctx, ['★ 장비 옵션 합계', ...uniq], { x: r.x + pad, y, w: iw, h: r.y + r.h - 4 * s - y }, fs, { first: T.goldHi, rest: T.goldHi });
   }
 }
 
@@ -2351,6 +2500,7 @@ export function drawFx(ctx: CanvasRenderingContext2D, w: number, h: number, ui: 
 export type InvHit =
   | { kind: 'close' }
   | { kind: 'takeAll' }
+  | { kind: 'storeAll' }
   | { kind: 'sort' }
   | { kind: 'filter'; cat: ItemCategory }
   | { kind: 'tidy' }
@@ -2379,12 +2529,10 @@ export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, 
   }
   if (state.bag.length > 1 && (!L.compact || ui.view === 'bag') && inRect(L.tidy, x, y)) return { kind: 'tidy' };
   const c = accessibleContainer(state);
-  if (c !== undefined && c.kind === 'stash') {
-    for (let i = 0; i < CATEGORIES.length; i++) if (inRect(L.filters[i], x, y)) return { kind: 'filter', cat: CATEGORIES[i] };
-  }
+  if (c !== undefined && c.kind === 'stash' && storableCount(state) > 0 && inRect(L.takeAll, x, y)) return { kind: 'storeAll' };
   if (c !== undefined && c.items.length > 0) {
     const isStash = c.kind === 'stash';
-    if (inRect(L.takeAll, x, y)) return { kind: 'takeAll' };
+    if (!isStash && inRect(L.takeAll, x, y)) return { kind: 'takeAll' };
     if (isStash && c.items.length > 1 && inRect(L.sort, x, y)) return { kind: 'sort' };
     if (inRect(L.pagePrev, x, y)) return { kind: 'page', delta: -1 };
     if (inRect(L.pageNext, x, y)) return { kind: 'page', delta: 1 };
@@ -2555,7 +2703,7 @@ export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, 
 }
 
 
-===== FILE: src/render/layout.ts (276줄) =====
+===== FILE: src/render/layout.ts (289줄) =====
 // 화면 배치. 렌더러와 입력(버튼 영역)이 같은 값을 쓴다.
 import type { Dir } from '../sim/types';
 
@@ -2564,14 +2712,27 @@ import type { Dir } from '../sim/types';
  * touch: 손가락 조작 (가상 방향 패드·엄지 버튼·끌기 미리보기 띄우기)
  * compact: 휴대폰 가로 화면처럼 작은 화면 (모바일 전용 배치, 터치 영역 44px 이상)
  */
-export const UI = { touch: false, compact: false };
+/** fontScale: 옵션 '글자 크기' (0.9 작게 · 1 보통 · 1.15 크게 · 1.3 아주 크게) */
+export const UI = { touch: false, compact: false, fontScale: 1 };
+
+/** 옵션 '글자 크기' 단계 [2026-12-13 QA] */
+export const FONT_SCALES: readonly { v: number; label: string }[] = [
+  { v: 0.9, label: '작게' },
+  { v: 1, label: '보통' },
+  { v: 1.15, label: '크게' },
+  { v: 1.3, label: '아주 크게' },
+];
 
 /** 손가락으로 누르기 편한 최소 크기 (px) */
 export const MIN_TOUCH = 44;
 
-/** 글자 크기: 작은 화면에서는 읽을 수 있게 하한을 둔다 */
+/**
+ * 글자 크기: 작은 화면은 12px, PC는 11px보다 작아지지 않게 하고(2026-12-13 QA: PC 작은 글씨),
+ * PC의 작은 글씨(14px 아래)는 조금 키운다. 옵션 '글자 크기' 배율을 곱한다.
+ */
 export function fontPx(size: number): number {
-  return Math.round(UI.compact ? Math.max(12, size) : size);
+  const base = UI.compact ? Math.max(12, size) : size < 14 ? Math.max(11, size * 1.08) : size;
+  return Math.round(base * UI.fontScale);
 }
 
 export const FONT = '"Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif';
@@ -2833,7 +2994,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (1304줄) =====
+===== FILE: src/render/lobby.ts (1328줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -2860,7 +3021,7 @@ import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Hero, Item } from '../sim/types';
 import { drawFx, drawShine, type InvUi } from './inventory';
-import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { FONT_SCALES, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
@@ -2890,8 +3051,8 @@ export interface LobbyLayout {
   fullscreen: Rect;
   /** 확성기: 공지·패치노트 */
   news: Rect;
-  /** 선물 상자: 일일 보상 (광고) */
-  gift: Rect;
+  /** 의뢰 빠른 보기 (예전 선물 상자 자리) */
+  quest: Rect;
 }
 
 export function lobbyLayout(w: number, h: number): LobbyLayout {
@@ -2900,8 +3061,8 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
     const fullscreen = { x: enter.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
     const options = { x: fullscreen.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
     const news = { x: options.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
-    const gift = { x: news.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
-    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen, news, gift };
+    const quest = { x: news.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
+    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen, news, quest };
   }
   const s = scaleOf(w, h);
   const pad = 12 * s;
@@ -2910,8 +3071,8 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
   const fullscreen = { x: enter.x - 8 * s - bh, y: 9 * s, w: bh, h: bh };
   const options = { x: fullscreen.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
   const news = { x: options.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
-  const gift = { x: news.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
-  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen, news, gift };
+  const quest = { x: news.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
+  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen, news, quest };
 }
 
 export interface ChromeInfo {
@@ -2923,28 +3084,10 @@ export interface ChromeInfo {
   /** 안 본 공지·새 패치가 있으면 확성기에 빨간 점 */
   newsBadge: boolean;
   now: number;
-  /** 오늘 남은 일일 보상 횟수 */
-  giftLeft: number;
+  /** 지금 완료할 수 있는 의뢰 수 (의뢰 버튼 숫자) */
+  questReady: number;
 }
 
-/** 선물 상자 아이콘 */
-function giftIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = Math.max(1.5, r * 0.14);
-  ctx.strokeRect(cx - r * 0.8, cy - r * 0.2, r * 1.6, r * 1.0);
-  ctx.strokeRect(cx - r * 0.9, cy - r * 0.55, r * 1.8, r * 0.38);
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - r * 0.55);
-  ctx.lineTo(cx, cy + r * 0.8);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.ellipse(cx - r * 0.32, cy - r * 0.78, r * 0.3, r * 0.18, -0.4, 0, Math.PI * 2);
-  ctx.ellipse(cx + r * 0.32, cy - r * 0.78, r * 0.3, r * 0.18, 0.4, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-}
 
 let shownGold = -1;
 
@@ -3009,11 +3152,11 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   button(ctx, L.news, '', { s, kind: 'ghost' });
   megaphoneIcon(ctx, L.news.x + L.news.w / 2, L.news.y + L.news.h / 2, L.news.w * 0.28, info.newsBadge ? T.goldHi : T.textSub);
   if (info.newsBadge) dot(ctx, L.news.x + L.news.w - 8, L.news.y + 8, 3.5, '#ff5a3a');
-  button(ctx, L.gift, '', { s, kind: 'ghost' });
-  giftIcon(ctx, L.gift.x + L.gift.w / 2, L.gift.y + L.gift.h / 2 + 2, L.gift.w * 0.26, info.giftLeft > 0 ? T.goldHi : T.textFaint);
-  if (info.giftLeft > 0) badge(ctx, L.gift.x + L.gift.w - 7, L.gift.y + 7, info.giftLeft);
+  // 선물(일일 보상 광고) 아이콘은 위 줄에서 뺐다 [2026-12-13 QA: 거슬린다] → 상인 탭 '일일 보상' 버튼. 그 자리는 의뢰 빠른 보기
+  button(ctx, L.quest, '의뢰', { s, kind: 'ghost', size: UI.compact ? 12 : 11 });
+  if (info.questReady > 0) badge(ctx, L.quest.x + L.quest.w - 7, L.quest.y + 7, info.questReady);
   // 골드: 바뀌면 숫자가 굴러가고, 늘면 +N이 떠오른다
-  const right = L.gift.x - 12 * s;
+  const right = L.quest.x - 12 * s;
   if (shownGold >= 0 && info.gold !== shownGold) {
     const d = info.gold - shownGold;
     floatText(right - 40 * s, L.top + 4, `${d > 0 ? '+' : ''}${d}`, d > 0 ? T.goldHi : '#ff9a7a');
@@ -3031,7 +3174,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   void CLASSES;
 }
 
-export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'gift' } | null;
+export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'quest' } | null;
 
 export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number): ChromeHit {
   const L = lobbyLayout(w, h);
@@ -3039,7 +3182,7 @@ export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y
   if (inRect(L.fullscreen, x, y)) return { kind: 'fullscreen' };
   if (inRect(L.options, x, y)) return { kind: 'options' };
   if (inRect(L.news, x, y)) return { kind: 'news' };
-  if (inRect(L.gift, x, y)) return { kind: 'gift' };
+  if (inRect(L.quest, x, y)) return { kind: 'quest' };
   if (tab !== 'home' && inRect(L.back, x, y)) return { kind: 'back' };
   return null;
 }
@@ -3079,7 +3222,8 @@ export interface HomeInfo {
   badges: Partial<Record<LobbyTab | 'party', number>>;
   /** 의뢰를 마칠 수 있는 상인 수 */
   questsReady: number;
-  party: { members: PartyMemberView[]; amLeader: boolean } | null;
+  /** trouble: 연결이 안 되는 이유 (없으면 '') */
+  party: { members: PartyMemberView[]; amLeader: boolean; trouble?: string } | null;
   chat: HomeChat;
   /** 오른쪽 아래 최신 소식 */
   news: { title: string; lines: string[]; badge: boolean };
@@ -3432,12 +3576,25 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   let sub: string | undefined;
   if (p !== null && p.amLeader) {
     const ready = p.members.filter((m) => !m.leader && m.ready && m.linked).length;
-    label = ready > 0 ? `파티와 입장 (${ready + 1}명) ▶` : '던전 입장 ▶';
-    sub = ready > 0 ? '준비하고 연결된 파티원이 함께 들어간다' : p.members.length > 1 ? '준비한 파티원이 없다: 혼자 입장' : undefined;
+    const linking = p.members.filter((m) => !m.leader && m.ready && !m.linked).length;
+    label = ready > 0 ? `파티와 입장 (${ready + 1}명) ▶` : linking > 0 ? '파티원 연결 중…' : '던전 입장 ▶';
+    // 준비했는데 연결 전이면 '준비한 파티원이 없다'고 하지 않는다 [2026-12-13 QA]
+    sub =
+      ready > 0
+        ? linking > 0
+          ? `연결된 ${ready}명과 들어간다 (${linking}명 연결 중)`
+          : '준비하고 연결된 파티원이 함께 들어간다'
+        : linking > 0
+          ? p.trouble !== undefined && p.trouble !== ''
+            ? p.trouble
+            : '준비 완료 · 기기끼리 연결하는 중 (몇 초 걸린다)'
+          : p.members.length > 1
+            ? '파티원이 아직 준비하지 않았다: 누르면 혼자 입장'
+            : undefined;
   } else if (p !== null) {
     const me = p.members.find((m) => m.me);
     label = me?.ready === true ? '준비 완료 (취소하려면 누르기)' : '준비';
-    sub = me?.linked === true ? '방장이 입장하면 함께 들어간다' : '방장과 연결 중…';
+    sub = me?.linked === true ? '방장이 입장하면 함께 들어간다' : p.trouble !== undefined && p.trouble !== '' ? p.trouble : '방장과 연결 중…';
   }
   button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 17 : 20, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
@@ -3493,13 +3650,15 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: 
 export interface OptionsInfo {
   latencyMs: number;
   vibrate: boolean;
+  /** 글자 크기 배율 */
+  fontScale: number;
   touch: boolean;
   signedIn: boolean;
   account: string;
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'vibrate' | 'login' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'vibrate' | 'login' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -3514,7 +3673,7 @@ function optionsLayout(w: number, h: number): OL {
   const top = L.top + (UI.compact ? 8 : 18 * s);
   const gap = UI.compact ? 8 : 14 * s;
   const cw = (w - pad * 2 - gap * 2) / 3;
-  const ch = Math.min(h - pad - top, UI.compact ? 320 : 360 * s);
+  const ch = Math.min(h - pad - top, UI.compact ? 400 : 440 * s);
   const cols = [0, 1, 2].map((i) => ({ x: pad + i * (cw + gap), y: top, w: cw, h: ch }));
   const bh = UI.compact ? MIN_TOUCH : 40 * s;
   const y0 = (c: Rect, k: number): number => c.y + (UI.compact ? 46 : 54 * s) + k * (bh + (UI.compact ? 30 : 36 * s));
@@ -3522,6 +3681,7 @@ function optionsLayout(w: number, h: number): OL {
   const c0 = cols[0];
   const small = UI.compact ? MIN_TOUCH + 4 : 46 * s;
   const latY = y0(c0, 1);
+  const fontY = y0(c0, 2);
   return {
     s,
     cols,
@@ -3529,6 +3689,8 @@ function optionsLayout(w: number, h: number): OL {
       vibrate: full(c0, 0),
       latMinus: { x: c0.x + 14, y: latY, w: small, h: bh },
       latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh },
+      fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh },
+      fontPlus: { x: c0.x + c0.w - 14 - small, y: fontY, w: small, h: bh },
       login: full(cols[1], 0),
       copyId: full(cols[1], 2),
       resetClass: full(cols[2], 0),
@@ -3551,6 +3713,13 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   txt(ctx, `${info.latencyMs}ms`, (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h / 2 - 7 * s, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
   txt(ctx, '입력 지연 보정', (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h / 2 + 11 * s, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
   note(R.latMinus, '판정이 늦게 느껴지면 + (터치는 보통 30~80ms)');
+  // 글자 크기 (PC·모바일 공통)
+  button(ctx, R.fontMinus, '가−', { s });
+  button(ctx, R.fontPlus, '가+', { s });
+  const fl = FONT_SCALES.find((f) => f.v === info.fontScale)?.label ?? '보통';
+  txt(ctx, fl, (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h / 2 - 7 * s, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
+  txt(ctx, '글자 크기', (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h / 2 + 11 * s, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
+  note(R.fontMinus, '모든 화면의 글자 크기 (너무 크면 일부 글이 줄여 보인다)');
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
@@ -3868,11 +4037,20 @@ export function createMerchUi(): MerchUi {
 }
 
 /** 상인 탭에 필요한 저장 정보 */
+/** 상인 탭 아래 광고 버튼 칸을 둘로 나눈다: 새로 들여오기 · 일일 보상 */
+function splitExtra(r: Rect): [Rect, Rect] {
+  const gap = 6;
+  const w = (r.w - gap) / 2;
+  return [{ x: r.x, y: r.y, w, h: r.h }, { x: r.x + w + gap, y: r.y, w, h: r.h }];
+}
+
 export interface MerchInfo {
   gold: number;
   merchants: MerchantsState;
   /** 오늘 남은 '광고 보고 새로 들여오기' 횟수 */
   restockAds: number;
+  /** 오늘 남은 일일 보상(광고) 횟수 */
+  dailyLeft: number;
 }
 
 interface MerchLayout {
@@ -4035,7 +4213,9 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
   if (ui.mode === 'buy') {
     const can = row !== null && row.price <= info.gold;
     button(ctx, M.action, row === null ? '구매' : `구매 · ${row.price}골드`, { s, kind: can ? 'primary' : 'normal', disabled: row === null });
-    button(ctx, M.extra, `▶ 광고: 새로 들여오기 ${info.restockAds}/3`, { s, kind: 'ok', size: 11, disabled: info.restockAds <= 0 });
+    const [ra, da] = splitExtra(M.extra);
+    button(ctx, ra, `▶ 새로 들여오기 ${info.restockAds}/3`, { s, kind: 'ok', size: 11, disabled: info.restockAds <= 0 });
+    button(ctx, da, `▶ 일일 보상 ${info.dailyLeft}/3`, { s, kind: 'ok', size: 11, disabled: info.dailyLeft <= 0 });
   } else {
     button(ctx, M.action, row === null ? '팔기' : `${row.price}골드에 팔기`, { s, kind: row !== null ? 'primary' : 'normal', disabled: row === null });
     button(ctx, M.extra, '보물 전부 팔기', { s });
@@ -4110,6 +4290,7 @@ export type MerchHit =
   | { kind: 'sellValuables' }
   | { kind: 'quest' }
   | { kind: 'adRestock' }
+  | { kind: 'daily' }
   | null;
 
 export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: number, h: number, x: number, y: number): MerchHit {
@@ -4121,7 +4302,11 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
   if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
   if (inRect(M.action, x, y)) return ui.mode === 'buy' ? { kind: 'buy' } : { kind: 'sell' };
   if (ui.mode === 'sell' && inRect(M.extra, x, y)) return { kind: 'sellValuables' };
-  if (ui.mode === 'buy' && inRect(M.extra, x, y)) return { kind: 'adRestock' };
+  if (ui.mode === 'buy') {
+    const [ra, da] = splitExtra(M.extra);
+    if (inRect(ra, x, y)) return { kind: 'adRestock' };
+    if (inRect(da, x, y)) return { kind: 'daily' };
+  }
   if (inRect(M.questBtn, x, y)) return { kind: 'quest' };
   const rows = rowsFor(state, ui, info);
   const start = ui.page * M.rowsPerPage;
@@ -5950,14 +6135,154 @@ export function drawNpcFace(ctx: CanvasRenderingContext2D, r: Rect, id: Merchant
 }
 
 
-===== FILE: src/render/render.ts (857줄) =====
+===== FILE: src/render/quests.ts (138줄) =====
+// 의뢰 빠른 보기 [2026-12-13 QA]: 탐험 중(왼쪽 작은 칩 → 펼치면 목록)과 로비(위 줄 두루마리 버튼 → 가운데 창)에서 같은 목록을 그린다.
+// 완료는 로비에서만 한다: 처치 수는 탈출해야 반영되고, 가져오기 의뢰는 창고에 있어야 한다.
+import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { badge, button, fit, panel, T, txt } from './theme';
+
+export interface QuestRow {
+  merchantId: string;
+  merchant: string;
+  color: string;
+  /** 의뢰 내용 (모든 의뢰를 끝냈으면 '모든 의뢰 완료') */
+  text: string;
+  /** 반영된 진행 (처치 수 · 창고에 있는 수) */
+  have: number;
+  need: number;
+  /** 이번 판 진행 (탈출하면 반영: 이번 판 처치 · 가방에 든 의뢰 물건) */
+  pending: number;
+  /** 지금 완료할 수 있다 (로비) */
+  ready: boolean;
+  /** 이 상인의 의뢰를 모두 끝냈다 */
+  finished: boolean;
+}
+
+// ---- 탐험 화면: 왼쪽 칩 + 펼친 목록 ---------------------------------------------
+
+export interface TrackerLayout {
+  chip: Rect;
+  box: Rect;
+}
+
+export function trackerLayout(w: number, h: number, top: number): TrackerLayout {
+  const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.2, w / 1100));
+  const chip = { x: 4, y: top, w: (UI.compact ? 92 : 104) * s, h: UI.touch ? MIN_TOUCH - 8 : 28 * s };
+  const bw = Math.min(w * 0.42, 300 * s);
+  const box = { x: 4, y: chip.y + chip.h + 4, w: bw, h: Math.min(h - chip.y - chip.h - 12, (UI.compact ? 150 : 158) * s) };
+  return { chip, box };
+}
+
+/** 탐험 화면: 접힌 칩 (의뢰 n/3 · 탈출하면 완료 가능한 수) + 펼쳤으면 목록 */
+export function drawQuestTracker(ctx: CanvasRenderingContext2D, w: number, h: number, top: number, rows: readonly QuestRow[], open: boolean): void {
+  const L = trackerLayout(w, h, top);
+  const s = UI.compact ? 1 : L.chip.h / 28;
+  const live = rows.filter((r) => !r.finished);
+  const soon = live.filter((r) => r.have + r.pending >= r.need).length;
+  button(ctx, L.chip, `의뢰 ${open ? '▴' : '▾'}${UI.touch ? '' : ' (J)'}`, { s, kind: 'ghost', size: UI.compact ? 12 : 11, active: open });
+  if (soon > 0) badge(ctx, L.chip.x + L.chip.w - 6, L.chip.y + 6, soon);
+  if (!open) return;
+  panel(ctx, L.box, { tone: 'raised' });
+  drawRows(ctx, { x: L.box.x + 8, y: L.box.y + 6, w: L.box.w - 16, h: L.box.h - 30 * s }, rows, s, null);
+  txt(ctx, fit(ctx, '처치 수·가방 물건은 탈출해야 반영 · 완료는 로비', L.box.w - 16, 10 * s), L.box.x + 8, L.box.y + L.box.h - 18 * s, 10 * s, T.textDim);
+}
+
+export function hitQuestTracker(w: number, h: number, top: number, x: number, y: number): boolean {
+  return inRect(trackerLayout(w, h, top).chip, x, y);
+}
+
+// ---- 로비: 가운데 창 ----------------------------------------------------------
+
+interface PopupLayout {
+  s: number;
+  box: Rect;
+  list: Rect;
+  close: Rect;
+  done: Rect[];
+}
+
+function popupLayout(w: number, h: number, n: number): PopupLayout {
+  const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.25, Math.min(w / 1100, h / 640)));
+  const bw = Math.min(w - 24, 520 * s);
+  const rowH = (UI.compact ? 58 : 54) * s;
+  const bh = Math.min(h - 24, 70 * s + n * rowH + 40 * s);
+  const box = { x: (w - bw) / 2, y: (h - bh) / 2, w: bw, h: bh };
+  const list = { x: box.x + 14 * s, y: box.y + 46 * s, w: bw - 28 * s, h: n * rowH };
+  const close = { x: box.x + bw - (UI.touch ? MIN_TOUCH : 36 * s) - 6, y: box.y + 6, w: UI.touch ? MIN_TOUCH : 36 * s, h: UI.touch ? MIN_TOUCH : 32 * s };
+  const dw = (UI.compact ? 76 : 70) * s;
+  const done = Array.from({ length: n }, (_, i) => ({ x: list.x + list.w - dw, y: list.y + i * rowH + 8 * s, w: dw, h: Math.max(UI.touch ? 40 : 0, rowH - 20 * s) }));
+  return { s, box, list, close, done };
+}
+
+export function drawQuestPopup(ctx: CanvasRenderingContext2D, w: number, h: number, rows: readonly QuestRow[]): void {
+  const P = popupLayout(w, h, rows.length);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+  panel(ctx, P.box, { tone: 'raised', accent: T.goldHi, glow: true });
+  txt(ctx, '의뢰', P.box.x + 14 * P.s, P.box.y + 14 * P.s, 17 * P.s, T.goldHi, { bold: true, title: true });
+  button(ctx, P.close, '✕', { kind: 'ghost', s: P.s });
+  drawRows(ctx, P.list, rows, P.s, P.done);
+  txt(ctx, fit(ctx, '처치 의뢰는 탈출해야 숫자가 오른다 · 가져오기 의뢰는 창고에 있어야 한다', P.box.w - 28 * P.s, 10.5 * P.s), P.box.x + 14 * P.s, P.box.y + P.box.h - 24 * P.s, 10.5 * P.s, T.textDim);
+}
+
+export type QuestPopupHit = { kind: 'close' } | { kind: 'complete'; index: number } | { kind: 'inside' } | null;
+
+/** null: 창 밖 (닫는다) */
+export function hitQuestPopup(w: number, h: number, rows: readonly QuestRow[], x: number, y: number): QuestPopupHit {
+  const P = popupLayout(w, h, rows.length);
+  if (inRect(P.close, x, y)) return { kind: 'close' };
+  for (let i = 0; i < rows.length; i++) if (rows[i].ready && inRect(P.done[i], x, y)) return { kind: 'complete', index: i };
+  return inRect(P.box, x, y) ? { kind: 'inside' } : null;
+}
+
+// ---- 공통: 줄 그리기 (상인 이름 · 의뢰 · 진행 막대) ----------------------------------
+
+function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRow[], s: number, done: Rect[] | null): void {
+  const rowH = r.h / Math.max(1, rows.length);
+  rows.forEach((q, i) => {
+    const y = r.y + i * rowH;
+    const right = done !== null ? done[i].w + 8 * s : 0;
+    const tw = r.w - right;
+    txt(ctx, fit(ctx, q.merchant, tw * 0.45, 10.5 * s, true), r.x, y + 2 * s, 10.5 * s, q.color, { bold: true });
+    if (q.finished) {
+      txt(ctx, '모든 의뢰 완료', r.x, y + 17 * s, 12 * s, T.textDim);
+      return;
+    }
+    txt(ctx, fit(ctx, q.text, tw, 12 * s, true), r.x, y + 16 * s, 12 * s, T.text, { bold: true });
+    // 진행 막대: 반영된 것(금색) + 이번 판(옅은 초록)
+    const by = y + 33 * s;
+    const bw = tw - 70 * s;
+    const bh = 6 * s;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(r.x, by, bw, bh);
+    const a = Math.min(1, q.have / q.need);
+    const b = Math.min(1 - a, q.pending / q.need);
+    ctx.fillStyle = q.ready ? T.ok : T.gold;
+    ctx.fillRect(r.x, by, bw * a, bh);
+    if (b > 0) {
+      ctx.fillStyle = 'rgba(143,208,106,0.55)';
+      ctx.fillRect(r.x + bw * a, by, bw * b, bh);
+    }
+    const num = `${Math.min(q.need, q.have)}${q.pending > 0 ? `+${q.pending}` : ''}/${q.need}`;
+    txt(ctx, num, r.x + bw + 6 * s, by + bh / 2, 11 * s, q.ready ? T.ok : q.have + q.pending >= q.need ? '#bdf0a0' : T.textSub, { baseline: 'middle', bold: true });
+    if (done !== null) {
+      if (q.ready) button(ctx, done[i], '완료', { kind: 'primary', s, size: 12 });
+      else txt(ctx, '진행 중', done[i].x + done[i].w / 2, done[i].y + done[i].h / 2, 11 * s, T.textDim, { align: 'center', baseline: 'middle' });
+    }
+  });
+}
+
+
+===== FILE: src/render/render.ts (851줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
-import { ITEM_BASES, itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
+import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
 import { exploreLayout, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
@@ -6070,7 +6395,7 @@ function drawHotbar(ctx: CanvasRenderingContext2D, H: Hotbar, state: GameState, 
   [H.main, H.sub].forEach((r, i) => {
     const on = hero.weaponIdx === i;
     const wd = WEAPONS[hero.weapons[i]];
-    hotSlot(ctx, r, s, on ? `사용 중 · 물리 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조 무기'} · 눌러서 교체`, wd.name, on ? '' : 'E', { on, dim: !on, flash: on ? flash : 0 });
+    hotSlot(ctx, r, s, on ? `사용 중 · 물리 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조 무기'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
   });
   // 두 무기 사이 ⇄
   txt(ctx, '⇄', (H.main.x + H.main.w + H.sub.x) / 2, H.main.y + H.main.h / 2 - 7 * s, 13 * s, T.goldHi, { align: 'center', bold: true });
@@ -6348,6 +6673,12 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
 }
 
 /** 왼쪽: 파티원 얼굴·이름·체력 (쓰러짐·탈출·사망 표시) */
+/** 탐험 화면 왼쪽 '의뢰' 칩의 y: 상태 줄과 파티원 판 아래 */
+export function questTrackerTop(state: GameState): number {
+  const fs = UI.compact ? 30 : 34;
+  return statusRowY() + (UI.compact ? 26 : 28) + 8 + mateViews(state).length * (fs + 8) + 6;
+}
+
 function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo, y0: number): void {
   const mates = mateViews(state);
   if (mates.length === 0) return;
@@ -6750,19 +7081,13 @@ export interface RunXpView {
 function endPanel(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): { r: Rect; ph: number; xpH: number; shown: number } {
   const bag = state.bag.length;
   const shown = Math.min(bag, h < 480 ? 4 : 8);
-  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? 44 : 24) + (xp.gained > 0 ? 44 : 0) : 0;
+  // 결과 화면의 '광고 보고 경험치 2배'는 없앴다 [2026-12-13 QA]
+  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? 44 : 24) : 0;
   const ph = 196 + shown * 20 + xpH;
   return { r: { x: (w - 480) / 2, y: Math.max(10, (h - ph) / 2), w: 480, h: ph }, ph, xpH, shown };
 }
 
-/** 결과 화면: '광고 보고 경험치 2배' 버튼 (받을 경험치가 있을 때만) */
-export function endXpAdRect(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): Rect | null {
-  if (xp === undefined || xp === null || xp.gained <= 0) return null;
-  const P = endPanel(w, h, state, xp);
-  const bw = 280;
-  return { x: w / 2 - bw / 2, y: P.r.y + P.ph - 28 - 50, w: bw, h: 40 };
-}
-
+/** 결과 화면: 탈출·사망 요약과 이번 판 경험치 */
 export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null): void {
   const dead = state.phase === 'dead';
   const bag = state.bag.map((e) => e.item);
@@ -6786,7 +7111,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   shown.forEach((it, i) => {
     ctx.save();
     if (dead) ctx.globalAlpha = 0.45;
-    text(ctx, `${itemTitle(it)} · ${itemBase(it).w}×${itemBase(it).h}`, w / 2, r.y + 128 + i * 20, 13, RARITY_COLOR[it.rarity], 'center');
+    text(ctx, itemTitle(it), w / 2, r.y + 128 + i * 20, 13, RARITY_COLOR[it.rarity], 'center');
     ctx.restore();
   });
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 128 + shown.length * 20, 12, T.textDim, 'center');
@@ -6794,16 +7119,10 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     const xy = r.y + ph - 28 - xpH - 6;
     const tags = [dead ? '사망: 절반' : '탈출 +20%'];
     if (xp.boosted) tags.push('일일 보너스 +50%');
-    if (xp.doubled) tags.push('광고 ×2');
-    const total = xp.doubled ? xp.gained * 2 : xp.gained;
+    const total = xp.gained;
     const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, r.w - 24, 14, true), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true);
     if (xp.unlocked.length > 0) text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, r.w - 24, 12, true), w / 2, xy + 20, 12, '#bdf0a0', 'center', true);
-    const ad = endXpAdRect(w, h, state, xp);
-    if (ad !== null) {
-      if (xp.doubled) text(ctx, `광고 보상: 경험치 +${xp.gained} 받음`, w / 2, ad.y + 12, 13, '#bdf0a0', 'center', true);
-      else button(ctx, ad, `▶ 광고 보고 경험치 2배 (+${xp.gained})`, { kind: 'ok', size: 14 });
-    }
   }
   text(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), w / 2, r.y + ph - 28, 13, T.goldHi, 'center');
 }
@@ -7908,7 +8227,7 @@ export function hitWatchBar(w: number, many: boolean, x: number, y: number): 'pr
 }
 
 
-===== FILE: src/render/theme.ts (1003줄) =====
+===== FILE: src/render/theme.ts (1004줄) =====
 // 다크 판타지 UI 테마와 공통 위젯. 모든 화면이 같은 패널·버튼·탭·칩을 써서 한 결로 보이게 한다.
 // 그을린 석재 바탕 + 청동 테두리 + 금빛 강조. 제목은 명조 계열(Gowun Batang), 본문은 고딕.
 //
@@ -7928,8 +8247,9 @@ export const T = {
   goldHi: '#f6dc96',
   text: '#ece0c2',
   textSub: '#c9bb98',
-  textDim: '#978a6f',
-  textFaint: '#665c4b',
+  // 2026-12-13 QA: 회색 글씨가 잘 안 읽힌다 → 조금 밝게 (예전 #978a6f · #665c4b)
+  textDim: '#b0a283',
+  textFaint: '#8a7f68',
   ok: '#8fd06a',
   danger: '#e0624a',
   dangerHi: '#ffb6a2',

@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 b57c80f (v0.23). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 21개 · 3800줄
+# neon-context-04-rest.txt · 코드 기준 커밋 61821a3 (v0.24). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 21개 · 3855줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -733,15 +733,18 @@ export function addTrainXpTo(total: Partial<Record<TrainKey, number>>, run: Part
 }
 
 
-===== FILE: src/judge.ts (69줄) =====
+===== FILE: src/judge.ts (79줄) =====
 // 스킬체크 판정 (클라이언트 전용). 로컬 시계로 오차를 재고 등급만 sim에 보낸다.
 import { MULTI_BEAT_GAP_TICKS, TICK_MS } from './sim/constants';
 import type { Grade } from './sim/data';
 import type { Check, GameState } from './sim/types';
 
+/** 등급별 판정 창(±ms). 이 안이면 그 등급, bad 밖이면 Miss */
 export interface Windows {
   perfect: number;
+  great: number;
   good: number;
+  bad: number;
 }
 
 /** 이보다 이른 입력은 무시한다 (연타 방지를 위해 이 안의 첫 입력이 판정된다) */
@@ -749,22 +752,26 @@ export const EARLY_IGNORE_MS = 600;
 export const BEAT_EARLY_IGNORE_MS = 300;
 
 /**
- * 판정 창(±ms). 대응 난이도가 높을수록 좁아지지만 하한(Perfect 80ms, Good 200ms)은 보장한다.
- * bonusMs: 장비의 유니크 옵션 "판정 창 +ms"
+ * 판정 창(±ms). Perfect는 피해가 0이라 좁다 [2026-12-13 QA]. 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
+ * bonusMs: 장비의 유니크 옵션 "판정 여유 +ms" (Perfect에는 절반만)
  */
 export function windowsFor(c: Check, bonusMs = 0): Windows {
-  if (c.type === 'support') return { perfect: 120 + bonusMs, good: 300 + bonusMs };
+  if (c.type === 'support') return { perfect: 80 + (bonusMs >> 1), great: 150 + bonusMs, good: 230 + bonusMs, bad: 320 + bonusMs };
   const d = c.difficulty;
   return {
-    perfect: Math.max(80, 110 - Math.floor((d * 30) / 100)) + bonusMs,
-    good: Math.max(200, 260 - Math.floor((d * 60) / 100)) + bonusMs,
+    perfect: Math.max(45, 65 - Math.floor((d * 20) / 100)) + (bonusMs >> 1),
+    great: Math.max(110, 140 - Math.floor((d * 30) / 100)) + bonusMs,
+    good: Math.max(170, 210 - Math.floor((d * 40) / 100)) + bonusMs,
+    bad: Math.max(240, 290 - Math.floor((d * 50) / 100)) + bonusMs,
   };
 }
 
 export function gradeOf(offsetMs: number, w: Windows): Grade {
   const a = Math.abs(offsetMs);
   if (a <= w.perfect) return 'perfect';
+  if (a <= w.great) return 'great';
   if (a <= w.good) return 'good';
+  if (a <= w.bad) return 'bad';
   return 'miss';
 }
 
@@ -775,20 +782,23 @@ export function beatTimesMs(c: Check): number[] {
   return out;
 }
 
-/** 박자별 결과를 하나의 등급으로: 3분의 2 이상 Perfect이고 Miss가 없으면 Perfect */
+const GRADE_SCORE: Record<Grade, number> = { perfect: 4, great: 3, good: 2, bad: 1, miss: 0 };
+
+/** 박자별 결과를 하나의 등급으로: Miss 없이 3분의 2 이상 Perfect면 Perfect, 아니면 평균 점수(내림) 등급. Miss가 절반 이상이면 Miss */
 export function combineBeats(grades: readonly Grade[]): Grade {
+  if (grades.length === 0) return 'miss';
   let p = 0;
-  let g = 0;
   let m = 0;
+  let sum = 0;
   for (const x of grades) {
     if (x === 'perfect') p++;
-    else if (x === 'good') g++;
-    else m++;
+    if (x === 'miss') m++;
+    sum += GRADE_SCORE[x];
   }
-  const need = Math.ceil((grades.length * 2) / 3);
-  if (m === 0 && p >= need) return 'perfect';
-  if (p + g >= need) return 'good';
-  return 'miss';
+  if (m === 0 && p >= Math.ceil((grades.length * 2) / 3)) return 'perfect';
+  if (m * 2 >= grades.length) return 'miss';
+  const avg = Math.floor(sum / grades.length);
+  return avg >= 3 ? 'great' : avg === 2 ? 'good' : avg === 1 ? 'bad' : 'miss';
 }
 
 /** 지금 판정 대상인 대응 창: 결과가 없는 것 중 충돌 시점이 가장 빠른 것 */
@@ -2032,7 +2042,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
 }
 
 
-===== FILE: src/online/p2p.ts (235줄) =====
+===== FILE: src/online/p2p.ts (243줄) =====
 // 파티 플레이 연결: 방장 기기와 파티원 기기를 WebRTC 데이터 채널로 직접 잇는다 (서버 비용 없음).
 // 연결 정보(SDP)는 Firestore parties/{id}/rtc/{파티원 uid} 문서로 주고받는다.
 //   파티원: offer를 쓴다 → 방장: 같은 문서에 answer를 쓴다 → 채널이 열린다
@@ -2112,6 +2122,12 @@ class Pipe {
   }
 }
 
+/** 실패 이유: 파이어베이스 규칙 거부는 따로 알린다 (규칙을 콘솔에 게시하지 않았을 때) */
+function failWhy(e: unknown): 'denied' | 'error' {
+  const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+  return code.includes('permission') ? 'denied' : 'error';
+}
+
 function rand(): string {
   return Math.random().toString(36).slice(2, 10);
 }
@@ -2156,7 +2172,8 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
       await gathered(pc, 3000);
       if (closed || peers.get(uid) !== entry) return;
       await updateDoc(doc(db, 'parties', partyId, 'rtc', uid), { answer: pc.localDescription?.sdp ?? '' });
-    } catch {
+    } catch (e) {
+      h.onFail?.(uid, failWhy(e));
       drop(uid, sid);
     }
   }
@@ -2174,7 +2191,7 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
         void accept(d.id, sid, offer);
       }
     },
-    () => undefined,
+    (e) => h.onFail?.('', failWhy(e)),
   );
 
   return {
@@ -2198,7 +2215,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
   /** 연달아 실패한 횟수 (방장이 꺼져 있으면 점점 드물게 다시 시도: 서버 쓰기를 아낀다) */
   let fails = 0;
 
-  function end(sid: string): void {
+  function end(sid: string, why: 'timeout' | 'denied' | 'error' = 'timeout'): void {
     if (cur === null || cur.sid !== sid) return;
     const c = cur;
     cur = null;
@@ -2206,6 +2223,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
     clearTimeout(c.timer);
     c.pc.close();
     if (c.opened) h.onClose(hostUid);
+    else h.onFail?.(hostUid, why);
     fails = c.opened ? 0 : fails + 1;
     if (!closed) retry = setTimeout(() => void connect(), Math.min(60000, 3000 * 2 ** Math.min(fails, 5)));
   }
@@ -2241,10 +2259,10 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
           if (pc.signalingState !== 'have-local-offer') return;
           void pc.setRemoteDescription({ type: 'answer', sdp: x.answer }).catch(() => end(sid));
         },
-        () => undefined,
+        (e) => h.onFail?.(hostUid, failWhy(e)),
       );
-    } catch {
-      end(sid);
+    } catch (e) {
+      end(sid, failWhy(e));
     }
   }
 
@@ -2846,7 +2864,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
 }
 
 
-===== FILE: src/online/socialTypes.ts (97줄) =====
+===== FILE: src/online/socialTypes.ts (99줄) =====
 // 소셜 데이터 모양과 상수 (Firebase 없이 화면에서도 쓰도록 따로 둔다)
 
 /** 이 시간 안에 접속 신호가 있었으면 접속 중으로 본다 */
@@ -2912,6 +2930,8 @@ export interface NetHandlers {
   onOpen(uid: string): void;
   onMessage(uid: string, msg: unknown): void;
   onClose(uid: string): void;
+  /** 연결 시도가 실패했다 (why: 'timeout' 시간 초과 · 'denied' 서버 규칙 거부 · 'error' 그 밖) */
+  onFail?(uid: string, why: 'timeout' | 'denied' | 'error'): void;
 }
 
 export interface NetLink {
@@ -2945,7 +2965,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (254줄) =====
+===== FILE: src/patchNotes.ts (275줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -2957,6 +2977,27 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.24',
+    date: '2026-12-13',
+    title: 'QA 3차: 리듬 판정 · 의뢰 보기 · 판금 · 파티',
+    items: [
+      '판정이 리듬게임처럼: 둥근 노트가 왼쪽 과녁으로 흘러오고, 겹칠 때 누른다',
+      '판정 5단계: Perfect 피해 0 + 반격 · Great 피해 -70% · Good -40% · Bad -20% · Miss 그대로 (Perfect 판정은 더 좁다)',
+      '스왑 판정은 Miss만 아니면 피해 0 · 뒤에 있는 몬스터의 공격은 피해 절반',
+      '키: 행동 Q W E F · 무기 스왑 R · 모바일은 스왑 판정 때 몬스터 옆에 큰 스왑 버튼이 뜬다',
+      '모바일 일반 던전: 긋기 판정 때 그을 방향이 화면에 보인다 (나이트메어는 안 보임)',
+      '판금 패널티: 판금 부위마다 민첩 -1 · 행동 속도 -3%',
+      '무기에는 모든 스탯이 붙지 않고, 대신 물리 공격력 +1~3이 붙는다 (예전 무기의 모든 스탯은 물리 공격력으로 바뀐다)',
+      '일반·나이트메어 던전을 조금 쉽게: 강한 몬스터 비율 · 네임드 확률 · 보스 호위 수 · 나이트메어 등급 몬스터 체력·피해를 낮춤',
+      '의뢰 빠른 보기: 탐험 중 왼쪽 "의뢰"(J) · 로비 위 줄 "의뢰" 버튼에서 진행을 보고, 로비 창에서 바로 완료',
+      '파티: 준비했는데 연결 전이면 혼자 들어가 버리지 않고 알려 준다 · 연결이 안 되는 이유를 보여 준다 · 해산·나감 알림 창',
+      '창고: 모두 꺼내기 → 모두 넣기(가방 → 창고, 소모품은 남김) · 종류 칩을 없애고 켠 정렬 기준은 정렬 버튼에 표시',
+      '글자: PC 작은 글씨를 키우고 회색 글씨를 밝게 · 옵션에 글자 크기(작게~아주 크게) · 능력치 창을 옆으로 나열',
+      '보물은 이름 옆에 (보물) · 아이템 설명에서 칸 수 삭제 · 탈출·사망 후 경험치 2배 광고 삭제 · 로비 선물 아이콘 삭제(일일 보상은 상인 탭)',
+      'PC 전체화면에서 ESC로 전체화면이 풀리지 않게 잡는다 (크롬·엣지, 나가려면 ESC를 길게)',
+    ],
+  },
   {
     version: '0.23',
     date: '2026-12-13',
@@ -3201,7 +3242,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (359줄) =====
+===== FILE: src/profile.ts (366줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -3296,7 +3337,14 @@ function cleanItem(v: unknown): Item | null {
     baseId: v.baseId,
     rarity: base.stack > 1 ? 'common' : rarity,
     // 옵션 최대치가 바뀌면(2026-12-13 QA) 예전 아이템도 불러올 때 새 최대치 안으로 자른다
-    options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null).map(clampOption) : [],
+    options: Array.isArray(v.options)
+      ? v.options
+          .map(cleanOption)
+          .filter((o): o is ItemOption => o !== null)
+          // 무기의 '모든 스탯'은 '물리 공격력'으로 바꾼다 (2026-12-13 QA: 무기에는 모든 스탯이 붙지 않는다)
+          .map((o) => (base.slot === 'weapon' && o.key === 'all' ? { key: 'atk' as const, value: o.value } : o))
+          .map(clampOption)
+      : [],
     unique: ((u) => (u === null ? null : clampOption(u)))(cleanOption(v.unique)),
   };
   if (typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1) it.name = v.name.slice(0, 40);
@@ -3651,7 +3699,7 @@ export function isTyping(): boolean {
 }
 
 
-===== FILE: src/ui/prompt.ts (143줄) =====
+===== FILE: src/ui/prompt.ts (150줄) =====
 // 캔버스에는 글자 입력칸이 없어서, 코드·가격처럼 직접 쳐야 하는 값은 작은 HTML 창으로 받는다 (모바일 키보드도 뜬다).
 
 export interface AskOptions {
@@ -3734,6 +3782,8 @@ export interface ConfirmOptions {
   cancel: string;
   /** 확인 버튼을 위험(붉은) 색으로 */
   danger?: boolean;
+  /** 알림만: 버튼 하나(cancel 글자)만 보인다 */
+  single?: boolean;
 }
 
 /** 경고·확인 창: 확인이면 true. Esc·바깥 누르기·취소는 false (Enter는 실수 방지로 취소) */
@@ -3786,13 +3836,18 @@ export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
       e.stopPropagation();
       if (e.target === wrap) done(false);
     };
-    row.appendChild(ok);
+    if (opts.single !== true) row.appendChild(ok);
     row.appendChild(cancel);
     box.appendChild(row);
     wrap.appendChild(box);
     document.body.appendChild(wrap);
     cancel.focus();
   });
+}
+
+/** 알림 창 (버튼 하나). 다른 창이 떠 있으면 띄우지 않는다 */
+export function showNotice(title: string, lines: string[], button = '확인'): Promise<boolean> {
+  return askConfirm({ title, lines, ok: '', cancel: button, single: true });
 }
 
 
