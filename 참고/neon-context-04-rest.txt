@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 59274da (v0.22). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 21개 · 3786줄
+# neon-context-04-rest.txt · 코드 기준 커밋 b57c80f (v0.23). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 21개 · 3800줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -2945,7 +2945,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (241줄) =====
+===== FILE: src/patchNotes.ts (254줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -2957,6 +2957,19 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.23',
+    date: '2026-12-13',
+    title: 'QA 2차: 장비 옵션 · 회복 · 이벤트 · 나이트메어',
+    items: [
+      '장비 옵션 최대치: 스탯 +3 · 모든 스탯 +2 · % 옵션 15%. 이미 가진 장비도 이 안으로 줄어든다',
+      '옵션이 많은 장비도 설명 글이 겹치지 않게 여러 열로 보인다',
+      '회복은 물약이 중심: 처치 시 회복 · 피의 갈증 · 두 번째 숨결 · 도전자 · 전투 의지 · 피의 포효 · 샘 · 모닥불 회복량을 크게 줄였다',
+      '이벤트 조건을 새 스탯에 맞게 조정하고 새 이벤트 4종 추가: 잊힌 성소 · 쓰러진 모험가 · 무너진 보급 창고 · 검은 거울 (이벤트 수 +1)',
+      '나이트메어가 더 어려워졌다: 엘리트·나이트메어 등급이 훨씬 많고, 방마다 몬스터가 늘고, 보스도 나이트메어 등급',
+      '몬스터가 바로 옆 칸까지 와야 전투가 걸린다 · 퍽 그림자 걸음: 달리다가 조우하면 먼저 행동',
+    ],
+  },
   {
     version: '0.22',
     date: '2026-12-13',
@@ -3188,14 +3201,14 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (358줄) =====
+===== FILE: src/profile.ts (359줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
 import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS } from './sim/inventory';
-import { compactStacks, ITEM_BASES, RARITIES } from './sim/items';
+import { clampOption, compactStacks, ITEM_BASES, RARITIES } from './sim/items';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, trainingPct, type HideoutState } from './hideout';
 import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, type SkillId } from './sim/data';
@@ -3282,8 +3295,9 @@ function cleanItem(v: unknown): Item | null {
     id: typeof v.id === 'number' ? v.id : 0,
     baseId: v.baseId,
     rarity: base.stack > 1 ? 'common' : rarity,
-    options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null) : [],
-    unique: cleanOption(v.unique),
+    // 옵션 최대치가 바뀌면(2026-12-13 QA) 예전 아이템도 불러올 때 새 최대치 안으로 자른다
+    options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null).map(clampOption) : [],
+    unique: ((u) => (u === null ? null : clampOption(u)))(cleanOption(v.unique)),
   };
   if (typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1) it.name = v.name.slice(0, 40);
   if (base.stack > 1) it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));

@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 59274da (v0.22). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 20개 · 6975줄
+# neon-context-01-sim.txt · 코드 기준 커밋 b57c80f (v0.23). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 20개 · 7123줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -99,7 +99,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1040줄) =====
+===== FILE: src/sim/combat.ts (1042줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
@@ -427,7 +427,9 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
     m.engaged = state.me;
   }
   // 원거리 무기는 선공권 (기습당하면 몬스터가 선공). 퍽 '선수 필승'도 선공권
-  const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0);
+  // 퍽 '그림자 걸음': 달리다가 조우하면 먼저 행동한다
+  const sprintFirst = (h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded;
+  const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0 || sprintFirst);
   h.combatGauge = firstStrike ? GAUGE_MAX : 0;
   h.openerReady = true;
   h.once = [];
@@ -1141,7 +1143,7 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
 }
 
 
-===== FILE: src/sim/constants.ts (173줄) =====
+===== FILE: src/sim/constants.ts (177줄) =====
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
 // sim 폴더는 DOM, Math.random, Date, Math.exp/pow를 쓰지 않는다 (서버 검증용으로 그대로 재사용하기 위해).
 
@@ -1167,8 +1169,11 @@ export function isBlockingTile(t: number): boolean {
 
 /** 광원 반경(타일) */
 export const LIGHT_RADIUS = 6;
-/** 보이는 몬스터가 이 거리(맨해튼) 안에 들어오면 조우 */
-export const ENCOUNTER_RANGE = 3;
+/**
+ * 보이는 몬스터가 이 거리(맨해튼) 안에 들어오면 조우.
+ * 2026-12-13 QA: 지금은 근접 직업뿐이라 바로 옆 칸(1)까지 와야 전투가 걸린다 (예전 3). 원거리 직업을 다시 넣을 때 다시 정한다
+ */
+export const ENCOUNTER_RANGE = 1;
 /** 전투 시작 시 후위로 합류하는 거리 */
 export const FOLLOWER_RANGE = 4;
 /** 전투 중 맵에서 다가온 몬스터가 증원으로 합류하는 거리 */
@@ -1293,14 +1298,15 @@ export const MIMIC_PCT = 7;
 /** 던전 난이도별 몬스터 등급 확률 [일반, 엘리트, 나이트메어] (%) */
 export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [number, number, number]>> = {
   normal: [85, 15, 0],
-  nightmare: [50, 40, 10],
+  // 2026-12-13 QA: 나이트메어가 너무 쉬웠다 → 엘리트·나이트메어 등급 비율을 올림 (예전 50·40·10)
+  nightmare: [30, 50, 20],
 };
 /** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
-export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 8, nightmare: 15 };
+export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 8, nightmare: 25 };
 /** 잠긴 방 수 */
 export const LOCKED_ROOMS: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 1, nightmare: 2 };
 /** 이벤트 장소 수 */
-export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 3, nightmare: 4 };
+export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 4, nightmare: 5 };
 
 // ---- 성장 ------------------------------------------------------------------
 
@@ -1549,11 +1555,11 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   venomStab: { name: '독 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 110, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, desc: '찔러서 독을 3번 쌓는다', debuff: { ...db('poison', 6, 2), stacks: 3 } },
   // ---- 0.18 직업 스킬 ----
   shieldCharge: { name: '방패 돌진', cd: 90, minRange: 1, maxRange: 2, powerPct: 120, poise: 25, distanceDelta: -1, pierceFollowersPct: 0, interrupt: true, desc: '거리 2에서도 돌진해 붙고, 상대가 준비하던 기술을 끊는다' },
-  rally: { name: '전투 의지', cd: 160, minRange: 1, maxRange: 3, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, healPct: 15, desc: '치면서 최대 체력의 15%를 회복한다' },
+  rally: { name: '전투 의지', cd: 160, minRange: 1, maxRange: 3, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, healPct: 6, desc: '치면서 최대 체력의 6%를 회복한다' },
   sweep: { name: '휩쓸기', cd: 110, minRange: 1, maxRange: 1, powerPct: 110, poise: 15, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, desc: '선두를 치고 후위 모두에게도 80% 피해를 준다' },
   judgment: { name: '심판의 일격', cd: 180, minRange: 1, maxRange: 1, powerPct: 300, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 강력한 일격. 무력화 피해가 크다' },
   leapSmash: { name: '도약 내려찍기', cd: 100, minRange: 1, maxRange: 3, powerPct: 160, poise: 30, distanceDelta: -2, pierceFollowersPct: 0, desc: '거리 3에서도 뛰어들어 내려찍고 바로 붙는다 (거리 1)' },
-  bloodRoar: { name: '피의 포효', cd: 170, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 20, debuff: db('weaken', 6), desc: '공격하지 않고 포효한다. 최대 체력의 20%를 회복하고 선두를 6초 동안 약화시킨다' },
+  bloodRoar: { name: '피의 포효', cd: 170, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 8, debuff: db('weaken', 6), desc: '공격하지 않고 포효한다. 최대 체력의 8%를 회복하고 선두를 6초 동안 약화시킨다' },
   frenzyBlows: { name: '광란의 연타', cd: 120, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, desc: '4번 연달아 휘두른다' },
   decapitate: { name: '처단', cd: 180, minRange: 1, maxRange: 1, powerPct: 280, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, executeBonusPct: 50, desc: '상대 체력이 절반 이하면 피해가 50% 더 들어간다' },
   poisonDart: { name: '독침 투척', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, debuff: { ...db('poison', 7, 2), stacks: 3 }, desc: '거리 3까지 닿는 독침. 독을 3번 쌓는다' },
@@ -2001,7 +2007,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 15,
     difficulty: 30,
     supportDamage: 6,
-    named: { baseId: 'leatherGloves', title: '그루크의 끈적한 장갑', unique: { key: 'judge', value: 35 } },
+    named: { baseId: 'leatherGloves', title: '그루크의 끈적한 장갑', unique: { key: 'judge', value: 30 } },
     traits: ['네임드', '매우 빠름', '처치 시 고유 유니크'],
     skills: [sk('기습 찌르기', 'swap', 10, 18, 60), sk('난도질', 'multi', 14, 22, 100, 1, 1, 4), sk('독 바른 단검', 'parry', 16, 24, 110, 1, 1, 1, db('poison', 8, 3))],
     xp: 120,
@@ -2020,7 +2026,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 15,
     difficulty: 35,
     supportDamage: 7,
-    named: { baseId: 'boneNecklace', title: '모르그의 이빨 목걸이', unique: { key: 'counter', value: 45 } },
+    named: { baseId: 'boneNecklace', title: '모르그의 이빨 목걸이', unique: { key: 'counter', value: 15 } },
     traits: ['네임드', '무력화 어려움', '처치 시 고유 유니크'],
     skills: [sk('내려찍기', 'parry', 18, 32, 100), sk('물어뜯기', 'swap', 12, 22, 80), sk('광란', 'multi', 18, 30, 130, 1, 1, 4, db('bleed', 5, 4))],
     xp: 120,
@@ -2039,7 +2045,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 30,
     difficulty: 50,
     supportDamage: 7,
-    named: { baseId: 'travelCloak', title: '에델의 수의', unique: { key: 'retreat', value: 25 } },
+    named: { baseId: 'travelCloak', title: '에델의 수의', unique: { key: 'retreat', value: 15 } },
     traits: ['네임드', '빠름', '공격 타이밍이 매우 불규칙', '처치 시 고유 유니크'],
     skills: [sk('영혼 할퀴기', 'multi', 14, 22, 100, 1, 1, 5), sk('통곡', 'swipe', 12, 22, 90, 1, 2, 1, db('weaken', 6)), sk('그림자 찌르기', 'swap', 10, 24, 100)],
     xp: 120,
@@ -3117,7 +3123,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (584줄) =====
+===== FILE: src/sim/items.ts (624줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
@@ -3509,13 +3515,55 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   return rarity;
 }
 
+/**
+ * 옵션 최대치 [확정, 2026-12-13 QA]: 스탯(힘·민첩…) 3 · 모든 스탯 2 · %로 오르는 것 15% · 처치 회복 1%.
+ * 저장된 예전 아이템도 불러올 때 이 안으로 자른다 (clampOption).
+ */
+export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
+  agi: 3,
+  det: 3,
+  dex: 3,
+  str: 3,
+  int: 3,
+  vit: 3,
+  wil: 3,
+  all: 2,
+  power: 15,
+  reduce: 15,
+  cdr: 15,
+  atkSpd: 15,
+  poise: 15,
+  crit: 15,
+  debuffDur: 15,
+  debuffRes: 15,
+  extract: 15,
+  potion: 15,
+  counter: 15,
+  killHeal: 1,
+  hp: 20,
+  evade: 5,
+  retreat: 15,
+  judge: 30,
+};
+
+export function clampOption(o: ItemOption): ItemOption {
+  const max = OPTION_MAX[o.key];
+  return max === undefined ? o : { key: o.key, value: Math.max(1, Math.min(max, o.value)) };
+}
+
 /** 옵션 수치 (tier: 커먼 0 ~ 유니크·네임드 3) */
 function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
+  const v = optionRoll(state, key, tier);
+  return clampOption({ key, value: v }).value;
+}
+
+function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
   switch (key) {
     case 'all':
-      return lootInt(state, 1, 1 + tier);
+      // 커먼·언커먼 1 · 레어 이상 1~2
+      return lootInt(state, 1, tier >= 2 ? 2 : 1);
     case 'hp':
-      return lootInt(state, 4 + 3 * tier, 8 + 5 * tier);
+      return lootInt(state, 3 + 2 * tier, 6 + 4 * tier);
     case 'power':
       return lootInt(state, 1 + tier, 3 + 2 * tier);
     case 'reduce':
@@ -3525,28 +3573,26 @@ function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
     case 'atkSpd':
       return lootInt(state, 1 + tier, 2 + 2 * tier);
     case 'poise':
-      return lootInt(state, 4 + 2 * tier, 8 + 4 * tier);
     case 'crit':
-      return lootInt(state, 5 + 3 * tier, 10 + 5 * tier);
-    case 'evade':
-      return lootInt(state, 1, 1 + tier);
     case 'debuffDur':
     case 'debuffRes':
-      return lootInt(state, 6 + 3 * tier, 12 + 5 * tier);
     case 'extract':
-      return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
     case 'potion':
-      return lootInt(state, 5 + 3 * tier, 10 + 5 * tier);
+      // 3~6 (커먼) … 9~15 (유니크)
+      return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
+    case 'evade':
+      return lootInt(state, 1, 1 + tier);
     case 'judge':
       return lootInt(state, 10, 20);
     case 'counter':
-      return lootInt(state, 10, 25);
+      return lootInt(state, 8, 15);
     case 'retreat':
       return lootInt(state, 5, 12);
     case 'killHeal':
-      return lootInt(state, 2, 4);
+      return 1;
     default:
-      return lootInt(state, 1 + tier, 2 + 2 * tier);
+      // 스탯 1개: 커먼 1 · 언커먼 1~2 · 레어 1~3 · 유니크 2~3
+      return lootInt(state, tier >= 3 ? 2 : 1, Math.min(3, 1 + tier));
   }
 }
 
@@ -3703,7 +3749,7 @@ export function rewardItems(state: GameState, n: number, floor: Rarity, pool: 'a
 }
 
 
-===== FILE: src/sim/monsters.ts (55줄) =====
+===== FILE: src/sim/monsters.ts (56줄) =====
 // 몬스터 정의 찾기. 결투장 고스트(rival)는 판마다 상대 장비로 만든 정의를 GameState에 들고 있다.
 // 등급(엘리트·나이트메어)은 기본 정의에 배율을 곱한 정의로 바꿔서 돌려준다 (이름 앞에 등급이 붙는다).
 import { MONSTERS, TIER_LABEL, type MonsterDef, type MonsterKind, type MonsterTier } from './data';
@@ -3713,7 +3759,8 @@ import type { GameState, Monster } from './types';
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
   normal: { hp: 100, dmg: 100, poise: 100, speed: 0, guard: 0, diff: 0, xp: 100 },
   elite: { hp: 170, dmg: 125, poise: 140, speed: 10, guard: 5, diff: 10, xp: 250 },
-  nightmare: { hp: 260, dmg: 155, poise: 180, speed: 20, guard: 10, diff: 20, xp: 500 },
+  // 2026-12-13 QA로 강화 (예전 260·155·180·20·10·20·500)
+  nightmare: { hp: 300, dmg: 170, poise: 200, speed: 25, guard: 12, diff: 25, xp: 550 },
 };
 
 const cache = new Map<string, MonsterDef>();
@@ -4401,7 +4448,7 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격의 무력화 피해가 2배가 된다', { ironRiposte: 1 }],
     ['w2_war_cry', '전투 함성', '조우하는 순간 함성을 질러 선두 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', { warCry: 1 }],
     ['w2_reflect', '방패 반사', '방패를 든 채 스왑 판정을 Good 이상으로 막으면, 막은 피해의 60%를 상대에게 되돌려 준다', { shieldReflectPct: 60 }],
-    ['w2_second_wind', '두 번째 숨결', '전투마다 한 번, 체력이 30% 아래로 떨어지면 최대 체력의 20%를 회복', { secondWindPct: 20 }],
+    ['w2_second_wind', '두 번째 숨결', '전투마다 한 번, 체력이 30% 아래로 떨어지면 최대 체력의 10%를 회복', { secondWindPct: 10 }],
     ['w2_steadfast', '굳건함', '둔화·약화에 걸리지 않는다', { steadfast: 1 }],
     ['w2_chain', '연속 응수', '반격할 때마다 행동 게이지가 50% 찬다', { chainCounterPct: 50 }],
     ['w2_execute', '처형', '체력 20% 이하인 상대를 기본 공격하면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)', { executePct: 20 }],
@@ -4410,12 +4457,12 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['w2_warlord', '전장의 지배자', '상대를 그로기시키면 무리 전체의 행동 게이지가 0이 되고 시전이 끊긴다', { warlord: 1 }],
   ]),
   barbarian: perks('barbarian', [
-    ['b_bloodlust', '피의 갈증', '처치할 때마다 최대 체력의 6% 회복', { killHealPct: 6 }],
+    ['b_bloodlust', '피의 갈증', '처치할 때마다 최대 체력의 2% 회복', { killHealPct: 2 }],
     ['b2_berserk', '광전사', '전투마다 한 번, 체력이 50% 아래로 떨어지면 행동 게이지가 바로 가득 찬다', { berserk: 1 }],
     ['b2_rend', '찢어발기기', '출혈에 걸린 상대에게 주는 피해 +30%', { rendPct: 30 }],
     ['b2_blood_price', '피의 대가', '직업 스킬이 쿨타임이어도 최대 체력 15%를 내고 바로 쓸 수 있다', { bloodPricePct: 15 }],
     ['b2_roar', '야만의 포효', '조우하는 순간 포효: 후위 몬스터마다 35% 확률로 겁먹고 달아난다', { roarPct: 35 }],
-    ['b2_challenger', '도전자', '엘리트 이상·네임드·보스와 조우하면 체력 20% 회복, 첫 공격이 치명타', { challengerPct: 20 }],
+    ['b2_challenger', '도전자', '엘리트 이상·네임드·보스와 조우하면 체력 5% 회복, 첫 공격이 치명타', { challengerPct: 5 }],
     ['b2_shatter', '분쇄', '무력화 게이지가 절반 이하로 깎인 상대에게 기술을 쓰면 바로 그로기에 빠뜨린다', { shatter: 1 }],
     ['b2_frenzy', '피의 광란', '처치할 때마다 행동 게이지가 50% 차서 다음 상대를 바로 칠 수 있다', { frenzyGaugePct: 50 }],
     ['b2_pain', '고통 무시', '받는 피해의 30%를 5초에 걸쳐 나눠 받는다 (회복 물약을 마시면 남은 피해가 사라진다)', { painSplitPct: 30 }],
@@ -4429,7 +4476,7 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['r2_pickpocket', '소매치기', '전투마다 처음 때린 상대에게서 35% 확률로 보물 하나를 훔친다', { pickpocketPct: 35 }],
     ['r2_smoke', '연막탄', '전투마다 한 번, 후퇴가 반드시 성공한다', { smokeBomb: 1 }],
     ['r_lockpick', '자물쇠 따기', '잠긴 문을 열쇠 없이 연다 (한 판에 한 번) · 이벤트 성공 +15%p', { lockpick: 1, eventPct: 15 }],
-    ['r2_shadow', '그림자 걸음', '기습당하지 않는다 · 달리는 동안에는 몬스터가 바로 옆에 와야 조우한다', { ambushImmune: 1, sprintStealth: 1 }],
+    ['r2_shadow', '그림자 걸음', '기습당하지 않는다 · 달리다가 조우하면 먼저 행동한다', { ambushImmune: 1, sprintStealth: 1 }],
     ['r2_venom', '독의 대가', '독이 5중첩까지 쌓이고, 독에 걸린 상대를 쓰러뜨리면 후위 모두에게 독이 옮는다', { venomMaster: 1 }],
     ['r2_assassin', '암살', '그로기에 빠진 상대의 체력이 30% 이하일 때 직업 스킬을 쓰면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)', { assassinatePct: 30 }],
   ]),
@@ -4829,7 +4876,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/populate.ts (178줄) =====
+===== FILE: src/sim/populate.ts (179줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
@@ -4840,7 +4887,7 @@ import { createRng, type Rng } from './rng';
 import type { GameState, Room, SiteKind } from './types';
 import { manhattan } from './util';
 
-const SITE_POOL: readonly SiteKind[] = ['altar', 'fountain', 'rubble', 'strongbox', 'prisoner', 'runes', 'campfire'];
+const SITE_POOL: readonly SiteKind[] = ['altar', 'fountain', 'rubble', 'strongbox', 'prisoner', 'runes', 'campfire', 'shrine', 'fallen', 'cache', 'mirror'];
 
 function center(r: Room): { x: number; y: number } {
   return { x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) };
@@ -4972,15 +5019,16 @@ export function populateDungeon(state: GameState): void {
       const c = center(room);
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
-      addMon(rng.pick(BOSS_KINDS), room, diff === 'nightmare' ? 'elite' : 'normal', at);
-      const guards = rng.int(1, 2);
+      // 나이트메어: 보스도 나이트메어 등급, 호위 2~3 (2026-12-13 QA)
+      addMon(rng.pick(BOSS_KINDS), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
+      const guards = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 2);
       for (let n = 0; n < guards; n++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
     } else if (room.locked) {
       // 잠긴 방: 엘리트 이상 수비대 + 좋은 상자
       const n = rng.int(2, 3);
       for (let k = 0; k < n; k++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff, 'elite'));
     } else {
-      const n = rng.int(1, 3);
+      const n = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 3);
       for (let k = 0; k < n; k++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
       if (room === namedRoom) addMon(rng.pick(NAMED_KINDS), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }
@@ -5060,7 +5108,7 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/sim.ts (686줄) =====
+===== FILE: src/sim/sim.ts (685줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, type ClassId, type Difficulty, type ItemId, type MonsterDef, type SkillId } from './data';
 import { slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
@@ -5716,7 +5764,7 @@ function enterRoomIfNeeded(state: GameState): void {
 }
 
 /**
- * 보이는 활성 몬스터가 3칸 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
+ * 보이는 활성 몬스터가 ENCOUNTER_RANGE(지금 1칸) 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
  * 직전 틱에 안 보이던 몬스터가 갑자기 바로 옆에 나타나면 기습이다.
  */
 function detectEncounter(state: GameState): void {
@@ -5724,8 +5772,7 @@ function detectEncounter(state: GameState): void {
   if (h.encounterImmune > 0) return;
   let leader: Monster | null = null;
   let best = 99;
-  // 퍽 '그림자 걸음': 달리는 동안에는 바로 옆에 와야 조우
-  const range = (h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded ? 1 : ENCOUNTER_RANGE;
+  const range = ENCOUNTER_RANGE;
   for (const m of state.monsters) {
     // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸우지 않는다
     if (!m.alive || !m.active || m.regroup > 0) continue;
@@ -5748,17 +5795,18 @@ export function updateSeen(state: GameState): void {
 }
 
 
-===== FILE: src/sim/sites.ts (328줄) =====
+===== FILE: src/sim/sites.ts (429줄) =====
 // 던전 이벤트: 밟으면 선택지 창이 뜬다. 선택지마다 스탯 조건이 붙는다.
 //   문턱형: 스탯이 기준 이상이어야 고를 수 있다 (예: 힘 20+)
 //   확률형: 스탯이 높을수록 성공률이 오른다 (예: 50% + 재주)
 // 결과는 체력 회복·피해 · 아이템(발밑 더미) · 열쇠 · 이 판 버프·저주 · 소음 · 기습 · 지도 공개.
 // 한 번 고르면 그 자리는 끝난다. '그냥 지나간다'는 창만 닫는다 (다시 와서 고를 수 있다).
 import { hurtHero, startEncounter } from './combat';
-import { MONSTER_KIND_LIST, type MonsterKind } from './data';
+import { CLASSES, MONSTER_KIND_LIST, type MonsterKind } from './data';
+import { defOf } from './monsters';
 import { createMonster } from './dungeon';
 import { addToBag, giveHere, recomputeHero } from './inventory';
-import { makeItem, rewardItems } from './items';
+import { makeItem, MATERIAL_IDS, rewardItems } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Stats } from './stats';
 import type { EventType, GameState, Site, SiteKind } from './types';
@@ -5781,6 +5829,11 @@ export const SITE_INFO: Record<SiteKind, SiteInfo> = {
   runes: { name: '봉인 문자', desc: '벽에 새겨진 문자가 푸르게 깜빡인다.', glyph: '문', color: '#7a9aff' },
   campfire: { name: '꺼진 모닥불', desc: '아직 온기가 남은 잿더미. 누군가 서둘러 떠났다.', glyph: '불', color: '#e08a3a' },
   demon: { name: '악마의 거래', desc: '그림자 속 목소리가 거래를 제안한다. "피를 조금만 다오."', glyph: '악', color: '#ff3a6a' },
+  // ---- 2026-12-13 추가 ----
+  shrine: { name: '잊힌 성소', desc: '이끼 낀 작은 성소. 헌금함에 녹슨 동전이 몇 닢 남아 있다.', glyph: '성', color: '#e8d27a' },
+  fallen: { name: '쓰러진 모험가', desc: '먼저 온 누군가가 벽에 기댄 채 숨을 거두었다. 짐이 그대로다.', glyph: '유', color: '#a8b0b8' },
+  cache: { name: '무너진 보급 창고', desc: '무너진 판자 너머로 상자 몇 개가 보인다. 틈새가 좁다.', glyph: '창', color: '#b88a4a' },
+  mirror: { name: '검은 거울', desc: '벽에 걸린 검은 거울에 던전의 다른 곳이 어른거린다.', glyph: '경', color: '#9a7ae0' },
 };
 
 type StatKey = keyof Stats;
@@ -5801,35 +5854,51 @@ interface OptDef {
 const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
   altar: [
     { label: '피를 바친다', hpCost: 25, hint: '현재 체력 25% → 레어 이상 1개 (유니크 확률 높음)' },
-    { label: '속삭임을 버틴다', gate: { stat: 'wil', min: 12 }, hint: '이 판 동안 주는 피해 +10%' },
+    { label: '속삭임을 버틴다', gate: { stat: 'wil', min: 16 }, hint: '이 판 동안 주는 피해 +10%' },
   ],
   fountain: [
-    { label: '마신다', chance: { stat: 'vit', base: 40, per: 1 }, hint: '성공: 체력 모두 회복 · 실패: 독 (체력 15% 피해)' },
+    { label: '마신다', chance: { stat: 'vit', base: 25, per: 2 }, hint: '성공: 체력 25% 회복 · 실패: 독 (체력 15% 피해)' },
     { label: '병에 담는다', hint: '회복 물약 1개 (가방에 자리 필요)' },
   ],
   rubble: [
-    { label: '힘으로 들어 올린다', gate: { stat: 'str', min: 20 }, hint: '보물 2개' },
-    { label: '조심히 파낸다', chance: { stat: 'dex', base: 35, per: 1.5 }, hint: '성공: 보물 1개 · 실패: 돌에 깔림(체력 10%) + 소음' },
+    { label: '힘으로 들어 올린다', gate: { stat: 'str', min: 18 }, hint: '보물 2개' },
+    { label: '조심히 파낸다', chance: { stat: 'dex', base: 20, per: 2 }, hint: '성공: 보물 1개 · 실패: 돌에 깔림(체력 10%) + 소음' },
   ],
   strongbox: [
-    { label: '자물쇠를 딴다', chance: { stat: 'dex', base: 30, per: 1.5 }, hint: '성공: 레어 이상 1개 · 실패: 독침 (체력 12%)' },
-    { label: '부순다', gate: { stat: 'str', min: 18 }, hint: '언커먼 이상 1개 · 큰 소음 (주변 몬스터가 깨어남)' },
+    { label: '자물쇠를 딴다', chance: { stat: 'dex', base: 15, per: 2 }, hint: '성공: 레어 이상 1개 · 실패: 독침 (체력 12%)' },
+    { label: '부순다', gate: { stat: 'str', min: 17 }, hint: '언커먼 이상 1개 · 큰 소음 (주변 몬스터가 깨어남)' },
   ],
   prisoner: [
-    { label: '풀어 준다', chance: { stat: 'wil', base: 55, per: 1 }, hint: '성공: 열쇠나 물약 · 실패: 함정 (엘리트에게 기습)' },
-    { label: '정체를 살핀다', gate: { stat: 'int', min: 10 }, hint: '안전하게 물약 1개와 이야기를 듣는다' },
+    { label: '풀어 준다', chance: { stat: 'wil', base: 40, per: 2 }, hint: '성공: 열쇠나 물약 · 실패: 함정 (엘리트에게 기습)' },
+    { label: '정체를 살핀다', gate: { stat: 'int', min: 14 }, hint: '안전하게 물약 1개와 이야기를 듣는다' },
   ],
   runes: [
-    { label: '해독한다', gate: { stat: 'int', min: 8 }, hint: '지도에 탈출구 위치가 정확히 드러난다' },
-    { label: '만져 본다', chance: { stat: 'wil', base: 45, per: 1 }, hint: '성공: 이 판 피해 +15% · 실패: 최대 체력 -10%' },
+    { label: '해독한다', gate: { stat: 'int', min: 15 }, hint: '지도에 탈출구 위치가 정확히 드러난다' },
+    { label: '만져 본다', chance: { stat: 'wil', base: 30, per: 2 }, hint: '성공: 이 판 피해 +15% · 실패: 최대 체력 -10%' },
   ],
   campfire: [
-    { label: '잠시 쉰다', hint: '체력 40% 회복 · 연기로 주변 몬스터가 깨어남' },
-    { label: '재를 뒤진다', gate: { stat: 'det', min: 15 }, hint: '숨겨 둔 보물 1개' },
+    { label: '잠시 쉰다', hint: '체력 20% 회복 · 연기로 주변 몬스터가 깨어남' },
+    { label: '재를 뒤진다', gate: { stat: 'det', min: 17 }, hint: '숨겨 둔 보물 1개' },
   ],
   demon: [
     { label: '계약한다', hint: '이 판 최대 체력 -20% → 유니크 1개 확정' },
-    { label: '거절하고 빼앗는다', gate: { stat: 'wil', min: 15 }, hint: '레어 이상 1개' },
+    { label: '거절하고 빼앗는다', gate: { stat: 'wil', min: 17 }, hint: '레어 이상 1개' },
+  ],
+  shrine: [
+    { label: '기도한다', chance: { stat: 'wil', base: 30, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +5% · 30초 동안 조우하지 않음 · 실패: 아무 일도 없다' },
+    { label: '헌금함을 턴다', gate: { stat: 'dex', min: 16 }, hint: '보물 1개 · 하지만 성소의 저주 (이 판 최대 체력 -5%)' },
+  ],
+  fallen: [
+    { label: '짐을 뒤진다', chance: { stat: 'det', base: 30, per: 2 }, hint: '성공: 재료 2~3개 + 물약 1개 · 실패: 시체에 깃든 독 (체력 8% 피해)' },
+    { label: '묻어 준다', gate: { stat: 'wil', min: 14 }, hint: '시간이 걸린다(소음) · 그가 남긴 열쇠나 장비 1개' },
+  ],
+  cache: [
+    { label: '판자를 뜯는다', gate: { stat: 'str', min: 16 }, hint: '회복 물약 1개 + 투척 무기 2개 · 큰 소음' },
+    { label: '틈으로 손을 넣는다', chance: { stat: 'agi', base: 25, per: 2 }, hint: '성공: 재료 3개 · 실패: 숨어 있던 거미에 물림 (체력 8% 피해)' },
+  ],
+  mirror: [
+    { label: '들여다본다', chance: { stat: 'int', base: 25, per: 2 }, hint: '성공: 보스방·잠긴 방·탈출구가 지도에 드러난다 · 실패: 거울 속 환영이 기습' },
+    { label: '깨뜨린다', gate: { stat: 'str', min: 15 }, hint: '거울 뒤의 보물 1개 (레어 이상) · 소음' },
   ],
 };
 
@@ -5927,8 +5996,9 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
     case 'fountain':
       if (opt === 0) {
         if (ok) {
-          const heal = h.maxHp - h.hp;
-          h.hp = h.maxHp;
+          // 회복은 물약이 주인공: 샘은 조금만 (2026-12-13 QA)
+          const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 25));
+          h.hp += heal;
           say(state, `${name}: 상쾌하다! 체력 +${heal}`, heal);
         } else {
           const dmg = Math.max(1, pct(h.maxHp, 15));
@@ -6001,7 +6071,7 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
       return;
     case 'campfire':
       if (opt === 0) {
-        const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 40));
+        const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 20));
         h.hp += heal;
         const woke = wake(state, 12);
         say(state, `${name}: 몸을 녹였다 · 체력 +${heal}${woke > 0 ? ` · 연기에 ${woke}마리가 깨어났다` : ''}`, heal);
@@ -6021,6 +6091,84 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         giveHere(state, `${name}`, rewardItems(state, 1, 'rare'));
       }
       return;
+    case 'shrine':
+      if (opt === 0) {
+        if (ok) {
+          h.buffPower = (h.buffPower ?? 0) + 5;
+          h.encounterImmune = Math.max(h.encounterImmune, 300);
+          say(state, `${name}: 따뜻한 빛이 감싼다 · 이 판 동안 주는 피해 +5% · 30초 동안 몬스터가 다가오지 않는다`);
+        } else {
+          say(state, `${name}: 아무 대답도 없다`);
+        }
+      } else {
+        h.hpCutPct = Math.min(40, h.hpCutPct + 5);
+        recomputeHero(state);
+        say(state, `${name}: 동전을 챙겼다 · 등 뒤가 서늘하다 (이 판 최대 체력 -5%)`);
+        giveHere(state, `${name}의 헌금함`, rewardItems(state, 1, 'uncommon', 'valuable'));
+      }
+      return;
+    case 'fallen':
+      if (opt === 0) {
+        if (ok) {
+          const n = 2 + (rngNext(state) < 0.5 ? 1 : 0);
+          const mats = Array.from({ length: n }, () => makeItem(state, MATERIAL_IDS[Math.floor(rngNext(state) * MATERIAL_IDS.length)], 'common', 1));
+          say(state, `${name}: 쓸 만한 것을 찾았다`);
+          giveHere(state, `${name}의 짐`, [...mats, makeItem(state, 'potion')]);
+        } else {
+          const dmg = Math.max(1, pct(h.maxHp, 8));
+          say(state, `${name}: 시체에서 독기가 피어올랐다 · 피해 ${dmg}`);
+          hurtHero(state, dmg, '시체의 독기를 마셨다');
+        }
+      } else {
+        const woke = wake(state, 8);
+        say(state, `${name}: 그를 묻어 주었다. 품에서 무언가가 나왔다${woke > 0 ? ` · 그사이 ${woke}마리가 깨어났다` : ''}`);
+        giveHere(state, `${name}의 유품`, rngNext(state) < 0.4 ? [makeItem(state, 'key')] : rewardItems(state, 1, 'uncommon', 'equip'));
+      }
+      return;
+    case 'cache':
+      if (opt === 0) {
+        const woke = wake(state, 12);
+        const t = CLASSES[h.classId].throwable;
+        const items = [makeItem(state, 'potion'), ...(t !== null ? [makeItem(state, t, 'common', 2)] : [])];
+        say(state, `${name}: 판자를 뜯어냈다 · 쿵!${woke > 0 ? ` ${woke}마리가 깨어났다` : ''}`);
+        giveHere(state, `${name}`, items);
+      } else if (ok) {
+        const mats = Array.from({ length: 3 }, () => makeItem(state, MATERIAL_IDS[Math.floor(rngNext(state) * MATERIAL_IDS.length)], 'common', 1));
+        say(state, `${name}: 손끝에 재료 꾸러미가 걸렸다`);
+        giveHere(state, `${name}`, mats);
+      } else {
+        const dmg = Math.max(1, pct(h.maxHp, 8));
+        say(state, `${name}: 틈 속의 거미에게 물렸다! 피해 ${dmg}`);
+        hurtHero(state, dmg, '보급 창고의 거미에게 물렸다');
+      }
+      return;
+    case 'mirror':
+      if (opt === 0) {
+        if (ok) {
+          revealExits(state);
+          revealSpecialRooms(state);
+          say(state, `${name}: 거울 속에 던전이 비친다 · 보스방·잠긴 방·탈출구가 지도에 드러났다`);
+        } else {
+          say(state, `${name}: 거울 속의 무언가가 손을 뻗었다!`);
+          ambush(state);
+        }
+      } else {
+        wake(state, 10);
+        say(state, `${name}: 거울이 산산조각 났다 · 뒤에 숨겨진 것이 있다`);
+        giveHere(state, `${name} 뒤`, rewardItems(state, 1, 'rare', 'valuable'));
+      }
+      return;
+  }
+}
+
+/** 검은 거울: 보스방·잠긴 방을 지도에 드러낸다 */
+function revealSpecialRooms(state: GameState): void {
+  const bossRoom = state.monsters.find((m) => m.roomSpawn && defOf(state, m).boss === true)?.roomId ?? -1;
+  for (const r of state.rooms) {
+    if (!r.locked && r.id !== bossRoom) continue;
+    for (let y = Math.max(0, r.y - 1); y <= Math.min(state.height - 1, r.y + r.h); y++) {
+      for (let x = Math.max(0, r.x - 1); x <= Math.min(state.width - 1, r.x + r.w); x++) state.explored[y * state.width + x] = 1;
+    }
   }
 }
 
@@ -6272,20 +6420,20 @@ function statEffectLines(key: StatKey, v: number): string[] {
       return [
         `전투 행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% (행동 게이지가 차는 속도)`,
         `최대 스테미너 ${Math.floor(curve(CURVES.staminaMax, v) / 10)} · 초당 회복 ${((curve(CURVES.staminaRegen, v) * 10) / 10).toFixed(0)}`,
-        '스테미너는 달리기(한 번에 2칸)에 쓴다',
+        '스테미너는 달리기(한 번에 2칸)에 쓴다 · 이벤트 확률 (보급 창고 틈)',
       ];
     case 'det':
-      return [`던전 이동 속도 ${sign(curve(CURVES.moveSpeed, v))}% (이동 게이지가 차는 속도)`, '이벤트 선택지 조건 (재를 뒤진다 등)'];
+      return [`던전 이동 속도 ${sign(curve(CURVES.moveSpeed, v))}% (이동 게이지가 차는 속도)`, '이벤트 조건 (모닥불 재 뒤지기) · 확률 (쓰러진 모험가 짐 뒤지기)'];
     case 'dex':
-      return [`쿨타임 감소 ${curve(CURVES.cdr, v)}%`, `상대 방어(막기) 확률 -${curve(CURVES.guardPierce, v)}%p (장비 코스트로 더 줄어듦)`, '이벤트 확률 (자물쇠 따기·조심히 파내기)'];
+      return [`쿨타임 감소 ${curve(CURVES.cdr, v)}%`, `상대 방어(막기) 확률 -${curve(CURVES.guardPierce, v)}%p (장비 코스트로 더 줄어듦)`, '이벤트 조건 (성소 헌금함) · 확률 (자물쇠 따기·조심히 파내기)'];
     case 'str':
-      return [`물리 피해 ${sign(curve(CURVES.physPower, v))}%`, `최대 체력 +${curve(CURVES.hpFromStr, v)}`, '이벤트 조건 (석상 들기·금고 부수기)'];
+      return [`물리 피해 ${sign(curve(CURVES.physPower, v))}%`, `최대 체력 +${curve(CURVES.hpFromStr, v)}`, '이벤트 조건 (석상 들기·금고 부수기·판자 뜯기·거울 깨기)'];
     case 'int':
-      return ['주문력·시전 시간 (마법 직업과 함께 추가 예정)', '이벤트 조건 (봉인 문자 해독·정체 살피기)'];
+      return ['주문력·시전 시간 (마법 직업과 함께 추가 예정)', '이벤트 조건 (봉인 문자 해독·정체 살피기) · 확률 (검은 거울 들여다보기)'];
     case 'vit':
       return [`기본 최대 체력 ${curve(CURVES.hpFromVit, v)} (힘·장비·퍽·은신처로 더 오름)`, '이벤트 확률 (이상한 샘 마시기)'];
     case 'wil':
-      return [`내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}%`, `받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`, '이벤트 조건·확률 (제단·모험가·문자)'];
+      return [`내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}%`, `받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`, '이벤트 조건 (제단·악마 거절·묻어 주기) · 확률 (모험가 풀어 주기·문자 만지기·기도)'];
   }
 }
 
@@ -6489,7 +6637,7 @@ export interface Container {
 }
 
 /** 던전 이벤트 종류 (스탯 조건이 붙은 선택지) */
-export type SiteKind = 'altar' | 'fountain' | 'rubble' | 'strongbox' | 'prisoner' | 'runes' | 'campfire' | 'demon';
+export type SiteKind = 'altar' | 'fountain' | 'rubble' | 'strongbox' | 'prisoner' | 'runes' | 'campfire' | 'demon' | 'shrine' | 'fallen' | 'cache' | 'mirror';
 
 /** 던전 이벤트 자리: 밟으면 선택지 창이 뜬다. 한 번 고르면 끝 (그냥 지나가면 다시 올 수 있다) */
 export interface Site {
