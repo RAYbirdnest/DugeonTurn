@@ -92,7 +92,14 @@ function cleanItem(v: unknown): Item | null {
     baseId: v.baseId,
     rarity: base.stack > 1 ? 'common' : rarity,
     // 옵션 최대치가 바뀌면(2026-12-13 QA) 예전 아이템도 불러올 때 새 최대치 안으로 자른다
-    options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null).map(clampOption) : [],
+    options: Array.isArray(v.options)
+      ? v.options
+          .map(cleanOption)
+          .filter((o): o is ItemOption => o !== null)
+          // 무기의 '모든 스탯'은 '물리 공격력'으로 바꾼다 (2026-12-13 QA: 무기에는 모든 스탯이 붙지 않는다)
+          .map((o) => (base.slot === 'weapon' && o.key === 'all' ? { key: 'atk' as const, value: o.value } : o))
+          .map(clampOption)
+      : [],
     unique: ((u) => (u === null ? null : clampOption(u)))(cleanOption(v.unique)),
   };
   if (typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1) it.name = v.name.slice(0, 40);

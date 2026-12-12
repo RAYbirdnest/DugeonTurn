@@ -1,0 +1,137 @@
+// 의뢰 빠른 보기 [2026-12-13 QA]: 탐험 중(왼쪽 작은 칩 → 펼치면 목록)과 로비(위 줄 두루마리 버튼 → 가운데 창)에서 같은 목록을 그린다.
+// 완료는 로비에서만 한다: 처치 수는 탈출해야 반영되고, 가져오기 의뢰는 창고에 있어야 한다.
+import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { badge, button, fit, panel, T, txt } from './theme';
+
+export interface QuestRow {
+  merchantId: string;
+  merchant: string;
+  color: string;
+  /** 의뢰 내용 (모든 의뢰를 끝냈으면 '모든 의뢰 완료') */
+  text: string;
+  /** 반영된 진행 (처치 수 · 창고에 있는 수) */
+  have: number;
+  need: number;
+  /** 이번 판 진행 (탈출하면 반영: 이번 판 처치 · 가방에 든 의뢰 물건) */
+  pending: number;
+  /** 지금 완료할 수 있다 (로비) */
+  ready: boolean;
+  /** 이 상인의 의뢰를 모두 끝냈다 */
+  finished: boolean;
+}
+
+// ---- 탐험 화면: 왼쪽 칩 + 펼친 목록 ---------------------------------------------
+
+export interface TrackerLayout {
+  chip: Rect;
+  box: Rect;
+}
+
+export function trackerLayout(w: number, h: number, top: number): TrackerLayout {
+  const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.2, w / 1100));
+  const chip = { x: 4, y: top, w: (UI.compact ? 92 : 104) * s, h: UI.touch ? MIN_TOUCH - 8 : 28 * s };
+  const bw = Math.min(w * 0.42, 300 * s);
+  const box = { x: 4, y: chip.y + chip.h + 4, w: bw, h: Math.min(h - chip.y - chip.h - 12, (UI.compact ? 150 : 158) * s) };
+  return { chip, box };
+}
+
+/** 탐험 화면: 접힌 칩 (의뢰 n/3 · 탈출하면 완료 가능한 수) + 펼쳤으면 목록 */
+export function drawQuestTracker(ctx: CanvasRenderingContext2D, w: number, h: number, top: number, rows: readonly QuestRow[], open: boolean): void {
+  const L = trackerLayout(w, h, top);
+  const s = UI.compact ? 1 : L.chip.h / 28;
+  const live = rows.filter((r) => !r.finished);
+  const soon = live.filter((r) => r.have + r.pending >= r.need).length;
+  button(ctx, L.chip, `의뢰 ${open ? '▴' : '▾'}${UI.touch ? '' : ' (J)'}`, { s, kind: 'ghost', size: UI.compact ? 12 : 11, active: open });
+  if (soon > 0) badge(ctx, L.chip.x + L.chip.w - 6, L.chip.y + 6, soon);
+  if (!open) return;
+  panel(ctx, L.box, { tone: 'raised' });
+  drawRows(ctx, { x: L.box.x + 8, y: L.box.y + 6, w: L.box.w - 16, h: L.box.h - 30 * s }, rows, s, null);
+  txt(ctx, fit(ctx, '처치 수·가방 물건은 탈출해야 반영 · 완료는 로비', L.box.w - 16, 10 * s), L.box.x + 8, L.box.y + L.box.h - 18 * s, 10 * s, T.textDim);
+}
+
+export function hitQuestTracker(w: number, h: number, top: number, x: number, y: number): boolean {
+  return inRect(trackerLayout(w, h, top).chip, x, y);
+}
+
+// ---- 로비: 가운데 창 ----------------------------------------------------------
+
+interface PopupLayout {
+  s: number;
+  box: Rect;
+  list: Rect;
+  close: Rect;
+  done: Rect[];
+}
+
+function popupLayout(w: number, h: number, n: number): PopupLayout {
+  const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.25, Math.min(w / 1100, h / 640)));
+  const bw = Math.min(w - 24, 520 * s);
+  const rowH = (UI.compact ? 58 : 54) * s;
+  const bh = Math.min(h - 24, 70 * s + n * rowH + 40 * s);
+  const box = { x: (w - bw) / 2, y: (h - bh) / 2, w: bw, h: bh };
+  const list = { x: box.x + 14 * s, y: box.y + 46 * s, w: bw - 28 * s, h: n * rowH };
+  const close = { x: box.x + bw - (UI.touch ? MIN_TOUCH : 36 * s) - 6, y: box.y + 6, w: UI.touch ? MIN_TOUCH : 36 * s, h: UI.touch ? MIN_TOUCH : 32 * s };
+  const dw = (UI.compact ? 76 : 70) * s;
+  const done = Array.from({ length: n }, (_, i) => ({ x: list.x + list.w - dw, y: list.y + i * rowH + 8 * s, w: dw, h: Math.max(UI.touch ? 40 : 0, rowH - 20 * s) }));
+  return { s, box, list, close, done };
+}
+
+export function drawQuestPopup(ctx: CanvasRenderingContext2D, w: number, h: number, rows: readonly QuestRow[]): void {
+  const P = popupLayout(w, h, rows.length);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+  panel(ctx, P.box, { tone: 'raised', accent: T.goldHi, glow: true });
+  txt(ctx, '의뢰', P.box.x + 14 * P.s, P.box.y + 14 * P.s, 17 * P.s, T.goldHi, { bold: true, title: true });
+  button(ctx, P.close, '✕', { kind: 'ghost', s: P.s });
+  drawRows(ctx, P.list, rows, P.s, P.done);
+  txt(ctx, fit(ctx, '처치 의뢰는 탈출해야 숫자가 오른다 · 가져오기 의뢰는 창고에 있어야 한다', P.box.w - 28 * P.s, 10.5 * P.s), P.box.x + 14 * P.s, P.box.y + P.box.h - 24 * P.s, 10.5 * P.s, T.textDim);
+}
+
+export type QuestPopupHit = { kind: 'close' } | { kind: 'complete'; index: number } | { kind: 'inside' } | null;
+
+/** null: 창 밖 (닫는다) */
+export function hitQuestPopup(w: number, h: number, rows: readonly QuestRow[], x: number, y: number): QuestPopupHit {
+  const P = popupLayout(w, h, rows.length);
+  if (inRect(P.close, x, y)) return { kind: 'close' };
+  for (let i = 0; i < rows.length; i++) if (rows[i].ready && inRect(P.done[i], x, y)) return { kind: 'complete', index: i };
+  return inRect(P.box, x, y) ? { kind: 'inside' } : null;
+}
+
+// ---- 공통: 줄 그리기 (상인 이름 · 의뢰 · 진행 막대) ----------------------------------
+
+function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRow[], s: number, done: Rect[] | null): void {
+  const rowH = r.h / Math.max(1, rows.length);
+  rows.forEach((q, i) => {
+    const y = r.y + i * rowH;
+    const right = done !== null ? done[i].w + 8 * s : 0;
+    const tw = r.w - right;
+    txt(ctx, fit(ctx, q.merchant, tw * 0.45, 10.5 * s, true), r.x, y + 2 * s, 10.5 * s, q.color, { bold: true });
+    if (q.finished) {
+      txt(ctx, '모든 의뢰 완료', r.x, y + 17 * s, 12 * s, T.textDim);
+      return;
+    }
+    txt(ctx, fit(ctx, q.text, tw, 12 * s, true), r.x, y + 16 * s, 12 * s, T.text, { bold: true });
+    // 진행 막대: 반영된 것(금색) + 이번 판(옅은 초록)
+    const by = y + 33 * s;
+    const bw = tw - 70 * s;
+    const bh = 6 * s;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(r.x, by, bw, bh);
+    const a = Math.min(1, q.have / q.need);
+    const b = Math.min(1 - a, q.pending / q.need);
+    ctx.fillStyle = q.ready ? T.ok : T.gold;
+    ctx.fillRect(r.x, by, bw * a, bh);
+    if (b > 0) {
+      ctx.fillStyle = 'rgba(143,208,106,0.55)';
+      ctx.fillRect(r.x + bw * a, by, bw * b, bh);
+    }
+    const num = `${Math.min(q.need, q.have)}${q.pending > 0 ? `+${q.pending}` : ''}/${q.need}`;
+    txt(ctx, num, r.x + bw + 6 * s, by + bh / 2, 11 * s, q.ready ? T.ok : q.have + q.pending >= q.need ? '#bdf0a0' : T.textSub, { baseline: 'middle', bold: true });
+    if (done !== null) {
+      if (q.ready) button(ctx, done[i], '완료', { kind: 'primary', s, size: 12 });
+      else txt(ctx, '진행 중', done[i].x + done[i].w / 2, done[i].y + done[i].h / 2, 11 * s, T.textDim, { align: 'center', baseline: 'middle' });
+    }
+  });
+}

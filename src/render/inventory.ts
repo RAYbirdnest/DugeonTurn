@@ -2,16 +2,13 @@
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
 // 작은 터치 화면: [창고·상자 | 가방·장비 전환] 2패널, 상세는 팝업, 더블탭으로 빠른 이동, 끌 때 미리보기를 손가락 위로 띄운다.
-import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
+import { BAG_COLS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
 import {
   accessibleContainer,
   bagCapacity,
   bagCount,
   bagDims,
   bagDimsOf,
-  CATEGORIES,
-  CATEGORY_LABEL,
-  inCategory,
   SORT_KEYS,
   SORT_LABEL,
   SORT_STATS,
@@ -250,11 +247,10 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip',
   const headH = 54;
   const rowsTop = container.y + headH;
   const rowsPerPage = Math.max(1, Math.floor((container.h - headH - MIN_TOUCH - 12) / rowH));
-  const chipH = 40;
-  const fw = (container.w - 12 - 4 * (CATEGORIES.length - 1)) / CATEGORIES.length;
-  const filters = CATEGORIES.map((_, i) => ({ x: container.x + 6 + i * (fw + 4), y: container.y + headH, w: fw, h: chipH }));
-  const stashRowsTop = rowsTop + chipH + 6;
-  const stashRowsPerPage = Math.max(1, Math.floor((container.h - headH - chipH - 6 - MIN_TOUCH - 12) / rowH));
+  // 창고 종류 칩(전체·무기…)은 정렬과 겹쳐서 없앴다 [2026-12-13 QA]
+  const filters: Rect[] = [];
+  const stashRowsTop = rowsTop;
+  const stashRowsPerPage = rowsPerPage;
   const tidyX = tabEquip.x + tabEquip.w + 8;
   const tidy = showBag && close.x - 8 - tidyX >= 76 ? { x: tidyX, y: top + pad, w: Math.min(96, close.x - 8 - tidyX), h: MIN_TOUCH } : OFF;
   return {
@@ -325,11 +321,10 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
   const rowH = 44 * s;
   const rowsTop = container.y + 44 * s;
   const rowsPerPage = Math.max(1, Math.floor((container.h - 44 * s - 40 * s) / rowH));
-  const chipH = 26 * s;
-  const fw = (container.w - 16 * s - 4 * (CATEGORIES.length - 1)) / CATEGORIES.length;
-  const filters = CATEGORIES.map((_, i) => ({ x: container.x + 8 * s + i * (fw + 4), y: container.y + 42 * s, w: fw, h: chipH }));
-  const stashRowsTop = rowsTop + chipH + 6 * s;
-  const stashRowsPerPage = Math.max(1, Math.floor((container.h - 44 * s - chipH - 6 * s - 40 * s) / rowH));
+  // 창고 종류 칩은 없앴다 [2026-12-13 QA]
+  const filters: Rect[] = [];
+  const stashRowsTop = rowsTop;
+  const stashRowsPerPage = rowsPerPage;
   const tidy = { x: bag.x + bag.w - 74 * s, y: bag.y - 25 * s, w: 74 * s, h: 22 * s };
   return {
     filters,
@@ -370,9 +365,14 @@ function perPage(L: InvLayout, stash: boolean): number {
   return stash ? L.stashRowsPerPage : L.rowsPerPage;
 }
 
-/** 컨테이너 목록에 보이는 것 (창고는 고른 종류만) */
-export function visibleItems(c: { kind: string; items: readonly Item[] }, ui: InvUi): readonly Item[] {
-  return c.kind === 'stash' ? c.items.filter((it) => inCategory(it, ui.filter)) : c.items;
+/** 컨테이너 목록에 보이는 것 (창고 종류 칩은 없앴다: 정렬로 모아 본다) */
+export function visibleItems(c: { kind: string; items: readonly Item[] }, _ui: InvUi): readonly Item[] {
+  return c.items;
+}
+
+/** 창고 '모두 넣기'로 옮길 가방 물건 수 (소모품은 다음 판 준비물이라 남긴다) */
+export function storableCount(state: GameState): number {
+  return state.phase === 'lobby' ? state.bag.filter((e) => !isConsumable(e.item)).length : 0;
 }
 
 function entryRect(grid: Rect, cell: number, e: GridEntry): Rect {
@@ -755,9 +755,15 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
   if (!(L.compact && isStash)) {
     txt(ctx, fit(ctx, c.label, r.w * 0.4, 14 * s, true, true), r.x + 12 * s, r.y + 12 * s, 14 * s, T.goldHi, { bold: true, title: true });
   }
-  if (c.items.length > 0) button(ctx, L.takeAll, state.phase === 'lobby' ? '모두 꺼내기' : '모두 가져가기', { s, size: L.compact ? 13 : 12 });
+  // 창고: '모두 넣기'(가방 → 창고, 소모품은 남긴다) · 발밑: '모두 가져가기' [2026-12-13 QA: 모두 꺼내기는 잘 안 써서 없앴다]
+  if (isStash) {
+    if (storableCount(state) > 0) button(ctx, L.takeAll, '모두 넣기', { s, size: L.compact ? 13 : 12 });
+  } else if (c.items.length > 0) button(ctx, L.takeAll, '모두 가져가기', { s, size: L.compact ? 13 : 12 });
   if (isStash && c.items.length > 1) {
-    button(ctx, L.sort, `정렬 ${ui.sortOpen ? '▴' : '▾'}`, { s, size: L.compact ? 13 : 12, active: sortActive(ui.sort) || ui.sortOpen });
+    // 켜 둔 정렬 기준은 버튼 글자에 넣는다 (따로 글을 쓰면 개수 글과 겹쳤다)
+    const fsz = (L.compact ? 13 : 12) * s;
+    const lab = sortActive(ui.sort) ? fit(ctx, `${sortSummary(ui.sort)} ${ui.sortOpen ? '▴' : '▾'}`, L.sort.w - 10 * s, fsz, true) : `정렬 ${ui.sortOpen ? '▴' : '▾'}`;
+    button(ctx, L.sort, lab, { s, size: L.compact ? 13 : 12, active: sortActive(ui.sort) || ui.sortOpen });
   }
   if (isStash) {
     // 창고 개수: 넘치면 빨갛게 (탈출 전리품은 넘쳐도 들어온다)
@@ -767,16 +773,8 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
     const cx = L.compact ? r.x + 8 : r.x + 12 * s + ctx.measureText(c.label).width + 8 * s;
     const cy = L.compact ? L.sort.y + L.sort.h / 2 - 6 : r.y + 15 * s;
     txt(ctx, `${n}/${STASH_MAX}${over ? ' · 넘침: 정리 필요' : ''}`, cx, cy, (L.compact ? 11 : 11.5) * s, over ? T.dangerHi : n >= STASH_MAX * 0.9 ? '#ffcf6a' : T.textDim, { bold: over || n >= STASH_MAX * 0.9 });
-    if (sortActive(ui.sort) && !ui.sortOpen && !L.compact) txt(ctx, fit(ctx, `정렬: ${sortSummary(ui.sort)}`, r.w * 0.35, 10 * s), L.sort.x - 6 * s, L.sort.y + L.sort.h / 2, 10 * s, T.textFaint, { align: 'right', baseline: 'middle' });
   }
   const items = visibleItems(c, ui);
-  if (isStash) {
-    CATEGORIES.forEach((cat, i) => {
-      const n = cat === 'all' ? c.items.length : c.items.filter((it) => inCategory(it, cat)).length;
-      const label = L.compact ? CATEGORY_LABEL[cat].slice(0, 2) : CATEGORY_LABEL[cat];
-      chip(ctx, L.filters[i], label, ui.filter === cat, { s, count: L.compact || n === 0 ? undefined : n });
-    });
-  }
   const rows = perPage(L, isStash);
   if (items.length === 0) {
     text(ctx, c.items.length === 0 ? '비어 있다' : '이 종류는 없다', r.x + r.w / 2, (isStash ? L.stashRowsTop : L.rowsTop) + 18 * s, 13 * s, T.textFaint, 'center');
@@ -809,7 +807,7 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       ctx.fillRect(ic.x + 3, ic.y + 3, cw * b.w, cw * b.h);
       ctx.globalAlpha = it.id === dragId ? 0.3 : 1;
       text(ctx, fit(ctx, itemTitle(it), rr.w - 48 * s, 12 * s, true), rr.x + 40 * s, rr.y + 6 * s, 12 * s, color, 'left', true);
-      text(ctx, `${b.w}×${b.h}칸${isConsumable(it) ? ` · ${stackCount(it)}개` : ''} · 가치 ${itemValue(it)}`, rr.x + 40 * s, rr.y + 22 * s, 10 * s, T.textDim);
+      text(ctx, `${isConsumable(it) ? `${stackCount(it)}개 · ` : ''}가치 ${itemValue(it)}`, rr.x + 40 * s, rr.y + 22 * s, 10 * s, T.textDim);
       ctx.restore();
       return;
     }
@@ -917,7 +915,8 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   if (g.retreatPct > 0) uniq.push(`후퇴 +${g.retreatPct}%p`);
   // 장비 옵션 합계 (있는 것만)
   if (g.evadePct > 0) uniq.push(`회피 +${g.evadePct}%p`);
-  if (g.atkSpdPct > 0) uniq.push(`행동 속도 +${Math.min(40, g.atkSpdPct)}%`);
+  if (g.atkSpdPct !== 0) uniq.push(`행동 속도 ${g.atkSpdPct > 0 ? '+' : ''}${g.atkSpdPct}%${g.platePieces > 0 ? ' (판금 포함)' : ''}`);
+  if (g.atkMain > 0 || g.atkSub > 0) uniq.push(`무기 물리 공격력 +${g.atkMain}${g.atkSub !== g.atkMain ? ` / 보조 +${g.atkSub}` : ''}`);
   if (g.poisePct > 0) uniq.push(`무력화 피해 +${g.poisePct}%`);
   if (g.critPct > 0) uniq.push(`치명타 피해 +${g.critPct}%`);
   if (g.debuffDurPct > 0) uniq.push(`거는 디버프 +${g.debuffDurPct}%`);
@@ -931,6 +930,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       `체력 ${h.hp}/${h.maxHp}`,
       `방어도 ${g.armor} (-${g.armorPct}%)`,
       `장비 코스트 ${g.equipCost}`,
+      ...(g.platePieces > 0 ? [`판금 ${g.platePieces}부위: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`] : []),
       `민첩 ${st.agi} · 탐지 ${st.det}`,
       `재주 ${st.dex} · 힘 ${st.str}`,
       `활력 ${st.vit} · 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
@@ -944,19 +944,49 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
     return;
   }
   panel(ctx, r, { tone: 'inset' });
-  const lines = [
-    `체력 ${h.hp}/${h.maxHp} · 방어도 ${g.armor} (받는 피해 -${g.armorPct}%)`,
-    `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit} · 지능 ${st.int} · 의지 ${st.wil}`,
-    `장비 코스트 ${g.equipCost} (상대가 받아치기 어려움) · 물리 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
-    `가방 소모품: ${consumableLine(state)}`,
+  // 2026-12-13 QA: 줄줄이 쓰던 것을 옆으로 나열한다 (능력치는 칸마다 이름 + 큰 숫자, 밝은 색)
+  const pad = 10 * s;
+  const iw = r.w - pad * 2;
+  let y = r.y + 6 * s;
+  // 1) 핵심 수치 4칸
+  const core: [string, string][] = [
+    ['체력', `${h.hp}/${h.maxHp}`],
+    ['방어도', `${g.armor} (-${g.armorPct}%)`],
+    ['물리 피해', `${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`],
+    ['장비 코스트', `${g.equipCost}`],
   ];
-  // 기본 4줄은 고정, 장비 옵션 합계는 남은 자리에 여러 열로 (옵션이 많아도 겹치지 않게)
-  const lh = Math.min(17 * s, (r.h - 12 * s) / (lines.length + (uniq.length > 0 ? 1.6 : 0)));
-  const fs = Math.min(11 * s, lh - 3);
-  lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 20 * s, fs), r.x + 10 * s, r.y + 6 * s + i * lh, fs, T.textSub));
-  if (uniq.length > 0) {
-    const y0 = r.y + 6 * s + lines.length * lh;
-    drawLineBlock(ctx, ['★ 장비 옵션 합계', ...uniq], { x: r.x + 10 * s, y: y0, w: r.w - 20 * s, h: r.y + r.h - 4 * s - y0 }, fs, { first: T.goldHi, rest: T.goldHi });
+  const cellH = 30 * s;
+  const cw = iw / core.length;
+  core.forEach(([k, v], i) => {
+    const x = r.x + pad + i * cw;
+    text(ctx, k, x, y, 10 * s, T.textDim);
+    text(ctx, fit(ctx, v, cw - 6 * s, 13 * s, true), x, y + 12 * s, 13 * s, T.text, 'left', true);
+  });
+  y += cellH + 2 * s;
+  // 2) 능력치 7칸 (15보다 높으면 초록, 낮으면 빨강)
+  const keys = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'] as const;
+  const names: Record<(typeof keys)[number], string> = { agi: '민첩', det: '탐지', dex: '재주', str: '힘', int: '지능', vit: '활력', wil: '의지' };
+  const sw = iw / keys.length;
+  keys.forEach((k, i) => {
+    const x = r.x + pad + i * sw;
+    const v = st[k];
+    text(ctx, names[k], x + sw / 2, y, 10 * s, T.textDim, 'center');
+    text(ctx, String(v), x + sw / 2, y + 12 * s, 14 * s, v > 15 ? '#a8e88a' : v < 15 ? '#ff9a86' : T.text, 'center', true);
+  });
+  y += cellH + 2 * s;
+  // 3) 판금 패널티 · 가방 소모품
+  const extra: string[] = [];
+  if (g.platePieces > 0) extra.push(`판금 ${g.platePieces}부위: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 행동 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`);
+  extra.push(`소모품: ${consumableLine(state)}`);
+  const fs = 11 * s;
+  for (const ln of extra) {
+    if (y + fs > r.y + r.h - 4 * s) break;
+    text(ctx, fit(ctx, ln, iw, fs), r.x + pad, y, fs, ln.startsWith('판금') ? '#ffcf8a' : T.textSub);
+    y += fs + 5 * s;
+  }
+  // 4) 장비 옵션 합계: 남은 자리에 여러 열로 (옵션이 많아도 겹치지 않게)
+  if (uniq.length > 0 && y < r.y + r.h - 14 * s) {
+    drawLineBlock(ctx, ['★ 장비 옵션 합계', ...uniq], { x: r.x + pad, y, w: iw, h: r.y + r.h - 4 * s - y }, fs, { first: T.goldHi, rest: T.goldHi });
   }
 }
 
@@ -1148,6 +1178,7 @@ export function drawFx(ctx: CanvasRenderingContext2D, w: number, h: number, ui: 
 export type InvHit =
   | { kind: 'close' }
   | { kind: 'takeAll' }
+  | { kind: 'storeAll' }
   | { kind: 'sort' }
   | { kind: 'filter'; cat: ItemCategory }
   | { kind: 'tidy' }
@@ -1176,12 +1207,10 @@ export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, 
   }
   if (state.bag.length > 1 && (!L.compact || ui.view === 'bag') && inRect(L.tidy, x, y)) return { kind: 'tidy' };
   const c = accessibleContainer(state);
-  if (c !== undefined && c.kind === 'stash') {
-    for (let i = 0; i < CATEGORIES.length; i++) if (inRect(L.filters[i], x, y)) return { kind: 'filter', cat: CATEGORIES[i] };
-  }
+  if (c !== undefined && c.kind === 'stash' && storableCount(state) > 0 && inRect(L.takeAll, x, y)) return { kind: 'storeAll' };
   if (c !== undefined && c.items.length > 0) {
     const isStash = c.kind === 'stash';
-    if (inRect(L.takeAll, x, y)) return { kind: 'takeAll' };
+    if (!isStash && inRect(L.takeAll, x, y)) return { kind: 'takeAll' };
     if (isStash && c.items.length > 1 && inRect(L.sort, x, y)) return { kind: 'sort' };
     if (inRect(L.pagePrev, x, y)) return { kind: 'page', delta: -1 };
     if (inRect(L.pageNext, x, y)) return { kind: 'page', delta: 1 };

@@ -20,7 +20,7 @@ export const TRAIN_INFO: Record<TrainKey, TrainDef> = {
   endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '최대 스테미너와 스테미너 회복이 늘어난다' },
   strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '주는 피해가 늘어난다' },
   vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '최대 체력이 늘어난다' },
-  reflex: { name: '반사 신경', how: '판정을 Perfect·Good으로 막을 때마다', per: '판정 타이밍이 조금씩 너그러워진다' },
+  reflex: { name: '반사 신경', how: '판정을 Good 이상으로 막을 때마다', per: '판정 타이밍이 조금씩 너그러워진다' },
   search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '상자에서 물건이 하나 더 나올 확률이 오른다' },
   firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '물약 회복량이 늘어난다' },
 };

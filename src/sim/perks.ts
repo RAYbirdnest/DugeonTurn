@@ -215,7 +215,7 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
   warrior: perks('warrior', [
     ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격의 무력화 피해가 2배가 된다', { ironRiposte: 1 }],
     ['w2_war_cry', '전투 함성', '조우하는 순간 함성을 질러 선두 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', { warCry: 1 }],
-    ['w2_reflect', '방패 반사', '방패를 든 채 스왑 판정을 Good 이상으로 막으면, 막은 피해의 60%를 상대에게 되돌려 준다', { shieldReflectPct: 60 }],
+    ['w2_reflect', '방패 반사', '방패를 든 채 스왑 판정을 막아내면(Miss가 아니면), 원래 피해의 30%를 상대에게 되돌려 준다', { shieldReflectPct: 30 }],
     ['w2_second_wind', '두 번째 숨결', '전투마다 한 번, 체력이 30% 아래로 떨어지면 최대 체력의 10%를 회복', { secondWindPct: 10 }],
     ['w2_steadfast', '굳건함', '둔화·약화에 걸리지 않는다', { steadfast: 1 }],
     ['w2_chain', '연속 응수', '반격할 때마다 행동 게이지가 50% 찬다', { chainCounterPct: 50 }],

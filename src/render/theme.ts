@@ -17,8 +17,9 @@ export const T = {
   goldHi: '#f6dc96',
   text: '#ece0c2',
   textSub: '#c9bb98',
-  textDim: '#978a6f',
-  textFaint: '#665c4b',
+  // 2026-12-13 QA: 회색 글씨가 잘 안 읽힌다 → 조금 밝게 (예전 #978a6f · #665c4b)
+  textDim: '#b0a283',
+  textFaint: '#8a7f68',
   ok: '#8fd06a',
   danger: '#e0624a',
   dangerHi: '#ffb6a2',

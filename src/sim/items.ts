@@ -1,7 +1,7 @@
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
-import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT } from './constants';
+import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { PLAYABLE_CLASSES, type ClassId, type Difficulty, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { rngNext } from './rng';
@@ -197,7 +197,8 @@ const NAMED_OPTION_COUNT: readonly [number, number] = [4, 5];
 
 const STAT_OPTIONS: readonly OptionKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 /** 부위별 옵션 풀: 무기는 공격 쪽, 방어구는 방어·탐험 쪽, 장신구는 전부 */
-const WEAPON_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'power', 'atkSpd', 'poise', 'crit', 'cdr', 'debuffDur'];
+/** 무기에는 '모든 스탯'이 붙지 않고, 대신 '물리 공격력'(최대 3)이 붙는다 [2026-12-13 QA] */
+const WEAPON_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'atk', 'power', 'atkSpd', 'poise', 'crit', 'cdr', 'debuffDur'];
 const ARMOR_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'reduce', 'evade', 'debuffRes', 'cdr', 'extract', 'potion'];
 const JEWEL_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'power', 'reduce', 'atkSpd', 'crit', 'evade', 'cdr', 'debuffDur', 'debuffRes', 'extract', 'potion'];
 const UNIQUE_OPTIONS: readonly OptionKey[] = ['judge', 'counter', 'retreat', 'killHeal'];
@@ -217,6 +218,7 @@ export const OPTION_NAME: Record<OptionKey, string> = {
   vit: '활력',
   wil: '의지',
   all: '모든 스탯',
+  atk: '물리 공격력',
   hp: '최대 체력',
   power: '주는 피해',
   reduce: '받는 피해',
@@ -298,6 +300,8 @@ export function compactStacks(items: readonly Item[]): Item[] {
 export function itemTitle(item: Item): string {
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
   if (item.name !== undefined) return `[네임드] ${item.name}`;
+  // 보물(팔아서 돈이 되는 잡템)은 이름 옆에 표시한다 [2026-12-13 QA]
+  if (itemBase(item).slot === 'valuable') return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name} (보물)`;
   return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}`;
 }
 
@@ -311,26 +315,27 @@ export function itemValue(item: Item): number {
   return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item);
 }
 
-/** 기본 정보 한 줄 + 옵션 줄들 */
+/** 기본 정보 한 줄 + 옵션 줄들. 아이템이 차지하는 칸 수는 적지 않는다 (칸 그림으로 보인다) [2026-12-13 QA] */
 export function itemLines(item: Item): string[] {
   const b = itemBase(item);
   if (b.slot === 'consumable') {
-    return [`소모품 · ${b.w}×${b.h}칸 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
+    return [`소모품 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
   }
   if (b.slot === 'material') {
-    return [`재료 · ${b.w}×${b.h}칸 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 재료 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
+    return [`재료 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 재료 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
   }
   if (b.slot === 'bag') {
     const [c, r] = BAG_DIMS[item.rarity];
-    return [`가방 · 가방 크기 ${c}×${r} = ${c * r}칸 · ${b.w}×${b.h}칸 · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 6×5 = 30칸)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (40 · 45 · 50 · 60칸)'];
+    return [`가방 · 담는 양 ${c * r} · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 30)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (40 · 45 · 50 · 60)'];
   }
+  if (b.slot === 'valuable') return [`보물 · ${itemValue(item)}골드`, '팔면 골드가 된다 (상인에게 판다)'];
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
   if (b.damage > 0) head.push(`물리 피해 ${b.damage}`);
-  head.push(`${b.w}×${b.h}칸`);
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
+  if (b.material === 'plate') lines.push(`판금: 민첩 -${PLATE_AGI_PENALTY} · 행동 속도 -${PLATE_SPEED_PENALTY_PCT}%`);
   if (item.name !== undefined) lines.push(`네임드 유니크 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));
   if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
@@ -402,6 +407,7 @@ export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
   vit: 3,
   wil: 3,
   all: 2,
+  atk: 3,
   power: 15,
   reduce: 15,
   cdr: 15,
@@ -436,6 +442,9 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'all':
       // 커먼·언커먼 1 · 레어 이상 1~2
       return lootInt(state, 1, tier >= 2 ? 2 : 1);
+    case 'atk':
+      // 커먼 1 · 언커먼 1~2 · 레어 이상 1~3
+      return lootInt(state, 1, Math.min(3, 1 + tier));
     case 'hp':
       return lootInt(state, 3 + 2 * tier, 6 + 4 * tier);
     case 'power':

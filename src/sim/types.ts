@@ -78,6 +78,11 @@ export interface GearBonus {
   counterPct: number;
   /** 유니크: 후퇴 확률 +%p */
   retreatPct: number;
+  /** 무기 옵션 '물리 공격력': 주무기·보조 무기 각각의 기본 피해 +N */
+  atkMain: number;
+  atkSub: number;
+  /** 입은 판금 부위 수 (부위마다 민첩·행동 속도가 고정으로 줄어든다) */
+  platePieces: number;
 }
 
 /** 서버 검증용 입력 로그 항목. tick은 해당 입력이 처리되는 틱 번호다. */
@@ -118,6 +123,8 @@ export type OptionKey =
   | 'vit'
   | 'wil'
   | 'all'
+  /** 무기 전용: 그 무기의 물리 공격력 +N (최대 3) */
+  | 'atk'
   | 'hp'
   | 'power'
   | 'reduce'

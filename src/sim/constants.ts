@@ -61,8 +61,15 @@ export const SUPPORT_CAST_TICKS = 10;
 /** 후위의 행동 게이지 충전 비율(%) */
 export const FOLLOWER_FILL_PCT = 50;
 
-/** 판정 등급별 피해 경감(%) */
-export const REDUCTION_PCT = { perfect: 70, good: 35, miss: 0 } as const;
+/**
+ * 판정 등급별 받는 피해 감소(%) [확정, 2026-12-13 QA]: Perfect 피해 0 · Great 70 · Good 40 · Bad 20 · Miss 0.
+ * 스왑 대응은 Miss만 아니면 피해 0 (SWAP_SUCCESS_PCT).
+ */
+export const REDUCTION_PCT = { perfect: 100, great: 70, good: 40, bad: 20, miss: 0 } as const;
+/** 스왑 대응을 Miss 없이 해내면 받는 피해 감소(%) */
+export const SWAP_SUCCESS_PCT = 100;
+/** 후위 몬스터가 영웅에게 주는 피해 (%) [확정, 2026-12-13 QA: 50% 감소] */
+export const FOLLOWER_DMG_PCT = 50;
 
 export const GROGGY_TICKS = 30;
 export const GROGGY_CRIT_PCT = 150;
@@ -151,12 +158,13 @@ export const MONSTER_DROP_PCT = 40;
 export const MIMIC_PCT = 7;
 /** 던전 난이도별 몬스터 등급 확률 [일반, 엘리트, 나이트메어] (%) */
 export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [number, number, number]>> = {
-  normal: [85, 15, 0],
-  // 2026-12-13 QA: 나이트메어가 너무 쉬웠다 → 엘리트·나이트메어 등급 비율을 올림 (예전 50·40·10)
-  nightmare: [30, 50, 20],
+  // 2026-12-13 QA 3차: 일반·나이트메어 모두 살짝 너프 (예전 일반 85·15·0, 나이트메어 30·50·20)
+  normal: [90, 10, 0],
+  // 2026-12-13 QA 2차: 나이트메어가 너무 쉬웠다 → 엘리트·나이트메어 등급 비율을 올림 (예전 50·40·10)
+  nightmare: [35, 50, 15],
 };
 /** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
-export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 8, nightmare: 25 };
+export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 6, nightmare: 20 };
 /** 잠긴 방 수 */
 export const LOCKED_ROOMS: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 1, nightmare: 2 };
 /** 이벤트 장소 수 */
@@ -174,3 +182,7 @@ export const PERK_SLOT_LEVELS: readonly number[] = [1, 4, 8, 12];
 export const ESCAPE_XP_BONUS_PCT = 20;
 /** 사망하면 이번 판 경험치의 이만큼만 받는다 (%) */
 export const DEATH_XP_PCT = 50;
+
+/** 판금 패널티 [확정, 2026-12-13 QA]: 판금 부위 하나마다 민첩 -1, 행동 속도 -3% (다섯 부위면 민첩 -5, 행동 속도 -15%) */
+export const PLATE_AGI_PENALTY = 1;
+export const PLATE_SPEED_PENALTY_PCT = 3;

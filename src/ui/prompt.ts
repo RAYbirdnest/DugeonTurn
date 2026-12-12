@@ -80,6 +80,8 @@ export interface ConfirmOptions {
   cancel: string;
   /** 확인 버튼을 위험(붉은) 색으로 */
   danger?: boolean;
+  /** 알림만: 버튼 하나(cancel 글자)만 보인다 */
+  single?: boolean;
 }
 
 /** 경고·확인 창: 확인이면 true. Esc·바깥 누르기·취소는 false (Enter는 실수 방지로 취소) */
@@ -132,11 +134,16 @@ export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
       e.stopPropagation();
       if (e.target === wrap) done(false);
     };
-    row.appendChild(ok);
+    if (opts.single !== true) row.appendChild(ok);
     row.appendChild(cancel);
     box.appendChild(row);
     wrap.appendChild(box);
     document.body.appendChild(wrap);
     cancel.focus();
   });
+}
+
+/** 알림 창 (버튼 하나). 다른 창이 떠 있으면 띄우지 않는다 */
+export function showNotice(title: string, lines: string[], button = '확인'): Promise<boolean> {
+  return askConfirm({ title, lines, ok: '', cancel: button, single: true });
 }

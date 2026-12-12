@@ -6,14 +6,27 @@ import type { Dir } from '../sim/types';
  * touch: 손가락 조작 (가상 방향 패드·엄지 버튼·끌기 미리보기 띄우기)
  * compact: 휴대폰 가로 화면처럼 작은 화면 (모바일 전용 배치, 터치 영역 44px 이상)
  */
-export const UI = { touch: false, compact: false };
+/** fontScale: 옵션 '글자 크기' (0.9 작게 · 1 보통 · 1.15 크게 · 1.3 아주 크게) */
+export const UI = { touch: false, compact: false, fontScale: 1 };
+
+/** 옵션 '글자 크기' 단계 [2026-12-13 QA] */
+export const FONT_SCALES: readonly { v: number; label: string }[] = [
+  { v: 0.9, label: '작게' },
+  { v: 1, label: '보통' },
+  { v: 1.15, label: '크게' },
+  { v: 1.3, label: '아주 크게' },
+];
 
 /** 손가락으로 누르기 편한 최소 크기 (px) */
 export const MIN_TOUCH = 44;
 
-/** 글자 크기: 작은 화면에서는 읽을 수 있게 하한을 둔다 */
+/**
+ * 글자 크기: 작은 화면은 12px, PC는 11px보다 작아지지 않게 하고(2026-12-13 QA: PC 작은 글씨),
+ * PC의 작은 글씨(14px 아래)는 조금 키운다. 옵션 '글자 크기' 배율을 곱한다.
+ */
 export function fontPx(size: number): number {
-  return Math.round(UI.compact ? Math.max(12, size) : size);
+  const base = UI.compact ? Math.max(12, size) : size < 14 ? Math.max(11, size * 1.08) : size;
+  return Math.round(base * UI.fontScale);
 }
 
 export const FONT = '"Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif';

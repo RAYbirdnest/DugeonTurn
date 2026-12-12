@@ -142,7 +142,8 @@ export function populateDungeon(state: GameState): void {
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
       // 나이트메어: 보스도 나이트메어 등급, 호위 2~3 (2026-12-13 QA)
       addMon(rng.pick(BOSS_KINDS), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
-      const guards = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 2);
+      // 보스 호위: 나이트메어 2 · 일반 1 (2026-12-13 QA 3차: 살짝 너프, 예전 2~3 · 1~2)
+      const guards = diff === 'nightmare' ? 2 : 1;
       for (let n = 0; n < guards; n++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
     } else if (room.locked) {
       // 잠긴 방: 엘리트 이상 수비대 + 좋은 상자

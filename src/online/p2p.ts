@@ -77,6 +77,12 @@ class Pipe {
   }
 }
 
+/** 실패 이유: 파이어베이스 규칙 거부는 따로 알린다 (규칙을 콘솔에 게시하지 않았을 때) */
+function failWhy(e: unknown): 'denied' | 'error' {
+  const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+  return code.includes('permission') ? 'denied' : 'error';
+}
+
 function rand(): string {
   return Math.random().toString(36).slice(2, 10);
 }
@@ -121,7 +127,8 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
       await gathered(pc, 3000);
       if (closed || peers.get(uid) !== entry) return;
       await updateDoc(doc(db, 'parties', partyId, 'rtc', uid), { answer: pc.localDescription?.sdp ?? '' });
-    } catch {
+    } catch (e) {
+      h.onFail?.(uid, failWhy(e));
       drop(uid, sid);
     }
   }
@@ -139,7 +146,7 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
         void accept(d.id, sid, offer);
       }
     },
-    () => undefined,
+    (e) => h.onFail?.('', failWhy(e)),
   );
 
   return {
@@ -163,7 +170,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
   /** 연달아 실패한 횟수 (방장이 꺼져 있으면 점점 드물게 다시 시도: 서버 쓰기를 아낀다) */
   let fails = 0;
 
-  function end(sid: string): void {
+  function end(sid: string, why: 'timeout' | 'denied' | 'error' = 'timeout'): void {
     if (cur === null || cur.sid !== sid) return;
     const c = cur;
     cur = null;
@@ -171,6 +178,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
     clearTimeout(c.timer);
     c.pc.close();
     if (c.opened) h.onClose(hostUid);
+    else h.onFail?.(hostUid, why);
     fails = c.opened ? 0 : fails + 1;
     if (!closed) retry = setTimeout(() => void connect(), Math.min(60000, 3000 * 2 ** Math.min(fails, 5)));
   }
@@ -206,10 +214,10 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
           if (pc.signalingState !== 'have-local-offer') return;
           void pc.setRemoteDescription({ type: 'answer', sdp: x.answer }).catch(() => end(sid));
         },
-        () => undefined,
+        (e) => h.onFail?.(hostUid, failWhy(e)),
       );
-    } catch {
-      end(sid);
+    } catch (e) {
+      end(sid, failWhy(e));
     }
   }
 

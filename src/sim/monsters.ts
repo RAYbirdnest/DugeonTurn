@@ -7,8 +7,8 @@ import type { GameState, Monster } from './types';
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
   normal: { hp: 100, dmg: 100, poise: 100, speed: 0, guard: 0, diff: 0, xp: 100 },
   elite: { hp: 170, dmg: 125, poise: 140, speed: 10, guard: 5, diff: 10, xp: 250 },
-  // 2026-12-13 QA로 강화 (예전 260·155·180·20·10·20·500)
-  nightmare: { hp: 300, dmg: 170, poise: 200, speed: 25, guard: 12, diff: 25, xp: 550 },
+  // 2026-12-13 QA 2차로 강화 (예전 260·155·180·20·10·20·500) → QA 3차로 살짝 너프 (체력 300→270, 피해 170→155)
+  nightmare: { hp: 270, dmg: 155, poise: 190, speed: 22, guard: 10, diff: 25, xp: 550 },
 };
 
 const cache = new Map<string, MonsterDef>();

@@ -4,7 +4,7 @@ import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../si
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
-import { ITEM_BASES, itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
+import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
 import { exploreLayout, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
@@ -117,7 +117,7 @@ function drawHotbar(ctx: CanvasRenderingContext2D, H: Hotbar, state: GameState, 
   [H.main, H.sub].forEach((r, i) => {
     const on = hero.weaponIdx === i;
     const wd = WEAPONS[hero.weapons[i]];
-    hotSlot(ctx, r, s, on ? `사용 중 · 물리 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조 무기'} · 눌러서 교체`, wd.name, on ? '' : 'E', { on, dim: !on, flash: on ? flash : 0 });
+    hotSlot(ctx, r, s, on ? `사용 중 · 물리 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조 무기'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
   });
   // 두 무기 사이 ⇄
   txt(ctx, '⇄', (H.main.x + H.main.w + H.sub.x) / 2, H.main.y + H.main.h / 2 - 7 * s, 13 * s, T.goldHi, { align: 'center', bold: true });
@@ -395,6 +395,12 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
 }
 
 /** 왼쪽: 파티원 얼굴·이름·체력 (쓰러짐·탈출·사망 표시) */
+/** 탐험 화면 왼쪽 '의뢰' 칩의 y: 상태 줄과 파티원 판 아래 */
+export function questTrackerTop(state: GameState): number {
+  const fs = UI.compact ? 30 : 34;
+  return statusRowY() + (UI.compact ? 26 : 28) + 8 + mateViews(state).length * (fs + 8) + 6;
+}
+
 function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo, y0: number): void {
   const mates = mateViews(state);
   if (mates.length === 0) return;
@@ -797,19 +803,13 @@ export interface RunXpView {
 function endPanel(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): { r: Rect; ph: number; xpH: number; shown: number } {
   const bag = state.bag.length;
   const shown = Math.min(bag, h < 480 ? 4 : 8);
-  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? 44 : 24) + (xp.gained > 0 ? 44 : 0) : 0;
+  // 결과 화면의 '광고 보고 경험치 2배'는 없앴다 [2026-12-13 QA]
+  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? 44 : 24) : 0;
   const ph = 196 + shown * 20 + xpH;
   return { r: { x: (w - 480) / 2, y: Math.max(10, (h - ph) / 2), w: 480, h: ph }, ph, xpH, shown };
 }
 
-/** 결과 화면: '광고 보고 경험치 2배' 버튼 (받을 경험치가 있을 때만) */
-export function endXpAdRect(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): Rect | null {
-  if (xp === undefined || xp === null || xp.gained <= 0) return null;
-  const P = endPanel(w, h, state, xp);
-  const bw = 280;
-  return { x: w / 2 - bw / 2, y: P.r.y + P.ph - 28 - 50, w: bw, h: 40 };
-}
-
+/** 결과 화면: 탈출·사망 요약과 이번 판 경험치 */
 export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null): void {
   const dead = state.phase === 'dead';
   const bag = state.bag.map((e) => e.item);
@@ -833,7 +833,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   shown.forEach((it, i) => {
     ctx.save();
     if (dead) ctx.globalAlpha = 0.45;
-    text(ctx, `${itemTitle(it)} · ${itemBase(it).w}×${itemBase(it).h}`, w / 2, r.y + 128 + i * 20, 13, RARITY_COLOR[it.rarity], 'center');
+    text(ctx, itemTitle(it), w / 2, r.y + 128 + i * 20, 13, RARITY_COLOR[it.rarity], 'center');
     ctx.restore();
   });
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 128 + shown.length * 20, 12, T.textDim, 'center');
@@ -841,16 +841,10 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     const xy = r.y + ph - 28 - xpH - 6;
     const tags = [dead ? '사망: 절반' : '탈출 +20%'];
     if (xp.boosted) tags.push('일일 보너스 +50%');
-    if (xp.doubled) tags.push('광고 ×2');
-    const total = xp.doubled ? xp.gained * 2 : xp.gained;
+    const total = xp.gained;
     const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, r.w - 24, 14, true), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true);
     if (xp.unlocked.length > 0) text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, r.w - 24, 12, true), w / 2, xy + 20, 12, '#bdf0a0', 'center', true);
-    const ad = endXpAdRect(w, h, state, xp);
-    if (ad !== null) {
-      if (xp.doubled) text(ctx, `광고 보상: 경험치 +${xp.gained} 받음`, w / 2, ad.y + 12, 13, '#bdf0a0', 'center', true);
-      else button(ctx, ad, `▶ 광고 보고 경험치 2배 (+${xp.gained})`, { kind: 'ok', size: 14 });
-    }
   }
   text(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), w / 2, r.y + ph - 28, 13, T.goldHi, 'center');
 }

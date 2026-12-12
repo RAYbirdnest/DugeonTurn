@@ -3,9 +3,12 @@ import { MULTI_BEAT_GAP_TICKS, TICK_MS } from './sim/constants';
 import type { Grade } from './sim/data';
 import type { Check, GameState } from './sim/types';
 
+/** 등급별 판정 창(±ms). 이 안이면 그 등급, bad 밖이면 Miss */
 export interface Windows {
   perfect: number;
+  great: number;
   good: number;
+  bad: number;
 }
 
 /** 이보다 이른 입력은 무시한다 (연타 방지를 위해 이 안의 첫 입력이 판정된다) */
@@ -13,22 +16,26 @@ export const EARLY_IGNORE_MS = 600;
 export const BEAT_EARLY_IGNORE_MS = 300;
 
 /**
- * 판정 창(±ms). 대응 난이도가 높을수록 좁아지지만 하한(Perfect 80ms, Good 200ms)은 보장한다.
- * bonusMs: 장비의 유니크 옵션 "판정 창 +ms"
+ * 판정 창(±ms). Perfect는 피해가 0이라 좁다 [2026-12-13 QA]. 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
+ * bonusMs: 장비의 유니크 옵션 "판정 여유 +ms" (Perfect에는 절반만)
  */
 export function windowsFor(c: Check, bonusMs = 0): Windows {
-  if (c.type === 'support') return { perfect: 120 + bonusMs, good: 300 + bonusMs };
+  if (c.type === 'support') return { perfect: 80 + (bonusMs >> 1), great: 150 + bonusMs, good: 230 + bonusMs, bad: 320 + bonusMs };
   const d = c.difficulty;
   return {
-    perfect: Math.max(80, 110 - Math.floor((d * 30) / 100)) + bonusMs,
-    good: Math.max(200, 260 - Math.floor((d * 60) / 100)) + bonusMs,
+    perfect: Math.max(45, 65 - Math.floor((d * 20) / 100)) + (bonusMs >> 1),
+    great: Math.max(110, 140 - Math.floor((d * 30) / 100)) + bonusMs,
+    good: Math.max(170, 210 - Math.floor((d * 40) / 100)) + bonusMs,
+    bad: Math.max(240, 290 - Math.floor((d * 50) / 100)) + bonusMs,
   };
 }
 
 export function gradeOf(offsetMs: number, w: Windows): Grade {
   const a = Math.abs(offsetMs);
   if (a <= w.perfect) return 'perfect';
+  if (a <= w.great) return 'great';
   if (a <= w.good) return 'good';
+  if (a <= w.bad) return 'bad';
   return 'miss';
 }
 
@@ -39,20 +46,23 @@ export function beatTimesMs(c: Check): number[] {
   return out;
 }
 
-/** 박자별 결과를 하나의 등급으로: 3분의 2 이상 Perfect이고 Miss가 없으면 Perfect */
+const GRADE_SCORE: Record<Grade, number> = { perfect: 4, great: 3, good: 2, bad: 1, miss: 0 };
+
+/** 박자별 결과를 하나의 등급으로: Miss 없이 3분의 2 이상 Perfect면 Perfect, 아니면 평균 점수(내림) 등급. Miss가 절반 이상이면 Miss */
 export function combineBeats(grades: readonly Grade[]): Grade {
+  if (grades.length === 0) return 'miss';
   let p = 0;
-  let g = 0;
   let m = 0;
+  let sum = 0;
   for (const x of grades) {
     if (x === 'perfect') p++;
-    else if (x === 'good') g++;
-    else m++;
+    if (x === 'miss') m++;
+    sum += GRADE_SCORE[x];
   }
-  const need = Math.ceil((grades.length * 2) / 3);
-  if (m === 0 && p >= need) return 'perfect';
-  if (p + g >= need) return 'good';
-  return 'miss';
+  if (m === 0 && p >= Math.ceil((grades.length * 2) / 3)) return 'perfect';
+  if (m * 2 >= grades.length) return 'miss';
+  const avg = Math.floor(sum / grades.length);
+  return avg >= 3 ? 'great' : avg === 2 ? 'good' : avg === 1 ? 'bad' : 'miss';
 }
 
 /** 지금 판정 대상인 대응 창: 결과가 없는 것 중 충돌 시점이 가장 빠른 것 */

@@ -1,6 +1,6 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
-import { BAG_COLS, BAG_DIMS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
+import { BAG_COLS, BAG_DIMS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
@@ -433,6 +433,9 @@ export function emptyGear(): GearBonus {
     killHealPct: 0,
     extractPct: 0,
     potionPct: 0,
+    atkMain: 0,
+    atkSub: 0,
+    platePieces: 0,
   };
 }
 
@@ -518,6 +521,8 @@ export function recomputeHero(state: GameState): void {
       case 'killHeal':
         g.killHealPct += o.value;
         return;
+      case 'atk':
+        return; // 무기마다 따로 센다 (아래)
       default:
         return; // 모르는 옵션(옛 저장본 등)은 무시
     }
@@ -528,9 +533,16 @@ export function recomputeHero(state: GameState): void {
     const b = itemBase(it);
     g.armor += b.armor;
     if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
+    if (b.material === 'plate') g.platePieces++;
     it.options.forEach(apply);
     if (it.unique !== null) apply(it.unique);
+    const atk = it.options.reduce((n, o) => n + (o.key === 'atk' ? o.value : 0), 0);
+    if (slot === 'main') g.atkMain = atk;
+    if (slot === 'sub') g.atkSub = atk;
   }
+  if (state.equipment.sub === null) g.atkSub = g.atkMain;
+  // 판금 패널티: 부위마다 민첩 고정 감소 (최저 1)
+  stats.agi = Math.max(1, stats.agi - g.platePieces * PLATE_AGI_PENALTY);
   const d = deriveStats(stats, g.equipCost);
   d.maxHp += hp;
   // 퍽 + 은신처(침상)·훈련 스킬(활력 단련·지구력)
@@ -541,7 +553,9 @@ export function recomputeHero(state: GameState): void {
   if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
   if ((camp?.staminaMaxPct ?? 0) > 0) d.staminaMax += Math.floor((d.staminaMax * (camp?.staminaMaxPct ?? 0)) / 100);
   // 행동 속도 옵션
-  if (g.atkSpdPct > 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + Math.min(40, g.atkSpdPct))) / 100));
+  // 행동 속도 옵션 - 판금 패널티 (부위마다 고정 -%)
+  g.atkSpdPct = Math.max(-50, Math.min(40, g.atkSpdPct - g.platePieces * PLATE_SPEED_PENALTY_PCT));
+  if (g.atkSpdPct !== 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + g.atkSpdPct)) / 100));
   // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
   d.powerPct += power + mods.powerPct;

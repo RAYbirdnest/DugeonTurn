@@ -2,7 +2,8 @@
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
 
-export type Grade = 'perfect' | 'good' | 'miss';
+/** 판정 등급 [확정, 2026-12-13 QA]: Perfect > Great > Good > Bad > Miss */
+export type Grade = 'perfect' | 'great' | 'good' | 'bad' | 'miss';
 /** swap 스왑 · swipe 드래그 · multi 연속 터치 · parry 타이밍 받아치기 · support 후위 지원 공격(터치) */
 export type CheckType = 'swap' | 'swipe' | 'multi' | 'parry' | 'support';
 export type ClassId = 'warrior' | 'barbarian' | 'rogue' | 'ranger';
@@ -79,7 +80,9 @@ export const DIFFICULTY_LABEL: Record<Difficulty, string> = { normal: '일반', 
 export const TIER_LABEL: Record<MonsterTier, string> = { normal: '일반', elite: '엘리트', nightmare: '나이트메어' };
 export const TIER_COLOR: Record<MonsterTier, string> = { normal: '#c8c8c8', elite: '#ffcf4a', nightmare: '#ff3a6a' };
 
-export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', good: 'Good', miss: 'Miss' };
+export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', great: 'Great', good: 'Good', bad: 'Bad', miss: 'Miss' };
+/** 좋은 순서 (판정 계산·UI 공통) */
+export const GRADE_ORDER: readonly Grade[] = ['perfect', 'great', 'good', 'bad', 'miss'];
 
 // ---- 디버프 ----------------------------------------------------------------
 
@@ -379,7 +382,7 @@ export interface MonsterSkillDef {
   maxRange: number;
   /** 연속 터치 박자 수 (그 외 1) */
   beats: number;
-  /** 막지 못하면 거는 디버프 (Miss 전부 · Good 절반 시간 · Perfect 없음) */
+  /** 막지 못하면 거는 디버프 (피해를 다 막으면 없음 · Great/Good 절반 시간 · Bad/Miss 전부) */
   debuff?: DebuffSpec;
 }
 

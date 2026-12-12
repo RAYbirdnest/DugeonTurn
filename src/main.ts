@@ -7,7 +7,7 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withXp, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adsToday, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_MAX, herbStored, type FacilityId } from './hideout';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
@@ -21,9 +21,9 @@ import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
 import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
-import { askConfirm, askText, isAsking } from './ui/prompt';
+import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
+import { actionOrder, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, quickSwapRect, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
   closePopup,
@@ -38,7 +38,7 @@ import {
   updateReveal,
   type InvUi,
 } from './render/inventory';
-import { combatLayout, dpadDir, exploreLayout, fullscreenButton, inRect, UI } from './render/layout';
+import { combatLayout, dpadDir, exploreLayout, FONT_SCALES, fullscreenButton, inRect, UI } from './render/layout';
 import {
   contentRect,
   createMerchUi,
@@ -62,16 +62,17 @@ import {
   type LobbyTab,
   type MerchUi,
 } from './render/lobby';
-import { affinityLevel, currentQuest, levelPerk, markRestock, MERCHANT_IDS, MERCHANTS, questDone, rollStock, type MerchantId } from './merchants';
+import { affinityLevel, currentQuest, fetchHave, levelPerk, markRestock, MERCHANT_IDS, MERCHANTS, questDone, questText, rollStock, type MerchantId } from './merchants';
+import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { drawSlash, slashEnd, slashMove, slashStart } from './render/slash';
 import { defOf } from './sim/monsters';
-import { drawEndOverlay, drawExplore, endXpAdRect, setGuestDown, type RunXpView } from './render/render';
+import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, SKILLS, skillCoef, type SkillId, type CheckType } from './sim/data';
+import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, SKILLS, skillCoef, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
-import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS } from './sim/items';
+import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
 
@@ -111,10 +112,12 @@ interface Settings {
   difficulty: Difficulty;
   /** 설명 카드를 본 판정 종류 */
   seenChecks: string[];
+  /** 글자 크기 배율 (옵션) */
+  fontScale: number;
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', seenChecks: [] };
+  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', seenChecks: [], fontScale: 1 };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -130,6 +133,7 @@ function loadSettings(): Settings {
       if (typeof v.seenNoticeAt === 'number' && Number.isFinite(v.seenNoticeAt)) out.seenNoticeAt = v.seenNoticeAt;
       if (v.homeChat === 'party') out.homeChat = 'party';
       if (v.difficulty === 'nightmare') out.difficulty = 'nightmare';
+      if (FONT_SCALES.some((f) => f.v === v.fontScale)) out.fontScale = Number(v.fontScale);
     }
   } catch {
     // 못 읽으면 기본값
@@ -140,6 +144,7 @@ function loadSettings(): Settings {
 }
 
 const settings = loadSettings();
+UI.fontScale = settings.fontScale;
 feedback.vibrate = settings.vibrate;
 let blocked = new Set(settings.blocked);
 
@@ -187,6 +192,9 @@ let healAt = -99999;
 let lastHp = -1;
 let mapOpen = false;
 let invOpen = false;
+/** 의뢰 빠른 보기: 탐험 중 펼침 · 로비 창 [2026-12-13 QA] */
+let questTrackOpen = false;
+let questPopupOpen = false;
 let inv: InvUi = createInvUi();
 let merch: MerchUi = createMerchUi();
 /** 지금 판정 중인 대응 창 */
@@ -213,9 +221,6 @@ let duelCtx: DuelCtx | null = null;
 let forfeitArmedAt = -9999;
 /** 방금 끝난 판의 경험치 (결과 화면) */
 let runXp: RunXpView | null = null;
-function runXpDoubled(): boolean {
-  return runXp === null || runXp.doubled;
-}
 
 // ---- 로비 ------------------------------------------------------------------
 
@@ -551,35 +556,35 @@ function addToStash(make: (ctx: { lootRng: number; nextItemId: number; phaseIdx:
   return item;
 }
 
-function merchInfo(): { gold: number; merchants: typeof profile.merchants; restockAds: number } {
-  return { gold: profile.gold, merchants: profile.merchants, restockAds: Math.max(0, AD_DAILY_LIMIT.restock - adsToday(profile, todayKey()).restock) };
+/** 창고 '모두 넣기': 가방의 장비·보물·재료를 창고로 옮긴다 (소모품은 다음 판 준비물이라 남긴다) [2026-12-13 QA] */
+function storeAllToStash(): void {
+  const stash = accessibleContainer(state);
+  if (!isLobby() || stash === undefined || stash.kind !== 'stash') return;
+  const list = state.bag.filter((e) => !isConsumable(e.item)).map((e) => e.item);
+  let moved = 0;
+  let full = false;
+  for (const it of list) {
+    if (!stashHasRoom(stash, it)) {
+      full = true;
+      break;
+    }
+    inv.revealed.add(it.id);
+    applyLobbyCmd(state, { kind: 'drop', itemId: it.id });
+    if (!state.bag.some((e) => e.item.id === it.id)) moved++;
+  }
+  state.events.length = 0;
+  inv.sel = null;
+  if (sortActive(inv.sort)) stash.items = sortItems(stash.items, inv.sort);
+  saveLobby();
+  if (moved > 0) toast(`창고에 ${moved}개 넣었다${full ? ' · 창고가 가득 차서 나머지는 가방에 남았다' : ''} (소모품은 가방에 남긴다)`, full ? 'err' : 'ok');
+  else if (full) stashFullToast();
+}
+
+function merchInfo(): { gold: number; merchants: typeof profile.merchants; restockAds: number; dailyLeft: number } {
+  return { gold: profile.gold, merchants: profile.merchants, restockAds: Math.max(0, AD_DAILY_LIMIT.restock - adsToday(profile, todayKey()).restock), dailyLeft: giftLeft() };
 }
 
 // ---- 광고 보상 (지금은 테스트 광고) ------------------------------------------------
-
-/** 결과 화면: 광고를 보면 이번 판 경험치를 한 번 더 */
-function adDoubleXp(): void {
-  const xp = runXp;
-  if (xp === null || xp.doubled || xp.gained <= 0 || isAdOpen()) return;
-  const cls = state.hero.classId;
-  void showRewarded('xpDouble', `경험치 +${xp.gained}`).then((ok) => {
-    if (!ok || runXp !== xp || xp.doubled) return;
-    const before = classLevel(profile, cls);
-    profile = withXp(profile, cls, xp.gained);
-    saveProfile(profile);
-    const after = classLevel(profile, cls);
-    xp.doubled = true;
-    xp.level = after;
-    if (after > before) {
-      xp.leveledUp = true;
-      for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) xp.unlocked.push(`퍽 ${p.name}`);
-      const up = perkSlots(after) - perkSlots(before);
-      if (up > 0) xp.unlocked.push(`퍽 칸 +${up}`);
-      toast(`${CLASSES[cls].name} 레벨 업! Lv ${after}`, 'gold');
-    } else toast(`광고 보상: 경험치 +${xp.gained}`, 'ok');
-    haptic('ok');
-  });
-}
 
 /** 상인: 광고를 보면 모든 상인이 새로 들여온다 (하루 3번) */
 function adRestock(): void {
@@ -687,6 +692,22 @@ function sellValuables(): void {
 }
 
 /** 의뢰 완료: 물건 의뢰는 창고에서 싼 것부터 내고, 보상(우호도·골드)을 받는다. 레벨이 오르면 바로 새로 들여놓는다 */
+/** 의뢰 빠른 보기 줄들: 로비는 창고 기준, 던전에서는 이번 판 처치·가방 물건을 '탈출하면 반영'으로 따로 센다 */
+function questRows(): QuestRow[] {
+  const lobby = isLobby();
+  const stash = lobby ? (accessibleContainer(state)?.items ?? []) : profile.stash;
+  const carried = lobby ? [] : [...state.bag.map((e) => e.item), ...state.pocket.map((e) => e.item)];
+  return MERCHANT_IDS.map((id) => {
+    const st = profile.merchants[id];
+    const q = currentQuest(id, st);
+    const m = MERCHANTS[id];
+    if (q === null) return { merchantId: id, merchant: m.name, color: m.color, text: '', have: 0, need: 1, pending: 0, ready: false, finished: true };
+    const have = q.kind === 'fetch' ? fetchHave(stash, q) : st.progress;
+    const pending = q.kind === 'fetch' ? fetchHave(carried, q) : lobby ? 0 : (state.kills[q.monster] ?? 0);
+    return { merchantId: id, merchant: m.name, color: m.color, text: questText(q), have, need: q.count, pending, ready: lobby && questDone(st, q, stash), finished: false };
+  });
+}
+
 function completeQuest(id: MerchantId): void {
   const stash = accessibleContainer(state);
   if (stash === undefined) return;
@@ -796,7 +817,7 @@ function syncJudge(): void {
   const beats = beatTimesMs(c);
   const win = windowsFor(c, bonusMs());
   const now = inputMs();
-  while (j.beats.length < beats.length && now > beats[j.beats.length] + win.good) j.beats.push('miss');
+  while (j.beats.length < beats.length && now > beats[j.beats.length] + win.bad) j.beats.push('miss');
   if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), 0);
 }
 
@@ -946,6 +967,9 @@ function onInventoryDown(x: number, y: number, touch: boolean): void {
     case 'takeAll':
       for (const cmd of takeAllCmds(state, inv)) invCmd(cmd);
       return;
+    case 'storeAll':
+      storeAllToStash();
+      return;
     case 'sort': {
       // 정렬 창을 열고 닫는다. 기준은 여러 개를 켜고 끌 수 있고, 켜 두면 새 물건이 들어와도 계속 그 기준으로 정렬된다
       const stash = accessibleContainer(state);
@@ -1021,6 +1045,14 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
+  if (isLobby() && questPopupOpen) {
+    if (e.code === 'Escape' || e.code === 'Backspace' || e.code === 'KeyJ') questPopupOpen = false;
+    return;
+  }
+  if (isLobby() && e.code === 'KeyJ' && !newsUi.open && document.activeElement?.tagName !== 'INPUT') {
+    questPopupOpen = true;
+    return;
+  }
   if (isLobby() && newsUi.open) {
     if (e.code === 'Escape' || e.code === 'Backspace') newsUi.open = false;
     else if (e.code === 'ArrowDown' || e.code === 'PageDown') newsUi.scroll += e.code === 'PageDown' ? 300 : 60;
@@ -1069,7 +1101,8 @@ window.addEventListener('keydown', (e) => {
         e.preventDefault();
         onTap();
         break;
-      case 'KeyE':
+      // 스왑 R · 행동 Q W E F [2026-12-13 QA: Q W E R 순서로 맞춤]
+      case 'KeyR':
         onSwap();
         break;
       case 'ArrowLeft':
@@ -1094,7 +1127,7 @@ window.addEventListener('keydown', (e) => {
       case 'KeyW':
         heroAction(1);
         break;
-      case 'KeyR':
+      case 'KeyE':
         heroAction(2);
         break;
       case 'KeyF':
@@ -1126,6 +1159,10 @@ window.addEventListener('keydown', (e) => {
     invOpen = false;
     return;
   }
+  if (e.code === 'KeyJ') {
+    questTrackOpen = !questTrackOpen;
+    return;
+  }
   if (e.code === 'KeyB' || e.code === 'KeyI') {
     invOpen = !invOpen;
     mapOpen = false;
@@ -1147,7 +1184,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Digit1') useItem('potion');
-  if (e.code === 'KeyE') pending.push({ kind: 'swap' });
+  if (e.code === 'KeyR') pending.push({ kind: 'swap' });
 });
 
 window.addEventListener('keyup', (e) => {
@@ -1169,6 +1206,17 @@ function isFullscreen(): boolean {
 }
 
 /** 브라우저 주소창·탭을 숨기고 게임만 꽉 채운다. 휴대폰은 가로로 고정까지 시도한다 */
+/**
+ * PC 전체화면에서 ESC가 전체화면을 풀지 않게 잡는다 [2026-12-13 QA: 인벤토리를 ESC로 닫는 사람이 많다].
+ * 크롬·엣지만 된다 (Keyboard Lock API). 잡힌 동안 전체화면을 나가려면 ESC를 길게 누르거나 전체화면 버튼을 누른다.
+ */
+function lockEscape(): void {
+  if (UI.touch) return;
+  const kb = (navigator as Navigator & { keyboard?: { lock?: (keys?: string[]) => Promise<void> } }).keyboard;
+  if (kb?.lock === undefined) return;
+  kb.lock(['Escape']).catch(() => undefined);
+}
+
 function toggleFullscreen(): void {
   const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
   const d = document as Document & { webkitExitFullscreen?: () => void };
@@ -1182,6 +1230,7 @@ function toggleFullscreen(): void {
       .then(() => {
         const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
         if (UI.touch && o.lock !== undefined) o.lock('landscape').catch(() => undefined);
+        lockEscape();
       })
       .catch(() => showHint('전체화면을 쓸 수 없는 브라우저예요. 공유 → 홈 화면에 추가로 앱처럼 열어 주세요'));
     return;
@@ -1196,6 +1245,15 @@ function toggleFullscreen(): void {
 
 function onLobbyDown(x: number, y: number, touch: boolean): void {
   if (newsUi.open) return onNewsDown(x, y);
+  if (questPopupOpen) {
+    const rows = questRows();
+    const qh = hitQuestPopup(cssW, cssH, rows, x, y);
+    if (qh === null || qh.kind === 'close') questPopupOpen = false;
+    else if (qh.kind === 'complete') {
+      completeQuest(rows[qh.index].merchantId as MerchantId);
+    }
+    return;
+  }
   if (maintenanceOn()) return onMaintDown(x, y);
   const chrome = hitLobbyChrome(cssW, cssH, lobbyTab, x, y);
   if (chrome !== null) {
@@ -1203,7 +1261,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     else if (chrome.kind === 'fullscreen') toggleFullscreen();
     else if (chrome.kind === 'options') setLobbyTab(lobbyTab === 'options' ? 'home' : 'options');
     else if (chrome.kind === 'news') openNews();
-    else if (chrome.kind === 'gift') claimDaily();
+    else if (chrome.kind === 'quest') questPopupOpen = true;
     else setLobbyTab('home');
     return;
   }
@@ -1299,6 +1357,9 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
         case 'adRestock':
           adRestock();
           return;
+        case 'daily':
+          claimDaily();
+          return;
       }
       return;
     }
@@ -1374,6 +1435,7 @@ function partyView(): HomeInfo['party'] {
       linked: p.leader === me ? uid === me || linkOpen(uid) : uid === me || uid === p.leader ? linkOpen(p.leader) : true,
       me: uid === me,
     })),
+    trouble: linkTrouble(),
   };
 }
 
@@ -1421,6 +1483,13 @@ function onHomeDown(x: number, y: number): void {
   if (pv === null) return startRun();
   if (pv.amLeader) {
     const ready = pv.members.filter((m) => !m.leader && m.ready && m.linked).length;
+    const waiting = pv.members.filter((m) => !m.leader && m.ready && !m.linked);
+    // 준비는 했는데 아직 기기끼리 연결 전: 혼자 들어가 버리지 않고 알려 준다 (혼자 입장은 작은 버튼) [2026-12-13 QA]
+    if (ready === 0 && waiting.length > 0) {
+      relink();
+      toast(`${waiting.map((m) => m.name).join(', ')}님은 준비했지만 아직 연결 중이다. 잠시 뒤 다시 눌러 주세요${linkTrouble() !== '' ? ` · ${linkTrouble()}` : ''}`, 'info');
+      return;
+    }
     if (ready === 0) return startRun();
     return startPartyRun();
   }
@@ -1430,6 +1499,8 @@ function onHomeDown(x: number, y: number): void {
 
 /** 파티원 준비: 방장이 나이트메어를 골랐으면 먼저 입장비를 확인한다 */
 function setGuestReady(on: boolean): void {
+  // 준비할 때 방장과 아직 연결 전이면 바로 다시 잇는다
+  if (on && social.party !== null && !linkOpen(social.party.leader)) relink();
   const go = (): void => {
     void runSocial((a) => a.social.setReady(on)).then((r) => {
       if (r !== null) toast(on ? '준비 완료: 방장이 입장하면 함께 들어간다' : '준비를 풀었다', on ? 'ok' : 'info');
@@ -1442,7 +1513,7 @@ function setGuestReady(on: boolean): void {
 }
 
 function optionsInfo(): OptionsInfo {
-  return { latencyMs, vibrate: settings.vibrate, touch: UI.touch, signedIn: account !== null, account: account?.name ?? '', classId: state.hero.classId };
+  return { latencyMs, vibrate: settings.vibrate, fontScale: UI.fontScale, touch: UI.touch, signedIn: account !== null, account: account?.name ?? '', classId: state.hero.classId };
 }
 
 function onOptionsDown(x: number, y: number): void {
@@ -1456,6 +1527,16 @@ function onOptionsDown(x: number, y: number): void {
     case 'latPlus':
       setLatency(latencyMs + 10);
       return;
+    case 'fontMinus':
+    case 'fontPlus': {
+      const i = FONT_SCALES.findIndex((f) => f.v === UI.fontScale);
+      const j = Math.max(0, Math.min(FONT_SCALES.length - 1, (i < 0 ? 1 : i) + (hit === 'fontPlus' ? 1 : -1)));
+      UI.fontScale = FONT_SCALES[j].v;
+      settings.fontScale = UI.fontScale;
+      saveSettings();
+      toast(`글자 크기: ${FONT_SCALES[j].label}`, 'info');
+      return;
+    }
     case 'vibrate':
       settings.vibrate = !settings.vibrate;
       feedback.vibrate = settings.vibrate;
@@ -1569,12 +1650,6 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
-    // 결과 화면의 '광고 보고 경험치 2배'
-    const adBtn = duelCtx === null && !runXpDoubled() ? endXpAdRect(cssW, cssH, state, runXp) : null;
-    if (adBtn !== null && inRect(adBtn, x, y)) {
-      adDoubleXp();
-      return;
-    }
     // 파티원이 남아 있으면 [관전하기 | 나가기] 버튼만 받는다
     if (watchableMates() > 0) {
       const hit = hitEndBar(cssW, cssH, x, y);
@@ -1595,6 +1670,8 @@ canvas.addEventListener('pointerdown', (e) => {
     if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
     // 버튼이 아닌 곳은 어디든 탭 (받아치기·다단 히트), 끌면 범위 공격 대응
     const L = combatLayout(cssW, cssH);
+    const qs = quickSwapRect(cssW, cssH, state);
+    if (qs !== null && inRect(qs, x, y)) return onSwap();
     for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
     if (inRect(L.swap, x, y)) return onSwap();
     if (inRect(L.potion, x, y)) return useItem('potion');
@@ -1621,6 +1698,10 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
+  if (duelCtx === null && hitQuestTracker(cssW, cssH, questTrackerTop(state), x, y)) {
+    questTrackOpen = !questTrackOpen;
+    return;
+  }
   const L = exploreLayout(cssW, cssH);
   if (inRect(L.map, x, y)) {
     mapOpen = true;
@@ -1755,7 +1836,7 @@ function handleEvent(ev: GameEvent): void {
   switch (ev.type) {
     case 'checkResolved':
       if (ev.grade !== undefined) {
-        addPopup(ev.grade === 'perfect' ? 'PERFECT' : ev.grade === 'good' ? 'GOOD' : 'MISS', ev.text.includes('반격') ? '반격!' : '', GRADE_COLOR[ev.grade], 900);
+        addPopup(GRADE_LABEL[ev.grade].toUpperCase(), ev.text.includes('반격') ? '반격!' : '', GRADE_COLOR[ev.grade], 900);
       }
       break;
     case 'groggy':
@@ -1951,7 +2032,7 @@ function frame(now: number): void {
       account: account === null ? '' : account.name,
       newsBadge: newsBadge(),
       now,
-      giftLeft: giftLeft(),
+      questReady: questRows().filter((q) => q.ready).length,
     });
     if (lobbyTab === 'home') {
       const hInfo = homeInfo(now, sb);
@@ -2000,6 +2081,7 @@ function frame(now: number): void {
     }
     fadeIn(ctx, contentRect(cssW, cssH), tabChangedAt);
     if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
+    else if (questPopupOpen) drawQuestPopup(ctx, cssW, cssH, questRows());
   } else if (guest !== null && guest.stage === 'joining') {
     drawBackdrop(ctx, cssW, cssH);
     const dots = '.'.repeat(1 + (Math.floor(now / 400) % 3));
@@ -2038,6 +2120,7 @@ function frame(now: number): void {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
     } else {
+      if (duelCtx === null && state.phase === 'explore') drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
       drawSitePrompt(ctx, cssW, cssH, state, now);
       drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
     }
@@ -2451,6 +2534,7 @@ function onSocialState(st: SocialState): void {
     notifiedDm = m.at;
     if (!quiet && !viewingDm) toast(`귓속말 · ${m.name}: ${m.text}`, 'info');
   }
+  notePartyChange(social.party, st.party, quiet);
   social = st;
   if (st.party === null) socialUi.invitePick = false;
   // 파티를 막 만들었으면 기다리던 초대를 보낸다
@@ -2461,6 +2545,29 @@ function onSocialState(st: SocialState): void {
       if (r !== null) toast('파티를 만들고 초대를 보냈다', 'ok');
     });
   }
+}
+
+/** 내가 직접 나가거나 해산하는 중 (그때는 해산 알림을 띄우지 않는다) */
+let leavingParty = false;
+
+/** 파티 해산·나감·내보냄을 알린다 [2026-12-13 QA: 해산 때 따로 보이는 게 없었다] */
+function notePartyChange(before: SocialState['party'], after: SocialState['party'], quiet: boolean): void {
+  if (quiet || account === null || before === null) return;
+  const me = account.uid;
+  if (after === null || after.id !== before.id) {
+    if (leavingParty) return;
+    const leaderName = before.names[before.leader] ?? '방장';
+    if (before.leader === me) return;
+    void showNotice('파티 해산', [`${leaderName}님의 파티가 해산됐거나, 파티에서 내보내졌다.`, '다시 함께하려면 소셜 탭에서 새로 초대를 받으세요.'], '확인');
+    return;
+  }
+  // 방장: 파티원이 나갔다
+  if (before.leader === me) {
+    for (const uid of before.members) {
+      if (uid !== me && !after.members.includes(uid)) toast(`${before.names[uid] ?? '파티원'}님이 파티를 나갔다`, 'info');
+    }
+  }
+  // 방장이 바뀌지는 않는다 (방장이 나가면 해산)
 }
 
 /** 소셜 서버 작업 하나 (그동안 소셜 탭 입력을 막는다). 실패하면 알림을 띄우고 null */
@@ -2882,9 +2989,23 @@ function onSocialDown(x: number, y: number): void {
     }
     case 'leave': {
       const leader = account !== null && social.party?.leader === account.uid;
-      if (!window.confirm(leader ? '파티를 해산할까요?' : '파티에서 나갈까요?')) return;
-      void runSocial((a) => a.social.leaveParty()).then((r) => {
-        if (r !== null) toast(leader ? '파티를 해산했다' : '파티에서 나왔다', 'info');
+      const others = (social.party?.members.length ?? 1) - 1;
+      void askConfirm({
+        title: leader ? '파티 해산' : '파티 나가기',
+        lines: leader
+          ? [others > 0 ? `파티원 ${others}명이 모두 파티에서 빠진다.` : '파티를 없앤다.', '해산하면 파티 채팅도 사라진다.']
+          : ['파티에서 나간다. 다시 들어가려면 방장에게 초대를 받아야 한다.'],
+        ok: leader ? '해산하기' : '나가기',
+        cancel: '그만두기',
+        danger: true,
+      }).then((go) => {
+        if (!go) return;
+        leavingParty = true;
+        void runSocial((a) => a.social.leaveParty()).then((r) => {
+          // 서버 알림이 늦게 올 수 있어 잠시 뒤에 푼다
+          setTimeout(() => (leavingParty = false), 4000);
+          if (r !== null) void showNotice(leader ? '파티를 해산했다' : '파티에서 나왔다', [leader ? '파티원에게도 해산 알림이 간다.' : '혼자 입장할 수 있다.'], '확인');
+        });
       });
       return;
     }
@@ -3057,6 +3178,23 @@ function randId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+/** 파티 연결 실패 기록 (로비에 이유를 보여 준다) */
+let linkFails: { count: number; why: string } = { count: 0, why: '' };
+
+/** 연결이 안 될 때 사람이 읽을 이유. 없으면 '' */
+function linkTrouble(): string {
+  if (linkFails.why === 'denied') return '서버 규칙이 연결을 막는다 (firestore.rules 게시 필요)';
+  if (linkFails.count >= 2) return '연결이 잘 안 된다: 같은 와이파이에서 해 보거나, 통신사 데이터망이면 와이파이로 바꿔 보세요';
+  return '';
+}
+
+/** 연결을 처음부터 다시 잇는다 (입장 버튼을 눌렀는데 아직 연결 전일 때) */
+function relink(): void {
+  if (host !== null || guest !== null) return;
+  linkKey = '#';
+  syncLink();
+}
+
 /** 파티가 바뀌면 연결을 다시 잇는다 (판 도중에는 그대로 둔다) */
 function syncLink(): void {
   if (host !== null || guest !== null) return;
@@ -3068,10 +3206,15 @@ function syncLink(): void {
   linkKey = key;
   if (key === '' || api === null) return;
   const amLeader = p?.leader === account?.uid;
+  linkFails = { count: 0, why: '' };
   try {
     link = api.social.link({
       onOpen: (uid) => {
+        linkFails = { count: 0, why: '' };
         if (amLeader) link?.send(uid, { t: 'diff', d: settings.difficulty } satisfies HostMsg);
+      },
+      onFail: (_uid, why) => {
+        linkFails = { count: linkFails.count + 1, why };
       },
       onClose: (uid) => (amLeader ? onGuestGone(uid) : guestAbort('방장과 연결이 끊겼다')),
       onMessage: (uid, m) => (amLeader ? onGuestMsg(uid, m as GuestMsg) : onHostMsg(m as HostMsg)),

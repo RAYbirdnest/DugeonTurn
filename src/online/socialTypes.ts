@@ -63,6 +63,8 @@ export interface NetHandlers {
   onOpen(uid: string): void;
   onMessage(uid: string, msg: unknown): void;
   onClose(uid: string): void;
+  /** 연결 시도가 실패했다 (why: 'timeout' 시간 초과 · 'denied' 서버 규칙 거부 · 'error' 그 밖) */
+  onFail?(uid: string, why: 'timeout' | 'denied' | 'error'): void;
 }
 
 export interface NetLink {

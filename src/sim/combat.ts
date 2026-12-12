@@ -14,6 +14,8 @@ import {
   ITEM_CD_TICKS,
   MAX_DISTANCE,
   REDUCTION_PCT,
+  SWAP_SUCCESS_PCT,
+  FOLLOWER_DMG_PCT,
   REINFORCE_RANGE,
   REGROUP_TICKS,
   RETREAT_CD_TICKS,
@@ -57,8 +59,11 @@ import { stepWorldMonsters } from './world';
 
 // ---- 공개 헬퍼 (UI도 사용) ----------------------------------------------------
 
+/** 지금 든 무기. 무기 옵션 '물리 공격력 +N'이 기본 피해에 더해져 있다 */
 export function currentWeapon(h: Hero): WeaponDef {
-  return WEAPONS[h.weapons[h.weaponIdx]];
+  const def = WEAPONS[h.weapons[h.weaponIdx]];
+  const atk = h.weaponIdx === 0 ? (h.gear.atkMain ?? 0) : (h.gear.atkSub ?? 0);
+  return atk > 0 ? { ...def, damage: def.damage + atk } : def;
 }
 
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
@@ -843,21 +848,27 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   if (m.castingCheckId === c.id) m.castingCheckId = -1;
   if (!m.alive) return;
   const h = state.hero;
-  // 받아쳐도 피해가 0이 되지는 않는다 (퍽 '굳건함': Miss 피해 감소)
+  // 등급별 피해 감소: Perfect 0 · Great -70% · Good -40% · Bad -20% · Miss 그대로. 스왑 대응은 Miss만 아니면 0 (퍽 '굳건함': Miss 피해 감소)
+  const cut = c.type === 'swap' && grade !== 'miss' ? SWAP_SUCCESS_PCT : REDUCTION_PCT[grade];
   const missCut = grade === 'miss' ? (h.mods?.missReducePct ?? 0) : 0;
-  const dmg = mitigate(h, pct(pct(weakened(c.damage, m.debuffs), 100 - REDUCTION_PCT[grade]), 100 - missCut));
+  // 후위(선두가 아닌) 몬스터의 공격은 피해 절반 [2026-12-13 QA]
+  const rear = c.type === 'support' || m.id !== enc.leaderId;
+  const raw = weakened(rear ? pct(c.damage, FOLLOWER_DMG_PCT) : c.damage, m.debuffs);
+  const dmg = cut >= 100 ? 0 : mitigate(h, pct(pct(raw, 100 - cut), 100 - missCut));
   const counter = grade === 'perfect' && c.type !== 'support';
-  addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'good' ? 1 : 0);
-  log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
-  takeHit(state, dmg);
-  if (!inCombat(state)) return;
-  lowHpPerks(state);
-  // 막지 못한 공격의 디버프: Miss는 그대로, Good은 절반 시간, Perfect는 없음 (받는 디버프 지속 옵션·의지로 짧아진다)
-  if (c.debuff !== undefined && grade !== 'perfect') debuffHero(state, grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
-  // 퍽 '방패 반사': 방패를 든 채 스왑 대응을 막으면 받은 피해의 일부를 되돌려 준다
+  addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'great' ? 2 : grade === 'good' ? 1 : 0);
+  log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
+  if (dmg > 0) {
+    takeHit(state, dmg);
+    if (!inCombat(state)) return;
+    lowHpPerks(state);
+  }
+  // 막지 못한 공격의 디버프: 피해를 다 막으면 없음 · Great/Good 절반 시간 · Bad/Miss 그대로 (받는 디버프 지속 옵션·의지로 짧아진다)
+  if (c.debuff !== undefined && dmg > 0) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
+  // 퍽 '방패 반사': 방패를 든 채 스왑 대응을 막으면 원래 피해의 일부를 되돌려 준다
   const reflect = h.mods?.shieldReflectPct ?? 0;
   if (reflect > 0 && c.type === 'swap' && grade !== 'miss' && currentWeapon(h).guardPct > 0 && m.alive) {
-    const back = Math.max(1, pct(pct(weakened(c.damage, m.debuffs), 100 - REDUCTION_PCT[grade]), reflect));
+    const back = Math.max(1, pct(weakened(c.damage, m.debuffs), reflect));
     damageMonster(state, enc, m, back, 0, '방패 반사');
     if (!inCombat(state)) return;
   }
