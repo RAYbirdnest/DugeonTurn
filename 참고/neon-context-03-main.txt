@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 2fdeddf (v0.21). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 1개 · 3485줄
+# neon-context-03-main.txt · 코드 기준 커밋 59274da (v0.22). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 1개 · 3661줄
 
 
-===== FILE: src/main.ts (3485줄) =====
+===== FILE: src/main.ts (3661줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -11,7 +11,7 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withXp, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adsToday, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withXp, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_MAX, herbStored, type FacilityId } from './hideout';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
@@ -27,12 +27,13 @@ import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fa
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askConfirm, askText, isAsking } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
+import { actionOrder, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
   closePopup,
   createInvUi,
   drawInventory,
+  hitSortPanel,
   invPointerDown,
   invPointerMove,
   invPointerUp,
@@ -72,8 +73,8 @@ import { drawSlash, slashEnd, slashMove, slashStart } from './render/slash';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, endXpAdRect, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, SKILLS, skillCoef, type SkillId } from './sim/data';
-import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, SORT_MODES, sortItems, usedCells, type SortMode } from './sim/inventory';
+import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, SKILLS, skillCoef, type SkillId, type CheckType } from './sim/data';
+import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
@@ -98,7 +99,8 @@ const LATENCY_MAX = 250;
 interface Settings {
   latencyMs: number;
   vibrate: boolean;
-  stashSort: SortMode | null;
+  /** 창고 정렬 (sortToString 형식) */
+  stashSort: string;
   /** 귓속말을 마지막으로 읽은 시각 */
   dmSeen: number;
   /** 차단한 사람 (채팅·귓속말을 숨긴다) */
@@ -111,10 +113,12 @@ interface Settings {
   homeChat: 'all' | 'party';
   /** 고른 던전 난이도 */
   difficulty: Difficulty;
+  /** 설명 카드를 본 판정 종류 */
+  seenChecks: string[];
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: null, dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal' };
+  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', seenChecks: [] };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -122,8 +126,9 @@ function loadSettings(): Settings {
       const lat = Number(v.latencyMs);
       if (Number.isFinite(lat)) out.latencyMs = Math.max(LATENCY_MIN, Math.min(LATENCY_MAX, lat));
       if (typeof v.vibrate === 'boolean') out.vibrate = v.vibrate;
-      if (SORT_MODES.includes(v.stashSort as SortMode)) out.stashSort = v.stashSort as SortMode;
+      out.stashSort = sortToString(sortFromString(v.stashSort));
       if (typeof v.dmSeen === 'number' && Number.isFinite(v.dmSeen)) out.dmSeen = v.dmSeen;
+      if (Array.isArray(v.seenChecks)) out.seenChecks = v.seenChecks.filter((x): x is string => typeof x === 'string').slice(0, 10);
       if (Array.isArray(v.blocked)) out.blocked = v.blocked.filter((x): x is string => typeof x === 'string').slice(0, 200);
       if (typeof v.seenVersion === 'string') out.seenVersion = v.seenVersion;
       if (typeof v.seenNoticeAt === 'number' && Number.isFinite(v.seenNoticeAt)) out.seenNoticeAt = v.seenNoticeAt;
@@ -259,7 +264,7 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   mapOpen = false;
   invOpen = false;
   inv = createInvUi();
-  inv.sortMode = settings.stashSort;
+  inv.sort = sortFromString(settings.stashSort);
   merch = { ...createMerchUi(), merchant: merch.merchant };
   restockIfNeeded();
   finalized = false;
@@ -274,7 +279,7 @@ function saveLobby(): void {
   if (!isLobby()) return;
   // 정렬 기준을 골라 두었으면 창고가 바뀔 때마다 그 기준으로 다시 정렬한다
   const stash = accessibleContainer(state);
-  if (stash !== undefined && inv.sortMode !== null) stash.items = sortItems(stash.items, inv.sortMode);
+  if (stash !== undefined && sortActive(inv.sort)) stash.items = sortItems(stash.items, inv.sort);
   profile = lobbySnapshot(profile, state);
   saveProfile(profile);
 }
@@ -403,7 +408,7 @@ function upgradeFacility(id: FacilityId): void {
 function harvestHerbs(): void {
   const n = herbStored(profile.hideout);
   if (n <= 0) return void toast(profile.hideout.herb > 0 ? '아직 다 자란 물약이 없다 · 판을 마치면 자란다' : '약초밭을 먼저 지으세요', 'info');
-  addToStash((c) => makeItem(c, 'potion', 'common', n));
+  if (addToStash((c) => makeItem(c, 'potion', 'common', n)) === null) return;
   profile = { ...profile, hideout: { ...profile.hideout, herbHalves: profile.hideout.herbHalves - n * 2 } };
   saveLobby();
   toast(`약초밭 수확: 회복 물약 ${n}개 → 창고`, 'ok');
@@ -416,10 +421,41 @@ function switchClass(classId: ClassId): void {
   openLobby(classId, 'class');
 }
 
-function startRun(): void {
+/** 나이트메어 입장비 확인창: 길잡이가 200골드를 요구한다 */
+function confirmNightmareFee(party: boolean): Promise<boolean> {
+  if (profile.gold < NIGHTMARE_FEE) {
+    toast(`나이트메어 던전은 길잡이가 있어야 들어갈 수 있다 · 길잡이 비용 ${NIGHTMARE_FEE}골드가 모자란다 (지금 ${profile.gold}골드)`, 'err');
+    haptic('err');
+    return Promise.resolve(false);
+  }
+  return askConfirm({
+    title: '나이트메어 던전 · 길잡이 고용',
+    lines: [
+      '나이트메어 던전으로 가는 길은 험하고 뒤틀려 있어, 길을 아는 길잡이 없이는 들어갈 수 없다.',
+      `길잡이가 ${NIGHTMARE_FEE}골드를 요구한다. 입장하면 바로 빠져나간다 (지금 ${profile.gold}골드 → ${profile.gold - NIGHTMARE_FEE}골드).`,
+      ...(party ? ['파티원도 각자 길잡이 비용을 낸다. 골드가 모자란 파티원은 함께 들어가지 못한다.'] : []),
+    ],
+    ok: `${NIGHTMARE_FEE}골드 내고 입장`,
+    cancel: '그만두기',
+  });
+}
+
+/** paid: 나이트메어 입장비 확인을 이미 받았다 */
+function startRun(paid = false): void {
   if (!isLobby()) return;
   if (maintenanceOn()) {
     toast('점검 중에는 던전에 들어갈 수 없다', 'err');
+    return;
+  }
+  const fee = settings.difficulty === 'nightmare' ? NIGHTMARE_FEE : 0;
+  if (fee > 0 && !paid) {
+    void confirmNightmareFee(false).then((go) => {
+      if (go) startRun(true);
+    });
+    return;
+  }
+  if (profile.gold < fee) {
+    toast(`길잡이 비용 ${fee}골드가 모자란다`, 'err');
     return;
   }
   newsUi.open = false;
@@ -427,6 +463,10 @@ function startRun(): void {
   enterDungeon(state, settings.difficulty);
   runXp = null;
   profile = onEnter(profile, state);
+  if (fee > 0) {
+    profile = { ...profile, gold: profile.gold - fee };
+    toast(`길잡이에게 ${fee}골드를 냈다 · 나이트메어 던전으로 들어간다`, 'gold');
+  }
   saveProfile(profile);
   invOpen = false;
   inv.sel = null;
@@ -447,6 +487,7 @@ function finalizeRun(): void {
   const trainUps = TRAIN_KEYS.filter((k) => trainLevel(profile.trainXp[k] ?? 0).level > trainLevel(trainBefore[k] ?? 0).level).map((k) => `${TRAIN_INFO[k].name} Lv ${trainLevel(profile.trainXp[k] ?? 0).level}`);
   if (trainUps.length > 0) toast(`훈련 스킬 레벨 업: ${trainUps.join(' · ')}`, 'ok');
   if (profile.hideout.herbHalves > herbBefore && herbStored(profile.hideout) > Math.floor(herbBefore / 2)) toast(`약초밭: 물약이 자랐다 (수확 가능 ${herbStored(profile.hideout)}개)`, 'info');
+  if (profile.stash.length > STASH_MAX) toast(`창고가 넘쳤다 (${profile.stash.length}/${STASH_MAX}) · 전리품은 모두 넣어 두었다. ${STASH_MAX}개 이하로 정리할 때까지 구매·보상을 받을 수 없다`, 'err');
   saveProfile(profile);
   const after = classLevel(profile, cls);
   const unlocked: string[] = [];
@@ -487,11 +528,27 @@ function restockIfNeeded(): void {
 }
 
 /** 아이템을 이번 로비 상태의 새 id로 만들어 창고에 넣는다 */
+/** 창고에 몇 개 더 넣을 수 있는지 (넘쳤으면 0) */
+function stashFree(): number {
+  const stash = accessibleContainer(state);
+  return stash === undefined ? 0 : Math.max(0, STASH_MAX - stash.items.length);
+}
+
+function stashFullToast(): void {
+  const n = accessibleContainer(state)?.items.length ?? 0;
+  toast(`창고가 가득 찼다 (${n}/${STASH_MAX}) · 팔거나 정리한 뒤에 받을 수 있다`, 'err');
+  haptic('err');
+}
+
 function addToStash(make: (ctx: { lootRng: number; nextItemId: number; phaseIdx: number }) => Item): Item | null {
   const stash = accessibleContainer(state);
   if (stash === undefined) return null;
   const ctx2 = { lootRng: 0, nextItemId: state.nextItemId, phaseIdx: 0 };
   const item = make(ctx2);
+  if (!stashHasRoom(stash, item)) {
+    stashFullToast();
+    return null;
+  }
   state.nextItemId = ctx2.nextItemId;
   inv.revealed.add(item.id);
   pushStacked(stash.items, item);
@@ -552,6 +609,7 @@ function claimDaily(): void {
   if (!isLobby() || isAsking() || isAdOpen()) return;
   const left = giftLeft();
   if (left <= 0) return void toast('오늘 일일 보상을 모두 받았다 · 내일 다시', 'info');
+  if (stashFree() < 3) return stashFullToast();
   void askConfirm({
     title: `일일 보상 (오늘 ${left}/${AD_DAILY_LIMIT.daily}번 남음)`,
     lines: [
@@ -590,7 +648,7 @@ function merchBuy(): void {
   const id = merch.merchant;
   if (row.consumable !== null) {
     const cid = row.consumable;
-    addToStash((c) => makeItem(c, cid));
+    if (addToStash((c) => makeItem(c, cid)) === null) return;
     profile.gold -= row.price;
     merchMessage(`${ITEM_BASES[cid].name}을(를) 샀다 → 창고 (창고·장비 탭에서 가방에 챙기기)`, 'gold');
   } else if (row.item !== null) {
@@ -690,6 +748,33 @@ function inputMs(): number {
 function currentCheck(): Check | null {
   if (state.phase !== 'combat') return null;
   return activeCheck(state);
+}
+
+/** 처음 보는 판정 종류 설명 카드. 혼자 하는 판이면 시간을 멈춘다 (파티·관전은 멈추지 않고 잠깐 띄운다) */
+let checkCard: { type: CheckType; paused: boolean; until: number } | null = null;
+let lastCheckId = -1;
+
+function watchNewCheck(now: number): void {
+  const c = currentCheck();
+  if (c === null) {
+    lastCheckId = -1;
+    return;
+  }
+  if (c.id === lastCheckId) return;
+  lastCheckId = c.id;
+  haptic(c.type === 'parry' || c.type === 'swap' ? 'heavy' : 'tap');
+  if (settings.seenChecks.includes(c.type)) return;
+  settings.seenChecks = [...settings.seenChecks, c.type];
+  saveSettings();
+  const solo = guest === null && host === null && state.party === null;
+  checkCard = { type: c.type, paused: solo, until: solo ? Infinity : now + 4500 };
+}
+
+/** 설명 카드를 닫는다 (닫았으면 true: 그 입력은 게임에 쓰지 않는다) */
+function closeCheckCard(): boolean {
+  if (checkCard === null || !checkCard.paused) return false;
+  checkCard = null;
+  return true;
 }
 
 function judgeFor(c: Check): { id: number; beats: Grade[]; sent: boolean } {
@@ -816,7 +901,47 @@ function invCmd(cmd: Exclude<Cmd, null>): void {
   }
 }
 
+/** 창고 정렬 기준을 바꾸고 바로 적용한다 */
+function setStashSort(next: SortSpec, msg: string): void {
+  inv.sort = next;
+  settings.stashSort = sortToString(next);
+  saveSettings();
+  inv.page = 0;
+  inv.sel = null;
+  const stash = accessibleContainer(state);
+  if (stash !== undefined && stash.kind === 'stash' && sortActive(next)) stash.items = sortItems(stash.items, next);
+  saveLobby();
+  toast(msg, 'info');
+}
+
 function onInventoryDown(x: number, y: number, touch: boolean): void {
+  if (inv.sortOpen) {
+    const sh = hitSortPanel(state, inv, cssW, cssH, invTop(), x, y);
+    if (sh === null) {
+      inv.sortOpen = false;
+      return;
+    }
+    const cur = inv.sort;
+    switch (sh.kind) {
+      case 'sortKey': {
+        const on = cur.keys.includes(sh.key);
+        const keys = on ? cur.keys.filter((k) => k !== sh.key) : [...cur.keys, sh.key];
+        setStashSort({ ...cur, keys }, on ? `정렬에서 뺐다: ${SORT_LABEL[sh.key]}` : `정렬 ${keys.length}순위: ${SORT_LABEL[sh.key]}`);
+        return;
+      }
+      case 'sortStat': {
+        const on = cur.stat === sh.stat && cur.keys.includes('stat');
+        const keys = on ? cur.keys.filter((k) => k !== 'stat') : cur.keys.includes('stat') ? cur.keys : [...cur.keys, 'stat' as const];
+        setStashSort({ keys, stat: on ? null : sh.stat }, on ? `정렬에서 뺐다: ${sortStatLabel(sh.stat)}` : `${sortStatLabel(sh.stat)} 옵션이 높은 순으로 정렬`);
+        return;
+      }
+      case 'sortClear':
+        setStashSort({ keys: [], stat: null }, '정렬 끔: 들어온 순서대로 둔다');
+        return;
+      case 'sortInside':
+        return;
+    }
+  }
   const hit = invPointerDown(state, inv, cssW, cssH, invTop(), x, y, touch);
   switch (hit.kind) {
     case 'close':
@@ -826,18 +951,10 @@ function onInventoryDown(x: number, y: number, touch: boolean): void {
       for (const cmd of takeAllCmds(state, inv)) invCmd(cmd);
       return;
     case 'sort': {
-      // 누를 때마다 종류 → 등급 → 가치 → 끔. 고른 기준은 저장되고, 새 물건이 들어와도 계속 그 기준으로 정렬된다
+      // 정렬 창을 열고 닫는다. 기준은 여러 개를 켜고 끌 수 있고, 켜 두면 새 물건이 들어와도 계속 그 기준으로 정렬된다
       const stash = accessibleContainer(state);
       if (stash === undefined || stash.kind !== 'stash') return;
-      const i = inv.sortMode === null ? -1 : SORT_MODES.indexOf(inv.sortMode);
-      const next = i + 1 < SORT_MODES.length ? SORT_MODES[i + 1] : null;
-      inv.sortMode = next;
-      settings.stashSort = next;
-      saveSettings();
-      inv.page = 0;
-      inv.sel = null;
-      saveLobby();
-      toast(next === null ? '정렬 끔: 들어온 순서대로 둔다' : `${SORT_LABEL[next]} 순으로 정렬 · 새 물건도 계속 이 기준으로`, 'info');
+      inv.sortOpen = !inv.sortOpen;
       return;
     }
     case 'filter':
@@ -904,6 +1021,10 @@ function inventoryActive(): boolean {
 
 window.addEventListener('keydown', (e) => {
   if (isAsking() || isTyping() || isAdOpen()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
+  if (!e.repeat && closeCheckCard()) {
+    e.preventDefault();
+    return;
+  }
   if (isLobby() && newsUi.open) {
     if (e.code === 'Escape' || e.code === 'Backspace') newsUi.open = false;
     else if (e.code === 'ArrowDown' || e.code === 'PageDown') newsUi.scroll += e.code === 'PageDown' ? 300 : 60;
@@ -1279,6 +1400,7 @@ function onHomeDown(x: number, y: number): void {
     if (settings.difficulty !== hit.d) {
       settings.difficulty = hit.d;
       saveSettings();
+      tellPartyDifficulty();
       toast(difficultyNote(hit.d), hit.d === 'nightmare' ? 'gold' : 'info');
     }
     return;
@@ -1307,8 +1429,19 @@ function onHomeDown(x: number, y: number): void {
     return startPartyRun();
   }
   const meReady = pv.members.find((m) => m.me)?.ready === true;
-  void runSocial((a) => a.social.setReady(!meReady)).then((r) => {
-    if (r !== null) toast(meReady ? '준비를 풀었다' : '준비 완료: 방장이 입장하면 함께 들어간다', meReady ? 'info' : 'ok');
+  setGuestReady(!meReady);
+}
+
+/** 파티원 준비: 방장이 나이트메어를 골랐으면 먼저 입장비를 확인한다 */
+function setGuestReady(on: boolean): void {
+  const go = (): void => {
+    void runSocial((a) => a.social.setReady(on)).then((r) => {
+      if (r !== null) toast(on ? '준비 완료: 방장이 입장하면 함께 들어간다' : '준비를 풀었다', on ? 'ok' : 'info');
+    });
+  };
+  if (!on || partyDiff !== 'nightmare') return go();
+  void confirmNightmareFee(true).then((ok) => {
+    if (ok) go();
   });
 }
 
@@ -1419,6 +1552,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const y = e.clientY - canvasTop;
   const touch = e.pointerType !== 'mouse';
   pointerDown(x, y, !touch);
+  if (closeCheckCard()) return;
   // 채팅칸 밖을 누르면 키보드를 닫는다 (채팅 화면 안에서는 그대로 둔다)
   if (isTyping() && !(isLobby() && lobbyTab === 'social' && socialUi.view === 'chat')) (document.activeElement as HTMLElement | null)?.blur();
   if (isLobby()) {
@@ -1511,6 +1645,11 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (L.dpad !== null && inRect(L.dpad.area, x, y)) {
     pad = { id: e.pointerId, dir: dpadDir(L.dpad, x, y) };
+    return;
+  }
+  // PC 단축 막대의 나머지 칸(투척·열쇠)은 눌러도 이동하지 않는다
+  if (L.hotbar !== null && inRect(L.hotbar.box, x, y)) {
+    if (inRect(L.hotbar.throwable, x, y)) toast('투척은 전투 중에 쓴다 (2번 키)', 'info');
     return;
   }
   // 마우스(또는 패드가 없는 화면): 누른 방향으로 이동
@@ -1769,11 +1908,13 @@ function frame(now: number): void {
     guestFrame(now);
     if (guest?.stage === 'run') syncJudge();
   } else if (!isLobby() && !(duelCtx !== null && duelCtx.result !== null)) {
+    if (checkCard !== null && checkCard.paused) acc = 0;
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
     }
     syncJudge();
+    watchNewCheck(now);
   } else {
     acc = 0;
   }
@@ -1883,6 +2024,10 @@ function frame(now: number): void {
       pressed: pressedAction,
     });
     drawSlash(ctx, now);
+    if (checkCard !== null) {
+      if (now > checkCard.until) checkCard = null;
+      else drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now);
+    }
     if (state.phase === 'dead' && duelCtx === null) drawEndOverlay(ctx, cssW, cssH, state, undefined, runXp);
     else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
@@ -2724,7 +2869,8 @@ function onSocialDown(x: number, y: number): void {
       return;
     case 'ready': {
       const on = !(account !== null && social.party?.ready[account.uid] === true);
-      void runSocial((a) => a.social.setReady(on));
+      if (social.party !== null && account !== null && social.party.leader !== account.uid) setGuestReady(on);
+      else void runSocial((a) => a.social.setReady(on));
       return;
     }
     case 'invitePick':
@@ -2928,7 +3074,9 @@ function syncLink(): void {
   const amLeader = p?.leader === account?.uid;
   try {
     link = api.social.link({
-      onOpen: () => undefined,
+      onOpen: (uid) => {
+        if (amLeader) link?.send(uid, { t: 'diff', d: settings.difficulty } satisfies HostMsg);
+      },
       onClose: (uid) => (amLeader ? onGuestGone(uid) : guestAbort('방장과 연결이 끊겼다')),
       onMessage: (uid, m) => (amLeader ? onGuestMsg(uid, m as GuestMsg) : onHostMsg(m as HostMsg)),
     });
@@ -2936,6 +3084,16 @@ function syncLink(): void {
     link = null;
   }
 }
+
+/** 방장: 고른 난이도를 파티원에게 알린다 (나이트메어면 파티원도 준비할 때 입장비를 확인한다) */
+function tellPartyDifficulty(): void {
+  const p = social.party;
+  if (p === null || account === null || p.leader !== account.uid || link === null) return;
+  for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'diff', d: settings.difficulty } satisfies HostMsg);
+}
+
+/** 파티원: 방장이 고른 난이도 */
+let partyDiff: Difficulty = 'normal';
 
 function linkOpen(uid: string): boolean {
   return link?.isOpen(uid) === true;
@@ -2948,19 +3106,25 @@ function partyName(uid: string): string {
 // -- 방장 --
 
 /** 방장: 준비한 파티원에게 입장을 알리고, 받아 주면 함께 들어간다 */
-function startPartyRun(): void {
+function startPartyRun(paid = false): void {
   const p = social.party;
   if (!isLobby() || p === null || account === null || link === null) return startRun();
   if (host !== null) {
     toast('파티원을 기다리는 중…', 'info');
     return;
   }
+  if (settings.difficulty === 'nightmare' && !paid) {
+    void confirmNightmareFee(true).then((go) => {
+      if (go) startPartyRun(true);
+    });
+    return;
+  }
   const me = account.uid;
   const want = p.members.filter((u) => u !== me && p.ready[u] === true && linkOpen(u)).slice(0, PARTY_SIZE - 1);
-  if (want.length === 0) return startRun();
+  if (want.length === 0) return startRun(paid);
   const run = randId();
   host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), dirs: new Map(), watch: new Map() };
-  for (const u of want) link.send(u, { t: 'prep', run } satisfies HostMsg);
+  for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty } satisfies HostMsg);
   toast(`파티원 ${want.length}명을 기다리는 중…`, 'info');
 }
 
@@ -2976,11 +3140,11 @@ function pumpHostPrep(now: number): void {
     for (const [u] of joins) link?.send(u, { t: 'cancel', why: '방장이 입장하지 못했다' } satisfies HostMsg);
     if (isLobby()) {
       toast('함께 들어올 파티원이 없어 혼자 입장한다', 'info');
-      startRun();
+      startRun(true);
     }
     return;
   }
-  startRun();
+  startRun(true);
   if (isLobby()) {
     host = null;
     for (const [u] of joins) link?.send(u, { t: 'cancel', why: '방장이 입장하지 못했다' } satisfies HostMsg);
@@ -3169,7 +3333,10 @@ function onHostMsg(m: HostMsg): void {
   if (typeof m !== 'object' || m === null) return;
   switch (m.t) {
     case 'prep':
-      guestPrep(m.run);
+      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal');
+      return;
+    case 'diff':
+      partyDiff = m.d === 'nightmare' ? 'nightmare' : 'normal';
       return;
     case 'start':
       guestStart(m.run, m.v);
@@ -3298,7 +3465,7 @@ function drawWatch(now: number): void {
 }
 
 /** 방장이 입장한다: 지금 장비·가방을 챙겨 들어간다 (입장과 같다) */
-function guestPrep(run: string): void {
+function guestPrep(run: string, difficulty: Difficulty = 'normal'): void {
   const p = social.party;
   if (p === null || account === null || link === null) return;
   const no = (why: string): void => link?.send(p.leader, { t: 'nojoin', run, why } satisfies GuestMsg);
@@ -3306,6 +3473,11 @@ function guestPrep(run: string): void {
   if (p.ready[account.uid] !== true) return no('준비하지 않았다');
   if (maintenanceOn()) return no('점검 중이다');
   if (isAsking()) return no('다른 창을 보고 있다');
+  const fee = difficulty === 'nightmare' ? NIGHTMARE_FEE : 0;
+  if (profile.gold < fee) {
+    toast(`나이트메어 길잡이 비용 ${fee}골드가 모자라 함께 들어가지 못했다`, 'err');
+    return no(`길잡이 비용 ${fee}골드가 모자란다`);
+  }
   saveLobby();
   const preRun = profile;
   enterDungeon(state);
@@ -3328,6 +3500,10 @@ function guestPrep(run: string): void {
   };
   guest = { run, stage: 'joining', leader: p.leader, preRun, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastDir: null };
   profile = onEnter(profile, state);
+  if (fee > 0) {
+    profile = { ...profile, gold: profile.gold - fee };
+    toast(`길잡이에게 ${fee}골드를 냈다 · 방장과 나이트메어 던전으로`, 'gold');
+  }
   saveProfile(profile);
   invOpen = false;
   mapOpen = false;
@@ -3364,7 +3540,7 @@ function guestStart(run: string, v: ViewDelta): void {
   mapOpen = false;
   invOpen = false;
   inv = createInvUi();
-  inv.sortMode = settings.stashSort;
+  inv.sort = sortFromString(settings.stashSort);
   finalized = false;
   acc = 0;
   applySlotExtra();

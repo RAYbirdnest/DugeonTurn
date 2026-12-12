@@ -1,7 +1,7 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 2fdeddf (v0.21). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 20개 · 6864줄
+# neon-context-01-sim.txt · 코드 기준 커밋 59274da (v0.22). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 20개 · 6975줄
 
 
-===== FILE: src/sim/camp.ts (86줄) =====
+===== FILE: src/sim/camp.ts (96줄) =====
 // 은신처 보너스와 훈련 스킬 (모든 직업 공통, 타르코프식: 해당 행동을 할수록 경험치가 쌓여 레벨이 오른다).
 // 판 밖(프로필)에서 레벨을 계산해 CampBonus로 넣고, 판 안에서는 행동마다 trainXp를 쌓는다.
 import type { CampBonus, GameState, TrainKey } from './types';
@@ -16,24 +16,34 @@ export interface TrainDef {
   name: string;
   /** 어떻게 오르는지 */
   how: string;
-  /** 레벨당 효과 */
+  /** 무엇이 좋아지는지 (정확한 수치는 화면에 보이지 않는다) */
   per: string;
 }
 
 export const TRAIN_INFO: Record<TrainKey, TrainDef> = {
-  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '레벨마다 최대 스테미너 +2% · 회복 +3%' },
-  strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '레벨마다 주는 피해 +1%' },
-  vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '레벨마다 최대 체력 +1%' },
-  reflex: { name: '반사 신경', how: '스킬체크를 Perfect·Good으로 막을 때마다', per: '레벨마다 판정 창 +2ms' },
-  search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '레벨마다 상자에서 1개 더 나올 확률 +3%' },
-  firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '레벨마다 물약 회복량 +4%' },
+  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '최대 스테미너와 스테미너 회복이 늘어난다' },
+  strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '주는 피해가 늘어난다' },
+  vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '최대 체력이 늘어난다' },
+  reflex: { name: '반사 신경', how: '판정을 Perfect·Good으로 막을 때마다', per: '판정 타이밍이 조금씩 너그러워진다' },
+  search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '상자에서 물건이 하나 더 나올 확률이 오른다' },
+  firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '물약 회복량이 늘어난다' },
 };
 
-export const TRAIN_MAX_LEVEL = 10;
+export const TRAIN_MAX_LEVEL = 30;
 
-/** 레벨 lv → lv+1에 필요한 경험치 */
+/** 레벨 lv → lv+1에 필요한 경험치 (30레벨까지 합계 9900) */
 export function trainToNext(lv: number): number {
-  return 60 + 40 * lv;
+  return 40 + 20 * lv;
+}
+
+/**
+ * 훈련 스킬 효과 [수치는 화면에 보이지 않는다]: 29레벨까지는 최대치(base)의 lv/30만큼 늘고,
+ * 30레벨(최고)에 닿으면 base의 120%로 한 번 더 커진다.
+ * base(=예전 10레벨 최대치): 스테미너 20% · 스테미너 회복 30% · 피해 10% · 체력 10% · 판정 20ms · 상자 30% · 물약 40%
+ */
+function trainValue(base: number, lv: number): number {
+  if (lv >= TRAIN_MAX_LEVEL) return Math.floor((base * 12) / 10);
+  return Math.floor((base * lv) / TRAIN_MAX_LEVEL);
 }
 
 /** 누적 경험치 → 레벨 · 이번 레벨 진행 · 필요량 */
@@ -50,13 +60,13 @@ export function trainLevel(xp: number): { level: number; into: number; need: num
 /** 훈련 스킬 레벨들을 보너스로 바꾼다 */
 export function trainBonus(levels: Partial<Record<TrainKey, number>>, into: CampBonus): CampBonus {
   const lv = (k: TrainKey): number => Math.min(TRAIN_MAX_LEVEL, levels[k] ?? 0);
-  into.staminaMaxPct += lv('endurance') * 2;
-  into.staminaRegenPct += lv('endurance') * 3;
-  into.powerPct += lv('strength');
-  into.hpPct += lv('vitality');
-  into.judgeMs += lv('reflex') * 2;
-  into.lootPct += lv('search') * 3;
-  into.potionPct += lv('firstAid') * 4;
+  into.staminaMaxPct += trainValue(20, lv('endurance'));
+  into.staminaRegenPct += trainValue(30, lv('endurance'));
+  into.powerPct += trainValue(10, lv('strength'));
+  into.hpPct += trainValue(10, lv('vitality'));
+  into.judgeMs += trainValue(20, lv('reflex'));
+  into.lootPct += trainValue(30, lv('search'));
+  into.potionPct += trainValue(40, lv('firstAid'));
   return into;
 }
 
@@ -77,21 +87,21 @@ export function cleanCamp(raw: unknown): CampBonus {
     const v = r[k];
     if (typeof v === 'number' && Number.isFinite(v)) c[k] = Math.max(0, Math.min(max, Math.floor(v)));
   };
-  n('hpPct', 19);
-  n('staminaMaxPct', 20);
-  n('staminaRegenPct', 45);
-  n('powerPct', 10);
-  n('judgeMs', 20);
-  n('lootPct', 30);
-  n('potionPct', 40);
+  n('hpPct', 21);
+  n('staminaMaxPct', 24);
+  n('staminaRegenPct', 51);
+  n('powerPct', 12);
+  n('judgeMs', 24);
+  n('lootPct', 36);
+  n('potionPct', 48);
   n('trainXpPct', 30);
   return c;
 }
 
 
-===== FILE: src/sim/combat.ts (1035줄) =====
+===== FILE: src/sim/combat.ts (1040줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
-// 거리·사거리 + 스킬체크(받아치기) + 반격·체간·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
+// 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
 import {
   BACKSTEP_CD_TICKS,
@@ -121,6 +131,8 @@ import {
   CLASS_SKILL_LEVELS,
   CLASSES,
   skillCoef,
+  skillCoefParts,
+  DMG_COLOR,
   DEBUFF_LABEL,
   GRADE_LABEL,
   POISON_MAX_STACKS,
@@ -168,6 +180,8 @@ export interface ActionInfo {
   ok: boolean;
   /** 못 쓰는 이유나 덧붙일 말 */
   note: string;
+  /** 덧붙일 말의 색 (물리 붉은색 · 마법 파란색 · 회복 초록) */
+  color?: string;
 }
 
 /** 행동 게이지가 가득 차서 행동을 기다리는 중인지 */
@@ -192,7 +206,8 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     if (outOfRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
     // 버튼에는 계수와 예상 피해를 보인다 (예: 240% · 48)
     const est = s.noHit === true ? '' : ` · ${skillDamage(h, id)}`;
-    return { label: s.name, ok: true, note: `${skillCoef(id)}${est}` };
+    const parts = skillCoefParts(id);
+    return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
   };
   const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
   const classSkill2: ActionInfo =
@@ -200,7 +215,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const basic: ActionInfo =
     d > w.maxRange
       ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
-      : { label: '기본 공격', ok: true, note: d < w.minRange ? '너무 가까움: 피해 절반' : `100% · ${basicDamage(h)}` };
+      : { label: '기본 공격', ok: true, note: d < w.minRange ? '너무 가까움: 피해 절반' : `물리 100% · ${basicDamage(h)}`, color: DMG_COLOR.phys };
   const move: ActionInfo = w.ranged
     ? h.backstepCd > 0
       ? { label: '물러나기', ok: false, note: `${((h.backstepCd * TICK_MS) / 1000).toFixed(1)}초` }
@@ -621,7 +636,7 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill:
   if ((s.executeBonusPct ?? 0) > 0 && first.hp * 2 <= first.maxHp) extra += s.executeBonusPct ?? 0;
   const targets = enc.followerIds.map((fid) => state.monsters[fid]).filter((m) => m.alive);
   const hits = Math.max(1, s.hits ?? 1);
-  // 퍽 '분쇄': 체간이 절반 이하인 상대는 기술을 맞기 전에 그로기
+  // 퍽 '분쇄': 무력화 게이지가 절반 이하인 상대는 기술을 맞기 전에 그로기
   if ((h.mods?.shatter ?? 0) > 0 && first.groggy === 0 && first.poise * 2 <= first.maxPoise) makeGroggy(state, enc, first, '분쇄');
   // 퍽 '암살': 그로기 상대에게 쓴 직업 스킬은 체력이 낮으면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
   const assassin = h.mods?.assassinatePct ?? 0;
@@ -949,7 +964,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   if (counter) {
     const parry = c.type === 'parry';
     const power = pct(parry ? 150 : 80, 100 + h.gear.counterPct);
-    // 퍽 '철벽 응수': 받아치기 반격의 체간 피해 2배
+    // 퍽 '철벽 응수': 받아치기 반격의 무력화 피해 2배
     const poiseMult = parry && (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100;
     heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, power, parry ? 35 : 20, parry ? '받아치기 반격' : '반격', { poiseMult });
     // 퍽 '연속 응수': 반격하면 행동 게이지가 찬다
@@ -1301,7 +1316,7 @@ export const ESCAPE_XP_BONUS_PCT = 20;
 export const DEATH_XP_PCT = 50;
 
 
-===== FILE: src/sim/data.ts (762줄) =====
+===== FILE: src/sim/data.ts (787줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -1482,6 +1497,8 @@ export interface HeroSkillDef {
   gaugeRefundPct?: number;
   /** 다음 공격이 치명타 */
   nextCrit?: boolean;
+  /** 피해 종류 (생략하면 물리) */
+  dmgType?: DmgType;
   /** 상대 체력이 50% 이하면 피해 +% */
   executeBonusPct?: number;
 }
@@ -1516,33 +1533,33 @@ export const SKILL_IDS: readonly SkillId[] = [
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
-  crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '200% · 약화(상대 피해 -25%) 5초', debuff: db('weaken', 5) },
-  backstepShot: { name: '백스텝 사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 5, distanceDelta: 1, pierceFollowersPct: 0 },
-  cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) },
-  shieldBash: { name: '방패 밀치기', cd: 80, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) },
-  piercingShot: { name: '관통 사격', cd: 70, minRange: 2, maxRange: 3, powerPct: 160, poise: 10, distanceDelta: 0, pierceFollowersPct: 50 },
-  doubleSlash: { name: '연속 베기', cd: 60, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 },
-  savageStrike: { name: '야만의 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '240% · 체간 큰 피해 · 출혈', debuff: db('bleed', 5, 4) },
-  whirlwind: { name: '회전 베기', cd: 80, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '선두 130% + 후위 모두 60% · 출혈', debuff: db('bleed', 4, 3) },
-  skullCrack: { name: '두개골 깨기', cd: 70, minRange: 1, maxRange: 1, powerPct: 110, poise: 60, distanceDelta: 0, pierceFollowersPct: 0, desc: '체간을 크게 깎는다 · 둔화', debuff: db('slow', 4) },
-  shadowStab: { name: '그림자 찌르기', cd: 70, minRange: 1, maxRange: 1, powerPct: 180, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 180% · 독 2중첩', debuff: { ...db('poison', 6, 2), stacks: 2 } },
-  flurry: { name: '연속 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 70, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '70%씩 3번' },
-  overhead: { name: '내려찍기', cd: 110, minRange: 1, maxRange: 1, powerPct: 210, poise: 70, distanceDelta: 0, pierceFollowersPct: 0, desc: '느리지만 체간 파괴력이 크다' },
-  lunge: { name: '찌르고 빠지기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 150% · 출혈', debuff: db('bleed', 4, 3) },
-  venomStab: { name: '독 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 110, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, desc: '110% · 독 3중첩', debuff: { ...db('poison', 6, 2), stacks: 3 } },
+  crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '묵직하게 내리쳐 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', debuff: db('weaken', 5) },
+  backstepShot: { name: '백스텝 사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 5, distanceDelta: 1, pierceFollowersPct: 0 , desc: '쏘고 나서 한 걸음 물러난다 (거리 +1)' },
+  cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) , desc: '크게 베어 4초 동안 출혈을 남긴다' },
+  shieldBash: { name: '방패 밀치기', cd: 80, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) , desc: '방패로 밀쳐 거리를 1 벌리고, 4초 동안 둔화시킨다 (둔화: 상대 행동이 느려짐)' },
+  piercingShot: { name: '관통 사격', cd: 70, minRange: 2, maxRange: 3, powerPct: 160, poise: 10, distanceDelta: 0, pierceFollowersPct: 50 , desc: '선두를 꿰뚫어 바로 뒤 상대에게도 50% 피해를 준다' },
+  doubleSlash: { name: '연속 베기', cd: 60, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 , desc: '재빠른 일격. 쿨타임이 짧다' },
+  savageStrike: { name: '야만의 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '온 힘으로 내려쳐 무력화 피해가 크고, 출혈을 남긴다', debuff: db('bleed', 5, 4) },
+  whirlwind: { name: '회전 베기', cd: 80, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '몸을 돌려 베어 후위 모두에게도 60% 피해를 주고, 출혈을 남긴다', debuff: db('bleed', 4, 3) },
+  skullCrack: { name: '두개골 깨기', cd: 70, minRange: 1, maxRange: 1, powerPct: 110, poise: 60, distanceDelta: 0, pierceFollowersPct: 0, desc: '머리를 노려 무력화 피해가 매우 크고, 4초 동안 둔화시킨다', debuff: db('slow', 4) },
+  shadowStab: { name: '그림자 찌르기', cd: 70, minRange: 1, maxRange: 1, powerPct: 180, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 찌르기. 독을 2번 쌓는다', debuff: { ...db('poison', 6, 2), stacks: 2 } },
+  flurry: { name: '연속 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 70, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '3번 연속으로 찌른다' },
+  overhead: { name: '내려찍기', cd: 110, minRange: 1, maxRange: 1, powerPct: 210, poise: 70, distanceDelta: 0, pierceFollowersPct: 0, desc: '크게 내려찍어 무력화 피해가 매우 크다' },
+  lunge: { name: '찌르고 빠지기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 찌르기. 출혈을 남긴다', debuff: db('bleed', 4, 3) },
+  venomStab: { name: '독 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 110, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, desc: '찔러서 독을 3번 쌓는다', debuff: { ...db('poison', 6, 2), stacks: 3 } },
   // ---- 0.18 직업 스킬 ----
-  shieldCharge: { name: '방패 돌진', cd: 90, minRange: 1, maxRange: 2, powerPct: 120, poise: 25, distanceDelta: -1, pierceFollowersPct: 0, interrupt: true, desc: '거리 2에서도 돌진 · 상대 시전을 끊는다' },
-  rally: { name: '전투 의지', cd: 160, minRange: 1, maxRange: 3, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, healPct: 15, desc: '80%로 치고 최대 체력 15% 회복' },
-  sweep: { name: '휩쓸기', cd: 110, minRange: 1, maxRange: 1, powerPct: 110, poise: 15, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, desc: '선두 110% + 후위 모두 80%' },
-  judgment: { name: '심판의 일격', cd: 180, minRange: 1, maxRange: 1, powerPct: 300, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 300% · 체간 큰 피해' },
-  leapSmash: { name: '도약 내려찍기', cd: 100, minRange: 1, maxRange: 3, powerPct: 160, poise: 30, distanceDelta: -2, pierceFollowersPct: 0, desc: '거리 3에서도 뛰어들어 160% · 거리 1로 붙는다' },
-  bloodRoar: { name: '피의 포효', cd: 170, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 20, debuff: db('weaken', 6), desc: '최대 체력 20% 회복 · 선두 약화 6초' },
-  frenzyBlows: { name: '광란의 연타', cd: 120, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, desc: '60%씩 4번' },
-  decapitate: { name: '처단', cd: 180, minRange: 1, maxRange: 1, powerPct: 280, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, executeBonusPct: 50, desc: '280% · 상대 체력 50% 이하면 피해 +50%' },
-  poisonDart: { name: '독침 투척', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, debuff: { ...db('poison', 7, 2), stacks: 3 }, desc: '거리 3까지 · 90% · 독 3중첩' },
-  vanish: { name: '그림자 숨기', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '다음 공격 치명타 · 행동 게이지 60% 돌려받음' },
-  throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '130% · 시전을 끊고 출혈' },
-  deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막히지 않는 55%씩 5번' },
+  shieldCharge: { name: '방패 돌진', cd: 90, minRange: 1, maxRange: 2, powerPct: 120, poise: 25, distanceDelta: -1, pierceFollowersPct: 0, interrupt: true, desc: '거리 2에서도 돌진해 붙고, 상대가 준비하던 기술을 끊는다' },
+  rally: { name: '전투 의지', cd: 160, minRange: 1, maxRange: 3, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, healPct: 15, desc: '치면서 최대 체력의 15%를 회복한다' },
+  sweep: { name: '휩쓸기', cd: 110, minRange: 1, maxRange: 1, powerPct: 110, poise: 15, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, desc: '선두를 치고 후위 모두에게도 80% 피해를 준다' },
+  judgment: { name: '심판의 일격', cd: 180, minRange: 1, maxRange: 1, powerPct: 300, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 강력한 일격. 무력화 피해가 크다' },
+  leapSmash: { name: '도약 내려찍기', cd: 100, minRange: 1, maxRange: 3, powerPct: 160, poise: 30, distanceDelta: -2, pierceFollowersPct: 0, desc: '거리 3에서도 뛰어들어 내려찍고 바로 붙는다 (거리 1)' },
+  bloodRoar: { name: '피의 포효', cd: 170, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 20, debuff: db('weaken', 6), desc: '공격하지 않고 포효한다. 최대 체력의 20%를 회복하고 선두를 6초 동안 약화시킨다' },
+  frenzyBlows: { name: '광란의 연타', cd: 120, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, desc: '4번 연달아 휘두른다' },
+  decapitate: { name: '처단', cd: 180, minRange: 1, maxRange: 1, powerPct: 280, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, executeBonusPct: 50, desc: '상대 체력이 절반 이하면 피해가 50% 더 들어간다' },
+  poisonDart: { name: '독침 투척', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, debuff: { ...db('poison', 7, 2), stacks: 3 }, desc: '거리 3까지 닿는 독침. 독을 3번 쌓는다' },
+  vanish: { name: '그림자 숨기', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '공격하지 않고 그림자에 숨는다. 다음 공격이 치명타가 되고 행동 게이지 60%를 바로 돌려받는다' },
+  throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '목을 그어 상대가 준비하던 기술을 끊고 출혈을 남긴다' },
+  deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막을 수 없는 찌르기를 5번 퍼붓는다' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -1555,14 +1572,33 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
 
-/** 스킬 계수 한 줄: 240% · 70%×3 · 회복 20% */
-export function skillCoef(id: SkillId): string {
+/** 피해 종류: 물리(붉은색) · 마법(파란색) */
+export type DmgType = 'phys' | 'magic';
+export const DMG_LABEL: Record<DmgType, string> = { phys: '물리', magic: '마법' };
+export const DMG_COLOR: Record<DmgType, string> = { phys: '#ff7f6e', magic: '#72b8ff' };
+export const HEAL_COLOR = '#8fe08a';
+export const BUFF_COLOR = '#e8c46a';
+
+export function skillDmgType(id: SkillId): DmgType {
+  return SKILLS[id].dmgType ?? 'phys';
+}
+
+/** 계수 조각 (색칠해서 보여 줄 때): 물리 240% · 물리 70%×3 · 회복 20% */
+export function skillCoefParts(id: SkillId): { text: string; color: string }[] {
   const s = SKILLS[id];
-  const parts: string[] = [];
-  if (s.noHit !== true) parts.push(`${s.powerPct}%${(s.hits ?? 1) > 1 ? `×${s.hits}` : ''}`);
-  if (s.healPct !== undefined) parts.push(`회복 ${s.healPct}%`);
-  if (s.noHit === true && s.nextCrit === true) parts.push('다음 치명타');
-  return parts.join(' · ');
+  const parts: { text: string; color: string }[] = [];
+  const t = skillDmgType(id);
+  if (s.noHit !== true) parts.push({ text: `${DMG_LABEL[t]} ${s.powerPct}%${(s.hits ?? 1) > 1 ? `×${s.hits}` : ''}`, color: DMG_COLOR[t] });
+  if (s.healPct !== undefined) parts.push({ text: `회복 ${s.healPct}%`, color: HEAL_COLOR });
+  if (s.noHit === true && s.nextCrit === true) parts.push({ text: '다음 공격 치명타', color: BUFF_COLOR });
+  return parts;
+}
+
+/** 스킬 계수 한 줄: 물리 240% · 물리 70%×3 · 회복 20% */
+export function skillCoef(id: SkillId): string {
+  return skillCoefParts(id)
+    .map((p) => p.text)
+    .join(' · ');
 }
 
 // ---- 직업 ------------------------------------------------------------------
@@ -1596,8 +1632,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '전사',
     short: '전',
     color: '#d9534f',
-    trait: '판금 착용 가능 · 방패를 들면 받는 피해 -15%',
-    stats: { agi: 12, det: 10, dex: 10, str: 22, int: 5, vit: 24, wil: 10 },
+    trait: '모든 스탯이 고른 기준 직업 · 판금 착용 가능 · 방패를 들면 받는 피해 -15%',
+    // 기준 직업: 모든 스탯 15 (스탯 커브의 기준점. 15보다 낮으면 그만큼 손해)
+    stats: { agi: 15, det: 15, dex: 15, str: 15, int: 15, vit: 15, wil: 15 },
     classSkill: 'crushingBlow',
     evadePct: 0,
     supplies: { potion: 3, axe: 3 },
@@ -1608,8 +1645,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '바바리안',
     short: '바',
     color: '#d0743a',
-    trait: '체력이 가장 많음 · 도끼의 한 방 · 판금 착용 가능',
-    stats: { agi: 10, det: 9, dex: 8, str: 28, int: 4, vit: 28, wil: 12 },
+    trait: '힘과 체력이 높고 몸이 무겁다 · 도끼의 한 방 · 판금 착용 가능',
+    // 힘·활력·의지가 높고 민첩·탐지력·재주·지능이 낮다 (합 105, 전사와 같음)
+    stats: { agi: 12, det: 13, dex: 12, str: 21, int: 10, vit: 20, wil: 17 },
     classSkill: 'savageStrike',
     evadePct: 0,
     supplies: { potion: 3, axe: 2 },
@@ -1620,8 +1658,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '도적',
     short: '도',
     color: '#9a7ae0',
-    trait: '회피 15% · 빠른 몸놀림 · 천·가죽만 착용',
-    stats: { agi: 28, det: 22, dex: 24, str: 12, int: 8, vit: 13, wil: 8 },
+    trait: '빠르고 날렵하지만 힘과 체력이 낮다 · 회피 15% · 천·가죽만 착용',
+    // 민첩·탐지력·재주가 높고 힘·활력이 낮다 (합 105)
+    stats: { agi: 21, det: 19, dex: 20, str: 11, int: 13, vit: 11, wil: 10 },
     classSkill: 'shadowStab',
     evadePct: 15,
     supplies: { potion: 3, star: 3 },
@@ -1633,7 +1672,8 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     short: '레',
     color: '#4fae6f',
     trait: '원거리 선공권 · 회피 12% · 빠른 이동',
-    stats: { agi: 24, det: 30, dex: 20, str: 12, int: 8, vit: 12, wil: 10 },
+    // (임시 제외) 탐지력·민첩이 높고 힘·활력이 낮다 (합 105)
+    stats: { agi: 19, det: 21, dex: 18, str: 12, int: 13, vit: 12, wil: 10 },
     classSkill: 'backstepShot',
     evadePct: 12,
     supplies: { potion: 3 },
@@ -1743,7 +1783,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 20,
     difficulty: 20,
     supportDamage: 5,
-    traits: ['원거리', '방어 숙련 높음'],
+    traits: ['원거리', '공격을 잘 막음'],
     skills: [sk('화살 비', 'swipe', 16, 15, 100, 1, 3), sk('조준 사격', 'parry', 20, 20, 130, 2, 3, 1, db('bleed', 4, 2))],
     xp: 10,
   },
@@ -1761,7 +1801,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 15,
     difficulty: 30,
     supportDamage: 6,
-    traits: ['느림', '체간 높음'],
+    traits: ['느림', '무력화 어려움'],
     skills: [sk('내려찍기', 'parry', 18, 24, 100), sk('물어뜯기', 'swap', 12, 15, 80, 1, 1, 1, db('poison', 6, 2))],
     xp: 14,
   },
@@ -1815,7 +1855,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 30,
     difficulty: 25,
     supportDamage: 5,
-    traits: ['방패', '방어 숙련 높음'],
+    traits: ['방패', '공격을 잘 막음'],
     skills: [sk('방패 강타', 'parry', 18, 18, 100), sk('연속 베기', 'multi', 16, 17, 120, 1, 1, 3)],
     xp: 12,
   },
@@ -1869,7 +1909,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 25,
     difficulty: 40,
     supportDamage: 6,
-    traits: ['빠름', '읽기 어려움'],
+    traits: ['빠름', '공격 타이밍이 불규칙'],
     skills: [sk('영혼 할퀴기', 'multi', 14, 18, 100, 1, 1, 4), sk('비명', 'swipe', 12, 16, 90, 1, 2, 1, db('slow', 4)), sk('그림자 찌르기', 'swap', 10, 20, 110)],
     xp: 15,
   },
@@ -1887,7 +1927,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 0,
     difficulty: 10,
     supportDamage: 4,
-    traits: ['아주 느림', '체간 매우 높음'],
+    traits: ['아주 느림', '무력화 매우 어려움'],
     skills: [sk('산성 분출', 'swipe', 18, 16, 100, 1, 1, 1, db('poison', 6, 2)), sk('덮치기', 'parry', 20, 20, 120)],
     xp: 10,
   },
@@ -1905,7 +1945,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 15,
     difficulty: 35,
     supportDamage: 6,
-    traits: ['보물상자로 위장', '처치하면 상자 내용물'],
+    traits: ['보물상자로 위장', '처치하면 상자 내용물을 준다'],
     skills: [sk('집어삼키기', 'parry', 18, 26, 100), sk('혀 채찍', 'swipe', 12, 18, 80, 1, 1, 1, db('slow', 4)), sk('이빨 연타', 'multi', 16, 22, 120, 1, 1, 3)],
     xp: 30,
   },
@@ -1924,7 +1964,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 45,
     supportDamage: 8,
     boss: true,
-    traits: ['보스', '방어 숙련 높음', '처치 시 레어 이상 3개'],
+    traits: ['보스', '공격을 잘 막음', '처치 시 레어 이상 3개'],
     skills: [sk('왕의 일격', 'parry', 22, 34, 110), sk('뼈 폭풍', 'swipe', 16, 26, 100, 1, 2, 1, db('bleed', 5, 4)), sk('연속 찌르기', 'multi', 18, 28, 120, 1, 1, 4), sk('방패 밀치기', 'swap', 12, 20, 90, 1, 1, 1, db('weaken', 5))],
     xp: 150,
   },
@@ -1943,7 +1983,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 35,
     supportDamage: 9,
     boss: true,
-    traits: ['보스', '느림', '체간 매우 높음', '처치 시 레어 이상 3개'],
+    traits: ['보스', '느림', '무력화 매우 어려움', '처치 시 레어 이상 3개'],
     skills: [sk('대지 강타', 'parry', 26, 40, 130, 1, 1, 1, db('slow', 5)), sk('휩쓸기', 'swipe', 18, 28, 100), sk('짓뭉개기', 'swap', 14, 24, 100)],
     xp: 150,
   },
@@ -1981,7 +2021,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 35,
     supportDamage: 7,
     named: { baseId: 'boneNecklace', title: '모르그의 이빨 목걸이', unique: { key: 'counter', value: 45 } },
-    traits: ['네임드', '체간 높음', '처치 시 고유 유니크'],
+    traits: ['네임드', '무력화 어려움', '처치 시 고유 유니크'],
     skills: [sk('내려찍기', 'parry', 18, 32, 100), sk('물어뜯기', 'swap', 12, 22, 80), sk('광란', 'multi', 18, 30, 130, 1, 1, 4, db('bleed', 5, 4))],
     xp: 120,
   },
@@ -2000,7 +2040,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 50,
     supportDamage: 7,
     named: { baseId: 'travelCloak', title: '에델의 수의', unique: { key: 'retreat', value: 25 } },
-    traits: ['네임드', '빠름', '읽기 매우 어려움', '처치 시 고유 유니크'],
+    traits: ['네임드', '빠름', '공격 타이밍이 매우 불규칙', '처치 시 고유 유니크'],
     skills: [sk('영혼 할퀴기', 'multi', 14, 22, 100, 1, 1, 5), sk('통곡', 'swipe', 12, 22, 90, 1, 2, 1, db('weaken', 6)), sk('그림자 찌르기', 'swap', 10, 24, 100)],
     xp: 120,
   },
@@ -2197,16 +2237,16 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (816줄) =====
+===== FILE: src/sim/inventory.ts (878줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
-import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, RARITIES, rollChestItems, stackCount } from './items';
+import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
-import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster } from './types';
+import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster, OptionKey } from './types';
 import { clamp } from './util';
 
 export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck', 'bag'];
@@ -2501,26 +2541,83 @@ function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntr
 
 // ---- 정렬 (창고) -------------------------------------------------------------
 
-export type SortMode = 'kind' | 'rarity' | 'value';
-export const SORT_MODES: readonly SortMode[] = ['kind', 'rarity', 'value'];
-export const SORT_LABEL: Record<SortMode, string> = { kind: '종류', rarity: '등급', value: '가치' };
+/** 창고 정렬 기준. 여러 개를 켤 수 있고 켠 순서대로 먼저 적용한다. stat은 고른 추가 스탯이 높은 순 */
+export type SortKey = 'rarity' | 'kind' | 'value' | 'stat';
+export interface SortSpec {
+  keys: SortKey[];
+  /** 추가 스탯 정렬에 쓸 옵션 (keys에 'stat'이 있을 때) */
+  stat: OptionKey | null;
+}
+export const SORT_KEYS: readonly Exclude<SortKey, 'stat'>[] = ['rarity', 'kind', 'value'];
+export const SORT_LABEL: Record<SortKey, string> = { rarity: '등급별', kind: '무기별', value: '가치순', stat: '추가 스탯' };
+/** 정렬 창에 보이는 추가 스탯 */
+export const SORT_STATS: readonly OptionKey[] = ['str', 'agi', 'dex', 'vit', 'wil', 'int', 'det', 'all', 'power', 'hp', 'reduce', 'atkSpd', 'crit', 'evade'];
+export function sortStatLabel(k: OptionKey): string {
+  return OPTION_NAME[k] ?? k;
+}
+export function emptySort(): SortSpec {
+  return { keys: [], stat: null };
+}
+export function sortActive(spec: SortSpec): boolean {
+  return spec.keys.length > 0;
+}
+/** 정렬 기준 한 줄: 등급 → 힘 */
+export function sortSummary(spec: SortSpec): string {
+  return spec.keys.map((k) => (k === 'stat' && spec.stat !== null ? sortStatLabel(spec.stat) : SORT_LABEL[k])).join(' → ');
+}
+/** 저장용 글자 ↔ 정렬 기준 (예전 저장본의 'kind'·'rarity'·'value'도 읽는다) */
+export function sortToString(spec: SortSpec): string {
+  return `${spec.keys.join(',')}|${spec.stat ?? ''}`;
+}
+export function sortFromString(v: unknown): SortSpec {
+  if (typeof v !== 'string') return emptySort();
+  const [ks, st] = v.split('|');
+  const keys = (ks ?? '').split(',').filter((k): k is SortKey => k === 'rarity' || k === 'kind' || k === 'value' || k === 'stat');
+  const stat = SORT_STATS.includes(st as OptionKey) ? (st as OptionKey) : null;
+  return { keys: [...new Set(keys)].filter((k) => k !== 'stat' || stat !== null), stat };
+}
+
+/** 창고에 둘 수 있는 물건 수 (겹친 더미는 1개). 탈출 전리품은 넘쳐도 들어오고, 넘친 동안은 다른 방법으로 넣을 수 없다 */
+export const STASH_MAX = 100;
+
+/** 창고가 이 물건을 더 받을 수 있는지 (이미 있는 더미에 모두 겹치면 자리를 쓰지 않는다) */
+export function stashHasRoom(c: Container, item: Item): boolean {
+  if (c.items.length < STASH_MAX) return true;
+  if (!isConsumable(item)) return false;
+  const max = itemBase(item).stack;
+  const free = c.items.filter((it) => canStack(it, item)).reduce((a, it) => a + Math.max(0, max - stackCount(it)), 0);
+  return free >= stackCount(item);
+}
+
+/** 이 물건이 가진 추가 스탯 값 (기본 스탯은 '모든 스탯' 옵션도 더한다) */
+function statValue(it: Item, k: OptionKey): number {
+  const base = k === 'str' || k === 'agi' || k === 'dex' || k === 'vit' || k === 'wil' || k === 'int' || k === 'det';
+  let v = 0;
+  for (const o of [...it.options, ...(it.unique !== null ? [it.unique] : [])]) {
+    if (o.key === k || (base && o.key === 'all')) v += o.value;
+  }
+  return v;
+}
 
 /** 종류 순서: 무기 → 방어구(머리~망토) → 장신구 → 소모품 → 보물 */
 const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'material', 'valuable'];
 
-/** 창고 목록을 정렬한 새 배열. 같으면 등급 높은 것·비싼 것·이름 순 */
-export function sortItems(items: readonly Item[], mode: SortMode): Item[] {
+/** 창고 목록을 정렬한 새 배열. 켠 기준 순서대로, 같으면 이름(같은 무기끼리 모임) · 등급 · 가치 순 */
+export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
+  if (!sortActive(spec)) return [...items];
   const kind = (it: Item): number => KIND_ORDER.indexOf(itemBase(it).slot);
   const rar = (it: Item): number => -RARITIES.indexOf(it.rarity);
   const val = (it: Item): number => -itemValue(it);
+  const stat = (it: Item): number => (spec.stat === null ? 0 : -statValue(it, spec.stat));
   const name = (a: Item, b: Item): number => itemBase(a).name.localeCompare(itemBase(b).name, 'ko');
-  const keys: ((it: Item) => number)[] = mode === 'kind' ? [kind, rar, val] : mode === 'rarity' ? [rar, kind, val] : [val, rar, kind];
+  const by: Record<SortKey, (it: Item) => number> = { rarity: rar, kind, value: val, stat };
+  const keys = spec.keys.map((k) => by[k]);
   return [...items].sort((a, b) => {
     for (const k of keys) {
       const d = k(a) - k(b);
       if (d !== 0) return d;
     }
-    return name(a, b) || a.id - b.id;
+    return name(a, b) || rar(a) - rar(b) || val(a) - val(b) || a.id - b.id;
   });
 }
 
@@ -2938,6 +3035,11 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       if (src === null || src.from === 'container') return true;
       if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, true);
+      const here = accessibleContainer(state);
+      if (state.phase === 'lobby' && here !== undefined && here.kind === 'stash' && !stashHasRoom(here, src.item)) {
+        log(state, 'warn', `창고가 가득 찼다 (${here.items.length}/${STASH_MAX}) · 팔거나 정리한 뒤에 넣을 수 있다`);
+        return true;
+      }
       removeFromSource(state, src);
       dropToGround(state, src.item);
       log(state, 'inventory', `${state.phase === 'lobby' ? '창고에 넣었다' : '버렸다'}: ${itemTitle(src.item)}`);
@@ -3174,16 +3276,16 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   oldMap: valuable('낡은 보물 지도', '보물지도', 2, 1, 30),
   dragonScale: valuable('용의 비늘', '용비늘', 2, 2, 140),
   jeweledCrown: valuable('보석 왕관', '왕관', 2, 2, 160),
-  potion: consumable('회복 물약', '물약', 10, '체력 35% 회복 · 탐험·전투 중 사용 (1번 키)'),
-  axe: consumable('작은 손도끼', '손도끼', 6, '던져서 피해 12 · 전사·바바리안 사용 (2번 키)', ['warrior', 'barbarian']),
-  star: consumable('투척 표창', '표창', 6, '던져서 피해 9 · 체간 피해 큼 · 도적만 사용 (2번 키)', ['rogue']),
+  potion: consumable('회복 물약', '물약', 10, '최대 체력의 35%를 회복하고 출혈·독을 멈춘다 · 탐험·전투 중 사용 (1번 키)'),
+  axe: consumable('작은 손도끼', '손도끼', 6, '던져서 물리 피해 12 · 전사·바바리안만 쓸 수 있다 (2번 키)', ['warrior', 'barbarian']),
+  star: consumable('투척 표창', '표창', 6, '던져서 물리 피해 9 · 무력화 피해가 크다 · 도적만 쓸 수 있다 (2번 키)', ['rogue']),
   ironScrap: material('철 조각', '철조각', 5, '은신처 시설 재료 (침상·지도 탁자·훈련장) · 제작·강화는 다음 업데이트'),
   toughLeather: material('질긴 가죽', '가죽', 5, '은신처 시설 재료 (침상·약초밭·훈련장) · 제작·강화는 다음 업데이트'),
   arcaneDust: material('마력 가루', '마력가루', 8, '은신처 시설 재료 (약초밭·지도 탁자) · 제작·강화는 다음 업데이트'),
-  key: consumable('녹슨 열쇠', '열쇠', 60, '잠긴 방의 문으로 걸어가면 열린다 (1개 소모) · 드물게 엘리트·네임드·보스·상자에서'),
+  key: consumable('녹슨 열쇠', '열쇠', 60, '가방에 넣고 잠긴 방의 문으로 걸어가면 문이 열린다 (1개 소모) · 엘리트·네임드·보스·상자에서 드물게 나온다'),
 };
 
-/** 던지는 소모품의 피해와 체간 피해 */
+/** 던지는 소모품의 피해와 무력화 피해 */
 export const THROW_STATS: Readonly<Partial<Record<string, { damage: number; poise: number }>>> = {
   axe: { damage: 12, poise: 10 },
   star: { damage: 9, poise: 18 },
@@ -3226,7 +3328,7 @@ function optionPool(slot: SlotKind): readonly OptionKey[] {
   return ARMOR_OPTIONS;
 }
 
-const OPTION_NAME: Record<OptionKey, string> = {
+export const OPTION_NAME: Record<OptionKey, string> = {
   agi: '민첩',
   det: '탐지력',
   dex: '재주',
@@ -3240,16 +3342,16 @@ const OPTION_NAME: Record<OptionKey, string> = {
   reduce: '받는 피해',
   cdr: '쿨타임',
   atkSpd: '행동 속도',
-  poise: '체간 피해',
-  crit: '그로기 치명타 피해',
+  poise: '무력화 피해',
+  crit: '치명타 피해',
   evade: '회피',
   debuffDur: '거는 디버프 지속',
   debuffRes: '받는 디버프 지속',
   extract: '탈출 충전 시간',
   potion: '물약 회복량',
-  judge: '판정 창',
+  judge: '판정 여유',
   counter: '반격 피해',
-  retreat: '후퇴 확률',
+  retreat: '후퇴 성공 확률',
   killHeal: '처치 시 체력 회복',
 };
 
@@ -3345,7 +3447,7 @@ export function itemLines(item: Item): string[] {
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
-  if (b.damage > 0) head.push(`피해 ${b.damage}`);
+  if (b.damage > 0) head.push(`물리 피해 ${b.damage}`);
   head.push(`${b.w}×${b.h}칸`);
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
@@ -3607,7 +3709,7 @@ export function rewardItems(state: GameState, n: number, floor: Rarity, pool: 'a
 import { MONSTERS, TIER_LABEL, type MonsterDef, type MonsterKind, type MonsterTier } from './data';
 import type { GameState, Monster } from './types';
 
-/** 등급별 배율: 체력 · 피해 · 체간 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
+/** 등급별 배율: 체력 · 피해 · 무력화 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
   normal: { hp: 100, dmg: 100, poise: 100, speed: 0, guard: 0, diff: 0, xp: 100 },
   elite: { hp: 170, dmg: 125, poise: 140, speed: 10, guard: 5, diff: 10, xp: 250 },
@@ -4106,7 +4208,7 @@ export interface PerkMods {
   armorPct: number;
   /** 회피 %p */
   evadePct: number;
-  /** 체간 피해 % */
+  /** 무력화 피해 % */
   poisePct: number;
   /** 그로기 시간 +틱 */
   groggyTicks: number;
@@ -4158,7 +4260,7 @@ export interface PerkMods {
   cheatDeath: number;
 
   // ---- 특수 퍽 (0.16) ----
-  /** 전사 철벽 응수: 받아치기 Perfect 반격의 체간 피해 2배 */
+  /** 전사 철벽 응수: 받아치기 Perfect 반격의 무력화 피해 2배 */
   ironRiposte: number;
   /** 전사 전투 함성: 조우하면 선두에게 약화 */
   warCry: number;
@@ -4188,7 +4290,7 @@ export interface PerkMods {
   roarPct: number;
   /** 바바리안 도전자: 강한 상대와 조우하면 최대 체력 % 회복 + 첫 공격 치명타 */
   challengerPct: number;
-  /** 바바리안 분쇄: 체간이 절반 이하인 상대에게 기술을 쓰면 바로 그로기 */
+  /** 바바리안 분쇄: 무력화 게이지가 절반 이하인 상대에게 기술을 쓰면 바로 그로기 */
   shatter: number;
   /** 바바리안 피의 광란: 처치하면 행동 게이지 +% */
   frenzyGaugePct: number;
@@ -4296,9 +4398,9 @@ function perks(classId: ClassId, list: readonly [string, string, string, Partial
  */
 export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
   warrior: perks('warrior', [
-    ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격이 상대 체간을 2배로 깎는다', { ironRiposte: 1 }],
-    ['w2_war_cry', '전투 함성', '조우하는 순간 함성: 선두 상대에게 약화(주는 피해 -25%) 5초', { warCry: 1 }],
-    ['w2_reflect', '방패 반사', '방패를 든 채 스왑 대응을 Good 이상으로 막으면 받은 피해의 60%를 되돌려 준다', { shieldReflectPct: 60 }],
+    ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격의 무력화 피해가 2배가 된다', { ironRiposte: 1 }],
+    ['w2_war_cry', '전투 함성', '조우하는 순간 함성을 질러 선두 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', { warCry: 1 }],
+    ['w2_reflect', '방패 반사', '방패를 든 채 스왑 판정을 Good 이상으로 막으면, 막은 피해의 60%를 상대에게 되돌려 준다', { shieldReflectPct: 60 }],
     ['w2_second_wind', '두 번째 숨결', '전투마다 한 번, 체력이 30% 아래로 떨어지면 최대 체력의 20%를 회복', { secondWindPct: 20 }],
     ['w2_steadfast', '굳건함', '둔화·약화에 걸리지 않는다', { steadfast: 1 }],
     ['w2_chain', '연속 응수', '반격할 때마다 행동 게이지가 50% 찬다', { chainCounterPct: 50 }],
@@ -4314,9 +4416,9 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['b2_blood_price', '피의 대가', '직업 스킬이 쿨타임이어도 최대 체력 15%를 내고 바로 쓸 수 있다', { bloodPricePct: 15 }],
     ['b2_roar', '야만의 포효', '조우하는 순간 포효: 후위 몬스터마다 35% 확률로 겁먹고 달아난다', { roarPct: 35 }],
     ['b2_challenger', '도전자', '엘리트 이상·네임드·보스와 조우하면 체력 20% 회복, 첫 공격이 치명타', { challengerPct: 20 }],
-    ['b2_shatter', '분쇄', '체간이 절반 이하인 상대에게 기술을 쓰면 바로 그로기에 빠뜨린다', { shatter: 1 }],
-    ['b2_frenzy', '피의 광란', '처치할 때마다 행동 게이지가 50% 찬다 (연속 처치)', { frenzyGaugePct: 50 }],
-    ['b2_pain', '고통 무시', '받는 피해의 30%는 바로 받지 않고 5초에 걸쳐 나눠 받는다 (물약으로 끊을 수 있다)', { painSplitPct: 30 }],
+    ['b2_shatter', '분쇄', '무력화 게이지가 절반 이하로 깎인 상대에게 기술을 쓰면 바로 그로기에 빠뜨린다', { shatter: 1 }],
+    ['b2_frenzy', '피의 광란', '처치할 때마다 행동 게이지가 50% 차서 다음 상대를 바로 칠 수 있다', { frenzyGaugePct: 50 }],
+    ['b2_pain', '고통 무시', '받는 피해의 30%를 5초에 걸쳐 나눠 받는다 (회복 물약을 마시면 남은 피해가 사라진다)', { painSplitPct: 30 }],
     ['b_undying', '불사', '한 판에 한 번, 쓰러질 피해를 받아도 체력 1로 버틴다', { cheatDeath: 1 }],
   ]),
   rogue: perks('rogue', [
@@ -4329,7 +4431,7 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['r_lockpick', '자물쇠 따기', '잠긴 문을 열쇠 없이 연다 (한 판에 한 번) · 이벤트 성공 +15%p', { lockpick: 1, eventPct: 15 }],
     ['r2_shadow', '그림자 걸음', '기습당하지 않는다 · 달리는 동안에는 몬스터가 바로 옆에 와야 조우한다', { ambushImmune: 1, sprintStealth: 1 }],
     ['r2_venom', '독의 대가', '독이 5중첩까지 쌓이고, 독에 걸린 상대를 쓰러뜨리면 후위 모두에게 독이 옮는다', { venomMaster: 1 }],
-    ['r2_assassin', '암살', '그로기 상대에게 쓴 직업 스킬은 체력 30% 이하면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)', { assassinatePct: 30 }],
+    ['r2_assassin', '암살', '그로기에 빠진 상대의 체력이 30% 이하일 때 직업 스킬을 쓰면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)', { assassinatePct: 30 }],
   ]),
   // 레인저는 임시로 뺀 직업이라 퍽이 없다
   ranger: [],
@@ -5976,7 +6078,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/stats.ts (203줄) =====
+===== FILE: src/sim/stats.ts (212줄) =====
 import { HERO_COMBAT_BASE_FILL, HERO_MOVE_BASE_FILL } from './constants';
 
 export interface Stats {
@@ -6154,7 +6256,16 @@ export function deriveStats(stats: Stats, equipCost: number): Derived {
 }
 
 /** 스탯 하나가 무엇을 올리는지 (지금 값 기준, 화면 설명용) */
+export const STAT_BASE = 15;
+
 export function statEffects(key: StatKey, v: number): string[] {
+  const lines = statEffectLines(key, v);
+  if (v < STAT_BASE) lines.unshift(`기준(${STAT_BASE})보다 ${STAT_BASE - v} 낮다: 아래 능력치가 기준보다 떨어진다`);
+  else if (v > STAT_BASE) lines.unshift(`기준(${STAT_BASE})보다 ${v - STAT_BASE} 높다`);
+  return lines;
+}
+
+function statEffectLines(key: StatKey, v: number): string[] {
   const sign = (n: number): string => `${n >= 0 ? '+' : ''}${n}`;
   switch (key) {
     case 'agi':
@@ -6238,7 +6349,7 @@ export interface GearBonus {
   armorPct: number;
   /** 회피 +%p (옵션) */
   evadePct: number;
-  /** 체간 피해 +% */
+  /** 무력화 피해 +% */
   poisePct: number;
   /** 그로기 치명타 피해 +% */
   critPct: number;
@@ -6290,7 +6401,7 @@ export type Rarity = 'common' | 'uncommon' | 'rare' | 'unique';
 
 /**
  * 랜덤 옵션 종류. judge·counter·retreat·killHeal은 유니크 전용.
- * all 모든 스탯 · power 주는 피해 · reduce 받는 피해 감소 · atkSpd 행동 속도 · poise 체간 피해 · crit 그로기 치명타 ·
+ * all 모든 스탯 · power 주는 피해 · reduce 받는 피해 감소 · atkSpd 행동 속도 · poise 무력화 피해 · crit 치명타 ·
  * evade 회피 · debuffDur 내 디버프 지속 · debuffRes 받는 디버프 지속 감소 · extract 탈출 충전 · potion 물약 회복
  */
 export type OptionKey =

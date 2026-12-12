@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 2fdeddf (v0.21). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 21개 · 3765줄
+# neon-context-04-rest.txt · 코드 기준 커밋 59274da (v0.22). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 21개 · 3786줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1060,7 +1060,7 @@ export function cleanMerchants(raw: unknown, cleanItem: (v: unknown) => Item | n
 }
 
 
-===== FILE: src/net/sync.ts (173줄) =====
+===== FILE: src/net/sync.ts (175줄) =====
 // 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
 // 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
 import { mateViews } from '../sim/party';
@@ -1204,7 +1204,7 @@ export function applyView(state: GameState, d: ViewDelta): void {
 
 // ---- 주고받는 말 ----------------------------------------------------------------
 
-import type { ClassId } from '../sim/data';
+import type { ClassId, Difficulty } from '../sim/data';
 import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
 
 /** 파티원 → 방장 */
@@ -1219,7 +1219,9 @@ export type GuestMsg =
 
 /** 방장 → 파티원 */
 export type HostMsg =
-  | { t: 'prep'; run: string }
+  | { t: 'prep'; run: string; difficulty?: Difficulty }
+  /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
+  | { t: 'diff'; d: Difficulty }
   | { t: 'start'; run: string; v: ViewDelta }
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
@@ -2943,7 +2945,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (225줄) =====
+===== FILE: src/patchNotes.ts (241줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -2955,6 +2957,22 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.22',
+    date: '2026-12-13',
+    title: 'QA 반영: 판정 UI · 단축 막대 · 창고 정리',
+    items: [
+      '전투 판정을 몬스터 그림과 따로: 행동 버튼 위 판정 줄에 들어오는 공격이 키 그림으로 흘러오고, 왼쪽 큰 키에 닿을 때 누른다',
+      '판정이 가까워지면 화면 테두리가 공격 색으로 진해지고, 처음 보는 판정은 설명 카드가 뜬다 (혼자 할 때는 시간이 멈춘다)',
+      'PC: 공격·스킬 버튼을 화면 아래 가운데로, 판정 직전에는 버튼이 어두워진다 (판정 먼저!)',
+      'PC 탐험: 화면 아래 단축 막대 (지금 무기 · 보조 무기 · 물약 · 투척 · 열쇠 · 지도 · 가방), 무기를 바꾸면 크게 알린다',
+      '스킬 계수에 물리(붉은색) · 마법(파란색) 표기, 설명 문구를 쉬운 말로 정리 · "체간"은 "무력화"로',
+      '나이트메어 던전 입장비 200골드 (길잡이 고용 · 파티원도 각자)',
+      '훈련 스킬 최고 레벨 30 · 최고 레벨에 닿으면 효과가 한 번 더 커진다',
+      '창고는 100개까지 (탈출 전리품은 넘쳐도 받고, 넘친 동안은 구매·보상을 받을 수 없다) · 정렬 창: 등급별 · 무기별 · 가치순 · 추가 스탯을 켜고 끌 수 있다',
+      '직업 스탯을 15 기준으로 다시 맞춤: 전사는 모두 15, 바바리안은 힘·체력, 도적은 민첩·속도 (15보다 낮으면 손해)',
+    ],
+  },
   {
     version: '0.21',
     date: '2026-12-13',
@@ -3170,7 +3188,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (355줄) =====
+===== FILE: src/profile.ts (358줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -3487,6 +3505,9 @@ export function lobbySnapshot(p: Profile, state: GameState): Profile {
  * 입장 순간: 착용 장비와 가방(소모품 포함)은 위험에 노출된다. 도중에 창을 닫으면 사망과 같다.
  * 창고에 남긴 것과 안전 주머니만 저장해 둔다.
  */
+/** 나이트메어 던전 입장비 (길잡이 고용). 파티원도 각자 낸다 */
+export const NIGHTMARE_FEE = 200;
+
 export function onEnter(p: Profile, state: GameState): Profile {
   const loadouts = { ...p.loadouts };
   delete loadouts[state.hero.classId];
