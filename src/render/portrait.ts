@@ -1,8 +1,9 @@
-// 포트레이트 (둠 상태 얼굴 느낌의 픽셀 얼굴, 임시 그림).
+// 포트레이트 (둠 상태 얼굴 느낌의 픽셀 얼굴, 직업별 4종 + 상인 3종).
 // 플레이어: 체력이 줄수록 상처·멍·피가 늘어나고, 맞는 순간 얼굴을 찡그리며, 평소에는 좌우를 두리번거린다. 쓰러지면 눈이 X.
 // 상인(NPC): 사람마다 다른 얼굴, 가끔 눈을 깜빡인다.
 // 24×24 칸 격자에 색 글자를 채워 그린다. 글자 '.'은 빈칸이고, 빈칸과 맞닿은 칸 바깥에 윤곽선을 그린다.
 import type { MerchantId } from '../merchants';
+import type { ClassId } from '../sim/data';
 import type { Rect } from './layout';
 
 const N = 24;
@@ -24,7 +25,19 @@ const PALETTE: Record<string, string> = {
   R: '#640a0c', // 굳은 피
   v: '#6c3d7d', // 멍
   x: '#2a2026', // 쓰러짐 눈
-  // NPC
+  // 바바리안·도적·레인저
+  I: '#e8dfc4', // 뿔 밝은 면
+  i: '#b8aa88', // 뿔 그림자
+  B: '#7a4024', // 바바리안 거친 수염·머리
+  D: '#4e2614', // 바바리안 수염 그림자
+  L: '#6e4930', // 가죽·모피 밝은 면
+  l: '#472d1c', // 가죽·모피 어두운 면
+  p: '#3f3154', // 도적 두건
+  P: '#281e38', // 도적 두건 어두운 면
+  c: '#5b4b72', // 도적 두건 테두리
+  M: '#221c2a', // 도적 복면
+  a: '#383044', // 도적 복면 주름
+  // NPC · 레인저
   e: '#e8c4a0', // 엘프 피부
   E: '#c9a07c',
   f: '#2f6b3a', // 초록 두건
@@ -44,11 +57,17 @@ function grid(): Grid {
 }
 
 function rect(g: Grid, x0: number, y0: number, x1: number, y1: number, c: string): void {
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (y >= 0 && y < N && x >= 0 && x < N) g[y][x] = c;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (y >= 0 && y < N && x >= 0 && x < N) g[y][x] = c;
+    }
+  }
 }
 
 function dots(g: Grid, pts: readonly (readonly [number, number])[], c: string): void {
-  for (const [x, y] of pts) if (y >= 0 && y < N && x >= 0 && x < N) g[y][x] = c;
+  for (const [x, y] of pts) {
+    if (y >= 0 && y < N && x >= 0 && x < N) g[y][x] = c;
+  }
 }
 
 /** 격자를 r 안에 그린다. 빈칸과 맞닿은 바깥쪽에 윤곽선 */
@@ -62,7 +81,11 @@ function paint(ctx: CanvasRenderingContext2D, g: Grid, r: Rect): void {
     for (let x = 0; x < N; x++) {
       let c = g[y][x];
       if (c === '.') {
-        const near = (y > 0 && g[y - 1][x] !== '.') || (y < N - 1 && g[y + 1][x] !== '.') || (x > 0 && g[y][x - 1] !== '.') || (x < N - 1 && g[y][x + 1] !== '.');
+        const near =
+          (y > 0 && g[y - 1][x] !== '.') ||
+          (y < N - 1 && g[y + 1][x] !== '.') ||
+          (x > 0 && g[y][x - 1] !== '.') ||
+          (x < N - 1 && g[y][x + 1] !== '.');
         if (!near) continue;
         c = 'k';
       }
@@ -72,7 +95,7 @@ function paint(ctx: CanvasRenderingContext2D, g: Grid, r: Rect): void {
   }
 }
 
-// ---- 플레이어 (전사) ----------------------------------------------------------
+// ---- 플레이어 (전사 · 바바리안 · 도적 · 레인저) -------------------------------------
 
 export interface HeroFaceState {
   hp: number;
@@ -82,6 +105,8 @@ export interface HeroFaceState {
   /** 마지막으로 회복한 뒤 지난 시간(ms) */
   healAge: number;
   now: number;
+  /** 직업 (생략하면 전사) */
+  classId?: ClassId;
 }
 
 /** 체력 단계: 0 멀쩡 · 1 긁힘 · 2 멍과 피 · 3 피범벅 · 4 빈사 · 5 쓰러짐 */
@@ -121,6 +146,101 @@ function warriorBase(): Grid {
   rect(g, 6, 20, 17, 23, 'G');
   rect(g, 7, 20, 16, 20, 'h');
   return g;
+}
+
+/** 바바리안: 쌍뿔 철·가죽 투구, 거친 수염, 모피 목도리 */
+function barbarianBase(): Grid {
+  const g = grid();
+  // 좌우 뿔 (상아색)
+  dots(g, [[2, 2], [2, 3], [3, 3], [3, 4], [4, 4], [4, 5], [5, 5]], 'I');
+  dots(g, [[3, 5], [4, 6], [5, 6]], 'i');
+  dots(g, [[21, 2], [21, 3], [20, 3], [20, 4], [19, 4], [19, 5], [18, 5]], 'I');
+  dots(g, [[20, 5], [19, 6], [18, 6]], 'i');
+  // 가죽·철 투구
+  rect(g, 8, 2, 15, 2, 'H');
+  rect(g, 6, 3, 17, 5, 'H');
+  rect(g, 5, 5, 18, 6, 'h');
+  rect(g, 11, 2, 12, 6, 'g');
+  dots(g, [[7, 6], [10, 6], [13, 6], [16, 6]], 'g');
+  // 거친 옆머리
+  rect(g, 5, 7, 6, 14, 'B');
+  rect(g, 17, 7, 18, 14, 'D');
+  // 얼굴
+  rect(g, 7, 7, 16, 15, 's');
+  rect(g, 15, 8, 16, 14, 'S');
+  rect(g, 11, 11, 12, 13, 'S');
+  // 이마 상처
+  dots(g, [[9, 7], [9, 8]], 'S');
+  // 굵은 턱수염
+  rect(g, 6, 14, 17, 18, 'B');
+  rect(g, 7, 19, 16, 20, 'B');
+  rect(g, 9, 21, 14, 21, 'D');
+  dots(g, [[7, 16], [10, 17], [13, 18], [16, 16], [15, 19], [11, 20], [8, 19]], 'D');
+  // 모피 목도리·어깨
+  rect(g, 4, 20, 19, 23, 'L');
+  rect(g, 5, 22, 18, 23, 'l');
+  dots(g, [[6, 20], [9, 21], [14, 21], [17, 20], [11, 22]], 'i');
+  return g;
+}
+
+/** 도적: 어두운 보라 두건과 하관 복면 */
+function rogueBase(): Grid {
+  const g = grid();
+  // 뾰족한 두건 윗부분
+  rect(g, 10, 1, 13, 1, 'p');
+  rect(g, 7, 2, 16, 3, 'p');
+  rect(g, 5, 4, 18, 6, 'p');
+  rect(g, 4, 7, 6, 18, 'P');
+  rect(g, 17, 7, 19, 18, 'P');
+  // 두건 안쪽 그림자와 테두리
+  rect(g, 7, 5, 16, 6, 'c');
+  rect(g, 6, 7, 6, 16, 'c');
+  rect(g, 17, 7, 17, 16, 'c');
+  // 드러난 눈가·이마
+  rect(g, 7, 7, 16, 13, 's');
+  rect(g, 7, 7, 16, 8, 'S'); // 두건 그림자
+  rect(g, 15, 9, 16, 13, 'S');
+  // 하관 복면 (코 아래부터 턱까지)
+  rect(g, 7, 13, 16, 18, 'M');
+  rect(g, 8, 19, 15, 19, 'M');
+  dots(g, [[9, 14], [10, 14], [11, 15], [12, 15], [13, 14], [14, 14], [9, 17], [14, 17]], 'a');
+  // 어두운 망토 깃
+  rect(g, 5, 20, 18, 23, 'P');
+  rect(g, 8, 20, 15, 21, 'p');
+  dots(g, [[11, 21], [12, 21]], 'y');
+  return g;
+}
+
+/** 레인저: 숲녹색 두건과 가죽 망토 */
+function rangerBase(): Grid {
+  const g = grid();
+  rect(g, 9, 1, 14, 1, 'f');
+  rect(g, 6, 2, 17, 5, 'f');
+  rect(g, 5, 6, 18, 6, 'F');
+  rect(g, 4, 7, 6, 17, 'F');
+  rect(g, 17, 7, 19, 17, 'F');
+  rect(g, 7, 7, 16, 16, 's');
+  rect(g, 8, 17, 15, 18, 's');
+  rect(g, 9, 19, 14, 19, 's');
+  rect(g, 15, 8, 16, 16, 'S');
+  rect(g, 11, 12, 12, 13, 'S');
+  rect(g, 5, 20, 18, 23, 'L');
+  rect(g, 8, 20, 15, 21, 'f');
+  dots(g, [[11, 21], [12, 21]], 'y');
+  return g;
+}
+
+function heroBase(classId: ClassId): Grid {
+  switch (classId) {
+    case 'barbarian':
+      return barbarianBase();
+    case 'rogue':
+      return rogueBase();
+    case 'ranger':
+      return rangerBase();
+    default:
+      return warriorBase();
+  }
 }
 
 /** 단계별 상처 (누적) */
@@ -168,21 +288,29 @@ const WOUNDS: readonly (readonly (readonly [number, number, string])[])[] = [
   ],
 ];
 
-/** 플레이어 얼굴. 체력 단계·찡그림·두리번거림을 반영한다 */
+/** 플레이어 얼굴. 직업 외형·체력 단계·찡그림·두리번거림을 반영한다 */
 export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFaceState): void {
+  const cls: ClassId = st.classId ?? 'warrior';
   const stage = damageStage(st.hp, st.maxHp);
-  const g = warriorBase();
+  const g = heroBase(cls);
   const dead = stage === 5;
+  const masked = cls === 'rogue';
   // 빈사·쓰러짐: 핏기가 빠진다
   if (stage >= 4) {
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (g[y][x] === 's') g[y][x] = dead ? '#a89a90' : '#c8a088';
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        if (g[y][x] === 's') g[y][x] = dead ? '#a89a90' : '#c8a088';
+      }
+    }
   }
-  for (let k = 1; k <= Math.min(stage, 4); k++) for (const [x, y, c] of WOUNDS[k]) g[y][x] = c;
+  for (let k = 1; k <= Math.min(stage, 4); k++) {
+    for (const [x, y, c] of WOUNDS[k]) g[y][x] = c;
+  }
 
   const flinch = !dead && st.hurtAge < 400;
   // 눈썹
-  if (flinch || stage >= 3) {
-    dots(g, [[7, 9], [8, 9], [9, 10], [14, 10], [15, 9], [16, 9]], 'd'); // 찌푸림
+  if (flinch || stage >= 3 || cls === 'barbarian') {
+    dots(g, [[7, 9], [8, 9], [9, 10], [14, 10], [15, 9], [16, 9]], cls === 'barbarian' ? 'D' : 'd'); // 찌푸림
   } else {
     rect(g, 7, 9, 9, 9, 'd');
     rect(g, 14, 9, 16, 9, 'd');
@@ -199,21 +327,25 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
     const look = t < 1400 ? 0 : t < 2000 ? -1 : t < 2300 ? 0 : 1;
     rect(g, 7, 10, 9, 11, 'w');
     rect(g, 14, 10, 16, 11, 'w');
-    dots(g, [[8 + look, 10], [8 + look, 11], [15 + look, 10], [15 + look, 11]], '#1d1a20');
+    const pupil = cls === 'rogue' ? '#7b4ad8' : cls === 'ranger' ? '#2c6b36' : '#1d1a20';
+    dots(g, [[8 + look, 10], [8 + look, 11], [15 + look, 10], [15 + look, 11]], pupil);
     // 3단계부터 오른쪽 눈이 부어 반쯤 감긴다
     if (stage >= 3) rect(g, 14, 10, 16, 10, 'v');
     if (stage >= 4) rect(g, 7, 10, 9, 10, 'S');
   }
-  // 입
-  if (dead) rect(g, 10, 16, 13, 16, 'm');
-  else if (flinch) {
-    rect(g, 9, 15, 14, 16, 'm');
-    rect(g, 10, 15, 13, 15, 'w'); // 이 악물기
-  } else if (stage >= 3) {
-    rect(g, 10, 16, 13, 16, 'm');
-    dots(g, [[11, 16], [12, 16]], 'w');
-  } else {
-    rect(g, 10, 16, 13, 16, 'm');
+  // 입 (도적은 복면 위라 숨기고, 바바리안은 수염 사이로 드러낸다)
+  if (!masked) {
+    const my = cls === 'barbarian' ? 15 : 16;
+    if (dead) rect(g, 10, my, 13, my, 'm');
+    else if (flinch) {
+      rect(g, 9, my - 1, 14, my, 'm');
+      rect(g, 10, my - 1, 13, my - 1, 'w'); // 이 악물기
+    } else if (stage >= 3) {
+      rect(g, 10, my, 13, my, 'm');
+      dots(g, [[11, my], [12, my]], 'w');
+    } else {
+      rect(g, 10, my, 13, my, 'm');
+    }
   }
   paint(ctx, g, r);
   // 맞은 순간 붉게, 회복하면 초록으로 잠깐 물든다

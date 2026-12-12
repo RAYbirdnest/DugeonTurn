@@ -1,14 +1,15 @@
-// 전투 화면 (임시 그림). 배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다.
+// 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs } from '../judge';
 import { GAUGE_MAX, REDUCTION_PCT, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
-import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type Grade } from '../sim/data';
+import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount } from '../sim/inventory';
 import type { CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
+import { drawMonsterArt } from './monsterArt';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { meter, pressFx, roundRect } from './theme';
@@ -185,15 +186,16 @@ function enemyGeom(L: CombatLayout, h: number, dist: number): { cx: number; grou
 
 function drawFigure(
   ctx: CanvasRenderingContext2D,
+  kind: MonsterKind,
   cx: number,
   ground: number,
   size: number,
   color: string,
-  glyph: string,
   silhouette: boolean,
   casting: boolean,
   aura: string | null = null,
   now = 0,
+  flashAlpha = 0,
 ): void {
   ctx.save();
   if (aura !== null) {
@@ -218,27 +220,10 @@ function drawFigure(
     // shadowBlur는 모바일에서 무거워서 반투명 테두리로 대신한다
     ctx.fillStyle = 'rgba(255,106,58,0.22)';
     ctx.beginPath();
-    ctx.ellipse(cx, ground - size * 0.4, size * 0.34, size * 0.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, ground - size * 0.45, size * 0.38, size * 0.52, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.fillStyle = silhouette ? '#1b1826' : color;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(1, size * 0.012);
-  ctx.beginPath();
-  ctx.ellipse(cx, ground - size * 0.38, size * 0.26, size * 0.38, 0, 0, Math.PI * 2);
-  ctx.fill();
-  if (silhouette) ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(cx, ground - size * 0.86, size * 0.16, 0, Math.PI * 2);
-  ctx.fill();
-  if (silhouette) ctx.stroke();
-  ctx.fillStyle = '#ff4a4a';
-  for (const dx of [-0.06, 0.06]) {
-    ctx.beginPath();
-    ctx.arc(cx + size * dx, ground - size * 0.88, size * 0.022, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  if (!silhouette) text(ctx, glyph, cx, ground - size * 0.4, size * 0.2, 'rgba(16,16,24,0.85)', 'center', true, 'middle');
+  drawMonsterArt(ctx, kind, cx, ground, size, color, silhouette, flashAlpha);
   ctx.restore();
 }
 
@@ -260,26 +245,14 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
     const fx = g.cx + side * k * g.size * 0.5;
     const fsz = g.size * 0.55;
     const fg = g.ground - h * 0.04;
-    drawFigure(ctx, fx, fg, fsz, def.color, def.glyph, true, m.castingCheckId !== -1, auraOf(m.tier, def.named !== undefined), view.realMs);
+    drawFigure(ctx, m.kind, fx, fg, fsz, def.color, true, m.castingCheckId !== -1, auraOf(m.tier, def.named !== undefined), view.realMs);
     // 후위도 머리 위에 작은 행동 막대
     bar(ctx, fx - fsz * 0.2, fg - fsz * 1.1, fsz * 0.4, 4 * L.s, m.combatGauge / GAUGE_MAX, m.combatGauge >= GAUGE_MAX * 0.75 ? '#ff8a3a' : '#a07cff');
   });
   const leader = state.monsters[enc.leaderId];
   const def = defOf(state, leader);
-  drawFigure(ctx, g.cx, g.ground, g.size, def.color, def.glyph, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs);
-  if (hitAge < 160) {
-    // 흰 번쩍임
-    ctx.save();
-    ctx.globalAlpha = (1 - hitAge / 160) * 0.7;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.ellipse(g.cx, g.ground - g.size * 0.38, g.size * 0.27, g.size * 0.39, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(g.cx, g.ground - g.size * 0.86, g.size * 0.17, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
+  const flash = hitAge < 160 ? (1 - hitAge / 160) * 0.7 : 0;
+  drawFigure(ctx, leader.kind, g.cx, g.ground, g.size, def.color, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs, flash);
   if (def.boss !== true && def.named === undefined) drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs, leader.tier !== 'normal' ? TIER_COLOR[leader.tier] : null);
   const headY = g.ground - g.size * 1.08;
   if (leader.groggy > 0) {
@@ -306,7 +279,7 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const leader = state.monsters[enc.leaderId];
   const def = defOf(state, leader);
   const members: Monster[] = [leader, ...enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive)];
-  const tail = members.length > 1 ? `  ·  무리 ${members.length}마리` : '';
+  const tail = members.length > 1 ? ` · 무리 ${members.length}마리` : '';
   const tag = def.named !== undefined ? '[네임드] ' : def.boss === true && leader.kind !== 'stalker' && leader.kind !== 'rival' ? '[보스] ' : '';
   text(ctx, `${tag}${def.name}${tail}`, r.x + 10 * s, r.y + 6 * s, 15 * s, def.named !== undefined ? '#ffb0e8' : '#ece0c2', 'left', true);
   // 상대 특징은 한 줄로만 (사거리 · 방어 숙련도)
@@ -336,7 +309,7 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const r = L.distance;
   const s = L.s;
   const w = currentWeapon(state.hero);
-  text(ctx, `거리 ${enc.distance}  ·  ${w.name} 사거리 ${w.minRange}~${w.maxRange}`, r.x + r.w / 2, r.y - 18 * s, 12 * s, '#e3d6b6', 'center');
+  text(ctx, `거리 ${enc.distance} · ${w.name} 사거리 ${w.minRange}~${w.maxRange}`, r.x + r.w / 2, r.y - 18 * s, 12 * s, '#e3d6b6', 'center');
   const cw = r.w / 3;
   for (let i = 0; i < 3; i++) {
     const on = enc.distance === i + 1;
@@ -360,7 +333,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   drawFaceFrame(ctx, face, h.hp, h.maxHp, now);
   const hurt = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
   const heal = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'heal');
-  drawHeroFace(ctx, face, { hp: h.hp, maxHp: h.maxHp, hurtAge: hurt === null ? 9999 : now - hurt.born, healAge: heal === null ? 9999 : now - heal.born, now });
+  drawHeroFace(ctx, face, { hp: h.hp, maxHp: h.maxHp, hurtAge: hurt === null ? 9999 : now - hurt.born, healAge: heal === null ? 9999 : now - heal.born, now, classId: h.classId });
   const x = face.x + face.w + 10 * s;
   const bw = r.x + r.w - pad - x;
   // 체력: 굵은 막대 + 숫자 (둠처럼 숫자만 크게)
@@ -568,7 +541,7 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   }
 
   // 무엇을 해야 하는지만 짧게 (키 안내는 키보드 화면에서만)
-  const key = (k: string): string => (UI.touch ? '' : `  (${k})`);
+  const key = (k: string): string => (UI.touch ? '' : ` (${k})`);
   const label =
     c.type === 'swap'
       ? `스왑!${key('E')}`

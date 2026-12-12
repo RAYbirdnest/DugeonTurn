@@ -95,7 +95,7 @@ function drawHeroHud(ctx: CanvasRenderingContext2D, state: GameState, info: Expl
   const barW = UI.compact ? 120 : 150;
   panel(ctx, { x: 4, y: 4, w: size + barW + 26, h: size + 12 }, { corners: false });
   drawFaceFrame(ctx, face, hero.hp, hero.maxHp, info.realMs);
-  drawHeroFace(ctx, face, { hp: hero.hp, maxHp: hero.maxHp, hurtAge: info.realMs - info.hurtAt, healAge: info.realMs - info.healAt, now: info.realMs });
+  drawHeroFace(ctx, face, { hp: hero.hp, maxHp: hero.maxHp, hurtAge: info.realMs - info.hurtAt, healAge: info.realMs - info.healAt, now: info.realMs, classId: hero.classId });
   const x = face.x + size + 10;
   const ratio = hero.hp / Math.max(1, hero.maxHp);
   const color = ratio > 0.6 ? '#5fbf5a' : ratio > 0.3 ? '#e0b040' : '#e04a3a';
@@ -125,7 +125,7 @@ function drawSpeedLines(ctx: CanvasRenderingContext2D, px: number, py: number, n
   ctx.lineCap = 'round';
   for (let i = 0; i < 4; i++) {
     const off = (i - 1.5) * TS * 0.2;
-    const t = ((now / 140 + i * 0.37) % 1);
+    const t = (now / 140 + i * 0.37) % 1;
     const start = TS * (0.45 + t * 0.2);
     const len = TS * (0.35 + 0.25 * (1 - t));
     ctx.globalAlpha = 0.65 * (1 - t);
@@ -142,7 +142,7 @@ function drawSpeedLines(ctx: CanvasRenderingContext2D, px: number, py: number, n
 function drawSweat(ctx: CanvasRenderingContext2D, px: number, py: number, now: number): void {
   ctx.save();
   for (let i = 0; i < 2; i++) {
-    const t = ((now / 700 + i * 0.5) % 1);
+    const t = (now / 700 + i * 0.5) % 1;
     const x = px + (i === 0 ? TS * 0.42 : -TS * 0.38);
     const y = py - TS * 0.45 + t * TS * 0.35;
     ctx.globalAlpha = 1 - t;
@@ -314,7 +314,7 @@ function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: Exp
     const y = y0 + 8 + i * (fs + 8);
     panel(ctx, { x: 4, y, w, h: fs + 4 }, { corners: false });
     const face = { x: 6, y: y + 2, w: fs, h: fs };
-    drawHeroFace(ctx, face, { hp: Math.max(0, m.hp), maxHp: Math.max(1, m.maxHp), hurtAge: 9999, healAge: 9999, now: info.realMs + i * 700 });
+    drawHeroFace(ctx, face, { hp: Math.max(0, m.hp), maxHp: Math.max(1, m.maxHp), hurtAge: 9999, healAge: 9999, now: info.realMs + i * 700, classId: m.classId });
     if (m.phase === 'downed' || m.phase === 'dead' || m.gone) {
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
       ctx.fillRect(face.x, face.y, face.w, face.h);
@@ -753,7 +753,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     if (xp.boosted) tags.push('일일 보너스 +50%');
     if (xp.doubled) tags.push('광고 ×2');
     const total = xp.doubled ? xp.gained * 2 : xp.gained;
-    const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? '  레벨 업!' : ''}`;
+    const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, r.w - 24, 14, true), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true);
     if (xp.unlocked.length > 0) text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, r.w - 24, 12, true), w / 2, xy + 20, 12, '#bdf0a0', 'center', true);
     const ad = endXpAdRect(w, h, state, xp);
