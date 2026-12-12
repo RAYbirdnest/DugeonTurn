@@ -697,6 +697,27 @@ export interface RunXpView {
   leveledUp: boolean;
   /** 새로 열린 퍽·칸 */
   unlocked: string[];
+  /** 일일 보상 경험치 보너스(+50%)를 썼다 */
+  boosted: boolean;
+  /** 광고로 2배를 받았다 */
+  doubled: boolean;
+}
+
+/** 결과 화면 패널 크기 (그리기와 누르기가 같은 계산을 쓴다) */
+function endPanel(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): { r: Rect; ph: number; xpH: number; shown: number } {
+  const bag = state.bag.length;
+  const shown = Math.min(bag, h < 480 ? 4 : 8);
+  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? 44 : 24) + (xp.gained > 0 ? 44 : 0) : 0;
+  const ph = 196 + shown * 20 + xpH;
+  return { r: { x: (w - 480) / 2, y: Math.max(10, (h - ph) / 2), w: 480, h: ph }, ph, xpH, shown };
+}
+
+/** 결과 화면: '광고 보고 경험치 2배' 버튼 (받을 경험치가 있을 때만) */
+export function endXpAdRect(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): Rect | null {
+  if (xp === undefined || xp === null || xp.gained <= 0) return null;
+  const P = endPanel(w, h, state, xp);
+  const bw = 280;
+  return { x: w / 2 - bw / 2, y: P.r.y + P.ph - 28 - 50, w: bw, h: 40 };
 }
 
 export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null): void {
@@ -704,10 +725,11 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   const bag = state.bag.map((e) => e.item);
   const pocket = state.pocket.map((e) => e.item);
   const equipped = EQUIP_SLOTS.map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
-  const shown = bag.slice(0, h < 480 ? 4 : 8);
-  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? 44 : 24) : 0;
-  const ph = 196 + shown.length * 20 + xpH;
-  const r = { x: (w - 480) / 2, y: Math.max(10, (h - ph) / 2), w: 480, h: ph };
+  const P = endPanel(w, h, state, xp);
+  const shown = bag.slice(0, P.shown);
+  const xpH = P.xpH;
+  const ph = P.ph;
+  const r = P.r;
   ctx.fillStyle = dead ? 'rgba(40,4,2,0.55)' : 'rgba(8,4,20,0.5)';
   ctx.fillRect(0, 0, w, h);
   panel(ctx, r, { accent: dead ? '#d0402a' : '#9a7aff', glow: true, tone: 'raised' });
@@ -727,9 +749,18 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 128 + shown.length * 20, 12, T.textDim, 'center');
   if (xp !== undefined && xp !== null) {
     const xy = r.y + ph - 28 - xpH - 6;
-    const line = `경험치 +${xp.gained}${dead ? ' (사망: 절반)' : ' (탈출 보너스 +20%)'} · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? '  레벨 업!' : ''}`;
-    text(ctx, line, w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true);
-    if (xp.unlocked.length > 0) text(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, w / 2, xy + 20, 12, '#bdf0a0', 'center', true);
+    const tags = [dead ? '사망: 절반' : '탈출 +20%'];
+    if (xp.boosted) tags.push('일일 보너스 +50%');
+    if (xp.doubled) tags.push('광고 ×2');
+    const total = xp.doubled ? xp.gained * 2 : xp.gained;
+    const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? '  레벨 업!' : ''}`;
+    text(ctx, fit(ctx, line, r.w - 24, 14, true), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true);
+    if (xp.unlocked.length > 0) text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, r.w - 24, 12, true), w / 2, xy + 20, 12, '#bdf0a0', 'center', true);
+    const ad = endXpAdRect(w, h, state, xp);
+    if (ad !== null) {
+      if (xp.doubled) text(ctx, `광고 보상: 경험치 +${xp.gained} 받음`, w / 2, ad.y + 12, 13, '#bdf0a0', 'center', true);
+      else button(ctx, ad, `▶ 광고 보고 경험치 2배 (+${xp.gained})`, { kind: 'ok', size: 14 });
+    }
   }
   text(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), w / 2, r.y + ph - 28, 13, T.goldHi, 'center');
 }

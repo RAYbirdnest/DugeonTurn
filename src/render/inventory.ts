@@ -895,7 +895,7 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   itemLines(item).forEach((ln, i) => text(ctx, ln, r.x + 14 * s, r.y + (42 + i * 17) * s, 11.5 * s, i === 0 ? T.textDim : '#e3d6b6'));
   const b = itemBase(item);
   const warnY = L.compact ? L.actions[0].y - 24 : r.y + r.h - 22 * s;
-  if (b.slot !== 'valuable' && b.slot !== 'consumable' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, warnY, 11 * s, '#ff9a8a');
+  if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, warnY, 11 * s, '#ff9a8a');
   if (ui.sel?.where === 'equip' && (ui.sel.slot === 'main' || ui.sel.slot === 'sub')) {
     text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', r.x + 14 * s, warnY, 11 * s, T.textDim);
   }

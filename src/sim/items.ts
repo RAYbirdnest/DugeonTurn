@@ -8,7 +8,7 @@ import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
-export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'bag' | 'weapon' | 'valuable' | 'consumable';
+export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'bag' | 'weapon' | 'valuable' | 'consumable' | 'material';
 
 export const SLOT_LABEL: Record<SlotKind, string> = {
   head: '머리',
@@ -23,6 +23,7 @@ export const SLOT_LABEL: Record<SlotKind, string> = {
   weapon: '무기',
   valuable: '보물',
   consumable: '소모품',
+  material: '재료',
 };
 
 export const MATERIAL_LABEL: Record<Material, string> = { cloth: '천', leather: '가죽', plate: '판금' };
@@ -68,6 +69,13 @@ function valuable(name: string, short: string, w: number, h: number, value: numb
 function consumable(name: string, short: string, value: number, desc: string, classes: readonly ClassId[] | null = null): ItemBase {
   return { name, short, slot: 'consumable', material: null, w: 1, h: 1, value, armor: 0, damage: 0, classes, stack: CONSUMABLE_STACK, desc };
 }
+
+/** 재료: 1×1, 10개까지 겹침. 장비 제작·강화(다음 단계)에 쓴다. 지금은 일일 보상에서만 나온다 */
+function material(name: string, short: string, value: number, desc: string): ItemBase {
+  return { name, short, slot: 'material', material: null, w: 1, h: 1, value, armor: 0, damage: 0, classes: null, stack: MATERIAL_STACK, desc };
+}
+
+export const MATERIAL_STACK = 10;
 
 /** 소모품 한 칸에 쌓이는 최대 개수 */
 export const CONSUMABLE_STACK = 3;
@@ -151,6 +159,9 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   potion: consumable('회복 물약', '물약', 10, '체력 35% 회복 · 탐험·전투 중 사용 (1번 키)'),
   axe: consumable('작은 손도끼', '손도끼', 6, '던져서 피해 12 · 전사·바바리안 사용 (2번 키)', ['warrior', 'barbarian']),
   star: consumable('투척 표창', '표창', 6, '던져서 피해 9 · 체간 피해 큼 · 도적만 사용 (2번 키)', ['rogue']),
+  ironScrap: material('철 조각', '철조각', 5, '장비 제작·강화 재료 (제작·강화는 다음 업데이트) · 무기·판금'),
+  toughLeather: material('질긴 가죽', '가죽', 5, '장비 제작·강화 재료 (제작·강화는 다음 업데이트) · 가죽·천'),
+  arcaneDust: material('마력 가루', '마력가루', 8, '장비 제작·강화 재료 (제작·강화는 다음 업데이트) · 장신구·옵션'),
   key: consumable('녹슨 열쇠', '열쇠', 60, '잠긴 방의 문으로 걸어가면 열린다 (1개 소모) · 드물게 엘리트·네임드·보스·상자에서'),
 };
 
@@ -167,7 +178,9 @@ export function isPlayableBase(b: ItemBase): boolean {
 }
 
 /** 무작위 드랍 후보 (소모품은 따로 나온다) */
-const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'consumable' && isPlayableBase(ITEM_BASES[id]));
+const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'consumable' && ITEM_BASES[id].slot !== 'material' && isPlayableBase(ITEM_BASES[id]));
+/** 재료 종류 */
+export const MATERIAL_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'material');
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
 
@@ -235,8 +248,10 @@ export function itemBase(item: Item): ItemBase {
   return ITEM_BASES[item.baseId];
 }
 
+/** 겹쳐 쌓이는 것 (소모품·재료) */
 export function isConsumable(item: Item): boolean {
-  return itemBase(item).slot === 'consumable';
+  const s = itemBase(item).slot;
+  return s === 'consumable' || s === 'material';
 }
 
 /** 겹쳐 있는 개수 (소모품이 아니면 1) */
@@ -302,6 +317,9 @@ export function itemLines(item: Item): string[] {
   if (b.slot === 'consumable') {
     return [`소모품 · ${b.w}×${b.h}칸 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
   }
+  if (b.slot === 'material') {
+    return [`재료 · ${b.w}×${b.h}칸 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 재료 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
+  }
   if (b.slot === 'bag') {
     const [c, r] = BAG_DIMS[item.rarity];
     return [`가방 · 가방 크기 ${c}×${r} = ${c * r}칸 · ${b.w}×${b.h}칸 · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 6×5 = 30칸)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (40 · 45 · 50 · 60칸)'];
@@ -330,7 +348,7 @@ export interface LootCtx {
 
 export function makeItem(state: LootCtx, baseId: string, rarity: Rarity = 'common', count = 1): Item {
   const it: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
-  if (ITEM_BASES[baseId].slot === 'consumable') it.count = Math.max(1, Math.min(ITEM_BASES[baseId].stack, count));
+  if (ITEM_BASES[baseId].stack > 1) it.count = Math.max(1, Math.min(ITEM_BASES[baseId].stack, count));
   return it;
 }
 
@@ -431,7 +449,7 @@ export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarit
   const baseId = ids[lootInt(state, 0, ids.length - 1)];
   const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
   const slot = ITEM_BASES[baseId].slot;
-  if (slot === 'valuable' || slot === 'bag' || slot === 'consumable') return item;
+  if (slot === 'valuable' || slot === 'bag' || slot === 'consumable' || slot === 'material') return item;
   const [lo, hi] = count0 ?? OPTION_COUNT[rarity];
   const count = Math.min(5, lootInt(state, lo, hi));
   const keys = [...optionPool(slot)];

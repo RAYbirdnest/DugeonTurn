@@ -31,7 +31,7 @@ export interface MerchantDef {
 }
 
 const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b));
-const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && isPlayableBase(b));
+const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && isPlayableBase(b));
 
 export const MERCHANTS: Record<MerchantId, MerchantDef> = {
   potion: {

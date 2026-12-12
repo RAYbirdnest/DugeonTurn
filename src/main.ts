@@ -7,7 +7,8 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { classLevel, classPerks, classXp, cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withPerks, type Profile } from './profile';
+import { adsToday, classLevel, classPerks, classXp, cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withXp, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
 import { siteOptions } from './sim/sites';
@@ -55,16 +56,16 @@ import {
   type LobbyTab,
   type MerchUi,
 } from './render/lobby';
-import { affinityLevel, currentQuest, levelPerk, MERCHANT_IDS, MERCHANTS, questDone, rollStock, type MerchantId } from './merchants';
+import { affinityLevel, currentQuest, levelPerk, markRestock, MERCHANT_IDS, MERCHANTS, questDone, rollStock, type MerchantId } from './merchants';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { drawSlash, slashEnd, slashMove, slashStart } from './render/slash';
 import { defOf } from './sim/monsters';
-import { drawEndOverlay, drawExplore, setGuestDown, type RunXpView } from './render/render';
+import { drawEndOverlay, drawExplore, endXpAdRect, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, SORT_MODES, sortItems, usedCells, type SortMode } from './sim/inventory';
-import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem } from './sim/items';
+import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS } from './sim/items';
 import { applyLobbyCmd, createDuel, createGame, enterDungeon, setPerks, step } from './sim/sim';
 import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
 
@@ -199,6 +200,9 @@ let duelCtx: DuelCtx | null = null;
 let forfeitArmedAt = -9999;
 /** 방금 끝난 판의 경험치 (결과 화면) */
 let runXp: RunXpView | null = null;
+function runXpDoubled(): boolean {
+  return runXp === null || runXp.doubled;
+}
 
 // ---- 로비 ------------------------------------------------------------------
 
@@ -315,7 +319,7 @@ function finalizeRun(): void {
   finalized = true;
   const cls = state.hero.classId;
   const before = classLevel(profile, cls);
-  const gained = runXpGain(state);
+  const xp = runXpGain(profile, state);
   profile = onEnd(profile, state);
   saveProfile(profile);
   const after = classLevel(profile, cls);
@@ -323,7 +327,7 @@ function finalizeRun(): void {
   for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) unlocked.push(`퍽 ${p.name}`);
   const slotsUp = perkSlots(after) - perkSlots(before);
   if (slotsUp > 0) unlocked.push(`퍽 칸 +${slotsUp}`);
-  runXp = { gained, level: after, leveledUp: after > before, unlocked };
+  runXp = { gained: xp.gained, level: after, leveledUp: after > before, unlocked, boosted: xp.boosted, doubled: false };
   if (after > before) {
     toast(`${CLASSES[cls].name} 레벨 업! Lv ${after}${unlocked.length > 0 ? ` · ${unlocked.join(' · ')}` : ''}`, 'gold');
     haptic('ok');
@@ -368,8 +372,89 @@ function addToStash(make: (ctx: { lootRng: number; nextItemId: number; phaseIdx:
   return item;
 }
 
-function merchInfo(): { gold: number; merchants: typeof profile.merchants } {
-  return { gold: profile.gold, merchants: profile.merchants };
+function merchInfo(): { gold: number; merchants: typeof profile.merchants; restockAds: number } {
+  return { gold: profile.gold, merchants: profile.merchants, restockAds: Math.max(0, AD_DAILY_LIMIT.restock - adsToday(profile, todayKey()).restock) };
+}
+
+// ---- 광고 보상 (지금은 테스트 광고) ------------------------------------------------
+
+/** 결과 화면: 광고를 보면 이번 판 경험치를 한 번 더 */
+function adDoubleXp(): void {
+  const xp = runXp;
+  if (xp === null || xp.doubled || xp.gained <= 0 || isAdOpen()) return;
+  const cls = state.hero.classId;
+  void showRewarded('xpDouble', `경험치 +${xp.gained}`).then((ok) => {
+    if (!ok || runXp !== xp || xp.doubled) return;
+    const before = classLevel(profile, cls);
+    profile = withXp(profile, cls, xp.gained);
+    saveProfile(profile);
+    const after = classLevel(profile, cls);
+    xp.doubled = true;
+    xp.level = after;
+    if (after > before) {
+      xp.leveledUp = true;
+      for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) xp.unlocked.push(`퍽 ${p.name}`);
+      const up = perkSlots(after) - perkSlots(before);
+      if (up > 0) xp.unlocked.push(`퍽 칸 +${up}`);
+      toast(`${CLASSES[cls].name} 레벨 업! Lv ${after}`, 'gold');
+    } else toast(`광고 보상: 경험치 +${xp.gained}`, 'ok');
+    haptic('ok');
+  });
+}
+
+/** 상인: 광고를 보면 모든 상인이 새로 들여온다 (하루 3번) */
+function adRestock(): void {
+  const today = todayKey();
+  if (AD_DAILY_LIMIT.restock - adsToday(profile, today).restock <= 0) return merchMessage('오늘은 더 볼 수 없다 (내일 다시)', 'err');
+  void showRewarded('restock', '상인 모두 새로 들여오기').then((ok) => {
+    if (!ok || !isLobby()) return;
+    profile = withAdUse(profile, today, 'restock');
+    profile = { ...profile, merchants: markRestock(profile.merchants) };
+    restockIfNeeded();
+    merch = { ...merch, sel: null, page: 0 };
+    saveLobby();
+    merchMessage('상인들이 새로 들여왔다', 'gold');
+  });
+}
+
+function giftLeft(): number {
+  return Math.max(0, AD_DAILY_LIMIT.daily - adsToday(profile, todayKey()).daily);
+}
+
+/** 일일 보상: 광고를 보면 회복 물약 2개 · 재료 2개 · 다음 판 경험치 +50% (하루 3번) */
+function claimDaily(): void {
+  if (!isLobby() || isAsking() || isAdOpen()) return;
+  const left = giftLeft();
+  if (left <= 0) return void toast('오늘 일일 보상을 모두 받았다 · 내일 다시', 'info');
+  void askConfirm({
+    title: `일일 보상 (오늘 ${left}/${AD_DAILY_LIMIT.daily}번 남음)`,
+    lines: [
+      '광고를 끝까지 보면 받는다 (지금은 테스트 광고)',
+      `회복 물약 2개 · 재료 2개(철 조각·질긴 가죽·마력 가루 중) → 창고`,
+      `다음 판 경험치 +${XP_BOOST_PCT}% (최대 ${XP_BOOST_MAX}번까지 쌓임, 지금 ${profile.xpBoost}번)`,
+      '재료는 다음 업데이트의 장비 제작·강화에 쓴다',
+    ],
+    ok: '광고 보기',
+    cancel: '닫기',
+  }).then((go) => {
+    if (!go) return;
+    const today = todayKey();
+    void showRewarded('daily', '물약 2 · 재료 2 · 경험치 +50%').then((ok) => {
+      if (!ok || !isLobby() || giftLeft() <= 0) return;
+      profile = withAdUse(profile, today, 'daily');
+      addToStash((c) => makeItem(c, 'potion', 'common', 2));
+      const got: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        const id = MATERIAL_IDS[Math.floor(Math.random() * MATERIAL_IDS.length)];
+        addToStash((c) => makeItem(c, id, 'common', 1));
+        got.push(ITEM_BASES[id].name);
+      }
+      profile = { ...profile, xpBoost: Math.min(XP_BOOST_MAX, profile.xpBoost + 1) };
+      saveLobby();
+      toast(`일일 보상: 회복 물약 2 · ${got.join(' · ')} · 다음 판 경험치 +${XP_BOOST_PCT}%`, 'gold');
+      haptic('ok');
+    });
+  });
 }
 
 function merchBuy(): void {
@@ -692,7 +777,7 @@ function inventoryActive(): boolean {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (isAsking() || isTyping()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
+  if (isAsking() || isTyping() || isAdOpen()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
   if (isLobby() && newsUi.open) {
     if (e.code === 'Escape' || e.code === 'Backspace') newsUi.open = false;
     else if (e.code === 'ArrowDown' || e.code === 'PageDown') newsUi.scroll += e.code === 'PageDown' ? 300 : 60;
@@ -873,6 +958,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     else if (chrome.kind === 'fullscreen') toggleFullscreen();
     else if (chrome.kind === 'options') setLobbyTab(lobbyTab === 'options' ? 'home' : 'options');
     else if (chrome.kind === 'news') openNews();
+    else if (chrome.kind === 'gift') claimDaily();
     else setLobbyTab('home');
     return;
   }
@@ -927,6 +1013,9 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
         case 'quest':
           completeQuest(merch.merchant);
           return;
+        case 'adRestock':
+          adRestock();
+          return;
       }
       return;
     }
@@ -974,6 +1063,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     difficulty: settings.difficulty,
     perkCount: classPerks(profile, h.classId).length,
     perkSlots: perkSlots(classLevel(profile, h.classId)),
+    xpBoost: profile.xpBoost,
   };
 }
 
@@ -1174,6 +1264,12 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
+    // 결과 화면의 '광고 보고 경험치 2배'
+    const adBtn = duelCtx === null && !runXpDoubled() ? endXpAdRect(cssW, cssH, state, runXp) : null;
+    if (adBtn !== null && inRect(adBtn, x, y)) {
+      adDoubleXp();
+      return;
+    }
     // 파티원이 남아 있으면 [관전하기 | 나가기] 버튼만 받는다
     if (watchableMates() > 0) {
       const hit = hitEndBar(cssW, cssH, x, y);
@@ -1543,6 +1639,7 @@ function frame(now: number): void {
       account: account === null ? '' : account.name,
       newsBadge: newsBadge(),
       now,
+      giftLeft: giftLeft(),
     });
     if (lobbyTab === 'home') {
       const hInfo = homeInfo(now, sb);

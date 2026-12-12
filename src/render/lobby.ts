@@ -52,6 +52,8 @@ export interface LobbyLayout {
   fullscreen: Rect;
   /** 확성기: 공지·패치노트 */
   news: Rect;
+  /** 선물 상자: 일일 보상 (광고) */
+  gift: Rect;
 }
 
 export function lobbyLayout(w: number, h: number): LobbyLayout {
@@ -60,7 +62,8 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
     const fullscreen = { x: enter.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
     const options = { x: fullscreen.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
     const news = { x: options.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
-    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen, news };
+    const gift = { x: news.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
+    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen, news, gift };
   }
   const s = scaleOf(w, h);
   const pad = 12 * s;
@@ -69,7 +72,8 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
   const fullscreen = { x: enter.x - 8 * s - bh, y: 9 * s, w: bh, h: bh };
   const options = { x: fullscreen.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
   const news = { x: options.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
-  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen, news };
+  const gift = { x: news.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
+  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen, news, gift };
 }
 
 export interface ChromeInfo {
@@ -81,6 +85,27 @@ export interface ChromeInfo {
   /** 안 본 공지·새 패치가 있으면 확성기에 빨간 점 */
   newsBadge: boolean;
   now: number;
+  /** 오늘 남은 일일 보상 횟수 */
+  giftLeft: number;
+}
+
+/** 선물 상자 아이콘 */
+function giftIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1.5, r * 0.14);
+  ctx.strokeRect(cx - r * 0.8, cy - r * 0.2, r * 1.6, r * 1.0);
+  ctx.strokeRect(cx - r * 0.9, cy - r * 0.55, r * 1.8, r * 0.38);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r * 0.55);
+  ctx.lineTo(cx, cy + r * 0.8);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(cx - r * 0.32, cy - r * 0.78, r * 0.3, r * 0.18, -0.4, 0, Math.PI * 2);
+  ctx.ellipse(cx + r * 0.32, cy - r * 0.78, r * 0.3, r * 0.18, 0.4, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 }
 
 let shownGold = -1;
@@ -146,8 +171,11 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   button(ctx, L.news, '', { s, kind: 'ghost' });
   megaphoneIcon(ctx, L.news.x + L.news.w / 2, L.news.y + L.news.h / 2, L.news.w * 0.28, info.newsBadge ? T.goldHi : T.textSub);
   if (info.newsBadge) dot(ctx, L.news.x + L.news.w - 8, L.news.y + 8, 3.5, '#ff5a3a');
+  button(ctx, L.gift, '', { s, kind: 'ghost' });
+  giftIcon(ctx, L.gift.x + L.gift.w / 2, L.gift.y + L.gift.h / 2 + 2, L.gift.w * 0.26, info.giftLeft > 0 ? T.goldHi : T.textFaint);
+  if (info.giftLeft > 0) badge(ctx, L.gift.x + L.gift.w - 7, L.gift.y + 7, info.giftLeft);
   // 골드: 바뀌면 숫자가 굴러가고, 늘면 +N이 떠오른다
-  const right = L.news.x - 12 * s;
+  const right = L.gift.x - 12 * s;
   if (shownGold >= 0 && info.gold !== shownGold) {
     const d = info.gold - shownGold;
     floatText(right - 40 * s, L.top + 4, `${d > 0 ? '+' : ''}${d}`, d > 0 ? T.goldHi : '#ff9a7a');
@@ -165,7 +193,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   void CLASSES;
 }
 
-export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | null;
+export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'gift' } | null;
 
 export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number): ChromeHit {
   const L = lobbyLayout(w, h);
@@ -173,6 +201,7 @@ export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y
   if (inRect(L.fullscreen, x, y)) return { kind: 'fullscreen' };
   if (inRect(L.options, x, y)) return { kind: 'options' };
   if (inRect(L.news, x, y)) return { kind: 'news' };
+  if (inRect(L.gift, x, y)) return { kind: 'gift' };
   if (tab !== 'home' && inRect(L.back, x, y)) return { kind: 'back' };
   return null;
 }
@@ -223,6 +252,8 @@ export interface HomeInfo {
   /** 낀 퍽 수 / 칸 수 */
   perkCount: number;
   perkSlots: number;
+  /** 다음 판 경험치 +50% 남은 횟수 */
+  xpBoost: number;
 }
 
 export interface HomeChatLine {
@@ -518,6 +549,10 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   txt(ctx, fit(ctx, `체력 ${info.hp} · 받는 피해 -${info.armorPct}% · 장비 코스트 ${info.equipCost}`, C.w - 10, 12.5 * s), C.x + C.w / 2, y, 12.5 * s, T.textSub, { align: 'center' });
   y += 20 * s;
   txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판 · 결투 ${info.duelRating}점`, C.w - 10, 11.5 * s), C.x + C.w / 2, y, 11.5 * s, T.textDim, { align: 'center' });
+  if (info.xpBoost > 0) {
+    y += 16 * s;
+    txt(ctx, `다음 판 경험치 +50% ×${info.xpBoost}`, C.x + C.w / 2, y, 11.5 * s, '#bdf0a0', { align: 'center', bold: true });
+  }
   y += 22 * s;
   // 파티 줄
   const p = info.party;
@@ -888,6 +923,8 @@ export function createMerchUi(): MerchUi {
 export interface MerchInfo {
   gold: number;
   merchants: MerchantsState;
+  /** 오늘 남은 '광고 보고 새로 들여오기' 횟수 */
+  restockAds: number;
 }
 
 interface MerchLayout {
@@ -1051,6 +1088,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
   if (ui.mode === 'buy') {
     const can = row !== null && row.price <= info.gold;
     button(ctx, M.action, row === null ? '구매' : `구매 · ${row.price}골드`, { s, kind: can ? 'primary' : 'normal', disabled: row === null });
+    button(ctx, M.extra, `▶ 광고: 새로 들여오기 ${info.restockAds}/3`, { s, kind: 'ok', size: 11, disabled: info.restockAds <= 0 });
   } else {
     button(ctx, M.action, row === null ? '팔기' : `${row.price}골드에 팔기`, { s, kind: row !== null ? 'primary' : 'normal', disabled: row === null });
     button(ctx, M.extra, '보물 전부 팔기', { s });
@@ -1124,6 +1162,7 @@ export type MerchHit =
   | { kind: 'sell' }
   | { kind: 'sellValuables' }
   | { kind: 'quest' }
+  | { kind: 'adRestock' }
   | null;
 
 export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: number, h: number, x: number, y: number): MerchHit {
@@ -1135,6 +1174,7 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
   if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
   if (inRect(M.action, x, y)) return ui.mode === 'buy' ? { kind: 'buy' } : { kind: 'sell' };
   if (ui.mode === 'sell' && inRect(M.extra, x, y)) return { kind: 'sellValuables' };
+  if (ui.mode === 'buy' && inRect(M.extra, x, y)) return { kind: 'adRestock' };
   if (inRect(M.questBtn, x, y)) return { kind: 'quest' };
   const rows = rowsFor(state, ui, info);
   const start = ui.page * M.rowsPerPage;

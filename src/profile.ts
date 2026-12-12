@@ -23,7 +23,22 @@ export interface Profile {
   duel: DuelRecord;
   /** 직업별 경험치와 낀 퍽 */
   progress: Partial<Record<ClassId, ClassProgress>>;
+  /** 오늘 본 광고 횟수 (날짜가 바뀌면 0부터) */
+  ads: AdCounts;
+  /** 다음 판 경험치 +50%가 남은 횟수 (일일 보상, 최대 3) */
+  xpBoost: number;
 }
+
+export interface AdCounts {
+  /** 기기 날짜 YYYY-MM-DD */
+  day: string;
+  daily: number;
+  restock: number;
+}
+
+/** 일일 보상 경험치 보너스 (다음 판 +%) */
+export const XP_BOOST_PCT = 50;
+export const XP_BOOST_MAX = 3;
 
 export interface ClassProgress {
   /** 누적 경험치 (레벨은 여기서 계산) */
@@ -43,7 +58,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {} };
+  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0 };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -65,12 +80,12 @@ function cleanItem(v: unknown): Item | null {
   const it: Item = {
     id: typeof v.id === 'number' ? v.id : 0,
     baseId: v.baseId,
-    rarity: base.slot === 'consumable' ? 'common' : rarity,
+    rarity: base.stack > 1 ? 'common' : rarity,
     options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null) : [],
     unique: cleanOption(v.unique),
   };
-  if (typeof v.name === 'string' && v.name.length > 0 && base.slot !== 'consumable') it.name = v.name.slice(0, 40);
-  if (base.slot === 'consumable') it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
+  if (typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1) it.name = v.name.slice(0, 40);
+  if (base.stack > 1) it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
   return it;
 }
 
@@ -80,7 +95,7 @@ export function cleanLoadout(v: unknown): Partial<Record<EquipSlot, Item>> {
   if (!isObj(v)) return out;
   for (const slot of EQUIP_SLOTS) {
     const it = cleanItem(v[slot]);
-    if (it !== null && ITEM_BASES[it.baseId].slot !== 'consumable') out[slot] = it;
+    if (it !== null && ITEM_BASES[it.baseId].stack <= 1) out[slot] = it;
   }
   return out;
 }
@@ -130,6 +145,8 @@ function migrate(raw: unknown): Profile | null {
   p.stash = compactStacks(p.stash);
   p.merchants = cleanMerchants(raw.merchants, cleanItem);
   if (isObj(raw.duel)) p.duel = { rating: Math.min(5000, num(raw.duel.rating, 1000)), wins: num(raw.duel.wins, 0), losses: num(raw.duel.losses, 0) };
+  if (isObj(raw.ads) && typeof raw.ads.day === 'string') p.ads = { day: raw.ads.day.slice(0, 10), daily: Math.min(99, num(raw.ads.daily, 0)), restock: Math.min(99, num(raw.ads.restock, 0)) };
+  p.xpBoost = Math.min(XP_BOOST_MAX, num(raw.xpBoost, 0));
   if (isObj(raw.progress)) {
     for (const cls of CLASS_IDS) {
       const pr = raw.progress[cls];
@@ -166,9 +183,23 @@ export function withXp(p: Profile, cls: ClassId, gained: number): Profile {
   return { ...p, progress: { ...p.progress, [cls]: { ...cur, xp: cur.xp + Math.max(0, Math.floor(gained)) } } };
 }
 
-/** 판이 끝났을 때 받을 경험치 (탈출 +20%, 사망 절반) */
-export function runXpGain(state: GameState): number {
-  return runXpReward(state.hero.runXp ?? 0, state.phase === 'escaped');
+/** 판이 끝났을 때 받을 경험치 (탈출 +20%, 사망 절반) + 일일 보상 보너스(+50%, 남아 있으면 1회 씀) */
+export function runXpGain(p: Profile, state: GameState): { gained: number; boosted: boolean } {
+  const base = runXpReward(state.hero.runXp ?? 0, state.phase === 'escaped');
+  if (base <= 0 || p.xpBoost <= 0) return { gained: base, boosted: false };
+  return { gained: base + Math.floor((base * XP_BOOST_PCT) / 100), boosted: true };
+}
+
+// ---- 광고 보상 ----------------------------------------------------------------
+
+/** 오늘 본 횟수 (날짜가 바뀌었으면 0) */
+export function adsToday(p: Profile, today: string): AdCounts {
+  return p.ads.day === today ? p.ads : { day: today, daily: 0, restock: 0 };
+}
+
+export function withAdUse(p: Profile, today: string, kind: 'daily' | 'restock'): Profile {
+  const cur = adsToday(p, today);
+  return { ...p, ads: { ...cur, [kind]: cur[kind] + 1 } };
 }
 
 export function loadProfile(): Profile {
@@ -261,7 +292,8 @@ export function onEnter(p: Profile, state: GameState): Profile {
  * 사망하면 안전 주머니만 남는다. 어느 쪽이든 상인들은 새로 들여놓고, 직업 경험치가 쌓인다 (사망은 절반).
  */
 export function onEnd(p0: Profile, state: GameState): Profile {
-  const p = withXp(p0, state.hero.classId, runXpGain(state));
+  const xp = runXpGain(p0, state);
+  const p = { ...withXp(p0, state.hero.classId, xp.gained), xpBoost: xp.boosted ? p0.xpBoost - 1 : p0.xpBoost };
   const pocket = state.pocket.map((e) => e.item);
   const merchants = markRestock(p.merchants);
   if (state.phase !== 'escaped') return { ...p, stash: compactStacks(state.stashLeft), pocket, merchants };

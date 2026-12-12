@@ -202,9 +202,9 @@ export function usedCells(entries: readonly GridEntry[]): number {
 
 // ---- 종류 (창고 보기·경매장 필터) ---------------------------------------------------
 
-export type ItemCategory = 'all' | 'weapon' | 'armor' | 'jewel' | 'consumable' | 'valuable';
-export const CATEGORIES: readonly ItemCategory[] = ['all', 'weapon', 'armor', 'jewel', 'consumable', 'valuable'];
-export const CATEGORY_LABEL: Record<ItemCategory, string> = { all: '전체', weapon: '무기', armor: '방어구', jewel: '장신구', consumable: '소모품', valuable: '보물' };
+export type ItemCategory = 'all' | 'weapon' | 'armor' | 'jewel' | 'consumable' | 'material' | 'valuable';
+export const CATEGORIES: readonly ItemCategory[] = ['all', 'weapon', 'armor', 'jewel', 'consumable', 'material', 'valuable'];
+export const CATEGORY_LABEL: Record<ItemCategory, string> = { all: '전체', weapon: '무기', armor: '방어구', jewel: '장신구', consumable: '소모품', material: '재료', valuable: '보물' };
 
 export function categoryOf(it: Item): Exclude<ItemCategory, 'all'> {
   const slot = itemBase(it).slot;
@@ -212,6 +212,7 @@ export function categoryOf(it: Item): Exclude<ItemCategory, 'all'> {
   if (slot === 'ring' || slot === 'neck') return 'jewel';
   if (slot === 'valuable') return 'valuable';
   if (slot === 'consumable') return 'consumable';
+  if (slot === 'material') return 'material';
   return 'armor';
 }
 
@@ -304,7 +305,7 @@ export const SORT_MODES: readonly SortMode[] = ['kind', 'rarity', 'value'];
 export const SORT_LABEL: Record<SortMode, string> = { kind: '종류', rarity: '등급', value: '가치' };
 
 /** 종류 순서: 무기 → 방어구(머리~망토) → 장신구 → 소모품 → 보물 */
-const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'valuable'];
+const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'material', 'valuable'];
 
 /** 창고 목록을 정렬한 새 배열. 같으면 등급 높은 것·비싼 것·이름 순 */
 export function sortItems(items: readonly Item[], mode: SortMode): Item[] {
@@ -335,6 +336,7 @@ export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
       return ['ring1', 'ring2'];
     case 'valuable':
     case 'consumable':
+    case 'material':
       return [];
     default:
       return [b.slot];
