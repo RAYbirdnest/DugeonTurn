@@ -7,7 +7,7 @@
 //   friends/{uidA_uidB}    { a(신청한 사람), b, aName, bName, status(pending|accepted), at } — 문서 id는 두 uid를 정렬해서 잇는다
 //   chat/{id}              전체 채팅 { uid, name, text, at }
 //   users/{uid}/inbox/{id} 귓속말 { from, fromName, to, toName, text, at, out(내가 보낸 사본) }
-//   parties/{id}           { leader, members[], names{}, ready{}, invites[], at } — 최대 4명
+//   parties/{id}           { leader, members[], names{}, ready{}, invites[], at } — 최대 2명 (임시)
 //   parties/{id}/msgs/{id} 파티 채팅 { uid, name, text, at }
 //   reports/{id}           신고 { by, target, targetName, text, at } (쓰기만)
 import {

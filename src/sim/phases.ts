@@ -11,6 +11,9 @@ import {
   EXIT_MIN_DISTANCE,
   EXIT_OPEN_PCT,
   EXTRACT_NOISE_RADIUS,
+  FIXED_EXIT_PHASE,
+  FIXED_EXITS,
+  PARTY_EXTRA_EXITS,
   EXTRACT_TICKS,
   MIN_STANDING_ROOMS,
   TICK_MS,
@@ -46,6 +49,38 @@ export function initPhases(state: GameState): void {
   state.phaseEndTick = state.phaseLengths[0];
   scheduleExits(state, 0);
   planNextCollapse(state);
+  placeFixedExits(state);
+}
+
+/** 고정 탈출구 0~2개: 시작 방에서 멀리, 서로 다른 방에 숨겨 둔다 (아직 닫힘) */
+function placeFixedExits(state: GameState): void {
+  const count = randInt(state, FIXED_EXITS[0], FIXED_EXITS[1]);
+  const h = state.hero;
+  let candidates = state.rooms.filter((r) => !(h.x >= r.x && h.x < r.x + r.w && h.y >= r.y && h.y < r.y + r.h));
+  const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
+  if (far.length > 0) candidates = far;
+  for (let k = 0; k < count && candidates.length > 0; k++) {
+    const room = candidates.splice(randInt(state, 0, candidates.length - 1), 1)[0];
+    const spot = freeSpot(state, room);
+    if (spot === null) continue;
+    state.exits.push({ id: state.nextExitId++, x: spot.x, y: spot.y, open: false, phaseIdx: -1, fixed: true, hintX: spot.x, hintY: spot.y });
+  }
+}
+
+/** 방 안의 빈 바닥 (상자·탈출구·몬스터·영웅과 겹치지 않게) */
+function freeSpot(state: GameState, room: Room): { x: number; y: number } | null {
+  const h = state.hero;
+  for (let tries = 0; tries < 20; tries++) {
+    const x = randInt(state, room.x, room.x + room.w - 1);
+    const y = randInt(state, room.y, room.y + room.h - 1);
+    if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
+    if (state.containers.some((c) => c.x === x && c.y === y)) continue;
+    if (state.exits.some((e) => e.x === x && e.y === y)) continue;
+    if (state.monsters.some((m) => m.alive && m.x === x && m.y === y)) continue;
+    if (x === h.x && y === h.y) continue;
+    return { x, y };
+  }
+  return null;
 }
 
 /** 이번 페이즈 탈출구가 열릴 시점을 정한다 (phaseStart: 이번 페이즈가 시작한 틱) */
@@ -135,6 +170,10 @@ function advancePhase(state: GameState): void {
   const pctAt = EXIT_OPEN_PCT[state.phaseIdx] ?? 0;
   const note = pctAt > 0 ? ` · ${Math.round((state.phaseLengths[state.phaseIdx] * pctAt * TICK_MS) / 100 / 1000)}초 뒤 탈출구가 열린다` : '';
   log(state, 'phase', `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} 시작${note}`);
+  // 숨은 고정 탈출구가 열린다 (무너진 방에 있던 것은 그대로 막힘)
+  if (state.phaseIdx === FIXED_EXIT_PHASE) {
+    for (const e of state.exits) if (e.fixed && !isCollapsedAt(state, e.x, e.y)) e.open = true;
+  }
   scheduleExits(state, phaseStart);
   planNextCollapse(state);
 }
@@ -145,6 +184,8 @@ function collapseRoom(state: GameState, r: Room): void {
   for (let y = r.y; y < r.y + r.h; y++) {
     for (let x = r.x; x < r.x + r.w; x++) state.collapsed[y * state.width + x] = 1;
   }
+  // 무너진 방의 고정 탈출구는 막힌다
+  for (const e of state.exits) if (e.fixed && e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h) e.open = false;
   // 무너진 방에 있던 몬스터는 깔린다 (지금 싸우는 상대는 제외)
   const enc = state.encounter;
   const fighting = enc === null ? [] : [enc.leaderId, ...enc.followerIds];
@@ -172,34 +213,30 @@ function planNextCollapse(state: GameState): void {
 function spawnExits(state: GameState): void {
   const h = state.hero;
   const [lo, hi] = EXIT_COUNT[state.phaseIdx] ?? [1, 2];
-  const count = randInt(state, lo, hi);
+  // 파티 판은 열릴 때마다 1~2개 더
+  const count = randInt(state, lo, hi) + (state.party !== null ? randInt(state, PARTY_EXTRA_EXITS[0], PARTY_EXTRA_EXITS[1]) : 0);
   if (count <= 0) return;
   let candidates = state.rooms.filter((r) => !r.collapsed && !r.collapseNext);
   const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
   if (far.length > 0) candidates = far;
   let made = 0;
+  // 지난 페이즈에 닫힌 탈출구 자리는 다시 쓸 수 있다
+  state.exits = state.exits.filter((e) => e.open || e.fixed);
   for (let k = 0; k < count && candidates.length > 0; k++) {
     const room = candidates.splice(randInt(state, 0, candidates.length - 1), 1)[0];
-    for (let tries = 0; tries < 20; tries++) {
-      const x = randInt(state, room.x, room.x + room.w - 1);
-      const y = randInt(state, room.y, room.y + room.h - 1);
-      if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
-      if (state.containers.some((c) => c.x === x && c.y === y)) continue;
-      if (state.exits.some((e) => e.open && e.x === x && e.y === y)) continue;
-      if (state.monsters.some((m) => m.alive && m.x === x && m.y === y)) continue;
-      if (x === h.x && y === h.y) continue;
-      state.exits.push({
-        id: state.nextExitId++,
-        x,
-        y,
-        open: true,
-        phaseIdx: state.phaseIdx,
-        hintX: clamp(x + randInt(state, -EXIT_HINT_JITTER, EXIT_HINT_JITTER), 0, state.width - 1),
-        hintY: clamp(y + randInt(state, -EXIT_HINT_JITTER, EXIT_HINT_JITTER), 0, state.height - 1),
-      });
-      made++;
-      break;
-    }
+    const spot = freeSpot(state, room);
+    if (spot === null) continue;
+    state.exits.push({
+      id: state.nextExitId++,
+      x: spot.x,
+      y: spot.y,
+      open: true,
+      phaseIdx: state.phaseIdx,
+      fixed: false,
+      hintX: clamp(spot.x + randInt(state, -EXIT_HINT_JITTER, EXIT_HINT_JITTER), 0, state.width - 1),
+      hintY: clamp(spot.y + randInt(state, -EXIT_HINT_JITTER, EXIT_HINT_JITTER), 0, state.height - 1),
+    });
+    made++;
   }
   if (made > 0) log(state, 'exit', `탈출구 ${made}개가 열렸다 (지도에 대략 표시, 이번 페이즈 동안만)`);
 }

@@ -71,3 +71,72 @@ export function askText(opts: AskOptions): Promise<string | null> {
 export function isAsking(): boolean {
   return open;
 }
+
+export interface ConfirmOptions {
+  title: string;
+  /** 줄마다 한 문단 */
+  lines: string[];
+  ok: string;
+  cancel: string;
+  /** 확인 버튼을 위험(붉은) 색으로 */
+  danger?: boolean;
+}
+
+/** 경고·확인 창: 확인이면 true. Esc·바깥 누르기·취소는 false (Enter는 실수 방지로 취소) */
+export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
+  if (open) return Promise.resolve(false);
+  open = true;
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.style.cssText =
+      'position:fixed;inset:0;z-index:20;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;touch-action:auto';
+    const box = document.createElement('div');
+    box.style.cssText = `background:linear-gradient(#2a2219,#15110d);border:1.5px solid ${opts.danger === true ? '#c0503a' : '#c9a052'};border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:18px 20px;width:min(420px,90vw);color:#ece0c2;display:flex;flex-direction:column;gap:10px`;
+    const title = document.createElement('div');
+    title.textContent = opts.title;
+    title.style.cssText = `font-weight:700;font-size:18px;color:${opts.danger === true ? '#ff9a7a' : '#f6dc96'};font-family:"Gowun Batang","Batang",serif`;
+    box.appendChild(title);
+    for (const line of opts.lines) {
+      const p = document.createElement('div');
+      p.textContent = line;
+      p.style.cssText = 'font-size:14px;line-height:1.5;color:#d8ccb0';
+      box.appendChild(p);
+    }
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:6px;flex-wrap:wrap';
+    const mk = (label: string, kind: 'ok' | 'danger' | 'plain'): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      const bg = kind === 'danger' ? 'linear-gradient(#8a2e1e,#4a160c)' : kind === 'ok' ? 'linear-gradient(#7d5c22,#3e2c0f)' : 'linear-gradient(#3b3125,#221b14)';
+      const bd = kind === 'danger' ? '#e0705a' : kind === 'ok' ? '#c9a052' : '#6b5337';
+      b.style.cssText = `min-width:120px;min-height:44px;padding:0 14px;font-size:15px;font-weight:700;background:${bg};color:#fff1d8;border:1.2px solid ${bd};border-radius:5px`;
+      return b;
+    };
+    const cancel = mk(opts.cancel, 'ok');
+    const ok = mk(opts.ok, opts.danger === true ? 'danger' : 'plain');
+    const done = (v: boolean): void => {
+      open = false;
+      window.removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      resolve(v);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (e.key === 'Escape' || e.key === 'Enter') done(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    ok.onclick = () => done(true);
+    cancel.onclick = () => done(false);
+    wrap.onpointerdown = (e) => {
+      e.stopPropagation();
+      if (e.target === wrap) done(false);
+    };
+    row.appendChild(ok);
+    row.appendChild(cancel);
+    box.appendChild(row);
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+    cancel.focus();
+  });
+}

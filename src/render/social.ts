@@ -2,7 +2,7 @@
 // 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·결투·파티 초대 바로 가기
 // 채팅: 전체 · 파티 · 귓속말. 이름을 누르면 귓속말·친구 추가·차단·신고. 글은 아래 입력칸(HTML)에 쓴다
 // 결투장: 상대 장비로 만든 고스트와 싸운다 (아이템 손실 없음, 점수만)
-// 파티: 최대 4명 대기실 · 초대 · 준비. 같이 입장은 실시간 게임 서버 도입 후
+// 파티: 최대 PARTY_MAX명 · 초대 · 준비. 방장이 입장하면 준비한 파티원이 함께 들어간다
 import type { CardStats, DuelCard } from '../duel';
 import type { Account } from '../online/online';
 import { ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type Party, type SocialState } from '../online/socialTypes';
@@ -681,7 +681,7 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
   const rowH = UI.compact ? 52 : 46 * s;
   if (p === null) {
     txt(ctx, '파티', S.body.x + S.body.w / 2, S.body.y + 20 * s, 22 * s, T.goldHi, { align: 'center', bold: true, title: true, shadow: true });
-    txt(ctx, '친구와 최대 4명까지 파티를 꾸려 대기실에서 모입니다', S.body.x + S.body.w / 2, S.body.y + 58 * s, 13 * s, T.textSub, { align: 'center' });
+    txt(ctx, `친구와 최대 ${PARTY_MAX}명까지 파티를 꾸려 함께 던전에 들어갑니다`, S.body.x + S.body.w / 2, S.body.y + 58 * s, 13 * s, T.textSub, { align: 'center' });
     txt(ctx, '같은 던전에 함께 들어가는 기능은 실시간 게임 서버를 붙인 뒤에 열립니다', S.body.x + S.body.w / 2, S.body.y + 80 * s, 12 * s, T.textFaint, { align: 'center' });
     button(ctx, P.create, '파티 만들기', { s, kind: 'primary', title: true, size: 15 });
     const cy = panel(ctx, P.invites, { title: '받은 파티 초대', s, tone: 'base' });

@@ -73,6 +73,7 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     stamina: 0,
     sprint: false,
     winded: false,
+    hpCutPct: 0,
   };
 }
 

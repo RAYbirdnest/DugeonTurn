@@ -90,7 +90,7 @@ service cloud.firestore {
       allow update: if false;
     }
 
-    // 파티(대기실): 최대 4명. 파티장은 초대·내보내기·해산, 초대받은 사람은 들어오거나 거절, 파티원은 자기 준비만 바꾸고 나간다
+    // 파티: 최대 2명(임시). 파티장은 초대·내보내기·해산, 초대받은 사람은 들어오거나 거절, 파티원은 자기 준비만 바꾸고 나간다
     match /parties/{id} {
       function p() {
         return request.resource.data;
@@ -102,7 +102,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && p().keys().hasOnly(['leader', 'members', 'names', 'ready', 'invites', 'at'])
         && p().leader == me() && p().members == [me()] && p().invites.size() == 0;
-      allow update: if signedIn() && p().leader == resource.data.leader && p().members.size() + p().invites.size() <= 4 && (
+      allow update: if signedIn() && p().leader == resource.data.leader && p().members.size() + p().invites.size() <= 2 && (
         // 파티장: 초대 목록을 바꾸고, 파티원을 내보낸다 (새로 넣지는 못한다)
         (me() == resource.data.leader
           && changed().hasOnly(['members', 'invites', 'names', 'ready'])
@@ -159,6 +159,16 @@ service cloud.firestore {
       }
     }
 
+    // 운영: 점검 상태(meta/status)와 공지(notices). 누구나 읽고, 쓰기는 Firebase 콘솔에서만
+    match /meta/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /notices/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // 신고: 쓰기만 (읽기는 콘솔에서)
     match /reports/{id} {
       allow create: if signedIn()
@@ -177,10 +187,13 @@ service cloud.firestore {
         && request.resource.data.price is int
         && request.resource.data.price > 0 && request.resource.data.price <= 1000000
         && request.resource.data.buyerUid == null
-        && request.resource.data.collected == false;
+        && request.resource.data.collected == false
+        && request.resource.data.createdAt == request.time;
       allow update: if signedIn() && (
         // 구매: 열린 매물을 판매자가 아닌 사람이 산다
+        // (등록 기한 3일이 지난 매물은 살 수 없다)
         (resource.data.status == 'open' && resource.data.sellerUid != me()
+          && request.time < resource.data.createdAt + duration.value(3, 'd')
           && request.resource.data.status == 'sold' && request.resource.data.buyerUid == me()
           && changed().hasOnly(['status', 'buyerUid', 'buyerName', 'soldAt']))
         // 내리기: 판매자만, 열려 있을 때만

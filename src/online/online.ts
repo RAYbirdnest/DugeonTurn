@@ -33,6 +33,7 @@ import {
   initializeFirestore,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -46,8 +47,9 @@ import {
 import { profileFromData, type Profile } from '../profile';
 import { compactStacks } from '../sim/items';
 import type { Item } from '../sim/types';
-import { AUCTION_FEE_PCT, firebaseConfig, MAX_LISTINGS, MAX_PRICE } from './config';
+import { AUCTION_FEE_PCT, firebaseConfig, LISTING_DAYS, listingExpired, MAX_LISTINGS, MAX_PRICE } from './config';
 import { createSocial, type SocialApi, type SocialState } from './social';
+import type { Notice, ServerStatus } from './socialTypes';
 
 export interface Account {
   uid: string;
@@ -67,6 +69,8 @@ export interface Listing {
   buyerName: string;
   collected: boolean;
   createdAt: number;
+  /** 이 시각(ms)이 지나면 살 수 없고 판매자에게 돌아간다 (올린 지 3일) */
+  expiresAt: number;
 }
 
 export type Side = 'a' | 'b';
@@ -102,6 +106,10 @@ export interface OnlineCallbacks {
   onMyListings(list: Listing[]): void;
   /** 친구·채팅·파티가 바뀔 때마다 */
   onSocial(s: SocialState): void;
+  /** 점검 상태 (meta/status, 로그인 없이도 받는다) */
+  onStatus(s: ServerStatus | null): void;
+  /** 공지 (notices, 최신 30개) */
+  onNotices(list: Notice[]): void;
   onError(message: string): void;
 }
 
@@ -184,8 +192,10 @@ function toListing(id: string, d: DocumentData): Listing {
     buyerName: String(d.buyerName ?? ''),
     collected: d.collected === true,
     createdAt: millis(d.createdAt),
+    expiresAt: millis(d.createdAt) + LISTING_DAYS * 86400000,
   };
 }
+
 
 function toTrade(id: string, d: DocumentData): Trade {
   const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]) : []);
@@ -335,6 +345,41 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       }
     })();
   });
+  // 점검·공지: 로그인 없이 누구나 읽는다 (Firebase 콘솔에서 고친다)
+  onSnapshot(
+    doc(db, 'meta', 'status'),
+    (snap) => {
+      const d = snap.data();
+      if (d === undefined) return cb.onStatus(null);
+      cb.onStatus({
+        maintenance: d.maintenance === true,
+        title: typeof d.title === 'string' ? d.title.slice(0, 60) : '',
+        message: typeof d.message === 'string' ? d.message.slice(0, 600) : '',
+        until: typeof d.until === 'string' ? d.until.slice(0, 60) : '',
+        allow: Array.isArray(d.allow) ? d.allow.filter((x: unknown): x is string => typeof x === 'string') : [],
+      });
+    },
+    () => cb.onStatus(null),
+  );
+  onSnapshot(
+    query(collection(db, 'notices'), orderBy('at', 'desc'), limit(30)),
+    (snap) => {
+      const list: Notice[] = [];
+      snap.forEach((d) => {
+        const x = d.data();
+        list.push({
+          id: d.id,
+          title: typeof x.title === 'string' ? x.title.slice(0, 80) : '공지',
+          body: typeof x.body === 'string' ? x.body.slice(0, 3000) : '',
+          at: millis(x.at),
+          pinned: x.pinned === true,
+        });
+      });
+      cb.onNotices(list.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at));
+    },
+    () => cb.onNotices([]),
+  );
+
   // 모바일에서 팝업 대신 이동 방식으로 로그인했다가 돌아온 경우
   getRedirectResult(auth).catch((e: unknown) => cb.onError(e instanceof Error ? e.message : String(e)));
 
@@ -377,7 +422,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         const snap = await getDocs(query(collection(db, 'listings'), where('status', '==', 'open'), limit(200)));
         const list: Listing[] = [];
         snap.forEach((d) => list.push(toListing(d.id, d.data())));
-        return list.sort((x, y) => y.createdAt - x.createdAt);
+        return list.filter((l) => !listingExpired(l)).sort((x, y) => y.createdAt - x.createdAt);
       } catch (e) {
         return fail(e);
       }
@@ -431,6 +476,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
           const p = await readProfile(tx, acc.uid);
           if (l.status !== 'open') throw new Error('이미 팔렸거나 내려간 매물이다');
           if (l.sellerUid === acc.uid) throw new Error('내 매물은 살 수 없다 (내 물건 탭에서 취소)');
+          if (listingExpired(l)) throw new Error('등록 기한(3일)이 지난 매물이다');
           if (p.gold < l.price) throw new Error('골드가 부족하다');
           tx.update(ref, { status: 'sold', buyerUid: acc.uid, buyerName: acc.name, soldAt: serverTimestamp() });
           const next: Profile = { ...p, gold: p.gold - l.price, stash: withIds(p.stash, [l.item]) };

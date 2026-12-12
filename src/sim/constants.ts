@@ -84,6 +84,12 @@ export const EXIT_COUNT: readonly (readonly [number, number])[] = [
   [1, 2],
   [2, 3],
 ];
+/** 파티 판: 탈출구가 열릴 때마다 이만큼 더 [최소, 최대] */
+export const PARTY_EXTRA_EXITS: readonly [number, number] = [1, 2];
+/** 고정 탈출구 수 [최소, 최대]: 판 시작부터 숨은 자리에 있다 */
+export const FIXED_EXITS: readonly [number, number] = [0, 2];
+/** 고정 탈출구가 열리는 페이즈 (0부터, 1 = 2페이즈) */
+export const FIXED_EXIT_PHASE = 1;
 /** 탈출구는 열리는 순간 플레이어에게서 이만큼(맨해튼) 이상 떨어진 방에 생긴다 */
 export const EXIT_MIN_DISTANCE = 20;
 /** 붕괴 경고 시점 (페이즈 종료 30초 전) */

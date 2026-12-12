@@ -77,6 +77,21 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   }
   // 탈출구: 실제 위치가 아니라 대략적인 원
   for (const e of state.exits) {
+    // 고정 탈출구는 직접 본 것만 정확한 자리에 (봉인돼 있으면 회색)
+    if (e.fixed) {
+      if (state.explored[e.y * state.width + e.x] !== 1) continue;
+      const fx = ox + (e.x + 0.5) * ts;
+      const fy = oy + (e.y + 0.5) * ts;
+      ctx.beginPath();
+      ctx.arc(fx, fy, Math.max(4, ts * 0.8), 0, Math.PI * 2);
+      ctx.fillStyle = e.open ? 'rgba(138,92,255,0.9)' : 'rgba(110,100,130,0.7)';
+      ctx.fill();
+      ctx.strokeStyle = e.open ? '#e8dcff' : '#8a8298';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      text(ctx, e.open ? '숨은 탈출구' : '봉인된 탈출구', fx, fy - ts - 8, 11, e.open ? '#d8c8ff' : '#a8a0b4', 'center', true);
+      continue;
+    }
     if (!e.open) continue;
     const cx = ox + (e.hintX + 0.5) * ts;
     const cy = oy + (e.hintY + 0.5) * ts;

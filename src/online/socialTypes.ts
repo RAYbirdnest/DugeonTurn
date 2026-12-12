@@ -3,7 +3,8 @@
 /** 이 시간 안에 접속 신호가 있었으면 접속 중으로 본다 */
 export const ONLINE_MS = 3.5 * 60 * 1000;
 export const CHAT_MAX = 120;
-export const PARTY_MAX = 4;
+/** 파티 최대 인원 (초대 중인 사람 포함). 임시로 2명 */
+export const PARTY_MAX = 2;
 
 export interface Friend {
   /** friends 문서 id */
@@ -69,4 +70,27 @@ export interface NetLink {
   isOpen(uid: string): boolean;
   send(uid: string, msg: unknown): void;
   close(): void;
+}
+
+// ---- 운영: 점검·공지 (Firebase 콘솔에서 쓴다) ------------------------------------------
+
+/** Firestore meta/status 문서 */
+export interface ServerStatus {
+  /** true면 점검 화면 (allow에 든 계정은 그대로 들어간다) */
+  maintenance: boolean;
+  title: string;
+  message: string;
+  /** 끝나는 예정 시각 글 (예: "오후 3시") */
+  until: string;
+  allow: string[];
+}
+
+/** Firestore notices 컬렉션 문서 하나 */
+export interface Notice {
+  id: string;
+  title: string;
+  body: string;
+  /** ms (모르면 0) */
+  at: number;
+  pinned: boolean;
 }

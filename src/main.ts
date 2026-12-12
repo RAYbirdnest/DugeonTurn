@@ -1,15 +1,19 @@
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
-import type { NetLink, SocialState } from './online/socialTypes';
+import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
+import { createNewsUi, drawMaintenance, drawNews, hitMaintenance, hitNews, type NewsInfo, type NewsTab, type NewsUi } from './render/news';
+import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
-import { addMember, dropMember, initParty, isDone, loadSlot, partyStep, saveSlot } from './sim/party';
+import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
+import { listingExpired } from './online/config';
 import { cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, setProfileSaveHook, type Profile } from './profile';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
 import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
-import { askText, isAsking } from './ui/prompt';
+import { askConfirm, askText, isAsking } from './ui/prompt';
+import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
 import { ACTION_ORDER, drawCombat, FX_LIFE_MS, GRADE_COLOR, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
@@ -36,6 +40,7 @@ import {
   hitClassTab,
   hitHome,
   hitOptions,
+  homeChatInputRect,
   type HomeInfo,
   type OptionsInfo,
   hitLobbyChrome,
@@ -84,10 +89,16 @@ interface Settings {
   dmSeen: number;
   /** 차단한 사람 (채팅·귓속말을 숨긴다) */
   blocked: string[];
+  /** 마지막으로 패치노트를 본 버전 ('' = 처음 켬) */
+  seenVersion: string;
+  /** 마지막으로 본 공지 시각 */
+  seenNoticeAt: number;
+  /** 로비 홈 채팅 채널 */
+  homeChat: 'all' | 'party';
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: null, dmSeen: 0, blocked: [] };
+  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: null, dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all' };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -98,6 +109,9 @@ function loadSettings(): Settings {
       if (SORT_MODES.includes(v.stashSort as SortMode)) out.stashSort = v.stashSort as SortMode;
       if (typeof v.dmSeen === 'number' && Number.isFinite(v.dmSeen)) out.dmSeen = v.dmSeen;
       if (Array.isArray(v.blocked)) out.blocked = v.blocked.filter((x): x is string => typeof x === 'string').slice(0, 200);
+      if (typeof v.seenVersion === 'string') out.seenVersion = v.seenVersion;
+      if (typeof v.seenNoticeAt === 'number' && Number.isFinite(v.seenNoticeAt)) out.seenNoticeAt = v.seenNoticeAt;
+      if (v.homeChat === 'party') out.homeChat = 'party';
     }
   } catch {
     // 못 읽으면 기본값
@@ -244,6 +258,11 @@ function switchClass(classId: ClassId): void {
 
 function startRun(): void {
   if (!isLobby()) return;
+  if (maintenanceOn()) {
+    toast('점검 중에는 던전에 들어갈 수 없다', 'err');
+    return;
+  }
+  newsUi.open = false;
   saveLobby();
   enterDungeon(state);
   profile = onEnter(profile, state);
@@ -261,8 +280,9 @@ function finalizeRun(): void {
   saveProfile(profile);
   invOpen = false;
   mapOpen = false;
+  endedAt = performance.now();
   if (guest !== null) guest.stage = 'over';
-  if (host !== null && matesStillIn() > 0) toast('파티원이 아직 던전에 있다 · 이 화면을 열어 두면 판이 계속 흐른다', 'info');
+  if (host !== null && matesStillIn() > 0) toast('파티원이 아직 던전에 있다 · 관전하며 기다릴 수 있다 (나가면 미궁이 닫힌다)', 'info');
 }
 
 // ---- 상인 ------------------------------------------------------------------
@@ -610,6 +630,13 @@ function inventoryActive(): boolean {
 
 window.addEventListener('keydown', (e) => {
   if (isAsking() || isTyping()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
+  if (isLobby() && newsUi.open) {
+    if (e.code === 'Escape' || e.code === 'Backspace') newsUi.open = false;
+    else if (e.code === 'ArrowDown' || e.code === 'PageDown') newsUi.scroll += e.code === 'PageDown' ? 300 : 60;
+    else if (e.code === 'ArrowUp' || e.code === 'PageUp') newsUi.scroll = Math.max(0, newsUi.scroll - (e.code === 'PageUp' ? 300 : 60));
+    return;
+  }
+  if (isLobby() && maintenanceOn()) return;
   if (isLobby()) {
     if (e.code === 'Enter') startRun();
     const keys: Record<string, LobbyTab> = { Digit1: 'class', Digit2: 'gear', Digit3: 'merchant', Digit4: 'trade', Digit5: 'social', Digit0: 'options' };
@@ -622,8 +649,21 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR' || e.code === 'Escape') finishDuel();
     return;
   }
+  if (watching()) {
+    if (e.code === 'Tab' || e.code === 'ArrowRight') {
+      e.preventDefault();
+      cycleWatch(1);
+    } else if (e.code === 'ArrowLeft') cycleWatch(-1);
+    else if (e.code === 'Escape') leaveEndedRun();
+    return;
+  }
   if (state.phase === 'dead' || state.phase === 'escaped') {
-    if (e.code === 'KeyR' || e.code === 'Enter' || e.code === 'Space') {
+    if (watchableMates() > 0 && (e.code === 'KeyW' || e.code === 'Tab')) {
+      e.preventDefault();
+      startWatch();
+      return;
+    }
+    if (e.code === 'KeyR' || e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') {
       e.preventDefault();
       leaveEndedRun();
     }
@@ -747,11 +787,14 @@ function toggleFullscreen(): void {
 }
 
 function onLobbyDown(x: number, y: number, touch: boolean): void {
+  if (newsUi.open) return onNewsDown(x, y);
+  if (maintenanceOn()) return onMaintDown(x, y);
   const chrome = hitLobbyChrome(cssW, cssH, lobbyTab, x, y);
   if (chrome !== null) {
     if (chrome.kind === 'enter') startRun();
     else if (chrome.kind === 'fullscreen') toggleFullscreen();
     else if (chrome.kind === 'options') setLobbyTab(lobbyTab === 'options' ? 'home' : 'options');
+    else if (chrome.kind === 'news') openNews();
     else setLobbyTab('home');
     return;
   }
@@ -839,6 +882,8 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     badges: { social: sb.friends + sb.chat, trade: tradeBadge(), merchant: questsReady, party: sb.party },
     questsReady,
     party: partyView(),
+    chat: homeChat(),
+    news: homeNews(),
   };
 }
 
@@ -872,6 +917,22 @@ function onHomeDown(x: number, y: number): void {
   }
   if (hit.kind === 'solo') {
     startRun();
+    return;
+  }
+  if (hit.kind === 'news') return openNews();
+  if (hit.kind === 'chatCh') {
+    settings.homeChat = hit.ch;
+    saveSettings();
+    if (hit.ch === 'party') partyChatSeen = Date.now();
+    return;
+  }
+  if (hit.kind === 'login') {
+    if (account === null) void runOnline((a) => a.signIn());
+    return;
+  }
+  if (hit.kind === 'chatOpen') {
+    socialUi = { ...socialUi, view: 'chat', chatCh: settings.homeChat === 'party' && social.party !== null ? 'party' : 'all', scroll: 0 };
+    setLobbyTab('social');
     return;
   }
   // 큰 버튼: 방장은 파티와 입장, 파티원은 준비, 혼자면 입장
@@ -928,6 +989,15 @@ function onOptionsDown(x: number, y: number): void {
         toast('모든 기록을 초기화했다', 'info');
       });
       return;
+    case 'copyId': {
+      if (account === null) return;
+      const id = account.uid;
+      void navigator.clipboard
+        ?.writeText(id)
+        .then(() => toast('계정 ID를 복사했다', 'ok'))
+        .catch(() => toast(`계정 ID: ${id}`, 'info'));
+      return;
+    }
     case 'withdraw':
       void askText({ title: '회원 탈퇴: 계정과 서버 기록이 지워집니다. "탈퇴"라고 입력하세요', placeholder: '탈퇴', maxLength: 4 }).then((v) => {
         if (v !== '탈퇴') {
@@ -998,7 +1068,21 @@ canvas.addEventListener('pointerdown', (e) => {
     finishDuel();
     return;
   }
+  if (watching()) {
+    const hit = hitWatchBar(cssW, host !== null && matesStillIn() > 1, x, y);
+    if (hit === 'prev') cycleWatch(-1);
+    else if (hit === 'next') cycleWatch(1);
+    else if (hit === 'leave') leaveEndedRun();
+    return;
+  }
   if (state.phase === 'dead' || state.phase === 'escaped') {
+    // 파티원이 남아 있으면 [관전하기 | 나가기] 버튼만 받는다
+    if (watchableMates() > 0) {
+      const hit = hitEndBar(cssW, cssH, x, y);
+      if (hit === 'watch') startWatch();
+      else if (hit === 'leave') leaveEndedRun();
+      return;
+    }
     leaveEndedRun();
     return;
   }
@@ -1061,6 +1145,10 @@ canvas.addEventListener('pointermove', (e) => {
   const x = e.clientX - canvasLeft;
   const y = e.clientY - canvasTop;
   setPointer(x, y, e.pointerType === 'mouse');
+  if (newsUi.drag !== null) {
+    newsUi.scroll = Math.max(0, newsUi.drag.s0 - (y - newsUi.drag.y0));
+    return;
+  }
   if (inventoryActive()) {
     if (e.pointerId === primaryId || (primaryId === null && e.pointerType === 'mouse')) invPointerMove(state, inv, cssW, cssH, invTop(), x, y);
     return;
@@ -1088,6 +1176,7 @@ canvas.addEventListener('pointermove', (e) => {
 
 const releasePointer = (e: PointerEvent): void => {
   pointerUp(e.pointerType === 'mouse');
+  newsUi.drag = null;
   if (e.pointerId === primaryId) {
     if (inventoryActive()) onInventoryUp();
     primaryId = null;
@@ -1112,6 +1201,10 @@ canvas.addEventListener('pointerleave', (e) => {
 canvas.addEventListener(
   'wheel',
   (e) => {
+    if (isLobby() && newsUi.open) {
+      newsUi.scroll = Math.max(0, newsUi.scroll + e.deltaY * 0.8);
+      return;
+    }
     if (!(isLobby() && lobbyTab === 'social' && socialUi.view === 'chat')) return;
     socialUi.scroll = Math.max(0, socialUi.scroll + (e.deltaY < 0 ? 2 : -2));
   },
@@ -1290,6 +1383,7 @@ function frame(now: number): void {
   }
   popups = popups.filter((p) => p.until > now);
   combatFx = combatFx.filter((f) => now - f.born < FX_LIFE_MS);
+  if (watchFx.length > 0) watchFx = watchFx.filter((f) => now - f.born < FX_LIFE_MS).slice(-24);
   // 체력 변화로 얼굴 표정을 바꾼다 (전투·붕괴 피해, 물약 모두)
   if (lastHp >= 0 && state.hero.hp < lastHp) hurtAt = now;
   if (lastHp >= 0 && state.hero.hp > lastHp) healAt = now;
@@ -1297,7 +1391,18 @@ function frame(now: number): void {
   checkDuelEnd();
 
   let chatRect: ReturnType<typeof chatInputRectNow> = null;
-  if (isLobby()) {
+  let chatPh = chatPlaceholder();
+  let chatSend: (text: string) => void = sendChat;
+  if (isLobby() && maintenanceOn() && serverStatus !== null) {
+    drawMaintenance(ctx, cssW, cssH, { status: serverStatus, signedIn: account !== null, account: account?.name ?? '', newsBadge: newsBadge(), now });
+    if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
+  } else if (isLobby()) {
+    // 새 버전으로 처음 켰으면 바뀐 점을 한 번 띄운다
+    if (showPatchOnLobby) {
+      showPatchOnLobby = false;
+      openNews('patch');
+      toast(`업데이트됐다: v${VERSION} · ${PATCH_NOTES[0].title}`, 'gold');
+    }
     // 판 도중에 확정·취소된 거래가 있으면 로비에 돌아왔을 때 정리한다
     if (now > nextSettleCheck) {
       nextSettleCheck = now + 2000;
@@ -1311,10 +1416,18 @@ function frame(now: number): void {
       classId: state.hero.classId,
       isFull: isFullscreen(),
       account: account === null ? '' : account.name,
+      newsBadge: newsBadge(),
       now,
     });
     if (lobbyTab === 'home') {
-      drawHome(ctx, cssW, cssH, homeInfo(now, sb));
+      const hInfo = homeInfo(now, sb);
+      drawHome(ctx, cssW, cssH, hInfo);
+      if (hInfo.chat.ch === 'party') partyChatSeen = Date.now();
+      if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open) {
+        chatRect = homeChatInputRect(cssW, cssH, hInfo.party);
+        chatPh = hInfo.chat.ch === 'party' ? '파티원에게 (Enter)' : '모두에게 (Enter)';
+        chatSend = sendHomeChat;
+      }
     } else if (lobbyTab === 'options') {
       drawOptions(ctx, cssW, cssH, optionsInfo());
     } else if (lobbyTab === 'class') {
@@ -1334,11 +1447,14 @@ function frame(now: number): void {
       chatRect = chatInputRectNow();
     }
     fadeIn(ctx, contentRect(cssW, cssH), tabChangedAt);
+    if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
   } else if (guest !== null && guest.stage === 'joining') {
     drawBackdrop(ctx, cssW, cssH);
     const dots = '.'.repeat(1 + (Math.floor(now / 400) % 3));
     txt(ctx, `방장의 던전으로 들어가는 중${dots}`, cssW / 2, cssH / 2 - 10, 20, TH.gold, { align: 'center', bold: true, title: true, shadow: true });
     txt(ctx, `${partyName(guest.leader)}님 기기에서 판이 열린다`, cssW / 2, cssH / 2 + 22, 13, TH.textDim, { align: 'center' });
+  } else if (watching()) {
+    drawWatch(now);
   } else if (duelCtx !== null && state.encounter === null) {
     // 결투가 끝나 상대가 쓰러졌다: 결과 화면만
     drawBackdrop(ctx, cssW, cssH);
@@ -1356,7 +1472,11 @@ function frame(now: number): void {
     else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
-    if (state.phase === 'dead' || state.phase === 'escaped') drawEndOverlay(ctx, cssW, cssH, state);
+    if (state.phase === 'dead' || state.phase === 'escaped') {
+      const n = watchableMates();
+      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined);
+      if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
+    }
     else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
     else if (invOpen) {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
@@ -1364,7 +1484,7 @@ function frame(now: number): void {
     } else drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
   }
   if (duelCtx !== null) drawDuelHud(now);
-  placeChatInput(chatRect, chatPlaceholder(), sendChat);
+  placeChatInput(chatRect, chatPh, chatSend);
   drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : 50);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
   requestAnimationFrame(frame);
@@ -1453,6 +1573,19 @@ async function refreshListings(): Promise<void> {
 /** 확정된 거래는 받고, 취소된 거래는 맡긴 것을 돌려받는다 (로비에 있을 때 자동으로) */
 function autoSettle(): void {
   if (api === null || account === null || !isLobby()) return;
+  // 등록 기한(3일)이 지난 내 매물은 창고로 돌려받는다
+  for (const l of myListings) {
+    if (!listingExpired(l) || settling.has(l.id)) continue;
+    settling.add(l.id);
+    void api
+      .cancelListing(l.id)
+      .then((p) => {
+        adoptStash(p);
+        tradeMessage(`기한이 지난 매물을 돌려받았다: ${itemTitle(l.item)}`, 'info');
+      })
+      .catch(() => undefined)
+      .finally(() => settling.delete(l.id));
+  }
   for (const t of trades) {
     const me = t.a === account.uid ? 'a' : 'b';
     const need = (t.status === 'locked' && !t[`${me}Claimed`]) || (t.status === 'cancelled' && t[`${me}Escrowed`]);
@@ -1509,6 +1642,14 @@ function startOnline(): void {
         },
         onSocial(st) {
           onSocialState(st);
+        },
+        onStatus(s) {
+          onServerStatus(s);
+        },
+        onNotices(list) {
+          const fresh = list.some((n) => n.at > settings.seenNoticeAt);
+          if (fresh && notices.length > 0 && list[0]?.id !== notices[0]?.id) toast(`새 공지: ${list[0].title}`, 'gold');
+          notices = list;
         },
         onError(message) {
           tradeMessage(message, 'err');
@@ -1782,19 +1923,185 @@ async function runSocial<T>(fn: (a: OnlineApi) => Promise<T>): Promise<{ v: T } 
 }
 
 function sendChat(text: string): void {
+  sendChatTo(socialUi.chatCh, text);
+}
+
+/** 로비 홈 채팅 상자에서 보내기 (전체·파티) */
+function sendHomeChat(text: string): void {
+  sendChatTo(homeChatCh(), text);
+}
+
+function homeChatCh(): 'all' | 'party' {
+  return settings.homeChat === 'party' && social.party !== null ? 'party' : 'all';
+}
+
+function sendChatTo(ch: ChatChannel, text: string): void {
   if (api === null || account === null) return;
-  const ch = socialUi.chatCh;
   if (text.trim() === '') return;
   if (ch === 'dm' && socialUi.dmTo === null) return toast('귓속말 받을 사람을 먼저 고르세요', 'err');
   if (ch === 'party' && social.party === null) return toast('파티에 들어가 있지 않다', 'err');
   const body = cleanWords(text);
   clearChatInput();
   void api.social
-    .sendChat(ch, body, socialUi.dmTo ?? undefined)
+    .sendChat(ch, body, ch === 'dm' ? (socialUi.dmTo ?? undefined) : undefined)
     .then(() => {
       socialUi.scroll = 0;
     })
     .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), 'err'));
+}
+
+// ---- 운영: 공지·패치노트(확성기) · 점검 화면 · 업데이트 알림 ------------------------------
+
+let serverStatus: ServerStatus | null = null;
+let notices: Notice[] = [];
+let newsUi: NewsUi = createNewsUi();
+/** 배포된 새 버전이 있다 (새로고침하면 적용) */
+let updateReady = false;
+let maintWarned = false;
+/** 파티 채팅을 마지막으로 본 시각 (홈 채팅 상자의 빨간 점) */
+let partyChatSeen = Date.now();
+/** 새 버전으로 처음 켰다: 로비에 오면 패치노트를 한 번 띄운다 */
+let showPatchOnLobby = settings.seenVersion !== VERSION && (settings.seenVersion !== '' || profile.runs > 0);
+if (settings.seenVersion === '' && !showPatchOnLobby) {
+  // 처음 하는 사람에게는 업데이트 알림 대신 그냥 지금 버전으로 둔다
+  settings.seenVersion = VERSION;
+  saveSettings();
+}
+
+/** 점검 중이고 이 계정은 허용 목록에 없다 */
+function maintenanceOn(): boolean {
+  if (serverStatus === null || !serverStatus.maintenance) return false;
+  return !(account !== null && serverStatus.allow.includes(account.uid));
+}
+
+function unseenNotice(): boolean {
+  return notices.some((n) => n.at > settings.seenNoticeAt);
+}
+
+function unseenPatch(): boolean {
+  return settings.seenVersion !== VERSION;
+}
+
+function newsBadge(): boolean {
+  return unseenNotice() || unseenPatch() || updateReady;
+}
+
+function markNewsSeen(tab: NewsTab): void {
+  if (tab === 'patch') settings.seenVersion = VERSION;
+  else settings.seenNoticeAt = Math.max(settings.seenNoticeAt, ...notices.map((n) => n.at));
+  saveSettings();
+}
+
+function openNews(tab?: NewsTab): void {
+  const t = tab ?? (unseenNotice() ? 'notice' : 'patch');
+  newsUi = { ...newsUi, open: true, tab: t, scroll: 0, drag: null };
+  markNewsSeen(t);
+}
+
+function newsInfo(now: number): NewsInfo {
+  return { notices, patches: PATCH_NOTES, unseenNotice: unseenNotice(), unseenPatch: unseenPatch(), updateReady, version: VERSION, now };
+}
+
+function onNewsDown(x: number, y: number): void {
+  const hit = hitNews(cssW, cssH, updateReady, x, y);
+  switch (hit) {
+    case 'outside':
+    case 'close':
+      newsUi.open = false;
+      return;
+    case 'notice':
+    case 'patch':
+      if (newsUi.tab !== hit) newsUi = { ...newsUi, tab: hit, scroll: 0 };
+      markNewsSeen(hit);
+      return;
+    case 'up':
+      newsUi.scroll = Math.max(0, newsUi.scroll - 160);
+      return;
+    case 'down':
+      newsUi.scroll += 160;
+      return;
+    case 'reload':
+      saveLobby();
+      window.location.reload();
+      return;
+    case 'body':
+      newsUi.drag = { y0: y, s0: newsUi.scroll };
+      return;
+    default:
+      return;
+  }
+}
+
+function onMaintDown(x: number, y: number): void {
+  const hit = hitMaintenance(cssW, cssH, x, y);
+  if (hit === 'news') openNews();
+  else if (hit === 'fullscreen') toggleFullscreen();
+  else if (hit === 'login') {
+    if (account === null) void runOnline((a) => a.signIn());
+    else void runOnline((a) => a.signOut());
+  }
+}
+
+/** 점검 상태가 바뀌었다 */
+function onServerStatus(s: ServerStatus | null): void {
+  const was = maintenanceOn();
+  serverStatus = s;
+  const now = maintenanceOn();
+  if (now && !was) {
+    if (!isLobby()) {
+      if (!maintWarned) toast('점검이 시작됐다 · 이 판은 끝까지 할 수 있고, 끝나면 점검 화면이 뜬다', 'err');
+      maintWarned = true;
+    } else newsUi.open = false;
+  }
+  if (!now) maintWarned = false;
+}
+
+/** 배포된 version.json의 빌드 번호가 지금 것과 다르면 새 업데이트 */
+async function checkVersion(): Promise<void> {
+  if (updateReady || window.location.protocol === 'file:') return;
+  try {
+    const r = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const v = (await r.json()) as { build?: unknown };
+    if (typeof v.build === 'string' && v.build !== __BUILD_ID__) {
+      updateReady = true;
+      toast(isLobby() ? '새 업데이트가 나왔다 · 확성기에서 새로고침하면 적용된다' : '새 업데이트가 나왔다 · 이 판이 끝나고 로비에서 새로고침', 'gold');
+    }
+  } catch {
+    // 개발 서버·오프라인이면 무시
+  }
+}
+setTimeout(() => void checkVersion(), 15000);
+setInterval(() => void checkVersion(), 5 * 60 * 1000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void checkVersion();
+});
+
+/** 로비 홈 오른쪽 아래 소식: 안 본 공지가 있으면 공지, 아니면 최신 패치 */
+function homeNews(): HomeInfo['news'] {
+  const n = notices[0];
+  if (n !== undefined && (unseenNotice() || !unseenPatch())) {
+    return { title: `공지 · ${n.title}`, lines: n.body.split('\n').slice(0, 4), badge: unseenNotice() };
+  }
+  const p = PATCH_NOTES[0];
+  return { title: `v${p.version} · ${p.title}`, lines: p.items.slice(0, 4).map((t) => `• ${t}`), badge: unseenPatch() || updateReady };
+}
+
+function homeChat(): HomeInfo['chat'] {
+  const ch = homeChatCh();
+  const src = ch === 'party' ? social.partyChat : social.all;
+  const me = account?.uid ?? '';
+  return {
+    signedIn: account !== null,
+    ch,
+    inParty: social.party !== null,
+    lines: [...src]
+      .filter((m) => !blocked.has(m.uid))
+      .sort((a, b) => a.at - b.at)
+      .slice(-14)
+      .map((m) => ({ name: m.name, text: m.text, mine: m.uid === me })),
+    unreadParty: social.partyChat.some((m) => m.at > partyChatSeen && m.uid !== me),
+  };
 }
 
 function openWhisper(uid: string, name: string): void {
@@ -2156,9 +2463,19 @@ interface HostRun {
   caches: Map<string, ViewCache>;
   queues: Map<number, Exclude<Cmd, null>[]>;
   dirs: Map<number, Dir | null>;
+  /** 판이 끝나 관전 중인 파티원: 보고 있는 칸과 그 칸용 캐시 */
+  watch: Map<string, { slot: number; cache: ViewCache }>;
 }
 let host: HostRun | null = null;
-let hostLeaveArmedAt = -9999;
+
+// 관전 (내 판이 끝났는데 파티원이 남아 있을 때)
+/** 방장: 보고 있는 칸 */
+let watchSlot: number | null = null;
+/** 파티원: 방장이 보내 주는 다른 파티원 모습 */
+let gWatch: { on: boolean; state: GameState | null; name: string } = { on: false, state: null, name: '' };
+let watchFx: FxView[] = [];
+/** 내 판이 끝난 시각 (사망 직후 키 연타로 바로 나가지 않게) */
+let endedAt = -99999;
 
 interface GuestRun {
   run: string;
@@ -2217,10 +2534,10 @@ function startPartyRun(): void {
     return;
   }
   const me = account.uid;
-  const want = p.members.filter((u) => u !== me && p.ready[u] === true && linkOpen(u));
+  const want = p.members.filter((u) => u !== me && p.ready[u] === true && linkOpen(u)).slice(0, PARTY_SIZE - 1);
   if (want.length === 0) return startRun();
   const run = randId();
-  host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), dirs: new Map() };
+  host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), dirs: new Map(), watch: new Map() };
   for (const u of want) link.send(u, { t: 'prep', run } satisfies HostMsg);
   toast(`파티원 ${want.length}명을 기다리는 중…`, 'info');
 }
@@ -2267,15 +2584,32 @@ function sendView(uid: string, slot: number, first: boolean): void {
   if (host === null || state.party === null || link === null) return;
   const cache = host.caches.get(uid);
   if (cache === undefined) return;
+  const { v, ev } = viewOf(slot, cache);
+  if (first) link.send(uid, { t: 'start', run: host.run, v: v ?? {} } satisfies HostMsg);
+  else if (v !== null || ev.length > 0) link.send(uid, { t: 'snap', v, ev } satisfies HostMsg);
+}
+
+/** 칸 하나가 보는 판 (지난번 보낸 것과 달라진 부분) */
+function viewOf(slot: number, cache: ViewCache): { v: ViewDelta | null; ev: GameEvent[] } {
+  const P = state.party as NonNullable<GameState['party']>;
   const back = state.me;
   saveSlot(state);
   loadSlot(state, slot);
-  const p = state.party[slot];
+  const p = P[slot];
   const v = diffView(state, cache, { _slot: { downTicks: p.downTicks, revive: p.revive } satisfies SlotExtra });
   const ev = state.events;
   loadSlot(state, back);
-  if (first) link.send(uid, { t: 'start', run: host.run, v: v ?? {} } satisfies HostMsg);
-  else if (v !== null || ev.length > 0) link.send(uid, { t: 'snap', v, ev } satisfies HostMsg);
+  return { v, ev };
+}
+
+/** 관전할 수 있는 칸 (except 제외, from 다음부터 차례로) */
+function nextWatchable(except: number, from = -1): number {
+  const P = state.party ?? [];
+  for (let k = 1; k <= P.length; k++) {
+    const i = (((from < 0 ? -1 : from) + k) % P.length + P.length) % P.length;
+    if (i !== except && !isDone(P[i]) && !P[i].gone) return i;
+  }
+  return -1;
 }
 
 /** 방장 1틱: 모든 칸을 함께 돌리고 파티원에게 보낸다 */
@@ -2292,7 +2626,39 @@ function hostTick(cmd: Cmd): void {
   });
   partyStep(state, cmds, state.me);
   for (const ev of state.events) handleEvent(ev);
-  for (const [uid, slot] of h.slots) if (!P[slot].gone && linkOpen(uid)) sendView(uid, slot, false);
+  // 방장이 관전 중: 보던 파티원이 끝나면 다음 사람, 아무도 없으면 관전 끝
+  if (watchSlot !== null) {
+    if (isDone(P[watchSlot]) || P[watchSlot].gone) {
+      const n = nextWatchable(state.me, watchSlot);
+      watchSlot = n < 0 ? null : n;
+      watchFx = [];
+      if (n < 0) toast('남은 파티원이 없다 · 관전을 마쳤다', 'info');
+    }
+    if (watchSlot !== null) for (const ev of P[watchSlot].events) if (ev.fx !== undefined) watchFx.push({ ...ev.fx, born: performance.now() });
+  }
+  for (const [uid, slot] of h.slots) {
+    if (P[slot].gone || !linkOpen(uid)) continue;
+    const w = h.watch.get(uid);
+    if (w === undefined) {
+      sendView(uid, slot, false);
+      continue;
+    }
+    // 관전 중인 파티원에게는 보고 있는 파티원의 모습을 보낸다
+    let reset = false;
+    if (w.slot < 0 || isDone(P[w.slot]) || P[w.slot].gone) {
+      const t = nextWatchable(slot, w.slot);
+      if (t < 0) {
+        link?.send(uid, { t: 'unwatch' } satisfies HostMsg);
+        h.watch.delete(uid);
+        continue;
+      }
+      w.slot = t;
+      w.cache = newCache();
+      reset = true;
+    }
+    const { v } = viewOf(w.slot, w.cache);
+    if (reset || v !== null) link?.send(uid, { t: 'watch', v: v ?? {}, reset, name: P[w.slot].name } satisfies HostMsg);
+  }
 }
 
 function onGuestMsg(uid: string, m: GuestMsg): void {
@@ -2328,6 +2694,11 @@ function onGuestMsg(uid: string, m: GuestMsg): void {
     case 'leave':
       onGuestGone(uid);
       return;
+    case 'watch':
+      if (slot === undefined) return;
+      if (m.on) host.watch.set(uid, { slot: -1, cache: newCache() });
+      else host.watch.delete(uid);
+      return;
     default:
       return;
   }
@@ -2347,6 +2718,7 @@ function onGuestGone(uid: string): void {
   const wasPlaying = !isDone(p) && !p.gone;
   dropMember(state, slot);
   host.slots.delete(uid);
+  host.watch.delete(uid);
   host.queues.delete(slot);
   host.dirs.delete(slot);
   if (wasPlaying) toast(`${p.name}님과 연결이 끊겼다`, 'err');
@@ -2357,6 +2729,7 @@ function endHostRun(why: string): void {
   if (host === null) return;
   for (const uid of host.slots.keys()) link?.send(uid, { t: 'end', why } satisfies HostMsg);
   host = null;
+  watchSlot = null;
 }
 
 /** 방장: 아직 던전에 있는 파티원 수 */
@@ -2385,9 +2758,118 @@ function onHostMsg(m: HostMsg): void {
     case 'end':
       guestAbort('방장이 던전을 나갔다');
       return;
+    case 'watch':
+      guestWatchView(m.v, m.reset === true, String(m.name).slice(0, 24));
+      return;
+    case 'unwatch':
+      if (gWatch.on) toast('남은 파티원이 없다 · 관전을 마쳤다', 'info');
+      gWatch = { on: false, state: null, name: '' };
+      return;
     default:
       return;
   }
+}
+
+/** 파티원: 관전 화면 받기 */
+function guestWatchView(v: ViewDelta, reset: boolean, name: string): void {
+  if (guest === null || !gWatch.on) return;
+  let ws = gWatch.state;
+  const before = ws?.tick ?? 0;
+  if (reset || ws === null) {
+    ws = {} as GameState;
+    applyView(ws, v);
+    ws.party = null;
+    ws.stashLeft = [];
+    ws.events = [];
+    ws.rival = null;
+    ws.rng = 0;
+    ws.lootRng = 0;
+    ws.mates ??= [];
+    acc = 0;
+  } else {
+    applyView(ws, v);
+    acc = Math.max(-100, Math.min(300, acc - (ws.tick - before) * TICK_MS));
+  }
+  gWatch = { on: true, state: ws, name };
+}
+
+/** 지금 관전 중인지 */
+function watching(): boolean {
+  return (host !== null && watchSlot !== null && state.party !== null) || (guest !== null && gWatch.on);
+}
+
+/** 내 판이 끝났을 때 관전할 수 있는 파티원 수 */
+function watchableMates(): number {
+  if (host !== null && state.party !== null) return matesStillIn();
+  if (guest !== null) return (state.mates ?? []).filter((m) => !m.gone && m.phase !== 'escaped' && m.phase !== 'dead').length;
+  return 0;
+}
+
+function startWatch(): void {
+  if (host !== null && state.party !== null) {
+    const n = nextWatchable(state.me);
+    if (n < 0) return toast('관전할 파티원이 없다', 'info');
+    watchSlot = n;
+    watchFx = [];
+    return;
+  }
+  if (guest !== null && link !== null) {
+    gWatch = { on: true, state: null, name: '' };
+    link.send(guest.leader, { t: 'watch', on: true } satisfies GuestMsg);
+  }
+}
+
+/** 관전 대상 바꾸기 (방장만: 파티원은 방장이 정한다) */
+function cycleWatch(dir: 1 | -1): void {
+  if (watchSlot === null || state.party === null) return;
+  const P = state.party;
+  for (let k = 1; k < P.length; k++) {
+    const i = (((watchSlot + dir * k) % P.length) + P.length) % P.length;
+    if (i !== state.me && !isDone(P[i]) && !P[i].gone) {
+      watchSlot = i;
+      watchFx = [];
+      return;
+    }
+  }
+}
+
+/** 관전 화면: 보고 있는 파티원의 판을 그린다 */
+function drawWatch(now: number): void {
+  let ws: GameState | null = null;
+  let name = '';
+  const me = state.me;
+  const hostView = host !== null && watchSlot !== null && state.party !== null;
+  if (hostView) {
+    saveSlot(state);
+    loadSlot(state, watchSlot as number);
+    ws = state;
+    name = state.party?.[watchSlot as number].name ?? '';
+  } else if (gWatch.state !== null) {
+    ws = gWatch.state;
+    name = gWatch.name;
+  }
+  if (ws === null) {
+    drawBackdrop(ctx, cssW, cssH);
+    txt(ctx, '파티원 화면을 받는 중…', cssW / 2, cssH / 2, 18, TH.gold, { align: 'center', bold: true, title: true, shadow: true });
+  } else {
+    const simMs = ws.tick * TICK_MS + acc + (performance.now() - lastFrame);
+    if (ws.encounter !== null && ws.phase === 'combat') {
+      drawCombat(ctx, cssW, cssH, ws, { simMs, realMs: now, popups: [], beatGrades: [], fx: watchFx, pressed: null });
+    } else {
+      drawExplore(ctx, cssW, cssH, ws, { seed: ws.seed, realMs: now, hurtAt: -99999, healAt: -99999, padDir: null });
+    }
+    const h = ws.hero;
+    drawWatchBar(ctx, cssW, cssH, {
+      name,
+      hp: h.hp,
+      maxHp: h.maxHp,
+      status: ws.phase === 'downed' ? '쓰러짐' : ws.phase === 'combat' ? '전투 중' : ws.extract !== null ? '탈출 중' : '',
+      many: hostView && matesStillIn() > 1,
+      host: host !== null,
+      now,
+    });
+  }
+  if (hostView) loadSlot(state, me);
 }
 
 /** 방장이 입장한다: 지금 장비·가방을 챙겨 들어간다 (입장과 같다) */
@@ -2397,6 +2879,7 @@ function guestPrep(run: string): void {
   const no = (why: string): void => link?.send(p.leader, { t: 'nojoin', run, why } satisfies GuestMsg);
   if (!isLobby() || duelCtx !== null || guest !== null) return no('다른 걸 하는 중이다');
   if (p.ready[account.uid] !== true) return no('준비하지 않았다');
+  if (maintenanceOn()) return no('점검 중이다');
   if (isAsking()) return no('다른 창을 보고 있다');
   saveLobby();
   const preRun = profile;
@@ -2483,8 +2966,8 @@ function guestFrame(now: number): void {
     if (now > guest.deadline) guestAbort('방장이 응답하지 않는다');
     return;
   }
-  if (guest.stage !== 'run' || link === null) return;
   acc = Math.min(acc, 300);
+  if (guest.stage !== 'run' || link === null) return;
   while (pending.length > 0) {
     const c = pending.shift() as Exclude<Cmd, null>;
     link.send(guest.leader, { t: 'cmd', c } satisfies GuestMsg);
@@ -2501,6 +2984,7 @@ function guestAbort(msg: string): void {
   if (guest === null) return;
   const g = guest;
   guest = null;
+  gWatch = { on: false, state: null, name: '' };
   if (g.stage === 'over') {
     toast(msg, 'info');
     return;
@@ -2511,25 +2995,51 @@ function guestAbort(msg: string): void {
   toast(`${msg} · 들고 간 것은 그대로 돌려받았다`, 'err');
 }
 
-/** 판이 끝난 화면에서 로비로 (파티 판이면 방장은 남은 파티원을 확인한다) */
+/** 판이 끝난 화면(또는 관전)에서 로비로. 방장은 파티원이 남아 있으면 경고창으로 확인한다 */
 function leaveEndedRun(): void {
-  if (host !== null) {
-    const n = matesStillIn();
-    const now = performance.now();
-    if (n > 0 && now - hostLeaveArmedAt > 3000) {
-      hostLeaveArmedAt = now;
-      toast(`파티원 ${n}명이 아직 던전에 있다 · 지금 나가면 그들의 판은 취소된다 (한 번 더 누르면 나간다)`, 'err');
-      return;
-    }
-    endHostRun('방장이 던전을 나갔다');
+  if (performance.now() - endedAt < 1200 || isAsking()) return; // 쓰러지는 순간 누르던 키로 바로 나가지 않게
+  const n = host !== null ? matesStillIn() : 0;
+  if (n > 0) {
+    void askConfirm({
+      title: '나가면 미궁이 닫힌다',
+      lines: [
+        `파티원 ${n}명이 아직 던전에 있다.`,
+        '지금 나가면 방장 기기가 판을 끝내서 파티원을 포함해 미궁이 닫힌다. 남은 파티원의 판은 취소되고, 들고 간 것은 그대로 돌려받는다.',
+        '관전하면서 파티원이 끝낼 때까지 기다릴 수 있다.',
+      ],
+      ok: '나가기 (미궁 닫기)',
+      cancel: '관전하며 기다리기',
+      danger: true,
+    }).then((ok) => {
+      if (ok) leaveNow();
+      else if (watchSlot === null) startWatch();
+    });
+    return;
   }
+  leaveNow();
+}
+
+function leaveNow(): void {
+  if (host !== null) endHostRun('방장이 던전을 나갔다');
   if (guest !== null) {
     link?.send(guest.leader, { t: 'leave' } satisfies GuestMsg);
     guest = null;
   }
+  watchSlot = null;
+  gWatch = { on: false, state: null, name: '' };
+  watchFx = [];
   openLobby(state.hero.classId, 'gear');
   syncLink();
 }
+
+// 판 도중에 창을 닫으려 하면 브라우저가 한 번 더 묻는다 (혼자: 사망과 같음 / 방장: 미궁이 닫힘)
+window.addEventListener('beforeunload', (e) => {
+  const inRun = !isLobby() && !finalized && duelCtx === null;
+  if (inRun || (host !== null && matesStillIn() > 0)) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 
 // 화면을 내려도(다른 탭) 방장 판은 계속 흐르게 (브라우저가 1초에 한 번쯤으로 늦춘다)
 setInterval(() => {

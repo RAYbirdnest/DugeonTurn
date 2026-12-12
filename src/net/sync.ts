@@ -150,7 +150,9 @@ export type GuestMsg =
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'dir'; d: Dir | null }
-  | { t: 'leave' };
+  | { t: 'leave' }
+  /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
+  | { t: 'watch'; on: boolean };
 
 /** 방장 → 파티원 */
 export type HostMsg =
@@ -158,7 +160,10 @@ export type HostMsg =
   | { t: 'start'; run: string; v: ViewDelta }
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
-  | { t: 'end'; why: string };
+  | { t: 'end'; why: string }
+  /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체) */
+  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string }
+  | { t: 'unwatch' };
 
 /** 파티원 칸의 쓰러짐 정보 (보는 판에 덧붙여 보낸다) */
 export interface SlotExtra {

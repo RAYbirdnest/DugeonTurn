@@ -9,6 +9,7 @@ import { isVisible } from '../sim/vision';
 import { exploreLayout, statusRowY, UI, type DPad, type Rect } from './layout';
 import { button, fit, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
+import { isCollapsedAt } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 
@@ -206,7 +207,7 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
       ctx.stroke();
     }
     txt(ctx, `${Math.ceil((m.downTicks * TICK_MS) / 1000)}초`, x, y + TS * 0.62, 10, '#ffd6c8', { align: 'center', bold: true, shadow: true });
-    txt(ctx, m.revive > 0 ? '살리는 중…' : '옆에 서서 살리기', x, y - TS * 1.15, 10, m.revive > 0 ? '#bdf0a0' : '#ffd6c8', { align: 'center', bold: true, shadow: true });
+    txt(ctx, m.revive > 0 ? '살리는 중… (내 체력 절반)' : '옆에 가만히 서서 살리기', x, y - TS * 1.15, 10, m.revive > 0 ? '#bdf0a0' : '#ffd6c8', { align: 'center', bold: true, shadow: true });
   } else {
     if (m.sprint) {
       ctx.strokeStyle = 'rgba(246,210,106,0.6)';
@@ -436,9 +437,31 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   // 탈출구 (보이는 것만 정확히 그린다. 멀리 있는 건 지도에서 대략 확인)
   for (const e of state.exits) {
-    if (!e.open || !isVisible(state, e.x, e.y)) continue;
+    if (!isVisible(state, e.x, e.y)) continue;
     const cx = e.x * TS - camX + TS / 2;
     const cy = e.y * TS - camY + TS / 2;
+    if (!e.open) {
+      // 봉인된(아직 안 열린 / 무너져 막힌) 고정 탈출구: 회색 고리와 자물쇠
+      if (!e.fixed) continue;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(150,140,170,0.75)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, TS * 0.4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(150,140,170,0.85)';
+      ctx.fillRect(cx - 5, cy - 1, 10, 8);
+      ctx.beginPath();
+      ctx.arc(cx, cy - 2, 3.5, Math.PI, 0);
+      ctx.stroke();
+      ctx.restore();
+      if (Math.abs(e.x - hero.x) + Math.abs(e.y - hero.y) <= 3) {
+        txt(ctx, isCollapsedAt(state, e.x, e.y) ? '무너져 막혔다' : '봉인된 탈출구 · 2페이즈에 열린다', cx, cy - TS * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
+      }
+      continue;
+    }
     ctx.beginPath();
     ctx.arc(cx, cy, TS * (0.42 + 0.06 * Math.sin(info.realMs / 150)), 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(138,92,255,0.75)';
@@ -530,7 +553,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };
   drawPhaseBadge(ctx, badge, 14, state, info.realMs);
   // 열린 탈출구가 있으면 배지 옆에 초록 표시 (위치는 지도에서 대략)
-  const open = state.exits.filter((e) => e.open).length;
+  // 숨은 고정 탈출구는 세지 않는다 (직접 찾아야 한다)
+  const open = state.exits.filter((e) => e.open && !e.fixed).length;
   if (open > 0) {
     const pill = { x: badge.x + badge.w + 6, y: badge.y, w: 92, h: badge.h };
     ctx.save();
@@ -573,7 +597,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
 // ---- 종료 ------------------------------------------------------------------
 
-export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
+export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string): void {
   const dead = state.phase === 'dead';
   const bag = state.bag.map((e) => e.item);
   const pocket = state.pocket.map((e) => e.item);
@@ -598,5 +622,5 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     ctx.restore();
   });
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 128 + shown.length * 20, 12, T.textDim, 'center');
-  text(ctx, UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로', w / 2, r.y + ph - 28, 13, T.goldHi, 'center');
+  text(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), w / 2, r.y + ph - 28, 13, T.goldHi, 'center');
 }

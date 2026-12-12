@@ -98,7 +98,10 @@ export interface Exit {
   x: number;
   y: number;
   open: boolean;
+  /** 이 페이즈 동안만 열린다 (고정 탈출구는 -1) */
   phaseIdx: number;
+  /** 고정 탈출구: 판 시작부터 숨은 자리에 있고 FIXED_EXIT_PHASE부터 끝까지 열린다 (지도에 안 나옴) */
+  fixed: boolean;
   hintX: number;
   hintY: number;
 }
@@ -163,6 +166,8 @@ export interface Hero {
   sprint: boolean;
   /** 스테미너가 바닥나 숨 고르는 중 (SPRINT_RESUME까지 달릴 수 없다) */
   winded: boolean;
+  /** 파티 판에서 살아날 때마다 깎인 최대 체력 % (이 판에서만, 최대 40) */
+  hpCutPct: number;
 }
 
 export interface Monster {

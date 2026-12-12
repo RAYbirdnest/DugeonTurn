@@ -1,10 +1,11 @@
-// 파티 플레이 (방장 기기의 sim): 한 던전에 영웅 최대 4명.
+// 파티 플레이 (방장 기기의 sim): 한 던전에 영웅 최대 2명 (임시, 구조는 4명까지 된다).
 // 칸(PartySlot)마다 영웅·가방·장비·전투를 따로 들고, 기존 1인 로직을 그대로 쓰도록 한 틱 안에서
 // 칸을 하나씩 state에 불러와(loadSlot) 돌린 뒤 되돌려 놓는다(saveSlot). 몬스터 이동·페이즈는 판 전체에서 한 번.
 //
 // 규칙
 //   · 전투는 각자 1:1. 한 몬스터는 한 영웅하고만 싸운다 (Monster.engaged)
-//   · 쓰러지면 바로 죽지 않고 해골로 90초 남는다. 살아 있는 파티원이 옆 칸(대각선 제외)에서 5초 가만히 있으면 체력 30%로 살아난다
+//   · 쓰러지면 바로 죽지 않고 해골로 90초 남는다. 살아 있는 파티원이 옆 칸(대각선 제외)에서 5초 가만히 있으면 살아난다.
+//     살리는 사람은 지금 체력의 절반을 쓰고(최소 1), 살아난 사람은 이 판에서 최대 체력 -20%(최저 60%)에 그 30%로 일어난다
 //   · 90초가 지나거나, 살아 있는 파티원이 없으면 사망. 끝내 죽은 파티원의 가방·착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
 //   · 탈출은 각자. 완전 붕괴 때 안에 남은 영웅은 모두 사망
 import { releaseMonsters, stepCombat, tickHeroCooldowns } from './combat';
@@ -19,12 +20,17 @@ import { manhattan, pct } from './util';
 import { hasLineOfSight, revealAround } from './vision';
 import { stepWorldMonsters } from './world';
 
-export const PARTY_SIZE = 4;
+/** 한 판 최대 인원 (임시로 2명) */
+export const PARTY_SIZE = 2;
 /** 쓰러진 뒤 기다려 주는 시간 (90초) */
 export const DOWN_TICKS = 900;
 /** 살리는 데 걸리는 시간 (5초) */
 export const REVIVE_TICKS = 50;
 export const REVIVE_HP_PCT = 30;
+/** 살아날 때마다 이 판에서 최대 체력이 깎이는 % */
+export const REVIVE_MAXHP_CUT = 20;
+/** 깎이는 최대치 (최대 체력은 60% 아래로 안 내려간다) */
+export const REVIVE_MAXHP_CUT_MAX = 40;
 
 export function isActive(p: PartySlot): boolean {
   return p.phase === 'explore' || p.phase === 'combat';
@@ -224,16 +230,34 @@ function finalDeath(state: GameState, i: number, reason: string): void {
   tellAll(state, `${p.name}님이 사망했다 · 그 자리에 유해가 남았다`, i);
 }
 
-function revive(state: GameState, i: number): void {
-  const p = (state.party as PartySlot[])[i];
+/**
+ * 살리기 완료: 살리는 사람은 지금 체력의 절반을 쓰고(최소 1은 남는다),
+ * 살아난 사람은 이 판에서 최대 체력이 20% 깎인 채(최저 60%) 그 최대 체력의 30%로 일어난다.
+ */
+function revive(state: GameState, i: number, by: number): void {
+  const P = state.party as PartySlot[];
+  const p = P[i];
+  const helper = P[by];
+  const paid = Math.floor(helper.hero.hp / 2);
+  helper.hero.hp = Math.max(1, helper.hero.hp - paid);
   p.phase = 'explore';
   p.downTicks = 0;
   p.revive = 0;
+  p.hero.hpCutPct = Math.min(REVIVE_MAXHP_CUT_MAX, p.hero.hpCutPct + REVIVE_MAXHP_CUT);
+  const back = state.me;
+  saveSlot(state);
+  loadSlot(state, i);
+  recomputeHero(state);
+  saveSlot(state);
+  loadSlot(state, back);
   p.hero.hp = Math.max(1, pct(p.hero.maxHp, REVIVE_HP_PCT));
   p.hero.encounterImmune = 30;
   p.hero.moveGauge = 0;
-  p.events.push({ type: 'revived', text: '살아났다! (체력 30%)' });
-  tellAll(state, `${p.name}님을 살렸다`, i);
+  p.events.push({ type: 'revived', text: `살아났다! 체력 ${REVIVE_HP_PCT}% · 이 던전에서 최대 체력 -${p.hero.hpCutPct}%` });
+  helper.events.push({ type: 'party', text: `${p.name}님을 살렸다 · 체력 ${paid}을 나눠 썼다` });
+  P.forEach((q, j) => {
+    if (j !== i && j !== by) q.events.push({ type: 'party', text: `${helper.name}님이 ${p.name}님을 살렸다` });
+  });
 }
 
 /** 쓰러진 칸: 시간이 흐르고, 옆에서 가만히 있는 파티원이 있으면 살아난다 */
@@ -247,9 +271,14 @@ function stepDowned(state: GameState): void {
       return;
     }
     p.downTicks--;
-    const helper = P.some((q, j) => j !== i && q.phase === 'explore' && manhattan(q.hero.x, q.hero.y, p.hero.x, p.hero.y) <= 1 && q.hero.x === q.lastX && q.hero.y === q.lastY);
-    p.revive = helper ? p.revive + 1 : Math.max(0, p.revive - 2);
-    if (p.revive >= REVIVE_TICKS) revive(state, i);
+    // 옆에서 가만히 있는 파티원 (여럿이면 체력이 가장 많은 사람이 살린다)
+    let by = -1;
+    P.forEach((q, j) => {
+      if (j === i || q.phase !== 'explore' || manhattan(q.hero.x, q.hero.y, p.hero.x, p.hero.y) > 1 || q.hero.x !== q.lastX || q.hero.y !== q.lastY) return;
+      if (by < 0 || q.hero.hp > P[by].hero.hp) by = j;
+    });
+    p.revive = by >= 0 ? p.revive + 1 : Math.max(0, p.revive - 2);
+    if (p.revive >= REVIVE_TICKS && by >= 0) revive(state, i, by);
     else if (p.downTicks <= 0) finalDeath(state, i, '쓰러진 채 시간이 다 되었다');
   });
 }

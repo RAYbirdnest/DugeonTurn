@@ -1,7 +1,7 @@
 // 로비 거래 탭: [경매장 | 1:1 거래]. 서버(Firebase)와 Google 로그인이 필요하다.
 // 경매장: 사기(올라온 매물) · 팔기(창고 물건을 즉시 구매가로 등록) · 내 물건(내리기·대금 받기).
 // 1:1 거래: 코드로 신청 → 수락 → 양쪽이 창고 물건·골드를 제안 → 확정(창고에서 빠져 거래에 맡겨짐) → 둘 다 확정하면 서로 받는다.
-import { AUCTION_FEE_PCT } from '../online/config';
+import { AUCTION_FEE_PCT, leftText, LISTING_DAYS, listingExpired } from '../online/config';
 import type { Account, Listing, Trade } from '../online/online';
 import { CATEGORIES, CATEGORY_LABEL, inCategory, type ItemCategory } from '../sim/inventory';
 import { itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
@@ -159,7 +159,7 @@ interface Row {
 function rowsFor(ui: TradeUi, info: TradeInfo): Row[] {
   if (ui.mode === 'buy') {
     return info.listings
-      .filter((l) => l.status === 'open' && inCategory(l.item, ui.filter))
+      .filter((l) => l.status === 'open' && !listingExpired(l) && inCategory(l.item, ui.filter))
       .map((l) => ({ key: l.id, title: itemTitle(l.item), color: RARITY_COLOR[l.item.rarity], right: `${l.price}골드 · ${l.sellerName}`, item: l.item }));
   }
   if (ui.mode === 'sell') {
@@ -171,7 +171,7 @@ function rowsFor(ui: TradeUi, info: TradeInfo): Row[] {
       key: l.id,
       title: itemTitle(l.item),
       color: RARITY_COLOR[l.item.rarity],
-      right: l.status === 'open' ? `판매 중 ${l.price}골드` : `팔림 → ${l.buyerName}`,
+      right: l.status === 'open' ? (listingExpired(l) ? '기한 지남 · 돌려받는 중' : `판매 중 ${l.price}골드`) : `팔림 → ${l.buyerName}`,
       item: l.item,
     }));
 }
@@ -291,7 +291,7 @@ function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
   if (ui.mode === 'buy') {
     drawList(ctx, T, rows, ui, '올라온 매물이 없다 (새로고침)');
     const l = info.listings.find((x) => x.id === ui.sel) ?? null;
-    drawItemDetail(ctx, T, selRow?.item ?? null, l === null ? ['매물을 고르세요', '산 물건은 창고로 들어간다'] : [`판매자 ${l.sellerName}`, `가격 ${l.price}골드 · 내 골드 ${info.gold}`]);
+    drawItemDetail(ctx, T, selRow?.item ?? null, l === null ? ['매물을 고르세요', '산 물건은 창고로 들어간다'] : [`판매자 ${l.sellerName} · ${leftText(l.expiresAt - Date.now())}`, `가격 ${l.price}골드 · 내 골드 ${info.gold}`]);
     const mine = l !== null && info.account !== null && l.sellerUid === info.account.uid;
     const big = T.buttons[5];
     drawButton(ctx, big, l === null ? '구매' : mine ? '내 매물 (내 물건에서 내리기)' : `구매 · ${l.price}골드`, s, l !== null && !mine && l.price <= info.gold ? 'primary' : 'normal', l === null || mine);
@@ -300,7 +300,7 @@ function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
   if (ui.mode === 'sell') {
     drawList(ctx, T, rows, ui, '창고가 비어 있다');
     const net = netOf(ui.price);
-    drawItemDetail(ctx, T, selRow?.item ?? null, selRow === null ? ['올릴 물건을 고르세요', `팔리면 수수료 ${AUCTION_FEE_PCT}%를 떼고 받는다`] : [`등록 가격 ${ui.price}골드 → 팔리면 ${net}골드`]);
+    drawItemDetail(ctx, T, selRow?.item ?? null, selRow === null ? ['올릴 물건을 고르세요', `팔리면 수수료 ${AUCTION_FEE_PCT}%를 떼고 받는다 · 최대 ${LISTING_DAYS}일`] : [`등록 가격 ${ui.price}골드 → 팔리면 ${net}골드`, `${LISTING_DAYS}일 안에 안 팔리면 창고로 돌아온다`]);
     if (selRow !== null) {
       ['-100', '-10', `${ui.price}`, '+10', '+100'].forEach((label, i) => drawButton(ctx, T.buttons[i], label, s, i === 2 ? 'primary' : 'normal'));
     }
@@ -309,7 +309,7 @@ function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
   }
   drawList(ctx, T, rows, ui, '올려 둔 물건이 없다');
   const l = info.myListings.find((x) => x.id === ui.sel) ?? null;
-  drawItemDetail(ctx, T, selRow?.item ?? null, l === null ? [sold > 0 ? `팔린 물건 ${sold}개: 대금을 받으세요` : '내 매물을 고르세요'] : l.status === 'open' ? [`판매 중 · ${l.price}골드`] : [`${l.buyerName}에게 팔림 · 받을 돈 ${netOf(l.price)}골드`]);
+  drawItemDetail(ctx, T, selRow?.item ?? null, l === null ? [sold > 0 ? `팔린 물건 ${sold}개: 대금을 받으세요` : '내 매물을 고르세요'] : l.status === 'open' ? [`판매 중 · ${l.price}골드`, listingExpired(l) ? '기한이 지나 창고로 돌려받는다' : leftText(l.expiresAt - Date.now())] : [`${l.buyerName}에게 팔림 · 받을 돈 ${netOf(l.price)}골드`]);
   drawButton(ctx, T.buttons[3], '대금 받기', s, sold > 0 ? 'primary' : 'normal', sold === 0);
   drawButton(ctx, T.buttons[4], '내리기', s, l !== null && l.status === 'open' ? 'danger' : 'normal', l === null || l.status !== 'open');
 }

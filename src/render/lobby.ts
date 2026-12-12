@@ -23,7 +23,9 @@ import { drawFx, drawShine, type InvUi } from './inventory';
 import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
-import { badge, button, coin, divider, dot, drawBackdrop, fit, floatText, font, hot, meter, panel, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap } from './theme';
+import { PARTY_MAX } from '../online/socialTypes';
+import { megaphoneIcon } from './news';
+import { badge, button, chip, coin, divider, dot, drawBackdrop, fit, floatText, font, hot, meter, panel, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap } from './theme';
 
 export type LobbyTab = 'home' | 'class' | 'gear' | 'merchant' | 'trade' | 'social' | 'options';
 /** 숫자 키로 바로 가는 화면 */
@@ -46,6 +48,8 @@ export interface LobbyLayout {
   enter: Rect;
   options: Rect;
   fullscreen: Rect;
+  /** 확성기: 공지·패치노트 */
+  news: Rect;
 }
 
 export function lobbyLayout(w: number, h: number): LobbyLayout {
@@ -53,7 +57,8 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
     const enter = { x: w - 8 - 128, y: 5, w: 128, h: MIN_TOUCH };
     const fullscreen = { x: enter.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
     const options = { x: fullscreen.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
-    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen };
+    const news = { x: options.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
+    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen, news };
   }
   const s = scaleOf(w, h);
   const pad = 12 * s;
@@ -61,7 +66,8 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
   const enter = { x: w - pad - 160 * s, y: 9 * s, w: 160 * s, h: bh };
   const fullscreen = { x: enter.x - 8 * s - bh, y: 9 * s, w: bh, h: bh };
   const options = { x: fullscreen.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
-  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen };
+  const news = { x: options.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
+  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen, news };
 }
 
 export interface ChromeInfo {
@@ -70,6 +76,8 @@ export interface ChromeInfo {
   classId: ClassId;
   isFull: boolean;
   account: string;
+  /** 안 본 공지·새 패치가 있으면 확성기에 빨간 점 */
+  newsBadge: boolean;
   now: number;
 }
 
@@ -133,8 +141,11 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   button(ctx, L.options, '', { s, kind: 'ghost', active: info.tab === 'options' });
   gearIcon(ctx, L.options.x + L.options.w / 2, L.options.y + L.options.h / 2, L.options.w * 0.27, info.tab === 'options' ? T.goldHi : T.textSub);
   drawFullscreenButton(ctx, L.fullscreen, info.isFull);
+  button(ctx, L.news, '', { s, kind: 'ghost' });
+  megaphoneIcon(ctx, L.news.x + L.news.w / 2, L.news.y + L.news.h / 2, L.news.w * 0.28, info.newsBadge ? T.goldHi : T.textSub);
+  if (info.newsBadge) dot(ctx, L.news.x + L.news.w - 8, L.news.y + 8, 3.5, '#ff5a3a');
   // 골드: 바뀌면 숫자가 굴러가고, 늘면 +N이 떠오른다
-  const right = L.options.x - 12 * s;
+  const right = L.news.x - 12 * s;
   if (shownGold >= 0 && info.gold !== shownGold) {
     const d = info.gold - shownGold;
     floatText(right - 40 * s, L.top + 4, `${d > 0 ? '+' : ''}${d}`, d > 0 ? T.goldHi : '#ff9a7a');
@@ -152,13 +163,14 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   void CLASSES;
 }
 
-export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | null;
+export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | null;
 
 export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number): ChromeHit {
   const L = lobbyLayout(w, h);
   if (tab !== 'home' && tab !== 'options' && inRect(L.enter, x, y)) return { kind: 'enter' };
   if (inRect(L.fullscreen, x, y)) return { kind: 'fullscreen' };
   if (inRect(L.options, x, y)) return { kind: 'options' };
+  if (inRect(L.news, x, y)) return { kind: 'news' };
   if (tab !== 'home' && inRect(L.back, x, y)) return { kind: 'back' };
   return null;
 }
@@ -199,6 +211,23 @@ export interface HomeInfo {
   /** 의뢰를 마칠 수 있는 상인 수 */
   questsReady: number;
   party: { members: PartyMemberView[]; amLeader: boolean } | null;
+  chat: HomeChat;
+  /** 오른쪽 아래 최신 소식 */
+  news: { title: string; lines: string[]; badge: boolean };
+}
+
+export interface HomeChatLine {
+  name: string;
+  text: string;
+  mine: boolean;
+}
+
+export interface HomeChat {
+  signedIn: boolean;
+  ch: 'all' | 'party';
+  inParty: boolean;
+  lines: HomeChatLine[];
+  unreadParty: boolean;
 }
 
 type HomeCard = { key: LobbyTab | 'party'; title: string; sub: string; icon: string };
@@ -210,6 +239,9 @@ interface HomeLayout {
   center: Rect;
   enter: Rect;
   solo: Rect | null;
+  /** 왼쪽 아래 채팅 · 오른쪽 아래 소식 */
+  chat: Rect;
+  news: Rect;
 }
 
 function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout {
@@ -220,10 +252,15 @@ function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout 
   const availH = h - pad - top;
   const sideW = UI.compact ? Math.max(150, Math.min(210, w * 0.25)) : Math.min(270 * s, w * 0.24);
   const gap = UI.compact ? 6 : 12 * s;
-  const ch = Math.min(UI.compact ? 120 : 132 * s, (availH - gap * 2) / 3);
+  // 양쪽 아래는 채팅·소식 상자, 그 위에 메뉴 카드 3장
+  const boxH = UI.compact ? Math.max(100, Math.min(140, availH * 0.36)) : Math.min(240 * s, Math.max(150 * s, availH * 0.36));
+  const ch = Math.min(UI.compact ? 120 : 132 * s, (availH - boxH - gap * 3) / 3);
   const col = (x: number): Rect[] => [0, 1, 2].map((i) => ({ x, y: top + i * (ch + gap), w: sideW, h: ch }));
   const left = col(pad);
   const right = col(w - pad - sideW);
+  const boxY = top + 3 * (ch + gap);
+  const chat = { x: pad, y: boxY, w: sideW, h: top + availH - boxY };
+  const newsBox = { x: w - pad - sideW, y: boxY, w: sideW, h: top + availH - boxY };
   const cx0 = pad + sideW + pad;
   const center = { x: cx0, y: top, w: w - cx0 * 2, h: availH };
   const ew = Math.min(center.w - 20, UI.compact ? 260 : 320 * s);
@@ -231,7 +268,88 @@ function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout 
   const guest = party !== null && !party.amLeader;
   const enter = { x: center.x + (center.w - ew) / 2, y: center.y + center.h - eh, w: ew, h: eh };
   const solo = guest ? { x: enter.x + enter.w * 0.18, y: enter.y - (UI.compact ? 50 : 46 * s), w: enter.w * 0.64, h: UI.compact ? MIN_TOUCH : 36 * s } : null;
-  return { s, left, right, center, enter, solo };
+  return { s, left, right, center, enter, solo, chat, news: newsBox };
+}
+
+/** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
+function chatParts(r: Rect): { all: Rect; party: Rect; open: Rect; list: Rect; input: Rect } {
+  const hh = UI.compact ? 30 : 28;
+  const ih = UI.compact ? 34 : 30;
+  const cw = Math.min(60, (r.w - 70) / 2);
+  return {
+    all: { x: r.x + 6, y: r.y + 5, w: cw, h: hh - 4 },
+    party: { x: r.x + 10 + cw, y: r.y + 5, w: cw, h: hh - 4 },
+    open: { x: r.x + r.w - 52, y: r.y + 5, w: 46, h: hh - 4 },
+    list: { x: r.x + 8, y: r.y + hh + 6, w: r.w - 16, h: r.h - hh - ih - 14 },
+    input: { x: r.x + 6, y: r.y + r.h - ih - 5, w: r.w - 12, h: ih },
+  };
+}
+
+/** 로비 홈 채팅 입력칸 자리 (로그인 안 했으면 null) */
+export function homeChatInputRect(w: number, h: number, party: HomeInfo['party']): Rect | null {
+  const H = homeLayout(w, h, party);
+  if (H.chat.h < 70) return null;
+  return chatParts(H.chat).input;
+}
+
+function drawHomeChat(ctx: CanvasRenderingContext2D, r: Rect, c: HomeChat): void {
+  panel(ctx, r, { tone: 'inset' });
+  const P = chatParts(r);
+  chip(ctx, P.all, '전체', c.ch === 'all');
+  chip(ctx, P.party, '파티', c.ch === 'party', { color: c.inParty ? undefined : T.textFaint });
+  if (c.unreadParty && c.ch !== 'party') dot(ctx, P.party.x + P.party.w - 5, P.party.y + 4, 3, '#ff5a3a');
+  button(ctx, P.open, '크게', { kind: 'ghost', size: 11 });
+  if (!c.signedIn) {
+    txt(ctx, 'Google 로그인하면', P.list.x + P.list.w / 2, P.list.y + P.list.h / 2 - 14, 12, T.textDim, { align: 'center' });
+    txt(ctx, '로비에서 채팅할 수 있다', P.list.x + P.list.w / 2, P.list.y + P.list.h / 2 + 4, 12, T.textDim, { align: 'center' });
+    button(ctx, P.input, '로그인', { kind: 'ghost', size: 12 });
+    return;
+  }
+  // 입력칸 바탕 (진짜 <input>이 위에 겹친다)
+  ctx.save();
+  ctx.fillStyle = 'rgba(8,6,4,0.85)';
+  roundRect(ctx, P.input.x, P.input.y, P.input.w, P.input.h, 4);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(168,131,76,0.6)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+  const size = UI.compact ? 11.5 : 12;
+  const lh = size * 1.45;
+  const rows = Math.max(1, Math.floor(P.list.h / lh));
+  const show = c.lines.slice(-rows);
+  if (show.length === 0) {
+    txt(ctx, c.ch === 'party' && !c.inParty ? '파티에 들어가면 파티 채팅' : '아직 글이 없다', P.list.x + P.list.w / 2, P.list.y + P.list.h / 2 - 6, 12, T.textFaint, { align: 'center' });
+    return;
+  }
+  let y = P.list.y + P.list.h - show.length * lh;
+  for (const l of show) {
+    ctx.font = font(size, true);
+    const name = `${fit(ctx, l.name, P.list.w * 0.38, size, true)}:`;
+    const nw = ctx.measureText(name).width;
+    txt(ctx, name, P.list.x, y, size, l.mine ? T.goldHi : '#b9c8e0', { bold: true });
+    txt(ctx, fit(ctx, l.text, P.list.w - nw - 6, size), P.list.x + nw + 5, y, size, T.text);
+    y += lh;
+  }
+}
+
+function drawHomeNews(ctx: CanvasRenderingContext2D, r: Rect, n: HomeInfo['news'], s: number): void {
+  const hov = hot(r);
+  panel(ctx, r, { tone: 'raised', accent: hov ? 'rgba(224,183,90,0.85)' : undefined, glow: hov });
+  ripplesIn(ctx, r, 2);
+  megaphoneIcon(ctx, r.x + 20, r.y + 18, 9, n.badge ? T.goldHi : T.gold);
+  txt(ctx, '공지 · 패치노트', r.x + 36, r.y + 10, 13 * s, T.goldHi, { bold: true, title: true });
+  if (n.badge) badge(ctx, r.x + r.w - 16, r.y + 14, 1);
+  let y = r.y + 34;
+  txt(ctx, fit(ctx, n.title, r.w - 20, 12.5, true), r.x + 10, y, 12.5, T.text, { bold: true });
+  y += 20;
+  for (const line of n.lines) {
+    for (const part of wrap(ctx, line, r.w - 20, 11.5)) {
+      if (y + 14 > r.y + r.h - 6) return;
+      txt(ctx, part, r.x + 10, y, 11.5, T.textDim);
+      y += 16;
+    }
+  }
 }
 
 function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
@@ -241,7 +359,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
     left: [
       { key: 'class', title: '직업', sub: `${cls.name} · 장비 ${info.equipCount}/12`, icon: 'helm' },
       { key: 'gear', title: '창고·장비', sub: `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`, icon: 'chest' },
-      { key: 'party', title: '파티', sub: p === null ? '친구를 초대해 함께 입장' : `${p.members.length}/4명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}`, icon: 'party' },
+      { key: 'party', title: '파티', sub: p === null ? '친구를 초대해 함께 입장' : `${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}`, icon: 'party' },
     ],
     right: [
       { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : '물약·무기·방어구·배낭', icon: 'coin' },
@@ -355,6 +473,8 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const cards = homeCards(info);
   cards.left.forEach((c, i) => drawCard(ctx, H.left[i], c, info.badges[c.key] ?? 0, s, false));
   cards.right.forEach((c, i) => drawCard(ctx, H.right[i], c, info.badges[c.key] ?? 0, s, true));
+  if (H.chat.h >= 70) drawHomeChat(ctx, H.chat, info.chat);
+  if (H.news.h >= 70) drawHomeNews(ctx, H.news, info.news, s);
   // 가운데: 내 영웅
   const C = H.center;
   const cls = CLASSES[info.classId];
@@ -415,7 +535,15 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
 }
 
-export type HomeHit = { kind: 'card'; key: LobbyTab | 'party' } | { kind: 'enter' } | { kind: 'solo' } | null;
+export type HomeHit =
+  | { kind: 'card'; key: LobbyTab | 'party' }
+  | { kind: 'enter' }
+  | { kind: 'solo' }
+  | { kind: 'chatCh'; ch: 'all' | 'party' }
+  | { kind: 'chatOpen' }
+  | { kind: 'login' }
+  | { kind: 'news' }
+  | null;
 
 export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: number, y: number): HomeHit {
   const H = homeLayout(w, h, info.party);
@@ -427,6 +555,14 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: 
   }
   if (inRect(H.enter, x, y)) return { kind: 'enter' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
+  if (H.news.h >= 70 && inRect(H.news, x, y)) return { kind: 'news' };
+  if (H.chat.h >= 70 && inRect(H.chat, x, y)) {
+    const P = chatParts(H.chat);
+    if (inRect(P.all, x, y)) return { kind: 'chatCh', ch: 'all' };
+    if (inRect(P.party, x, y)) return { kind: 'chatCh', ch: 'party' };
+    if (inRect(P.input, x, y)) return { kind: 'login' };
+    return { kind: 'chatOpen' };
+  }
   return null;
 }
 
@@ -441,7 +577,7 @@ export interface OptionsInfo {
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'vibrate' | 'login' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'vibrate' | 'login' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -472,6 +608,7 @@ function optionsLayout(w: number, h: number): OL {
       latMinus: { x: c0.x + 14, y: latY, w: small, h: bh },
       latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh },
       login: full(cols[1], 0),
+      copyId: full(cols[1], 2),
       resetClass: full(cols[2], 0),
       resetAll: full(cols[2], 1),
       withdraw: full(cols[2], 2),
@@ -497,8 +634,10 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
   note(R.login, info.signedIn ? `${info.account} 계정으로 저장 중` : '로그인하면 기록이 계정에 저장된다');
   const c1 = O.cols[1];
-  const lines = ['로그인하면 창고·장비·골드·상인·결투 기록이', '계정(Firebase)에 저장되어 다른 기기에서', '이어서 할 수 있다. 로그인하지 않으면', '이 브라우저에만 저장된다.'];
-  lines.forEach((ln, i) => txt(ctx, fit(ctx, ln, c1.w - 28, 11 * s), c1.x + 14, R.login.y + R.login.h + 34 * s + i * 17 * s, 11 * s, T.textFaint));
+  const lines = ['기록이 계정에 저장되어 다른 기기에서도', '이어서 한다 (안 하면 이 브라우저에만)'];
+  lines.forEach((ln, i) => txt(ctx, fit(ctx, ln, c1.w - 28, 11 * s), c1.x + 14, R.login.y + R.login.h + 26 * s + i * 16 * s, 11 * s, T.textFaint));
+  button(ctx, R.copyId, '내 계정 ID 복사', { s, kind: 'ghost', disabled: !info.signedIn, size: 13 });
+  note(R.copyId, '운영자용: 점검 중 들어갈 수 있는 목록(allow)에 넣는 값');
 
   panel(ctx, O.cols[2], { title: '초기화', s, accent: 'rgba(224,98,74,0.7)' });
   button(ctx, R.resetClass, `${CLASSES[info.classId].name} 초기화`, { s });
@@ -514,7 +653,7 @@ export function hitOptions(w: number, h: number, info: Pick<OptionsInfo, 'touch'
   for (const [k, r] of Object.entries(O.rows) as [Exclude<OptionsHit, null>, Rect][]) {
     if (!inRect(r, x, y)) continue;
     if (k === 'vibrate' && !info.touch) return null;
-    if (k === 'withdraw' && !info.signedIn) return null;
+    if ((k === 'withdraw' || k === 'copyId') && !info.signedIn) return null;
     return k;
   }
   return null;
