@@ -2,6 +2,8 @@
 
 던전 익스트랙션 RPG의 프로토타입입니다. 기획 내용은 `기획서.md`를 참고하세요. 그림은 모두 임시입니다.
 
+> **다른 AI(Gemini 등)와 병행 작업할 때는 먼저 [`GEMINI.md`](GEMINI.md)를 읽으세요.** 브랜치 규칙(`main` 배포용 · `claude/dev` · `gemini/neon`), 지켜야 할 코드 규칙, 현재 진행 상황이 정리돼 있습니다. 구글 드라이브로 결과물을 받아 올리는 담당(muse)용 명령은 [`MUSE.md`](MUSE.md)에 있습니다.
+
 ## 바로 플레이
 
 https://raybirdnest.github.io/DugeonTurn/
