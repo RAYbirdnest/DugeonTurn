@@ -57,6 +57,7 @@ import {
   lobbyLayout,
   merchFxPoint,
   selectedRow,
+  LOBBY_TABS,
   type LobbyTab,
   type MerchUi,
 } from './render/lobby';
@@ -908,7 +909,9 @@ window.addEventListener('keydown', (e) => {
   if (isLobby() && maintenanceOn()) return;
   if (isLobby()) {
     if (e.code === 'Enter') startRun();
-    const keys: Record<string, LobbyTab> = { Digit1: 'class', Digit2: 'gear', Digit3: 'merchant', Digit4: 'trade', Digit5: 'social', Digit0: 'options' };
+    // 1~6: 홈 카드 순서 (직업 · 창고 · 은신처 | 상인 · 거래 · 소셜), 0: 옵션
+    const keys: Record<string, LobbyTab> = { Digit0: 'options' };
+    LOBBY_TABS.forEach((t, i) => (keys[`Digit${i + 1}`] = t));
     const t = keys[e.code];
     if (t !== undefined) setLobbyTab(t);
     if (e.code === 'Escape' || e.code === 'Backspace') setLobbyTab('home');
@@ -2536,7 +2539,10 @@ async function refreshDuelists(): Promise<void> {
 
 function myCardData(): { classId: ClassId; loadout: Profile['loadouts'][ClassId] & object; rating: number; wins: number; losses: number } {
   const classId = (duelCtx?.lobby ?? state).hero.classId;
-  return { classId, loadout: profile.loadouts[classId] ?? {}, rating: profile.duel.rating, wins: profile.duel.wins, losses: profile.duel.losses };
+  // 배낭은 능력치가 없어 결투에 쓰이지 않는다. 장비 칸 11개까지만 올린다 (보안 규칙: loadout 11칸 이하)
+  const { bag: _bag, ...loadout } = profile.loadouts[classId] ?? {};
+  void _bag;
+  return { classId, loadout, rating: profile.duel.rating, wins: profile.duel.wins, losses: profile.duel.losses };
 }
 
 async function publishCard(silent: boolean): Promise<void> {
