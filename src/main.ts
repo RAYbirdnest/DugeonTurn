@@ -7,7 +7,11 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, saveProfile, setProfileSaveHook, type Profile } from './profile';
+import { classLevel, classPerks, classXp, cleanLoadout, emptyProfile, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withPerks, type Profile } from './profile';
+import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
+import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
+import { siteOptions } from './sim/sites';
+import { difficultyNote } from './render/lobby';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
 import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
@@ -56,12 +60,12 @@ import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { drawSlash, slashEnd, slashMove, slashStart } from './render/slash';
 import { defOf } from './sim/monsters';
-import { drawEndOverlay, drawExplore, setGuestDown } from './render/render';
+import { drawEndOverlay, drawExplore, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, PLAYABLE_CLASSES, type ClassId, type Grade, type ItemId } from './sim/data';
+import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, SORT_MODES, sortItems, usedCells, type SortMode } from './sim/inventory';
 import { cloneItem, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem } from './sim/items';
-import { applyLobbyCmd, createDuel, createGame, enterDungeon, step } from './sim/sim';
+import { applyLobbyCmd, createDuel, createGame, enterDungeon, setPerks, step } from './sim/sim';
 import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -95,10 +99,12 @@ interface Settings {
   seenNoticeAt: number;
   /** 로비 홈 채팅 채널 */
   homeChat: 'all' | 'party';
+  /** 고른 던전 난이도 */
+  difficulty: Difficulty;
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: null, dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all' };
+  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: null, dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal' };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -112,6 +118,7 @@ function loadSettings(): Settings {
       if (typeof v.seenVersion === 'string') out.seenVersion = v.seenVersion;
       if (typeof v.seenNoticeAt === 'number' && Number.isFinite(v.seenNoticeAt)) out.seenNoticeAt = v.seenNoticeAt;
       if (v.homeChat === 'party') out.homeChat = 'party';
+      if (v.difficulty === 'nightmare') out.difficulty = 'nightmare';
     }
   } catch {
     // 못 읽으면 기본값
@@ -190,6 +197,8 @@ interface DuelCtx {
 let duelCtx: DuelCtx | null = null;
 /** 항복은 두 번 눌러야 한다 */
 let forfeitArmedAt = -9999;
+/** 방금 끝난 판의 경험치 (결과 화면) */
+let runXp: RunXpView | null = null;
 
 // ---- 로비 ------------------------------------------------------------------
 
@@ -203,6 +212,7 @@ function createLobbyState(classId: ClassId): GameState {
     loadout: profile.loadouts[classId] ?? null,
     pocket: profile.pocket,
     stash: profile.stash,
+    perks: classPerks(profile, classId),
   });
 }
 
@@ -250,6 +260,32 @@ function saveLobby(): void {
   saveProfile(profile);
 }
 
+/** 퍽 끼우기·빼기 (열린 퍽만, 칸이 남아 있을 때) */
+function togglePerk(id: string): void {
+  const cls = state.hero.classId;
+  const def = perkDef(id);
+  if (def === undefined || def.classId !== cls) return;
+  const lv = classLevel(profile, cls);
+  const cur = classPerks(profile, cls);
+  let next: string[];
+  if (cur.includes(id)) {
+    next = cur.filter((x) => x !== id);
+    toast(`퍽을 뺐다: ${def.name}`, 'info');
+  } else if (def.level > lv) {
+    toast(`${def.name}: Lv ${def.level}에 열린다 (지금 Lv ${lv})`, 'err');
+    return;
+  } else if (cur.length >= perkSlots(lv)) {
+    toast('퍽 칸이 가득 찼다 · 낀 퍽을 눌러 빼고 다시 끼우세요', 'err');
+    return;
+  } else {
+    next = [...cur, id];
+    toast(`퍽 장착: ${def.name} · ${def.desc}`, 'ok');
+  }
+  profile = withPerks(profile, cls, next);
+  setPerks(state, classPerks(profile, cls));
+  saveLobby();
+}
+
 function switchClass(classId: ClassId): void {
   if (classId === state.hero.classId) return;
   saveLobby();
@@ -264,7 +300,8 @@ function startRun(): void {
   }
   newsUi.open = false;
   saveLobby();
-  enterDungeon(state);
+  enterDungeon(state, settings.difficulty);
+  runXp = null;
   profile = onEnter(profile, state);
   saveProfile(profile);
   invOpen = false;
@@ -276,8 +313,21 @@ function startRun(): void {
 function finalizeRun(): void {
   if (finalized || duelCtx !== null) return;
   finalized = true;
+  const cls = state.hero.classId;
+  const before = classLevel(profile, cls);
+  const gained = runXpGain(state);
   profile = onEnd(profile, state);
   saveProfile(profile);
+  const after = classLevel(profile, cls);
+  const unlocked: string[] = [];
+  for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) unlocked.push(`퍽 ${p.name}`);
+  const slotsUp = perkSlots(after) - perkSlots(before);
+  if (slotsUp > 0) unlocked.push(`퍽 칸 +${slotsUp}`);
+  runXp = { gained, level: after, leveledUp: after > before, unlocked };
+  if (after > before) {
+    toast(`${CLASSES[cls].name} 레벨 업! Lv ${after}${unlocked.length > 0 ? ` · ${unlocked.join(' · ')}` : ''}`, 'gold');
+    haptic('ok');
+  }
   invOpen = false;
   mapOpen = false;
   endedAt = performance.now();
@@ -510,6 +560,19 @@ function useItem(item: ItemId): void {
   pending.push({ kind: 'item', item });
 }
 
+/** 2번 키·버튼: 직업마다 던지는 것 (전사·바바리안 작은 손도끼 · 도적 투척 표창) */
+function useThrowable(): void {
+  const t = CLASSES[state.hero.classId].throwable;
+  if (t !== null) useItem(t);
+}
+
+/** 이벤트 선택지 고르기 (opt -1: 그냥 지나간다) */
+function chooseSite(opt: number): void {
+  const site = openSite(state);
+  if (site === null) return;
+  pending.push({ kind: 'site', id: site.id, opt });
+}
+
 /** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 · 2 무기 스킬 · 3 이동). 게이지가 덜 찼으면 sim이 무시한다 (예약 불가) */
 function heroAction(index: number): void {
   const action = ACTION_ORDER[index];
@@ -693,7 +756,7 @@ window.addEventListener('keydown', (e) => {
         useItem('potion');
         break;
       case 'Digit2':
-        useItem('axe');
+        useThrowable();
         break;
       case 'KeyQ':
         heroAction(0);
@@ -712,6 +775,21 @@ window.addEventListener('keydown', (e) => {
         break;
     }
     return;
+  }
+  // 이벤트 선택지: 숫자 키로 고르고 Esc로 지나간다
+  if (openSite(state) !== null && !mapOpen && !invOpen) {
+    const digit = /^Digit([1-4])$/.exec(e.code);
+    if (digit !== null) {
+      const n = Number(digit[1]) - 1;
+      const site = openSite(state);
+      const count = site === null ? 0 : siteOptions(state, site).length;
+      if (n < count) chooseSite(n >= count - 1 ? -1 : n);
+      return;
+    }
+    if (e.code === 'Escape') {
+      chooseSite(-1);
+      return;
+    }
   }
   if (e.code === 'KeyM') {
     mapOpen = !mapOpen;
@@ -806,8 +884,16 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       onOptionsDown(x, y);
       return;
     case 'class': {
-      const hit = hitClassTab(cssW, cssH, x, y);
-      if (hit !== null) switchClass(hit.id);
+      const hit = hitClassTab(cssW, cssH, state.hero.classId, x, y);
+      if (hit === null) return;
+      if (hit.kind === 'class') switchClass(hit.id);
+      else if (hit.kind === 'perk') togglePerk(hit.id);
+      else {
+        const cur = classPerks(profile, state.hero.classId);
+        const id = cur[hit.index];
+        if (id !== undefined) togglePerk(id);
+        else if (hit.index >= perkSlots(classLevel(profile, state.hero.classId))) toast('아직 잠긴 퍽 칸이다 · 레벨을 올리면 열린다', 'info');
+      }
       return;
     }
     case 'gear':
@@ -884,6 +970,10 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     party: partyView(),
     chat: homeChat(),
     news: homeNews(),
+    level: levelOf(classXp(profile, h.classId)),
+    difficulty: settings.difficulty,
+    perkCount: classPerks(profile, h.classId).length,
+    perkSlots: perkSlots(classLevel(profile, h.classId)),
   };
 }
 
@@ -920,6 +1010,14 @@ function onHomeDown(x: number, y: number): void {
     return;
   }
   if (hit.kind === 'news') return openNews();
+  if (hit.kind === 'difficulty') {
+    if (settings.difficulty !== hit.d) {
+      settings.difficulty = hit.d;
+      saveSettings();
+      toast(difficultyNote(hit.d), hit.d === 'nightmare' ? 'gold' : 'info');
+    }
+    return;
+  }
   if (hit.kind === 'chatCh') {
     settings.homeChat = hit.ch;
     saveSettings();
@@ -1099,7 +1197,7 @@ canvas.addEventListener('pointerdown', (e) => {
     for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
     if (inRect(L.swap, x, y)) return onSwap();
     if (inRect(L.potion, x, y)) return useItem('potion');
-    if (inRect(L.axe, x, y)) return useItem('axe');
+    if (inRect(L.axe, x, y)) return useThrowable();
     if (inRect(L.retreat, x, y)) {
       retreatOrForfeit();
       return;
@@ -1113,6 +1211,13 @@ canvas.addEventListener('pointerdown', (e) => {
   if (mapOpen) {
     mapOpen = false;
     return;
+  }
+  if (openSite(state) !== null) {
+    const hit = hitSitePrompt(ctx, cssW, cssH, state, x, y);
+    if (hit !== null) {
+      if (hit !== -2) chooseSite(hit);
+      return;
+    }
   }
   if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
   const L = exploreLayout(cssW, cssH);
@@ -1295,6 +1400,16 @@ function handleEvent(ev: GameEvent): void {
       addPopup('살아났다!', '체력 30%', '#8fe06a', 1400);
       haptic('ok');
       break;
+    case 'warn':
+      // 네임드·보스·미믹·숨겨진 상자·잠긴 문: 크게 알린다
+      toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
+      if (!ev.text.startsWith('잠긴 문')) haptic('heavy');
+      if (ev.text.includes('미믹')) addPopup('미믹!', '보물상자가 덤벼든다', '#ffb08a', 1300);
+      break;
+    case 'site':
+      // 선택지 결과 (창이 열릴 때의 설명은 창에 이미 보인다)
+      if (openSite(state) === null) toast(ev.text, 'info');
+      break;
     default:
       break;
   }
@@ -1433,7 +1548,19 @@ function frame(now: number): void {
     } else if (lobbyTab === 'class') {
       const savedGear: Partial<Record<ClassId, number>> = {};
       for (const id of CLASS_IDS) savedGear[id] = Object.keys(profile.loadouts[id] ?? {}).length;
-      drawClassTab(ctx, cssW, cssH, { now, selected: state.hero.classId, savedGear, stash: profile.stash, pocket: profile.pocket, runs: profile.runs, escapes: profile.escapes });
+      const levels: Partial<Record<ClassId, ReturnType<typeof levelOf>>> = {};
+      for (const id of CLASS_IDS) levels[id] = levelOf(classXp(profile, id));
+      drawClassTab(ctx, cssW, cssH, {
+        now,
+        selected: state.hero.classId,
+        savedGear,
+        stash: profile.stash,
+        pocket: profile.pocket,
+        runs: profile.runs,
+        escapes: profile.escapes,
+        levels,
+        perks: classPerks(profile, state.hero.classId),
+      });
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
@@ -1468,20 +1595,23 @@ function frame(now: number): void {
       pressed: pressedAction,
     });
     drawSlash(ctx, now);
-    if (state.phase === 'dead' && duelCtx === null) drawEndOverlay(ctx, cssW, cssH, state);
+    if (state.phase === 'dead' && duelCtx === null) drawEndOverlay(ctx, cssW, cssH, state, undefined, runXp);
     else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
     if (state.phase === 'dead' || state.phase === 'escaped') {
       const n = watchableMates();
-      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined);
+      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp);
       if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
     }
     else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
     else if (invOpen) {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
-    } else drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
+    } else {
+      drawSitePrompt(ctx, cssW, cssH, state, now);
+      drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
+    }
   }
   if (duelCtx !== null) drawDuelHud(now);
   placeChatInput(chatRect, chatPh, chatSend);
@@ -2568,7 +2698,9 @@ function pumpHostPrep(now: number): void {
   for (const [uid, j] of joins) {
     const classId = PLAYABLE_CLASSES.includes(j.classId) ? j.classId : 'warrior';
     const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]).slice(0, 80) : []);
-    const slot = addMember(state, { uid, name: String(j.name).slice(0, 24), classId, loadout: cleanLoadout(j.loadout), bag: items(j.bag), pocket: items(j.pocket) });
+    // 파티원이 보낸 퍽은 그 직업 것만, 최대 4개 (레벨은 그 기기를 믿는다)
+    const perks = validPerks(classId, 20, Array.isArray(j.perks) ? j.perks.slice(0, 4) : []);
+    const slot = addMember(state, { uid, name: String(j.name).slice(0, 24), classId, perks, loadout: cleanLoadout(j.loadout), bag: items(j.bag), pocket: items(j.pocket) });
     h.slots.set(uid, slot);
     h.caches.set(uid, newCache());
     h.queues.set(slot, []);
@@ -2894,6 +3026,7 @@ function guestPrep(run: string): void {
     run,
     name: account.name,
     classId: state.hero.classId,
+    perks: state.hero.perks,
     loadout,
     bag: state.bag.map((e) => e.item),
     pocket: state.pocket.map((e) => e.item),
@@ -2940,7 +3073,7 @@ function guestStart(run: string, v: ViewDelta): void {
   finalized = false;
   acc = 0;
   applySlotExtra();
-  toast('방장의 던전에 들어왔다', 'ok');
+  toast(`방장의 ${DIFFICULTY_LABEL[s2.difficulty ?? 'normal']} 던전에 들어왔다`, 'ok');
 }
 
 function applySlotExtra(): void {

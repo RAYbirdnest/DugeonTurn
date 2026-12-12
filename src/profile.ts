@@ -5,6 +5,7 @@ import { applyKills, cleanMerchants, emptyMerchants, markRestock, type Merchants
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS } from './sim/inventory';
 import { compactStacks, ITEM_BASES, RARITIES } from './sim/items';
+import { levelOf, runXpReward, validPerks } from './sim/perks';
 import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
 
 export interface Profile {
@@ -20,6 +21,15 @@ export interface Profile {
   merchants: MerchantsState;
   /** 결투장 점수와 전적 (보상 없음, 명예용) */
   duel: DuelRecord;
+  /** 직업별 경험치와 낀 퍽 */
+  progress: Partial<Record<ClassId, ClassProgress>>;
+}
+
+export interface ClassProgress {
+  /** 누적 경험치 (레벨은 여기서 계산) */
+  xp: number;
+  /** 낀 퍽 (열린 칸 수만큼) */
+  perks: string[];
 }
 
 export interface DuelRecord {
@@ -33,7 +43,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 } };
+  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {} };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -59,6 +69,7 @@ function cleanItem(v: unknown): Item | null {
     options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null) : [],
     unique: cleanOption(v.unique),
   };
+  if (typeof v.name === 'string' && v.name.length > 0 && base.slot !== 'consumable') it.name = v.name.slice(0, 40);
   if (base.slot === 'consumable') it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
   return it;
 }
@@ -119,7 +130,45 @@ function migrate(raw: unknown): Profile | null {
   p.stash = compactStacks(p.stash);
   p.merchants = cleanMerchants(raw.merchants, cleanItem);
   if (isObj(raw.duel)) p.duel = { rating: Math.min(5000, num(raw.duel.rating, 1000)), wins: num(raw.duel.wins, 0), losses: num(raw.duel.losses, 0) };
+  if (isObj(raw.progress)) {
+    for (const cls of CLASS_IDS) {
+      const pr = raw.progress[cls];
+      if (!isObj(pr)) continue;
+      const xp = Math.min(10_000_000, num(pr.xp, 0));
+      p.progress[cls] = { xp, perks: validPerks(cls, levelOf(xp).level, Array.isArray(pr.perks) ? pr.perks : []) };
+    }
+  }
   return p;
+}
+
+// ---- 직업 레벨 · 퍽 ------------------------------------------------------------
+
+export function classXp(p: Profile, cls: ClassId): number {
+  return p.progress[cls]?.xp ?? 0;
+}
+
+export function classLevel(p: Profile, cls: ClassId): number {
+  return levelOf(classXp(p, cls)).level;
+}
+
+/** 낀 퍽 (레벨·칸 수에 맞게 거른 것) */
+export function classPerks(p: Profile, cls: ClassId): string[] {
+  return validPerks(cls, classLevel(p, cls), p.progress[cls]?.perks ?? []);
+}
+
+export function withPerks(p: Profile, cls: ClassId, perks: readonly string[]): Profile {
+  const cur = p.progress[cls] ?? { xp: 0, perks: [] };
+  return { ...p, progress: { ...p.progress, [cls]: { ...cur, perks: validPerks(cls, levelOf(cur.xp).level, perks) } } };
+}
+
+export function withXp(p: Profile, cls: ClassId, gained: number): Profile {
+  const cur = p.progress[cls] ?? { xp: 0, perks: [] };
+  return { ...p, progress: { ...p.progress, [cls]: { ...cur, xp: cur.xp + Math.max(0, Math.floor(gained)) } } };
+}
+
+/** 판이 끝났을 때 받을 경험치 (탈출 +20%, 사망 절반) */
+export function runXpGain(state: GameState): number {
+  return runXpReward(state.hero.runXp ?? 0, state.phase === 'escaped');
 }
 
 export function loadProfile(): Profile {
@@ -209,9 +258,10 @@ export function onEnter(p: Profile, state: GameState): Profile {
 
 /**
  * 판이 끝났을 때: 탈출하면 장비 유지 + 가방(남은 소모품 포함)은 창고로 + 처치 수가 상인 의뢰에 반영된다.
- * 사망하면 안전 주머니만 남는다. 어느 쪽이든 상인들은 새로 들여놓는다.
+ * 사망하면 안전 주머니만 남는다. 어느 쪽이든 상인들은 새로 들여놓고, 직업 경험치가 쌓인다 (사망은 절반).
  */
-export function onEnd(p: Profile, state: GameState): Profile {
+export function onEnd(p0: Profile, state: GameState): Profile {
+  const p = withXp(p0, state.hero.classId, runXpGain(state));
   const pocket = state.pocket.map((e) => e.item);
   const merchants = markRestock(p.merchants);
   if (state.phase !== 'escaped') return { ...p, stash: compactStacks(state.stashLeft), pocket, merchants };

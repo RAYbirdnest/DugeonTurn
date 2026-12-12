@@ -67,6 +67,7 @@ export function rivalDef(card: DuelCard): MonsterDef {
   ];
   return {
     name: `${card.name}의 고스트`,
+    xp: 0,
     glyph: card.name.slice(0, 1) || '혼',
     color: cls.color,
     hp: Math.round(h.maxHp * 1.1),

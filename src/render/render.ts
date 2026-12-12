@@ -1,7 +1,8 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
-import { ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, TICK_MS, TILE_WALL } from '../sim/constants';
-import { CLASSES, WEAPONS } from '../sim/data';
+import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { CLASSES, TIER_COLOR, WEAPONS } from '../sim/data';
+import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
@@ -9,7 +10,7 @@ import { isVisible } from '../sim/vision';
 import { exploreLayout, statusRowY, UI, type DPad, type Rect } from './layout';
 import { button, fit, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
-import { isCollapsedAt } from '../sim/phases';
+import { extractTicks, isCollapsedAt } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 
@@ -288,7 +289,8 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
     pill(runLabel, runColor, true, runIcon(runColor));
   }
   if (h.encounterImmune > 0) pill(`안전 ${Math.ceil((h.encounterImmune * TICK_MS) / 1000)}초`, '#8fd0ff', true, dotIcon('#8fd0ff'));
-  if (state.extract !== null) pill(`탈출 ${(((EXTRACT_TICKS - state.extract.progress) * TICK_MS) / 1000).toFixed(0)}초`, T.arcane, true, dotIcon(T.arcane));
+  if (state.extract !== null) pill(`탈출 ${(((extractTicks(h) - state.extract.progress) * TICK_MS) / 1000).toFixed(0)}초`, T.arcane, true, dotIcon(T.arcane));
+  if ((h.buffPower ?? 0) > 0) pill(`피해 +${h.buffPower}%`, '#ff9a5a', true, dotIcon('#ff9a5a'));
   const r = state.roomOf[h.y * state.width + h.x];
   if (r >= 0 && state.rooms[r].collapseNext) {
     const blink = 0.5 + 0.5 * Math.sin(info.realMs / 140);
@@ -361,6 +363,29 @@ function valueOf(items: readonly Item[]): number {
   return items.reduce((a, it) => a + itemValue(it), 0);
 }
 
+/** 잠긴 문: 나무 문짝과 자물쇠 */
+function drawDoor(ctx: CanvasRenderingContext2D, x: number, y: number, vis: boolean): void {
+  ctx.fillStyle = vis ? '#3e3428' : '#1d1813';
+  ctx.fillRect(x, y, TS, TS);
+  ctx.fillStyle = vis ? '#6a4a26' : '#3a2a18';
+  ctx.fillRect(x + 4, y + 2, TS - 8, TS - 4);
+  ctx.strokeStyle = vis ? '#2a1a0c' : '#1a1008';
+  ctx.lineWidth = 1;
+  for (const dx of [TS / 3, (TS * 2) / 3]) {
+    ctx.beginPath();
+    ctx.moveTo(x + dx, y + 3);
+    ctx.lineTo(x + dx, y + TS - 3);
+    ctx.stroke();
+  }
+  ctx.fillStyle = vis ? '#e0b84a' : '#6a5a30';
+  ctx.fillRect(x + TS / 2 - 4, y + TS / 2 - 1, 8, 7);
+  ctx.strokeStyle = vis ? '#e0b84a' : '#6a5a30';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x + TS / 2, y + TS / 2 - 2, 3, Math.PI, 0);
+  ctx.stroke();
+}
+
 // ---- 탐험 ------------------------------------------------------------------
 
 export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): void {
@@ -383,6 +408,10 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       if (state.explored[i] === 0) continue;
       const vis = isVisible(state, x, y);
       const wall = state.tiles[i] === TILE_WALL;
+      if (state.tiles[i] === TILE_DOOR) {
+        drawDoor(ctx, x * TS - camX, y * TS - camY, vis);
+        continue;
+      }
       ctx.fillStyle = wall ? (vis ? '#3e3428' : '#1d1813') : vis ? '#2b241c' : '#15110d';
       ctx.fillRect(x * TS - camX, y * TS - camY, TS, TS);
       if (wall) continue;
@@ -408,11 +437,27 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const cy = c.y * TS - camY;
     const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
     if (c.kind === 'chest') {
-      ctx.fillStyle = full ? '#a8742a' : '#4a3d28';
+      const special = c.tier === 'hidden' ? '#ffe27a' : c.tier === 'vault' ? '#8ac8ff' : null;
+      if (special !== null && full) {
+        // 숨겨진 상자·잠긴 방 상자: 빛나는 테두리
+        ctx.save();
+        ctx.globalAlpha = 0.35 + 0.25 * Math.sin(info.realMs / 220);
+        ctx.fillStyle = special;
+        ctx.beginPath();
+        ctx.arc(cx + TS / 2, cy + TS / 2, TS * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = full ? (c.tier === 'hidden' ? '#d0a030' : c.tier === 'vault' ? '#4a6a9a' : '#a8742a') : '#4a3d28';
       ctx.fillRect(cx + 6, cy + 9, TS - 12, TS - 16);
-      ctx.strokeStyle = full ? '#ffd24a' : '#6a5a3a';
+      ctx.strokeStyle = full ? (special ?? '#ffd24a') : '#6a5a3a';
       ctx.lineWidth = 2;
       ctx.strokeRect(cx + 6, cy + 9, TS - 12, TS - 16);
+      if (c.tier === 'hidden' && full) text(ctx, '★', cx + TS / 2, cy - 4, 12, '#fff3b0', 'center', true);
+      // 퍽 '도둑의 눈': 미믹을 알아본다
+      if (c.mimic === true && !c.generated && (state.hero.mods?.mimicSense ?? 0) > 0 && isVisible(state, c.x, c.y)) {
+        text(ctx, '미믹?', cx + TS / 2, cy - 6, 10, '#ff7a6a', 'center', true);
+      }
     } else if (c.kind === 'corpse') {
       ctx.strokeStyle = full ? '#d8d0c0' : '#5a5650';
       ctx.lineWidth = 3;
@@ -432,6 +477,32 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (full && c.kind !== 'chest') {
       ctx.fillStyle = `rgba(255,230,150,${0.3 + 0.3 * Math.sin(info.realMs / 200)})`;
       ctx.fillRect(cx + TS / 2 - 2, cy + 3, 4, 4);
+    }
+  }
+
+  // 이벤트 자리
+  for (const st of state.sites) {
+    if (state.explored[st.y * state.width + st.x] === 0) continue;
+    const cx = st.x * TS - camX + TS / 2;
+    const cy = st.y * TS - camY + TS / 2;
+    const si = SITE_INFO[st.kind];
+    ctx.save();
+    ctx.globalAlpha = st.used ? 0.35 : 1;
+    ctx.fillStyle = 'rgba(10,8,6,0.75)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - TS * 0.42);
+    ctx.lineTo(cx + TS * 0.42, cy);
+    ctx.lineTo(cx, cy + TS * 0.42);
+    ctx.lineTo(cx - TS * 0.42, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = st.used ? '#6a5a48' : si.color;
+    ctx.lineWidth = st.used ? 1 : 2 + Math.sin(info.realMs / 260);
+    ctx.stroke();
+    text(ctx, si.glyph, cx, cy - 7, 12, st.used ? '#8a7a68' : si.color, 'center', true);
+    ctx.restore();
+    if (!st.used && Math.abs(st.x - hero.x) + Math.abs(st.y - hero.y) <= 3 && isVisible(state, st.x, st.y)) {
+      text(ctx, si.name, cx, cy - TS * 0.95, 10, si.color, 'center', true);
     }
   }
 
@@ -477,8 +548,21 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const cx = m.x * TS - camX + TS / 2;
     const cy = m.y * TS - camY + TS / 2;
     const near = m.active && Math.abs(m.x - hero.x) + Math.abs(m.y - hero.y) <= ENCOUNTER_RANGE;
+    const big = m.kind === 'stalker' || def.boss === true || def.named !== undefined;
+    // 등급: 엘리트 금빛 고리 · 나이트메어 붉은 고리(맥박) · 네임드 왕관 · 보스 큰 몸집
+    if (m.tier !== 'normal' || def.named !== undefined) {
+      const col = def.named !== undefined ? '#ff8ad8' : TIER_COLOR[m.tier];
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = m.tier === 'nightmare' ? 3 : 2;
+      ctx.globalAlpha = m.tier === 'nightmare' ? 0.65 + 0.35 * Math.sin(info.realMs / 140) : 0.9;
+      ctx.beginPath();
+      ctx.arc(cx, cy, TS * (big ? 0.56 : 0.5), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.beginPath();
-    ctx.arc(cx, cy, TS * (m.kind === 'stalker' ? 0.44 : 0.38), 0, Math.PI * 2);
+    ctx.arc(cx, cy, TS * (big ? 0.46 : 0.38), 0, Math.PI * 2);
     ctx.fillStyle = def.color;
     ctx.fill();
     const regroup = m.regroup > 0;
@@ -486,6 +570,9 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.strokeStyle = regroup ? '#7fd8ff' : m.stun > 0 ? '#8a8a8a' : m.active ? '#ff5a5a' : 'rgba(255,255,255,0.25)';
     ctx.stroke();
     text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
+    if (def.named !== undefined || (def.boss === true && m.kind !== 'stalker')) {
+      text(ctx, def.named !== undefined ? '♛' : '☠', cx, cy - TS * 0.98, 13, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
+    }
     if (regroup) {
       // 후퇴로 떼어 낸 상대: 재정비 중에는 쫓아오지도, 다시 싸우지도 않는다
       text(ctx, `재정비 ${Math.ceil((m.regroup * TICK_MS) / 1000)}`, cx, cy - TS * 0.95, 11, '#7fd8ff', 'center', true);
@@ -585,25 +672,36 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const bw = Math.min(420, w * 0.6);
     const by = h * 0.68;
     panel(ctx, { x: w / 2 - bw / 2 - 12, y: by - 32, w: bw + 24, h: 60 }, { accent: 'rgba(185,160,255,0.8)' });
-    text(ctx, `탈출 ${(((EXTRACT_TICKS - state.extract.progress) * TICK_MS) / 1000).toFixed(1)}초`, w / 2, by - 24, 14, T.arcane, 'center', true);
-    meter(ctx, w / 2 - bw / 2, by, bw, 12, state.extract.progress / EXTRACT_TICKS, '#9a7aff');
+    const need = extractTicks(hero);
+    text(ctx, `탈출 ${(((need - state.extract.progress) * TICK_MS) / 1000).toFixed(1)}초`, w / 2, by - 24, 14, T.arcane, 'center', true);
+    meter(ctx, w / 2 - bw / 2, by, bw, 12, state.extract.progress / need, '#9a7aff');
   }
 
   if (!UI.touch) {
     text(ctx, '이동: WASD / 방향키 (누르고 있기) · 마우스: 화면을 누르고 있기 · Shift: 달리기 · 1: 물약 · E: 무기 교체 · M: 지도 · B: 가방', w / 2, h - 26, 12, 'rgba(236,224,194,0.55)', 'center');
-    text(ctx, '상자·시체 위에 서면 루팅 창이 열린다 · 탈출구 위에서 15초를 버티면 탈출 · 주황색 방은 곧 무너진다', w / 2, h - 44, 12, 'rgba(236,224,194,0.4)', 'center');
+    text(ctx, '상자·시체 위에 서면 루팅 창 · ◆ 이벤트 자리를 밟으면 선택지 · 잠긴 문은 녹슨 열쇠로 · 탈출구 위에서 버티면 탈출', w / 2, h - 44, 12, 'rgba(236,224,194,0.4)', 'center');
   }
 }
 
 // ---- 종료 ------------------------------------------------------------------
 
-export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string): void {
+/** 판이 끝나고 받은 경험치 (결과 화면에 한 줄) */
+export interface RunXpView {
+  gained: number;
+  level: number;
+  leveledUp: boolean;
+  /** 새로 열린 퍽·칸 */
+  unlocked: string[];
+}
+
+export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null): void {
   const dead = state.phase === 'dead';
   const bag = state.bag.map((e) => e.item);
   const pocket = state.pocket.map((e) => e.item);
   const equipped = EQUIP_SLOTS.map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
-  const shown = bag.slice(0, 8);
-  const ph = 196 + shown.length * 20;
+  const shown = bag.slice(0, h < 480 ? 4 : 8);
+  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? 44 : 24) : 0;
+  const ph = 196 + shown.length * 20 + xpH;
   const r = { x: (w - 480) / 2, y: Math.max(10, (h - ph) / 2), w: 480, h: ph };
   ctx.fillStyle = dead ? 'rgba(40,4,2,0.55)' : 'rgba(8,4,20,0.5)';
   ctx.fillRect(0, 0, w, h);
@@ -622,5 +720,11 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     ctx.restore();
   });
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 128 + shown.length * 20, 12, T.textDim, 'center');
+  if (xp !== undefined && xp !== null) {
+    const xy = r.y + ph - 28 - xpH - 6;
+    const line = `경험치 +${xp.gained}${dead ? ' (사망: 절반)' : ' (탈출 보너스 +20%)'} · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? '  레벨 업!' : ''}`;
+    text(ctx, line, w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true);
+    if (xp.unlocked.length > 0) text(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, w / 2, xy + 20, 12, '#bdf0a0', 'center', true);
+  }
   text(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), w / 2, r.y + ph - 28, 13, T.goldHi, 'center');
 }

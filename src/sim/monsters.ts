@@ -1,8 +1,54 @@
-// 몬스터 정의 찾기. 결투장 고스트(rival)는 판마다 상대 장비로 만든 정의를 GameState에 들고 있다
-import { MONSTERS, type MonsterDef } from './data';
+// 몬스터 정의 찾기. 결투장 고스트(rival)는 판마다 상대 장비로 만든 정의를 GameState에 들고 있다.
+// 등급(엘리트·나이트메어)은 기본 정의에 배율을 곱한 정의로 바꿔서 돌려준다 (이름 앞에 등급이 붙는다).
+import { MONSTERS, TIER_LABEL, type MonsterDef, type MonsterKind, type MonsterTier } from './data';
 import type { GameState, Monster } from './types';
+
+/** 등급별 배율: 체력 · 피해 · 체간 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
+export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
+  normal: { hp: 100, dmg: 100, poise: 100, speed: 0, guard: 0, diff: 0, xp: 100 },
+  elite: { hp: 170, dmg: 125, poise: 140, speed: 10, guard: 5, diff: 10, xp: 250 },
+  nightmare: { hp: 260, dmg: 155, poise: 180, speed: 20, guard: 10, diff: 20, xp: 500 },
+};
+
+const cache = new Map<string, MonsterDef>();
+
+function scale(v: number, p: number): number {
+  return Math.max(1, Math.floor((v * p) / 100));
+}
+
+/** 등급을 반영한 정의 (일반은 원본 그대로) */
+export function tierDef(kind: MonsterKind, tier: MonsterTier): MonsterDef {
+  const base = MONSTERS[kind];
+  if (tier === 'normal') return base;
+  const key = `${kind}:${tier}`;
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const k = TIER_SCALE[tier];
+  const def: MonsterDef = {
+    ...base,
+    name: base.named !== undefined || base.boss === true ? base.name : `${TIER_LABEL[tier]} ${base.name}`,
+    hp: scale(base.hp, k.hp),
+    poise: scale(base.poise, k.poise),
+    atk: scale(base.atk, k.dmg),
+    combatFill: scale(base.combatFill, 100 + k.speed),
+    moveFill: scale(base.moveFill, 100 + Math.floor(k.speed / 2)),
+    guardPct: base.guardPct + k.guard,
+    difficulty: Math.min(90, base.difficulty + k.diff),
+    supportDamage: scale(base.supportDamage, k.dmg),
+    skills: base.skills.map((s) => ({ ...s, damage: scale(s.damage, k.dmg) })),
+    xp: scale(base.xp, k.xp),
+  };
+  cache.set(key, def);
+  return def;
+}
 
 export function defOf(state: GameState, m: Monster): MonsterDef {
   if (m.kind === 'rival' && state.rival !== null) return state.rival;
-  return MONSTERS[m.kind];
+  return tierDef(m.kind, m.tier ?? 'normal');
+}
+
+/** 보통 몹보다 강한 상대 (거인 사냥꾼 퍽 · 큰 체력바): 엘리트 이상 · 네임드 · 보스 */
+export function isStrong(state: GameState, m: Monster): boolean {
+  const d = defOf(state, m);
+  return (m.tier ?? 'normal') !== 'normal' || d.boss === true || d.named !== undefined;
 }

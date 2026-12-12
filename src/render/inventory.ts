@@ -24,7 +24,8 @@ import {
   slotsForItem,
   usedCells,
 } from '../sim/inventory';
-import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
+import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
+import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { button, chip, divider, fit, font, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
@@ -677,9 +678,19 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
   drawFx(ctx, w, h, ui, now, s);
 }
 
+/** 물약 · 던지는 것 · 열쇠 개수 한 줄 */
+function consumableLine(state: GameState): string {
+  const thr = CLASSES[state.hero.classId].throwable;
+  const parts = [`물약 ${bagCount(state, 'potion')}`];
+  if (thr !== null) parts.push(`${ITEM_BASES[thr].short} ${bagCount(state, thr)}`);
+  const keys = bagCount(state, 'key');
+  if (keys > 0) parts.push(`열쇠 ${keys}`);
+  return parts.join(' · ');
+}
+
 /** 작은 화면: 가방 오른쪽 아래 요약 (주머니 규칙·소모품·가치) */
 function drawSummary(ctx: CanvasRenderingContext2D, L: InvLayout, r: Rect, state: GameState): void {
-  const lines = ['보물·반지·목걸이만', '죽어도 남음', '', `물약 ${bagCount(state, 'potion')} · 손도끼 ${bagCount(state, 'axe')}`, `가방 가치 ${state.bag.reduce((a, e) => a + itemValue(e.item), 0)}`];
+  const lines = ['보물·반지·목걸이만', '죽어도 남음', '', consumableLine(state), `가방 가치 ${state.bag.reduce((a, e) => a + itemValue(e.item), 0)}`];
   const lh = 17 * Math.min(L.s, 1.1);
   lines.forEach((ln, i) => {
     if (i * lh + 14 > r.h) return;
@@ -829,7 +840,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       `민첩 ${st.agi} · 탐지 ${st.det}`,
       `재주 ${st.dex} · 힘 ${st.str}`,
       `활력 ${st.vit} · 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
-      `물약 ${bagCount(state, 'potion')} · 손도끼 ${bagCount(state, 'axe')}`,
+      consumableLine(state),
       ...uniq.map((u) => `★ ${u}`),
     ];
     short.forEach((ln, i) => {
@@ -843,7 +854,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
     `체력 ${h.hp}/${h.maxHp} · 방어도 ${g.armor} (받는 피해 -${g.armorPct}%)`,
     `민첩 ${st.agi} · 탐지력 ${st.det} · 재주 ${st.dex} · 힘 ${st.str} · 활력 ${st.vit}`,
     `장비 코스트 ${g.equipCost} (상대가 받아치기 어려움) · 물리 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
-    `가방 소모품: 물약 ${bagCount(state, 'potion')}${bagCount(state, 'axe') > 0 ? ` · 손도끼 ${bagCount(state, 'axe')}` : ''}`,
+    `가방 소모품: ${consumableLine(state)}`,
   ];
   if (uniq.length > 0) lines.push(`★ ${uniq.join(' · ')}`);
   lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 20 * s, 11 * s), r.x + 10 * s, r.y + 8 * s + i * 18 * s, 11 * s, ln.startsWith('★') ? T.goldHi : T.textSub));

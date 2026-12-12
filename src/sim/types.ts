@@ -1,4 +1,5 @@
-import type { CheckType, ClassId, Grade, ItemId, MonsterDef, MonsterKind, SkillId, WeaponId } from './data';
+import type { CheckType, ClassId, Difficulty, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
+import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
@@ -31,6 +32,8 @@ export type Cmd =
   | { kind: 'unpocket'; itemId: number }
   /** 가방 정리: 큰 것부터 빈틈없이 다시 놓는다 (다 안 들어가면 그대로 둔다) */
   | { kind: 'tidy' }
+  /** 던전 이벤트 선택지 (opt -1: 그냥 지나간다) */
+  | { kind: 'site'; id: number; opt: number }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag';
@@ -69,6 +72,8 @@ export interface Room {
   collapsed: boolean;
   /** 이번 페이즈가 끝나면 무너질 예정 */
   collapseNext: boolean;
+  /** 잠긴 방: 문(TILE_DOOR)을 열쇠로 열기 전까지 들어갈 수 없다 */
+  locked: boolean;
 }
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'unique';
@@ -90,6 +95,8 @@ export interface Item {
   unique: ItemOption | null;
   /** 소모품 개수 (겹쳐 쌓기). 소모품이 아니면 없다 */
   count?: number;
+  /** 네임드 유니크의 고유 이름 */
+  name?: string;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */
@@ -126,6 +133,22 @@ export interface Container {
   items: Item[];
   /** 상자는 처음 열 때 내용물이 정해진다 */
   generated: boolean;
+  /** 미믹: 다가가면 입을 벌리고 덤빈다 */
+  mimic?: boolean;
+  /** 특별한 상자: vault 잠긴 방 · hidden 모든 방을 정리하면 나타나는 숨겨진 상자 */
+  tier?: 'vault' | 'hidden';
+}
+
+/** 던전 이벤트 종류 (스탯 조건이 붙은 선택지) */
+export type SiteKind = 'altar' | 'fountain' | 'rubble' | 'strongbox' | 'prisoner' | 'runes' | 'campfire' | 'demon';
+
+/** 던전 이벤트 자리: 밟으면 선택지 창이 뜬다. 한 번 고르면 끝 (그냥 지나가면 다시 올 수 있다) */
+export interface Site {
+  id: number;
+  kind: SiteKind;
+  x: number;
+  y: number;
+  used: boolean;
 }
 
 export interface Extraction {
@@ -168,11 +191,30 @@ export interface Hero {
   winded: boolean;
   /** 파티 판에서 살아날 때마다 깎인 최대 체력 % (이 판에서만, 최대 40) */
   hpCutPct: number;
+  /** 낀 퍽 (직업별 퍽 id) */
+  perks: string[];
+  /** 퍽 효과 합계 (recomputeHero에서 다시 계산) */
+  mods: PerkMods;
+  /** 이번 판에 얻은 경험치 (판이 끝나면 직업 경험치로) */
+  runXp: number;
+  /** 이벤트로 얻은 이 판의 피해 보너스 % */
+  buffPower: number;
+  /** 지금 열려 있는 이벤트 선택지 (없으면 -1) */
+  siteId: number;
+  /** 이번 전투의 첫 공격이 아직 남았다 (퍽: 첫 공격 피해) */
+  openerReady: boolean;
+  /** 퍽 1회 효과를 이번 판에 썼다 (자물쇠 따기 · 불사) */
+  lockpickUsed: boolean;
+  cheatDeathUsed: boolean;
 }
 
 export interface Monster {
   id: number;
   kind: MonsterKind;
+  /** 등급: 일반 · 엘리트 · 나이트메어 (체력·피해·속도·드랍·경험치가 오른다) */
+  tier: MonsterTier;
+  /** 처음부터 방에 있던 몬스터 (모두 쓰러뜨리면 숨겨진 상자가 나타난다) */
+  roomSpawn: boolean;
   x: number;
   y: number;
   roomId: number;
@@ -261,7 +303,11 @@ export type EventType =
   /** 파티: 쓰러짐 · 살아남 · 파티원 소식 */
   | 'downed'
   | 'revived'
-  | 'party';
+  | 'party'
+  /** 크게 알릴 일 (네임드·보스·미믹·숨겨진 상자) */
+  | 'warn'
+  /** 이벤트 결과 */
+  | 'site';
 
 /** 전투 연출용 정보 (화면이 피해 숫자·번쩍임·기술 이름을 띄운다) */
 export interface CombatFx {
@@ -286,6 +332,8 @@ export interface GameEvent {
 
 export interface GameState {
   seed: number;
+  /** 던전 난이도 (일반 · 나이트메어) */
+  difficulty: Difficulty;
   /** 결투장: 상대 장비로 만든 고스트 정의 (일반 던전은 null) */
   rival: MonsterDef | null;
   tick: number;
@@ -340,6 +388,12 @@ export interface GameState {
   endReason: string;
   /** 이번 판에 처치한 몬스터 수 (탈출하면 상인 처치 퀘스트에 반영) */
   kills: Partial<Record<MonsterKind, number>>;
+  /** 던전 이벤트 자리 */
+  sites: Site[];
+  /** 모든 방을 정리해 숨겨진 상자가 나타났다 */
+  hiddenSpawned: boolean;
+  /** 잠긴 문 안내를 마지막으로 띄운 틱 (같은 말을 계속 띄우지 않게) */
+  doorMsgTick: number;
 
   /** 파티 플레이: 영웅별 칸 (혼자면 null). 위의 hero·phase·encounter·가방 등은 지금 불러온 칸(me)의 것이다 */
   party: PartySlot[] | null;

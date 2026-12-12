@@ -19,9 +19,10 @@ import {
   TICK_MS,
   TILE_FLOOR,
 } from './constants';
+import { hurtHero } from './combat';
 import { createMonster } from './dungeon';
 import { rngNext } from './rng';
-import type { EventType, Exit, GameState, Phase, Room } from './types';
+import type { EventType, Exit, GameState, Hero, Phase, Room } from './types';
 import { clamp, manhattan, pct } from './util';
 
 // ---- 조회 ------------------------------------------------------------------
@@ -42,6 +43,11 @@ export function isLastPhase(state: GameState): boolean {
   return state.phaseIdx >= state.phaseLengths.length - 1;
 }
 
+/** 탈출 충전에 걸리는 틱 (퍽 '탈출 전문가'로 줄어든다) */
+export function extractTicks(h: Hero): number {
+  return Math.max(30, Math.floor((EXTRACT_TICKS * (100 - (h.mods?.extractPct ?? 0))) / 100));
+}
+
 // ---- 진행 ------------------------------------------------------------------
 
 export function initPhases(state: GameState): void {
@@ -56,7 +62,7 @@ export function initPhases(state: GameState): void {
 function placeFixedExits(state: GameState): void {
   const count = randInt(state, FIXED_EXITS[0], FIXED_EXITS[1]);
   const h = state.hero;
-  let candidates = state.rooms.filter((r) => !(h.x >= r.x && h.x < r.x + r.w && h.y >= r.y && h.y < r.y + r.h));
+  let candidates = state.rooms.filter((r) => !r.locked && !(h.x >= r.x && h.x < r.x + r.w && h.y >= r.y && h.y < r.y + r.h));
   const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
   if (far.length > 0) candidates = far;
   for (let k = 0; k < count && candidates.length > 0; k++) {
@@ -149,9 +155,9 @@ export function stepPhasesHero(state: GameState): void {
   if (phaseOf(state) === 'downed') return;
   const h = state.hero;
   if (isCollapsedAt(state, h.x, h.y) && state.tick % COLLAPSE_DAMAGE_INTERVAL === 0) {
-    const dmg = Math.max(1, pct(h.maxHp, COLLAPSE_DAMAGE_PCT));
+    const dmg = Math.max(1, pct(pct(h.maxHp, COLLAPSE_DAMAGE_PCT), 100 - (h.mods?.collapseResistPct ?? 0)));
     log(state, 'collapse', `무너지는 돌에 맞았다: 피해 ${dmg}`);
-    hurtHeroByEnvironment(state, dmg, '무너진 던전에 깔렸다');
+    hurtHero(state, dmg, '무너진 던전에 깔렸다');
   }
 }
 
@@ -216,7 +222,7 @@ function spawnExits(state: GameState): void {
   // 파티 판은 열릴 때마다 1~2개 더
   const count = randInt(state, lo, hi) + (state.party !== null ? randInt(state, PARTY_EXTRA_EXITS[0], PARTY_EXTRA_EXITS[1]) : 0);
   if (count <= 0) return;
-  let candidates = state.rooms.filter((r) => !r.collapsed && !r.collapseNext);
+  let candidates = state.rooms.filter((r) => !r.collapsed && !r.collapseNext && !r.locked);
   const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
   if (far.length > 0) candidates = far;
   let made = 0;
@@ -257,7 +263,7 @@ export function updateExtraction(state: GameState): void {
     return;
   }
   state.extract.progress++;
-  if (state.extract.progress >= EXTRACT_TICKS) {
+  if (state.extract.progress >= extractTicks(h)) {
     state.phase = 'escaped';
     state.endReason = '탈출 성공';
     state.extract = null;
@@ -276,7 +282,7 @@ function startExtraction(state: GameState, exit: Exit): void {
     m.active = true;
     woke++;
   }
-  log(state, 'extract', `탈출 준비 시작: ${(EXTRACT_TICKS * TICK_MS) / 1000}초 동안 이 자리를 지켜라${woke > 0 ? ` · 소리에 ${woke}마리가 깨어났다` : ''}`);
+  log(state, 'extract', `탈출 준비 시작: ${(extractTicks(h) * TICK_MS) / 1000}초 동안 이 자리를 지켜라${woke > 0 ? ` · 소리에 ${woke}마리가 깨어났다` : ''}`);
   if (!state.stalkerSpawned) spawnStalker(state);
 }
 
@@ -284,13 +290,13 @@ function startExtraction(state: GameState, exit: Exit): void {
 function spawnStalker(state: GameState): void {
   const h = state.hero;
   const rooms = state.rooms
-    .filter((r) => !r.collapsed)
+    .filter((r) => !r.collapsed && !r.locked)
     .map((r) => ({ r, cx: r.x + Math.floor(r.w / 2), cy: r.y + Math.floor(r.h / 2) }))
     .sort((a, b) => manhattan(b.cx, b.cy, h.x, h.y) - manhattan(a.cx, a.cy, h.x, h.y) || a.r.id - b.r.id);
   for (const { r, cx, cy } of rooms) {
     if (cx === h.x && cy === h.y) continue;
     if (state.monsters.some((m) => m.alive && m.x === cx && m.y === cy)) continue;
-    const m = createMonster(state.monsters.length, 'stalker', cx, cy, r.id);
+    const m = createMonster(state.monsters.length, 'stalker', cx, cy, r.id, state.difficulty === 'nightmare' ? 'elite' : 'normal');
     m.active = true;
     state.monsters.push(m);
     state.stalkerSpawned = true;
@@ -307,16 +313,6 @@ function phaseOf(state: GameState): Phase {
 
 function randInt(state: GameState, lo: number, hi: number): number {
   return lo + Math.floor(rngNext(state) * (hi - lo + 1));
-}
-
-function hurtHeroByEnvironment(state: GameState, dmg: number, reason: string): void {
-  const h = state.hero;
-  h.hp = Math.max(0, h.hp - dmg);
-  if (h.hp === 0) {
-    state.phase = 'dead';
-    state.endReason = reason;
-    log(state, 'dead', `${reason}… 모든 장비를 잃었다`);
-  }
 }
 
 function log(state: GameState, type: EventType, text: string): void {

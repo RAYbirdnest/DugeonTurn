@@ -1,4 +1,4 @@
-import { LIGHT_RADIUS, TILE_WALL } from './constants';
+import { isBlockingTile, LIGHT_RADIUS } from './constants';
 import type { GameState } from './types';
 
 /** 브레젠험 직선 위의 중간 타일에 벽이 없으면 시선이 통한다 (끝점은 검사하지 않아 벽면도 보인다). */
@@ -21,7 +21,7 @@ export function hasLineOfSight(state: GameState, x0: number, y0: number, x1: num
       y += sy;
     }
     if (x === x1 && y === y1) break;
-    if (state.tiles[y * state.width + x] === TILE_WALL) return false;
+    if (isBlockingTile(state.tiles[y * state.width + x])) return false;
   }
   return true;
 }

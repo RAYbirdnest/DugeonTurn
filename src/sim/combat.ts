@@ -1,6 +1,6 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기) + 반격·체간·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
-import { defOf } from './monsters';
+import { defOf, isStrong } from './monsters';
 import {
   BACKSTEP_CD_TICKS,
   CHECK_GAP_TICKS,
@@ -38,7 +38,7 @@ import {
   type WeaponDef,
 } from './data';
 import { bagCount, consumeFromBag, createCorpse } from './inventory';
-import { ITEM_BASES, monsterLoot } from './items';
+import { ITEM_BASES, monsterLoot, THROW_STATS } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Check, Cmd, CombatFx, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -118,8 +118,10 @@ export function tickHeroCooldowns(h: Hero): void {
 
 // ---- 조우 ------------------------------------------------------------------
 
-export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambush: boolean): void {
+export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambushIn: boolean): void {
   const h = state.hero;
+  // 퍽: 기습당하지 않는다
+  const ambush = ambushIn && (h.mods?.ambushImmune ?? 0) === 0;
   const followers = state.monsters
     .filter((m) => m.alive && m.active && m.regroup === 0 && m.id !== leader.id && (m.engaged < 0 || m.engaged === state.me) && manhattan(m.x, m.y, h.x, h.y) <= FOLLOWER_RANGE)
     .sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
@@ -138,12 +140,13 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
     m.castingCheckId = -1;
     m.engaged = state.me;
   }
-  // 원거리 무기는 선공권 (기습당하면 몬스터가 선공)
-  const firstStrike = !ambush && currentWeapon(h).ranged;
+  // 원거리 무기는 선공권 (기습당하면 몬스터가 선공). 퍽 '선수 필승'도 선공권
+  const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0);
   h.combatGauge = firstStrike ? GAUGE_MAX : 0;
+  h.openerReady = true;
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
-  const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '원거리 선공권: 바로 행동할 수 있다' : '대치';
+  const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';
   log(state, 'encounter', `조우: ${defOf(state, leader).name}${tail} · 거리 ${distance} · ${how}`);
 }
 
@@ -257,7 +260,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
         return;
       }
       log(state, 'heroAct', '기본 공격', { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged } });
-      heroStrike(state, enc, state.monsters[enc.leaderId], pct(w.damage, d < w.minRange ? 50 : 100), 100, 5, `${w.name} 공격`);
+      heroStrike(state, enc, state.monsters[enc.leaderId], pct(w.damage, d < w.minRange ? 50 : 100), 100, 5, `${w.name} 공격`, { extraPct: takeOpener(h) });
       return;
     }
   }
@@ -268,13 +271,22 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId): void {
   const s = SKILLS[id];
   const w = currentWeapon(h);
   h.skillCds[id] = effectiveCd(h, id);
-  const pierceTarget = enc.followerIds.map((fid) => state.monsters[fid]).find((m) => m.alive);
-  heroStrike(state, enc, state.monsters[enc.leaderId], w.damage, s.powerPct, s.poise, s.name);
-  if (!inCombat(state)) return;
-  if (s.pierceFollowersPct > 0 && pierceTarget !== undefined && pierceTarget.alive && enc.followerIds.includes(pierceTarget.id)) {
-    const dmg = Math.max(1, pct(pct(w.damage, s.powerPct), s.pierceFollowersPct));
-    damageMonster(state, enc, pierceTarget, dmg, 0, `${s.name} 관통`);
+  const extra = takeOpener(h) + (h.mods?.skillPowerPct ?? 0);
+  const targets = enc.followerIds.map((fid) => state.monsters[fid]).filter((m) => m.alive);
+  const hits = Math.max(1, s.hits ?? 1);
+  for (let i = 0; i < hits; i++) {
+    const target = state.monsters[enc.leaderId];
+    heroStrike(state, enc, target, w.damage, s.powerPct, s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, { extraPct: extra, pierceGuard: s.pierceGuard === true });
     if (!inCombat(state)) return;
+  }
+  if (s.pierceFollowersPct > 0) {
+    const list = s.pierceAll === true ? targets : targets.slice(0, 1);
+    for (const t of list) {
+      if (!t.alive || !enc.followerIds.includes(t.id)) continue;
+      const dmg = Math.max(1, pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), 100 + h.derived.powerPct + extra));
+      damageMonster(state, enc, t, dmg, 0, `${s.name} ${s.pierceAll === true ? '휩쓸기' : '관통'}`);
+      if (!inCombat(state)) return;
+    }
   }
   if (s.distanceDelta !== 0) {
     changeDistance(enc, s.distanceDelta);
@@ -282,18 +294,43 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId): void {
   }
 }
 
-/** 영웅의 공격. 그로기 상대에게는 치명타, 아니면 상대의 방어 숙련도 확률로 막힐 수 있다 (막혀도 0은 아님) */
-function heroStrike(state: GameState, enc: Encounter, target: Monster, base: number, powerPct: number, poise: number, label: string): void {
+/** 퍽 '첫 공격 피해': 이번 전투 첫 공격이면 보너스를 쓰고 없앤다 */
+function takeOpener(h: Hero): number {
+  if (!h.openerReady) return 0;
+  h.openerReady = false;
+  return h.mods?.openerPct ?? 0;
+}
+
+/**
+ * 영웅의 공격. 그로기 상대에게는 치명타, 아니면 상대의 방어 숙련도 확률로 막힐 수 있다 (막혀도 0은 아님).
+ * extraPct: 추가 피해 % (퍽·기술) · pierceGuard: 막히지 않는다
+ */
+function heroStrike(
+  state: GameState,
+  enc: Encounter,
+  target: Monster,
+  base: number,
+  powerPct: number,
+  poise: number,
+  label: string,
+  opts: { extraPct?: number; pierceGuard?: boolean } = {},
+): void {
   const h = state.hero;
-  let dmg = pct(pct(base, powerPct), 100 + h.derived.powerPct);
-  let p = poise;
+  const mods = h.mods;
+  let bonus = h.derived.powerPct + (opts.extraPct ?? 0) + (h.buffPower ?? 0);
+  if (mods !== undefined) {
+    if (mods.lowHpPowerPct > 0 && h.hp * 100 <= h.maxHp * 35) bonus += mods.lowHpPowerPct;
+    if (mods.bossPct > 0 && isStrong(state, target)) bonus += mods.bossPct;
+  }
+  let dmg = pct(pct(base, powerPct), 100 + bonus);
+  let p = mods !== undefined && mods.poisePct > 0 ? pct(poise, 100 + mods.poisePct) : poise;
   let note = '';
   let kind: CombatFx['kind'] = 'hit';
   if (target.groggy > 0) {
-    dmg = pct(dmg, GROGGY_CRIT_PCT);
+    dmg = pct(dmg, GROGGY_CRIT_PCT + (mods?.groggyCritPct ?? 0));
     note = ' (치명타)';
     kind = 'crit';
-  } else if (rngPercent(state) < effectiveGuard(state, target)) {
+  } else if (opts.pierceGuard !== true && rngPercent(state) < effectiveGuard(state, target)) {
     dmg = Math.floor(dmg / 2);
     p = Math.floor(p / 2);
     note = ' (막힘)';
@@ -314,10 +351,10 @@ function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number
     m.poise -= poise;
     if (m.poise <= 0) {
       m.poise = 0;
-      m.groggy = GROGGY_TICKS;
+      m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
       m.combatGauge = 0;
       cancelChecks(enc, m);
-      log(state, 'groggy', `${def.name} 그로기! ${(GROGGY_TICKS * TICK_MS) / 1000}초간 치명타`);
+      log(state, 'groggy', `${def.name} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초간 치명타`);
     }
   }
 }
@@ -328,7 +365,19 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.engaged = -1;
   state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
   cancelChecks(enc, m);
-  log(state, 'kill', `${defOf(state, m).name} 처치`);
+  const def = defOf(state, m);
+  const h = state.hero;
+  h.runXp = (h.runXp ?? 0) + def.xp;
+  log(state, 'kill', `${def.name} 처치${def.xp > 0 ? ` · 경험치 +${def.xp}` : ''}`);
+  if (def.named !== undefined) log(state, 'warn', `네임드 처치! ${def.name}`);
+  else if (def.boss === true && m.kind !== 'stalker' && m.kind !== 'rival') log(state, 'warn', `보스 처치! ${def.name}`);
+  // 퍽 '피의 갈증': 처치하면 회복
+  const heal = h.mods?.killHealPct ?? 0;
+  if (heal > 0 && h.hp > 0 && h.hp < h.maxHp) {
+    const amt = Math.max(1, pct(h.maxHp, heal));
+    h.hp = Math.min(h.maxHp, h.hp + amt);
+    log(state, 'item', `피의 갈증: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '피의 갈증' } });
+  }
   // 쓰러진 자리에 시체가 남는다. 전투가 끝난 뒤 걸어가서 뒤진다
   createCorpse(state, m, monsterLoot(state, m));
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
@@ -385,7 +434,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   }
   // 기본 공격은 대응 없이 들어온다 (사거리보다 가까우면 절반)
   const h = state.hero;
-  if (rngPercent(state) < CLASSES[h.classId].evadePct) {
+  if (rngPercent(state) < CLASSES[h.classId].evadePct + (h.mods?.evadePct ?? 0)) {
     log(state, 'monsterHit', `${def.name} 공격: 회피!`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: `${def.name} 공격`, ranged: def.minRange > 1 } });
     return;
   }
@@ -461,8 +510,9 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   if (m.castingCheckId === c.id) m.castingCheckId = -1;
   if (!m.alive) return;
   const h = state.hero;
-  // 받아쳐도 피해가 0이 되지는 않는다
-  const dmg = mitigate(h, pct(c.damage, 100 - REDUCTION_PCT[grade]));
+  // 받아쳐도 피해가 0이 되지는 않는다 (퍽 '굳건함': Miss 피해 감소)
+  const missCut = grade === 'miss' ? (h.mods?.missReducePct ?? 0) : 0;
+  const dmg = mitigate(h, pct(pct(c.damage, 100 - REDUCTION_PCT[grade]), 100 - missCut));
   const counter = grade === 'perfect' && c.type !== 'support';
   log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
   hurtHero(state, dmg);
@@ -503,10 +553,10 @@ function forceSwap(state: GameState): void {
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
 }
 
-/** 소모품 사용: 가방 안의 해당 아이템을 1개 쓴다 */
+/** 소모품 사용: 가방 안의 해당 아이템을 1개 쓴다 (열쇠는 잠긴 문 앞에서 저절로 쓰인다) */
 export function useItem(state: GameState, item: ItemId): void {
   const h = state.hero;
-  if (h.itemCd > 0) return;
+  if (h.itemCd > 0 || item === 'key') return;
   if (bagCount(state, item) <= 0) {
     log(state, 'item', `가방에 ${ITEM_BASES[item].name}이(가) 없다`);
     return;
@@ -515,22 +565,25 @@ export function useItem(state: GameState, item: ItemId): void {
     if (h.hp >= h.maxHp) return;
     consumeFromBag(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
-    const heal = pct(h.maxHp, 35);
+    const heal = pct(pct(h.maxHp, 35), 100 + (h.mods?.potionPct ?? 0));
     h.hp = Math.min(h.maxHp, h.hp + heal);
     log(state, 'item', `회복 물약: 체력 +${heal}`, { fx: { target: 'hero', kind: 'heal', amount: heal, label: '회복 물약' } });
     return;
   }
   const enc = state.encounter;
   if (enc === null || !inCombat(state)) return;
-  const users = ITEM_BASES.axe.classes;
+  const users = ITEM_BASES[item].classes;
+  const name = ITEM_BASES[item].name;
   if (users !== null && !users.includes(h.classId)) {
-    log(state, 'item', '손도끼는 전사만 던질 수 있다');
+    log(state, 'item', `${name}은(는) ${users.map((c) => CLASSES[c].name).join('·')}만 던질 수 있다`);
     return;
   }
-  consumeFromBag(state, 'axe');
+  const t = THROW_STATS[item];
+  if (t === undefined) return;
+  consumeFromBag(state, item);
   h.itemCd = ITEM_CD_TICKS;
-  log(state, 'heroAct', '작은 손도끼!', { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '작은 손도끼', ranged: true } });
-  heroStrike(state, enc, state.monsters[enc.leaderId], 12, 100, 10, '작은 손도끼');
+  log(state, 'heroAct', `${name}!`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: name, ranged: true } });
+  heroStrike(state, enc, state.monsters[enc.leaderId], t.damage, 100, t.poise, name, { extraPct: h.mods?.throwPct ?? 0 });
 }
 
 function tryRetreat(state: GameState, enc: Encounter): void {
@@ -563,23 +616,30 @@ function inCombat(state: GameState): boolean {
   return state.phase === 'combat' && state.encounter !== null;
 }
 
-/** 들고 있는 무기(방패)의 피해 감소와 방어도에 따른 피해 감소를 적용한다 */
+/** 들고 있는 무기(방패)의 피해 감소와 방어도에 따른 피해 감소를 적용한다 (퍽 '불굴': 체력이 낮으면 더) */
 function mitigate(h: Hero, dmg: number): number {
-  return Math.max(1, pct(pct(dmg, 100 - currentWeapon(h).guardPct), 100 - h.gear.armorPct));
+  const low = (h.mods?.lowHpArmorPct ?? 0) > 0 && h.hp * 100 <= h.maxHp * 35 ? h.mods.lowHpArmorPct : 0;
+  return Math.max(1, pct(pct(pct(dmg, 100 - currentWeapon(h).guardPct), 100 - h.gear.armorPct), 100 - low));
 }
 
 function changeDistance(enc: Encounter, delta: number): void {
   enc.distance = clamp(enc.distance + delta, 1, MAX_DISTANCE);
 }
 
-function hurtHero(state: GameState, dmg: number): void {
+/** 영웅이 피해를 받는다. 체력이 0이 되면 사망 (퍽 '불사': 한 판에 한 번 체력 1로 버틴다) */
+export function hurtHero(state: GameState, dmg: number, reason = '전투에서 쓰러졌다'): void {
   const h = state.hero;
   h.hp = Math.max(0, h.hp - dmg);
-  if (h.hp === 0) {
-    state.phase = 'dead';
-    state.endReason = '전투에서 쓰러졌다';
-    log(state, 'dead', '쓰러졌다… 모든 장비를 잃었다');
+  if (h.hp > 0) return;
+  if ((h.mods?.cheatDeath ?? 0) > 0 && !h.cheatDeathUsed) {
+    h.cheatDeathUsed = true;
+    h.hp = 1;
+    log(state, 'warn', '불사! 쓰러지지 않고 버텼다 (체력 1)');
+    return;
   }
+  state.phase = 'dead';
+  state.endReason = reason;
+  log(state, 'dead', `${reason}… 모든 장비를 잃었다`);
 }
 
 function endEncounter(state: GameState): void {

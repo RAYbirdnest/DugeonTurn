@@ -9,11 +9,11 @@
 //   · 90초가 지나거나, 살아 있는 파티원이 없으면 사망. 끝내 죽은 파티원의 가방·착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
 //   · 탈출은 각자. 완전 붕괴 때 안에 남은 영웅은 모두 사망
 import { releaseMonsters, stepCombat, tickHeroCooldowns } from './combat';
-import { LIGHT_RADIUS, TILE_WALL } from './constants';
+import { isBlockingTile, LIGHT_RADIUS } from './constants';
 import { addToBag, createRemains, dropItemHere, emptyEquipment, EQUIP_SLOTS, placeInPocket, recomputeHero } from './inventory';
 import { cloneItem } from './items';
 import { stepPhasesHero, stepPhasesWorld } from './phases';
-import { equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
+import { checkCleared, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
 import type { ClassId } from './data';
 import type { Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
 import { manhattan, pct } from './util';
@@ -104,6 +104,8 @@ export interface MemberInfo {
   uid: string;
   name: string;
   classId: ClassId;
+  /** 그 파티원이 낀 퍽 */
+  perks: readonly string[];
   loadout: Partial<Record<EquipSlot, Item>>;
   bag: readonly Item[];
   pocket: readonly Item[];
@@ -122,7 +124,7 @@ function spawnSpot(state: GameState): { x: number; y: number } {
         const x = h0.x + dx;
         const y = h0.y + dy;
         if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
-        if (state.tiles[y * state.width + x] === TILE_WALL) continue;
+        if (isBlockingTile(state.tiles[y * state.width + x])) continue;
         if (!taken(x, y)) return { x, y };
       }
     }
@@ -157,6 +159,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
     events: [],
   });
   loadSlot(state, P.length - 1);
+  state.hero.perks = [...m.perks];
   // 장비에서 넘친 것(직업에 안 맞는 장비 등)은 equipLoadout이 stashLeft로 보내므로 잠시 따로 받는다
   const hostLeft = state.stashLeft;
   state.stashLeft = [];
@@ -338,6 +341,12 @@ export function partyStep(state: GameState, cmds: readonly Cmd[], view = state.m
   });
   updateSeenParty(state);
   stepDowned(state);
+  // 모든 방을 정리했으면 숨겨진 상자 (살아 있는 첫 영웅 기준으로 자리를 고른다)
+  if (!state.hiddenSpawned) {
+    loadSlot(state, Math.max(0, P.findIndex(isActive)));
+    checkCleared(state);
+    saveSlot(state);
+  }
   for (const p of P) {
     p.lastX = p.hero.x;
     p.lastY = p.hero.y;

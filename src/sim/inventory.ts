@@ -3,6 +3,7 @@ import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, RARITIES, rollChestItems, stackCount } from './items';
+import { perkMods } from './perks';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GridEntry, Item, ItemOption, Monster } from './types';
 import { clamp } from './util';
@@ -355,10 +356,21 @@ export function accessibleContainer(state: GameState): Container | undefined {
 
 // ---- 장비 스탯 --------------------------------------------------------------
 
-/** 장착한 장비를 스탯에 반영한다: 랜덤 옵션 · 방어도 · 장비 코스트 · 유니크 옵션 · 무기 */
+/** 장착한 장비와 퍽을 스탯에 반영한다: 랜덤 옵션 · 방어도 · 장비 코스트 · 유니크 옵션 · 무기 · 퍽 */
 export function recomputeHero(state: GameState): void {
   const h = state.hero;
-  const stats: Stats = { ...CLASSES[h.classId].stats };
+  const mods = perkMods(h.classId, h.perks ?? []);
+  h.mods = mods;
+  const base = CLASSES[h.classId].stats;
+  const stats: Stats = {
+    agi: base.agi + mods.agi,
+    det: base.det + mods.det,
+    dex: base.dex + mods.dex,
+    str: base.str + mods.str,
+    int: base.int + mods.int,
+    vit: base.vit + mods.vit,
+    wil: base.wil + mods.wil,
+  };
   let hp = 0;
   let power = 0;
   let cdr = 0;
@@ -409,16 +421,25 @@ export function recomputeHero(state: GameState): void {
   }
   const d = deriveStats(stats, cost);
   d.maxHp += hp;
+  if (mods.hpPct > 0) d.maxHp += Math.floor((d.maxHp * mods.hpPct) / 100);
+  if (mods.staminaRegenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * mods.staminaRegenPct) / 100);
   // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
-  d.powerPct += power;
-  d.cdrPct = Math.min(50, d.cdrPct + cdr);
+  d.powerPct += power + mods.powerPct;
+  d.cdrPct = Math.min(50, d.cdrPct + cdr + mods.cdrPct);
   const oldMax = h.maxHp;
   h.stats = stats;
   h.derived = d;
   h.maxHp = d.maxHp;
   h.hp = oldMax > 0 ? clamp(h.hp + (h.maxHp - oldMax), 1, h.maxHp) : h.maxHp;
-  h.gear = { armor, armorPct: curve(CURVES.armor, armor), equipCost: cost, judgeMs: judge, counterPct: counter, retreatPct: retreat };
+  h.gear = {
+    armor,
+    armorPct: Math.min(75, curve(CURVES.armor, armor) + mods.armorPct),
+    equipCost: cost,
+    judgeMs: judge + mods.judgeMs,
+    counterPct: counter + mods.counterPct,
+    retreatPct: retreat + mods.retreatPct,
+  };
   const main = state.equipment.main;
   const sub = state.equipment.sub;
   const mainId = main !== null && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
@@ -434,8 +455,24 @@ function newContainer(state: GameState, kind: ContainerKind, x: number, y: numbe
   return c;
 }
 
-export function addChest(state: GameState, x: number, y: number): void {
-  newContainer(state, 'chest', x, y, '보물상자', [], false);
+export function addChest(state: GameState, x: number, y: number, opts: { mimic?: boolean; tier?: 'vault' | 'hidden' } = {}): Container {
+  const label = opts.tier === 'hidden' ? '숨겨진 보물상자' : opts.tier === 'vault' ? '잠긴 방의 보물상자' : '보물상자';
+  const c = newContainer(state, 'chest', x, y, label, [], false);
+  if (opts.mimic === true) c.mimic = true;
+  if (opts.tier !== undefined) c.tier = opts.tier;
+  return c;
+}
+
+/** 보상 더미를 발밑에 만든다 (이벤트 보상). 이미 무언가 있으면 거기에 더한다 */
+export function giveHere(state: GameState, label: string, items: Item[]): void {
+  if (items.length === 0) return;
+  const here = accessibleContainer(state);
+  if (here !== undefined) for (const it of items) pushStacked(here.items, it);
+  else {
+    const h = state.hero;
+    newContainer(state, 'pile', h.x, h.y, label, items, true);
+  }
+  log(state, 'container', label);
 }
 
 export function addStash(state: GameState, items: Item[]): void {
@@ -455,7 +492,7 @@ export function openContainerHere(state: GameState): void {
   const c = accessibleContainer(state);
   if (c === undefined) return;
   if (c.kind === 'chest' && !c.generated) {
-    c.items = rollChestItems(state);
+    c.items = rollChestItems(state, c, state.hero.mods?.lootPct ?? 0);
     c.generated = true;
   }
   if (c.items.length > 0 || c.kind === 'chest') log(state, 'container', `${c.label}${c.items.length === 0 ? ' (비어 있다)' : ''}`);

@@ -4,7 +4,8 @@ import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs } from '../judge';
 import { GAUGE_MAX, REDUCTION_PCT, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
-import { CLASSES, WEAPONS, type CheckType, type Grade } from '../sim/data';
+import { CLASSES, TIER_COLOR, WEAPONS, type CheckType, type Grade } from '../sim/data';
+import { ITEM_BASES } from '../sim/items';
 import { bagCount } from '../sim/inventory';
 import type { CombatFx, Encounter, GameState, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
@@ -66,8 +67,9 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const lastHeroHit = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
   drawBackground(ctx, w, h);
   drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : now - lastEnemyHit.born);
-  // 보스만 위쪽에 큰 체력바, 일반 몹은 머리 옆 작은 판 하나만
-  const boss = defOf(state, state.monsters[enc.leaderId]).boss === true;
+  // 보스·네임드만 위쪽에 큰 체력바, 일반 몹은 머리 옆 작은 판 하나만
+  const ld = defOf(state, state.monsters[enc.leaderId]);
+  const boss = ld.boss === true || ld.named !== undefined;
   if (boss) drawTopBar(ctx, L, state, enc);
   // 페이즈와 붕괴 시간은 전투 중에도 항상 보인다
   const pad = 12 * L.s;
@@ -185,8 +187,24 @@ function drawFigure(
   glyph: string,
   silhouette: boolean,
   casting: boolean,
+  aura: string | null = null,
+  now = 0,
 ): void {
   ctx.save();
+  if (aura !== null) {
+    // 등급 기운: 엘리트 금빛 · 나이트메어 붉은빛 · 네임드 분홍빛
+    ctx.save();
+    ctx.globalAlpha = 0.22 + 0.12 * Math.sin(now / 160);
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.ellipse(cx, ground - size * 0.5, size * 0.42, size * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.85;
+    ctx.strokeStyle = aura;
+    ctx.lineWidth = Math.max(1.5, size * 0.015);
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   ctx.beginPath();
   ctx.ellipse(cx, ground, size * 0.34, size * 0.06, 0, 0, Math.PI * 2);
@@ -219,6 +237,11 @@ function drawFigure(
   ctx.restore();
 }
 
+function auraOf(tier: Monster['tier'], named: boolean): string | null {
+  if (named) return '#ff8ad8';
+  return tier === 'normal' || tier === undefined ? null : TIER_COLOR[tier];
+}
+
 function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, state: GameState, enc: Encounter, view: CombatView, hitAge: number): void {
   const g0 = enemyGeom(L, h, enc.distance);
   // 맞은 직후 좌우로 흔들린다
@@ -232,13 +255,13 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
     const fx = g.cx + side * k * g.size * 0.5;
     const fsz = g.size * 0.55;
     const fg = g.ground - h * 0.04;
-    drawFigure(ctx, fx, fg, fsz, def.color, def.glyph, true, m.castingCheckId !== -1);
+    drawFigure(ctx, fx, fg, fsz, def.color, def.glyph, true, m.castingCheckId !== -1, auraOf(m.tier, def.named !== undefined), view.realMs);
     // 후위도 머리 위에 작은 행동 막대
     bar(ctx, fx - fsz * 0.2, fg - fsz * 1.1, fsz * 0.4, 4 * L.s, m.combatGauge / GAUGE_MAX, m.combatGauge >= GAUGE_MAX * 0.75 ? '#ff8a3a' : '#a07cff');
   });
   const leader = state.monsters[enc.leaderId];
   const def = defOf(state, leader);
-  drawFigure(ctx, g.cx, g.ground, g.size, def.color, def.glyph, false, leader.castingCheckId !== -1);
+  drawFigure(ctx, g.cx, g.ground, g.size, def.color, def.glyph, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs);
   if (hitAge < 160) {
     // 흰 번쩍임
     ctx.save();
@@ -252,7 +275,7 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
     ctx.fill();
     ctx.restore();
   }
-  if (def.boss !== true) drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs);
+  if (def.boss !== true && def.named === undefined) drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs, leader.tier !== 'normal' ? TIER_COLOR[leader.tier] : null);
   const headY = g.ground - g.size * 1.08;
   if (leader.groggy > 0) {
     text(ctx, `★ 그로기 ${((leader.groggy * TICK_MS) / 1000).toFixed(1)}초 ★`, g.cx, headY - 26 * L.s, 18 * L.s, '#ffd24a', 'center', true);
@@ -279,7 +302,8 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const def = defOf(state, leader);
   const members: Monster[] = [leader, ...enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive)];
   const tail = members.length > 1 ? `  ·  무리 ${members.length}마리` : '';
-  text(ctx, `${def.name}${tail}`, r.x + 10 * s, r.y + 6 * s, 15 * s, '#ece0c2', 'left', true);
+  const tag = def.named !== undefined ? '[네임드] ' : def.boss === true && leader.kind !== 'stalker' && leader.kind !== 'rival' ? '[보스] ' : '';
+  text(ctx, `${tag}${def.name}${tail}`, r.x + 10 * s, r.y + 6 * s, 15 * s, def.named !== undefined ? '#ffb0e8' : '#ece0c2', 'left', true);
   // 상대 특징은 한 줄로만 (사거리 · 방어 숙련도)
   text(ctx, `사거리 ${def.minRange}~${def.maxRange} · 방어 ${effectiveGuard(state, leader)}%`, r.x + r.w - 10 * s, r.y + 8 * s, 11 * s, '#a89a7c', 'right');
   // 몹 수만큼 칸을 나눈 체력 바 (칸 폭은 각자의 최대 체력 비례)
@@ -430,7 +454,8 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     cdOverlay(ctx, r, h.itemCd / 10);
     pressFx(ctx, r);
   };
-  itemBtn(L.axe, '손도끼', bagCount(state, 'axe'), '2');
+  const thr = CLASSES[h.classId].throwable;
+  if (thr !== null) itemBtn(L.axe, ITEM_BASES[thr].short, bagCount(state, thr), '2');
   itemBtn(L.potion, '물약', bagCount(state, 'potion'), '1');
 
   // 후퇴
@@ -546,7 +571,17 @@ function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, e
  * 상대 머리 오른쪽 작은 판: 체력 막대(숫자) + 행동 게이지. 게이지가 75%를 넘으면 주황으로 맥박치며 "곧 행동"
  * 조우하자마자 상대가 언제 움직일지 눈에 들어오게 한다 (위쪽 띠의 같은 정보를 가까이에 한 번 더)
  */
-function drawHeadBars(ctx: CanvasRenderingContext2D, L: CombatLayout, g: { cx: number; ground: number; size: number }, m: Monster, name: string, followers: number, guard: number, now: number): void {
+function drawHeadBars(
+  ctx: CanvasRenderingContext2D,
+  L: CombatLayout,
+  g: { cx: number; ground: number; size: number },
+  m: Monster,
+  name: string,
+  followers: number,
+  guard: number,
+  now: number,
+  tierColor: string | null = null,
+): void {
   const s = L.s;
   const bw = Math.max(96 * s, Math.min(150 * s, g.size * 0.46));
   const bx = g.cx + g.size * 0.22 + 12 * s;
@@ -564,8 +599,8 @@ function drawHeadBars(ctx: CanvasRenderingContext2D, L: CombatLayout, g: { cx: n
   ctx.lineWidth = soon ? 2 : 1;
   ctx.stroke();
   ctx.restore();
-  // 이름 (무리면 마릿수) · 방어 숙련
-  text(ctx, followers > 0 ? `${name} 외 ${followers}` : name, bx, by - 2 * s, 11 * s, '#ece0c2', 'left', true);
+  // 이름 (무리면 마릿수) · 방어 숙련. 엘리트·나이트메어는 등급 색
+  text(ctx, followers > 0 ? `${name} 외 ${followers}` : name, bx, by - 2 * s, 11 * s, tierColor ?? '#ece0c2', 'left', true);
   text(ctx, `방어 ${guard}%`, bx + bw, by - 1 * s, 9 * s, '#a89a7c', 'right');
   // 체력
   bar(ctx, bx, by + 14 * s, bw, 9 * s, m.hp / m.maxHp, '#d84a3a', `head.hp.${m.id}`);

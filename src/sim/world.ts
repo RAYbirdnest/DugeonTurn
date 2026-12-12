@@ -1,6 +1,6 @@
 // 맵 위 몬스터 이동. 탐험 중에도, 전투 중에도(전투에 참여하지 않은 몬스터) 돌아간다.
 import { defOf } from './monsters';
-import { GAUGE_MAX, TILE_WALL } from './constants';
+import { GAUGE_MAX, isBlockingTile } from './constants';
 import type { GameState, Monster } from './types';
 import { manhattan } from './util';
 
@@ -46,7 +46,7 @@ export function distanceField(state: GameState, sources: readonly { x: number; y
       if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
       const ni = ny * width + nx;
       // 무너진 곳은 몬스터도 지나가지 못한다
-      if (tiles[ni] === TILE_WALL || state.collapsed[ni] === 1 || dist[ni] !== INF) continue;
+      if (isBlockingTile(tiles[ni]) || state.collapsed[ni] === 1 || dist[ni] !== INF) continue;
       dist[ni] = d + 1;
       queue[tail++] = ni;
     }

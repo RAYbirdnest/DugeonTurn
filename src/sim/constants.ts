@@ -13,6 +13,13 @@ export const EXTRA_LINKS = 5;
 export const TILE_WALL = 0;
 export const TILE_FLOOR = 1;
 export const TILE_PORTAL = 2;
+/** 잠긴 방의 문: 열쇠로 열기 전까지 벽처럼 막고 시야도 가린다 */
+export const TILE_DOOR = 3;
+
+/** 지나갈 수 없는 타일 (벽·잠긴 문) */
+export function isBlockingTile(t: number): boolean {
+  return t === TILE_WALL || t === TILE_DOOR;
+}
 
 /** 광원 반경(타일) */
 export const LIGHT_RADIUS = 6;
@@ -134,3 +141,32 @@ export const CHEST_ROOM_PCT = 70;
 export const CHEST_POTION_PCT = 25;
 /** 일반 몬스터가 장비를 떨어뜨릴 확률 */
 export const MONSTER_DROP_PCT = 40;
+
+// ---- 던전 난이도 · 몬스터 등급 -----------------------------------------------------
+
+/** 판마다 미믹일 확률 (보물상자마다, %) */
+export const MIMIC_PCT = 7;
+/** 던전 난이도별 몬스터 등급 확률 [일반, 엘리트, 나이트메어] (%) */
+export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [number, number, number]>> = {
+  normal: [85, 15, 0],
+  nightmare: [50, 40, 10],
+};
+/** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
+export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 8, nightmare: 15 };
+/** 잠긴 방 수 */
+export const LOCKED_ROOMS: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 1, nightmare: 2 };
+/** 이벤트 장소 수 */
+export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 3, nightmare: 4 };
+
+// ---- 성장 ------------------------------------------------------------------
+
+/** 직업 최고 레벨 */
+export const MAX_LEVEL = 20;
+/** 퍽이 열리는 레벨 (직업마다 10개, 순서대로) */
+export const PERK_LEVELS: readonly number[] = [1, 2, 3, 5, 7, 9, 11, 13, 16, 19];
+/** 퍽 칸이 열리는 레벨 (최대 4칸) */
+export const PERK_SLOT_LEVELS: readonly number[] = [1, 4, 8, 12];
+/** 탈출하면 이번 판 경험치에 더 주는 % */
+export const ESCAPE_XP_BONUS_PCT = 20;
+/** 사망하면 이번 판 경험치의 이만큼만 받는다 (%) */
+export const DEATH_XP_PCT = 50;

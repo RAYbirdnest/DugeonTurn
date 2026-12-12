@@ -1,13 +1,8 @@
-import { CHEST_ROOM_PCT, EXTRA_LINKS, MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_WALL } from './constants';
-import { MONSTERS, MONSTER_KIND_LIST, type MonsterKind } from './data';
+import { EXTRA_LINKS, MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_WALL } from './constants';
+import type { MonsterKind, MonsterTier } from './data';
+import { tierDef } from './monsters';
 import type { Rng } from './rng';
 import type { Monster, Room } from './types';
-
-export interface ChestSpot {
-  x: number;
-  y: number;
-  roomId: number;
-}
 
 export interface DungeonLayout {
   width: number;
@@ -16,15 +11,15 @@ export interface DungeonLayout {
   roomOf: Int16Array;
   rooms: Room[];
   start: { x: number; y: number };
-  monsters: Monster[];
-  chests: ChestSpot[];
 }
 
-export function createMonster(id: number, kind: MonsterKind, x: number, y: number, roomId: number): Monster {
-  const def = MONSTERS[kind];
+export function createMonster(id: number, kind: MonsterKind, x: number, y: number, roomId: number, tier: MonsterTier = 'normal', roomSpawn = false): Monster {
+  const def = tierDef(kind, tier);
   return {
     id,
     kind,
+    tier,
+    roomSpawn,
     x,
     y,
     roomId,
@@ -47,7 +42,7 @@ export function createMonster(id: number, kind: MonsterKind, x: number, y: numbe
   };
 }
 
-/** 시드 기반 절차 생성: 겹치지 않는 방 + 복도 + 시작 방 + 방별 몬스터와 상자. 탈출구는 페이즈마다 따로 열린다 */
+/** 시드 기반 절차 생성: 겹치지 않는 방 + 복도 + 시작 방. 몬스터·상자·이벤트·잠긴 방은 입장할 때 populateDungeon에서 */
 export function generateDungeon(rng: Rng): DungeonLayout {
   const width = MAP_W;
   const height = MAP_H;
@@ -62,7 +57,7 @@ export function generateDungeon(rng: Rng): DungeonLayout {
     const y = rng.int(1, height - h - 2);
     const overlaps = rooms.some((r) => x < r.x + r.w + 2 && x + w + 2 > r.x && y < r.y + r.h + 2 && y + h + 2 > r.y);
     if (overlaps) continue;
-    rooms.push({ id: rooms.length, x, y, w, h, entered: false, collapsed: false, collapseNext: false });
+    rooms.push({ id: rooms.length, x, y, w, h, entered: false, collapsed: false, collapseNext: false, locked: false });
   }
   if (rooms.length < 2) throw new Error('던전 생성 실패: 방이 부족합니다');
 
@@ -128,35 +123,6 @@ export function generateDungeon(rng: Rng): DungeonLayout {
     connect(a, near[rng.int(1, Math.min(3, near.length - 1))]);
   }
 
-  const startRoom = rooms[0];
-  const sc = center(startRoom);
-
-  const monsters: Monster[] = [];
-  const chests: ChestSpot[] = [];
-  for (const room of rooms) {
-    if (room.id === startRoom.id) continue;
-    const count = rng.int(1, 3);
-    for (let n = 0; n < count; n++) {
-      for (let tries = 0; tries < 20; tries++) {
-        // 방 가장자리 한 칸은 비워 둔다
-        const x = rng.int(room.x + 1, room.x + room.w - 2);
-        const y = rng.int(room.y + 1, room.y + room.h - 2);
-        if (tiles[y * width + x] !== TILE_FLOOR) continue;
-        if (monsters.some((m) => m.x === x && m.y === y)) continue;
-        monsters.push(createMonster(monsters.length, rng.pick(MONSTER_KIND_LIST), x, y, room.id));
-        break;
-      }
-    }
-    if (rng.int(0, 99) < CHEST_ROOM_PCT) {
-      for (let tries = 0; tries < 20; tries++) {
-        const x = rng.int(room.x, room.x + room.w - 1);
-        const y = rng.int(room.y, room.y + room.h - 1);
-        if (monsters.some((m) => m.x === x && m.y === y)) continue;
-        chests.push({ x, y, roomId: room.id });
-        break;
-      }
-    }
-  }
-
-  return { width, height, tiles, roomOf, rooms, start: sc, monsters, chests };
+  const sc = center(rooms[0]);
+  return { width, height, tiles, roomOf, rooms, start: sc };
 }

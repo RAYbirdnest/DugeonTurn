@@ -1,5 +1,7 @@
 // 지도, 페이즈 배지
-import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_WALL } from '../sim/constants';
+import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { DIFFICULTY_LABEL } from '../sim/data';
+import { SITE_INFO } from '../sim/sites';
 import { mateViews } from '../sim/party';
 import { isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
@@ -50,14 +52,14 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   const ox = Math.floor((w - ts * state.width) / 2);
   const oy = Math.floor((h - ts * state.height) / 2) + 20;
 
-  text(ctx, '지도  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)', w / 2, oy - 46, 15, '#ece0c2', 'center', true);
+  text(ctx, `지도 · ${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w / 2, oy - 46, 15, '#ece0c2', 'center', true);
 
   for (let y = 0; y < state.height; y++) {
     for (let x = 0; x < state.width; x++) {
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
       const wall = state.tiles[i] === TILE_WALL;
-      ctx.fillStyle = wall ? '#2a2219' : state.collapsed[i] === 1 ? '#5a1c1c' : '#6a5a44';
+      ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : state.collapsed[i] === 1 ? '#5a1c1c' : '#6a5a44';
       ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
     }
   }
@@ -72,8 +74,52 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   for (const c of state.containers) {
     if (c.kind === 'stash' || state.explored[c.y * state.width + c.x] === 0) continue;
     const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
-    ctx.fillStyle = c.kind === 'chest' ? (full ? '#d9a441' : '#5a4a30') : full ? '#b0a89a' : '#4a463e';
+    if (c.tier === 'hidden' && full) {
+      const sx = ox + (c.x + 0.5) * ts;
+      const sy = oy + (c.y + 0.5) * ts;
+      text(ctx, '★', sx, sy - 9, 16 + 2 * Math.sin(realMs / 200), '#ffe27a', 'center', true);
+      text(ctx, '숨겨진 상자', sx, sy - ts - 16, 11, '#ffe27a', 'center', true);
+      continue;
+    }
+    ctx.fillStyle = c.kind === 'chest' ? (full ? (c.tier === 'vault' ? '#8ac8ff' : '#d9a441') : '#5a4a30') : full ? '#b0a89a' : '#4a463e';
     ctx.fillRect(ox + c.x * ts + ts * 0.2, oy + c.y * ts + ts * 0.2, ts * 0.6, ts * 0.6);
+  }
+  // 이벤트 자리 (본 것만)
+  for (const st of state.sites) {
+    if (state.explored[st.y * state.width + st.x] === 0) continue;
+    const sx = ox + (st.x + 0.5) * ts;
+    const sy = oy + (st.y + 0.5) * ts;
+    const r = Math.max(3, ts * 0.7);
+    ctx.save();
+    ctx.globalAlpha = st.used ? 0.35 : 1;
+    ctx.fillStyle = SITE_INFO[st.kind].color;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - r);
+    ctx.lineTo(sx + r, sy);
+    ctx.lineTo(sx, sy + r);
+    ctx.lineTo(sx - r, sy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  // 잠긴 방 (본 문이 있는 방): 자물쇠 표시
+  for (const room of state.rooms) {
+    if (!room.locked) continue;
+    let seen = false;
+    for (let y = room.y - 1; y <= room.y + room.h && !seen; y++) {
+      for (let x = room.x - 1; x <= room.x + room.w && !seen; x++) {
+        if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+        const i = y * state.width + x;
+        if (state.tiles[i] === TILE_DOOR && state.explored[i] === 1) seen = true;
+      }
+    }
+    if (!seen) continue;
+    ctx.strokeStyle = 'rgba(224,184,74,0.7)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(ox + room.x * ts, oy + room.y * ts, room.w * ts, room.h * ts);
+    ctx.setLineDash([]);
+    text(ctx, '🔒 잠긴 방', ox + (room.x + room.w / 2) * ts, oy + (room.y + room.h / 2) * ts - 6, 11, '#e0b84a', 'center', true);
   }
   // 탈출구: 실제 위치가 아니라 대략적인 원
   for (const e of state.exits) {
@@ -95,6 +141,15 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (!e.open) continue;
     const cx = ox + (e.hintX + 0.5) * ts;
     const cy = oy + (e.hintY + 0.5) * ts;
+    if (e.hintX === e.x && e.hintY === e.y && state.explored[e.y * state.width + e.x] === 1) {
+      // 봉인 문자로 정확한 자리를 알아냈다
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(4, ts * 0.9), 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(138,92,255,0.9)';
+      ctx.fill();
+      text(ctx, '탈출구', cx, cy - ts - 10, 11, '#d8c8ff', 'center', true);
+      continue;
+    }
     ctx.beginPath();
     ctx.arc(cx, cy, EXIT_HINT_RADIUS * ts, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(138,92,255,0.18)';
@@ -139,7 +194,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.stroke();
 
   const legendY = oy + ts * state.height + 14;
-  text(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 금색: 상자 · 회색: 시체   ◯ 탈출구 근처(대략)   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a89a7c', 'center');
+  text(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ★ 숨겨진 상자   ◯ 탈출구 근처   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a89a7c', 'center');
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------

@@ -44,6 +44,7 @@ export const MERCHANTS: Record<MerchantId, MerchantDef> = {
     consumables: [
       { id: 'potion', price: 30 },
       { id: 'axe', price: 20 },
+      { id: 'star', price: 18 },
     ],
     quests: [
       { kind: 'kill', monster: 'goblin', count: 3, affinity: 40, gold: 60 },
