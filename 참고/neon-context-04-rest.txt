@@ -1,0 +1,3808 @@
+# neon-context-04-rest.txt · 코드 기준 커밋 2fdeddf (v0.21). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 21개 · 3765줄
+
+
+===== FILE: firestore.rules (231줄) =====
+rules_version = '2';
+
+// DungeonTurn Firestore 보안 규칙 (무료 요금제용: 서버 함수 없이 클라이언트가 트랜잭션으로 처리)
+// 막는 것: 남의 프로필 읽기·쓰기, 남의 매물 가로채기·조작, 거래에서 상대 칸 고치기
+// 못 막는 것: 조작된 클라이언트가 자기 프로필(골드·창고)을 고치는 것 → 정식 서비스 전에 Cloud Functions로 옮긴다
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function me() {
+      return request.auth.uid;
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // 내 프로필: 본인만
+    match /users/{uid} {
+      allow read: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid && request.resource.data.keys().hasOnly(['profile', 'updatedAt']);
+      // 회원 탈퇴
+      allow delete: if signedIn() && me() == uid;
+    }
+
+    // 공개 정보: 이름·거래 코드·접속 신호·결투 카드 (로그인한 사람은 누구나 읽기, 쓰기는 본인만)
+    // chatAt은 채팅을 보낼 때 같은 묶음 쓰기로 지금 시각으로만 바꿀 수 있다 (도배 제한에 쓴다)
+    match /players/{uid} {
+      allow read: if signedIn();
+      allow delete: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['name', 'code', 'updatedAt', 'seen', 'chatAt', 'duel', 'duelAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 24
+        && request.resource.data.code is string && request.resource.data.code.size() == 6
+        && (!('chatAt' in request.resource.data)
+            || (resource != null && 'chatAt' in resource.data && request.resource.data.chatAt == resource.data.chatAt)
+            || request.resource.data.chatAt == request.time)
+        && (!('duel' in request.resource.data)
+            || (request.resource.data.duel is map
+                && request.resource.data.duel.keys().hasOnly(['classId', 'loadout', 'rating', 'wins', 'losses'])
+                && request.resource.data.duel.loadout is map
+                && request.resource.data.duel.loadout.size() <= 11));
+    }
+
+    // 채팅 도배 제한: 이번 쓰기에서 chatAt을 지금 시각으로 바꾸고, 직전 채팅이 2초보다 오래됐어야 한다
+    function chatAllowed() {
+      return getAfter(/databases/$(database)/documents/players/$(me())).data.chatAt == request.time
+        && get(/databases/$(database)/documents/players/$(me())).data.get('chatAt', timestamp.value(0)) < request.time - duration.value(2, 's');
+    }
+    function chatText(d) {
+      return d.text is string && d.text.size() > 0 && d.text.size() <= 120 && d.at == request.time;
+    }
+
+    // 친구: 문서 id는 두 uid를 정렬해서 이은 것. a가 신청, b만 수락, 둘 다 끊을 수 있다
+    match /friends/{id} {
+      allow read: if signedIn() && (resource == null || me() == resource.data.a || me() == resource.data.b);
+      allow create: if signedIn()
+        && request.resource.data.a == me() && request.resource.data.b != me()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['a', 'b', 'aName', 'bName', 'status', 'at'])
+        && (id == request.resource.data.a + '_' + request.resource.data.b || id == request.resource.data.b + '_' + request.resource.data.a);
+      allow update: if signedIn() && me() == resource.data.b
+        && resource.data.status == 'pending' && request.resource.data.status == 'accepted'
+        && changed().hasOnly(['status', 'at']);
+      allow delete: if signedIn() && (me() == resource.data.a || me() == resource.data.b);
+    }
+
+    // 전체 채팅: 누구나 읽고, 자기 이름으로만 쓴다. 고치거나 지우지 못한다
+    match /chat/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at'])
+        && request.resource.data.uid == me()
+        && request.resource.data.name is string && request.resource.data.name.size() <= 24
+        && chatText(request.resource.data) && chatAllowed();
+      allow update, delete: if false;
+    }
+
+    // 귓속말 받은 편지함: 주인만 읽고 지운다. 보낸 사람은 상대 편지함과 자기 편지함(사본)에만 쓴다
+    match /users/{uid}/inbox/{id} {
+      allow read, delete: if signedIn() && me() == uid;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'fromName', 'to', 'toName', 'text', 'at', 'out'])
+        && request.resource.data.from == me()
+        && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 24
+        && request.resource.data.toName is string && request.resource.data.toName.size() <= 24
+        && ((me() == uid && request.resource.data.out == true)
+            || (me() != uid && request.resource.data.out == false && request.resource.data.to == uid))
+        && chatText(request.resource.data) && chatAllowed();
+      allow update: if false;
+    }
+
+    // 파티: 최대 2명(임시). 파티장은 초대·내보내기·해산, 초대받은 사람은 들어오거나 거절, 파티원은 자기 준비만 바꾸고 나간다
+    match /parties/{id} {
+      function p() {
+        return request.resource.data;
+      }
+      function onlyMine(field) {
+        return p()[field].diff(resource.data[field]).affectedKeys().hasOnly([me()]);
+      }
+      allow read: if signedIn() && (resource == null || me() in resource.data.members || me() in resource.data.invites);
+      allow create: if signedIn()
+        && p().keys().hasOnly(['leader', 'members', 'names', 'ready', 'invites', 'at'])
+        && p().leader == me() && p().members == [me()] && p().invites.size() == 0;
+      allow update: if signedIn() && p().leader == resource.data.leader && p().members.size() + p().invites.size() <= 2 && (
+        // 파티장: 초대 목록을 바꾸고, 파티원을 내보낸다 (새로 넣지는 못한다)
+        (me() == resource.data.leader
+          && changed().hasOnly(['members', 'invites', 'names', 'ready'])
+          && me() in p().members
+          && resource.data.members.toSet().hasAll(p().members.toSet()))
+        // 초대받은 사람: 자기를 파티원에 넣고 초대 목록에서 뺀다
+        || (me() in resource.data.invites && !(me() in resource.data.members)
+          && changed().hasOnly(['members', 'invites', 'names', 'ready'])
+          && p().members.toSet() == resource.data.members.toSet().union([me()].toSet())
+          && p().invites.toSet() == resource.data.invites.toSet().difference([me()].toSet())
+          && onlyMine('names') && onlyMine('ready'))
+        // 초대 거절
+        || (me() in resource.data.invites
+          && changed().hasOnly(['invites'])
+          && p().invites.toSet() == resource.data.invites.toSet().difference([me()].toSet()))
+        // 파티원: 준비 상태를 바꾸거나 나간다
+        || (me() in resource.data.members && me() != resource.data.leader
+          && changed().hasOnly(['ready', 'members', 'names'])
+          && (p().members == resource.data.members
+              || p().members.toSet() == resource.data.members.toSet().difference([me()].toSet()))
+          && onlyMine('ready') && onlyMine('names'))
+      );
+      allow delete: if signedIn() && me() == resource.data.leader;
+
+      // 파티 플레이 연결 정보 (WebRTC SDP): 문서 id = 파티원 uid. 파티원이 offer를, 방장이 answer를 쓴다
+      match /rtc/{uid} {
+        function party() {
+          return get(/databases/$(database)/documents/parties/$(id)).data;
+        }
+        function sdp(v) {
+          return v is string && v.size() <= 20000;
+        }
+        allow read: if signedIn() && (me() == uid || me() == party().leader);
+        allow create, update: if signedIn() && me() == uid && me() in party().members && me() != party().leader
+          && request.resource.data.keys().hasOnly(['sid', 'offer', 'answer', 'at'])
+          && request.resource.data.sid is string && request.resource.data.sid.size() <= 16
+          && sdp(request.resource.data.offer) && request.resource.data.answer == '';
+        allow update: if signedIn() && me() == party().leader && uid in party().members
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer'])
+          && sdp(request.resource.data.answer);
+        allow delete: if signedIn() && (me() == uid || me() == party().leader);
+      }
+
+      // 파티 채팅: 파티원만
+      match /msgs/{mid} {
+        allow read: if signedIn() && me() in get(/databases/$(database)/documents/parties/$(id)).data.members;
+        allow create: if signedIn()
+          && me() in get(/databases/$(database)/documents/parties/$(id)).data.members
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at'])
+          && request.resource.data.uid == me()
+          && request.resource.data.name is string && request.resource.data.name.size() <= 24
+          && chatText(request.resource.data) && chatAllowed();
+        allow update, delete: if false;
+      }
+    }
+
+    // 운영: 점검 상태(meta/status)와 공지(notices). 누구나 읽고, 쓰기는 Firebase 콘솔에서만
+    match /meta/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /notices/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // 신고: 쓰기만 (읽기는 콘솔에서)
+    match /reports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['by', 'target', 'targetName', 'text', 'at'])
+        && request.resource.data.by == me()
+        && request.resource.data.text is string && request.resource.data.text.size() <= 200;
+      allow read, update, delete: if false;
+    }
+
+    // 경매장 매물
+    match /listings/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.sellerUid == me()
+        && request.resource.data.status == 'open'
+        && request.resource.data.price is int
+        && request.resource.data.price > 0 && request.resource.data.price <= 1000000
+        && request.resource.data.buyerUid == null
+        && request.resource.data.collected == false
+        && request.resource.data.createdAt == request.time;
+      allow update: if signedIn() && (
+        // 구매: 열린 매물을 판매자가 아닌 사람이 산다
+        // (등록 기한 3일이 지난 매물은 살 수 없다)
+        (resource.data.status == 'open' && resource.data.sellerUid != me()
+          && request.time < resource.data.createdAt + duration.value(3, 'd')
+          && request.resource.data.status == 'sold' && request.resource.data.buyerUid == me()
+          && changed().hasOnly(['status', 'buyerUid', 'buyerName', 'soldAt']))
+        // 내리기: 판매자만, 열려 있을 때만
+        || (resource.data.status == 'open' && resource.data.sellerUid == me()
+          && request.resource.data.status == 'cancelled'
+          && changed().hasOnly(['status']))
+        // 대금 받기: 판매자만, 한 번만
+        || (resource.data.status == 'sold' && resource.data.sellerUid == me()
+          && resource.data.collected == false && request.resource.data.collected == true
+          && changed().hasOnly(['collected']))
+      );
+      allow delete: if false;
+    }
+
+    // 1:1 거래: 두 사람만 읽고 쓴다. 각자 자기 칸만 고치고, 상대의 '확정'은 풀기만 할 수 있다
+    match /trades/{id} {
+      allow read: if signedIn() && (me() == resource.data.a || me() == resource.data.b);
+      allow create: if signedIn()
+        && request.resource.data.a == me() && request.resource.data.b != me()
+        && request.resource.data.status == 'pending';
+      allow update: if signedIn()
+        && request.resource.data.a == resource.data.a && request.resource.data.b == resource.data.b
+        && (
+          (me() == resource.data.a
+            && changed().hasOnly(['aItems', 'aGold', 'aEscrowed', 'aLocked', 'aClaimed', 'bLocked', 'status'])
+            && (!('bLocked' in changed()) || request.resource.data.bLocked == false))
+          || (me() == resource.data.b
+            && changed().hasOnly(['bItems', 'bGold', 'bEscrowed', 'bLocked', 'bClaimed', 'aLocked', 'status'])
+            && (!('aLocked' in changed()) || request.resource.data.aLocked == false))
+        );
+      allow delete: if false;
+    }
+  }
+}
+
+
+===== FILE: index.html (109줄) =====
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0907" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="icon-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&display=swap" rel="stylesheet" />
+    <title>DungeonTurn 프로토타입</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
+        background: #0b0907;
+        overflow: hidden;
+        overscroll-behavior: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: none;
+      }
+      /* 노치·홈 바를 피해서 게임 화면을 놓는다 */
+      #stage {
+        position: fixed;
+        top: env(safe-area-inset-top, 0px);
+        right: env(safe-area-inset-right, 0px);
+        bottom: env(safe-area-inset-bottom, 0px);
+        left: env(safe-area-inset-left, 0px);
+      }
+      #stage input::placeholder {
+        color: #6e6454;
+      }
+      #game {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+        outline: none;
+      }
+      /* 모바일 세로 화면: 가로로 돌려 달라는 안내 */
+      #rotate {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        background: #0b0907;
+        color: #ece0c2;
+        font: 600 18px 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        text-align: center;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      #rotate .phone {
+        width: 54px;
+        height: 92px;
+        border: 3px solid #e0b75a;
+        border-radius: 10px;
+        animation: turn 1.8s ease-in-out infinite;
+      }
+      #rotate small {
+        font-weight: 400;
+        font-size: 14px;
+        color: #a89a7c;
+      }
+      @keyframes turn {
+        0%,
+        20% {
+          transform: rotate(0deg);
+        }
+        60%,
+        100% {
+          transform: rotate(-90deg);
+        }
+      }
+      @media (orientation: portrait) and (pointer: coarse) {
+        #rotate {
+          display: flex;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage"><canvas id="game"></canvas></div>
+    <div id="rotate">
+      <div class="phone"></div>
+      <div>화면을 가로로 돌려 주세요</div>
+      <small>DungeonTurn은 가로 화면에서 플레이합니다. 세로 화면에서는 게임이 잠시 멈춥니다.</small>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+
+
+===== FILE: package.json (21줄) =====
+{
+  "name": "dungeon-turn",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "context": "node scripts/neon-context.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "firebase": "^13.5.0"
+  }
+}
+
+
+===== FILE: src/ads.ts (126줄) =====
+// 광고 (지금은 테스트 모드). 보상형 광고만 쓴다: 플레이어가 버튼을 눌러 직접 고르고, 다 보면 보상을 받는다.
+// 실제 광고로 바꿀 때는 아래 provider만 갈아 끼운다 (구글 H5 Games Ads의 adBreak({type:'reward'}) 또는 포털 SDK).
+// 규칙: 전투 중·판 도중에는 띄우지 않는다 (로비·결과 화면에서만). 광고가 떠 있어도 방장 판은 멈추지 않는다.
+
+export type AdPlacement = 'xpDouble' | 'restock' | 'daily';
+
+export interface AdProvider {
+  name: string;
+  /** 보상형 광고: 끝까지 보면 true, 닫거나 못 띄우면 false */
+  rewarded(placement: AdPlacement, label: string): Promise<boolean>;
+}
+
+/** 테스트 광고: 화면을 덮는 창에서 몇 초를 세고, 끝까지 기다리면 보상 */
+const TEST_SECONDS = 5;
+
+function testProvider(): AdProvider {
+  return {
+    name: 'test',
+    rewarded(_placement, label) {
+      return new Promise((resolve) => {
+        const wrap = document.createElement('div');
+        wrap.style.cssText =
+          'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(6,4,2,0.88);font-family:sans-serif;touch-action:none';
+        const box = document.createElement('div');
+        box.style.cssText =
+          'width:min(420px,86vw);padding:20px 22px;border:1px solid #a8834c;border-radius:6px;background:linear-gradient(#2e261c,#1b1611);color:#ecdfbe;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,0.6)';
+        const tag = document.createElement('div');
+        tag.textContent = '테스트 광고';
+        tag.style.cssText = 'font-size:11px;letter-spacing:2px;color:#c9a052;margin-bottom:6px';
+        const title = document.createElement('div');
+        title.textContent = '여기에 실제 광고가 나온다';
+        title.style.cssText = 'font-size:18px;font-weight:bold;color:#f6d88e;margin-bottom:6px';
+        const sub = document.createElement('div');
+        sub.textContent = `보상: ${label}`;
+        sub.style.cssText = 'font-size:13px;color:#cdbf9e;margin-bottom:14px';
+        const barBg = document.createElement('div');
+        barBg.style.cssText = 'height:8px;background:#0c0906;border-radius:4px;overflow:hidden;margin-bottom:12px';
+        const bar = document.createElement('div');
+        bar.style.cssText = 'height:100%;width:0%;background:linear-gradient(90deg,#8a6a2c,#f6d88e)';
+        barBg.appendChild(bar);
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:10px;justify-content:center';
+        const close = document.createElement('button');
+        close.textContent = '닫기 (보상 없음)';
+        const claim = document.createElement('button');
+        claim.textContent = `${TEST_SECONDS}초…`;
+        claim.disabled = true;
+        for (const b of [close, claim]) b.style.cssText = 'min-height:44px;padding:0 16px;border-radius:5px;border:1px solid #6b5337;background:#3b3125;color:#ecdfbe;font-size:14px;cursor:pointer';
+        claim.style.borderColor = '#c9a052';
+        row.append(close, claim);
+        box.append(tag, title, sub, barBg, row);
+        wrap.appendChild(box);
+        document.body.appendChild(wrap);
+        // 캔버스로 입력이 새지 않게 막는다
+        const stop = (e: Event): void => e.stopPropagation();
+        wrap.addEventListener('pointerdown', stop);
+        const start = performance.now();
+        let done = false;
+        const timer = window.setInterval(() => {
+          const t = (performance.now() - start) / 1000;
+          bar.style.width = `${Math.min(100, (t / TEST_SECONDS) * 100)}%`;
+          if (t >= TEST_SECONDS && !done) {
+            done = true;
+            claim.disabled = false;
+            claim.textContent = '보상 받기';
+            claim.style.background = '#7d5c22';
+          } else if (!done) claim.textContent = `${Math.ceil(TEST_SECONDS - t)}초…`;
+        }, 100);
+        const finish = (ok: boolean): void => {
+          window.clearInterval(timer);
+          wrap.remove();
+          adOpen = false;
+          resolve(ok);
+        };
+        close.onclick = () => finish(false);
+        claim.onclick = () => {
+          if (done) finish(true);
+        };
+      });
+    },
+  };
+}
+
+let provider: AdProvider = testProvider();
+let adOpen = false;
+
+/** 광고 창이 떠 있는 동안 게임 키 입력을 막는다 */
+export function isAdOpen(): boolean {
+  return adOpen;
+}
+
+export function adProviderName(): string {
+  return provider.name;
+}
+
+/** 실제 광고 공급자로 바꾼다 (승인 후) */
+export function setAdProvider(p: AdProvider): void {
+  provider = p;
+}
+
+/** 보상형 광고를 띄운다. 이미 떠 있으면 false */
+export async function showRewarded(placement: AdPlacement, label: string): Promise<boolean> {
+  if (adOpen) return false;
+  adOpen = true;
+  try {
+    return await provider.rewarded(placement, label);
+  } catch {
+    return false;
+  } finally {
+    adOpen = false;
+  }
+}
+
+// ---- 하루 횟수 ------------------------------------------------------------------
+
+/** 하루에 볼 수 있는 횟수 */
+export const AD_DAILY_LIMIT: Readonly<Record<AdPlacement, number>> = { xpDouble: 99, restock: 3, daily: 3 };
+
+/** 오늘 날짜 (기기 시간대) */
+export function todayKey(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+
+===== FILE: src/duel.ts (102줄) =====
+// 결투장 (비동기 고스트): 상대가 올려 둔 결투 카드(직업·장비·점수)로 고스트를 만들어 싸운다.
+// 내 장비로 싸우고 소모품은 없다. 아이템을 잃거나 얻지 않고, 결투 점수(엘로)와 전적만 바뀐다.
+// 점수는 지금은 클라이언트가 계산한다 (서버 검증은 Cloud Functions 도입 후).
+import type { DuelRecord } from './profile';
+import { CLASSES, PLAYABLE_CLASSES, SKILLS, WEAPONS, type ClassId, type MonsterDef, type MonsterSkillDef } from './sim/data';
+import { createGame } from './sim/sim';
+import type { EquipSlot, Item } from './sim/types';
+
+export interface DuelCard {
+  uid: string;
+  name: string;
+  classId: ClassId;
+  loadout: Partial<Record<EquipSlot, Item>>;
+  rating: number;
+  wins: number;
+  losses: number;
+  /** 올린 시각 (ms) */
+  at: number;
+}
+
+/** 카드의 장비로 계산한 능력치 요약 (목록 표시용) */
+export interface CardStats {
+  hp: number;
+  armorPct: number;
+  equipCost: number;
+  weapon: string;
+}
+
+function heroOf(card: Pick<DuelCard, 'classId' | 'loadout'>): ReturnType<typeof createGame>['hero'] {
+  const classId = PLAYABLE_CLASSES.includes(card.classId) ? card.classId : 'warrior';
+  return createGame({ seed: 7, classId, lobby: true, loadout: card.loadout }).hero;
+}
+
+const statCache = new Map<string, CardStats>();
+
+export function cardStats(card: Pick<DuelCard, 'classId' | 'loadout'>): CardStats {
+  const key = JSON.stringify([card.classId, card.loadout]);
+  const hit = statCache.get(key);
+  if (hit !== undefined) return hit;
+  const h = heroOf(card);
+  const st = { hp: h.maxHp, armorPct: h.gear.armorPct, equipCost: h.gear.equipCost, weapon: WEAPONS[h.weapons[0]].name };
+  if (statCache.size > 200) statCache.clear();
+  statCache.set(key, st);
+  return st;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/**
+ * 고스트 정의: 상대 체력·장비 코스트·방어도·무기 피해로 만든다.
+ * 장비 코스트가 높을수록 받아치기 어렵고(난이도), 방어도가 높을수록 내 공격을 잘 막는다(방어 숙련).
+ */
+export function rivalDef(card: DuelCard): MonsterDef {
+  const h = heroOf(card);
+  const cls = CLASSES[PLAYABLE_CLASSES.includes(card.classId) ? card.classId : 'warrior'];
+  const main = WEAPONS[h.weapons[0]];
+  const sub = WEAPONS[h.weapons[1]];
+  const dmg = Math.max(main.damage, sub.damage);
+  const pow = (k: number): number => Math.max(4, Math.round((dmg * k * (100 + h.derived.powerPct)) / 100));
+  const skills: MonsterSkillDef[] = [
+    { name: SKILLS[cls.classSkill].name, check: 'parry', castTicks: 18, damage: pow(1.7), cd: 100, minRange: 1, maxRange: 1, beats: 1 },
+    { name: SKILLS[main.skill].name, check: 'multi', castTicks: 16, damage: pow(1.5), cd: 120, minRange: 1, maxRange: 1, beats: 3 },
+    { name: '빈틈 찌르기', check: 'swap', castTicks: 12, damage: pow(1.1), cd: 80, minRange: 1, maxRange: 1, beats: 1 },
+    { name: '휩쓸기', check: 'swipe', castTicks: 14, damage: pow(1.3), cd: 110, minRange: 1, maxRange: 1, beats: 1 },
+  ];
+  return {
+    name: `${card.name}의 고스트`,
+    xp: 0,
+    glyph: card.name.slice(0, 1) || '혼',
+    color: cls.color,
+    hp: Math.round(h.maxHp * 1.1),
+    poise: 40 + Math.round(h.maxHp * 0.25),
+    atk: pow(0.6),
+    minRange: 1,
+    maxRange: 1,
+    combatFill: clamp(Math.round(h.derived.combatFill * 0.85), 28, 48),
+    moveFill: 250,
+    guardPct: clamp(8 + Math.round(h.gear.armorPct / 3), 8, 35),
+    difficulty: clamp(10 + Math.round(h.gear.equipCost / 2), 10, 70),
+    supportDamage: pow(0.4),
+    traits: ['고스트', cls.name, `장비 코스트 ${h.gear.equipCost}`],
+    boss: true,
+    skills,
+  };
+}
+
+/** 엘로 점수 변화 (상대 점수는 바뀌지 않는다: 비동기 결투) */
+export function ratingDelta(mine: number, theirs: number, won: boolean): number {
+  const expected = 1 / (1 + 10 ** ((theirs - mine) / 400));
+  return Math.round(24 * ((won ? 1 : 0) - expected));
+}
+
+export function applyResult(rec: DuelRecord, theirs: number, won: boolean): { rec: DuelRecord; delta: number } {
+  const delta = ratingDelta(rec.rating, theirs, won);
+  return {
+    rec: { rating: Math.max(0, rec.rating + delta), wins: rec.wins + (won ? 1 : 0), losses: rec.losses + (won ? 0 : 1) },
+    delta,
+  };
+}
+
+
+===== FILE: src/env.d.ts (2줄) =====
+declare const __BUILD_ID__: string;
+
+
+===== FILE: src/hideout.ts (127줄) =====
+// 은신처: 골드와 재료로 시설을 올리면 던전에서 작은 이점이 늘 붙는다 (타르코프식).
+//   침상: 최대 체력 · 스테미너 회복 / 약초밭: 판이 끝날 때마다 회복 물약이 자란다(수확) /
+//   지도 탁자: 탈출구 힌트가 정확해지고 입장할 때 지도 일부가 보인다 / 훈련장: 훈련 스킬 경험치 +%
+// 훈련 스킬(지구력·근력·활력 단련·반사 신경·수색·응급 처치)은 모든 직업이 함께 쓰고, 해당 행동을 할수록 오른다.
+import { emptyCamp, TRAIN_KEYS, trainBonus, trainLevel } from './sim/camp';
+import type { CampBonus, TrainKey } from './sim/types';
+
+export type FacilityId = 'bed' | 'herb' | 'mapTable' | 'training';
+export const FACILITY_IDS: readonly FacilityId[] = ['bed', 'herb', 'mapTable', 'training'];
+export const FACILITY_MAX = 3;
+
+export interface HideoutState {
+  bed: number;
+  herb: number;
+  mapTable: number;
+  training: number;
+  /** 약초밭에서 자란 물약 (반 개 단위) */
+  herbHalves: number;
+}
+
+export function emptyHideout(): HideoutState {
+  return { bed: 0, herb: 0, mapTable: 0, training: 0, herbHalves: 0 };
+}
+
+export interface UpgradeCost {
+  gold: number;
+  /** 재료 베이스 id → 개수 */
+  mats: Partial<Record<string, number>>;
+}
+
+export interface FacilityDef {
+  name: string;
+  desc: string;
+  /** 레벨별 효과 한 줄 (0레벨은 '없음') */
+  effect: readonly string[];
+  /** 레벨 n → n+1 비용 */
+  cost: readonly UpgradeCost[];
+}
+
+export const FACILITIES: Record<FacilityId, FacilityDef> = {
+  bed: {
+    name: '침상',
+    desc: '푹 쉬고 나가면 몸이 가볍다',
+    effect: ['없음', '최대 체력 +3% · 스테미너 회복 +5%', '최대 체력 +6% · 스테미너 회복 +10%', '최대 체력 +9% · 스테미너 회복 +15%'],
+    cost: [
+      { gold: 250, mats: { toughLeather: 3 } },
+      { gold: 700, mats: { toughLeather: 6, ironScrap: 3 } },
+      { gold: 1800, mats: { toughLeather: 10, ironScrap: 6, arcaneDust: 3 } },
+    ],
+  },
+  herb: {
+    name: '약초밭',
+    desc: '판이 끝날 때마다 회복 물약이 자란다 (수확해서 창고로)',
+    effect: ['없음', '판마다 물약 0.5개 (최대 4개 보관)', '판마다 물약 1개 (최대 6개 보관)', '판마다 물약 1.5개 (최대 8개 보관)'],
+    cost: [
+      { gold: 200, mats: { toughLeather: 2, arcaneDust: 1 } },
+      { gold: 600, mats: { toughLeather: 4, arcaneDust: 3 } },
+      { gold: 1500, mats: { toughLeather: 8, arcaneDust: 6 } },
+    ],
+  },
+  mapTable: {
+    name: '지도 탁자',
+    desc: '던전 지도를 미리 짜 맞춘다',
+    effect: [
+      '없음',
+      '탈출구 힌트 원이 작고 덜 어긋난다',
+      '+ 입장하면 가까운 방 3개가 지도에 보인다',
+      '+ 보스방·잠긴 방 위치도 보이고, 탈출구 힌트가 정확한 자리',
+    ],
+    cost: [
+      { gold: 300, mats: { arcaneDust: 2 } },
+      { gold: 800, mats: { arcaneDust: 4, ironScrap: 2 } },
+      { gold: 2000, mats: { arcaneDust: 8, ironScrap: 5 } },
+    ],
+  },
+  training: {
+    name: '훈련장',
+    desc: '훈련 스킬(모든 직업 공통)이 더 빨리 오른다',
+    effect: ['없음', '훈련 스킬 경험치 +10%', '훈련 스킬 경험치 +20%', '훈련 스킬 경험치 +30%'],
+    cost: [
+      { gold: 300, mats: { ironScrap: 3 } },
+      { gold: 900, mats: { ironScrap: 6, toughLeather: 3 } },
+      { gold: 2200, mats: { ironScrap: 10, toughLeather: 6, arcaneDust: 4 } },
+    ],
+  },
+};
+
+/** 약초밭: 판마다 자라는 양(반 개 단위)과 최대 보관(개) */
+const HERB_RATE: readonly number[] = [0, 1, 2, 3];
+const HERB_CAP: readonly number[] = [0, 4, 6, 8];
+
+export function herbStored(h: HideoutState): number {
+  return Math.floor(h.herbHalves / 2);
+}
+
+/** 판이 끝났을 때 약초밭이 자란다 */
+export function growHerbs(h: HideoutState): HideoutState {
+  if (h.herb <= 0) return h;
+  return { ...h, herbHalves: Math.min(HERB_CAP[h.herb] * 2, h.herbHalves + HERB_RATE[h.herb]) };
+}
+
+/** 훈련장 레벨 → 훈련 스킬 경험치 +% */
+export function trainingPct(h: HideoutState): number {
+  return [0, 10, 20, 30][h.training] ?? 0;
+}
+
+/** 프로필에서 판에 넣을 보너스 (침상 + 훈련장 + 훈련 스킬 레벨) */
+export function campBonusOf(h: HideoutState, trainXp: Partial<Record<TrainKey, number>>): CampBonus {
+  const c = emptyCamp();
+  c.hpPct += [0, 3, 6, 9][h.bed] ?? 0;
+  c.staminaRegenPct += [0, 5, 10, 15][h.bed] ?? 0;
+  c.trainXpPct = trainingPct(h);
+  const levels: Partial<Record<TrainKey, number>> = {};
+  for (const k of TRAIN_KEYS) levels[k] = trainLevel(trainXp[k] ?? 0).level;
+  return trainBonus(levels, c);
+}
+
+/** 판에서 쌓은 훈련 경험치를 더한다 (훈련장 보너스 포함, 죽어도 모두 받는다) */
+export function addTrainXpTo(total: Partial<Record<TrainKey, number>>, run: Partial<Record<TrainKey, number>>, pct: number): Partial<Record<TrainKey, number>> {
+  const out = { ...total };
+  for (const k of TRAIN_KEYS) {
+    const n = Math.floor(((run[k] ?? 0) * (100 + pct)) / 100);
+    if (n > 0) out[k] = Math.min(1_000_000, (out[k] ?? 0) + n);
+  }
+  return out;
+}
+
+
+===== FILE: src/judge.ts (69줄) =====
+// 스킬체크 판정 (클라이언트 전용). 로컬 시계로 오차를 재고 등급만 sim에 보낸다.
+import { MULTI_BEAT_GAP_TICKS, TICK_MS } from './sim/constants';
+import type { Grade } from './sim/data';
+import type { Check, GameState } from './sim/types';
+
+export interface Windows {
+  perfect: number;
+  good: number;
+}
+
+/** 이보다 이른 입력은 무시한다 (연타 방지를 위해 이 안의 첫 입력이 판정된다) */
+export const EARLY_IGNORE_MS = 600;
+export const BEAT_EARLY_IGNORE_MS = 300;
+
+/**
+ * 판정 창(±ms). 대응 난이도가 높을수록 좁아지지만 하한(Perfect 80ms, Good 200ms)은 보장한다.
+ * bonusMs: 장비의 유니크 옵션 "판정 창 +ms"
+ */
+export function windowsFor(c: Check, bonusMs = 0): Windows {
+  if (c.type === 'support') return { perfect: 120 + bonusMs, good: 300 + bonusMs };
+  const d = c.difficulty;
+  return {
+    perfect: Math.max(80, 110 - Math.floor((d * 30) / 100)) + bonusMs,
+    good: Math.max(200, 260 - Math.floor((d * 60) / 100)) + bonusMs,
+  };
+}
+
+export function gradeOf(offsetMs: number, w: Windows): Grade {
+  const a = Math.abs(offsetMs);
+  if (a <= w.perfect) return 'perfect';
+  if (a <= w.good) return 'good';
+  return 'miss';
+}
+
+/** 연속 터치의 박자 시각(ms). 마지막 박자가 충돌 시점이다 */
+export function beatTimesMs(c: Check): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < c.beats; i++) out.push((c.impactTick - (c.beats - 1 - i) * MULTI_BEAT_GAP_TICKS) * TICK_MS);
+  return out;
+}
+
+/** 박자별 결과를 하나의 등급으로: 3분의 2 이상 Perfect이고 Miss가 없으면 Perfect */
+export function combineBeats(grades: readonly Grade[]): Grade {
+  let p = 0;
+  let g = 0;
+  let m = 0;
+  for (const x of grades) {
+    if (x === 'perfect') p++;
+    else if (x === 'good') g++;
+    else m++;
+  }
+  const need = Math.ceil((grades.length * 2) / 3);
+  if (m === 0 && p >= need) return 'perfect';
+  if (p + g >= need) return 'good';
+  return 'miss';
+}
+
+/** 지금 판정 대상인 대응 창: 결과가 없는 것 중 충돌 시점이 가장 빠른 것 */
+export function activeCheck(state: GameState): Check | null {
+  const enc = state.encounter;
+  if (enc === null) return null;
+  let best: Check | null = null;
+  for (const c of enc.checks) {
+    if (c.grade !== null) continue;
+    if (best === null || c.impactTick < best.impactTick || (c.impactTick === best.impactTick && c.id < best.id)) best = c;
+  }
+  return best;
+}
+
+
+===== FILE: src/merchants.ts (254줄) =====
+// 로비 상인 3명: 포션 상인 · 무기 상인 · 방어구 상인.
+// 장비는 레어까지만 팔고, 우호도가 오를수록 더 높은 등급(커먼 → 언커먼 → 레어)을 들여놓는다.
+// 우호도는 상인이 주는 의뢰(잡템 가져오기 · 몬스터 처치)를 끝내면 오른다.
+// 입고는 판이 끝날 때마다 바뀐다. 지금은 브라우저에서 굴리고, Firebase 연동 후에는 서버가 정한다.
+import type { ItemId, MonsterKind } from './sim/data';
+import { MONSTERS } from './sim/data';
+import { baseIdsWhere, isPlayableBase, ITEM_BASES, itemValue, RARITIES, rollItemOf, type LootCtx } from './sim/items';
+import type { Item, Rarity } from './sim/types';
+
+export type MerchantId = 'potion' | 'weapon' | 'armor';
+export const MERCHANT_IDS: readonly MerchantId[] = ['potion', 'weapon', 'armor'];
+
+export type QuestDef =
+  | { kind: 'fetch'; baseId: string; count: number; affinity: number; gold: number }
+  | { kind: 'kill'; monster: MonsterKind; count: number; affinity: number; gold: number };
+
+export interface MerchantDef {
+  name: string;
+  /** 무엇을 파는 상인인지 */
+  title: string;
+  color: string;
+  greeting: string;
+  /** 입고되는 장비 베이스 (포션 상인은 없음) */
+  pool: readonly string[];
+  /** 입고 칸 수 */
+  stockSize: number;
+  /** 늘 파는 소모품과 기본 가격 */
+  consumables: readonly { id: ItemId; price: number }[];
+  /** 순서대로 하나씩 주는 의뢰 */
+  quests: readonly QuestDef[];
+}
+
+const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b));
+const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && isPlayableBase(b));
+
+export const MERCHANTS: Record<MerchantId, MerchantDef> = {
+  potion: {
+    name: '약초상 엘라',
+    title: '포션 상인',
+    color: '#5fd16a',
+    greeting: '물약은 넉넉히. 던전에선 숨 돌릴 틈이 없으니까.',
+    pool: [],
+    stockSize: 0,
+    consumables: [
+      { id: 'potion', price: 30 },
+      { id: 'axe', price: 20 },
+      { id: 'star', price: 18 },
+    ],
+    quests: [
+      { kind: 'kill', monster: 'goblin', count: 3, affinity: 40, gold: 60 },
+      { kind: 'fetch', baseId: 'goldCoins', count: 2, affinity: 60, gold: 80 },
+      { kind: 'kill', monster: 'ghoul', count: 3, affinity: 80, gold: 120 },
+      { kind: 'fetch', baseId: 'ancientScroll', count: 1, affinity: 100, gold: 200 },
+    ],
+  },
+  weapon: {
+    name: '대장장이 브론',
+    title: '무기 상인',
+    color: '#ff9a4a',
+    greeting: '날 선 물건만 판다. 실력을 보여 주면 더 좋은 걸 꺼내 주지.',
+    pool: WEAPON_IDS,
+    stockSize: 5,
+    consumables: [],
+    quests: [
+      { kind: 'kill', monster: 'skeletonArcher', count: 2, affinity: 40, gold: 60 },
+      { kind: 'fetch', baseId: 'silverGoblet', count: 1, affinity: 60, gold: 100 },
+      { kind: 'kill', monster: 'goblin', count: 5, affinity: 80, gold: 120 },
+      { kind: 'kill', monster: 'stalker', count: 1, affinity: 120, gold: 300 },
+    ],
+  },
+  armor: {
+    name: '갑옷장이 하넬',
+    title: '방어구 상인',
+    color: '#5aa0ff',
+    greeting: '살아 돌아오는 게 제일 큰 이문이지. 방어구·장신구, 그리고 넉넉한 배낭을 다룬다.',
+    pool: ARMOR_IDS,
+    stockSize: 6,
+    consumables: [],
+    quests: [
+      { kind: 'fetch', baseId: 'ruby', count: 1, affinity: 40, gold: 80 },
+      { kind: 'kill', monster: 'ghoul', count: 2, affinity: 60, gold: 80 },
+      { kind: 'fetch', baseId: 'goldIdol', count: 1, affinity: 100, gold: 250 },
+      { kind: 'kill', monster: 'skeletonArcher', count: 4, affinity: 80, gold: 150 },
+    ],
+  },
+};
+
+// ---- 우호도 ----------------------------------------------------------------
+
+/** 레벨이 오르는 우호도 (Lv1 0 · Lv2 100 · Lv3 250) */
+export const AFFINITY_LEVELS: readonly number[] = [0, 100, 250];
+/** 레벨별 장비 판매 등급 상한 (레어가 최대) */
+const LEVEL_CAP: readonly Rarity[] = ['common', 'uncommon', 'rare'];
+/** 레벨별 입고 등급 확률(%) [커먼, 언커먼, 레어] */
+const LEVEL_WEIGHTS: readonly (readonly number[])[] = [
+  [100, 0, 0],
+  [60, 40, 0],
+  [40, 35, 25],
+];
+/** 포션 상인 레벨별 할인(%) */
+const POTION_DISCOUNT: readonly number[] = [0, 10, 20];
+
+export function affinityLevel(affinity: number): number {
+  let lv = 1;
+  for (let i = 1; i < AFFINITY_LEVELS.length; i++) if (affinity >= AFFINITY_LEVELS[i]) lv = i + 1;
+  return lv;
+}
+
+/** 다음 레벨까지 필요한 우호도 (최고 레벨이면 null) */
+export function nextLevelAt(affinity: number): number | null {
+  const lv = affinityLevel(affinity);
+  return lv >= AFFINITY_LEVELS.length ? null : AFFINITY_LEVELS[lv];
+}
+
+export function rarityCap(affinity: number): Rarity {
+  return LEVEL_CAP[affinityLevel(affinity) - 1];
+}
+
+/** 이 레벨에서 상인이 주는 혜택 한 줄 */
+export function levelPerk(id: MerchantId, affinity: number): string {
+  const lv = affinityLevel(affinity);
+  if (id === 'potion') return lv === 1 ? '정가' : `소모품 ${POTION_DISCOUNT[lv - 1]}% 할인`;
+  const cap = rarityCap(affinity);
+  return `${cap === 'common' ? '커먼' : cap === 'uncommon' ? '언커먼' : '레어'}까지 판매`;
+}
+
+// ---- 상인별 상태 (저장) ---------------------------------------------------------
+
+export interface MerchantState {
+  affinity: number;
+  /** 지금 진행 중인 의뢰 순번 (quests.length면 모두 끝남) */
+  questIdx: number;
+  /** 처치 의뢰 진행 (탈출할 때 반영) */
+  progress: number;
+  /** 지금 들여놓은 장비 */
+  stock: Item[];
+  /** 이번 입고를 이미 굴렸는지 (판이 끝나면 false로 돌아가 새로 들여놓는다) */
+  stocked: boolean;
+}
+
+export type MerchantsState = Record<MerchantId, MerchantState>;
+
+export function emptyMerchants(): MerchantsState {
+  const m = {} as MerchantsState;
+  for (const id of MERCHANT_IDS) m[id] = { affinity: 0, questIdx: 0, progress: 0, stock: [], stocked: false };
+  return m;
+}
+
+// ---- 입고와 가격 --------------------------------------------------------------
+
+function lootCtx(): LootCtx {
+  return { lootRng: (Math.random() * 4294967296) >>> 0, nextItemId: 1, phaseIdx: 0 };
+}
+
+/** 우호도에 맞는 등급으로 새로 들여놓는다 */
+export function rollStock(id: MerchantId, affinity: number): Item[] {
+  const def = MERCHANTS[id];
+  if (def.pool.length === 0) return [];
+  const ctx = lootCtx();
+  const weights = LEVEL_WEIGHTS[affinityLevel(affinity) - 1];
+  const out: Item[] = [];
+  for (let i = 0; i < def.stockSize; i++) {
+    let r = Math.floor(Math.random() * 100);
+    let rarity: Rarity = 'common';
+    for (let k = 0; k < weights.length; k++) {
+      if (r < weights[k]) {
+        rarity = RARITIES[k];
+        break;
+      }
+      r -= weights[k];
+    }
+    out.push(rollItemOf(ctx, def.pool, rarity));
+  }
+  // 방어구 상인은 가방을 늘 하나는 들여놓는다 (같은 확률로 등급을 굴린다)
+  if (id === 'armor' && out.length > 0 && !out.some((it) => it.baseId === 'backpack')) {
+    out[out.length - 1] = rollItemOf(ctx, ['backpack'], out[out.length - 1].rarity);
+  }
+  // 좋은 물건이 위로
+  return out.sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) || itemValue(b) - itemValue(a));
+}
+
+/** 장비 구매 가격: 가치의 3배 */
+export function buyPrice(item: Item): number {
+  return itemValue(item) * 3;
+}
+
+/** 소모품 구매 가격 (포션 상인 우호도 할인) */
+export function consumablePrice(id: MerchantId, basePrice: number, affinity: number): number {
+  if (id !== 'potion') return basePrice;
+  return Math.max(1, Math.round((basePrice * (100 - POTION_DISCOUNT[affinityLevel(affinity) - 1])) / 100));
+}
+
+// ---- 의뢰 ------------------------------------------------------------------
+
+export function currentQuest(id: MerchantId, st: MerchantState): QuestDef | null {
+  return MERCHANTS[id].quests[st.questIdx] ?? null;
+}
+
+export function questText(q: QuestDef): string {
+  if (q.kind === 'fetch') return `${ITEM_BASES[q.baseId].name} ${q.count}개 가져오기`;
+  return `${MONSTERS[q.monster].name} ${q.count}마리 처치`;
+}
+
+/** 창고에 있는 의뢰 물건 수 (등급 무관) */
+export function fetchHave(stash: readonly Item[], q: QuestDef): number {
+  if (q.kind !== 'fetch') return 0;
+  return stash.filter((it) => it.baseId === q.baseId).reduce((a, it) => a + (it.count ?? 1), 0);
+}
+
+export function questDone(st: MerchantState, q: QuestDef, stash: readonly Item[]): boolean {
+  return q.kind === 'fetch' ? fetchHave(stash, q) >= q.count : st.progress >= q.count;
+}
+
+/** 탈출에 성공했을 때: 이번 판 처치 수를 진행 중인 처치 의뢰에 더한다 (죽으면 반영되지 않음) */
+export function applyKills(merchants: MerchantsState, kills: Partial<Record<MonsterKind, number>>): MerchantsState {
+  const out = { ...merchants };
+  for (const id of MERCHANT_IDS) {
+    const st = merchants[id];
+    const q = currentQuest(id, st);
+    if (q === null || q.kind !== 'kill') continue;
+    const n = kills[q.monster] ?? 0;
+    if (n > 0) out[id] = { ...st, progress: Math.min(q.count, st.progress + n) };
+  }
+  return out;
+}
+
+/** 판이 끝났다: 모든 상인이 새로 들여놓는다 */
+export function markRestock(merchants: MerchantsState): MerchantsState {
+  const out = { ...merchants };
+  for (const id of MERCHANT_IDS) out[id] = { ...merchants[id], stocked: false };
+  return out;
+}
+
+/** 저장본 검사: 모양이 어긋난 값은 기본값으로 */
+export function cleanMerchants(raw: unknown, cleanItem: (v: unknown) => Item | null): MerchantsState {
+  const out = emptyMerchants();
+  if (typeof raw !== 'object' || raw === null) return out;
+  const r = raw as Record<string, unknown>;
+  for (const id of MERCHANT_IDS) {
+    const v = r[id];
+    if (typeof v !== 'object' || v === null) continue;
+    const m = v as Record<string, unknown>;
+    const num = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? Math.max(0, Math.floor(x)) : 0);
+    out[id] = {
+      affinity: num(m.affinity),
+      questIdx: Math.min(num(m.questIdx), MERCHANTS[id].quests.length),
+      progress: num(m.progress),
+      stock: Array.isArray(m.stock) ? m.stock.map(cleanItem).filter((it): it is Item => it !== null) : [],
+      stocked: m.stocked === true,
+    };
+  }
+  return out;
+}
+
+
+===== FILE: src/net/sync.ts (173줄) =====
+// 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
+// 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
+import { mateViews } from '../sim/party';
+import type { GameEvent, GameState } from '../sim/types';
+
+/** 보내지 않는 칸: 파티 정보(방장만), 내 창고(파티원 것), 이번 틱 이벤트(따로 보냄), 난수 */
+const SKIP = new Set(['party', 'stashLeft', 'events', 'rng', 'lootRng', 'rival', 'mates']);
+/** 원소마다 따로 비교하는 목록 */
+const LISTS = new Set(['monsters', 'containers', 'rooms']);
+/** 칸마다 비교하는 숫자 배열 */
+const ARRS = new Set(['tiles', 'roomOf', 'explored', 'collapsed']);
+
+type Typed = Uint8Array | Int16Array;
+
+export interface ViewCache {
+  fields: Map<string, string>;
+  lists: Map<string, string[]>;
+  arrs: Map<string, Typed>;
+}
+
+export interface ListDelta {
+  n: number;
+  /** [번호, 값] */
+  c: [number, unknown][];
+}
+
+export interface ArrDelta {
+  /** 통째로 (base64) */
+  full?: string;
+  kind?: 'u8' | 'i16';
+  /** 바뀐 칸만: [번호, 값, 번호, 값, …] */
+  p?: number[];
+}
+
+export interface ViewDelta {
+  f?: Record<string, unknown>;
+  l?: Record<string, ListDelta>;
+  a?: Record<string, ArrDelta>;
+}
+
+export function newCache(): ViewCache {
+  return { fields: new Map(), lists: new Map(), arrs: new Map() };
+}
+
+function b64(a: Typed): string {
+  const u8 = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function unb64(s: string, kind: 'u8' | 'i16'): Typed {
+  const bin = atob(s);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return kind === 'u8' ? u8 : new Int16Array(u8.buffer);
+}
+
+/**
+ * 지금 불러온 칸(state.me)이 보는 판에서 지난번 보낸 것과 달라진 부분. 바뀐 게 없으면 null.
+ * 처음(빈 cache)이면 판 전체가 나온다.
+ */
+export function diffView(state: GameState, cache: ViewCache, extra: Record<string, unknown>): ViewDelta | null {
+  const d: ViewDelta = {};
+  let any = false;
+  const rec = state as unknown as Record<string, unknown>;
+  const fields: Record<string, unknown> = { ...extra, mates: mateViews(state) };
+  for (const k of Object.keys(rec)) {
+    if (SKIP.has(k) || LISTS.has(k) || ARRS.has(k)) continue;
+    fields[k] = rec[k];
+  }
+  for (const [k, v] of Object.entries(fields)) {
+    const s = JSON.stringify(v ?? null);
+    if (cache.fields.get(k) === s) continue;
+    cache.fields.set(k, s);
+    (d.f ??= {})[k] = v ?? null;
+    any = true;
+  }
+  for (const k of LISTS) {
+    const list = rec[k] as unknown[];
+    const prev = cache.lists.get(k) ?? [];
+    const next: string[] = new Array<string>(list.length);
+    const c: [number, unknown][] = [];
+    for (let i = 0; i < list.length; i++) {
+      const s = JSON.stringify(list[i]);
+      next[i] = s;
+      if (prev[i] !== s) c.push([i, list[i]]);
+    }
+    if (c.length > 0 || prev.length !== list.length) {
+      (d.l ??= {})[k] = { n: list.length, c };
+      any = true;
+    }
+    cache.lists.set(k, next);
+  }
+  for (const k of ARRS) {
+    const a = rec[k] as Typed;
+    const prev = cache.arrs.get(k);
+    const kind = a instanceof Int16Array ? 'i16' : 'u8';
+    if (prev === undefined || prev.length !== a.length) {
+      (d.a ??= {})[k] = { full: b64(a), kind };
+      cache.arrs.set(k, a.slice());
+      any = true;
+      continue;
+    }
+    const p: number[] = [];
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== prev[i]) {
+        p.push(i, a[i]);
+        prev[i] = a[i];
+      }
+    }
+    if (p.length > 0) {
+      (d.a ??= {})[k] = p.length > a.length / 2 ? { full: b64(a), kind } : { p };
+      any = true;
+    }
+  }
+  return any ? d : null;
+}
+
+/** 받은 조각을 state에 덮어쓴다 (처음에는 빈 객체에 판 전체) */
+export function applyView(state: GameState, d: ViewDelta): void {
+  const rec = state as unknown as Record<string, unknown>;
+  if (d.f !== undefined) for (const [k, v] of Object.entries(d.f)) rec[k] = v;
+  if (d.l !== undefined) {
+    for (const [k, ld] of Object.entries(d.l)) {
+      const list = ((rec[k] as unknown[] | undefined) ?? []).slice(0, ld.n);
+      for (const [i, v] of ld.c) list[i] = v;
+      rec[k] = list;
+    }
+  }
+  if (d.a !== undefined) {
+    for (const [k, ad] of Object.entries(d.a)) {
+      if (ad.full !== undefined) rec[k] = unb64(ad.full, ad.kind ?? 'u8');
+      else if (ad.p !== undefined) {
+        const a = rec[k] as Typed;
+        for (let i = 0; i < ad.p.length; i += 2) a[ad.p[i]] = ad.p[i + 1];
+      }
+    }
+  }
+}
+
+// ---- 주고받는 말 ----------------------------------------------------------------
+
+import type { ClassId } from '../sim/data';
+import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
+
+/** 파티원 → 방장 */
+export type GuestMsg =
+  | { t: 'join'; run: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
+  | { t: 'nojoin'; run: string; why: string }
+  | { t: 'cmd'; c: Exclude<Cmd, null> }
+  | { t: 'dir'; d: Dir | null }
+  | { t: 'leave' }
+  /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
+  | { t: 'watch'; on: boolean };
+
+/** 방장 → 파티원 */
+export type HostMsg =
+  | { t: 'prep'; run: string }
+  | { t: 'start'; run: string; v: ViewDelta }
+  | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
+  | { t: 'cancel'; why: string }
+  | { t: 'end'; why: string }
+  /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체) */
+  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string }
+  | { t: 'unwatch' };
+
+/** 파티원 칸의 쓰러짐 정보 (보는 판에 덧붙여 보낸다) */
+export interface SlotExtra {
+  downTicks: number;
+  revive: number;
+}
+
+
+===== FILE: src/online/config.ts (35줄) =====
+// Firebase 웹 앱 설정. 이 값은 원래 웹 페이지에 공개되는 값이다 (보안은 Firestore 보안 규칙이 맡는다: firestore.rules).
+export const firebaseConfig = {
+  apiKey: 'AIzaSyCYEixbjoYFnbnVVrTKE4xCQM2wqOOLl5I',
+  authDomain: 'dungeonturn-8a5f1.firebaseapp.com',
+  projectId: 'dungeonturn-8a5f1',
+  storageBucket: 'dungeonturn-8a5f1.firebasestorage.app',
+  messagingSenderId: '593648165626',
+  appId: '1:593648165626:web:e0415cafe9cc261b601f43',
+};
+
+/** 경매장 판매 수수료(%): 팔린 금액에서 떼고 받는다 (골드가 계속 불어나지 않게) */
+export const AUCTION_FEE_PCT = 10;
+/** 한 사람이 동시에 올려 둘 수 있는 매물 수 */
+export const MAX_LISTINGS = 10;
+/** 경매장 등록 기한 (일). 지나면 살 수 없고 판매자 창고로 돌아간다 */
+export const LISTING_DAYS = 3;
+
+/** 기한이 지난 열린 매물 (서버 시각이 아직 안 정해진 방금 올린 매물은 제외) */
+export function listingExpired(l: { status: string; createdAt: number; expiresAt: number }, now = Date.now()): boolean {
+  return l.status === 'open' && l.createdAt > 0 && now >= l.expiresAt;
+}
+
+/** 남은 기한 글 (예: 2일 5시간, 3시간 10분) */
+export function leftText(ms: number): string {
+  if (ms <= 0) return '기한 지남';
+  const m = Math.floor(ms / 60000);
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  if (d > 0) return `${d}일 ${h}시간 남음`;
+  if (h > 0) return `${h}시간 ${m % 60}분 남음`;
+  return `${Math.max(1, m)}분 남음`;
+}
+/** 경매장 가격 상한 */
+export const MAX_PRICE = 1_000_000;
+
+
+===== FILE: src/online/online.ts (756줄) =====
+// Firebase 연동 (처음 화면이 뜬 뒤에 따로 불러온다). Google 로그인 · 프로필 서버 저장 · 경매장(즉시 구매가) · 1:1 거래.
+//
+// 무료 요금제(Spark)라 서버 함수 없이 클라이언트가 Firestore 트랜잭션으로 처리한다.
+// 규칙(firestore.rules)이 막을 수 있는 것: 남의 프로필 읽기·쓰기, 남의 매물 가로채기, 남의 거래 칸 고치기.
+// 막을 수 없는 것: 조작된 클라이언트가 자기 프로필(골드·창고)을 마음대로 고치는 것. 정식 서비스 전에 서버 함수로 옮긴다.
+//
+// 문서 구조
+//   users/{uid}     본인만 읽고 쓰는 프로필 { profile, updatedAt }
+//   players/{uid}   공개 정보 { name, code, updatedAt } — 거래 상대를 코드로 찾는다
+//   listings/{id}   경매장 매물 { sellerUid, sellerName, item, price, status(open|sold|cancelled), buyerUid, buyerName, collected, ... }
+//   trades/{id}     1:1 거래 { a, b, 이름, status(pending|open|locked|done|cancelled), 양쪽 제안·골드·맡김·확정·받음 }
+import { initializeApp } from 'firebase/app';
+import {
+  browserLocalPersistence,
+  getAuth,
+  deleteUser,
+  getRedirectResult,
+  GoogleAuthProvider,
+  reauthenticateWithPopup,
+  onAuthStateChanged,
+  setPersistence,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut as fbSignOut,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  initializeFirestore,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type DocumentData,
+  type Firestore,
+  type Transaction,
+} from 'firebase/firestore';
+import { profileFromData, type Profile } from '../profile';
+import { compactStacks } from '../sim/items';
+import type { Item } from '../sim/types';
+import { AUCTION_FEE_PCT, firebaseConfig, LISTING_DAYS, listingExpired, MAX_LISTINGS, MAX_PRICE } from './config';
+import { createSocial, type SocialApi, type SocialState } from './social';
+import type { Notice, ServerStatus } from './socialTypes';
+
+export interface Account {
+  uid: string;
+  name: string;
+  /** 거래 상대에게 알려 줄 6자리 코드 */
+  code: string;
+}
+
+export interface Listing {
+  id: string;
+  sellerUid: string;
+  sellerName: string;
+  item: Item;
+  price: number;
+  status: 'open' | 'sold' | 'cancelled';
+  buyerUid: string | null;
+  buyerName: string;
+  collected: boolean;
+  createdAt: number;
+  /** 이 시각(ms)이 지나면 살 수 없고 판매자에게 돌아간다 (올린 지 3일) */
+  expiresAt: number;
+}
+
+export type Side = 'a' | 'b';
+
+export interface Trade {
+  id: string;
+  a: string;
+  b: string;
+  aName: string;
+  bName: string;
+  status: 'pending' | 'open' | 'locked' | 'done' | 'cancelled';
+  aItems: Item[];
+  bItems: Item[];
+  aGold: number;
+  bGold: number;
+  /** 제안을 창고에서 빼서 거래에 맡겼는지 */
+  aEscrowed: boolean;
+  bEscrowed: boolean;
+  /** 이 조건으로 확정했는지 (양쪽 다 확정하면 locked) */
+  aLocked: boolean;
+  bLocked: boolean;
+  /** 상대 물건을 받아 갔는지 */
+  aClaimed: boolean;
+  bClaimed: boolean;
+  createdAt: number;
+}
+
+export interface OnlineCallbacks {
+  onAccount(acc: Account | null): void;
+  /** 로그인 직후 서버 프로필 (없으면 null: 지금 기기의 프로필을 올린다) */
+  onServerProfile(p: Profile | null): void;
+  onTrades(list: Trade[]): void;
+  onMyListings(list: Listing[]): void;
+  /** 친구·채팅·파티가 바뀔 때마다 */
+  onSocial(s: SocialState): void;
+  /** 점검 상태 (meta/status, 로그인 없이도 받는다) */
+  onStatus(s: ServerStatus | null): void;
+  /** 공지 (notices, 최신 30개) */
+  onNotices(list: Notice[]): void;
+  onError(message: string): void;
+}
+
+export interface OnlineApi {
+  /** 친구·채팅·결투 카드·파티 */
+  social: SocialApi;
+  signIn(): Promise<void>;
+  signOut(): Promise<void>;
+  /** 저장할 때마다 부른다 (0.8초 모아서 올림) */
+  pushProfile(p: Profile): void;
+  flush(): Promise<void>;
+  fetchListings(): Promise<Listing[]>;
+  createListing(itemId: number, price: number): Promise<Profile>;
+  buyListing(id: string): Promise<Profile>;
+  cancelListing(id: string): Promise<Profile>;
+  /** 팔린 매물의 대금을 받는다 (수수료 제외) */
+  collectSales(): Promise<{ profile: Profile; gold: number; count: number } | null>;
+  requestTrade(code: string): Promise<void>;
+  respondTrade(id: string, accept: boolean): Promise<void>;
+  setOffer(id: string, items: Item[], gold: number): Promise<void>;
+  lockOffer(id: string): Promise<Profile>;
+  unlockOffer(id: string, refund: boolean): Promise<Profile>;
+  cancelTrade(id: string): Promise<Profile | null>;
+  /** 거래가 끝났거나 취소됐을 때 내 몫을 정리한다 (받기·돌려받기). 할 일이 없으면 null */
+  settleTrade(id: string): Promise<Profile | null>;
+  /** 회원 탈퇴: 다시 로그인을 확인한 뒤 서버 기록(프로필·공개 정보·친구·편지함·파티)과 계정을 지운다 */
+  deleteAccount(): Promise<void>;
+}
+
+// ---- 도우미 ----------------------------------------------------------------
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** uid로 6자리 코드를 만든다 (헷갈리는 글자 제외) */
+function codeOf(uid: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < uid.length; i++) h = Math.imul(h ^ uid.charCodeAt(i), 16777619) >>> 0;
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += CODE_CHARS[h % CODE_CHARS.length];
+    h = Math.imul(h ^ (h >>> 13), 2654435761) >>> 0;
+  }
+  return out;
+}
+
+function nameOf(u: User): string {
+  const n = (u.displayName ?? u.email?.split('@')[0] ?? '모험가').trim();
+  return n.slice(0, 12) || '모험가';
+}
+
+function millis(v: unknown): number {
+  if (typeof v === 'object' && v !== null && 'toMillis' in v && typeof (v as { toMillis: unknown }).toMillis === 'function') {
+    return (v as { toMillis(): number }).toMillis();
+  }
+  return 0;
+}
+
+/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0) */
+function plainItem(it: Item): Item {
+  const out: Item = { id: 0, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
+  if (it.count !== undefined) out.count = it.count;
+  return out;
+}
+
+/** 창고에 넣을 때 겹치지 않는 id를 붙인다 */
+function withIds(stash: Item[], items: readonly Item[]): Item[] {
+  let next = stash.reduce((m, it) => Math.max(m, it.id), 0) + 1;
+  return compactStacks([...stash, ...items.map((it) => ({ ...plainItem(it), id: next++ }))]);
+}
+
+function toListing(id: string, d: DocumentData): Listing {
+  return {
+    id,
+    sellerUid: String(d.sellerUid ?? ''),
+    sellerName: String(d.sellerName ?? '?'),
+    item: d.item as Item,
+    price: Number(d.price ?? 0),
+    status: d.status as Listing['status'],
+    buyerUid: (d.buyerUid as string | null) ?? null,
+    buyerName: String(d.buyerName ?? ''),
+    collected: d.collected === true,
+    createdAt: millis(d.createdAt),
+    expiresAt: millis(d.createdAt) + LISTING_DAYS * 86400000,
+  };
+}
+
+
+function toTrade(id: string, d: DocumentData): Trade {
+  const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]) : []);
+  return {
+    id,
+    a: String(d.a),
+    b: String(d.b),
+    aName: String(d.aName ?? '?'),
+    bName: String(d.bName ?? '?'),
+    status: d.status as Trade['status'],
+    aItems: items(d.aItems),
+    bItems: items(d.bItems),
+    aGold: Number(d.aGold ?? 0),
+    bGold: Number(d.bGold ?? 0),
+    aEscrowed: d.aEscrowed === true,
+    bEscrowed: d.bEscrowed === true,
+    aLocked: d.aLocked === true,
+    bLocked: d.bLocked === true,
+    aClaimed: d.aClaimed === true,
+    bClaimed: d.bClaimed === true,
+    createdAt: millis(d.createdAt),
+  };
+}
+
+export function sideOf(t: Trade, uid: string): Side {
+  return t.a === uid ? 'a' : 'b';
+}
+
+export function other(s: Side): Side {
+  return s === 'a' ? 'b' : 'a';
+}
+
+// ---- 시작 ------------------------------------------------------------------
+
+export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db: Firestore = initializeFirestore(app, { ignoreUndefinedProperties: true });
+  await setPersistence(auth, browserLocalPersistence).catch(() => undefined);
+  let account: Account | null = null;
+  let unsub: (() => void)[] = [];
+  let pending: Profile | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  /** 로그인 직후 서버 프로필을 받기 전에는 올리지 않는다 (서버 것을 덮어쓰지 않게) */
+  let synced = false;
+
+  const fail = (e: unknown): never => {
+    const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+    if (code === 'permission-denied') throw new Error('서버가 거절했다 (보안 규칙을 확인해 주세요)');
+    if (code === 'unavailable') throw new Error('서버에 연결할 수 없다 (인터넷 연결 확인)');
+    throw e instanceof Error ? e : new Error(String(e));
+  };
+
+  const userRef = (uid: string) => doc(db, 'users', uid);
+  const social = createSocial(db, (st) => cb.onSocial(st), (m) => cb.onError(m), fail);
+
+  /** 트랜잭션 안에서 내 프로필을 읽는다 */
+  async function readProfile(tx: Transaction, uid: string): Promise<Profile> {
+    const snap = await tx.get(userRef(uid));
+    const p = profileFromData(snap.data()?.profile);
+    if (p === null) throw new Error('서버 프로필이 없다. 잠시 뒤 다시 시도해 주세요');
+    return p;
+  }
+
+  function writeProfile(tx: Transaction, uid: string, p: Profile): void {
+    tx.set(userRef(uid), { profile: p, updatedAt: serverTimestamp() }, { merge: true });
+  }
+
+  function me(): Account {
+    if (account === null) throw new Error('먼저 Google로 로그인해 주세요');
+    return account;
+  }
+
+  async function flush(): Promise<void> {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    const p = pending;
+    pending = null;
+    if (p === null || account === null || !synced) return;
+    await setDoc(userRef(account.uid), { profile: p, updatedAt: serverTimestamp() }, { merge: true }).catch((e: unknown) => cb.onError(e instanceof Error ? e.message : String(e)));
+  }
+
+  function listen(uid: string): void {
+    unsub.forEach((u) => u());
+    unsub = [];
+    const tradesA = new Map<string, Trade>();
+    const tradesB = new Map<string, Trade>();
+    const emit = (): void => cb.onTrades([...tradesA.values(), ...tradesB.values()].sort((x, y) => y.createdAt - x.createdAt));
+    const onErr = (e: Error): void => cb.onError(e.message);
+    unsub.push(
+      onSnapshot(
+        query(collection(db, 'trades'), where('a', '==', uid)),
+        (snap) => {
+          tradesA.clear();
+          snap.forEach((d) => tradesA.set(d.id, toTrade(d.id, d.data())));
+          emit();
+        },
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'trades'), where('b', '==', uid)),
+        (snap) => {
+          tradesB.clear();
+          snap.forEach((d) => tradesB.set(d.id, toTrade(d.id, d.data())));
+          emit();
+        },
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'listings'), where('sellerUid', '==', uid)),
+        (snap) => {
+          const list: Listing[] = [];
+          snap.forEach((d) => list.push(toListing(d.id, d.data())));
+          cb.onMyListings(list.sort((x, y) => y.createdAt - x.createdAt));
+        },
+        onErr,
+      ),
+    );
+  }
+
+  onAuthStateChanged(auth, (u) => {
+    void (async () => {
+      if (u === null) {
+        account = null;
+        synced = false;
+        unsub.forEach((f) => f());
+        unsub = [];
+        social.stop();
+        cb.onAccount(null);
+        return;
+      }
+      account = { uid: u.uid, name: nameOf(u), code: codeOf(u.uid) };
+      cb.onAccount(account);
+      try {
+        // merge: 결투 카드·채팅 시각 같은 다른 칸은 남긴다
+        await setDoc(doc(db, 'players', u.uid), { name: account.name, code: account.code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
+        const snap = await getDoc(userRef(u.uid));
+        const server = profileFromData(snap.data()?.profile);
+        synced = true;
+        cb.onServerProfile(server);
+        listen(u.uid);
+        social.start(u.uid, account.name, account.code);
+      } catch (e) {
+        cb.onError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  });
+  // 점검·공지: 로그인 없이 누구나 읽는다 (Firebase 콘솔에서 고친다)
+  onSnapshot(
+    doc(db, 'meta', 'status'),
+    (snap) => {
+      const d = snap.data();
+      if (d === undefined) return cb.onStatus(null);
+      cb.onStatus({
+        maintenance: d.maintenance === true,
+        title: typeof d.title === 'string' ? d.title.slice(0, 60) : '',
+        message: typeof d.message === 'string' ? d.message.slice(0, 600) : '',
+        until: typeof d.until === 'string' ? d.until.slice(0, 60) : '',
+        allow: Array.isArray(d.allow) ? d.allow.filter((x: unknown): x is string => typeof x === 'string') : [],
+      });
+    },
+    () => cb.onStatus(null),
+  );
+  onSnapshot(
+    query(collection(db, 'notices'), orderBy('at', 'desc'), limit(30)),
+    (snap) => {
+      const list: Notice[] = [];
+      snap.forEach((d) => {
+        const x = d.data();
+        list.push({
+          id: d.id,
+          title: typeof x.title === 'string' ? x.title.slice(0, 80) : '공지',
+          body: typeof x.body === 'string' ? x.body.slice(0, 3000) : '',
+          at: millis(x.at),
+          pinned: x.pinned === true,
+        });
+      });
+      cb.onNotices(list.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at));
+    },
+    () => cb.onNotices([]),
+  );
+
+  // 모바일에서 팝업 대신 이동 방식으로 로그인했다가 돌아온 경우
+  getRedirectResult(auth).catch((e: unknown) => cb.onError(e instanceof Error ? e.message : String(e)));
+
+  const api: OnlineApi = {
+    social: social.api,
+    async signIn() {
+      const provider = new GoogleAuthProvider();
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (e) {
+        const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+        // 팝업이 막히는 브라우저(일부 모바일·앱 안 브라우저)는 페이지 이동 방식으로
+        if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return;
+        if (code === 'auth/unauthorized-domain') throw new Error('이 주소가 Firebase 승인된 도메인에 없다 (Authentication → 설정 → 승인된 도메인)');
+        fail(e);
+      }
+    },
+
+    async signOut() {
+      await flush();
+      await fbSignOut(auth);
+    },
+
+    pushProfile(p: Profile) {
+      if (account === null) return;
+      pending = p;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => void flush(), 800);
+    },
+
+    flush,
+
+    async fetchListings() {
+      me();
+      try {
+        const snap = await getDocs(query(collection(db, 'listings'), where('status', '==', 'open'), limit(200)));
+        const list: Listing[] = [];
+        snap.forEach((d) => list.push(toListing(d.id, d.data())));
+        return list.filter((l) => !listingExpired(l)).sort((x, y) => y.createdAt - x.createdAt);
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async createListing(itemId, price) {
+      const acc = me();
+      if (!Number.isInteger(price) || price <= 0 || price > MAX_PRICE) throw new Error(`가격은 1~${MAX_PRICE}골드`);
+      await flush();
+      const mine = await getDocs(query(collection(db, 'listings'), where('sellerUid', '==', acc.uid)));
+      let open = 0;
+      mine.forEach((d) => {
+        if (d.data().status === 'open') open++;
+      });
+      if (open >= MAX_LISTINGS) throw new Error(`동시에 ${MAX_LISTINGS}개까지만 올릴 수 있다`);
+      const ref = doc(collection(db, 'listings'));
+      try {
+        return await runTransaction(db, async (tx) => {
+          const p = await readProfile(tx, acc.uid);
+          const item = p.stash.find((it) => it.id === itemId);
+          if (item === undefined) throw new Error('창고에서 그 물건을 찾지 못했다 (새로고침 후 다시)');
+          const next: Profile = { ...p, stash: p.stash.filter((it) => it !== item) };
+          writeProfile(tx, acc.uid, next);
+          tx.set(ref, {
+            sellerUid: acc.uid,
+            sellerName: acc.name,
+            item: plainItem(item),
+            price,
+            status: 'open',
+            buyerUid: null,
+            buyerName: '',
+            collected: false,
+            createdAt: serverTimestamp(),
+          });
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async buyListing(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'listings', id);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error('없는 매물이다');
+          const l = toListing(id, snap.data());
+          const p = await readProfile(tx, acc.uid);
+          if (l.status !== 'open') throw new Error('이미 팔렸거나 내려간 매물이다');
+          if (l.sellerUid === acc.uid) throw new Error('내 매물은 살 수 없다 (내 물건 탭에서 취소)');
+          if (listingExpired(l)) throw new Error('등록 기한(3일)이 지난 매물이다');
+          if (p.gold < l.price) throw new Error('골드가 부족하다');
+          tx.update(ref, { status: 'sold', buyerUid: acc.uid, buyerName: acc.name, soldAt: serverTimestamp() });
+          const next: Profile = { ...p, gold: p.gold - l.price, stash: withIds(p.stash, [l.item]) };
+          writeProfile(tx, acc.uid, next);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async cancelListing(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'listings', id);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error('없는 매물이다');
+          const l = toListing(id, snap.data());
+          const p = await readProfile(tx, acc.uid);
+          if (l.sellerUid !== acc.uid) throw new Error('내 매물이 아니다');
+          if (l.status !== 'open') throw new Error('이미 팔렸다 (대금 받기)');
+          tx.update(ref, { status: 'cancelled' });
+          const next: Profile = { ...p, stash: withIds(p.stash, [l.item]) };
+          writeProfile(tx, acc.uid, next);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async collectSales() {
+      const acc = me();
+      await flush();
+      const mine = await getDocs(query(collection(db, 'listings'), where('sellerUid', '==', acc.uid)));
+      const todo: string[] = [];
+      mine.forEach((d) => {
+        const v = d.data();
+        if (v.status === 'sold' && v.collected !== true) todo.push(d.id);
+      });
+      if (todo.length === 0) return null;
+      let profile: Profile | null = null;
+      let gold = 0;
+      for (const id of todo) {
+        try {
+          const r = await runTransaction(db, async (tx) => {
+            const ref = doc(db, 'listings', id);
+            const snap = await tx.get(ref);
+            const l = toListing(id, snap.data() ?? {});
+            const p = await readProfile(tx, acc.uid);
+            if (l.status !== 'sold' || l.collected) return { p, net: 0 };
+            const net = l.price - Math.floor((l.price * AUCTION_FEE_PCT) / 100);
+            tx.update(ref, { collected: true });
+            const next: Profile = { ...p, gold: p.gold + net };
+            writeProfile(tx, acc.uid, next);
+            return { p: next, net };
+          });
+          profile = r.p;
+          gold += r.net;
+        } catch (e) {
+          return fail(e);
+        }
+      }
+      return profile === null ? null : { profile, gold, count: todo.length };
+    },
+
+    async deleteAccount() {
+      const acc = me();
+      const u = auth.currentUser;
+      if (u === null) throw new Error('먼저 Google로 로그인해 주세요');
+      // 지우기 전에 본인 확인 (최근에 로그인하지 않았으면 Firebase가 계정 삭제를 거절한다)
+      try {
+        await reauthenticateWithPopup(u, new GoogleAuthProvider());
+      } catch (e) {
+        const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') throw new Error('본인 확인을 취소했다');
+        fail(e);
+      }
+      // 지우는 동안 프로필을 다시 올리지 않게
+      synced = false;
+      pending = null;
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      try {
+        await social.wipe();
+        const mine = await getDocs(query(collection(db, 'listings'), where('sellerUid', '==', acc.uid)));
+        for (const d of mine.docs) if (d.data().status === 'open') await updateDoc(d.ref, { status: 'cancelled' });
+        await deleteDoc(doc(db, 'players', acc.uid));
+        await deleteDoc(userRef(acc.uid));
+        await deleteUser(u);
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async requestTrade(code) {
+      const acc = me();
+      const c = code.trim().toUpperCase();
+      if (c === acc.code) throw new Error('내 코드다');
+      const snap = await getDocs(query(collection(db, 'players'), where('code', '==', c), limit(1)));
+      if (snap.empty) throw new Error('그 코드의 플레이어가 없다');
+      const target = snap.docs[0];
+      const name = String(target.data().name ?? '?');
+      try {
+        await setDoc(doc(collection(db, 'trades')), {
+          a: acc.uid,
+          b: target.id,
+          aName: acc.name,
+          bName: name,
+          status: 'pending',
+          aItems: [],
+          bItems: [],
+          aGold: 0,
+          bGold: 0,
+          aEscrowed: false,
+          bEscrowed: false,
+          aLocked: false,
+          bLocked: false,
+          aClaimed: false,
+          bClaimed: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async respondTrade(id, accept) {
+      me();
+      try {
+        await updateDoc(doc(db, 'trades', id), { status: accept ? 'open' : 'cancelled' });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async setOffer(id, items, gold) {
+      const acc = me();
+      try {
+        await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const s = sideOf(t, acc.uid);
+          if (t.status !== 'open') throw new Error('지금은 제안을 바꿀 수 없다');
+          if (t[`${s}Escrowed`]) throw new Error('맡긴 물건을 먼저 내려 주세요');
+          // 내 제안이 바뀌면 상대는 다시 확정해야 한다
+          tx.update(ref, { [`${s}Items`]: items.map((it) => ({ ...plainItem(it), id: it.id })), [`${s}Gold`]: Math.max(0, Math.floor(gold)), [`${other(s)}Locked`]: false });
+        });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async lockOffer(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const p = await readProfile(tx, acc.uid);
+          const s = sideOf(t, acc.uid);
+          const o = other(s);
+          if (t.status !== 'open') throw new Error('지금은 확정할 수 없다');
+          let next = p;
+          const upd: Record<string, unknown> = { [`${s}Locked`]: true };
+          if (!t[`${s}Escrowed`]) {
+            // 제안한 물건과 골드를 창고에서 빼서 거래에 맡긴다
+            const offer = t[`${s}Items`];
+            const gold = t[`${s}Gold`];
+            if (p.gold < gold) throw new Error('골드가 부족하다');
+            let stash = p.stash;
+            for (const it of offer) {
+              const found = stash.find((x) => x.id === it.id);
+              if (found === undefined) throw new Error('제안한 물건이 창고에 없다 (다시 골라 주세요)');
+              stash = stash.filter((x) => x !== found);
+            }
+            next = { ...p, gold: p.gold - gold, stash };
+            writeProfile(tx, acc.uid, next);
+            upd[`${s}Escrowed`] = true;
+          }
+          if (t[`${o}Locked`]) upd.status = 'locked';
+          tx.update(ref, upd);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async unlockOffer(id, refund) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const p = await readProfile(tx, acc.uid);
+          const s = sideOf(t, acc.uid);
+          if (t.status !== 'open') throw new Error('이미 확정된 거래다');
+          const upd: Record<string, unknown> = { [`${s}Locked`]: false, [`${other(s)}Locked`]: false };
+          let next = p;
+          if (refund && t[`${s}Escrowed`]) {
+            next = { ...p, gold: p.gold + t[`${s}Gold`], stash: withIds(p.stash, t[`${s}Items`]) };
+            writeProfile(tx, acc.uid, next);
+            upd[`${s}Escrowed`] = false;
+          }
+          tx.update(ref, upd);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async cancelTrade(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const p = await readProfile(tx, acc.uid);
+          const s = sideOf(t, acc.uid);
+          if (t.status !== 'pending' && t.status !== 'open') throw new Error('이미 확정되어 취소할 수 없다');
+          const upd: Record<string, unknown> = { status: 'cancelled' };
+          let next: Profile | null = null;
+          if (t[`${s}Escrowed`]) {
+            next = { ...p, gold: p.gold + t[`${s}Gold`], stash: withIds(p.stash, t[`${s}Items`]) };
+            writeProfile(tx, acc.uid, next);
+            upd[`${s}Escrowed`] = false;
+          }
+          tx.update(ref, upd);
+          return next;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async settleTrade(id) {
+      const acc = me();
+      await flush();
+      try {
+        return await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'trades', id);
+          const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          const s = sideOf(t, acc.uid);
+          const o = other(s);
+          if (t.status === 'locked' && !t[`${s}Claimed`]) {
+            // 양쪽이 확정했다: 상대가 맡긴 물건과 골드를 내 창고로
+            const p = await readProfile(tx, acc.uid);
+            const next: Profile = { ...p, gold: p.gold + t[`${o}Gold`], stash: withIds(p.stash, t[`${o}Items`]) };
+            writeProfile(tx, acc.uid, next);
+            tx.update(ref, { [`${s}Claimed`]: true, ...(t[`${o}Claimed`] ? { status: 'done' } : {}) });
+            return next;
+          }
+          if (t.status === 'cancelled' && t[`${s}Escrowed`]) {
+            // 취소된 거래: 내가 맡긴 것을 돌려받는다
+            const p = await readProfile(tx, acc.uid);
+            const next: Profile = { ...p, gold: p.gold + t[`${s}Gold`], stash: withIds(p.stash, t[`${s}Items`]) };
+            writeProfile(tx, acc.uid, next);
+            tx.update(ref, { [`${s}Escrowed`]: false });
+            return next;
+          }
+          return null;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  };
+  return api;
+}
+
+
+===== FILE: src/online/p2p.ts (235줄) =====
+// 파티 플레이 연결: 방장 기기와 파티원 기기를 WebRTC 데이터 채널로 직접 잇는다 (서버 비용 없음).
+// 연결 정보(SDP)는 Firestore parties/{id}/rtc/{파티원 uid} 문서로 주고받는다.
+//   파티원: offer를 쓴다 → 방장: 같은 문서에 answer를 쓴다 → 채널이 열린다
+// ICE 후보는 다 모은 뒤 한 번에 보낸다 (문서 한 번 쓰기). TURN 서버가 없어 일부 통신사·회사망에서는 연결이 안 될 수 있다.
+import { collection, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
+import type { NetHandlers, NetLink } from './socialTypes';
+
+const ICE: RTCConfiguration = {
+  iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }],
+};
+/** 연결이 이 안에 안 열리면 다시 시도 */
+const RETRY_MS = 15000;
+/** 큰 메시지는 잘라 보낸다 (브라우저마다 한 번에 보낼 수 있는 크기가 다르다) */
+const CHUNK = 15000;
+
+/** ICE 후보를 다 모을 때까지 (최대 ms) */
+function gathered(pc: RTCPeerConnection, ms: number): Promise<void> {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((res) => {
+    const t = setTimeout(res, ms);
+    pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') {
+        clearTimeout(t);
+        res();
+      }
+    });
+  });
+}
+
+/** 데이터 채널 하나: JSON 주고받기 + 큰 메시지 자르기 */
+class Pipe {
+  private parts = new Map<string, string[]>();
+  constructor(
+    readonly dc: RTCDataChannel,
+    private onMsg: (m: unknown) => void,
+  ) {
+    dc.onmessage = (e) => this.recv(String(e.data));
+  }
+  get open(): boolean {
+    return this.dc.readyState === 'open';
+  }
+  send(m: unknown): void {
+    if (!this.open) return;
+    const s = JSON.stringify(m);
+    try {
+      if (s.length <= CHUNK) {
+        this.dc.send(s);
+        return;
+      }
+      const id = Math.random().toString(36).slice(2, 8);
+      const n = Math.ceil(s.length / CHUNK);
+      for (let i = 0; i < n; i++) this.dc.send(`#${id}:${i}:${n}:${s.slice(i * CHUNK, (i + 1) * CHUNK)}`);
+    } catch {
+      // 채널이 막 닫힌 경우: 닫힘 처리에서 정리된다
+    }
+  }
+  private recv(s: string): void {
+    if (s.startsWith('#')) {
+      const a = s.indexOf(':');
+      const b = s.indexOf(':', a + 1);
+      const c = s.indexOf(':', b + 1);
+      const id = s.slice(1, a);
+      const i = Number(s.slice(a + 1, b));
+      const n = Number(s.slice(b + 1, c));
+      const list = this.parts.get(id) ?? new Array<string>(n);
+      list[i] = s.slice(c + 1);
+      this.parts.set(id, list);
+      if (list.filter((x) => x !== undefined).length < n) return;
+      this.parts.delete(id);
+      s = list.join('');
+    }
+    try {
+      this.onMsg(JSON.parse(s));
+    } catch {
+      // 깨진 메시지는 버린다
+    }
+  }
+}
+
+function rand(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+/** 방장: 파티원들이 쓰는 offer를 받아 answer를 돌려준다 */
+export function hostLink(db: Firestore, partyId: string, isMember: (uid: string) => boolean, h: NetHandlers): NetLink {
+  const peers = new Map<string, { sid: string; pc: RTCPeerConnection; pipe: Pipe | null }>();
+  let closed = false;
+
+  function drop(uid: string, sid: string): void {
+    const p = peers.get(uid);
+    if (p === undefined || p.sid !== sid) return;
+    peers.delete(uid);
+    p.pc.close();
+    h.onClose(uid);
+  }
+
+  async function accept(uid: string, sid: string, offer: string): Promise<void> {
+    const old = peers.get(uid);
+    if (old !== undefined) {
+      if (old.sid === sid) return;
+      peers.delete(uid);
+      old.pc.close();
+      if (old.pipe !== null) h.onClose(uid);
+    }
+    const pc = new RTCPeerConnection(ICE);
+    const entry = { sid, pc, pipe: null as Pipe | null };
+    peers.set(uid, entry);
+    pc.ondatachannel = (e) => {
+      const pipe = new Pipe(e.channel, (m) => h.onMessage(uid, m));
+      entry.pipe = pipe;
+      e.channel.onopen = () => h.onOpen(uid);
+      e.channel.onclose = () => drop(uid, sid);
+      if (e.channel.readyState === 'open') h.onOpen(uid);
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') drop(uid, sid);
+    };
+    try {
+      await pc.setRemoteDescription({ type: 'offer', sdp: offer });
+      await pc.setLocalDescription(await pc.createAnswer());
+      await gathered(pc, 3000);
+      if (closed || peers.get(uid) !== entry) return;
+      await updateDoc(doc(db, 'parties', partyId, 'rtc', uid), { answer: pc.localDescription?.sdp ?? '' });
+    } catch {
+      drop(uid, sid);
+    }
+  }
+
+  const unsub = onSnapshot(
+    collection(db, 'parties', partyId, 'rtc'),
+    (snap) => {
+      for (const d of snap.docs) {
+        const x = d.data();
+        const sid = typeof x.sid === 'string' ? x.sid : '';
+        const offer = typeof x.offer === 'string' ? x.offer : '';
+        const answer = typeof x.answer === 'string' ? x.answer : '';
+        if (sid === '' || offer === '' || answer !== '' || !isMember(d.id)) continue;
+        if (peers.get(d.id)?.sid === sid) continue;
+        void accept(d.id, sid, offer);
+      }
+    },
+    () => undefined,
+  );
+
+  return {
+    isOpen: (uid) => peers.get(uid)?.pipe?.open === true,
+    send: (uid, m) => peers.get(uid)?.pipe?.send(m),
+    close() {
+      closed = true;
+      unsub();
+      for (const p of peers.values()) p.pc.close();
+      peers.clear();
+    },
+  };
+}
+
+/** 파티원: 방장에게 offer를 보내고 answer를 기다린다. 끊기면 다시 잇는다 */
+export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid: string, h: NetHandlers): NetLink {
+  const ref = doc(db, 'parties', partyId, 'rtc', myUid);
+  let closed = false;
+  let cur: { sid: string; pc: RTCPeerConnection; pipe: Pipe; opened: boolean; unsub: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  /** 연달아 실패한 횟수 (방장이 꺼져 있으면 점점 드물게 다시 시도: 서버 쓰기를 아낀다) */
+  let fails = 0;
+
+  function end(sid: string): void {
+    if (cur === null || cur.sid !== sid) return;
+    const c = cur;
+    cur = null;
+    c.unsub();
+    clearTimeout(c.timer);
+    c.pc.close();
+    if (c.opened) h.onClose(hostUid);
+    fails = c.opened ? 0 : fails + 1;
+    if (!closed) retry = setTimeout(() => void connect(), Math.min(60000, 3000 * 2 ** Math.min(fails, 5)));
+  }
+
+  async function connect(): Promise<void> {
+    retry = null;
+    if (closed) return;
+    const sid = rand();
+    const pc = new RTCPeerConnection(ICE);
+    const dc = pc.createDataChannel('game', { ordered: true });
+    const pipe = new Pipe(dc, (m) => h.onMessage(hostUid, m));
+    const c = { sid, pc, pipe, opened: false, unsub: () => undefined as void, timer: setTimeout(() => end(sid), RETRY_MS) };
+    cur = c;
+    dc.onopen = () => {
+      c.opened = true;
+      clearTimeout(c.timer);
+      h.onOpen(hostUid);
+    };
+    dc.onclose = () => end(sid);
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') end(sid);
+    };
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered(pc, 3000);
+      if (cur !== c) return;
+      await setDoc(ref, { sid, offer: pc.localDescription?.sdp ?? '', answer: '', at: serverTimestamp() });
+      c.unsub = onSnapshot(
+        ref,
+        (snap) => {
+          const x = snap.data();
+          if (x === undefined || x.sid !== sid || typeof x.answer !== 'string' || x.answer === '') return;
+          if (pc.signalingState !== 'have-local-offer') return;
+          void pc.setRemoteDescription({ type: 'answer', sdp: x.answer }).catch(() => end(sid));
+        },
+        () => undefined,
+      );
+    } catch {
+      end(sid);
+    }
+  }
+
+  void connect();
+  return {
+    isOpen: (uid) => uid === hostUid && cur?.pipe.open === true,
+    send: (uid, m) => {
+      if (uid === hostUid) cur?.pipe.send(m);
+    },
+    close() {
+      closed = true;
+      if (retry !== null) clearTimeout(retry);
+      if (cur !== null) {
+        const c = cur;
+        cur = null;
+        c.unsub();
+        clearTimeout(c.timer);
+        c.pc.close();
+      }
+    },
+  };
+}
+
+
+===== FILE: src/online/social.ts (575줄) =====
+// 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 결투 카드 · 신고.
+// 무료 요금제라 서버 함수 없이 클라이언트가 쓰고, 보안 규칙(firestore.rules)이 남의 것을 고치지 못하게 막는다.
+// 도배 제한: 채팅·귓속말은 players/{uid}.chatAt을 같은 묶음 쓰기로 갱신하고, 규칙이 2초 안에 다시 쓰는 것을 거절한다.
+//
+// 문서 구조
+//   players/{uid}          { name, code, updatedAt, seen(접속 신호), chatAt(마지막 채팅), duel(결투 카드), duelAt }
+//   friends/{uidA_uidB}    { a(신청한 사람), b, aName, bName, status(pending|accepted), at } — 문서 id는 두 uid를 정렬해서 잇는다
+//   chat/{id}              전체 채팅 { uid, name, text, at }
+//   users/{uid}/inbox/{id} 귓속말 { from, fromName, to, toName, text, at, out(내가 보낸 사본) }
+//   parties/{id}           { leader, members[], names{}, ready{}, invites[], at } — 최대 2명 (임시)
+//   parties/{id}/msgs/{id} 파티 채팅 { uid, name, text, at }
+//   reports/{id}           신고 { by, target, targetName, text, at } (쓰기만)
+import {
+  arrayRemove,
+  arrayUnion,
+  collection,
+  deleteField,
+  doc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type DocumentData,
+  type Firestore,
+  type QueryDocumentSnapshot,
+} from 'firebase/firestore';
+import type { DuelCard } from '../duel';
+import { cleanLoadout } from '../profile';
+import { PLAYABLE_CLASSES, type ClassId } from '../sim/data';
+import type { EquipSlot, Item } from '../sim/types';
+
+import { guestLink, hostLink } from './p2p';
+import { CHAT_MAX, ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type NetHandlers, type NetLink, type Party, type SocialState } from './socialTypes';
+
+export type { ChatChannel, ChatMsg, Friend, Party, SocialState };
+export { CHAT_MAX, ONLINE_MS, PARTY_MAX };
+
+const HEARTBEAT_MS = 90 * 1000;
+const CHAT_GAP_MS = 2000;
+
+export interface SocialApi {
+  /** 코드로 친구 요청 (상대가 먼저 보냈으면 바로 친구) */
+  addFriend(code: string): Promise<string>;
+  /** 채팅에서 이름을 눌러 친구 요청 */
+  addFriendUid(uid: string, name: string): Promise<string>;
+  respondFriend(id: string, accept: boolean): Promise<void>;
+  removeFriend(id: string): Promise<void>;
+  sendChat(ch: ChatChannel, text: string, to?: { uid: string; name: string }): Promise<void>;
+  report(target: { uid: string; name: string }, text: string): Promise<void>;
+  publishDuel(card: Omit<DuelCard, 'uid' | 'at' | 'name'>): Promise<void>;
+  fetchDuelists(): Promise<DuelCard[]>;
+  createParty(): Promise<void>;
+  inviteParty(uid: string): Promise<void>;
+  respondParty(id: string, accept: boolean): Promise<void>;
+  leaveParty(): Promise<void>;
+  setReady(on: boolean): Promise<void>;
+  kick(uid: string): Promise<void>;
+  /** 파티 플레이 연결: 방장은 파티원 전부와, 파티원은 방장과 (지금 파티 기준) */
+  link(h: NetHandlers): NetLink | null;
+}
+
+function millis(v: unknown): number {
+  if (typeof v === 'object' && v !== null && 'toMillis' in v && typeof (v as { toMillis: unknown }).toMillis === 'function') {
+    return (v as { toMillis(): number }).toMillis();
+  }
+  return 0;
+}
+
+/** 아직 서버에 안 올라간 내 글도 시각이 보이게 (예상 시각) */
+function dataOf(d: QueryDocumentSnapshot): DocumentData {
+  return d.data({ serverTimestamps: 'estimate' });
+}
+
+function str(v: unknown, max: number, fallback = ''): string {
+  return typeof v === 'string' ? v.slice(0, max) : fallback;
+}
+
+function toParty(id: string, d: DocumentData): Party {
+  const arr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const rec = <T>(v: unknown, ok: (x: unknown) => x is T): Record<string, T> => {
+    const out: Record<string, T> = {};
+    if (typeof v === 'object' && v !== null) for (const [k, x] of Object.entries(v)) if (ok(x)) out[k] = x;
+    return out;
+  };
+  return {
+    id,
+    leader: str(d.leader, 64),
+    members: arr(d.members),
+    names: rec(d.names, (x): x is string => typeof x === 'string'),
+    ready: rec(d.ready, (x): x is boolean => typeof x === 'boolean'),
+    invites: arr(d.invites),
+    at: millis(d.at),
+  };
+}
+
+function pairId(a: string, b: string): string {
+  return a < b ? `${a}_${b}` : `${b}_${a}`;
+}
+
+export interface SocialHandle {
+  api: SocialApi;
+  start(uid: string, name: string, code: string): void;
+  stop(): void;
+  /** 회원 탈퇴: 친구 관계·파티·받은 편지함을 지운다 */
+  wipe(): Promise<void>;
+}
+
+export function createSocial(db: Firestore, onChange: (s: SocialState) => void, onError: (msg: string) => void, fail: (e: unknown) => never): SocialHandle {
+  let me: { uid: string; name: string; code: string } | null = null;
+  let unsub: (() => void)[] = [];
+  let partyUnsub: (() => void) | null = null;
+  const presence = new Map<string, () => void>();
+  const seen = new Map<string, { name: string; code: string; seen: number }>();
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let lastSent = 0;
+
+  const st: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [] };
+  const friendsA = new Map<string, DocumentData>();
+  const friendsB = new Map<string, DocumentData>();
+
+  const emit = (): void => onChange({ ...st });
+  const onErr = (e: Error): void => onError(e.message);
+
+  function user(): { uid: string; name: string; code: string } {
+    if (me === null) throw new Error('먼저 Google로 로그인해 주세요');
+    return me;
+  }
+
+  /** 친구 목록을 다시 만들고, 친구의 접속 신호를 듣는다 */
+  function rebuildFriends(): void {
+    if (me === null) return;
+    const uid = me.uid;
+    const out: Friend[] = [];
+    for (const [id, d] of [...friendsA, ...friendsB]) {
+      const mine = d.a === uid;
+      const other = String(mine ? d.b : d.a);
+      const p = seen.get(other);
+      const seenAt = p?.seen ?? 0;
+      out.push({
+        id,
+        uid: other,
+        name: p?.name ?? str(mine ? d.bName : d.aName, 24, '?'),
+        code: p?.code ?? '',
+        status: d.status === 'accepted' ? 'accepted' : 'pending',
+        incoming: !mine,
+        online: seenAt > 0 && Date.now() - seenAt < ONLINE_MS,
+        seenAt,
+      });
+    }
+    // 접속 신호는 친구가 된 사람만 듣는다
+    const want = new Set(out.filter((f) => f.status === 'accepted').map((f) => f.uid));
+    for (const [u, stop] of presence) {
+      if (!want.has(u)) {
+        stop();
+        presence.delete(u);
+      }
+    }
+    for (const u of want) {
+      if (presence.has(u)) continue;
+      presence.set(
+        u,
+        onSnapshot(
+          doc(db, 'players', u),
+          (snap) => {
+            const d = snap.data();
+            if (d === undefined) return;
+            seen.set(u, { name: str(d.name, 24, '?'), code: str(d.code, 6), seen: millis(d.seen) });
+            rebuildFriends();
+          },
+          onErr,
+        ),
+      );
+    }
+    out.sort((x, y) => Number(y.online) - Number(x.online) || y.seenAt - x.seenAt || x.name.localeCompare(y.name, 'ko'));
+    st.friends = out;
+    emit();
+  }
+
+  function listenParty(p: Party | null): void {
+    const prev = st.party?.id ?? null;
+    st.party = p;
+    if ((p?.id ?? null) === prev) {
+      emit();
+      return;
+    }
+    partyUnsub?.();
+    partyUnsub = null;
+    st.partyChat = [];
+    if (p !== null) {
+      partyUnsub = onSnapshot(
+        query(collection(db, 'parties', p.id, 'msgs'), orderBy('at', 'desc'), limit(40)),
+        (snap) => {
+          st.partyChat = snap.docs
+            .map((d) => {
+              const x = dataOf(d);
+              return { id: d.id, ch: 'party' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at) };
+            })
+            .reverse();
+          emit();
+        },
+        onErr,
+      );
+    }
+    emit();
+  }
+
+  function start(uid: string, name: string, code: string): void {
+    stop();
+    me = { uid, name, code };
+    const ping = (): void => {
+      if (me === null || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
+      void updateDoc(doc(db, 'players', me.uid), { seen: serverTimestamp() }).catch(() => undefined);
+    };
+    ping();
+    heartbeat = setInterval(ping, HEARTBEAT_MS);
+    unsub.push(
+      onSnapshot(
+        query(collection(db, 'friends'), where('a', '==', uid)),
+        (snap) => {
+          friendsA.clear();
+          snap.forEach((d) => friendsA.set(d.id, d.data()));
+          rebuildFriends();
+        },
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'friends'), where('b', '==', uid)),
+        (snap) => {
+          friendsB.clear();
+          snap.forEach((d) => friendsB.set(d.id, d.data()));
+          rebuildFriends();
+        },
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'chat'), orderBy('at', 'desc'), limit(50)),
+        (snap) => {
+          st.all = snap.docs
+            .map((d) => {
+              const x = dataOf(d);
+              return { id: d.id, ch: 'all' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at) };
+            })
+            .reverse();
+          emit();
+        },
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'users', uid, 'inbox'), orderBy('at', 'desc'), limit(60)),
+        (snap) => {
+          st.dms = snap.docs
+            .map((d) => {
+              const x = dataOf(d);
+              const out = x.out === true;
+              return {
+                id: d.id,
+                ch: 'dm' as const,
+                uid: str(x.from, 64),
+                name: str(x.fromName, 24, '?'),
+                text: str(x.text, CHAT_MAX),
+                at: millis(x.at),
+                peerUid: out ? str(x.to, 64) : str(x.from, 64),
+                peerName: out ? str(x.toName, 24, '?') : str(x.fromName, 24, '?'),
+                out,
+              };
+            })
+            .reverse();
+          emit();
+        },
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'parties'), where('members', 'array-contains', uid)),
+        (snap) => listenParty(snap.empty ? null : toParty(snap.docs[0].id, snap.docs[0].data())),
+        onErr,
+      ),
+      onSnapshot(
+        query(collection(db, 'parties'), where('invites', 'array-contains', uid)),
+        (snap) => {
+          st.invites = snap.docs.map((d) => toParty(d.id, d.data()));
+          emit();
+        },
+        onErr,
+      ),
+    );
+  }
+
+  function stop(): void {
+    unsub.forEach((f) => f());
+    unsub = [];
+    partyUnsub?.();
+    partyUnsub = null;
+    for (const f of presence.values()) f();
+    presence.clear();
+    seen.clear();
+    friendsA.clear();
+    friendsB.clear();
+    if (heartbeat !== null) clearInterval(heartbeat);
+    heartbeat = null;
+    me = null;
+    st.friends = [];
+    st.all = [];
+    st.dms = [];
+    st.party = null;
+    st.partyChat = [];
+    st.invites = [];
+    emit();
+  }
+
+  async function findByCode(code: string): Promise<{ uid: string; name: string }> {
+    const c = code.trim().toUpperCase();
+    const snap = await getDocs(query(collection(db, 'players'), where('code', '==', c), limit(1)));
+    if (snap.empty) throw new Error('그 코드의 플레이어가 없다');
+    return { uid: snap.docs[0].id, name: str(snap.docs[0].data().name, 24, '?') };
+  }
+
+  const api: SocialApi = {
+    async addFriend(code) {
+      const u = user();
+      if (code.trim().toUpperCase() === u.code) throw new Error('내 코드다');
+      const target = await findByCode(code);
+      return api.addFriendUid(target.uid, target.name);
+    },
+
+    async addFriendUid(uid, name) {
+      const u = user();
+      if (uid === u.uid) throw new Error('나 자신이다');
+      const target = { uid, name };
+      const ref = doc(db, 'friends', pairId(u.uid, target.uid));
+      try {
+        return await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (snap.exists()) {
+            const d = snap.data();
+            if (d.status === 'accepted') return `${target.name}님과 이미 친구다`;
+            if (d.b === u.uid) {
+              tx.update(ref, { status: 'accepted', at: serverTimestamp() });
+              return `${target.name}님과 친구가 되었다`;
+            }
+            return `${target.name}님에게 이미 요청을 보냈다`;
+          }
+          tx.set(ref, { a: u.uid, b: target.uid, aName: u.name, bName: target.name, status: 'pending', at: serverTimestamp() });
+          return `${target.name}님에게 친구 요청을 보냈다`;
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async respondFriend(id, accept) {
+      user();
+      try {
+        const ref = doc(db, 'friends', id);
+        if (accept) await updateDoc(ref, { status: 'accepted', at: serverTimestamp() });
+        else await writeBatch(db).delete(ref).commit();
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async removeFriend(id) {
+      user();
+      try {
+        await writeBatch(db).delete(doc(db, 'friends', id)).commit();
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async sendChat(ch, text, to) {
+      const u = user();
+      const body = text.trim().slice(0, CHAT_MAX);
+      if (body === '') return;
+      if (Date.now() - lastSent < CHAT_GAP_MS) throw new Error('조금 천천히 보내 주세요 (2초에 한 번)');
+      const b = writeBatch(db);
+      b.update(doc(db, 'players', u.uid), { chatAt: serverTimestamp() });
+      if (ch === 'all') {
+        b.set(doc(collection(db, 'chat')), { uid: u.uid, name: u.name, text: body, at: serverTimestamp() });
+      } else if (ch === 'party') {
+        if (st.party === null) throw new Error('파티에 들어가 있지 않다');
+        b.set(doc(collection(db, 'parties', st.party.id, 'msgs')), { uid: u.uid, name: u.name, text: body, at: serverTimestamp() });
+      } else {
+        if (to === undefined) throw new Error('귓속말 상대를 고르세요');
+        if (to.uid === u.uid) throw new Error('나에게는 보낼 수 없다');
+        const msg = { from: u.uid, fromName: u.name, to: to.uid, toName: to.name, text: body, at: serverTimestamp() };
+        b.set(doc(collection(db, 'users', to.uid, 'inbox')), { ...msg, out: false });
+        b.set(doc(collection(db, 'users', u.uid, 'inbox')), { ...msg, out: true });
+      }
+      lastSent = Date.now();
+      try {
+        await b.commit();
+      } catch (e) {
+        const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+        if (code === 'permission-denied') throw new Error('보내지 못했다 (너무 빠르거나 규칙이 아직 게시되지 않았다)');
+        fail(e);
+      }
+    },
+
+    async report(target, text) {
+      const u = user();
+      try {
+        await setDoc(doc(collection(db, 'reports')), { by: u.uid, target: target.uid, targetName: target.name.slice(0, 24), text: text.slice(0, 200), at: serverTimestamp() });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async publishDuel(card) {
+      const u = user();
+      try {
+        await updateDoc(doc(db, 'players', u.uid), {
+          duel: { classId: card.classId, loadout: card.loadout, rating: card.rating, wins: card.wins, losses: card.losses },
+          duelAt: serverTimestamp(),
+        });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async fetchDuelists() {
+      const u = user();
+      try {
+        const snap = await getDocs(query(collection(db, 'players'), orderBy('duelAt', 'desc'), limit(40)));
+        const out: DuelCard[] = [];
+        snap.forEach((d) => {
+          if (d.id === u.uid) return;
+          const x = d.data();
+          const duel = x.duel as Record<string, unknown> | undefined;
+          if (typeof duel !== 'object' || duel === null) return;
+          const classId = PLAYABLE_CLASSES.includes(duel.classId as ClassId) ? (duel.classId as ClassId) : null;
+          if (classId === null) return;
+          const n = (v: unknown, f: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : f);
+          out.push({
+            uid: d.id,
+            name: str(x.name, 24, '?'),
+            classId,
+            loadout: cleanLoadout(duel.loadout) as Partial<Record<EquipSlot, Item>>,
+            rating: Math.min(5000, n(duel.rating, 1000)),
+            wins: n(duel.wins, 0),
+            losses: n(duel.losses, 0),
+            at: millis(x.duelAt),
+          });
+        });
+        return out;
+      } catch (e) {
+        return fail(e);
+      }
+    },
+
+    async createParty() {
+      const u = user();
+      if (st.party !== null) throw new Error('이미 파티에 있다');
+      try {
+        await setDoc(doc(collection(db, 'parties')), { leader: u.uid, members: [u.uid], names: { [u.uid]: u.name }, ready: { [u.uid]: false }, invites: [], at: serverTimestamp() });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async inviteParty(uid) {
+      const u = user();
+      const p = st.party;
+      // 파티가 없으면 초대한 사람이 방장인 파티를 새로 만든다
+      if (p === null) {
+        try {
+          const ref = doc(collection(db, 'parties'));
+          await setDoc(ref, { leader: u.uid, members: [u.uid], names: { [u.uid]: u.name }, ready: { [u.uid]: false }, invites: [], at: serverTimestamp() });
+          await updateDoc(ref, { invites: arrayUnion(uid) });
+        } catch (e) {
+          fail(e);
+        }
+        return;
+      }
+      if (p.leader !== u.uid) throw new Error('방장만 초대할 수 있다');
+      if (p.members.includes(uid)) throw new Error('이미 파티원이다');
+      if (p.members.length + p.invites.length >= PARTY_MAX) throw new Error(`파티는 최대 ${PARTY_MAX}명이다 (초대 중인 사람 포함)`);
+      try {
+        await updateDoc(doc(db, 'parties', p.id), { invites: arrayUnion(uid) });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async respondParty(id, accept) {
+      const u = user();
+      const ref = doc(db, 'parties', id);
+      try {
+        if (!accept) {
+          await updateDoc(ref, { invites: arrayRemove(u.uid) });
+          return;
+        }
+        if (st.party !== null && st.party.id !== id) await api.leaveParty();
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error('파티가 사라졌다');
+          const p = toParty(snap.id, snap.data());
+          if (p.members.length >= PARTY_MAX) throw new Error('파티가 가득 찼다');
+          tx.update(ref, { members: arrayUnion(u.uid), invites: arrayRemove(u.uid), [`names.${u.uid}`]: u.name, [`ready.${u.uid}`]: false });
+        });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async leaveParty() {
+      const u = user();
+      const p = st.party;
+      if (p === null) return;
+      const ref = doc(db, 'parties', p.id);
+      try {
+        if (p.leader === u.uid) await writeBatch(db).delete(ref).commit();
+        else await updateDoc(ref, { members: arrayRemove(u.uid), [`names.${u.uid}`]: deleteField(), [`ready.${u.uid}`]: deleteField() });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    async setReady(on) {
+      const u = user();
+      const p = st.party;
+      if (p === null) return;
+      try {
+        await updateDoc(doc(db, 'parties', p.id), { [`ready.${u.uid}`]: on });
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+    link(h) {
+      const u = user();
+      const p = st.party;
+      if (p === null || p.members.length < 2) return null;
+      if (p.leader === u.uid) return hostLink(db, p.id, (uid) => st.party?.members.includes(uid) === true && uid !== u.uid, h);
+      return guestLink(db, p.id, u.uid, p.leader, h);
+    },
+
+    async kick(uid) {
+      const u = user();
+      const p = st.party;
+      if (p === null || p.leader !== u.uid || uid === u.uid) return;
+      try {
+        await updateDoc(doc(db, 'parties', p.id), { members: arrayRemove(uid), [`names.${uid}`]: deleteField(), [`ready.${uid}`]: deleteField() });
+      } catch (e) {
+        fail(e);
+      }
+    },
+  };
+
+  async function wipe(): Promise<void> {
+    const u = user();
+    await api.leaveParty().catch(() => undefined);
+    const b = writeBatch(db);
+    let n = 0;
+    for (const f of st.friends) {
+      b.delete(doc(db, 'friends', f.id));
+      n++;
+    }
+    const inbox = await getDocs(query(collection(db, 'users', u.uid, 'inbox'), limit(400)));
+    inbox.forEach((d) => {
+      if (n < 450) b.delete(d.ref);
+      n++;
+    });
+    await b.commit();
+  }
+
+  return { api, start, stop, wipe };
+}
+
+
+===== FILE: src/online/socialTypes.ts (97줄) =====
+// 소셜 데이터 모양과 상수 (Firebase 없이 화면에서도 쓰도록 따로 둔다)
+
+/** 이 시간 안에 접속 신호가 있었으면 접속 중으로 본다 */
+export const ONLINE_MS = 3.5 * 60 * 1000;
+export const CHAT_MAX = 120;
+/** 파티 최대 인원 (초대 중인 사람 포함). 임시로 2명 */
+export const PARTY_MAX = 2;
+
+export interface Friend {
+  /** friends 문서 id */
+  id: string;
+  uid: string;
+  name: string;
+  code: string;
+  status: 'pending' | 'accepted';
+  /** 상대가 나에게 보낸 요청 */
+  incoming: boolean;
+  online: boolean;
+  /** 마지막 접속 신호 (ms, 모르면 0) */
+  seenAt: number;
+}
+
+export type ChatChannel = 'all' | 'party' | 'dm';
+
+export interface ChatMsg {
+  id: string;
+  ch: ChatChannel;
+  uid: string;
+  name: string;
+  text: string;
+  at: number;
+  /** 귓속말: 상대 */
+  peerUid?: string;
+  peerName?: string;
+  /** 귓속말: 내가 보낸 것 */
+  out?: boolean;
+}
+
+export interface Party {
+  id: string;
+  leader: string;
+  members: string[];
+  names: Record<string, string>;
+  ready: Record<string, boolean>;
+  invites: string[];
+  at: number;
+}
+
+export interface SocialState {
+  friends: Friend[];
+  all: ChatMsg[];
+  dms: ChatMsg[];
+  party: Party | null;
+  partyChat: ChatMsg[];
+  /** 나를 초대한 파티들 */
+  invites: Party[];
+}
+
+
+// ---- 파티 플레이 연결 (WebRTC, 방장 기기가 서버) ------------------------------------
+
+export interface NetHandlers {
+  onOpen(uid: string): void;
+  onMessage(uid: string, msg: unknown): void;
+  onClose(uid: string): void;
+}
+
+export interface NetLink {
+  /** 연결이 열려 있는 상대 */
+  isOpen(uid: string): boolean;
+  send(uid: string, msg: unknown): void;
+  close(): void;
+}
+
+// ---- 운영: 점검·공지 (Firebase 콘솔에서 쓴다) ------------------------------------------
+
+/** Firestore meta/status 문서 */
+export interface ServerStatus {
+  /** true면 점검 화면 (allow에 든 계정은 그대로 들어간다) */
+  maintenance: boolean;
+  title: string;
+  message: string;
+  /** 끝나는 예정 시각 글 (예: "오후 3시") */
+  until: string;
+  allow: string[];
+}
+
+/** Firestore notices 컬렉션 문서 하나 */
+export interface Notice {
+  id: string;
+  title: string;
+  body: string;
+  /** ms (모르면 0) */
+  at: number;
+  pinned: boolean;
+}
+
+
+===== FILE: src/patchNotes.ts (225줄) =====
+// 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
+// 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
+
+export interface PatchNote {
+  version: string;
+  date: string;
+  title: string;
+  items: string[];
+}
+
+export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.21',
+    date: '2026-12-13',
+    title: '몬스터 일러스트 완성',
+    items: [
+      '전투 화면 몬스터 19종을 모두 손그림 일러스트로 교체: 고블린 · 해골 궁수 · 구울 · 쥐 · 거미 · 오크 · 광신도 · 망령 · 슬라임 · 미믹 · 살덩이 골렘 · 네임드 4종 · 추격자 · 결투장 고스트',
+      '일러스트는 첫 전투 때 불러온다. 불러오는 동안에는 잠깐 픽셀 그림이 보일 수 있다',
+    ],
+  },
+  {
+    version: '0.20',
+    date: '2026-12-12',
+    title: '몬스터 일러스트 (시작)',
+    items: [
+      '전투 화면 몬스터를 손그림 일러스트로 바꾸기 시작: 해골 전사 · 해골 왕',
+      '아직 일러스트가 없는 몬스터는 지금처럼 픽셀 그림으로 나온다 (차례로 바꿀 예정)',
+    ],
+  },
+  {
+    version: '0.19',
+    date: '2026-12-12',
+    title: '몬스터 픽셀 아트와 직업별 얼굴',
+    items: [
+      '전투 화면 몬스터 19종(일반·미믹·보스·네임드·추격자·결투장 고스트)을 픽셀 아트로 교체 (후위는 실루엣, 맞으면 흰 번쩍임)',
+      '전사·바바리안·도적 직업별 얼굴 포트레이트 (체력 5단계 상처·찡그림 포함)',
+      '소셜 → 파티 탭의 예전 입장 안내 문구 정리',
+      '고침: 장비를 모두 낀 상태(배낭 포함)에서 결투 카드 등록이 실패하던 문제',
+      '로비 숫자 키 1~6이 홈 카드 순서(직업 · 창고 · 은신처 · 상인 · 거래 · 소셜)를 따른다',
+    ],
+  },
+  {
+    version: '0.18',
+    date: '2026-12-12',
+    title: '직업 스킬 확장, 스탯 설명, 은신처',
+    items: [
+      '직업마다 스킬 5개 (Lv 1·3·6·10·14에 열림). 직업·퍽·스킬 화면의 스킬 보기에서 2개를 골라 들고 간다 · 전투 버튼 직업 1 · 직업 2',
+      '스킬 목록과 전투 버튼에 계수(무기 피해 대비 %)와 지금 장비 기준 예상 피해를 보인다',
+      '직업 화면 위 스탯 칩을 누르면 그 스탯이 무엇을 얼마나 올리는지 보인다',
+      '은신처: 침상(체력·스테미너) · 약초밭(판마다 물약이 자람) · 지도 탁자(탈출구 힌트·지도 미리 보기) · 훈련장(훈련 스킬 경험치) — 골드와 재료로 Lv 3까지',
+      '훈련 스킬 6종 (지구력·근력·활력 단련·반사 신경·수색·응급 처치): 모든 직업 공통, 할수록 오르고 죽어도 유지',
+      '재료가 던전 상자·몬스터·보스·숨겨진 상자에서도 나온다',
+      '로비 홈: 파티 카드는 소셜·파티 카드로 합치고 그 자리에 은신처',
+    ],
+  },
+  {
+    version: '0.17',
+    date: '2026-12-12',
+    title: '광고 보상(테스트)과 일일 보상',
+    items: [
+      '로비 위 🎁 일일 보상: 광고를 보면 회복 물약 2개 · 재료 2개 · 다음 판 경험치 +50% (하루 3번)',
+      '판 결과 화면: 광고를 보면 이번 판 경험치를 한 번 더 받는다',
+      '상인: 광고를 보면 모든 상인이 새로 들여온다 (하루 3번)',
+      '재료 3종(철 조각·질긴 가죽·마력 가루): 다음 업데이트의 장비 제작·강화에 쓴다. 창고에 재료 분류 추가',
+      '지금은 실제 광고 대신 5초짜리 테스트 화면이 나온다',
+    ],
+  },
+  {
+    version: '0.16',
+    date: '2026-12-12',
+    title: '퍽이 특수 효과로',
+    items: [
+      '퍽 30개를 모두 특수 효과로 바꿨다: 단순 수치 증가 대신 조건이 맞으면 발동하거나 규칙을 바꾼다 (수치는 장비 옵션이 맡는다)',
+      '전사: 철벽 응수 · 전투 함성 · 방패 반사 · 두 번째 숨결 · 굳건함 · 연속 응수 · 처형 · 도끼 회수 · 수호의 맹세 · 전장의 지배자',
+      '바바리안: 피의 갈증 · 광전사 · 찢어발기기 · 피의 대가 · 야만의 포효 · 도전자 · 분쇄 · 피의 광란 · 고통 무시 · 불사',
+      '도적: 선수 필승 · 그림자 회피 · 급소 찌르기 · 도둑의 눈 · 소매치기 · 연막탄 · 자물쇠 따기 · 그림자 걸음 · 독의 대가 · 암살',
+      '퍽이 발동하면 전투 화면에 이름이 크게 뜬다. 결투장에서도 낀 퍽이 적용된다',
+      '예전 수치형 퍽을 끼고 있었다면 직업·퍽 화면에서 다시 골라 주세요',
+    ],
+  },
+  {
+    version: '0.15',
+    date: '2026-12-12',
+    title: '아이템 확장, 등급별 랜덤 옵션, 디버프',
+    items: [
+      '새 무기 6종: 브로드소드·팔시온·카이트 실드(전사) · 양손검(전사·바바리안) · 레이피어·스틸레토(도적)',
+      '새 방어구 19종(부위마다 천·가죽·판금), 반지·목걸이 5종, 보물(잡템) 13종 추가',
+      '장착 장비에만 등급별 랜덤 옵션: 커먼 1 · 언커먼 1~2 · 레어 2~3 · 유니크 3~4(+유니크 전용) · 네임드 4~5(+고정 옵션)',
+      '새 옵션: 모든 스탯 · 피해량 증가 · 받는 피해 감소 · 행동 속도 · 체간 피해 · 그로기 치명타 · 회피 · 거는 디버프 지속 증가 · 받는 디버프 지속 감소 · 탈출 충전 단축 · 물약 회복량 (무기·방어구·장신구마다 붙는 옵션이 다르다)',
+      '디버프: 출혈·독(1초마다 피해) · 둔화(게이지 -30%) · 약화(피해 -25%). 몬스터 스킬을 Miss하면 걸리고 Good은 절반, Perfect면 안 걸린다',
+      '내 무기와 스킬도 디버프를 건다 (단검·스틸레토 독, 베기·도끼 출혈, 방패·망치 둔화, 분쇄 강타 약화)',
+      '의지가 높을수록 내 디버프는 길게, 받는 디버프는 짧게. 회복 물약은 출혈과 독을 멎게 한다',
+    ],
+  },
+  {
+    version: '0.14',
+    date: '2026-12-12',
+    title: '새 직업 바바리안·도적, 레벨과 퍽, 던전 콘텐츠',
+    items: [
+      '새 직업 바바리안(체력·양손 전투도끼·야만의 일격·판금 가능)과 도적(회피 15%·단검·그림자 찌르기·투척 표창)',
+      '직업마다 레벨(최고 20)과 퍽 10개. 퍽과 퍽 칸(최대 4칸)은 레벨이 오르면 열린다. 직업·퍽 화면에서 눌러서 끼우고 뺀다',
+      '경험치: 처치한 만큼 쌓이고, 탈출하면 +20%, 사망하면 절반만 받는다',
+      '던전 난이도 일반·나이트메어 (로비 홈 입장 버튼 위). 몬스터 등급은 일반·엘리트·나이트메어: 일반 던전은 엘리트까지, 나이트메어 던전은 가끔 나이트메어 등급까지 섞여 나온다',
+      '새 몬스터 7종(거대 쥐·동굴 거미·해골 전사·오크 도끼병·광신도·망령·산성 점액), 보스방(해골 왕·살덩이 골렘)',
+      '네임드 4종: 어느 난이도에서든 낮은 확률로 나오고, 처치하면 고유 이름의 네임드 유니크를 확정으로 떨어뜨린다',
+      '이벤트: ◆ 자리를 밟으면 스탯 조건이 붙은 선택지가 뜬다 (피의 제단·이상한 샘·봉인 문자·갇힌 모험가 등 8종)',
+      '보물상자는 낮은 확률로 미믹. 도적 퍽 "도둑의 눈"이면 알아볼 수 있다',
+      '처음부터 방에 있던 몬스터를 모두 쓰러뜨리면 숨겨진 보물상자가 나타난다 (지도에 ★)',
+      '잠긴 방: 녹슨 열쇠로 연다. 엘리트 수비대와 좋은 상자가 있다. 열쇠는 엘리트·네임드·보스·상자에서 드물게',
+    ],
+  },
+  {
+    version: '0.13',
+    date: '2026-12-12',
+    title: '공지·패치노트, 관전, 부활 규칙, 고정 탈출구',
+    items: [
+      '로비 위 확성기 버튼: 공지와 처음부터 지금까지의 패치노트를 한 창에서 본다. 새 공지·새 패치가 있으면 빨간 점',
+      '업데이트 알림: 새 버전으로 처음 켜면 바뀐 점을 띄우고, 하는 도중에 새 버전이 올라오면 새로고침을 안내한다',
+      '점검 화면: 점검 중에는 로비 대신 점검 안내가 뜬다 (하던 판은 끝까지 할 수 있다)',
+      '로비 홈에서 바로 채팅 (전체·파티), 오른쪽 아래에 최신 공지',
+      '경매장 등록은 최대 3일. 기한이 지나면 살 수 없고 판매자 창고로 돌아온다',
+      '부활: 살리는 사람은 지금 체력의 절반을 쓴다(최소 1 남음). 살아난 사람은 이 던전에서 최대 체력이 20%씩 줄어든다(최저 60%)',
+      '관전: 내 판이 끝나도 파티원이 남아 있으면 관전하며 기다릴 수 있다. 방장이 나가려 하면 미궁이 닫힌다는 경고창',
+      '사망 직후 누르던 키로 바로 나가지 않게 막았다. 판 도중에 창을 닫으려 하면 한 번 더 묻는다',
+      '스테미너 회복을 약 20% 늦췄다',
+      '고정 탈출구 0~2개: 판 시작부터 숨은 자리에 봉인돼 있다가 2페이즈부터 끝까지 열린다 (지도에는 직접 본 것만)',
+      '파티 판은 탈출구가 열릴 때마다 1~2개 더',
+      '파티는 임시로 최대 2명',
+    ],
+  },
+  {
+    version: '0.12',
+    date: '2026-12-12',
+    title: '파티 플레이, 로비 홈, 옵션',
+    items: [
+      '파티 플레이: 친구를 초대한 사람이 방장. 방장 기기가 판을 돌리고 파티원과 직접 연결한다',
+      '전투는 각자 1:1. 쓰러지면 90초 동안 해골로 남고 파티원이 옆에서 5초 가만히 있으면 살아난다',
+      '로비 홈: 가운데 영웅과 큰 입장 버튼, 양옆 메뉴 카드',
+      '옵션: 진동 끄기, 입력 지연, 직업 초기화, 모든 기록 초기화, 회원 탈퇴',
+      '잡몹은 머리 옆 막대만, 보스만 위쪽 큰 체력바',
+      'PC 마우스 드래그(범위 공격 대응) 인식 개선',
+      '탐험 상태 줄과 달리기·숨참 그림',
+    ],
+  },
+  {
+    version: '0.11',
+    date: '2026-12-12',
+    title: '가방 장비 칸, 페이즈 단축',
+    items: [
+      '장비에 가방 칸: 모험가 배낭 등급별 40·45·50·60칸 (능력치 없음)',
+      '페이즈 4분 30초·4분·3분 15초·2분 30초, 첫 탈출구 5분 42초',
+      '상대 머리 옆 체력·행동 막대와 "곧 행동!", 조우 알림',
+      '긋는 경로에 베기 잔상, 스왑으로 막으면 방패 연출',
+    ],
+  },
+  {
+    version: '0.10',
+    date: '2026-12-12',
+    title: '다크 판타지 UI, 소셜',
+    items: [
+      '다크 판타지 화면과 누름 피드백(빛·물결·흔들림·알림·진동)',
+      '창고 종류별 보기, 자동 정렬 유지, 가방 정리',
+      '소셜: 친구, 채팅(전체·파티·귓속말), 결투장(고스트·점수), 파티 대기실',
+    ],
+  },
+  {
+    version: '0.9',
+    date: '2026-12-12',
+    title: 'Google 로그인, 경매장·1:1 거래',
+    items: [
+      'Google 로그인과 서버 저장',
+      '경매장(즉시 구매가, 수수료 10%)과 1:1 거래',
+      '둠 스타일 얼굴 포트레이트, 전체화면 버튼',
+    ],
+  },
+  {
+    version: '0.8',
+    date: '2026-12-12',
+    title: '전투 직접 행동, 상인',
+    items: [
+      '전투 행동을 직접 고른다(기본 공격·직업 스킬·무기 스킬·이동)와 타격 연출',
+      '달리기와 스테미너, 후퇴 후 재정비',
+      '4페이즈와 큰 던전, 상인 3명·우호도·의뢰',
+    ],
+  },
+  {
+    version: '0.7',
+    date: '2026-12-12',
+    title: '모바일 가로 화면',
+    items: ['휴대폰 가로 화면 조작: 방향 패드, 엄지 버튼, 2패널 인벤토리'],
+  },
+  {
+    version: '0.6',
+    date: '2026-12-12',
+    title: '소모품 아이템',
+    items: ['물약·손도끼가 가방 칸을 차지하는 아이템이 됐다 (3개씩 겹침)'],
+  },
+  {
+    version: '0.5',
+    date: '2026-12-12',
+    title: '끌어다 놓기, 로비',
+    items: ['아이템 끌어다 놓기와 자동 회전', '로비: 직업·창고·장비·상점'],
+  },
+  {
+    version: '0.4',
+    date: '2026-12-12',
+    title: '루팅과 인벤토리',
+    items: ['상자·시체 루팅 창, 칸 인벤토리, 안전 주머니, 창고'],
+  },
+  {
+    version: '0.3',
+    date: '2026-12-11',
+    title: '페이즈와 탈출구',
+    items: ['페이즈마다 무너지는 던전, 랜덤 탈출구, 지도, 장비 드랍'],
+  },
+  {
+    version: '0.1',
+    date: '2026-12-11',
+    title: '첫 프로토타입',
+    items: ['던전 탐험과 행동 게이지 전투'],
+  },
+];
+
+export const VERSION = PATCH_NOTES[0].version;
+
+
+===== FILE: src/profile.ts (355줄) =====
+// 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
+// 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
+// 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
+import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
+import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
+import { EQUIP_SLOTS } from './sim/inventory';
+import { compactStacks, ITEM_BASES, RARITIES } from './sim/items';
+import { levelOf, runXpReward, validPerks } from './sim/perks';
+import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, trainingPct, type HideoutState } from './hideout';
+import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, type SkillId } from './sim/data';
+import { TRAIN_KEYS } from './sim/camp';
+import type { TrainKey } from './sim/types';
+import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
+
+export interface Profile {
+  version: 3;
+  stash: Item[];
+  pocket: Item[];
+  loadouts: Partial<Record<ClassId, Partial<Record<EquipSlot, Item>>>>;
+  gold: number;
+  lastClass: ClassId;
+  runs: number;
+  escapes: number;
+  /** 상인별 우호도·의뢰 진행·입고 */
+  merchants: MerchantsState;
+  /** 결투장 점수와 전적 (보상 없음, 명예용) */
+  duel: DuelRecord;
+  /** 직업별 경험치와 낀 퍽 */
+  progress: Partial<Record<ClassId, ClassProgress>>;
+  /** 오늘 본 광고 횟수 (날짜가 바뀌면 0부터) */
+  ads: AdCounts;
+  /** 다음 판 경험치 +50%가 남은 횟수 (일일 보상, 최대 3) */
+  xpBoost: number;
+  /** 은신처 시설 레벨과 약초밭 */
+  hideout: HideoutState;
+  /** 훈련 스킬 누적 경험치 (모든 직업 공통) */
+  trainXp: Partial<Record<TrainKey, number>>;
+}
+
+export interface AdCounts {
+  /** 기기 날짜 YYYY-MM-DD */
+  day: string;
+  daily: number;
+  restock: number;
+}
+
+/** 일일 보상 경험치 보너스 (다음 판 +%) */
+export const XP_BOOST_PCT = 50;
+export const XP_BOOST_MAX = 3;
+
+export interface ClassProgress {
+  /** 누적 경험치 (레벨은 여기서 계산) */
+  xp: number;
+  /** 낀 퍽 (열린 칸 수만큼) */
+  perks: string[];
+  /** 들고 가는 직업 스킬 (최대 2개) */
+  skills?: SkillId[];
+}
+
+export interface DuelRecord {
+  rating: number;
+  wins: number;
+  losses: number;
+}
+
+const KEY = 'dungeonturn.profile.v1';
+/** 읽을 수 없는 저장본은 지우지 않고 여기로 옮겨 둔다 */
+const BACKUP_KEY = 'dungeonturn.profile.backup';
+
+export function emptyProfile(): Profile {
+  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {} };
+}
+
+// ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null;
+}
+
+function cleanOption(v: unknown): ItemOption | null {
+  if (!isObj(v) || typeof v.key !== 'string' || typeof v.value !== 'number') return null;
+  return { key: v.key as ItemOption['key'], value: Math.floor(v.value) };
+}
+
+/** 저장된 아이템을 검사한다. 모르는 아이템은 버리고, 소모품 개수는 1~최대로 맞춘다 */
+function cleanItem(v: unknown): Item | null {
+  if (!isObj(v) || typeof v.baseId !== 'string' || !(v.baseId in ITEM_BASES)) return null;
+  const base = ITEM_BASES[v.baseId];
+  const rarity = RARITIES.includes(v.rarity as Item['rarity']) ? (v.rarity as Item['rarity']) : 'common';
+  const it: Item = {
+    id: typeof v.id === 'number' ? v.id : 0,
+    baseId: v.baseId,
+    rarity: base.stack > 1 ? 'common' : rarity,
+    options: Array.isArray(v.options) ? v.options.map(cleanOption).filter((o): o is ItemOption => o !== null) : [],
+    unique: cleanOption(v.unique),
+  };
+  if (typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1) it.name = v.name.slice(0, 40);
+  if (base.stack > 1) it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
+  return it;
+}
+
+/** 다른 사람이 올린 장비(결투 카드)를 검사한다: 모르는 아이템·칸은 버린다 */
+export function cleanLoadout(v: unknown): Partial<Record<EquipSlot, Item>> {
+  const out: Partial<Record<EquipSlot, Item>> = {};
+  if (!isObj(v)) return out;
+  for (const slot of EQUIP_SLOTS) {
+    const it = cleanItem(v[slot]);
+    if (it !== null && ITEM_BASES[it.baseId].stack <= 1) out[slot] = it;
+  }
+  return out;
+}
+
+function cleanList(v: unknown): Item[] {
+  return Array.isArray(v) ? v.map(cleanItem).filter((it): it is Item => it !== null) : [];
+}
+
+function num(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : fallback;
+}
+
+/** 소모품 n개를 최대 개수씩 나눈 아이템들 (id는 판에 들어갈 때 새로 붙는다) */
+function supplyItems(baseId: string, n: number): Item[] {
+  const out: Item[] = [];
+  const stack = ITEM_BASES[baseId].stack;
+  for (let left = Math.min(n, 99); left > 0; left -= stack) out.push({ id: 0, baseId, rarity: 'common', options: [], unique: null, count: Math.min(stack, left) });
+  return out;
+}
+
+/** v1~v3 저장본을 v3로 맞춘다. v1의 "사 둔 소모품" 카운터는 창고 아이템으로, 상인 정보가 없으면 처음 상태로 */
+function migrate(raw: unknown): Profile | null {
+  if (!isObj(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3)) return null;
+  const p = emptyProfile();
+  p.stash = cleanList(raw.stash);
+  p.pocket = cleanList(raw.pocket);
+  if (isObj(raw.loadouts)) {
+    for (const cls of CLASS_IDS) {
+      const lo = raw.loadouts[cls];
+      if (!isObj(lo)) continue;
+      const out: Partial<Record<EquipSlot, Item>> = {};
+      for (const slot of EQUIP_SLOTS) {
+        const it = cleanItem(lo[slot]);
+        if (it !== null) out[slot] = it;
+      }
+      p.loadouts[cls] = out;
+    }
+  }
+  p.gold = num(raw.gold, p.gold);
+  // 임시로 뺀 직업(레인저)으로 마지막에 놀았으면 전사로
+  p.lastClass = PLAYABLE_CLASSES.includes(raw.lastClass as ClassId) ? (raw.lastClass as ClassId) : p.lastClass;
+  p.runs = num(raw.runs, 0);
+  p.escapes = num(raw.escapes, 0);
+  if (raw.version === 1 && isObj(raw.supplies)) {
+    p.stash.push(...supplyItems('potion', num(raw.supplies.potion, 0)), ...supplyItems('axe', num(raw.supplies.axe, 0)));
+  }
+  p.stash = compactStacks(p.stash);
+  p.merchants = cleanMerchants(raw.merchants, cleanItem);
+  if (isObj(raw.duel)) p.duel = { rating: Math.min(5000, num(raw.duel.rating, 1000)), wins: num(raw.duel.wins, 0), losses: num(raw.duel.losses, 0) };
+  if (isObj(raw.ads) && typeof raw.ads.day === 'string') p.ads = { day: raw.ads.day.slice(0, 10), daily: Math.min(99, num(raw.ads.daily, 0)), restock: Math.min(99, num(raw.ads.restock, 0)) };
+  p.xpBoost = Math.min(XP_BOOST_MAX, num(raw.xpBoost, 0));
+  if (isObj(raw.hideout)) {
+    const lv = (v: unknown): number => Math.min(FACILITY_MAX, num(v, 0));
+    p.hideout = { bed: lv(raw.hideout.bed), herb: lv(raw.hideout.herb), mapTable: lv(raw.hideout.mapTable), training: lv(raw.hideout.training), herbHalves: Math.min(16, num(raw.hideout.herbHalves, 0)) };
+  }
+  if (isObj(raw.trainXp)) for (const k of TRAIN_KEYS) p.trainXp[k] = Math.min(1_000_000, num(raw.trainXp[k], 0));
+  if (isObj(raw.progress)) {
+    for (const cls of CLASS_IDS) {
+      const pr = raw.progress[cls];
+      if (!isObj(pr)) continue;
+      const xp = Math.min(10_000_000, num(pr.xp, 0));
+      const level = levelOf(xp).level;
+      p.progress[cls] = { xp, perks: validPerks(cls, level, Array.isArray(pr.perks) ? pr.perks : []), skills: validSkills(cls, level, Array.isArray(pr.skills) ? pr.skills : []) };
+    }
+  }
+  return p;
+}
+
+// ---- 직업 레벨 · 퍽 ------------------------------------------------------------
+
+export function classXp(p: Profile, cls: ClassId): number {
+  return p.progress[cls]?.xp ?? 0;
+}
+
+export function classLevel(p: Profile, cls: ClassId): number {
+  return levelOf(classXp(p, cls)).level;
+}
+
+/** 낀 퍽 (레벨·칸 수에 맞게 거른 것) */
+export function classPerks(p: Profile, cls: ClassId): string[] {
+  return validPerks(cls, classLevel(p, cls), p.progress[cls]?.perks ?? []);
+}
+
+export function withPerks(p: Profile, cls: ClassId, perks: readonly string[]): Profile {
+  const cur = p.progress[cls] ?? { xp: 0, perks: [] };
+  return { ...p, progress: { ...p.progress, [cls]: { ...cur, perks: validPerks(cls, levelOf(cur.xp).level, perks) } } };
+}
+
+/** 열린 직업 스킬만, 최대 2개 (없으면 첫 스킬) */
+export function validSkills(cls: ClassId, level: number, ids: readonly unknown[]): SkillId[] {
+  const pool = CLASS_SKILLS[cls];
+  const out: SkillId[] = [];
+  for (const id of ids) {
+    if (typeof id !== 'string' || out.includes(id as SkillId)) continue;
+    const i = pool.indexOf(id as SkillId);
+    if (i < 0 || (CLASS_SKILL_LEVELS[i] ?? 99) > level) continue;
+    if (out.length >= 2) break;
+    out.push(id as SkillId);
+  }
+  if (out.length === 0) out.push(CLASSES[cls].classSkill);
+  return out;
+}
+
+export function classSkillsOf(p: Profile, cls: ClassId): SkillId[] {
+  return validSkills(cls, classLevel(p, cls), p.progress[cls]?.skills ?? []);
+}
+
+export function withSkills(p: Profile, cls: ClassId, ids: readonly SkillId[]): Profile {
+  const cur = p.progress[cls] ?? { xp: 0, perks: [] };
+  return { ...p, progress: { ...p.progress, [cls]: { ...cur, skills: validSkills(cls, levelOf(cur.xp).level, ids) } } };
+}
+
+export function withXp(p: Profile, cls: ClassId, gained: number): Profile {
+  const cur = p.progress[cls] ?? { xp: 0, perks: [] };
+  return { ...p, progress: { ...p.progress, [cls]: { ...cur, xp: cur.xp + Math.max(0, Math.floor(gained)) } } };
+}
+
+/** 판이 끝났을 때 받을 경험치 (탈출 +20%, 사망 절반) + 일일 보상 보너스(+50%, 남아 있으면 1회 씀) */
+export function runXpGain(p: Profile, state: GameState): { gained: number; boosted: boolean } {
+  const base = runXpReward(state.hero.runXp ?? 0, state.phase === 'escaped');
+  if (base <= 0 || p.xpBoost <= 0) return { gained: base, boosted: false };
+  return { gained: base + Math.floor((base * XP_BOOST_PCT) / 100), boosted: true };
+}
+
+// ---- 광고 보상 ----------------------------------------------------------------
+
+/** 오늘 본 횟수 (날짜가 바뀌었으면 0) */
+export function adsToday(p: Profile, today: string): AdCounts {
+  return p.ads.day === today ? p.ads : { day: today, daily: 0, restock: 0 };
+}
+
+export function withAdUse(p: Profile, today: string, kind: 'daily' | 'restock'): Profile {
+  const cur = adsToday(p, today);
+  return { ...p, ads: { ...cur, [kind]: cur[kind] + 1 } };
+}
+
+export function loadProfile(): Profile {
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(KEY);
+  } catch {
+    return emptyProfile(); // 저장소를 못 쓰는 환경이면 빈 프로필로 진행
+  }
+  if (raw === null) return emptyProfile();
+  let p: Profile | null = null;
+  try {
+    p = migrate(JSON.parse(raw));
+  } catch {
+    p = null;
+  }
+  if (p !== null) return p;
+  // 읽을 수 없는 저장본: 백업해 두고 새로 시작한다
+  try {
+    window.localStorage.setItem(BACKUP_KEY, raw);
+  } catch {
+    // 백업 실패는 무시
+  }
+  return emptyProfile();
+}
+
+/** 저장될 때마다 불린다 (로그인했으면 서버에도 올린다) */
+let onSaved: ((p: Profile) => void) | null = null;
+
+export function setProfileSaveHook(fn: ((p: Profile) => void) | null): void {
+  onSaved = fn;
+}
+
+export function saveProfile(p: Profile): void {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(p));
+  } catch {
+    // 저장 실패는 무시 (다음 판에 반영되지 않을 뿐)
+  }
+  onSaved?.(p);
+}
+
+/** 서버에 있던 저장본을 검사·변환한다 (모양이 어긋나면 null) */
+export function profileFromData(raw: unknown): Profile | null {
+  return migrate(raw);
+}
+
+// ---- 판 앞뒤 ----------------------------------------------------------------
+
+function equipmentOf(state: GameState): Partial<Record<EquipSlot, Item>> {
+  const out: Partial<Record<EquipSlot, Item>> = {};
+  for (const s of EQUIP_SLOTS) {
+    const it = state.equipment[s];
+    if (it !== null) out[s] = it;
+  }
+  return out;
+}
+
+/** 로비에서 바꾼 것을 바로 저장한다. 가방에 꺼내 둔 것(소모품 포함)은 로비를 떠나면 창고로 돌아간다 */
+export function lobbySnapshot(p: Profile, state: GameState): Profile {
+  const stash = state.containers.find((c) => c.kind === 'stash');
+  return {
+    ...p,
+    stash: compactStacks([...(stash?.items ?? []), ...state.bag.map((e) => e.item)]),
+    pocket: state.pocket.map((e) => e.item),
+    loadouts: { ...p.loadouts, [state.hero.classId]: equipmentOf(state) },
+    lastClass: state.hero.classId,
+  };
+}
+
+/**
+ * 입장 순간: 착용 장비와 가방(소모품 포함)은 위험에 노출된다. 도중에 창을 닫으면 사망과 같다.
+ * 창고에 남긴 것과 안전 주머니만 저장해 둔다.
+ */
+export function onEnter(p: Profile, state: GameState): Profile {
+  const loadouts = { ...p.loadouts };
+  delete loadouts[state.hero.classId];
+  return {
+    ...p,
+    stash: compactStacks(state.stashLeft),
+    pocket: state.pocket.map((e) => e.item),
+    loadouts,
+    lastClass: state.hero.classId,
+    runs: p.runs + 1,
+  };
+}
+
+/**
+ * 판이 끝났을 때: 탈출하면 장비 유지 + 가방(남은 소모품 포함)은 창고로 + 처치 수가 상인 의뢰에 반영된다.
+ * 사망하면 안전 주머니만 남는다. 어느 쪽이든 상인들은 새로 들여놓고, 직업 경험치가 쌓인다 (사망은 절반).
+ */
+export function onEnd(p0: Profile, state: GameState): Profile {
+  const xp = runXpGain(p0, state);
+  // 직업 경험치 · 훈련 스킬 경험치(훈련장 보너스, 죽어도 모두) · 약초밭 자람
+  const p = {
+    ...withXp(p0, state.hero.classId, xp.gained),
+    xpBoost: xp.boosted ? p0.xpBoost - 1 : p0.xpBoost,
+    trainXp: addTrainXpTo(p0.trainXp, state.hero.trainXp ?? {}, trainingPct(p0.hideout)),
+    hideout: growHerbs(p0.hideout),
+  };
+  const pocket = state.pocket.map((e) => e.item);
+  const merchants = markRestock(p.merchants);
+  if (state.phase !== 'escaped') return { ...p, stash: compactStacks(state.stashLeft), pocket, merchants };
+  return {
+    ...p,
+    stash: compactStacks([...state.stashLeft, ...state.bag.map((e) => e.item)]),
+    pocket,
+    loadouts: { ...p.loadouts, [state.hero.classId]: equipmentOf(state) },
+    escapes: p.escapes + 1,
+    merchants: applyKills(merchants, state.kills),
+  };
+}
+
+
+===== FILE: src/ui/chatInput.ts (87줄) =====
+// 채팅 입력칸: 캔버스에는 글자칸이 없어서, 소셜 탭 채팅 아래 자리에 진짜 <input>을 겹쳐 둔다.
+// 매 프레임 자리만 맞추고(바뀔 때만 스타일을 고친다), 채팅 화면이 아니면 숨긴다. Enter로 보낸다.
+import type { Rect } from '../render/layout';
+
+let input: HTMLInputElement | null = null;
+let lastKey = '';
+let onSend: ((text: string) => void) | null = null;
+
+function ensure(): HTMLInputElement | null {
+  if (input !== null) return input;
+  if (typeof document === 'undefined') return null;
+  const stage = document.getElementById('stage');
+  if (stage === null) return null;
+  const el = document.createElement('input');
+  el.type = 'text';
+  el.maxLength = 120;
+  el.autocomplete = 'off';
+  el.enterKeyHint = 'send';
+  el.style.cssText = [
+    'position:absolute',
+    'display:none',
+    'box-sizing:border-box',
+    'z-index:5',
+    'padding:0 12px',
+    'border:none',
+    'outline:none',
+    'background:transparent',
+    'color:#ece0c2',
+    'caret-color:#f6dc96',
+    'font:15px "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif',
+    'user-select:text',
+    '-webkit-user-select:text',
+    'touch-action:auto',
+  ].join(';');
+  el.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      const text = el.value.trim();
+      if (text !== '' && onSend !== null) onSend(text);
+    }
+    if (e.key === 'Escape') el.blur();
+  });
+  el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  stage.appendChild(el);
+  input = el;
+  return el;
+}
+
+/** 이 자리에 입력칸을 보인다 (null이면 숨김). placeholder는 채널마다 다르게 */
+export function placeChatInput(r: Rect | null, placeholder: string, send: (text: string) => void): void {
+  onSend = send;
+  const el = ensure();
+  if (el === null) return;
+  const key = r === null ? 'hidden' : `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}|${placeholder}`;
+  if (key === lastKey) return;
+  lastKey = key;
+  if (r === null) {
+    el.style.display = 'none';
+    el.blur();
+    return;
+  }
+  el.style.display = 'block';
+  el.style.left = `${r.x}px`;
+  el.style.top = `${r.y}px`;
+  el.style.width = `${r.w}px`;
+  el.style.height = `${r.h}px`;
+  el.placeholder = placeholder;
+}
+
+export function clearChatInput(): void {
+  if (input !== null) input.value = '';
+}
+
+export function chatInputText(): string {
+  return input?.value.trim() ?? '';
+}
+
+export function focusChatInput(): void {
+  input?.focus();
+}
+
+/** 입력칸에 글을 쓰는 중이면 게임 키를 쓰지 않는다 */
+export function isTyping(): boolean {
+  return input !== null && typeof document !== 'undefined' && document.activeElement === input;
+}
+
+
+===== FILE: src/ui/prompt.ts (143줄) =====
+// 캔버스에는 글자 입력칸이 없어서, 코드·가격처럼 직접 쳐야 하는 값은 작은 HTML 창으로 받는다 (모바일 키보드도 뜬다).
+
+export interface AskOptions {
+  title: string;
+  placeholder?: string;
+  initial?: string;
+  /** 숫자만 (휴대폰에서 숫자 키패드) */
+  numeric?: boolean;
+  maxLength?: number;
+}
+
+let open = false;
+
+/** 입력 창을 띄우고 확인하면 글자를, 취소하면 null을 돌려준다 */
+export function askText(opts: AskOptions): Promise<string | null> {
+  if (open) return Promise.resolve(null);
+  open = true;
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.style.cssText =
+      'position:fixed;inset:0;z-index:20;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;user-select:auto;-webkit-user-select:auto;touch-action:auto';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:linear-gradient(#2a2219,#15110d);border:1.5px solid #c9a052;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:18px;min-width:min(340px,88vw);color:#ece0c2;display:flex;flex-direction:column;gap:12px';
+    const title = document.createElement('div');
+    title.textContent = opts.title;
+    title.style.cssText = 'font-weight:700;font-size:17px;color:#f6dc96;font-family:"Gowun Batang","Batang",serif';
+    const input = document.createElement('input');
+    input.type = 'text';
+    if (opts.numeric === true) {
+      input.inputMode = 'numeric';
+      input.pattern = '[0-9]*';
+    }
+    input.placeholder = opts.placeholder ?? '';
+    input.value = opts.initial ?? '';
+    if (opts.maxLength !== undefined) input.maxLength = opts.maxLength;
+    input.style.cssText = 'font-size:18px;padding:10px;background:#0d0b09;color:#f6e9c8;border:1px solid #6b5337;border-radius:4px;outline:none';
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end';
+    const mk = (label: string, primary: boolean): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.style.cssText = `min-width:96px;min-height:44px;font-size:15px;font-weight:700;background:${primary ? 'linear-gradient(#7d5c22,#3e2c0f)' : 'linear-gradient(#3b3125,#221b14)'};color:${primary ? '#fff1c8' : '#ecdfbe'};border:1.2px solid ${primary ? '#c9a052' : '#6b5337'};border-radius:5px`;
+      return b;
+    };
+    const cancel = mk('취소', false);
+    const ok = mk('확인', true);
+    const done = (v: string | null): void => {
+      open = false;
+      wrap.remove();
+      resolve(v);
+    };
+    ok.onclick = () => done(input.value.trim());
+    cancel.onclick = () => done(null);
+    input.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') done(input.value.trim());
+      if (e.key === 'Escape') done(null);
+    };
+    wrap.onpointerdown = (e) => {
+      if (e.target === wrap) done(null);
+    };
+    row.append(cancel, ok);
+    box.append(title, input, row);
+    wrap.append(box);
+    document.body.append(wrap);
+    setTimeout(() => input.focus(), 30);
+  });
+}
+
+/** 입력 창이 떠 있는지 (떠 있으면 게임 키 입력을 막는다) */
+export function isAsking(): boolean {
+  return open;
+}
+
+export interface ConfirmOptions {
+  title: string;
+  /** 줄마다 한 문단 */
+  lines: string[];
+  ok: string;
+  cancel: string;
+  /** 확인 버튼을 위험(붉은) 색으로 */
+  danger?: boolean;
+}
+
+/** 경고·확인 창: 확인이면 true. Esc·바깥 누르기·취소는 false (Enter는 실수 방지로 취소) */
+export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
+  if (open) return Promise.resolve(false);
+  open = true;
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.style.cssText =
+      'position:fixed;inset:0;z-index:20;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;touch-action:auto';
+    const box = document.createElement('div');
+    box.style.cssText = `background:linear-gradient(#2a2219,#15110d);border:1.5px solid ${opts.danger === true ? '#c0503a' : '#c9a052'};border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:18px 20px;width:min(420px,90vw);color:#ece0c2;display:flex;flex-direction:column;gap:10px`;
+    const title = document.createElement('div');
+    title.textContent = opts.title;
+    title.style.cssText = `font-weight:700;font-size:18px;color:${opts.danger === true ? '#ff9a7a' : '#f6dc96'};font-family:"Gowun Batang","Batang",serif`;
+    box.appendChild(title);
+    for (const line of opts.lines) {
+      const p = document.createElement('div');
+      p.textContent = line;
+      p.style.cssText = 'font-size:14px;line-height:1.5;color:#d8ccb0';
+      box.appendChild(p);
+    }
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:6px;flex-wrap:wrap';
+    const mk = (label: string, kind: 'ok' | 'danger' | 'plain'): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      const bg = kind === 'danger' ? 'linear-gradient(#8a2e1e,#4a160c)' : kind === 'ok' ? 'linear-gradient(#7d5c22,#3e2c0f)' : 'linear-gradient(#3b3125,#221b14)';
+      const bd = kind === 'danger' ? '#e0705a' : kind === 'ok' ? '#c9a052' : '#6b5337';
+      b.style.cssText = `min-width:120px;min-height:44px;padding:0 14px;font-size:15px;font-weight:700;background:${bg};color:#fff1d8;border:1.2px solid ${bd};border-radius:5px`;
+      return b;
+    };
+    const cancel = mk(opts.cancel, 'ok');
+    const ok = mk(opts.ok, opts.danger === true ? 'danger' : 'plain');
+    const done = (v: boolean): void => {
+      open = false;
+      window.removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      resolve(v);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (e.key === 'Escape' || e.key === 'Enter') done(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    ok.onclick = () => done(true);
+    cancel.onclick = () => done(false);
+    wrap.onpointerdown = (e) => {
+      e.stopPropagation();
+      if (e.target === wrap) done(false);
+    };
+    row.appendChild(ok);
+    row.appendChild(cancel);
+    box.appendChild(row);
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+    cancel.focus();
+  });
+}
+
+
+===== FILE: tsconfig.json (16줄) =====
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["src"]
+}
+
+
+===== FILE: vite.config.ts (27줄) =====
+import { defineConfig, type Plugin } from 'vite';
+
+// 빌드마다 다른 번호. 게임은 이 번호를 들고 있고, 배포된 version.json의 번호가 다르면 "새 업데이트"를 알린다
+const BUILD_ID = String(Date.now());
+
+function versionFile(): Plugin {
+  return {
+    name: 'dungeonturn-version',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID }) });
+    },
+  };
+}
+
+// GitHub Pages(https://raybirdnest.github.io/DugeonTurn/)처럼 하위 경로에서도 열리도록 상대 경로로 빌드한다
+export default defineConfig({
+  base: './',
+  define: {
+    __BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
+  plugins: [versionFile()],
+  build: {
+    // Firebase(로그인·DB)는 첫 화면 뒤에 따로 불러오는 큰 덩어리(약 600kB)라 경고 기준을 올려 둔다
+    chunkSizeWarningLimit: 700,
+  },
+});
