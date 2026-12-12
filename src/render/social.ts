@@ -443,7 +443,7 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   // 입력 줄 (글자칸은 HTML이 위에 겹친다)
   if (ui.chatCh === 'dm') {
     if (ui.dmTo === null) chip(ctx, C.target, '받는 사람 없음', false, { s });
-    else chip(ctx, C.target, `→ ${ui.dmTo.name}  ✕`, true, { s, color: T.arcane });
+    else chip(ctx, C.target, `→ ${ui.dmTo.name} ✕`, true, { s, color: T.arcane });
   }
   const ir = chatInputRectFrom(C, ui);
   panel(ctx, ir, { tone: 'inset', accent: 'rgba(168,131,76,0.6)' });
@@ -558,7 +558,7 @@ function drawDuel(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   const fs = UI.compact ? 52 : 70 * s;
   const face = { x: D.card.x + 12, y: cy + 6, w: fs, h: fs };
   drawFaceFrame(ctx, face, 1, 1, info.now);
-  drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now });
+  drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.myClass });
   const tx = face.x + fs + 12;
   txt(ctx, cls.name, tx, face.y + 2, 16 * s, cls.color, { bold: true, title: true });
   txt(ctx, `${info.duel.rating}`, tx, face.y + 24 * s, 24 * s, T.goldHi, { bold: true, title: true, shadow: true });
@@ -682,7 +682,7 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
   if (p === null) {
     txt(ctx, '파티', S.body.x + S.body.w / 2, S.body.y + 20 * s, 22 * s, T.goldHi, { align: 'center', bold: true, title: true, shadow: true });
     txt(ctx, `친구와 최대 ${PARTY_MAX}명까지 파티를 꾸려 함께 던전에 들어갑니다`, S.body.x + S.body.w / 2, S.body.y + 58 * s, 13 * s, T.textSub, { align: 'center' });
-    txt(ctx, '같은 던전에 함께 들어가는 기능은 실시간 게임 서버를 붙인 뒤에 열립니다', S.body.x + S.body.w / 2, S.body.y + 80 * s, 12 * s, T.textFaint, { align: 'center' });
+    txt(ctx, '파티원이 로비 홈에서 준비하면 방장이 함께 던전에 들어갈 수 있습니다', S.body.x + S.body.w / 2, S.body.y + 80 * s, 12 * s, T.textFaint, { align: 'center' });
     button(ctx, P.create, '파티 만들기', { s, kind: 'primary', title: true, size: 15 });
     const cy = panel(ctx, P.invites, { title: '받은 파티 초대', s, tone: 'base' });
     void cy;
@@ -720,7 +720,7 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
     const fs = Math.min(r.w - 30, r.h * 0.45, UI.compact ? 56 : 96 * s);
     const face = { x: r.x + (r.w - fs) / 2, y: r.y + 14 * s, w: fs, h: fs };
     drawFaceFrame(ctx, face, 1, 1, info.now);
-    drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900 });
+    drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: uid === myUid ? info.myClass : undefined });
     let y = face.y + fs + 10 * s;
     txt(ctx, fit(ctx, `${uid === p.leader ? '♛ ' : ''}${p.names[uid] ?? '?'}`, r.w - 16, 14 * s, true), r.x + r.w / 2, y, 14 * s, uid === myUid ? T.goldHi : T.text, { align: 'center', bold: true });
     y += 22 * s;
@@ -734,7 +734,7 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
   button(ctx, P.ready, meReady ? '준비 취소' : '준비', { s, kind: meReady ? 'normal' : 'ok', active: meReady });
   if (leader) button(ctx, P.invite, '친구 초대', { s, disabled: p.members.length + p.invites.length >= PARTY_MAX });
   button(ctx, P.leave, leader ? '파티 해산' : '나가기', { s, kind: 'danger' });
-  button(ctx, P.together, '같이 입장 (서버 도입 후)', { s, disabled: true, title: true });
+  button(ctx, P.together, '로비 홈에서 함께 입장', { s, disabled: true, title: true });
   if (ui.invitePick) drawInvitePick(ctx, P, info, s);
 }
 

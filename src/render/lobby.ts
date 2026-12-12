@@ -165,7 +165,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
     ctx.fillStyle = T.gold;
     ctx.fillRect(L.enter.x - 3, L.enter.y - 3, L.enter.w + 6, L.enter.h + 6);
     ctx.restore();
-    button(ctx, L.enter, '던전 입장  ▶', { kind: 'primary', s, size: 14, title: true });
+    button(ctx, L.enter, '던전 입장 ▶', { kind: 'primary', s, size: 14, title: true });
   }
   button(ctx, L.options, '', { s, kind: 'ghost', active: info.tab === 'options' });
   gearIcon(ctx, L.options.x + L.options.w / 2, L.options.y + L.options.h / 2, L.options.w * 0.27, info.tab === 'options' ? T.goldHi : T.textSub);
@@ -555,9 +555,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   ctx.fillRect(C.x, fy - fs * 0.3, C.w, fs * 1.9);
   const fr = { x: fx, y: fy, w: fs, h: fs };
   drawFaceFrame(ctx, fr, 1, 1, info.now);
-  drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now });
+  drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
   let y = fy + fs + 10 * s;
-  const nameStr = `${cls.name}  Lv ${info.level.level}`;
+  const nameStr = `${cls.name} Lv ${info.level.level}`;
   txt(ctx, nameStr, C.x + C.w / 2, y, nameS, cls.color, { align: 'center', bold: true, title: true, shadow: true });
   y += nameS + 4 * s;
   const xw = Math.min(C.w * 0.6, 200 * s);
@@ -592,11 +592,11 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   roundRect(ctx, H.enter.x - 5, H.enter.y - 5, H.enter.w + 10, H.enter.h + 10, 8);
   ctx.fill();
   ctx.restore();
-  let label = '던전 입장  ▶';
+  let label = '던전 입장 ▶';
   let sub: string | undefined;
   if (p !== null && p.amLeader) {
     const ready = p.members.filter((m) => !m.leader && m.ready && m.linked).length;
-    label = ready > 0 ? `파티와 입장 (${ready + 1}명)  ▶` : '던전 입장  ▶';
+    label = ready > 0 ? `파티와 입장 (${ready + 1}명) ▶` : '던전 입장 ▶';
     sub = ready > 0 ? '준비하고 연결된 파티원이 함께 들어간다' : p.members.length > 1 ? '준비한 파티원이 없다: 혼자 입장' : undefined;
   } else if (p !== null) {
     const me = p.members.find((m) => m.me);
@@ -854,7 +854,7 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
     const fs = Math.min(r.h * 0.62, UI.compact ? 40 : 56 * s);
     const fr = { x: r.x + 8 * s, y: r.y + (r.h - fs) / 2, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, info.now + i * 900);
-    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900 });
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: id });
     const tx = fr.x + fs + 8 * s;
     const tw = r.x + r.w - tx - 8 * s;
     txt(ctx, cls.name, tx, r.y + r.h / 2 - 12 * s, 15 * s, on ? cls.color : T.text, { bold: true, title: true, baseline: 'middle' });
@@ -974,7 +974,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     const fs2 = (UI.compact ? 10 : 11) * s;
     const two = r.h >= fs1 + fs2 + 10;
     const dmg = sk.noHit === true ? '' : ` · 예상 ${skillDamage(info.hero, sid)}${(sk.hits ?? 1) > 1 ? `×${sk.hits}` : ''}`;
-    const head = `${sk.name}  ${skillCoef(sid)}${dmg} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`;
+    const head = `${sk.name} ${skillCoef(sid)}${dmg} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`;
     ctx.save();
     if (!unlocked) ctx.globalAlpha = 0.5;
     txt(ctx, fit(ctx, head, r.w - 70 * s, fs1, true), r.x + 10 * s, two ? r.y + 5 * s : r.y + r.h / 2 - fs1 / 2, fs1, on ? T.goldHi : T.text, { bold: true });
