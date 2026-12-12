@@ -185,6 +185,11 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.21단계 (v0.21, Gemini NEON 003)**
+
+- 전투 몬스터 19종 일러스트 완성 (`public/assets/monsters/*.webp`, 합계 약 0.86MB)
+- 코드 묶음 생성 `npm run context` → `참고/neon-context-*.txt` (Gemini가 드라이브에서 읽는 용도, 머지 때마다 갱신)
+
 **4.20단계 (v0.20, Gemini NEON 002)**
 
 - 전투 몬스터 이미지 에셋(`public/assets/monsters/<MonsterKind>.webp`) 우선, 없으면 도트 (`src/render/monsterImages.ts`). 샘플: 해골 전사·해골 왕
