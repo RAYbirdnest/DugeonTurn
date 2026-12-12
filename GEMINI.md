@@ -22,6 +22,7 @@
 
 - 사용자가 사이클을 시작하며 **`BASE`(= `gemini/neon`의 최신 커밋 해시)와 사이클 번호 NNN**을 알려 준다. 모르면 먼저 물어본다. 사이클 번호는 001부터 1씩 오른다.
 - **반드시 `BASE` 시점의 최신 코드로 작업한다.** 이전 사이클에 받아 둔 옛 코드를 쓰면, 이미 반영된 내용을 되돌리는 결과물이 나온다.
+- **구글 드라이브는 `.ts` 파일을 동영상(MPEG-TS)으로 인식해서 내용을 못 읽는다.** 그래서 코드는 `.txt` 묶음(`neon-context-<BASE>-01-sim.txt` 등)으로도 준다. 묶음 맨 위 `00-index` 파일에 파일 목록·줄 수·`export` 목록이 있다. 읽을 수 없는 파일이 있으면 추측하지 말고 사용자에게 **파일 이름을 짚어서** 올려 달라고 한다.
 - 최신 코드 받는 법 (공개 저장소, 로그인 불필요):
   - 브라우저: https://github.com/RAYbirdnest/DugeonTurn/tree/gemini/neon
   - zip: https://github.com/RAYbirdnest/DugeonTurn/archive/refs/heads/gemini/neon.zip
