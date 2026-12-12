@@ -1,13 +1,13 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
-import { BAG_COLS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
+import { BAG_COLS, BAG_DIMS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, RARITIES, rollChestItems, stackCount } from './items';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GridEntry, Item, ItemOption, Monster } from './types';
 import { clamp } from './util';
 
-export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck'];
+export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck', 'bag'];
 
 export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
   main: '주무기',
@@ -21,10 +21,11 @@ export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
   ring1: '반지 1',
   ring2: '반지 2',
   neck: '목걸이',
+  bag: '가방',
 };
 
 export function emptyEquipment(): Record<EquipSlot, Item | null> {
-  return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null };
+  return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null, bag: null };
 }
 
 // ---- 칸 배치 (자동 회전) -------------------------------------------------------
@@ -35,8 +36,24 @@ export function entryDims(e: GridEntry): [number, number] {
   return e.rot ? [b.h, b.w] : [b.w, b.h];
 }
 
-export function gridSize(target: 'bag' | 'pocket'): [number, number] {
-  return target === 'bag' ? [BAG_COLS, BAG_ROWS] : [POCKET_COLS, POCKET_ROWS];
+/** 가방 크기: 장비 가방 칸에 낀 가방의 등급으로 정해진다 (없으면 6×5) */
+export function bagDimsOf(bag: Item | null): [number, number] {
+  if (bag === null) return [BAG_COLS, BAG_ROWS];
+  const d = BAG_DIMS[bag.rarity];
+  return [d[0], d[1]];
+}
+
+export function bagDims(state: GameState): [number, number] {
+  return bagDimsOf(state.equipment.bag);
+}
+
+export function bagCapacity(state: GameState): number {
+  const [c, r] = bagDims(state);
+  return c * r;
+}
+
+export function gridSize(state: GameState, target: 'bag' | 'pocket'): [number, number] {
+  return target === 'bag' ? bagDims(state) : [POCKET_COLS, POCKET_ROWS];
 }
 
 /** (x, y)에 w×h가 들어가는지. ignoreId는 옮기는 중인 자기 자신 */
@@ -125,7 +142,8 @@ function placeIn(entries: GridEntry[], cols: number, rows: number, item: Item): 
 }
 
 export function placeInBag(state: GameState, item: Item): boolean {
-  return placeIn(state.bag, BAG_COLS, BAG_ROWS, item);
+  const [c, r] = bagDims(state);
+  return placeIn(state.bag, c, r, item);
 }
 
 /**
@@ -207,40 +225,75 @@ export function inCategory(it: Item, cat: ItemCategory): boolean {
  * 이 순서로 다 안 들어가면(드문 모양) 아무것도 바꾸지 않는다.
  */
 export function tidyBag(state: GameState): boolean {
-  const order = [...state.bag].sort((a, b) => {
-    const ba = itemBase(a.item);
-    const bb = itemBase(b.item);
+  const [c, r] = bagDims(state);
+  const out = packItems(state.bag.map((e) => e.item), c, r);
+  if (out.overflow.length > 0) return false;
+  state.bag = out.placed;
+  return true;
+}
+
+/** 큰 것 → 긴 것 → 종류 순으로 왼쪽 위부터 채운다. 못 넣은 것은 overflow로 */
+export function packItems(items: readonly Item[], cols: number, rows: number): { placed: GridEntry[]; overflow: Item[] } {
+  const order = [...items].sort((a, b) => {
+    const ba = itemBase(a);
+    const bb = itemBase(b);
     return (
       bb.w * bb.h - ba.w * ba.h ||
       Math.max(bb.w, bb.h) - Math.max(ba.w, ba.h) ||
       KIND_ORDER.indexOf(ba.slot) - KIND_ORDER.indexOf(bb.slot) ||
-      RARITIES.indexOf(b.item.rarity) - RARITIES.indexOf(a.item.rarity) ||
-      a.item.id - b.item.id
+      RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) ||
+      a.id - b.id
     );
   });
-  const out: GridEntry[] = [];
-  for (const e of order) {
+  const placed: GridEntry[] = [];
+  const overflow: Item[] = [];
+  for (const it of order) {
     // 세로로 긴 칸을 기본으로 (가방은 가로가 넓어서 세운 것부터 채우면 틈이 적다)
-    const b = itemBase(e.item);
+    const b = itemBase(it);
     const prefer = b.w > b.h;
-    let placed = false;
+    let done = false;
     for (const rot of b.w === b.h ? [false] : [prefer, !prefer]) {
       const w = rot ? b.h : b.w;
       const h = rot ? b.w : b.h;
-      for (let x = 0; x + w <= BAG_COLS && !placed; x++) {
-        for (let y = 0; y + h <= BAG_ROWS && !placed; y++) {
-          if (fitsAt(out, BAG_COLS, BAG_ROWS, x, y, w, h)) {
-            out.push({ item: e.item, x, y, rot });
-            placed = true;
+      for (let x = 0; x + w <= cols && !done; x++) {
+        for (let y = 0; y + h <= rows && !done; y++) {
+          if (fitsAt(placed, cols, rows, x, y, w, h)) {
+            placed.push({ item: it, x, y, rot });
+            done = true;
           }
         }
       }
-      if (placed) break;
+      if (done) break;
     }
-    if (!placed) return false;
+    if (!done) overflow.push(it);
   }
-  state.bag = out;
-  return true;
+  return { placed, overflow };
+}
+
+/**
+ * 가방을 바꾼다 (끼우기·벗기기·바꿔 끼우기). keep: 새 가방에 담아야 할 것, extra: 더 넣을 것(벗은 가방 등).
+ * 커지기만 하면 자리를 그대로 두고, 작아지면 다시 채운다. 다 안 들어가면 던전에서는 거절하고,
+ * 로비에서는 넘치는 것을 창고로 보낸다. 성공하면 새 가방 칸 목록, 실패하면 null
+ */
+function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntry[], extra: readonly Item[]): { entries: GridEntry[]; overflow: Item[] } | null {
+  const [oc, or] = bagDims(state);
+  const [nc, nr] = bagDimsOf(newBag);
+  if (nc >= oc && nr >= or) {
+    const entries = keep.map((e) => ({ ...e }));
+    let ok = true;
+    for (const it of extra) {
+      const spot = findFreeSpot(entries, nc, nr, it);
+      if (spot === null) {
+        ok = false;
+        break;
+      }
+      entries.push({ item: it, x: spot.x, y: spot.y, rot: spot.rot });
+    }
+    if (ok) return { entries, overflow: [] };
+  }
+  const packed = packItems([...keep.map((e) => e.item), ...extra], nc, nr);
+  if (packed.overflow.length > 0 && state.phase !== 'lobby') return null;
+  return { entries: packed.placed, overflow: packed.overflow };
 }
 
 // ---- 정렬 (창고) -------------------------------------------------------------
@@ -250,7 +303,7 @@ export const SORT_MODES: readonly SortMode[] = ['kind', 'rarity', 'value'];
 export const SORT_LABEL: Record<SortMode, string> = { kind: '종류', rarity: '등급', value: '가치' };
 
 /** 종류 순서: 무기 → 방어구(머리~망토) → 장신구 → 소모품 → 보물 */
-const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'consumable', 'valuable'];
+const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'valuable'];
 
 /** 창고 목록을 정렬한 새 배열. 같으면 등급 높은 것·비싼 것·이름 순 */
 export function sortItems(items: readonly Item[], mode: SortMode): Item[] {
@@ -506,8 +559,9 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다 (소모품 불가)');
         return true;
       }
+      if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, false);
       const grid = cmd.target === 'bag' ? state.bag : state.pocket;
-      const [cols, rows] = gridSize(cmd.target);
+      const [cols, rows] = gridSize(state, cmd.target);
       const b = itemBase(src.item);
       const w = cmd.rot ? b.h : b.w;
       const h = cmd.rot ? b.w : b.h;
@@ -527,6 +581,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         log(state, 'inventory', '그 칸에는 낄 수 없다');
         return true;
       }
+      if (cmd.slot === 'bag') return changeBag(state, src.item, src, false);
       removeFromSource(state, src);
       const old = state.equipment[cmd.slot];
       state.equipment[cmd.slot] = src.item;
@@ -542,6 +597,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       if (isWeaponSlot(cmd.slot)) return true;
       const item = state.equipment[cmd.slot];
       if (item === null) return true;
+      if (cmd.slot === 'bag') return changeBag(state, null, { from: 'equip', item, slot: 'bag' }, false);
       if (!placeInBag(state, item)) {
         log(state, 'inventory', '가방에 자리가 없다');
         return true;
@@ -555,6 +611,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from === 'container') return true;
       if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
+      if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, true);
       removeFromSource(state, src);
       dropToGround(state, src.item);
       log(state, 'inventory', `${state.phase === 'lobby' ? '창고에 넣었다' : '버렸다'}: ${itemTitle(src.item)}`);
@@ -579,7 +636,8 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'unpocket': {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'pocket') return true;
-      if (findFreeSpot(state.bag, BAG_COLS, BAG_ROWS, src.item) === null) {
+      const [bc, br] = bagDims(state);
+      if (findFreeSpot(state.bag, bc, br, src.item) === null) {
         log(state, 'inventory', '가방에 자리가 없다');
         return true;
       }
@@ -590,6 +648,40 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     default:
       return false;
   }
+}
+
+/**
+ * 가방 바꾸기. newBag: 새로 끼울 가방(null이면 벗기) · src: 그 가방이 있던 곳(벗을 때는 장비 칸) ·
+ * dropOld: 벗은 가방을 가방에 넣지 않고 발밑(로비는 창고)에 내려놓는다
+ */
+function changeBag(state: GameState, newBag: Item | null, src: Source, dropOld: boolean): boolean {
+  const old = state.equipment.bag;
+  const keep = state.bag.filter((e) => !(src.from === 'bag' && e.item.id === src.item.id));
+  // 끼울 때는 지금 가방이 가방 안으로 들어가고, 벗을 때는(내려놓기가 아니면) 벗은 가방이 들어간다
+  const extra: Item[] = [];
+  if (newBag !== null && old !== null) extra.push(old);
+  if (newBag === null && !dropOld && old !== null) extra.push(old);
+  let fit = refitBag(state, newBag, keep, extra);
+  let oldToGround = false;
+  if (fit === null && newBag !== null && old !== null) {
+    // 지금 가방까지는 안 들어가면 지금 가방만 내려놓는다
+    fit = refitBag(state, newBag, keep, []);
+    oldToGround = fit !== null;
+  }
+  if (fit === null) {
+    log(state, 'inventory', newBag === null ? '가방을 벗으면 물건이 다 안 들어간다 (먼저 비우세요)' : '새 가방이 작아서 물건이 다 안 들어간다 (먼저 비우세요)');
+    return true;
+  }
+  if (src.from !== 'equip') removeFromSource(state, src);
+  state.bag = fit.entries;
+  state.equipment.bag = newBag;
+  recomputeHero(state);
+  for (const it of fit.overflow) dropToGround(state, it);
+  if ((dropOld || oldToGround) && old !== null) dropToGround(state, old);
+  const [c, r] = bagDims(state);
+  const moved = fit.overflow.length > 0 ? ` · 넘친 ${fit.overflow.length}개는 창고로` : '';
+  log(state, 'inventory', newBag === null ? `가방을 벗었다: 가방 ${c}×${r}칸${moved}` : `가방 장착: ${itemTitle(newBag)} → ${c}×${r} = ${c * r}칸${moved}`);
+  return true;
 }
 
 function log(state: GameState, type: EventType, text: string): void {

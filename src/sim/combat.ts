@@ -459,7 +459,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   // 받아쳐도 피해가 0이 되지는 않는다
   const dmg = mitigate(h, pct(c.damage, 100 - REDUCTION_PCT[grade]));
   const counter = grade === 'perfect' && c.type !== 'support';
-  log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name } });
+  log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · 피해 ${dmg}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
   hurtHero(state, dmg);
   if (!inCombat(state)) return;
   if (counter) {

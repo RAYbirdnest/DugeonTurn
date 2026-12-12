@@ -1,13 +1,13 @@
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
-import { CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT } from './constants';
+import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT } from './constants';
 import { PLAYABLE_CLASSES, type ClassId } from './data';
 import { rngNext } from './rng';
 import type { GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
-export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'weapon' | 'valuable' | 'consumable';
+export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'bag' | 'weapon' | 'valuable' | 'consumable';
 
 export const SLOT_LABEL: Record<SlotKind, string> = {
   head: '머리',
@@ -18,6 +18,7 @@ export const SLOT_LABEL: Record<SlotKind, string> = {
   cloak: '망토',
   ring: '반지',
   neck: '목걸이',
+  bag: '가방',
   weapon: '무기',
   valuable: '보물',
   consumable: '소모품',
@@ -90,6 +91,8 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   copperRing: eq('구리 반지', '구리반지', 'ring', null, 1, 1, 14, 0),
   silverRing: eq('은 반지', '은반지', 'ring', null, 1, 1, 22, 0),
   boneNecklace: eq('뼈 목걸이', '목걸이', 'neck', null, 1, 1, 18, 0),
+  // 가방: 장비 가방 칸에 끼우면 등급에 따라 가방이 커진다 (능력치·랜덤 옵션 없음)
+  backpack: eq('모험가 배낭', '배낭', 'bag', null, 2, 2, 15, 0),
   longsword: weapon('한손검', '한손검', 1, 3, 20, 14, ['warrior']),
   roundShield: weapon('원형 방패', '방패', 2, 2, 16, 7, ['warrior']),
   shortbow: weapon('단궁', '단궁', 2, 3, 20, 12, ['ranger']),
@@ -210,6 +213,10 @@ export function itemLines(item: Item): string[] {
   if (b.slot === 'consumable') {
     return [`소모품 · ${b.w}×${b.h}칸 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
   }
+  if (b.slot === 'bag') {
+    const [c, r] = BAG_DIMS[item.rarity];
+    return [`가방 · 가방 크기 ${c}×${r} = ${c * r}칸 · ${b.w}×${b.h}칸 · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 6×5 = 30칸)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (40 · 45 · 50 · 60칸)'];
+  }
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
@@ -304,7 +311,7 @@ export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarit
   const tier = RARITIES.indexOf(rarity);
   const baseId = ids[lootInt(state, 0, ids.length - 1)];
   const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
-  if (ITEM_BASES[baseId].slot === 'valuable') return item;
+  if (ITEM_BASES[baseId].slot === 'valuable' || ITEM_BASES[baseId].slot === 'bag') return item;
   const [lo, hi] = OPTION_COUNT[rarity];
   const count = lootInt(state, lo, hi);
   const keys = [...NORMAL_OPTIONS];

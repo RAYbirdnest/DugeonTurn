@@ -1,8 +1,8 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
-import { BAG_COLS, BAG_ROWS, ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, TICK_MS, TILE_WALL } from '../sim/constants';
+import { ENCOUNTER_RANGE, EXTRACT_TICKS, GAUGE_MAX, TICK_MS, TILE_WALL } from '../sim/constants';
 import { CLASSES, WEAPONS } from '../sim/data';
-import { bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
+import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item } from '../sim/types';
 import { isVisible } from '../sim/vision';
@@ -264,7 +264,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (L.dpad !== null && L.potion !== null && L.swap !== null) {
     drawDPad(ctx, L.dpad, info.padDir);
     thumbButton(ctx, L.map, '지도', '');
-    thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${BAG_COLS * BAG_ROWS}`);
+    thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${bagCapacity(state)}`);
     thumbButton(ctx, L.potion, '물약', `${bagCount(state, 'potion')}개`, bagCount(state, 'potion') > 0 ? 'ok' : 'normal', bagCount(state, 'potion') === 0);
     thumbButton(ctx, L.swap, '⇄ 교체', WEAPONS[hero.weapons[hero.weaponIdx === 0 ? 1 : 0]].name);
     if (L.sprint !== null) drawSprintToggle(ctx, L.sprint, hero.sprint, hero.winded, hero.stamina / hero.derived.staminaMax);

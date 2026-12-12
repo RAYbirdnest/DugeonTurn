@@ -33,7 +33,7 @@ export type Cmd =
   | { kind: 'tidy' }
   | null;
 
-export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck';
+export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag';
 
 /** 장비에서 오는 보너스 */
 export interface GearBonus {
@@ -261,6 +261,9 @@ export interface CombatFx {
   label: string;
   /** 원거리 공격인지 (화살 연출) */
   ranged?: boolean;
+  /** 적 스킬 대응 결과일 때: 대응 종류와 판정 (스왑으로 막으면 방패 연출) */
+  check?: CheckType;
+  grade?: Grade;
 }
 
 export interface GameEvent {

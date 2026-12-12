@@ -41,6 +41,8 @@ import {
 import { affinityLevel, currentQuest, levelPerk, MERCHANT_IDS, MERCHANTS, questDone, rollStock, type MerchantId } from './merchants';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
+import { drawSlash, slashEnd, slashMove, slashStart } from './render/slash';
+import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId, type Grade, type ItemId } from './sim/data';
@@ -855,6 +857,7 @@ canvas.addEventListener('pointerdown', (e) => {
       return;
     }
     swipe = { id: e.pointerId, x0: x, y0: y, used: false };
+    slashStart(x, y);
     onTap();
     return;
   }
@@ -902,6 +905,7 @@ canvas.addEventListener('pointermove', (e) => {
     const L = exploreLayout(cssW, cssH);
     if (L.dpad !== null) pad.dir = dpadDir(L.dpad, x, y);
   }
+  if (swipe !== null && e.pointerId === swipe.id) slashMove(x, y);
   if (swipe !== null && e.pointerId === swipe.id && !swipe.used) {
     const dx = x - swipe.x0;
     const dy = y - swipe.y0;
@@ -925,7 +929,10 @@ const releasePointer = (e: PointerEvent): void => {
   if (!inventoryActive()) inv.drag = null;
   if (pointer !== null && e.pointerId === pointer.id) pointer = null;
   if (pad !== null && e.pointerId === pad.id) pad = null;
-  if (swipe !== null && e.pointerId === swipe.id) swipe = null;
+  if (swipe !== null && e.pointerId === swipe.id) {
+    swipe = null;
+    slashEnd();
+  }
 };
 canvas.addEventListener('pointerup', releasePointer);
 canvas.addEventListener('pointercancel', releasePointer);
@@ -982,7 +989,10 @@ function handleEvent(ev: GameEvent): void {
     case 'groggy':
       addPopup('그로기!', '치명타 구간', '#ffd24a', 1100);
       break;
-    case 'encounter':
+    case 'encounter': {
+      // 조우 순간 크게 알린다 (상대 머리 옆 막대로 체력·행동을 본다)
+      const enc = state.encounter;
+      if (enc !== null && duelCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
       held.length = 0;
       pointer = null;
       pad = null;
@@ -990,6 +1000,7 @@ function handleEvent(ev: GameEvent): void {
       invOpen = false;
       inv.drag = null;
       break;
+    }
     case 'container':
       // 상자·시체 위에 서면 루팅 창이 열린다
       invOpen = true;
@@ -1139,6 +1150,7 @@ function frame(now: number): void {
       fx: combatFx,
       pressed: pressedAction,
     });
+    drawSlash(ctx, now);
     if (state.phase === 'dead' && duelCtx === null) drawEndOverlay(ctx, cssW, cssH, state);
     else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {

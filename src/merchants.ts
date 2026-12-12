@@ -71,7 +71,7 @@ export const MERCHANTS: Record<MerchantId, MerchantDef> = {
     name: '갑옷장이 하넬',
     title: '방어구 상인',
     color: '#5aa0ff',
-    greeting: '살아 돌아오는 게 제일 큰 이문이지. 방어구와 장신구를 다룬다.',
+    greeting: '살아 돌아오는 게 제일 큰 이문이지. 방어구·장신구, 그리고 넉넉한 배낭을 다룬다.',
     pool: ARMOR_IDS,
     stockSize: 6,
     consumables: [],
@@ -169,6 +169,10 @@ export function rollStock(id: MerchantId, affinity: number): Item[] {
       r -= weights[k];
     }
     out.push(rollItemOf(ctx, def.pool, rarity));
+  }
+  // 방어구 상인은 가방을 늘 하나는 들여놓는다 (같은 확률로 등급을 굴린다)
+  if (id === 'armor' && out.length > 0 && !out.some((it) => it.baseId === 'backpack')) {
+    out[out.length - 1] = rollItemOf(ctx, ['backpack'], out[out.length - 1].rarity);
   }
   // 좋은 물건이 위로
   return out.sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) || itemValue(b) - itemValue(a));

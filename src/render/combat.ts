@@ -2,7 +2,7 @@
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs } from '../judge';
-import { GAUGE_MAX, TICK_MS } from '../sim/constants';
+import { GAUGE_MAX, REDUCTION_PCT, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
 import { CLASSES, WEAPONS, type CheckType, type Grade } from '../sim/data';
 import { bagCount } from '../sim/inventory';
@@ -80,6 +80,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawActions(ctx, L, state, enc, view);
   drawButtons(ctx, L, state, enc, view);
   drawCastFx(ctx, L, w, h, enc, view);
+  drawShieldFx(ctx, L, h, enc, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawDamageNumbers(ctx, L, h, enc, view);
   drawPopups(ctx, L, h, enc, view);
@@ -226,7 +227,12 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
     const side = i % 2 === 0 ? -1 : 1;
     const k = Math.floor(i / 2) + 1;
     const def = defOf(state, m);
-    drawFigure(ctx, g.cx + side * k * g.size * 0.5, g.ground - h * 0.04, g.size * 0.55, def.color, def.glyph, true, m.castingCheckId !== -1);
+    const fx = g.cx + side * k * g.size * 0.5;
+    const fsz = g.size * 0.55;
+    const fg = g.ground - h * 0.04;
+    drawFigure(ctx, fx, fg, fsz, def.color, def.glyph, true, m.castingCheckId !== -1);
+    // 후위도 머리 위에 작은 행동 막대
+    bar(ctx, fx - fsz * 0.2, fg - fsz * 1.1, fsz * 0.4, 4 * L.s, m.combatGauge / GAUGE_MAX, m.combatGauge >= GAUGE_MAX * 0.75 ? '#ff8a3a' : '#a07cff');
   });
   const leader = state.monsters[enc.leaderId];
   const def = defOf(state, leader);
@@ -244,6 +250,7 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
     ctx.fill();
     ctx.restore();
   }
+  drawHeadBars(ctx, L, g, leader, view.realMs);
   const headY = g.ground - g.size * 1.08;
   if (leader.groggy > 0) {
     text(ctx, `★ 그로기 ${((leader.groggy * TICK_MS) / 1000).toFixed(1)}초 ★`, g.cx, headY - 26 * L.s, 18 * L.s, '#ffd24a', 'center', true);
@@ -531,6 +538,141 @@ function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, e
     if (p.sub !== '') text(ctx, p.sub, g.cx, y + 30 * s, 18 * s, '#ffffff', 'center', true, 'middle');
     ctx.restore();
   });
+}
+
+/**
+ * 상대 머리 오른쪽 작은 판: 체력 막대(숫자) + 행동 게이지. 게이지가 75%를 넘으면 주황으로 맥박치며 "곧 행동"
+ * 조우하자마자 상대가 언제 움직일지 눈에 들어오게 한다 (위쪽 띠의 같은 정보를 가까이에 한 번 더)
+ */
+function drawHeadBars(ctx: CanvasRenderingContext2D, L: CombatLayout, g: { cx: number; ground: number; size: number }, m: Monster, now: number): void {
+  const s = L.s;
+  const bw = Math.max(74 * s, Math.min(130 * s, g.size * 0.42));
+  const bx = g.cx + g.size * 0.22 + 10 * s;
+  const by = g.ground - g.size * 0.98;
+  const gauge = m.combatGauge / GAUGE_MAX;
+  const casting = m.castingCheckId !== -1;
+  const soon = !casting && gauge >= 0.75;
+  const pulse = 0.5 + 0.5 * Math.sin(now / 90);
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,8,6,0.72)';
+  roundRect(ctx, bx - 7 * s, by - 7 * s, bw + 14 * s, 42 * s, 5 * s);
+  ctx.fill();
+  ctx.strokeStyle = soon ? `rgba(255,138,58,${0.5 + 0.5 * pulse})` : 'rgba(168,131,76,0.55)';
+  ctx.lineWidth = soon ? 2 : 1;
+  ctx.stroke();
+  ctx.restore();
+  bar(ctx, bx, by, bw, 9 * s, m.hp / m.maxHp, '#d84a3a', `head.hp.${m.id}`);
+  text(ctx, `${m.hp}`, bx + bw, by - 1 * s, 9 * s, '#ffd6c8', 'right', true);
+  bar(ctx, bx, by + 15 * s, bw, 7 * s, gauge, soon ? '#ff8a3a' : '#a07cff');
+  const label = casting ? '시전 중' : soon ? '곧 행동!' : '행동';
+  ctx.save();
+  if (soon) ctx.globalAlpha = 0.6 + 0.4 * pulse;
+  text(ctx, label, bx, by + 24 * s, 9.5 * s, casting ? '#ffb08a' : soon ? '#ffb08a' : '#b9a0ff', 'left', soon || casting);
+  ctx.restore();
+}
+
+/** 방패 모양 (윗변이 살짝 휜 카이트 방패) */
+function shieldPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.8, cy - r * 0.82);
+  ctx.quadraticCurveTo(cx, cy - r * 1.04, cx + r * 0.8, cy - r * 0.82);
+  ctx.lineTo(cx + r * 0.8, cy - r * 0.05);
+  ctx.quadraticCurveTo(cx + r * 0.74, cy + r * 0.6, cx, cy + r);
+  ctx.quadraticCurveTo(cx - r * 0.74, cy + r * 0.6, cx - r * 0.8, cy - r * 0.05);
+  ctx.closePath();
+}
+
+/**
+ * 스왑으로 상대 공격을 막았을 때: 상대 앞에 방패가 튀어나오고, 부딪힌 자리에서 빛 고리와 불꽃이 튄다.
+ * Perfect는 금빛 방패 + "완벽 방어", Good은 강철 방패에 금 + "막음". 아래에 줄인 피해 %
+ */
+function drawShieldFx(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, enc: Encounter, view: CombatView): void {
+  const f = latest(view.fx, (x) => x.target === 'hero' && x.check === 'swap' && x.grade !== undefined && x.grade !== 'miss');
+  if (f === null) return;
+  const age = view.realMs - f.born;
+  const LIFE = 900;
+  if (age >= LIFE) return;
+  const s = L.s;
+  const g = enemyGeom(L, h, enc.distance);
+  const perfect = f.grade === 'perfect';
+  const r = Math.max(46 * s, Math.min(110 * s, g.size * 0.26));
+  const cx = g.cx;
+  const cy = g.ground - g.size * 0.3;
+  const pop = age < 110 ? 0.55 + (age / 110) * 0.6 : age < 200 ? 1.15 - ((age - 110) / 90) * 0.15 : 1;
+  const alpha = age < 520 ? 1 : 1 - (age - 520) / (LIFE - 520);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, alpha);
+  // 부딪힌 빛 고리
+  if (age < 420) {
+    const k = age / 420;
+    ctx.strokeStyle = perfect ? '#fff0b0' : '#d8e8ff';
+    ctx.lineWidth = (1 - k) * 10 * s + 1;
+    ctx.globalAlpha = Math.max(0, alpha * (1 - k));
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.2, r * (0.9 + k * 1.1), 0, Math.PI * 2);
+    ctx.stroke();
+    // 불꽃
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 2.5 * s;
+    for (let i = 0; i < 10; i++) {
+      const a = (Math.PI * 2 * i) / 10 + 0.3;
+      const d0 = r * (0.95 + k * 0.6);
+      const d1 = d0 + r * 0.35 * (1 - k);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * d0, cy - r * 0.2 + Math.sin(a) * d0);
+      ctx.lineTo(cx + Math.cos(a) * d1, cy - r * 0.2 + Math.sin(a) * d1);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = Math.max(0, alpha);
+  }
+  ctx.translate(cx, cy);
+  ctx.scale(pop, pop);
+  const grad = ctx.createLinearGradient(0, -r, 0, r);
+  if (perfect) {
+    grad.addColorStop(0, '#fff2b8');
+    grad.addColorStop(0.45, '#e0b040');
+    grad.addColorStop(1, '#7a5214');
+  } else {
+    grad.addColorStop(0, '#eef3fa');
+    grad.addColorStop(0.5, '#8c9db4');
+    grad.addColorStop(1, '#3c4656');
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  shieldPath(ctx, 3 * s, 5 * s, r);
+  ctx.fill();
+  ctx.fillStyle = grad;
+  shieldPath(ctx, 0, 0, r);
+  ctx.fill();
+  ctx.lineWidth = 3 * s;
+  ctx.strokeStyle = perfect ? '#fff6d0' : '#e8eef8';
+  ctx.stroke();
+  // 가운데 문양 (십자)
+  ctx.strokeStyle = perfect ? 'rgba(120,70,10,0.8)' : 'rgba(40,50,70,0.75)';
+  ctx.lineWidth = 4 * s;
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 0.62);
+  ctx.lineTo(0, r * 0.62);
+  ctx.moveTo(-r * 0.45, -r * 0.18);
+  ctx.lineTo(r * 0.45, -r * 0.18);
+  ctx.stroke();
+  // Good은 금이 간다
+  if (!perfect) {
+    ctx.strokeStyle = 'rgba(20,24,32,0.85)';
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.35, -r * 0.8);
+    ctx.lineTo(r * 0.15, -r * 0.45);
+    ctx.lineTo(r * 0.32, -r * 0.2);
+    ctx.lineTo(r * 0.1, r * 0.1);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, alpha);
+  const cut = REDUCTION_PCT[f.grade === 'perfect' ? 'perfect' : 'good'];
+  outlinedText(ctx, perfect ? '완벽 방어!' : '막음!', cx, cy + r * 1.25, 20 * s, perfect ? '#ffe9a8' : '#dfe8f6');
+  outlinedText(ctx, `피해 -${cut}%`, cx, cy + r * 1.25 + 22 * s, 14 * s, '#ffffff');
+  ctx.restore();
 }
 
 // ---- 타격 연출 --------------------------------------------------------------

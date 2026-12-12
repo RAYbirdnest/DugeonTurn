@@ -70,13 +70,13 @@ export const REGROUP_TICKS = 200;
 
 // ---- 페이즈와 던전 붕괴 -------------------------------------------------------
 
-/** 페이즈 길이(틱): 6분 · 5분 · 4분 · 3분. 4페이즈가 끝나면 던전이 완전히 무너진다 */
-export const PHASE_TICKS: readonly number[] = [3600, 3000, 2400, 1800];
+/** 페이즈 길이(틱): 4분 30초 · 4분 · 3분 15초 · 2분 30초 (한 판 최대 14분 15초). 4페이즈가 끝나면 던전이 완전히 무너진다 */
+export const PHASE_TICKS: readonly number[] = [2700, 2400, 1950, 1500];
 /**
  * 페이즈별 탈출구가 열리는 시점 (페이즈 길이의 %, -1이면 열리지 않음).
- * 1페이즈는 탐험 시간이라 탈출구가 없고, 2페이즈 중반에 첫 탈출구가 열린다.
+ * 1페이즈는 탐험 시간이라 탈출구가 없고, 2페이즈 초반(30%, 판 시작 5분 42초)에 첫 탈출구가 열린다.
  */
-export const EXIT_OPEN_PCT: readonly number[] = [-1, 50, 0, 0];
+export const EXIT_OPEN_PCT: readonly number[] = [-1, 30, 0, 0];
 /** 페이즈별 탈출구 수 [최소, 최대] */
 export const EXIT_COUNT: readonly (readonly [number, number])[] = [
   [0, 0],
@@ -106,9 +106,16 @@ export const EXIT_HINT_JITTER = 3;
 
 // ---- 파밍 ------------------------------------------------------------------
 
-/** 가방 6×5칸. 아이템마다 차지하는 칸이 다르다 (무게 시스템은 없음) */
+/** 가방 없이 기본 6×5칸. 아이템마다 차지하는 칸이 다르다 (무게 시스템은 없음) */
 export const BAG_COLS = 6;
 export const BAG_ROWS = 5;
+/** 장비 가방 칸에 낀 가방의 등급별 크기 [가로, 세로]: 40 · 45 · 50 · 60칸. 가방은 능력치를 올리지 않는다 */
+export const BAG_DIMS: Readonly<Record<'common' | 'uncommon' | 'rare' | 'unique', readonly [number, number]>> = {
+  common: [8, 5],
+  uncommon: [9, 5],
+  rare: [10, 5],
+  unique: [10, 6],
+};
 /** 안전 주머니 3칸. 죽어도 남는다. 보물(잡템)·반지·목걸이만 넣을 수 있다 */
 export const POCKET_COLS = 3;
 export const POCKET_ROWS = 1;

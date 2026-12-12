@@ -136,7 +136,8 @@ export function createGame(opts: GameOptions): GameState {
 /** 저장된 장비를 끼우고, 빈 무기 칸은 직업 기본 장비로 채운다 (저장된 장비가 없으면 기본 장비 전부) */
 function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>> | null): void {
   const starter = CLASSES[state.hero.classId].starter;
-  for (const slot of EQUIP_SLOTS) {
+  // 가방을 먼저 끼워야 가방 크기가 정해진다 (뒤에서 가방에 넣는 것들이 들어갈 자리)
+  for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag')]) {
     const saved = loadout?.[slot];
     if (saved !== undefined) {
       const it = cloneItem(state, saved);
