@@ -314,6 +314,9 @@ export function lobbySnapshot(p: Profile, state: GameState): Profile {
  * 입장 순간: 착용 장비와 가방(소모품 포함)은 위험에 노출된다. 도중에 창을 닫으면 사망과 같다.
  * 창고에 남긴 것과 안전 주머니만 저장해 둔다.
  */
+/** 나이트메어 던전 입장비 (길잡이 고용). 파티원도 각자 낸다 */
+export const NIGHTMARE_FEE = 200;
+
 export function onEnter(p: Profile, state: GameState): Profile {
   const loadouts = { ...p.loadouts };
   delete loadouts[state.hero.classId];

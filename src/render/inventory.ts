@@ -12,9 +12,15 @@ import {
   CATEGORIES,
   CATEGORY_LABEL,
   inCategory,
+  SORT_KEYS,
   SORT_LABEL,
+  SORT_STATS,
+  sortActive,
+  sortStatLabel,
+  sortSummary,
+  STASH_MAX,
   type ItemCategory,
-  type SortMode,
+  type SortSpec,
   EQUIP_SLOT_LABEL,
   EQUIP_SLOTS,
   entryDims,
@@ -98,8 +104,10 @@ export interface InvUi {
   popup: boolean;
   /** 이 시각이 되면 팝업을 연다 (더블탭을 기다리는 중) */
   popupAt: number;
-  /** 창고 정렬 기준. 고르면 새 물건이 들어와도 계속 이 기준으로 정렬된다 (null: 들어온 순서) */
-  sortMode: SortMode | null;
+  /** 창고 정렬 기준 (켠 순서대로). 켜 두면 새 물건이 들어와도 계속 이 기준으로 정렬된다 */
+  sort: SortSpec;
+  /** 정렬 창이 열려 있는지 */
+  sortOpen: boolean;
   /** 창고 종류별 보기 */
   filter: ItemCategory;
   lastTap: { key: string; t: number } | null;
@@ -120,7 +128,8 @@ export function createInvUi(): InvUi {
     view: 'bag',
     popup: false,
     popupAt: 0,
-    sortMode: null,
+    sort: { keys: [], stat: null },
+    sortOpen: false,
     filter: 'all',
     lastTap: null,
   };
@@ -748,7 +757,17 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
   }
   if (c.items.length > 0) button(ctx, L.takeAll, state.phase === 'lobby' ? '모두 꺼내기' : '모두 가져가기', { s, size: L.compact ? 13 : 12 });
   if (isStash && c.items.length > 1) {
-    button(ctx, L.sort, ui.sortMode === null ? '정렬 끔' : `정렬 ${SORT_LABEL[ui.sortMode]}`, { s, size: L.compact ? 13 : 12, active: ui.sortMode !== null });
+    button(ctx, L.sort, `정렬 ${ui.sortOpen ? '▴' : '▾'}`, { s, size: L.compact ? 13 : 12, active: sortActive(ui.sort) || ui.sortOpen });
+  }
+  if (isStash) {
+    // 창고 개수: 넘치면 빨갛게 (탈출 전리품은 넘쳐도 들어온다)
+    const n = c.items.length;
+    const over = n > STASH_MAX;
+    ctx.font = font(14 * s, true, true);
+    const cx = L.compact ? r.x + 8 : r.x + 12 * s + ctx.measureText(c.label).width + 8 * s;
+    const cy = L.compact ? L.sort.y + L.sort.h / 2 - 6 : r.y + 15 * s;
+    txt(ctx, `${n}/${STASH_MAX}${over ? ' · 넘침: 정리 필요' : ''}`, cx, cy, (L.compact ? 11 : 11.5) * s, over ? T.dangerHi : n >= STASH_MAX * 0.9 ? '#ffcf6a' : T.textDim, { bold: over || n >= STASH_MAX * 0.9 });
+    if (sortActive(ui.sort) && !ui.sortOpen && !L.compact) txt(ctx, fit(ctx, `정렬: ${sortSummary(ui.sort)}`, r.w * 0.35, 10 * s), L.sort.x - 6 * s, L.sort.y + L.sort.h / 2, 10 * s, T.textFaint, { align: 'right', baseline: 'middle' });
   }
   const items = visibleItems(c, ui);
   if (isStash) {
@@ -819,6 +838,71 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
     button(ctx, L.pageNext, '▶', { s, disabled: page >= pages - 1 });
     text(ctx, `${page + 1} / ${pages}`, r.x + r.w / 2, L.pagePrev.y + L.pagePrev.h / 2, 12 * s, T.textSub, 'center', false, 'middle');
   }
+  if (isStash && ui.sortOpen) drawSortPanel(ctx, L, ui);
+}
+
+// ---- 창고 정렬 창 (켜고 끄는 기준 여러 개 + 추가 스탯 하나) ----------------------------
+
+interface SortPanelLayout {
+  box: Rect;
+  keys: Rect[];
+  clear: Rect;
+  stats: Rect[];
+  statLabelY: number;
+}
+
+function sortPanelLayout(L: InvLayout): SortPanelLayout {
+  const s = L.compact ? 1 : L.s;
+  const r = L.container;
+  const pad = L.compact ? 8 : 10 * s;
+  const gap = L.compact ? 6 : 6 * s;
+  const ch = L.compact ? 36 : 28 * s;
+  const w = r.w - (L.compact ? 12 : 16 * s);
+  const x = r.x + (r.w - w) / 2;
+  const y = L.sort.y + L.sort.h + 4;
+  const titleH = L.compact ? 20 : 20 * s;
+  const kw = (w - pad * 2 - gap * 3) / 4;
+  const ky = y + pad + titleH;
+  const keys = [0, 1, 2].map((i) => ({ x: x + pad + i * (kw + gap), y: ky, w: kw, h: ch }));
+  const clear = { x: x + pad + 3 * (kw + gap), y: ky, w: kw, h: ch };
+  const statLabelY = ky + ch + (L.compact ? 8 : 10 * s);
+  const per = Math.max(3, Math.floor((w - pad * 2 + gap) / ((L.compact ? 66 : 70 * s) + gap)));
+  const sw = (w - pad * 2 - gap * (per - 1)) / per;
+  const sy = statLabelY + titleH;
+  const stats = SORT_STATS.map((_, i) => ({ x: x + pad + (i % per) * (sw + gap), y: sy + Math.floor(i / per) * (ch + gap), w: sw, h: ch }));
+  const rows = Math.ceil(SORT_STATS.length / per);
+  const h = sy + rows * ch + (rows - 1) * gap + pad - y;
+  return { box: { x, y, w, h }, keys, clear, stats, statLabelY };
+}
+
+function drawSortPanel(ctx: CanvasRenderingContext2D, L: InvLayout, ui: InvUi): void {
+  const P = sortPanelLayout(L);
+  const s = L.compact ? 1 : L.s;
+  const fs = (L.compact ? 12 : 11.5) * s;
+  panel(ctx, P.box, { tone: 'raised', accent: T.goldHi, glow: true });
+  const pad = L.compact ? 8 : 10 * s;
+  txt(ctx, fit(ctx, '정렬 기준: 누른 순서대로 적용 · 다시 누르면 끔', P.box.w - pad * 2, fs, true), P.box.x + pad, P.box.y + pad, fs, T.goldHi, { bold: true });
+  SORT_KEYS.forEach((k, i) => {
+    const order = ui.sort.keys.indexOf(k);
+    chip(ctx, P.keys[i], `${order >= 0 ? `${order + 1}. ` : ''}${SORT_LABEL[k]}`, order >= 0, { s });
+  });
+  button(ctx, P.clear, '모두 끄기', { s, kind: 'ghost', size: L.compact ? 12 : 11, disabled: !sortActive(ui.sort) });
+  const so = ui.sort.keys.indexOf('stat');
+  txt(ctx, fit(ctx, `추가 스탯 (하나): 그 옵션이 높은 장비부터${so >= 0 && ui.sort.stat !== null ? ` · ${so + 1}순위 ${sortStatLabel(ui.sort.stat)}` : ''}`, P.box.w - pad * 2, fs), P.box.x + pad, P.statLabelY, fs, T.textSub);
+  SORT_STATS.forEach((k, i) => chip(ctx, P.stats[i], sortStatLabel(k), ui.sort.stat === k && so >= 0, { s }));
+}
+
+export type SortHit = { kind: 'sortKey'; key: (typeof SORT_KEYS)[number] } | { kind: 'sortStat'; stat: (typeof SORT_STATS)[number] } | { kind: 'sortClear' } | { kind: 'sortInside' } | null;
+
+/** 정렬 창이 열려 있을 때 누른 곳 (창 밖이면 null: 창을 닫는다) */
+export function hitSortPanel(state: GameState, ui: InvUi, w: number, h: number, top: number, x: number, y: number): SortHit {
+  const L = invLayout(w, h, top, ui.view, bagDims(state));
+  const P = sortPanelLayout(L);
+  if (!inRect(P.box, x, y)) return null;
+  for (let i = 0; i < P.keys.length; i++) if (inRect(P.keys[i], x, y)) return { kind: 'sortKey', key: SORT_KEYS[i] };
+  if (inRect(P.clear, x, y)) return { kind: 'sortClear' };
+  for (let i = 0; i < P.stats.length; i++) if (inRect(P.stats[i], x, y)) return { kind: 'sortStat', stat: SORT_STATS[i] };
+  return { kind: 'sortInside' };
 }
 
 function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState): void {
@@ -834,7 +918,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   // 장비 옵션 합계 (있는 것만)
   if (g.evadePct > 0) uniq.push(`회피 +${g.evadePct}%p`);
   if (g.atkSpdPct > 0) uniq.push(`행동 속도 +${Math.min(40, g.atkSpdPct)}%`);
-  if (g.poisePct > 0) uniq.push(`체간 피해 +${g.poisePct}%`);
+  if (g.poisePct > 0) uniq.push(`무력화 피해 +${g.poisePct}%`);
   if (g.critPct > 0) uniq.push(`그로기 치명타 +${g.critPct}%`);
   if (g.debuffDurPct > 0) uniq.push(`거는 디버프 +${g.debuffDurPct}%`);
   if (g.debuffResPct > 0) uniq.push(`받는 디버프 -${g.debuffResPct}%`);

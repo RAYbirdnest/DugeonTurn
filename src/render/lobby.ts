@@ -15,9 +15,9 @@ import {
   type MerchantId,
   type MerchantsState,
 } from '../merchants';
-import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, type ClassId, type Difficulty, type SkillId } from '../sim/data';
+import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, type ClassId, type Difficulty, type SkillId } from '../sim/data';
 import { skillDamage } from '../sim/combat';
-import { STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
+import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { PERK_SLOT_LEVELS } from '../sim/constants';
 import { CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
@@ -29,7 +29,7 @@ import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
 import { megaphoneIcon } from './news';
-import { badge, button, chip, coin, divider, dot, drawBackdrop, fit, floatText, font, hot, meter, panel, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap } from './theme';
+import { badge, button, chip, coin, divider, dot, drawBackdrop, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
 
 export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options';
 /** 숫자 키로 바로 가는 화면 */
@@ -616,7 +616,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
 
 /** 던전 난이도 한 줄 설명 (홈 아래 알림용) */
 export function difficultyNote(d: Difficulty): string {
-  return d === 'nightmare' ? '나이트메어: 엘리트가 많고 나이트메어 등급 몹이 섞인다 · 드랍 등급이 높다 · 잠긴 방 2개 · 이벤트 4개' : '일반: 일반·엘리트 몹 · 잠긴 방 1개 · 이벤트 3개';
+  return d === 'nightmare' ? '나이트메어: 더 강한 몬스터가 나오고 좋은 장비가 더 잘 나온다 · 입장비 200골드 (길잡이)' : '일반: 처음이라면 여기서';
 }
 
 export type HomeHit =
@@ -885,7 +885,8 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   const st = info.hero.stats;
   STAT_KEYS.forEach((k, i) => {
     const r = C.chips[i];
-    chip(ctx, r, `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k]}`, info.statSel === k, { s });
+    // 기준 15보다 낮으면 붉게, 높으면 초록
+    chip(ctx, r, `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k]}`, info.statSel === k, { s, textColor: st[k] < STAT_BASE ? '#ff8a7a' : st[k] > STAT_BASE ? '#9fe08a' : undefined });
   });
 
   // [퍽 | 스킬]
@@ -973,11 +974,14 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     const fs1 = (UI.compact ? 12 : 13) * s;
     const fs2 = (UI.compact ? 10 : 11) * s;
     const two = r.h >= fs1 + fs2 + 10;
-    const dmg = sk.noHit === true ? '' : ` · 예상 ${skillDamage(info.hero, sid)}${(sk.hits ?? 1) > 1 ? `×${sk.hits}` : ''}`;
-    const head = `${sk.name} ${skillCoef(sid)}${dmg} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`;
+    const dmg = sk.noHit === true ? '' : `예상 ${skillDamage(info.hero, sid)}${(sk.hits ?? 1) > 1 ? `×${sk.hits}` : ''} · `;
+    // 이름 · [물리 240%](붉은색) · 예상 피해 · 쿨 · 거리
+    const segs: Seg[] = [{ t: `${sk.name}  `, c: on ? T.goldHi : T.text, bold: true }];
+    skillCoefParts(sid).forEach((p, k) => segs.push({ t: `${k > 0 ? ' · ' : ''}${p.text}`, c: p.color, bold: true }));
+    segs.push({ t: `  ${dmg}쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`, c: T.textDim });
     ctx.save();
     if (!unlocked) ctx.globalAlpha = 0.5;
-    txt(ctx, fit(ctx, head, r.w - 70 * s, fs1, true), r.x + 10 * s, two ? r.y + 5 * s : r.y + r.h / 2 - fs1 / 2, fs1, on ? T.goldHi : T.text, { bold: true });
+    richText(ctx, segs, r.x + 10 * s, two ? r.y + 5 * s : r.y + r.h / 2 - fs1 / 2, fs1, { maxW: r.w - 70 * s });
     if (two) txt(ctx, fit(ctx, sk.desc ?? '', r.w - 20 * s, fs2), r.x + 10 * s, r.y + r.h - fs2 - 6 * s, fs2, T.textDim);
     ctx.restore();
     const tag = !unlocked ? `Lv ${need}` : on ? `직업 ${slot + 1}` : '';

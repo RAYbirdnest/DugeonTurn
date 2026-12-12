@@ -2,11 +2,11 @@
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
-import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, RARITIES, rollChestItems, stackCount } from './items';
+import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
-import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster } from './types';
+import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster, OptionKey } from './types';
 import { clamp } from './util';
 
 export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck', 'bag'];
@@ -301,26 +301,83 @@ function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntr
 
 // ---- 정렬 (창고) -------------------------------------------------------------
 
-export type SortMode = 'kind' | 'rarity' | 'value';
-export const SORT_MODES: readonly SortMode[] = ['kind', 'rarity', 'value'];
-export const SORT_LABEL: Record<SortMode, string> = { kind: '종류', rarity: '등급', value: '가치' };
+/** 창고 정렬 기준. 여러 개를 켤 수 있고 켠 순서대로 먼저 적용한다. stat은 고른 추가 스탯이 높은 순 */
+export type SortKey = 'rarity' | 'kind' | 'value' | 'stat';
+export interface SortSpec {
+  keys: SortKey[];
+  /** 추가 스탯 정렬에 쓸 옵션 (keys에 'stat'이 있을 때) */
+  stat: OptionKey | null;
+}
+export const SORT_KEYS: readonly Exclude<SortKey, 'stat'>[] = ['rarity', 'kind', 'value'];
+export const SORT_LABEL: Record<SortKey, string> = { rarity: '등급별', kind: '무기별', value: '가치순', stat: '추가 스탯' };
+/** 정렬 창에 보이는 추가 스탯 */
+export const SORT_STATS: readonly OptionKey[] = ['str', 'agi', 'dex', 'vit', 'wil', 'int', 'det', 'all', 'power', 'hp', 'reduce', 'atkSpd', 'crit', 'evade'];
+export function sortStatLabel(k: OptionKey): string {
+  return OPTION_NAME[k] ?? k;
+}
+export function emptySort(): SortSpec {
+  return { keys: [], stat: null };
+}
+export function sortActive(spec: SortSpec): boolean {
+  return spec.keys.length > 0;
+}
+/** 정렬 기준 한 줄: 등급 → 힘 */
+export function sortSummary(spec: SortSpec): string {
+  return spec.keys.map((k) => (k === 'stat' && spec.stat !== null ? sortStatLabel(spec.stat) : SORT_LABEL[k])).join(' → ');
+}
+/** 저장용 글자 ↔ 정렬 기준 (예전 저장본의 'kind'·'rarity'·'value'도 읽는다) */
+export function sortToString(spec: SortSpec): string {
+  return `${spec.keys.join(',')}|${spec.stat ?? ''}`;
+}
+export function sortFromString(v: unknown): SortSpec {
+  if (typeof v !== 'string') return emptySort();
+  const [ks, st] = v.split('|');
+  const keys = (ks ?? '').split(',').filter((k): k is SortKey => k === 'rarity' || k === 'kind' || k === 'value' || k === 'stat');
+  const stat = SORT_STATS.includes(st as OptionKey) ? (st as OptionKey) : null;
+  return { keys: [...new Set(keys)].filter((k) => k !== 'stat' || stat !== null), stat };
+}
+
+/** 창고에 둘 수 있는 물건 수 (겹친 더미는 1개). 탈출 전리품은 넘쳐도 들어오고, 넘친 동안은 다른 방법으로 넣을 수 없다 */
+export const STASH_MAX = 100;
+
+/** 창고가 이 물건을 더 받을 수 있는지 (이미 있는 더미에 모두 겹치면 자리를 쓰지 않는다) */
+export function stashHasRoom(c: Container, item: Item): boolean {
+  if (c.items.length < STASH_MAX) return true;
+  if (!isConsumable(item)) return false;
+  const max = itemBase(item).stack;
+  const free = c.items.filter((it) => canStack(it, item)).reduce((a, it) => a + Math.max(0, max - stackCount(it)), 0);
+  return free >= stackCount(item);
+}
+
+/** 이 물건이 가진 추가 스탯 값 (기본 스탯은 '모든 스탯' 옵션도 더한다) */
+function statValue(it: Item, k: OptionKey): number {
+  const base = k === 'str' || k === 'agi' || k === 'dex' || k === 'vit' || k === 'wil' || k === 'int' || k === 'det';
+  let v = 0;
+  for (const o of [...it.options, ...(it.unique !== null ? [it.unique] : [])]) {
+    if (o.key === k || (base && o.key === 'all')) v += o.value;
+  }
+  return v;
+}
 
 /** 종류 순서: 무기 → 방어구(머리~망토) → 장신구 → 소모품 → 보물 */
 const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'material', 'valuable'];
 
-/** 창고 목록을 정렬한 새 배열. 같으면 등급 높은 것·비싼 것·이름 순 */
-export function sortItems(items: readonly Item[], mode: SortMode): Item[] {
+/** 창고 목록을 정렬한 새 배열. 켠 기준 순서대로, 같으면 이름(같은 무기끼리 모임) · 등급 · 가치 순 */
+export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
+  if (!sortActive(spec)) return [...items];
   const kind = (it: Item): number => KIND_ORDER.indexOf(itemBase(it).slot);
   const rar = (it: Item): number => -RARITIES.indexOf(it.rarity);
   const val = (it: Item): number => -itemValue(it);
+  const stat = (it: Item): number => (spec.stat === null ? 0 : -statValue(it, spec.stat));
   const name = (a: Item, b: Item): number => itemBase(a).name.localeCompare(itemBase(b).name, 'ko');
-  const keys: ((it: Item) => number)[] = mode === 'kind' ? [kind, rar, val] : mode === 'rarity' ? [rar, kind, val] : [val, rar, kind];
+  const by: Record<SortKey, (it: Item) => number> = { rarity: rar, kind, value: val, stat };
+  const keys = spec.keys.map((k) => by[k]);
   return [...items].sort((a, b) => {
     for (const k of keys) {
       const d = k(a) - k(b);
       if (d !== 0) return d;
     }
-    return name(a, b) || a.id - b.id;
+    return name(a, b) || rar(a) - rar(b) || val(a) - val(b) || a.id - b.id;
   });
 }
 
@@ -738,6 +795,11 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       if (src === null || src.from === 'container') return true;
       if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, true);
+      const here = accessibleContainer(state);
+      if (state.phase === 'lobby' && here !== undefined && here.kind === 'stash' && !stashHasRoom(here, src.item)) {
+        log(state, 'warn', `창고가 가득 찼다 (${here.items.length}/${STASH_MAX}) · 팔거나 정리한 뒤에 넣을 수 있다`);
+        return true;
+      }
       removeFromSource(state, src);
       dropToGround(state, src.item);
       log(state, 'inventory', `${state.phase === 'lobby' ? '창고에 넣었다' : '버렸다'}: ${itemTitle(src.item)}`);

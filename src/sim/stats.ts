@@ -175,7 +175,16 @@ export function deriveStats(stats: Stats, equipCost: number): Derived {
 }
 
 /** 스탯 하나가 무엇을 올리는지 (지금 값 기준, 화면 설명용) */
+export const STAT_BASE = 15;
+
 export function statEffects(key: StatKey, v: number): string[] {
+  const lines = statEffectLines(key, v);
+  if (v < STAT_BASE) lines.unshift(`기준(${STAT_BASE})보다 ${STAT_BASE - v} 낮다: 아래 능력치가 기준보다 떨어진다`);
+  else if (v > STAT_BASE) lines.unshift(`기준(${STAT_BASE})보다 ${v - STAT_BASE} 높다`);
+  return lines;
+}
+
+function statEffectLines(key: StatKey, v: number): string[] {
   const sign = (n: number): string => `${n >= 0 ? '+' : ''}${n}`;
   switch (key) {
     case 'agi':

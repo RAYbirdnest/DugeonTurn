@@ -1,5 +1,5 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
-// 거리·사거리 + 스킬체크(받아치기) + 반격·체간·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
+// 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
 import {
   BACKSTEP_CD_TICKS,
@@ -29,6 +29,8 @@ import {
   CLASS_SKILL_LEVELS,
   CLASSES,
   skillCoef,
+  skillCoefParts,
+  DMG_COLOR,
   DEBUFF_LABEL,
   GRADE_LABEL,
   POISON_MAX_STACKS,
@@ -76,6 +78,8 @@ export interface ActionInfo {
   ok: boolean;
   /** 못 쓰는 이유나 덧붙일 말 */
   note: string;
+  /** 덧붙일 말의 색 (물리 붉은색 · 마법 파란색 · 회복 초록) */
+  color?: string;
 }
 
 /** 행동 게이지가 가득 차서 행동을 기다리는 중인지 */
@@ -100,7 +104,8 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     if (outOfRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
     // 버튼에는 계수와 예상 피해를 보인다 (예: 240% · 48)
     const est = s.noHit === true ? '' : ` · ${skillDamage(h, id)}`;
-    return { label: s.name, ok: true, note: `${skillCoef(id)}${est}` };
+    const parts = skillCoefParts(id);
+    return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
   };
   const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
   const classSkill2: ActionInfo =
@@ -108,7 +113,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const basic: ActionInfo =
     d > w.maxRange
       ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
-      : { label: '기본 공격', ok: true, note: d < w.minRange ? '너무 가까움: 피해 절반' : `100% · ${basicDamage(h)}` };
+      : { label: '기본 공격', ok: true, note: d < w.minRange ? '너무 가까움: 피해 절반' : `물리 100% · ${basicDamage(h)}`, color: DMG_COLOR.phys };
   const move: ActionInfo = w.ranged
     ? h.backstepCd > 0
       ? { label: '물러나기', ok: false, note: `${((h.backstepCd * TICK_MS) / 1000).toFixed(1)}초` }
@@ -529,7 +534,7 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill:
   if ((s.executeBonusPct ?? 0) > 0 && first.hp * 2 <= first.maxHp) extra += s.executeBonusPct ?? 0;
   const targets = enc.followerIds.map((fid) => state.monsters[fid]).filter((m) => m.alive);
   const hits = Math.max(1, s.hits ?? 1);
-  // 퍽 '분쇄': 체간이 절반 이하인 상대는 기술을 맞기 전에 그로기
+  // 퍽 '분쇄': 무력화 게이지가 절반 이하인 상대는 기술을 맞기 전에 그로기
   if ((h.mods?.shatter ?? 0) > 0 && first.groggy === 0 && first.poise * 2 <= first.maxPoise) makeGroggy(state, enc, first, '분쇄');
   // 퍽 '암살': 그로기 상대에게 쓴 직업 스킬은 체력이 낮으면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
   const assassin = h.mods?.assassinatePct ?? 0;
@@ -857,7 +862,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   if (counter) {
     const parry = c.type === 'parry';
     const power = pct(parry ? 150 : 80, 100 + h.gear.counterPct);
-    // 퍽 '철벽 응수': 받아치기 반격의 체간 피해 2배
+    // 퍽 '철벽 응수': 받아치기 반격의 무력화 피해 2배
     const poiseMult = parry && (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100;
     heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, power, parry ? 35 : 20, parry ? '받아치기 반격' : '반격', { poiseMult });
     // 퍽 '연속 응수': 반격하면 행동 게이지가 찬다

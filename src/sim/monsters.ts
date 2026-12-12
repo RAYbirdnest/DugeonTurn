@@ -3,7 +3,7 @@
 import { MONSTERS, TIER_LABEL, type MonsterDef, type MonsterKind, type MonsterTier } from './data';
 import type { GameState, Monster } from './types';
 
-/** 등급별 배율: 체력 · 피해 · 체간 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
+/** 등급별 배율: 체력 · 피해 · 무력화 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
   normal: { hp: 100, dmg: 100, poise: 100, speed: 0, guard: 0, diff: 0, xp: 100 },
   elite: { hp: 170, dmg: 125, poise: 140, speed: 10, guard: 5, diff: 10, xp: 250 },

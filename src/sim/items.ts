@@ -156,16 +156,16 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   oldMap: valuable('낡은 보물 지도', '보물지도', 2, 1, 30),
   dragonScale: valuable('용의 비늘', '용비늘', 2, 2, 140),
   jeweledCrown: valuable('보석 왕관', '왕관', 2, 2, 160),
-  potion: consumable('회복 물약', '물약', 10, '체력 35% 회복 · 탐험·전투 중 사용 (1번 키)'),
-  axe: consumable('작은 손도끼', '손도끼', 6, '던져서 피해 12 · 전사·바바리안 사용 (2번 키)', ['warrior', 'barbarian']),
-  star: consumable('투척 표창', '표창', 6, '던져서 피해 9 · 체간 피해 큼 · 도적만 사용 (2번 키)', ['rogue']),
+  potion: consumable('회복 물약', '물약', 10, '최대 체력의 35%를 회복하고 출혈·독을 멈춘다 · 탐험·전투 중 사용 (1번 키)'),
+  axe: consumable('작은 손도끼', '손도끼', 6, '던져서 물리 피해 12 · 전사·바바리안만 쓸 수 있다 (2번 키)', ['warrior', 'barbarian']),
+  star: consumable('투척 표창', '표창', 6, '던져서 물리 피해 9 · 무력화 피해가 크다 · 도적만 쓸 수 있다 (2번 키)', ['rogue']),
   ironScrap: material('철 조각', '철조각', 5, '은신처 시설 재료 (침상·지도 탁자·훈련장) · 제작·강화는 다음 업데이트'),
   toughLeather: material('질긴 가죽', '가죽', 5, '은신처 시설 재료 (침상·약초밭·훈련장) · 제작·강화는 다음 업데이트'),
   arcaneDust: material('마력 가루', '마력가루', 8, '은신처 시설 재료 (약초밭·지도 탁자) · 제작·강화는 다음 업데이트'),
-  key: consumable('녹슨 열쇠', '열쇠', 60, '잠긴 방의 문으로 걸어가면 열린다 (1개 소모) · 드물게 엘리트·네임드·보스·상자에서'),
+  key: consumable('녹슨 열쇠', '열쇠', 60, '가방에 넣고 잠긴 방의 문으로 걸어가면 문이 열린다 (1개 소모) · 엘리트·네임드·보스·상자에서 드물게 나온다'),
 };
 
-/** 던지는 소모품의 피해와 체간 피해 */
+/** 던지는 소모품의 피해와 무력화 피해 */
 export const THROW_STATS: Readonly<Partial<Record<string, { damage: number; poise: number }>>> = {
   axe: { damage: 12, poise: 10 },
   star: { damage: 9, poise: 18 },
@@ -208,7 +208,7 @@ function optionPool(slot: SlotKind): readonly OptionKey[] {
   return ARMOR_OPTIONS;
 }
 
-const OPTION_NAME: Record<OptionKey, string> = {
+export const OPTION_NAME: Record<OptionKey, string> = {
   agi: '민첩',
   det: '탐지력',
   dex: '재주',
@@ -222,16 +222,16 @@ const OPTION_NAME: Record<OptionKey, string> = {
   reduce: '받는 피해',
   cdr: '쿨타임',
   atkSpd: '행동 속도',
-  poise: '체간 피해',
-  crit: '그로기 치명타 피해',
+  poise: '무력화 피해',
+  crit: '치명타 피해',
   evade: '회피',
   debuffDur: '거는 디버프 지속',
   debuffRes: '받는 디버프 지속',
   extract: '탈출 충전 시간',
   potion: '물약 회복량',
-  judge: '판정 창',
+  judge: '판정 여유',
   counter: '반격 피해',
-  retreat: '후퇴 확률',
+  retreat: '후퇴 성공 확률',
   killHeal: '처치 시 체력 회복',
 };
 
@@ -327,7 +327,7 @@ export function itemLines(item: Item): string[] {
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
-  if (b.damage > 0) head.push(`피해 ${b.damage}`);
+  if (b.damage > 0) head.push(`물리 피해 ${b.damage}`);
   head.push(`${b.w}×${b.h}칸`);
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];

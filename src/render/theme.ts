@@ -56,6 +56,37 @@ export function txt(ctx: CanvasRenderingContext2D, str: string, x: number, y: nu
   ctx.fillText(str, x, y);
 }
 
+/** 색이 다른 조각을 한 줄로 이어 쓴다 (넘치면 뒤를 …로 자른다). 쓴 폭을 돌려준다 */
+export interface Seg {
+  t: string;
+  c: string;
+  bold?: boolean;
+}
+export function richText(ctx: CanvasRenderingContext2D, segs: readonly Seg[], x: number, y: number, size: number, o: { align?: 'left' | 'center' | 'right'; maxW?: number; baseline?: CanvasTextBaseline; shadow?: boolean } = {}): number {
+  const widths = segs.map((g) => {
+    ctx.font = font(size, g.bold === true);
+    return ctx.measureText(g.t).width;
+  });
+  const total = widths.reduce((a, b) => a + b, 0);
+  const maxW = o.maxW ?? Infinity;
+  const shown = Math.min(total, maxW);
+  let cx = o.align === 'center' ? x - shown / 2 : o.align === 'right' ? x - shown : x;
+  let used = 0;
+  for (let i = 0; i < segs.length; i++) {
+    const g = segs[i];
+    const left = maxW - used;
+    if (left <= 4) break;
+    const str = widths[i] <= left ? g.t : fit(ctx, g.t, left, size, g.bold === true);
+    txt(ctx, str, cx, y, size, g.c, { bold: g.bold, baseline: o.baseline, shadow: o.shadow });
+    ctx.font = font(size, g.bold === true);
+    const w = ctx.measureText(str).width;
+    cx += w;
+    used += w;
+    if (str !== g.t) break;
+  }
+  return used;
+}
+
 /** 폭에 맞게 자르고 …를 붙인다 */
 export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, title = false): string {
   ctx.font = font(size, bold, title);
@@ -703,7 +734,7 @@ export function tabs(ctx: CanvasRenderingContext2D, rects: readonly Rect[], labe
 }
 
 /** 알약 모양 칩 (필터 등) */
-export function chip(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: boolean, o: { s?: number; count?: number; color?: string } = {}): void {
+export function chip(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: boolean, o: { s?: number; count?: number; color?: string; textColor?: string } = {}): void {
   const over = hot(r);
   const hover = over && ptr.mouse && !ptr.down;
   const pressed = over && ptr.down;
@@ -720,7 +751,7 @@ export function chip(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: 
   ripplesIn(ctx, r, rad);
   const size = (UI.compact ? 13 : 12) * s;
   const str = o.count !== undefined ? `${label} ${o.count}` : label;
-  txt(ctx, fit(ctx, str, r.w - 8, size, on), r.x + r.w / 2, r.y + r.h / 2 + 1 + (pressed ? 1 : 0), size, on ? T.goldHi : T.textSub, { align: 'center', bold: on, baseline: 'middle' });
+  txt(ctx, fit(ctx, str, r.w - 8, size, on), r.x + r.w / 2, r.y + r.h / 2 + 1 + (pressed ? 1 : 0), size, on ? T.goldHi : (o.textColor ?? T.textSub), { align: 'center', bold: on || o.textColor !== undefined, baseline: 'middle' });
   ctx.restore();
 }
 

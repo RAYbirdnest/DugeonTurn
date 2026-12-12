@@ -129,7 +129,7 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const ts = (UI.compact ? 14 : 17) * s;
   txt(ctx, '훈련 스킬', R.x + inner, R.y + inner, ts, T.goldHi, { bold: true, title: true });
   const tp = trainingPct(info.hideout);
-  txt(ctx, fit(ctx, `모든 직업 공통 · 하면 할수록 오른다 · 죽어도 유지${tp > 0 ? ` · 훈련장 +${tp}%` : ''}`, R.w - inner * 2 - 90 * s, 10 * s), R.x + R.w - inner, R.y + inner + 3 * s, 10 * s, T.textDim, { align: 'right' });
+  txt(ctx, fit(ctx, `모든 직업 공통 · 할수록 오르고 죽어도 유지 · Lv ${TRAIN_MAX_LEVEL}에 닿으면 효과가 한 번 더 커진다${tp > 0 ? ` · 훈련장 경험치 +${tp}%` : ''}`, R.w - inner * 2 - 90 * s, 10 * s), R.x + R.w - inner, R.y + inner + 3 * s, 10 * s, T.textDim, { align: 'right' });
   TRAIN_KEYS.forEach((k, i) => {
     const r = H.rows[i];
     const t = TRAIN_INFO[k];
@@ -144,7 +144,7 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     meter(ctx, r.x + p, my, r.w - p * 2, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `train.${k}`);
     if (r.h > fs1 + fs2 * 2 + p * 2 + 14 * s) {
       txt(ctx, fit(ctx, t.per, r.w - p * 2, fs2), r.x + p, my + 9 * s, fs2, T.ok);
-      txt(ctx, fit(ctx, `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ''}`, r.w - p * 2, fs2), r.x + p, my + 11 * s + fs2, fs2, T.textDim);
+      txt(ctx, fit(ctx, `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨 보너스 적용 중'}`, r.w - p * 2, fs2), r.x + p, my + 11 * s + fs2, fs2, T.textDim);
     } else if (r.h > fs1 + fs2 + p * 2 + 8 * s) txt(ctx, fit(ctx, `${t.per} · ${t.how}`, r.w - p * 2, fs2), r.x + p, my + 9 * s, fs2, T.textDim);
   });
 }

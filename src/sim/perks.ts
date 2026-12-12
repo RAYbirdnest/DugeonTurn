@@ -23,7 +23,7 @@ export interface PerkMods {
   armorPct: number;
   /** 회피 %p */
   evadePct: number;
-  /** 체간 피해 % */
+  /** 무력화 피해 % */
   poisePct: number;
   /** 그로기 시간 +틱 */
   groggyTicks: number;
@@ -75,7 +75,7 @@ export interface PerkMods {
   cheatDeath: number;
 
   // ---- 특수 퍽 (0.16) ----
-  /** 전사 철벽 응수: 받아치기 Perfect 반격의 체간 피해 2배 */
+  /** 전사 철벽 응수: 받아치기 Perfect 반격의 무력화 피해 2배 */
   ironRiposte: number;
   /** 전사 전투 함성: 조우하면 선두에게 약화 */
   warCry: number;
@@ -105,7 +105,7 @@ export interface PerkMods {
   roarPct: number;
   /** 바바리안 도전자: 강한 상대와 조우하면 최대 체력 % 회복 + 첫 공격 치명타 */
   challengerPct: number;
-  /** 바바리안 분쇄: 체간이 절반 이하인 상대에게 기술을 쓰면 바로 그로기 */
+  /** 바바리안 분쇄: 무력화 게이지가 절반 이하인 상대에게 기술을 쓰면 바로 그로기 */
   shatter: number;
   /** 바바리안 피의 광란: 처치하면 행동 게이지 +% */
   frenzyGaugePct: number;
@@ -213,9 +213,9 @@ function perks(classId: ClassId, list: readonly [string, string, string, Partial
  */
 export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
   warrior: perks('warrior', [
-    ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격이 상대 체간을 2배로 깎는다', { ironRiposte: 1 }],
-    ['w2_war_cry', '전투 함성', '조우하는 순간 함성: 선두 상대에게 약화(주는 피해 -25%) 5초', { warCry: 1 }],
-    ['w2_reflect', '방패 반사', '방패를 든 채 스왑 대응을 Good 이상으로 막으면 받은 피해의 60%를 되돌려 준다', { shieldReflectPct: 60 }],
+    ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격의 무력화 피해가 2배가 된다', { ironRiposte: 1 }],
+    ['w2_war_cry', '전투 함성', '조우하는 순간 함성을 질러 선두 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', { warCry: 1 }],
+    ['w2_reflect', '방패 반사', '방패를 든 채 스왑 판정을 Good 이상으로 막으면, 막은 피해의 60%를 상대에게 되돌려 준다', { shieldReflectPct: 60 }],
     ['w2_second_wind', '두 번째 숨결', '전투마다 한 번, 체력이 30% 아래로 떨어지면 최대 체력의 20%를 회복', { secondWindPct: 20 }],
     ['w2_steadfast', '굳건함', '둔화·약화에 걸리지 않는다', { steadfast: 1 }],
     ['w2_chain', '연속 응수', '반격할 때마다 행동 게이지가 50% 찬다', { chainCounterPct: 50 }],
@@ -231,9 +231,9 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['b2_blood_price', '피의 대가', '직업 스킬이 쿨타임이어도 최대 체력 15%를 내고 바로 쓸 수 있다', { bloodPricePct: 15 }],
     ['b2_roar', '야만의 포효', '조우하는 순간 포효: 후위 몬스터마다 35% 확률로 겁먹고 달아난다', { roarPct: 35 }],
     ['b2_challenger', '도전자', '엘리트 이상·네임드·보스와 조우하면 체력 20% 회복, 첫 공격이 치명타', { challengerPct: 20 }],
-    ['b2_shatter', '분쇄', '체간이 절반 이하인 상대에게 기술을 쓰면 바로 그로기에 빠뜨린다', { shatter: 1 }],
-    ['b2_frenzy', '피의 광란', '처치할 때마다 행동 게이지가 50% 찬다 (연속 처치)', { frenzyGaugePct: 50 }],
-    ['b2_pain', '고통 무시', '받는 피해의 30%는 바로 받지 않고 5초에 걸쳐 나눠 받는다 (물약으로 끊을 수 있다)', { painSplitPct: 30 }],
+    ['b2_shatter', '분쇄', '무력화 게이지가 절반 이하로 깎인 상대에게 기술을 쓰면 바로 그로기에 빠뜨린다', { shatter: 1 }],
+    ['b2_frenzy', '피의 광란', '처치할 때마다 행동 게이지가 50% 차서 다음 상대를 바로 칠 수 있다', { frenzyGaugePct: 50 }],
+    ['b2_pain', '고통 무시', '받는 피해의 30%를 5초에 걸쳐 나눠 받는다 (회복 물약을 마시면 남은 피해가 사라진다)', { painSplitPct: 30 }],
     ['b_undying', '불사', '한 판에 한 번, 쓰러질 피해를 받아도 체력 1로 버틴다', { cheatDeath: 1 }],
   ]),
   rogue: perks('rogue', [
@@ -246,7 +246,7 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['r_lockpick', '자물쇠 따기', '잠긴 문을 열쇠 없이 연다 (한 판에 한 번) · 이벤트 성공 +15%p', { lockpick: 1, eventPct: 15 }],
     ['r2_shadow', '그림자 걸음', '기습당하지 않는다 · 달리는 동안에는 몬스터가 바로 옆에 와야 조우한다', { ambushImmune: 1, sprintStealth: 1 }],
     ['r2_venom', '독의 대가', '독이 5중첩까지 쌓이고, 독에 걸린 상대를 쓰러뜨리면 후위 모두에게 독이 옮는다', { venomMaster: 1 }],
-    ['r2_assassin', '암살', '그로기 상대에게 쓴 직업 스킬은 체력 30% 이하면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)', { assassinatePct: 30 }],
+    ['r2_assassin', '암살', '그로기에 빠진 상대의 체력이 30% 이하일 때 직업 스킬을 쓰면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)', { assassinatePct: 30 }],
   ]),
   // 레인저는 임시로 뺀 직업이라 퍽이 없다
   ranger: [],

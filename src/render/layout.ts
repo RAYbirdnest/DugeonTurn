@@ -43,6 +43,8 @@ export interface CombatLayout {
   potion: Rect;
   retreat: Rect;
   distance: Rect;
+  /** 판정 레인: 들어오는 공격이 키 그림으로 흘러와 왼쪽 큰 키(판정선)에 닿을 때 누른다 */
+  lane: Rect;
   enemyX: number;
   /** 거리 1일 때 상대가 서는 바닥 높이 */
   enemyGround: number;
@@ -57,20 +59,26 @@ export function combatLayout(w: number, h: number): CombatLayout {
   const pad = 12 * s;
   const btn = 68 * s;
   const bottomY = h - pad - btn;
-  const retreat = { x: w - pad - btn * 1.5, y: bottomY, w: btn * 1.5, h: btn };
-  const potion = { x: retreat.x - pad - btn, y: bottomY, w: btn, h: btn };
-  const axe = { x: potion.x - pad * 0.6 - btn, y: bottomY, w: btn, h: btn };
-  const swap = { x: axe.x - pad - btn * 1.9, y: bottomY, w: btn * 1.9, h: btn };
+  // 오른쪽 아래: 스왑(가장 크게) 위로 물약·투척, 그 위에 후퇴
+  const swap = { x: w - pad - btn * 1.9, y: bottomY, w: btn * 1.9, h: btn };
+  const half = (swap.w - pad * 0.6) / 2;
+  const potion = { x: swap.x, y: bottomY - pad * 0.6 - btn, w: half, h: btn };
+  const axe = { x: swap.x + half + pad * 0.6, y: potion.y, w: half, h: btn };
+  const retreat = { x: swap.x, y: potion.y - pad * 0.6 - btn * 0.8, w: swap.w, h: btn * 0.8 };
   const portrait = { x: pad, y: h - pad - 128 * s, w: 280 * s, h: 128 * s };
+  // 행동 버튼 4개는 화면 아래 가운데 (판정 레인 바로 밑: 눈을 덜 옮기게)
   const actions: Rect[] = [];
   const aw = btn * 1.15;
-  for (let i = 0; i < 4; i++) {
-    actions.push({ x: portrait.x + portrait.w + pad + i * (aw + pad * 0.6), y: bottomY, w: aw, h: btn });
-  }
+  const ag = pad * 0.6;
+  const ax = w / 2 - (aw * 4 + ag * 3) / 2;
+  for (let i = 0; i < 4; i++) actions.push({ x: ax + i * (aw + ag), y: bottomY, w: aw, h: btn });
+  const laneW = Math.max(aw * 4 + ag * 3, 480 * s);
+  const lane = { x: w / 2 - laneW / 2, y: bottomY - pad * 0.8 - 56 * s, w: laneW, h: 56 * s };
   const topBar = { x: w * 0.22, y: pad, w: w * 0.56, h: 62 * s };
   const info = { x: w - pad - 220 * s, y: topBar.y + topBar.h + pad, w: 220 * s, h: 200 * s };
   const log = { x: pad, y: topBar.y + topBar.h + pad, w: 320 * s, h: 150 * s };
-  const distance = { x: w / 2 - 130 * s, y: bottomY - pad - 34 * s, w: 260 * s, h: 34 * s };
+  // 거리 막대는 레인 위 (사이에 '받아치기! (SPACE)' 한 줄이 들어갈 자리)
+  const distance = { x: w / 2 - 130 * s, y: lane.y - pad - 22 * s - 34 * s, w: 260 * s, h: 34 * s };
   return {
     s,
     topBar,
@@ -83,6 +91,7 @@ export function combatLayout(w: number, h: number): CombatLayout {
     potion,
     retreat,
     distance,
+    lane,
     enemyX: w / 2,
     enemyGround: distance.y - pad * 2.5,
     enemySize: Math.min(h * 0.5, w * 0.34),
@@ -120,6 +129,9 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
   const log = { x: pad, y: topBar.y + topBar.h + pad, w: 250 * s, h: Math.max(40, retreat.y - pad - (topBar.y + topBar.h + pad)) };
   const dx = portrait.x + portrait.w + pad;
   const distance = { x: dx, y: h - pad - 30 * s, w: Math.max(110, swap.x - pad - dx), h: 30 * s };
+  // 판정 레인: 초상화·거리 막대 위, 왼손 행동 버튼과 오른손 물약 사이
+  const laneH = Math.max(44, 48 * s);
+  const lane = { x: px, y: Math.min(distance.y, portrait.y) - 6 - laneH, w: Math.max(160, potion.x - pad - px), h: laneH };
   return {
     s,
     topBar,
@@ -132,8 +144,9 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
     potion,
     retreat,
     distance,
+    lane,
     enemyX: w / 2,
-    enemyGround: Math.min(distance.y, portrait.y) - pad * 2,
+    enemyGround: lane.y - pad,
     enemySize: Math.min(h * 0.46, w * 0.3),
   };
 }
@@ -156,19 +169,65 @@ export interface ExploreLayout {
   /** 터치: 달리기 켜기/끄기 (방향 패드 위) */
   sprint: Rect | null;
   dpad: DPad | null;
+  /** PC: 화면 아래 가운데 단축 막대 (무기 2칸 · 물약 · 투척 · 열쇠 · 지도 · 가방) */
+  hotbar: Hotbar | null;
+}
+
+export interface Hotbar {
+  s: number;
+  box: Rect;
+  main: Rect;
+  sub: Rect;
+  potion: Rect;
+  throwable: Rect;
+  key: Rect;
+  map: Rect;
+  bag: Rect;
+}
+
+/** PC 탐험 단축 막대: 늘 보는 정보(지금 무기·물약 수)를 화면 아래 가운데에 모은다 */
+function hotbarLayout(w: number, h: number): Hotbar {
+  const s = Math.max(0.7, Math.min(1.15, (w - 40) / 760));
+  const bh = 58 * s;
+  const gap = 6 * s;
+  const ww = 150 * s;
+  const sw = 74 * s;
+  const total = ww * 2 + gap * 2 + (sw + gap) * 5 + gap * 3;
+  let x = w / 2 - total / 2;
+  const y = h - 14 - bh;
+  const box = { x: x - 8 * s, y: y - 8 * s, w: total + 16 * s, h: bh + 16 * s };
+  const main = { x, y, w: ww, h: bh };
+  x += ww + gap;
+  const sub = { x, y, w: ww, h: bh };
+  x += ww + gap * 4;
+  const slot = (): Rect => {
+    const r = { x, y, w: sw, h: bh };
+    x += sw + gap;
+    return r;
+  };
+  const potion = slot();
+  const throwable = slot();
+  const key = slot();
+  x += gap * 3;
+  const map = slot();
+  const bag = slot();
+  return { s, box, main, sub, potion, throwable, key, map, bag };
 }
 
 /** 탐험 화면 버튼. PC: 오른쪽 위 지도·가방. 터치: 왼쪽 아래 방향 패드 + 오른쪽 아래 엄지 버튼 4개 */
 export function exploreLayout(w: number, h: number): ExploreLayout {
   if (!UI.touch) {
+    const hb = hotbarLayout(w, h);
     return {
-      map: { x: w - 12 - 84, y: 12, w: 84, h: 38 },
-      bag: { x: w - 12 - 84 * 2 - 8, y: 12, w: 84, h: 38 },
-      potion: null,
-      swap: null,
+      map: hb.map,
+      bag: hb.bag,
+      potion: hb.potion,
+      // 무기 두 칸 어디를 눌러도 교체
+      swap: { x: hb.main.x, y: hb.main.y, w: hb.sub.x + hb.sub.w - hb.main.x, h: hb.main.h },
       // PC: 얼굴 판 아래 상태 줄의 첫 칸 (눌러서 켜고 끈다)
       sprint: { x: 4, y: statusRowY(), w: 128, h: 30 },
       dpad: null,
+      hotbar: hb,
     };
   }
   const pad = 12;
@@ -182,7 +241,7 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const size = key * 3;
   const area = { x: pad, y: h - pad - size, w: size, h: size };
   const sprint = { x: pad, y: area.y - 10 - MIN_TOUCH, w: size, h: MIN_TOUCH };
-  return { map, bag, potion, swap, sprint, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key } };
+  return { map, bag, potion, swap, sprint, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key }, hotbar: null };
 }
 
 /** 탐험 화면 왼쪽 위 얼굴 판 아래 상태 줄의 y */

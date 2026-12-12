@@ -12,24 +12,34 @@ export interface TrainDef {
   name: string;
   /** 어떻게 오르는지 */
   how: string;
-  /** 레벨당 효과 */
+  /** 무엇이 좋아지는지 (정확한 수치는 화면에 보이지 않는다) */
   per: string;
 }
 
 export const TRAIN_INFO: Record<TrainKey, TrainDef> = {
-  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '레벨마다 최대 스테미너 +2% · 회복 +3%' },
-  strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '레벨마다 주는 피해 +1%' },
-  vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '레벨마다 최대 체력 +1%' },
-  reflex: { name: '반사 신경', how: '스킬체크를 Perfect·Good으로 막을 때마다', per: '레벨마다 판정 창 +2ms' },
-  search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '레벨마다 상자에서 1개 더 나올 확률 +3%' },
-  firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '레벨마다 물약 회복량 +4%' },
+  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '최대 스테미너와 스테미너 회복이 늘어난다' },
+  strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '주는 피해가 늘어난다' },
+  vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '최대 체력이 늘어난다' },
+  reflex: { name: '반사 신경', how: '판정을 Perfect·Good으로 막을 때마다', per: '판정 타이밍이 조금씩 너그러워진다' },
+  search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '상자에서 물건이 하나 더 나올 확률이 오른다' },
+  firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '물약 회복량이 늘어난다' },
 };
 
-export const TRAIN_MAX_LEVEL = 10;
+export const TRAIN_MAX_LEVEL = 30;
 
-/** 레벨 lv → lv+1에 필요한 경험치 */
+/** 레벨 lv → lv+1에 필요한 경험치 (30레벨까지 합계 9900) */
 export function trainToNext(lv: number): number {
-  return 60 + 40 * lv;
+  return 40 + 20 * lv;
+}
+
+/**
+ * 훈련 스킬 효과 [수치는 화면에 보이지 않는다]: 29레벨까지는 최대치(base)의 lv/30만큼 늘고,
+ * 30레벨(최고)에 닿으면 base의 120%로 한 번 더 커진다.
+ * base(=예전 10레벨 최대치): 스테미너 20% · 스테미너 회복 30% · 피해 10% · 체력 10% · 판정 20ms · 상자 30% · 물약 40%
+ */
+function trainValue(base: number, lv: number): number {
+  if (lv >= TRAIN_MAX_LEVEL) return Math.floor((base * 12) / 10);
+  return Math.floor((base * lv) / TRAIN_MAX_LEVEL);
 }
 
 /** 누적 경험치 → 레벨 · 이번 레벨 진행 · 필요량 */
@@ -46,13 +56,13 @@ export function trainLevel(xp: number): { level: number; into: number; need: num
 /** 훈련 스킬 레벨들을 보너스로 바꾼다 */
 export function trainBonus(levels: Partial<Record<TrainKey, number>>, into: CampBonus): CampBonus {
   const lv = (k: TrainKey): number => Math.min(TRAIN_MAX_LEVEL, levels[k] ?? 0);
-  into.staminaMaxPct += lv('endurance') * 2;
-  into.staminaRegenPct += lv('endurance') * 3;
-  into.powerPct += lv('strength');
-  into.hpPct += lv('vitality');
-  into.judgeMs += lv('reflex') * 2;
-  into.lootPct += lv('search') * 3;
-  into.potionPct += lv('firstAid') * 4;
+  into.staminaMaxPct += trainValue(20, lv('endurance'));
+  into.staminaRegenPct += trainValue(30, lv('endurance'));
+  into.powerPct += trainValue(10, lv('strength'));
+  into.hpPct += trainValue(10, lv('vitality'));
+  into.judgeMs += trainValue(20, lv('reflex'));
+  into.lootPct += trainValue(30, lv('search'));
+  into.potionPct += trainValue(40, lv('firstAid'));
   return into;
 }
 
@@ -73,13 +83,13 @@ export function cleanCamp(raw: unknown): CampBonus {
     const v = r[k];
     if (typeof v === 'number' && Number.isFinite(v)) c[k] = Math.max(0, Math.min(max, Math.floor(v)));
   };
-  n('hpPct', 19);
-  n('staminaMaxPct', 20);
-  n('staminaRegenPct', 45);
-  n('powerPct', 10);
-  n('judgeMs', 20);
-  n('lootPct', 30);
-  n('potionPct', 40);
+  n('hpPct', 21);
+  n('staminaMaxPct', 24);
+  n('staminaRegenPct', 51);
+  n('powerPct', 12);
+  n('judgeMs', 24);
+  n('lootPct', 36);
+  n('potionPct', 48);
   n('trainXpPct', 30);
   return c;
 }

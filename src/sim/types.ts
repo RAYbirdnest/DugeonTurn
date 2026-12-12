@@ -54,7 +54,7 @@ export interface GearBonus {
   armorPct: number;
   /** 회피 +%p (옵션) */
   evadePct: number;
-  /** 체간 피해 +% */
+  /** 무력화 피해 +% */
   poisePct: number;
   /** 그로기 치명타 피해 +% */
   critPct: number;
@@ -106,7 +106,7 @@ export type Rarity = 'common' | 'uncommon' | 'rare' | 'unique';
 
 /**
  * 랜덤 옵션 종류. judge·counter·retreat·killHeal은 유니크 전용.
- * all 모든 스탯 · power 주는 피해 · reduce 받는 피해 감소 · atkSpd 행동 속도 · poise 체간 피해 · crit 그로기 치명타 ·
+ * all 모든 스탯 · power 주는 피해 · reduce 받는 피해 감소 · atkSpd 행동 속도 · poise 무력화 피해 · crit 치명타 ·
  * evade 회피 · debuffDur 내 디버프 지속 · debuffRes 받는 디버프 지속 감소 · extract 탈출 충전 · potion 물약 회복
  */
 export type OptionKey =

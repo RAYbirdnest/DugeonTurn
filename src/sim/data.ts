@@ -178,6 +178,8 @@ export interface HeroSkillDef {
   gaugeRefundPct?: number;
   /** 다음 공격이 치명타 */
   nextCrit?: boolean;
+  /** 피해 종류 (생략하면 물리) */
+  dmgType?: DmgType;
   /** 상대 체력이 50% 이하면 피해 +% */
   executeBonusPct?: number;
 }
@@ -212,33 +214,33 @@ export const SKILL_IDS: readonly SkillId[] = [
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
-  crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '200% · 약화(상대 피해 -25%) 5초', debuff: db('weaken', 5) },
-  backstepShot: { name: '백스텝 사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 5, distanceDelta: 1, pierceFollowersPct: 0 },
-  cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) },
-  shieldBash: { name: '방패 밀치기', cd: 80, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) },
-  piercingShot: { name: '관통 사격', cd: 70, minRange: 2, maxRange: 3, powerPct: 160, poise: 10, distanceDelta: 0, pierceFollowersPct: 50 },
-  doubleSlash: { name: '연속 베기', cd: 60, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 },
-  savageStrike: { name: '야만의 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '240% · 체간 큰 피해 · 출혈', debuff: db('bleed', 5, 4) },
-  whirlwind: { name: '회전 베기', cd: 80, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '선두 130% + 후위 모두 60% · 출혈', debuff: db('bleed', 4, 3) },
-  skullCrack: { name: '두개골 깨기', cd: 70, minRange: 1, maxRange: 1, powerPct: 110, poise: 60, distanceDelta: 0, pierceFollowersPct: 0, desc: '체간을 크게 깎는다 · 둔화', debuff: db('slow', 4) },
-  shadowStab: { name: '그림자 찌르기', cd: 70, minRange: 1, maxRange: 1, powerPct: 180, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 180% · 독 2중첩', debuff: { ...db('poison', 6, 2), stacks: 2 } },
-  flurry: { name: '연속 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 70, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '70%씩 3번' },
-  overhead: { name: '내려찍기', cd: 110, minRange: 1, maxRange: 1, powerPct: 210, poise: 70, distanceDelta: 0, pierceFollowersPct: 0, desc: '느리지만 체간 파괴력이 크다' },
-  lunge: { name: '찌르고 빠지기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 150% · 출혈', debuff: db('bleed', 4, 3) },
-  venomStab: { name: '독 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 110, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, desc: '110% · 독 3중첩', debuff: { ...db('poison', 6, 2), stacks: 3 } },
+  crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '묵직하게 내리쳐 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', debuff: db('weaken', 5) },
+  backstepShot: { name: '백스텝 사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 5, distanceDelta: 1, pierceFollowersPct: 0 , desc: '쏘고 나서 한 걸음 물러난다 (거리 +1)' },
+  cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) , desc: '크게 베어 4초 동안 출혈을 남긴다' },
+  shieldBash: { name: '방패 밀치기', cd: 80, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) , desc: '방패로 밀쳐 거리를 1 벌리고, 4초 동안 둔화시킨다 (둔화: 상대 행동이 느려짐)' },
+  piercingShot: { name: '관통 사격', cd: 70, minRange: 2, maxRange: 3, powerPct: 160, poise: 10, distanceDelta: 0, pierceFollowersPct: 50 , desc: '선두를 꿰뚫어 바로 뒤 상대에게도 50% 피해를 준다' },
+  doubleSlash: { name: '연속 베기', cd: 60, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 , desc: '재빠른 일격. 쿨타임이 짧다' },
+  savageStrike: { name: '야만의 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '온 힘으로 내려쳐 무력화 피해가 크고, 출혈을 남긴다', debuff: db('bleed', 5, 4) },
+  whirlwind: { name: '회전 베기', cd: 80, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '몸을 돌려 베어 후위 모두에게도 60% 피해를 주고, 출혈을 남긴다', debuff: db('bleed', 4, 3) },
+  skullCrack: { name: '두개골 깨기', cd: 70, minRange: 1, maxRange: 1, powerPct: 110, poise: 60, distanceDelta: 0, pierceFollowersPct: 0, desc: '머리를 노려 무력화 피해가 매우 크고, 4초 동안 둔화시킨다', debuff: db('slow', 4) },
+  shadowStab: { name: '그림자 찌르기', cd: 70, minRange: 1, maxRange: 1, powerPct: 180, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 찌르기. 독을 2번 쌓는다', debuff: { ...db('poison', 6, 2), stacks: 2 } },
+  flurry: { name: '연속 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 70, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '3번 연속으로 찌른다' },
+  overhead: { name: '내려찍기', cd: 110, minRange: 1, maxRange: 1, powerPct: 210, poise: 70, distanceDelta: 0, pierceFollowersPct: 0, desc: '크게 내려찍어 무력화 피해가 매우 크다' },
+  lunge: { name: '찌르고 빠지기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 찌르기. 출혈을 남긴다', debuff: db('bleed', 4, 3) },
+  venomStab: { name: '독 찌르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 110, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, desc: '찔러서 독을 3번 쌓는다', debuff: { ...db('poison', 6, 2), stacks: 3 } },
   // ---- 0.18 직업 스킬 ----
-  shieldCharge: { name: '방패 돌진', cd: 90, minRange: 1, maxRange: 2, powerPct: 120, poise: 25, distanceDelta: -1, pierceFollowersPct: 0, interrupt: true, desc: '거리 2에서도 돌진 · 상대 시전을 끊는다' },
-  rally: { name: '전투 의지', cd: 160, minRange: 1, maxRange: 3, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, healPct: 15, desc: '80%로 치고 최대 체력 15% 회복' },
-  sweep: { name: '휩쓸기', cd: 110, minRange: 1, maxRange: 1, powerPct: 110, poise: 15, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, desc: '선두 110% + 후위 모두 80%' },
-  judgment: { name: '심판의 일격', cd: 180, minRange: 1, maxRange: 1, powerPct: 300, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막히지 않는 300% · 체간 큰 피해' },
-  leapSmash: { name: '도약 내려찍기', cd: 100, minRange: 1, maxRange: 3, powerPct: 160, poise: 30, distanceDelta: -2, pierceFollowersPct: 0, desc: '거리 3에서도 뛰어들어 160% · 거리 1로 붙는다' },
-  bloodRoar: { name: '피의 포효', cd: 170, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 20, debuff: db('weaken', 6), desc: '최대 체력 20% 회복 · 선두 약화 6초' },
-  frenzyBlows: { name: '광란의 연타', cd: 120, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, desc: '60%씩 4번' },
-  decapitate: { name: '처단', cd: 180, minRange: 1, maxRange: 1, powerPct: 280, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, executeBonusPct: 50, desc: '280% · 상대 체력 50% 이하면 피해 +50%' },
-  poisonDart: { name: '독침 투척', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, debuff: { ...db('poison', 7, 2), stacks: 3 }, desc: '거리 3까지 · 90% · 독 3중첩' },
-  vanish: { name: '그림자 숨기', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '다음 공격 치명타 · 행동 게이지 60% 돌려받음' },
-  throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '130% · 시전을 끊고 출혈' },
-  deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막히지 않는 55%씩 5번' },
+  shieldCharge: { name: '방패 돌진', cd: 90, minRange: 1, maxRange: 2, powerPct: 120, poise: 25, distanceDelta: -1, pierceFollowersPct: 0, interrupt: true, desc: '거리 2에서도 돌진해 붙고, 상대가 준비하던 기술을 끊는다' },
+  rally: { name: '전투 의지', cd: 160, minRange: 1, maxRange: 3, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, healPct: 15, desc: '치면서 최대 체력의 15%를 회복한다' },
+  sweep: { name: '휩쓸기', cd: 110, minRange: 1, maxRange: 1, powerPct: 110, poise: 15, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, desc: '선두를 치고 후위 모두에게도 80% 피해를 준다' },
+  judgment: { name: '심판의 일격', cd: 180, minRange: 1, maxRange: 1, powerPct: 300, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 강력한 일격. 무력화 피해가 크다' },
+  leapSmash: { name: '도약 내려찍기', cd: 100, minRange: 1, maxRange: 3, powerPct: 160, poise: 30, distanceDelta: -2, pierceFollowersPct: 0, desc: '거리 3에서도 뛰어들어 내려찍고 바로 붙는다 (거리 1)' },
+  bloodRoar: { name: '피의 포효', cd: 170, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 20, debuff: db('weaken', 6), desc: '공격하지 않고 포효한다. 최대 체력의 20%를 회복하고 선두를 6초 동안 약화시킨다' },
+  frenzyBlows: { name: '광란의 연타', cd: 120, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, desc: '4번 연달아 휘두른다' },
+  decapitate: { name: '처단', cd: 180, minRange: 1, maxRange: 1, powerPct: 280, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, executeBonusPct: 50, desc: '상대 체력이 절반 이하면 피해가 50% 더 들어간다' },
+  poisonDart: { name: '독침 투척', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, debuff: { ...db('poison', 7, 2), stacks: 3 }, desc: '거리 3까지 닿는 독침. 독을 3번 쌓는다' },
+  vanish: { name: '그림자 숨기', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '공격하지 않고 그림자에 숨는다. 다음 공격이 치명타가 되고 행동 게이지 60%를 바로 돌려받는다' },
+  throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '목을 그어 상대가 준비하던 기술을 끊고 출혈을 남긴다' },
+  deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막을 수 없는 찌르기를 5번 퍼붓는다' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -251,14 +253,33 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
 
-/** 스킬 계수 한 줄: 240% · 70%×3 · 회복 20% */
-export function skillCoef(id: SkillId): string {
+/** 피해 종류: 물리(붉은색) · 마법(파란색) */
+export type DmgType = 'phys' | 'magic';
+export const DMG_LABEL: Record<DmgType, string> = { phys: '물리', magic: '마법' };
+export const DMG_COLOR: Record<DmgType, string> = { phys: '#ff7f6e', magic: '#72b8ff' };
+export const HEAL_COLOR = '#8fe08a';
+export const BUFF_COLOR = '#e8c46a';
+
+export function skillDmgType(id: SkillId): DmgType {
+  return SKILLS[id].dmgType ?? 'phys';
+}
+
+/** 계수 조각 (색칠해서 보여 줄 때): 물리 240% · 물리 70%×3 · 회복 20% */
+export function skillCoefParts(id: SkillId): { text: string; color: string }[] {
   const s = SKILLS[id];
-  const parts: string[] = [];
-  if (s.noHit !== true) parts.push(`${s.powerPct}%${(s.hits ?? 1) > 1 ? `×${s.hits}` : ''}`);
-  if (s.healPct !== undefined) parts.push(`회복 ${s.healPct}%`);
-  if (s.noHit === true && s.nextCrit === true) parts.push('다음 치명타');
-  return parts.join(' · ');
+  const parts: { text: string; color: string }[] = [];
+  const t = skillDmgType(id);
+  if (s.noHit !== true) parts.push({ text: `${DMG_LABEL[t]} ${s.powerPct}%${(s.hits ?? 1) > 1 ? `×${s.hits}` : ''}`, color: DMG_COLOR[t] });
+  if (s.healPct !== undefined) parts.push({ text: `회복 ${s.healPct}%`, color: HEAL_COLOR });
+  if (s.noHit === true && s.nextCrit === true) parts.push({ text: '다음 공격 치명타', color: BUFF_COLOR });
+  return parts;
+}
+
+/** 스킬 계수 한 줄: 물리 240% · 물리 70%×3 · 회복 20% */
+export function skillCoef(id: SkillId): string {
+  return skillCoefParts(id)
+    .map((p) => p.text)
+    .join(' · ');
 }
 
 // ---- 직업 ------------------------------------------------------------------
@@ -292,8 +313,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '전사',
     short: '전',
     color: '#d9534f',
-    trait: '판금 착용 가능 · 방패를 들면 받는 피해 -15%',
-    stats: { agi: 12, det: 10, dex: 10, str: 22, int: 5, vit: 24, wil: 10 },
+    trait: '모든 스탯이 고른 기준 직업 · 판금 착용 가능 · 방패를 들면 받는 피해 -15%',
+    // 기준 직업: 모든 스탯 15 (스탯 커브의 기준점. 15보다 낮으면 그만큼 손해)
+    stats: { agi: 15, det: 15, dex: 15, str: 15, int: 15, vit: 15, wil: 15 },
     classSkill: 'crushingBlow',
     evadePct: 0,
     supplies: { potion: 3, axe: 3 },
@@ -304,8 +326,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '바바리안',
     short: '바',
     color: '#d0743a',
-    trait: '체력이 가장 많음 · 도끼의 한 방 · 판금 착용 가능',
-    stats: { agi: 10, det: 9, dex: 8, str: 28, int: 4, vit: 28, wil: 12 },
+    trait: '힘과 체력이 높고 몸이 무겁다 · 도끼의 한 방 · 판금 착용 가능',
+    // 힘·활력·의지가 높고 민첩·탐지력·재주·지능이 낮다 (합 105, 전사와 같음)
+    stats: { agi: 12, det: 13, dex: 12, str: 21, int: 10, vit: 20, wil: 17 },
     classSkill: 'savageStrike',
     evadePct: 0,
     supplies: { potion: 3, axe: 2 },
@@ -316,8 +339,9 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '도적',
     short: '도',
     color: '#9a7ae0',
-    trait: '회피 15% · 빠른 몸놀림 · 천·가죽만 착용',
-    stats: { agi: 28, det: 22, dex: 24, str: 12, int: 8, vit: 13, wil: 8 },
+    trait: '빠르고 날렵하지만 힘과 체력이 낮다 · 회피 15% · 천·가죽만 착용',
+    // 민첩·탐지력·재주가 높고 힘·활력이 낮다 (합 105)
+    stats: { agi: 21, det: 19, dex: 20, str: 11, int: 13, vit: 11, wil: 10 },
     classSkill: 'shadowStab',
     evadePct: 15,
     supplies: { potion: 3, star: 3 },
@@ -329,7 +353,8 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     short: '레',
     color: '#4fae6f',
     trait: '원거리 선공권 · 회피 12% · 빠른 이동',
-    stats: { agi: 24, det: 30, dex: 20, str: 12, int: 8, vit: 12, wil: 10 },
+    // (임시 제외) 탐지력·민첩이 높고 힘·활력이 낮다 (합 105)
+    stats: { agi: 19, det: 21, dex: 18, str: 12, int: 13, vit: 12, wil: 10 },
     classSkill: 'backstepShot',
     evadePct: 12,
     supplies: { potion: 3 },
@@ -439,7 +464,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 20,
     difficulty: 20,
     supportDamage: 5,
-    traits: ['원거리', '방어 숙련 높음'],
+    traits: ['원거리', '공격을 잘 막음'],
     skills: [sk('화살 비', 'swipe', 16, 15, 100, 1, 3), sk('조준 사격', 'parry', 20, 20, 130, 2, 3, 1, db('bleed', 4, 2))],
     xp: 10,
   },
@@ -457,7 +482,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 15,
     difficulty: 30,
     supportDamage: 6,
-    traits: ['느림', '체간 높음'],
+    traits: ['느림', '무력화 어려움'],
     skills: [sk('내려찍기', 'parry', 18, 24, 100), sk('물어뜯기', 'swap', 12, 15, 80, 1, 1, 1, db('poison', 6, 2))],
     xp: 14,
   },
@@ -511,7 +536,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 30,
     difficulty: 25,
     supportDamage: 5,
-    traits: ['방패', '방어 숙련 높음'],
+    traits: ['방패', '공격을 잘 막음'],
     skills: [sk('방패 강타', 'parry', 18, 18, 100), sk('연속 베기', 'multi', 16, 17, 120, 1, 1, 3)],
     xp: 12,
   },
@@ -565,7 +590,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 25,
     difficulty: 40,
     supportDamage: 6,
-    traits: ['빠름', '읽기 어려움'],
+    traits: ['빠름', '공격 타이밍이 불규칙'],
     skills: [sk('영혼 할퀴기', 'multi', 14, 18, 100, 1, 1, 4), sk('비명', 'swipe', 12, 16, 90, 1, 2, 1, db('slow', 4)), sk('그림자 찌르기', 'swap', 10, 20, 110)],
     xp: 15,
   },
@@ -583,7 +608,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 0,
     difficulty: 10,
     supportDamage: 4,
-    traits: ['아주 느림', '체간 매우 높음'],
+    traits: ['아주 느림', '무력화 매우 어려움'],
     skills: [sk('산성 분출', 'swipe', 18, 16, 100, 1, 1, 1, db('poison', 6, 2)), sk('덮치기', 'parry', 20, 20, 120)],
     xp: 10,
   },
@@ -601,7 +626,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     guardPct: 15,
     difficulty: 35,
     supportDamage: 6,
-    traits: ['보물상자로 위장', '처치하면 상자 내용물'],
+    traits: ['보물상자로 위장', '처치하면 상자 내용물을 준다'],
     skills: [sk('집어삼키기', 'parry', 18, 26, 100), sk('혀 채찍', 'swipe', 12, 18, 80, 1, 1, 1, db('slow', 4)), sk('이빨 연타', 'multi', 16, 22, 120, 1, 1, 3)],
     xp: 30,
   },
@@ -620,7 +645,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 45,
     supportDamage: 8,
     boss: true,
-    traits: ['보스', '방어 숙련 높음', '처치 시 레어 이상 3개'],
+    traits: ['보스', '공격을 잘 막음', '처치 시 레어 이상 3개'],
     skills: [sk('왕의 일격', 'parry', 22, 34, 110), sk('뼈 폭풍', 'swipe', 16, 26, 100, 1, 2, 1, db('bleed', 5, 4)), sk('연속 찌르기', 'multi', 18, 28, 120, 1, 1, 4), sk('방패 밀치기', 'swap', 12, 20, 90, 1, 1, 1, db('weaken', 5))],
     xp: 150,
   },
@@ -639,7 +664,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 35,
     supportDamage: 9,
     boss: true,
-    traits: ['보스', '느림', '체간 매우 높음', '처치 시 레어 이상 3개'],
+    traits: ['보스', '느림', '무력화 매우 어려움', '처치 시 레어 이상 3개'],
     skills: [sk('대지 강타', 'parry', 26, 40, 130, 1, 1, 1, db('slow', 5)), sk('휩쓸기', 'swipe', 18, 28, 100), sk('짓뭉개기', 'swap', 14, 24, 100)],
     xp: 150,
   },
@@ -677,7 +702,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 35,
     supportDamage: 7,
     named: { baseId: 'boneNecklace', title: '모르그의 이빨 목걸이', unique: { key: 'counter', value: 45 } },
-    traits: ['네임드', '체간 높음', '처치 시 고유 유니크'],
+    traits: ['네임드', '무력화 어려움', '처치 시 고유 유니크'],
     skills: [sk('내려찍기', 'parry', 18, 32, 100), sk('물어뜯기', 'swap', 12, 22, 80), sk('광란', 'multi', 18, 30, 130, 1, 1, 4, db('bleed', 5, 4))],
     xp: 120,
   },
@@ -696,7 +721,7 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     difficulty: 50,
     supportDamage: 7,
     named: { baseId: 'travelCloak', title: '에델의 수의', unique: { key: 'retreat', value: 25 } },
-    traits: ['네임드', '빠름', '읽기 매우 어려움', '처치 시 고유 유니크'],
+    traits: ['네임드', '빠름', '공격 타이밍이 매우 불규칙', '처치 시 고유 유니크'],
     skills: [sk('영혼 할퀴기', 'multi', 14, 22, 100, 1, 1, 5), sk('통곡', 'swipe', 12, 22, 90, 1, 2, 1, db('weaken', 6)), sk('그림자 찌르기', 'swap', 10, 24, 100)],
     xp: 120,
   },

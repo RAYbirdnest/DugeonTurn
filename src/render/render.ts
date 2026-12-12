@@ -4,10 +4,10 @@ import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../si
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
-import { itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
+import { ITEM_BASES, itemBase, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
-import { exploreLayout, statusRowY, UI, type DPad, type Rect } from './layout';
+import { exploreLayout, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
 import { button, fit, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isCollapsedAt } from '../sim/phases';
@@ -38,8 +38,98 @@ function drawBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number,
 }
 
 /** PC 오른쪽 위 작은 버튼 (이름 + 단축키) */
-function keyButton(ctx: CanvasRenderingContext2D, r: Rect, label: string, key: string): void {
-  button(ctx, r, label, { sub: key });
+// 무기 교체 알림: 무기가 바뀐 순간을 기억해 잠깐 크게 보여 준다
+let lastWeapon = '';
+let swapFlashAt = -99999;
+
+function noteWeaponSwap(state: GameState, now: number): void {
+  const h = state.hero;
+  const key = `${state.seed}:${h.weapons[h.weaponIdx]}:${h.weaponIdx}`;
+  if (lastWeapon !== '' && key !== lastWeapon && key.split(':')[0] === lastWeapon.split(':')[0]) swapFlashAt = now;
+  lastWeapon = key;
+}
+
+/** 무기 교체 직후 화면 아래쪽 가운데에 크게: ⇄ 장검으로 교체 */
+function drawSwapFlash(ctx: CanvasRenderingContext2D, w: number, y: number, state: GameState, now: number): void {
+  const age = now - swapFlashAt;
+  if (age < 0 || age > 1100) return;
+  const h = state.hero;
+  const a = age < 120 ? age / 120 : 1 - Math.max(0, age - 700) / 400;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, a);
+  const label = `⇄ ${WEAPONS[h.weapons[h.weaponIdx]].name}(으)로 교체`;
+  const fs = UI.compact ? 18 : 22;
+  ctx.font = `bold ${fs}px sans-serif`;
+  const tw = ctx.measureText(label).width + 36;
+  const by = y - (age < 200 ? (1 - age / 200) * 10 : 0);
+  ctx.fillStyle = 'rgba(20,14,8,0.85)';
+  roundRect(ctx, w / 2 - tw / 2, by - fs - 6, tw, fs + 16, 8);
+  ctx.fill();
+  ctx.strokeStyle = T.goldHi;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  txt(ctx, label, w / 2, by - fs + 1, fs, T.goldHi, { align: 'center', bold: true });
+  ctx.restore();
+}
+
+/** 단축 막대 한 칸: 위에 이름, 가운데 값, 아래에 키 */
+function hotSlot(ctx: CanvasRenderingContext2D, r: Rect, s: number, name: string, value: string, key: string, o: { on?: boolean; dim?: boolean; color?: string; flash?: number } = {}): void {
+  ctx.save();
+  if (o.dim === true) ctx.globalAlpha = 0.55;
+  pressFx(ctx, r, 6 * s);
+  ctx.fillStyle = o.on === true ? 'rgba(70,52,24,0.92)' : 'rgba(18,14,10,0.88)';
+  roundRect(ctx, r.x, r.y, r.w, r.h, 6 * s);
+  ctx.fill();
+  ctx.strokeStyle = o.on === true ? T.goldHi : 'rgba(150,118,72,0.6)';
+  ctx.lineWidth = o.on === true ? 2 : 1;
+  ctx.stroke();
+  if ((o.flash ?? 0) > 0) {
+    ctx.globalAlpha = o.flash ?? 0;
+    ctx.fillStyle = '#ffe6a0';
+    roundRect(ctx, r.x, r.y, r.w, r.h, 6 * s);
+    ctx.fill();
+    ctx.globalAlpha = o.dim === true ? 0.55 : 1;
+  }
+  txt(ctx, fit(ctx, name, r.w - 8 * s, 10 * s), r.x + r.w / 2, r.y + 4 * s, 10 * s, o.on === true ? T.goldHi : T.textDim, { align: 'center' });
+  txt(ctx, fit(ctx, value, r.w - 8 * s, 14 * s, true), r.x + r.w / 2, r.y + r.h / 2 - 7 * s, 14 * s, o.color ?? (o.on === true ? '#fff1c8' : T.text), { align: 'center', bold: true });
+  if (key !== '') {
+    ctx.font = `bold ${10 * s}px sans-serif`;
+    const kw = ctx.measureText(key).width + 10 * s;
+    const kx = r.x + r.w / 2 - kw / 2;
+    const ky = r.y + r.h - 15 * s;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    roundRect(ctx, kx, ky, kw, 12 * s, 3 * s);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(200,170,110,0.6)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    txt(ctx, key, r.x + r.w / 2, ky + 1 * s, 10 * s, '#e8d8b0', { align: 'center', bold: true });
+  }
+  ctx.restore();
+}
+
+/** PC 탐험 단축 막대: 지금 무기(금테)·보조 무기 · 물약 · 투척 · 열쇠 · 지도 · 가방 */
+function drawHotbar(ctx: CanvasRenderingContext2D, H: Hotbar, state: GameState, now: number): void {
+  const s = H.s;
+  const hero = state.hero;
+  panel(ctx, H.box, { tone: 'base', corners: false });
+  const flash = Math.max(0, 1 - (now - swapFlashAt) / 500) * 0.55;
+  [H.main, H.sub].forEach((r, i) => {
+    const on = hero.weaponIdx === i;
+    const wd = WEAPONS[hero.weapons[i]];
+    hotSlot(ctx, r, s, on ? `사용 중 · 물리 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조 무기'} · 눌러서 교체`, wd.name, on ? '' : 'E', { on, dim: !on, flash: on ? flash : 0 });
+  });
+  // 두 무기 사이 ⇄
+  txt(ctx, '⇄', (H.main.x + H.main.w + H.sub.x) / 2, H.main.y + H.main.h / 2 - 7 * s, 13 * s, T.goldHi, { align: 'center', bold: true });
+  const pot = bagCount(state, 'potion');
+  hotSlot(ctx, H.potion, s, '회복 물약', `×${pot}`, '1', { dim: pot === 0, color: pot > 0 ? '#9fe08a' : T.textFaint });
+  const tid = CLASSES[hero.classId].throwable;
+  const tn = tid === null ? 0 : bagCount(state, tid);
+  hotSlot(ctx, H.throwable, s, tid === null ? '투척' : `${ITEM_BASES[tid].short} (전투)`, tid === null ? '-' : `×${tn}`, '2', { dim: tn === 0 });
+  const keys = bagCount(state, 'key');
+  hotSlot(ctx, H.key, s, '녹슨 열쇠', `×${keys}`, '', { dim: keys === 0, color: keys > 0 ? '#ffd27a' : T.textFaint });
+  hotSlot(ctx, H.map, s, '지도', '보기', 'M');
+  hotSlot(ctx, H.bag, s, '가방', `${usedCells(state.bag)}/${bagCapacity(state)}`, 'B');
 }
 
 /** 터치용 큰 버튼: 위에 이름, 아래에 작은 보조 글자 */
@@ -667,10 +757,11 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     thumbButton(ctx, L.potion, '물약', `${bagCount(state, 'potion')}개`, bagCount(state, 'potion') > 0 ? 'ok' : 'normal', bagCount(state, 'potion') === 0);
     thumbButton(ctx, L.swap, '⇄ 교체', WEAPONS[hero.weapons[hero.weaponIdx === 0 ? 1 : 0]].name);
     if (L.sprint !== null) drawSprintToggle(ctx, L.sprint, hero.sprint, hero.winded, hero.stamina / hero.derived.staminaMax);
-  } else {
-    keyButton(ctx, L.map, '지도', 'M');
-    keyButton(ctx, L.bag, '가방', 'B');
+  } else if (L.hotbar !== null) {
+    drawHotbar(ctx, L.hotbar, state, info.realMs);
   }
+  noteWeaponSwap(state, info.realMs);
+  drawSwapFlash(ctx, w, L.hotbar !== null ? L.hotbar.box.y - 40 : L.swap !== null ? L.swap.y - (L.map.h + 30) : h - 120, state, info.realMs);
 
   // 탈출 충전
   if (state.extract !== null) {
@@ -682,9 +773,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     meter(ctx, w / 2 - bw / 2, by, bw, 12, state.extract.progress / need, '#9a7aff');
   }
 
-  if (!UI.touch) {
-    text(ctx, '이동: WASD / 방향키 (누르고 있기) · 마우스: 화면을 누르고 있기 · Shift: 달리기 · 1: 물약 · E: 무기 교체 · M: 지도 · B: 가방', w / 2, h - 26, 12, 'rgba(236,224,194,0.55)', 'center');
-    text(ctx, '상자·시체 위에 서면 루팅 창 · ◆ 이벤트 자리를 밟으면 선택지 · 잠긴 문은 녹슨 열쇠로 · 탈출구 위에서 버티면 탈출', w / 2, h - 44, 12, 'rgba(236,224,194,0.4)', 'center');
+  if (!UI.touch && L.hotbar !== null) {
+    text(ctx, '이동: WASD·방향키 또는 화면 누르기 · Shift 달리기 · 상자·시체 위에 서면 루팅 · ◆ 이벤트 · 탈출구 위에서 버티면 탈출', w / 2, L.hotbar.box.y - 16, 11, 'rgba(236,224,194,0.45)', 'center');
   }
 }
 
