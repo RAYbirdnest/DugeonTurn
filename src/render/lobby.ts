@@ -89,6 +89,8 @@ export interface ChromeInfo {
   now: number;
   /** 지금 완료할 수 있는 의뢰 수 (의뢰 버튼 숫자) */
   questReady: number;
+  /** 현재 접속 중인 전체 인원 (로그인 전이면 null) */
+  onlineCount?: number | null;
 }
 
 
@@ -143,6 +145,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
     ctx.font = font((UI.compact ? 18 : 20) * s, true, true, tabMax);
     leftEnd = L.back.x + L.back.w + 14 * s + ctx.measureText(TAB_TITLE[info.tab]).width;
   }
+  const onlineCount = info.onlineCount ?? null;
   if (!home && info.tab !== 'options') {
     const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
     ctx.save();
@@ -151,6 +154,25 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
     ctx.fillRect(L.enter.x - 3, L.enter.y - 3, L.enter.w + 6, L.enter.h + 6);
     ctx.restore();
     button(ctx, L.enter, '던전 입장 ▶', { kind: 'primary', s, size: 14, title: true });
+  } else if (onlineCount !== null) {
+    // 홈·옵션 화면에서는 비어 있는 오른쪽 위 입장 버튼 자리에 현재 접속자 배지를 표시한다
+    const badgeH = Math.min(L.enter.h, (UI.compact ? 32 : 30) * s);
+    const by = L.enter.y + (L.enter.h - badgeH) / 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(22,28,22,0.88)';
+    roundRect(ctx, L.enter.x, by, L.enter.w, badgeH, 6 * s);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(111,208,90,0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+    const label = `접속 ${onlineCount.toLocaleString('ko-KR')}명`;
+    const bMax = Math.max(10, Math.floor(badgeH * 0.48));
+    ctx.font = font((UI.compact ? 12 : 12.5) * s, true, false, bMax);
+    const tw = ctx.measureText(label).width;
+    const cx = L.enter.x + L.enter.w / 2;
+    dot(ctx, cx - tw / 2 - 6 * s, by + badgeH / 2, 3.8 * s, '#6fd05a');
+    txt(ctx, label, cx + 4 * s, by + badgeH / 2 + 0.5, (UI.compact ? 12 : 12.5) * s, '#bfe8b4', { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
   }
   button(ctx, L.options, '', { s, kind: 'ghost', active: info.tab === 'options' });
   gearIcon(ctx, L.options.x + L.options.w / 2, L.options.y + L.options.h / 2, L.options.w * 0.27, info.tab === 'options' ? T.goldHi : T.textSub);
@@ -178,7 +200,38 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.font = font(16 * s, true, false, goldMax);
   const gw = ctx.measureText(goldStr).width;
   coin(ctx, right - gw - 12 * s, cy, 7 * s);
-  if (info.account !== '' && room > 60) txt(ctx, fit(ctx, info.account, room, 11 * s, false, false, accMax), right, L.options.y + L.options.h - fontPx(11 * s, accMax) * 0.55, 11 * s, T.textDim, { align: 'right', baseline: 'middle', maxPx: accMax });
+  let accW = 0;
+  if (info.account !== '' && room > 60) {
+    const accStr = fit(ctx, info.account, room, 11 * s, false, false, accMax);
+    ctx.font = font(11 * s, false, false, accMax);
+    accW = ctx.measureText(accStr).width;
+    txt(ctx, accStr, right, L.options.y + L.options.h - fontPx(11 * s, accMax) * 0.55, 11 * s, T.textDim, { align: 'right', baseline: 'middle', maxPx: accMax });
+  }
+  // 하위 탭(직업·창고·은신처·상인·거래·소셜)에서도 폭이 넉넉하면 골드 왼쪽에 접속자 배지를 함께 보여 준다
+  if (!home && info.tab !== 'options' && onlineCount !== null) {
+    const usedW = Math.max(gw + 22 * s, accW);
+    const avail = room - usedW - 14 * s;
+    const label = `접속 ${onlineCount.toLocaleString('ko-KR')}명`;
+    const bMax = Math.max(10, Math.floor(L.options.h * 0.34));
+    ctx.font = font(11.5 * s, true, false, bMax);
+    const tw = ctx.measureText(label).width;
+    const pillW = tw + 24 * s;
+    if (avail >= pillW) {
+      const pillH = Math.min(26 * s, L.options.h * 0.68);
+      const px = right - usedW - 12 * s - pillW;
+      const py = L.options.y + (L.options.h - pillH) / 2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(22,28,22,0.85)';
+      roundRect(ctx, px, py, pillW, pillH, 5 * s);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(111,208,90,0.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      dot(ctx, px + 10 * s, py + pillH / 2, 3.3 * s, '#6fd05a');
+      txt(ctx, label, px + 17 * s, py + pillH / 2 + 0.5, 11.5 * s, '#bfe8b4', { bold: true, baseline: 'middle', maxPx: bMax });
+    }
+  }
   void CLASSES;
 }
 

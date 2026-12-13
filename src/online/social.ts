@@ -16,6 +16,7 @@ import {
   collection,
   deleteField,
   doc,
+  getCountFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -24,6 +25,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -121,9 +123,10 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
   const presence = new Map<string, () => void>();
   const seen = new Map<string, { name: string; code: string; seen: number }>();
   let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let onlineTimer: ReturnType<typeof setInterval> | null = null;
   let lastSent = 0;
 
-  const st: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [] };
+  const st: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [], onlineCount: null };
   const friendsA = new Map<string, DocumentData>();
   const friendsB = new Map<string, DocumentData>();
 
@@ -213,15 +216,34 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     emit();
   }
 
+  async function refreshOnlineCount(): Promise<void> {
+    if (me === null) return;
+    try {
+      const cutoff = Timestamp.fromMillis(Date.now() - ONLINE_MS);
+      const snap = await getCountFromServer(query(collection(db, 'players'), where('seen', '>=', cutoff)));
+      if (me === null) return;
+      st.onlineCount = Math.max(1, snap.data().count);
+      emit();
+    } catch {
+      // 일시적인 네트워크·권한 오류는 기존 표시를 유지한다
+    }
+  }
+
   function start(uid: string, name: string, code: string): void {
     stop();
     me = { uid, name, code };
-    const ping = (): void => {
+    const ping = async (): Promise<void> => {
       if (me === null || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
-      void updateDoc(doc(db, 'players', me.uid), { seen: serverTimestamp() }).catch(() => undefined);
+      await updateDoc(doc(db, 'players', me.uid), { seen: serverTimestamp() }).catch(() => undefined);
     };
-    ping();
-    heartbeat = setInterval(ping, HEARTBEAT_MS);
+    void ping().then(() => refreshOnlineCount());
+    heartbeat = setInterval(() => {
+      void ping();
+    }, HEARTBEAT_MS);
+    onlineTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void refreshOnlineCount();
+    }, 60 * 1000);
     unsub.push(
       onSnapshot(
         query(collection(db, 'friends'), where('a', '==', uid)),
@@ -306,6 +328,8 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     friendsB.clear();
     if (heartbeat !== null) clearInterval(heartbeat);
     heartbeat = null;
+    if (onlineTimer !== null) clearInterval(onlineTimer);
+    onlineTimer = null;
     me = null;
     st.friends = [];
     st.all = [];
@@ -313,6 +337,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     st.party = null;
     st.partyChat = [];
     st.invites = [];
+    st.onlineCount = null;
     emit();
   }
 
