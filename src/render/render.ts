@@ -10,7 +10,7 @@ import { isVisible } from '../sim/vision';
 import { exploreLayout, fontPx, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
 import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
-import { extractTicks, isCollapsedAt } from '../sim/phases';
+import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 
@@ -338,7 +338,7 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
   void now;
 }
 
-/** 얼굴 판 아래 상태 줄: 달리기(PC는 눌러서 켜고 끔) · 숨참 · 안전 · 탈출 중 · 곧 무너짐. 끝나는 y를 돌려준다 */
+/** 얼굴 판 아래 상태 줄: 달리기(PC는 눌러서 켜고 끔) · 숨참 · 안전 · 탈출 중 · 저주의 안개. 끝나는 y를 돌려준다 */
 function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo): number {
   const h = state.hero;
   const y = statusRowY();
@@ -404,10 +404,13 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
     const col = DEBUFF_COLOR[d.kind];
     pill(`${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? ` ×${d.stacks}` : ''} ${Math.ceil((d.ticks * TICK_MS) / 1000)}초`, col, true, dotIcon(col));
   }
-  const r = state.roomOf[h.y * state.width + h.x];
-  if (r >= 0 && state.rooms[r].collapseNext) {
-    const blink = 0.5 + 0.5 * Math.sin(info.realMs / 140);
-    pill('곧 무너짐', `rgba(255,120,60,${0.6 + 0.4 * blink})`, true, dotIcon('#ff7a3a'));
+  if (isInFog(state, h.x, h.y)) {
+    const blink = 0.5 + 0.5 * Math.sin(info.realMs / 120);
+    pill('저주의 안개! 피해 중', `rgba(232,120,255,${0.65 + 0.35 * blink})`, true, dotIcon('#e878ff'));
+  } else if (state.fog?.shrinking === true) {
+    pill('안개 축소 중', '#c896ff', true, dotIcon('#c896ff'));
+  } else if (isInNextFog(state, h.x, h.y)) {
+    pill('다음 안개 구역', '#ff9a5a', true, dotIcon('#ff9a5a'));
   }
   return y + ph;
 }
@@ -526,8 +529,6 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const x1 = Math.min(state.width - 1, Math.ceil((camX + w) / TS));
   const y0 = Math.max(0, Math.floor(camY / TS));
   const y1 = Math.min(state.height - 1, Math.ceil((camY + h) / TS));
-  const flicker = 0.25 + 0.15 * Math.sin(info.realMs / 180);
-
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const i = y * state.width + x;
@@ -541,16 +542,6 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.fillStyle = wall ? (vis ? '#3e3428' : '#1d1813') : vis ? '#2b241c' : '#15110d';
       ctx.fillRect(x * TS - camX, y * TS - camY, TS, TS);
       if (wall) continue;
-      if (state.collapsed[i] === 1) {
-        ctx.fillStyle = 'rgba(160,30,30,0.55)';
-        ctx.fillRect(x * TS - camX, y * TS - camY, TS, TS);
-      } else {
-        const r = state.roomOf[i];
-        if (r >= 0 && state.rooms[r].collapseNext) {
-          ctx.fillStyle = `rgba(255,140,40,${flicker * 0.5})`;
-          ctx.fillRect(x * TS - camX, y * TS - camY, TS, TS);
-        }
-      }
       ctx.strokeStyle = vis ? 'rgba(255,226,170,0.05)' : 'rgba(255,226,170,0.02)';
       ctx.strokeRect(x * TS - camX + 0.5, y * TS - camY + 0.5, TS - 1, TS - 1);
     }
@@ -655,7 +646,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.stroke();
       ctx.restore();
       if (Math.abs(e.x - hero.x) + Math.abs(e.y - hero.y) <= 3) {
-        txt(ctx, isCollapsedAt(state, e.x, e.y) ? '무너져 막혔다' : '봉인된 탈출구 · 2페이즈에 열린다', cx, cy - TS * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
+        txt(ctx, '봉인된 탈출구 · 2페이즈에 열린다', cx, cy - TS * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
       }
       continue;
     }
@@ -746,6 +737,46 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
     if (hero.winded) drawSweat(ctx, px, py, info.realMs);
     drawBar(ctx, px - TS * 0.35, py + TS * 0.42 + 4, TS * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
+  }
+
+  // 저주의 안개 (원형 자기장): 원 바깥은 보랏빛 안개, 다음 안전 구역은 점선 원
+  const fog = state.fog;
+  if (fog !== undefined && state.rival === null) {
+    const fcx = (fog.cx + 0.5) * TS - camX;
+    const fcy = (fog.cy + 0.5) * TS - camY;
+    const fr = (fog.radius10 / 10) * TS;
+    const tr = (fog.target10 / 10) * TS;
+    const pulse = 0.65 + 0.3 * Math.sin(info.realMs / 200);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    if (fr > 0) ctx.arc(fcx, fcy, fr, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(92,16,76,0.44)';
+    ctx.fill('evenodd');
+    if (fr > 0) {
+      ctx.beginPath();
+      ctx.arc(fcx, fcy, fr, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(224,110,255,${pulse})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    if (tr > 0 && fog.target10 < fog.radius10) {
+      ctx.beginPath();
+      ctx.arc(fcx, fcy, tr, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,226,145,0.65)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (isInFog(state, hero.x, hero.y)) {
+      const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.65);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, `rgba(170,32,145,${0.25 + 0.15 * Math.sin(info.realMs / 150)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.restore();
   }
 
   // 횃불빛: 플레이어 둘레는 따뜻하게, 화면 가장자리는 어둡게

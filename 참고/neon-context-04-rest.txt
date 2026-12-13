@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 546b8bd (v0.25). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 21개 · 3865줄
+# neon-context-04-rest.txt · 코드 기준 커밋 3b5aa66 (v0.26). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 3941줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1284,7 +1284,7 @@ export function leftText(ms: number): string {
 export const MAX_PRICE = 1_000_000;
 
 
-===== FILE: src/online/online.ts (756줄) =====
+===== FILE: src/online/online.ts (797줄) =====
 // Firebase 연동 (처음 화면이 뜬 뒤에 따로 불러온다). Google 로그인 · 프로필 서버 저장 · 경매장(즉시 구매가) · 1:1 거래.
 //
 // 무료 요금제(Spark)라 서버 함수 없이 클라이언트가 Firestore 트랜잭션으로 처리한다.
@@ -1331,7 +1331,7 @@ import {
   type Firestore,
   type Transaction,
 } from 'firebase/firestore';
-import { profileFromData, type Profile } from '../profile';
+import { cleanNickname, profileFromData, type Profile } from '../profile';
 import { compactStacks } from '../sim/items';
 import type { Item } from '../sim/types';
 import { AUCTION_FEE_PCT, firebaseConfig, LISTING_DAYS, listingExpired, MAX_LISTINGS, MAX_PRICE } from './config';
@@ -1343,6 +1343,8 @@ export interface Account {
   name: string;
   /** 거래 상대에게 알려 줄 6자리 코드 */
   code: string;
+  /** 사용자가 닉네임을 직접 정했는지 (false면 임시 닉네임 상태) */
+  hasNickname: boolean;
 }
 
 export interface Listing {
@@ -1405,6 +1407,8 @@ export interface OnlineApi {
   social: SocialApi;
   signIn(): Promise<void>;
   signOut(): Promise<void>;
+  /** 닉네임 변경 (이메일·본명 노출 금지 · players/{uid}와 소셜에 즉시 반영) */
+  setNickname(name: string): Promise<string>;
   /** 저장할 때마다 부른다 (0.8초 모아서 올림) */
   pushProfile(p: Profile): void;
   flush(): Promise<void>;
@@ -1442,9 +1446,20 @@ function codeOf(uid: string): string {
   return out;
 }
 
-function nameOf(u: User): string {
-  const n = (u.displayName ?? u.email?.split('@')[0] ?? '모험가').trim();
-  return n.slice(0, 12) || '모험가';
+/** 닉네임을 정하기 전 임시 이름 (Google 본명·이메일을 절대 쓰지 않는다) */
+function defaultNickname(code: string): string {
+  return `모험가${code.slice(0, 4)}`;
+}
+
+/** 서버 players/{uid}.name이 예전에 저장된 본명·이메일인지 가려낸다 */
+function isRealOrEmailName(name: string, u: User): boolean {
+  const n = name.trim().toLowerCase();
+  if (n === '' || n.includes('@')) return true;
+  const dn = (u.displayName ?? '').trim().toLowerCase();
+  const em = (u.email?.split('@')[0] ?? '').trim().toLowerCase();
+  if (dn !== '' && (n === dn || n === dn.slice(0, 12))) return true;
+  if (em !== '' && (n === em || n === em.slice(0, 12))) return true;
+  return false;
 }
 
 function millis(v: unknown): number {
@@ -1616,17 +1631,28 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         cb.onAccount(null);
         return;
       }
-      account = { uid: u.uid, name: nameOf(u), code: codeOf(u.uid) };
+      const code = codeOf(u.uid);
+      const fallbackName = defaultNickname(code);
+      // Google 본명·이메일은 절대 화면·서버에 노출하지 않는다 (불러오는 동안도 임시 닉네임만)
+      account = { uid: u.uid, name: fallbackName, code, hasNickname: false };
       cb.onAccount(account);
       try {
-        // merge: 결투 카드·채팅 시각 같은 다른 칸은 남긴다
-        await setDoc(doc(db, 'players', u.uid), { name: account.name, code: account.code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
-        const snap = await getDoc(userRef(u.uid));
-        const server = profileFromData(snap.data()?.profile);
+        const [playerSnap, userSnap] = await Promise.all([getDoc(doc(db, 'players', u.uid)), getDoc(userRef(u.uid))]);
+        const server = profileFromData(userSnap.data()?.profile);
+        const profNick = cleanNickname(server?.nickname);
+        const rawPlayerName = typeof playerSnap.data()?.name === 'string' ? cleanNickname(playerSnap.data()?.name) : '';
+        const safePlayerName = rawPlayerName !== '' && !isRealOrEmailName(rawPlayerName, u) && !rawPlayerName.startsWith('모험가') ? rawPlayerName : '';
+        const chosen = profNick !== '' ? profNick : safePlayerName;
+        const hasNickname = chosen !== '';
+        const finalName = hasNickname ? chosen : fallbackName;
+        account = { uid: u.uid, name: finalName, code, hasNickname };
+        cb.onAccount(account);
+        // merge: 결투 카드·채팅 시각 같은 다른 칸은 남기고, 본명·이메일이 들어 있었으면 안전한 닉네임으로 덮어쓴다
+        await setDoc(doc(db, 'players', u.uid), { name: finalName, code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
         synced = true;
         cb.onServerProfile(server);
         listen(u.uid);
-        social.start(u.uid, account.name, account.code);
+        social.start(u.uid, finalName, code);
       } catch (e) {
         cb.onError(e instanceof Error ? e.message : String(e));
       }
@@ -1692,6 +1718,21 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
     async signOut() {
       await flush();
       await fbSignOut(auth);
+    },
+
+    async setNickname(name: string) {
+      const acc = me();
+      const nick = cleanNickname(name);
+      if (nick === '') throw new Error('닉네임은 2~12자여야 하며 @는 넣을 수 없다');
+      try {
+        await setDoc(doc(db, 'players', acc.uid), { name: nick, code: acc.code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
+      } catch (e) {
+        fail(e);
+      }
+      account = { ...acc, name: nick, hasNickname: true };
+      social.setName(nick);
+      cb.onAccount(account);
+      return nick;
     },
 
     pushProfile(p: Profile) {
@@ -2287,7 +2328,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
 }
 
 
-===== FILE: src/online/social.ts (575줄) =====
+===== FILE: src/online/social.ts (586줄) =====
 // 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 결투 카드 · 신고.
 // 무료 요금제라 서버 함수 없이 클라이언트가 쓰고, 보안 규칙(firestore.rules)이 남의 것을 고치지 못하게 막는다.
 // 도배 제한: 채팅·귓속말은 players/{uid}.chatAt을 같은 묶음 쓰기로 갱신하고, 규칙이 2초 안에 다시 쓰는 것을 거절한다.
@@ -2398,6 +2439,8 @@ export interface SocialHandle {
   api: SocialApi;
   start(uid: string, name: string, code: string): void;
   stop(): void;
+  /** 닉네임 변경을 소셜 상태와 현재 파티에 반영한다 */
+  setName(name: string): void;
   /** 회원 탈퇴: 친구 관계·파티·받은 편지함을 지운다 */
   wipe(): Promise<void>;
 }
@@ -2860,7 +2903,16 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     await b.commit();
   }
 
-  return { api, start, stop, wipe };
+  function setName(name: string): void {
+    if (me === null) return;
+    me = { ...me, name };
+    const p = st.party;
+    if (p !== null && p.members.includes(me.uid)) {
+      void updateDoc(doc(db, 'parties', p.id), { [`names.${me.uid}`]: name }).catch(() => undefined);
+    }
+  }
+
+  return { api, start, stop, wipe, setName };
 }
 
 
@@ -2965,7 +3017,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (285줄) =====
+===== FILE: src/patchNotes.ts (297줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -2977,6 +3029,18 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.26',
+    date: '2026-12-13',
+    title: 'QA 5차: 첫 패턴 수정 · 저주의 안개 · 난이도 상향 · 그로기 난도질 · 닉네임',
+    items: [
+      '첫 전투·첫 패턴에서 스페이스바 입력이 씹히던 문제 수정(판정 초기화·설명 카드 해제 타이밍 정렬·이른 입력 잠금 방지·연속 공격 첫 박자 여유 보장)',
+      '방 붕괴 지형을 없애고, 페이즈마다 좁혀 오는 원형 "저주의 안개"(자기장)로 교체. 안개 밖은 이동할 수 있지만 초당 지속 피해를 입으며, 고정 탈출구를 뺀 랜덤 탈출구는 안개 안쪽에만 생성',
+      '던전 난이도 전체 상향: 고등급 아이템 드랍률을 소폭 낮추고 몬스터를 강화했으며, 선두 몬스터의 공격·패턴 빈도를 1.3배로 높였다(후방 몬스터 공격 빈도는 유지)',
+      '몬스터 그로기 시 연속 드래그(난도질) 또는 클릭·탭·스페이스로 타격당 물리 피해 70% × 2~6타 추가 공격 가능(남은 그로기 시간 동안 기존 행동도 그대로 사용)',
+      'Google 로그인 시 본명·이메일이 노출되지 않게 막고, 닉네임 설정 및 로비 옵션에서 언제든 닉네임을 바꿀 수 있는 기능 추가',
+    ],
+  },
   {
     version: '0.25',
     date: '2026-12-13',
@@ -3252,7 +3316,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (366줄) =====
+===== FILE: src/profile.ts (378줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -3290,6 +3354,16 @@ export interface Profile {
   hideout: HideoutState;
   /** 훈련 스킬 누적 경험치 (모든 직업 공통) */
   trainXp: Partial<Record<TrainKey, number>>;
+  /** 사용자가 정한 닉네임 (이메일·본명 노출 금지, 2~12자) */
+  nickname?: string;
+}
+
+/** 닉네임 정리: 앞뒤 공백 제거, '@' 포함(이메일) 차단, 2~12자. 조건에 안 맞으면 빈 문자열 */
+export function cleanNickname(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const s = raw.replace(/[ -]/g, '').replace(/\s+/g, ' ').trim();
+  if (s.includes('@') || s.length < 2) return '';
+  return s.slice(0, 12).trim();
 }
 
 export interface AdCounts {
@@ -3425,6 +3499,8 @@ function migrate(raw: unknown): Profile | null {
     p.hideout = { bed: lv(raw.hideout.bed), herb: lv(raw.hideout.herb), mapTable: lv(raw.hideout.mapTable), training: lv(raw.hideout.training), herbHalves: Math.min(16, num(raw.hideout.herbHalves, 0)) };
   }
   if (isObj(raw.trainXp)) for (const k of TRAIN_KEYS) p.trainXp[k] = Math.min(1_000_000, num(raw.trainXp[k], 0));
+  const nick = cleanNickname(raw.nickname);
+  if (nick !== '') p.nickname = nick;
   if (isObj(raw.progress)) {
     for (const cls of CLASS_IDS) {
       const pr = raw.progress[cls];

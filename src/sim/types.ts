@@ -16,6 +16,8 @@ export type Cmd =
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다) */
   | { kind: 'act'; action: HeroAction }
+  /** 전투: 그로기 몬스터에 대한 연타·연속 드래그 난도질 (타격당 물리 피해 70%, 2~6타) */
+  | { kind: 'groggyHit' }
   /** 탐험: 달리기 켜기/끄기 */
   | { kind: 'sprint'; on: boolean }
   | { kind: 'retreat' }
@@ -99,12 +101,27 @@ export interface Room {
   h: number;
   /** 플레이어가 한 번이라도 들어왔는지 (몬스터 활성화는 최초 진입 시) */
   entered: boolean;
-  /** 무너짐 (들어갈 수 없고, 안에 있으면 지속 피해) */
+  /** (미사용: 저주의 안개로 대체됨) */
   collapsed: boolean;
-  /** 이번 페이즈가 끝나면 무너질 예정 */
+  /** (미사용: 저주의 안개로 대체됨) */
   collapseNext: boolean;
   /** 잠긴 방: 문(TILE_DOOR)을 열쇠로 열기 전까지 들어갈 수 없다 */
   locked: boolean;
+}
+
+/** 저주의 안개 (원형 자기장): 원 바깥에 있으면 초당 지속 피해를 받는다 */
+export interface FogState {
+  /** 안전 구역 중심 (타일 좌표) */
+  cx: number;
+  cy: number;
+  /** 현재 안전 구역 반경 (10배 정수, 예: 550 = 55.0타일) */
+  radius10: number;
+  /** 이번 페이즈 종료 시 목표 반경 (10배 정수) */
+  target10: number;
+  /** 이번 페이즈 시작 시 반경 (10배 정수) */
+  start10: number;
+  /** 현재 안개가 줄어드는 중인지 */
+  shrinking: boolean;
 }
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'unique';
@@ -317,6 +334,9 @@ export interface Monster {
   maxPoise: number;
   /** 그로기 남은 틱 */
   groggy: number;
+  /** 그로기 난도질 남은 타수 / 최대 타수 (그로기 시간 비례 2~6타) */
+  groggyHitsLeft?: number;
+  groggyHitsMax?: number;
   moveGauge: number;
   combatGauge: number;
   /** 멈춰 있는 남은 틱 (후퇴 성공 시) */
@@ -461,7 +481,9 @@ export interface GameState {
   /** 현재 페이즈가 끝나는 틱 */
   phaseEndTick: number;
   phaseLengths: number[];
-  /** 무너진 타일 (1) */
+  /** 저주의 안개 (원형 자기장) */
+  fog: FogState;
+  /** (미사용: 저주의 안개로 대체되어 0 유지) */
   collapsed: Uint8Array;
   exits: Exit[];
   nextExitId: number;
@@ -496,7 +518,7 @@ export interface GameState {
   party: PartySlot[] | null;
   /** 지금 불러온 칸 번호 (혼자면 0) */
   me: number;
-  /** 마지막 페이즈가 끝나 던전이 완전히 무너졌다 (남은 영웅은 모두 사망) */
+  /** 마지막 페이즈가 끝나 저주의 안개가 던전을 완전히 삼켰다 (남은 영웅은 모두 사망) */
   collapsedAll: boolean;
   /** 파티원 기기: 방장이 보내 준 다른 파티원 모습 (방장 기기는 party에서 만든다) */
   mates: MateView[] | null;

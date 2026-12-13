@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 546b8bd (v0.25). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 20개 · 7180줄
+# neon-context-01-sim.txt · 코드 기준 커밋 3b5aa66 (v0.26). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 7371줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -99,50 +99,56 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1053줄) =====
+===== FILE: src/sim/combat.ts (1095줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
-// 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
+// 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기(연타·난도질) + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
 import {
   BACKSTEP_CD_TICKS,
   CHECK_GAP_TICKS,
   CHECK_GRACE_TICKS,
   CHECK_QUEUE_MAX,
+  FOLLOWER_DMG_PCT,
   FOLLOWER_FILL_PCT,
   FOLLOWER_RANGE,
   GAUGE_MAX,
   GROGGY_CRIT_PCT,
+  GROGGY_SLASH_MAX_HITS,
+  GROGGY_SLASH_MIN_HITS,
+  GROGGY_SLASH_POWER_PCT,
+  GROGGY_SLASH_TICKS_PER_HIT,
   GROGGY_TICKS,
   ITEM_CD_TICKS,
+  LEADER_PATTERN_FREQ_PCT,
   MAX_DISTANCE,
+  MULTI_BEAT_GAP_TICKS,
   REDUCTION_PCT,
-  SWAP_SUCCESS_PCT,
-  FOLLOWER_DMG_PCT,
-  REINFORCE_RANGE,
   REGROUP_TICKS,
+  REINFORCE_RANGE,
   RETREAT_CD_TICKS,
   RETREAT_IMMUNE_TICKS,
   RETREAT_STUN_TICKS,
   SPRINT_RESUME,
   SUPPORT_CAST_TICKS,
   SWAP_CD_TICKS,
+  SWAP_SUCCESS_PCT,
   TICK_MS,
 } from './constants';
 import {
   CHECK_LABEL,
   CLASS_SKILL_LEVELS,
   CLASSES,
-  skillCoef,
-  skillCoefParts,
-  DMG_COLOR,
   DEBUFF_LABEL,
+  DMG_COLOR,
   GRADE_LABEL,
   POISON_MAX_STACKS,
-  SKILLS,
   SKILL_IDS,
+  SKILLS,
   SLOW_PCT,
   WEAKEN_PCT,
   WEAPONS,
+  skillCoef,
+  skillCoefParts,
   type CheckType,
   type DebuffKind,
   type DebuffSpec,
@@ -153,7 +159,7 @@ import {
 } from './data';
 import { addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere } from './inventory';
 import { addTrainXp } from './camp';
-import { ITEM_BASES, itemTitle, makeItem, monsterLoot, rollItem, THROW_STATS } from './items';
+import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Check, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -176,6 +182,11 @@ export function effectiveCd(h: Hero, id: SkillId): number {
 /** 몬스터가 내 공격을 받아칠 확률 (재주·장비 코스트로 감소) */
 export function effectiveGuard(state: GameState, m: Monster): number {
   return Math.max(0, defOf(state, m).guardPct - state.hero.derived.guardPierce);
+}
+
+/** 그로기 지속 시간(틱)에 비례한 난도질 타수 (최소 2대 ~ 최대 6대) */
+export function groggySlashCount(groggyTicks: number): number {
+  return clamp(Math.floor((groggyTicks + 2) / GROGGY_SLASH_TICKS_PER_HIT), GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS);
 }
 
 export interface ActionInfo {
@@ -372,15 +383,24 @@ function lowHpPerks(state: GameState): void {
   }
 }
 
+/** 그로기 상태를 연다: 난도질 가능 횟수를 그로기 시간에 비례해(2~6대) 채운다 */
+function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: string): void {
+  m.poise = 0;
+  m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
+  const hits = groggySlashCount(m.groggy);
+  m.groggyHitsMax = hits;
+  m.groggyHitsLeft = hits;
+  m.combatGauge = 0;
+  cancelChecks(enc, m);
+  const head = prefix !== undefined ? `${prefix}: ${defOf(state, m).name}` : defOf(state, m).name;
+  log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · 난도질 ${hits}타 가능`);
+  onGroggy(state, enc);
+}
+
 /** 상대를 바로 그로기에 빠뜨린다 (분쇄) */
 function makeGroggy(state: GameState, enc: Encounter, m: Monster, why: string): void {
   if (!m.alive || m.groggy > 0) return;
-  m.poise = 0;
-  m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
-  m.combatGauge = 0;
-  cancelChecks(enc, m);
-  log(state, 'groggy', `${why}: ${defOf(state, m).name} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초간 치명타`);
-  onGroggy(state, enc);
+  enterGroggy(state, enc, m, why);
 }
 
 /** 퍽 '전장의 지배자': 그로기를 만들면 무리 전체의 행동 게이지 0 · 시전 취소 */
@@ -504,7 +524,7 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   joinReinforcements(state, enc);
 }
 
-/** 수동 개입: 스킬체크 판정, 무기 교체, 소모품, 후퇴 */
+/** 수동 개입: 스킬체크 판정, 그로기 난도질, 무기 교체, 소모품, 후퇴 */
 function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   if (cmd === null) return;
   switch (cmd.kind) {
@@ -517,6 +537,9 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
       }
       return;
     }
+    case 'groggyHit':
+      tryGroggyHit(state, enc);
+      return;
     case 'swap':
       trySwap(state);
       return;
@@ -534,6 +557,20 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   }
 }
 
+/** 그로기 상태의 선두 몬스터를 연타·연속 드래그로 난도질한다 (타격당 물리 피해 70%, 행동 게이지 미소모) */
+function tryGroggyHit(state: GameState, enc: Encounter): void {
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0) return;
+  const left = leader.groggyHitsLeft ?? 0;
+  if (left <= 0) return;
+  const max = leader.groggyHitsMax ?? left;
+  leader.groggyHitsLeft = left - 1;
+  const hitNum = max - left + 1;
+  const w = currentWeapon(state.hero);
+  log(state, 'heroAct', `난도질 ${hitNum}/${max}`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: `난도질 ${hitNum}`, ranged: w.ranged } });
+  heroStrike(state, enc, leader, w.damage, GROGGY_SLASH_POWER_PCT, 0, `난도질 ${hitNum}`, { pierceGuard: true });
+}
+
 function tickMonsterCds(state: GameState, enc: Encounter): void {
   for (const id of [enc.leaderId, ...enc.followerIds]) {
     const m = state.monsters[id];
@@ -549,7 +586,11 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
     if (m.backstepCd > 0) m.backstepCd--;
     if (m.groggy > 0) {
       m.groggy--;
-      if (m.groggy === 0) m.poise = m.maxPoise;
+      if (m.groggy === 0) {
+        m.poise = m.maxPoise;
+        m.groggyHitsLeft = 0;
+        m.groggyHitsMax = 0;
+      }
     }
   }
 }
@@ -772,12 +813,7 @@ function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number
   if (poise > 0 && m.groggy === 0) {
     m.poise -= poise;
     if (m.poise <= 0) {
-      m.poise = 0;
-      m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
-      m.combatGauge = 0;
-      cancelChecks(enc, m);
-      log(state, 'groggy', `${def.name} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초간 치명타`);
-      onGroggy(state, enc);
+      enterGroggy(state, enc, m);
     }
   }
 }
@@ -830,10 +866,13 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
 
 // ---- 몬스터 행동 ------------------------------------------------------------
 
+/** 선두 몬스터 행동: 2026-12-13 QA 5차로 공격·패턴 빈도 1.3배 적용 (결투장 고스트는 제외) */
 function leaderTurn(state: GameState, enc: Encounter): void {
   const m = state.monsters[enc.leaderId];
   if (m.groggy > 0 || m.castingCheckId !== -1) return;
-  m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(defOf(state, m).combatFill, m.debuffs));
+  const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
+  const fill = pct(defOf(state, m).combatFill, freq);
+  m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
   if (m.combatGauge < GAUGE_MAX) return;
   m.combatGauge = 0;
   monsterAct(state, enc, m);
@@ -846,7 +885,8 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
       if (m.skillCds[i] === 0 && d >= s.minRange && d <= s.maxRange) {
-        m.skillCds[i] = s.cd;
+        // 선두 패턴 빈도 1.3배에 맞춰 스킬 쿨타임도 /1.3 (결투장 고스트는 1배)
+        m.skillCds[i] = m.kind === 'rival' ? s.cd : Math.max(10, Math.floor((s.cd * 100) / LEADER_PATTERN_FREQ_PCT));
         const c = addCheck(state, enc, m, s.name, s.check, s.castTicks, s.damage, s.beats, def.difficulty);
         if (s.debuff !== undefined) c.debuff = s.debuff;
         m.castingCheckId = c.id;
@@ -883,7 +923,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   lowHpPerks(state);
 }
 
-/** 후위는 이동하지 않고, 느린 게이지로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 */
+/** 후위는 이동하지 않고, 기존 빈도 그대로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 */
 function followersTurn(state: GameState, enc: Encounter): void {
   for (const id of enc.followerIds) {
     const m = state.monsters[id];
@@ -911,7 +951,9 @@ function addCheck(
   beats: number,
   difficulty: number,
 ): Check {
-  const impactTick = Math.max(state.tick + castTicks, enc.lastImpactTick + CHECK_GAP_TICKS);
+  // 연속 공격은 첫 박자가 최소 1.0초 여유를 갖도록 보장 (첫 패턴 씹힘 방지)
+  const minCast = type === 'multi' ? (beats - 1) * MULTI_BEAT_GAP_TICKS + 10 : castTicks;
+  const impactTick = Math.max(state.tick + Math.max(castTicks, minCast), enc.lastImpactTick + CHECK_GAP_TICKS);
   enc.lastImpactTick = impactTick;
   const c: Check = {
     id: enc.nextCheckId++,
@@ -1154,7 +1196,7 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
 }
 
 
-===== FILE: src/sim/constants.ts (189줄) =====
+===== FILE: src/sim/constants.ts (196줄) =====
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
 // sim 폴더는 DOM, Math.random, Date, Math.exp/pow를 쓰지 않는다 (서버 검증용으로 그대로 재사용하기 위해).
 
@@ -1215,8 +1257,10 @@ export const CHECK_QUEUE_MAX = 3;
 export const MULTI_BEAT_GAP_TICKS = 4;
 /** 후위 지원 공격의 시전 시간 */
 export const SUPPORT_CAST_TICKS = 10;
-/** 후위의 행동 게이지 충전 비율(%) */
+/** 후위의 행동 게이지 충전 비율(%) — QA 5차: 후방 몬스터 공격 빈도는 그대로 유지 */
 export const FOLLOWER_FILL_PCT = 50;
+/** 선두 몬스터 공격·패턴 빈도 배율(%) [확정, 2026-12-13 QA 5차: 1.3배] */
+export const LEADER_PATTERN_FREQ_PCT = 130;
 
 /**
  * 판정 등급별 받는 피해 감소(%) [확정, 2026-12-13 QA]: Perfect 피해 0 · Great 70 · Good 40 · Bad 20 · Miss 0.
@@ -1230,6 +1274,12 @@ export const FOLLOWER_DMG_PCT = 50;
 
 export const GROGGY_TICKS = 30;
 export const GROGGY_CRIT_PCT = 150;
+/** 그로기 난도질(연속 드래그·연타) 타격당 물리 피해 % 및 횟수 범위 [확정, 2026-12-13 QA 5차] */
+export const GROGGY_SLASH_POWER_PCT = 70;
+export const GROGGY_SLASH_MIN_HITS = 2;
+export const GROGGY_SLASH_MAX_HITS = 6;
+/** 그로기 몇 틱당 난도질 1타로 계산할지 (기본 30틱 → 4타, 16~48+틱 → 2~6타) */
+export const GROGGY_SLASH_TICKS_PER_HIT = 8;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
@@ -1242,9 +1292,9 @@ export const RETREAT_IMMUNE_TICKS = 25;
 /** 후퇴로 떼어 낸 상대는 이 시간 동안 재정비: 쫓아오지 않고 다시 싸울 수 없다 (20초) */
 export const REGROUP_TICKS = 200;
 
-// ---- 페이즈와 던전 붕괴 -------------------------------------------------------
+// ---- 페이즈와 저주의 안개 (자기장) --------------------------------------------
 
-/** 페이즈 길이(틱): 4분 30초 · 4분 · 3분 15초 · 2분 30초 (한 판 최대 14분 15초). 4페이즈가 끝나면 던전이 완전히 무너진다 */
+/** 페이즈 길이(틱): 4분 30초 · 4분 · 3분 15초 · 2분 30초 (한 판 최대 14분 15초). 4페이즈가 끝나면 저주의 안개가 던전을 완전히 삼킨다 */
 export const PHASE_TICKS: readonly number[] = [2700, 2400, 1950, 1500];
 /**
  * 페이즈별 탈출구가 열리는 시점 (페이즈 길이의 %, -1이면 열리지 않음).
@@ -1266,15 +1316,15 @@ export const FIXED_EXITS: readonly [number, number] = [0, 2];
 export const FIXED_EXIT_PHASE = 1;
 /** 탈출구는 열리는 순간 플레이어에게서 이만큼(맨해튼) 이상 떨어진 방에 생긴다 */
 export const EXIT_MIN_DISTANCE = 20;
-/** 붕괴 경고 시점 (페이즈 종료 30초 전) */
+/** 안개 축소 완료 경고 시점 (페이즈 종료 30초 전) */
 export const COLLAPSE_WARN_TICKS = 300;
-/** 페이즈가 넘어갈 때 무너지는 방 수 (바깥쪽 방부터) */
-export const COLLAPSE_ROOMS: readonly number[] = [4, 5, 5];
-/** 마지막 페이즈 전까지 남겨 둘 최소 방 수 */
-export const MIN_STANDING_ROOMS = 5;
-/** 무너진 곳에 서 있으면 1초마다 최대 체력의 4% 피해 */
-export const COLLAPSE_DAMAGE_INTERVAL = 10;
-export const COLLAPSE_DAMAGE_PCT = 4;
+/** 각 페이즈에서 안개가 줄어들기 시작하는 시점 (페이즈 길이의 %) */
+export const FOG_SHRINK_START_PCT = 55;
+/** 페이즈 종료 시 안전 구역 반경 (초기 전체 반경 대비 %, 마지막 페이즈는 0) */
+export const FOG_RADIUS_PCT: readonly number[] = [66, 40, 18, 0];
+/** 저주의 안개 바깥에 서 있으면 1초마다 최대 체력의 % 피해 (페이즈별) */
+export const FOG_DAMAGE_INTERVAL = 10;
+export const FOG_DAMAGE_PCT: readonly number[] = [3, 4, 5, 7];
 
 /** 탈출 충전 시간 (15초) */
 export const EXTRACT_TICKS = 150;
@@ -1315,10 +1365,9 @@ export const MONSTER_DROP_PCT = 40;
 export const MIMIC_PCT = 7;
 /** 던전 난이도별 몬스터 등급 확률 [일반, 엘리트, 나이트메어] (%) */
 export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [number, number, number]>> = {
-  // 2026-12-13 QA 3차: 일반·나이트메어 모두 살짝 너프 (예전 일반 85·15·0, 나이트메어 30·50·20)
-  normal: [90, 10, 0],
-  // 2026-12-13 QA 2차: 나이트메어가 너무 쉬웠다 → 엘리트·나이트메어 등급 비율을 올림 (예전 50·40·10)
-  nightmare: [35, 50, 15],
+  // 2026-12-13 QA 5차: 던전 난이도 전체 상향 (예전 일반 90·10·0, 나이트메어 35·50·15)
+  normal: [82, 18, 0],
+  nightmare: [25, 52, 23],
 };
 /** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
 export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 6, nightmare: 20 };
@@ -3163,7 +3212,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (633줄) =====
+===== FILE: src/sim/items.ts (634줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
@@ -3545,16 +3594,17 @@ function lootInt(state: LootCtx, lo: number, hi: number): number {
 }
 
 /**
- * 일반 던전: 커먼 55 / 언커먼 28 / 레어 13 / 유니크 4 (%). 나이트메어 던전: 35 / 32 / 23 / 10.
- * 페이즈가 오를수록 레어·유니크가 2%p씩 늘어난다
+ * 2026-12-13 QA 5차: 높은 등급 아이템 드랍률 약간 너프.
+ * 일반 던전: 커먼 64 / 언커먼 25 / 레어 9 / 유니크 2 (%). 나이트메어 던전: 47 / 30 / 17 / 6.
+ * 페이즈가 오를수록 레어·유니크가 1%p씩 늘어난다.
  */
 function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 99);
-  const shift = state.phaseIdx * 2;
+  const shift = state.phaseIdx;
   const nm = state.difficulty === 'nightmare';
-  const unique = (nm ? 10 : 4) + shift;
-  const rare = (nm ? 23 : 13) + shift;
-  const uncommon = nm ? 32 : 28;
+  const unique = (nm ? 6 : 2) + shift;
+  const rare = (nm ? 17 : 9) + shift;
+  const uncommon = nm ? 30 : 25;
   let rarity: Rarity = r < unique ? 'unique' : r < unique + rare ? 'rare' : r < unique + rare + uncommon ? 'uncommon' : 'common';
   if (RARITIES.indexOf(rarity) < RARITIES.indexOf(floor)) rarity = floor;
   return rarity;
@@ -3715,7 +3765,7 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
     const n = lootInt(state, 3, 4);
     for (let i = 0; i < n; i++) {
       const it = rollItem(state, 'rare');
-      items.push(lootInt(state, 0, 99) < 25 && it.rarity !== 'unique' ? rerollAt(state, it, bump(it.rarity)) : it);
+      items.push(lootInt(state, 0, 99) < 18 && it.rarity !== 'unique' ? rerollAt(state, it, bump(it.rarity)) : it);
     }
     maybeKey(state, 10, items);
     maybeMaterial(state, 100, 3, items);
@@ -3744,7 +3794,7 @@ export function namedItem(state: LootCtx, loot: NamedLoot): Item {
 
 /**
  * 몬스터 시체에 남는 것. 등급이 높을수록 더 많이·더 좋게.
- * 추격자 레어 이상 2개 + 보물 · 보스 레어 이상 3개(30% 유니크로) + 보물 · 네임드 고유 유니크 + 레어 이상 1개 · 미믹 상자 내용물
+ * 추격자 레어 이상 2개 + 보물 · 보스 레어 이상 3개(22% 유니크로) + 보물 · 네임드 고유 유니크 + 레어 이상 1개 · 미믹 상자 내용물
  */
 export function monsterLoot(state: GameState, m: Monster): Item[] {
   if (m.kind === 'rival') return [];
@@ -3759,7 +3809,7 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
   }
   if (def.boss === true) {
     for (let i = 0; i < 3; i++) items.push(rollItem(state, 'rare'));
-    if (lootInt(state, 0, 99) < 30) items[0] = rollItem(state, 'unique', 'equip');
+    if (lootInt(state, 0, 99) < 22) items[0] = rollItem(state, 'unique', 'equip');
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
     maybeMaterial(state, 100, 5, items);
@@ -3800,16 +3850,16 @@ export function rewardItems(state: GameState, n: number, floor: Rarity, pool: 'a
 
 ===== FILE: src/sim/monsters.ts (56줄) =====
 // 몬스터 정의 찾기. 결투장 고스트(rival)는 판마다 상대 장비로 만든 정의를 GameState에 들고 있다.
-// 등급(엘리트·나이트메어)은 기본 정의에 배율을 곱한 정의로 바꿔서 돌려준다 (이름 앞에 등급이 붙는다).
+// 등급(일반·엘리트·나이트메어)은 기본 정의에 배율을 곱한 정의로 바꿔서 돌려준다 (엘리트·나이트메어는 이름 앞에 등급이 붙는다).
 import { MONSTERS, TIER_LABEL, type MonsterDef, type MonsterKind, type MonsterTier } from './data';
 import type { GameState, Monster } from './types';
 
 /** 등급별 배율: 체력 · 피해 · 무력화 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
-  normal: { hp: 100, dmg: 100, poise: 100, speed: 0, guard: 0, diff: 0, xp: 100 },
-  elite: { hp: 170, dmg: 125, poise: 140, speed: 10, guard: 5, diff: 10, xp: 250 },
-  // 2026-12-13 QA 2차로 강화 (예전 260·155·180·20·10·20·500) → QA 3차로 살짝 너프 (체력 300→270, 피해 170→155)
-  nightmare: { hp: 270, dmg: 155, poise: 190, speed: 22, guard: 10, diff: 25, xp: 550 },
+  // 2026-12-13 QA 5차: 던전 난이도 전체 상향 (체력·피해·무력화·방어 강화. speed는 후방 공격 빈도 유지를 위해 기존 값 유지)
+  normal: { hp: 120, dmg: 120, poise: 115, speed: 0, guard: 5, diff: 5, xp: 110 },
+  elite: { hp: 195, dmg: 145, poise: 155, speed: 10, guard: 8, diff: 15, xp: 260 },
+  nightmare: { hp: 310, dmg: 180, poise: 215, speed: 22, guard: 12, diff: 30, xp: 580 },
 };
 
 const cache = new Map<string, MonsterDef>();
@@ -3818,17 +3868,17 @@ function scale(v: number, p: number): number {
   return Math.max(1, Math.floor((v * p) / 100));
 }
 
-/** 등급을 반영한 정의 (일반은 원본 그대로) */
+/** 등급을 반영한 정의 (결투장 고스트는 원본 그대로) */
 export function tierDef(kind: MonsterKind, tier: MonsterTier): MonsterDef {
   const base = MONSTERS[kind];
-  if (tier === 'normal') return base;
+  if (kind === 'rival') return base;
   const key = `${kind}:${tier}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const k = TIER_SCALE[tier];
   const def: MonsterDef = {
     ...base,
-    name: base.named !== undefined || base.boss === true ? base.name : `${TIER_LABEL[tier]} ${base.name}`,
+    name: tier === 'normal' || base.named !== undefined || base.boss === true ? base.name : `${TIER_LABEL[tier]} ${base.name}`,
     hp: scale(base.hp, k.hp),
     poise: scale(base.poise, k.poise),
     atk: scale(base.atk, k.dmg),
@@ -4600,36 +4650,88 @@ export function runXpReward(runXp: number, escaped: boolean): number {
 }
 
 
-===== FILE: src/sim/phases.ts (323줄) =====
-// 4페이즈 던전 붕괴. 전투 중에도 시간은 흐른다.
-// 1페이즈는 탐험 시간(탈출구 없음), 2페이즈 중반에 첫 탈출구가 열리고, 페이즈가 넘어갈 때 바깥쪽 방부터 무너진다.
+===== FILE: src/sim/phases.ts (440줄) =====
+// 4페이즈 저주의 안개 (원형 자기장). 전투 중에도 시간은 흐른다.
+// 1페이즈는 탐험 시간(탈출구 없음), 2페이즈 초반에 첫 탈출구가 열리고, 페이즈가 진행될수록 원형 안개가 중심으로 좁혀 온다.
+// 고정 탈출구를 제외한 랜덤 탈출구는 항상 저주의 안개 안쪽(안전 구역)에서만 생성된다.
 // 마지막 페이즈가 끝날 때 남아 있으면 사망.
 import {
-  COLLAPSE_DAMAGE_INTERVAL,
-  COLLAPSE_DAMAGE_PCT,
-  COLLAPSE_ROOMS,
   COLLAPSE_WARN_TICKS,
   EXIT_COUNT,
   EXIT_HINT_JITTER,
   EXIT_MIN_DISTANCE,
   EXIT_OPEN_PCT,
   EXTRACT_NOISE_RADIUS,
+  EXTRACT_TICKS,
   FIXED_EXIT_PHASE,
   FIXED_EXITS,
+  FOG_DAMAGE_INTERVAL,
+  FOG_DAMAGE_PCT,
+  FOG_RADIUS_PCT,
+  FOG_SHRINK_START_PCT,
   PARTY_EXTRA_EXITS,
-  EXTRACT_TICKS,
-  MIN_STANDING_ROOMS,
   TICK_MS,
   TILE_FLOOR,
 } from './constants';
 import { hurtHero } from './combat';
 import { createMonster } from './dungeon';
 import { rngNext } from './rng';
-import type { EventType, Exit, GameState, Hero, Phase, Room } from './types';
+import type { CombatFx, EventType, Exit, FogState, GameState, Hero, Phase, Room } from './types';
 import { clamp, manhattan, pct } from './util';
+
+// ---- 정수 기하 도우미 (결정론 유지: Math.sqrt/pow 미사용) ------------------------
+
+/** 정수 제곱근 (올림) */
+function isqrtCeil(n: number): number {
+  if (n <= 0) return 0;
+  let lo = 1;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (mid * mid >= n) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/** (cx, cy)에서 맵 네 모서리까지 가장 먼 거리 × 10 (여유 2타일 포함) */
+function maxRadius10(w: number, h: number, cx: number, cy: number): number {
+  const dx = Math.max(cx, w - 1 - cx);
+  const dy = Math.max(cy, h - 1 - cy);
+  return isqrtCeil((dx * dx + dy * dy) * 100) + 20;
+}
+
+/** 초기(로비·결투장용) 안전 구역: 맵 전체를 덮는다 */
+export function emptyFog(w: number, h: number): FogState {
+  const cx = Math.floor(w / 2);
+  const cy = Math.floor(h / 2);
+  const r10 = maxRadius10(w, h, cx, cy);
+  return { cx, cy, radius10: r10, target10: r10, start10: r10, shrinking: false };
+}
 
 // ---- 조회 ------------------------------------------------------------------
 
+/** (x, y)가 현재 저주의 안개 바깥(피해 구역)인지 */
+export function isInFog(state: GameState, x: number, y: number): boolean {
+  const f = state.fog;
+  if (f === undefined || state.rival !== null) return false;
+  if (f.radius10 <= 0) return true;
+  const dx = x - f.cx;
+  const dy = y - f.cy;
+  return (dx * dx + dy * dy) * 100 > f.radius10 * f.radius10;
+}
+
+/** (x, y)가 이번 페이즈 축소 목표 원 바깥인지 */
+export function isInNextFog(state: GameState, x: number, y: number): boolean {
+  const f = state.fog;
+  if (f === undefined || state.rival !== null) return false;
+  if (f.target10 <= 0) return true;
+  const dx = x - f.cx;
+  const dy = y - f.cy;
+  return (dx * dx + dy * dy) * 100 > f.target10 * f.target10;
+}
+
+/** 구 붕괴 타일 조회 (지형 붕괴는 삭제되어 0 유지) */
 export function isCollapsedAt(state: GameState, x: number, y: number): boolean {
   return state.collapsed[y * state.width + x] === 1;
 }
@@ -4656,12 +4758,32 @@ export function extractTicks(h: Hero): number {
 export function initPhases(state: GameState): void {
   state.phaseIdx = 0;
   state.phaseEndTick = state.phaseLengths[0];
+  initFogZone(state);
   scheduleExits(state, 0);
-  planNextCollapse(state);
   placeFixedExits(state);
 }
 
-/** 고정 탈출구 0~2개: 시작 방에서 멀리, 서로 다른 방에 숨겨 둔다 (아직 닫힘) */
+/** 저주의 안개 중심을 안쪽 방들 중 하나에서 결정적으로 고른다 */
+function initFogZone(state: GameState): void {
+  const mx = Math.floor(state.width / 2);
+  const my = Math.floor(state.height / 2);
+  const openRooms = state.rooms.filter((r) => !r.locked);
+  const pool = openRooms.length > 0 ? openRooms : state.rooms;
+  const sorted = [...pool].sort((a, b) => {
+    const da = manhattan(a.x + Math.floor(a.w / 2), a.y + Math.floor(a.h / 2), mx, my);
+    const db = manhattan(b.x + Math.floor(b.w / 2), b.y + Math.floor(b.h / 2), mx, my);
+    return da - db || a.id - b.id;
+  });
+  const pickCount = Math.max(1, Math.min(6, Math.ceil(sorted.length / 3)));
+  const centerRoom = sorted[randInt(state, 0, pickCount - 1)];
+  const cx = centerRoom.x + Math.floor(centerRoom.w / 2);
+  const cy = centerRoom.y + Math.floor(centerRoom.h / 2);
+  const full10 = maxRadius10(state.width, state.height, cx, cy);
+  const target10 = pct(full10, FOG_RADIUS_PCT[0] ?? 66);
+  state.fog = { cx, cy, radius10: full10, target10, start10: full10, shrinking: false };
+}
+
+/** 고정 탈출구 0~2개: 시작 방에서 멀리, 서로 다른 방에 숨겨 둔다 (아직 닫힘 · 안개 위치와 무관) */
 function placeFixedExits(state: GameState): void {
   const count = randInt(state, FIXED_EXITS[0], FIXED_EXITS[1]);
   const h = state.hero;
@@ -4670,24 +4792,31 @@ function placeFixedExits(state: GameState): void {
   if (far.length > 0) candidates = far;
   for (let k = 0; k < count && candidates.length > 0; k++) {
     const room = candidates.splice(randInt(state, 0, candidates.length - 1), 1)[0];
-    const spot = freeSpot(state, room);
+    const spot = freeSpot(state, room, false);
     if (spot === null) continue;
     state.exits.push({ id: state.nextExitId++, x: spot.x, y: spot.y, open: false, phaseIdx: -1, fixed: true, hintX: spot.x, hintY: spot.y });
   }
 }
 
-/** 방 안의 빈 바닥 (상자·탈출구·몬스터·영웅과 겹치지 않게) */
-function freeSpot(state: GameState, room: Room): { x: number; y: number } | null {
+/** 방 안의 빈 바닥 (상자·탈출구·몬스터·영웅과 겹치지 않게). insideFog=true면 현재 안개 안쪽 칸만 */
+function freeSpot(state: GameState, room: Room, insideFog: boolean): { x: number; y: number } | null {
   const h = state.hero;
-  for (let tries = 0; tries < 20; tries++) {
+  const okTile = (x: number, y: number): boolean => {
+    if (state.tiles[y * state.width + x] !== TILE_FLOOR) return false;
+    if (insideFog && isInFog(state, x, y)) return false;
+    if (state.containers.some((c) => c.x === x && c.y === y)) return false;
+    if (state.exits.some((e) => e.x === x && e.y === y)) return false;
+    if (state.monsters.some((m) => m.alive && m.x === x && m.y === y)) return false;
+    if (x === h.x && y === h.y) return false;
+    return true;
+  };
+  for (let tries = 0; tries < 24; tries++) {
     const x = randInt(state, room.x, room.x + room.w - 1);
     const y = randInt(state, room.y, room.y + room.h - 1);
-    if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
-    if (state.containers.some((c) => c.x === x && c.y === y)) continue;
-    if (state.exits.some((e) => e.x === x && e.y === y)) continue;
-    if (state.monsters.some((m) => m.alive && m.x === x && m.y === y)) continue;
-    if (x === h.x && y === h.y) continue;
-    return { x, y };
+    if (okTile(x, y)) return { x, y };
+  }
+  for (let y = room.y; y < room.y + room.h; y++) {
+    for (let x = room.x; x < room.x + room.w; x++) if (okTile(x, y)) return { x, y };
   }
   return null;
 }
@@ -4709,22 +4838,39 @@ export function firstExitTick(state: GameState): number {
   return -1;
 }
 
-/** 매 틱 (탐험·전투 공통): 판 전체(페이즈·탈출구) + 지금 영웅(붕괴 피해) */
+/** 매 틱 (탐험·전투 공통): 판 전체(페이즈·안개·탈출구) + 지금 영웅(안개 피해) */
 export function stepPhases(state: GameState): void {
   stepPhasesWorld(state);
   if (phaseOf(state) === 'dead') return;
   stepPhasesHero(state);
 }
 
-/** 판 전체: 경고, 페이즈 넘김(방 붕괴·탈출구 닫기), 탈출구 열기. 파티 플레이에서는 한 틱에 한 번 */
+/** 판 전체: 안개 축소, 경고, 페이즈 넘김, 탈출구 열기. 파티 플레이에서는 한 틱에 한 번 */
 export function stepPhasesWorld(state: GameState): void {
   const remaining = state.phaseEndTick - state.tick;
+  const phaseLen = state.phaseLengths[state.phaseIdx] ?? 1;
+  const elapsed = phaseLen - remaining;
+  const shrinkStart = pct(phaseLen, FOG_SHRINK_START_PCT);
+  const f = state.fog;
+
+  if (f !== undefined && !state.collapsedAll && elapsed >= shrinkStart) {
+    if (!f.shrinking) {
+      f.shrinking = true;
+      log(state, 'collapse', isLastPhase(state) ? '저주의 안개가 마지막으로 조여 온다! 지금 탈출하라' : '저주의 안개가 좁혀 오기 시작했다!');
+    }
+    // 파티 동기화 부하를 줄이기 위해 5틱(0.5초)마다 반경을 갱신한다
+    const shrinkSpan = Math.max(1, phaseLen - shrinkStart);
+    const prog = clamp(elapsed - shrinkStart, 0, shrinkSpan);
+    if (prog % 5 === 0 || remaining <= 0) {
+      f.radius10 = f.start10 - Math.floor(((f.start10 - f.target10) * prog) / shrinkSpan);
+    }
+  }
+
   if (remaining === COLLAPSE_WARN_TICKS) {
     if (isLastPhase(state)) {
-      log(state, 'collapse', '30초 뒤 던전이 완전히 무너진다! 탈출구로 가라');
+      log(state, 'collapse', '30초 뒤 저주의 안개가 던전을 완전히 삼킨다! 탈출구로 가라');
     } else {
-      const names = state.rooms.filter((r) => r.collapseNext).map((r) => `방 ${r.id + 1}`);
-      if (names.length > 0) log(state, 'collapse', `30초 뒤 붕괴: ${names.join(', ')}`);
+      log(state, 'collapse', '30초 뒤 저주의 안개가 다음 구역까지 좁혀진다');
     }
   }
   if (remaining <= 0 && !state.collapsedAll) advancePhase(state);
@@ -4739,13 +4885,13 @@ export function stepPhasesWorld(state: GameState): void {
   }
 }
 
-/** 지금 영웅: 닫힌 탈출구의 충전 취소, 무너진 곳 피해, 완전 붕괴 시 사망 */
+/** 지금 영웅: 닫힌 탈출구의 충전 취소, 저주의 안개 지속 피해, 완전 잠식 시 사망 */
 export function stepPhasesHero(state: GameState): void {
   if (phaseOf(state) === 'dead' || phaseOf(state) === 'escaped') return;
   if (state.collapsedAll) {
     state.phase = 'dead';
-    state.endReason = '던전이 완전히 무너졌다';
-    log(state, 'dead', '던전이 완전히 무너졌다… 모든 장비를 잃었다');
+    state.endReason = '저주의 안개에 완전히 삼켜졌다';
+    log(state, 'dead', '저주의 안개가 던전을 완전히 삼켰다… 모든 장비를 잃었다');
     return;
   }
   if (state.extract !== null) {
@@ -4757,86 +4903,107 @@ export function stepPhasesHero(state: GameState): void {
   }
   if (phaseOf(state) === 'downed') return;
   const h = state.hero;
-  if (isCollapsedAt(state, h.x, h.y) && state.tick % COLLAPSE_DAMAGE_INTERVAL === 0) {
-    const dmg = Math.max(1, pct(pct(h.maxHp, COLLAPSE_DAMAGE_PCT), 100 - (h.mods?.collapseResistPct ?? 0)));
-    log(state, 'collapse', `무너지는 돌에 맞았다: 피해 ${dmg}`);
-    hurtHero(state, dmg, '무너진 던전에 깔렸다');
+  if (isInFog(state, h.x, h.y) && state.tick % FOG_DAMAGE_INTERVAL === 0) {
+    const basePct = FOG_DAMAGE_PCT[Math.min(FOG_DAMAGE_PCT.length - 1, state.phaseIdx)] ?? 4;
+    const dmg = Math.max(1, pct(pct(h.maxHp, basePct), 100 - (h.mods?.collapseResistPct ?? 0)));
+    log(state, 'collapse', `저주의 안개: 피해 ${dmg}`, { target: 'hero', kind: 'hit', amount: dmg, label: '저주의 안개' });
+    hurtHero(state, dmg, '저주의 안개에 삼켜졌다');
   }
 }
 
 function advancePhase(state: GameState): void {
   for (const e of state.exits) if (e.open && e.phaseIdx === state.phaseIdx) e.open = false;
   if (isLastPhase(state)) {
+    if (state.fog !== undefined) {
+      state.fog.radius10 = 0;
+      state.fog.target10 = 0;
+      state.fog.shrinking = false;
+    }
     state.collapsedAll = true;
     return;
   }
-  const falling = state.rooms.filter((r) => r.collapseNext);
-  for (const r of falling) collapseRoom(state, r);
-  if (falling.length > 0) log(state, 'collapse', `붕괴: ${falling.map((r) => `방 ${r.id + 1}`).join(', ')}이 무너졌다`);
   const phaseStart = state.phaseEndTick;
   state.phaseIdx++;
   state.phaseEndTick += state.phaseLengths[state.phaseIdx];
+  const f = state.fog;
+  if (f !== undefined) {
+    const full10 = maxRadius10(state.width, state.height, f.cx, f.cy);
+    f.radius10 = f.target10;
+    f.start10 = f.target10;
+    f.target10 = pct(full10, FOG_RADIUS_PCT[state.phaseIdx] ?? 0);
+    f.shrinking = false;
+  }
   const pctAt = EXIT_OPEN_PCT[state.phaseIdx] ?? 0;
   const note = pctAt > 0 ? ` · ${Math.round((state.phaseLengths[state.phaseIdx] * pctAt * TICK_MS) / 100 / 1000)}초 뒤 탈출구가 열린다` : '';
   log(state, 'phase', `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} 시작${note}`);
-  // 숨은 고정 탈출구가 열린다 (무너진 방에 있던 것은 그대로 막힘)
+  // 숨은 고정 탈출구가 열린다
   if (state.phaseIdx === FIXED_EXIT_PHASE) {
-    for (const e of state.exits) if (e.fixed && !isCollapsedAt(state, e.x, e.y)) e.open = true;
+    for (const e of state.exits) if (e.fixed) e.open = true;
   }
   scheduleExits(state, phaseStart);
-  planNextCollapse(state);
 }
 
-function collapseRoom(state: GameState, r: Room): void {
-  r.collapsed = true;
-  r.collapseNext = false;
+/** 방 안에 현재 저주의 안개 안쪽(안전 구역) 바닥이 하나라도 있는지 */
+function roomHasSafeTile(state: GameState, r: Room, nextOnly: boolean): boolean {
   for (let y = r.y; y < r.y + r.h; y++) {
-    for (let x = r.x; x < r.x + r.w; x++) state.collapsed[y * state.width + x] = 1;
+    for (let x = r.x; x < r.x + r.w; x++) {
+      if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
+      if (isInFog(state, x, y)) continue;
+      if (nextOnly && isInNextFog(state, x, y)) continue;
+      return true;
+    }
   }
-  // 무너진 방의 고정 탈출구는 막힌다
-  for (const e of state.exits) if (e.fixed && e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h) e.open = false;
-  // 무너진 방에 있던 몬스터는 깔린다 (지금 싸우는 상대는 제외)
-  const enc = state.encounter;
-  const fighting = enc === null ? [] : [enc.leaderId, ...enc.followerIds];
-  for (const m of state.monsters) {
-    if (!m.alive || fighting.includes(m.id)) continue;
-    if (m.x >= r.x && m.x < r.x + r.w && m.y >= r.y && m.y < r.y + r.h) m.alive = false;
-  }
+  return false;
 }
 
-/** 다음 페이즈 전환 때 무너질 방: 서 있는 방 중 지도 중심에서 가장 먼 방부터 */
-function planNextCollapse(state: GameState): void {
-  for (const r of state.rooms) r.collapseNext = false;
-  if (state.phaseIdx >= COLLAPSE_ROOMS.length) return;
-  const standing = state.rooms.filter((r) => !r.collapsed);
-  const n = Math.min(COLLAPSE_ROOMS[state.phaseIdx], standing.length - MIN_STANDING_ROOMS);
-  if (n <= 0) return;
-  const cx = Math.floor(state.width / 2);
-  const cy = Math.floor(state.height / 2);
-  const far = (r: Room): number => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), cx, cy);
-  standing.sort((a, b) => far(b) - far(a) || a.id - b.id);
-  for (const r of standing.slice(0, n)) r.collapseNext = true;
+/** 최후의 수단: 방 밖 복도라도 현재 저주의 안개 안쪽의 빈 바닥 칸을 찾는다 */
+function fallbackSafeTile(state: GameState): { x: number; y: number } | null {
+  const h = state.hero;
+  const f = state.fog;
+  const list: { x: number; y: number; d: number }[] = [];
+  for (let y = 1; y < state.height - 1; y++) {
+    for (let x = 1; x < state.width - 1; x++) {
+      if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
+      if (isInFog(state, x, y)) continue;
+      if (state.containers.some((c) => c.x === x && c.y === y)) continue;
+      if (state.exits.some((e) => e.x === x && e.y === y)) continue;
+      if (x === h.x && y === h.y) continue;
+      const d = f !== undefined ? manhattan(x, y, f.cx, f.cy) : 0;
+      list.push({ x, y, d });
+    }
+  }
+  if (list.length === 0) return null;
+  list.sort((a, b) => a.d - b.d || a.y - b.y || a.x - b.x);
+  const pick = list[randInt(state, 0, Math.min(list.length - 1, 20))];
+  return { x: pick.x, y: pick.y };
 }
 
-/** 이번 페이즈의 탈출구: 무너지지 않을 방 중 가급적 멀리 있는 곳에 (페이즈별 개수는 EXIT_COUNT) */
+/** 이번 페이즈의 랜덤 탈출구: 고정 탈출구 외에는 반드시 저주의 안개 안쪽에서만 생성된다 */
 function spawnExits(state: GameState): void {
   const h = state.hero;
   const [lo, hi] = EXIT_COUNT[state.phaseIdx] ?? [1, 2];
   // 파티 판은 열릴 때마다 1~2개 더
   const count = randInt(state, lo, hi) + (state.party !== null ? randInt(state, PARTY_EXTRA_EXITS[0], PARTY_EXTRA_EXITS[1]) : 0);
   if (count <= 0) return;
-  let candidates = state.rooms.filter((r) => !r.collapsed && !r.collapseNext && !r.locked);
-  const far = candidates.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
-  if (far.length > 0) candidates = far;
+  const openRooms = state.rooms.filter((r) => !r.locked);
+  const nextSafe = openRooms.filter((r) => roomHasSafeTile(state, r, true));
+  const curSafe = openRooms.filter((r) => roomHasSafeTile(state, r, false));
+  const baseSafe = nextSafe.length >= count ? nextSafe : curSafe;
+  const farSafe = baseSafe.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
+  const candidates = farSafe.length >= count ? [...farSafe] : [...baseSafe];
   let made = 0;
   // 은신처 지도 탁자: 힌트가 덜 어긋난다
   const jitter = Math.max(0, EXIT_HINT_JITTER - (state.mapTable ?? 0));
   // 지난 페이즈에 닫힌 탈출구 자리는 다시 쓸 수 있다
   state.exits = state.exits.filter((e) => e.open || e.fixed);
-  for (let k = 0; k < count && candidates.length > 0; k++) {
-    const room = candidates.splice(randInt(state, 0, candidates.length - 1), 1)[0];
-    const spot = freeSpot(state, room);
-    if (spot === null) continue;
+  for (let k = 0; k < count; k++) {
+    let spot: { x: number; y: number } | null = null;
+    while (candidates.length > 0 && spot === null) {
+      const room = candidates.splice(randInt(state, 0, candidates.length - 1), 1)[0];
+      spot = freeSpot(state, room, true);
+    }
+    if (spot === null) spot = fallbackSafeTile(state);
+    if (spot === null || isInFog(state, spot.x, spot.y)) continue;
     state.exits.push({
       id: state.nextExitId++,
       x: spot.x,
@@ -4849,7 +5016,7 @@ function spawnExits(state: GameState): void {
     });
     made++;
   }
-  if (made > 0) log(state, 'exit', `탈출구 ${made}개가 열렸다 (지도에 대략 표시, 이번 페이즈 동안만)`);
+  if (made > 0) log(state, 'exit', `탈출구 ${made}개가 열렸다 (안개 안쪽 · 지도에 대략 표시)`);
 }
 
 // ---- 탈출 ------------------------------------------------------------------
@@ -4891,11 +5058,11 @@ function startExtraction(state: GameState, exit: Exit): void {
   if (!state.stalkerSpawned) spawnStalker(state);
 }
 
-/** 플레이어에게서 가장 먼, 무너지지 않은 방에서 추격자가 깨어난다 */
+/** 플레이어에게서 가장 먼 방에서 추격자가 깨어난다 */
 function spawnStalker(state: GameState): void {
   const h = state.hero;
   const rooms = state.rooms
-    .filter((r) => !r.collapsed && !r.locked)
+    .filter((r) => !r.locked)
     .map((r) => ({ r, cx: r.x + Math.floor(r.w / 2), cy: r.y + Math.floor(r.h / 2) }))
     .sort((a, b) => manhattan(b.cx, b.cy, h.x, h.y) - manhattan(a.cx, a.cy, h.x, h.y) || a.r.id - b.r.id);
   for (const { r, cx, cy } of rooms) {
@@ -4920,8 +5087,8 @@ function randInt(state: GameState, lo: number, hi: number): number {
   return lo + Math.floor(rngNext(state) * (hi - lo + 1));
 }
 
-function log(state: GameState, type: EventType, text: string): void {
-  state.events.push({ type, text });
+function log(state: GameState, type: EventType, text: string, fx?: CombatFx): void {
+  state.events.push(fx !== undefined ? { type, text, fx } : { type, text });
 }
 
 
@@ -5158,7 +5325,7 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/sim.ts (685줄) =====
+===== FILE: src/sim/sim.ts (687줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, type ClassId, type Difficulty, type ItemId, type MonsterDef, type SkillId } from './data';
 import { slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
@@ -5180,7 +5347,7 @@ import {
   slotsForItem,
 } from './inventory';
 import { cloneItem, CONSUMABLE_STACK, makeItem, stackCount } from './items';
-import { firstExitTick, initPhases, isCollapsedAt, openExitAt, stepPhases, updateExtraction } from './phases';
+import { emptyFog, firstExitTick, initPhases, isInFog, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
 import { populateDungeon } from './populate';
@@ -5307,6 +5474,7 @@ export function createGame(opts: GameOptions): GameState {
     phaseIdx: 0,
     phaseEndTick: 0,
     phaseLengths: PHASE_TICKS.map((t) => Math.max(100, Math.floor((t * scale) / 100))),
+    fog: emptyFog(layout.width, layout.height),
     collapsed: new Uint8Array(layout.width * layout.height),
     exits: [],
     nextExitId: 1,
@@ -5388,10 +5556,9 @@ export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot
   }
 }
 
-/** 로비: 인벤토리 정리 명령 (시간이 흐르지 않고 입력 로그에도 들어가지 않는다) */
 /**
  * 결투장: 상대 장비로 만든 고스트와 바로 붙는다 (거리 1, 대치).
- * 내 장비로 싸우고 소모품은 없다. 페이즈·붕괴·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
+ * 내 장비로 싸우고 소모품은 없다. 페이즈·안개·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
  */
 export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus }): GameState {
   const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp });
@@ -5449,6 +5616,7 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
   return state;
 }
 
+/** 로비: 인벤토리 정리 명령 (시간이 흐르지 않고 입력 로그에도 들어가지 않는다) */
 export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) !== 'lobby') return;
   state.events.length = 0;
@@ -5525,7 +5693,7 @@ export function step(state: GameState, cmd: Cmd): void {
   // 출혈·독은 전투가 끝나도 흐른다
   tickHeroDebuffs(state);
   if (isOver(state)) return;
-  // 던전 붕괴 시간은 탐험 중이든 전투 중이든 흐른다
+  // 저주의 안개 시간은 탐험 중이든 전투 중이든 흐른다
   stepPhases(state);
   if (isOver(state)) return;
   if (phaseOf(state) === 'combat') stepCombat(state, cmd);
@@ -5534,8 +5702,8 @@ export function step(state: GameState, cmd: Cmd): void {
 }
 
 /**
- * 처음부터 방에 있던 몬스터가 모두 쓰러지면(붕괴에 깔린 것 포함) 숨겨진 보물상자가 나타난다.
- * 무너지지 않은 방 중 지금 서 있는 방이 아닌 곳에 생기고 지도에 정확히 보인다
+ * 처음부터 방에 있던 몬스터가 모두 쓰러지면 숨겨진 보물상자가 나타난다.
+ * 가급적 저주의 안개 안쪽이면서 지금 서 있는 방이 아닌 곳에 생기고 지도에 정확히 보인다
  */
 export function checkCleared(state: GameState): void {
   if (state.hiddenSpawned || state.rival !== null || state.phase === 'lobby') return;
@@ -5543,7 +5711,9 @@ export function checkCleared(state: GameState): void {
   state.hiddenSpawned = true;
   const h = state.hero;
   const here = state.roomOf[h.y * state.width + h.x];
-  const standing = state.rooms.filter((r) => !r.collapsed && !r.collapseNext && !r.locked);
+  const openRooms = state.rooms.filter((r) => !r.locked);
+  const safe = openRooms.filter((r) => !isInFog(state, r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2)));
+  const standing = safe.length > 0 ? safe : openRooms;
   const pool = standing.filter((r) => r.id !== here);
   const list = pool.length > 0 ? pool : standing;
   // 결정적으로 고른다 (시드·틱 기반)
@@ -5600,6 +5770,7 @@ export function stateHash(state: GameState): number {
   mix(state.rng);
   mix(state.lootRng);
   mix(state.phaseIdx);
+  mix(state.fog?.radius10 ?? 0);
   mix(h.x);
   mix(h.y);
   mix(h.hp);
@@ -5719,8 +5890,6 @@ function movePlayer(state: GameState, dir: Dir): boolean {
     return false;
   }
   if (isBlockingTile(tile)) return false;
-  // 무너진 곳으로는 들어갈 수 없다 (안에 있었다면 빠져나오는 건 가능)
-  if (isCollapsedAt(state, nx, ny) && !isCollapsedAt(state, h.x, h.y)) return false;
   if (monsterAt(state, nx, ny)) return false;
   // 미믹: 다가가는 순간 상자가 입을 벌린다
   const mimic = state.containers.find((c) => c.kind === 'chest' && c.mimic === true && !c.generated && c.x === nx && c.y === ny);
@@ -5824,7 +5993,7 @@ function detectEncounter(state: GameState): void {
   let best = 99;
   const range = ENCOUNTER_RANGE;
   for (const m of state.monsters) {
-    // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸우지 않는다
+    // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸울 수 없다
     if (!m.alive || !m.active || m.regroup > 0) continue;
     if (m.engaged >= 0 && m.engaged !== state.me) continue; // 다른 파티원과 싸우는 몬스터
     const d = manhattan(m.x, m.y, h.x, h.y);
@@ -6490,7 +6659,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (548줄) =====
+===== FILE: src/sim/types.ts (570줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -6509,6 +6678,8 @@ export type Cmd =
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다) */
   | { kind: 'act'; action: HeroAction }
+  /** 전투: 그로기 몬스터에 대한 연타·연속 드래그 난도질 (타격당 물리 피해 70%, 2~6타) */
+  | { kind: 'groggyHit' }
   /** 탐험: 달리기 켜기/끄기 */
   | { kind: 'sprint'; on: boolean }
   | { kind: 'retreat' }
@@ -6592,12 +6763,27 @@ export interface Room {
   h: number;
   /** 플레이어가 한 번이라도 들어왔는지 (몬스터 활성화는 최초 진입 시) */
   entered: boolean;
-  /** 무너짐 (들어갈 수 없고, 안에 있으면 지속 피해) */
+  /** (미사용: 저주의 안개로 대체됨) */
   collapsed: boolean;
-  /** 이번 페이즈가 끝나면 무너질 예정 */
+  /** (미사용: 저주의 안개로 대체됨) */
   collapseNext: boolean;
   /** 잠긴 방: 문(TILE_DOOR)을 열쇠로 열기 전까지 들어갈 수 없다 */
   locked: boolean;
+}
+
+/** 저주의 안개 (원형 자기장): 원 바깥에 있으면 초당 지속 피해를 받는다 */
+export interface FogState {
+  /** 안전 구역 중심 (타일 좌표) */
+  cx: number;
+  cy: number;
+  /** 현재 안전 구역 반경 (10배 정수, 예: 550 = 55.0타일) */
+  radius10: number;
+  /** 이번 페이즈 종료 시 목표 반경 (10배 정수) */
+  target10: number;
+  /** 이번 페이즈 시작 시 반경 (10배 정수) */
+  start10: number;
+  /** 현재 안개가 줄어드는 중인지 */
+  shrinking: boolean;
 }
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'unique';
@@ -6810,6 +6996,9 @@ export interface Monster {
   maxPoise: number;
   /** 그로기 남은 틱 */
   groggy: number;
+  /** 그로기 난도질 남은 타수 / 최대 타수 (그로기 시간 비례 2~6타) */
+  groggyHitsLeft?: number;
+  groggyHitsMax?: number;
   moveGauge: number;
   combatGauge: number;
   /** 멈춰 있는 남은 틱 (후퇴 성공 시) */
@@ -6954,7 +7143,9 @@ export interface GameState {
   /** 현재 페이즈가 끝나는 틱 */
   phaseEndTick: number;
   phaseLengths: number[];
-  /** 무너진 타일 (1) */
+  /** 저주의 안개 (원형 자기장) */
+  fog: FogState;
+  /** (미사용: 저주의 안개로 대체되어 0 유지) */
   collapsed: Uint8Array;
   exits: Exit[];
   nextExitId: number;
@@ -6989,7 +7180,7 @@ export interface GameState {
   party: PartySlot[] | null;
   /** 지금 불러온 칸 번호 (혼자면 0) */
   me: number;
-  /** 마지막 페이즈가 끝나 던전이 완전히 무너졌다 (남은 영웅은 모두 사망) */
+  /** 마지막 페이즈가 끝나 저주의 안개가 던전을 완전히 삼켰다 (남은 영웅은 모두 사망) */
   collapsedAll: boolean;
   /** 파티원 기기: 방장이 보내 준 다른 파티원 모습 (방장 기기는 party에서 만든다) */
   mates: MateView[] | null;

@@ -44,7 +44,7 @@ import {
   type Firestore,
   type Transaction,
 } from 'firebase/firestore';
-import { profileFromData, type Profile } from '../profile';
+import { cleanNickname, profileFromData, type Profile } from '../profile';
 import { compactStacks } from '../sim/items';
 import type { Item } from '../sim/types';
 import { AUCTION_FEE_PCT, firebaseConfig, LISTING_DAYS, listingExpired, MAX_LISTINGS, MAX_PRICE } from './config';
@@ -56,6 +56,8 @@ export interface Account {
   name: string;
   /** 거래 상대에게 알려 줄 6자리 코드 */
   code: string;
+  /** 사용자가 닉네임을 직접 정했는지 (false면 임시 닉네임 상태) */
+  hasNickname: boolean;
 }
 
 export interface Listing {
@@ -118,6 +120,8 @@ export interface OnlineApi {
   social: SocialApi;
   signIn(): Promise<void>;
   signOut(): Promise<void>;
+  /** 닉네임 변경 (이메일·본명 노출 금지 · players/{uid}와 소셜에 즉시 반영) */
+  setNickname(name: string): Promise<string>;
   /** 저장할 때마다 부른다 (0.8초 모아서 올림) */
   pushProfile(p: Profile): void;
   flush(): Promise<void>;
@@ -155,9 +159,20 @@ function codeOf(uid: string): string {
   return out;
 }
 
-function nameOf(u: User): string {
-  const n = (u.displayName ?? u.email?.split('@')[0] ?? '모험가').trim();
-  return n.slice(0, 12) || '모험가';
+/** 닉네임을 정하기 전 임시 이름 (Google 본명·이메일을 절대 쓰지 않는다) */
+function defaultNickname(code: string): string {
+  return `모험가${code.slice(0, 4)}`;
+}
+
+/** 서버 players/{uid}.name이 예전에 저장된 본명·이메일인지 가려낸다 */
+function isRealOrEmailName(name: string, u: User): boolean {
+  const n = name.trim().toLowerCase();
+  if (n === '' || n.includes('@')) return true;
+  const dn = (u.displayName ?? '').trim().toLowerCase();
+  const em = (u.email?.split('@')[0] ?? '').trim().toLowerCase();
+  if (dn !== '' && (n === dn || n === dn.slice(0, 12))) return true;
+  if (em !== '' && (n === em || n === em.slice(0, 12))) return true;
+  return false;
 }
 
 function millis(v: unknown): number {
@@ -329,17 +344,28 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         cb.onAccount(null);
         return;
       }
-      account = { uid: u.uid, name: nameOf(u), code: codeOf(u.uid) };
+      const code = codeOf(u.uid);
+      const fallbackName = defaultNickname(code);
+      // Google 본명·이메일은 절대 화면·서버에 노출하지 않는다 (불러오는 동안도 임시 닉네임만)
+      account = { uid: u.uid, name: fallbackName, code, hasNickname: false };
       cb.onAccount(account);
       try {
-        // merge: 결투 카드·채팅 시각 같은 다른 칸은 남긴다
-        await setDoc(doc(db, 'players', u.uid), { name: account.name, code: account.code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
-        const snap = await getDoc(userRef(u.uid));
-        const server = profileFromData(snap.data()?.profile);
+        const [playerSnap, userSnap] = await Promise.all([getDoc(doc(db, 'players', u.uid)), getDoc(userRef(u.uid))]);
+        const server = profileFromData(userSnap.data()?.profile);
+        const profNick = cleanNickname(server?.nickname);
+        const rawPlayerName = typeof playerSnap.data()?.name === 'string' ? cleanNickname(playerSnap.data()?.name) : '';
+        const safePlayerName = rawPlayerName !== '' && !isRealOrEmailName(rawPlayerName, u) && !rawPlayerName.startsWith('모험가') ? rawPlayerName : '';
+        const chosen = profNick !== '' ? profNick : safePlayerName;
+        const hasNickname = chosen !== '';
+        const finalName = hasNickname ? chosen : fallbackName;
+        account = { uid: u.uid, name: finalName, code, hasNickname };
+        cb.onAccount(account);
+        // merge: 결투 카드·채팅 시각 같은 다른 칸은 남기고, 본명·이메일이 들어 있었으면 안전한 닉네임으로 덮어쓴다
+        await setDoc(doc(db, 'players', u.uid), { name: finalName, code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
         synced = true;
         cb.onServerProfile(server);
         listen(u.uid);
-        social.start(u.uid, account.name, account.code);
+        social.start(u.uid, finalName, code);
       } catch (e) {
         cb.onError(e instanceof Error ? e.message : String(e));
       }
@@ -405,6 +431,21 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
     async signOut() {
       await flush();
       await fbSignOut(auth);
+    },
+
+    async setNickname(name: string) {
+      const acc = me();
+      const nick = cleanNickname(name);
+      if (nick === '') throw new Error('닉네임은 2~12자여야 하며 @는 넣을 수 없다');
+      try {
+        await setDoc(doc(db, 'players', acc.uid), { name: nick, code: acc.code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
+      } catch (e) {
+        fail(e);
+      }
+      account = { ...acc, name: nick, hasNickname: true };
+      social.setName(nick);
+      cb.onAccount(account);
+      return nick;
     },
 
     pushProfile(p: Profile) {

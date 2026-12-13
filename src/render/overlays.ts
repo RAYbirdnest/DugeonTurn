@@ -3,7 +3,7 @@ import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_DOOR, TILE_WALL } 
 import { DIFFICULTY_LABEL } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { mateViews } from '../sim/party';
-import { isLastPhase, phaseRemainingTicks } from '../sim/phases';
+import { isInFog, isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
 import { FONT, fontPx, formatTicks, type Rect } from './layout';
 import { button, fit, T } from './theme';
@@ -16,17 +16,26 @@ function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, 
   ctx.fillText(str, x, y);
 }
 
-/** "페이즈 2/5 · 붕괴까지 3:12". 30초 이하로 남으면 붉게 깜빡인다. 이동·전투 화면 모두 항상 표시 */
+/** "페이즈 2/4 · 저주의 안개 3:12". 안개 속이거나 30초 이하로 남으면 깜빡인다. 이동·전투 화면 모두 항상 표시 */
 export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize: number, state: GameState, realMs: number): void {
   const remain = phaseRemainingTicks(state);
-  const urgent = remain <= COLLAPSE_WARN_TICKS;
-  const label = isLastPhase(state) ? '완전 붕괴까지' : '붕괴까지';
+  const inFog = isInFog(state, state.hero.x, state.hero.y);
+  const shrinking = state.fog?.shrinking === true;
+  const urgent = inFog || remain <= COLLAPSE_WARN_TICKS;
+  const label = isLastPhase(state) ? '완전 잠식까지' : shrinking ? '안개 축소 중' : '저주의 안개';
   const str = `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} · ${label} ${formatTicks(remain, TICK_MS)}`;
   const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  if (urgent) {
+  if (inFog) {
+    const a = 0.72 + 0.22 * Math.sin(realMs / 130);
+    g.addColorStop(0, `rgba(125,24,110,${a})`);
+    g.addColorStop(1, `rgba(55,10,55,${a})`);
+  } else if (urgent) {
     const a = 0.65 + 0.25 * Math.sin(realMs / 150);
     g.addColorStop(0, `rgba(120,24,16,${a})`);
     g.addColorStop(1, `rgba(60,10,8,${a})`);
+  } else if (shrinking) {
+    g.addColorStop(0, 'rgba(66,28,66,0.9)');
+    g.addColorStop(1, 'rgba(28,12,32,0.9)');
   } else {
     g.addColorStop(0, 'rgba(34,27,20,0.88)');
     g.addColorStop(1, 'rgba(14,11,8,0.88)');
@@ -36,7 +45,7 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
   ctx.strokeStyle = 'rgba(0,0,0,0.7)';
   ctx.lineWidth = 1;
   ctx.strokeRect(r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1);
-  ctx.strokeStyle = urgent ? '#ff6a4a' : 'rgba(168,131,76,0.7)';
+  ctx.strokeStyle = inFog ? '#e87aff' : urgent ? '#ff6a4a' : shrinking ? '#c070e8' : 'rgba(168,131,76,0.7)';
   ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
   const badgeMax = Math.max(9, Math.floor(r.h - 8));
   const px = fontPx(fontSize, badgeMax);
@@ -61,16 +70,47 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
       const wall = state.tiles[i] === TILE_WALL;
-      ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : state.collapsed[i] === 1 ? '#5a1c1c' : '#6a5a44';
+      ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : '#6a5a44';
       ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
     }
   }
-  // 무너질 예정인 방 (주황 테두리, 알고 있는 방만)
-  for (const r of state.rooms) {
-    if (!r.collapseNext || !r.entered) continue;
-    ctx.strokeStyle = `rgba(255,150,60,${0.5 + 0.4 * Math.sin(realMs / 200)})`;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(ox + r.x * ts, oy + r.y * ts, r.w * ts, r.h * ts);
+  // 저주의 안개 (원형 자기장)와 다음 안전 구역
+  const fog = state.fog;
+  if (fog !== undefined && state.rival === null) {
+    const mw = state.width * ts;
+    const mh = state.height * ts;
+    const fcx = ox + (fog.cx + 0.5) * ts;
+    const fcy = oy + (fog.cy + 0.5) * ts;
+    const fr = (fog.radius10 / 10) * ts;
+    const tr = (fog.target10 / 10) * ts;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, mw, mh);
+    ctx.clip();
+    // 현재 안개 바깥 영역 (보랏빛 저주의 안개)
+    ctx.beginPath();
+    ctx.rect(ox, oy, mw, mh);
+    if (fr > 0) ctx.arc(fcx, fcy, fr, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(115,24,95,0.42)';
+    ctx.fill('evenodd');
+    if (fr > 0) {
+      ctx.beginPath();
+      ctx.arc(fcx, fcy, fr, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(224,110,255,${0.72 + 0.22 * Math.sin(realMs / 200)})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    // 다음 축소 목표 안전 구역 (점선 원)
+    if (tr > 0 && fog.target10 < fog.radius10) {
+      ctx.beginPath();
+      ctx.arc(fcx, fcy, tr, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,226,145,0.82)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
   // 상자·시체 (본 것만, 아직 남은 게 있으면 밝게)
   for (const c of state.containers) {
@@ -196,7 +236,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.stroke();
 
   const legendY = oy + ts * state.height + 14;
-  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ★ 숨겨진 상자   ◯ 탈출구 근처   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
+  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ★ 숨겨진 상자   ◯ 탈출구 근처   보라 영역: 저주의 안개   점선 원: 다음 안전 구역', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------
