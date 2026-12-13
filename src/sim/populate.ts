@@ -1,7 +1,7 @@
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
-import { BOSS_KINDS, MONSTER_KIND_LIST, NAMED_KINDS, type Difficulty, type MonsterKind, type MonsterTier } from './data';
+import { bossPoolFor, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
 import { addChest } from './inventory';
 import { createRng, type Rng } from './rng';
@@ -91,6 +91,9 @@ function tryLock(state: GameState, r: Room): boolean {
 export function populateDungeon(state: GameState): void {
   const rng = createRng((state.seed ^ 0x5bd1e995) >>> 0);
   const diff = state.difficulty;
+  const monPool = monsterPoolFor(state.dungeonTheme);
+  const bossPool = bossPoolFor(state.dungeonTheme);
+  const namedPool = namedPoolFor(state.dungeonTheme);
   const h = state.hero;
   const startId = state.roomOf[h.y * state.width + h.x];
   const sc = startId >= 0 ? center(state.rooms[startId]) : { x: h.x, y: h.y };
@@ -141,18 +144,18 @@ export function populateDungeon(state: GameState): void {
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
       // 나이트메어: 보스도 나이트메어 등급, 호위 2~3 (2026-12-13 QA)
-      addMon(rng.pick(BOSS_KINDS), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
+      addMon(rng.pick(bossPool), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
       // 보스 호위: 나이트메어 2 · 일반 1 (2026-12-13 QA 3차: 살짝 너프, 예전 2~3 · 1~2)
       const guards = diff === 'nightmare' ? 2 : 1;
-      for (let n = 0; n < guards; n++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
+      for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
     } else if (room.locked) {
       // 잠긴 방: 엘리트 이상 수비대 + 좋은 상자
       const n = rng.int(2, 3);
-      for (let k = 0; k < n; k++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff, 'elite'));
+      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
     } else {
       const n = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 3);
-      for (let k = 0; k < n; k++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
-      if (room === namedRoom) addMon(rng.pick(NAMED_KINDS), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
+      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
+      if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }
     // 보물상자 (낮은 확률로 미믹). 잠긴 방에는 좋은 상자가 반드시 있다
     if (room.locked) {

@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 dd96e4d (v0.30). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4011줄
+# neon-context-04-rest.txt · 코드 기준 커밋 f872711 (v0.31). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4021줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1215,7 +1215,7 @@ export function applyView(state: GameState, d: ViewDelta): void {
 
 // ---- 주고받는 말 ----------------------------------------------------------------
 
-import type { ClassId, Difficulty } from '../sim/data';
+import type { ClassId, Difficulty, DungeonTheme } from '../sim/data';
 import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
 
 /** 파티원 → 방장 */
@@ -1230,9 +1230,9 @@ export type GuestMsg =
 
 /** 방장 → 파티원 */
 export type HostMsg =
-  | { t: 'prep'; run: string; difficulty?: Difficulty }
+  | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme }
   /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
-  | { t: 'diff'; d: Difficulty }
+  | { t: 'diff'; d: Difficulty; theme?: DungeonTheme }
   | { t: 'start'; run: string; v: ViewDelta }
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
@@ -3045,7 +3045,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (339줄) =====
+===== FILE: src/patchNotes.ts (349줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3057,6 +3057,16 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.31',
+    date: '2026-12-14',
+    title: '두 번째 던전 테마 「저주받은 성」 · 성 몬스터 4종·네임드·보스 추가',
+    items: [
+      '로비 홈 입장 버튼 위에 던전 테마 선택 칩(지하미궁 · 저주받은 성)을 추가해 입장 전 테마를 고를 수 있다',
+      '저주받은 성 전용 고딕 석조 바닥·붉은 카펫 바닥·석벽·성문 타일(public/assets/castle/*.webp)을 적용했다',
+      '저주받은 성 전용 일반 몬스터 4종(저주받은 기사·석상 가고일·흡혈귀 귀족·원혼 밴시)과 네임드 영주 발레리안, 보스 백작 블라드 일러스트 및 패턴을 추가했다',
+    ],
+  },
   {
     version: '0.30',
     date: '2026-12-14',

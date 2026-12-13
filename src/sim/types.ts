@@ -1,4 +1,4 @@
-import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
+import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
 
@@ -457,6 +457,8 @@ export interface GameState {
   seed: number;
   /** 던전 난이도 (일반 · 나이트메어) */
   difficulty: Difficulty;
+  /** 던전 테마 (지하미궁 · 저주받은 성) */
+  dungeonTheme?: DungeonTheme;
   /** 은신처 지도 탁자 레벨 (방장 것): 탈출구 힌트가 정확해진다 */
   mapTable: number;
   /** 결투장: 상대 장비로 만든 고스트 정의 (일반 던전은 null) */

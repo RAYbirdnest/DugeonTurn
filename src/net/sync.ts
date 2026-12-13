@@ -141,7 +141,7 @@ export function applyView(state: GameState, d: ViewDelta): void {
 
 // ---- 주고받는 말 ----------------------------------------------------------------
 
-import type { ClassId, Difficulty } from '../sim/data';
+import type { ClassId, Difficulty, DungeonTheme } from '../sim/data';
 import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
 
 /** 파티원 → 방장 */
@@ -156,9 +156,9 @@ export type GuestMsg =
 
 /** 방장 → 파티원 */
 export type HostMsg =
-  | { t: 'prep'; run: string; difficulty?: Difficulty }
+  | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme }
   /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
-  | { t: 'diff'; d: Difficulty }
+  | { t: 'diff'; d: Difficulty; theme?: DungeonTheme }
   | { t: 'start'; run: string; v: ViewDelta }
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }

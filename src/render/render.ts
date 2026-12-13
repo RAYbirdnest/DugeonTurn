@@ -13,6 +13,7 @@ import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
+import { getCastleImage, getCastleImageDim, type CastleAssetKey } from './castleImages';
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 
@@ -533,6 +534,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const ts = tileSize();
   const zf = Math.min(1.35, Math.max(1, UI.mapZoom));
   const hero = state.hero;
+  const isCastle = state.dungeonTheme === 'castle';
   // 플레이어가 항상 화면 중앙에 오도록 카메라를 맞춘다
   const camX = hero.x * ts + ts / 2 - w / 2;
   const camY = hero.y * ts + ts / 2 - h / 2;
@@ -549,7 +551,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       const ty = y * ts - camY;
       const tile = state.tiles[i];
       if (tile === TILE_DOOR) {
-        const doorImg = vis ? getDungeonImage('door') : getDungeonImageDim('door');
+        const doorImg = isCastle ? (vis ? getCastleImage('castle_door') : getCastleImageDim('castle_door')) : vis ? getDungeonImage('door') : getDungeonImageDim('door');
         if (doorImg !== null) {
           ctx.drawImage(doorImg, tx, ty, ts, ts);
         } else {
@@ -558,6 +560,16 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         continue;
       }
       if (tile === TILE_WALL) {
+        if (isCastle) {
+          const wallImg = vis ? getCastleImage('castle_wall') : getCastleImageDim('castle_wall');
+          if (wallImg !== null) {
+            ctx.drawImage(wallImg, tx, ty, ts, ts);
+          } else {
+            ctx.fillStyle = vis ? '#383d46' : '#191c22';
+            ctx.fillRect(tx, ty, ts, ts);
+          }
+          continue;
+        }
         const southOpen = y + 1 < state.height && state.tiles[(y + 1) * state.width + x] !== TILE_WALL;
         const wKey: DungeonAssetKey = southOpen ? 'wall' : 'wall_top';
         const wallImg = vis ? getDungeonImage(wKey) : getDungeonImageDim(wKey);
@@ -571,15 +583,26 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       }
       const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
       const mod = hash % 20;
-      const fKey: DungeonAssetKey = mod < 12 ? 'floor_0' : mod < 17 ? 'floor_1' : 'floor_2';
-      const floorImg = vis ? getDungeonImage(fKey) : getDungeonImageDim(fKey);
-      if (floorImg !== null) {
-        ctx.drawImage(floorImg, tx, ty, ts, ts);
+      if (isCastle) {
+        const cKey: CastleAssetKey = mod < 14 ? 'castle_floor_0' : 'castle_floor_1';
+        const cImg = vis ? getCastleImage(cKey) : getCastleImageDim(cKey);
+        if (cImg !== null) {
+          ctx.drawImage(cImg, tx, ty, ts, ts);
+        } else {
+          ctx.fillStyle = vis ? '#282c34' : '#14171c';
+          ctx.fillRect(tx, ty, ts, ts);
+        }
       } else {
-        ctx.fillStyle = vis ? '#2b241c' : '#15110d';
-        ctx.fillRect(tx, ty, ts, ts);
-        ctx.strokeStyle = vis ? 'rgba(255,226,170,0.05)' : 'rgba(255,226,170,0.02)';
-        ctx.strokeRect(tx + 0.5, ty + 0.5, ts - 1, ts - 1);
+        const fKey: DungeonAssetKey = mod < 12 ? 'floor_0' : mod < 17 ? 'floor_1' : 'floor_2';
+        const floorImg = vis ? getDungeonImage(fKey) : getDungeonImageDim(fKey);
+        if (floorImg !== null) {
+          ctx.drawImage(floorImg, tx, ty, ts, ts);
+        } else {
+          ctx.fillStyle = vis ? '#2b241c' : '#15110d';
+          ctx.fillRect(tx, ty, ts, ts);
+          ctx.strokeStyle = vis ? 'rgba(255,226,170,0.05)' : 'rgba(255,226,170,0.02)';
+          ctx.strokeRect(tx + 0.5, ty + 0.5, ts - 1, ts - 1);
+        }
       }
       // 위쪽 칸이 벽이면 바닥 상단에 얕은 벽 그림자를 깐다
       if (y > 0 && state.tiles[(y - 1) * state.width + x] === TILE_WALL) {

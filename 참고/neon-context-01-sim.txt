@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 dd96e4d (v0.30). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 7504줄
+# neon-context-01-sim.txt · 코드 기준 커밋 f872711 (v0.31). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 7653줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -1519,7 +1519,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (790줄) =====
+===== FILE: src/sim/data.ts (930줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -1590,7 +1590,17 @@ export type MonsterKind =
   | 'namedWraith'
   | 'namedOrc'
   | 'stalker'
-  | 'rival';
+  | 'rival'
+  // 0.31 저주받은 성 전용 몬스터·네임드·보스
+  | 'cursedKnight'
+  | 'gargoyle'
+  | 'vampireNoble'
+  | 'banshee'
+  | 'lordValerian'
+  | 'countVlad';
+/** 던전 테마 (v0.31: 지하미궁 · 저주받은 성) */
+export type DungeonTheme = 'dungeon' | 'castle';
+export const THEME_LABEL: Record<DungeonTheme, string> = { dungeon: '지하미궁', castle: '저주받은 성' };
 /** 가방에 들어가는 소모품 (key는 잠긴 문 앞에서 저절로 쓰인다) */
 export type ItemId = 'potion' | 'axe' | 'star' | 'key';
 /** 던전 난이도 */
@@ -1948,6 +1958,25 @@ export const MONSTER_KIND_LIST: readonly MonsterKind[] = ['goblin', 'skeletonArc
 export const BOSS_KINDS: readonly MonsterKind[] = ['boneKing', 'fleshGolem'];
 /** 낮은 확률로 나오는 네임드 */
 export const NAMED_KINDS: readonly MonsterKind[] = ['namedGoblin', 'namedGhoul', 'namedWraith', 'namedOrc'];
+
+/** 저주받은 성 무작위 배치 일반 몬스터 4종 (저주받은 기사·석상 가고일·흡혈귀 귀족·원혼 밴시) */
+export const CASTLE_MONSTER_KIND_LIST: readonly MonsterKind[] = ['cursedKnight', 'gargoyle', 'vampireNoble', 'banshee'];
+/** 저주받은 성 보스 (백작 블라드) */
+export const CASTLE_BOSS_KINDS: readonly MonsterKind[] = ['countVlad'];
+/** 저주받은 성 네임드 (영주 발레리안) */
+export const CASTLE_NAMED_KINDS: readonly MonsterKind[] = ['lordValerian'];
+
+export function monsterPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
+  return theme === 'castle' ? CASTLE_MONSTER_KIND_LIST : MONSTER_KIND_LIST;
+}
+
+export function bossPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
+  return theme === 'castle' ? CASTLE_BOSS_KINDS : BOSS_KINDS;
+}
+
+export function namedPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
+  return theme === 'castle' ? CASTLE_NAMED_KINDS : NAMED_KINDS;
+}
 
 type Sk = MonsterSkillDef;
 function sk(name: string, check: Sk['check'], castTicks: number, damage: number, cd: number, minRange = 1, maxRange = 1, beats = 1, debuff?: DebuffSpec): Sk {
@@ -2307,6 +2336,117 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     boss: true,
     skills: [sk('베기', 'parry', 16, 18, 90)],
     xp: 0,
+  },
+  // ---- 0.31 저주받은 성 전용 몬스터 ----
+  cursedKnight: {
+    name: '저주받은 기사',
+    glyph: '기',
+    color: '#c8826e',
+    hp: 88,
+    poise: 72,
+    atk: 11,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 35,
+    moveFill: 185,
+    guardPct: 28,
+    difficulty: 30,
+    supportDamage: 6,
+    traits: ['성 경비대', '방패 막기', '출혈 일격'],
+    skills: [sk('저주받은 찌르기', 'parry', 18, 26, 100, 1, 1, 1, db('bleed', 5, 3)), sk('방패 강타', 'swap', 12, 20, 85), sk('연속 참격', 'multi', 15, 21, 115, 1, 1, 3)],
+    xp: 16,
+  },
+  gargoyle: {
+    name: '석상 가고일',
+    glyph: '가',
+    color: '#9aa4ae',
+    hp: 76,
+    poise: 85,
+    atk: 10,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 38,
+    moveFill: 220,
+    guardPct: 24,
+    difficulty: 35,
+    supportDamage: 6,
+    traits: ['석조 피부', '무력화 어려움', '급습'],
+    skills: [sk('석조 내려찍기', 'parry', 20, 28, 105, 1, 2), sk('발톱 휩쓸기', 'swipe', 14, 21, 90, 1, 2, 1, db('weaken', 5)), sk('연속 할퀴기', 'multi', 14, 19, 110, 1, 1, 3)],
+    xp: 15,
+  },
+  vampireNoble: {
+    name: '흡혈귀 귀족',
+    glyph: '흡',
+    color: '#d4546a',
+    hp: 72,
+    poise: 52,
+    atk: 11,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 46,
+    moveFill: 275,
+    guardPct: 18,
+    difficulty: 40,
+    supportDamage: 7,
+    traits: ['빠름', '선혈 출혈', '야행성'],
+    skills: [sk('선혈 세이버', 'swap', 11, 22, 75, 1, 2, 1, db('bleed', 6, 3)), sk('박쥐 폭풍', 'swipe', 15, 20, 95, 1, 2, 1, db('slow', 5)), sk('흡혈 연타', 'multi', 15, 22, 110, 1, 1, 4, db('bleed', 4, 2))],
+    xp: 18,
+  },
+  banshee: {
+    name: '원혼 밴시',
+    glyph: '밴',
+    color: '#88d8e6',
+    hp: 62,
+    poise: 44,
+    atk: 9,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 44,
+    moveFill: 265,
+    guardPct: 22,
+    difficulty: 42,
+    supportDamage: 7,
+    traits: ['원거리 영혼', '비명 둔화', '약화 저주'],
+    skills: [sk('한맺힌 통곡', 'swipe', 14, 22, 90, 1, 3, 1, db('slow', 5)), sk('영혼 쇄도', 'multi', 15, 21, 110, 1, 2, 4, db('weaken', 5)), sk('냉기 일격', 'parry', 19, 26, 120, 1, 3)],
+    xp: 17,
+  },
+  lordValerian: {
+    name: '영주 발레리안',
+    glyph: '발',
+    color: '#d290ff',
+    hp: 215,
+    poise: 135,
+    atk: 15,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 40,
+    moveFill: 230,
+    guardPct: 25,
+    difficulty: 48,
+    supportDamage: 8,
+    named: { baseId: 'garnetRing', title: '발레리안의 핏빛 석류석 반지', unique: { key: 'power', value: 15 } },
+    traits: ['성 네임드', '도끼·검 연계', '처치 시 고유 유니크'],
+    skills: [sk('성주 처형', 'parry', 20, 42, 110, 1, 2, 1, db('bleed', 6, 4)), sk('그림자 돌진', 'swap', 11, 26, 80, 1, 2, 1, db('weaken', 6)), sk('망령 베기', 'multi', 16, 30, 115, 1, 1, 4, db('slow', 5))],
+    xp: 140,
+  },
+  countVlad: {
+    name: '백작 블라드',
+    glyph: '블',
+    color: '#ff5268',
+    hp: 460,
+    poise: 180,
+    atk: 17,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 42,
+    moveFill: 210,
+    guardPct: 28,
+    difficulty: 52,
+    supportDamage: 10,
+    boss: true,
+    traits: ['저주받은 성 군주', '선혈·저주 패턴', '처치 시 레어 이상 3개'],
+    skills: [sk('진홍의 심판', 'parry', 22, 46, 110, 1, 2, 1, db('bleed', 6, 4)), sk('적월의 참격', 'swipe', 16, 34, 95, 1, 3, 1, db('weaken', 6)), sk('피의 향연', 'multi', 17, 32, 115, 1, 2, 4, db('bleed', 5, 3)), sk('마력 응시', 'swap', 12, 28, 90, 1, 3, 1, db('slow', 5))],
+    xp: 220,
   },
 };
 
@@ -5217,11 +5357,11 @@ function log(state: GameState, type: EventType, text: string, fx?: CombatFx): vo
 }
 
 
-===== FILE: src/sim/populate.ts (180줄) =====
+===== FILE: src/sim/populate.ts (183줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
-import { BOSS_KINDS, MONSTER_KIND_LIST, NAMED_KINDS, type Difficulty, type MonsterKind, type MonsterTier } from './data';
+import { bossPoolFor, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
 import { addChest } from './inventory';
 import { createRng, type Rng } from './rng';
@@ -5311,6 +5451,9 @@ function tryLock(state: GameState, r: Room): boolean {
 export function populateDungeon(state: GameState): void {
   const rng = createRng((state.seed ^ 0x5bd1e995) >>> 0);
   const diff = state.difficulty;
+  const monPool = monsterPoolFor(state.dungeonTheme);
+  const bossPool = bossPoolFor(state.dungeonTheme);
+  const namedPool = namedPoolFor(state.dungeonTheme);
   const h = state.hero;
   const startId = state.roomOf[h.y * state.width + h.x];
   const sc = startId >= 0 ? center(state.rooms[startId]) : { x: h.x, y: h.y };
@@ -5361,18 +5504,18 @@ export function populateDungeon(state: GameState): void {
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
       // 나이트메어: 보스도 나이트메어 등급, 호위 2~3 (2026-12-13 QA)
-      addMon(rng.pick(BOSS_KINDS), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
+      addMon(rng.pick(bossPool), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
       // 보스 호위: 나이트메어 2 · 일반 1 (2026-12-13 QA 3차: 살짝 너프, 예전 2~3 · 1~2)
       const guards = diff === 'nightmare' ? 2 : 1;
-      for (let n = 0; n < guards; n++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
+      for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
     } else if (room.locked) {
       // 잠긴 방: 엘리트 이상 수비대 + 좋은 상자
       const n = rng.int(2, 3);
-      for (let k = 0; k < n; k++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff, 'elite'));
+      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
     } else {
       const n = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 3);
-      for (let k = 0; k < n; k++) addMon(rng.pick(MONSTER_KIND_LIST), room, rollTier(rng, diff));
-      if (room === namedRoom) addMon(rng.pick(NAMED_KINDS), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
+      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
+      if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }
     // 보물상자 (낮은 확률로 미믹). 잠긴 방에는 좋은 상자가 반드시 있다
     if (room.locked) {
@@ -5450,9 +5593,9 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/sim.ts (687줄) =====
+===== FILE: src/sim/sim.ts (691줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
-import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, type ClassId, type Difficulty, type ItemId, type MonsterDef, type SkillId } from './data';
+import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
@@ -5500,6 +5643,8 @@ export interface GameOptions {
   stash?: readonly Item[];
   /** 던전 난이도 (로비에서 시작하면 입장할 때 정한다) */
   difficulty?: Difficulty;
+  /** 던전 테마 (지하미궁 · 저주받은 성) */
+  dungeonTheme?: DungeonTheme;
   /** 낀 퍽 (레벨·칸 수는 부르는 쪽에서 맞춰서 넘긴다) */
   perks?: readonly string[];
   /** 들고 가는 직업 스킬 (최대 2개) */
@@ -5579,6 +5724,7 @@ export function createGame(opts: GameOptions): GameState {
   const state: GameState = {
     seed: opts.seed,
     difficulty: opts.difficulty ?? 'normal',
+    dungeonTheme: opts.dungeonTheme ?? 'dungeon',
     mapTable: opts.mapTable ?? 0,
     rival: null,
     tick: 0,
@@ -5792,12 +5938,13 @@ export function setPerks(state: GameState, perks: readonly string[]): void {
 }
 
 /** 던전 입장: 창고에 남긴 것은 따로 보관하고, 난이도에 맞게 던전을 채운 뒤 시간이 흐르기 시작한다 */
-export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'): void {
+export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = state.dungeonTheme ?? 'dungeon'): void {
   if (phaseOf(state) !== 'lobby') return;
   const stash = state.containers.find((c) => c.kind === 'stash');
   state.stashLeft = stash === undefined ? [] : stash.items;
   state.containers = state.containers.filter((c) => c.kind !== 'stash');
   state.difficulty = difficulty;
+  state.dungeonTheme = dungeonTheme;
   populateDungeon(state);
   initPhases(state);
   revealByMapTable(state);
@@ -5805,7 +5952,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
-  state.events.push({ type: 'phase', text: `${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at}` });
+  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at}` });
 }
 
 /** 1틱 진행. 같은 시드와 같은 입력 열이면 항상 같은 결과가 나온다. */
@@ -6784,8 +6931,8 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (578줄) =====
-import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
+===== FILE: src/sim/types.ts (580줄) =====
+import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
 
@@ -7244,6 +7391,8 @@ export interface GameState {
   seed: number;
   /** 던전 난이도 (일반 · 나이트메어) */
   difficulty: Difficulty;
+  /** 던전 테마 (지하미궁 · 저주받은 성) */
+  dungeonTheme?: DungeonTheme;
   /** 은신처 지도 탁자 레벨 (방장 것): 탈출구 힌트가 정확해진다 */
   mapTable: number;
   /** 결투장: 상대 장비로 만든 고스트 정의 (일반 던전은 null) */
