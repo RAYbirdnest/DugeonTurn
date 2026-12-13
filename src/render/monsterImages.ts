@@ -25,6 +25,12 @@ const ALL_KINDS: Record<MonsterKind, true> = {
   namedOrc: true,
   stalker: true,
   rival: true,
+  cursedKnight: true,
+  gargoyle: true,
+  vampireNoble: true,
+  banshee: true,
+  lordValerian: true,
+  countVlad: true,
 };
 
 interface Entry {
@@ -223,6 +229,12 @@ const HEAD_SPEC: Record<MonsterKind, { rx: number; ry: number; rr: number }> = {
   namedOrc: { rx: 0.5, ry: 0.22, rr: 0.26 },
   stalker: { rx: 0.5, ry: 0.2, rr: 0.25 },
   rival: { rx: 0.5, ry: 0.19, rr: 0.24 },
+  cursedKnight: { rx: 0.52, ry: 0.19, rr: 0.23 },
+  gargoyle: { rx: 0.5, ry: 0.31, rr: 0.25 },
+  vampireNoble: { rx: 0.54, ry: 0.16, rr: 0.22 },
+  banshee: { rx: 0.5, ry: 0.18, rr: 0.23 },
+  lordValerian: { rx: 0.54, ry: 0.18, rr: 0.23 },
+  countVlad: { rx: 0.51, ry: 0.17, rr: 0.22 },
 };
 
 /** 몬스터 일러스트의 실제 본체 바운딩 박스(0~1 정규화)를 1회 계산한다 */

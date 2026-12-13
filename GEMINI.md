@@ -305,6 +305,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.31 | **neon-010**: 두 번째 던전 테마 「저주받은 성」(`dungeonTheme`, 고딕 바닥/붉은 카펫/벽/문 4종 · `castleImages.ts`) 및 성 전용 몬스터 4종·네임드 영주 발레리안·보스 백작 블라드 추가 |
 | v0.30 | **neon-009**: 탐험 화면 카메라 기본 1.5× 확대 및 옵션 `던전 확대`(1.0×~2.0×) 조절 추가(`layout.ts`, `render.ts`, `lobby.ts`, `main.ts`) / 로비 다크 판타지 선술집 배경 적용(`public/assets/bg/lobby_tavern.webp`, `lobbyBg.ts`) / 상인 탭 카드·의뢰 패널 초상화 확대(`lobby.ts`) |
 | v0.29 | **neon-008**: 탐험 맵 던전 지형·오브젝트 14종 다크 판타지 손그림 에셋 적용(`public/assets/dungeon/*.webp`, `dungeonImages.ts`, `render.ts` — 석조 바닥 3종·입체 석벽/윗면·벽 그림자·잠긴 문·회전 포탈·상자 4종·유해·보따리·제단) / 영웅·파티원 직업 초상화 원형 메달 토큰 및 몬스터 19종 머리 아이콘 원형 메달 토큰(`monsterImages.ts drawMonsterHeadToken`) 통일 |
 | v0.28 | **neon-007**: 직업 4종·상인 3종 다크 판타지 손그림 초상화 일러스트(`public/assets/portraits/*.webp`, `portraitImages.ts`, 체력 5단계 핏빛 비네트·피격/회복 번쩍임·쓰러짐 흑백) / 로그인 시 현재 접속 중인 전체 인원 수 집계(`getCountFromServer`) 및 로비 상단 바(`● 접속 N명`)·소셜 내 정보 카드 표시 / 몬스터 19종 앱 시작 시 선로딩·비동기 디코딩(`decode()`)으로 전투 조우 직후 도트 깜빡임 수정 |

@@ -68,7 +68,17 @@ export type MonsterKind =
   | 'namedWraith'
   | 'namedOrc'
   | 'stalker'
-  | 'rival';
+  | 'rival'
+  // 0.31 저주받은 성 전용 몬스터·네임드·보스
+  | 'cursedKnight'
+  | 'gargoyle'
+  | 'vampireNoble'
+  | 'banshee'
+  | 'lordValerian'
+  | 'countVlad';
+/** 던전 테마 (v0.31: 지하미궁 · 저주받은 성) */
+export type DungeonTheme = 'dungeon' | 'castle';
+export const THEME_LABEL: Record<DungeonTheme, string> = { dungeon: '지하미궁', castle: '저주받은 성' };
 /** 가방에 들어가는 소모품 (key는 잠긴 문 앞에서 저절로 쓰인다) */
 export type ItemId = 'potion' | 'axe' | 'star' | 'key';
 /** 던전 난이도 */
@@ -426,6 +436,25 @@ export const MONSTER_KIND_LIST: readonly MonsterKind[] = ['goblin', 'skeletonArc
 export const BOSS_KINDS: readonly MonsterKind[] = ['boneKing', 'fleshGolem'];
 /** 낮은 확률로 나오는 네임드 */
 export const NAMED_KINDS: readonly MonsterKind[] = ['namedGoblin', 'namedGhoul', 'namedWraith', 'namedOrc'];
+
+/** 저주받은 성 무작위 배치 일반 몬스터 4종 (저주받은 기사·석상 가고일·흡혈귀 귀족·원혼 밴시) */
+export const CASTLE_MONSTER_KIND_LIST: readonly MonsterKind[] = ['cursedKnight', 'gargoyle', 'vampireNoble', 'banshee'];
+/** 저주받은 성 보스 (백작 블라드) */
+export const CASTLE_BOSS_KINDS: readonly MonsterKind[] = ['countVlad'];
+/** 저주받은 성 네임드 (영주 발레리안) */
+export const CASTLE_NAMED_KINDS: readonly MonsterKind[] = ['lordValerian'];
+
+export function monsterPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
+  return theme === 'castle' ? CASTLE_MONSTER_KIND_LIST : MONSTER_KIND_LIST;
+}
+
+export function bossPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
+  return theme === 'castle' ? CASTLE_BOSS_KINDS : BOSS_KINDS;
+}
+
+export function namedPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
+  return theme === 'castle' ? CASTLE_NAMED_KINDS : NAMED_KINDS;
+}
 
 type Sk = MonsterSkillDef;
 function sk(name: string, check: Sk['check'], castTicks: number, damage: number, cd: number, minRange = 1, maxRange = 1, beats = 1, debuff?: DebuffSpec): Sk {
@@ -785,5 +814,116 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     boss: true,
     skills: [sk('베기', 'parry', 16, 18, 90)],
     xp: 0,
+  },
+  // ---- 0.31 저주받은 성 전용 몬스터 ----
+  cursedKnight: {
+    name: '저주받은 기사',
+    glyph: '기',
+    color: '#c8826e',
+    hp: 88,
+    poise: 72,
+    atk: 11,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 35,
+    moveFill: 185,
+    guardPct: 28,
+    difficulty: 30,
+    supportDamage: 6,
+    traits: ['성 경비대', '방패 막기', '출혈 일격'],
+    skills: [sk('저주받은 찌르기', 'parry', 18, 26, 100, 1, 1, 1, db('bleed', 5, 3)), sk('방패 강타', 'swap', 12, 20, 85), sk('연속 참격', 'multi', 15, 21, 115, 1, 1, 3)],
+    xp: 16,
+  },
+  gargoyle: {
+    name: '석상 가고일',
+    glyph: '가',
+    color: '#9aa4ae',
+    hp: 76,
+    poise: 85,
+    atk: 10,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 38,
+    moveFill: 220,
+    guardPct: 24,
+    difficulty: 35,
+    supportDamage: 6,
+    traits: ['석조 피부', '무력화 어려움', '급습'],
+    skills: [sk('석조 내려찍기', 'parry', 20, 28, 105, 1, 2), sk('발톱 휩쓸기', 'swipe', 14, 21, 90, 1, 2, 1, db('weaken', 5)), sk('연속 할퀴기', 'multi', 14, 19, 110, 1, 1, 3)],
+    xp: 15,
+  },
+  vampireNoble: {
+    name: '흡혈귀 귀족',
+    glyph: '흡',
+    color: '#d4546a',
+    hp: 72,
+    poise: 52,
+    atk: 11,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 46,
+    moveFill: 275,
+    guardPct: 18,
+    difficulty: 40,
+    supportDamage: 7,
+    traits: ['빠름', '선혈 출혈', '야행성'],
+    skills: [sk('선혈 세이버', 'swap', 11, 22, 75, 1, 2, 1, db('bleed', 6, 3)), sk('박쥐 폭풍', 'swipe', 15, 20, 95, 1, 2, 1, db('slow', 5)), sk('흡혈 연타', 'multi', 15, 22, 110, 1, 1, 4, db('bleed', 4, 2))],
+    xp: 18,
+  },
+  banshee: {
+    name: '원혼 밴시',
+    glyph: '밴',
+    color: '#88d8e6',
+    hp: 62,
+    poise: 44,
+    atk: 9,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 44,
+    moveFill: 265,
+    guardPct: 22,
+    difficulty: 42,
+    supportDamage: 7,
+    traits: ['원거리 영혼', '비명 둔화', '약화 저주'],
+    skills: [sk('한맺힌 통곡', 'swipe', 14, 22, 90, 1, 3, 1, db('slow', 5)), sk('영혼 쇄도', 'multi', 15, 21, 110, 1, 2, 4, db('weaken', 5)), sk('냉기 일격', 'parry', 19, 26, 120, 1, 3)],
+    xp: 17,
+  },
+  lordValerian: {
+    name: '영주 발레리안',
+    glyph: '발',
+    color: '#d290ff',
+    hp: 215,
+    poise: 135,
+    atk: 15,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 40,
+    moveFill: 230,
+    guardPct: 25,
+    difficulty: 48,
+    supportDamage: 8,
+    named: { baseId: 'garnetRing', title: '발레리안의 핏빛 석류석 반지', unique: { key: 'power', value: 15 } },
+    traits: ['성 네임드', '도끼·검 연계', '처치 시 고유 유니크'],
+    skills: [sk('성주 처형', 'parry', 20, 42, 110, 1, 2, 1, db('bleed', 6, 4)), sk('그림자 돌진', 'swap', 11, 26, 80, 1, 2, 1, db('weaken', 6)), sk('망령 베기', 'multi', 16, 30, 115, 1, 1, 4, db('slow', 5))],
+    xp: 140,
+  },
+  countVlad: {
+    name: '백작 블라드',
+    glyph: '블',
+    color: '#ff5268',
+    hp: 460,
+    poise: 180,
+    atk: 17,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 42,
+    moveFill: 210,
+    guardPct: 28,
+    difficulty: 52,
+    supportDamage: 10,
+    boss: true,
+    traits: ['저주받은 성 군주', '선혈·저주 패턴', '처치 시 레어 이상 3개'],
+    skills: [sk('진홍의 심판', 'parry', 22, 46, 110, 1, 2, 1, db('bleed', 6, 4)), sk('적월의 참격', 'swipe', 16, 34, 95, 1, 3, 1, db('weaken', 6)), sk('피의 향연', 'multi', 17, 32, 115, 1, 2, 4, db('bleed', 5, 3)), sk('마력 응시', 'swap', 12, 28, 90, 1, 3, 1, db('slow', 5))],
+    xp: 220,
   },
 };

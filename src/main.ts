@@ -69,12 +69,13 @@ import { chatInputRect } from './render/social';
 import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnRogueStab, spawnWarriorStrike } from './render/slash';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
+import { preloadCastleImages } from './render/castleImages';
 import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, type ClassId, type Difficulty, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, SKILLS, skillCoef, type SkillId, type CheckType } from './sim/data';
+import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, setCamp, setClassSkills, setPerks, step } from './sim/sim';
@@ -114,6 +115,8 @@ interface Settings {
   homeChat: 'all' | 'party';
   /** 고른 던전 난이도 */
   difficulty: Difficulty;
+  /** 고른 던전 테마 */
+  dungeonTheme: DungeonTheme;
   /** 설명 카드를 본 판정 종류 */
   seenChecks: string[];
   /** 글자 크기 배율 (옵션) */
@@ -123,7 +126,7 @@ interface Settings {
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', seenChecks: [], fontScale: 1, mapZoom: 1.5 };
+  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], fontScale: 1, mapZoom: 1.5 };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -139,6 +142,7 @@ function loadSettings(): Settings {
       if (typeof v.seenNoticeAt === 'number' && Number.isFinite(v.seenNoticeAt)) out.seenNoticeAt = v.seenNoticeAt;
       if (v.homeChat === 'party') out.homeChat = 'party';
       if (v.difficulty === 'nightmare') out.difficulty = 'nightmare';
+      if (v.dungeonTheme === 'castle') out.dungeonTheme = 'castle';
       if (FONT_SCALES.some((f) => f.v === v.fontScale)) out.fontScale = Number(v.fontScale);
       if (MAP_ZOOMS.some((z) => z.v === v.mapZoom)) out.mapZoom = Number(v.mapZoom);
     }
@@ -483,7 +487,7 @@ function startRun(paid = false): void {
   lastCheckId = -1;
   checkCard = null;
   saveLobby();
-  enterDungeon(state, settings.difficulty);
+  enterDungeon(state, settings.difficulty, settings.dungeonTheme);
   runXp = null;
   profile = onEnter(profile, state);
   if (fee > 0) {
@@ -1508,6 +1512,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     news: homeNews(),
     level: levelOf(classXp(profile, h.classId)),
     difficulty: settings.difficulty,
+    dungeonTheme: settings.dungeonTheme,
     perkCount: classPerks(profile, h.classId).length,
     perkSlots: perkSlots(classLevel(profile, h.classId)),
     xpBoost: profile.xpBoost,
@@ -1557,6 +1562,16 @@ function onHomeDown(x: number, y: number): void {
     return;
   }
   if (hit.kind === 'news') return openNews();
+  if (hit.kind === 'theme') {
+    if (settings.dungeonTheme !== hit.t) {
+      settings.dungeonTheme = hit.t;
+      state.dungeonTheme = hit.t;
+      saveSettings();
+      tellPartyDifficulty();
+      toast(hit.t === 'castle' ? `${THEME_LABEL[hit.t]} 테마: 저주받은 기사·가고일·흡혈귀 귀족·밴시 · 백작 블라드` : `${THEME_LABEL[hit.t]} 테마: 고블린·해골·구울·오크 등 고전 던전`, hit.t === 'castle' ? 'gold' : 'info');
+    }
+    return;
+  }
   if (hit.kind === 'difficulty') {
     if (settings.difficulty !== hit.d) {
       settings.difficulty = hit.d;
@@ -3497,7 +3512,7 @@ function syncLink(): void {
     link = api.social.link({
       onOpen: (uid) => {
         linkFails = { count: 0, why: '' };
-        if (amLeader) link?.send(uid, { t: 'diff', d: settings.difficulty } satisfies HostMsg);
+        if (amLeader) link?.send(uid, { t: 'diff', d: settings.difficulty, theme: settings.dungeonTheme } satisfies HostMsg);
       },
       onFail: (_uid, why) => {
         linkFails = { count: linkFails.count + 1, why };
@@ -3514,7 +3529,7 @@ function syncLink(): void {
 function tellPartyDifficulty(): void {
   const p = social.party;
   if (p === null || account === null || p.leader !== account.uid || link === null) return;
-  for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'diff', d: settings.difficulty } satisfies HostMsg);
+  for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'diff', d: settings.difficulty, theme: settings.dungeonTheme } satisfies HostMsg);
 }
 
 /** 파티원: 방장이 고른 난이도 */
@@ -3549,7 +3564,7 @@ function startPartyRun(paid = false): void {
   if (want.length === 0) return startRun(paid);
   const run = randId();
   host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), dirs: new Map(), watch: new Map() };
-  for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty } satisfies HostMsg);
+  for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty, dungeonTheme: settings.dungeonTheme } satisfies HostMsg);
   toast(`파티원 ${want.length}명을 기다리는 중…`, 'info');
 }
 
@@ -3758,7 +3773,7 @@ function onHostMsg(m: HostMsg): void {
   if (typeof m !== 'object' || m === null) return;
   switch (m.t) {
     case 'prep':
-      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal');
+      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', m.dungeonTheme === 'castle' ? 'castle' : 'dungeon');
       return;
     case 'diff':
       partyDiff = m.d === 'nightmare' ? 'nightmare' : 'normal';
@@ -3890,7 +3905,7 @@ function drawWatch(now: number): void {
 }
 
 /** 방장이 입장한다: 지금 장비·가방을 챙겨 들어간다 (입장과 같다) */
-function guestPrep(run: string, difficulty: Difficulty = 'normal'): void {
+function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = 'dungeon'): void {
   const p = social.party;
   if (p === null || account === null || link === null) return;
   const no = (why: string): void => link?.send(p.leader, { t: 'nojoin', run, why } satisfies GuestMsg);
@@ -3905,7 +3920,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal'): void {
   }
   saveLobby();
   const preRun = profile;
-  enterDungeon(state);
+  enterDungeon(state, difficulty, dungeonTheme);
   const loadout: Partial<Record<EquipSlot, Item>> = {};
   for (const s2 of EQUIP_SLOTS) {
     const it = state.equipment[s2];
@@ -3969,7 +3984,7 @@ function guestStart(run: string, v: ViewDelta): void {
   finalized = false;
   acc = 0;
   applySlotExtra();
-  toast(`방장의 ${DIFFICULTY_LABEL[s2.difficulty ?? 'normal']} 던전에 들어왔다`, 'ok');
+  toast(`방장의 ${THEME_LABEL[s2.dungeonTheme ?? 'dungeon']} · ${DIFFICULTY_LABEL[s2.difficulty ?? 'normal']} 던전에 들어왔다`, 'ok');
 }
 
 function applySlotExtra(): void {
@@ -4086,6 +4101,7 @@ setInterval(() => {
 preloadMonsterImages();
 preloadPortraitImages();
 preloadDungeonImages();
+preloadCastleImages();
 preloadLobbyBg();
 startOnline();
 // 제목용 명조 글꼴을 미리 불러 둔다 (못 불러오면 기본 명조로)

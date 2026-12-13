@@ -1,5 +1,5 @@
 import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
-import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, type ClassId, type Difficulty, type ItemId, type MonsterDef, type SkillId } from './data';
+import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
@@ -47,6 +47,8 @@ export interface GameOptions {
   stash?: readonly Item[];
   /** 던전 난이도 (로비에서 시작하면 입장할 때 정한다) */
   difficulty?: Difficulty;
+  /** 던전 테마 (지하미궁 · 저주받은 성) */
+  dungeonTheme?: DungeonTheme;
   /** 낀 퍽 (레벨·칸 수는 부르는 쪽에서 맞춰서 넘긴다) */
   perks?: readonly string[];
   /** 들고 가는 직업 스킬 (최대 2개) */
@@ -126,6 +128,7 @@ export function createGame(opts: GameOptions): GameState {
   const state: GameState = {
     seed: opts.seed,
     difficulty: opts.difficulty ?? 'normal',
+    dungeonTheme: opts.dungeonTheme ?? 'dungeon',
     mapTable: opts.mapTable ?? 0,
     rival: null,
     tick: 0,
@@ -339,12 +342,13 @@ export function setPerks(state: GameState, perks: readonly string[]): void {
 }
 
 /** 던전 입장: 창고에 남긴 것은 따로 보관하고, 난이도에 맞게 던전을 채운 뒤 시간이 흐르기 시작한다 */
-export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'): void {
+export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = state.dungeonTheme ?? 'dungeon'): void {
   if (phaseOf(state) !== 'lobby') return;
   const stash = state.containers.find((c) => c.kind === 'stash');
   state.stashLeft = stash === undefined ? [] : stash.items;
   state.containers = state.containers.filter((c) => c.kind !== 'stash');
   state.difficulty = difficulty;
+  state.dungeonTheme = dungeonTheme;
   populateDungeon(state);
   initPhases(state);
   revealByMapTable(state);
@@ -352,7 +356,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
-  state.events.push({ type: 'phase', text: `${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at}` });
+  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at}` });
 }
 
 /** 1틱 진행. 같은 시드와 같은 입력 열이면 항상 같은 결과가 나온다. */

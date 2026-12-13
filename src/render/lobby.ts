@@ -15,7 +15,7 @@ import {
   type MerchantId,
   type MerchantsState,
 } from '../merchants';
-import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, type ClassId, type Difficulty, type SkillId } from '../sim/data';
+import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
 import { skillDamage } from '../sim/combat';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { PERK_SLOT_LEVELS } from '../sim/constants';
@@ -293,6 +293,8 @@ export interface HomeInfo {
   level: ClassLevelView;
   /** 고른 던전 난이도 (혼자·방장만 고른다) */
   difficulty: Difficulty;
+  /** 고른 던전 테마 (지하미궁 · 저주받은 성) */
+  dungeonTheme?: DungeonTheme;
   /** 낀 퍽 수 / 칸 수 */
   perkCount: number;
   perkSlots: number;
@@ -325,6 +327,8 @@ interface HomeLayout {
   center: Rect;
   enter: Rect;
   solo: Rect | null;
+  /** 던전 테마 칩 2개 (파티원이면 없음) */
+  theme: Rect[];
   /** 던전 난이도 칩 2개 (파티원이면 없음) */
   diff: Rect[];
   /** 왼쪽 아래 채팅 · 오른쪽 아래 소식 */
@@ -356,12 +360,14 @@ function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout 
   const guest = party !== null && !party.amLeader;
   const enter = { x: center.x + (center.w - ew) / 2, y: center.y + center.h - eh, w: ew, h: eh };
   const solo = guest ? { x: enter.x + enter.w * 0.18, y: enter.y - (UI.compact ? 50 : 46 * s), w: enter.w * 0.64, h: UI.compact ? MIN_TOUCH : 36 * s } : null;
-  const dh = UI.compact ? 30 : 30 * s;
+  const dh = UI.compact ? 28 : 28 * s;
   const dg = UI.compact ? 6 : 8 * s;
   const dw = (enter.w - dg) / 2;
-  const dy = enter.y - dh - (UI.compact ? 6 : 10 * s);
-  const diff = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: dy, w: dw, h: dh }));
-  return { s, left, right, center, enter, solo, diff, chat, news: newsBox };
+  const diffY = enter.y - dh - (UI.compact ? 5 : 8 * s);
+  const themeY = diffY - dh - (UI.compact ? 5 : 6 * s);
+  const diff = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: diffY, w: dw, h: dh }));
+  const theme = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: themeY, w: dw, h: dh }));
+  return { s, left, right, center, enter, solo, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -611,7 +617,8 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const cls = CLASSES[info.classId];
   const nameS = (UI.compact ? 22 : 30) * s;
   const below = UI.compact ? 96 : 150 * s;
-  const fs = Math.max(56, Math.min(UI.compact ? 130 : 200 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - (H.diff.length > 0 ? H.diff[0].h + 10 : 0)));
+  const themeExtra = H.theme.length > 0 ? H.theme[0].h + 6 : 0;
+  const fs = Math.max(52, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra));
   const fx = C.x + (C.w - fs) / 2;
   const fy = C.y + (UI.compact ? 2 : 6 * s);
   // 발밑 빛
@@ -623,7 +630,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const fr = { x: fx, y: fy, w: fs, h: fs };
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
-  const limitY = (H.solo ?? H.diff[0] ?? H.enter).y - 4;
+  const limitY = (H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
@@ -696,6 +703,14 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 17 : 20, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
+  // 던전 테마: 지하미궁 · 저주받은 성
+  const themes: DungeonTheme[] = ['dungeon', 'castle'];
+  const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
+  H.theme.forEach((r, i) => {
+    const th = themes[i];
+    const on = curTheme === th;
+    chip(ctx, r, th === 'castle' ? `🏰 ${THEME_LABEL[th]}` : `⛏ ${THEME_LABEL[th]}`, on, { s, color: th === 'castle' ? '#d47a96' : '#c9a052' });
+  });
   // 던전 난이도: 일반 · 나이트메어
   const diffs: Difficulty[] = ['normal', 'nightmare'];
   H.diff.forEach((r, i) => {
@@ -718,6 +733,7 @@ export type HomeHit =
   | { kind: 'chatOpen' }
   | { kind: 'login' }
   | { kind: 'news' }
+  | { kind: 'theme'; t: DungeonTheme }
   | { kind: 'difficulty'; d: Difficulty }
   | null;
 
@@ -731,6 +747,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: 
   }
   if (inRect(H.enter, x, y)) return { kind: 'enter' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
+  for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: i === 0 ? 'dungeon' : 'castle' };
   for (let i = 0; i < H.diff.length; i++) if (inRect(H.diff[i], x, y)) return { kind: 'difficulty', d: i === 0 ? 'normal' : 'nightmare' };
   if (H.news.h >= 70 && inRect(H.news, x, y)) return { kind: 'news' };
   if (H.chat.h >= 70 && inRect(H.chat, x, y)) {
