@@ -15,7 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  점검:
+  check:
+    name: 점검
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
