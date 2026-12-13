@@ -16,7 +16,12 @@ import { drawFaceFrame, drawHeroFace } from './portrait';
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 
-const TS = 32; // 타일 한 칸의 화면 크기(px)
+const BASE_TS = 32; // 기본 타일 크기(px)
+
+/** 옵션 '던전 확대'(UI.mapZoom)를 반영한 현재 타일 크기(px) */
+function tileSize(): number {
+  return Math.max(24, Math.round(BASE_TS * UI.mapZoom));
+}
 
 export interface ExploreInfo {
   seed: number;
@@ -224,7 +229,7 @@ function trackFacing(x: number, y: number): void {
   } else if (facing.x < 0) facing = { ...facing, x, y };
 }
 
-function drawSpeedLines(ctx: CanvasRenderingContext2D, px: number, py: number, now: number): void {
+function drawSpeedLines(ctx: CanvasRenderingContext2D, px: number, py: number, now: number, ts: number): void {
   const bx = -facing.dx;
   const by = -facing.dy;
   const nx = -by;
@@ -232,10 +237,10 @@ function drawSpeedLines(ctx: CanvasRenderingContext2D, px: number, py: number, n
   ctx.save();
   ctx.lineCap = 'round';
   for (let i = 0; i < 4; i++) {
-    const off = (i - 1.5) * TS * 0.2;
+    const off = (i - 1.5) * ts * 0.2;
     const t = (now / 140 + i * 0.37) % 1;
-    const start = TS * (0.45 + t * 0.2);
-    const len = TS * (0.35 + 0.25 * (1 - t));
+    const start = ts * (0.45 + t * 0.2);
+    const len = ts * (0.35 + 0.25 * (1 - t));
     ctx.globalAlpha = 0.65 * (1 - t);
     ctx.strokeStyle = i % 2 === 0 ? '#ffe9a8' : '#ffffff';
     ctx.lineWidth = 2;
@@ -247,12 +252,12 @@ function drawSpeedLines(ctx: CanvasRenderingContext2D, px: number, py: number, n
   ctx.restore();
 }
 
-function drawSweat(ctx: CanvasRenderingContext2D, px: number, py: number, now: number): void {
+function drawSweat(ctx: CanvasRenderingContext2D, px: number, py: number, now: number, ts: number): void {
   ctx.save();
   for (let i = 0; i < 2; i++) {
     const t = (now / 700 + i * 0.5) % 1;
-    const x = px + (i === 0 ? TS * 0.42 : -TS * 0.38);
-    const y = py - TS * 0.45 + t * TS * 0.35;
+    const x = px + (i === 0 ? ts * 0.42 : -ts * 0.38);
+    const y = py - ts * 0.45 + t * ts * 0.35;
     ctx.globalAlpha = 1 - t;
     ctx.fillStyle = '#9ad0ff';
     ctx.beginPath();
@@ -292,52 +297,52 @@ function drawSkull(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: num
 }
 
 /** 다른 파티원 (이름표 · 체력 · 쓰러지면 해골과 남은 시간·살리는 진행) */
-function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: number, now: number, visible: boolean): void {
+function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: number, now: number, visible: boolean, ts: number): void {
   const cls = CLASSES[m.classId];
   ctx.save();
   if (!visible) ctx.globalAlpha = 0.55;
   if (m.phase === 'downed') {
-    drawSkull(ctx, x, y, TS * 0.4, cls.color);
+    drawSkull(ctx, x, y, ts * 0.4, cls.color);
     const left = m.downTicks / DOWN_TICKS;
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
     ctx.beginPath();
-    ctx.arc(x, y, TS * 0.62, 0, Math.PI * 2);
+    ctx.arc(x, y, ts * 0.62, 0, Math.PI * 2);
     ctx.stroke();
     ctx.strokeStyle = left < 0.25 ? '#ff5a3a' : '#e0b75a';
     ctx.beginPath();
-    ctx.arc(x, y, TS * 0.62, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left);
+    ctx.arc(x, y, ts * 0.62, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left);
     ctx.stroke();
     if (m.revive > 0) {
       ctx.strokeStyle = '#8fe06a';
       ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.arc(x, y, TS * 0.78, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (m.revive / REVIVE_TICKS));
+      ctx.arc(x, y, ts * 0.78, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (m.revive / REVIVE_TICKS));
       ctx.stroke();
     }
-    txt(ctx, `${Math.ceil((m.downTicks * TICK_MS) / 1000)}초`, x, y + TS * 0.62, 10, '#ffd6c8', { align: 'center', bold: true, shadow: true });
-    txt(ctx, m.revive > 0 ? '살리는 중… (내 체력 절반)' : '옆에 가만히 서서 살리기', x, y - TS * 1.15, 10, m.revive > 0 ? '#bdf0a0' : '#ffd6c8', { align: 'center', bold: true, shadow: true });
+    txt(ctx, `${Math.ceil((m.downTicks * TICK_MS) / 1000)}초`, x, y + ts * 0.62, 10, '#ffd6c8', { align: 'center', bold: true, shadow: true });
+    txt(ctx, m.revive > 0 ? '살리는 중… (내 체력 절반)' : '옆에 가만히 서서 살리기', x, y - ts * 1.15, 10, m.revive > 0 ? '#bdf0a0' : '#ffd6c8', { align: 'center', bold: true, shadow: true });
   } else {
     if (m.sprint) {
       ctx.strokeStyle = 'rgba(246,210,106,0.6)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(x, y, TS * 0.5, 0, Math.PI * 2);
+      ctx.arc(x, y, ts * 0.5, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if (!drawHeroToken(ctx, x, y, TS * 0.4, m.classId, '#b9e0ff', 2)) {
+    if (!drawHeroToken(ctx, x, y, ts * 0.4, m.classId, '#b9e0ff', 2)) {
       ctx.beginPath();
-      ctx.arc(x, y, TS * 0.33, 0, Math.PI * 2);
+      ctx.arc(x, y, ts * 0.33, 0, Math.PI * 2);
       ctx.fillStyle = cls.color;
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#b9e0ff';
       ctx.stroke();
     }
-    drawBar(ctx, x - TS * 0.35, y + TS * 0.42, TS * 0.7, m.hp / Math.max(1, m.maxHp), m.phase === 'combat' ? '#e0602a' : '#5fbf5a', 3);
-    if (m.phase === 'combat') txt(ctx, '⚔', x + TS * 0.38, y - TS * 0.55, 11, '#ffb08a', { bold: true });
+    drawBar(ctx, x - ts * 0.35, y + ts * 0.42, ts * 0.7, m.hp / Math.max(1, m.maxHp), m.phase === 'combat' ? '#e0602a' : '#5fbf5a', 3);
+    if (m.phase === 'combat') txt(ctx, '⚔', x + ts * 0.38, y - ts * 0.55, 11, '#ffb08a', { bold: true });
   }
-  txt(ctx, m.name, x, y - TS * 0.85, 10, '#b9e0ff', { align: 'center', bold: true, shadow: true });
+  txt(ctx, m.name, x, y - ts * 0.85, 10, '#b9e0ff', { align: 'center', bold: true, shadow: true });
   ctx.restore();
   void now;
 }
@@ -497,25 +502,25 @@ function valueOf(items: readonly Item[]): number {
 }
 
 /** 잠긴 문: 나무 문짝과 자물쇠 */
-function drawDoor(ctx: CanvasRenderingContext2D, x: number, y: number, vis: boolean): void {
+function drawDoor(ctx: CanvasRenderingContext2D, x: number, y: number, vis: boolean, ts: number): void {
   ctx.fillStyle = vis ? '#3e3428' : '#1d1813';
-  ctx.fillRect(x, y, TS, TS);
+  ctx.fillRect(x, y, ts, ts);
   ctx.fillStyle = vis ? '#6a4a26' : '#3a2a18';
-  ctx.fillRect(x + 4, y + 2, TS - 8, TS - 4);
+  ctx.fillRect(x + 4, y + 2, ts - 8, ts - 4);
   ctx.strokeStyle = vis ? '#2a1a0c' : '#1a1008';
   ctx.lineWidth = 1;
-  for (const dx of [TS / 3, (TS * 2) / 3]) {
+  for (const dx of [ts / 3, (ts * 2) / 3]) {
     ctx.beginPath();
     ctx.moveTo(x + dx, y + 3);
-    ctx.lineTo(x + dx, y + TS - 3);
+    ctx.lineTo(x + dx, y + ts - 3);
     ctx.stroke();
   }
   ctx.fillStyle = vis ? '#e0b84a' : '#6a5a30';
-  ctx.fillRect(x + TS / 2 - 4, y + TS / 2 - 1, 8, 7);
+  ctx.fillRect(x + ts / 2 - 4, y + ts / 2 - 1, 8, 7);
   ctx.strokeStyle = vis ? '#e0b84a' : '#6a5a30';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(x + TS / 2, y + TS / 2 - 2, 3, Math.PI, 0);
+  ctx.arc(x + ts / 2, y + ts / 2 - 2, 3, Math.PI, 0);
   ctx.stroke();
 }
 
@@ -525,28 +530,30 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   ctx.fillStyle = '#080605';
   ctx.fillRect(0, 0, w, h);
 
+  const ts = tileSize();
+  const zf = Math.min(1.35, Math.max(1, UI.mapZoom));
   const hero = state.hero;
   // 플레이어가 항상 화면 중앙에 오도록 카메라를 맞춘다
-  const camX = hero.x * TS + TS / 2 - w / 2;
-  const camY = hero.y * TS + TS / 2 - h / 2;
-  const x0 = Math.max(0, Math.floor(camX / TS));
-  const x1 = Math.min(state.width - 1, Math.ceil((camX + w) / TS));
-  const y0 = Math.max(0, Math.floor(camY / TS));
-  const y1 = Math.min(state.height - 1, Math.ceil((camY + h) / TS));
+  const camX = hero.x * ts + ts / 2 - w / 2;
+  const camY = hero.y * ts + ts / 2 - h / 2;
+  const x0 = Math.max(0, Math.floor(camX / ts));
+  const x1 = Math.min(state.width - 1, Math.ceil((camX + w) / ts));
+  const y0 = Math.max(0, Math.floor(camY / ts));
+  const y1 = Math.min(state.height - 1, Math.ceil((camY + h) / ts));
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
       const vis = isVisible(state, x, y);
-      const tx = x * TS - camX;
-      const ty = y * TS - camY;
+      const tx = x * ts - camX;
+      const ty = y * ts - camY;
       const tile = state.tiles[i];
       if (tile === TILE_DOOR) {
         const doorImg = vis ? getDungeonImage('door') : getDungeonImageDim('door');
         if (doorImg !== null) {
-          ctx.drawImage(doorImg, tx, ty, TS, TS);
+          ctx.drawImage(doorImg, tx, ty, ts, ts);
         } else {
-          drawDoor(ctx, tx, ty, vis);
+          drawDoor(ctx, tx, ty, vis, ts);
         }
         continue;
       }
@@ -555,10 +562,10 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         const wKey: DungeonAssetKey = southOpen ? 'wall' : 'wall_top';
         const wallImg = vis ? getDungeonImage(wKey) : getDungeonImageDim(wKey);
         if (wallImg !== null) {
-          ctx.drawImage(wallImg, tx, ty, TS, TS);
+          ctx.drawImage(wallImg, tx, ty, ts, ts);
         } else {
           ctx.fillStyle = vis ? '#3e3428' : '#1d1813';
-          ctx.fillRect(tx, ty, TS, TS);
+          ctx.fillRect(tx, ty, ts, ts);
         }
         continue;
       }
@@ -567,20 +574,21 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       const fKey: DungeonAssetKey = mod < 12 ? 'floor_0' : mod < 17 ? 'floor_1' : 'floor_2';
       const floorImg = vis ? getDungeonImage(fKey) : getDungeonImageDim(fKey);
       if (floorImg !== null) {
-        ctx.drawImage(floorImg, tx, ty, TS, TS);
+        ctx.drawImage(floorImg, tx, ty, ts, ts);
       } else {
         ctx.fillStyle = vis ? '#2b241c' : '#15110d';
-        ctx.fillRect(tx, ty, TS, TS);
+        ctx.fillRect(tx, ty, ts, ts);
         ctx.strokeStyle = vis ? 'rgba(255,226,170,0.05)' : 'rgba(255,226,170,0.02)';
-        ctx.strokeRect(tx + 0.5, ty + 0.5, TS - 1, TS - 1);
+        ctx.strokeRect(tx + 0.5, ty + 0.5, ts - 1, ts - 1);
       }
       // 위쪽 칸이 벽이면 바닥 상단에 얕은 벽 그림자를 깐다
       if (y > 0 && state.tiles[(y - 1) * state.width + x] === TILE_WALL) {
-        const sh = ctx.createLinearGradient(tx, ty, tx, ty + 7);
+        const shH = Math.round(7 * UI.mapZoom);
+        const sh = ctx.createLinearGradient(tx, ty, tx, ty + shH);
         sh.addColorStop(0, vis ? 'rgba(0,0,0,0.44)' : 'rgba(0,0,0,0.28)');
         sh.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = sh;
-        ctx.fillRect(tx, ty, TS, 7);
+        ctx.fillRect(tx, ty, ts, shH);
       }
     }
   }
@@ -588,8 +596,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   // 상자 · 시체 · 버린 물건
   for (const c of state.containers) {
     if (c.kind === 'stash' || state.explored[c.y * state.width + c.x] === 0) continue;
-    const cx = c.x * TS - camX;
-    const cy = c.y * TS - camY;
+    const cx = c.x * ts - camX;
+    const cy = c.y * ts - camY;
     const vis = isVisible(state, c.x, c.y);
     const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
     if (c.kind === 'chest') {
@@ -600,7 +608,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         ctx.globalAlpha = 0.3 + 0.22 * Math.sin(info.realMs / 220);
         ctx.fillStyle = special;
         ctx.beginPath();
-        ctx.arc(cx + TS / 2, cy + TS / 2, TS * 0.56, 0, Math.PI * 2);
+        ctx.arc(cx + ts / 2, cy + ts / 2, ts * 0.56, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -609,36 +617,36 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       if (cImg !== null) {
         ctx.fillStyle = 'rgba(0,0,0,0.42)';
         ctx.beginPath();
-        ctx.ellipse(cx + TS / 2, cy + TS * 0.82, TS * 0.38, TS * 0.16, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx + ts / 2, cy + ts * 0.82, ts * 0.38, ts * 0.16, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.drawImage(cImg, cx + 1, cy + 1, TS - 2, TS - 2);
+        ctx.drawImage(cImg, cx + 1, cy + 1, ts - 2, ts - 2);
       } else {
         ctx.fillStyle = full ? (c.tier === 'hidden' ? '#d0a030' : c.tier === 'vault' ? '#4a6a9a' : '#a8742a') : '#4a3d28';
-        ctx.fillRect(cx + 6, cy + 9, TS - 12, TS - 16);
+        ctx.fillRect(cx + 6, cy + 9, ts - 12, ts - 16);
         ctx.strokeStyle = full ? (special ?? '#ffd24a') : '#6a5a3a';
         ctx.lineWidth = 2;
-        ctx.strokeRect(cx + 6, cy + 9, TS - 12, TS - 16);
+        ctx.strokeRect(cx + 6, cy + 9, ts - 12, ts - 16);
       }
-      if (c.tier === 'hidden' && full) text(ctx, '★', cx + TS / 2, cy - 4, 12, '#fff3b0', 'center', true);
+      if (c.tier === 'hidden' && full) text(ctx, '★', cx + ts / 2, cy - 4, 12, '#fff3b0', 'center', true);
       // 퍽 '도둑의 눈': 미믹을 알아본다
       if (c.mimic === true && !c.generated && (state.hero.mods?.mimicSense ?? 0) > 0 && vis) {
-        text(ctx, '미믹?', cx + TS / 2, cy - 6, 10, '#ff7a6a', 'center', true);
+        text(ctx, '미믹?', cx + ts / 2, cy - 6, 10, '#ff7a6a', 'center', true);
       }
     } else if (c.kind === 'corpse') {
       const corpseImg = vis ? getDungeonImage('corpse') : getDungeonImageDim('corpse');
       if (corpseImg !== null) {
         ctx.save();
         if (!full) ctx.globalAlpha = 0.42;
-        ctx.drawImage(corpseImg, cx + 1, cy + 1, TS - 2, TS - 2);
+        ctx.drawImage(corpseImg, cx + 1, cy + 1, ts - 2, ts - 2);
         ctx.restore();
       } else {
         ctx.strokeStyle = full ? '#d8d0c0' : '#5a5650';
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(cx + 8, cy + 8);
-        ctx.lineTo(cx + TS - 8, cy + TS - 8);
-        ctx.moveTo(cx + TS - 8, cy + 8);
-        ctx.lineTo(cx + 8, cy + TS - 8);
+        ctx.lineTo(cx + ts - 8, cy + ts - 8);
+        ctx.moveTo(cx + ts - 8, cy + 8);
+        ctx.lineTo(cx + 8, cy + ts - 8);
         ctx.stroke();
       }
     } else {
@@ -646,27 +654,27 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       if (pileImg !== null) {
         ctx.save();
         if (!full) ctx.globalAlpha = 0.42;
-        ctx.drawImage(pileImg, cx + 2, cy + 2, TS - 4, TS - 4);
+        ctx.drawImage(pileImg, cx + 2, cy + 2, ts - 4, ts - 4);
         ctx.restore();
       } else {
         ctx.fillStyle = full ? '#8a6a4a' : '#4a3d30';
         ctx.beginPath();
-        ctx.arc(cx + TS / 2, cy + TS / 2 + 2, 8, 0, Math.PI * 2);
+        ctx.arc(cx + ts / 2, cy + ts / 2 + 2, 8, 0, Math.PI * 2);
         ctx.fill();
       }
     }
     // 아직 남은 게 있으면 반짝인다
     if (full && c.kind !== 'chest') {
       ctx.fillStyle = `rgba(255,230,150,${0.3 + 0.3 * Math.sin(info.realMs / 200)})`;
-      ctx.fillRect(cx + TS / 2 - 2, cy + 3, 4, 4);
+      ctx.fillRect(cx + ts / 2 - 2, cy + 3, 4, 4);
     }
   }
 
   // 이벤트 자리
   for (const st of state.sites) {
     if (state.explored[st.y * state.width + st.x] === 0) continue;
-    const cx = st.x * TS - camX + TS / 2;
-    const cy = st.y * TS - camY + TS / 2;
+    const cx = st.x * ts - camX + ts / 2;
+    const cy = st.y * ts - camY + ts / 2;
     const vis = isVisible(state, st.x, st.y);
     const si = SITE_INFO[st.kind];
     const siteImg = vis ? getDungeonImage('site') : getDungeonImageDim('site');
@@ -679,29 +687,30 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         ctx.strokeStyle = si.color;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(cx, cy + 1, TS * 0.46, 0, Math.PI * 2);
+        ctx.arc(cx, cy + 1, ts * 0.46, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
-      ctx.drawImage(siteImg, cx - TS * 0.48, cy - TS * 0.48, TS * 0.96, TS * 0.96);
+      ctx.drawImage(siteImg, cx - ts * 0.48, cy - ts * 0.48, ts * 0.96, ts * 0.96);
       if (!st.used) {
         // 오른쪽 위 작은 이벤트 심볼 뱃지
+        const br = Math.round(7 * zf);
         ctx.fillStyle = 'rgba(12,10,8,0.86)';
         ctx.beginPath();
-        ctx.arc(cx + TS * 0.34, cy - TS * 0.32, 7, 0, Math.PI * 2);
+        ctx.arc(cx + ts * 0.34, cy - ts * 0.32, br, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = si.color;
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        text(ctx, si.glyph, cx + TS * 0.34, cy - TS * 0.32 - 5.5, 9, si.color, 'center', true);
+        text(ctx, si.glyph, cx + ts * 0.34, cy - ts * 0.32 - br * 0.78, Math.round(9 * zf), si.color, 'center', true);
       }
     } else {
       ctx.fillStyle = 'rgba(10,8,6,0.75)';
       ctx.beginPath();
-      ctx.moveTo(cx, cy - TS * 0.42);
-      ctx.lineTo(cx + TS * 0.42, cy);
-      ctx.lineTo(cx, cy + TS * 0.42);
-      ctx.lineTo(cx - TS * 0.42, cy);
+      ctx.moveTo(cx, cy - ts * 0.42);
+      ctx.lineTo(cx + ts * 0.42, cy);
+      ctx.lineTo(cx, cy + ts * 0.42);
+      ctx.lineTo(cx - ts * 0.42, cy);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = st.used ? '#6a5a48' : si.color;
@@ -711,15 +720,15 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
     ctx.restore();
     if (!st.used && Math.abs(st.x - hero.x) + Math.abs(st.y - hero.y) <= 3 && vis) {
-      text(ctx, si.name, cx, cy - TS * 0.95, 10, si.color, 'center', true);
+      text(ctx, si.name, cx, cy - ts * 0.95, 10, si.color, 'center', true);
     }
   }
 
   // 탈출구 (보이는 것만 정확히 그린다. 멀리 있는 건 지도에서 대략 확인)
   for (const e of state.exits) {
     if (!isVisible(state, e.x, e.y)) continue;
-    const cx = e.x * TS - camX + TS / 2;
-    const cy = e.y * TS - camY + TS / 2;
+    const cx = e.x * ts - camX + ts / 2;
+    const cy = e.y * ts - camY + ts / 2;
     if (!e.open) {
       // 봉인된(아직 안 열린 / 무너져 막힌) 고정 탈출구: 어두운 포탈 바탕 + 회색 고리와 자물쇠
       if (!e.fixed) continue;
@@ -727,14 +736,14 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       const dimPortal = getDungeonImageDim('portal');
       if (dimPortal !== null) {
         ctx.globalAlpha = 0.48;
-        ctx.drawImage(dimPortal, cx - TS * 0.48, cy - TS * 0.48, TS * 0.96, TS * 0.96);
+        ctx.drawImage(dimPortal, cx - ts * 0.48, cy - ts * 0.48, ts * 0.96, ts * 0.96);
         ctx.globalAlpha = 1;
       }
       ctx.strokeStyle = 'rgba(150,140,170,0.75)';
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.arc(cx, cy, TS * 0.4, 0, Math.PI * 2);
+      ctx.arc(cx, cy, ts * 0.4, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = 'rgba(150,140,170,0.85)';
@@ -744,13 +753,13 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.stroke();
       ctx.restore();
       if (Math.abs(e.x - hero.x) + Math.abs(e.y - hero.y) <= 3) {
-        txt(ctx, '봉인된 탈출구 · 2페이즈에 열린다', cx, cy - TS * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
+        txt(ctx, '봉인된 탈출구 · 2페이즈에 열린다', cx, cy - ts * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
       }
       continue;
     }
     const portalImg = getDungeonImage('portal');
     if (portalImg !== null) {
-      const sz = TS * (1.02 + 0.06 * Math.sin(info.realMs / 170));
+      const sz = ts * (1.02 + 0.06 * Math.sin(info.realMs / 170));
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(info.realMs / 2400);
@@ -758,7 +767,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.restore();
     } else {
       ctx.beginPath();
-      ctx.arc(cx, cy, TS * (0.42 + 0.06 * Math.sin(info.realMs / 150)), 0, Math.PI * 2);
+      ctx.arc(cx, cy, ts * (0.42 + 0.06 * Math.sin(info.realMs / 150)), 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(138,92,255,0.75)';
       ctx.fill();
       ctx.strokeStyle = '#d8c8ff';
@@ -770,11 +779,11 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   for (const m of state.monsters) {
     if (!m.alive || !isVisible(state, m.x, m.y)) continue;
     const def = defOf(state, m);
-    const cx = m.x * TS - camX + TS / 2;
-    const cy = m.y * TS - camY + TS / 2;
+    const cx = m.x * ts - camX + ts / 2;
+    const cy = m.y * ts - camY + ts / 2;
     const near = m.active && Math.abs(m.x - hero.x) + Math.abs(m.y - hero.y) <= ENCOUNTER_RANGE;
     const big = m.kind === 'stalker' || def.boss === true || def.named !== undefined;
-    const mr = TS * (big ? 0.49 : 0.42);
+    const mr = ts * (big ? 0.49 : 0.42);
     const regroup = m.regroup > 0;
     const ringColor = regroup ? '#7fd8ff' : m.stun > 0 ? '#8a8a8a' : m.active ? '#ff5a5a' : '#a88a5a';
     const ringWidth = near && !regroup ? 3.5 : 2;
@@ -792,7 +801,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
     if (!drawMonsterHeadToken(ctx, m.kind, cx, cy, mr, ringColor, ringWidth)) {
       ctx.beginPath();
-      ctx.arc(cx, cy, TS * (big ? 0.46 : 0.38), 0, Math.PI * 2);
+      ctx.arc(cx, cy, ts * (big ? 0.46 : 0.38), 0, Math.PI * 2);
       ctx.fillStyle = def.color;
       ctx.fill();
       ctx.lineWidth = near && !regroup ? 4 : 2;
@@ -801,35 +810,35 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
     }
     if (def.named !== undefined || (def.boss === true && m.kind !== 'stalker')) {
-      text(ctx, def.named !== undefined ? '♛' : '☠', cx, cy - TS * 1.02, 13, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
+      text(ctx, def.named !== undefined ? '♛' : '☠', cx, cy - ts * 1.02, 13, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
     }
     if (regroup) {
       // 후퇴로 떼어 낸 상대: 재정비 중에는 쫓아오지도, 다시 싸우지도 않는다
-      text(ctx, `재정비 ${Math.ceil((m.regroup * TICK_MS) / 1000)}`, cx, cy - TS * 0.98, 11, '#7fd8ff', 'center', true);
-    } else if (m.active) drawBar(ctx, cx - TS * 0.35, cy + mr + 2, TS * 0.7, m.moveGauge / GAUGE_MAX, '#ff5a5a');
+      text(ctx, `재정비 ${Math.ceil((m.regroup * TICK_MS) / 1000)}`, cx, cy - ts * 0.98, 11, '#7fd8ff', 'center', true);
+    } else if (m.active) drawBar(ctx, cx - ts * 0.35, cy + mr + 2, ts * 0.7, m.moveGauge / GAUGE_MAX, '#ff5a5a');
   }
 
   // 파티원 (쓰러지면 해골 + 남은 시간·살리는 진행 고리)
   for (const m of mateViews(state)) {
     if (m.phase === 'escaped' || m.phase === 'dead') continue;
-    drawMate(ctx, m, m.x * TS - camX + TS / 2, m.y * TS - camY + TS / 2, info.realMs, isVisible(state, m.x, m.y));
+    drawMate(ctx, m, m.x * ts - camX + ts / 2, m.y * ts - camY + ts / 2, info.realMs, isVisible(state, m.x, m.y), ts);
   }
 
   // 플레이어
   const cls = CLASSES[hero.classId];
-  const px = hero.x * TS - camX + TS / 2;
-  const py = hero.y * TS - camY + TS / 2;
+  const px = hero.x * ts - camX + ts / 2;
+  const py = hero.y * ts - camY + ts / 2;
   trackFacing(hero.x, hero.y);
   if (state.phase === 'downed') {
-    drawSkull(ctx, px, py, TS * 0.42, cls.color);
+    drawSkull(ctx, px, py, ts * 0.42, cls.color);
   } else {
     // 달리기: 뒤로 바람 줄기 + 금빛 테 · 숨참: 주황 맥박 + 땀방울
-    if (hero.sprint && !hero.winded) drawSpeedLines(ctx, px, py, info.realMs);
-    const pr = TS * 0.44;
+    if (hero.sprint && !hero.winded) drawSpeedLines(ctx, px, py, info.realMs, ts);
+    const pr = ts * 0.44;
     const pRing = hero.sprint && !hero.winded ? '#f6d26a' : '#f4ecd8';
     if (!drawHeroToken(ctx, px, py, pr, hero.classId, pRing, 2.2)) {
       ctx.beginPath();
-      ctx.arc(px, py, TS * 0.36, 0, Math.PI * 2);
+      ctx.arc(px, py, ts * 0.36, 0, Math.PI * 2);
       ctx.fillStyle = cls.color;
       ctx.fill();
       ctx.lineWidth = 2;
@@ -844,25 +853,25 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.6)';
       ctx.beginPath();
-      ctx.arc(px, py, TS * 0.54, 0, Math.PI * 2);
+      ctx.arc(px, py, ts * 0.54, 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = hero.winded ? `rgba(255,140,60,${0.6 + 0.4 * Math.sin(info.realMs / 120)})` : hero.sprint ? '#f6d26a' : 'rgba(246,210,106,0.55)';
       ctx.beginPath();
-      ctx.arc(px, py, TS * 0.54, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * st);
+      ctx.arc(px, py, ts * 0.54, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * st);
       ctx.stroke();
       ctx.restore();
     }
-    if (hero.winded) drawSweat(ctx, px, py, info.realMs);
-    drawBar(ctx, px - TS * 0.35, py + pr + 4, TS * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
+    if (hero.winded) drawSweat(ctx, px, py, info.realMs, ts);
+    drawBar(ctx, px - ts * 0.35, py + pr + 4, ts * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
   }
 
   // 저주의 안개 (원형 자기장): 원 바깥은 보랏빛 안개, 다음 안전 구역은 점선 원
   const fog = state.fog;
   if (fog !== undefined && state.rival === null) {
-    const fcx = (fog.cx + 0.5) * TS - camX;
-    const fcy = (fog.cy + 0.5) * TS - camY;
-    const fr = (fog.radius10 / 10) * TS;
-    const tr = (fog.target10 / 10) * TS;
+    const fcx = (fog.cx + 0.5) * ts - camX;
+    const fcy = (fog.cy + 0.5) * ts - camY;
+    const fr = (fog.radius10 / 10) * ts;
+    const tr = (fog.target10 / 10) * ts;
     const pulse = 0.65 + 0.3 * Math.sin(info.realMs / 200);
     ctx.save();
     ctx.beginPath();
@@ -897,7 +906,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   // 횃불빛: 플레이어 둘레는 따뜻하게, 화면 가장자리는 어둡게
-  const torch = ctx.createRadialGradient(px, py, TS * 1.5, px, py, Math.max(w, h) * 0.65);
+  const torch = ctx.createRadialGradient(px, py, ts * 1.5, px, py, Math.max(w, h) * 0.65);
   torch.addColorStop(0, 'rgba(255,170,80,0.06)');
   torch.addColorStop(0.45, 'rgba(0,0,0,0)');
   torch.addColorStop(1, 'rgba(0,0,0,0.55)');

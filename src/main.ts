@@ -38,7 +38,7 @@ import {
   updateReveal,
   type InvUi,
 } from './render/inventory';
-import { combatLayout, dpadDir, exploreLayout, FONT_SCALES, fullscreenButton, inRect, UI } from './render/layout';
+import { combatLayout, dpadDir, exploreLayout, FONT_SCALES, fullscreenButton, inRect, MAP_ZOOMS, UI } from './render/layout';
 import {
   contentRect,
   createMerchUi,
@@ -70,6 +70,7 @@ import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnR
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
 import { preloadDungeonImages } from './render/dungeonImages';
+import { preloadLobbyBg } from './render/lobbyBg';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
@@ -117,10 +118,12 @@ interface Settings {
   seenChecks: string[];
   /** 글자 크기 배율 (옵션) */
   fontScale: number;
+  /** 탐험 던전 확대 배율 (옵션, 기본 1.5) */
+  mapZoom: number;
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', seenChecks: [], fontScale: 1 };
+  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', seenChecks: [], fontScale: 1, mapZoom: 1.5 };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -137,6 +140,7 @@ function loadSettings(): Settings {
       if (v.homeChat === 'party') out.homeChat = 'party';
       if (v.difficulty === 'nightmare') out.difficulty = 'nightmare';
       if (FONT_SCALES.some((f) => f.v === v.fontScale)) out.fontScale = Number(v.fontScale);
+      if (MAP_ZOOMS.some((z) => z.v === v.mapZoom)) out.mapZoom = Number(v.mapZoom);
     }
   } catch {
     // 못 읽으면 기본값
@@ -148,6 +152,7 @@ function loadSettings(): Settings {
 
 const settings = loadSettings();
 UI.fontScale = settings.fontScale;
+UI.mapZoom = settings.mapZoom;
 feedback.vibrate = settings.vibrate;
 let blocked = new Set(settings.blocked);
 
@@ -1612,7 +1617,7 @@ function setGuestReady(on: boolean): void {
 
 function optionsInfo(): OptionsInfo {
   const nick = cleanNickname(profile.nickname) || (account?.hasNickname === true ? account.name : '');
-  return { latencyMs, vibrate: settings.vibrate, fontScale: UI.fontScale, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId };
+  return { latencyMs, vibrate: settings.vibrate, fontScale: UI.fontScale, mapZoom: UI.mapZoom, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId };
 }
 
 /** 닉네임 설정·변경 창 (Google 본명·이메일 노출 금지) */
@@ -1661,6 +1666,16 @@ function onOptionsDown(x: number, y: number): void {
       settings.fontScale = UI.fontScale;
       saveSettings();
       toast(`글자 크기: ${FONT_SCALES[j].label}`, 'info');
+      return;
+    }
+    case 'zoomMinus':
+    case 'zoomPlus': {
+      const i = MAP_ZOOMS.findIndex((z) => z.v === UI.mapZoom);
+      const j = Math.max(0, Math.min(MAP_ZOOMS.length - 1, (i < 0 ? 2 : i) + (hit === 'zoomPlus' ? 1 : -1)));
+      UI.mapZoom = MAP_ZOOMS[j].v;
+      settings.mapZoom = UI.mapZoom;
+      saveSettings();
+      toast(`던전 확대: ${MAP_ZOOMS[j].label}`, 'info');
       return;
     }
     case 'vibrate':
@@ -4071,6 +4086,7 @@ setInterval(() => {
 preloadMonsterImages();
 preloadPortraitImages();
 preloadDungeonImages();
+preloadLobbyBg();
 startOnline();
 // 제목용 명조 글꼴을 미리 불러 둔다 (못 불러오면 기본 명조로)
 void document.fonts?.load('700 16px "Gowun Batang"').catch(() => undefined);
