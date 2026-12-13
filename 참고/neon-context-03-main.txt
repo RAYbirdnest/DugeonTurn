@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 11a0a74 (v0.26). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 3906줄
+# neon-context-03-main.txt · 코드 기준 커밋 bc4db68 (v0.27). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4071줄
 
 
-===== FILE: src/main.ts (3906줄) =====
+===== FILE: src/main.ts (4071줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -27,7 +27,7 @@ import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fa
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, quickSwapRect, type FxView, type Popup } from './render/combat';
+import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, rogueGroggySpots, warriorChargeCircle, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
   closePopup,
@@ -70,7 +70,7 @@ import { affinityLevel, currentQuest, fetchHave, levelPerk, markRestock, MERCHAN
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawSlash, slashEnd, slashMove, slashStart } from './render/slash';
+import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnRogueStab, spawnWarriorStrike } from './render/slash';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
@@ -203,8 +203,13 @@ let inv: InvUi = createInvUi();
 let merch: MerchUi = createMerchUi();
 /** 지금 판정 중인 대응 창 */
 let judge: { id: number; startTick: number; beats: Grade[]; sent: boolean } | null = null;
-/** 그로기 난도질 연타·드래그 간격 제어 (ms) */
+/** 그로기 피니시 연타·드래그 간격 제어 (ms) */
 let lastGroggyHitAt = 0;
+/** 전사 그로기 '승리의 일격' 차징 상태 (pointerId -1: SPACE 홀드) */
+let warriorCharge: { pointerId: number; startedAt: number; x0: number; y0: number } | null = null;
+const WARRIOR_CHARGE_MS = 1200;
+/** 도적 그로기 약점 찌르기 마지막 타격 좌표 (이펙트 위치용) */
+let lastRogueHitPos: { x: number; y: number } | null = null;
 /** 로그인 후 닉네임 미설정 안내를 한 번만 띄우기 위한 플래그 */
 let nickPromptedUid = '';
 
@@ -815,7 +820,7 @@ function judgeFor(c: Check): { id: number; startTick: number; beats: Grade[]; se
   return judge;
 }
 
-/** 현재 그로기 난도질이 가능한 상태인지 (방어 판정 창이 열려 있으면 방어 우선) */
+/** 현재 그로기 피니시 입력이 가능한 상태인지 (방어 판정 창이 열려 있으면 방어 우선) */
 function groggyReady(): boolean {
   if (state.phase !== 'combat' || state.encounter === null) return false;
   if (currentCheck() !== null) return false;
@@ -823,14 +828,21 @@ function groggyReady(): boolean {
   return leader !== undefined && leader.alive && leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0;
 }
 
-/** 그로기 난도질 1타 입력 (드래그·클릭·탭·Space 공용) */
-function triggerGroggyHit(): boolean {
+/** 전사 '승리의 일격' 차징 진행률 (0~1) */
+function warriorChargeProgress(now: number): number {
+  if (warriorCharge === null || !groggyReady() || state.hero.classId !== 'warrior') return 0;
+  return Math.min(1, Math.max(0.08, (now - warriorCharge.startedAt) / WARRIOR_CHARGE_MS));
+}
+
+/** 그로기 피니시 1타 입력 (직업별 정확도/차징 score 0~100, 도적 약점 번호 spot) */
+function triggerGroggyHit(score = 65, spot?: number): boolean {
   if (!groggyReady()) return false;
   const now = performance.now();
-  if (now - lastGroggyHitAt < 110) return false;
+  if (now - lastGroggyHitAt < 90) return false;
   lastGroggyHitAt = now;
-  pending.push({ kind: 'groggyHit' });
-  haptic('tap');
+  const cmd: Exclude<Cmd, null> = spot !== undefined ? { kind: 'groggyHit', score, spot } : { kind: 'groggyHit', score };
+  pending.push(cmd);
+  haptic(score >= 85 ? 'ok' : 'tap');
   return true;
 }
 
@@ -843,8 +855,20 @@ function sendGrade(c: Check, grade: Grade, offsetMs: number): void {
   pending.unshift({ kind: 'check', id: c.id, grade, offsetMs: Math.round(offsetMs) });
 }
 
-/** 매 프레임: 연속 터치에서 놓친 박자를 Miss로 채우고, 다 모이면 결과를 보낸다 */
+/** 매 프레임: 연속 터치에서 놓친 박자를 Miss로 채우고, 전사 차징은 그로기 종료 직전 자동 발동한다 */
 function syncJudge(): void {
+  if (warriorCharge !== null) {
+    if (!groggyReady() || state.hero.classId !== 'warrior') {
+      warriorCharge = null;
+    } else if (state.encounter !== null) {
+      const leader = state.monsters[state.encounter.leaderId];
+      if (leader !== undefined && leader.groggy <= 2) {
+        const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
+        warriorCharge = null;
+        triggerGroggyHit(sc);
+      }
+    }
+  }
   const c = currentCheck();
   if (c === null || c.type !== 'multi') return;
   const j = judgeFor(c);
@@ -856,9 +880,30 @@ function syncJudge(): void {
   if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), 0);
 }
 
-function onTap(): void {
+function onTap(fromKey = false): void {
   const c = currentCheck();
   if (c === null) {
+    if (!groggyReady()) return;
+    const cls = state.hero.classId;
+    if (cls === 'rogue') {
+      // 키보드 SPACE나 중앙 과녁 탭 시 남은 약점 중 첫 번째를 찌른다
+      const sp = rogueGroggySpots(cssW, cssH, state).find((s) => !s.hit);
+      if (sp !== undefined) {
+        lastRogueHitPos = { x: sp.x, y: sp.y };
+        triggerGroggyHit(fromKey ? 72 : 68, sp.index);
+      }
+      return;
+    }
+    if (cls === 'warrior') {
+      if (fromKey && warriorCharge === null) {
+        warriorCharge = { pointerId: -1, startedAt: performance.now(), x0: 0, y0: 0 };
+      }
+      return;
+    }
+    if (cls === 'barbarian') {
+      if (fromKey) triggerGroggyHit(78);
+      return;
+    }
     triggerGroggyHit();
     return;
   }
@@ -1138,7 +1183,7 @@ window.addEventListener('keydown', (e) => {
     if (isSpace) e.preventDefault();
     if (e.repeat) return;
     if (isSpace) {
-      onTap();
+      onTap(true);
       return;
     }
     switch (e.code) {
@@ -1155,6 +1200,13 @@ window.addEventListener('keydown', (e) => {
       case 'KeyD':
         e.preventDefault();
         onSwipe('right');
+        break;
+      case 'ArrowDown':
+      case 'KeyS':
+        if (groggyReady() && state.hero.classId === 'barbarian') {
+          e.preventDefault();
+          triggerGroggyHit(85);
+        }
         break;
       case 'Digit1':
         useItem('potion');
@@ -1229,6 +1281,12 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  if ((e.code === 'Space' || e.key === ' ') && warriorCharge !== null && warriorCharge.pointerId === -1) {
+    const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
+    warriorCharge = null;
+    triggerGroggyHit(sc);
+    return;
+  }
   const dir = KEY_DIRS[e.code];
   if (dir === undefined) return;
   const i = held.indexOf(dir);
@@ -1740,18 +1798,53 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (state.phase === 'combat') {
     if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
-    // 버튼이 아닌 곳은 어디든 탭 (받아치기·다단 히트), 끌면 범위 공격 대응
     const L = combatLayout(cssW, cssH);
-    const qs = quickSwapRect(cssW, cssH, state);
-    if (qs !== null && inRect(qs, x, y)) return onSwap();
     for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
-    if (L.tap !== null && inRect(L.tap, x, y)) return onTap();
+    // 화면 정중앙 과녁 버튼: 스왑 판정 때는 스왑, 그 외 판정 때는 탭
+    if (inRect(L.tap, x, y)) {
+      const ac = currentCheck();
+      if (ac !== null && ac.type === 'swap') return onSwap();
+      return onTap();
+    }
     if (inRect(L.swap, x, y)) return onSwap();
     if (inRect(L.potion, x, y)) return useItem('potion');
     if (inRect(L.axe, x, y)) return useThrowable();
     if (inRect(L.retreat, x, y)) {
       retreatOrForfeit();
       return;
+    }
+    // 그로기 상태: 직업별 피니시 기믹 (도적 약점 원 · 전사 꾹 눌러 차징 후 긋기 · 바바리안 위→아래 내려긋기)
+    if (groggyReady()) {
+      const cls = state.hero.classId;
+      if (cls === 'rogue') {
+        const spots = rogueGroggySpots(cssW, cssH, state).filter((s) => !s.hit);
+        let best: { sp: (typeof spots)[number]; d: number } | null = null;
+        for (const sp of spots) {
+          const d = Math.hypot(x - sp.x, y - sp.y);
+          if (d <= sp.r * 1.45 && (best === null || d < best.d)) best = { sp, d };
+        }
+        if (best !== null) {
+          const score = Math.round(Math.max(10, Math.min(100, (1 - best.d / (best.sp.r * 1.15)) * 100)));
+          lastRogueHitPos = { x, y };
+          slashStart(x, y);
+          slashEnd();
+          triggerGroggyHit(score, best.sp.index);
+          return;
+        }
+      } else if (cls === 'warrior') {
+        const wc = warriorChargeCircle(cssW, cssH, state);
+        const gr = groggyTargetRect(cssW, cssH, state);
+        if ((wc !== null && Math.hypot(x - wc.cx, y - wc.cy) <= wc.r * 1.65) || (gr !== null && inRect(gr, x, y))) {
+          warriorCharge = { pointerId: e.pointerId, startedAt: performance.now(), x0: x, y0: y };
+          swipe = { id: e.pointerId, x0: x, y0: y, used: false };
+          slashStart(x, y);
+          return;
+        }
+      } else if (cls === 'barbarian') {
+        swipe = { id: e.pointerId, x0: x, y0: y, used: false };
+        slashStart(x, y);
+        return;
+      }
     }
     swipe = { id: e.pointerId, x0: x, y0: y, used: false };
     slashStart(x, y);
@@ -1828,13 +1921,44 @@ canvas.addEventListener('pointermove', (e) => {
     const dy = y - swipe.y0;
     const dist = Math.hypot(dx, dy);
     if (groggyReady()) {
-      // 그로기 난도질: 몬스터 주변을 연속 드래그할 때마다 베기 공격(타당 물리 70%, 2~6타)
-      const gr = groggyTargetRect(cssW, cssH, state);
-      const stepPx = UI.touch ? 36 : 42;
-      if (dist >= stepPx && (gr === null || inRect(gr, x, y) || inRect(gr, swipe.x0, swipe.y0))) {
-        swipe.x0 = x;
-        swipe.y0 = y;
-        triggerGroggyHit();
+      const cls = state.hero.classId;
+      if (cls === 'warrior') {
+        // 전사: 원을 꾹 눌러 차징한 뒤 일정 거리 이상 그으면 '승리의 일격' 발동
+        if (warriorCharge !== null && warriorCharge.pointerId === e.pointerId) {
+          const heldMs = performance.now() - warriorCharge.startedAt;
+          const swipePx = UI.touch ? 40 : 48;
+          if (heldMs >= 160 && Math.hypot(x - warriorCharge.x0, y - warriorCharge.y0) >= swipePx) {
+            const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
+            warriorCharge = null;
+            swipe.used = true;
+            triggerGroggyHit(sc);
+          }
+        }
+      } else if (cls === 'barbarian') {
+        // 바바리안: 위에서 아래로 수직 내려긋기마다 '두개골 분쇄' 1타 (다시 위로 올리면 이어서 내려찍기 가능)
+        if (y < swipe.y0 - 8) {
+          swipe.x0 = x;
+          swipe.y0 = y;
+          swipe.used = false;
+        } else if (!swipe.used) {
+          const minDown = UI.touch ? 48 : 54;
+          if (dy >= minDown && dy >= Math.abs(dx) * 1.05) {
+            const sc = Math.round(Math.min(100, Math.max(35, (dy / 140) * 100)));
+            swipe.used = true;
+            swipe.x0 = x;
+            swipe.y0 = y;
+            triggerGroggyHit(sc);
+          }
+        }
+      } else if (cls !== 'rogue') {
+        // 예외 직업: 몬스터 주변 연속 드래그 난도질
+        const gr = groggyTargetRect(cssW, cssH, state);
+        const stepPx = UI.touch ? 36 : 42;
+        if (dist >= stepPx && (gr === null || inRect(gr, x, y) || inRect(gr, swipe.x0, swipe.y0))) {
+          swipe.x0 = x;
+          swipe.y0 = y;
+          triggerGroggyHit();
+        }
       }
     } else if (!swipe.used) {
       // 짧게 그어도 인식한다 (터치 24px · 마우스 28px). 조금 비스듬해도 가로 성분이 크면 좌우로 본다
@@ -1863,6 +1987,12 @@ const releasePointer = (e: PointerEvent): void => {
   if (!inventoryActive()) inv.drag = null;
   if (pointer !== null && e.pointerId === pointer.id) pointer = null;
   if (pad !== null && e.pointerId === pad.id) pad = null;
+  if (warriorCharge !== null && e.pointerId === warriorCharge.pointerId) {
+    const heldMs = performance.now() - warriorCharge.startedAt;
+    const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
+    warriorCharge = null;
+    if (heldMs >= 260 && groggyReady() && state.hero.classId === 'warrior') triggerGroggyHit(sc);
+  }
   if (swipe !== null && e.pointerId === swipe.id) {
     swipe = null;
     slashEnd();
@@ -1917,6 +2047,27 @@ function handleEvent(ev: GameEvent): void {
   if (ev.fx !== undefined) {
     combatFx.push({ ...ev.fx, born: performance.now() });
     if (combatFx.length > 24) combatFx.shift();
+    if (ev.fx.finisher !== undefined && state.encounter !== null) {
+      const sc = ev.fx.score ?? 70;
+      const L = combatLayout(cssW, cssH);
+      const dist = state.encounter.distance;
+      const f = dist <= 1 ? 1 : dist === 2 ? 0.8 : 0.62;
+      const egSize = L.enemySize * f;
+      const egY = L.enemyGround - (dist - 1) * cssH * 0.05 - egSize * 0.48;
+      if (ev.fx.finisher === 'rogueStab') {
+        const pos = lastRogueHitPos ?? { x: L.enemyX, y: egY };
+        lastRogueHitPos = null;
+        spawnRogueStab(pos.x, pos.y, sc);
+        if (sc >= 85) addPopup('약점 급소!', '정중앙 치명타!', '#ffd24a', 750);
+      } else if (ev.fx.finisher === 'warriorStrike') {
+        const wc = warriorChargeCircle(cssW, cssH, state);
+        spawnWarriorStrike(wc?.cx ?? L.enemyX, wc?.cy ?? egY, wc?.size ?? egSize, sc);
+        addPopup(sc >= 90 ? '승리의 일격 MAX!' : '승리의 일격!', `차징 ${sc}%`, '#ffd24a', 900);
+      } else if (ev.fx.finisher === 'barbarianCrush') {
+        const bz = barbarianCrushZone(cssW, cssH, state);
+        spawnBarbarianCrush(bz?.cx ?? L.enemyX, bz !== null ? (bz.topY + bz.botY) / 2 : egY, bz?.size ?? egSize, sc);
+      }
+    }
   }
   switch (ev.type) {
     case 'checkResolved':
@@ -1924,14 +2075,27 @@ function handleEvent(ev: GameEvent): void {
         addPopup(GRADE_LABEL[ev.grade].toUpperCase(), ev.text.includes('반격') ? '반격!' : '', GRADE_COLOR[ev.grade], 900);
       }
       break;
-    case 'groggy':
-      addPopup('그로기!', '연속 드래그 · 연타로 난도질!', '#ffd24a', 1200);
+    case 'groggy': {
+      const cls = state.hero.classId;
+      const sub =
+        cls === 'rogue'
+          ? '약점 원을 찔러라! (중앙일수록 추가 피해)'
+          : cls === 'warrior'
+            ? '원을 꾹 눌러 차징 후 그어 승리의 일격!'
+            : cls === 'barbarian'
+              ? '위에서 아래로 내려 그어 두개골 분쇄!'
+              : '연속 드래그 · 연타로 난도질!';
+      const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : '#ffd24a';
+      addPopup('그로기!', sub, col, 1300);
       break;
+    }
     case 'encounter': {
       // 새 전투 시작 시 이전 전투의 판정 캐시(id=1)를 비워 첫 패턴이 씹히지 않게 한다
       judge = null;
       lastCheckId = -1;
       lastGroggyHitAt = 0;
+      warriorCharge = null;
+      lastRogueHitPos = null;
       // 조우 순간 크게 알린다 (상대 머리 옆 막대로 체력·행동을 본다)
       const enc = state.encounter;
       if (enc !== null && duelCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
@@ -2189,6 +2353,7 @@ function frame(now: number): void {
       beatGrades: judge !== null ? judge.beats : [],
       fx: combatFx,
       pressed: pressedAction,
+      warriorCharge: warriorChargeProgress(now),
     });
     drawSlash(ctx, now);
     if (checkCard !== null) {

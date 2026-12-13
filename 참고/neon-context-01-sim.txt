@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 11a0a74 (v0.26). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 7371줄
+# neon-context-01-sim.txt · 코드 기준 커밋 bc4db68 (v0.27). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 7504줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -99,7 +99,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1095줄) =====
+===== FILE: src/sim/combat.ts (1207줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기(연타·난도질) + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
@@ -112,12 +112,22 @@ import {
   FOLLOWER_FILL_PCT,
   FOLLOWER_RANGE,
   GAUGE_MAX,
+  GROGGY_BARB_BASE_PCT,
+  GROGGY_BARB_FORCE_BONUS_PCT,
+  GROGGY_BARB_MAX_HITS,
+  GROGGY_BARB_MIN_HITS,
   GROGGY_CRIT_PCT,
+  GROGGY_ROGUE_BASE_PCT,
+  GROGGY_ROGUE_CENTER_BONUS_PCT,
+  GROGGY_ROGUE_MAX_SPOTS,
+  GROGGY_ROGUE_MIN_SPOTS,
   GROGGY_SLASH_MAX_HITS,
   GROGGY_SLASH_MIN_HITS,
   GROGGY_SLASH_POWER_PCT,
   GROGGY_SLASH_TICKS_PER_HIT,
   GROGGY_TICKS,
+  GROGGY_WARRIOR_BASE_PCT,
+  GROGGY_WARRIOR_CHARGE_BONUS_PCT,
   ITEM_CD_TICKS,
   LEADER_PATTERN_FREQ_PCT,
   MAX_DISTANCE,
@@ -150,6 +160,7 @@ import {
   skillCoef,
   skillCoefParts,
   type CheckType,
+  type ClassId,
   type DebuffKind,
   type DebuffSpec,
   type Grade,
@@ -184,9 +195,57 @@ export function effectiveGuard(state: GameState, m: Monster): number {
   return Math.max(0, defOf(state, m).guardPct - state.hero.derived.guardPierce);
 }
 
-/** 그로기 지속 시간(틱)에 비례한 난도질 타수 (최소 2대 ~ 최대 6대) */
-export function groggySlashCount(groggyTicks: number): number {
-  return clamp(Math.floor((groggyTicks + 2) / GROGGY_SLASH_TICKS_PER_HIT), GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS);
+/** 그로기 지속 시간(틱)과 직업 특색에 비례한 피니시 횟수(약점수·일격수·분쇄 타수) */
+export function groggySlashCount(groggyTicks: number, classId?: ClassId): number {
+  switch (classId) {
+    case 'rogue':
+      return clamp(Math.floor((groggyTicks + 4) / 6), GROGGY_ROGUE_MIN_SPOTS, GROGGY_ROGUE_MAX_SPOTS);
+    case 'warrior':
+      return clamp(Math.floor(groggyTicks / 24), 1, 2);
+    case 'barbarian':
+      return clamp(Math.floor((groggyTicks + 3) / 10), GROGGY_BARB_MIN_HITS, GROGGY_BARB_MAX_HITS);
+    default:
+      return clamp(Math.floor((groggyTicks + 2) / GROGGY_SLASH_TICKS_PER_HIT), GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS);
+  }
+}
+
+/** 도적 그로기 약점 원 좌표(-100..100)를 기존 rng를 건드리지 않고 결정적으로 배치한다 */
+function makeGroggySpots(seed: number, monsterId: number, tick: number, count: number): { x: number; y: number; hit: boolean }[] {
+  let h = (seed ^ Math.imul(monsterId + 1, 2654435761) ^ Math.imul(tick + 17, 1597334677)) >>> 0;
+  const next = (): number => {
+    h = (Math.imul(h ^ (h >>> 15), 2246822519) + 3266489917) >>> 0;
+    return h % 1000;
+  };
+  const out: { x: number; y: number; hit: boolean }[] = [];
+  for (let i = 0; i < count; i++) {
+    let bx = 0;
+    let by = 0;
+    let bestMinD2 = -1;
+    // 서로 겹치지 않게 여러 후보 중 가장 떨어진 자리를 고른다
+    for (let tries = 0; tries < 18; tries++) {
+      const cx = -62 + Math.floor((next() * 124) / 1000);
+      const cy = -72 + Math.floor((next() * 124) / 1000);
+      let minD2 = 999999;
+      for (const p of out) {
+        const dx = cx - p.x;
+        const dy = cy - p.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < minD2) minD2 = d2;
+      }
+      if (minD2 >= 36 * 36) {
+        bx = cx;
+        by = cy;
+        break;
+      }
+      if (minD2 > bestMinD2) {
+        bestMinD2 = minD2;
+        bx = cx;
+        by = cy;
+      }
+    }
+    out.push({ x: bx, y: by, hit: false });
+  }
+  return out;
 }
 
 export interface ActionInfo {
@@ -383,17 +442,21 @@ function lowHpPerks(state: GameState): void {
   }
 }
 
-/** 그로기 상태를 연다: 난도질 가능 횟수를 그로기 시간에 비례해(2~6대) 채운다 */
+/** 그로기 상태를 연다: 직업 특색과 그로기 시간에 비례해 약점수·타격수·피해를 준비한다 */
 function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: string): void {
   m.poise = 0;
   m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
-  const hits = groggySlashCount(m.groggy);
+  m.groggyTotal = m.groggy;
+  const cls = state.hero.classId;
+  const hits = groggySlashCount(m.groggy, cls);
   m.groggyHitsMax = hits;
   m.groggyHitsLeft = hits;
+  m.groggySpots = cls === 'rogue' ? makeGroggySpots(state.seed, m.id, state.tick, hits) : undefined;
   m.combatGauge = 0;
   cancelChecks(enc, m);
   const head = prefix !== undefined ? `${prefix}: ${defOf(state, m).name}` : defOf(state, m).name;
-  log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · 난도질 ${hits}타 가능`);
+  const tag = cls === 'rogue' ? `약점 ${hits}곳 노출` : cls === 'warrior' ? `승리의 일격 ${hits}회 가능` : cls === 'barbarian' ? `두개골 분쇄 ${hits}타 가능` : `난도질 ${hits}타 가능`;
+  log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · ${tag}`);
   onGroggy(state, enc);
 }
 
@@ -538,7 +601,7 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
       return;
     }
     case 'groggyHit':
-      tryGroggyHit(state, enc);
+      tryGroggyHit(state, enc, cmd.score, cmd.spot);
       return;
     case 'swap':
       trySwap(state);
@@ -557,16 +620,63 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   }
 }
 
-/** 그로기 상태의 선두 몬스터를 연타·연속 드래그로 난도질한다 (타격당 물리 피해 70%, 행동 게이지 미소모) */
-function tryGroggyHit(state: GameState, enc: Encounter): void {
+/**
+ * 그로기 상태의 선두 몬스터에 직업별 피니시 공격을 가한다 (행동 게이지 미소모, 그로기 시간 비례 피해·타수·약점수).
+ * - 도적: 약점 찌르기 (원 정중앙에 가까울수록 추가 피해)
+ * - 전사: 승리의 일격 (차징률 0~100% + 그로기 시간 비례 강타)
+ * - 바바리안: 두개골 분쇄 (상단→하단 내려찍기 연타)
+ */
+function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotRaw?: number): void {
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive || leader.groggy <= 0) return;
   const left = leader.groggyHitsLeft ?? 0;
   if (left <= 0) return;
   const max = leader.groggyHitsMax ?? left;
+  const cls = state.hero.classId;
+  const score = clamp(Math.floor(typeof scoreRaw === 'number' && Number.isFinite(scoreRaw) ? scoreRaw : 55), 0, 100);
+  const totalTicks = leader.groggyTotal ?? Math.max(leader.groggy, GROGGY_TICKS);
+  const w = currentWeapon(state.hero);
+
+  if (cls === 'rogue') {
+    const spots = leader.groggySpots;
+    if (spots !== undefined && spots.length > 0) {
+      let idx = typeof spotRaw === 'number' && Number.isInteger(spotRaw) && spotRaw >= 0 && spotRaw < spots.length && !spots[spotRaw].hit ? spotRaw : spots.findIndex((s) => !s.hit);
+      if (idx < 0) return;
+      spots[idx].hit = true;
+    }
+    leader.groggyHitsLeft = left - 1;
+    const hitNum = max - left + 1;
+    const timeBonus = clamp(totalTicks - 20, 0, 25);
+    const powerPct = GROGGY_ROGUE_BASE_PCT + Math.floor((score * GROGGY_ROGUE_CENTER_BONUS_PCT) / 100) + timeBonus;
+    const label = score >= 85 ? `약점 급소! (${hitNum}/${max})` : score >= 55 ? `약점 찌르기 ${hitNum}` : `급소 베기 ${hitNum}`;
+    log(state, 'heroAct', label, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: w.ranged, finisher: 'rogueStab', score } });
+    heroStrike(state, enc, leader, w.damage, powerPct, 0, label, { pierceGuard: true });
+    return;
+  }
+
+  if (cls === 'warrior') {
+    leader.groggyHitsLeft = left - 1;
+    const timeBonus = Math.floor((totalTicks * 12) / 10);
+    const powerPct = GROGGY_WARRIOR_BASE_PCT + Math.floor((score * GROGGY_WARRIOR_CHARGE_BONUS_PCT) / 100) + timeBonus;
+    const label = score >= 90 ? '승리의 일격 MAX!' : score >= 50 ? '승리의 일격!' : '승리의 일격';
+    log(state, 'heroAct', `${label} (${score}%)`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: w.ranged, finisher: 'warriorStrike', score } });
+    heroStrike(state, enc, leader, w.damage, powerPct, 0, label, { pierceGuard: true });
+    return;
+  }
+
+  if (cls === 'barbarian') {
+    leader.groggyHitsLeft = left - 1;
+    const hitNum = max - left + 1;
+    const timeBonus = Math.floor(totalTicks / 3);
+    const powerPct = GROGGY_BARB_BASE_PCT + Math.floor((score * GROGGY_BARB_FORCE_BONUS_PCT) / 100) + timeBonus;
+    const label = `두개골 분쇄 ${hitNum}`;
+    log(state, 'heroAct', `${label}/${max}`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: w.ranged, finisher: 'barbarianCrush', score } });
+    heroStrike(state, enc, leader, w.damage, powerPct, 0, label, { pierceGuard: true });
+    return;
+  }
+
   leader.groggyHitsLeft = left - 1;
   const hitNum = max - left + 1;
-  const w = currentWeapon(state.hero);
   log(state, 'heroAct', `난도질 ${hitNum}/${max}`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: `난도질 ${hitNum}`, ranged: w.ranged } });
   heroStrike(state, enc, leader, w.damage, GROGGY_SLASH_POWER_PCT, 0, `난도질 ${hitNum}`, { pierceGuard: true });
 }
@@ -588,8 +698,10 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
       m.groggy--;
       if (m.groggy === 0) {
         m.poise = m.maxPoise;
+        m.groggyTotal = 0;
         m.groggyHitsLeft = 0;
         m.groggyHitsMax = 0;
+        m.groggySpots = undefined;
       }
     }
   }
@@ -1196,7 +1308,7 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
 }
 
 
-===== FILE: src/sim/constants.ts (196줄) =====
+===== FILE: src/sim/constants.ts (209줄) =====
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
 // sim 폴더는 DOM, Math.random, Date, Math.exp/pow를 쓰지 않는다 (서버 검증용으로 그대로 재사용하기 위해).
 
@@ -1274,12 +1386,25 @@ export const FOLLOWER_DMG_PCT = 50;
 
 export const GROGGY_TICKS = 30;
 export const GROGGY_CRIT_PCT = 150;
-/** 그로기 난도질(연속 드래그·연타) 타격당 물리 피해 % 및 횟수 범위 [확정, 2026-12-13 QA 5차] */
+/** 그로기 피니시 공통 기본값 (예외 직업 대체용) */
 export const GROGGY_SLASH_POWER_PCT = 70;
 export const GROGGY_SLASH_MIN_HITS = 2;
 export const GROGGY_SLASH_MAX_HITS = 6;
-/** 그로기 몇 틱당 난도질 1타로 계산할지 (기본 30틱 → 4타, 16~48+틱 → 2~6타) */
 export const GROGGY_SLASH_TICKS_PER_HIT = 8;
+/** 그로기 직업별 피니시 수치 [확정, 2026-12-13 QA 6차] — 그로기 시간에 비례해 약점수·타격수·피해 결정 */
+/** 도적: 약점 찌르기 (기본 3초 5개, 3~7개 · 외곽 60% ~ 정중앙 125% + 그로기 시간 보너스) */
+export const GROGGY_ROGUE_MIN_SPOTS = 3;
+export const GROGGY_ROGUE_MAX_SPOTS = 7;
+export const GROGGY_ROGUE_BASE_PCT = 60;
+export const GROGGY_ROGUE_CENTER_BONUS_PCT = 65;
+/** 전사: 승리의 일격 (기본 3초 1회, 4.8초+ 2회 · 차징 0~100%로 140%~340% + 그로기 시간 비례 추가 피해) */
+export const GROGGY_WARRIOR_BASE_PCT = 140;
+export const GROGGY_WARRIOR_CHARGE_BONUS_PCT = 200;
+/** 바바리안: 두개골 분쇄 (기본 3초 3타, 2~5타 · 수직 내려찍기 타당 105%~130% + 그로기 시간 보너스) */
+export const GROGGY_BARB_MIN_HITS = 2;
+export const GROGGY_BARB_MAX_HITS = 5;
+export const GROGGY_BARB_BASE_PCT = 105;
+export const GROGGY_BARB_FORCE_BONUS_PCT = 25;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
@@ -3856,10 +3981,10 @@ import type { GameState, Monster } from './types';
 
 /** 등급별 배율: 체력 · 피해 · 무력화 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
-  // 2026-12-13 QA 5차: 던전 난이도 전체 상향 (체력·피해·무력화·방어 강화. speed는 후방 공격 빈도 유지를 위해 기존 값 유지)
-  normal: { hp: 120, dmg: 120, poise: 115, speed: 0, guard: 5, diff: 5, xp: 110 },
-  elite: { hp: 195, dmg: 145, poise: 155, speed: 10, guard: 8, diff: 15, xp: 260 },
-  nightmare: { hp: 310, dmg: 180, poise: 215, speed: 22, guard: 12, diff: 30, xp: 580 },
+  // 2026-12-13 QA 6차: 일반·엘리트·나이트메어 몬스터 전체 강화
+  normal: { hp: 150, dmg: 145, poise: 135, speed: 6, guard: 8, diff: 10, xp: 125 },
+  elite: { hp: 250, dmg: 180, poise: 190, speed: 15, guard: 12, diff: 22, xp: 300 },
+  nightmare: { hp: 400, dmg: 230, poise: 270, speed: 28, guard: 18, diff: 38, xp: 680 },
 };
 
 const cache = new Map<string, MonsterDef>();
@@ -6659,7 +6784,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (570줄) =====
+===== FILE: src/sim/types.ts (578줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -6678,8 +6803,8 @@ export type Cmd =
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다) */
   | { kind: 'act'; action: HeroAction }
-  /** 전투: 그로기 몬스터에 대한 연타·연속 드래그 난도질 (타격당 물리 피해 70%, 2~6타) */
-  | { kind: 'groggyHit' }
+  /** 전투: 그로기 직업별 피니시 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄). score: 0~100 정확도/차징, spot: 약점 번호 */
+  | { kind: 'groggyHit'; score?: number; spot?: number }
   /** 탐험: 달리기 켜기/끄기 */
   | { kind: 'sprint'; on: boolean }
   | { kind: 'retreat' }
@@ -6996,9 +7121,13 @@ export interface Monster {
   maxPoise: number;
   /** 그로기 남은 틱 */
   groggy: number;
-  /** 그로기 난도질 남은 타수 / 최대 타수 (그로기 시간 비례 2~6타) */
+  /** 그로기 진입 시 총 그로기 시간(틱, 직업별 피니시 피해 비례 계산용) */
+  groggyTotal?: number;
+  /** 그로기 피니시 남은 타수(약점 수 / 일격 횟수 / 분쇄 타수) / 최대 타수 */
   groggyHitsLeft?: number;
   groggyHitsMax?: number;
+  /** 도적 그로기 약점 원 위치 (몬스터 상대 좌표 -100..100, 이미 찔렀는지) */
+  groggySpots?: { x: number; y: number; hit: boolean }[];
   moveGauge: number;
   combatGauge: number;
   /** 멈춰 있는 남은 틱 (후퇴 성공 시) */
@@ -7098,6 +7227,10 @@ export interface CombatFx {
   /** 적 스킬 대응 결과일 때: 대응 종류와 판정 (스왑으로 막으면 방패 연출) */
   check?: CheckType;
   grade?: Grade;
+  /** 그로기 직업 피니시 전용 이펙트 */
+  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush';
+  /** 그로기 피니시 정확도·차징 점수 (0~100) */
+  score?: number;
 }
 
 export interface GameEvent {
