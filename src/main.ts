@@ -67,6 +67,8 @@ import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type 
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnRogueStab, spawnWarriorStrike } from './render/slash';
+import { preloadMonsterImages } from './render/monsterImages';
+import { preloadPortraitImages } from './render/portraitImages';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
@@ -211,7 +213,7 @@ let nickPromptedUid = '';
 
 // 소셜 (친구·채팅·결투장·파티)
 let socialUi: SocialUi = createSocialUi();
-let social: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [] };
+let social: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [], onlineCount: null };
 /** 로그인한 시각 (처음 몇 초는 지난 알림을 띄우지 않는다) */
 let socialSince = 0;
 let duelPublished = false;
@@ -2282,6 +2284,7 @@ function frame(now: number): void {
       newsBadge: newsBadge(),
       now,
       questReady: questRows().filter((q) => q.ready).length,
+      onlineCount: account === null ? null : social.onlineCount,
     });
     if (lobbyTab === 'home') {
       const hInfo = homeInfo(now, sb);
@@ -4063,6 +4066,9 @@ setInterval(() => {
   }
 }, 250);
 
+// 전투 몬스터 19종·직업/상인 초상화 7종 일러스트를 첫 로비 진입 시 미리 불러와 디코딩한다
+preloadMonsterImages();
+preloadPortraitImages();
 startOnline();
 // 제목용 명조 글꼴을 미리 불러 둔다 (못 불러오면 기본 명조로)
 void document.fonts?.load('700 16px "Gowun Batang"').catch(() => undefined);
