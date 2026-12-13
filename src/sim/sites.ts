@@ -1,6 +1,6 @@
-// 던전 이벤트: 밟으면 선택지 창이 뜬다. 선택지마다 스탯 조건이 붙는다.
-//   문턱형: 스탯이 기준 이상이어야 고를 수 있다 (예: 힘 20+)
-//   확률형: 스탯이 높을수록 성공률이 오른다 (예: 50% + 재주)
+// 던전 이벤트: 위에서 상호작용하면 선택지 창이 뜬다. 선택지마다 스탯 조건이 붙는다.
+// 문턱형: 스탯이 기준 이상이어야 고를 수 있다 (예: 힘 23+, 나이트메어는 +5)
+// 확률형: 스탯이 높을수록 성공률이 오른다 (나이트메어는 -15%p)
 // 결과는 체력 회복·피해 · 아이템(발밑 더미) · 열쇠 · 이 판 버프·저주 · 소음 · 기습 · 지도 공개.
 // 한 번 고르면 그 자리는 끝난다. '그냥 지나간다'는 창만 닫는다 (다시 와서 고를 수 있다).
 import { hurtHero, startEncounter } from './combat';
@@ -42,6 +42,10 @@ type StatKey = keyof Stats;
 
 const STAT_NAME: Record<StatKey, string> = { agi: '민첩', det: '탐지력', dex: '재주', str: '힘', int: '지능', vit: '활력', wil: '의지' };
 
+/** QA 7차: 나이트메어 던전은 문턱 요구 스탯 +5 · 확률형 성공률 -15%p 차등 */
+const NIGHTMARE_GATE_BONUS = 5;
+const NIGHTMARE_CHANCE_PENALTY = 15;
+
 /** 선택지 하나: gate 문턱형 · chance 확률형 */
 interface OptDef {
   label: string;
@@ -53,54 +57,55 @@ interface OptDef {
   hint: string;
 }
 
+// QA 7차: 장비 없이 기본 스탯만으로 쉽게 통과하던 문턱(14~18)을 18~23으로 상향하고 확률형 기본치도 소폭 낮췄다
 const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
   altar: [
     { label: '피를 바친다', hpCost: 25, hint: '현재 체력 25% → 레어 이상 1개 (유니크 확률 높음)' },
-    { label: '속삭임을 버틴다', gate: { stat: 'wil', min: 16 }, hint: '이 판 동안 주는 피해 +10%' },
+    { label: '속삭임을 버틴다', gate: { stat: 'wil', min: 21 }, hint: '이 판 동안 주는 피해 +10%' },
   ],
   fountain: [
-    { label: '마신다', chance: { stat: 'vit', base: 25, per: 2 }, hint: '성공: 체력 25% 회복 · 실패: 독 (체력 15% 피해)' },
+    { label: '마신다', chance: { stat: 'vit', base: 15, per: 2 }, hint: '성공: 체력 25% 회복 · 실패: 독 (체력 15% 피해)' },
     { label: '병에 담는다', hint: '회복 물약 1개 (가방에 자리 필요)' },
   ],
   rubble: [
-    { label: '힘으로 들어 올린다', gate: { stat: 'str', min: 18 }, hint: '보물 2개' },
-    { label: '조심히 파낸다', chance: { stat: 'dex', base: 20, per: 2 }, hint: '성공: 보물 1개 · 실패: 돌에 깔림(체력 10%) + 소음' },
+    { label: '힘으로 들어 올린다', gate: { stat: 'str', min: 23 }, hint: '보물 2개' },
+    { label: '조심히 파낸다', chance: { stat: 'dex', base: 10, per: 2 }, hint: '성공: 보물 1개 · 실패: 돌에 깔림(체력 10%) + 소음' },
   ],
   strongbox: [
-    { label: '자물쇠를 딴다', chance: { stat: 'dex', base: 15, per: 2 }, hint: '성공: 레어 이상 1개 · 실패: 독침 (체력 12%)' },
-    { label: '부순다', gate: { stat: 'str', min: 17 }, hint: '언커먼 이상 1개 · 큰 소음 (주변 몬스터가 깨어남)' },
+    { label: '자물쇠를 딴다', chance: { stat: 'dex', base: 5, per: 2 }, hint: '성공: 레어 이상 1개 · 실패: 독침 (체력 12%)' },
+    { label: '부순다', gate: { stat: 'str', min: 22 }, hint: '언커먼 이상 1개 · 큰 소음 (주변 몬스터가 깨어남)' },
   ],
   prisoner: [
-    { label: '풀어 준다', chance: { stat: 'wil', base: 40, per: 2 }, hint: '성공: 열쇠나 물약 · 실패: 함정 (엘리트에게 기습)' },
-    { label: '정체를 살핀다', gate: { stat: 'int', min: 14 }, hint: '안전하게 물약 1개와 이야기를 듣는다' },
+    { label: '풀어 준다', chance: { stat: 'wil', base: 30, per: 2 }, hint: '성공: 열쇠나 물약 · 실패: 함정 (엘리트에게 기습)' },
+    { label: '정체를 살핀다', gate: { stat: 'int', min: 18 }, hint: '안전하게 물약 1개와 이야기를 듣는다' },
   ],
   runes: [
-    { label: '해독한다', gate: { stat: 'int', min: 15 }, hint: '지도에 탈출구 위치가 정확히 드러난다' },
-    { label: '만져 본다', chance: { stat: 'wil', base: 30, per: 2 }, hint: '성공: 이 판 피해 +15% · 실패: 최대 체력 -10%' },
+    { label: '해독한다', gate: { stat: 'int', min: 19 }, hint: '지도에 탈출구 위치가 정확히 드러난다' },
+    { label: '만져 본다', chance: { stat: 'wil', base: 20, per: 2 }, hint: '성공: 이 판 피해 +15% · 실패: 최대 체력 -10%' },
   ],
   campfire: [
     { label: '잠시 쉰다', hint: '체력 20% 회복 · 연기로 주변 몬스터가 깨어남' },
-    { label: '재를 뒤진다', gate: { stat: 'det', min: 17 }, hint: '숨겨 둔 보물 1개' },
+    { label: '재를 뒤진다', gate: { stat: 'det', min: 22 }, hint: '숨겨 둔 보물 1개' },
   ],
   demon: [
     { label: '계약한다', hint: '이 판 최대 체력 -20% → 유니크 1개 확정' },
-    { label: '거절하고 빼앗는다', gate: { stat: 'wil', min: 17 }, hint: '레어 이상 1개' },
+    { label: '거절하고 빼앗는다', gate: { stat: 'wil', min: 22 }, hint: '레어 이상 1개' },
   ],
   shrine: [
-    { label: '기도한다', chance: { stat: 'wil', base: 30, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +5% · 30초 동안 조우하지 않음 · 실패: 아무 일도 없다' },
-    { label: '헌금함을 턴다', gate: { stat: 'dex', min: 16 }, hint: '보물 1개 · 하지만 성소의 저주 (이 판 최대 체력 -5%)' },
+    { label: '기도한다', chance: { stat: 'wil', base: 20, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +5% · 30초 동안 조우하지 않음 · 실패: 아무 일도 없다' },
+    { label: '헌금함을 턴다', gate: { stat: 'dex', min: 21 }, hint: '보물 1개 · 하지만 성소의 저주 (이 판 최대 체력 -5%)' },
   ],
   fallen: [
-    { label: '짐을 뒤진다', chance: { stat: 'det', base: 30, per: 2 }, hint: '성공: 재료 2~3개 + 물약 1개 · 실패: 시체에 깃든 독 (체력 8% 피해)' },
-    { label: '묻어 준다', gate: { stat: 'wil', min: 14 }, hint: '시간이 걸린다(소음) · 그가 남긴 열쇠나 장비 1개' },
+    { label: '짐을 뒤진다', chance: { stat: 'det', base: 20, per: 2 }, hint: '성공: 재료 2~3개 + 물약 1개 · 실패: 시체에 깃든 독 (체력 8% 피해)' },
+    { label: '묻어 준다', gate: { stat: 'wil', min: 19 }, hint: '시간이 걸린다(소음) · 그가 남긴 열쇠나 장비 1개' },
   ],
   cache: [
-    { label: '판자를 뜯는다', gate: { stat: 'str', min: 16 }, hint: '회복 물약 1개 + 투척 무기 2개 · 큰 소음' },
-    { label: '틈으로 손을 넣는다', chance: { stat: 'agi', base: 25, per: 2 }, hint: '성공: 재료 3개 · 실패: 숨어 있던 거미에 물림 (체력 8% 피해)' },
+    { label: '판자를 뜯는다', gate: { stat: 'str', min: 21 }, hint: '회복 물약 1개 + 투척 무기 2개 · 큰 소음' },
+    { label: '틈으로 손을 넣는다', chance: { stat: 'agi', base: 15, per: 2 }, hint: '성공: 재료 3개 · 실패: 숨어 있던 거미에 물림 (체력 8% 피해)' },
   ],
   mirror: [
-    { label: '들여다본다', chance: { stat: 'int', base: 25, per: 2 }, hint: '성공: 보스방·잠긴 방·탈출구가 지도에 드러난다 · 실패: 거울 속 환영이 기습' },
-    { label: '깨뜨린다', gate: { stat: 'str', min: 15 }, hint: '거울 뒤의 보물 1개 (레어 이상) · 소음' },
+    { label: '들여다본다', chance: { stat: 'int', base: 15, per: 2 }, hint: '성공: 보스방·잠긴 방·탈출구가 지도에 드러난다 · 실패: 거울 속 환영이 기습' },
+    { label: '깨뜨린다', gate: { stat: 'str', min: 20 }, hint: '거울 뒤의 보물 1개 (레어 이상) · 소음' },
   ],
 };
 
@@ -112,6 +117,11 @@ export interface SiteOptionView {
   ok: boolean;
 }
 
+/** 난이도를 반영한 문턱 요구 스탯 (나이트메어는 +5) */
+function gateMin(state: GameState, baseMin: number): number {
+  return baseMin + (state.difficulty === 'nightmare' ? NIGHTMARE_GATE_BONUS : 0);
+}
+
 /** 지금 이 영웅이 보는 선택지 (마지막은 늘 '그냥 지나간다') */
 export function siteOptions(state: GameState, site: Site): SiteOptionView[] {
   const h = state.hero;
@@ -120,8 +130,9 @@ export function siteOptions(state: GameState, site: Site): SiteOptionView[] {
     let cond = '';
     if (o.gate !== undefined) {
       const v = h.stats[o.gate.stat];
-      ok = v >= o.gate.min;
-      cond = `${STAT_NAME[o.gate.stat]} ${o.gate.min}+ (지금 ${v})`;
+      const need = gateMin(state, o.gate.min);
+      ok = v >= need;
+      cond = `${STAT_NAME[o.gate.stat]} ${need}+ (지금 ${v})`;
     } else if (o.chance !== undefined) {
       cond = `성공 ${chanceOf(state, o)}% (${STAT_NAME[o.chance.stat]})`;
     } else if (o.hpCost !== undefined) {
@@ -137,14 +148,15 @@ export function siteOptions(state: GameState, site: Site): SiteOptionView[] {
 function chanceOf(state: GameState, o: OptDef): number {
   if (o.chance === undefined) return 100;
   const h = state.hero;
-  return clamp(Math.floor(o.chance.base + h.stats[o.chance.stat] * o.chance.per) + (h.mods?.eventPct ?? 0), 5, 95);
+  const pen = state.difficulty === 'nightmare' ? NIGHTMARE_CHANCE_PENALTY : 0;
+  return clamp(Math.floor(o.chance.base + h.stats[o.chance.stat] * o.chance.per) + (h.mods?.eventPct ?? 0) - pen, 5, 95);
 }
 
 export function siteAt(state: GameState, x: number, y: number): Site | undefined {
   return state.sites.find((s) => s.x === x && s.y === y && !s.used);
 }
 
-/** 이벤트 자리를 밟았다: 선택지 창을 연다 */
+/** 이벤트 자리와 상호작용했다: 선택지 창을 연다 */
 export function openSiteHere(state: GameState): void {
   const h = state.hero;
   const s = siteAt(state, h.x, h.y);

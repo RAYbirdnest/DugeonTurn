@@ -2,6 +2,7 @@
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
+import { interactTarget } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
@@ -12,6 +13,7 @@ import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKi
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
+import { openSite } from './sitePrompt';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getCastleImage, getCastleImageDim, type CastleAssetKey } from './castleImages';
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
@@ -971,6 +973,12 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   } else if (L.hotbar !== null) {
     drawHotbar(ctx, L.hotbar, state, info.realMs);
   }
+  // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
+  const target = openSite(state) === null ? interactTarget(state) : null;
+  if (target !== null) {
+    const label = UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (E/F)`;
+    button(ctx, L.interact, label, { kind: 'primary', size: UI.touch ? 15 : 13, title: true });
+  }
   noteWeaponSwap(state, info.realMs);
   drawSwapFlash(ctx, w, L.hotbar !== null ? L.hotbar.box.y - 40 : L.swap !== null ? L.swap.y - (L.map.h + 30) : h - 120, state, info.realMs);
 
@@ -985,7 +993,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, '이동: WASD·방향키 또는 화면 누르기 · Shift 달리기 · 상자·시체 위에 서면 루팅 · ◆ 이벤트 · 탈출구 위에서 버티면 탈출', w / 2, L.hotbar.box.y - 16, 11, 'rgba(236,224,194,0.45)', 'center');
+    text(ctx, '이동: WASD·방향키 또는 화면 누르기 · Shift 달리기 · 상자·시체·이벤트 위에서 E/F로 상호작용 · 탈출구 위에서 버티면 탈출', w / 2, L.hotbar.box.y - 16, 11, 'rgba(236,224,194,0.45)', 'center');
   }
 }
 

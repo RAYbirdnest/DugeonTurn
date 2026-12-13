@@ -89,11 +89,11 @@ export const GROGGY_ROGUE_CENTER_BONUS_PCT = 65;
 /** 전사: 승리의 일격 (기본 3초 1회, 4.8초+ 2회 · 차징 0~100%로 140%~340% + 그로기 시간 비례 추가 피해) */
 export const GROGGY_WARRIOR_BASE_PCT = 140;
 export const GROGGY_WARRIOR_CHARGE_BONUS_PCT = 200;
-/** 바바리안: 두개골 분쇄 (기본 3초 3타, 2~5타 · 수직 내려찍기 타당 105%~130% + 그로기 시간 보너스) */
-export const GROGGY_BARB_MIN_HITS = 2;
-export const GROGGY_BARB_MAX_HITS = 5;
-export const GROGGY_BARB_BASE_PCT = 105;
-export const GROGGY_BARB_FORCE_BONUS_PCT = 25;
+/** 바바리안: 두개골 분쇄 (QA 7차 너프: 기본 3초 2타, 1~3타 · 수직 내려찍기 타당 45%~65% + 그로기 시간 보너스) */
+export const GROGGY_BARB_MIN_HITS = 1;
+export const GROGGY_BARB_MAX_HITS = 3;
+export const GROGGY_BARB_BASE_PCT = 45;
+export const GROGGY_BARB_FORCE_BONUS_PCT = 20;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;

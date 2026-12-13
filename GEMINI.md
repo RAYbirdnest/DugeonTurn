@@ -305,6 +305,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.32 | **neon-011 (QA 7차)**: 던전 상자·시체·이벤트·미믹 직접 상호작용 통일(`interact` 명령·PC `E`/`F`/`Space`·모바일 버튼) / 바바리안 그로기 `두개골 분쇄` 너프(1~3타, 기본 2타·45~65%) / 선두 그로기 중 후위 지원 공격 취소·차단 / 이벤트 문턱 요구 스탯 상향(18~23) 및 나이트메어 차등(+5·-15%p) / 가방·창고 스택 아이템 `나누기`(`split` 명령) / 사망 시 자동 지급 제거(빈손) 및 로비 홈 `기본 보급품 수령` 수동 버튼(`Profile.supplyReady`) |
 | v0.31 | **neon-010**: 두 번째 던전 테마 「저주받은 성」(`dungeonTheme`, 고딕 바닥/붉은 카펫/벽/문 4종 · `castleImages.ts`) 및 성 전용 몬스터 4종·네임드 영주 발레리안·보스 백작 블라드 추가 |
 | v0.30 | **neon-009**: 탐험 화면 카메라 기본 1.5× 확대 및 옵션 `던전 확대`(1.0×~2.0×) 조절 추가(`layout.ts`, `render.ts`, `lobby.ts`, `main.ts`) / 로비 다크 판타지 선술집 배경 적용(`public/assets/bg/lobby_tavern.webp`, `lobbyBg.ts`) / 상인 탭 카드·의뢰 패널 초상화 확대(`lobby.ts`) |
 | v0.29 | **neon-008**: 탐험 맵 던전 지형·오브젝트 14종 다크 판타지 손그림 에셋 적용(`public/assets/dungeon/*.webp`, `dungeonImages.ts`, `render.ts` — 석조 바닥 3종·입체 석벽/윗면·벽 그림자·잠긴 문·회전 포탈·상자 4종·유해·보따리·제단) / 영웅·파티원 직업 초상화 원형 메달 토큰 및 몬스터 19종 머리 아이콘 원형 메달 토큰(`monsterImages.ts drawMonsterHeadToken`) 통일 |

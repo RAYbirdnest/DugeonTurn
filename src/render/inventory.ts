@@ -428,12 +428,14 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       const c = accessibleContainer(state);
       if (c === undefined || !ui.revealed.has(item.id)) return out;
       out.push({ label: lobby ? '가방으로 꺼내기' : '가져가기', cmd: { kind: 'take', containerId: c.id, itemId: item.id } });
+      if (isConsumable(item) && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
       out.push(...equipActions(state, item));
       return out.slice(0, 4);
     }
     case 'bag':
       if (!lobby && item.baseId === 'potion') out.push({ label: '사용', cmd: { kind: 'item', item: 'potion' } });
       out.push(...equipActions(state, item));
+      if (isConsumable(item) && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
       if (pocketAllowed(item)) out.push({ label: '주머니에 넣기', cmd: { kind: 'pocket', itemId: item.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out.slice(0, 4);

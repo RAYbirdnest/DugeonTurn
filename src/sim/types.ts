@@ -32,8 +32,12 @@ export type Cmd =
   | { kind: 'drop'; itemId: number }
   | { kind: 'pocket'; itemId: number }
   | { kind: 'unpocket'; itemId: number }
+  /** 겹쳐 쌓인 소모품·재료 나누기 (count: 떼어 낼 개수) */
+  | { kind: 'split'; itemId: number; count: number }
   /** 가방 정리: 큰 것부터 빈틈없이 다시 놓는다 (다 안 들어가면 그대로 둔다) */
   | { kind: 'tidy' }
+  /** 탐험: 발밑 상자·시체·이벤트·미믹 상호작용 */
+  | { kind: 'interact' }
   /** 던전 이벤트 선택지 (opt -1: 그냥 지나간다) */
   | { kind: 'site'; id: number; opt: number }
   | null;
@@ -211,7 +215,7 @@ export interface Container {
   items: Item[];
   /** 상자는 처음 열 때 내용물이 정해진다 */
   generated: boolean;
-  /** 미믹: 다가가면 입을 벌리고 덤빈다 */
+  /** 미믹: 상호작용하면 입을 벌리고 덤빈다 */
   mimic?: boolean;
   /** 특별한 상자: vault 잠긴 방 · hidden 모든 방을 정리하면 나타나는 숨겨진 상자 */
   tier?: 'vault' | 'hidden';
@@ -220,7 +224,7 @@ export interface Container {
 /** 던전 이벤트 종류 (스탯 조건이 붙은 선택지) */
 export type SiteKind = 'altar' | 'fountain' | 'rubble' | 'strongbox' | 'prisoner' | 'runes' | 'campfire' | 'demon' | 'shrine' | 'fallen' | 'cache' | 'mirror';
 
-/** 던전 이벤트 자리: 밟으면 선택지 창이 뜬다. 한 번 고르면 끝 (그냥 지나가면 다시 올 수 있다) */
+/** 던전 이벤트 자리: 위에서 상호작용하면 선택지 창이 뜬다. 한 번 고르면 끝 (그냥 지나가면 다시 올 수 있다) */
 export interface Site {
   id: number;
   kind: SiteKind;
