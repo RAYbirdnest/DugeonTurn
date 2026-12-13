@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 f6c81c7 (v0.28). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4077줄
+# neon-context-03-main.txt · 코드 기준 커밋 6243750 (v0.29). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4079줄
 
 
-===== FILE: src/main.ts (4077줄) =====
+===== FILE: src/main.ts (4079줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -73,6 +73,7 @@ import { chatInputRect } from './render/social';
 import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnRogueStab, spawnWarriorStrike } from './render/slash';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
+import { preloadDungeonImages } from './render/dungeonImages';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
@@ -4070,9 +4071,10 @@ setInterval(() => {
   }
 }, 250);
 
-// 전투 몬스터 19종·직업/상인 초상화 7종 일러스트를 첫 로비 진입 시 미리 불러와 디코딩한다
+// 전투 몬스터 19종·초상화 7종·탐험 던전 타일/오브젝트 14종을 첫 로비 진입 시 미리 불러와 디코딩한다
 preloadMonsterImages();
 preloadPortraitImages();
+preloadDungeonImages();
 startOnline();
 // 제목용 명조 글꼴을 미리 불러 둔다 (못 불러오면 기본 명조로)
 void document.fonts?.load('700 16px "Gowun Batang"').catch(() => undefined);

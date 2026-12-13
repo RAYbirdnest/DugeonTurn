@@ -1,5 +1,5 @@
 DungeonTurn 코드 묶음 인덱스
-코드 기준 커밋 f6c81c7 (v0.28). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.
+코드 기준 커밋 6243750 (v0.29). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.
 드라이브가 .ts를 동영상으로 인식하는 문제를 피하려고 .txt로 합친 것이다. 각 파일은 '===== FILE: 경로 (N줄) =====' 줄로 시작한다.
 이미지 에셋 (public/assets/): monsters/boneKing.webp, monsters/cultist.webp, monsters/fleshGolem.webp, monsters/ghoul.webp, monsters/goblin.webp, monsters/mimic.webp, monsters/namedGhoul.webp, monsters/namedGoblin.webp, monsters/namedOrc.webp, monsters/namedWraith.webp, monsters/orc.webp, monsters/rat.webp, monsters/rival.webp, monsters/skeletonArcher.webp, monsters/skeletonWarrior.webp, monsters/slime.webp, monsters/spider.webp, monsters/stalker.webp, monsters/wraith.webp, portraits/barbarian.webp, portraits/npc_armor.webp, portraits/npc_potion.webp, portraits/npc_weapon.webp, portraits/ranger.webp, portraits/rogue.webp, portraits/warrior.webp
 
@@ -25,20 +25,21 @@ DungeonTurn 코드 묶음 인덱스
 - src/sim/vision.ts (59줄): hasLineOfSight, isVisible, revealAround, revealAroundAt
 - src/sim/world.ts (103줄): monsterAt, chaseTargets, distanceField, stepWorldMonsters
 
-## neon-context-02-render.txt (19개 파일, 10877줄)
+## neon-context-02-render.txt (20개 파일, 11327줄)
 - src/render/combat.ts (1565줄): Popup, CombatView, FxView, actionOrder, FX_LIFE_MS, GRADE_COLOR, drawCombat, RogueSpotScreen, rogueGroggySpots, warriorChargeCircle, barbarianCrushZone, groggyTargetRect, drawDebuffChips, drawCheckIntro
+- src/render/dungeonImages.ts (181줄): DungeonAssetKey, dungeonImageUrl, preloadDungeonImages, getDungeonImage, getDungeonImageDim, drawCircleTokenFrame, drawHeroToken
 - src/render/hideout.ts (187줄): HideoutInfo, canAfford, drawHideout, HideoutHit, hitHideout
 - src/render/inventory.ts (1410줄): InvSel, TOUCH_LIFT, DOUBLE_TAP_MS, InvUi, createInvUi, closePopup, REVEAL_MS, InvLayout, invLayout, visibleItems, storableCount, selectedItem, InvAction, actionsFor, takeAllCmds, updateReveal, spawnRevealFx, drawButton, drawShine, drawInventory, SortHit, hitSortPanel, drawFx, InvHit, hitInventory, invPointerDown, invPointerMove, quickMoveCmd, invPointerUp
 - src/render/layout.ts (302줄): UI, FONT_SCALES, MIN_TOUCH, fontPx, FONT, Rect, inRect, CombatLayout, combatLayout, DPad, ExploreLayout, Hotbar, exploreLayout, statusRowY, dpadDir, formatTicks, fullscreenButton
 - src/render/lobby.ts (1466줄): LobbyTab, LOBBY_TABS, LobbyLayout, lobbyLayout, ChromeInfo, drawLobbyChrome, ChromeHit, hitLobbyChrome, contentRect, PartyMemberView, HomeInfo, HomeChatLine, HomeChat, homeChatInputRect, drawHome, difficultyNote, HomeHit, hitHome, OptionsInfo, OptionsHit, drawOptions, hitOptions, ClassLevelView, ClassTabInfo, drawClassTab, ClassHit, hitClassTab, MerchUi, createMerchUi, MerchInfo, selectedRow, drawMerchantTab, MerchHit, hitMerchant, merchFxPoint
 - src/render/monsterArt.ts (630줄): drawMonsterArt
-- src/render/monsterImages.ts (203줄): monsterImageUrl, preloadMonsterImages, drawMonsterImage
+- src/render/monsterImages.ts (355줄): monsterImageUrl, preloadMonsterImages, drawMonsterImage, drawMonsterHeadToken
 - src/render/news.ts (273줄): NewsTab, NewsUi, createNewsUi, NewsInfo, megaphoneIcon, newsLayout, drawNews, NewsHit, hitNews, MaintLayout, maintLayout, MaintInfo, drawMaintenance, hitMaintenance
 - src/render/overlays.ts (270줄): drawPhaseBadge, drawMap, drawFullscreenButton
 - src/render/portrait.ts (549줄): HeroFaceState, damageStage, drawHeroFace, drawFaceFrame, drawNpcFace
 - src/render/portraitImages.ts (81줄): portraitImageUrl, preloadPortraitImages, PortraitLookup, lookupHeroPortrait, lookupNpcPortrait
 - src/render/quests.ts (157줄): QuestRow, TrackerLayout, trackerLayout, drawQuestTracker, hitQuestTracker, drawQuestPopup, QuestPopupHit, hitQuestPopup
-- src/render/render.ts (920줄): ExploreInfo, questTrackerTop, setGuestDown, drawExplore, RunXpView, drawEndOverlay
+- src/render/render.ts (1037줄): ExploreInfo, questTrackerTop, setGuestDown, drawExplore, RunXpView, drawEndOverlay
 - src/render/sitePrompt.ts (92줄): openSite, drawSitePrompt, hitSitePrompt
 - src/render/slash.ts (321줄): slashStart, slashMove, slashEnd, slashClear, drawSlash, spawnRogueStab, spawnWarriorStrike, spawnBarbarianCrush
 - src/render/social.ts (810줄): SocialView, SOCIAL_VIEWS, DuelFilter, SocialUi, createSocialUi, SocialInfo, unreadDms, socialBadges, drawSocialTab, FriendAct, SocialHit, chatInputRect, filteredDuelists, hitSocial, ONLINE_WINDOW_MS
@@ -46,10 +47,10 @@ DungeonTurn 코드 묶음 인덱스
 - src/render/theme.ts (1028줄): T, TITLE_FONT, font, TextOpts, txt, Seg, richText, drawLineBlock, fit, wrap, feedback, beginUiFrame, endUiFrame, setPointer, pointerDown, pointerUp, isHot, hot, haptic, shakeLast, floatText, smooth, since, easeOut, ToastKind, toast, drawToasts, roundRect, divider, PanelOpts, panel, BtnKind, BtnOpts, ripplesIn, button, badge, pressFx, TabOpts, tabs, chip …
 - src/render/trade.ts (523줄): TradeFilter, TradeUi, createTradeUi, OnlineStatus, TradeInfo, netOf, activeTrade, drawTradeTab, drawSignInCard, drawBusy, TradeHit, hitTrade
 
-## neon-context-03-main.txt (1개 파일, 4077줄)
-- src/main.ts (4077줄)
+## neon-context-03-main.txt (1개 파일, 4079줄)
+- src/main.ts (4079줄)
 
-## neon-context-04-rest.txt (21개 파일, 3990줄)
+## neon-context-04-rest.txt (21개 파일, 4000줄)
 - firestore.rules (231줄)
 - index.html (109줄)
 - package.json (21줄)
@@ -65,7 +66,7 @@ DungeonTurn 코드 묶음 인덱스
 - src/online/p2p.ts (243줄): hostLink, guestLink
 - src/online/social.ts (611줄): SocialApi, SocialHandle, createSocial
 - src/online/socialTypes.ts (101줄): ONLINE_MS, CHAT_MAX, PARTY_MAX, Friend, ChatChannel, ChatMsg, Party, SocialState, NetHandlers, NetLink, ServerStatus, Notice
-- src/patchNotes.ts (318줄): PatchNote, PATCH_NOTES, VERSION
+- src/patchNotes.ts (328줄): PatchNote, PATCH_NOTES, VERSION
 - src/profile.ts (378줄): Profile, cleanNickname, AdCounts, XP_BOOST_PCT, XP_BOOST_MAX, ClassProgress, DuelRecord, emptyProfile, cleanLoadout, classXp, classLevel, classPerks, withPerks, validSkills, classSkillsOf, withSkills, withXp, runXpGain, adsToday, withAdUse, loadProfile, setProfileSaveHook, saveProfile, profileFromData, lobbySnapshot, NIGHTMARE_FEE, onEnter, onEnd
 - src/ui/chatInput.ts (87줄): placeChatInput, clearChatInput, chatInputText, focusChatInput, isTyping
 - src/ui/prompt.ts (150줄): AskOptions, askText, isAsking, ConfirmOptions, askConfirm, showNotice
