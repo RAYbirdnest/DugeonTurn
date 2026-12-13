@@ -3,7 +3,7 @@ import { FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, trainingPct, type F
 import { TRAIN_INFO, TRAIN_KEYS, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
 import { ITEM_BASES } from '../sim/items';
 import type { TrainKey } from '../sim/types';
-import { inRect, UI, type Rect } from './layout';
+import { fontPx, inRect, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { button, fit, font, meter, panel, T, txt } from './theme';
 
@@ -78,46 +78,56 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     const max = lv >= FACILITY_MAX;
     panel(ctx, r, { tone: 'raised', accent: lv > 0 ? T.gold : undefined });
     const ts = (UI.compact ? 15 : 18) * s;
+    const tsMax = Math.max(12, Math.floor(r.h * 0.14));
     const fs = (UI.compact ? 10.5 : 12) * s;
-    const lh = fs + (UI.compact ? 4 : 6) * s;
+    const fsMax = Math.max(9, Math.floor((H.ups[i].y - r.y - inner * 2 - fontPx(ts, tsMax)) / (UI.compact ? 4.4 : 5.4)));
+    const lh = fontPx(fs, fsMax) + (UI.compact ? 3 : 5) * s;
     let y = r.y + inner;
-    txt(ctx, def.name, r.x + inner, y, ts, T.goldHi, { bold: true, title: true, shadow: true });
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x + 2, r.y + 2, r.w - 4, Math.max(0, H.ups[i].y - r.y - 4));
+    ctx.clip();
+    txt(ctx, def.name, r.x + inner, y, ts, T.goldHi, { bold: true, title: true, shadow: true, maxPx: tsMax });
     // 레벨 눈금
     for (let k = 0; k < FACILITY_MAX; k++) {
       const d = 9 * s;
       const x = r.x + r.w - inner - (FACILITY_MAX - k) * (d + 4 * s);
       ctx.fillStyle = k < lv ? T.goldHi : 'rgba(255,255,255,0.14)';
-      ctx.fillRect(x, y + ts * 0.25, d, d);
+      ctx.fillRect(x, y + fontPx(ts, tsMax) * 0.25, d, d);
     }
-    y += ts + (UI.compact ? 3 : 6) * s;
-    if (!UI.compact) {
-      txt(ctx, fit(ctx, def.desc, r.w - inner * 2, fs), r.x + inner, y, fs, T.textDim);
+    y += fontPx(ts, tsMax) + (UI.compact ? 3 : 5) * s;
+    if (!UI.compact && y + lh * 3.5 <= H.ups[i].y) {
+      txt(ctx, fit(ctx, def.desc, r.w - inner * 2, fs, false, false, fsMax), r.x + inner, y, fs, T.textDim, { maxPx: fsMax });
       y += lh;
     }
-    txt(ctx, fit(ctx, `지금 Lv ${lv}: ${def.effect[lv]}`, r.w - inner * 2, fs, true), r.x + inner, y, fs, lv > 0 ? T.ok : T.textFaint, { bold: true });
+    txt(ctx, fit(ctx, `지금 Lv ${lv}: ${def.effect[lv]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, lv > 0 ? T.ok : T.textFaint, { bold: true, maxPx: fsMax });
     y += lh;
     if (!max) {
-      txt(ctx, fit(ctx, `다음 Lv ${lv + 1}: ${def.effect[lv + 1]}`, r.w - inner * 2, fs), r.x + inner, y, fs, T.text);
+      txt(ctx, fit(ctx, `다음 Lv ${lv + 1}: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, T.text, { bold: true, maxPx: fsMax });
       y += lh;
       const c = def.cost[lv];
       // 비용: 모자란 것은 빨갛게
       let x = r.x + inner;
       const parts: { t: string; ok: boolean }[] = [{ t: `${c.gold}골드`, ok: info.gold >= c.gold }];
       for (const [m, n] of Object.entries(c.mats)) parts.push({ t: `${shortName(m)} ${info.mats[m] ?? 0}/${n}`, ok: (info.mats[m] ?? 0) >= (n ?? 0) });
-      ctx.font = font(fs, true);
+      ctx.font = font(fs, true, false, fsMax);
       for (const p of parts) {
         const t = `${p.t}  `;
         const tw = ctx.measureText(t).width;
         if (x + tw > r.x + r.w - inner) break;
-        txt(ctx, t, x, y, fs, p.ok ? T.goldHi : '#ff9a9a', { bold: true });
-        ctx.font = font(fs, true);
+        txt(ctx, t, x, y, fs, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: fsMax });
+        ctx.font = font(fs, true, false, fsMax);
         x += tw;
       }
-    } else txt(ctx, '최고 레벨', r.x + inner, y, fs, T.goldHi, { bold: true });
+    } else txt(ctx, '최고 레벨', r.x + inner, y, fs, T.goldHi, { bold: true, maxPx: fsMax });
     if (id === 'herb') {
       const n = herbStored(info.hideout);
       const half = info.hideout.herbHalves % 2 === 1 ? ' (+반 개)' : '';
-      if (lv > 0 && H.harvest.y - y > lh * 1.6) txt(ctx, `자란 물약 ${n}개${half}`, r.x + inner, H.harvest.y - lh - 2 * s, fs, n > 0 ? T.ok : T.textDim, { bold: true });
+      if (lv > 0 && H.harvest.y - y > lh * 1.4) txt(ctx, `자란 물약 ${n}개${half}`, r.x + inner, H.harvest.y - lh - 2 * s, fs, n > 0 ? T.ok : T.textDim, { bold: true, maxPx: fsMax });
+    }
+    ctx.restore();
+    if (id === 'herb') {
+      const n = herbStored(info.hideout);
       button(ctx, H.harvest, n > 0 ? `수확 ${n}개` : '수확', { s, disabled: n <= 0, kind: n > 0 ? 'ok' : 'normal' });
     }
     button(ctx, H.ups[i], max ? '최고 레벨' : '업그레이드', { s, disabled: max || !canAfford(info, id), kind: 'primary' });
@@ -127,9 +137,13 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const R = H.train;
   panel(ctx, R, { tone: 'base' });
   const ts = (UI.compact ? 14 : 17) * s;
-  txt(ctx, '훈련 스킬', R.x + inner, R.y + inner, ts, T.goldHi, { bold: true, title: true });
+  const hMax = Math.max(12, Math.floor((H.rows[0].y - R.y - inner) * 0.65));
+  txt(ctx, '훈련 스킬', R.x + inner, R.y + inner, ts, T.goldHi, { bold: true, title: true, maxPx: hMax });
+  ctx.font = font(ts, true, true, hMax);
+  const titleW = ctx.measureText('훈련 스킬').width + 10 * s;
   const tp = trainingPct(info.hideout);
-  txt(ctx, fit(ctx, `모든 직업 공통 · 할수록 오르고 죽어도 유지 · Lv ${TRAIN_MAX_LEVEL}에 닿으면 효과가 한 번 더 커진다${tp > 0 ? ` · 훈련장 경험치 +${tp}%` : ''}`, R.w - inner * 2 - 90 * s, 10 * s), R.x + R.w - inner, R.y + inner + 3 * s, 10 * s, T.textDim, { align: 'right' });
+  const subMax = Math.min(13, hMax);
+  txt(ctx, fit(ctx, `모든 직업 공통 · 할수록 오르고 죽어도 유지 · Lv ${TRAIN_MAX_LEVEL}에 닿으면 효과가 한 번 더 커진다${tp > 0 ? ` · 훈련장 경험치 +${tp}%` : ''}`, Math.max(40, R.w - inner * 2 - titleW), 10 * s, false, false, subMax), R.x + R.w - inner, R.y + inner + 3 * s, 10 * s, T.textDim, { align: 'right', maxPx: subMax });
   TRAIN_KEYS.forEach((k, i) => {
     const r = H.rows[i];
     const t = TRAIN_INFO[k];
@@ -137,15 +151,27 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     panel(ctx, r, { tone: 'inset' });
     const fs1 = (UI.compact ? 12 : 13) * s;
     const fs2 = (UI.compact ? 9.5 : 10.5) * s;
-    const p = UI.compact ? 6 : 8 * s;
-    txt(ctx, t.name, r.x + p, r.y + p, fs1, T.text, { bold: true });
-    txt(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL}`, r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right' });
-    const my = r.y + p + fs1 + 4 * s;
+    const p = UI.compact ? 5 : 7 * s;
+    const m1 = Math.max(10, Math.floor(r.h * 0.28));
+    const m2 = Math.max(9, Math.floor(r.h * 0.21));
+    const px1 = fontPx(fs1, m1);
+    const px2 = fontPx(fs2, m2);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+    ctx.clip();
+    txt(ctx, t.name, r.x + p, r.y + p, fs1, T.text, { bold: true, maxPx: m1 });
+    txt(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL}`, r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right', maxPx: m1 });
+    const my = r.y + p + px1 + 3 * s;
     meter(ctx, r.x + p, my, r.w - p * 2, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `train.${k}`);
-    if (r.h > fs1 + fs2 * 2 + p * 2 + 14 * s) {
-      txt(ctx, fit(ctx, t.per, r.w - p * 2, fs2), r.x + p, my + 9 * s, fs2, T.ok);
-      txt(ctx, fit(ctx, `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨 보너스 적용 중'}`, r.w - p * 2, fs2), r.x + p, my + 11 * s + fs2, fs2, T.textDim);
-    } else if (r.h > fs1 + fs2 + p * 2 + 8 * s) txt(ctx, fit(ctx, `${t.per} · ${t.how}`, r.w - p * 2, fs2), r.x + p, my + 9 * s, fs2, T.textDim);
+    const y1 = my + 8 * s;
+    if (y1 + px2 * 2 + 4 * s <= r.y + r.h - 2) {
+      txt(ctx, fit(ctx, t.per, r.w - p * 2, fs2, true, false, m2), r.x + p, y1, fs2, T.ok, { bold: true, maxPx: m2 });
+      txt(ctx, fit(ctx, `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨 보너스 적용 중'}`, r.w - p * 2, fs2, false, false, m2), r.x + p, y1 + px2 + 3 * s, fs2, T.textDim, { maxPx: m2 });
+    } else if (y1 + px2 <= r.y + r.h - 2) {
+      txt(ctx, fit(ctx, `${t.per} · ${t.how}`, r.w - p * 2, fs2, true, false, m2), r.x + p, y1, fs2, T.ok, { bold: true, maxPx: m2 });
+    }
+    ctx.restore();
   });
 }
 

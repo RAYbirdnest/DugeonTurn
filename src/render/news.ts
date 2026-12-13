@@ -1,7 +1,7 @@
 // 확성기 창: 공지(Firebase 콘솔에서 씀)와 패치노트(처음부터 지금까지)를 한 창에서 본다. 점검 화면도 여기.
 import type { Notice, ServerStatus } from '../online/socialTypes';
 import type { PatchNote } from '../patchNotes';
-import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { button, dot, drawBackdrop, font, panel, T, tabs, txt, wrap } from './theme';
 
 export type NewsTab = 'notice' | 'patch';
@@ -144,8 +144,9 @@ export function drawNews(ctx: CanvasRenderingContext2D, w: number, h: number, ui
   if (L.reload !== null) button(ctx, L.reload, '새 버전 · 새로고침', { kind: 'ok', size: 13 });
   button(ctx, L.close, '✕', { kind: 'ghost', size: 16 });
   const lines = linesFor(ctx, ui, info, L.body.w - 8);
+  const lineH = (l: Line): number => Math.round(fontPx(l.size) * 1.38);
   let total = 0;
-  for (const l of lines) total += l.gap + l.size * 1.35;
+  for (const l of lines) total += l.gap + lineH(l);
   ui.maxScroll = Math.max(0, total - L.body.h + 10);
   ui.scroll = Math.max(0, Math.min(ui.maxScroll, ui.scroll));
   ctx.save();
@@ -154,11 +155,12 @@ export function drawNews(ctx: CanvasRenderingContext2D, w: number, h: number, ui
   ctx.clip();
   let y = L.body.y - ui.scroll;
   for (const l of lines) {
+    const lh = lineH(l);
     y += l.gap;
-    if (y + l.size * 1.35 > L.body.y - 30 && y < L.body.y + L.body.h + 30) {
+    if (y + lh > L.body.y - 30 && y < L.body.y + L.body.h + 30) {
       txt(ctx, l.text, L.body.x + 4 + (l.indent ?? 0), y, l.size, l.color, { bold: l.bold, title: l.title });
     }
-    y += l.size * 1.35;
+    y += lh;
   }
   ctx.restore();
   if (ui.maxScroll > 0) {
@@ -237,22 +239,24 @@ export function drawMaintenance(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.restore();
   megaphoneIcon(ctx, cx, cy, r * 0.55, T.goldHi);
   let y = cy + r + (UI.compact ? 12 : 22);
-  txt(ctx, st.title !== '' ? st.title : '점검 중', cx, y, UI.compact ? 24 : 32, T.goldHi, { align: 'center', bold: true, title: true, shadow: true });
-  y += UI.compact ? 36 : 48;
+  const tMax = UI.compact ? 28 : 36;
+  txt(ctx, st.title !== '' ? st.title : '점검 중', cx, y, UI.compact ? 24 : 32, T.goldHi, { align: 'center', bold: true, title: true, shadow: true, maxPx: tMax });
+  y += fontPx(UI.compact ? 24 : 32, tMax) + 12;
   if (st.until !== '') {
-    txt(ctx, `예정: ${st.until}`, cx, y, 15, '#ffd08a', { align: 'center', bold: true });
-    y += 26;
+    txt(ctx, `예정: ${st.until}`, cx, y, 15, '#ffd08a', { align: 'center', bold: true, maxPx: 20 });
+    y += fontPx(15, 20) + 10;
   }
   const maxW = Math.min(w - 40, 620);
   const msg = st.message !== '' ? st.message : '더 나은 던전을 위해 점검하고 있다. 잠시 뒤 다시 들어와 주세요.';
+  const mLh = fontPx(14, 18) + 7;
   for (const para of msg.split('\n')) {
-    for (const line of wrap(ctx, para, maxW, 14)) {
-      if (y > L.news.y - 30) break;
-      txt(ctx, line, cx, y, 14, T.text, { align: 'center' });
-      y += 21;
+    for (const line of wrap(ctx, para, maxW, 14, false, 18)) {
+      if (y + mLh > L.news.y - 28) break;
+      txt(ctx, line, cx, y, 14, T.text, { align: 'center', maxPx: 18 });
+      y += mLh;
     }
   }
-  txt(ctx, '하던 판은 끝까지 할 수 있고, 판이 끝나면 이 화면이 뜬다', cx, L.news.y - 22, 11.5, T.textDim, { align: 'center' });
+  txt(ctx, '하던 판은 끝까지 할 수 있고, 판이 끝나면 이 화면이 뜬다', cx, L.news.y - fontPx(11.5, 14) - 8, 11.5, T.textDim, { align: 'center', maxPx: 14 });
   button(ctx, L.news, '공지·패치노트', { kind: 'normal', size: 14 });
   megaphoneIcon(ctx, L.news.x + 22, L.news.y + L.news.h / 2, 9, T.gold);
   if (info.newsBadge) dot(ctx, L.news.x + L.news.w - 10, L.news.y + 10, 4, '#ff5a3a');

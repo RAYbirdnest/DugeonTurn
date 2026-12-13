@@ -31,8 +31,8 @@ export const T = {
 /** 제목·탭·큰 버튼용 명조 글꼴 (안 불러와졌으면 바탕체·기본 명조로) */
 export const TITLE_FONT = '"Gowun Batang", "Nanum Myeongjo", "Batang", "AppleMyungjo", serif';
 
-export function font(size: number, bold = false, title = false): string {
-  return `${bold ? 'bold ' : ''}${fontPx(size)}px ${title ? TITLE_FONT : FONT}`;
+export function font(size: number, bold = false, title = false, maxPx?: number): string {
+  return `${bold ? 'bold ' : ''}${fontPx(size, maxPx)}px ${title ? TITLE_FONT : FONT}`;
 }
 
 export interface TextOpts {
@@ -43,10 +43,12 @@ export interface TextOpts {
   title?: boolean;
   /** 글자 밑 그림자 (밝은 바탕 위에서 읽히게) */
   shadow?: boolean;
+  /** 글자 크기 옵션이 커도 넘지 않을 최대 픽셀 (고정 칸 안 넘침 방지) */
+  maxPx?: number;
 }
 
 export function txt(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, o: TextOpts = {}): void {
-  ctx.font = font(size, o.bold === true, o.title === true);
+  ctx.font = font(size, o.bold === true, o.title === true, o.maxPx);
   ctx.textAlign = o.align ?? 'left';
   ctx.textBaseline = o.baseline ?? 'top';
   if (o.shadow === true) {
@@ -63,9 +65,9 @@ export interface Seg {
   c: string;
   bold?: boolean;
 }
-export function richText(ctx: CanvasRenderingContext2D, segs: readonly Seg[], x: number, y: number, size: number, o: { align?: 'left' | 'center' | 'right'; maxW?: number; baseline?: CanvasTextBaseline; shadow?: boolean } = {}): number {
+export function richText(ctx: CanvasRenderingContext2D, segs: readonly Seg[], x: number, y: number, size: number, o: { align?: 'left' | 'center' | 'right'; maxW?: number; baseline?: CanvasTextBaseline; shadow?: boolean; maxPx?: number } = {}): number {
   const widths = segs.map((g) => {
-    ctx.font = font(size, g.bold === true);
+    ctx.font = font(size, g.bold === true, false, o.maxPx);
     return ctx.measureText(g.t).width;
   });
   const total = widths.reduce((a, b) => a + b, 0);
@@ -77,9 +79,9 @@ export function richText(ctx: CanvasRenderingContext2D, segs: readonly Seg[], x:
     const g = segs[i];
     const left = maxW - used;
     if (left <= 4) break;
-    const str = widths[i] <= left ? g.t : fit(ctx, g.t, left, size, g.bold === true);
-    txt(ctx, str, cx, y, size, g.c, { bold: g.bold, baseline: o.baseline, shadow: o.shadow });
-    ctx.font = font(size, g.bold === true);
+    const str = widths[i] <= left ? g.t : fit(ctx, g.t, left, size, g.bold === true, false, o.maxPx);
+    txt(ctx, str, cx, y, size, g.c, { bold: g.bold, baseline: o.baseline, shadow: o.shadow, maxPx: o.maxPx });
+    ctx.font = font(size, g.bold === true, false, o.maxPx);
     const w = ctx.measureText(str).width;
     cx += w;
     used += w;
@@ -90,32 +92,39 @@ export function richText(ctx: CanvasRenderingContext2D, segs: readonly Seg[], x:
 
 /**
  * 아이템 정보처럼 줄 수가 들쭉날쭉한 글 묶음을 칸 안에 겹치지 않게 그린다.
- * 첫 줄은 한 줄 전체, 나머지(옵션)는 칸에 맞춰 1~3열로 나누고, 그래도 넘치면 글자를 줄인다 (최소 9px). 끝내 넘치는 줄은 '외 N개'로.
+ * 실제 픽셀 크기(fontPx) 기준으로 1~3열·축소(최소 9px)를 고르고, 영역 안으로 잘라 넘침을 막는다.
  */
 export function drawLineBlock(
   ctx: CanvasRenderingContext2D,
   lines: readonly string[],
   box: { x: number; y: number; w: number; h: number },
   size: number,
-  colors: { first: string; rest: string; star?: string; tail?: number; tailColor?: string },
+  colors: { first: string; rest: string; star?: string; tail?: number; tailColor?: string; boldFirst?: boolean; boldRest?: boolean },
 ): void {
   if (lines.length === 0 || box.h <= 0 || box.w <= 0) return;
   const [first, ...rest] = lines;
-  const minFs = Math.min(size, 9);
-  let pick = { cols: 3, fs: minFs };
+  const startPx = fontPx(size);
+  const minPx = Math.min(startPx, 9);
+  let pick = { cols: 3, px: minPx };
   search: for (const cols of [1, 2, 3]) {
-    for (let fs = size; fs >= minFs; fs -= 0.5) {
-      const lh = fs + 5;
+    for (let px = startPx; px >= minPx; px -= 1) {
+      const lh = px + 4;
       const rows = Math.ceil(rest.length / cols);
       if (lh + rows * lh <= box.h) {
-        pick = { cols, fs };
+        pick = { cols, px };
         break search;
       }
     }
   }
-  const { cols, fs } = pick;
-  const lh = fs + 5;
-  txt(ctx, fit(ctx, first, box.w, fs), box.x, box.y, fs, colors.first);
+  const { cols, px } = pick;
+  const lh = px + 4;
+  const boldFirst = colors.boldFirst === true;
+  const boldRest = colors.boldRest === true;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.w, box.h);
+  ctx.clip();
+  txt(ctx, fit(ctx, first, box.w, size, boldFirst, false, px), box.x, box.y, size, colors.first, { bold: boldFirst, maxPx: px });
   const gap = 10;
   const cw = (box.w - gap * (cols - 1)) / cols;
   const maxRows = Math.max(0, Math.floor((box.h - lh) / lh));
@@ -129,13 +138,15 @@ export function drawLineBlock(
     const str = last ? `외 ${rest.length - i}개…` : ln;
     const isTail = i >= rest.length - tail;
     const color = isTail ? (colors.tailColor ?? colors.rest) : ln.startsWith('★') ? (colors.star ?? colors.rest) : colors.rest;
-    txt(ctx, fit(ctx, str, cw, fs), box.x + col * (cw + gap), box.y + lh + row * lh, fs, color);
+    const bold = boldRest || ln.startsWith('★');
+    txt(ctx, fit(ctx, str, cw, size, bold, false, px), box.x + col * (cw + gap), box.y + lh + row * lh, size, color, { bold, maxPx: px });
   });
+  ctx.restore();
 }
 
 /** 폭에 맞게 자르고 …를 붙인다 */
-export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, title = false): string {
-  ctx.font = font(size, bold, title);
+export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, title = false, maxPx?: number): string {
+  ctx.font = font(size, bold, title, maxPx);
   if (ctx.measureText(str).width <= maxW) return str;
   let out = str;
   while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) out = out.slice(0, -1);
@@ -143,8 +154,8 @@ export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, si
 }
 
 /** 폭에 맞게 여러 줄로 (글자 단위) */
-export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false): string[] {
-  ctx.font = font(size, bold);
+export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, maxPx?: number): string[] {
+  ctx.font = font(size, bold, false, maxPx);
   const lines: string[] = [];
   let cur = '';
   for (const ch of str) {
@@ -352,7 +363,7 @@ const TOAST_STYLE: Record<ToastKind, { bar: string; icon: string; color: string 
 export function drawToasts(ctx: CanvasRenderingContext2D, w: number, top: number): void {
   toasts = toasts.filter((x) => now - x.t < TOAST_MS);
   const size = 14;
-  const h = UI.compact ? 38 : 36;
+  const h = Math.max(UI.compact ? 38 : 36, fontPx(size) + 18);
   toasts.forEach((x, i) => {
     const age = now - x.t;
     const a = Math.max(0, Math.min(1, age / 140, (TOAST_MS - age) / 360));
@@ -540,11 +551,13 @@ export function panel(ctx: CanvasRenderingContext2D, r: Rect, o: PanelOpts = {})
   let cy = r.y;
   if (o.title !== undefined) {
     const fs = (UI.compact ? 14 : 15) * s;
+    const titleMaxPx = Math.max(10, Math.floor(r.h * 0.35));
+    const noteMaxPx = Math.min(titleMaxPx, 15);
     const tx = r.x + 12 * s;
     const ty = r.y + 9 * s;
-    txt(ctx, fit(ctx, o.title, r.w - 24 * s - (o.note !== undefined ? 90 * s : 0), fs, true, true), tx, ty, fs, T.goldHi, { bold: true, title: true });
-    if (o.note !== undefined) txt(ctx, fit(ctx, o.note, 120 * s, 11 * s), r.x + r.w - 12 * s, ty + 2 * s, 11 * s, T.textDim, { align: 'right' });
-    const ly = ty + fontPx(fs) + 7 * s;
+    txt(ctx, fit(ctx, o.title, r.w - 24 * s - (o.note !== undefined ? 90 * s : 0), fs, true, true, titleMaxPx), tx, ty, fs, T.goldHi, { bold: true, title: true, maxPx: titleMaxPx });
+    if (o.note !== undefined) txt(ctx, fit(ctx, o.note, 120 * s, 11 * s, false, false, noteMaxPx), r.x + r.w - 12 * s, ty + 2 * s, 11 * s, T.textDim, { align: 'right', maxPx: noteMaxPx });
+    const ly = ty + fontPx(fs, titleMaxPx) + 7 * s;
     divider(ctx, r.x + 10 * s, ly, r.w - 20 * s, o.accent ?? T.bronze);
     cy = ly + 6 * s;
   }
@@ -664,19 +677,27 @@ export function button(ctx: CanvasRenderingContext2D, r: Rect, label: string, o:
   }
   ripplesIn(ctx, R, rad);
   const s = o.s ?? 1;
-  let size = (o.size ?? (UI.compact ? 14 : 13)) * s;
-  ctx.font = font(size, true, o.title === true);
-  while (size > 9 && ctx.measureText(label).width > R.w - 10) {
-    size -= 1;
-    ctx.font = font(size, true, o.title === true);
+  const reqSize = (o.size ?? (UI.compact ? 14 : 13)) * s;
+  const labelMaxPx = o.sub !== undefined ? Math.max(9, Math.floor(R.h * 0.44)) : Math.max(9, Math.floor(R.h - 8));
+  let px = fontPx(reqSize, labelMaxPx);
+  ctx.font = font(reqSize, true, o.title === true, px);
+  while (px > 9 && ctx.measureText(label).width > R.w - 10) {
+    px -= 1;
+    ctx.font = font(reqSize, true, o.title === true, px);
   }
+  const shownLabel = fit(ctx, label, Math.max(8, R.w - 8), reqSize, true, o.title === true, px);
   const color = disabled ? T.textDim : hover && kind === 'normal' ? '#fff3d6' : pal.text;
+  ctx.save();
+  roundRect(ctx, R.x + 1, R.y + 1, Math.max(0, R.w - 2), Math.max(0, R.h - 2), rad);
+  ctx.clip();
   if (o.sub !== undefined) {
-    txt(ctx, label, R.x + R.w / 2, R.y + R.h * 0.4, size, color, { align: 'center', bold: true, baseline: 'middle', title: o.title });
-    txt(ctx, fit(ctx, o.sub, R.w - 8, 10 * s), R.x + R.w / 2, R.y + R.h * 0.76, 10 * s, T.textDim, { align: 'center', baseline: 'middle' });
+    const subMaxPx = Math.max(8, Math.floor(R.h * 0.28));
+    txt(ctx, shownLabel, R.x + R.w / 2, R.y + R.h * 0.36, reqSize, color, { align: 'center', bold: true, baseline: 'middle', title: o.title, maxPx: px });
+    txt(ctx, fit(ctx, o.sub, Math.max(8, R.w - 8), 10 * s, false, false, subMaxPx), R.x + R.w / 2, R.y + R.h * 0.76, 10 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMaxPx });
   } else {
-    txt(ctx, label, R.x + R.w / 2, R.y + R.h / 2 + 1, size, color, { align: 'center', bold: true, baseline: 'middle', title: o.title });
+    txt(ctx, shownLabel, R.x + R.w / 2, R.y + R.h / 2 + 1, reqSize, color, { align: 'center', bold: true, baseline: 'middle', title: o.title, maxPx: px });
   }
+  ctx.restore();
   ctx.restore();
   if (o.badge !== undefined && o.badge > 0) badge(ctx, R.x + R.w - 4, R.y + 4, o.badge);
 }
@@ -754,8 +775,9 @@ export function tabs(ctx: CanvasRenderingContext2D, rects: readonly Rect[], labe
     roundRect(ctx, r.x + 0.5, r.y + 0.5 + (pressed ? 1 : 0), r.w - 1, r.h - 1, 4);
     ctx.stroke();
     ripplesIn(ctx, r, 4);
-    const label = fit(ctx, labels[i] ?? '', r.w - 10, size, true, true);
-    txt(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1 + (pressed ? 1 : 0), size, on ? T.goldHi : hover ? T.text : T.textSub, { align: 'center', bold: true, baseline: 'middle', title: true, shadow: on });
+    const maxPx = Math.max(9, Math.floor(r.h - 10));
+    const label = fit(ctx, labels[i] ?? '', r.w - 10, size, true, true, maxPx);
+    txt(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1 + (pressed ? 1 : 0), size, on ? T.goldHi : hover ? T.text : T.textSub, { align: 'center', bold: true, baseline: 'middle', title: true, shadow: on, maxPx });
     ctx.restore();
     const b = o.badges?.[i] ?? 0;
     if (b > 0) badge(ctx, r.x + r.w - 6, r.y + 5, b);
@@ -780,7 +802,7 @@ export function tabs(ctx: CanvasRenderingContext2D, rects: readonly Rect[], labe
 }
 
 /** 알약 모양 칩 (필터 등) */
-export function chip(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: boolean, o: { s?: number; count?: number; color?: string; textColor?: string } = {}): void {
+export function chip(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: boolean, o: { s?: number; count?: number; color?: string; textColor?: string; bold?: boolean } = {}): void {
   const over = hot(r);
   const hover = over && ptr.mouse && !ptr.down;
   const pressed = over && ptr.down;
@@ -796,8 +818,10 @@ export function chip(ctx: CanvasRenderingContext2D, r: Rect, label: string, on: 
   ctx.stroke();
   ripplesIn(ctx, r, rad);
   const size = (UI.compact ? 13 : 12) * s;
+  const maxPx = Math.max(9, Math.floor(r.h - 6));
+  const bold = o.bold === true || on || o.textColor !== undefined;
   const str = o.count !== undefined ? `${label} ${o.count}` : label;
-  txt(ctx, fit(ctx, str, r.w - 8, size, on), r.x + r.w / 2, r.y + r.h / 2 + 1 + (pressed ? 1 : 0), size, on ? T.goldHi : (o.textColor ?? T.textSub), { align: 'center', bold: on || o.textColor !== undefined, baseline: 'middle' });
+  txt(ctx, fit(ctx, str, Math.max(8, r.w - 8), size, bold, false, maxPx), r.x + r.w / 2, r.y + r.h / 2 + 1 + (pressed ? 1 : 0), size, on ? T.goldHi : (o.textColor ?? T.textSub), { align: 'center', bold, baseline: 'middle', maxPx });
   ctx.restore();
 }
 

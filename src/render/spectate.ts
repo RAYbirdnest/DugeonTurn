@@ -1,7 +1,7 @@
 // 파티 판 관전: 내 판이 끝났어도 파티원이 남아 있으면 그 파티원 화면을 본다.
 // 판이 끝난 화면 아래 [관전하기 | 나가기], 관전 중에는 위쪽 띠 [◀ 이름 ▶ | 나가기].
 import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, meter, panel, T, txt } from './theme';
+import { button, fit, meter, panel, T, txt } from './theme';
 
 export interface EndBar {
   watch: Rect;
@@ -71,10 +71,11 @@ export function drawWatchBar(ctx: CanvasRenderingContext2D, w: number, h: number
   if (L.prev !== null) button(ctx, L.prev, '◀', { kind: 'ghost' });
   if (L.next !== null) button(ctx, L.next, '▶', { kind: 'ghost' });
   const cx = L.bar.x + L.bar.w / 2;
-  txt(ctx, `관전 중 · ${info.name}`, cx, L.bar.y + 7, 14, '#b9e0ff', { align: 'center', bold: true, title: true, shadow: true });
+  const maxNameW = Math.max(60, L.bar.w - (info.many ? L.bar.h * 2 : 20));
+  txt(ctx, fit(ctx, `관전 중 · ${info.name}`, maxNameW, 14, true, true, 16), cx, L.bar.y + 6, 14, '#b9e0ff', { align: 'center', bold: true, title: true, shadow: true, maxPx: 16 });
   const mw = L.bar.w * 0.5;
-  meter(ctx, cx - mw / 2, L.bar.y + L.bar.h - 16, mw, 7, info.hp / Math.max(1, info.maxHp), info.hp / Math.max(1, info.maxHp) > 0.3 ? '#5fbf5a' : '#e04a3a', 'watch.hp');
-  if (info.status !== '') txt(ctx, info.status, cx + mw / 2 + 8, L.bar.y + L.bar.h - 19, 11, '#ffb08a', { bold: true });
+  meter(ctx, cx - mw / 2, L.bar.y + L.bar.h - 15, mw, 7, info.hp / Math.max(1, info.maxHp), info.hp / Math.max(1, info.maxHp) > 0.3 ? '#5fbf5a' : '#e04a3a', 'watch.hp');
+  if (info.status !== '') txt(ctx, fit(ctx, info.status, L.bar.w * 0.22, 11, true, false, 13), cx + mw / 2 + 8, L.bar.y + L.bar.h - 18, 11, '#ffb08a', { bold: true, maxPx: 13 });
   button(ctx, L.leave, info.host ? '나가기' : '로비로', { kind: info.host ? 'danger' : 'normal', size: 14 });
   txt(ctx, UI.touch ? '' : 'Tab: 파티원 바꾸기 · Esc: 나가기', cx, L.bar.y + L.bar.h + 6, 11, T.textDim, { align: 'center', shadow: true });
 }

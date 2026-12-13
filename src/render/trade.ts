@@ -7,7 +7,7 @@ import { CATEGORIES, CATEGORY_LABEL, inCategory, type ItemCategory } from '../si
 import { itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Item } from '../sim/types';
 import { drawButton } from './inventory';
-import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { chip, coin, divider, drawLineBlock, fit, panel, rowPlate, T as TH, tabs, txt } from './theme';
 
@@ -46,8 +46,8 @@ export interface TradeInfo {
 
 // ---- 기본 그리기 -------------------------------------------------------------
 
-function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, baseline: CanvasTextBaseline = 'top'): void {
-  txt(ctx, str, x, y, size, color, { align, bold, baseline });
+function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, baseline: CanvasTextBaseline = 'top', maxPx?: number): void {
+  txt(ctx, str, x, y, size, color, { align, bold, baseline, maxPx });
 }
 
 // ---- 배치 ------------------------------------------------------------------
@@ -219,7 +219,11 @@ export function drawSignInCard(ctx: CanvasRenderingContext2D, w: number, y: numb
   const lines = offline
     ? ['인터넷 연결을 확인하고 새로고침해 주세요']
     : ['경매장·1:1 거래·친구·채팅·결투장·파티는 로그인해야 쓸 수 있어요', '로그인하면 창고·골드·상인 정보가 계정에 저장되어', '다른 기기에서도 이어서 할 수 있어요', '(처음 로그인하면 이 기기의 기록이 계정으로 올라갑니다)'];
-  lines.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 24, 13 * s), r.x + r.w / 2, cy + 10 + i * 24 * s, 13 * s, i === 0 ? TH.text : TH.textDim, 'center'));
+  const lh = fontPx(13 * s, 16) + 8 * s;
+  lines.forEach((ln, i) => {
+    const ly = cy + 8 + i * lh;
+    if (ly + lh <= r.y + r.h - 4) text(ctx, fit(ctx, ln, r.w - 24, 13 * s, i === 0, false, 16), r.x + r.w / 2, ly, 13 * s, i === 0 ? TH.text : TH.textDim, 'center', i === 0, 'top', 16);
+  });
 }
 
 /** 서버와 주고받는 중: 화면을 살짝 덮고 가운데 도는 고리 */
@@ -249,8 +253,9 @@ function drawList(ctx: CanvasRenderingContext2D, T: TL, rows: readonly Row[], ui
     const sel = ui.sel === row.key;
     rowPlate(ctx, r, { selected: sel, accent: row.color });
     const rightW = Math.min(r.w * 0.45, 190 * s);
-    text(ctx, fit(ctx, row.title, r.w - rightW - 24, 12 * s, true), r.x + 12, r.y + r.h / 2 + 1, 12 * s, row.color, 'left', true, 'middle');
-    text(ctx, fit(ctx, row.right, rightW, 11 * s), r.x + r.w - 10, r.y + r.h / 2 + 1, 11 * s, TH.goldHi, 'right', false, 'middle');
+    const rowMax = Math.max(10, Math.floor(r.h - 10));
+    text(ctx, fit(ctx, row.title, r.w - rightW - 24, 12 * s, true, false, rowMax), r.x + 12, r.y + r.h / 2 + 1, 12 * s, row.color, 'left', true, 'middle', rowMax);
+    text(ctx, fit(ctx, row.right, rightW, 11 * s, true, false, rowMax), r.x + r.w - 10, r.y + r.h / 2 + 1, 11 * s, TH.goldHi, 'right', true, 'middle', rowMax);
   });
   if (rows.length === 0) text(ctx, empty, T.list.x + T.list.w / 2, T.list.y + 30, 13 * s, TH.textFaint, 'center');
   if (pages > 1) {
@@ -268,11 +273,14 @@ function drawItemDetail(ctx: CanvasRenderingContext2D, T: TL, item: Item | null,
     extra.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 24, 12 * s), r.x + 12, r.y + 12 + i * 18 * s, 12 * s, TH.textDim));
     return;
   }
-  txt(ctx, fit(ctx, itemTitle(item), r.w - 24, 15 * s, true, true), r.x + 12, r.y + 11, 15 * s, RARITY_COLOR[item.rarity], { bold: true, title: true });
-  divider(ctx, r.x + 12, r.y + 33 * s, r.w * 0.5, RARITY_COLOR[item.rarity]);
+  const dMax = 18;
+  txt(ctx, fit(ctx, itemTitle(item), r.w - 24, 15 * s, true, true, dMax), r.x + 12, r.y + 10, 15 * s, RARITY_COLOR[item.rarity], { bold: true, title: true, maxPx: dMax });
+  const divY = r.y + 10 + fontPx(15 * s, dMax) + 5 * s;
+  divider(ctx, r.x + 12, divY, r.w * 0.5, RARITY_COLOR[item.rarity]);
   const lines = [...itemLines(item), ...extra];
   const maxY = T.buttons[0].y - 6;
-  drawLineBlock(ctx, lines, { x: r.x + 12, y: r.y + 40 * s, w: r.w - 24, h: maxY - (r.y + 40 * s) }, 11.5 * s, { first: TH.textDim, rest: '#e3d6b6', star: TH.goldHi, tail: extra.length, tailColor: TH.goldHi });
+  const topY = divY + 6 * s;
+  drawLineBlock(ctx, lines, { x: r.x + 12, y: topY, w: r.w - 24, h: maxY - topY }, 11.5 * s, { first: TH.textSub, rest: '#f0e4c8', star: TH.goldHi, tail: extra.length, tailColor: TH.goldHi, boldFirst: true, boldRest: true });
 }
 
 function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: TradeInfo, now: number): void {

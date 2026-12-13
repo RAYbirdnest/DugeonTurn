@@ -1673,6 +1673,7 @@ canvas.addEventListener('pointerdown', (e) => {
     const qs = quickSwapRect(cssW, cssH, state);
     if (qs !== null && inRect(qs, x, y)) return onSwap();
     for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
+    if (L.tap !== null && inRect(L.tap, x, y)) return onTap();
     if (inRect(L.swap, x, y)) return onSwap();
     if (inRect(L.potion, x, y)) return useItem('potion');
     if (inRect(L.axe, x, y)) return useThrowable();
