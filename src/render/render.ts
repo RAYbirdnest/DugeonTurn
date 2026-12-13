@@ -504,6 +504,107 @@ function valueOf(items: readonly Item[]): number {
   return items.reduce((a, it) => a + itemValue(it), 0);
 }
 
+interface CarpetBounds {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  boss: boolean;
+}
+
+/** 저주받은 성: 보스방과 큰 방 중앙에만 이음새 없이 이어지는 금테 붉은 융단 영역을 계산한다 */
+function castleCarpetMap(state: GameState): Map<number, CarpetBounds> {
+  const map = new Map<number, CarpetBounds>();
+  let bossRoomId = -1;
+  for (const m of state.monsters) {
+    if (m.roomSpawn && defOf(state, m).boss === true) {
+      bossRoomId = m.roomId;
+      break;
+    }
+  }
+  for (const r of state.rooms) {
+    const isBoss = r.id === bossRoomId;
+    const large = r.w >= 7 && r.h >= 6;
+    if (!isBoss && !large) continue;
+    if (r.w < 5 || r.h < 5) continue;
+    map.set(r.id, { x0: r.x + 1, y0: r.y + 1, x1: r.x + r.w - 2, y1: r.y + r.h - 2, boss: isBoss });
+  }
+  return map;
+}
+
+/** 저주받은 성 연속 붉은 융단 한 칸: 바깥 경계 칸에만 금실 이중 테두리와 모서리 장식을 연결한다 */
+function drawCastleCarpetTile(ctx: CanvasRenderingContext2D, tx: number, ty: number, ts: number, x: number, y: number, b: CarpetBounds, vis: boolean): void {
+  const top = y === b.y0;
+  const bot = y === b.y1;
+  const left = x === b.x0;
+  const right = x === b.x1;
+  ctx.save();
+  // 깊은 진홍 벨벳 바탕
+  ctx.fillStyle = vis ? (b.boss ? 'rgba(132,20,34,0.82)' : 'rgba(112,22,34,0.74)') : 'rgba(48,10,16,0.7)';
+  ctx.fillRect(tx, ty, ts, ts);
+  // 은은한 직조 음영 및 중앙 고딕 마름모 문양
+  ctx.fillStyle = vis ? 'rgba(255,210,160,0.045)' : 'rgba(255,210,160,0.015)';
+  ctx.fillRect(tx, ty + Math.floor(ts * 0.5), ts, 1);
+  if (!top && !bot && !left && !right) {
+    const cx = tx + ts * 0.5;
+    const cy = ty + ts * 0.5;
+    const d = ts * 0.24;
+    ctx.strokeStyle = vis ? 'rgba(218,176,88,0.22)' : 'rgba(110,88,44,0.14)';
+    ctx.lineWidth = Math.max(1, ts * 0.035);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - d);
+    ctx.lineTo(cx + d, cy);
+    ctx.lineTo(cx, cy + d);
+    ctx.lineTo(cx - d, cy);
+    ctx.closePath();
+    ctx.stroke();
+  }
+  // 외곽 암적색 테두리 띠 + 금실 이중 테두리
+  const edgeW = Math.max(2, Math.round(ts * 0.1));
+  const goldOff = Math.max(3, Math.round(ts * 0.16));
+  const goldW = Math.max(1.2, ts * 0.045);
+  ctx.fillStyle = vis ? 'rgba(54,8,14,0.68)' : 'rgba(24,4,8,0.62)';
+  if (top) ctx.fillRect(tx, ty, ts, edgeW);
+  if (bot) ctx.fillRect(tx, ty + ts - edgeW, ts, edgeW);
+  if (left) ctx.fillRect(tx, ty, edgeW, ts);
+  if (right) ctx.fillRect(tx + ts - edgeW, ty, edgeW, ts);
+
+  ctx.strokeStyle = vis ? (b.boss ? '#e5be64' : '#caa04e') : '#665228';
+  ctx.lineWidth = goldW;
+  const xL = left ? tx + goldOff : tx;
+  const xR = right ? tx + ts - goldOff : tx + ts;
+  const yT = top ? ty + goldOff : ty;
+  const yB = bot ? ty + ts - goldOff : ty + ts;
+  ctx.beginPath();
+  if (top) {
+    ctx.moveTo(xL, ty + goldOff);
+    ctx.lineTo(xR, ty + goldOff);
+  }
+  if (bot) {
+    ctx.moveTo(xL, ty + ts - goldOff);
+    ctx.lineTo(xR, ty + ts - goldOff);
+  }
+  if (left) {
+    ctx.moveTo(tx + goldOff, yT);
+    ctx.lineTo(tx + goldOff, yB);
+  }
+  if (right) {
+    ctx.moveTo(tx + ts - goldOff, yT);
+    ctx.lineTo(tx + ts - goldOff, yB);
+  }
+  ctx.stroke();
+  // 네 모서리 금빛 장식점
+  if ((top || bot) && (left || right)) {
+    const cx = left ? tx + goldOff : tx + ts - goldOff;
+    const cy = top ? ty + goldOff : ty + ts - goldOff;
+    ctx.fillStyle = vis ? '#f4d686' : '#786232';
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(1.8, ts * 0.065), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 /** 잠긴 문: 나무 문짝과 자물쇠 */
 function drawDoor(ctx: CanvasRenderingContext2D, x: number, y: number, vis: boolean, ts: number): void {
   ctx.fillStyle = vis ? '#3e3428' : '#1d1813';
@@ -537,6 +638,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const zf = Math.min(1.35, Math.max(1, UI.mapZoom));
   const hero = state.hero;
   const isCastle = state.dungeonTheme === 'castle';
+  const carpets = isCastle ? castleCarpetMap(state) : null;
   // 플레이어가 항상 화면 중앙에 오도록 카메라를 맞춘다
   const camX = hero.x * ts + ts / 2 - w / 2;
   const camY = hero.y * ts + ts / 2 - h / 2;
@@ -561,18 +663,20 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         }
         continue;
       }
+      const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
       if (tile === TILE_WALL) {
+        const southOpen = y + 1 < state.height && state.tiles[(y + 1) * state.width + x] !== TILE_WALL;
         if (isCastle) {
-          const wallImg = vis ? getCastleImage('castle_wall') : getCastleImageDim('castle_wall');
+          const cWallKey: CastleAssetKey = southOpen ? (x % 2 === 0 && hash % 5 === 0 ? 'castle_wall_1' : 'castle_wall') : 'castle_wall_top';
+          const wallImg = vis ? getCastleImage(cWallKey) : getCastleImageDim(cWallKey);
           if (wallImg !== null) {
             ctx.drawImage(wallImg, tx, ty, ts, ts);
           } else {
-            ctx.fillStyle = vis ? '#383d46' : '#191c22';
+            ctx.fillStyle = southOpen ? (vis ? '#383d46' : '#191c22') : vis ? '#1e2128' : '#101216';
             ctx.fillRect(tx, ty, ts, ts);
           }
           continue;
         }
-        const southOpen = y + 1 < state.height && state.tiles[(y + 1) * state.width + x] !== TILE_WALL;
         const wKey: DungeonAssetKey = southOpen ? 'wall' : 'wall_top';
         const wallImg = vis ? getDungeonImage(wKey) : getDungeonImageDim(wKey);
         if (wallImg !== null) {
@@ -583,16 +687,22 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         }
         continue;
       }
-      const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
       const mod = hash % 20;
       if (isCastle) {
-        const cKey: CastleAssetKey = mod < 14 ? 'castle_floor_0' : 'castle_floor_1';
+        const cKey: CastleAssetKey = mod < 12 ? 'castle_floor_0' : mod < 17 ? 'castle_floor_1' : 'castle_floor_2';
         const cImg = vis ? getCastleImage(cKey) : getCastleImageDim(cKey);
         if (cImg !== null) {
           ctx.drawImage(cImg, tx, ty, ts, ts);
         } else {
           ctx.fillStyle = vis ? '#282c34' : '#14171c';
           ctx.fillRect(tx, ty, ts, ts);
+        }
+        if (carpets !== null) {
+          const rid = state.roomOf[i];
+          const cb = rid >= 0 ? carpets.get(rid) : undefined;
+          if (cb !== undefined && x >= cb.x0 && x <= cb.x1 && y >= cb.y0 && y <= cb.y1) {
+            drawCastleCarpetTile(ctx, tx, ty, ts, x, y, cb, vis);
+          }
         }
       } else {
         const fKey: DungeonAssetKey = mod < 12 ? 'floor_0' : mod < 17 ? 'floor_1' : 'floor_2';

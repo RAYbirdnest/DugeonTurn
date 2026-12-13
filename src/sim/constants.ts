@@ -62,6 +62,10 @@ export const SUPPORT_CAST_TICKS = 10;
 export const FOLLOWER_FILL_PCT = 50;
 /** 선두 몬스터 공격·패턴 빈도 배율(%) [확정, 2026-12-13 QA 5차: 1.3배] */
 export const LEADER_PATTERN_FREQ_PCT = 130;
+/** QA 8차(전투 가독성 A안): 스킬체크 종료 후 게이지 충전을 잠시 멈추는 짧은 여운(0.4초) */
+export const CHECK_AFTER_PAUSE_TICKS = 4;
+/** QA 8차(전투 가독성 A안): 내 행동 게이지 100% 도달 시 스킬 선택 중 적 게이지 충전 비율(%) */
+export const HERO_READY_ENEMY_SLOW_PCT = 45;
 
 /**
  * 판정 등급별 받는 피해 감소(%) [확정, 2026-12-13 QA]: Perfect 피해 0 · Great 70 · Good 40 · Bad 20 · Miss 0.

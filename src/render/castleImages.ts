@@ -2,9 +2,24 @@
 // 저주받은 성('castle') 테마 타일 이미지 로더·캐시 (`public/assets/castle/*.webp`).
 // 시야 밖 어두운 타일용 오프스크린 캔버스도 한 번만 만들어 재사용한다.
 
-export type CastleAssetKey = 'castle_floor_0' | 'castle_floor_1' | 'castle_wall' | 'castle_door';
+export type CastleAssetKey =
+  | 'castle_floor_0'
+  | 'castle_floor_1'
+  | 'castle_floor_2'
+  | 'castle_wall'
+  | 'castle_wall_1'
+  | 'castle_wall_top'
+  | 'castle_door';
 
-const KEYS: readonly CastleAssetKey[] = ['castle_floor_0', 'castle_floor_1', 'castle_wall', 'castle_door'];
+const KEYS: readonly CastleAssetKey[] = [
+  'castle_floor_0',
+  'castle_floor_1',
+  'castle_floor_2',
+  'castle_wall',
+  'castle_wall_1',
+  'castle_wall_top',
+  'castle_door',
+];
 
 interface Entry {
   status: 'loading' | 'ready' | 'error';

@@ -189,6 +189,11 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.33단계 (v0.33 · Gemini NEON 012)**
+
+- 전투 가독성 개선(`src/sim/constants.ts`·`src/sim/types.ts`·`src/sim/combat.ts`·`src/render/combat.ts`·`src/main.ts`): 스킬체크 중·직후 0.4초 게이지 정지 및 내 차례 선택 중 적 행동 게이지 45% 전술 감속, 선두 게이지 50%+ 다음 행동 예고 배지와 적 평타 0.25초 전방 돌진, 왼쪽 여백 미니 전투 행동 피드(3~4줄), 중앙 판정 레인 위 1.2초 직전 결과 배너, 70ms 히트스톱 및 디버프별 색상 베기 추가
+- 저주받은 성 타일 6종 리뉴얼(`public/assets/castle/*.webp`·`src/render/castleImages.ts`·`src/render/render.ts`): 고딕 석조 바닥 3종·성벽 2종(기본/아치)·어두운 성벽 윗면 교체 및 랜덤 카펫 제거 → 보스방·큰 방 중앙 연속 금테 붉은 융단 적용
+
 **4.32단계 (v0.32, 직접 QA 7차 · Gemini NEON 011)**
 
 - 던전 상호작용 통일(`src/sim/sim.ts`·`src/render/layout.ts`·`src/render/render.ts`·`src/main.ts`): 상자·시체·이벤트·미믹이 밟는 즉시 열리거나 기습하지 않고 발밑에서 상호작용 버튼(`E`/`F`/`Space`·모바일 버튼)으로 직접 열도록 변경

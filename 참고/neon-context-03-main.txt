@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 67874d4 (v0.32). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4183줄
+# neon-context-03-main.txt · 코드 기준 커밋 1a7236d (v0.33). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4309줄
 
 
-===== FILE: src/main.ts (4183줄) =====
+===== FILE: src/main.ts (4309줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -27,7 +27,7 @@ import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fa
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, rogueGroggySpots, warriorChargeCircle, type FxView, type Popup } from './render/combat';
+import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
   closePopup,
@@ -80,7 +80,7 @@ import { preloadLobbyBg } from './render/lobbyBg';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
+import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, stackCount } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
@@ -201,6 +201,15 @@ const pending: Exclude<Cmd, null>[] = [];
 let popups: Popup[] = [];
 /** 전투 연출 (피해 숫자·번쩍임·기술 이름) */
 let combatFx: FxView[] = [];
+/** 미니 전투 행동 피드 (C안 · 왼쪽 3~4줄) */
+let combatFeed: CombatFeedEntry[] = [];
+let nextFeedId = 1;
+/** 중앙 레인 위 "방금 결과" 1.2초 배너 (D안) */
+let combatBanner: CombatBanner | null = null;
+/** 타격 정지(히트스톱 70ms · D안 · 리듬 판정 시계에는 영향 없음) */
+let hitstopUntil = 0;
+let hitstopFrozenMs = 0;
+let lastHeroHitAt = 0;
 /** 방금 누른 행동 버튼 */
 let pressedAction: { index: number; at: number } | null = null;
 /** 얼굴 표정용: 마지막으로 체력이 줄었을/늘었을 때 */
@@ -279,6 +288,11 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   pending.length = 0;
   popups = [];
   combatFx = [];
+  combatFeed = [];
+  combatBanner = null;
+  hitstopUntil = 0;
+  hitstopFrozenMs = 0;
+  lastHeroHitAt = 0;
   pressedAction = null;
   judge = null;
   held.length = 0;
@@ -2142,6 +2156,22 @@ function addPopup(text: string, sub: string, color: string, ms: number): void {
   popups.push({ text, sub, color, born: now, until: now + ms });
 }
 
+function pushFeed(icon: string, actor: string, text: string, color: string): void {
+  combatFeed.unshift({ id: nextFeedId++, icon, actor, text, color, born: performance.now() });
+  if (combatFeed.length > 4) combatFeed.length = 4;
+}
+
+function setBanner(text: string, color: string, ms = 1200): void {
+  const now = performance.now();
+  combatBanner = { text, color, born: now, until: now + ms };
+}
+
+function triggerHitstop(ms = 70): void {
+  const now = performance.now();
+  hitstopFrozenMs = now;
+  hitstopUntil = now + ms;
+}
+
 function handleEvent(ev: GameEvent): void {
   if (ev.fx !== undefined) {
     combatFx.push({ ...ev.fx, born: performance.now() });
@@ -2169,9 +2199,49 @@ function handleEvent(ev: GameEvent): void {
     }
   }
   switch (ev.type) {
+    case 'heroHit': {
+      const fx = ev.fx;
+      if (fx !== undefined && fx.target === 'enemy') {
+        lastHeroHitAt = performance.now();
+        const crit = fx.kind === 'crit';
+        const blocked = fx.kind === 'blocked';
+        const cleanLabel = fx.label.replace(/ \(치명타\)| \(급소 · 치명타\)| \(막힘\)/g, '');
+        const tag = crit ? '!' : blocked ? ' (막힘)' : '';
+        const dbTag = fx.debuff !== undefined ? ` · ${DEBUFF_LABEL[fx.debuff]}` : '';
+        const col = crit ? '#ffd24a' : fx.debuff !== undefined ? DEBUFF_COLOR[fx.debuff] : blocked ? '#b0a283' : '#f2e6c8';
+        pushFeed(crit ? '⚡' : '⚔', '나', `${cleanLabel} → ${fx.amount}${tag}${dbTag}`, col);
+        setBanner(`${cleanLabel} ${fx.amount}${tag}${dbTag}`, col, 1200);
+        // 스킬·치명타·반격·디버프 타격 시 70ms 짧은 히트스톱 (D안)
+        if (crit || fx.debuff !== undefined || cleanLabel.includes('반격') || !cleanLabel.includes('공격')) {
+          triggerHitstop(70);
+        }
+      }
+      break;
+    }
+    case 'monsterHit': {
+      const fx = ev.fx;
+      if (fx !== undefined && fx.target === 'hero') {
+        if (fx.kind === 'evade') {
+          pushFeed('💨', '적', '평타 → 회피!', '#7fd8ff');
+          setBanner('적 평타 회피!', '#7fd8ff', 1000);
+        } else {
+          pushFeed('🩸', '적', `평타 → -${fx.amount}`, '#ff7a6a');
+          setBanner(`적 평타 -${fx.amount}`, '#ff7a6a', 1100);
+        }
+      }
+      break;
+    }
     case 'checkResolved':
       if (ev.grade !== undefined) {
-        addPopup(GRADE_LABEL[ev.grade].toUpperCase(), ev.text.includes('반격') ? '반격!' : '', GRADE_COLOR[ev.grade], 900);
+        const gLab = GRADE_LABEL[ev.grade].toUpperCase();
+        const counter = ev.text.includes('반격');
+        const dmg = ev.fx?.amount ?? 0;
+        const name = ev.fx?.label ?? '적 공격';
+        const col = GRADE_COLOR[ev.grade];
+        addPopup(gLab, counter ? '반격!' : '', col, 900);
+        pushFeed(counter ? '⚡' : '🛡', '적', `${name} → ${gLab}${counter ? ' · 반격!' : dmg > 0 ? ` (-${dmg})` : ' · 무효'}`, col);
+        setBanner(counter ? `${gLab}! 반격!` : `${gLab} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}`, col, 1200);
+        if (counter) triggerHitstop(70);
       }
       break;
     case 'groggy': {
@@ -2186,15 +2256,51 @@ function handleEvent(ev: GameEvent): void {
               : '연속 드래그 · 연타로 난도질!';
       const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : '#ffd24a';
       addPopup('그로기!', sub, col, 1300);
+      pushFeed('★', '적', '그로기! 피니시 기회', col);
+      setBanner('그로기! 피니시 기회!', col, 1300);
+      triggerHitstop(70);
       break;
     }
+    case 'item':
+      if (state.phase === 'combat' && ev.fx?.kind === 'heal') {
+        pushFeed('💚', '나', `${ev.fx.label} → +${ev.fx.amount}`, '#6fe08a');
+        setBanner(`${ev.fx.label} +${ev.fx.amount}`, '#6fe08a', 1100);
+      }
+      break;
+    case 'swap':
+      if (state.phase === 'combat') {
+        pushFeed('⇄', '나', `${ev.text.replace('무기 교체: ', '')} 교체`, '#8fd0ff');
+      }
+      break;
+    case 'info':
+      if (state.phase === 'combat' && performance.now() - lastHeroHitAt < 180) {
+        for (const k of ['bleed', 'poison', 'slow', 'weaken'] as const) {
+          const lb = DEBUFF_LABEL[k];
+          if (ev.text.includes(`: ${lb}`)) {
+            const add = ` · ${lb}!`;
+            if (combatBanner !== null && !combatBanner.text.includes(lb)) {
+              combatBanner = { ...combatBanner, text: `${combatBanner.text}${add}` };
+            }
+            if (combatFeed[0] !== undefined && combatFeed[0].actor === '나' && !combatFeed[0].text.includes(lb)) {
+              combatFeed[0] = { ...combatFeed[0], text: `${combatFeed[0].text} (${lb})` };
+            }
+            break;
+          }
+        }
+      }
+      break;
     case 'encounter': {
-      // 새 전투 시작 시 이전 전투의 판정 캐시(id=1)를 비워 첫 패턴이 씹히지 않게 한다
+      // 새 전투 시작 시 이전 전투의 판정 캐시(id=1)와 피드·배너를 비운다
       judge = null;
       lastCheckId = -1;
       lastGroggyHitAt = 0;
       warriorCharge = null;
       lastRogueHitPos = null;
+      combatFeed = [];
+      combatBanner = null;
+      hitstopUntil = 0;
+      hitstopFrozenMs = 0;
+      lastHeroHitAt = 0;
       // 조우 순간 크게 알린다 (상대 머리 옆 막대로 체력·행동을 본다)
       const enc = state.encounter;
       if (enc !== null && duelCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
@@ -2256,7 +2362,8 @@ function handleEvent(ev: GameEvent): void {
       const title = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
       const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
       addPopup(title, sub, '#ffd27a', 1100);
-      if (state.phase !== 'combat') toast(ev.text, 'gold');
+      if (state.phase === 'combat') pushFeed('✦', '퍽', title, '#ffd27a');
+      else toast(ev.text, 'gold');
       haptic('ok');
       break;
     }
@@ -2354,6 +2461,7 @@ function frame(now: number): void {
   }
   popups = popups.filter((p) => p.until > now);
   combatFx = combatFx.filter((f) => now - f.born < FX_LIFE_MS);
+  if (combatBanner !== null && now >= combatBanner.until) combatBanner = null;
   if (watchFx.length > 0) watchFx = watchFx.filter((f) => now - f.born < FX_LIFE_MS).slice(-24);
   // 체력 변화로 얼굴 표정을 바꾼다 (전투·붕괴 피해, 물약 모두)
   if (lastHp >= 0 && state.hero.hp < lastHp) hurtAt = now;
@@ -2459,6 +2567,9 @@ function frame(now: number): void {
       fx: combatFx,
       pressed: pressedAction,
       warriorCharge: warriorChargeProgress(now),
+      feed: combatFeed,
+      banner: combatBanner,
+      fxMs: now < hitstopUntil ? hitstopFrozenMs : now,
     });
     drawSlash(ctx, now);
     if (checkCard !== null) {
@@ -3411,6 +3522,11 @@ function startDuel(card: DuelCard): void {
   pending.length = 0;
   popups = [];
   combatFx = [];
+  combatFeed = [];
+  combatBanner = null;
+  hitstopUntil = 0;
+  hitstopFrozenMs = 0;
+  lastHeroHitAt = 0;
   pressedAction = null;
   judge = null;
   held.length = 0;
@@ -3448,6 +3564,11 @@ function finishDuel(): void {
   duelCtx = null;
   popups = [];
   combatFx = [];
+  combatFeed = [];
+  combatBanner = null;
+  hitstopUntil = 0;
+  hitstopFrozenMs = 0;
+  lastHeroHitAt = 0;
   pressedAction = null;
   judge = null;
   pending.length = 0;
@@ -4044,6 +4165,11 @@ function guestStart(run: string, v: ViewDelta): void {
   pending.length = 0;
   popups = [];
   combatFx = [];
+  combatFeed = [];
+  combatBanner = null;
+  hitstopUntil = 0;
+  hitstopFrozenMs = 0;
+  lastHeroHitAt = 0;
   pressedAction = null;
   judge = null;
   held.length = 0;
