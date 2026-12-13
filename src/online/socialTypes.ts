@@ -54,6 +54,8 @@ export interface SocialState {
   partyChat: ChatMsg[];
   /** 나를 초대한 파티들 */
   invites: Party[];
+  /** 현재 접속 중인 전체 플레이어 수 (로그인 전이거나 조회 전이면 null) */
+  onlineCount: number | null;
 }
 
 

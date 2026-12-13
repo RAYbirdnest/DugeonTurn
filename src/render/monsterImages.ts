@@ -49,8 +49,15 @@ function loadOne(kind: MonsterKind): void {
   img.decoding = 'async';
   const entry: Entry = { status: 'loading', img };
   entries.set(kind, entry);
-  img.onload = () => {
+  const markReady = (): void => {
     entry.status = img.naturalWidth > 0 && img.naturalHeight > 0 ? 'ready' : 'error';
+  };
+  img.onload = () => {
+    if (typeof img.decode === 'function') {
+      void img.decode().then(markReady, markReady);
+    } else {
+      markReady();
+    }
   };
   img.onerror = () => {
     entry.status = 'error';
@@ -156,7 +163,10 @@ export function drawMonsterImage(
 ): boolean {
   if (!preloaded) preloadMonsterImages();
   const entry = entries.get(kind);
-  if (entry === undefined || entry.status !== 'ready') return false;
+  if (entry === undefined) return false;
+  // 네트워크로 불러오는 동안에는 도트로 잠깐 그렸다가 바뀌는 깜빡임을 막고, 실패했을 때만 도트로 대체한다
+  if (entry.status === 'loading') return true;
+  if (entry.status !== 'ready') return false;
 
   const img = entry.img;
   const w = size * 1.02;

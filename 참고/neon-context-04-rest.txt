@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 bc4db68 (v0.27). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 3953줄
+# neon-context-04-rest.txt · 코드 기준 커밋 f6c81c7 (v0.28). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 3990줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -2329,7 +2329,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
 }
 
 
-===== FILE: src/online/social.ts (586줄) =====
+===== FILE: src/online/social.ts (611줄) =====
 // 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 결투 카드 · 신고.
 // 무료 요금제라 서버 함수 없이 클라이언트가 쓰고, 보안 규칙(firestore.rules)이 남의 것을 고치지 못하게 막는다.
 // 도배 제한: 채팅·귓속말은 players/{uid}.chatAt을 같은 묶음 쓰기로 갱신하고, 규칙이 2초 안에 다시 쓰는 것을 거절한다.
@@ -2348,6 +2348,7 @@ import {
   collection,
   deleteField,
   doc,
+  getCountFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -2356,6 +2357,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -2453,9 +2455,10 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
   const presence = new Map<string, () => void>();
   const seen = new Map<string, { name: string; code: string; seen: number }>();
   let heartbeat: ReturnType<typeof setInterval> | null = null;
+  let onlineTimer: ReturnType<typeof setInterval> | null = null;
   let lastSent = 0;
 
-  const st: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [] };
+  const st: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [], onlineCount: null };
   const friendsA = new Map<string, DocumentData>();
   const friendsB = new Map<string, DocumentData>();
 
@@ -2545,15 +2548,34 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     emit();
   }
 
+  async function refreshOnlineCount(): Promise<void> {
+    if (me === null) return;
+    try {
+      const cutoff = Timestamp.fromMillis(Date.now() - ONLINE_MS);
+      const snap = await getCountFromServer(query(collection(db, 'players'), where('seen', '>=', cutoff)));
+      if (me === null) return;
+      st.onlineCount = Math.max(1, snap.data().count);
+      emit();
+    } catch {
+      // 일시적인 네트워크·권한 오류는 기존 표시를 유지한다
+    }
+  }
+
   function start(uid: string, name: string, code: string): void {
     stop();
     me = { uid, name, code };
-    const ping = (): void => {
+    const ping = async (): Promise<void> => {
       if (me === null || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
-      void updateDoc(doc(db, 'players', me.uid), { seen: serverTimestamp() }).catch(() => undefined);
+      await updateDoc(doc(db, 'players', me.uid), { seen: serverTimestamp() }).catch(() => undefined);
     };
-    ping();
-    heartbeat = setInterval(ping, HEARTBEAT_MS);
+    void ping().then(() => refreshOnlineCount());
+    heartbeat = setInterval(() => {
+      void ping();
+    }, HEARTBEAT_MS);
+    onlineTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void refreshOnlineCount();
+    }, 60 * 1000);
     unsub.push(
       onSnapshot(
         query(collection(db, 'friends'), where('a', '==', uid)),
@@ -2638,6 +2660,8 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     friendsB.clear();
     if (heartbeat !== null) clearInterval(heartbeat);
     heartbeat = null;
+    if (onlineTimer !== null) clearInterval(onlineTimer);
+    onlineTimer = null;
     me = null;
     st.friends = [];
     st.all = [];
@@ -2645,6 +2669,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     st.party = null;
     st.partyChat = [];
     st.invites = [];
+    st.onlineCount = null;
     emit();
   }
 
@@ -2917,7 +2942,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
 }
 
 
-===== FILE: src/online/socialTypes.ts (99줄) =====
+===== FILE: src/online/socialTypes.ts (101줄) =====
 // 소셜 데이터 모양과 상수 (Firebase 없이 화면에서도 쓰도록 따로 둔다)
 
 /** 이 시간 안에 접속 신호가 있었으면 접속 중으로 본다 */
@@ -2974,6 +2999,8 @@ export interface SocialState {
   partyChat: ChatMsg[];
   /** 나를 초대한 파티들 */
   invites: Party[];
+  /** 현재 접속 중인 전체 플레이어 수 (로그인 전이거나 조회 전이면 null) */
+  onlineCount: number | null;
 }
 
 
@@ -3018,7 +3045,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (308줄) =====
+===== FILE: src/patchNotes.ts (318줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3030,6 +3057,16 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.28',
+    date: '2026-12-13',
+    title: '직업·상인 초상화 일러스트 · 현재 접속자 표시 · 몬스터 이미지 선로딩',
+    items: [
+      '전사·바바리안·도적·레인저 직업 4종과 약초상 엘라·대장장이 브론·방어구상 하넬 상인 3종의 다크 판타지 손그림 초상화 일러스트를 적용했다(체력 감소에 따른 핏빛 비네트·피격/회복 번쩍임·쓰러짐 흑백 연출 포함)',
+      '로그인 시 현재 접속 중인 전체 인원 수를 집계해 로비 상단 바(홈·옵션 우측 상단 및 하위 탭 상단)와 소셜 탭 내 정보 카드에 실시간으로 표시한다',
+      '몬스터 일러스트 19종을 게임 시작 시점에 미리 불러오고 비동기 디코딩하여, 전투 조우 직후 도트 그림이 잠깐 비치던 깜빡임 현상을 수정했다',
+    ],
+  },
   {
     version: '0.27',
     date: '2026-12-13',
