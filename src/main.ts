@@ -69,6 +69,7 @@ import { chatInputRect } from './render/social';
 import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnRogueStab, spawnWarriorStrike } from './render/slash';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
+import { preloadDungeonImages } from './render/dungeonImages';
 import { defOf } from './sim/monsters';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
@@ -4066,9 +4067,10 @@ setInterval(() => {
   }
 }, 250);
 
-// 전투 몬스터 19종·직업/상인 초상화 7종 일러스트를 첫 로비 진입 시 미리 불러와 디코딩한다
+// 전투 몬스터 19종·초상화 7종·탐험 던전 타일/오브젝트 14종을 첫 로비 진입 시 미리 불러와 디코딩한다
 preloadMonsterImages();
 preloadPortraitImages();
+preloadDungeonImages();
 startOnline();
 // 제목용 명조 글꼴을 미리 불러 둔다 (못 불러오면 기본 명조로)
 void document.fonts?.load('700 16px "Gowun Batang"').catch(() => undefined);
