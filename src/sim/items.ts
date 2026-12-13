@@ -379,16 +379,17 @@ function lootInt(state: LootCtx, lo: number, hi: number): number {
 }
 
 /**
- * 일반 던전: 커먼 55 / 언커먼 28 / 레어 13 / 유니크 4 (%). 나이트메어 던전: 35 / 32 / 23 / 10.
- * 페이즈가 오를수록 레어·유니크가 2%p씩 늘어난다
+ * 2026-12-13 QA 5차: 높은 등급 아이템 드랍률 약간 너프.
+ * 일반 던전: 커먼 64 / 언커먼 25 / 레어 9 / 유니크 2 (%). 나이트메어 던전: 47 / 30 / 17 / 6.
+ * 페이즈가 오를수록 레어·유니크가 1%p씩 늘어난다.
  */
 function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 99);
-  const shift = state.phaseIdx * 2;
+  const shift = state.phaseIdx;
   const nm = state.difficulty === 'nightmare';
-  const unique = (nm ? 10 : 4) + shift;
-  const rare = (nm ? 23 : 13) + shift;
-  const uncommon = nm ? 32 : 28;
+  const unique = (nm ? 6 : 2) + shift;
+  const rare = (nm ? 17 : 9) + shift;
+  const uncommon = nm ? 30 : 25;
   let rarity: Rarity = r < unique ? 'unique' : r < unique + rare ? 'rare' : r < unique + rare + uncommon ? 'uncommon' : 'common';
   if (RARITIES.indexOf(rarity) < RARITIES.indexOf(floor)) rarity = floor;
   return rarity;
@@ -549,7 +550,7 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
     const n = lootInt(state, 3, 4);
     for (let i = 0; i < n; i++) {
       const it = rollItem(state, 'rare');
-      items.push(lootInt(state, 0, 99) < 25 && it.rarity !== 'unique' ? rerollAt(state, it, bump(it.rarity)) : it);
+      items.push(lootInt(state, 0, 99) < 18 && it.rarity !== 'unique' ? rerollAt(state, it, bump(it.rarity)) : it);
     }
     maybeKey(state, 10, items);
     maybeMaterial(state, 100, 3, items);
@@ -578,7 +579,7 @@ export function namedItem(state: LootCtx, loot: NamedLoot): Item {
 
 /**
  * 몬스터 시체에 남는 것. 등급이 높을수록 더 많이·더 좋게.
- * 추격자 레어 이상 2개 + 보물 · 보스 레어 이상 3개(30% 유니크로) + 보물 · 네임드 고유 유니크 + 레어 이상 1개 · 미믹 상자 내용물
+ * 추격자 레어 이상 2개 + 보물 · 보스 레어 이상 3개(22% 유니크로) + 보물 · 네임드 고유 유니크 + 레어 이상 1개 · 미믹 상자 내용물
  */
 export function monsterLoot(state: GameState, m: Monster): Item[] {
   if (m.kind === 'rival') return [];
@@ -593,7 +594,7 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
   }
   if (def.boss === true) {
     for (let i = 0; i < 3; i++) items.push(rollItem(state, 'rare'));
-    if (lootInt(state, 0, 99) < 30) items[0] = rollItem(state, 'unique', 'equip');
+    if (lootInt(state, 0, 99) < 22) items[0] = rollItem(state, 'unique', 'equip');
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
     maybeMaterial(state, 100, 5, items);

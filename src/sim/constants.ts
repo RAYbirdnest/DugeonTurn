@@ -58,8 +58,10 @@ export const CHECK_QUEUE_MAX = 3;
 export const MULTI_BEAT_GAP_TICKS = 4;
 /** 후위 지원 공격의 시전 시간 */
 export const SUPPORT_CAST_TICKS = 10;
-/** 후위의 행동 게이지 충전 비율(%) */
+/** 후위의 행동 게이지 충전 비율(%) — QA 5차: 후방 몬스터 공격 빈도는 그대로 유지 */
 export const FOLLOWER_FILL_PCT = 50;
+/** 선두 몬스터 공격·패턴 빈도 배율(%) [확정, 2026-12-13 QA 5차: 1.3배] */
+export const LEADER_PATTERN_FREQ_PCT = 130;
 
 /**
  * 판정 등급별 받는 피해 감소(%) [확정, 2026-12-13 QA]: Perfect 피해 0 · Great 70 · Good 40 · Bad 20 · Miss 0.
@@ -73,6 +75,12 @@ export const FOLLOWER_DMG_PCT = 50;
 
 export const GROGGY_TICKS = 30;
 export const GROGGY_CRIT_PCT = 150;
+/** 그로기 난도질(연속 드래그·연타) 타격당 물리 피해 % 및 횟수 범위 [확정, 2026-12-13 QA 5차] */
+export const GROGGY_SLASH_POWER_PCT = 70;
+export const GROGGY_SLASH_MIN_HITS = 2;
+export const GROGGY_SLASH_MAX_HITS = 6;
+/** 그로기 몇 틱당 난도질 1타로 계산할지 (기본 30틱 → 4타, 16~48+틱 → 2~6타) */
+export const GROGGY_SLASH_TICKS_PER_HIT = 8;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
@@ -85,9 +93,9 @@ export const RETREAT_IMMUNE_TICKS = 25;
 /** 후퇴로 떼어 낸 상대는 이 시간 동안 재정비: 쫓아오지 않고 다시 싸울 수 없다 (20초) */
 export const REGROUP_TICKS = 200;
 
-// ---- 페이즈와 던전 붕괴 -------------------------------------------------------
+// ---- 페이즈와 저주의 안개 (자기장) --------------------------------------------
 
-/** 페이즈 길이(틱): 4분 30초 · 4분 · 3분 15초 · 2분 30초 (한 판 최대 14분 15초). 4페이즈가 끝나면 던전이 완전히 무너진다 */
+/** 페이즈 길이(틱): 4분 30초 · 4분 · 3분 15초 · 2분 30초 (한 판 최대 14분 15초). 4페이즈가 끝나면 저주의 안개가 던전을 완전히 삼킨다 */
 export const PHASE_TICKS: readonly number[] = [2700, 2400, 1950, 1500];
 /**
  * 페이즈별 탈출구가 열리는 시점 (페이즈 길이의 %, -1이면 열리지 않음).
@@ -109,15 +117,15 @@ export const FIXED_EXITS: readonly [number, number] = [0, 2];
 export const FIXED_EXIT_PHASE = 1;
 /** 탈출구는 열리는 순간 플레이어에게서 이만큼(맨해튼) 이상 떨어진 방에 생긴다 */
 export const EXIT_MIN_DISTANCE = 20;
-/** 붕괴 경고 시점 (페이즈 종료 30초 전) */
+/** 안개 축소 완료 경고 시점 (페이즈 종료 30초 전) */
 export const COLLAPSE_WARN_TICKS = 300;
-/** 페이즈가 넘어갈 때 무너지는 방 수 (바깥쪽 방부터) */
-export const COLLAPSE_ROOMS: readonly number[] = [4, 5, 5];
-/** 마지막 페이즈 전까지 남겨 둘 최소 방 수 */
-export const MIN_STANDING_ROOMS = 5;
-/** 무너진 곳에 서 있으면 1초마다 최대 체력의 4% 피해 */
-export const COLLAPSE_DAMAGE_INTERVAL = 10;
-export const COLLAPSE_DAMAGE_PCT = 4;
+/** 각 페이즈에서 안개가 줄어들기 시작하는 시점 (페이즈 길이의 %) */
+export const FOG_SHRINK_START_PCT = 55;
+/** 페이즈 종료 시 안전 구역 반경 (초기 전체 반경 대비 %, 마지막 페이즈는 0) */
+export const FOG_RADIUS_PCT: readonly number[] = [66, 40, 18, 0];
+/** 저주의 안개 바깥에 서 있으면 1초마다 최대 체력의 % 피해 (페이즈별) */
+export const FOG_DAMAGE_INTERVAL = 10;
+export const FOG_DAMAGE_PCT: readonly number[] = [3, 4, 5, 7];
 
 /** 탈출 충전 시간 (15초) */
 export const EXTRACT_TICKS = 150;
@@ -158,10 +166,9 @@ export const MONSTER_DROP_PCT = 40;
 export const MIMIC_PCT = 7;
 /** 던전 난이도별 몬스터 등급 확률 [일반, 엘리트, 나이트메어] (%) */
 export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [number, number, number]>> = {
-  // 2026-12-13 QA 3차: 일반·나이트메어 모두 살짝 너프 (예전 일반 85·15·0, 나이트메어 30·50·20)
-  normal: [90, 10, 0],
-  // 2026-12-13 QA 2차: 나이트메어가 너무 쉬웠다 → 엘리트·나이트메어 등급 비율을 올림 (예전 50·40·10)
-  nightmare: [35, 50, 15],
+  // 2026-12-13 QA 5차: 던전 난이도 전체 상향 (예전 일반 90·10·0, 나이트메어 35·50·15)
+  normal: [82, 18, 0],
+  nightmare: [25, 52, 23],
 };
 /** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
 export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 6, nightmare: 20 };

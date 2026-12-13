@@ -108,6 +108,8 @@ export interface SocialHandle {
   api: SocialApi;
   start(uid: string, name: string, code: string): void;
   stop(): void;
+  /** 닉네임 변경을 소셜 상태와 현재 파티에 반영한다 */
+  setName(name: string): void;
   /** 회원 탈퇴: 친구 관계·파티·받은 편지함을 지운다 */
   wipe(): Promise<void>;
 }
@@ -570,5 +572,14 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     await b.commit();
   }
 
-  return { api, start, stop, wipe };
+  function setName(name: string): void {
+    if (me === null) return;
+    me = { ...me, name };
+    const p = st.party;
+    if (p !== null && p.members.includes(me.uid)) {
+      void updateDoc(doc(db, 'parties', p.id), { [`names.${me.uid}`]: name }).catch(() => undefined);
+    }
+  }
+
+  return { api, start, stop, wipe, setName };
 }
