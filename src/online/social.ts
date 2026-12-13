@@ -570,5 +570,14 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     await b.commit();
   }
 
-  return { api, start, stop, wipe };
+  function setName(name: string): void {
+    if (me === null) return;
+    me = { ...me, name };
+    const p = st.party;
+    if (p !== null && p.members.includes(me.uid)) {
+      void updateDoc(doc(db, 'parties', p.id), { [`names.${me.uid}`]: name }).catch(() => undefined);
+    }
+  }
+
+  return { api, start, stop, wipe, setName };
 }

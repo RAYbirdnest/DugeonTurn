@@ -7,7 +7,7 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adsToday, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_MAX, herbStored, type FacilityId } from './hideout';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
@@ -23,7 +23,7 @@ import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fa
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, quickSwapRect, type FxView, type Popup } from './render/combat';
+import { actionOrder, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, quickSwapRect, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
   closePopup,
@@ -198,7 +198,11 @@ let questPopupOpen = false;
 let inv: InvUi = createInvUi();
 let merch: MerchUi = createMerchUi();
 /** 지금 판정 중인 대응 창 */
-let judge: { id: number; beats: Grade[]; sent: boolean } | null = null;
+let judge: { id: number; startTick: number; beats: Grade[]; sent: boolean } | null = null;
+/** 그로기 난도질 연타·드래그 간격 제어 (ms) */
+let lastGroggyHitAt = 0;
+/** 로그인 후 닉네임 미설정 안내를 한 번만 띄우기 위한 플래그 */
+let nickPromptedUid = '';
 
 // 소셜 (친구·채팅·결투장·파티)
 let socialUi: SocialUi = createSocialUi();
@@ -460,6 +464,11 @@ function startRun(paid = false): void {
     return;
   }
   newsUi.open = false;
+  placeChatInput(null, '', sendChat);
+  (document.activeElement as HTMLElement | null)?.blur();
+  judge = null;
+  lastCheckId = -1;
+  checkCard = null;
   saveLobby();
   enterDungeon(state, settings.difficulty);
   runXp = null;
@@ -791,12 +800,34 @@ function watchNewCheck(now: number): void {
 function closeCheckCard(): boolean {
   if (checkCard === null || !checkCard.paused) return false;
   checkCard = null;
+  // 일시정지를 풀 때 프레임 시간 누적(acc)과 기준 시각을 정리해 첫 패턴 타이밍이 튀지 않게 한다
+  acc = 0;
+  lastFrame = performance.now();
   return true;
 }
 
-function judgeFor(c: Check): { id: number; beats: Grade[]; sent: boolean } {
-  if (judge === null || judge.id !== c.id) judge = { id: c.id, beats: [], sent: false };
+function judgeFor(c: Check): { id: number; startTick: number; beats: Grade[]; sent: boolean } {
+  if (judge === null || judge.id !== c.id || judge.startTick !== c.startTick) judge = { id: c.id, startTick: c.startTick, beats: [], sent: false };
   return judge;
+}
+
+/** 현재 그로기 난도질이 가능한 상태인지 (방어 판정 창이 열려 있으면 방어 우선) */
+function groggyReady(): boolean {
+  if (state.phase !== 'combat' || state.encounter === null) return false;
+  if (currentCheck() !== null) return false;
+  const leader = state.monsters[state.encounter.leaderId];
+  return leader !== undefined && leader.alive && leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0;
+}
+
+/** 그로기 난도질 1타 입력 (드래그·클릭·탭·Space 공용) */
+function triggerGroggyHit(): boolean {
+  if (!groggyReady()) return false;
+  const now = performance.now();
+  if (now - lastGroggyHitAt < 110) return false;
+  lastGroggyHitAt = now;
+  pending.push({ kind: 'groggyHit' });
+  haptic('tap');
+  return true;
 }
 
 function bonusMs(): number {
@@ -823,7 +854,10 @@ function syncJudge(): void {
 
 function onTap(): void {
   const c = currentCheck();
-  if (c === null) return;
+  if (c === null) {
+    triggerGroggyHit();
+    return;
+  }
   const j = judgeFor(c);
   if (j.sent) return;
   const now = inputMs();
@@ -833,14 +867,15 @@ function onTap(): void {
     const i = j.beats.length;
     if (i >= beats.length) return;
     const off = now - beats[i];
-    if (off < -BEAT_EARLY_IGNORE_MS) return;
+    if (off < -Math.min(BEAT_EARLY_IGNORE_MS, win.bad + 60)) return;
     j.beats.push(gradeOf(off, win));
     if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), off);
     return;
   }
   if (c.type !== 'parry' && c.type !== 'support') return;
   const off = now - c.impactTick * TICK_MS;
-  if (off < -EARLY_IGNORE_MS) return;
+  // 판정 구간(bad+90ms)에 들어오기 전 너무 이른 입력은 무시해 첫 패턴이 조용히 Miss로 잠기는 현상을 막는다
+  if (off < -Math.min(EARLY_IGNORE_MS, win.bad + 90)) return;
   sendGrade(c, gradeOf(off, win), off);
 }
 
@@ -1095,12 +1130,14 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (state.phase === 'combat') {
+    const isSpace = e.code === 'Space' || e.key === ' ';
+    if (isSpace) e.preventDefault();
     if (e.repeat) return;
+    if (isSpace) {
+      onTap();
+      return;
+    }
     switch (e.code) {
-      case 'Space':
-        e.preventDefault();
-        onTap();
-        break;
       // 스왑 R · 행동 Q W E F [2026-12-13 QA: Q W E R 순서로 맞춤]
       case 'KeyR':
         onSwap();
@@ -1513,7 +1550,35 @@ function setGuestReady(on: boolean): void {
 }
 
 function optionsInfo(): OptionsInfo {
-  return { latencyMs, vibrate: settings.vibrate, fontScale: UI.fontScale, touch: UI.touch, signedIn: account !== null, account: account?.name ?? '', classId: state.hero.classId };
+  const nick = cleanNickname(profile.nickname) || (account?.hasNickname === true ? account.name : '');
+  return { latencyMs, vibrate: settings.vibrate, fontScale: UI.fontScale, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId };
+}
+
+/** 닉네임 설정·변경 창 (Google 본명·이메일 노출 금지) */
+function openNicknamePrompt(firstTime = false): void {
+  const cur = cleanNickname(profile.nickname) || (account?.hasNickname === true ? account.name : '');
+  void askText({
+    title: firstTime ? '사용할 닉네임을 정해 주세요 (이메일·본명은 표시되지 않습니다)' : '새 닉네임 입력 (2~12자, @ 불가)',
+    placeholder: cur !== '' ? cur : '예: 던전탐험가',
+    initial: cur,
+    maxLength: 12,
+  }).then((raw) => {
+    if (raw === null) return;
+    const nick = cleanNickname(raw);
+    if (nick === '') {
+      toast('닉네임은 2~12자여야 하며 @는 넣을 수 없다', 'err');
+      return;
+    }
+    profile = { ...profile, nickname: nick };
+    saveProfile(profile);
+    if (account !== null) {
+      void runOnline((a) => a.setNickname(nick)).then((saved) => {
+        if (saved !== null) toast(`닉네임을 "${saved}"(으)로 바꿨다`, 'ok');
+      });
+    } else {
+      toast(`닉네임 "${nick}" 저장 완료 (로그인하면 자동 적용)`, 'ok');
+    }
+  });
 }
 
 function onOptionsDown(x: number, y: number): void {
@@ -1546,6 +1611,9 @@ function onOptionsDown(x: number, y: number): void {
     case 'login':
       if (account === null) void runOnline((a) => a.signIn());
       else void runOnline((a) => a.signOut()).then(() => toast('로그아웃했다 (이 기기의 기록으로 계속)', 'info'));
+      return;
+    case 'nickname':
+      openNicknamePrompt(false);
       return;
     case 'resetClass':
       resetClass();
@@ -1751,16 +1819,28 @@ canvas.addEventListener('pointermove', (e) => {
     if (L.dpad !== null) pad.dir = dpadDir(L.dpad, x, y);
   }
   if (swipe !== null && e.pointerId === swipe.id) slashMove(x, y);
-  if (swipe !== null && e.pointerId === swipe.id && !swipe.used) {
+  if (swipe !== null && e.pointerId === swipe.id) {
     const dx = x - swipe.x0;
     const dy = y - swipe.y0;
-    // 짧게 그어도 인식한다 (터치 24px · 마우스 28px). 조금 비스듬해도 가로 성분이 크면 좌우로 본다
-    if (Math.hypot(dx, dy) > (UI.touch ? 24 : 28)) {
-      if (Math.abs(dx) >= Math.abs(dy) * 0.7 && onSwipe(dx > 0 ? 'right' : 'left')) swipe.used = true;
-      else {
-        // 대응할 게 아직 없거나 너무 일렀으면 이 자리부터 다시 잰다 (같은 획으로 계속 그을 수 있게)
+    const dist = Math.hypot(dx, dy);
+    if (groggyReady()) {
+      // 그로기 난도질: 몬스터 주변을 연속 드래그할 때마다 베기 공격(타당 물리 70%, 2~6타)
+      const gr = groggyTargetRect(cssW, cssH, state);
+      const stepPx = UI.touch ? 36 : 42;
+      if (dist >= stepPx && (gr === null || inRect(gr, x, y) || inRect(gr, swipe.x0, swipe.y0))) {
         swipe.x0 = x;
         swipe.y0 = y;
+        triggerGroggyHit();
+      }
+    } else if (!swipe.used) {
+      // 짧게 그어도 인식한다 (터치 24px · 마우스 28px). 조금 비스듬해도 가로 성분이 크면 좌우로 본다
+      if (dist > (UI.touch ? 24 : 28)) {
+        if (Math.abs(dx) >= Math.abs(dy) * 0.7 && onSwipe(dx > 0 ? 'right' : 'left')) swipe.used = true;
+        else {
+          // 대응할 게 아직 없거나 너무 일렀으면 이 자리부터 다시 잰다 (같은 획으로 계속 그을 수 있게)
+          swipe.x0 = x;
+          swipe.y0 = y;
+        }
       }
     }
   }
@@ -1841,9 +1921,13 @@ function handleEvent(ev: GameEvent): void {
       }
       break;
     case 'groggy':
-      addPopup('그로기!', '치명타 구간', '#ffd24a', 1100);
+      addPopup('그로기!', '연속 드래그 · 연타로 난도질!', '#ffd24a', 1200);
       break;
     case 'encounter': {
+      // 새 전투 시작 시 이전 전투의 판정 캐시(id=1)를 비워 첫 패턴이 씹히지 않게 한다
+      judge = null;
+      lastCheckId = -1;
+      lastGroggyHitAt = 0;
       // 조우 순간 크게 알린다 (상대 머리 옆 막대로 체력·행동을 본다)
       const enc = state.encounter;
       if (enc !== null && duelCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
@@ -2264,15 +2348,32 @@ function startOnline(): void {
           }
         },
         onServerProfile(p) {
+          const localNick = cleanNickname(profile.nickname);
           if (p === null || !isLobby()) {
             // 계정에 저장본이 없거나 판 도중이면 지금 기기의 기록을 올린다
             api?.pushProfile(profile);
             void api?.flush();
+            if (account !== null && !account.hasNickname) {
+              if (localNick !== '') void api?.setNickname(localNick).catch(() => undefined);
+              else if (isLobby() && nickPromptedUid !== account.uid) {
+                nickPromptedUid = account.uid;
+                openNicknamePrompt(true);
+              }
+            }
             return;
           }
-          profile = p;
+          const mergedNick = cleanNickname(p.nickname) || localNick;
+          profile = mergedNick !== '' ? { ...p, nickname: mergedNick } : p;
           saveProfile(profile);
           openLobby(PLAYABLE_CLASSES.includes(p.lastClass) ? p.lastClass : 'warrior', lobbyTab);
+          if (account !== null && !account.hasNickname) {
+            if (mergedNick !== '') {
+              void api?.setNickname(mergedNick).catch(() => undefined);
+            } else if (nickPromptedUid !== account.uid) {
+              nickPromptedUid = account.uid;
+              openNicknamePrompt(true);
+            }
+          }
           tradeMessage(`${account?.name ?? ''} 계정의 기록을 불러왔다`, 'ok');
           if (lobbyTab === 'trade') void refreshListings();
         },

@@ -19,7 +19,7 @@ import {
   slotsForItem,
 } from './inventory';
 import { cloneItem, CONSUMABLE_STACK, makeItem, stackCount } from './items';
-import { firstExitTick, initPhases, isCollapsedAt, openExitAt, stepPhases, updateExtraction } from './phases';
+import { emptyFog, firstExitTick, initPhases, isInFog, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
 import { populateDungeon } from './populate';
@@ -146,6 +146,7 @@ export function createGame(opts: GameOptions): GameState {
     phaseIdx: 0,
     phaseEndTick: 0,
     phaseLengths: PHASE_TICKS.map((t) => Math.max(100, Math.floor((t * scale) / 100))),
+    fog: emptyFog(layout.width, layout.height),
     collapsed: new Uint8Array(layout.width * layout.height),
     exits: [],
     nextExitId: 1,
@@ -227,10 +228,9 @@ export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot
   }
 }
 
-/** 로비: 인벤토리 정리 명령 (시간이 흐르지 않고 입력 로그에도 들어가지 않는다) */
 /**
  * 결투장: 상대 장비로 만든 고스트와 바로 붙는다 (거리 1, 대치).
- * 내 장비로 싸우고 소모품은 없다. 페이즈·붕괴·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
+ * 내 장비로 싸우고 소모품은 없다. 페이즈·안개·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
  */
 export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus }): GameState {
   const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp });
@@ -288,6 +288,7 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
   return state;
 }
 
+/** 로비: 인벤토리 정리 명령 (시간이 흐르지 않고 입력 로그에도 들어가지 않는다) */
 export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) !== 'lobby') return;
   state.events.length = 0;
@@ -364,7 +365,7 @@ export function step(state: GameState, cmd: Cmd): void {
   // 출혈·독은 전투가 끝나도 흐른다
   tickHeroDebuffs(state);
   if (isOver(state)) return;
-  // 던전 붕괴 시간은 탐험 중이든 전투 중이든 흐른다
+  // 저주의 안개 시간은 탐험 중이든 전투 중이든 흐른다
   stepPhases(state);
   if (isOver(state)) return;
   if (phaseOf(state) === 'combat') stepCombat(state, cmd);
@@ -373,8 +374,8 @@ export function step(state: GameState, cmd: Cmd): void {
 }
 
 /**
- * 처음부터 방에 있던 몬스터가 모두 쓰러지면(붕괴에 깔린 것 포함) 숨겨진 보물상자가 나타난다.
- * 무너지지 않은 방 중 지금 서 있는 방이 아닌 곳에 생기고 지도에 정확히 보인다
+ * 처음부터 방에 있던 몬스터가 모두 쓰러지면 숨겨진 보물상자가 나타난다.
+ * 가급적 저주의 안개 안쪽이면서 지금 서 있는 방이 아닌 곳에 생기고 지도에 정확히 보인다
  */
 export function checkCleared(state: GameState): void {
   if (state.hiddenSpawned || state.rival !== null || state.phase === 'lobby') return;
@@ -382,7 +383,9 @@ export function checkCleared(state: GameState): void {
   state.hiddenSpawned = true;
   const h = state.hero;
   const here = state.roomOf[h.y * state.width + h.x];
-  const standing = state.rooms.filter((r) => !r.collapsed && !r.collapseNext && !r.locked);
+  const openRooms = state.rooms.filter((r) => !r.locked);
+  const safe = openRooms.filter((r) => !isInFog(state, r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2)));
+  const standing = safe.length > 0 ? safe : openRooms;
   const pool = standing.filter((r) => r.id !== here);
   const list = pool.length > 0 ? pool : standing;
   // 결정적으로 고른다 (시드·틱 기반)
@@ -439,6 +442,7 @@ export function stateHash(state: GameState): number {
   mix(state.rng);
   mix(state.lootRng);
   mix(state.phaseIdx);
+  mix(state.fog?.radius10 ?? 0);
   mix(h.x);
   mix(h.y);
   mix(h.hp);
@@ -558,8 +562,6 @@ function movePlayer(state: GameState, dir: Dir): boolean {
     return false;
   }
   if (isBlockingTile(tile)) return false;
-  // 무너진 곳으로는 들어갈 수 없다 (안에 있었다면 빠져나오는 건 가능)
-  if (isCollapsedAt(state, nx, ny) && !isCollapsedAt(state, h.x, h.y)) return false;
   if (monsterAt(state, nx, ny)) return false;
   // 미믹: 다가가는 순간 상자가 입을 벌린다
   const mimic = state.containers.find((c) => c.kind === 'chest' && c.mimic === true && !c.generated && c.x === nx && c.y === ny);
@@ -663,7 +665,7 @@ function detectEncounter(state: GameState): void {
   let best = 99;
   const range = ENCOUNTER_RANGE;
   for (const m of state.monsters) {
-    // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸우지 않는다
+    // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸울 수 없다
     if (!m.alive || !m.active || m.regroup > 0) continue;
     if (m.engaged >= 0 && m.engaged !== state.me) continue; // 다른 파티원과 싸우는 몬스터
     const d = manhattan(m.x, m.y, h.x, h.y);
