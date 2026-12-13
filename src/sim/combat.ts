@@ -3,6 +3,7 @@
 import { defOf, isStrong } from './monsters';
 import {
   BACKSTEP_CD_TICKS,
+  CHECK_AFTER_PAUSE_TICKS,
   CHECK_GAP_TICKS,
   CHECK_GRACE_TICKS,
   CHECK_QUEUE_MAX,
@@ -26,6 +27,7 @@ import {
   GROGGY_TICKS,
   GROGGY_WARRIOR_BASE_PCT,
   GROGGY_WARRIOR_CHARGE_BONUS_PCT,
+  HERO_READY_ENEMY_SLOW_PCT,
   ITEM_CD_TICKS,
   LEADER_PATTERN_FREQ_PCT,
   MAX_DISTANCE,
@@ -160,6 +162,36 @@ export interface ActionInfo {
 /** 행동 게이지가 가득 차서 행동을 기다리는 중인지 */
 export function heroReady(h: Hero): boolean {
   return h.combatGauge >= GAUGE_MAX;
+}
+
+/** 적 다음 행동 예고 (B안): 행동 게이지 50% 이상일 때 monsterAct와 같은 조건으로 예측한다 (난수 미사용) */
+export interface EnemyIntent {
+  kind: 'skill' | 'basic' | 'move';
+  label: string;
+  check?: CheckType;
+}
+
+export function nextMonsterIntent(state: GameState, enc: Encounter, m: Monster): EnemyIntent | null {
+  if (!m.alive || m.groggy > 0 || m.castingCheckId !== -1) return null;
+  if (m.combatGauge < GAUGE_MAX / 2) return null;
+  const def = defOf(state, m);
+  const d = enc.distance;
+  if (enc.checks.length < CHECK_QUEUE_MAX) {
+    for (let i = 0; i < def.skills.length; i++) {
+      const sk = def.skills[i];
+      if (m.skillCds[i] === 0 && d >= sk.minRange && d <= sk.maxRange) {
+        return { kind: 'skill', label: sk.name, check: sk.check };
+      }
+    }
+  }
+  if (d < def.minRange && m.backstepCd === 0) return { kind: 'move', label: '거리 벌리기' };
+  if (d > def.maxRange) return { kind: 'move', label: '다가오기' };
+  return { kind: 'basic', label: '기본 공격' };
+}
+
+/** 스킬체크 진행 중이거나 판정 직후 짧은 여운 중인지 (이 동안 나와 적의 행동 게이지 충전을 멈춘다) */
+export function isCheckPausing(enc: Encounter): boolean {
+  return (enc.pauseTicks ?? 0) > 0 || enc.checks.some((c) => c.grade === null);
 }
 
 /** 전투 행동 4가지의 지금 상태 (화면 버튼과 sim이 같은 규칙을 쓴다) */
@@ -410,6 +442,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
     checks: [],
     nextCheckId: 1,
     lastImpactTick: -1000,
+    pauseTicks: 0,
   };
   for (const m of [leader, ...followers]) {
     m.combatGauge = 0;
@@ -472,15 +505,17 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
     state.phase = 'explore';
     return;
   }
+  const hadPause = (enc.pauseTicks ?? 0) > 0;
   handleCombatCmd(state, enc, cmd);
   if (!inCombat(state)) return;
   tickMonsterCds(state, enc);
   if (!inCombat(state)) return;
-  heroTurn(state);
+  heroTurn(state, enc);
   if (!inCombat(state)) return;
   leaderTurn(state, enc);
   if (!inCombat(state)) return;
   followersTurn(state, enc);
+  if (hadPause && (enc.pauseTicks ?? 0) > 0) enc.pauseTicks = (enc.pauseTicks ?? 1) - 1;
   resolveChecks(state, enc);
   if (!inCombat(state)) return;
   // 전투 중에도 시간은 흐른다: 전투에 끼지 않은 몬스터는 계속 다가오고, 가까워지면 증원으로 합류
@@ -611,10 +646,10 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
 
 // ---- 영웅 행동 --------------------------------------------------------------
 
-/** 행동 게이지를 채운다. 가득 차면 플레이어가 행동을 고를 때까지 기다린다 (자동 행동 없음) */
-function heroTurn(state: GameState): void {
+/** 행동 게이지를 채운다. 가득 차면 플레이어가 행동을 고를 때까지 기다린다 (스킬체크·여운 중에는 일시 정지) */
+function heroTurn(state: GameState, enc: Encounter): void {
   const h = state.hero;
-  if (h.combatGauge >= GAUGE_MAX) return;
+  if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
   h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(h.derived.combatFill, h.debuffs));
   if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
 }
@@ -640,7 +675,10 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
         h.hp = Math.max(1, h.hp - cost);
         log(state, 'perk', `피의 대가! 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '피의 대가' } });
       }
-      log(state, 'heroAct', `${SKILLS[id].name}!`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: SKILLS[id].name, ranged: w.ranged } });
+      const castDebuff = SKILLS[id].debuff?.kind;
+      log(state, 'heroAct', `${SKILLS[id].name}!`, {
+        fx: { target: 'enemy', kind: 'cast', amount: 0, label: SKILLS[id].name, ranged: w.ranged, ...(castDebuff !== undefined ? { debuff: castDebuff } : {}) },
+      });
       useHeroSkill(state, enc, id, action !== 'weaponSkill');
       return;
     }
@@ -661,7 +699,10 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
         log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
         return;
       }
-      log(state, 'heroAct', '기본 공격', { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged } });
+      const basicDebuff = w.onHit?.debuff.kind;
+      log(state, 'heroAct', '기본 공격', {
+        fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged, ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}) },
+      });
       const target = state.monsters[enc.leaderId];
       const opener = takeOpener(state, target);
       // 퍽 '처형': 체력이 낮은 상대는 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
@@ -714,7 +755,12 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill:
   }
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
-    heroStrike(state, enc, target, w.damage, pct(s.powerPct, mult), s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, { extraPct: extra, pierceGuard: s.pierceGuard === true, opener: i === 0 && opener });
+    heroStrike(state, enc, target, w.damage, pct(s.powerPct, mult), s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
+      extraPct: extra,
+      pierceGuard: s.pierceGuard === true,
+      opener: i === 0 && opener,
+      debuff: i === 0 ? s.debuff?.kind : undefined,
+    });
     if (!inCombat(state)) return;
   }
   if (s.debuff !== undefined && first.alive) debuffMonster(state, first, s.debuff, s.debuff.stacks ?? 1);
@@ -782,7 +828,7 @@ function heroStrike(
   powerPct: number,
   poise: number,
   label: string,
-  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number } = {},
+  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind } = {},
 ): void {
   const h = state.hero;
   const mods = h.mods;
@@ -812,14 +858,16 @@ function heroStrike(
     note = ' (막힘)';
     kind = 'blocked';
   }
-  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind);
+  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff);
 }
 
-function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number, poise: number, label: string, kind: CombatFx['kind'] = 'hit'): void {
+function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number, poise: number, label: string, kind: CombatFx['kind'] = 'hit', debuff?: DebuffKind): void {
   const def = defOf(state, m);
   m.hp -= dmg;
   addTrainXp(state, 'strength', Math.ceil(Math.min(dmg, m.maxHp) / 8));
-  log(state, 'heroHit', `${label}: ${def.name}에게 ${dmg}`, { fx: { target: 'enemy', kind, amount: dmg, label } });
+  log(state, 'heroHit', `${label}: ${def.name}에게 ${dmg}`, {
+    fx: { target: 'enemy', kind, amount: dmg, label, ...(debuff !== undefined ? { debuff } : {}) },
+  });
   if (m.hp <= 0) {
     killMonster(state, enc, m);
     return;
@@ -880,12 +928,14 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
 
 // ---- 몬스터 행동 ------------------------------------------------------------
 
-/** 선두 몬스터 행동: 2026-12-13 QA 5차로 공격·패턴 빈도 1.3배 적용 (결투장 고스트는 제외) */
+/** 선두 몬스터 행동: 스킬체크·여운 중 정지, 내 행동 대기 중 전술 감속(45%), 평소 선두 빈도 1.3배 */
 function leaderTurn(state: GameState, enc: Encounter): void {
+  if (isCheckPausing(enc)) return;
   const m = state.monsters[enc.leaderId];
   if (m.groggy > 0 || m.castingCheckId !== -1) return;
   const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
-  const fill = pct(defOf(state, m).combatFill, freq);
+  const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
+  const fill = Math.max(1, pct(pct(defOf(state, m).combatFill, freq), tactic));
   m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
   if (m.combatGauge < GAUGE_MAX) return;
   m.combatGauge = 0;
@@ -923,7 +973,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   // 기본 공격은 대응 없이 들어온다 (사거리보다 가까우면 절반)
   const h = state.hero;
   if (rngPercent(state) < CLASSES[h.classId].evadePct + (h.gear.evadePct ?? 0)) {
-    log(state, 'monsterHit', `${def.name} 공격: 회피!`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: `${def.name} 공격`, ranged: def.minRange > 1 } });
+    log(state, 'monsterHit', `${def.name} 공격: 회피!`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
     // 퍽 '그림자 회피': 회피하면 다음 공격이 치명타
     if ((h.mods?.shadowDodge ?? 0) > 0 && !h.nextCrit) {
       h.nextCrit = true;
@@ -932,19 +982,21 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     return;
   }
   const dmg = mitigate(h, weakened(pct(def.atk, d < def.minRange ? 50 : 100), m.debuffs));
-  log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1 } });
+  log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
   takeHit(state, dmg);
   lowHpPerks(state);
 }
 
-/** 후위는 이동하지 않고, 기존 빈도 그대로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 (QA 7차: 선두 그로기 중에는 완전 정지) */
+/** 후위는 이동하지 않고 지원 공격만 끼워 넣는다 (선두 그로기·스킬체크/여운 중 정지, 내 행동 대기 중 전술 감속) */
 function followersTurn(state: GameState, enc: Encounter): void {
-  if (state.monsters[enc.leaderId]?.groggy > 0) return;
+  if (isCheckPausing(enc) || state.monsters[enc.leaderId]?.groggy > 0) return;
+  const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
   for (const id of enc.followerIds) {
     const m = state.monsters[id];
     const def = defOf(state, m);
     if (!m.alive || m.groggy > 0 || m.castingCheckId !== -1) continue;
-    m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(pct(def.combatFill, FOLLOWER_FILL_PCT), m.debuffs));
+    const fill = Math.max(1, pct(pct(def.combatFill, FOLLOWER_FILL_PCT), tactic));
+    m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
     if (m.combatGauge < GAUGE_MAX) continue;
     m.combatGauge = 0;
     if (enc.checks.length >= CHECK_QUEUE_MAX) continue;
@@ -1002,6 +1054,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   const grace = state.party !== null ? CHECK_GRACE_TICKS * 2 : CHECK_GRACE_TICKS;
   if (c.grade === null && state.tick < c.impactTick + grace) return;
   enc.checks.shift();
+  enc.pauseTicks = CHECK_AFTER_PAUSE_TICKS;
   const grade: Grade = c.grade ?? 'miss';
   const m = state.monsters[c.monsterId];
   if (m.castingCheckId === c.id) m.castingCheckId = -1;

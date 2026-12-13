@@ -389,6 +389,8 @@ export interface Encounter {
   checks: Check[];
   nextCheckId: number;
   lastImpactTick: number;
+  /** 판정 직후 짧은 호흡 여운 남은 틱 (이 동안 나와 적의 행동 게이지 충전이 멈춘다) */
+  pauseTicks?: number;
 }
 
 /** lobby: 입장 전 준비 (창고·장비 정리, 시간이 흐르지 않음) */
@@ -448,6 +450,10 @@ export interface CombatFx {
   finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush';
   /** 그로기 피니시 정확도·차징 점수 (0~100) */
   score?: number;
+  /** 몬스터 기본 공격(평타) 여부 (전방 돌진 연출용) */
+  basicAttack?: boolean;
+  /** 공격·스킬에 실린 디버프 종류 (효과별 색상 베기 연출용) */
+  debuff?: DebuffKind;
 }
 
 export interface GameEvent {
