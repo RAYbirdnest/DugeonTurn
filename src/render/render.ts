@@ -13,6 +13,8 @@ import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
+import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
+import { drawMonsterHeadToken } from './monsterImages';
 
 const TS = 32; // 타일 한 칸의 화면 크기(px)
 
@@ -323,13 +325,15 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
       ctx.arc(x, y, TS * 0.5, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.beginPath();
-    ctx.arc(x, y, TS * 0.33, 0, Math.PI * 2);
-    ctx.fillStyle = cls.color;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#b9e0ff';
-    ctx.stroke();
+    if (!drawHeroToken(ctx, x, y, TS * 0.4, m.classId, '#b9e0ff', 2)) {
+      ctx.beginPath();
+      ctx.arc(x, y, TS * 0.33, 0, Math.PI * 2);
+      ctx.fillStyle = cls.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#b9e0ff';
+      ctx.stroke();
+    }
     drawBar(ctx, x - TS * 0.35, y + TS * 0.42, TS * 0.7, m.hp / Math.max(1, m.maxHp), m.phase === 'combat' ? '#e0602a' : '#5fbf5a', 3);
     if (m.phase === 'combat') txt(ctx, '⚔', x + TS * 0.38, y - TS * 0.55, 11, '#ffb08a', { bold: true });
   }
@@ -534,16 +538,50 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
       const vis = isVisible(state, x, y);
-      const wall = state.tiles[i] === TILE_WALL;
-      if (state.tiles[i] === TILE_DOOR) {
-        drawDoor(ctx, x * TS - camX, y * TS - camY, vis);
+      const tx = x * TS - camX;
+      const ty = y * TS - camY;
+      const tile = state.tiles[i];
+      if (tile === TILE_DOOR) {
+        const doorImg = vis ? getDungeonImage('door') : getDungeonImageDim('door');
+        if (doorImg !== null) {
+          ctx.drawImage(doorImg, tx, ty, TS, TS);
+        } else {
+          drawDoor(ctx, tx, ty, vis);
+        }
         continue;
       }
-      ctx.fillStyle = wall ? (vis ? '#3e3428' : '#1d1813') : vis ? '#2b241c' : '#15110d';
-      ctx.fillRect(x * TS - camX, y * TS - camY, TS, TS);
-      if (wall) continue;
-      ctx.strokeStyle = vis ? 'rgba(255,226,170,0.05)' : 'rgba(255,226,170,0.02)';
-      ctx.strokeRect(x * TS - camX + 0.5, y * TS - camY + 0.5, TS - 1, TS - 1);
+      if (tile === TILE_WALL) {
+        const southOpen = y + 1 < state.height && state.tiles[(y + 1) * state.width + x] !== TILE_WALL;
+        const wKey: DungeonAssetKey = southOpen ? 'wall' : 'wall_top';
+        const wallImg = vis ? getDungeonImage(wKey) : getDungeonImageDim(wKey);
+        if (wallImg !== null) {
+          ctx.drawImage(wallImg, tx, ty, TS, TS);
+        } else {
+          ctx.fillStyle = vis ? '#3e3428' : '#1d1813';
+          ctx.fillRect(tx, ty, TS, TS);
+        }
+        continue;
+      }
+      const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+      const mod = hash % 20;
+      const fKey: DungeonAssetKey = mod < 12 ? 'floor_0' : mod < 17 ? 'floor_1' : 'floor_2';
+      const floorImg = vis ? getDungeonImage(fKey) : getDungeonImageDim(fKey);
+      if (floorImg !== null) {
+        ctx.drawImage(floorImg, tx, ty, TS, TS);
+      } else {
+        ctx.fillStyle = vis ? '#2b241c' : '#15110d';
+        ctx.fillRect(tx, ty, TS, TS);
+        ctx.strokeStyle = vis ? 'rgba(255,226,170,0.05)' : 'rgba(255,226,170,0.02)';
+        ctx.strokeRect(tx + 0.5, ty + 0.5, TS - 1, TS - 1);
+      }
+      // 위쪽 칸이 벽이면 바닥 상단에 얕은 벽 그림자를 깐다
+      if (y > 0 && state.tiles[(y - 1) * state.width + x] === TILE_WALL) {
+        const sh = ctx.createLinearGradient(tx, ty, tx, ty + 7);
+        sh.addColorStop(0, vis ? 'rgba(0,0,0,0.44)' : 'rgba(0,0,0,0.28)');
+        sh.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = sh;
+        ctx.fillRect(tx, ty, TS, 7);
+      }
     }
   }
 
@@ -552,43 +590,70 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (c.kind === 'stash' || state.explored[c.y * state.width + c.x] === 0) continue;
     const cx = c.x * TS - camX;
     const cy = c.y * TS - camY;
+    const vis = isVisible(state, c.x, c.y);
     const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
     if (c.kind === 'chest') {
       const special = c.tier === 'hidden' ? '#ffe27a' : c.tier === 'vault' ? '#8ac8ff' : null;
       if (special !== null && full) {
-        // 숨겨진 상자·잠긴 방 상자: 빛나는 테두리
+        // 숨겨진 상자·잠긴 방 상자: 빛나는 바닥 오라
         ctx.save();
-        ctx.globalAlpha = 0.35 + 0.25 * Math.sin(info.realMs / 220);
+        ctx.globalAlpha = 0.3 + 0.22 * Math.sin(info.realMs / 220);
         ctx.fillStyle = special;
         ctx.beginPath();
-        ctx.arc(cx + TS / 2, cy + TS / 2, TS * 0.55, 0, Math.PI * 2);
+        ctx.arc(cx + TS / 2, cy + TS / 2, TS * 0.56, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
-      ctx.fillStyle = full ? (c.tier === 'hidden' ? '#d0a030' : c.tier === 'vault' ? '#4a6a9a' : '#a8742a') : '#4a3d28';
-      ctx.fillRect(cx + 6, cy + 9, TS - 12, TS - 16);
-      ctx.strokeStyle = full ? (special ?? '#ffd24a') : '#6a5a3a';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(cx + 6, cy + 9, TS - 12, TS - 16);
+      const cKey: DungeonAssetKey = !full ? 'chest_empty' : c.tier === 'hidden' ? 'chest_hidden' : c.tier === 'vault' ? 'chest_vault' : 'chest';
+      const cImg = vis ? getDungeonImage(cKey) : getDungeonImageDim(cKey);
+      if (cImg !== null) {
+        ctx.fillStyle = 'rgba(0,0,0,0.42)';
+        ctx.beginPath();
+        ctx.ellipse(cx + TS / 2, cy + TS * 0.82, TS * 0.38, TS * 0.16, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.drawImage(cImg, cx + 1, cy + 1, TS - 2, TS - 2);
+      } else {
+        ctx.fillStyle = full ? (c.tier === 'hidden' ? '#d0a030' : c.tier === 'vault' ? '#4a6a9a' : '#a8742a') : '#4a3d28';
+        ctx.fillRect(cx + 6, cy + 9, TS - 12, TS - 16);
+        ctx.strokeStyle = full ? (special ?? '#ffd24a') : '#6a5a3a';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx + 6, cy + 9, TS - 12, TS - 16);
+      }
       if (c.tier === 'hidden' && full) text(ctx, '★', cx + TS / 2, cy - 4, 12, '#fff3b0', 'center', true);
       // 퍽 '도둑의 눈': 미믹을 알아본다
-      if (c.mimic === true && !c.generated && (state.hero.mods?.mimicSense ?? 0) > 0 && isVisible(state, c.x, c.y)) {
+      if (c.mimic === true && !c.generated && (state.hero.mods?.mimicSense ?? 0) > 0 && vis) {
         text(ctx, '미믹?', cx + TS / 2, cy - 6, 10, '#ff7a6a', 'center', true);
       }
     } else if (c.kind === 'corpse') {
-      ctx.strokeStyle = full ? '#d8d0c0' : '#5a5650';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(cx + 8, cy + 8);
-      ctx.lineTo(cx + TS - 8, cy + TS - 8);
-      ctx.moveTo(cx + TS - 8, cy + 8);
-      ctx.lineTo(cx + 8, cy + TS - 8);
-      ctx.stroke();
+      const corpseImg = vis ? getDungeonImage('corpse') : getDungeonImageDim('corpse');
+      if (corpseImg !== null) {
+        ctx.save();
+        if (!full) ctx.globalAlpha = 0.42;
+        ctx.drawImage(corpseImg, cx + 1, cy + 1, TS - 2, TS - 2);
+        ctx.restore();
+      } else {
+        ctx.strokeStyle = full ? '#d8d0c0' : '#5a5650';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx + 8, cy + 8);
+        ctx.lineTo(cx + TS - 8, cy + TS - 8);
+        ctx.moveTo(cx + TS - 8, cy + 8);
+        ctx.lineTo(cx + 8, cy + TS - 8);
+        ctx.stroke();
+      }
     } else {
-      ctx.fillStyle = full ? '#8a6a4a' : '#4a3d30';
-      ctx.beginPath();
-      ctx.arc(cx + TS / 2, cy + TS / 2 + 2, 8, 0, Math.PI * 2);
-      ctx.fill();
+      const pileImg = vis ? getDungeonImage('pile') : getDungeonImageDim('pile');
+      if (pileImg !== null) {
+        ctx.save();
+        if (!full) ctx.globalAlpha = 0.42;
+        ctx.drawImage(pileImg, cx + 2, cy + 2, TS - 4, TS - 4);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = full ? '#8a6a4a' : '#4a3d30';
+        ctx.beginPath();
+        ctx.arc(cx + TS / 2, cy + TS / 2 + 2, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     // 아직 남은 게 있으면 반짝인다
     if (full && c.kind !== 'chest') {
@@ -602,23 +667,50 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (state.explored[st.y * state.width + st.x] === 0) continue;
     const cx = st.x * TS - camX + TS / 2;
     const cy = st.y * TS - camY + TS / 2;
+    const vis = isVisible(state, st.x, st.y);
     const si = SITE_INFO[st.kind];
+    const siteImg = vis ? getDungeonImage('site') : getDungeonImageDim('site');
     ctx.save();
     ctx.globalAlpha = st.used ? 0.35 : 1;
-    ctx.fillStyle = 'rgba(10,8,6,0.75)';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - TS * 0.42);
-    ctx.lineTo(cx + TS * 0.42, cy);
-    ctx.lineTo(cx, cy + TS * 0.42);
-    ctx.lineTo(cx - TS * 0.42, cy);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = st.used ? '#6a5a48' : si.color;
-    ctx.lineWidth = st.used ? 1 : 2 + Math.sin(info.realMs / 260);
-    ctx.stroke();
-    text(ctx, si.glyph, cx, cy - 7, 12, st.used ? '#8a7a68' : si.color, 'center', true);
+    if (siteImg !== null) {
+      if (!st.used) {
+        ctx.save();
+        ctx.globalAlpha = 0.28 + 0.2 * Math.sin(info.realMs / 260);
+        ctx.strokeStyle = si.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy + 1, TS * 0.46, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.drawImage(siteImg, cx - TS * 0.48, cy - TS * 0.48, TS * 0.96, TS * 0.96);
+      if (!st.used) {
+        // 오른쪽 위 작은 이벤트 심볼 뱃지
+        ctx.fillStyle = 'rgba(12,10,8,0.86)';
+        ctx.beginPath();
+        ctx.arc(cx + TS * 0.34, cy - TS * 0.32, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = si.color;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        text(ctx, si.glyph, cx + TS * 0.34, cy - TS * 0.32 - 5.5, 9, si.color, 'center', true);
+      }
+    } else {
+      ctx.fillStyle = 'rgba(10,8,6,0.75)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - TS * 0.42);
+      ctx.lineTo(cx + TS * 0.42, cy);
+      ctx.lineTo(cx, cy + TS * 0.42);
+      ctx.lineTo(cx - TS * 0.42, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = st.used ? '#6a5a48' : si.color;
+      ctx.lineWidth = st.used ? 1 : 2 + Math.sin(info.realMs / 260);
+      ctx.stroke();
+      text(ctx, si.glyph, cx, cy - 7, 12, st.used ? '#8a7a68' : si.color, 'center', true);
+    }
     ctx.restore();
-    if (!st.used && Math.abs(st.x - hero.x) + Math.abs(st.y - hero.y) <= 3 && isVisible(state, st.x, st.y)) {
+    if (!st.used && Math.abs(st.x - hero.x) + Math.abs(st.y - hero.y) <= 3 && vis) {
       text(ctx, si.name, cx, cy - TS * 0.95, 10, si.color, 'center', true);
     }
   }
@@ -629,9 +721,15 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const cx = e.x * TS - camX + TS / 2;
     const cy = e.y * TS - camY + TS / 2;
     if (!e.open) {
-      // 봉인된(아직 안 열린 / 무너져 막힌) 고정 탈출구: 회색 고리와 자물쇠
+      // 봉인된(아직 안 열린 / 무너져 막힌) 고정 탈출구: 어두운 포탈 바탕 + 회색 고리와 자물쇠
       if (!e.fixed) continue;
       ctx.save();
+      const dimPortal = getDungeonImageDim('portal');
+      if (dimPortal !== null) {
+        ctx.globalAlpha = 0.48;
+        ctx.drawImage(dimPortal, cx - TS * 0.48, cy - TS * 0.48, TS * 0.96, TS * 0.96);
+        ctx.globalAlpha = 1;
+      }
       ctx.strokeStyle = 'rgba(150,140,170,0.75)';
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
@@ -650,13 +748,23 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       }
       continue;
     }
-    ctx.beginPath();
-    ctx.arc(cx, cy, TS * (0.42 + 0.06 * Math.sin(info.realMs / 150)), 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(138,92,255,0.75)';
-    ctx.fill();
-    ctx.strokeStyle = '#d8c8ff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    const portalImg = getDungeonImage('portal');
+    if (portalImg !== null) {
+      const sz = TS * (1.02 + 0.06 * Math.sin(info.realMs / 170));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(info.realMs / 2400);
+      ctx.drawImage(portalImg, -sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy, TS * (0.42 + 0.06 * Math.sin(info.realMs / 150)), 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(138,92,255,0.75)';
+      ctx.fill();
+      ctx.strokeStyle = '#d8c8ff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
   }
 
   for (const m of state.monsters) {
@@ -666,7 +774,11 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const cy = m.y * TS - camY + TS / 2;
     const near = m.active && Math.abs(m.x - hero.x) + Math.abs(m.y - hero.y) <= ENCOUNTER_RANGE;
     const big = m.kind === 'stalker' || def.boss === true || def.named !== undefined;
-    // 등급: 엘리트 금빛 고리 · 나이트메어 붉은 고리(맥박) · 네임드 왕관 · 보스 큰 몸집
+    const mr = TS * (big ? 0.49 : 0.42);
+    const regroup = m.regroup > 0;
+    const ringColor = regroup ? '#7fd8ff' : m.stun > 0 ? '#8a8a8a' : m.active ? '#ff5a5a' : '#a88a5a';
+    const ringWidth = near && !regroup ? 3.5 : 2;
+    // 등급: 엘리트 금빛 고리 · 나이트메어 붉은 고리(맥박) · 네임드 분홍 고리
     if (m.tier !== 'normal' || def.named !== undefined) {
       const col = def.named !== undefined ? '#ff8ad8' : TIER_COLOR[m.tier];
       ctx.save();
@@ -674,26 +786,27 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.lineWidth = m.tier === 'nightmare' ? 3 : 2;
       ctx.globalAlpha = m.tier === 'nightmare' ? 0.65 + 0.35 * Math.sin(info.realMs / 140) : 0.9;
       ctx.beginPath();
-      ctx.arc(cx, cy, TS * (big ? 0.56 : 0.5), 0, Math.PI * 2);
+      ctx.arc(cx, cy, mr + 3.5, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
-    ctx.beginPath();
-    ctx.arc(cx, cy, TS * (big ? 0.46 : 0.38), 0, Math.PI * 2);
-    ctx.fillStyle = def.color;
-    ctx.fill();
-    const regroup = m.regroup > 0;
-    ctx.lineWidth = near && !regroup ? 4 : 2;
-    ctx.strokeStyle = regroup ? '#7fd8ff' : m.stun > 0 ? '#8a8a8a' : m.active ? '#ff5a5a' : 'rgba(255,255,255,0.25)';
-    ctx.stroke();
-    text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
+    if (!drawMonsterHeadToken(ctx, m.kind, cx, cy, mr, ringColor, ringWidth)) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, TS * (big ? 0.46 : 0.38), 0, Math.PI * 2);
+      ctx.fillStyle = def.color;
+      ctx.fill();
+      ctx.lineWidth = near && !regroup ? 4 : 2;
+      ctx.strokeStyle = regroup ? '#7fd8ff' : m.stun > 0 ? '#8a8a8a' : m.active ? '#ff5a5a' : 'rgba(255,255,255,0.25)';
+      ctx.stroke();
+      text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
+    }
     if (def.named !== undefined || (def.boss === true && m.kind !== 'stalker')) {
-      text(ctx, def.named !== undefined ? '♛' : '☠', cx, cy - TS * 0.98, 13, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
+      text(ctx, def.named !== undefined ? '♛' : '☠', cx, cy - TS * 1.02, 13, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
     }
     if (regroup) {
       // 후퇴로 떼어 낸 상대: 재정비 중에는 쫓아오지도, 다시 싸우지도 않는다
-      text(ctx, `재정비 ${Math.ceil((m.regroup * TICK_MS) / 1000)}`, cx, cy - TS * 0.95, 11, '#7fd8ff', 'center', true);
-    } else if (m.active) drawBar(ctx, cx - TS * 0.35, cy + TS * 0.42, TS * 0.7, m.moveGauge / GAUGE_MAX, '#ff5a5a');
+      text(ctx, `재정비 ${Math.ceil((m.regroup * TICK_MS) / 1000)}`, cx, cy - TS * 0.98, 11, '#7fd8ff', 'center', true);
+    } else if (m.active) drawBar(ctx, cx - TS * 0.35, cy + mr + 2, TS * 0.7, m.moveGauge / GAUGE_MAX, '#ff5a5a');
   }
 
   // 파티원 (쓰러지면 해골 + 남은 시간·살리는 진행 고리)
@@ -712,14 +825,18 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   } else {
     // 달리기: 뒤로 바람 줄기 + 금빛 테 · 숨참: 주황 맥박 + 땀방울
     if (hero.sprint && !hero.winded) drawSpeedLines(ctx, px, py, info.realMs);
-    ctx.beginPath();
-    ctx.arc(px, py, TS * 0.36, 0, Math.PI * 2);
-    ctx.fillStyle = cls.color;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#ffffff';
-    ctx.stroke();
-    text(ctx, cls.short, px, py - 8, 13, '#ffffff', 'center', true);
+    const pr = TS * 0.44;
+    const pRing = hero.sprint && !hero.winded ? '#f6d26a' : '#f4ecd8';
+    if (!drawHeroToken(ctx, px, py, pr, hero.classId, pRing, 2.2)) {
+      ctx.beginPath();
+      ctx.arc(px, py, TS * 0.36, 0, Math.PI * 2);
+      ctx.fillStyle = cls.color;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      text(ctx, cls.short, px, py - 8, 13, '#ffffff', 'center', true);
+    }
     // 스테미너 고리 (가득 차 있고 걷는 중이면 숨긴다)
     const st = hero.stamina / hero.derived.staminaMax;
     if (hero.sprint || st < 0.999) {
@@ -727,16 +844,16 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.6)';
       ctx.beginPath();
-      ctx.arc(px, py, TS * 0.5, 0, Math.PI * 2);
+      ctx.arc(px, py, TS * 0.54, 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = hero.winded ? `rgba(255,140,60,${0.6 + 0.4 * Math.sin(info.realMs / 120)})` : hero.sprint ? '#f6d26a' : 'rgba(246,210,106,0.55)';
       ctx.beginPath();
-      ctx.arc(px, py, TS * 0.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * st);
+      ctx.arc(px, py, TS * 0.54, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * st);
       ctx.stroke();
       ctx.restore();
     }
     if (hero.winded) drawSweat(ctx, px, py, info.realMs);
-    drawBar(ctx, px - TS * 0.35, py + TS * 0.42 + 4, TS * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
+    drawBar(ctx, px - TS * 0.35, py + pr + 4, TS * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
   }
 
   // 저주의 안개 (원형 자기장): 원 바깥은 보랏빛 안개, 다음 안전 구역은 점선 원

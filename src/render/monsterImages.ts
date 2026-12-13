@@ -36,6 +36,7 @@ const entries = new Map<MonsterKind, Entry>();
 const tintCache = new Map<string, HTMLCanvasElement>();
 const silCache = new Map<string, HTMLCanvasElement>();
 const rimCache = new Map<string, HTMLCanvasElement>();
+const headCache = new Map<MonsterKind, HTMLCanvasElement>();
 let preloaded = false;
 
 /** GitHub Pages 하위 경로와 캐시 무효화를 반영한 이미지 주소 */
@@ -197,6 +198,157 @@ export function drawMonsterImage(
       }
     }
   }
+  ctx.restore();
+  return true;
+}
+
+/** 탐험 맵 원형 토큰용 몬스터별 머리 크롭 비율 (실제 알파 바운딩 박스 기준 중심 rx·ry, 반지름 rr) */
+const HEAD_SPEC: Record<MonsterKind, { rx: number; ry: number; rr: number }> = {
+  goblin: { rx: 0.5, ry: 0.22, rr: 0.27 },
+  skeletonArcher: { rx: 0.5, ry: 0.19, rr: 0.24 },
+  ghoul: { rx: 0.5, ry: 0.22, rr: 0.27 },
+  rat: { rx: 0.5, ry: 0.32, rr: 0.31 },
+  spider: { rx: 0.5, ry: 0.46, rr: 0.34 },
+  skeletonWarrior: { rx: 0.5, ry: 0.18, rr: 0.24 },
+  orc: { rx: 0.5, ry: 0.22, rr: 0.26 },
+  cultist: { rx: 0.5, ry: 0.19, rr: 0.24 },
+  wraith: { rx: 0.5, ry: 0.2, rr: 0.25 },
+  slime: { rx: 0.5, ry: 0.54, rr: 0.36 },
+  mimic: { rx: 0.5, ry: 0.44, rr: 0.38 },
+  boneKing: { rx: 0.5, ry: 0.21, rr: 0.26 },
+  fleshGolem: { rx: 0.5, ry: 0.21, rr: 0.26 },
+  namedGoblin: { rx: 0.5, ry: 0.22, rr: 0.27 },
+  namedGhoul: { rx: 0.5, ry: 0.22, rr: 0.27 },
+  namedWraith: { rx: 0.5, ry: 0.2, rr: 0.25 },
+  namedOrc: { rx: 0.5, ry: 0.22, rr: 0.26 },
+  stalker: { rx: 0.5, ry: 0.2, rr: 0.25 },
+  rival: { rx: 0.5, ry: 0.19, rr: 0.24 },
+};
+
+/** 몬스터 일러스트의 실제 본체 바운딩 박스(0~1 정규화)를 1회 계산한다 */
+function contentBounds(img: HTMLImageElement): { x0: number; y0: number; x1: number; y1: number } {
+  const fallback = { x0: 0.1, y0: 0.06, x1: 0.9, y1: 0.96 };
+  if (typeof document === 'undefined') return fallback;
+  try {
+    const s = 96;
+    const probe = document.createElement('canvas');
+    probe.width = s;
+    probe.height = s;
+    const g = probe.getContext('2d');
+    if (g === null) return fallback;
+    g.drawImage(img, 0, 0, s, s);
+    const data = g.getImageData(0, 0, s, s).data;
+    let minX = s;
+    let minY = s;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        if (data[(y * s + x) * 4 + 3] > 20) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX <= minX || maxY <= minY) return fallback;
+    return { x0: minX / s, y0: minY / s, x1: (maxX + 1) / s, y1: (maxY + 1) / s };
+  } catch {
+    return fallback;
+  }
+}
+
+/** 몬스터 머리 영역만 원형 메달로 오려낸 오프스크린 캔버스(96×96)를 1회 만들어 캐시한다 */
+function headTokenCanvas(kind: MonsterKind, img: HTMLImageElement): HTMLCanvasElement | null {
+  const hit = headCache.get(kind);
+  if (hit !== undefined) return hit;
+  if (typeof document === 'undefined') return null;
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  if (nw <= 0 || nh <= 0) return null;
+
+  const box = contentBounds(img);
+  const bx = box.x0 * nw;
+  const by = box.y0 * nh;
+  const bw = Math.max(1, (box.x1 - box.x0) * nw);
+  const bh = Math.max(1, (box.y1 - box.y0) * nh);
+  const spec = HEAD_SPEC[kind];
+  const sr = Math.min(Math.min(nw, nh) * 0.48, Math.max(bw, bh) * spec.rr);
+  const cx = Math.max(sr, Math.min(nw - sr, bx + bw * spec.rx));
+  const cy = Math.max(sr, Math.min(nh - sr, by + bh * spec.ry));
+
+  const sz = 96;
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+
+  g.save();
+  g.beginPath();
+  g.arc(sz / 2, sz / 2, sz / 2 - 1, 0, Math.PI * 2);
+  g.clip();
+  const bg = g.createRadialGradient(sz * 0.42, sz * 0.35, sz * 0.08, sz / 2, sz / 2, sz * 0.55);
+  bg.addColorStop(0, '#342923');
+  bg.addColorStop(1, '#14100e');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, sz, sz);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(img, cx - sr, cy - sr, sr * 2, sr * 2, 0, 0, sz, sz);
+  g.restore();
+
+  headCache.set(kind, c);
+  return c;
+}
+
+/**
+ * 탐험 맵용 몬스터 머리 원형 메달 토큰을 그린다.
+ * 전투 몬스터 일러스트가 준비되지 않았으면 false를 돌려 기존 원형 폴백을 그리게 한다.
+ */
+export function drawMonsterHeadToken(
+  ctx: CanvasRenderingContext2D,
+  kind: MonsterKind,
+  cx: number,
+  cy: number,
+  r: number,
+  ringColor: string,
+  ringWidth = 2,
+): boolean {
+  if (!preloaded) preloadMonsterImages();
+  const entry = entries.get(kind);
+  if (entry === undefined || entry.status !== 'ready') return false;
+  const head = headTokenCanvas(kind, entry.img);
+  if (head === null) return false;
+
+  ctx.save();
+  // 바닥 그림자
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + r * 0.82, r * 0.88, r * 0.34, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(head, cx - r, cy - r, r * 2, r * 2);
+
+  // 메달 테두리 (안쪽 음영 + 상태 테두리 + 상단 미세 빛)
+  ctx.strokeStyle = 'rgba(0,0,0,0.68)';
+  ctx.lineWidth = ringWidth + 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = ringColor;
+  ctx.lineWidth = ringWidth;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255,244,218,0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.max(1, r - ringWidth * 0.5 - 0.5), -Math.PI * 0.82, -Math.PI * 0.18);
+  ctx.stroke();
   ctx.restore();
   return true;
 }

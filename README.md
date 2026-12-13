@@ -189,6 +189,11 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.29단계 (v0.29 · Gemini NEON 008)**
+
+- 탐험 던전 지형·오브젝트 14종 다크 판타지 손그림 에셋 적용(`public/assets/dungeon/*.webp`, `src/render/dungeonImages.ts`, `src/render/render.ts`): 석조 바닥 3종(기본·균열·이끼), 입체 석벽·윗면·벽 그림자, 철제 자물쇠 잠긴 문, 회전 고대 룬 탈출 포탈, 보물상자 4종(일반·잠긴 방 금고·숨겨진 황금 상자·열린 빈 상자), 해골 유해, 가죽 보따리, 석조 이벤트 제단 (앱 시작 시 선로딩·시야 밖 어두운 타일 오프스크린 캐시)
+- 탐험 맵 영웅·파티원을 직업 초상화 원형 메달 토큰(`drawHeroToken`)으로, 몬스터 19종을 전투 일러스트 머리 영역 정밀 크롭 원형 메달 토큰(`drawMonsterHeadToken`)으로 통일해 가독성과 화풍 일관성을 높였다
+
 **4.28단계 (v0.28 · Gemini NEON 007)**
 
 - 직업 4종(`warrior`·`barbarian`·`rogue`·`ranger`) 및 상인 3종(`npc_potion`·`npc_weapon`·`npc_armor`) 다크 판타지 손그림 초상화 일러스트 적용(`public/assets/portraits/*.webp`, `src/render/portraitImages.ts`·`src/render/portrait.ts`, 체력 감소에 따른 핏빛 비네트·피격/회복 번쩍임·쓰러짐 흑백 연출 유지)
