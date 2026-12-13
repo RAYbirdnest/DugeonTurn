@@ -24,7 +24,8 @@ import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Hero, Item } from '../sim/types';
 import { drawFx, drawShine, type InvUi } from './inventory';
-import { FONT_SCALES, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
+import { drawLobbyBg } from './lobbyBg';
 import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
@@ -118,7 +119,7 @@ function gearIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numb
 export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: number, info: ChromeInfo): void {
   const L = lobbyLayout(w, h);
   const s = L.s;
-  drawBackdrop(ctx, w, h);
+  if (!drawLobbyBg(ctx, w, h, info.now)) drawBackdrop(ctx, w, h);
   // 위쪽 띠
   const g = ctx.createLinearGradient(0, 0, 0, L.top);
   g.addColorStop(0, 'rgba(30,24,18,0.96)');
@@ -749,6 +750,8 @@ export interface OptionsInfo {
   vibrate: boolean;
   /** 글자 크기 배율 */
   fontScale: number;
+  /** 탐험 던전 확대 배율 */
+  mapZoom: number;
   touch: boolean;
   signedIn: boolean;
   account: string;
@@ -757,7 +760,7 @@ export interface OptionsInfo {
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'vibrate' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -772,24 +775,32 @@ function optionsLayout(w: number, h: number): OL {
   const top = L.top + (UI.compact ? 8 : 18 * s);
   const gap = UI.compact ? 8 : 14 * s;
   const cw = (w - pad * 2 - gap * 2) / 3;
-  const ch = Math.min(h - pad - top, UI.compact ? 400 : 440 * s);
+  const ch = Math.min(h - pad - top, UI.compact ? 420 : 470 * s);
   const cols = [0, 1, 2].map((i) => ({ x: pad + i * (cw + gap), y: top, w: cw, h: ch }));
+  const headH = UI.compact ? 40 : 48 * s;
   const bh = UI.compact ? MIN_TOUCH : 40 * s;
   const y0 = (c: Rect, k: number): number => c.y + (UI.compact ? 46 : 54 * s) + k * (bh + (UI.compact ? 30 : 36 * s));
   const full = (c: Rect, k: number): Rect => ({ x: c.x + 14, y: y0(c, k), w: c.w - 28, h: bh });
+  // 왼쪽 '조작' 칸은 4개 항목(진동·지연·글자 크기·던전 확대)이 모두 들어가도록 동적 간격
   const c0 = cols[0];
+  const step0 = Math.min(bh + (UI.compact ? 24 : 30 * s), Math.max(46, (ch - headH - 8) / 4));
+  const bh0 = Math.min(bh, Math.max(UI.compact ? 32 : 34 * s, step0 - (UI.compact ? 17 : 22 * s)));
+  const y0Left = (k: number): number => c0.y + headH + k * step0;
   const small = UI.compact ? MIN_TOUCH + 4 : 46 * s;
-  const latY = y0(c0, 1);
-  const fontY = y0(c0, 2);
+  const latY = y0Left(1);
+  const fontY = y0Left(2);
+  const zoomY = y0Left(3);
   return {
     s,
     cols,
     rows: {
-      vibrate: full(c0, 0),
-      latMinus: { x: c0.x + 14, y: latY, w: small, h: bh },
-      latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh },
-      fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh },
-      fontPlus: { x: c0.x + c0.w - 14 - small, y: fontY, w: small, h: bh },
+      vibrate: { x: c0.x + 14, y: y0Left(0), w: c0.w - 28, h: bh0 },
+      latMinus: { x: c0.x + 14, y: latY, w: small, h: bh0 },
+      latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh0 },
+      fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh0 },
+      fontPlus: { x: c0.x + c0.w - 14 - small, y: fontY, w: small, h: bh0 },
+      zoomMinus: { x: c0.x + 14, y: zoomY, w: small, h: bh0 },
+      zoomPlus: { x: c0.x + c0.w - 14 - small, y: zoomY, w: small, h: bh0 },
       login: full(cols[1], 0),
       nickname: full(cols[1], 1),
       copyId: full(cols[1], 2),
@@ -824,6 +835,13 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   txt(ctx, fit(ctx, fl, midW, 16 * s, true, false, valMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
   txt(ctx, fit(ctx, '글자 크기', midW, 10.5 * s, false, false, subMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
   note(R.fontMinus, '모든 화면의 글자 크기 (칸에 맞춰 자동 조정)');
+  // 던전 확대 (탐험 카메라 줌 배율, PC·모바일 공통)
+  button(ctx, R.zoomMinus, '−', { s });
+  button(ctx, R.zoomPlus, '+', { s });
+  const zl = MAP_ZOOMS.find((z) => z.v === info.mapZoom)?.label ?? `${info.mapZoom}×`;
+  txt(ctx, fit(ctx, zl, midW, 16 * s, true, false, valMax), (R.zoomMinus.x + R.zoomMinus.w + R.zoomPlus.x) / 2, R.zoomMinus.y + R.zoomMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
+  txt(ctx, fit(ctx, '던전 확대', midW, 10.5 * s, false, false, subMax), (R.zoomMinus.x + R.zoomMinus.w + R.zoomPlus.x) / 2, R.zoomMinus.y + R.zoomMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
+  note(R.zoomMinus, '탐험 화면 카메라 확대 배율 (기본 1.5×)');
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
@@ -1202,10 +1220,10 @@ function merchLayout(w: number, h: number): MerchLayout {
   const pad = compact ? 8 : 14 * s;
   const top = L.top + (compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const cardsW = compact ? Math.max(130, Math.min(170, w * 0.19)) : 232 * s;
-  const questW = compact ? Math.max(200, Math.min(280, w * 0.3)) : 310 * s;
+  const cardsW = compact ? Math.max(152, Math.min(196, w * 0.22)) : 268 * s;
+  const questW = compact ? Math.max(204, Math.min(286, w * 0.31)) : 326 * s;
   const gap = compact ? 6 : 10 * s;
-  const ch = compact ? (availH - gap * 2) / 3 : Math.min(118 * s, (availH - gap * 2) / 3);
+  const ch = compact ? (availH - gap * 2) / 3 : Math.min(138 * s, (availH - gap * 2) / 3);
   const cards = [0, 1, 2].map((i) => ({ x: pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
   const mx = pad + cardsW + pad;
   const mw = w - mx - pad - questW - pad;
@@ -1283,20 +1301,24 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? def.color : hov ? 'rgba(201,160,82,0.75)' : undefined, glow: on, corners: on });
     const q = currentQuest(id, st);
     const ready = q !== null && questDone(st, q, stashItems(state));
-    const fs = Math.min(56, Math.max(36, r.h * 0.45));
-    drawNpcFace(ctx, { x: r.x + 8, y: r.y + 8, w: fs, h: fs }, id, now);
-    const tx = r.x + 8 + fs + 8;
-    const nmMax = Math.max(11, Math.floor(r.h * 0.18));
-    const subMax = Math.max(9, Math.floor(r.h * 0.14));
-    txt(ctx, fit(ctx, def.name, r.x + r.w - 8 - tx, 14 * s, true, true, nmMax), tx, r.y + 8, 14 * s, on ? def.color : T.text, { bold: true, title: true, maxPx: nmMax });
-    txt(ctx, fit(ctx, def.title, r.x + r.w - 8 - tx, 12 * s, false, false, subMax), tx, r.y + 8 + fontPx(14 * s, nmMax) + 4 * s, 12 * s, T.textDim, { maxPx: subMax });
+    const padIn = UI.compact ? 6 : 8 * s;
+    const fs = Math.min(r.w * 0.44, Math.max(46, r.h - padIn * 2));
+    drawNpcFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, id, now);
+    const tx = r.x + padIn + fs + (UI.compact ? 7 : 10 * s);
+    const tw = Math.max(40, r.x + r.w - padIn - tx);
+    const nmMax = Math.max(11, Math.floor(r.h * 0.17));
+    const subMax = Math.max(9, Math.floor(r.h * 0.13));
+    txt(ctx, fit(ctx, def.name, tw, 14 * s, true, true, nmMax), tx, r.y + padIn, 14 * s, on ? def.color : T.text, { bold: true, title: true, maxPx: nmMax });
+    const titleY = r.y + padIn + fontPx(14 * s, nmMax) + 3 * s;
+    txt(ctx, fit(ctx, def.title, tw, 12 * s, false, false, subMax), tx, titleY, 12 * s, T.textDim, { maxPx: subMax });
+    if (ready) txt(ctx, fit(ctx, '! 의뢰 완료', tw, 11 * s, true, false, subMax), tx, titleY + fontPx(12 * s, subMax) + 3 * s, 11 * s, T.ok, { bold: true, maxPx: subMax });
     const lv = affinityLevel(st.affinity);
     const nx = nextLevelAt(st.affinity);
     const affStr = `우호도 Lv${lv}${nx === null ? ' (최고)' : ` · ${st.affinity}/${nx}`}`;
-    const affY = r.y + r.h - 13 * s - fontPx(11 * s, subMax) - 4 * s;
-    txt(ctx, fit(ctx, affStr, r.w - (ready ? 86 : 20), 11 * s, true, false, subMax), r.x + 10, affY, 11 * s, T.goldHi, { bold: true, maxPx: subMax });
-    meter(ctx, r.x + 10, r.y + r.h - 13 * s, r.w - 20, 5 * s, nx === null ? 1 : st.affinity / nx, def.color, `merch.aff.${id}`);
-    if (ready) txt(ctx, '! 의뢰 완료', r.x + r.w - 10, affY, 11 * s, T.ok, { align: 'right', bold: true, maxPx: subMax });
+    const barY = r.y + r.h - padIn - 5 * s;
+    const affY = barY - fontPx(11 * s, subMax) - 4 * s;
+    txt(ctx, fit(ctx, affStr, tw, 11 * s, true, false, subMax), tx, affY, 11 * s, T.goldHi, { bold: true, maxPx: subMax });
+    meter(ctx, tx, barY, tw, 5 * s, nx === null ? 1 : st.affinity / nx, def.color, `merch.aff.${id}`);
   });
 
   // 사기 / 팔기
@@ -1367,22 +1389,27 @@ function drawQuestPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: Ga
   const x = r.x + 12;
   const maxW = r.w - 24;
   let y = r.y + 12;
-  const fs = UI.compact ? 52 : 64 * s;
+  const fs = UI.compact ? Math.min(80, Math.floor(r.h * 0.24)) : Math.min(112 * s, Math.floor(r.h * 0.24));
   const qMax = 15;
   const qBodyMax = 13;
   drawNpcFace(ctx, { x, y, w: fs, h: fs }, id, now);
-  txt(ctx, fit(ctx, def.name, maxW - fs - 10, 15 * s, true, true, 18), x + fs + 10, y + 4, 15 * s, def.color, { bold: true, title: true, maxPx: 18 });
-  txt(ctx, def.title, x + fs + 10, y + 6 + fontPx(15 * s, 18) + 2 * s, 12 * s, T.textDim, { maxPx: qBodyMax });
+  const rx = x + fs + 10;
+  const rw = Math.max(60, maxW - fs - 10);
+  txt(ctx, fit(ctx, def.name, rw, 15 * s, true, true, 18), rx, y + 2, 15 * s, def.color, { bold: true, title: true, maxPx: 18 });
+  const ty = y + 4 + fontPx(15 * s, 18) + 2 * s;
+  txt(ctx, fit(ctx, def.title, rw, 12 * s, false, false, qBodyMax), rx, ty, 12 * s, T.textDim, { maxPx: qBodyMax });
+  const grLh = fontPx(11 * s, qBodyMax) + 3 * s;
+  let gy = ty + fontPx(12 * s, qBodyMax) + 6 * s;
+  for (const ln of wrap(ctx, `“${def.greeting}”`, rw, 11 * s, false, qBodyMax).slice(0, UI.compact ? 2 : 3)) {
+    if (gy + grLh > y + fs + 4) break;
+    txt(ctx, ln, rx, gy, 11 * s, T.textSub, { maxPx: qBodyMax });
+    gy += grLh;
+  }
   y += fs + 8;
   ctx.save();
   ctx.beginPath();
   ctx.rect(r.x + 2, r.y + 2, r.w - 4, Math.max(0, M.questBtn.y - r.y - 6));
   ctx.clip();
-  const grLh = fontPx(11 * s, qBodyMax) + 4 * s;
-  for (const ln of wrap(ctx, `“${def.greeting}”`, maxW, 11 * s, false, qBodyMax).slice(0, UI.compact ? 2 : 3)) {
-    txt(ctx, ln, x, y, 11 * s, T.textSub, { maxPx: qBodyMax });
-    y += grLh;
-  }
   y += 5 * s;
   const lv = affinityLevel(st.affinity);
   const nx = nextLevelAt(st.affinity);

@@ -189,6 +189,12 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.30단계 (v0.30 · Gemini NEON 009)**
+
+- 탐험 화면 카메라 기본 1.5× 확대 및 로비 옵션 → 조작 `던전 확대` (1.0×~2.0×) 조절 추가(`src/render/layout.ts`, `src/render/render.ts`, `src/render/lobby.ts`, `src/main.ts`)
+- 로비 배경을 흐릿하게 후처리한 다크 판타지 선술집 내부 일러스트로 교체(`public/assets/bg/lobby_tavern.webp`, `src/render/lobbyBg.ts`)
+- 상인 탭 왼쪽 상인 카드 3장과 오른쪽 상인 소개·의뢰 패널의 상인 초상화 크기 확대(`src/render/lobby.ts`)
+
 **4.29단계 (v0.29 · Gemini NEON 008)**
 
 - 탐험 던전 지형·오브젝트 14종 다크 판타지 손그림 에셋 적용(`public/assets/dungeon/*.webp`, `src/render/dungeonImages.ts`, `src/render/render.ts`): 석조 바닥 3종(기본·균열·이끼), 입체 석벽·윗면·벽 그림자, 철제 자물쇠 잠긴 문, 회전 고대 룬 탈출 포탈, 보물상자 4종(일반·잠긴 방 금고·숨겨진 황금 상자·열린 빈 상자), 해골 유해, 가죽 보따리, 석조 이벤트 제단 (앱 시작 시 선로딩·시야 밖 어두운 타일 오프스크린 캐시)

@@ -6,8 +6,8 @@ import type { Dir } from '../sim/types';
  * touch: 손가락 조작 (가상 방향 패드·엄지 버튼·끌기 미리보기 띄우기)
  * compact: 휴대폰 가로 화면처럼 작은 화면 (모바일 전용 배치, 터치 영역 44px 이상)
  */
-/** fontScale: 옵션 '글자 크기' (0.9 작게 · 1 보통 · 1.15 크게 · 1.3 아주 크게) */
-export const UI = { touch: false, compact: false, fontScale: 1 };
+/** fontScale: 옵션 '글자 크기' · mapZoom: 옵션 '던전 확대' (기본 1.5배) */
+export const UI = { touch: false, compact: false, fontScale: 1, mapZoom: 1.5 };
 
 /** 옵션 '글자 크기' 단계 [2026-12-13 QA] */
 export const FONT_SCALES: readonly { v: number; label: string }[] = [
@@ -15,6 +15,15 @@ export const FONT_SCALES: readonly { v: number; label: string }[] = [
   { v: 1, label: '보통' },
   { v: 1.15, label: '크게' },
   { v: 1.3, label: '아주 크게' },
+];
+
+/** 옵션 '던전 확대' 단계 (탐험 카메라 줌 배율, 기본 1.5×) */
+export const MAP_ZOOMS: readonly { v: number; label: string }[] = [
+  { v: 1, label: '1.0×' },
+  { v: 1.25, label: '1.25×' },
+  { v: 1.5, label: '1.5×' },
+  { v: 1.75, label: '1.75×' },
+  { v: 2, label: '2.0×' },
 ];
 
 /** 손가락으로 누르기 편한 최소 크기 (px) */
