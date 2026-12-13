@@ -1,6 +1,6 @@
 // Gemini용 코드 묶음 만들기: 구글 드라이브가 .ts를 동영상으로 인식해서 못 읽으므로, 소스를 .txt 몇 개로 합친다.
 // 사용: npm run context   (출력: 참고/neon-context-*.txt, 기존 묶음은 덮어쓴다)
-// 머지할 때 Claude가 코드 정리가 다 끝난 뒤 실행하고, 이 파일들만 담은 커밋을 하나 더 만든다.
+// neon-* 브랜치에 올리면 GitHub Actions(.github/workflows/check.yml)가 점검 통과 뒤 실행하고, 이 파일들만 담은 커밋을 하나 더 만든다.
 import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ for (const f of code) groups.set(group(f), [...(groups.get(group(f)) ?? []), f])
 mkdirSync(outDir, { recursive: true });
 for (const f of readdirSync(outDir)) if (/^neon-context-.*\.txt$/.test(f)) rmSync(join(outDir, f));
 
-const note = `코드 기준 커밋 ${head} (v${version}). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다.`;
+const note = `코드 기준 커밋 ${head} (v${version}). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.`;
 const assets = files.filter((f) => f.startsWith('public/assets/')).map((f) => f.replace('public/assets/', ''));
 const idx = [
   'DungeonTurn 코드 묶음 인덱스',

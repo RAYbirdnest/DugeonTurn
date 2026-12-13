@@ -1,0 +1,43 @@
+# neon-* 브랜치에 올릴 때마다 자동 점검한다 (muse는 git·npm을 못 쓰므로 여기서 대신 한다)
+# 1) typecheck  2) build  3) 손상 점검(scripts/check-diff.mjs)  4) 통과하면 코드 묶음(참고/neon-context-*.txt)을 만들어 같은 브랜치에 커밋
+name: 점검
+
+on:
+  push:
+    branches: ['neon-*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  점검:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: git fetch origin main
+      - run: node scripts/check-diff.mjs origin/main
+      - name: 코드 묶음 갱신
+        if: github.event_name == 'push'
+        run: |
+          npm run context
+          if [ -n "$(git status --porcelain 참고)" ]; then
+            git config user.name "점검 봇"
+            git config user.email "actions@users.noreply.github.com"
+            git add 참고
+            git commit -m "참고: 코드 묶음 갱신 (코드 기준 $(git rev-parse --short=7 HEAD))"
+            git push origin HEAD:${{ github.ref_name }}
+          fi
