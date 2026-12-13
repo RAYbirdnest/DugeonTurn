@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 f872711 (v0.31). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4021줄
+# neon-context-04-rest.txt · 코드 기준 커밋 67874d4 (v0.32). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4062줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -3045,7 +3045,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (349줄) =====
+===== FILE: src/patchNotes.ts (361줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3057,6 +3057,18 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.32',
+    date: '2026-12-14',
+    title: 'QA 7차: 던전 상호작용 · 바바리안 그로기 조정 · 이벤트 난이도 · 스택 나누기 · 보급품 수령',
+    items: [
+      '던전 내 보물상자·시체·이벤트·미믹이 밟는 즉시 열리거나 기습하지 않도록 바꾸고, 발밑 대상 위에서 상호작용 버튼(PC E/F/Space · 모바일 전용 버튼)을 눌러 직접 열도록 통일했다',
+      '바바리안 그로기 피니시(두개골 분쇄)의 타수와 피해 배율을 하향 조정하고, 선두 몬스터가 그로기 상태일 때는 후위 몬스터의 지원 공격이 모두 취소·정지되도록 개선했다',
+      '던전 이벤트의 문턱 요구 스탯과 확률 기준을 상향해 장비·스탯 육성 가치를 높이고, 나이트메어 던전에서는 요구 스탯과 성공률 난이도가 추가로 올라가도록 차등 적용했다',
+      '가방과 창고(상자 포함)에서 겹쳐 쌓인 소모품·재료를 원하는 개수만큼 떼어 낼 수 있는 "나누기" 기능을 추가했다',
+      '던전 사망 시 기본 장비·소모품이 자동으로 채워지지 않고 빈손 상태로 복귀하도록 수정했으며, 로비 홈의 "기본 보급품 수령" 버튼으로 최초 시작·사망 후 1회 무료 보급품을 직접 받을 수 있다',
+    ],
+  },
   {
     version: '0.31',
     date: '2026-12-14',
@@ -3396,7 +3408,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (378줄) =====
+===== FILE: src/profile.ts (407줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -3436,6 +3448,8 @@ export interface Profile {
   trainXp: Partial<Record<TrainKey, number>>;
   /** 사용자가 정한 닉네임 (이메일·본명 노출 금지, 2~12자) */
   nickname?: string;
+  /** 직업별 무료 기본 보급품 수령 가능 여부 (최초 시작 · 던전 사망 시 true, 수령 · 탈출 시 false) */
+  supplyReady?: Partial<Record<ClassId, boolean>>;
 }
 
 /** 닉네임 정리: 앞뒤 공백 제거, '@' 포함(이메일) 차단, 2~12자. 조건에 안 맞으면 빈 문자열 */
@@ -3477,7 +3491,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {} };
+  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {}, supplyReady: { warrior: true, barbarian: true, rogue: true } };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -3581,6 +3595,13 @@ function migrate(raw: unknown): Profile | null {
   if (isObj(raw.trainXp)) for (const k of TRAIN_KEYS) p.trainXp[k] = Math.min(1_000_000, num(raw.trainXp[k], 0));
   const nick = cleanNickname(raw.nickname);
   if (nick !== '') p.nickname = nick;
+  const sr: Partial<Record<ClassId, boolean>> = {};
+  if (isObj(raw.supplyReady)) {
+    for (const cls of PLAYABLE_CLASSES) sr[cls] = raw.supplyReady[cls] === true;
+  } else {
+    for (const cls of PLAYABLE_CLASSES) sr[cls] = Object.keys(p.loadouts[cls] ?? {}).length === 0;
+  }
+  p.supplyReady = sr;
   if (isObj(raw.progress)) {
     for (const cls of CLASS_IDS) {
       const pr = raw.progress[cls];
@@ -3635,6 +3656,15 @@ export function classSkillsOf(p: Profile, cls: ClassId): SkillId[] {
 export function withSkills(p: Profile, cls: ClassId, ids: readonly SkillId[]): Profile {
   const cur = p.progress[cls] ?? { xp: 0, perks: [] };
   return { ...p, progress: { ...p.progress, [cls]: { ...cur, skills: validSkills(cls, levelOf(cur.xp).level, ids) } } };
+}
+
+/** 이 직업이 로비에서 기본 장비·소모품 보급을 수령할 수 있는지 */
+export function canClaimSupply(p: Profile, cls: ClassId): boolean {
+  return p.supplyReady?.[cls] === true;
+}
+
+export function withSupplyReady(p: Profile, cls: ClassId, ready: boolean): Profile {
+  return { ...p, supplyReady: { ...(p.supplyReady ?? {}), [cls]: ready } };
 }
 
 export function withXp(p: Profile, cls: ClassId, gained: number): Profile {
@@ -3737,14 +3767,14 @@ export function lobbySnapshot(p: Profile, state: GameState): Profile {
 export const NIGHTMARE_FEE = 200;
 
 export function onEnter(p: Profile, state: GameState): Profile {
-  const loadouts = { ...p.loadouts };
-  delete loadouts[state.hero.classId];
+  const cls = state.hero.classId;
   return {
     ...p,
     stash: compactStacks(state.stashLeft),
     pocket: state.pocket.map((e) => e.item),
-    loadouts,
-    lastClass: state.hero.classId,
+    loadouts: { ...p.loadouts, [cls]: {} },
+    supplyReady: { ...(p.supplyReady ?? {}), [cls]: true },
+    lastClass: cls,
     runs: p.runs + 1,
   };
 }
@@ -3762,14 +3792,25 @@ export function onEnd(p0: Profile, state: GameState): Profile {
     trainXp: addTrainXpTo(p0.trainXp, state.hero.trainXp ?? {}, trainingPct(p0.hideout)),
     hideout: growHerbs(p0.hideout),
   };
+  const cls = state.hero.classId;
   const pocket = state.pocket.map((e) => e.item);
   const merchants = markRestock(p.merchants);
-  if (state.phase !== 'escaped') return { ...p, stash: compactStacks(state.stashLeft), pocket, merchants };
+  if (state.phase !== 'escaped') {
+    return {
+      ...p,
+      stash: compactStacks(state.stashLeft),
+      pocket,
+      loadouts: { ...p.loadouts, [cls]: {} },
+      supplyReady: { ...(p.supplyReady ?? {}), [cls]: true },
+      merchants,
+    };
+  }
   return {
     ...p,
     stash: compactStacks([...state.stashLeft, ...state.bag.map((e) => e.item)]),
     pocket,
-    loadouts: { ...p.loadouts, [state.hero.classId]: equipmentOf(state) },
+    loadouts: { ...p.loadouts, [cls]: equipmentOf(state) },
+    supplyReady: { ...(p.supplyReady ?? {}), [cls]: false },
     escapes: p.escapes + 1,
     merchants: applyKills(merchants, state.kills),
   };

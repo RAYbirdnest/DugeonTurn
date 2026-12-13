@@ -302,6 +302,8 @@ export interface HomeInfo {
   xpBoost: number;
   /** 은신처 한 줄 (시설 레벨) */
   hideoutLine: string;
+  /** 로비 무료 기본 보급품 수령 가능 여부 (최초 시작 · 던전 사망 후) */
+  canClaimSupply?: boolean;
 }
 
 export interface HomeChatLine {
@@ -327,6 +329,8 @@ interface HomeLayout {
   center: Rect;
   enter: Rect;
   solo: Rect | null;
+  /** 무료 기본 보급품 수령 버튼 (수령 가능할 때만) */
+  supply: Rect | null;
   /** 던전 테마 칩 2개 (파티원이면 없음) */
   theme: Rect[];
   /** 던전 난이도 칩 2개 (파티원이면 없음) */
@@ -336,7 +340,7 @@ interface HomeLayout {
   news: Rect;
 }
 
-function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout {
+function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false): HomeLayout {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
   const pad = UI.compact ? 8 : 18 * s;
@@ -367,7 +371,10 @@ function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout 
   const themeY = diffY - dh - (UI.compact ? 5 : 6 * s);
   const diff = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: diffY, w: dw, h: dh }));
   const theme = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: themeY, w: dw, h: dh }));
-  return { s, left, right, center, enter, solo, theme, diff, chat, news: newsBox };
+  const supH = UI.compact ? 36 : 36 * s;
+  const supAnchorY = solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : enter.y;
+  const supply = canClaimSupply ? { x: enter.x, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: enter.w, h: supH } : null;
+  return { s, left, right, center, enter, solo, supply, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -605,7 +612,7 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
 }
 
 export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, info: HomeInfo): void {
-  const H = homeLayout(w, h, info.party);
+  const H = homeLayout(w, h, info.party, info.canClaimSupply === true);
   const s = H.s;
   const cards = homeCards(info);
   cards.left.forEach((c, i) => drawCard(ctx, H.left[i], c, info.badges[c.key] ?? 0, s, false));
@@ -618,7 +625,8 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const nameS = (UI.compact ? 22 : 30) * s;
   const below = UI.compact ? 96 : 150 * s;
   const themeExtra = H.theme.length > 0 ? H.theme[0].h + 6 : 0;
-  const fs = Math.max(52, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra));
+  const supplyExtra = H.supply !== null ? H.supply.h + (UI.compact ? 6 : 8 * s) : 0;
+  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra - supplyExtra));
   const fx = C.x + (C.w - fs) / 2;
   const fy = C.y + (UI.compact ? 2 : 6 * s);
   // 발밑 빛
@@ -630,7 +638,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const fr = { x: fx, y: fy, w: fs, h: fs };
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
-  const limitY = (H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
+  const limitY = (H.supply ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
@@ -703,6 +711,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 17 : 20, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
+  if (H.supply !== null) button(ctx, H.supply, '📦 기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
   // 던전 테마: 지하미궁 · 저주받은 성
   const themes: DungeonTheme[] = ['dungeon', 'castle'];
   const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
@@ -729,6 +738,7 @@ export type HomeHit =
   | { kind: 'card'; key: LobbyTab | 'party' }
   | { kind: 'enter' }
   | { kind: 'solo' }
+  | { kind: 'supply' }
   | { kind: 'chatCh'; ch: 'all' | 'party' }
   | { kind: 'chatOpen' }
   | { kind: 'login' }
@@ -737,8 +747,8 @@ export type HomeHit =
   | { kind: 'difficulty'; d: Difficulty }
   | null;
 
-export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: number, y: number): HomeHit {
-  const H = homeLayout(w, h, info.party);
+export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'>, x: number, y: number): HomeHit {
+  const H = homeLayout(w, h, info.party, info.canClaimSupply === true);
   const keysL: (LobbyTab | 'party')[] = ['class', 'gear', 'hideout'];
   const keysR: LobbyTab[] = ['merchant', 'trade', 'social'];
   for (let i = 0; i < 3; i++) {
@@ -747,6 +757,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: 
   }
   if (inRect(H.enter, x, y)) return { kind: 'enter' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
+  if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
   for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: i === 0 ? 'dungeon' : 'castle' };
   for (let i = 0; i < H.diff.length; i++) if (inRect(H.diff[i], x, y)) return { kind: 'difficulty', d: i === 0 ? 'normal' : 'nightmare' };
   if (H.news.h >= 70 && inRect(H.news, x, y)) return { kind: 'news' };
@@ -870,7 +881,7 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   panel(ctx, O.cols[2], { title: '초기화', s, accent: 'rgba(224,98,74,0.7)' });
   button(ctx, R.resetClass, `${CLASSES[info.classId].name} 초기화`, { s });
-  note(R.resetClass, '이 직업 장비를 기본으로 · 끼던 장비는 창고로');
+  note(R.resetClass, '이 직업 착용 장비를 모두 해제해 창고로 옮긴다');
   button(ctx, R.resetAll, '모든 기록 초기화', { s, kind: 'danger' });
   note(R.resetAll, '창고·장비·골드·상인·전적 전부 (되돌릴 수 없음)', '#ff9a8a');
   button(ctx, R.withdraw, '회원 탈퇴', { s, kind: 'danger', disabled: !info.signedIn });

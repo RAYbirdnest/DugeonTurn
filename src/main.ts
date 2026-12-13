@@ -7,7 +7,7 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_MAX, herbStored, type FacilityId } from './hideout';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
@@ -33,6 +33,7 @@ import {
   invPointerDown,
   invPointerMove,
   invPointerUp,
+  selectedItem,
   spawnRevealFx,
   takeAllCmds,
   updateReveal,
@@ -77,8 +78,8 @@ import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpV
 import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
-import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS } from './sim/items';
-import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, setCamp, setClassSkills, setPerks, step } from './sim/sim';
+import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, stackCount } from './sim/items';
+import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -1003,6 +1004,8 @@ function invCmd(cmd: Exclude<Cmd, null>): void {
   if (cmd.kind === 'drop') inv.revealed.add(cmd.itemId);
   if (isLobby()) {
     applyLobbyCmd(state, cmd);
+    const stash = accessibleContainer(state);
+    if (stash !== undefined) for (const it of stash.items) inv.revealed.add(it.id);
     for (const ev of state.events) handleEvent(ev);
     saveLobby();
   } else {
@@ -1085,6 +1088,36 @@ function onInventoryDown(x: number, y: number, touch: boolean): void {
     case 'action': {
       const a = actionsFor(state, inv)[hit.index];
       if (a === undefined) return;
+      if (a.cmd.kind === 'split') {
+        const item = selectedItem(state, inv.sel);
+        const total = item === null ? 0 : stackCount(item);
+        const itemId = a.cmd.itemId;
+        closePopup(inv);
+        if (item === null || total <= 1) return;
+        if (total === 2) {
+          invCmd({ kind: 'split', itemId, count: 1 });
+          inv.sel = null;
+          return;
+        }
+        const half = Math.floor(total / 2);
+        void askText({
+          title: `${itemBase(item).name} 나누기 (1 ~ ${total - 1}개)`,
+          placeholder: String(half),
+          initial: String(half),
+          numeric: true,
+          maxLength: 2,
+        }).then((v) => {
+          if (v === null || v === '') return;
+          const n = Math.floor(Number(v));
+          if (!Number.isFinite(n) || n < 1 || n >= total) {
+            toast(`1 ~ ${total - 1} 사이의 숫자를 입력하세요`, 'err');
+            return;
+          }
+          invCmd({ kind: 'split', itemId, count: n });
+          inv.sel = null;
+        });
+        return;
+      }
       invCmd(a.cmd);
       if (a.cmd.kind !== 'equip') inv.sel = null;
       closePopup(inv);
@@ -1252,6 +1285,14 @@ window.addEventListener('keydown', (e) => {
     }
     if (e.code === 'Escape') {
       chooseSite(-1);
+      return;
+    }
+  }
+  // 탐험 상호작용 (E/F/Space): 발밑 상자·시체·이벤트·미믹
+  if (!mapOpen && !invOpen && openSite(state) === null && (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space')) {
+    if (interactTarget(state) !== null) {
+      e.preventDefault();
+      if (!e.repeat) pending.push({ kind: 'interact' });
       return;
     }
   }
@@ -1517,6 +1558,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     perkSlots: perkSlots(classLevel(profile, h.classId)),
     xpBoost: profile.xpBoost,
     hideoutLine: hideoutLine(),
+    canClaimSupply: canClaimSupply(profile, h.classId),
   };
 }
 
@@ -1547,14 +1589,36 @@ function partyView(): HomeInfo['party'] {
   };
 }
 
+/** 로비 무료 기본 보급품 수령 (최초 시작 · 던전 사망 후 1회) */
+function claimStarterSupply(): void {
+  if (!isLobby()) return;
+  const cls = state.hero.classId;
+  if (!canClaimSupply(profile, cls)) return void toast('이미 보급품을 받았다 (사망 후 다시 받을 수 있다)', 'info');
+  const res = grantStarterSupplies(state);
+  const stash = accessibleContainer(state);
+  if (stash !== undefined) for (const it of stash.items) inv.revealed.add(it.id);
+  profile = withSupplyReady(profile, cls, false);
+  saveLobby();
+  const parts: string[] = [];
+  if (res.equipped > 0) parts.push(`장비 ${res.equipped}개 장착`);
+  if (res.toBag > 0) parts.push(`가방 ${res.toBag}개`);
+  if (res.toStash > 0) parts.push(`창고 ${res.toStash}개`);
+  toast(`${CLASSES[cls].name} 기본 보급품 수령: ${parts.join(' · ')}`, 'ok');
+  haptic('ok');
+}
+
 function onHomeDown(x: number, y: number): void {
-  const hit = hitHome(cssW, cssH, { party: partyView() }, x, y);
+  const hit = hitHome(cssW, cssH, { party: partyView(), canClaimSupply: canClaimSupply(profile, state.hero.classId) }, x, y);
   if (hit === null) return;
   if (hit.kind === 'card') {
     if (hit.key === 'party' || (hit.key === 'social' && social.party !== null)) {
       socialUi = { ...socialUi, view: 'party', sel: null, page: 0 };
       setLobbyTab('social');
     } else setLobbyTab(hit.key);
+    return;
+  }
+  if (hit.kind === 'supply') {
+    claimStarterSupply();
     return;
   }
   if (hit.kind === 'solo') {
@@ -1748,10 +1812,10 @@ function onOptionsDown(x: number, y: number): void {
   }
 }
 
-/** 지금 직업 초기화: 끼던 장비는 창고로, 이 직업은 기본 장비로 */
+/** 지금 직업 초기화: 끼던 장비를 모두 해제해 창고로 옮긴다 (무한 보급 방지를 위해 보급 수령 여부는 바꾸지 않는다) */
 function resetClass(): void {
   const cls = state.hero.classId;
-  if (!window.confirm(`${CLASSES[cls].name} 장비를 기본 장비로 되돌릴까요? (끼던 장비는 창고로 갑니다)`)) return;
+  if (!window.confirm(`${CLASSES[cls].name}의 착용 장비를 모두 해제해 창고로 옮길까요?`)) return;
   const stash = accessibleContainer(state);
   if (stash === undefined) return;
   for (const slot of EQUIP_SLOTS) {
@@ -1761,12 +1825,10 @@ function resetClass(): void {
     stash.items.push(it);
   }
   saveLobby();
-  const loadouts = { ...profile.loadouts };
-  delete loadouts[cls];
-  profile = { ...profile, loadouts };
+  profile = { ...profile, loadouts: { ...profile.loadouts, [cls]: {} } };
   saveProfile(profile);
   openLobby(cls, 'options');
-  toast(`${CLASSES[cls].name}을(를) 기본 장비로 되돌렸다 · 끼던 장비는 창고에`, 'ok');
+  toast(`${CLASSES[cls].name}의 착용 장비를 모두 창고로 옮겼다`, 'ok');
 }
 
 /** 로비 탭 바꾸기 (거래 탭은 매물을, 결투장은 상대를 새로 불러온다) */
@@ -1898,6 +1960,10 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   const L = exploreLayout(cssW, cssH);
+  if (openSite(state) === null && interactTarget(state) !== null && inRect(L.interact, x, y)) {
+    pending.push({ kind: 'interact' });
+    return;
+  }
   if (inRect(L.map, x, y)) {
     mapOpen = true;
     return;
@@ -2152,6 +2218,11 @@ function handleEvent(ev: GameEvent): void {
       break;
     case 'inventory':
       if (ev.text.includes('정리')) toast(ev.text, ev.text.startsWith('가방을') ? 'ok' : 'err');
+      else if (ev.text.includes('나누었다')) {
+        const c = accessibleContainer(state);
+        if (c !== undefined) for (const it of c.items) inv.revealed.add(it.id);
+        toast(ev.text, 'ok');
+      } else if (ev.text.includes('빈칸이 없다')) toast(ev.text, 'err');
       break;
     case 'party':
       toast(ev.text, 'info');
@@ -4069,10 +4140,11 @@ function leaveNow(): void {
     link?.send(guest.leader, { t: 'leave' } satisfies GuestMsg);
     guest = null;
   }
+  const wasDead = state.phase === 'dead';
   watchSlot = null;
   gWatch = { on: false, state: null, name: '' };
   watchFx = [];
-  openLobby(state.hero.classId, 'gear');
+  openLobby(state.hero.classId, wasDead ? 'home' : 'gear');
   syncLink();
 }
 

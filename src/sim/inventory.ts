@@ -2,7 +2,7 @@
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
-import { canStack, isConsumable, itemBase, itemTitle, itemValue, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
+import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -734,6 +734,39 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'tidy': {
       if (state.bag.length === 0) return true;
       log(state, 'inventory', tidyBag(state) ? '가방을 정리했다' : '이 모양으로는 더 정리할 수 없다');
+      return true;
+    }
+    case 'split': {
+      const src = findSource(state, cmd.itemId);
+      if (src === null || !isConsumable(src.item)) return true;
+      const total = stackCount(src.item);
+      const take = Math.floor(cmd.count);
+      if (take < 1 || take >= total) return true;
+      if (src.from === 'bag') {
+        const [bc, br] = bagDims(state);
+        const spot = findFreeSpot(state.bag, bc, br, src.item);
+        if (spot === null) {
+          log(state, 'inventory', '가방에 나눌 빈칸이 없다');
+          return true;
+        }
+        src.item.count = total - take;
+        const piece = makeItem(state, src.item.baseId, src.item.rarity, take);
+        state.bag.push({ item: piece, x: spot.x, y: spot.y, rot: spot.rot });
+        log(state, 'inventory', `나누었다: ${itemBase(src.item).name} ${total - take} / ${take}`);
+        return true;
+      }
+      if (src.from === 'container') {
+        if (src.container.kind === 'stash' && src.container.items.length >= STASH_MAX) {
+          log(state, 'warn', `창고가 가득 찼다 (${src.container.items.length}/${STASH_MAX}) · 정리한 뒤에 나눌 수 있다`);
+          return true;
+        }
+        const idx = src.container.items.indexOf(src.item);
+        src.item.count = total - take;
+        const piece = makeItem(state, src.item.baseId, src.item.rarity, take);
+        src.container.items.splice(idx >= 0 ? idx + 1 : src.container.items.length, 0, piece);
+        log(state, 'inventory', `나누었다: ${itemBase(src.item).name} ${total - take} / ${take}`);
+        return true;
+      }
       return true;
     }
     case 'stack': {

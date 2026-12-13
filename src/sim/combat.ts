@@ -101,7 +101,7 @@ export function groggySlashCount(groggyTicks: number, classId?: ClassId): number
     case 'warrior':
       return clamp(Math.floor(groggyTicks / 24), 1, 2);
     case 'barbarian':
-      return clamp(Math.floor((groggyTicks + 3) / 10), GROGGY_BARB_MIN_HITS, GROGGY_BARB_MAX_HITS);
+      return clamp(Math.floor((groggyTicks + 4) / 16), GROGGY_BARB_MIN_HITS, GROGGY_BARB_MAX_HITS);
     default:
       return clamp(Math.floor((groggyTicks + 2) / GROGGY_SLASH_TICKS_PER_HIT), GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS);
   }
@@ -352,6 +352,10 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
   m.groggySpots = cls === 'rogue' ? makeGroggySpots(state.seed, m.id, state.tick, hits) : undefined;
   m.combatGauge = 0;
   cancelChecks(enc, m);
+  // QA 7차: 선두가 그로기에 들어가면 후위 몬스터의 진행 중인 지원 공격도 모두 취소한다
+  if (m.id === enc.leaderId) {
+    for (const fid of enc.followerIds) cancelChecks(enc, state.monsters[fid]);
+  }
   const head = prefix !== undefined ? `${prefix}: ${defOf(state, m).name}` : defOf(state, m).name;
   const tag = cls === 'rogue' ? `약점 ${hits}곳 노출` : cls === 'warrior' ? `승리의 일격 ${hits}회 가능` : cls === 'barbarian' ? `두개골 분쇄 ${hits}타 가능` : `난도질 ${hits}타 가능`;
   log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · ${tag}`);
@@ -565,7 +569,7 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
   if (cls === 'barbarian') {
     leader.groggyHitsLeft = left - 1;
     const hitNum = max - left + 1;
-    const timeBonus = Math.floor(totalTicks / 3);
+    const timeBonus = Math.floor(totalTicks / 6);
     const powerPct = GROGGY_BARB_BASE_PCT + Math.floor((score * GROGGY_BARB_FORCE_BONUS_PCT) / 100) + timeBonus;
     const label = `두개골 분쇄 ${hitNum}`;
     log(state, 'heroAct', `${label}/${max}`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: w.ranged, finisher: 'barbarianCrush', score } });
@@ -933,8 +937,9 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   lowHpPerks(state);
 }
 
-/** 후위는 이동하지 않고, 기존 빈도 그대로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 */
+/** 후위는 이동하지 않고, 기존 빈도 그대로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 (QA 7차: 선두 그로기 중에는 완전 정지) */
 function followersTurn(state: GameState, enc: Encounter): void {
+  if (state.monsters[enc.leaderId]?.groggy > 0) return;
   for (const id of enc.followerIds) {
     const m = state.monsters[id];
     const def = defOf(state, m);
@@ -1007,6 +1012,8 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   const missCut = grade === 'miss' ? (h.mods?.missReducePct ?? 0) : 0;
   // 후위(선두가 아닌) 몬스터의 공격은 피해 절반 [2026-12-13 QA]
   const rear = c.type === 'support' || m.id !== enc.leaderId;
+  // QA 7차: 선두 그로기 중에는 후위 지원 공격이 발동하지 않는다
+  if (rear && state.monsters[enc.leaderId]?.groggy > 0) return;
   const raw = weakened(rear ? pct(c.damage, FOLLOWER_DMG_PCT) : c.damage, m.debuffs);
   const dmg = cut >= 100 ? 0 : mitigate(h, pct(pct(raw, 100 - cut), 100 - missCut));
   const counter = grade === 'perfect' && c.type !== 'support';

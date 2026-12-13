@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 f872711 (v0.31). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 11737줄
+# neon-context-02-render.txt · 코드 기준 커밋 67874d4 (v0.32). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 11764줄
 
 
 ===== FILE: src/render/castleImages.ts (76줄) =====
@@ -2018,7 +2018,7 @@ export function hitHideout(w: number, h: number, x: number, y: number): HideoutH
 }
 
 
-===== FILE: src/render/inventory.ts (1410줄) =====
+===== FILE: src/render/inventory.ts (1412줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -2449,12 +2449,14 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       const c = accessibleContainer(state);
       if (c === undefined || !ui.revealed.has(item.id)) return out;
       out.push({ label: lobby ? '가방으로 꺼내기' : '가져가기', cmd: { kind: 'take', containerId: c.id, itemId: item.id } });
+      if (isConsumable(item) && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
       out.push(...equipActions(state, item));
       return out.slice(0, 4);
     }
     case 'bag':
       if (!lobby && item.baseId === 'potion') out.push({ label: '사용', cmd: { kind: 'item', item: 'potion' } });
       out.push(...equipActions(state, item));
+      if (isConsumable(item) && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
       if (pocketAllowed(item)) out.push({ label: '주머니에 넣기', cmd: { kind: 'pocket', itemId: item.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out.slice(0, 4);
@@ -3430,7 +3432,7 @@ export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, 
 }
 
 
-===== FILE: src/render/layout.ts (311줄) =====
+===== FILE: src/render/layout.ts (317줄) =====
 // 화면 배치. 렌더러와 입력(버튼 영역)이 같은 값을 쓴다.
 import type { Dir } from '../sim/types';
 
@@ -3636,6 +3638,8 @@ export interface ExploreLayout {
   swap: Rect | null;
   /** 터치: 달리기 켜기/끄기 (방향 패드 위) */
   sprint: Rect | null;
+  /** 발밑 상자·시체·이벤트 상호작용 버튼 (대상이 있을 때만 표시) */
+  interact: Rect;
   dpad: DPad | null;
   /** PC: 화면 아래 가운데 단축 막대 (무기 2칸 · 물약 · 투척 · 열쇠 · 지도 · 가방) */
   hotbar: Hotbar | null;
@@ -3686,6 +3690,8 @@ function hotbarLayout(w: number, h: number): Hotbar {
 export function exploreLayout(w: number, h: number): ExploreLayout {
   if (!UI.touch) {
     const hb = hotbarLayout(w, h);
+    const iw = Math.min(260, Math.round(230 * hb.s));
+    const ih = Math.max(34, Math.round(38 * hb.s));
     return {
       map: hb.map,
       bag: hb.bag,
@@ -3694,6 +3700,7 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
       swap: { x: hb.main.x, y: hb.main.y, w: hb.sub.x + hb.sub.w - hb.main.x, h: hb.main.h },
       // PC: 얼굴 판 아래 상태 줄의 첫 칸 (눌러서 켜고 끈다)
       sprint: { x: 4, y: statusRowY(), w: 128, h: 30 },
+      interact: { x: w / 2 - iw / 2, y: hb.box.y - ih - 24, w: iw, h: ih },
       dpad: null,
       hotbar: hb,
     };
@@ -3705,11 +3712,12 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const potion = { x: swap.x - gap - b, y: swap.y, w: b, h: b };
   const bag = { x: swap.x, y: swap.y - gap - b, w: b, h: b };
   const map = { x: potion.x, y: bag.y, w: b, h: b };
+  const interact = { x: map.x, y: map.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
   const key = Math.max(52, Math.min(64, Math.round(h * 0.15)));
   const size = key * 3;
   const area = { x: pad, y: h - pad - size, w: size, h: size };
   const sprint = { x: pad, y: area.y - 10 - MIN_TOUCH, w: size, h: MIN_TOUCH };
-  return { map, bag, potion, swap, sprint, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key }, hotbar: null };
+  return { map, bag, potion, swap, sprint, interact, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key }, hotbar: null };
 }
 
 /** 탐험 화면 왼쪽 위 얼굴 판 아래 상태 줄의 y */
@@ -3743,7 +3751,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (1510줄) =====
+===== FILE: src/render/lobby.ts (1521줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -4048,6 +4056,8 @@ export interface HomeInfo {
   xpBoost: number;
   /** 은신처 한 줄 (시설 레벨) */
   hideoutLine: string;
+  /** 로비 무료 기본 보급품 수령 가능 여부 (최초 시작 · 던전 사망 후) */
+  canClaimSupply?: boolean;
 }
 
 export interface HomeChatLine {
@@ -4073,6 +4083,8 @@ interface HomeLayout {
   center: Rect;
   enter: Rect;
   solo: Rect | null;
+  /** 무료 기본 보급품 수령 버튼 (수령 가능할 때만) */
+  supply: Rect | null;
   /** 던전 테마 칩 2개 (파티원이면 없음) */
   theme: Rect[];
   /** 던전 난이도 칩 2개 (파티원이면 없음) */
@@ -4082,7 +4094,7 @@ interface HomeLayout {
   news: Rect;
 }
 
-function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout {
+function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false): HomeLayout {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
   const pad = UI.compact ? 8 : 18 * s;
@@ -4113,7 +4125,10 @@ function homeLayout(w: number, h: number, party: HomeInfo['party']): HomeLayout 
   const themeY = diffY - dh - (UI.compact ? 5 : 6 * s);
   const diff = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: diffY, w: dw, h: dh }));
   const theme = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: themeY, w: dw, h: dh }));
-  return { s, left, right, center, enter, solo, theme, diff, chat, news: newsBox };
+  const supH = UI.compact ? 36 : 36 * s;
+  const supAnchorY = solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : enter.y;
+  const supply = canClaimSupply ? { x: enter.x, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: enter.w, h: supH } : null;
+  return { s, left, right, center, enter, solo, supply, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -4351,7 +4366,7 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
 }
 
 export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, info: HomeInfo): void {
-  const H = homeLayout(w, h, info.party);
+  const H = homeLayout(w, h, info.party, info.canClaimSupply === true);
   const s = H.s;
   const cards = homeCards(info);
   cards.left.forEach((c, i) => drawCard(ctx, H.left[i], c, info.badges[c.key] ?? 0, s, false));
@@ -4364,7 +4379,8 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const nameS = (UI.compact ? 22 : 30) * s;
   const below = UI.compact ? 96 : 150 * s;
   const themeExtra = H.theme.length > 0 ? H.theme[0].h + 6 : 0;
-  const fs = Math.max(52, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra));
+  const supplyExtra = H.supply !== null ? H.supply.h + (UI.compact ? 6 : 8 * s) : 0;
+  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra - supplyExtra));
   const fx = C.x + (C.w - fs) / 2;
   const fy = C.y + (UI.compact ? 2 : 6 * s);
   // 발밑 빛
@@ -4376,7 +4392,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const fr = { x: fx, y: fy, w: fs, h: fs };
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
-  const limitY = (H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
+  const limitY = (H.supply ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
@@ -4449,6 +4465,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 17 : 20, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
+  if (H.supply !== null) button(ctx, H.supply, '📦 기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
   // 던전 테마: 지하미궁 · 저주받은 성
   const themes: DungeonTheme[] = ['dungeon', 'castle'];
   const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
@@ -4475,6 +4492,7 @@ export type HomeHit =
   | { kind: 'card'; key: LobbyTab | 'party' }
   | { kind: 'enter' }
   | { kind: 'solo' }
+  | { kind: 'supply' }
   | { kind: 'chatCh'; ch: 'all' | 'party' }
   | { kind: 'chatOpen' }
   | { kind: 'login' }
@@ -4483,8 +4501,8 @@ export type HomeHit =
   | { kind: 'difficulty'; d: Difficulty }
   | null;
 
-export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: number, y: number): HomeHit {
-  const H = homeLayout(w, h, info.party);
+export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'>, x: number, y: number): HomeHit {
+  const H = homeLayout(w, h, info.party, info.canClaimSupply === true);
   const keysL: (LobbyTab | 'party')[] = ['class', 'gear', 'hideout'];
   const keysR: LobbyTab[] = ['merchant', 'trade', 'social'];
   for (let i = 0; i < 3; i++) {
@@ -4493,6 +4511,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party'>, x: 
   }
   if (inRect(H.enter, x, y)) return { kind: 'enter' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
+  if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
   for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: i === 0 ? 'dungeon' : 'castle' };
   for (let i = 0; i < H.diff.length; i++) if (inRect(H.diff[i], x, y)) return { kind: 'difficulty', d: i === 0 ? 'normal' : 'nightmare' };
   if (H.news.h >= 70 && inRect(H.news, x, y)) return { kind: 'news' };
@@ -4616,7 +4635,7 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   panel(ctx, O.cols[2], { title: '초기화', s, accent: 'rgba(224,98,74,0.7)' });
   button(ctx, R.resetClass, `${CLASSES[info.classId].name} 초기화`, { s });
-  note(R.resetClass, '이 직업 장비를 기본으로 · 끼던 장비는 창고로');
+  note(R.resetClass, '이 직업 착용 장비를 모두 해제해 창고로 옮긴다');
   button(ctx, R.resetAll, '모든 기록 초기화', { s, kind: 'danger' });
   note(R.resetAll, '창고·장비·골드·상인·전적 전부 (되돌릴 수 없음)', '#ff9a8a');
   button(ctx, R.withdraw, '회원 탈퇴', { s, kind: 'danger', disabled: !info.signedIn });
@@ -7835,11 +7854,12 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
 }
 
 
-===== FILE: src/render/render.ts (1069줄) =====
+===== FILE: src/render/render.ts (1077줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
+import { interactTarget } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
@@ -7850,6 +7870,7 @@ import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKi
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
+import { openSite } from './sitePrompt';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getCastleImage, getCastleImageDim, type CastleAssetKey } from './castleImages';
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
@@ -8809,6 +8830,12 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   } else if (L.hotbar !== null) {
     drawHotbar(ctx, L.hotbar, state, info.realMs);
   }
+  // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
+  const target = openSite(state) === null ? interactTarget(state) : null;
+  if (target !== null) {
+    const label = UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (E/F)`;
+    button(ctx, L.interact, label, { kind: 'primary', size: UI.touch ? 15 : 13, title: true });
+  }
   noteWeaponSwap(state, info.realMs);
   drawSwapFlash(ctx, w, L.hotbar !== null ? L.hotbar.box.y - 40 : L.swap !== null ? L.swap.y - (L.map.h + 30) : h - 120, state, info.realMs);
 
@@ -8823,7 +8850,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, '이동: WASD·방향키 또는 화면 누르기 · Shift 달리기 · 상자·시체 위에 서면 루팅 · ◆ 이벤트 · 탈출구 위에서 버티면 탈출', w / 2, L.hotbar.box.y - 16, 11, 'rgba(236,224,194,0.45)', 'center');
+    text(ctx, '이동: WASD·방향키 또는 화면 누르기 · Shift 달리기 · 상자·시체·이벤트 위에서 E/F로 상호작용 · 탈출구 위에서 버티면 탈출', w / 2, L.hotbar.box.y - 16, 11, 'rgba(236,224,194,0.45)', 'center');
   }
 }
 
