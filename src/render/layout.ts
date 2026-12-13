@@ -53,13 +53,13 @@ export interface CombatLayout {
   /** 직접 고르는 행동 [기본 공격, 직업 스킬, 무기 스킬, 이동] */
   actions: Rect[];
   swap: Rect;
-  /** 모바일·터치 전투 전용 탭(받아치기·연속 터치·지원 쳐내기) 버튼. PC는 null */
-  tap: Rect | null;
+  /** 화면 중앙 판정 과녁 버튼 (PC·모바일 공통: 받아치기·연속·지원 탭, 스왑 판정 때는 스왑 버튼 겸용) */
+  tap: Rect;
   axe: Rect;
   potion: Rect;
   retreat: Rect;
   distance: Rect;
-  /** 판정 레인: 들어오는 공격이 키 그림으로 흘러와 왼쪽 큰 키(판정선)에 닿을 때 누른다 */
+  /** 판정 레인: 양쪽 끝(또는 방향별 한쪽)에서 노트가 흘러와 정중앙 과녁에 겹칠 때 입력한다 */
   lane: Rect;
   enemyX: number;
   /** 거리 1일 때 상대가 서는 바닥 높이 */
@@ -81,8 +81,6 @@ export function combatLayout(w: number, h: number): CombatLayout {
   const potion = { x: swap.x, y: bottomY - pad * 0.6 - btn, w: half, h: btn };
   const axe = { x: swap.x + half + pad * 0.6, y: potion.y, w: half, h: btn };
   const retreat = { x: swap.x, y: potion.y - pad * 0.6 - btn * 0.8, w: swap.w, h: btn * 0.8 };
-  // 태블릿 등 큰 터치 화면에서도 후퇴 위에 전용 탭 버튼을 둔다
-  const tap = UI.touch ? { x: swap.x, y: retreat.y - pad * 0.6 - btn * 0.9, w: swap.w, h: btn * 0.9 } : null;
   const portrait = { x: pad, y: h - pad - 128 * s, w: 280 * s, h: 128 * s };
   // 행동 버튼 4개는 화면 아래 가운데 (판정 레인 바로 밑: 눈을 덜 옮기게)
   const actions: Rect[] = [];
@@ -90,8 +88,12 @@ export function combatLayout(w: number, h: number): CombatLayout {
   const ag = pad * 0.6;
   const ax = w / 2 - (aw * 4 + ag * 3) / 2;
   for (let i = 0; i < 4; i++) actions.push({ x: ax + i * (aw + ag), y: bottomY, w: aw, h: btn });
-  const laneW = Math.max(aw * 4 + ag * 3, 480 * s);
-  const lane = { x: w / 2 - laneW / 2, y: bottomY - pad * 0.8 - 56 * s, w: laneW, h: 56 * s };
+  const laneW = Math.max(aw * 4 + ag * 3, 500 * s);
+  const laneH = 58 * s;
+  const lane = { x: w / 2 - laneW / 2, y: bottomY - pad * 0.8 - laneH, w: laneW, h: laneH };
+  // 화면 정중앙 판정 과녁 (PC·모바일 공통: 공격 받아치기 기믹을 화면 중앙에 모은다)
+  const tapSz = Math.max(64, Math.round(laneH * 1.24));
+  const tap = { x: w / 2 - tapSz / 2, y: lane.y + lane.h / 2 - tapSz / 2, w: tapSz, h: tapSz };
   const topBar = { x: w * 0.22, y: pad, w: w * 0.56, h: 62 * s };
   const info = { x: w - pad - 220 * s, y: topBar.y + topBar.h + pad, w: 220 * s, h: 200 * s };
   const log = { x: pad, y: topBar.y + topBar.h + pad, w: 320 * s, h: 150 * s };
@@ -144,16 +146,17 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
   const px = pad + ab * 2 + gap + pad;
   const portrait = { x: px, y: h - pad - 84 * s, w: Math.min(230 * s, swap.x - px - pad - 120), h: 84 * s };
   const topBar = { x: w * 0.24, y: pad, w: w * 0.52, h: 54 * s };
-  // 모바일 전용 탭 버튼: 오른쪽 물약·투척 위 고정 자리 (받아치기·연속 터치·지원 쳐내기)
-  const tapH = Math.max(MIN_TOUCH + 6, Math.round(56 * s));
-  const tap = { x: swap.x, y: Math.max(topBar.y + topBar.h + 4, potion.y - pad - tapH), w: swap.w, h: tapH };
-  const info = { x: w - pad - 200 * s, y: topBar.y + topBar.h + pad, w: 200 * s, h: Math.max(40, tap.y - pad - (topBar.y + topBar.h + pad)) };
+  // 오른쪽 여백은 물약(힐)·추후 특수능력용으로 비워 둔다
+  const info = { x: w - pad - 200 * s, y: topBar.y + topBar.h + pad, w: 200 * s, h: Math.max(60, potion.y - pad - (topBar.y + topBar.h + pad)) };
   const log = { x: pad, y: topBar.y + topBar.h + pad, w: 250 * s, h: Math.max(40, retreat.y - pad - (topBar.y + topBar.h + pad)) };
   const dx = portrait.x + portrait.w + pad;
   const distance = { x: dx, y: h - pad - 30 * s, w: Math.max(110, swap.x - pad - dx), h: 30 * s };
-  // 판정 레인: 초상화·거리 막대 위, 왼손 행동 버튼과 오른손 물약 사이
-  const laneH = Math.max(44, 48 * s);
-  const lane = { x: px, y: Math.min(distance.y, portrait.y) - 6 - laneH, w: Math.max(160, potion.x - pad - px), h: laneH };
+  // 판정 레인과 중앙 과녁: 화면 정중앙 대칭 (왼손 행동 버튼과 오른손 물약·교체 사이)
+  const laneH = Math.max(46, Math.round(50 * s));
+  const halfAvail = Math.max(92, Math.min(w / 2 - px, potion.x - pad - w / 2));
+  const lane = { x: w / 2 - halfAvail, y: Math.min(distance.y, portrait.y) - 8 - laneH, w: halfAvail * 2, h: laneH };
+  const tapSz = Math.max(68, Math.round(laneH * 1.38));
+  const tap = { x: w / 2 - tapSz / 2, y: lane.y + lane.h / 2 - tapSz / 2, w: tapSz, h: tapSz };
   return {
     s,
     topBar,
@@ -169,7 +172,7 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
     distance,
     lane,
     enemyX: w / 2,
-    enemyGround: lane.y - pad,
+    enemyGround: lane.y - pad - 14 * s,
     enemySize: Math.min(h * 0.46, w * 0.3),
   };
 }

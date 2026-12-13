@@ -75,12 +75,25 @@ export const FOLLOWER_DMG_PCT = 50;
 
 export const GROGGY_TICKS = 30;
 export const GROGGY_CRIT_PCT = 150;
-/** 그로기 난도질(연속 드래그·연타) 타격당 물리 피해 % 및 횟수 범위 [확정, 2026-12-13 QA 5차] */
+/** 그로기 피니시 공통 기본값 (예외 직업 대체용) */
 export const GROGGY_SLASH_POWER_PCT = 70;
 export const GROGGY_SLASH_MIN_HITS = 2;
 export const GROGGY_SLASH_MAX_HITS = 6;
-/** 그로기 몇 틱당 난도질 1타로 계산할지 (기본 30틱 → 4타, 16~48+틱 → 2~6타) */
 export const GROGGY_SLASH_TICKS_PER_HIT = 8;
+/** 그로기 직업별 피니시 수치 [확정, 2026-12-13 QA 6차] — 그로기 시간에 비례해 약점수·타격수·피해 결정 */
+/** 도적: 약점 찌르기 (기본 3초 5개, 3~7개 · 외곽 60% ~ 정중앙 125% + 그로기 시간 보너스) */
+export const GROGGY_ROGUE_MIN_SPOTS = 3;
+export const GROGGY_ROGUE_MAX_SPOTS = 7;
+export const GROGGY_ROGUE_BASE_PCT = 60;
+export const GROGGY_ROGUE_CENTER_BONUS_PCT = 65;
+/** 전사: 승리의 일격 (기본 3초 1회, 4.8초+ 2회 · 차징 0~100%로 140%~340% + 그로기 시간 비례 추가 피해) */
+export const GROGGY_WARRIOR_BASE_PCT = 140;
+export const GROGGY_WARRIOR_CHARGE_BONUS_PCT = 200;
+/** 바바리안: 두개골 분쇄 (기본 3초 3타, 2~5타 · 수직 내려찍기 타당 105%~130% + 그로기 시간 보너스) */
+export const GROGGY_BARB_MIN_HITS = 2;
+export const GROGGY_BARB_MAX_HITS = 5;
+export const GROGGY_BARB_BASE_PCT = 105;
+export const GROGGY_BARB_FORCE_BONUS_PCT = 25;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;

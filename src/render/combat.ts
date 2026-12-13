@@ -35,6 +35,8 @@ export interface CombatView {
   fx: readonly FxView[];
   /** 방금 누른 행동 버튼 (눌림 효과) */
   pressed: { index: number; at: number } | null;
+  /** 전사 승리의 일격 차징 진행률 (0~1, 누르고 있는 동안) */
+  warriorCharge?: number;
 }
 
 export type FxView = CombatFx & { born: number };
@@ -109,9 +111,9 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawButtons(ctx, L, state, enc, view);
   drawCastFx(ctx, L, w, h, enc, view);
   drawShieldFx(ctx, L, h, enc, view);
+  drawGroggyOverlay(ctx, L, w, h, state, enc, view);
   drawCheckEdge(ctx, w, h, state, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
-  drawQuickSwap(ctx, L, w, h, state, view.realMs);
   drawDamageNumbers(ctx, L, h, enc, view);
   drawPopups(ctx, L, h, enc, view);
   // 맞은 순간 화면 가장자리가 붉게 번쩍인다
@@ -189,42 +191,52 @@ function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: number): vo
   for (let i = 0; i < 6; i++) ctx.fillRect(w * (0.08 + i * 0.17), h * 0.12, w * 0.035, h * 0.6);
 }
 
-/**
- * 모바일: 스왑 대응이 오면 상대 바로 옆에 큰 스왑 버튼을 띄운다 [2026-12-13 QA] (오른쪽 아래 버튼까지 손이 안 가도 되게).
- * 그리기와 누르기 판정이 같이 쓴다. 없으면 null
- */
-export function quickSwapRect(w: number, h: number, state: GameState): Rect | null {
-  if (!UI.touch) return null;
-  const enc = state.encounter;
-  if (enc === null) return null;
-  const c = activeCheck(state);
-  if (c === null || c.type !== 'swap') return null;
-  const L = combatLayout(w, h);
-  const g = enemyGeom(L, h, enc.distance);
-  const size = Math.max(64, Math.min(96, g.size * 0.42));
-  const cx = g.cx - g.size * 0.62 - size / 2;
-  const cy = g.ground - g.size * 0.45;
-  return { x: Math.max(4, cx - size / 2), y: cy - size / 2, w: size, h: size };
+export interface RogueSpotScreen {
+  index: number;
+  x: number;
+  y: number;
+  r: number;
+  hit: boolean;
 }
 
-function drawQuickSwap(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, state: GameState, realMs: number): void {
-  const r = quickSwapRect(w, h, state);
-  if (r === null) return;
-  const pulse = 1 + Math.sin(realMs / 110) * 0.05;
-  const cx = r.x + r.w / 2;
-  const cy = r.y + r.h / 2;
-  const rad = (r.w / 2) * pulse;
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(16,24,40,0.9)';
-  ctx.fill();
-  ctx.lineWidth = 4 * L.s;
-  ctx.strokeStyle = TYPE_COLOR.swap;
-  ctx.stroke();
-  text(ctx, '⇄', cx, cy - rad * 0.16, rad * 0.8, '#d8e8ff', 'center', true, 'middle');
-  text(ctx, '스왑', cx, cy + rad * 0.45, Math.max(12, rad * 0.32), '#d8e8ff', 'center', true, 'middle');
-  ctx.restore();
+/** 도적 그로기 약점 원들의 화면 좌표 (그리기와 클릭·터치 판정 공유) */
+export function rogueGroggySpots(w: number, h: number, state: GameState): RogueSpotScreen[] {
+  const enc = state.encounter;
+  if (enc === null || state.hero.classId !== 'rogue') return [];
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0 || leader.groggySpots === undefined) return [];
+  const L = combatLayout(w, h);
+  const g = enemyGeom(L, h, enc.distance);
+  const r = Math.max(UI.touch ? 24 : 20, g.size * 0.135);
+  return leader.groggySpots.map((sp, index) => ({
+    index,
+    x: g.cx + (sp.x / 100) * (g.size * 0.44),
+    y: g.ground - g.size * 0.48 + (sp.y / 100) * (g.size * 0.36),
+    r,
+    hit: sp.hit,
+  }));
+}
+
+/** 전사 그로기 '승리의 일격' 차징 원의 화면 좌표 (그리기와 판정 공유) */
+export function warriorChargeCircle(w: number, h: number, state: GameState): { cx: number; cy: number; r: number; size: number } | null {
+  const enc = state.encounter;
+  if (enc === null || state.hero.classId !== 'warrior') return null;
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return null;
+  const L = combatLayout(w, h);
+  const g = enemyGeom(L, h, enc.distance);
+  return { cx: g.cx, cy: g.ground - g.size * 0.48, r: Math.max(UI.touch ? 40 : 34, g.size * 0.23), size: g.size };
+}
+
+/** 바바리안 그로기 '두개골 분쇄' 상단→하단 수직 긋기 가이드 좌표 */
+export function barbarianCrushZone(w: number, h: number, state: GameState): { cx: number; topY: number; botY: number; size: number } | null {
+  const enc = state.encounter;
+  if (enc === null || state.hero.classId !== 'barbarian') return null;
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return null;
+  const L = combatLayout(w, h);
+  const g = enemyGeom(L, h, enc.distance);
+  return { cx: g.cx, topY: g.ground - g.size * 0.92, botY: g.ground - g.size * 0.12, size: g.size };
 }
 
 function enemyGeom(L: CombatLayout, h: number, dist: number): { cx: number; ground: number; size: number } {
@@ -320,10 +332,22 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
     const left = leader.groggyHitsLeft ?? 0;
     const max = leader.groggyHitsMax ?? 0;
     const sec = ((leader.groggy * TICK_MS) / 1000).toFixed(1);
-    const title = left > 0 ? `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★` : `★ 그로기 ${sec}초 · 치명타 구간 ★`;
-    text(ctx, title, g.cx, headY - (left > 0 ? 44 : 26) * L.s, 17 * L.s, '#ffd24a', 'center', true, 'top', 22);
+    const cls = state.hero.classId;
+    const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : '#ffd24a';
+    const subCol = cls === 'rogue' ? '#f0dcff' : cls === 'barbarian' ? '#ffc2b8' : '#ffe699';
+    const title =
+      left <= 0
+        ? `★ 그로기 ${sec}초 · 치명타 구간 ★`
+        : cls === 'rogue'
+          ? `★ 그로기 ${sec}초 · 약점 ${left}/${max}곳 ★`
+          : cls === 'warrior'
+            ? `★ 그로기 ${sec}초 · 승리의 일격 ${left}/${max} ★`
+            : cls === 'barbarian'
+              ? `★ 그로기 ${sec}초 · 두개골 분쇄 ${left}/${max}타 ★`
+              : `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★`;
+    text(ctx, title, g.cx, headY - (left > 0 ? 44 : 26) * L.s, 17 * L.s, col, 'center', true, 'top', 22);
     if (left > 0 && max > 0) {
-      // 남은 난도질 횟수 다이아몬드 표시 + 조작 안내
+      // 남은 피니시 횟수(약점수·일격수·분쇄 타수) 다이아몬드 표시 + 조작 안내
       const pipGap = 14 * L.s;
       const startX = g.cx - ((max - 1) * pipGap) / 2;
       const py = headY - 19 * L.s;
@@ -335,7 +359,8 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
         ctx.save();
         ctx.translate(px, py);
         ctx.rotate(Math.PI / 4);
-        ctx.fillStyle = alivePip ? `rgba(255,214,74,${pulse})` : 'rgba(180,160,120,0.28)';
+        ctx.fillStyle = alivePip ? col : 'rgba(180,160,120,0.28)';
+        ctx.globalAlpha = alivePip ? pulse : 1;
         ctx.fillRect(-r, -r, r * 2, r * 2);
         if (alivePip) {
           ctx.strokeStyle = '#fff5cc';
@@ -344,8 +369,21 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
         }
         ctx.restore();
       }
-      const hint = UI.touch ? `연속 드래그 · 탭으로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)` : `연속 드래그 · 클릭 · SPACE로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`;
-      text(ctx, hint, g.cx, headY - 8 * L.s, 11.5 * L.s, '#ffe699', 'center', true, 'top', 15);
+      const hint =
+        cls === 'rogue'
+          ? '원을 눌러 약점 찌르기! (정중앙일수록 추가 피해)'
+          : cls === 'warrior'
+            ? UI.touch
+              ? '원을 꾹 눌러 차징한 뒤 그어서 승리의 일격!'
+              : '원을 꾹 눌러 차징 후 긋기 · SPACE 홀드→떼기!'
+            : cls === 'barbarian'
+              ? UI.touch
+                ? '위에서 아래로 내려 그어 두개골 분쇄!'
+                : '위에서 아래로 내려 긋기 · ↓ / S / SPACE!'
+              : UI.touch
+                ? `연속 드래그 · 탭으로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`
+                : `연속 드래그 · 클릭 · SPACE로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`;
+      text(ctx, hint, g.cx, headY - 8 * L.s, 11.5 * L.s, subCol, 'center', true, 'top', 15);
     }
   }
   if (leader.castingCheckId !== -1) {
@@ -582,37 +620,6 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   cdOverlay(ctx, L.swap, h.swapCd / 20);
   pressFx(ctx, L.swap);
 
-  // 모바일·터치 전용 탭 버튼 (받아치기·연속 터치·지원 쳐내기)
-  if (L.tap !== null) {
-    const tapCheck = active !== null && (active.type === 'parry' || active.type === 'multi' || active.type === 'support') ? active : null;
-    const col = tapCheck !== null ? TYPE_COLOR[tapCheck.type] : 'rgba(201,160,82,0.55)';
-    panel(ctx, L.tap, tapCheck !== null ? 0.92 : 0.72, col);
-    if (tapCheck !== null) {
-      const glow = 0.55 + 0.45 * Math.sin(view.realMs / 90);
-      ctx.save();
-      ctx.fillStyle = col;
-      ctx.globalAlpha = 0.16 + 0.12 * glow;
-      roundRect(ctx, L.tap.x + 1, L.tap.y + 1, L.tap.w - 2, L.tap.h - 2, 4);
-      ctx.fill();
-      ctx.globalAlpha = glow;
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 3.5;
-      roundRect(ctx, L.tap.x - 2, L.tap.y - 2, L.tap.w + 4, L.tap.h + 4, 5);
-      ctx.stroke();
-      ctx.restore();
-    }
-    ctx.save();
-    roundRect(ctx, L.tap.x + 1, L.tap.y + 1, L.tap.w - 2, L.tap.h - 2, 4);
-    ctx.clip();
-    const tapMainMax = Math.max(11, Math.floor(L.tap.h * 0.42));
-    const tapSubMax = Math.max(9, Math.floor(L.tap.h * 0.25));
-    const tapSub = tapCheck !== null ? (tapCheck.type === 'multi' ? '박자마다 탭!' : tapCheck.type === 'support' ? '지원 쳐내기!' : '지금 탭!') : '받아치기 · 연타';
-    text(ctx, '◎ 탭', L.tap.x + L.tap.w / 2, L.tap.y + L.tap.h * 0.34, 18 * s, tapCheck !== null ? col : '#ece0c2', 'center', true, 'middle', tapMainMax);
-    text(ctx, fit(ctx, tapSub, Math.max(12, L.tap.w - 10), 11 * s, true, false, tapSubMax), L.tap.x + L.tap.w / 2, L.tap.y + L.tap.h * 0.74, 11 * s, tapCheck !== null ? '#fff4dc' : '#b0a283', 'center', true, 'middle', tapSubMax);
-    ctx.restore();
-    pressFx(ctx, L.tap);
-  }
-
   // 소모품
   const itemBtn = (r: Rect, label: string, count: number, key: string): void => {
     panel(ctx, r, 0.75);
@@ -695,33 +702,263 @@ const LANE_MS = 1600;
  *  - 화면 테두리: 공격 종류 색으로 번쩍인다 (가까워질수록 진하게)
  *  - 공격하는 상대 머리 위에 ! 표시
  */
+/** 그로기 상태의 선두 몬스터 위에 직업별 피니시 기믹 UI를 그린다 (도적 약점 원 · 전사 차징 원 · 바바리안 수직 긋기) */
+function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, state: GameState, enc: Encounter, view: CombatView): void {
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return;
+  const cls = state.hero.classId;
+  const s = L.s;
+  const now = view.realMs;
+
+  if (cls === 'rogue') {
+    const spots = rogueGroggySpots(w, h, state);
+    let firstAlive = true;
+    for (const sp of spots) {
+      ctx.save();
+      if (sp.hit) {
+        // 이미 찌른 약점은 희미한 격파 흔적만 남긴다
+        ctx.strokeStyle = 'rgba(216,166,255,0.32)';
+        ctx.lineWidth = 2;
+        const xr = sp.r * 0.4;
+        ctx.beginPath();
+        ctx.moveTo(sp.x - xr, sp.y - xr);
+        ctx.lineTo(sp.x + xr, sp.y + xr);
+        ctx.moveTo(sp.x + xr, sp.y - xr);
+        ctx.lineTo(sp.x - xr, sp.y + xr);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+      const pulse = 1 + 0.08 * Math.sin(now / 110 + sp.index * 1.4);
+      const R = sp.r * pulse;
+      // 바깥 원 (보라-붉은 표적)
+      ctx.fillStyle = 'rgba(28,12,42,0.62)';
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, R, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#d8a6ff';
+      ctx.lineWidth = 2.6 * s;
+      ctx.stroke();
+      // 중간 원
+      ctx.strokeStyle = 'rgba(255,220,130,0.75)';
+      ctx.lineWidth = 1.4 * s;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, R * 0.56, 0, Math.PI * 2);
+      ctx.stroke();
+      // 정중앙 급소 코어 (누르는 위치가 여기 가까울수록 추가 피해)
+      ctx.fillStyle = '#ffd24a';
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, Math.max(3.5, R * 0.2), 0, Math.PI * 2);
+      ctx.fill();
+      // 짧은 십자 조준선
+      ctx.strokeStyle = 'rgba(255,244,210,0.85)';
+      ctx.lineWidth = 1.2;
+      const cl = R * 0.34;
+      const cg = R * 0.18;
+      ctx.beginPath();
+      ctx.moveTo(sp.x - cl - cg, sp.y);
+      ctx.lineTo(sp.x - cg, sp.y);
+      ctx.moveTo(sp.x + cg, sp.y);
+      ctx.lineTo(sp.x + cl + cg, sp.y);
+      ctx.moveTo(sp.x, sp.y - cl - cg);
+      ctx.lineTo(sp.x, sp.y - cg);
+      ctx.moveTo(sp.x, sp.y + cg);
+      ctx.lineTo(sp.x, sp.y + cl + cg);
+      ctx.stroke();
+      if (firstAlive) {
+        text(ctx, '약점', sp.x, sp.y - R - 3 * s, 10.5 * s, '#ffe9a8', 'center', true, 'bottom', 13);
+        firstAlive = false;
+      }
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (cls === 'warrior') {
+    const wc = warriorChargeCircle(w, h, state);
+    if (wc === null) return;
+    const ch = Math.max(0, Math.min(1, view.warriorCharge ?? 0));
+    const charging = ch > 0;
+    const maxReady = ch >= 0.9;
+    const jitter = charging ? (1 + ch * 2.4) * Math.sin(now / 28) : 0;
+    const cx = wc.cx + jitter;
+    const cy = wc.cy;
+    const pulse = charging ? 1 + ch * 0.14 : 1 + 0.06 * Math.sin(now / 130);
+    const R = wc.r * pulse;
+
+    ctx.save();
+    // 차징 중일 때 바깥에서 원 중심으로 빨려 들어가는 황금 에너지 입자
+    if (charging) {
+      const count = 12;
+      for (let i = 0; i < count; i++) {
+        const phase = (now / 520 + i / count) % 1;
+        const ang = (Math.PI * 2 * i) / count + now / 700;
+        const dist = R * (2.25 - phase * 1.65);
+        const px = cx + Math.cos(ang) * dist;
+        const py = cy + Math.sin(ang) * dist;
+        ctx.fillStyle = maxReady ? '#ffffff' : '#ffd24a';
+        ctx.globalAlpha = Math.sin(phase * Math.PI) * (0.45 + 0.55 * ch);
+        ctx.beginPath();
+        ctx.arc(px, py, (2.2 + 2.4 * ch) * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (maxReady) {
+        const ringT = (now % 420) / 420;
+        ctx.strokeStyle = '#fff5cc';
+        ctx.lineWidth = 3 * (1 - ringT);
+        ctx.globalAlpha = 0.85 * (1 - ringT);
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * (1 + ringT * 0.75), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    // 원 바탕
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = maxReady ? 'rgba(90,62,14,0.82)' : charging ? 'rgba(54,36,10,0.78)' : 'rgba(24,18,10,0.68)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
+    // 기본 테두리
+    ctx.strokeStyle = charging ? 'rgba(255,210,74,0.45)' : '#ffd24a';
+    ctx.lineWidth = 3 * s;
+    ctx.stroke();
+    // 차징 진행 아크
+    if (charging) {
+      ctx.strokeStyle = maxReady ? '#ffffff' : '#ffd24a';
+      ctx.lineWidth = 6 * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ch);
+      ctx.stroke();
+    }
+    // 안쪽 라벨
+    if (charging) {
+      text(ctx, maxReady ? 'MAX!' : `${Math.round(ch * 100)}%`, cx, cy - 6 * s, 16 * s, maxReady ? '#ffffff' : '#ffd24a', 'center', true, 'middle', 22);
+      text(ctx, '그어라 →', cx, cy + 12 * s, 10.5 * s, '#fff2c4', 'center', true, 'middle', 14);
+    } else {
+      text(ctx, '꾹 누르기', cx, cy - 7 * s, 12.5 * s, '#ffd24a', 'center', true, 'middle', 16);
+      text(ctx, '후에 긋기 →', cx, cy + 10 * s, 10 * s, '#ece0c2', 'center', true, 'middle', 13);
+    }
+    // 차징 중 긋기 유도 화살표
+    if (charging && ch >= 0.2) {
+      const slide = ((now % 650) / 650) * 28 * s;
+      const ax = cx + R + 12 * s + slide;
+      ctx.strokeStyle = maxReady ? '#ffffff' : '#ffd24a';
+      ctx.lineWidth = 3 * s;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(ax - 14 * s, cy);
+      ctx.lineTo(ax + 6 * s, cy);
+      ctx.moveTo(ax - 2 * s, cy - 8 * s);
+      ctx.lineTo(ax + 6 * s, cy);
+      ctx.lineTo(ax - 2 * s, cy + 8 * s);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (cls === 'barbarian') {
+    const bz = barbarianCrushZone(w, h, state);
+    if (bz === null) return;
+    const { cx, topY, botY } = bz;
+    const span = Math.max(60, botY - topY);
+    const prog = (now % 760) / 760;
+    const curY = topY + span * prog;
+
+    ctx.save();
+    // 상단→하단 세로 긋기 트랙
+    ctx.strokeStyle = 'rgba(255,90,74,0.45)';
+    ctx.lineWidth = 10 * s;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, topY);
+    ctx.lineTo(cx, botY);
+    ctx.stroke();
+    // 중앙 붉은 점선
+    ctx.setLineDash([7 * s, 6 * s]);
+    ctx.strokeStyle = '#ff9a8a';
+    ctx.lineWidth = 2.4 * s;
+    ctx.beginPath();
+    ctx.moveTo(cx, topY);
+    ctx.lineTo(cx, botY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 상단 시작 원 + 하단 충격 표적
+    ctx.fillStyle = 'rgba(42,10,12,0.82)';
+    ctx.strokeStyle = '#ff5a4a';
+    ctx.lineWidth = 2.6 * s;
+    ctx.beginPath();
+    ctx.arc(cx, topY, 15 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    text(ctx, '▼', cx, topY + 1, 13 * s, '#ffd2cc', 'center', true, 'middle', 16);
+    // 하단 충격 지점 원
+    ctx.strokeStyle = '#ff3a3a';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath();
+    ctx.arc(cx, botY, 18 * s, 0, Math.PI * 2);
+    ctx.stroke();
+    // 아래로 흐르는 붉은 내리찍기 화살표 펄스
+    ctx.globalAlpha = Math.sin(prog * Math.PI);
+    ctx.fillStyle = '#ff3a3a';
+    ctx.beginPath();
+    ctx.arc(cx, curY, 9 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fff0e6';
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath();
+    ctx.moveTo(cx - 11 * s, curY - 4 * s);
+    ctx.lineTo(cx, curY + 8 * s);
+    ctx.lineTo(cx + 11 * s, curY - 4 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, state: GameState, enc: Encounter, view: CombatView): void {
   const s = L.s;
   const c = activeCheck(state);
   const lane = L.lane;
   const now = view.simMs;
-  // 레인 바탕 (늘 같은 자리에 있어서 어디를 볼지 익숙해지게)
+  // 레인 바탕 (화면 정중앙 대칭: PC·모바일 공통으로 공격 받아치기 기믹을 중앙에 모은다)
   ctx.save();
-  ctx.fillStyle = c === null ? 'rgba(12,9,6,0.42)' : 'rgba(12,9,6,0.72)';
+  ctx.fillStyle = c === null ? 'rgba(12,9,6,0.42)' : 'rgba(12,9,6,0.78)';
   roundRect(ctx, lane.x, lane.y, lane.w, lane.h, 8 * s);
   ctx.fill();
-  ctx.strokeStyle = c === null ? 'rgba(168,131,76,0.35)' : 'rgba(201,160,82,0.8)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = c === null ? 'rgba(168,131,76,0.35)' : 'rgba(201,160,82,0.88)';
+  ctx.lineWidth = 1.2;
   ctx.stroke();
   ctx.restore();
-  // 리듬게임 노트 방식 [2026-12-13 QA]: 왼쪽 판정 원(과녁)으로 둥근 노트가 흘러와 겹치는 순간 누른다
-  const R = Math.min(lane.h * 0.42, 30 * s);
-  const lineX = lane.x + 10 * s + R * 1.6;
+
+  // 리듬 판정 [2026-12-13 QA 6차]: 정중앙 판정 과녁으로 노트가 모여든다
+  // - 단순 탭·연타·지원·스왑: 왼쪽과 오른쪽 양쪽에서 동시 등장
+  // - 좌/우 긋기: 왼쪽 긋기는 왼쪽에서만, 오른쪽 긋기는 오른쪽에서만 등장
+  const R = Math.min(lane.h * 0.44, 30 * s);
+  const centerX = lane.x + lane.w / 2;
   const cy = lane.y + lane.h / 2;
-  const span = lane.x + lane.w - 14 * s - R - lineX;
-  const keyName = UI.touch ? '탭' : 'SPACE';
+  const halfSpan = Math.max(36, lane.w / 2 - R - 12 * s);
+  const keyName = UI.touch ? '중앙 탭' : 'SPACE';
+
   if (c === null) {
-    receptor(ctx, lineX, cy, R, 'rgba(201,160,82,0.4)', 0.8, s);
-    const idleMaxPx = Math.max(9, Math.floor(lane.h * 0.42));
-    const idleW = Math.max(20, lane.x + lane.w - (lineX + R + 18 * s));
-    text(ctx, fit(ctx, '공격이 오면 노트가 흘러온다', idleW, 12 * s, false, false, idleMaxPx), lineX + R + 14 * s, cy, 12 * s, 'rgba(201,160,82,0.55)', 'left', false, 'middle', idleMaxPx);
+    // 대기 상태: 양쪽 희미한 트랙 + 정중앙 과녁 + 안내 한 줄
+    ctx.save();
+    ctx.strokeStyle = 'rgba(201,160,82,0.18)';
+    ctx.lineWidth = 1.5 * s;
+    ctx.beginPath();
+    ctx.moveTo(lane.x + 12 * s, cy);
+    ctx.lineTo(centerX - R - 6 * s, cy);
+    ctx.moveTo(centerX + R + 6 * s, cy);
+    ctx.lineTo(lane.x + lane.w - 12 * s, cy);
+    ctx.stroke();
+    ctx.restore();
+    receptor(ctx, centerX, cy, R, 'rgba(201,160,82,0.4)', 0.8, s);
+    const idleMaxPx = Math.max(9, Math.floor(lane.h * 0.34));
+    text(ctx, fit(ctx, '공격이 오면 중앙으로 노트가 온다', lane.w - 16 * s, 11 * s, false, false, idleMaxPx), centerX, lane.y - fontPx(11 * s, idleMaxPx) - 3 * s, 11 * s, 'rgba(201,160,82,0.55)', 'center', false, 'top', idleMaxPx);
     return;
   }
+
   const color = TYPE_COLOR[c.type];
   const g = keyGlyph(c);
   const win = windowsFor(c, state.hero.gear.judgeMs);
@@ -744,75 +981,101 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
     if (k.type === 'multi') beatTimesMs(k).forEach((t, i) => marks.push({ t, c: k, beat: i }));
     else marks.push({ t: k.impactTick * TICK_MS, c: k, beat: 0 });
   }
-  // 등급 구간 띠: 판정 원 둘레에 Good·Great·Perfect 순으로 좁아지는 띠 (노트가 이 안에 있을 때 누르면 그 등급)
+
+  // 등급 구간 띠: 정중앙 과녁 둘레에 좌우 대칭으로 Good·Great·Perfect 띠
   const bands: [number, string, number][] = [
-    [win.good, GRADE_COLOR.good, 0.12],
-    [win.great, GRADE_COLOR.great, 0.16],
-    [win.perfect, GRADE_COLOR.perfect, 0.28],
+    [win.good, GRADE_COLOR.good, 0.14],
+    [win.great, GRADE_COLOR.great, 0.19],
+    [win.perfect, GRADE_COLOR.perfect, 0.34],
   ];
   ctx.save();
   for (const [ms, col, a] of bands) {
-    const bw = Math.max(3 * s, (ms / LANE_MS) * span);
+    const bw = Math.max(2.5 * s, (ms / LANE_MS) * halfSpan);
     ctx.globalAlpha = a;
     ctx.fillStyle = col;
-    ctx.fillRect(lineX - bw, lane.y + 4 * s, bw * 2, lane.h - 8 * s);
+    ctx.fillRect(centerX - bw, lane.y + 4 * s, bw * 2, lane.h - 8 * s);
   }
   ctx.restore();
-  // 노트 길: 판정 원에서 오른쪽 끝까지 가는 줄
+
+  // 양쪽 노트 트랙 (좌/우 긋기일 때는 오는 쪽만 강조)
+  const leftOn = c.type !== 'swipe' || c.dir === 'left';
+  const rightOn = c.type !== 'swipe' || c.dir === 'right';
   ctx.save();
-  ctx.strokeStyle = 'rgba(201,160,82,0.25)';
-  ctx.lineWidth = 2 * s;
+  ctx.lineWidth = 2.2 * s;
+  ctx.strokeStyle = leftOn ? 'rgba(201,160,82,0.42)' : 'rgba(201,160,82,0.12)';
   ctx.beginPath();
-  ctx.moveTo(lineX, cy);
-  ctx.lineTo(lane.x + lane.w - 10 * s, cy);
+  ctx.moveTo(lane.x + 12 * s, cy);
+  ctx.lineTo(centerX - R, cy);
+  ctx.stroke();
+  ctx.strokeStyle = rightOn ? 'rgba(201,160,82,0.42)' : 'rgba(201,160,82,0.12)';
+  ctx.beginPath();
+  ctx.moveTo(centerX + R, cy);
+  ctx.lineTo(lane.x + lane.w - 12 * s, cy);
   ctx.stroke();
   ctx.restore();
-  // 판정 원 (과녁): 지금 판정할 공격의 색. 노트가 가까울수록 안쪽이 밝아진다
+
+  // 정중앙 판정 과녁 (터치·클릭 시 L.tap 버튼 역할 겸용)
   const nextT = c.type === 'multi' ? (beatTimesMs(c)[view.beatGrades.length] ?? c.impactTick * TICK_MS) : c.impactTick * TICK_MS;
   const close = Math.max(0, 1 - Math.max(0, nextT - now) / 900);
-  receptor(ctx, lineX, cy, R, color, 1, s, close);
+  const pulse = 1 + (0.04 + 0.06 * close) * Math.sin(view.realMs / 85);
+  receptor(ctx, centerX, cy, R * pulse, color, 1, s, close);
+  const centerGlyph = c.type === 'swap' ? '⇄' : c.type === 'swipe' ? (c.dir === 'left' ? '←' : '→') : UI.touch ? '탭' : '◎';
+  text(ctx, centerGlyph, centerX, cy + 1, R * (centerGlyph.length > 1 ? 0.65 : 0.92), '#fff5dc', 'center', true, 'middle', Math.max(12, Math.floor(R * 1.15)));
+  pressFx(ctx, L.tap);
+
   // 흘러오는 노트 (먼 것부터 그려서 가까운 것이 위로)
   marks.sort((a, b) => b.t - a.t);
   for (const m of marks) {
     const dt = m.t - now;
-    // 아직 먼 것은 레인에 올리지 않는다 ('뒤에 N개 더'로 센다)
     if (dt < -win.bad || dt > LANE_MS) continue;
     const judged = m.c.id === c.id && m.c.type === 'multi' && m.beat < view.beatGrades.length;
     if (judged) continue;
-    const x = lineX + Math.min(1, Math.max(-0.08, dt / LANE_MS)) * span;
-    const kg = keyGlyph(m.c);
+    const norm = Math.min(1, Math.max(-0.08, dt / LANE_MS));
     const active = m.c.id === c.id;
-    const r = R * (active ? 0.78 : 0.6);
-    const lab = m.c.type === 'swipe' || m.c.type === 'swap' ? (UI.touch && m.c.type === 'swap' ? '⇄' : kg.key) : '';
-    note(ctx, x, cy, r, lab, TYPE_COLOR[m.c.type], dt < 0 ? 0.5 : active ? 1 : 0.7);
+    const r = R * (active ? 0.74 : 0.56);
+    const alpha = dt < 0 ? 0.48 : active ? 1 : 0.68;
+    const mCol = TYPE_COLOR[m.c.type];
+    if (m.c.type === 'swipe') {
+      // 방향별 한쪽에서만 등장: 왼쪽 긋기는 왼쪽, 오른쪽 긋기는 오른쪽
+      const side = m.c.dir === 'left' ? -1 : 1;
+      const nx = centerX + side * norm * halfSpan;
+      note(ctx, nx, cy, r, m.c.dir === 'left' ? '←' : '→', mCol, alpha);
+    } else {
+      // 단순 탭·연타·지원·스왑은 양쪽 끝에서 동시에 중앙으로 수렴
+      const lab = m.c.type === 'swap' ? '⇄' : '';
+      note(ctx, centerX - norm * halfSpan, cy, r, lab, mCol, alpha);
+      note(ctx, centerX + norm * halfSpan, cy, r, lab, mCol, alpha);
+    }
   }
-  // 판정 원 아래 키 이름
-  const keyLab = c.type === 'swap' ? (UI.touch ? '스왑 버튼' : 'R') : c.type === 'swipe' ? (UI.touch ? '긋기' : g.key) : keyName;
-  text(ctx, keyLab, lineX, lane.y + lane.h + 2 * s, 11 * s, color, 'center', true, 'top', 14);
-  // 무엇을 할지 한 줄 (레인 위) + 공격 이름
-  const verb = `${g.verb}${UI.touch ? '' : `  (${keyLab})`}`;
-  const verbMaxPx = Math.max(12, Math.floor(19 * s));
-  const verbPx = fontPx(15 * s, verbMaxPx);
-  const nameMaxPx = Math.max(10, Math.floor(14 * s));
+
+  // 중앙 과녁 아래 키 이름
+  const keyLab = c.type === 'swap' ? (UI.touch ? '중앙 ⇄ 스왑' : 'R / 중앙') : c.type === 'swipe' ? (UI.touch ? `${c.dir === 'left' ? '←' : '→'} 긋기` : g.key) : keyName;
+  text(ctx, keyLab, centerX, lane.y + lane.h + 2 * s, 11 * s, color, 'center', true, 'top', 14);
+
+  // 무엇을 할지 한 줄 (레인 위 중앙) + 공격 이름
+  const verb = `${g.verb}${UI.touch ? '' : ` (${keyLab})`} · ${c.name}`;
+  const verbMaxPx = Math.max(12, Math.floor(18 * s));
+  const verbPx = fontPx(14 * s, verbMaxPx);
+  const nameMaxPx = Math.max(10, Math.floor(13 * s));
   const waiting = enc.checks.filter((x) => x.grade === null).length - 1;
   const waitW = waiting > 0 ? 78 * s : 0;
-  const verbX = lineX - R;
-  text(ctx, fit(ctx, verb, Math.max(60, lane.x + lane.w - verbX - waitW), 15 * s, true, false, verbMaxPx), verbX, lane.y - verbPx - 4 * s, 15 * s, color, 'left', true, 'top', verbMaxPx);
-  ctx.font = `bold ${verbPx}px ${FONT}`;
-  const nameX = verbX + ctx.measureText(verb).width + 10 * s;
-  const nameAvail = lane.x + lane.w - 8 * s - waitW - nameX;
-  if (nameAvail > 24) text(ctx, fit(ctx, c.name, nameAvail, 11 * s, true, false, nameMaxPx), nameX, lane.y - fontPx(11 * s, nameMaxPx) - 5 * s, 11 * s, '#e3d6b6', 'left', true, 'top', nameMaxPx);
-  // 여러 박자: 박자 결과 점
+  text(ctx, fit(ctx, verb, Math.max(80, lane.w - waitW - 12 * s), 14 * s, true, false, verbMaxPx), centerX - waitW * 0.25, lane.y - verbPx - 4 * s, 14 * s, color, 'center', true, 'top', verbMaxPx);
+
+  // 여러 박자: 중앙 과녁 아래에 박자 결과 점 (중앙 정렬)
   if (c.type === 'multi') {
     const beats = beatTimesMs(c);
+    const dotGap = 12 * s;
+    const dotStart = centerX - ((beats.length - 1) * dotGap) / 2;
+    const dotY = lane.y + lane.h + 20 * s;
     for (let k = 0; k < beats.length; k++) {
       const gk = view.beatGrades[k];
       ctx.beginPath();
-      ctx.arc(lineX + R + 12 * s + k * 12 * s, lane.y + lane.h + 8 * s, 4 * s, 0, Math.PI * 2);
+      ctx.arc(dotStart + k * dotGap, dotY, 4 * s, 0, Math.PI * 2);
       ctx.fillStyle = gk !== undefined ? GRADE_COLOR[gk] : k === view.beatGrades.length ? color : '#444050';
       ctx.fill();
     }
   }
+
   // 모바일 일반 던전: 긋는 방향 실루엣 (손에 익도록. 나이트메어는 보여 주지 않는다)
   if (c.type === 'swipe' && UI.touch && state.difficulty === 'normal') drawSwipeGhost(ctx, L, h, c.dir, color, nextT - now, s, view.realMs);
   if (waiting > 0) text(ctx, `뒤에 ${waiting}개 더`, lane.x + lane.w - 8 * s, lane.y - fontPx(11 * s, nameMaxPx) - 5 * s, 11 * s, '#c9bb98', 'right', true, 'top', nameMaxPx);
@@ -1232,28 +1495,28 @@ function drawHurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, a
 const INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }> = {
   parry: {
     title: '받아치기',
-    pc: ['상대가 크게 공격한다.', '아래 판정 줄에서 노트(동그라미)가 흘러와 왼쪽 과녁에 겹치는 순간 SPACE를 누른다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
-    touch: ['상대가 크게 공격한다.', '아래 판정 줄에서 노트(동그라미)가 흘러와 왼쪽 과녁에 겹치는 순간 오른쪽 탭 버튼(또는 화면)을 누른다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
+    pc: ['상대가 크게 공격한다.', '양쪽에서 노트가 흘러와 화면 가운데 과녁에 겹치는 순간 SPACE(또는 가운데 과녁)를 누른다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
+    touch: ['상대가 크게 공격한다.', '양쪽에서 노트가 흘러와 화면 가운데 과녁에 겹치는 순간 가운데 과녁을 누른다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
   },
   multi: {
     title: '연속 공격',
-    pc: ['여러 번 이어서 때린다.', '노트가 과녁에 겹칠 때마다 SPACE를 한 번씩 누른다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
-    touch: ['여러 번 이어서 때린다.', '노트가 과녁에 겹칠 때마다 오른쪽 탭 버튼(또는 화면)을 한 번씩 누른다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
+    pc: ['여러 번 이어서 때린다.', '양쪽에서 노트가 가운데 과녁에 겹칠 때마다 SPACE(또는 가운데 과녁)를 박자마다 누른다.', '아래 점으로 박자마다 결과가 보인다.'],
+    touch: ['여러 번 이어서 때린다.', '양쪽에서 노트가 가운데 과녁에 겹칠 때마다 가운데 과녁을 박자마다 누른다.', '아래 점으로 박자마다 결과가 보인다.'],
   },
   swipe: {
     title: '휩쓸기 피하기',
-    pc: ['넓게 휩쓰는 공격이다.', '노트가 과녁에 겹칠 때 화살표 방향 키(← 또는 →, A·D)를 누른다.', '방향이 틀리면 맞는다.'],
-    touch: ['넓게 휩쓰는 공격이다.', '노트가 과녁에 겹칠 때 화살표 방향으로 화면을 짧게 긋는다.', '방향이 틀리면 맞는다.'],
+    pc: ['넓게 휩쓰는 공격이다.', '왼쪽 또는 오른쪽에서 노트가 가운데 과녁에 겹칠 때 그 방향 키(← 또는 →, A·D)를 누른다.', '방향이 틀리면 맞는다.'],
+    touch: ['넓게 휩쓰는 공격이다.', '왼쪽 또는 오른쪽에서 노트가 가운데 과녁에 겹칠 때 그 방향으로 화면을 짧게 긋는다.', '방향이 틀리면 맞는다.'],
   },
   swap: {
     title: '스왑 막기',
-    pc: ['무기를 바꿔 들어야 막을 수 있는 공격이다.', '노트가 과녁에 겹칠 때 R을 누른다 (스왑).', 'Miss만 아니면 피해를 전부 막는다.'],
-    touch: ['무기를 바꿔 들어야 막을 수 있는 공격이다.', '노트가 과녁에 겹칠 때 상대 옆에 뜨는 스왑 버튼을 누른다.', 'Miss만 아니면 피해를 전부 막는다.'],
+    pc: ['무기를 바꿔 들어야 막을 수 있는 공격이다.', '양쪽에서 파란 노트가 가운데 과녁에 겹칠 때 R(또는 가운데 과녁)을 누른다.', 'Miss만 아니면 피해를 전부 막는다.'],
+    touch: ['무기를 바꿔 들어야 막을 수 있는 공격이다.', '양쪽에서 파란 노트가 가운데 과녁에 겹칠 때 가운데 ⇄ 과녁을 누른다.', 'Miss만 아니면 피해를 전부 막는다.'],
   },
   support: {
     title: '후위의 지원 공격',
-    pc: ['뒤에 있는 상대가 끼어들어 공격한다.', '노트가 과녁에 겹칠 때 SPACE를 눌러 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
-    touch: ['뒤에 있는 상대가 끼어들어 공격한다.', '노트가 과녁에 겹칠 때 오른쪽 탭 버튼(또는 화면)을 눌러 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
+    pc: ['뒤에 있는 상대가 끼어들어 공격한다.', '양쪽에서 노트가 가운데 과녁에 겹칠 때 SPACE(또는 가운데 과녁)로 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
+    touch: ['뒤에 있는 상대가 끼어들어 공격한다.', '양쪽에서 노트가 가운데 과녁에 겹칠 때 가운데 과녁을 눌러 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
   },
 };
 
