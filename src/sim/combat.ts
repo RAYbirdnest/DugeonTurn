@@ -1,46 +1,52 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
-// 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기 + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
+// 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기(연타·난도질) + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
 import {
   BACKSTEP_CD_TICKS,
   CHECK_GAP_TICKS,
   CHECK_GRACE_TICKS,
   CHECK_QUEUE_MAX,
+  FOLLOWER_DMG_PCT,
   FOLLOWER_FILL_PCT,
   FOLLOWER_RANGE,
   GAUGE_MAX,
   GROGGY_CRIT_PCT,
+  GROGGY_SLASH_MAX_HITS,
+  GROGGY_SLASH_MIN_HITS,
+  GROGGY_SLASH_POWER_PCT,
+  GROGGY_SLASH_TICKS_PER_HIT,
   GROGGY_TICKS,
   ITEM_CD_TICKS,
+  LEADER_PATTERN_FREQ_PCT,
   MAX_DISTANCE,
+  MULTI_BEAT_GAP_TICKS,
   REDUCTION_PCT,
-  SWAP_SUCCESS_PCT,
-  FOLLOWER_DMG_PCT,
-  REINFORCE_RANGE,
   REGROUP_TICKS,
+  REINFORCE_RANGE,
   RETREAT_CD_TICKS,
   RETREAT_IMMUNE_TICKS,
   RETREAT_STUN_TICKS,
   SPRINT_RESUME,
   SUPPORT_CAST_TICKS,
   SWAP_CD_TICKS,
+  SWAP_SUCCESS_PCT,
   TICK_MS,
 } from './constants';
 import {
   CHECK_LABEL,
   CLASS_SKILL_LEVELS,
   CLASSES,
-  skillCoef,
-  skillCoefParts,
-  DMG_COLOR,
   DEBUFF_LABEL,
+  DMG_COLOR,
   GRADE_LABEL,
   POISON_MAX_STACKS,
-  SKILLS,
   SKILL_IDS,
+  SKILLS,
   SLOW_PCT,
   WEAKEN_PCT,
   WEAPONS,
+  skillCoef,
+  skillCoefParts,
   type CheckType,
   type DebuffKind,
   type DebuffSpec,
@@ -51,7 +57,7 @@ import {
 } from './data';
 import { addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere } from './inventory';
 import { addTrainXp } from './camp';
-import { ITEM_BASES, itemTitle, makeItem, monsterLoot, rollItem, THROW_STATS } from './items';
+import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Check, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -74,6 +80,11 @@ export function effectiveCd(h: Hero, id: SkillId): number {
 /** 몬스터가 내 공격을 받아칠 확률 (재주·장비 코스트로 감소) */
 export function effectiveGuard(state: GameState, m: Monster): number {
   return Math.max(0, defOf(state, m).guardPct - state.hero.derived.guardPierce);
+}
+
+/** 그로기 지속 시간(틱)에 비례한 난도질 타수 (최소 2대 ~ 최대 6대) */
+export function groggySlashCount(groggyTicks: number): number {
+  return clamp(Math.floor((groggyTicks + 2) / GROGGY_SLASH_TICKS_PER_HIT), GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS);
 }
 
 export interface ActionInfo {
@@ -270,15 +281,24 @@ function lowHpPerks(state: GameState): void {
   }
 }
 
+/** 그로기 상태를 연다: 난도질 가능 횟수를 그로기 시간에 비례해(2~6대) 채운다 */
+function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: string): void {
+  m.poise = 0;
+  m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
+  const hits = groggySlashCount(m.groggy);
+  m.groggyHitsMax = hits;
+  m.groggyHitsLeft = hits;
+  m.combatGauge = 0;
+  cancelChecks(enc, m);
+  const head = prefix !== undefined ? `${prefix}: ${defOf(state, m).name}` : defOf(state, m).name;
+  log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · 난도질 ${hits}타 가능`);
+  onGroggy(state, enc);
+}
+
 /** 상대를 바로 그로기에 빠뜨린다 (분쇄) */
 function makeGroggy(state: GameState, enc: Encounter, m: Monster, why: string): void {
   if (!m.alive || m.groggy > 0) return;
-  m.poise = 0;
-  m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
-  m.combatGauge = 0;
-  cancelChecks(enc, m);
-  log(state, 'groggy', `${why}: ${defOf(state, m).name} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초간 치명타`);
-  onGroggy(state, enc);
+  enterGroggy(state, enc, m, why);
 }
 
 /** 퍽 '전장의 지배자': 그로기를 만들면 무리 전체의 행동 게이지 0 · 시전 취소 */
@@ -402,7 +422,7 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   joinReinforcements(state, enc);
 }
 
-/** 수동 개입: 스킬체크 판정, 무기 교체, 소모품, 후퇴 */
+/** 수동 개입: 스킬체크 판정, 그로기 난도질, 무기 교체, 소모품, 후퇴 */
 function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   if (cmd === null) return;
   switch (cmd.kind) {
@@ -415,6 +435,9 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
       }
       return;
     }
+    case 'groggyHit':
+      tryGroggyHit(state, enc);
+      return;
     case 'swap':
       trySwap(state);
       return;
@@ -432,6 +455,20 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   }
 }
 
+/** 그로기 상태의 선두 몬스터를 연타·연속 드래그로 난도질한다 (타격당 물리 피해 70%, 행동 게이지 미소모) */
+function tryGroggyHit(state: GameState, enc: Encounter): void {
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0) return;
+  const left = leader.groggyHitsLeft ?? 0;
+  if (left <= 0) return;
+  const max = leader.groggyHitsMax ?? left;
+  leader.groggyHitsLeft = left - 1;
+  const hitNum = max - left + 1;
+  const w = currentWeapon(state.hero);
+  log(state, 'heroAct', `난도질 ${hitNum}/${max}`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: `난도질 ${hitNum}`, ranged: w.ranged } });
+  heroStrike(state, enc, leader, w.damage, GROGGY_SLASH_POWER_PCT, 0, `난도질 ${hitNum}`, { pierceGuard: true });
+}
+
 function tickMonsterCds(state: GameState, enc: Encounter): void {
   for (const id of [enc.leaderId, ...enc.followerIds]) {
     const m = state.monsters[id];
@@ -447,7 +484,11 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
     if (m.backstepCd > 0) m.backstepCd--;
     if (m.groggy > 0) {
       m.groggy--;
-      if (m.groggy === 0) m.poise = m.maxPoise;
+      if (m.groggy === 0) {
+        m.poise = m.maxPoise;
+        m.groggyHitsLeft = 0;
+        m.groggyHitsMax = 0;
+      }
     }
   }
 }
@@ -670,12 +711,7 @@ function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number
   if (poise > 0 && m.groggy === 0) {
     m.poise -= poise;
     if (m.poise <= 0) {
-      m.poise = 0;
-      m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
-      m.combatGauge = 0;
-      cancelChecks(enc, m);
-      log(state, 'groggy', `${def.name} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초간 치명타`);
-      onGroggy(state, enc);
+      enterGroggy(state, enc, m);
     }
   }
 }
@@ -728,10 +764,13 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
 
 // ---- 몬스터 행동 ------------------------------------------------------------
 
+/** 선두 몬스터 행동: 2026-12-13 QA 5차로 공격·패턴 빈도 1.3배 적용 (결투장 고스트는 제외) */
 function leaderTurn(state: GameState, enc: Encounter): void {
   const m = state.monsters[enc.leaderId];
   if (m.groggy > 0 || m.castingCheckId !== -1) return;
-  m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(defOf(state, m).combatFill, m.debuffs));
+  const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
+  const fill = pct(defOf(state, m).combatFill, freq);
+  m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
   if (m.combatGauge < GAUGE_MAX) return;
   m.combatGauge = 0;
   monsterAct(state, enc, m);
@@ -744,7 +783,8 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
       if (m.skillCds[i] === 0 && d >= s.minRange && d <= s.maxRange) {
-        m.skillCds[i] = s.cd;
+        // 선두 패턴 빈도 1.3배에 맞춰 스킬 쿨타임도 /1.3 (결투장 고스트는 1배)
+        m.skillCds[i] = m.kind === 'rival' ? s.cd : Math.max(10, Math.floor((s.cd * 100) / LEADER_PATTERN_FREQ_PCT));
         const c = addCheck(state, enc, m, s.name, s.check, s.castTicks, s.damage, s.beats, def.difficulty);
         if (s.debuff !== undefined) c.debuff = s.debuff;
         m.castingCheckId = c.id;
@@ -781,7 +821,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   lowHpPerks(state);
 }
 
-/** 후위는 이동하지 않고, 느린 게이지로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 */
+/** 후위는 이동하지 않고, 기존 빈도 그대로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 */
 function followersTurn(state: GameState, enc: Encounter): void {
   for (const id of enc.followerIds) {
     const m = state.monsters[id];
@@ -809,7 +849,9 @@ function addCheck(
   beats: number,
   difficulty: number,
 ): Check {
-  const impactTick = Math.max(state.tick + castTicks, enc.lastImpactTick + CHECK_GAP_TICKS);
+  // 연속 공격은 첫 박자가 최소 1.0초 여유를 갖도록 보장 (첫 패턴 씹힘 방지)
+  const minCast = type === 'multi' ? (beats - 1) * MULTI_BEAT_GAP_TICKS + 10 : castTicks;
+  const impactTick = Math.max(state.tick + Math.max(castTicks, minCast), enc.lastImpactTick + CHECK_GAP_TICKS);
   enc.lastImpactTick = impactTick;
   const c: Check = {
     id: enc.nextCheckId++,

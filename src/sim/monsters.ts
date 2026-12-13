@@ -1,14 +1,14 @@
 // 몬스터 정의 찾기. 결투장 고스트(rival)는 판마다 상대 장비로 만든 정의를 GameState에 들고 있다.
-// 등급(엘리트·나이트메어)은 기본 정의에 배율을 곱한 정의로 바꿔서 돌려준다 (이름 앞에 등급이 붙는다).
+// 등급(일반·엘리트·나이트메어)은 기본 정의에 배율을 곱한 정의로 바꿔서 돌려준다 (엘리트·나이트메어는 이름 앞에 등급이 붙는다).
 import { MONSTERS, TIER_LABEL, type MonsterDef, type MonsterKind, type MonsterTier } from './data';
 import type { GameState, Monster } from './types';
 
 /** 등급별 배율: 체력 · 피해 · 무력화 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
-  normal: { hp: 100, dmg: 100, poise: 100, speed: 0, guard: 0, diff: 0, xp: 100 },
-  elite: { hp: 170, dmg: 125, poise: 140, speed: 10, guard: 5, diff: 10, xp: 250 },
-  // 2026-12-13 QA 2차로 강화 (예전 260·155·180·20·10·20·500) → QA 3차로 살짝 너프 (체력 300→270, 피해 170→155)
-  nightmare: { hp: 270, dmg: 155, poise: 190, speed: 22, guard: 10, diff: 25, xp: 550 },
+  // 2026-12-13 QA 5차: 던전 난이도 전체 상향 (체력·피해·무력화·방어 강화. speed는 후방 공격 빈도 유지를 위해 기존 값 유지)
+  normal: { hp: 120, dmg: 120, poise: 115, speed: 0, guard: 5, diff: 5, xp: 110 },
+  elite: { hp: 195, dmg: 145, poise: 155, speed: 10, guard: 8, diff: 15, xp: 260 },
+  nightmare: { hp: 310, dmg: 180, poise: 215, speed: 22, guard: 12, diff: 30, xp: 580 },
 };
 
 const cache = new Map<string, MonsterDef>();
@@ -17,17 +17,17 @@ function scale(v: number, p: number): number {
   return Math.max(1, Math.floor((v * p) / 100));
 }
 
-/** 등급을 반영한 정의 (일반은 원본 그대로) */
+/** 등급을 반영한 정의 (결투장 고스트는 원본 그대로) */
 export function tierDef(kind: MonsterKind, tier: MonsterTier): MonsterDef {
   const base = MONSTERS[kind];
-  if (tier === 'normal') return base;
+  if (kind === 'rival') return base;
   const key = `${kind}:${tier}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const k = TIER_SCALE[tier];
   const def: MonsterDef = {
     ...base,
-    name: base.named !== undefined || base.boss === true ? base.name : `${TIER_LABEL[tier]} ${base.name}`,
+    name: tier === 'normal' || base.named !== undefined || base.boss === true ? base.name : `${TIER_LABEL[tier]} ${base.name}`,
     hp: scale(base.hp, k.hp),
     poise: scale(base.poise, k.poise),
     atk: scale(base.atk, k.dmg),

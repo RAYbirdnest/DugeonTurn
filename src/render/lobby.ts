@@ -699,10 +699,12 @@ export interface OptionsInfo {
   touch: boolean;
   signedIn: boolean;
   account: string;
+  /** 현재 사용 중인 닉네임 (없으면 빈 문자열) */
+  nickname: string;
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'vibrate' | 'login' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'vibrate' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -736,6 +738,7 @@ function optionsLayout(w: number, h: number): OL {
       fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh },
       fontPlus: { x: c0.x + c0.w - 14 - small, y: fontY, w: small, h: bh },
       login: full(cols[1], 0),
+      nickname: full(cols[1], 1),
       copyId: full(cols[1], 2),
       resetClass: full(cols[2], 0),
       resetAll: full(cols[2], 1),
@@ -771,14 +774,9 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
-  note(R.login, info.signedIn ? `${info.account} 계정으로 저장 중` : '로그인하면 기록이 계정에 저장된다');
-  const c1 = O.cols[1];
-  const lines = ['기록이 계정에 저장되어 다른 기기에서도', '이어서 한다 (안 하면 이 브라우저에만)'];
-  const c1Lh = fontPx(11 * s, noteMax) + 4 * s;
-  lines.forEach((ln, i) => {
-    const ly = R.login.y + R.login.h + 24 * s + i * c1Lh;
-    if (ly + c1Lh <= R.copyId.y - 4) txt(ctx, fit(ctx, ln, c1.w - 28, 11 * s, false, false, noteMax), c1.x + 14, ly, 11 * s, T.textFaint, { maxPx: noteMax });
-  });
+  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인하면 기록이 계정에 저장된다');
+  button(ctx, R.nickname, info.nickname !== '' ? '닉네임 변경' : '닉네임 설정', { s, kind: info.signedIn && info.nickname === '' ? 'primary' : 'normal' });
+  note(R.nickname, info.nickname !== '' ? `지금 닉네임: ${info.nickname}` : info.signedIn ? `임시 이름: ${info.account}` : '닉네임을 미리 정해 둘 수 있다', info.nickname !== '' ? T.goldHi : T.textDim);
   button(ctx, R.copyId, '내 계정 ID 복사', { s, kind: 'ghost', disabled: !info.signedIn, size: 13 });
   note(R.copyId, '운영자용: 점검 중 들어갈 수 있는 목록(allow)에 넣는 값');
 

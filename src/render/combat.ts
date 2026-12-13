@@ -2,7 +2,7 @@
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
-import { GAUGE_MAX, TICK_MS } from '../sim/constants';
+import { GAUGE_MAX, GROGGY_SLASH_POWER_PCT, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
@@ -10,6 +10,7 @@ import { bagCount } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawMonsterArt } from './monsterArt';
+import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { fit, meter, pressFx, roundRect, wrap } from './theme';
@@ -77,9 +78,26 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const ld = defOf(state, state.monsters[enc.leaderId]);
   const boss = ld.boss === true || ld.named !== undefined;
   if (boss) drawTopBar(ctx, L, state, enc);
-  // 페이즈와 붕괴 시간은 전투 중에도 항상 보인다
+  // 페이즈와 저주의 안개 시간은 전투 중에도 항상 보인다
   const pad = 12 * L.s;
-  if (state.rival === null) drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
+  if (state.rival === null) {
+    drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
+    if (isInFog(state, state.hero.x, state.hero.y)) {
+      const fy = L.topBar.y + 34 * L.s;
+      const bw = L.topBar.x - pad * 2;
+      const bh = 20 * L.s;
+      const pulse = 0.65 + 0.3 * Math.sin(view.realMs / 140);
+      ctx.save();
+      ctx.fillStyle = `rgba(110,20,96,${pulse})`;
+      roundRect(ctx, pad, fy, bw, bh, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#e87aff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+      text(ctx, fit(ctx, '저주의 안개 속 · 지속 피해 중', bw - 8, 10.5 * L.s, true, false, 13), pad + bw / 2, fy + bh / 2, 10.5 * L.s, '#ffd6ff', 'center', true, 'middle', 13);
+    }
+  }
   drawDistance(ctx, L, state, enc);
   // 맞으면 내 초상화가 흔들린다
   const heroAge = lastHeroHit === null ? 9999 : now - lastHeroHit.born;
@@ -214,6 +232,19 @@ function enemyGeom(L: CombatLayout, h: number, dist: number): { cx: number; grou
   return { cx: L.enemyX, ground: L.enemyGround - (dist - 1) * h * 0.05, size: L.enemySize * f };
 }
 
+/** 그로기 난도질 입력을 받는 몬스터 영역 (그리기와 판정 공유) */
+export function groggyTargetRect(w: number, h: number, state: GameState): Rect | null {
+  const enc = state.encounter;
+  if (enc === null) return null;
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return null;
+  const L = combatLayout(w, h);
+  const g = enemyGeom(L, h, enc.distance);
+  const rw = Math.max(g.size * 1.4, 180 * L.s);
+  const rh = Math.max(g.size * 1.35, 160 * L.s);
+  return { x: g.cx - rw / 2, y: g.ground - rh * 0.92, w: rw, h: rh };
+}
+
 function drawFigure(
   ctx: CanvasRenderingContext2D,
   kind: MonsterKind,
@@ -286,7 +317,36 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
   if (def.boss !== true && def.named === undefined) drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs, leader.tier !== 'normal' ? TIER_COLOR[leader.tier] : null);
   const headY = g.ground - g.size * 1.08;
   if (leader.groggy > 0) {
-    text(ctx, `★ 그로기 ${((leader.groggy * TICK_MS) / 1000).toFixed(1)}초 ★`, g.cx, headY - 26 * L.s, 18 * L.s, '#ffd24a', 'center', true);
+    const left = leader.groggyHitsLeft ?? 0;
+    const max = leader.groggyHitsMax ?? 0;
+    const sec = ((leader.groggy * TICK_MS) / 1000).toFixed(1);
+    const title = left > 0 ? `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★` : `★ 그로기 ${sec}초 · 치명타 구간 ★`;
+    text(ctx, title, g.cx, headY - (left > 0 ? 44 : 26) * L.s, 17 * L.s, '#ffd24a', 'center', true, 'top', 22);
+    if (left > 0 && max > 0) {
+      // 남은 난도질 횟수 다이아몬드 표시 + 조작 안내
+      const pipGap = 14 * L.s;
+      const startX = g.cx - ((max - 1) * pipGap) / 2;
+      const py = headY - 19 * L.s;
+      const pulse = 0.65 + 0.35 * Math.sin(view.realMs / 100);
+      for (let i = 0; i < max; i++) {
+        const alivePip = i < left;
+        const px = startX + i * pipGap;
+        const r = (alivePip ? 5 : 3.5) * L.s;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = alivePip ? `rgba(255,214,74,${pulse})` : 'rgba(180,160,120,0.28)';
+        ctx.fillRect(-r, -r, r * 2, r * 2);
+        if (alivePip) {
+          ctx.strokeStyle = '#fff5cc';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(-r, -r, r * 2, r * 2);
+        }
+        ctx.restore();
+      }
+      const hint = UI.touch ? `연속 드래그 · 탭으로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)` : `연속 드래그 · 클릭 · SPACE로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`;
+      text(ctx, hint, g.cx, headY - 8 * L.s, 11.5 * L.s, '#ffe699', 'center', true, 'top', 15);
+    }
   }
   if (leader.castingCheckId !== -1) {
     const c = enc.checks.find((x) => x.id === leader.castingCheckId);
