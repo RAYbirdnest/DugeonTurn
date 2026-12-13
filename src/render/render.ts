@@ -7,8 +7,8 @@ import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory'
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
-import { exploreLayout, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
-import { button, fit, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
+import { exploreLayout, fontPx, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
+import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isCollapsedAt } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
@@ -26,8 +26,8 @@ export interface ExploreInfo {
   padDir: Dir | null;
 }
 
-function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false): void {
-  txt(ctx, str, x, y, size, color, { align, bold });
+function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, maxPx?: number): void {
+  txt(ctx, str, x, y, size, color, { align, bold, maxPx });
 }
 
 function drawBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, ratio: number, color: string, h = 4): void {
@@ -59,16 +59,19 @@ function drawSwapFlash(ctx: CanvasRenderingContext2D, w: number, y: number, stat
   ctx.globalAlpha = Math.max(0, a);
   const label = `⇄ ${WEAPONS[h.weapons[h.weaponIdx]].name}(으)로 교체`;
   const fs = UI.compact ? 18 : 22;
-  ctx.font = `bold ${fs}px sans-serif`;
-  const tw = ctx.measureText(label).width + 36;
+  const maxPx = 28;
+  const px = fontPx(fs, maxPx);
+  const shown = fit(ctx, label, Math.max(80, w - 48), fs, true, false, maxPx);
+  ctx.font = font(fs, true, false, maxPx);
+  const tw = Math.min(w - 20, ctx.measureText(shown).width + 36);
   const by = y - (age < 200 ? (1 - age / 200) * 10 : 0);
   ctx.fillStyle = 'rgba(20,14,8,0.85)';
-  roundRect(ctx, w / 2 - tw / 2, by - fs - 6, tw, fs + 16, 8);
+  roundRect(ctx, w / 2 - tw / 2, by - px - 6, tw, px + 16, 8);
   ctx.fill();
   ctx.strokeStyle = T.goldHi;
   ctx.lineWidth = 2;
   ctx.stroke();
-  txt(ctx, label, w / 2, by - fs + 1, fs, T.goldHi, { align: 'center', bold: true });
+  txt(ctx, shown, w / 2, by - px + 1, fs, T.goldHi, { align: 'center', bold: true, maxPx });
   ctx.restore();
 }
 
@@ -90,21 +93,29 @@ function hotSlot(ctx: CanvasRenderingContext2D, r: Rect, s: number, name: string
     ctx.fill();
     ctx.globalAlpha = o.dim === true ? 0.55 : 1;
   }
-  txt(ctx, fit(ctx, name, r.w - 8 * s, 10 * s), r.x + r.w / 2, r.y + 4 * s, 10 * s, o.on === true ? T.goldHi : T.textDim, { align: 'center' });
-  txt(ctx, fit(ctx, value, r.w - 8 * s, 14 * s, true), r.x + r.w / 2, r.y + r.h / 2 - 7 * s, 14 * s, o.color ?? (o.on === true ? '#fff1c8' : T.text), { align: 'center', bold: true });
+  ctx.save();
+  roundRect(ctx, r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), 6 * s);
+  ctx.clip();
+  const nameMax = Math.max(8, Math.floor(r.h * 0.2));
+  const valMax = Math.max(10, Math.floor(r.h * 0.3));
+  const keyMax = Math.max(8, Math.floor(r.h * 0.19));
+  txt(ctx, fit(ctx, name, Math.max(8, r.w - 8 * s), 10 * s, o.on === true, false, nameMax), r.x + r.w / 2, r.y + 3 * s, 10 * s, o.on === true ? T.goldHi : T.textDim, { align: 'center', bold: o.on === true, maxPx: nameMax });
+  txt(ctx, fit(ctx, value, Math.max(8, r.w - 8 * s), 14 * s, true, false, valMax), r.x + r.w / 2, r.y + r.h * 0.5, 14 * s, o.color ?? (o.on === true ? '#fff1c8' : T.text), { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
   if (key !== '') {
-    ctx.font = `bold ${10 * s}px sans-serif`;
+    ctx.font = font(10 * s, true, false, keyMax);
+    const kh = Math.min(r.h * 0.26, fontPx(10 * s, keyMax) + 3 * s);
     const kw = ctx.measureText(key).width + 10 * s;
     const kx = r.x + r.w / 2 - kw / 2;
-    const ky = r.y + r.h - 15 * s;
+    const ky = r.y + r.h - kh - 2 * s;
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, kx, ky, kw, 12 * s, 3 * s);
+    roundRect(ctx, kx, ky, kw, kh, 3 * s);
     ctx.fill();
     ctx.strokeStyle = 'rgba(200,170,110,0.6)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    txt(ctx, key, r.x + r.w / 2, ky + 1 * s, 10 * s, '#e8d8b0', { align: 'center', bold: true });
+    txt(ctx, key, r.x + r.w / 2, ky + kh / 2 + 0.5, 10 * s, '#e8d8b0', { align: 'center', bold: true, baseline: 'middle', maxPx: keyMax });
   }
+  ctx.restore();
   ctx.restore();
 }
 
@@ -189,8 +200,13 @@ function drawHeroHud(ctx: CanvasRenderingContext2D, state: GameState, info: Expl
   const x = face.x + size + 10;
   const ratio = hero.hp / Math.max(1, hero.maxHp);
   const color = ratio > 0.6 ? '#5fbf5a' : ratio > 0.3 ? '#e0b040' : '#e04a3a';
-  txt(ctx, `${hero.hp}`, x, face.y + 2, UI.compact ? 20 : 24, color, { bold: true, shadow: true });
-  txt(ctx, `/ ${hero.maxHp}`, x + (UI.compact ? 40 : 48), face.y + (UI.compact ? 8 : 10), 12, T.textDim);
+  const hpMax = Math.max(14, Math.floor(size * 0.36));
+  const subMax = Math.max(10, Math.floor(size * 0.2));
+  const hpStr = `${hero.hp}`;
+  txt(ctx, hpStr, x, face.y + 2, UI.compact ? 20 : 24, color, { bold: true, shadow: true, maxPx: hpMax });
+  ctx.font = font(UI.compact ? 20 : 24, true, false, hpMax);
+  const hpW = ctx.measureText(hpStr).width;
+  txt(ctx, `/ ${hero.maxHp}`, x + hpW + 5, face.y + fontPx(UI.compact ? 20 : 24, hpMax) - fontPx(12, subMax) + 1, 12, T.textSub, { bold: true, maxPx: subMax });
   meter(ctx, x, face.y + size * 0.5, barW, 10, ratio, color, 'hud.hp');
   meter(ctx, x, face.y + size * 0.5 + 17, barW, 6, hero.stamina / hero.derived.staminaMax, hero.winded ? '#e08a3a' : T.gold, 'hud.stamina');
 }
@@ -328,9 +344,10 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
   const y = statusRowY();
   const ph = UI.compact ? 26 : 28;
   let x = 4;
-  const pill = (label: string, color: string, on: boolean, icon: (cx: number, cy: number) => void, minW = 0): void => {
-    ctx.font = `bold ${UI.compact ? 12 : 12}px sans-serif`;
-    const pw = Math.max(minW, ctx.measureText(label).width + 40);
+  const pillMax = Math.max(9, ph - 10);
+  const pill = (label: string, color: string, on: boolean, icon: (cx: number, cy: number) => void, minW = 0, padRight = 12): void => {
+    ctx.font = font(12, true, false, pillMax);
+    const pw = Math.max(minW, Math.ceil(ctx.measureText(label).width) + 28 + padRight);
     ctx.save();
     ctx.fillStyle = on ? 'rgba(40,30,16,0.88)' : 'rgba(14,11,8,0.72)';
     roundRect(ctx, x, y, pw, ph, ph / 2);
@@ -340,7 +357,7 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
     ctx.stroke();
     ctx.restore();
     icon(x + 15, y + ph / 2);
-    txt(ctx, label, x + 28, y + ph / 2 + 1, 12, on ? color : T.textDim, { bold: on, baseline: 'middle' });
+    txt(ctx, fit(ctx, label, Math.max(16, pw - 28 - padRight), 12, true, false, pillMax), x + 28, y + ph / 2 + 1, 12, on ? color : T.textSub, { bold: true, baseline: 'middle', maxPx: pillMax });
     x += pw + 6;
   };
   const runIcon = (color: string) => (cx: number, cy: number): void => {
@@ -371,10 +388,11 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
   const runColor = h.winded ? '#ff9a4a' : '#f6d26a';
   if (!UI.touch && L.sprint !== null) {
     // PC: 눌러서 켜고 끄는 버튼 (Shift)
-    const r = { x, y, w: L.sprint.w, h: ph };
+    const x0 = x;
+    pill(`${runLabel}`, runColor, h.sprint, runIcon(h.sprint ? runColor : T.textDim), L.sprint.w, 34);
+    const r = { x: x0, y, w: x - 6 - x0, h: ph };
     pressFx(ctx, r, ph / 2);
-    pill(`${runLabel}`, runColor, h.sprint, runIcon(h.sprint ? runColor : T.textDim), L.sprint.w);
-    txt(ctx, 'Shift', r.x + r.w - 10, r.y + ph / 2 + 1, 9, T.textFaint, { align: 'right', baseline: 'middle' });
+    txt(ctx, 'Shift', r.x + r.w - 10, r.y + ph / 2 + 1, 9, T.textFaint, { align: 'right', baseline: 'middle', maxPx: 11 });
   } else if (h.sprint || h.winded) {
     pill(runLabel, runColor, true, runIcon(runColor));
   }
@@ -416,10 +434,17 @@ function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: Exp
       ctx.fillRect(face.x, face.y, face.w, face.h);
     }
     const tx = face.x + fs + 6;
-    txt(ctx, fit(ctx, m.name, w - fs - 16, 11, true), tx, y + 3, 11, '#b9e0ff', { bold: true });
     const status =
       m.gone ? '연결 끊김' : m.phase === 'downed' ? `쓰러짐 ${Math.ceil((m.downTicks * TICK_MS) / 1000)}초` : m.phase === 'escaped' ? '탈출' : m.phase === 'dead' ? '사망' : m.phase === 'combat' ? '전투 중' : '';
-    if (status !== '') txt(ctx, status, 4 + w - 6, y + 3, 10, m.phase === 'downed' ? '#ff9a7a' : m.phase === 'escaped' ? T.arcane : T.textDim, { align: 'right', bold: true });
+    const mateMax = Math.max(9, Math.floor(fs * 0.42));
+    const stMax = Math.max(8, Math.floor(fs * 0.36));
+    let stW = 0;
+    if (status !== '') {
+      ctx.font = font(10, true, false, stMax);
+      stW = Math.min(w * 0.45, ctx.measureText(status).width + 6);
+    }
+    txt(ctx, fit(ctx, m.name, Math.max(16, w - fs - 16 - stW), 11, true, false, mateMax), tx, y + 3, 11, '#b9e0ff', { bold: true, maxPx: mateMax });
+    if (status !== '') txt(ctx, fit(ctx, status, stW, 10, true, false, stMax), 4 + w - 6, y + 3, 10, m.phase === 'downed' ? '#ff9a7a' : m.phase === 'escaped' ? T.arcane : T.textDim, { align: 'right', bold: true, maxPx: stMax });
     if (m.phase === 'explore' || m.phase === 'combat') meter(ctx, tx, y + fs - 8, w - fs - 16, 6, m.hp / Math.max(1, m.maxHp), m.hp / Math.max(1, m.maxHp) > 0.3 ? '#5fbf5a' : '#e04a3a', `mate.${m.uid}`);
   });
 }
@@ -753,7 +778,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
-    text(ctx, `탈출구 ${open}`, pill.x + pill.w / 2, pill.y + 8, 13, '#e0ffd0', 'center', true);
+    txt(ctx, fit(ctx, `탈출구 ${open}`, pill.w - 10, 13, true, false, pill.h - 10), pill.x + pill.w / 2, pill.y + pill.h / 2 + 1, 13, '#e0ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: pill.h - 10 });
   }
   const L = exploreLayout(w, h);
   if (L.dpad !== null && L.potion !== null && L.swap !== null) {
@@ -800,13 +825,19 @@ export interface RunXpView {
 }
 
 /** 결과 화면 패널 크기 (그리기와 누르기가 같은 계산을 쓴다) */
-function endPanel(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): { r: Rect; ph: number; xpH: number; shown: number } {
+function endPanel(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): { r: Rect; ph: number; xpH: number; shown: number; itemLh: number } {
   const bag = state.bag.length;
-  const shown = Math.min(bag, h < 480 ? 4 : 8);
+  const itemLh = fontPx(13, 16) + 7;
+  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) : 0;
+  const maxPh = Math.max(220, h - 24);
+  const pw = Math.min(480, w - 20);
+  const headH = 136;
+  const footH = 42;
+  const cap = Math.max(0, Math.floor((maxPh - headH - footH - xpH - 20) / itemLh));
+  const shown = Math.min(bag, Math.min(h < 480 ? 4 : 8, cap));
   // 결과 화면의 '광고 보고 경험치 2배'는 없앴다 [2026-12-13 QA]
-  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? 44 : 24) : 0;
-  const ph = 196 + shown * 20 + xpH;
-  return { r: { x: (w - 480) / 2, y: Math.max(10, (h - ph) / 2), w: 480, h: ph }, ph, xpH, shown };
+  const ph = Math.min(maxPh, headH + shown * itemLh + (bag > shown ? 20 : 0) + xpH + footH);
+  return { r: { x: (w - pw) / 2, y: Math.max(10, (h - ph) / 2), w: pw, h: ph }, ph, xpH, shown, itemLh };
 }
 
 /** 결과 화면: 탈출·사망 요약과 이번 판 경험치 */
@@ -823,28 +854,35 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.fillStyle = dead ? 'rgba(40,4,2,0.55)' : 'rgba(8,4,20,0.5)';
   ctx.fillRect(0, 0, w, h);
   panel(ctx, r, { accent: dead ? '#d0402a' : '#9a7aff', glow: true, tone: 'raised' });
-  txt(ctx, dead ? '사망' : '탈출 성공', w / 2, r.y + 14, 28, dead ? '#ff7a6a' : '#c4b0ff', { align: 'center', bold: true, title: true, shadow: true });
-  text(ctx, state.endReason, w / 2, r.y + 54, 13, T.textSub, 'center');
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+  ctx.clip();
+  const maxW = r.w - 24;
+  txt(ctx, dead ? '사망' : '탈출 성공', w / 2, r.y + 12, 28, dead ? '#ff7a6a' : '#c4b0ff', { align: 'center', bold: true, title: true, shadow: true, maxPx: 32 });
+  text(ctx, fit(ctx, state.endReason, maxW, 13, false, false, 16), w / 2, r.y + 52, 13, T.textSub, 'center', false, 16);
   const head = dead
     ? `잃은 것: 착용 장비 ${equipped.length}개 + 가방 ${bag.length}개 (가치 ${valueOf(bag) + valueOf(equipped)})`
     : `창고로: 가방 ${bag.length}개 (가치 ${valueOf(bag)}) · 착용 장비는 다음 판에도 유지`;
-  text(ctx, head, w / 2, r.y + 78, 14, dead ? '#ffb6a2' : '#e8dcff', 'center', true);
-  text(ctx, `안전 주머니로 지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, w / 2, r.y + 102, 13, T.arcane, 'center');
+  text(ctx, fit(ctx, head, maxW, 14, true, false, 16), w / 2, r.y + 76, 14, dead ? '#ffb6a2' : '#e8dcff', 'center', true, 16);
+  text(ctx, fit(ctx, `안전 주머니로 지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);
   shown.forEach((it, i) => {
     ctx.save();
     if (dead) ctx.globalAlpha = 0.45;
-    text(ctx, itemTitle(it), w / 2, r.y + 128 + i * 20, 13, RARITY_COLOR[it.rarity], 'center');
+    text(ctx, fit(ctx, itemTitle(it), maxW, 13, true, false, 16), w / 2, r.y + 126 + i * P.itemLh, 13, RARITY_COLOR[it.rarity], 'center', true, 16);
     ctx.restore();
   });
-  if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 128 + shown.length * 20, 12, T.textDim, 'center');
+  if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 126 + shown.length * P.itemLh, 12, T.textDim, 'center', false, 14);
+  const footY = r.y + ph - fontPx(13, 16) - 12;
   if (xp !== undefined && xp !== null) {
-    const xy = r.y + ph - 28 - xpH - 6;
+    const xy = footY - xpH - 6;
     const tags = [dead ? '사망: 절반' : '탈출 +20%'];
     if (xp.boosted) tags.push('일일 보너스 +50%');
     const total = xp.gained;
     const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
-    text(ctx, fit(ctx, line, r.w - 24, 14, true), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true);
-    if (xp.unlocked.length > 0) text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, r.w - 24, 12, true), w / 2, xy + 20, 12, '#bdf0a0', 'center', true);
+    text(ctx, fit(ctx, line, maxW, 14, true, false, 17), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true, 17);
+    if (xp.unlocked.length > 0) text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
   }
-  text(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), w / 2, r.y + ph - 28, 13, T.goldHi, 'center');
+  text(ctx, fit(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), maxW, 13, true, false, 16), w / 2, footY, 13, T.goldHi, 'center', true, 16);
+  ctx.restore();
 }

@@ -24,7 +24,7 @@ import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Hero, Item } from '../sim/types';
 import { drawFx, drawShine, type InvUi } from './inventory';
-import { FONT_SCALES, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { FONT_SCALES, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
@@ -131,13 +131,16 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   if (home) {
     // 로비: 왼쪽 위 게임 이름
     const x = UI.compact ? 12 : 14 * s;
-    txt(ctx, 'DUNGEON TURN', x + 1, L.back.y + 1 * s, (UI.compact ? 10 : 11) * s, T.bronze, { bold: true, title: true });
-    txt(ctx, '던전턴', x, L.back.y + (UI.compact ? 13 : 14 * s), (UI.compact ? 20 : 22) * s, T.goldHi, { bold: true, title: true, shadow: true });
+    const subMax = Math.max(9, Math.floor(L.back.h * 0.28));
+    const titleMax = Math.max(14, Math.floor(L.back.h * 0.56));
+    txt(ctx, 'DUNGEON TURN', x + 1, L.back.y + 1 * s, (UI.compact ? 10 : 11) * s, T.bronze, { bold: true, title: true, maxPx: subMax });
+    txt(ctx, '던전턴', x, L.back.y + fontPx((UI.compact ? 10 : 11) * s, subMax) + 2 * s, (UI.compact ? 20 : 22) * s, T.goldHi, { bold: true, title: true, shadow: true, maxPx: titleMax });
     leftEnd = x + 140 * s;
   } else {
     button(ctx, L.back, '◀ 로비', { s, kind: 'ghost', title: true });
-    txt(ctx, TAB_TITLE[info.tab], L.back.x + L.back.w + 14 * s, L.back.y + L.back.h / 2 + 1, (UI.compact ? 18 : 20) * s, T.goldHi, { bold: true, title: true, shadow: true, baseline: 'middle' });
-    ctx.font = font((UI.compact ? 18 : 20) * s, true, true);
+    const tabMax = Math.max(14, Math.floor(L.back.h * 0.56));
+    txt(ctx, TAB_TITLE[info.tab], L.back.x + L.back.w + 14 * s, L.back.y + L.back.h / 2 + 1, (UI.compact ? 18 : 20) * s, T.goldHi, { bold: true, title: true, shadow: true, baseline: 'middle', maxPx: tabMax });
+    ctx.font = font((UI.compact ? 18 : 20) * s, true, true, tabMax);
     leftEnd = L.back.x + L.back.w + 14 * s + ctx.measureText(TAB_TITLE[info.tab]).width;
   }
   if (!home && info.tab !== 'options') {
@@ -167,13 +170,15 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   shownGold = info.gold;
   const goldNow = Math.round(smooth('lobby.gold', info.gold, 9));
   const room = right - leftEnd - 20;
-  const cy = L.options.y + L.options.h / 2 - (info.account === '' ? 0 : 8 * s);
+  const goldMax = Math.max(12, Math.floor(L.options.h * (info.account === '' ? 0.55 : 0.44)));
+  const accMax = Math.max(9, Math.floor(L.options.h * 0.3));
+  const cy = L.options.y + L.options.h / 2 - (info.account === '' ? 0 : Math.max(7 * s, fontPx(11 * s, accMax) * 0.6));
   const goldStr = `${goldNow.toLocaleString('ko-KR')}`;
-  txt(ctx, goldStr, right, cy, 16 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', shadow: true });
-  ctx.font = font(16 * s, true);
+  txt(ctx, goldStr, right, cy, 16 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', shadow: true, maxPx: goldMax });
+  ctx.font = font(16 * s, true, false, goldMax);
   const gw = ctx.measureText(goldStr).width;
   coin(ctx, right - gw - 12 * s, cy, 7 * s);
-  if (info.account !== '' && room > 60) txt(ctx, fit(ctx, info.account, room, 11 * s), right, cy + 17 * s, 11 * s, T.textDim, { align: 'right', baseline: 'middle' });
+  if (info.account !== '' && room > 60) txt(ctx, fit(ctx, info.account, room, 11 * s, false, false, accMax), right, L.options.y + L.options.h - fontPx(11 * s, accMax) * 0.55, 11 * s, T.textDim, { align: 'right', baseline: 'middle', maxPx: accMax });
   void CLASSES;
 }
 
@@ -349,22 +354,28 @@ function drawHomeChat(ctx: CanvasRenderingContext2D, r: Rect, c: HomeChat): void
   ctx.stroke();
   ctx.restore();
   const size = UI.compact ? 11.5 : 12;
-  const lh = size * 1.45;
+  const maxPx = 15;
+  const lh = fontPx(size, maxPx) + 4;
   const rows = Math.max(1, Math.floor(P.list.h / lh));
   const show = c.lines.slice(-rows);
   if (show.length === 0) {
-    txt(ctx, c.ch === 'party' && !c.inParty ? '파티에 들어가면 파티 채팅' : '아직 글이 없다', P.list.x + P.list.w / 2, P.list.y + P.list.h / 2 - 6, 12, T.textFaint, { align: 'center' });
+    txt(ctx, fit(ctx, c.ch === 'party' && !c.inParty ? '파티에 들어가면 파티 채팅' : '아직 글이 없다', P.list.w, 12, false, false, maxPx), P.list.x + P.list.w / 2, P.list.y + P.list.h / 2 - 6, 12, T.textFaint, { align: 'center', maxPx });
     return;
   }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(P.list.x, P.list.y, P.list.w, P.list.h);
+  ctx.clip();
   let y = P.list.y + P.list.h - show.length * lh;
   for (const l of show) {
-    ctx.font = font(size, true);
-    const name = `${fit(ctx, l.name, P.list.w * 0.38, size, true)}:`;
+    ctx.font = font(size, true, false, maxPx);
+    const name = `${fit(ctx, l.name, P.list.w * 0.38, size, true, false, maxPx)}:`;
     const nw = ctx.measureText(name).width;
-    txt(ctx, name, P.list.x, y, size, l.mine ? T.goldHi : '#b9c8e0', { bold: true });
-    txt(ctx, fit(ctx, l.text, P.list.w - nw - 6, size), P.list.x + nw + 5, y, size, T.text);
+    txt(ctx, name, P.list.x, y, size, l.mine ? T.goldHi : '#b9c8e0', { bold: true, maxPx });
+    txt(ctx, fit(ctx, l.text, Math.max(16, P.list.w - nw - 6), size, false, false, maxPx), P.list.x + nw + 5, y, size, T.text, { maxPx });
     y += lh;
   }
+  ctx.restore();
 }
 
 function drawHomeNews(ctx: CanvasRenderingContext2D, r: Rect, n: HomeInfo['news'], s: number): void {
@@ -372,18 +383,29 @@ function drawHomeNews(ctx: CanvasRenderingContext2D, r: Rect, n: HomeInfo['news'
   panel(ctx, r, { tone: 'raised', accent: hov ? 'rgba(224,183,90,0.85)' : undefined, glow: hov });
   ripplesIn(ctx, r, 2);
   megaphoneIcon(ctx, r.x + 20, r.y + 18, 9, n.badge ? T.goldHi : T.gold);
-  txt(ctx, '공지 · 패치노트', r.x + 36, r.y + 10, 13 * s, T.goldHi, { bold: true, title: true });
+  const headMax = 16;
+  const bodyMax = 14;
+  txt(ctx, fit(ctx, '공지 · 패치노트', r.w - 64, 13 * s, true, true, headMax), r.x + 36, r.y + 10, 13 * s, T.goldHi, { bold: true, title: true, maxPx: headMax });
   if (n.badge) badge(ctx, r.x + r.w - 16, r.y + 14, 1);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + 4, r.y + 30, r.w - 8, Math.max(0, r.h - 36));
+  ctx.clip();
   let y = r.y + 34;
-  txt(ctx, fit(ctx, n.title, r.w - 20, 12.5, true), r.x + 10, y, 12.5, T.text, { bold: true });
-  y += 20;
+  txt(ctx, fit(ctx, n.title, r.w - 20, 12.5, true, false, headMax), r.x + 10, y, 12.5, T.text, { bold: true, maxPx: headMax });
+  y += fontPx(12.5, headMax) + 6;
+  const lh = fontPx(11.5, bodyMax) + 4;
   for (const line of n.lines) {
-    for (const part of wrap(ctx, line, r.w - 20, 11.5)) {
-      if (y + 14 > r.y + r.h - 6) return;
-      txt(ctx, part, r.x + 10, y, 11.5, T.textDim);
-      y += 16;
+    for (const part of wrap(ctx, line, r.w - 20, 11.5, false, bodyMax)) {
+      if (y + lh > r.y + r.h - 4) {
+        ctx.restore();
+        return;
+      }
+      txt(ctx, part, r.x + 10, y, 11.5, T.textDim, { maxPx: bodyMax });
+      y += lh;
     }
   }
+  ctx.restore();
 }
 
 function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
@@ -507,10 +529,18 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
   ctx.restore();
   cardIcon(ctx, c.icon, ix, iy, ir, hov ? T.goldHi : T.gold);
   const tx = alignRight ? ix - ir * 1.6 : ix + ir * 1.6;
-  const maxW = r.w - ir * 2 - 44 * s;
+  const maxW = Math.max(40, r.w - ir * 2 - 44 * s);
   const ts = (UI.compact ? 17 : 19) * s;
-  txt(ctx, c.title, tx, iy - ts * 0.45, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle' });
-  txt(ctx, fit(ctx, c.sub, maxW, 11.5 * s), tx, iy + ts * 0.75, 11.5 * s, T.textDim, { align: alignRight ? 'right' : 'left', baseline: 'middle' });
+  const titleMax = Math.max(11, Math.floor(r.h * 0.3));
+  const subMax = Math.max(9, Math.floor(r.h * 0.21));
+  const titlePx = fontPx(ts, titleMax);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+  ctx.clip();
+  txt(ctx, fit(ctx, c.title, maxW, ts, true, true, titleMax), tx, iy - titlePx * 0.42, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: titleMax });
+  txt(ctx, fit(ctx, c.sub, maxW, 11.5 * s, true, false, subMax), tx, iy + titlePx * 0.65, 11.5 * s, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
+  ctx.restore();
   if (badgeN > 0) badge(ctx, alignRight ? r.x + 16 : r.x + r.w - 16, r.y + 14, badgeN);
 }
 
@@ -539,32 +569,43 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const fr = { x: fx, y: fy, w: fs, h: fs };
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
-  let y = fy + fs + 10 * s;
+  const limitY = (H.solo ?? H.diff[0] ?? H.enter).y - 4;
+  let y = fy + fs + 8 * s;
+  const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
+  const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
   const nameStr = `${cls.name} Lv ${info.level.level}`;
-  txt(ctx, nameStr, C.x + C.w / 2, y, nameS, cls.color, { align: 'center', bold: true, title: true, shadow: true });
-  y += nameS + 4 * s;
+  txt(ctx, fit(ctx, nameStr, C.w - 8, nameS, true, true, nameMax), C.x + C.w / 2, y, nameS, cls.color, { align: 'center', bold: true, title: true, shadow: true, maxPx: nameMax });
+  y += fontPx(nameS, nameMax) + 4 * s;
   const xw = Math.min(C.w * 0.6, 200 * s);
   meter(ctx, C.x + (C.w - xw) / 2, y, xw, 5 * s, info.level.need > 0 ? info.level.into / info.level.need : 1, T.gold, 'home.xp');
   y += 9 * s;
-  txt(ctx, fit(ctx, `체력 ${info.hp} · 받는 피해 -${info.armorPct}% · 장비 코스트 ${info.equipCost}`, C.w - 10, 12.5 * s), C.x + C.w / 2, y, 12.5 * s, T.textSub, { align: 'center' });
-  y += 20 * s;
-  txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판 · 결투 ${info.duelRating}점`, C.w - 10, 11.5 * s), C.x + C.w / 2, y, 11.5 * s, T.textDim, { align: 'center' });
-  if (info.xpBoost > 0) {
-    y += 16 * s;
-    txt(ctx, `다음 판 경험치 +50% ×${info.xpBoost}`, C.x + C.w / 2, y, 11.5 * s, '#bdf0a0', { align: 'center', bold: true });
+  const s1H = fontPx(12.5 * s, statMax) + 5 * s;
+  if (y + s1H <= limitY) {
+    txt(ctx, fit(ctx, `체력 ${info.hp} · 받는 피해 -${info.armorPct}% · 장비 코스트 ${info.equipCost}`, C.w - 10, 12.5 * s, true, false, statMax), C.x + C.w / 2, y, 12.5 * s, T.text, { align: 'center', bold: true, maxPx: statMax });
+    y += s1H;
   }
-  y += 22 * s;
+  const s2H = fontPx(11.5 * s, statMax) + 5 * s;
+  if (y + s2H <= limitY) {
+    txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판 · 결투 ${info.duelRating}점`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, T.textSub, { align: 'center', bold: true, maxPx: statMax });
+    y += s2H;
+  }
+  if (info.xpBoost > 0 && y + s2H <= limitY) {
+    txt(ctx, `다음 판 경험치 +50% ×${info.xpBoost}`, C.x + C.w / 2, y, 11.5 * s, '#bdf0a0', { align: 'center', bold: true, maxPx: statMax });
+    y += s2H;
+  }
+  y += 4 * s;
   // 파티 줄
   const p = info.party;
-  if (p !== null && y + 30 * s < (H.solo ?? H.diff[0] ?? H.enter).y) {
+  if (p !== null && y + 26 * s <= limitY) {
     const n = p.members.length;
     const pw = Math.min(C.w - 10, n * (UI.compact ? 72 : 96 * s));
     const each = pw / n;
+    const pMax = Math.max(9, Math.floor((limitY - y) * 0.42));
     p.members.forEach((m, i) => {
       const px = C.x + (C.w - pw) / 2 + i * each + each / 2;
-      dot(ctx, px - each * 0.32, y + 8 * s, 3.5 * s, m.linked ? '#6fd05a' : '#8a7a5a');
-      txt(ctx, fit(ctx, `${m.leader ? '♛' : ''}${m.name}`, each * 0.62, 11 * s, true), px - each * 0.22, y + 2 * s, 11 * s, m.me ? T.goldHi : T.text, { bold: true });
-      txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', px - each * 0.22, y + 16 * s, 9.5 * s, m.leader ? T.gold : m.ready ? T.ok : T.textFaint);
+      dot(ctx, px - each * 0.32, y + 7 * s, 3.5 * s, m.linked ? '#6fd05a' : '#8a7a5a');
+      txt(ctx, fit(ctx, `${m.leader ? '♛' : ''}${m.name}`, each * 0.62, 11 * s, true, false, pMax), px - each * 0.22, y + 1 * s, 11 * s, m.me ? T.goldHi : T.text, { bold: true, maxPx: pMax });
+      txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', px - each * 0.22, y + fontPx(11 * s, pMax) + 3 * s, 9.5 * s, m.leader ? T.gold : m.ready ? T.ok : T.textFaint, { bold: true, maxPx: Math.max(8, pMax - 1) });
     });
   }
   // 입장 버튼
@@ -707,29 +748,37 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   const O = optionsLayout(w, h);
   const s = O.s;
   const R = O.rows;
-  const note = (r: Rect, str: string, color: string = T.textDim): void => txt(ctx, fit(ctx, str, r.w, 11 * s), r.x, r.y + r.h + 7 * s, 11 * s, color);
+  const noteMax = 13;
+  const note = (r: Rect, str: string, color: string = T.textDim): void => txt(ctx, fit(ctx, str, r.w, 11 * s, false, false, noteMax), r.x, r.y + r.h + 6 * s, 11 * s, color, { maxPx: noteMax });
+  const valMax = Math.max(12, Math.floor(R.latMinus.h * 0.44));
+  const subMax = Math.max(9, Math.floor(R.latMinus.h * 0.28));
   panel(ctx, O.cols[0], { title: '조작', s });
   button(ctx, R.vibrate, info.touch ? (info.vibrate ? '진동 켜짐' : '진동 꺼짐') : '진동 (휴대폰 전용)', { s, active: info.vibrate && info.touch, disabled: !info.touch });
   note(R.vibrate, info.touch ? '누를 때·성공·실패에 짧게 (안드로이드)' : 'PC에서는 진동이 없다');
   button(ctx, R.latMinus, '−', { s });
   button(ctx, R.latPlus, '+', { s });
-  txt(ctx, `${info.latencyMs}ms`, (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h / 2 - 7 * s, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
-  txt(ctx, '입력 지연 보정', (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h / 2 + 11 * s, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
+  const midW = Math.max(40, R.latPlus.x - (R.latMinus.x + R.latMinus.w) - 6);
+  txt(ctx, fit(ctx, `${info.latencyMs}ms`, midW, 16 * s, true, false, valMax), (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
+  txt(ctx, fit(ctx, '입력 지연 보정', midW, 10.5 * s, false, false, subMax), (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
   note(R.latMinus, '판정이 늦게 느껴지면 + (터치는 보통 30~80ms)');
   // 글자 크기 (PC·모바일 공통)
   button(ctx, R.fontMinus, '가−', { s });
   button(ctx, R.fontPlus, '가+', { s });
   const fl = FONT_SCALES.find((f) => f.v === info.fontScale)?.label ?? '보통';
-  txt(ctx, fl, (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h / 2 - 7 * s, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
-  txt(ctx, '글자 크기', (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h / 2 + 11 * s, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
-  note(R.fontMinus, '모든 화면의 글자 크기 (너무 크면 일부 글이 줄여 보인다)');
+  txt(ctx, fit(ctx, fl, midW, 16 * s, true, false, valMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
+  txt(ctx, fit(ctx, '글자 크기', midW, 10.5 * s, false, false, subMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
+  note(R.fontMinus, '모든 화면의 글자 크기 (칸에 맞춰 자동 조정)');
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
   note(R.login, info.signedIn ? `${info.account} 계정으로 저장 중` : '로그인하면 기록이 계정에 저장된다');
   const c1 = O.cols[1];
   const lines = ['기록이 계정에 저장되어 다른 기기에서도', '이어서 한다 (안 하면 이 브라우저에만)'];
-  lines.forEach((ln, i) => txt(ctx, fit(ctx, ln, c1.w - 28, 11 * s), c1.x + 14, R.login.y + R.login.h + 26 * s + i * 16 * s, 11 * s, T.textFaint));
+  const c1Lh = fontPx(11 * s, noteMax) + 4 * s;
+  lines.forEach((ln, i) => {
+    const ly = R.login.y + R.login.h + 24 * s + i * c1Lh;
+    if (ly + c1Lh <= R.copyId.y - 4) txt(ctx, fit(ctx, ln, c1.w - 28, 11 * s, false, false, noteMax), c1.x + 14, ly, 11 * s, T.textFaint, { maxPx: noteMax });
+  });
   button(ctx, R.copyId, '내 계정 ID 복사', { s, kind: 'ghost', disabled: !info.signedIn, size: 13 });
   note(R.copyId, '운영자용: 점검 중 들어갈 수 있는 목록(allow)에 넣는 값');
 
@@ -864,11 +913,13 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
     drawFaceFrame(ctx, fr, 1, 1, info.now + i * 900);
     drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: id });
     const tx = fr.x + fs + 8 * s;
-    const tw = r.x + r.w - tx - 8 * s;
-    txt(ctx, cls.name, tx, r.y + r.h / 2 - 12 * s, 15 * s, on ? cls.color : T.text, { bold: true, title: true, baseline: 'middle' });
-    txt(ctx, `Lv ${lv.level}`, r.x + r.w - 8 * s, r.y + r.h / 2 - 12 * s, 12 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle' });
-    meter(ctx, tx, r.y + r.h / 2 + 5 * s, tw, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold);
-    if (on) txt(ctx, '선택됨', tx, r.y + r.h / 2 + 15 * s, 9.5 * s, T.goldHi, { bold: true });
+    const tw = Math.max(24, r.x + r.w - tx - 8 * s);
+    const nmMax = Math.max(11, Math.floor(r.h * 0.24));
+    const lvMax = Math.max(10, Math.floor(r.h * 0.2));
+    txt(ctx, fit(ctx, cls.name, Math.max(16, tw - 36 * s), 15 * s, true, true, nmMax), tx, r.y + r.h / 2 - 12 * s, 15 * s, on ? cls.color : T.text, { bold: true, title: true, baseline: 'middle', maxPx: nmMax });
+    txt(ctx, `Lv ${lv.level}`, r.x + r.w - 8 * s, r.y + r.h / 2 - 12 * s, 12 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: lvMax });
+    meter(ctx, tx, r.y + r.h / 2 + 4 * s, tw, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold);
+    if (on && r.h >= 54) txt(ctx, '선택됨', tx, r.y + r.h / 2 + 13 * s, 9.5 * s, T.goldHi, { bold: true, maxPx: Math.max(9, Math.floor(r.h * 0.16)) });
   });
 
   // 오른쪽: 고른 직업 정보
@@ -878,23 +929,27 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   panel(ctx, C.detail, { tone: 'base', accent: cls.color });
   const H = C.head;
   const ts = (UI.compact ? 18 : 24) * s;
-  txt(ctx, cls.name, H.x, H.y, ts, cls.color, { bold: true, title: true, shadow: true });
-  ctx.font = font(ts, true, true);
+  const tsMax = Math.max(15, Math.floor(H.h * 0.28));
+  const tsPx = fontPx(ts, tsMax);
+  txt(ctx, cls.name, H.x, H.y, ts, cls.color, { bold: true, title: true, shadow: true, maxPx: tsMax });
+  ctx.font = font(ts, true, true, tsMax);
   const nameW = ctx.measureText(cls.name).width;
-  txt(ctx, `Lv ${lv.level}`, H.x + nameW + 10 * s, H.y + ts * 0.25, 14 * s, T.goldHi, { bold: true });
+  txt(ctx, `Lv ${lv.level}`, H.x + nameW + 10 * s, H.y + tsPx * 0.25, 14 * s, T.goldHi, { bold: true, maxPx: Math.max(12, Math.floor(tsPx * 0.72)) });
   const bw = Math.min(220 * s, H.w * 0.38);
-  meter(ctx, H.x + H.w - bw, H.y + ts * 0.3, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
-  txt(ctx, lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + ts * 0.3 + 11 * s, 10 * s, T.textDim, { align: 'right' });
+  meter(ctx, H.x + H.w - bw, H.y + tsPx * 0.25, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
+  txt(ctx, lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, T.textSub, { align: 'right', bold: true, maxPx: 13 });
   const saved = info.savedGear[id] ?? 0;
-  const ty = H.y + ts + (UI.compact ? 4 : 10 * s);
-  txt(ctx, fit(ctx, `${cls.trait} · ${saved > 0 ? `저장된 장비 ${saved}개` : '기본 장비'}`, H.w, 11.5 * s), H.x, ty, 11.5 * s, T.text);
-  if (!UI.compact) txt(ctx, '스탯을 누르면 무엇이 오르는지 보여 준다 (장비·퍽·은신처가 반영된 지금 값)', H.x, ty + 18 * s, 10.5 * s, T.textFaint);
-  // 스탯 칩
+  const ty = H.y + tsPx + (UI.compact ? 4 : 7 * s);
+  const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
+  txt(ctx, fit(ctx, `${cls.trait} · ${saved > 0 ? `저장된 장비 ${saved}개` : '기본 장비'}`, H.w, 11.5 * s, true, false, traitMax), H.x, ty, 11.5 * s, T.text, { bold: true, maxPx: traitMax });
+  const ty2 = ty + fontPx(11.5 * s, traitMax) + 4 * s;
+  if (!UI.compact && ty2 + 12 <= C.chips[0].y) txt(ctx, fit(ctx, '스탯을 누르면 무엇이 오르는지 보여 준다 (장비·퍽·은신처가 반영된 지금 값)', H.w, 10.5 * s, false, false, traitMax), H.x, ty2, 10.5 * s, T.textFaint, { maxPx: traitMax });
+  // 스탯 칩 (중요 능력치이므로 모두 볼드)
   const st = info.hero.stats;
   STAT_KEYS.forEach((k, i) => {
     const r = C.chips[i];
     // 기준 15보다 낮으면 붉게, 높으면 초록
-    chip(ctx, r, `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k]}`, info.statSel === k, { s, textColor: st[k] < STAT_BASE ? '#ff8a7a' : st[k] > STAT_BASE ? '#9fe08a' : undefined });
+    chip(ctx, r, `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k]}`, info.statSel === k, { s, bold: true, textColor: st[k] < STAT_BASE ? '#ff8a7a' : st[k] > STAT_BASE ? '#9fe08a' : T.text });
   });
 
   // [퍽 | 스킬]
@@ -909,11 +964,17 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
     const bx = H.x;
     const by = C.chips[0].y + C.chips[0].h + 4;
     const bwd = Math.min(H.w, UI.compact ? 460 : 520 * s);
-    const lh = (UI.compact ? 15 : 17) * s;
-    const bh = 26 * s + lines.length * lh;
+    const headMax = 18;
+    const lineMax = 16;
+    const headH = fontPx(12.5 * s, headMax) + 12 * s;
+    const lh = fontPx(11.5 * s, lineMax) + 6 * s;
+    const bh = Math.min(h - by - 8, headH + lines.length * lh + 8 * s);
     panel(ctx, { x: bx, y: by, w: bwd, h: bh }, { tone: 'raised', accent: T.goldHi, glow: true });
-    txt(ctx, `${STAT_NAMES[k]} ${st[k]} (기본 ${cls.stats[k]})`, bx + 10 * s, by + 6 * s, 12.5 * s, T.goldHi, { bold: true });
-    lines.forEach((ln, i) => txt(ctx, fit(ctx, `· ${ln}`, bwd - 20 * s, 11.5 * s), bx + 10 * s, by + 24 * s + i * lh, 11.5 * s, T.text));
+    txt(ctx, `${STAT_NAMES[k]} ${st[k]} (기본 ${cls.stats[k]})`, bx + 10 * s, by + 6 * s, 12.5 * s, T.goldHi, { bold: true, maxPx: headMax });
+    lines.forEach((ln, i) => {
+      const ly = by + headH + i * lh;
+      if (ly + lh <= by + bh + 2) txt(ctx, fit(ctx, `· ${ln}`, bwd - 20 * s, 11.5 * s, true, false, lineMax), bx + 10 * s, ly, 11.5 * s, T.text, { bold: true, maxPx: lineMax });
+    });
   }
   const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`;
   if (!UI.compact) txt(ctx, summary, C.detail.x + C.detail.w - 12 * s, C.detail.y + C.detail.h + 2 * s, 10.5 * s, T.textFaint, { align: 'right' });
@@ -942,14 +1003,18 @@ function drawPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Class
     rowPlate(ctx, r, { selected: on, accent: on ? color : undefined, dim: !unlocked });
     const fs1 = (UI.compact ? 12 : 13) * s;
     const fs2 = (UI.compact ? 10 : 11) * s;
-    const two = r.h >= fs1 + fs2 + 10;
+    const m1 = Math.max(10, Math.floor(r.h * 0.34));
+    const m2 = Math.max(9, Math.floor(r.h * 0.28));
+    const px1 = fontPx(fs1, m1);
+    const px2 = fontPx(fs2, m2);
+    const two = r.h >= px1 + px2 + 10;
     ctx.save();
     if (!unlocked) ctx.globalAlpha = 0.5;
-    txt(ctx, fit(ctx, p.name, r.w - 60 * s, fs1, true), r.x + 10 * s, two ? r.y + 5 * s : r.y + r.h / 2 - fs1 / 2, fs1, on ? T.goldHi : T.text, { bold: true });
-    if (two) txt(ctx, fit(ctx, p.desc, r.w - 20 * s, fs2), r.x + 10 * s, r.y + r.h - fs2 - 6 * s, fs2, T.textDim);
+    txt(ctx, fit(ctx, p.name, r.w - 60 * s, fs1, true, false, m1), r.x + 10 * s, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, on ? T.goldHi : T.text, { bold: true, maxPx: m1 });
+    if (two) txt(ctx, fit(ctx, p.desc, r.w - 20 * s, fs2, false, false, m2), r.x + 10 * s, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
     ctx.restore();
     const tag = unlocked ? (on ? '장착' : '') : `Lv ${p.level}`;
-    if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 5 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true });
+    if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true, maxPx: m2 });
   });
 }
 
@@ -981,19 +1046,24 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     rowPlate(ctx, r, { selected: on, accent: on ? color : undefined, dim: !unlocked });
     const fs1 = (UI.compact ? 12 : 13) * s;
     const fs2 = (UI.compact ? 10 : 11) * s;
-    const two = r.h >= fs1 + fs2 + 10;
-    const dmg = sk.noHit === true ? '' : `예상 ${skillDamage(info.hero, sid)}${(sk.hits ?? 1) > 1 ? `×${sk.hits}` : ''} · `;
-    // 이름 · [물리 240%](붉은색) · 예상 피해 · 쿨 · 거리
+    const m1 = Math.max(10, Math.floor(r.h * 0.34));
+    const m2 = Math.max(9, Math.floor(r.h * 0.28));
+    const px1 = fontPx(fs1, m1);
+    const px2 = fontPx(fs2, m2);
+    const two = r.h >= px1 + px2 + 10;
+    const dmg = sk.noHit === true ? '' : `예상 ${skillDamage(info.hero, sid)}${(sk.hits ?? 1) > 1 ? `×${sk.hits}` : ''}`;
+    // 이름 · [물리 240%](붉은색) · 예상 피해(볼드) · 쿨 · 거리
     const segs: Seg[] = [{ t: `${sk.name}  `, c: on ? T.goldHi : T.text, bold: true }];
     skillCoefParts(sid).forEach((p, k) => segs.push({ t: `${k > 0 ? ' · ' : ''}${p.text}`, c: p.color, bold: true }));
-    segs.push({ t: `  ${dmg}쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`, c: T.textDim });
+    if (dmg !== '') segs.push({ t: `  ${dmg}`, c: T.text, bold: true });
+    segs.push({ t: ` · 쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`, c: T.textSub });
     ctx.save();
     if (!unlocked) ctx.globalAlpha = 0.5;
-    richText(ctx, segs, r.x + 10 * s, two ? r.y + 5 * s : r.y + r.h / 2 - fs1 / 2, fs1, { maxW: r.w - 70 * s });
-    if (two) txt(ctx, fit(ctx, sk.desc ?? '', r.w - 20 * s, fs2), r.x + 10 * s, r.y + r.h - fs2 - 6 * s, fs2, T.textDim);
+    richText(ctx, segs, r.x + 10 * s, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, { maxW: r.w - 70 * s, maxPx: m1 });
+    if (two) txt(ctx, fit(ctx, sk.desc ?? '', r.w - 20 * s, fs2, false, false, m2), r.x + 10 * s, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
     ctx.restore();
     const tag = !unlocked ? `Lv ${need}` : on ? `직업 ${slot + 1}` : '';
-    if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 5 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true });
+    if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true, maxPx: m2 });
   });
 }
 
@@ -1165,13 +1235,17 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const fs = Math.min(56, Math.max(36, r.h * 0.45));
     drawNpcFace(ctx, { x: r.x + 8, y: r.y + 8, w: fs, h: fs }, id, now);
     const tx = r.x + 8 + fs + 8;
-    txt(ctx, fit(ctx, def.name, r.x + r.w - 8 - tx, 14 * s, true, true), tx, r.y + 10, 14 * s, on ? def.color : T.text, { bold: true, title: true });
-    txt(ctx, fit(ctx, def.title, r.x + r.w - 8 - tx, 12 * s), tx, r.y + 10 + 20 * s, 12 * s, T.textDim);
+    const nmMax = Math.max(11, Math.floor(r.h * 0.18));
+    const subMax = Math.max(9, Math.floor(r.h * 0.14));
+    txt(ctx, fit(ctx, def.name, r.x + r.w - 8 - tx, 14 * s, true, true, nmMax), tx, r.y + 8, 14 * s, on ? def.color : T.text, { bold: true, title: true, maxPx: nmMax });
+    txt(ctx, fit(ctx, def.title, r.x + r.w - 8 - tx, 12 * s, false, false, subMax), tx, r.y + 8 + fontPx(14 * s, nmMax) + 4 * s, 12 * s, T.textDim, { maxPx: subMax });
     const lv = affinityLevel(st.affinity);
     const nx = nextLevelAt(st.affinity);
-    txt(ctx, `우호도 Lv${lv}${nx === null ? ' (최고)' : ` · ${st.affinity}/${nx}`}`, r.x + 10, r.y + r.h - 30 * s, 11 * s, T.goldHi);
+    const affStr = `우호도 Lv${lv}${nx === null ? ' (최고)' : ` · ${st.affinity}/${nx}`}`;
+    const affY = r.y + r.h - 13 * s - fontPx(11 * s, subMax) - 4 * s;
+    txt(ctx, fit(ctx, affStr, r.w - (ready ? 86 : 20), 11 * s, true, false, subMax), r.x + 10, affY, 11 * s, T.goldHi, { bold: true, maxPx: subMax });
     meter(ctx, r.x + 10, r.y + r.h - 13 * s, r.w - 20, 5 * s, nx === null ? 1 : st.affinity / nx, def.color, `merch.aff.${id}`);
-    if (ready) txt(ctx, '! 의뢰 완료', r.x + r.w - 10, r.y + r.h - 30 * s, 11 * s, T.ok, { align: 'right', bold: true });
+    if (ready) txt(ctx, '! 의뢰 완료', r.x + r.w - 10, affY, 11 * s, T.ok, { align: 'right', bold: true, maxPx: subMax });
   });
 
   // 사기 / 팔기
@@ -1190,10 +1264,11 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const sel = ui.sel === row.key;
     rowPlate(ctx, r, { selected: sel, accent: row.color });
     if (row.item !== null && row.item.rarity === 'unique') drawShine(ctx, r, now);
-    txt(ctx, fit(ctx, row.title, r.w - 120, 12 * s, true), r.x + 14, r.y + r.h / 2 + 1, 12 * s, row.color, { bold: true, baseline: 'middle' });
+    const rowMax = Math.max(10, Math.floor(r.h - 10));
+    txt(ctx, fit(ctx, row.title, r.w - 120, 12 * s, true, false, rowMax), r.x + 14, r.y + r.h / 2 + 1, 12 * s, row.color, { bold: true, baseline: 'middle', maxPx: rowMax });
     const short = ui.mode === 'buy' && row.price > info.gold;
-    txt(ctx, `${row.price}`, r.x + r.w - 12, r.y + r.h / 2 + 1, 13 * s, short ? '#ff8a7a' : T.goldHi, { align: 'right', bold: true, baseline: 'middle' });
-    ctx.font = font(13 * s, true);
+    txt(ctx, `${row.price}`, r.x + r.w - 12, r.y + r.h / 2 + 1, 13 * s, short ? '#ff8a7a' : T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: rowMax });
+    ctx.font = font(13 * s, true, false, rowMax);
     coin(ctx, r.x + r.w - 12 - ctx.measureText(`${row.price}`).width - 10, r.y + r.h / 2, 5 * s);
   });
   if (rows.length === 0) {
@@ -1209,9 +1284,11 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
   if (row === null) {
     txt(ctx, ui.mode === 'buy' ? '물건을 골라 구매 · 산 물건은 창고로 들어간다' : '팔 물건을 고르세요 · 가치만큼 골드를 받는다', dx, M.detail.y + 12, 12 * s, T.textDim);
   } else {
-    txt(ctx, fit(ctx, row.title, maxW, 14 * s, true), dx, M.detail.y + 10, 14 * s, row.color, { bold: true });
+    const dMax = 17;
+    txt(ctx, fit(ctx, row.title, maxW, 14 * s, true, false, dMax), dx, M.detail.y + 8, 14 * s, row.color, { bold: true, maxPx: dMax });
+    const dTop = M.detail.y + 8 + fontPx(14 * s, dMax) + 4 * s;
     const lines = row.item !== null ? itemLines(row.item) : [ITEM_BASES[row.consumable ?? 'potion'].desc, '3개씩 겹쳐 쌓인다 · 창고로 들어간다'];
-    drawLineBlock(ctx, lines, { x: dx, y: M.detail.y + 32 * s, w: maxW, h: M.action.y - 4 * s - (M.detail.y + 32 * s) }, 11 * s, { first: T.textDim, rest: T.textSub, star: T.goldHi });
+    drawLineBlock(ctx, lines, { x: dx, y: dTop, w: maxW, h: M.action.y - 4 * s - dTop }, 11 * s, { first: T.textSub, rest: T.text, star: T.goldHi, boldFirst: true, boldRest: true });
   }
   if (ui.mode === 'buy') {
     const can = row !== null && row.price <= info.gold;
@@ -1240,46 +1317,56 @@ function drawQuestPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: Ga
   const maxW = r.w - 24;
   let y = r.y + 12;
   const fs = UI.compact ? 52 : 64 * s;
+  const qMax = 15;
+  const qBodyMax = 13;
   drawNpcFace(ctx, { x, y, w: fs, h: fs }, id, now);
-  txt(ctx, fit(ctx, def.name, maxW - fs - 10, 15 * s, true, true), x + fs + 10, y + 4, 15 * s, def.color, { bold: true, title: true });
-  txt(ctx, def.title, x + fs + 10, y + 6 + 20 * s, 12 * s, T.textDim);
+  txt(ctx, fit(ctx, def.name, maxW - fs - 10, 15 * s, true, true, 18), x + fs + 10, y + 4, 15 * s, def.color, { bold: true, title: true, maxPx: 18 });
+  txt(ctx, def.title, x + fs + 10, y + 6 + fontPx(15 * s, 18) + 2 * s, 12 * s, T.textDim, { maxPx: qBodyMax });
   y += fs + 8;
-  for (const ln of wrap(ctx, `“${def.greeting}”`, maxW, 11 * s).slice(0, 3)) {
-    txt(ctx, ln, x, y, 11 * s, T.textSub);
-    y += 15 * s;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + 2, r.y + 2, r.w - 4, Math.max(0, M.questBtn.y - r.y - 6));
+  ctx.clip();
+  const grLh = fontPx(11 * s, qBodyMax) + 4 * s;
+  for (const ln of wrap(ctx, `“${def.greeting}”`, maxW, 11 * s, false, qBodyMax).slice(0, UI.compact ? 2 : 3)) {
+    txt(ctx, ln, x, y, 11 * s, T.textSub, { maxPx: qBodyMax });
+    y += grLh;
   }
-  y += 6 * s;
+  y += 5 * s;
   const lv = affinityLevel(st.affinity);
   const nx = nextLevelAt(st.affinity);
-  txt(ctx, fit(ctx, `우호도 Lv${lv} · ${levelPerk(id, st.affinity)}`, maxW, 12 * s, true), x, y, 12 * s, T.goldHi, { bold: true });
-  y += 18 * s;
-  txt(ctx, nx === null ? `우호도 ${st.affinity} (최고 레벨)` : `우호도 ${st.affinity} / ${nx} (다음 레벨)`, x, y, 11 * s, T.textSub);
-  y += 20 * s;
+  txt(ctx, fit(ctx, `우호도 Lv${lv} · ${levelPerk(id, st.affinity)}`, maxW, 12 * s, true, false, qMax), x, y, 12 * s, T.goldHi, { bold: true, maxPx: qMax });
+  y += fontPx(12 * s, qMax) + 5 * s;
+  txt(ctx, fit(ctx, nx === null ? `우호도 ${st.affinity} (최고 레벨)` : `우호도 ${st.affinity} / ${nx} (다음 레벨)`, maxW, 11 * s, true, false, qBodyMax), x, y, 11 * s, T.textSub, { bold: true, maxPx: qBodyMax });
+  y += fontPx(11 * s, qBodyMax) + 7 * s;
   divider(ctx, x, y, maxW, def.color);
-  y += 10 * s;
+  y += 9 * s;
   const q = currentQuest(id, st);
   if (q === null) {
-    txt(ctx, '모든 의뢰를 마쳤다', x, y, 13 * s, T.ok, { bold: true });
-    txt(ctx, '새 의뢰와 이야기는 추후 추가된다', x, y + 20 * s, 11 * s, T.textDim);
+    txt(ctx, '모든 의뢰를 마쳤다', x, y, 13 * s, T.ok, { bold: true, maxPx: qMax });
+    txt(ctx, '새 의뢰와 이야기는 추후 추가된다', x, y + fontPx(13 * s, qMax) + 6 * s, 11 * s, T.textDim, { maxPx: qBodyMax });
+    ctx.restore();
     button(ctx, M.questBtn, '의뢰 없음', { s, disabled: true });
     return;
   }
-  txt(ctx, `의뢰 ${st.questIdx + 1}/${def.quests.length}`, x, y, 11 * s, T.textDim);
-  y += 16 * s;
-  for (const ln of wrap(ctx, questText(q), maxW, 13 * s, true).slice(0, 2)) {
-    txt(ctx, ln, x, y, 13 * s, T.text, { bold: true });
-    y += 18 * s;
+  txt(ctx, `의뢰 ${st.questIdx + 1}/${def.quests.length}`, x, y, 11 * s, T.textDim, { maxPx: qBodyMax });
+  y += fontPx(11 * s, qBodyMax) + 4 * s;
+  const qtLh = fontPx(13 * s, qMax) + 4 * s;
+  for (const ln of wrap(ctx, questText(q), maxW, 13 * s, true, qMax).slice(0, 2)) {
+    txt(ctx, ln, x, y, 13 * s, T.text, { bold: true, maxPx: qMax });
+    y += qtLh;
   }
   const have = q.kind === 'fetch' ? fetchHave(stashItems(state), q) : st.progress;
   const done = questDone(st, q, stashItems(state));
-  txt(ctx, q.kind === 'fetch' ? `창고에 ${Math.min(have, q.count)}/${q.count}개` : `처치 ${have}/${q.count}`, x, y + 2 * s, 12 * s, done ? T.ok : T.textSub, { bold: done });
-  y += 18 * s;
+  txt(ctx, q.kind === 'fetch' ? `창고에 ${Math.min(have, q.count)}/${q.count}개` : `처치 ${have}/${q.count}`, x, y + 2 * s, 12 * s, done ? T.ok : T.text, { bold: true, maxPx: qMax });
+  y += fontPx(12 * s, qMax) + 5 * s;
   meter(ctx, x, y, maxW, 5 * s, Math.min(1, have / Math.max(1, q.count)), done ? '#7fc05a' : T.bronze, `quest.${id}`);
-  y += 12 * s;
-  txt(ctx, `보상: 우호도 +${q.affinity} · ${q.gold}골드`, x, y, 11 * s, T.goldHi);
-  y += 16 * s;
+  y += 10 * s;
+  txt(ctx, `보상: 우호도 +${q.affinity} · ${q.gold}골드`, x, y, 11 * s, T.goldHi, { bold: true, maxPx: qBodyMax });
+  y += fontPx(11 * s, qBodyMax) + 4 * s;
   const hint = q.kind === 'kill' ? '처치 수는 탈출에 성공해야 반영된다' : '창고에 있는 물건을 낸다 (등급 무관)';
-  if (y + 14 * s < M.questBtn.y - 4) txt(ctx, fit(ctx, hint, maxW, 10 * s), x, y, 10 * s, T.textFaint);
+  if (y + fontPx(10 * s, qBodyMax) < M.questBtn.y - 4) txt(ctx, fit(ctx, hint, maxW, 10 * s, false, false, qBodyMax), x, y, 10 * s, T.textFaint, { maxPx: qBodyMax });
+  ctx.restore();
   button(ctx, M.questBtn, done ? (q.kind === 'fetch' ? '물건 내기 · 의뢰 완료' : '보고 · 의뢰 완료') : '아직 끝나지 않았다', { s, kind: done ? 'primary' : 'normal', disabled: !done });
 }
 

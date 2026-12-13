@@ -1,7 +1,7 @@
 // 의뢰 빠른 보기 [2026-12-13 QA]: 탐험 중(왼쪽 작은 칩 → 펼치면 목록)과 로비(위 줄 두루마리 버튼 → 가운데 창)에서 같은 목록을 그린다.
 // 완료는 로비에서만 한다: 처치 수는 탈출해야 반영되고, 가져오기 의뢰는 창고에 있어야 한다.
-import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { badge, button, fit, panel, T, txt } from './theme';
+import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { badge, button, fit, font, panel, T, txt } from './theme';
 
 export interface QuestRow {
   merchantId: string;
@@ -46,7 +46,7 @@ export function drawQuestTracker(ctx: CanvasRenderingContext2D, w: number, h: nu
   if (!open) return;
   panel(ctx, L.box, { tone: 'raised' });
   drawRows(ctx, { x: L.box.x + 8, y: L.box.y + 6, w: L.box.w - 16, h: L.box.h - 30 * s }, rows, s, null);
-  txt(ctx, fit(ctx, '처치 수·가방 물건은 탈출해야 반영 · 완료는 로비', L.box.w - 16, 10 * s), L.box.x + 8, L.box.y + L.box.h - 18 * s, 10 * s, T.textDim);
+  txt(ctx, fit(ctx, '처치 수·가방 물건은 탈출해야 반영 · 완료는 로비', L.box.w - 16, 10 * s, false, false, 13), L.box.x + 8, L.box.y + L.box.h - fontPx(10 * s, 13) - 6 * s, 10 * s, T.textDim, { maxPx: 13 });
 }
 
 export function hitQuestTracker(w: number, h: number, top: number, x: number, y: number): boolean {
@@ -83,10 +83,10 @@ export function drawQuestPopup(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.fillRect(0, 0, w, h);
   ctx.restore();
   panel(ctx, P.box, { tone: 'raised', accent: T.goldHi, glow: true });
-  txt(ctx, '의뢰', P.box.x + 14 * P.s, P.box.y + 14 * P.s, 17 * P.s, T.goldHi, { bold: true, title: true });
+  txt(ctx, '의뢰', P.box.x + 14 * P.s, P.box.y + 12 * P.s, 17 * P.s, T.goldHi, { bold: true, title: true, maxPx: 22 });
   button(ctx, P.close, '✕', { kind: 'ghost', s: P.s });
   drawRows(ctx, P.list, rows, P.s, P.done);
-  txt(ctx, fit(ctx, '처치 의뢰는 탈출해야 숫자가 오른다 · 가져오기 의뢰는 창고에 있어야 한다', P.box.w - 28 * P.s, 10.5 * P.s), P.box.x + 14 * P.s, P.box.y + P.box.h - 24 * P.s, 10.5 * P.s, T.textDim);
+  txt(ctx, fit(ctx, '처치 의뢰는 탈출해야 숫자가 오른다 · 가져오기 의뢰는 창고에 있어야 한다', P.box.w - 28 * P.s, 10.5 * P.s, false, false, 13), P.box.x + 14 * P.s, P.box.y + P.box.h - fontPx(10.5 * P.s, 13) - 8 * P.s, 10.5 * P.s, T.textDim, { maxPx: 13 });
 }
 
 export type QuestPopupHit = { kind: 'close' } | { kind: 'complete'; index: number } | { kind: 'inside' } | null;
@@ -103,20 +103,34 @@ export function hitQuestPopup(w: number, h: number, rows: readonly QuestRow[], x
 
 function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRow[], s: number, done: Rect[] | null): void {
   const rowH = r.h / Math.max(1, rows.length);
+  const mMax = Math.max(9, Math.floor(rowH * 0.24));
+  const tMax = Math.max(10, Math.floor(rowH * 0.28));
+  const nMax = Math.max(9, Math.floor(rowH * 0.25));
   rows.forEach((q, i) => {
     const y = r.y + i * rowH;
     const right = done !== null ? done[i].w + 8 * s : 0;
-    const tw = r.w - right;
-    txt(ctx, fit(ctx, q.merchant, tw * 0.45, 10.5 * s, true), r.x, y + 2 * s, 10.5 * s, q.color, { bold: true });
+    const tw = Math.max(40, r.w - right);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x, y, r.w, rowH);
+    ctx.clip();
+    const mPx = fontPx(10.5 * s, mMax);
+    const tPx = fontPx(12 * s, tMax);
+    txt(ctx, fit(ctx, q.merchant, tw * 0.55, 10.5 * s, true, false, mMax), r.x, y + 1 * s, 10.5 * s, q.color, { bold: true, maxPx: mMax });
     if (q.finished) {
-      txt(ctx, '모든 의뢰 완료', r.x, y + 17 * s, 12 * s, T.textDim);
+      txt(ctx, '모든 의뢰 완료', r.x, y + mPx + 4 * s, 12 * s, T.textDim, { maxPx: tMax });
+      ctx.restore();
       return;
     }
-    txt(ctx, fit(ctx, q.text, tw, 12 * s, true), r.x, y + 16 * s, 12 * s, T.text, { bold: true });
+    const ty = y + mPx + 3 * s;
+    txt(ctx, fit(ctx, q.text, tw, 12 * s, true, false, tMax), r.x, ty, 12 * s, T.text, { bold: true, maxPx: tMax });
     // 진행 막대: 반영된 것(금색) + 이번 판(옅은 초록)
-    const by = y + 33 * s;
-    const bw = tw - 70 * s;
+    const num = `${Math.min(q.need, q.have)}${q.pending > 0 ? `+${q.pending}` : ''}/${q.need}`;
+    ctx.font = font(11 * s, true, false, nMax);
+    const numW = Math.ceil(ctx.measureText(num).width) + 10 * s;
     const bh = 6 * s;
+    const by = Math.min(y + rowH - bh - 4 * s, ty + tPx + 4 * s);
+    const bw = Math.max(24, tw - numW);
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(r.x, by, bw, bh);
     const a = Math.min(1, q.have / q.need);
@@ -127,11 +141,11 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
       ctx.fillStyle = 'rgba(143,208,106,0.55)';
       ctx.fillRect(r.x + bw * a, by, bw * b, bh);
     }
-    const num = `${Math.min(q.need, q.have)}${q.pending > 0 ? `+${q.pending}` : ''}/${q.need}`;
-    txt(ctx, num, r.x + bw + 6 * s, by + bh / 2, 11 * s, q.ready ? T.ok : q.have + q.pending >= q.need ? '#bdf0a0' : T.textSub, { baseline: 'middle', bold: true });
+    txt(ctx, num, r.x + bw + 6 * s, by + bh / 2, 11 * s, q.ready ? T.ok : q.have + q.pending >= q.need ? '#bdf0a0' : T.text, { baseline: 'middle', bold: true, maxPx: nMax });
+    ctx.restore();
     if (done !== null) {
       if (q.ready) button(ctx, done[i], '완료', { kind: 'primary', s, size: 12 });
-      else txt(ctx, '진행 중', done[i].x + done[i].w / 2, done[i].y + done[i].h / 2, 11 * s, T.textDim, { align: 'center', baseline: 'middle' });
+      else txt(ctx, '진행 중', done[i].x + done[i].w / 2, done[i].y + done[i].h / 2, 11 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: nMax });
     }
   });
 }

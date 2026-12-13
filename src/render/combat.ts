@@ -12,7 +12,7 @@ import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './
 import { drawMonsterArt } from './monsterArt';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
-import { meter, pressFx, roundRect, wrap } from './theme';
+import { fit, meter, pressFx, roundRect, wrap } from './theme';
 
 export interface Popup {
   text: string;
@@ -117,8 +117,9 @@ function text(
   align: CanvasTextAlign = 'left',
   bold = false,
   baseline: CanvasTextBaseline = 'top',
+  maxPx?: number,
 ): void {
-  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
+  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size, maxPx)}px ${FONT}`;
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
@@ -310,9 +311,15 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const members: Monster[] = [leader, ...enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive)];
   const tail = members.length > 1 ? ` · 무리 ${members.length}마리` : '';
   const tag = def.named !== undefined ? '[네임드] ' : def.boss === true && leader.kind !== 'stalker' && leader.kind !== 'rival' ? '[보스] ' : '';
-  text(ctx, `${tag}${def.name}${tail}`, r.x + 10 * s, r.y + 6 * s, 15 * s, def.named !== undefined ? '#ffb0e8' : '#ece0c2', 'left', true);
+  const titleMaxPx = Math.max(10, Math.floor(r.h * 0.28));
+  const subMaxPx = Math.max(9, Math.floor(r.h * 0.22));
+  const rightStr = `사거리 ${def.minRange}~${def.maxRange} · 막기 확률 ${effectiveGuard(state, leader)}%`;
+  ctx.font = `bold ${fontPx(11 * s, subMaxPx)}px ${FONT}`;
+  const rightW = Math.min(r.w * 0.5, ctx.measureText(rightStr).width);
+  const titleStr = fit(ctx, `${tag}${def.name}${tail}`, Math.max(40, r.w - 28 * s - rightW), 15 * s, true, false, titleMaxPx);
+  text(ctx, titleStr, r.x + 10 * s, r.y + 5 * s, 15 * s, def.named !== undefined ? '#ffb0e8' : '#ece0c2', 'left', true, 'top', titleMaxPx);
   // 상대 특징은 한 줄로만 (사거리 · 방어 숙련도)
-  text(ctx, `사거리 ${def.minRange}~${def.maxRange} · 막기 확률 ${effectiveGuard(state, leader)}%`, r.x + r.w - 10 * s, r.y + 8 * s, 11 * s, '#a89a7c', 'right');
+  text(ctx, fit(ctx, rightStr, rightW + 4, 11 * s, true, false, subMaxPx), r.x + r.w - 10 * s, r.y + 7 * s, 11 * s, '#c9bb98', 'right', true, 'top', subMaxPx);
   // 몹 수만큼 칸을 나눈 체력 바 (칸 폭은 각자의 최대 체력 비례)
   const bx = r.x + 10 * s;
   const bw = r.w - 20 * s;
@@ -327,10 +334,14 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   }
   const half = (bw - 10 * s) / 2;
   const ly = r.y + 45 * s;
-  text(ctx, '무력화', bx, ly - 1 * s, 10 * s, '#cbbf8a');
-  bar(ctx, bx + 40 * s, ly, half - 40 * s, 7 * s, leader.poise / leader.maxPoise, leader.groggy > 0 ? '#ffd24a' : '#c9a640');
-  text(ctx, '행동', bx + half + 10 * s, ly - 1 * s, 10 * s, '#a89a7c');
-  bar(ctx, bx + half + 40 * s, ly, half - 30 * s, 7 * s, leader.combatGauge / GAUGE_MAX, '#8b84c9');
+  const labMaxPx = Math.max(9, Math.floor(r.h - 46 * s));
+  ctx.font = `bold ${fontPx(10 * s, labMaxPx)}px ${FONT}`;
+  const pw = Math.ceil(ctx.measureText('무력화').width) + 6 * s;
+  const aw = Math.ceil(ctx.measureText('행동').width) + 6 * s;
+  text(ctx, '무력화', bx, ly - 1 * s, 10 * s, '#cbbf8a', 'left', true, 'top', labMaxPx);
+  bar(ctx, bx + pw, ly, Math.max(20, half - pw), 7 * s, leader.poise / leader.maxPoise, leader.groggy > 0 ? '#ffd24a' : '#c9a640');
+  text(ctx, '행동', bx + half + 10 * s, ly - 1 * s, 10 * s, '#c9bb98', 'left', true, 'top', labMaxPx);
+  bar(ctx, bx + half + 10 * s + aw, ly, Math.max(20, half - aw), 7 * s, leader.combatGauge / GAUGE_MAX, '#8b84c9');
   drawDebuffChips(ctx, leader.debuffs, r.x, r.y + r.h + 4 * s, s, 0);
 }
 
@@ -338,14 +349,17 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const r = L.distance;
   const s = L.s;
   const w = currentWeapon(state.hero);
-  text(ctx, `거리 ${enc.distance} · ${w.name} 사거리 ${w.minRange}~${w.maxRange}`, r.x + r.w / 2, r.y - 18 * s, 12 * s, '#e3d6b6', 'center');
+  const headMaxPx = Math.max(10, Math.floor(16 * s));
+  const headStr = fit(ctx, `거리 ${enc.distance} · ${w.name} 사거리 ${w.minRange}~${w.maxRange}`, Math.max(r.w + 40 * s, 220 * s), 12 * s, true, false, headMaxPx);
+  text(ctx, headStr, r.x + r.w / 2, r.y - fontPx(12 * s, headMaxPx) - 4 * s, 12 * s, '#e3d6b6', 'center', true, 'top', headMaxPx);
   const cw = r.w / 3;
+  const cellMaxPx = Math.max(9, Math.floor(r.h - 6));
   for (let i = 0; i < 3; i++) {
     const on = enc.distance === i + 1;
     const inRange = i + 1 >= w.minRange && i + 1 <= w.maxRange;
     ctx.fillStyle = on ? '#ffd24a' : inRange ? 'rgba(90,160,255,0.25)' : 'rgba(255,255,255,0.08)';
     ctx.fillRect(r.x + i * cw + 2 * s, r.y, cw - 4 * s, r.h);
-    text(ctx, DIST_LABEL[i], r.x + i * cw + cw / 2, r.y + r.h / 2, 13 * s, on ? '#1a120c' : '#c9bb98', 'center', on, 'middle');
+    text(ctx, fit(ctx, DIST_LABEL[i], Math.max(8, cw - 6 * s), 13 * s, true, false, cellMaxPx), r.x + i * cw + cw / 2, r.y + r.h / 2, 13 * s, on ? '#1a120c' : '#d8ccb0', 'center', true, 'middle', cellMaxPx);
   }
 }
 
@@ -368,7 +382,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   // 체력: 굵은 막대 + 숫자 (둠처럼 숫자만 크게)
   const hpRatio = h.hp / Math.max(1, h.maxHp);
   const hpColor = hpRatio > 0.6 ? '#4fbf6f' : hpRatio > 0.3 ? '#e0b040' : '#e04a4a';
-  text(ctx, `${h.hp}`, x, r.y + pad, 22 * s, hpColor, 'left', true);
+  text(ctx, `${h.hp}`, x, r.y + pad, 22 * s, hpColor, 'left', true, 'top', Math.max(12, Math.floor(face.h * 0.42)));
   bar(ctx, x, r.y + r.h * 0.48, bw, 12 * s, hpRatio, hpColor, 'combat.hero.hp');
   bar(ctx, x, r.y + r.h * 0.48 + 18 * s, bw, 8 * s, h.combatGauge / GAUGE_MAX, ready ? '#ffd24a' : '#5aa0ff');
   // 내게 걸린 디버프: 초상화 위쪽
@@ -432,20 +446,25 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
       ctx.restore();
     }
     ctx.save();
+    roundRect(ctx, r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), 4);
+    ctx.clip();
     if (!a.ok) ctx.globalAlpha = 0.45;
-    text(ctx, TAG[act], r.x + 5 * s, r.y + 4 * s, 9 * s, usable ? '#ffe9a8' : '#978a6f');
+    const tagMaxPx = Math.max(8, Math.floor(r.h * 0.19));
+    text(ctx, TAG[act], r.x + 5 * s, r.y + 3 * s, 9 * s, usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
     const parts = a.label.split(' ');
     const fs = (UI.compact ? 13 : 12) * s;
-    parts.forEach((p, k) => text(ctx, p, r.x + r.w / 2, r.y + r.h * 0.3 + k * (fs + 2), fs, '#ece0c2', 'center', true));
-    ctx.font = `${fontPx(9 * s)}px ${FONT}`;
-    let note = a.note;
-    while (note.length > 3 && ctx.measureText(note).width > r.w - 6) note = note.slice(0, -1);
-    text(ctx, note === a.note ? note : `${note}…`, r.x + r.w / 2, r.y + r.h - 14 * s, 9 * s, a.ok ? (a.color ?? '#d8c08a') : '#ff9a9a', 'center');
+    const nameMaxPx = Math.max(9, Math.floor(r.h * (parts.length > 1 ? 0.21 : 0.26)));
+    const namePx = fontPx(fs, nameMaxPx);
+    const nameTop = r.y + Math.max(fontPx(9 * s, tagMaxPx) + 5 * s, r.h * (parts.length > 1 ? 0.26 : 0.34));
+    parts.forEach((p, k) => text(ctx, fit(ctx, p, Math.max(8, r.w - 6), fs, true, false, nameMaxPx), r.x + r.w / 2, nameTop + k * (namePx + 2), fs, '#ece0c2', 'center', true, 'top', nameMaxPx));
+    const noteMaxPx = Math.max(8, Math.floor(r.h * 0.2));
+    const noteStr = fit(ctx, a.note, Math.max(8, r.w - 6), 9 * s, true, false, noteMaxPx);
+    text(ctx, noteStr, r.x + r.w / 2, r.y + r.h - fontPx(9 * s, noteMaxPx) - 3 * s, 9 * s, a.ok ? (a.color ?? '#f6dc96') : '#ff9a9a', 'center', true, 'top', noteMaxPx);
     ctx.restore();
     const cd = cds[act];
     if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);
     pressFx(ctx, r);
-    if (!UI.touch) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 4 * s, 9 * s, '#978a6f', 'right');
+    if (!UI.touch) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 3 * s, 9 * s, '#b0a283', 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.19)));
     // 눌림 효과
     if (view.pressed !== null && view.pressed.index === i) {
       const age = view.realMs - view.pressed.at;
@@ -491,21 +510,62 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     ctx.strokeRect(L.swap.x - 2, L.swap.y - 2, L.swap.w + 4, L.swap.h + 4);
     ctx.restore();
   }
-  text(ctx, '⇄ 스왑', L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.16, (UI.compact ? 18 : 15) * s, '#ece0c2', 'center', true);
-  text(ctx, `${cur.name} → ${other.name}`, L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.56, 11 * s, '#c9bb98', 'center');
-  if (!UI.touch) text(ctx, 'R', L.swap.x + L.swap.w - 6 * s, L.swap.y + L.swap.h - 14 * s, 10 * s, '#978a6f', 'right');
+  ctx.save();
+  roundRect(ctx, L.swap.x + 1, L.swap.y + 1, L.swap.w - 2, L.swap.h - 2, 4);
+  ctx.clip();
+  const swapMainMax = Math.max(10, Math.floor(L.swap.h * 0.36));
+  const swapSubMax = Math.max(9, Math.floor(L.swap.h * 0.24));
+  text(ctx, '⇄ 스왑', L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.32, (UI.compact ? 18 : 15) * s, '#ece0c2', 'center', true, 'middle', swapMainMax);
+  text(ctx, fit(ctx, `${cur.name} → ${other.name}`, Math.max(12, L.swap.w - 10), 11 * s, true, false, swapSubMax), L.swap.x + L.swap.w / 2, L.swap.y + L.swap.h * 0.72, 11 * s, '#c9bb98', 'center', true, 'middle', swapSubMax);
+  ctx.restore();
+  if (!UI.touch) text(ctx, 'R', L.swap.x + L.swap.w - 6 * s, L.swap.y + L.swap.h - 14 * s, 10 * s, '#b0a283', 'right', true, 'top', 12);
   cdOverlay(ctx, L.swap, h.swapCd / 20);
   pressFx(ctx, L.swap);
+
+  // 모바일·터치 전용 탭 버튼 (받아치기·연속 터치·지원 쳐내기)
+  if (L.tap !== null) {
+    const tapCheck = active !== null && (active.type === 'parry' || active.type === 'multi' || active.type === 'support') ? active : null;
+    const col = tapCheck !== null ? TYPE_COLOR[tapCheck.type] : 'rgba(201,160,82,0.55)';
+    panel(ctx, L.tap, tapCheck !== null ? 0.92 : 0.72, col);
+    if (tapCheck !== null) {
+      const glow = 0.55 + 0.45 * Math.sin(view.realMs / 90);
+      ctx.save();
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.16 + 0.12 * glow;
+      roundRect(ctx, L.tap.x + 1, L.tap.y + 1, L.tap.w - 2, L.tap.h - 2, 4);
+      ctx.fill();
+      ctx.globalAlpha = glow;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3.5;
+      roundRect(ctx, L.tap.x - 2, L.tap.y - 2, L.tap.w + 4, L.tap.h + 4, 5);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    roundRect(ctx, L.tap.x + 1, L.tap.y + 1, L.tap.w - 2, L.tap.h - 2, 4);
+    ctx.clip();
+    const tapMainMax = Math.max(11, Math.floor(L.tap.h * 0.42));
+    const tapSubMax = Math.max(9, Math.floor(L.tap.h * 0.25));
+    const tapSub = tapCheck !== null ? (tapCheck.type === 'multi' ? '박자마다 탭!' : tapCheck.type === 'support' ? '지원 쳐내기!' : '지금 탭!') : '받아치기 · 연타';
+    text(ctx, '◎ 탭', L.tap.x + L.tap.w / 2, L.tap.y + L.tap.h * 0.34, 18 * s, tapCheck !== null ? col : '#ece0c2', 'center', true, 'middle', tapMainMax);
+    text(ctx, fit(ctx, tapSub, Math.max(12, L.tap.w - 10), 11 * s, true, false, tapSubMax), L.tap.x + L.tap.w / 2, L.tap.y + L.tap.h * 0.74, 11 * s, tapCheck !== null ? '#fff4dc' : '#b0a283', 'center', true, 'middle', tapSubMax);
+    ctx.restore();
+    pressFx(ctx, L.tap);
+  }
 
   // 소모품
   const itemBtn = (r: Rect, label: string, count: number, key: string): void => {
     panel(ctx, r, 0.75);
     ctx.save();
+    roundRect(ctx, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 4);
+    ctx.clip();
     if (count <= 0) ctx.globalAlpha = 0.35;
-    text(ctx, label, r.x + r.w / 2, r.y + r.h * 0.17, 13 * s, '#ece0c2', 'center', true);
-    text(ctx, `×${count}`, r.x + r.w / 2, r.y + r.h * 0.52, 14 * s, '#c9bb98', 'center');
+    const labMax = Math.max(9, Math.floor(r.h * 0.32));
+    const cntMax = Math.max(10, Math.floor(r.h * 0.34));
+    text(ctx, fit(ctx, label, Math.max(8, r.w - 6), 13 * s, true, false, labMax), r.x + r.w / 2, r.y + r.h * 0.3, 13 * s, '#ece0c2', 'center', true, 'middle', labMax);
+    text(ctx, `×${count}`, r.x + r.w / 2, r.y + r.h * 0.7, 14 * s, '#f6dc96', 'center', true, 'middle', cntMax);
     ctx.restore();
-    if (!UI.touch) text(ctx, key, r.x + r.w - 6 * s, r.y + r.h - 14 * s, 10 * s, '#978a6f', 'right');
+    if (!UI.touch) text(ctx, key, r.x + r.w - 6 * s, r.y + r.h - 14 * s, 10 * s, '#b0a283', 'right', true, 'top', 12);
     cdOverlay(ctx, r, h.itemCd / 10);
     pressFx(ctx, r);
   };
@@ -516,9 +576,15 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   // 후퇴
   panel(ctx, L.retreat, 0.75, 'rgba(224,98,74,0.6)');
   const duel = state.rival !== null;
-  text(ctx, duel ? '항복' : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.15, 16 * s, '#ffd0d0', 'center', true);
-  text(ctx, duel ? '결투 포기' : `성공 ${retreatChance(state, enc)}%`, L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.52, 12 * s, '#c9bb98', 'center');
-  if (!UI.touch) text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#978a6f', 'right');
+  ctx.save();
+  roundRect(ctx, L.retreat.x + 1, L.retreat.y + 1, L.retreat.w - 2, L.retreat.h - 2, 4);
+  ctx.clip();
+  const retMainMax = Math.max(10, Math.floor(L.retreat.h * 0.4));
+  const retSubMax = Math.max(9, Math.floor(L.retreat.h * 0.28));
+  text(ctx, duel ? '항복' : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.32, 16 * s, '#ffd0d0', 'center', true, 'middle', retMainMax);
+  text(ctx, fit(ctx, duel ? '결투 포기' : `성공 ${retreatChance(state, enc)}%`, Math.max(12, L.retreat.w - 10), 12 * s, true, false, retSubMax), L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.74, 12 * s, '#ece0c2', 'center', true, 'middle', retSubMax);
+  ctx.restore();
+  if (!UI.touch) text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#b0a283', 'right', true, 'top', 12);
   cdOverlay(ctx, L.retreat, h.retreatCd / 50);
   pressFx(ctx, L.retreat);
 }
@@ -591,7 +657,9 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   const keyName = UI.touch ? '탭' : 'SPACE';
   if (c === null) {
     receptor(ctx, lineX, cy, R, 'rgba(201,160,82,0.4)', 0.8, s);
-    text(ctx, '공격이 오면 노트가 흘러온다', lineX + R + 14 * s, cy, 12 * s, 'rgba(201,160,82,0.5)', 'left', false, 'middle');
+    const idleMaxPx = Math.max(9, Math.floor(lane.h * 0.42));
+    const idleW = Math.max(20, lane.x + lane.w - (lineX + R + 18 * s));
+    text(ctx, fit(ctx, '공격이 오면 노트가 흘러온다', idleW, 12 * s, false, false, idleMaxPx), lineX + R + 14 * s, cy, 12 * s, 'rgba(201,160,82,0.55)', 'left', false, 'middle', idleMaxPx);
     return;
   }
   const color = TYPE_COLOR[c.type];
@@ -660,12 +728,20 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   }
   // 판정 원 아래 키 이름
   const keyLab = c.type === 'swap' ? (UI.touch ? '스왑 버튼' : 'R') : c.type === 'swipe' ? (UI.touch ? '긋기' : g.key) : keyName;
-  text(ctx, keyLab, lineX, lane.y + lane.h + 2 * s, 11 * s, color, 'center', true);
+  text(ctx, keyLab, lineX, lane.y + lane.h + 2 * s, 11 * s, color, 'center', true, 'top', 14);
   // 무엇을 할지 한 줄 (레인 위) + 공격 이름
   const verb = `${g.verb}${UI.touch ? '' : `  (${keyLab})`}`;
-  text(ctx, verb, lineX - R, lane.y - 20 * s, 15 * s, color, 'left', true);
-  ctx.font = `bold ${fontPx(15 * s)}px ${FONT}`;
-  text(ctx, c.name, lineX - R + ctx.measureText(verb).width + 10 * s, lane.y - 17 * s, 11 * s, '#e3d6b6', 'left');
+  const verbMaxPx = Math.max(12, Math.floor(19 * s));
+  const verbPx = fontPx(15 * s, verbMaxPx);
+  const nameMaxPx = Math.max(10, Math.floor(14 * s));
+  const waiting = enc.checks.filter((x) => x.grade === null).length - 1;
+  const waitW = waiting > 0 ? 78 * s : 0;
+  const verbX = lineX - R;
+  text(ctx, fit(ctx, verb, Math.max(60, lane.x + lane.w - verbX - waitW), 15 * s, true, false, verbMaxPx), verbX, lane.y - verbPx - 4 * s, 15 * s, color, 'left', true, 'top', verbMaxPx);
+  ctx.font = `bold ${verbPx}px ${FONT}`;
+  const nameX = verbX + ctx.measureText(verb).width + 10 * s;
+  const nameAvail = lane.x + lane.w - 8 * s - waitW - nameX;
+  if (nameAvail > 24) text(ctx, fit(ctx, c.name, nameAvail, 11 * s, true, false, nameMaxPx), nameX, lane.y - fontPx(11 * s, nameMaxPx) - 5 * s, 11 * s, '#e3d6b6', 'left', true, 'top', nameMaxPx);
   // 여러 박자: 박자 결과 점
   if (c.type === 'multi') {
     const beats = beatTimesMs(c);
@@ -679,8 +755,7 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   }
   // 모바일 일반 던전: 긋는 방향 실루엣 (손에 익도록. 나이트메어는 보여 주지 않는다)
   if (c.type === 'swipe' && UI.touch && state.difficulty === 'normal') drawSwipeGhost(ctx, L, h, c.dir, color, nextT - now, s, view.realMs);
-  const waiting = enc.checks.filter((x) => x.grade === null).length - 1;
-  if (waiting > 0) text(ctx, `뒤에 ${waiting}개 더`, lane.x + lane.w - 8 * s, lane.y - 17 * s, 11 * s, '#c9bb98', 'right');
+  if (waiting > 0) text(ctx, `뒤에 ${waiting}개 더`, lane.x + lane.w - 8 * s, lane.y - fontPx(11 * s, nameMaxPx) - 5 * s, 11 * s, '#c9bb98', 'right', true, 'top', nameMaxPx);
 }
 
 /** 판정 원(과녁): 두 겹 고리. lit(0~1)이 클수록 안쪽이 밝다 */
@@ -834,11 +909,17 @@ function drawHeadBars(
   ctx.stroke();
   ctx.restore();
   // 이름 (무리면 마릿수) · 방어 숙련. 엘리트·나이트메어는 등급 색
-  text(ctx, followers > 0 ? `${name} 외 ${followers}` : name, bx, by - 2 * s, 11 * s, tierColor ?? '#ece0c2', 'left', true);
-  text(ctx, `막기 ${guard}%`, bx + bw, by - 1 * s, 9 * s, '#a89a7c', 'right');
+  const headNameMax = Math.max(9, Math.floor(13 * s));
+  const headSubMax = Math.max(8, Math.floor(11 * s));
+  const guardStr = `막기 ${guard}%`;
+  ctx.font = `bold ${fontPx(9 * s, headSubMax)}px ${FONT}`;
+  const guardW = ctx.measureText(guardStr).width + 4 * s;
+  const fullName = followers > 0 ? `${name} 외 ${followers}` : name;
+  text(ctx, fit(ctx, fullName, Math.max(20, bw - guardW), 11 * s, true, false, headNameMax), bx, by - 2 * s, 11 * s, tierColor ?? '#ece0c2', 'left', true, 'top', headNameMax);
+  text(ctx, guardStr, bx + bw, by - 1 * s, 9 * s, '#c9bb98', 'right', true, 'top', headSubMax);
   // 체력
   bar(ctx, bx, by + 14 * s, bw, 9 * s, m.hp / m.maxHp, '#d84a3a', `head.hp.${m.id}`);
-  text(ctx, `${m.hp}`, bx + bw - 3 * s, by + 14.5 * s, 8.5 * s, '#fff0e8', 'right', true);
+  text(ctx, `${m.hp}`, bx + bw - 3 * s, by + 14 * s, 8.5 * s, '#fff0e8', 'right', true, 'top', Math.max(8, Math.floor(9.5 * s)));
   // 무력화 게이지 (그로기면 금빛)
   bar(ctx, bx, by + 26 * s, bw, 4 * s, m.poise / m.maxPoise, m.groggy > 0 ? '#ffd24a' : '#c9a640');
   // 행동 게이지
@@ -846,7 +927,7 @@ function drawHeadBars(
   const label = casting ? '시전 중' : soon ? '곧 행동!' : '행동';
   ctx.save();
   if (soon) ctx.globalAlpha = 0.6 + 0.4 * pulse;
-  text(ctx, label, bx, by + 44 * s, 10 * s, casting || soon ? '#ffb08a' : '#b9a0ff', 'left', soon || casting);
+  text(ctx, label, bx, by + 44 * s, 10 * s, casting || soon ? '#ffb08a' : '#b9a0ff', 'left', true, 'top', Math.max(9, Math.floor(12 * s)));
   ctx.restore();
   drawDebuffChips(ctx, m.debuffs, bx - 8 * s, by - 8 * s + ph + 4 * s, s, now);
 }
@@ -1092,12 +1173,12 @@ const INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }>
   parry: {
     title: '받아치기',
     pc: ['상대가 크게 공격한다.', '아래 판정 줄에서 노트(동그라미)가 흘러와 왼쪽 과녁에 겹치는 순간 SPACE를 누른다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
-    touch: ['상대가 크게 공격한다.', '아래 판정 줄에서 노트(동그라미)가 흘러와 왼쪽 과녁에 겹치는 순간 화면 아무 곳이나 탭한다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
+    touch: ['상대가 크게 공격한다.', '아래 판정 줄에서 노트(동그라미)가 흘러와 왼쪽 과녁에 겹치는 순간 오른쪽 탭 버튼(또는 화면)을 누른다.', 'Perfect면 피해 0 + 반격, Great·Good·Bad는 피해가 줄어든다.'],
   },
   multi: {
     title: '연속 공격',
     pc: ['여러 번 이어서 때린다.', '노트가 과녁에 겹칠 때마다 SPACE를 한 번씩 누른다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
-    touch: ['여러 번 이어서 때린다.', '노트가 과녁에 겹칠 때마다 화면을 한 번씩 탭한다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
+    touch: ['여러 번 이어서 때린다.', '노트가 과녁에 겹칠 때마다 오른쪽 탭 버튼(또는 화면)을 한 번씩 누른다 (박자마다).', '아래 점으로 박자마다 결과가 보인다.'],
   },
   swipe: {
     title: '휩쓸기 피하기',
@@ -1112,7 +1193,7 @@ const INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }>
   support: {
     title: '후위의 지원 공격',
     pc: ['뒤에 있는 상대가 끼어들어 공격한다.', '노트가 과녁에 겹칠 때 SPACE를 눌러 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
-    touch: ['뒤에 있는 상대가 끼어들어 공격한다.', '노트가 과녁에 겹칠 때 화면을 탭해 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
+    touch: ['뒤에 있는 상대가 끼어들어 공격한다.', '노트가 과녁에 겹칠 때 오른쪽 탭 버튼(또는 화면)을 눌러 쳐낸다.', '받아치기보다 판정이 넉넉하다.'],
   },
 };
 
@@ -1129,10 +1210,13 @@ export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: numb
   const bw = Math.min(w - 40, 540 * s);
   const tx = 150 * s;
   const fs = 13 * s;
+  const lh = fontPx(fs) + 6 * s;
   const wrapped = lines.flatMap((ln) => wrap(ctx, ln, bw - tx - 18 * s, fs));
-  const bh = Math.max(150 * s, 52 * s + wrapped.length * (fs + 7 * s) + 44 * s);
+  const titleH = fontPx(18 * s, 24) + 22 * s;
+  const footH = fontPx(12 * s, 16) + 18 * s;
+  const bh = Math.min(h - 24, Math.max(150 * s, titleH + wrapped.length * lh + footH));
   const x = w / 2 - bw / 2;
-  const y = paused ? h / 2 - bh / 2 - 20 * s : 70 * s;
+  const y = paused ? Math.max(12, h / 2 - bh / 2 - 20 * s) : Math.min(70 * s, Math.max(12, h - bh - 12));
   ctx.save();
   ctx.fillStyle = 'rgba(22,17,12,0.96)';
   roundRect(ctx, x, y, bw, bh, 10 * s);
@@ -1141,12 +1225,17 @@ export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.lineWidth = 2.5;
   ctx.stroke();
   ctx.restore();
-  text(ctx, `처음 보는 공격 · ${info.title}`, x + 18 * s, y + 14 * s, 18 * s, color, 'left', true);
+  text(ctx, fit(ctx, `처음 보는 공격 · ${info.title}`, bw - 36 * s, 18 * s, true, false, 24), x + 18 * s, y + 14 * s, 18 * s, color, 'left', true, 'top', 24);
   // 큰 키 그림
   const key = type === 'swap' ? (UI.touch ? '스왑' : 'R') : type === 'swipe' ? (UI.touch ? '← 긋기 →' : '← / →') : UI.touch ? '탭' : 'SPACE';
   const kh = 54 * s;
   const pulse = 1 + 0.06 * Math.sin(now / 160);
-  keycap(ctx, x + 18 * s + 56 * s, y + 52 * s + kh / 2, 112 * s * pulse, kh * pulse, key, color);
-  wrapped.forEach((ln, i) => text(ctx, ln, x + tx, y + 52 * s + i * (fs + 7 * s), fs, '#ece0c2', 'left'));
-  text(ctx, paused ? '아무 키나 누르거나 화면을 눌러 계속 (지금은 시간이 멈춰 있다)' : '파티 중에는 멈추지 않는다 · 잠시 뒤 사라진다', w / 2, y + bh - 26 * s, 12 * s, paused ? '#ffe9a8' : '#a89a7c', 'center', true);
+  keycap(ctx, x + 18 * s + 56 * s, y + titleH + kh / 2, 112 * s * pulse, kh * pulse, key, color);
+  const footY = y + bh - footH + 4 * s;
+  wrapped.forEach((ln, i) => {
+    const ly = y + titleH + i * lh;
+    if (ly + lh <= footY + 2) text(ctx, ln, x + tx, ly, fs, '#ece0c2', 'left');
+  });
+  const footStr = paused ? '아무 키나 누르거나 화면을 눌러 계속 (지금은 시간이 멈춰 있다)' : '파티 중에는 멈추지 않는다 · 잠시 뒤 사라진다';
+  text(ctx, fit(ctx, footStr, bw - 24 * s, 12 * s, true, false, 16), w / 2, footY, 12 * s, paused ? '#ffe9a8' : '#b0a283', 'center', true, 'top', 16);
 }

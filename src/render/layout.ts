@@ -24,9 +24,10 @@ export const MIN_TOUCH = 44;
  * 글자 크기: 작은 화면은 12px, PC는 11px보다 작아지지 않게 하고(2026-12-13 QA: PC 작은 글씨),
  * PC의 작은 글씨(14px 아래)는 조금 키운다. 옵션 '글자 크기' 배율을 곱한다.
  */
-export function fontPx(size: number): number {
+export function fontPx(size: number, maxPx?: number): number {
   const base = UI.compact ? Math.max(12, size) : size < 14 ? Math.max(11, size * 1.08) : size;
-  return Math.round(base * UI.fontScale);
+  const px = Math.round(base * UI.fontScale);
+  return maxPx !== undefined ? Math.max(8, Math.min(px, Math.floor(maxPx))) : px;
 }
 
 export const FONT = '"Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif';
@@ -52,6 +53,8 @@ export interface CombatLayout {
   /** 직접 고르는 행동 [기본 공격, 직업 스킬, 무기 스킬, 이동] */
   actions: Rect[];
   swap: Rect;
+  /** 모바일·터치 전투 전용 탭(받아치기·연속 터치·지원 쳐내기) 버튼. PC는 null */
+  tap: Rect | null;
   axe: Rect;
   potion: Rect;
   retreat: Rect;
@@ -78,6 +81,8 @@ export function combatLayout(w: number, h: number): CombatLayout {
   const potion = { x: swap.x, y: bottomY - pad * 0.6 - btn, w: half, h: btn };
   const axe = { x: swap.x + half + pad * 0.6, y: potion.y, w: half, h: btn };
   const retreat = { x: swap.x, y: potion.y - pad * 0.6 - btn * 0.8, w: swap.w, h: btn * 0.8 };
+  // 태블릿 등 큰 터치 화면에서도 후퇴 위에 전용 탭 버튼을 둔다
+  const tap = UI.touch ? { x: swap.x, y: retreat.y - pad * 0.6 - btn * 0.9, w: swap.w, h: btn * 0.9 } : null;
   const portrait = { x: pad, y: h - pad - 128 * s, w: 280 * s, h: 128 * s };
   // 행동 버튼 4개는 화면 아래 가운데 (판정 레인 바로 밑: 눈을 덜 옮기게)
   const actions: Rect[] = [];
@@ -100,6 +105,7 @@ export function combatLayout(w: number, h: number): CombatLayout {
     portrait,
     actions,
     swap,
+    tap,
     axe,
     potion,
     retreat,
@@ -138,7 +144,10 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
   const px = pad + ab * 2 + gap + pad;
   const portrait = { x: px, y: h - pad - 84 * s, w: Math.min(230 * s, swap.x - px - pad - 120), h: 84 * s };
   const topBar = { x: w * 0.24, y: pad, w: w * 0.52, h: 54 * s };
-  const info = { x: w - pad - 200 * s, y: topBar.y + topBar.h + pad, w: 200 * s, h: Math.max(60, potion.y - pad - (topBar.y + topBar.h + pad)) };
+  // 모바일 전용 탭 버튼: 오른쪽 물약·투척 위 고정 자리 (받아치기·연속 터치·지원 쳐내기)
+  const tapH = Math.max(MIN_TOUCH + 6, Math.round(56 * s));
+  const tap = { x: swap.x, y: Math.max(topBar.y + topBar.h + 4, potion.y - pad - tapH), w: swap.w, h: tapH };
+  const info = { x: w - pad - 200 * s, y: topBar.y + topBar.h + pad, w: 200 * s, h: Math.max(40, tap.y - pad - (topBar.y + topBar.h + pad)) };
   const log = { x: pad, y: topBar.y + topBar.h + pad, w: 250 * s, h: Math.max(40, retreat.y - pad - (topBar.y + topBar.h + pad)) };
   const dx = portrait.x + portrait.w + pad;
   const distance = { x: dx, y: h - pad - 30 * s, w: Math.max(110, swap.x - pad - dx), h: 30 * s };
@@ -153,6 +162,7 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
     portrait,
     actions,
     swap,
+    tap,
     axe,
     potion,
     retreat,

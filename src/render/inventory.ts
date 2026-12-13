@@ -30,7 +30,7 @@ import {
 import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
-import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { button, chip, divider, drawLineBlock, fit, font, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
 
 export type InvSel =
@@ -522,8 +522,8 @@ export function spawnRevealFx(ui: InvUi, rarity: Rarity, x: number, y: number, n
 
 // ---- 그리기 ----------------------------------------------------------------
 
-function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, baseline: CanvasTextBaseline = 'top'): void {
-  txt(ctx, str, x, y, size, color, { align, bold, baseline });
+function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, baseline: CanvasTextBaseline = 'top', maxPx?: number): void {
+  txt(ctx, str, x, y, size, color, { align, bold, baseline, maxPx });
 }
 
 export function drawButton(ctx: CanvasRenderingContext2D, r: Rect, label: string, s: number, kind: BtnKind = 'normal', disabled = false): void {
@@ -580,8 +580,10 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     ctx.globalAlpha = alpha;
   }
   const name = itemBase(item).short;
-  text(ctx, name, r.x + r.w / 2, r.y + r.h / 2 + 1, Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6), color, 'center', true, 'middle');
-  if (isConsumable(item)) text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + r.h - 2, 11 * s, T.goldHi, 'right', true, 'bottom');
+  const tileMax = Math.max(8, Math.floor(Math.min(r.h * 0.45, 16)));
+  const tileSz = Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6);
+  text(ctx, fit(ctx, name, Math.max(8, r.w - 4), tileSz, true, false, tileMax), r.x + r.w / 2, r.y + r.h / 2 + 1, tileSz, color, 'center', true, 'middle', tileMax);
+  if (isConsumable(item)) text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + r.h - 2, 11 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.35)));
   if (selected) {
     ctx.strokeStyle = T.goldHi;
     ctx.lineWidth = 2;
@@ -700,10 +702,12 @@ function consumableLine(state: GameState): string {
 /** 작은 화면: 가방 오른쪽 아래 요약 (주머니 규칙·소모품·가치) */
 function drawSummary(ctx: CanvasRenderingContext2D, L: InvLayout, r: Rect, state: GameState): void {
   const lines = ['보물·반지·목걸이만', '죽어도 남음', '', consumableLine(state), `가방 가치 ${state.bag.reduce((a, e) => a + itemValue(e.item), 0)}`];
-  const lh = 17 * Math.min(L.s, 1.1);
+  const maxPx = Math.max(10, Math.floor(15 * Math.min(L.s, 1.1)));
+  const lh = fontPx(12, maxPx) + 4;
   lines.forEach((ln, i) => {
-    if (i * lh + 14 > r.h) return;
-    text(ctx, ln, r.x, r.y + i * lh, 12, i < 2 ? '#a894d8' : T.textSub);
+    if (i * lh + lh > r.h + 4) return;
+    const bold = i >= 3;
+    text(ctx, fit(ctx, ln, Math.max(20, r.w - 4), 12, bold, false, maxPx), r.x, r.y + i * lh, 12, i < 2 ? '#a894d8' : T.text, 'left', bold, 'top', maxPx);
   });
 }
 
@@ -727,13 +731,15 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
       ctx.restore();
     }
     if (it !== null && it.rarity === 'unique') drawShine(ctx, r, now);
-    text(ctx, EQUIP_SLOT_LABEL[slot], r.x + 9 * s, r.y + 4 * s, 9 * s, T.textFaint);
+    const labMax = Math.max(8, Math.floor(r.h * 0.25));
+    const nameMax = Math.max(9, Math.floor(r.h * 0.34));
+    text(ctx, EQUIP_SLOT_LABEL[slot], r.x + 9 * s, r.y + 3 * s, 9 * s, T.textFaint, 'left', false, 'top', labMax);
     ctx.save();
     if (it !== null && it.id === dragId) ctx.globalAlpha = 0.3;
-    const ny = L.compact ? r.y + r.h * 0.45 : r.y + 18 * s;
+    const ny = r.y + Math.max(fontPx(9 * s, labMax) + 4 * s, L.compact ? r.h * 0.45 : r.h * 0.44);
     const bagNote = slot === 'bag' ? ` ${bagDimsOf(it)[0]}×${bagDimsOf(it)[1]}` : '';
     const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${itemBase(it).name}${bagNote}`;
-    text(ctx, fit(ctx, label, r.w - 14 * s, 12 * s, it !== null), r.x + 9 * s, ny, 12 * s, it === null ? '#4f463a' : RARITY_COLOR[it.rarity], 'left', it !== null);
+    text(ctx, fit(ctx, label, Math.max(12, r.w - 14 * s), 12 * s, it !== null, false, nameMax), r.x + 9 * s, ny, 12 * s, it === null ? '#4f463a' : RARITY_COLOR[it.rarity], 'left', it !== null, 'top', nameMax);
     ctx.restore();
   }
 }
@@ -806,8 +812,10 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       ctx.globalAlpha *= 0.7;
       ctx.fillRect(ic.x + 3, ic.y + 3, cw * b.w, cw * b.h);
       ctx.globalAlpha = it.id === dragId ? 0.3 : 1;
-      text(ctx, fit(ctx, itemTitle(it), rr.w - 48 * s, 12 * s, true), rr.x + 40 * s, rr.y + 6 * s, 12 * s, color, 'left', true);
-      text(ctx, `${isConsumable(it) ? `${stackCount(it)}개 · ` : ''}가치 ${itemValue(it)}`, rr.x + 40 * s, rr.y + 22 * s, 10 * s, T.textDim);
+      const topMax = Math.max(9, Math.floor(rr.h * 0.36));
+      const subMax = Math.max(8, Math.floor(rr.h * 0.28));
+      text(ctx, fit(ctx, itemTitle(it), Math.max(16, rr.w - 48 * s), 12 * s, true, false, topMax), rr.x + 40 * s, rr.y + 4 * s, 12 * s, color, 'left', true, 'top', topMax);
+      text(ctx, fit(ctx, `${isConsumable(it) ? `${stackCount(it)}개 · ` : ''}가치 ${itemValue(it)}`, Math.max(16, rr.w - 48 * s), 10 * s, true, false, subMax), rr.x + 40 * s, rr.y + rr.h - fontPx(10 * s, subMax) - 3 * s, 10 * s, T.textSub, 'left', true, 'top', subMax);
       ctx.restore();
       return;
     }
@@ -937,17 +945,32 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       consumableLine(state),
       ...uniq.map((u) => `★ ${u}`),
     ];
+    const maxPx = 14;
+    const lh = fontPx(12, maxPx) + 5;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x, r.y + 2, r.w - 2, r.h - 4);
+    ctx.clip();
     short.forEach((ln, i) => {
-      if (r.y + 8 + i * 19 + 14 > r.y + r.h) return;
-      text(ctx, fit(ctx, ln, r.w - 16, 12), r.x + 8, r.y + 8 + i * 19, 12, ln.startsWith('★') ? T.goldHi : T.textSub);
+      if (r.y + 8 + i * lh + lh > r.y + r.h) return;
+      text(ctx, fit(ctx, ln, r.w - 16, 12, true, false, maxPx), r.x + 8, r.y + 8 + i * lh, 12, ln.startsWith('★') ? T.goldHi : T.text, 'left', true, 'top', maxPx);
     });
+    ctx.restore();
     return;
   }
   panel(ctx, r, { tone: 'inset' });
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2));
+  ctx.clip();
   // 2026-12-13 QA: 줄줄이 쓰던 것을 옆으로 나열한다 (능력치는 칸마다 이름 + 큰 숫자, 밝은 색)
   const pad = 10 * s;
   const iw = r.w - pad * 2;
-  let y = r.y + 6 * s;
+  let y = r.y + 5 * s;
+  const labMax = Math.max(9, Math.floor(11 * s));
+  const valMax = Math.max(11, Math.floor(15 * s));
+  const labH = fontPx(10 * s, labMax) + 2 * s;
+  const cellH = labH + fontPx(13 * s, valMax) + 3 * s;
   // 1) 핵심 수치 4칸
   const core: [string, string][] = [
     ['체력', `${h.hp}/${h.maxHp}`],
@@ -955,12 +978,11 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
     ['물리 피해', `${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`],
     ['장비 코스트', `${g.equipCost}`],
   ];
-  const cellH = 30 * s;
   const cw = iw / core.length;
   core.forEach(([k, v], i) => {
     const x = r.x + pad + i * cw;
-    text(ctx, k, x, y, 10 * s, T.textDim);
-    text(ctx, fit(ctx, v, cw - 6 * s, 13 * s, true), x, y + 12 * s, 13 * s, T.text, 'left', true);
+    text(ctx, fit(ctx, k, cw - 4 * s, 10 * s, false, false, labMax), x, y, 10 * s, T.textDim, 'left', false, 'top', labMax);
+    text(ctx, fit(ctx, v, cw - 6 * s, 13 * s, true, false, valMax), x, y + labH, 13 * s, T.text, 'left', true, 'top', valMax);
   });
   y += cellH + 2 * s;
   // 2) 능력치 7칸 (15보다 높으면 초록, 낮으면 빨강)
@@ -970,8 +992,8 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   keys.forEach((k, i) => {
     const x = r.x + pad + i * sw;
     const v = st[k];
-    text(ctx, names[k], x + sw / 2, y, 10 * s, T.textDim, 'center');
-    text(ctx, String(v), x + sw / 2, y + 12 * s, 14 * s, v > 15 ? '#a8e88a' : v < 15 ? '#ff9a86' : T.text, 'center', true);
+    text(ctx, names[k], x + sw / 2, y, 10 * s, T.textDim, 'center', false, 'top', labMax);
+    text(ctx, String(v), x + sw / 2, y + labH, 14 * s, v > 15 ? '#a8e88a' : v < 15 ? '#ff9a86' : T.text, 'center', true, 'top', valMax);
   });
   y += cellH + 2 * s;
   // 3) 판금 패널티 · 가방 소모품
@@ -979,15 +1001,18 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   if (g.platePieces > 0) extra.push(`판금 ${g.platePieces}부위: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 행동 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`);
   extra.push(`소모품: ${consumableLine(state)}`);
   const fs = 11 * s;
+  const exMax = Math.max(9, Math.floor(13 * s));
+  const exLh = fontPx(fs, exMax) + 4 * s;
   for (const ln of extra) {
-    if (y + fs > r.y + r.h - 4 * s) break;
-    text(ctx, fit(ctx, ln, iw, fs), r.x + pad, y, fs, ln.startsWith('판금') ? '#ffcf8a' : T.textSub);
-    y += fs + 5 * s;
+    if (y + exLh > r.y + r.h - 2 * s) break;
+    text(ctx, fit(ctx, ln, iw, fs, true, false, exMax), r.x + pad, y, fs, ln.startsWith('판금') ? '#ffcf8a' : T.textSub, 'left', true, 'top', exMax);
+    y += exLh;
   }
   // 4) 장비 옵션 합계: 남은 자리에 여러 열로 (옵션이 많아도 겹치지 않게)
   if (uniq.length > 0 && y < r.y + r.h - 14 * s) {
-    drawLineBlock(ctx, ['★ 장비 옵션 합계', ...uniq], { x: r.x + pad, y, w: iw, h: r.y + r.h - 4 * s - y }, fs, { first: T.goldHi, rest: T.goldHi });
+    drawLineBlock(ctx, ['★ 장비 옵션 합계', ...uniq], { x: r.x + pad, y, w: iw, h: r.y + r.h - 4 * s - y }, fs, { first: T.goldHi, rest: T.goldHi, boldFirst: true, boldRest: true });
   }
+  ctx.restore();
 }
 
 function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi): void {
@@ -1009,14 +1034,17 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
     return;
   }
   const c = RARITY_COLOR[item.rarity];
-  txt(ctx, fit(ctx, itemTitle(item), r.w - 28 * s - (L.compact ? 50 : 0), 15 * s, true, true), r.x + 14 * s, r.y + 12 * s, 15 * s, c, { bold: true, title: true });
-  divider(ctx, r.x + 14 * s, r.y + 34 * s, Math.min(260 * s, r.w * 0.5), c);
+  const titleMax = Math.max(12, Math.floor(19 * s));
+  txt(ctx, fit(ctx, itemTitle(item), r.w - 28 * s - (L.compact ? 50 : 0), 15 * s, true, true, titleMax), r.x + 14 * s, r.y + 10 * s, 15 * s, c, { bold: true, title: true, maxPx: titleMax });
+  const divY = r.y + 10 * s + fontPx(15 * s, titleMax) + 5 * s;
+  divider(ctx, r.x + 14 * s, divY, Math.min(260 * s, r.w * 0.5), c);
   const b = itemBase(item);
   const warnY = L.compact ? L.actions[0].y - 24 : r.y + r.h - 22 * s;
   // 옵션이 많아도 겹치지 않게: 글 영역은 행동 버튼 왼쪽(PC) · 위(작은 화면)까지만, 넘치면 여러 열로 나누고 글자를 줄인다
   const textRight = L.compact ? r.x + r.w - 14 * s : Math.min(r.x + r.w - 14 * s, Math.min(...L.actions.map((a) => a.x)) - 12 * s);
+  const textTop = divY + 6 * s;
   const textBottom = warnY - 4 * s;
-  drawLineBlock(ctx, itemLines(item), { x: r.x + 14 * s, y: r.y + 40 * s, w: textRight - (r.x + 14 * s), h: textBottom - (r.y + 40 * s) }, 11.5 * s, { first: T.textDim, rest: '#e3d6b6', star: T.goldHi });
+  drawLineBlock(ctx, itemLines(item), { x: r.x + 14 * s, y: textTop, w: textRight - (r.x + 14 * s), h: textBottom - textTop }, 11.5 * s, { first: T.textSub, rest: '#f0e4c8', star: T.goldHi, boldFirst: true, boldRest: true });
   if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, warnY, 11 * s, '#ff9a8a');
   if (ui.sel?.where === 'equip' && (ui.sel.slot === 'main' || ui.sel.slot === 'sub')) {
     text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', r.x + 14 * s, warnY, 11 * s, T.textDim);

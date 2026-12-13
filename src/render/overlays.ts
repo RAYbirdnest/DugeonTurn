@@ -6,10 +6,10 @@ import { mateViews } from '../sim/party';
 import { isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
 import { FONT, fontPx, formatTicks, type Rect } from './layout';
-import { button, T } from './theme';
+import { button, fit, T } from './theme';
 
-function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false): void {
-  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size)}px ${FONT}`;
+function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, maxPx?: number): void {
+  ctx.font = `${bold ? 'bold ' : ''}${fontPx(size, maxPx)}px ${FONT}`;
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = 'top';
@@ -38,7 +38,9 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
   ctx.strokeRect(r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1);
   ctx.strokeStyle = urgent ? '#ff6a4a' : 'rgba(168,131,76,0.7)';
   ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-  text(ctx, str, r.x + r.w / 2, r.y + (r.h - fontSize) / 2, fontSize, urgent ? '#ffd6c8' : T.text, 'center', true);
+  const badgeMax = Math.max(9, Math.floor(r.h - 8));
+  const px = fontPx(fontSize, badgeMax);
+  text(ctx, fit(ctx, str, Math.max(24, r.w - 10), fontSize, true, false, badgeMax), r.x + r.w / 2, r.y + (r.h - px) / 2, fontSize, urgent ? '#ffd6c8' : T.text, 'center', true, badgeMax);
 }
 
 // ---- 지도 ------------------------------------------------------------------
@@ -52,7 +54,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   const ox = Math.floor((w - ts * state.width) / 2);
   const oy = Math.floor((h - ts * state.height) / 2) + 20;
 
-  text(ctx, `지도 · ${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w / 2, oy - 46, 15, '#ece0c2', 'center', true);
+  text(ctx, fit(ctx, `지도 · ${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w - 24, 15, true, false, 18), w / 2, Math.max(8, oy - 46), 15, '#ece0c2', 'center', true, 18);
 
   for (let y = 0; y < state.height; y++) {
     for (let x = 0; x < state.width; x++) {
@@ -194,7 +196,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.stroke();
 
   const legendY = oy + ts * state.height + 14;
-  text(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ★ 숨겨진 상자   ◯ 탈출구 근처   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w / 2, legendY, 12, '#a89a7c', 'center');
+  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ★ 숨겨진 상자   ◯ 탈출구 근처   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------

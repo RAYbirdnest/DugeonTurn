@@ -8,10 +8,10 @@ import type { Account } from '../online/online';
 import { ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type Party, type SocialState } from '../online/socialTypes';
 import type { DuelRecord } from '../profile';
 import { CLASSES, type ClassId } from '../sim/data';
-import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { drawFaceFrame, drawHeroFace } from './portrait';
-import { badge, button, chip, divider, dot, fit, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
+import { badge, button, chip, divider, dot, fit, font, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
 import { drawBusy, drawSignInCard, type OnlineStatus } from './trade';
 
 export type SocialView = 'friends' | 'chat' | 'duel' | 'party';
@@ -166,13 +166,23 @@ function drawMe(ctx: CanvasRenderingContext2D, r: Rect, info: SocialInfo, s: num
     txt(ctx, '로그인하지 않음', r.x + 12 * s, cy + 6 * s, 12 * s, T.textDim);
     return;
   }
-  dot(ctx, r.x + 17 * s, cy + 14 * s, 4 * s, '#6fd05a');
-  txt(ctx, fit(ctx, acc.name, r.w - 40 * s, 14 * s, true), r.x + 28 * s, cy + 6 * s, 14 * s, T.text, { bold: true });
-  txt(ctx, '내 코드', r.x + 12 * s, cy + 32 * s, 11 * s, T.textDim);
-  txt(ctx, acc.code, r.x + 12 * s, cy + 46 * s, 20 * s, T.goldHi, { bold: true, title: true, shadow: true });
-  txt(ctx, '친구·거래에 이 코드를 알려 주세요', r.x + 12 * s, cy + 74 * s, 10 * s, T.textFaint);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + 2, cy, r.w - 4, Math.max(0, r.y + r.h - cy - 2));
+  ctx.clip();
+  let y = cy + 6 * s;
+  dot(ctx, r.x + 17 * s, y + 8 * s, 4 * s, '#6fd05a');
+  txt(ctx, fit(ctx, acc.name, r.w - 40 * s, 14 * s, true, false, 16), r.x + 28 * s, y, 14 * s, T.text, { bold: true, maxPx: 16 });
+  y += fontPx(14 * s, 16) + 8 * s;
+  txt(ctx, '내 코드', r.x + 12 * s, y, 11 * s, T.textDim, { maxPx: 13 });
+  y += fontPx(11 * s, 13) + 2 * s;
+  txt(ctx, acc.code, r.x + 12 * s, y, 20 * s, T.goldHi, { bold: true, title: true, shadow: true, maxPx: 23 });
+  y += fontPx(20 * s, 23) + 4 * s;
+  txt(ctx, fit(ctx, '친구·거래에 이 코드를 알려 주세요', r.w - 24 * s, 10 * s, false, false, 12), r.x + 12 * s, y, 10 * s, T.textFaint, { maxPx: 12 });
+  y += fontPx(10 * s, 12) + 6 * s;
   const online = info.social.friends.filter((f) => f.status === 'accepted' && f.online).length;
-  if (cy + 96 * s < r.y + r.h) txt(ctx, `접속 중인 친구 ${online}명 · 결투 ${info.duel.rating}점`, r.x + 12 * s, cy + 92 * s, 11 * s, T.textSub);
+  if (y + 12 < r.y + r.h) txt(ctx, fit(ctx, `접속 친구 ${online}명 · 결투 ${info.duel.rating}점`, r.w - 24 * s, 11 * s, true, false, 13), r.x + 12 * s, y, 11 * s, T.text, { bold: true, maxPx: 13 });
+  ctx.restore();
 }
 
 // ---- 친구 ------------------------------------------------------------------
@@ -388,7 +398,10 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   const msgs = messagesOf(ui, info);
   const pad = 12 * s;
   const size = UI.compact ? 13 : 13 * s;
-  const lh = size + 7;
+  const chatMax = 17;
+  const timeMax = 13;
+  const lh = fontPx(size, chatMax) + 6;
+  const timeW = Math.ceil(measure(ctx, '00:00', 10 * s, false, false, timeMax)) + 10 * s;
   const maxW = C.box.w - pad * 2 - C.up.w - 8;
   // 아래에서부터 쌓는다. scroll만큼 위로 올려 본다
   type Line = { msg: ChatMsg; first: boolean; text: string };
@@ -396,7 +409,7 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   const myUid = info.account?.uid ?? '';
   for (const m of msgs) {
     const head = ui.chatCh === 'dm' ? (m.out ? `→ ${m.peerName ?? '?'}` : `${m.name} →`) : m.name;
-    const body = wrap(ctx, `${head}: ${m.text}`, maxW - 44 * s, size);
+    const body = wrap(ctx, `${head}: ${m.text}`, Math.max(60, maxW - timeW), size, false, chatMax);
     body.forEach((t, k) => lines.push({ msg: m, first: k === 0, text: t }));
   }
   const capacity = Math.max(1, Math.floor((C.box.h - pad * 2) / lh));
@@ -406,6 +419,10 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   const shown = lines.slice(Math.max(0, end - capacity), end);
   const y0 = C.box.y + C.box.h - pad - shown.length * lh;
   const groups = new Map<string, Rect>();
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(C.box.x + 2, C.box.y + 2, C.box.w - C.up.w - 10, C.box.h - 4);
+  ctx.clip();
   shown.forEach((ln, i) => {
     const y = y0 + i * lh;
     const m = ln.msg;
@@ -415,21 +432,21 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
       ctx.fillStyle = 'rgba(224,183,90,0.12)';
       ctx.fillRect(C.box.x + 4, y - 2, C.box.w - 8 - C.up.w - 8, lh);
     }
-    if (ln.first) txt(ctx, timeOf(m.at), C.box.x + pad, y + 1, 10 * s, T.textFaint);
+    if (ln.first) txt(ctx, timeOf(m.at), C.box.x + pad, y + 2, 10 * s, T.textFaint, { maxPx: timeMax });
     const nameColor = ui.chatCh === 'dm' ? T.arcane : mine ? T.goldHi : T.text;
-    const x = C.box.x + pad + 44 * s;
+    const x = C.box.x + pad + timeW;
     if (ln.first) {
       const colon = ln.text.indexOf(': ');
       const head = colon >= 0 ? ln.text.slice(0, colon + 1) : ln.text;
-      txt(ctx, head, x, y, size, nameColor, { bold: true });
-      ctx.font = `bold ${size}px sans-serif`;
-      const hw = measure(ctx, head, size, true);
-      txt(ctx, colon >= 0 ? ln.text.slice(colon + 1) : '', x + hw, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub);
-    } else txt(ctx, ln.text, x, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub);
+      txt(ctx, head, x, y, size, nameColor, { bold: true, maxPx: chatMax });
+      const hw = measure(ctx, head, size, true, false, chatMax);
+      txt(ctx, colon >= 0 ? ln.text.slice(colon + 1) : '', x + hw, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub, { maxPx: chatMax });
+    } else txt(ctx, ln.text, x, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub, { maxPx: chatMax });
     const g = groups.get(m.id);
     const r = { x: C.box.x + 4, y: y - 2, w: C.box.w - 8 - C.up.w - 8, h: lh };
     groups.set(m.id, g === undefined ? r : { x: g.x, y: g.y, w: g.w, h: r.y + r.h - g.y });
   });
+  ctx.restore();
   for (const [id, r] of groups) ui.msgRects.push({ id, r });
   if (msgs.length === 0) {
     const empty = ui.chatCh === 'party' ? (info.social.party === null ? '파티에 들어가면 파티원끼리 이야기할 수 있다' : '파티 채팅이 비어 있다') : ui.chatCh === 'dm' ? '받은 귓속말이 없다 · 친구 목록이나 채팅에서 이름을 눌러 보내기' : '아직 아무도 말하지 않았다';
@@ -456,8 +473,8 @@ function chatInputRectFrom(C: CL, ui: SocialUi): Rect {
   return C.input;
 }
 
-function measure(ctx: CanvasRenderingContext2D, str: string, size: number, bold: boolean): number {
-  ctx.font = `${bold ? 'bold ' : ''}${Math.round(UI.compact ? Math.max(12, size) : size)}px "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif`;
+function measure(ctx: CanvasRenderingContext2D, str: string, size: number, bold: boolean, title = false, maxPx?: number): number {
+  ctx.font = font(size, bold, title, maxPx);
   return ctx.measureText(str).width;
 }
 
@@ -560,21 +577,23 @@ function drawDuel(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   drawFaceFrame(ctx, face, 1, 1, info.now);
   drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.myClass });
   const tx = face.x + fs + 12;
-  txt(ctx, cls.name, tx, face.y + 2, 16 * s, cls.color, { bold: true, title: true });
-  txt(ctx, `${info.duel.rating}`, tx, face.y + 24 * s, 24 * s, T.goldHi, { bold: true, title: true, shadow: true });
-  txt(ctx, '점', tx + measure(ctx, `${info.duel.rating}`, 24 * s, true) + 4, face.y + 33 * s, 12 * s, T.textDim);
-  let y = face.y + fs + 12;
-  txt(ctx, `전적 ${info.duel.wins}승 ${info.duel.losses}패`, D.card.x + 14, y, 13 * s, T.text, { bold: true });
-  y += 22 * s;
+  const rMax = 26;
+  txt(ctx, cls.name, tx, face.y + 2, 16 * s, cls.color, { bold: true, title: true, maxPx: 19 });
+  txt(ctx, `${info.duel.rating}`, tx, face.y + fontPx(16 * s, 19) + 5 * s, 24 * s, T.goldHi, { bold: true, title: true, shadow: true, maxPx: rMax });
+  txt(ctx, '점', tx + measure(ctx, `${info.duel.rating}`, 24 * s, true, true, rMax) + 4, face.y + fontPx(16 * s, 19) + fontPx(24 * s, rMax) - fontPx(12 * s, 14) + 3 * s, 12 * s, T.textDim, { maxPx: 14 });
+  let y = face.y + fs + 10;
+  txt(ctx, `전적 ${info.duel.wins}승 ${info.duel.losses}패`, D.card.x + 14, y, 13 * s, T.text, { bold: true, maxPx: 16 });
+  y += fontPx(13 * s, 16) + 8 * s;
   divider(ctx, D.card.x + 12, y, D.card.w - 24);
-  y += 10 * s;
+  y += 9 * s;
   const st = info.myStats;
+  const stLh = fontPx(12 * s, 15) + 5 * s;
   for (const ln of [`체력 ${st.hp}`, `받는 피해 -${st.armorPct}%`, `장비 코스트 ${st.equipCost}`, `무기 ${st.weapon}`]) {
-    if (y + 16 * s > D.publish.y - 30 * s) break;
-    txt(ctx, ln, D.card.x + 14, y, 12 * s, T.textSub);
-    y += 18 * s;
+    if (y + stLh > D.publish.y - 24 * s) break;
+    txt(ctx, fit(ctx, ln, D.card.w - 28, 12 * s, true, false, 15), D.card.x + 14, y, 12 * s, T.text, { bold: true, maxPx: 15 });
+    y += stLh;
   }
-  txt(ctx, fit(ctx, '지금 직업의 장비로 카드를 올린다', D.card.w - 24, 11 * s), D.card.x + 14, D.publish.y - 22 * s, 11 * s, T.textFaint);
+  txt(ctx, fit(ctx, '지금 직업의 장비로 카드를 올린다', D.card.w - 24, 11 * s, false, false, 13), D.card.x + 14, D.publish.y - fontPx(11 * s, 13) - 6 * s, 11 * s, T.textFaint, { maxPx: 13 });
   button(ctx, D.publish, info.published ? '카드 다시 올리기' : '결투 카드 올리기', { s, kind: info.published ? 'normal' : 'primary' });
   // 상대 목록
   DUEL_FILTERS.forEach((f, i) => chip(ctx, D.filters[i], DUEL_FILTER_LABEL[f], ui.duelFilter === f, { s }));
@@ -590,11 +609,13 @@ function drawDuel(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
     const sel = ui.sel === c.uid;
     const ccls = CLASSES[c.classId];
     rowPlate(ctx, r, { selected: sel, accent: ccls.color });
-    txt(ctx, fit(ctx, c.name, r.w * 0.32, 14 * s, true), r.x + 14, r.y + 7 * s, 14 * s, T.text, { bold: true });
-    txt(ctx, `${ccls.name} · ${c.wins}승 ${c.losses}패`, r.x + 14, r.y + 26 * s, 11 * s, T.textDim);
+    const d1Max = Math.max(11, Math.floor(r.h * 0.34));
+    const d2Max = Math.max(9, Math.floor(r.h * 0.25));
+    txt(ctx, fit(ctx, c.name, r.w * 0.45, 14 * s, true, false, d1Max), r.x + 14, r.y + 5 * s, 14 * s, T.text, { bold: true, maxPx: d1Max });
+    txt(ctx, `${ccls.name} · ${c.wins}승 ${c.losses}패`, r.x + 14, r.y + r.h - fontPx(11 * s, d2Max) - 5 * s, 11 * s, T.textSub, { bold: true, maxPx: d2Max });
     const diff = c.rating - info.duel.rating;
-    txt(ctx, `${c.rating}점`, r.x + r.w - 14, r.y + 7 * s, 15 * s, T.goldHi, { align: 'right', bold: true });
-    txt(ctx, diff === 0 ? '같은 점수' : `나보다 ${Math.abs(diff)}점 ${diff > 0 ? '높음' : '낮음'}`, r.x + r.w - 14, r.y + 27 * s, 11 * s, diff > 0 ? '#e0a070' : T.textDim, { align: 'right' });
+    txt(ctx, `${c.rating}점`, r.x + r.w - 14, r.y + 5 * s, 15 * s, T.goldHi, { align: 'right', bold: true, maxPx: d1Max });
+    txt(ctx, diff === 0 ? '같은 점수' : `나보다 ${Math.abs(diff)}점 ${diff > 0 ? '높음' : '낮음'}`, r.x + r.w - 14, r.y + r.h - fontPx(11 * s, d2Max) - 5 * s, 11 * s, diff > 0 ? '#e0a070' : T.textDim, { align: 'right', maxPx: d2Max });
   });
   const sel = list.find((c) => c.uid === ui.sel) ?? null;
   txt(ctx, fit(ctx, sel === null ? '상대를 고르세요 · 고스트와 싸운다 · 소모품 없음 · 아이템을 잃지 않는다' : `${sel.name}의 고스트에게 도전 · 이기면 점수가 오른다`, D.challenge.x - D.list.x - 12, 12 * s), D.list.x + 4, D.challenge.y + D.challenge.h / 2, 12 * s, T.textDim, { baseline: 'middle' });
