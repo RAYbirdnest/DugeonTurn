@@ -1,43 +1,43 @@
 DungeonTurn 코드 묶음 인덱스
-코드 기준 커밋 84cd89e (v0.25). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.
+코드 기준 커밋 3b5aa66 (v0.26). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.
 드라이브가 .ts를 동영상으로 인식하는 문제를 피하려고 .txt로 합친 것이다. 각 파일은 '===== FILE: 경로 (N줄) =====' 줄로 시작한다.
 이미지 에셋 (public/assets/): monsters/boneKing.webp, monsters/cultist.webp, monsters/fleshGolem.webp, monsters/ghoul.webp, monsters/goblin.webp, monsters/mimic.webp, monsters/namedGhoul.webp, monsters/namedGoblin.webp, monsters/namedOrc.webp, monsters/namedWraith.webp, monsters/orc.webp, monsters/rat.webp, monsters/rival.webp, monsters/skeletonArcher.webp, monsters/skeletonWarrior.webp, monsters/slime.webp, monsters/spider.webp, monsters/stalker.webp, monsters/wraith.webp
 
-## neon-context-01-sim.txt (20개 파일, 7180줄)
+## neon-context-01-sim.txt (20개 파일, 7371줄)
 - src/sim/camp.ts (96줄): emptyCamp, TRAIN_KEYS, TrainDef, TRAIN_INFO, TRAIN_MAX_LEVEL, trainToNext, trainLevel, trainBonus, addTrainXp, cleanCamp
-- src/sim/combat.ts (1053줄): currentWeapon, effectiveCd, effectiveGuard, ActionInfo, heroReady, heroActionInfo, skillDamage, basicDamage, retreatChance, tickHeroCooldowns, hasDebuff, applyDebuff, tickHeroDebuffs, startEncounter, stepCombat, trySwap, useItem, hurtHero, releaseMonsters
-- src/sim/constants.ts (189줄): TICK_MS, MAP_W, MAP_H, ROOM_TARGET, EXTRA_LINKS, TILE_WALL, TILE_FLOOR, TILE_PORTAL, TILE_DOOR, isBlockingTile, LIGHT_RADIUS, ENCOUNTER_RANGE, FOLLOWER_RANGE, REINFORCE_RANGE, GAUGE_MAX, HERO_COMBAT_BASE_FILL, HERO_MOVE_BASE_FILL, SPRINT_COST, SPRINT_RESUME, MAX_DISTANCE, CHECK_GRACE_TICKS, CHECK_GAP_TICKS, CHECK_QUEUE_MAX, MULTI_BEAT_GAP_TICKS, SUPPORT_CAST_TICKS, FOLLOWER_FILL_PCT, REDUCTION_PCT, SWAP_SUCCESS_PCT, FOLLOWER_DMG_PCT, GROGGY_TICKS, GROGGY_CRIT_PCT, SWAP_CD_TICKS, ITEM_CD_TICKS, RETREAT_CD_TICKS, BACKSTEP_CD_TICKS, RETREAT_STUN_TICKS, RETREAT_IMMUNE_TICKS, REGROUP_TICKS, PHASE_TICKS, EXIT_OPEN_PCT …
+- src/sim/combat.ts (1095줄): currentWeapon, effectiveCd, effectiveGuard, groggySlashCount, ActionInfo, heroReady, heroActionInfo, skillDamage, basicDamage, retreatChance, tickHeroCooldowns, hasDebuff, applyDebuff, tickHeroDebuffs, startEncounter, stepCombat, trySwap, useItem, hurtHero, releaseMonsters
+- src/sim/constants.ts (196줄): TICK_MS, MAP_W, MAP_H, ROOM_TARGET, EXTRA_LINKS, TILE_WALL, TILE_FLOOR, TILE_PORTAL, TILE_DOOR, isBlockingTile, LIGHT_RADIUS, ENCOUNTER_RANGE, FOLLOWER_RANGE, REINFORCE_RANGE, GAUGE_MAX, HERO_COMBAT_BASE_FILL, HERO_MOVE_BASE_FILL, SPRINT_COST, SPRINT_RESUME, MAX_DISTANCE, CHECK_GRACE_TICKS, CHECK_GAP_TICKS, CHECK_QUEUE_MAX, MULTI_BEAT_GAP_TICKS, SUPPORT_CAST_TICKS, FOLLOWER_FILL_PCT, LEADER_PATTERN_FREQ_PCT, REDUCTION_PCT, SWAP_SUCCESS_PCT, FOLLOWER_DMG_PCT, GROGGY_TICKS, GROGGY_CRIT_PCT, GROGGY_SLASH_POWER_PCT, GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS, GROGGY_SLASH_TICKS_PER_HIT, SWAP_CD_TICKS, ITEM_CD_TICKS, RETREAT_CD_TICKS, BACKSTEP_CD_TICKS …
 - src/sim/data.ts (790줄): Grade, CheckType, ClassId, WeaponId, SkillId, MonsterKind, ItemId, Difficulty, MonsterTier, DIFFICULTY_LABEL, TIER_LABEL, TIER_COLOR, GRADE_LABEL, GRADE_ORDER, DebuffKind, DebuffSpec, DEBUFF_LABEL, DEBUFF_COLOR, SLOW_PCT, WEAKEN_PCT, POISON_MAX_STACKS, CHECK_LABEL, WeaponDef, WEAPONS, HeroSkillDef, SKILL_IDS, SKILLS, CLASS_SKILLS, CLASS_SKILL_LEVELS, DmgType, DMG_LABEL, DMG_COLOR, HEAL_COLOR, BUFF_COLOR, skillDmgType, skillCoefParts, skillCoef, ClassDef, CLASS_IDS, PLAYABLE_CLASSES …
 - src/sim/dungeon.ts (130줄): DungeonLayout, createMonster, generateDungeon
 - src/sim/inventory.ts (892줄): EQUIP_SLOTS, EQUIP_SLOT_LABEL, emptyEquipment, entryDims, bagDimsOf, bagDims, bagCapacity, gridSize, fitsAt, autoPlace, findFreeSpot, placeInBag, addToBag, pushStacked, bagCount, consumeFromBag, placeInPocket, usedCells, ItemCategory, CATEGORIES, CATEGORY_LABEL, categoryOf, inCategory, tidyBag, packItems, SortKey, SortSpec, SORT_KEYS, SORT_LABEL, SORT_STATS, sortStatLabel, emptySort, sortActive, sortSummary, sortToString, sortFromString, STASH_MAX, stashHasRoom, sortItems, slotsForItem …
-- src/sim/items.ts (633줄): Material, SlotKind, SLOT_LABEL, MATERIAL_LABEL, MATERIAL_COST, ItemBase, MATERIAL_STACK, CONSUMABLE_STACK, ITEM_BASES, THROW_STATS, isPlayableBase, MATERIAL_IDS, RARITIES, RARITY_LABEL, RARITY_COLOR, OPTION_NAME, optionText, itemBase, isConsumable, stackCount, stackRoom, canStack, moveStack, compactStacks, itemTitle, itemName, itemValue, itemLines, LootCtx, makeItem, cloneItem, OPTION_MAX, clampOption, rollItem, baseIdsWhere, rollItemOf, rollChestItems, namedItem, monsterLoot, rewardItems
+- src/sim/items.ts (634줄): Material, SlotKind, SLOT_LABEL, MATERIAL_LABEL, MATERIAL_COST, ItemBase, MATERIAL_STACK, CONSUMABLE_STACK, ITEM_BASES, THROW_STATS, isPlayableBase, MATERIAL_IDS, RARITIES, RARITY_LABEL, RARITY_COLOR, OPTION_NAME, optionText, itemBase, isConsumable, stackCount, stackRoom, canStack, moveStack, compactStacks, itemTitle, itemName, itemValue, itemLines, LootCtx, makeItem, cloneItem, OPTION_MAX, clampOption, rollItem, baseIdsWhere, rollItemOf, rollChestItems, namedItem, monsterLoot, rewardItems
 - src/sim/monsters.ts (56줄): TIER_SCALE, tierDef, defOf, isStrong
 - src/sim/party.ts (420줄): PARTY_SIZE, DOWN_TICKS, REVIVE_TICKS, REVIVE_HP_PCT, REVIVE_MAXHP_CUT, REVIVE_MAXHP_CUT_MAX, isActive, isDone, loadSlot, saveSlot, initParty, MemberInfo, addMember, partyStep, dropMember, mateViews, partyOver
 - src/sim/perks.ts (320줄): PerkMods, emptyMods, PerkDef, CLASS_PERKS, perkDef, perkMods, xpToNext, levelOf, perkSlots, unlockedPerks, validPerks, runXpReward
-- src/sim/phases.ts (323줄): isCollapsedAt, openExitAt, phaseRemainingTicks, isLastPhase, extractTicks, initPhases, firstExitTick, stepPhases, stepPhasesWorld, stepPhasesHero, updateExtraction
+- src/sim/phases.ts (440줄): emptyFog, isInFog, isInNextFog, isCollapsedAt, openExitAt, phaseRemainingTicks, isLastPhase, extractTicks, initPhases, firstExitTick, stepPhases, stepPhasesWorld, stepPhasesHero, updateExtraction
 - src/sim/populate.ts (180줄): populateDungeon
 - src/sim/rng.ts (49줄): Rng, createRng, rngNext, rngPercent
-- src/sim/sim.ts (685줄): GameOptions, cleanClassSkills, newHero, createGame, equipLoadout, createDuel, applyLobbyCmd, setClassSkills, setCamp, setPerks, enterDungeon, step, checkCleared, replay, stateHash, exploreCmd, exploreAfter, updateSeen
+- src/sim/sim.ts (687줄): GameOptions, cleanClassSkills, newHero, createGame, equipLoadout, createDuel, applyLobbyCmd, setClassSkills, setCamp, setPerks, enterDungeon, step, checkCleared, replay, stateHash, exploreCmd, exploreAfter, updateSeen
 - src/sim/sites.ts (429줄): SiteInfo, SITE_INFO, SiteOptionView, siteOptions, siteAt, openSiteHere, chooseSite
 - src/sim/stats.ts (212줄): Stats, StatKey, STAT_NAMES, Curve, curve, CURVES, Derived, deriveStats, STAT_BASE, statEffects, STAT_KEYS
-- src/sim/types.ts (548줄): Dir, SwipeDir, Cmd, EquipSlot, Debuff, GearBonus, InputLogEntry, Room, Rarity, OptionKey, ItemOption, Item, Exit, GridEntry, ContainerKind, Container, SiteKind, Site, Extraction, HeroAction, Hero, TrainKey, CampBonus, Monster, Check, Encounter, Phase, EventType, CombatFx, GameEvent, GameState, MateView, PartySlot
+- src/sim/types.ts (570줄): Dir, SwipeDir, Cmd, EquipSlot, Debuff, GearBonus, InputLogEntry, Room, FogState, Rarity, OptionKey, ItemOption, Item, Exit, GridEntry, ContainerKind, Container, SiteKind, Site, Extraction, HeroAction, Hero, TrainKey, CampBonus, Monster, Check, Encounter, Phase, EventType, CombatFx, GameEvent, GameState, MateView, PartySlot
 - src/sim/util.ts (13줄): manhattan, clamp, pct
 - src/sim/vision.ts (59줄): hasLineOfSight, isVisible, revealAround, revealAroundAt
 - src/sim/world.ts (103줄): monsterAt, chaseTargets, distanceField, stepWorldMonsters
 
-## neon-context-02-render.txt (18개 파일, 10075줄)
-- src/render/combat.ts (1242줄): Popup, CombatView, FxView, actionOrder, FX_LIFE_MS, GRADE_COLOR, drawCombat, quickSwapRect, drawDebuffChips, drawCheckIntro
+## neon-context-02-render.txt (18개 파일, 10204줄)
+- src/render/combat.ts (1302줄): Popup, CombatView, FxView, actionOrder, FX_LIFE_MS, GRADE_COLOR, drawCombat, quickSwapRect, groggyTargetRect, drawDebuffChips, drawCheckIntro
 - src/render/hideout.ts (187줄): HideoutInfo, canAfford, drawHideout, HideoutHit, hitHideout
 - src/render/inventory.ts (1410줄): InvSel, TOUCH_LIFT, DOUBLE_TAP_MS, InvUi, createInvUi, closePopup, REVEAL_MS, InvLayout, invLayout, visibleItems, storableCount, selectedItem, InvAction, actionsFor, takeAllCmds, updateReveal, spawnRevealFx, drawButton, drawShine, drawInventory, SortHit, hitSortPanel, drawFx, InvHit, hitInventory, invPointerDown, invPointerMove, quickMoveCmd, invPointerUp
 - src/render/layout.ts (299줄): UI, FONT_SCALES, MIN_TOUCH, fontPx, FONT, Rect, inRect, CombatLayout, combatLayout, DPad, ExploreLayout, Hotbar, exploreLayout, statusRowY, dpadDir, formatTicks, fullscreenButton
-- src/render/lobby.ts (1415줄): LobbyTab, LOBBY_TABS, LobbyLayout, lobbyLayout, ChromeInfo, drawLobbyChrome, ChromeHit, hitLobbyChrome, contentRect, PartyMemberView, HomeInfo, HomeChatLine, HomeChat, homeChatInputRect, drawHome, difficultyNote, HomeHit, hitHome, OptionsInfo, OptionsHit, drawOptions, hitOptions, ClassLevelView, ClassTabInfo, drawClassTab, ClassHit, hitClassTab, MerchUi, createMerchUi, MerchInfo, selectedRow, drawMerchantTab, MerchHit, hitMerchant, merchFxPoint
+- src/render/lobby.ts (1413줄): LobbyTab, LOBBY_TABS, LobbyLayout, lobbyLayout, ChromeInfo, drawLobbyChrome, ChromeHit, hitLobbyChrome, contentRect, PartyMemberView, HomeInfo, HomeChatLine, HomeChat, homeChatInputRect, drawHome, difficultyNote, HomeHit, hitHome, OptionsInfo, OptionsHit, drawOptions, hitOptions, ClassLevelView, ClassTabInfo, drawClassTab, ClassHit, hitClassTab, MerchUi, createMerchUi, MerchInfo, selectedRow, drawMerchantTab, MerchHit, hitMerchant, merchFxPoint
 - src/render/monsterArt.ts (630줄): drawMonsterArt
 - src/render/monsterImages.ts (193줄): monsterImageUrl, preloadMonsterImages, drawMonsterImage
 - src/render/news.ts (273줄): NewsTab, NewsUi, createNewsUi, NewsInfo, megaphoneIcon, newsLayout, drawNews, NewsHit, hitNews, MaintLayout, maintLayout, MaintInfo, drawMaintenance, hitMaintenance
-- src/render/overlays.ts (230줄): drawPhaseBadge, drawMap, drawFullscreenButton
+- src/render/overlays.ts (270줄): drawPhaseBadge, drawMap, drawFullscreenButton
 - src/render/portrait.ts (481줄): HeroFaceState, damageStage, drawHeroFace, drawFaceFrame, drawNpcFace
 - src/render/quests.ts (152줄): QuestRow, TrackerLayout, trackerLayout, drawQuestTracker, hitQuestTracker, drawQuestPopup, QuestPopupHit, hitQuestPopup
-- src/render/render.ts (889줄): ExploreInfo, questTrackerTop, setGuestDown, drawExplore, RunXpView, drawEndOverlay
+- src/render/render.ts (920줄): ExploreInfo, questTrackerTop, setGuestDown, drawExplore, RunXpView, drawEndOverlay
 - src/render/sitePrompt.ts (92줄): openSite, drawSitePrompt, hitSitePrompt
 - src/render/slash.ts (111줄): slashStart, slashMove, slashEnd, slashClear, drawSlash
 - src/render/social.ts (830줄): SocialView, SOCIAL_VIEWS, DuelFilter, SocialUi, createSocialUi, SocialInfo, unreadDms, socialBadges, drawSocialTab, FriendAct, SocialHit, chatInputRect, filteredDuelists, hitSocial, ONLINE_WINDOW_MS
@@ -45,10 +45,10 @@ DungeonTurn 코드 묶음 인덱스
 - src/render/theme.ts (1028줄): T, TITLE_FONT, font, TextOpts, txt, Seg, richText, drawLineBlock, fit, wrap, feedback, beginUiFrame, endUiFrame, setPointer, pointerDown, pointerUp, isHot, hot, haptic, shakeLast, floatText, smooth, since, easeOut, ToastKind, toast, drawToasts, roundRect, divider, PanelOpts, panel, BtnKind, BtnOpts, ripplesIn, button, badge, pressFx, TabOpts, tabs, chip …
 - src/render/trade.ts (523줄): TradeFilter, TradeUi, createTradeUi, OnlineStatus, TradeInfo, netOf, activeTrade, drawTradeTab, drawSignInCard, drawBusy, TradeHit, hitTrade
 
-## neon-context-03-main.txt (1개 파일, 3805줄)
-- src/main.ts (3805줄)
+## neon-context-03-main.txt (1개 파일, 3906줄)
+- src/main.ts (3906줄)
 
-## neon-context-04-rest.txt (21개 파일, 3865줄)
+## neon-context-04-rest.txt (21개 파일, 3941줄)
 - firestore.rules (231줄)
 - index.html (109줄)
 - package.json (21줄)
@@ -60,12 +60,12 @@ DungeonTurn 코드 묶음 인덱스
 - src/merchants.ts (254줄): MerchantId, MERCHANT_IDS, QuestDef, MerchantDef, MERCHANTS, AFFINITY_LEVELS, affinityLevel, nextLevelAt, rarityCap, levelPerk, MerchantState, MerchantsState, emptyMerchants, rollStock, buyPrice, consumablePrice, currentQuest, questText, fetchHave, questDone, applyKills, markRestock, cleanMerchants
 - src/net/sync.ts (175줄): ViewCache, ListDelta, ArrDelta, ViewDelta, newCache, diffView, applyView, GuestMsg, HostMsg, SlotExtra
 - src/online/config.ts (35줄): firebaseConfig, AUCTION_FEE_PCT, MAX_LISTINGS, LISTING_DAYS, listingExpired, leftText, MAX_PRICE
-- src/online/online.ts (756줄): Account, Listing, Side, Trade, OnlineCallbacks, OnlineApi, sideOf, other, initOnline
+- src/online/online.ts (797줄): Account, Listing, Side, Trade, OnlineCallbacks, OnlineApi, sideOf, other, initOnline
 - src/online/p2p.ts (243줄): hostLink, guestLink
-- src/online/social.ts (575줄): SocialApi, SocialHandle, createSocial
+- src/online/social.ts (586줄): SocialApi, SocialHandle, createSocial
 - src/online/socialTypes.ts (99줄): ONLINE_MS, CHAT_MAX, PARTY_MAX, Friend, ChatChannel, ChatMsg, Party, SocialState, NetHandlers, NetLink, ServerStatus, Notice
-- src/patchNotes.ts (285줄): PatchNote, PATCH_NOTES, VERSION
-- src/profile.ts (366줄): Profile, AdCounts, XP_BOOST_PCT, XP_BOOST_MAX, ClassProgress, DuelRecord, emptyProfile, cleanLoadout, classXp, classLevel, classPerks, withPerks, validSkills, classSkillsOf, withSkills, withXp, runXpGain, adsToday, withAdUse, loadProfile, setProfileSaveHook, saveProfile, profileFromData, lobbySnapshot, NIGHTMARE_FEE, onEnter, onEnd
+- src/patchNotes.ts (297줄): PatchNote, PATCH_NOTES, VERSION
+- src/profile.ts (378줄): Profile, cleanNickname, AdCounts, XP_BOOST_PCT, XP_BOOST_MAX, ClassProgress, DuelRecord, emptyProfile, cleanLoadout, classXp, classLevel, classPerks, withPerks, validSkills, classSkillsOf, withSkills, withXp, runXpGain, adsToday, withAdUse, loadProfile, setProfileSaveHook, saveProfile, profileFromData, lobbySnapshot, NIGHTMARE_FEE, onEnter, onEnd
 - src/ui/chatInput.ts (87줄): placeChatInput, clearChatInput, chatInputText, focusChatInput, isTyping
 - src/ui/prompt.ts (150줄): AskOptions, askText, isAsking, ConfirmOptions, askConfirm, showNotice
 - tsconfig.json (16줄)

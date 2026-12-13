@@ -1,12 +1,12 @@
-# neon-context-02-render.txt · 코드 기준 커밋 84cd89e (v0.25). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 18개 · 10075줄
+# neon-context-02-render.txt · 코드 기준 커밋 3b5aa66 (v0.26). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 18개 · 10204줄
 
 
-===== FILE: src/render/combat.ts (1242줄) =====
+===== FILE: src/render/combat.ts (1302줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
-import { GAUGE_MAX, TICK_MS } from '../sim/constants';
+import { GAUGE_MAX, GROGGY_SLASH_POWER_PCT, TICK_MS } from '../sim/constants';
 import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, retreatChance } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
@@ -14,6 +14,7 @@ import { bagCount } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawMonsterArt } from './monsterArt';
+import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { fit, meter, pressFx, roundRect, wrap } from './theme';
@@ -81,9 +82,26 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const ld = defOf(state, state.monsters[enc.leaderId]);
   const boss = ld.boss === true || ld.named !== undefined;
   if (boss) drawTopBar(ctx, L, state, enc);
-  // 페이즈와 붕괴 시간은 전투 중에도 항상 보인다
+  // 페이즈와 저주의 안개 시간은 전투 중에도 항상 보인다
   const pad = 12 * L.s;
-  if (state.rival === null) drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
+  if (state.rival === null) {
+    drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
+    if (isInFog(state, state.hero.x, state.hero.y)) {
+      const fy = L.topBar.y + 34 * L.s;
+      const bw = L.topBar.x - pad * 2;
+      const bh = 20 * L.s;
+      const pulse = 0.65 + 0.3 * Math.sin(view.realMs / 140);
+      ctx.save();
+      ctx.fillStyle = `rgba(110,20,96,${pulse})`;
+      roundRect(ctx, pad, fy, bw, bh, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#e87aff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+      text(ctx, fit(ctx, '저주의 안개 속 · 지속 피해 중', bw - 8, 10.5 * L.s, true, false, 13), pad + bw / 2, fy + bh / 2, 10.5 * L.s, '#ffd6ff', 'center', true, 'middle', 13);
+    }
+  }
   drawDistance(ctx, L, state, enc);
   // 맞으면 내 초상화가 흔들린다
   const heroAge = lastHeroHit === null ? 9999 : now - lastHeroHit.born;
@@ -218,6 +236,19 @@ function enemyGeom(L: CombatLayout, h: number, dist: number): { cx: number; grou
   return { cx: L.enemyX, ground: L.enemyGround - (dist - 1) * h * 0.05, size: L.enemySize * f };
 }
 
+/** 그로기 난도질 입력을 받는 몬스터 영역 (그리기와 판정 공유) */
+export function groggyTargetRect(w: number, h: number, state: GameState): Rect | null {
+  const enc = state.encounter;
+  if (enc === null) return null;
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return null;
+  const L = combatLayout(w, h);
+  const g = enemyGeom(L, h, enc.distance);
+  const rw = Math.max(g.size * 1.4, 180 * L.s);
+  const rh = Math.max(g.size * 1.35, 160 * L.s);
+  return { x: g.cx - rw / 2, y: g.ground - rh * 0.92, w: rw, h: rh };
+}
+
 function drawFigure(
   ctx: CanvasRenderingContext2D,
   kind: MonsterKind,
@@ -290,7 +321,36 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
   if (def.boss !== true && def.named === undefined) drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs, leader.tier !== 'normal' ? TIER_COLOR[leader.tier] : null);
   const headY = g.ground - g.size * 1.08;
   if (leader.groggy > 0) {
-    text(ctx, `★ 그로기 ${((leader.groggy * TICK_MS) / 1000).toFixed(1)}초 ★`, g.cx, headY - 26 * L.s, 18 * L.s, '#ffd24a', 'center', true);
+    const left = leader.groggyHitsLeft ?? 0;
+    const max = leader.groggyHitsMax ?? 0;
+    const sec = ((leader.groggy * TICK_MS) / 1000).toFixed(1);
+    const title = left > 0 ? `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★` : `★ 그로기 ${sec}초 · 치명타 구간 ★`;
+    text(ctx, title, g.cx, headY - (left > 0 ? 44 : 26) * L.s, 17 * L.s, '#ffd24a', 'center', true, 'top', 22);
+    if (left > 0 && max > 0) {
+      // 남은 난도질 횟수 다이아몬드 표시 + 조작 안내
+      const pipGap = 14 * L.s;
+      const startX = g.cx - ((max - 1) * pipGap) / 2;
+      const py = headY - 19 * L.s;
+      const pulse = 0.65 + 0.35 * Math.sin(view.realMs / 100);
+      for (let i = 0; i < max; i++) {
+        const alivePip = i < left;
+        const px = startX + i * pipGap;
+        const r = (alivePip ? 5 : 3.5) * L.s;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = alivePip ? `rgba(255,214,74,${pulse})` : 'rgba(180,160,120,0.28)';
+        ctx.fillRect(-r, -r, r * 2, r * 2);
+        if (alivePip) {
+          ctx.strokeStyle = '#fff5cc';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(-r, -r, r * 2, r * 2);
+        }
+        ctx.restore();
+      }
+      const hint = UI.touch ? `연속 드래그 · 탭으로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)` : `연속 드래그 · 클릭 · SPACE로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`;
+      text(ctx, hint, g.cx, headY - 8 * L.s, 11.5 * L.s, '#ffe699', 'center', true, 'top', 15);
+    }
   }
   if (leader.castingCheckId !== -1) {
     const c = enc.checks.find((x) => x.id === leader.castingCheckId);
@@ -3147,7 +3207,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (1415줄) =====
+===== FILE: src/render/lobby.ts (1413줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -3849,10 +3909,12 @@ export interface OptionsInfo {
   touch: boolean;
   signedIn: boolean;
   account: string;
+  /** 현재 사용 중인 닉네임 (없으면 빈 문자열) */
+  nickname: string;
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'vibrate' | 'login' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'vibrate' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -3886,6 +3948,7 @@ function optionsLayout(w: number, h: number): OL {
       fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh },
       fontPlus: { x: c0.x + c0.w - 14 - small, y: fontY, w: small, h: bh },
       login: full(cols[1], 0),
+      nickname: full(cols[1], 1),
       copyId: full(cols[1], 2),
       resetClass: full(cols[2], 0),
       resetAll: full(cols[2], 1),
@@ -3921,14 +3984,9 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
-  note(R.login, info.signedIn ? `${info.account} 계정으로 저장 중` : '로그인하면 기록이 계정에 저장된다');
-  const c1 = O.cols[1];
-  const lines = ['기록이 계정에 저장되어 다른 기기에서도', '이어서 한다 (안 하면 이 브라우저에만)'];
-  const c1Lh = fontPx(11 * s, noteMax) + 4 * s;
-  lines.forEach((ln, i) => {
-    const ly = R.login.y + R.login.h + 24 * s + i * c1Lh;
-    if (ly + c1Lh <= R.copyId.y - 4) txt(ctx, fit(ctx, ln, c1.w - 28, 11 * s, false, false, noteMax), c1.x + 14, ly, 11 * s, T.textFaint, { maxPx: noteMax });
-  });
+  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인하면 기록이 계정에 저장된다');
+  button(ctx, R.nickname, info.nickname !== '' ? '닉네임 변경' : '닉네임 설정', { s, kind: info.signedIn && info.nickname === '' ? 'primary' : 'normal' });
+  note(R.nickname, info.nickname !== '' ? `지금 닉네임: ${info.nickname}` : info.signedIn ? `임시 이름: ${info.account}` : '닉네임을 미리 정해 둘 수 있다', info.nickname !== '' ? T.goldHi : T.textDim);
   button(ctx, R.copyId, '내 계정 ID 복사', { s, kind: 'ghost', disabled: !info.signedIn, size: 13 });
   note(R.copyId, '운영자용: 점검 중 들어갈 수 있는 목록(allow)에 넣는 값');
 
@@ -5666,13 +5724,13 @@ export function hitMaintenance(w: number, h: number, x: number, y: number): 'new
 }
 
 
-===== FILE: src/render/overlays.ts (230줄) =====
+===== FILE: src/render/overlays.ts (270줄) =====
 // 지도, 페이즈 배지
 import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { DIFFICULTY_LABEL } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { mateViews } from '../sim/party';
-import { isLastPhase, phaseRemainingTicks } from '../sim/phases';
+import { isInFog, isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
 import { FONT, fontPx, formatTicks, type Rect } from './layout';
 import { button, fit, T } from './theme';
@@ -5685,17 +5743,26 @@ function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, 
   ctx.fillText(str, x, y);
 }
 
-/** "페이즈 2/5 · 붕괴까지 3:12". 30초 이하로 남으면 붉게 깜빡인다. 이동·전투 화면 모두 항상 표시 */
+/** "페이즈 2/4 · 저주의 안개 3:12". 안개 속이거나 30초 이하로 남으면 깜빡인다. 이동·전투 화면 모두 항상 표시 */
 export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize: number, state: GameState, realMs: number): void {
   const remain = phaseRemainingTicks(state);
-  const urgent = remain <= COLLAPSE_WARN_TICKS;
-  const label = isLastPhase(state) ? '완전 붕괴까지' : '붕괴까지';
+  const inFog = isInFog(state, state.hero.x, state.hero.y);
+  const shrinking = state.fog?.shrinking === true;
+  const urgent = inFog || remain <= COLLAPSE_WARN_TICKS;
+  const label = isLastPhase(state) ? '완전 잠식까지' : shrinking ? '안개 축소 중' : '저주의 안개';
   const str = `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} · ${label} ${formatTicks(remain, TICK_MS)}`;
   const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  if (urgent) {
+  if (inFog) {
+    const a = 0.72 + 0.22 * Math.sin(realMs / 130);
+    g.addColorStop(0, `rgba(125,24,110,${a})`);
+    g.addColorStop(1, `rgba(55,10,55,${a})`);
+  } else if (urgent) {
     const a = 0.65 + 0.25 * Math.sin(realMs / 150);
     g.addColorStop(0, `rgba(120,24,16,${a})`);
     g.addColorStop(1, `rgba(60,10,8,${a})`);
+  } else if (shrinking) {
+    g.addColorStop(0, 'rgba(66,28,66,0.9)');
+    g.addColorStop(1, 'rgba(28,12,32,0.9)');
   } else {
     g.addColorStop(0, 'rgba(34,27,20,0.88)');
     g.addColorStop(1, 'rgba(14,11,8,0.88)');
@@ -5705,7 +5772,7 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
   ctx.strokeStyle = 'rgba(0,0,0,0.7)';
   ctx.lineWidth = 1;
   ctx.strokeRect(r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1);
-  ctx.strokeStyle = urgent ? '#ff6a4a' : 'rgba(168,131,76,0.7)';
+  ctx.strokeStyle = inFog ? '#e87aff' : urgent ? '#ff6a4a' : shrinking ? '#c070e8' : 'rgba(168,131,76,0.7)';
   ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
   const badgeMax = Math.max(9, Math.floor(r.h - 8));
   const px = fontPx(fontSize, badgeMax);
@@ -5730,16 +5797,47 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
       const wall = state.tiles[i] === TILE_WALL;
-      ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : state.collapsed[i] === 1 ? '#5a1c1c' : '#6a5a44';
+      ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : '#6a5a44';
       ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
     }
   }
-  // 무너질 예정인 방 (주황 테두리, 알고 있는 방만)
-  for (const r of state.rooms) {
-    if (!r.collapseNext || !r.entered) continue;
-    ctx.strokeStyle = `rgba(255,150,60,${0.5 + 0.4 * Math.sin(realMs / 200)})`;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(ox + r.x * ts, oy + r.y * ts, r.w * ts, r.h * ts);
+  // 저주의 안개 (원형 자기장)와 다음 안전 구역
+  const fog = state.fog;
+  if (fog !== undefined && state.rival === null) {
+    const mw = state.width * ts;
+    const mh = state.height * ts;
+    const fcx = ox + (fog.cx + 0.5) * ts;
+    const fcy = oy + (fog.cy + 0.5) * ts;
+    const fr = (fog.radius10 / 10) * ts;
+    const tr = (fog.target10 / 10) * ts;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, mw, mh);
+    ctx.clip();
+    // 현재 안개 바깥 영역 (보랏빛 저주의 안개)
+    ctx.beginPath();
+    ctx.rect(ox, oy, mw, mh);
+    if (fr > 0) ctx.arc(fcx, fcy, fr, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(115,24,95,0.42)';
+    ctx.fill('evenodd');
+    if (fr > 0) {
+      ctx.beginPath();
+      ctx.arc(fcx, fcy, fr, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(224,110,255,${0.72 + 0.22 * Math.sin(realMs / 200)})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    // 다음 축소 목표 안전 구역 (점선 원)
+    if (tr > 0 && fog.target10 < fog.radius10) {
+      ctx.beginPath();
+      ctx.arc(fcx, fcy, tr, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,226,145,0.82)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
   // 상자·시체 (본 것만, 아직 남은 게 있으면 밝게)
   for (const c of state.containers) {
@@ -5865,7 +5963,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.stroke();
 
   const legendY = oy + ts * state.height + 14;
-  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ★ 숨겨진 상자   ◯ 탈출구 근처   붉은 칸: 무너진 곳   주황 테두리: 다음에 무너질 방', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
+  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ★ 숨겨진 상자   ◯ 탈출구 근처   보라 영역: 저주의 안개   점선 원: 다음 안전 구역', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------
@@ -6535,7 +6633,7 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
 }
 
 
-===== FILE: src/render/render.ts (889줄) =====
+===== FILE: src/render/render.ts (920줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
@@ -6548,7 +6646,7 @@ import { isVisible } from '../sim/vision';
 import { exploreLayout, fontPx, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
 import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
-import { extractTicks, isCollapsedAt } from '../sim/phases';
+import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 
@@ -6876,7 +6974,7 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
   void now;
 }
 
-/** 얼굴 판 아래 상태 줄: 달리기(PC는 눌러서 켜고 끔) · 숨참 · 안전 · 탈출 중 · 곧 무너짐. 끝나는 y를 돌려준다 */
+/** 얼굴 판 아래 상태 줄: 달리기(PC는 눌러서 켜고 끔) · 숨참 · 안전 · 탈출 중 · 저주의 안개. 끝나는 y를 돌려준다 */
 function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo): number {
   const h = state.hero;
   const y = statusRowY();
@@ -6942,10 +7040,13 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
     const col = DEBUFF_COLOR[d.kind];
     pill(`${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? ` ×${d.stacks}` : ''} ${Math.ceil((d.ticks * TICK_MS) / 1000)}초`, col, true, dotIcon(col));
   }
-  const r = state.roomOf[h.y * state.width + h.x];
-  if (r >= 0 && state.rooms[r].collapseNext) {
-    const blink = 0.5 + 0.5 * Math.sin(info.realMs / 140);
-    pill('곧 무너짐', `rgba(255,120,60,${0.6 + 0.4 * blink})`, true, dotIcon('#ff7a3a'));
+  if (isInFog(state, h.x, h.y)) {
+    const blink = 0.5 + 0.5 * Math.sin(info.realMs / 120);
+    pill('저주의 안개! 피해 중', `rgba(232,120,255,${0.65 + 0.35 * blink})`, true, dotIcon('#e878ff'));
+  } else if (state.fog?.shrinking === true) {
+    pill('안개 축소 중', '#c896ff', true, dotIcon('#c896ff'));
+  } else if (isInNextFog(state, h.x, h.y)) {
+    pill('다음 안개 구역', '#ff9a5a', true, dotIcon('#ff9a5a'));
   }
   return y + ph;
 }
@@ -7064,8 +7165,6 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const x1 = Math.min(state.width - 1, Math.ceil((camX + w) / TS));
   const y0 = Math.max(0, Math.floor(camY / TS));
   const y1 = Math.min(state.height - 1, Math.ceil((camY + h) / TS));
-  const flicker = 0.25 + 0.15 * Math.sin(info.realMs / 180);
-
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const i = y * state.width + x;
@@ -7079,16 +7178,6 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.fillStyle = wall ? (vis ? '#3e3428' : '#1d1813') : vis ? '#2b241c' : '#15110d';
       ctx.fillRect(x * TS - camX, y * TS - camY, TS, TS);
       if (wall) continue;
-      if (state.collapsed[i] === 1) {
-        ctx.fillStyle = 'rgba(160,30,30,0.55)';
-        ctx.fillRect(x * TS - camX, y * TS - camY, TS, TS);
-      } else {
-        const r = state.roomOf[i];
-        if (r >= 0 && state.rooms[r].collapseNext) {
-          ctx.fillStyle = `rgba(255,140,40,${flicker * 0.5})`;
-          ctx.fillRect(x * TS - camX, y * TS - camY, TS, TS);
-        }
-      }
       ctx.strokeStyle = vis ? 'rgba(255,226,170,0.05)' : 'rgba(255,226,170,0.02)';
       ctx.strokeRect(x * TS - camX + 0.5, y * TS - camY + 0.5, TS - 1, TS - 1);
     }
@@ -7193,7 +7282,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.stroke();
       ctx.restore();
       if (Math.abs(e.x - hero.x) + Math.abs(e.y - hero.y) <= 3) {
-        txt(ctx, isCollapsedAt(state, e.x, e.y) ? '무너져 막혔다' : '봉인된 탈출구 · 2페이즈에 열린다', cx, cy - TS * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
+        txt(ctx, '봉인된 탈출구 · 2페이즈에 열린다', cx, cy - TS * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
       }
       continue;
     }
@@ -7284,6 +7373,46 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
     if (hero.winded) drawSweat(ctx, px, py, info.realMs);
     drawBar(ctx, px - TS * 0.35, py + TS * 0.42 + 4, TS * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
+  }
+
+  // 저주의 안개 (원형 자기장): 원 바깥은 보랏빛 안개, 다음 안전 구역은 점선 원
+  const fog = state.fog;
+  if (fog !== undefined && state.rival === null) {
+    const fcx = (fog.cx + 0.5) * TS - camX;
+    const fcy = (fog.cy + 0.5) * TS - camY;
+    const fr = (fog.radius10 / 10) * TS;
+    const tr = (fog.target10 / 10) * TS;
+    const pulse = 0.65 + 0.3 * Math.sin(info.realMs / 200);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    if (fr > 0) ctx.arc(fcx, fcy, fr, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(92,16,76,0.44)';
+    ctx.fill('evenodd');
+    if (fr > 0) {
+      ctx.beginPath();
+      ctx.arc(fcx, fcy, fr, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(224,110,255,${pulse})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    if (tr > 0 && fog.target10 < fog.radius10) {
+      ctx.beginPath();
+      ctx.arc(fcx, fcy, tr, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,226,145,0.65)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (isInFog(state, hero.x, hero.y)) {
+      const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.65);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, `rgba(170,32,145,${0.25 + 0.15 * Math.sin(info.realMs / 150)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.restore();
   }
 
   // 횃불빛: 플레이어 둘레는 따뜻하게, 화면 가장자리는 어둡게
