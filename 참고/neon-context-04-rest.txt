@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 3b5aa66 (v0.26). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 3941줄
+# neon-context-04-rest.txt · 코드 기준 커밋 bc4db68 (v0.27). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 3953줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -733,7 +733,7 @@ export function addTrainXpTo(total: Partial<Record<TrainKey, number>>, run: Part
 }
 
 
-===== FILE: src/judge.ts (79줄) =====
+===== FILE: src/judge.ts (80줄) =====
 // 스킬체크 판정 (클라이언트 전용). 로컬 시계로 오차를 재고 등급만 sim에 보낸다.
 import { MULTI_BEAT_GAP_TICKS, TICK_MS } from './sim/constants';
 import type { Grade } from './sim/data';
@@ -748,21 +748,22 @@ export interface Windows {
 }
 
 /** 이보다 이른 입력은 무시한다 (연타 방지를 위해 이 안의 첫 입력이 판정된다) */
-export const EARLY_IGNORE_MS = 600;
-export const BEAT_EARLY_IGNORE_MS = 300;
+export const EARLY_IGNORE_MS = 450;
+export const BEAT_EARLY_IGNORE_MS = 240;
 
 /**
- * 판정 창(±ms). Perfect는 피해가 0이라 좁다 [2026-12-13 QA]. 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
+ * 판정 창(±ms) [2026-12-13 QA 6차: 전체적으로 더 타이트하게 조정].
+ * 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
  * bonusMs: 장비의 유니크 옵션 "판정 여유 +ms" (Perfect에는 절반만)
  */
 export function windowsFor(c: Check, bonusMs = 0): Windows {
-  if (c.type === 'support') return { perfect: 80 + (bonusMs >> 1), great: 150 + bonusMs, good: 230 + bonusMs, bad: 320 + bonusMs };
+  if (c.type === 'support') return { perfect: 45 + (bonusMs >> 1), great: 90 + bonusMs, good: 140 + bonusMs, bad: 195 + bonusMs };
   const d = c.difficulty;
   return {
-    perfect: Math.max(45, 65 - Math.floor((d * 20) / 100)) + (bonusMs >> 1),
-    great: Math.max(110, 140 - Math.floor((d * 30) / 100)) + bonusMs,
-    good: Math.max(170, 210 - Math.floor((d * 40) / 100)) + bonusMs,
-    bad: Math.max(240, 290 - Math.floor((d * 50) / 100)) + bonusMs,
+    perfect: Math.max(30, 44 - Math.floor((d * 14) / 100)) + (bonusMs >> 1),
+    great: Math.max(66, 90 - Math.floor((d * 24) / 100)) + bonusMs,
+    good: Math.max(104, 138 - Math.floor((d * 34) / 100)) + bonusMs,
+    bad: Math.max(145, 188 - Math.floor((d * 43) / 100)) + bonusMs,
   };
 }
 
@@ -3017,7 +3018,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (297줄) =====
+===== FILE: src/patchNotes.ts (308줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3029,6 +3030,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.27',
+    date: '2026-12-13',
+    title: 'QA 6차: 중앙 양쪽 노트 판정 · 판정 타이트화 · 몬스터 강화 · 직업별 그로기 피니시',
+    items: [
+      '전투 판정 과녁을 화면 정중앙으로 통일했다: 일반·연속·지원·스왑 노트는 양쪽 끝에서 동시에 중앙으로 모여들고, 좌/우 긋기는 해당 방향 한쪽에서만 등장한다(오른쪽 끝 탭 버튼 제거, 중앙 과녁이 탭·스왑 겸용)',
+      '전투 리듬 판정 창을 전체적으로 더 좁혀 손맛과 긴장감을 높이고, 일반·엘리트·나이트메어 몬스터의 체력·공격력·무력화·방어를 한 단계 더 강화했다',
+      '직업별 그로기 피니시 기믹 추가(그로기 시간에 비례해 약점수·타격수·피해 결정): 도적은 약점 원 찌르기(정중앙일수록 추가 피해 + 관통 이펙트), 전사는 원을 꾹 눌러 차징 후 그어 발동하는 승리의 일격, 바바리안은 위에서 아래로 내려 그어 피가 튀는 두개골 분쇄',
+      '탐험 화면의 의뢰(퀘스트 진행도) 칩을 오른쪽 상단 영역으로 옮겨 왼쪽 상태·파티원 영역과 겹치지 않게 정리했다',
+    ],
+  },
   {
     version: '0.26',
     date: '2026-12-13',

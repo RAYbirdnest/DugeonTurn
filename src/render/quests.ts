@@ -1,4 +1,4 @@
-// 의뢰 빠른 보기 [2026-12-13 QA]: 탐험 중(왼쪽 작은 칩 → 펼치면 목록)과 로비(위 줄 두루마리 버튼 → 가운데 창)에서 같은 목록을 그린다.
+// 의뢰 빠른 보기 [2026-12-13 QA 6차]: 탐험 중(오른쪽 상단 작은 칩 → 펼치면 목록)과 로비(위 줄 의뢰 버튼 → 가운데 창)에서 같은 목록을 그린다.
 // 완료는 로비에서만 한다: 처치 수는 탈출해야 반영되고, 가져오기 의뢰는 창고에 있어야 한다.
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { badge, button, fit, font, panel, T, txt } from './theme';
@@ -20,18 +20,23 @@ export interface QuestRow {
   finished: boolean;
 }
 
-// ---- 탐험 화면: 왼쪽 칩 + 펼친 목록 ---------------------------------------------
+// ---- 탐험 화면: 오른쪽 상단 칩 + 펼친 목록 -----------------------------------------
 
 export interface TrackerLayout {
   chip: Rect;
   box: Rect;
 }
 
-export function trackerLayout(w: number, h: number, top: number): TrackerLayout {
+export function trackerLayout(w: number, h: number, _top: number): TrackerLayout {
   const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.2, w / 1100));
-  const chip = { x: 4, y: top, w: (UI.compact ? 92 : 104) * s, h: UI.touch ? MIN_TOUCH - 8 : 28 * s };
-  const bw = Math.min(w * 0.42, 300 * s);
-  const box = { x: 4, y: chip.y + chip.h + 4, w: bw, h: Math.min(h - chip.y - chip.h - 12, (UI.compact ? 150 : 158) * s) };
+  const pad = UI.touch ? 10 : 12;
+  const cw = (UI.compact ? 96 : 108) * s;
+  const ch = UI.touch ? MIN_TOUCH - 6 : 28 * s;
+  // 오른쪽 영역에 퀘스트 진행도 배치 (모바일은 전체화면 버튼 바로 아래, PC는 오른쪽 위 끝)
+  const cy = UI.touch ? 10 + MIN_TOUCH + 6 : 12;
+  const chip = { x: w - pad - cw, y: cy, w: cw, h: ch };
+  const bw = Math.min(w * 0.44, 300 * s);
+  const box = { x: Math.max(8, w - pad - bw), y: chip.y + chip.h + 4, w: bw, h: Math.min(h - chip.y - chip.h - 12, (UI.compact ? 150 : 158) * s) };
   return { chip, box };
 }
 

@@ -5,10 +5,10 @@ import type { GameState, Monster } from './types';
 
 /** 등급별 배율: 체력 · 피해 · 무력화 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
-  // 2026-12-13 QA 5차: 던전 난이도 전체 상향 (체력·피해·무력화·방어 강화. speed는 후방 공격 빈도 유지를 위해 기존 값 유지)
-  normal: { hp: 120, dmg: 120, poise: 115, speed: 0, guard: 5, diff: 5, xp: 110 },
-  elite: { hp: 195, dmg: 145, poise: 155, speed: 10, guard: 8, diff: 15, xp: 260 },
-  nightmare: { hp: 310, dmg: 180, poise: 215, speed: 22, guard: 12, diff: 30, xp: 580 },
+  // 2026-12-13 QA 6차: 일반·엘리트·나이트메어 몬스터 전체 강화
+  normal: { hp: 150, dmg: 145, poise: 135, speed: 6, guard: 8, diff: 10, xp: 125 },
+  elite: { hp: 250, dmg: 180, poise: 190, speed: 15, guard: 12, diff: 22, xp: 300 },
+  nightmare: { hp: 400, dmg: 230, poise: 270, speed: 28, guard: 18, diff: 38, xp: 680 },
 };
 
 const cache = new Map<string, MonsterDef>();

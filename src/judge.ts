@@ -12,21 +12,22 @@ export interface Windows {
 }
 
 /** 이보다 이른 입력은 무시한다 (연타 방지를 위해 이 안의 첫 입력이 판정된다) */
-export const EARLY_IGNORE_MS = 600;
-export const BEAT_EARLY_IGNORE_MS = 300;
+export const EARLY_IGNORE_MS = 450;
+export const BEAT_EARLY_IGNORE_MS = 240;
 
 /**
- * 판정 창(±ms). Perfect는 피해가 0이라 좁다 [2026-12-13 QA]. 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
+ * 판정 창(±ms) [2026-12-13 QA 6차: 전체적으로 더 타이트하게 조정].
+ * 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
  * bonusMs: 장비의 유니크 옵션 "판정 여유 +ms" (Perfect에는 절반만)
  */
 export function windowsFor(c: Check, bonusMs = 0): Windows {
-  if (c.type === 'support') return { perfect: 80 + (bonusMs >> 1), great: 150 + bonusMs, good: 230 + bonusMs, bad: 320 + bonusMs };
+  if (c.type === 'support') return { perfect: 45 + (bonusMs >> 1), great: 90 + bonusMs, good: 140 + bonusMs, bad: 195 + bonusMs };
   const d = c.difficulty;
   return {
-    perfect: Math.max(45, 65 - Math.floor((d * 20) / 100)) + (bonusMs >> 1),
-    great: Math.max(110, 140 - Math.floor((d * 30) / 100)) + bonusMs,
-    good: Math.max(170, 210 - Math.floor((d * 40) / 100)) + bonusMs,
-    bad: Math.max(240, 290 - Math.floor((d * 50) / 100)) + bonusMs,
+    perfect: Math.max(30, 44 - Math.floor((d * 14) / 100)) + (bonusMs >> 1),
+    great: Math.max(66, 90 - Math.floor((d * 24) / 100)) + bonusMs,
+    good: Math.max(104, 138 - Math.floor((d * 34) / 100)) + bonusMs,
+    bad: Math.max(145, 188 - Math.floor((d * 43) / 100)) + bonusMs,
   };
 }
 

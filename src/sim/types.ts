@@ -16,8 +16,8 @@ export type Cmd =
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다) */
   | { kind: 'act'; action: HeroAction }
-  /** 전투: 그로기 몬스터에 대한 연타·연속 드래그 난도질 (타격당 물리 피해 70%, 2~6타) */
-  | { kind: 'groggyHit' }
+  /** 전투: 그로기 직업별 피니시 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄). score: 0~100 정확도/차징, spot: 약점 번호 */
+  | { kind: 'groggyHit'; score?: number; spot?: number }
   /** 탐험: 달리기 켜기/끄기 */
   | { kind: 'sprint'; on: boolean }
   | { kind: 'retreat' }
@@ -334,9 +334,13 @@ export interface Monster {
   maxPoise: number;
   /** 그로기 남은 틱 */
   groggy: number;
-  /** 그로기 난도질 남은 타수 / 최대 타수 (그로기 시간 비례 2~6타) */
+  /** 그로기 진입 시 총 그로기 시간(틱, 직업별 피니시 피해 비례 계산용) */
+  groggyTotal?: number;
+  /** 그로기 피니시 남은 타수(약점 수 / 일격 횟수 / 분쇄 타수) / 최대 타수 */
   groggyHitsLeft?: number;
   groggyHitsMax?: number;
+  /** 도적 그로기 약점 원 위치 (몬스터 상대 좌표 -100..100, 이미 찔렀는지) */
+  groggySpots?: { x: number; y: number; hit: boolean }[];
   moveGauge: number;
   combatGauge: number;
   /** 멈춰 있는 남은 틱 (후퇴 성공 시) */
@@ -436,6 +440,10 @@ export interface CombatFx {
   /** 적 스킬 대응 결과일 때: 대응 종류와 판정 (스왑으로 막으면 방패 연출) */
   check?: CheckType;
   grade?: Grade;
+  /** 그로기 직업 피니시 전용 이펙트 */
+  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush';
+  /** 그로기 피니시 정확도·차징 점수 (0~100) */
+  score?: number;
 }
 
 export interface GameEvent {

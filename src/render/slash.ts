@@ -38,11 +38,14 @@ export function slashEnd(): void {
 
 export function slashClear(): void {
   strokes = [];
+  fParticles = [];
+  fBursts = [];
 }
 
 /** 잔상 그리기 (전투 화면 맨 위에) */
 export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
   strokes = strokes.filter((s) => !s.done || now - s.pts[s.pts.length - 1].t < Math.max(LIFE, TAP_LIFE));
+  drawFinisherFx(ctx, now);
   if (strokes.length === 0) return;
   ctx.save();
   ctx.lineCap = 'round';
@@ -105,6 +108,213 @@ export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.lineTo(pts[i].x, pts[i].y);
       ctx.stroke();
     }
+  }
+  ctx.restore();
+}
+
+// ---- 직업별 그로기 피니시 이펙트 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄) ----
+
+interface FinisherParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  gravity: number;
+  born: number;
+  life: number;
+}
+
+interface FinisherBurst {
+  kind: 'rogue' | 'warrior' | 'barbarian';
+  x: number;
+  y: number;
+  size: number;
+  score: number;
+  born: number;
+  life: number;
+}
+
+let fParticles: FinisherParticle[] = [];
+let fBursts: FinisherBurst[] = [];
+
+/** 도적 약점 찌르기: 찌른 좌표에서 단검 관통 섬광 + 충격파 링 + 급소 스파크 */
+export function spawnRogueStab(x: number, y: number, score: number): void {
+  const now = performance.now();
+  const bullseye = score >= 85;
+  fBursts.push({ kind: 'rogue', x, y, size: bullseye ? 58 : 42, score, born: now, life: 360 });
+  const n = bullseye ? 18 : 11;
+  const cols = bullseye ? ['#fff7cc', '#ffd24a', '#d8a6ff', '#ffffff'] : ['#e8d8ff', '#b47aff', '#ffffff'];
+  for (let i = 0; i < n; i++) {
+    const a = (Math.PI * 2 * i) / n + (i % 3) * 0.19;
+    const spd = (bullseye ? 190 : 130) + ((i * 53) % 140);
+    fParticles.push({
+      x,
+      y,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd,
+      size: bullseye ? 3.5 : 2.6,
+      color: cols[i % cols.length],
+      gravity: 160,
+      born: now,
+      life: 260 + ((i * 37) % 140),
+    });
+  }
+  if (fParticles.length > 160) fParticles.splice(0, fParticles.length - 160);
+}
+
+/** 전사 승리의 일격: 황금 대참격 + 충격파 + 금빛 불꽃 폭발 */
+export function spawnWarriorStrike(cx: number, cy: number, size: number, score: number): void {
+  const now = performance.now();
+  const max = score >= 85;
+  fBursts.push({ kind: 'warrior', x: cx, y: cy, size: Math.max(90, size * 0.72), score, born: now, life: 520 });
+  const n = max ? 30 : 20;
+  const cols = max ? ['#ffffff', '#fff2b0', '#ffd24a', '#ff9a3a'] : ['#fff2c4', '#ffd24a', '#e0a238'];
+  for (let i = 0; i < n; i++) {
+    const a = (Math.PI * 2 * i) / n + (i % 5) * 0.13;
+    const spd = (max ? 240 : 160) + ((i * 67) % 210);
+    fParticles.push({
+      x: cx,
+      y: cy,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd - 40,
+      size: max ? 4.5 : 3.4,
+      color: cols[i % cols.length],
+      gravity: 240,
+      born: now,
+      life: 360 + ((i * 43) % 220),
+    });
+  }
+  if (fParticles.length > 160) fParticles.splice(0, fParticles.length - 160);
+}
+
+/** 바바리안 두개골 분쇄: 수직 내려찍기 참격 + 사방으로 피가 터지고 떨어지는 선혈 파티클 */
+export function spawnBarbarianCrush(cx: number, cy: number, size: number, score: number): void {
+  const now = performance.now();
+  fBursts.push({ kind: 'barbarian', x: cx, y: cy, size: Math.max(84, size * 0.65), score, born: now, life: 540 });
+  const n = 30 + Math.floor(score / 15);
+  const bloodCols = ['#7a080e', '#b81018', '#e01c24', '#ff3b3b', '#ff6e5a'];
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI * 0.92 + ((i * 137) % 100) * 0.0185 + (i % 2 === 0 ? 0 : Math.PI * 0.35);
+    const spd = 110 + ((i * 83) % 290);
+    fParticles.push({
+      x: cx + ((i % 7) - 3) * 7,
+      y: cy + (((i * 3) % 7) - 3) * 6,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd - 90,
+      size: 2.8 + ((i * 19) % 5),
+      color: bloodCols[i % bloodCols.length],
+      gravity: 680,
+      born: now,
+      life: 440 + ((i * 47) % 260),
+    });
+  }
+  if (fParticles.length > 180) fParticles.splice(0, fParticles.length - 180);
+}
+
+function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
+  fBursts = fBursts.filter((b) => now - b.born < b.life);
+  fParticles = fParticles.filter((p) => now - p.born < p.life);
+  if (fBursts.length === 0 && fParticles.length === 0) return;
+  ctx.save();
+  for (const b of fBursts) {
+    const t = (now - b.born) / b.life;
+    const fade = 1 - t;
+    if (b.kind === 'rogue') {
+      const bullseye = b.score >= 85;
+      // 급소 충격파 링
+      ctx.strokeStyle = bullseye ? '#ffd24a' : '#d2a2ff';
+      ctx.lineWidth = (bullseye ? 4.5 : 3) * fade;
+      ctx.globalAlpha = 0.9 * fade;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.size * (0.25 + t * 0.95), 0, Math.PI * 2);
+      ctx.stroke();
+      // 단검 관통 십자 섬광
+      const len = b.size * (0.55 + Math.min(1, t * 2.4) * 0.85);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = bullseye ? '#fff4b8' : '#e6ccff';
+      ctx.lineWidth = (bullseye ? 6 : 4) * fade;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(b.x - len * 0.85, b.y - len * 0.45);
+      ctx.lineTo(b.x + len * 0.85, b.y + len * 0.45);
+      ctx.moveTo(b.x + len * 0.55, b.y - len * 0.65);
+      ctx.lineTo(b.x - len * 0.55, b.y + len * 0.65);
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+    } else if (b.kind === 'warrior') {
+      // 황금 폭발 링 2겹 + 거대 대각선 광선 참격
+      const k = Math.min(1, t * 2.2);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.strokeStyle = '#ffd24a';
+      ctx.lineWidth = 10 * fade + 1;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.size * (0.25 + t * 1.15), 0, Math.PI * 2);
+      ctx.stroke();
+      // 대각선 황금 대참격
+      const x0 = b.x - b.size * 1.05;
+      const y0 = b.y - b.size * 0.65;
+      const x1 = x0 + b.size * 2.1 * k;
+      const y1 = y0 + b.size * 1.3 * k;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#ffae38';
+      ctx.lineWidth = (b.score >= 85 ? 26 : 18) * fade;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.95 * fade;
+      ctx.strokeStyle = '#fffef0';
+      ctx.lineWidth = (b.score >= 85 ? 9 : 6) * fade;
+      ctx.stroke();
+    } else {
+      // 바바리안 두개골 분쇄: 상단→하단 수직 도끼 참격 + 선혈 충격파 & 비말
+      const k = Math.min(1, t * 2.8);
+      const topY = b.y - b.size * 0.95;
+      const botY = topY + b.size * 1.9 * k;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.strokeStyle = '#b81018';
+      ctx.lineWidth = 22 * fade + 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x, topY);
+      ctx.lineTo(b.x, botY);
+      ctx.stroke();
+      ctx.strokeStyle = '#fff0e6';
+      ctx.lineWidth = 6 * fade + 1;
+      ctx.stroke();
+      // 붉은 충격파 링
+      ctx.strokeStyle = '#e01c24';
+      ctx.lineWidth = 7 * fade + 1;
+      ctx.globalAlpha = 0.72 * fade;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y + b.size * 0.15, b.size * (0.18 + t * 0.95), 0, Math.PI * 2);
+      ctx.stroke();
+      // 선혈 비말 (타격 지점 주변에 잠깐 튀어 번짐)
+      ctx.fillStyle = '#9e0c14';
+      ctx.globalAlpha = 0.55 * fade;
+      for (let i = 0; i < 6; i++) {
+        const ang = i * 1.05 + 0.3;
+        const dist = b.size * (0.22 + (i % 3) * 0.16) * (0.6 + 0.4 * k);
+        ctx.beginPath();
+        ctx.arc(b.x + Math.cos(ang) * dist, b.y + Math.sin(ang) * dist, (6 + (i % 3) * 4) * (0.7 + 0.3 * fade), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  for (const p of fParticles) {
+    const age = (now - p.born) / 1000;
+    const life = 1 - (now - p.born) / p.life;
+    const x = p.x + p.vx * age;
+    const y = p.y + p.vy * age + 0.5 * p.gravity * age * age;
+    ctx.globalAlpha = Math.max(0, Math.min(1, life * 1.35));
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1, p.size * (0.55 + 0.45 * life)), 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 }
