@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 61821a3 (v0.24). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 1개 · 3804줄
+# neon-context-03-main.txt · 코드 기준 커밋 546b8bd (v0.25). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자가 알려 주는 gemini/neon 최신 커밋이다. · 파일 1개 · 3805줄
 
 
-===== FILE: src/main.ts (3804줄) =====
+===== FILE: src/main.ts (3805줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -1677,6 +1677,7 @@ canvas.addEventListener('pointerdown', (e) => {
     const qs = quickSwapRect(cssW, cssH, state);
     if (qs !== null && inRect(qs, x, y)) return onSwap();
     for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
+    if (L.tap !== null && inRect(L.tap, x, y)) return onTap();
     if (inRect(L.swap, x, y)) return onSwap();
     if (inRect(L.potion, x, y)) return useItem('potion');
     if (inRect(L.axe, x, y)) return useThrowable();
