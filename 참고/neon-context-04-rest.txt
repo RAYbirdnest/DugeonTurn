@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 e0801c2 (v0.41). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4187줄
+# neon-context-04-rest.txt · 코드 기준 커밋 530b864 (v0.42). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4272줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -2085,12 +2085,12 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
 }
 
 
-===== FILE: src/online/p2p.ts (252줄) =====
+===== FILE: src/online/p2p.ts (324줄) =====
 // 파티 플레이 연결: 방장 기기와 파티원 기기를 WebRTC 데이터 채널로 직접 잇는다 (서버 비용 없음).
 // 연결 정보(SDP)는 Firestore parties/{id}/rtc/{파티원 uid} 문서로 주고받는다.
 //   파티원: offer를 쓴다 → 방장: 같은 문서에 answer를 쓴다 → 채널이 열린다
 // ICE 후보는 다 모은 뒤 한 번에 보낸다 (문서 한 번 쓰기). TURN 서버가 없어 일부 통신사·회사망에서는 연결이 안 될 수 있다.
-import { collection, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
+import { collection, deleteDoc, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
 import type { NetHandlers, NetLink } from './socialTypes';
 
 const ICE: RTCConfiguration = {
@@ -2098,6 +2098,8 @@ const ICE: RTCConfiguration = {
 };
 /** 연결이 이 안에 안 열리면 다시 시도 */
 const RETRY_MS = 15000;
+/** 일시 끊김(disconnected)이 이 시간 이상 이어지면 끊김으로 처리 */
+const DISCONNECT_GRACE_MS = 4000;
 /** 큰 메시지는 잘라 보낸다 (브라우저마다 한 번에 보낼 수 있는 크기가 다르다) */
 const CHUNK = 15000;
 
@@ -2186,13 +2188,14 @@ function rand(): string {
 
 /** 방장: 파티원들이 쓰는 offer를 받아 answer를 돌려준다 */
 export function hostLink(db: Firestore, partyId: string, isMember: (uid: string) => boolean, h: NetHandlers): NetLink {
-  const peers = new Map<string, { sid: string; pc: RTCPeerConnection; pipe: Pipe | null }>();
+  const peers = new Map<string, { sid: string; pc: RTCPeerConnection; pipe: Pipe | null; discTimer: ReturnType<typeof setTimeout> | null }>();
   let closed = false;
 
   function drop(uid: string, sid: string): void {
     const p = peers.get(uid);
     if (p === undefined || p.sid !== sid) return;
     peers.delete(uid);
+    if (p.discTimer !== null) clearTimeout(p.discTimer);
     p.pc.close();
     h.onClose(uid);
   }
@@ -2202,11 +2205,12 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
     if (old !== undefined) {
       if (old.sid === sid) return;
       peers.delete(uid);
+      if (old.discTimer !== null) clearTimeout(old.discTimer);
       old.pc.close();
       if (old.pipe !== null) h.onClose(uid);
     }
     const pc = new RTCPeerConnection(ICE);
-    const entry = { sid, pc, pipe: null as Pipe | null };
+    const entry = { sid, pc, pipe: null as Pipe | null, discTimer: null as ReturnType<typeof setTimeout> | null };
     peers.set(uid, entry);
     pc.ondatachannel = (e) => {
       const pipe = new Pipe(e.channel, (m) => h.onMessage(uid, m));
@@ -2216,7 +2220,21 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
       if (e.channel.readyState === 'open') h.onOpen(uid);
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') drop(uid, sid);
+      if (pc.connectionState === 'connected') {
+        if (entry.discTimer !== null) {
+          clearTimeout(entry.discTimer);
+          entry.discTimer = null;
+        }
+      } else if (pc.connectionState === 'disconnected') {
+        if (entry.discTimer === null) {
+          entry.discTimer = setTimeout(() => {
+            entry.discTimer = null;
+            if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') drop(uid, sid);
+          }, DISCONNECT_GRACE_MS);
+        }
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        drop(uid, sid);
+      }
     };
     try {
       await pc.setRemoteDescription({ type: 'offer', sdp: offer });
@@ -2238,7 +2256,13 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
         const sid = typeof x.sid === 'string' ? x.sid : '';
         const offer = typeof x.offer === 'string' ? x.offer : '';
         const answer = typeof x.answer === 'string' ? x.answer : '';
-        if (sid === '' || offer === '' || answer !== '' || !isMember(d.id)) continue;
+        if (!isMember(d.id)) continue;
+        // 방장이 relink()·새로고침했을 때 남아 있는 지난 answer 문서를 지워 파티원이 즉시 새 offer를 보내도록 한다
+        if (answer !== '' && !peers.has(d.id)) {
+          void deleteDoc(d.ref).catch(() => undefined);
+          continue;
+        }
+        if (sid === '' || offer === '' || answer !== '') continue;
         if (peers.get(d.id)?.sid === sid) continue;
         void accept(d.id, sid, offer);
       }
@@ -2252,7 +2276,10 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
     close() {
       closed = true;
       unsub();
-      for (const p of peers.values()) p.pc.close();
+      for (const p of peers.values()) {
+        if (p.discTimer !== null) clearTimeout(p.discTimer);
+        p.pc.close();
+      }
       peers.clear();
     },
   };
@@ -2262,22 +2289,34 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
 export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid: string, h: NetHandlers): NetLink {
   const ref = doc(db, 'parties', partyId, 'rtc', myUid);
   let closed = false;
-  let cur: { sid: string; pc: RTCPeerConnection; pipe: Pipe; opened: boolean; unsub: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let cur: {
+    sid: string;
+    pc: RTCPeerConnection;
+    pipe: Pipe;
+    opened: boolean;
+    unsub: () => void;
+    timer: ReturnType<typeof setTimeout>;
+    discTimer: ReturnType<typeof setTimeout> | null;
+  } | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
   /** 연달아 실패한 횟수 (방장이 꺼져 있으면 점점 드물게 다시 시도: 서버 쓰기를 아낀다) */
   let fails = 0;
 
-  function end(sid: string, why: 'timeout' | 'denied' | 'error' = 'timeout'): void {
+  function end(sid: string, why: 'timeout' | 'denied' | 'error' = 'timeout', immediate = false): void {
     if (cur === null || cur.sid !== sid) return;
     const c = cur;
     cur = null;
     c.unsub();
     clearTimeout(c.timer);
+    if (c.discTimer !== null) clearTimeout(c.discTimer);
     c.pc.close();
     if (c.opened) h.onClose(hostUid);
-    else h.onFail?.(hostUid, why);
-    fails = c.opened ? 0 : fails + 1;
-    if (!closed) retry = setTimeout(() => void connect(), Math.min(60000, 3000 * 2 ** Math.min(fails, 5)));
+    else if (!immediate) h.onFail?.(hostUid, why);
+    fails = c.opened || immediate ? 0 : fails + 1;
+    if (!closed) {
+      const delay = immediate ? 300 : Math.min(60000, 3000 * 2 ** Math.min(fails, 5));
+      retry = setTimeout(() => void connect(), delay);
+    }
   }
 
   async function connect(): Promise<void> {
@@ -2287,25 +2326,57 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
     const pc = new RTCPeerConnection(ICE);
     const dc = pc.createDataChannel('game', { ordered: true });
     const pipe = new Pipe(dc, (m) => h.onMessage(hostUid, m));
-    const c = { sid, pc, pipe, opened: false, unsub: () => undefined as void, timer: setTimeout(() => end(sid), RETRY_MS) };
+    const c = {
+      sid,
+      pc,
+      pipe,
+      opened: false,
+      unsub: () => undefined as void,
+      timer: setTimeout(() => end(sid), RETRY_MS),
+      discTimer: null as ReturnType<typeof setTimeout> | null,
+    };
     cur = c;
     dc.onopen = () => {
       c.opened = true;
       clearTimeout(c.timer);
+      // 데이터 채널이 열리면 시그널링 스냅샷 리스너를 즉시 해제해 불필요한 Firestore 구독을 정리한다
+      c.unsub();
+      c.unsub = () => undefined as void;
       h.onOpen(hostUid);
     };
     dc.onclose = () => end(sid);
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') end(sid);
+      if (pc.connectionState === 'connected') {
+        if (c.discTimer !== null) {
+          clearTimeout(c.discTimer);
+          c.discTimer = null;
+        }
+      } else if (pc.connectionState === 'disconnected') {
+        if (c.discTimer === null) {
+          c.discTimer = setTimeout(() => {
+            c.discTimer = null;
+            if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') end(sid);
+          }, DISCONNECT_GRACE_MS);
+        }
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        end(sid);
+      }
     };
     try {
       await pc.setLocalDescription(await pc.createOffer());
       await gathered(pc, 3000);
       if (cur !== c) return;
       await setDoc(ref, { sid, offer: pc.localDescription?.sdp ?? '', answer: '', at: serverTimestamp() });
+      let sawDoc = false;
       c.unsub = onSnapshot(
         ref,
         (snap) => {
+          if (!snap.exists()) {
+            // 방장이 relink()로 지난 시그널링 문서를 지웠으면 타임아웃을 기다리지 않고 바로 새 offer를 보낸다
+            if (sawDoc && !c.opened) end(sid, 'timeout', true);
+            return;
+          }
+          sawDoc = true;
           const x = snap.data();
           if (x === undefined || x.sid !== sid || typeof x.answer !== 'string' || x.answer === '') return;
           if (pc.signalingState !== 'have-local-offer') return;
@@ -2332,6 +2403,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
         cur = null;
         c.unsub();
         clearTimeout(c.timer);
+        if (c.discTimer !== null) clearTimeout(c.discTimer);
         c.pc.close();
       }
     },
@@ -3055,7 +3127,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (467줄) =====
+===== FILE: src/patchNotes.ts (480줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3067,6 +3139,19 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.42',
+    date: '2026-12-14',
+    title: '파티 멀티플레이 안정화 (동시 사망·관전·WebRTC 재연결) & 협동 편의 개선 (공유 알림·부활 진행 바·공동 루팅)',
+    items: [
+      '파티원(게스트)이 쓰러진 파티원을 관전할 때 남은 구조 시간과 부활 진행 바가 0초로 보이던 버그를 수정했고, 관전 종료 시 남은 파티원 목록이 즉시 동기화되도록 보강했다',
+      '관전 중 탐험 화면에서 다른 파티원의 이동 방향·무기 교체 연출이 내 전역 상태에 섞여 엉뚱한 무기 교체 배너가 뜨던 버그를 수정했다',
+      '파티 WebRTC 연결에서 방장이 다시 잇기(relink)나 새로고침을 했을 때 지난 시그널링 문서를 자동 정리해 즉시 재협상되도록 개선했고, 일시 끊김(disconnected 4초 유예) 감지 및 채널 연결 후 Firestore 리스너 즉시 해제를 적용했다',
+      '파티에서 두 영웅이 같은 틱에 동시 사망할 때 슬롯 순서에 따라 한쪽만 쓰러짐·유해 처리되던 비대칭 버그를 수정해 모든 동시 사망자가 원래 사인을 유지하며 대칭 종료되도록 개선했다',
+      '잠긴 방 해제·보스방/네임드 발견·고블린 상인 발견 알림을 파티원 모두에게 공유하고, 쓰러진 파티원을 살리는 동안 내 화면 하단에 부활 진행 바(남은 시간·체력 절반 소모 안내)를 추가했다',
+      '두 파티원이 같은 상자·시체를 동시에 열었을 때 상대가 먼저 가져간 아이템을 선택·드래그 중이면 선택과 상세 팝업이 즉시 정리되도록 보완했다',
+    ],
+  },
   {
     version: '0.41',
     date: '2026-12-14',
