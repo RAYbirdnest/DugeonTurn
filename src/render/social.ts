@@ -11,7 +11,7 @@ import { CLASSES, type ClassId } from '../sim/data';
 import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { drawFaceFrame, drawHeroFace } from './portrait';
-import { badge, button, chip, divider, dot, fit, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
+import { badge, button, chip, divider, dot, fit, font, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
 import { drawBusy, drawSignInCard, type OnlineStatus } from './trade';
 
 export type SocialView = 'friends' | 'chat' | 'duel' | 'party';
@@ -172,8 +172,8 @@ function drawMe(ctx: CanvasRenderingContext2D, r: Rect, info: SocialInfo, s: num
   txt(ctx, acc.code, r.x + 12 * s, cy + 46 * s, 20 * s, T.goldHi, { bold: true, title: true, shadow: true });
   txt(ctx, '친구·거래에 이 코드를 알려 주세요', r.x + 12 * s, cy + 74 * s, 10 * s, T.textFaint);
   const online = info.social.friends.filter((f) => f.status === 'accepted' && f.online).length;
-  const totalPart = info.social.onlineCount !== null ? `전체 접속 ${info.social.onlineCount.toLocaleString('ko-KR')}명 · ` : '';
-  if (cy + 96 * s < r.y + r.h) txt(ctx, fit(ctx, `${totalPart}친구 ${online}명 · 결투 ${info.duel.rating}점`, r.w - 24 * s, 11 * s), r.x + 12 * s, cy + 92 * s, 11 * s, T.textSub);
+  if (cy + 96 * s < r.y + r.h) txt(ctx, `접속 중인 친구 ${online}명 · 결투 ${info.duel.rating}점`, r.x + 12 * s, cy + 92 * s, 11 * s, T.textSub);
+  if (info.social.onlineCount !== null && cy + 114 * s < r.y + r.h) txt(ctx, `전체 접속 ${info.social.onlineCount.toLocaleString('ko-KR')}명`, r.x + 12 * s, cy + 110 * s, 11 * s, '#bfe8b4', { bold: true });
 }
 
 // ---- 친구 ------------------------------------------------------------------
@@ -317,6 +317,7 @@ export type SocialHit =
   | { kind: 'inviteFriend'; uid: string }
   | { kind: 'leave' }
   | { kind: 'kick'; uid: string }
+  | { kind: 'partyGo' }
   | null;
 
 function hitFriends(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): SocialHit {
@@ -423,7 +424,7 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
       const colon = ln.text.indexOf(': ');
       const head = colon >= 0 ? ln.text.slice(0, colon + 1) : ln.text;
       txt(ctx, head, x, y, size, nameColor, { bold: true });
-      ctx.font = `bold ${size}px sans-serif`;
+      ctx.font = font(size, true);
       const hw = measure(ctx, head, size, true);
       txt(ctx, colon >= 0 ? ln.text.slice(colon + 1) : '', x + hw, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub);
     } else txt(ctx, ln.text, x, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub);
@@ -458,7 +459,7 @@ function chatInputRectFrom(C: CL, ui: SocialUi): Rect {
 }
 
 function measure(ctx: CanvasRenderingContext2D, str: string, size: number, bold: boolean): number {
-  ctx.font = `${bold ? 'bold ' : ''}${Math.round(UI.compact ? Math.max(12, size) : size)}px "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif`;
+  ctx.font = font(size, bold);
   return ctx.measureText(str).width;
 }
 
@@ -628,22 +629,25 @@ interface PL {
   pick: Rect;
 }
 
-function partyLayout(S: SL): PL {
+function partyLayout(S: SL, leader = false): PL {
   const s = S.s;
   const b = S.body;
   const gap = UI.compact ? 6 : 12 * s;
   const barH = S.bh + 12;
   const slotH = Math.min(UI.compact ? 150 : 230 * s, b.h - barH - 50 * s);
   const sw = (b.w - gap * (PARTY_MAX - 1)) / PARTY_MAX;
-  const slots = [0, 1, 2, 3].map((i) => ({ x: b.x + i * (sw + gap), y: b.y + 34 * s, w: sw, h: slotH }));
+  const slots = Array.from({ length: PARTY_MAX }, (_, i) => ({ x: b.x + i * (sw + gap), y: b.y + 34 * s, w: sw, h: slotH }));
   const kb = UI.compact ? MIN_TOUCH : 30 * s;
   const kicks = slots.map((r) => ({ x: r.x + r.w - kb - 6, y: r.y + 6, w: kb, h: kb }));
   const by = b.y + b.h - barH + 6;
-  const bw = UI.compact ? 120 : 150 * s;
-  const ready = { x: b.x, y: by, w: bw, h: S.bh };
-  const invite = { x: b.x + bw + 8, y: by, w: bw, h: S.bh };
-  const leave = { x: b.x + (bw + 8) * 2, y: by, w: bw, h: S.bh };
-  const tw = UI.compact ? 170 : 220 * s;
+  const bg = 8;
+  const tw = Math.min(UI.compact ? 176 : 220 * s, Math.floor(b.w * 0.36));
+  const bw = Math.min(UI.compact ? 124 : 150 * s, Math.floor((b.w - tw - bg * 3) / 2));
+  const first = { x: b.x, y: by, w: bw, h: S.bh };
+  const second = { x: b.x + bw + bg, y: by, w: bw, h: S.bh };
+  const ready = leader ? { x: -9999, y: -9999, w: 0, h: 0 } : first;
+  const invite = leader ? first : { x: -9999, y: -9999, w: 0, h: 0 };
+  const leave = second;
   const together = { x: b.x + b.w - tw, y: by, w: tw, h: S.bh };
   const create = { x: b.x + b.w / 2 - 110 * s, y: b.y + 120 * s, w: 220 * s, h: S.bh + 6 };
   const invites = { x: b.x, y: create.y + create.h + 24 * s, w: b.w, h: b.y + b.h - (create.y + create.h + 24 * s) };
@@ -676,9 +680,10 @@ function pickable(info: SocialInfo): Friend[] {
 
 function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: SocialInfo): void {
   const s = S.s;
-  const P = partyLayout(S);
   const p = info.social.party;
   const myUid = info.account?.uid ?? '';
+  const leader = p !== null && p.leader === myUid;
+  const P = partyLayout(S, leader);
   const rowH = UI.compact ? 52 : 46 * s;
   if (p === null) {
     txt(ctx, '파티', S.body.x + S.body.w / 2, S.body.y + 20 * s, 22 * s, T.goldHi, { align: 'center', bold: true, title: true, shadow: true });
@@ -700,7 +705,6 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
     });
     return;
   }
-  const leader = p.leader === myUid;
   txt(ctx, `${p.names[p.leader] ?? '?'}님의 파티 · ${p.members.length}/${PARTY_MAX}명`, S.body.x + 2, S.body.y + 4 * s, 16 * s, T.goldHi, { bold: true, title: true, shadow: true });
   if (p.invites.length > 0) txt(ctx, `초대 중 ${p.invites.length}명`, S.body.x + S.body.w, S.body.y + 8 * s, 12 * s, T.textDim, { align: 'right' });
   const onlineOf = (uid: string): boolean => {
@@ -726,16 +730,26 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
     txt(ctx, fit(ctx, `${uid === p.leader ? '♛ ' : ''}${p.names[uid] ?? '?'}`, r.w - 16, 14 * s, true), r.x + r.w / 2, y, 14 * s, uid === myUid ? T.goldHi : T.text, { align: 'center', bold: true });
     y += 22 * s;
     if (y + 14 < r.y + r.h) {
+      const isHost = uid === p.leader;
       dot(ctx, r.x + r.w / 2 - 34 * s, y + 7 * s, 3.5 * s, onlineOf(uid) ? '#6fd05a' : '#5a5246');
-      txt(ctx, ready ? '준비 완료' : '대기 중', r.x + r.w / 2 - 26 * s, y, 12 * s, ready ? T.ok : T.textDim, { bold: ready });
+      txt(ctx, isHost ? '방장' : ready ? '준비 완료' : '대기 중', r.x + r.w / 2 - 26 * s, y, 12 * s, isHost ? T.gold : ready ? T.ok : T.textDim, { bold: isHost || ready });
     }
     if (leader && uid !== myUid) button(ctx, P.kicks[i], '✕', { s, kind: 'ghost' });
   });
   const meReady = p.ready[myUid] === true;
-  button(ctx, P.ready, meReady ? '준비 취소' : '준비', { s, kind: meReady ? 'normal' : 'ok', active: meReady });
-  if (leader) button(ctx, P.invite, '친구 초대', { s, disabled: p.members.length + p.invites.length >= PARTY_MAX });
+  if (leader) {
+    button(ctx, P.invite, '친구 초대', { s, disabled: p.members.length + p.invites.length >= PARTY_MAX });
+  } else {
+    button(ctx, P.ready, meReady ? '준비 취소' : '준비', { s, kind: meReady ? 'normal' : 'ok', active: meReady });
+  }
   button(ctx, P.leave, leader ? '파티 해산' : '나가기', { s, kind: 'danger' });
-  button(ctx, P.together, '로비 홈에서 함께 입장', { s, disabled: true, title: true });
+  const readyCount = p.members.filter((u) => u !== p.leader && p.ready[u] === true).length;
+  button(
+    ctx,
+    P.together,
+    leader ? (readyCount > 0 ? `파티와 입장 (${readyCount + 1}명) ▶` : '로비 홈으로') : '로비 홈으로',
+    { s, kind: leader && readyCount > 0 ? 'primary' : 'normal', title: true },
+  );
   if (ui.invitePick) drawInvitePick(ctx, P, info, s);
 }
 
@@ -759,9 +773,10 @@ function drawInvitePick(ctx: CanvasRenderingContext2D, P: PL, info: SocialInfo, 
 
 function hitParty(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): SocialHit {
   const s = S.s;
-  const P = partyLayout(S);
   const p = info.social.party;
   const myUid = info.account?.uid ?? '';
+  const leader = p !== null && p.leader === myUid;
+  const P = partyLayout(S, leader);
   const rowH = UI.compact ? 52 : 46 * s;
   if (p === null) {
     if (inRect(P.create, x, y)) return { kind: 'createParty' };
@@ -781,12 +796,12 @@ function hitParty(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): 
     }
     return { kind: 'invitePick' };
   }
-  const leader = p.leader === myUid;
-  if (inRect(P.ready, x, y)) return { kind: 'ready' };
+  if (!leader && inRect(P.ready, x, y)) return { kind: 'ready' };
   if (leader && inRect(P.invite, x, y)) return { kind: 'invitePick' };
   if (inRect(P.leave, x, y)) return { kind: 'leave' };
+  if (inRect(P.together, x, y)) return { kind: 'partyGo' };
   if (leader) {
-    for (let i = 0; i < p.members.length; i++) if (p.members[i] !== myUid && inRect(P.kicks[i], x, y)) return { kind: 'kick', uid: p.members[i] };
+    for (let i = 0; i < p.members.length && i < P.kicks.length; i++) if (p.members[i] !== myUid && inRect(P.kicks[i], x, y)) return { kind: 'kick', uid: p.members[i] };
   }
   return null;
 }
