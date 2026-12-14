@@ -2,7 +2,7 @@
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
 // 작은 터치 화면: [창고·상자 | 가방·장비 전환] 2패널, 상세는 팝업, 더블탭으로 빠른 이동, 끌 때 미리보기를 손가락 위로 띄운다.
-import { BAG_COLS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
+import { BAG_COLS, BAG_ROWS, GOLD_POUCH_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
 import {
   accessibleContainer,
   bagCapacity,
@@ -433,9 +433,10 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       return out.slice(0, 4);
     }
     case 'bag':
+      if (item.baseId === 'goldPouch') return out;
       if (!lobby && item.baseId === 'potion') out.push({ label: '사용', cmd: { kind: 'item', item: 'potion' } });
       out.push(...equipActions(state, item));
-      if (isConsumable(item) && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
+      if (isConsumable(item) && item.baseId !== 'dungeonGold' && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
       if (pocketAllowed(item)) out.push({ label: '주머니에 넣기', cmd: { kind: 'pocket', itemId: item.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out.slice(0, 4);
@@ -553,16 +554,17 @@ export function drawShine(ctx: CanvasRenderingContext2D, r: Rect, now: number): 
 function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, selected: boolean, s: number, now: number, alpha = 1): void {
   ctx.save();
   ctx.globalAlpha = alpha;
-  const color = RARITY_COLOR[item.rarity];
+  const isGoldItem = item.baseId === 'goldPouch' || item.baseId === 'dungeonGold';
+  const color = isGoldItem ? '#f6dc96' : RARITY_COLOR[item.rarity];
   const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  g.addColorStop(0, '#2e261d');
-  g.addColorStop(1, '#17130e');
+  g.addColorStop(0, isGoldItem ? '#3b2e16' : '#2e261d');
+  g.addColorStop(1, isGoldItem ? '#1e160a' : '#17130e');
   ctx.fillStyle = g;
   roundRect(ctx, r.x, r.y, r.w, r.h, 3);
   ctx.fill();
   // 등급색 바닥 빛
   const glow = ctx.createRadialGradient(r.x + r.w / 2, r.y + r.h * 0.65, 2, r.x + r.w / 2, r.y + r.h * 0.65, Math.max(r.w, r.h) * 0.7);
-  glow.addColorStop(0, item.rarity === 'common' ? 'rgba(200,190,170,0.08)' : `${color}40`);
+  glow.addColorStop(0, isGoldItem ? 'rgba(246,220,150,0.22)' : item.rarity === 'common' ? 'rgba(200,190,170,0.08)' : `${color}40`);
   glow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(r.x, r.y, r.w, r.h);
@@ -585,7 +587,12 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
   const tileMax = Math.max(8, Math.floor(Math.min(r.h * 0.45, 16)));
   const tileSz = Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6);
   text(ctx, fit(ctx, name, Math.max(8, r.w - 4), tileSz, true, false, tileMax), r.x + r.w / 2, r.y + r.h / 2 + 1, tileSz, color, 'center', true, 'middle', tileMax);
-  if (isConsumable(item)) text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + r.h - 2, 11 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.35)));
+  if (item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') {
+    const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}/${GOLD_POUCH_MAX}` : `${stackCount(item)}G`;
+    text(ctx, gLabel, r.x + r.w - 3, r.y + r.h - 2, 9.5 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.32)));
+  } else if (isConsumable(item)) {
+    text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + r.h - 2, 11 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.35)));
+  }
   if (selected) {
     ctx.strokeStyle = T.goldHi;
     ctx.lineWidth = 2;
@@ -1047,7 +1054,7 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   const textTop = divY + 6 * s;
   const textBottom = warnY - 4 * s;
   drawLineBlock(ctx, itemLines(item), { x: r.x + 14 * s, y: textTop, w: textRight - (r.x + 14 * s), h: textBottom - textTop }, 11.5 * s, { first: T.textSub, rest: '#f0e4c8', star: T.goldHi, boldFirst: true, boldRest: true });
-  if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, warnY, 11 * s, '#ff9a8a');
+  if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, warnY, 11 * s, '#ff9a8a');
   if (ui.sel?.where === 'equip' && (ui.sel.slot === 'main' || ui.sel.slot === 'sub')) {
     text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', r.x + 14 * s, warnY, 11 * s, T.textDim);
   }

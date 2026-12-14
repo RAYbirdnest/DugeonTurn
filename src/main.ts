@@ -24,6 +24,7 @@ import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, 
 import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
 import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type FxView, type Popup } from './render/combat';
+import { drawGoblinShop, hitGoblinShop, openGoblinShop } from './render/goblinShop';
 import {
   actionsFor,
   closePopup,
@@ -67,7 +68,7 @@ import { affinityLevel, currentQuest, fetchHave, levelPerk, markRestock, MERCHAN
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnWarriorStrike } from './render/slash';
+import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnWarriorStrike, type SlashStyle } from './render/slash';
 import { classifySpellStroke, evaluateGuidedStroke, mageCircleMode, spellActionForRune, spellCircleGeom, spellRuneForAction, type Pt, type SpellRune } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
@@ -235,6 +236,10 @@ let lastRangerAimPos: { x: number; y: number } | null = null;
 let spellSelectedAction: HeroAction | null = null;
 let spellDraw: { pointerId: number; pts: Pt[] } | null = null;
 let spellFeedback: { text: string; color: string; until: number } | null = null;
+
+function slashStyleOf(classId: ClassId): SlashStyle {
+  return classId === 'ranger' ? 'ranger' : classId === 'mage' ? 'mage' : 'melee';
+}
 /** 로그인 후 닉네임 미설정 안내를 한 번만 띄우기 위한 플래그 */
 let nickPromptedUid = '';
 
@@ -1046,7 +1051,7 @@ function heroAction(index: number, fromKey = false): void {
   pending.push({ kind: 'act', action });
 }
 
-/** 전 직업 공통 전투 거리 조절 (approach: 다가가기 · retreatStep: 물러나기) */
+/** 전 직업 공통 전투 거리 조절 (approach: 다가가기 · retreatStep: 물러나기/긴급 회피) */
 function heroStepMove(action: 'approach' | 'retreatStep'): void {
   if (state.phase !== 'combat') return;
   spellSelectedAction = null;
@@ -1351,6 +1356,20 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  // 고블린 상인 창: 숫자 키(1~5)로 구매하고 Esc로 닫는다
+  if (openGoblinShop(state) !== null && !mapOpen && !invOpen) {
+    const gm = openGoblinShop(state);
+    const digit = /^Digit([1-5])$/.exec(e.code);
+    if (digit !== null && gm !== null) {
+      const off = gm.offers[Number(digit[1]) - 1];
+      if (off !== undefined) pending.push({ kind: 'goblinBuy', offerId: off.id });
+      return;
+    }
+    if (e.code === 'Escape') {
+      pending.push({ kind: 'goblinClose' });
+      return;
+    }
+  }
   // 이벤트 선택지: 숫자 키로 고르고 Esc로 지나간다
   if (openSite(state) !== null && !mapOpen && !invOpen) {
     const digit = /^Digit([1-4])$/.exec(e.code);
@@ -1367,7 +1386,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
   // 탐험 상호작용 (E/F/Space): 발밑 상자·시체·이벤트·미믹
-  if (!mapOpen && !invOpen && openSite(state) === null && (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space')) {
+  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space')) {
     if (interactTarget(state) !== null) {
       e.preventDefault();
       if (!e.repeat) pending.push({ kind: 'interact' });
@@ -2055,13 +2074,19 @@ canvas.addEventListener('pointerdown', (e) => {
       }
     }
     swipe = { id: e.pointerId, x0: x, y0: y, used: false };
-    slashStart(x, y);
+    slashStart(x, y, slashStyleOf(state.hero.classId));
     onTap();
     return;
   }
   // 탐험: 지도가 열려 있으면 터치로 닫고, 버튼이면 누른 것을 한다
   if (mapOpen) {
     mapOpen = false;
+    return;
+  }
+  if (openGoblinShop(state) !== null) {
+    const gh = hitGoblinShop(cssW, cssH, state, x, y);
+    if (gh === null || gh.kind === 'close') pending.push({ kind: 'goblinClose' });
+    else if (gh.kind === 'buy') pending.push({ kind: 'goblinBuy', offerId: gh.offerId });
     return;
   }
   if (openSite(state) !== null) {
@@ -2077,7 +2102,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   const L = exploreLayout(cssW, cssH);
-  if (openSite(state) === null && interactTarget(state) !== null && inRect(L.interact, x, y)) {
+  if (openSite(state) === null && openGoblinShop(state) === null && interactTarget(state) !== null && inRect(L.interact, x, y)) {
     pending.push({ kind: 'interact' });
     return;
   }
@@ -2395,6 +2420,15 @@ function handleEvent(ev: GameEvent): void {
       }
       break;
     }
+    case 'heroAct': {
+      if (state.phase === 'combat' && ev.text.includes('물러나기')) {
+        const isEvade = ev.fx?.kind === 'evade';
+        const col = isEvade ? '#7fe8ff' : '#ffb08a';
+        pushFeed(isEvade ? '💨' : '▼', '나', ev.text, col);
+        setBanner(ev.text, col, 1150);
+      }
+      break;
+    }
     case 'monsterHit': {
       const fx = ev.fx;
       if (fx !== undefined && fx.target === 'hero') {
@@ -2409,15 +2443,22 @@ function handleEvent(ev: GameEvent): void {
       break;
     }
     case 'checkResolved':
-      if (ev.grade !== undefined) {
+      if (ev.fx?.kind === 'evade') {
+        const name = ev.fx.label;
+        addPopup('긴급 회피!', '물러나기 성공', '#7fe8ff', 950);
+        pushFeed('💨', '적', `${name} → 긴급 회피!`, '#7fe8ff');
+        setBanner(`${name} 긴급 회피!`, '#7fe8ff', 1200);
+        haptic('ok');
+      } else if (ev.grade !== undefined) {
         const gLab = GRADE_LABEL[ev.grade].toUpperCase();
         const counter = ev.text.includes('반격');
         const dmg = ev.fx?.amount ?? 0;
         const name = ev.fx?.label ?? '적 공격';
         const col = GRADE_COLOR[ev.grade];
-        addPopup(gLab, counter ? '반격!' : '', col, 900);
-        pushFeed(counter ? '⚡' : '🛡', '적', `${name} → ${gLab}${counter ? ' · 반격!' : dmg > 0 ? ` (-${dmg})` : ' · 무효'}`, col);
-        setBanner(counter ? `${gLab}! 반격!` : `${gLab} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}`, col, 1200);
+        const counterTag = state.hero.classId === 'ranger' ? '요격 반격!' : state.hero.classId === 'mage' ? '역장 반격!' : '반격!';
+        addPopup(gLab, counter ? counterTag : '', col, 900);
+        pushFeed(counter ? '⚡' : '🛡️', '적', `${name} → ${gLab}${counter ? ` · ${counterTag}` : dmg > 0 ? ` (-${dmg})` : ' · 무효'}`, col);
+        setBanner(counter ? `${gLab}! ${counterTag}` : `${gLab} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}`, col, 1200);
         if (counter) triggerHitstop(70);
       }
       break;
@@ -2446,7 +2487,7 @@ function handleEvent(ev: GameEvent): void {
       if (state.phase === 'combat' && ev.fx?.kind === 'heal') {
         const isShield = ev.fx.magic === true;
         const col = isShield ? '#72d8ff' : '#6fe08a';
-        pushFeed(isShield ? '🛡' : '💚', '나', `${ev.fx.label} → +${ev.fx.amount}`, col);
+        pushFeed(isShield ? '🛡️' : '💚', '나', `${ev.fx.label} → +${ev.fx.amount}`, col);
         setBanner(`${ev.fx.label} +${ev.fx.amount}`, col, 1100);
       }
       break;
@@ -2511,13 +2552,18 @@ function handleEvent(ev: GameEvent): void {
     case 'dead':
       finalizeRun();
       break;
+    case 'loot':
+      if (ev.text.startsWith('고블린 상인 구매') || ev.text.startsWith('골드 주머니에')) toast(ev.text, 'gold');
+      break;
     case 'inventory':
       if (ev.text.includes('정리')) toast(ev.text, ev.text.startsWith('가방을') ? 'ok' : 'err');
       else if (ev.text.includes('나누었다')) {
         const c = accessibleContainer(state);
         if (c !== undefined) for (const it of c.items) inv.revealed.add(it.id);
         toast(ev.text, 'ok');
-      } else if (ev.text.includes('빈칸이 없다')) toast(ev.text, 'err');
+      } else if (ev.text.includes('빈칸이 없다') || ev.text.includes('금화가 부족') || ev.text.includes('가득 찼다') || ev.text.includes('버리거나')) {
+        toast(ev.text, 'err');
+      }
       break;
     case 'party':
       toast(ev.text, 'info');
@@ -2553,7 +2599,7 @@ function handleEvent(ev: GameEvent): void {
     }
     case 'site':
       // 선택지 결과 (창이 열릴 때의 설명은 창에 이미 보인다)
-      if (openSite(state) === null) toast(ev.text, 'info');
+      if (openSite(state) === null && openGoblinShop(state) === null) toast(ev.text, 'info');
       break;
     default:
       break;
@@ -2779,6 +2825,7 @@ function frame(now: number): void {
     } else {
       if (duelCtx === null && state.phase === 'explore') drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
       drawSitePrompt(ctx, cssW, cssH, state, now);
+      drawGoblinShop(ctx, cssW, cssH, state, now);
       drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
     }
   }

@@ -1,11 +1,11 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
-import { ENCOUNTER_RANGE, GAUGE_MAX, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { interactTarget } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
-import { bagCapacity, bagCount, EQUIP_SLOTS, usedCells } from '../sim/inventory';
+import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim/inventory';
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
@@ -14,6 +14,7 @@ import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKi
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
+import { openGoblinShop } from './goblinShop';
 import { openSite } from './sitePrompt';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getCastleImage, getCastleImageDim, type CastleAssetKey } from './castleImages';
@@ -411,6 +412,7 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
   }
   if (h.encounterImmune > 0) pill(`안전 ${Math.ceil((h.encounterImmune * TICK_MS) / 1000)}초`, '#8fd0ff', true, dotIcon('#8fd0ff'));
   if (state.extract !== null) pill(`탈출 ${(((extractTicks(h) - state.extract.progress) * TICK_MS) / 1000).toFixed(0)}초`, T.arcane, true, dotIcon(T.arcane));
+  if (state.rival === null) pill(`금화 ${pouchGold(state)}/${GOLD_POUCH_MAX}G`, T.goldHi, pouchGold(state) > 0, dotIcon(T.goldHi));
   if ((h.buffPower ?? 0) > 0) pill(`피해 +${h.buffPower}%`, '#ff9a5a', true, dotIcon('#ff9a5a'));
   for (const d of h.debuffs ?? []) {
     if (d.ticks <= 0) continue;
@@ -806,6 +808,30 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
   }
 
+  // 던전 내 고블린 상인
+  const gm = state.goblinMerchant ?? null;
+  if (gm !== null && state.explored[gm.y * state.width + gm.x] !== 0) {
+    const gx = gm.x * ts - camX + ts / 2;
+    const gy = gm.y * ts - camY + ts / 2;
+    const vis = isVisible(state, gm.x, gm.y);
+    ctx.save();
+    if (!vis) ctx.globalAlpha = 0.55;
+    if (!drawMonsterHeadToken(ctx, 'namedGoblin', gx, gy, ts * 0.44, '#ffd24a', 2.4)) {
+      ctx.beginPath();
+      ctx.arc(gx, gy, ts * 0.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#c8a040';
+      ctx.fill();
+      ctx.strokeStyle = '#fff2b0';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      text(ctx, '상', gx, gy - 8, 13, '#1a120a', 'center', true);
+    }
+    if (vis && Math.abs(gm.x - hero.x) + Math.abs(gm.y - hero.y) <= 4) {
+      text(ctx, '고블린 상인', gx, gy - ts * 0.96, 10.5, '#ffe9a8', 'center', true);
+    }
+    ctx.restore();
+  }
+
   // 이벤트 자리
   for (const st of state.sites) {
     if (state.explored[st.y * state.width + st.x] === 0) continue;
@@ -1086,7 +1112,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     drawHotbar(ctx, L.hotbar, state, info.realMs);
   }
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
-  const target = openSite(state) === null ? interactTarget(state) : null;
+  const target = openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
   if (target !== null) {
     const label = UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (E/F)`;
     button(ctx, L.interact, label, { kind: 'primary', size: UI.touch ? 15 : 13, title: true });
@@ -1143,7 +1169,8 @@ function endPanel(w: number, h: number, state: GameState, xp: RunXpView | null |
 /** 결과 화면: 탈출·사망 요약과 이번 판 경험치 */
 export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null): void {
   const dead = state.phase === 'dead';
-  const bag = state.bag.map((e) => e.item);
+  const farmedGold = pouchGold(state);
+  const bag = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
   const pocket = state.pocket.map((e) => e.item);
   const equipped = EQUIP_SLOTS.map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
   const P = endPanel(w, h, state, xp);
@@ -1161,9 +1188,10 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   const maxW = r.w - 24;
   txt(ctx, dead ? '사망' : '탈출 성공', w / 2, r.y + 12, 28, dead ? '#ff7a6a' : '#c4b0ff', { align: 'center', bold: true, title: true, shadow: true, maxPx: 32 });
   text(ctx, fit(ctx, state.endReason, maxW, 13, false, false, 16), w / 2, r.y + 52, 13, T.textSub, 'center', false, 16);
+  const goldNote = farmedGold > 0 ? (dead ? ` · 금화 ${farmedGold}G 소실` : ` · 획득 금화 +${farmedGold}G`) : '';
   const head = dead
-    ? `잃은 것: 착용 장비 ${equipped.length}개 + 가방 ${bag.length}개 (가치 ${valueOf(bag) + valueOf(equipped)})`
-    : `창고로: 가방 ${bag.length}개 (가치 ${valueOf(bag)}) · 착용 장비는 다음 판에도 유지`;
+    ? `잃은 것: 착용 장비 ${equipped.length}개 + 가방 ${bag.length}개 (가치 ${valueOf(bag) + valueOf(equipped)})${goldNote}`
+    : `창고로: 가방 ${bag.length}개 (가치 ${valueOf(bag)})${goldNote} · 착용 장비 유지`;
   text(ctx, fit(ctx, head, maxW, 14, true, false, 16), w / 2, r.y + 76, 14, dead ? '#ffb6a2' : '#e8dcff', 'center', true, 16);
   text(ctx, fit(ctx, `안전 주머니로 지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);
   shown.forEach((it, i) => {

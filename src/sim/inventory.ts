@@ -1,6 +1,6 @@
-// 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
+// 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
-import { BAG_COLS, BAG_DIMS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
+import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
@@ -30,15 +30,48 @@ export function emptyEquipment(): Record<EquipSlot, Item | null> {
   return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null, bag: null };
 }
 
+// ---- 골드 주머니 (인게임 파밍 전용 · 최대 500골드) -----------------------------------
+
+export function findGoldPouch(state: GameState): Item | null {
+  for (const e of state.bag) if (e.item.baseId === 'goldPouch') return e.item;
+  return null;
+}
+
+export function pouchGold(state: GameState): number {
+  return findGoldPouch(state)?.count ?? 0;
+}
+
+/** 골드 주머니에 금화를 합산한다 (최대 GOLD_POUCH_MAX). 실제 들어간 골드를 돌려준다 */
+export function addGoldToPouch(state: GameState, amount: number): number {
+  const add = Math.max(0, Math.floor(amount));
+  if (add <= 0) return 0;
+  const pouch = findGoldPouch(state);
+  if (pouch === null) return 0;
+  const cur = pouch.count ?? 0;
+  const room = Math.max(0, GOLD_POUCH_MAX - cur);
+  const moved = Math.min(room, add);
+  pouch.count = cur + moved;
+  return moved;
+}
+
+/** 골드 주머니에서 골드를 차감한다 (고블린 상인 거래용) */
+export function spendPouchGold(state: GameState, amount: number): boolean {
+  const cost = Math.max(0, Math.floor(amount));
+  const pouch = findGoldPouch(state);
+  if (pouch === null) return false;
+  const cur = pouch.count ?? 0;
+  if (cur < cost) return false;
+  pouch.count = cur - cost;
+  return true;
+}
+
 // ---- 칸 배치 (자동 회전) -------------------------------------------------------
 
-/** 칸 위에서의 실제 가로·세로 (돌려 놓았으면 바뀐다) */
 export function entryDims(e: GridEntry): [number, number] {
   const b = itemBase(e.item);
   return e.rot ? [b.h, b.w] : [b.w, b.h];
 }
 
-/** 가방 크기: 장비 가방 칸에 낀 가방의 등급으로 정해진다 (없으면 6×5) */
 export function bagDimsOf(bag: Item | null): [number, number] {
   if (bag === null) return [BAG_COLS, BAG_ROWS];
   const d = BAG_DIMS[bag.rarity];
@@ -58,7 +91,6 @@ export function gridSize(state: GameState, target: 'bag' | 'pocket'): [number, n
   return target === 'bag' ? bagDims(state) : [POCKET_COLS, POCKET_ROWS];
 }
 
-/** (x, y)에 w×h가 들어가는지. ignoreId는 옮기는 중인 자기 자신 */
 export function fitsAt(entries: readonly GridEntry[], cols: number, rows: number, x: number, y: number, w: number, h: number, ignoreId = -1): boolean {
   if (x < 0 || y < 0 || x + w > cols || y + h > rows) return false;
   for (const e of entries) {
@@ -69,12 +101,6 @@ export function fitsAt(entries: readonly GridEntry[], cols: number, rows: number
   return true;
 }
 
-/** 놓으려는 자리에 맞춰 자동 회전: 원하는 방향부터 맞춰 보고, 안 되면 돌려서 맞춰 본다 */
-/**
- * 끌어서 놓을 자리 찾기 (손가락이 있는 칸 fx,fy와 잡은 칸 gx,gy 기준).
- * 1) 지금 방향 그대로 → 2) 돌려서(잡은 칸도 같이 돌림) → 3) 둘 다 격자 안으로 밀어 넣어서 → 4) 바로 옆 칸까지.
- * 화면 미리보기와 sim이 같은 결과를 쓰도록 결과(x, y, rot)를 명령에 그대로 담는다.
- */
 export function autoPlace(
   entries: readonly GridEntry[],
   cols: number,
@@ -92,7 +118,6 @@ export function autoPlace(
   const cands = orient.map((rot) => {
     const w = rot ? b.h : b.w;
     const h = rot ? b.w : b.h;
-    // 다른 방향으로 돌리면 잡은 칸도 같이 돌아간다
     const sameDir = rot === preferRot;
     const ox = Math.min(w - 1, Math.max(0, sameDir ? gx : gy));
     const oy = Math.min(h - 1, Math.max(0, sameDir ? gy : gx));
@@ -122,7 +147,6 @@ export function autoPlace(
   return null;
 }
 
-/** 빈자리를 왼쪽 위부터 찾는다. 그대로 안 들어가면 돌려서 찾는다 */
 export function findFreeSpot(entries: readonly GridEntry[], cols: number, rows: number, item: Item): { x: number; y: number; rot: boolean } | null {
   const b = itemBase(item);
   const options = b.w === b.h ? [false] : [false, true];
@@ -149,10 +173,16 @@ export function placeInBag(state: GameState, item: Item): boolean {
 }
 
 /**
- * 가방에 넣는다. 소모품은 먼저 가방 안의 같은 소모품에 합치고, 남은 것만 빈칸에 놓는다.
- * all: 전부 들어감 (다 합쳐졌으면 item은 0개) · some: 일부만 합쳐짐 (item에 남은 개수) · none: 못 넣음
+ * 가방에 넣는다. 던전 금화는 골드 주머니에 자동 합산되고, 소모품은 같은 소모품에 먼저 합친다.
  */
 export function addToBag(state: GameState, item: Item): 'all' | 'some' | 'none' {
+  if (item.baseId === 'dungeonGold') {
+    const cur = stackCount(item);
+    const added = addGoldToPouch(state, cur);
+    item.count = cur - added;
+    if (stackCount(item) <= 0) return 'all';
+    return added > 0 ? 'some' : 'none';
+  }
   let merged = 0;
   if (isConsumable(item)) {
     for (const e of state.bag) if (stackCount(item) > 0) merged += moveStack(item, e.item);
@@ -162,7 +192,6 @@ export function addToBag(state: GameState, item: Item): 'all' | 'some' | 'none' 
   return merged > 0 ? 'some' : 'none';
 }
 
-/** 칸 없는 목록(창고·바닥)에 넣는다. 소모품은 같은 것에 먼저 합친다 */
 export function pushStacked(list: Item[], item: Item): void {
   if (isConsumable(item)) {
     for (const it of list) if (stackCount(item) > 0) moveStack(item, it);
@@ -171,14 +200,12 @@ export function pushStacked(list: Item[], item: Item): void {
   list.push(item);
 }
 
-/** 가방 안 소모품 개수 */
 export function bagCount(state: GameState, id: ItemId): number {
   let n = 0;
   for (const e of state.bag) if (e.item.baseId === id) n += stackCount(e.item);
   return n;
 }
 
-/** 가방에서 소모품 1개를 쓴다 (가장 적게 남은 칸부터). 0개가 된 칸은 치운다 */
 export function consumeFromBag(state: GameState, id: ItemId): boolean {
   let pick: GridEntry | null = null;
   for (const e of state.bag) {
@@ -212,7 +239,7 @@ export function categoryOf(it: Item): Exclude<ItemCategory, 'all'> {
   if (slot === 'weapon') return 'weapon';
   if (slot === 'ring' || slot === 'neck') return 'jewel';
   if (slot === 'valuable') return 'valuable';
-  if (slot === 'consumable') return 'consumable';
+  if (slot === 'consumable' || slot === 'pouch' || slot === 'gold') return 'consumable';
   if (slot === 'material') return 'material';
   return 'armor';
 }
@@ -223,10 +250,6 @@ export function inCategory(it: Item, cat: ItemCategory): boolean {
 
 // ---- 가방 정리 ---------------------------------------------------------------
 
-/**
- * 가방을 빈틈없이 다시 놓는다: 큰 것 → 긴 것 → 종류 순으로 왼쪽 위부터 채운다.
- * 이 순서로 다 안 들어가면(드문 모양) 아무것도 바꾸지 않는다.
- */
 export function tidyBag(state: GameState): boolean {
   const [c, r] = bagDims(state);
   const out = packItems(state.bag.map((e) => e.item), c, r);
@@ -235,7 +258,6 @@ export function tidyBag(state: GameState): boolean {
   return true;
 }
 
-/** 큰 것 → 긴 것 → 종류 순으로 왼쪽 위부터 채운다. 못 넣은 것은 overflow로 */
 export function packItems(items: readonly Item[], cols: number, rows: number): { placed: GridEntry[]; overflow: Item[] } {
   const order = [...items].sort((a, b) => {
     const ba = itemBase(a);
@@ -251,7 +273,6 @@ export function packItems(items: readonly Item[], cols: number, rows: number): {
   const placed: GridEntry[] = [];
   const overflow: Item[] = [];
   for (const it of order) {
-    // 세로로 긴 칸을 기본으로 (가방은 가로가 넓어서 세운 것부터 채우면 틈이 적다)
     const b = itemBase(it);
     const prefer = b.w > b.h;
     let done = false;
@@ -273,11 +294,6 @@ export function packItems(items: readonly Item[], cols: number, rows: number): {
   return { placed, overflow };
 }
 
-/**
- * 가방을 바꾼다 (끼우기·벗기기·바꿔 끼우기). keep: 새 가방에 담아야 할 것, extra: 더 넣을 것(벗은 가방 등).
- * 커지기만 하면 자리를 그대로 두고, 작아지면 다시 채운다. 다 안 들어가면 던전에서는 거절하고,
- * 로비에서는 넘치는 것을 창고로 보낸다. 성공하면 새 가방 칸 목록, 실패하면 null
- */
 function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntry[], extra: readonly Item[]): { entries: GridEntry[]; overflow: Item[] } | null {
   const [oc, or] = bagDims(state);
   const [nc, nr] = bagDimsOf(newBag);
@@ -301,16 +317,13 @@ function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntr
 
 // ---- 정렬 (창고) -------------------------------------------------------------
 
-/** 창고 정렬 기준. 여러 개를 켤 수 있고 켠 순서대로 먼저 적용한다. stat은 고른 추가 스탯이 높은 순 */
 export type SortKey = 'rarity' | 'kind' | 'value' | 'stat';
 export interface SortSpec {
   keys: SortKey[];
-  /** 추가 스탯 정렬에 쓸 옵션 (keys에 'stat'이 있을 때) */
   stat: OptionKey | null;
 }
 export const SORT_KEYS: readonly Exclude<SortKey, 'stat'>[] = ['rarity', 'kind', 'value'];
 export const SORT_LABEL: Record<SortKey, string> = { rarity: '등급별', kind: '무기별', value: '가치순', stat: '추가 스탯' };
-/** 정렬 창에 보이는 추가 스탯 */
 export const SORT_STATS: readonly OptionKey[] = ['str', 'agi', 'dex', 'vit', 'wil', 'int', 'det', 'all', 'power', 'hp', 'reduce', 'atkSpd', 'crit', 'evade'];
 export function sortStatLabel(k: OptionKey): string {
   return OPTION_NAME[k] ?? k;
@@ -321,11 +334,9 @@ export function emptySort(): SortSpec {
 export function sortActive(spec: SortSpec): boolean {
   return spec.keys.length > 0;
 }
-/** 정렬 기준 한 줄: 등급 → 힘 */
 export function sortSummary(spec: SortSpec): string {
   return spec.keys.map((k) => (k === 'stat' && spec.stat !== null ? sortStatLabel(spec.stat) : SORT_LABEL[k])).join(' → ');
 }
-/** 저장용 글자 ↔ 정렬 기준 (예전 저장본의 'kind'·'rarity'·'value'도 읽는다) */
 export function sortToString(spec: SortSpec): string {
   return `${spec.keys.join(',')}|${spec.stat ?? ''}`;
 }
@@ -337,10 +348,8 @@ export function sortFromString(v: unknown): SortSpec {
   return { keys: [...new Set(keys)].filter((k) => k !== 'stat' || stat !== null), stat };
 }
 
-/** 창고에 둘 수 있는 물건 수 (겹친 더미는 1개). 탈출 전리품은 넘쳐도 들어오고, 넘친 동안은 다른 방법으로 넣을 수 없다 */
 export const STASH_MAX = 100;
 
-/** 창고가 이 물건을 더 받을 수 있는지 (이미 있는 더미에 모두 겹치면 자리를 쓰지 않는다) */
 export function stashHasRoom(c: Container, item: Item): boolean {
   if (c.items.length < STASH_MAX) return true;
   if (!isConsumable(item)) return false;
@@ -349,7 +358,6 @@ export function stashHasRoom(c: Container, item: Item): boolean {
   return free >= stackCount(item);
 }
 
-/** 이 물건이 가진 추가 스탯 값 (기본 스탯은 '모든 스탯' 옵션도 더한다) */
 function statValue(it: Item, k: OptionKey): number {
   const base = k === 'str' || k === 'agi' || k === 'dex' || k === 'vit' || k === 'wil' || k === 'int' || k === 'det';
   let v = 0;
@@ -359,10 +367,8 @@ function statValue(it: Item, k: OptionKey): number {
   return v;
 }
 
-/** 종류 순서: 무기 → 방어구(머리~망토) → 장신구 → 소모품 → 보물 */
-const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'material', 'valuable'];
+const KIND_ORDER = ['pouch', 'weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'material', 'gold', 'valuable'];
 
-/** 창고 목록을 정렬한 새 배열. 켠 기준 순서대로, 같으면 이름(같은 무기끼리 모임) · 등급 · 가치 순 */
 export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
   if (!sortActive(spec)) return [...items];
   const kind = (it: Item): number => KIND_ORDER.indexOf(itemBase(it).slot);
@@ -383,7 +389,6 @@ export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
 
 // ---- 규칙 ------------------------------------------------------------------
 
-/** 이 직업이 이 아이템을 끼울 수 있는 칸. 방패는 보조무기만 */
 export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
   const b = itemBase(item);
   if (b.classes !== null && !b.classes.includes(state.hero.classId)) return [];
@@ -395,19 +400,19 @@ export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
     case 'valuable':
     case 'consumable':
     case 'material':
+    case 'pouch':
+    case 'gold':
       return [];
     default:
       return [b.slot];
   }
 }
 
-/** 안전 주머니: 비싼 잡템(보물)·반지·목걸이만. 무기·방어구·소모품은 안 된다 */
 export function pocketAllowed(item: Item): boolean {
   const s = itemBase(item).slot;
   return s === 'valuable' || s === 'ring' || s === 'neck';
 }
 
-/** 지금 손댈 수 있는 컨테이너: 로비에서는 창고, 던전에서는 발밑 */
 export function accessibleContainer(state: GameState): Container | undefined {
   if (state.phase === 'lobby') return state.containers.find((c) => c.kind === 'stash');
   const h = state.hero;
@@ -439,7 +444,6 @@ export function emptyGear(): GearBonus {
   };
 }
 
-/** 장착한 장비와 퍽을 스탯에 반영한다: 랜덤 옵션 · 방어도 · 장비 코스트 · 유니크 옵션 · 무기 · 퍽 */
 export function recomputeHero(state: GameState): void {
   const h = state.hero;
   const mods = perkMods(h.classId, h.perks ?? []);
@@ -522,9 +526,9 @@ export function recomputeHero(state: GameState): void {
         g.killHealPct += o.value;
         return;
       case 'atk':
-        return; // 무기마다 따로 센다 (아래)
+        return;
       default:
-        return; // 모르는 옵션(옛 저장본 등)은 무시
+        return;
     }
   };
   for (const slot of EQUIP_SLOTS) {
@@ -541,22 +545,17 @@ export function recomputeHero(state: GameState): void {
     if (slot === 'sub') g.atkSub = atk;
   }
   if (state.equipment.sub === null) g.atkSub = g.atkMain;
-  // 판금 패널티: 부위마다 민첩 고정 감소 (최저 1)
   stats.agi = Math.max(1, stats.agi - g.platePieces * PLATE_AGI_PENALTY);
   const d = deriveStats(stats, g.equipCost);
   d.maxHp += hp;
-  // 퍽 + 은신처(침상)·훈련 스킬(활력 단련·지구력)
   const camp = h.camp;
   const hpPct = mods.hpPct + (camp?.hpPct ?? 0);
   if (hpPct > 0) d.maxHp += Math.floor((d.maxHp * hpPct) / 100);
   const regenPct = mods.staminaRegenPct + (camp?.staminaRegenPct ?? 0);
   if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
   if ((camp?.staminaMaxPct ?? 0) > 0) d.staminaMax += Math.floor((d.staminaMax * (camp?.staminaMaxPct ?? 0)) / 100);
-  // 행동 속도 옵션
-  // 행동 속도 옵션 - 판금 패널티 (부위마다 고정 -%)
   g.atkSpdPct = Math.max(-50, Math.min(40, g.atkSpdPct - g.platePieces * PLATE_SPEED_PENALTY_PCT));
   if (g.atkSpdPct !== 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + g.atkSpdPct)) / 100));
-  // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
   d.powerPct += power + mods.powerPct;
   d.magicPowerPct += power + mods.powerPct;
@@ -566,7 +565,6 @@ export function recomputeHero(state: GameState): void {
   h.derived = d;
   h.maxHp = d.maxHp;
   h.hp = oldMax > 0 ? clamp(h.hp + (h.maxHp - oldMax), 1, h.maxHp) : h.maxHp;
-  // 의지: 내가 거는 디버프는 길게, 받는 디버프는 짧게
   const wil = curve(CURVES.debuffWil, stats.wil);
   g.armorPct = Math.min(75, curve(CURVES.armor, g.armor) + reduce + mods.armorPct);
   g.evadePct = Math.min(30, g.evadePct);
@@ -606,7 +604,6 @@ export function addChest(state: GameState, x: number, y: number, opts: { mimic?:
   return c;
 }
 
-/** 보상 더미를 발밑에 만든다 (이벤트 보상). 이미 무언가 있으면 거기에 더한다 */
 export function giveHere(state: GameState, label: string, items: Item[]): void {
   if (items.length === 0) return;
   const here = accessibleContainer(state);
@@ -623,14 +620,12 @@ export function addStash(state: GameState, items: Item[]): void {
   newContainer(state, 'stash', h.x, h.y, '창고', items, true);
 }
 
-/** 몬스터가 쓰러진 자리에 시체가 남는다 (가져갈 것이 있을 때만) */
 export function createCorpse(state: GameState, m: Monster, items: Item[]): void {
   if (items.length === 0) return;
   newContainer(state, 'corpse', m.x, m.y, `${defOf(state, m).name}의 시체`, items, true);
   log(state, 'loot', `${defOf(state, m).name}의 시체에 무언가 남아 있다`);
 }
 
-/** 발밑 컨테이너를 연다. 보물상자는 이때 내용물이 정해진다 */
 export function openContainerHere(state: GameState): void {
   const c = accessibleContainer(state);
   if (c === undefined) return;
@@ -642,18 +637,16 @@ export function openContainerHere(state: GameState): void {
   if (c.items.length > 0 || c.kind === 'chest') log(state, 'container', `${c.label}${c.items.length === 0 ? ' (비어 있다)' : ''}`);
 }
 
-/** 파티원이 끝내 쓰러진 자리: 가방과 착용 장비가 유해로 남아 다른 파티원이 챙길 수 있다 */
 export function createRemains(state: GameState, x: number, y: number, label: string, items: Item[]): void {
-  if (items.length === 0) return;
-  newContainer(state, 'corpse', x, y, label, items, true);
+  const filtered = items.filter((it) => it.baseId !== 'goldPouch');
+  if (filtered.length === 0) return;
+  newContainer(state, 'corpse', x, y, label, filtered, true);
 }
 
-/** 발밑(로비는 창고)에 놓는다 */
 export function dropItemHere(state: GameState, item: Item): void {
   dropToGround(state, item);
 }
 
-/** 버린 물건은 발밑 컨테이너에 쌓인다. 로비에서는 창고로 */
 function dropToGround(state: GameState, item: Item): void {
   const here = accessibleContainer(state);
   if (here !== undefined) {
@@ -717,6 +710,22 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'take': {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'container' || src.container.id !== cmd.containerId) return true;
+      if (src.item.baseId === 'goldPouch') return true;
+      if (src.item.baseId === 'dungeonGold') {
+        const before = stackCount(src.item);
+        const res = addToBag(state, src.item);
+        if (res === 'none') {
+          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          return true;
+        }
+        if (res === 'some') {
+          log(state, 'loot', `골드 주머니에 ${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G · 주머니 가득 참)`);
+          return true;
+        }
+        removeFromSource(state, src);
+        log(state, 'loot', `골드 주머니에 +${before}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G)`);
+        return true;
+      }
       const before = stackCount(src.item);
       const res = addToBag(state, src.item);
       if (res === 'none') {
@@ -739,7 +748,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     }
     case 'split': {
       const src = findSource(state, cmd.itemId);
-      if (src === null || !isConsumable(src.item)) return true;
+      if (src === null || !isConsumable(src.item) || src.item.baseId === 'dungeonGold' || src.item.baseId === 'goldPouch') return true;
       const total = stackCount(src.item);
       const take = Math.floor(cmd.count);
       if (take < 1 || take >= total) return true;
@@ -782,9 +791,20 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'place': {
       const src = findSource(state, cmd.itemId);
       if (src === null) return true;
-      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true; // 무기는 다른 무기로 바꿔서만 교체
+      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
+      if (src.item.baseId === 'dungeonGold' && cmd.target === 'bag' && src.from === 'container') {
+        const before = stackCount(src.item);
+        const res = addToBag(state, src.item);
+        if (res === 'none') {
+          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          return true;
+        }
+        if (res === 'all') removeFromSource(state, src);
+        log(state, 'loot', `골드 주머니에 +${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G)`);
+        return true;
+      }
       if (cmd.target === 'pocket' && !pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다 (소모품 불가)');
+        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
         return true;
       }
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, false);
@@ -841,6 +861,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'drop': {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from === 'container') return true;
+      if (src.item.baseId === 'goldPouch') {
+        log(state, 'inventory', '골드 주머니는 버리거나 창고에 넣을 수 없다');
+        return true;
+      }
       if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, true);
       const here = accessibleContainer(state);
@@ -857,7 +881,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'bag') return true;
       if (!pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다 (소모품 불가)');
+        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
         return true;
       }
       if (findFreeSpot(state.pocket, POCKET_COLS, POCKET_ROWS, src.item) === null) {
@@ -886,21 +910,15 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
   }
 }
 
-/**
- * 가방 바꾸기. newBag: 새로 끼울 가방(null이면 벗기) · src: 그 가방이 있던 곳(벗을 때는 장비 칸) ·
- * dropOld: 벗은 가방을 가방에 넣지 않고 발밑(로비는 창고)에 내려놓는다
- */
 function changeBag(state: GameState, newBag: Item | null, src: Source, dropOld: boolean): boolean {
   const old = state.equipment.bag;
   const keep = state.bag.filter((e) => !(src.from === 'bag' && e.item.id === src.item.id));
-  // 끼울 때는 지금 가방이 가방 안으로 들어가고, 벗을 때는(내려놓기가 아니면) 벗은 가방이 들어간다
   const extra: Item[] = [];
   if (newBag !== null && old !== null) extra.push(old);
   if (newBag === null && !dropOld && old !== null) extra.push(old);
   let fit = refitBag(state, newBag, keep, extra);
   let oldToGround = false;
   if (fit === null && newBag !== null && old !== null) {
-    // 지금 가방까지는 안 들어가면 지금 가방만 내려놓는다
     fit = refitBag(state, newBag, keep, []);
     oldToGround = fit !== null;
   }

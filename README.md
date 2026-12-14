@@ -189,6 +189,11 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.36단계 (v0.36 · Gemini NEON 015)**
+
+- 원거리 직업 방어 개성화 및 긴급 물러나기 회피(`src/sim/constants.ts`·`src/sim/types.ts`·`src/sim/combat.ts`·`src/render/combat.ts`·`src/render/slash.ts`·`src/main.ts`): 레인저 「약점 요격 사격」(에메랄드 조준 과녁·요격 반격) 및 마법사 「비전 역장 & 대항 룬」(육각 청옥 방벽·역장 반격) 연출 적용, 적 패턴 진행 중/직전 게이지 무관 긴급 물러나기 회피(일반 100%·보스 50%, 다음 쿨타임 근접 1.5배·원거리 1.2배) 추가
+- 인게임 골드 주머니 및 던전 고블린 상인(`src/sim/items.ts`·`src/sim/inventory.ts`·`src/sim/populate.ts`·`src/sim/sim.ts`·`src/sim/party.ts`·`src/profile.ts`·`src/merchants.ts`·`src/render/goblinShop.ts`·`src/render/inventory.ts`·`src/render/overlays.ts`·`src/render/portrait.ts`·`src/render/render.ts`): 던전 입장 시 빈 골드 주머니(최대 500G) 지급·몬스터/상자 금화 파밍·탈출 시 보유 골드 합산, 던전 방 1곳에 암시장 고블린 상인 「그릭」 배치(소모품 + 레어 이상 장비·10% 유니크 즉시 거래)
+
 **4.35단계 (v0.35 · Gemini NEON 014)**
 
 - 다섯 번째 직업 「마법사」 및 주문력 시스템(`src/sim/stats.ts`·`src/sim/data.ts`·`src/sim/items.ts`·`src/sim/perks.ts`·`src/sim/inventory.ts`·`src/sim/combat.ts`·`src/duel.ts`·`src/profile.ts`): 지능(주 주문력)·의지(보조 주문력) 커브 연동, 천 방어구 전용 규칙, 마법 무기 5종(참나무 지팡이·비전 마도서·수정 지팡이·비전 마법봉·고대 마도서), 무기 스킬 3종(비전 폭발·마력 파동·연쇄 번개), 직업 스킬 5종(화염구·서리 고리·마력 보호막·낙뢰·운석 낙하), 특수 퍽 10종, 신규 지속 피해 `화상` 및 `마력 보호막` 흡수 구현

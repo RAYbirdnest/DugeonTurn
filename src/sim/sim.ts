@@ -1,4 +1,4 @@
-import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
@@ -16,11 +16,13 @@ import {
   openContainerHere,
   placeInBag,
   placeInPocket,
+  pouchGold,
   pushStacked,
   recomputeHero,
   slotsForItem,
+  spendPouchGold,
 } from './inventory';
-import { cloneItem, CONSUMABLE_STACK, makeItem, stackCount } from './items';
+import { cloneItem, CONSUMABLE_STACK, itemTitle, makeItem, stackCount } from './items';
 import { emptyFog, firstExitTick, initPhases, isInFog, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
@@ -37,31 +39,19 @@ import { defOf } from './monsters';
 export interface GameOptions {
   seed: number;
   classId: ClassId;
-  /** 페이즈 길이 배율 % (테스트용으로 줄일 때 25 등). 기본 100 */
   timeScalePct?: number;
-  /** 입장 전 로비에서 시작 (창고·장비 정리) */
   lobby?: boolean;
-  /** 저장된 장비. 없거나 무기가 빠지면 기본 장비로 채운다 */
   loadout?: Partial<Record<EquipSlot, Item>> | null;
-  /** 안전 주머니에 들어 있던 아이템 */
   pocket?: readonly Item[];
-  /** 창고 아이템 (로비에서만 꺼낼 수 있다) */
   stash?: readonly Item[];
-  /** 던전 난이도 (로비에서 시작하면 입장할 때 정한다) */
   difficulty?: Difficulty;
-  /** 던전 테마 (지하미궁 · 저주받은 성) */
   dungeonTheme?: DungeonTheme;
-  /** 낀 퍽 (레벨·칸 수는 부르는 쪽에서 맞춰서 넘긴다) */
   perks?: readonly string[];
-  /** 들고 가는 직업 스킬 (최대 2개) */
   classSkills?: readonly SkillId[];
-  /** 은신처·훈련 스킬 보너스 */
   camp?: CampBonus;
-  /** 은신처 지도 탁자 레벨 (탈출구 힌트·입장 시 지도) */
   mapTable?: number;
 }
 
-/** 이 직업이 들고 갈 수 있는 스킬만, 최대 2개 (없으면 첫 직업 스킬) */
 export function cleanClassSkills(classId: ClassId, ids: readonly unknown[] | undefined): SkillId[] {
   const pool = CLASS_SKILLS[classId];
   const out: SkillId[] = [];
@@ -77,7 +67,6 @@ const DIRS: Record<Dir, readonly [number, number]> = {
   right: [1, 0],
 };
 
-/** 직업 기본 스탯의 새 영웅 (장비·체력은 equipLoadout + recomputeHero에서) */
 export function newHero(classId: ClassId, x: number, y: number): Hero {
   const cls = CLASSES[classId];
   const skillCds = {} as Record<SkillId, number>;
@@ -100,6 +89,8 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     itemCd: 0,
     retreatCd: 0,
     backstepCd: 0,
+    backstepCdMax: 40,
+    backstepEvadeTicks: 0,
     encounterImmune: 0,
     stamina: 0,
     sprint: false,
@@ -120,6 +111,17 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     camp: emptyCamp(),
     trainXp: {},
   };
+}
+
+/** 던전 입장 시 가방에 빈 골드 주머니(0/500G) 1개를 자동 지급한다 (입장 전 충전 불가) */
+export function ensureGoldPouch(state: GameState): void {
+  state.bag = state.bag.filter((e) => e.item.baseId !== 'goldPouch' && e.item.baseId !== 'dungeonGold');
+  const pouch = makeItem(state, 'goldPouch', 'common', 0);
+  if (!placeInBag(state, pouch) && state.bag.length > 0) {
+    const last = state.bag.pop();
+    if (last !== undefined) state.stashLeft.push(last.item);
+    placeInBag(state, pouch);
+  }
 }
 
 export function createGame(opts: GameOptions): GameState {
@@ -165,11 +167,12 @@ export function createGame(opts: GameOptions): GameState {
     nextItemId: 1,
     extract: null,
     stalkerSpawned: false,
+    endReason: '',
     kills: {},
     sites: [],
+    goblinMerchant: null,
     hiddenSpawned: false,
     doorMsgTick: -999,
-    endReason: '',
     party: null,
     me: 0,
     collapsedAll: false,
@@ -181,7 +184,6 @@ export function createGame(opts: GameOptions): GameState {
   equipLoadout(state, opts.loadout ?? null);
   const stashItems = [...state.stashLeft, ...(opts.stash ?? []).map((it) => cloneItem(state, it))];
   state.stashLeft = [];
-  // 안전 주머니에 안 들어가는 것(규칙이 바뀐 경우 등)은 창고로 돌린다
   for (const it of opts.pocket ?? []) {
     const copy = cloneItem(state, it);
     if (!placeInPocket(state, copy)) stashItems.push(copy);
@@ -191,8 +193,8 @@ export function createGame(opts: GameOptions): GameState {
   recomputeHero(state);
   state.hero.stamina = state.hero.derived.staminaMax;
   if (startRoom >= 0) state.rooms[startRoom].entered = true;
-  // 몬스터·상자·이벤트·잠긴 방과 페이즈는 던전에 들어설 때 정한다 (로비에서 시작하면 enterDungeon에서)
   if (opts.lobby !== true) {
+    ensureGoldPouch(state);
     populateDungeon(state);
     initPhases(state);
     revealByMapTable(state);
@@ -202,10 +204,8 @@ export function createGame(opts: GameOptions): GameState {
   return state;
 }
 
-/** 저장된 장비만 그대로 끼운다 (QA 7차: 기본 장비·소모품 자동 지급 제거 — 사망 시 알몸, 보급품은 로비에서 수동 수령) */
 export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>> | null): void {
   if (loadout === null) return;
-  // 가방을 먼저 끼워야 가방 크기가 정해진다 (뒤에서 가방에 넣는 것들이 들어갈 자리)
   for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag')]) {
     const saved = loadout[slot];
     if (saved === undefined) continue;
@@ -218,7 +218,6 @@ export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot
   }
 }
 
-/** 로비 보급품 수동 수령: 현재 직업의 기본 장비(빈 칸 우선 장착, 남은 것은 가방·창고)와 기본 소모품을 지급한다 */
 export function grantStarterSupplies(state: GameState): { equipped: number; toBag: number; toStash: number } {
   const cls = CLASSES[state.hero.classId];
   const stash = state.containers.find((c) => c.kind === 'stash');
@@ -259,14 +258,17 @@ export function grantStarterSupplies(state: GameState): { equipped: number; toBa
 }
 
 export interface InteractTarget {
-  kind: 'site' | 'container';
+  kind: 'site' | 'container' | 'goblin';
   label: string;
 }
 
-/** 탐험 중 지금 발밑에서 상호작용할 수 있는 대상 (이벤트 우선, 다음 상자·시체·더미). 버튼 표시와 실행이 같은 규칙을 쓴다 */
 export function interactTarget(state: GameState): InteractTarget | null {
   if (phaseOf(state) !== 'explore') return null;
   const h = state.hero;
+  const gm = state.goblinMerchant;
+  if (gm !== null && gm !== undefined && gm.x === h.x && gm.y === h.y) {
+    return { kind: 'goblin', label: '고블린 상인 그릭' };
+  }
   const s = siteAt(state, h.x, h.y);
   if (s !== undefined) return { kind: 'site', label: SITE_INFO[s.kind].name };
   const c = accessibleContainer(state);
@@ -274,9 +276,14 @@ export function interactTarget(state: GameState): InteractTarget | null {
   return null;
 }
 
-/** 발밑 상자·시체·이벤트·미믹과 상호작용한다 (QA 7차: 밟을 때 자동 열림/기습을 없애고 직접 상호작용으로 통일) */
 function interactHere(state: GameState): void {
   const h = state.hero;
+  const gm = state.goblinMerchant;
+  if (gm !== null && gm !== undefined && gm.x === h.x && gm.y === h.y) {
+    gm.open = true;
+    state.events.push({ type: 'site', text: '고블린 상인 그릭: "크크, 반짝이는 금화만 있다면 귀한 물건을 내주지!"' });
+    return;
+  }
   if (siteAt(state, h.x, h.y) !== undefined) {
     openSiteHere(state);
     return;
@@ -290,10 +297,6 @@ function interactHere(state: GameState): void {
   if (c.kind === 'chest' || c.items.length > 0) openContainerHere(state);
 }
 
-/**
- * 결투장: 상대 장비로 만든 고스트와 바로 붙는다 (거리 1, 대치).
- * 내 장비로 싸우고 소모품은 없다. 페이즈·안개·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
- */
 export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus }): GameState {
   const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp });
   state.phase = 'explore';
@@ -350,16 +353,12 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
   return state;
 }
 
-/** 로비: 인벤토리 정리 명령 (시간이 흐르지 않고 입력 로그에도 들어가지 않는다) */
 export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) !== 'lobby') return;
   state.events.length = 0;
   handleInventoryCmd(state, cmd);
 }
 
-/**
- * 은신처 지도 탁자: Lv2부터 시작 방 가까운 방 3개, Lv3이면 보스방·잠긴 방도 입장할 때 지도에 보인다
- */
 function revealByMapTable(state: GameState): void {
   const lv = state.mapTable ?? 0;
   if (lv < 2) return;
@@ -381,26 +380,22 @@ function revealByMapTable(state: GameState): void {
   }
 }
 
-/** 로비: 직업 스킬 2개를 바꾼다 */
 export function setClassSkills(state: GameState, ids: readonly SkillId[]): void {
   state.hero.classSkills = cleanClassSkills(state.hero.classId, ids);
 }
 
-/** 로비: 은신처·훈련 보너스를 바꾼다 (체력은 가득 찬 채로) */
 export function setCamp(state: GameState, camp: CampBonus): void {
   state.hero.camp = { ...camp };
   recomputeHero(state);
   if (phaseOf(state) === 'lobby') state.hero.hp = state.hero.maxHp;
 }
 
-/** 로비: 퍽을 바꾼다 (체력은 가득 찬 채로) */
 export function setPerks(state: GameState, perks: readonly string[]): void {
   state.hero.perks = [...perks];
   recomputeHero(state);
   if (phaseOf(state) === 'lobby') state.hero.hp = state.hero.maxHp;
 }
 
-/** 던전 입장: 창고에 남긴 것은 따로 보관하고, 난이도에 맞게 던전을 채운 뒤 시간이 흐르기 시작한다 */
 export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = state.dungeonTheme ?? 'dungeon'): void {
   if (phaseOf(state) !== 'lobby') return;
   const stash = state.containers.find((c) => c.kind === 'stash');
@@ -408,6 +403,8 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.containers = state.containers.filter((c) => c.kind !== 'stash');
   state.difficulty = difficulty;
   state.dungeonTheme = dungeonTheme;
+  state.goblinMerchant = null;
+  ensureGoldPouch(state);
   populateDungeon(state);
   initPhases(state);
   revealByMapTable(state);
@@ -415,20 +412,17 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
-  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at}` });
+  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
 }
 
-/** 1틱 진행. 같은 시드와 같은 입력 열이면 항상 같은 결과가 나온다. */
 export function step(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) === 'lobby') return;
   state.events.length = 0;
   state.tick++;
   if (isOver(state)) return;
   tickHeroCooldowns(state.hero);
-  // 출혈·독은 전투가 끝나도 흐른다
   tickHeroDebuffs(state);
   if (isOver(state)) return;
-  // 저주의 안개 시간은 탐험 중이든 전투 중이든 흐른다
   stepPhases(state);
   if (isOver(state)) return;
   if (phaseOf(state) === 'combat') stepCombat(state, cmd);
@@ -436,10 +430,6 @@ export function step(state: GameState, cmd: Cmd): void {
   checkCleared(state);
 }
 
-/**
- * 처음부터 방에 있던 몬스터가 모두 쓰러지면 숨겨진 보물상자가 나타난다.
- * 가급적 저주의 안개 안쪽이면서 지금 서 있는 방이 아닌 곳에 생기고 지도에 정확히 보인다
- */
 export function checkCleared(state: GameState): void {
   if (state.hiddenSpawned || state.rival !== null || state.phase === 'lobby') return;
   if (state.monsters.length === 0 || state.monsters.some((m) => m.roomSpawn && m.alive)) return;
@@ -451,7 +441,6 @@ export function checkCleared(state: GameState): void {
   const standing = safe.length > 0 ? safe : openRooms;
   const pool = standing.filter((r) => r.id !== here);
   const list = pool.length > 0 ? pool : standing;
-  // 결정적으로 고른다 (시드·틱 기반)
   for (let k = 0; k < list.length; k++) {
     const room = list[(state.seed + state.tick + k) % list.length];
     const spot = emptyTile(state, room);
@@ -471,6 +460,7 @@ function emptyTile(state: GameState, r: Room): { x: number; y: number } | null {
       if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
       if (state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y)) continue;
       if (state.exits.some((e) => e.x === x && e.y === y) || monsterAt(state, x, y) !== undefined) continue;
+      if (state.goblinMerchant?.x === x && state.goblinMerchant?.y === y) continue;
       if (x === state.hero.x && y === state.hero.y) continue;
       return { x, y };
     }
@@ -478,7 +468,6 @@ function emptyTile(state: GameState, r: Room): { x: number; y: number } | null {
   return null;
 }
 
-/** 입력 로그를 처음부터 재생한다. 서버 검증과 리플레이에서 같은 함수를 쓴다. */
 export function replay(opts: GameOptions, log: readonly InputLogEntry[], endTick: number): GameState {
   const state = createGame({ ...opts, lobby: false });
   let p = 0;
@@ -494,7 +483,6 @@ export function replay(opts: GameOptions, log: readonly InputLogEntry[], endTick
   return state;
 }
 
-/** 상태 비교용 간단한 해시 (클라이언트 결과와 서버 재생 결과 비교 등) */
 export function stateHash(state: GameState): number {
   let hash = 0x811c9dc5;
   const mix = (v: number): void => {
@@ -544,7 +532,6 @@ export function stateHash(state: GameState): number {
 
 // ---------------------------------------------------------------------------
 
-/** 타입 좁히기를 피하기 위한 접근자 */
 function phaseOf(state: GameState): Phase {
   return state.phase;
 }
@@ -562,12 +549,9 @@ function stepExplore(state: GameState, cmd: Cmd): void {
   exploreAfter(state);
 }
 
-/** 탐험 1틱의 앞부분: 이동 게이지와 입력 (몬스터 이동 전) */
 export function exploreCmd(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   if (h.encounterImmune > 0) h.encounterImmune--;
-  // 이동 게이지: 탐지력에 따라 차고, 가득 차면 입력을 기다린다
-  // 걷는 동안 남은 게이지가 다음 칸으로 넘어가도록 최대치를 한 틱 분량만큼 넉넉히 둔다
   const fill = slowedFill(h.derived.moveFill, h.debuffs);
   h.moveGauge = Math.min(GAUGE_MAX + fill - 1, h.moveGauge + fill);
   if (cmd !== null) {
@@ -579,23 +563,41 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
     else if (cmd.kind === 'swap') trySwap(state);
     else if (cmd.kind === 'interact') interactHere(state);
     else if (cmd.kind === 'site') chooseSite(state, cmd.id, cmd.opt);
-    else handleInventoryCmd(state, cmd);
+    else if (cmd.kind === 'goblinClose') {
+      if (state.goblinMerchant !== null && state.goblinMerchant !== undefined) state.goblinMerchant.open = false;
+    } else if (cmd.kind === 'goblinBuy') {
+      buyFromGoblinMerchant(state, cmd.offerId);
+    } else handleInventoryCmd(state, cmd);
   }
 }
 
-/** 탐험 1틱의 뒷부분: 조우 판정 · 시야 · 탈출 충전 (몬스터 이동 후) */
+function buyFromGoblinMerchant(state: GameState, offerId: number): void {
+  const h = state.hero;
+  const gm = state.goblinMerchant;
+  if (gm === null || gm === undefined || !gm.open || gm.x !== h.x || gm.y !== h.y) return;
+  const offer = gm.offers.find((o) => o.id === offerId);
+  if (offer === undefined || offer.sold) return;
+  if (pouchGold(state) < offer.price) {
+    state.events.push({ type: 'inventory', text: `골드 주머니 금화가 부족하다 (${offer.price - pouchGold(state)}골드 모자람)` });
+    return;
+  }
+  const copy = cloneItem(state, offer.item);
+  const res = addToBag(state, copy);
+  if (res === 'none') {
+    state.events.push({ type: 'inventory', text: '가방에 빈칸이 없다' });
+    return;
+  }
+  spendPouchGold(state, offer.price);
+  offer.sold = true;
+  state.events.push({ type: 'loot', text: `고블린 상인 구매: ${itemTitle(offer.item)} (-${offer.price}G · 남음 ${pouchGold(state)}G)` });
+}
+
 export function exploreAfter(state: GameState): void {
-  // 이번 틱에 이미 전투가 시작됐으면(미믹·이벤트 함정) 새로 조우하지 않는다
   if (phaseOf(state) === 'explore') detectEncounter(state);
   if (state.party === null) updateSeen(state);
   if (phaseOf(state) === 'explore') updateExtraction(state);
 }
 
-/**
- * 이동 게이지가 찼을 때의 한 걸음. 달리기를 켜 두었고 스테미너가 있으면 같은 방향으로 한 칸 더 간다.
- * 열린 탈출구 위에 서거나 조우가 일어나면 두 번째 칸은 가지 않는다 (상자·이벤트는 상호작용 전까지 그대로 통과).
- * 남은 게이지는 다음 걸음으로 넘어간다 (평균 이동 시간이 틱 단위로 뭉개지지 않게).
- */
 function moveStep(state: GameState, dir: Dir): void {
   const h = state.hero;
   if (!movePlayer(state, dir)) return;
@@ -613,7 +615,6 @@ function moveStep(state: GameState, dir: Dir): void {
   }
 }
 
-/** 한 칸 이동. 움직였으면 true */
 function movePlayer(state: GameState, dir: Dir): boolean {
   const h = state.hero;
   const [dx, dy] = DIRS[dir];
@@ -630,12 +631,14 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   h.x = nx;
   h.y = ny;
   if (h.siteId >= 0) h.siteId = -1;
+  if (state.goblinMerchant?.open === true && (state.goblinMerchant.x !== nx || state.goblinMerchant.y !== ny)) {
+    state.goblinMerchant.open = false;
+  }
   revealAround(state);
   enterRoomIfNeeded(state);
   return true;
 }
 
-/** 잠긴 문: 가방에 열쇠가 있으면 1개 쓰고 그 방의 문을 모두 연다 (퍽 '자물쇠 따기'는 한 판에 한 번 열쇠 없이) */
 function tryOpenDoor(state: GameState, x: number, y: number): void {
   const h = state.hero;
   const room = doorRoom(state, x, y);
@@ -665,7 +668,6 @@ function tryOpenDoor(state: GameState, x: number, y: number): void {
   state.events.push({ type: 'warn', text: `${how}: 방 ${room.id + 1}의 잠긴 방이 열렸다` });
 }
 
-/** 문 칸이 지키는 방 */
 function doorRoom(state: GameState, x: number, y: number): Room | null {
   for (const [dx, dy] of Object.values(DIRS)) {
     const nx = x + dx;
@@ -677,7 +679,6 @@ function doorRoom(state: GameState, x: number, y: number): Room | null {
   return null;
 }
 
-/** 미믹이 깨어나 바로 덤빈다 (기습). 상자는 사라지고, 쓰러뜨리면 시체에 내용물이 남는다 */
 function wakeMimic(state: GameState, containerId: number, x: number, y: number): void {
   state.containers = state.containers.filter((c) => c.id !== containerId);
   const m = createMonster(state.monsters.length, 'mimic', x, y, state.roomOf[y * state.width + x], state.difficulty === 'nightmare' ? 'elite' : 'normal');
@@ -687,7 +688,6 @@ function wakeMimic(state: GameState, containerId: number, x: number, y: number):
   startEncounter(state, m, 1, true);
 }
 
-/** 방에 처음 도착하면 그 방의 몬스터를 깨운다 */
 function enterRoomIfNeeded(state: GameState): void {
   const r = state.roomOf[state.hero.y * state.width + state.hero.x];
   state.currentRoom = r;
@@ -706,14 +706,13 @@ function enterRoomIfNeeded(state: GameState): void {
       else if (def.boss === true) state.events.push({ type: 'warn', text: `보스방! ${def.name}` });
     }
   }
+  if (state.goblinMerchant?.roomId === r) {
+    state.events.push({ type: 'warn', text: '방 한구석에 암시장 고블린 상인 그릭이 있다!' });
+  }
   const text = activated > 0 ? `방 ${r + 1}에 들어섰다: 몬스터 ${activated}마리가 깨어났다` : `방 ${r + 1}에 들어섰다: 비어 있다`;
   state.events.push({ type: 'room', text });
 }
 
-/**
- * 보이는 활성 몬스터가 조우 거리(근접 1칸 · 원거리 무기 장착 시 3칸) 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
- * 직전 틱에 안 보이던 몬스터가 갑자기 바로 옆에 나타나면 기습이다.
- */
 function detectEncounter(state: GameState): void {
   const h = state.hero;
   if (h.encounterImmune > 0) return;
@@ -721,9 +720,8 @@ function detectEncounter(state: GameState): void {
   let best = 99;
   const range = currentWeapon(h).ranged ? RANGED_ENCOUNTER_RANGE : ENCOUNTER_RANGE;
   for (const m of state.monsters) {
-    // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸울 수 없다
     if (!m.alive || !m.active || m.regroup > 0) continue;
-    if (m.engaged >= 0 && m.engaged !== state.me) continue; // 다른 파티원과 싸우는 몬스터
+    if (m.engaged >= 0 && m.engaged !== state.me) continue;
     const d = manhattan(m.x, m.y, h.x, h.y);
     if (d > range || !isVisible(state, m.x, m.y)) continue;
     if (d < best || (d === best && leader !== null && m.id < leader.id)) {
