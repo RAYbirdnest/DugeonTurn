@@ -6,7 +6,7 @@ import type { EquipSlot } from './types';
 export type Grade = 'perfect' | 'great' | 'good' | 'bad' | 'miss';
 /** swap 스왑 · swipe 드래그 · multi 연속 터치 · parry 타이밍 받아치기 · support 후위 지원 공격(터치) */
 export type CheckType = 'swap' | 'swipe' | 'multi' | 'parry' | 'support';
-export type ClassId = 'warrior' | 'barbarian' | 'rogue' | 'ranger';
+export type ClassId = 'warrior' | 'barbarian' | 'rogue' | 'ranger' | 'mage';
 export type WeaponId =
   | 'longsword'
   | 'roundShield'
@@ -22,7 +22,12 @@ export type WeaponId =
   | 'rapier'
   | 'stiletto'
   | 'longbow'
-  | 'crossbow';
+  | 'crossbow'
+  | 'staff'
+  | 'grimoire'
+  | 'crystalStaff'
+  | 'arcaneWand'
+  | 'ancientTome';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -57,7 +62,16 @@ export type SkillId =
   | 'snareArrow'
   | 'rapidFire'
   | 'hunterMark'
-  | 'piercingSnipe';
+  | 'piercingSnipe'
+  // 0.35 마법사 무기·직업 스킬
+  | 'arcaneBlast'
+  | 'manaPulse'
+  | 'chainLightning'
+  | 'fireball'
+  | 'frostNova'
+  | 'arcaneShield'
+  | 'thunderbolt'
+  | 'meteor';
 export type MonsterKind =
   | 'goblin'
   | 'skeletonArcher'
@@ -106,7 +120,7 @@ export const GRADE_ORDER: readonly Grade[] = ['perfect', 'great', 'good', 'bad',
 // ---- 디버프 ----------------------------------------------------------------
 
 /** bleed 출혈(초당 피해) · poison 독(초당 피해, 3중첩) · slow 둔화(게이지 -30%) · weaken 약화(주는 피해 -25%) · pain 억눌린 고통(바바리안 퍽: 나눠 받는 피해) */
-export type DebuffKind = 'bleed' | 'poison' | 'slow' | 'weaken' | 'pain';
+export type DebuffKind = 'bleed' | 'poison' | 'slow' | 'weaken' | 'pain' | 'burn';
 
 /** 거는 디버프: 기본 지속(틱)과 세기(초당 피해, 둔화·약화는 0) */
 export interface DebuffSpec {
@@ -115,8 +129,8 @@ export interface DebuffSpec {
   power: number;
 }
 
-export const DEBUFF_LABEL: Record<DebuffKind, string> = { bleed: '출혈', poison: '독', slow: '둔화', weaken: '약화', pain: '고통' };
-export const DEBUFF_COLOR: Record<DebuffKind, string> = { bleed: '#ff5a4a', poison: '#8ad04a', slow: '#6ab0ff', weaken: '#c08ae8', pain: '#e0a060' };
+export const DEBUFF_LABEL: Record<DebuffKind, string> = { bleed: '출혈', poison: '독', slow: '둔화', weaken: '약화', pain: '고통', burn: '화상' };
+export const DEBUFF_COLOR: Record<DebuffKind, string> = { bleed: '#ff5a4a', poison: '#8ad04a', slow: '#6ab0ff', weaken: '#c08ae8', pain: '#e0a060', burn: '#ff8a3a' };
 /** 둔화: 게이지 충전 -% · 약화: 주는 피해 -% · 독 최대 중첩 */
 export const SLOW_PCT = 30;
 export const WEAKEN_PCT = 25;
@@ -146,6 +160,8 @@ export interface WeaponDef {
   skill: SkillId;
   /** 들고 있는 동안 받는 피해 감소 % */
   guardPct: number;
+  /** 피해 종류 (생략하면 물리) */
+  dmgType?: DmgType;
   /** 기본 공격이 확률로 거는 디버프 */
   onHit?: { pct: number; debuff: DebuffSpec };
 }
@@ -166,6 +182,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   zweihander: { name: '양손검', ranged: false, minRange: 1, maxRange: 1, damage: 22, skill: 'overhead', guardPct: 0 },
   rapier: { name: '레이피어', ranged: false, minRange: 1, maxRange: 1, damage: 12, skill: 'lunge', guardPct: 0 },
   stiletto: { name: '스틸레토', ranged: false, minRange: 1, maxRange: 1, damage: 9, skill: 'venomStab', guardPct: 0, onHit: { pct: 60, debuff: db('poison', 5, 2) } },
+  staff: { name: '참나무 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 13, skill: 'arcaneBlast', guardPct: 0, dmgType: 'magic' },
+  grimoire: { name: '비전 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 11, skill: 'manaPulse', guardPct: 10, dmgType: 'magic' },
+  crystalStaff: { name: '수정 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 17, skill: 'arcaneBlast', guardPct: 0, dmgType: 'magic' },
+  arcaneWand: { name: '비전 마법봉', ranged: true, minRange: 1, maxRange: 3, damage: 15, skill: 'chainLightning', guardPct: 0, dmgType: 'magic', onHit: { pct: 35, debuff: db('slow', 4) } },
+  ancientTome: { name: '고대 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 14, skill: 'manaPulse', guardPct: 15, dmgType: 'magic' },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------
@@ -196,6 +217,8 @@ export interface HeroSkillDef {
   noHit?: boolean;
   /** 쓰면 최대 체력 % 회복 */
   healPct?: number;
+  /** 쓰면 최대 체력 % 마력 보호막 생성 */
+  shieldPct?: number;
   /** 맞은 상대의 시전을 끊고 행동 게이지를 0으로 */
   interrupt?: boolean;
   /** 쓰고 나면 행동 게이지를 % 돌려받는다 */
@@ -241,6 +264,14 @@ export const SKILL_IDS: readonly SkillId[] = [
   'rapidFire',
   'hunterMark',
   'piercingSnipe',
+  'arcaneBlast',
+  'manaPulse',
+  'chainLightning',
+  'fireball',
+  'frostNova',
+  'arcaneShield',
+  'thunderbolt',
+  'meteor',
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
@@ -278,6 +309,15 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   rapidFire: { name: '속사', cd: 100, minRange: 1, maxRange: 3, powerPct: 65, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '빠르게 화살을 3연발로 쏜다' },
   hunterMark: { name: '사냥꾼의 표식', cd: 130, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 50, desc: '공격하지 않고 약점을 포착한다. 다음 공격이 치명타(조준 과녁 확대)가 되고 행동 게이지 50%를 돌려받는다' },
   piercingSnipe: { name: '관통 저격', cd: 160, minRange: 1, maxRange: 3, powerPct: 245, poise: 35, distanceDelta: 0, pierceFollowersPct: 70, pierceGuard: true, desc: '막을 수 없는 정밀 저격. 선두를 꿰뚫어 바로 뒤 상대에게도 70% 피해를 준다' },
+  // ---- 0.35 마법사 무기·직업 스킬 ----
+  arcaneBlast: { name: '비전 폭발', cd: 75, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 45, dmgType: 'magic', desc: '응축된 마력을 터뜨려 선두와 바로 뒤 상대(45%)에게 마법 피해를 준다' },
+  manaPulse: { name: '마력 파동', cd: 80, minRange: 1, maxRange: 3, powerPct: 95, poise: 24, distanceDelta: 1, pierceFollowersPct: 0, dmgType: 'magic', debuff: db('slow', 4), desc: '마력 충격파로 거리를 1 벌리고 4초 동안 둔화시킨다' },
+  chainLightning: { name: '연쇄 번개', cd: 85, minRange: 1, maxRange: 3, powerPct: 135, poise: 14, distanceDelta: 0, pierceFollowersPct: 65, pierceAll: true, dmgType: 'magic', desc: '번개가 선두를 치고 후위 모두에게 65% 마법 피해를 연쇄한다' },
+  fireball: { name: '화염구', cd: 80, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구를 날려 무리 전체(후위 40%)에 마법 피해와 4초 화상을 입힌다' },
+  frostNova: { name: '서리 고리', cd: 90, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '차가운 서리 파동으로 거리를 1 벌리고 무리 전체를 5초 동안 둔화시킨다' },
+  arcaneShield: { name: '마력 보호막', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 행동 게이지 50%를 돌려받는다' },
+  thunderbolt: { name: '낙뢰', cd: 110, minRange: 1, maxRange: 3, powerPct: 165, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, pierceGuard: true, dmgType: 'magic', desc: '막을 수 없는 벼락을 내려쳐 상대의 시전을 끊고 큰 마법·무력화 피해를 준다' },
+  meteor: { name: '운석 낙하', cd: 170, minRange: 1, maxRange: 3, powerPct: 270, poise: 48, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('burn', 5, 4), desc: '막을 수 없는 거대 운석을 떨어뜨려 무리 전체(후위 60%)에 막대한 마법 피해와 화상을 입힌다' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -286,6 +326,7 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
   barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate'],
   rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance'],
   ranger: ['backstepShot', 'snareArrow', 'rapidFire', 'hunterMark', 'piercingSnipe'],
+  mage: ['fireball', 'frostNova', 'arcaneShield', 'thunderbolt', 'meteor'],
 };
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
@@ -308,6 +349,7 @@ export function skillCoefParts(id: SkillId): { text: string; color: string }[] {
   const t = skillDmgType(id);
   if (s.noHit !== true) parts.push({ text: `${DMG_LABEL[t]} ${s.powerPct}%${(s.hits ?? 1) > 1 ? `×${s.hits}` : ''}`, color: DMG_COLOR[t] });
   if (s.healPct !== undefined) parts.push({ text: `회복 ${s.healPct}%`, color: HEAL_COLOR });
+  if (s.shieldPct !== undefined) parts.push({ text: `보호막 ${s.shieldPct}%`, color: DMG_COLOR.magic });
   if (s.noHit === true && s.nextCrit === true) parts.push({ text: '다음 공격 치명타', color: BUFF_COLOR });
   return parts;
 }
@@ -338,9 +380,9 @@ export interface ClassDef {
   throwable: ItemId | null;
 }
 
-export const CLASS_IDS: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
-/** 지금 고를 수 있는 직업 (v0.34: 원거리 규칙 확정과 함께 레인저 정식 복귀) */
-export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
+export const CLASS_IDS: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
+/** 지금 고를 수 있는 직업 (v0.35: 마법사 정식 출시) */
+export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
 
 export const CLASSES: Record<ClassId, ClassDef> = {
   warrior: {
@@ -393,6 +435,19 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     evadePct: 12,
     supplies: { potion: 3 },
     starter: { main: 'shortbow', sub: 'shortsword', head: 'leatherCap', chest: 'leatherArmor', legs: 'leatherPants', feet: 'clothShoes' },
+    throwable: null,
+  },
+  mage: {
+    name: '마법사',
+    short: '마',
+    color: '#5caeff',
+    trait: '원거리 선공권 · 마법진 룬 시전(70~135%) · 주문력(지능·의지) · 천 장비 전용',
+    // 지능·의지가 매우 높고 힘·활력이 낮다 (합 105)
+    stats: { agi: 13, det: 16, dex: 14, str: 9, int: 23, vit: 10, wil: 20 },
+    classSkill: 'fireball',
+    evadePct: 5,
+    supplies: { potion: 3 },
+    starter: { main: 'staff', sub: 'grimoire', head: 'wizardHat', chest: 'robe', legs: 'clothPants', feet: 'clothShoes' },
     throwable: null,
   },
 };

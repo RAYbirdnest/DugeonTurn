@@ -2,7 +2,7 @@
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
-import { PLAYABLE_CLASSES, type ClassId, type Difficulty, type NamedLoot } from './data';
+import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
@@ -52,6 +52,7 @@ export interface ItemBase {
 }
 
 const PLATE: readonly ClassId[] = ['warrior', 'barbarian'];
+const LEATHER: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
 
 function eq(name: string, short: string, slot: SlotKind, material: Material | null, w: number, h: number, value: number, armor: number, classes: readonly ClassId[] | null = null): ItemBase {
   return { name, short, slot, material, w, h, value, armor, damage: 0, classes, stack: 1, desc: '' };
@@ -82,40 +83,40 @@ export const CONSUMABLE_STACK = 3;
 
 export const ITEM_BASES: Record<string, ItemBase> = {
   hood: eq('천 두건', '두건', 'head', 'cloth', 2, 2, 8, 1),
-  leatherCap: eq('가죽 모자', '가죽모자', 'head', 'leather', 2, 2, 12, 3),
+  leatherCap: eq('가죽 모자', '가죽모자', 'head', 'leather', 2, 2, 12, 3, LEATHER),
   plateHelm: eq('판금 투구', '투구', 'head', 'plate', 2, 2, 20, 6, PLATE),
   robe: eq('천 로브', '로브', 'chest', 'cloth', 2, 3, 12, 2),
-  leatherArmor: eq('가죽 갑옷', '가죽갑옷', 'chest', 'leather', 2, 3, 18, 5),
+  leatherArmor: eq('가죽 갑옷', '가죽갑옷', 'chest', 'leather', 2, 3, 18, 5, LEATHER),
   plateCuirass: eq('판금 흉갑', '흉갑', 'chest', 'plate', 2, 3, 30, 10, PLATE),
   clothPants: eq('천 바지', '천바지', 'legs', 'cloth', 2, 2, 8, 1),
-  leatherPants: eq('가죽 바지', '가죽바지', 'legs', 'leather', 2, 2, 12, 3),
+  leatherPants: eq('가죽 바지', '가죽바지', 'legs', 'leather', 2, 2, 12, 3, LEATHER),
   plateGreaves: eq('판금 각반', '각반', 'legs', 'plate', 2, 2, 20, 6, PLATE),
   clothShoes: eq('천 신발', '천신발', 'feet', 'cloth', 2, 2, 6, 1),
-  leatherBoots: eq('가죽 장화', '장화', 'feet', 'leather', 2, 2, 10, 2),
+  leatherBoots: eq('가죽 장화', '장화', 'feet', 'leather', 2, 2, 10, 2, LEATHER),
   plateSabatons: eq('판금 철화', '철화', 'feet', 'plate', 2, 2, 16, 4, PLATE),
   clothGloves: eq('천 장갑', '천장갑', 'hands', 'cloth', 2, 2, 6, 1),
-  leatherGloves: eq('가죽 장갑', '가죽장갑', 'hands', 'leather', 2, 2, 10, 2),
+  leatherGloves: eq('가죽 장갑', '가죽장갑', 'hands', 'leather', 2, 2, 10, 2, LEATHER),
   gauntlets: eq('판금 건틀릿', '건틀릿', 'hands', 'plate', 2, 2, 16, 4, PLATE),
   travelCloak: eq('여행자 망토', '망토', 'cloak', 'cloth', 2, 2, 10, 1),
   // 0.15: 부위·재질마다 한두 종류 더
   wizardHat: eq('마법사 모자', '마법모자', 'head', 'cloth', 2, 2, 10, 1),
-  hornedHelm: eq('뿔 투구', '뿔투구', 'head', 'leather', 2, 2, 16, 4),
+  hornedHelm: eq('뿔 투구', '뿔투구', 'head', 'leather', 2, 2, 16, 4, LEATHER),
   greatHelm: eq('대투구', '대투구', 'head', 'plate', 2, 2, 26, 8, PLATE),
   paddedJacket: eq('누비 갑옷', '누비갑옷', 'chest', 'cloth', 2, 3, 14, 3),
-  studdedArmor: eq('징 박힌 가죽 갑옷', '징갑옷', 'chest', 'leather', 2, 3, 24, 7),
+  studdedArmor: eq('징 박힌 가죽 갑옷', '징갑옷', 'chest', 'leather', 2, 3, 24, 7, LEATHER),
   chainMail: eq('사슬 갑옷', '사슬갑옷', 'chest', 'plate', 2, 3, 26, 8, PLATE),
   fullPlate: eq('풀 플레이트', '풀판금', 'chest', 'plate', 2, 3, 40, 13, PLATE),
   silkPants: eq('비단 바지', '비단바지', 'legs', 'cloth', 2, 2, 10, 1),
-  studdedPants: eq('징 박힌 바지', '징바지', 'legs', 'leather', 2, 2, 16, 4),
+  studdedPants: eq('징 박힌 바지', '징바지', 'legs', 'leather', 2, 2, 16, 4, LEATHER),
   chainLeggings: eq('사슬 각반', '사슬각반', 'legs', 'plate', 2, 2, 18, 5, PLATE),
   softBoots: eq('부드러운 장화', '부드러운화', 'feet', 'cloth', 2, 2, 9, 1),
-  ridingBoots: eq('승마 장화', '승마장화', 'feet', 'leather', 2, 2, 14, 3),
+  ridingBoots: eq('승마 장화', '승마장화', 'feet', 'leather', 2, 2, 14, 3, LEATHER),
   ironBoots: eq('강철 장화', '강철장화', 'feet', 'plate', 2, 2, 20, 5, PLATE),
   silkGloves: eq('비단 장갑', '비단장갑', 'hands', 'cloth', 2, 2, 9, 1),
-  studdedGloves: eq('징 박힌 장갑', '징장갑', 'hands', 'leather', 2, 2, 14, 3),
+  studdedGloves: eq('징 박힌 장갑', '징장갑', 'hands', 'leather', 2, 2, 14, 3, LEATHER),
   chainGauntlets: eq('사슬 건틀릿', '사슬장갑', 'hands', 'plate', 2, 2, 20, 5, PLATE),
   shadowCloak: eq('그림자 망토', '그림자망토', 'cloak', 'cloth', 2, 2, 16, 1),
-  furCloak: eq('모피 망토', '모피망토', 'cloak', 'leather', 2, 2, 18, 2),
+  furCloak: eq('모피 망토', '모피망토', 'cloak', 'leather', 2, 2, 18, 2, LEATHER),
   copperRing: eq('구리 반지', '구리반지', 'ring', null, 1, 1, 14, 0),
   silverRing: eq('은 반지', '은반지', 'ring', null, 1, 1, 22, 0),
   goldRing: eq('금반지', '금반지', 'ring', null, 1, 1, 30, 0),
@@ -140,6 +141,11 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   zweihander: weapon('양손검', '양손검', 1, 4, 30, 22, ['warrior', 'barbarian']),
   rapier: weapon('레이피어', '레이피어', 1, 3, 24, 12, ['rogue']),
   stiletto: weapon('스틸레토', '스틸레토', 1, 2, 18, 9, ['rogue']),
+  staff: weapon('참나무 지팡이', '지팡이', 1, 4, 20, 13, ['mage']),
+  grimoire: weapon('비전 마도서', '마도서', 2, 2, 18, 11, ['mage']),
+  crystalStaff: weapon('수정 지팡이', '수정지팡이', 1, 4, 28, 17, ['mage']),
+  arcaneWand: weapon('비전 마법봉', '마법봉', 1, 3, 24, 15, ['mage']),
+  ancientTome: weapon('고대 마도서', '고대서', 2, 2, 26, 14, ['mage']),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
@@ -334,7 +340,11 @@ export function itemLines(item: Item): string[] {
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
-  if (b.damage > 0) head.push(`물리 피해 ${b.damage}`);
+  if (b.damage > 0) {
+    const isMagic = isWeaponId(item.baseId) && WEAPONS[item.baseId].dmgType === 'magic';
+    head.push(`${isMagic ? '마법' : '물리'} 피해 ${b.damage}`);
+    if (isWeaponId(item.baseId) && WEAPONS[item.baseId].guardPct > 0) head.push(`받는 피해 -${WEAPONS[item.baseId].guardPct}%`);
+  }
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
   if (b.material === 'plate') lines.push(`판금: 민첩 -${PLATE_AGI_PENALTY} · 행동 속도 -${PLATE_SPEED_PENALTY_PCT}%`);

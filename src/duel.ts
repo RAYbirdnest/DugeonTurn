@@ -58,7 +58,8 @@ export function rivalDef(card: DuelCard): MonsterDef {
   const main = WEAPONS[h.weapons[0]];
   const sub = WEAPONS[h.weapons[1]];
   const dmg = Math.max(main.damage, sub.damage);
-  const pow = (k: number): number => Math.max(4, Math.round((dmg * k * (100 + h.derived.powerPct)) / 100));
+  const pBonus = main.dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct;
+  const pow = (k: number): number => Math.max(4, Math.round((dmg * k * (100 + pBonus)) / 100));
   const skills: MonsterSkillDef[] = [
     { name: SKILLS[cls.classSkill].name, check: 'parry', castTicks: 18, damage: pow(1.7), cd: 100, minRange: 1, maxRange: 1, beats: 1 },
     { name: SKILLS[main.skill].name, check: 'multi', castTicks: 16, damage: pow(1.5), cd: 120, minRange: 1, maxRange: 1, beats: 3 },

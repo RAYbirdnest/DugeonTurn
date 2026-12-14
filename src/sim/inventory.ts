@@ -559,6 +559,7 @@ export function recomputeHero(state: GameState): void {
   // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
   d.powerPct += power + mods.powerPct;
+  d.magicPowerPct += power + mods.powerPct;
   d.cdrPct = Math.min(50, d.cdrPct + cdr + mods.cdrPct);
   const oldMax = h.maxHp;
   h.stats = stats;

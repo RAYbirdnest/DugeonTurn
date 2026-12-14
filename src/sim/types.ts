@@ -14,8 +14,8 @@ export type Cmd =
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
-  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 원 정밀 사격 점수(0~100) */
-  | { kind: 'act'; action: HeroAction; aimScore?: number }
+  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 점수 · runeScore: 마법사 마법진 룬 정확도(0~100) */
+  | { kind: 'act'; action: HeroAction; aimScore?: number; runeScore?: number }
   /** 전투: 그로기 직업별 피니시 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄). score: 0~100 정확도/차징, spot: 약점 번호 */
   | { kind: 'groggyHit'; score?: number; spot?: number }
   /** 탐험: 달리기 켜기/끄기 */
@@ -249,6 +249,8 @@ export interface Hero {
   derived: Derived;
   hp: number;
   maxHp: number;
+  /** 마력 보호막 잔량 (전투 중 피해를 먼저 흡수, 전투 종료 시 초기화) */
+  shield?: number;
   /** 이동 게이지 (탐지력). 가득 차면 입력을 기다린다 */
   moveGauge: number;
   /** 전투 행동 게이지 (민첩) */
@@ -447,10 +449,14 @@ export interface CombatFx {
   check?: CheckType;
   grade?: Grade;
   /** 그로기 직업 피니시 전용 이펙트 */
-  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe';
+  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe' | 'mageCollapse';
   /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
   aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
-  /** 그로기 피니시 정확도·차징 점수 (0~100) */
+  /** 마법사 룬 시전 여부·등급·모양 */
+  magic?: boolean;
+  runeGrade?: 'perfect' | 'good' | 'weak' | 'quick';
+  runeShape?: 'line' | 'triangle' | 'zigzag' | 'circle' | 'star';
+  /** 그로기 피니시·조준·룬 정확도 점수 (0~100) */
   score?: number;
   /** 몬스터 기본 공격(평타) 여부 (전방 돌진 연출용) */
   basicAttack?: boolean;

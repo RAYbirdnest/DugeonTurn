@@ -9,11 +9,11 @@ export interface Stats {
   dex: number;
   /** 힘: 약간의 체력, 물리 공격력 */
   str: number;
-  /** 지능: 주문력, 시전 시간 */
+  /** 지능: 주문력(마법 피해) */
   int: number;
   /** 활력: 체력 */
   vit: number;
-  /** 의지: 약간의 주문력, 디버프 지속·해체 시간 */
+  /** 의지: 보조 주문력, 디버프 지속·해체 시간 */
   wil: number;
 }
 
@@ -46,7 +46,19 @@ export function curve(points: Curve, x: number): number {
 
 /** 시작값. 기준점(15) 이후로는 오를수록 효율이 떨어진다. */
 export const CURVES: Record<
-  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce' | 'armor' | 'staminaMax' | 'staminaRegen' | 'debuffWil',
+  | 'combatSpeed'
+  | 'moveSpeed'
+  | 'hpFromVit'
+  | 'hpFromStr'
+  | 'physPower'
+  | 'magicPower'
+  | 'wilMagicPower'
+  | 'cdr'
+  | 'guardPierce'
+  | 'armor'
+  | 'staminaMax'
+  | 'staminaRegen'
+  | 'debuffWil',
   Curve
 > = {
   /** 민첩 → 최대 스테미너 (10배 정수. 달리기 한 번 = 100) */
@@ -113,6 +125,22 @@ export const CURVES: Record<
     [60, 24],
     [100, 30],
   ],
+  /** 지능 → 주 주문력(마법 피해) % */
+  magicPower: [
+    [0, -10],
+    [15, 0],
+    [35, 18],
+    [60, 28],
+    [100, 36],
+  ],
+  /** 의지 → 보조 주문력(마법 피해) % */
+  wilMagicPower: [
+    [0, 0],
+    [15, 3],
+    [35, 10],
+    [60, 16],
+    [100, 22],
+  ],
   /** 재주 → 쿨타임 감소 % */
   cdr: [
     [0, 0],
@@ -147,6 +175,8 @@ export interface Derived {
   moveFill: number;
   /** 물리 피해 보너스 % */
   powerPct: number;
+  /** 마법 피해 보너스(주문력) % (지능 + 의지) */
+  magicPowerPct: number;
   /** 쿨타임 감소 % */
   cdrPct: number;
   /** 상대 방어 숙련도 감소 %p (재주 + 장비 코스트) */
@@ -167,6 +197,7 @@ export function deriveStats(stats: Stats, equipCost: number): Derived {
     combatFill: fillRate(HERO_COMBAT_BASE_FILL, curve(CURVES.combatSpeed, stats.agi)),
     moveFill: fillRate(HERO_MOVE_BASE_FILL, curve(CURVES.moveSpeed, stats.det)),
     powerPct: curve(CURVES.physPower, stats.str),
+    magicPowerPct: curve(CURVES.magicPower, stats.int) + curve(CURVES.wilMagicPower, stats.wil),
     cdrPct: curve(CURVES.cdr, stats.dex),
     guardPierce: curve(CURVES.guardPierce, stats.dex) + Math.floor(equipCost / 5),
     staminaMax: curve(CURVES.staminaMax, stats.agi),
@@ -200,11 +231,15 @@ function statEffectLines(key: StatKey, v: number): string[] {
     case 'str':
       return [`물리 피해 ${sign(curve(CURVES.physPower, v))}%`, `최대 체력 +${curve(CURVES.hpFromStr, v)}`, '이벤트 조건 (석상 들기·금고 부수기·판자 뜯기·거울 깨기)'];
     case 'int':
-      return ['주문력·시전 시간 (마법 직업과 함께 추가 예정)', '이벤트 조건 (봉인 문자 해독·정체 살피기) · 확률 (검은 거울 들여다보기)'];
+      return [`주문력(마법 피해) ${sign(curve(CURVES.magicPower, v))}% (마법사 지팡이·마도서·마법 스킬)`, '이벤트 조건 (봉인 문자 해독·정체 살피기) · 확률 (검은 거울 들여다보기)'];
     case 'vit':
       return [`기본 최대 체력 ${curve(CURVES.hpFromVit, v)} (힘·장비·퍽·은신처로 더 오름)`, '이벤트 확률 (이상한 샘 마시기)'];
     case 'wil':
-      return [`내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}%`, `받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`, '이벤트 조건 (제단·악마 거절·묻어 주기) · 확률 (모험가 풀어 주기·문자 만지기·기도)'];
+      return [
+        `보조 주문력(마법 피해) +${curve(CURVES.wilMagicPower, v)}%`,
+        `내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}% · 받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`,
+        '이벤트 조건 (제단·악마 거절·묻어 주기) · 확률 (모험가 풀어 주기·문자 만지기·기도)',
+      ];
   }
 }
 
