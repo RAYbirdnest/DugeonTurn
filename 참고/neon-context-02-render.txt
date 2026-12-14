@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 530b864 (v0.42). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14459줄
+# neon-context-02-render.txt · 코드 기준 커밋 62020d6 (v0.43). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14609줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -94,9 +94,10 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (2595줄) =====
+===== FILE: src/render/combat.ts (2745줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
+import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, VLAD_BLOOD_MAX } from '../sim/boss';
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
 import { BACKSTEP_CD_TICKS, GAUGE_MAX, GROGGY_SLASH_POWER_PCT, RANGER_AIM_MAX_PCT, TICK_MS } from '../sim/constants';
@@ -398,19 +399,39 @@ function drawBackground(
     { d: 1, y: g1, rx: w * 0.32, ry: h * 0.028 },
   ];
   const st = weaponRangeStatus(state.hero, enc.distance);
+  const hazDist = (enc.hazardTicks ?? 0) > 0 ? (enc.hazardDist ?? 0) : 0;
   for (const b of bands) {
     const active = enc.distance === b.d;
+    const hazard = hazDist === b.d;
     const bst = weaponRangeStatus(state.hero, b.d);
-    ctx.strokeStyle = active ? st.color : bst.tone === 'optimal' ? 'rgba(111,224,138,0.22)' : 'rgba(180,152,108,0.14)';
-    ctx.lineWidth = active ? 2 : 1;
-    if (active && st.tone === 'out') ctx.setLineDash([7, 5]);
+    if (hazard) {
+      const hp = 0.55 + 0.45 * Math.sin(now / 130);
+      ctx.fillStyle = `rgba(255,74,38,${0.16 + 0.14 * hp})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, b.y, b.rx, b.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = hazard ? '#ff5a3a' : active ? st.color : bst.tone === 'optimal' ? 'rgba(111,224,138,0.22)' : 'rgba(180,152,108,0.14)';
+    ctx.lineWidth = hazard ? 2.4 : active ? 2 : 1;
+    if (active && st.tone === 'out' && !hazard) ctx.setLineDash([7, 5]);
     else ctx.setLineDash([]);
     ctx.beginPath();
     ctx.ellipse(cx, b.y, b.rx, b.ry, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
     if (!UI.compact) {
-      text(ctx, `${b.d} ${DIST_LABEL[b.d - 1]}`, cx - b.rx - 10 * L.s, b.y, 10 * L.s, active ? st.color : 'rgba(176,162,131,0.45)', 'right', active, 'middle', 12);
+      text(
+        ctx,
+        hazard ? `⚠ ${b.d} 균열` : `${b.d} ${DIST_LABEL[b.d - 1]}`,
+        cx - b.rx - 10 * L.s,
+        b.y,
+        10 * L.s,
+        hazard ? '#ff7a5a' : active ? st.color : 'rgba(176,162,131,0.45)',
+        'right',
+        active || hazard,
+        'middle',
+        12,
+      );
     }
   }
 
@@ -815,7 +836,14 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const def = defOf(state, leader);
   const members: Monster[] = [leader, ...enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive)];
   const tail = members.length > 1 ? ` · 무리 ${members.length}마리` : '';
-  const tag = def.named !== undefined ? '[네임드] ' : def.boss === true && leader.kind !== 'stalker' && leader.kind !== 'rival' ? '[보스] ' : '';
+  const tag =
+    def.named !== undefined
+      ? '[네임드] '
+      : def.boss === true && leader.kind !== 'stalker' && leader.kind !== 'rival'
+        ? leader.boss?.phase === 2
+          ? '[보스 · 2P] '
+          : '[보스] '
+        : '';
   const titleMaxPx = Math.max(10, Math.floor(r.h * 0.28));
   const subMaxPx = Math.max(9, Math.floor(r.h * 0.22));
   const rightStr = `사거리 ${def.minRange}~${def.maxRange} · 막기 확률 ${effectiveGuard(state, leader)}%`;
@@ -847,11 +875,116 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const slow = !pause && heroReady(state.hero);
   text(ctx, '행동', bx + half + 10 * s, ly - 1 * s, 10 * s, pause ? '#8fb8e6' : slow ? '#ffd27a' : '#c9bb98', 'left', true, 'top', labMaxPx);
   bar(ctx, bx + half + 10 * s + aw, ly, Math.max(20, half - aw), 7 * s, leader.combatGauge / GAUGE_MAX, pause ? '#6a84a8' : slow ? '#c9a640' : '#8b84c9');
-  drawDebuffChips(ctx, leader.debuffs, r.x, r.y + r.h + 4 * s, s, now);
+  const gimmickH = drawBossGimmickBar(ctx, r, s, enc, leader, now);
+  const underY = r.y + r.h + (gimmickH > 0 ? gimmickH + 6 * s : 4 * s);
+  drawDebuffChips(ctx, leader.debuffs, r.x, underY, s, now);
   const intent = nextMonsterIntent(state, enc, leader);
   if (intent !== null) {
-    drawIntentPill(ctx, r.x + r.w, r.y + r.h + 4 * s, intent, leader.combatGauge / GAUGE_MAX, s, now, 'right', state.hero.classId);
+    drawIntentPill(ctx, r.x + r.w, underY, intent, leader.combatGauge / GAUGE_MAX, s, now, 'right', state.hero.classId);
   }
+}
+
+/** 보스 전용 기믹 게이지/상태 띠 (상단 보스 바 바로 아래에 배치) */
+function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, enc: Encounter, leader: Monster, now: number): number {
+  const b = leader.boss;
+  if (b === undefined) return 0;
+  const h = (UI.compact ? 22 : 24) * s;
+  const y = r.y + r.h + 3 * s;
+  const pulse = 0.65 + 0.35 * Math.sin(now / 150);
+  const maxPx = Math.max(9, Math.floor(h * 0.56));
+
+  let accent = 'rgba(201,160,82,0.7)';
+  let fillRatio = -1;
+  let barColor = '#e0b75a';
+  let leftText = '';
+  let rightText = '';
+  let textColor = '#f4e8cc';
+
+  if (leader.kind === 'boneKing') {
+    if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
+      const cur = b.partHp ?? 0;
+      const mx = b.partMaxHp ?? 100;
+      fillRatio = cur / Math.max(1, mx);
+      accent = 'rgba(224,183,90,0.85)';
+      barColor = '#d8b454';
+      leftText = `🛡️ ${b.partName ?? '왕의 대방패'} ${cur}/${mx}`;
+      rightText = '스왑 패링·무력화 특효';
+    } else if ((b.guardsAlive ?? 0) > 0) {
+      accent = `rgba(255,104,84,${0.65 + 0.3 * pulse})`;
+      leftText = `⚔ 근위병 ${b.guardsAlive}기 호위 중 (보스 피해 -40%)`;
+      rightText = '지원 패링으로 격파!';
+      textColor = '#ffd2c4';
+    } else {
+      accent = 'rgba(138,214,120,0.6)';
+      leftText = '💥 왕의 대방패 파괴됨 (막기 확률 대폭 하락)';
+      textColor = '#cfeec4';
+    }
+  } else if (leader.kind === 'fleshGolem') {
+    if ((b.regenTicks ?? 0) > 0) {
+      const sec = (((b.regenTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
+      const br = b.regenBreak ?? 0;
+      const need = b.regenBreakNeed ?? GOLEM_REGEN_BREAK_NEED;
+      fillRatio = Math.min(1, (b.regenTicks ?? 0) / GOLEM_REGEN_TICKS);
+      accent = `rgba(110,232,126,${0.6 + 0.35 * pulse})`;
+      barColor = '#5fd16a';
+      leftText = `❤ 심장 재생 ${sec}초 · 차단 ${br}/${need}`;
+      rightText = '무력화·끊기·투척!';
+      textColor = '#d4ffd8';
+    } else if ((b.enrageTicks ?? 0) > 0) {
+      const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
+      accent = `rgba(255,82,58,${0.65 + 0.3 * pulse})`;
+      leftText = `🔥 골렘 광폭화 ${sec}초 (공격력 +25%)`;
+      textColor = '#ffc8be';
+    } else if ((enc.hazardTicks ?? 0) > 0 && (enc.hazardDist ?? 0) > 0) {
+      const sec = (((enc.hazardTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
+      accent = `rgba(255,108,54,${0.65 + 0.3 * pulse})`;
+      leftText = `⚠ 거리 ${enc.hazardDist} 지면 균열 (${sec}초)`;
+      rightText = enc.hazardDist === enc.distance ? '지금 거리 위험! 이동!' : '안전 거리';
+      textColor = '#ffd4b8';
+    } else {
+      return 0;
+    }
+  } else if (leader.kind === 'countVlad') {
+    const bg = b.bloodGauge ?? 0;
+    fillRatio = bg / VLAD_BLOOD_MAX;
+    if ((b.enrageTicks ?? 0) > 0) {
+      const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
+      accent = `rgba(255,64,96,${0.7 + 0.3 * pulse})`;
+      barColor = '#ff3a5a';
+      leftText = `🔥 선혈 폭주 ${sec}초 (공격+25% · 속도+20%)`;
+      textColor = '#ffc8d4';
+    } else {
+      accent = bg >= 70 ? `rgba(255,74,108,${0.65 + 0.3 * pulse})` : 'rgba(208,68,94,0.75)';
+      barColor = '#d63254';
+      leftText = `🩸 선혈 게이지 ${bg}/${VLAD_BLOOD_MAX}`;
+      rightText =
+        (b.vulnTicks ?? 0) > 0
+          ? `✦ 실체화 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30% 피해)`
+          : '출혈 시 50% 흡혈 · Perfect -12';
+      if ((b.vulnTicks ?? 0) > 0) textColor = '#9ceeff';
+    }
+  } else {
+    return 0;
+  }
+
+  panel(ctx, { x: r.x, y, w: r.w, h }, 0.78, accent);
+  if (fillRatio >= 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.32;
+    ctx.fillStyle = barColor;
+    roundRect(ctx, r.x + 2, y + 2, Math.max(0, (r.w - 4) * Math.max(0, Math.min(1, fillRatio))), h - 4, 3);
+    ctx.fill();
+    ctx.restore();
+  }
+  const padX = 8 * s;
+  if (rightText === '') {
+    text(ctx, fit(ctx, leftText, r.w - padX * 2, 11 * s, true, false, maxPx), r.x + r.w / 2, y + h / 2 + 0.5, 11 * s, textColor, 'center', true, 'middle', maxPx);
+  } else {
+    const rw = Math.min(r.w * 0.48, 220 * s);
+    text(ctx, fit(ctx, leftText, r.w - padX * 2 - rw - 6 * s, 11 * s, true, false, maxPx), r.x + padX, y + h / 2 + 0.5, 11 * s, textColor, 'left', true, 'middle', maxPx);
+    text(ctx, fit(ctx, rightText, rw, 10.5 * s, true, false, maxPx), r.x + r.w - padX, y + h / 2 + 0.5, 10.5 * s, '#f2deb4', 'right', true, 'middle', maxPx);
+  }
+  return h;
 }
 
 function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
@@ -900,11 +1033,15 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
 
   const st = weaponRangeStatus(h, enc.distance);
   const enemyCanHit = enc.distance >= ldef.minRange && enc.distance <= ldef.maxRange;
+  const hazDist = (enc.hazardTicks ?? 0) > 0 ? (enc.hazardDist ?? 0) : 0;
+  const standingHazard = hazDist === enc.distance;
   if (!UI.compact) {
     const headMaxPx = Math.max(10, Math.floor(14 * s));
-    const statusText = `${st.label} · ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡️ 적 사거리 밖'}`;
+    const statusText = standingHazard
+      ? `⚠ 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`
+      : `${st.label} · ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡️ 적 사거리 밖'}`;
     const shown = fit(ctx, statusText, r.w + 150 * s, 11.5 * s, true, false, headMaxPx);
-    text(ctx, shown, r.x + r.w / 2, r.y - fontPx(11.5 * s, headMaxPx) - 5 * s, 11.5 * s, st.color, 'center', true, 'top', headMaxPx);
+    text(ctx, shown, r.x + r.w / 2, r.y - fontPx(11.5 * s, headMaxPx) - 5 * s, 11.5 * s, standingHazard ? '#ff7a5a' : st.color, 'center', true, 'top', headMaxPx);
   }
 
   panel(ctx, r, 0.72, 'rgba(168,131,76,0.45)');
@@ -941,12 +1078,20 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
           : 'rgba(255,255,255,0.05)';
     roundRect(ctx, cx, cellY, wCell, cellH, 3);
     ctx.fill();
-    if (on) {
+    const isHaz = hazDist === d;
+    if (isHaz) {
+      ctx.fillStyle = `rgba(255,68,36,${0.26 + 0.16 * pulse})`;
+      roundRect(ctx, cx, cellY, wCell, cellH, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#ff5a3a';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    } else if (on) {
       ctx.strokeStyle = '#fff5d4';
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
-    const labelTop = `${d} ${DIST_LABEL[i]}`;
+    const labelTop = isHaz ? `⚠ ${d} 균열` : `${d} ${DIST_LABEL[i]}`;
     const labelBot = dst.tone === 'out' ? '불가' : `${dst.mult}%${dst.tone === 'optimal' ? '★' : ''}`;
     text(ctx, fit(ctx, labelTop, wCell - 4, 10.5 * s, true, false, topMaxPx), cx + wCell / 2, cellY + cellH * 0.32, 10.5 * s, on ? '#1a120a' : '#e6dac0', 'center', true, 'middle', topMaxPx);
     text(
@@ -2571,10 +2716,15 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
       const x = g.cx + ((ei % 3) - 1) * g.size * 0.28;
       ei++;
       const pop = age < 120 ? 1.4 - (age / 120) * 0.4 : 1;
-      const big = f.kind === 'crit';
-      const color = big ? '#ffb347' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
-      outlinedText(ctx, `${f.amount}${big ? '!' : ''}`, x, headY - rise, (big ? 34 : 26) * s * pop, color);
-      if (f.kind !== 'hit') outlinedText(ctx, big ? '치명타' : '막힘', x, headY - rise + 24 * s, 13 * s, color);
+      if (f.kind === 'heal') {
+        outlinedText(ctx, `+${f.amount}`, x, headY - rise, 26 * s * pop, '#6fe08a');
+        outlinedText(ctx, f.label, x, headY - rise + 22 * s, 12 * s, '#bdf0a0');
+      } else {
+        const big = f.kind === 'crit';
+        const color = big ? '#ffb347' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
+        outlinedText(ctx, `${f.amount}${big ? '!' : ''}`, x, headY - rise, (big ? 34 : 26) * s * pop, color);
+        if (f.kind !== 'hit') outlinedText(ctx, big ? '치명타' : '막힘', x, headY - rise + 24 * s, 13 * s, color);
+      }
     } else {
       const x = L.portrait.x + L.portrait.w * 0.6 + (hi % 2) * 40 * s;
       hi++;

@@ -388,6 +388,32 @@ export interface Monster {
   engaged: number;
   /** 걸려 있는 디버프 (전투가 끝나면 사라진다) */
   debuffs: Debuff[];
+  /** 보스 2페이즈 소환수 여부 (방 클리어·전리품 난수 무영향) */
+  bossSummon?: boolean;
+  /** 보스 전용 전투 기믹 상태 (해골 왕·살덩이 골렘·백작 블라드) */
+  boss?: BossState;
+}
+
+/** 보스 전용 전투 기믹 상태 */
+export interface BossState {
+  phase: 1 | 2;
+  /** 파괴 가능 부위 (해골 왕: 왕의 대방패) */
+  partName?: string;
+  partHp?: number;
+  partMaxHp?: number;
+  partBroken?: boolean;
+  /** 살덩이 골렘: 심장 재생 시전 남은 틱 · 차단 누적 무력화 · 목표치 */
+  regenTicks?: number;
+  regenBreak?: number;
+  regenBreakNeed?: number;
+  /** 백작 블라드: 선혈 게이지 (0~100) */
+  bloodGauge?: number;
+  /** 광폭화 남은 틱 (공격력 +25%, 블라드 행동 속도 +20%) */
+  enrageTicks?: number;
+  /** 실체화 취약 남은 틱 (받는 피해 +30%) */
+  vulnTicks?: number;
+  /** 해골 왕 2페이즈 소환 근위병 생존 수 */
+  guardsAlive?: number;
 }
 
 /** 적 스킬 하나에 대한 대응 창 (스킬체크) */
@@ -409,6 +435,8 @@ export interface Check {
   evaded?: boolean;
   /** 막지 못하면 거는 디버프 */
   debuff?: DebuffSpec;
+  /** 보스 특수 패턴 식별 태그 */
+  bossTag?: 'bloodWave';
 }
 
 export interface Encounter {
@@ -421,6 +449,10 @@ export interface Encounter {
   lastImpactTick: number;
   /** 판정 직후 짧은 호흡 여운 남은 틱 (이 동안 나와 적의 행동 게이지 충전이 멈춘다) */
   pauseTicks?: number;
+  /** 살덩이 골렘 지면 균열이 걸린 위험 거리 칸 (1~3, 0이면 없음) */
+  hazardDist?: number;
+  /** 지면 균열 남은 틱 */
+  hazardTicks?: number;
 }
 
 /** lobby: 입장 전 준비 (창고·장비 정리, 시간이 흐르지 않음) */

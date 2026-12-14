@@ -2723,6 +2723,10 @@ function handleEvent(ev: GameEvent): void {
       }
       break;
     case 'info':
+      if (state.phase === 'combat' && ev.fx?.target === 'enemy' && ev.fx.kind === 'heal') {
+        pushFeed('💚', '적', `${ev.fx.label} +${ev.fx.amount}`, '#6fe08a');
+        setBanner(`${ev.fx.label} +${ev.fx.amount}`, '#6fe08a', 1100);
+      }
       if (state.phase === 'combat' && performance.now() - lastHeroHitAt < 180) {
         for (const k of ['bleed', 'poison', 'slow', 'weaken', 'burn'] as const) {
           const lb = DEBUFF_LABEL[k];
@@ -2797,10 +2801,19 @@ function handleEvent(ev: GameEvent): void {
       haptic('ok');
       break;
     case 'warn':
-      // 네임드·보스·미믹·숨겨진 상자·잠긴 문: 크게 알린다
+      // 네임드·보스·미믹·숨겨진 상자·잠긴 문·보스 기믹: 크게 알린다
       toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
       if (!ev.text.startsWith('잠긴 문')) haptic('heavy');
       if (ev.text.includes('미믹')) addPopup('미믹!', '보물상자가 덤벼든다', '#ffb08a', 1300);
+      else if (state.phase === 'combat') {
+        const k = ev.text.indexOf('!');
+        const head = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
+        const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
+        const col = ev.text.includes('파괴') || ev.text.includes('차단') || ev.text.includes('파훼') || ev.text.includes('격파') ? '#8fe06a' : '#ff8a72';
+        addPopup(head, sub, col, 1300);
+        pushFeed('☠', '보스', ev.text, col);
+        setBanner(ev.text, col, 1400);
+      }
       break;
     case 'perk': {
       // 퍽 발동: "이름! 설명" → 큰 글씨 + 작은 설명

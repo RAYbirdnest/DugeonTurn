@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 530b864 (v0.42). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4841줄
+# neon-context-03-main.txt · 코드 기준 커밋 62020d6 (v0.43). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4854줄
 
 
-===== FILE: src/main.ts (4841줄) =====
+===== FILE: src/main.ts (4854줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -2727,6 +2727,10 @@ function handleEvent(ev: GameEvent): void {
       }
       break;
     case 'info':
+      if (state.phase === 'combat' && ev.fx?.target === 'enemy' && ev.fx.kind === 'heal') {
+        pushFeed('💚', '적', `${ev.fx.label} +${ev.fx.amount}`, '#6fe08a');
+        setBanner(`${ev.fx.label} +${ev.fx.amount}`, '#6fe08a', 1100);
+      }
       if (state.phase === 'combat' && performance.now() - lastHeroHitAt < 180) {
         for (const k of ['bleed', 'poison', 'slow', 'weaken', 'burn'] as const) {
           const lb = DEBUFF_LABEL[k];
@@ -2801,10 +2805,19 @@ function handleEvent(ev: GameEvent): void {
       haptic('ok');
       break;
     case 'warn':
-      // 네임드·보스·미믹·숨겨진 상자·잠긴 문: 크게 알린다
+      // 네임드·보스·미믹·숨겨진 상자·잠긴 문·보스 기믹: 크게 알린다
       toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
       if (!ev.text.startsWith('잠긴 문')) haptic('heavy');
       if (ev.text.includes('미믹')) addPopup('미믹!', '보물상자가 덤벼든다', '#ffb08a', 1300);
+      else if (state.phase === 'combat') {
+        const k = ev.text.indexOf('!');
+        const head = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
+        const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
+        const col = ev.text.includes('파괴') || ev.text.includes('차단') || ev.text.includes('파훼') || ev.text.includes('격파') ? '#8fe06a' : '#ff8a72';
+        addPopup(head, sub, col, 1300);
+        pushFeed('☠', '보스', ev.text, col);
+        setBanner(ev.text, col, 1400);
+      }
       break;
     case 'perk': {
       // 퍽 발동: "이름! 설명" → 큰 글씨 + 작은 설명

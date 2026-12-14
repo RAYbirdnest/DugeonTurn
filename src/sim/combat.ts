@@ -1,5 +1,19 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
+import {
+  bossDamageDealtPct,
+  bossDamageTakenPct,
+  bossFillPct,
+  bossGuardBonus,
+  bossIsChanneling,
+  initBossEncounter,
+  onBossCheckResolved,
+  onBossHit,
+  onBossKilled,
+  onBossRelease,
+  onVladDealDamage,
+  tickBossCombat,
+} from './boss';
 import { defOf, isStrong } from './monsters';
 import {
   BACKSTEP_BOSS_EVADE_PCT,
@@ -123,7 +137,7 @@ export function effectiveCd(h: Hero, id: SkillId): number {
 
 /** 몬스터가 내 공격을 받아칠 확률 (재주·장비 코스트로 감소) */
 export function effectiveGuard(state: GameState, m: Monster): number {
-  return Math.max(0, defOf(state, m).guardPct - state.hero.derived.guardPierce);
+  return clamp(defOf(state, m).guardPct + bossGuardBonus(m) - state.hero.derived.guardPierce, 0, 85);
 }
 
 /** 그로기 지속 시간(틱)과 직업 특색에 비례한 피니시 횟수 */
@@ -215,7 +229,7 @@ export interface EnemyIntent {
 }
 
 export function nextMonsterIntent(state: GameState, enc: Encounter, m: Monster): EnemyIntent | null {
-  if (!m.alive || m.groggy > 0 || m.castingCheckId !== -1) return null;
+  if (!m.alive || m.groggy > 0 || m.castingCheckId !== -1 || bossIsChanneling(m)) return null;
   if (m.combatGauge < GAUGE_MAX / 2) return null;
   const def = defOf(state, m);
   const d = enc.distance;
@@ -508,6 +522,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
   const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';
+  initBossEncounter(state, state.encounter, leader);
   log(state, 'encounter', `조우: ${defOf(state, leader).name}${tail} · 거리 ${distance} · ${how}`);
   encounterPerks(state, state.encounter, leader);
 }
@@ -560,6 +575,16 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   handleCombatCmd(state, enc, cmd);
   if (!inCombat(state)) return;
   tickMonsterCds(state, enc);
+  if (!inCombat(state)) return;
+  tickBossCombat(state, enc, {
+    hurtHero: (dmg, reason) => hurtHero(state, dmg, reason),
+    slowHero: () => debuffHero(state, { kind: 'slow', ticks: 15, power: 0 }),
+    spawnCheck: (m, name, type, castTicks, damage, beats, difficulty, bossTag) => {
+      const ck = addCheck(state, enc, m, name, type, castTicks, damage, beats, difficulty);
+      if (bossTag !== undefined) ck.bossTag = bossTag;
+      return ck;
+    },
+  });
   if (!inCombat(state)) return;
   heroTurn(state, enc);
   if (!inCombat(state)) return;
@@ -1013,6 +1038,11 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
     cancelChecks(enc, target);
     target.combatGauge = 0;
     log(state, 'info', was ? `${defOf(state, target).name}의 시전을 끊었다` : `${defOf(state, target).name}의 행동을 늦췄다`);
+    onBossHit(state, target, 0, { fromInterrupt: true }, {
+      makeGroggy: (why) => makeGroggy(state, enc, target, why),
+      dealRecoil: (recoil, rLabel) => damageMonster(state, enc, target, recoil, 0, rLabel, 'crit', undefined, false, true),
+    });
+    if (!inCombat(state)) return;
   }
   if (s.noHit === true && s.debuff !== undefined && target.alive) debuffMonster(state, target, s.debuff, s.debuff.stacks ?? 1);
   if ((s.healPct ?? 0) > 0 && h.hp < h.maxHp) {
@@ -1097,16 +1127,35 @@ function heroStrike(
   damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic');
 }
 
-function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number, poise: number, label: string, kind: CombatFx['kind'] = 'hit', debuff?: DebuffKind, magic = false): void {
+function damageMonster(
+  state: GameState,
+  enc: Encounter,
+  m: Monster,
+  dmg: number,
+  poise: number,
+  label: string,
+  kind: CombatFx['kind'] = 'hit',
+  debuff?: DebuffKind,
+  magic = false,
+  rawBossDmg = false,
+): void {
   const def = defOf(state, m);
-  m.hp -= dmg;
-  addTrainXp(state, 'strength', Math.ceil(Math.min(dmg, m.maxHp) / 8));
-  log(state, 'heroHit', `${label}: ${def.name}에게 ${dmg}`, {
-    fx: { target: 'enemy', kind, amount: dmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
+  const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
+  m.hp -= finalDmg;
+  addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
+  log(state, 'heroHit', `${label}: ${def.name}에게 ${finalDmg}`, {
+    fx: { target: 'enemy', kind, amount: finalDmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
   if (m.hp <= 0) {
     killMonster(state, enc, m);
     return;
+  }
+  if (!rawBossDmg) {
+    onBossHit(state, m, poise, {}, {
+      makeGroggy: (why) => makeGroggy(state, enc, m, why),
+      dealRecoil: (recoil, rLabel) => damageMonster(state, enc, m, recoil, 0, rLabel, 'crit', undefined, false, true),
+    });
+    if (!m.alive || !inCombat(state)) return;
   }
   if (poise > 0 && m.groggy === 0) {
     m.poise -= poise;
@@ -1137,7 +1186,8 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   const frenzy = h.mods?.frenzyGaugePct ?? 0;
   if (frenzy > 0) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, frenzy));
   const poison = (m.debuffs ?? []).find((d) => d.kind === 'poison' && d.ticks > 0);
-  createCorpse(state, m, monsterLoot(state, m));
+  if (m.bossSummon !== true) createCorpse(state, m, monsterLoot(state, m));
+  onBossKilled(state, enc, m);
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
   if (poison !== undefined && (h.mods?.venomMaster ?? 0) > 0) {
     const rest = [enc.leaderId, ...enc.followerIds].filter((id) => id !== m.id && state.monsters[id].alive);
@@ -1162,10 +1212,10 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
 function leaderTurn(state: GameState, enc: Encounter): void {
   if (isCheckPausing(enc)) return;
   const m = state.monsters[enc.leaderId];
-  if (m.groggy > 0 || m.castingCheckId !== -1) return;
+  if (m.groggy > 0 || m.castingCheckId !== -1 || bossIsChanneling(m)) return;
   const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
   const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
-  const fill = Math.max(1, pct(pct(defOf(state, m).combatFill, freq), tactic));
+  const fill = Math.max(1, pct(pct(pct(defOf(state, m).combatFill, freq), tactic), bossFillPct(m)));
   m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
   if (m.combatGauge < GAUGE_MAX) return;
   m.combatGauge = 0;
@@ -1180,7 +1230,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
       const s = def.skills[i];
       if (m.skillCds[i] === 0 && d >= s.minRange && d <= s.maxRange) {
         m.skillCds[i] = m.kind === 'rival' ? s.cd : Math.max(10, Math.floor((s.cd * 100) / LEADER_PATTERN_FREQ_PCT));
-        const c = addCheck(state, enc, m, s.name, s.check, s.castTicks, s.damage, s.beats, def.difficulty);
+        const c = addCheck(state, enc, m, s.name, s.check, s.castTicks, pct(s.damage, bossDamageDealtPct(m)), s.beats, def.difficulty);
         if (s.debuff !== undefined) c.debuff = s.debuff;
         m.castingCheckId = c.id;
         log(state, 'checkOpen', `${def.name}: ${s.name} (${CHECK_LABEL[s.check]})`);
@@ -1208,9 +1258,11 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     }
     return;
   }
-  const dmg = mitigate(h, weakened(pct(def.atk, d < def.minRange ? 50 : 100), m.debuffs));
+  const dmg = mitigate(h, weakened(pct(pct(def.atk, d < def.minRange ? 50 : 100), bossDamageDealtPct(m)), m.debuffs));
   log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
   takeHit(state, dmg);
+  if (!inCombat(state)) return;
+  onVladDealDamage(state, m, dmg);
   lowHpPerks(state);
 }
 
@@ -1292,6 +1344,10 @@ function resolveChecks(state: GameState, enc: Encounter): void {
     log(state, 'checkResolved', `${c.name} → 긴급 회피! · 피해 없음`, {
       fx: { target: 'hero', kind: 'evade', amount: 0, label: c.name, check: c.type },
     });
+    onBossCheckResolved(state, enc, m, c, 'perfect', 0, true, {
+      makeGroggy: (why) => makeGroggy(state, enc, m, why),
+      killGuard: (g) => killMonster(state, enc, g),
+    });
     return;
   }
   const grade: Grade = c.grade ?? 'miss';
@@ -1311,6 +1367,11 @@ function resolveChecks(state: GameState, enc: Encounter): void {
     lowHpPerks(state);
   }
   if (c.debuff !== undefined && dmg > 0) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
+  onBossCheckResolved(state, enc, m, c, grade, dmg, false, {
+    makeGroggy: (why) => makeGroggy(state, enc, m, why),
+    killGuard: (g) => killMonster(state, enc, g),
+  });
+  if (!inCombat(state)) return;
   const reflect = h.mods?.shieldReflectPct ?? 0;
   if (reflect > 0 && c.type === 'swap' && grade !== 'miss' && currentWeapon(h).guardPct > 0 && m.alive) {
     const back = Math.max(1, pct(weakened(c.damage, m.debuffs), reflect));
@@ -1410,6 +1471,12 @@ export function useItem(state: GameState, item: ItemId): void {
   log(state, 'heroAct', `${name}!`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: name, ranged: true } });
   const target = state.monsters[enc.leaderId];
   heroStrike(state, enc, target, t.damage, 100, t.poise, name, { extraPct: h.mods?.throwPct ?? 0 });
+  if (inCombat(state) && target.alive) {
+    onBossHit(state, target, 0, { fromThrow: true }, {
+      makeGroggy: (why) => makeGroggy(state, enc, target, why),
+      dealRecoil: (recoil, rLabel) => damageMonster(state, enc, target, recoil, 0, rLabel, 'crit', undefined, false, true),
+    });
+  }
   const ret = h.mods?.axeReturnPct ?? 0;
   if (item === 'axe' && ret > 0) {
     if (inCombat(state) && target.alive) {
@@ -1502,6 +1569,7 @@ export function releaseMonsters(state: GameState, enc: Encounter): void {
     if (m === undefined) continue;
     m.castingCheckId = -1;
     m.debuffs = [];
+    onBossRelease(m);
     if (m.engaged === state.me) m.engaged = -1;
   }
 }
