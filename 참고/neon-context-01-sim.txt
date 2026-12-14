@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 69527e4 (v0.41). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8393줄
+# neon-context-01-sim.txt · 코드 기준 커밋 530b864 (v0.42). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8429줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -4738,7 +4738,7 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/party.ts (424줄) =====
+===== FILE: src/sim/party.ts (441줄) =====
 // 파티 플레이 (방장 기기의 sim): 한 던전에 영웅 최대 2명 (임시, 구조는 4명까지 된다).
 // 칸(PartySlot)마다 영웅·가방·장비·전투를 따로 들고, 기존 1인 로직을 그대로 쓰도록 한 틱 안에서
 // 칸을 하나씩 state에 불러와(loadSlot) 돌린 뒤 되돌려 놓는다(saveSlot). 몬스터 이동·페이즈는 판 전체에서 한 번.
@@ -5069,6 +5069,8 @@ export function partyStep(state: GameState, cmds: readonly Cmd[], view = state.m
   state.events = P[lead].events;
   saveSlot(state);
   for (const p of P) p.events.push(...world);
+  // 이번 틱 시작 시 이미 사망한 칸 기록 (같은 틱 동시 사망 판정 대칭화용)
+  const wasDead = P.map((p) => p.phase === 'dead');
   // 영웅별: 붕괴 피해 → 쿨타임 → 전투 또는 탐험 입력
   P.forEach((p, i) => {
     if (isDone(p)) return;
@@ -5078,12 +5080,27 @@ export function partyStep(state: GameState, cmds: readonly Cmd[], view = state.m
       tickHeroCooldowns(state.hero);
       tickHeroDebuffs(state);
     }
-    downIfDead(state);
     if (state.phase !== 'downed' && !isRunOver(state)) {
       if (state.phase === 'combat') stepCombat(state, cmds[i] ?? null);
       else exploreCmd(state, cmds[i] ?? null);
     }
-    downIfDead(state);
+    saveSlot(state);
+  });
+  // 모든 칸의 피해를 정산한 뒤 쓰러짐/최종 사망을 대칭 결정한다 (동시 사망 시 한쪽만 유해 생성·사인 덮어쓰기 방지)
+  const anyActiveAfter = P.some(isActive);
+  P.forEach((p, i) => {
+    if (wasDead[i] || p.phase !== 'dead') return;
+    loadSlot(state, i);
+    if (anyActiveAfter && !state.collapsedAll) {
+      downIfDead(state);
+    } else {
+      if (state.encounter !== null) {
+        releaseMonsters(state, state.encounter);
+        state.encounter = null;
+      }
+      state.extract = null;
+      state.hero.goblinOpen = false;
+    }
     saveSlot(state);
   });
   // 몬스터 이동 (판 전체 한 번, 가장 가까운 영웅 쪽으로)
@@ -6179,7 +6196,7 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/sim.ts (749줄) =====
+===== FILE: src/sim/sim.ts (768줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
@@ -6856,6 +6873,7 @@ function tryOpenDoor(state: GameState, x: number, y: number): void {
   }
   revealAround(state);
   state.events.push({ type: 'warn', text: `${how}: 방 ${room.id + 1}의 잠긴 방이 열렸다` });
+  notifyMates(state, 'warn', `${actorName(state)}님이 방 ${room.id + 1}의 잠긴 방을 열었다`);
 }
 
 function doorRoom(state: GameState, x: number, y: number): Room | null {
@@ -6892,15 +6910,33 @@ function enterRoomIfNeeded(state: GameState): void {
       m.moveGauge = 0;
       activated++;
       const def = defOf(state, m);
-      if (def.named !== undefined) state.events.push({ type: 'warn', text: `네임드 등장! ${def.name}` });
-      else if (def.boss === true) state.events.push({ type: 'warn', text: `보스방! ${def.name}` });
+      if (def.named !== undefined) {
+        state.events.push({ type: 'warn', text: `네임드 등장! ${def.name}` });
+        notifyMates(state, 'warn', `${actorName(state)}님이 네임드 발견! ${def.name} (방 ${r + 1})`);
+      } else if (def.boss === true) {
+        state.events.push({ type: 'warn', text: `보스방! ${def.name}` });
+        notifyMates(state, 'warn', `${actorName(state)}님이 보스방 발견! ${def.name} (방 ${r + 1})`);
+      }
     }
   }
   if (state.goblinMerchant?.roomId === r) {
     state.events.push({ type: 'warn', text: '방 한구석에 암시장 고블린 상인 그릭이 있다!' });
+    notifyMates(state, 'warn', `${actorName(state)}님이 암시장 고블린 상인 그릭을 발견했다! (방 ${r + 1})`);
   }
   const text = activated > 0 ? `방 ${r + 1}에 들어섰다: 몬스터 ${activated}마리가 깨어났다` : `방 ${r + 1}에 들어섰다: 비어 있다`;
   state.events.push({ type: 'room', text });
+}
+
+function actorName(state: GameState): string {
+  return state.party?.[state.me]?.name ?? '파티원';
+}
+
+/** 파티 판이면 다른 파티원에게도 알림을 보낸다 (난수·상태 변경 없음) */
+function notifyMates(state: GameState, type: 'warn' | 'party', text: string): void {
+  if (state.party === null) return;
+  state.party.forEach((p, i) => {
+    if (i !== state.me && !p.gone) p.events.push({ type, text });
+  });
 }
 
 function detectEncounter(state: GameState): void {

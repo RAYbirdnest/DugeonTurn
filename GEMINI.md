@@ -305,6 +305,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.42 | **neon-021**: 파티 멀티플레이 2차 안정화 & 협동 UX 개선 — ① 관전 중 쓰러진 파티원 `_slot` 시간·부활 바 복구 & `unwatch` 즉시 `sendView` 동기화 ② WebRTC `relink` 시 지난 `answer` 삭제 재협상·`disconnected` 4초 유예·`dc.onopen` 리스너 해제(`p2p.ts`) ③ `partyStep` 동시 사망 대칭 처리(`party.ts`, 난수·결정론 무영향) ④ 관전 탐험 전역 상태 오염 차단(`spectating`) ⑤ 잠긴 방·보스방·네임드·고블린 상인 파티 공유 알림(`sim.ts`) ⑥ 부활 진행 바(`drawRevivingBar`) ⑦ 공동 루팅 선택·팝업 자동 해제(`pruneMissingSel`) |
 | v0.41 | **neon-020**: 로비·파티 입장 흐름 안정화 & 파티 탭 정비 — ① 하위 탭 우상단 입장 버튼 `triggerLobbyEnter()` 통일 및 파티 상태 동기화(`lobby.ts`·`main.ts`) ② 파티 합류 인원 0명 시 혼자 강제 입장 대신 대기 취소(나이트메어 200G 미차감) ③ `guestPrep` 준비 해제 `socialUi.busy` 우회 및 `joining` 대기 입력/팝업 차단 ④ 파티 탭 `PARTY_MAX` 슬롯 수정(4칸 오버스캔 버그 해소) 및 역할별 버튼 정리(`social.ts` `partyGo` 연결) |
 | v0.40 | **neon-019**: 파티 UX 개선 (B-1 · B-2) — 게스트 로비 홈 방장 선택 테마·난이도(나이트메어 200G) 배지(`lobby.ts`), 탐험 화면 밖 파티원 방향·거리 포인터 & 쓰러짐 붉은 해골 긴급 구조 포인터/상단 배지(`render.ts`), 지도(`M`) 쓰러짐 맥박·남은 시간·전투 중 표기(`overlays.ts`). (`src/render/social.ts` 파티 탭 4칸 오버스캔·버튼 정리는 최신본 확보 후 반영 예정) |
 | v0.39 | **neon-018**: 파티 멀티플레이 안정화 버그 8건 수정 — ① 로비 `Enter` 키 파티 입장/준비 통일(`triggerLobbyEnter`) ② 게스트 `watchNewCheck` 복구 ③ 쓰러짐(`downed`) 입력 차단·전투 UI/큐 정리 ④ 관전 모드 전투 연출(`watch.ev`·`spawnCombatVfx`·`drawSlash`) ⑤ 전투 중 사망 `drawEndBar` 복구 ⑥ 방장 던전 테마(`partyTheme`) 게스트 동기화 ⑦ 게스트 가방·주머니 `cleanItemList` 검증 ⑧ WebRTC 청크 파싱 방어 및 게스트 `acc` 시계 음수 역행 방지 (`src/render/social.ts` 파티 탭 4칸 오버스캔은 최신 기준본 확보 후 B 개선점과 함께 반영) |

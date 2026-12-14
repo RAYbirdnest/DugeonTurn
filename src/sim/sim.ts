@@ -674,6 +674,7 @@ function tryOpenDoor(state: GameState, x: number, y: number): void {
   }
   revealAround(state);
   state.events.push({ type: 'warn', text: `${how}: 방 ${room.id + 1}의 잠긴 방이 열렸다` });
+  notifyMates(state, 'warn', `${actorName(state)}님이 방 ${room.id + 1}의 잠긴 방을 열었다`);
 }
 
 function doorRoom(state: GameState, x: number, y: number): Room | null {
@@ -710,15 +711,33 @@ function enterRoomIfNeeded(state: GameState): void {
       m.moveGauge = 0;
       activated++;
       const def = defOf(state, m);
-      if (def.named !== undefined) state.events.push({ type: 'warn', text: `네임드 등장! ${def.name}` });
-      else if (def.boss === true) state.events.push({ type: 'warn', text: `보스방! ${def.name}` });
+      if (def.named !== undefined) {
+        state.events.push({ type: 'warn', text: `네임드 등장! ${def.name}` });
+        notifyMates(state, 'warn', `${actorName(state)}님이 네임드 발견! ${def.name} (방 ${r + 1})`);
+      } else if (def.boss === true) {
+        state.events.push({ type: 'warn', text: `보스방! ${def.name}` });
+        notifyMates(state, 'warn', `${actorName(state)}님이 보스방 발견! ${def.name} (방 ${r + 1})`);
+      }
     }
   }
   if (state.goblinMerchant?.roomId === r) {
     state.events.push({ type: 'warn', text: '방 한구석에 암시장 고블린 상인 그릭이 있다!' });
+    notifyMates(state, 'warn', `${actorName(state)}님이 암시장 고블린 상인 그릭을 발견했다! (방 ${r + 1})`);
   }
   const text = activated > 0 ? `방 ${r + 1}에 들어섰다: 몬스터 ${activated}마리가 깨어났다` : `방 ${r + 1}에 들어섰다: 비어 있다`;
   state.events.push({ type: 'room', text });
+}
+
+function actorName(state: GameState): string {
+  return state.party?.[state.me]?.name ?? '파티원';
+}
+
+/** 파티 판이면 다른 파티원에게도 알림을 보낸다 (난수·상태 변경 없음) */
+function notifyMates(state: GameState, type: 'warn' | 'party', text: string): void {
+  if (state.party === null) return;
+  state.party.forEach((p, i) => {
+    if (i !== state.me && !p.gone) p.events.push({ type, text });
+  });
 }
 
 function detectEncounter(state: GameState): void {

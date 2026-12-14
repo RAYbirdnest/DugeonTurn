@@ -36,6 +36,8 @@ export interface ExploreInfo {
   realMs: number;
   /** 방향 패드에서 누르고 있는 방향 (터치) */
   padDir: Dir | null;
+  /** 관전 화면 여부 (전역 방향·무기 교체 연출 상태 오염 방지) */
+  spectating?: boolean;
 }
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, maxPx?: number): void {
@@ -630,18 +632,40 @@ function drawDownedOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, 
   }
 }
 
-/** 파티원 기기: 내 쓰러짐 정보는 상태에 따로 들고 있다 */
+/** 파티원 기기: 내 쓰러짐 정보는 상태에 따로 들고 있다 (관전 시에는 ws._slot을 우선 읽는다) */
 let guestDown = { downTicks: 0, revive: 0 };
 export function setGuestDown(downTicks: number, revive: number): void {
   guestDown = { downTicks, revive };
 }
+interface SlotExtraView {
+  downTicks?: number;
+  revive?: number;
+}
+function slotExtraOf(state: GameState): SlotExtraView | undefined {
+  return (state as unknown as { _slot?: SlotExtraView })._slot;
+}
 function downedTicksOf(state: GameState): number {
-  void state;
-  return guestDown.downTicks;
+  return slotExtraOf(state)?.downTicks ?? guestDown.downTicks;
 }
 function reviveOf(state: GameState): number {
-  void state;
-  return guestDown.revive;
+  return slotExtraOf(state)?.revive ?? guestDown.revive;
+}
+
+/** 살리는 사람 화면 하단·중앙에 부활 진행 바를 띄워 실수로 움직여 취소되는 상황을 줄인다 */
+function drawRevivingBar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
+  if (state.phase !== 'explore') return;
+  const hero = state.hero;
+  const target = mateViews(state).find(
+    (m) => !m.gone && m.phase === 'downed' && m.revive > 0 && Math.abs(m.x - hero.x) + Math.abs(m.y - hero.y) <= 1,
+  );
+  if (target === undefined) return;
+  const bw = Math.min(420, w * 0.6);
+  const by = state.extract !== null ? h * 0.56 : h * 0.68;
+  panel(ctx, { x: w / 2 - bw / 2 - 12, y: by - 36, w: bw + 24, h: 68 }, { accent: 'rgba(143,224,106,0.85)' });
+  const sec = (((REVIVE_TICKS - target.revive) * TICK_MS) / 1000).toFixed(1);
+  text(ctx, fit(ctx, `${target.name} 살리는 중… ${sec}초`, bw, 14, true, false, 16), w / 2, by - 28, 14, '#bdf0a0', 'center', true, 16);
+  meter(ctx, w / 2 - bw / 2, by - 6, bw, 12, target.revive / REVIVE_TICKS, '#8fe06a');
+  text(ctx, fit(ctx, '완료 시 내 체력 절반 소모 · 움직이면 취소', bw, 11, false, false, 13), w / 2, by + 11, 11, T.textSub, 'center', false, 13);
 }
 
 function valueOf(items: readonly Item[]): number {
@@ -1132,7 +1156,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const cls = CLASSES[hero.classId];
   const px = hero.x * ts - camX + ts / 2;
   const py = hero.y * ts - camY + ts / 2;
-  trackFacing(hero.x, hero.y);
+  if (info.spectating !== true) trackFacing(hero.x, hero.y);
   if (state.phase === 'downed') {
     drawSkull(ctx, px, py, ts * 0.42, cls.color);
   } else {
@@ -1260,8 +1284,11 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const label = UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (E/F)`;
     button(ctx, L.interact, label, { kind: 'primary', size: UI.touch ? 15 : 13, title: true });
   }
-  noteWeaponSwap(state, info.realMs);
-  drawSwapFlash(ctx, w, L.hotbar !== null ? L.hotbar.box.y - 40 : L.swap !== null ? L.swap.y - (L.map.h + 30) : h - 120, state, info.realMs);
+  if (info.spectating !== true) {
+    noteWeaponSwap(state, info.realMs);
+    drawSwapFlash(ctx, w, L.hotbar !== null ? L.hotbar.box.y - 40 : L.swap !== null ? L.swap.y - (L.map.h + 30) : h - 120, state, info.realMs);
+    drawRevivingBar(ctx, w, h, state);
+  }
 
   // 탈출 충전
   if (state.extract !== null) {
