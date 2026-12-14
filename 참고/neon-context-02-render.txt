@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 de89efc (v0.43). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14609줄
+# neon-context-02-render.txt · 코드 기준 커밋 c4db9dc (v0.44). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14685줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -94,7 +94,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (2745줄) =====
+===== FILE: src/render/combat.ts (2821줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -216,9 +216,13 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   if (shake.x !== 0 || shake.y !== 0) ctx.translate(shake.x, shake.y);
   drawBackground(ctx, w, h, L, state, enc, vDist, now);
   drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : Math.max(0, fxNow - lastEnemyHit.born), fxNow, vDist);
-  const ld = defOf(state, state.monsters[enc.leaderId]);
+  const leaderMon = state.monsters[enc.leaderId];
+  const ld = defOf(state, leaderMon);
   const boss = ld.boss === true || ld.named !== undefined;
   if (boss) drawTopBar(ctx, L, state, enc, view.realMs);
+  if (leaderMon.boss?.raid !== undefined && leaderMon.boss.raid.allies.length > 1) {
+    drawBossRaidPanel(ctx, L, state, leaderMon, view.realMs);
+  }
   const pad = 12 * L.s;
   if (state.rival === null) {
     drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
@@ -836,13 +840,18 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const def = defOf(state, leader);
   const members: Monster[] = [leader, ...enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive)];
   const tail = members.length > 1 ? ` · 무리 ${members.length}마리` : '';
+  const raidOn = (leader.boss?.raid?.allies.length ?? 0) > 1;
   const tag =
     def.named !== undefined
       ? '[네임드] '
       : def.boss === true && leader.kind !== 'stalker' && leader.kind !== 'rival'
         ? leader.boss?.phase === 2
-          ? '[보스 · 2P] '
-          : '[보스] '
+          ? raidOn
+            ? '[협동 보스 · 2P] '
+            : '[보스 · 2P] '
+          : raidOn
+            ? '[협동 보스] '
+            : '[보스] '
         : '';
   const titleMaxPx = Math.max(10, Math.floor(r.h * 0.28));
   const subMaxPx = Math.max(9, Math.floor(r.h * 0.22));
@@ -985,6 +994,73 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
     text(ctx, fit(ctx, rightText, rw, 10.5 * s, true, false, maxPx), r.x + r.w - padX, y + h / 2 + 0.5, 10.5 * s, '#f2deb4', 'right', true, 'middle', maxPx);
   }
   return h;
+}
+
+/** 보스방 2인 협동 레이드 참가 파티원 미니 상태바 (오른쪽 상단 L.info 안전 영역) */
+function drawBossRaidPanel(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, leader: Monster, now: number): void {
+  const allies = leader.boss?.raid?.allies;
+  if (allies === undefined || allies.length < 2) return;
+  const s = L.s;
+  const pad = 7 * s;
+  const headH = (UI.compact ? 20 : 22) * s;
+  const rowH = (UI.compact ? 38 : 44) * s;
+  const gap = 5 * s;
+  const maxBot = (UI.compact ? L.potion.y : L.retreat.y) - 8 * s;
+  const x = L.info.x;
+  const y = L.info.y;
+  const w = L.info.w;
+  const desiredH = pad * 2 + headH + allies.length * rowH + (allies.length - 1) * gap;
+  const availH = maxBot - y;
+  if (availH < headH + rowH) return;
+  const h = Math.min(desiredH, availH);
+  const pulse = 0.65 + 0.35 * Math.sin(now / 180);
+
+  panel(ctx, { x, y, w, h }, 0.78, 'rgba(224,183,90,0.72)');
+  const headMax = Math.max(10, Math.floor(13 * s));
+  text(ctx, fit(ctx, `⚔ 협동 레이드 (${allies.length}명)`, w - pad * 2, 11.5 * s, true, false, headMax), x + pad, y + pad, 11.5 * s, '#ffe49e', 'left', true, 'top', headMax);
+
+  let ry = y + pad + headH;
+  for (const a of allies) {
+    if (ry + rowH > y + h + 2) break;
+    const isMe = a.slot === state.me;
+    const cls = CLASSES[a.classId];
+    const borderCol = a.isTarget ? `rgba(255,196,74,${0.65 + 0.3 * pulse})` : isMe ? 'rgba(143,216,255,0.5)' : 'rgba(168,131,76,0.32)';
+    panel(ctx, { x: x + pad, y: ry, w: w - pad * 2, h: rowH }, 0.72, borderCol);
+
+    const ix = x + pad + 6 * s;
+    const iw = w - pad * 2 - 12 * s;
+    const nameMax = Math.max(9, Math.floor(rowH * 0.3));
+    const subMax = Math.max(8, Math.floor(rowH * 0.24));
+
+    // 직업 색상 점 + 이름 + (나)
+    ctx.save();
+    ctx.fillStyle = cls.color;
+    ctx.beginPath();
+    ctx.arc(ix + 4 * s, ry + 11 * s, 3.8 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const crownW = a.isTarget ? 54 * s : 0;
+    const nameLabel = `${a.name}${isMe ? ' (나)' : ''}`;
+    text(ctx, fit(ctx, nameLabel, Math.max(24, iw - 12 * s - crownW), 11 * s, true, false, nameMax), ix + 12 * s, ry + 5 * s, 11 * s, isMe ? '#ffe9a8' : '#ece0c2', 'left', true, 'top', nameMax);
+
+    if (a.isTarget) {
+      text(ctx, '👑 어그로', ix + iw, ry + 5 * s, 9.5 * s, '#ffd24a', 'right', true, 'top', subMax);
+    }
+
+    // 거리 + 체력 숫자
+    const distLab = `거리 ${a.distance} ${DIST_LABEL[Math.max(0, Math.min(2, a.distance - 1))]}`;
+    const hpRatio = a.hp / Math.max(1, a.maxHp);
+    const hpCol = hpRatio > 0.6 ? '#5fd16a' : hpRatio > 0.3 ? '#e0b040' : '#ff5a4a';
+    const midY = ry + Math.round(rowH * 0.48);
+    text(ctx, distLab, ix, midY, 9.5 * s, a.distance === 1 ? '#ffb878' : '#b8d8f0', 'left', true, 'top', subMax);
+    text(ctx, `${a.hp}/${a.maxHp}`, ix + iw, midY, 9.5 * s, hpCol, 'right', true, 'top', subMax);
+
+    // 체력 막대
+    const barY = ry + rowH - 8 * s;
+    bar(ctx, ix, barY, iw, 5 * s, hpRatio, hpCol, `raid.hp.${a.slot}`);
+    ry += rowH + gap;
+  }
 }
 
 function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
