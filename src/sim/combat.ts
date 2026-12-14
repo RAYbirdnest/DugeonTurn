@@ -504,6 +504,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   h.nextCrit = false;
   h.shield = 0;
   h.backstepEvadeTicks = 0;
+  h.goblinOpen = false;
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
   const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';

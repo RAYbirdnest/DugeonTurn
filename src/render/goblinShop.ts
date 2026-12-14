@@ -11,8 +11,9 @@ import { button, coin, fit, font, panel, rowPlate, T, txt } from './theme';
 
 export function openGoblinShop(state: GameState): GoblinMerchant | null {
   if (state.phase !== 'explore') return null;
+  if (state.hero.goblinOpen !== true) return null;
   const gm = state.goblinMerchant ?? null;
-  if (gm === null || !gm.open) return null;
+  if (gm === null) return null;
   if (gm.x !== state.hero.x || gm.y !== state.hero.y) return null;
   return gm;
 }

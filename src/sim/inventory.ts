@@ -2,7 +2,7 @@
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
-import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
+import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -172,6 +172,23 @@ export function placeInBag(state: GameState, item: Item): boolean {
   return placeIn(state.bag, c, r, item);
 }
 
+/** 아이템 전체 수량이 가방(또는 골드 주머니)에 손실 없이 들어갈 수 있는지 사전 확인한다 */
+export function canFitInBag(state: GameState, item: Item): boolean {
+  if (item.baseId === 'dungeonGold') {
+    return findGoldPouch(state) !== null && GOLD_POUCH_MAX - pouchGold(state) >= stackCount(item);
+  }
+  const need = stackCount(item);
+  if (isConsumable(item)) {
+    let free = 0;
+    for (const e of state.bag) {
+      if (canStack(item, e.item)) free += stackRoom(e.item);
+    }
+    if (free >= need) return true;
+  }
+  const [c, r] = bagDims(state);
+  return findFreeSpot(state.bag, c, r, item) !== null;
+}
+
 /**
  * 가방에 넣는다. 던전 금화는 골드 주머니에 자동 합산되고, 소모품은 같은 소모품에 먼저 합친다.
  */
@@ -260,6 +277,9 @@ export function tidyBag(state: GameState): boolean {
 
 export function packItems(items: readonly Item[], cols: number, rows: number): { placed: GridEntry[]; overflow: Item[] } {
   const order = [...items].sort((a, b) => {
+    const pa = a.baseId === 'goldPouch' ? 0 : 1;
+    const pb = b.baseId === 'goldPouch' ? 0 : 1;
+    if (pa !== pb) return pa - pb;
     const ba = itemBase(a);
     const bb = itemBase(b);
     return (
@@ -311,6 +331,7 @@ function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntr
     if (ok) return { entries, overflow: [] };
   }
   const packed = packItems([...keep.map((e) => e.item), ...extra], nc, nr);
+  if (packed.overflow.some((it) => it.baseId === 'goldPouch')) return null;
   if (packed.overflow.length > 0 && state.phase !== 'lobby') return null;
   return { entries: packed.placed, overflow: packed.overflow };
 }
@@ -648,6 +669,7 @@ export function dropItemHere(state: GameState, item: Item): void {
 }
 
 function dropToGround(state: GameState, item: Item): void {
+  if (item.baseId === 'goldPouch') return;
   const here = accessibleContainer(state);
   if (here !== undefined) {
     pushStacked(here.items, item);
@@ -782,7 +804,21 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'stack': {
       const src = findSource(state, cmd.itemId);
       const target = state.bag.find((e) => e.item.id === cmd.targetId);
-      if (src === null || target === undefined || src.from === 'equip' || !canStack(src.item, target.item)) return true;
+      if (src === null || target === undefined || src.from === 'equip') return true;
+      if (src.item.baseId === 'dungeonGold' && target.item.baseId === 'goldPouch') {
+        const before = stackCount(src.item);
+        const moved = addGoldToPouch(state, before);
+        if (moved <= 0) {
+          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          return true;
+        }
+        src.item.count = before - moved;
+        if (stackCount(src.item) <= 0) removeFromSource(state, src);
+        const tail = stackCount(src.item) > 0 ? ' · 주머니 가득 참' : '';
+        log(state, src.from === 'container' ? 'loot' : 'inventory', `골드 주머니에 +${moved}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G${tail})`);
+        return true;
+      }
+      if (!canStack(src.item, target.item)) return true;
       const moved = moveStack(src.item, target.item);
       if (stackCount(src.item) <= 0) removeFromSource(state, src);
       log(state, src.from === 'container' ? 'loot' : 'inventory', `합쳤다: ${itemBase(target.item).name} +${moved} (${stackCount(target.item)}개)`);
@@ -930,7 +966,9 @@ function changeBag(state: GameState, newBag: Item | null, src: Source, dropOld: 
   state.bag = fit.entries;
   state.equipment.bag = newBag;
   recomputeHero(state);
-  for (const it of fit.overflow) dropToGround(state, it);
+  for (const it of fit.overflow) {
+    if (it.baseId !== 'goldPouch') dropToGround(state, it);
+  }
   if ((dropOld || oldToGround) && old !== null) dropToGround(state, old);
   const [c, r] = bagDims(state);
   const moved = fit.overflow.length > 0 ? ` · 넘친 ${fit.overflow.length}개는 창고로` : '';

@@ -309,6 +309,8 @@ export interface Hero {
   buffPower: number;
   /** 지금 열려 있는 이벤트 선택지 (없으면 -1) */
   siteId: number;
+  /** 던전 내 고블린 상인 창 열림 여부 (영웅별 개별 상태) */
+  goblinOpen?: boolean;
   /** 이번 전투의 첫 공격이 아직 남았다 (퍽: 첫 공격 피해) */
   openerReady: boolean;
   /** 퍽 1회 효과를 이번 판에 썼다 (자물쇠 따기 · 불사) */

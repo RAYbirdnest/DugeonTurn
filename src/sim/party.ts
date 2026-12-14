@@ -182,8 +182,8 @@ export function addMember(state: GameState, m: MemberInfo): number {
     if (!placeInPocket(state, copy) && addToBag(state, copy) === 'none') overflow.push(copy);
   }
   for (const it of overflow) dropItemHere(state, it);
-  // 던전 전용 빈 골드 주머니(0/500G) 지급
-  ensureGoldPouch(state);
+  // 던전 전용 빈 골드 주머니(0/500G) 지급 (넘친 물건은 방장 창고가 아닌 파티원 발밑으로)
+  ensureGoldPouch(state, (it) => dropItemHere(state, it));
   recomputeHero(state);
   state.hero.hp = state.hero.maxHp;
   state.hero.stamina = state.hero.derived.staminaMax;
@@ -217,6 +217,7 @@ function downIfDead(state: GameState): void {
   state.hero.hp = 0;
   state.hero.combatGauge = 0;
   state.hero.debuffs = [];
+  state.hero.goblinOpen = false;
   p.downTicks = DOWN_TICKS;
   p.revive = 0;
   state.events.push({ type: 'downed', text: '쓰러졌다! 파티원이 옆에서 5초 가만히 있으면 살아난다 (90초 안에)' });

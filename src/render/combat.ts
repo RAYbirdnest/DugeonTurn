@@ -63,8 +63,8 @@ export interface CombatView {
   fxMs?: number;
   /** 마법사 마법진 가이드·획 상태 */
   spellGuide?: SpellGuideView | null;
-  /** 중앙 원 → 목표 원 슬링 패링 드래그 좌표 */
-  parryDrag?: { x: number; y: number } | null;
+  /** 중앙 원 → 목표 원 슬링 패링 드래그 좌표 (armed: 조기 투입 대기 중) */
+  parryDrag?: { x: number; y: number; armed?: boolean } | null;
   /** 연속 공격 진자 왕복 흘려내기 현재 수평 오프셋(-1..1) */
   pendulumOffset?: number;
 }
@@ -1662,14 +1662,15 @@ function drawSlingParryWidget(
   close: number,
   remainNorm: number,
   showGuideLine: boolean,
-  dragPos: { x: number; y: number } | null,
+  dragPos: { x: number; y: number; armed?: boolean } | null,
   s: number,
   realMs: number,
 ): void {
   const { cx, cy, coreR, sockX, sockY, sockR, angle } = pw;
   const dragging = dragPos !== null;
-  const handleX = dragging ? dragPos.x : cx;
-  const handleY = dragging ? dragPos.y : cy;
+  const armed = dragPos?.armed === true;
+  const handleX = armed ? sockX : dragging ? dragPos.x : cx;
+  const handleY = armed ? sockY : dragging ? dragPos.y : cy;
 
   ctx.save();
   // 1. 은은한 점선 유도선 (일반 던전만 표시, 나이트메어는 쐐기와 목표 원 윤곽만 표시)
@@ -1755,6 +1756,18 @@ function drawSlingParryWidget(
               ? '⬡'
               : '🛡️';
   text(ctx, sockSym, sockX, sockY + 1, sR * 0.72, '#fff6dc', 'center', true, 'middle', Math.max(12, Math.floor(sR * 0.9)));
+
+  if (armed) {
+    ctx.save();
+    ctx.strokeStyle = '#fff5b8';
+    ctx.globalAlpha = 0.72 + 0.25 * Math.sin(realMs / 70);
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath();
+    ctx.arc(sockX, sockY, sR + 5 * s, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    text(ctx, '타이밍에 놓기!', sockX, sockY - sR - 10 * s, 11.5 * s, '#fff5b8', 'center', true, 'bottom', 14);
+  }
 
   // 4. 중앙 원 원래 자리 앵커 링 (드래그 중일 때 원점 표시)
   if (dragging) {
