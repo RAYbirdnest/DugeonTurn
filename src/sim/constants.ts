@@ -123,6 +123,13 @@ export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
 export const RETREAT_CD_TICKS = 50;
 export const BACKSTEP_CD_TICKS = 40;
+/** 공격 패턴 중/직전 긴급 물러나기 회피 시 다음 물러나기 쿨타임 배율(%) — 근접 1.5배 · 원거리 1.2배 */
+export const BACKSTEP_PENALTY_MELEE_PCT = 150;
+export const BACKSTEP_PENALTY_RANGED_PCT = 120;
+/** 긴급 물러나기 회피 시 보스 패턴 회피 확률(%) (일반·엘리트·네임드는 100%) */
+export const BACKSTEP_BOSS_EVADE_PCT = 50;
+/** 공격 패턴 직전 선제 물러나기 시 다음 패턴 자동 회피 유효 시간(틱, 1.2초) */
+export const BACKSTEP_PRE_EVADE_TICKS = 12;
 /** 후퇴 성공 시 몬스터가 멈춰 있는 시간 */
 export const RETREAT_STUN_TICKS = 15;
 /** 후퇴 성공 후 조우가 일어나지 않는 시간 */
@@ -187,6 +194,8 @@ export const BAG_DIMS: Readonly<Record<'common' | 'uncommon' | 'rare' | 'unique'
 /** 안전 주머니 3칸. 죽어도 남는다. 보물(잡템)·반지·목걸이만 넣을 수 있다 */
 export const POCKET_COLS = 3;
 export const POCKET_ROWS = 1;
+/** 인게임 골드 주머니 최대 파밍 한도 */
+export const GOLD_POUCH_MAX = 500;
 /** 상자 하나에 든 아이템 수 */
 export const CHEST_ITEM_MIN = 2;
 export const CHEST_ITEM_MAX = 4;

@@ -36,10 +36,13 @@ export type Cmd =
   | { kind: 'split'; itemId: number; count: number }
   /** 가방 정리: 큰 것부터 빈틈없이 다시 놓는다 (다 안 들어가면 그대로 둔다) */
   | { kind: 'tidy' }
-  /** 탐험: 발밑 상자·시체·이벤트·미믹 상호작용 */
+  /** 탐험: 발밑 상자·시체·이벤트·미믹·고블린 상인 상호작용 */
   | { kind: 'interact' }
   /** 던전 이벤트 선택지 (opt -1: 그냥 지나간다) */
   | { kind: 'site'; id: number; opt: number }
+  /** 던전 내 고블린 상인 구매 · 닫기 */
+  | { kind: 'goblinBuy'; offerId: number }
+  | { kind: 'goblinClose' }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag';
@@ -233,6 +236,23 @@ export interface Site {
   used: boolean;
 }
 
+/** 던전 내 고블린 상인 판매 품목 */
+export interface GoblinOffer {
+  id: number;
+  item: Item;
+  price: number;
+  sold: boolean;
+}
+
+/** 던전 내 고블린 상인 (던전에서 번 골드 주머니의 금화로 즉시 거래) */
+export interface GoblinMerchant {
+  x: number;
+  y: number;
+  roomId: number;
+  open: boolean;
+  offers: GoblinOffer[];
+}
+
 export interface Extraction {
   exitId: number;
   progress: number;
@@ -265,6 +285,10 @@ export interface Hero {
   itemCd: number;
   retreatCd: number;
   backstepCd: number;
+  /** 현재 물러나기 쿨타임 최대치 (긴급 회피 패널티 반영용) */
+  backstepCdMax?: number;
+  /** 공격 패턴 직전 선제 물러나기 회피 유효 남은 틱 */
+  backstepEvadeTicks?: number;
   /** 후퇴 직후 조우가 일어나지 않는 남은 틱 */
   encounterImmune: number;
   /** 스테미너 (10배 정수). 달리기에 쓰고 민첩에 따라 차오른다 */
@@ -379,6 +403,8 @@ export interface Check {
   dir: SwipeDir;
   difficulty: number;
   grade: Grade | null;
+  /** 긴급 물러나기로 회피된 패턴 여부 */
+  evaded?: boolean;
   /** 막지 못하면 거는 디버프 */
   debuff?: DebuffSpec;
 }
@@ -537,6 +563,8 @@ export interface GameState {
   kills: Partial<Record<MonsterKind, number>>;
   /** 던전 이벤트 자리 */
   sites: Site[];
+  /** 던전 내 고블린 상인 */
+  goblinMerchant?: GoblinMerchant | null;
   /** 모든 방을 정리해 숨겨진 상자가 나타났다 */
   hiddenSpawned: boolean;
   /** 잠긴 문 안내를 마지막으로 띄운 틱 (같은 말을 계속 띄우지 않게) */
