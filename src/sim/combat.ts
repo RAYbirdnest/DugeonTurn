@@ -264,7 +264,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       : h.classId === 'ranger' && w.ranged
         ? { label: '빠른 속사', ok: true, note: `과녁 클릭 · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
         : h.classId === 'mage' && isMagic
-          ? { label: '비전탄', ok: true, note: `룬 ─ · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
+          ? { label: '비전탄', ok: true, note: `별자리 결속 · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
           : { label: '기본 공격', ok: true, note: `${isMagic ? '마법' : '물리'} ${distMult}% · ${basicDamage(h, d)}`, color: isMagic ? DMG_COLOR.magic : DMG_COLOR.phys };
   const approach: ActionInfo = { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 근접' };
   const imminent = isPatternImminent(state, enc);
@@ -667,7 +667,7 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
     const timeBonus = Math.floor((totalTicks * 9) / 10);
     const powerPct = GROGGY_MAGE_BASE_PCT + Math.floor((score * GROGGY_MAGE_RUNE_BONUS_PCT) / 100) + timeBonus;
     const label = score >= 85 ? '비전 붕괴 완벽!' : score >= 55 ? '비전 붕괴!' : '비전 폭발';
-    log(state, 'heroAct', `${label} (${score}%)`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, magic: true, finisher: 'mageCollapse', runeShape: 'star', score } });
+    log(state, 'heroAct', `${label} (${score}%)`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, magic: true, finisher: 'mageCollapse', runeShape: 'star', spellVfx: 'arcane', score } });
     heroStrike(state, enc, leader, w.damage, powerPct, 0, label, { pierceGuard: true, dmgType: 'magic' });
     return;
   }
@@ -710,6 +710,24 @@ function heroTurn(state: GameState, enc: Encounter): void {
   if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
   h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(h.derived.combatFill, h.debuffs));
   if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
+}
+
+function spellVfxOf(id: SkillId | null): CombatFx['spellVfx'] {
+  switch (id) {
+    case 'fireball':
+      return 'fireball';
+    case 'frostNova':
+      return 'frost';
+    case 'thunderbolt':
+    case 'chainLightning':
+      return 'lightning';
+    case 'arcaneShield':
+      return 'shield';
+    case 'meteor':
+      return 'meteor';
+    default:
+      return 'arcane';
+  }
 }
 
 function evalMageRune(
@@ -812,7 +830,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
           amount: 0,
           label: castLabel,
           ranged: w.ranged,
-          ...(isMageMagic ? { magic: true } : {}),
+          ...(isMageMagic ? { magic: true, spellVfx: spellVfxOf(id) } : {}),
           ...(rune !== null ? { runeGrade: rune.grade, runeShape, ...(rune.score !== undefined ? { score: rune.score } : {}) } : {}),
           ...(castDebuff !== undefined ? { debuff: castDebuff } : {}),
         },
@@ -884,6 +902,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
             magic: true,
             runeGrade: rune.grade,
             runeShape: 'line',
+            spellVfx: 'arcane',
             ...(rune.score !== undefined ? { score: rune.score } : {}),
             ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}),
           },
