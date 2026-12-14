@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.40단계 (v0.40 · Gemini NEON 019)**
+
+- 파티 UX 개선(`src/render/lobby.ts`·`src/render/render.ts`·`src/render/overlays.ts`): 파티원(게스트) 로비 홈에 방장 선택 던전 테마·난이도(나이트메어 200G) 배지 표시, 탐험 화면 가장자리 화면 밖 파티원 방향·거리 포인터(직업 토큰·전투 ⚔·쓰러짐 붉은 해골 카운트다운) 및 상단 긴급 구조 배지 추가, 지도(`M`) 쓰러진 파티원 맥박·남은 시간 및 전투 중 표기 보강
+
 **4.39단계 (v0.39 · Gemini NEON 018)**
 
 - 파티 멀티플레이 안정화 버그 8건 수정(`src/main.ts`·`src/net/sync.ts`·`src/online/p2p.ts`·`src/profile.ts`): 로비 `Enter` 키 파티 입장/준비 통일(`triggerLobbyEnter`), 게스트 `watchNewCheck` 호출 복구, 쓰러짐(`downed`) 상태 입력 차단·전투 UI/큐 정리, 관전 모드 전투 연출 이벤트(`watch.ev`)·`spawnCombatVfx`/`drawSlash` 연동, 전투 중 사망 시 `drawEndBar` 표시 복구, 방장 선택 던전 테마(`partyTheme`) 게스트 동기화, 게스트 가방·안전 주머니 `cleanItemList` 검증, WebRTC 청크 파싱 범위 검사·버퍼 상한 및 게스트 `acc` 음수 역행 방지

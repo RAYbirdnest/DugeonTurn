@@ -29,6 +29,7 @@ import { drawLobbyBg } from './lobbyBg';
 import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
+import { NIGHTMARE_FEE } from '../profile';
 import { megaphoneIcon } from './news';
 import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
 
@@ -329,6 +330,8 @@ interface HomeLayout {
   center: Rect;
   enter: Rect;
   solo: Rect | null;
+  /** 파티원(게스트): 방장이 고른 던전 테마·난이도 안내 배지 */
+  partyPlan: Rect | null;
   /** 무료 기본 보급품 수령 버튼 (수령 가능할 때만) */
   supply: Rect | null;
   /** 던전 테마 칩 2개 (파티원이면 없음) */
@@ -371,10 +374,12 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const themeY = diffY - dh - (UI.compact ? 5 : 6 * s);
   const diff = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: diffY, w: dw, h: dh }));
   const theme = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: themeY, w: dw, h: dh }));
+  const planH = UI.compact ? 28 : 30 * s;
+  const partyPlan = guest && solo !== null ? { x: enter.x, y: solo.y - planH - (UI.compact ? 5 : 7 * s), w: enter.w, h: planH } : null;
   const supH = UI.compact ? 36 : 36 * s;
-  const supAnchorY = solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : enter.y;
+  const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : enter.y;
   const supply = canClaimSupply ? { x: enter.x, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: enter.w, h: supH } : null;
-  return { s, left, right, center, enter, solo, supply, theme, diff, chat, news: newsBox };
+  return { s, left, right, center, enter, solo, partyPlan, supply, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -625,8 +630,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const nameS = (UI.compact ? 22 : 30) * s;
   const below = UI.compact ? 96 : 150 * s;
   const themeExtra = H.theme.length > 0 ? H.theme[0].h + 6 : 0;
+  const planExtra = H.partyPlan !== null ? H.partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
   const supplyExtra = H.supply !== null ? H.supply.h + (UI.compact ? 6 : 8 * s) : 0;
-  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra - supplyExtra));
+  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - planExtra - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra - supplyExtra));
   const fx = C.x + (C.w - fs) / 2;
   const fy = C.y + (UI.compact ? 2 : 6 * s);
   // 발밑 빛
@@ -638,7 +644,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const fr = { x: fx, y: fy, w: fs, h: fs };
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
-  const limitY = (H.supply ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
+  const limitY = (H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
@@ -711,6 +717,18 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 17 : 20, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
+  if (H.partyPlan !== null && p !== null) {
+    const me = p.members.find((m) => m.me);
+    const isNm = info.difficulty === 'nightmare';
+    const curT: DungeonTheme = info.dungeonTheme ?? 'dungeon';
+    const themeTag = curT === 'castle' ? `🏰 ${THEME_LABEL[curT]}` : `⛏ ${THEME_LABEL[curT]}`;
+    const diffTag = isNm ? `☠ ${DIFFICULTY_LABEL[info.difficulty]} (${NIGHTMARE_FEE}G)` : DIFFICULTY_LABEL[info.difficulty];
+    const accent = isNm ? '#ff5a7a' : curT === 'castle' ? '#d47a96' : T.gold;
+    const planLabel = me?.linked === true ? `방장 선택 · ${themeTag} · ${diffTag}` : `방장 설정 동기화 중… (${themeTag} · ${diffTag})`;
+    const pMax = Math.max(10, Math.floor(H.partyPlan.h * 0.48));
+    panel(ctx, H.partyPlan, { tone: 'inset', accent, corners: false });
+    txt(ctx, fit(ctx, planLabel, H.partyPlan.w - 14 * s, 11.5 * s, true, false, pMax), H.partyPlan.x + H.partyPlan.w / 2, H.partyPlan.y + H.partyPlan.h / 2 + 0.5, 11.5 * s, isNm ? '#ffb0c0' : T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: pMax });
+  }
   if (H.supply !== null) button(ctx, H.supply, '📦 기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
   // 던전 테마: 지하미궁 · 저주받은 성
   const themes: DungeonTheme[] = ['dungeon', 'castle'];
