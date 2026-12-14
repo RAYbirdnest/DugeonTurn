@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 13c0921 (v0.44). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4858줄
+# neon-context-03-main.txt · 코드 기준 커밋 3a3e38a (v0.45). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4891줄
 
 
-===== FILE: src/main.ts (4858줄) =====
+===== FILE: src/main.ts (4891줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -917,10 +917,14 @@ function sendGrade(c: Check, grade: Grade, offsetMs: number): void {
 }
 
 /** 매 프레임: 연속 터치에서 놓친 박자를 Miss로 채우고, 전사 차징은 그로기 종료 직전 자동 발동한다 */
+function isTripleSlash(c: Check | null): boolean {
+  return c !== null && c.type === 'multi' && c.bossTag === 'tripleSlash';
+}
+
 function syncJudge(): void {
   const curCk = currentCheck();
-  if (parryDrag !== null && (curCk === null || curCk.id !== parryDrag.checkId || curCk.type === 'multi')) parryDrag = null;
-  if (pendulum !== null && (curCk === null || curCk.id !== pendulum.checkId || curCk.type !== 'multi')) pendulum = null;
+  if (parryDrag !== null && (curCk === null || curCk.id !== parryDrag.checkId || (curCk.type === 'multi' && !isTripleSlash(curCk)))) parryDrag = null;
+  if (pendulum !== null && (curCk === null || curCk.id !== pendulum.checkId || curCk.type !== 'multi' || isTripleSlash(curCk))) pendulum = null;
   if (mageCircleMode(state) === null) {
     if (spellSelectedAction !== null) spellSelectedAction = null;
     if (spellDraw !== null) spellDraw = null;
@@ -1056,6 +1060,24 @@ function triggerSocketParry(c: Check, forceMiss = false, allowEarlyMiss = false)
   }
   const grade: Grade = forceMiss ? 'miss' : gradeOf(off, win);
   sendGrade(c, grade, off);
+  return true;
+}
+
+/** 해골 왕 「왕의 3연 참격」 3연속 슬링 패링 1박자 판정 */
+function triggerTripleSlashBeat(c: Check, allowEarlyMiss = false): boolean {
+  if (!isTripleSlash(c)) return false;
+  if (flushExpiredMultiBeats(c)) return false;
+  const j = judgeFor(c);
+  if (j.sent) return false;
+  const beats = beatTimesMs(c);
+  const i = j.beats.length;
+  if (i >= beats.length) return false;
+  const win = windowsFor(c, bonusMs());
+  const off = inputMs() - beats[i];
+  const minOff = allowEarlyMiss ? -Math.min(BEAT_EARLY_IGNORE_MS, win.bad + 90) : -win.bad;
+  if (off < minOff) return false;
+  j.beats.push(gradeOf(off, win));
+  if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), off);
   return true;
 }
 
@@ -2101,9 +2123,11 @@ canvas.addEventListener('pointerdown', (e) => {
     // 적 공격 방어(스킬체크): 좌클릭 탭을 쓰지 않고 중앙 원 → 목표 원 드래그 / 연속 공격 좌↔우 진자 왕복으로 대응
     const ac = currentCheck();
     if (ac !== null) {
-      const pw = parryWidgetGeom(cssW, cssH, state);
+      const triple = isTripleSlash(ac);
+      if (triple) flushExpiredMultiBeats(ac);
+      const pw = parryWidgetGeom(cssW, cssH, state, triple ? judgeFor(ac).beats.length : 0);
       if (pw !== null) {
-        if (ac.type === 'multi') {
+        if (ac.type === 'multi' && !triple) {
           flushExpiredMultiBeats(ac);
           pendulum = { pointerId: e.pointerId, checkId: ac.id, beatIdx: judgeFor(ac).beats.length, pivotX: x, minX: x, maxX: x, offsetX: 0 };
           return;
@@ -2278,7 +2302,12 @@ canvas.addEventListener('pointermove', (e) => {
   }
   if (parryDrag !== null && e.pointerId === parryDrag.pointerId) {
     const c = currentCheck();
-    const pw = parryWidgetGeom(cssW, cssH, state);
+    const triple = isTripleSlash(c);
+    if (c !== null && triple && flushExpiredMultiBeats(c)) {
+      parryDrag = null;
+      return;
+    }
+    const pw = parryWidgetGeom(cssW, cssH, state, c !== null && triple ? judgeFor(c).beats.length : 0);
     if (c === null || pw === null || c.id !== parryDrag.checkId) {
       parryDrag = null;
       return;
@@ -2289,13 +2318,15 @@ canvas.addEventListener('pointermove', (e) => {
     // 목표 원(소켓)에 판정 창 안으로 도달하면 즉시 발동, 판정 창 이전 조기 투입이면 해제 대기 상태로 유지
     if (distToSock <= pw.sockR * 1.28) {
       if (!parryDrag.inSocket) {
-        if (triggerSocketParry(c, false, false)) {
+        const hit = triple ? triggerTripleSlashBeat(c, false) : triggerSocketParry(c, false, false);
+        if (hit) {
           const style = slashStyleOf(state.hero.classId);
           slashStart(pw.cx, pw.cy, style);
           slashMove(pw.sockX, pw.sockY);
           slashEnd();
           haptic('ok');
-          parryDrag = null;
+          if (!triple || judgeFor(c).sent) parryDrag = null;
+          else parryDrag.inSocket = false;
         } else {
           parryDrag.inSocket = true;
           haptic('tap');
@@ -2464,12 +2495,14 @@ const releasePointer = (e: PointerEvent): void => {
     parryDrag = null;
     if (e.type === 'pointerup') {
       const c = currentCheck();
-      const pw = parryWidgetGeom(cssW, cssH, state);
-      if (c !== null && pw !== null && c.id === drag.checkId && c.type !== 'multi') {
+      const triple = isTripleSlash(c);
+      const pw = parryWidgetGeom(cssW, cssH, state, c !== null && triple ? judgeFor(c).beats.length : 0);
+      if (c !== null && pw !== null && c.id === drag.checkId && (c.type !== 'multi' || triple)) {
         const rx = e.clientX - canvasLeft;
         const ry = e.clientY - canvasTop;
         const inSock = drag.inSocket || Math.hypot(rx - pw.sockX, ry - pw.sockY) <= pw.sockR * 1.28;
-        if (inSock && triggerSocketParry(c, false, true)) {
+        const hit = inSock && (triple ? triggerTripleSlashBeat(c, true) : triggerSocketParry(c, false, true));
+        if (hit) {
           const style = slashStyleOf(state.hero.classId);
           slashStart(pw.cx, pw.cy, style);
           slashMove(pw.sockX, pw.sockY);
