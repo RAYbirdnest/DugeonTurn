@@ -1,24 +1,26 @@
-// 전투 화면에서 누르고 긋는 손가락·마우스 경로에 칼로 벤 듯한 잔상을 남긴다.
-// 그은 점마다 짧게(0.26초) 살아 있고, 최근 점일수록 굵고 밝다. 가만히 누르기만 하면 짧은 사선 베기 자국.
+// 전투 화면에서 누르고 긋는 손가락·마우스 경로에 직업별(근접 칼날 · 레인저 바람 화살 · 마법사 비전 룬) 잔상을 남긴다.
 interface Pt {
   x: number;
   y: number;
   t: number;
 }
 
+export type SlashStyle = 'melee' | 'ranger' | 'mage';
+
 interface Stroke {
   pts: Pt[];
   start: number;
   done: boolean;
+  style: SlashStyle;
 }
 
 const LIFE = 260;
 const TAP_LIFE = 230;
 let strokes: Stroke[] = [];
 
-export function slashStart(x: number, y: number): void {
+export function slashStart(x: number, y: number, style: SlashStyle = 'melee'): void {
   const t = performance.now();
-  strokes.push({ pts: [{ x, y, t }], start: t, done: false });
+  strokes.push({ pts: [{ x, y, t }], start: t, done: false, style });
   if (strokes.length > 6) strokes.shift();
 }
 
@@ -42,6 +44,12 @@ export function slashClear(): void {
   fBursts = [];
 }
 
+function strokePalette(style: SlashStyle): { glow: string; core: string; tip: string } {
+  if (style === 'ranger') return { glow: '#5ee88a', core: '#c8ffd8', tip: '#fff5b8' };
+  if (style === 'mage') return { glow: '#5caeff', core: '#b8ecff', tip: '#e6d8ff' };
+  return { glow: '#ff9a3a', core: '#ffe2b0', tip: '#ffffff' };
+}
+
 /** 잔상 그리기 (전투 화면 맨 위에) */
 export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
   strokes = strokes.filter((s) => !s.done || now - s.pts[s.pts.length - 1].t < Math.max(LIFE, TAP_LIFE));
@@ -51,14 +59,45 @@ export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   for (const s of strokes) {
+    const pal = strokePalette(s.style);
     const moved = s.pts.length > 1;
     if (!moved) {
-      // 탭: 짧은 사선 베기 자국이 그어졌다가 사라진다
       const age = now - s.start;
       if (age >= TAP_LIFE) continue;
       const p = s.pts[0];
-      const draw = Math.min(1, age / 70);
       const fade = 1 - age / TAP_LIFE;
+      if (s.style === 'ranger') {
+        const rad = 10 + (age / TAP_LIFE) * 18;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.75 * fade;
+        ctx.strokeStyle = pal.glow;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+        continue;
+      }
+      if (s.style === 'mage') {
+        const rad = 12 + (age / TAP_LIFE) * 18;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.8 * fade;
+        ctx.strokeStyle = pal.glow;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (k * Math.PI) / 3 + age / 180;
+          const vx = p.x + Math.cos(a) * rad;
+          const vy = p.y + Math.sin(a) * rad;
+          if (k === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+        continue;
+      }
+      const draw = Math.min(1, age / 70);
       const L = 22;
       const x0 = p.x - L;
       const y0 = p.y + L * 0.7;
@@ -82,26 +121,24 @@ export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
     const pts = s.pts.filter((p) => now - p.t < LIFE);
     if (pts.length < 2) continue;
     const n = pts.length;
-    // 바깥 빛 (더하기 합성으로 은은하게)
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 1; i < n; i++) {
       const life = 1 - (now - pts[i].t) / LIFE;
       const taper = i / (n - 1);
       ctx.globalAlpha = 0.28 * life;
-      ctx.strokeStyle = '#ff9a3a';
+      ctx.strokeStyle = pal.glow;
       ctx.lineWidth = 4 + 16 * taper * life;
       ctx.beginPath();
       ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
       ctx.lineTo(pts[i].x, pts[i].y);
       ctx.stroke();
     }
-    // 칼날 (흰 심)
     ctx.globalCompositeOperation = 'source-over';
     for (let i = 1; i < n; i++) {
       const life = 1 - (now - pts[i].t) / LIFE;
       const taper = i / (n - 1);
       ctx.globalAlpha = 0.95 * life;
-      ctx.strokeStyle = taper > 0.7 ? '#ffffff' : '#ffe2b0';
+      ctx.strokeStyle = taper > 0.7 ? pal.tip : pal.core;
       ctx.lineWidth = 1 + 5 * taper * life;
       ctx.beginPath();
       ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
@@ -112,7 +149,7 @@ export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
   ctx.restore();
 }
 
-// ---- 직업별 그로기 피니시 이펙트 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄) ----
+// ---- 직업별 그로기 피니시 이펙트 ----
 
 interface FinisherParticle {
   x: number;
@@ -139,7 +176,6 @@ interface FinisherBurst {
 let fParticles: FinisherParticle[] = [];
 let fBursts: FinisherBurst[] = [];
 
-/** 도적 약점 찌르기: 찌른 좌표에서 단검 관통 섬광 + 충격파 링 + 급소 스파크 */
 export function spawnRogueStab(x: number, y: number, score: number): void {
   const now = performance.now();
   const bullseye = score >= 85;
@@ -164,7 +200,6 @@ export function spawnRogueStab(x: number, y: number, score: number): void {
   if (fParticles.length > 160) fParticles.splice(0, fParticles.length - 160);
 }
 
-/** 전사 승리의 일격: 황금 대참격 + 충격파 + 금빛 불꽃 폭발 */
 export function spawnWarriorStrike(cx: number, cy: number, size: number, score: number): void {
   const now = performance.now();
   const max = score >= 85;
@@ -189,7 +224,6 @@ export function spawnWarriorStrike(cx: number, cy: number, size: number, score: 
   if (fParticles.length > 160) fParticles.splice(0, fParticles.length - 160);
 }
 
-/** 바바리안 두개골 분쇄: 수직 내려찍기 참격 + 사방으로 피가 터지고 떨어지는 선혈 파티클 */
 export function spawnBarbarianCrush(cx: number, cy: number, size: number, score: number): void {
   const now = performance.now();
   fBursts.push({ kind: 'barbarian', x: cx, y: cy, size: Math.max(84, size * 0.65), score, born: now, life: 540 });
@@ -213,7 +247,6 @@ export function spawnBarbarianCrush(cx: number, cy: number, size: number, score:
   if (fParticles.length > 180) fParticles.splice(0, fParticles.length - 180);
 }
 
-/** 레인저 심장 관통 / 급소 조준 사격: 에메랄드·황금 관통 화살 광선 + 정밀 충격파 링 */
 export function spawnRangerSnipe(cx: number, cy: number, size: number, score: number, major = true): void {
   const now = performance.now();
   const bull = score >= 85;
@@ -238,7 +271,6 @@ export function spawnRangerSnipe(cx: number, cy: number, size: number, score: nu
   if (fParticles.length > 180) fParticles.splice(0, fParticles.length - 180);
 }
 
-/** 마법사 룬 시전 / 그로기 오망성 '비전 붕괴': 청옥·황금 마법진 파동 + 오망성 섬광 + 비전 별빛 폭발 */
 export function spawnMageSpell(cx: number, cy: number, size: number, score: number, major = false): void {
   const now = performance.now();
   const perf = score >= 85;
@@ -285,14 +317,12 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
     const fade = 1 - t;
     if (b.kind === 'rogue') {
       const bullseye = b.score >= 85;
-      // 급소 충격파 링
       ctx.strokeStyle = bullseye ? '#ffd24a' : '#d2a2ff';
       ctx.lineWidth = (bullseye ? 4.5 : 3) * fade;
       ctx.globalAlpha = 0.9 * fade;
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.size * (0.25 + t * 0.95), 0, Math.PI * 2);
       ctx.stroke();
-      // 단검 관통 십자 섬광
       const len = b.size * (0.55 + Math.min(1, t * 2.4) * 0.85);
       ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = bullseye ? '#fff4b8' : '#e6ccff';
@@ -306,7 +336,6 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.stroke();
       ctx.globalCompositeOperation = 'source-over';
     } else if (b.kind === 'warrior') {
-      // 황금 폭발 링 2겹 + 거대 대각선 광선 참격
       const k = Math.min(1, t * 2.2);
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = 0.85 * fade;
@@ -315,7 +344,6 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.size * (0.25 + t * 1.15), 0, Math.PI * 2);
       ctx.stroke();
-      // 대각선 황금 대참격
       const x0 = b.x - b.size * 1.05;
       const y0 = b.y - b.size * 0.65;
       const x1 = x0 + b.size * 2.1 * k;
@@ -386,7 +414,6 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.stroke();
       ctx.globalCompositeOperation = 'source-over';
     } else {
-      // 바바리안 두개골 분쇄: 상단→하단 수직 도끼 참격 + 선혈 충격파 & 비말
       const k = Math.min(1, t * 2.8);
       const topY = b.y - b.size * 0.95;
       const botY = topY + b.size * 1.9 * k;
@@ -401,14 +428,12 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.strokeStyle = '#fff0e6';
       ctx.lineWidth = 6 * fade + 1;
       ctx.stroke();
-      // 붉은 충격파 링
       ctx.strokeStyle = '#e01c24';
       ctx.lineWidth = 7 * fade + 1;
       ctx.globalAlpha = 0.72 * fade;
       ctx.beginPath();
       ctx.arc(b.x, b.y + b.size * 0.15, b.size * (0.18 + t * 0.95), 0, Math.PI * 2);
       ctx.stroke();
-      // 선혈 비말 (타격 지점 주변에 잠깐 튀어 번짐)
       ctx.fillStyle = '#9e0c14';
       ctx.globalAlpha = 0.55 * fade;
       for (let i = 0; i < 6; i++) {

@@ -1,11 +1,12 @@
-// 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리.
+// 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
-import { bossPoolFor, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
+import { bossPoolFor, CLASSES, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
 import { addChest } from './inventory';
+import { baseIdsWhere, isPlayableBase, itemValue, makeItem, rollItemOf, type LootCtx } from './items';
 import { createRng, type Rng } from './rng';
-import type { GameState, Room, SiteKind } from './types';
+import type { GameState, GoblinOffer, Room, SiteKind } from './types';
 import { manhattan } from './util';
 
 const SITE_POOL: readonly SiteKind[] = ['altar', 'fountain', 'rubble', 'strongbox', 'prisoner', 'runes', 'campfire', 'shrine', 'fallen', 'cache', 'mirror'];
@@ -22,7 +23,6 @@ function rollTier(rng: Rng, diff: Difficulty, min: MonsterTier = 'normal'): Mons
   return t;
 }
 
-/** 방 바로 바깥에서 방으로 들어오는 바닥 칸 (문이 될 자리) */
 function entrances(state: GameState, r: Room): number[] {
   const out: number[] = [];
   const W = state.width;
@@ -38,7 +38,6 @@ function entrances(state: GameState, r: Room): number[] {
   return out;
 }
 
-/** 시작 자리에서 막히지 않은 길로 닿는 칸 */
 function reachable(state: GameState, sx: number, sy: number): Uint8Array {
   const W = state.width;
   const seen = new Uint8Array(W * state.height);
@@ -69,7 +68,6 @@ function reachable(state: GameState, sx: number, sy: number): Uint8Array {
   return seen;
 }
 
-/** 잠긴 방 문을 달아 본다. 다른 방이 하나라도 끊기면 되돌린다 */
 function tryLock(state: GameState, r: Room): boolean {
   const doors = entrances(state, r);
   if (doors.length === 0 || doors.length > 6) return false;
@@ -88,6 +86,44 @@ function tryLock(state: GameState, r: Room): boolean {
   return true;
 }
 
+function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
+  const offers: GoblinOffer[] = [];
+  const ctx: LootCtx = {
+    lootRng: (rng.int(1, 0x7fffffff) ^ 0x474f424c) >>> 0,
+    nextItemId: state.nextItemId,
+    phaseIdx: 1,
+    difficulty: state.difficulty,
+  };
+  const cls = state.hero.classId;
+  const isEquipSlot = (slot: string): boolean =>
+    slot !== 'valuable' && slot !== 'consumable' && slot !== 'material' && slot !== 'pouch' && slot !== 'gold';
+  const classEquipIds = baseIdsWhere((b) => isEquipSlot(b.slot) && isPlayableBase(b) && (b.classes === null || b.classes.includes(cls)));
+  const allEquipIds = baseIdsWhere((b) => isEquipSlot(b.slot) && isPlayableBase(b));
+
+  // 1. 회복 물약
+  offers.push({ id: 1, item: makeItem(ctx, 'potion', 'common', 1), price: 25, sold: false });
+
+  // 2. 녹슨 열쇠 또는 직업 투척 소모품
+  const thr = CLASSES[cls].throwable;
+  if (thr !== null && rng.int(0, 99) < 45) {
+    offers.push({ id: 2, item: makeItem(ctx, thr, 'common', 2), price: 18, sold: false });
+  } else {
+    offers.push({ id: 2, item: makeItem(ctx, 'key', 'common', 1), price: 65, sold: false });
+  }
+
+  // 3~5. 최소 레어 이상 장비 3종 (레어 90% · 희박한 확률로 유니크 10%)
+  for (let i = 0; i < 3; i++) {
+    const rarity = rng.int(0, 99) < 10 ? 'unique' : 'rare';
+    const pool = i < 2 && classEquipIds.length > 0 ? classEquipIds : allEquipIds;
+    const it = rollItemOf(ctx, pool, rarity);
+    const price = Math.max(45, itemValue(it) * 2);
+    offers.push({ id: 3 + i, item: it, price, sold: false });
+  }
+
+  state.nextItemId = ctx.nextItemId;
+  return offers;
+}
+
 export function populateDungeon(state: GameState): void {
   const rng = createRng((state.seed ^ 0x5bd1e995) >>> 0);
   const diff = state.difficulty;
@@ -98,10 +134,8 @@ export function populateDungeon(state: GameState): void {
   const startId = state.roomOf[h.y * state.width + h.x];
   const sc = startId >= 0 ? center(state.rooms[startId]) : { x: h.x, y: h.y };
   const others = state.rooms.filter((r) => r.id !== startId);
-  // 보스방: 시작 방에서 가장 먼 방
   const bossRoom = [...others].sort((a, b) => manhattan(center(b).x, center(b).y, sc.x, sc.y) - manhattan(center(a).x, center(a).y, sc.x, sc.y) || a.id - b.id)[0];
 
-  // 잠긴 방 (다른 방으로 가는 길을 끊지 않는 방만)
   const lockCands = others.filter((r) => r !== bossRoom);
   for (let i = lockCands.length - 1; i > 0; i--) {
     const j = rng.int(0, i);
@@ -134,7 +168,6 @@ export function populateDungeon(state: GameState): void {
     state.monsters.push(createMonster(state.monsters.length, kind, p.x, p.y, r.id, tier, true));
   };
 
-  // 네임드 (모든 난이도에서 낮은 확률로 1마리, 엘리트 이상)
   const plain = others.filter((r) => r !== bossRoom && !r.locked);
   const namedRoom = rng.int(0, 99) < NAMED_PCT[diff] && plain.length > 0 ? plain[rng.int(0, plain.length - 1)] : null;
 
@@ -143,13 +176,10 @@ export function populateDungeon(state: GameState): void {
       const c = center(room);
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
-      // 나이트메어: 보스도 나이트메어 등급, 호위 2~3 (2026-12-13 QA)
       addMon(rng.pick(bossPool), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
-      // 보스 호위: 나이트메어 2 · 일반 1 (2026-12-13 QA 3차: 살짝 너프, 예전 2~3 · 1~2)
       const guards = diff === 'nightmare' ? 2 : 1;
       for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
     } else if (room.locked) {
-      // 잠긴 방: 엘리트 이상 수비대 + 좋은 상자
       const n = rng.int(2, 3);
       for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
     } else {
@@ -157,7 +187,6 @@ export function populateDungeon(state: GameState): void {
       for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
       if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }
-    // 보물상자 (낮은 확률로 미믹). 잠긴 방에는 좋은 상자가 반드시 있다
     if (room.locked) {
       const p = spot(room, true);
       if (p !== null) addChest(state, p.x, p.y, { tier: 'vault' });
@@ -167,7 +196,6 @@ export function populateDungeon(state: GameState): void {
     }
   }
 
-  // 이벤트 자리: 서로 다른 방, 가급적 서로 다른 종류
   const siteRooms = plain.filter((r) => r !== namedRoom);
   const pool: SiteKind[] = [...SITE_POOL];
   if (diff === 'nightmare') pool.push('demon');
@@ -178,5 +206,21 @@ export function populateDungeon(state: GameState): void {
     if (p === null) continue;
     const kind = pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
     state.sites.push({ id: state.sites.length + 1, kind, x: p.x, y: p.y, used: false });
+  }
+
+  // 던전 내 고블린 상인 배치 (일반 방 중 1곳)
+  const merchRooms = siteRooms.length > 0 ? siteRooms : plain;
+  for (let tries = 0; tries < merchRooms.length; tries++) {
+    const room = merchRooms[(rng.int(0, merchRooms.length - 1) + tries) % merchRooms.length];
+    const p = spot(room, true);
+    if (p === null) continue;
+    state.goblinMerchant = {
+      x: p.x,
+      y: p.y,
+      roomId: room.id,
+      open: false,
+      offers: rollGoblinOffers(state, rng),
+    };
+    break;
   }
 }

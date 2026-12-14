@@ -3,17 +3,17 @@
 // 칸을 하나씩 state에 불러와(loadSlot) 돌린 뒤 되돌려 놓는다(saveSlot). 몬스터 이동·페이즈는 판 전체에서 한 번.
 //
 // 규칙
-//   · 전투는 각자 1:1. 한 몬스터는 한 영웅하고만 싸운다 (Monster.engaged)
-//   · 쓰러지면 바로 죽지 않고 해골로 90초 남는다. 살아 있는 파티원이 옆 칸(대각선 제외)에서 5초 가만히 있으면 살아난다.
-//     살리는 사람은 지금 체력의 절반을 쓰고(최소 1), 살아난 사람은 이 판에서 최대 체력 -20%(최저 60%)에 그 30%로 일어난다
-//   · 90초가 지나거나, 살아 있는 파티원이 없으면 사망. 끝내 죽은 파티원의 가방·착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
-//   · 탈출은 각자. 완전 붕괴 때 안에 남은 영웅은 모두 사망
+// · 전투는 각자 1:1. 한 몬스터는 한 영웅하고만 싸운다 (Monster.engaged)
+// · 쓰러지면 바로 죽지 않고 해골로 90초 남는다. 살아 있는 파티원이 옆 칸(대각선 제외)에서 5초 가만히 있으면 살아난다.
+//   살리는 사람은 지금 체력의 절반을 쓰고(최소 1), 살아난 사람은 이 판에서 최대 체력 -20%(최저 60%)에 그 30%로 일어난다
+// · 90초가 지나거나, 살아 있는 파티원이 없으면 사망. 끝내 죽은 파티원의 가방·착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
+// · 탈출은 각자. 완전 붕괴 때 안에 남은 영웅은 모두 사망
 import { releaseMonsters, stepCombat, tickHeroCooldowns, tickHeroDebuffs } from './combat';
 import { isBlockingTile, LIGHT_RADIUS } from './constants';
 import { addToBag, createRemains, dropItemHere, emptyEquipment, EQUIP_SLOTS, placeInPocket, recomputeHero } from './inventory';
 import { cloneItem } from './items';
 import { stepPhasesHero, stepPhasesWorld } from './phases';
-import { checkCleared, cleanClassSkills, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
+import { checkCleared, cleanClassSkills, ensureGoldPouch, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
 import { emptyCamp } from './camp';
 import type { ClassId, SkillId } from './data';
 import type { CampBonus, Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
@@ -173,6 +173,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
   const overflow: Item[] = [...state.stashLeft];
   state.stashLeft = hostLeft;
   for (const it of m.bag) {
+    if (it.baseId === 'goldPouch' || it.baseId === 'dungeonGold') continue;
     const copy = cloneItem(state, it);
     if (addToBag(state, copy) === 'none') overflow.push(copy);
   }
@@ -181,6 +182,8 @@ export function addMember(state: GameState, m: MemberInfo): number {
     if (!placeInPocket(state, copy) && addToBag(state, copy) === 'none') overflow.push(copy);
   }
   for (const it of overflow) dropItemHere(state, it);
+  // 던전 전용 빈 골드 주머니(0/500G) 지급
+  ensureGoldPouch(state);
   recomputeHero(state);
   state.hero.hp = state.hero.maxHp;
   state.hero.stamina = state.hero.derived.staminaMax;

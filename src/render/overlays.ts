@@ -126,6 +126,24 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     ctx.fillStyle = c.kind === 'chest' ? (full ? (c.tier === 'vault' ? '#8ac8ff' : '#d9a441') : '#5a4a30') : full ? '#b0a89a' : '#4a463e';
     ctx.fillRect(ox + c.x * ts + ts * 0.2, oy + c.y * ts + ts * 0.2, ts * 0.6, ts * 0.6);
   }
+  // 고블린 상인 (본 것만)
+  const gm = state.goblinMerchant ?? null;
+  if (gm !== null && state.explored[gm.y * state.width + gm.x] !== 0) {
+    const gx = ox + (gm.x + 0.5) * ts;
+    const gy = oy + (gm.y + 0.5) * ts;
+    const r = Math.max(4, ts * 0.75);
+    ctx.save();
+    ctx.fillStyle = '#ffd24a';
+    ctx.beginPath();
+    ctx.arc(gx, gy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#1a120a';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    text(ctx, '고블린 상인', gx, gy - ts - 12, 11, '#ffe9a8', 'center', true);
+    ctx.restore();
+  }
+
   // 이벤트 자리 (본 것만)
   for (const st of state.sites) {
     if (state.explored[st.y * state.width + st.x] === 0) continue;

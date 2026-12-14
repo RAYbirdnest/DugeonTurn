@@ -1,14 +1,14 @@
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
-// 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
-import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
+// 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
+import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
-export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'bag' | 'weapon' | 'valuable' | 'consumable' | 'material';
+export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'bag' | 'weapon' | 'valuable' | 'consumable' | 'material' | 'pouch' | 'gold';
 
 export const SLOT_LABEL: Record<SlotKind, string> = {
   head: '머리',
@@ -24,6 +24,8 @@ export const SLOT_LABEL: Record<SlotKind, string> = {
   valuable: '보물',
   consumable: '소모품',
   material: '재료',
+  pouch: '주머니',
+  gold: '금화',
 };
 
 export const MATERIAL_LABEL: Record<Material, string> = { cloth: '천', leather: '가죽', plate: '판금' };
@@ -71,7 +73,7 @@ function consumable(name: string, short: string, value: number, desc: string, cl
   return { name, short, slot: 'consumable', material: null, w: 1, h: 1, value, armor: 0, damage: 0, classes, stack: CONSUMABLE_STACK, desc };
 }
 
-/** 재료: 1×1, 10개까지 겹침. 장비 제작·강화(다음 단계)에 쓴다. 지금은 일일 보상에서만 나온다 */
+/** 재료: 1×1, 10개까지 겹침. 장비 제작·강화(다음 단계)에 쓴다 */
 function material(name: string, short: string, value: number, desc: string): ItemBase {
   return { name, short, slot: 'material', material: null, w: 1, h: 1, value, armor: 0, damage: 0, classes: null, stack: MATERIAL_STACK, desc };
 }
@@ -171,6 +173,34 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   toughLeather: material('질긴 가죽', '가죽', 5, '은신처 시설 재료 (침상·약초밭·훈련장) · 제작·강화는 다음 업데이트'),
   arcaneDust: material('마력 가루', '마력가루', 8, '은신처 시설 재료 (약초밭·지도 탁자) · 제작·강화는 다음 업데이트'),
   key: consumable('녹슨 열쇠', '열쇠', 60, '가방에 넣고 잠긴 방의 문으로 걸어가면 문이 열린다 (1개 소모) · 엘리트·네임드·보스·상자에서 드물게 나온다'),
+  goldPouch: {
+    name: '골드 주머니',
+    short: '골드주머니',
+    slot: 'pouch',
+    material: null,
+    w: 1,
+    h: 1,
+    value: 0,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: GOLD_POUCH_MAX,
+    desc: '던전에서 모은 금화를 담는 주머니 (최대 500골드) · 탈출 시 보유 골드로 자동 합산',
+  },
+  dungeonGold: {
+    name: '금화',
+    short: '금화',
+    slot: 'gold',
+    material: null,
+    w: 1,
+    h: 1,
+    value: 1,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: GOLD_POUCH_MAX,
+    desc: '던전에서 발견한 금화 · 획득 시 골드 주머니에 자동으로 합산된다',
+  },
 };
 
 /** 던지는 소모품의 피해와 무력화 피해 */
@@ -180,13 +210,20 @@ export const THROW_STATS: Readonly<Partial<Record<string, { damage: number; pois
 };
 
 const ITEM_BASE_IDS: readonly string[] = Object.keys(ITEM_BASES);
-/** 지금 고를 수 있는 직업 중 하나라도 쓸 수 있는 아이템인지 (임시로 뺀 직업 전용 장비는 나오지 않게) */
+/** 지금 고를 수 있는 직업 중 하나라도 쓸 수 있는 아이템인지 */
 export function isPlayableBase(b: ItemBase): boolean {
   return b.classes === null || b.classes.some((c) => PLAYABLE_CLASSES.includes(c));
 }
 
-/** 무작위 드랍 후보 (소모품은 따로 나온다) */
-const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'consumable' && ITEM_BASES[id].slot !== 'material' && isPlayableBase(ITEM_BASES[id]));
+/** 무작위 드랍 후보 (소모품·재료·주머니·금화는 따로 나온다) */
+const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
+  (id) =>
+    ITEM_BASES[id].slot !== 'consumable' &&
+    ITEM_BASES[id].slot !== 'material' &&
+    ITEM_BASES[id].slot !== 'pouch' &&
+    ITEM_BASES[id].slot !== 'gold' &&
+    isPlayableBase(ITEM_BASES[id]),
+);
 /** 재료 종류 */
 export const MATERIAL_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'material');
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
@@ -258,10 +295,10 @@ export function itemBase(item: Item): ItemBase {
   return ITEM_BASES[item.baseId];
 }
 
-/** 겹쳐 쌓이는 것 (소모품·재료) */
+/** 겹쳐 쌓이는 것 (소모품·재료·금화) */
 export function isConsumable(item: Item): boolean {
   const s = itemBase(item).slot;
-  return s === 'consumable' || s === 'material';
+  return s === 'consumable' || s === 'material' || s === 'gold';
 }
 
 /** 겹쳐 있는 개수 (소모품이 아니면 1) */
@@ -306,9 +343,10 @@ export function compactStacks(items: readonly Item[]): Item[] {
 }
 
 export function itemTitle(item: Item): string {
+  if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
+  if (item.baseId === 'dungeonGold') return `금화 ${stackCount(item)}골드`;
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
   if (item.name !== undefined) return `[네임드] ${item.name}`;
-  // 보물(팔아서 돈이 되는 잡템)은 이름 옆에 표시한다 [2026-12-13 QA]
   if (itemBase(item).slot === 'valuable') return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name} (보물)`;
   return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}`;
 }
@@ -320,12 +358,20 @@ export function itemName(item: Item): string {
 
 /** 가치(골드). 소모품은 개수만큼 */
 export function itemValue(item: Item): number {
+  if (item.baseId === 'goldPouch') return 0;
+  if (item.baseId === 'dungeonGold') return stackCount(item);
   return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item);
 }
 
-/** 기본 정보 한 줄 + 옵션 줄들. 아이템이 차지하는 칸 수는 적지 않는다 (칸 그림으로 보인다) [2026-12-13 QA] */
+/** 기본 정보 한 줄 + 옵션 줄들 */
 export function itemLines(item: Item): string[] {
   const b = itemBase(item);
+  if (b.slot === 'pouch') {
+    return [`보유 금화 · ${stackCount(item)} / ${GOLD_POUCH_MAX} 골드`, b.desc, '입장 전에는 채울 수 없다 · 탈출 성공 시 자동 합산 · 사망 시 소실'];
+  }
+  if (b.slot === 'gold') {
+    return [`금화 · ${stackCount(item)} 골드`, b.desc];
+  }
   if (b.slot === 'consumable') {
     return [`소모품 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
   }
@@ -365,7 +411,10 @@ export interface LootCtx {
 
 export function makeItem(state: LootCtx, baseId: string, rarity: Rarity = 'common', count = 1): Item {
   const it: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
-  if (ITEM_BASES[baseId].stack > 1) it.count = Math.max(1, Math.min(ITEM_BASES[baseId].stack, count));
+  if (ITEM_BASES[baseId].stack > 1) {
+    const minCount = baseId === 'goldPouch' ? 0 : 1;
+    it.count = Math.max(minCount, Math.min(ITEM_BASES[baseId].stack, count));
+  }
   return it;
 }
 
@@ -390,11 +439,6 @@ function lootInt(state: LootCtx, lo: number, hi: number): number {
   return lo + Math.floor(lootRandom(state) * (hi - lo + 1));
 }
 
-/**
- * 2026-12-13 QA 5차: 높은 등급 아이템 드랍률 약간 너프.
- * 일반 던전: 커먼 64 / 언커먼 25 / 레어 9 / 유니크 2 (%). 나이트메어 던전: 47 / 30 / 17 / 6.
- * 페이즈가 오를수록 레어·유니크가 1%p씩 늘어난다.
- */
 function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 99);
   const shift = state.phaseIdx;
@@ -407,10 +451,6 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   return rarity;
 }
 
-/**
- * 옵션 최대치 [확정, 2026-12-13 QA]: 스탯(힘·민첩…) 3 · 모든 스탯 2 · %로 오르는 것 15% · 처치 회복 1%.
- * 저장된 예전 아이템도 불러올 때 이 안으로 자른다 (clampOption).
- */
 export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
   agi: 3,
   det: 3,
@@ -444,7 +484,6 @@ export function clampOption(o: ItemOption): ItemOption {
   return max === undefined ? o : { key: o.key, value: Math.max(1, Math.min(max, o.value)) };
 }
 
-/** 옵션 수치 (tier: 커먼 0 ~ 유니크·네임드 3) */
 function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
   const v = optionRoll(state, key, tier);
   return clampOption({ key, value: v }).value;
@@ -453,10 +492,8 @@ function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
 function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
   switch (key) {
     case 'all':
-      // 커먼·언커먼 1 · 레어 이상 1~2
       return lootInt(state, 1, tier >= 2 ? 2 : 1);
     case 'atk':
-      // 커먼 1 · 언커먼 1~2 · 레어 이상 1~3
       return lootInt(state, 1, Math.min(3, 1 + tier));
     case 'hp':
       return lootInt(state, 3 + 2 * tier, 6 + 4 * tier);
@@ -474,7 +511,6 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'debuffRes':
     case 'extract':
     case 'potion':
-      // 3~6 (커먼) … 9~15 (유니크)
       return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
     case 'evade':
       return lootInt(state, 1, 1 + tier);
@@ -487,13 +523,11 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'killHeal':
       return 1;
     default:
-      // 스탯 1개: 커먼 1 · 언커먼 1~2 · 레어 1~3 · 유니크 2~3
       return lootInt(state, tier >= 3 ? 2 : 1, Math.min(3, 1 + tier));
   }
 }
 
-/** 보물(잡템)은 옵션 없이 등급에 따라 가치만 달라진다 */
-/** pool: any 전부 · valuable 보물만 · equip 장비만 (상점 장비 상자) */
+/** pool: any 전부 · valuable 보물만 · equip 장비만 */
 export function rollItem(state: LootCtx, floor: Rarity = 'common', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
   const rarity = rollRarity(state, floor);
   const ids = pool === 'valuable' ? VALUABLE_IDS : pool === 'equip' ? EQUIP_IDS : DROP_IDS;
@@ -511,7 +545,7 @@ export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarit
   const baseId = ids[lootInt(state, 0, ids.length - 1)];
   const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
   const slot = ITEM_BASES[baseId].slot;
-  if (slot === 'valuable' || slot === 'bag' || slot === 'consumable' || slot === 'material') return item;
+  if (slot === 'valuable' || slot === 'bag' || slot === 'consumable' || slot === 'material' || slot === 'pouch' || slot === 'gold') return item;
   const [lo, hi] = count0 ?? OPTION_COUNT[rarity];
   const count = Math.min(5, lootInt(state, lo, hi));
   const keys = [...optionPool(slot)];
@@ -526,27 +560,29 @@ export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarit
   return item;
 }
 
-/** 등급을 한 칸 올린다 (유니크가 최대) */
 function bump(r: Rarity): Rarity {
   return RARITIES[Math.min(RARITIES.length - 1, RARITIES.indexOf(r) + 1)];
 }
 
-/** 확률(%)로 재료 1~max개 (은신처·제작용) */
 function maybeMaterial(state: GameState, pct: number, max: number, out: Item[]): void {
   if (pct <= 0 || lootInt(state, 0, 99) >= pct || MATERIAL_IDS.length === 0) return;
   const id = MATERIAL_IDS[lootInt(state, 0, MATERIAL_IDS.length - 1)];
   out.push(makeItem(state, id, 'common', lootInt(state, 1, max)));
 }
 
-/** 확률(%)로 녹슨 열쇠 1개 */
 function maybeKey(state: GameState, pct: number, out: Item[]): void {
   if (pct > 0 && lootInt(state, 0, 99) < pct) out.push(makeItem(state, 'key'));
 }
 
+function maybeGold(state: GameState, pct: number, lo: number, hi: number, out: Item[]): void {
+  if (pct > 0 && lootInt(state, 0, 99) < pct) {
+    out.push(makeItem(state, 'dungeonGold', 'common', lootInt(state, lo, hi)));
+  }
+}
+
 /**
- * 보물상자 내용물 (처음 열 때 정해진다). 확률로 회복 물약 1개가 같이 들어 있다.
- * 잠긴 방 상자는 레어 이상 3~4개(유니크 확률 업), 숨겨진 상자는 유니크 1개 확정 + 레어 이상 3개.
- * bonusPct: 1개 더 나올 확률 (퍽)
+ * 보물상자 내용물 (처음 열 때 정해진다).
+ * 잠긴 방 상자는 레어 이상 3~4개, 숨겨진 상자는 유니크 1개 확정 + 레어 이상 3개.
  */
 export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): Item[] {
   const items: Item[] = [];
@@ -556,6 +592,7 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 35, items);
     maybeMaterial(state, 100, 4, items);
+    maybeGold(state, 100, 50, 90, items);
     return items;
   }
   if (c?.tier === 'vault') {
@@ -566,6 +603,7 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
     }
     maybeKey(state, 10, items);
     maybeMaterial(state, 100, 3, items);
+    maybeGold(state, 100, 35, 65, items);
     return items;
   }
   const n = lootInt(state, CHEST_ITEM_MIN, CHEST_ITEM_MAX) + (bonusPct > 0 && lootInt(state, 0, 99) < bonusPct ? 1 : 0);
@@ -573,15 +611,15 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
   if (lootInt(state, 0, 99) < CHEST_POTION_PCT) items.push(makeItem(state, 'potion'));
   maybeKey(state, state.difficulty === 'nightmare' ? 4 : 2, items);
   maybeMaterial(state, state.difficulty === 'nightmare' ? 45 : 30, 2, items);
+  if (state.difficulty === 'nightmare') maybeGold(state, 70, 14, 34, items);
+  else maybeGold(state, 65, 8, 22, items);
   return items;
 }
 
-/** 같은 종류로 등급만 다시 굴린다 */
 function rerollAt(state: LootCtx, it: Item, rarity: Rarity): Item {
   return rollItemOf(state, [it.baseId], rarity);
 }
 
-/** 네임드 고유 유니크: 유니크 랜덤 옵션 + 고정된 고유 옵션 + 고유 이름 */
 export function namedItem(state: LootCtx, loot: NamedLoot): Item {
   const it = rollItemOf(state, [loot.baseId], 'unique', NAMED_OPTION_COUNT);
   it.unique = { key: loot.unique.key, value: loot.unique.value };
@@ -591,17 +629,21 @@ export function namedItem(state: LootCtx, loot: NamedLoot): Item {
 
 /**
  * 몬스터 시체에 남는 것. 등급이 높을수록 더 많이·더 좋게.
- * 추격자 레어 이상 2개 + 보물 · 보스 레어 이상 3개(22% 유니크로) + 보물 · 네임드 고유 유니크 + 레어 이상 1개 · 미믹 상자 내용물
  */
 export function monsterLoot(state: GameState, m: Monster): Item[] {
   if (m.kind === 'rival') return [];
   const def = defOf(state, m);
   const items: Item[] = [];
-  if (m.kind === 'stalker') return [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable')];
+  if (m.kind === 'stalker') {
+    const out = [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable')];
+    maybeGold(state, 100, 35, 60, out);
+    return out;
+  }
   if (def.named !== undefined) {
     items.push(namedItem(state, def.named), rollItem(state, 'rare'));
     maybeKey(state, 25, items);
     maybeMaterial(state, 100, 4, items);
+    maybeGold(state, 100, 40, 70, items);
     return items;
   }
   if (def.boss === true) {
@@ -610,18 +652,21 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
     maybeMaterial(state, 100, 5, items);
+    maybeGold(state, 100, 70, 120, items);
     return items;
   }
   if (m.kind === 'mimic') {
     const n = lootInt(state, 3, 4);
     for (let i = 0; i < n; i++) items.push(rollItem(state, 'uncommon'));
     maybeKey(state, 10, items);
+    maybeGold(state, 100, 20, 40, items);
     return items;
   }
   if (m.tier === 'nightmare') {
     items.push(rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable'));
     maybeKey(state, 8, items);
     maybeMaterial(state, 60, 3, items);
+    maybeGold(state, 100, 25, 45, items);
     return items;
   }
   if (m.tier === 'elite') {
@@ -629,11 +674,14 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     if (lootInt(state, 0, 99) < 40) items.push(rollItem(state));
     maybeKey(state, 3, items);
     maybeMaterial(state, 30, 2, items);
+    maybeGold(state, 85, 14, 28, items);
     return items;
   }
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT) items.push(rollItem(state));
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT / 2) items.push(rollItem(state));
   maybeMaterial(state, 8, 1, items);
+  if (state.difficulty === 'nightmare') maybeGold(state, 65, 8, 18, items);
+  else maybeGold(state, 55, 4, 12, items);
   return items;
 }
 
