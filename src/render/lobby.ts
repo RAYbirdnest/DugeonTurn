@@ -93,6 +93,8 @@ export interface ChromeInfo {
   questReady: number;
   /** 현재 접속 중인 전체 인원 (로그인 전이면 null) */
   onlineCount?: number | null;
+  /** 파티 상태 (하위 탭 오른쪽 위 입장 버튼 동기화용) */
+  party?: HomeInfo['party'];
 }
 
 
@@ -149,13 +151,37 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   }
   const onlineCount = info.onlineCount ?? null;
   if (!home && info.tab !== 'options') {
-    const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
-    ctx.save();
-    ctx.globalAlpha = 0.12 + 0.16 * pulse;
-    ctx.fillStyle = T.gold;
-    ctx.fillRect(L.enter.x - 3, L.enter.y - 3, L.enter.w + 6, L.enter.h + 6);
-    ctx.restore();
-    button(ctx, L.enter, '던전 입장 ▶', { kind: 'primary', s, size: 14, title: true });
+    const p = info.party ?? null;
+    let enterLabel = '던전 입장 ▶';
+    let enterKind: 'primary' | 'normal' | 'ok' = 'primary';
+    let enterActive = false;
+    let glowColor: string | null = T.gold;
+    if (p !== null && p.amLeader) {
+      const ready = p.members.filter((m) => !m.leader && m.ready && m.linked).length;
+      const linking = p.members.filter((m) => !m.leader && m.ready && !m.linked).length;
+      if (ready > 0) {
+        enterLabel = `파티 입장 (${ready + 1}명) ▶`;
+      } else if (linking > 0) {
+        enterLabel = '파티원 연결 중…';
+        enterKind = 'normal';
+        glowColor = null;
+      }
+    } else if (p !== null) {
+      const meReady = p.members.find((m) => m.me)?.ready === true;
+      enterLabel = meReady ? '준비 완료 ✓' : '파티 준비';
+      enterKind = meReady ? 'ok' : 'primary';
+      enterActive = meReady;
+      glowColor = meReady ? '#6fd05a' : T.gold;
+    }
+    if (glowColor !== null) {
+      const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
+      ctx.save();
+      ctx.globalAlpha = 0.12 + 0.16 * pulse;
+      ctx.fillStyle = glowColor;
+      ctx.fillRect(L.enter.x - 3, L.enter.y - 3, L.enter.w + 6, L.enter.h + 6);
+      ctx.restore();
+    }
+    button(ctx, L.enter, enterLabel, { kind: enterKind, s, size: UI.compact ? 13 : 14, title: true, active: enterActive });
   } else if (onlineCount !== null) {
     // 홈·옵션 화면에서는 비어 있는 오른쪽 위 입장 버튼 자리에 현재 접속자 배지를 표시한다
     const badgeH = Math.min(L.enter.h, (UI.compact ? 32 : 30) * s);

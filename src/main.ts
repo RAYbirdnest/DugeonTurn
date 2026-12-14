@@ -1341,6 +1341,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' || e.code === 'Backspace') setLobbyTab('home');
     return;
   }
+  if (guest !== null && guest.stage === 'joining') return;
   if (duelCtx !== null && duelCtx.result !== null) {
     if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR' || e.code === 'Escape') finishDuel();
     return;
@@ -1581,7 +1582,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
   if (maintenanceOn()) return onMaintDown(x, y);
   const chrome = hitLobbyChrome(cssW, cssH, lobbyTab, x, y);
   if (chrome !== null) {
-    if (chrome.kind === 'enter') startRun();
+    if (chrome.kind === 'enter') triggerLobbyEnter();
     else if (chrome.kind === 'fullscreen') toggleFullscreen();
     else if (chrome.kind === 'options') setLobbyTab(lobbyTab === 'options' ? 'home' : 'options');
     else if (chrome.kind === 'news') openNews();
@@ -2041,6 +2042,7 @@ canvas.addEventListener('pointerdown', (e) => {
     onLobbyDown(x, y, touch);
     return;
   }
+  if (guest !== null && guest.stage === 'joining') return;
   if (duelCtx !== null && duelCtx.result !== null) {
     finishDuel();
     return;
@@ -2507,6 +2509,7 @@ canvas.addEventListener('pointerleave', (e) => {
 canvas.addEventListener(
   'wheel',
   (e) => {
+    if (guest !== null && guest.stage === 'joining') return;
     if (!isLobby() && state.phase === 'combat' && Math.abs(e.deltaY) >= 4) {
       const now = performance.now();
       if (now - lastWheelMoveAt >= 180) {
@@ -2943,6 +2946,7 @@ function frame(now: number): void {
       now,
       questReady: questRows().filter((q) => q.ready).length,
       onlineCount: account === null ? null : social.onlineCount,
+      party: partyView(),
     });
     if (lobbyTab === 'home') {
       const hInfo = homeInfo(now, sb);
@@ -3956,6 +3960,19 @@ function onSocialDown(x: number, y: number): void {
       void runSocial((a) => a.social.kick(hit.uid));
       return;
     }
+    case 'partyGo': {
+      const p = social.party;
+      if (p !== null && account !== null && p.leader === account.uid) {
+        const me = account.uid;
+        const hasReady = p.members.some((u) => u !== me && p.ready[u] === true);
+        if (hasReady) {
+          triggerLobbyEnter();
+          return;
+        }
+      }
+      setLobbyTab('home');
+      return;
+    }
   }
 }
 
@@ -4200,7 +4217,16 @@ function startPartyRun(paid = false): void {
   }
   const me = account.uid;
   const want = p.members.filter((u) => u !== me && p.ready[u] === true && linkOpen(u)).slice(0, PARTY_SIZE - 1);
-  if (want.length === 0) return startRun(paid);
+  if (want.length === 0) {
+    toast(
+      settings.difficulty === 'nightmare'
+        ? '함께 들어올 파티원이 없어 파티 입장을 취소했다 (입장비는 차감되지 않았다)'
+        : '함께 들어올 파티원이 없어 파티 입장을 취소했다',
+      'info',
+    );
+    haptic('err');
+    return;
+  }
   const run = randId();
   host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), dirs: new Map(), watch: new Map() };
   for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty, dungeonTheme: settings.dungeonTheme } satisfies HostMsg);
@@ -4218,8 +4244,13 @@ function pumpHostPrep(now: number): void {
     host = null;
     for (const [u] of joins) link?.send(u, { t: 'cancel', why: '방장이 입장하지 못했다' } satisfies HostMsg);
     if (isLobby()) {
-      toast('함께 들어올 파티원이 없어 혼자 입장한다', 'info');
-      startRun(true);
+      toast(
+        settings.difficulty === 'nightmare'
+          ? '함께 들어올 파티원이 없어 파티 입장을 취소했다 (입장비는 차감되지 않았다)'
+          : '함께 들어올 파티원이 없어 파티 입장을 취소했다',
+        'info',
+      );
+      haptic('err');
     }
     return;
   }
@@ -4636,10 +4667,17 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     toast(`길잡이에게 ${fee}골드를 냈다 · 방장과 나이트메어 던전으로`, 'gold');
   }
   saveProfile(profile);
+  newsUi.open = false;
+  questPopupOpen = false;
+  placeChatInput(null, '', sendChat);
+  (document.activeElement as HTMLElement | null)?.blur();
+  held.length = 0;
+  pointer = null;
+  pad = null;
   invOpen = false;
   mapOpen = false;
   link.send(p.leader, join);
-  void runSocial((a) => a.social.setReady(false));
+  void api?.social.setReady(false).catch(() => undefined);
 }
 
 function guestStart(run: string, v: ViewDelta): void {
@@ -4669,6 +4707,7 @@ function guestStart(run: string, v: ViewDelta): void {
   invOpen = false;
   inv = createInvUi();
   inv.sort = sortFromString(settings.stashSort);
+  runXp = null;
   finalized = false;
   acc = 0;
   applySlotExtra();
