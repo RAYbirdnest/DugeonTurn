@@ -305,6 +305,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.41 | **neon-020**: 로비·파티 입장 흐름 안정화 & 파티 탭 정비 — ① 하위 탭 우상단 입장 버튼 `triggerLobbyEnter()` 통일 및 파티 상태 동기화(`lobby.ts`·`main.ts`) ② 파티 합류 인원 0명 시 혼자 강제 입장 대신 대기 취소(나이트메어 200G 미차감) ③ `guestPrep` 준비 해제 `socialUi.busy` 우회 및 `joining` 대기 입력/팝업 차단 ④ 파티 탭 `PARTY_MAX` 슬롯 수정(4칸 오버스캔 버그 해소) 및 역할별 버튼 정리(`social.ts` `partyGo` 연결) |
 | v0.40 | **neon-019**: 파티 UX 개선 (B-1 · B-2) — 게스트 로비 홈 방장 선택 테마·난이도(나이트메어 200G) 배지(`lobby.ts`), 탐험 화면 밖 파티원 방향·거리 포인터 & 쓰러짐 붉은 해골 긴급 구조 포인터/상단 배지(`render.ts`), 지도(`M`) 쓰러짐 맥박·남은 시간·전투 중 표기(`overlays.ts`). (`src/render/social.ts` 파티 탭 4칸 오버스캔·버튼 정리는 최신본 확보 후 반영 예정) |
 | v0.39 | **neon-018**: 파티 멀티플레이 안정화 버그 8건 수정 — ① 로비 `Enter` 키 파티 입장/준비 통일(`triggerLobbyEnter`) ② 게스트 `watchNewCheck` 복구 ③ 쓰러짐(`downed`) 입력 차단·전투 UI/큐 정리 ④ 관전 모드 전투 연출(`watch.ev`·`spawnCombatVfx`·`drawSlash`) ⑤ 전투 중 사망 `drawEndBar` 복구 ⑥ 방장 던전 테마(`partyTheme`) 게스트 동기화 ⑦ 게스트 가방·주머니 `cleanItemList` 검증 ⑧ WebRTC 청크 파싱 방어 및 게스트 `acc` 시계 음수 역행 방지 (`src/render/social.ts` 파티 탭 4칸 오버스캔은 최신 기준본 확보 후 B 개선점과 함께 반영) |
 | v0.38 | **neon-017**: 안정화 버그 7건 수정 + `resetCombatUiState` 단일화 — ① 고블린 상인 구매 `canFitInBag` 사전 검사(부분 합치기 증발·전액 차감 차단) ② 배낭 교체·해제 시 `goldPouch` 최우선 배치·바닥 드랍 차단 ③ 파티 게스트 `ensureGoldPouch` 넘침 방장 창고 오염 차단 ④ 슬링 패링 목표 원 직접 클릭 우회 차단 & 조기 투입 타이밍 해제 대기(`inSocket`) ⑤ 연속 공격 진자 왕복 `flushExpiredMultiBeats` 선행 정리·위상 꼬임 해소 ⑥ `Hero.goblinOpen` 영웅별 분리 & 조우/쓰러짐 시 닫기 ⑦ `dungeonGold → goldPouch` 직접 드래그 합산 + `resetCombatUiState` 단일화 |
