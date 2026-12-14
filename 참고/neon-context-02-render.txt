@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 e21e862 (v0.45). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14757줄
+# neon-context-02-render.txt · 코드 기준 커밋 cf205e1 (v0.46). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 15086줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -3179,7 +3179,7 @@ import { GOLD_POUCH_MAX } from '../sim/constants';
 import { pouchGold } from '../sim/inventory';
 import { itemLines, itemTitle, RARITY_COLOR } from '../sim/items';
 import type { GameState, GoblinMerchant } from '../sim/types';
-import { drawShine } from './inventory';
+import { drawRarityFx } from './inventory';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawGoblinMerchantFace } from './portrait';
 import { button, coin, fit, font, panel, rowPlate, T, txt } from './theme';
@@ -3262,7 +3262,7 @@ export function drawGoblinShop(ctx: CanvasRenderingContext2D, w: number, h: numb
     const col = RARITY_COLOR[off.item.rarity];
     const canBuy = !off.sold && gold >= off.price;
     rowPlate(ctx, r, { accent: off.sold ? '#5a5044' : col, dim: off.sold });
-    if (!off.sold && off.item.rarity === 'unique') drawShine(ctx, r, now);
+    if (!off.sold) drawRarityFx(ctx, r, off.item.rarity, now);
 
     const textW = Math.max(60, b.x - r.x - 18);
     const keyTag = UI.touch ? '' : `${i + 1}. `;
@@ -3493,12 +3493,12 @@ export function hitHideout(w: number, h: number, x: number, y: number): HideoutH
 }
 
 
-===== FILE: src/render/inventory.ts (1442줄) =====
+===== FILE: src/render/inventory.ts (1771줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
 // 작은 터치 화면: [창고·상자 | 가방·장비 전환] 2패널, 상세는 팝업, 더블탭으로 빠른 이동, 끌 때 미리보기를 손가락 위로 띄운다.
-import { BAG_COLS, BAG_ROWS, GOLD_POUCH_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
+import { BAG_COLS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
 import {
   accessibleContainer,
   bagCapacity,
@@ -3523,11 +3523,12 @@ import {
   slotsForItem,
   usedCells,
 } from '../sim/inventory';
-import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
+import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, luckDropBonusPct, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
+import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, chip, divider, drawLineBlock, fit, font, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
+import { button, chip, divider, drawLineBlock, fit, font, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
 
 export type InvSel =
   | { where: 'container'; itemId: number }
@@ -3604,7 +3605,13 @@ export interface InvUi {
   /** 창고 종류별 보기 */
   filter: ItemCategory;
   lastTap: { key: string; t: number } | null;
+  /** 스탯창 마우스 호버 대상 (PC 툴팁용) */
+  hoverStat: StatTipId | null;
+  /** 스탯창 클릭·탭 고정 대상 (모바일 툴팁용) */
+  pinnedStat: StatTipId | null;
 }
+
+export type StatTipId = StatKey | 'luck' | 'hp' | 'armor' | 'power' | 'cost' | 'gearOpts';
 
 export function createInvUi(): InvUi {
   return {
@@ -3625,6 +3632,8 @@ export function createInvUi(): InvUi {
     sortOpen: false,
     filter: 'all',
     lastTap: null,
+    hoverStat: null,
+    pinnedStat: null,
   };
 }
 
@@ -3652,7 +3661,16 @@ function pruneMissingSel(state: GameState, ui: InvUi): void {
 }
 
 /** 등급별로 드러나는 데 걸리는 시간 */
-export const REVEAL_MS: Record<Rarity, number> = { common: 350, uncommon: 550, rare: 950, unique: 1600 };
+export const REVEAL_MS: Record<Rarity, number> = {
+  plain: 260,
+  common: 380,
+  uncommon: 560,
+  rare: 820,
+  legendary: 1150,
+  unique: 1450,
+  named: 1550,
+  artifact: 1850,
+};
 
 // ---- 배치 ------------------------------------------------------------------
 
@@ -3809,16 +3827,18 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
   const pocket = { x: midX, y: bag.y + bag.h + 34 * s, w: cell * POCKET_COLS, h: cell * POCKET_ROWS };
   const rightX = bag.x + bag.w + pad * 1.5;
   const rightW = Math.max(220 * s, w - pad - rightX);
+  const detail = { x: midX, y: h - pad - 148 * s, w: w - pad - midX, h: 148 * s };
   const slotW = (rightW - 8 * s) / 2;
-  const slotH = 42 * s;
   const y0 = cy + 22 * s;
+  const slotGapY = 5 * s;
+  const slotH = Math.max(32 * s, Math.min(39 * s, (detail.y - y0 - 144 * s - 5 * slotGapY) / 6));
   const colA: EquipSlot[] = ['main', 'sub', 'ring1', 'ring2', 'neck', 'cloak'];
   const colB: EquipSlot[] = ['head', 'chest', 'legs', 'feet', 'hands', 'bag'];
   const equip = {} as Record<EquipSlot, Rect>;
-  colA.forEach((slot, i) => (equip[slot] = { x: rightX, y: y0 + i * (slotH + 6 * s), w: slotW, h: slotH }));
-  colB.forEach((slot, i) => (equip[slot] = { x: rightX + slotW + 8 * s, y: y0 + i * (slotH + 6 * s), w: slotW, h: slotH }));
-  const stats = { x: rightX, y: y0 + 6 * (slotH + 6 * s) + 4 * s, w: rightW, h: 110 * s };
-  const detail = { x: midX, y: h - pad - 150 * s, w: w - pad - midX, h: 150 * s };
+  colA.forEach((slot, i) => (equip[slot] = { x: rightX, y: y0 + i * (slotH + slotGapY), w: slotW, h: slotH }));
+  colB.forEach((slot, i) => (equip[slot] = { x: rightX + slotW + 8 * s, y: y0 + i * (slotH + slotGapY), w: slotW, h: slotH }));
+  const statsY = y0 + 6 * (slotH + slotGapY) + 4 * s;
+  const stats = { x: rightX, y: statsY, w: rightW, h: Math.max(126 * s, detail.y - statsY - 8 * s) };
   const bw = 132 * s;
   const bh = 38 * s;
   const actions: Rect[] = [];
@@ -4005,7 +4025,7 @@ export function updateReveal(state: GameState, ui: InvUi, dtMs: number, w: numbe
   spawnRevealFx(ui, next.rarity, r.x + 26 * L.s, r.y + r.h / 2, nowMs, L.s);
 }
 
-/** 등급별 등장 연출: 언커먼 초록 불꽃, 레어 파란 불꽃과 고리, 유니크 금빛 빛줄기와 화면 번쩍임 */
+/** 등급별 등장 연출 (8등급: 흔함 초록 · 희귀 파랑 · 매우 희귀 보라 · 전설적 주황 · 유일한 금빛 · 네임드 보라 특수 · 유물 진홍 폭풍) */
 export function spawnRevealFx(ui: InvUi, rarity: Rarity, x: number, y: number, now: number, s: number): void {
   const add = (n: number, colors: readonly string[], speed: number, life: number, size: number): void => {
     for (let i = 0; i < n; i++) {
@@ -4015,19 +4035,37 @@ export function spawnRevealFx(ui: InvUi, rarity: Rarity, x: number, y: number, n
     }
   };
   switch (rarity) {
+    case 'plain':
+      return;
     case 'common':
+      add(8, ['#5fd16a', '#b6f5bb'], 125 * s, 520, 2.8);
       return;
     case 'uncommon':
-      add(10, ['#5fd16a', '#b6f5bb'], 140 * s, 600, 3);
+      add(16, ['#5aa0ff', '#b8d8ff'], 175 * s, 720, 3.4);
+      ui.bursts.push({ x, y, born: now, until: now + 520, color: '#5aa0ff', rays: false });
       return;
     case 'rare':
-      add(24, ['#5aa0ff', '#b8d8ff', '#ffffff'], 220 * s, 900, 4);
-      ui.bursts.push({ x, y, born: now, until: now + 700, color: '#5aa0ff', rays: false });
+      add(24, ['#b978ff', '#e4c2ff', '#ffffff'], 220 * s, 900, 4);
+      ui.bursts.push({ x, y, born: now, until: now + 760, color: '#b978ff', rays: false });
+      return;
+    case 'legendary':
+      add(34, ['#ff9838', '#ffc46a', '#fff0c4'], 260 * s, 1100, 4.4);
+      ui.bursts.push({ x, y, born: now, until: now + 1100, color: '#ff9838', rays: true });
       return;
     case 'unique':
-      add(48, ['#ffb347', '#ffd24a', '#fff3c4', '#ff8a3a'], 320 * s, 1400, 5);
-      ui.bursts.push({ x, y, born: now, until: now + 1800, color: '#ffd24a', rays: true });
+      add(46, ['#ffd24a', '#fff3c4', '#ffb347'], 310 * s, 1350, 5);
+      ui.bursts.push({ x, y, born: now, until: now + 1600, color: '#ffd24a', rays: true });
+      ui.flashUntil = now + 260;
+      return;
+    case 'named':
+      add(52, ['#d470ff', '#ff8af0', '#ffffff', '#9848ff'], 330 * s, 1500, 5.2);
+      ui.bursts.push({ x, y, born: now, until: now + 1850, color: '#d470ff', rays: true });
       ui.flashUntil = now + 320;
+      return;
+    case 'artifact':
+      add(64, ['#ff4a5a', '#ff984a', '#ffd24a', '#ffffff'], 360 * s, 1650, 5.6);
+      ui.bursts.push({ x, y, born: now, until: now + 2100, color: '#ff4a5a', rays: true });
+      ui.flashUntil = now + 420;
       return;
   }
 }
@@ -4042,14 +4080,14 @@ export function drawButton(ctx: CanvasRenderingContext2D, r: Rect, label: string
   button(ctx, r, label, { s, kind, disabled });
 }
 
-/** 유니크 아이템 위를 지나가는 금빛 반짝임 */
-export function drawShine(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
+/** 고등급 아이템 위를 지나가는 대각선 광택 */
+export function drawShine(ctx: CanvasRenderingContext2D, r: Rect, now: number, rgbaMid = 'rgba(255,230,150,0.35)'): void {
   const t = (now % 1800) / 1800;
   const x = r.x - r.w + t * r.w * 3;
   const g = ctx.createLinearGradient(x - 30, r.y, x + 30, r.y + r.h);
-  g.addColorStop(0, 'rgba(255,210,74,0)');
-  g.addColorStop(0.5, 'rgba(255,230,150,0.35)');
-  g.addColorStop(1, 'rgba(255,210,74,0)');
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.5, rgbaMid);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.save();
   ctx.beginPath();
   ctx.rect(r.x, r.y, r.w, r.h);
@@ -4057,6 +4095,52 @@ export function drawShine(ctx: CanvasRenderingContext2D, r: Rect, now: number): 
   ctx.fillStyle = g;
   ctx.fillRect(r.x, r.y, r.w, r.h);
   ctx.restore();
+}
+
+/** 네임드 등급 전용 보라색 특수 이펙트 (이중 보라 맥박 오라 · 사선 빛결 · 모서리 별빛 ✦) */
+export function drawNamedAura(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
+  const pulse = 0.55 + 0.45 * Math.sin(now / 260);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+  const rg = ctx.createRadialGradient(r.x + r.w * 0.5, r.y + r.h * 0.5, 2, r.x + r.w * 0.5, r.y + r.h * 0.5, Math.max(r.w, r.h) * 0.72);
+  rg.addColorStop(0, `rgba(212,112,255,${0.2 + 0.14 * pulse})`);
+  rg.addColorStop(1, 'rgba(130,40,210,0)');
+  ctx.fillStyle = rg;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  drawShine(ctx, r, now * 1.15, 'rgba(232,164,255,0.42)');
+  ctx.strokeStyle = `rgba(232,158,255,${0.45 + 0.4 * pulse})`;
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(r.x + 2.5, r.y + 2.5, Math.max(0, r.w - 5), Math.max(0, r.h - 5));
+  // 모서리 반짝이는 ✦ 별빛
+  const sp = 0.45 + 0.55 * Math.sin(now / 180 + r.x * 0.05);
+  ctx.globalAlpha = sp;
+  ctx.fillStyle = '#f8d8ff';
+  const sx = r.x + r.w - 8;
+  const sy = r.y + 8;
+  ctx.fillRect(sx - 3, sy - 0.8, 6, 1.6);
+  ctx.fillRect(sx - 0.8, sy - 3, 1.6, 6);
+  ctx.restore();
+}
+
+/** 등급별 카드/타일 특수 광택 (전설적 · 유일한 · 유물 · 네임드) */
+export function drawRarityFx(ctx: CanvasRenderingContext2D, r: Rect, rarity: Rarity, now: number): void {
+  if (rarity === 'named') {
+    drawNamedAura(ctx, r, now);
+  } else if (rarity === 'artifact') {
+    drawShine(ctx, r, now * 1.25, 'rgba(255,120,130,0.44)');
+    const p = 0.5 + 0.5 * Math.sin(now / 210);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,90,104,${0.4 + 0.45 * p})`;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(r.x + 2, r.y + 2, Math.max(0, r.w - 4), Math.max(0, r.h - 4));
+    ctx.restore();
+  } else if (rarity === 'unique') {
+    drawShine(ctx, r, now, 'rgba(255,230,150,0.38)');
+  } else if (rarity === 'legendary') {
+    drawShine(ctx, r, now * 0.8, 'rgba(255,184,96,0.28)');
+  }
 }
 
 /** 가방 칸의 아이템: 등급색 테두리, 레어 이상은 안쪽 빛, 소모품은 개수 */
@@ -4073,16 +4157,16 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
   ctx.fill();
   // 등급색 바닥 빛
   const glow = ctx.createRadialGradient(r.x + r.w / 2, r.y + r.h * 0.65, 2, r.x + r.w / 2, r.y + r.h * 0.65, Math.max(r.w, r.h) * 0.7);
-  glow.addColorStop(0, isGoldItem ? 'rgba(246,220,150,0.22)' : item.rarity === 'common' ? 'rgba(200,190,170,0.08)' : `${color}40`);
+  glow.addColorStop(0, isGoldItem ? 'rgba(246,220,150,0.22)' : item.rarity === 'plain' ? 'rgba(200,190,170,0.08)' : `${color}40`);
   glow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(r.x, r.y, r.w, r.h);
-  if (item.rarity === 'unique') drawShine(ctx, r, now);
+  drawRarityFx(ctx, r, item.rarity, now);
   ctx.strokeStyle = color;
-  ctx.lineWidth = selected ? 2.5 : 1.3;
+  ctx.lineWidth = selected ? 2.5 : item.rarity === 'artifact' || item.rarity === 'named' ? 1.8 : 1.3;
   roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 3);
   ctx.stroke();
-  if (item.rarity === 'rare' || item.rarity === 'unique') {
+  if (item.rarity === 'rare' || item.rarity === 'legendary' || item.rarity === 'unique' || item.rarity === 'named' || item.rarity === 'artifact') {
     // 레어 이상: shadowBlur 대신 얇은 안쪽 선 + 반투명 바깥 선 (칸마다 매 프레임 그려서 흐림은 모바일에서 무겁다)
     ctx.lineWidth = 1;
     ctx.globalAlpha = alpha * 0.6;
@@ -4169,9 +4253,10 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
   // 가방
   if (L.compact && ui.view === 'equip') {
     drawEquipPanel(ctx, L, state, ui, now, dragId);
-    drawStats(ctx, L, state);
+    drawStats(ctx, L, state, ui);
     drawDetail(ctx, L, state, ui);
     drawDragGhost(ctx, L, state, ui, now);
+    drawStatTooltip(ctx, w, h, L, state, ui);
     drawFx(ctx, w, h, ui, now, s);
     return;
   }
@@ -4201,10 +4286,11 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
   if (L.summary !== null) drawSummary(ctx, L, L.summary, state);
   if (!L.compact) {
     drawEquipPanel(ctx, L, state, ui, now, dragId);
-    drawStats(ctx, L, state);
+    drawStats(ctx, L, state, ui);
   }
   drawDetail(ctx, L, state, ui);
   drawDragGhost(ctx, L, state, ui, now);
+  drawStatTooltip(ctx, w, h, L, state, ui);
   drawFx(ctx, w, h, ui, now, s);
 }
 
@@ -4249,7 +4335,7 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
       ctx.stroke();
       ctx.restore();
     }
-    if (it !== null && it.rarity === 'unique') drawShine(ctx, r, now);
+    if (it !== null) drawRarityFx(ctx, r, it.rarity, now);
     const labMax = Math.max(8, Math.floor(r.h * 0.25));
     const nameMax = Math.max(9, Math.floor(r.h * 0.34));
     text(ctx, EQUIP_SLOT_LABEL[slot], r.x + 9 * s, r.y + 3 * s, 9 * s, T.textFaint, 'left', false, 'top', labMax);
@@ -4317,7 +4403,7 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       if (it.id === dragId) ctx.globalAlpha = 0.3;
       const color = RARITY_COLOR[it.rarity];
       rowPlate(ctx, rr, { selected, accent: color });
-      if (it.rarity === 'unique') drawShine(ctx, rr, now);
+      drawRarityFx(ctx, rr, it.rarity, now);
       const b = itemBase(it);
       // 작은 아이템 칸 그림 (크기 비율)
       const ic = { x: rr.x + 10 * s, y: rr.y + rr.h / 2 - 11 * s, w: 22 * s, h: 22 * s };
@@ -4342,7 +4428,7 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
     if (it.id === ui.revealingId) {
       const p = Math.min(1, ui.revealMs / REVEAL_MS[it.rarity]);
       // 오래 걸릴수록 좋은 물건: 레어 이상은 막바지에 색이 비친다
-      const tint = p > 0.6 && (it.rarity === 'rare' || it.rarity === 'unique') ? RARITY_COLOR[it.rarity] : T.textDim;
+      const tint = p > 0.55 && it.rarity !== 'plain' && it.rarity !== 'common' ? RARITY_COLOR[it.rarity] : T.textDim;
       text(ctx, '살펴보는 중…', rr.x + 40 * s, rr.y + 6 * s, 12 * s, tint, 'left', true);
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(rr.x + 40 * s, rr.y + 24 * s, rr.w - 50 * s, 6 * s);
@@ -4430,106 +4516,334 @@ export function hitSortPanel(state: GameState, ui: InvUi, w: number, h: number, 
   return { kind: 'sortInside' };
 }
 
-function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState): void {
+interface StatCardHit {
+  id: StatTipId;
+  rect: Rect;
+}
+
+function collectGearOptLines(state: GameState): string[] {
+  const g = state.hero.gear;
+  const out: string[] = [];
+  if (g.judgeMs > 0) out.push(`판정 여유 +${g.judgeMs}ms`);
+  if (g.counterPct > 0) out.push(`반격 피해 +${g.counterPct}%`);
+  if (g.retreatPct > 0) out.push(`후퇴 +${g.retreatPct}%p`);
+  if (g.evadePct > 0) out.push(`회피 +${g.evadePct}%p`);
+  if (g.atkSpdPct !== 0) out.push(`행동 속도 ${g.atkSpdPct > 0 ? '+' : ''}${g.atkSpdPct}%${g.platePieces > 0 ? ' (판금 포함)' : ''}`);
+  if (g.atkMain > 0 || g.atkSub > 0) out.push(`무기 물리 공격력 +${g.atkMain}${g.atkSub !== g.atkMain ? ` / 보조 +${g.atkSub}` : ''}`);
+  if (g.poisePct > 0) out.push(`무력화 피해 +${g.poisePct}%`);
+  if (g.critPct > 0) out.push(`치명타 피해 +${g.critPct}%`);
+  if (g.debuffDurPct > 0) out.push(`거는 디버프 +${g.debuffDurPct}%`);
+  if (g.debuffResPct > 0) out.push(`받는 디버프 -${g.debuffResPct}%`);
+  if (g.extractPct > 0) out.push(`탈출 충전 -${g.extractPct}%`);
+  if (g.potionPct > 0) out.push(`물약 회복 +${g.potionPct}%`);
+  if (g.killHealPct > 0) out.push(`처치 회복 ${g.killHealPct}%`);
+  if (g.luck > 0) out.push(`행운 +${g.luck} (고등급 드랍 +${luckDropBonusPct(g.luck).toFixed(2)}%)`);
+  return out;
+}
+
+/** 스탯창 카드 배치 (그리기·호버·탭 판정이 동일한 좌표를 공유) */
+function statsCardRects(L: InvLayout, state: GameState): StatCardHit[] {
+  const r = L.stats;
+  if (r.w <= 0 || r.h <= 0) return [];
+  const s = L.s;
+  const out: StatCardHit[] = [];
+  const coreIds: readonly StatTipId[] = ['hp', 'armor', 'power', 'cost'];
+  const statIds: readonly StatTipId[] = [...STAT_KEYS, 'luck'];
+  if (L.compact) {
+    const pad = 6;
+    const gap = 4;
+    const iw = r.w - pad * 2;
+    let y = r.y + pad + 18;
+    const cW = (iw - gap) / 2;
+    const cH = 34;
+    coreIds.forEach((id, i) => {
+      out.push({ id, rect: { x: r.x + pad + (i % 2) * (cW + gap), y: y + Math.floor(i / 2) * (cH + gap), w: cW, h: cH } });
+    });
+    y += 2 * (cH + gap) + 4;
+    const sW = (iw - gap) / 2;
+    const sH = Math.max(24, Math.min(30, (r.y + r.h - y - 28 - gap * 3) / 4));
+    statIds.forEach((id, i) => {
+      out.push({ id, rect: { x: r.x + pad + (i % 2) * (sW + gap), y: y + Math.floor(i / 2) * (sH + gap), w: sW, h: sH } });
+    });
+    const footY = y + 4 * (sH + gap) + 2;
+    if (r.y + r.h - footY >= 20 && collectGearOptLines(state).length > 0) {
+      out.push({ id: 'gearOpts', rect: { x: r.x + pad, y: footY, w: iw, h: Math.min(24, r.y + r.h - footY - 4) } });
+    }
+    return out;
+  }
+  const pad = 8 * s;
+  const gap = 4 * s;
+  const iw = r.w - pad * 2;
+  const headH = 18 * s;
+  const footH = 20 * s;
+  const bodyH = Math.max(76 * s, r.h - pad * 2 - headH - footH - gap * 2);
+  const coreH = Math.max(26 * s, Math.min(36 * s, bodyH * 0.34));
+  const statH = Math.max(22 * s, (bodyH - coreH - gap * 2) / 2);
+  const yCore = r.y + pad + headH;
+  const cw = (iw - gap * 3) / 4;
+  coreIds.forEach((id, i) => {
+    out.push({ id, rect: { x: r.x + pad + i * (cw + gap), y: yCore, w: cw, h: coreH } });
+  });
+  const yStat = yCore + coreH + gap;
+  const sw = (iw - gap * 3) / 4;
+  statIds.forEach((id, i) => {
+    out.push({ id, rect: { x: r.x + pad + (i % 4) * (sw + gap), y: yStat + Math.floor(i / 4) * (statH + gap), w: sw, h: statH } });
+  });
+  const yFoot = yStat + 2 * statH + gap * 2;
+  if (yFoot + 14 * s <= r.y + r.h) {
+    out.push({ id: 'gearOpts', rect: { x: r.x + pad, y: yFoot, w: iw, h: Math.max(14 * s, r.y + r.h - yFoot - pad * 0.5) } });
+  }
+  return out;
+}
+
+function hitStatsCard(L: InvLayout, state: GameState, x: number, y: number): StatTipId | null {
+  if (!inRect(L.stats, x, y)) return null;
+  for (const c of statsCardRects(L, state)) {
+    if (inRect(c.rect, x, y)) return c.id;
+  }
+  return null;
+}
+
+function statTooltipContent(state: GameState, id: StatTipId): { title: string; badge: string; accent: string; lines: string[] } {
+  const h = state.hero;
+  const g = h.gear;
+  const st = h.stats;
+  const cls = CLASSES[h.classId];
+  if (id === 'luck') {
+    const bonus = luckDropBonusPct(g.luck);
+    return {
+      title: '🍀 행운',
+      badge: `${g.luck} / ${LUCK_MAX}`,
+      accent: '#ffd24a',
+      lines: [
+        `고등급(매우 희귀 이상) 장비 드랍률 +${bonus.toFixed(2)}% (최대 +5.00%)`,
+        '모든 캐릭터는 기본 0으로 시작하며 장비·장신구 옵션으로 최대 500까지 상승',
+        '상자·보스·몬스터 전리품의 높은 등급(전설적·유일한·유물) 확률을 올려 준다',
+      ],
+    };
+  }
+  if (id === 'hp') {
+    const campHp = h.camp?.hpPct ?? 0;
+    return {
+      title: '❤ 최대 체력',
+      badge: `${h.hp} / ${h.maxHp}`,
+      accent: '#6fe08a',
+      lines: [
+        `활력 ${st.vit} + 착용 장비 체력 옵션${campHp > 0 ? ` + 은신처·훈련 +${campHp}%` : ''} 합산`,
+        `전투 중 0이 되면 사망(파티는 90초 쓰러짐 상태) · 회복 물약은 최대 체력의 35% 회복`,
+      ],
+    };
+  }
+  if (id === 'armor') {
+    return {
+      title: '🛡 방어도 · 피해 감소',
+      badge: `방어도 ${g.armor} (-${g.armorPct}%)`,
+      accent: '#8fd8ff',
+      lines: [
+        `착용 방어구 방어도 합계 ${g.armor} → 받는 피해 -${g.armorPct}% (최대 -75%)`,
+        g.platePieces > 0
+          ? `판금 ${g.platePieces}부위 착용 중: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 행동 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`
+          : '천(빠름) · 가죽(균형) · 판금(높은 방어, 부위당 민첩 -1·속도 -3%)',
+      ],
+    };
+  }
+  if (id === 'power') {
+    const isMage = h.classId === 'mage';
+    const val = isMage ? h.derived.magicPowerPct : h.derived.powerPct;
+    const campP = h.camp?.powerPct ?? 0;
+    return {
+      title: isMage ? '✦ 주문력 (마법 피해)' : '⚔ 물리 피해 증가',
+      badge: `${val >= 0 ? '+' : ''}${val}%`,
+      accent: isMage ? '#72d8ff' : '#ff9a72',
+      lines: [
+        isMage
+          ? `지능 ${st.int}(주) · 의지 ${st.wil}(보조) + 장비 옵션으로 마법 무기·주문 피해 증폭`
+          : `힘 ${st.str} + 장비 주는 피해 옵션으로 물리 공격·스킬 피해 증폭`,
+        campP > 0 ? `은신처·훈련 스킬(근력) 보너스 +${campP}% 추가 적용` : '무기의 물리 공격력(+N) 옵션은 기본 무기 피해에 직접 더해진다',
+      ],
+    };
+  }
+  if (id === 'cost') {
+    return {
+      title: '⚖ 장비 착용 코스트',
+      badge: `코스트 ${g.equipCost}`,
+      accent: '#e0c078',
+      lines: [
+        `상대의 공격 막기 확률 감소: -${h.derived.guardPierce}%p (재주 ${st.dex} + 장비 코스트)`,
+        '방어구 재질별 코스트: 천 1 · 가죽 3 · 판금 6',
+        '장비 코스트가 높을수록 적이 내 공격을 받아치기 어려워진다',
+      ],
+    };
+  }
+  if (id === 'gearOpts') {
+    const list = collectGearOptLines(state);
+    return {
+      title: '★ 착용 장비 특수 옵션 합계',
+      badge: `${list.length}개 적용`,
+      accent: T.goldHi,
+      lines: list.length > 0 ? list : ['장비에 붙은 특수 옵션이 아직 없습니다'],
+    };
+  }
+  const baseVal = cls.stats[id];
+  const diff = st[id] - baseVal;
+  const diffStr = diff === 0 ? `기본 ${baseVal}` : `기본 ${baseVal} ${diff > 0 ? `+${diff}` : diff}`;
+  return {
+    title: `${STAT_NAMES[id]}`,
+    badge: `${st[id]} (${diffStr})`,
+    accent: st[id] > STAT_BASE ? '#9fe08a' : st[id] < STAT_BASE ? '#ff8a7a' : T.goldHi,
+    lines: [...statEffects(id, st[id]), `기준치 ${STAT_BASE} 이상이면 보너스, 미만이면 패널티가 적용된다`],
+  };
+}
+
+function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi): void {
   const s = L.s;
   const r = L.stats;
   const h = state.hero;
   const g = h.gear;
   const st = h.stats;
-  const uniq: string[] = [];
-  if (g.judgeMs > 0) uniq.push(`판정 여유 +${g.judgeMs}ms`);
-  if (g.counterPct > 0) uniq.push(`반격 피해 +${g.counterPct}%`);
-  if (g.retreatPct > 0) uniq.push(`후퇴 +${g.retreatPct}%p`);
-  // 장비 옵션 합계 (있는 것만)
-  if (g.evadePct > 0) uniq.push(`회피 +${g.evadePct}%p`);
-  if (g.atkSpdPct !== 0) uniq.push(`행동 속도 ${g.atkSpdPct > 0 ? '+' : ''}${g.atkSpdPct}%${g.platePieces > 0 ? ' (판금 포함)' : ''}`);
-  if (g.atkMain > 0 || g.atkSub > 0) uniq.push(`무기 물리 공격력 +${g.atkMain}${g.atkSub !== g.atkMain ? ` / 보조 +${g.atkSub}` : ''}`);
-  if (g.poisePct > 0) uniq.push(`무력화 피해 +${g.poisePct}%`);
-  if (g.critPct > 0) uniq.push(`치명타 피해 +${g.critPct}%`);
-  if (g.debuffDurPct > 0) uniq.push(`거는 디버프 +${g.debuffDurPct}%`);
-  if (g.debuffResPct > 0) uniq.push(`받는 디버프 -${g.debuffResPct}%`);
-  if (g.extractPct > 0) uniq.push(`탈출 충전 -${g.extractPct}%`);
-  if (g.potionPct > 0) uniq.push(`물약 회복 +${g.potionPct}%`);
-  if (g.killHealPct > 0) uniq.push(`처치 회복 ${g.killHealPct}%`);
-  if (L.compact) {
-    panel(ctx, { x: r.x - 2, y: r.y, w: r.w + 2, h: r.h }, { corners: false });
-    const short = [
-      `체력 ${h.hp}/${h.maxHp}`,
-      `방어도 ${g.armor} (-${g.armorPct}%)`,
-      `장비 코스트 ${g.equipCost}`,
-      ...(g.platePieces > 0 ? [`판금 ${g.platePieces}부위: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`] : []),
-      `민첩 ${st.agi} · 탐지 ${st.det}`,
-      `재주 ${st.dex} · 힘 ${st.str}`,
-      h.classId === 'mage' ? `지능 ${st.int} · 주문력 ${h.derived.magicPowerPct >= 0 ? '+' : ''}${h.derived.magicPowerPct}%` : `활력 ${st.vit} · 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
-      consumableLine(state),
-      ...uniq.map((u) => `★ ${u}`),
-    ];
-    const maxPx = 14;
-    const lh = fontPx(12, maxPx) + 5;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(r.x, r.y + 2, r.w - 2, r.h - 4);
-    ctx.clip();
-    short.forEach((ln, i) => {
-      if (r.y + 8 + i * lh + lh > r.y + r.h) return;
-      text(ctx, fit(ctx, ln, r.w - 16, 12, true, false, maxPx), r.x + 8, r.y + 8 + i * lh, 12, ln.startsWith('★') ? T.goldHi : T.text, 'left', true, 'top', maxPx);
-    });
-    ctx.restore();
-    return;
-  }
-  panel(ctx, r, { tone: 'inset' });
+  const cls = CLASSES[h.classId];
+  const activeTip = ui.hoverStat ?? ui.pinnedStat;
+  const cards = statsCardRects(L, state);
+  const uniq = collectGearOptLines(state);
+
+  panel(ctx, r, { tone: 'raised', accent: 'rgba(201,160,82,0.58)' });
   ctx.save();
   ctx.beginPath();
   ctx.rect(r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2));
   ctx.clip();
-  // 2026-12-13 QA: 줄줄이 쓰던 것을 옆으로 나열한다 (능력치는 칸마다 이름 + 큰 숫자, 밝은 색)
-  const pad = 10 * s;
-  const iw = r.w - pad * 2;
-  let y = r.y + 5 * s;
-  const labMax = Math.max(9, Math.floor(11 * s));
-  const valMax = Math.max(11, Math.floor(15 * s));
-  const labH = fontPx(10 * s, labMax) + 2 * s;
-  const cellH = labH + fontPx(13 * s, valMax) + 3 * s;
-  // 1) 핵심 수치 4칸
-  const core: [string, string][] = [
-    ['체력', `${h.hp}/${h.maxHp}`],
-    ['방어도', `${g.armor} (-${g.armorPct}%)`],
-    h.classId === 'mage' ? ['주문력', `${h.derived.magicPowerPct >= 0 ? '+' : ''}${h.derived.magicPowerPct}%`] : ['물리 피해', `${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`],
-    ['장비 코스트', `${g.equipCost}`],
-  ];
-  const cw = iw / core.length;
-  core.forEach(([k, v], i) => {
-    const x = r.x + pad + i * cw;
-    text(ctx, fit(ctx, k, cw - 4 * s, 10 * s, false, false, labMax), x, y, 10 * s, T.textDim, 'left', false, 'top', labMax);
-    text(ctx, fit(ctx, v, cw - 6 * s, 13 * s, true, false, valMax), x, y + labH, 13 * s, T.text, 'left', true, 'top', valMax);
-  });
-  y += cellH + 2 * s;
-  // 2) 능력치 7칸 (15보다 높으면 초록, 낮으면 빨강)
-  const keys = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'] as const;
-  const names: Record<(typeof keys)[number], string> = { agi: '민첩', det: '탐지', dex: '재주', str: '힘', int: '지능', vit: '활력', wil: '의지' };
-  const sw = iw / keys.length;
-  keys.forEach((k, i) => {
-    const x = r.x + pad + i * sw;
-    const v = st[k];
-    text(ctx, names[k], x + sw / 2, y, 10 * s, T.textDim, 'center', false, 'top', labMax);
-    text(ctx, String(v), x + sw / 2, y + labH, 14 * s, v > 15 ? '#a8e88a' : v < 15 ? '#ff9a86' : T.text, 'center', true, 'top', valMax);
-  });
-  y += cellH + 2 * s;
-  // 3) 판금 패널티 · 가방 소모품
-  const extra: string[] = [];
-  if (g.platePieces > 0) extra.push(`판금 ${g.platePieces}부위: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 행동 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`);
-  extra.push(`소모품: ${consumableLine(state)}`);
-  const fs = 11 * s;
-  const exMax = Math.max(9, Math.floor(13 * s));
-  const exLh = fontPx(fs, exMax) + 4 * s;
-  for (const ln of extra) {
-    if (y + exLh > r.y + r.h - 2 * s) break;
-    text(ctx, fit(ctx, ln, iw, fs, true, false, exMax), r.x + pad, y, fs, ln.startsWith('판금') ? '#ffcf8a' : T.textSub, 'left', true, 'top', exMax);
-    y += exLh;
+
+  // 상단 헤더 띠 (직업 점 + 능력치 제목 + 호버/탭 안내)
+  const pad = L.compact ? 6 : 8 * s;
+  const headY = r.y + (L.compact ? 5 : 6 * s);
+  const headMax = L.compact ? 11 : Math.max(10, Math.floor(12 * s));
+  ctx.fillStyle = cls.color;
+  ctx.beginPath();
+  ctx.arc(r.x + pad + 4 * s, headY + 6 * s, 3.5 * s, 0, Math.PI * 2);
+  ctx.fill();
+  text(ctx, `${cls.name} 능력치`, r.x + pad + 11 * s, headY, L.compact ? 11 : 11 * s, T.goldHi, 'left', true, 'top', headMax);
+  text(
+    ctx,
+    fit(ctx, UI.touch || L.compact ? '눌러서 설명' : '마우스 올려 설명', Math.max(40, r.w * 0.5), L.compact ? 9 : 9.5 * s, false, false, 11),
+    r.x + r.w - pad,
+    headY + 1,
+    L.compact ? 9 : 9.5 * s,
+    T.textFaint,
+    'right',
+    false,
+    'top',
+    11,
+  );
+
+  const statShort: Record<StatKey, string> = { agi: '민첩', det: '탐지', dex: '재주', str: '힘', int: '지능', vit: '활력', wil: '의지' };
+  const isMage = h.classId === 'mage';
+  const powVal = isMage ? h.derived.magicPowerPct : h.derived.powerPct;
+  const hpRatio = h.hp / Math.max(1, h.maxHp);
+  const hpCol = hpRatio > 0.6 ? '#6fe08a' : hpRatio > 0.3 ? '#ffd24a' : '#ff6a5a';
+
+  for (const c of cards) {
+    const id = c.id;
+    const cr = c.rect;
+    const isHov = hot(cr) || activeTip === id;
+
+    if (id === 'gearOpts') {
+      const hasOpts = uniq.length > 0;
+      const summary = hasOpts
+        ? `★ 옵션 ${uniq.length}개 · ${uniq.slice(0, 2).join(' · ')}`
+        : `${g.platePieces > 0 ? `판금 ${g.platePieces}부위 · ` : ''}소모품: ${consumableLine(state)}`;
+      ctx.fillStyle = isHov ? 'rgba(201,160,82,0.16)' : 'rgba(12,9,7,0.55)';
+      roundRect(ctx, cr.x, cr.y, cr.w, cr.h, 3);
+      ctx.fill();
+      ctx.strokeStyle = isHov ? T.goldHi : hasOpts ? 'rgba(201,160,82,0.45)' : 'rgba(255,255,255,0.1)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const fMax = Math.max(9, Math.floor(cr.h * 0.65));
+      text(ctx, fit(ctx, summary, cr.w - 10 * s, 10 * s, true, false, fMax), cr.x + 5 * s, cr.y + cr.h / 2 + 0.5, 10 * s, hasOpts ? T.goldHi : T.textSub, 'left', true, 'middle', fMax);
+      continue;
+    }
+
+    // 카드 배경 & 호버 테두리
+    const isCore = id === 'hp' || id === 'armor' || id === 'power' || id === 'cost';
+    ctx.fillStyle = isHov ? 'rgba(58,44,28,0.92)' : isCore ? 'rgba(24,18,14,0.88)' : 'rgba(16,13,10,0.82)';
+    roundRect(ctx, cr.x, cr.y, cr.w, cr.h, 4);
+    ctx.fill();
+    ctx.strokeStyle = isHov ? T.goldHi : id === 'luck' && g.luck > 0 ? 'rgba(255,210,74,0.55)' : isCore ? 'rgba(168,131,76,0.45)' : 'rgba(168,131,76,0.24)';
+    ctx.lineWidth = isHov ? 1.6 : 1;
+    ctx.stroke();
+
+    const labMax = Math.max(8, Math.floor(cr.h * 0.34));
+    const valMax = Math.max(10, Math.floor(cr.h * 0.48));
+    if (id === 'hp' || id === 'armor' || id === 'power' || id === 'cost') {
+      const label = id === 'hp' ? '❤ 체력' : id === 'armor' ? '🛡 방어도' : id === 'power' ? (isMage ? '✦ 주문력' : '⚔ 피해') : '⚖ 코스트';
+      const valStr =
+        id === 'hp'
+          ? `${h.hp}/${h.maxHp}`
+          : id === 'armor'
+            ? `${g.armor} (-${g.armorPct}%)`
+            : id === 'power'
+              ? `${powVal >= 0 ? '+' : ''}${powVal}%`
+              : `${g.equipCost}`;
+      const valCol = id === 'hp' ? hpCol : id === 'armor' ? '#9ce0ff' : id === 'power' ? (isMage ? '#72d8ff' : '#ffb08a') : T.text;
+      text(ctx, fit(ctx, label, cr.w - 6, 9 * s, false, false, labMax), cr.x + cr.w / 2, cr.y + 3 * s, 9 * s, T.textDim, 'center', false, 'top', labMax);
+      text(ctx, fit(ctx, valStr, cr.w - 6, 11.5 * s, true, false, valMax), cr.x + cr.w / 2, cr.y + cr.h * 0.56, 11.5 * s, valCol, 'center', true, 'middle', valMax);
+      if (id === 'hp') {
+        meter(ctx, cr.x + 4 * s, cr.y + cr.h - 4 * s, cr.w - 8 * s, 2.5 * s, hpRatio, hpCol);
+      }
+    } else if (id === 'luck') {
+      const luckVal = g.luck;
+      text(ctx, '🍀 행운', cr.x + 5 * s, cr.y + cr.h / 2 + 0.5, 9.5 * s, luckVal > 0 ? '#ffe494' : T.textDim, 'left', true, 'middle', labMax);
+      text(ctx, String(luckVal), cr.x + cr.w - 5 * s, cr.y + cr.h / 2 + 0.5, 12 * s, luckVal > 0 ? '#ffd24a' : T.textSub, 'right', true, 'middle', valMax);
+    } else {
+      const v = st[id];
+      const vCol = v > STAT_BASE ? '#9fe08a' : v < STAT_BASE ? '#ff8a7a' : T.text;
+      text(ctx, statShort[id], cr.x + 5 * s, cr.y + cr.h / 2 + 0.5, 9.5 * s, T.textDim, 'left', false, 'middle', labMax);
+      text(ctx, String(v), cr.x + cr.w - 5 * s, cr.y + cr.h / 2 + 0.5, 12.5 * s, vCol, 'right', true, 'middle', valMax);
+    }
   }
-  // 4) 장비 옵션 합계: 남은 자리에 여러 열로 (옵션이 많아도 겹치지 않게)
-  if (uniq.length > 0 && y < r.y + r.h - 14 * s) {
-    drawLineBlock(ctx, ['★ 장비 옵션 합계', ...uniq], { x: r.x + pad, y, w: iw, h: r.y + r.h - 4 * s - y }, fs, { first: T.goldHi, rest: T.goldHi, boldFirst: true, boldRest: true });
+  ctx.restore();
+}
+
+/** 스탯 카드에 마우스를 올리거나(PC) 탭했을 때(모바일) 최상단에 띄우는 상세 설명 툴팁 */
+function drawStatTooltip(ctx: CanvasRenderingContext2D, w: number, h: number, L: InvLayout, state: GameState, ui: InvUi): void {
+  if (ui.drag !== null) return;
+  if (L.compact && popupOpen(ui)) return;
+  const tipId = ui.hoverStat ?? ui.pinnedStat;
+  if (tipId === null) return;
+  const card = statsCardRects(L, state).find((c) => c.id === tipId);
+  if (card === undefined) return;
+
+  const s = L.compact ? 1 : L.s;
+  const info = statTooltipContent(state, tipId);
+  const pad = 10 * s;
+  const tw = Math.min(w - 16, Math.max(260 * s, Math.min(360 * s, L.stats.w + 48 * s)));
+  const titleFs = 13 * s;
+  const lineFs = 11 * s;
+  const titleMax = 17;
+  const lineMax = 14;
+  const lh = fontPx(lineFs, lineMax) + 5 * s;
+  const headH = fontPx(titleFs, titleMax) + 12 * s;
+  const shownLines = info.lines.slice(0, 7);
+  const th = pad * 2 + headH + shownLines.length * lh + 2 * s;
+
+  let tx = card.rect.x + card.rect.w / 2 - tw / 2;
+  tx = Math.max(8, Math.min(w - tw - 8, tx));
+  let ty = card.rect.y - th - 8;
+  if (ty < 8) ty = Math.min(h - th - 8, card.rect.y + card.rect.h + 8);
+  const box: Rect = { x: tx, y: ty, w: tw, h: th };
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  roundRect(ctx, box.x + 3, box.y + 4, box.w, box.h, 6);
+  ctx.fill();
+  panel(ctx, box, { tone: 'raised', accent: info.accent, glow: true });
+
+  txt(ctx, info.title, box.x + pad, box.y + pad, titleFs, info.accent, { bold: true, title: true, maxPx: titleMax });
+  txt(ctx, info.badge, box.x + box.w - pad, box.y + pad + 1, 11.5 * s, T.text, { align: 'right', bold: true, maxPx: 15 });
+  divider(ctx, box.x + pad, box.y + pad + headH - 4 * s, box.w - pad * 2, info.accent);
+
+  let ly = box.y + pad + headH + 2 * s;
+  for (const ln of shownLines) {
+    txt(ctx, fit(ctx, `· ${ln}`, box.w - pad * 2, lineFs, true, false, lineMax), box.x + pad, ly, lineFs, '#f2e8ce', { bold: true, maxPx: lineMax });
+    ly += lh;
   }
   ctx.restore();
 }
@@ -4817,6 +5131,12 @@ export function invPointerDown(state: GameState, ui: InvUi, w: number, h: number
       return { kind: 'none' };
     }
   }
+  const statHit = hitStatsCard(L, state, x, y);
+  if (statHit !== null) {
+    ui.pinnedStat = ui.pinnedStat === statHit ? null : statHit;
+    return { kind: 'none' };
+  }
+  ui.pinnedStat = null;
   const hit = hitInventory(state, ui, w, h, top, x, y);
   if (hit.kind === 'select') {
     ui.sel = hit.sel;
@@ -4827,7 +5147,10 @@ export function invPointerDown(state: GameState, ui: InvUi, w: number, h: number
 
 /** 손가락이 8px 이상 움직이면 끌기 시작. 터치는 미리보기를 손가락 위로 띄운다 */
 export function invPointerMove(state: GameState, ui: InvUi, w: number, h: number, top: number, x: number, y: number): void {
+  const Lnow = invLayout(w, h, top, ui.view, bagDims(state));
   if (ui.drag !== null) {
+    ui.hoverStat = null;
+    ui.pinnedStat = null;
     ui.drag.px = x;
     ui.drag.py = y - ui.drag.lift;
     // 작은 화면: 끌면서 가방/장비 탭 위에 올리면 그쪽 패널로 바뀐다
@@ -4836,8 +5159,14 @@ export function invPointerMove(state: GameState, ui: InvUi, w: number, h: number
     if (L.tabEquip !== null && inRect(L.tabEquip, ui.drag.px, ui.drag.py)) ui.view = 'equip';
     return;
   }
-  if (ui.press === null || ui.sel === null) return;
+  if (ui.press === null) {
+    ui.hoverStat = hitStatsCard(Lnow, state, x, y);
+    return;
+  }
+  if (ui.sel === null) return;
   if (Math.hypot(x - ui.press.x0, y - ui.press.y0) < 8) return;
+  ui.hoverStat = null;
+  ui.pinnedStat = null;
   const L = invLayout(w, h, top, ui.view, bagDims(state));
   const sel = ui.sel;
   const item = selectedItem(state, sel);
@@ -5305,7 +5634,7 @@ import { CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Hero, Item } from '../sim/types';
-import { drawFx, drawShine, type InvUi } from './inventory';
+import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
 import { drawFullscreenButton } from './overlays';
@@ -6690,7 +7019,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const r = rowRectM(M, i);
     const sel = ui.sel === row.key;
     rowPlate(ctx, r, { selected: sel, accent: row.color });
-    if (row.item !== null && row.item.rarity === 'unique') drawShine(ctx, r, now);
+    if (row.item !== null) drawRarityFx(ctx, r, row.item.rarity, now);
     const rowMax = Math.max(10, Math.floor(r.h - 10));
     txt(ctx, fit(ctx, row.title, r.w - 120, 12 * s, true, false, rowMax), r.x + 14, r.y + r.h / 2 + 1, 12 * s, row.color, { bold: true, baseline: 'middle', maxPx: rowMax });
     const short = ui.mode === 'buy' && row.price > info.gold;

@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 e21e862 (v0.45). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4307줄
+# neon-context-04-rest.txt · 코드 기준 커밋 cf205e1 (v0.46). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4323줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -816,14 +816,14 @@ export function activeCheck(state: GameState): Check | null {
 }
 
 
-===== FILE: src/merchants.ts (254줄) =====
+===== FILE: src/merchants.ts (255줄) =====
 // 로비 상인 3명: 포션 상인 · 무기 상인 · 방어구 상인.
 // 장비는 레어까지만 팔고, 우호도가 오를수록 더 높은 등급(커먼 → 언커먼 → 레어)을 들여놓는다.
 // 우호도는 상인이 주는 의뢰(잡템 가져오기 · 몬스터 처치)를 끝내면 오른다.
 // 입고는 판이 끝날 때마다 바뀐다. 지금은 브라우저에서 굴리고, Firebase 연동 후에는 서버가 정한다.
 import type { ItemId, MonsterKind } from './sim/data';
 import { MONSTERS } from './sim/data';
-import { baseIdsWhere, isPlayableBase, ITEM_BASES, itemValue, RARITIES, rollItemOf, type LootCtx } from './sim/items';
+import { baseIdsWhere, isPlayableBase, itemBase, ITEM_BASES, itemValue, RARITIES, RARITY_LABEL, rollItemOf, type LootCtx } from './sim/items';
 import type { Item, Rarity } from './sim/types';
 
 export type MerchantId = 'potion' | 'weapon' | 'armor';
@@ -908,13 +908,14 @@ export const MERCHANTS: Record<MerchantId, MerchantDef> = {
 
 /** 레벨이 오르는 우호도 (Lv1 0 · Lv2 100 · Lv3 250) */
 export const AFFINITY_LEVELS: readonly number[] = [0, 100, 250];
-/** 레벨별 장비 판매 등급 상한 (레어가 최대) */
+/** 레벨별 장비 판매 등급 상한 (매우 희귀가 최대) */
 const LEVEL_CAP: readonly Rarity[] = ['common', 'uncommon', 'rare'];
-/** 레벨별 입고 등급 확률(%) [커먼, 언커먼, 레어] */
+const MERCH_RARITIES: readonly Rarity[] = ['plain', 'common', 'uncommon', 'rare'];
+/** 레벨별 입고 등급 확률(%) [평범, 흔함, 희귀, 매우 희귀] */
 const LEVEL_WEIGHTS: readonly (readonly number[])[] = [
-  [100, 0, 0],
-  [60, 40, 0],
-  [40, 35, 25],
+  [55, 45, 0, 0],
+  [25, 45, 30, 0],
+  [0, 35, 40, 25],
 ];
 /** 포션 상인 레벨별 할인(%) */
 const POTION_DISCOUNT: readonly number[] = [0, 10, 20];
@@ -940,7 +941,7 @@ export function levelPerk(id: MerchantId, affinity: number): string {
   const lv = affinityLevel(affinity);
   if (id === 'potion') return lv === 1 ? '정가' : `소모품 ${POTION_DISCOUNT[lv - 1]}% 할인`;
   const cap = rarityCap(affinity);
-  return `${cap === 'common' ? '커먼' : cap === 'uncommon' ? '언커먼' : '레어'}까지 판매`;
+  return `${RARITY_LABEL[cap]}까지 판매`;
 }
 
 // ---- 상인별 상태 (저장) ---------------------------------------------------------
@@ -980,10 +981,10 @@ export function rollStock(id: MerchantId, affinity: number): Item[] {
   const out: Item[] = [];
   for (let i = 0; i < def.stockSize; i++) {
     let r = Math.floor(Math.random() * 100);
-    let rarity: Rarity = 'common';
+    let rarity: Rarity = 'plain';
     for (let k = 0; k < weights.length; k++) {
       if (r < weights[k]) {
-        rarity = RARITIES[k];
+        rarity = MERCH_RARITIES[k];
         break;
       }
       r -= weights[k];
@@ -991,8 +992,8 @@ export function rollStock(id: MerchantId, affinity: number): Item[] {
     out.push(rollItemOf(ctx, def.pool, rarity));
   }
   // 방어구 상인은 가방을 늘 하나는 들여놓는다 (같은 확률로 등급을 굴린다)
-  if (id === 'armor' && out.length > 0 && !out.some((it) => it.baseId === 'backpack')) {
-    out[out.length - 1] = rollItemOf(ctx, ['backpack'], out[out.length - 1].rarity);
+  if (id === 'armor' && out.length > 0 && !out.some((it) => itemBase(it).slot === 'bag')) {
+    out[out.length - 1] = rollItemOf(ctx, ['backpack', 'scoutPack', 'expeditionPack'], out[out.length - 1].rarity);
   }
   // 좋은 물건이 위로
   return out.sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) || itemValue(b) - itemValue(a));
@@ -3127,7 +3128,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (515줄) =====
+===== FILE: src/patchNotes.ts (527줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3139,6 +3140,18 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.46',
+    date: '2026-12-15',
+    title: 'QA 반영(1/2): 장비 8등급 개편 · 행운 스탯(0~500) · 신규 장비 46종 · 스탯창 개편 및 호버 설명 · 훈련 스킬 % 명시',
+    items: [
+      '장비 등급을 8단계로 전면 개편했다: 평범(0옵 · 흰색) · 흔함(1옵 · 초록) · 희귀(2옵 · 파랑) · 매우 희귀(3옵 · 보라) · 전설적(4옵 · 주황) · 유일한(5옵 · 금색) · 유물(5옵+고유 옵션 · 빨강) · 네임드(3옵+고유 옵션 · 보라색 특수 오라/별빛 이펙트). 기존 보유 장비는 손실 없이 호환되며 기존 네임드는 네임드 등급으로 자동 전환된다',
+      '신규 스탯 「행운」을 추가했다: 모든 캐릭터는 기본 0으로 시작해 모든 장비·장신구 옵션으로 최대 500까지 올릴 수 있으며, 행운에 비례해 고등급(매우 희귀 이상) 장비 드랍 확률이 최대 +5.0% 증가한다(창고 정렬 기준에도 추가)',
+      '파밍 재미를 높이기 위해 전 부위·전 재질 방어구(천/가죽/판금 각 6부위) · 망토 4종 · 반지 5종 · 목걸이 5종 · 배낭 2종 등 신규 장비 46종을 대거 추가했다',
+      '창고·인벤토리의 장비 아래 스탯창을 다크 판타지 카드형 시트로 전면 개편했다: 핵심 전투 지표 4카드(체력 게이지·방어도·피해/주문력·코스트)와 8대 스탯(민첩·탐지·재주·힘·지능·활력·의지·행운), 특수 옵션 합계 바에 마우스를 올리거나(PC) 탭하면(모바일) 상세 효과 설명 툴팁이 표시된다',
+      '은신처 훈련 스킬 6종과 레벨업 알림에 레벨업당 % 버프와 Lv30 최대 버프, 현재 적용 중인 정확한 % 수치를 모두 명시했다',
+    ],
+  },
   {
     version: '0.45',
     date: '2026-12-14',
@@ -3644,7 +3657,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (416줄) =====
+===== FILE: src/profile.ts (419줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -3746,11 +3759,14 @@ function cleanItem(v: unknown): Item | null {
   if (!isObj(v) || typeof v.baseId !== 'string' || !(v.baseId in ITEM_BASES)) return null;
   if (v.baseId === 'goldPouch' || v.baseId === 'dungeonGold') return null;
   const base = ITEM_BASES[v.baseId];
-  const rarity = RARITIES.includes(v.rarity as Item['rarity']) ? (v.rarity as Item['rarity']) : 'common';
+  const rawRarity = RARITIES.includes(v.rarity as Item['rarity']) ? (v.rarity as Item['rarity']) : 'plain';
+  const hasNamedTitle = typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1;
+  // 기존 4등급 저장본 멱등 호환: 기존 네임드(name 있는 unique)는 'named'로, 소모품/재료는 'plain'으로 정리한다
+  const rarity: Item['rarity'] = base.stack > 1 ? 'plain' : hasNamedTitle && rawRarity === 'unique' ? 'named' : rawRarity;
   const it: Item = {
     id: typeof v.id === 'number' ? v.id : 0,
     baseId: v.baseId,
-    rarity: base.stack > 1 ? 'common' : rarity,
+    rarity,
     // 옵션 최대치가 바뀌면(2026-12-13 QA) 예전 아이템도 불러올 때 새 최대치 안으로 자른다
     options: Array.isArray(v.options)
       ? v.options
@@ -3782,9 +3798,9 @@ function cleanList(v: unknown): Item[] {
   return Array.isArray(v) ? v.map(cleanItem).filter((it): it is Item => it !== null) : [];
 }
 
-/** 파티원이 보낸 가방·안전 주머니 아이템 목록을 검증한다 (개수 상한 적용) */
-export function cleanItemList(v: unknown, maxLen = 80): Item[] {
-  return Array.isArray(v) ? v.slice(0, maxLen).map(cleanItem).filter((it): it is Item => it !== null) : [];
+/** 파티원 가방·안전 주머니 검증용 (최대 개수 제한) */
+export function cleanItemList(v: unknown, max = 80): Item[] {
+  return cleanList(v).slice(0, max);
 }
 
 function num(v: unknown, fallback: number): number {
@@ -3795,7 +3811,7 @@ function num(v: unknown, fallback: number): number {
 function supplyItems(baseId: string, n: number): Item[] {
   const out: Item[] = [];
   const stack = ITEM_BASES[baseId].stack;
-  for (let left = Math.min(n, 99); left > 0; left -= stack) out.push({ id: 0, baseId, rarity: 'common', options: [], unique: null, count: Math.min(stack, left) });
+  for (let left = Math.min(n, 99); left > 0; left -= stack) out.push({ id: 0, baseId, rarity: 'plain', options: [], unique: null, count: Math.min(stack, left) });
   return out;
 }
 
