@@ -59,10 +59,19 @@ class Pipe {
       const a = s.indexOf(':');
       const b = s.indexOf(':', a + 1);
       const c = s.indexOf(':', b + 1);
+      if (a < 2 || b < 0 || c < 0) return;
       const id = s.slice(1, a);
       const i = Number(s.slice(a + 1, b));
       const n = Number(s.slice(b + 1, c));
-      const list = this.parts.get(id) ?? new Array<string>(n);
+      if (!Number.isInteger(i) || !Number.isInteger(n) || n < 1 || n > 64 || i < 0 || i >= n) return;
+      let list = this.parts.get(id);
+      if (list === undefined || list.length !== n) {
+        if (this.parts.size >= 16) {
+          const oldest = this.parts.keys().next().value;
+          if (oldest !== undefined) this.parts.delete(oldest);
+        }
+        list = new Array<string>(n);
+      }
       list[i] = s.slice(c + 1);
       this.parts.set(id, list);
       if (list.filter((x) => x !== undefined).length < n) return;

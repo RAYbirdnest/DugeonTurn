@@ -163,8 +163,8 @@ export type HostMsg =
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
   | { t: 'end'; why: string }
-  /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체) */
-  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string }
+  /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체, ev는 이번 틱 전투 연출) */
+  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
   | { t: 'unwatch' };
 
 /** 파티원 칸의 쓰러짐 정보 (보는 판에 덧붙여 보낸다) */

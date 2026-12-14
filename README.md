@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.39단계 (v0.39 · Gemini NEON 018)**
+
+- 파티 멀티플레이 안정화 버그 8건 수정(`src/main.ts`·`src/net/sync.ts`·`src/online/p2p.ts`·`src/profile.ts`): 로비 `Enter` 키 파티 입장/준비 통일(`triggerLobbyEnter`), 게스트 `watchNewCheck` 호출 복구, 쓰러짐(`downed`) 상태 입력 차단·전투 UI/큐 정리, 관전 모드 전투 연출 이벤트(`watch.ev`)·`spawnCombatVfx`/`drawSlash` 연동, 전투 중 사망 시 `drawEndBar` 표시 복구, 방장 선택 던전 테마(`partyTheme`) 게스트 동기화, 게스트 가방·안전 주머니 `cleanItemList` 검증, WebRTC 청크 파싱 범위 검사·버퍼 상한 및 게스트 `acc` 음수 역행 방지
+
 **4.38단계 (v0.38 · Gemini NEON 017)**
 
 - 고블린 상인·골드 주머니·파티 안정화 버그 수정(`src/sim/types.ts`·`src/sim/inventory.ts`·`src/sim/sim.ts`·`src/sim/combat.ts`·`src/sim/party.ts`·`src/render/goblinShop.ts`·`src/render/inventory.ts`): 고블린 상인 구매 전 가방 전체 수용 검사(`canFitInBag`)로 부분 합치기 증발·전액 차감 차단, 배낭 교체·해제 시 골드 주머니 최우선 배치·드랍 차단, 파티 입장 시 게스트 `ensureGoldPouch` 넘침을 방장 창고 대신 게스트 발밑으로 분리, 영웅별 `Hero.goblinOpen` 분리 및 조우/쓰러짐 시 상점 닫기, `dungeonGold → goldPouch` 직접 드래그 합산 지원
