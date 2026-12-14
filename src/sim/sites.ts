@@ -199,7 +199,9 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         const cost = Math.max(1, pct(h.hp, 25));
         h.hp = Math.max(1, h.hp - cost);
         const items = rewardItems(state, 1, 'rare', 'equip');
-        if (items[0].rarity !== 'unique' && rngPercent(state) < 35) items[0] = rewardItems(state, 1, 'unique', 'equip')[0];
+        if (items[0].rarity !== 'unique' && items[0].rarity !== 'artifact' && rngPercent(state) < 35) {
+          items[0] = rewardItems(state, 1, 'legendary', 'equip')[0];
+        }
         say(state, `${name}: 피를 바쳤다 (체력 -${cost})`);
         giveHere(state, `${name}의 보상`, items);
       } else {

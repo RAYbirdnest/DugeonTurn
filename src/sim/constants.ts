@@ -1,3 +1,5 @@
+import type { Rarity } from './types';
+
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
 // sim 폴더는 DOM, Math.random, Date, Math.exp/pow를 쓰지 않는다 (서버 검증용으로 그대로 재사용하기 위해).
 
@@ -184,13 +186,19 @@ export const EXIT_HINT_JITTER = 3;
 /** 가방 없이 기본 6×5칸. 아이템마다 차지하는 칸이 다르다 (무게 시스템은 없음) */
 export const BAG_COLS = 6;
 export const BAG_ROWS = 5;
-/** 장비 가방 칸에 낀 가방의 등급별 크기 [가로, 세로]: 40 · 45 · 50 · 60칸. 가방은 능력치를 올리지 않는다 */
-export const BAG_DIMS: Readonly<Record<'common' | 'uncommon' | 'rare' | 'unique', readonly [number, number]>> = {
+/** 장비 가방 칸에 낀 가방의 등급별 크기 [가로, 세로]: 35 ~ 72칸. 가방은 능력치를 올리지 않는다 */
+export const BAG_DIMS: Readonly<Record<Rarity, readonly [number, number]>> = {
+  plain: [7, 5],
   common: [8, 5],
   uncommon: [9, 5],
   rare: [10, 5],
-  unique: [10, 6],
+  legendary: [10, 6],
+  unique: [11, 6],
+  named: [11, 6],
+  artifact: [12, 6],
 };
+/** 행운 스탯 최대치 (모든 캐릭터 기본 0 · 최대 500 → 고등급 드랍률 최대 +5%) */
+export const LUCK_MAX = 500;
 /** 안전 주머니 3칸. 죽어도 남는다. 보물(잡템)·반지·목걸이만 넣을 수 있다 */
 export const POCKET_COLS = 3;
 export const POCKET_ROWS = 1;

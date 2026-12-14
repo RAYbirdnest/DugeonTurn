@@ -1,6 +1,6 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
-import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
+import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
@@ -345,7 +345,7 @@ export interface SortSpec {
 }
 export const SORT_KEYS: readonly Exclude<SortKey, 'stat'>[] = ['rarity', 'kind', 'value'];
 export const SORT_LABEL: Record<SortKey, string> = { rarity: '등급별', kind: '무기별', value: '가치순', stat: '추가 스탯' };
-export const SORT_STATS: readonly OptionKey[] = ['str', 'agi', 'dex', 'vit', 'wil', 'int', 'det', 'all', 'power', 'hp', 'reduce', 'atkSpd', 'crit', 'evade'];
+export const SORT_STATS: readonly OptionKey[] = ['str', 'agi', 'dex', 'vit', 'wil', 'int', 'det', 'luck', 'all', 'power', 'hp', 'reduce', 'atkSpd', 'crit', 'evade'];
 export function sortStatLabel(k: OptionKey): string {
   return OPTION_NAME[k] ?? k;
 }
@@ -462,6 +462,7 @@ export function emptyGear(): GearBonus {
     atkMain: 0,
     atkSub: 0,
     platePieces: 0,
+    luck: 0,
   };
 }
 
@@ -546,6 +547,9 @@ export function recomputeHero(state: GameState): void {
       case 'killHeal':
         g.killHealPct += o.value;
         return;
+      case 'luck':
+        g.luck += o.value;
+        return;
       case 'atk':
         return;
       default:
@@ -601,6 +605,7 @@ export function recomputeHero(state: GameState): void {
   g.critPct += mods.groggyCritPct;
   g.poisePct += mods.poisePct;
   g.evadePct += mods.evadePct;
+  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck));
   h.gear = g;
   const main = state.equipment.main;
   const sub = state.equipment.sub;

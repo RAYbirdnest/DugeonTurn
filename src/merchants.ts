@@ -4,7 +4,7 @@
 // 입고는 판이 끝날 때마다 바뀐다. 지금은 브라우저에서 굴리고, Firebase 연동 후에는 서버가 정한다.
 import type { ItemId, MonsterKind } from './sim/data';
 import { MONSTERS } from './sim/data';
-import { baseIdsWhere, isPlayableBase, ITEM_BASES, itemValue, RARITIES, rollItemOf, type LootCtx } from './sim/items';
+import { baseIdsWhere, isPlayableBase, itemBase, ITEM_BASES, itemValue, RARITIES, RARITY_LABEL, rollItemOf, type LootCtx } from './sim/items';
 import type { Item, Rarity } from './sim/types';
 
 export type MerchantId = 'potion' | 'weapon' | 'armor';
@@ -89,13 +89,14 @@ export const MERCHANTS: Record<MerchantId, MerchantDef> = {
 
 /** 레벨이 오르는 우호도 (Lv1 0 · Lv2 100 · Lv3 250) */
 export const AFFINITY_LEVELS: readonly number[] = [0, 100, 250];
-/** 레벨별 장비 판매 등급 상한 (레어가 최대) */
+/** 레벨별 장비 판매 등급 상한 (매우 희귀가 최대) */
 const LEVEL_CAP: readonly Rarity[] = ['common', 'uncommon', 'rare'];
-/** 레벨별 입고 등급 확률(%) [커먼, 언커먼, 레어] */
+const MERCH_RARITIES: readonly Rarity[] = ['plain', 'common', 'uncommon', 'rare'];
+/** 레벨별 입고 등급 확률(%) [평범, 흔함, 희귀, 매우 희귀] */
 const LEVEL_WEIGHTS: readonly (readonly number[])[] = [
-  [100, 0, 0],
-  [60, 40, 0],
-  [40, 35, 25],
+  [55, 45, 0, 0],
+  [25, 45, 30, 0],
+  [0, 35, 40, 25],
 ];
 /** 포션 상인 레벨별 할인(%) */
 const POTION_DISCOUNT: readonly number[] = [0, 10, 20];
@@ -121,7 +122,7 @@ export function levelPerk(id: MerchantId, affinity: number): string {
   const lv = affinityLevel(affinity);
   if (id === 'potion') return lv === 1 ? '정가' : `소모품 ${POTION_DISCOUNT[lv - 1]}% 할인`;
   const cap = rarityCap(affinity);
-  return `${cap === 'common' ? '커먼' : cap === 'uncommon' ? '언커먼' : '레어'}까지 판매`;
+  return `${RARITY_LABEL[cap]}까지 판매`;
 }
 
 // ---- 상인별 상태 (저장) ---------------------------------------------------------
@@ -161,10 +162,10 @@ export function rollStock(id: MerchantId, affinity: number): Item[] {
   const out: Item[] = [];
   for (let i = 0; i < def.stockSize; i++) {
     let r = Math.floor(Math.random() * 100);
-    let rarity: Rarity = 'common';
+    let rarity: Rarity = 'plain';
     for (let k = 0; k < weights.length; k++) {
       if (r < weights[k]) {
-        rarity = RARITIES[k];
+        rarity = MERCH_RARITIES[k];
         break;
       }
       r -= weights[k];
@@ -172,8 +173,8 @@ export function rollStock(id: MerchantId, affinity: number): Item[] {
     out.push(rollItemOf(ctx, def.pool, rarity));
   }
   // 방어구 상인은 가방을 늘 하나는 들여놓는다 (같은 확률로 등급을 굴린다)
-  if (id === 'armor' && out.length > 0 && !out.some((it) => it.baseId === 'backpack')) {
-    out[out.length - 1] = rollItemOf(ctx, ['backpack'], out[out.length - 1].rarity);
+  if (id === 'armor' && out.length > 0 && !out.some((it) => itemBase(it).slot === 'bag')) {
+    out[out.length - 1] = rollItemOf(ctx, ['backpack', 'scoutPack', 'expeditionPack'], out[out.length - 1].rarity);
   }
   // 좋은 물건이 위로
   return out.sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) || itemValue(b) - itemValue(a));

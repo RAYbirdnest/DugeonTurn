@@ -9,7 +9,7 @@ import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partySt
 import { listingExpired } from './online/config';
 import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_MAX, herbStored, type FacilityId } from './hideout';
-import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainLevel } from './sim/camp';
+import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
 import type { StatKey } from './sim/stats';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
@@ -560,7 +560,10 @@ function finalizeRun(): void {
   const herbBefore = profile.hideout.herbHalves;
   profile = onEnd(profile, state);
   // 훈련 스킬 레벨 업 · 약초밭
-  const trainUps = TRAIN_KEYS.filter((k) => trainLevel(profile.trainXp[k] ?? 0).level > trainLevel(trainBefore[k] ?? 0).level).map((k) => `${TRAIN_INFO[k].name} Lv ${trainLevel(profile.trainXp[k] ?? 0).level}`);
+  const trainUps = TRAIN_KEYS.filter((k) => trainLevel(profile.trainXp[k] ?? 0).level > trainLevel(trainBefore[k] ?? 0).level).map((k) => {
+    const nl = trainLevel(profile.trainXp[k] ?? 0).level;
+    return `${TRAIN_INFO[k].name} Lv ${nl} (${trainCurrentText(k, nl)})`;
+  });
   if (trainUps.length > 0) toast(`훈련 스킬 레벨 업: ${trainUps.join(' · ')}`, 'ok');
   if (profile.hideout.herbHalves > herbBefore && herbStored(profile.hideout) > Math.floor(herbBefore / 2)) toast(`약초밭: 물약이 자랐다 (수확 가능 ${herbStored(profile.hideout)}개)`, 'info');
   if (profile.stash.length > STASH_MAX) toast(`창고가 넘쳤다 (${profile.stash.length}/${STASH_MAX}) · 전리품은 모두 넣어 두었다. ${STASH_MAX}개 이하로 정리할 때까지 구매·보상을 받을 수 없다`, 'err');
@@ -1666,7 +1669,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       else {
         const t = TRAIN_INFO[hit.key];
         const lv = trainLevel(profile.trainXp[hit.key] ?? 0);
-        toast(`${t.name} Lv ${lv.level}: ${t.per} · 오르는 법: ${t.how}`, 'info');
+        toast(`${t.name} Lv ${lv.level} (현재 ${trainCurrentText(hit.key, lv.level)}): ${t.per} · 오르는 법: ${t.how}`, 'info');
       }
       return;
     }
