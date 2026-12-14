@@ -69,6 +69,7 @@ import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type 
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, type SlashStyle } from './render/slash';
+import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
@@ -242,6 +243,8 @@ let lastWheelMoveAt = 0;
 let parryDrag: { pointerId: number; checkId: number; x: number; y: number; inSocket: boolean } | null = null;
 /** 연속 공격(multi) 진자 왕복 흘려내기 상태 */
 let pendulum: { pointerId: number; checkId: number; beatIdx: number; pivotX: number; minX: number; maxX: number; offsetX: number } | null = null;
+/** 원거리 무기 전용 위험 구역 회피 상태 (리듬게임 대체) */
+let rangedDodge: RangedDodgeState | null = null;
 
 /** 전투 UI·판정·드래그·잔상 상태를 한곳에서 초기화한다 */
 function resetCombatUiState(clearPopups = true): void {
@@ -261,6 +264,7 @@ function resetCombatUiState(clearPopups = true): void {
   spellFeedback = null;
   parryDrag = null;
   pendulum = null;
+  rangedDodge = null;
   pressedAction = null;
   swipe = null;
   judge = null;
@@ -920,8 +924,15 @@ function isTripleSlash(c: Check | null): boolean {
   return c !== null && c.type === 'multi' && c.bossTag === 'tripleSlash';
 }
 
-function syncJudge(): void {
+function syncJudge(dtMs = 16): void {
   const curCk = currentCheck();
+  const ranged = state.phase === 'combat' && isRangedDefense(state);
+  if (ranged) {
+    parryDrag = null;
+    pendulum = null;
+  } else {
+    rangedDodge = null;
+  }
   if (parryDrag !== null && (curCk === null || curCk.id !== parryDrag.checkId || (curCk.type === 'multi' && !isTripleSlash(curCk)))) parryDrag = null;
   if (pendulum !== null && (curCk === null || curCk.id !== pendulum.checkId || curCk.type !== 'multi' || isTripleSlash(curCk))) pendulum = null;
   if (mageCircleMode(state) === null) {
@@ -941,6 +952,46 @@ function syncJudge(): void {
     }
   }
   const c = currentCheck();
+  if (ranged) {
+    if (c === null) {
+      rangedDodge = null;
+      return;
+    }
+    if (rangedDodge === null || rangedDodge.checkId !== c.id || rangedDodge.startTick !== c.startTick) {
+      rangedDodge = createRangedDodge(c);
+    }
+    const arena = rangedArenaRect(cssW, cssH);
+    const sNow = simNowMs();
+    stepRangedDodge(rangedDodge, arena, state, c, sNow, dtMs);
+    if (checkCard !== null && checkCard.paused) return;
+    const j = judgeFor(c);
+    if (j.sent) return;
+    const leadMs = guest !== null || host !== null || state.party !== null ? 140 : 80;
+    const nowIn = inputMs();
+    if (c.type === 'multi') {
+      const beats = beatTimesMs(c);
+      while (!j.sent && j.beats.length < beats.length && nowIn >= beats[j.beats.length] - leadMs) {
+        const idx = j.beats.length;
+        const g = evaluateRangedStep(rangedDodge, arena, state, c, idx, beats[idx], bonusMs());
+        j.beats.push(g);
+        rangedDodge.lastFlash = { at: performance.now(), grade: g, nx: rangedDodge.px, ny: rangedDodge.py };
+        rangedDodge.stepIdx = j.beats.length;
+        rangedDodge.enteredSafeMs = -1;
+        rangedDodge.moved = false;
+        haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
+        if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), 0);
+      }
+    } else {
+      const impactMs = c.impactTick * TICK_MS;
+      if (nowIn >= impactMs - leadMs) {
+        const g = evaluateRangedStep(rangedDodge, arena, state, c, 0, impactMs, bonusMs());
+        rangedDodge.lastFlash = { at: performance.now(), grade: g, nx: rangedDodge.px, ny: rangedDodge.py };
+        haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
+        sendGrade(c, g, 0);
+      }
+    }
+    return;
+  }
   if (c !== null && c.type === 'multi') flushExpiredMultiBeats(c);
 }
 
@@ -999,6 +1050,8 @@ function onTap(fromKey = false): void {
     triggerGroggyHit();
     return;
   }
+  // 원거리 무기 장착 시 스페이스바 리듬 탭을 제거하고 위험 구역 회피로 대체한다
+  if (isRangedDefense(state)) return;
   const j = judgeFor(c);
   if (j.sent) return;
   const now = inputMs();
@@ -1024,6 +1077,14 @@ function onTap(fromKey = false): void {
 function onSwap(): void {
   const c = currentCheck();
   if (c !== null && c.type === 'swap') {
+    if (isRangedDefense(state)) {
+      if (rangedDodge === null || rangedDodge.checkId !== c.id || rangedDodge.startTick !== c.startTick) {
+        rangedDodge = createRangedDodge(c);
+      }
+      dashToSwapSafe(rangedDodge, rangedArenaRect(cssW, cssH), state, c, simNowMs());
+      haptic('ok');
+      return;
+    }
     const j = judgeFor(c);
     if (j.sent) return;
     const off = inputMs() - c.impactTick * TICK_MS;
@@ -1410,23 +1471,49 @@ window.addEventListener('keydown', (e) => {
         onSwap();
         break;
       case 'ArrowLeft':
-      case 'KeyA':
+      case 'KeyA': {
         e.preventDefault();
-        onSwipe('left');
+        const ck = isRangedDefense(state) ? currentCheck() : null;
+        if (ck !== null) {
+          if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
+          stepRangedDodgeKey(rangedDodge, -0.34, 0);
+        } else {
+          onSwipe('left');
+        }
         break;
+      }
       case 'ArrowRight':
-      case 'KeyD':
+      case 'KeyD': {
         e.preventDefault();
-        onSwipe('right');
+        const ck = isRangedDefense(state) ? currentCheck() : null;
+        if (ck !== null) {
+          if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
+          stepRangedDodgeKey(rangedDodge, 0.34, 0);
+        } else {
+          onSwipe('right');
+        }
         break;
+      }
       case 'ArrowUp':
-      case 'KeyZ':
+      case 'KeyZ': {
         e.preventDefault();
-        heroStepMove('approach');
+        const ck = e.code === 'ArrowUp' && isRangedDefense(state) ? currentCheck() : null;
+        if (ck !== null) {
+          if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
+          stepRangedDodgeKey(rangedDodge, 0, -0.34);
+        } else {
+          heroStepMove('approach');
+        }
         break;
+      }
       case 'ArrowDown':
-      case 'KeyS':
-        if (groggyReady() && state.hero.classId === 'barbarian') {
+      case 'KeyS': {
+        const ck = isRangedDefense(state) ? currentCheck() : null;
+        if (ck !== null) {
+          e.preventDefault();
+          if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
+          stepRangedDodgeKey(rangedDodge, 0, 0.34);
+        } else if (groggyReady() && state.hero.classId === 'barbarian') {
           e.preventDefault();
           triggerGroggyHit(85);
         } else if (e.code === 'ArrowDown') {
@@ -1434,6 +1521,7 @@ window.addEventListener('keydown', (e) => {
           heroStepMove('retreatStep');
         }
         break;
+      }
       case 'KeyC':
         heroStepMove('retreatStep');
         break;
@@ -2119,9 +2207,28 @@ canvas.addEventListener('pointerdown', (e) => {
       retreatOrForfeit();
       return;
     }
-    // 적 공격 방어(스킬체크): 좌클릭 탭을 쓰지 않고 중앙 원 → 목표 원 드래그 / 연속 공격 좌↔우 진자 왕복으로 대응
+    // 적 공격 방어: 원거리 무기는 위험 구역 회피 아레나 클릭·드래그 / 근접 무기는 슬링 패링·진자 왕복
     const ac = currentCheck();
     if (ac !== null) {
+      if (isRangedDefense(state)) {
+        const arena = rangedArenaRect(cssW, cssH);
+        const pad = UI.touch ? 24 : 16;
+        if (x >= arena.x - pad && x <= arena.x + arena.w + pad && y >= arena.y - pad && y <= arena.y + arena.h + pad) {
+          if (rangedDodge === null || rangedDodge.checkId !== ac.id || rangedDodge.startTick !== ac.startTick) {
+            rangedDodge = createRangedDodge(ac);
+          }
+          const prevX = arena.x + 6 + rangedDodge.px * (arena.w - 12);
+          const prevY = arena.y + 22 + rangedDodge.py * (arena.h - 28);
+          const nextPos = moveRangedDodgeTo(rangedDodge, arena, x, y);
+          rangedDodge.pointerId = e.pointerId;
+          const style = slashStyleOf(state.hero.classId);
+          slashStart(prevX, prevY, style);
+          slashMove(nextPos.x, nextPos.y);
+          slashEnd();
+          haptic('tap');
+        }
+        return;
+      }
       const triple = isTripleSlash(ac);
       if (triple) flushExpiredMultiBeats(ac);
       const pw = parryWidgetGeom(cssW, cssH, state, triple ? judgeFor(ac).beats.length : 0);
@@ -2298,6 +2405,15 @@ canvas.addEventListener('pointermove', (e) => {
   if (pad !== null && e.pointerId === pad.id) {
     const L = exploreLayout(cssW, cssH);
     if (L.dpad !== null) pad.dir = dpadDir(L.dpad, x, y);
+  }
+  if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) {
+    const c = currentCheck();
+    if (c === null || !isRangedDefense(state) || c.id !== rangedDodge.checkId) {
+      rangedDodge = null;
+      return;
+    }
+    moveRangedDodgeTo(rangedDodge, rangedArenaRect(cssW, cssH), x, y);
+    return;
   }
   if (parryDrag !== null && e.pointerId === parryDrag.pointerId) {
     const c = currentCheck();
@@ -2512,6 +2628,7 @@ const releasePointer = (e: PointerEvent): void => {
     }
   }
   if (pendulum !== null && e.pointerId === pendulum.pointerId) pendulum = null;
+  if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) rangedDodge.pointerId = null;
   if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
     const cur = spellDraw;
     spellDraw = null;
@@ -2946,7 +3063,7 @@ function frame(now: number): void {
   if (guest !== null) {
     guestFrame(now);
     if (guest?.stage === 'run') {
-      syncJudge();
+      syncJudge(dt);
       watchNewCheck(now);
     }
   } else if (!isLobby() && !(duelCtx !== null && duelCtx.result !== null)) {
@@ -2955,7 +3072,7 @@ function frame(now: number): void {
       acc -= TICK_MS;
       tickOnce();
     }
-    syncJudge();
+    syncJudge(dt);
     watchNewCheck(now);
   } else {
     acc = 0;
@@ -3077,11 +3194,12 @@ function frame(now: number): void {
           : null,
       parryDrag: parryDrag !== null ? { x: parryDrag.x, y: parryDrag.y, armed: parryDrag.inSocket } : null,
       pendulumOffset: pendulum !== null ? pendulum.offsetX : 0,
+      rangedDodge,
     });
     drawSlash(ctx, now);
     if (checkCard !== null) {
       if (now > checkCard.until) checkCard = null;
-      else drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now);
+      else drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now, isRangedDefense(state));
     }
     if (state.phase === 'dead' && duelCtx === null) {
       const n = watchableMates();
