@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 47eb961 (v0.34). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 7970줄
+# neon-context-01-sim.txt · 코드 기준 커밋 9a6ca9d (v0.35). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8165줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -99,7 +99,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1356줄) =====
+===== FILE: src/sim/combat.ts (1485줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기(연타·난도질) + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
@@ -118,6 +118,8 @@ import {
   GROGGY_BARB_MAX_HITS,
   GROGGY_BARB_MIN_HITS,
   GROGGY_CRIT_PCT,
+  GROGGY_MAGE_BASE_PCT,
+  GROGGY_MAGE_RUNE_BONUS_PCT,
   GROGGY_RANGER_BASE_PCT,
   GROGGY_RANGER_BULLSEYE_BONUS_PCT,
   GROGGY_ROGUE_BASE_PCT,
@@ -134,6 +136,10 @@ import {
   HERO_READY_ENEMY_SLOW_PCT,
   ITEM_CD_TICKS,
   LEADER_PATTERN_FREQ_PCT,
+  MAGE_CAST_MAX_PCT,
+  MAGE_CAST_MID_PCT,
+  MAGE_CAST_MIN_PCT,
+  MAGE_QUICK_CAST_PCT,
   MAX_DISTANCE,
   MULTI_BEAT_GAP_TICKS,
   RANGED_DIST_DMG_PCT,
@@ -168,7 +174,9 @@ import {
   WEAPONS,
   skillCoef,
   skillCoefParts,
+  skillDmgType,
   type CheckType,
+  type DmgType,
   type ClassId,
   type DebuffKind,
   type DebuffSpec,
@@ -202,6 +210,10 @@ export function rangedDistPct(h: Hero, dist: number): number {
   return d === 1 ? Math.min(100, base + (h.mods?.rangedClosePct ?? 0)) : base;
 }
 
+function powerBonusOf(h: Hero, dmgType: DmgType): number {
+  return (dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct) + (h.camp?.powerPct ?? 0);
+}
+
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
 export function effectiveCd(h: Hero, id: SkillId): number {
   return Math.max(1, pct(SKILLS[id].cd, 100 - h.derived.cdrPct));
@@ -222,6 +234,7 @@ export function groggySlashCount(groggyTicks: number, classId?: ClassId): number
     case 'barbarian':
       return clamp(Math.floor((groggyTicks + 4) / 16), GROGGY_BARB_MIN_HITS, GROGGY_BARB_MAX_HITS);
     case 'ranger':
+    case 'mage':
       return clamp(Math.floor(groggyTicks / 22), 1, 2);
     default:
       return clamp(Math.floor((groggyTicks + 2) / GROGGY_SLASH_TICKS_PER_HIT), GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS);
@@ -283,7 +296,6 @@ export function heroReady(h: Hero): boolean {
   return h.combatGauge >= GAUGE_MAX;
 }
 
-/** 적 다음 행동 예고 (B안): 행동 게이지 50% 이상일 때 monsterAct와 같은 조건으로 예측한다 (난수 미사용) */
 export interface EnemyIntent {
   kind: 'skill' | 'basic' | 'move';
   label: string;
@@ -308,12 +320,10 @@ export function nextMonsterIntent(state: GameState, enc: Encounter, m: Monster):
   return { kind: 'basic', label: '기본 공격' };
 }
 
-/** 스킬체크 진행 중이거나 판정 직후 짧은 여운 중인지 (이 동안 나와 적의 행동 게이지 충전을 멈춘다) */
 export function isCheckPausing(enc: Encounter): boolean {
   return (enc.pauseTicks ?? 0) > 0 || enc.checks.some((c) => c.grade === null);
 }
 
-/** 전투 행동 4가지의 지금 상태 (화면 버튼과 sim이 같은 규칙을 쓴다) */
 export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAction, ActionInfo> {
   const h = state.hero;
   const w = currentWeapon(h);
@@ -322,13 +332,11 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const s = SKILLS[id];
     const outOfRange = d < s.minRange || d > s.maxRange;
     if (h.skillCds[id] > 0) {
-      // 퍽 '피의 대가': 직업 스킬은 쿨타임 중에도 체력을 내고 쓴다
       const price = cls ? (h.mods?.bloodPricePct ?? 0) : 0;
       if (price > 0 && !outOfRange) return { label: s.name, ok: true, note: `체력 -${Math.max(1, pct(h.maxHp, price))}` };
       return { label: s.name, ok: false, note: `${((h.skillCds[id] * TICK_MS) / 1000).toFixed(1)}초` };
     }
     if (outOfRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
-    // 버튼에는 계수와 예상 피해를 보인다 (예: 240% · 48)
     const est = s.noHit === true ? '' : ` · ${skillDamage(h, id, d)}`;
     const parts = skillCoefParts(id);
     return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
@@ -337,12 +345,15 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const classSkill2: ActionInfo =
     cs[1] !== undefined ? skill(cs[1], true) : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
+  const isMagic = w.dmgType === 'magic';
   const basic: ActionInfo =
     d > w.maxRange
       ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
       : h.classId === 'ranger' && w.ranged
         ? { label: '빠른 속사', ok: true, note: `과녁 클릭 · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
-        : { label: '기본 공격', ok: true, note: `물리 ${distMult}% · ${basicDamage(h, d)}`, color: DMG_COLOR.phys };
+        : h.classId === 'mage' && isMagic
+          ? { label: '비전탄', ok: true, note: `룬 ─ · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
+          : { label: '기본 공격', ok: true, note: `${isMagic ? '마법' : '물리'} ${distMult}% · ${basicDamage(h, d)}`, color: isMagic ? DMG_COLOR.magic : DMG_COLOR.phys };
   const approach: ActionInfo = { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 근접' };
   const retreatStep: ActionInfo =
     h.backstepCd > 0
@@ -352,17 +363,16 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
-/** 스킬 한 번의 예상 피해 (막힘·치명타 제외, 여러 번 치면 한 번 피해) */
 export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
   const s = SKILLS[id];
   const distMult = dist !== undefined && currentWeapon(h).ranged ? rangedDistPct(h, dist) : 100;
-  return Math.max(1, pct(pct(pct(currentWeapon(h).damage, s.powerPct), distMult), 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
+  return Math.max(1, pct(pct(pct(currentWeapon(h).damage, s.powerPct), distMult), 100 + powerBonusOf(h, skillDmgType(id))));
 }
 
-/** 기본 공격의 예상 피해 */
 export function basicDamage(h: Hero, dist?: number): number {
-  const distMult = dist !== undefined && currentWeapon(h).ranged ? rangedDistPct(h, dist) : 100;
-  return Math.max(1, pct(pct(currentWeapon(h).damage, distMult), 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
+  const w = currentWeapon(h);
+  const distMult = dist !== undefined && w.ranged ? rangedDistPct(h, dist) : 100;
+  return Math.max(1, pct(pct(w.damage, distMult), 100 + powerBonusOf(h, w.dmgType ?? 'phys')));
 }
 
 export function retreatChance(state: GameState, enc: Encounter): number {
@@ -415,7 +425,7 @@ export function applyDebuff(list: Debuff[], spec: DebuffSpec, durPct: number, st
 function tickDebuffs(list: Debuff[], onDot: (kind: DebuffKind, dmg: number) => void): Debuff[] {
   for (const d of list) {
     d.ticks--;
-    if ((d.kind === 'bleed' || d.kind === 'poison' || d.kind === 'pain') && d.ticks >= 0 && d.ticks % 10 === 0) onDot(d.kind, Math.max(1, d.power * (d.kind === 'poison' ? d.stacks : 1)));
+    if ((d.kind === 'bleed' || d.kind === 'poison' || d.kind === 'pain' || d.kind === 'burn') && d.ticks >= 0 && d.ticks % 10 === 0) onDot(d.kind, Math.max(1, d.power * (d.kind === 'poison' ? d.stacks : 1)));
   }
   return list.filter((d) => d.ticks > 0);
 }
@@ -459,6 +469,13 @@ function debuffHero(state: GameState, spec: DebuffSpec): void {
  */
 function takeHit(state: GameState, dmg: number): void {
   const h = state.hero;
+  if ((h.shield ?? 0) > 0 && dmg > 0) {
+    const absorbed = Math.min(h.shield ?? 0, dmg);
+    h.shield = (h.shield ?? 0) - absorbed;
+    dmg -= absorbed;
+    log(state, 'info', `마력 보호막이 피해 ${absorbed} 흡수${(h.shield ?? 0) > 0 ? ` (남음 ${h.shield})` : ' (소멸)'}`);
+    if (dmg <= 0) return;
+  }
   const split = h.mods?.painSplitPct ?? 0;
   let now = dmg;
   if (split > 0 && dmg >= 2) {
@@ -523,7 +540,9 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
           ? `두개골 분쇄 ${hits}타 가능`
           : cls === 'ranger'
             ? `심장 관통 ${hits}발 가능`
-            : `난도질 ${hits}타 가능`;
+            : cls === 'mage'
+              ? `비전 붕괴 ${hits}회 가능`
+              : `난도질 ${hits}타 가능`;
   log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · ${tag}`);
   onGroggy(state, enc);
 }
@@ -591,6 +610,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   h.openerReady = true;
   h.once = [];
   h.nextCrit = false;
+  h.shield = 0;
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
   const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';
@@ -628,6 +648,11 @@ function encounterPerks(state: GameState, enc: Encounter, leader: Monster): void
     h.hp += amt;
     h.nextCrit = true;
     log(state, 'perk', `도전자! 체력 +${amt} · 첫 공격 치명타`, amt > 0 ? { fx: { target: 'hero', kind: 'heal', amount: amt, label: '도전자' } } : undefined);
+  }
+  if (m.startShieldPct > 0) {
+    const sh = Math.max(1, pct(h.maxHp, m.startShieldPct));
+    h.shield = Math.min(h.maxHp, (h.shield ?? 0) + sh);
+    log(state, 'perk', `마력 장막! 보호막 +${sh}`);
   }
 }
 
@@ -684,7 +709,7 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
       tryRetreat(state, enc);
       return;
     case 'act':
-      heroAct(state, enc, cmd.action, cmd.aimScore);
+      heroAct(state, enc, cmd.action, cmd.aimScore, cmd.runeScore);
       return;
     default:
       return;
@@ -756,6 +781,16 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
     return;
   }
 
+  if (cls === 'mage') {
+    leader.groggyHitsLeft = left - 1;
+    const timeBonus = Math.floor((totalTicks * 9) / 10);
+    const powerPct = GROGGY_MAGE_BASE_PCT + Math.floor((score * GROGGY_MAGE_RUNE_BONUS_PCT) / 100) + timeBonus;
+    const label = score >= 85 ? '비전 붕괴 완벽!' : score >= 55 ? '비전 붕괴!' : '비전 폭발';
+    log(state, 'heroAct', `${label} (${score}%)`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, magic: true, finisher: 'mageCollapse', runeShape: 'star', score } });
+    heroStrike(state, enc, leader, w.damage, powerPct, 0, label, { pierceGuard: true, dmgType: 'magic' });
+    return;
+  }
+
   leader.groggyHitsLeft = left - 1;
   const hitNum = max - left + 1;
   log(state, 'heroAct', `난도질 ${hitNum}/${max}`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: `난도질 ${hitNum}`, ranged: w.ranged } });
@@ -790,7 +825,7 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
 
 // ---- 영웅 행동 --------------------------------------------------------------
 
-/** 행동 게이지를 채운다. 가득 차면 플레이어가 행동을 고를 때까지 기다린다 (스킬체크·여운 중에는 일시 정지) */
+/** 행동 게이지를 채운다. 가득 차면 플레이어가 행동을 고를 때까지 기다린다 (자동 행동 없음) */
 function heroTurn(state: GameState, enc: Encounter): void {
   const h = state.hero;
   if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
@@ -798,8 +833,22 @@ function heroTurn(state: GameState, enc: Encounter): void {
   if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
 }
 
-/** 플레이어가 고른 행동. 게이지가 덜 찼거나(예약 불가) 쓸 수 없는 행동이면 아무 일도 없다 */
-function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?: number): void {
+function evalMageRune(
+  h: Hero,
+  runeScore: number | undefined,
+): { mult: number; grade: 'perfect' | 'good' | 'weak' | 'quick'; score?: number } {
+  if (typeof runeScore !== 'number' || !Number.isFinite(runeScore)) {
+    return { mult: MAGE_QUICK_CAST_PCT, grade: 'quick' };
+  }
+  const sc = clamp(Math.floor(runeScore), 0, 100);
+  const bonus = h.mods?.runeBonusPct ?? 0;
+  const perfCut = bonus > 0 ? 78 : 85;
+  if (sc >= perfCut) return { mult: MAGE_CAST_MAX_PCT + bonus, grade: 'perfect', score: sc };
+  if (sc >= 50) return { mult: MAGE_CAST_MID_PCT, grade: 'good', score: sc };
+  return { mult: MAGE_CAST_MIN_PCT, grade: 'weak', score: sc };
+}
+
+function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?: number, runeScore?: number): void {
   const h = state.hero;
   if (!heroReady(h)) return;
   const info = heroActionInfo(state, enc)[action];
@@ -824,16 +873,29 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? (cs[0] ?? CLASSES[h.classId].classSkill) : cs[1];
       if (id === undefined) return;
       if (h.skillCds[id] > 0) {
-        // 퍽 '피의 대가': 쿨타임 중인 직업 스킬을 체력으로 산다
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
         h.hp = Math.max(1, h.hp - cost);
         log(state, 'perk', `피의 대가! 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '피의 대가' } });
       }
-      const castDebuff = SKILLS[id].debuff?.kind;
-      log(state, 'heroAct', `${SKILLS[id].name}!`, {
-        fx: { target: 'enemy', kind: 'cast', amount: 0, label: SKILLS[id].name, ranged: w.ranged, ...(castDebuff !== undefined ? { debuff: castDebuff } : {}) },
+      const sk = SKILLS[id];
+      const isMageMagic = h.classId === 'mage' && skillDmgType(id) === 'magic';
+      const rune = isMageMagic ? evalMageRune(h, runeScore) : null;
+      const runeShape = action === 'classSkill' ? 'triangle' : action === 'weaponSkill' ? 'zigzag' : 'circle';
+      const castDebuff = sk.debuff?.kind;
+      const castLabel = rune !== null && rune.grade === 'perfect' ? `${sk.name} 완벽 시전!` : sk.name;
+      log(state, 'heroAct', `${castLabel}!`, {
+        fx: {
+          target: 'enemy',
+          kind: 'cast',
+          amount: 0,
+          label: castLabel,
+          ranged: w.ranged,
+          ...(isMageMagic ? { magic: true } : {}),
+          ...(rune !== null ? { runeGrade: rune.grade, runeShape, ...(rune.score !== undefined ? { score: rune.score } : {}) } : {}),
+          ...(castDebuff !== undefined ? { debuff: castDebuff } : {}),
+        },
       });
-      useHeroSkill(state, enc, id, action !== 'weaponSkill');
+      useHeroSkill(state, enc, id, action !== 'weaponSkill', rune);
       return;
     }
     case 'approach':
@@ -860,7 +922,6 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       const distMult = w.ranged ? rangedDistPct(h, d) : 100;
       const target = state.monsters[enc.leaderId];
       const opener = takeOpener(state, target);
-      // 레인저 원거리 무기: 조준 원 클릭 시 정밀 사격(85/110/135%), 버튼/Q 시 빠른 속사(88%)
       if (h.classId === 'ranger' && w.ranged) {
         if (typeof aimScore === 'number' && Number.isFinite(aimScore)) {
           const sc = clamp(Math.floor(aimScore), 0, 100);
@@ -887,11 +948,51 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
         }
         return;
       }
+      if (h.classId === 'mage' && w.dmgType === 'magic') {
+        const rune = evalMageRune(h, runeScore);
+        const label =
+          rune.grade === 'perfect'
+            ? '비전탄 완벽 시전!'
+            : rune.grade === 'good'
+              ? '비전탄'
+              : rune.grade === 'weak'
+                ? '불안정한 비전탄'
+                : '빠른 비전탄';
+        const finalPct = pct(rune.mult, distMult);
+        const poise = rune.grade === 'perfect' ? 10 : rune.grade === 'good' ? 6 : 4;
+        const basicDebuff = w.onHit?.debuff.kind;
+        log(state, 'heroAct', `${label} (${distMult}%)`, {
+          fx: {
+            target: 'enemy',
+            kind: 'cast',
+            amount: 0,
+            label,
+            ranged: true,
+            magic: true,
+            runeGrade: rune.grade,
+            runeShape: 'line',
+            ...(rune.score !== undefined ? { score: rune.score } : {}),
+            ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}),
+          },
+        });
+        heroStrike(state, enc, target, w.damage, finalPct, poise, label, {
+          opener,
+          dmgType: 'magic',
+          pierceGuard: rune.grade === 'perfect',
+          debuff: basicDebuff,
+        });
+        if (w.onHit !== undefined && inCombat(state) && target.alive && rngPercent(state) < w.onHit.pct) debuffMonster(state, target, w.onHit.debuff);
+        if (rune.grade === 'perfect' && (h.mods?.castRefundPct ?? 0) > 0 && inCombat(state)) {
+          h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, h.mods.castRefundPct)));
+          log(state, 'perk', `마력 회류! 게이지 +${h.mods.castRefundPct}%`);
+        }
+        return;
+      }
       const basicDebuff = w.onHit?.debuff.kind;
+      const dmgType = w.dmgType ?? 'phys';
       log(state, 'heroAct', '기본 공격', {
-        fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged, ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}) },
+        fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged, ...(dmgType === 'magic' ? { magic: true } : {}), ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}) },
       });
-      // 퍽 '처형': 체력이 낮은 상대는 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
       const exec = h.mods?.executePct ?? 0;
       if (exec > 0 && target.hp * 100 <= target.maxHp * exec) {
         const td = defOf(state, target);
@@ -900,34 +1001,38 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
           damageMonster(state, enc, target, target.hp, 0, '처형', 'crit');
           return;
         }
-        heroStrike(state, enc, target, w.damage, pct(200, distMult), 5, `${w.name} 처형 일격`, { opener });
-      } else heroStrike(state, enc, target, w.damage, distMult, 5, `${w.name} 공격`, { opener });
+        heroStrike(state, enc, target, w.damage, pct(200, distMult), 5, `${w.name} 처형 일격`, { opener, dmgType });
+      } else heroStrike(state, enc, target, w.damage, distMult, 5, `${w.name} 공격`, { opener, dmgType });
       if (w.onHit !== undefined && inCombat(state) && target.alive && rngPercent(state) < w.onHit.pct) debuffMonster(state, target, w.onHit.debuff);
       return;
     }
   }
 }
 
-function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill: boolean): void {
+function useHeroSkill(
+  state: GameState,
+  enc: Encounter,
+  id: SkillId,
+  classSkill: boolean,
+  rune: { mult: number; grade: 'perfect' | 'good' | 'weak' | 'quick'; score?: number } | null = null,
+): void {
   const h = state.hero;
   const s = SKILLS[id];
   const w = currentWeapon(h);
+  const dmgType = skillDmgType(id);
+  const runeMult = rune !== null ? rune.mult : 100;
   h.skillCds[id] = effectiveCd(h, id);
   const first = state.monsters[enc.leaderId];
-  // 때리지 않는 기술 (회복·버프): 거리 변화·회복·디버프·다음 치명타·게이지 환급만
   if (s.noHit === true) {
-    skillAfter(state, enc, s, first);
+    skillAfter(state, enc, s, first, runeMult, rune?.grade === 'perfect');
     return;
   }
   const opener = takeOpener(state, first);
   let extra = h.mods?.skillPowerPct ?? 0;
-  // 처단: 체력이 절반 이하인 상대에게 더 아프게
   if ((s.executeBonusPct ?? 0) > 0 && first.hp * 2 <= first.maxHp) extra += s.executeBonusPct ?? 0;
   const targets = enc.followerIds.map((fid) => state.monsters[fid]).filter((m) => m.alive);
   const hits = Math.max(1, s.hits ?? 1);
-  // 퍽 '분쇄': 무력화 게이지가 절반 이하인 상대는 기술을 맞기 전에 그로기
   if ((h.mods?.shatter ?? 0) > 0 && first.groggy === 0 && first.poise * 2 <= first.maxPoise) makeGroggy(state, enc, first, '분쇄');
-  // 퍽 '암살': 그로기 상대에게 쓴 직업 스킬은 체력이 낮으면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
   const assassin = h.mods?.assassinatePct ?? 0;
   let mult = 100;
   if (classSkill && assassin > 0 && first.groggy > 0 && first.hp * 100 <= first.maxHp * assassin) {
@@ -940,32 +1045,34 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill:
     mult = 200;
   }
   const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
+  const effPowerPct = pct(pct(pct(s.powerPct, mult), distMult), runeMult);
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
-    heroStrike(state, enc, target, w.damage, pct(pct(s.powerPct, mult), distMult), s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
+    heroStrike(state, enc, target, w.damage, effPowerPct, s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
       extraPct: extra,
-      pierceGuard: s.pierceGuard === true,
+      pierceGuard: s.pierceGuard === true || rune?.grade === 'perfect',
       opener: i === 0 && opener,
       debuff: i === 0 ? s.debuff?.kind : undefined,
+      dmgType,
     });
     if (!inCombat(state)) return;
   }
   if (s.debuff !== undefined && first.alive) debuffMonster(state, first, s.debuff, s.debuff.stacks ?? 1);
   if (s.pierceFollowersPct > 0) {
     const list = s.pierceAll === true ? targets : targets.slice(0, 1);
+    const pBonus = powerBonusOf(h, dmgType);
     for (const t of list) {
       if (!t.alive || !enc.followerIds.includes(t.id)) continue;
-      const dmg = Math.max(1, pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), 100 + h.derived.powerPct + extra));
-      damageMonster(state, enc, t, dmg, 0, `${s.name} ${s.pierceAll === true ? '휩쓸기' : '관통'}`);
+      const dmg = Math.max(1, pct(pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), runeMult), 100 + pBonus + extra));
+      damageMonster(state, enc, t, dmg, 0, `${s.name} ${s.pierceAll === true ? '휩쓸기' : '관통'}`, 'hit', undefined, dmgType === 'magic');
       if (!inCombat(state)) return;
       if (s.pierceAll === true && s.debuff !== undefined && t.alive) debuffMonster(state, t, s.debuff, s.debuff.stacks ?? 1);
     }
   }
-  skillAfter(state, enc, s, first);
+  skillAfter(state, enc, s, first, runeMult, rune?.grade === 'perfect');
 }
 
-/** 기술의 부가 효과: 시전 끊기 · 회복 · 다음 치명타 · 게이지 환급 · 거리 변화 (때리지 않는 기술은 디버프도 여기서) */
-function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId], target: Monster): void {
+function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId], target: Monster, runeMult = 100, perfectRune = false): void {
   const h = state.hero;
   if (!inCombat(state)) return;
   if (s.interrupt === true && target.alive) {
@@ -980,8 +1087,17 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
     h.hp += amt;
     log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name } });
   }
+  if ((s.shieldPct ?? 0) > 0) {
+    const amt = Math.max(1, pct(pct(h.maxHp, s.shieldPct ?? 0), runeMult));
+    h.shield = Math.min(h.maxHp, (h.shield ?? 0) + amt);
+    log(state, 'item', `${s.name}: 보호막 +${amt} (총 ${h.shield})`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: `${s.name} 보호막`, magic: true } });
+  }
   if (s.nextCrit === true) h.nextCrit = true;
-  if ((s.gaugeRefundPct ?? 0) > 0) h.combatGauge = Math.min(GAUGE_MAX, pct(GAUGE_MAX, s.gaugeRefundPct ?? 0));
+  if ((s.gaugeRefundPct ?? 0) > 0) h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, s.gaugeRefundPct ?? 0)));
+  if (perfectRune && (h.mods?.castRefundPct ?? 0) > 0) {
+    h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, h.mods.castRefundPct)));
+    log(state, 'perk', `마력 회류! 게이지 +${h.mods.castRefundPct}%`);
+  }
   if (s.distanceDelta !== 0) {
     changeDistance(enc, s.distanceDelta);
     log(state, 'distance', `거리 ${enc.distance}`);
@@ -1019,45 +1135,46 @@ function heroStrike(
   powerPct: number,
   poise: number,
   label: string,
-  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind } = {},
+  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType } = {},
 ): void {
   const h = state.hero;
   const mods = h.mods;
-  let bonus = h.derived.powerPct + (opts.extraPct ?? 0) + (h.buffPower ?? 0) + (h.camp?.powerPct ?? 0);
+  const dmgType = opts.dmgType ?? 'phys';
+  let bonus = powerBonusOf(h, dmgType) + (opts.extraPct ?? 0) + (h.buffPower ?? 0);
   if (mods !== undefined) {
     if (mods.lowHpPowerPct > 0 && h.hp * 100 <= h.maxHp * 35) bonus += mods.lowHpPowerPct;
     if (mods.bossPct > 0 && isStrong(state, target)) bonus += mods.bossPct;
-    // 퍽 '찢어발기기': 출혈 걸린 상대
     if (mods.rendPct > 0 && hasDebuff(target.debuffs, 'bleed')) bonus += mods.rendPct;
+    if (mods.burnAmpPct > 0 && (hasDebuff(target.debuffs, 'burn') || hasDebuff(target.debuffs, 'slow'))) bonus += mods.burnAmpPct;
   }
   let dmg = weakened(pct(pct(base, powerPct), 100 + bonus), h.debuffs);
   const pp = h.gear.poisePct ?? 0;
   let p = pct(pp > 0 ? pct(poise, 100 + pp) : poise, opts.poiseMult ?? 100);
   let note = '';
   let kind: CombatFx['kind'] = 'hit';
-  // 치명타: 그로기 상대 · 다음 공격 치명타(그림자 회피·도전자) · 첫 공격(급소 찌르기)
   const vital = opts.opener === true && (mods?.vitalStrike ?? 0) > 0;
   const forced = h.nextCrit || vital;
   if (h.nextCrit) h.nextCrit = false;
+  const pierce = opts.pierceGuard === true || (dmgType === 'magic' && (mods?.magicPierce ?? 0) > 0);
   if (target.groggy > 0 || forced) {
     dmg = pct(dmg, GROGGY_CRIT_PCT + (h.gear.critPct ?? 0));
     note = vital ? ' (급소 · 치명타)' : ' (치명타)';
     kind = 'crit';
-  } else if (opts.pierceGuard !== true && rngPercent(state) < effectiveGuard(state, target)) {
+  } else if (!pierce && rngPercent(state) < effectiveGuard(state, target)) {
     dmg = Math.floor(dmg / 2);
     p = Math.floor(p / 2);
     note = ' (막힘)';
     kind = 'blocked';
   }
-  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff);
+  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic');
 }
 
-function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number, poise: number, label: string, kind: CombatFx['kind'] = 'hit', debuff?: DebuffKind): void {
+function damageMonster(state: GameState, enc: Encounter, m: Monster, dmg: number, poise: number, label: string, kind: CombatFx['kind'] = 'hit', debuff?: DebuffKind, magic = false): void {
   const def = defOf(state, m);
   m.hp -= dmg;
   addTrainXp(state, 'strength', Math.ceil(Math.min(dmg, m.maxHp) / 8));
   log(state, 'heroHit', `${label}: ${def.name}에게 ${dmg}`, {
-    fx: { target: 'enemy', kind, amount: dmg, label, ...(debuff !== undefined ? { debuff } : {}) },
+    fx: { target: 'enemy', kind, amount: dmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
   if (m.hp <= 0) {
     killMonster(state, enc, m);
@@ -1119,7 +1236,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
 
 // ---- 몬스터 행동 ------------------------------------------------------------
 
-/** 선두 몬스터 행동: 스킬체크·여운 중 정지, 내 행동 대기 중 전술 감속(45%), 평소 선두 빈도 1.3배 */
+/** 선두 몬스터 행동: 2026-12-13 QA 5차로 공격·패턴 빈도 1.3배 적용 (결투장 고스트는 제외) */
 function leaderTurn(state: GameState, enc: Encounter): void {
   if (isCheckPausing(enc)) return;
   const m = state.monsters[enc.leaderId];
@@ -1178,7 +1295,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   lowHpPerks(state);
 }
 
-/** 후위는 이동하지 않고 지원 공격만 끼워 넣는다 (선두 그로기·스킬체크/여운 중 정지, 내 행동 대기 중 전술 감속) */
+/** 후위는 이동하지 않고, 기존 빈도 그대로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 (QA 7차: 선두 그로기 중에는 완전 정지) */
 function followersTurn(state: GameState, enc: Encounter): void {
   if (isCheckPausing(enc) || state.monsters[enc.leaderId]?.groggy > 0) return;
   const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
@@ -1282,10 +1399,15 @@ function resolveChecks(state: GameState, enc: Encounter): void {
     const power = pct(parry ? 150 : 80, 100 + h.gear.counterPct);
     // 퍽 '철벽 응수': 받아치기 반격의 무력화 피해 2배
     const poiseMult = parry && (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100;
-    heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, power, parry ? 35 : 20, parry ? '받아치기 반격' : '반격', { poiseMult });
-    // 퍽 '연속 응수': 반격하면 행동 게이지가 찬다
+    const cw = currentWeapon(h);
+    heroStrike(state, enc, state.monsters[enc.leaderId], cw.damage, power, parry ? 35 : 20, parry ? '받아치기 반격' : '반격', { poiseMult, dmgType: cw.dmgType ?? 'phys' });
     const chain = h.mods?.chainCounterPct ?? 0;
     if (chain > 0 && inCombat(state)) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, chain));
+    const cdCut = h.mods?.spellCounterTicks ?? 0;
+    if (cdCut > 0 && inCombat(state)) {
+      for (const sid of SKILL_IDS) if (h.skillCds[sid] > 0) h.skillCds[sid] = Math.max(0, h.skillCds[sid] - cdCut);
+      log(state, 'perk', `비전 역류! 모든 스킬 쿨타임 -${((cdCut * TICK_MS) / 1000).toFixed(1)}초`);
+    }
   }
 }
 
@@ -1327,7 +1449,7 @@ export function useItem(state: GameState, item: ItemId): void {
     return;
   }
   if (item === 'potion') {
-    const dot = (k: string): boolean => k === 'bleed' || k === 'poison' || k === 'pain';
+    const dot = (k: string): boolean => k === 'bleed' || k === 'poison' || k === 'pain' || k === 'burn';
     if (h.hp >= h.maxHp && !(h.debuffs ?? []).some((d) => dot(d.kind))) return;
     consumeFromBag(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
@@ -1422,7 +1544,13 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
   if ((h.mods?.cheatDeath ?? 0) > 0 && !h.cheatDeathUsed) {
     h.cheatDeathUsed = true;
     h.hp = 1;
-    log(state, 'perk', '불사! 쓰러지지 않고 버텼다 (체력 1)');
+    if (h.classId === 'mage') {
+      const sh = Math.max(1, pct(h.maxHp, 20));
+      h.shield = Math.min(h.maxHp, (h.shield ?? 0) + sh);
+      log(state, 'perk', `대마법사의 유산! 체력 1 · 보호막 +${sh}`);
+    } else {
+      log(state, 'perk', '불사! 쓰러지지 않고 버텼다 (체력 1)');
+    }
     return;
   }
   state.phase = 'dead';
@@ -1435,6 +1563,7 @@ function endEncounter(state: GameState): void {
   state.phase = 'explore';
   state.encounter = null;
   state.hero.combatGauge = 0;
+  state.hero.shield = 0;
   if (enc !== null) releaseMonsters(state, enc);
 }
 
@@ -1457,7 +1586,7 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
 }
 
 
-===== FILE: src/sim/constants.ts (225줄) =====
+===== FILE: src/sim/constants.ts (233줄) =====
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
 // sim 폴더는 DOM, Math.random, Date, Math.exp/pow를 쓰지 않는다 (서버 검증용으로 그대로 재사용하기 위해).
 
@@ -1497,6 +1626,11 @@ export const RANGER_AIM_MIN_PCT = 85;
 export const RANGER_AIM_MID_PCT = 110;
 export const RANGER_AIM_MAX_PCT = 135;
 export const RANGER_QUICK_SHOT_PCT = 88;
+/** 마법사 마법진 룬 시전 배율(%) · 2탭/단축키 빠른 시전 배율(%) */
+export const MAGE_CAST_MIN_PCT = 70;
+export const MAGE_CAST_MID_PCT = 100;
+export const MAGE_CAST_MAX_PCT = 135;
+export const MAGE_QUICK_CAST_PCT = 85;
 /** 전투 시작 시 후위로 합류하는 거리 */
 export const FOLLOWER_RANGE = 4;
 /** 전투 중 맵에서 다가온 몬스터가 증원으로 합류하는 거리 */
@@ -1570,6 +1704,9 @@ export const GROGGY_BARB_FORCE_BONUS_PCT = 20;
 /** 레인저: 심장 관통 (기본 3초 1발, 4.4초+ 2발 · 수축 저격 링 정확도 0~100%로 155%~320% + 그로기 시간 보너스) */
 export const GROGGY_RANGER_BASE_PCT = 155;
 export const GROGGY_RANGER_BULLSEYE_BONUS_PCT = 165;
+/** 마법사: 비전 붕괴 (기본 3초 1회, 4.4초+ 2회 · 오망성(☆) 룬 정확도 0~100%로 160%~335% + 그로기 시간 보너스) */
+export const GROGGY_MAGE_BASE_PCT = 160;
+export const GROGGY_MAGE_RUNE_BONUS_PCT = 175;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
@@ -1684,7 +1821,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (951줄) =====
+===== FILE: src/sim/data.ts (1006줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -1693,7 +1830,7 @@ import type { EquipSlot } from './types';
 export type Grade = 'perfect' | 'great' | 'good' | 'bad' | 'miss';
 /** swap 스왑 · swipe 드래그 · multi 연속 터치 · parry 타이밍 받아치기 · support 후위 지원 공격(터치) */
 export type CheckType = 'swap' | 'swipe' | 'multi' | 'parry' | 'support';
-export type ClassId = 'warrior' | 'barbarian' | 'rogue' | 'ranger';
+export type ClassId = 'warrior' | 'barbarian' | 'rogue' | 'ranger' | 'mage';
 export type WeaponId =
   | 'longsword'
   | 'roundShield'
@@ -1709,7 +1846,12 @@ export type WeaponId =
   | 'rapier'
   | 'stiletto'
   | 'longbow'
-  | 'crossbow';
+  | 'crossbow'
+  | 'staff'
+  | 'grimoire'
+  | 'crystalStaff'
+  | 'arcaneWand'
+  | 'ancientTome';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -1744,7 +1886,16 @@ export type SkillId =
   | 'snareArrow'
   | 'rapidFire'
   | 'hunterMark'
-  | 'piercingSnipe';
+  | 'piercingSnipe'
+  // 0.35 마법사 무기·직업 스킬
+  | 'arcaneBlast'
+  | 'manaPulse'
+  | 'chainLightning'
+  | 'fireball'
+  | 'frostNova'
+  | 'arcaneShield'
+  | 'thunderbolt'
+  | 'meteor';
 export type MonsterKind =
   | 'goblin'
   | 'skeletonArcher'
@@ -1793,7 +1944,7 @@ export const GRADE_ORDER: readonly Grade[] = ['perfect', 'great', 'good', 'bad',
 // ---- 디버프 ----------------------------------------------------------------
 
 /** bleed 출혈(초당 피해) · poison 독(초당 피해, 3중첩) · slow 둔화(게이지 -30%) · weaken 약화(주는 피해 -25%) · pain 억눌린 고통(바바리안 퍽: 나눠 받는 피해) */
-export type DebuffKind = 'bleed' | 'poison' | 'slow' | 'weaken' | 'pain';
+export type DebuffKind = 'bleed' | 'poison' | 'slow' | 'weaken' | 'pain' | 'burn';
 
 /** 거는 디버프: 기본 지속(틱)과 세기(초당 피해, 둔화·약화는 0) */
 export interface DebuffSpec {
@@ -1802,8 +1953,8 @@ export interface DebuffSpec {
   power: number;
 }
 
-export const DEBUFF_LABEL: Record<DebuffKind, string> = { bleed: '출혈', poison: '독', slow: '둔화', weaken: '약화', pain: '고통' };
-export const DEBUFF_COLOR: Record<DebuffKind, string> = { bleed: '#ff5a4a', poison: '#8ad04a', slow: '#6ab0ff', weaken: '#c08ae8', pain: '#e0a060' };
+export const DEBUFF_LABEL: Record<DebuffKind, string> = { bleed: '출혈', poison: '독', slow: '둔화', weaken: '약화', pain: '고통', burn: '화상' };
+export const DEBUFF_COLOR: Record<DebuffKind, string> = { bleed: '#ff5a4a', poison: '#8ad04a', slow: '#6ab0ff', weaken: '#c08ae8', pain: '#e0a060', burn: '#ff8a3a' };
 /** 둔화: 게이지 충전 -% · 약화: 주는 피해 -% · 독 최대 중첩 */
 export const SLOW_PCT = 30;
 export const WEAKEN_PCT = 25;
@@ -1833,6 +1984,8 @@ export interface WeaponDef {
   skill: SkillId;
   /** 들고 있는 동안 받는 피해 감소 % */
   guardPct: number;
+  /** 피해 종류 (생략하면 물리) */
+  dmgType?: DmgType;
   /** 기본 공격이 확률로 거는 디버프 */
   onHit?: { pct: number; debuff: DebuffSpec };
 }
@@ -1853,6 +2006,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   zweihander: { name: '양손검', ranged: false, minRange: 1, maxRange: 1, damage: 22, skill: 'overhead', guardPct: 0 },
   rapier: { name: '레이피어', ranged: false, minRange: 1, maxRange: 1, damage: 12, skill: 'lunge', guardPct: 0 },
   stiletto: { name: '스틸레토', ranged: false, minRange: 1, maxRange: 1, damage: 9, skill: 'venomStab', guardPct: 0, onHit: { pct: 60, debuff: db('poison', 5, 2) } },
+  staff: { name: '참나무 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 13, skill: 'arcaneBlast', guardPct: 0, dmgType: 'magic' },
+  grimoire: { name: '비전 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 11, skill: 'manaPulse', guardPct: 10, dmgType: 'magic' },
+  crystalStaff: { name: '수정 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 17, skill: 'arcaneBlast', guardPct: 0, dmgType: 'magic' },
+  arcaneWand: { name: '비전 마법봉', ranged: true, minRange: 1, maxRange: 3, damage: 15, skill: 'chainLightning', guardPct: 0, dmgType: 'magic', onHit: { pct: 35, debuff: db('slow', 4) } },
+  ancientTome: { name: '고대 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 14, skill: 'manaPulse', guardPct: 15, dmgType: 'magic' },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------
@@ -1883,6 +2041,8 @@ export interface HeroSkillDef {
   noHit?: boolean;
   /** 쓰면 최대 체력 % 회복 */
   healPct?: number;
+  /** 쓰면 최대 체력 % 마력 보호막 생성 */
+  shieldPct?: number;
   /** 맞은 상대의 시전을 끊고 행동 게이지를 0으로 */
   interrupt?: boolean;
   /** 쓰고 나면 행동 게이지를 % 돌려받는다 */
@@ -1928,6 +2088,14 @@ export const SKILL_IDS: readonly SkillId[] = [
   'rapidFire',
   'hunterMark',
   'piercingSnipe',
+  'arcaneBlast',
+  'manaPulse',
+  'chainLightning',
+  'fireball',
+  'frostNova',
+  'arcaneShield',
+  'thunderbolt',
+  'meteor',
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
@@ -1965,6 +2133,15 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   rapidFire: { name: '속사', cd: 100, minRange: 1, maxRange: 3, powerPct: 65, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '빠르게 화살을 3연발로 쏜다' },
   hunterMark: { name: '사냥꾼의 표식', cd: 130, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 50, desc: '공격하지 않고 약점을 포착한다. 다음 공격이 치명타(조준 과녁 확대)가 되고 행동 게이지 50%를 돌려받는다' },
   piercingSnipe: { name: '관통 저격', cd: 160, minRange: 1, maxRange: 3, powerPct: 245, poise: 35, distanceDelta: 0, pierceFollowersPct: 70, pierceGuard: true, desc: '막을 수 없는 정밀 저격. 선두를 꿰뚫어 바로 뒤 상대에게도 70% 피해를 준다' },
+  // ---- 0.35 마법사 무기·직업 스킬 ----
+  arcaneBlast: { name: '비전 폭발', cd: 75, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 45, dmgType: 'magic', desc: '응축된 마력을 터뜨려 선두와 바로 뒤 상대(45%)에게 마법 피해를 준다' },
+  manaPulse: { name: '마력 파동', cd: 80, minRange: 1, maxRange: 3, powerPct: 95, poise: 24, distanceDelta: 1, pierceFollowersPct: 0, dmgType: 'magic', debuff: db('slow', 4), desc: '마력 충격파로 거리를 1 벌리고 4초 동안 둔화시킨다' },
+  chainLightning: { name: '연쇄 번개', cd: 85, minRange: 1, maxRange: 3, powerPct: 135, poise: 14, distanceDelta: 0, pierceFollowersPct: 65, pierceAll: true, dmgType: 'magic', desc: '번개가 선두를 치고 후위 모두에게 65% 마법 피해를 연쇄한다' },
+  fireball: { name: '화염구', cd: 80, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구를 날려 무리 전체(후위 40%)에 마법 피해와 4초 화상을 입힌다' },
+  frostNova: { name: '서리 고리', cd: 90, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '차가운 서리 파동으로 거리를 1 벌리고 무리 전체를 5초 동안 둔화시킨다' },
+  arcaneShield: { name: '마력 보호막', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 행동 게이지 50%를 돌려받는다' },
+  thunderbolt: { name: '낙뢰', cd: 110, minRange: 1, maxRange: 3, powerPct: 165, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, pierceGuard: true, dmgType: 'magic', desc: '막을 수 없는 벼락을 내려쳐 상대의 시전을 끊고 큰 마법·무력화 피해를 준다' },
+  meteor: { name: '운석 낙하', cd: 170, minRange: 1, maxRange: 3, powerPct: 270, poise: 48, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('burn', 5, 4), desc: '막을 수 없는 거대 운석을 떨어뜨려 무리 전체(후위 60%)에 막대한 마법 피해와 화상을 입힌다' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -1973,6 +2150,7 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
   barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate'],
   rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance'],
   ranger: ['backstepShot', 'snareArrow', 'rapidFire', 'hunterMark', 'piercingSnipe'],
+  mage: ['fireball', 'frostNova', 'arcaneShield', 'thunderbolt', 'meteor'],
 };
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
@@ -1995,6 +2173,7 @@ export function skillCoefParts(id: SkillId): { text: string; color: string }[] {
   const t = skillDmgType(id);
   if (s.noHit !== true) parts.push({ text: `${DMG_LABEL[t]} ${s.powerPct}%${(s.hits ?? 1) > 1 ? `×${s.hits}` : ''}`, color: DMG_COLOR[t] });
   if (s.healPct !== undefined) parts.push({ text: `회복 ${s.healPct}%`, color: HEAL_COLOR });
+  if (s.shieldPct !== undefined) parts.push({ text: `보호막 ${s.shieldPct}%`, color: DMG_COLOR.magic });
   if (s.noHit === true && s.nextCrit === true) parts.push({ text: '다음 공격 치명타', color: BUFF_COLOR });
   return parts;
 }
@@ -2025,9 +2204,9 @@ export interface ClassDef {
   throwable: ItemId | null;
 }
 
-export const CLASS_IDS: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
-/** 지금 고를 수 있는 직업 (v0.34: 원거리 규칙 확정과 함께 레인저 정식 복귀) */
-export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
+export const CLASS_IDS: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
+/** 지금 고를 수 있는 직업 (v0.35: 마법사 정식 출시) */
+export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
 
 export const CLASSES: Record<ClassId, ClassDef> = {
   warrior: {
@@ -2080,6 +2259,19 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     evadePct: 12,
     supplies: { potion: 3 },
     starter: { main: 'shortbow', sub: 'shortsword', head: 'leatherCap', chest: 'leatherArmor', legs: 'leatherPants', feet: 'clothShoes' },
+    throwable: null,
+  },
+  mage: {
+    name: '마법사',
+    short: '마',
+    color: '#5caeff',
+    trait: '원거리 선공권 · 마법진 룬 시전(70~135%) · 주문력(지능·의지) · 천 장비 전용',
+    // 지능·의지가 매우 높고 힘·활력이 낮다 (합 105)
+    stats: { agi: 13, det: 16, dex: 14, str: 9, int: 23, vit: 10, wil: 20 },
+    classSkill: 'fireball',
+    evadePct: 5,
+    supplies: { potion: 3 },
+    starter: { main: 'staff', sub: 'grimoire', head: 'wizardHat', chest: 'robe', legs: 'clothPants', feet: 'clothShoes' },
     throwable: null,
   },
 };
@@ -2769,7 +2961,7 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (925줄) =====
+===== FILE: src/sim/inventory.ts (926줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
@@ -3331,6 +3523,7 @@ export function recomputeHero(state: GameState): void {
   // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
   d.powerPct += power + mods.powerPct;
+  d.magicPowerPct += power + mods.powerPct;
   d.cdrPct = Math.min(50, d.cdrPct + cdr + mods.cdrPct);
   const oldMax = h.maxHp;
   h.stats = stats;
@@ -3696,12 +3889,12 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (636줄) =====
+===== FILE: src/sim/items.ts (646줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
-import { PLAYABLE_CLASSES, type ClassId, type Difficulty, type NamedLoot } from './data';
+import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
@@ -3751,6 +3944,7 @@ export interface ItemBase {
 }
 
 const PLATE: readonly ClassId[] = ['warrior', 'barbarian'];
+const LEATHER: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
 
 function eq(name: string, short: string, slot: SlotKind, material: Material | null, w: number, h: number, value: number, armor: number, classes: readonly ClassId[] | null = null): ItemBase {
   return { name, short, slot, material, w, h, value, armor, damage: 0, classes, stack: 1, desc: '' };
@@ -3781,40 +3975,40 @@ export const CONSUMABLE_STACK = 3;
 
 export const ITEM_BASES: Record<string, ItemBase> = {
   hood: eq('천 두건', '두건', 'head', 'cloth', 2, 2, 8, 1),
-  leatherCap: eq('가죽 모자', '가죽모자', 'head', 'leather', 2, 2, 12, 3),
+  leatherCap: eq('가죽 모자', '가죽모자', 'head', 'leather', 2, 2, 12, 3, LEATHER),
   plateHelm: eq('판금 투구', '투구', 'head', 'plate', 2, 2, 20, 6, PLATE),
   robe: eq('천 로브', '로브', 'chest', 'cloth', 2, 3, 12, 2),
-  leatherArmor: eq('가죽 갑옷', '가죽갑옷', 'chest', 'leather', 2, 3, 18, 5),
+  leatherArmor: eq('가죽 갑옷', '가죽갑옷', 'chest', 'leather', 2, 3, 18, 5, LEATHER),
   plateCuirass: eq('판금 흉갑', '흉갑', 'chest', 'plate', 2, 3, 30, 10, PLATE),
   clothPants: eq('천 바지', '천바지', 'legs', 'cloth', 2, 2, 8, 1),
-  leatherPants: eq('가죽 바지', '가죽바지', 'legs', 'leather', 2, 2, 12, 3),
+  leatherPants: eq('가죽 바지', '가죽바지', 'legs', 'leather', 2, 2, 12, 3, LEATHER),
   plateGreaves: eq('판금 각반', '각반', 'legs', 'plate', 2, 2, 20, 6, PLATE),
   clothShoes: eq('천 신발', '천신발', 'feet', 'cloth', 2, 2, 6, 1),
-  leatherBoots: eq('가죽 장화', '장화', 'feet', 'leather', 2, 2, 10, 2),
+  leatherBoots: eq('가죽 장화', '장화', 'feet', 'leather', 2, 2, 10, 2, LEATHER),
   plateSabatons: eq('판금 철화', '철화', 'feet', 'plate', 2, 2, 16, 4, PLATE),
   clothGloves: eq('천 장갑', '천장갑', 'hands', 'cloth', 2, 2, 6, 1),
-  leatherGloves: eq('가죽 장갑', '가죽장갑', 'hands', 'leather', 2, 2, 10, 2),
+  leatherGloves: eq('가죽 장갑', '가죽장갑', 'hands', 'leather', 2, 2, 10, 2, LEATHER),
   gauntlets: eq('판금 건틀릿', '건틀릿', 'hands', 'plate', 2, 2, 16, 4, PLATE),
   travelCloak: eq('여행자 망토', '망토', 'cloak', 'cloth', 2, 2, 10, 1),
   // 0.15: 부위·재질마다 한두 종류 더
   wizardHat: eq('마법사 모자', '마법모자', 'head', 'cloth', 2, 2, 10, 1),
-  hornedHelm: eq('뿔 투구', '뿔투구', 'head', 'leather', 2, 2, 16, 4),
+  hornedHelm: eq('뿔 투구', '뿔투구', 'head', 'leather', 2, 2, 16, 4, LEATHER),
   greatHelm: eq('대투구', '대투구', 'head', 'plate', 2, 2, 26, 8, PLATE),
   paddedJacket: eq('누비 갑옷', '누비갑옷', 'chest', 'cloth', 2, 3, 14, 3),
-  studdedArmor: eq('징 박힌 가죽 갑옷', '징갑옷', 'chest', 'leather', 2, 3, 24, 7),
+  studdedArmor: eq('징 박힌 가죽 갑옷', '징갑옷', 'chest', 'leather', 2, 3, 24, 7, LEATHER),
   chainMail: eq('사슬 갑옷', '사슬갑옷', 'chest', 'plate', 2, 3, 26, 8, PLATE),
   fullPlate: eq('풀 플레이트', '풀판금', 'chest', 'plate', 2, 3, 40, 13, PLATE),
   silkPants: eq('비단 바지', '비단바지', 'legs', 'cloth', 2, 2, 10, 1),
-  studdedPants: eq('징 박힌 바지', '징바지', 'legs', 'leather', 2, 2, 16, 4),
+  studdedPants: eq('징 박힌 바지', '징바지', 'legs', 'leather', 2, 2, 16, 4, LEATHER),
   chainLeggings: eq('사슬 각반', '사슬각반', 'legs', 'plate', 2, 2, 18, 5, PLATE),
   softBoots: eq('부드러운 장화', '부드러운화', 'feet', 'cloth', 2, 2, 9, 1),
-  ridingBoots: eq('승마 장화', '승마장화', 'feet', 'leather', 2, 2, 14, 3),
+  ridingBoots: eq('승마 장화', '승마장화', 'feet', 'leather', 2, 2, 14, 3, LEATHER),
   ironBoots: eq('강철 장화', '강철장화', 'feet', 'plate', 2, 2, 20, 5, PLATE),
   silkGloves: eq('비단 장갑', '비단장갑', 'hands', 'cloth', 2, 2, 9, 1),
-  studdedGloves: eq('징 박힌 장갑', '징장갑', 'hands', 'leather', 2, 2, 14, 3),
+  studdedGloves: eq('징 박힌 장갑', '징장갑', 'hands', 'leather', 2, 2, 14, 3, LEATHER),
   chainGauntlets: eq('사슬 건틀릿', '사슬장갑', 'hands', 'plate', 2, 2, 20, 5, PLATE),
   shadowCloak: eq('그림자 망토', '그림자망토', 'cloak', 'cloth', 2, 2, 16, 1),
-  furCloak: eq('모피 망토', '모피망토', 'cloak', 'leather', 2, 2, 18, 2),
+  furCloak: eq('모피 망토', '모피망토', 'cloak', 'leather', 2, 2, 18, 2, LEATHER),
   copperRing: eq('구리 반지', '구리반지', 'ring', null, 1, 1, 14, 0),
   silverRing: eq('은 반지', '은반지', 'ring', null, 1, 1, 22, 0),
   goldRing: eq('금반지', '금반지', 'ring', null, 1, 1, 30, 0),
@@ -3839,6 +4033,11 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   zweihander: weapon('양손검', '양손검', 1, 4, 30, 22, ['warrior', 'barbarian']),
   rapier: weapon('레이피어', '레이피어', 1, 3, 24, 12, ['rogue']),
   stiletto: weapon('스틸레토', '스틸레토', 1, 2, 18, 9, ['rogue']),
+  staff: weapon('참나무 지팡이', '지팡이', 1, 4, 20, 13, ['mage']),
+  grimoire: weapon('비전 마도서', '마도서', 2, 2, 18, 11, ['mage']),
+  crystalStaff: weapon('수정 지팡이', '수정지팡이', 1, 4, 28, 17, ['mage']),
+  arcaneWand: weapon('비전 마법봉', '마법봉', 1, 3, 24, 15, ['mage']),
+  ancientTome: weapon('고대 마도서', '고대서', 2, 2, 26, 14, ['mage']),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
@@ -4033,7 +4232,11 @@ export function itemLines(item: Item): string[] {
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
-  if (b.damage > 0) head.push(`물리 피해 ${b.damage}`);
+  if (b.damage > 0) {
+    const isMagic = isWeaponId(item.baseId) && WEAPONS[item.baseId].dmgType === 'magic';
+    head.push(`${isMagic ? '마법' : '물리'} 피해 ${b.damage}`);
+    if (isWeaponId(item.baseId) && WEAPONS[item.baseId].guardPct > 0) head.push(`받는 피해 -${WEAPONS[item.baseId].guardPct}%`);
+  }
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
   if (b.material === 'plate') lines.push(`판금: 민첩 -${PLATE_AGI_PENALTY} · 행동 속도 -${PLATE_SPEED_PENALTY_PCT}%`);
@@ -4814,7 +5017,7 @@ export function partyOver(state: GameState): boolean {
 }
 
 
-===== FILE: src/sim/perks.ts (340줄) =====
+===== FILE: src/sim/perks.ts (291줄) =====
 // 직업별 퍽 10개와 레벨. 퍽과 퍽 칸은 직업 레벨이 오르면서 열린다.
 // 퍽 효과는 PerkMods 숫자로만 표현하고, sim 곳곳(recomputeHero·전투·탈출·이벤트)에서 그 값을 읽는다.
 import { DEATH_XP_PCT, ESCAPE_XP_BONUS_PCT, MAX_LEVEL, PERK_LEVELS, PERK_SLOT_LEVELS } from './constants';
@@ -4822,7 +5025,6 @@ import type { ClassId } from './data';
 
 /** 퍽 효과 합계. 모두 0이 기본값 */
 export interface PerkMods {
-  // 스탯 (그대로 더한다)
   str: number;
   vit: number;
   agi: number;
@@ -4830,125 +5032,72 @@ export interface PerkMods {
   det: number;
   int: number;
   wil: number;
-  /** 최대 체력 % */
   hpPct: number;
-  /** 주는 피해 % */
   powerPct: number;
-  /** 쿨타임 감소 %p */
   cdrPct: number;
-  /** 받는 피해 감소 % */
   armorPct: number;
-  /** 회피 %p */
   evadePct: number;
-  /** 무력화 피해 % */
   poisePct: number;
-  /** 그로기 시간 +틱 */
   groggyTicks: number;
-  /** 그로기 치명타 피해 +% */
   groggyCritPct: number;
-  /** 처치하면 최대 체력의 % 회복 */
   killHealPct: number;
-  /** 체력 35% 이하일 때 주는 피해 +% */
   lowHpPowerPct: number;
-  /** 체력 35% 이하일 때 받는 피해 -% */
   lowHpArmorPct: number;
-  /** 반격 피해 +% */
   counterPct: number;
-  /** 판정 창 +ms */
   judgeMs: number;
-  /** 조우하면 바로 행동 (기습당하면 제외) */
   firstStrike: number;
-  /** 전투마다 첫 공격 피해 +% */
   openerPct: number;
-  /** 회복 물약 회복량 +% */
   potionPct: number;
-  /** 후퇴 확률 +%p */
   retreatPct: number;
-  /** 엘리트·나이트메어·네임드·보스에게 주는 피해 +% */
   bossPct: number;
-  /** 스테미너 회복 +% */
   staminaRegenPct: number;
-  /** 탈출 충전 시간 -% */
   extractPct: number;
-  /** 붕괴 피해 -% */
   collapseResistPct: number;
-  /** 이벤트 성공 확률 +%p */
   eventPct: number;
-  /** 상자에서 아이템이 1개 더 나올 확률 % */
   lootPct: number;
-  /** 미믹을 알아본다 */
   mimicSense: number;
-  /** 잠긴 문을 열쇠 없이 연다 (한 판에 한 번) */
   lockpick: number;
-  /** 기습당하지 않는다 */
   ambushImmune: number;
-  /** 기술(직업·무기 스킬) 피해 +% */
   skillPowerPct: number;
-  /** Miss 판정 피해 -% */
   missReducePct: number;
-  /** 투척 피해 +% */
   throwPct: number;
-  /** 한 판에 한 번 쓰러질 피해를 받아도 체력 1로 버틴다 */
   cheatDeath: number;
-
-  // ---- 특수 퍽 (0.16) ----
-  /** 전사 철벽 응수: 받아치기 Perfect 반격의 무력화 피해 2배 */
   ironRiposte: number;
-  /** 전사 전투 함성: 조우하면 선두에게 약화 */
   warCry: number;
-  /** 전사 방패 반사: 방패를 든 채 스왑 대응을 막으면 받은 피해의 %를 되돌려 준다 */
   shieldReflectPct: number;
-  /** 전사 두 번째 숨결: 전투마다 한 번, 체력 30% 아래로 떨어지면 최대 체력 % 회복 */
   secondWindPct: number;
-  /** 전사 굳건함: 둔화·약화에 걸리지 않는다 */
   steadfast: number;
-  /** 전사 연속 응수: 반격하면 행동 게이지 +% */
   chainCounterPct: number;
-  /** 전사 처형: 체력 % 이하 상대를 기본 공격하면 쓰러뜨린다 (보스·네임드는 피해 2배) */
   executePct: number;
-  /** 전사 도끼 회수: 던진 손도끼가 %로 돌아오고, 맞은 상대의 행동을 끊는다 */
   axeReturnPct: number;
-  /** 전사 수호의 맹세: 체력 50% 아래로 떨어지면 그 전투 동안 받는 피해 -% */
   oathPct: number;
-  /** 전사 전장의 지배자: 그로기시키면 무리 전체의 행동 게이지 0 · 시전 취소 */
   warlord: number;
-  /** 바바리안 광전사: 전투마다 한 번, 체력 50% 아래로 떨어지면 행동 게이지가 가득 찬다 */
   berserk: number;
-  /** 바바리안 찢어발기기: 출혈 걸린 상대에게 피해 +% */
   rendPct: number;
-  /** 바바리안 피의 대가: 직업 스킬 쿨타임 중에도 최대 체력 %를 내고 쓴다 */
   bloodPricePct: number;
-  /** 바바리안 야만의 포효: 조우할 때 후위마다 %로 겁먹고 달아난다 */
   roarPct: number;
-  /** 바바리안 도전자: 강한 상대와 조우하면 최대 체력 % 회복 + 첫 공격 치명타 */
   challengerPct: number;
-  /** 바바리안 분쇄: 무력화 게이지가 절반 이하인 상대에게 기술을 쓰면 바로 그로기 */
   shatter: number;
-  /** 바바리안 피의 광란: 처치하면 행동 게이지 +% */
   frenzyGaugePct: number;
-  /** 바바리안 고통 무시: 받는 피해의 %는 5초에 걸쳐 나눠 받는다 */
   painSplitPct: number;
-  /** 도적 그림자 회피: 회피하면 다음 공격이 치명타 */
   shadowDodge: number;
-  /** 도적 급소 찌르기: 전투마다 첫 공격은 막히지 않는 치명타 */
   vitalStrike: number;
-  /** 도적 소매치기: 전투마다 처음 때린 상대에게서 %로 보물을 훔친다 */
   pickpocketPct: number;
-  /** 도적 연막탄: 전투마다 한 번 후퇴가 반드시 성공 */
   smokeBomb: number;
-  /** 도적 그림자 걸음: 달리는 동안 바로 옆에 와야 조우 */
   sprintStealth: number;
-  /** 도적 독의 대가: 독 최대 5중첩 · 독 걸린 상대를 쓰러뜨리면 후위에게 옮는다 */
   venomMaster: number;
-  /** 도적 암살: 그로기 상대에게 쓴 직업 스킬은 체력 % 이하면 바로 쓰러뜨린다 (보스·네임드 피해 2배) */
   assassinatePct: number;
   // ---- 레인저 특수 퍽 (0.34) ----
-  /** 레인저 매의 눈: 원거리 조준 정중앙 추가 피해 +% · 정중앙 판정 확대 */
   aimSweetPct: number;
-  /** 레인저 영거리 사격: 거리 1 원거리 피해 배율 +%p (80% → 95%) */
   rangedClosePct: number;
-  /** 레인저 가벼운 발걸음: 물러나기·백스텝 사격 후 행동 게이지 환급 +% */
   backstepRefundPct: number;
+  // ---- 마법사 특수 퍽 (0.35) ----
+  runeBonusPct: number;
+  burnAmpPct: number;
+  startShieldPct: number;
+  castRefundPct: number;
+  magicPierce: number;
+  spellCounterTicks: number;
 }
 
 export function emptyMods(): PerkMods {
@@ -5018,6 +5167,12 @@ export function emptyMods(): PerkMods {
     aimSweetPct: 0,
     rangedClosePct: 0,
     backstepRefundPct: 0,
+    runeBonusPct: 0,
+    burnAmpPct: 0,
+    startShieldPct: 0,
+    castRefundPct: 0,
+    magicPierce: 0,
+    spellCounterTicks: 0,
   };
 }
 
@@ -5026,7 +5181,6 @@ export interface PerkDef {
   classId: ClassId;
   name: string;
   desc: string;
-  /** 열리는 레벨 */
   level: number;
   mods: Partial<PerkMods>;
 }
@@ -5035,9 +5189,6 @@ function perks(classId: ClassId, list: readonly [string, string, string, Partial
   return list.map(([id, name, desc, mods], i) => ({ id, classId, name, desc, level: PERK_LEVELS[i] ?? MAX_LEVEL, mods }));
 }
 
-/**
- * 직업별 퍽 (레벨 순서). 0.16부터 모두 '특수 효과' 퍽: 조건이 맞으면 발동하거나 규칙을 바꾼다 (단순 수치 증가 없음)
- */
 export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
   warrior: perks('warrior', [
     ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격의 무력화 피해가 2배가 된다', { ironRiposte: 1 }],
@@ -5087,6 +5238,18 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['rg_deadeye', '명사수의 집중', '상대를 그로기시키면 그로기 시간이 1.5초 늘고(심장 관통 2발), 그로기 치명타 피해 +25%', { groggyTicks: 15, groggyCritPct: 25 }],
     ['rg_kill_rush', '연쇄 사냥', '처치할 때마다 행동 게이지가 55% 차고 최대 체력의 2%를 회복한다', { frenzyGaugePct: 55, killHealPct: 2 }],
   ]),
+  mage: perks('mage', [
+    ['mg_rune_etch', '룬 각인', '마법진 완벽 시전 추가 피해 +25% · 완벽 룬 판정 기준 완화', { runeBonusPct: 25 }],
+    ['mg_mana_veil', '마력 장막', '전투에 조우하면 최대 체력의 18% 마력 보호막을 자동으로 두른다', { startShieldPct: 18 }],
+    ['mg_elemental', '원소 공명', '화상·둔화에 걸린 상대에게 주는 피해 +25%', { burnAmpPct: 25 }],
+    ['mg_flow', '마력 회류', '마법진을 완벽하게 그려 시전하면 행동 게이지 30%를 돌려받는다', { castRefundPct: 30 }],
+    ['mg_insight', '고대의 통찰', '기습당하지 않는다 · 이벤트 성공 확률 +15%p', { ambushImmune: 1, eventPct: 15 }],
+    ['mg_pierce', '비전 관통', '모든 마법 공격과 마법 스킬이 상대의 방어(막기)를 무시한다', { magicPierce: 1 }],
+    ['mg_counter_cd', '비전 역류', '받아치기 등 Perfect 반격에 성공하면 모든 스킬 쿨타임이 1.5초 줄어든다', { spellCounterTicks: 15 }],
+    ['mg_blink', '점멸 탈출', '전투마다 한 번 후퇴가 반드시 성공하고, 탈출 충전 시간이 20% 빨라진다', { smokeBomb: 1, extractPct: 20 }],
+    ['mg_collapse', '비전 붕괴 강화', '상대를 그로기시키면 그로기 시간이 1.5초 늘고(비전 붕괴 2회), 그로기 치명타 피해 +25%', { groggyTicks: 15, groggyCritPct: 25 }],
+    ['mg_archmage', '대마법사의 유산', '한 판에 한 번 쓰러질 피해를 받아도 체력 1과 보호막 20%로 버틴다 · 조우 보호막 +10%', { cheatDeath: 1, startShieldPct: 10 }],
+  ]),
 };
 
 const PERK_BY_ID = new Map<string, PerkDef>();
@@ -5096,7 +5259,6 @@ export function perkDef(id: string): PerkDef | undefined {
   return PERK_BY_ID.get(id);
 }
 
-/** 퍽 목록의 효과 합계 (이 직업 것만) */
 export function perkMods(classId: ClassId, ids: readonly string[]): PerkMods {
   const m = emptyMods();
   for (const id of ids) {
@@ -5107,14 +5269,10 @@ export function perkMods(classId: ClassId, ids: readonly string[]): PerkMods {
   return m;
 }
 
-// ---- 레벨 ------------------------------------------------------------------
-
-/** 레벨 lv에서 다음 레벨까지 필요한 경험치 */
 export function xpToNext(lv: number): number {
   return 100 + (lv - 1) * 50;
 }
 
-/** 누적 경험치 → 레벨, 이번 레벨에서 쌓인 양, 다음까지 필요한 양 */
 export function levelOf(totalXp: number): { level: number; into: number; need: number } {
   let lv = 1;
   let left = Math.max(0, Math.floor(totalXp));
@@ -5125,17 +5283,14 @@ export function levelOf(totalXp: number): { level: number; into: number; need: n
   return { level: lv, into: lv >= MAX_LEVEL ? 0 : left, need: lv >= MAX_LEVEL ? 0 : xpToNext(lv) };
 }
 
-/** 이 레벨에서 쓸 수 있는 퍽 칸 수 */
 export function perkSlots(level: number): number {
   return PERK_SLOT_LEVELS.filter((l) => level >= l).length;
 }
 
-/** 이 레벨에서 열린 퍽 */
 export function unlockedPerks(classId: ClassId, level: number): PerkDef[] {
   return CLASS_PERKS[classId].filter((p) => p.level <= level);
 }
 
-/** 저장된 퍽 목록을 레벨·칸 수에 맞게 거른다 (모르는 퍽·안 열린 퍽·넘치는 칸은 뺀다) */
 export function validPerks(classId: ClassId, level: number, ids: readonly unknown[]): string[] {
   const out: string[] = [];
   const slots = perkSlots(level);
@@ -5149,7 +5304,6 @@ export function validPerks(classId: ClassId, level: number, ids: readonly unknow
   return out;
 }
 
-/** 판이 끝났을 때 받는 경험치: 탈출하면 +20%, 사망하면 절반 */
 export function runXpReward(runXp: number, escaped: boolean): number {
   const base = Math.max(0, Math.floor(runXp));
   return escaped ? base + Math.floor((base * ESCAPE_XP_BONUS_PCT) / 100) : Math.floor((base * DEATH_XP_PCT) / 100);
@@ -7022,7 +7176,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/stats.ts (212줄) =====
+===== FILE: src/sim/stats.ts (247줄) =====
 import { HERO_COMBAT_BASE_FILL, HERO_MOVE_BASE_FILL } from './constants';
 
 export interface Stats {
@@ -7034,11 +7188,11 @@ export interface Stats {
   dex: number;
   /** 힘: 약간의 체력, 물리 공격력 */
   str: number;
-  /** 지능: 주문력, 시전 시간 */
+  /** 지능: 주문력(마법 피해) */
   int: number;
   /** 활력: 체력 */
   vit: number;
-  /** 의지: 약간의 주문력, 디버프 지속·해체 시간 */
+  /** 의지: 보조 주문력, 디버프 지속·해체 시간 */
   wil: number;
 }
 
@@ -7071,7 +7225,19 @@ export function curve(points: Curve, x: number): number {
 
 /** 시작값. 기준점(15) 이후로는 오를수록 효율이 떨어진다. */
 export const CURVES: Record<
-  'combatSpeed' | 'moveSpeed' | 'hpFromVit' | 'hpFromStr' | 'physPower' | 'cdr' | 'guardPierce' | 'armor' | 'staminaMax' | 'staminaRegen' | 'debuffWil',
+  | 'combatSpeed'
+  | 'moveSpeed'
+  | 'hpFromVit'
+  | 'hpFromStr'
+  | 'physPower'
+  | 'magicPower'
+  | 'wilMagicPower'
+  | 'cdr'
+  | 'guardPierce'
+  | 'armor'
+  | 'staminaMax'
+  | 'staminaRegen'
+  | 'debuffWil',
   Curve
 > = {
   /** 민첩 → 최대 스테미너 (10배 정수. 달리기 한 번 = 100) */
@@ -7138,6 +7304,22 @@ export const CURVES: Record<
     [60, 24],
     [100, 30],
   ],
+  /** 지능 → 주 주문력(마법 피해) % */
+  magicPower: [
+    [0, -10],
+    [15, 0],
+    [35, 18],
+    [60, 28],
+    [100, 36],
+  ],
+  /** 의지 → 보조 주문력(마법 피해) % */
+  wilMagicPower: [
+    [0, 0],
+    [15, 3],
+    [35, 10],
+    [60, 16],
+    [100, 22],
+  ],
   /** 재주 → 쿨타임 감소 % */
   cdr: [
     [0, 0],
@@ -7172,6 +7354,8 @@ export interface Derived {
   moveFill: number;
   /** 물리 피해 보너스 % */
   powerPct: number;
+  /** 마법 피해 보너스(주문력) % (지능 + 의지) */
+  magicPowerPct: number;
   /** 쿨타임 감소 % */
   cdrPct: number;
   /** 상대 방어 숙련도 감소 %p (재주 + 장비 코스트) */
@@ -7192,6 +7376,7 @@ export function deriveStats(stats: Stats, equipCost: number): Derived {
     combatFill: fillRate(HERO_COMBAT_BASE_FILL, curve(CURVES.combatSpeed, stats.agi)),
     moveFill: fillRate(HERO_MOVE_BASE_FILL, curve(CURVES.moveSpeed, stats.det)),
     powerPct: curve(CURVES.physPower, stats.str),
+    magicPowerPct: curve(CURVES.magicPower, stats.int) + curve(CURVES.wilMagicPower, stats.wil),
     cdrPct: curve(CURVES.cdr, stats.dex),
     guardPierce: curve(CURVES.guardPierce, stats.dex) + Math.floor(equipCost / 5),
     staminaMax: curve(CURVES.staminaMax, stats.agi),
@@ -7225,18 +7410,22 @@ function statEffectLines(key: StatKey, v: number): string[] {
     case 'str':
       return [`물리 피해 ${sign(curve(CURVES.physPower, v))}%`, `최대 체력 +${curve(CURVES.hpFromStr, v)}`, '이벤트 조건 (석상 들기·금고 부수기·판자 뜯기·거울 깨기)'];
     case 'int':
-      return ['주문력·시전 시간 (마법 직업과 함께 추가 예정)', '이벤트 조건 (봉인 문자 해독·정체 살피기) · 확률 (검은 거울 들여다보기)'];
+      return [`주문력(마법 피해) ${sign(curve(CURVES.magicPower, v))}% (마법사 지팡이·마도서·마법 스킬)`, '이벤트 조건 (봉인 문자 해독·정체 살피기) · 확률 (검은 거울 들여다보기)'];
     case 'vit':
       return [`기본 최대 체력 ${curve(CURVES.hpFromVit, v)} (힘·장비·퍽·은신처로 더 오름)`, '이벤트 확률 (이상한 샘 마시기)'];
     case 'wil':
-      return [`내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}%`, `받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`, '이벤트 조건 (제단·악마 거절·묻어 주기) · 확률 (모험가 풀어 주기·문자 만지기·기도)'];
+      return [
+        `보조 주문력(마법 피해) +${curve(CURVES.wilMagicPower, v)}%`,
+        `내가 거는 디버프 지속 +${curve(CURVES.debuffWil, v)}% · 받는 디버프 지속 -${curve(CURVES.debuffWil, v)}%`,
+        '이벤트 조건 (제단·악마 거절·묻어 주기) · 확률 (모험가 풀어 주기·문자 만지기·기도)',
+      ];
   }
 }
 
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (592줄) =====
+===== FILE: src/sim/types.ts (598줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -7253,8 +7442,8 @@ export type Cmd =
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
-  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 원 정밀 사격 점수(0~100) */
-  | { kind: 'act'; action: HeroAction; aimScore?: number }
+  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 점수 · runeScore: 마법사 마법진 룬 정확도(0~100) */
+  | { kind: 'act'; action: HeroAction; aimScore?: number; runeScore?: number }
   /** 전투: 그로기 직업별 피니시 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄). score: 0~100 정확도/차징, spot: 약점 번호 */
   | { kind: 'groggyHit'; score?: number; spot?: number }
   /** 탐험: 달리기 켜기/끄기 */
@@ -7488,6 +7677,8 @@ export interface Hero {
   derived: Derived;
   hp: number;
   maxHp: number;
+  /** 마력 보호막 잔량 (전투 중 피해를 먼저 흡수, 전투 종료 시 초기화) */
+  shield?: number;
   /** 이동 게이지 (탐지력). 가득 차면 입력을 기다린다 */
   moveGauge: number;
   /** 전투 행동 게이지 (민첩) */
@@ -7686,10 +7877,14 @@ export interface CombatFx {
   check?: CheckType;
   grade?: Grade;
   /** 그로기 직업 피니시 전용 이펙트 */
-  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe';
+  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe' | 'mageCollapse';
   /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
   aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
-  /** 그로기 피니시 정확도·차징 점수 (0~100) */
+  /** 마법사 룬 시전 여부·등급·모양 */
+  magic?: boolean;
+  runeGrade?: 'perfect' | 'good' | 'weak' | 'quick';
+  runeShape?: 'line' | 'triangle' | 'zigzag' | 'circle' | 'star';
+  /** 그로기 피니시·조준·룬 정확도 점수 (0~100) */
   score?: number;
   /** 몬스터 기본 공격(평타) 여부 (전방 돌진 연출용) */
   basicAttack?: boolean;
