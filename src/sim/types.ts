@@ -92,6 +92,8 @@ export interface GearBonus {
   atkSub: number;
   /** 입은 판금 부위 수 (부위마다 민첩·행동 속도가 고정으로 줄어든다) */
   platePieces: number;
+  /** 행운 (모든 캐릭터 기본 0 · 장비·장신구 옵션으로 최대 500 → 고등급 드랍률 +0~5%) */
+  luck: number;
 }
 
 /** 서버 검증용 입력 로그 항목. tick은 해당 입력이 처리되는 틱 번호다. */
@@ -131,7 +133,8 @@ export interface FogState {
   shrinking: boolean;
 }
 
-export type Rarity = 'common' | 'uncommon' | 'rare' | 'unique';
+/** 8등급: 평범(0) · 흔함(1) · 희귀(2) · 매우 희귀(3) · 전설적(4) · 유일한(5) · 유물(5+고유) · 네임드(3+특수) */
+export type Rarity = 'plain' | 'common' | 'uncommon' | 'rare' | 'legendary' | 'unique' | 'artifact' | 'named';
 
 /**
  * 랜덤 옵션 종류. judge·counter·retreat·killHeal은 유니크 전용.
@@ -161,6 +164,7 @@ export type OptionKey =
   | 'debuffRes'
   | 'extract'
   | 'potion'
+  | 'luck'
   | 'judge'
   | 'counter'
   | 'retreat'

@@ -17,12 +17,12 @@ export interface TrainDef {
 }
 
 export const TRAIN_INFO: Record<TrainKey, TrainDef> = {
-  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '최대 스테미너와 스테미너 회복이 늘어난다' },
-  strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '주는 피해가 늘어난다' },
-  vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '최대 체력이 늘어난다' },
-  reflex: { name: '반사 신경', how: '판정을 Good 이상으로 막을 때마다', per: '판정 타이밍이 조금씩 너그러워진다' },
-  search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '상자에서 물건이 하나 더 나올 확률이 오른다' },
-  firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '물약 회복량이 늘어난다' },
+  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '레벨업당 최대 스테미너 +0.67% · 회복 +1.0% (Lv30: +24% / +36%)' },
+  strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '레벨업당 주는 피해 +0.33% (Lv30: +12%)' },
+  vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '레벨업당 최대 체력 +0.33% (Lv30: +12%)' },
+  reflex: { name: '반사 신경', how: '판정을 Good 이상으로 막을 때마다', per: '레벨업당 판정 여유 +0.67ms (Lv30: +24ms)' },
+  search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '레벨업당 상자 추가 드랍 +1.0% (Lv30: +36%)' },
+  firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '레벨업당 물약 회복량 +1.33% (Lv30: +48%)' },
 };
 
 export const TRAIN_MAX_LEVEL = 30;
@@ -40,6 +40,25 @@ export function trainToNext(lv: number): number {
 function trainValue(base: number, lv: number): number {
   if (lv >= TRAIN_MAX_LEVEL) return Math.floor((base * 12) / 10);
   return Math.floor((base * lv) / TRAIN_MAX_LEVEL);
+}
+
+/** 현재 훈련 스킬 레벨에 적용 중인 실제 버프 요약 문자열 */
+export function trainCurrentText(key: TrainKey, level: number): string {
+  const lv = Math.max(0, Math.min(TRAIN_MAX_LEVEL, Math.floor(level)));
+  switch (key) {
+    case 'endurance':
+      return `최대 스테미너 +${trainValue(20, lv)}% · 회복 +${trainValue(30, lv)}%`;
+    case 'strength':
+      return `주는 피해 +${trainValue(10, lv)}%`;
+    case 'vitality':
+      return `최대 체력 +${trainValue(10, lv)}%`;
+    case 'reflex':
+      return `판정 여유 +${trainValue(20, lv)}ms`;
+    case 'search':
+      return `상자 추가 드랍 +${trainValue(30, lv)}%`;
+    case 'firstAid':
+      return `물약 회복량 +${trainValue(40, lv)}%`;
+  }
 }
 
 /** 누적 경험치 → 레벨 · 이번 레벨 진행 · 필요량 */

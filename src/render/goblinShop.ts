@@ -4,7 +4,7 @@ import { GOLD_POUCH_MAX } from '../sim/constants';
 import { pouchGold } from '../sim/inventory';
 import { itemLines, itemTitle, RARITY_COLOR } from '../sim/items';
 import type { GameState, GoblinMerchant } from '../sim/types';
-import { drawShine } from './inventory';
+import { drawRarityFx } from './inventory';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawGoblinMerchantFace } from './portrait';
 import { button, coin, fit, font, panel, rowPlate, T, txt } from './theme';
@@ -87,7 +87,7 @@ export function drawGoblinShop(ctx: CanvasRenderingContext2D, w: number, h: numb
     const col = RARITY_COLOR[off.item.rarity];
     const canBuy = !off.sold && gold >= off.price;
     rowPlate(ctx, r, { accent: off.sold ? '#5a5044' : col, dim: off.sold });
-    if (!off.sold && off.item.rarity === 'unique') drawShine(ctx, r, now);
+    if (!off.sold) drawRarityFx(ctx, r, off.item.rarity, now);
 
     const textW = Math.max(60, b.x - r.x - 18);
     const keyTag = UI.touch ? '' : `${i + 1}. `;

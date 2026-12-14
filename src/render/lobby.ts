@@ -23,7 +23,7 @@ import { CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { GameState, Hero, Item } from '../sim/types';
-import { drawFx, drawShine, type InvUi } from './inventory';
+import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
 import { drawFullscreenButton } from './overlays';
@@ -1408,7 +1408,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const r = rowRectM(M, i);
     const sel = ui.sel === row.key;
     rowPlate(ctx, r, { selected: sel, accent: row.color });
-    if (row.item !== null && row.item.rarity === 'unique') drawShine(ctx, r, now);
+    if (row.item !== null) drawRarityFx(ctx, r, row.item.rarity, now);
     const rowMax = Math.max(10, Math.floor(r.h - 10));
     txt(ctx, fit(ctx, row.title, r.w - 120, 12 * s, true, false, rowMax), r.x + 14, r.y + r.h / 2 + 1, 12 * s, row.color, { bold: true, baseline: 'middle', maxPx: rowMax });
     const short = ui.mode === 'buy' && row.price > info.gold;
