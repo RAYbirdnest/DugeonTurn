@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 f3ca5a7 (v0.38). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4138줄
+# neon-context-04-rest.txt · 코드 기준 커밋 b3e4020 (v0.39). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4166줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1238,8 +1238,8 @@ export type HostMsg =
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
   | { t: 'end'; why: string }
-  /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체) */
-  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string }
+  /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체, ev는 이번 틱 전투 연출) */
+  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
   | { t: 'unwatch' };
 
 /** 파티원 칸의 쓰러짐 정보 (보는 판에 덧붙여 보낸다) */
@@ -2085,7 +2085,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
 }
 
 
-===== FILE: src/online/p2p.ts (243줄) =====
+===== FILE: src/online/p2p.ts (252줄) =====
 // 파티 플레이 연결: 방장 기기와 파티원 기기를 WebRTC 데이터 채널로 직접 잇는다 (서버 비용 없음).
 // 연결 정보(SDP)는 Firestore parties/{id}/rtc/{파티원 uid} 문서로 주고받는다.
 //   파티원: offer를 쓴다 → 방장: 같은 문서에 answer를 쓴다 → 채널이 열린다
@@ -2147,10 +2147,19 @@ class Pipe {
       const a = s.indexOf(':');
       const b = s.indexOf(':', a + 1);
       const c = s.indexOf(':', b + 1);
+      if (a < 2 || b < 0 || c < 0) return;
       const id = s.slice(1, a);
       const i = Number(s.slice(a + 1, b));
       const n = Number(s.slice(b + 1, c));
-      const list = this.parts.get(id) ?? new Array<string>(n);
+      if (!Number.isInteger(i) || !Number.isInteger(n) || n < 1 || n > 64 || i < 0 || i >= n) return;
+      let list = this.parts.get(id);
+      if (list === undefined || list.length !== n) {
+        if (this.parts.size >= 16) {
+          const oldest = this.parts.keys().next().value;
+          if (oldest !== undefined) this.parts.delete(oldest);
+        }
+        list = new Array<string>(n);
+      }
       list[i] = s.slice(c + 1);
       this.parts.set(id, list);
       if (list.filter((x) => x !== undefined).length < n) return;
@@ -3046,7 +3055,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (432줄) =====
+===== FILE: src/patchNotes.ts (446줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3058,6 +3067,20 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.39',
+    date: '2026-12-14',
+    title: '파티 멀티플레이 안정화 버그 8건 수정 (입력·관전 연출·테마 동기화·보안 검증·통신 보정)',
+    items: [
+      '로비에서 파티에 속한 채 Enter 키를 눌러도 파티원을 두고 혼자 입장하지 않고, 방장은 파티와 입장·파티원은 준비 토글로 동작하도록 통일했다',
+      '파티원(게스트)도 적 패턴 시작 시 진동과 처음 보는 패턴 설명 카드가 정상 표시되도록 수정했다',
+      '쓰러짐(downed) 해골 상태에서 지도 확인(M/Esc)과 전체화면을 제외한 이동·가방·물약·상호작용 입력을 차단하고, 쓰러지는 순간 전투 UI와 미전송 입력 큐를 정리해 부활 직후 꼬임을 막았다',
+      '관전 모드에서 방장·파티원 모두 전투 피해 숫자·기술명·직업 피니시·마법사 스펠 VFX가 함께 표시되도록 관전 이벤트 전달을 보강했다',
+      '전투 중 사망했을 때도 파티원이 남아 있으면 [관전하기 | 나가기] 버튼과 안내가 정상 표시되도록 수정했다',
+      '방장이 고른 던전 테마(지하미궁·저주받은 성)와 난이도를 파티원 기기에도 실시간 반영하고 준비 완료 시 안내하도록 보완했다',
+      '방장이 파티원의 가방·안전 주머니 아이템 목록을 검증(cleanItemList)하고, WebRTC 큰 메시지 청크 재조립 범위 검사 및 게스트 시계 보정(음수 역행 방지)을 적용했다',
+    ],
+  },
   {
     version: '0.38',
     date: '2026-12-14',
@@ -3480,7 +3503,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (411줄) =====
+===== FILE: src/profile.ts (416줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -3616,6 +3639,11 @@ export function cleanLoadout(v: unknown): Partial<Record<EquipSlot, Item>> {
 
 function cleanList(v: unknown): Item[] {
   return Array.isArray(v) ? v.map(cleanItem).filter((it): it is Item => it !== null) : [];
+}
+
+/** 파티원이 보낸 가방·안전 주머니 아이템 목록을 검증한다 (개수 상한 적용) */
+export function cleanItemList(v: unknown, maxLen = 80): Item[] {
+  return Array.isArray(v) ? v.slice(0, maxLen).map(cleanItem).filter((it): it is Item => it !== null) : [];
 }
 
 function num(v: unknown, fallback: number): number {
