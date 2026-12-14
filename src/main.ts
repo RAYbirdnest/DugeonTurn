@@ -2770,7 +2770,7 @@ function handleEvent(ev: GameEvent): void {
       finalizeRun();
       break;
     case 'loot':
-      if (ev.text.startsWith('고블린 상인 구매') || ev.text.startsWith('골드 주머니에')) toast(ev.text, 'gold');
+      if (ev.text.startsWith('고블린 상인 구매') || ev.text.startsWith('골드 주머니에') || ev.text.startsWith('보스 개인 보상')) toast(ev.text, 'gold');
       break;
     case 'inventory':
       if (ev.text.includes('정리')) toast(ev.text, ev.text.startsWith('가방을') ? 'ok' : 'err');
@@ -2783,7 +2783,11 @@ function handleEvent(ev: GameEvent): void {
       }
       break;
     case 'party':
-      toast(ev.text, 'info');
+      toast(ev.text, ev.text.includes('어그로') || ev.text.includes('레이드') ? 'gold' : 'info');
+      if (state.phase === 'combat' && (ev.text.includes('어그로') || ev.text.includes('레이드'))) {
+        pushFeed('👑', '레이드', ev.text, '#ffd27a');
+        setBanner(ev.text, '#ffd27a', 1400);
+      }
       break;
     case 'downed':
       resetCombatUiState();

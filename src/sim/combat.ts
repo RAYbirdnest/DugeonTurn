@@ -1,18 +1,29 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
+  addBossThreat,
   bossDamageDealtPct,
   bossDamageTakenPct,
   bossFillPct,
   bossGuardBonus,
   bossIsChanneling,
+  broadcastRaidEvent,
+  distributeRaidBossRewards,
   initBossEncounter,
+  isBossRaidJoin,
+  isBossRaidShared,
+  isRealBoss,
+  joinBossRaid,
+  leaveBossRaid,
   onBossCheckResolved,
+  onBossGuardKilled,
   onBossHit,
   onBossKilled,
   onBossRelease,
   onVladDealDamage,
+  raidActiveSlots,
   tickBossCombat,
+  withPartySlot,
 } from './boss';
 import { defOf, isStrong } from './monsters';
 import {
@@ -433,15 +444,32 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
   m.poise = 0;
   m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
   m.groggyTotal = m.groggy;
+  const raidSlots = isRealBoss(m) && state.party !== null ? raidActiveSlots(state, m.id) : [];
   const cls = state.hero.classId;
-  const hits = groggySlashCount(m.groggy, cls);
+  const hits = groggySlashCount(m.groggy, cls) + (raidSlots.length > 1 ? 1 : 0);
   m.groggyHitsMax = hits;
   m.groggyHitsLeft = hits;
-  m.groggySpots = cls === 'rogue' ? makeGroggySpots(state.seed, m.id, state.tick, hits) : undefined;
+  const hasRogue =
+    cls === 'rogue' ||
+    (state.party !== null && raidSlots.some((s) => (s === state.me ? state.hero.classId : state.party?.[s]?.hero.classId) === 'rogue'));
+  const spotCount = cls === 'rogue' ? hits : groggySlashCount(m.groggy, 'rogue');
+  m.groggySpots = hasRogue ? makeGroggySpots(state.seed, m.id, state.tick, spotCount) : undefined;
   m.combatGauge = 0;
-  cancelChecks(enc, m);
-  if (m.id === enc.leaderId) {
-    for (const fid of enc.followerIds) cancelChecks(enc, state.monsters[fid]);
+  if (state.party !== null && raidSlots.length > 1) {
+    for (const s of raidSlots) {
+      const sEnc = s === state.me ? enc : state.party[s].encounter;
+      if (sEnc === null) continue;
+      cancelChecks(sEnc, m);
+      if (m.id === sEnc.leaderId) {
+        for (const fid of sEnc.followerIds) cancelChecks(sEnc, state.monsters[fid]);
+      }
+    }
+    m.castingCheckId = -1;
+  } else {
+    cancelChecks(enc, m);
+    if (m.id === enc.leaderId) {
+      for (const fid of enc.followerIds) cancelChecks(enc, state.monsters[fid]);
+    }
   }
   const head = prefix !== undefined ? `${prefix}: ${defOf(state, m).name}` : defOf(state, m).name;
   const tag =
@@ -456,7 +484,9 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
             : cls === 'mage'
               ? `비전 붕괴 ${hits}회 가능`
               : `난도질 ${hits}타 가능`;
-  log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · ${tag}`);
+  const msg = `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · ${tag}`;
+  if (raidSlots.length > 1) broadcastRaidEvent(state, m.id, 'groggy', msg);
+  else log(state, 'groggy', msg);
   onGroggy(state, enc);
 }
 
@@ -490,10 +520,13 @@ export { slowed as slowedFill };
 
 export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambushIn: boolean): void {
   const h = state.hero;
-  const ambush = ambushIn && (h.mods?.ambushImmune ?? 0) === 0;
-  const followers = state.monsters
-    .filter((m) => m.alive && m.active && m.regroup === 0 && m.id !== leader.id && (m.engaged < 0 || m.engaged === state.me) && manhattan(m.x, m.y, h.x, h.y) <= FOLLOWER_RANGE)
-    .sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
+  const raidJoin = isBossRaidJoin(state, leader);
+  const ambush = !raidJoin && ambushIn && (h.mods?.ambushImmune ?? 0) === 0;
+  const followers = raidJoin
+    ? state.monsters.filter((m) => m.alive && m.bossSummon === true && m.roomId === leader.roomId)
+    : state.monsters
+        .filter((m) => m.alive && m.active && m.regroup === 0 && m.id !== leader.id && (m.engaged < 0 || m.engaged === state.me) && manhattan(m.x, m.y, h.x, h.y) <= FOLLOWER_RANGE)
+        .sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
   const distance = ambush ? 1 : clamp(tileDistance, 1, MAX_DISTANCE);
   state.phase = 'combat';
   state.encounter = {
@@ -501,14 +534,16 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
     followerIds: followers.map((m) => m.id),
     distance,
     checks: [],
-    nextCheckId: 1,
+    nextCheckId: state.me * 10000 + 1,
     lastImpactTick: -1000,
     pauseTicks: 0,
   };
-  for (const m of [leader, ...followers]) {
-    m.combatGauge = 0;
-    m.castingCheckId = -1;
-    m.engaged = state.me;
+  if (!raidJoin) {
+    for (const m of [leader, ...followers]) {
+      m.combatGauge = 0;
+      m.castingCheckId = -1;
+      m.engaged = state.me;
+    }
   }
   const sprintFirst = (h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded;
   const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0 || sprintFirst);
@@ -521,8 +556,9 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   h.goblinOpen = false;
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
-  const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';
-  initBossEncounter(state, state.encounter, leader);
+  const how = raidJoin ? '협동 보스 레이드 합류!' : ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';
+  if (raidJoin) joinBossRaid(state, state.encounter, leader);
+  else initBossEncounter(state, state.encounter, leader);
   log(state, 'encounter', `조우: ${defOf(state, leader).name}${tail} · 거리 ${distance} · ${how}`);
   encounterPerks(state, state.encounter, leader);
 }
@@ -579,8 +615,8 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   tickBossCombat(state, enc, {
     hurtHero: (dmg, reason) => hurtHero(state, dmg, reason),
     slowHero: () => debuffHero(state, { kind: 'slow', ticks: 15, power: 0 }),
-    spawnCheck: (m, name, type, castTicks, damage, beats, difficulty, bossTag) => {
-      const ck = addCheck(state, enc, m, name, type, castTicks, damage, beats, difficulty);
+    spawnCheck: (sEnc, m, name, type, castTicks, damage, beats, difficulty, bossTag) => {
+      const ck = addCheck(state, sEnc, m, name, type, castTicks, damage, beats, difficulty);
       if (bossTag !== undefined) ck.bossTag = bossTag;
       return ck;
     },
@@ -707,6 +743,10 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
 function tickMonsterCds(state: GameState, enc: Encounter): void {
   for (const id of [enc.leaderId, ...enc.followerIds]) {
     const m = state.monsters[id];
+    if (state.party !== null && (isRealBoss(m) || m.bossSummon === true)) {
+      if (m.lastCdTick === state.tick) continue;
+      m.lastCdTick = state.tick;
+    }
     if (m.alive && (m.debuffs ?? []).length > 0) {
       m.debuffs = tickDebuffs(m.debuffs, (kind, dmg) => {
         if (m.alive && inCombat(state)) damageMonster(state, enc, m, dmg, 0, DEBUFF_LABEL[kind]);
@@ -1146,6 +1186,7 @@ function damageMonster(
   log(state, 'heroHit', `${label}: ${def.name}에게 ${finalDmg}`, {
     fx: { target: 'enemy', kind, amount: finalDmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
+  if (!rawBossDmg) addBossThreat(state, enc, m, finalDmg, poise);
   if (m.hp <= 0) {
     killMonster(state, enc, m);
     return;
@@ -1186,7 +1227,30 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   const frenzy = h.mods?.frenzyGaugePct ?? 0;
   if (frenzy > 0) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, frenzy));
   const poison = (m.debuffs ?? []).find((d) => d.kind === 'poison' && d.ticks > 0);
-  if (m.bossSummon !== true) createCorpse(state, m, monsterLoot(state, m));
+  const personalDone =
+    m.bossSummon === true
+      ? true
+      : distributeRaidBossRewards(state, m, state.me, (bossId) => {
+          const aEnc = state.encounter;
+          if (aEnc === null || aEnc.leaderId !== bossId) return;
+          aEnc.followerIds = aEnc.followerIds.filter((id) => {
+            const fm = state.monsters[id];
+            return fm !== undefined && fm.alive && fm.bossSummon !== true;
+          });
+          aEnc.checks = aEnc.checks.filter((c) => c.monsterId !== bossId);
+          const nxt = aEnc.followerIds.shift();
+          if (nxt === undefined) {
+            endEncounter(state);
+            log(state, 'victory', '협동 보스 레이드 승리!');
+          } else {
+            aEnc.leaderId = nxt;
+            changeDistance(aEnc, 1);
+            state.monsters[nxt].combatGauge = 0;
+            log(state, 'info', `선두 교체: ${defOf(state, state.monsters[nxt]).name} (거리 ${aEnc.distance})`);
+          }
+        });
+  if (!personalDone) createCorpse(state, m, monsterLoot(state, m));
+  onBossGuardKilled(state, m);
   onBossKilled(state, enc, m);
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
   if (poison !== undefined && (h.mods?.venomMaster ?? 0) > 0) {
@@ -1210,8 +1274,43 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
 // ---- 몬스터 행동 ------------------------------------------------------------
 
 function leaderTurn(state: GameState, enc: Encounter): void {
-  if (isCheckPausing(enc)) return;
   const m = state.monsters[enc.leaderId];
+  if (m === undefined || !m.alive) return;
+  if (isBossRaidShared(state, m) && m.boss?.raid !== undefined) {
+    if (m.boss.lastActTick === state.tick) return;
+    m.boss.lastActTick = state.tick;
+    const raid = m.boss.raid;
+    const targetSlot = raid.targetSlot;
+    const allies = raid.slots.filter((s) => s !== targetSlot);
+    let firedMain = false;
+    withPartySlot(state, targetSlot, () => {
+      const tEnc = state.encounter;
+      if (tEnc === null || isCheckPausing(tEnc)) return;
+      if (m.groggy > 0 || m.castingCheckId !== -1 || bossIsChanneling(m)) return;
+      const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
+      const fill = Math.max(1, pct(pct(pct(defOf(state, m).combatFill, LEADER_PATTERN_FREQ_PCT), tactic), bossFillPct(m)));
+      m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
+      if (m.combatGauge < GAUGE_MAX) return;
+      m.combatGauge = 0;
+      firedMain = true;
+      monsterAct(state, tEnc, m);
+    });
+    // 주 타깃에게 보스 본 패턴이 나가는 순간, 비타깃 파티원에게도 견제 여파 패턴을 날려 협동 긴장감을 유지한다
+    if (firedMain && m.alive && m.groggy === 0) {
+      const def = defOf(state, m);
+      const harassDmg = Math.max(12, pct(pct(def.atk, 140), bossDamageDealtPct(m)));
+      for (const s of allies) {
+        withPartySlot(state, s, () => {
+          const aEnc = state.encounter;
+          if (state.phase !== 'combat' || aEnc === null || aEnc.checks.length >= CHECK_QUEUE_MAX) return;
+          addCheck(state, aEnc, m, `${def.name} 여파 공격`, 'support', SUPPORT_CAST_TICKS, harassDmg, 1, 0);
+          log(state, 'checkOpen', `${def.name}: 여파 공격 (견제)`);
+        });
+      }
+    }
+    return;
+  }
+  if (isCheckPausing(enc)) return;
   if (m.groggy > 0 || m.castingCheckId !== -1 || bossIsChanneling(m)) return;
   const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
   const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
@@ -1269,14 +1368,31 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
 function followersTurn(state: GameState, enc: Encounter): void {
   if (isCheckPausing(enc) || state.monsters[enc.leaderId]?.groggy > 0) return;
   const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
+  const leader = state.monsters[enc.leaderId];
+  const raidSlots = isBossRaidShared(state, leader) ? raidActiveSlots(state, leader.id) : [];
   for (const id of enc.followerIds) {
     const m = state.monsters[id];
     const def = defOf(state, m);
     if (!m.alive || m.groggy > 0 || m.castingCheckId !== -1) continue;
+    if (m.bossSummon === true && raidSlots.length > 1) {
+      if (m.lastActTick === state.tick) continue;
+      m.lastActTick = state.tick;
+    }
     const fill = Math.max(1, pct(pct(def.combatFill, FOLLOWER_FILL_PCT), tactic));
     m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
     if (m.combatGauge < GAUGE_MAX) continue;
     m.combatGauge = 0;
+    if (m.bossSummon === true && raidSlots.length > 1) {
+      const targetSlot = raidSlots[(state.tick + m.id) % raidSlots.length];
+      withPartySlot(state, targetSlot, () => {
+        const tEnc = state.encounter;
+        if (state.phase !== 'combat' || tEnc === null || tEnc.checks.length >= CHECK_QUEUE_MAX) return;
+        const c = addCheck(state, tEnc, m, `${def.name} 지원 공격`, 'support', SUPPORT_CAST_TICKS, def.supportDamage, 1, 0);
+        m.castingCheckId = c.id;
+        log(state, 'checkOpen', `후위 ${def.name}: 지원 공격 (터치)`);
+      });
+      continue;
+    }
     if (enc.checks.length >= CHECK_QUEUE_MAX) continue;
     const c = addCheck(state, enc, m, `${def.name} 지원 공격`, 'support', SUPPORT_CAST_TICKS, def.supportDamage, 1, 0);
     m.castingCheckId = c.id;
@@ -1324,8 +1440,9 @@ function addCheck(
 }
 
 function cancelChecks(enc: Encounter, m: Monster): void {
+  const owned = m.castingCheckId !== -1 && enc.checks.some((c) => c.id === m.castingCheckId);
   enc.checks = enc.checks.filter((c) => c.monsterId !== m.id);
-  m.castingCheckId = -1;
+  if (owned || !isRealBoss(m)) m.castingCheckId = -1;
 }
 
 function resolveChecks(state: GameState, enc: Encounter): void {
@@ -1497,8 +1614,10 @@ function tryRetreat(state: GameState, enc: Encounter): void {
     log(state, 'perk', '연막탄! 연기 속으로 사라졌다');
   }
   if (rngPercent(state) < chance) {
+    const raidShared = isBossRaidShared(state, state.monsters[enc.leaderId]);
     for (const id of [enc.leaderId, ...enc.followerIds]) {
       const m = state.monsters[id];
+      if (raidShared && (isRealBoss(m) || m.bossSummon === true)) continue;
       m.stun = RETREAT_STUN_TICKS;
       m.regroup = REGROUP_TICKS;
       m.moveGauge = 0;
@@ -1506,7 +1625,13 @@ function tryRetreat(state: GameState, enc: Encounter): void {
     endEncounter(state);
     h.moveGauge = GAUGE_MAX;
     h.encounterImmune = RETREAT_IMMUNE_TICKS;
-    log(state, 'retreat', `후퇴 성공 (${chance}%) · 상대는 ${(REGROUP_TICKS * TICK_MS) / 1000}초 동안 재정비 (다시 싸울 수 없음)`);
+    log(
+      state,
+      'retreat',
+      raidShared
+        ? `후퇴 성공 (${chance}%) · 보스 레이드에서 잠시 이탈했다 (파티원은 계속 교전 중)`
+        : `후퇴 성공 (${chance}%) · 상대는 ${(REGROUP_TICKS * TICK_MS) / 1000}초 동안 재정비 (다시 싸울 수 없음)`,
+    );
     return;
   }
   const dmg = defOf(state, state.monsters[enc.leaderId]).atk;
@@ -1564,9 +1689,12 @@ function endEncounter(state: GameState): void {
 }
 
 export function releaseMonsters(state: GameState, enc: Encounter): void {
+  const leader = state.monsters[enc.leaderId];
+  const raidContinues = leader !== undefined && leaveBossRaid(state, enc, leader);
   for (const id of [enc.leaderId, ...enc.followerIds]) {
     const m = state.monsters[id];
     if (m === undefined) continue;
+    if (raidContinues && (isRealBoss(m) || m.bossSummon === true)) continue;
     m.castingCheckId = -1;
     m.debuffs = [];
     onBossRelease(m);

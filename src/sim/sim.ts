@@ -1,5 +1,6 @@
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
+import { isRealBoss } from './boss';
 import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
@@ -748,16 +749,19 @@ function detectEncounter(state: GameState): void {
   const range = currentWeapon(h).ranged ? RANGED_ENCOUNTER_RANGE : ENCOUNTER_RANGE;
   for (const m of state.monsters) {
     if (!m.alive || !m.active || m.regroup > 0) continue;
-    if (m.engaged >= 0 && m.engaged !== state.me) continue;
+    const canRaidJoin = state.party !== null && isRealBoss(m) && m.engaged >= 0 && m.engaged !== state.me;
+    if (m.engaged >= 0 && m.engaged !== state.me && !canRaidJoin) continue;
     const d = manhattan(m.x, m.y, h.x, h.y);
-    if (d > range || !isVisible(state, m.x, m.y)) continue;
+    const effRange = canRaidJoin ? Math.max(range, RANGED_ENCOUNTER_RANGE) : range;
+    if (d > effRange || !isVisible(state, m.x, m.y)) continue;
     if (d < best || (d === best && leader !== null && m.id < leader.id)) {
       best = d;
       leader = m;
     }
   }
   if (leader === null) return;
-  startEncounter(state, leader, best, !leader.seen && best === 1);
+  const raidJoin = state.party !== null && isRealBoss(leader) && leader.engaged >= 0 && leader.engaged !== state.me;
+  startEncounter(state, leader, best, raidJoin ? false : !leader.seen && best === 1);
 }
 
 export function updateSeen(state: GameState): void {
