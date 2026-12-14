@@ -23,7 +23,7 @@ import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fa
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type FxView, type Popup } from './render/combat';
+import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type FxView, type Popup } from './render/combat';
 import {
   actionsFor,
   closePopup,
@@ -67,7 +67,7 @@ import { affinityLevel, currentQuest, fetchHave, levelPerk, markRestock, MERCHAN
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnRogueStab, spawnWarriorStrike } from './render/slash';
+import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnRangerSnipe, spawnRogueStab, spawnWarriorStrike } from './render/slash';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
 import { preloadCastleImages } from './render/castleImages';
@@ -226,8 +226,9 @@ let lastGroggyHitAt = 0;
 /** 전사 그로기 '승리의 일격' 차징 상태 (pointerId -1: SPACE 홀드) */
 let warriorCharge: { pointerId: number; startedAt: number; x0: number; y0: number } | null = null;
 const WARRIOR_CHARGE_MS = 1200;
-/** 도적 그로기 약점 찌르기 마지막 타격 좌표 (이펙트 위치용) */
+/** 도적 그로기 약점 찌르기 · 레인저 조준 사격 마지막 타격 좌표 (이펙트 위치용) */
 let lastRogueHitPos: { x: number; y: number } | null = null;
+let lastRangerAimPos: { x: number; y: number } | null = null;
 /** 로그인 후 닉네임 미설정 안내를 한 번만 띄우기 위한 플래그 */
 let nickPromptedUid = '';
 
@@ -927,6 +928,14 @@ function onTap(fromKey = false): void {
       if (fromKey) triggerGroggyHit(78);
       return;
     }
+    if (cls === 'ranger') {
+      const sn = rangerSnipeRing(cssW, cssH, state, performance.now());
+      if (sn !== null) {
+        lastRangerAimPos = { x: sn.cx, y: sn.cy };
+        triggerGroggyHit(sn.timingScore);
+      }
+      return;
+    }
     triggerGroggyHit();
     return;
   }
@@ -993,11 +1002,17 @@ function chooseSite(opt: number): void {
   pending.push({ kind: 'site', id: site.id, opt });
 }
 
-/** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 · 2 무기 스킬 · 3 이동). 게이지가 덜 찼으면 sim이 무시한다 (예약 불가) */
+/** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 1 · 2 무기 스킬 · 3 직업 스킬 2). 게이지가 덜 찼으면 sim이 무시한다 (예약 불가) */
 function heroAction(index: number): void {
   const action = actionOrder(state.hero)[index];
   if (action === undefined || state.phase !== 'combat') return;
   pressedAction = { index, at: performance.now() };
+  pending.push({ kind: 'act', action });
+}
+
+/** 전 직업 공통 전투 거리 조절 (approach: 다가가기 · retreatStep: 물러나기) */
+function heroStepMove(action: 'approach' | 'retreatStep'): void {
+  if (state.phase !== 'combat') return;
   pending.push({ kind: 'act', action });
 }
 
@@ -1256,12 +1271,23 @@ window.addEventListener('keydown', (e) => {
         e.preventDefault();
         onSwipe('right');
         break;
+      case 'ArrowUp':
+      case 'KeyZ':
+        e.preventDefault();
+        heroStepMove('approach');
+        break;
       case 'ArrowDown':
       case 'KeyS':
         if (groggyReady() && state.hero.classId === 'barbarian') {
           e.preventDefault();
           triggerGroggyHit(85);
+        } else if (e.code === 'ArrowDown') {
+          e.preventDefault();
+          heroStepMove('retreatStep');
         }
+        break;
+      case 'KeyC':
+        heroStepMove('retreatStep');
         break;
       case 'Digit1':
         useItem('potion');
@@ -1905,6 +1931,8 @@ canvas.addEventListener('pointerdown', (e) => {
     if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
     const L = combatLayout(cssW, cssH);
     for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
+    if (inRect(L.approach, x, y)) return heroStepMove('approach');
+    if (inRect(L.retreatStep, x, y)) return heroStepMove('retreatStep');
     // 화면 정중앙 과녁 버튼: 스왑 판정 때는 스왑, 그 외 판정 때는 탭
     if (inRect(L.tap, x, y)) {
       const ac = currentCheck();
@@ -1948,6 +1976,28 @@ canvas.addEventListener('pointerdown', (e) => {
       } else if (cls === 'barbarian') {
         swipe = { id: e.pointerId, x0: x, y0: y, used: false };
         slashStart(x, y);
+        return;
+      } else if (cls === 'ranger') {
+        const sn = rangerSnipeRing(cssW, cssH, state, performance.now());
+        if (sn !== null && Math.hypot(x - sn.cx, y - sn.cy) <= sn.outerR * 1.15) {
+          const posScore = Math.max(0, Math.min(100, (1 - Math.hypot(x - sn.cx, y - sn.cy) / (sn.targetR * 2.2)) * 100));
+          const finalScore = Math.round(sn.timingScore * 0.72 + posScore * 0.28);
+          lastRangerAimPos = { x, y };
+          triggerGroggyHit(finalScore);
+          return;
+        }
+      }
+    }
+    // 레인저 조준 원 1클릭 정밀 사격 (행동 게이지 100% & 방어 판정 없을 때 자동 활성화)
+    const aim = rangerAimTarget(cssW, cssH, state, performance.now());
+    if (aim !== null) {
+      const dist = Math.hypot(x - aim.cx, y - aim.cy);
+      if (dist <= aim.r * 1.3) {
+        const posScore = Math.max(0, Math.min(100, (1 - dist / (aim.r * 1.05)) * 100));
+        const aimScore = Math.min(100, Math.round(posScore + aim.focusBonus));
+        lastRangerAimPos = { x, y };
+        pending.push({ kind: 'act', action: 'basic', aimScore });
+        haptic(aimScore >= 80 ? 'ok' : 'tap');
         return;
       }
     }
@@ -2191,7 +2241,23 @@ function handleEvent(ev: GameEvent): void {
       } else if (ev.fx.finisher === 'barbarianCrush') {
         const bz = barbarianCrushZone(cssW, cssH, state);
         spawnBarbarianCrush(bz?.cx ?? L.enemyX, bz !== null ? (bz.topY + bz.botY) / 2 : egY, bz?.size ?? egSize, sc);
+      } else if (ev.fx.finisher === 'rangerSnipe') {
+        const sn = rangerSnipeRing(cssW, cssH, state, performance.now());
+        const pos = lastRangerAimPos ?? (sn !== null ? { x: sn.cx, y: sn.cy } : { x: L.enemyX, y: egY });
+        lastRangerAimPos = null;
+        spawnRangerSnipe(pos.x, pos.y, sn?.size ?? egSize, sc, true);
+        if (sc >= 88) addPopup('심장 관통 급소!', `정밀도 ${sc}%`, '#ffd24a', 850);
       }
+    } else if (ev.fx.aimGrade !== undefined && ev.fx.aimGrade !== 'quick' && state.encounter !== null) {
+      const L = combatLayout(cssW, cssH);
+      const dist = state.encounter.distance;
+      const f = 1.06 - (dist - 1) * 0.26;
+      const egSize = L.enemySize * f;
+      const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
+      const pos = lastRangerAimPos ?? { x: L.enemyX, y: egY };
+      lastRangerAimPos = null;
+      spawnRangerSnipe(pos.x, pos.y, egSize, ev.fx.score ?? 70, false);
+      if (ev.fx.aimGrade === 'bullseye') addPopup('급소 조준!', '정중앙 사격!', '#ffd24a', 700);
     }
   }
   switch (ev.type) {
@@ -2249,8 +2315,10 @@ function handleEvent(ev: GameEvent): void {
             ? '원을 꾹 눌러 차징 후 그어 승리의 일격!'
             : cls === 'barbarian'
               ? '위에서 아래로 내려 그어 두개골 분쇄!'
-              : '연속 드래그 · 연타로 난도질!';
-      const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : '#ffd24a';
+              : cls === 'ranger'
+                ? '수축 링이 심장에 겹칠 때 클릭 · SPACE로 심장 관통!'
+                : '연속 드래그 · 연타로 난도질!';
+      const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : cls === 'ranger' ? '#6fe08a' : '#ffd24a';
       addPopup('그로기!', sub, col, 1300);
       pushFeed('★', '적', '그로기! 피니시 기회', col);
       setBanner('그로기! 피니시 기회!', col, 1300);
@@ -2292,6 +2360,7 @@ function handleEvent(ev: GameEvent): void {
       lastGroggyHitAt = 0;
       warriorCharge = null;
       lastRogueHitPos = null;
+      lastRangerAimPos = null;
       combatFeed = [];
       combatBanner = null;
       hitstopUntil = 0;

@@ -127,7 +127,7 @@ interface FinisherParticle {
 }
 
 interface FinisherBurst {
-  kind: 'rogue' | 'warrior' | 'barbarian';
+  kind: 'rogue' | 'warrior' | 'barbarian' | 'ranger';
   x: number;
   y: number;
   size: number;
@@ -213,6 +213,31 @@ export function spawnBarbarianCrush(cx: number, cy: number, size: number, score:
   if (fParticles.length > 180) fParticles.splice(0, fParticles.length - 180);
 }
 
+/** 레인저 심장 관통 / 급소 조준 사격: 에메랄드·황금 관통 화살 광선 + 정밀 충격파 링 */
+export function spawnRangerSnipe(cx: number, cy: number, size: number, score: number, major = true): void {
+  const now = performance.now();
+  const bull = score >= 85;
+  fBursts.push({ kind: 'ranger', x: cx, y: cy, size: Math.max(major ? 78 : 42, size * (major ? 0.62 : 0.34)), score, born: now, life: major ? 480 : 300 });
+  const n = major ? (bull ? 26 : 18) : bull ? 14 : 8;
+  const cols = bull ? ['#ffffff', '#fff2b0', '#7ef2a6', '#ffd24a'] : ['#d8ffe6', '#6fe08a', '#ffffff'];
+  for (let i = 0; i < n; i++) {
+    const a = (Math.PI * 2 * i) / n + (i % 4) * 0.17;
+    const spd = (major ? 210 : 140) + ((i * 59) % 160);
+    fParticles.push({
+      x: cx,
+      y: cy,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd,
+      size: major ? (bull ? 4 : 3.2) : 2.6,
+      color: cols[i % cols.length],
+      gravity: 110,
+      born: now,
+      life: (major ? 320 : 220) + ((i * 31) % 140),
+    });
+  }
+  if (fParticles.length > 180) fParticles.splice(0, fParticles.length - 180);
+}
+
 function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
   fBursts = fBursts.filter((b) => now - b.born < b.life);
   fParticles = fParticles.filter((p) => now - p.born < p.life);
@@ -269,6 +294,32 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.globalAlpha = 0.95 * fade;
       ctx.strokeStyle = '#fffef0';
       ctx.lineWidth = (b.score >= 85 ? 9 : 6) * fade;
+      ctx.stroke();
+    } else if (b.kind === 'ranger') {
+      // 레인저 심장 관통 / 급소 조준: 관통 화살 광선 + 십자 정밀 섬광 + 충격파 링
+      const bull = b.score >= 85;
+      const k = Math.min(1, t * 2.5);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.9 * fade;
+      ctx.strokeStyle = bull ? '#ffd24a' : '#6fe08a';
+      ctx.lineWidth = (bull ? 6 : 4) * fade;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.size * (0.2 + t * 1.05), 0, Math.PI * 2);
+      ctx.stroke();
+      // 관통 사선 화살 광선
+      const dx = b.size * 1.15;
+      const dy = b.size * 0.45;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = bull ? '#7ef2a6' : '#4fae6f';
+      ctx.lineWidth = (bull ? 14 : 9) * fade;
+      ctx.beginPath();
+      ctx.moveTo(b.x - dx, b.y + dy);
+      ctx.lineTo(b.x - dx + dx * 2 * k, b.y + dy - dy * 2 * k);
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.96 * fade;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = (bull ? 4.5 : 3) * fade;
       ctx.stroke();
     } else {
       // 바바리안 두개골 분쇄: 상단→하단 수직 도끼 참격 + 선혈 충격파 & 비말

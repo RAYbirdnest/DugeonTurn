@@ -2,8 +2,8 @@
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
-import { GAUGE_MAX, GROGGY_SLASH_POWER_PCT, TICK_MS } from '../sim/constants';
-import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, nextMonsterIntent, retreatChance, type EnemyIntent } from '../sim/combat';
+import { BACKSTEP_CD_TICKS, GAUGE_MAX, GROGGY_SLASH_POWER_PCT, RANGER_AIM_MAX_PCT, TICK_MS } from '../sim/constants';
+import { currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, nextMonsterIntent, rangedDistPct, retreatChance, type EnemyIntent } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount } from '../sim/inventory';
@@ -69,11 +69,19 @@ export type FxView = CombatFx & { born: number };
  * 행동 버튼 순서 (layout.actions와 같은 순서): 기본 공격 · 직업 스킬 1 · 무기 스킬 · 직업 스킬 2.
  * 근접 무기는 기본 공격이 사거리 밖이면 다가가므로 넷째 칸을 직업 스킬 2로 쓰고, 원거리 무기는 물러나기
  */
-export function actionOrder(h: Hero): readonly HeroAction[] {
-  return currentWeapon(h).ranged ? ['basic', 'classSkill', 'weaponSkill', 'move'] : ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
+export function actionOrder(_h?: Hero): readonly HeroAction[] {
+  return ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
 }
 const ACTION_KEY = ['Q', 'W', 'E', 'F'];
-const TAG: Record<HeroAction, string> = { basic: '공격', classSkill: '직업 1', classSkill2: '직업 2', weaponSkill: '무기', move: '이동' };
+const TAG: Record<HeroAction, string> = {
+  basic: '공격',
+  classSkill: '직업 1',
+  classSkill2: '직업 2',
+  weaponSkill: '무기',
+  approach: '이동',
+  retreatStep: '이동',
+  move: '이동',
+};
 
 /** 연출이 화면에 남는 시간(ms) */
 export const FX_LIFE_MS = 1000;
@@ -99,8 +107,9 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   // 가장 최근 연출들 (히트스톱 시 fxNow로 잠깐 멈춰 타격감을 살린다)
   const lastEnemyHit = latest(view.fx, (f) => f.target === 'enemy' && f.kind !== 'cast');
   const lastHeroHit = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
-  drawBackground(ctx, w, h);
-  drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : Math.max(0, fxNow - lastEnemyHit.born), fxNow);
+  const vDist = visualDistance(state, enc, now);
+  drawBackground(ctx, w, h, L, state, enc, vDist, now);
+  drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : Math.max(0, fxNow - lastEnemyHit.born), fxNow, vDist);
   // 보스·네임드만 위쪽에 큰 체력바, 일반 몹은 머리 옆 작은 판 하나만
   const ld = defOf(state, state.monsters[enc.leaderId]);
   const boss = ld.boss === true || ld.named !== undefined;
@@ -126,7 +135,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
     }
   }
   drawCombatFeed(ctx, L, state, view);
-  drawDistance(ctx, L, state, enc);
+  drawDistance(ctx, L, state, enc, view);
   // 맞으면 내 초상화가 흔들린다
   const heroAge = lastHeroHit === null ? 9999 : Math.max(0, fxNow - lastHeroHit.born);
   ctx.save();
@@ -138,6 +147,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawCastFx(ctx, L, w, h, enc, view);
   drawShieldFx(ctx, L, h, enc, view);
   drawGroggyOverlay(ctx, L, w, h, state, enc, view);
+  drawRangerAimOverlay(ctx, L, w, h, state, view);
   drawCheckEdge(ctx, w, h, state, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawResultBanner(ctx, L, state, view);
@@ -203,19 +213,141 @@ function cdOverlay(ctx: CanvasRenderingContext2D, r: Rect, ratio: number): void 
   ctx.fillRect(r.x, r.y, r.w, r.h * Math.min(1, ratio));
 }
 
-// ---- 배경과 상대 ------------------------------------------------------------
+// ---- 배경 · 3단 원근 바닥 · 부드러운 거리 보간 -------------------------------
 
-function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const g = ctx.createRadialGradient(w / 2, h * 0.45, h * 0.05, w / 2, h * 0.45, Math.max(w, h) * 0.75);
+let smoothDist = { key: '', from: 1, to: 1, at: -9999 };
+const DIST_ANIM_MS = 220;
+
+/** 거리가 바뀔 때 0.22초 동안 부드럽게 전진·후퇴 보간 (A안) */
+function visualDistance(state: GameState, enc: Encounter, now: number): { dist: number; dir: number; moving: number } {
+  const key = `${state.seed}:${enc.leaderId}`;
+  if (smoothDist.key !== key) {
+    smoothDist = { key, from: enc.distance, to: enc.distance, at: now - DIST_ANIM_MS };
+  } else if (smoothDist.to !== enc.distance) {
+    const t0 = Math.min(1, Math.max(0, (now - smoothDist.at) / DIST_ANIM_MS));
+    const e0 = 1 - (1 - t0) * (1 - t0) * (1 - t0);
+    const cur = smoothDist.from + (smoothDist.to - smoothDist.from) * e0;
+    smoothDist = { key, from: cur, to: enc.distance, at: now };
+  }
+  const t = Math.min(1, Math.max(0, (now - smoothDist.at) / DIST_ANIM_MS));
+  const ease = 1 - (1 - t) * (1 - t) * (1 - t);
+  const dist = smoothDist.from + (smoothDist.to - smoothDist.from) * ease;
+  return { dist, dir: Math.sign(smoothDist.to - smoothDist.from), moving: t < 1 ? 1 - t : 0 };
+}
+
+/** 현재 무기와 거리에서 내 공격이 어떤 상태인지 (바닥 발판·상태 배지 공통) */
+function weaponRangeStatus(h: Hero, dist: number): { tone: 'optimal' | 'penalty' | 'out'; color: string; label: string; mult: number } {
+  const w = currentWeapon(h);
+  if (w.ranged) {
+    const mult = rangedDistPct(h, dist);
+    if (mult >= 100) return { tone: 'optimal', color: '#6fe08a', label: `★ 최적 사거리 ${mult}%`, mult };
+    if (dist === 1) return { tone: 'penalty', color: '#ff9a52', label: `⚠ 근접 패널티 ${mult}%`, mult };
+    return { tone: 'penalty', color: '#ffd27a', label: `원거리 사격 ${mult}%`, mult };
+  }
+  if (dist <= w.maxRange) return { tone: 'optimal', color: '#ffd24a', label: '★ 근접 사거리 100%', mult: 100 };
+  return { tone: 'out', color: '#b0a283', label: '사거리 밖 · ▲ 다가가기', mult: 0 };
+}
+
+function drawBackground(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  L: CombatLayout,
+  state: GameState,
+  enc: Encounter,
+  vDist: { dist: number; dir: number; moving: number },
+  now: number,
+): void {
+  const g = ctx.createRadialGradient(w / 2, h * 0.44, h * 0.05, w / 2, h * 0.44, Math.max(w, h) * 0.78);
   g.addColorStop(0, '#3a2a1c');
   g.addColorStop(1, '#080605');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
-  // 바닥과 기둥 (임시 배경)
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.fillRect(0, h * 0.72, w, h * 0.28);
+  // 배경 기둥
   ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  for (let i = 0; i < 6; i++) ctx.fillRect(w * (0.08 + i * 0.17), h * 0.12, w * 0.035, h * 0.6);
+  for (let i = 0; i < 6; i++) ctx.fillRect(w * (0.08 + i * 0.17), h * 0.1, w * 0.035, h * 0.6);
+
+  // A안: 3단 원근 바닥 구역선 (거리 3 원거리 · 거리 2 중거리 · 거리 1 근접)
+  const g3 = enemyGeom(L, h, 3).ground;
+  const g2 = enemyGeom(L, h, 2).ground;
+  const g1 = enemyGeom(L, h, 1).ground;
+  const topY = g3 - h * 0.045;
+  const botY = Math.min(h, g1 + h * 0.08);
+  const cx = L.enemyX;
+  const floorG = ctx.createLinearGradient(0, topY, 0, botY);
+  floorG.addColorStop(0, 'rgba(12,9,7,0.72)');
+  floorG.addColorStop(0.5, 'rgba(24,18,12,0.52)');
+  floorG.addColorStop(1, 'rgba(8,6,5,0.78)');
+  ctx.fillStyle = floorG;
+  ctx.fillRect(0, topY, w, h - topY);
+
+  ctx.save();
+  // 원근 가이드 라인 (바닥 깊이감)
+  ctx.strokeStyle = 'rgba(201,160,82,0.08)';
+  ctx.lineWidth = 1;
+  for (const frac of [-0.52, -0.32, -0.14, 0.14, 0.32, 0.52]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + w * frac * 0.35, topY);
+    ctx.lineTo(cx + w * frac * 0.92, botY);
+    ctx.stroke();
+  }
+
+  // 3단 거리 구역선 + 발판 타원
+  const bands: { d: number; y: number; rx: number; ry: number }[] = [
+    { d: 3, y: g3, rx: w * 0.19, ry: h * 0.017 },
+    { d: 2, y: g2, rx: w * 0.25, ry: h * 0.022 },
+    { d: 1, y: g1, rx: w * 0.32, ry: h * 0.028 },
+  ];
+  const st = weaponRangeStatus(state.hero, enc.distance);
+  for (const b of bands) {
+    const active = enc.distance === b.d;
+    const bst = weaponRangeStatus(state.hero, b.d);
+    ctx.strokeStyle = active ? st.color : bst.tone === 'optimal' ? 'rgba(111,224,138,0.22)' : 'rgba(180,152,108,0.14)';
+    ctx.lineWidth = active ? 2 : 1;
+    if (active && st.tone === 'out') ctx.setLineDash([7, 5]);
+    else ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.ellipse(cx, b.y, b.rx, b.ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 구역 번호 표식 (왼쪽 끝)
+    if (!UI.compact) {
+      text(ctx, `${b.d} ${DIST_LABEL[b.d - 1]}`, cx - b.rx - 10 * L.s, b.y, 10 * L.s, active ? st.color : 'rgba(176,162,131,0.45)', 'right', active, 'middle', 12);
+    }
+  }
+
+  // 현재 몬스터 발밑 전술 발판 빛 (부드럽게 이동 따라감)
+  const eg = enemyGeom(L, h, vDist.dist);
+  const pulse = 0.72 + 0.28 * Math.sin(now / 220);
+  const ringRx = eg.size * 0.44;
+  const ringRy = eg.size * 0.095;
+  ctx.fillStyle = st.tone === 'optimal' ? 'rgba(111,224,138,0.16)' : st.tone === 'penalty' ? 'rgba(255,168,78,0.15)' : 'rgba(150,140,126,0.12)';
+  ctx.beginPath();
+  ctx.ellipse(eg.cx, eg.ground, ringRx, ringRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = st.color;
+  ctx.globalAlpha = 0.55 * pulse;
+  ctx.lineWidth = 2 * L.s;
+  if (st.tone === 'out') ctx.setLineDash([6 * L.s, 4 * L.s]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 거리 이동 중(0.22초) 발밑 먼지·속도선 연출
+  if (vDist.moving > 0.05) {
+    ctx.globalAlpha = vDist.moving * 0.65;
+    ctx.strokeStyle = vDist.dir < 0 ? '#ffd27a' : '#8fd8ff';
+    ctx.lineWidth = 2 * L.s;
+    ctx.lineCap = 'round';
+    for (let i = -2; i <= 2; i++) {
+      const sx = eg.cx + i * eg.size * 0.14;
+      const sy = eg.ground + (Math.abs(i) % 2) * 5 * L.s;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx, sy + (vDist.dir < 0 ? -1 : 1) * 18 * L.s * vDist.moving);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 export interface RogueSpotScreen {
@@ -266,9 +398,79 @@ export function barbarianCrushZone(w: number, h: number, state: GameState): { cx
   return { cx: g.cx, topY: g.ground - g.size * 0.92, botY: g.ground - g.size * 0.12, size: g.size };
 }
 
+export interface RangerSnipeScreen {
+  cx: number;
+  cy: number;
+  targetR: number;
+  curR: number;
+  outerR: number;
+  timingScore: number;
+  size: number;
+}
+
+/** 레인저 그로기 '심장 관통' 수축 저격 링 좌표·타이밍 점수 (그리기와 판정 공유) */
+export function rangerSnipeRing(w: number, h: number, state: GameState, now: number): RangerSnipeScreen | null {
+  const enc = state.encounter;
+  if (enc === null || state.hero.classId !== 'ranger') return null;
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return null;
+  const L = combatLayout(w, h);
+  const g = enemyGeom(L, h, enc.distance);
+  const targetR = Math.max(UI.touch ? 24 : 19, g.size * 0.125);
+  const outerR = targetR * 2.75;
+  const minR = targetR * 0.68;
+  // 1.05초 주기로 바깥 링이 심장 표적 위로 빠르게 조여든다
+  const phase = (now % 1050) / 1050;
+  const curR = outerR - (outerR - minR) * phase;
+  const diff = Math.abs(curR - targetR);
+  const timingScore = Math.round(Math.max(15, Math.min(100, (1 - diff / (targetR * 1.4)) * 100)));
+  return { cx: g.cx, cy: g.ground - g.size * 0.48, targetR, curR, outerR, timingScore, size: g.size };
+}
+
+export interface RangerAimScreen {
+  cx: number;
+  cy: number;
+  r: number;
+  ringR: number;
+  focusBonus: number;
+  sweetRatio: number;
+  dist: number;
+}
+
+/** 레인저 행동 게이지 100% 시 몬스터 위 자동 조준 원 (살짝 흔들림 + 조여드는 링, 그리기와 1클릭 판정 공유) */
+export function rangerAimTarget(w: number, h: number, state: GameState, now: number): RangerAimScreen | null {
+  const enc = state.encounter;
+  if (state.phase !== 'combat' || enc === null) return null;
+  const hero = state.hero;
+  if (hero.classId !== 'ranger' || !currentWeapon(hero).ranged || !heroReady(hero)) return null;
+  if (activeCheck(state) !== null) return null;
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive) return null;
+  // 그로기 피니시(심장 관통) 타수가 남아 있으면 그로기 피니시 우선
+  if (leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0) return null;
+  const L = combatLayout(w, h);
+  const g = enemyGeom(L, h, enc.distance);
+  // 거리 2(최적)가 가장 안정적, 거리 1/3은 살짝 더 흔들리고 과녁이 작다
+  const swayAmp = enc.distance === 2 ? g.size * 0.065 : enc.distance === 3 ? g.size * 0.105 : g.size * 0.125;
+  const cx = g.cx + Math.sin(now / 420) * swayAmp;
+  const cy = g.ground - g.size * 0.5 + Math.sin(now / 610 + 1.1) * swayAmp * 0.65;
+  const distScale = enc.distance === 2 ? 0.235 : enc.distance === 3 ? 0.20 : 0.215;
+  const markBoost = hero.nextCrit ? 1.22 : 1;
+  const r = Math.max(UI.touch ? 36 : 30, g.size * distScale * markBoost);
+  const sweetRatio = (hero.mods?.aimSweetPct ?? 0) > 0 ? 0.36 : 0.29;
+  // 바깥 조준 링이 1.35초 주기로 중심을 향해 조여든다 (겹치는 순간 최대 보너스 +14점)
+  const p = (now % 1350) / 1350;
+  const ringR = r * (1.45 - 1.13 * p);
+  const ringErr = Math.abs(ringR - r * sweetRatio);
+  const focusBonus = Math.round(Math.max(0, 14 * (1 - ringErr / (r * 0.7))));
+  return { cx, cy, r, ringR, focusBonus, sweetRatio, dist: enc.distance };
+}
+
 function enemyGeom(L: CombatLayout, h: number, dist: number): { cx: number; ground: number; size: number } {
-  const f = dist <= 1 ? 1 : dist === 2 ? 0.8 : 0.62;
-  return { cx: L.enemyX, ground: L.enemyGround - (dist - 1) * h * 0.05, size: L.enemySize * f };
+  // C안: 거리 1(1.06× 초근접) · 거리 2(0.80× 표준) · 거리 3(0.54× 원경)으로 원근 대비 강화
+  const d = Math.max(1, Math.min(3, dist));
+  const f = 1.06 - (d - 1) * 0.26;
+  return { cx: L.enemyX, ground: L.enemyGround - (d - 1) * h * 0.068, size: L.enemySize * f };
 }
 
 /** 그로기 난도질 입력을 받는 몬스터 영역 (그리기와 판정 공유) */
@@ -332,8 +534,18 @@ function auraOf(tier: Monster['tier'], named: boolean): string | null {
   return tier === 'normal' || tier === undefined ? null : TIER_COLOR[tier];
 }
 
-function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, state: GameState, enc: Encounter, view: CombatView, hitAge: number, fxNow: number): void {
-  const g0 = enemyGeom(L, h, enc.distance);
+function drawEnemies(
+  ctx: CanvasRenderingContext2D,
+  L: CombatLayout,
+  h: number,
+  state: GameState,
+  enc: Encounter,
+  view: CombatView,
+  hitAge: number,
+  fxNow: number,
+  vDist: { dist: number; dir: number; moving: number },
+): void {
+  const g0 = enemyGeom(L, h, vDist.dist);
   // 맞은 직후 좌우로 흔들린다
   const shake = hitAge < 220 ? Math.sin(hitAge / 16) * g0.size * 0.04 * (1 - hitAge / 220) : 0;
   const g = { ...g0, cx: g0.cx + shake };
@@ -359,7 +571,11 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
   if (lungeAge < 250) lungeT = lungeAge < 100 ? lungeAge / 100 : 1 - (lungeAge - 100) / 150;
   const drawSize = g.size * (1 + 0.24 * lungeT);
   const drawGround = g.ground + 18 * L.s * lungeT;
+  ctx.save();
+  // C안: 거리 3 원경에서는 살짝 어두운 원근 안개 느낌을 더해 거리감을 살린다
+  if (vDist.dist > 2.2) ctx.globalAlpha = Math.max(0.78, 1 - (vDist.dist - 2.2) * 0.22);
   drawFigure(ctx, leader.kind, g.cx, drawGround, drawSize, def.color, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs, flash);
+  ctx.restore();
   if (lungeT > 0.25) {
     // 돌진 정점에 붉은 전방 충격 아크
     ctx.save();
@@ -383,8 +599,8 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
     const max = leader.groggyHitsMax ?? 0;
     const sec = ((leader.groggy * TICK_MS) / 1000).toFixed(1);
     const cls = state.hero.classId;
-    const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : '#ffd24a';
-    const subCol = cls === 'rogue' ? '#f0dcff' : cls === 'barbarian' ? '#ffc2b8' : '#ffe699';
+    const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : cls === 'ranger' ? '#6fe08a' : '#ffd24a';
+    const subCol = cls === 'rogue' ? '#f0dcff' : cls === 'barbarian' ? '#ffc2b8' : cls === 'ranger' ? '#c8ffd8' : '#ffe699';
     const title =
       left <= 0
         ? `★ 그로기 ${sec}초 · 치명타 구간 ★`
@@ -394,7 +610,9 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
             ? `★ 그로기 ${sec}초 · 승리의 일격 ${left}/${max} ★`
             : cls === 'barbarian'
               ? `★ 그로기 ${sec}초 · 두개골 분쇄 ${left}/${max}타 ★`
-              : `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★`;
+              : cls === 'ranger'
+                ? `★ 그로기 ${sec}초 · 심장 관통 ${left}/${max}발 ★`
+                : `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★`;
     text(ctx, title, g.cx, headY - (left > 0 ? 44 : 26) * L.s, 17 * L.s, col, 'center', true, 'top', 22);
     if (left > 0 && max > 0) {
       // 남은 피니시 횟수(약점수·일격수·분쇄 타수) 다이아몬드 표시 + 조작 안내
@@ -430,7 +648,11 @@ function drawEnemies(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, 
               ? UI.touch
                 ? '위에서 아래로 내려 그어 두개골 분쇄!'
                 : '위에서 아래로 내려 긋기 · ↓ / S / SPACE!'
-              : UI.touch
+              : cls === 'ranger'
+                ? UI.touch
+                  ? '수축 링이 심장에 겹칠 때 터치로 심장 관통!'
+                  : '수축 링이 심장에 겹칠 때 클릭 · SPACE로 심장 관통!'
+                : UI.touch
                 ? `연속 드래그 · 탭으로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`
                 : `연속 드래그 · 클릭 · SPACE로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`;
       text(ctx, hint, g.cx, headY - 8 * L.s, 11.5 * L.s, subCol, 'center', true, 'top', 15);
@@ -499,21 +721,110 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   }
 }
 
-function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter): void {
+/** 전술 거리 트랙(B안) · 사거리 상태 배지(C안) · 전 직업 공통 다가가기/물러나기 버튼(5번) */
+function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
   const r = L.distance;
   const s = L.s;
-  const w = currentWeapon(state.hero);
-  const headMaxPx = Math.max(10, Math.floor(16 * s));
-  const headStr = fit(ctx, `거리 ${enc.distance} · ${w.name} 사거리 ${w.minRange}~${w.maxRange}`, Math.max(r.w + 40 * s, 220 * s), 12 * s, true, false, headMaxPx);
-  text(ctx, headStr, r.x + r.w / 2, r.y - fontPx(12 * s, headMaxPx) - 4 * s, 12 * s, '#e3d6b6', 'center', true, 'top', headMaxPx);
-  const cw = r.w / 3;
-  const cellMaxPx = Math.max(9, Math.floor(r.h - 6));
+  const h = state.hero;
+  const leader = state.monsters[enc.leaderId];
+  const ldef = defOf(state, leader);
+  const ready = heroReady(h);
+  const info = heroActionInfo(state, enc);
+  const pulse = 0.55 + 0.45 * Math.sin(view.realMs / 120);
+
+  // 1) 공통 다가가기(거리 -1) · 물러나기(거리 +1) 버튼 (행동 게이지 100% 시 1행동 소모)
+  const drawStepBtn = (br: Rect, arrow: string, title: string, key: string, act: { ok: boolean; note: string }, cdRatio: number): void => {
+    const usable = ready && act.ok;
+    panel(ctx, br, 0.82, usable ? `rgba(255,210,74,${pulse})` : 'rgba(255,255,255,0.16)');
+    if (!ready && act.ok) {
+      ctx.fillStyle = 'rgba(90,160,255,0.16)';
+      const fh = br.h * (h.combatGauge / GAUGE_MAX);
+      ctx.fillRect(br.x, br.y + br.h - fh, br.w, fh);
+    }
+    ctx.save();
+    roundRect(ctx, br.x + 1, br.y + 1, Math.max(0, br.w - 2), Math.max(0, br.h - 2), 4);
+    ctx.clip();
+    if (!act.ok) ctx.globalAlpha = 0.42;
+    const tMax = Math.max(9, Math.floor(br.h * 0.36));
+    const nMax = Math.max(8, Math.floor(br.h * 0.26));
+    const label = `${arrow} ${title}`;
+    text(ctx, fit(ctx, label, Math.max(12, br.w - 10 * s), 11.5 * s, true, false, tMax), br.x + br.w / 2, br.y + br.h * 0.36, 11.5 * s, usable ? '#fff2c4' : '#e0d4b8', 'center', true, 'middle', tMax);
+    const sub = cdRatio > 0 ? act.note : !UI.touch ? `${act.note} · ${key}` : act.note;
+    text(ctx, fit(ctx, sub, Math.max(12, br.w - 8 * s), 9.5 * s, true, false, nMax), br.x + br.w / 2, br.y + br.h * 0.74, 9.5 * s, cdRatio > 0 ? '#ff9a9a' : usable ? '#ffd27a' : '#b0a283', 'center', true, 'middle', nMax);
+    ctx.restore();
+    if (cdRatio > 0) cdOverlay(ctx, br, cdRatio);
+    pressFx(ctx, br);
+  };
+  drawStepBtn(L.approach, '▲', '다가가기', 'Z', info.approach, 0);
+  drawStepBtn(L.retreatStep, '▼', '물러나기', 'C', info.retreatStep, h.backstepCd / BACKSTEP_CD_TICKS);
+
+  // 2) C안: 사거리 상태 배지 (PC는 트랙 위 중앙, 모바일은 트랙 위 버튼 공간 고려해 몬스터 발밑 중앙에 표시)
+  const st = weaponRangeStatus(h, enc.distance);
+  const enemyCanHit = enc.distance >= ldef.minRange && enc.distance <= ldef.maxRange;
+  if (!UI.compact) {
+    const headMaxPx = Math.max(10, Math.floor(14 * s));
+    const statusText = `${st.label}  ·  ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡 적 사거리 밖'}`;
+    const shown = fit(ctx, statusText, r.w + 150 * s, 11.5 * s, true, false, headMaxPx);
+    text(ctx, shown, r.x + r.w / 2, r.y - fontPx(11.5 * s, headMaxPx) - 5 * s, 11.5 * s, st.color, 'center', true, 'top', headMaxPx);
+  }
+
+  // 3) B안: 전술 거리 트랙 ([1 근접 · 배율] [2 중거리 · 배율] [3 원거리 · 배율] + 상단 적 사거리 붉은 띠)
+  panel(ctx, r, 0.72, 'rgba(168,131,76,0.45)');
+  const padIn = 3 * s;
+  const innerX = r.x + padIn;
+  const innerW = r.w - padIn * 2;
+  const cw = innerW / 3;
+  const stripH = Math.max(3, Math.round(4 * s));
+  const cellY = r.y + stripH + 2;
+  const cellH = Math.max(14, r.h - stripH - 5);
+  const topMaxPx = Math.max(9, Math.floor(cellH * 0.42));
+  const botMaxPx = Math.max(8, Math.floor(cellH * 0.36));
+
   for (let i = 0; i < 3; i++) {
-    const on = enc.distance === i + 1;
-    const inRange = i + 1 >= w.minRange && i + 1 <= w.maxRange;
-    ctx.fillStyle = on ? '#ffd24a' : inRange ? 'rgba(90,160,255,0.25)' : 'rgba(255,255,255,0.08)';
-    ctx.fillRect(r.x + i * cw + 2 * s, r.y, cw - 4 * s, r.h);
-    text(ctx, fit(ctx, DIST_LABEL[i], Math.max(8, cw - 6 * s), 13 * s, true, false, cellMaxPx), r.x + i * cw + cw / 2, r.y + r.h / 2, 13 * s, on ? '#1a120c' : '#d8ccb0', 'center', true, 'middle', cellMaxPx);
+    const d = i + 1;
+    const on = enc.distance === d;
+    const cx = innerX + i * cw + 1.5 * s;
+    const wCell = Math.max(4, cw - 3 * s);
+    const dst = weaponRangeStatus(h, d);
+    // 적 공격 사거리 띠 (상단 붉은 바)
+    if (d >= ldef.minRange && d <= ldef.maxRange) {
+      ctx.fillStyle = on ? '#ff5a4a' : 'rgba(255,90,74,0.55)';
+      ctx.fillRect(cx, r.y + 1.5, wCell, stripH);
+    }
+    // 칸 바탕
+    ctx.fillStyle = on
+      ? dst.tone === 'optimal'
+        ? '#e8c454'
+        : dst.tone === 'penalty'
+          ? '#d88c42'
+          : '#9a8e7a'
+      : dst.tone === 'optimal'
+        ? 'rgba(111,224,138,0.18)'
+        : dst.tone === 'penalty'
+          ? 'rgba(255,176,80,0.14)'
+          : 'rgba(255,255,255,0.05)';
+    roundRect(ctx, cx, cellY, wCell, cellH, 3);
+    ctx.fill();
+    if (on) {
+      ctx.strokeStyle = '#fff5d4';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    const labelTop = `${d} ${DIST_LABEL[i]}`;
+    const labelBot = dst.tone === 'out' ? '불가' : `${dst.mult}%${dst.tone === 'optimal' ? '★' : ''}`;
+    text(ctx, fit(ctx, labelTop, wCell - 4, 10.5 * s, true, false, topMaxPx), cx + wCell / 2, cellY + cellH * 0.32, 10.5 * s, on ? '#1a120a' : '#e6dac0', 'center', true, 'middle', topMaxPx);
+    text(
+      ctx,
+      fit(ctx, labelBot, wCell - 4, 9.5 * s, true, false, botMaxPx),
+      cx + wCell / 2,
+      cellY + cellH * 0.74,
+      9.5 * s,
+      on ? '#1a120a' : dst.tone === 'optimal' ? '#8fe08a' : dst.tone === 'penalty' ? '#ffd28a' : '#8a7f68',
+      'center',
+      true,
+      'middle',
+      botMaxPx,
+    );
   }
 }
 
@@ -977,7 +1288,119 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
     ctx.lineTo(cx + 11 * s, curY - 4 * s);
     ctx.stroke();
     ctx.restore();
+    return;
   }
+
+  if (cls === 'ranger') {
+    const sn = rangerSnipeRing(w, h, state, now);
+    if (sn === null) return;
+    const { cx, cy, targetR, curR, timingScore } = sn;
+    const hot = timingScore >= 82;
+    ctx.save();
+    // 심장 표적 바탕
+    ctx.fillStyle = hot ? 'rgba(32,68,36,0.72)' : 'rgba(14,26,18,0.68)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, targetR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = hot ? '#ffd24a' : '#6fe08a';
+    ctx.lineWidth = 3 * s;
+    ctx.stroke();
+    // 정중앙 심장 코어
+    ctx.fillStyle = hot ? '#ffffff' : '#ffd24a';
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(4, targetR * 0.24), 0, Math.PI * 2);
+    ctx.fill();
+    // 십자 저격선
+    ctx.strokeStyle = 'rgba(220,255,230,0.8)';
+    ctx.lineWidth = 1.4;
+    const arm = targetR * 1.35;
+    ctx.beginPath();
+    ctx.moveTo(cx - arm, cy);
+    ctx.lineTo(cx - targetR * 0.35, cy);
+    ctx.moveTo(cx + targetR * 0.35, cy);
+    ctx.lineTo(cx + arm, cy);
+    ctx.moveTo(cx, cy - arm);
+    ctx.lineTo(cx, cy - targetR * 0.35);
+    ctx.moveTo(cx, cy + targetR * 0.35);
+    ctx.lineTo(cx, cy + arm);
+    ctx.stroke();
+    // 수축하는 외부 저격 링
+    ctx.strokeStyle = hot ? '#fff3a8' : '#7ef2a6';
+    ctx.lineWidth = (hot ? 4.5 : 3) * s;
+    ctx.beginPath();
+    ctx.arc(cx, cy, curR, 0, Math.PI * 2);
+    ctx.stroke();
+    text(ctx, hot ? '지금 발사!' : '심장 관통', cx, cy + targetR + 10 * s, 12 * s, hot ? '#ffd24a' : '#c8ffd8', 'center', true, 'top', 15);
+    ctx.restore();
+  }
+}
+
+/** 레인저 행동 게이지 100% 시 몬스터 위 자동 조준 원 (중앙일수록 최대 135% 정밀 사격) */
+function drawRangerAimOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, state: GameState, view: CombatView): void {
+  const aim = rangerAimTarget(w, h, state, view.realMs);
+  if (aim === null) return;
+  const s = L.s;
+  const { cx, cy, r, ringR, focusBonus, sweetRatio } = aim;
+  const marked = state.hero.nextCrit;
+  const focused = focusBonus >= 10;
+  const sweetPct = RANGER_AIM_MAX_PCT + (state.hero.mods?.aimSweetPct ?? 0);
+
+  ctx.save();
+  // 바깥 원 (85% 영역)
+  ctx.fillStyle = marked ? 'rgba(46,38,14,0.34)' : 'rgba(14,32,20,0.32)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = marked ? '#ffd24a' : 'rgba(111,224,138,0.85)';
+  ctx.lineWidth = 2.4 * s;
+  ctx.stroke();
+
+  // 중간 원 (110% 영역)
+  ctx.strokeStyle = 'rgba(236,224,194,0.62)';
+  ctx.lineWidth = 1.4 * s;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 정중앙 급소 Bullseye (135% 영역)
+  ctx.fillStyle = focused || marked ? 'rgba(255,210,74,0.45)' : 'rgba(255,210,74,0.28)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * sweetRatio, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = focused || marked ? '#ffffff' : '#ffd24a';
+  ctx.lineWidth = 1.8 * s;
+  ctx.stroke();
+  ctx.fillStyle = '#ffd24a';
+  ctx.beginPath();
+  ctx.arc(cx, cy, Math.max(3, r * 0.1), 0, Math.PI * 2);
+  ctx.fill();
+
+  // 조여드는 외부 초점 링
+  ctx.strokeStyle = focused ? '#fff2b0' : 'rgba(126,242,166,0.75)';
+  ctx.lineWidth = (focused ? 3 : 2) * s;
+  ctx.beginPath();
+  ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 4방향 조준 눈금
+  ctx.strokeStyle = marked ? '#ffe9a8' : 'rgba(220,255,230,0.85)';
+  ctx.lineWidth = 1.5;
+  const g0 = r * 0.42;
+  const g1 = r * 1.15;
+  ctx.beginPath();
+  ctx.moveTo(cx - g1, cy);
+  ctx.lineTo(cx - g0, cy);
+  ctx.moveTo(cx + g0, cy);
+  ctx.lineTo(cx + g1, cy);
+  ctx.moveTo(cx, cy - g1);
+  ctx.lineTo(cx, cy - g0);
+  ctx.moveTo(cx, cy + g0);
+  ctx.lineTo(cx, cy + g1);
+  ctx.stroke();
+
+  const cap = marked ? `표식 치명타! 중앙 ${sweetPct}%` : `조준 사격 · 중앙 ${sweetPct}%`;
+  text(ctx, cap, cx, cy - r - 6 * s, 11.5 * s, marked || focused ? '#ffd24a' : '#c8ffd8', 'center', true, 'bottom', 14);
+  ctx.restore();
 }
 
 function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, state: GameState, enc: Encounter, view: CombatView): void {

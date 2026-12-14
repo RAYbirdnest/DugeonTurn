@@ -1,6 +1,7 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
-import { ENCOUNTER_RANGE, GAUGE_MAX, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { interactTarget } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
@@ -916,7 +917,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const def = defOf(state, m);
     const cx = m.x * ts - camX + ts / 2;
     const cy = m.y * ts - camY + ts / 2;
-    const near = m.active && Math.abs(m.x - hero.x) + Math.abs(m.y - hero.y) <= ENCOUNTER_RANGE;
+    const encRange = currentWeapon(hero).ranged ? RANGED_ENCOUNTER_RANGE : ENCOUNTER_RANGE;
+    const near = m.active && Math.abs(m.x - hero.x) + Math.abs(m.y - hero.y) <= encRange;
     const big = m.kind === 'stalker' || def.boss === true || def.named !== undefined;
     const mr = ts * (big ? 0.49 : 0.42);
     const regroup = m.regroup > 0;
