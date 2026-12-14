@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 b3bea78 (v0.35). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8165줄
+# neon-context-01-sim.txt · 코드 기준 커밋 dd72c83 (v0.36). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8323줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -99,12 +99,16 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1485줄) =====
+===== FILE: src/sim/combat.ts (1495줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
-// 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기(연타·난도질) + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
+// 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { defOf, isStrong } from './monsters';
 import {
+  BACKSTEP_BOSS_EVADE_PCT,
   BACKSTEP_CD_TICKS,
+  BACKSTEP_PENALTY_MELEE_PCT,
+  BACKSTEP_PENALTY_RANGED_PCT,
+  BACKSTEP_PRE_EVADE_TICKS,
   CHECK_AFTER_PAUSE_TICKS,
   CHECK_GAP_TICKS,
   CHECK_GRACE_TICKS,
@@ -176,10 +180,10 @@ import {
   skillCoefParts,
   skillDmgType,
   type CheckType,
-  type DmgType,
   type ClassId,
   type DebuffKind,
   type DebuffSpec,
+  type DmgType,
   type Grade,
   type ItemId,
   type SkillId,
@@ -224,7 +228,7 @@ export function effectiveGuard(state: GameState, m: Monster): number {
   return Math.max(0, defOf(state, m).guardPct - state.hero.derived.guardPierce);
 }
 
-/** 그로기 지속 시간(틱)과 직업 특색에 비례한 피니시 횟수(약점수·일격수·분쇄 타수) */
+/** 그로기 지속 시간(틱)과 직업 특색에 비례한 피니시 횟수 */
 export function groggySlashCount(groggyTicks: number, classId?: ClassId): number {
   switch (classId) {
     case 'rogue':
@@ -253,7 +257,6 @@ function makeGroggySpots(seed: number, monsterId: number, tick: number, count: n
     let bx = 0;
     let by = 0;
     let bestMinD2 = -1;
-    // 서로 겹치지 않게 여러 후보 중 가장 떨어진 자리를 고른다
     for (let tries = 0; tries < 18; tries++) {
       const cx = -62 + Math.floor((next() * 124) / 1000);
       const cy = -72 + Math.floor((next() * 124) / 1000);
@@ -281,19 +284,30 @@ function makeGroggySpots(seed: number, monsterId: number, tick: number, count: n
 }
 
 export interface ActionInfo {
-  /** 버튼에 쓸 이름 */
   label: string;
-  /** 지금 누르면 실행되는지 (게이지와 별개: 쿨타임·사거리) */
   ok: boolean;
-  /** 못 쓰는 이유나 덧붙일 말 */
   note: string;
-  /** 덧붙일 말의 색 (물리 붉은색 · 마법 파란색 · 회복 초록) */
   color?: string;
 }
 
 /** 행동 게이지가 가득 차서 행동을 기다리는 중인지 */
 export function heroReady(h: Hero): boolean {
   return h.combatGauge >= GAUGE_MAX;
+}
+
+/** 공격 패턴이 진행 중이거나 직전(적 게이지 60% 이상)인지 — 이때 물러나기는 게이지와 무관하게 잠기지 않는다 */
+export function isPatternImminent(state: GameState, enc: Encounter): boolean {
+  if (enc.checks.some((c) => c.grade === null)) return true;
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy > 0) return false;
+  return leader.castingCheckId !== -1 || leader.combatGauge >= Math.floor((GAUGE_MAX * 60) / 100);
+}
+
+/** 지금 물러나기를 누를 수 있는지 (행동 게이지 100% 또는 공격 패턴 중/직전, 쿨타임 0) */
+export function canEmergencyBackstep(state: GameState, enc: Encounter): boolean {
+  const h = state.hero;
+  if (h.backstepCd > 0) return false;
+  return heroReady(h) || isPatternImminent(state, enc);
 }
 
 export interface EnemyIntent {
@@ -355,10 +369,13 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
           ? { label: '비전탄', ok: true, note: `룬 ─ · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
           : { label: '기본 공격', ok: true, note: `${isMagic ? '마법' : '물리'} ${distMult}% · ${basicDamage(h, d)}`, color: isMagic ? DMG_COLOR.magic : DMG_COLOR.phys };
   const approach: ActionInfo = { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 근접' };
+  const imminent = isPatternImminent(state, enc);
   const retreatStep: ActionInfo =
     h.backstepCd > 0
       ? { label: '물러나기', ok: false, note: `${((h.backstepCd * TICK_MS) / 1000).toFixed(1)}초` }
-      : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 원거리' };
+      : imminent
+        ? { label: '긴급 회피', ok: true, note: d < MAX_DISTANCE ? '회피 · 거리 +1' : '긴급 백스텝 회피' }
+        : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 원거리' };
   const move: ActionInfo = w.ranged ? retreatStep : approach;
   return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
@@ -377,7 +394,6 @@ export function basicDamage(h: Hero, dist?: number): number {
 
 export function retreatChance(state: GameState, enc: Encounter): number {
   const h0 = state.hero;
-  // 퍽 '연막탄': 전투마다 한 번 반드시 성공
   if ((h0.mods?.smokeBomb ?? 0) > 0 && !(h0.once ?? []).includes('smoke')) return 100;
   const leader = state.monsters[enc.leaderId];
   const heroFill = state.hero.derived.moveFill;
@@ -387,7 +403,6 @@ export function retreatChance(state: GameState, enc: Encounter): number {
 }
 
 export function tickHeroCooldowns(h: Hero): void {
-  // 스테미너는 민첩에 따라 늘 차오른다. 바닥났으면 일정량 찰 때까지 숨을 고른다
   h.stamina = Math.min(h.derived.staminaMax, h.stamina + h.derived.staminaRegen);
   if (h.winded && h.stamina >= SPRINT_RESUME) h.winded = false;
   for (const id of SKILL_IDS) if (h.skillCds[id] > 0) h.skillCds[id]--;
@@ -395,6 +410,7 @@ export function tickHeroCooldowns(h: Hero): void {
   if (h.itemCd > 0) h.itemCd--;
   if (h.retreatCd > 0) h.retreatCd--;
   if (h.backstepCd > 0) h.backstepCd--;
+  if ((h.backstepEvadeTicks ?? 0) > 0) h.backstepEvadeTicks = (h.backstepEvadeTicks ?? 1) - 1;
 }
 
 // ---- 디버프 -----------------------------------------------------------------
@@ -403,10 +419,6 @@ export function hasDebuff(list: readonly Debuff[] | undefined, kind: DebuffKind)
   return (list ?? []).some((d) => d.kind === kind && d.ticks > 0);
 }
 
-/**
- * 디버프를 건다. 지속은 durPct만큼 늘거나 준다 (내가 거는 것: +옵션·의지 / 받는 것: -옵션·의지).
- * 같은 종류가 있으면 남은 시간은 긴 쪽, 세기는 큰 쪽. 독은 최대 3중첩
- */
 export function applyDebuff(list: Debuff[], spec: DebuffSpec, durPct: number, stacks = 1, maxStacks = POISON_MAX_STACKS): Debuff {
   const ticks = Math.max(5, Math.floor((spec.ticks * (100 + durPct)) / 100));
   const cur = list.find((d) => d.kind === spec.kind);
@@ -421,7 +433,6 @@ export function applyDebuff(list: Debuff[], spec: DebuffSpec, durPct: number, st
   return d;
 }
 
-/** 1초마다 들어가는 지속 피해 (출혈·독). 끝난 디버프는 지운다 */
 function tickDebuffs(list: Debuff[], onDot: (kind: DebuffKind, dmg: number) => void): Debuff[] {
   for (const d of list) {
     d.ticks--;
@@ -430,7 +441,6 @@ function tickDebuffs(list: Debuff[], onDot: (kind: DebuffKind, dmg: number) => v
   return list.filter((d) => d.ticks > 0);
 }
 
-/** 영웅 디버프 1틱 (탐험·전투 공통). 지속 피해로 쓰러질 수 있다 */
 export function tickHeroDebuffs(state: GameState): void {
   const h = state.hero;
   if ((h.debuffs ?? []).length === 0) return;
@@ -441,7 +451,6 @@ export function tickHeroDebuffs(state: GameState): void {
   });
 }
 
-/** 내가 상대에게 거는 디버프 (살아 있을 때만). 퍽 '독의 대가'면 독이 5중첩까지 */
 function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 1): void {
   if (!m.alive) return;
   m.debuffs ??= [];
@@ -451,7 +460,6 @@ function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 
   log(state, 'info', `${defOf(state, m).name}: ${DEBUFF_LABEL[d.kind]}${tail} ${((d.ticks * TICK_MS) / 1000).toFixed(1)}초`);
 }
 
-/** 몬스터가 영웅에게 거는 디버프 (퍽 '굳건함': 둔화·약화 무시) */
 function debuffHero(state: GameState, spec: DebuffSpec): void {
   const h = state.hero;
   if ((spec.kind === 'slow' || spec.kind === 'weaken') && (h.mods?.steadfast ?? 0) > 0) {
@@ -463,10 +471,6 @@ function debuffHero(state: GameState, spec: DebuffSpec): void {
   log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
 }
 
-/**
- * 전투에서 맞는 피해 (몬스터 공격·스킬). 퍽 '고통 무시'면 일부를 5초에 걸쳐 나눠 받는다.
- * 그 뒤 체력이 낮아지면 발동하는 퍽(두 번째 숨결·광전사·수호의 맹세)을 확인한다
- */
 function takeHit(state: GameState, dmg: number): void {
   const h = state.hero;
   if ((h.shield ?? 0) > 0 && dmg > 0) {
@@ -491,7 +495,6 @@ function takeHit(state: GameState, dmg: number): void {
   hurtHero(state, now);
 }
 
-/** 체력이 낮아질 때 발동하는 퍽 (전투마다 한 번씩) */
 function lowHpPerks(state: GameState): void {
   const h = state.hero;
   const m = h.mods;
@@ -514,7 +517,6 @@ function lowHpPerks(state: GameState): void {
   }
 }
 
-/** 그로기 상태를 연다: 직업 특색과 그로기 시간에 비례해 약점수·타격수·피해를 준비한다 */
 function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: string): void {
   m.poise = 0;
   m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
@@ -526,7 +528,6 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
   m.groggySpots = cls === 'rogue' ? makeGroggySpots(state.seed, m.id, state.tick, hits) : undefined;
   m.combatGauge = 0;
   cancelChecks(enc, m);
-  // QA 7차: 선두가 그로기에 들어가면 후위 몬스터의 진행 중인 지원 공격도 모두 취소한다
   if (m.id === enc.leaderId) {
     for (const fid of enc.followerIds) cancelChecks(enc, state.monsters[fid]);
   }
@@ -547,13 +548,11 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
   onGroggy(state, enc);
 }
 
-/** 상대를 바로 그로기에 빠뜨린다 (분쇄) */
 function makeGroggy(state: GameState, enc: Encounter, m: Monster, why: string): void {
   if (!m.alive || m.groggy > 0) return;
   enterGroggy(state, enc, m, why);
 }
 
-/** 퍽 '전장의 지배자': 그로기를 만들면 무리 전체의 행동 게이지 0 · 시전 취소 */
 function onGroggy(state: GameState, enc: Encounter): void {
   if ((state.hero.mods?.warlord ?? 0) === 0) return;
   for (const id of [enc.leaderId, ...enc.followerIds]) {
@@ -565,12 +564,10 @@ function onGroggy(state: GameState, enc: Encounter): void {
   log(state, 'perk', '전장의 지배자! 무리 전체가 움찔했다');
 }
 
-/** 게이지 충전량: 둔화면 -30% */
 function slowed(fill: number, list: readonly Debuff[] | undefined): number {
   return hasDebuff(list, 'slow') ? Math.max(1, pct(fill, 100 - SLOW_PCT)) : fill;
 }
 
-/** 주는 피해: 약화면 -25% */
 function weakened(dmg: number, list: readonly Debuff[] | undefined): number {
   return hasDebuff(list, 'weaken') ? Math.max(1, pct(dmg, 100 - WEAKEN_PCT)) : dmg;
 }
@@ -581,7 +578,6 @@ export { slowed as slowedFill };
 
 export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambushIn: boolean): void {
   const h = state.hero;
-  // 퍽: 기습당하지 않는다
   const ambush = ambushIn && (h.mods?.ambushImmune ?? 0) === 0;
   const followers = state.monsters
     .filter((m) => m.alive && m.active && m.regroup === 0 && m.id !== leader.id && (m.engaged < 0 || m.engaged === state.me) && manhattan(m.x, m.y, h.x, h.y) <= FOLLOWER_RANGE)
@@ -602,8 +598,6 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
     m.castingCheckId = -1;
     m.engaged = state.me;
   }
-  // 원거리 무기는 선공권 (기습당하면 몬스터가 선공). 퍽 '선수 필승'도 선공권
-  // 퍽 '그림자 걸음': 달리다가 조우하면 먼저 행동한다
   const sprintFirst = (h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded;
   const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0 || sprintFirst);
   h.combatGauge = firstStrike ? GAUGE_MAX : 0;
@@ -611,6 +605,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   h.once = [];
   h.nextCrit = false;
   h.shield = 0;
+  h.backstepEvadeTicks = 0;
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
   const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';
@@ -618,7 +613,6 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   encounterPerks(state, state.encounter, leader);
 }
 
-/** 조우하는 순간 발동하는 퍽: 전투 함성 · 야만의 포효 · 도전자 */
 function encounterPerks(state: GameState, enc: Encounter, leader: Monster): void {
   const h = state.hero;
   const m = h.mods;
@@ -632,7 +626,6 @@ function encounterPerks(state: GameState, enc: Encounter, leader: Monster): void
     for (const id of [...enc.followerIds]) {
       const f = state.monsters[id];
       if (isStrong(state, f) || rngPercent(state) >= m.roarPct) continue;
-      // 겁먹고 달아난다: 재정비 (쫓아오지도, 다시 싸우지도 않는다)
       f.engaged = -1;
       f.castingCheckId = -1;
       f.stun = RETREAT_STUN_TICKS;
@@ -677,13 +670,10 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   if (hadPause && (enc.pauseTicks ?? 0) > 0) enc.pauseTicks = (enc.pauseTicks ?? 1) - 1;
   resolveChecks(state, enc);
   if (!inCombat(state)) return;
-  // 전투 중에도 시간은 흐른다: 전투에 끼지 않은 몬스터는 계속 다가오고, 가까워지면 증원으로 합류
-  // (파티 플레이에서는 몬스터 이동을 판 전체에서 한 번만 돌린다)
   if (state.party === null) stepWorldMonsters(state, new Set([enc.leaderId, ...enc.followerIds]));
   joinReinforcements(state, enc);
 }
 
-/** 수동 개입: 스킬체크 판정, 그로기 난도질, 무기 교체, 소모품, 후퇴 */
 function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   if (cmd === null) return;
   switch (cmd.kind) {
@@ -691,7 +681,6 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
       const c = enc.checks.find((x) => x.id === cmd.id);
       if (c !== undefined && c.grade === null) {
         c.grade = cmd.grade;
-        // 스왑 대응은 실제로 무기를 바꾼다
         if (c.type === 'swap') forceSwap(state);
       }
       return;
@@ -716,12 +705,6 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   }
 }
 
-/**
- * 그로기 상태의 선두 몬스터에 직업별 피니시 공격을 가한다 (행동 게이지 미소모, 그로기 시간 비례 피해·타수·약점수).
- * - 도적: 약점 찌르기 (원 정중앙에 가까울수록 추가 피해)
- * - 전사: 승리의 일격 (차징률 0~100% + 그로기 시간 비례 강타)
- * - 바바리안: 두개골 분쇄 (상단→하단 내려찍기 연타)
- */
 function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotRaw?: number): void {
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive || leader.groggy <= 0) return;
@@ -736,7 +719,7 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
   if (cls === 'rogue') {
     const spots = leader.groggySpots;
     if (spots !== undefined && spots.length > 0) {
-      let idx = typeof spotRaw === 'number' && Number.isInteger(spotRaw) && spotRaw >= 0 && spotRaw < spots.length && !spots[spotRaw].hit ? spotRaw : spots.findIndex((s) => !s.hit);
+      const idx = typeof spotRaw === 'number' && Number.isInteger(spotRaw) && spotRaw >= 0 && spotRaw < spots.length && !spots[spotRaw].hit ? spotRaw : spots.findIndex((s) => !s.hit);
       if (idx < 0) return;
       spots[idx].hit = true;
     }
@@ -800,7 +783,6 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
 function tickMonsterCds(state: GameState, enc: Encounter): void {
   for (const id of [enc.leaderId, ...enc.followerIds]) {
     const m = state.monsters[id];
-    // 걸어 둔 출혈·독 (쓰러뜨릴 수도 있다)
     if (m.alive && (m.debuffs ?? []).length > 0) {
       m.debuffs = tickDebuffs(m.debuffs, (kind, dmg) => {
         if (m.alive && inCombat(state)) damageMonster(state, enc, m, dmg, 0, DEBUFF_LABEL[kind]);
@@ -825,7 +807,6 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
 
 // ---- 영웅 행동 --------------------------------------------------------------
 
-/** 행동 게이지를 채운다. 가득 차면 플레이어가 행동을 고를 때까지 기다린다 (자동 행동 없음) */
 function heroTurn(state: GameState, enc: Encounter): void {
   const h = state.hero;
   if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
@@ -850,21 +831,64 @@ function evalMageRune(
 
 function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?: number, runeScore?: number): void {
   const h = state.hero;
+  const w = currentWeapon(h);
+  const isStepBack = action === 'retreatStep' || (action === 'move' && w.ranged);
+  const emergency = isStepBack && isPatternImminent(state, enc);
+
+  if (isStepBack) {
+    if (h.backstepCd > 0) return;
+    if (!heroReady(h) && !emergency) return;
+    const info = heroActionInfo(state, enc).retreatStep;
+    if (!info.ok) return;
+    if (!emergency) h.combatGauge = 0;
+    if (enc.distance < MAX_DISTANCE) changeDistance(enc, 1);
+
+    const cdMult = emergency ? (w.ranged ? BACKSTEP_PENALTY_RANGED_PCT : BACKSTEP_PENALTY_MELEE_PCT) : 100;
+    const cd = pct(BACKSTEP_CD_TICKS, cdMult);
+    h.backstepCd = cd;
+    h.backstepCdMax = cd;
+
+    const refund = h.mods?.backstepRefundPct ?? 0;
+    if (refund > 0) {
+      h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, refund)));
+      log(state, 'perk', `가벼운 발걸음! 게이지 +${refund}%`);
+    }
+
+    if (emergency) {
+      const openChecks = enc.checks.filter((c) => c.grade === null).sort((a, b) => a.impactTick - b.impactTick || a.id - b.id);
+      if (openChecks.length > 0) {
+        const targetCheck = openChecks[0];
+        const attacker = state.monsters[targetCheck.monsterId];
+        const isBoss = attacker !== undefined && defOf(state, attacker).boss === true;
+        const dodged = !isBoss || rngPercent(state) < BACKSTEP_BOSS_EVADE_PCT;
+        if (dodged) {
+          targetCheck.evaded = true;
+          targetCheck.grade = 'perfect';
+          log(state, 'heroAct', `긴급 물러나기 회피! (${targetCheck.name} 회피 · 쿨타임 ${((cd * TICK_MS) / 1000).toFixed(1)}초)`, {
+            fx: { target: 'hero', kind: 'evade', amount: 0, label: '긴급 회피' },
+          });
+        } else {
+          log(state, 'heroAct', `긴급 물러나기! 보스 공격 회피 실패 (50%) · 쿨타임 ${((cd * TICK_MS) / 1000).toFixed(1)}초`, {
+            fx: { target: 'enemy', kind: 'cast', amount: 0, label: '물러나기' },
+          });
+        }
+      } else {
+        h.backstepEvadeTicks = BACKSTEP_PRE_EVADE_TICKS;
+        log(state, 'heroAct', `선제 물러나기 회피! (거리 ${enc.distance} · 쿨타임 ${((cd * TICK_MS) / 1000).toFixed(1)}초)`, {
+          fx: { target: 'hero', kind: 'evade', amount: 0, label: '선제 회피' },
+        });
+      }
+    } else {
+      log(state, 'heroAct', `뒤로 물러났다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '물러나기' } });
+    }
+    return;
+  }
+
   if (!heroReady(h)) return;
   const info = heroActionInfo(state, enc)[action];
   if (!info.ok) return;
-  const w = currentWeapon(h);
   h.combatGauge = 0;
-  const doRetreatStep = (): void => {
-    changeDistance(enc, 1);
-    h.backstepCd = BACKSTEP_CD_TICKS;
-    const refund = h.mods?.backstepRefundPct ?? 0;
-    if (refund > 0) {
-      h.combatGauge = Math.min(GAUGE_MAX, pct(GAUGE_MAX, refund));
-      log(state, 'perk', `가벼운 발걸음! 게이지 +${refund}%`);
-    }
-    log(state, 'heroAct', `뒤로 물러났다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '물러나기' } });
-  };
+
   switch (action) {
     case 'classSkill':
     case 'classSkill2':
@@ -899,18 +923,9 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       return;
     }
     case 'approach':
+    case 'move':
       changeDistance(enc, -1);
       log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
-      return;
-    case 'retreatStep':
-      doRetreatStep();
-      return;
-    case 'move':
-      if (w.ranged) doRetreatStep();
-      else {
-        changeDistance(enc, -1);
-        log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
-      }
       return;
     case 'basic': {
       const d = enc.distance;
@@ -1108,7 +1123,6 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
   }
 }
 
-/** 이번 전투의 첫 공격인지 (퍽 '급소 찌르기' · '소매치기'). 첫 공격이면 소매치기를 굴린다 */
 function takeOpener(state: GameState, target: Monster): boolean {
   const h = state.hero;
   if (!h.openerReady) return false;
@@ -1123,10 +1137,6 @@ function takeOpener(state: GameState, target: Monster): boolean {
   return true;
 }
 
-/**
- * 영웅의 공격. 그로기 상대에게는 치명타, 아니면 상대의 방어 숙련도 확률로 막힐 수 있다 (막혀도 0은 아님).
- * extraPct: 추가 피해 % (퍽·기술) · pierceGuard: 막히지 않는다
- */
 function heroStrike(
   state: GameState,
   enc: Encounter,
@@ -1200,19 +1210,15 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   log(state, 'kill', `${def.name} 처치${def.xp > 0 ? ` · 경험치 +${def.xp}` : ''}`);
   if (def.named !== undefined) log(state, 'warn', `네임드 처치! ${def.name}`);
   else if (def.boss === true && m.kind !== 'stalker' && m.kind !== 'rival') log(state, 'warn', `보스 처치! ${def.name}`);
-  // 퍽 '피의 갈증': 처치하면 회복
   const heal = h.gear.killHealPct ?? 0;
   if (heal > 0 && h.hp > 0 && h.hp < h.maxHp) {
     const amt = Math.max(1, pct(h.maxHp, heal));
     h.hp = Math.min(h.maxHp, h.hp + amt);
     log(state, 'item', `처치 회복: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '처치 회복' } });
   }
-  // 퍽 '피의 광란': 처치하면 행동 게이지가 찬다
   const frenzy = h.mods?.frenzyGaugePct ?? 0;
   if (frenzy > 0) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, frenzy));
-  // 퍽 '독의 대가': 독 걸린 상대가 쓰러지면 남은 무리에게 옮는다
   const poison = (m.debuffs ?? []).find((d) => d.kind === 'poison' && d.ticks > 0);
-  // 쓰러진 자리에 시체가 남는다. 전투가 끝난 뒤 걸어가서 뒤진다
   createCorpse(state, m, monsterLoot(state, m));
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
   if (poison !== undefined && (h.mods?.venomMaster ?? 0) > 0) {
@@ -1227,7 +1233,6 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
     log(state, 'victory', '전투 승리');
     return;
   }
-  // 후위가 앞으로 나선다: 한 칸 뒤에 있었으므로 거리 +1
   enc.leaderId = next;
   changeDistance(enc, 1);
   state.monsters[next].combatGauge = 0;
@@ -1236,7 +1241,6 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
 
 // ---- 몬스터 행동 ------------------------------------------------------------
 
-/** 선두 몬스터 행동: 2026-12-13 QA 5차로 공격·패턴 빈도 1.3배 적용 (결투장 고스트는 제외) */
 function leaderTurn(state: GameState, enc: Encounter): void {
   if (isCheckPausing(enc)) return;
   const m = state.monsters[enc.leaderId];
@@ -1257,7 +1261,6 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
       if (m.skillCds[i] === 0 && d >= s.minRange && d <= s.maxRange) {
-        // 선두 패턴 빈도 1.3배에 맞춰 스킬 쿨타임도 /1.3 (결투장 고스트는 1배)
         m.skillCds[i] = m.kind === 'rival' ? s.cd : Math.max(10, Math.floor((s.cd * 100) / LEADER_PATTERN_FREQ_PCT));
         const c = addCheck(state, enc, m, s.name, s.check, s.castTicks, s.damage, s.beats, def.difficulty);
         if (s.debuff !== undefined) c.debuff = s.debuff;
@@ -1278,11 +1281,9 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     log(state, 'distance', `${def.name}: 다가옴 (거리 ${enc.distance})`);
     return;
   }
-  // 기본 공격은 대응 없이 들어온다 (사거리보다 가까우면 절반)
   const h = state.hero;
   if (rngPercent(state) < CLASSES[h.classId].evadePct + (h.gear.evadePct ?? 0)) {
     log(state, 'monsterHit', `${def.name} 공격: 회피!`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
-    // 퍽 '그림자 회피': 회피하면 다음 공격이 치명타
     if ((h.mods?.shadowDodge ?? 0) > 0 && !h.nextCrit) {
       h.nextCrit = true;
       log(state, 'perk', '그림자 회피! 다음 공격이 치명타');
@@ -1295,7 +1296,6 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   lowHpPerks(state);
 }
 
-/** 후위는 이동하지 않고, 기존 빈도 그대로 지원 공격(쉬운 터치 대응)만 끼워 넣는다 (QA 7차: 선두 그로기 중에는 완전 정지) */
 function followersTurn(state: GameState, enc: Encounter): void {
   if (isCheckPausing(enc) || state.monsters[enc.leaderId]?.groggy > 0) return;
   const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
@@ -1314,7 +1314,6 @@ function followersTurn(state: GameState, enc: Encounter): void {
   }
 }
 
-/** 대응 창은 한 번에 하나씩 순서대로 열리도록 충돌 시점 사이에 최소 간격을 둔다 */
 function addCheck(
   state: GameState,
   enc: Encounter,
@@ -1326,7 +1325,6 @@ function addCheck(
   beats: number,
   difficulty: number,
 ): Check {
-  // 연속 공격은 첫 박자가 최소 1.0초 여유를 갖도록 보장 (첫 패턴 씹힘 방지)
   const minCast = type === 'multi' ? (beats - 1) * MULTI_BEAT_GAP_TICKS + 10 : castTicks;
   const impactTick = Math.max(state.tick + Math.max(castTicks, minCast), enc.lastImpactTick + CHECK_GAP_TICKS);
   enc.lastImpactTick = impactTick;
@@ -1343,6 +1341,14 @@ function addCheck(
     difficulty,
     grade: null,
   };
+  if ((state.hero.backstepEvadeTicks ?? 0) > 0) {
+    state.hero.backstepEvadeTicks = 0;
+    const isBoss = defOf(state, m).boss === true;
+    if (!isBoss || rngPercent(state) < BACKSTEP_BOSS_EVADE_PCT) {
+      c.evaded = true;
+      c.grade = 'perfect';
+    }
+  }
   enc.checks.push(c);
   return c;
 }
@@ -1352,28 +1358,29 @@ function cancelChecks(enc: Encounter, m: Monster): void {
   m.castingCheckId = -1;
 }
 
-/** 충돌 시점이 지난 대응 창을 판정한다. 결과가 아직 안 왔으면 여유 시간까지 기다리고, 그래도 없으면 Miss */
 function resolveChecks(state: GameState, enc: Encounter): void {
   if (enc.checks.length === 0) return;
   enc.checks.sort((a, b) => a.impactTick - b.impactTick || a.id - b.id);
   const c = enc.checks[0];
-  if (state.tick < c.impactTick) return;
-  // 파티 판은 파티원 입력이 인터넷을 거쳐 오므로 조금 더 기다린다
+  if (!c.evaded && state.tick < c.impactTick) return;
   const grace = state.party !== null ? CHECK_GRACE_TICKS * 2 : CHECK_GRACE_TICKS;
   if (c.grade === null && state.tick < c.impactTick + grace) return;
   enc.checks.shift();
   enc.pauseTicks = CHECK_AFTER_PAUSE_TICKS;
-  const grade: Grade = c.grade ?? 'miss';
   const m = state.monsters[c.monsterId];
   if (m.castingCheckId === c.id) m.castingCheckId = -1;
   if (!m.alive) return;
+  if (c.evaded === true) {
+    log(state, 'checkResolved', `${c.name} → 긴급 회피! · 피해 없음`, {
+      fx: { target: 'hero', kind: 'evade', amount: 0, label: c.name, check: c.type },
+    });
+    return;
+  }
+  const grade: Grade = c.grade ?? 'miss';
   const h = state.hero;
-  // 등급별 피해 감소: Perfect 0 · Great -70% · Good -40% · Bad -20% · Miss 그대로. 스왑 대응은 Miss만 아니면 0 (퍽 '굳건함': Miss 피해 감소)
   const cut = c.type === 'swap' && grade !== 'miss' ? SWAP_SUCCESS_PCT : REDUCTION_PCT[grade];
   const missCut = grade === 'miss' ? (h.mods?.missReducePct ?? 0) : 0;
-  // 후위(선두가 아닌) 몬스터의 공격은 피해 절반 [2026-12-13 QA]
   const rear = c.type === 'support' || m.id !== enc.leaderId;
-  // QA 7차: 선두 그로기 중에는 후위 지원 공격이 발동하지 않는다
   if (rear && state.monsters[enc.leaderId]?.groggy > 0) return;
   const raw = weakened(rear ? pct(c.damage, FOLLOWER_DMG_PCT) : c.damage, m.debuffs);
   const dmg = cut >= 100 ? 0 : mitigate(h, pct(pct(raw, 100 - cut), 100 - missCut));
@@ -1385,9 +1392,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
     if (!inCombat(state)) return;
     lowHpPerks(state);
   }
-  // 막지 못한 공격의 디버프: 피해를 다 막으면 없음 · Great/Good 절반 시간 · Bad/Miss 그대로 (받는 디버프 지속 옵션·의지로 짧아진다)
   if (c.debuff !== undefined && dmg > 0) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
-  // 퍽 '방패 반사': 방패를 든 채 스왑 대응을 막으면 원래 피해의 일부를 되돌려 준다
   const reflect = h.mods?.shieldReflectPct ?? 0;
   if (reflect > 0 && c.type === 'swap' && grade !== 'miss' && currentWeapon(h).guardPct > 0 && m.alive) {
     const back = Math.max(1, pct(weakened(c.damage, m.debuffs), reflect));
@@ -1397,10 +1402,22 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   if (counter) {
     const parry = c.type === 'parry';
     const power = pct(parry ? 150 : 80, 100 + h.gear.counterPct);
-    // 퍽 '철벽 응수': 받아치기 반격의 무력화 피해 2배
     const poiseMult = parry && (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100;
     const cw = currentWeapon(h);
-    heroStrike(state, enc, state.monsters[enc.leaderId], cw.damage, power, parry ? 35 : 20, parry ? '받아치기 반격' : '반격', { poiseMult, dmgType: cw.dmgType ?? 'phys' });
+    const counterLabel =
+      h.classId === 'ranger'
+        ? parry
+          ? '약점 요격 반격'
+          : '요격 사격 반격'
+        : h.classId === 'mage'
+          ? parry
+            ? '비전 역장 반격'
+            : '대항 룬 반격'
+          : parry
+            ? '받아치기 반격'
+            : '반격';
+    const counterDmgType: DmgType = h.classId === 'mage' ? 'magic' : (cw.dmgType ?? 'phys');
+    heroStrike(state, enc, state.monsters[enc.leaderId], cw.damage, power, parry ? 35 : 20, counterLabel, { poiseMult, dmgType: counterDmgType });
     const chain = h.mods?.chainCounterPct ?? 0;
     if (chain > 0 && inCombat(state)) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, chain));
     const cdCut = h.mods?.spellCounterTicks ?? 0;
@@ -1416,7 +1433,7 @@ function joinReinforcements(state: GameState, enc: Encounter): void {
   for (const m of state.monsters) {
     if (!m.alive || !m.active || m.stun > 0 || m.regroup > 0) continue;
     if (m.id === enc.leaderId || enc.followerIds.includes(m.id)) continue;
-    if (m.engaged >= 0 && m.engaged !== state.me) continue; // 다른 파티원과 싸우는 몬스터
+    if (m.engaged >= 0 && m.engaged !== state.me) continue;
     if (manhattan(m.x, m.y, h.x, h.y) > REINFORCE_RANGE) continue;
     enc.followerIds.push(m.id);
     m.engaged = state.me;
@@ -1440,7 +1457,6 @@ function forceSwap(state: GameState): void {
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
 }
 
-/** 소모품 사용: 가방 안의 해당 아이템을 1개 쓴다 (열쇠는 잠긴 문 앞에서 저절로 쓰인다) */
 export function useItem(state: GameState, item: ItemId): void {
   const h = state.hero;
   if (h.itemCd > 0 || item === 'key') return;
@@ -1456,7 +1472,6 @@ export function useItem(state: GameState, item: ItemId): void {
     const heal = pct(pct(h.maxHp, 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0));
     addTrainXp(state, 'firstAid', 6);
     h.hp = Math.min(h.maxHp, h.hp + heal);
-    // 물약은 출혈과 독을 멎게 한다
     const cured = (h.debuffs ?? []).some((d) => dot(d.kind));
     h.debuffs = (h.debuffs ?? []).filter((d) => !dot(d.kind));
     log(state, 'item', `회복 물약: 체력 +${heal}${cured ? ' · 출혈·독이 멎었다' : ''}`, { fx: { target: 'hero', kind: 'heal', amount: heal, label: '회복 물약' } });
@@ -1477,7 +1492,6 @@ export function useItem(state: GameState, item: ItemId): void {
   log(state, 'heroAct', `${name}!`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: name, ranged: true } });
   const target = state.monsters[enc.leaderId];
   heroStrike(state, enc, target, t.damage, 100, t.poise, name, { extraPct: h.mods?.throwPct ?? 0 });
-  // 퍽 '도끼 회수': 손도끼가 돌아오고, 맞은 상대의 행동을 끊는다
   const ret = h.mods?.axeReturnPct ?? 0;
   if (item === 'axe' && ret > 0) {
     if (inCombat(state) && target.alive) {
@@ -1498,7 +1512,6 @@ function tryRetreat(state: GameState, enc: Encounter): void {
     log(state, 'perk', '연막탄! 연기 속으로 사라졌다');
   }
   if (rngPercent(state) < chance) {
-    // 떼어 낸 상대는 재정비: 한동안 쫓아오지 않고 다시 싸울 수 없다
     for (const id of [enc.leaderId, ...enc.followerIds]) {
       const m = state.monsters[id];
       m.stun = RETREAT_STUN_TICKS;
@@ -1523,9 +1536,7 @@ function inCombat(state: GameState): boolean {
   return state.phase === 'combat' && state.encounter !== null;
 }
 
-/** 들고 있는 무기(방패)의 피해 감소와 방어도에 따른 피해 감소를 적용한다 (퍽 '불굴': 체력이 낮으면 더) */
 function mitigate(h: Hero, dmg: number): number {
-  // 퍽 '수호의 맹세'가 발동했으면 이번 전투 동안 받는 피해 감소
   const oath = (h.once ?? []).includes('oath') ? (h.mods?.oathPct ?? 0) : 0;
   const low = ((h.mods?.lowHpArmorPct ?? 0) > 0 && h.hp * 100 <= h.maxHp * 35 ? h.mods.lowHpArmorPct : 0) + oath;
   return Math.max(1, pct(pct(pct(dmg, 100 - currentWeapon(h).guardPct), 100 - h.gear.armorPct), 100 - low));
@@ -1535,7 +1546,6 @@ function changeDistance(enc: Encounter, delta: number): void {
   enc.distance = clamp(enc.distance + delta, 1, MAX_DISTANCE);
 }
 
-/** 영웅이 피해를 받는다. 체력이 0이 되면 사망 (퍽 '불사': 한 판에 한 번 체력 1로 버틴다) */
 export function hurtHero(state: GameState, dmg: number, reason = '전투에서 쓰러졌다'): void {
   const h = state.hero;
   addTrainXp(state, 'vitality', Math.ceil(Math.min(dmg, h.hp) / 6));
@@ -1564,10 +1574,10 @@ function endEncounter(state: GameState): void {
   state.encounter = null;
   state.hero.combatGauge = 0;
   state.hero.shield = 0;
+  state.hero.backstepEvadeTicks = 0;
   if (enc !== null) releaseMonsters(state, enc);
 }
 
-/** 전투에서 풀려난 몬스터 (전투 끝·후퇴·파티원이 쓰러짐): 시전을 멈추고 다른 상대를 찾을 수 있게 */
 export function releaseMonsters(state: GameState, enc: Encounter): void {
   for (const id of [enc.leaderId, ...enc.followerIds]) {
     const m = state.monsters[id];
@@ -1586,7 +1596,7 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
 }
 
 
-===== FILE: src/sim/constants.ts (233줄) =====
+===== FILE: src/sim/constants.ts (242줄) =====
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
 // sim 폴더는 DOM, Math.random, Date, Math.exp/pow를 쓰지 않는다 (서버 검증용으로 그대로 재사용하기 위해).
 
@@ -1712,6 +1722,13 @@ export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
 export const RETREAT_CD_TICKS = 50;
 export const BACKSTEP_CD_TICKS = 40;
+/** 공격 패턴 중/직전 긴급 물러나기 회피 시 다음 물러나기 쿨타임 배율(%) — 근접 1.5배 · 원거리 1.2배 */
+export const BACKSTEP_PENALTY_MELEE_PCT = 150;
+export const BACKSTEP_PENALTY_RANGED_PCT = 120;
+/** 긴급 물러나기 회피 시 보스 패턴 회피 확률(%) (일반·엘리트·네임드는 100%) */
+export const BACKSTEP_BOSS_EVADE_PCT = 50;
+/** 공격 패턴 직전 선제 물러나기 시 다음 패턴 자동 회피 유효 시간(틱, 1.2초) */
+export const BACKSTEP_PRE_EVADE_TICKS = 12;
 /** 후퇴 성공 시 몬스터가 멈춰 있는 시간 */
 export const RETREAT_STUN_TICKS = 15;
 /** 후퇴 성공 후 조우가 일어나지 않는 시간 */
@@ -1776,6 +1793,8 @@ export const BAG_DIMS: Readonly<Record<'common' | 'uncommon' | 'rare' | 'unique'
 /** 안전 주머니 3칸. 죽어도 남는다. 보물(잡템)·반지·목걸이만 넣을 수 있다 */
 export const POCKET_COLS = 3;
 export const POCKET_ROWS = 1;
+/** 인게임 골드 주머니 최대 파밍 한도 */
+export const GOLD_POUCH_MAX = 500;
 /** 상자 하나에 든 아이템 수 */
 export const CHEST_ITEM_MIN = 2;
 export const CHEST_ITEM_MAX = 4;
@@ -2961,10 +2980,10 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (926줄) =====
-// 칸 인벤토리 · 장비 · 안전 주머니 · 컨테이너(상자·시체·더미·창고)
+===== FILE: src/sim/inventory.ts (944줄) =====
+// 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
-import { BAG_COLS, BAG_DIMS, BAG_ROWS, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
+import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
 import { perkMods } from './perks';
@@ -2994,15 +3013,48 @@ export function emptyEquipment(): Record<EquipSlot, Item | null> {
   return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null, bag: null };
 }
 
+// ---- 골드 주머니 (인게임 파밍 전용 · 최대 500골드) -----------------------------------
+
+export function findGoldPouch(state: GameState): Item | null {
+  for (const e of state.bag) if (e.item.baseId === 'goldPouch') return e.item;
+  return null;
+}
+
+export function pouchGold(state: GameState): number {
+  return findGoldPouch(state)?.count ?? 0;
+}
+
+/** 골드 주머니에 금화를 합산한다 (최대 GOLD_POUCH_MAX). 실제 들어간 골드를 돌려준다 */
+export function addGoldToPouch(state: GameState, amount: number): number {
+  const add = Math.max(0, Math.floor(amount));
+  if (add <= 0) return 0;
+  const pouch = findGoldPouch(state);
+  if (pouch === null) return 0;
+  const cur = pouch.count ?? 0;
+  const room = Math.max(0, GOLD_POUCH_MAX - cur);
+  const moved = Math.min(room, add);
+  pouch.count = cur + moved;
+  return moved;
+}
+
+/** 골드 주머니에서 골드를 차감한다 (고블린 상인 거래용) */
+export function spendPouchGold(state: GameState, amount: number): boolean {
+  const cost = Math.max(0, Math.floor(amount));
+  const pouch = findGoldPouch(state);
+  if (pouch === null) return false;
+  const cur = pouch.count ?? 0;
+  if (cur < cost) return false;
+  pouch.count = cur - cost;
+  return true;
+}
+
 // ---- 칸 배치 (자동 회전) -------------------------------------------------------
 
-/** 칸 위에서의 실제 가로·세로 (돌려 놓았으면 바뀐다) */
 export function entryDims(e: GridEntry): [number, number] {
   const b = itemBase(e.item);
   return e.rot ? [b.h, b.w] : [b.w, b.h];
 }
 
-/** 가방 크기: 장비 가방 칸에 낀 가방의 등급으로 정해진다 (없으면 6×5) */
 export function bagDimsOf(bag: Item | null): [number, number] {
   if (bag === null) return [BAG_COLS, BAG_ROWS];
   const d = BAG_DIMS[bag.rarity];
@@ -3022,7 +3074,6 @@ export function gridSize(state: GameState, target: 'bag' | 'pocket'): [number, n
   return target === 'bag' ? bagDims(state) : [POCKET_COLS, POCKET_ROWS];
 }
 
-/** (x, y)에 w×h가 들어가는지. ignoreId는 옮기는 중인 자기 자신 */
 export function fitsAt(entries: readonly GridEntry[], cols: number, rows: number, x: number, y: number, w: number, h: number, ignoreId = -1): boolean {
   if (x < 0 || y < 0 || x + w > cols || y + h > rows) return false;
   for (const e of entries) {
@@ -3033,12 +3084,6 @@ export function fitsAt(entries: readonly GridEntry[], cols: number, rows: number
   return true;
 }
 
-/** 놓으려는 자리에 맞춰 자동 회전: 원하는 방향부터 맞춰 보고, 안 되면 돌려서 맞춰 본다 */
-/**
- * 끌어서 놓을 자리 찾기 (손가락이 있는 칸 fx,fy와 잡은 칸 gx,gy 기준).
- * 1) 지금 방향 그대로 → 2) 돌려서(잡은 칸도 같이 돌림) → 3) 둘 다 격자 안으로 밀어 넣어서 → 4) 바로 옆 칸까지.
- * 화면 미리보기와 sim이 같은 결과를 쓰도록 결과(x, y, rot)를 명령에 그대로 담는다.
- */
 export function autoPlace(
   entries: readonly GridEntry[],
   cols: number,
@@ -3056,7 +3101,6 @@ export function autoPlace(
   const cands = orient.map((rot) => {
     const w = rot ? b.h : b.w;
     const h = rot ? b.w : b.h;
-    // 다른 방향으로 돌리면 잡은 칸도 같이 돌아간다
     const sameDir = rot === preferRot;
     const ox = Math.min(w - 1, Math.max(0, sameDir ? gx : gy));
     const oy = Math.min(h - 1, Math.max(0, sameDir ? gy : gx));
@@ -3086,7 +3130,6 @@ export function autoPlace(
   return null;
 }
 
-/** 빈자리를 왼쪽 위부터 찾는다. 그대로 안 들어가면 돌려서 찾는다 */
 export function findFreeSpot(entries: readonly GridEntry[], cols: number, rows: number, item: Item): { x: number; y: number; rot: boolean } | null {
   const b = itemBase(item);
   const options = b.w === b.h ? [false] : [false, true];
@@ -3113,10 +3156,16 @@ export function placeInBag(state: GameState, item: Item): boolean {
 }
 
 /**
- * 가방에 넣는다. 소모품은 먼저 가방 안의 같은 소모품에 합치고, 남은 것만 빈칸에 놓는다.
- * all: 전부 들어감 (다 합쳐졌으면 item은 0개) · some: 일부만 합쳐짐 (item에 남은 개수) · none: 못 넣음
+ * 가방에 넣는다. 던전 금화는 골드 주머니에 자동 합산되고, 소모품은 같은 소모품에 먼저 합친다.
  */
 export function addToBag(state: GameState, item: Item): 'all' | 'some' | 'none' {
+  if (item.baseId === 'dungeonGold') {
+    const cur = stackCount(item);
+    const added = addGoldToPouch(state, cur);
+    item.count = cur - added;
+    if (stackCount(item) <= 0) return 'all';
+    return added > 0 ? 'some' : 'none';
+  }
   let merged = 0;
   if (isConsumable(item)) {
     for (const e of state.bag) if (stackCount(item) > 0) merged += moveStack(item, e.item);
@@ -3126,7 +3175,6 @@ export function addToBag(state: GameState, item: Item): 'all' | 'some' | 'none' 
   return merged > 0 ? 'some' : 'none';
 }
 
-/** 칸 없는 목록(창고·바닥)에 넣는다. 소모품은 같은 것에 먼저 합친다 */
 export function pushStacked(list: Item[], item: Item): void {
   if (isConsumable(item)) {
     for (const it of list) if (stackCount(item) > 0) moveStack(item, it);
@@ -3135,14 +3183,12 @@ export function pushStacked(list: Item[], item: Item): void {
   list.push(item);
 }
 
-/** 가방 안 소모품 개수 */
 export function bagCount(state: GameState, id: ItemId): number {
   let n = 0;
   for (const e of state.bag) if (e.item.baseId === id) n += stackCount(e.item);
   return n;
 }
 
-/** 가방에서 소모품 1개를 쓴다 (가장 적게 남은 칸부터). 0개가 된 칸은 치운다 */
 export function consumeFromBag(state: GameState, id: ItemId): boolean {
   let pick: GridEntry | null = null;
   for (const e of state.bag) {
@@ -3176,7 +3222,7 @@ export function categoryOf(it: Item): Exclude<ItemCategory, 'all'> {
   if (slot === 'weapon') return 'weapon';
   if (slot === 'ring' || slot === 'neck') return 'jewel';
   if (slot === 'valuable') return 'valuable';
-  if (slot === 'consumable') return 'consumable';
+  if (slot === 'consumable' || slot === 'pouch' || slot === 'gold') return 'consumable';
   if (slot === 'material') return 'material';
   return 'armor';
 }
@@ -3187,10 +3233,6 @@ export function inCategory(it: Item, cat: ItemCategory): boolean {
 
 // ---- 가방 정리 ---------------------------------------------------------------
 
-/**
- * 가방을 빈틈없이 다시 놓는다: 큰 것 → 긴 것 → 종류 순으로 왼쪽 위부터 채운다.
- * 이 순서로 다 안 들어가면(드문 모양) 아무것도 바꾸지 않는다.
- */
 export function tidyBag(state: GameState): boolean {
   const [c, r] = bagDims(state);
   const out = packItems(state.bag.map((e) => e.item), c, r);
@@ -3199,7 +3241,6 @@ export function tidyBag(state: GameState): boolean {
   return true;
 }
 
-/** 큰 것 → 긴 것 → 종류 순으로 왼쪽 위부터 채운다. 못 넣은 것은 overflow로 */
 export function packItems(items: readonly Item[], cols: number, rows: number): { placed: GridEntry[]; overflow: Item[] } {
   const order = [...items].sort((a, b) => {
     const ba = itemBase(a);
@@ -3215,7 +3256,6 @@ export function packItems(items: readonly Item[], cols: number, rows: number): {
   const placed: GridEntry[] = [];
   const overflow: Item[] = [];
   for (const it of order) {
-    // 세로로 긴 칸을 기본으로 (가방은 가로가 넓어서 세운 것부터 채우면 틈이 적다)
     const b = itemBase(it);
     const prefer = b.w > b.h;
     let done = false;
@@ -3237,11 +3277,6 @@ export function packItems(items: readonly Item[], cols: number, rows: number): {
   return { placed, overflow };
 }
 
-/**
- * 가방을 바꾼다 (끼우기·벗기기·바꿔 끼우기). keep: 새 가방에 담아야 할 것, extra: 더 넣을 것(벗은 가방 등).
- * 커지기만 하면 자리를 그대로 두고, 작아지면 다시 채운다. 다 안 들어가면 던전에서는 거절하고,
- * 로비에서는 넘치는 것을 창고로 보낸다. 성공하면 새 가방 칸 목록, 실패하면 null
- */
 function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntry[], extra: readonly Item[]): { entries: GridEntry[]; overflow: Item[] } | null {
   const [oc, or] = bagDims(state);
   const [nc, nr] = bagDimsOf(newBag);
@@ -3265,16 +3300,13 @@ function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntr
 
 // ---- 정렬 (창고) -------------------------------------------------------------
 
-/** 창고 정렬 기준. 여러 개를 켤 수 있고 켠 순서대로 먼저 적용한다. stat은 고른 추가 스탯이 높은 순 */
 export type SortKey = 'rarity' | 'kind' | 'value' | 'stat';
 export interface SortSpec {
   keys: SortKey[];
-  /** 추가 스탯 정렬에 쓸 옵션 (keys에 'stat'이 있을 때) */
   stat: OptionKey | null;
 }
 export const SORT_KEYS: readonly Exclude<SortKey, 'stat'>[] = ['rarity', 'kind', 'value'];
 export const SORT_LABEL: Record<SortKey, string> = { rarity: '등급별', kind: '무기별', value: '가치순', stat: '추가 스탯' };
-/** 정렬 창에 보이는 추가 스탯 */
 export const SORT_STATS: readonly OptionKey[] = ['str', 'agi', 'dex', 'vit', 'wil', 'int', 'det', 'all', 'power', 'hp', 'reduce', 'atkSpd', 'crit', 'evade'];
 export function sortStatLabel(k: OptionKey): string {
   return OPTION_NAME[k] ?? k;
@@ -3285,11 +3317,9 @@ export function emptySort(): SortSpec {
 export function sortActive(spec: SortSpec): boolean {
   return spec.keys.length > 0;
 }
-/** 정렬 기준 한 줄: 등급 → 힘 */
 export function sortSummary(spec: SortSpec): string {
   return spec.keys.map((k) => (k === 'stat' && spec.stat !== null ? sortStatLabel(spec.stat) : SORT_LABEL[k])).join(' → ');
 }
-/** 저장용 글자 ↔ 정렬 기준 (예전 저장본의 'kind'·'rarity'·'value'도 읽는다) */
 export function sortToString(spec: SortSpec): string {
   return `${spec.keys.join(',')}|${spec.stat ?? ''}`;
 }
@@ -3301,10 +3331,8 @@ export function sortFromString(v: unknown): SortSpec {
   return { keys: [...new Set(keys)].filter((k) => k !== 'stat' || stat !== null), stat };
 }
 
-/** 창고에 둘 수 있는 물건 수 (겹친 더미는 1개). 탈출 전리품은 넘쳐도 들어오고, 넘친 동안은 다른 방법으로 넣을 수 없다 */
 export const STASH_MAX = 100;
 
-/** 창고가 이 물건을 더 받을 수 있는지 (이미 있는 더미에 모두 겹치면 자리를 쓰지 않는다) */
 export function stashHasRoom(c: Container, item: Item): boolean {
   if (c.items.length < STASH_MAX) return true;
   if (!isConsumable(item)) return false;
@@ -3313,7 +3341,6 @@ export function stashHasRoom(c: Container, item: Item): boolean {
   return free >= stackCount(item);
 }
 
-/** 이 물건이 가진 추가 스탯 값 (기본 스탯은 '모든 스탯' 옵션도 더한다) */
 function statValue(it: Item, k: OptionKey): number {
   const base = k === 'str' || k === 'agi' || k === 'dex' || k === 'vit' || k === 'wil' || k === 'int' || k === 'det';
   let v = 0;
@@ -3323,10 +3350,8 @@ function statValue(it: Item, k: OptionKey): number {
   return v;
 }
 
-/** 종류 순서: 무기 → 방어구(머리~망토) → 장신구 → 소모품 → 보물 */
-const KIND_ORDER = ['weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'material', 'valuable'];
+const KIND_ORDER = ['pouch', 'weapon', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring', 'neck', 'bag', 'consumable', 'material', 'gold', 'valuable'];
 
-/** 창고 목록을 정렬한 새 배열. 켠 기준 순서대로, 같으면 이름(같은 무기끼리 모임) · 등급 · 가치 순 */
 export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
   if (!sortActive(spec)) return [...items];
   const kind = (it: Item): number => KIND_ORDER.indexOf(itemBase(it).slot);
@@ -3347,7 +3372,6 @@ export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
 
 // ---- 규칙 ------------------------------------------------------------------
 
-/** 이 직업이 이 아이템을 끼울 수 있는 칸. 방패는 보조무기만 */
 export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
   const b = itemBase(item);
   if (b.classes !== null && !b.classes.includes(state.hero.classId)) return [];
@@ -3359,19 +3383,19 @@ export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
     case 'valuable':
     case 'consumable':
     case 'material':
+    case 'pouch':
+    case 'gold':
       return [];
     default:
       return [b.slot];
   }
 }
 
-/** 안전 주머니: 비싼 잡템(보물)·반지·목걸이만. 무기·방어구·소모품은 안 된다 */
 export function pocketAllowed(item: Item): boolean {
   const s = itemBase(item).slot;
   return s === 'valuable' || s === 'ring' || s === 'neck';
 }
 
-/** 지금 손댈 수 있는 컨테이너: 로비에서는 창고, 던전에서는 발밑 */
 export function accessibleContainer(state: GameState): Container | undefined {
   if (state.phase === 'lobby') return state.containers.find((c) => c.kind === 'stash');
   const h = state.hero;
@@ -3403,7 +3427,6 @@ export function emptyGear(): GearBonus {
   };
 }
 
-/** 장착한 장비와 퍽을 스탯에 반영한다: 랜덤 옵션 · 방어도 · 장비 코스트 · 유니크 옵션 · 무기 · 퍽 */
 export function recomputeHero(state: GameState): void {
   const h = state.hero;
   const mods = perkMods(h.classId, h.perks ?? []);
@@ -3486,9 +3509,9 @@ export function recomputeHero(state: GameState): void {
         g.killHealPct += o.value;
         return;
       case 'atk':
-        return; // 무기마다 따로 센다 (아래)
+        return;
       default:
-        return; // 모르는 옵션(옛 저장본 등)은 무시
+        return;
     }
   };
   for (const slot of EQUIP_SLOTS) {
@@ -3505,22 +3528,17 @@ export function recomputeHero(state: GameState): void {
     if (slot === 'sub') g.atkSub = atk;
   }
   if (state.equipment.sub === null) g.atkSub = g.atkMain;
-  // 판금 패널티: 부위마다 민첩 고정 감소 (최저 1)
   stats.agi = Math.max(1, stats.agi - g.platePieces * PLATE_AGI_PENALTY);
   const d = deriveStats(stats, g.equipCost);
   d.maxHp += hp;
-  // 퍽 + 은신처(침상)·훈련 스킬(활력 단련·지구력)
   const camp = h.camp;
   const hpPct = mods.hpPct + (camp?.hpPct ?? 0);
   if (hpPct > 0) d.maxHp += Math.floor((d.maxHp * hpPct) / 100);
   const regenPct = mods.staminaRegenPct + (camp?.staminaRegenPct ?? 0);
   if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
   if ((camp?.staminaMaxPct ?? 0) > 0) d.staminaMax += Math.floor((d.staminaMax * (camp?.staminaMaxPct ?? 0)) / 100);
-  // 행동 속도 옵션
-  // 행동 속도 옵션 - 판금 패널티 (부위마다 고정 -%)
   g.atkSpdPct = Math.max(-50, Math.min(40, g.atkSpdPct - g.platePieces * PLATE_SPEED_PENALTY_PCT));
   if (g.atkSpdPct !== 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + g.atkSpdPct)) / 100));
-  // 파티 판에서 살아난 만큼 최대 체력이 줄어 있다 (이 판에서만)
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
   d.powerPct += power + mods.powerPct;
   d.magicPowerPct += power + mods.powerPct;
@@ -3530,7 +3548,6 @@ export function recomputeHero(state: GameState): void {
   h.derived = d;
   h.maxHp = d.maxHp;
   h.hp = oldMax > 0 ? clamp(h.hp + (h.maxHp - oldMax), 1, h.maxHp) : h.maxHp;
-  // 의지: 내가 거는 디버프는 길게, 받는 디버프는 짧게
   const wil = curve(CURVES.debuffWil, stats.wil);
   g.armorPct = Math.min(75, curve(CURVES.armor, g.armor) + reduce + mods.armorPct);
   g.evadePct = Math.min(30, g.evadePct);
@@ -3570,7 +3587,6 @@ export function addChest(state: GameState, x: number, y: number, opts: { mimic?:
   return c;
 }
 
-/** 보상 더미를 발밑에 만든다 (이벤트 보상). 이미 무언가 있으면 거기에 더한다 */
 export function giveHere(state: GameState, label: string, items: Item[]): void {
   if (items.length === 0) return;
   const here = accessibleContainer(state);
@@ -3587,14 +3603,12 @@ export function addStash(state: GameState, items: Item[]): void {
   newContainer(state, 'stash', h.x, h.y, '창고', items, true);
 }
 
-/** 몬스터가 쓰러진 자리에 시체가 남는다 (가져갈 것이 있을 때만) */
 export function createCorpse(state: GameState, m: Monster, items: Item[]): void {
   if (items.length === 0) return;
   newContainer(state, 'corpse', m.x, m.y, `${defOf(state, m).name}의 시체`, items, true);
   log(state, 'loot', `${defOf(state, m).name}의 시체에 무언가 남아 있다`);
 }
 
-/** 발밑 컨테이너를 연다. 보물상자는 이때 내용물이 정해진다 */
 export function openContainerHere(state: GameState): void {
   const c = accessibleContainer(state);
   if (c === undefined) return;
@@ -3606,18 +3620,16 @@ export function openContainerHere(state: GameState): void {
   if (c.items.length > 0 || c.kind === 'chest') log(state, 'container', `${c.label}${c.items.length === 0 ? ' (비어 있다)' : ''}`);
 }
 
-/** 파티원이 끝내 쓰러진 자리: 가방과 착용 장비가 유해로 남아 다른 파티원이 챙길 수 있다 */
 export function createRemains(state: GameState, x: number, y: number, label: string, items: Item[]): void {
-  if (items.length === 0) return;
-  newContainer(state, 'corpse', x, y, label, items, true);
+  const filtered = items.filter((it) => it.baseId !== 'goldPouch');
+  if (filtered.length === 0) return;
+  newContainer(state, 'corpse', x, y, label, filtered, true);
 }
 
-/** 발밑(로비는 창고)에 놓는다 */
 export function dropItemHere(state: GameState, item: Item): void {
   dropToGround(state, item);
 }
 
-/** 버린 물건은 발밑 컨테이너에 쌓인다. 로비에서는 창고로 */
 function dropToGround(state: GameState, item: Item): void {
   const here = accessibleContainer(state);
   if (here !== undefined) {
@@ -3681,6 +3693,22 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'take': {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'container' || src.container.id !== cmd.containerId) return true;
+      if (src.item.baseId === 'goldPouch') return true;
+      if (src.item.baseId === 'dungeonGold') {
+        const before = stackCount(src.item);
+        const res = addToBag(state, src.item);
+        if (res === 'none') {
+          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          return true;
+        }
+        if (res === 'some') {
+          log(state, 'loot', `골드 주머니에 ${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G · 주머니 가득 참)`);
+          return true;
+        }
+        removeFromSource(state, src);
+        log(state, 'loot', `골드 주머니에 +${before}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G)`);
+        return true;
+      }
       const before = stackCount(src.item);
       const res = addToBag(state, src.item);
       if (res === 'none') {
@@ -3703,7 +3731,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     }
     case 'split': {
       const src = findSource(state, cmd.itemId);
-      if (src === null || !isConsumable(src.item)) return true;
+      if (src === null || !isConsumable(src.item) || src.item.baseId === 'dungeonGold' || src.item.baseId === 'goldPouch') return true;
       const total = stackCount(src.item);
       const take = Math.floor(cmd.count);
       if (take < 1 || take >= total) return true;
@@ -3746,9 +3774,20 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'place': {
       const src = findSource(state, cmd.itemId);
       if (src === null) return true;
-      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true; // 무기는 다른 무기로 바꿔서만 교체
+      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
+      if (src.item.baseId === 'dungeonGold' && cmd.target === 'bag' && src.from === 'container') {
+        const before = stackCount(src.item);
+        const res = addToBag(state, src.item);
+        if (res === 'none') {
+          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          return true;
+        }
+        if (res === 'all') removeFromSource(state, src);
+        log(state, 'loot', `골드 주머니에 +${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G)`);
+        return true;
+      }
       if (cmd.target === 'pocket' && !pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다 (소모품 불가)');
+        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
         return true;
       }
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, false);
@@ -3805,6 +3844,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'drop': {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from === 'container') return true;
+      if (src.item.baseId === 'goldPouch') {
+        log(state, 'inventory', '골드 주머니는 버리거나 창고에 넣을 수 없다');
+        return true;
+      }
       if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, true);
       const here = accessibleContainer(state);
@@ -3821,7 +3864,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'bag') return true;
       if (!pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다 (소모품 불가)');
+        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
         return true;
       }
       if (findFreeSpot(state.pocket, POCKET_COLS, POCKET_ROWS, src.item) === null) {
@@ -3850,21 +3893,15 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
   }
 }
 
-/**
- * 가방 바꾸기. newBag: 새로 끼울 가방(null이면 벗기) · src: 그 가방이 있던 곳(벗을 때는 장비 칸) ·
- * dropOld: 벗은 가방을 가방에 넣지 않고 발밑(로비는 창고)에 내려놓는다
- */
 function changeBag(state: GameState, newBag: Item | null, src: Source, dropOld: boolean): boolean {
   const old = state.equipment.bag;
   const keep = state.bag.filter((e) => !(src.from === 'bag' && e.item.id === src.item.id));
-  // 끼울 때는 지금 가방이 가방 안으로 들어가고, 벗을 때는(내려놓기가 아니면) 벗은 가방이 들어간다
   const extra: Item[] = [];
   if (newBag !== null && old !== null) extra.push(old);
   if (newBag === null && !dropOld && old !== null) extra.push(old);
   let fit = refitBag(state, newBag, keep, extra);
   let oldToGround = false;
   if (fit === null && newBag !== null && old !== null) {
-    // 지금 가방까지는 안 들어가면 지금 가방만 내려놓는다
     fit = refitBag(state, newBag, keep, []);
     oldToGround = fit !== null;
   }
@@ -3889,18 +3926,18 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (646줄) =====
+===== FILE: src/sim/items.ts (694줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
-// 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
-import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
+// 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
+import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
-export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'bag' | 'weapon' | 'valuable' | 'consumable' | 'material';
+export type SlotKind = 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring' | 'neck' | 'bag' | 'weapon' | 'valuable' | 'consumable' | 'material' | 'pouch' | 'gold';
 
 export const SLOT_LABEL: Record<SlotKind, string> = {
   head: '머리',
@@ -3916,6 +3953,8 @@ export const SLOT_LABEL: Record<SlotKind, string> = {
   valuable: '보물',
   consumable: '소모품',
   material: '재료',
+  pouch: '주머니',
+  gold: '금화',
 };
 
 export const MATERIAL_LABEL: Record<Material, string> = { cloth: '천', leather: '가죽', plate: '판금' };
@@ -3963,7 +4002,7 @@ function consumable(name: string, short: string, value: number, desc: string, cl
   return { name, short, slot: 'consumable', material: null, w: 1, h: 1, value, armor: 0, damage: 0, classes, stack: CONSUMABLE_STACK, desc };
 }
 
-/** 재료: 1×1, 10개까지 겹침. 장비 제작·강화(다음 단계)에 쓴다. 지금은 일일 보상에서만 나온다 */
+/** 재료: 1×1, 10개까지 겹침. 장비 제작·강화(다음 단계)에 쓴다 */
 function material(name: string, short: string, value: number, desc: string): ItemBase {
   return { name, short, slot: 'material', material: null, w: 1, h: 1, value, armor: 0, damage: 0, classes: null, stack: MATERIAL_STACK, desc };
 }
@@ -4063,6 +4102,34 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   toughLeather: material('질긴 가죽', '가죽', 5, '은신처 시설 재료 (침상·약초밭·훈련장) · 제작·강화는 다음 업데이트'),
   arcaneDust: material('마력 가루', '마력가루', 8, '은신처 시설 재료 (약초밭·지도 탁자) · 제작·강화는 다음 업데이트'),
   key: consumable('녹슨 열쇠', '열쇠', 60, '가방에 넣고 잠긴 방의 문으로 걸어가면 문이 열린다 (1개 소모) · 엘리트·네임드·보스·상자에서 드물게 나온다'),
+  goldPouch: {
+    name: '골드 주머니',
+    short: '골드주머니',
+    slot: 'pouch',
+    material: null,
+    w: 1,
+    h: 1,
+    value: 0,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: GOLD_POUCH_MAX,
+    desc: '던전에서 모은 금화를 담는 주머니 (최대 500골드) · 탈출 시 보유 골드로 자동 합산',
+  },
+  dungeonGold: {
+    name: '금화',
+    short: '금화',
+    slot: 'gold',
+    material: null,
+    w: 1,
+    h: 1,
+    value: 1,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: GOLD_POUCH_MAX,
+    desc: '던전에서 발견한 금화 · 획득 시 골드 주머니에 자동으로 합산된다',
+  },
 };
 
 /** 던지는 소모품의 피해와 무력화 피해 */
@@ -4072,13 +4139,20 @@ export const THROW_STATS: Readonly<Partial<Record<string, { damage: number; pois
 };
 
 const ITEM_BASE_IDS: readonly string[] = Object.keys(ITEM_BASES);
-/** 지금 고를 수 있는 직업 중 하나라도 쓸 수 있는 아이템인지 (임시로 뺀 직업 전용 장비는 나오지 않게) */
+/** 지금 고를 수 있는 직업 중 하나라도 쓸 수 있는 아이템인지 */
 export function isPlayableBase(b: ItemBase): boolean {
   return b.classes === null || b.classes.some((c) => PLAYABLE_CLASSES.includes(c));
 }
 
-/** 무작위 드랍 후보 (소모품은 따로 나온다) */
-const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot !== 'consumable' && ITEM_BASES[id].slot !== 'material' && isPlayableBase(ITEM_BASES[id]));
+/** 무작위 드랍 후보 (소모품·재료·주머니·금화는 따로 나온다) */
+const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
+  (id) =>
+    ITEM_BASES[id].slot !== 'consumable' &&
+    ITEM_BASES[id].slot !== 'material' &&
+    ITEM_BASES[id].slot !== 'pouch' &&
+    ITEM_BASES[id].slot !== 'gold' &&
+    isPlayableBase(ITEM_BASES[id]),
+);
 /** 재료 종류 */
 export const MATERIAL_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'material');
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
@@ -4150,10 +4224,10 @@ export function itemBase(item: Item): ItemBase {
   return ITEM_BASES[item.baseId];
 }
 
-/** 겹쳐 쌓이는 것 (소모품·재료) */
+/** 겹쳐 쌓이는 것 (소모품·재료·금화) */
 export function isConsumable(item: Item): boolean {
   const s = itemBase(item).slot;
-  return s === 'consumable' || s === 'material';
+  return s === 'consumable' || s === 'material' || s === 'gold';
 }
 
 /** 겹쳐 있는 개수 (소모품이 아니면 1) */
@@ -4198,9 +4272,10 @@ export function compactStacks(items: readonly Item[]): Item[] {
 }
 
 export function itemTitle(item: Item): string {
+  if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
+  if (item.baseId === 'dungeonGold') return `금화 ${stackCount(item)}골드`;
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
   if (item.name !== undefined) return `[네임드] ${item.name}`;
-  // 보물(팔아서 돈이 되는 잡템)은 이름 옆에 표시한다 [2026-12-13 QA]
   if (itemBase(item).slot === 'valuable') return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name} (보물)`;
   return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}`;
 }
@@ -4212,12 +4287,20 @@ export function itemName(item: Item): string {
 
 /** 가치(골드). 소모품은 개수만큼 */
 export function itemValue(item: Item): number {
+  if (item.baseId === 'goldPouch') return 0;
+  if (item.baseId === 'dungeonGold') return stackCount(item);
   return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item);
 }
 
-/** 기본 정보 한 줄 + 옵션 줄들. 아이템이 차지하는 칸 수는 적지 않는다 (칸 그림으로 보인다) [2026-12-13 QA] */
+/** 기본 정보 한 줄 + 옵션 줄들 */
 export function itemLines(item: Item): string[] {
   const b = itemBase(item);
+  if (b.slot === 'pouch') {
+    return [`보유 금화 · ${stackCount(item)} / ${GOLD_POUCH_MAX} 골드`, b.desc, '입장 전에는 채울 수 없다 · 탈출 성공 시 자동 합산 · 사망 시 소실'];
+  }
+  if (b.slot === 'gold') {
+    return [`금화 · ${stackCount(item)} 골드`, b.desc];
+  }
   if (b.slot === 'consumable') {
     return [`소모품 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
   }
@@ -4257,7 +4340,10 @@ export interface LootCtx {
 
 export function makeItem(state: LootCtx, baseId: string, rarity: Rarity = 'common', count = 1): Item {
   const it: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
-  if (ITEM_BASES[baseId].stack > 1) it.count = Math.max(1, Math.min(ITEM_BASES[baseId].stack, count));
+  if (ITEM_BASES[baseId].stack > 1) {
+    const minCount = baseId === 'goldPouch' ? 0 : 1;
+    it.count = Math.max(minCount, Math.min(ITEM_BASES[baseId].stack, count));
+  }
   return it;
 }
 
@@ -4282,11 +4368,6 @@ function lootInt(state: LootCtx, lo: number, hi: number): number {
   return lo + Math.floor(lootRandom(state) * (hi - lo + 1));
 }
 
-/**
- * 2026-12-13 QA 5차: 높은 등급 아이템 드랍률 약간 너프.
- * 일반 던전: 커먼 64 / 언커먼 25 / 레어 9 / 유니크 2 (%). 나이트메어 던전: 47 / 30 / 17 / 6.
- * 페이즈가 오를수록 레어·유니크가 1%p씩 늘어난다.
- */
 function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 99);
   const shift = state.phaseIdx;
@@ -4299,10 +4380,6 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   return rarity;
 }
 
-/**
- * 옵션 최대치 [확정, 2026-12-13 QA]: 스탯(힘·민첩…) 3 · 모든 스탯 2 · %로 오르는 것 15% · 처치 회복 1%.
- * 저장된 예전 아이템도 불러올 때 이 안으로 자른다 (clampOption).
- */
 export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
   agi: 3,
   det: 3,
@@ -4336,7 +4413,6 @@ export function clampOption(o: ItemOption): ItemOption {
   return max === undefined ? o : { key: o.key, value: Math.max(1, Math.min(max, o.value)) };
 }
 
-/** 옵션 수치 (tier: 커먼 0 ~ 유니크·네임드 3) */
 function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
   const v = optionRoll(state, key, tier);
   return clampOption({ key, value: v }).value;
@@ -4345,10 +4421,8 @@ function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
 function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
   switch (key) {
     case 'all':
-      // 커먼·언커먼 1 · 레어 이상 1~2
       return lootInt(state, 1, tier >= 2 ? 2 : 1);
     case 'atk':
-      // 커먼 1 · 언커먼 1~2 · 레어 이상 1~3
       return lootInt(state, 1, Math.min(3, 1 + tier));
     case 'hp':
       return lootInt(state, 3 + 2 * tier, 6 + 4 * tier);
@@ -4366,7 +4440,6 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'debuffRes':
     case 'extract':
     case 'potion':
-      // 3~6 (커먼) … 9~15 (유니크)
       return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
     case 'evade':
       return lootInt(state, 1, 1 + tier);
@@ -4379,13 +4452,11 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'killHeal':
       return 1;
     default:
-      // 스탯 1개: 커먼 1 · 언커먼 1~2 · 레어 1~3 · 유니크 2~3
       return lootInt(state, tier >= 3 ? 2 : 1, Math.min(3, 1 + tier));
   }
 }
 
-/** 보물(잡템)은 옵션 없이 등급에 따라 가치만 달라진다 */
-/** pool: any 전부 · valuable 보물만 · equip 장비만 (상점 장비 상자) */
+/** pool: any 전부 · valuable 보물만 · equip 장비만 */
 export function rollItem(state: LootCtx, floor: Rarity = 'common', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
   const rarity = rollRarity(state, floor);
   const ids = pool === 'valuable' ? VALUABLE_IDS : pool === 'equip' ? EQUIP_IDS : DROP_IDS;
@@ -4403,7 +4474,7 @@ export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarit
   const baseId = ids[lootInt(state, 0, ids.length - 1)];
   const item: Item = { id: state.nextItemId++, baseId, rarity, options: [], unique: null };
   const slot = ITEM_BASES[baseId].slot;
-  if (slot === 'valuable' || slot === 'bag' || slot === 'consumable' || slot === 'material') return item;
+  if (slot === 'valuable' || slot === 'bag' || slot === 'consumable' || slot === 'material' || slot === 'pouch' || slot === 'gold') return item;
   const [lo, hi] = count0 ?? OPTION_COUNT[rarity];
   const count = Math.min(5, lootInt(state, lo, hi));
   const keys = [...optionPool(slot)];
@@ -4418,27 +4489,29 @@ export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarit
   return item;
 }
 
-/** 등급을 한 칸 올린다 (유니크가 최대) */
 function bump(r: Rarity): Rarity {
   return RARITIES[Math.min(RARITIES.length - 1, RARITIES.indexOf(r) + 1)];
 }
 
-/** 확률(%)로 재료 1~max개 (은신처·제작용) */
 function maybeMaterial(state: GameState, pct: number, max: number, out: Item[]): void {
   if (pct <= 0 || lootInt(state, 0, 99) >= pct || MATERIAL_IDS.length === 0) return;
   const id = MATERIAL_IDS[lootInt(state, 0, MATERIAL_IDS.length - 1)];
   out.push(makeItem(state, id, 'common', lootInt(state, 1, max)));
 }
 
-/** 확률(%)로 녹슨 열쇠 1개 */
 function maybeKey(state: GameState, pct: number, out: Item[]): void {
   if (pct > 0 && lootInt(state, 0, 99) < pct) out.push(makeItem(state, 'key'));
 }
 
+function maybeGold(state: GameState, pct: number, lo: number, hi: number, out: Item[]): void {
+  if (pct > 0 && lootInt(state, 0, 99) < pct) {
+    out.push(makeItem(state, 'dungeonGold', 'common', lootInt(state, lo, hi)));
+  }
+}
+
 /**
- * 보물상자 내용물 (처음 열 때 정해진다). 확률로 회복 물약 1개가 같이 들어 있다.
- * 잠긴 방 상자는 레어 이상 3~4개(유니크 확률 업), 숨겨진 상자는 유니크 1개 확정 + 레어 이상 3개.
- * bonusPct: 1개 더 나올 확률 (퍽)
+ * 보물상자 내용물 (처음 열 때 정해진다).
+ * 잠긴 방 상자는 레어 이상 3~4개, 숨겨진 상자는 유니크 1개 확정 + 레어 이상 3개.
  */
 export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): Item[] {
   const items: Item[] = [];
@@ -4448,6 +4521,7 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 35, items);
     maybeMaterial(state, 100, 4, items);
+    maybeGold(state, 100, 50, 90, items);
     return items;
   }
   if (c?.tier === 'vault') {
@@ -4458,6 +4532,7 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
     }
     maybeKey(state, 10, items);
     maybeMaterial(state, 100, 3, items);
+    maybeGold(state, 100, 35, 65, items);
     return items;
   }
   const n = lootInt(state, CHEST_ITEM_MIN, CHEST_ITEM_MAX) + (bonusPct > 0 && lootInt(state, 0, 99) < bonusPct ? 1 : 0);
@@ -4465,15 +4540,15 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
   if (lootInt(state, 0, 99) < CHEST_POTION_PCT) items.push(makeItem(state, 'potion'));
   maybeKey(state, state.difficulty === 'nightmare' ? 4 : 2, items);
   maybeMaterial(state, state.difficulty === 'nightmare' ? 45 : 30, 2, items);
+  if (state.difficulty === 'nightmare') maybeGold(state, 70, 14, 34, items);
+  else maybeGold(state, 65, 8, 22, items);
   return items;
 }
 
-/** 같은 종류로 등급만 다시 굴린다 */
 function rerollAt(state: LootCtx, it: Item, rarity: Rarity): Item {
   return rollItemOf(state, [it.baseId], rarity);
 }
 
-/** 네임드 고유 유니크: 유니크 랜덤 옵션 + 고정된 고유 옵션 + 고유 이름 */
 export function namedItem(state: LootCtx, loot: NamedLoot): Item {
   const it = rollItemOf(state, [loot.baseId], 'unique', NAMED_OPTION_COUNT);
   it.unique = { key: loot.unique.key, value: loot.unique.value };
@@ -4483,17 +4558,21 @@ export function namedItem(state: LootCtx, loot: NamedLoot): Item {
 
 /**
  * 몬스터 시체에 남는 것. 등급이 높을수록 더 많이·더 좋게.
- * 추격자 레어 이상 2개 + 보물 · 보스 레어 이상 3개(22% 유니크로) + 보물 · 네임드 고유 유니크 + 레어 이상 1개 · 미믹 상자 내용물
  */
 export function monsterLoot(state: GameState, m: Monster): Item[] {
   if (m.kind === 'rival') return [];
   const def = defOf(state, m);
   const items: Item[] = [];
-  if (m.kind === 'stalker') return [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable')];
+  if (m.kind === 'stalker') {
+    const out = [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable')];
+    maybeGold(state, 100, 35, 60, out);
+    return out;
+  }
   if (def.named !== undefined) {
     items.push(namedItem(state, def.named), rollItem(state, 'rare'));
     maybeKey(state, 25, items);
     maybeMaterial(state, 100, 4, items);
+    maybeGold(state, 100, 40, 70, items);
     return items;
   }
   if (def.boss === true) {
@@ -4502,18 +4581,21 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
     maybeMaterial(state, 100, 5, items);
+    maybeGold(state, 100, 70, 120, items);
     return items;
   }
   if (m.kind === 'mimic') {
     const n = lootInt(state, 3, 4);
     for (let i = 0; i < n; i++) items.push(rollItem(state, 'uncommon'));
     maybeKey(state, 10, items);
+    maybeGold(state, 100, 20, 40, items);
     return items;
   }
   if (m.tier === 'nightmare') {
     items.push(rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable'));
     maybeKey(state, 8, items);
     maybeMaterial(state, 60, 3, items);
+    maybeGold(state, 100, 25, 45, items);
     return items;
   }
   if (m.tier === 'elite') {
@@ -4521,11 +4603,14 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     if (lootInt(state, 0, 99) < 40) items.push(rollItem(state));
     maybeKey(state, 3, items);
     maybeMaterial(state, 30, 2, items);
+    maybeGold(state, 85, 14, 28, items);
     return items;
   }
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT) items.push(rollItem(state));
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT / 2) items.push(rollItem(state));
   maybeMaterial(state, 8, 1, items);
+  if (state.difficulty === 'nightmare') maybeGold(state, 65, 8, 18, items);
+  else maybeGold(state, 55, 4, 12, items);
   return items;
 }
 
@@ -4595,23 +4680,23 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/party.ts (420줄) =====
+===== FILE: src/sim/party.ts (423줄) =====
 // 파티 플레이 (방장 기기의 sim): 한 던전에 영웅 최대 2명 (임시, 구조는 4명까지 된다).
 // 칸(PartySlot)마다 영웅·가방·장비·전투를 따로 들고, 기존 1인 로직을 그대로 쓰도록 한 틱 안에서
 // 칸을 하나씩 state에 불러와(loadSlot) 돌린 뒤 되돌려 놓는다(saveSlot). 몬스터 이동·페이즈는 판 전체에서 한 번.
 //
 // 규칙
-//   · 전투는 각자 1:1. 한 몬스터는 한 영웅하고만 싸운다 (Monster.engaged)
-//   · 쓰러지면 바로 죽지 않고 해골로 90초 남는다. 살아 있는 파티원이 옆 칸(대각선 제외)에서 5초 가만히 있으면 살아난다.
-//     살리는 사람은 지금 체력의 절반을 쓰고(최소 1), 살아난 사람은 이 판에서 최대 체력 -20%(최저 60%)에 그 30%로 일어난다
-//   · 90초가 지나거나, 살아 있는 파티원이 없으면 사망. 끝내 죽은 파티원의 가방·착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
-//   · 탈출은 각자. 완전 붕괴 때 안에 남은 영웅은 모두 사망
+// · 전투는 각자 1:1. 한 몬스터는 한 영웅하고만 싸운다 (Monster.engaged)
+// · 쓰러지면 바로 죽지 않고 해골로 90초 남는다. 살아 있는 파티원이 옆 칸(대각선 제외)에서 5초 가만히 있으면 살아난다.
+//   살리는 사람은 지금 체력의 절반을 쓰고(최소 1), 살아난 사람은 이 판에서 최대 체력 -20%(최저 60%)에 그 30%로 일어난다
+// · 90초가 지나거나, 살아 있는 파티원이 없으면 사망. 끝내 죽은 파티원의 가방·착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
+// · 탈출은 각자. 완전 붕괴 때 안에 남은 영웅은 모두 사망
 import { releaseMonsters, stepCombat, tickHeroCooldowns, tickHeroDebuffs } from './combat';
 import { isBlockingTile, LIGHT_RADIUS } from './constants';
 import { addToBag, createRemains, dropItemHere, emptyEquipment, EQUIP_SLOTS, placeInPocket, recomputeHero } from './inventory';
 import { cloneItem } from './items';
 import { stepPhasesHero, stepPhasesWorld } from './phases';
-import { checkCleared, cleanClassSkills, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
+import { checkCleared, cleanClassSkills, ensureGoldPouch, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
 import { emptyCamp } from './camp';
 import type { ClassId, SkillId } from './data';
 import type { CampBonus, Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
@@ -4771,6 +4856,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
   const overflow: Item[] = [...state.stashLeft];
   state.stashLeft = hostLeft;
   for (const it of m.bag) {
+    if (it.baseId === 'goldPouch' || it.baseId === 'dungeonGold') continue;
     const copy = cloneItem(state, it);
     if (addToBag(state, copy) === 'none') overflow.push(copy);
   }
@@ -4779,6 +4865,8 @@ export function addMember(state: GameState, m: MemberInfo): number {
     if (!placeInPocket(state, copy) && addToBag(state, copy) === 'none') overflow.push(copy);
   }
   for (const it of overflow) dropItemHere(state, it);
+  // 던전 전용 빈 골드 주머니(0/500G) 지급
+  ensureGoldPouch(state);
   recomputeHero(state);
   state.hero.hp = state.hero.maxHp;
   state.hero.stamina = state.hero.derived.staminaMax;
@@ -5752,15 +5840,16 @@ function log(state: GameState, type: EventType, text: string, fx?: CombatFx): vo
 }
 
 
-===== FILE: src/sim/populate.ts (183줄) =====
-// 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리.
+===== FILE: src/sim/populate.ts (227줄) =====
+// 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
-import { bossPoolFor, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
+import { bossPoolFor, CLASSES, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
 import { addChest } from './inventory';
+import { baseIdsWhere, isPlayableBase, itemValue, makeItem, rollItemOf, type LootCtx } from './items';
 import { createRng, type Rng } from './rng';
-import type { GameState, Room, SiteKind } from './types';
+import type { GameState, GoblinOffer, Room, SiteKind } from './types';
 import { manhattan } from './util';
 
 const SITE_POOL: readonly SiteKind[] = ['altar', 'fountain', 'rubble', 'strongbox', 'prisoner', 'runes', 'campfire', 'shrine', 'fallen', 'cache', 'mirror'];
@@ -5777,7 +5866,6 @@ function rollTier(rng: Rng, diff: Difficulty, min: MonsterTier = 'normal'): Mons
   return t;
 }
 
-/** 방 바로 바깥에서 방으로 들어오는 바닥 칸 (문이 될 자리) */
 function entrances(state: GameState, r: Room): number[] {
   const out: number[] = [];
   const W = state.width;
@@ -5793,7 +5881,6 @@ function entrances(state: GameState, r: Room): number[] {
   return out;
 }
 
-/** 시작 자리에서 막히지 않은 길로 닿는 칸 */
 function reachable(state: GameState, sx: number, sy: number): Uint8Array {
   const W = state.width;
   const seen = new Uint8Array(W * state.height);
@@ -5824,7 +5911,6 @@ function reachable(state: GameState, sx: number, sy: number): Uint8Array {
   return seen;
 }
 
-/** 잠긴 방 문을 달아 본다. 다른 방이 하나라도 끊기면 되돌린다 */
 function tryLock(state: GameState, r: Room): boolean {
   const doors = entrances(state, r);
   if (doors.length === 0 || doors.length > 6) return false;
@@ -5843,6 +5929,44 @@ function tryLock(state: GameState, r: Room): boolean {
   return true;
 }
 
+function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
+  const offers: GoblinOffer[] = [];
+  const ctx: LootCtx = {
+    lootRng: (rng.int(1, 0x7fffffff) ^ 0x474f424c) >>> 0,
+    nextItemId: state.nextItemId,
+    phaseIdx: 1,
+    difficulty: state.difficulty,
+  };
+  const cls = state.hero.classId;
+  const isEquipSlot = (slot: string): boolean =>
+    slot !== 'valuable' && slot !== 'consumable' && slot !== 'material' && slot !== 'pouch' && slot !== 'gold';
+  const classEquipIds = baseIdsWhere((b) => isEquipSlot(b.slot) && isPlayableBase(b) && (b.classes === null || b.classes.includes(cls)));
+  const allEquipIds = baseIdsWhere((b) => isEquipSlot(b.slot) && isPlayableBase(b));
+
+  // 1. 회복 물약
+  offers.push({ id: 1, item: makeItem(ctx, 'potion', 'common', 1), price: 25, sold: false });
+
+  // 2. 녹슨 열쇠 또는 직업 투척 소모품
+  const thr = CLASSES[cls].throwable;
+  if (thr !== null && rng.int(0, 99) < 45) {
+    offers.push({ id: 2, item: makeItem(ctx, thr, 'common', 2), price: 18, sold: false });
+  } else {
+    offers.push({ id: 2, item: makeItem(ctx, 'key', 'common', 1), price: 65, sold: false });
+  }
+
+  // 3~5. 최소 레어 이상 장비 3종 (레어 90% · 희박한 확률로 유니크 10%)
+  for (let i = 0; i < 3; i++) {
+    const rarity = rng.int(0, 99) < 10 ? 'unique' : 'rare';
+    const pool = i < 2 && classEquipIds.length > 0 ? classEquipIds : allEquipIds;
+    const it = rollItemOf(ctx, pool, rarity);
+    const price = Math.max(45, itemValue(it) * 2);
+    offers.push({ id: 3 + i, item: it, price, sold: false });
+  }
+
+  state.nextItemId = ctx.nextItemId;
+  return offers;
+}
+
 export function populateDungeon(state: GameState): void {
   const rng = createRng((state.seed ^ 0x5bd1e995) >>> 0);
   const diff = state.difficulty;
@@ -5853,10 +5977,8 @@ export function populateDungeon(state: GameState): void {
   const startId = state.roomOf[h.y * state.width + h.x];
   const sc = startId >= 0 ? center(state.rooms[startId]) : { x: h.x, y: h.y };
   const others = state.rooms.filter((r) => r.id !== startId);
-  // 보스방: 시작 방에서 가장 먼 방
   const bossRoom = [...others].sort((a, b) => manhattan(center(b).x, center(b).y, sc.x, sc.y) - manhattan(center(a).x, center(a).y, sc.x, sc.y) || a.id - b.id)[0];
 
-  // 잠긴 방 (다른 방으로 가는 길을 끊지 않는 방만)
   const lockCands = others.filter((r) => r !== bossRoom);
   for (let i = lockCands.length - 1; i > 0; i--) {
     const j = rng.int(0, i);
@@ -5889,7 +6011,6 @@ export function populateDungeon(state: GameState): void {
     state.monsters.push(createMonster(state.monsters.length, kind, p.x, p.y, r.id, tier, true));
   };
 
-  // 네임드 (모든 난이도에서 낮은 확률로 1마리, 엘리트 이상)
   const plain = others.filter((r) => r !== bossRoom && !r.locked);
   const namedRoom = rng.int(0, 99) < NAMED_PCT[diff] && plain.length > 0 ? plain[rng.int(0, plain.length - 1)] : null;
 
@@ -5898,13 +6019,10 @@ export function populateDungeon(state: GameState): void {
       const c = center(room);
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
-      // 나이트메어: 보스도 나이트메어 등급, 호위 2~3 (2026-12-13 QA)
       addMon(rng.pick(bossPool), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
-      // 보스 호위: 나이트메어 2 · 일반 1 (2026-12-13 QA 3차: 살짝 너프, 예전 2~3 · 1~2)
       const guards = diff === 'nightmare' ? 2 : 1;
       for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
     } else if (room.locked) {
-      // 잠긴 방: 엘리트 이상 수비대 + 좋은 상자
       const n = rng.int(2, 3);
       for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
     } else {
@@ -5912,7 +6030,6 @@ export function populateDungeon(state: GameState): void {
       for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
       if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }
-    // 보물상자 (낮은 확률로 미믹). 잠긴 방에는 좋은 상자가 반드시 있다
     if (room.locked) {
       const p = spot(room, true);
       if (p !== null) addChest(state, p.x, p.y, { tier: 'vault' });
@@ -5922,7 +6039,6 @@ export function populateDungeon(state: GameState): void {
     }
   }
 
-  // 이벤트 자리: 서로 다른 방, 가급적 서로 다른 종류
   const siteRooms = plain.filter((r) => r !== namedRoom);
   const pool: SiteKind[] = [...SITE_POOL];
   if (diff === 'nightmare') pool.push('demon');
@@ -5933,6 +6049,22 @@ export function populateDungeon(state: GameState): void {
     if (p === null) continue;
     const kind = pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
     state.sites.push({ id: state.sites.length + 1, kind, x: p.x, y: p.y, used: false });
+  }
+
+  // 던전 내 고블린 상인 배치 (일반 방 중 1곳)
+  const merchRooms = siteRooms.length > 0 ? siteRooms : plain;
+  for (let tries = 0; tries < merchRooms.length; tries++) {
+    const room = merchRooms[(rng.int(0, merchRooms.length - 1) + tries) % merchRooms.length];
+    const p = spot(room, true);
+    if (p === null) continue;
+    state.goblinMerchant = {
+      x: p.x,
+      y: p.y,
+      roomId: room.id,
+      open: false,
+      offers: rollGoblinOffers(state, rng),
+    };
+    break;
   }
 }
 
@@ -5988,8 +6120,8 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/sim.ts (743줄) =====
-import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+===== FILE: src/sim/sim.ts (741줄) =====
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
@@ -6007,11 +6139,13 @@ import {
   openContainerHere,
   placeInBag,
   placeInPocket,
+  pouchGold,
   pushStacked,
   recomputeHero,
   slotsForItem,
+  spendPouchGold,
 } from './inventory';
-import { cloneItem, CONSUMABLE_STACK, makeItem, stackCount } from './items';
+import { cloneItem, CONSUMABLE_STACK, itemTitle, makeItem, stackCount } from './items';
 import { emptyFog, firstExitTick, initPhases, isInFog, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
@@ -6028,31 +6162,19 @@ import { defOf } from './monsters';
 export interface GameOptions {
   seed: number;
   classId: ClassId;
-  /** 페이즈 길이 배율 % (테스트용으로 줄일 때 25 등). 기본 100 */
   timeScalePct?: number;
-  /** 입장 전 로비에서 시작 (창고·장비 정리) */
   lobby?: boolean;
-  /** 저장된 장비. 없거나 무기가 빠지면 기본 장비로 채운다 */
   loadout?: Partial<Record<EquipSlot, Item>> | null;
-  /** 안전 주머니에 들어 있던 아이템 */
   pocket?: readonly Item[];
-  /** 창고 아이템 (로비에서만 꺼낼 수 있다) */
   stash?: readonly Item[];
-  /** 던전 난이도 (로비에서 시작하면 입장할 때 정한다) */
   difficulty?: Difficulty;
-  /** 던전 테마 (지하미궁 · 저주받은 성) */
   dungeonTheme?: DungeonTheme;
-  /** 낀 퍽 (레벨·칸 수는 부르는 쪽에서 맞춰서 넘긴다) */
   perks?: readonly string[];
-  /** 들고 가는 직업 스킬 (최대 2개) */
   classSkills?: readonly SkillId[];
-  /** 은신처·훈련 스킬 보너스 */
   camp?: CampBonus;
-  /** 은신처 지도 탁자 레벨 (탈출구 힌트·입장 시 지도) */
   mapTable?: number;
 }
 
-/** 이 직업이 들고 갈 수 있는 스킬만, 최대 2개 (없으면 첫 직업 스킬) */
 export function cleanClassSkills(classId: ClassId, ids: readonly unknown[] | undefined): SkillId[] {
   const pool = CLASS_SKILLS[classId];
   const out: SkillId[] = [];
@@ -6068,7 +6190,6 @@ const DIRS: Record<Dir, readonly [number, number]> = {
   right: [1, 0],
 };
 
-/** 직업 기본 스탯의 새 영웅 (장비·체력은 equipLoadout + recomputeHero에서) */
 export function newHero(classId: ClassId, x: number, y: number): Hero {
   const cls = CLASSES[classId];
   const skillCds = {} as Record<SkillId, number>;
@@ -6091,6 +6212,8 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     itemCd: 0,
     retreatCd: 0,
     backstepCd: 0,
+    backstepCdMax: 40,
+    backstepEvadeTicks: 0,
     encounterImmune: 0,
     stamina: 0,
     sprint: false,
@@ -6111,6 +6234,17 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     camp: emptyCamp(),
     trainXp: {},
   };
+}
+
+/** 던전 입장 시 가방에 빈 골드 주머니(0/500G) 1개를 자동 지급한다 (입장 전 충전 불가) */
+export function ensureGoldPouch(state: GameState): void {
+  state.bag = state.bag.filter((e) => e.item.baseId !== 'goldPouch' && e.item.baseId !== 'dungeonGold');
+  const pouch = makeItem(state, 'goldPouch', 'common', 0);
+  if (!placeInBag(state, pouch) && state.bag.length > 0) {
+    const last = state.bag.pop();
+    if (last !== undefined) state.stashLeft.push(last.item);
+    placeInBag(state, pouch);
+  }
 }
 
 export function createGame(opts: GameOptions): GameState {
@@ -6156,11 +6290,12 @@ export function createGame(opts: GameOptions): GameState {
     nextItemId: 1,
     extract: null,
     stalkerSpawned: false,
+    endReason: '',
     kills: {},
     sites: [],
+    goblinMerchant: null,
     hiddenSpawned: false,
     doorMsgTick: -999,
-    endReason: '',
     party: null,
     me: 0,
     collapsedAll: false,
@@ -6172,7 +6307,6 @@ export function createGame(opts: GameOptions): GameState {
   equipLoadout(state, opts.loadout ?? null);
   const stashItems = [...state.stashLeft, ...(opts.stash ?? []).map((it) => cloneItem(state, it))];
   state.stashLeft = [];
-  // 안전 주머니에 안 들어가는 것(규칙이 바뀐 경우 등)은 창고로 돌린다
   for (const it of opts.pocket ?? []) {
     const copy = cloneItem(state, it);
     if (!placeInPocket(state, copy)) stashItems.push(copy);
@@ -6182,8 +6316,8 @@ export function createGame(opts: GameOptions): GameState {
   recomputeHero(state);
   state.hero.stamina = state.hero.derived.staminaMax;
   if (startRoom >= 0) state.rooms[startRoom].entered = true;
-  // 몬스터·상자·이벤트·잠긴 방과 페이즈는 던전에 들어설 때 정한다 (로비에서 시작하면 enterDungeon에서)
   if (opts.lobby !== true) {
+    ensureGoldPouch(state);
     populateDungeon(state);
     initPhases(state);
     revealByMapTable(state);
@@ -6193,10 +6327,8 @@ export function createGame(opts: GameOptions): GameState {
   return state;
 }
 
-/** 저장된 장비만 그대로 끼운다 (QA 7차: 기본 장비·소모품 자동 지급 제거 — 사망 시 알몸, 보급품은 로비에서 수동 수령) */
 export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>> | null): void {
   if (loadout === null) return;
-  // 가방을 먼저 끼워야 가방 크기가 정해진다 (뒤에서 가방에 넣는 것들이 들어갈 자리)
   for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag')]) {
     const saved = loadout[slot];
     if (saved === undefined) continue;
@@ -6209,7 +6341,6 @@ export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot
   }
 }
 
-/** 로비 보급품 수동 수령: 현재 직업의 기본 장비(빈 칸 우선 장착, 남은 것은 가방·창고)와 기본 소모품을 지급한다 */
 export function grantStarterSupplies(state: GameState): { equipped: number; toBag: number; toStash: number } {
   const cls = CLASSES[state.hero.classId];
   const stash = state.containers.find((c) => c.kind === 'stash');
@@ -6250,14 +6381,17 @@ export function grantStarterSupplies(state: GameState): { equipped: number; toBa
 }
 
 export interface InteractTarget {
-  kind: 'site' | 'container';
+  kind: 'site' | 'container' | 'goblin';
   label: string;
 }
 
-/** 탐험 중 지금 발밑에서 상호작용할 수 있는 대상 (이벤트 우선, 다음 상자·시체·더미). 버튼 표시와 실행이 같은 규칙을 쓴다 */
 export function interactTarget(state: GameState): InteractTarget | null {
   if (phaseOf(state) !== 'explore') return null;
   const h = state.hero;
+  const gm = state.goblinMerchant;
+  if (gm !== null && gm !== undefined && gm.x === h.x && gm.y === h.y) {
+    return { kind: 'goblin', label: '고블린 상인 그릭' };
+  }
   const s = siteAt(state, h.x, h.y);
   if (s !== undefined) return { kind: 'site', label: SITE_INFO[s.kind].name };
   const c = accessibleContainer(state);
@@ -6265,9 +6399,14 @@ export function interactTarget(state: GameState): InteractTarget | null {
   return null;
 }
 
-/** 발밑 상자·시체·이벤트·미믹과 상호작용한다 (QA 7차: 밟을 때 자동 열림/기습을 없애고 직접 상호작용으로 통일) */
 function interactHere(state: GameState): void {
   const h = state.hero;
+  const gm = state.goblinMerchant;
+  if (gm !== null && gm !== undefined && gm.x === h.x && gm.y === h.y) {
+    gm.open = true;
+    state.events.push({ type: 'site', text: '고블린 상인 그릭: "크크, 반짝이는 금화만 있다면 귀한 물건을 내주지!"' });
+    return;
+  }
   if (siteAt(state, h.x, h.y) !== undefined) {
     openSiteHere(state);
     return;
@@ -6281,10 +6420,6 @@ function interactHere(state: GameState): void {
   if (c.kind === 'chest' || c.items.length > 0) openContainerHere(state);
 }
 
-/**
- * 결투장: 상대 장비로 만든 고스트와 바로 붙는다 (거리 1, 대치).
- * 내 장비로 싸우고 소모품은 없다. 페이즈·안개·탈출구가 없고, 고스트가 쓰러지면 승리(탐험 상태로 돌아옴), 내가 쓰러지면 패배.
- */
 export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus }): GameState {
   const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp });
   state.phase = 'explore';
@@ -6341,16 +6476,12 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
   return state;
 }
 
-/** 로비: 인벤토리 정리 명령 (시간이 흐르지 않고 입력 로그에도 들어가지 않는다) */
 export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) !== 'lobby') return;
   state.events.length = 0;
   handleInventoryCmd(state, cmd);
 }
 
-/**
- * 은신처 지도 탁자: Lv2부터 시작 방 가까운 방 3개, Lv3이면 보스방·잠긴 방도 입장할 때 지도에 보인다
- */
 function revealByMapTable(state: GameState): void {
   const lv = state.mapTable ?? 0;
   if (lv < 2) return;
@@ -6372,26 +6503,22 @@ function revealByMapTable(state: GameState): void {
   }
 }
 
-/** 로비: 직업 스킬 2개를 바꾼다 */
 export function setClassSkills(state: GameState, ids: readonly SkillId[]): void {
   state.hero.classSkills = cleanClassSkills(state.hero.classId, ids);
 }
 
-/** 로비: 은신처·훈련 보너스를 바꾼다 (체력은 가득 찬 채로) */
 export function setCamp(state: GameState, camp: CampBonus): void {
   state.hero.camp = { ...camp };
   recomputeHero(state);
   if (phaseOf(state) === 'lobby') state.hero.hp = state.hero.maxHp;
 }
 
-/** 로비: 퍽을 바꾼다 (체력은 가득 찬 채로) */
 export function setPerks(state: GameState, perks: readonly string[]): void {
   state.hero.perks = [...perks];
   recomputeHero(state);
   if (phaseOf(state) === 'lobby') state.hero.hp = state.hero.maxHp;
 }
 
-/** 던전 입장: 창고에 남긴 것은 따로 보관하고, 난이도에 맞게 던전을 채운 뒤 시간이 흐르기 시작한다 */
 export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = state.dungeonTheme ?? 'dungeon'): void {
   if (phaseOf(state) !== 'lobby') return;
   const stash = state.containers.find((c) => c.kind === 'stash');
@@ -6399,6 +6526,8 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.containers = state.containers.filter((c) => c.kind !== 'stash');
   state.difficulty = difficulty;
   state.dungeonTheme = dungeonTheme;
+  state.goblinMerchant = null;
+  ensureGoldPouch(state);
   populateDungeon(state);
   initPhases(state);
   revealByMapTable(state);
@@ -6406,20 +6535,17 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
-  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at}` });
+  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
 }
 
-/** 1틱 진행. 같은 시드와 같은 입력 열이면 항상 같은 결과가 나온다. */
 export function step(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) === 'lobby') return;
   state.events.length = 0;
   state.tick++;
   if (isOver(state)) return;
   tickHeroCooldowns(state.hero);
-  // 출혈·독은 전투가 끝나도 흐른다
   tickHeroDebuffs(state);
   if (isOver(state)) return;
-  // 저주의 안개 시간은 탐험 중이든 전투 중이든 흐른다
   stepPhases(state);
   if (isOver(state)) return;
   if (phaseOf(state) === 'combat') stepCombat(state, cmd);
@@ -6427,10 +6553,6 @@ export function step(state: GameState, cmd: Cmd): void {
   checkCleared(state);
 }
 
-/**
- * 처음부터 방에 있던 몬스터가 모두 쓰러지면 숨겨진 보물상자가 나타난다.
- * 가급적 저주의 안개 안쪽이면서 지금 서 있는 방이 아닌 곳에 생기고 지도에 정확히 보인다
- */
 export function checkCleared(state: GameState): void {
   if (state.hiddenSpawned || state.rival !== null || state.phase === 'lobby') return;
   if (state.monsters.length === 0 || state.monsters.some((m) => m.roomSpawn && m.alive)) return;
@@ -6442,7 +6564,6 @@ export function checkCleared(state: GameState): void {
   const standing = safe.length > 0 ? safe : openRooms;
   const pool = standing.filter((r) => r.id !== here);
   const list = pool.length > 0 ? pool : standing;
-  // 결정적으로 고른다 (시드·틱 기반)
   for (let k = 0; k < list.length; k++) {
     const room = list[(state.seed + state.tick + k) % list.length];
     const spot = emptyTile(state, room);
@@ -6462,6 +6583,7 @@ function emptyTile(state: GameState, r: Room): { x: number; y: number } | null {
       if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
       if (state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y)) continue;
       if (state.exits.some((e) => e.x === x && e.y === y) || monsterAt(state, x, y) !== undefined) continue;
+      if (state.goblinMerchant?.x === x && state.goblinMerchant?.y === y) continue;
       if (x === state.hero.x && y === state.hero.y) continue;
       return { x, y };
     }
@@ -6469,7 +6591,6 @@ function emptyTile(state: GameState, r: Room): { x: number; y: number } | null {
   return null;
 }
 
-/** 입력 로그를 처음부터 재생한다. 서버 검증과 리플레이에서 같은 함수를 쓴다. */
 export function replay(opts: GameOptions, log: readonly InputLogEntry[], endTick: number): GameState {
   const state = createGame({ ...opts, lobby: false });
   let p = 0;
@@ -6485,7 +6606,6 @@ export function replay(opts: GameOptions, log: readonly InputLogEntry[], endTick
   return state;
 }
 
-/** 상태 비교용 간단한 해시 (클라이언트 결과와 서버 재생 결과 비교 등) */
 export function stateHash(state: GameState): number {
   let hash = 0x811c9dc5;
   const mix = (v: number): void => {
@@ -6535,7 +6655,6 @@ export function stateHash(state: GameState): number {
 
 // ---------------------------------------------------------------------------
 
-/** 타입 좁히기를 피하기 위한 접근자 */
 function phaseOf(state: GameState): Phase {
   return state.phase;
 }
@@ -6553,12 +6672,9 @@ function stepExplore(state: GameState, cmd: Cmd): void {
   exploreAfter(state);
 }
 
-/** 탐험 1틱의 앞부분: 이동 게이지와 입력 (몬스터 이동 전) */
 export function exploreCmd(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   if (h.encounterImmune > 0) h.encounterImmune--;
-  // 이동 게이지: 탐지력에 따라 차고, 가득 차면 입력을 기다린다
-  // 걷는 동안 남은 게이지가 다음 칸으로 넘어가도록 최대치를 한 틱 분량만큼 넉넉히 둔다
   const fill = slowedFill(h.derived.moveFill, h.debuffs);
   h.moveGauge = Math.min(GAUGE_MAX + fill - 1, h.moveGauge + fill);
   if (cmd !== null) {
@@ -6570,23 +6686,41 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
     else if (cmd.kind === 'swap') trySwap(state);
     else if (cmd.kind === 'interact') interactHere(state);
     else if (cmd.kind === 'site') chooseSite(state, cmd.id, cmd.opt);
-    else handleInventoryCmd(state, cmd);
+    else if (cmd.kind === 'goblinClose') {
+      if (state.goblinMerchant !== null && state.goblinMerchant !== undefined) state.goblinMerchant.open = false;
+    } else if (cmd.kind === 'goblinBuy') {
+      buyFromGoblinMerchant(state, cmd.offerId);
+    } else handleInventoryCmd(state, cmd);
   }
 }
 
-/** 탐험 1틱의 뒷부분: 조우 판정 · 시야 · 탈출 충전 (몬스터 이동 후) */
+function buyFromGoblinMerchant(state: GameState, offerId: number): void {
+  const h = state.hero;
+  const gm = state.goblinMerchant;
+  if (gm === null || gm === undefined || !gm.open || gm.x !== h.x || gm.y !== h.y) return;
+  const offer = gm.offers.find((o) => o.id === offerId);
+  if (offer === undefined || offer.sold) return;
+  if (pouchGold(state) < offer.price) {
+    state.events.push({ type: 'inventory', text: `골드 주머니 금화가 부족하다 (${offer.price - pouchGold(state)}골드 모자람)` });
+    return;
+  }
+  const copy = cloneItem(state, offer.item);
+  const res = addToBag(state, copy);
+  if (res === 'none') {
+    state.events.push({ type: 'inventory', text: '가방에 빈칸이 없다' });
+    return;
+  }
+  spendPouchGold(state, offer.price);
+  offer.sold = true;
+  state.events.push({ type: 'loot', text: `고블린 상인 구매: ${itemTitle(offer.item)} (-${offer.price}G · 남음 ${pouchGold(state)}G)` });
+}
+
 export function exploreAfter(state: GameState): void {
-  // 이번 틱에 이미 전투가 시작됐으면(미믹·이벤트 함정) 새로 조우하지 않는다
   if (phaseOf(state) === 'explore') detectEncounter(state);
   if (state.party === null) updateSeen(state);
   if (phaseOf(state) === 'explore') updateExtraction(state);
 }
 
-/**
- * 이동 게이지가 찼을 때의 한 걸음. 달리기를 켜 두었고 스테미너가 있으면 같은 방향으로 한 칸 더 간다.
- * 열린 탈출구 위에 서거나 조우가 일어나면 두 번째 칸은 가지 않는다 (상자·이벤트는 상호작용 전까지 그대로 통과).
- * 남은 게이지는 다음 걸음으로 넘어간다 (평균 이동 시간이 틱 단위로 뭉개지지 않게).
- */
 function moveStep(state: GameState, dir: Dir): void {
   const h = state.hero;
   if (!movePlayer(state, dir)) return;
@@ -6604,7 +6738,6 @@ function moveStep(state: GameState, dir: Dir): void {
   }
 }
 
-/** 한 칸 이동. 움직였으면 true */
 function movePlayer(state: GameState, dir: Dir): boolean {
   const h = state.hero;
   const [dx, dy] = DIRS[dir];
@@ -6621,12 +6754,14 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   h.x = nx;
   h.y = ny;
   if (h.siteId >= 0) h.siteId = -1;
+  if (state.goblinMerchant?.open === true && (state.goblinMerchant.x !== nx || state.goblinMerchant.y !== ny)) {
+    state.goblinMerchant.open = false;
+  }
   revealAround(state);
   enterRoomIfNeeded(state);
   return true;
 }
 
-/** 잠긴 문: 가방에 열쇠가 있으면 1개 쓰고 그 방의 문을 모두 연다 (퍽 '자물쇠 따기'는 한 판에 한 번 열쇠 없이) */
 function tryOpenDoor(state: GameState, x: number, y: number): void {
   const h = state.hero;
   const room = doorRoom(state, x, y);
@@ -6656,7 +6791,6 @@ function tryOpenDoor(state: GameState, x: number, y: number): void {
   state.events.push({ type: 'warn', text: `${how}: 방 ${room.id + 1}의 잠긴 방이 열렸다` });
 }
 
-/** 문 칸이 지키는 방 */
 function doorRoom(state: GameState, x: number, y: number): Room | null {
   for (const [dx, dy] of Object.values(DIRS)) {
     const nx = x + dx;
@@ -6668,7 +6802,6 @@ function doorRoom(state: GameState, x: number, y: number): Room | null {
   return null;
 }
 
-/** 미믹이 깨어나 바로 덤빈다 (기습). 상자는 사라지고, 쓰러뜨리면 시체에 내용물이 남는다 */
 function wakeMimic(state: GameState, containerId: number, x: number, y: number): void {
   state.containers = state.containers.filter((c) => c.id !== containerId);
   const m = createMonster(state.monsters.length, 'mimic', x, y, state.roomOf[y * state.width + x], state.difficulty === 'nightmare' ? 'elite' : 'normal');
@@ -6678,7 +6811,6 @@ function wakeMimic(state: GameState, containerId: number, x: number, y: number):
   startEncounter(state, m, 1, true);
 }
 
-/** 방에 처음 도착하면 그 방의 몬스터를 깨운다 */
 function enterRoomIfNeeded(state: GameState): void {
   const r = state.roomOf[state.hero.y * state.width + state.hero.x];
   state.currentRoom = r;
@@ -6697,14 +6829,13 @@ function enterRoomIfNeeded(state: GameState): void {
       else if (def.boss === true) state.events.push({ type: 'warn', text: `보스방! ${def.name}` });
     }
   }
+  if (state.goblinMerchant?.roomId === r) {
+    state.events.push({ type: 'warn', text: '방 한구석에 암시장 고블린 상인 그릭이 있다!' });
+  }
   const text = activated > 0 ? `방 ${r + 1}에 들어섰다: 몬스터 ${activated}마리가 깨어났다` : `방 ${r + 1}에 들어섰다: 비어 있다`;
   state.events.push({ type: 'room', text });
 }
 
-/**
- * 보이는 활성 몬스터가 조우 거리(근접 1칸 · 원거리 무기 장착 시 3칸) 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
- * 직전 틱에 안 보이던 몬스터가 갑자기 바로 옆에 나타나면 기습이다.
- */
 function detectEncounter(state: GameState): void {
   const h = state.hero;
   if (h.encounterImmune > 0) return;
@@ -6712,9 +6843,8 @@ function detectEncounter(state: GameState): void {
   let best = 99;
   const range = currentWeapon(h).ranged ? RANGED_ENCOUNTER_RANGE : ENCOUNTER_RANGE;
   for (const m of state.monsters) {
-    // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸울 수 없다
     if (!m.alive || !m.active || m.regroup > 0) continue;
-    if (m.engaged >= 0 && m.engaged !== state.me) continue; // 다른 파티원과 싸우는 몬스터
+    if (m.engaged >= 0 && m.engaged !== state.me) continue;
     const d = manhattan(m.x, m.y, h.x, h.y);
     if (d > range || !isVisible(state, m.x, m.y)) continue;
     if (d < best || (d === best && leader !== null && m.id < leader.id)) {
@@ -7425,7 +7555,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (598줄) =====
+===== FILE: src/sim/types.ts (626줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -7464,10 +7594,13 @@ export type Cmd =
   | { kind: 'split'; itemId: number; count: number }
   /** 가방 정리: 큰 것부터 빈틈없이 다시 놓는다 (다 안 들어가면 그대로 둔다) */
   | { kind: 'tidy' }
-  /** 탐험: 발밑 상자·시체·이벤트·미믹 상호작용 */
+  /** 탐험: 발밑 상자·시체·이벤트·미믹·고블린 상인 상호작용 */
   | { kind: 'interact' }
   /** 던전 이벤트 선택지 (opt -1: 그냥 지나간다) */
   | { kind: 'site'; id: number; opt: number }
+  /** 던전 내 고블린 상인 구매 · 닫기 */
+  | { kind: 'goblinBuy'; offerId: number }
+  | { kind: 'goblinClose' }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag';
@@ -7661,6 +7794,23 @@ export interface Site {
   used: boolean;
 }
 
+/** 던전 내 고블린 상인 판매 품목 */
+export interface GoblinOffer {
+  id: number;
+  item: Item;
+  price: number;
+  sold: boolean;
+}
+
+/** 던전 내 고블린 상인 (던전에서 번 골드 주머니의 금화로 즉시 거래) */
+export interface GoblinMerchant {
+  x: number;
+  y: number;
+  roomId: number;
+  open: boolean;
+  offers: GoblinOffer[];
+}
+
 export interface Extraction {
   exitId: number;
   progress: number;
@@ -7693,6 +7843,10 @@ export interface Hero {
   itemCd: number;
   retreatCd: number;
   backstepCd: number;
+  /** 현재 물러나기 쿨타임 최대치 (긴급 회피 패널티 반영용) */
+  backstepCdMax?: number;
+  /** 공격 패턴 직전 선제 물러나기 회피 유효 남은 틱 */
+  backstepEvadeTicks?: number;
   /** 후퇴 직후 조우가 일어나지 않는 남은 틱 */
   encounterImmune: number;
   /** 스테미너 (10배 정수). 달리기에 쓰고 민첩에 따라 차오른다 */
@@ -7807,6 +7961,8 @@ export interface Check {
   dir: SwipeDir;
   difficulty: number;
   grade: Grade | null;
+  /** 긴급 물러나기로 회피된 패턴 여부 */
+  evaded?: boolean;
   /** 막지 못하면 거는 디버프 */
   debuff?: DebuffSpec;
 }
@@ -7965,6 +8121,8 @@ export interface GameState {
   kills: Partial<Record<MonsterKind, number>>;
   /** 던전 이벤트 자리 */
   sites: Site[];
+  /** 던전 내 고블린 상인 */
+  goblinMerchant?: GoblinMerchant | null;
   /** 모든 방을 정리해 숨겨진 상자가 나타났다 */
   hiddenSpawned: boolean;
   /** 잠긴 문 안내를 마지막으로 띄운 틱 (같은 말을 계속 띄우지 않게) */
