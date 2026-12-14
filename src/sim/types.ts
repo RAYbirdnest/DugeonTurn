@@ -478,10 +478,11 @@ export interface CombatFx {
   finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe' | 'mageCollapse';
   /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
   aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
-  /** 마법사 룬 시전 여부·등급·모양 */
+  /** 마법사 룬 시전 여부·등급·모양·속성 대형 스펠 연출 */
   magic?: boolean;
   runeGrade?: 'perfect' | 'good' | 'weak' | 'quick';
   runeShape?: 'line' | 'triangle' | 'zigzag' | 'circle' | 'star';
+  spellVfx?: 'fireball' | 'frost' | 'lightning' | 'shield' | 'meteor' | 'arcane';
   /** 그로기 피니시·조준·룬 정확도 점수 (0~100) */
   score?: number;
   /** 몬스터 기본 공격(평타) 여부 (전방 돌진 연출용) */

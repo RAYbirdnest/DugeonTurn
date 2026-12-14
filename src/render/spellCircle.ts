@@ -1,12 +1,15 @@
-// 마법사 전용 마법진 룬 그리기 (C안 하이브리드: 버튼 1탭 가이드 + 숙련자 자유 그리기 + 2탭/단축키 빠른 시전).
-// 그로기 상태에서는 오망성(☆) 룬을 그려 '비전 붕괴' 피니시를 발동한다.
-// 성능 규칙: 다중 레이어 선·원으로 광채 표현.
-import { currentWeapon, heroActionInfo, heroReady, isCheckPausing } from '../sim/combat';
-import { SKILLS } from '../sim/data';
+// 마법사 전용 별자리 노드 결속 마법진 (한 붓 잇기 시전):
+// 행동 게이지가 100% 차면 마법진 위에 스킬·속성별 빛나는 별자리 노드(3~5개)가 전개된다.
+// 마우스·손가락을 누른 채 1번부터 마지막 노드까지 스윽 이으면 노드가 차례로 점화되고,
+// 마지막 노드에 닿는 즉시 과충전 마법이 폭발한다! (하단 버튼 1클릭=스킬 전환 · 재클릭/단축키=85% 즉시 시전)
+import { activeCheck } from '../judge';
+import { currentWeapon, heroActionInfo, heroReady } from '../sim/combat';
+import { CLASSES, SKILLS, type SkillId } from '../sim/data';
 import type { GameState, HeroAction } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout } from './layout';
 
 export type SpellRune = 'line' | 'triangle' | 'zigzag' | 'circle' | 'star';
+export type SpellTheme = 'fireball' | 'frost' | 'lightning' | 'shield' | 'meteor' | 'arcane';
 
 export interface Pt {
   x: number;
@@ -19,358 +22,245 @@ export interface SpellCircleGeom {
   r: number;
 }
 
+export interface SpellNode extends Pt {
+  index: number;
+}
+
+export interface ConstellationSpec {
+  action: 'basic' | 'classSkill' | 'weaponSkill' | 'classSkill2' | 'groggy';
+  theme: SpellTheme;
+  title: string;
+  color: string;
+  core: string;
+  nodes: SpellNode[];
+  hitR: number;
+}
+
 export interface SpellGuideView {
   selectedAction: HeroAction | null;
-  stroke: readonly Pt[];
+  litCount: number;
+  trail: readonly Pt[];
   feedback: { text: string; color: string; until: number } | null;
 }
 
-export const SPELL_RUNE_GLYPH: Readonly<Record<'basic' | 'classSkill' | 'weaponSkill' | 'classSkill2', string>> = {
-  basic: '─',
+export const SPELL_RUNE_GLYPH: Record<'basic' | 'classSkill' | 'weaponSkill' | 'classSkill2', string> = {
+  basic: '✦',
   classSkill: '△',
-  weaponSkill: 'Z',
-  classSkill2: '○',
+  weaponSkill: '⚡',
+  classSkill2: '◈',
 };
-
-export const RUNE_LABEL: Readonly<Record<SpellRune, string>> = {
-  line: '직선(─)',
-  triangle: '삼각형(△)',
-  zigzag: '번개(Z)',
-  circle: '원(○)',
-  star: '오망성(☆)',
-};
-
-export function spellRuneForAction(action: HeroAction): SpellRune | null {
-  switch (action) {
-    case 'basic':
-      return 'line';
-    case 'classSkill':
-      return 'triangle';
-    case 'weaponSkill':
-      return 'zigzag';
-    case 'classSkill2':
-      return 'circle';
-    default:
-      return null;
-  }
-}
-
-export function spellActionForRune(rune: SpellRune): HeroAction | null {
-  switch (rune) {
-    case 'line':
-      return 'basic';
-    case 'triangle':
-      return 'classSkill';
-    case 'zigzag':
-      return 'weaponSkill';
-    case 'circle':
-      return 'classSkill2';
-    default:
-      return null;
-  }
-}
-
-export function spellCircleGeom(w: number, h: number): SpellCircleGeom {
-  const L = combatLayout(w, h);
-  const cx = L.enemyX;
-  const maxR = Math.min(w * 0.2, h * 0.21, UI.compact ? 86 : 112);
-  const r = Math.max(UI.compact ? 64 : 78, maxR);
-  const cy = Math.min(L.lane.y - r * 0.72, L.enemyGround - r * 0.85);
-  return { cx, cy: Math.max(r + 48 * L.s, cy), r };
-}
 
 export function mageCircleMode(state: GameState): 'cast' | 'groggy' | null {
-  if (state.phase !== 'combat' || state.encounter === null) return null;
+  const enc = state.encounter;
+  if (state.phase !== 'combat' || enc === null) return null;
   const h = state.hero;
   if (h.classId !== 'mage') return null;
-  const enc = state.encounter;
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive) return null;
-  if (enc.checks.some((c) => c.grade === null)) return null;
+  if (activeCheck(state) !== null) return null;
   if (leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0) return 'groggy';
-  if (currentWeapon(h).dmgType === 'magic' && heroReady(h) && !isCheckPausing(enc)) return 'cast';
+  if (currentWeapon(h).dmgType === 'magic' && heroReady(h)) return 'cast';
   return null;
 }
 
-function circleTemplate(steps = 36, ccw = false, phase = 0): Pt[] {
-  const pts: Pt[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const a = phase + (ccw ? -1 : 1) * (i / steps) * Math.PI * 2;
-    pts.push({ x: Math.cos(a) * 0.74, y: Math.sin(a) * 0.74 });
-  }
-  return pts;
+/** 마법진 화면 좌표 (그리기와 노드 결속 판정이 같은 함수를 공유) */
+export function spellCircleGeom(w: number, h: number): SpellCircleGeom {
+  const L = combatLayout(w, h);
+  const maxR = Math.min(w * 0.21, (L.lane.y - L.topBar.y - 44 * L.s) * 0.44);
+  const r = Math.max(UI.touch ? 70 : 62, Math.min(118 * L.s, maxR));
+  const cy = Math.max(L.topBar.y + r + 32 * L.s, Math.min(L.lane.y - r - 26 * L.s, h * 0.43));
+  return { cx: L.enemyX, cy, r };
 }
 
-function starVertices(): Pt[] {
-  const verts: Pt[] = [];
-  for (let k = 0; k < 5; k++) {
-    const a = -Math.PI / 2 + (k * Math.PI * 2) / 5;
-    verts.push({ x: Math.cos(a) * 0.82, y: Math.sin(a) * 0.82 });
+function themeOfSkill(id: SkillId | null): { theme: SpellTheme; color: string; core: string } {
+  switch (id) {
+    case 'fireball':
+      return { theme: 'fireball', color: '#ff7a3a', core: '#ffe8b0' };
+    case 'meteor':
+      return { theme: 'meteor', color: '#ff4e2a', core: '#fff0b8' };
+    case 'frostNova':
+      return { theme: 'frost', color: '#78e6ff', core: '#ffffff' };
+    case 'thunderbolt':
+    case 'chainLightning':
+      return { theme: 'lightning', color: '#b8e8ff', core: '#ffffff' };
+    case 'arcaneShield':
+      return { theme: 'shield', color: '#6ee2ff', core: '#d8f8ff' };
+    default:
+      return { theme: 'arcane', color: '#72c8ff', core: '#e6f6ff' };
   }
-  const order = [0, 2, 4, 1, 3, 0];
-  return order.map((i) => verts[i]);
 }
 
-export function runeGuidePoints(rune: SpellRune): Pt[] {
-  switch (rune) {
-    case 'line':
+/** 정규화 좌표(-1..1)를 마법진 화면 좌표로 변환 */
+function toNodes(norm: readonly (readonly [number, number])[], g: SpellCircleGeom): SpellNode[] {
+  return norm.map(([nx, ny], index) => ({
+    index,
+    x: g.cx + nx * g.r * 0.72,
+    y: g.cy + ny * g.r * 0.72,
+  }));
+}
+
+function patternFor(theme: SpellTheme, groggy: boolean): readonly (readonly [number, number])[] {
+  if (groggy) {
+    // 오망성 별자리 5노드 (위 → 우하 → 좌상 → 우상 → 좌하)
+    const order = [0, 2, 4, 1, 3];
+    return order.map((k) => {
+      const a = -Math.PI / 2 + (k * Math.PI * 2) / 5;
+      return [Math.cos(a), Math.sin(a)] as const;
+    });
+  }
+  switch (theme) {
+    case 'fireball':
+      // 화염 삼각 별자리 (하좌 → 상정점 → 하우 → 중앙 코어)
       return [
-        { x: -0.78, y: 0 },
-        { x: 0.78, y: 0 },
+        [-0.78, 0.58],
+        [0, -0.82],
+        [0.78, 0.58],
+        [0, 0.14],
       ];
-    case 'triangle':
+    case 'frost':
+      // 서리 마름모 결정 (상 → 우 → 하 → 좌)
       return [
-        { x: 0, y: -0.78 },
-        { x: 0.72, y: 0.56 },
-        { x: -0.72, y: 0.56 },
-        { x: 0, y: -0.78 },
+        [0, -0.82],
+        [0.82, 0],
+        [0, 0.82],
+        [-0.82, 0],
       ];
-    case 'zigzag':
+    case 'lightning':
+      // 낙뢰/연쇄 번개 지그재그 (좌상 → 우상 → 좌하 → 우하)
       return [
-        { x: -0.68, y: -0.58 },
-        { x: 0.68, y: -0.58 },
-        { x: -0.68, y: 0.58 },
-        { x: 0.68, y: 0.58 },
+        [-0.76, -0.68],
+        [0.64, -0.32],
+        [-0.58, 0.24],
+        [0.74, 0.72],
       ];
-    case 'circle':
-      return circleTemplate(36, false, -Math.PI / 2);
-    case 'star':
-      return starVertices();
+    case 'shield':
+      // 방벽 아치 (좌하 → 좌상 → 우상 → 우하)
+      return [
+        [-0.78, 0.52],
+        [-0.48, -0.68],
+        [0.48, -0.68],
+        [0.78, 0.52],
+      ];
+    case 'meteor':
+      // 거대 운석 낙하 5노드 (우상 → 상 → 좌상 → 중앙 → 하단 충격점)
+      return [
+        [0.82, -0.68],
+        [0.12, -0.82],
+        [-0.74, -0.34],
+        [0.18, 0.1],
+        [-0.12, 0.82],
+      ];
+    default:
+      // 비전탄 / 비전 폭발 3노드 화살 (좌 → 상/중 → 우)
+      return [
+        [-0.82, 0.18],
+        [0, -0.52],
+        [0.82, 0.18],
+      ];
   }
 }
 
-function pathLength(pts: readonly Pt[]): number {
-  let len = 0;
-  for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-  return len;
+/** 현재 마법진에 펼칠 별자리 액션 결정 (선택된 스킬이 없거나 쿨타임이면 기본 비전탄 자동 선택) */
+export function resolveSpellAction(state: GameState, selected: HeroAction | null): 'basic' | 'classSkill' | 'weaponSkill' | 'classSkill2' | null {
+  const enc = state.encounter;
+  if (enc === null) return null;
+  const info = heroActionInfo(state, enc);
+  const castable = (a: HeroAction | null): a is 'basic' | 'classSkill' | 'weaponSkill' | 'classSkill2' =>
+    (a === 'basic' || a === 'classSkill' || a === 'weaponSkill' || a === 'classSkill2') && info[a].ok;
+  if (castable(selected)) return selected;
+  if (info.basic.ok) return 'basic';
+  for (const a of ['classSkill', 'weaponSkill', 'classSkill2'] as const) if (info[a].ok) return a;
+  return null;
 }
 
-function resample(pts: readonly Pt[], n: number): Pt[] {
-  if (pts.length === 0) return [];
-  if (pts.length === 1) return Array.from({ length: n }, () => ({ x: pts[0].x, y: pts[0].y }));
-  const total = pathLength(pts);
-  if (total < 1e-4) return Array.from({ length: n }, () => ({ x: pts[0].x, y: pts[0].y }));
-  const step = total / (n - 1);
-  const src: Pt[] = pts.map((p) => ({ x: p.x, y: p.y }));
-  const out: Pt[] = [src[0]];
-  let D = 0;
-  let i = 1;
-  while (i < src.length) {
-    const d = Math.hypot(src[i].x - src[i - 1].x, src[i].y - src[i - 1].y);
-    if (D + d >= step) {
-      const t = d > 1e-6 ? (step - D) / d : 0;
-      const q = { x: src[i - 1].x + t * (src[i].x - src[i - 1].x), y: src[i - 1].y + t * (src[i].y - src[i - 1].y) };
-      out.push(q);
-      src.splice(i, 0, q);
-      D = 0;
-      i++;
-    } else {
-      D += d;
-      i++;
-    }
+/** 현재 상태에 맞는 별자리 노드 배치와 색상 테마 반환 (그리기·판정 공용) */
+export function activeConstellation(w: number, h: number, state: GameState, selected: HeroAction | null): ConstellationSpec | null {
+  const mode = mageCircleMode(state);
+  if (mode === null) return null;
+  const g = spellCircleGeom(w, h);
+  const hitR = Math.max(UI.touch ? 34 : 28, g.r * 0.3);
+
+  if (mode === 'groggy') {
+    return {
+      action: 'groggy',
+      theme: 'arcane',
+      title: '비전 붕괴 (오망성 결속)',
+      color: '#ffd24a',
+      core: '#fff7cc',
+      nodes: toNodes(patternFor('arcane', true), g),
+      hitR,
+    };
   }
-  while (out.length < n) out.push({ ...pts[pts.length - 1] });
-  return out.slice(0, n);
-}
 
-function normalizeShape(pts: readonly Pt[]): Pt[] {
-  const n = pts.length;
-  if (n === 0) return [];
-  let cx = 0;
-  let cy = 0;
-  for (const p of pts) {
-    cx += p.x;
-    cy += p.y;
-  }
-  cx /= n;
-  cy /= n;
-  let maxD = 1e-4;
-  for (const p of pts) {
-    const d = Math.hypot(p.x - cx, p.y - cy);
-    if (d > maxD) maxD = d;
-  }
-  return pts.map((p) => ({ x: (p.x - cx) / maxD, y: (p.y - cy) / maxD }));
-}
+  const act = resolveSpellAction(state, selected);
+  if (act === null) return null;
+  const hero = state.hero;
+  const cs = hero.classSkills ?? [CLASSES[hero.classId].classSkill];
+  let skillId: SkillId | null = null;
+  if (act === 'classSkill') skillId = cs[0] ?? CLASSES[hero.classId].classSkill;
+  else if (act === 'classSkill2') skillId = cs[1] ?? null;
+  else if (act === 'weaponSkill') skillId = currentWeapon(hero).skill;
 
-function meanDist(a: readonly Pt[], b: readonly Pt[]): number {
-  let s = 0;
-  for (let i = 0; i < a.length; i++) s += Math.hypot(a[i].x - b[i].x, a[i].y - b[i].y);
-  return s / a.length;
-}
-
-function variantTemplates(rune: SpellRune): Pt[][] {
-  const N = 40;
-  const variants: Pt[][] = [];
-  const pushBoth = (poly: Pt[]): void => {
-    const r1 = normalizeShape(resample(poly, N));
-    variants.push(r1);
-    variants.push([...r1].reverse());
+  const th = themeOfSkill(skillId);
+  const title = skillId !== null ? SKILLS[skillId].name : '비전탄';
+  return {
+    action: act,
+    theme: th.theme,
+    title,
+    color: th.color,
+    core: th.core,
+    nodes: toNodes(patternFor(th.theme, false), g),
+    hitR,
   };
-  if (rune === 'line') {
-    pushBoth([
-      { x: -1, y: 0 },
-      { x: 1, y: 0 },
-    ]);
-    pushBoth([
-      { x: -1, y: -0.25 },
-      { x: 1, y: 0.25 },
-    ]);
-    pushBoth([
-      { x: -1, y: 0.25 },
-      { x: 1, y: -0.25 },
-    ]);
-    return variants;
-  }
-  if (rune === 'triangle') {
-    const v = [
-      { x: 0, y: -0.82 },
-      { x: 0.74, y: 0.56 },
-      { x: -0.74, y: 0.56 },
-    ];
-    for (let s = 0; s < 3; s++) {
-      pushBoth([v[s], v[(s + 1) % 3], v[(s + 2) % 3], v[s]]);
-    }
-    return variants;
-  }
-  if (rune === 'zigzag') {
-    const z1 = [
-      { x: -0.7, y: -0.6 },
-      { x: 0.7, y: -0.6 },
-      { x: -0.7, y: 0.6 },
-      { x: 0.7, y: 0.6 },
-    ];
-    const z2 = z1.map((p) => ({ x: -p.x, y: p.y }));
-    const z3 = [
-      { x: -0.6, y: -0.7 },
-      { x: -0.6, y: 0.7 },
-      { x: 0.6, y: -0.7 },
-      { x: 0.6, y: 0.7 },
-    ];
-    pushBoth(z1);
-    pushBoth(z2);
-    pushBoth(z3);
-    return variants;
-  }
-  if (rune === 'circle') {
-    for (let k = 0; k < 8; k++) {
-      const ph = (k * Math.PI * 2) / 8;
-      variants.push(normalizeShape(resample(circleTemplate(36, false, ph), N)));
-      variants.push(normalizeShape(resample(circleTemplate(36, true, ph), N)));
-    }
-    return variants;
-  }
-  const base = starVertices().slice(0, 5);
-  for (let s = 0; s < 5; s++) {
-    const seq: Pt[] = [];
-    for (let k = 0; k <= 5; k++) seq.push(base[(s + k) % 5]);
-    pushBoth(seq);
-  }
-  return variants;
 }
 
-const TEMPLATE_CACHE = new Map<SpellRune, Pt[][]>();
-function templatesFor(rune: SpellRune): Pt[][] {
-  let hit = TEMPLATE_CACHE.get(rune);
-  if (hit === undefined) {
-    hit = variantTemplates(rune);
-    TEMPLATE_CACHE.set(rune, hit);
-  }
-  return hit;
-}
-
-function matchRune(pts: readonly Pt[], rune: SpellRune): { score: number; dist: number } {
-  const N = 40;
-  const norm = normalizeShape(resample(pts, N));
-  let best = 999;
-  for (const tpl of templatesFor(rune)) {
-    const d = meanDist(norm, tpl);
-    if (d < best) best = d;
-  }
-  const totalLen = pathLength(pts);
-  const endDist = Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].y - pts[0].y);
-  const straightness = totalLen > 1e-4 ? endDist / totalLen : 0;
-  const closedness = totalLen > 1e-4 ? 1 - endDist / (totalLen * 0.45) : 0;
-
-  let adj = best;
-  if (rune === 'line') {
-    if (straightness > 0.86) adj *= 0.65;
-    else if (straightness < 0.6) adj += 0.35;
-  } else if (rune === 'circle') {
-    const radii = norm.map((p) => Math.hypot(p.x, p.y));
-    const avgR = radii.reduce((a, b) => a + b, 0) / radii.length;
-    const stdR = Math.sqrt(radii.reduce((a, r) => a + (r - avgR) * (r - avgR), 0) / radii.length);
-    if (closedness > 0.35 && stdR < 0.16) adj *= 0.72;
-    else if (straightness > 0.7) adj += 0.45;
-  } else if (rune === 'triangle') {
-    if (straightness > 0.75) adj += 0.45;
-    const radii = norm.map((p) => Math.hypot(p.x, p.y));
-    const avgR = radii.reduce((a, b) => a + b, 0) / radii.length;
-    const stdR = Math.sqrt(radii.reduce((a, r) => a + (r - avgR) * (r - avgR), 0) / radii.length);
-    if (stdR < 0.11) adj += 0.12;
-  } else if (rune === 'zigzag') {
-    if (straightness > 0.82) adj += 0.4;
-    if (closedness > 0.65) adj += 0.25;
-  } else if (rune === 'star') {
-    adj *= 0.84;
-  }
-
-  const raw = Math.round(100 - Math.max(0, adj - 0.1) * 135);
-  return { score: Math.max(10, Math.min(100, raw)), dist: adj };
-}
-
-export function evaluateGuidedStroke(pts: readonly Pt[], rune: SpellRune, geom: SpellCircleGeom): number {
-  const len = pathLength(pts);
-  if (len < geom.r * 0.32) return 45;
-  const m = matchRune(pts, rune);
-  return Math.max(20, Math.min(100, m.score + 6));
-}
-
-export function classifySpellStroke(
-  pts: readonly Pt[],
-  geom: SpellCircleGeom,
-  allowed: readonly SpellRune[],
-): { rune: SpellRune; score: number } | null {
-  if (allowed.length === 0 || pts.length < 3) return null;
-  const len = pathLength(pts);
-  if (len < geom.r * 0.36) return null;
-  let bestRune: SpellRune | null = null;
-  let bestDist = 999;
-  let bestScore = 0;
-  for (const r of allowed) {
-    const res = matchRune(pts, r);
-    if (res.dist < bestDist) {
-      bestDist = res.dist;
-      bestRune = r;
-      bestScore = res.score;
+/**
+ * 포인터가 이동할 때 다음 노드에 닿았는지 검사해 결속을 진행시킨다.
+ * 마지막 노드까지 모두 결속되면 completed=true와 함께 속도·정밀도 기반 점수(75~100)를 반환한다.
+ */
+export function advanceConstellation(
+  x: number,
+  y: number,
+  spec: ConstellationSpec,
+  litCount: number,
+  startedAt: number,
+  now: number,
+  trail: readonly Pt[],
+): { litCount: number; litNew: boolean; completed: boolean; score: number } {
+  let lit = litCount;
+  let litNew = false;
+  while (lit < spec.nodes.length) {
+    const nd = spec.nodes[lit];
+    // 첫 노드는 살짝 더 넉넉하게 잡아 시작 스트레스를 없앤다
+    const rad = lit === 0 ? spec.hitR * 1.2 : spec.hitR;
+    if (Math.hypot(x - nd.x, y - nd.y) <= rad) {
+      lit++;
+      litNew = true;
+    } else {
+      break;
     }
   }
-  if (bestRune === null || bestDist > 0.68) return null;
-  return { rune: bestRune, score: bestScore };
+  const completed = lit >= spec.nodes.length;
+  if (!completed) return { litCount: lit, litNew, completed: false, score: 0 };
+
+  // 점수 계산: 빠른 한 붓 결속 + 경로가 직선에서 크게 벗어나지 않을수록 85~100점(완벽 과충전 135%)
+  const elapsedMs = Math.max(80, now - startedAt);
+  const speedBonus = elapsedMs <= 750 ? 15 : elapsedMs <= 1300 ? 10 : 4;
+  let idealLen = 0;
+  for (let i = 1; i < spec.nodes.length; i++) {
+    idealLen += Math.hypot(spec.nodes[i].x - spec.nodes[i - 1].x, spec.nodes[i].y - spec.nodes[i - 1].y);
+  }
+  let drawnLen = 0;
+  for (let i = 1; i < trail.length; i++) {
+    drawnLen += Math.hypot(trail[i].x - trail[i - 1].x, trail[i].y - trail[i - 1].y);
+  }
+  const ratio = idealLen > 1 ? drawnLen / idealLen : 1;
+  const cleanBonus = ratio <= 1.38 ? 14 : ratio <= 1.75 ? 9 : 3;
+  const score = Math.max(72, Math.min(100, 74 + speedBonus + cleanBonus));
+  return { litCount: lit, litNew, completed: true, score };
 }
 
-function strokePolyline(
-  ctx: CanvasRenderingContext2D,
-  pts: readonly Pt[],
-  color: string,
-  width: number,
-  dashed = false,
-  alpha = 1,
-): void {
-  if (pts.length < 2) return;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  if (dashed) ctx.setLineDash([7, 6]);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = width;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-  ctx.stroke();
-  ctx.restore();
-}
-
+/** 전투 화면 중앙에 별자리 노드 결속 마법진을 그린다 (shadowBlur 미사용) */
 export function drawSpellCircle(
   ctx: CanvasRenderingContext2D,
   L: CombatLayout,
@@ -380,158 +270,193 @@ export function drawSpellCircle(
   now: number,
   guide: SpellGuideView | null,
 ): void {
-  const mode = mageCircleMode(state);
-  if (mode === null || state.encounter === null) return;
+  const spec = activeConstellation(w, h, state, guide?.selectedAction ?? null);
+  if (spec === null) return;
   const g = spellCircleGeom(w, h);
-  const { cx, cy, r } = g;
-  const isGroggy = mode === 'groggy';
-  const mainCol = isGroggy ? '#ffd24a' : '#72d8ff';
-  const subCol = isGroggy ? '#ff9f4a' : '#5caeff';
-  const pulse = 0.78 + 0.22 * Math.sin(now / 220);
+  const s = L.s;
+  const lit = Math.max(0, Math.min(spec.nodes.length, guide?.litCount ?? 0));
+  const progress = spec.nodes.length > 0 ? lit / spec.nodes.length : 0;
+  const col = spec.color;
+  const rotSpeed = 1 + progress * 3.2;
 
   ctx.save();
-  const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r * 1.15);
-  grad.addColorStop(0, isGroggy ? 'rgba(42,26,8,0.42)' : 'rgba(10,24,46,0.44)');
-  grad.addColorStop(0.75, isGroggy ? 'rgba(26,14,6,0.28)' : 'rgba(8,16,32,0.3)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
+  // 배경 반투명 오라 (점화될수록 밝아짐)
+  const bg = ctx.createRadialGradient(g.cx, g.cy, g.r * 0.08, g.cx, g.cy, g.r * 1.15);
+  bg.addColorStop(0, `rgba(22,34,58,${0.32 + progress * 0.25})`);
+  bg.addColorStop(0.75, `rgba(10,16,30,${0.26 + progress * 0.16})`);
+  bg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = bg;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 1.15, 0, Math.PI * 2);
+  ctx.arc(g.cx, g.cy, g.r * 1.15, 0, Math.PI * 2);
   ctx.fill();
 
-  const rot = (now / (isGroggy ? 1600 : 3200)) % (Math.PI * 2);
-  ctx.strokeStyle = isGroggy ? `rgba(255,210,74,${0.55 + 0.25 * pulse})` : `rgba(114,216,255,${0.48 + 0.24 * pulse})`;
-  ctx.lineWidth = 2.2 * L.s;
+  // 외곽 이중 마법진 회전 고리 (결속 진행에 따라 가속 & 굵기 증가)
+  ctx.save();
+  ctx.translate(g.cx, g.cy);
+  ctx.rotate((now / 2600) * rotSpeed);
+  ctx.strokeStyle = col;
+  ctx.globalAlpha = 0.48 + progress * 0.45;
+  ctx.lineWidth = (2 + progress * 2) * s;
   ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.arc(0, 0, g.r, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = isGroggy ? 'rgba(255,154,74,0.38)' : 'rgba(92,174,255,0.32)';
-  ctx.lineWidth = 1.2 * L.s;
-  ctx.setLineDash([6 * L.s, 5 * L.s]);
+  // 외곽 8방향 룬 눈금
+  ctx.lineWidth = 1.4 * s;
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * g.r * 0.9, Math.sin(a) * g.r * 0.9);
+    ctx.lineTo(Math.cos(a) * g.r * 1.06, Math.sin(a) * g.r * 1.06);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 내곽 육각형 마법진 (역회전)
+  ctx.save();
+  ctx.translate(g.cx, g.cy);
+  ctx.rotate((-now / 3200) * rotSpeed);
+  ctx.strokeStyle = col;
+  ctx.globalAlpha = 0.25 + progress * 0.45;
+  ctx.lineWidth = 1.4 * s;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.89, rot, rot + Math.PI * 2);
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const vx = Math.cos(a) * g.r * 0.84;
+    const vy = Math.sin(a) * g.r * 0.84;
+    if (i === 0) ctx.moveTo(vx, vy);
+    else ctx.lineTo(vx, vy);
+  }
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+
+  // 미결속 별자리 점선 가이드
+  ctx.save();
+  ctx.strokeStyle = col;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 2.2 * s;
+  ctx.setLineDash([6 * s, 5 * s]);
+  ctx.beginPath();
+  spec.nodes.forEach((nd, idx) => {
+    if (idx === 0) ctx.moveTo(nd.x, nd.y);
+    else ctx.lineTo(nd.x, nd.y);
+  });
   ctx.stroke();
   ctx.setLineDash([]);
+  ctx.restore();
 
-  for (let i = 0; i < 8; i++) {
-    const a = rot * (isGroggy ? 1.5 : 0.7) + (i * Math.PI) / 4;
-    const px = cx + Math.cos(a) * r * 0.945;
-    const py = cy + Math.sin(a) * r * 0.945;
-    ctx.fillStyle = i % 2 === 0 ? mainCol : subCol;
-    ctx.globalAlpha = i % 2 === 0 ? 0.85 : 0.45;
+  // 결속 완료된 별자리 네온 에너지 선
+  if (lit >= 2) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 10 * s;
     ctx.beginPath();
-    ctx.arc(px, py, (i % 2 === 0 ? 2.6 : 1.7) * L.s, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  let targetRune: SpellRune | null = null;
-  let title = '';
-  let sub = '';
-  const info = heroActionInfo(state, state.encounter);
-  const hero = state.hero;
-  const cs = hero.classSkills ?? ['fireball'];
-  const wSkillName = SKILLS[currentWeapon(hero).skill].name;
-
-  if (isGroggy) {
-    targetRune = 'star';
-    title = '☆ 오망성 그려 비전 붕괴!';
-    sub = '마법진 안에 별(☆)을 그리거나 클릭 · SPACE';
-  } else if (guide !== null && guide.selectedAction !== null) {
-    targetRune = spellRuneForAction(guide.selectedAction);
-    const act = guide.selectedAction;
-    const ai = info[act];
-    title = `${targetRune !== null ? RUNE_LABEL[targetRune] : ''} · ${ai.label}`;
-    sub = '점선을 따라 그리면 최대 135% · 같은 버튼 재탭=즉시(85%)';
-  } else {
-    title = '마법진 시전 준비';
-    sub = '바로 룬 그리기(─ △ Z ○) · 또는 아래 버튼 1탭 가이드';
-  }
-
-  if (targetRune !== null) {
-    const raw = runeGuidePoints(targetRune);
-    const screenPts = raw.map((p) => ({ x: cx + p.x * r * 0.78, y: cy + p.y * r * 0.78 }));
-    strokePolyline(ctx, screenPts, mainCol, 10 * L.s, false, 0.22);
-    strokePolyline(ctx, screenPts, isGroggy ? '#ffe078' : '#9ae6ff', 2.6 * L.s, true, 0.85);
-
-    const p0 = screenPts[0];
-    ctx.fillStyle = mainCol;
-    ctx.beginPath();
-    ctx.arc(p0.x, p0.y, (5.5 + 1.8 * pulse) * L.s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(p0.x, p0.y, 2.4 * L.s, 0, Math.PI * 2);
-    ctx.fill();
-
-    const dense = resample(screenPts, 48);
-    const t = ((now / (isGroggy ? 1400 : 1200)) % 1) * (dense.length - 1);
-    const head = dense[Math.min(dense.length - 1, Math.floor(t))];
-    ctx.fillStyle = mainCol;
-    ctx.globalAlpha = 0.28;
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, 10 * L.s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 0.6;
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, 6.2 * L.s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, 3.6 * L.s, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    const hints: { act: 'basic' | 'classSkill' | 'weaponSkill' | 'classSkill2'; glyph: string; name: string; dx: number; dy: number }[] = [
-      { act: 'basic', glyph: '─', name: '비전탄', dx: 0, dy: -0.44 },
-      { act: 'classSkill', glyph: '△', name: SKILLS[cs[0] ?? 'fireball'].name, dx: -0.46, dy: 0.04 },
-      { act: 'weaponSkill', glyph: 'Z', name: wSkillName, dx: 0.46, dy: 0.04 },
-      { act: 'classSkill2', glyph: '○', name: cs[1] !== undefined ? SKILLS[cs[1]].name : '-', dx: 0, dy: 0.46 },
-    ];
-    for (const hi of hints) {
-      const ok = info[hi.act].ok;
-      const hx = cx + hi.dx * r;
-      const hy = cy + hi.dy * r;
-      ctx.font = `bold ${fontPx(16 * L.s)}px ${FONT}`;
-      ctx.fillStyle = ok ? 'rgba(180,236,255,0.86)' : 'rgba(130,145,165,0.32)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(hi.glyph, hx, hy - 5 * L.s);
-      ctx.font = `${fontPx(9.5 * L.s)}px ${FONT}`;
-      ctx.fillStyle = ok ? 'rgba(215,238,255,0.72)' : 'rgba(120,130,145,0.28)';
-      ctx.fillText(hi.name, hx, hy + 10 * L.s);
+    for (let i = 0; i < lit; i++) {
+      const nd = spec.nodes[i];
+      if (i === 0) ctx.moveTo(nd.x, nd.y);
+      else ctx.lineTo(nd.x, nd.y);
     }
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = spec.core;
+    ctx.globalAlpha = 0.96;
+    ctx.lineWidth = 3.2 * s;
+    ctx.stroke();
+    ctx.restore();
   }
 
-  const stroke = guide?.stroke ?? [];
-  if (stroke.length >= 2) {
-    strokePolyline(ctx, stroke, mainCol, 13 * L.s, false, 0.2);
-    strokePolyline(ctx, stroke, mainCol, 6.5 * L.s, false, 0.78);
-    strokePolyline(ctx, stroke, '#ffffff', 2.4 * L.s, false, 0.96);
-    const tip = stroke[stroke.length - 1];
-    ctx.fillStyle = mainCol;
-    ctx.globalAlpha = 0.35;
+  // 드래그 중인 실시간 마력 실선 (마지막 점화 노드 → 현재 커서)
+  const trail = guide?.trail ?? [];
+  if (lit > 0 && trail.length > 0) {
+    const anchor = spec.nodes[lit - 1];
+    const tip = trail[trail.length - 1];
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 7 * s;
     ctx.beginPath();
-    ctx.arc(tip.x, tip.y, 9 * L.s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(tip.x, tip.y, 4.2 * L.s, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(anchor.x, anchor.y);
+    ctx.lineTo(tip.x, tip.y);
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 2.2 * s;
+    ctx.stroke();
+    ctx.restore();
   }
+
+  // 별자리 노드(1..N) 그리기
+  const pulse = 0.65 + 0.35 * Math.sin(now / 110);
+  spec.nodes.forEach((nd, i) => {
+    const isLit = i < lit;
+    const isNext = i === lit;
+    const nr = (isNext ? 15 : isLit ? 13 : 11.5) * s;
+
+    ctx.save();
+    if (isNext) {
+      // 다음 목표 노드 수축 펄스 링
+      const ringT = (now % 760) / 760;
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = (1 - ringT) * 0.85;
+      ctx.lineWidth = 2.4 * s;
+      ctx.beginPath();
+      ctx.arc(nd.x, nd.y, nr * (1.05 + ringT * 1.1), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (isLit) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath();
+      ctx.arc(nd.x, nd.y, nr * 1.55, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = isLit ? col : isNext ? 'rgba(22,36,58,0.94)' : 'rgba(14,18,28,0.82)';
+    ctx.beginPath();
+    ctx.arc(nd.x, nd.y, nr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isLit ? '#ffffff' : isNext ? spec.core : col;
+    ctx.globalAlpha = isLit || isNext ? 0.96 * (isNext ? 0.78 + 0.22 * pulse : 1) : 0.6;
+    ctx.lineWidth = (isNext ? 2.8 : 1.8) * s;
+    ctx.stroke();
+
+    ctx.font = `bold ${fontPx(11.5 * s, 15)}px ${FONT}`;
+    ctx.fillStyle = isLit ? '#121620' : isNext ? '#ffffff' : spec.core;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(isLit ? '★' : String(i + 1), nd.x, nd.y + 0.5);
+    ctx.restore();
+  });
+
+  // 마법진 상단 타이틀 · 하단 안내
+  const titleY = g.cy - g.r - 12 * s;
+  ctx.font = `bold ${fontPx(12.5 * s, 16)}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillStyle = spec.core;
+  ctx.fillText(`✦ ${spec.title} (${lit}/${spec.nodes.length})`, g.cx, titleY);
 
   const fb = guide?.feedback ?? null;
-  const showFb = fb !== null && now < fb.until;
-  const capY = cy + r + 10 * L.s;
-  ctx.textAlign = 'center';
+  const hasFb = fb !== null && now < fb.until;
+  const subText = hasFb
+    ? fb.text
+    : spec.action === 'groggy'
+      ? '1→5번 별을 한 붓으로 이어 비전 붕괴!'
+      : '1번부터 순서대로 드래그 결속 (과충전 135%) · 버튼 재클릭 즉시';
+  ctx.font = `bold ${fontPx(10.5 * s, 13)}px ${FONT}`;
   ctx.textBaseline = 'top';
-  ctx.font = `bold ${fontPx(12 * L.s)}px ${FONT}`;
-  ctx.fillStyle = showFb ? fb.color : mainCol;
-  ctx.fillText(showFb ? fb.text : title, cx, capY);
-  ctx.font = `${fontPx(10 * L.s)}px ${FONT}`;
-  ctx.fillStyle = 'rgba(220,234,248,0.82)';
-  ctx.fillText(sub, cx, capY + 15 * L.s);
+  ctx.fillStyle = hasFb ? fb.color : col;
+  ctx.fillText(subText, g.cx, g.cy + g.r + 7 * s);
+
   ctx.restore();
 }
