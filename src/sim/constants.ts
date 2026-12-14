@@ -28,6 +28,15 @@ export const LIGHT_RADIUS = 6;
  * 2026-12-13 QA: 지금은 근접 직업뿐이라 바로 옆 칸(1)까지 와야 전투가 걸린다 (예전 3). 원거리 직업을 다시 넣을 때 다시 정한다
  */
 export const ENCOUNTER_RANGE = 1;
+/** 원거리 무기 장착 시 탐험 조우 거리(타일): 시야가 통하는 3칸 이내에서 원거리 조우 */
+export const RANGED_ENCOUNTER_RANGE = 3;
+/** 원거리 공통 거리별 피해 배율(%) [거리 1 근접, 거리 2 중거리(최적), 거리 3 원거리] */
+export const RANGED_DIST_DMG_PCT: readonly [number, number, number] = [80, 100, 90];
+/** 레인저 조준 원 정밀 사격 배율(%) · 버튼/Q 빠른 속사 배율(%) */
+export const RANGER_AIM_MIN_PCT = 85;
+export const RANGER_AIM_MID_PCT = 110;
+export const RANGER_AIM_MAX_PCT = 135;
+export const RANGER_QUICK_SHOT_PCT = 88;
 /** 전투 시작 시 후위로 합류하는 거리 */
 export const FOLLOWER_RANGE = 4;
 /** 전투 중 맵에서 다가온 몬스터가 증원으로 합류하는 거리 */
@@ -98,6 +107,9 @@ export const GROGGY_BARB_MIN_HITS = 1;
 export const GROGGY_BARB_MAX_HITS = 3;
 export const GROGGY_BARB_BASE_PCT = 45;
 export const GROGGY_BARB_FORCE_BONUS_PCT = 20;
+/** 레인저: 심장 관통 (기본 3초 1발, 4.4초+ 2발 · 수축 저격 링 정확도 0~100%로 155%~320% + 그로기 시간 보너스) */
+export const GROGGY_RANGER_BASE_PCT = 155;
+export const GROGGY_RANGER_BULLSEYE_BONUS_PCT = 165;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;

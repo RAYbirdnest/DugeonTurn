@@ -20,7 +20,9 @@ export type WeaponId =
   | 'kiteShield'
   | 'zweihander'
   | 'rapier'
-  | 'stiletto';
+  | 'stiletto'
+  | 'longbow'
+  | 'crossbow';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -48,7 +50,14 @@ export type SkillId =
   | 'poisonDart'
   | 'vanish'
   | 'throatCut'
-  | 'deathDance';
+  | 'deathDance'
+  // 0.34 레인저 무기·직업 스킬
+  | 'heavyDraw'
+  | 'boltVolley'
+  | 'snareArrow'
+  | 'rapidFire'
+  | 'hunterMark'
+  | 'piercingSnipe';
 export type MonsterKind =
   | 'goblin'
   | 'skeletonArcher'
@@ -144,7 +153,9 @@ export interface WeaponDef {
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   longsword: { name: '한손검', ranged: false, minRange: 1, maxRange: 1, damage: 14, skill: 'cleave', guardPct: 0 },
   roundShield: { name: '원형 방패', ranged: false, minRange: 1, maxRange: 1, damage: 7, skill: 'shieldBash', guardPct: 15 },
-  shortbow: { name: '단궁', ranged: true, minRange: 2, maxRange: 3, damage: 12, skill: 'piercingShot', guardPct: 0 },
+  shortbow: { name: '단궁', ranged: true, minRange: 1, maxRange: 3, damage: 12, skill: 'piercingShot', guardPct: 0 },
+  longbow: { name: '장궁', ranged: true, minRange: 1, maxRange: 3, damage: 16, skill: 'heavyDraw', guardPct: 0 },
+  crossbow: { name: '석궁', ranged: true, minRange: 1, maxRange: 3, damage: 18, skill: 'boltVolley', guardPct: 0 },
   shortsword: { name: '숏소드', ranged: false, minRange: 1, maxRange: 1, damage: 10, skill: 'doubleSlash', guardPct: 0 },
   greataxe: { name: '양손 전투도끼', ranged: false, minRange: 1, maxRange: 1, damage: 20, skill: 'whirlwind', guardPct: 0 },
   handaxe: { name: '한손 도끼', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'skullCrack', guardPct: 0 },
@@ -224,14 +235,20 @@ export const SKILL_IDS: readonly SkillId[] = [
   'vanish',
   'throatCut',
   'deathDance',
+  'heavyDraw',
+  'boltVolley',
+  'snareArrow',
+  'rapidFire',
+  'hunterMark',
+  'piercingSnipe',
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
   crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '묵직하게 내리쳐 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', debuff: db('weaken', 5) },
-  backstepShot: { name: '백스텝 사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 5, distanceDelta: 1, pierceFollowersPct: 0 , desc: '쏘고 나서 한 걸음 물러난다 (거리 +1)' },
+  backstepShot: { name: '백스텝 사격', cd: 80, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 1, pierceFollowersPct: 0, desc: '쏘고 나서 한 걸음 물러난다 (거리 +1)' },
   cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) , desc: '크게 베어 4초 동안 출혈을 남긴다' },
   shieldBash: { name: '방패 밀치기', cd: 80, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) , desc: '방패로 밀쳐 거리를 1 벌리고, 4초 동안 둔화시킨다 (둔화: 상대 행동이 느려짐)' },
-  piercingShot: { name: '관통 사격', cd: 70, minRange: 2, maxRange: 3, powerPct: 160, poise: 10, distanceDelta: 0, pierceFollowersPct: 50 , desc: '선두를 꿰뚫어 바로 뒤 상대에게도 50% 피해를 준다' },
+  piercingShot: { name: '관통 사격', cd: 70, minRange: 1, maxRange: 3, powerPct: 155, poise: 12, distanceDelta: 0, pierceFollowersPct: 50, desc: '선두를 꿰뚫어 바로 뒤 상대에게도 50% 피해를 준다' },
   doubleSlash: { name: '연속 베기', cd: 60, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 , desc: '재빠른 일격. 쿨타임이 짧다' },
   savageStrike: { name: '야만의 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '온 힘으로 내려쳐 무력화 피해가 크고, 출혈을 남긴다', debuff: db('bleed', 5, 4) },
   whirlwind: { name: '회전 베기', cd: 80, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '몸을 돌려 베어 후위 모두에게도 60% 피해를 주고, 출혈을 남긴다', debuff: db('bleed', 4, 3) },
@@ -254,6 +271,13 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   vanish: { name: '그림자 숨기', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '공격하지 않고 그림자에 숨는다. 다음 공격이 치명타가 되고 행동 게이지 60%를 바로 돌려받는다' },
   throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '목을 그어 상대가 준비하던 기술을 끊고 출혈을 남긴다' },
   deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막을 수 없는 찌르기를 5번 퍼붓는다' },
+  // ---- 0.34 레인저 무기·직업 스킬 ----
+  heavyDraw: { name: '강사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 180, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3), desc: '활시위를 끝까지 당겨 쏘아 큰 무력화 피해와 4초 출혈을 남긴다' },
+  boltVolley: { name: '볼트 연사', cd: 80, minRange: 1, maxRange: 3, powerPct: 85, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, pierceGuard: true, desc: '막을 수 없는 석궁 볼트를 2연발로 쏜다' },
+  snareArrow: { name: '속박 화살', cd: 90, minRange: 1, maxRange: 3, powerPct: 125, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 5), desc: '발을 묶는 화살을 쏘아 상대를 5초 동안 둔화시킨다 (둔화: 상대 행동이 느려짐)' },
+  rapidFire: { name: '속사', cd: 100, minRange: 1, maxRange: 3, powerPct: 65, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '빠르게 화살을 3연발로 쏜다' },
+  hunterMark: { name: '사냥꾼의 표식', cd: 130, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 50, desc: '공격하지 않고 약점을 포착한다. 다음 공격이 치명타(조준 과녁 확대)가 되고 행동 게이지 50%를 돌려받는다' },
+  piercingSnipe: { name: '관통 저격', cd: 160, minRange: 1, maxRange: 3, powerPct: 245, poise: 35, distanceDelta: 0, pierceFollowersPct: 70, pierceGuard: true, desc: '막을 수 없는 정밀 저격. 선두를 꿰뚫어 바로 뒤 상대에게도 70% 피해를 준다' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -261,7 +285,7 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
   warrior: ['crushingBlow', 'shieldCharge', 'rally', 'sweep', 'judgment'],
   barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate'],
   rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance'],
-  ranger: ['backstepShot'],
+  ranger: ['backstepShot', 'snareArrow', 'rapidFire', 'hunterMark', 'piercingSnipe'],
 };
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
@@ -315,11 +339,8 @@ export interface ClassDef {
 }
 
 export const CLASS_IDS: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
-/**
- * 지금 고를 수 있는 직업. 원거리 직업(레인저)은 거리·선공권 규칙이 정리될 때까지 임시로 뺀다.
- * 데이터는 남겨 두고, 원거리 전용 장비(단궁)도 드랍·상인 입고에서 뺀다.
- */
-export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue'];
+/** 지금 고를 수 있는 직업 (v0.34: 원거리 규칙 확정과 함께 레인저 정식 복귀) */
+export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
 
 export const CLASSES: Record<ClassId, ClassDef> = {
   warrior: {
@@ -365,8 +386,8 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '레인저',
     short: '레',
     color: '#4fae6f',
-    trait: '원거리 선공권 · 회피 12% · 빠른 이동',
-    // (임시 제외) 탐지력·민첩이 높고 힘·활력이 낮다 (합 105)
+    trait: '원거리 선공권 · 조준 원 정밀 사격 · 회피 12% · 천·가죽만 착용',
+    // 탐지력·민첩·재주가 높고 힘·활력이 낮다 (합 105)
     stats: { agi: 19, det: 21, dex: 18, str: 12, int: 13, vit: 12, wil: 10 },
     classSkill: 'backstepShot',
     evadePct: 12,

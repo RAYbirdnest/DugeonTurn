@@ -16,6 +16,8 @@ import {
   GROGGY_BARB_MAX_HITS,
   GROGGY_BARB_MIN_HITS,
   GROGGY_CRIT_PCT,
+  GROGGY_RANGER_BASE_PCT,
+  GROGGY_RANGER_BULLSEYE_BONUS_PCT,
   GROGGY_ROGUE_BASE_PCT,
   GROGGY_ROGUE_CENTER_BONUS_PCT,
   GROGGY_ROGUE_MAX_SPOTS,
@@ -32,6 +34,11 @@ import {
   LEADER_PATTERN_FREQ_PCT,
   MAX_DISTANCE,
   MULTI_BEAT_GAP_TICKS,
+  RANGED_DIST_DMG_PCT,
+  RANGER_AIM_MAX_PCT,
+  RANGER_AIM_MID_PCT,
+  RANGER_AIM_MIN_PCT,
+  RANGER_QUICK_SHOT_PCT,
   REDUCTION_PCT,
   REGROUP_TICKS,
   REINFORCE_RANGE,
@@ -85,6 +92,14 @@ export function currentWeapon(h: Hero): WeaponDef {
   return atk > 0 ? { ...def, damage: def.damage + atk } : def;
 }
 
+/** 원거리 무기 거리별 피해 배율(%) [거리 1: 80% · 거리 2: 100% · 거리 3: 90%]. 근접 무기는 100% */
+export function rangedDistPct(h: Hero, dist: number): number {
+  if (!currentWeapon(h).ranged) return 100;
+  const d = clamp(dist, 1, MAX_DISTANCE);
+  const base = RANGED_DIST_DMG_PCT[d - 1] ?? 100;
+  return d === 1 ? Math.min(100, base + (h.mods?.rangedClosePct ?? 0)) : base;
+}
+
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
 export function effectiveCd(h: Hero, id: SkillId): number {
   return Math.max(1, pct(SKILLS[id].cd, 100 - h.derived.cdrPct));
@@ -104,6 +119,8 @@ export function groggySlashCount(groggyTicks: number, classId?: ClassId): number
       return clamp(Math.floor(groggyTicks / 24), 1, 2);
     case 'barbarian':
       return clamp(Math.floor((groggyTicks + 4) / 16), GROGGY_BARB_MIN_HITS, GROGGY_BARB_MAX_HITS);
+    case 'ranger':
+      return clamp(Math.floor(groggyTicks / 22), 1, 2);
     default:
       return clamp(Math.floor((groggyTicks + 2) / GROGGY_SLASH_TICKS_PER_HIT), GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS);
   }
@@ -210,34 +227,40 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     }
     if (outOfRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
     // 버튼에는 계수와 예상 피해를 보인다 (예: 240% · 48)
-    const est = s.noHit === true ? '' : ` · ${skillDamage(h, id)}`;
+    const est = s.noHit === true ? '' : ` · ${skillDamage(h, id, d)}`;
     const parts = skillCoefParts(id);
     return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
   };
   const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
   const classSkill2: ActionInfo =
     cs[1] !== undefined ? skill(cs[1], true) : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+  const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const basic: ActionInfo =
     d > w.maxRange
       ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
-      : { label: '기본 공격', ok: true, note: d < w.minRange ? '너무 가까움: 피해 절반' : `물리 100% · ${basicDamage(h)}`, color: DMG_COLOR.phys };
-  const move: ActionInfo = w.ranged
-    ? h.backstepCd > 0
+      : h.classId === 'ranger' && w.ranged
+        ? { label: '빠른 속사', ok: true, note: `과녁 클릭 · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
+        : { label: '기본 공격', ok: true, note: `물리 ${distMult}% · ${basicDamage(h, d)}`, color: DMG_COLOR.phys };
+  const approach: ActionInfo = { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 근접' };
+  const retreatStep: ActionInfo =
+    h.backstepCd > 0
       ? { label: '물러나기', ok: false, note: `${((h.backstepCd * TICK_MS) / 1000).toFixed(1)}초` }
-      : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 가장 멂' }
-    : { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 붙어 있음' };
-  return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), move };
+      : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 원거리' };
+  const move: ActionInfo = w.ranged ? retreatStep : approach;
+  return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
 /** 스킬 한 번의 예상 피해 (막힘·치명타 제외, 여러 번 치면 한 번 피해) */
-export function skillDamage(h: Hero, id: SkillId): number {
+export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
   const s = SKILLS[id];
-  return Math.max(1, pct(pct(currentWeapon(h).damage, s.powerPct), 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
+  const distMult = dist !== undefined && currentWeapon(h).ranged ? rangedDistPct(h, dist) : 100;
+  return Math.max(1, pct(pct(pct(currentWeapon(h).damage, s.powerPct), distMult), 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
 }
 
 /** 기본 공격의 예상 피해 */
-export function basicDamage(h: Hero): number {
-  return Math.max(1, pct(currentWeapon(h).damage, 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
+export function basicDamage(h: Hero, dist?: number): number {
+  const distMult = dist !== undefined && currentWeapon(h).ranged ? rangedDistPct(h, dist) : 100;
+  return Math.max(1, pct(pct(currentWeapon(h).damage, distMult), 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
 }
 
 export function retreatChance(state: GameState, enc: Encounter): number {
@@ -389,7 +412,16 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
     for (const fid of enc.followerIds) cancelChecks(enc, state.monsters[fid]);
   }
   const head = prefix !== undefined ? `${prefix}: ${defOf(state, m).name}` : defOf(state, m).name;
-  const tag = cls === 'rogue' ? `약점 ${hits}곳 노출` : cls === 'warrior' ? `승리의 일격 ${hits}회 가능` : cls === 'barbarian' ? `두개골 분쇄 ${hits}타 가능` : `난도질 ${hits}타 가능`;
+  const tag =
+    cls === 'rogue'
+      ? `약점 ${hits}곳 노출`
+      : cls === 'warrior'
+        ? `승리의 일격 ${hits}회 가능`
+        : cls === 'barbarian'
+          ? `두개골 분쇄 ${hits}타 가능`
+          : cls === 'ranger'
+            ? `심장 관통 ${hits}발 가능`
+            : `난도질 ${hits}타 가능`;
   log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · ${tag}`);
   onGroggy(state, enc);
 }
@@ -550,7 +582,7 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
       tryRetreat(state, enc);
       return;
     case 'act':
-      heroAct(state, enc, cmd.action);
+      heroAct(state, enc, cmd.action, cmd.aimScore);
       return;
     default:
       return;
@@ -612,6 +644,16 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
     return;
   }
 
+  if (cls === 'ranger') {
+    leader.groggyHitsLeft = left - 1;
+    const timeBonus = Math.floor((totalTicks * 8) / 10);
+    const powerPct = GROGGY_RANGER_BASE_PCT + Math.floor((score * GROGGY_RANGER_BULLSEYE_BONUS_PCT) / 100) + timeBonus;
+    const label = score >= 88 ? '심장 관통 급소!' : score >= 55 ? '심장 관통!' : '급소 저격';
+    log(state, 'heroAct', `${label} (${score}%)`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, finisher: 'rangerSnipe', score } });
+    heroStrike(state, enc, leader, w.damage, powerPct, 0, label, { pierceGuard: true });
+    return;
+  }
+
   leader.groggyHitsLeft = left - 1;
   const hitNum = max - left + 1;
   log(state, 'heroAct', `난도질 ${hitNum}/${max}`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: `난도질 ${hitNum}`, ranged: w.ranged } });
@@ -655,13 +697,23 @@ function heroTurn(state: GameState, enc: Encounter): void {
 }
 
 /** 플레이어가 고른 행동. 게이지가 덜 찼거나(예약 불가) 쓸 수 없는 행동이면 아무 일도 없다 */
-function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
+function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?: number): void {
   const h = state.hero;
   if (!heroReady(h)) return;
   const info = heroActionInfo(state, enc)[action];
   if (!info.ok) return;
   const w = currentWeapon(h);
   h.combatGauge = 0;
+  const doRetreatStep = (): void => {
+    changeDistance(enc, 1);
+    h.backstepCd = BACKSTEP_CD_TICKS;
+    const refund = h.mods?.backstepRefundPct ?? 0;
+    if (refund > 0) {
+      h.combatGauge = Math.min(GAUGE_MAX, pct(GAUGE_MAX, refund));
+      log(state, 'perk', `가벼운 발걸음! 게이지 +${refund}%`);
+    }
+    log(state, 'heroAct', `뒤로 물러났다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '물러나기' } });
+  };
   switch (action) {
     case 'classSkill':
     case 'classSkill2':
@@ -682,12 +734,16 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
       useHeroSkill(state, enc, id, action !== 'weaponSkill');
       return;
     }
+    case 'approach':
+      changeDistance(enc, -1);
+      log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
+      return;
+    case 'retreatStep':
+      doRetreatStep();
+      return;
     case 'move':
-      if (w.ranged) {
-        changeDistance(enc, 1);
-        h.backstepCd = BACKSTEP_CD_TICKS;
-        log(state, 'heroAct', `뒤로 물러났다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '물러나기' } });
-      } else {
+      if (w.ranged) doRetreatStep();
+      else {
         changeDistance(enc, -1);
         log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
       }
@@ -699,12 +755,40 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
         log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
         return;
       }
+      const distMult = w.ranged ? rangedDistPct(h, d) : 100;
+      const target = state.monsters[enc.leaderId];
+      const opener = takeOpener(state, target);
+      // 레인저 원거리 무기: 조준 원 클릭 시 정밀 사격(85/110/135%), 버튼/Q 시 빠른 속사(88%)
+      if (h.classId === 'ranger' && w.ranged) {
+        if (typeof aimScore === 'number' && Number.isFinite(aimScore)) {
+          const sc = clamp(Math.floor(aimScore), 0, 100);
+          const sweetBonus = h.mods?.aimSweetPct ?? 0;
+          const sweetCut = sweetBonus > 0 ? 74 : 82;
+          const aimGrade: 'bullseye' | 'inner' | 'outer' = sc >= sweetCut ? 'bullseye' : sc >= 45 ? 'inner' : 'outer';
+          const aimPct = aimGrade === 'bullseye' ? RANGER_AIM_MAX_PCT + sweetBonus : aimGrade === 'inner' ? RANGER_AIM_MID_PCT : RANGER_AIM_MIN_PCT;
+          const poise = aimGrade === 'bullseye' ? 10 : aimGrade === 'inner' ? 7 : 5;
+          const label = aimGrade === 'bullseye' ? '급소 조준!' : aimGrade === 'inner' ? '정밀 사격' : '조준 사격';
+          const finalPct = pct(aimPct, distMult);
+          log(state, 'heroAct', `${label} (${distMult}%)`, {
+            fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, aimGrade, score: sc },
+          });
+          heroStrike(state, enc, target, w.damage, finalPct, poise, label, {
+            opener,
+            pierceGuard: aimGrade === 'bullseye' && sweetBonus > 0,
+          });
+        } else {
+          const finalPct = pct(RANGER_QUICK_SHOT_PCT, distMult);
+          log(state, 'heroAct', `빠른 속사 (${distMult}%)`, {
+            fx: { target: 'enemy', kind: 'cast', amount: 0, label: '빠른 속사', ranged: true, aimGrade: 'quick' },
+          });
+          heroStrike(state, enc, target, w.damage, finalPct, 5, '빠른 속사', { opener });
+        }
+        return;
+      }
       const basicDebuff = w.onHit?.debuff.kind;
       log(state, 'heroAct', '기본 공격', {
         fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged, ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}) },
       });
-      const target = state.monsters[enc.leaderId];
-      const opener = takeOpener(state, target);
       // 퍽 '처형': 체력이 낮은 상대는 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
       const exec = h.mods?.executePct ?? 0;
       if (exec > 0 && target.hp * 100 <= target.maxHp * exec) {
@@ -714,8 +798,8 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
           damageMonster(state, enc, target, target.hp, 0, '처형', 'crit');
           return;
         }
-        heroStrike(state, enc, target, pct(w.damage, d < w.minRange ? 50 : 100), 200, 5, `${w.name} 처형 일격`, { opener });
-      } else heroStrike(state, enc, target, pct(w.damage, d < w.minRange ? 50 : 100), 100, 5, `${w.name} 공격`, { opener });
+        heroStrike(state, enc, target, w.damage, pct(200, distMult), 5, `${w.name} 처형 일격`, { opener });
+      } else heroStrike(state, enc, target, w.damage, distMult, 5, `${w.name} 공격`, { opener });
       if (w.onHit !== undefined && inCombat(state) && target.alive && rngPercent(state) < w.onHit.pct) debuffMonster(state, target, w.onHit.debuff);
       return;
     }
@@ -753,9 +837,10 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill:
     }
     mult = 200;
   }
+  const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
-    heroStrike(state, enc, target, w.damage, pct(s.powerPct, mult), s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
+    heroStrike(state, enc, target, w.damage, pct(pct(s.powerPct, mult), distMult), s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
       extraPct: extra,
       pierceGuard: s.pierceGuard === true,
       opener: i === 0 && opener,
@@ -768,7 +853,7 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill:
     const list = s.pierceAll === true ? targets : targets.slice(0, 1);
     for (const t of list) {
       if (!t.alive || !enc.followerIds.includes(t.id)) continue;
-      const dmg = Math.max(1, pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), 100 + h.derived.powerPct + extra));
+      const dmg = Math.max(1, pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), 100 + h.derived.powerPct + extra));
       damageMonster(state, enc, t, dmg, 0, `${s.name} ${s.pierceAll === true ? '휩쓸기' : '관통'}`);
       if (!inCombat(state)) return;
       if (s.pierceAll === true && s.debuff !== undefined && t.alive) debuffMonster(state, t, s.debuff, s.debuff.stacks ?? 1);
@@ -798,6 +883,10 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
   if (s.distanceDelta !== 0) {
     changeDistance(enc, s.distanceDelta);
     log(state, 'distance', `거리 ${enc.distance}`);
+    if (s.distanceDelta > 0 && (h.mods?.backstepRefundPct ?? 0) > 0) {
+      h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, h.mods.backstepRefundPct)));
+      log(state, 'perk', `가벼운 발걸음! 게이지 +${h.mods.backstepRefundPct}%`);
+    }
   }
 }
 

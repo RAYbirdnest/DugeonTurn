@@ -67,6 +67,9 @@ export interface CombatLayout {
   axe: Rect;
   potion: Rect;
   retreat: Rect;
+  /** 전 직업 공통 거리 조절 버튼: 다가가기(거리 -1) · 물러나기(거리 +1) */
+  approach: Rect;
+  retreatStep: Rect;
   distance: Rect;
   /** 판정 레인: 양쪽 끝(또는 방향별 한쪽)에서 노트가 흘러와 정중앙 과녁에 겹칠 때 입력한다 */
   lane: Rect;
@@ -106,8 +109,15 @@ export function combatLayout(w: number, h: number): CombatLayout {
   const topBar = { x: w * 0.22, y: pad, w: w * 0.56, h: 62 * s };
   const info = { x: w - pad - 220 * s, y: topBar.y + topBar.h + pad, w: 220 * s, h: 200 * s };
   const log = { x: pad, y: topBar.y + topBar.h + pad, w: 320 * s, h: 150 * s };
-  // 거리 막대는 레인 위 (사이에 '받아치기! (SPACE)' 한 줄이 들어갈 자리)
-  const distance = { x: w / 2 - 130 * s, y: lane.y - pad - 22 * s - 34 * s, w: 260 * s, h: 34 * s };
+  // 전술 거리 트랙 + 양옆 공통 다가가기/물러나기 버튼 (판정 레인 위 중앙)
+  const distH = 38 * s;
+  const distY = lane.y - pad - 24 * s - distH;
+  const distW = 248 * s;
+  const moveW = 96 * s;
+  const moveGap = 8 * s;
+  const distance = { x: w / 2 - distW / 2, y: distY, w: distW, h: distH };
+  const approach = { x: distance.x - moveGap - moveW, y: distY, w: moveW, h: distH };
+  const retreatStep = { x: distance.x + distW + moveGap, y: distY, w: moveW, h: distH };
   return {
     s,
     topBar,
@@ -120,11 +130,13 @@ export function combatLayout(w: number, h: number): CombatLayout {
     axe,
     potion,
     retreat,
+    approach,
+    retreatStep,
     distance,
     lane,
     enemyX: w / 2,
-    enemyGround: distance.y - pad * 2.5,
-    enemySize: Math.min(h * 0.5, w * 0.34),
+    enemyGround: distance.y - pad * 2.4,
+    enemySize: Math.min(h * 0.48, w * 0.33),
   };
 }
 
@@ -159,11 +171,20 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
   const info = { x: w - pad - 200 * s, y: topBar.y + topBar.h + pad, w: 200 * s, h: Math.max(60, potion.y - pad - (topBar.y + topBar.h + pad)) };
   const log = { x: pad, y: topBar.y + topBar.h + pad, w: 250 * s, h: Math.max(40, retreat.y - pad - (topBar.y + topBar.h + pad)) };
   const dx = portrait.x + portrait.w + pad;
-  const distance = { x: dx, y: h - pad - 30 * s, w: Math.max(110, swap.x - pad - dx), h: 30 * s };
+  const dw = Math.max(120, swap.x - pad - dx);
+  const distH = Math.round(34 * s);
+  const distance = { x: dx, y: h - pad - distH, w: dw, h: distH };
+  // 모바일: 초상화 오른쪽 빈 공간(거리 트랙 바로 위)에 공통 다가가기/물러나기 버튼 배치
+  const moveH = Math.max(36, distance.y - portrait.y - 4);
+  const moveY = distance.y - 4 - moveH;
+  const moveGap = 6;
+  const moveW = (dw - moveGap) / 2;
+  const approach = { x: dx, y: moveY, w: moveW, h: moveH };
+  const retreatStep = { x: dx + moveW + moveGap, y: moveY, w: moveW, h: moveH };
   // 판정 레인과 중앙 과녁: 화면 정중앙 대칭 (왼손 행동 버튼과 오른손 물약·교체 사이)
   const laneH = Math.max(46, Math.round(50 * s));
   const halfAvail = Math.max(92, Math.min(w / 2 - px, potion.x - pad - w / 2));
-  const lane = { x: w / 2 - halfAvail, y: Math.min(distance.y, portrait.y) - 8 - laneH, w: halfAvail * 2, h: laneH };
+  const lane = { x: w / 2 - halfAvail, y: Math.min(moveY, portrait.y) - 8 - laneH, w: halfAvail * 2, h: laneH };
   const tapSz = Math.max(68, Math.round(laneH * 1.38));
   const tap = { x: w / 2 - tapSz / 2, y: lane.y + lane.h / 2 - tapSz / 2, w: tapSz, h: tapSz };
   return {
@@ -178,11 +199,13 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
     axe,
     potion,
     retreat,
+    approach,
+    retreatStep,
     distance,
     lane,
     enemyX: w / 2,
     enemyGround: lane.y - pad - 14 * s,
-    enemySize: Math.min(h * 0.46, w * 0.3),
+    enemySize: Math.min(h * 0.44, w * 0.29),
   };
 }
 

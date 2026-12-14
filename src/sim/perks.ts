@@ -125,6 +125,13 @@ export interface PerkMods {
   venomMaster: number;
   /** 도적 암살: 그로기 상대에게 쓴 직업 스킬은 체력 % 이하면 바로 쓰러뜨린다 (보스·네임드 피해 2배) */
   assassinatePct: number;
+  // ---- 레인저 특수 퍽 (0.34) ----
+  /** 레인저 매의 눈: 원거리 조준 정중앙 추가 피해 +% · 정중앙 판정 확대 */
+  aimSweetPct: number;
+  /** 레인저 영거리 사격: 거리 1 원거리 피해 배율 +%p (80% → 95%) */
+  rangedClosePct: number;
+  /** 레인저 가벼운 발걸음: 물러나기·백스텝 사격 후 행동 게이지 환급 +% */
+  backstepRefundPct: number;
 }
 
 export function emptyMods(): PerkMods {
@@ -191,6 +198,9 @@ export function emptyMods(): PerkMods {
     sprintStealth: 0,
     venomMaster: 0,
     assassinatePct: 0,
+    aimSweetPct: 0,
+    rangedClosePct: 0,
+    backstepRefundPct: 0,
   };
 }
 
@@ -248,8 +258,18 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['r2_venom', '독의 대가', '독이 5중첩까지 쌓이고, 독에 걸린 상대를 쓰러뜨리면 후위 모두에게 독이 옮는다', { venomMaster: 1 }],
     ['r2_assassin', '암살', '그로기에 빠진 상대의 체력이 30% 이하일 때 직업 스킬을 쓰면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)', { assassinatePct: 30 }],
   ]),
-  // 레인저는 임시로 뺀 직업이라 퍽이 없다
-  ranger: [],
+  ranger: perks('ranger', [
+    ['rg_eagle_eye', '매의 눈', '원거리 조준 사격 정중앙(급소) 피해 +25% · 정중앙 판정 범위 확대 및 방어 무시', { aimSweetPct: 25 }],
+    ['rg_first_arrow', '기선 제압', '전투마다 첫 공격은 막히지 않는 치명타가 된다', { vitalStrike: 1 }],
+    ['rg_swift_retreat', '가벼운 발걸음', '물러나기·백스텝 사격 후 행동 게이지 35%를 바로 돌려받는다', { backstepRefundPct: 35 }],
+    ['rg_shadow_step', '숲의 경계', '기습당하지 않는다 · 달리다가 조우하면 먼저 행동한다', { ambushImmune: 1, sprintStealth: 1 }],
+    ['rg_point_blank', '영거리 사격', '거리 1에서도 원거리 무기 피해 패널티가 크게 줄어든다 (80% → 95%)', { rangedClosePct: 15 }],
+    ['rg_evasive_shot', '바람 회피', '공격을 회피하면 다음 공격이 치명타가 된다', { shadowDodge: 1 }],
+    ['rg_giant_slayer', '거인 사냥꾼', '엘리트 이상·네임드·보스에게 주는 피해 +20%', { bossPct: 20 }],
+    ['rg_smoke_escape', '사냥꾼의 연막', '전투마다 한 번 후퇴가 반드시 성공하고, 탈출 충전 시간이 20% 빨라진다', { smokeBomb: 1, extractPct: 20 }],
+    ['rg_deadeye', '명사수의 집중', '상대를 그로기시키면 그로기 시간이 1.5초 늘고(심장 관통 2발), 그로기 치명타 피해 +25%', { groggyTicks: 15, groggyCritPct: 25 }],
+    ['rg_kill_rush', '연쇄 사냥', '처치할 때마다 행동 게이지가 55% 차고 최대 체력의 2%를 회복한다', { frenzyGaugePct: 55, killHealPct: 2 }],
+  ]),
 };
 
 const PERK_BY_ID = new Map<string, PerkDef>();

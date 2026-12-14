@@ -189,6 +189,11 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.34단계 (v0.34 · Gemini NEON 013)**
+
+- 원거리 공통 규칙 및 레인저 정식 복귀(`src/sim/constants.ts`·`src/sim/data.ts`·`src/sim/items.ts`·`src/sim/perks.ts`·`src/sim/sim.ts`·`src/sim/combat.ts`·`src/profile.ts`): 원거리 무기 장착 시 3칸 조우 및 거리별 피해 배율(80%/100%/90%), 레인저 조준 원 1클릭 정밀 사격(85~135% · Q 88% 빠른 속사), 장궁·석궁, 직업 스킬 5종, 특수 퍽 10종, 그로기 피니시 「심장 관통」 구현
+- 공통 거리 이동 버튼 및 전술 거리 시각화(`src/render/layout.ts`·`src/render/combat.ts`·`src/render/slash.ts`·`src/render/render.ts`·`src/main.ts`): 전 직업 공통 `다가가기(Z/↑)`·`물러나기(C/↓)` 별도 버튼 분리(4개 행동 칸 전부 스킬용), 3단 원근 바닥 구역선·0.22초 전진/후퇴 보간·전술 거리 트랙(내 배율 + 적 사거리 붉은 띠)·거리별 크기 대비 및 상태 배지 적용
+
 **4.33단계 (v0.33 · Gemini NEON 012)**
 
 - 전투 가독성 개선(`src/sim/constants.ts`·`src/sim/types.ts`·`src/sim/combat.ts`·`src/render/combat.ts`·`src/main.ts`): 스킬체크 중·직후 0.4초 게이지 정지 및 내 차례 선택 중 적 행동 게이지 45% 전술 감속, 선두 게이지 50%+ 다음 행동 예고 배지와 적 평타 0.25초 전방 돌진, 왼쪽 여백 미니 전투 행동 피드(3~4줄), 중앙 판정 레인 위 1.2초 직전 결과 배너, 70ms 히트스톱 및 디버프별 색상 베기 추가

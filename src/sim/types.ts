@@ -14,8 +14,8 @@ export type Cmd =
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
-  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다) */
-  | { kind: 'act'; action: HeroAction }
+  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 원 정밀 사격 점수(0~100) */
+  | { kind: 'act'; action: HeroAction; aimScore?: number }
   /** 전투: 그로기 직업별 피니시 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄). score: 0~100 정확도/차징, spot: 약점 번호 */
   | { kind: 'groggyHit'; score?: number; spot?: number }
   /** 탐험: 달리기 켜기/끄기 */
@@ -238,8 +238,8 @@ export interface Extraction {
   progress: number;
 }
 
-/** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 · 무기 스킬 · 이동(근접 무기는 다가가기, 원거리는 물러나기) */
-export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'move';
+/** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 1/2 · 무기 스킬 · 공통 다가가기/물러나기 (move는 하위 호환) */
+export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'approach' | 'retreatStep' | 'move';
 
 export interface Hero {
   x: number;
@@ -447,7 +447,9 @@ export interface CombatFx {
   check?: CheckType;
   grade?: Grade;
   /** 그로기 직업 피니시 전용 이펙트 */
-  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush';
+  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe';
+  /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
+  aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
   /** 그로기 피니시 정확도·차징 점수 (0~100) */
   score?: number;
   /** 몬스터 기본 공격(평타) 여부 (전방 돌진 연출용) */

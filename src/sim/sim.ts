@@ -1,6 +1,6 @@
-import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
-import { slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -711,7 +711,7 @@ function enterRoomIfNeeded(state: GameState): void {
 }
 
 /**
- * 보이는 활성 몬스터가 ENCOUNTER_RANGE(지금 1칸) 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
+ * 보이는 활성 몬스터가 조우 거리(근접 1칸 · 원거리 무기 장착 시 3칸) 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
  * 직전 틱에 안 보이던 몬스터가 갑자기 바로 옆에 나타나면 기습이다.
  */
 function detectEncounter(state: GameState): void {
@@ -719,7 +719,7 @@ function detectEncounter(state: GameState): void {
   if (h.encounterImmune > 0) return;
   let leader: Monster | null = null;
   let best = 99;
-  const range = ENCOUNTER_RANGE;
+  const range = currentWeapon(h).ranged ? RANGED_ENCOUNTER_RANGE : ENCOUNTER_RANGE;
   for (const m of state.monsters) {
     // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸울 수 없다
     if (!m.alive || !m.active || m.regroup > 0) continue;
