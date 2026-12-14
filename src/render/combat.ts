@@ -15,6 +15,7 @@ import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getScreenShake } from './slash';
+import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
 import { drawSpellCircle, resolveSpellAction, SPELL_RUNE_GLYPH, type SpellGuideView } from './spellCircle';
 import { fit, meter, pressFx, roundRect, wrap } from './theme';
 
@@ -68,6 +69,8 @@ export interface CombatView {
   parryDrag?: { x: number; y: number; armed?: boolean } | null;
   /** 연속 공격 진자 왕복 흘려내기 현재 수평 오프셋(-1..1) */
   pendulumOffset?: number;
+  /** 원거리 무기 전용 위험 구역 회피 상태 (리듬게임 대체) */
+  rangedDodge?: RangedDodgeState | null;
 }
 
 export type FxView = CombatFx & { born: number };
@@ -661,7 +664,7 @@ function drawEnemies(
   const intent = nextMonsterIntent(state, enc, leader);
   const gaugeMode: 'pause' | 'slow' | 'normal' = isCheckPausing(enc) ? 'pause' : heroReady(state.hero) ? 'slow' : 'normal';
   if (def.boss !== true && def.named === undefined) {
-    drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs, leader.tier !== 'normal' ? TIER_COLOR[leader.tier] : null, intent, gaugeMode, state.hero.classId);
+    drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs, leader.tier !== 'normal' ? TIER_COLOR[leader.tier] : null, intent, gaugeMode, state.hero.classId, isRangedDefense(state));
   }
   const headY = g.ground - g.size * 1.08;
   if (leader.groggy > 0) {
@@ -802,7 +805,7 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   drawDebuffChips(ctx, leader.debuffs, r.x, underY, s, now);
   const intent = nextMonsterIntent(state, enc, leader);
   if (intent !== null) {
-    drawIntentPill(ctx, r.x + r.w, underY, intent, leader.combatGauge / GAUGE_MAX, s, now, 'right', state.hero.classId);
+    drawIntentPill(ctx, r.x + r.w, underY, intent, leader.combatGauge / GAUGE_MAX, s, now, 'right', state.hero.classId, isRangedDefense(state));
   }
 }
 
@@ -1273,7 +1276,7 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
       for (const r of L.actions) ctx.fillRect(r.x, r.y, r.w, r.h);
       ctx.restore();
       const clsCol = checkAccentColor(c.type, state.hero.classId);
-      const urgentNote = state.hero.classId === 'ranger' ? '약점 요격 먼저!' : state.hero.classId === 'mage' ? '비전 역장 먼저!' : '판정 먼저!';
+      const urgentNote = isRangedDefense(state) ? '위험 구역 회피 먼저!' : '판정 먼저!';
       text(ctx, urgentNote, box.x + box.w / 2, box.y + box.h / 2, 14 * s, clsCol, 'center', true, 'middle');
     }
   }
@@ -1751,6 +1754,22 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   const lane = L.lane;
   const now = view.simMs;
   const w = lane.x * 2 + lane.w;
+
+  // QA 1·1-1: 원거리 무기 장착 시 하단 리듬 레인·노트·슬링 패링을 완전히 제거하고 위험 구역 회피 아레나를 표시한다
+  if (isRangedDefense(state)) {
+    if (c === null) return;
+    const attacker = state.monsters[c.monsterId];
+    if (attacker !== undefined) {
+      const eg = enemyGeom(L, h, enc.distance);
+      const lead = c.monsterId === enc.leaderId;
+      const ax = lead ? eg.cx : eg.cx + (enc.followerIds.indexOf(c.monsterId) % 2 === 0 ? -1 : 1) * eg.size * 0.5;
+      const ay = (lead ? eg.ground - eg.size * 1.05 : eg.ground - h * 0.04 - eg.size * 0.62) - 6 * s;
+      const bob = Math.sin(view.realMs / 90) * 3 * s;
+      note(ctx, ax, ay + bob, 14 * s, '!', checkAccentColor(c.type, state.hero.classId), 0.95);
+    }
+    drawRangedEvadeOverlay(ctx, w, h, state, c, view.rangedDodge ?? null, view.beatGrades, now, view.realMs);
+    return;
+  }
 
   // 하단 리듬 타이밍 레인 (노트가 양쪽에서 중앙 과녁으로 모여드는 박자 기준선)
   ctx.save();
@@ -2340,31 +2359,28 @@ function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, e
  * 상대 머리 오른쪽 작은 판: 체력 막대(숫자) + 행동 게이지. 게이지가 75%를 넘으면 주황으로 맥박치며 "곧 행동"
  * 조우하자마자 상대가 언제 움직일지 눈에 들어오게 한다 (위쪽 띠의 같은 정보를 가까이에 한 번 더)
  */
-function intentDisplay(intent: EnemyIntent, classId: ClassId): { text: string; color: string } {
+function intentDisplay(intent: EnemyIntent, classId: ClassId, ranged = false): { text: string; color: string } {
   if (intent.kind === 'basic') return { text: '⚔ 기본 공격 예정', color: '#ff8a72' };
   if (intent.kind === 'move') return { text: `👣 ${intent.label} 예정`, color: '#c9bb98' };
   const ck = intent.check ?? 'parry';
-  const icon =
-    ck === 'parry'
-      ? classId === 'ranger'
-        ? '🎯 약점 요격'
-        : classId === 'mage'
-          ? '⬡ 비전 역장'
-          : '🛡️ 받아치기'
+  const icon = ranged
+    ? ck === 'swap'
+      ? '⇄ 스왑 회피'
+      : ck === 'swipe'
+        ? '⚠ 광역 회피'
+        : ck === 'multi'
+          ? '⚠ 연속 회피'
+          : ck === 'support'
+            ? '⚡ 견제 회피'
+            : '⚠ 위험 구역'
+    : ck === 'parry'
+      ? '🛡️ 받아치기'
       : ck === 'swap'
         ? '⇄ 스왑'
         : ck === 'swipe'
-          ? classId === 'ranger'
-            ? '🎯 표적 요격'
-            : classId === 'mage'
-              ? '∨ 대항 룬'
-              : '↔ 긋기'
+          ? '↔ 긋기'
           : ck === 'multi'
-            ? classId === 'ranger'
-              ? '🎯 연속 요격'
-              : classId === 'mage'
-                ? '⬡ 연쇄 역장'
-                : '◎ 연타'
+            ? '◎ 연타'
             : '⚡ 지원';
   return { text: `${icon}: ${intent.label}`, color: checkAccentColor(ck, classId) };
 }
@@ -2379,8 +2395,9 @@ function drawIntentPill(
   now: number,
   align: 'left' | 'right',
   classId: ClassId,
+  ranged = false,
 ): void {
-  const disp = intentDisplay(intent, classId);
+  const disp = intentDisplay(intent, classId, ranged);
   const urgent = gaugeRatio >= 0.75;
   const maxPx = Math.max(9, Math.floor(12 * s));
   const fs = 10.5 * s;
@@ -2417,6 +2434,7 @@ function drawHeadBars(
   intent: EnemyIntent | null = null,
   gaugeMode: 'pause' | 'slow' | 'normal' = 'normal',
   classId: ClassId = 'warrior',
+  ranged = false,
 ): void {
   const s = L.s;
   const bw = Math.max(96 * s, Math.min(150 * s, g.size * 0.46));
@@ -2455,7 +2473,7 @@ function drawHeadBars(
   text(ctx, label, bx, by + 44 * s, 10 * s, labCol, 'left', true, 'top', Math.max(9, Math.floor(12 * s)));
   ctx.restore();
   if (intent !== null) {
-    drawIntentPill(ctx, bx - 8 * s, by - 8 * s - Math.round(23 * s), intent, gauge, s, now, 'left', classId);
+    drawIntentPill(ctx, bx - 8 * s, by - 8 * s - Math.round(23 * s), intent, gauge, s, now, 'left', classId, ranged);
   }
   drawDebuffChips(ctx, m.debuffs, bx - 8 * s, by - 8 * s + ph + 4 * s, s, now);
 }
@@ -2848,11 +2866,39 @@ const INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }>
   },
 };
 
+const RANGED_INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }> = {
+  parry: {
+    title: '위험 구역 회피',
+    pc: ['상대의 강력한 공격이 붉은 위험 구역으로 예고된다.', '초록/청록 안전 지대를 클릭·드래그(또는 방향키)해 피한다. 강한 적은 안전 지대가 서서히 이동한다.', '정중앙 ★에 서거나 충돌 직전(0.5초)에 들어가면 완벽 회피(피해 0 + 반격)!'],
+    touch: ['상대의 강력한 공격이 붉은 위험 구역으로 예고된다.', '안전 지대를 터치·드래그해 위험 구역을 벗어난다. 강한 적은 안전 지대가 서서히 이동한다.', '정중앙 ★에 서거나 직전 회피에 성공하면 완벽 회피(피해 0 + 반격)!'],
+  },
+  multi: {
+    title: '연속 포격 회피',
+    pc: ['여러 번 연속으로 위험 구역이 떨어진다.', '매 웨이브마다 새로 열리는 안전 지대(예고 번호 2·3…)로 이어서 이동하며 피한다.', '연속 회피에 성공할수록 피해가 크게 줄고 반격이 터진다.'],
+    touch: ['여러 번 연속으로 위험 구역이 떨어진다.', '매 웨이브마다 새로 열리는 안전 지대(예고 번호 2·3…)로 터치·드래그해 피한다.', '연속 회피에 성공할수록 피해가 크게 줄고 반격이 터진다.'],
+  },
+  swipe: {
+    title: '광역 휩쓸기 회피',
+    pc: ['넓은 방향을 휩쓰는 공격이다.', '붉은 구역 반대편의 안전 지대 쪽으로 클릭·드래그(또는 A/D)해 벗어난다.', '정중앙 ★에 자리 잡으면 완벽 회피 + 반격!'],
+    touch: ['넓은 방향을 휩쓰는 공격이다.', '붉은 구역 반대편의 안전 지대 쪽으로 터치·드래그해 벗어난다.', '정중앙 ★에 자리 잡으면 완벽 회피 + 반격!'],
+  },
+  swap: {
+    title: '스왑 안전지대 회피',
+    pc: ['무기를 바꿔 들며 피해야 하는 공격이다.', '파란 ⇄ 안전 지대를 클릭·드래그하거나 R 키를 눌러 스왑 회피한다.', '안전 지대에 들어가기만 해도 피해를 전부 막는다.'],
+    touch: ['무기를 바꿔 들며 피해야 하는 공격이다.', '파란 ⇄ 안전 지대를 터치·드래그하거나 스왑 버튼으로 회피한다.', '안전 지대에 들어가기만 해도 피해를 전부 막는다.'],
+  },
+  support: {
+    title: '후위 견제 회피',
+    pc: ['뒤에 있는 상대가 견제 공격을 날린다.', '붉은 구역을 피해 안전 지대로 빠르게 클릭·드래그해 피한다.'],
+    touch: ['뒤에 있는 상대가 견제 공격을 날린다.', '붉은 구역을 피해 안전 지대로 빠르게 터치·드래그해 피한다.'],
+  },
+};
+
 /** 판정 종류를 처음 만났을 때 한 번 띄우는 설명. paused: 혼자 하는 판은 시간이 멈춰 있다 */
-export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: number, type: CheckType, paused: boolean, now: number): void {
-  const info = INTRO[type];
+export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: number, type: CheckType, paused: boolean, now: number, ranged = false): void {
+  const info = ranged ? RANGED_INTRO[type] : INTRO[type];
   const lines = UI.touch ? info.touch : info.pc;
-  const color = TYPE_COLOR[type];
+  const color = ranged ? (type === 'swap' ? '#5aa0ff' : '#5ee88a') : TYPE_COLOR[type];
   const s = Math.max(0.75, Math.min(1.1, Math.min(w / 1000, h / 600)));
   if (paused) {
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -2878,7 +2924,17 @@ export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.restore();
   text(ctx, fit(ctx, `처음 보는 공격 · ${info.title}`, bw - 36 * s, 18 * s, true, false, 24), x + 18 * s, y + 14 * s, 18 * s, color, 'left', true, 'top', 24);
   // 큰 키 그림
-  const key = type === 'swap' ? '목표 ⇄ 넣기' : type === 'multi' ? '좌↔우 왕복' : '목표 원 넣기';
+  const key = ranged
+    ? type === 'swap'
+      ? '⇄ 안전지대'
+      : type === 'multi'
+        ? '연속 회피'
+        : '안전지대 이동'
+    : type === 'swap'
+      ? '목표 ⇄ 넣기'
+      : type === 'multi'
+        ? '좌↔우 왕복'
+        : '목표 원 넣기';
   const kh = 54 * s;
   const pulse = 1 + 0.06 * Math.sin(now / 160);
   keycap(ctx, x + 18 * s + 56 * s, y + titleH + kh / 2, 112 * s * pulse, kh * pulse, key, color);
