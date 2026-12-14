@@ -411,6 +411,17 @@ export interface BossRaidAlly {
   isTarget: boolean;
 }
 
+/** 백작 블라드 2인 협동 전용 기믹 「피의 낙인」 */
+export interface BossBloodMark {
+  /** 낙인이 찍힌 파티 슬롯 번호 */
+  targetSlot: number;
+  /** 남은 시간 (틱, 기본 80 = 8초) */
+  ticks: number;
+  maxTicks: number;
+  /** 동료가 거리 1(근접)에서 블라드를 타격해 시선 분산을 마쳤는지 */
+  distracted: boolean;
+}
+
 /** 보스방 2인 협동 레이드 공유 상태 */
 export interface BossRaidState {
   /** 현재 보스 레이드에 참가 중인 파티 슬롯 번호 */
@@ -423,6 +434,14 @@ export interface BossRaidState {
   contributors: number[];
   /** 전투 화면 상단 미니 상태바 렌더링용 파티원 요약 */
   allies: BossRaidAlly[];
+  /** 2인 협동 레이드 보스 스케일링(+45% HP · +35% 무력화) 적용 여부 */
+  scaled?: boolean;
+  /** 백작 블라드 협동 전용 기믹 「피의 낙인」 */
+  bloodMark?: BossBloodMark;
+  /** 「피의 낙인」 재시전 쿨타임 (틱) */
+  bloodMarkCd?: number;
+  /** 「피의 낙인」 대상 교대용 직전 슬롯 */
+  lastMarkSlot?: number;
 }
 
 /** 보스 전용 전투 기믹 상태 */
@@ -433,10 +452,14 @@ export interface BossState {
   partHp?: number;
   partMaxHp?: number;
   partBroken?: boolean;
+  /** 해골 왕 「왕의 3연 참격」(3연속 슬링 패링) 쿨타임 (틱) */
+  tripleSlashCd?: number;
   /** 살덩이 골렘: 심장 재생 시전 남은 틱 · 차단 누적 무력화 · 목표치 */
   regenTicks?: number;
   regenBreak?: number;
   regenBreakNeed?: number;
+  /** 살덩이 골렘 심장 재생 시전 중 타격한 파티 슬롯 목록 (협동 차단 보너스 판정용) */
+  regenHitSlots?: number[];
   /** 백작 블라드: 선혈 게이지 (0~100) */
   bloodGauge?: number;
   /** 광폭화 남은 틱 (공격력 +25%, 블라드 행동 속도 +20%) */
@@ -473,7 +496,7 @@ export interface Check {
   /** 막지 못하면 거는 디버프 */
   debuff?: DebuffSpec;
   /** 보스 특수 패턴 식별 태그 */
-  bossTag?: 'bloodWave';
+  bossTag?: 'bloodWave' | 'tripleSlash';
 }
 
 export interface Encounter {

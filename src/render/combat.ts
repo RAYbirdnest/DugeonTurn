@@ -514,8 +514,15 @@ export interface ParryWidgetGeom {
   dist: number;
 }
 
+/** 해골 왕 「왕의 3연 참격」 3연속 목표 원 방향 각도 시퀀스 */
+export function tripleSlashAngles(c: Check): readonly number[] {
+  return (c.id + c.startTick) % 2 === 0
+    ? [-Math.PI * 0.72, 0, Math.PI * 0.72]
+    : [-Math.PI * 0.28, Math.PI, Math.PI * 0.28];
+}
+
 /** 중앙 원 → 목표 원 슬링 패링 및 진자 방어 좌표 (그리기와 마우스·터치 판정이 같은 함수를 공유) */
-export function parryWidgetGeom(w: number, h: number, state: GameState): ParryWidgetGeom | null {
+export function parryWidgetGeom(w: number, h: number, state: GameState, beatIdx = 0): ParryWidgetGeom | null {
   const c = activeCheck(state);
   if (state.phase !== 'combat' || c === null) return null;
   const L = combatLayout(w, h);
@@ -528,7 +535,10 @@ export function parryWidgetGeom(w: number, h: number, state: GameState): ParryWi
   const cy = Math.max(L.topBar.y + dist + sockR + 28 * s, Math.min(L.lane.y - dist - sockR - 22 * s, h * 0.45));
 
   let angle = 0;
-  if (c.type === 'swipe') {
+  if (c.bossTag === 'tripleSlash') {
+    const seq = tripleSlashAngles(c);
+    angle = seq[Math.max(0, Math.min(seq.length - 1, beatIdx))];
+  } else if (c.type === 'swipe') {
     angle = c.dir === 'left' ? Math.PI : 0;
   } else if (c.type === 'swap') {
     angle = c.id % 2 === 0 ? 0 : Math.PI;
@@ -836,11 +846,13 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
       const sec = (((b.regenTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
       const br = b.regenBreak ?? 0;
       const need = b.regenBreakNeed ?? GOLEM_REGEN_BREAK_NEED;
+      const raidOn = (b.raid?.allies.length ?? 0) > 1;
+      const hitCnt = b.regenHitSlots?.length ?? 0;
       fillRatio = Math.min(1, (b.regenTicks ?? 0) / GOLEM_REGEN_TICKS);
       accent = `rgba(110,232,126,${0.6 + 0.35 * pulse})`;
       barColor = '#5fd16a';
-      leftText = `❤ 심장 재생 ${sec}초 · 차단 ${br}/${need}`;
-      rightText = '무력화·끊기·투척!';
+      leftText = raidOn ? `❤ 협동 재생 ${sec}초 · 차단 ${br}/${need}` : `❤ 심장 재생 ${sec}초 · 차단 ${br}/${need}`;
+      rightText = raidOn ? `합공 ${hitCnt}/2명 · 무력화·투척!` : '무력화·끊기·투척!';
       textColor = '#d4ffd8';
     } else if ((b.enrageTicks ?? 0) > 0) {
       const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
@@ -857,15 +869,28 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
       return 0;
     }
   } else if (leader.kind === 'countVlad') {
+    const bm = b.raid?.bloodMark;
     const bg = b.bloodGauge ?? 0;
-    fillRatio = bg / VLAD_BLOOD_MAX;
-    if ((b.enrageTicks ?? 0) > 0) {
+    if (bm !== undefined) {
+      const sec = ((bm.ticks * TICK_MS) / 1000).toFixed(1);
+      const ally = b.raid?.allies.find((a) => a.slot === bm.targetSlot);
+      const who = ally?.name ?? '파티원';
+      const at3 = (ally?.distance ?? 1) === 3;
+      fillRatio = bm.ticks / Math.max(1, bm.maxTicks);
+      accent = `rgba(255,58,90,${0.65 + 0.35 * pulse})`;
+      barColor = '#ff2a52';
+      leftText = `🩸 피의 낙인 → ${who} (${sec}초)`;
+      rightText = `거리3 ${at3 ? '✓' : '후퇴!'} · 동료근접 ${bm.distracted ? '✓' : '타격!'}`;
+      textColor = '#ffd2dc';
+    } else if ((b.enrageTicks ?? 0) > 0) {
+      fillRatio = bg / VLAD_BLOOD_MAX;
       const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
       accent = `rgba(255,64,96,${0.7 + 0.3 * pulse})`;
       barColor = '#ff3a5a';
       leftText = `🔥 선혈 폭주 ${sec}초 (공격+25% · 속도+20%)`;
       textColor = '#ffc8d4';
     } else {
+      fillRatio = bg / VLAD_BLOOD_MAX;
       accent = bg >= 70 ? `rgba(255,74,108,${0.65 + 0.3 * pulse})` : 'rgba(208,68,94,0.75)';
       barColor = '#d63254';
       leftText = `🩸 선혈 게이지 ${bg}/${VLAD_BLOOD_MAX}`;
@@ -926,8 +951,15 @@ function drawBossRaidPanel(ctx: CanvasRenderingContext2D, L: CombatLayout, state
   for (const a of allies) {
     if (ry + rowH > y + h + 2) break;
     const isMe = a.slot === state.me;
+    const isMarked = leader.boss?.raid?.bloodMark?.targetSlot === a.slot;
     const cls = CLASSES[a.classId];
-    const borderCol = a.isTarget ? `rgba(255,196,74,${0.65 + 0.3 * pulse})` : isMe ? 'rgba(143,216,255,0.5)' : 'rgba(168,131,76,0.32)';
+    const borderCol = isMarked
+      ? `rgba(255,64,96,${0.68 + 0.3 * pulse})`
+      : a.isTarget
+        ? `rgba(255,196,74,${0.65 + 0.3 * pulse})`
+        : isMe
+          ? 'rgba(143,216,255,0.5)'
+          : 'rgba(168,131,76,0.32)';
     panel(ctx, { x: x + pad, y: ry, w: w - pad * 2, h: rowH }, 0.72, borderCol);
 
     const ix = x + pad + 6 * s;
@@ -943,12 +975,13 @@ function drawBossRaidPanel(ctx: CanvasRenderingContext2D, L: CombatLayout, state
     ctx.fill();
     ctx.restore();
 
-    const crownW = a.isTarget ? 54 * s : 0;
+    const badgeStr = isMarked ? '🩸 낙인' : a.isTarget ? '👑 어그로' : '';
+    const crownW = badgeStr !== '' ? 54 * s : 0;
     const nameLabel = `${a.name}${isMe ? ' (나)' : ''}`;
     text(ctx, fit(ctx, nameLabel, Math.max(24, iw - 12 * s - crownW), 11 * s, true, false, nameMax), ix + 12 * s, ry + 5 * s, 11 * s, isMe ? '#ffe9a8' : '#ece0c2', 'left', true, 'top', nameMax);
 
-    if (a.isTarget) {
-      text(ctx, '👑 어그로', ix + iw, ry + 5 * s, 9.5 * s, '#ffd24a', 'right', true, 'top', subMax);
+    if (badgeStr !== '') {
+      text(ctx, badgeStr, ix + iw, ry + 5 * s, 9.5 * s, isMarked ? '#ff6482' : '#ffd24a', 'right', true, 'top', subMax);
     }
 
     // 거리 + 체력 숫자
@@ -1014,13 +1047,21 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const enemyCanHit = enc.distance >= ldef.minRange && enc.distance <= ldef.maxRange;
   const hazDist = (enc.hazardTicks ?? 0) > 0 ? (enc.hazardDist ?? 0) : 0;
   const standingHazard = hazDist === enc.distance;
+  const bm = leader.boss?.raid?.bloodMark;
+  const needRetreatMark = bm !== undefined && bm.targetSlot === state.me && enc.distance < 3;
+  const needMeleeDistract = bm !== undefined && bm.targetSlot !== state.me && !bm.distracted && enc.distance > 1;
   if (!UI.compact) {
     const headMaxPx = Math.max(10, Math.floor(14 * s));
-    const statusText = standingHazard
-      ? `⚠ 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`
-      : `${st.label} · ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡️ 적 사거리 밖'}`;
+    const statusText = needRetreatMark
+      ? '🩸 피의 낙인! 거리 3(원거리)으로 물러나세요!'
+      : needMeleeDistract
+        ? '⚔ 동료 피의 낙인! 거리 1(근접)에서 타격해 시선 분산!'
+        : standingHazard
+          ? `⚠ 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`
+          : `${st.label} · ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡️ 적 사거리 밖'}`;
+    const statusCol = needRetreatMark ? '#ff6482' : needMeleeDistract ? '#ffd24a' : standingHazard ? '#ff7a5a' : st.color;
     const shown = fit(ctx, statusText, r.w + 150 * s, 11.5 * s, true, false, headMaxPx);
-    text(ctx, shown, r.x + r.w / 2, r.y - fontPx(11.5 * s, headMaxPx) - 5 * s, 11.5 * s, standingHazard ? '#ff7a5a' : st.color, 'center', true, 'top', headMaxPx);
+    text(ctx, shown, r.x + r.w / 2, r.y - fontPx(11.5 * s, headMaxPx) - 5 * s, 11.5 * s, statusCol, 'center', true, 'top', headMaxPx);
   }
 
   panel(ctx, r, 0.72, 'rgba(168,131,76,0.45)');
@@ -1316,6 +1357,9 @@ function checkAccentColor(type: CheckType, classId: ClassId): string {
 
 /** 판정 종류별 마우스(PC) / 터치 동작 — 중앙 원 → 목표 원 슬링 패링 & 연속 공격 좌↔우 진자 왕복 */
 function keyGlyph(c: Check, classId: ClassId): { key: string; touch: string; verb: string } {
+  if (c.bossTag === 'tripleSlash') {
+    return { key: '3방향 연속 넣기', touch: '3방향 연속 넣기', verb: '왕의 3연 참격!' };
+  }
   if (classId === 'ranger') {
     switch (c.type) {
       case 'swap':
@@ -1780,10 +1824,11 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   ctx.restore();
 
   // 양쪽 노트 트랙
+  const isTriple = c.type === 'multi' && c.bossTag === 'tripleSlash';
   const nextBeatIdx = view.beatGrades.length;
   const multiDir: 'left' | 'right' = nextBeatIdx % 2 === 0 ? 'left' : 'right';
-  const leftOn = c.type === 'multi' ? multiDir === 'left' : c.type !== 'swipe' || c.dir === 'left';
-  const rightOn = c.type === 'multi' ? multiDir === 'right' : c.type !== 'swipe' || c.dir === 'right';
+  const leftOn = isTriple ? true : c.type === 'multi' ? multiDir === 'left' : c.type !== 'swipe' || c.dir === 'left';
+  const rightOn = isTriple ? true : c.type === 'multi' ? multiDir === 'right' : c.type !== 'swipe' || c.dir === 'right';
   ctx.save();
   ctx.lineWidth = 2.2 * s;
   ctx.strokeStyle = leftOn ? 'rgba(201,160,82,0.42)' : 'rgba(201,160,82,0.12)';
@@ -1820,6 +1865,10 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
       const side = m.c.dir === 'left' ? -1 : 1;
       const nx = centerX + side * norm * halfSpan;
       note(ctx, nx, cy, r, m.c.dir === 'left' ? '←' : '→', mCol, alpha);
+    } else if (m.c.type === 'multi' && m.c.bossTag === 'tripleSlash') {
+      const stepLab = `${m.beat + 1}`;
+      note(ctx, centerX - norm * halfSpan, cy, r, stepLab, '#ffd24a', alpha);
+      note(ctx, centerX + norm * halfSpan, cy, r, stepLab, '#ffd24a', alpha);
     } else if (m.c.type === 'multi') {
       const bDir = m.beat % 2 === 0 ? -1 : 1;
       const nx = centerX + bDir * norm * halfSpan;
@@ -1831,14 +1880,14 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
     }
   }
 
-  // ---- 중앙 인터랙티브 방어 기믹 (1: 슬링 패링 · 2: 연속 공격 진자 왕복) ----
-  const pw = parryWidgetGeom(w, h, state);
+  // ---- 중앙 인터랙티브 방어 기믹 (1: 슬링 패링 · 2: 연속 공격 진자 왕복 · 3: 해골 왕 3연속 슬링) ----
+  const pw = parryWidgetGeom(w, h, state, isTriple ? nextBeatIdx : 0);
   if (pw !== null) {
     const remainNorm = Math.max(0, Math.min(1, (nextT - now) / 1100));
-    if (c.type === 'multi') {
+    if (c.type === 'multi' && !isTriple) {
       drawPendulumMultiWidget(ctx, pw, multiDir, color, close, remainNorm, view.pendulumOffset ?? 0, s, view.realMs);
     } else {
-      drawSlingParryWidget(ctx, pw, c, cls, color, close, remainNorm, state.difficulty === 'normal', view.parryDrag ?? null, s, view.realMs);
+      drawSlingParryWidget(ctx, pw, c, cls, isTriple ? '#ffd24a' : color, close, remainNorm, state.difficulty === 'normal' || isTriple, view.parryDrag ?? null, s, view.realMs, isTriple ? nextBeatIdx : -1);
     }
   }
 
@@ -1886,14 +1935,35 @@ function drawSlingParryWidget(
   dragPos: { x: number; y: number; armed?: boolean } | null,
   s: number,
   realMs: number,
+  tripleIdx = -1,
 ): void {
-  const { cx, cy, coreR, sockX, sockY, sockR, angle } = pw;
+  const { cx, cy, coreR, sockX, sockY, sockR, angle, dist } = pw;
   const dragging = dragPos !== null;
   const armed = dragPos?.armed === true;
   const handleX = armed ? sockX : dragging ? dragPos.x : cx;
   const handleY = armed ? sockY : dragging ? dragPos.y : cy;
 
   ctx.save();
+  // 0. 3연속 슬링 패링: 다음 목표 원 예고 고스트 링 (2·3번째 방향을 미리 읽을 수 있게)
+  if (tripleIdx >= 0) {
+    const seq = tripleSlashAngles(c);
+    for (let k = tripleIdx + 1; k < seq.length; k++) {
+      const a = seq[k];
+      const gx = cx + Math.cos(a) * dist;
+      const gy = cy + Math.sin(a) * dist;
+      ctx.save();
+      ctx.globalAlpha = k === tripleIdx + 1 ? 0.52 : 0.28;
+      ctx.strokeStyle = '#ffd24a';
+      ctx.lineWidth = 1.8 * s;
+      ctx.setLineDash([4 * s, 4 * s]);
+      ctx.beginPath();
+      ctx.arc(gx, gy, sockR * 0.84, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      text(ctx, `${k + 1}`, gx, gy + 1, sockR * 0.58, '#ffe699', 'center', true, 'middle', Math.max(10, Math.floor(sockR * 0.7)));
+      ctx.restore();
+    }
+  }
   // 1. 은은한 점선 유도선 (일반 던전만 표시, 나이트메어는 쐐기와 목표 원 윤곽만 표시)
   if (showGuideLine) {
     ctx.save();
@@ -1963,19 +2033,21 @@ function drawSlingParryWidget(
   ctx.restore();
 
   const sockSym =
-    c.type === 'swap'
-      ? '⇄'
-      : c.type === 'swipe'
-        ? c.dir === 'left'
-          ? '←'
-          : '→'
-        : c.type === 'support'
-          ? '⚡'
-          : cls === 'ranger'
-            ? '⊕'
-            : cls === 'mage'
-              ? '⬡'
-              : '🛡️';
+    tripleIdx >= 0
+      ? `${tripleIdx + 1}`
+      : c.type === 'swap'
+        ? '⇄'
+        : c.type === 'swipe'
+          ? c.dir === 'left'
+            ? '←'
+            : '→'
+          : c.type === 'support'
+            ? '⚡'
+            : cls === 'ranger'
+              ? '⊕'
+              : cls === 'mage'
+                ? '⬡'
+                : '🛡️';
   text(ctx, sockSym, sockX, sockY + 1, sR * 0.72, '#fff6dc', 'center', true, 'middle', Math.max(12, Math.floor(sR * 0.9)));
 
   if (armed) {

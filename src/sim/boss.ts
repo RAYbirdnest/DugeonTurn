@@ -1,11 +1,12 @@
 // 보스전 전용 기믹 & 2인 협동 레이드 엔진
 // · 1단계: 조건 연동형 부위 파괴 · HP 50% 2페이즈 · 보스 3종 특수 기믹
 // · 2단계: 보스방 2인 협동 레이드 (체력·무력화·부위 공유 · 어그로 교대 · 2.B안 개인 보상 분리 지급)
+// · 3단계: 해골 왕 3연속 슬링 패링 · 백작 블라드 협동 「피의 낙인」 · 골렘 협동 재생 차단 · 레이드 스케일링/보상 밸런스
 // 순수 시뮬레이션 규칙(4.1)을 지키며 1인 플레이의 난수 호출 순서를 전혀 건드리지 않는다.
-import { CHECK_QUEUE_MAX } from './constants';
+import { CHECK_QUEUE_MAX, GAUGE_MAX } from './constants';
 import { createMonster } from './dungeon';
 import { addToBag, createRemains } from './inventory';
-import { monsterLoot, stackCount } from './items';
+import { makeItem, MATERIAL_IDS, monsterLoot, stackCount } from './items';
 import { defOf } from './monsters';
 import type { CheckType, Grade } from './data';
 import type { BossRaidAlly, BossRaidState, Check, CombatFx, Encounter, EventType, GameEvent, GameState, Item, Monster } from './types';
@@ -15,20 +16,29 @@ export const BONE_KING_SHIELD_MAX = 100;
 export const BONE_KING_SHIELD_GUARD_BONUS = 15;
 export const BONE_KING_BROKEN_GUARD_PENALTY = 20;
 export const BONE_KING_GUARD_REDUCE_PCT = 40;
+export const BONE_KING_TRIPLE_SLASH_CD = 150;
 
 export const GOLEM_HAZARD_TICKS = 120;
 export const GOLEM_REGEN_TICKS = 50;
 export const GOLEM_REGEN_BREAK_NEED = 40;
+export const GOLEM_REGEN_BREAK_NEED_RAID = 65;
 export const GOLEM_REGEN_HEAL_PCT = 4;
 export const GOLEM_REGEN_RECOIL_PCT = 10;
+export const GOLEM_REGEN_RECOIL_COOP_PCT = 14;
 
 export const VLAD_BLOOD_MAX = 100;
 export const VLAD_ENRAGE_TICKS = 80;
 export const VLAD_VULN_TICKS = 45;
 export const VLAD_VULN_DMG_PCT = 130;
 export const VLAD_LEECH_PCT = 50;
+export const VLAD_BLOOD_MARK_TICKS = 80;
+export const VLAD_BLOOD_MARK_CD = 180;
 export const BOSS_ENRAGE_DMG_PCT = 125;
 export const VLAD_ENRAGE_FILL_PCT = 120;
+
+export const RAID_HP_SCALE_PCT = 145;
+export const RAID_POISE_SCALE_PCT = 135;
+export const RAID_BONUS_GOLD = 25;
 
 /** 보스 기믹·협동 레이드 대상 여부 (추격자·결투장 고스트·네임드 제외) */
 export function isRealBoss(m: Monster | undefined): boolean {
@@ -297,12 +307,28 @@ export function joinBossRaid(state: GameState, enc: Encounter, leader: Monster):
   }
   if (state.party !== null) {
     const raid = ensureRaidState(state, leader);
+    let scaledNow = false;
     if (raid !== null) {
+      if (raid.scaled !== true) {
+        leader.maxHp = Math.max(1, pct(leader.maxHp, RAID_HP_SCALE_PCT));
+        leader.hp = Math.min(leader.maxHp, Math.max(1, pct(leader.hp, RAID_HP_SCALE_PCT)));
+        leader.maxPoise = Math.max(1, pct(leader.maxPoise, RAID_POISE_SCALE_PCT));
+        leader.poise = Math.min(leader.maxPoise, Math.max(0, pct(leader.poise, RAID_POISE_SCALE_PCT)));
+        raid.scaled = true;
+        scaledNow = true;
+      }
       raid.threat[state.me] = Math.max(1, raid.threat[state.me] ?? 0);
       syncRaidSnapshot(state, leader, false);
     }
     const joiner = state.party[state.me]?.name ?? '파티원';
-    broadcastRaidEvent(state, leader.id, 'party', `⚔ ${joiner}님이 보스 협동 레이드에 합류했다! (체력·무력화·부위 공유)`);
+    broadcastRaidEvent(
+      state,
+      leader.id,
+      'party',
+      scaledNow
+        ? `⚔ ${joiner}님이 보스 협동 레이드에 합류! (2인 스케일링 HP +45% · 협동 보너스 보상)`
+        : `⚔ ${joiner}님이 보스 협동 레이드에 합류했다! (체력·무력화·부위 공유)`,
+    );
   }
 }
 
@@ -351,6 +377,20 @@ export function bossFillPct(m: Monster): number {
 /** 보스가 특수 시전(살덩이 골렘 심장 재생)으로 일반 행동 게이지 충전을 멈추는지 */
 export function bossIsChanneling(m: Monster): boolean {
   return m.kind === 'fleshGolem' && (m.boss?.regenTicks ?? 0) > 0;
+}
+
+/** 해골 왕 「왕의 일격」을 3연속 슬링 패링 「왕의 3연 참격」으로 승격할 수 있는지 */
+export function shouldUpgradeTripleSlash(m: Monster): boolean {
+  if (m.kind !== 'boneKing' || m.boss === undefined) return false;
+  const active = m.boss.phase === 2 || (m.boss.raid?.slots.length ?? 0) > 1;
+  return active && (m.boss.tripleSlashCd ?? 0) <= 0;
+}
+
+/** 해골 왕 「왕의 3연 참격」 사용 후 쿨타임 기록 */
+export function consumeTripleSlash(m: Monster): void {
+  if (m.kind === 'boneKing' && m.boss !== undefined) {
+    m.boss.tripleSlashCd = BONE_KING_TRIPLE_SLASH_CD;
+  }
 }
 
 function triggerVladFrenzy(state: GameState, m: Monster): void {
@@ -417,6 +457,9 @@ function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): v
 export interface BossTickHooks {
   hurtHero: (dmg: number, reason: string) => void;
   slowHero: () => void;
+  hurtSlot: (slotIdx: number, dmg: number, reason: string) => void;
+  bleedSlot: (slotIdx: number) => void;
+  damagePoise: (m: Monster, amount: number, why: string) => void;
   spawnCheck: (enc: Encounter, m: Monster, name: string, type: CheckType, castTicks: number, damage: number, beats: number, difficulty: number, bossTag?: Check['bossTag']) => Check;
 }
 
@@ -456,22 +499,75 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
     syncRaidSnapshot(state, m, true);
   }
 
-  if (m.kind === 'boneKing') b.guardsAlive = countBossGuards(state, enc);
+  if (m.kind === 'boneKing') {
+    b.guardsAlive = countBossGuards(state, enc);
+    if ((b.tripleSlashCd ?? 0) > 0) b.tripleSlashCd = (b.tripleSlashCd ?? 1) - 1;
+  }
   if ((b.enrageTicks ?? 0) > 0) b.enrageTicks = (b.enrageTicks ?? 1) - 1;
   if ((b.vulnTicks ?? 0) > 0) b.vulnTicks = (b.vulnTicks ?? 1) - 1;
 
-  // 백작 블라드: 참가자 중 출혈 중인 영웅마다 1초당 선혈 게이지 +4
-  if (m.kind === 'countVlad' && state.tick % 10 === 0) {
+  // 백작 블라드: 참가자 중 출혈 중인 영웅마다 1초당 선혈 게이지 +4 + 2인 협동 기믹 「피의 낙인」
+  if (m.kind === 'countVlad') {
     const slots = raidActiveSlots(state, m.id);
-    for (const s of slots) {
-      const h = state.party !== null && s !== state.me ? state.party[s].hero : state.hero;
-      const bleeding = (h.debuffs ?? []).some((d) => d.kind === 'bleed' && d.ticks > 0);
-      if (bleeding) {
-        b.bloodGauge = Math.min(VLAD_BLOOD_MAX, (b.bloodGauge ?? 0) + 4);
-        if (b.bloodGauge >= VLAD_BLOOD_MAX) {
-          triggerVladFrenzy(state, m);
-          break;
+    if (state.tick % 10 === 0) {
+      for (const s of slots) {
+        const h = state.party !== null && s !== state.me ? state.party[s].hero : state.hero;
+        const bleeding = (h.debuffs ?? []).some((d) => d.kind === 'bleed' && d.ticks > 0);
+        if (bleeding) {
+          b.bloodGauge = Math.min(VLAD_BLOOD_MAX, (b.bloodGauge ?? 0) + 4);
+          if (b.bloodGauge >= VLAD_BLOOD_MAX) {
+            triggerVladFrenzy(state, m);
+            break;
+          }
         }
+      }
+    }
+    if (state.party !== null && b.raid !== undefined) {
+      const raid = b.raid;
+      if ((raid.bloodMarkCd ?? 0) > 0) raid.bloodMarkCd = (raid.bloodMarkCd ?? 1) - 1;
+      if (raid.bloodMark !== undefined) {
+        const bm = raid.bloodMark;
+        if (slots.length < 2 || !slots.includes(bm.targetSlot)) {
+          raid.bloodMark = undefined;
+        } else {
+          const tEnc = bm.targetSlot === state.me ? enc : state.party[bm.targetSlot].encounter;
+          if (tEnc !== null && tEnc.distance === 3 && bm.distracted) {
+            raid.bloodMark = undefined;
+            raid.bloodMarkCd = VLAD_BLOOD_MARK_CD;
+            b.bloodGauge = Math.max(0, (b.bloodGauge ?? 0) - 35);
+            b.vulnTicks = VLAD_VULN_TICKS;
+            broadcastRaidEvent(state, m.id, 'warn', '피의 낙인 협동 해제! 블라드 대무력화 + 실체화 취약 (4.5초간 피해 +30%)');
+            hooks.damagePoise(m, 75, '피의 낙인 해제');
+          } else {
+            bm.ticks--;
+            if (bm.ticks <= 0) {
+              raid.bloodMark = undefined;
+              raid.bloodMarkCd = VLAD_BLOOD_MARK_CD;
+              const targetH = bm.targetSlot === state.me ? state.hero : state.party[bm.targetSlot].hero;
+              const blast = Math.max(12, pct(targetH.maxHp, 18));
+              const heal = Math.min(m.maxHp - m.hp, Math.max(1, pct(m.maxHp, 5)));
+              m.hp += heal;
+              b.bloodGauge = Math.min(VLAD_BLOOD_MAX, (b.bloodGauge ?? 0) + 30);
+              broadcastRaidEvent(
+                state,
+                m.id,
+                'warn',
+                `피의 낙인 폭발! 피해 ${blast}${heal > 0 ? ` · 블라드 체력 +${heal}` : ''} · 선혈 +30`,
+                heal > 0 ? { target: 'enemy', kind: 'heal', amount: heal, label: '피의 낙인' } : undefined,
+              );
+              hooks.hurtSlot(bm.targetSlot, blast, '피의 낙인 폭발로 쓰러졌다');
+              hooks.bleedSlot(bm.targetSlot);
+              if (b.bloodGauge >= VLAD_BLOOD_MAX) triggerVladFrenzy(state, m);
+            }
+          }
+        }
+      } else if (slots.length >= 2 && (raid.bloodMarkCd ?? 0) <= 0 && m.groggy === 0 && m.castingCheckId === -1 && m.hp * 100 <= m.maxHp * 85) {
+        const alt = slots.find((s) => s !== raid.lastMarkSlot);
+        const chosen = alt ?? raid.targetSlot;
+        raid.bloodMark = { targetSlot: chosen, ticks: VLAD_BLOOD_MARK_TICKS, maxTicks: VLAD_BLOOD_MARK_TICKS, distracted: false };
+        raid.lastMarkSlot = chosen;
+        const who = state.party[chosen]?.name ?? '파티원';
+        broadcastRaidEvent(state, m.id, 'warn', `피의 낙인 → ${who}님! (8초) 낙인은 거리 3 후퇴 · 동료는 거리 1 타격으로 해제!`);
       }
     }
   }
@@ -499,12 +595,21 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
       b.phase = 2;
       spawnBoneKingGuards(state, enc, m);
     } else if (m.kind === 'fleshGolem') {
+      const isRaid = raidActiveSlots(state, m.id).length > 1;
       b.phase = 2;
       b.regenTicks = GOLEM_REGEN_TICKS;
       b.regenBreak = 0;
-      b.regenBreakNeed = GOLEM_REGEN_BREAK_NEED;
+      b.regenBreakNeed = isRaid ? GOLEM_REGEN_BREAK_NEED_RAID : GOLEM_REGEN_BREAK_NEED;
+      b.regenHitSlots = [];
       m.combatGauge = 0;
-      broadcastRaidEvent(state, m.id, 'warn', '살덩이 골렘 2페이즈! 심장 노출 · 재생 시전 (5초 내 무력화·시전 끊기·투척으로 차단!)');
+      broadcastRaidEvent(
+        state,
+        m.id,
+        'warn',
+        isRaid
+          ? '살덩이 골렘 2페이즈! 협동 심장 재생 시전 (5초 내 두 사람 합공 차단 시 대형 폭발 + 게이지 +50%!)'
+          : '살덩이 골렘 2페이즈! 심장 노출 · 재생 시전 (5초 내 무력화·시전 끊기·투척으로 차단!)',
+      );
     } else if (m.kind === 'countVlad') {
       const slots = raidActiveSlots(state, m.id);
       const targetSlot = b.raid?.targetSlot ?? state.me;
@@ -529,13 +634,15 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
 }
 
 export interface BossHitHooks {
-  makeGroggy: (why: string) => void;
+  makeGroggy: (why: string, extraTicks?: number) => void;
   dealRecoil: (dmg: number, label: string) => void;
+  damagePoise?: (amount: number, why: string) => void;
 }
 
-/** 플레이어 공격·무력화·시전 끊기·투척 적중 시 조건 연동형 보스 부위/시전 처리 */
+/** 플레이어 공격·무력화·시전 끊기·투척 적중 시 조건 연동형 보스 부위/시전/협동 기믹 처리 */
 export function onBossHit(
   state: GameState,
+  enc: Encounter,
   m: Monster,
   poise: number,
   opts: { fromThrow?: boolean; fromInterrupt?: boolean },
@@ -543,6 +650,26 @@ export function onBossHit(
 ): void {
   if (!isRealBoss(m) || !m.alive || m.boss === undefined) return;
   const b = m.boss;
+
+  // 백작 블라드 「피의 낙인」: 동료가 거리 1(근접)에서 블라드를 타격하면 시선 분산 완료
+  if (m.kind === 'countVlad' && state.party !== null && b.raid?.bloodMark !== undefined) {
+    const bm = b.raid.bloodMark;
+    if (state.me !== bm.targetSlot && enc.distance === 1 && !bm.distracted) {
+      bm.distracted = true;
+      const tEnc = state.party[bm.targetSlot]?.encounter ?? null;
+      if (tEnc !== null && tEnc.distance === 3) {
+        b.raid.bloodMark = undefined;
+        b.raid.bloodMarkCd = VLAD_BLOOD_MARK_CD;
+        b.bloodGauge = Math.max(0, (b.bloodGauge ?? 0) - 35);
+        b.vulnTicks = VLAD_VULN_TICKS;
+        broadcastRaidEvent(state, m.id, 'warn', '피의 낙인 협동 해제! 블라드 대무력화 + 실체화 취약 (4.5초간 피해 +30%)');
+        hooks.damagePoise?.(75, '피의 낙인 해제');
+        if (!m.alive) return;
+      } else {
+        broadcastRaidEvent(state, m.id, 'party', '⚔ 시선 분산 완료! 낙인 대상이 거리 3으로 물러나면 즉시 해제!');
+      }
+    }
+  }
 
   // 해골 왕: 왕의 대방패 (무력화 타격 누적 시 파괴)
   if (m.kind === 'boneKing' && b.partBroken !== true && (b.partHp ?? 0) > 0 && poise > 0) {
@@ -554,24 +681,48 @@ export function onBossHit(
     }
   }
 
-  // 살덩이 골렘: 심장 재생 시전 중 (투척·시전 끊기 즉시 차단 / 무력화 40 누적 차단)
+  // 살덩이 골렘: 심장 재생 시전 중 (솔로: 투척/끊기 즉시 · 무력화 40 / 2인 협동: 합공 65 차단 시 보너스)
   if (m.kind === 'fleshGolem' && (b.regenTicks ?? 0) > 0) {
-    const instant = opts.fromThrow === true || opts.fromInterrupt === true;
-    const need = b.regenBreakNeed ?? GOLEM_REGEN_BREAK_NEED;
-    if (!instant && poise > 0) b.regenBreak = Math.min(need, (b.regenBreak ?? 0) + poise);
+    const isRaid = isBossRaidShared(state, m);
+    const hits = (b.regenHitSlots ??= []);
+    if (!hits.includes(state.me)) hits.push(state.me);
+    const special = opts.fromThrow === true || opts.fromInterrupt === true;
+    const need = b.regenBreakNeed ?? (isRaid ? GOLEM_REGEN_BREAK_NEED_RAID : GOLEM_REGEN_BREAK_NEED);
+    const instant = special && !isRaid;
+    if (!instant) {
+      const add = special ? 35 : poise > 0 ? poise : 8;
+      b.regenBreak = Math.min(need, (b.regenBreak ?? 0) + add);
+    }
     if (instant || (b.regenBreak ?? 0) >= need) {
+      const coopBreak = isRaid && hits.length >= 2;
       b.regenTicks = 0;
       b.regenBreak = 0;
-      const recoil = Math.max(1, pct(m.maxHp, GOLEM_REGEN_RECOIL_PCT));
-      broadcastRaidEvent(state, m.id, 'warn', `살덩이 골렘 심장 재생 차단! 반동 폭발 ${recoil} + 그로기!`);
-      hooks.dealRecoil(recoil, '심장 폭발');
-      if (m.alive) hooks.makeGroggy('재생 차단');
+      b.regenHitSlots = [];
+      const recoil = Math.max(1, pct(m.maxHp, coopBreak ? GOLEM_REGEN_RECOIL_COOP_PCT : GOLEM_REGEN_RECOIL_PCT));
+      if (coopBreak && state.party !== null) {
+        const slots = raidActiveSlots(state, m.id);
+        for (const s of slots) {
+          const h = s === state.me ? state.hero : state.party[s].hero;
+          h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, 50));
+        }
+      }
+      broadcastRaidEvent(
+        state,
+        m.id,
+        'warn',
+        coopBreak
+          ? `협동 재생 차단! 반동 폭발 ${recoil} + 초대형 그로기 + 전원 게이지 +50%!`
+          : `살덩이 골렘 심장 재생 차단! 반동 폭발 ${recoil} + 그로기!`,
+      );
+      hooks.dealRecoil(recoil, coopBreak ? '협동 심장 폭발' : '심장 폭발');
+      if (m.alive) hooks.makeGroggy(coopBreak ? '협동 재생 차단' : '재생 차단', coopBreak ? 15 : 0);
     }
   }
 }
 
 export interface BossCheckHooks {
-  makeGroggy: (why: string) => void;
+  makeGroggy: (why: string, extraTicks?: number) => void;
+  damagePoise: (amount: number, why: string) => void;
   killGuard: (guard: Monster) => void;
 }
 
@@ -607,6 +758,30 @@ export function onBossCheckResolved(
 
   if (!isRealBoss(attacker) || attacker.boss === undefined || !attacker.alive) return;
   const b = attacker.boss;
+
+  // 해골 왕: 왕의 3연 참격(3연속 슬링 패링) 완파 보상 (초대형 그로기 + 대방패 파쇄)
+  if (attacker.kind === 'boneKing' && c.bossTag === 'tripleSlash' && !evaded) {
+    if (grade === 'perfect') {
+      if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
+        b.partHp = Math.max(0, (b.partHp ?? 0) - 60);
+        if (b.partHp <= 0) b.partBroken = true;
+      }
+      broadcastRaidEvent(state, attacker.id, 'warn', '왕의 3연 참격 완파! 초대형 그로기 (+1.5초)!');
+      hooks.makeGroggy('왕의 3연 참격 완파', 15);
+    } else if (grade === 'great') {
+      if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
+        b.partHp = Math.max(0, (b.partHp ?? 0) - 35);
+        if (b.partHp <= 0) {
+          b.partBroken = true;
+          broadcastRaidEvent(state, attacker.id, 'warn', '3연 참격 반격으로 왕의 대방패 파괴! 그로기!');
+          hooks.makeGroggy('대방패 파괴');
+          return;
+        }
+      }
+      logBoss(state, 'info', '왕의 3연 참격 반격! 해골 왕 무력화 크게 감소');
+      hooks.damagePoise(45, '3연 참격 반격');
+    }
+  }
 
   // 해골 왕: 방패 밀치기(swap) 패링 시 대방패 크게 손상
   if (attacker.kind === 'boneKing' && c.type === 'swap' && b.partBroken !== true && (b.partHp ?? 0) > 0 && !evaded && grade !== 'miss') {
@@ -696,6 +871,11 @@ export function distributeRaidBossRewards(
         logBoss(state, 'warn', `보스 처치! ${def.name}`);
       }
       const loot = monsterLoot(state, boss);
+      if (MATERIAL_IDS.length > 0) {
+        const bonusMat = MATERIAL_IDS[(state.seed + boss.id + s) % MATERIAL_IDS.length];
+        loot.push(makeItem(state, bonusMat, 'common', 1));
+      }
+      loot.push(makeItem(state, 'dungeonGold', 'common', RAID_BONUS_GOLD));
       let inBag = 0;
       let goldAdded = 0;
       const overflow: Item[] = [];
@@ -726,7 +906,7 @@ export function distributeRaidBossRewards(
       if (goldAdded > 0) parts.push(`금화 +${goldAdded}G`);
       const head = parts.length > 0 ? `${parts.join(' · ')} 가방 지급` : '가방 가득 참';
       const tail = overflow.length > 0 ? ` · 넘친 ${overflow.length}개는 발밑 전리품` : '';
-      logBoss(state, 'loot', `보스 개인 보상 (${def.name}): ${head}${tail}`);
+      logBoss(state, 'loot', `보스 개인 보상 (${def.name}): ${head}${tail} · 협동 보너스(+${RAID_BONUS_GOLD}G·재료)`);
       if (s !== killerSlot && state.phase === 'combat' && state.encounter?.leaderId === boss.id) {
         finishAllyCombat(boss.id);
       }
@@ -769,6 +949,7 @@ export function onBossKilled(state: GameState, enc: Encounter, m: Monster): void
   if (m.boss?.raid !== undefined) {
     m.boss.raid.slots = [];
     m.boss.raid.allies = [];
+    m.boss.raid.bloodMark = undefined;
   }
 }
 
@@ -782,6 +963,7 @@ export function leaveBossRaid(state: GameState, enc: Encounter, m: Monster): boo
   const raid = m.boss.raid;
   if (raid !== undefined) {
     delete raid.threat[state.me];
+    if (remaining.length < 2 || raid.bloodMark?.targetSlot === state.me) raid.bloodMark = undefined;
   }
   if (remaining.length === 0) {
     if (raid !== undefined) {
@@ -840,8 +1022,10 @@ export function onBossRelease(m: Monster): void {
   if (m.boss !== undefined) {
     m.boss.regenTicks = 0;
     m.boss.regenBreak = 0;
+    m.boss.regenHitSlots = undefined;
     m.boss.enrageTicks = 0;
     m.boss.vulnTicks = 0;
     m.boss.guardsAlive = 0;
+    if (m.boss.raid !== undefined) m.boss.raid.bloodMark = undefined;
   }
 }
