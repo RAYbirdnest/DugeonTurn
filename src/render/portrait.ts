@@ -5,7 +5,6 @@
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 import type { Rect } from './layout';
-import { lookupHeroPortrait, lookupNpcPortrait } from './portraitImages';
 
 const N = 24;
 type Grid = string[][];
@@ -231,6 +230,29 @@ function rangerBase(): Grid {
   return g;
 }
 
+/** 마법사: 남색 뾰족 마법사 모자 · 금테 띠 · 로브 깃 */
+function mageBase(): Grid {
+  const g = grid();
+  rect(g, 11, 1, 13, 2, 'u');
+  rect(g, 9, 3, 15, 4, 'u');
+  rect(g, 7, 5, 17, 5, 'U');
+  rect(g, 4, 6, 19, 7, 'U');
+  rect(g, 6, 5, 17, 5, 'y');
+  dots(g, [[11, 5], [12, 5]], '#72d8ff');
+  rect(g, 5, 8, 6, 16, 'P');
+  rect(g, 17, 8, 18, 16, 'P');
+  rect(g, 7, 8, 16, 16, 's');
+  rect(g, 8, 17, 15, 18, 's');
+  rect(g, 9, 19, 14, 19, 's');
+  rect(g, 15, 9, 16, 16, 'S');
+  rect(g, 11, 12, 12, 13, 'S');
+  rect(g, 4, 20, 19, 23, 'U');
+  rect(g, 7, 20, 16, 21, 'u');
+  dots(g, [[11, 21], [12, 21]], 'y');
+  dots(g, [[11, 22], [12, 22]], '#72d8ff');
+  return g;
+}
+
 function heroBase(classId: ClassId): Grid {
   switch (classId) {
     case 'barbarian':
@@ -239,6 +261,8 @@ function heroBase(classId: ClassId): Grid {
       return rogueBase();
     case 'ranger':
       return rangerBase();
+    case 'mage':
+      return mageBase();
     default:
       return warriorBase();
   }
@@ -289,69 +313,10 @@ const WOUNDS: readonly (readonly (readonly [number, number, string])[])[] = [
   ],
 ];
 
-/** 일러스트 초상화 위에 체력 단계·피격·회복·쓰러짐 연출을 겹쳐 그린다 */
-function drawHeroIllustration(ctx: CanvasRenderingContext2D, r: Rect, img: HTMLImageElement, st: HeroFaceState, stage: number): void {
-  const dead = stage === 5;
-  const flinch = !dead && st.hurtAge < 400;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(r.x, r.y, r.w, r.h);
-  ctx.clip();
-  ctx.imageSmoothingEnabled = true;
-
-  // 살아 있을 때 미세한 호흡 확대, 맞으면 살짝 흔들림
-  const breath = dead ? 1 : 1.015 + 0.01 * Math.sin(st.now / 900);
-  const jx = flinch ? Math.sin(st.hurtAge / 16) * r.w * 0.03 * (1 - st.hurtAge / 400) : 0;
-  const dw = r.w * breath;
-  const dh = r.h * breath;
-  const dx = r.x - (dw - r.w) / 2 + jx;
-  const dy = r.y - (dh - r.h) / 2;
-
-  if (dead) {
-    ctx.filter = 'grayscale(100%) brightness(0.45)';
-  } else if (stage >= 4) {
-    ctx.filter = 'saturate(0.55) brightness(0.78)';
-  }
-  ctx.drawImage(img, dx, dy, dw, dh);
-  ctx.filter = 'none';
-
-  // 체력이 줄수록 테두리에 핏빛·어둠 비네트가 짙어진다
-  if (stage >= 1 && !dead) {
-    const vig = ctx.createRadialGradient(
-      r.x + r.w / 2,
-      r.y + r.h / 2,
-      r.w * (0.42 - stage * 0.04),
-      r.x + r.w / 2,
-      r.y + r.h / 2,
-      r.w * 0.72,
-    );
-    vig.addColorStop(0, 'rgba(120,10,14,0)');
-    vig.addColorStop(1, `rgba(130,12,16,${Math.min(0.68, 0.14 * stage)})`);
-    ctx.fillStyle = vig;
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-  }
-
-  // 맞은 순간 붉게, 회복하면 초록으로 잠깐 물든다
-  if (flinch) {
-    ctx.fillStyle = `rgba(255,40,40,${0.36 * (1 - st.hurtAge / 400)})`;
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-  } else if (st.healAge < 500) {
-    ctx.fillStyle = `rgba(80,220,120,${0.3 * (1 - st.healAge / 500)})`;
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-  }
-  ctx.restore();
-}
-
-/** 플레이어 얼굴. 일러스트 초상화가 준비되면 쓰고, 없으면 도트 얼굴로 대체한다 */
+/** 플레이어 얼굴. 직업 외형·체력 단계·찡그림·두리번거림을 반영한다 */
 export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFaceState): void {
   const cls: ClassId = st.classId ?? 'warrior';
   const stage = damageStage(st.hp, st.maxHp);
-  const looked = lookupHeroPortrait(cls);
-  if (looked.state === 'ready') {
-    drawHeroIllustration(ctx, r, looked.img, st, stage);
-    return;
-  }
-  if (looked.state === 'loading') return;
   const g = heroBase(cls);
   const dead = stage === 5;
   const masked = cls === 'rogue';
@@ -387,7 +352,7 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
     const look = t < 1400 ? 0 : t < 2000 ? -1 : t < 2300 ? 0 : 1;
     rect(g, 7, 10, 9, 11, 'w');
     rect(g, 14, 10, 16, 11, 'w');
-    const pupil = cls === 'rogue' ? '#7b4ad8' : cls === 'ranger' ? '#2c6b36' : '#1d1a20';
+    const pupil = cls === 'rogue' ? '#7b4ad8' : cls === 'ranger' ? '#2c6b36' : cls === 'mage' ? '#4cc8ff' : '#1d1a20';
     dots(g, [[8 + look, 10], [8 + look, 11], [15 + look, 10], [15 + look, 11]], pupil);
     // 3단계부터 오른쪽 눈이 부어 반쯤 감긴다
     if (stage >= 3) rect(g, 14, 10, 16, 10, 'v');
@@ -527,21 +492,13 @@ function npcGrid(id: MerchantId, blink: boolean): Grid {
   return g;
 }
 
-/** 상인 얼굴. 일러스트 초상화가 준비되면 쓰고, 실패 시 도트 얼굴로 대체한다 */
+/** 상인 얼굴. 3.6초마다 잠깐 눈을 깜빡인다 (상인마다 박자가 다르다) */
 export function drawNpcFace(ctx: CanvasRenderingContext2D, r: Rect, id: MerchantId, now: number): void {
-  const looked = lookupNpcPortrait(id);
+  const offset = id === 'potion' ? 0 : id === 'weapon' ? 1200 : 2400;
+  const blink = (now + offset) % 3600 < 140;
   ctx.fillStyle = '#16121e';
   ctx.fillRect(r.x, r.y, r.w, r.h);
-  if (looked.state === 'ready') {
-    ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(looked.img, r.x, r.y, r.w, r.h);
-    ctx.restore();
-  } else if (looked.state === 'error') {
-    const offset = id === 'potion' ? 0 : id === 'weapon' ? 1200 : 2400;
-    const blink = (now + offset) % 3600 < 140;
-    paint(ctx, npcGrid(id, blink), r);
-  }
+  paint(ctx, npcGrid(id, blink), r);
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
   ctx.lineWidth = 2;
   ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);

@@ -943,7 +943,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       ...(g.platePieces > 0 ? [`판금 ${g.platePieces}부위: 민첩 -${g.platePieces * PLATE_AGI_PENALTY} · 속도 -${g.platePieces * PLATE_SPEED_PENALTY_PCT}%`] : []),
       `민첩 ${st.agi} · 탐지 ${st.det}`,
       `재주 ${st.dex} · 힘 ${st.str}`,
-      `활력 ${st.vit} · 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
+      h.classId === 'mage' ? `지능 ${st.int} · 주문력 ${h.derived.magicPowerPct >= 0 ? '+' : ''}${h.derived.magicPowerPct}%` : `활력 ${st.vit} · 피해 ${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`,
       consumableLine(state),
       ...uniq.map((u) => `★ ${u}`),
     ];
@@ -977,7 +977,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   const core: [string, string][] = [
     ['체력', `${h.hp}/${h.maxHp}`],
     ['방어도', `${g.armor} (-${g.armorPct}%)`],
-    ['물리 피해', `${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`],
+    h.classId === 'mage' ? ['주문력', `${h.derived.magicPowerPct >= 0 ? '+' : ''}${h.derived.magicPowerPct}%`] : ['물리 피해', `${h.derived.powerPct >= 0 ? '+' : ''}${h.derived.powerPct}%`],
     ['장비 코스트', `${g.equipCost}`],
   ];
   const cw = iw / core.length;

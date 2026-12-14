@@ -37,6 +37,11 @@ export const RANGER_AIM_MIN_PCT = 85;
 export const RANGER_AIM_MID_PCT = 110;
 export const RANGER_AIM_MAX_PCT = 135;
 export const RANGER_QUICK_SHOT_PCT = 88;
+/** 마법사 마법진 룬 시전 배율(%) · 2탭/단축키 빠른 시전 배율(%) */
+export const MAGE_CAST_MIN_PCT = 70;
+export const MAGE_CAST_MID_PCT = 100;
+export const MAGE_CAST_MAX_PCT = 135;
+export const MAGE_QUICK_CAST_PCT = 85;
 /** 전투 시작 시 후위로 합류하는 거리 */
 export const FOLLOWER_RANGE = 4;
 /** 전투 중 맵에서 다가온 몬스터가 증원으로 합류하는 거리 */
@@ -110,6 +115,9 @@ export const GROGGY_BARB_FORCE_BONUS_PCT = 20;
 /** 레인저: 심장 관통 (기본 3초 1발, 4.4초+ 2발 · 수축 저격 링 정확도 0~100%로 155%~320% + 그로기 시간 보너스) */
 export const GROGGY_RANGER_BASE_PCT = 155;
 export const GROGGY_RANGER_BULLSEYE_BONUS_PCT = 165;
+/** 마법사: 비전 붕괴 (기본 3초 1회, 4.4초+ 2회 · 오망성(☆) 룬 정확도 0~100%로 160%~335% + 그로기 시간 보너스) */
+export const GROGGY_MAGE_BASE_PCT = 160;
+export const GROGGY_MAGE_RUNE_BONUS_PCT = 175;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
