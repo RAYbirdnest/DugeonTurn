@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.42단계 (v0.42 · Gemini NEON 021)**
+
+- 파티 멀티플레이 버그 수정 및 협동 UX 개선(`src/sim/party.ts`·`src/sim/sim.ts`·`src/online/p2p.ts`·`src/render/render.ts`·`src/render/inventory.ts`·`src/main.ts`): `partyStep` 동시 사망 대칭 처리(난수·결정론 무영향), 게스트 관전 시 쓰러짐 `_slot` 시간/부활 바 표시 및 `unwatch` 즉시 스냅샷 동기화, 관전 중 탐험 전역 연출 상태(`trackFacing`/`noteWeaponSwap`) 오염 차단, WebRTC 방장 `relink` 시 지난 `answer` 문서 정리·`disconnected` 4초 유예 감지·연결 후 Firestore 리스너 즉시 해제, 잠긴 방·보스방·네임드·고블린 상인 파티 공유 알림, 부활 시 살리는 사람 화면 진행 바(`drawRevivingBar`), 공동 루팅 시 사라진 아이템 선택·팝업 자동 해제(`pruneMissingSel`)
+
 **4.41단계 (v0.41 · Gemini NEON 020)**
 
 - 로비·파티 입장 흐름 안정화 및 파티 탭 정비(`src/main.ts`·`src/render/lobby.ts`·`src/render/social.ts`): 로비 하위 탭 우상단 입장 버튼 `triggerLobbyEnter()` 통일 및 파티 상태 라벨 동기화, 파티 입장 중 합류 인원 0명 시 혼자 강제 입장 대신 대기 취소(나이트메어 200G 미차감), `guestPrep` 준비 해제 `socialUi.busy` 우회 및 `joining` 대기 중 입력·팝업 차단, 소셜 파티 탭 `PARTY_MAX` 슬롯 수정(4칸 오버스캔 해소) 및 역할별 버튼(`partyGo` 활성화) 정리

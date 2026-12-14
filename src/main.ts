@@ -4374,6 +4374,7 @@ function hostTick(cmd: Cmd): void {
       if (t < 0) {
         link?.send(uid, { t: 'unwatch' } satisfies HostMsg);
         h.watch.delete(uid);
+        sendView(uid, slot, false);
         continue;
       }
       w.slot = t;
@@ -4610,7 +4611,7 @@ function drawWatch(now: number): void {
       drawCombat(ctx, cssW, cssH, ws, { simMs, realMs: now, popups: [], beatGrades: [], fx: watchFx, pressed: null });
       drawSlash(ctx, now);
     } else {
-      drawExplore(ctx, cssW, cssH, ws, { seed: ws.seed, realMs: now, hurtAt: -99999, healAt: -99999, padDir: null });
+      drawExplore(ctx, cssW, cssH, ws, { seed: ws.seed, realMs: now, hurtAt: -99999, healAt: -99999, padDir: null, spectating: true });
     }
     const h = ws.hero;
     drawWatchBar(ctx, cssW, cssH, {

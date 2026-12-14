@@ -142,6 +142,19 @@ export function closePopup(ui: InvUi): void {
   ui.popupAt = 0;
 }
 
+/** 공동 루팅 등으로 선택·끌기 중이던 아이템이 사라졌으면 즉시 선택과 팝업을 정리한다 */
+function pruneMissingSel(state: GameState, ui: InvUi): void {
+  if (ui.sel !== null && selectedItem(state, ui.sel) === null) {
+    ui.sel = null;
+    closePopup(ui);
+  }
+  if (ui.drag !== null && ui.drag.from === 'container') {
+    const dragId = ui.drag.itemId;
+    const c = accessibleContainer(state);
+    if (c === undefined || !c.items.some((it) => it.id === dragId)) ui.drag = null;
+  }
+}
+
 /** 등급별로 드러나는 데 걸리는 시간 */
 export const REVEAL_MS: Record<Rarity, number> = { common: 350, uncommon: 550, rare: 950, unique: 1600 };
 
@@ -630,6 +643,7 @@ function gridLabel(ctx: CanvasRenderingContext2D, x: number, y: number, title: s
 }
 
 export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, ui: InvUi, now: number, top = 0): void {
+  pruneMissingSel(state, ui);
   // 더블탭을 기다리던 팝업을 연다
   if (ui.popupAt > 0 && now >= ui.popupAt) {
     ui.popupAt = 0;
@@ -1282,6 +1296,7 @@ export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, 
  * 작은 화면: 팝업 밖을 누르면 팝업을 닫고, 가방/장비 탭을 누르면 패널을 바꾼다.
  */
 export function invPointerDown(state: GameState, ui: InvUi, w: number, h: number, top: number, x: number, y: number, touch = false): InvHit {
+  pruneMissingSel(state, ui);
   const L = invLayout(w, h, top, ui.view, bagDims(state));
   ui.press = null;
   ui.drag = null;

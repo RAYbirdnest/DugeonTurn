@@ -328,6 +328,8 @@ export function partyStep(state: GameState, cmds: readonly Cmd[], view = state.m
   state.events = P[lead].events;
   saveSlot(state);
   for (const p of P) p.events.push(...world);
+  // 이번 틱 시작 시 이미 사망한 칸 기록 (같은 틱 동시 사망 판정 대칭화용)
+  const wasDead = P.map((p) => p.phase === 'dead');
   // 영웅별: 붕괴 피해 → 쿨타임 → 전투 또는 탐험 입력
   P.forEach((p, i) => {
     if (isDone(p)) return;
@@ -337,12 +339,27 @@ export function partyStep(state: GameState, cmds: readonly Cmd[], view = state.m
       tickHeroCooldowns(state.hero);
       tickHeroDebuffs(state);
     }
-    downIfDead(state);
     if (state.phase !== 'downed' && !isRunOver(state)) {
       if (state.phase === 'combat') stepCombat(state, cmds[i] ?? null);
       else exploreCmd(state, cmds[i] ?? null);
     }
-    downIfDead(state);
+    saveSlot(state);
+  });
+  // 모든 칸의 피해를 정산한 뒤 쓰러짐/최종 사망을 대칭 결정한다 (동시 사망 시 한쪽만 유해 생성·사인 덮어쓰기 방지)
+  const anyActiveAfter = P.some(isActive);
+  P.forEach((p, i) => {
+    if (wasDead[i] || p.phase !== 'dead') return;
+    loadSlot(state, i);
+    if (anyActiveAfter && !state.collapsedAll) {
+      downIfDead(state);
+    } else {
+      if (state.encounter !== null) {
+        releaseMonsters(state, state.encounter);
+        state.encounter = null;
+      }
+      state.extract = null;
+      state.hero.goblinOpen = false;
+    }
     saveSlot(state);
   });
   // 몬스터 이동 (판 전체 한 번, 가장 가까운 영웅 쪽으로)

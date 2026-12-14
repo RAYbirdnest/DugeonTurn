@@ -2,7 +2,7 @@
 // 연결 정보(SDP)는 Firestore parties/{id}/rtc/{파티원 uid} 문서로 주고받는다.
 //   파티원: offer를 쓴다 → 방장: 같은 문서에 answer를 쓴다 → 채널이 열린다
 // ICE 후보는 다 모은 뒤 한 번에 보낸다 (문서 한 번 쓰기). TURN 서버가 없어 일부 통신사·회사망에서는 연결이 안 될 수 있다.
-import { collection, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
+import { collection, deleteDoc, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, type Firestore } from 'firebase/firestore';
 import type { NetHandlers, NetLink } from './socialTypes';
 
 const ICE: RTCConfiguration = {
@@ -10,6 +10,8 @@ const ICE: RTCConfiguration = {
 };
 /** 연결이 이 안에 안 열리면 다시 시도 */
 const RETRY_MS = 15000;
+/** 일시 끊김(disconnected)이 이 시간 이상 이어지면 끊김으로 처리 */
+const DISCONNECT_GRACE_MS = 4000;
 /** 큰 메시지는 잘라 보낸다 (브라우저마다 한 번에 보낼 수 있는 크기가 다르다) */
 const CHUNK = 15000;
 
@@ -98,13 +100,14 @@ function rand(): string {
 
 /** 방장: 파티원들이 쓰는 offer를 받아 answer를 돌려준다 */
 export function hostLink(db: Firestore, partyId: string, isMember: (uid: string) => boolean, h: NetHandlers): NetLink {
-  const peers = new Map<string, { sid: string; pc: RTCPeerConnection; pipe: Pipe | null }>();
+  const peers = new Map<string, { sid: string; pc: RTCPeerConnection; pipe: Pipe | null; discTimer: ReturnType<typeof setTimeout> | null }>();
   let closed = false;
 
   function drop(uid: string, sid: string): void {
     const p = peers.get(uid);
     if (p === undefined || p.sid !== sid) return;
     peers.delete(uid);
+    if (p.discTimer !== null) clearTimeout(p.discTimer);
     p.pc.close();
     h.onClose(uid);
   }
@@ -114,11 +117,12 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
     if (old !== undefined) {
       if (old.sid === sid) return;
       peers.delete(uid);
+      if (old.discTimer !== null) clearTimeout(old.discTimer);
       old.pc.close();
       if (old.pipe !== null) h.onClose(uid);
     }
     const pc = new RTCPeerConnection(ICE);
-    const entry = { sid, pc, pipe: null as Pipe | null };
+    const entry = { sid, pc, pipe: null as Pipe | null, discTimer: null as ReturnType<typeof setTimeout> | null };
     peers.set(uid, entry);
     pc.ondatachannel = (e) => {
       const pipe = new Pipe(e.channel, (m) => h.onMessage(uid, m));
@@ -128,7 +132,21 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
       if (e.channel.readyState === 'open') h.onOpen(uid);
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') drop(uid, sid);
+      if (pc.connectionState === 'connected') {
+        if (entry.discTimer !== null) {
+          clearTimeout(entry.discTimer);
+          entry.discTimer = null;
+        }
+      } else if (pc.connectionState === 'disconnected') {
+        if (entry.discTimer === null) {
+          entry.discTimer = setTimeout(() => {
+            entry.discTimer = null;
+            if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') drop(uid, sid);
+          }, DISCONNECT_GRACE_MS);
+        }
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        drop(uid, sid);
+      }
     };
     try {
       await pc.setRemoteDescription({ type: 'offer', sdp: offer });
@@ -150,7 +168,13 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
         const sid = typeof x.sid === 'string' ? x.sid : '';
         const offer = typeof x.offer === 'string' ? x.offer : '';
         const answer = typeof x.answer === 'string' ? x.answer : '';
-        if (sid === '' || offer === '' || answer !== '' || !isMember(d.id)) continue;
+        if (!isMember(d.id)) continue;
+        // 방장이 relink()·새로고침했을 때 남아 있는 지난 answer 문서를 지워 파티원이 즉시 새 offer를 보내도록 한다
+        if (answer !== '' && !peers.has(d.id)) {
+          void deleteDoc(d.ref).catch(() => undefined);
+          continue;
+        }
+        if (sid === '' || offer === '' || answer !== '') continue;
         if (peers.get(d.id)?.sid === sid) continue;
         void accept(d.id, sid, offer);
       }
@@ -164,7 +188,10 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
     close() {
       closed = true;
       unsub();
-      for (const p of peers.values()) p.pc.close();
+      for (const p of peers.values()) {
+        if (p.discTimer !== null) clearTimeout(p.discTimer);
+        p.pc.close();
+      }
       peers.clear();
     },
   };
@@ -174,22 +201,34 @@ export function hostLink(db: Firestore, partyId: string, isMember: (uid: string)
 export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid: string, h: NetHandlers): NetLink {
   const ref = doc(db, 'parties', partyId, 'rtc', myUid);
   let closed = false;
-  let cur: { sid: string; pc: RTCPeerConnection; pipe: Pipe; opened: boolean; unsub: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let cur: {
+    sid: string;
+    pc: RTCPeerConnection;
+    pipe: Pipe;
+    opened: boolean;
+    unsub: () => void;
+    timer: ReturnType<typeof setTimeout>;
+    discTimer: ReturnType<typeof setTimeout> | null;
+  } | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
   /** 연달아 실패한 횟수 (방장이 꺼져 있으면 점점 드물게 다시 시도: 서버 쓰기를 아낀다) */
   let fails = 0;
 
-  function end(sid: string, why: 'timeout' | 'denied' | 'error' = 'timeout'): void {
+  function end(sid: string, why: 'timeout' | 'denied' | 'error' = 'timeout', immediate = false): void {
     if (cur === null || cur.sid !== sid) return;
     const c = cur;
     cur = null;
     c.unsub();
     clearTimeout(c.timer);
+    if (c.discTimer !== null) clearTimeout(c.discTimer);
     c.pc.close();
     if (c.opened) h.onClose(hostUid);
-    else h.onFail?.(hostUid, why);
-    fails = c.opened ? 0 : fails + 1;
-    if (!closed) retry = setTimeout(() => void connect(), Math.min(60000, 3000 * 2 ** Math.min(fails, 5)));
+    else if (!immediate) h.onFail?.(hostUid, why);
+    fails = c.opened || immediate ? 0 : fails + 1;
+    if (!closed) {
+      const delay = immediate ? 300 : Math.min(60000, 3000 * 2 ** Math.min(fails, 5));
+      retry = setTimeout(() => void connect(), delay);
+    }
   }
 
   async function connect(): Promise<void> {
@@ -199,25 +238,57 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
     const pc = new RTCPeerConnection(ICE);
     const dc = pc.createDataChannel('game', { ordered: true });
     const pipe = new Pipe(dc, (m) => h.onMessage(hostUid, m));
-    const c = { sid, pc, pipe, opened: false, unsub: () => undefined as void, timer: setTimeout(() => end(sid), RETRY_MS) };
+    const c = {
+      sid,
+      pc,
+      pipe,
+      opened: false,
+      unsub: () => undefined as void,
+      timer: setTimeout(() => end(sid), RETRY_MS),
+      discTimer: null as ReturnType<typeof setTimeout> | null,
+    };
     cur = c;
     dc.onopen = () => {
       c.opened = true;
       clearTimeout(c.timer);
+      // 데이터 채널이 열리면 시그널링 스냅샷 리스너를 즉시 해제해 불필요한 Firestore 구독을 정리한다
+      c.unsub();
+      c.unsub = () => undefined as void;
       h.onOpen(hostUid);
     };
     dc.onclose = () => end(sid);
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') end(sid);
+      if (pc.connectionState === 'connected') {
+        if (c.discTimer !== null) {
+          clearTimeout(c.discTimer);
+          c.discTimer = null;
+        }
+      } else if (pc.connectionState === 'disconnected') {
+        if (c.discTimer === null) {
+          c.discTimer = setTimeout(() => {
+            c.discTimer = null;
+            if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') end(sid);
+          }, DISCONNECT_GRACE_MS);
+        }
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        end(sid);
+      }
     };
     try {
       await pc.setLocalDescription(await pc.createOffer());
       await gathered(pc, 3000);
       if (cur !== c) return;
       await setDoc(ref, { sid, offer: pc.localDescription?.sdp ?? '', answer: '', at: serverTimestamp() });
+      let sawDoc = false;
       c.unsub = onSnapshot(
         ref,
         (snap) => {
+          if (!snap.exists()) {
+            // 방장이 relink()로 지난 시그널링 문서를 지웠으면 타임아웃을 기다리지 않고 바로 새 offer를 보낸다
+            if (sawDoc && !c.opened) end(sid, 'timeout', true);
+            return;
+          }
+          sawDoc = true;
           const x = snap.data();
           if (x === undefined || x.sid !== sid || typeof x.answer !== 'string' || x.answer === '') return;
           if (pc.signalingState !== 'have-local-offer') return;
@@ -244,6 +315,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
         cur = null;
         c.unsub();
         clearTimeout(c.timer);
+        if (c.discTimer !== null) clearTimeout(c.discTimer);
         c.pc.close();
       }
     },
