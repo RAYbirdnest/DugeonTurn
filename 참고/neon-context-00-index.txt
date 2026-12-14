@@ -1,5 +1,5 @@
 DungeonTurn 코드 묶음 인덱스
-코드 기준 커밋 33fb1c0 (v0.38). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.
+코드 기준 커밋 b3e4020 (v0.39). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.
 드라이브가 .ts를 동영상으로 인식하는 문제를 피하려고 .txt로 합친 것이다. 각 파일은 '===== FILE: 경로 (N줄) =====' 줄로 시작한다.
 이미지 에셋 (public/assets/): bg/lobby_tavern.webp, castle/castle_door.webp, castle/castle_floor_0.webp, castle/castle_floor_1.webp, castle/castle_floor_2.webp, castle/castle_wall.webp, castle/castle_wall_1.webp, castle/castle_wall_top.webp, dungeon/chest.webp, dungeon/chest_empty.webp, dungeon/chest_hidden.webp, dungeon/chest_vault.webp, dungeon/corpse.webp, dungeon/door.webp, dungeon/floor_0.webp, dungeon/floor_1.webp, dungeon/floor_2.webp, dungeon/pile.webp, dungeon/portal.webp, dungeon/site.webp, dungeon/wall.webp, dungeon/wall_top.webp, monsters/banshee.webp, monsters/boneKing.webp, monsters/countVlad.webp, monsters/cultist.webp, monsters/cursedKnight.webp, monsters/fleshGolem.webp, monsters/gargoyle.webp, monsters/ghoul.webp, monsters/goblin.webp, monsters/lordValerian.webp, monsters/mimic.webp, monsters/namedGhoul.webp, monsters/namedGoblin.webp, monsters/namedOrc.webp, monsters/namedWraith.webp, monsters/orc.webp, monsters/rat.webp, monsters/rival.webp, monsters/skeletonArcher.webp, monsters/skeletonWarrior.webp, monsters/slime.webp, monsters/spider.webp, monsters/stalker.webp, monsters/vampireNoble.webp, monsters/wraith.webp, portraits/barbarian.webp, portraits/mage.webp, portraits/npc_armor.webp, portraits/npc_potion.webp, portraits/npc_weapon.webp, portraits/ranger.webp, portraits/rogue.webp, portraits/warrior.webp
 
@@ -51,10 +51,10 @@ DungeonTurn 코드 묶음 인덱스
 - src/render/theme.ts (1028줄): T, TITLE_FONT, font, TextOpts, txt, Seg, richText, drawLineBlock, fit, wrap, feedback, beginUiFrame, endUiFrame, setPointer, pointerDown, pointerUp, isHot, hot, haptic, shakeLast, floatText, smooth, since, easeOut, ToastKind, toast, drawToasts, roundRect, divider, PanelOpts, panel, BtnKind, BtnOpts, ripplesIn, button, badge, pressFx, TabOpts, tabs, chip …
 - src/render/trade.ts (523줄): TradeFilter, TradeUi, createTradeUi, OnlineStatus, TradeInfo, netOf, activeTrade, drawTradeTab, drawSignInCard, drawBusy, TradeHit, hitTrade
 
-## neon-context-03-main.txt (1개 파일, 4717줄)
-- src/main.ts (4717줄)
+## neon-context-03-main.txt (1개 파일, 4801줄)
+- src/main.ts (4801줄)
 
-## neon-context-04-rest.txt (21개 파일, 4138줄)
+## neon-context-04-rest.txt (21개 파일, 4166줄)
 - firestore.rules (231줄)
 - index.html (109줄)
 - package.json (21줄)
@@ -67,11 +67,11 @@ DungeonTurn 코드 묶음 인덱스
 - src/net/sync.ts (175줄): ViewCache, ListDelta, ArrDelta, ViewDelta, newCache, diffView, applyView, GuestMsg, HostMsg, SlotExtra
 - src/online/config.ts (35줄): firebaseConfig, AUCTION_FEE_PCT, MAX_LISTINGS, LISTING_DAYS, listingExpired, leftText, MAX_PRICE
 - src/online/online.ts (797줄): Account, Listing, Side, Trade, OnlineCallbacks, OnlineApi, sideOf, other, initOnline
-- src/online/p2p.ts (243줄): hostLink, guestLink
+- src/online/p2p.ts (252줄): hostLink, guestLink
 - src/online/social.ts (611줄): SocialApi, SocialHandle, createSocial
 - src/online/socialTypes.ts (101줄): ONLINE_MS, CHAT_MAX, PARTY_MAX, Friend, ChatChannel, ChatMsg, Party, SocialState, NetHandlers, NetLink, ServerStatus, Notice
-- src/patchNotes.ts (432줄): PatchNote, PATCH_NOTES, VERSION
-- src/profile.ts (411줄): Profile, cleanNickname, AdCounts, XP_BOOST_PCT, XP_BOOST_MAX, ClassProgress, DuelRecord, emptyProfile, cleanLoadout, classXp, classLevel, classPerks, withPerks, validSkills, classSkillsOf, withSkills, canClaimSupply, withSupplyReady, withXp, runXpGain, adsToday, withAdUse, loadProfile, setProfileSaveHook, saveProfile, profileFromData, lobbySnapshot, NIGHTMARE_FEE, onEnter, onEnd
+- src/patchNotes.ts (446줄): PatchNote, PATCH_NOTES, VERSION
+- src/profile.ts (416줄): Profile, cleanNickname, AdCounts, XP_BOOST_PCT, XP_BOOST_MAX, ClassProgress, DuelRecord, emptyProfile, cleanLoadout, cleanItemList, classXp, classLevel, classPerks, withPerks, validSkills, classSkillsOf, withSkills, canClaimSupply, withSupplyReady, withXp, runXpGain, adsToday, withAdUse, loadProfile, setProfileSaveHook, saveProfile, profileFromData, lobbySnapshot, NIGHTMARE_FEE, onEnter, onEnd
 - src/ui/chatInput.ts (87줄): placeChatInput, clearChatInput, chatInputText, focusChatInput, isTyping
 - src/ui/prompt.ts (150줄): AskOptions, askText, isAsking, ConfirmOptions, askConfirm, showNotice
 - tsconfig.json (16줄)

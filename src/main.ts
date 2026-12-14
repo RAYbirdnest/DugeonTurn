@@ -7,7 +7,7 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_MAX, herbStored, type FacilityId } from './hideout';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
@@ -83,7 +83,7 @@ import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, stackCount } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -1332,7 +1332,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (isLobby() && maintenanceOn()) return;
   if (isLobby()) {
-    if (e.code === 'Enter') startRun();
+    if (e.code === 'Enter' && !e.repeat) triggerLobbyEnter();
     // 1~6: 홈 카드 순서 (직업 · 창고 · 은신처 | 상인 · 거래 · 소셜), 0: 옵션
     const keys: Record<string, LobbyTab> = { Digit0: 'options' };
     LOBBY_TABS.forEach((t, i) => (keys[`Digit${i + 1}`] = t));
@@ -1363,6 +1363,11 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       leaveEndedRun();
     }
+    return;
+  }
+  if (state.phase === 'downed') {
+    if (e.code === 'KeyM') mapOpen = !mapOpen;
+    else if (e.code === 'Escape') mapOpen = false;
     return;
   }
   if (state.phase === 'combat') {
@@ -1723,8 +1728,8 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     chat: homeChat(),
     news: homeNews(),
     level: levelOf(classXp(profile, h.classId)),
-    difficulty: settings.difficulty,
-    dungeonTheme: settings.dungeonTheme,
+    difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
+    dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
     perkCount: classPerks(profile, h.classId).length,
     perkSlots: perkSlots(classLevel(profile, h.classId)),
     xpBoost: profile.xpBoost,
@@ -1831,7 +1836,11 @@ function onHomeDown(x: number, y: number): void {
     setLobbyTab('social');
     return;
   }
-  // 큰 버튼: 방장은 파티와 입장, 파티원은 준비, 혼자면 입장
+  triggerLobbyEnter();
+}
+
+/** 로비 입장/준비 동작 공통화 (홈 큰 버튼과 키보드 Enter가 같은 경로를 탄다) */
+function triggerLobbyEnter(): void {
   const pv = partyView();
   if (pv === null) return startRun();
   if (pv.amLeader) {
@@ -1856,7 +1865,9 @@ function setGuestReady(on: boolean): void {
   if (on && social.party !== null && !linkOpen(social.party.leader)) relink();
   const go = (): void => {
     void runSocial((a) => a.social.setReady(on)).then((r) => {
-      if (r !== null) toast(on ? '준비 완료: 방장이 입장하면 함께 들어간다' : '준비를 풀었다', on ? 'ok' : 'info');
+      if (r !== null) {
+        toast(on ? `준비 완료 (${THEME_LABEL[partyTheme]} · ${DIFFICULTY_LABEL[partyDiff]}) · 방장이 입장하면 함께 들어간다` : '준비를 풀었다', on ? 'ok' : 'info');
+      }
     });
   };
   if (!on || partyDiff !== 'nightmare') return go();
@@ -2050,6 +2061,16 @@ canvas.addEventListener('pointerdown', (e) => {
       return;
     }
     leaveEndedRun();
+    return;
+  }
+  if (state.phase === 'downed') {
+    if (mapOpen) {
+      mapOpen = false;
+      return;
+    }
+    if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
+    const L = exploreLayout(cssW, cssH);
+    if (inRect(L.map, x, y)) mapOpen = true;
     return;
   }
   if (invOpen && state.phase === 'explore') {
@@ -2545,66 +2566,63 @@ function triggerHitstop(ms = 70): void {
   hitstopUntil = now + ms;
 }
 
+function spawnCombatVfx(st: GameState, fx: CombatFx, withPopup: boolean): void {
+  if (st.encounter === null) return;
+  const L = combatLayout(cssW, cssH);
+  const dist = st.encounter.distance;
+  const f = 1.06 - (dist - 1) * 0.26;
+  const egSize = L.enemySize * f;
+  if (fx.finisher !== undefined) {
+    const sc = fx.score ?? 70;
+    const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.48;
+    if (fx.finisher === 'rogueStab') {
+      const pos = withPopup && lastRogueHitPos !== null ? lastRogueHitPos : { x: L.enemyX, y: egY };
+      if (withPopup) lastRogueHitPos = null;
+      spawnRogueStab(pos.x, pos.y, sc);
+      if (withPopup && sc >= 85) addPopup('약점 급소!', '정중앙 치명타!', '#ffd24a', 750);
+    } else if (fx.finisher === 'warriorStrike') {
+      const wc = warriorChargeCircle(cssW, cssH, st);
+      spawnWarriorStrike(wc?.cx ?? L.enemyX, wc?.cy ?? egY, wc?.size ?? egSize, sc);
+      if (withPopup) addPopup(sc >= 90 ? '승리의 일격 MAX!' : '승리의 일격!', `차징 ${sc}%`, '#ffd24a', 900);
+    } else if (fx.finisher === 'barbarianCrush') {
+      const bz = barbarianCrushZone(cssW, cssH, st);
+      spawnBarbarianCrush(bz?.cx ?? L.enemyX, bz !== null ? (bz.topY + bz.botY) / 2 : egY, bz?.size ?? egSize, sc);
+    } else if (fx.finisher === 'rangerSnipe') {
+      const sn = rangerSnipeRing(cssW, cssH, st, performance.now());
+      const pos = withPopup && lastRangerAimPos !== null ? lastRangerAimPos : sn !== null ? { x: sn.cx, y: sn.cy } : { x: L.enemyX, y: egY };
+      if (withPopup) lastRangerAimPos = null;
+      spawnRangerSnipe(pos.x, pos.y, sn?.size ?? egSize, sc, true);
+      if (withPopup && sc >= 88) addPopup('심장 관통 급소!', `정밀도 ${sc}%`, '#ffd24a', 850);
+    } else if (fx.finisher === 'mageCollapse') {
+      const gCircle = spellCircleGeom(cssW, cssH);
+      spawnMageSpell(L.enemyX, egY, egSize, sc, true);
+      spawnSpellVfx('arcane', L.enemyX, egY, egSize * 1.15, sc, gCircle.cx, gCircle.cy);
+      if (withPopup && sc >= 85) addPopup('비전 붕괴 완벽!', `오망성 결속 ${sc}%`, '#ffd24a', 900);
+    }
+  } else if (fx.aimGrade !== undefined && fx.aimGrade !== 'quick') {
+    const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
+    const pos = withPopup && lastRangerAimPos !== null ? lastRangerAimPos : { x: L.enemyX, y: egY };
+    if (withPopup) lastRangerAimPos = null;
+    spawnRangerSnipe(pos.x, pos.y, egSize, fx.score ?? 70, false);
+    if (withPopup && fx.aimGrade === 'bullseye') addPopup('급소 조준!', '정중앙 사격!', '#ffd24a', 700);
+  } else if (fx.spellVfx !== undefined) {
+    const gCircle = spellCircleGeom(cssW, cssH);
+    const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
+    const sc = fx.score ?? (fx.runeGrade === 'quick' ? 70 : 80);
+    if (fx.spellVfx === 'shield') {
+      spawnSpellVfx('shield', L.portrait.x + L.portrait.w * 0.5, L.portrait.y + L.portrait.h * 0.4, Math.max(L.portrait.w * 0.6, 110 * L.s), sc, gCircle.cx, gCircle.cy);
+    } else {
+      spawnSpellVfx(fx.spellVfx, L.enemyX, egY, egSize, sc, gCircle.cx, gCircle.cy);
+    }
+    if (withPopup && fx.runeGrade === 'perfect') addPopup('과충전 시전!', `별자리 결속 ${sc}%`, '#72d8ff', 800);
+  }
+}
+
 function handleEvent(ev: GameEvent): void {
   if (ev.fx !== undefined) {
     combatFx.push({ ...ev.fx, born: performance.now() });
     if (combatFx.length > 24) combatFx.shift();
-    if (ev.fx.finisher !== undefined && state.encounter !== null) {
-      const sc = ev.fx.score ?? 70;
-      const L = combatLayout(cssW, cssH);
-      const dist = state.encounter.distance;
-      const f = 1.06 - (dist - 1) * 0.26;
-      const egSize = L.enemySize * f;
-      const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.48;
-      if (ev.fx.finisher === 'rogueStab') {
-        const pos = lastRogueHitPos ?? { x: L.enemyX, y: egY };
-        lastRogueHitPos = null;
-        spawnRogueStab(pos.x, pos.y, sc);
-        if (sc >= 85) addPopup('약점 급소!', '정중앙 치명타!', '#ffd24a', 750);
-      } else if (ev.fx.finisher === 'warriorStrike') {
-        const wc = warriorChargeCircle(cssW, cssH, state);
-        spawnWarriorStrike(wc?.cx ?? L.enemyX, wc?.cy ?? egY, wc?.size ?? egSize, sc);
-        addPopup(sc >= 90 ? '승리의 일격 MAX!' : '승리의 일격!', `차징 ${sc}%`, '#ffd24a', 900);
-      } else if (ev.fx.finisher === 'barbarianCrush') {
-        const bz = barbarianCrushZone(cssW, cssH, state);
-        spawnBarbarianCrush(bz?.cx ?? L.enemyX, bz !== null ? (bz.topY + bz.botY) / 2 : egY, bz?.size ?? egSize, sc);
-      } else if (ev.fx.finisher === 'rangerSnipe') {
-        const sn = rangerSnipeRing(cssW, cssH, state, performance.now());
-        const pos = lastRangerAimPos ?? (sn !== null ? { x: sn.cx, y: sn.cy } : { x: L.enemyX, y: egY });
-        lastRangerAimPos = null;
-        spawnRangerSnipe(pos.x, pos.y, sn?.size ?? egSize, sc, true);
-        if (sc >= 88) addPopup('심장 관통 급소!', `정밀도 ${sc}%`, '#ffd24a', 850);
-      } else if (ev.fx.finisher === 'mageCollapse') {
-        const gCircle = spellCircleGeom(cssW, cssH);
-        spawnMageSpell(L.enemyX, egY, egSize, sc, true);
-        spawnSpellVfx('arcane', L.enemyX, egY, egSize * 1.15, sc, gCircle.cx, gCircle.cy);
-        if (sc >= 85) addPopup('비전 붕괴 완벽!', `오망성 결속 ${sc}%`, '#ffd24a', 900);
-      }
-    } else if (ev.fx.aimGrade !== undefined && ev.fx.aimGrade !== 'quick' && state.encounter !== null) {
-      const L = combatLayout(cssW, cssH);
-      const dist = state.encounter.distance;
-      const f = 1.06 - (dist - 1) * 0.26;
-      const egSize = L.enemySize * f;
-      const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
-      const pos = lastRangerAimPos ?? { x: L.enemyX, y: egY };
-      lastRangerAimPos = null;
-      spawnRangerSnipe(pos.x, pos.y, egSize, ev.fx.score ?? 70, false);
-      if (ev.fx.aimGrade === 'bullseye') addPopup('급소 조준!', '정중앙 사격!', '#ffd24a', 700);
-    } else if (ev.fx.spellVfx !== undefined && state.encounter !== null) {
-      const L = combatLayout(cssW, cssH);
-      const gCircle = spellCircleGeom(cssW, cssH);
-      const dist = state.encounter.distance;
-      const f = 1.06 - (dist - 1) * 0.26;
-      const egSize = L.enemySize * f;
-      const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
-      const sc = ev.fx.score ?? (ev.fx.runeGrade === 'quick' ? 70 : 80);
-      if (ev.fx.spellVfx === 'shield') {
-        spawnSpellVfx('shield', L.portrait.x + L.portrait.w * 0.5, L.portrait.y + L.portrait.h * 0.4, Math.max(L.portrait.w * 0.6, 110 * L.s), sc, gCircle.cx, gCircle.cy);
-      } else {
-        spawnSpellVfx(ev.fx.spellVfx, L.enemyX, egY, egSize, sc, gCircle.cx, gCircle.cy);
-      }
-      if (ev.fx.runeGrade === 'perfect') addPopup('과충전 시전!', `별자리 결속 ${sc}%`, '#72d8ff', 800);
-    }
+    spawnCombatVfx(state, ev.fx, true);
   }
   switch (ev.type) {
     case 'heroHit': {
@@ -2761,6 +2779,8 @@ function handleEvent(ev: GameEvent): void {
       toast(ev.text, 'info');
       break;
     case 'downed':
+      resetCombatUiState();
+      pending.length = 0;
       addPopup('쓰러졌다', '파티원이 살려 줄 수 있다', '#ff8a72', 1600);
       haptic('heavy');
       held.length = 0;
@@ -2869,7 +2889,10 @@ function frame(now: number): void {
   pumpHostPrep(now);
   if (guest !== null) {
     guestFrame(now);
-    if (guest?.stage === 'run') syncJudge();
+    if (guest?.stage === 'run') {
+      syncJudge();
+      watchNewCheck(now);
+    }
   } else if (!isLobby() && !(duelCtx !== null && duelCtx.result !== null)) {
     if (checkCard !== null && checkCard.paused) acc = 0;
     while (acc >= TICK_MS) {
@@ -3003,8 +3026,11 @@ function frame(now: number): void {
       if (now > checkCard.until) checkCard = null;
       else drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now);
     }
-    if (state.phase === 'dead' && duelCtx === null) drawEndOverlay(ctx, cssW, cssH, state, undefined, runXp);
-    else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
+    if (state.phase === 'dead' && duelCtx === null) {
+      const n = watchableMates();
+      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp);
+      if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
+    } else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
     if (state.phase === 'dead' || state.phase === 'escaped') {
@@ -4113,7 +4139,11 @@ function syncLink(): void {
   link?.close();
   link = null;
   linkKey = key;
-  if (key === '' || api === null) return;
+  if (key === '' || api === null) {
+    partyDiff = 'normal';
+    partyTheme = 'dungeon';
+    return;
+  }
   const amLeader = p?.leader === account?.uid;
   linkFails = { count: 0, why: '' };
   try {
@@ -4140,8 +4170,9 @@ function tellPartyDifficulty(): void {
   for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'diff', d: settings.difficulty, theme: settings.dungeonTheme } satisfies HostMsg);
 }
 
-/** 파티원: 방장이 고른 난이도 */
+/** 파티원: 방장이 고른 난이도와 던전 테마 */
 let partyDiff: Difficulty = 'normal';
+let partyTheme: DungeonTheme = 'dungeon';
 
 function linkOpen(uid: string): boolean {
   return link?.isOpen(uid) === true;
@@ -4201,11 +4232,20 @@ function pumpHostPrep(now: number): void {
   initParty(state, account.uid, account.name);
   for (const [uid, j] of joins) {
     const classId = PLAYABLE_CLASSES.includes(j.classId) ? j.classId : 'warrior';
-    const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]).slice(0, 80) : []);
     // 파티원이 보낸 퍽은 그 직업 것만, 최대 4개 (레벨은 그 기기를 믿는다)
     const perks = validPerks(classId, 20, Array.isArray(j.perks) ? j.perks.slice(0, 4) : []);
     const classSkills = cleanClassSkills(classId, Array.isArray(j.skills) ? j.skills.slice(0, 2) : []);
-    const slot = addMember(state, { uid, name: String(j.name).slice(0, 24), classId, perks, classSkills, camp: cleanCamp(j.camp), loadout: cleanLoadout(j.loadout), bag: items(j.bag), pocket: items(j.pocket) });
+    const slot = addMember(state, {
+      uid,
+      name: String(j.name).slice(0, 24),
+      classId,
+      perks,
+      classSkills,
+      camp: cleanCamp(j.camp),
+      loadout: cleanLoadout(j.loadout),
+      bag: cleanItemList(j.bag, 80),
+      pocket: cleanItemList(j.pocket, 10),
+    });
     h.slots.set(uid, slot);
     h.caches.set(uid, newCache());
     h.queues.set(slot, []);
@@ -4256,6 +4296,10 @@ function hostTick(cmd: Cmd): void {
   const cmds: Cmd[] = P.map((p, i) => {
     if (i === state.me) return cmd;
     const q = h.queues.get(i);
+    if (p.phase === 'downed') {
+      if (q !== undefined) q.length = 0;
+      return null;
+    }
     const next = q?.shift();
     if (next !== undefined) return next;
     const d = h.dirs.get(i) ?? null;
@@ -4269,9 +4313,21 @@ function hostTick(cmd: Cmd): void {
       const n = nextWatchable(state.me, watchSlot);
       watchSlot = n < 0 ? null : n;
       watchFx = [];
+      slashClear();
       if (n < 0) toast('남은 파티원이 없다 · 관전을 마쳤다', 'info');
     }
-    if (watchSlot !== null) for (const ev of P[watchSlot].events) if (ev.fx !== undefined) watchFx.push({ ...ev.fx, born: performance.now() });
+    if (watchSlot !== null && state.party !== null) {
+      const back = state.me;
+      saveSlot(state);
+      loadSlot(state, watchSlot);
+      for (const ev of P[watchSlot].events) {
+        if (ev.fx !== undefined) {
+          watchFx.push({ ...ev.fx, born: performance.now() });
+          spawnCombatVfx(state, ev.fx, false);
+        }
+      }
+      loadSlot(state, back);
+    }
   }
   for (const [uid, slot] of h.slots) {
     if (P[slot].gone || !linkOpen(uid)) continue;
@@ -4280,7 +4336,7 @@ function hostTick(cmd: Cmd): void {
       sendView(uid, slot, false);
       continue;
     }
-    // 관전 중인 파티원에게는 보고 있는 파티원의 모습을 보낸다
+    // 관전 중인 파티원에게는 보고 있는 파티원의 모습과 전투 연출 이벤트를 함께 보낸다
     let reset = false;
     if (w.slot < 0 || isDone(P[w.slot]) || P[w.slot].gone) {
       const t = nextWatchable(slot, w.slot);
@@ -4293,8 +4349,11 @@ function hostTick(cmd: Cmd): void {
       w.cache = newCache();
       reset = true;
     }
-    const { v } = viewOf(w.slot, w.cache);
-    if (reset || v !== null) link?.send(uid, { t: 'watch', v: v ?? {}, reset, name: P[w.slot].name } satisfies HostMsg);
+    const { v, ev } = viewOf(w.slot, w.cache);
+    const fxEv = ev.filter((e) => e.fx !== undefined);
+    if (reset || v !== null || fxEv.length > 0) {
+      link?.send(uid, { t: 'watch', v: v ?? {}, reset, name: P[w.slot].name, ...(fxEv.length > 0 ? { ev: fxEv } : {}) } satisfies HostMsg);
+    }
   }
 }
 
@@ -4383,9 +4442,17 @@ function onHostMsg(m: HostMsg): void {
     case 'prep':
       guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', m.dungeonTheme === 'castle' ? 'castle' : 'dungeon');
       return;
-    case 'diff':
-      partyDiff = m.d === 'nightmare' ? 'nightmare' : 'normal';
+    case 'diff': {
+      const nextDiff: Difficulty = m.d === 'nightmare' ? 'nightmare' : 'normal';
+      const nextTheme: DungeonTheme = m.theme === 'castle' ? 'castle' : 'dungeon';
+      const changed = partyDiff !== nextDiff || partyTheme !== nextTheme;
+      partyDiff = nextDiff;
+      partyTheme = nextTheme;
+      if (changed && isLobby() && social.party !== null && account !== null && social.party.leader !== account.uid) {
+        toast(`방장 설정: ${THEME_LABEL[partyTheme]} · ${DIFFICULTY_LABEL[partyDiff]}`, partyDiff === 'nightmare' ? 'gold' : 'info');
+      }
       return;
+    }
     case 'start':
       guestStart(m.run, m.v);
       return;
@@ -4399,11 +4466,13 @@ function onHostMsg(m: HostMsg): void {
       guestAbort('방장이 던전을 나갔다');
       return;
     case 'watch':
-      guestWatchView(m.v, m.reset === true, String(m.name).slice(0, 24));
+      guestWatchView(m.v, m.reset === true, String(m.name).slice(0, 24), Array.isArray(m.ev) ? m.ev : []);
       return;
     case 'unwatch':
       if (gWatch.on) toast('남은 파티원이 없다 · 관전을 마쳤다', 'info');
       gWatch = { on: false, state: null, name: '' };
+      watchFx = [];
+      slashClear();
       return;
     default:
       return;
@@ -4411,7 +4480,7 @@ function onHostMsg(m: HostMsg): void {
 }
 
 /** 파티원: 관전 화면 받기 */
-function guestWatchView(v: ViewDelta, reset: boolean, name: string): void {
+function guestWatchView(v: ViewDelta, reset: boolean, name: string, ev: readonly GameEvent[] = []): void {
   if (guest === null || !gWatch.on) return;
   let ws = gWatch.state;
   const before = ws?.tick ?? 0;
@@ -4425,10 +4494,19 @@ function guestWatchView(v: ViewDelta, reset: boolean, name: string): void {
     ws.rng = 0;
     ws.lootRng = 0;
     ws.mates ??= [];
+    watchFx = [];
+    slashClear();
     acc = 0;
   } else {
     applyView(ws, v);
-    acc = Math.max(-100, Math.min(300, acc - (ws.tick - before) * TICK_MS));
+    const dtTicks = ws.tick - before;
+    if (dtTicks > 0) acc = Math.max(0, Math.min(TICK_MS, acc - dtTicks * TICK_MS));
+  }
+  for (const e of ev) {
+    if (e.fx !== undefined) {
+      watchFx.push({ ...e.fx, born: performance.now() });
+      spawnCombatVfx(ws, e.fx, false);
+    }
   }
   gWatch = { on: true, state: ws, name };
 }
@@ -4451,10 +4529,13 @@ function startWatch(): void {
     if (n < 0) return toast('관전할 파티원이 없다', 'info');
     watchSlot = n;
     watchFx = [];
+    slashClear();
     return;
   }
   if (guest !== null && link !== null) {
     gWatch = { on: true, state: null, name: '' };
+    watchFx = [];
+    slashClear();
     link.send(guest.leader, { t: 'watch', on: true } satisfies GuestMsg);
   }
 }
@@ -4468,6 +4549,7 @@ function cycleWatch(dir: 1 | -1): void {
     if (i !== state.me && !isDone(P[i]) && !P[i].gone) {
       watchSlot = i;
       watchFx = [];
+      slashClear();
       return;
     }
   }
@@ -4495,6 +4577,7 @@ function drawWatch(now: number): void {
     const simMs = ws.tick * TICK_MS + acc + (performance.now() - lastFrame);
     if (ws.encounter !== null && ws.phase === 'combat') {
       drawCombat(ctx, cssW, cssH, ws, { simMs, realMs: now, popups: [], beatGrades: [], fx: watchFx, pressed: null });
+      drawSlash(ctx, now);
     } else {
       drawExplore(ctx, cssW, cssH, ws, { seed: ws.seed, realMs: now, hurtAt: -99999, healAt: -99999, padDir: null });
     }
@@ -4602,8 +4685,9 @@ function guestSnap(v: ViewDelta | null, ev: GameEvent[]): void {
   const before = state.tick;
   if (v !== null) applyView(state, v);
   applySlotExtra();
-  // 방장 시계에 맞춘다 (틱 사이는 보간)
-  acc = Math.max(-100, Math.min(300, acc - (state.tick - before) * TICK_MS));
+  // 방장 시계에 맞춘다 (음수 역행 없이 틱 사이만 부드럽게 보간)
+  const dtTicks = state.tick - before;
+  if (dtTicks > 0) acc = Math.max(0, Math.min(TICK_MS, acc - dtTicks * TICK_MS));
   state.events = ev;
   for (const e of ev) handleEvent(e);
 }
@@ -4615,7 +4699,7 @@ function guestFrame(now: number): void {
     if (now > guest.deadline) guestAbort('방장이 응답하지 않는다');
     return;
   }
-  acc = Math.min(acc, 300);
+  acc = Math.min(acc, TICK_MS * 2);
   if (guest.stage !== 'run' || link === null) return;
   while (pending.length > 0) {
     const c = pending.shift() as Exclude<Cmd, null>;
