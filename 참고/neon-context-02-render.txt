@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 b3e4020 (v0.39). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14204줄
+# neon-context-02-render.txt · 코드 기준 커밋 f61fabb (v0.40). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14376줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -4966,7 +4966,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (1521줄) =====
+===== FILE: src/render/lobby.ts (1539줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -4998,6 +4998,7 @@ import { drawLobbyBg } from './lobbyBg';
 import { drawFullscreenButton } from './overlays';
 import { drawFaceFrame, drawHeroFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
+import { NIGHTMARE_FEE } from '../profile';
 import { megaphoneIcon } from './news';
 import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
 
@@ -5298,6 +5299,8 @@ interface HomeLayout {
   center: Rect;
   enter: Rect;
   solo: Rect | null;
+  /** 파티원(게스트): 방장이 고른 던전 테마·난이도 안내 배지 */
+  partyPlan: Rect | null;
   /** 무료 기본 보급품 수령 버튼 (수령 가능할 때만) */
   supply: Rect | null;
   /** 던전 테마 칩 2개 (파티원이면 없음) */
@@ -5340,10 +5343,12 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const themeY = diffY - dh - (UI.compact ? 5 : 6 * s);
   const diff = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: diffY, w: dw, h: dh }));
   const theme = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: themeY, w: dw, h: dh }));
+  const planH = UI.compact ? 28 : 30 * s;
+  const partyPlan = guest && solo !== null ? { x: enter.x, y: solo.y - planH - (UI.compact ? 5 : 7 * s), w: enter.w, h: planH } : null;
   const supH = UI.compact ? 36 : 36 * s;
-  const supAnchorY = solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : enter.y;
+  const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : enter.y;
   const supply = canClaimSupply ? { x: enter.x, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: enter.w, h: supH } : null;
-  return { s, left, right, center, enter, solo, supply, theme, diff, chat, news: newsBox };
+  return { s, left, right, center, enter, solo, partyPlan, supply, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -5594,8 +5599,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const nameS = (UI.compact ? 22 : 30) * s;
   const below = UI.compact ? 96 : 150 * s;
   const themeExtra = H.theme.length > 0 ? H.theme[0].h + 6 : 0;
+  const planExtra = H.partyPlan !== null ? H.partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
   const supplyExtra = H.supply !== null ? H.supply.h + (UI.compact ? 6 : 8 * s) : 0;
-  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra - supplyExtra));
+  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - planExtra - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra - supplyExtra));
   const fx = C.x + (C.w - fs) / 2;
   const fy = C.y + (UI.compact ? 2 : 6 * s);
   // 발밑 빛
@@ -5607,7 +5613,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const fr = { x: fx, y: fy, w: fs, h: fs };
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
-  const limitY = (H.supply ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
+  const limitY = (H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
@@ -5680,6 +5686,18 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 17 : 20, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
+  if (H.partyPlan !== null && p !== null) {
+    const me = p.members.find((m) => m.me);
+    const isNm = info.difficulty === 'nightmare';
+    const curT: DungeonTheme = info.dungeonTheme ?? 'dungeon';
+    const themeTag = curT === 'castle' ? `🏰 ${THEME_LABEL[curT]}` : `⛏ ${THEME_LABEL[curT]}`;
+    const diffTag = isNm ? `☠ ${DIFFICULTY_LABEL[info.difficulty]} (${NIGHTMARE_FEE}G)` : DIFFICULTY_LABEL[info.difficulty];
+    const accent = isNm ? '#ff5a7a' : curT === 'castle' ? '#d47a96' : T.gold;
+    const planLabel = me?.linked === true ? `방장 선택 · ${themeTag} · ${diffTag}` : `방장 설정 동기화 중… (${themeTag} · ${diffTag})`;
+    const pMax = Math.max(10, Math.floor(H.partyPlan.h * 0.48));
+    panel(ctx, H.partyPlan, { tone: 'inset', accent, corners: false });
+    txt(ctx, fit(ctx, planLabel, H.partyPlan.w - 14 * s, 11.5 * s, true, false, pMax), H.partyPlan.x + H.partyPlan.w / 2, H.partyPlan.y + H.partyPlan.h / 2 + 0.5, 11.5 * s, isNm ? '#ffb0c0' : T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: pMax });
+  }
   if (H.supply !== null) button(ctx, H.supply, '📦 기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
   // 던전 테마: 지하미궁 · 저주받은 성
   const themes: DungeonTheme[] = ['dungeon', 'castle'];
@@ -8004,7 +8022,7 @@ export function hitMaintenance(w: number, h: number, x: number, y: number): 'new
 }
 
 
-===== FILE: src/render/overlays.ts (288줄) =====
+===== FILE: src/render/overlays.ts (299줄) =====
 // 지도, 페이즈 배지
 import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { DIFFICULTY_LABEL } from '../sim/data';
@@ -8226,13 +8244,20 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     ctx.stroke();
     text(ctx, '탈출구 근처', cx, cy - 7, 12, '#d8c8ff', 'center', true);
   }
-  // 파티원 (하늘색, 쓰러졌으면 붉은 X)
+  // 파티원 (하늘색 · 전투 중 주황 · 쓰러졌으면 맥박치는 붉은 X와 남은 시간)
   for (const m of mateViews(state)) {
-    if (m.phase === 'escaped' || m.phase === 'dead') continue;
+    if (m.gone || m.phase === 'escaped' || m.phase === 'dead') continue;
     const mx = ox + (m.x + 0.5) * ts;
     const my = oy + (m.y + 0.5) * ts;
     const r = Math.max(3, ts * 0.55);
     if (m.phase === 'downed') {
+      const pulse = 0.55 + 0.45 * Math.sin(realMs / 150);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255,90,74,${pulse})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(mx, my, r + 4 + (1 - pulse) * 3, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.strokeStyle = '#ff6a4a';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -8241,13 +8266,17 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       ctx.moveTo(mx + r, my - r);
       ctx.lineTo(mx - r, my + r);
       ctx.stroke();
+      ctx.restore();
+      const sec = Math.ceil((m.downTicks * TICK_MS) / 1000);
+      text(ctx, `${m.name} · 구조 ${sec}초`, mx, my - r - 12, 11, '#ff9a8a', 'center', true);
     } else {
+      const combat = m.phase === 'combat';
       ctx.beginPath();
       ctx.arc(mx, my, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#8fd8ff';
+      ctx.fillStyle = combat ? '#ffb066' : '#8fd8ff';
       ctx.fill();
+      text(ctx, combat ? `⚔ ${m.name}` : m.name, mx, my - r - 11, 11, combat ? '#ffd6a8' : '#b9e0ff', 'center', true);
     }
-    text(ctx, m.name, mx, my - r - 9, 11, '#b9e0ff', 'center', true);
   }
   // 현재 위치 (정확)
   const hx = ox + (state.hero.x + 0.5) * ts;
@@ -9066,7 +9095,7 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
 }
 
 
-===== FILE: src/render/render.ts (1217줄) =====
+===== FILE: src/render/render.ts (1360줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
@@ -9419,6 +9448,147 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
   txt(ctx, m.name, x, y - ts * 0.85, 10, '#b9e0ff', { align: 'center', bold: true, shadow: true });
   ctx.restore();
   void now;
+}
+
+/** 화면 밖에 있는 파티원의 방향·거리 포인터 (쓰러짐 시 붉은 해골과 남은 시간 강조) */
+function drawOffscreenMatePointers(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, camX: number, camY: number, ts: number, now: number): void {
+  const mates = mateViews(state);
+  if (mates.length === 0) return;
+  const cx = w / 2;
+  const cy = h / 2;
+  const padX = UI.compact ? 38 : 48;
+  const padTop = UI.compact ? 64 : 58;
+  const padBot = UI.compact ? 106 : 96;
+  const rx = Math.max(40, w / 2 - padX);
+  const ryTop = Math.max(40, cy - padTop);
+  const ryBot = Math.max(40, h - padBot - cy);
+
+  for (const m of mates) {
+    if (m.gone || m.phase === 'escaped' || m.phase === 'dead') continue;
+    const mx = m.x * ts - camX + ts / 2;
+    const my = m.y * ts - camY + ts / 2;
+    if (mx >= 28 && mx <= w - 28 && my >= 48 && my <= h - 48) continue;
+    const dx = mx - cx;
+    const dy = my - cy;
+    if (dx === 0 && dy === 0) continue;
+    const tx = dx !== 0 ? rx / Math.abs(dx) : Infinity;
+    const ty = dy < 0 ? ryTop / Math.abs(dy) : dy > 0 ? ryBot / Math.abs(dy) : Infinity;
+    const t = Math.min(tx, ty);
+    const px = cx + dx * t;
+    const py = cy + dy * t;
+    const angle = Math.atan2(dy, dx);
+    const dist = Math.abs(m.x - state.hero.x) + Math.abs(m.y - state.hero.y);
+    const downed = m.phase === 'downed';
+    const combat = m.phase === 'combat';
+    const urgent = downed && m.downTicks < DOWN_TICKS * 0.3;
+    const pulse = downed ? 0.65 + 0.35 * Math.sin(now / (urgent ? 110 : 180)) : 1;
+    const col = downed ? '#ff5a4a' : combat ? '#ffb066' : '#8fd8ff';
+    const r = downed ? (UI.compact ? 19 : 21) : UI.compact ? 15 : 17;
+
+    ctx.save();
+    // 바깥을 가리키는 방향 삼각 화살표
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(angle);
+    ctx.fillStyle = col;
+    ctx.strokeStyle = 'rgba(10,8,6,0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(r + 11, 0);
+    ctx.lineTo(r + 1, -6.5);
+    ctx.lineTo(r + 1, 6.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // 쓰러짐 시 바깥 맥박 고리
+    if (downed) {
+      ctx.save();
+      ctx.globalAlpha = 0.55 * pulse;
+      ctx.strokeStyle = '#ff5a4a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(px, py, r + 4 + (1 - pulse) * 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 원형 메달
+    ctx.fillStyle = downed ? 'rgba(54,10,10,0.92)' : 'rgba(14,18,24,0.88)';
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = downed ? 2.4 : 1.8;
+    ctx.stroke();
+
+    if (downed) {
+      const left = m.downTicks / DOWN_TICKS;
+      ctx.strokeStyle = left < 0.25 ? '#ff3a2a' : '#ffd24a';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(px, py, r - 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left);
+      ctx.stroke();
+      drawSkull(ctx, px, py, r * 0.54, CLASSES[m.classId].color);
+    } else {
+      if (!drawHeroToken(ctx, px, py, r - 2, m.classId, col, 1.6)) {
+        const cls = CLASSES[m.classId];
+        ctx.fillStyle = cls.color;
+        ctx.beginPath();
+        ctx.arc(px, py, r - 3, 0, Math.PI * 2);
+        ctx.fill();
+        txt(ctx, cls.short, px, py + 1, 10, '#ffffff', { align: 'center', bold: true, baseline: 'middle', maxPx: 12 });
+      }
+      if (combat) txt(ctx, '⚔', px + r * 0.72, py - r * 0.72, 11, '#ffb066', { align: 'center', bold: true, baseline: 'middle', shadow: true, maxPx: 13 });
+    }
+
+    // 이름·거리(쓰러짐은 남은 구조 시간) 라벨
+    const labelStr = downed
+      ? `구조! ${Math.ceil((m.downTicks * TICK_MS) / 1000)}초 · ${dist}칸`
+      : `${fit(ctx, m.name, 64, 10, true, false, 12)} · ${dist}칸`;
+    const lx = Math.max(54, Math.min(w - 54, px));
+    const ly = py > h - padBot - 24 ? py - r - 18 : py + r + 4;
+    ctx.font = font(10, true, false, 12);
+    const lw = Math.min(130, Math.ceil(ctx.measureText(labelStr).width) + 12);
+    const lh = 17;
+    ctx.fillStyle = downed ? 'rgba(56,12,12,0.88)' : 'rgba(10,12,16,0.82)';
+    roundRect(ctx, lx - lw / 2, ly, lw, lh, 4);
+    ctx.fill();
+    ctx.strokeStyle = downed ? 'rgba(255,90,74,0.85)' : 'rgba(143,216,255,0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    txt(ctx, fit(ctx, labelStr, lw - 8, 10, true, false, 12), lx, ly + lh / 2 + 0.5, 10, downed ? '#ffd6c8' : combat ? '#ffd8a8' : '#d8eeff', { align: 'center', bold: true, baseline: 'middle', maxPx: 12 });
+    ctx.restore();
+  }
+}
+
+/** 파티원이 쓰러졌을 때 상단 페이즈 배지 아래에 긴급 구조 안내 배지를 띄운다 */
+function drawDownedMateAlert(ctx: CanvasRenderingContext2D, w: number, state: GameState, now: number): void {
+  if (state.phase !== 'explore') return;
+  const downed = mateViews(state).find((m) => !m.gone && m.phase === 'downed');
+  if (downed === undefined) return;
+  const dist = Math.abs(downed.x - state.hero.x) + Math.abs(downed.y - state.hero.y);
+  const sec = Math.ceil((downed.downTicks * TICK_MS) / 1000);
+  const reviving = downed.revive > 0;
+  const msg = reviving
+    ? `${downed.name} 살리는 중… (${Math.ceil(((REVIVE_TICKS - downed.revive) * TICK_MS) / 1000)}초)`
+    : `☠ ${downed.name} 쓰러짐! ${sec}초 · ${dist}칸 (옆에서 5초 대기)`;
+  const pw = Math.min(UI.compact ? 300 : 360, w - 180);
+  if (pw < 120) return;
+  const ph = 24;
+  const x = w / 2 - pw / 2 + (UI.compact ? 40 : 0);
+  const y = 45;
+  const pulse = 0.72 + 0.28 * Math.sin(now / 150);
+  ctx.save();
+  ctx.fillStyle = reviving ? 'rgba(22,56,28,0.88)' : `rgba(88,16,16,${0.76 + 0.16 * pulse})`;
+  roundRect(ctx, x, y, pw, ph, 6);
+  ctx.fill();
+  ctx.strokeStyle = reviving ? '#8fe06a' : '#ff6a52';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  txt(ctx, fit(ctx, msg, pw - 14, 11.5, true, false, 14), x + pw / 2, y + ph / 2 + 0.5, 11.5, reviving ? '#d6ffc2' : '#ffe0d4', { align: 'center', bold: true, baseline: 'middle', maxPx: 14 });
+  ctx.restore();
 }
 
 /** 얼굴 판 아래 상태 줄: 달리기(PC는 눌러서 켜고 끔) · 숨참 · 안전 · 탈출 중 · 저주의 안개. 끝나는 y를 돌려준다 */
@@ -10052,7 +10222,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   // 파티원 (쓰러지면 해골 + 남은 시간·살리는 진행 고리)
   for (const m of mateViews(state)) {
-    if (m.phase === 'escaped' || m.phase === 'dead') continue;
+    if (m.gone || m.phase === 'escaped' || m.phase === 'dead') continue;
     drawMate(ctx, m, m.x * ts - camX + ts / 2, m.y * ts - camY + ts / 2, info.realMs, isVisible(state, m.x, m.y), ts);
   }
 
@@ -10146,9 +10316,11 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   ctx.fillRect(0, 0, w, h);
 
   // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대 + 상태 줄 + 파티원
+  drawOffscreenMatePointers(ctx, w, h, state, camX, camY, ts, info.realMs);
   drawHeroHud(ctx, state, info);
   const rowEnd = drawStatusRow(ctx, state, info);
   drawMatesHud(ctx, state, info, rowEnd);
+  drawDownedMateAlert(ctx, w, state, info.realMs);
   if (state.phase === 'downed') drawDownedOverlay(ctx, w, h, state, info);
 
   const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;

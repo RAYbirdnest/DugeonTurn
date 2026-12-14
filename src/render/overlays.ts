@@ -219,13 +219,20 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     ctx.stroke();
     text(ctx, '탈출구 근처', cx, cy - 7, 12, '#d8c8ff', 'center', true);
   }
-  // 파티원 (하늘색, 쓰러졌으면 붉은 X)
+  // 파티원 (하늘색 · 전투 중 주황 · 쓰러졌으면 맥박치는 붉은 X와 남은 시간)
   for (const m of mateViews(state)) {
-    if (m.phase === 'escaped' || m.phase === 'dead') continue;
+    if (m.gone || m.phase === 'escaped' || m.phase === 'dead') continue;
     const mx = ox + (m.x + 0.5) * ts;
     const my = oy + (m.y + 0.5) * ts;
     const r = Math.max(3, ts * 0.55);
     if (m.phase === 'downed') {
+      const pulse = 0.55 + 0.45 * Math.sin(realMs / 150);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255,90,74,${pulse})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(mx, my, r + 4 + (1 - pulse) * 3, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.strokeStyle = '#ff6a4a';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -234,13 +241,17 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       ctx.moveTo(mx + r, my - r);
       ctx.lineTo(mx - r, my + r);
       ctx.stroke();
+      ctx.restore();
+      const sec = Math.ceil((m.downTicks * TICK_MS) / 1000);
+      text(ctx, `${m.name} · 구조 ${sec}초`, mx, my - r - 12, 11, '#ff9a8a', 'center', true);
     } else {
+      const combat = m.phase === 'combat';
       ctx.beginPath();
       ctx.arc(mx, my, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#8fd8ff';
+      ctx.fillStyle = combat ? '#ffb066' : '#8fd8ff';
       ctx.fill();
+      text(ctx, combat ? `⚔ ${m.name}` : m.name, mx, my - r - 11, 11, combat ? '#ffd6a8' : '#b9e0ff', 'center', true);
     }
-    text(ctx, m.name, mx, my - r - 9, 11, '#b9e0ff', 'center', true);
   }
   // 현재 위치 (정확)
   const hx = ox + (state.hero.x + 0.5) * ts;
