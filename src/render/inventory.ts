@@ -1078,6 +1078,13 @@ type Drop =
 
 /** 손을 떼면 어디에 놓일지. 가방·주머니는 잡은 칸 기준으로 맞추고, 안 맞으면 자동 회전을 시도한다 */
 function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): Drop | null {
+  // 던전 금화를 골드 주머니 위에 직접 놓으면 합산한다
+  if (item.baseId === 'dungeonGold') {
+    const under = hitGrid(state.bag, L.bag, L.cell, d.px, d.py);
+    if (under !== undefined && under.item.baseId === 'goldPouch') {
+      return { kind: 'stack', targetId: under.item.id, ok: stackRoom(under.item) > 0 };
+    }
+  }
   // 같은 소모품 위에 놓으면 합친다
   if (isConsumable(item)) {
     const under = hitGrid(state.bag, L.bag, L.cell, d.px, d.py);
@@ -1099,7 +1106,7 @@ function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): D
   for (const slot of EQUIP_SLOTS) {
     if (inRect(L.equip[slot], d.px, d.py)) return { kind: 'equip', slot, ok: d.from !== 'equip' && slotsForItem(state, item).includes(slot) };
   }
-  if (inRect(L.container, d.px, d.py)) return { kind: 'container', ok: d.from !== 'container' };
+  if (inRect(L.container, d.px, d.py)) return { kind: 'container', ok: d.from !== 'container' && item.baseId !== 'goldPouch' };
   return null;
 }
 
@@ -1120,7 +1127,8 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
       ctx.lineWidth = 2;
       ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
       const n = Math.min(stackRoom(e.item), stackCount(item));
-      text(ctx, drop.ok ? `합치기 +${n}` : '가득 찼다', r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, drop.ok ? '#6fe08a' : '#ff8a8a', 'center', true);
+      const stackLabel = e.item.baseId === 'goldPouch' ? (drop.ok ? `합산 +${n}G` : '주머니 가득 참') : drop.ok ? `합치기 +${n}` : '가득 찼다';
+      text(ctx, stackLabel, r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, drop.ok ? '#6fe08a' : '#ff8a8a', 'center', true);
     }
   }
   if (drop !== null && drop.kind === 'grid') {
@@ -1143,7 +1151,7 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
   drawItemTile(ctx, r, item, false, L.s, now, 0.8);
   if (drop !== null && drop.kind !== 'stack') {
     const ok = drop.ok;
-    const label = drop.kind === 'equip' ? (ok ? `${EQUIP_SLOT_LABEL[drop.slot]}에 장착` : '여기에는 낄 수 없다') : ok ? (state.phase === 'lobby' ? '창고에 넣기' : '버리기') : '';
+    const label = drop.kind === 'equip' ? (ok ? `${EQUIP_SLOT_LABEL[drop.slot]}에 장착` : '여기에는 낄 수 없다') : ok ? (state.phase === 'lobby' ? '창고에 넣기' : '버리기') : item.baseId === 'goldPouch' ? '버릴 수 없다' : '';
     if (label !== '') text(ctx, label, d.px, r.y - 18 * L.s, 12 * L.s, ok ? '#6fe08a' : '#ff8a8a', 'center', true);
   }
 }
@@ -1368,7 +1376,7 @@ export function quickMoveCmd(state: GameState, ui: InvUi): Exclude<Cmd, null> | 
       return { kind: 'take', containerId: c.id, itemId: item.id };
     }
     case 'bag':
-      return state.phase === 'lobby' ? { kind: 'drop', itemId: item.id } : null;
+      return state.phase === 'lobby' && item.baseId !== 'goldPouch' ? { kind: 'drop', itemId: item.id } : null;
     case 'pocket':
       return { kind: 'unpocket', itemId: item.id };
     case 'equip':

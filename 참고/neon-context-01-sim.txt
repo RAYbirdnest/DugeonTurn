@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 16a6a42 (v0.37). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8343줄
+# neon-context-01-sim.txt · 코드 기준 커밋 33fb1c0 (v0.38). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8393줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -99,7 +99,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1514줄) =====
+===== FILE: src/sim/combat.ts (1515줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { defOf, isStrong } from './monsters';
@@ -606,6 +606,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   h.nextCrit = false;
   h.shield = 0;
   h.backstepEvadeTicks = 0;
+  h.goblinOpen = false;
   if (ambush) leader.combatGauge = GAUGE_MAX;
   const tail = followers.length > 0 ? ` + 후위 ${followers.length}` : '';
   const how = ambush ? '기습당했다! 몬스터 선공' : firstStrike ? '선공권: 바로 행동할 수 있다' : '대치';
@@ -2999,12 +3000,12 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (944줄) =====
+===== FILE: src/sim/inventory.ts (982줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isWeaponId, type ItemId } from './data';
-import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount } from './items';
+import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -3174,6 +3175,23 @@ export function placeInBag(state: GameState, item: Item): boolean {
   return placeIn(state.bag, c, r, item);
 }
 
+/** 아이템 전체 수량이 가방(또는 골드 주머니)에 손실 없이 들어갈 수 있는지 사전 확인한다 */
+export function canFitInBag(state: GameState, item: Item): boolean {
+  if (item.baseId === 'dungeonGold') {
+    return findGoldPouch(state) !== null && GOLD_POUCH_MAX - pouchGold(state) >= stackCount(item);
+  }
+  const need = stackCount(item);
+  if (isConsumable(item)) {
+    let free = 0;
+    for (const e of state.bag) {
+      if (canStack(item, e.item)) free += stackRoom(e.item);
+    }
+    if (free >= need) return true;
+  }
+  const [c, r] = bagDims(state);
+  return findFreeSpot(state.bag, c, r, item) !== null;
+}
+
 /**
  * 가방에 넣는다. 던전 금화는 골드 주머니에 자동 합산되고, 소모품은 같은 소모품에 먼저 합친다.
  */
@@ -3262,6 +3280,9 @@ export function tidyBag(state: GameState): boolean {
 
 export function packItems(items: readonly Item[], cols: number, rows: number): { placed: GridEntry[]; overflow: Item[] } {
   const order = [...items].sort((a, b) => {
+    const pa = a.baseId === 'goldPouch' ? 0 : 1;
+    const pb = b.baseId === 'goldPouch' ? 0 : 1;
+    if (pa !== pb) return pa - pb;
     const ba = itemBase(a);
     const bb = itemBase(b);
     return (
@@ -3313,6 +3334,7 @@ function refitBag(state: GameState, newBag: Item | null, keep: readonly GridEntr
     if (ok) return { entries, overflow: [] };
   }
   const packed = packItems([...keep.map((e) => e.item), ...extra], nc, nr);
+  if (packed.overflow.some((it) => it.baseId === 'goldPouch')) return null;
   if (packed.overflow.length > 0 && state.phase !== 'lobby') return null;
   return { entries: packed.placed, overflow: packed.overflow };
 }
@@ -3650,6 +3672,7 @@ export function dropItemHere(state: GameState, item: Item): void {
 }
 
 function dropToGround(state: GameState, item: Item): void {
+  if (item.baseId === 'goldPouch') return;
   const here = accessibleContainer(state);
   if (here !== undefined) {
     pushStacked(here.items, item);
@@ -3784,7 +3807,21 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'stack': {
       const src = findSource(state, cmd.itemId);
       const target = state.bag.find((e) => e.item.id === cmd.targetId);
-      if (src === null || target === undefined || src.from === 'equip' || !canStack(src.item, target.item)) return true;
+      if (src === null || target === undefined || src.from === 'equip') return true;
+      if (src.item.baseId === 'dungeonGold' && target.item.baseId === 'goldPouch') {
+        const before = stackCount(src.item);
+        const moved = addGoldToPouch(state, before);
+        if (moved <= 0) {
+          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          return true;
+        }
+        src.item.count = before - moved;
+        if (stackCount(src.item) <= 0) removeFromSource(state, src);
+        const tail = stackCount(src.item) > 0 ? ' · 주머니 가득 참' : '';
+        log(state, src.from === 'container' ? 'loot' : 'inventory', `골드 주머니에 +${moved}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G${tail})`);
+        return true;
+      }
+      if (!canStack(src.item, target.item)) return true;
       const moved = moveStack(src.item, target.item);
       if (stackCount(src.item) <= 0) removeFromSource(state, src);
       log(state, src.from === 'container' ? 'loot' : 'inventory', `합쳤다: ${itemBase(target.item).name} +${moved} (${stackCount(target.item)}개)`);
@@ -3932,7 +3969,9 @@ function changeBag(state: GameState, newBag: Item | null, src: Source, dropOld: 
   state.bag = fit.entries;
   state.equipment.bag = newBag;
   recomputeHero(state);
-  for (const it of fit.overflow) dropToGround(state, it);
+  for (const it of fit.overflow) {
+    if (it.baseId !== 'goldPouch') dropToGround(state, it);
+  }
   if ((dropOld || oldToGround) && old !== null) dropToGround(state, old);
   const [c, r] = bagDims(state);
   const moved = fit.overflow.length > 0 ? ` · 넘친 ${fit.overflow.length}개는 창고로` : '';
@@ -4699,7 +4738,7 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/party.ts (423줄) =====
+===== FILE: src/sim/party.ts (424줄) =====
 // 파티 플레이 (방장 기기의 sim): 한 던전에 영웅 최대 2명 (임시, 구조는 4명까지 된다).
 // 칸(PartySlot)마다 영웅·가방·장비·전투를 따로 들고, 기존 1인 로직을 그대로 쓰도록 한 틱 안에서
 // 칸을 하나씩 state에 불러와(loadSlot) 돌린 뒤 되돌려 놓는다(saveSlot). 몬스터 이동·페이즈는 판 전체에서 한 번.
@@ -4884,8 +4923,8 @@ export function addMember(state: GameState, m: MemberInfo): number {
     if (!placeInPocket(state, copy) && addToBag(state, copy) === 'none') overflow.push(copy);
   }
   for (const it of overflow) dropItemHere(state, it);
-  // 던전 전용 빈 골드 주머니(0/500G) 지급
-  ensureGoldPouch(state);
+  // 던전 전용 빈 골드 주머니(0/500G) 지급 (넘친 물건은 방장 창고가 아닌 파티원 발밑으로)
+  ensureGoldPouch(state, (it) => dropItemHere(state, it));
   recomputeHero(state);
   state.hero.hp = state.hero.maxHp;
   state.hero.stamina = state.hero.derived.staminaMax;
@@ -4919,6 +4958,7 @@ function downIfDead(state: GameState): void {
   state.hero.hp = 0;
   state.hero.combatGauge = 0;
   state.hero.debuffs = [];
+  state.hero.goblinOpen = false;
   p.downTicks = DOWN_TICKS;
   p.revive = 0;
   state.events.push({ type: 'downed', text: '쓰러졌다! 파티원이 옆에서 5초 가만히 있으면 살아난다 (90초 안에)' });
@@ -6139,7 +6179,7 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/sim.ts (741줄) =====
+===== FILE: src/sim/sim.ts (749줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
@@ -6150,6 +6190,7 @@ import {
   addStash,
   addToBag,
   bagCount,
+  canFitInBag,
   consumeFromBag,
   EQUIP_SLOTS,
   emptyEquipment,
@@ -6243,6 +6284,7 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     runXp: 0,
     buffPower: 0,
     siteId: -1,
+    goblinOpen: false,
     openerReady: false,
     lockpickUsed: false,
     cheatDeathUsed: false,
@@ -6256,12 +6298,15 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
 }
 
 /** 던전 입장 시 가방에 빈 골드 주머니(0/500G) 1개를 자동 지급한다 (입장 전 충전 불가) */
-export function ensureGoldPouch(state: GameState): void {
+export function ensureGoldPouch(state: GameState, onOverflow?: (item: Item) => void): void {
   state.bag = state.bag.filter((e) => e.item.baseId !== 'goldPouch' && e.item.baseId !== 'dungeonGold');
   const pouch = makeItem(state, 'goldPouch', 'common', 0);
   if (!placeInBag(state, pouch) && state.bag.length > 0) {
     const last = state.bag.pop();
-    if (last !== undefined) state.stashLeft.push(last.item);
+    if (last !== undefined) {
+      if (onOverflow !== undefined) onOverflow(last.item);
+      else state.stashLeft.push(last.item);
+    }
     placeInBag(state, pouch);
   }
 }
@@ -6422,7 +6467,7 @@ function interactHere(state: GameState): void {
   const h = state.hero;
   const gm = state.goblinMerchant;
   if (gm !== null && gm !== undefined && gm.x === h.x && gm.y === h.y) {
-    gm.open = true;
+    h.goblinOpen = true;
     state.events.push({ type: 'site', text: '고블린 상인 그릭: "크크, 반짝이는 금화만 있다면 귀한 물건을 내주지!"' });
     return;
   }
@@ -6546,6 +6591,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.difficulty = difficulty;
   state.dungeonTheme = dungeonTheme;
   state.goblinMerchant = null;
+  state.hero.goblinOpen = false;
   ensureGoldPouch(state);
   populateDungeon(state);
   initPhases(state);
@@ -6706,7 +6752,7 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
     else if (cmd.kind === 'interact') interactHere(state);
     else if (cmd.kind === 'site') chooseSite(state, cmd.id, cmd.opt);
     else if (cmd.kind === 'goblinClose') {
-      if (state.goblinMerchant !== null && state.goblinMerchant !== undefined) state.goblinMerchant.open = false;
+      h.goblinOpen = false;
     } else if (cmd.kind === 'goblinBuy') {
       buyFromGoblinMerchant(state, cmd.offerId);
     } else handleInventoryCmd(state, cmd);
@@ -6716,16 +6762,20 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
 function buyFromGoblinMerchant(state: GameState, offerId: number): void {
   const h = state.hero;
   const gm = state.goblinMerchant;
-  if (gm === null || gm === undefined || !gm.open || gm.x !== h.x || gm.y !== h.y) return;
+  if (gm === null || gm === undefined || h.goblinOpen !== true || gm.x !== h.x || gm.y !== h.y) return;
   const offer = gm.offers.find((o) => o.id === offerId);
   if (offer === undefined || offer.sold) return;
   if (pouchGold(state) < offer.price) {
     state.events.push({ type: 'inventory', text: `골드 주머니 금화가 부족하다 (${offer.price - pouchGold(state)}골드 모자람)` });
     return;
   }
+  if (!canFitInBag(state, offer.item)) {
+    state.events.push({ type: 'inventory', text: '가방에 빈칸이 없다' });
+    return;
+  }
   const copy = cloneItem(state, offer.item);
   const res = addToBag(state, copy);
-  if (res === 'none') {
+  if (res !== 'all') {
     state.events.push({ type: 'inventory', text: '가방에 빈칸이 없다' });
     return;
   }
@@ -6773,9 +6823,7 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   h.x = nx;
   h.y = ny;
   if (h.siteId >= 0) h.siteId = -1;
-  if (state.goblinMerchant?.open === true && (state.goblinMerchant.x !== nx || state.goblinMerchant.y !== ny)) {
-    state.goblinMerchant.open = false;
-  }
+  if (h.goblinOpen === true) h.goblinOpen = false;
   revealAround(state);
   enterRoomIfNeeded(state);
   return true;
@@ -7574,7 +7622,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (627줄) =====
+===== FILE: src/sim/types.ts (629줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -7886,6 +7934,8 @@ export interface Hero {
   buffPower: number;
   /** 지금 열려 있는 이벤트 선택지 (없으면 -1) */
   siteId: number;
+  /** 던전 내 고블린 상인 창 열림 여부 (영웅별 개별 상태) */
+  goblinOpen?: boolean;
   /** 이번 전투의 첫 공격이 아직 남았다 (퍽: 첫 공격 피해) */
   openerReady: boolean;
   /** 퍽 1회 효과를 이번 판에 썼다 (자물쇠 따기 · 불사) */

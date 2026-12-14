@@ -8,6 +8,7 @@ import {
   addStash,
   addToBag,
   bagCount,
+  canFitInBag,
   consumeFromBag,
   EQUIP_SLOTS,
   emptyEquipment,
@@ -101,6 +102,7 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
     runXp: 0,
     buffPower: 0,
     siteId: -1,
+    goblinOpen: false,
     openerReady: false,
     lockpickUsed: false,
     cheatDeathUsed: false,
@@ -114,12 +116,15 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
 }
 
 /** 던전 입장 시 가방에 빈 골드 주머니(0/500G) 1개를 자동 지급한다 (입장 전 충전 불가) */
-export function ensureGoldPouch(state: GameState): void {
+export function ensureGoldPouch(state: GameState, onOverflow?: (item: Item) => void): void {
   state.bag = state.bag.filter((e) => e.item.baseId !== 'goldPouch' && e.item.baseId !== 'dungeonGold');
   const pouch = makeItem(state, 'goldPouch', 'common', 0);
   if (!placeInBag(state, pouch) && state.bag.length > 0) {
     const last = state.bag.pop();
-    if (last !== undefined) state.stashLeft.push(last.item);
+    if (last !== undefined) {
+      if (onOverflow !== undefined) onOverflow(last.item);
+      else state.stashLeft.push(last.item);
+    }
     placeInBag(state, pouch);
   }
 }
@@ -280,7 +285,7 @@ function interactHere(state: GameState): void {
   const h = state.hero;
   const gm = state.goblinMerchant;
   if (gm !== null && gm !== undefined && gm.x === h.x && gm.y === h.y) {
-    gm.open = true;
+    h.goblinOpen = true;
     state.events.push({ type: 'site', text: '고블린 상인 그릭: "크크, 반짝이는 금화만 있다면 귀한 물건을 내주지!"' });
     return;
   }
@@ -404,6 +409,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.difficulty = difficulty;
   state.dungeonTheme = dungeonTheme;
   state.goblinMerchant = null;
+  state.hero.goblinOpen = false;
   ensureGoldPouch(state);
   populateDungeon(state);
   initPhases(state);
@@ -564,7 +570,7 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
     else if (cmd.kind === 'interact') interactHere(state);
     else if (cmd.kind === 'site') chooseSite(state, cmd.id, cmd.opt);
     else if (cmd.kind === 'goblinClose') {
-      if (state.goblinMerchant !== null && state.goblinMerchant !== undefined) state.goblinMerchant.open = false;
+      h.goblinOpen = false;
     } else if (cmd.kind === 'goblinBuy') {
       buyFromGoblinMerchant(state, cmd.offerId);
     } else handleInventoryCmd(state, cmd);
@@ -574,16 +580,20 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
 function buyFromGoblinMerchant(state: GameState, offerId: number): void {
   const h = state.hero;
   const gm = state.goblinMerchant;
-  if (gm === null || gm === undefined || !gm.open || gm.x !== h.x || gm.y !== h.y) return;
+  if (gm === null || gm === undefined || h.goblinOpen !== true || gm.x !== h.x || gm.y !== h.y) return;
   const offer = gm.offers.find((o) => o.id === offerId);
   if (offer === undefined || offer.sold) return;
   if (pouchGold(state) < offer.price) {
     state.events.push({ type: 'inventory', text: `골드 주머니 금화가 부족하다 (${offer.price - pouchGold(state)}골드 모자람)` });
     return;
   }
+  if (!canFitInBag(state, offer.item)) {
+    state.events.push({ type: 'inventory', text: '가방에 빈칸이 없다' });
+    return;
+  }
   const copy = cloneItem(state, offer.item);
   const res = addToBag(state, copy);
-  if (res === 'none') {
+  if (res !== 'all') {
     state.events.push({ type: 'inventory', text: '가방에 빈칸이 없다' });
     return;
   }
@@ -631,9 +641,7 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   h.x = nx;
   h.y = ny;
   if (h.siteId >= 0) h.siteId = -1;
-  if (state.goblinMerchant?.open === true && (state.goblinMerchant.x !== nx || state.goblinMerchant.y !== ny)) {
-    state.goblinMerchant.open = false;
-  }
+  if (h.goblinOpen === true) h.goblinOpen = false;
   revealAround(state);
   enterRoomIfNeeded(state);
   return true;

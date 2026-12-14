@@ -189,6 +189,11 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.38단계 (v0.38 · Gemini NEON 017)**
+
+- 고블린 상인·골드 주머니·파티 안정화 버그 수정(`src/sim/types.ts`·`src/sim/inventory.ts`·`src/sim/sim.ts`·`src/sim/combat.ts`·`src/sim/party.ts`·`src/render/goblinShop.ts`·`src/render/inventory.ts`): 고블린 상인 구매 전 가방 전체 수용 검사(`canFitInBag`)로 부분 합치기 증발·전액 차감 차단, 배낭 교체·해제 시 골드 주머니 최우선 배치·드랍 차단, 파티 입장 시 게스트 `ensureGoldPouch` 넘침을 방장 창고 대신 게스트 발밑으로 분리, 영웅별 `Hero.goblinOpen` 분리 및 조우/쓰러짐 시 상점 닫기, `dungeonGold → goldPouch` 직접 드래그 합산 지원
+- 전투 슬링 패링·진자 왕복 버그 수정 및 상태 초기화 단일화(`src/main.ts`·`src/render/combat.ts`): 슬링 패링 목표 원 직접 클릭 우회 차단(중앙 원 잡기 필수) 및 조기 투입 해제 대기(`타이밍에 놓기!`)로 판정 누락 방지, 연속 공격 진자 왕복 만료 박자 선행 정리(`flushExpiredMultiBeats`)·판정 창 안 소비로 위상 꼬임 해소, 6곳에 흩어진 전투 UI 초기화를 `resetCombatUiState`로 단일화
+
 **4.37단계 (v0.37 · Gemini NEON 016)**
 
 - 전투 슬링 패링 & 진자 왕복 연속 방어(`src/render/combat.ts`·`src/main.ts`): 단순 좌클릭 탭 패링을 제거하고 리듬 노트 타이밍에 맞춰 중앙 원(코어)을 목표 원(소켓)에 빠르게 꽂아 넣는 슬링 패링(받아치기·휩쓸기·스왑 막기·후위 지원 통일, 중앙 원 테두리 쐐기 ▲·목표 원 수축 링·일반 던전 점선 유도선)과 연속 공격 좌↔우 진자 왕복 흘려내기 구현(기본 공격은 하단 버튼 클릭 유지, 마우스 휠 위/아래 거리·긴급 회피 지원)

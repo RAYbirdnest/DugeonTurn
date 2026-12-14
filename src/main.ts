@@ -68,7 +68,7 @@ import { affinityLevel, currentQuest, fetchHave, levelPerk, markRestock, MERCHAN
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, type SlashStyle } from './render/slash';
+import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, type SlashStyle } from './render/slash';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
@@ -238,10 +238,36 @@ let spellDraw: { pointerId: number; startedAt: number; litCount: number; spec: C
 let spellFeedback: { text: string; color: string; until: number } | null = null;
 /** 전투 마우스 휠 거리 조절 쓰로틀(ms) */
 let lastWheelMoveAt = 0;
-/** 중앙 원 → 목표 원 슬링 패링 드래그 상태 */
-let parryDrag: { pointerId: number; checkId: number; x: number; y: number } | null = null;
+/** 중앙 원 → 목표 원 슬링 패링 드래그 상태 (inSocket: 조기 투입 후 타이밍 해제 대기) */
+let parryDrag: { pointerId: number; checkId: number; x: number; y: number; inSocket: boolean } | null = null;
 /** 연속 공격(multi) 진자 왕복 흘려내기 상태 */
-let pendulum: { pointerId: number; checkId: number; pivotX: number; minX: number; maxX: number; offsetX: number } | null = null;
+let pendulum: { pointerId: number; checkId: number; beatIdx: number; pivotX: number; minX: number; maxX: number; offsetX: number } | null = null;
+
+/** 전투 UI·판정·드래그·잔상 상태를 한곳에서 초기화한다 */
+function resetCombatUiState(clearPopups = true): void {
+  if (clearPopups) popups = [];
+  combatFx = [];
+  combatFeed = [];
+  combatBanner = null;
+  hitstopUntil = 0;
+  hitstopFrozenMs = 0;
+  lastHeroHitAt = 0;
+  lastGroggyHitAt = 0;
+  warriorCharge = null;
+  lastRogueHitPos = null;
+  lastRangerAimPos = null;
+  spellSelectedAction = null;
+  spellDraw = null;
+  spellFeedback = null;
+  parryDrag = null;
+  pendulum = null;
+  pressedAction = null;
+  swipe = null;
+  judge = null;
+  lastCheckId = -1;
+  checkCard = null;
+  slashClear();
+}
 
 function slashStyleOf(classId: ClassId): SlashStyle {
   return classId === 'ranger' ? 'ranger' : classId === 'mage' ? 'mage' : 'melee';
@@ -300,21 +326,7 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   lobbyTab = tab;
   inputLog = [];
   pending.length = 0;
-  popups = [];
-  combatFx = [];
-  combatFeed = [];
-  combatBanner = null;
-  hitstopUntil = 0;
-  hitstopFrozenMs = 0;
-  lastHeroHitAt = 0;
-  lastRangerAimPos = null;
-  spellSelectedAction = null;
-  spellDraw = null;
-  spellFeedback = null;
-  parryDrag = null;
-  pendulum = null;
-  pressedAction = null;
-  judge = null;
+  resetCombatUiState();
   held.length = 0;
   pointer = null;
   pad = null;
@@ -522,9 +534,7 @@ function startRun(paid = false): void {
   newsUi.open = false;
   placeChatInput(null, '', sendChat);
   (document.activeElement as HTMLElement | null)?.blur();
-  judge = null;
-  lastCheckId = -1;
-  checkCard = null;
+  resetCombatUiState();
   saveLobby();
   enterDungeon(state, settings.difficulty, settings.dungeonTheme);
   runXp = null;
@@ -924,14 +934,23 @@ function syncJudge(): void {
     }
   }
   const c = currentCheck();
-  if (c === null || c.type !== 'multi') return;
+  if (c !== null && c.type === 'multi') flushExpiredMultiBeats(c);
+}
+
+/** 연속 공격(multi)에서 판정 창을 지난 박자를 Miss로 정리한다. 모두 끝나 전송했으면 true */
+function flushExpiredMultiBeats(c: Check): boolean {
+  if (c.type !== 'multi') return false;
   const j = judgeFor(c);
-  if (j.sent) return;
+  if (j.sent) return true;
   const beats = beatTimesMs(c);
   const win = windowsFor(c, bonusMs());
   const now = inputMs();
   while (j.beats.length < beats.length && now > beats[j.beats.length] + win.bad) j.beats.push('miss');
-  if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), 0);
+  if (j.beats.length >= beats.length) {
+    sendGrade(c, combineBeats(j.beats), 0);
+    return true;
+  }
+  return false;
 }
 
 function onTap(fromKey = false): void {
@@ -978,6 +997,7 @@ function onTap(fromKey = false): void {
   const now = inputMs();
   const win = windowsFor(c, bonusMs());
   if (c.type === 'multi') {
+    if (flushExpiredMultiBeats(c)) return;
     const beats = beatTimesMs(c);
     const i = j.beats.length;
     if (i >= beats.length) return;
@@ -1020,13 +1040,16 @@ function onSwipe(dir: SwipeDir): boolean {
 }
 
 /** 중앙 원을 목표 원(소켓)에 꽂아 넣었을 때 판정 전송 (parry · swipe · swap · support) */
-function triggerSocketParry(c: Check, forceMiss = false): boolean {
+function triggerSocketParry(c: Check, forceMiss = false, allowEarlyMiss = false): boolean {
   if (c.type === 'multi') return false;
   const j = judgeFor(c);
   if (j.sent) return false;
   const off = inputMs() - c.impactTick * TICK_MS;
   const win = windowsFor(c, bonusMs());
-  if (!forceMiss && off < -Math.min(EARLY_IGNORE_MS, win.bad + 120)) return false;
+  if (!forceMiss) {
+    const minOff = allowEarlyMiss ? -Math.min(EARLY_IGNORE_MS, win.bad + 120) : -win.bad;
+    if (off < minOff) return false;
+  }
   const grade: Grade = forceMiss ? 'miss' : gradeOf(off, win);
   sendGrade(c, grade, off);
   return true;
@@ -1035,6 +1058,7 @@ function triggerSocketParry(c: Check, forceMiss = false): boolean {
 /** 연속 공격(multi) 진자 왕복 흘려내기 1박자 판정 */
 function triggerPendulumBeat(c: Check, dir: SwipeDir, x: number, y: number): boolean {
   if (c.type !== 'multi') return false;
+  if (flushExpiredMultiBeats(c)) return false;
   const j = judgeFor(c);
   if (j.sent) return false;
   const beats = beatTimesMs(c);
@@ -1044,7 +1068,8 @@ function triggerPendulumBeat(c: Check, dir: SwipeDir, x: number, y: number): boo
   if (dir !== expectedDir) return false;
   const win = windowsFor(c, bonusMs());
   const off = inputMs() - beats[i];
-  if (off < -Math.min(BEAT_EARLY_IGNORE_MS, win.bad + 90)) return false;
+  // 왕복 준비 동작이 다음 박자의 조기 Miss로 소비되어 좌↔우 위상이 꼬이지 않도록 실제 판정 창 안만 받는다
+  if (off < -win.bad) return false;
   j.beats.push(gradeOf(off, win));
   const style = slashStyleOf(state.hero.classId);
   slashStart(x + (dir === 'left' ? 18 : -18), y, style);
@@ -2052,12 +2077,14 @@ canvas.addEventListener('pointerdown', (e) => {
       const pw = parryWidgetGeom(cssW, cssH, state);
       if (pw !== null) {
         if (ac.type === 'multi') {
-          pendulum = { pointerId: e.pointerId, checkId: ac.id, pivotX: x, minX: x, maxX: x, offsetX: 0 };
+          flushExpiredMultiBeats(ac);
+          pendulum = { pointerId: e.pointerId, checkId: ac.id, beatIdx: judgeFor(ac).beats.length, pivotX: x, minX: x, maxX: x, offsetX: 0 };
           return;
         }
-        // 중앙 원(또는 위젯 반경 안)을 잡으면 슬링 패링 시작
-        if (Math.hypot(x - pw.cx, y - pw.cy) <= pw.dist + pw.sockR * 1.45) {
-          parryDrag = { pointerId: e.pointerId, checkId: ac.id, x: pw.cx, y: pw.cy };
+        // 반드시 중앙 원(코어) 근처를 잡아야 슬링 패링 시작 (목표 원 직접 클릭 우회 차단)
+        const grabR = Math.min(pw.coreR * 1.65, pw.dist * 0.55);
+        if (Math.hypot(x - pw.cx, y - pw.cy) <= grabR && Math.hypot(x - pw.sockX, y - pw.sockY) > pw.sockR * 1.15) {
+          parryDrag = { pointerId: e.pointerId, checkId: ac.id, x, y, inSocket: false };
           haptic('tap');
           return;
         }
@@ -2231,22 +2258,31 @@ canvas.addEventListener('pointermove', (e) => {
     }
     parryDrag.x = x;
     parryDrag.y = y;
-    // 목표 원(소켓)에 도달하면 마우스를 떼지 않아도 즉시 판정 발동
-    if (Math.hypot(x - pw.sockX, y - pw.sockY) <= pw.sockR * 1.28) {
-      if (triggerSocketParry(c, false)) {
-        const style = slashStyleOf(state.hero.classId);
-        slashStart(pw.cx, pw.cy, style);
-        slashMove(pw.sockX, pw.sockY);
-        slashEnd();
-        haptic('ok');
-        parryDrag = null;
+    const distToSock = Math.hypot(x - pw.sockX, y - pw.sockY);
+    // 목표 원(소켓)에 판정 창 안으로 도달하면 즉시 발동, 판정 창 이전 조기 투입이면 해제 대기 상태로 유지
+    if (distToSock <= pw.sockR * 1.28) {
+      if (!parryDrag.inSocket) {
+        if (triggerSocketParry(c, false, false)) {
+          const style = slashStyleOf(state.hero.classId);
+          slashStart(pw.cx, pw.cy, style);
+          slashMove(pw.sockX, pw.sockY);
+          slashEnd();
+          haptic('ok');
+          parryDrag = null;
+        } else {
+          parryDrag.inSocket = true;
+          haptic('tap');
+        }
       }
       return;
     }
+    if (parryDrag.inSocket && distToSock > pw.sockR * 1.45) {
+      parryDrag.inSocket = false;
+    }
     // 휩쓸기(swipe)에서 정반대 방향으로 크게 튕기면 즉시 오답 판정
-    if (c.type === 'swipe') {
+    if (c.type === 'swipe' && !parryDrag.inSocket) {
       const oppDot = (x - pw.cx) * Math.cos(pw.angle) + (y - pw.cy) * Math.sin(pw.angle);
-      if (oppDot < -pw.dist * 0.9 && triggerSocketParry(c, true)) {
+      if (oppDot < -pw.dist * 0.9 && triggerSocketParry(c, true, true)) {
         haptic('err');
         parryDrag = null;
       }
@@ -2260,24 +2296,42 @@ canvas.addEventListener('pointermove', (e) => {
       pendulum = null;
       return;
     }
+    if (flushExpiredMultiBeats(c)) {
+      pendulum = null;
+      return;
+    }
+    const curBeatIdx = judgeFor(c).beats.length;
+    if (curBeatIdx !== pendulum.beatIdx) {
+      pendulum.beatIdx = curBeatIdx;
+      pendulum.pivotX = x;
+      pendulum.minX = x;
+      pendulum.maxX = x;
+    }
     if (x < pendulum.minX) pendulum.minX = x;
     if (x > pendulum.maxX) pendulum.maxX = x;
     // 방향 전환 감지: 왼쪽 끝에서 오른쪽으로 돌아서거나 오른쪽 끝에서 왼쪽으로 돌아서면 피벗 자동 갱신
-    if (x - pendulum.minX > 12 && pendulum.pivotX > pendulum.minX) {
+    if (x - pendulum.minX >= 8 && pendulum.pivotX > pendulum.minX) {
       pendulum.pivotX = pendulum.minX;
       pendulum.maxX = x;
-    } else if (pendulum.maxX - x > 12 && pendulum.pivotX < pendulum.maxX) {
+    } else if (pendulum.maxX - x >= 8 && pendulum.pivotX < pendulum.maxX) {
       pendulum.pivotX = pendulum.maxX;
       pendulum.minX = x;
     }
     pendulum.offsetX = Math.max(-1, Math.min(1, (x - pw.cx) / 72));
     const dx = x - pendulum.pivotX;
-    if (Math.abs(dx) >= 24) {
+    const swingPx = UI.touch ? 16 : 20;
+    if (Math.abs(dx) >= swingPx) {
       const swingDir: SwipeDir = dx < 0 ? 'left' : 'right';
       if (triggerPendulumBeat(c, swingDir, x, y)) {
-        pendulum.pivotX = x;
-        pendulum.minX = x;
-        pendulum.maxX = x;
+        const j = judgeFor(c);
+        if (j.sent) {
+          pendulum = null;
+        } else {
+          pendulum.beatIdx = j.beats.length;
+          pendulum.pivotX = x;
+          pendulum.minX = x;
+          pendulum.maxX = x;
+        }
       }
     }
     return;
@@ -2378,7 +2432,26 @@ const releasePointer = (e: PointerEvent): void => {
   if (!inventoryActive()) inv.drag = null;
   if (pointer !== null && e.pointerId === pointer.id) pointer = null;
   if (pad !== null && e.pointerId === pad.id) pad = null;
-  if (parryDrag !== null && e.pointerId === parryDrag.pointerId) parryDrag = null;
+  if (parryDrag !== null && e.pointerId === parryDrag.pointerId) {
+    const drag = parryDrag;
+    parryDrag = null;
+    if (e.type === 'pointerup') {
+      const c = currentCheck();
+      const pw = parryWidgetGeom(cssW, cssH, state);
+      if (c !== null && pw !== null && c.id === drag.checkId && c.type !== 'multi') {
+        const rx = e.clientX - canvasLeft;
+        const ry = e.clientY - canvasTop;
+        const inSock = drag.inSocket || Math.hypot(rx - pw.sockX, ry - pw.sockY) <= pw.sockR * 1.28;
+        if (inSock && triggerSocketParry(c, false, true)) {
+          const style = slashStyleOf(state.hero.classId);
+          slashStart(pw.cx, pw.cy, style);
+          slashMove(pw.sockX, pw.sockY);
+          slashEnd();
+          haptic('ok');
+        }
+      }
+    }
+  }
   if (pendulum !== null && e.pointerId === pendulum.pointerId) pendulum = null;
   if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
     const cur = spellDraw;
@@ -2646,22 +2719,7 @@ function handleEvent(ev: GameEvent): void {
       }
       break;
     case 'encounter': {
-      judge = null;
-      lastCheckId = -1;
-      lastGroggyHitAt = 0;
-      warriorCharge = null;
-      lastRogueHitPos = null;
-      lastRangerAimPos = null;
-      spellSelectedAction = null;
-      spellDraw = null;
-      spellFeedback = null;
-      parryDrag = null;
-      pendulum = null;
-      combatFeed = [];
-      combatBanner = null;
-      hitstopUntil = 0;
-      hitstopFrozenMs = 0;
-      lastHeroHitAt = 0;
+      resetCombatUiState();
       const enc = state.encounter;
       if (enc !== null && duelCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
       held.length = 0;
@@ -2937,7 +2995,7 @@ function frame(now: number): void {
         mageCircleMode(state) !== null
           ? { selectedAction: spellSelectedAction, litCount: spellDraw?.litCount ?? 0, trail: spellDraw?.pts ?? [], feedback: spellFeedback }
           : null,
-      parryDrag: parryDrag !== null ? { x: parryDrag.x, y: parryDrag.y } : null,
+      parryDrag: parryDrag !== null ? { x: parryDrag.x, y: parryDrag.y, armed: parryDrag.inSocket } : null,
       pendulumOffset: pendulum !== null ? pendulum.offsetX : 0,
     });
     drawSlash(ctx, now);
@@ -3890,21 +3948,7 @@ function startDuel(card: DuelCard): void {
   placeChatInput(null, '', sendChat);
   inputLog = [];
   pending.length = 0;
-  popups = [];
-  combatFx = [];
-  combatFeed = [];
-  combatBanner = null;
-  hitstopUntil = 0;
-  hitstopFrozenMs = 0;
-  lastHeroHitAt = 0;
-  lastRangerAimPos = null;
-  spellSelectedAction = null;
-  spellDraw = null;
-  spellFeedback = null;
-  parryDrag = null;
-  pendulum = null;
-  pressedAction = null;
-  judge = null;
+  resetCombatUiState();
   held.length = 0;
   pointer = null;
   pad = null;
@@ -3938,21 +3982,7 @@ function finishDuel(): void {
   if (duelCtx === null) return;
   state = duelCtx.lobby;
   duelCtx = null;
-  popups = [];
-  combatFx = [];
-  combatFeed = [];
-  combatBanner = null;
-  hitstopUntil = 0;
-  hitstopFrozenMs = 0;
-  lastHeroHitAt = 0;
-  lastRangerAimPos = null;
-  spellSelectedAction = null;
-  spellDraw = null;
-  spellFeedback = null;
-  parryDrag = null;
-  pendulum = null;
-  pressedAction = null;
-  judge = null;
+  resetCombatUiState();
   pending.length = 0;
   held.length = 0;
   pointer = null;
@@ -4545,21 +4575,7 @@ function guestStart(run: string, v: ViewDelta): void {
   guest.stage = 'run';
   inputLog = [];
   pending.length = 0;
-  popups = [];
-  combatFx = [];
-  combatFeed = [];
-  combatBanner = null;
-  hitstopUntil = 0;
-  hitstopFrozenMs = 0;
-  lastHeroHitAt = 0;
-  lastRangerAimPos = null;
-  spellSelectedAction = null;
-  spellDraw = null;
-  spellFeedback = null;
-  parryDrag = null;
-  pendulum = null;
-  pressedAction = null;
-  judge = null;
+  resetCombatUiState();
   held.length = 0;
   pointer = null;
   pad = null;

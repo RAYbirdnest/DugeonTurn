@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 16a6a42 (v0.37). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14182줄
+# neon-context-02-render.txt · 코드 기준 커밋 33fb1c0 (v0.38). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14204줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -94,7 +94,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (2582줄) =====
+===== FILE: src/render/combat.ts (2595줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { defOf } from '../sim/monsters';
@@ -160,8 +160,8 @@ export interface CombatView {
   fxMs?: number;
   /** 마법사 마법진 가이드·획 상태 */
   spellGuide?: SpellGuideView | null;
-  /** 중앙 원 → 목표 원 슬링 패링 드래그 좌표 */
-  parryDrag?: { x: number; y: number } | null;
+  /** 중앙 원 → 목표 원 슬링 패링 드래그 좌표 (armed: 조기 투입 대기 중) */
+  parryDrag?: { x: number; y: number; armed?: boolean } | null;
   /** 연속 공격 진자 왕복 흘려내기 현재 수평 오프셋(-1..1) */
   pendulumOffset?: number;
 }
@@ -1759,14 +1759,15 @@ function drawSlingParryWidget(
   close: number,
   remainNorm: number,
   showGuideLine: boolean,
-  dragPos: { x: number; y: number } | null,
+  dragPos: { x: number; y: number; armed?: boolean } | null,
   s: number,
   realMs: number,
 ): void {
   const { cx, cy, coreR, sockX, sockY, sockR, angle } = pw;
   const dragging = dragPos !== null;
-  const handleX = dragging ? dragPos.x : cx;
-  const handleY = dragging ? dragPos.y : cy;
+  const armed = dragPos?.armed === true;
+  const handleX = armed ? sockX : dragging ? dragPos.x : cx;
+  const handleY = armed ? sockY : dragging ? dragPos.y : cy;
 
   ctx.save();
   // 1. 은은한 점선 유도선 (일반 던전만 표시, 나이트메어는 쐐기와 목표 원 윤곽만 표시)
@@ -1852,6 +1853,18 @@ function drawSlingParryWidget(
               ? '⬡'
               : '🛡️';
   text(ctx, sockSym, sockX, sockY + 1, sR * 0.72, '#fff6dc', 'center', true, 'middle', Math.max(12, Math.floor(sR * 0.9)));
+
+  if (armed) {
+    ctx.save();
+    ctx.strokeStyle = '#fff5b8';
+    ctx.globalAlpha = 0.72 + 0.25 * Math.sin(realMs / 70);
+    ctx.lineWidth = 3 * s;
+    ctx.beginPath();
+    ctx.arc(sockX, sockY, sR + 5 * s, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    text(ctx, '타이밍에 놓기!', sockX, sockY - sR - 10 * s, 11.5 * s, '#fff5b8', 'center', true, 'bottom', 14);
+  }
 
   // 4. 중앙 원 원래 자리 앵커 링 (드래그 중일 때 원점 표시)
   if (dragging) {
@@ -2861,7 +2874,7 @@ export function drawHeroToken(
 }
 
 
-===== FILE: src/render/goblinShop.ts (129줄) =====
+===== FILE: src/render/goblinShop.ts (130줄) =====
 // 던전 내 암시장 고블린 상인 창: 던전에서 모은 골드 주머니(최대 500G)의 금화로 즉시 거래한다.
 // 소모품(물약·열쇠/투척)과 최소 레어 이상 장비(희박한 확률로 유니크)를 판매한다.
 import { GOLD_POUCH_MAX } from '../sim/constants';
@@ -2875,8 +2888,9 @@ import { button, coin, fit, font, panel, rowPlate, T, txt } from './theme';
 
 export function openGoblinShop(state: GameState): GoblinMerchant | null {
   if (state.phase !== 'explore') return null;
+  if (state.hero.goblinOpen !== true) return null;
   const gm = state.goblinMerchant ?? null;
-  if (gm === null || !gm.open) return null;
+  if (gm === null) return null;
   if (gm.x !== state.hero.x || gm.y !== state.hero.y) return null;
   return gm;
 }
@@ -3181,7 +3195,7 @@ export function hitHideout(w: number, h: number, x: number, y: number): HideoutH
 }
 
 
-===== FILE: src/render/inventory.ts (1419줄) =====
+===== FILE: src/render/inventory.ts (1427줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -4262,6 +4276,13 @@ type Drop =
 
 /** 손을 떼면 어디에 놓일지. 가방·주머니는 잡은 칸 기준으로 맞추고, 안 맞으면 자동 회전을 시도한다 */
 function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): Drop | null {
+  // 던전 금화를 골드 주머니 위에 직접 놓으면 합산한다
+  if (item.baseId === 'dungeonGold') {
+    const under = hitGrid(state.bag, L.bag, L.cell, d.px, d.py);
+    if (under !== undefined && under.item.baseId === 'goldPouch') {
+      return { kind: 'stack', targetId: under.item.id, ok: stackRoom(under.item) > 0 };
+    }
+  }
   // 같은 소모품 위에 놓으면 합친다
   if (isConsumable(item)) {
     const under = hitGrid(state.bag, L.bag, L.cell, d.px, d.py);
@@ -4283,7 +4304,7 @@ function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): D
   for (const slot of EQUIP_SLOTS) {
     if (inRect(L.equip[slot], d.px, d.py)) return { kind: 'equip', slot, ok: d.from !== 'equip' && slotsForItem(state, item).includes(slot) };
   }
-  if (inRect(L.container, d.px, d.py)) return { kind: 'container', ok: d.from !== 'container' };
+  if (inRect(L.container, d.px, d.py)) return { kind: 'container', ok: d.from !== 'container' && item.baseId !== 'goldPouch' };
   return null;
 }
 
@@ -4304,7 +4325,8 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
       ctx.lineWidth = 2;
       ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
       const n = Math.min(stackRoom(e.item), stackCount(item));
-      text(ctx, drop.ok ? `합치기 +${n}` : '가득 찼다', r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, drop.ok ? '#6fe08a' : '#ff8a8a', 'center', true);
+      const stackLabel = e.item.baseId === 'goldPouch' ? (drop.ok ? `합산 +${n}G` : '주머니 가득 참') : drop.ok ? `합치기 +${n}` : '가득 찼다';
+      text(ctx, stackLabel, r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, drop.ok ? '#6fe08a' : '#ff8a8a', 'center', true);
     }
   }
   if (drop !== null && drop.kind === 'grid') {
@@ -4327,7 +4349,7 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
   drawItemTile(ctx, r, item, false, L.s, now, 0.8);
   if (drop !== null && drop.kind !== 'stack') {
     const ok = drop.ok;
-    const label = drop.kind === 'equip' ? (ok ? `${EQUIP_SLOT_LABEL[drop.slot]}에 장착` : '여기에는 낄 수 없다') : ok ? (state.phase === 'lobby' ? '창고에 넣기' : '버리기') : '';
+    const label = drop.kind === 'equip' ? (ok ? `${EQUIP_SLOT_LABEL[drop.slot]}에 장착` : '여기에는 낄 수 없다') : ok ? (state.phase === 'lobby' ? '창고에 넣기' : '버리기') : item.baseId === 'goldPouch' ? '버릴 수 없다' : '';
     if (label !== '') text(ctx, label, d.px, r.y - 18 * L.s, 12 * L.s, ok ? '#6fe08a' : '#ff8a8a', 'center', true);
   }
 }
@@ -4552,7 +4574,7 @@ export function quickMoveCmd(state: GameState, ui: InvUi): Exclude<Cmd, null> | 
       return { kind: 'take', containerId: c.id, itemId: item.id };
     }
     case 'bag':
-      return state.phase === 'lobby' ? { kind: 'drop', itemId: item.id } : null;
+      return state.phase === 'lobby' && item.baseId !== 'goldPouch' ? { kind: 'drop', itemId: item.id } : null;
     case 'pocket':
       return { kind: 'unpocket', itemId: item.id };
     case 'equip':
