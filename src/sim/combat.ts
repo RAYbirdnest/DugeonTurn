@@ -8,6 +8,7 @@ import {
   bossGuardBonus,
   bossIsChanneling,
   broadcastRaidEvent,
+  consumeTripleSlash,
   distributeRaidBossRewards,
   initBossEncounter,
   isBossRaidJoin,
@@ -22,6 +23,7 @@ import {
   onBossRelease,
   onVladDealDamage,
   raidActiveSlots,
+  shouldUpgradeTripleSlash,
   tickBossCombat,
   withPartySlot,
 } from './boss';
@@ -248,6 +250,9 @@ export function nextMonsterIntent(state: GameState, enc: Encounter, m: Monster):
     for (let i = 0; i < def.skills.length; i++) {
       const sk = def.skills[i];
       if (m.skillCds[i] === 0 && d >= sk.minRange && d <= sk.maxRange) {
+        if (m.kind === 'boneKing' && sk.name === '왕의 일격' && shouldUpgradeTripleSlash(m)) {
+          return { kind: 'skill', label: '왕의 3연 참격', check: 'multi' };
+        }
         return { kind: 'skill', label: sk.name, check: sk.check };
       }
     }
@@ -440,9 +445,9 @@ function lowHpPerks(state: GameState): void {
   }
 }
 
-function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: string): void {
+function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: string, extraTicks = 0): void {
   m.poise = 0;
-  m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0);
+  m.groggy = GROGGY_TICKS + (state.hero.mods?.groggyTicks ?? 0) + extraTicks;
   m.groggyTotal = m.groggy;
   const raidSlots = isRealBoss(m) && state.party !== null ? raidActiveSlots(state, m.id) : [];
   const cls = state.hero.classId;
@@ -490,9 +495,15 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
   onGroggy(state, enc);
 }
 
-function makeGroggy(state: GameState, enc: Encounter, m: Monster, why: string): void {
+function makeGroggy(state: GameState, enc: Encounter, m: Monster, why: string, extraTicks = 0): void {
   if (!m.alive || m.groggy > 0) return;
-  enterGroggy(state, enc, m, why);
+  enterGroggy(state, enc, m, why, extraTicks);
+}
+
+function applyBossPoise(state: GameState, enc: Encounter, m: Monster, amount: number, why: string): void {
+  if (!m.alive || m.groggy > 0 || amount <= 0) return;
+  m.poise -= amount;
+  if (m.poise <= 0) enterGroggy(state, enc, m, why);
 }
 
 function onGroggy(state: GameState, enc: Encounter): void {
@@ -615,6 +626,17 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   tickBossCombat(state, enc, {
     hurtHero: (dmg, reason) => hurtHero(state, dmg, reason),
     slowHero: () => debuffHero(state, { kind: 'slow', ticks: 15, power: 0 }),
+    hurtSlot: (slotIdx, dmg, reason) => {
+      withPartySlot(state, slotIdx, () => {
+        if (state.phase === 'combat') hurtHero(state, dmg, reason);
+      });
+    },
+    bleedSlot: (slotIdx) => {
+      withPartySlot(state, slotIdx, () => {
+        if (state.phase === 'combat') debuffHero(state, { kind: 'bleed', ticks: 50, power: 4 });
+      });
+    },
+    damagePoise: (m, amount, why) => applyBossPoise(state, enc, m, amount, why),
     spawnCheck: (sEnc, m, name, type, castTicks, damage, beats, difficulty, bossTag) => {
       const ck = addCheck(state, sEnc, m, name, type, castTicks, damage, beats, difficulty);
       if (bossTag !== undefined) ck.bossTag = bossTag;
@@ -1078,9 +1100,10 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
     cancelChecks(enc, target);
     target.combatGauge = 0;
     log(state, 'info', was ? `${defOf(state, target).name}의 시전을 끊었다` : `${defOf(state, target).name}의 행동을 늦췄다`);
-    onBossHit(state, target, 0, { fromInterrupt: true }, {
-      makeGroggy: (why) => makeGroggy(state, enc, target, why),
+    onBossHit(state, enc, target, 0, { fromInterrupt: true }, {
+      makeGroggy: (why, extra) => makeGroggy(state, enc, target, why, extra),
       dealRecoil: (recoil, rLabel) => damageMonster(state, enc, target, recoil, 0, rLabel, 'crit', undefined, false, true),
+      damagePoise: (amt, why) => applyBossPoise(state, enc, target, amt, why),
     });
     if (!inCombat(state)) return;
   }
@@ -1192,9 +1215,10 @@ function damageMonster(
     return;
   }
   if (!rawBossDmg) {
-    onBossHit(state, m, poise, {}, {
-      makeGroggy: (why) => makeGroggy(state, enc, m, why),
+    onBossHit(state, enc, m, poise, {}, {
+      makeGroggy: (why, extra) => makeGroggy(state, enc, m, why, extra),
       dealRecoil: (recoil, rLabel) => damageMonster(state, enc, m, recoil, 0, rLabel, 'crit', undefined, false, true),
+      damagePoise: (amt, why) => applyBossPoise(state, enc, m, amt, why),
     });
     if (!m.alive || !inCombat(state)) return;
   }
@@ -1329,6 +1353,16 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
       const s = def.skills[i];
       if (m.skillCds[i] === 0 && d >= s.minRange && d <= s.maxRange) {
         m.skillCds[i] = m.kind === 'rival' ? s.cd : Math.max(10, Math.floor((s.cd * 100) / LEADER_PATTERN_FREQ_PCT));
+        if (m.kind === 'boneKing' && s.name === '왕의 일격' && shouldUpgradeTripleSlash(m)) {
+          consumeTripleSlash(m);
+          const dmg = Math.max(30, pct(pct(def.atk, 240), bossDamageDealtPct(m)));
+          const c = addCheck(state, enc, m, '왕의 3연 참격', 'multi', 24, dmg, 3, def.difficulty);
+          c.bossTag = 'tripleSlash';
+          m.castingCheckId = c.id;
+          log(state, 'checkOpen', `${def.name}: 왕의 3연 참격 (3방향 연속 슬링 패링!)`);
+          broadcastRaidEvent(state, m.id, 'warn', '해골 왕: 왕의 3연 참격! 3방향 연속 슬링 패링으로 막아라!');
+          return;
+        }
         const c = addCheck(state, enc, m, s.name, s.check, s.castTicks, pct(s.damage, bossDamageDealtPct(m)), s.beats, def.difficulty);
         if (s.debuff !== undefined) c.debuff = s.debuff;
         m.castingCheckId = c.id;
@@ -1462,7 +1496,8 @@ function resolveChecks(state: GameState, enc: Encounter): void {
       fx: { target: 'hero', kind: 'evade', amount: 0, label: c.name, check: c.type },
     });
     onBossCheckResolved(state, enc, m, c, 'perfect', 0, true, {
-      makeGroggy: (why) => makeGroggy(state, enc, m, why),
+      makeGroggy: (why, extra) => makeGroggy(state, enc, m, why, extra),
+      damagePoise: (amt, why) => applyBossPoise(state, enc, m, amt, why),
       killGuard: (g) => killMonster(state, enc, g),
     });
     return;
@@ -1485,7 +1520,8 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   }
   if (c.debuff !== undefined && dmg > 0) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
   onBossCheckResolved(state, enc, m, c, grade, dmg, false, {
-    makeGroggy: (why) => makeGroggy(state, enc, m, why),
+    makeGroggy: (why, extra) => makeGroggy(state, enc, m, why, extra),
+    damagePoise: (amt, why) => applyBossPoise(state, enc, m, amt, why),
     killGuard: (g) => killMonster(state, enc, g),
   });
   if (!inCombat(state)) return;
@@ -1589,9 +1625,10 @@ export function useItem(state: GameState, item: ItemId): void {
   const target = state.monsters[enc.leaderId];
   heroStrike(state, enc, target, t.damage, 100, t.poise, name, { extraPct: h.mods?.throwPct ?? 0 });
   if (inCombat(state) && target.alive) {
-    onBossHit(state, target, 0, { fromThrow: true }, {
-      makeGroggy: (why) => makeGroggy(state, enc, target, why),
+    onBossHit(state, enc, target, 0, { fromThrow: true }, {
+      makeGroggy: (why, extra) => makeGroggy(state, enc, target, why, extra),
       dealRecoil: (recoil, rLabel) => damageMonster(state, enc, target, recoil, 0, rLabel, 'crit', undefined, false, true),
+      damagePoise: (amt, why) => applyBossPoise(state, enc, target, amt, why),
     });
   }
   const ret = h.mods?.axeReturnPct ?? 0;
