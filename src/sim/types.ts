@@ -390,8 +390,39 @@ export interface Monster {
   debuffs: Debuff[];
   /** 보스 2페이즈 소환수 여부 (방 클리어·전리품 난수 무영향) */
   bossSummon?: boolean;
+  /** 협동 보스 레이드: 쿨타임·디버프·그로기 중복 틱 방지용 마지막 처리 틱 */
+  lastCdTick?: number;
+  /** 협동 보스 레이드: 소환수 행동 게이지 중복 충전 방지용 마지막 처리 틱 */
+  lastActTick?: number;
   /** 보스 전용 전투 기믹 상태 (해골 왕·살덩이 골렘·백작 블라드) */
   boss?: BossState;
+}
+
+/** 보스 협동 레이드 참가 파티원 표시 요약 (sync.ts 자동 동기화) */
+export interface BossRaidAlly {
+  slot: number;
+  uid: string;
+  name: string;
+  classId: ClassId;
+  hp: number;
+  maxHp: number;
+  distance: number;
+  threat: number;
+  isTarget: boolean;
+}
+
+/** 보스방 2인 협동 레이드 공유 상태 */
+export interface BossRaidState {
+  /** 현재 보스 레이드에 참가 중인 파티 슬롯 번호 */
+  slots: number[];
+  /** 보스 주 타깃 (어그로 1순위 슬롯 번호) */
+  targetSlot: number;
+  /** 슬롯별 누적 어그로 점수 (피해 + 근접·무력화 가중치) */
+  threat: Record<number, number>;
+  /** 한 번이라도 보스 레이드에 기여한 슬롯 (처치 시 개인 보상 분리 지급 대상) */
+  contributors: number[];
+  /** 전투 화면 상단 미니 상태바 렌더링용 파티원 요약 */
+  allies: BossRaidAlly[];
 }
 
 /** 보스 전용 전투 기믹 상태 */
@@ -414,6 +445,12 @@ export interface BossState {
   vulnTicks?: number;
   /** 해골 왕 2페이즈 소환 근위병 생존 수 */
   guardsAlive?: number;
+  /** 협동 레이드: 보스 기믹 틱 중복 처리 방지용 마지막 틱 */
+  lastTick?: number;
+  /** 협동 레이드: 보스 행동 턴 중복 처리 방지용 마지막 틱 */
+  lastActTick?: number;
+  /** 보스방 2인 협동 레이드 공유 상태 (파티 전용) */
+  raid?: BossRaidState;
 }
 
 /** 적 스킬 하나에 대한 대응 창 (스킬체크) */

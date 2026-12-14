@@ -8,6 +8,7 @@
 //   살리는 사람은 지금 체력의 절반을 쓰고(최소 1), 살아난 사람은 이 판에서 최대 체력 -20%(최저 60%)에 그 30%로 일어난다
 // · 90초가 지나거나, 살아 있는 파티원이 없으면 사망. 끝내 죽은 파티원의 가방·착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
 // · 탈출은 각자. 완전 붕괴 때 안에 남은 영웅은 모두 사망
+import { refreshBossRaids } from './boss';
 import { releaseMonsters, stepCombat, tickHeroCooldowns, tickHeroDebuffs } from './combat';
 import { isBlockingTile, LIGHT_RADIUS } from './constants';
 import { addToBag, createRemains, dropItemHere, emptyEquipment, EQUIP_SLOTS, placeInPocket, recomputeHero } from './inventory';
@@ -384,6 +385,7 @@ export function partyStep(state: GameState, cmds: readonly Cmd[], view = state.m
     p.lastY = p.hero.y;
   }
   loadSlot(state, view);
+  refreshBossRaids(state);
 }
 
 /**
@@ -403,6 +405,7 @@ export function dropMember(state: GameState, i: number): void {
   state.encounter = null;
   saveSlot(state);
   loadSlot(state, back);
+  refreshBossRaids(state);
   p.bag = [];
   p.equipment = emptyEquipment();
   p.phase = 'dead';
