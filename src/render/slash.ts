@@ -127,7 +127,7 @@ interface FinisherParticle {
 }
 
 interface FinisherBurst {
-  kind: 'rogue' | 'warrior' | 'barbarian' | 'ranger';
+  kind: 'rogue' | 'warrior' | 'barbarian' | 'ranger' | 'mage';
   x: number;
   y: number;
   size: number;
@@ -238,6 +238,43 @@ export function spawnRangerSnipe(cx: number, cy: number, size: number, score: nu
   if (fParticles.length > 180) fParticles.splice(0, fParticles.length - 180);
 }
 
+/** 마법사 룬 시전 / 그로기 오망성 '비전 붕괴': 청옥·황금 마법진 파동 + 오망성 섬광 + 비전 별빛 폭발 */
+export function spawnMageSpell(cx: number, cy: number, size: number, score: number, major = false): void {
+  const now = performance.now();
+  const perf = score >= 85;
+  fBursts.push({
+    kind: 'mage',
+    x: cx,
+    y: cy,
+    size: Math.max(major ? 86 : 46, size * (major ? 0.7 : 0.38)),
+    score,
+    born: now,
+    life: major ? 560 : 340,
+  });
+  const n = major ? (perf ? 34 : 24) : perf ? 18 : 10;
+  const cols = major
+    ? ['#ffffff', '#ffd24a', '#72d8ff', '#a890ff']
+    : perf
+      ? ['#ffffff', '#9ce8ff', '#5caeff', '#ffd24a']
+      : ['#d6f2ff', '#72d8ff', '#5caeff'];
+  for (let i = 0; i < n; i++) {
+    const a = (Math.PI * 2 * i) / n + (i % 5) * 0.14;
+    const spd = (major ? 220 : 145) + ((i * 61) % 175);
+    fParticles.push({
+      x: cx,
+      y: cy,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd - (major ? 25 : 10),
+      size: major ? (perf ? 4.4 : 3.4) : 2.8,
+      color: cols[i % cols.length],
+      gravity: 75,
+      born: now,
+      life: (major ? 380 : 250) + ((i * 37) % 160),
+    });
+  }
+  if (fParticles.length > 200) fParticles.splice(0, fParticles.length - 200);
+}
+
 function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
   fBursts = fBursts.filter((b) => now - b.born < b.life);
   fParticles = fParticles.filter((p) => now - p.born < p.life);
@@ -296,7 +333,6 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.lineWidth = (b.score >= 85 ? 9 : 6) * fade;
       ctx.stroke();
     } else if (b.kind === 'ranger') {
-      // 레인저 심장 관통 / 급소 조준: 관통 화살 광선 + 십자 정밀 섬광 + 충격파 링
       const bull = b.score >= 85;
       const k = Math.min(1, t * 2.5);
       ctx.globalCompositeOperation = 'lighter';
@@ -306,7 +342,6 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.size * (0.2 + t * 1.05), 0, Math.PI * 2);
       ctx.stroke();
-      // 관통 사선 화살 광선
       const dx = b.size * 1.15;
       const dy = b.size * 0.45;
       ctx.lineCap = 'round';
@@ -321,6 +356,35 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = (bull ? 4.5 : 3) * fade;
       ctx.stroke();
+    } else if (b.kind === 'mage') {
+      const perf = b.score >= 85;
+      const rad = b.size * (0.24 + t * 1.05);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.9 * fade;
+      ctx.strokeStyle = perf ? '#ffd24a' : '#72d8ff';
+      ctx.lineWidth = (perf ? 5.5 : 3.8) * fade;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#9ad8ff';
+      ctx.lineWidth = 2.2 * fade;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, rad * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+      const rot = t * 1.4;
+      const order = [0, 2, 4, 1, 3, 0];
+      ctx.strokeStyle = perf ? '#fff4b8' : '#d6f4ff';
+      ctx.lineWidth = (perf ? 3.8 : 2.5) * fade;
+      ctx.beginPath();
+      order.forEach((vi, idx) => {
+        const a = -Math.PI / 2 + rot + (vi * Math.PI * 2) / 5;
+        const px = b.x + Math.cos(a) * rad * 0.88;
+        const py = b.y + Math.sin(a) * rad * 0.88;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
     } else {
       // 바바리안 두개골 분쇄: 상단→하단 수직 도끼 참격 + 선혈 충격파 & 비말
       const k = Math.min(1, t * 2.8);

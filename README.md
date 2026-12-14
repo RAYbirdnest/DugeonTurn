@@ -189,6 +189,11 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.35단계 (v0.35 · Gemini NEON 014)**
+
+- 다섯 번째 직업 「마법사」 및 주문력 시스템(`src/sim/stats.ts`·`src/sim/data.ts`·`src/sim/items.ts`·`src/sim/perks.ts`·`src/sim/inventory.ts`·`src/sim/combat.ts`·`src/duel.ts`·`src/profile.ts`): 지능(주 주문력)·의지(보조 주문력) 커브 연동, 천 방어구 전용 규칙, 마법 무기 5종(참나무 지팡이·비전 마도서·수정 지팡이·비전 마법봉·고대 마도서), 무기 스킬 3종(비전 폭발·마력 파동·연쇄 번개), 직업 스킬 5종(화염구·서리 고리·마력 보호막·낙뢰·운석 낙하), 특수 퍽 10종, 신규 지속 피해 `화상` 및 `마력 보호막` 흡수 구현
+- C안 하이브리드 마법진 룬 시전 & 전용 초상화(`public/assets/portraits/mage.webp`·`src/render/spellCircle.ts`·`src/render/combat.ts`·`src/render/slash.ts`·`src/render/portraitImages.ts`·`src/render/portrait.ts`·`src/render/inventory.ts`·`src/main.ts`): 1탭 가이드 따라 그리기·숙련자 자유 그리기(70~135%)·같은 버튼 2탭/단축키 빠른 시전(85%) 및 그로기 피니시 오망성(`☆`) 「비전 붕괴」 적용
+
 **4.34단계 (v0.34 · Gemini NEON 013)**
 
 - 원거리 공통 규칙 및 레인저 정식 복귀(`src/sim/constants.ts`·`src/sim/data.ts`·`src/sim/items.ts`·`src/sim/perks.ts`·`src/sim/sim.ts`·`src/sim/combat.ts`·`src/profile.ts`): 원거리 무기 장착 시 3칸 조우 및 거리별 피해 배율(80%/100%/90%), 레인저 조준 원 1클릭 정밀 사격(85~135% · Q 88% 빠른 속사), 장궁·석궁, 직업 스킬 5종, 특수 퍽 10종, 그로기 피니시 「심장 관통」 구현
@@ -197,7 +202,7 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 **4.33단계 (v0.33 · Gemini NEON 012)**
 
 - 전투 가독성 개선(`src/sim/constants.ts`·`src/sim/types.ts`·`src/sim/combat.ts`·`src/render/combat.ts`·`src/main.ts`): 스킬체크 중·직후 0.4초 게이지 정지 및 내 차례 선택 중 적 행동 게이지 45% 전술 감속, 선두 게이지 50%+ 다음 행동 예고 배지와 적 평타 0.25초 전방 돌진, 왼쪽 여백 미니 전투 행동 피드(3~4줄), 중앙 판정 레인 위 1.2초 직전 결과 배너, 70ms 히트스톱 및 디버프별 색상 베기 추가
-- 저주받은 성 타일 6종 리뉴얼(`public/assets/castle/*.webp`·`src/render/castleImages.ts`·`src/render/render.ts`): 고딕 석조 바닥 3종·성벽 2종(기본/아치)·어두운 성벽 윗면 교체 및 랜덤 카펫 제거 → 보스방·큰 방 중앙 연속 금테 붉은 융단 적용
+- 저주받은 성 타일 6종 리뉴얼(`public/assets/castle/*.webp`·`src/render/castleImages.ts`·`src/render/render.ts`): 고딕 석조 바닥 3종·성벽 2종(기본/아치)·어두운 성벽 윗면 적용 및 보스방·큰 방 중앙 연속 금테 붉은 융단 배치
 
 **4.32단계 (v0.32, 직접 QA 7차 · Gemini NEON 011)**
 

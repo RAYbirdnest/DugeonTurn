@@ -13,6 +13,7 @@ import { drawMonsterArt } from './monsterArt';
 import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
+import { drawSpellCircle, SPELL_RUNE_GLYPH, type SpellGuideView } from './spellCircle';
 import { fit, meter, pressFx, roundRect, wrap } from './theme';
 
 export interface Popup {
@@ -23,7 +24,6 @@ export interface Popup {
   until: number;
 }
 
-/** 미니 전투 행동 피드 한 줄 (C안) */
 export interface CombatFeedEntry {
   id: number;
   icon: string;
@@ -33,7 +33,6 @@ export interface CombatFeedEntry {
   born: number;
 }
 
-/** 중앙 레인 위 "방금 결과" 한 줄 배너 (D안) */
 export interface CombatBanner {
   text: string;
   color: string;
@@ -42,33 +41,21 @@ export interface CombatBanner {
 }
 
 export interface CombatView {
-  /** sim 기준 현재 시각(ms, 틱 사이 보간 포함) */
   simMs: number;
-  /** 실제 시각(ms) */
   realMs: number;
   popups: readonly Popup[];
-  /** 연속 터치에서 지금까지 판정된 박자 */
   beatGrades: readonly Grade[];
-  /** 최근 전투 연출 (born: 실제 시각 ms) */
   fx: readonly FxView[];
-  /** 방금 누른 행동 버튼 (눌림 효과) */
   pressed: { index: number; at: number } | null;
-  /** 전사 승리의 일격 차징 진행률 (0~1, 누르고 있는 동안) */
   warriorCharge?: number;
-  /** 미니 전투 행동 피드 (최신순 최대 4줄) */
   feed?: readonly CombatFeedEntry[];
-  /** 중앙 레인 위 직전 결과 배너 */
   banner?: CombatBanner | null;
-  /** 70ms 히트스톱용 연출 시각 (생략 시 realMs 사용 · 리듬 판정 시계에는 영향 없음) */
   fxMs?: number;
+  spellGuide?: SpellGuideView | null;
 }
 
 export type FxView = CombatFx & { born: number };
 
-/**
- * 행동 버튼 순서 (layout.actions와 같은 순서): 기본 공격 · 직업 스킬 1 · 무기 스킬 · 직업 스킬 2.
- * 근접 무기는 기본 공격이 사거리 밖이면 다가가므로 넷째 칸을 직업 스킬 2로 쓰고, 원거리 무기는 물러나기
- */
 export function actionOrder(_h?: Hero): readonly HeroAction[] {
   return ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
 }
@@ -83,7 +70,6 @@ const TAG: Record<HeroAction, string> = {
   move: '이동',
 };
 
-/** 연출이 화면에 남는 시간(ms) */
 export const FX_LIFE_MS = 1000;
 
 export const GRADE_COLOR: Record<Grade, string> = { perfect: '#ffd24a', great: '#7ee07a', good: '#5aa0ff', bad: '#b08ae0', miss: '#ff5a5a' };
@@ -104,17 +90,14 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const L = combatLayout(w, h);
   const now = view.realMs;
   const fxNow = view.fxMs ?? now;
-  // 가장 최근 연출들 (히트스톱 시 fxNow로 잠깐 멈춰 타격감을 살린다)
   const lastEnemyHit = latest(view.fx, (f) => f.target === 'enemy' && f.kind !== 'cast');
   const lastHeroHit = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
   const vDist = visualDistance(state, enc, now);
   drawBackground(ctx, w, h, L, state, enc, vDist, now);
   drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : Math.max(0, fxNow - lastEnemyHit.born), fxNow, vDist);
-  // 보스·네임드만 위쪽에 큰 체력바, 일반 몹은 머리 옆 작은 판 하나만
   const ld = defOf(state, state.monsters[enc.leaderId]);
   const boss = ld.boss === true || ld.named !== undefined;
   if (boss) drawTopBar(ctx, L, state, enc, view.realMs);
-  // 페이즈와 저주의 안개 시간은 전투 중에도 항상 보인다
   const pad = 12 * L.s;
   if (state.rival === null) {
     drawPhaseBadge(ctx, { x: pad, y: L.topBar.y, w: L.topBar.x - pad * 2, h: 30 * L.s }, 12 * L.s, state, view.realMs);
@@ -136,7 +119,6 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   }
   drawCombatFeed(ctx, L, state, view);
   drawDistance(ctx, L, state, enc, view);
-  // 맞으면 내 초상화가 흔들린다
   const heroAge = lastHeroHit === null ? 9999 : Math.max(0, fxNow - lastHeroHit.born);
   ctx.save();
   if (heroAge < 260) ctx.translate(Math.sin(heroAge / 18) * 7 * (1 - heroAge / 260), 0);
@@ -148,12 +130,12 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawShieldFx(ctx, L, h, enc, view);
   drawGroggyOverlay(ctx, L, w, h, state, enc, view);
   drawRangerAimOverlay(ctx, L, w, h, state, view);
+  drawSpellCircle(ctx, L, w, h, state, now, view.spellGuide ?? null);
   drawCheckEdge(ctx, w, h, state, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawResultBanner(ctx, L, state, view);
   drawDamageNumbers(ctx, L, h, enc, view);
   drawPopups(ctx, L, h, enc, view);
-  // 맞은 순간 화면 가장자리가 붉게 번쩍인다
   if (heroAge < 320) drawHurtVignette(ctx, w, h, (1 - heroAge / 320) * 0.45);
 }
 
@@ -218,7 +200,6 @@ function cdOverlay(ctx: CanvasRenderingContext2D, r: Rect, ratio: number): void 
 let smoothDist = { key: '', from: 1, to: 1, at: -9999 };
 const DIST_ANIM_MS = 220;
 
-/** 거리가 바뀔 때 0.22초 동안 부드럽게 전진·후퇴 보간 (A안) */
 function visualDistance(state: GameState, enc: Encounter, now: number): { dist: number; dir: number; moving: number } {
   const key = `${state.seed}:${enc.leaderId}`;
   if (smoothDist.key !== key) {
@@ -235,7 +216,6 @@ function visualDistance(state: GameState, enc: Encounter, now: number): { dist: 
   return { dist, dir: Math.sign(smoothDist.to - smoothDist.from), moving: t < 1 ? 1 - t : 0 };
 }
 
-/** 현재 무기와 거리에서 내 공격이 어떤 상태인지 (바닥 발판·상태 배지 공통) */
 function weaponRangeStatus(h: Hero, dist: number): { tone: 'optimal' | 'penalty' | 'out'; color: string; label: string; mult: number } {
   const w = currentWeapon(h);
   if (w.ranged) {
@@ -263,11 +243,9 @@ function drawBackground(
   g.addColorStop(1, '#080605');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
-  // 배경 기둥
   ctx.fillStyle = 'rgba(255,255,255,0.03)';
   for (let i = 0; i < 6; i++) ctx.fillRect(w * (0.08 + i * 0.17), h * 0.1, w * 0.035, h * 0.6);
 
-  // A안: 3단 원근 바닥 구역선 (거리 3 원거리 · 거리 2 중거리 · 거리 1 근접)
   const g3 = enemyGeom(L, h, 3).ground;
   const g2 = enemyGeom(L, h, 2).ground;
   const g1 = enemyGeom(L, h, 1).ground;
@@ -282,7 +260,6 @@ function drawBackground(
   ctx.fillRect(0, topY, w, h - topY);
 
   ctx.save();
-  // 원근 가이드 라인 (바닥 깊이감)
   ctx.strokeStyle = 'rgba(201,160,82,0.08)';
   ctx.lineWidth = 1;
   for (const frac of [-0.52, -0.32, -0.14, 0.14, 0.32, 0.52]) {
@@ -292,7 +269,6 @@ function drawBackground(
     ctx.stroke();
   }
 
-  // 3단 거리 구역선 + 발판 타원
   const bands: { d: number; y: number; rx: number; ry: number }[] = [
     { d: 3, y: g3, rx: w * 0.19, ry: h * 0.017 },
     { d: 2, y: g2, rx: w * 0.25, ry: h * 0.022 },
@@ -310,13 +286,11 @@ function drawBackground(
     ctx.ellipse(cx, b.y, b.rx, b.ry, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
-    // 구역 번호 표식 (왼쪽 끝)
     if (!UI.compact) {
       text(ctx, `${b.d} ${DIST_LABEL[b.d - 1]}`, cx - b.rx - 10 * L.s, b.y, 10 * L.s, active ? st.color : 'rgba(176,162,131,0.45)', 'right', active, 'middle', 12);
     }
   }
 
-  // 현재 몬스터 발밑 전술 발판 빛 (부드럽게 이동 따라감)
   const eg = enemyGeom(L, h, vDist.dist);
   const pulse = 0.72 + 0.28 * Math.sin(now / 220);
   const ringRx = eg.size * 0.44;
@@ -332,7 +306,6 @@ function drawBackground(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 거리 이동 중(0.22초) 발밑 먼지·속도선 연출
   if (vDist.moving > 0.05) {
     ctx.globalAlpha = vDist.moving * 0.65;
     ctx.strokeStyle = vDist.dir < 0 ? '#ffd27a' : '#8fd8ff';
@@ -408,7 +381,6 @@ export interface RangerSnipeScreen {
   size: number;
 }
 
-/** 레인저 그로기 '심장 관통' 수축 저격 링 좌표·타이밍 점수 (그리기와 판정 공유) */
 export function rangerSnipeRing(w: number, h: number, state: GameState, now: number): RangerSnipeScreen | null {
   const enc = state.encounter;
   if (enc === null || state.hero.classId !== 'ranger') return null;
@@ -419,7 +391,6 @@ export function rangerSnipeRing(w: number, h: number, state: GameState, now: num
   const targetR = Math.max(UI.touch ? 24 : 19, g.size * 0.125);
   const outerR = targetR * 2.75;
   const minR = targetR * 0.68;
-  // 1.05초 주기로 바깥 링이 심장 표적 위로 빠르게 조여든다
   const phase = (now % 1050) / 1050;
   const curR = outerR - (outerR - minR) * phase;
   const diff = Math.abs(curR - targetR);
@@ -437,7 +408,6 @@ export interface RangerAimScreen {
   dist: number;
 }
 
-/** 레인저 행동 게이지 100% 시 몬스터 위 자동 조준 원 (살짝 흔들림 + 조여드는 링, 그리기와 1클릭 판정 공유) */
 export function rangerAimTarget(w: number, h: number, state: GameState, now: number): RangerAimScreen | null {
   const enc = state.encounter;
   if (state.phase !== 'combat' || enc === null) return null;
@@ -446,19 +416,16 @@ export function rangerAimTarget(w: number, h: number, state: GameState, now: num
   if (activeCheck(state) !== null) return null;
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive) return null;
-  // 그로기 피니시(심장 관통) 타수가 남아 있으면 그로기 피니시 우선
   if (leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0) return null;
   const L = combatLayout(w, h);
   const g = enemyGeom(L, h, enc.distance);
-  // 거리 2(최적)가 가장 안정적, 거리 1/3은 살짝 더 흔들리고 과녁이 작다
   const swayAmp = enc.distance === 2 ? g.size * 0.065 : enc.distance === 3 ? g.size * 0.105 : g.size * 0.125;
   const cx = g.cx + Math.sin(now / 420) * swayAmp;
   const cy = g.ground - g.size * 0.5 + Math.sin(now / 610 + 1.1) * swayAmp * 0.65;
-  const distScale = enc.distance === 2 ? 0.235 : enc.distance === 3 ? 0.20 : 0.215;
+  const distScale = enc.distance === 2 ? 0.235 : enc.distance === 3 ? 0.2 : 0.215;
   const markBoost = hero.nextCrit ? 1.22 : 1;
   const r = Math.max(UI.touch ? 36 : 30, g.size * distScale * markBoost);
   const sweetRatio = (hero.mods?.aimSweetPct ?? 0) > 0 ? 0.36 : 0.29;
-  // 바깥 조준 링이 1.35초 주기로 중심을 향해 조여든다 (겹치는 순간 최대 보너스 +14점)
   const p = (now % 1350) / 1350;
   const ringR = r * (1.45 - 1.13 * p);
   const ringErr = Math.abs(ringR - r * sweetRatio);
@@ -467,7 +434,6 @@ export function rangerAimTarget(w: number, h: number, state: GameState, now: num
 }
 
 function enemyGeom(L: CombatLayout, h: number, dist: number): { cx: number; ground: number; size: number } {
-  // C안: 거리 1(1.06× 초근접) · 거리 2(0.80× 표준) · 거리 3(0.54× 원경)으로 원근 대비 강화
   const d = Math.max(1, Math.min(3, dist));
   const f = 1.06 - (d - 1) * 0.26;
   return { cx: L.enemyX, ground: L.enemyGround - (d - 1) * h * 0.068, size: L.enemySize * f };
@@ -546,7 +512,6 @@ function drawEnemies(
   vDist: { dist: number; dir: number; moving: number },
 ): void {
   const g0 = enemyGeom(L, h, vDist.dist);
-  // 맞은 직후 좌우로 흔들린다
   const shake = hitAge < 220 ? Math.sin(hitAge / 16) * g0.size * 0.04 * (1 - hitAge / 220) : 0;
   const g = { ...g0, cx: g0.cx + shake };
   const followers = enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive);
@@ -558,13 +523,11 @@ function drawEnemies(
     const fsz = g.size * 0.55;
     const fg = g.ground - h * 0.04;
     drawFigure(ctx, m.kind, fx, fg, fsz, def.color, true, m.castingCheckId !== -1, auraOf(m.tier, def.named !== undefined), view.realMs);
-    // 후위도 머리 위에 작은 행동 막대
     bar(ctx, fx - fsz * 0.2, fg - fsz * 1.1, fsz * 0.4, 4 * L.s, m.combatGauge / GAUGE_MAX, m.combatGauge >= GAUGE_MAX * 0.75 ? '#ff8a3a' : '#a07cff');
   });
   const leader = state.monsters[enc.leaderId];
   const def = defOf(state, leader);
   const flash = hitAge < 160 ? (1 - hitAge / 160) * 0.7 : 0;
-  // B안: 적 기본 공격(평타) 시 0.25초 동안 앞으로 쑥 커지며 돌진해 즉시 인지할 수 있게 한다
   const lastBasic = latest(view.fx, (f) => f.target === 'hero' && f.basicAttack === true);
   const lungeAge = lastBasic === null ? 9999 : Math.max(0, fxNow - lastBasic.born);
   let lungeT = 0;
@@ -572,12 +535,10 @@ function drawEnemies(
   const drawSize = g.size * (1 + 0.24 * lungeT);
   const drawGround = g.ground + 18 * L.s * lungeT;
   ctx.save();
-  // C안: 거리 3 원경에서는 살짝 어두운 원근 안개 느낌을 더해 거리감을 살린다
   if (vDist.dist > 2.2) ctx.globalAlpha = Math.max(0.78, 1 - (vDist.dist - 2.2) * 0.22);
   drawFigure(ctx, leader.kind, g.cx, drawGround, drawSize, def.color, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs, flash);
   ctx.restore();
   if (lungeT > 0.25) {
-    // 돌진 정점에 붉은 전방 충격 아크
     ctx.save();
     ctx.globalAlpha = Math.min(0.75, lungeT * 0.85);
     ctx.strokeStyle = '#ff6a52';
@@ -599,8 +560,8 @@ function drawEnemies(
     const max = leader.groggyHitsMax ?? 0;
     const sec = ((leader.groggy * TICK_MS) / 1000).toFixed(1);
     const cls = state.hero.classId;
-    const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : cls === 'ranger' ? '#6fe08a' : '#ffd24a';
-    const subCol = cls === 'rogue' ? '#f0dcff' : cls === 'barbarian' ? '#ffc2b8' : cls === 'ranger' ? '#c8ffd8' : '#ffe699';
+    const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : cls === 'ranger' ? '#6fe08a' : cls === 'mage' ? '#72d8ff' : '#ffd24a';
+    const subCol = cls === 'rogue' ? '#f0dcff' : cls === 'barbarian' ? '#ffc2b8' : cls === 'ranger' ? '#c8ffd8' : cls === 'mage' ? '#d4f4ff' : '#ffe699';
     const title =
       left <= 0
         ? `★ 그로기 ${sec}초 · 치명타 구간 ★`
@@ -612,10 +573,11 @@ function drawEnemies(
               ? `★ 그로기 ${sec}초 · 두개골 분쇄 ${left}/${max}타 ★`
               : cls === 'ranger'
                 ? `★ 그로기 ${sec}초 · 심장 관통 ${left}/${max}발 ★`
-                : `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★`;
+                : cls === 'mage'
+                  ? `★ 그로기 ${sec}초 · 비전 붕괴 ${left}/${max}회 ★`
+                  : `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★`;
     text(ctx, title, g.cx, headY - (left > 0 ? 44 : 26) * L.s, 17 * L.s, col, 'center', true, 'top', 22);
     if (left > 0 && max > 0) {
-      // 남은 피니시 횟수(약점수·일격수·분쇄 타수) 다이아몬드 표시 + 조작 안내
       const pipGap = 14 * L.s;
       const startX = g.cx - ((max - 1) * pipGap) / 2;
       const py = headY - 19 * L.s;
@@ -652,9 +614,11 @@ function drawEnemies(
                 ? UI.touch
                   ? '수축 링이 심장에 겹칠 때 터치로 심장 관통!'
                   : '수축 링이 심장에 겹칠 때 클릭 · SPACE로 심장 관통!'
-                : UI.touch
-                ? `연속 드래그 · 탭으로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`
-                : `연속 드래그 · 클릭 · SPACE로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`;
+                : cls === 'mage'
+                  ? '마법진 안에 오망성(☆)을 그려 비전 붕괴! (클릭·SPACE 가능)'
+                  : UI.touch
+                    ? `연속 드래그 · 탭으로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`
+                    : `연속 드래그 · 클릭 · SPACE로 난도질! (타당 물리 ${GROGGY_SLASH_POWER_PCT}%)`;
       text(ctx, hint, g.cx, headY - 8 * L.s, 11.5 * L.s, subCol, 'center', true, 'top', 15);
     }
   }
@@ -688,9 +652,7 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   const rightW = Math.min(r.w * 0.5, ctx.measureText(rightStr).width);
   const titleStr = fit(ctx, `${tag}${def.name}${tail}`, Math.max(40, r.w - 28 * s - rightW), 15 * s, true, false, titleMaxPx);
   text(ctx, titleStr, r.x + 10 * s, r.y + 5 * s, 15 * s, def.named !== undefined ? '#ffb0e8' : '#ece0c2', 'left', true, 'top', titleMaxPx);
-  // 상대 특징은 한 줄로만 (사거리 · 방어 숙련도)
   text(ctx, fit(ctx, rightStr, rightW + 4, 11 * s, true, false, subMaxPx), r.x + r.w - 10 * s, r.y + 7 * s, 11 * s, '#c9bb98', 'right', true, 'top', subMaxPx);
-  // 몹 수만큼 칸을 나눈 체력 바 (칸 폭은 각자의 최대 체력 비례)
   const bx = r.x + 10 * s;
   const bw = r.w - 20 * s;
   const by = r.y + 27 * s;
@@ -721,7 +683,6 @@ function drawTopBar(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameS
   }
 }
 
-/** 전술 거리 트랙(B안) · 사거리 상태 배지(C안) · 전 직업 공통 다가가기/물러나기 버튼(5번) */
 function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
   const r = L.distance;
   const s = L.s;
@@ -732,7 +693,6 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const info = heroActionInfo(state, enc);
   const pulse = 0.55 + 0.45 * Math.sin(view.realMs / 120);
 
-  // 1) 공통 다가가기(거리 -1) · 물러나기(거리 +1) 버튼 (행동 게이지 100% 시 1행동 소모)
   const drawStepBtn = (br: Rect, arrow: string, title: string, key: string, act: { ok: boolean; note: string }, cdRatio: number): void => {
     const usable = ready && act.ok;
     panel(ctx, br, 0.82, usable ? `rgba(255,210,74,${pulse})` : 'rgba(255,255,255,0.16)');
@@ -758,17 +718,15 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   drawStepBtn(L.approach, '▲', '다가가기', 'Z', info.approach, 0);
   drawStepBtn(L.retreatStep, '▼', '물러나기', 'C', info.retreatStep, h.backstepCd / BACKSTEP_CD_TICKS);
 
-  // 2) C안: 사거리 상태 배지 (PC는 트랙 위 중앙, 모바일은 트랙 위 버튼 공간 고려해 몬스터 발밑 중앙에 표시)
   const st = weaponRangeStatus(h, enc.distance);
   const enemyCanHit = enc.distance >= ldef.minRange && enc.distance <= ldef.maxRange;
   if (!UI.compact) {
     const headMaxPx = Math.max(10, Math.floor(14 * s));
-    const statusText = `${st.label}  ·  ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡 적 사거리 밖'}`;
+    const statusText = `${st.label} · ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡 적 사거리 밖'}`;
     const shown = fit(ctx, statusText, r.w + 150 * s, 11.5 * s, true, false, headMaxPx);
     text(ctx, shown, r.x + r.w / 2, r.y - fontPx(11.5 * s, headMaxPx) - 5 * s, 11.5 * s, st.color, 'center', true, 'top', headMaxPx);
   }
 
-  // 3) B안: 전술 거리 트랙 ([1 근접 · 배율] [2 중거리 · 배율] [3 원거리 · 배율] + 상단 적 사거리 붉은 띠)
   panel(ctx, r, 0.72, 'rgba(168,131,76,0.45)');
   const padIn = 3 * s;
   const innerX = r.x + padIn;
@@ -786,12 +744,10 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
     const cx = innerX + i * cw + 1.5 * s;
     const wCell = Math.max(4, cw - 3 * s);
     const dst = weaponRangeStatus(h, d);
-    // 적 공격 사거리 띠 (상단 붉은 바)
     if (d >= ldef.minRange && d <= ldef.maxRange) {
       ctx.fillStyle = on ? '#ff5a4a' : 'rgba(255,90,74,0.55)';
       ctx.fillRect(cx, r.y + 1.5, wCell, stripH);
     }
-    // 칸 바탕
     ctx.fillStyle = on
       ? dst.tone === 'optimal'
         ? '#e8c454'
@@ -828,14 +784,14 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   }
 }
 
-/** 내 얼굴(둠 상태 얼굴처럼 체력에 따라 피범벅이 된다) + 체력 막대 + 행동 게이지. 글자 정보는 두지 않는다 */
 function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, view: CombatView): void {
   const r = L.portrait;
   const s = L.s;
   const h = state.hero;
   const ready = heroReady(h);
   const now = view.realMs;
-  panel(ctx, r, 0.75, ready ? `rgba(255,210,74,${0.5 + 0.4 * Math.sin(now / 140)})` : 'rgba(255,255,255,0.12)');
+  const shield = h.shield ?? 0;
+  panel(ctx, r, 0.75, shield > 0 ? 'rgba(114,216,255,0.75)' : ready ? `rgba(255,210,74,${0.5 + 0.4 * Math.sin(now / 140)})` : 'rgba(255,255,255,0.12)');
   const pad = 6 * s;
   const face = { x: r.x + pad, y: r.y + pad, w: r.h - pad * 2, h: r.h - pad * 2 };
   drawFaceFrame(ctx, face, h.hp, h.maxHp, now);
@@ -844,24 +800,33 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   drawHeroFace(ctx, face, { hp: h.hp, maxHp: h.maxHp, hurtAge: hurt === null ? 9999 : now - hurt.born, healAge: heal === null ? 9999 : now - heal.born, now, classId: h.classId });
   const x = face.x + face.w + 10 * s;
   const bw = r.x + r.w - pad - x;
-  // 체력: 굵은 막대 + 숫자 (둠처럼 숫자만 크게)
   const hpRatio = h.hp / Math.max(1, h.maxHp);
   const hpColor = hpRatio > 0.6 ? '#4fbf6f' : hpRatio > 0.3 ? '#e0b040' : '#e04a4a';
-  text(ctx, `${h.hp}`, x, r.y + pad, 22 * s, hpColor, 'left', true, 'top', Math.max(12, Math.floor(face.h * 0.42)));
-  bar(ctx, x, r.y + r.h * 0.48, bw, 12 * s, hpRatio, hpColor, 'combat.hero.hp');
-  bar(ctx, x, r.y + r.h * 0.48 + 18 * s, bw, 8 * s, h.combatGauge / GAUGE_MAX, ready ? '#ffd24a' : '#5aa0ff');
-  // 내 행동 게이지 100% 대기 중 적 전술 감속 표시 (A안)
+  const hpMax = Math.max(12, Math.floor(face.h * 0.42));
+  const hpStr = `${h.hp}`;
+  text(ctx, hpStr, x, r.y + pad, 22 * s, hpColor, 'left', true, 'top', hpMax);
+  if (shield > 0) {
+    ctx.font = `bold ${fontPx(22 * s, hpMax)}px ${FONT}`;
+    const hpW = ctx.measureText(hpStr).width;
+    text(ctx, `+${shield}`, x + hpW + 5 * s, r.y + pad + 4 * s, 13 * s, '#72d8ff', 'left', true, 'top', Math.max(10, Math.floor(hpMax * 0.65)));
+  }
+  const hpY = r.y + r.h * 0.48;
+  bar(ctx, x, hpY, bw, 12 * s, hpRatio, hpColor, 'combat.hero.hp');
+  if (shield > 0) {
+    const shRatio = Math.min(1, shield / Math.max(1, h.maxHp));
+    ctx.fillStyle = 'rgba(114,216,255,0.85)';
+    ctx.fillRect(x, hpY, bw * shRatio, Math.max(3, 4 * s));
+  }
+  bar(ctx, x, hpY + 18 * s, bw, 8 * s, h.combatGauge / GAUGE_MAX, ready ? '#ffd24a' : '#5aa0ff');
   const enc = state.encounter;
   if (ready && enc !== null && !isCheckPausing(enc)) {
     const tag = '내 차례 · 적 감속';
     const maxPx = Math.max(9, Math.floor(11.5 * s));
     text(ctx, fit(ctx, tag, bw, 10 * s, true, false, maxPx), r.x + r.w - pad, r.y + pad + 3 * s, 10 * s, '#ffe9a8', 'right', true, 'top', maxPx);
   }
-  // 내게 걸린 디버프: 초상화 위쪽
   drawDebuffChips(ctx, h.debuffs, r.x, r.y - 22 * s, s, now);
 }
 
-/** 디버프 칩: 색 + 이름 + 남은 초 (독은 중첩 수) */
 export function drawDebuffChips(ctx: CanvasRenderingContext2D, list: readonly Debuff[] | undefined, x0: number, y: number, s: number, now: number): void {
   let x = x0;
   for (const d of list ?? []) {
@@ -884,7 +849,6 @@ export function drawDebuffChips(ctx: CanvasRenderingContext2D, list: readonly De
   }
 }
 
-/** 행동 버튼 4개: 게이지가 차면 쓸 수 있는 버튼이 금색으로 빛나고, 덜 찼으면 아래에서 차오르는 게이지가 보인다 */
 function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
   const s = L.s;
   const h = state.hero;
@@ -899,21 +863,25 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     classSkill2: cdOf(cs[1]),
     weaponSkill: cdOf(w.skill),
   };
+  const isMageMagic = h.classId === 'mage' && w.dmgType === 'magic';
+  const guidedAct = view.spellGuide?.selectedAction ?? null;
+
   actionOrder(h).forEach((act, i) => {
     const r = L.actions[i];
     const a = info[act];
     const usable = ready && a.ok;
-    panel(ctx, r, 0.82, usable ? `rgba(255,210,74,${pulse})` : 'rgba(255,255,255,0.15)');
+    const isGuided = isMageMagic && usable && guidedAct === act;
+    const borderCol = isGuided ? `rgba(114,216,255,${0.7 + 0.3 * pulse})` : usable ? `rgba(255,210,74,${pulse})` : 'rgba(255,255,255,0.15)';
+    panel(ctx, r, 0.82, borderCol);
     if (!ready) {
-      // 게이지가 차오르는 중: 아래에서부터 채운다
       ctx.fillStyle = 'rgba(90,160,255,0.18)';
       const fh = r.h * (h.combatGauge / GAUGE_MAX);
       ctx.fillRect(r.x, r.y + r.h - fh, r.w, fh);
     }
     if (usable) {
       ctx.save();
-      ctx.strokeStyle = `rgba(255,210,74,${pulse})`;
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = isGuided ? `rgba(114,216,255,${0.75 + 0.25 * pulse})` : `rgba(255,210,74,${pulse})`;
+      ctx.lineWidth = isGuided ? 3.5 : 3;
       ctx.strokeRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
       ctx.restore();
     }
@@ -922,7 +890,8 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     ctx.clip();
     if (!a.ok) ctx.globalAlpha = 0.45;
     const tagMaxPx = Math.max(8, Math.floor(r.h * 0.19));
-    text(ctx, TAG[act], r.x + 5 * s, r.y + 3 * s, 9 * s, usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
+    const runeGlyph = isMageMagic && (act === 'basic' || act === 'classSkill' || act === 'weaponSkill' || act === 'classSkill2') ? `${SPELL_RUNE_GLYPH[act]} ` : '';
+    text(ctx, `${runeGlyph}${TAG[act]}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
     const parts = a.label.split(' ');
     const fs = (UI.compact ? 13 : 12) * s;
     const nameMaxPx = Math.max(9, Math.floor(r.h * (parts.length > 1 ? 0.21 : 0.26)));
@@ -930,14 +899,14 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     const nameTop = r.y + Math.max(fontPx(9 * s, tagMaxPx) + 5 * s, r.h * (parts.length > 1 ? 0.26 : 0.34));
     parts.forEach((p, k) => text(ctx, fit(ctx, p, Math.max(8, r.w - 6), fs, true, false, nameMaxPx), r.x + r.w / 2, nameTop + k * (namePx + 2), fs, '#ece0c2', 'center', true, 'top', nameMaxPx));
     const noteMaxPx = Math.max(8, Math.floor(r.h * 0.2));
-    const noteStr = fit(ctx, a.note, Math.max(8, r.w - 6), 9 * s, true, false, noteMaxPx);
-    text(ctx, noteStr, r.x + r.w / 2, r.y + r.h - fontPx(9 * s, noteMaxPx) - 3 * s, 9 * s, a.ok ? (a.color ?? '#f6dc96') : '#ff9a9a', 'center', true, 'top', noteMaxPx);
+    const noteLabel = isGuided ? '그리기 · 재탭 즉시' : a.note;
+    const noteStr = fit(ctx, noteLabel, Math.max(8, r.w - 6), 9 * s, true, false, noteMaxPx);
+    text(ctx, noteStr, r.x + r.w / 2, r.y + r.h - fontPx(9 * s, noteMaxPx) - 3 * s, 9 * s, isGuided ? '#72d8ff' : a.ok ? (a.color ?? '#f6dc96') : '#ff9a9a', 'center', true, 'top', noteMaxPx);
     ctx.restore();
     const cd = cds[act];
     if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);
     pressFx(ctx, r);
     if (!UI.touch) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 3 * s, 9 * s, '#b0a283', 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.19)));
-    // 눌림 효과
     if (view.pressed !== null && view.pressed.index === i) {
       const age = view.realMs - view.pressed.at;
       if (age < 220) {
@@ -946,7 +915,6 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
       }
     }
   });
-  // 공격이 곧 닿으면 행동 버튼을 어둡게: 지금은 판정(막기)이 먼저
   const c = activeCheck(state);
   if (c !== null) {
     const nextT = c.type === 'multi' ? (beatTimesMs(c)[view.beatGrades.length] ?? c.impactTick * TICK_MS) : c.impactTick * TICK_MS;
@@ -1288,16 +1256,13 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
     ctx.lineTo(cx + 11 * s, curY - 4 * s);
     ctx.stroke();
     ctx.restore();
-    return;
   }
-
   if (cls === 'ranger') {
     const sn = rangerSnipeRing(w, h, state, now);
     if (sn === null) return;
     const { cx, cy, targetR, curR, timingScore } = sn;
     const hot = timingScore >= 82;
     ctx.save();
-    // 심장 표적 바탕
     ctx.fillStyle = hot ? 'rgba(32,68,36,0.72)' : 'rgba(14,26,18,0.68)';
     ctx.beginPath();
     ctx.arc(cx, cy, targetR, 0, Math.PI * 2);
@@ -1305,12 +1270,10 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
     ctx.strokeStyle = hot ? '#ffd24a' : '#6fe08a';
     ctx.lineWidth = 3 * s;
     ctx.stroke();
-    // 정중앙 심장 코어
     ctx.fillStyle = hot ? '#ffffff' : '#ffd24a';
     ctx.beginPath();
     ctx.arc(cx, cy, Math.max(4, targetR * 0.24), 0, Math.PI * 2);
     ctx.fill();
-    // 십자 저격선
     ctx.strokeStyle = 'rgba(220,255,230,0.8)';
     ctx.lineWidth = 1.4;
     const arm = targetR * 1.35;
@@ -1324,7 +1287,6 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
     ctx.moveTo(cx, cy + targetR * 0.35);
     ctx.lineTo(cx, cy + arm);
     ctx.stroke();
-    // 수축하는 외부 저격 링
     ctx.strokeStyle = hot ? '#fff3a8' : '#7ef2a6';
     ctx.lineWidth = (hot ? 4.5 : 3) * s;
     ctx.beginPath();
@@ -1335,7 +1297,6 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
   }
 }
 
-/** 레인저 행동 게이지 100% 시 몬스터 위 자동 조준 원 (중앙일수록 최대 135% 정밀 사격) */
 function drawRangerAimOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, state: GameState, view: CombatView): void {
   const aim = rangerAimTarget(w, h, state, view.realMs);
   if (aim === null) return;
@@ -1346,7 +1307,6 @@ function drawRangerAimOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w:
   const sweetPct = RANGER_AIM_MAX_PCT + (state.hero.mods?.aimSweetPct ?? 0);
 
   ctx.save();
-  // 바깥 원 (85% 영역)
   ctx.fillStyle = marked ? 'rgba(46,38,14,0.34)' : 'rgba(14,32,20,0.32)';
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -1355,14 +1315,12 @@ function drawRangerAimOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w:
   ctx.lineWidth = 2.4 * s;
   ctx.stroke();
 
-  // 중간 원 (110% 영역)
   ctx.strokeStyle = 'rgba(236,224,194,0.62)';
   ctx.lineWidth = 1.4 * s;
   ctx.beginPath();
   ctx.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
   ctx.stroke();
 
-  // 정중앙 급소 Bullseye (135% 영역)
   ctx.fillStyle = focused || marked ? 'rgba(255,210,74,0.45)' : 'rgba(255,210,74,0.28)';
   ctx.beginPath();
   ctx.arc(cx, cy, r * sweetRatio, 0, Math.PI * 2);
@@ -1375,14 +1333,12 @@ function drawRangerAimOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w:
   ctx.arc(cx, cy, Math.max(3, r * 0.1), 0, Math.PI * 2);
   ctx.fill();
 
-  // 조여드는 외부 초점 링
   ctx.strokeStyle = focused ? '#fff2b0' : 'rgba(126,242,166,0.75)';
   ctx.lineWidth = (focused ? 3 : 2) * s;
   ctx.beginPath();
   ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
   ctx.stroke();
 
-  // 4방향 조준 눈금
   ctx.strokeStyle = marked ? '#ffe9a8' : 'rgba(220,255,230,0.85)';
   ctx.lineWidth = 1.5;
   const g0 = r * 0.42;
@@ -1697,7 +1653,6 @@ function intentDisplay(intent: EnemyIntent): { text: string; color: string } {
   return { text: `${icon}: ${intent.label}`, color: TYPE_COLOR[ck] };
 }
 
-/** 적 다음 행동 예고 알약 배지 (B안) */
 function drawIntentPill(
   ctx: CanvasRenderingContext2D,
   ax: number,
@@ -1762,7 +1717,6 @@ function drawHeadBars(
   ctx.lineWidth = soon ? 2 : 1;
   ctx.stroke();
   ctx.restore();
-  // 이름 (무리면 마릿수) · 방어 숙련. 엘리트·나이트메어는 등급 색
   const headNameMax = Math.max(9, Math.floor(13 * s));
   const headSubMax = Math.max(8, Math.floor(11 * s));
   const guardStr = `막기 ${guard}%`;
@@ -1771,12 +1725,9 @@ function drawHeadBars(
   const fullName = followers > 0 ? `${name} 외 ${followers}` : name;
   text(ctx, fit(ctx, fullName, Math.max(20, bw - guardW), 11 * s, true, false, headNameMax), bx, by - 2 * s, 11 * s, tierColor ?? '#ece0c2', 'left', true, 'top', headNameMax);
   text(ctx, guardStr, bx + bw, by - 1 * s, 9 * s, '#c9bb98', 'right', true, 'top', headSubMax);
-  // 체력
   bar(ctx, bx, by + 14 * s, bw, 9 * s, m.hp / m.maxHp, '#d84a3a', `head.hp.${m.id}`);
   text(ctx, `${m.hp}`, bx + bw - 3 * s, by + 14 * s, 8.5 * s, '#fff0e8', 'right', true, 'top', Math.max(8, Math.floor(9.5 * s)));
-  // 무력화 게이지 (그로기면 금빛)
   bar(ctx, bx, by + 26 * s, bw, 4 * s, m.poise / m.maxPoise, m.groggy > 0 ? '#ffd24a' : '#c9a640');
-  // 행동 게이지
   const barCol = gaugeMode === 'pause' ? '#6a84a8' : soon ? '#ff8a3a' : gaugeMode === 'slow' ? '#c9a640' : '#a07cff';
   bar(ctx, bx, by + 34 * s, bw, 7 * s, gauge, barCol);
   const label = casting ? '시전 중' : gaugeMode === 'pause' ? '호흡 정지' : soon ? (gaugeMode === 'slow' ? '곧 행동 (감속)' : '곧 행동!') : gaugeMode === 'slow' ? '행동 (감속)' : '행동';
@@ -1897,7 +1848,6 @@ function drawShieldFx(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number,
 
 // ---- 미니 전투 행동 피드 (C안) & 중앙 레인 위 결과 배너 (D안) ---------------------
 
-/** 왼쪽 빈 여백(L.log)에 최근 공방 3~4건을 아이콘·색상 타임라인으로 표시한다 */
 function drawCombatFeed(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, view: CombatView): void {
   const list = view.feed;
   if (list === undefined || list.length === 0) return;
@@ -1931,7 +1881,6 @@ function drawCombatFeed(ctx: CanvasRenderingContext2D, L: CombatLayout, state: G
     const timeFade = age > 10000 ? Math.max(0.45, 1 - (age - 10000) / 6000) : 1;
     ctx.save();
     ctx.globalAlpha = fade * timeFade;
-    // 최신 항목은 미세하게 밝은 줄 바탕 + 좌측 색 띠
     if (i === 0) {
       ctx.fillStyle = 'rgba(255,226,170,0.06)';
       roundRect(ctx, x + 3 * s, ry + 1, maxW - 6 * s, rowH - 2, 3 * s);
@@ -1946,7 +1895,6 @@ function drawCombatFeed(ctx: CanvasRenderingContext2D, L: CombatLayout, state: G
   ctx.restore();
 }
 
-/** 중앙 판정 레인 바로 위 "방금 결과" 1.2초 요약 배너 (D안) */
 function drawResultBanner(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, view: CombatView): void {
   const b = view.banner;
   if (b === null || b === undefined) return;
@@ -1965,7 +1913,6 @@ function drawResultBanner(ctx: CanvasRenderingContext2D, L: CombatLayout, state:
   const tw = Math.min(L.lane.w, Math.ceil(ctx.measureText(shown).width) + 28 * s);
   const th = Math.max(22, Math.round(25 * s));
   const cx = L.lane.x + L.lane.w / 2;
-  // 판정 안내 문구와 겹치지 않도록 체크 활성 시 한 단 더 위에 띄운다
   const by = L.lane.y - (hasCheck ? 26 * s : 5 * s) - th - lift;
 
   ctx.save();
@@ -1982,7 +1929,6 @@ function drawResultBanner(ctx: CanvasRenderingContext2D, L: CombatLayout, state:
 
 // ---- 타격 연출 --------------------------------------------------------------
 
-/** 내가 쓴 행동: 가운데 위에 기술 이름, 근접은 베기 궤적(디버프별 색상), 원거리는 화살 궤적 */
 function drawCastFx(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, enc: Encounter, view: CombatView): void {
   const s = L.s;
   const g = enemyGeom(L, h, enc.distance);
@@ -1992,11 +1938,10 @@ function drawCastFx(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h
     const age = Math.max(0, fxNow - f.born);
     if (f.target === 'enemy' && f.kind === 'cast' && age < 700) {
       const t = age / 700;
-      // 기술 이름: 커지며 나타났다가 흐려진다
       ctx.save();
       ctx.globalAlpha = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
       const size = (UI.compact ? 22 : 28) * s * (t < 0.15 ? 0.7 + 2 * t : 1);
-      text(ctx, f.label, w / 2, L.topBar.y + L.topBar.h + 24 * s, size, '#fff3c4', 'center', true);
+      text(ctx, f.label, w / 2, L.topBar.y + L.topBar.h + 24 * s, size, f.magic === true ? '#9ce8ff' : '#fff3c4', 'center', true);
       ctx.restore();
       if (f.label === '다가가기' || f.label === '물러나기' || age > 260) continue;
       const k = age / 260;
@@ -2004,8 +1949,30 @@ function drawCastFx(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h
       ctx.globalAlpha = 1 - k;
       ctx.lineCap = 'round';
       const fxCol = f.debuff !== undefined ? DEBUFF_COLOR[f.debuff] : null;
-      if (f.ranged === true) {
-        // 화살: 아래(나)에서 상대로 (디버프가 있으면 효과색 광채)
+      if (f.magic === true) {
+        const sx = w / 2;
+        const sy = h * 0.66;
+        const ex = g.cx;
+        const ey = cy;
+        const prog = Math.min(1, k * 1.55);
+        const hx = sx + (ex - sx) * prog;
+        const hy = sy + (ey - sy) * prog;
+        const orbCol = fxCol ?? (f.runeGrade === 'perfect' ? '#ffd24a' : '#72d8ff');
+        ctx.strokeStyle = orbCol;
+        ctx.lineWidth = (f.runeGrade === 'perfect' ? 11 : 8) * s;
+        ctx.beginPath();
+        ctx.moveTo(sx + (hx - sx) * 0.35, sy + (hy - sy) * 0.35);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+        ctx.fillStyle = orbCol;
+        ctx.beginPath();
+        ctx.arc(hx, hy, (f.runeGrade === 'perfect' ? 13 : 9.5) * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(hx, hy, 4.5 * s, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (f.ranged === true) {
         const sx = w / 2;
         const sy = h - 10;
         const ex = g.cx;
@@ -2027,7 +1994,6 @@ function drawCastFx(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h
         ctx.lineTo(hx, hy);
         ctx.stroke();
       } else {
-        // 베기: 상대를 가로지르는 호 두 줄 (출혈=빨강 · 독=초록 · 둔화=파랑 · 약화=보라)
         const sweep = Math.PI * 0.45 * Math.min(1, k * 2.2);
         if (fxCol !== null) {
           ctx.strokeStyle = fxCol;
@@ -2049,7 +2015,6 @@ function drawCastFx(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h
       }
       ctx.restore();
     }
-    // 상대가 나를 때림: 상대에게서 아래로 붉은 궤적
     if (f.target === 'hero' && f.kind === 'hit' && age < 220) {
       ctx.save();
       ctx.globalAlpha = 1 - age / 220;
@@ -2065,7 +2030,6 @@ function drawCastFx(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h
   }
 }
 
-/** 피해 숫자: 상대 머리 위(내가 준 피해)와 내 초상화 위(받은 피해·회복·회피) */
 function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, enc: Encounter, view: CombatView): void {
   const s = L.s;
   const g = enemyGeom(L, h, enc.distance);
@@ -2085,14 +2049,14 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
       ei++;
       const pop = age < 120 ? 1.4 - (age / 120) * 0.4 : 1;
       const big = f.kind === 'crit';
-      const color = big ? '#ffb347' : f.kind === 'blocked' ? '#a89a7c' : '#ffffff';
+      const color = big ? '#ffb347' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
       outlinedText(ctx, `${f.amount}${big ? '!' : ''}`, x, headY - rise, (big ? 34 : 26) * s * pop, color);
       if (f.kind !== 'hit') outlinedText(ctx, big ? '치명타' : '막힘', x, headY - rise + 24 * s, 13 * s, color);
     } else {
       const x = L.portrait.x + L.portrait.w * 0.6 + (hi % 2) * 40 * s;
       hi++;
       const y = L.portrait.y - 8 * s - rise;
-      if (f.kind === 'heal') outlinedText(ctx, `+${f.amount}`, x, y, 24 * s, '#6fe08a');
+      if (f.kind === 'heal') outlinedText(ctx, `${f.magic === true ? '🛡+' : '+'}${f.amount}`, x, y, 24 * s, f.magic === true ? '#72d8ff' : '#6fe08a');
       else if (f.kind === 'evade') outlinedText(ctx, '회피!', x, y, 20 * s, '#7fd8ff');
       else {
         outlinedText(ctx, `-${f.amount}`, x, y, 26 * s, '#ff6a6a');

@@ -5,7 +5,6 @@ import type { ClassId } from './data';
 
 /** 퍽 효과 합계. 모두 0이 기본값 */
 export interface PerkMods {
-  // 스탯 (그대로 더한다)
   str: number;
   vit: number;
   agi: number;
@@ -13,125 +12,72 @@ export interface PerkMods {
   det: number;
   int: number;
   wil: number;
-  /** 최대 체력 % */
   hpPct: number;
-  /** 주는 피해 % */
   powerPct: number;
-  /** 쿨타임 감소 %p */
   cdrPct: number;
-  /** 받는 피해 감소 % */
   armorPct: number;
-  /** 회피 %p */
   evadePct: number;
-  /** 무력화 피해 % */
   poisePct: number;
-  /** 그로기 시간 +틱 */
   groggyTicks: number;
-  /** 그로기 치명타 피해 +% */
   groggyCritPct: number;
-  /** 처치하면 최대 체력의 % 회복 */
   killHealPct: number;
-  /** 체력 35% 이하일 때 주는 피해 +% */
   lowHpPowerPct: number;
-  /** 체력 35% 이하일 때 받는 피해 -% */
   lowHpArmorPct: number;
-  /** 반격 피해 +% */
   counterPct: number;
-  /** 판정 창 +ms */
   judgeMs: number;
-  /** 조우하면 바로 행동 (기습당하면 제외) */
   firstStrike: number;
-  /** 전투마다 첫 공격 피해 +% */
   openerPct: number;
-  /** 회복 물약 회복량 +% */
   potionPct: number;
-  /** 후퇴 확률 +%p */
   retreatPct: number;
-  /** 엘리트·나이트메어·네임드·보스에게 주는 피해 +% */
   bossPct: number;
-  /** 스테미너 회복 +% */
   staminaRegenPct: number;
-  /** 탈출 충전 시간 -% */
   extractPct: number;
-  /** 붕괴 피해 -% */
   collapseResistPct: number;
-  /** 이벤트 성공 확률 +%p */
   eventPct: number;
-  /** 상자에서 아이템이 1개 더 나올 확률 % */
   lootPct: number;
-  /** 미믹을 알아본다 */
   mimicSense: number;
-  /** 잠긴 문을 열쇠 없이 연다 (한 판에 한 번) */
   lockpick: number;
-  /** 기습당하지 않는다 */
   ambushImmune: number;
-  /** 기술(직업·무기 스킬) 피해 +% */
   skillPowerPct: number;
-  /** Miss 판정 피해 -% */
   missReducePct: number;
-  /** 투척 피해 +% */
   throwPct: number;
-  /** 한 판에 한 번 쓰러질 피해를 받아도 체력 1로 버틴다 */
   cheatDeath: number;
-
-  // ---- 특수 퍽 (0.16) ----
-  /** 전사 철벽 응수: 받아치기 Perfect 반격의 무력화 피해 2배 */
   ironRiposte: number;
-  /** 전사 전투 함성: 조우하면 선두에게 약화 */
   warCry: number;
-  /** 전사 방패 반사: 방패를 든 채 스왑 대응을 막으면 받은 피해의 %를 되돌려 준다 */
   shieldReflectPct: number;
-  /** 전사 두 번째 숨결: 전투마다 한 번, 체력 30% 아래로 떨어지면 최대 체력 % 회복 */
   secondWindPct: number;
-  /** 전사 굳건함: 둔화·약화에 걸리지 않는다 */
   steadfast: number;
-  /** 전사 연속 응수: 반격하면 행동 게이지 +% */
   chainCounterPct: number;
-  /** 전사 처형: 체력 % 이하 상대를 기본 공격하면 쓰러뜨린다 (보스·네임드는 피해 2배) */
   executePct: number;
-  /** 전사 도끼 회수: 던진 손도끼가 %로 돌아오고, 맞은 상대의 행동을 끊는다 */
   axeReturnPct: number;
-  /** 전사 수호의 맹세: 체력 50% 아래로 떨어지면 그 전투 동안 받는 피해 -% */
   oathPct: number;
-  /** 전사 전장의 지배자: 그로기시키면 무리 전체의 행동 게이지 0 · 시전 취소 */
   warlord: number;
-  /** 바바리안 광전사: 전투마다 한 번, 체력 50% 아래로 떨어지면 행동 게이지가 가득 찬다 */
   berserk: number;
-  /** 바바리안 찢어발기기: 출혈 걸린 상대에게 피해 +% */
   rendPct: number;
-  /** 바바리안 피의 대가: 직업 스킬 쿨타임 중에도 최대 체력 %를 내고 쓴다 */
   bloodPricePct: number;
-  /** 바바리안 야만의 포효: 조우할 때 후위마다 %로 겁먹고 달아난다 */
   roarPct: number;
-  /** 바바리안 도전자: 강한 상대와 조우하면 최대 체력 % 회복 + 첫 공격 치명타 */
   challengerPct: number;
-  /** 바바리안 분쇄: 무력화 게이지가 절반 이하인 상대에게 기술을 쓰면 바로 그로기 */
   shatter: number;
-  /** 바바리안 피의 광란: 처치하면 행동 게이지 +% */
   frenzyGaugePct: number;
-  /** 바바리안 고통 무시: 받는 피해의 %는 5초에 걸쳐 나눠 받는다 */
   painSplitPct: number;
-  /** 도적 그림자 회피: 회피하면 다음 공격이 치명타 */
   shadowDodge: number;
-  /** 도적 급소 찌르기: 전투마다 첫 공격은 막히지 않는 치명타 */
   vitalStrike: number;
-  /** 도적 소매치기: 전투마다 처음 때린 상대에게서 %로 보물을 훔친다 */
   pickpocketPct: number;
-  /** 도적 연막탄: 전투마다 한 번 후퇴가 반드시 성공 */
   smokeBomb: number;
-  /** 도적 그림자 걸음: 달리는 동안 바로 옆에 와야 조우 */
   sprintStealth: number;
-  /** 도적 독의 대가: 독 최대 5중첩 · 독 걸린 상대를 쓰러뜨리면 후위에게 옮는다 */
   venomMaster: number;
-  /** 도적 암살: 그로기 상대에게 쓴 직업 스킬은 체력 % 이하면 바로 쓰러뜨린다 (보스·네임드 피해 2배) */
   assassinatePct: number;
   // ---- 레인저 특수 퍽 (0.34) ----
-  /** 레인저 매의 눈: 원거리 조준 정중앙 추가 피해 +% · 정중앙 판정 확대 */
   aimSweetPct: number;
-  /** 레인저 영거리 사격: 거리 1 원거리 피해 배율 +%p (80% → 95%) */
   rangedClosePct: number;
-  /** 레인저 가벼운 발걸음: 물러나기·백스텝 사격 후 행동 게이지 환급 +% */
   backstepRefundPct: number;
+  // ---- 마법사 특수 퍽 (0.35) ----
+  runeBonusPct: number;
+  burnAmpPct: number;
+  startShieldPct: number;
+  castRefundPct: number;
+  magicPierce: number;
+  spellCounterTicks: number;
 }
 
 export function emptyMods(): PerkMods {
@@ -201,6 +147,12 @@ export function emptyMods(): PerkMods {
     aimSweetPct: 0,
     rangedClosePct: 0,
     backstepRefundPct: 0,
+    runeBonusPct: 0,
+    burnAmpPct: 0,
+    startShieldPct: 0,
+    castRefundPct: 0,
+    magicPierce: 0,
+    spellCounterTicks: 0,
   };
 }
 
@@ -209,7 +161,6 @@ export interface PerkDef {
   classId: ClassId;
   name: string;
   desc: string;
-  /** 열리는 레벨 */
   level: number;
   mods: Partial<PerkMods>;
 }
@@ -218,9 +169,6 @@ function perks(classId: ClassId, list: readonly [string, string, string, Partial
   return list.map(([id, name, desc, mods], i) => ({ id, classId, name, desc, level: PERK_LEVELS[i] ?? MAX_LEVEL, mods }));
 }
 
-/**
- * 직업별 퍽 (레벨 순서). 0.16부터 모두 '특수 효과' 퍽: 조건이 맞으면 발동하거나 규칙을 바꾼다 (단순 수치 증가 없음)
- */
 export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
   warrior: perks('warrior', [
     ['w2_iron_riposte', '철벽 응수', '받아치기를 Perfect로 막으면 반격의 무력화 피해가 2배가 된다', { ironRiposte: 1 }],
@@ -270,6 +218,18 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['rg_deadeye', '명사수의 집중', '상대를 그로기시키면 그로기 시간이 1.5초 늘고(심장 관통 2발), 그로기 치명타 피해 +25%', { groggyTicks: 15, groggyCritPct: 25 }],
     ['rg_kill_rush', '연쇄 사냥', '처치할 때마다 행동 게이지가 55% 차고 최대 체력의 2%를 회복한다', { frenzyGaugePct: 55, killHealPct: 2 }],
   ]),
+  mage: perks('mage', [
+    ['mg_rune_etch', '룬 각인', '마법진 완벽 시전 추가 피해 +25% · 완벽 룬 판정 기준 완화', { runeBonusPct: 25 }],
+    ['mg_mana_veil', '마력 장막', '전투에 조우하면 최대 체력의 18% 마력 보호막을 자동으로 두른다', { startShieldPct: 18 }],
+    ['mg_elemental', '원소 공명', '화상·둔화에 걸린 상대에게 주는 피해 +25%', { burnAmpPct: 25 }],
+    ['mg_flow', '마력 회류', '마법진을 완벽하게 그려 시전하면 행동 게이지 30%를 돌려받는다', { castRefundPct: 30 }],
+    ['mg_insight', '고대의 통찰', '기습당하지 않는다 · 이벤트 성공 확률 +15%p', { ambushImmune: 1, eventPct: 15 }],
+    ['mg_pierce', '비전 관통', '모든 마법 공격과 마법 스킬이 상대의 방어(막기)를 무시한다', { magicPierce: 1 }],
+    ['mg_counter_cd', '비전 역류', '받아치기 등 Perfect 반격에 성공하면 모든 스킬 쿨타임이 1.5초 줄어든다', { spellCounterTicks: 15 }],
+    ['mg_blink', '점멸 탈출', '전투마다 한 번 후퇴가 반드시 성공하고, 탈출 충전 시간이 20% 빨라진다', { smokeBomb: 1, extractPct: 20 }],
+    ['mg_collapse', '비전 붕괴 강화', '상대를 그로기시키면 그로기 시간이 1.5초 늘고(비전 붕괴 2회), 그로기 치명타 피해 +25%', { groggyTicks: 15, groggyCritPct: 25 }],
+    ['mg_archmage', '대마법사의 유산', '한 판에 한 번 쓰러질 피해를 받아도 체력 1과 보호막 20%로 버틴다 · 조우 보호막 +10%', { cheatDeath: 1, startShieldPct: 10 }],
+  ]),
 };
 
 const PERK_BY_ID = new Map<string, PerkDef>();
@@ -279,7 +239,6 @@ export function perkDef(id: string): PerkDef | undefined {
   return PERK_BY_ID.get(id);
 }
 
-/** 퍽 목록의 효과 합계 (이 직업 것만) */
 export function perkMods(classId: ClassId, ids: readonly string[]): PerkMods {
   const m = emptyMods();
   for (const id of ids) {
@@ -290,14 +249,10 @@ export function perkMods(classId: ClassId, ids: readonly string[]): PerkMods {
   return m;
 }
 
-// ---- 레벨 ------------------------------------------------------------------
-
-/** 레벨 lv에서 다음 레벨까지 필요한 경험치 */
 export function xpToNext(lv: number): number {
   return 100 + (lv - 1) * 50;
 }
 
-/** 누적 경험치 → 레벨, 이번 레벨에서 쌓인 양, 다음까지 필요한 양 */
 export function levelOf(totalXp: number): { level: number; into: number; need: number } {
   let lv = 1;
   let left = Math.max(0, Math.floor(totalXp));
@@ -308,17 +263,14 @@ export function levelOf(totalXp: number): { level: number; into: number; need: n
   return { level: lv, into: lv >= MAX_LEVEL ? 0 : left, need: lv >= MAX_LEVEL ? 0 : xpToNext(lv) };
 }
 
-/** 이 레벨에서 쓸 수 있는 퍽 칸 수 */
 export function perkSlots(level: number): number {
   return PERK_SLOT_LEVELS.filter((l) => level >= l).length;
 }
 
-/** 이 레벨에서 열린 퍽 */
 export function unlockedPerks(classId: ClassId, level: number): PerkDef[] {
   return CLASS_PERKS[classId].filter((p) => p.level <= level);
 }
 
-/** 저장된 퍽 목록을 레벨·칸 수에 맞게 거른다 (모르는 퍽·안 열린 퍽·넘치는 칸은 뺀다) */
 export function validPerks(classId: ClassId, level: number, ids: readonly unknown[]): string[] {
   const out: string[] = [];
   const slots = perkSlots(level);
@@ -332,7 +284,6 @@ export function validPerks(classId: ClassId, level: number, ids: readonly unknow
   return out;
 }
 
-/** 판이 끝났을 때 받는 경험치: 탈출하면 +20%, 사망하면 절반 */
 export function runXpReward(runXp: number, escaped: boolean): number {
   const base = Math.max(0, Math.floor(runXp));
   return escaped ? base + Math.floor((base * ESCAPE_XP_BONUS_PCT) / 100) : Math.floor((base * DEATH_XP_PCT) / 100);

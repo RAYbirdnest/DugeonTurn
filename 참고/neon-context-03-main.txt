@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 47eb961 (v0.34). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4378줄
+# neon-context-03-main.txt · 코드 기준 커밋 b3bea78 (v0.35). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 4512줄
 
 
-===== FILE: src/main.ts (4378줄) =====
+===== FILE: src/main.ts (4512줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -71,20 +71,22 @@ import { affinityLevel, currentQuest, fetchHave, levelPerk, markRestock, MERCHAN
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnRangerSnipe, spawnRogueStab, spawnWarriorStrike } from './render/slash';
+import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnWarriorStrike } from './render/slash';
+import { classifySpellStroke, evaluateGuidedStroke, mageCircleMode, spellActionForRune, spellCircleGeom, spellRuneForAction, type Pt, type SpellRune } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
 import { preloadCastleImages } from './render/castleImages';
 import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
 import { defOf } from './sim/monsters';
+import { heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, stackCount } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { Check, Cmd, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -233,6 +235,10 @@ const WARRIOR_CHARGE_MS = 1200;
 /** 도적 그로기 약점 찌르기 · 레인저 조준 사격 마지막 타격 좌표 (이펙트 위치용) */
 let lastRogueHitPos: { x: number; y: number } | null = null;
 let lastRangerAimPos: { x: number; y: number } | null = null;
+/** 마법사 마법진 룬 시전 상태 (C안: 1탭 가이드 · 자유 그리기 · 짧은 피드백) */
+let spellSelectedAction: HeroAction | null = null;
+let spellDraw: { pointerId: number; pts: Pt[] } | null = null;
+let spellFeedback: { text: string; color: string; until: number } | null = null;
 /** 로그인 후 닉네임 미설정 안내를 한 번만 띄우기 위한 플래그 */
 let nickPromptedUid = '';
 
@@ -294,6 +300,10 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   hitstopUntil = 0;
   hitstopFrozenMs = 0;
   lastHeroHitAt = 0;
+  lastRangerAimPos = null;
+  spellSelectedAction = null;
+  spellDraw = null;
+  spellFeedback = null;
   pressedAction = null;
   judge = null;
   held.length = 0;
@@ -885,6 +895,10 @@ function sendGrade(c: Check, grade: Grade, offsetMs: number): void {
 
 /** 매 프레임: 연속 터치에서 놓친 박자를 Miss로 채우고, 전사 차징은 그로기 종료 직전 자동 발동한다 */
 function syncJudge(): void {
+  if (mageCircleMode(state) === null) {
+    if (spellSelectedAction !== null) spellSelectedAction = null;
+    if (spellDraw !== null) spellDraw = null;
+  }
   if (warriorCharge !== null) {
     if (!groggyReady() || state.hero.classId !== 'warrior') {
       warriorCharge = null;
@@ -938,6 +952,10 @@ function onTap(fromKey = false): void {
         lastRangerAimPos = { x: sn.cx, y: sn.cy };
         triggerGroggyHit(sn.timingScore);
       }
+      return;
+    }
+    if (cls === 'mage') {
+      triggerGroggyHit(fromKey ? 76 : 72);
       return;
     }
     triggerGroggyHit();
@@ -1006,17 +1024,37 @@ function chooseSite(opt: number): void {
   pending.push({ kind: 'site', id: site.id, opt });
 }
 
-/** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 1 · 2 무기 스킬 · 3 직업 스킬 2). 게이지가 덜 찼으면 sim이 무시한다 (예약 불가) */
-function heroAction(index: number): void {
+/** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 1 · 2 무기 스킬 · 3 직업 스킬 2). 마법사 마법진 활성 시 1탭=가이드 · 재탭/단축키=즉시(85%) */
+function heroAction(index: number, fromKey = false): void {
   const action = actionOrder(state.hero)[index];
   if (action === undefined || state.phase !== 'combat') return;
-  pressedAction = { index, at: performance.now() };
+  const now = performance.now();
+  pressedAction = { index, at: now };
+  if (!fromKey && mageCircleMode(state) === 'cast' && state.encounter !== null) {
+    const info = heroActionInfo(state, state.encounter)[action];
+    if (!info.ok) return;
+    if (spellSelectedAction === action) {
+      spellSelectedAction = null;
+      spellDraw = null;
+      pending.push({ kind: 'act', action });
+      haptic('tap');
+    } else {
+      spellSelectedAction = action;
+      spellFeedback = null;
+      haptic('tap');
+    }
+    return;
+  }
+  spellSelectedAction = null;
+  spellDraw = null;
   pending.push({ kind: 'act', action });
 }
 
 /** 전 직업 공통 전투 거리 조절 (approach: 다가가기 · retreatStep: 물러나기) */
 function heroStepMove(action: 'approach' | 'retreatStep'): void {
   if (state.phase !== 'combat') return;
+  spellSelectedAction = null;
+  spellDraw = null;
   pending.push({ kind: 'act', action });
 }
 
@@ -1300,16 +1338,16 @@ window.addEventListener('keydown', (e) => {
         useThrowable();
         break;
       case 'KeyQ':
-        heroAction(0);
+        heroAction(0, true);
         break;
       case 'KeyW':
-        heroAction(1);
+        heroAction(1, true);
         break;
       case 'KeyE':
-        heroAction(2);
+        heroAction(2, true);
         break;
       case 'KeyF':
-        heroAction(3);
+        heroAction(3, true);
         break;
       case 'KeyX':
         retreatOrForfeit();
@@ -1934,9 +1972,9 @@ canvas.addEventListener('pointerdown', (e) => {
   if (state.phase === 'combat') {
     if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
     const L = combatLayout(cssW, cssH);
-    for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i);
     if (inRect(L.approach, x, y)) return heroStepMove('approach');
     if (inRect(L.retreatStep, x, y)) return heroStepMove('retreatStep');
+    for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i, false);
     // 화면 정중앙 과녁 버튼: 스왑 판정 때는 스왑, 그 외 판정 때는 탭
     if (inRect(L.tap, x, y)) {
       const ac = currentCheck();
@@ -1983,16 +2021,31 @@ canvas.addEventListener('pointerdown', (e) => {
         return;
       } else if (cls === 'ranger') {
         const sn = rangerSnipeRing(cssW, cssH, state, performance.now());
-        if (sn !== null && Math.hypot(x - sn.cx, y - sn.cy) <= sn.outerR * 1.15) {
-          const posScore = Math.max(0, Math.min(100, (1 - Math.hypot(x - sn.cx, y - sn.cy) / (sn.targetR * 2.2)) * 100));
-          const finalScore = Math.round(sn.timingScore * 0.72 + posScore * 0.28);
-          lastRangerAimPos = { x, y };
-          triggerGroggyHit(finalScore);
+        if (sn !== null) {
+          const posDist = Math.hypot(x - sn.cx, y - sn.cy);
+          if (posDist <= sn.outerR * 1.45) {
+            const posScore = Math.max(25, Math.min(100, (1 - posDist / (sn.outerR * 1.2)) * 100));
+            const finalScore = Math.round(sn.timingScore * 0.72 + posScore * 0.28);
+            lastRangerAimPos = { x, y };
+            triggerGroggyHit(finalScore);
+            return;
+          }
+        }
+      } else if (cls === 'mage') {
+        const geom = spellCircleGeom(cssW, cssH);
+        if (Math.hypot(x - geom.cx, y - geom.cy) <= geom.r * 1.45) {
+          spellDraw = { pointerId: e.pointerId, pts: [{ x, y }] };
           return;
         }
       }
     }
-    // 레인저 조준 원 1클릭 정밀 사격 (행동 게이지 100% & 방어 판정 없을 때 자동 활성화)
+    if (mageCircleMode(state) === 'cast') {
+      const geom = spellCircleGeom(cssW, cssH);
+      if (Math.hypot(x - geom.cx, y - geom.cy) <= geom.r * 1.42) {
+        spellDraw = { pointerId: e.pointerId, pts: [{ x, y }] };
+        return;
+      }
+    }
     const aim = rangerAimTarget(cssW, cssH, state, performance.now());
     if (aim !== null) {
       const dist = Math.hypot(x - aim.cx, y - aim.cy);
@@ -2079,6 +2132,13 @@ canvas.addEventListener('pointermove', (e) => {
     if (L.dpad !== null) pad.dir = dpadDir(L.dpad, x, y);
   }
   if (swipe !== null && e.pointerId === swipe.id) slashMove(x, y);
+  if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
+    const last = spellDraw.pts[spellDraw.pts.length - 1];
+    if (last === undefined || Math.hypot(x - last.x, y - last.y) >= 4) {
+      if (spellDraw.pts.length < 180) spellDraw.pts.push({ x, y });
+    }
+    return;
+  }
   if (swipe !== null && e.pointerId === swipe.id) {
     const dx = x - swipe.x0;
     const dy = y - swipe.y0;
@@ -2150,6 +2210,51 @@ const releasePointer = (e: PointerEvent): void => {
   if (!inventoryActive()) inv.drag = null;
   if (pointer !== null && e.pointerId === pointer.id) pointer = null;
   if (pad !== null && e.pointerId === pad.id) pad = null;
+  if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
+    const pts = spellDraw.pts;
+    spellDraw = null;
+    const mode = mageCircleMode(state);
+    const geom = spellCircleGeom(cssW, cssH);
+    if (mode === 'groggy') {
+      let len = 0;
+      for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      const sc = len < geom.r * 0.3 ? 68 : evaluateGuidedStroke(pts, 'star', geom);
+      triggerGroggyHit(sc);
+    } else if (mode === 'cast' && state.encounter !== null) {
+      const info = heroActionInfo(state, state.encounter);
+      if (spellSelectedAction !== null) {
+        const act = spellSelectedAction;
+        const rune = spellRuneForAction(act);
+        if (rune !== null && info[act].ok) {
+          const sc = evaluateGuidedStroke(pts, rune, geom);
+          spellSelectedAction = null;
+          spellFeedback = null;
+          pending.push({ kind: 'act', action: act, runeScore: sc });
+          haptic(sc >= 80 ? 'ok' : 'tap');
+        }
+      } else {
+        const order: readonly ('basic' | 'classSkill' | 'weaponSkill' | 'classSkill2')[] = ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
+        const allowed: SpellRune[] = [];
+        for (const a of order) {
+          if (!info[a].ok) continue;
+          const r = spellRuneForAction(a);
+          if (r !== null) allowed.push(r);
+        }
+        const hit = classifySpellStroke(pts, geom, allowed);
+        if (hit !== null) {
+          const act = spellActionForRune(hit.rune);
+          if (act !== null && info[act].ok) {
+            spellFeedback = null;
+            pending.push({ kind: 'act', action: act, runeScore: hit.score });
+            haptic(hit.score >= 80 ? 'ok' : 'tap');
+          }
+        } else {
+          spellFeedback = { text: '룬을 다시 그려주세요 (─ △ Z ○)', color: '#ffb08a', until: performance.now() + 950 };
+          haptic('tap');
+        }
+      }
+    }
+  }
   if (warriorCharge !== null && e.pointerId === warriorCharge.pointerId) {
     const heldMs = performance.now() - warriorCharge.startedAt;
     const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
@@ -2230,9 +2335,9 @@ function handleEvent(ev: GameEvent): void {
       const sc = ev.fx.score ?? 70;
       const L = combatLayout(cssW, cssH);
       const dist = state.encounter.distance;
-      const f = dist <= 1 ? 1 : dist === 2 ? 0.8 : 0.62;
+      const f = 1.06 - (dist - 1) * 0.26;
       const egSize = L.enemySize * f;
-      const egY = L.enemyGround - (dist - 1) * cssH * 0.05 - egSize * 0.48;
+      const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.48;
       if (ev.fx.finisher === 'rogueStab') {
         const pos = lastRogueHitPos ?? { x: L.enemyX, y: egY };
         lastRogueHitPos = null;
@@ -2251,6 +2356,9 @@ function handleEvent(ev: GameEvent): void {
         lastRangerAimPos = null;
         spawnRangerSnipe(pos.x, pos.y, sn?.size ?? egSize, sc, true);
         if (sc >= 88) addPopup('심장 관통 급소!', `정밀도 ${sc}%`, '#ffd24a', 850);
+      } else if (ev.fx.finisher === 'mageCollapse') {
+        spawnMageSpell(L.enemyX, egY, egSize, sc, true);
+        if (sc >= 85) addPopup('비전 붕괴 완벽!', `오망성 ${sc}%`, '#ffd24a', 900);
       }
     } else if (ev.fx.aimGrade !== undefined && ev.fx.aimGrade !== 'quick' && state.encounter !== null) {
       const L = combatLayout(cssW, cssH);
@@ -2262,6 +2370,14 @@ function handleEvent(ev: GameEvent): void {
       lastRangerAimPos = null;
       spawnRangerSnipe(pos.x, pos.y, egSize, ev.fx.score ?? 70, false);
       if (ev.fx.aimGrade === 'bullseye') addPopup('급소 조준!', '정중앙 사격!', '#ffd24a', 700);
+    } else if (ev.fx.runeGrade !== undefined && ev.fx.runeGrade !== 'quick' && state.encounter !== null) {
+      const L = combatLayout(cssW, cssH);
+      const dist = state.encounter.distance;
+      const f = 1.06 - (dist - 1) * 0.26;
+      const egSize = L.enemySize * f;
+      const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
+      spawnMageSpell(L.enemyX, egY, egSize, ev.fx.score ?? 75, false);
+      if (ev.fx.runeGrade === 'perfect') addPopup('완벽 시전!', `룬 ${ev.fx.score ?? 90}%`, '#72d8ff', 750);
     }
   }
   switch (ev.type) {
@@ -2274,10 +2390,9 @@ function handleEvent(ev: GameEvent): void {
         const cleanLabel = fx.label.replace(/ \(치명타\)| \(급소 · 치명타\)| \(막힘\)/g, '');
         const tag = crit ? '!' : blocked ? ' (막힘)' : '';
         const dbTag = fx.debuff !== undefined ? ` · ${DEBUFF_LABEL[fx.debuff]}` : '';
-        const col = crit ? '#ffd24a' : fx.debuff !== undefined ? DEBUFF_COLOR[fx.debuff] : blocked ? '#b0a283' : '#f2e6c8';
-        pushFeed(crit ? '⚡' : '⚔', '나', `${cleanLabel} → ${fx.amount}${tag}${dbTag}`, col);
+        const col = crit ? '#ffd24a' : fx.debuff !== undefined ? DEBUFF_COLOR[fx.debuff] : blocked ? '#b0a283' : fx.magic === true ? '#9ce8ff' : '#f2e6c8';
+        pushFeed(crit ? '⚡' : fx.magic === true ? '✦' : '⚔', '나', `${cleanLabel} → ${fx.amount}${tag}${dbTag}`, col);
         setBanner(`${cleanLabel} ${fx.amount}${tag}${dbTag}`, col, 1200);
-        // 스킬·치명타·반격·디버프 타격 시 70ms 짧은 히트스톱 (D안)
         if (crit || fx.debuff !== undefined || cleanLabel.includes('반격') || !cleanLabel.includes('공격')) {
           triggerHitstop(70);
         }
@@ -2291,7 +2406,7 @@ function handleEvent(ev: GameEvent): void {
           pushFeed('💨', '적', '평타 → 회피!', '#7fd8ff');
           setBanner('적 평타 회피!', '#7fd8ff', 1000);
         } else {
-          pushFeed('🩸', '적', `평타 → -${fx.amount}`, '#ff7a6a');
+          pushFeed('💥', '적', `평타 → -${fx.amount}`, '#ff7a6a');
           setBanner(`적 평타 -${fx.amount}`, '#ff7a6a', 1100);
         }
       }
@@ -2321,8 +2436,10 @@ function handleEvent(ev: GameEvent): void {
               ? '위에서 아래로 내려 그어 두개골 분쇄!'
               : cls === 'ranger'
                 ? '수축 링이 심장에 겹칠 때 클릭 · SPACE로 심장 관통!'
-                : '연속 드래그 · 연타로 난도질!';
-      const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : cls === 'ranger' ? '#6fe08a' : '#ffd24a';
+                : cls === 'mage'
+                  ? '마법진 안에 오망성(☆)을 그려 비전 붕괴!'
+                  : '연속 드래그 · 연타로 난도질!';
+      const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : cls === 'ranger' ? '#6fe08a' : cls === 'mage' ? '#72d8ff' : '#ffd24a';
       addPopup('그로기!', sub, col, 1300);
       pushFeed('★', '적', '그로기! 피니시 기회', col);
       setBanner('그로기! 피니시 기회!', col, 1300);
@@ -2331,8 +2448,10 @@ function handleEvent(ev: GameEvent): void {
     }
     case 'item':
       if (state.phase === 'combat' && ev.fx?.kind === 'heal') {
-        pushFeed('💚', '나', `${ev.fx.label} → +${ev.fx.amount}`, '#6fe08a');
-        setBanner(`${ev.fx.label} +${ev.fx.amount}`, '#6fe08a', 1100);
+        const isShield = ev.fx.magic === true;
+        const col = isShield ? '#72d8ff' : '#6fe08a';
+        pushFeed(isShield ? '🛡' : '💚', '나', `${ev.fx.label} → +${ev.fx.amount}`, col);
+        setBanner(`${ev.fx.label} +${ev.fx.amount}`, col, 1100);
       }
       break;
     case 'swap':
@@ -2342,7 +2461,7 @@ function handleEvent(ev: GameEvent): void {
       break;
     case 'info':
       if (state.phase === 'combat' && performance.now() - lastHeroHitAt < 180) {
-        for (const k of ['bleed', 'poison', 'slow', 'weaken'] as const) {
+        for (const k of ['bleed', 'poison', 'slow', 'weaken', 'burn'] as const) {
           const lb = DEBUFF_LABEL[k];
           if (ev.text.includes(`: ${lb}`)) {
             const add = ` · ${lb}!`;
@@ -2358,19 +2477,20 @@ function handleEvent(ev: GameEvent): void {
       }
       break;
     case 'encounter': {
-      // 새 전투 시작 시 이전 전투의 판정 캐시(id=1)와 피드·배너를 비운다
       judge = null;
       lastCheckId = -1;
       lastGroggyHitAt = 0;
       warriorCharge = null;
       lastRogueHitPos = null;
       lastRangerAimPos = null;
+      spellSelectedAction = null;
+      spellDraw = null;
+      spellFeedback = null;
       combatFeed = [];
       combatBanner = null;
       hitstopUntil = 0;
       hitstopFrozenMs = 0;
       lastHeroHitAt = 0;
-      // 조우 순간 크게 알린다 (상대 머리 옆 막대로 체력·행동을 본다)
       const enc = state.encounter;
       if (enc !== null && duelCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
       held.length = 0;
@@ -2431,8 +2551,7 @@ function handleEvent(ev: GameEvent): void {
       const title = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
       const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
       addPopup(title, sub, '#ffd27a', 1100);
-      if (state.phase === 'combat') pushFeed('✦', '퍽', title, '#ffd27a');
-      else toast(ev.text, 'gold');
+      if (state.phase !== 'combat') toast(ev.text, 'gold');
       haptic('ok');
       break;
     }
@@ -2530,7 +2649,6 @@ function frame(now: number): void {
   }
   popups = popups.filter((p) => p.until > now);
   combatFx = combatFx.filter((f) => now - f.born < FX_LIFE_MS);
-  if (combatBanner !== null && now >= combatBanner.until) combatBanner = null;
   if (watchFx.length > 0) watchFx = watchFx.filter((f) => now - f.born < FX_LIFE_MS).slice(-24);
   // 체력 변화로 얼굴 표정을 바꾼다 (전투·붕괴 피해, 물약 모두)
   if (lastHp >= 0 && state.hero.hp < lastHp) hurtAt = now;
@@ -2639,6 +2757,10 @@ function frame(now: number): void {
       feed: combatFeed,
       banner: combatBanner,
       fxMs: now < hitstopUntil ? hitstopFrozenMs : now,
+      spellGuide:
+        mageCircleMode(state) !== null
+          ? { selectedAction: spellSelectedAction, stroke: spellDraw?.pts ?? [], feedback: spellFeedback }
+          : null,
     });
     drawSlash(ctx, now);
     if (checkCard !== null) {
@@ -3596,6 +3718,10 @@ function startDuel(card: DuelCard): void {
   hitstopUntil = 0;
   hitstopFrozenMs = 0;
   lastHeroHitAt = 0;
+  lastRangerAimPos = null;
+  spellSelectedAction = null;
+  spellDraw = null;
+  spellFeedback = null;
   pressedAction = null;
   judge = null;
   held.length = 0;
@@ -3638,6 +3764,10 @@ function finishDuel(): void {
   hitstopUntil = 0;
   hitstopFrozenMs = 0;
   lastHeroHitAt = 0;
+  lastRangerAimPos = null;
+  spellSelectedAction = null;
+  spellDraw = null;
+  spellFeedback = null;
   pressedAction = null;
   judge = null;
   pending.length = 0;
@@ -4239,6 +4369,10 @@ function guestStart(run: string, v: ViewDelta): void {
   hitstopUntil = 0;
   hitstopFrozenMs = 0;
   lastHeroHitAt = 0;
+  lastRangerAimPos = null;
+  spellSelectedAction = null;
+  spellDraw = null;
+  spellFeedback = null;
   pressedAction = null;
   judge = null;
   held.length = 0;
