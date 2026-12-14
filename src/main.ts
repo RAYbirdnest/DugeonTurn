@@ -23,7 +23,7 @@ import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fa
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type FxView, type Popup } from './render/combat';
+import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, parryWidgetGeom, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type FxView, type Popup } from './render/combat';
 import { drawGoblinShop, hitGoblinShop, openGoblinShop } from './render/goblinShop';
 import {
   actionsFor,
@@ -68,8 +68,8 @@ import { affinityLevel, currentQuest, fetchHave, levelPerk, markRestock, MERCHAN
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnWarriorStrike, type SlashStyle } from './render/slash';
-import { classifySpellStroke, evaluateGuidedStroke, mageCircleMode, spellActionForRune, spellCircleGeom, spellRuneForAction, type Pt, type SpellRune } from './render/spellCircle';
+import { drawSlash, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, type SlashStyle } from './render/slash';
+import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
 import { preloadCastleImages } from './render/castleImages';
@@ -232,10 +232,16 @@ const WARRIOR_CHARGE_MS = 1200;
 /** 도적 그로기 약점 찌르기 · 레인저 조준 사격 마지막 타격 좌표 (이펙트 위치용) */
 let lastRogueHitPos: { x: number; y: number } | null = null;
 let lastRangerAimPos: { x: number; y: number } | null = null;
-/** 마법사 마법진 룬 시전 상태 (C안: 1탭 가이드 · 자유 그리기 · 짧은 피드백) */
+/** 마법사 별자리 노드 결속 시전 상태 (한 붓 잇기 · 버튼 전환 · 재클릭 즉시) */
 let spellSelectedAction: HeroAction | null = null;
-let spellDraw: { pointerId: number; pts: Pt[] } | null = null;
+let spellDraw: { pointerId: number; startedAt: number; litCount: number; spec: ConstellationSpec; pts: Pt[] } | null = null;
 let spellFeedback: { text: string; color: string; until: number } | null = null;
+/** 전투 마우스 휠 거리 조절 쓰로틀(ms) */
+let lastWheelMoveAt = 0;
+/** 중앙 원 → 목표 원 슬링 패링 드래그 상태 */
+let parryDrag: { pointerId: number; checkId: number; x: number; y: number } | null = null;
+/** 연속 공격(multi) 진자 왕복 흘려내기 상태 */
+let pendulum: { pointerId: number; checkId: number; pivotX: number; minX: number; maxX: number; offsetX: number } | null = null;
 
 function slashStyleOf(classId: ClassId): SlashStyle {
   return classId === 'ranger' ? 'ranger' : classId === 'mage' ? 'mage' : 'melee';
@@ -305,6 +311,8 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   spellSelectedAction = null;
   spellDraw = null;
   spellFeedback = null;
+  parryDrag = null;
+  pendulum = null;
   pressedAction = null;
   judge = null;
   held.length = 0;
@@ -896,6 +904,9 @@ function sendGrade(c: Check, grade: Grade, offsetMs: number): void {
 
 /** 매 프레임: 연속 터치에서 놓친 박자를 Miss로 채우고, 전사 차징은 그로기 종료 직전 자동 발동한다 */
 function syncJudge(): void {
+  const curCk = currentCheck();
+  if (parryDrag !== null && (curCk === null || curCk.id !== parryDrag.checkId || curCk.type === 'multi')) parryDrag = null;
+  if (pendulum !== null && (curCk === null || curCk.id !== pendulum.checkId || curCk.type !== 'multi')) pendulum = null;
   if (mageCircleMode(state) === null) {
     if (spellSelectedAction !== null) spellSelectedAction = null;
     if (spellDraw !== null) spellDraw = null;
@@ -996,7 +1007,7 @@ function onSwap(): void {
   pending.push({ kind: 'swap' });
 }
 
-/** 범위 공격 대응 긋기. 판정을 보냈으면 true (아직 대응할 게 없거나 너무 이르면 false: 같은 획을 계속 그어도 된다) */
+/** 범위 공격 대응 긋기. 판정을 보냈으면 true */
 function onSwipe(dir: SwipeDir): boolean {
   const c = currentCheck();
   if (c === null || c.type !== 'swipe') return false;
@@ -1005,6 +1016,42 @@ function onSwipe(dir: SwipeDir): boolean {
   const off = inputMs() - c.impactTick * TICK_MS;
   if (off < -EARLY_IGNORE_MS) return false;
   sendGrade(c, dir === c.dir ? gradeOf(off, windowsFor(c, bonusMs())) : 'miss', off);
+  return true;
+}
+
+/** 중앙 원을 목표 원(소켓)에 꽂아 넣었을 때 판정 전송 (parry · swipe · swap · support) */
+function triggerSocketParry(c: Check, forceMiss = false): boolean {
+  if (c.type === 'multi') return false;
+  const j = judgeFor(c);
+  if (j.sent) return false;
+  const off = inputMs() - c.impactTick * TICK_MS;
+  const win = windowsFor(c, bonusMs());
+  if (!forceMiss && off < -Math.min(EARLY_IGNORE_MS, win.bad + 120)) return false;
+  const grade: Grade = forceMiss ? 'miss' : gradeOf(off, win);
+  sendGrade(c, grade, off);
+  return true;
+}
+
+/** 연속 공격(multi) 진자 왕복 흘려내기 1박자 판정 */
+function triggerPendulumBeat(c: Check, dir: SwipeDir, x: number, y: number): boolean {
+  if (c.type !== 'multi') return false;
+  const j = judgeFor(c);
+  if (j.sent) return false;
+  const beats = beatTimesMs(c);
+  const i = j.beats.length;
+  if (i >= beats.length) return false;
+  const expectedDir: SwipeDir = i % 2 === 0 ? 'left' : 'right';
+  if (dir !== expectedDir) return false;
+  const win = windowsFor(c, bonusMs());
+  const off = inputMs() - beats[i];
+  if (off < -Math.min(BEAT_EARLY_IGNORE_MS, win.bad + 90)) return false;
+  j.beats.push(gradeOf(off, win));
+  const style = slashStyleOf(state.hero.classId);
+  slashStart(x + (dir === 'left' ? 18 : -18), y, style);
+  slashMove(x + (dir === 'left' ? -24 : 24), y - 10);
+  slashEnd();
+  haptic('tap');
+  if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), off);
   return true;
 }
 
@@ -1025,7 +1072,7 @@ function chooseSite(opt: number): void {
   pending.push({ kind: 'site', id: site.id, opt });
 }
 
-/** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 1 · 2 무기 스킬 · 3 직업 스킬 2). 마법사 마법진 활성 시 1탭=가이드 · 재탭/단축키=즉시(85%) */
+/** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 1 · 2 무기 스킬 · 3 직업 스킬 2). 마법사 마법진 활성 시 1클릭=별자리 전환 · 재클릭/단축키=즉시(85%) */
 function heroAction(index: number, fromKey = false): void {
   const action = actionOrder(state.hero)[index];
   if (action === undefined || state.phase !== 'combat') return;
@@ -1034,13 +1081,15 @@ function heroAction(index: number, fromKey = false): void {
   if (!fromKey && mageCircleMode(state) === 'cast' && state.encounter !== null) {
     const info = heroActionInfo(state, state.encounter)[action];
     if (!info.ok) return;
-    if (spellSelectedAction === action) {
+    const curAct = resolveSpellAction(state, spellSelectedAction);
+    if (curAct === action) {
       spellSelectedAction = null;
       spellDraw = null;
       pending.push({ kind: 'act', action });
       haptic('tap');
     } else {
       spellSelectedAction = action;
+      spellDraw = null;
       spellFeedback = null;
       haptic('tap');
     }
@@ -1990,17 +2039,29 @@ canvas.addEventListener('pointerdown', (e) => {
     if (inRect(L.approach, x, y)) return heroStepMove('approach');
     if (inRect(L.retreatStep, x, y)) return heroStepMove('retreatStep');
     for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i, false);
-    // 화면 정중앙 과녁 버튼: 스왑 판정 때는 스왑, 그 외 판정 때는 탭
-    if (inRect(L.tap, x, y)) {
-      const ac = currentCheck();
-      if (ac !== null && ac.type === 'swap') return onSwap();
-      return onTap();
-    }
     if (inRect(L.swap, x, y)) return onSwap();
     if (inRect(L.potion, x, y)) return useItem('potion');
     if (inRect(L.axe, x, y)) return useThrowable();
     if (inRect(L.retreat, x, y)) {
       retreatOrForfeit();
+      return;
+    }
+    // 적 공격 방어(스킬체크): 좌클릭 탭을 쓰지 않고 중앙 원 → 목표 원 드래그 / 연속 공격 좌↔우 진자 왕복으로 대응
+    const ac = currentCheck();
+    if (ac !== null) {
+      const pw = parryWidgetGeom(cssW, cssH, state);
+      if (pw !== null) {
+        if (ac.type === 'multi') {
+          pendulum = { pointerId: e.pointerId, checkId: ac.id, pivotX: x, minX: x, maxX: x, offsetX: 0 };
+          return;
+        }
+        // 중앙 원(또는 위젯 반경 안)을 잡으면 슬링 패링 시작
+        if (Math.hypot(x - pw.cx, y - pw.cy) <= pw.dist + pw.sockR * 1.45) {
+          parryDrag = { pointerId: e.pointerId, checkId: ac.id, x: pw.cx, y: pw.cy };
+          haptic('tap');
+          return;
+        }
+      }
       return;
     }
     // 그로기 상태: 직업별 피니시 기믹 (도적 약점 원 · 전사 꾹 눌러 차징 후 긋기 · 바바리안 위→아래 내려긋기)
@@ -2047,17 +2108,27 @@ canvas.addEventListener('pointerdown', (e) => {
           }
         }
       } else if (cls === 'mage') {
+        const spec = activeConstellation(cssW, cssH, state, spellSelectedAction);
         const geom = spellCircleGeom(cssW, cssH);
-        if (Math.hypot(x - geom.cx, y - geom.cy) <= geom.r * 1.45) {
-          spellDraw = { pointerId: e.pointerId, pts: [{ x, y }] };
+        if (spec !== null && Math.hypot(x - geom.cx, y - geom.cy) <= geom.r * 1.55) {
+          const now = performance.now();
+          const pts: Pt[] = [{ x, y }];
+          const adv = advanceConstellation(x, y, spec, 0, now, now, pts);
+          if (adv.litNew) haptic('tap');
+          spellDraw = { pointerId: e.pointerId, startedAt: now, litCount: adv.litCount, spec, pts };
           return;
         }
       }
     }
     if (mageCircleMode(state) === 'cast') {
+      const spec = activeConstellation(cssW, cssH, state, spellSelectedAction);
       const geom = spellCircleGeom(cssW, cssH);
-      if (Math.hypot(x - geom.cx, y - geom.cy) <= geom.r * 1.42) {
-        spellDraw = { pointerId: e.pointerId, pts: [{ x, y }] };
+      if (spec !== null && Math.hypot(x - geom.cx, y - geom.cy) <= geom.r * 1.5) {
+        const now = performance.now();
+        const pts: Pt[] = [{ x, y }];
+        const adv = advanceConstellation(x, y, spec, 0, now, now, pts);
+        if (adv.litNew) haptic('tap');
+        spellDraw = { pointerId: e.pointerId, startedAt: now, litCount: adv.litCount, spec, pts };
         return;
       }
     }
@@ -2075,7 +2146,6 @@ canvas.addEventListener('pointerdown', (e) => {
     }
     swipe = { id: e.pointerId, x0: x, y0: y, used: false };
     slashStart(x, y, slashStyleOf(state.hero.classId));
-    onTap();
     return;
   }
   // 탐험: 지도가 열려 있으면 터치로 닫고, 버튼이면 누른 것을 한다
@@ -2152,12 +2222,89 @@ canvas.addEventListener('pointermove', (e) => {
     const L = exploreLayout(cssW, cssH);
     if (L.dpad !== null) pad.dir = dpadDir(L.dpad, x, y);
   }
+  if (parryDrag !== null && e.pointerId === parryDrag.pointerId) {
+    const c = currentCheck();
+    const pw = parryWidgetGeom(cssW, cssH, state);
+    if (c === null || pw === null || c.id !== parryDrag.checkId) {
+      parryDrag = null;
+      return;
+    }
+    parryDrag.x = x;
+    parryDrag.y = y;
+    // 목표 원(소켓)에 도달하면 마우스를 떼지 않아도 즉시 판정 발동
+    if (Math.hypot(x - pw.sockX, y - pw.sockY) <= pw.sockR * 1.28) {
+      if (triggerSocketParry(c, false)) {
+        const style = slashStyleOf(state.hero.classId);
+        slashStart(pw.cx, pw.cy, style);
+        slashMove(pw.sockX, pw.sockY);
+        slashEnd();
+        haptic('ok');
+        parryDrag = null;
+      }
+      return;
+    }
+    // 휩쓸기(swipe)에서 정반대 방향으로 크게 튕기면 즉시 오답 판정
+    if (c.type === 'swipe') {
+      const oppDot = (x - pw.cx) * Math.cos(pw.angle) + (y - pw.cy) * Math.sin(pw.angle);
+      if (oppDot < -pw.dist * 0.9 && triggerSocketParry(c, true)) {
+        haptic('err');
+        parryDrag = null;
+      }
+    }
+    return;
+  }
+  if (pendulum !== null && e.pointerId === pendulum.pointerId) {
+    const c = currentCheck();
+    const pw = parryWidgetGeom(cssW, cssH, state);
+    if (c === null || pw === null || c.id !== pendulum.checkId || c.type !== 'multi') {
+      pendulum = null;
+      return;
+    }
+    if (x < pendulum.minX) pendulum.minX = x;
+    if (x > pendulum.maxX) pendulum.maxX = x;
+    // 방향 전환 감지: 왼쪽 끝에서 오른쪽으로 돌아서거나 오른쪽 끝에서 왼쪽으로 돌아서면 피벗 자동 갱신
+    if (x - pendulum.minX > 12 && pendulum.pivotX > pendulum.minX) {
+      pendulum.pivotX = pendulum.minX;
+      pendulum.maxX = x;
+    } else if (pendulum.maxX - x > 12 && pendulum.pivotX < pendulum.maxX) {
+      pendulum.pivotX = pendulum.maxX;
+      pendulum.minX = x;
+    }
+    pendulum.offsetX = Math.max(-1, Math.min(1, (x - pw.cx) / 72));
+    const dx = x - pendulum.pivotX;
+    if (Math.abs(dx) >= 24) {
+      const swingDir: SwipeDir = dx < 0 ? 'left' : 'right';
+      if (triggerPendulumBeat(c, swingDir, x, y)) {
+        pendulum.pivotX = x;
+        pendulum.minX = x;
+        pendulum.maxX = x;
+      }
+    }
+    return;
+  }
   if (swipe !== null && e.pointerId === swipe.id) slashMove(x, y);
   if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
     const last = spellDraw.pts[spellDraw.pts.length - 1];
     if (last === undefined || Math.hypot(x - last.x, y - last.y) >= 4) {
       if (spellDraw.pts.length < 180) spellDraw.pts.push({ x, y });
     }
+    const now = performance.now();
+    const adv = advanceConstellation(x, y, spellDraw.spec, spellDraw.litCount, spellDraw.startedAt, now, spellDraw.pts);
+    spellDraw.litCount = adv.litCount;
+    if (adv.completed) {
+      const doneSpec = spellDraw.spec;
+      spellDraw = null;
+      spellFeedback = null;
+      if (doneSpec.action === 'groggy') {
+        triggerGroggyHit(adv.score);
+      } else {
+        spellSelectedAction = null;
+        pending.push({ kind: 'act', action: doneSpec.action, runeScore: adv.score });
+      }
+      haptic('ok');
+      return;
+    }
+    if (adv.litNew) haptic('tap');
     return;
   }
   if (swipe !== null && e.pointerId === swipe.id) {
@@ -2205,8 +2352,8 @@ canvas.addEventListener('pointermove', (e) => {
         }
       }
     } else if (!swipe.used) {
-      // 짧게 그어도 인식한다 (터치 24px · 마우스 28px). 조금 비스듬해도 가로 성분이 크면 좌우로 본다
-      if (dist > (UI.touch ? 24 : 28)) {
+      // 마우스·터치 모두 짧게(20px) 그어 경쾌하게 방향 회피한다
+      if (dist > 20) {
         if (Math.abs(dx) >= Math.abs(dy) * 0.7 && onSwipe(dx > 0 ? 'right' : 'left')) swipe.used = true;
         else {
           // 대응할 게 아직 없거나 너무 일렀으면 이 자리부터 다시 잰다 (같은 획으로 계속 그을 수 있게)
@@ -2231,49 +2378,18 @@ const releasePointer = (e: PointerEvent): void => {
   if (!inventoryActive()) inv.drag = null;
   if (pointer !== null && e.pointerId === pointer.id) pointer = null;
   if (pad !== null && e.pointerId === pad.id) pad = null;
+  if (parryDrag !== null && e.pointerId === parryDrag.pointerId) parryDrag = null;
+  if (pendulum !== null && e.pointerId === pendulum.pointerId) pendulum = null;
   if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
-    const pts = spellDraw.pts;
+    const cur = spellDraw;
     spellDraw = null;
-    const mode = mageCircleMode(state);
-    const geom = spellCircleGeom(cssW, cssH);
-    if (mode === 'groggy') {
-      let len = 0;
-      for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-      const sc = len < geom.r * 0.3 ? 68 : evaluateGuidedStroke(pts, 'star', geom);
+    if (cur.spec.action === 'groggy') {
+      const frac = cur.spec.nodes.length > 0 ? cur.litCount / cur.spec.nodes.length : 0;
+      const sc = cur.litCount >= 2 ? Math.max(58, Math.round(52 + frac * 42)) : 65;
       triggerGroggyHit(sc);
-    } else if (mode === 'cast' && state.encounter !== null) {
-      const info = heroActionInfo(state, state.encounter);
-      if (spellSelectedAction !== null) {
-        const act = spellSelectedAction;
-        const rune = spellRuneForAction(act);
-        if (rune !== null && info[act].ok) {
-          const sc = evaluateGuidedStroke(pts, rune, geom);
-          spellSelectedAction = null;
-          spellFeedback = null;
-          pending.push({ kind: 'act', action: act, runeScore: sc });
-          haptic(sc >= 80 ? 'ok' : 'tap');
-        }
-      } else {
-        const order: readonly ('basic' | 'classSkill' | 'weaponSkill' | 'classSkill2')[] = ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
-        const allowed: SpellRune[] = [];
-        for (const a of order) {
-          if (!info[a].ok) continue;
-          const r = spellRuneForAction(a);
-          if (r !== null) allowed.push(r);
-        }
-        const hit = classifySpellStroke(pts, geom, allowed);
-        if (hit !== null) {
-          const act = spellActionForRune(hit.rune);
-          if (act !== null && info[act].ok) {
-            spellFeedback = null;
-            pending.push({ kind: 'act', action: act, runeScore: hit.score });
-            haptic(hit.score >= 80 ? 'ok' : 'tap');
-          }
-        } else {
-          spellFeedback = { text: '룬을 다시 그려주세요 (─ △ Z ○)', color: '#ffb08a', until: performance.now() + 950 };
-          haptic('tap');
-        }
-      }
+    } else if (cur.litCount > 0 && cur.litCount < cur.spec.nodes.length) {
+      spellFeedback = { text: `1→${cur.spec.nodes.length}번 별을 끝까지 한 붓으로 이어주세요!`, color: '#ffb08a', until: performance.now() + 950 };
+      haptic('tap');
     }
   }
   if (warriorCharge !== null && e.pointerId === warriorCharge.pointerId) {
@@ -2297,6 +2413,14 @@ canvas.addEventListener('pointerleave', (e) => {
 canvas.addEventListener(
   'wheel',
   (e) => {
+    if (!isLobby() && state.phase === 'combat' && Math.abs(e.deltaY) >= 4) {
+      const now = performance.now();
+      if (now - lastWheelMoveAt >= 180) {
+        lastWheelMoveAt = now;
+        heroStepMove(e.deltaY < 0 ? 'approach' : 'retreatStep');
+      }
+      return;
+    }
     if (isLobby() && newsUi.open) {
       newsUi.scroll = Math.max(0, newsUi.scroll + e.deltaY * 0.8);
       return;
@@ -2378,8 +2502,10 @@ function handleEvent(ev: GameEvent): void {
         spawnRangerSnipe(pos.x, pos.y, sn?.size ?? egSize, sc, true);
         if (sc >= 88) addPopup('심장 관통 급소!', `정밀도 ${sc}%`, '#ffd24a', 850);
       } else if (ev.fx.finisher === 'mageCollapse') {
+        const gCircle = spellCircleGeom(cssW, cssH);
         spawnMageSpell(L.enemyX, egY, egSize, sc, true);
-        if (sc >= 85) addPopup('비전 붕괴 완벽!', `오망성 ${sc}%`, '#ffd24a', 900);
+        spawnSpellVfx('arcane', L.enemyX, egY, egSize * 1.15, sc, gCircle.cx, gCircle.cy);
+        if (sc >= 85) addPopup('비전 붕괴 완벽!', `오망성 결속 ${sc}%`, '#ffd24a', 900);
       }
     } else if (ev.fx.aimGrade !== undefined && ev.fx.aimGrade !== 'quick' && state.encounter !== null) {
       const L = combatLayout(cssW, cssH);
@@ -2391,14 +2517,20 @@ function handleEvent(ev: GameEvent): void {
       lastRangerAimPos = null;
       spawnRangerSnipe(pos.x, pos.y, egSize, ev.fx.score ?? 70, false);
       if (ev.fx.aimGrade === 'bullseye') addPopup('급소 조준!', '정중앙 사격!', '#ffd24a', 700);
-    } else if (ev.fx.runeGrade !== undefined && ev.fx.runeGrade !== 'quick' && state.encounter !== null) {
+    } else if (ev.fx.spellVfx !== undefined && state.encounter !== null) {
       const L = combatLayout(cssW, cssH);
+      const gCircle = spellCircleGeom(cssW, cssH);
       const dist = state.encounter.distance;
       const f = 1.06 - (dist - 1) * 0.26;
       const egSize = L.enemySize * f;
       const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
-      spawnMageSpell(L.enemyX, egY, egSize, ev.fx.score ?? 75, false);
-      if (ev.fx.runeGrade === 'perfect') addPopup('완벽 시전!', `룬 ${ev.fx.score ?? 90}%`, '#72d8ff', 750);
+      const sc = ev.fx.score ?? (ev.fx.runeGrade === 'quick' ? 70 : 80);
+      if (ev.fx.spellVfx === 'shield') {
+        spawnSpellVfx('shield', L.portrait.x + L.portrait.w * 0.5, L.portrait.y + L.portrait.h * 0.4, Math.max(L.portrait.w * 0.6, 110 * L.s), sc, gCircle.cx, gCircle.cy);
+      } else {
+        spawnSpellVfx(ev.fx.spellVfx, L.enemyX, egY, egSize, sc, gCircle.cx, gCircle.cy);
+      }
+      if (ev.fx.runeGrade === 'perfect') addPopup('과충전 시전!', `별자리 결속 ${sc}%`, '#72d8ff', 800);
     }
   }
   switch (ev.type) {
@@ -2474,7 +2606,7 @@ function handleEvent(ev: GameEvent): void {
               : cls === 'ranger'
                 ? '수축 링이 심장에 겹칠 때 클릭 · SPACE로 심장 관통!'
                 : cls === 'mage'
-                  ? '마법진 안에 오망성(☆)을 그려 비전 붕괴!'
+                  ? '1→5번 별을 한 붓으로 이어 비전 붕괴!'
                   : '연속 드래그 · 연타로 난도질!';
       const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : cls === 'ranger' ? '#6fe08a' : cls === 'mage' ? '#72d8ff' : '#ffd24a';
       addPopup('그로기!', sub, col, 1300);
@@ -2523,6 +2655,8 @@ function handleEvent(ev: GameEvent): void {
       spellSelectedAction = null;
       spellDraw = null;
       spellFeedback = null;
+      parryDrag = null;
+      pendulum = null;
       combatFeed = [];
       combatBanner = null;
       hitstopUntil = 0;
@@ -2801,8 +2935,10 @@ function frame(now: number): void {
       fxMs: now < hitstopUntil ? hitstopFrozenMs : now,
       spellGuide:
         mageCircleMode(state) !== null
-          ? { selectedAction: spellSelectedAction, stroke: spellDraw?.pts ?? [], feedback: spellFeedback }
+          ? { selectedAction: spellSelectedAction, litCount: spellDraw?.litCount ?? 0, trail: spellDraw?.pts ?? [], feedback: spellFeedback }
           : null,
+      parryDrag: parryDrag !== null ? { x: parryDrag.x, y: parryDrag.y } : null,
+      pendulumOffset: pendulum !== null ? pendulum.offsetX : 0,
     });
     drawSlash(ctx, now);
     if (checkCard !== null) {
@@ -3765,6 +3901,8 @@ function startDuel(card: DuelCard): void {
   spellSelectedAction = null;
   spellDraw = null;
   spellFeedback = null;
+  parryDrag = null;
+  pendulum = null;
   pressedAction = null;
   judge = null;
   held.length = 0;
@@ -3811,6 +3949,8 @@ function finishDuel(): void {
   spellSelectedAction = null;
   spellDraw = null;
   spellFeedback = null;
+  parryDrag = null;
+  pendulum = null;
   pressedAction = null;
   judge = null;
   pending.length = 0;
@@ -4416,6 +4556,8 @@ function guestStart(run: string, v: ViewDelta): void {
   spellSelectedAction = null;
   spellDraw = null;
   spellFeedback = null;
+  parryDrag = null;
+  pendulum = null;
   pressedAction = null;
   judge = null;
   held.length = 0;

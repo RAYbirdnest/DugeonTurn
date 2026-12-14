@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 dd72c83 (v0.36). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8323줄
+# neon-context-01-sim.txt · 코드 기준 커밋 16a6a42 (v0.37). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 8343줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -99,7 +99,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1495줄) =====
+===== FILE: src/sim/combat.ts (1514줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { defOf, isStrong } from './monsters';
@@ -366,7 +366,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       : h.classId === 'ranger' && w.ranged
         ? { label: '빠른 속사', ok: true, note: `과녁 클릭 · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
         : h.classId === 'mage' && isMagic
-          ? { label: '비전탄', ok: true, note: `룬 ─ · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
+          ? { label: '비전탄', ok: true, note: `별자리 결속 · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
           : { label: '기본 공격', ok: true, note: `${isMagic ? '마법' : '물리'} ${distMult}% · ${basicDamage(h, d)}`, color: isMagic ? DMG_COLOR.magic : DMG_COLOR.phys };
   const approach: ActionInfo = { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 근접' };
   const imminent = isPatternImminent(state, enc);
@@ -769,7 +769,7 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
     const timeBonus = Math.floor((totalTicks * 9) / 10);
     const powerPct = GROGGY_MAGE_BASE_PCT + Math.floor((score * GROGGY_MAGE_RUNE_BONUS_PCT) / 100) + timeBonus;
     const label = score >= 85 ? '비전 붕괴 완벽!' : score >= 55 ? '비전 붕괴!' : '비전 폭발';
-    log(state, 'heroAct', `${label} (${score}%)`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, magic: true, finisher: 'mageCollapse', runeShape: 'star', score } });
+    log(state, 'heroAct', `${label} (${score}%)`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, magic: true, finisher: 'mageCollapse', runeShape: 'star', spellVfx: 'arcane', score } });
     heroStrike(state, enc, leader, w.damage, powerPct, 0, label, { pierceGuard: true, dmgType: 'magic' });
     return;
   }
@@ -812,6 +812,24 @@ function heroTurn(state: GameState, enc: Encounter): void {
   if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
   h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(h.derived.combatFill, h.debuffs));
   if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
+}
+
+function spellVfxOf(id: SkillId | null): CombatFx['spellVfx'] {
+  switch (id) {
+    case 'fireball':
+      return 'fireball';
+    case 'frostNova':
+      return 'frost';
+    case 'thunderbolt':
+    case 'chainLightning':
+      return 'lightning';
+    case 'arcaneShield':
+      return 'shield';
+    case 'meteor':
+      return 'meteor';
+    default:
+      return 'arcane';
+  }
 }
 
 function evalMageRune(
@@ -914,7 +932,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
           amount: 0,
           label: castLabel,
           ranged: w.ranged,
-          ...(isMageMagic ? { magic: true } : {}),
+          ...(isMageMagic ? { magic: true, spellVfx: spellVfxOf(id) } : {}),
           ...(rune !== null ? { runeGrade: rune.grade, runeShape, ...(rune.score !== undefined ? { score: rune.score } : {}) } : {}),
           ...(castDebuff !== undefined ? { debuff: castDebuff } : {}),
         },
@@ -986,6 +1004,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
             magic: true,
             runeGrade: rune.grade,
             runeShape: 'line',
+            spellVfx: 'arcane',
             ...(rune.score !== undefined ? { score: rune.score } : {}),
             ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}),
           },
@@ -7555,7 +7574,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (626줄) =====
+===== FILE: src/sim/types.ts (627줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -8036,10 +8055,11 @@ export interface CombatFx {
   finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe' | 'mageCollapse';
   /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
   aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
-  /** 마법사 룬 시전 여부·등급·모양 */
+  /** 마법사 룬 시전 여부·등급·모양·속성 대형 스펠 연출 */
   magic?: boolean;
   runeGrade?: 'perfect' | 'good' | 'weak' | 'quick';
   runeShape?: 'line' | 'triangle' | 'zigzag' | 'circle' | 'star';
+  spellVfx?: 'fireball' | 'frost' | 'lightning' | 'shield' | 'meteor' | 'arcane';
   /** 그로기 피니시·조준·룬 정확도 점수 (0~100) */
   score?: number;
   /** 몬스터 기본 공격(평타) 여부 (전방 돌진 연출용) */

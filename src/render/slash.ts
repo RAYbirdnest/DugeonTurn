@@ -42,6 +42,8 @@ export function slashClear(): void {
   strokes = [];
   fParticles = [];
   fBursts = [];
+  spellAnims = [];
+  shakeUntil = 0;
 }
 
 function strokePalette(style: SlashStyle): { glow: string; core: string; tip: string } {
@@ -54,6 +56,7 @@ function strokePalette(style: SlashStyle): { glow: string; core: string; tip: st
 export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
   strokes = strokes.filter((s) => !s.done || now - s.pts[s.pts.length - 1].t < Math.max(LIFE, TAP_LIFE));
   drawFinisherFx(ctx, now);
+  drawSpellVfx(ctx, now);
   if (strokes.length === 0) return;
   ctx.save();
   ctx.lineCap = 'round';
@@ -455,6 +458,490 @@ function drawFinisherFx(ctx: CanvasRenderingContext2D, now: number): void {
     ctx.beginPath();
     ctx.arc(x, y, Math.max(1, p.size * (0.55 + 0.45 * life)), 0, Math.PI * 2);
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ---- 속성별 대형 스펠 VFX & 화면 흔들림 -----------------------------------------
+
+export type SpellVfxKind = 'fireball' | 'frost' | 'lightning' | 'shield' | 'meteor' | 'arcane';
+
+interface SpellAnim {
+  kind: SpellVfxKind;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  size: number;
+  score: number;
+  born: number;
+  life: number;
+}
+
+let spellAnims: SpellAnim[] = [];
+let shakeBorn = 0;
+let shakeUntil = 0;
+let shakeAmp = 0;
+
+export function triggerScreenShake(amp: number, ms: number): void {
+  const now = performance.now();
+  if (now < shakeUntil && amp < shakeAmp) return;
+  shakeBorn = now;
+  shakeUntil = now + ms;
+  shakeAmp = amp;
+}
+
+export function getScreenShake(now: number): { x: number; y: number } {
+  if (now >= shakeUntil || shakeUntil <= shakeBorn) return { x: 0, y: 0 };
+  const left = (shakeUntil - now) / (shakeUntil - shakeBorn);
+  const mag = shakeAmp * left;
+  return {
+    x: Math.sin(now * 0.17) * mag,
+    y: Math.cos(now * 0.23) * mag * 0.75,
+  };
+}
+
+export function spawnSpellVfx(
+  kind: SpellVfxKind,
+  tx: number,
+  ty: number,
+  size: number,
+  score: number,
+  sx?: number,
+  sy?: number,
+): void {
+  const now = performance.now();
+  const perf = score >= 85;
+  const baseSize = Math.max(76, size * (perf ? 0.85 : 0.7));
+  const life =
+    kind === 'meteor' ? 760 : kind === 'fireball' ? 620 : kind === 'lightning' ? 540 : kind === 'frost' ? 660 : kind === 'shield' ? 720 : 580;
+
+  spellAnims.push({
+    kind,
+    sx: sx ?? tx,
+    sy: sy ?? ty + Math.max(120, size * 0.9),
+    tx,
+    ty,
+    size: baseSize,
+    score,
+    born: now,
+    life,
+  });
+  if (spellAnims.length > 10) spellAnims.shift();
+
+  // 속성별 입자 폭발 & 화면 흔들림
+  if (kind === 'fireball') {
+    triggerScreenShake(perf ? 10 : 6.5, perf ? 240 : 180);
+    const n = perf ? 32 : 22;
+    const cols = ['#fff6cc', '#ffd24a', '#ff8c2a', '#ff441a', '#b81a0a'];
+    for (let i = 0; i < n; i++) {
+      const a = (Math.PI * 2 * i) / n + (i % 5) * 0.14;
+      const spd = (perf ? 240 : 170) + ((i * 71) % 200);
+      fParticles.push({
+        x: tx,
+        y: ty,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 45,
+        size: 3.2 + ((i * 13) % 4),
+        color: cols[i % cols.length],
+        gravity: 220,
+        born: now + 110,
+        life: 360 + ((i * 41) % 220),
+      });
+    }
+  } else if (kind === 'meteor') {
+    triggerScreenShake(perf ? 16 : 11, perf ? 340 : 260);
+    const n = perf ? 46 : 34;
+    const cols = ['#ffffff', '#ffe89c', '#ff9828', '#ff3b1a', '#991408'];
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI * 0.95 + ((i * 127) % 100) * 0.019;
+      const spd = (perf ? 280 : 210) + ((i * 83) % 250);
+      fParticles.push({
+        x: tx + ((i % 9) - 4) * 8,
+        y: ty + 14,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 90,
+        size: 3.6 + ((i * 17) % 5),
+        color: cols[i % cols.length],
+        gravity: 340,
+        born: now + 180,
+        life: 440 + ((i * 47) % 260),
+      });
+    }
+  } else if (kind === 'frost') {
+    triggerScreenShake(perf ? 6.5 : 4.5, 170);
+    const n = perf ? 30 : 20;
+    const cols = ['#ffffff', '#d8faff', '#84ecff', '#48b8ff'];
+    for (let i = 0; i < n; i++) {
+      const a = (Math.PI * 2 * i) / n + (i % 3) * 0.21;
+      const spd = 120 + ((i * 59) % 180);
+      fParticles.push({
+        x: tx + ((i % 7) - 3) * 10,
+        y: ty + 18,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 65,
+        size: 3 + ((i * 11) % 3),
+        color: cols[i % cols.length],
+        gravity: 130,
+        born: now + 70,
+        life: 380 + ((i * 37) % 200),
+      });
+    }
+  } else if (kind === 'lightning') {
+    triggerScreenShake(perf ? 12 : 8, perf ? 220 : 170);
+    const n = perf ? 30 : 20;
+    const cols = ['#ffffff', '#e8f8ff', '#8ee6ff', '#ffe97a'];
+    for (let i = 0; i < n; i++) {
+      const a = (Math.PI * 2 * i) / n + (i % 4) * 0.18;
+      const spd = 200 + ((i * 73) % 220);
+      fParticles.push({
+        x: tx,
+        y: ty,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 2.6 + ((i * 7) % 3),
+        color: cols[i % cols.length],
+        gravity: 80,
+        born: now + 40,
+        life: 260 + ((i * 29) % 180),
+      });
+    }
+  } else if (kind === 'shield') {
+    const n = 20;
+    const cols = ['#ffffff', '#bdf6ff', '#64d8ff', '#a890ff'];
+    for (let i = 0; i < n; i++) {
+      const a = (Math.PI * 2 * i) / n;
+      fParticles.push({
+        x: tx + Math.cos(a) * 32,
+        y: ty + Math.sin(a) * 32,
+        vx: Math.cos(a) * 90,
+        vy: Math.sin(a) * 90 - 25,
+        size: 2.8,
+        color: cols[i % cols.length],
+        gravity: -40,
+        born: now,
+        life: 440 + ((i * 23) % 180),
+      });
+    }
+  } else {
+    triggerScreenShake(perf ? 6 : 3.5, 130);
+    const n = perf ? 24 : 16;
+    const cols = ['#ffffff', '#c6f4ff', '#72c8ff', '#c89cff', '#ffd24a'];
+    for (let i = 0; i < n; i++) {
+      const a = (Math.PI * 2 * i) / n + (i % 5) * 0.13;
+      const spd = 150 + ((i * 61) % 170);
+      fParticles.push({
+        x: tx,
+        y: ty,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 3 + ((i * 9) % 3),
+        color: cols[i % cols.length],
+        gravity: 60,
+        born: now + 130,
+        life: 320 + ((i * 31) % 180),
+      });
+    }
+  }
+  if (fParticles.length > 240) fParticles.splice(0, fParticles.length - 240);
+}
+
+function drawSpellVfx(ctx: CanvasRenderingContext2D, now: number): void {
+  spellAnims = spellAnims.filter((a) => now - a.born < a.life);
+  if (spellAnims.length === 0) return;
+  ctx.save();
+  for (const a of spellAnims) {
+    const age = now - a.born;
+    const t = Math.max(0, Math.min(1, age / a.life));
+    const perf = a.score >= 85;
+
+    if (a.kind === 'fireball') {
+      const flyT = Math.min(1, t / 0.24);
+      if (t < 0.28) {
+        const hx = a.sx + (a.tx - a.sx) * flyT;
+        const hy = a.sy + (a.ty - a.sy) * flyT - Math.sin(flyT * Math.PI) * 34;
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = '#ff6a22';
+        ctx.lineWidth = (perf ? 24 : 18) * (1 - flyT * 0.2);
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.moveTo(a.sx + (hx - a.sx) * 0.45, a.sy + (hy - a.sy) * 0.45);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+        ctx.fillStyle = '#ff9a2e';
+        ctx.globalAlpha = 0.92;
+        ctx.beginPath();
+        ctx.arc(hx, hy, perf ? 22 : 17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff9d6';
+        ctx.beginPath();
+        ctx.arc(hx, hy, perf ? 11 : 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      if (t >= 0.2) {
+        const bt = (t - 0.2) / 0.8;
+        const fade = 1 - bt;
+        ctx.globalCompositeOperation = 'lighter';
+        // 화염구 중심 열구
+        const coreR = a.size * (0.28 + bt * 0.88);
+        const grad = ctx.createRadialGradient(a.tx, a.ty, coreR * 0.08, a.tx, a.ty, coreR);
+        grad.addColorStop(0, `rgba(255,248,200,${0.88 * fade})`);
+        grad.addColorStop(0.42, `rgba(255,120,32,${0.65 * fade})`);
+        grad.addColorStop(1, 'rgba(200,24,10,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(a.tx, a.ty, coreR, 0, Math.PI * 2);
+        ctx.fill();
+        // 이중 충격파 링
+        ctx.strokeStyle = '#ffd24a';
+        ctx.lineWidth = (perf ? 9 : 6) * fade;
+        ctx.globalAlpha = 0.9 * fade;
+        ctx.beginPath();
+        ctx.arc(a.tx, a.ty, a.size * (0.22 + bt * 1.05), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#ff5422';
+        ctx.lineWidth = (perf ? 5 : 3.5) * fade;
+        ctx.beginPath();
+        ctx.arc(a.tx, a.ty, a.size * (0.4 + bt * 1.25), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    } else if (a.kind === 'meteor') {
+      const startX = a.tx + a.size * 1.45;
+      const startY = Math.max(-40, a.ty - a.size * 2.1);
+      if (t < 0.3) {
+        const ft = t / 0.3;
+        const mx = startX + (a.tx - startX) * ft;
+        const my = startY + (a.ty - startY) * ft;
+        ctx.globalCompositeOperation = 'lighter';
+        // 거대 불꽃 꼬리
+        ctx.strokeStyle = '#ff5418';
+        ctx.lineWidth = perf ? 46 : 36;
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        ctx.moveTo(mx - (a.tx - startX) * 0.42, my - (a.ty - startY) * 0.42);
+        ctx.lineTo(mx, my);
+        ctx.stroke();
+        // 운석 암석 코어
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = '#3a1a12';
+        ctx.strokeStyle = '#ffae38';
+        ctx.lineWidth = 4;
+        ctx.globalAlpha = 0.96;
+        ctx.beginPath();
+        ctx.arc(mx, my, perf ? 28 : 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = '#fff2b0';
+        ctx.globalAlpha = 0.78;
+        ctx.beginPath();
+        ctx.arc(mx - 4, my + 4, perf ? 14 : 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      if (t >= 0.25) {
+        const bt = (t - 0.25) / 0.75;
+        const fade = 1 - bt;
+        ctx.globalCompositeOperation = 'lighter';
+        const rad = a.size * (0.35 + bt * 1.35);
+        const grad = ctx.createRadialGradient(a.tx, a.ty + 12, rad * 0.05, a.tx, a.ty + 12, rad);
+        grad.addColorStop(0, `rgba(255,255,220,${0.95 * fade})`);
+        grad.addColorStop(0.35, `rgba(255,140,36,${0.78 * fade})`);
+        grad.addColorStop(0.72, `rgba(220,38,16,${0.42 * fade})`);
+        grad.addColorStop(1, 'rgba(120,10,6,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(a.tx, a.ty + 12, rad, 0, Math.PI * 2);
+        ctx.fill();
+        // 지면 충격 타원 3겹
+        for (let k = 0; k < 3; k++) {
+          const rr = a.size * (0.4 + k * 0.28 + bt * 1.1);
+          ctx.strokeStyle = k === 0 ? '#fff2b0' : k === 1 ? '#ff8a2a' : '#ff3a1a';
+          ctx.lineWidth = (7 - k * 1.8) * fade;
+          ctx.globalAlpha = (0.92 - k * 0.2) * fade;
+          ctx.beginPath();
+          ctx.ellipse(a.tx, a.ty + a.size * 0.36, rr, rr * 0.28, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        // 지면 균열 광선
+        ctx.strokeStyle = '#ffcf70';
+        ctx.lineWidth = 2.6 * fade;
+        ctx.globalAlpha = 0.85 * fade;
+        for (let i = 0; i < 8; i++) {
+          const ang = (i * Math.PI) / 4 + 0.2;
+          const l0 = a.size * 0.16;
+          const l1 = a.size * (0.55 + bt * 0.75);
+          ctx.beginPath();
+          ctx.moveTo(a.tx + Math.cos(ang) * l0, a.ty + a.size * 0.34 + Math.sin(ang) * l0 * 0.32);
+          ctx.lineTo(a.tx + Math.cos(ang) * l1, a.ty + a.size * 0.34 + Math.sin(ang) * l1 * 0.32);
+          ctx.stroke();
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    } else if (a.kind === 'frost') {
+      const rise = Math.min(1, t / 0.26);
+      const fade = t < 0.65 ? 1 : 1 - (t - 0.65) / 0.35;
+      const baseY = a.ty + a.size * 0.42;
+      ctx.globalCompositeOperation = 'lighter';
+      // 바닥 육각 냉기 서리 파동
+      const waveR = a.size * (0.35 + t * 1.15);
+      ctx.strokeStyle = '#84ecff';
+      ctx.lineWidth = (perf ? 6 : 4) * fade;
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const ang = (k * Math.PI) / 3 + t * 0.3;
+        const vx = a.tx + Math.cos(ang) * waveR;
+        const vy = baseY + Math.sin(ang) * waveR * 0.34;
+        if (k === 0) ctx.moveTo(vx, vy);
+        else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      // 솟구치는 5개 얼음 결정 기둥
+      const spikes: readonly [number, number, number][] = [
+        [-0.58, 0.72, -0.22],
+        [-0.28, 0.96, -0.1],
+        [0, 1.18, 0],
+        [0.28, 0.96, 0.1],
+        [0.58, 0.72, 0.22],
+      ];
+      ctx.globalCompositeOperation = 'source-over';
+      for (const [ox, hh, tilt] of spikes) {
+        const bx = a.tx + ox * a.size * 0.72;
+        const hLen = a.size * 0.92 * hh * rise;
+        const wHalf = a.size * 0.11;
+        const tipX = bx + tilt * hLen;
+        const tipY = baseY - hLen;
+        ctx.fillStyle = `rgba(130,234,255,${0.72 * fade})`;
+        ctx.strokeStyle = `rgba(240,252,255,${0.95 * fade})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx - wHalf, baseY);
+        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(bx + wHalf, baseY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (a.kind === 'lightning') {
+      const fade = 1 - t;
+      const topY = Math.max(0, a.ty - a.size * 2.4);
+      ctx.globalCompositeOperation = 'lighter';
+      // 꺾인 번개 줄기 3갈래 (결정적 지그재그)
+      for (let b = 0; b < 3; b++) {
+        const jitterX = (b - 1) * a.size * 0.22;
+        const segs = 7;
+        ctx.beginPath();
+        ctx.moveTo(a.tx + jitterX * 1.4, topY);
+        for (let k = 1; k < segs; k++) {
+          const frac = k / segs;
+          const zig = (((k * 37 + b * 19 + Math.floor(now / 45)) % 11) - 5) * a.size * 0.065;
+          ctx.lineTo(a.tx + jitterX * (1 - frac) + zig, topY + (a.ty - topY) * frac);
+        }
+        ctx.lineTo(a.tx, a.ty);
+        ctx.strokeStyle = b === 1 ? '#72dcff' : '#a8c8ff';
+        ctx.lineWidth = (b === 1 ? (perf ? 16 : 12) : 7) * fade;
+        ctx.globalAlpha = (b === 1 ? 0.85 : 0.52) * fade;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = (b === 1 ? 4.5 : 2) * fade;
+        ctx.globalAlpha = 0.96 * fade;
+        ctx.stroke();
+      }
+      // 정수리 순간 섬광 + 바닥 전격 링
+      if (t < 0.35) {
+        const ft = 1 - t / 0.35;
+        ctx.fillStyle = `rgba(220,248,255,${0.55 * ft})`;
+        ctx.beginPath();
+        ctx.arc(a.tx, a.ty, a.size * (0.4 + t * 1.4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#b8f0ff';
+      ctx.lineWidth = 4 * fade;
+      ctx.globalAlpha = 0.85 * fade;
+      ctx.beginPath();
+      ctx.ellipse(a.tx, a.ty + a.size * 0.32, a.size * (0.28 + t * 0.9), a.size * (0.1 + t * 0.26), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+    } else if (a.kind === 'shield') {
+      const fade = t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4;
+      const rad = a.size * (0.58 + Math.min(1, t * 2.2) * 0.38);
+      ctx.globalCompositeOperation = 'lighter';
+      // 육각 비전 방벽 돔 2겹
+      for (const scale of [1, 0.76]) {
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const ang = -Math.PI / 2 + t * (scale === 1 ? 0.6 : -0.9) + (k * Math.PI) / 3;
+          const vx = a.tx + Math.cos(ang) * rad * scale;
+          const vy = a.ty + Math.sin(ang) * rad * scale;
+          if (k === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = `rgba(100,216,255,${(scale === 1 ? 0.2 : 0.14) * fade})`;
+        ctx.fill();
+        ctx.strokeStyle = scale === 1 ? '#78e6ff' : '#ffffff';
+        ctx.lineWidth = (scale === 1 ? 4.5 : 2) * fade;
+        ctx.globalAlpha = 0.9 * fade;
+        ctx.stroke();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    } else {
+      // arcane: 호밍 비전 미사일 4발 곡선 비행 + 충격파 폭발
+      const flyT = Math.min(1, t / 0.34);
+      const count = perf ? 5 : 3;
+      ctx.globalCompositeOperation = 'lighter';
+      if (t < 0.42) {
+        for (let i = 0; i < count; i++) {
+          const spread = (i - (count - 1) / 2) * a.size * 0.75;
+          const cx = (a.sx + a.tx) * 0.5 + spread;
+          const cy = (a.sy + a.ty) * 0.5 - Math.abs(spread) * 0.25;
+          const u = flyT;
+          const inv = 1 - u;
+          const mx = inv * inv * a.sx + 2 * inv * u * cx + u * u * a.tx;
+          const my = inv * inv * a.sy + 2 * inv * u * cy + u * u * a.ty;
+          const u0 = Math.max(0, u - 0.24);
+          const inv0 = 1 - u0;
+          const px = inv0 * inv0 * a.sx + 2 * inv0 * u0 * cx + u0 * u0 * a.tx;
+          const py = inv0 * inv0 * a.sy + 2 * inv0 * u0 * cy + u0 * u0 * a.ty;
+          ctx.strokeStyle = i % 2 === 0 ? '#72c8ff' : '#c08aff';
+          ctx.lineWidth = perf ? 8 : 6;
+          ctx.lineCap = 'round';
+          ctx.globalAlpha = 0.85 * (1 - Math.max(0, t - 0.3) * 6);
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(mx, my);
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(mx, my, perf ? 6.5 : 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (t >= 0.28) {
+        const bt = (t - 0.28) / 0.72;
+        const fade = 1 - bt;
+        ctx.strokeStyle = perf ? '#ffd24a' : '#72d8ff';
+        ctx.lineWidth = (perf ? 6.5 : 4.5) * fade;
+        ctx.globalAlpha = 0.9 * fade;
+        ctx.beginPath();
+        ctx.arc(a.tx, a.ty, a.size * (0.2 + bt * 0.95), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#c89cff';
+        ctx.lineWidth = 3 * fade;
+        ctx.beginPath();
+        ctx.arc(a.tx, a.ty, a.size * (0.36 + bt * 1.15), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
   }
   ctx.restore();
 }
