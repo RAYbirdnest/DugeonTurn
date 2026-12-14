@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.43단계 (v0.43 · Gemini NEON 022)**
+
+- 보스전 1단계 개편 — 조건 연동형 부위 파괴 · HP 50% 2페이즈 · 보스 3종 특수 기믹(`src/sim/boss.ts` 신설 · `src/sim/types.ts`·`src/sim/combat.ts`·`src/render/combat.ts`·`src/main.ts`): 해골 왕(왕의 대방패 스왑 패링·무력화 파괴 및 즉발 그로기 · 2페이즈 근위병 2기 소집 및 지원 패링 격파), 살덩이 골렘(대지 강타 지면 균열 위험 거리 칸 · 2페이즈 심장 재생 시전 및 무력화/끊기/투척 차단 반동 폭발), 백작 블라드(선혈 게이지·출혈 50% 흡혈·선혈 폭주 · 2페이즈 6연타 적월의 핏빛 파도 파훼 시 실체화 취약 +30%), 전투 상단 보스 기믹 바·지면 균열 바닥/거리 트랙 경고·적 회복 수치 시각화
+
 **4.42단계 (v0.42 · Gemini NEON 021)**
 
 - 파티 멀티플레이 버그 수정 및 협동 UX 개선(`src/sim/party.ts`·`src/sim/sim.ts`·`src/online/p2p.ts`·`src/render/render.ts`·`src/render/inventory.ts`·`src/main.ts`): `partyStep` 동시 사망 대칭 처리(난수·결정론 무영향), 게스트 관전 시 쓰러짐 `_slot` 시간/부활 바 표시 및 `unwatch` 즉시 스냅샷 동기화, 관전 중 탐험 전역 연출 상태(`trackFacing`/`noteWeaponSwap`) 오염 차단, WebRTC 방장 `relink` 시 지난 `answer` 문서 정리·`disconnected` 4초 유예 감지·연결 후 Firestore 리스너 즉시 해제, 잠긴 방·보스방·네임드·고블린 상인 파티 공유 알림, 부활 시 살리는 사람 화면 진행 바(`drawRevivingBar`), 공동 루팅 시 사라진 아이템 선택·팝업 자동 해제(`pruneMissingSel`)
