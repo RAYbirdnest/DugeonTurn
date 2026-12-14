@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 62020d6 (v0.43). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14609줄
+# neon-context-02-render.txt · 코드 기준 커밋 de89efc (v0.43). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 14609줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
