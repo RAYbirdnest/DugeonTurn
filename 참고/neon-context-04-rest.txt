@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 1a7236d (v0.33). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4074줄
+# neon-context-04-rest.txt · 코드 기준 커밋 47eb961 (v0.34). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4088줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -3045,7 +3045,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (373줄) =====
+===== FILE: src/patchNotes.ts (385줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3057,6 +3057,18 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.34',
+    date: '2026-12-14',
+    title: '원거리 전투 규칙 · 레인저 복귀(조준 사격) · 공통 거리 이동 및 전술 거리 시각화',
+    items: [
+      '원거리 공통 규칙 확정: 원거리 무기를 들고 탐험하면 시야가 통하는 3칸 이내에서 조우하며(근접은 1칸 유지), 전투 거리별 피해 배율은 거리 1(80%) · 거리 2(100% 최적) · 거리 3(90%)로 적용된다',
+      '레인저 정식 복귀 및 조준 원 정밀 사격: 행동 게이지가 100% 차면 몬스터 위에 살짝 흔들리며 조여드는 조준 과녁이 자동 활성화되어 1클릭으로 85~135% 정밀 사격을 날린다(하단 기본 공격/Q 버튼은 88% 빠른 속사)',
+      '레인저 콘텐츠 완성: 원거리 무기 3종(단궁·장궁·석궁), 직업 스킬 5종(백스텝 사격·속박 화살·속사·사냥꾼의 표식·관통 저격), 특수 퍽 10종, 그로기 피니시 「심장 관통」(수축 저격 링 1~2발)을 추가했다',
+      '전 직업 공통 다가가기/물러나기 버튼 분리: 행동 게이지 100% 시 모든 직업이 별도 버튼(PC Z/C · ↑/↓)으로 거리를 조절하고, 4개 행동 칸(기본·직업 1·무기·직업 2)을 온전히 사용할 수 있다',
+      '사거리 시각화 대폭 개선: 3단 원근 바닥 구역선과 0.22초 부드러운 전진/후퇴 모션, 내 거리별 피해 배율과 적 공격 사거리 붉은 띠가 함께 보이는 전술 거리 트랙, 거리별 원근 크기 대비 및 상태 배지를 적용했다',
+    ],
+  },
   {
     version: '0.33',
     date: '2026-12-14',
@@ -3420,7 +3432,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (407줄) =====
+===== FILE: src/profile.ts (409줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -3503,7 +3515,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {}, supplyReady: { warrior: true, barbarian: true, rogue: true } };
+  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {}, supplyReady: { warrior: true, barbarian: true, rogue: true, ranger: true } };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -3609,7 +3621,9 @@ function migrate(raw: unknown): Profile | null {
   if (nick !== '') p.nickname = nick;
   const sr: Partial<Record<ClassId, boolean>> = {};
   if (isObj(raw.supplyReady)) {
-    for (const cls of PLAYABLE_CLASSES) sr[cls] = raw.supplyReady[cls] === true;
+    for (const cls of PLAYABLE_CLASSES) {
+      sr[cls] = raw.supplyReady[cls] === undefined ? Object.keys(p.loadouts[cls] ?? {}).length === 0 : raw.supplyReady[cls] === true;
+    }
   } else {
     for (const cls of PLAYABLE_CLASSES) sr[cls] = Object.keys(p.loadouts[cls] ?? {}).length === 0;
   }

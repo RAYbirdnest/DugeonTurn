@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 1a7236d (v0.33). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 7824줄
+# neon-context-01-sim.txt · 코드 기준 커밋 47eb961 (v0.34). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 20개 · 7970줄
 
 
 ===== FILE: src/sim/camp.ts (96줄) =====
@@ -99,7 +99,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1267줄) =====
+===== FILE: src/sim/combat.ts (1356줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기) + 반격·무력화·그로기(연타·난도질) + 무리(후위·증원). 후퇴로 떼어 낸 상대는 재정비 동안 다시 싸울 수 없다.
 import { defOf, isStrong } from './monsters';
@@ -118,6 +118,8 @@ import {
   GROGGY_BARB_MAX_HITS,
   GROGGY_BARB_MIN_HITS,
   GROGGY_CRIT_PCT,
+  GROGGY_RANGER_BASE_PCT,
+  GROGGY_RANGER_BULLSEYE_BONUS_PCT,
   GROGGY_ROGUE_BASE_PCT,
   GROGGY_ROGUE_CENTER_BONUS_PCT,
   GROGGY_ROGUE_MAX_SPOTS,
@@ -134,6 +136,11 @@ import {
   LEADER_PATTERN_FREQ_PCT,
   MAX_DISTANCE,
   MULTI_BEAT_GAP_TICKS,
+  RANGED_DIST_DMG_PCT,
+  RANGER_AIM_MAX_PCT,
+  RANGER_AIM_MID_PCT,
+  RANGER_AIM_MIN_PCT,
+  RANGER_QUICK_SHOT_PCT,
   REDUCTION_PCT,
   REGROUP_TICKS,
   REINFORCE_RANGE,
@@ -187,6 +194,14 @@ export function currentWeapon(h: Hero): WeaponDef {
   return atk > 0 ? { ...def, damage: def.damage + atk } : def;
 }
 
+/** 원거리 무기 거리별 피해 배율(%) [거리 1: 80% · 거리 2: 100% · 거리 3: 90%]. 근접 무기는 100% */
+export function rangedDistPct(h: Hero, dist: number): number {
+  if (!currentWeapon(h).ranged) return 100;
+  const d = clamp(dist, 1, MAX_DISTANCE);
+  const base = RANGED_DIST_DMG_PCT[d - 1] ?? 100;
+  return d === 1 ? Math.min(100, base + (h.mods?.rangedClosePct ?? 0)) : base;
+}
+
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
 export function effectiveCd(h: Hero, id: SkillId): number {
   return Math.max(1, pct(SKILLS[id].cd, 100 - h.derived.cdrPct));
@@ -206,6 +221,8 @@ export function groggySlashCount(groggyTicks: number, classId?: ClassId): number
       return clamp(Math.floor(groggyTicks / 24), 1, 2);
     case 'barbarian':
       return clamp(Math.floor((groggyTicks + 4) / 16), GROGGY_BARB_MIN_HITS, GROGGY_BARB_MAX_HITS);
+    case 'ranger':
+      return clamp(Math.floor(groggyTicks / 22), 1, 2);
     default:
       return clamp(Math.floor((groggyTicks + 2) / GROGGY_SLASH_TICKS_PER_HIT), GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_MAX_HITS);
   }
@@ -312,34 +329,40 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     }
     if (outOfRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
     // 버튼에는 계수와 예상 피해를 보인다 (예: 240% · 48)
-    const est = s.noHit === true ? '' : ` · ${skillDamage(h, id)}`;
+    const est = s.noHit === true ? '' : ` · ${skillDamage(h, id, d)}`;
     const parts = skillCoefParts(id);
     return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
   };
   const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
   const classSkill2: ActionInfo =
     cs[1] !== undefined ? skill(cs[1], true) : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+  const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const basic: ActionInfo =
     d > w.maxRange
       ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
-      : { label: '기본 공격', ok: true, note: d < w.minRange ? '너무 가까움: 피해 절반' : `물리 100% · ${basicDamage(h)}`, color: DMG_COLOR.phys };
-  const move: ActionInfo = w.ranged
-    ? h.backstepCd > 0
+      : h.classId === 'ranger' && w.ranged
+        ? { label: '빠른 속사', ok: true, note: `과녁 클릭 · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
+        : { label: '기본 공격', ok: true, note: `물리 ${distMult}% · ${basicDamage(h, d)}`, color: DMG_COLOR.phys };
+  const approach: ActionInfo = { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 근접' };
+  const retreatStep: ActionInfo =
+    h.backstepCd > 0
       ? { label: '물러나기', ok: false, note: `${((h.backstepCd * TICK_MS) / 1000).toFixed(1)}초` }
-      : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 가장 멂' }
-    : { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 붙어 있음' };
-  return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), move };
+      : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 원거리' };
+  const move: ActionInfo = w.ranged ? retreatStep : approach;
+  return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
 /** 스킬 한 번의 예상 피해 (막힘·치명타 제외, 여러 번 치면 한 번 피해) */
-export function skillDamage(h: Hero, id: SkillId): number {
+export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
   const s = SKILLS[id];
-  return Math.max(1, pct(pct(currentWeapon(h).damage, s.powerPct), 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
+  const distMult = dist !== undefined && currentWeapon(h).ranged ? rangedDistPct(h, dist) : 100;
+  return Math.max(1, pct(pct(pct(currentWeapon(h).damage, s.powerPct), distMult), 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
 }
 
 /** 기본 공격의 예상 피해 */
-export function basicDamage(h: Hero): number {
-  return Math.max(1, pct(currentWeapon(h).damage, 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
+export function basicDamage(h: Hero, dist?: number): number {
+  const distMult = dist !== undefined && currentWeapon(h).ranged ? rangedDistPct(h, dist) : 100;
+  return Math.max(1, pct(pct(currentWeapon(h).damage, distMult), 100 + h.derived.powerPct + (h.camp?.powerPct ?? 0)));
 }
 
 export function retreatChance(state: GameState, enc: Encounter): number {
@@ -491,7 +514,16 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
     for (const fid of enc.followerIds) cancelChecks(enc, state.monsters[fid]);
   }
   const head = prefix !== undefined ? `${prefix}: ${defOf(state, m).name}` : defOf(state, m).name;
-  const tag = cls === 'rogue' ? `약점 ${hits}곳 노출` : cls === 'warrior' ? `승리의 일격 ${hits}회 가능` : cls === 'barbarian' ? `두개골 분쇄 ${hits}타 가능` : `난도질 ${hits}타 가능`;
+  const tag =
+    cls === 'rogue'
+      ? `약점 ${hits}곳 노출`
+      : cls === 'warrior'
+        ? `승리의 일격 ${hits}회 가능`
+        : cls === 'barbarian'
+          ? `두개골 분쇄 ${hits}타 가능`
+          : cls === 'ranger'
+            ? `심장 관통 ${hits}발 가능`
+            : `난도질 ${hits}타 가능`;
   log(state, 'groggy', `${head} 그로기! ${((m.groggy * TICK_MS) / 1000).toFixed(1)}초 · ${tag}`);
   onGroggy(state, enc);
 }
@@ -652,7 +684,7 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
       tryRetreat(state, enc);
       return;
     case 'act':
-      heroAct(state, enc, cmd.action);
+      heroAct(state, enc, cmd.action, cmd.aimScore);
       return;
     default:
       return;
@@ -714,6 +746,16 @@ function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotR
     return;
   }
 
+  if (cls === 'ranger') {
+    leader.groggyHitsLeft = left - 1;
+    const timeBonus = Math.floor((totalTicks * 8) / 10);
+    const powerPct = GROGGY_RANGER_BASE_PCT + Math.floor((score * GROGGY_RANGER_BULLSEYE_BONUS_PCT) / 100) + timeBonus;
+    const label = score >= 88 ? '심장 관통 급소!' : score >= 55 ? '심장 관통!' : '급소 저격';
+    log(state, 'heroAct', `${label} (${score}%)`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, finisher: 'rangerSnipe', score } });
+    heroStrike(state, enc, leader, w.damage, powerPct, 0, label, { pierceGuard: true });
+    return;
+  }
+
   leader.groggyHitsLeft = left - 1;
   const hitNum = max - left + 1;
   log(state, 'heroAct', `난도질 ${hitNum}/${max}`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: `난도질 ${hitNum}`, ranged: w.ranged } });
@@ -757,13 +799,23 @@ function heroTurn(state: GameState, enc: Encounter): void {
 }
 
 /** 플레이어가 고른 행동. 게이지가 덜 찼거나(예약 불가) 쓸 수 없는 행동이면 아무 일도 없다 */
-function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
+function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?: number): void {
   const h = state.hero;
   if (!heroReady(h)) return;
   const info = heroActionInfo(state, enc)[action];
   if (!info.ok) return;
   const w = currentWeapon(h);
   h.combatGauge = 0;
+  const doRetreatStep = (): void => {
+    changeDistance(enc, 1);
+    h.backstepCd = BACKSTEP_CD_TICKS;
+    const refund = h.mods?.backstepRefundPct ?? 0;
+    if (refund > 0) {
+      h.combatGauge = Math.min(GAUGE_MAX, pct(GAUGE_MAX, refund));
+      log(state, 'perk', `가벼운 발걸음! 게이지 +${refund}%`);
+    }
+    log(state, 'heroAct', `뒤로 물러났다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '물러나기' } });
+  };
   switch (action) {
     case 'classSkill':
     case 'classSkill2':
@@ -784,12 +836,16 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
       useHeroSkill(state, enc, id, action !== 'weaponSkill');
       return;
     }
+    case 'approach':
+      changeDistance(enc, -1);
+      log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
+      return;
+    case 'retreatStep':
+      doRetreatStep();
+      return;
     case 'move':
-      if (w.ranged) {
-        changeDistance(enc, 1);
-        h.backstepCd = BACKSTEP_CD_TICKS;
-        log(state, 'heroAct', `뒤로 물러났다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '물러나기' } });
-      } else {
+      if (w.ranged) doRetreatStep();
+      else {
         changeDistance(enc, -1);
         log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
       }
@@ -801,12 +857,40 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
         log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
         return;
       }
+      const distMult = w.ranged ? rangedDistPct(h, d) : 100;
+      const target = state.monsters[enc.leaderId];
+      const opener = takeOpener(state, target);
+      // 레인저 원거리 무기: 조준 원 클릭 시 정밀 사격(85/110/135%), 버튼/Q 시 빠른 속사(88%)
+      if (h.classId === 'ranger' && w.ranged) {
+        if (typeof aimScore === 'number' && Number.isFinite(aimScore)) {
+          const sc = clamp(Math.floor(aimScore), 0, 100);
+          const sweetBonus = h.mods?.aimSweetPct ?? 0;
+          const sweetCut = sweetBonus > 0 ? 74 : 82;
+          const aimGrade: 'bullseye' | 'inner' | 'outer' = sc >= sweetCut ? 'bullseye' : sc >= 45 ? 'inner' : 'outer';
+          const aimPct = aimGrade === 'bullseye' ? RANGER_AIM_MAX_PCT + sweetBonus : aimGrade === 'inner' ? RANGER_AIM_MID_PCT : RANGER_AIM_MIN_PCT;
+          const poise = aimGrade === 'bullseye' ? 10 : aimGrade === 'inner' ? 7 : 5;
+          const label = aimGrade === 'bullseye' ? '급소 조준!' : aimGrade === 'inner' ? '정밀 사격' : '조준 사격';
+          const finalPct = pct(aimPct, distMult);
+          log(state, 'heroAct', `${label} (${distMult}%)`, {
+            fx: { target: 'enemy', kind: 'cast', amount: 0, label, ranged: true, aimGrade, score: sc },
+          });
+          heroStrike(state, enc, target, w.damage, finalPct, poise, label, {
+            opener,
+            pierceGuard: aimGrade === 'bullseye' && sweetBonus > 0,
+          });
+        } else {
+          const finalPct = pct(RANGER_QUICK_SHOT_PCT, distMult);
+          log(state, 'heroAct', `빠른 속사 (${distMult}%)`, {
+            fx: { target: 'enemy', kind: 'cast', amount: 0, label: '빠른 속사', ranged: true, aimGrade: 'quick' },
+          });
+          heroStrike(state, enc, target, w.damage, finalPct, 5, '빠른 속사', { opener });
+        }
+        return;
+      }
       const basicDebuff = w.onHit?.debuff.kind;
       log(state, 'heroAct', '기본 공격', {
         fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged, ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}) },
       });
-      const target = state.monsters[enc.leaderId];
-      const opener = takeOpener(state, target);
       // 퍽 '처형': 체력이 낮은 상대는 바로 쓰러뜨린다 (보스·네임드는 피해 2배)
       const exec = h.mods?.executePct ?? 0;
       if (exec > 0 && target.hp * 100 <= target.maxHp * exec) {
@@ -816,8 +900,8 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction): void {
           damageMonster(state, enc, target, target.hp, 0, '처형', 'crit');
           return;
         }
-        heroStrike(state, enc, target, pct(w.damage, d < w.minRange ? 50 : 100), 200, 5, `${w.name} 처형 일격`, { opener });
-      } else heroStrike(state, enc, target, pct(w.damage, d < w.minRange ? 50 : 100), 100, 5, `${w.name} 공격`, { opener });
+        heroStrike(state, enc, target, w.damage, pct(200, distMult), 5, `${w.name} 처형 일격`, { opener });
+      } else heroStrike(state, enc, target, w.damage, distMult, 5, `${w.name} 공격`, { opener });
       if (w.onHit !== undefined && inCombat(state) && target.alive && rngPercent(state) < w.onHit.pct) debuffMonster(state, target, w.onHit.debuff);
       return;
     }
@@ -855,9 +939,10 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill:
     }
     mult = 200;
   }
+  const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
-    heroStrike(state, enc, target, w.damage, pct(s.powerPct, mult), s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
+    heroStrike(state, enc, target, w.damage, pct(pct(s.powerPct, mult), distMult), s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
       extraPct: extra,
       pierceGuard: s.pierceGuard === true,
       opener: i === 0 && opener,
@@ -870,7 +955,7 @@ function useHeroSkill(state: GameState, enc: Encounter, id: SkillId, classSkill:
     const list = s.pierceAll === true ? targets : targets.slice(0, 1);
     for (const t of list) {
       if (!t.alive || !enc.followerIds.includes(t.id)) continue;
-      const dmg = Math.max(1, pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), 100 + h.derived.powerPct + extra));
+      const dmg = Math.max(1, pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), 100 + h.derived.powerPct + extra));
       damageMonster(state, enc, t, dmg, 0, `${s.name} ${s.pierceAll === true ? '휩쓸기' : '관통'}`);
       if (!inCombat(state)) return;
       if (s.pierceAll === true && s.debuff !== undefined && t.alive) debuffMonster(state, t, s.debuff, s.debuff.stacks ?? 1);
@@ -900,6 +985,10 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
   if (s.distanceDelta !== 0) {
     changeDistance(enc, s.distanceDelta);
     log(state, 'distance', `거리 ${enc.distance}`);
+    if (s.distanceDelta > 0 && (h.mods?.backstepRefundPct ?? 0) > 0) {
+      h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, h.mods.backstepRefundPct)));
+      log(state, 'perk', `가벼운 발걸음! 게이지 +${h.mods.backstepRefundPct}%`);
+    }
   }
 }
 
@@ -1368,7 +1457,7 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
 }
 
 
-===== FILE: src/sim/constants.ts (213줄) =====
+===== FILE: src/sim/constants.ts (225줄) =====
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
 // sim 폴더는 DOM, Math.random, Date, Math.exp/pow를 쓰지 않는다 (서버 검증용으로 그대로 재사용하기 위해).
 
@@ -1399,6 +1488,15 @@ export const LIGHT_RADIUS = 6;
  * 2026-12-13 QA: 지금은 근접 직업뿐이라 바로 옆 칸(1)까지 와야 전투가 걸린다 (예전 3). 원거리 직업을 다시 넣을 때 다시 정한다
  */
 export const ENCOUNTER_RANGE = 1;
+/** 원거리 무기 장착 시 탐험 조우 거리(타일): 시야가 통하는 3칸 이내에서 원거리 조우 */
+export const RANGED_ENCOUNTER_RANGE = 3;
+/** 원거리 공통 거리별 피해 배율(%) [거리 1 근접, 거리 2 중거리(최적), 거리 3 원거리] */
+export const RANGED_DIST_DMG_PCT: readonly [number, number, number] = [80, 100, 90];
+/** 레인저 조준 원 정밀 사격 배율(%) · 버튼/Q 빠른 속사 배율(%) */
+export const RANGER_AIM_MIN_PCT = 85;
+export const RANGER_AIM_MID_PCT = 110;
+export const RANGER_AIM_MAX_PCT = 135;
+export const RANGER_QUICK_SHOT_PCT = 88;
 /** 전투 시작 시 후위로 합류하는 거리 */
 export const FOLLOWER_RANGE = 4;
 /** 전투 중 맵에서 다가온 몬스터가 증원으로 합류하는 거리 */
@@ -1469,6 +1567,9 @@ export const GROGGY_BARB_MIN_HITS = 1;
 export const GROGGY_BARB_MAX_HITS = 3;
 export const GROGGY_BARB_BASE_PCT = 45;
 export const GROGGY_BARB_FORCE_BONUS_PCT = 20;
+/** 레인저: 심장 관통 (기본 3초 1발, 4.4초+ 2발 · 수축 저격 링 정확도 0~100%로 155%~320% + 그로기 시간 보너스) */
+export const GROGGY_RANGER_BASE_PCT = 155;
+export const GROGGY_RANGER_BULLSEYE_BONUS_PCT = 165;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
@@ -1583,7 +1684,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (930줄) =====
+===== FILE: src/sim/data.ts (951줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -1606,7 +1707,9 @@ export type WeaponId =
   | 'kiteShield'
   | 'zweihander'
   | 'rapier'
-  | 'stiletto';
+  | 'stiletto'
+  | 'longbow'
+  | 'crossbow';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -1634,7 +1737,14 @@ export type SkillId =
   | 'poisonDart'
   | 'vanish'
   | 'throatCut'
-  | 'deathDance';
+  | 'deathDance'
+  // 0.34 레인저 무기·직업 스킬
+  | 'heavyDraw'
+  | 'boltVolley'
+  | 'snareArrow'
+  | 'rapidFire'
+  | 'hunterMark'
+  | 'piercingSnipe';
 export type MonsterKind =
   | 'goblin'
   | 'skeletonArcher'
@@ -1730,7 +1840,9 @@ export interface WeaponDef {
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   longsword: { name: '한손검', ranged: false, minRange: 1, maxRange: 1, damage: 14, skill: 'cleave', guardPct: 0 },
   roundShield: { name: '원형 방패', ranged: false, minRange: 1, maxRange: 1, damage: 7, skill: 'shieldBash', guardPct: 15 },
-  shortbow: { name: '단궁', ranged: true, minRange: 2, maxRange: 3, damage: 12, skill: 'piercingShot', guardPct: 0 },
+  shortbow: { name: '단궁', ranged: true, minRange: 1, maxRange: 3, damage: 12, skill: 'piercingShot', guardPct: 0 },
+  longbow: { name: '장궁', ranged: true, minRange: 1, maxRange: 3, damage: 16, skill: 'heavyDraw', guardPct: 0 },
+  crossbow: { name: '석궁', ranged: true, minRange: 1, maxRange: 3, damage: 18, skill: 'boltVolley', guardPct: 0 },
   shortsword: { name: '숏소드', ranged: false, minRange: 1, maxRange: 1, damage: 10, skill: 'doubleSlash', guardPct: 0 },
   greataxe: { name: '양손 전투도끼', ranged: false, minRange: 1, maxRange: 1, damage: 20, skill: 'whirlwind', guardPct: 0 },
   handaxe: { name: '한손 도끼', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'skullCrack', guardPct: 0 },
@@ -1810,14 +1922,20 @@ export const SKILL_IDS: readonly SkillId[] = [
   'vanish',
   'throatCut',
   'deathDance',
+  'heavyDraw',
+  'boltVolley',
+  'snareArrow',
+  'rapidFire',
+  'hunterMark',
+  'piercingSnipe',
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
   crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '묵직하게 내리쳐 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', debuff: db('weaken', 5) },
-  backstepShot: { name: '백스텝 사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 5, distanceDelta: 1, pierceFollowersPct: 0 , desc: '쏘고 나서 한 걸음 물러난다 (거리 +1)' },
+  backstepShot: { name: '백스텝 사격', cd: 80, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 1, pierceFollowersPct: 0, desc: '쏘고 나서 한 걸음 물러난다 (거리 +1)' },
   cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) , desc: '크게 베어 4초 동안 출혈을 남긴다' },
   shieldBash: { name: '방패 밀치기', cd: 80, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) , desc: '방패로 밀쳐 거리를 1 벌리고, 4초 동안 둔화시킨다 (둔화: 상대 행동이 느려짐)' },
-  piercingShot: { name: '관통 사격', cd: 70, minRange: 2, maxRange: 3, powerPct: 160, poise: 10, distanceDelta: 0, pierceFollowersPct: 50 , desc: '선두를 꿰뚫어 바로 뒤 상대에게도 50% 피해를 준다' },
+  piercingShot: { name: '관통 사격', cd: 70, minRange: 1, maxRange: 3, powerPct: 155, poise: 12, distanceDelta: 0, pierceFollowersPct: 50, desc: '선두를 꿰뚫어 바로 뒤 상대에게도 50% 피해를 준다' },
   doubleSlash: { name: '연속 베기', cd: 60, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 , desc: '재빠른 일격. 쿨타임이 짧다' },
   savageStrike: { name: '야만의 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '온 힘으로 내려쳐 무력화 피해가 크고, 출혈을 남긴다', debuff: db('bleed', 5, 4) },
   whirlwind: { name: '회전 베기', cd: 80, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '몸을 돌려 베어 후위 모두에게도 60% 피해를 주고, 출혈을 남긴다', debuff: db('bleed', 4, 3) },
@@ -1840,6 +1958,13 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   vanish: { name: '그림자 숨기', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '공격하지 않고 그림자에 숨는다. 다음 공격이 치명타가 되고 행동 게이지 60%를 바로 돌려받는다' },
   throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '목을 그어 상대가 준비하던 기술을 끊고 출혈을 남긴다' },
   deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막을 수 없는 찌르기를 5번 퍼붓는다' },
+  // ---- 0.34 레인저 무기·직업 스킬 ----
+  heavyDraw: { name: '강사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 180, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3), desc: '활시위를 끝까지 당겨 쏘아 큰 무력화 피해와 4초 출혈을 남긴다' },
+  boltVolley: { name: '볼트 연사', cd: 80, minRange: 1, maxRange: 3, powerPct: 85, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, pierceGuard: true, desc: '막을 수 없는 석궁 볼트를 2연발로 쏜다' },
+  snareArrow: { name: '속박 화살', cd: 90, minRange: 1, maxRange: 3, powerPct: 125, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 5), desc: '발을 묶는 화살을 쏘아 상대를 5초 동안 둔화시킨다 (둔화: 상대 행동이 느려짐)' },
+  rapidFire: { name: '속사', cd: 100, minRange: 1, maxRange: 3, powerPct: 65, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '빠르게 화살을 3연발로 쏜다' },
+  hunterMark: { name: '사냥꾼의 표식', cd: 130, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 50, desc: '공격하지 않고 약점을 포착한다. 다음 공격이 치명타(조준 과녁 확대)가 되고 행동 게이지 50%를 돌려받는다' },
+  piercingSnipe: { name: '관통 저격', cd: 160, minRange: 1, maxRange: 3, powerPct: 245, poise: 35, distanceDelta: 0, pierceFollowersPct: 70, pierceGuard: true, desc: '막을 수 없는 정밀 저격. 선두를 꿰뚫어 바로 뒤 상대에게도 70% 피해를 준다' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -1847,7 +1972,7 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
   warrior: ['crushingBlow', 'shieldCharge', 'rally', 'sweep', 'judgment'],
   barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate'],
   rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance'],
-  ranger: ['backstepShot'],
+  ranger: ['backstepShot', 'snareArrow', 'rapidFire', 'hunterMark', 'piercingSnipe'],
 };
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
@@ -1901,11 +2026,8 @@ export interface ClassDef {
 }
 
 export const CLASS_IDS: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
-/**
- * 지금 고를 수 있는 직업. 원거리 직업(레인저)은 거리·선공권 규칙이 정리될 때까지 임시로 뺀다.
- * 데이터는 남겨 두고, 원거리 전용 장비(단궁)도 드랍·상인 입고에서 뺀다.
- */
-export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue'];
+/** 지금 고를 수 있는 직업 (v0.34: 원거리 규칙 확정과 함께 레인저 정식 복귀) */
+export const PLAYABLE_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
 
 export const CLASSES: Record<ClassId, ClassDef> = {
   warrior: {
@@ -1951,8 +2073,8 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '레인저',
     short: '레',
     color: '#4fae6f',
-    trait: '원거리 선공권 · 회피 12% · 빠른 이동',
-    // (임시 제외) 탐지력·민첩이 높고 힘·활력이 낮다 (합 105)
+    trait: '원거리 선공권 · 조준 원 정밀 사격 · 회피 12% · 천·가죽만 착용',
+    // 탐지력·민첩·재주가 높고 힘·활력이 낮다 (합 105)
     stats: { agi: 19, det: 21, dex: 18, str: 12, int: 13, vit: 12, wil: 10 },
     classSkill: 'backstepShot',
     evadePct: 12,
@@ -3574,7 +3696,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (634줄) =====
+===== FILE: src/sim/items.ts (636줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 일반 난이도 기준이라 네임드 유니크와 유물은 아직 없다. 무게 시스템은 없다.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
@@ -3705,10 +3827,12 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   longsword: weapon('한손검', '한손검', 1, 3, 20, 14, ['warrior']),
   roundShield: weapon('원형 방패', '방패', 2, 2, 16, 7, ['warrior']),
   shortbow: weapon('단궁', '단궁', 2, 3, 20, 12, ['ranger']),
+  longbow: weapon('장궁', '장궁', 2, 4, 26, 16, ['ranger']),
+  crossbow: weapon('석궁', '석궁', 2, 3, 28, 18, ['ranger', 'warrior']),
   shortsword: weapon('숏소드', '숏소드', 1, 2, 14, 10, ['warrior', 'ranger', 'rogue']),
   greataxe: weapon('양손 전투도끼', '전투도끼', 2, 4, 26, 20, ['barbarian']),
   handaxe: weapon('한손 도끼', '한손도끼', 1, 3, 18, 13, ['barbarian']),
-  dagger: weapon('단검', '단검', 1, 2, 14, 10, ['rogue']),
+  dagger: weapon('단검', '단검', 1, 2, 14, 10, ['rogue', 'ranger']),
   broadsword: weapon('브로드소드', '브로드', 1, 3, 26, 16, ['warrior']),
   falchion: weapon('팔시온', '팔시온', 1, 3, 24, 15, ['warrior', 'barbarian']),
   kiteShield: weapon('카이트 실드', '카이트', 2, 3, 24, 6, ['warrior']),
@@ -4690,7 +4814,7 @@ export function partyOver(state: GameState): boolean {
 }
 
 
-===== FILE: src/sim/perks.ts (320줄) =====
+===== FILE: src/sim/perks.ts (340줄) =====
 // 직업별 퍽 10개와 레벨. 퍽과 퍽 칸은 직업 레벨이 오르면서 열린다.
 // 퍽 효과는 PerkMods 숫자로만 표현하고, sim 곳곳(recomputeHero·전투·탈출·이벤트)에서 그 값을 읽는다.
 import { DEATH_XP_PCT, ESCAPE_XP_BONUS_PCT, MAX_LEVEL, PERK_LEVELS, PERK_SLOT_LEVELS } from './constants';
@@ -4818,6 +4942,13 @@ export interface PerkMods {
   venomMaster: number;
   /** 도적 암살: 그로기 상대에게 쓴 직업 스킬은 체력 % 이하면 바로 쓰러뜨린다 (보스·네임드 피해 2배) */
   assassinatePct: number;
+  // ---- 레인저 특수 퍽 (0.34) ----
+  /** 레인저 매의 눈: 원거리 조준 정중앙 추가 피해 +% · 정중앙 판정 확대 */
+  aimSweetPct: number;
+  /** 레인저 영거리 사격: 거리 1 원거리 피해 배율 +%p (80% → 95%) */
+  rangedClosePct: number;
+  /** 레인저 가벼운 발걸음: 물러나기·백스텝 사격 후 행동 게이지 환급 +% */
+  backstepRefundPct: number;
 }
 
 export function emptyMods(): PerkMods {
@@ -4884,6 +5015,9 @@ export function emptyMods(): PerkMods {
     sprintStealth: 0,
     venomMaster: 0,
     assassinatePct: 0,
+    aimSweetPct: 0,
+    rangedClosePct: 0,
+    backstepRefundPct: 0,
   };
 }
 
@@ -4941,8 +5075,18 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['r2_venom', '독의 대가', '독이 5중첩까지 쌓이고, 독에 걸린 상대를 쓰러뜨리면 후위 모두에게 독이 옮는다', { venomMaster: 1 }],
     ['r2_assassin', '암살', '그로기에 빠진 상대의 체력이 30% 이하일 때 직업 스킬을 쓰면 바로 쓰러뜨린다 (보스·네임드는 피해 2배)', { assassinatePct: 30 }],
   ]),
-  // 레인저는 임시로 뺀 직업이라 퍽이 없다
-  ranger: [],
+  ranger: perks('ranger', [
+    ['rg_eagle_eye', '매의 눈', '원거리 조준 사격 정중앙(급소) 피해 +25% · 정중앙 판정 범위 확대 및 방어 무시', { aimSweetPct: 25 }],
+    ['rg_first_arrow', '기선 제압', '전투마다 첫 공격은 막히지 않는 치명타가 된다', { vitalStrike: 1 }],
+    ['rg_swift_retreat', '가벼운 발걸음', '물러나기·백스텝 사격 후 행동 게이지 35%를 바로 돌려받는다', { backstepRefundPct: 35 }],
+    ['rg_shadow_step', '숲의 경계', '기습당하지 않는다 · 달리다가 조우하면 먼저 행동한다', { ambushImmune: 1, sprintStealth: 1 }],
+    ['rg_point_blank', '영거리 사격', '거리 1에서도 원거리 무기 피해 패널티가 크게 줄어든다 (80% → 95%)', { rangedClosePct: 15 }],
+    ['rg_evasive_shot', '바람 회피', '공격을 회피하면 다음 공격이 치명타가 된다', { shadowDodge: 1 }],
+    ['rg_giant_slayer', '거인 사냥꾼', '엘리트 이상·네임드·보스에게 주는 피해 +20%', { bossPct: 20 }],
+    ['rg_smoke_escape', '사냥꾼의 연막', '전투마다 한 번 후퇴가 반드시 성공하고, 탈출 충전 시간이 20% 빨라진다', { smokeBomb: 1, extractPct: 20 }],
+    ['rg_deadeye', '명사수의 집중', '상대를 그로기시키면 그로기 시간이 1.5초 늘고(심장 관통 2발), 그로기 치명타 피해 +25%', { groggyTicks: 15, groggyCritPct: 25 }],
+    ['rg_kill_rush', '연쇄 사냥', '처치할 때마다 행동 게이지가 55% 차고 최대 체력의 2%를 회복한다', { frenzyGaugePct: 55, killHealPct: 2 }],
+  ]),
 };
 
 const PERK_BY_ID = new Map<string, PerkDef>();
@@ -5691,9 +5835,9 @@ export function rngPercent(holder: { rng: number }): number {
 
 
 ===== FILE: src/sim/sim.ts (743줄) =====
-import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
-import { slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -6404,7 +6548,7 @@ function enterRoomIfNeeded(state: GameState): void {
 }
 
 /**
- * 보이는 활성 몬스터가 ENCOUNTER_RANGE(지금 1칸) 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
+ * 보이는 활성 몬스터가 조우 거리(근접 1칸 · 원거리 무기 장착 시 3칸) 안에 들어오면 조우한다 (그때의 칸 수가 전투 시작 거리).
  * 직전 틱에 안 보이던 몬스터가 갑자기 바로 옆에 나타나면 기습이다.
  */
 function detectEncounter(state: GameState): void {
@@ -6412,7 +6556,7 @@ function detectEncounter(state: GameState): void {
   if (h.encounterImmune > 0) return;
   let leader: Monster | null = null;
   let best = 99;
-  const range = ENCOUNTER_RANGE;
+  const range = currentWeapon(h).ranged ? RANGED_ENCOUNTER_RANGE : ENCOUNTER_RANGE;
   for (const m of state.monsters) {
     // 재정비 중인 상대(후퇴로 떼어 냄)와는 다시 싸울 수 없다
     if (!m.alive || !m.active || m.regroup > 0) continue;
@@ -7092,7 +7236,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (590줄) =====
+===== FILE: src/sim/types.ts (592줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -7109,8 +7253,8 @@ export type Cmd =
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
-  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다) */
-  | { kind: 'act'; action: HeroAction }
+  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 원 정밀 사격 점수(0~100) */
+  | { kind: 'act'; action: HeroAction; aimScore?: number }
   /** 전투: 그로기 직업별 피니시 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄). score: 0~100 정확도/차징, spot: 약점 번호 */
   | { kind: 'groggyHit'; score?: number; spot?: number }
   /** 탐험: 달리기 켜기/끄기 */
@@ -7333,8 +7477,8 @@ export interface Extraction {
   progress: number;
 }
 
-/** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 · 무기 스킬 · 이동(근접 무기는 다가가기, 원거리는 물러나기) */
-export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'move';
+/** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 1/2 · 무기 스킬 · 공통 다가가기/물러나기 (move는 하위 호환) */
+export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'approach' | 'retreatStep' | 'move';
 
 export interface Hero {
   x: number;
@@ -7542,7 +7686,9 @@ export interface CombatFx {
   check?: CheckType;
   grade?: Grade;
   /** 그로기 직업 피니시 전용 이펙트 */
-  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush';
+  finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe';
+  /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
+  aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
   /** 그로기 피니시 정확도·차징 점수 (0~100) */
   score?: number;
   /** 몬스터 기본 공격(평타) 여부 (전방 돌진 연출용) */
