@@ -513,6 +513,15 @@ function makeGroggy(state: GameState, enc: Encounter, m: Monster, why: string, e
   enterGroggy(state, enc, m, why, extraTicks);
 }
 
+/** 로비 훈련장 전용: 버튼으로 허수아비를 즉시 그로기 상태로 전환해 직업별 피니시를 연습한다 */
+export function forceTrainingGroggy(state: GameState): void {
+  if (state.training !== true || state.encounter === null) return;
+  const m = state.monsters[state.encounter.leaderId];
+  if (m === undefined || !m.alive) return;
+  m.groggy = 0;
+  enterGroggy(state, state.encounter, m, '연습', 15);
+}
+
 function applyBossPoise(state: GameState, enc: Encounter, m: Monster, amount: number, why: string): void {
   if (!m.alive || m.groggy > 0 || amount <= 0) return;
   m.poise -= amount;
@@ -1228,12 +1237,13 @@ function damageMonster(
   const def = defOf(state, m);
   const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
   m.hp -= finalDmg;
+  if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
   log(state, 'heroHit', `${label}: ${def.name}에게 ${finalDmg}`, {
     fx: { target: 'enemy', kind, amount: finalDmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
   if (!rawBossDmg) addBossThreat(state, enc, m, finalDmg, poise);
-  if (m.hp <= 0) {
+  if (m.hp <= 0 && state.training !== true) {
     killMonster(state, enc, m);
     return;
   }
@@ -1357,6 +1367,7 @@ function leaderTurn(state: GameState, enc: Encounter): void {
     }
     return;
   }
+  if (state.training === true && state.trainingPassive === true) return;
   if (isCheckPausing(enc)) return;
   if (m.groggy > 0 || m.castingCheckId !== -1 || bossIsChanneling(m)) return;
   const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
@@ -1414,9 +1425,9 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     }
     return;
   }
-  const dmg = mitigate(h, weakened(pct(pct(def.atk, d < def.minRange ? 50 : 100), bossDamageDealtPct(m)), m.debuffs));
-  log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
-  takeHit(state, dmg);
+  const dmg = state.training === true ? 0 : mitigate(h, weakened(pct(pct(def.atk, d < def.minRange ? 50 : 100), bossDamageDealtPct(m)), m.debuffs));
+  log(state, 'monsterHit', `${def.name} 공격: ${dmg > 0 ? `피해 ${dmg}` : '피해 없음 (연습)'}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
+  if (dmg > 0) takeHit(state, dmg);
   if (!inCombat(state)) return;
   onVladDealDamage(state, m, dmg);
   lowHpPerks(state);
@@ -1532,7 +1543,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   const rear = c.type === 'support' || m.id !== enc.leaderId;
   if (rear && state.monsters[enc.leaderId]?.groggy > 0) return;
   const raw = weakened(rear ? pct(c.damage, FOLLOWER_DMG_PCT) : c.damage, m.debuffs);
-  const dmg = cut >= 100 ? 0 : mitigate(h, pct(pct(raw, 100 - cut), 100 - missCut));
+  const dmg = state.training === true || cut >= 100 ? 0 : mitigate(h, pct(pct(raw, 100 - cut), 100 - missCut));
   const counter = grade === 'perfect' && c.type !== 'support';
   addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'great' ? 2 : grade === 'good' ? 1 : 0);
   log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });

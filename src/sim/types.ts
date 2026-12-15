@@ -604,8 +604,12 @@ export interface GameState {
   dungeonTheme?: DungeonTheme;
   /** 은신처 지도 탁자 레벨 (방장 것): 탈출구 힌트가 정확해진다 */
   mapTable: number;
-  /** 결투장: 상대 장비로 만든 고스트 정의 (일반 던전은 null) */
+  /** 결투장·훈련장: 상대 정의 (일반 던전은 null) */
   rival: MonsterDef | null;
+  /** 로비 훈련장(허수아비) 모드 여부 (피해 0 · 무한 체력 · 딜 체킹/패턴 연습) */
+  training?: boolean;
+  /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */
+  trainingPassive?: boolean;
   tick: number;
   width: number;
   height: number;
