@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 6d9d8d8 (v0.52). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5455줄
+# neon-context-03-main.txt · 코드 기준 커밋 4728c7c (v0.53). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5485줄
 
 
-===== FILE: src/main.ts (5455줄) =====
+===== FILE: src/main.ts (5485줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -446,11 +446,45 @@ function toggleSkill(id: SkillId): void {
 
 // ---- 은신처 ----------------------------------------------------------------
 
-/** 창고에 있는 재료 개수 */
+/** 로비 보유 아이템 전체 (창고 + 가방에 꺼내 둔 물건 포함) */
+function lobbyInventoryItems(): Item[] {
+  const stash = accessibleContainer(state)?.items ?? [];
+  return isLobby() ? [...stash, ...state.bag.map((e) => e.item)] : stash;
+}
+
+/** 로비 창고·가방에서 지정한 baseId 아이템을 count개 소모한다 (창고 우선, 모자라면 가방에서) */
+function consumeLobbyItems(baseId: string, count: number, byValue = false): void {
+  let left = count;
+  const cmp = (a: Item, b: Item): number => (byValue ? itemValue(a) - itemValue(b) : (a.count ?? 1) - (b.count ?? 1));
+  const stash = accessibleContainer(state);
+  if (stash !== undefined) {
+    const piles = stash.items.filter((it) => it.baseId === baseId).sort(cmp);
+    for (const it of piles) {
+      if (left <= 0) break;
+      const c = it.count ?? 1;
+      const take = Math.min(c, left);
+      left -= take;
+      if (take >= c) stash.items = stash.items.filter((x) => x !== it);
+      else it.count = c - take;
+    }
+  }
+  if (left > 0 && isLobby()) {
+    const bagEntries = state.bag.filter((e) => e.item.baseId === baseId).sort((a, b) => cmp(a.item, b.item));
+    for (const e of bagEntries) {
+      if (left <= 0) break;
+      const c = e.item.count ?? 1;
+      const take = Math.min(c, left);
+      left -= take;
+      if (take >= c) state.bag = state.bag.filter((x) => x !== e);
+      else e.item.count = c - take;
+    }
+  }
+}
+
+/** 로비 보유 재료 개수 (창고 + 가방 합산) */
 function stashMats(): Record<string, number> {
   const out: Record<string, number> = {};
-  const stash = accessibleContainer(state);
-  for (const it of stash?.items ?? []) if (MATERIAL_IDS.includes(it.baseId)) out[it.baseId] = (out[it.baseId] ?? 0) + (it.count ?? 1);
+  for (const it of lobbyInventoryItems()) if (MATERIAL_IDS.includes(it.baseId)) out[it.baseId] = (out[it.baseId] ?? 0) + (it.count ?? 1);
   return out;
 }
 
@@ -489,18 +523,9 @@ function upgradeFacility(id: FacilityId): void {
     if (!go || !isLobby() || !canAfford(hideoutInfo(), id) || profile.hideout[id] !== lv) return;
     const stash = accessibleContainer(state);
     if (stash === undefined) return;
-    // 재료를 창고에서 덜어 낸다 (작은 더미부터)
+    // 재료를 창고·가방에서 덜어 낸다 (창고 우선, 작은 더미부터)
     for (const [m, n] of Object.entries(cost.mats)) {
-      let left = n ?? 0;
-      const piles = stash.items.filter((it) => it.baseId === m).sort((a, b) => (a.count ?? 1) - (b.count ?? 1));
-      for (const it of piles) {
-        if (left <= 0) break;
-        const c = it.count ?? 1;
-        const take = Math.min(c, left);
-        left -= take;
-        if (take >= c) stash.items = stash.items.filter((x) => x !== it);
-        else it.count = c - take;
-      }
+      consumeLobbyItems(m, n ?? 0);
     }
     profile = { ...profile, gold: profile.gold - cost.gold, hideout: { ...profile.hideout, [id]: lv + 1 } };
     refreshCamp();
@@ -555,7 +580,7 @@ function normalDungeonGearError(): string | null {
   const maxIdx = RARITIES.indexOf('rare');
   const isBlockedEquip = (it: Item): boolean => {
     const slot = itemBase(it).slot;
-    if (slot === 'valuable' || slot === 'consumable' || slot === 'material' || slot === 'pouch' || slot === 'gold') return false;
+    if (slot === 'valuable' || slot === 'consumable' || slot === 'material' || slot === 'pouch' || slot === 'gold' || slot === 'bag') return false;
     return RARITIES.indexOf(it.rarity) > maxIdx;
   };
   for (const s2 of EQUIP_SLOTS) {
@@ -854,30 +879,23 @@ function craftJewel(): void {
   const costLine = `${recipe.gold}골드 · ${Object.entries(recipe.mats)
     .map(([m, n]) => `${ITEM_BASES[m].name} ${n}`)
     .join(' · ')}`;
+  const worn = (['ring1', 'ring2', 'neck'] as const).some((sl) => state.equipment[sl]?.baseId === recipe.baseId);
+  const owned = worn || lobbyInventoryItems().some((it) => it.baseId === recipe.baseId) || state.pocket.some((e) => e.item.baseId === recipe.baseId);
+  const dupWarn = owned ? [`⚠ 이미 ${worn ? '착용' : '보유'} 중인 부위입니다 (3세트 효과는 서로 다른 3부위 착용 시 발동)`] : [];
   void askConfirm({
     title: `[${RARITY_LABEL[recipe.rarity]}] ${base.name} 제작`,
-    lines: [`${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`, `비용: ${costLine}`],
+    lines: [`${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`, `비용: ${costLine}`, ...dupWarn],
     ok: '제작하기',
     cancel: '취소',
   }).then((go) => {
     if (!go || !isLobby()) return;
     const nowMats = stashMats();
     if (!canCraftRecipe(recipe, profile.gold, nowMats)) return merchMessage('재료나 골드가 모자라다', 'err');
-    const stash = accessibleContainer(state);
-    if (stash === undefined) return;
+    if (accessibleContainer(state) === undefined) return;
     if (stashFree() < 1) return stashFullToast();
-    // 창고에서 재료 소모 (작은 더미부터)
+    // 창고·가방에서 재료 소모 (창고 우선, 작은 더미부터)
     for (const [m, n] of Object.entries(recipe.mats)) {
-      let left = n ?? 0;
-      const piles = stash.items.filter((it) => it.baseId === m).sort((a, b) => (a.count ?? 1) - (b.count ?? 1));
-      for (const it of piles) {
-        if (left <= 0) break;
-        const c = it.count ?? 1;
-        const take = Math.min(c, left);
-        left -= take;
-        if (take >= c) stash.items = stash.items.filter((x) => x !== it);
-        else it.count = c - take;
-      }
+      consumeLobbyItems(m, n ?? 0);
     }
     const item = addToStash((c) => {
       const rngSeed = ((Date.now() ^ Math.imul(c.nextItemId + profile.gold, 2654435761)) >>> 0) || 1;
@@ -923,7 +941,7 @@ function sellValuables(): void {
 /** 의뢰 빠른 보기 줄들: 로비는 창고 기준, 던전에서는 이번 판 처치·가방 물건을 '탈출하면 반영'으로 따로 센다 */
 function questRows(): QuestRow[] {
   const lobby = isLobby();
-  const stash = lobby ? (accessibleContainer(state)?.items ?? []) : profile.stash;
+  const stash = lobby ? lobbyInventoryItems() : profile.stash;
   const carried = lobby ? [] : [...state.bag.map((e) => e.item), ...state.pocket.map((e) => e.item)];
   return MERCHANT_IDS.map((id) => {
     const st = profile.merchants[id];
@@ -937,28 +955,15 @@ function questRows(): QuestRow[] {
 }
 
 function completeQuest(id: MerchantId): void {
-  const stash = accessibleContainer(state);
-  if (stash === undefined) return;
+  if (accessibleContainer(state) === undefined) return;
   const st = profile.merchants[id];
   const q = currentQuest(id, st);
   if (q === null) return;
-  if (!questDone(st, q, stash.items)) {
-    return merchMessage(q.kind === 'fetch' ? '창고에 의뢰 물건이 모자라다' : '처치 수가 모자라다 (탈출해야 반영된다)', 'err');
+  if (!questDone(st, q, lobbyInventoryItems())) {
+    return merchMessage(q.kind === 'fetch' ? '창고·가방에 의뢰 물건이 모자라다' : '처치 수가 모자라다 (탈출해야 반영된다)', 'err');
   }
   if (q.kind === 'fetch') {
-    let need = q.count;
-    const wanted = stash.items.filter((it) => it.baseId === q.baseId).sort((a, b) => itemValue(a) - itemValue(b));
-    for (const it of wanted) {
-      if (need <= 0) break;
-      const n = it.count ?? 1;
-      if (n <= need) {
-        stash.items = stash.items.filter((x) => x !== it);
-        need -= n;
-      } else {
-        it.count = n - need;
-        need = 0;
-      }
-    }
+    consumeLobbyItems(q.baseId, q.count, true);
   }
   const before = affinityLevel(st.affinity);
   const affinity = st.affinity + q.affinity;
@@ -1889,10 +1894,20 @@ function lockEscape(): void {
   kb.lock(['Escape']).catch(() => undefined);
 }
 
+function unlockEscape(): void {
+  const kb = (navigator as Navigator & { keyboard?: { unlock?: () => void } }).keyboard;
+  try {
+    kb?.unlock?.();
+  } catch {
+    // 미지원 브라우저 무시
+  }
+}
+
 function toggleFullscreen(): void {
   const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
   const d = document as Document & { webkitExitFullscreen?: () => void };
   if (isFullscreen()) {
+    unlockEscape();
     if (document.exitFullscreen !== undefined) void document.exitFullscreen().catch(() => undefined);
     else d.webkitExitFullscreen?.();
     return;
@@ -3264,7 +3279,7 @@ function handleEvent(ev: GameEvent): void {
         const c = accessibleContainer(state);
         if (c !== undefined) for (const it of c.items) inv.revealed.add(it.id);
         toast(ev.text, 'ok');
-      } else if (ev.text.includes('빈칸이 없다') || ev.text.includes('금화가 부족') || ev.text.includes('가득 찼다') || ev.text.includes('버리거나')) {
+      } else if (ev.text.includes('빈칸이 없다') || ev.text.includes('금화가 부족') || ev.text.includes('가득 찼다') || ev.text.includes('버리거나') || ev.text.includes('할 수 없다')) {
         toast(ev.text, 'err');
       }
       break;
@@ -3378,6 +3393,7 @@ window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 150));
 window.visualViewport?.addEventListener('resize', resize);
 document.addEventListener('fullscreenchange', () => {
+  if (!isFullscreen()) unlockEscape();
   resize();
   setTimeout(resize, 120);
   setTimeout(resize, 350);
@@ -3393,7 +3409,8 @@ if (urlClass !== null && PLAYABLE_CLASSES.includes(urlClass as ClassId) && urlCl
 else openLobby(state.hero.classId, lobbyTab);
 
 function frame(now: number): void {
-  const dt = Math.min(now - lastFrame, 250);
+  const rawDt = Math.max(0, now - lastFrame);
+  const dt = Math.min(rawDt, 250);
   lastFrame = now;
   if (portraitQuery.matches) {
     // 세로 화면: 시간을 멈추고 누르던 입력을 놓는다 (가로 안내가 화면을 덮는다)
@@ -3423,7 +3440,14 @@ function frame(now: number): void {
       watchNewCheck(now);
     }
   } else if (!isLobby() && !(duelCtx !== null && duelCtx.result !== null)) {
-    if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.paused)) acc = 0;
+    const combatPaused = (checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.paused);
+    if (combatPaused) {
+      acc = 0;
+      if (trainingCtx !== null && trainingCtx.stats.firstHitAt > 0) {
+        trainingCtx.stats.firstHitAt += rawDt;
+        trainingCtx.stats.lastHitAt += rawDt;
+      }
+    }
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
@@ -5082,11 +5106,17 @@ function onHostMsg(m: HostMsg): void {
     case 'diff': {
       const nextDiff: Difficulty = m.d === 'nightmare' ? 'nightmare' : 'normal';
       const nextTheme: DungeonTheme = m.theme === 'castle' ? 'castle' : 'dungeon';
-      const changed = partyDiff !== nextDiff || partyTheme !== nextTheme;
+      const diffChanged = partyDiff !== nextDiff;
+      const changed = diffChanged || partyTheme !== nextTheme;
       partyDiff = nextDiff;
       partyTheme = nextTheme;
       if (changed && isLobby() && social.party !== null && account !== null && social.party.leader !== account.uid) {
-        toast(`방장 설정: ${THEME_LABEL[partyTheme]} · ${DIFFICULTY_LABEL[partyDiff]}`, partyDiff === 'nightmare' ? 'gold' : 'info');
+        if (diffChanged && social.party.ready[account.uid] === true) {
+          void api?.social.setReady(false).catch(() => undefined);
+          toast(`방장이 난이도를 ${DIFFICULTY_LABEL[partyDiff]}(으)로 바꿔 준비가 해제됐다 · 다시 준비해 주세요`, partyDiff === 'nightmare' ? 'gold' : 'info');
+        } else {
+          toast(`방장 설정: ${THEME_LABEL[partyTheme]} · ${DIFFICULTY_LABEL[partyDiff]}`, partyDiff === 'nightmare' ? 'gold' : 'info');
+        }
       }
       return;
     }
