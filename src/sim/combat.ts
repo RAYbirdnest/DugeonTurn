@@ -387,6 +387,7 @@ export function tickHeroDebuffs(state: GameState): void {
   if ((h.debuffs ?? []).length === 0) return;
   h.debuffs = tickDebuffs(h.debuffs, (kind, dmg) => {
     if (state.phase !== 'explore' && state.phase !== 'combat') return;
+    addTrainXp(state, 'fortitude', 2);
     log(state, 'heroHit', `${DEBUFF_LABEL[kind]}: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: DEBUFF_LABEL[kind] } });
     hurtHero(state, dmg, `${DEBUFF_LABEL[kind]}으로 쓰러졌다`);
   });
@@ -409,6 +410,7 @@ function debuffHero(state: GameState, spec: DebuffSpec): void {
   }
   h.debuffs ??= [];
   const dd = applyDebuff(h.debuffs, spec, -(h.gear.debuffResPct ?? 0));
+  addTrainXp(state, 'fortitude', 3);
   log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
 }
 
@@ -895,6 +897,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
     const cd = pct(BACKSTEP_CD_TICKS, cdMult);
     h.backstepCd = cd;
     h.backstepCdMax = cd;
+    addTrainXp(state, 'agilityTrain', 3);
 
     const refund = h.mods?.backstepRefundPct ?? 0;
     if (refund > 0) {
@@ -1271,6 +1274,7 @@ function damageMonster(
   }
   if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
+  if (!rawBossDmg && kind === 'crit') addTrainXp(state, 'precision', 4);
   log(state, 'heroHit', `${label}: ${def.name}에게 ${finalDmg}`, {
     fx: { target: 'enemy', kind, amount: finalDmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
@@ -1647,6 +1651,7 @@ function joinReinforcements(state: GameState, enc: Encounter): void {
 
 export function trySwap(state: GameState): void {
   if (state.hero.swapCd > 0) return;
+  if (inCombat(state)) addTrainXp(state, 'agilityTrain', 2);
   forceSwap(state);
 }
 
@@ -1713,6 +1718,7 @@ function tryRetreat(state: GameState, enc: Encounter): void {
   const h = state.hero;
   if (h.retreatCd > 0) return;
   h.retreatCd = RETREAT_CD_TICKS;
+  addTrainXp(state, 'agilityTrain', 4);
   const chance = retreatChance(state, enc);
   if (chance >= 100 && (h.mods?.smokeBomb ?? 0) > 0) {
     (h.once ??= []).push('smoke');

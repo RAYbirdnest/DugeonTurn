@@ -7,6 +7,7 @@ import { hurtHero, startEncounter } from './combat';
 import { CLASSES, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import { defOf } from './monsters';
 import { createMonster } from './dungeon';
+import { addTrainXp } from './camp';
 import { addToBag, giveHere, recomputeHero } from './inventory';
 import { COMMON_MATERIAL_IDS, makeItem, rewardItems } from './items';
 import { rngNext, rngPercent } from './rng';
@@ -187,6 +188,7 @@ export function chooseSite(state: GameState, id: number, opt: number): void {
   const success = o.chance === undefined || rngPercent(state) < chanceOf(state, o);
   site.used = true;
   h.siteId = -1;
+  addTrainXp(state, 'survival', success ? 8 : 4);
   resolve(state, site.kind, opt, success);
 }
 

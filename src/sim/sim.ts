@@ -421,9 +421,11 @@ function revealByMapTable(state: GameState): void {
   const cx = (r: Room): number => r.x + Math.floor(r.w / 2);
   const cy = (r: Room): number => r.y + Math.floor(r.h / 2);
   const near = state.rooms.filter((r) => r.id !== here).sort((a, b) => manhattan(cx(a), cy(a), h.x, h.y) - manhattan(cx(b), cy(b), h.x, h.y) || a.id - b.id);
-  const show: Room[] = near.slice(0, 3);
-  if (lv >= 3) {
+  const show: Room[] = near.slice(0, lv >= 3 ? 3 : 1);
+  if (lv >= 4) {
     for (const r of state.rooms) if (r.locked && !show.includes(r)) show.push(r);
+  }
+  if (lv >= 5) {
     const bossRoom = state.monsters.find((m) => m.roomSpawn && defOf(state, m).boss === true)?.roomId ?? -1;
     if (bossRoom >= 0 && !show.includes(state.rooms[bossRoom])) show.push(state.rooms[bossRoom]);
   }
