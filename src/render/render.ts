@@ -1342,7 +1342,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   const farmedGold = pouchGold(state);
   const bag = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
   const pocket = state.pocket.map((e) => e.item);
-  const equipped = EQUIP_SLOTS.map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
+  const equipped = EQUIP_SLOTS.filter((s) => s !== 'pouch').map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
   const P = endPanel(w, h, state, xp);
   const shown = bag.slice(0, P.shown);
   const xpH = P.xpH;

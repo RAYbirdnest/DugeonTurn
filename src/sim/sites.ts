@@ -8,7 +8,7 @@ import { CLASSES, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import { defOf } from './monsters';
 import { createMonster } from './dungeon';
 import { addToBag, giveHere, recomputeHero } from './inventory';
-import { makeItem, MATERIAL_IDS, rewardItems } from './items';
+import { COMMON_MATERIAL_IDS, makeItem, rewardItems } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Stats } from './stats';
 import type { EventType, GameState, Site, SiteKind } from './types';
@@ -328,7 +328,7 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
       if (opt === 0) {
         if (ok) {
           const n = 2 + (rngNext(state) < 0.5 ? 1 : 0);
-          const mats = Array.from({ length: n }, () => makeItem(state, MATERIAL_IDS[Math.floor(rngNext(state) * MATERIAL_IDS.length)], 'common', 1));
+          const mats = Array.from({ length: n }, () => makeItem(state, COMMON_MATERIAL_IDS[Math.floor(rngNext(state) * COMMON_MATERIAL_IDS.length)], 'common', 1));
           say(state, `${name}: 쓸 만한 것을 찾았다`);
           giveHere(state, `${name}의 짐`, [...mats, makeItem(state, 'potion')]);
         } else {
@@ -350,7 +350,7 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         say(state, `${name}: 판자를 뜯어냈다 · 쿵!${woke > 0 ? ` ${woke}마리가 깨어났다` : ''}`);
         giveHere(state, `${name}`, items);
       } else if (ok) {
-        const mats = Array.from({ length: 3 }, () => makeItem(state, MATERIAL_IDS[Math.floor(rngNext(state) * MATERIAL_IDS.length)], 'common', 1));
+        const mats = Array.from({ length: 3 }, () => makeItem(state, COMMON_MATERIAL_IDS[Math.floor(rngNext(state) * COMMON_MATERIAL_IDS.length)], 'common', 1));
         say(state, `${name}: 손끝에 재료 꾸러미가 걸렸다`);
         giveHere(state, `${name}`, mats);
       } else {

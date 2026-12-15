@@ -1276,6 +1276,8 @@ export interface MerchInfo {
   restockAds: number;
   /** 오늘 남은 일일 보상(광고) 횟수 */
   dailyLeft: number;
+  /** 은신처 보물 감정대 상인 판매가 보너스 +% */
+  sellBonusPct?: number;
 }
 
 interface MerchLayout {
@@ -1352,7 +1354,9 @@ function rowsFor(state: GameState, ui: MerchUi, info: MerchInfo): Row[] {
   const id = ui.merchant;
   const st = info.merchants[id];
   if (ui.mode === 'sell') {
-    return stashItems(state).map((it) => ({ key: `i:${it.id}`, title: itemTitle(it), color: RARITY_COLOR[it.rarity], price: itemValue(it), item: it, consumable: null }));
+    const bonus = info.sellBonusPct ?? 0;
+    const sellPx = (it: Item): number => (bonus > 0 ? Math.floor((itemValue(it) * (100 + bonus)) / 100) : itemValue(it));
+    return stashItems(state).map((it) => ({ key: `i:${it.id}`, title: itemTitle(it), color: RARITY_COLOR[it.rarity], price: sellPx(it), item: it, consumable: null }));
   }
   const rows: Row[] = MERCHANTS[id].consumables.map((c) => ({
     key: `c:${c.id}`,

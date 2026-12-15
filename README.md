@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.51단계 (v0.51 · Gemini NEON 030 · 직접 QA 4/5)**
+
+- 골드 주머니 전용 장비 칸 · 몬스터 특색별 재료 10종 · 은신처 시설 5종 확장(`src/sim/types.ts`·`camp.ts`·`items.ts`·`sites.ts`·`inventory.ts`·`sim.ts`·`hideout.ts`·`profile.ts`·`render/hideout.ts`·`render/inventory.ts`·`render/lobby.ts`·`render/render.ts`·`main.ts`): `EquipSlot`에 `pouch` 전용 칸 추가(가방 칸 미차지 · 결투 카드 11칸 보안 규칙 유지), 일반·네임드 7종 + 보스 확정 3종 몬스터 특색 재료 10종(총 13종) 추가, 은신처 확장 시설 5종(대장간 모루·연금술 작업대·보물 감정대·대형 금고 160칸·전술 서재) 추가 및 2탭 UI·보유 재료 현황 카드 적용(기존 저장본 100% 멱등 호환)
+
 **4.50단계 (v0.50 · Gemini NEON 029 · 직접 QA 3/5)**
 
 - 직업별 첫 전투 상세 튜토리얼 & 로비 허수아비 훈련장(`src/render/tutorial.ts` 신설 · `src/sim/types.ts`·`sim.ts`·`combat.ts`·`render/lobby.ts`·`render/combat.ts`·`main.ts`): 전사·바바리안·도적·레인저·마법사 5직업별 4단계 상세 튜토리얼(공격·스킬·방어·그로기·긴급 회피, 첫 전투 시 일시정지 자동 표시 & `Settings.seenClassTutorials` 저장), 로비 홈 「🎯 훈련장」 허수아비 연습 모드(피해 0 · 무한 체력 · 4종 방어 패턴 연습 · 레인저 활 필수 장착 연동) 및 실시간 DPS·누적 피해·치명타·최고 1타·방어 숙련도 미터기와 4종 연습 컨트롤(패턴 ON/딜체크 · ★ 즉시 그로기 · 딜 초기화 · 📖 가이드) 구현
