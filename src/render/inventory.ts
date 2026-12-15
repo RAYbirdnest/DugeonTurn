@@ -689,7 +689,7 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     ctx.strokeRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
     ctx.globalAlpha = alpha;
   }
-  const drewIcon = drawItemIcon(ctx, r, item.baseId, rot, Math.max(2, 3 * s));
+  const drewIcon = drawItemIcon(ctx, r, item.baseId, rot, Math.max(2, 3 * s), item.artifactId);
   const name = artifactOf(item)?.short ?? itemBase(item).short;
   if (drewIcon) {
     const stripH = Math.max(11, Math.min(16 * s, r.h * 0.34));
@@ -785,7 +785,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
   if (L.compact && ui.view === 'equip') {
     drawEquipPanel(ctx, L, state, ui, now, dragId);
     drawStats(ctx, L, state, ui);
-    drawDetail(ctx, L, state, ui);
+    drawDetail(ctx, L, state, ui, now);
     drawDragGhost(ctx, L, state, ui, now);
     drawStatTooltip(ctx, w, h, L, state, ui);
     drawFx(ctx, w, h, ui, now, s);
@@ -819,7 +819,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
     drawEquipPanel(ctx, L, state, ui, now, dragId);
     drawStats(ctx, L, state, ui);
   }
-  drawDetail(ctx, L, state, ui);
+  drawDetail(ctx, L, state, ui, now);
   drawDragGhost(ctx, L, state, ui, now);
   drawStatTooltip(ctx, w, h, L, state, ui);
   drawFx(ctx, w, h, ui, now, s);
@@ -903,7 +903,7 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
       ctx.fill();
-      if (drawItemIcon(ctx, ic, it.baseId, false, 1.5)) {
+      if (drawItemIcon(ctx, ic, it.baseId, false, 1.5, it.artifactId)) {
         ctx.strokeStyle = RARITY_COLOR[it.rarity];
         ctx.lineWidth = 1;
         roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
@@ -988,7 +988,7 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.strokeRect(ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1);
-      if (!drawItemIcon(ctx, ic, it.baseId, false, 2)) {
+      if (!drawItemIcon(ctx, ic, it.baseId, false, 2, it.artifactId)) {
         ctx.fillStyle = color;
         const cw = (ic.w - 6) / Math.max(b.w, b.h);
         ctx.globalAlpha *= 0.7;
@@ -1445,7 +1445,7 @@ function drawStatTooltip(ctx: CanvasRenderingContext2D, w: number, h: number, L:
   ctx.restore();
 }
 
-function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi): void {
+function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi, now: number): void {
   const s = L.s;
   const r = L.detail;
   if (L.compact) {
@@ -1464,20 +1464,41 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
     return;
   }
   const c = RARITY_COLOR[item.rarity];
-  const titleMax = Math.max(12, Math.floor(19 * s));
-  txt(ctx, fit(ctx, itemTitle(item), r.w - 28 * s - (L.compact ? 50 : 0), 15 * s, true, true, titleMax), r.x + 14 * s, r.y + 10 * s, 15 * s, c, { bold: true, title: true, maxPx: titleMax });
-  const divY = r.y + 10 * s + fontPx(15 * s, titleMax) + 5 * s;
-  divider(ctx, r.x + 14 * s, divY, Math.min(260 * s, r.w * 0.5), c);
   const b = itemBase(item);
   const warnY = L.compact ? L.actions[0].y - 24 : r.y + r.h - 22 * s;
-  // 옵션이 많아도 겹치지 않게: 글 영역은 행동 버튼 왼쪽(PC) · 위(작은 화면)까지만, 넘치면 여러 열로 나누고 글자를 줄인다
+  // 상세창 왼쪽 대형 아이템 아이콘 쇼케이스 프레임 (원본 비율 유지 · 등급 오라)
+  const boxH = L.compact ? Math.max(64, Math.min(112, warnY - r.y - 16)) : Math.max(72, r.h - 24 * s);
+  const boxW = L.compact ? Math.min(92, boxH) : Math.min(104 * s, boxH);
+  const iconBox: Rect = { x: r.x + 12 * s, y: r.y + 12 * s, w: boxW, h: boxH };
+  ctx.save();
+  const bg = ctx.createRadialGradient(iconBox.x + iconBox.w / 2, iconBox.y + iconBox.h * 0.52, 4, iconBox.x + iconBox.w / 2, iconBox.y + iconBox.h * 0.52, Math.max(iconBox.w, iconBox.h) * 0.72);
+  bg.addColorStop(0, item.rarity === 'plain' ? 'rgba(62,54,44,0.92)' : `${c}33`);
+  bg.addColorStop(1, 'rgba(14,11,8,0.94)');
+  ctx.fillStyle = bg;
+  roundRect(ctx, iconBox.x, iconBox.y, iconBox.w, iconBox.h, 6);
+  ctx.fill();
+  drawRarityFx(ctx, iconBox, item.rarity, now);
+  drawItemIcon(ctx, iconBox, item.baseId, false, Math.max(4, 6 * s), item.artifactId);
+  ctx.strokeStyle = c;
+  ctx.lineWidth = item.rarity === 'artifact' || item.rarity === 'named' ? 2.2 : 1.5;
+  roundRect(ctx, iconBox.x + 0.5, iconBox.y + 0.5, iconBox.w - 1, iconBox.h - 1, 6);
+  ctx.stroke();
+  ctx.restore();
+
+  const textX = iconBox.x + iconBox.w + 12 * s;
   const textRight = L.compact ? r.x + r.w - 14 * s : Math.min(r.x + r.w - 14 * s, Math.min(...L.actions.map((a) => a.x)) - 12 * s);
+  const titleRight = L.compact ? r.x + r.w - 58 : textRight;
+  const titleMax = Math.max(12, Math.floor(19 * s));
+  txt(ctx, fit(ctx, itemTitle(item), Math.max(40, titleRight - textX), 15 * s, true, true, titleMax), textX, r.y + 10 * s, 15 * s, c, { bold: true, title: true, maxPx: titleMax });
+  const divY = r.y + 10 * s + fontPx(15 * s, titleMax) + 5 * s;
+  divider(ctx, textX, divY, Math.max(40, Math.min(260 * s, textRight - textX)), c);
+  // 옵션이 많아도 겹치지 않게: 글 영역은 아이콘 오른쪽~행동 버튼 왼쪽(PC) · 위(작은 화면)까지 자동 배치
   const textTop = divY + 6 * s;
   const textBottom = warnY - 4 * s;
-  drawLineBlock(ctx, itemLines(item), { x: r.x + 14 * s, y: textTop, w: textRight - (r.x + 14 * s), h: textBottom - textTop }, 11.5 * s, { first: T.textSub, rest: '#f0e4c8', star: T.goldHi, boldFirst: true, boldRest: true });
-  if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, warnY, 11 * s, '#ff9a8a');
+  drawLineBlock(ctx, itemLines(item), { x: textX, y: textTop, w: Math.max(40, textRight - textX), h: textBottom - textTop }, 11.5 * s, { first: T.textSub, rest: '#f0e4c8', star: T.goldHi, boldFirst: true, boldRest: true });
+  if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', textX, warnY, 11 * s, '#ff9a8a');
   if (ui.sel?.where === 'equip' && (ui.sel.slot === 'main' || ui.sel.slot === 'sub')) {
-    text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', r.x + 14 * s, warnY, 11 * s, T.textDim);
+    text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', textX, warnY, 11 * s, T.textDim);
   }
   actionsFor(state, ui).forEach((a, i) => button(ctx, L.actions[i], a.label, { s, kind: a.danger === true ? 'danger' : i === 0 ? 'primary' : 'normal' }));
 }

@@ -103,7 +103,7 @@ export function drawGoblinShop(ctx: CanvasRenderingContext2D, w: number, h: numb
     let textX = r.x + 12;
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(ic.x, ic.y, ic.w, ic.h);
-    if (drawItemIcon(ctx, ic, off.item.baseId, false, 2)) {
+    if (drawItemIcon(ctx, ic, off.item.baseId, false, 2, off.item.artifactId)) {
       ctx.strokeStyle = off.sold ? '#5a5044' : col;
       ctx.lineWidth = 1;
       ctx.strokeRect(ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1);

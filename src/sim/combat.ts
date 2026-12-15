@@ -902,8 +902,10 @@ function heroTurn(state: GameState, enc: Encounter): void {
 function spellVfxOf(id: SkillId | null): CombatFx['spellVfx'] {
   switch (id) {
     case 'fireball':
+    case 'emberBolt':
       return 'fireball';
     case 'frostNova':
+    case 'frostLance':
       return 'frost';
     case 'thunderbolt':
     case 'chainLightning':
@@ -959,15 +961,30 @@ function beginArtifactAction(state: GameState): { extraPct: number; pierceGuard:
   return { extraPct, pierceGuard };
 }
 
-/** 마법 시전 후 「별빛의 서」 2회 시전마다 모든 스킬 쿨타임 -1.0초 */
+/** 마법 시전 후 무기 유물 패시브 발동 (별빛의 서 · 태양의 홀 · 영겁의 대지팡이) */
 function afterMagicArtifactCast(state: GameState): void {
-  if (!inCombat(state) || !hasActiveArtifact(state, 'starlightTome')) return;
+  if (!inCombat(state)) return;
   const h = state.hero;
-  const cnt = (h.artCounters?.starlightTome ?? 0) + 1;
-  (h.artCounters ??= {}).starlightTome = cnt;
-  if (cnt % 2 === 0) {
-    for (const sid of SKILL_IDS) if (h.skillCds[sid] > 0) h.skillCds[sid] = Math.max(0, h.skillCds[sid] - 10);
-    log(state, 'perk', '별빛의 서! 모든 스킬 쿨타임 -1.0초');
+  if (hasActiveArtifact(state, 'starlightTome')) {
+    const cnt = (h.artCounters?.starlightTome ?? 0) + 1;
+    (h.artCounters ??= {}).starlightTome = cnt;
+    if (cnt % 2 === 0) {
+      for (const sid of SKILL_IDS) if (h.skillCds[sid] > 0) h.skillCds[sid] = Math.max(0, h.skillCds[sid] - 10);
+      log(state, 'perk', '별빛의 서! 모든 스킬 쿨타임 -1.0초');
+    }
+  }
+  if (hasActiveArtifact(state, 'solarScepter')) {
+    const cnt = (h.artCounters?.solarScepter ?? 0) + 1;
+    (h.artCounters ??= {}).solarScepter = cnt;
+    if (cnt % 2 === 0) {
+      h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, 25));
+      log(state, 'perk', '태양의 홀! 행동 게이지 +25%');
+    }
+  }
+  if (hasActiveArtifact(state, 'eternalStaff')) {
+    const sh = Math.max(1, pct(h.maxHp, 8));
+    h.shield = Math.min(h.maxHp, (h.shield ?? 0) + sh);
+    log(state, 'perk', `영겁의 대지팡이! 보호막 +${sh}`, { fx: { target: 'hero', kind: 'heal', amount: sh, label: '영겁의 성좌', magic: true } });
   }
 }
 
@@ -1143,8 +1160,9 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
             ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}),
           },
         });
+        const eternalBonus = rune.grade === 'perfect' && hasActiveArtifact(state, 'eternalStaff') ? 30 : 0;
         heroStrike(state, enc, target, w.damage, finalPct, poise, label, {
-          extraPct: artFx.extraPct,
+          extraPct: artFx.extraPct + eternalBonus,
           opener,
           dmgType: 'magic',
           pierceGuard: artFx.pierceGuard || rune.grade === 'perfect',
@@ -1213,7 +1231,7 @@ function useHeroSkill(
     return;
   }
   const opener = takeOpener(state, first);
-  let extra = (h.mods?.skillPowerPct ?? 0) + artFx.extraPct;
+  let extra = (h.mods?.skillPowerPct ?? 0) + artFx.extraPct + (rune?.grade === 'perfect' && hasActiveArtifact(state, 'eternalStaff') ? 30 : 0);
   let meleePoiseMult = 100;
   let meleePierce = false;
   let barbFrenzyBurst = false;
@@ -1373,6 +1391,7 @@ function heroStrike(
   }
   const hasGuillotine = hasActiveArtifact(state, 'executionerGuillotine');
   if (hasGuillotine && target.hp * 100 <= target.maxHp * 40) bonus += 35;
+  if (hasActiveArtifact(state, 'solarScepter') && hasDebuff(target.debuffs, 'burn')) bonus += 30;
   const barbEnraged = h.classId === 'barbarian' && (h.rage ?? 0) >= 50;
   if (barbEnraged) bonus += 18;
   let dmg = weakened(pct(pct(base, powerPct), 100 + bonus), h.debuffs);

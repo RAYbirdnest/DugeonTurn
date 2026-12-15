@@ -1,4 +1,4 @@
-// 고유 이름·발동형 패시브 전용 유물 10종 (나이트메어 전용 극저확률 드랍).
+// 고유 이름·발동형 패시브 전용 유물 12종 (나이트메어 전용 극저확률 드랍).
 // 순수 데이터·조회 모듈: DOM·Math.random·Date 미사용.
 import type { EquipSlot, Item } from './types';
 
@@ -12,7 +12,9 @@ export type ArtifactId =
   | 'sageCrown'
   | 'executionerGuillotine'
   | 'stormHunterBow'
-  | 'starlightTome';
+  | 'starlightTome'
+  | 'solarScepter'
+  | 'eternalStaff';
 
 export const ARTIFACT_IDS: readonly ArtifactId[] = [
   'guardianTear',
@@ -25,6 +27,8 @@ export const ARTIFACT_IDS: readonly ArtifactId[] = [
   'executionerGuillotine',
   'stormHunterBow',
   'starlightTome',
+  'solarScepter',
+  'eternalStaff',
 ];
 
 export interface ArtifactDef {
@@ -126,6 +130,24 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     weapon: true,
     passiveName: '성운 각인',
     passiveDesc: '마법 적중 시 25% 확률로 둔화+화상 부여 · 2회 시전마다 모든 스킬 쿨 -1.0초',
+  },
+  solarScepter: {
+    id: 'solarScepter',
+    name: '태양의 홀',
+    short: '태양의홀',
+    baseId: 'emberWand',
+    weapon: true,
+    passiveName: '태양 작열',
+    passiveDesc: '화상 대상 적중 시 추가 화염 폭발(+30%) · 2회 마법 시전마다 행동 게이지 +25%',
+  },
+  eternalStaff: {
+    id: 'eternalStaff',
+    name: '영겁의 대지팡이',
+    short: '영겁지팡이',
+    baseId: 'archmageStaff',
+    weapon: true,
+    passiveName: '영겁의 성좌',
+    passiveDesc: '마법진 완벽 시전 피해 +30% · 마법 시전 시 최대 체력 8% 보호막 생성',
   },
 };
 

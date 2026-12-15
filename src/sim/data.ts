@@ -28,7 +28,11 @@ export type WeaponId =
   | 'grimoire'
   | 'crystalStaff'
   | 'arcaneWand'
-  | 'ancientTome';
+  | 'ancientTome'
+  | 'emberWand'
+  | 'frostWand'
+  | 'runicStaff'
+  | 'archmageStaff';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -69,6 +73,8 @@ export type SkillId =
   | 'arcaneBlast'
   | 'manaPulse'
   | 'chainLightning'
+  | 'emberBolt'
+  | 'frostLance'
   | 'fireball'
   | 'frostNova'
   | 'arcaneShield'
@@ -194,6 +200,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   crystalStaff: { name: '수정 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 17, skill: 'arcaneBlast', guardPct: 0, dmgType: 'magic' },
   arcaneWand: { name: '비전 마법봉', ranged: true, minRange: 1, maxRange: 3, damage: 15, skill: 'chainLightning', guardPct: 0, dmgType: 'magic', onHit: { pct: 35, debuff: db('slow', 4) } },
   ancientTome: { name: '고대 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 14, skill: 'manaPulse', guardPct: 15, dmgType: 'magic' },
+  emberWand: { name: '화염의 완드', ranged: true, minRange: 1, maxRange: 3, damage: 12, skill: 'emberBolt', guardPct: 0, speedPct: 15, dmgType: 'magic', onHit: { pct: 40, debuff: db('burn', 4, 3) } },
+  frostWand: { name: '서리 마법봉', ranged: true, minRange: 1, maxRange: 3, damage: 15, skill: 'frostLance', guardPct: 0, speedPct: 8, dmgType: 'magic', onHit: { pct: 40, debuff: db('slow', 4) } },
+  runicStaff: { name: '룬 긴 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 18, skill: 'arcaneBlast', guardPct: 0, speedPct: -8, dmgType: 'magic' },
+  archmageStaff: { name: '대현자의 장지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 21, skill: 'chainLightning', guardPct: 0, speedPct: -12, dmgType: 'magic' },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------
@@ -275,6 +285,8 @@ export const SKILL_IDS: readonly SkillId[] = [
   'arcaneBlast',
   'manaPulse',
   'chainLightning',
+  'emberBolt',
+  'frostLance',
   'fireball',
   'frostNova',
   'arcaneShield',
@@ -322,6 +334,8 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   arcaneBlast: { name: '비전 폭발', cd: 75, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 45, dmgType: 'magic', desc: '응축된 마력을 터뜨려 선두와 바로 뒤 상대(45%)에게 마법 피해를 준다' },
   manaPulse: { name: '마력 파동', cd: 80, minRange: 1, maxRange: 3, powerPct: 95, poise: 24, distanceDelta: 1, pierceFollowersPct: 0, dmgType: 'magic', debuff: db('slow', 4), desc: '마력 충격파로 거리를 1 벌리고 4초 동안 둔화시킨다' },
   chainLightning: { name: '연쇄 번개', cd: 85, minRange: 1, maxRange: 3, powerPct: 135, poise: 14, distanceDelta: 0, pierceFollowersPct: 65, pierceAll: true, dmgType: 'magic', desc: '번개가 선두를 치고 후위 모두에게 65% 마법 피해를 연쇄한다' },
+  emberBolt: { name: '화염 탄환', cd: 65, minRange: 1, maxRange: 3, powerPct: 75, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '빠른 화염 탄환 2발을 쏘아 마법 피해와 4초 화상을 입힌다' },
+  frostLance: { name: '서리 창', cd: 75, minRange: 1, maxRange: 3, powerPct: 155, poise: 22, distanceDelta: 0, pierceFollowersPct: 45, pierceGuard: true, dmgType: 'magic', debuff: db('slow', 5), desc: '방어를 꿰뚫는 얼음 창을 날려 뒤의 상대(45%)까지 관통하고 5초 둔화시킨다' },
   fireball: { name: '화염구', cd: 80, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구를 날려 무리 전체(후위 40%)에 마법 피해와 4초 화상을 입힌다' },
   frostNova: { name: '서리 고리', cd: 90, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '차가운 서리 파동으로 거리를 1 벌리고 무리 전체를 5초 동안 둔화시킨다' },
   arcaneShield: { name: '마력 보호막', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 행동 게이지 50%를 돌려받는다' },
@@ -450,7 +464,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '마법사',
     short: '마',
     color: '#5caeff',
-    trait: '원거리 선공권 · 마법진 룬 시전(70~135%) · 주문력(지능·의지) · 천 장비 전용',
+    trait: '원거리 선공권 · 마법진 룬 시전(70~135%) · 주문력(지능·의지) · 천·가죽 착용 가능',
     // 지능·의지가 매우 높고 힘·활력이 낮다 (합 105)
     stats: { agi: 13, det: 16, dex: 14, str: 9, int: 23, vit: 10, wil: 20 },
     classSkill: 'fireball',

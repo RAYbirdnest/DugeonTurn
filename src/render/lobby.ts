@@ -1517,7 +1517,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
       ctx.fill();
-      if (drawItemIcon(ctx, ic, bid, false, 1.5)) {
+      if (drawItemIcon(ctx, ic, bid, false, 1.5, row.item?.artifactId)) {
         ctx.strokeStyle = row.color;
         ctx.lineWidth = 1;
         roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
@@ -1545,11 +1545,35 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const bonusNote = (info.valuableBonusPct ?? 0) > 0 ? ` · 보물 판매 +${info.valuableBonusPct}% 적용` : '';
     txt(ctx, ui.mode === 'buy' ? '물건을 골라 구매 · 산 물건은 창고로 들어간다' : `팔 물건을 고르세요 · 가치만큼 골드를 받는다${bonusNote}`, dx, M.detail.y + 12, 12 * s, T.textDim);
   } else {
+    const bid = row.item !== null ? row.item.baseId : row.consumable;
+    let tx = dx;
+    let tw = maxW;
+    const bodyH = Math.max(44, M.action.y - 6 * s - (M.detail.y + 8));
+    if (bid !== null && bodyH >= 44) {
+      const isz = Math.min(84 * s, bodyH);
+      const ic: Rect = { x: dx, y: M.detail.y + 8, w: isz, h: bodyH };
+      ctx.save();
+      const bg = ctx.createRadialGradient(ic.x + ic.w / 2, ic.y + ic.h / 2, 3, ic.x + ic.w / 2, ic.y + ic.h / 2, Math.max(ic.w, ic.h) * 0.72);
+      bg.addColorStop(0, `${row.color}2e`);
+      bg.addColorStop(1, 'rgba(14,11,8,0.92)');
+      ctx.fillStyle = bg;
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 5);
+      ctx.fill();
+      if (row.item !== null) drawRarityFx(ctx, ic, row.item.rarity, now);
+      drawItemIcon(ctx, ic, bid, false, 4, row.item?.artifactId);
+      ctx.strokeStyle = row.color;
+      ctx.lineWidth = 1.4;
+      roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 5);
+      ctx.stroke();
+      ctx.restore();
+      tx = ic.x + ic.w + 10;
+      tw = Math.max(60, M.detail.x + M.detail.w - 12 - tx);
+    }
     const dMax = 17;
-    txt(ctx, fit(ctx, row.title, maxW, 14 * s, true, false, dMax), dx, M.detail.y + 8, 14 * s, row.color, { bold: true, maxPx: dMax });
+    txt(ctx, fit(ctx, row.title, tw, 14 * s, true, false, dMax), tx, M.detail.y + 8, 14 * s, row.color, { bold: true, maxPx: dMax });
     const dTop = M.detail.y + 8 + fontPx(14 * s, dMax) + 4 * s;
     const lines = row.item !== null ? itemLines(row.item) : [ITEM_BASES[row.consumable ?? 'potion'].desc, '창고로 들어간다'];
-    drawLineBlock(ctx, lines, { x: dx, y: dTop, w: maxW, h: M.action.y - 4 * s - dTop }, 11 * s, { first: T.textSub, rest: T.text, star: T.goldHi, boldFirst: true, boldRest: true });
+    drawLineBlock(ctx, lines, { x: tx, y: dTop, w: tw, h: M.action.y - 4 * s - dTop }, 11 * s, { first: T.textSub, rest: T.text, star: T.goldHi, boldFirst: true, boldRest: true });
   }
   if (ui.mode === 'buy') {
     const can = row !== null && row.price <= info.gold;
@@ -1640,7 +1664,6 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
   // 하단 상세 + 제작 버튼
   panel(ctx, M.detail, { accent: selRec !== null ? JEWEL_SETS[selRec.setId].color : undefined });
   const dx = M.detail.x + 12;
-  const maxW = M.detail.w - 24;
   if (selRec === null) {
     txt(ctx, '매대에서 제작할 세트 장신구를 고르세요', dx, M.detail.y + 12, 12 * s, T.textDim);
     button(ctx, M.action, '제작하기', { s, disabled: true });
@@ -1650,21 +1673,42 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
   const setDef = JEWEL_SETS[selRec.setId];
   const wornCnt = equippedSetCount(state.equipment, selRec.setId);
   const can = canCraftRecipe(selRec, info.gold, info.mats);
+  const jBodyH = Math.max(44, M.action.y - 6 * s - (M.detail.y + 8));
+  const jIsz = Math.min(76 * s, jBodyH);
+  const jIc: Rect = { x: dx, y: M.detail.y + 8, w: jIsz, h: jBodyH };
+  const jRarCol = RARITY_COLOR[selRec.rarity];
+  ctx.save();
+  const jBg = ctx.createRadialGradient(jIc.x + jIc.w / 2, jIc.y + jIc.h / 2, 3, jIc.x + jIc.w / 2, jIc.y + jIc.h / 2, Math.max(jIc.w, jIc.h) * 0.72);
+  jBg.addColorStop(0, `${jRarCol}2e`);
+  jBg.addColorStop(1, 'rgba(14,11,8,0.92)');
+  ctx.fillStyle = jBg;
+  roundRect(ctx, jIc.x, jIc.y, jIc.w, jIc.h, 5);
+  ctx.fill();
+  drawRarityFx(ctx, jIc, selRec.rarity, now);
+  drawItemIcon(ctx, jIc, selRec.baseId, false, 4);
+  ctx.strokeStyle = jRarCol;
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, jIc.x + 0.5, jIc.y + 0.5, jIc.w - 1, jIc.h - 1, 5);
+  ctx.stroke();
+  ctx.restore();
+  const jx = jIc.x + jIc.w + 10;
+  const jMaxW = Math.max(60, M.detail.x + M.detail.w - 12 - jx);
+
   const dMax = 16;
   txt(
     ctx,
-    fit(ctx, `[${RARITY_LABEL[selRec.rarity]}] ${base.name} · ${setDef.name} 세트 (${wornCnt}/3 착용)`, maxW, 13.5 * s, true, false, dMax),
-    dx,
+    fit(ctx, `[${RARITY_LABEL[selRec.rarity]}] ${base.name} · ${setDef.name} 세트 (${wornCnt}/3 착용)`, jMaxW, 13.5 * s, true, false, dMax),
+    jx,
     M.detail.y + 8,
     13.5 * s,
-    RARITY_COLOR[selRec.rarity],
+    jRarCol,
     { bold: true, maxPx: dMax },
   );
   let y = M.detail.y + 8 + fontPx(13.5 * s, dMax) + 5 * s;
   const fs = (UI.compact ? 10.5 : 11.5) * s;
   const fMax = 13;
   const lh = fontPx(fs, fMax) + 4 * s;
-  txt(ctx, fit(ctx, `★ 3세트 (${setDef.effectName}): ${setDef.effectDesc}`, maxW, fs, true, false, fMax), dx, y, fs, setDef.color, { bold: true, maxPx: fMax });
+  txt(ctx, fit(ctx, `★ 3세트 (${setDef.effectName}): ${setDef.effectDesc}`, jMaxW, fs, true, false, fMax), jx, y, fs, setDef.color, { bold: true, maxPx: fMax });
   y += lh;
 
   // 필요 골드 + 재료 (충족 시 금빛, 부족 시 붉은빛)
@@ -1673,14 +1717,14 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
     const have = info.mats[m] ?? 0;
     parts.push({ t: `${matShortName(m)} ${have}/${need}`, ok: have >= (need ?? 0) });
   }
-  let cx = dx;
+  let cx = jx;
   let cy = y;
   ctx.font = font(fs, true, false, fMax);
   for (const p of parts) {
     const str = `${p.t}   `;
     const tw = ctx.measureText(str).width;
-    if (cx > dx && cx + tw > dx + maxW) {
-      cx = dx;
+    if (cx > jx && cx + tw > jx + jMaxW) {
+      cx = jx;
       cy += lh;
     }
     if (cy + fontPx(fs, fMax) > M.action.y - 3) break;
