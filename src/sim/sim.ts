@@ -116,18 +116,11 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
   };
 }
 
-/** 던전 입장 시 가방에 빈 골드 주머니(0/500G) 1개를 자동 지급한다 (입장 전 충전 불가) */
-export function ensureGoldPouch(state: GameState, onOverflow?: (item: Item) => void): void {
+/** QA 9: 던전 입장 시 장비창 골드 주머니 전용 칸에 빈 골드 주머니(0/500G)를 지급한다 (가방 칸 미차지) */
+export function ensureGoldPouch(state: GameState, _onOverflow?: (item: Item) => void): void {
+  void _onOverflow;
   state.bag = state.bag.filter((e) => e.item.baseId !== 'goldPouch' && e.item.baseId !== 'dungeonGold');
-  const pouch = makeItem(state, 'goldPouch', 'common', 0);
-  if (!placeInBag(state, pouch) && state.bag.length > 0) {
-    const last = state.bag.pop();
-    if (last !== undefined) {
-      if (onOverflow !== undefined) onOverflow(last.item);
-      else state.stashLeft.push(last.item);
-    }
-    placeInBag(state, pouch);
-  }
+  state.equipment.pouch = makeItem(state, 'goldPouch', 'plain', 0);
 }
 
 export function createGame(opts: GameOptions): GameState {
@@ -212,7 +205,7 @@ export function createGame(opts: GameOptions): GameState {
 
 export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot, Item>> | null): void {
   if (loadout === null) return;
-  for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag')]) {
+  for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag' && x !== 'pouch')]) {
     const saved = loadout[slot];
     if (saved === undefined) continue;
     const it = cloneItem(state, saved);
@@ -235,7 +228,7 @@ export function grantStarterSupplies(state: GameState): { equipped: number; toBa
     else state.stashLeft.push(it);
     toStash++;
   };
-  for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag')]) {
+  for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag' && x !== 'pouch')]) {
     const base = cls.starter[slot];
     if (base === undefined) continue;
     const it = makeItem(state, base);

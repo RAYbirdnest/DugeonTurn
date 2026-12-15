@@ -8,7 +8,7 @@ import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotEx
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
 import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
-import { campBonusOf, FACILITIES, FACILITY_MAX, herbStored, type FacilityId } from './hideout';
+import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, stashMaxOf, type FacilityId } from './hideout';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
 import type { StatKey } from './sim/stats';
@@ -83,8 +83,8 @@ import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
-import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
-import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, stackCount } from './sim/items';
+import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
+import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, stackCount } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
@@ -197,6 +197,8 @@ let lobbyTab: LobbyTab = 'home';
 /** 직업 탭: 아래 보기(퍽·스킬)와 눌러 본 스탯 */
 let classView: 'perk' | 'skill' = 'perk';
 let statSel: StatKey | null = null;
+/** 은신처 탭 보기: 0 기본 시설(4) · 1 확장 시설(5) */
+let hideoutTab: 0 | 1 = 0;
 /** 탭을 바꾼 시각 (내용이 어둠에서 떠오르는 연출) */
 let tabChangedAt = -9999;
 let finalized = false;
@@ -322,7 +324,7 @@ let runXp: RunXpView | null = null;
 
 function createLobbyState(classId: ClassId): GameState {
   seed = fixedSeed || Date.now() >>> 0;
-  return createGame({
+  const st = createGame({
     seed,
     classId,
     timeScalePct,
@@ -335,6 +337,8 @@ function createLobbyState(classId: ClassId): GameState {
     camp: campBonusOf(profile.hideout, profile.trainXp),
     mapTable: profile.hideout.mapTable,
   });
+  st.stashMax = stashMaxOf(profile.hideout);
+  return st;
 }
 
 function isLobby(): boolean {
@@ -452,6 +456,7 @@ function hideoutInfo(): HideoutInfo {
 function refreshCamp(): void {
   setCamp(state, campBonusOf(profile.hideout, profile.trainXp));
   state.mapTable = profile.hideout.mapTable;
+  state.stashMax = stashMaxOf(profile.hideout);
 }
 
 function upgradeFacility(id: FacilityId): void {
@@ -548,6 +553,7 @@ function normalDungeonGearError(): string | null {
     return RARITIES.indexOf(it.rarity) > maxIdx;
   };
   for (const s2 of EQUIP_SLOTS) {
+    if (s2 === 'pouch') continue;
     const it = state.equipment[s2];
     if (it !== null && isBlockedEquip(it)) {
       return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (장착: [${RARITY_LABEL[it.rarity]}] ${itemBase(it).name})`;
@@ -633,7 +639,7 @@ function finalizeRun(): void {
   });
   if (trainUps.length > 0) toast(`훈련 스킬 레벨 업: ${trainUps.join(' · ')}`, 'ok');
   if (profile.hideout.herbHalves > herbBefore && herbStored(profile.hideout) > Math.floor(herbBefore / 2)) toast(`약초밭: 물약이 자랐다 (수확 가능 ${herbStored(profile.hideout)}개)`, 'info');
-  if (profile.stash.length > STASH_MAX) toast(`창고가 넘쳤다 (${profile.stash.length}/${STASH_MAX}) · 전리품은 모두 넣어 두었다. ${STASH_MAX}개 이하로 정리할 때까지 구매·보상을 받을 수 없다`, 'err');
+  if (profile.stash.length > stashMaxOf(profile.hideout)) toast(`창고가 넘쳤다 (${profile.stash.length}/${stashMaxOf(profile.hideout)}) · 전리품은 모두 넣어 두었다. ${stashMaxOf(profile.hideout)}개 이하로 정리할 때까지 구매·보상을 받을 수 없다`, 'err');
   saveProfile(profile);
   const after = classLevel(profile, cls);
   const unlocked: string[] = [];
@@ -677,12 +683,13 @@ function restockIfNeeded(): void {
 /** 창고에 몇 개 더 넣을 수 있는지 (넘쳤으면 0) */
 function stashFree(): number {
   const stash = accessibleContainer(state);
-  return stash === undefined ? 0 : Math.max(0, STASH_MAX - stash.items.length);
+  return stash === undefined ? 0 : Math.max(0, stashMaxOf(profile.hideout) - stash.items.length);
 }
 
 function stashFullToast(): void {
   const n = accessibleContainer(state)?.items.length ?? 0;
-  toast(`창고가 가득 찼다 (${n}/${STASH_MAX}) · 팔거나 정리한 뒤에 받을 수 있다`, 'err');
+  const cap = stashMaxOf(profile.hideout);
+  toast(`창고가 가득 찼다 (${n}/${cap}) · 팔거나 정리한 뒤에 받을 수 있다`, 'err');
   haptic('err');
 }
 
@@ -691,7 +698,7 @@ function addToStash(make: (ctx: { lootRng: number; nextItemId: number; phaseIdx:
   if (stash === undefined) return null;
   const ctx2 = { lootRng: 0, nextItemId: state.nextItemId, phaseIdx: 0 };
   const item = make(ctx2);
-  if (!stashHasRoom(stash, item)) {
+  if (!stashHasRoom(stash, item, stashMaxOf(profile.hideout))) {
     stashFullToast();
     return null;
   }
@@ -709,7 +716,7 @@ function storeAllToStash(): void {
   let moved = 0;
   let full = false;
   for (const it of list) {
-    if (!stashHasRoom(stash, it)) {
+    if (!stashHasRoom(stash, it, stashMaxOf(profile.hideout))) {
       full = true;
       break;
     }
@@ -725,8 +732,14 @@ function storeAllToStash(): void {
   else if (full) stashFullToast();
 }
 
-function merchInfo(): { gold: number; merchants: typeof profile.merchants; restockAds: number; dailyLeft: number } {
-  return { gold: profile.gold, merchants: profile.merchants, restockAds: Math.max(0, AD_DAILY_LIMIT.restock - adsToday(profile, todayKey()).restock), dailyLeft: giftLeft() };
+function merchInfo(): { gold: number; merchants: typeof profile.merchants; restockAds: number; dailyLeft: number; sellBonusPct: number } {
+  return {
+    gold: profile.gold,
+    merchants: profile.merchants,
+    restockAds: Math.max(0, AD_DAILY_LIMIT.restock - adsToday(profile, todayKey()).restock),
+    dailyLeft: giftLeft(),
+    sellBonusPct: sellBonusPct(profile.hideout),
+  };
 }
 
 // ---- 광고 보상 (지금은 테스트 광고) ------------------------------------------------
@@ -775,7 +788,7 @@ function claimDaily(): void {
       addToStash((c) => makeItem(c, 'potion', 'common', 2));
       const got: string[] = [];
       for (let i = 0; i < 2; i++) {
-        const id = MATERIAL_IDS[Math.floor(Math.random() * MATERIAL_IDS.length)];
+        const id = COMMON_MATERIAL_IDS[Math.floor(Math.random() * COMMON_MATERIAL_IDS.length)];
         addToStash((c) => makeItem(c, id, 'common', 1));
         got.push(ITEM_BASES[id].name);
       }
@@ -817,10 +830,12 @@ function merchSell(): void {
   const row = selectedRow(state, merch, merchInfo());
   if (stash === undefined || row === null || row.item === null) return merchMessage('팔 물건을 먼저 고르세요', 'err');
   const item = row.item;
+  const bonus = sellBonusPct(profile.hideout);
+  const price = bonus > 0 ? Math.floor((itemValue(item) * (100 + bonus)) / 100) : itemValue(item);
   stash.items = stash.items.filter((it) => it !== item);
-  profile.gold += itemValue(item);
+  profile.gold += price;
   merch.sel = null;
-  merchMessage(`${itemTitle(item)}을(를) ${itemValue(item)}골드에 팔았다`, 'gold');
+  merchMessage(`${itemTitle(item)}을(를) ${price}골드에 팔았다${bonus > 0 ? ` (감정대 +${bonus}%)` : ''}`, 'gold');
   saveLobby();
 }
 
@@ -829,10 +844,11 @@ function sellValuables(): void {
   if (stash === undefined) return;
   const sold = stash.items.filter((it) => itemBase(it).slot === 'valuable');
   if (sold.length === 0) return merchMessage('창고에 보물이 없다', 'err');
-  const total = sold.reduce((a, it) => a + itemValue(it), 0);
+  const bonus = sellBonusPct(profile.hideout);
+  const total = sold.reduce((a, it) => a + (bonus > 0 ? Math.floor((itemValue(it) * (100 + bonus)) / 100) : itemValue(it)), 0);
   stash.items = stash.items.filter((it) => itemBase(it).slot !== 'valuable');
   profile.gold += total;
-  merchMessage(`보물 ${sold.length}개를 ${total}골드에 팔았다`, 'gold');
+  merchMessage(`보물 ${sold.length}개를 ${total}골드에 팔았다${bonus > 0 ? ` (감정대 +${bonus}%)` : ''}`, 'gold');
   saveLobby();
 }
 
@@ -1901,8 +1917,12 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       return;
     }
     case 'hideout': {
-      const hit = hitHideout(cssW, cssH, x, y);
+      const hit = hitHideout(cssW, cssH, x, y, hideoutTab);
       if (hit === null) return;
+      if (hit.kind === 'tab') {
+        hideoutTab = hit.tab;
+        return;
+      }
       if (hit.kind === 'upgrade') upgradeFacility(hit.id);
       else if (hit.kind === 'harvest') harvestHerbs();
       else {
@@ -1966,7 +1986,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
 function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
   const h = state.hero;
   const stash = accessibleContainer(state);
-  const equipCount = EQUIP_SLOTS.filter((s2) => state.equipment[s2] !== null).length;
+  const equipCount = EQUIP_SLOTS.filter((s2) => s2 !== 'pouch' && state.equipment[s2] !== null).length;
   const questsReady = MERCHANT_IDS.filter((id) => {
     const st = profile.merchants[id];
     const q = currentQuest(id, st);
@@ -2006,9 +2026,10 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
 function hideoutLine(): string {
   const hd = profile.hideout;
   const n = herbStored(hd);
-  if (n > 0) return `약초밭 수확 ${n}개 · 시설 Lv ${hd.bed + hd.herb + hd.mapTable + hd.training}/12`;
-  const built = hd.bed + hd.herb + hd.mapTable + hd.training;
-  return built === 0 ? '시설을 지어 던전에서 작은 이점' : `침상 ${hd.bed} · 약초 ${hd.herb} · 지도 ${hd.mapTable} · 훈련 ${hd.training}`;
+  const tot = hideoutTotalLevel(hd);
+  const maxTot = FACILITY_IDS.length * FACILITY_MAX;
+  if (n > 0) return `약초밭 수확 ${n}개 · 시설 Lv ${tot}/${maxTot}`;
+  return tot === 0 ? '시설 9종을 지어 던전·창고 이점 확보' : `시설 총 Lv ${tot}/${maxTot} · 창고 ${stashMaxOf(hd)}칸`;
 }
 
 /** 로비에 보일 파티 (혼자면 null) */
@@ -2286,8 +2307,9 @@ function resetClass(): void {
   const stash = accessibleContainer(state);
   if (stash === undefined) return;
   for (const slot of EQUIP_SLOTS) {
+    if (slot === 'pouch') continue;
     const it = state.equipment[slot];
-    if (it === null) continue;
+    if (it === null || it.baseId === 'goldPouch') continue;
     state.equipment[slot] = null;
     stash.items.push(it);
   }
@@ -3406,7 +3428,7 @@ function frame(now: number): void {
         statSel,
       });
     } else if (lobbyTab === 'hideout') {
-      drawHideout(ctx, cssW, cssH, hideoutInfo());
+      drawHideout(ctx, cssW, cssH, hideoutInfo(), hideoutTab);
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
@@ -4169,9 +4191,10 @@ async function refreshDuelists(): Promise<void> {
 
 function myCardData(): { classId: ClassId; loadout: Profile['loadouts'][ClassId] & object; rating: number; wins: number; losses: number } {
   const classId = (duelCtx?.lobby ?? state).hero.classId;
-  // 배낭은 능력치가 없어 결투에 쓰이지 않는다. 장비 칸 11개까지만 올린다 (보안 규칙: loadout 11칸 이하)
-  const { bag: _bag, ...loadout } = profile.loadouts[classId] ?? {};
+  // 배낭·골드 주머니는 능력치가 없어 결투에 쓰이지 않는다. 장비 칸 11개까지만 올린다 (보안 규칙: loadout 11칸 이하)
+  const { bag: _bag, pouch: _pouch, ...loadout } = profile.loadouts[classId] ?? {};
   void _bag;
+  void _pouch;
   return { classId, loadout, rating: profile.duel.rating, wins: profile.duel.wins, losses: profile.duel.losses };
 }
 
@@ -5162,8 +5185,9 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   enterDungeon(state, difficulty, dungeonTheme);
   const loadout: Partial<Record<EquipSlot, Item>> = {};
   for (const s2 of EQUIP_SLOTS) {
+    if (s2 === 'pouch') continue;
     const it = state.equipment[s2];
-    if (it !== null) loadout[s2] = it;
+    if (it !== null && it.baseId !== 'goldPouch') loadout[s2] = it;
   }
   const join: GuestMsg = {
     t: 'join',

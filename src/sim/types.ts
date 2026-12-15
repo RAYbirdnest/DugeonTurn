@@ -45,7 +45,7 @@ export type Cmd =
   | { kind: 'goblinClose' }
   | null;
 
-export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag';
+export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
 
 /** 걸려 있는 디버프 (남은 틱 · 초당 피해 · 독 중첩) */
 export interface Debuff {
@@ -348,6 +348,8 @@ export interface CampBonus {
   potionPct: number;
   /** 훈련 스킬 경험치 +% (훈련장) */
   trainXpPct: number;
+  /** 은신처 보물 감정대 행운 보너스 (최대 120) */
+  luck?: number;
 }
 
 export interface Monster {
@@ -604,6 +606,8 @@ export interface GameState {
   dungeonTheme?: DungeonTheme;
   /** 은신처 지도 탁자 레벨 (방장 것): 탈출구 힌트가 정확해진다 */
   mapTable: number;
+  /** 은신처 대형 금고가 반영된 로비 창고 최대 칸 수 (기본 100 · 최대 160) */
+  stashMax?: number;
   /** 결투장·훈련장: 상대 정의 (일반 던전은 null) */
   rival: MonsterDef | null;
   /** 로비 훈련장(허수아비) 모드 여부 (피해 0 · 무한 체력 · 딜 체킹/패턴 연습) */

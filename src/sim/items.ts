@@ -2,7 +2,7 @@
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
-import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type NamedLoot } from './data';
+import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
@@ -218,9 +218,20 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   potion: consumable('회복 물약', '물약', 10, '최대 체력의 35%를 회복하고 출혈·독을 멈춘다 · 탐험·전투 중 사용 (1번 키)'),
   axe: consumable('작은 손도끼', '손도끼', 6, '던져서 물리 피해 12 · 전사·바바리안만 쓸 수 있다 (2번 키)', ['warrior', 'barbarian']),
   star: consumable('투척 표창', '표창', 6, '던져서 물리 피해 9 · 무력화 피해가 크다 · 도적만 쓸 수 있다 (2번 키)', ['rogue']),
-  ironScrap: material('철 조각', '철조각', 5, '은신처 시설 재료 (침상·지도 탁자·훈련장) · 제작·강화는 다음 업데이트'),
-  toughLeather: material('질긴 가죽', '가죽', 5, '은신처 시설 재료 (침상·약초밭·훈련장) · 제작·강화는 다음 업데이트'),
-  arcaneDust: material('마력 가루', '마력가루', 8, '은신처 시설 재료 (약초밭·지도 탁자) · 제작·강화는 다음 업데이트'),
+  ironScrap: material('철 조각', '철조각', 5, '기본 재료 · 은신처 시설(침상·훈련장·대장간 모루·대형 금고) 및 제작에 쓰인다'),
+  toughLeather: material('질긴 가죽', '가죽', 5, '기본 재료 · 은신처 시설(침상·약초밭·보물 감정대) 및 제작에 쓰인다'),
+  arcaneDust: material('마력 가루', '마력가루', 8, '기본 재료 · 은신처 시설(약초밭·지도 탁자·연금술·서재) 및 제작에 쓰인다'),
+  // 0.51 (QA 1): 몬스터 특색별 드랍 재료 10종 (일반·네임드 7종 + 보스 전용 3종)
+  goblinGear: material('고블린 톱니', '톱니', 7, '고블린·두목 그루크 드랍 · 대장간 모루·대형 금고 및 장신구 제작 재료'),
+  rottenBone: material('부패한 뼈', '부패뼈', 7, '해골·구울·식인귀 모르그 드랍 · 보물 감정대·전술 서재 및 장신구 제작 재료'),
+  venomGland: material('독샘', '독샘', 8, '동굴 거미·거대 쥐·산성 점액 드랍 · 연금술 작업대 및 장신구 제작 재료'),
+  wraithEssence: material('망령의 정수', '망령정수', 10, '망령·원혼 밴시·광신도 드랍 · 연금술 작업대·전술 서재 및 장신구 제작 재료'),
+  orcFang: material('오크 송곳니', '송곳니', 10, '오크 도끼병·미믹·추격자 드랍 · 대장간 모루·대형 금고 및 장신구 제작 재료'),
+  cursedPlate: material('저주받은 철편', '저주철편', 12, '저주받은 성 기사·가고일 드랍 · 대장간 모루·대형 금고 및 고급 제작 재료'),
+  crimsonCrystal: material('핏빛 결정', '핏빛결정', 14, '흡혈귀 귀족·영주 발레리안 드랍 · 보물 감정대·전술 서재 및 고급 제작 재료'),
+  kingCrownShard: material('왕관의 파편', '왕관파편', 30, '보스 「해골 왕」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
+  golemCore: material('살덩이 핵', '살덩이핵', 30, '보스 「살덩이 골렘」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
+  vladChaliceShard: material('진홍의 성배 조각', '성배조각', 35, '보스 「백작 블라드」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
   key: consumable('녹슨 열쇠', '열쇠', 60, '가방에 넣고 잠긴 방의 문으로 걸어가면 문이 열린다 (1개 소모) · 엘리트·네임드·보스·상자에서 드물게 나온다'),
   goldPouch: {
     name: '골드 주머니',
@@ -234,7 +245,7 @@ export const ITEM_BASES: Record<string, ItemBase> = {
     damage: 0,
     classes: null,
     stack: GOLD_POUCH_MAX,
-    desc: '던전에서 모은 금화를 담는 주머니 (최대 500골드) · 탈출 시 보유 골드로 자동 합산',
+    desc: '장비창 골드 주머니 전용 칸(가방 칸 미차지 · 최대 500골드) · 탈출 시 보유 골드로 자동 합산',
   },
   dungeonGold: {
     name: '금화',
@@ -273,8 +284,42 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     ITEM_BASES[id].slot !== 'gold' &&
     isPlayableBase(ITEM_BASES[id]),
 );
-/** 재료 종류 */
+/** 전체 재료 종류 (기본 3종 + 몬스터 특색 7종 + 보스 전용 3종 = 13종) */
 export const MATERIAL_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'material');
+/** 상자·기본 이벤트에 나오는 공통 재료 3종 */
+export const BASE_MATERIAL_IDS: readonly string[] = ['ironScrap', 'toughLeather', 'arcaneDust'];
+/** 보스 처치 전용 희귀 재료 3종 */
+export const BOSS_MATERIAL_IDS: readonly string[] = ['kingCrownShard', 'golemCore', 'vladChaliceShard'];
+/** 보스 전용을 제외한 일반/몬스터 재료 10종 (일일 보상·유품 이벤트용) */
+export const COMMON_MATERIAL_IDS: readonly string[] = MATERIAL_IDS.filter((id) => !BOSS_MATERIAL_IDS.includes(id));
+
+/** 몬스터 종류별 고유 드랍 재료 매핑 (QA 1) */
+export const MONSTER_MATERIAL: Readonly<Partial<Record<MonsterKind, string>>> = {
+  goblin: 'goblinGear',
+  namedGoblin: 'goblinGear',
+  skeletonArcher: 'rottenBone',
+  skeletonWarrior: 'rottenBone',
+  ghoul: 'rottenBone',
+  namedGhoul: 'rottenBone',
+  rat: 'venomGland',
+  spider: 'venomGland',
+  slime: 'venomGland',
+  wraith: 'wraithEssence',
+  namedWraith: 'wraithEssence',
+  cultist: 'wraithEssence',
+  banshee: 'wraithEssence',
+  orc: 'orcFang',
+  namedOrc: 'orcFang',
+  mimic: 'orcFang',
+  stalker: 'orcFang',
+  cursedKnight: 'cursedPlate',
+  gargoyle: 'cursedPlate',
+  vampireNoble: 'crimsonCrystal',
+  lordValerian: 'crimsonCrystal',
+  boneKing: 'kingCrownShard',
+  fleshGolem: 'golemCore',
+  countVlad: 'vladChaliceShard',
+};
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
 
@@ -613,7 +658,7 @@ export function itemValue(item: Item): number {
 export function itemLines(item: Item): string[] {
   const b = itemBase(item);
   if (b.slot === 'pouch') {
-    return [`보유 금화 · ${stackCount(item)} / ${GOLD_POUCH_MAX} 골드`, b.desc, '입장 전에는 채울 수 없다 · 탈출 성공 시 자동 합산 · 사망 시 소실'];
+    return [`장비 전용 칸 · ${stackCount(item)} / ${GOLD_POUCH_MAX} 골드`, b.desc, '가방 칸을 차지하지 않는다 · 입장 전 충전 불가 · 탈출 시 합산 · 사망 시 소실'];
   }
   if (b.slot === 'gold') {
     return [`금화 · ${stackCount(item)} 골드`, b.desc];
@@ -862,10 +907,11 @@ function bump(r: Rarity): Rarity {
   return DROP_RARITIES[Math.min(DROP_RARITIES.length - 1, Math.max(0, idx) + 1)];
 }
 
-function maybeMaterial(state: GameState, pct: number, max: number, out: Item[]): void {
-  if (pct <= 0 || lootInt(state, 0, 99) >= pct || MATERIAL_IDS.length === 0) return;
-  const id = MATERIAL_IDS[lootInt(state, 0, MATERIAL_IDS.length - 1)];
-  out.push(makeItem(state, id, 'common', lootInt(state, 1, max)));
+function maybeMaterial(state: GameState, pct: number, max: number, out: Item[], fixedId?: string): void {
+  if (pct <= 0 || lootInt(state, 0, 99) >= pct) return;
+  const id = fixedId ?? BASE_MATERIAL_IDS[lootInt(state, 0, BASE_MATERIAL_IDS.length - 1)];
+  if (id === undefined || ITEM_BASES[id] === undefined) return;
+  out.push(makeItem(state, id, 'plain', lootInt(state, 1, max)));
 }
 
 function maybeKey(state: GameState, pct: number, out: Item[]): void {
@@ -943,15 +989,17 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
   if (m.kind === 'rival') return [];
   const def = defOf(state, m);
   const items: Item[] = [];
+  const themeMat = MONSTER_MATERIAL[m.kind];
   if (m.kind === 'stalker') {
     const out = [rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable')];
+    maybeMaterial(state, 100, 2, out, themeMat);
     maybeGold(state, 100, 35, 60, out);
     return out;
   }
   if (def.named !== undefined) {
     items.push(namedItem(state, def.named), rollItem(state, 'rare'));
     maybeKey(state, 25, items);
-    maybeMaterial(state, 100, 4, items);
+    maybeMaterial(state, 100, 4, items, themeMat);
     maybeGold(state, 100, 40, 70, items);
     return items;
   }
@@ -970,6 +1018,7 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
     maybeMaterial(state, 100, 5, items);
+    if (themeMat !== undefined) items.push(makeItem(state, themeMat, 'plain', nm ? 2 : 1));
     maybeGold(state, 100, 70, 120, items);
     return items;
   }
@@ -977,13 +1026,14 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     const n = lootInt(state, 3, 4);
     for (let i = 0; i < n; i++) items.push(rollItem(state, 'uncommon'));
     maybeKey(state, 10, items);
+    maybeMaterial(state, 65, 2, items, themeMat);
     maybeGold(state, 100, 20, 40, items);
     return items;
   }
   if (m.tier === 'nightmare') {
     items.push(rollItem(state, 'rare'), rollItem(state, 'rare'), rollItem(state, 'uncommon', 'valuable'));
     maybeKey(state, 8, items);
-    maybeMaterial(state, 60, 3, items);
+    maybeMaterial(state, 75, 3, items, themeMat);
     maybeGold(state, 100, 25, 45, items);
     return items;
   }
@@ -991,13 +1041,13 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     items.push(rollItem(state, 'uncommon'));
     if (lootInt(state, 0, 99) < 40) items.push(rollItem(state));
     maybeKey(state, 3, items);
-    maybeMaterial(state, 30, 2, items);
+    maybeMaterial(state, 55, 2, items, themeMat);
     maybeGold(state, 85, 14, 28, items);
     return items;
   }
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT) items.push(rollItem(state));
   if (lootInt(state, 0, 99) < MONSTER_DROP_PCT / 2) items.push(rollItem(state));
-  maybeMaterial(state, 8, 1, items);
+  maybeMaterial(state, 32, 1, items, themeMat);
   if (state.difficulty === 'nightmare') maybeGold(state, 65, 8, 18, items);
   else maybeGold(state, 55, 4, 12, items);
   return items;

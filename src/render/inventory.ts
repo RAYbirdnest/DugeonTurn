@@ -15,7 +15,7 @@ import {
   sortActive,
   sortStatLabel,
   sortSummary,
-  STASH_MAX,
+  stashMaxOfState,
   type ItemCategory,
   type SortSpec,
   EQUIP_SLOT_LABEL,
@@ -265,7 +265,9 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip',
       equip[slot] = view === 'equip' ? { x: rx + ci * (slotW + slotGap), y: gridY + ri * (slotH + slotGap), w: slotW, h: slotH } : OFF;
     }),
   );
-  const stats = view === 'equip' ? { x: rx + 3 * (slotW + slotGap) + 4, y: gridY, w: statsW - 4, h: availH } : OFF;
+  const pouchH = Math.min(46, Math.max(MIN_TOUCH, slotH * 0.85));
+  equip.pouch = view === 'equip' ? { x: rx + 3 * (slotW + slotGap) + 4, y: gridY, w: statsW - 4, h: pouchH } : OFF;
+  const stats = view === 'equip' ? { x: rx + 3 * (slotW + slotGap) + 4, y: gridY + pouchH + 6, w: statsW - 4, h: Math.max(60, availH - pouchH - 6) } : OFF;
   // 상세 팝업 (화면 가운데)
   const pw = Math.min(540, w - 32);
   const ph = Math.min(h - top - 16, 250);
@@ -335,14 +337,17 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
   const slotW = (rightW - 8 * s) / 2;
   const y0 = cy + 22 * s;
   const slotGapY = 5 * s;
-  const slotH = Math.max(32 * s, Math.min(39 * s, (detail.y - y0 - 144 * s - 5 * slotGapY) / 6));
+  const pouchH = Math.max(26 * s, 30 * s);
+  const slotH = Math.max(29 * s, Math.min(36 * s, (detail.y - y0 - 132 * s - pouchH - 6 * slotGapY) / 6));
   const colA: EquipSlot[] = ['main', 'sub', 'ring1', 'ring2', 'neck', 'cloak'];
   const colB: EquipSlot[] = ['head', 'chest', 'legs', 'feet', 'hands', 'bag'];
   const equip = {} as Record<EquipSlot, Rect>;
   colA.forEach((slot, i) => (equip[slot] = { x: rightX, y: y0 + i * (slotH + slotGapY), w: slotW, h: slotH }));
   colB.forEach((slot, i) => (equip[slot] = { x: rightX + slotW + 8 * s, y: y0 + i * (slotH + slotGapY), w: slotW, h: slotH }));
-  const statsY = y0 + 6 * (slotH + slotGapY) + 4 * s;
-  const stats = { x: rightX, y: statsY, w: rightW, h: Math.max(126 * s, detail.y - statsY - 8 * s) };
+  const pouchY = y0 + 6 * (slotH + slotGapY);
+  equip.pouch = { x: rightX, y: pouchY, w: rightW, h: pouchH };
+  const statsY = pouchY + pouchH + 6 * s;
+  const stats = { x: rightX, y: statsY, w: rightW, h: Math.max(118 * s, detail.y - statsY - 8 * s) };
   const bw = 132 * s;
   const bh = 38 * s;
   const actions: Rect[] = [];
@@ -478,6 +483,7 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out;
     case 'equip':
+      if (sel.slot === 'pouch') return out;
       if ((sel.slot === 'main' || sel.slot === 'sub') && state.hero.classId !== 'ranger' && !lobby) return out;
       out.push({ label: '해제', cmd: { kind: 'unequip', slot: sel.slot } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
@@ -828,6 +834,31 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
     const r = L.equip[slot];
     const it = state.equipment[slot];
     const sel = ui.sel !== null && ui.sel.where === 'equip' && ui.sel.slot === slot;
+    if (slot === 'pouch') {
+      const goldDrop = dragItem !== null && dragItem.baseId === 'dungeonGold' && it !== null && stackRoom(it) > 0;
+      rowPlate(ctx, r, { selected: sel, accent: it !== null ? '#ffd24a' : 'rgba(201,160,82,0.45)', dim: it === null });
+      if (goldDrop) {
+        ctx.save();
+        ctx.strokeStyle = T.ok;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 160);
+        roundRect(ctx, r.x - 1, r.y - 1, r.w + 2, r.h + 2, 4);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const gCur = it !== null ? stackCount(it) : 0;
+      const gRatio = Math.min(1, gCur / GOLD_POUCH_MAX);
+      if (it !== null && gRatio > 0) {
+        ctx.fillStyle = 'rgba(255,210,74,0.16)';
+        ctx.fillRect(r.x + 2, r.y + 2, (r.w - 4) * gRatio, r.h - 4);
+      }
+      const pMax = Math.max(10, Math.floor(r.h * 0.44));
+      const leftStr = `🪙 ${EQUIP_SLOT_LABEL.pouch}`;
+      const rightStr = it !== null ? `${gCur}/${GOLD_POUCH_MAX}G` : state.phase === 'lobby' ? '입장 시 지급' : '0/500G';
+      text(ctx, fit(ctx, leftStr, r.w * 0.52, 11.5 * s, true, false, pMax), r.x + 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, it !== null ? '#ffe082' : T.textDim, 'left', true, 'middle', pMax);
+      text(ctx, fit(ctx, rightStr, r.w * 0.46, 11.5 * s, true, false, pMax), r.x + r.w - 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, gCur >= GOLD_POUCH_MAX ? '#ff9a8a' : it !== null ? '#ffd24a' : T.textFaint, 'right', true, 'middle', pMax);
+      continue;
+    }
     const canDrop = dragItem !== null && ui.drag?.from !== 'equip' && slotsForItem(state, dragItem).includes(slot);
     rowPlate(ctx, r, { selected: sel, accent: it === null ? undefined : RARITY_COLOR[it.rarity], dim: it === null });
     if (canDrop) {
@@ -882,12 +913,13 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
   }
   if (isStash) {
     // 창고 개수: 넘치면 빨갛게 (탈출 전리품은 넘쳐도 들어온다)
+    const cap = stashMaxOfState(state);
     const n = c.items.length;
-    const over = n > STASH_MAX;
+    const over = n > cap;
     ctx.font = font(14 * s, true, true);
     const cx = L.compact ? r.x + 8 : r.x + 12 * s + ctx.measureText(c.label).width + 8 * s;
     const cy = L.compact ? L.sort.y + L.sort.h / 2 - 6 : r.y + 15 * s;
-    txt(ctx, `${n}/${STASH_MAX}${over ? ' · 넘침: 정리 필요' : ''}`, cx, cy, (L.compact ? 11 : 11.5) * s, over ? T.dangerHi : n >= STASH_MAX * 0.9 ? '#ffcf6a' : T.textDim, { bold: over || n >= STASH_MAX * 0.9 });
+    txt(ctx, `${n}/${cap}${over ? ' · 넘침: 정리 필요' : ''}`, cx, cy, (L.compact ? 11 : 11.5) * s, over ? T.dangerHi : n >= cap * 0.9 ? '#ffcf6a' : T.textDim, { bold: over || n >= cap * 0.9 });
   }
   const items = visibleItems(c, ui);
   const rows = perPage(L, isStash);
@@ -1432,7 +1464,12 @@ function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): D
     return { kind: 'grid', target, x: fx - d.grabDx, y: fy - d.grabDy, rot: d.rot, ok: false };
   }
   for (const slot of EQUIP_SLOTS) {
-    if (inRect(L.equip[slot], d.px, d.py)) return { kind: 'equip', slot, ok: d.from !== 'equip' && slotsForItem(state, item).includes(slot) };
+    if (inRect(L.equip[slot], d.px, d.py)) {
+      if (slot === 'pouch' && item.baseId === 'dungeonGold' && state.equipment.pouch !== null) {
+        return { kind: 'stack', targetId: state.equipment.pouch.id, ok: stackRoom(state.equipment.pouch) > 0 };
+      }
+      return { kind: 'equip', slot, ok: d.from !== 'equip' && slotsForItem(state, item).includes(slot) };
+    }
   }
   if (inRect(L.container, d.px, d.py)) return { kind: 'container', ok: d.from !== 'container' && item.baseId !== 'goldPouch' };
   return null;
@@ -1446,6 +1483,14 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
   const drop = dropTarget(state, L, d, item);
   const b = itemBase(item);
   if (drop !== null && drop.kind === 'stack') {
+    const pouchIt = state.equipment.pouch;
+    if (pouchIt !== null && pouchIt.id === drop.targetId) {
+      const r = L.equip.pouch;
+      ctx.fillStyle = drop.ok ? 'rgba(80,200,110,0.35)' : 'rgba(230,70,70,0.35)';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      const n = Math.min(stackRoom(pouchIt), stackCount(item));
+      text(ctx, drop.ok ? `합산 +${n}G` : '주머니 가득 참', r.x + r.w / 2, r.y - 14 * L.s, 11 * L.s, drop.ok ? '#6fe08a' : '#ff8a8a', 'center', true);
+    }
     const e = state.bag.find((x) => x.item.id === drop.targetId);
     if (e !== undefined) {
       const r = entryRect(L.bag, L.cell, e);
@@ -1724,7 +1769,7 @@ export function quickMoveCmd(state: GameState, ui: InvUi): Exclude<Cmd, null> | 
     case 'pocket':
       return { kind: 'unpocket', itemId: item.id };
     case 'equip':
-      return sel.slot === 'main' || sel.slot === 'sub' ? null : { kind: 'unequip', slot: sel.slot };
+      return sel.slot === 'main' || sel.slot === 'sub' || sel.slot === 'pouch' ? null : { kind: 'unequip', slot: sel.slot };
   }
 }
 

@@ -3,7 +3,7 @@
 import type { CampBonus, GameState, TrainKey } from './types';
 
 export function emptyCamp(): CampBonus {
-  return { hpPct: 0, staminaMaxPct: 0, staminaRegenPct: 0, powerPct: 0, judgeMs: 0, lootPct: 0, potionPct: 0, trainXpPct: 0 };
+  return { hpPct: 0, staminaMaxPct: 0, staminaRegenPct: 0, powerPct: 0, judgeMs: 0, lootPct: 0, potionPct: 0, trainXpPct: 0, luck: 0 };
 }
 
 export const TRAIN_KEYS: readonly TrainKey[] = ['endurance', 'strength', 'vitality', 'reflex', 'search', 'firstAid'];
@@ -105,10 +105,11 @@ export function cleanCamp(raw: unknown): CampBonus {
   n('hpPct', 21);
   n('staminaMaxPct', 24);
   n('staminaRegenPct', 51);
-  n('powerPct', 12);
+  n('powerPct', 22);
   n('judgeMs', 24);
   n('lootPct', 36);
-  n('potionPct', 48);
+  n('potionPct', 83);
   n('trainXpPct', 30);
+  n('luck', 120);
   return c;
 }
