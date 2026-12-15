@@ -456,6 +456,8 @@ function npcGrid(id: MerchantId, blink: boolean): Grid {
 
 /** 상인 얼굴: WebP 손그림 일러스트 우선 렌더링 (실패 시에만 도트 폴백) */
 export function drawNpcFace(ctx: CanvasRenderingContext2D, r: Rect, id: MerchantId, now: number): void {
+  if (id === 'arcane') return drawArcaneMerchantFace(ctx, r, now);
+  if (id === 'broker') return drawBrokerFace(ctx, r, now);
   const looked = lookupNpcPortrait(id);
   ctx.fillStyle = '#16121e';
   ctx.fillRect(r.x, r.y, r.w, r.h);
@@ -626,6 +628,206 @@ export function drawJewelerFace(ctx: CanvasRenderingContext2D, r: Rect, now: num
 
   ctx.restore();
   ctx.strokeStyle = 'rgba(217,140,255,0.65)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+}
+
+/** 마법 서적상 셀렌 초상화 (Canvas 2D 다크 판타지 비전 후드 + 빛나는 성좌 마도서) */
+export function drawArcaneMerchantFace(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
+  const cx = r.x + r.w * 0.5;
+  const cy = r.y + r.h * 0.52;
+  const s = Math.min(r.w, r.h) / 100;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+
+  // 깊은 밤하늘 성좌 배경
+  const bg = ctx.createRadialGradient(cx, cy - 12 * s, 5 * s, cx, cy, 68 * s);
+  bg.addColorStop(0, '#1f446b');
+  bg.addColorStop(0.6, '#12223a');
+  bg.addColorStop(1, '#090f1c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+
+  // 배경 별빛 점
+  const tw = 0.55 + 0.45 * Math.sin(now / 320);
+  ctx.fillStyle = `rgba(170,235,255,${0.55 * tw})`;
+  for (const [bx, by] of [[0.18, 0.2], [0.82, 0.24], [0.24, 0.72]]) {
+    ctx.beginPath();
+    ctx.arc(r.x + r.w * bx, r.y + r.h * by, 1.8 * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 푸른 비전 로브 & 후드
+  ctx.fillStyle = '#1d365c';
+  ctx.beginPath();
+  ctx.ellipse(cx, r.y + r.h + 4 * s, 46 * s, 34 * s, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 12 * s, 30 * s, 33 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#72d8ff';
+  ctx.lineWidth = Math.max(1.2, 1.8 * s);
+  ctx.stroke();
+
+  // 얼굴 + 은발
+  ctx.fillStyle = '#ebd4be';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 4 * s, 19 * s, 22 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#cfdcf0';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 20 * s, 21 * s, 11 * s, 0, Math.PI, 0);
+  ctx.fill();
+
+  // 빛나는 청옥 눈동자
+  const blink = now % 3900 < 120;
+  ctx.fillStyle = '#5ee0ff';
+  if (blink) {
+    ctx.fillRect(cx - 11 * s, cy - 5 * s, 6 * s, 2 * s);
+    ctx.fillRect(cx + 5 * s, cy - 5 * s, 6 * s, 2 * s);
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx - 8 * s, cy - 5 * s, 2.6 * s, 0, Math.PI * 2);
+    ctx.arc(cx + 8 * s, cy - 5 * s, 2.6 * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 이마 비전 룬 표식
+  ctx.strokeStyle = '#9ceeff';
+  ctx.lineWidth = Math.max(1, 1.4 * s);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 16 * s);
+  ctx.lineTo(cx + 3.2 * s, cy - 12 * s);
+  ctx.lineTo(cx, cy - 8 * s);
+  ctx.lineTo(cx - 3.2 * s, cy - 12 * s);
+  ctx.closePath();
+  ctx.stroke();
+
+  // 우하단 떠 있는 빛나는 마도서
+  const bx = r.x + r.w - 19 * s;
+  const by = r.y + r.h - 17 * s;
+  ctx.fillStyle = `rgba(114,216,255,${0.2 + 0.16 * tw})`;
+  ctx.beginPath();
+  ctx.arc(bx, by, 13 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#254a78';
+  ctx.fillRect(bx - 8 * s, by - 6 * s, 16 * s, 12 * s);
+  ctx.strokeStyle = '#ffd24a';
+  ctx.lineWidth = Math.max(1, 1.4 * s);
+  ctx.strokeRect(bx - 8 * s, by - 6 * s, 16 * s, 12 * s);
+  ctx.beginPath();
+  ctx.moveTo(bx, by - 6 * s);
+  ctx.lineTo(bx, by + 6 * s);
+  ctx.stroke();
+
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(114,216,255,0.65)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+}
+
+/** 암시장 중개인 마르코 초상화 (Canvas 2D 다크 판타지 그림자 중절모·황금 외알안경·금화) */
+export function drawBrokerFace(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
+  const cx = r.x + r.w * 0.5;
+  const cy = r.y + r.h * 0.52;
+  const s = Math.min(r.w, r.h) / 100;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+
+  // 촛불 암시장 배경
+  const bg = ctx.createRadialGradient(cx, cy - 8 * s, 5 * s, cx, cy, 66 * s);
+  bg.addColorStop(0, '#4f3818');
+  bg.addColorStop(0.6, '#23190e');
+  bg.addColorStop(1, '#100b07');
+  ctx.fillStyle = bg;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+
+  // 높은 깃 어두운 코트
+  ctx.fillStyle = '#221c19';
+  ctx.beginPath();
+  ctx.ellipse(cx, r.y + r.h + 4 * s, 46 * s, 33 * s, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#5c1f24';
+  ctx.beginPath();
+  ctx.moveTo(cx - 12 * s, r.y + r.h - 24 * s);
+  ctx.lineTo(cx, r.y + r.h - 6 * s);
+  ctx.lineTo(cx + 12 * s, r.y + r.h - 24 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  // 얼굴 + 얇은 콧수염
+  ctx.fillStyle = '#d9b48c';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 3 * s, 20 * s, 23 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#30241c';
+  ctx.lineWidth = Math.max(1.5, 2.2 * s);
+  ctx.beginPath();
+  ctx.moveTo(cx - 10 * s, cy + 7 * s);
+  ctx.quadraticCurveTo(cx, cy + 4 * s, cx + 10 * s, cy + 7 * s);
+  ctx.stroke();
+
+  // 챙 넓은 중절모
+  ctx.fillStyle = '#1b1614';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 20 * s, 34 * s, 8 * s, -0.05, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 28 * s, 20 * s, 12 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#e0b75a';
+  ctx.lineWidth = Math.max(1.2, 1.8 * s);
+  ctx.beginPath();
+  ctx.moveTo(cx - 19 * s, cy - 22 * s);
+  ctx.lineTo(cx + 19 * s, cy - 22 * s);
+  ctx.stroke();
+
+  // 왼쪽 눈 + 오른쪽 황금 외알안경
+  const blink = now % 4400 < 120;
+  ctx.fillStyle = '#1f1612';
+  if (blink) {
+    ctx.fillRect(cx - 11 * s, cy - 5 * s, 6 * s, 2 * s);
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx - 8 * s, cy - 5 * s, 2.5 * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const mx = cx + 8.5 * s;
+  const my = cy - 5 * s;
+  ctx.fillStyle = 'rgba(255,218,110,0.32)';
+  ctx.beginPath();
+  ctx.arc(mx, my, 7.5 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ffd24a';
+  ctx.lineWidth = Math.max(1.5, 2 * s);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(mx + 6 * s, my + 5 * s);
+  ctx.lineTo(mx + 9 * s, my + 24 * s);
+  ctx.stroke();
+
+  // 우하단 반짝이는 금화
+  const glint = 0.65 + 0.35 * Math.sin(now / 250);
+  const gx = r.x + r.w - 17 * s;
+  const gy = r.y + r.h - 17 * s;
+  ctx.fillStyle = `rgba(255,210,74,${0.22 + 0.2 * glint})`;
+  ctx.beginPath();
+  ctx.arc(gx, gy, 12 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffd24a';
+  ctx.beginPath();
+  ctx.arc(gx, gy, 7.5 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#fff3c4';
+  ctx.lineWidth = Math.max(1, 1.3 * s);
+  ctx.stroke();
+
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(255,210,74,0.65)';
   ctx.lineWidth = 2;
   ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
 }

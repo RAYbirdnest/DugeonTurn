@@ -65,7 +65,7 @@ import {
   type LobbyTab,
   type MerchUi,
 } from './render/lobby';
-import { affinityLevel, currentQuest, fetchHave, levelPerk, markRestock, MERCHANT_IDS, MERCHANTS, questDone, questText, rollStock, type MerchantId } from './merchants';
+import { affinityLevel, brokerValuableBonusPct, currentQuest, fetchHave, levelPerk, markRestock, MERCHANT_IDS, MERCHANTS, questDone, questText, rollStock, type MerchantId } from './merchants';
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
@@ -86,7 +86,7 @@ import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rollItemOf, stackCount } from './sim/items';
-import { canCraftRecipe, JEWEL_SETS, jewelRecipesForSet } from './sim/sets';
+import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
@@ -760,14 +760,25 @@ function storeAllToStash(): void {
   else if (full) stashFullToast();
 }
 
-function merchInfo(): { gold: number; merchants: typeof profile.merchants; restockAds: number; dailyLeft: number; sellBonusPct: number; mats: Record<string, number> } {
+function merchInfo(): {
+  gold: number;
+  merchants: typeof profile.merchants;
+  restockAds: number;
+  dailyLeft: number;
+  sellBonusPct: number;
+  valuableBonusPct: number;
+  mats: Record<string, number>;
+  lobbyItems: Item[];
+} {
   return {
     gold: profile.gold,
     merchants: profile.merchants,
     restockAds: Math.max(0, AD_DAILY_LIMIT.restock - adsToday(profile, todayKey()).restock),
     dailyLeft: giftLeft(),
     sellBonusPct: sellBonusPct(profile.hideout),
+    valuableBonusPct: brokerValuableBonusPct(profile.merchants.broker.affinity),
     mats: stashMats(),
+    lobbyItems: lobbyInventoryItems(),
   };
 }
 
@@ -912,12 +923,15 @@ function merchSell(): void {
   const row = selectedRow(state, merch, merchInfo());
   if (stash === undefined || row === null || row.item === null) return merchMessage('팔 물건을 먼저 고르세요', 'err');
   const item = row.item;
-  const bonus = sellBonusPct(profile.hideout);
+  const hideBonus = sellBonusPct(profile.hideout);
+  const valBonus = itemBase(item).slot === 'valuable' ? brokerValuableBonusPct(profile.merchants.broker.affinity) : 0;
+  const bonus = hideBonus + valBonus;
   const price = bonus > 0 ? Math.floor((itemValue(item) * (100 + bonus)) / 100) : itemValue(item);
   stash.items = stash.items.filter((it) => it !== item);
   profile.gold += price;
   merch.sel = null;
-  merchMessage(`${itemTitle(item)}을(를) ${price}골드에 팔았다${bonus > 0 ? ` (감정대 +${bonus}%)` : ''}`, 'gold');
+  const note = bonus > 0 ? ` (판매가 +${bonus}%)` : '';
+  merchMessage(`${itemTitle(item)}을(를) ${price}골드에 팔았다${note}`, 'gold');
   saveLobby();
 }
 
@@ -926,11 +940,11 @@ function sellValuables(): void {
   if (stash === undefined) return;
   const sold = stash.items.filter((it) => itemBase(it).slot === 'valuable');
   if (sold.length === 0) return merchMessage('창고에 보물이 없다', 'err');
-  const bonus = sellBonusPct(profile.hideout);
+  const bonus = sellBonusPct(profile.hideout) + brokerValuableBonusPct(profile.merchants.broker.affinity);
   const total = sold.reduce((a, it) => a + (bonus > 0 ? Math.floor((itemValue(it) * (100 + bonus)) / 100) : itemValue(it)), 0);
   stash.items = stash.items.filter((it) => itemBase(it).slot !== 'valuable');
   profile.gold += total;
-  merchMessage(`보물 ${sold.length}개를 ${total}골드에 팔았다${bonus > 0 ? ` (감정대 +${bonus}%)` : ''}`, 'gold');
+  merchMessage(`보물 ${sold.length}개를 ${total}골드에 팔았다${bonus > 0 ? ` (판매가 +${bonus}%)` : ''}`, 'gold');
   saveLobby();
 }
 
@@ -2025,15 +2039,10 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       switch (hit.kind) {
         case 'merchant':
           if (merch.merchant !== hit.id) {
-            const firstSel = hit.id === 'jeweler' ? (jewelRecipesForSet(merch.jewelSet)[0]?.baseId ?? null) : null;
+            const firstSel = hit.id === 'jeweler' ? (JEWEL_RECIPES[0]?.baseId ?? null) : null;
             merch = { ...merch, merchant: hit.id, page: 0, sel: firstSel };
           }
           return;
-        case 'jewelSet': {
-          const firstSel = jewelRecipesForSet(hit.setId)[0]?.baseId ?? null;
-          merch = { ...merch, jewelSet: hit.setId, sel: firstSel };
-          return;
-        }
         case 'craft':
           craftJewel();
           return;
@@ -2082,10 +2091,11 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
   const h = state.hero;
   const stash = accessibleContainer(state);
   const equipCount = EQUIP_SLOTS.filter((s2) => s2 !== 'pouch' && state.equipment[s2] !== null).length;
+  const lobbyItems = lobbyInventoryItems();
   const questsReady = MERCHANT_IDS.filter((id) => {
     const st = profile.merchants[id];
     const q = currentQuest(id, st);
-    return q !== null && questDone(st, q, stash?.items ?? []);
+    return q !== null && questDone(st, q, lobbyItems);
   }).length;
   return {
     now,

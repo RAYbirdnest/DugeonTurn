@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.55단계 (v0.55 · Gemini NEON 034 · 개편 2/3: 신규 상인 2종 & 보석 세공사 매대 나열식 개편)**
+
+- 신규 상인 2종 추가 & 보석 세공사 오린 매대 나열식 UI 개편(`src/merchants.ts`·`src/render/portraitImages.ts`·`src/render/portrait.ts`·`src/render/quests.ts`·`src/render/lobby.ts`·`src/main.ts`): `마법 서적상 셀렌`(마법 무기·활/석궁·천 방어구 6칸 · 전용 의뢰 4종 · `drawArcaneMerchantFace`)과 `암시장 중개인 마르코`(반지·목걸이·배낭 4칸 + 일반 제작 재료 2종 + 녹슨 열쇠 · 우호도별 보물 판매가 +5/12/20% · 전용 의뢰 4종 · `drawBrokerFace`) 추가(총 상인 5명 + 오린 6명, 기존 v3 저장본 자동 호환), 보석 세공사 오린 상단 4세트 토글 버튼을 제거하고 12종 전체 매대 나열식 목록으로 개편, 의뢰 빠른 보기 5상인 높이 보정
+
 **4.54단계 (v0.54 · Gemini NEON 033 · 개편 1/3: 은신처 Lv 5·12종 & 훈련 스킬 10종·너프)**
 
 - 은신처 Lv 5 확장·버프 대폭 너프·신규 시설 3종(총 12종) & 훈련 스킬 만렙 절반 너프·수색 대폭 너프·신규 4종(총 10종)(`src/hideout.ts`·`src/sim/camp.ts`·`src/sim/types.ts`·`src/sim/inventory.ts`·`src/sim/combat.ts`·`src/sim/sim.ts`·`src/sim/phases.ts`·`src/sim/sites.ts`·`src/profile.ts`·`src/render/hideout.ts`·`src/render/overlays.ts`·`src/main.ts`): `FACILITY_MAX = 5` 확장 및 전 시설 버프 너프, 신규 시설 `방구 수리대`(피해 감소)·`정화의 화로`(상태이상 지속 감소)·`정찰 망루`(탈출 단축·후퇴+) 추가 및 4탭 UI 적용, 훈련 스킬 Lv 30 추가 보너스 +20%→+10% 절반 너프 및 `수색` base 30→10(Lv30 +11%) 대폭 너프, 신규 훈련 스킬 4종(`인내`·`약점 간파`·`기민함`·`생존 본능`) 추가 및 2페이지 UI 연동(기존 v3 저장본 100% 멱등 호환)
