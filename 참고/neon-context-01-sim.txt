@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 1d9509e (v0.49). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 10215줄
+# neon-context-01-sim.txt · 코드 기준 커밋 60bb8af (v0.50). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 10285줄
 
 
 ===== FILE: src/sim/boss.ts (1032줄) =====
@@ -1152,7 +1152,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1771줄) =====
+===== FILE: src/sim/combat.ts (1782줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1666,6 +1666,15 @@ function enterGroggy(state: GameState, enc: Encounter, m: Monster, prefix?: stri
 function makeGroggy(state: GameState, enc: Encounter, m: Monster, why: string, extraTicks = 0): void {
   if (!m.alive || m.groggy > 0) return;
   enterGroggy(state, enc, m, why, extraTicks);
+}
+
+/** 로비 훈련장 전용: 버튼으로 허수아비를 즉시 그로기 상태로 전환해 직업별 피니시를 연습한다 */
+export function forceTrainingGroggy(state: GameState): void {
+  if (state.training !== true || state.encounter === null) return;
+  const m = state.monsters[state.encounter.leaderId];
+  if (m === undefined || !m.alive) return;
+  m.groggy = 0;
+  enterGroggy(state, state.encounter, m, '연습', 15);
 }
 
 function applyBossPoise(state: GameState, enc: Encounter, m: Monster, amount: number, why: string): void {
@@ -2383,12 +2392,13 @@ function damageMonster(
   const def = defOf(state, m);
   const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
   m.hp -= finalDmg;
+  if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
   log(state, 'heroHit', `${label}: ${def.name}에게 ${finalDmg}`, {
     fx: { target: 'enemy', kind, amount: finalDmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
   if (!rawBossDmg) addBossThreat(state, enc, m, finalDmg, poise);
-  if (m.hp <= 0) {
+  if (m.hp <= 0 && state.training !== true) {
     killMonster(state, enc, m);
     return;
   }
@@ -2512,6 +2522,7 @@ function leaderTurn(state: GameState, enc: Encounter): void {
     }
     return;
   }
+  if (state.training === true && state.trainingPassive === true) return;
   if (isCheckPausing(enc)) return;
   if (m.groggy > 0 || m.castingCheckId !== -1 || bossIsChanneling(m)) return;
   const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
@@ -2569,9 +2580,9 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     }
     return;
   }
-  const dmg = mitigate(h, weakened(pct(pct(def.atk, d < def.minRange ? 50 : 100), bossDamageDealtPct(m)), m.debuffs));
-  log(state, 'monsterHit', `${def.name} 공격: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
-  takeHit(state, dmg);
+  const dmg = state.training === true ? 0 : mitigate(h, weakened(pct(pct(def.atk, d < def.minRange ? 50 : 100), bossDamageDealtPct(m)), m.debuffs));
+  log(state, 'monsterHit', `${def.name} 공격: ${dmg > 0 ? `피해 ${dmg}` : '피해 없음 (연습)'}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
+  if (dmg > 0) takeHit(state, dmg);
   if (!inCombat(state)) return;
   onVladDealDamage(state, m, dmg);
   lowHpPerks(state);
@@ -2687,7 +2698,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   const rear = c.type === 'support' || m.id !== enc.leaderId;
   if (rear && state.monsters[enc.leaderId]?.groggy > 0) return;
   const raw = weakened(rear ? pct(c.damage, FOLLOWER_DMG_PCT) : c.damage, m.debuffs);
-  const dmg = cut >= 100 ? 0 : mitigate(h, pct(pct(raw, 100 - cut), 100 - missCut));
+  const dmg = state.training === true || cut >= 100 ? 0 : mitigate(h, pct(pct(raw, 100 - cut), 100 - missCut));
   const counter = grade === 'perfect' && c.type !== 'support';
   addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'great' ? 2 : grade === 'good' ? 1 : 0);
   log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
@@ -7881,7 +7892,7 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/sim.ts (772줄) =====
+===== FILE: src/sim/sim.ts (827줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
@@ -8240,6 +8251,61 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
   state.monsters = [m];
   startEncounter(state, m, 1, false);
   state.events.length = 0;
+  return state;
+}
+
+/** 로비 훈련장 전용 허수아비 정의: 피해 0 · 4종 방어 패턴 연습 · 무한 체력 · 그로기 연습 */
+export function trainingDummyDef(): MonsterDef {
+  return {
+    name: '훈련 허수아비',
+    glyph: '허',
+    color: '#d4ad64',
+    hp: 99999,
+    poise: 90,
+    atk: 0,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 36,
+    moveFill: 0,
+    guardPct: 0,
+    difficulty: 20,
+    boss: true,
+    supportDamage: 0,
+    traits: ['피해 없음', '4종 패턴 연습', '무한 체력'],
+    skills: [
+      { name: '연습 강타', check: 'parry', castTicks: 20, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
+      { name: '연습 휩쓸기', check: 'swipe', castTicks: 18, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
+      { name: '연습 연속 타격', check: 'multi', castTicks: 18, damage: 0, cd: 70, minRange: 1, maxRange: 3, beats: 3 },
+      { name: '연습 스왑 강타', check: 'swap', castTicks: 16, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
+    ],
+    xp: 0,
+  };
+}
+
+/** 로비 훈련장 전투 상태 생성 (장비·스킬·퍽·은신처 보너스를 그대로 반영해 실제 딜을 측정한다) */
+export function createTraining(opts: {
+  seed: number;
+  classId: ClassId;
+  loadout: Partial<Record<EquipSlot, Item>> | null;
+  perks?: readonly string[];
+  classSkills?: readonly SkillId[];
+  camp?: CampBonus;
+}): GameState {
+  const state = createDuel({
+    seed: opts.seed,
+    classId: opts.classId,
+    loadout: opts.loadout,
+    rival: trainingDummyDef(),
+    perks: opts.perks,
+    classSkills: opts.classSkills,
+    camp: opts.camp,
+  });
+  state.training = true;
+  state.trainingPassive = false;
+  // 원거리 직업은 최적 사거리 2에서 시작해 바로 실전 감각으로 연습 가능
+  if (state.encounter !== null && (opts.classId === 'ranger' || opts.classId === 'mage')) {
+    state.encounter.distance = 2;
+  }
   return state;
 }
 
@@ -9350,7 +9416,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (725줄) =====
+===== FILE: src/sim/types.ts (729줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { Derived, Stats } from './stats';
@@ -9957,8 +10023,12 @@ export interface GameState {
   dungeonTheme?: DungeonTheme;
   /** 은신처 지도 탁자 레벨 (방장 것): 탈출구 힌트가 정확해진다 */
   mapTable: number;
-  /** 결투장: 상대 장비로 만든 고스트 정의 (일반 던전은 null) */
+  /** 결투장·훈련장: 상대 정의 (일반 던전은 null) */
   rival: MonsterDef | null;
+  /** 로비 훈련장(허수아비) 모드 여부 (피해 0 · 무한 체력 · 딜 체킹/패턴 연습) */
+  training?: boolean;
+  /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */
+  trainingPassive?: boolean;
   tick: number;
   width: number;
   height: number;

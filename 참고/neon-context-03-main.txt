@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 1d9509e (v0.49). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5185줄
+# neon-context-03-main.txt · 코드 기준 커밋 60bb8af (v0.50). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5357줄
 
 
-===== FILE: src/main.ts (5185줄) =====
+===== FILE: src/main.ts (5357줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -75,6 +75,7 @@ import { chatInputRect } from './render/social';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
 import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
+import { createTrainingStats, drawClassTutorial, drawTrainingHud, hitClassTutorial, hitTrainingHud, tutorialPageCount, type ClassTutorialState, type TrainingStats } from './render/tutorial';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
@@ -82,13 +83,13 @@ import { preloadCastleImages } from './render/castleImages';
 import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
 import { defOf } from './sim/monsters';
-import { heroActionInfo } from './sim/combat';
+import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, stackCount } from './sim/items';
-import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
+import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -129,6 +130,8 @@ interface Settings {
   dungeonTheme: DungeonTheme;
   /** 설명 카드를 본 판정 종류 */
   seenChecks: string[];
+  /** 첫 전투 상세 튜토리얼을 본 직업 목록 (QA 2) */
+  seenClassTutorials: string[];
   /** 글자 크기 배율 (옵션) */
   fontScale: number;
   /** 탐험 던전 확대 배율 (옵션, 기본 1.5) */
@@ -136,7 +139,7 @@ interface Settings {
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], fontScale: 1, mapZoom: 1.5 };
+  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5 };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -147,6 +150,7 @@ function loadSettings(): Settings {
       out.stashSort = sortToString(sortFromString(v.stashSort));
       if (typeof v.dmSeen === 'number' && Number.isFinite(v.dmSeen)) out.dmSeen = v.dmSeen;
       if (Array.isArray(v.seenChecks)) out.seenChecks = v.seenChecks.filter((x): x is string => typeof x === 'string').slice(0, 10);
+      if (Array.isArray(v.seenClassTutorials)) out.seenClassTutorials = v.seenClassTutorials.filter((x): x is string => typeof x === 'string').slice(0, 10);
       if (Array.isArray(v.blocked)) out.blocked = v.blocked.filter((x): x is string => typeof x === 'string').slice(0, 200);
       if (typeof v.seenVersion === 'string') out.seenVersion = v.seenVersion;
       if (typeof v.seenNoticeAt === 'number' && Number.isFinite(v.seenNoticeAt)) out.seenNoticeAt = v.seenNoticeAt;
@@ -278,6 +282,7 @@ function resetCombatUiState(clearPopups = true): void {
   judge = null;
   lastCheckId = -1;
   checkCard = null;
+  classTutorial = null;
   slashClear();
 }
 
@@ -304,6 +309,14 @@ interface DuelCtx {
   startedAt: number;
 }
 let duelCtx: DuelCtx | null = null;
+/** 로비 훈련장(허수아비 연습): 로비 상태를 맡겨 두고 피해 0 · 실시간 딜 체킹 연습 */
+interface TrainingCtx {
+  lobby: GameState;
+  stats: TrainingStats;
+}
+let trainingCtx: TrainingCtx | null = null;
+/** 직업별 첫 전투 상세 튜토리얼(4페이지) 카드 상태 */
+let classTutorial: ClassTutorialState | null = null;
 /** 항복은 두 번 눌러야 한다 */
 let forfeitArmedAt = -9999;
 /** 방금 끝난 판의 경험치 (결과 화면) */
@@ -609,7 +622,7 @@ function startRun(paid = false): void {
 
 /** 판이 끝나면 한 번만 결과를 저장한다 */
 function finalizeRun(): void {
-  if (finalized || duelCtx !== null) return;
+  if (finalized || duelCtx !== null || trainingCtx !== null) return;
   finalized = true;
   const cls = state.hero.classId;
   const before = classLevel(profile, cls);
@@ -908,6 +921,7 @@ let checkCard: { type: CheckType; paused: boolean; until: number } | null = null
 let lastCheckId = -1;
 
 function watchNewCheck(now: number): void {
+  if (classTutorial !== null) return;
   const c = currentCheck();
   if (c === null) {
     lastCheckId = -1;
@@ -931,6 +945,28 @@ function closeCheckCard(): boolean {
   acc = 0;
   lastFrame = performance.now();
   return true;
+}
+
+/** 직업별 첫 전투 상세 튜토리얼을 연다 (force=false면 해당 직업 최초 1회만 자동 표시) */
+function openClassTutorial(classId: ClassId, force = false): void {
+  if (!force && settings.seenClassTutorials.includes(classId)) return;
+  if (!settings.seenClassTutorials.includes(classId)) {
+    settings.seenClassTutorials = [...settings.seenClassTutorials, classId];
+    saveSettings();
+  }
+  const solo = guest === null && host === null && state.party === null;
+  if (!solo && !force) {
+    toast(`${CLASSES[classId].name} 조작 가이드: 로비 훈련장에서 상세 튜토리얼을 연습할 수 있다`, 'info');
+    return;
+  }
+  classTutorial = { classId, page: 0, paused: solo || trainingCtx !== null };
+}
+
+function closeClassTutorial(): void {
+  if (classTutorial === null) return;
+  classTutorial = null;
+  acc = 0;
+  lastFrame = performance.now();
 }
 
 function judgeFor(c: Check): { id: number; startTick: number; beats: Grade[]; sent: boolean } {
@@ -1494,6 +1530,26 @@ function inventoryActive(): boolean {
 
 window.addEventListener('keydown', (e) => {
   if (isAsking() || isTyping() || isAdOpen()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
+  if (classTutorial !== null) {
+    if (e.repeat) return;
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      closeClassTutorial();
+      return;
+    }
+    if (e.code === 'ArrowLeft') {
+      e.preventDefault();
+      classTutorial.page = Math.max(0, classTutorial.page - 1);
+      return;
+    }
+    if (e.code === 'ArrowRight' || e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault();
+      if (classTutorial.page + 1 >= tutorialPageCount(classTutorial.classId)) closeClassTutorial();
+      else classTutorial.page++;
+      return;
+    }
+    return;
+  }
   if (!e.repeat && closeCheckCard()) {
     e.preventDefault();
     return;
@@ -1641,6 +1697,9 @@ window.addEventListener('keydown', (e) => {
         break;
       case 'KeyX':
         retreatOrForfeit();
+        break;
+      case 'Escape':
+        if (trainingCtx !== null) finishTraining();
         break;
     }
     return;
@@ -2007,6 +2066,10 @@ function onHomeDown(x: number, y: number): void {
     claimStarterSupply();
     return;
   }
+  if (hit.kind === 'training') {
+    startTraining();
+    return;
+  }
   if (hit.kind === 'solo') {
     startRun();
     return;
@@ -2257,6 +2320,16 @@ canvas.addEventListener('pointerdown', (e) => {
   const { x, y } = pointerPos(e);
   const touch = e.pointerType !== 'mouse';
   pointerDown(x, y, !touch);
+  if (classTutorial !== null) {
+    const th = hitClassTutorial(cssW, cssH, classTutorial, x, y);
+    if (th === 'skip') closeClassTutorial();
+    else if (th === 'prev') classTutorial.page = Math.max(0, classTutorial.page - 1);
+    else if (th === 'next') {
+      if (classTutorial.page + 1 >= tutorialPageCount(classTutorial.classId)) closeClassTutorial();
+      else classTutorial.page++;
+    }
+    return;
+  }
   if (closeCheckCard()) return;
   // 채팅칸 밖을 누르면 키보드를 닫는다 (채팅 화면 안에서는 그대로 둔다)
   if (isTyping() && !(isLobby() && lobbyTab === 'social' && socialUi.view === 'chat')) (document.activeElement as HTMLElement | null)?.blur();
@@ -2307,6 +2380,28 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (state.phase === 'combat') {
     if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
+    if (trainingCtx !== null) {
+      const th = hitTrainingHud(cssW, cssH, x, y);
+      if (th !== null) {
+        if (th === 'togglePassive') {
+          const next = !(state.trainingPassive === true);
+          state.trainingPassive = next;
+          trainingCtx.stats.passive = next;
+          toast(next ? '딜 체크 모드: 허수아비가 공격하지 않는다' : '패턴 연습 모드: 허수아비가 4종 패턴을 시전한다', 'info');
+        } else if (th === 'groggy') {
+          forceTrainingGroggy(state);
+          for (const ev of state.events) handleEvent(ev);
+          state.events.length = 0;
+        } else if (th === 'reset') {
+          trainingCtx.stats = { ...createTrainingStats(performance.now()), passive: state.trainingPassive === true };
+          toast('딜 미터기를 초기화했다', 'info');
+        } else if (th === 'guide') {
+          openClassTutorial(state.hero.classId, true);
+        }
+        haptic('tap');
+        return;
+      }
+    }
     const L = combatLayout(cssW, cssH);
     if (inRect(L.approach, x, y)) return heroStepMove('approach');
     if (inRect(L.retreatStep, x, y)) return heroStepMove('retreatStep');
@@ -2911,8 +3006,18 @@ function handleEvent(ev: GameEvent): void {
     case 'heroHit': {
       const fx = ev.fx;
       if (fx !== undefined && fx.target === 'enemy') {
-        lastHeroHitAt = performance.now();
+        const hitNow = performance.now();
+        lastHeroHitAt = hitNow;
         const crit = fx.kind === 'crit';
+        if (trainingCtx !== null && fx.kind !== 'heal') {
+          const ts = trainingCtx.stats;
+          if (ts.firstHitAt === 0) ts.firstHitAt = hitNow;
+          ts.lastHitAt = hitNow;
+          ts.totalDmg += fx.amount;
+          ts.hits++;
+          if (crit) ts.crits++;
+          if (fx.amount > ts.maxHit) ts.maxHit = fx.amount;
+        }
         const blocked = fx.kind === 'blocked';
         const cleanLabel = fx.label.replace(/ \(치명타\)| \(급소 · 치명타\)| \(막힘\)/g, '');
         const tag = crit ? '!' : blocked ? ' (막힘)' : '';
@@ -2956,6 +3061,10 @@ function handleEvent(ev: GameEvent): void {
         setBanner(`${name} 긴급 회피!`, '#7fe8ff', 1200);
         haptic('ok');
       } else if (ev.grade !== undefined) {
+        if (trainingCtx !== null) {
+          trainingCtx.stats.defTotal++;
+          if (ev.grade === 'perfect') trainingCtx.stats.defPerfect++;
+        }
         const gLab = GRADE_LABEL[ev.grade].toUpperCase();
         const counter = ev.text.includes('반격');
         const dmg = ev.fx?.amount ?? 0;
@@ -3026,13 +3135,14 @@ function handleEvent(ev: GameEvent): void {
     case 'encounter': {
       resetCombatUiState();
       const enc = state.encounter;
-      if (enc !== null && duelCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
+      if (enc !== null && duelCtx === null && trainingCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
       held.length = 0;
       pointer = null;
       pad = null;
       mapOpen = false;
       invOpen = false;
       inv.drag = null;
+      if (duelCtx === null) openClassTutorial(state.hero.classId, false);
       break;
     }
     case 'container':
@@ -3217,7 +3327,7 @@ function frame(now: number): void {
       watchNewCheck(now);
     }
   } else if (!isLobby() && !(duelCtx !== null && duelCtx.result !== null)) {
-    if (checkCard !== null && checkCard.paused) acc = 0;
+    if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.paused)) acc = 0;
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
@@ -3348,7 +3458,12 @@ function frame(now: number): void {
       rangerIntercept,
     });
     drawSlash(ctx, now);
-    if (checkCard !== null) {
+    if (trainingCtx !== null) {
+      drawTrainingHud(ctx, cssW, cssH, trainingCtx.stats, now);
+    }
+    if (classTutorial !== null) {
+      drawClassTutorial(ctx, cssW, cssH, classTutorial);
+    } else if (checkCard !== null) {
       if (now > checkCard.until) checkCard = null;
       else drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now, isRangerPatternDefense(state) ? 'ranger' : isRangedDefense(state));
     }
@@ -4359,8 +4474,65 @@ function finishDuel(): void {
   saveLobby();
 }
 
-/** 후퇴 (결투에서는 두 번 눌러 항복) */
+/** 로비 훈련장(허수아비) 시작: 피해 0 · 실시간 딜 체크 · 4종 패턴 & 그로기 연습 */
+function startTraining(): void {
+  if (!isLobby() || duelCtx !== null || trainingCtx !== null) return;
+  const bowErr = rangerBowEntryError();
+  if (bowErr !== null) {
+    toast(bowErr, 'err');
+    haptic('err');
+    return;
+  }
+  saveLobby();
+  const lobby = state;
+  const classId = state.hero.classId;
+  state = createTraining({
+    seed: Date.now() >>> 0 || 1,
+    classId,
+    loadout: profile.loadouts[classId] ?? null,
+    perks: classPerks(profile, classId),
+    classSkills: classSkillsOf(profile, classId),
+    camp: campBonusOf(profile.hideout, profile.trainXp),
+  });
+  trainingCtx = { lobby, stats: createTrainingStats(performance.now()) };
+  placeChatInput(null, '', sendChat);
+  inputLog = [];
+  pending.length = 0;
+  resetCombatUiState();
+  held.length = 0;
+  pointer = null;
+  pad = null;
+  hurtAt = -99999;
+  healAt = -99999;
+  lastHp = -1;
+  mapOpen = false;
+  invOpen = false;
+  addPopup('훈련장 입장', '허수아비 (피해 0 · 딜/패턴 연습)', '#6fe08a', 1300);
+  openClassTutorial(classId, false);
+}
+
+/** 훈련장 종료: 아이템·골드·기록 변동 없이 로비 홈으로 즉시 복귀 */
+function finishTraining(): void {
+  if (trainingCtx === null) return;
+  state = trainingCtx.lobby;
+  trainingCtx = null;
+  resetCombatUiState();
+  pending.length = 0;
+  held.length = 0;
+  pointer = null;
+  pad = null;
+  lastHp = -1;
+  lobbyTab = 'home';
+  tabChangedAt = performance.now();
+  saveLobby();
+}
+
+/** 후퇴 (훈련장에서는 즉시 로비로 · 결투에서는 두 번 눌러 항복) */
 function retreatOrForfeit(): void {
+  if (trainingCtx !== null) {
+    finishTraining();
+    return;
+  }
   if (duelCtx === null) {
     pending.push({ kind: 'retreat' });
     return;
