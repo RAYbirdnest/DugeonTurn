@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 8cad11f (v0.51). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 10347줄
+# neon-context-01-sim.txt · 코드 기준 커밋 a0ad7c3 (v0.52). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 10549줄
 
 
 ===== FILE: src/sim/boss.ts (1032줄) =====
@@ -1153,7 +1153,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1782줄) =====
+===== FILE: src/sim/combat.ts (1806줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1570,6 +1570,11 @@ function debuffHero(state: GameState, spec: DebuffSpec): void {
 
 function takeHit(state: GameState, dmg: number): void {
   const h = state.hero;
+  if (dmg > 0 && inCombat(state) && h.gear.activeSet === 'guardian' && !(h.once ?? []).includes('setGuardian')) {
+    (h.once ??= []).push('setGuardian');
+    log(state, 'perk', '왕의 수호 3세트! 첫 피격 피해 무효', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '절대 수호' } });
+    return;
+  }
   if ((h.shield ?? 0) > 0 && dmg > 0) {
     const absorbed = Math.min(h.shield ?? 0, dmg);
     h.shield = (h.shield ?? 0) - absorbed;
@@ -1611,6 +1616,15 @@ function lowHpPerks(state: GameState): void {
   if (m.oathPct > 0 && h.hp * 100 < h.maxHp * 50 && !h.once.includes('oath')) {
     h.once.push('oath');
     log(state, 'perk', `수호의 맹세! 이번 전투 동안 받는 피해 -${m.oathPct}%`);
+  }
+  if (h.gear.activeSet === 'immortal' && h.hp * 100 <= h.maxHp * 35 && !h.once.includes('setImmortal')) {
+    h.once.push('setImmortal');
+    const amt = Math.max(1, pct(h.maxHp, 18));
+    h.hp = Math.min(h.maxHp, h.hp + amt);
+    const isDot = (k: string): boolean => k === 'bleed' || k === 'poison' || k === 'burn';
+    const cured = (h.debuffs ?? []).some((d) => isDot(d.kind));
+    h.debuffs = (h.debuffs ?? []).filter((d) => !isDot(d.kind));
+    log(state, 'perk', `불멸의 핵 3세트! 체력 +${amt}${cured ? ' · 출혈·독·화상 해제' : ''}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '불멸의 재생' } });
   }
 }
 
@@ -2344,7 +2358,7 @@ function heroStrike(
   powerPct: number,
   poise: number,
   label: string,
-  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType } = {},
+  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType; fromCounter?: boolean } = {},
 ): void {
   const h = state.hero;
   const mods = h.mods;
@@ -2375,7 +2389,7 @@ function heroStrike(
     note = ' (막힘)';
     kind = 'blocked';
   }
-  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic');
+  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic', false, opts.fromCounter === true);
 }
 
 function damageMonster(
@@ -2389,10 +2403,20 @@ function damageMonster(
   debuff?: DebuffKind,
   magic = false,
   rawBossDmg = false,
+  fromCounter = false,
 ): void {
   const def = defOf(state, m);
   const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
   m.hp -= finalDmg;
+  if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
+    const hero = state.hero;
+    const maxHeal = Math.max(1, pct(hero.maxHp, 12));
+    const leech = Math.min(hero.maxHp - hero.hp, Math.max(1, Math.min(maxHeal, pct(finalDmg, 25))));
+    if (leech > 0) {
+      hero.hp += leech;
+      log(state, 'perk', `진홍의 송곳니 3세트! 흡혈 +${leech}`, { fx: { target: 'hero', kind: 'heal', amount: leech, label: '선혈 갈증' } });
+    }
+  }
   if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
   log(state, 'heroHit', `${label}: ${def.name}에게 ${finalDmg}`, {
@@ -2739,7 +2763,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
             ? '받아치기 반격'
             : '반격';
     const counterDmgType: DmgType = h.classId === 'mage' ? 'magic' : (cw.dmgType ?? 'phys');
-    heroStrike(state, enc, state.monsters[enc.leaderId], cw.damage, power, parry ? 35 : 20, counterLabel, { poiseMult, dmgType: counterDmgType });
+    heroStrike(state, enc, state.monsters[enc.leaderId], cw.damage, power, parry ? 35 : 20, counterLabel, { poiseMult, dmgType: counterDmgType, fromCounter: true });
     const chain = h.mods?.chainCounterPct ?? 0;
     if (chain > 0 && inCombat(state)) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, chain));
     const cdCut = h.mods?.spellCounterTicks ?? 0;
@@ -4343,13 +4367,14 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (1017줄) =====
+===== FILE: src/sim/inventory.ts (1022줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
+import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster, OptionKey } from './types';
@@ -4829,6 +4854,7 @@ export function emptyGear(): GearBonus {
     atkSub: 0,
     platePieces: 0,
     luck: 0,
+    activeSet: null,
   };
 }
 
@@ -4973,7 +4999,9 @@ export function recomputeHero(state: GameState): void {
   g.critPct += mods.groggyCritPct;
   g.poisePct += mods.poisePct;
   g.evadePct += mods.evadePct;
-  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0)));
+  g.activeSet = activeJewelSet(state.equipment);
+  const setLuck = g.activeSet === 'fortune' ? 120 : 0;
+  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0) + setLuck));
   h.gear = g;
   const main = state.equipment.main;
   const sub = state.equipment.sub;
@@ -5024,7 +5052,8 @@ export function openContainerHere(state: GameState): void {
   const c = accessibleContainer(state);
   if (c === undefined) return;
   if (c.kind === 'chest' && !c.generated) {
-    c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0));
+    const setLoot = state.hero.gear.activeSet === 'fortune' ? 40 : 0;
+    c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0) + setLoot);
     c.generated = true;
     addTrainXp(state, 'search', 3);
   }
@@ -5362,13 +5391,14 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1062줄) =====
+===== FILE: src/sim/items.ts (1092줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
+import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
@@ -5537,6 +5567,19 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   sapphireLocket: eq('사파이어 로켓', '사파로켓', 'neck', null, 1, 1, 36, 0),
   crimsonMedallion: eq('진홍 메달리온', '진홍메달', 'neck', null, 1, 1, 46, 0),
   fortuneTalisman: eq('행운의 부적', '행운부적', 'neck', null, 1, 1, 42, 0),
+  // 0.52 (QA 6): 보석 세공사 오린 전용 특수 제작 장신구 4세트(12종)
+  kingBastionRing: eq('왕의 성채 반지', '성채반지', 'ring', null, 1, 1, 60, 0),
+  knightVowRing: eq('기사의 맹세 반지', '맹세반지', 'ring', null, 1, 1, 60, 0),
+  sovereignAegisNeck: eq('왕관의 수호 목걸이', '수호목걸이', 'neck', null, 1, 1, 85, 0),
+  golemHeartRing: eq('핵심 맥동 반지', '맥동반지', 'ring', null, 1, 1, 60, 0),
+  toxinPurgeRing: eq('해독 결정 반지', '해독반지', 'ring', null, 1, 1, 60, 0),
+  immortalCoreNeck: eq('불멸의 핵 목걸이', '핵목걸이', 'neck', null, 1, 1, 85, 0),
+  crimsonFangRing: eq('진홍 송곳니 반지', '송곳니링', 'ring', null, 1, 1, 65, 0),
+  bloodMoonRing: eq('적월의 인장 반지', '적월반지', 'ring', null, 1, 1, 65, 0),
+  vladChaliceNeck: eq('진홍 성배 목걸이', '성배목걸이', 'neck', null, 1, 1, 90, 0),
+  goblinLuckyRing: eq('고블린 행운 반지', '고블린링', 'ring', null, 1, 1, 55, 0),
+  greedSeekerRing: eq('탐욕의 나침반 반지', '탐욕반지', 'ring', null, 1, 1, 55, 0),
+  gildedRelicNeck: eq('황금 유물 목걸이', '황금목걸이', 'neck', null, 1, 1, 75, 0),
   // 가방: 장비 가방 칸에 끼우면 등급에 따라 가방이 커진다 (능력치·랜덤 옵션 없음)
   backpack: eq('모험가 배낭', '배낭', 'bag', null, 2, 2, 15, 0),
   scoutPack: eq('정찰병 배낭', '정찰배낭', 'bag', null, 2, 2, 18, 0),
@@ -5647,6 +5690,7 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     ITEM_BASES[id].slot !== 'material' &&
     ITEM_BASES[id].slot !== 'pouch' &&
     ITEM_BASES[id].slot !== 'gold' &&
+    !(id in ITEM_SET_BY_BASE) &&
     isPlayableBase(ITEM_BASES[id]),
 );
 /** 전체 재료 종류 (기본 3종 + 몬스터 특색 7종 + 보스 전용 3종 = 13종) */
@@ -5904,6 +5948,19 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   sapphireLocket: { key: 'int', base: 2 },
   crimsonMedallion: { key: 'str', base: 2 },
   fortuneTalisman: { key: 'wil', base: 2 },
+  // 특수 제작 장신구 세트 12종 고유 스탯
+  kingBastionRing: { key: 'vit', base: 2 },
+  knightVowRing: { key: 'str', base: 2 },
+  sovereignAegisNeck: { key: 'wil', base: 3 },
+  golemHeartRing: { key: 'vit', base: 2 },
+  toxinPurgeRing: { key: 'wil', base: 2 },
+  immortalCoreNeck: { key: 'vit', base: 3 },
+  crimsonFangRing: { key: 'agi', base: 2 },
+  bloodMoonRing: { key: 'int', base: 2 },
+  vladChaliceNeck: { key: 'dex', base: 3 },
+  goblinLuckyRing: { key: 'det', base: 2 },
+  greedSeekerRing: { key: 'dex', base: 2 },
+  gildedRelicNeck: { key: 'wil', base: 3 },
   // 무기
   longsword: { key: 'str', base: 1 },
   broadsword: { key: 'str', base: 2 },
@@ -6062,6 +6119,8 @@ export function itemLines(item: Item): string[] {
   if (item.name !== undefined) lines.push(`네임드 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));
   if (item.unique !== null) lines.push(`★ ${item.rarity === 'artifact' ? '유물 고유 옵션 · ' : ''}${optionText(item.unique)}`);
+  const setDef = jewelSetOfBase(item.baseId);
+  if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
   return lines;
 }
 
@@ -7957,6 +8016,148 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
+===== FILE: src/sim/sets.ts (140줄) =====
+// 특수 제작 장신구 4대 세트(12종) 및 보석 세공사 오린 제작 레시피 (QA 6).
+// 순수 데이터·규칙 모듈: DOM·Math.random·Date 미사용.
+import type { EquipSlot, Item, Rarity } from './types';
+
+export type JewelSetId = 'guardian' | 'immortal' | 'vampiric' | 'fortune';
+
+export const JEWEL_SET_IDS: readonly JewelSetId[] = ['guardian', 'immortal', 'vampiric', 'fortune'];
+
+export interface JewelSetDef {
+  id: JewelSetId;
+  name: string;
+  /** 탭에 표시할 짧은 이름 */
+  short: string;
+  color: string;
+  /** 고유 3부위 베이스 id [반지 A, 반지 B, 목걸이] */
+  pieces: readonly [string, string, string];
+  effectName: string;
+  effectDesc: string;
+  /** 주 재료 획득처 안내 */
+  sourceHint: string;
+}
+
+export const JEWEL_SETS: Record<JewelSetId, JewelSetDef> = {
+  guardian: {
+    id: 'guardian',
+    name: '왕의 수호',
+    short: '왕의 수호',
+    color: '#6ec4ff',
+    pieces: ['kingBastionRing', 'knightVowRing', 'sovereignAegisNeck'],
+    effectName: '절대 수호',
+    effectDesc: '매 전투 시작 후 첫 피격 1회의 피해를 완전히 무효화한다 (피해 0)',
+    sourceHint: '해골 왕 · 저주받은 기사 · 고블린/오크 재료',
+  },
+  immortal: {
+    id: 'immortal',
+    name: '불멸의 핵',
+    short: '불멸의 핵',
+    color: '#6fe08a',
+    pieces: ['golemHeartRing', 'toxinPurgeRing', 'immortalCoreNeck'],
+    effectName: '불멸의 재생',
+    effectDesc: '전투 중 체력이 35% 이하가 되면(1회) 최대 체력 18% 즉시 회복 + 출혈·독·화상 해제',
+    sourceHint: '살덩이 골렘 · 거미/쥐/점액 · 망령 재료',
+  },
+  vampiric: {
+    id: 'vampiric',
+    name: '진홍의 송곳니',
+    short: '진홍 송곳니',
+    color: '#ff6a82',
+    pieces: ['crimsonFangRing', 'bloodMoonRing', 'vladChaliceNeck'],
+    effectName: '선혈 갈증',
+    effectDesc: '치명타 또는 완벽 반격 시 피해량의 25%만큼 체력을 즉시 흡혈 (타당 최대 체력 12% 한도)',
+    sourceHint: '백작 블라드 · 흡혈귀 귀족 · 망령/오크 재료',
+  },
+  fortune: {
+    id: 'fortune',
+    name: '황금의 손',
+    short: '황금의 손',
+    color: '#ffd24a',
+    pieces: ['goblinLuckyRing', 'greedSeekerRing', 'gildedRelicNeck'],
+    effectName: '황금의 손',
+    effectDesc: '행운 +120 및 보물상자 개봉 시 추가 아이템 등장 확률 +40%p (일반 던전 착용 가능)',
+    sourceHint: '고블린 · 오크 · 해골 · 흡혈귀 재료 (보스 재료 불필요)',
+  },
+};
+
+export const ITEM_SET_BY_BASE: Readonly<Partial<Record<string, JewelSetId>>> = (() => {
+  const map: Partial<Record<string, JewelSetId>> = {};
+  for (const sid of JEWEL_SET_IDS) {
+    for (const baseId of JEWEL_SETS[sid].pieces) map[baseId] = sid;
+  }
+  return map;
+})();
+
+export interface JewelRecipe {
+  baseId: string;
+  setId: JewelSetId;
+  /** 제작 결과 등급 (매우 희귀 = 3옵션 · 전설적 = 4옵션) */
+  rarity: Rarity;
+  gold: number;
+  mats: Partial<Record<string, number>>;
+  slotLabel: '반지' | '목걸이';
+}
+
+export const JEWEL_RECIPES: readonly JewelRecipe[] = [
+  // 왕의 수호 세트
+  { baseId: 'kingBastionRing', setId: 'guardian', rarity: 'rare', gold: 450, mats: { cursedPlate: 3, ironScrap: 5, goblinGear: 3 }, slotLabel: '반지' },
+  { baseId: 'knightVowRing', setId: 'guardian', rarity: 'rare', gold: 450, mats: { cursedPlate: 3, rottenBone: 4, orcFang: 3 }, slotLabel: '반지' },
+  { baseId: 'sovereignAegisNeck', setId: 'guardian', rarity: 'legendary', gold: 900, mats: { kingCrownShard: 2, cursedPlate: 4, ironScrap: 6 }, slotLabel: '목걸이' },
+  // 불멸의 핵 세트
+  { baseId: 'golemHeartRing', setId: 'immortal', rarity: 'rare', gold: 450, mats: { venomGland: 4, toughLeather: 5, rottenBone: 3 }, slotLabel: '반지' },
+  { baseId: 'toxinPurgeRing', setId: 'immortal', rarity: 'rare', gold: 450, mats: { venomGland: 4, arcaneDust: 5, wraithEssence: 3 }, slotLabel: '반지' },
+  { baseId: 'immortalCoreNeck', setId: 'immortal', rarity: 'legendary', gold: 900, mats: { golemCore: 2, venomGland: 5, toughLeather: 6 }, slotLabel: '목걸이' },
+  // 진홍의 송곳니 세트
+  { baseId: 'crimsonFangRing', setId: 'vampiric', rarity: 'rare', gold: 500, mats: { crimsonCrystal: 3, orcFang: 4, ironScrap: 4 }, slotLabel: '반지' },
+  { baseId: 'bloodMoonRing', setId: 'vampiric', rarity: 'rare', gold: 500, mats: { crimsonCrystal: 3, wraithEssence: 4, arcaneDust: 4 }, slotLabel: '반지' },
+  { baseId: 'vladChaliceNeck', setId: 'vampiric', rarity: 'legendary', gold: 950, mats: { vladChaliceShard: 2, crimsonCrystal: 4, wraithEssence: 4 }, slotLabel: '목걸이' },
+  // 황금의 손 세트 (3부위 모두 매우 희귀 → 일반 던전 입장 제한 통과!)
+  { baseId: 'goblinLuckyRing', setId: 'fortune', rarity: 'rare', gold: 400, mats: { goblinGear: 5, toughLeather: 4, rottenBone: 3 }, slotLabel: '반지' },
+  { baseId: 'greedSeekerRing', setId: 'fortune', rarity: 'rare', gold: 400, mats: { orcFang: 4, goblinGear: 4, arcaneDust: 4 }, slotLabel: '반지' },
+  { baseId: 'gildedRelicNeck', setId: 'fortune', rarity: 'rare', gold: 750, mats: { goblinGear: 5, crimsonCrystal: 3, cursedPlate: 3 }, slotLabel: '목걸이' },
+];
+
+export function jewelRecipesForSet(setId: JewelSetId): readonly JewelRecipe[] {
+  return JEWEL_RECIPES.filter((r) => r.setId === setId);
+}
+
+export function jewelSetOfBase(baseId: string): JewelSetDef | null {
+  const sid = ITEM_SET_BY_BASE[baseId];
+  return sid === undefined ? null : JEWEL_SETS[sid];
+}
+
+/** 해당 세트의 고유 부위(반지1·반지2·목걸이)를 몇 개 착용 중인지 계산 (0~3) */
+export function equippedSetCount(equipment: Partial<Record<EquipSlot, Item | null>>, setId: JewelSetId): number {
+  const worn = new Set<string>();
+  for (const slot of ['ring1', 'ring2', 'neck'] as const) {
+    const it = equipment[slot];
+    if (it !== null && it !== undefined) worn.add(it.baseId);
+  }
+  let n = 0;
+  for (const baseId of JEWEL_SETS[setId].pieces) if (worn.has(baseId)) n++;
+  return n;
+}
+
+/** 고유 3부위를 모두 착용해 활성화된 장신구 세트 id (없으면 null) */
+export function activeJewelSet(equipment: Partial<Record<EquipSlot, Item | null>>): JewelSetId | null {
+  for (const sid of JEWEL_SET_IDS) {
+    if (equippedSetCount(equipment, sid) >= 3) return sid;
+  }
+  return null;
+}
+
+/** 현재 골드와 창고 재료로 제작 가능한지 확인 */
+export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<string, number>): boolean {
+  if (gold < recipe.gold) return false;
+  for (const [m, need] of Object.entries(recipe.mats)) {
+    if ((mats[m] ?? 0) < (need ?? 0)) return false;
+  }
+  return true;
+}
+
+
 ===== FILE: src/sim/sim.ts (820줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
@@ -9474,9 +9675,10 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (733줄) =====
+===== FILE: src/sim/types.ts (736줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
+import type { JewelSetId } from './sets';
 import type { Derived, Stats } from './stats';
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
@@ -9571,6 +9773,8 @@ export interface GearBonus {
   platePieces: number;
   /** 행운 (모든 캐릭터 기본 0 · 장비·장신구 옵션으로 최대 500 → 고등급 드랍률 +0~5%) */
   luck: number;
+  /** 활성화된 특수 제작 장신구 3세트 효과 (반지1·반지2·목걸이 고유 3부위 착용 시) */
+  activeSet?: JewelSetId | null;
 }
 
 /** 서버 검증용 입력 로그 항목. tick은 해당 입력이 처리되는 틱 번호다. */
