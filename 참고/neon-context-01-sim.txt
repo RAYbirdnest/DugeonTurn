@@ -1,8 +1,8 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 c469920 (v0.59). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11351줄
+# neon-context-01-sim.txt · 코드 기준 커밋 82b1845 (v0.60). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11414줄
 
 
-===== FILE: src/sim/artifacts.ts (154줄) =====
-// 고유 이름·발동형 패시브 전용 유물 10종 (나이트메어 전용 극저확률 드랍).
+===== FILE: src/sim/artifacts.ts (176줄) =====
+// 고유 이름·발동형 패시브 전용 유물 12종 (나이트메어 전용 극저확률 드랍).
 // 순수 데이터·조회 모듈: DOM·Math.random·Date 미사용.
 import type { EquipSlot, Item } from './types';
 
@@ -16,7 +16,9 @@ export type ArtifactId =
   | 'sageCrown'
   | 'executionerGuillotine'
   | 'stormHunterBow'
-  | 'starlightTome';
+  | 'starlightTome'
+  | 'solarScepter'
+  | 'eternalStaff';
 
 export const ARTIFACT_IDS: readonly ArtifactId[] = [
   'guardianTear',
@@ -29,6 +31,8 @@ export const ARTIFACT_IDS: readonly ArtifactId[] = [
   'executionerGuillotine',
   'stormHunterBow',
   'starlightTome',
+  'solarScepter',
+  'eternalStaff',
 ];
 
 export interface ArtifactDef {
@@ -130,6 +134,24 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     weapon: true,
     passiveName: '성운 각인',
     passiveDesc: '마법 적중 시 25% 확률로 둔화+화상 부여 · 2회 시전마다 모든 스킬 쿨 -1.0초',
+  },
+  solarScepter: {
+    id: 'solarScepter',
+    name: '태양의 홀',
+    short: '태양의홀',
+    baseId: 'emberWand',
+    weapon: true,
+    passiveName: '태양 작열',
+    passiveDesc: '화상 대상 적중 시 추가 화염 폭발(+30%) · 2회 마법 시전마다 행동 게이지 +25%',
+  },
+  eternalStaff: {
+    id: 'eternalStaff',
+    name: '영겁의 대지팡이',
+    short: '영겁지팡이',
+    baseId: 'archmageStaff',
+    weapon: true,
+    passiveName: '영겁의 성좌',
+    passiveDesc: '마법진 완벽 시전 피해 +30% · 마법 시전 시 최대 체력 8% 보호막 생성',
   },
 };
 
@@ -1360,7 +1382,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2040줄) =====
+===== FILE: src/sim/combat.ts (2059줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -2265,8 +2287,10 @@ function heroTurn(state: GameState, enc: Encounter): void {
 function spellVfxOf(id: SkillId | null): CombatFx['spellVfx'] {
   switch (id) {
     case 'fireball':
+    case 'emberBolt':
       return 'fireball';
     case 'frostNova':
+    case 'frostLance':
       return 'frost';
     case 'thunderbolt':
     case 'chainLightning':
@@ -2322,15 +2346,30 @@ function beginArtifactAction(state: GameState): { extraPct: number; pierceGuard:
   return { extraPct, pierceGuard };
 }
 
-/** 마법 시전 후 「별빛의 서」 2회 시전마다 모든 스킬 쿨타임 -1.0초 */
+/** 마법 시전 후 무기 유물 패시브 발동 (별빛의 서 · 태양의 홀 · 영겁의 대지팡이) */
 function afterMagicArtifactCast(state: GameState): void {
-  if (!inCombat(state) || !hasActiveArtifact(state, 'starlightTome')) return;
+  if (!inCombat(state)) return;
   const h = state.hero;
-  const cnt = (h.artCounters?.starlightTome ?? 0) + 1;
-  (h.artCounters ??= {}).starlightTome = cnt;
-  if (cnt % 2 === 0) {
-    for (const sid of SKILL_IDS) if (h.skillCds[sid] > 0) h.skillCds[sid] = Math.max(0, h.skillCds[sid] - 10);
-    log(state, 'perk', '별빛의 서! 모든 스킬 쿨타임 -1.0초');
+  if (hasActiveArtifact(state, 'starlightTome')) {
+    const cnt = (h.artCounters?.starlightTome ?? 0) + 1;
+    (h.artCounters ??= {}).starlightTome = cnt;
+    if (cnt % 2 === 0) {
+      for (const sid of SKILL_IDS) if (h.skillCds[sid] > 0) h.skillCds[sid] = Math.max(0, h.skillCds[sid] - 10);
+      log(state, 'perk', '별빛의 서! 모든 스킬 쿨타임 -1.0초');
+    }
+  }
+  if (hasActiveArtifact(state, 'solarScepter')) {
+    const cnt = (h.artCounters?.solarScepter ?? 0) + 1;
+    (h.artCounters ??= {}).solarScepter = cnt;
+    if (cnt % 2 === 0) {
+      h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, 25));
+      log(state, 'perk', '태양의 홀! 행동 게이지 +25%');
+    }
+  }
+  if (hasActiveArtifact(state, 'eternalStaff')) {
+    const sh = Math.max(1, pct(h.maxHp, 8));
+    h.shield = Math.min(h.maxHp, (h.shield ?? 0) + sh);
+    log(state, 'perk', `영겁의 대지팡이! 보호막 +${sh}`, { fx: { target: 'hero', kind: 'heal', amount: sh, label: '영겁의 성좌', magic: true } });
   }
 }
 
@@ -2506,8 +2545,9 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
             ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}),
           },
         });
+        const eternalBonus = rune.grade === 'perfect' && hasActiveArtifact(state, 'eternalStaff') ? 30 : 0;
         heroStrike(state, enc, target, w.damage, finalPct, poise, label, {
-          extraPct: artFx.extraPct,
+          extraPct: artFx.extraPct + eternalBonus,
           opener,
           dmgType: 'magic',
           pierceGuard: artFx.pierceGuard || rune.grade === 'perfect',
@@ -2576,7 +2616,7 @@ function useHeroSkill(
     return;
   }
   const opener = takeOpener(state, first);
-  let extra = (h.mods?.skillPowerPct ?? 0) + artFx.extraPct;
+  let extra = (h.mods?.skillPowerPct ?? 0) + artFx.extraPct + (rune?.grade === 'perfect' && hasActiveArtifact(state, 'eternalStaff') ? 30 : 0);
   let meleePoiseMult = 100;
   let meleePierce = false;
   let barbFrenzyBurst = false;
@@ -2736,6 +2776,7 @@ function heroStrike(
   }
   const hasGuillotine = hasActiveArtifact(state, 'executionerGuillotine');
   if (hasGuillotine && target.hp * 100 <= target.maxHp * 40) bonus += 35;
+  if (hasActiveArtifact(state, 'solarScepter') && hasDebuff(target.debuffs, 'burn')) bonus += 30;
   const barbEnraged = h.classId === 'barbarian' && (h.rage ?? 0) >= 50;
   if (barbEnraged) bonus += 18;
   let dmg = weakened(pct(pct(base, powerPct), 100 + bonus), h.debuffs);
@@ -3656,7 +3697,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1020줄) =====
+===== FILE: src/sim/data.ts (1034줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -3687,7 +3728,11 @@ export type WeaponId =
   | 'grimoire'
   | 'crystalStaff'
   | 'arcaneWand'
-  | 'ancientTome';
+  | 'ancientTome'
+  | 'emberWand'
+  | 'frostWand'
+  | 'runicStaff'
+  | 'archmageStaff';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -3728,6 +3773,8 @@ export type SkillId =
   | 'arcaneBlast'
   | 'manaPulse'
   | 'chainLightning'
+  | 'emberBolt'
+  | 'frostLance'
   | 'fireball'
   | 'frostNova'
   | 'arcaneShield'
@@ -3853,6 +3900,10 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   crystalStaff: { name: '수정 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 17, skill: 'arcaneBlast', guardPct: 0, dmgType: 'magic' },
   arcaneWand: { name: '비전 마법봉', ranged: true, minRange: 1, maxRange: 3, damage: 15, skill: 'chainLightning', guardPct: 0, dmgType: 'magic', onHit: { pct: 35, debuff: db('slow', 4) } },
   ancientTome: { name: '고대 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 14, skill: 'manaPulse', guardPct: 15, dmgType: 'magic' },
+  emberWand: { name: '화염의 완드', ranged: true, minRange: 1, maxRange: 3, damage: 12, skill: 'emberBolt', guardPct: 0, speedPct: 15, dmgType: 'magic', onHit: { pct: 40, debuff: db('burn', 4, 3) } },
+  frostWand: { name: '서리 마법봉', ranged: true, minRange: 1, maxRange: 3, damage: 15, skill: 'frostLance', guardPct: 0, speedPct: 8, dmgType: 'magic', onHit: { pct: 40, debuff: db('slow', 4) } },
+  runicStaff: { name: '룬 긴 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 18, skill: 'arcaneBlast', guardPct: 0, speedPct: -8, dmgType: 'magic' },
+  archmageStaff: { name: '대현자의 장지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 21, skill: 'chainLightning', guardPct: 0, speedPct: -12, dmgType: 'magic' },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------
@@ -3934,6 +3985,8 @@ export const SKILL_IDS: readonly SkillId[] = [
   'arcaneBlast',
   'manaPulse',
   'chainLightning',
+  'emberBolt',
+  'frostLance',
   'fireball',
   'frostNova',
   'arcaneShield',
@@ -3981,6 +4034,8 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   arcaneBlast: { name: '비전 폭발', cd: 75, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 45, dmgType: 'magic', desc: '응축된 마력을 터뜨려 선두와 바로 뒤 상대(45%)에게 마법 피해를 준다' },
   manaPulse: { name: '마력 파동', cd: 80, minRange: 1, maxRange: 3, powerPct: 95, poise: 24, distanceDelta: 1, pierceFollowersPct: 0, dmgType: 'magic', debuff: db('slow', 4), desc: '마력 충격파로 거리를 1 벌리고 4초 동안 둔화시킨다' },
   chainLightning: { name: '연쇄 번개', cd: 85, minRange: 1, maxRange: 3, powerPct: 135, poise: 14, distanceDelta: 0, pierceFollowersPct: 65, pierceAll: true, dmgType: 'magic', desc: '번개가 선두를 치고 후위 모두에게 65% 마법 피해를 연쇄한다' },
+  emberBolt: { name: '화염 탄환', cd: 65, minRange: 1, maxRange: 3, powerPct: 75, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '빠른 화염 탄환 2발을 쏘아 마법 피해와 4초 화상을 입힌다' },
+  frostLance: { name: '서리 창', cd: 75, minRange: 1, maxRange: 3, powerPct: 155, poise: 22, distanceDelta: 0, pierceFollowersPct: 45, pierceGuard: true, dmgType: 'magic', debuff: db('slow', 5), desc: '방어를 꿰뚫는 얼음 창을 날려 뒤의 상대(45%)까지 관통하고 5초 둔화시킨다' },
   fireball: { name: '화염구', cd: 80, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구를 날려 무리 전체(후위 40%)에 마법 피해와 4초 화상을 입힌다' },
   frostNova: { name: '서리 고리', cd: 90, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '차가운 서리 파동으로 거리를 1 벌리고 무리 전체를 5초 동안 둔화시킨다' },
   arcaneShield: { name: '마력 보호막', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 행동 게이지 50%를 돌려받는다' },
@@ -4109,7 +4164,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     name: '마법사',
     short: '마',
     color: '#5caeff',
-    trait: '원거리 선공권 · 마법진 룬 시전(70~135%) · 주문력(지능·의지) · 천 장비 전용',
+    trait: '원거리 선공권 · 마법진 룬 시전(70~135%) · 주문력(지능·의지) · 천·가죽 착용 가능',
     // 지능·의지가 매우 높고 힘·활력이 낮다 (합 105)
     stats: { agi: 13, det: 16, dex: 14, str: 9, int: 23, vit: 10, wil: 20 },
     classSkill: 'fireball',
@@ -5865,7 +5920,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1133줄) =====
+===== FILE: src/sim/items.ts (1141줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -5925,7 +5980,7 @@ export interface ItemBase {
 }
 
 const PLATE: readonly ClassId[] = ['warrior', 'barbarian'];
-const LEATHER: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
+const LEATHER: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
 
 function eq(name: string, short: string, slot: SlotKind, material: Material | null, w: number, h: number, value: number, armor: number, classes: readonly ClassId[] | null = null): ItemBase {
   return { name, short, slot, material, w, h, value, armor, damage: 0, classes, stack: 1, desc: '' };
@@ -6080,6 +6135,10 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   crystalStaff: weapon('수정 지팡이', '수정지팡이', 1, 4, 28, 17, ['mage']),
   arcaneWand: weapon('비전 마법봉', '마법봉', 1, 3, 24, 15, ['mage']),
   ancientTome: weapon('고대 마도서', '고대서', 2, 2, 26, 14, ['mage']),
+  emberWand: weapon('화염의 완드', '화염완드', 1, 2, 19, 12, ['mage']),
+  frostWand: weapon('서리 마법봉', '서리봉', 1, 3, 25, 15, ['mage']),
+  runicStaff: weapon('룬 긴 지팡이', '룬지팡이', 1, 4, 30, 18, ['mage']),
+  archmageStaff: weapon('대현자의 장지팡이', '장지팡이', 1, 4, 36, 21, ['mage']),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
@@ -6457,6 +6516,10 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   crystalStaff: { key: 'int', base: 2 },
   arcaneWand: { key: 'int', base: 2 },
   ancientTome: { key: 'wil', base: 2 },
+  emberWand: { key: 'int', base: 1 },
+  frostWand: { key: 'wil', base: 2 },
+  runicStaff: { key: 'int', base: 2 },
+  archmageStaff: { key: 'int', base: 3 },
 };
 
 function defaultInnateStat(b: ItemBase): { key: StatKey; base: number } | null {

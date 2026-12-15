@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 c469920 (v0.59). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 29개 · 18896줄
+# neon-context-02-render.txt · 코드 기준 커밋 82b1845 (v0.60). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 29개 · 19003줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -3520,7 +3520,7 @@ export function drawGoblinShop(ctx: CanvasRenderingContext2D, w: number, h: numb
     let textX = r.x + 12;
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(ic.x, ic.y, ic.w, ic.h);
-    if (drawItemIcon(ctx, ic, off.item.baseId, false, 2)) {
+    if (drawItemIcon(ctx, ic, off.item.baseId, false, 2, off.item.artifactId)) {
       ctx.strokeStyle = off.sold ? '#5a5044' : col;
       ctx.lineWidth = 1;
       ctx.strokeRect(ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1);
@@ -3854,7 +3854,7 @@ export function hitHideout(w: number, h: number, x: number, y: number, tab: Hide
 }
 
 
-===== FILE: src/render/inventory.ts (1877줄) =====
+===== FILE: src/render/inventory.ts (1898줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -4546,7 +4546,7 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     ctx.strokeRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
     ctx.globalAlpha = alpha;
   }
-  const drewIcon = drawItemIcon(ctx, r, item.baseId, rot, Math.max(2, 3 * s));
+  const drewIcon = drawItemIcon(ctx, r, item.baseId, rot, Math.max(2, 3 * s), item.artifactId);
   const name = artifactOf(item)?.short ?? itemBase(item).short;
   if (drewIcon) {
     const stripH = Math.max(11, Math.min(16 * s, r.h * 0.34));
@@ -4642,7 +4642,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
   if (L.compact && ui.view === 'equip') {
     drawEquipPanel(ctx, L, state, ui, now, dragId);
     drawStats(ctx, L, state, ui);
-    drawDetail(ctx, L, state, ui);
+    drawDetail(ctx, L, state, ui, now);
     drawDragGhost(ctx, L, state, ui, now);
     drawStatTooltip(ctx, w, h, L, state, ui);
     drawFx(ctx, w, h, ui, now, s);
@@ -4676,7 +4676,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
     drawEquipPanel(ctx, L, state, ui, now, dragId);
     drawStats(ctx, L, state, ui);
   }
-  drawDetail(ctx, L, state, ui);
+  drawDetail(ctx, L, state, ui, now);
   drawDragGhost(ctx, L, state, ui, now);
   drawStatTooltip(ctx, w, h, L, state, ui);
   drawFx(ctx, w, h, ui, now, s);
@@ -4760,7 +4760,7 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
       ctx.fill();
-      if (drawItemIcon(ctx, ic, it.baseId, false, 1.5)) {
+      if (drawItemIcon(ctx, ic, it.baseId, false, 1.5, it.artifactId)) {
         ctx.strokeStyle = RARITY_COLOR[it.rarity];
         ctx.lineWidth = 1;
         roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
@@ -4845,7 +4845,7 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.strokeRect(ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1);
-      if (!drawItemIcon(ctx, ic, it.baseId, false, 2)) {
+      if (!drawItemIcon(ctx, ic, it.baseId, false, 2, it.artifactId)) {
         ctx.fillStyle = color;
         const cw = (ic.w - 6) / Math.max(b.w, b.h);
         ctx.globalAlpha *= 0.7;
@@ -5302,7 +5302,7 @@ function drawStatTooltip(ctx: CanvasRenderingContext2D, w: number, h: number, L:
   ctx.restore();
 }
 
-function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi): void {
+function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState, ui: InvUi, now: number): void {
   const s = L.s;
   const r = L.detail;
   if (L.compact) {
@@ -5321,20 +5321,41 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
     return;
   }
   const c = RARITY_COLOR[item.rarity];
-  const titleMax = Math.max(12, Math.floor(19 * s));
-  txt(ctx, fit(ctx, itemTitle(item), r.w - 28 * s - (L.compact ? 50 : 0), 15 * s, true, true, titleMax), r.x + 14 * s, r.y + 10 * s, 15 * s, c, { bold: true, title: true, maxPx: titleMax });
-  const divY = r.y + 10 * s + fontPx(15 * s, titleMax) + 5 * s;
-  divider(ctx, r.x + 14 * s, divY, Math.min(260 * s, r.w * 0.5), c);
   const b = itemBase(item);
   const warnY = L.compact ? L.actions[0].y - 24 : r.y + r.h - 22 * s;
-  // 옵션이 많아도 겹치지 않게: 글 영역은 행동 버튼 왼쪽(PC) · 위(작은 화면)까지만, 넘치면 여러 열로 나누고 글자를 줄인다
+  // 상세창 왼쪽 대형 아이템 아이콘 쇼케이스 프레임 (원본 비율 유지 · 등급 오라)
+  const boxH = L.compact ? Math.max(64, Math.min(112, warnY - r.y - 16)) : Math.max(72, r.h - 24 * s);
+  const boxW = L.compact ? Math.min(92, boxH) : Math.min(104 * s, boxH);
+  const iconBox: Rect = { x: r.x + 12 * s, y: r.y + 12 * s, w: boxW, h: boxH };
+  ctx.save();
+  const bg = ctx.createRadialGradient(iconBox.x + iconBox.w / 2, iconBox.y + iconBox.h * 0.52, 4, iconBox.x + iconBox.w / 2, iconBox.y + iconBox.h * 0.52, Math.max(iconBox.w, iconBox.h) * 0.72);
+  bg.addColorStop(0, item.rarity === 'plain' ? 'rgba(62,54,44,0.92)' : `${c}33`);
+  bg.addColorStop(1, 'rgba(14,11,8,0.94)');
+  ctx.fillStyle = bg;
+  roundRect(ctx, iconBox.x, iconBox.y, iconBox.w, iconBox.h, 6);
+  ctx.fill();
+  drawRarityFx(ctx, iconBox, item.rarity, now);
+  drawItemIcon(ctx, iconBox, item.baseId, false, Math.max(4, 6 * s), item.artifactId);
+  ctx.strokeStyle = c;
+  ctx.lineWidth = item.rarity === 'artifact' || item.rarity === 'named' ? 2.2 : 1.5;
+  roundRect(ctx, iconBox.x + 0.5, iconBox.y + 0.5, iconBox.w - 1, iconBox.h - 1, 6);
+  ctx.stroke();
+  ctx.restore();
+
+  const textX = iconBox.x + iconBox.w + 12 * s;
   const textRight = L.compact ? r.x + r.w - 14 * s : Math.min(r.x + r.w - 14 * s, Math.min(...L.actions.map((a) => a.x)) - 12 * s);
+  const titleRight = L.compact ? r.x + r.w - 58 : textRight;
+  const titleMax = Math.max(12, Math.floor(19 * s));
+  txt(ctx, fit(ctx, itemTitle(item), Math.max(40, titleRight - textX), 15 * s, true, true, titleMax), textX, r.y + 10 * s, 15 * s, c, { bold: true, title: true, maxPx: titleMax });
+  const divY = r.y + 10 * s + fontPx(15 * s, titleMax) + 5 * s;
+  divider(ctx, textX, divY, Math.max(40, Math.min(260 * s, textRight - textX)), c);
+  // 옵션이 많아도 겹치지 않게: 글 영역은 아이콘 오른쪽~행동 버튼 왼쪽(PC) · 위(작은 화면)까지 자동 배치
   const textTop = divY + 6 * s;
   const textBottom = warnY - 4 * s;
-  drawLineBlock(ctx, itemLines(item), { x: r.x + 14 * s, y: textTop, w: textRight - (r.x + 14 * s), h: textBottom - textTop }, 11.5 * s, { first: T.textSub, rest: '#f0e4c8', star: T.goldHi, boldFirst: true, boldRest: true });
-  if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', r.x + 14 * s, warnY, 11 * s, '#ff9a8a');
+  drawLineBlock(ctx, itemLines(item), { x: textX, y: textTop, w: Math.max(40, textRight - textX), h: textBottom - textTop }, 11.5 * s, { first: T.textSub, rest: '#f0e4c8', star: T.goldHi, boldFirst: true, boldRest: true });
+  if (b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && slotsForItem(state, item).length === 0) text(ctx, '이 직업은 착용할 수 없다', textX, warnY, 11 * s, '#ff9a8a');
   if (ui.sel?.where === 'equip' && (ui.sel.slot === 'main' || ui.sel.slot === 'sub')) {
-    text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', r.x + 14 * s, warnY, 11 * s, T.textDim);
+    text(ctx, '무기는 가방의 다른 무기를 장착해서 교체합니다', textX, warnY, 11 * s, T.textDim);
   }
   actionsFor(state, ui).forEach((a, i) => button(ctx, L.actions[i], a.label, { s, kind: a.danger === true ? 'danger' : i === 0 ? 'primary' : 'normal' }));
 }
@@ -5733,11 +5754,12 @@ export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, 
 }
 
 
-===== FILE: src/render/itemImages.ts (280줄) =====
+===== FILE: src/render/itemImages.ts (322줄) =====
 /// <reference types="vite/client" />
 // 무기·방어구·장신구·소모품·보물·재료 손그림 아이템 일러스트 로더 (public/assets/items/<key>.webp).
 // 각 이미지는 인게임 칸 수(1×1 · 1×2 · 2×1 · 1×3 · 1×4 · 2×2 · 2×3 · 2×4)에 맞춘 해상도(칸당 128px)로 제작되어
 // 강제 늘이기/찌그러짐 없이 원본 비율 그대로 선명하게 렌더링된다.
+import type { ArtifactId } from '../sim/artifacts';
 import { ITEM_BASES } from '../sim/items';
 import type { Rect } from './layout';
 
@@ -5776,6 +5798,7 @@ export type ItemIconKey =
   | 'shortsword'
   | 'dagger'
   | 'stiletto'
+  | 'emberWand'
   | 'silverGoblet'
   | 'ancientScroll'
   | 'silverCandle'
@@ -5787,10 +5810,13 @@ export type ItemIconKey =
   | 'handaxe'
   | 'rapier'
   | 'arcaneWand'
+  | 'frostWand'
   // 1×4 무기 (128×512)
   | 'zweihander'
   | 'staff'
   | 'crystalStaff'
+  | 'runicStaff'
+  | 'archmageStaff'
   // 2×2 방어구·배낭·방패·마도서·보물 (256×256)
   | 'headCloth'
   | 'headLeather'
@@ -5820,7 +5846,36 @@ export type ItemIconKey =
   | 'kiteShield'
   // 2×4 대형 무기 (256×512)
   | 'greataxe'
-  | 'longbow';
+  | 'longbow'
+  // 전용 유물 12종 고유 일러스트
+  | 'art_guardianTear'
+  | 'art_chronosHourglass'
+  | 'art_heartOfGreed'
+  | 'art_phoenixAshCloak'
+  | 'art_shadowStriderBoots'
+  | 'art_abyssalPlate'
+  | 'art_sageCrown'
+  | 'art_executionerGuillotine'
+  | 'art_stormHunterBow'
+  | 'art_starlightTome'
+  | 'art_solarScepter'
+  | 'art_eternalStaff';
+
+/** 전용 유물 12종 고유 아이콘 매핑 (유물 아이템은 일반 베이스 대신 전용 외형을 사용한다) */
+const ARTIFACT_TO_ICON: Readonly<Record<ArtifactId, ItemIconKey>> = {
+  guardianTear: 'art_guardianTear',
+  chronosHourglass: 'art_chronosHourglass',
+  heartOfGreed: 'art_heartOfGreed',
+  phoenixAshCloak: 'art_phoenixAshCloak',
+  shadowStriderBoots: 'art_shadowStriderBoots',
+  abyssalPlate: 'art_abyssalPlate',
+  sageCrown: 'art_sageCrown',
+  executionerGuillotine: 'art_executionerGuillotine',
+  stormHunterBow: 'art_stormHunterBow',
+  starlightTome: 'art_starlightTome',
+  solarScepter: 'art_solarScepter',
+  eternalStaff: 'art_eternalStaff',
+};
 
 /** 개별 baseId → 정확한 칸 비율의 손그림 아이콘 매핑 */
 const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
@@ -5855,9 +5910,13 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   handaxe: 'handaxe',
   rapier: 'rapier',
   arcaneWand: 'arcaneWand',
+  emberWand: 'emberWand',
+  frostWand: 'frostWand',
   zweihander: 'zweihander',
   staff: 'staff',
   crystalStaff: 'crystalStaff',
+  runicStaff: 'runicStaff',
+  archmageStaff: 'archmageStaff',
   roundShield: 'roundShield',
   grimoire: 'grimoire',
   ancientTome: 'grimoire',
@@ -5919,8 +5978,12 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   gildedRelicNeck: 'holyPendant',
 };
 
-/** baseId에 대응하는 정확한 칸 비율의 아이템 아이콘 키를 반환한다 */
-export function itemIconKey(baseId: string): ItemIconKey | null {
+/** baseId(및 전용 유물 artifactId)에 대응하는 정확한 칸 비율의 아이템 아이콘 키를 반환한다 */
+export function itemIconKey(baseId: string, artifactId?: ArtifactId): ItemIconKey | null {
+  if (artifactId !== undefined) {
+    const artKey = ARTIFACT_TO_ICON[artifactId];
+    if (artKey !== undefined) return artKey;
+  }
   const direct = BASE_TO_ICON[baseId];
   if (direct !== undefined) return direct;
   const b = ITEM_BASES[baseId];
@@ -5975,8 +6038,8 @@ function loadOne(key: ItemIconKey): Entry | null {
 }
 
 /** 화면에 표시되는 아이템 아이콘을 온디맨드로 로드·캐시해 반환한다 */
-export function lookupItemImage(baseId: string): HTMLImageElement | null {
-  const key = itemIconKey(baseId);
+export function lookupItemImage(baseId: string, artifactId?: ArtifactId): HTMLImageElement | null {
+  const key = itemIconKey(baseId, artifactId);
   if (key === null) return null;
   const entry = loadOne(key);
   return entry !== null && entry.status === 'ready' ? entry.img : null;
@@ -5987,8 +6050,8 @@ export function lookupItemImage(baseId: string): HTMLImageElement | null {
  * rot=true(가방에서 90° 회전 배치된 아이템)이면 중심을 기준으로 90° 회전해 강제 찌그러짐 없이 그린다.
  * 아직 로딩 중이면 false를 반환해 호출부가 기존 텍스트/도형 폴백을 그릴 수 있게 한다.
  */
-export function drawItemIcon(ctx: CanvasRenderingContext2D, r: Rect, baseId: string, rot = false, pad = 2): boolean {
-  const img = lookupItemImage(baseId);
+export function drawItemIcon(ctx: CanvasRenderingContext2D, r: Rect, baseId: string, rot = false, pad = 2, artifactId?: ArtifactId): boolean {
+  const img = lookupItemImage(baseId, artifactId);
   if (img === null) return false;
   const nw = img.naturalWidth;
   const nh = img.naturalHeight;
@@ -6357,7 +6420,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (1895줄) =====
+===== FILE: src/render/lobby.ts (1939줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -7877,7 +7940,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
       ctx.fill();
-      if (drawItemIcon(ctx, ic, bid, false, 1.5)) {
+      if (drawItemIcon(ctx, ic, bid, false, 1.5, row.item?.artifactId)) {
         ctx.strokeStyle = row.color;
         ctx.lineWidth = 1;
         roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
@@ -7905,11 +7968,35 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const bonusNote = (info.valuableBonusPct ?? 0) > 0 ? ` · 보물 판매 +${info.valuableBonusPct}% 적용` : '';
     txt(ctx, ui.mode === 'buy' ? '물건을 골라 구매 · 산 물건은 창고로 들어간다' : `팔 물건을 고르세요 · 가치만큼 골드를 받는다${bonusNote}`, dx, M.detail.y + 12, 12 * s, T.textDim);
   } else {
+    const bid = row.item !== null ? row.item.baseId : row.consumable;
+    let tx = dx;
+    let tw = maxW;
+    const bodyH = Math.max(44, M.action.y - 6 * s - (M.detail.y + 8));
+    if (bid !== null && bodyH >= 44) {
+      const isz = Math.min(84 * s, bodyH);
+      const ic: Rect = { x: dx, y: M.detail.y + 8, w: isz, h: bodyH };
+      ctx.save();
+      const bg = ctx.createRadialGradient(ic.x + ic.w / 2, ic.y + ic.h / 2, 3, ic.x + ic.w / 2, ic.y + ic.h / 2, Math.max(ic.w, ic.h) * 0.72);
+      bg.addColorStop(0, `${row.color}2e`);
+      bg.addColorStop(1, 'rgba(14,11,8,0.92)');
+      ctx.fillStyle = bg;
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 5);
+      ctx.fill();
+      if (row.item !== null) drawRarityFx(ctx, ic, row.item.rarity, now);
+      drawItemIcon(ctx, ic, bid, false, 4, row.item?.artifactId);
+      ctx.strokeStyle = row.color;
+      ctx.lineWidth = 1.4;
+      roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 5);
+      ctx.stroke();
+      ctx.restore();
+      tx = ic.x + ic.w + 10;
+      tw = Math.max(60, M.detail.x + M.detail.w - 12 - tx);
+    }
     const dMax = 17;
-    txt(ctx, fit(ctx, row.title, maxW, 14 * s, true, false, dMax), dx, M.detail.y + 8, 14 * s, row.color, { bold: true, maxPx: dMax });
+    txt(ctx, fit(ctx, row.title, tw, 14 * s, true, false, dMax), tx, M.detail.y + 8, 14 * s, row.color, { bold: true, maxPx: dMax });
     const dTop = M.detail.y + 8 + fontPx(14 * s, dMax) + 4 * s;
     const lines = row.item !== null ? itemLines(row.item) : [ITEM_BASES[row.consumable ?? 'potion'].desc, '창고로 들어간다'];
-    drawLineBlock(ctx, lines, { x: dx, y: dTop, w: maxW, h: M.action.y - 4 * s - dTop }, 11 * s, { first: T.textSub, rest: T.text, star: T.goldHi, boldFirst: true, boldRest: true });
+    drawLineBlock(ctx, lines, { x: tx, y: dTop, w: tw, h: M.action.y - 4 * s - dTop }, 11 * s, { first: T.textSub, rest: T.text, star: T.goldHi, boldFirst: true, boldRest: true });
   }
   if (ui.mode === 'buy') {
     const can = row !== null && row.price <= info.gold;
@@ -8000,7 +8087,6 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
   // 하단 상세 + 제작 버튼
   panel(ctx, M.detail, { accent: selRec !== null ? JEWEL_SETS[selRec.setId].color : undefined });
   const dx = M.detail.x + 12;
-  const maxW = M.detail.w - 24;
   if (selRec === null) {
     txt(ctx, '매대에서 제작할 세트 장신구를 고르세요', dx, M.detail.y + 12, 12 * s, T.textDim);
     button(ctx, M.action, '제작하기', { s, disabled: true });
@@ -8010,21 +8096,42 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
   const setDef = JEWEL_SETS[selRec.setId];
   const wornCnt = equippedSetCount(state.equipment, selRec.setId);
   const can = canCraftRecipe(selRec, info.gold, info.mats);
+  const jBodyH = Math.max(44, M.action.y - 6 * s - (M.detail.y + 8));
+  const jIsz = Math.min(76 * s, jBodyH);
+  const jIc: Rect = { x: dx, y: M.detail.y + 8, w: jIsz, h: jBodyH };
+  const jRarCol = RARITY_COLOR[selRec.rarity];
+  ctx.save();
+  const jBg = ctx.createRadialGradient(jIc.x + jIc.w / 2, jIc.y + jIc.h / 2, 3, jIc.x + jIc.w / 2, jIc.y + jIc.h / 2, Math.max(jIc.w, jIc.h) * 0.72);
+  jBg.addColorStop(0, `${jRarCol}2e`);
+  jBg.addColorStop(1, 'rgba(14,11,8,0.92)');
+  ctx.fillStyle = jBg;
+  roundRect(ctx, jIc.x, jIc.y, jIc.w, jIc.h, 5);
+  ctx.fill();
+  drawRarityFx(ctx, jIc, selRec.rarity, now);
+  drawItemIcon(ctx, jIc, selRec.baseId, false, 4);
+  ctx.strokeStyle = jRarCol;
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, jIc.x + 0.5, jIc.y + 0.5, jIc.w - 1, jIc.h - 1, 5);
+  ctx.stroke();
+  ctx.restore();
+  const jx = jIc.x + jIc.w + 10;
+  const jMaxW = Math.max(60, M.detail.x + M.detail.w - 12 - jx);
+
   const dMax = 16;
   txt(
     ctx,
-    fit(ctx, `[${RARITY_LABEL[selRec.rarity]}] ${base.name} · ${setDef.name} 세트 (${wornCnt}/3 착용)`, maxW, 13.5 * s, true, false, dMax),
-    dx,
+    fit(ctx, `[${RARITY_LABEL[selRec.rarity]}] ${base.name} · ${setDef.name} 세트 (${wornCnt}/3 착용)`, jMaxW, 13.5 * s, true, false, dMax),
+    jx,
     M.detail.y + 8,
     13.5 * s,
-    RARITY_COLOR[selRec.rarity],
+    jRarCol,
     { bold: true, maxPx: dMax },
   );
   let y = M.detail.y + 8 + fontPx(13.5 * s, dMax) + 5 * s;
   const fs = (UI.compact ? 10.5 : 11.5) * s;
   const fMax = 13;
   const lh = fontPx(fs, fMax) + 4 * s;
-  txt(ctx, fit(ctx, `★ 3세트 (${setDef.effectName}): ${setDef.effectDesc}`, maxW, fs, true, false, fMax), dx, y, fs, setDef.color, { bold: true, maxPx: fMax });
+  txt(ctx, fit(ctx, `★ 3세트 (${setDef.effectName}): ${setDef.effectDesc}`, jMaxW, fs, true, false, fMax), jx, y, fs, setDef.color, { bold: true, maxPx: fMax });
   y += lh;
 
   // 필요 골드 + 재료 (충족 시 금빛, 부족 시 붉은빛)
@@ -8033,14 +8140,14 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
     const have = info.mats[m] ?? 0;
     parts.push({ t: `${matShortName(m)} ${have}/${need}`, ok: have >= (need ?? 0) });
   }
-  let cx = dx;
+  let cx = jx;
   let cy = y;
   ctx.font = font(fs, true, false, fMax);
   for (const p of parts) {
     const str = `${p.t}   `;
     const tw = ctx.measureText(str).width;
-    if (cx > dx && cx + tw > dx + maxW) {
-      cx = dx;
+    if (cx > jx && cx + tw > jx + jMaxW) {
+      cx = jx;
       cy += lh;
     }
     if (cy + fontPx(fs, fMax) > M.action.y - 3) break;

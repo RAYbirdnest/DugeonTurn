@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.60단계 (v0.60 · Gemini NEON 039 · QA 개편 1/4: 상세창 대형 아이콘 · 유물 12종 고유 일러스트 · 마법사 가죽 & 신규 지팡이/완드·유물)**
+
+- 상세창 대형 아이템 아이콘 · 전용 유물 12종 고유 손그림 일러스트 · 마법사 가죽 착용 개방 & 신규 지팡이/완드 4종 + 마법사 유물 2종(`public/assets/items/{art_*,emberWand,frostWand,runicStaff,archmageStaff}.webp` 16종 · `src/sim/data.ts`·`items.ts`·`artifacts.ts`·`combat.ts` · `src/render/itemImages.ts`·`inventory.ts`·`lobby.ts`·`goblinShop.ts`): 인벤토리·상인·보석 세공사 상세 패널 왼쪽에 등급 오라 포함 대형 아이템 아이콘 프레임 추가, 전용 유물 12종 전체 `artifactId` 기반 고유 외형 렌더링, 마법사 `LEATHER` 가죽 방어구 착용 개방, 신규 마법 무기 4종(`화염의 완드`·`서리 마법봉`·`룬 긴 지팡이`·`대현자의 장지팡이`)·무기 스킬 2종(`화염 탄환`·`서리 창`) 및 신규 마법사 무기 유물 2종(`태양의 홀`·`영겁의 대지팡이`) 추가(`Profile`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.59단계 (v0.59 · Gemini NEON 038 · 개편 3/3: NPC 3명 손그림 초상화 & 칸 비율 맞춤형 아이템 일러스트 70종)**
 
 - NPC 3명 손그림 초상화 일러스트 및 무기·장비·장신구·보물·재료 칸 비율별 아이템 일러스트 70종 적용(`public/assets/portraits/npc_{arcane,broker,jeweler}.webp` · `public/assets/items/*.webp` 70종 · `src/render/itemImages.ts` 신설 · `src/render/portraitImages.ts`·`portrait.ts`·`inventory.ts`·`lobby.ts`·`goblinShop.ts`): 마법 서적상 셀렌·암시장 중개인 마르코·보석 세공사 오린 512×512 손그림 초상화 연결(6명 전원 완성), 인게임 8가지 칸 형태(`1×1`~`2×4`, 칸당 128px)에 정확히 맞춘 투명 손그림 WebP 70종으로 158개 전체 아이템 매핑 및 회전·원본 비율(`contain`) 렌더링 적용(`Profile`·`src/sim/`·`sync.ts`·`firestore.rules` 무변경)

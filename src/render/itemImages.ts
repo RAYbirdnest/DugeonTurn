@@ -2,6 +2,7 @@
 // 무기·방어구·장신구·소모품·보물·재료 손그림 아이템 일러스트 로더 (public/assets/items/<key>.webp).
 // 각 이미지는 인게임 칸 수(1×1 · 1×2 · 2×1 · 1×3 · 1×4 · 2×2 · 2×3 · 2×4)에 맞춘 해상도(칸당 128px)로 제작되어
 // 강제 늘이기/찌그러짐 없이 원본 비율 그대로 선명하게 렌더링된다.
+import type { ArtifactId } from '../sim/artifacts';
 import { ITEM_BASES } from '../sim/items';
 import type { Rect } from './layout';
 
@@ -40,6 +41,7 @@ export type ItemIconKey =
   | 'shortsword'
   | 'dagger'
   | 'stiletto'
+  | 'emberWand'
   | 'silverGoblet'
   | 'ancientScroll'
   | 'silverCandle'
@@ -51,10 +53,13 @@ export type ItemIconKey =
   | 'handaxe'
   | 'rapier'
   | 'arcaneWand'
+  | 'frostWand'
   // 1×4 무기 (128×512)
   | 'zweihander'
   | 'staff'
   | 'crystalStaff'
+  | 'runicStaff'
+  | 'archmageStaff'
   // 2×2 방어구·배낭·방패·마도서·보물 (256×256)
   | 'headCloth'
   | 'headLeather'
@@ -84,7 +89,36 @@ export type ItemIconKey =
   | 'kiteShield'
   // 2×4 대형 무기 (256×512)
   | 'greataxe'
-  | 'longbow';
+  | 'longbow'
+  // 전용 유물 12종 고유 일러스트
+  | 'art_guardianTear'
+  | 'art_chronosHourglass'
+  | 'art_heartOfGreed'
+  | 'art_phoenixAshCloak'
+  | 'art_shadowStriderBoots'
+  | 'art_abyssalPlate'
+  | 'art_sageCrown'
+  | 'art_executionerGuillotine'
+  | 'art_stormHunterBow'
+  | 'art_starlightTome'
+  | 'art_solarScepter'
+  | 'art_eternalStaff';
+
+/** 전용 유물 12종 고유 아이콘 매핑 (유물 아이템은 일반 베이스 대신 전용 외형을 사용한다) */
+const ARTIFACT_TO_ICON: Readonly<Record<ArtifactId, ItemIconKey>> = {
+  guardianTear: 'art_guardianTear',
+  chronosHourglass: 'art_chronosHourglass',
+  heartOfGreed: 'art_heartOfGreed',
+  phoenixAshCloak: 'art_phoenixAshCloak',
+  shadowStriderBoots: 'art_shadowStriderBoots',
+  abyssalPlate: 'art_abyssalPlate',
+  sageCrown: 'art_sageCrown',
+  executionerGuillotine: 'art_executionerGuillotine',
+  stormHunterBow: 'art_stormHunterBow',
+  starlightTome: 'art_starlightTome',
+  solarScepter: 'art_solarScepter',
+  eternalStaff: 'art_eternalStaff',
+};
 
 /** 개별 baseId → 정확한 칸 비율의 손그림 아이콘 매핑 */
 const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
@@ -119,9 +153,13 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   handaxe: 'handaxe',
   rapier: 'rapier',
   arcaneWand: 'arcaneWand',
+  emberWand: 'emberWand',
+  frostWand: 'frostWand',
   zweihander: 'zweihander',
   staff: 'staff',
   crystalStaff: 'crystalStaff',
+  runicStaff: 'runicStaff',
+  archmageStaff: 'archmageStaff',
   roundShield: 'roundShield',
   grimoire: 'grimoire',
   ancientTome: 'grimoire',
@@ -183,8 +221,12 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   gildedRelicNeck: 'holyPendant',
 };
 
-/** baseId에 대응하는 정확한 칸 비율의 아이템 아이콘 키를 반환한다 */
-export function itemIconKey(baseId: string): ItemIconKey | null {
+/** baseId(및 전용 유물 artifactId)에 대응하는 정확한 칸 비율의 아이템 아이콘 키를 반환한다 */
+export function itemIconKey(baseId: string, artifactId?: ArtifactId): ItemIconKey | null {
+  if (artifactId !== undefined) {
+    const artKey = ARTIFACT_TO_ICON[artifactId];
+    if (artKey !== undefined) return artKey;
+  }
   const direct = BASE_TO_ICON[baseId];
   if (direct !== undefined) return direct;
   const b = ITEM_BASES[baseId];
@@ -239,8 +281,8 @@ function loadOne(key: ItemIconKey): Entry | null {
 }
 
 /** 화면에 표시되는 아이템 아이콘을 온디맨드로 로드·캐시해 반환한다 */
-export function lookupItemImage(baseId: string): HTMLImageElement | null {
-  const key = itemIconKey(baseId);
+export function lookupItemImage(baseId: string, artifactId?: ArtifactId): HTMLImageElement | null {
+  const key = itemIconKey(baseId, artifactId);
   if (key === null) return null;
   const entry = loadOne(key);
   return entry !== null && entry.status === 'ready' ? entry.img : null;
@@ -251,8 +293,8 @@ export function lookupItemImage(baseId: string): HTMLImageElement | null {
  * rot=true(가방에서 90° 회전 배치된 아이템)이면 중심을 기준으로 90° 회전해 강제 찌그러짐 없이 그린다.
  * 아직 로딩 중이면 false를 반환해 호출부가 기존 텍스트/도형 폴백을 그릴 수 있게 한다.
  */
-export function drawItemIcon(ctx: CanvasRenderingContext2D, r: Rect, baseId: string, rot = false, pad = 2): boolean {
-  const img = lookupItemImage(baseId);
+export function drawItemIcon(ctx: CanvasRenderingContext2D, r: Rect, baseId: string, rot = false, pad = 2, artifactId?: ArtifactId): boolean {
+  const img = lookupItemImage(baseId, artifactId);
   if (img === null) return false;
   const nw = img.naturalWidth;
   const nh = img.naturalHeight;

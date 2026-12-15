@@ -57,7 +57,7 @@ export interface ItemBase {
 }
 
 const PLATE: readonly ClassId[] = ['warrior', 'barbarian'];
-const LEATHER: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger'];
+const LEATHER: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
 
 function eq(name: string, short: string, slot: SlotKind, material: Material | null, w: number, h: number, value: number, armor: number, classes: readonly ClassId[] | null = null): ItemBase {
   return { name, short, slot, material, w, h, value, armor, damage: 0, classes, stack: 1, desc: '' };
@@ -212,6 +212,10 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   crystalStaff: weapon('수정 지팡이', '수정지팡이', 1, 4, 28, 17, ['mage']),
   arcaneWand: weapon('비전 마법봉', '마법봉', 1, 3, 24, 15, ['mage']),
   ancientTome: weapon('고대 마도서', '고대서', 2, 2, 26, 14, ['mage']),
+  emberWand: weapon('화염의 완드', '화염완드', 1, 2, 19, 12, ['mage']),
+  frostWand: weapon('서리 마법봉', '서리봉', 1, 3, 25, 15, ['mage']),
+  runicStaff: weapon('룬 긴 지팡이', '룬지팡이', 1, 4, 30, 18, ['mage']),
+  archmageStaff: weapon('대현자의 장지팡이', '장지팡이', 1, 4, 36, 21, ['mage']),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
@@ -589,6 +593,10 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   crystalStaff: { key: 'int', base: 2 },
   arcaneWand: { key: 'int', base: 2 },
   ancientTome: { key: 'wil', base: 2 },
+  emberWand: { key: 'int', base: 1 },
+  frostWand: { key: 'wil', base: 2 },
+  runicStaff: { key: 'int', base: 2 },
+  archmageStaff: { key: 'int', base: 3 },
 };
 
 function defaultInnateStat(b: ItemBase): { key: StatKey; base: number } | null {
