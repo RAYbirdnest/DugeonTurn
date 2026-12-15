@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 5e2aa2c (v0.50). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 16802줄
+# neon-context-02-render.txt · 코드 기준 커밋 8cad11f (v0.51). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 16916줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -3440,15 +3440,15 @@ export function hitGoblinShop(w: number, h: number, state: GameState, x: number,
 }
 
 
-===== FILE: src/render/hideout.ts (187줄) =====
-// 은신처 탭: 왼쪽은 시설 4개(침상·약초밭·지도 탁자·훈련장), 오른쪽은 훈련 스킬 6개(모든 직업 공통).
-import { FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, trainingPct, type FacilityId, type HideoutState } from '../hideout';
-import { TRAIN_INFO, TRAIN_KEYS, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
-import { ITEM_BASES } from '../sim/items';
+===== FILE: src/render/hideout.ts (252줄) =====
+// 은신처 탭: 왼쪽은 시설 9종([기본 시설 4 | 확장 시설 5 + 보유 재료 현황]), 오른쪽은 훈련 스킬 6종(모든 직업 공통).
+import { BASIC_FACILITY_IDS, EXTRA_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, type FacilityId, type HideoutState } from '../hideout';
+import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
+import { ITEM_BASES, MATERIAL_IDS } from '../sim/items';
 import type { TrainKey } from '../sim/types';
-import { fontPx, inRect, UI, type Rect } from './layout';
+import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
-import { button, fit, font, meter, panel, T, txt } from './theme';
+import { button, fit, font, meter, panel, T, tabs, txt } from './theme';
 
 export interface HideoutInfo {
   hideout: HideoutState;
@@ -3460,40 +3460,58 @@ export interface HideoutInfo {
 
 interface HL {
   s: number;
+  tabBtns: Rect[];
+  ids: readonly FacilityId[];
   cards: Rect[];
   ups: Rect[];
-  harvest: Rect;
+  harvest: Rect | null;
+  matCard: Rect | null;
   train: Rect;
   rows: Rect[];
 }
 
-function hideoutLayout(w: number, h: number): HL {
+function hideoutLayout(w: number, h: number, tab: 0 | 1): HL {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
   const pad = UI.compact ? 8 : 16 * s;
   const gap = UI.compact ? 6 : 10 * s;
   const top = L.top + (UI.compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const trainW = UI.compact ? Math.max(230, w * 0.36) : Math.min(430 * s, w * 0.36);
+  const trainW = UI.compact ? Math.max(220, w * 0.34) : Math.min(410 * s, w * 0.34);
   const leftW = w - pad * 3 - trainW;
-  const cw = (leftW - gap) / 2;
-  const ch = (availH - gap) / 2;
-  const cards = [0, 1, 2, 3].map((i) => ({ x: pad + (i % 2) * (cw + gap), y: top + Math.floor(i / 2) * (ch + gap), w: cw, h: ch }));
-  const bh = UI.compact ? 34 : 36 * s;
-  const inner = UI.compact ? 8 : 12 * s;
+  const tabH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34 * s;
+  const tabW = (leftW - gap) / 2;
+  const tabBtns: Rect[] = [
+    { x: pad, y: top, w: tabW, h: tabH },
+    { x: pad + tabW + gap, y: top, w: tabW, h: tabH },
+  ];
+  const gridY = top + tabH + (UI.compact ? 6 : 8 * s);
+  const gridH = availH - tabH - (UI.compact ? 6 : 8 * s);
+
+  const ids = tab === 0 ? BASIC_FACILITY_IDS : EXTRA_FACILITY_IDS;
+  const cols = tab === 0 ? 2 : 3;
+  const rowsCnt = 2;
+  const cw = (leftW - gap * (cols - 1)) / cols;
+  const ch = (gridH - gap * (rowsCnt - 1)) / rowsCnt;
+  const cards = ids.map((_, i) => ({ x: pad + (i % cols) * (cw + gap), y: gridY + Math.floor(i / cols) * (ch + gap), w: cw, h: ch }));
+  const matCard = tab === 1 ? { x: pad + 2 * (cw + gap), y: gridY + (ch + gap), w: cw, h: ch } : null;
+
+  const bh = UI.compact ? 30 : 32 * s;
+  const inner = UI.compact ? 7 : 10 * s;
   const ups = cards.map((c, i) => {
-    const half = FACILITY_IDS[i] === 'herb';
+    const half = ids[i] === 'herb';
     const bw = half ? (c.w - inner * 3) / 2 : c.w - inner * 2;
     return { x: half ? c.x + inner * 2 + bw : c.x + inner, y: c.y + c.h - bh - inner, w: bw, h: bh };
   });
-  const hc = cards[FACILITY_IDS.indexOf('herb')];
-  const harvest = { x: hc.x + inner, y: hc.y + hc.h - bh - inner, w: (hc.w - inner * 3) / 2, h: bh };
+  const herbIdx = ids.indexOf('herb');
+  const harvest = herbIdx >= 0 ? { x: cards[herbIdx].x + inner, y: cards[herbIdx].y + cards[herbIdx].h - bh - inner, w: (cards[herbIdx].w - inner * 3) / 2, h: bh } : null;
+
   const train = { x: pad * 2 + leftW, y: top, w: trainW, h: availH };
   const headH = UI.compact ? 40 : 52 * s;
   const rg = UI.compact ? 4 : 6 * s;
   const rh = (train.h - headH - inner - rg * 5) / 6;
   const rows = TRAIN_KEYS.map((_, i) => ({ x: train.x + inner, y: train.y + headH + i * (rh + rg), w: train.w - inner * 2, h: rh }));
-  return { s, cards, ups, harvest, train, rows };
+  return { s, tabBtns, ids, cards, ups, harvest, matCard, train, rows };
 }
 
 /** 다음 레벨 비용을 낼 수 있는지 */
@@ -3510,71 +3528,116 @@ function shortName(id: string): string {
   return ITEM_BASES[id]?.short ?? ITEM_BASES[id]?.name ?? id;
 }
 
-export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number, info: HideoutInfo): void {
-  const H = hideoutLayout(w, h);
+function drawMaterialSummary(ctx: CanvasRenderingContext2D, r: Rect, info: HideoutInfo, s: number): void {
+  const inner = UI.compact ? 7 : 10 * s;
+  panel(ctx, r, { tone: 'inset', accent: 'rgba(201,160,82,0.45)' });
+  const ts = (UI.compact ? 12.5 : 14) * s;
+  const tsMax = Math.max(11, Math.floor(r.h * 0.12));
+  let y = r.y + inner;
+  txt(ctx, '보유 재료 (창고)', r.x + inner, y, ts, T.goldHi, { bold: true, title: true, maxPx: tsMax });
+  y += fontPx(ts, tsMax) + 5 * s;
+
+  const fs = (UI.compact ? 9.5 : 10.5) * s;
+  const fMax = Math.max(8, Math.floor((r.y + r.h - y - inner) / 7.6));
+  const lh = fontPx(fs, fMax) + 3 * s;
+  const colW = (r.w - inner * 2 - 6 * s) / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + 2, y - 1, r.w - 4, Math.max(0, r.y + r.h - y - 4));
+  ctx.clip();
+  const sorted = [...MATERIAL_IDS].sort((a, b) => (info.mats[b] ?? 0) - (info.mats[a] ?? 0));
+  sorted.forEach((id, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const ry = y + row * lh;
+    if (ry + lh > r.y + r.h - 2) return;
+    const rx = r.x + inner + col * (colW + 6 * s);
+    const cnt = info.mats[id] ?? 0;
+    txt(ctx, fit(ctx, `${shortName(id)}`, colW - 24 * s, fs, cnt > 0, false, fMax), rx, ry, fs, cnt > 0 ? T.text : T.textFaint, { bold: cnt > 0, maxPx: fMax });
+    txt(ctx, `${cnt}`, rx + colW, ry, fs, cnt > 0 ? T.goldHi : T.textFaint, { align: 'right', bold: cnt > 0, maxPx: fMax });
+  });
+  ctx.restore();
+}
+
+export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number, info: HideoutInfo, tab: 0 | 1 = 0): void {
+  const H = hideoutLayout(w, h, tab);
   const s = H.s;
-  const inner = UI.compact ? 8 : 12 * s;
-  FACILITY_IDS.forEach((id, i) => {
+  const inner = UI.compact ? 7 : 10 * s;
+
+  const ready0 = BASIC_FACILITY_IDS.filter((id) => canAfford(info, id)).length + (herbStored(info.hideout) > 0 ? 1 : 0);
+  const ready1 = EXTRA_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
+  tabs(ctx, H.tabBtns, ['기본 시설 (4)', '확장 시설 (5)'], tab, 'hideout.tab', { s, size: UI.compact ? 12.5 : 13.5, badges: [ready0, ready1] });
+
+  H.ids.forEach((id, i) => {
     const r = H.cards[i];
     const def = FACILITIES[id];
     const lv = info.hideout[id];
     const max = lv >= FACILITY_MAX;
     panel(ctx, r, { tone: 'raised', accent: lv > 0 ? T.gold : undefined });
-    const ts = (UI.compact ? 15 : 18) * s;
-    const tsMax = Math.max(12, Math.floor(r.h * 0.14));
-    const fs = (UI.compact ? 10.5 : 12) * s;
-    const fsMax = Math.max(9, Math.floor((H.ups[i].y - r.y - inner * 2 - fontPx(ts, tsMax)) / (UI.compact ? 4.4 : 5.4)));
-    const lh = fontPx(fs, fsMax) + (UI.compact ? 3 : 5) * s;
+    const dense = tab === 1;
+    const ts = (UI.compact ? (dense ? 13 : 15) : dense ? 15.5 : 17.5) * s;
+    const tsMax = Math.max(11, Math.floor(r.h * 0.14));
+    const fs = (UI.compact ? (dense ? 9.5 : 10.5) : dense ? 10.8 : 11.8) * s;
+    const fsMax = Math.max(8.5, Math.floor((H.ups[i].y - r.y - inner * 2 - fontPx(ts, tsMax)) / (UI.compact ? 4.6 : 5.4)));
+    const lh = fontPx(fs, fsMax) + (UI.compact ? 2.5 : 4.5) * s;
     let y = r.y + inner;
     ctx.save();
     ctx.beginPath();
     ctx.rect(r.x + 2, r.y + 2, r.w - 4, Math.max(0, H.ups[i].y - r.y - 4));
     ctx.clip();
-    txt(ctx, def.name, r.x + inner, y, ts, T.goldHi, { bold: true, title: true, shadow: true, maxPx: tsMax });
+    const d = (dense ? 7.5 : 9) * s;
+    const pipsW = FACILITY_MAX * (d + 3.5 * s) + 4 * s;
+    txt(ctx, fit(ctx, def.name, r.w - inner * 2 - pipsW, ts, true, true, tsMax), r.x + inner, y, ts, T.goldHi, { bold: true, title: true, shadow: true, maxPx: tsMax });
     // 레벨 눈금
     for (let k = 0; k < FACILITY_MAX; k++) {
-      const d = 9 * s;
-      const x = r.x + r.w - inner - (FACILITY_MAX - k) * (d + 4 * s);
+      const x = r.x + r.w - inner - (FACILITY_MAX - k) * (d + 3.5 * s);
       ctx.fillStyle = k < lv ? T.goldHi : 'rgba(255,255,255,0.14)';
       ctx.fillRect(x, y + fontPx(ts, tsMax) * 0.25, d, d);
     }
-    y += fontPx(ts, tsMax) + (UI.compact ? 3 : 5) * s;
-    if (!UI.compact && y + lh * 3.5 <= H.ups[i].y) {
+    y += fontPx(ts, tsMax) + (UI.compact ? 3 : 4.5) * s;
+    if (!UI.compact && y + lh * 3.8 <= H.ups[i].y) {
       txt(ctx, fit(ctx, def.desc, r.w - inner * 2, fs, false, false, fsMax), r.x + inner, y, fs, T.textDim, { maxPx: fsMax });
       y += lh;
     }
-    txt(ctx, fit(ctx, `지금 Lv ${lv}: ${def.effect[lv]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, lv > 0 ? T.ok : T.textFaint, { bold: true, maxPx: fsMax });
+    txt(ctx, fit(ctx, `Lv ${lv}: ${def.effect[lv]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, lv > 0 ? T.ok : T.textFaint, { bold: true, maxPx: fsMax });
     y += lh;
     if (!max) {
-      txt(ctx, fit(ctx, `다음 Lv ${lv + 1}: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, T.text, { bold: true, maxPx: fsMax });
+      txt(ctx, fit(ctx, `다음: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, T.text, { bold: true, maxPx: fsMax });
       y += lh;
       const c = def.cost[lv];
-      // 비용: 모자란 것은 빨갛게
-      let x = r.x + inner;
-      const parts: { t: string; ok: boolean }[] = [{ t: `${c.gold}골드`, ok: info.gold >= c.gold }];
+      // 비용: 모자란 것은 빨갛게 (2줄 자동 줄바꿈)
+      const parts: { t: string; ok: boolean }[] = [{ t: `${c.gold}G`, ok: info.gold >= c.gold }];
       for (const [m, n] of Object.entries(c.mats)) parts.push({ t: `${shortName(m)} ${info.mats[m] ?? 0}/${n}`, ok: (info.mats[m] ?? 0) >= (n ?? 0) });
+      let x = r.x + inner;
+      let cy = y;
       ctx.font = font(fs, true, false, fsMax);
       for (const p of parts) {
         const t = `${p.t}  `;
         const tw = ctx.measureText(t).width;
-        if (x + tw > r.x + r.w - inner) break;
-        txt(ctx, t, x, y, fs, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: fsMax });
+        if (x > r.x + inner && x + tw > r.x + r.w - inner) {
+          x = r.x + inner;
+          cy += lh;
+        }
+        if (cy + fontPx(fs, fsMax) > H.ups[i].y - 2) break;
+        txt(ctx, t, x, cy, fs, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: fsMax });
         ctx.font = font(fs, true, false, fsMax);
         x += tw;
       }
     } else txt(ctx, '최고 레벨', r.x + inner, y, fs, T.goldHi, { bold: true, maxPx: fsMax });
-    if (id === 'herb') {
+    if (id === 'herb' && H.harvest !== null) {
       const n = herbStored(info.hideout);
       const half = info.hideout.herbHalves % 2 === 1 ? ' (+반 개)' : '';
       if (lv > 0 && H.harvest.y - y > lh * 1.4) txt(ctx, `자란 물약 ${n}개${half}`, r.x + inner, H.harvest.y - lh - 2 * s, fs, n > 0 ? T.ok : T.textDim, { bold: true, maxPx: fsMax });
     }
     ctx.restore();
-    if (id === 'herb') {
+    if (id === 'herb' && H.harvest !== null) {
       const n = herbStored(info.hideout);
       button(ctx, H.harvest, n > 0 ? `수확 ${n}개` : '수확', { s, disabled: n <= 0, kind: n > 0 ? 'ok' : 'normal' });
     }
-    button(ctx, H.ups[i], max ? '최고 레벨' : '업그레이드', { s, disabled: max || !canAfford(info, id), kind: 'primary' });
+    button(ctx, H.ups[i], max ? '최고 레벨' : '업그레이드', { s, disabled: max || !canAfford(info, id), kind: 'primary', size: dense ? 11.5 : 12.5 });
   });
+
+  if (H.matCard !== null) drawMaterialSummary(ctx, H.matCard, info, s);
 
   // 훈련 스킬
   const R = H.train;
@@ -3586,7 +3649,7 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const titleW = ctx.measureText('훈련 스킬').width + 10 * s;
   const tp = trainingPct(info.hideout);
   const subMax = Math.min(13, hMax);
-  txt(ctx, fit(ctx, `모든 직업 공통 · 할수록 오르고 죽어도 유지 · Lv ${TRAIN_MAX_LEVEL}에 닿으면 효과가 한 번 더 커진다${tp > 0 ? ` · 훈련장 경험치 +${tp}%` : ''}`, Math.max(40, R.w - inner * 2 - titleW), 10 * s, false, false, subMax), R.x + R.w - inner, R.y + inner + 3 * s, 10 * s, T.textDim, { align: 'right', maxPx: subMax });
+  txt(ctx, fit(ctx, `모든 직업 공통 · Lv ${TRAIN_MAX_LEVEL} 추가 보너스${tp > 0 ? ` · 훈련장 +${tp}%` : ''}`, Math.max(40, R.w - inner * 2 - titleW), 10 * s, false, false, subMax), R.x + R.w - inner, R.y + inner + 3 * s, 10 * s, T.textDim, { align: 'right', maxPx: subMax });
   TRAIN_KEYS.forEach((k, i) => {
     const r = H.rows[i];
     const t = TRAIN_INFO[k];
@@ -3604,13 +3667,13 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     ctx.clip();
     txt(ctx, t.name, r.x + p, r.y + p, fs1, T.text, { bold: true, maxPx: m1 });
-    txt(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL}`, r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right', maxPx: m1 });
+    txt(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL} (${trainCurrentText(k, lv.level)})`, r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right', maxPx: m1 });
     const my = r.y + p + px1 + 3 * s;
     meter(ctx, r.x + p, my, r.w - p * 2, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `train.${k}`);
     const y1 = my + 8 * s;
     if (y1 + px2 * 2 + 4 * s <= r.y + r.h - 2) {
       txt(ctx, fit(ctx, t.per, r.w - p * 2, fs2, true, false, m2), r.x + p, y1, fs2, T.ok, { bold: true, maxPx: m2 });
-      txt(ctx, fit(ctx, `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨 보너스 적용 중'}`, r.w - p * 2, fs2, false, false, m2), r.x + p, y1 + px2 + 3 * s, fs2, T.textDim, { maxPx: m2 });
+      txt(ctx, fit(ctx, `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨'}`, r.w - p * 2, fs2, false, false, m2), r.x + p, y1 + px2 + 3 * s, fs2, T.textDim, { maxPx: m2 });
     } else if (y1 + px2 <= r.y + r.h - 2) {
       txt(ctx, fit(ctx, `${t.per} · ${t.how}`, r.w - p * 2, fs2, true, false, m2), r.x + p, y1, fs2, T.ok, { bold: true, maxPx: m2 });
     }
@@ -3618,18 +3681,20 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   });
 }
 
-export type HideoutHit = { kind: 'upgrade'; id: FacilityId } | { kind: 'harvest' } | { kind: 'train'; key: TrainKey } | null;
+export type HideoutHit = { kind: 'tab'; tab: 0 | 1 } | { kind: 'upgrade'; id: FacilityId } | { kind: 'harvest' } | { kind: 'train'; key: TrainKey } | null;
 
-export function hitHideout(w: number, h: number, x: number, y: number): HideoutHit {
-  const H = hideoutLayout(w, h);
-  if (inRect(H.harvest, x, y)) return { kind: 'harvest' };
-  for (let i = 0; i < H.ups.length; i++) if (inRect(H.ups[i], x, y)) return { kind: 'upgrade', id: FACILITY_IDS[i] };
+export function hitHideout(w: number, h: number, x: number, y: number, tab: 0 | 1 = 0): HideoutHit {
+  const H = hideoutLayout(w, h, tab);
+  if (inRect(H.tabBtns[0], x, y)) return { kind: 'tab', tab: 0 };
+  if (inRect(H.tabBtns[1], x, y)) return { kind: 'tab', tab: 1 };
+  if (H.harvest !== null && inRect(H.harvest, x, y)) return { kind: 'harvest' };
+  for (let i = 0; i < H.ups.length; i++) if (inRect(H.ups[i], x, y)) return { kind: 'upgrade', id: H.ids[i] };
   for (let i = 0; i < H.rows.length; i++) if (inRect(H.rows[i], x, y)) return { kind: 'train', key: TRAIN_KEYS[i] };
   return null;
 }
 
 
-===== FILE: src/render/inventory.ts (1771줄) =====
+===== FILE: src/render/inventory.ts (1816줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -3647,7 +3712,7 @@ import {
   sortActive,
   sortStatLabel,
   sortSummary,
-  STASH_MAX,
+  stashMaxOfState,
   type ItemCategory,
   type SortSpec,
   EQUIP_SLOT_LABEL,
@@ -3897,7 +3962,9 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip',
       equip[slot] = view === 'equip' ? { x: rx + ci * (slotW + slotGap), y: gridY + ri * (slotH + slotGap), w: slotW, h: slotH } : OFF;
     }),
   );
-  const stats = view === 'equip' ? { x: rx + 3 * (slotW + slotGap) + 4, y: gridY, w: statsW - 4, h: availH } : OFF;
+  const pouchH = Math.min(46, Math.max(MIN_TOUCH, slotH * 0.85));
+  equip.pouch = view === 'equip' ? { x: rx + 3 * (slotW + slotGap) + 4, y: gridY, w: statsW - 4, h: pouchH } : OFF;
+  const stats = view === 'equip' ? { x: rx + 3 * (slotW + slotGap) + 4, y: gridY + pouchH + 6, w: statsW - 4, h: Math.max(60, availH - pouchH - 6) } : OFF;
   // 상세 팝업 (화면 가운데)
   const pw = Math.min(540, w - 32);
   const ph = Math.min(h - top - 16, 250);
@@ -3967,14 +4034,17 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
   const slotW = (rightW - 8 * s) / 2;
   const y0 = cy + 22 * s;
   const slotGapY = 5 * s;
-  const slotH = Math.max(32 * s, Math.min(39 * s, (detail.y - y0 - 144 * s - 5 * slotGapY) / 6));
+  const pouchH = Math.max(26 * s, 30 * s);
+  const slotH = Math.max(29 * s, Math.min(36 * s, (detail.y - y0 - 132 * s - pouchH - 6 * slotGapY) / 6));
   const colA: EquipSlot[] = ['main', 'sub', 'ring1', 'ring2', 'neck', 'cloak'];
   const colB: EquipSlot[] = ['head', 'chest', 'legs', 'feet', 'hands', 'bag'];
   const equip = {} as Record<EquipSlot, Rect>;
   colA.forEach((slot, i) => (equip[slot] = { x: rightX, y: y0 + i * (slotH + slotGapY), w: slotW, h: slotH }));
   colB.forEach((slot, i) => (equip[slot] = { x: rightX + slotW + 8 * s, y: y0 + i * (slotH + slotGapY), w: slotW, h: slotH }));
-  const statsY = y0 + 6 * (slotH + slotGapY) + 4 * s;
-  const stats = { x: rightX, y: statsY, w: rightW, h: Math.max(126 * s, detail.y - statsY - 8 * s) };
+  const pouchY = y0 + 6 * (slotH + slotGapY);
+  equip.pouch = { x: rightX, y: pouchY, w: rightW, h: pouchH };
+  const statsY = pouchY + pouchH + 6 * s;
+  const stats = { x: rightX, y: statsY, w: rightW, h: Math.max(118 * s, detail.y - statsY - 8 * s) };
   const bw = 132 * s;
   const bh = 38 * s;
   const actions: Rect[] = [];
@@ -4110,6 +4180,7 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out;
     case 'equip':
+      if (sel.slot === 'pouch') return out;
       if ((sel.slot === 'main' || sel.slot === 'sub') && state.hero.classId !== 'ranger' && !lobby) return out;
       out.push({ label: '해제', cmd: { kind: 'unequip', slot: sel.slot } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
@@ -4460,6 +4531,31 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
     const r = L.equip[slot];
     const it = state.equipment[slot];
     const sel = ui.sel !== null && ui.sel.where === 'equip' && ui.sel.slot === slot;
+    if (slot === 'pouch') {
+      const goldDrop = dragItem !== null && dragItem.baseId === 'dungeonGold' && it !== null && stackRoom(it) > 0;
+      rowPlate(ctx, r, { selected: sel, accent: it !== null ? '#ffd24a' : 'rgba(201,160,82,0.45)', dim: it === null });
+      if (goldDrop) {
+        ctx.save();
+        ctx.strokeStyle = T.ok;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 160);
+        roundRect(ctx, r.x - 1, r.y - 1, r.w + 2, r.h + 2, 4);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const gCur = it !== null ? stackCount(it) : 0;
+      const gRatio = Math.min(1, gCur / GOLD_POUCH_MAX);
+      if (it !== null && gRatio > 0) {
+        ctx.fillStyle = 'rgba(255,210,74,0.16)';
+        ctx.fillRect(r.x + 2, r.y + 2, (r.w - 4) * gRatio, r.h - 4);
+      }
+      const pMax = Math.max(10, Math.floor(r.h * 0.44));
+      const leftStr = `🪙 ${EQUIP_SLOT_LABEL.pouch}`;
+      const rightStr = it !== null ? `${gCur}/${GOLD_POUCH_MAX}G` : state.phase === 'lobby' ? '입장 시 지급' : '0/500G';
+      text(ctx, fit(ctx, leftStr, r.w * 0.52, 11.5 * s, true, false, pMax), r.x + 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, it !== null ? '#ffe082' : T.textDim, 'left', true, 'middle', pMax);
+      text(ctx, fit(ctx, rightStr, r.w * 0.46, 11.5 * s, true, false, pMax), r.x + r.w - 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, gCur >= GOLD_POUCH_MAX ? '#ff9a8a' : it !== null ? '#ffd24a' : T.textFaint, 'right', true, 'middle', pMax);
+      continue;
+    }
     const canDrop = dragItem !== null && ui.drag?.from !== 'equip' && slotsForItem(state, dragItem).includes(slot);
     rowPlate(ctx, r, { selected: sel, accent: it === null ? undefined : RARITY_COLOR[it.rarity], dim: it === null });
     if (canDrop) {
@@ -4514,12 +4610,13 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
   }
   if (isStash) {
     // 창고 개수: 넘치면 빨갛게 (탈출 전리품은 넘쳐도 들어온다)
+    const cap = stashMaxOfState(state);
     const n = c.items.length;
-    const over = n > STASH_MAX;
+    const over = n > cap;
     ctx.font = font(14 * s, true, true);
     const cx = L.compact ? r.x + 8 : r.x + 12 * s + ctx.measureText(c.label).width + 8 * s;
     const cy = L.compact ? L.sort.y + L.sort.h / 2 - 6 : r.y + 15 * s;
-    txt(ctx, `${n}/${STASH_MAX}${over ? ' · 넘침: 정리 필요' : ''}`, cx, cy, (L.compact ? 11 : 11.5) * s, over ? T.dangerHi : n >= STASH_MAX * 0.9 ? '#ffcf6a' : T.textDim, { bold: over || n >= STASH_MAX * 0.9 });
+    txt(ctx, `${n}/${cap}${over ? ' · 넘침: 정리 필요' : ''}`, cx, cy, (L.compact ? 11 : 11.5) * s, over ? T.dangerHi : n >= cap * 0.9 ? '#ffcf6a' : T.textDim, { bold: over || n >= cap * 0.9 });
   }
   const items = visibleItems(c, ui);
   const rows = perPage(L, isStash);
@@ -5064,7 +5161,12 @@ function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): D
     return { kind: 'grid', target, x: fx - d.grabDx, y: fy - d.grabDy, rot: d.rot, ok: false };
   }
   for (const slot of EQUIP_SLOTS) {
-    if (inRect(L.equip[slot], d.px, d.py)) return { kind: 'equip', slot, ok: d.from !== 'equip' && slotsForItem(state, item).includes(slot) };
+    if (inRect(L.equip[slot], d.px, d.py)) {
+      if (slot === 'pouch' && item.baseId === 'dungeonGold' && state.equipment.pouch !== null) {
+        return { kind: 'stack', targetId: state.equipment.pouch.id, ok: stackRoom(state.equipment.pouch) > 0 };
+      }
+      return { kind: 'equip', slot, ok: d.from !== 'equip' && slotsForItem(state, item).includes(slot) };
+    }
   }
   if (inRect(L.container, d.px, d.py)) return { kind: 'container', ok: d.from !== 'container' && item.baseId !== 'goldPouch' };
   return null;
@@ -5078,6 +5180,14 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
   const drop = dropTarget(state, L, d, item);
   const b = itemBase(item);
   if (drop !== null && drop.kind === 'stack') {
+    const pouchIt = state.equipment.pouch;
+    if (pouchIt !== null && pouchIt.id === drop.targetId) {
+      const r = L.equip.pouch;
+      ctx.fillStyle = drop.ok ? 'rgba(80,200,110,0.35)' : 'rgba(230,70,70,0.35)';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      const n = Math.min(stackRoom(pouchIt), stackCount(item));
+      text(ctx, drop.ok ? `합산 +${n}G` : '주머니 가득 참', r.x + r.w / 2, r.y - 14 * L.s, 11 * L.s, drop.ok ? '#6fe08a' : '#ff8a8a', 'center', true);
+    }
     const e = state.bag.find((x) => x.item.id === drop.targetId);
     if (e !== undefined) {
       const r = entryRect(L.bag, L.cell, e);
@@ -5356,7 +5466,7 @@ export function quickMoveCmd(state: GameState, ui: InvUi): Exclude<Cmd, null> | 
     case 'pocket':
       return { kind: 'unpocket', itemId: item.id };
     case 'equip':
-      return sel.slot === 'main' || sel.slot === 'sub' ? null : { kind: 'unequip', slot: sel.slot };
+      return sel.slot === 'main' || sel.slot === 'sub' || sel.slot === 'pouch' ? null : { kind: 'unequip', slot: sel.slot };
   }
 }
 
@@ -5744,7 +5854,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (1576줄) =====
+===== FILE: src/render/lobby.ts (1580줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -7023,6 +7133,8 @@ export interface MerchInfo {
   restockAds: number;
   /** 오늘 남은 일일 보상(광고) 횟수 */
   dailyLeft: number;
+  /** 은신처 보물 감정대 상인 판매가 보너스 +% */
+  sellBonusPct?: number;
 }
 
 interface MerchLayout {
@@ -7099,7 +7211,9 @@ function rowsFor(state: GameState, ui: MerchUi, info: MerchInfo): Row[] {
   const id = ui.merchant;
   const st = info.merchants[id];
   if (ui.mode === 'sell') {
-    return stashItems(state).map((it) => ({ key: `i:${it.id}`, title: itemTitle(it), color: RARITY_COLOR[it.rarity], price: itemValue(it), item: it, consumable: null }));
+    const bonus = info.sellBonusPct ?? 0;
+    const sellPx = (it: Item): number => (bonus > 0 ? Math.floor((itemValue(it) * (100 + bonus)) / 100) : itemValue(it));
+    return stashItems(state).map((it) => ({ key: `i:${it.id}`, title: itemTitle(it), color: RARITY_COLOR[it.rarity], price: sellPx(it), item: it, consumable: null }));
   }
   const rows: Row[] = MERCHANTS[id].consumables.map((c) => ({
     key: `c:${c.id}`,
@@ -12230,7 +12344,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   const farmedGold = pouchGold(state);
   const bag = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
   const pocket = state.pocket.map((e) => e.item);
-  const equipped = EQUIP_SLOTS.map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
+  const equipped = EQUIP_SLOTS.filter((s) => s !== 'pouch').map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
   const P = endPanel(w, h, state, xp);
   const shown = bag.slice(0, P.shown);
   const xpH = P.xpH;
