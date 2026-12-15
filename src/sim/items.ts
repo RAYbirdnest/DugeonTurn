@@ -540,18 +540,26 @@ function luckOf(state: LootCtx): number {
   return Math.max(0, Math.min(LUCK_MAX, Math.floor(v)));
 }
 
+function capRarityForDifficulty(r: Rarity, diff?: Difficulty): Rarity {
+  if (diff === 'nightmare' || r === 'named') return r;
+  return DROP_RARITIES.indexOf(r) > DROP_RARITIES.indexOf('legendary') ? 'legendary' : r;
+}
+
 function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 999);
   const shift = state.phaseIdx;
   const nm = state.difficulty === 'nightmare';
   // 행운 0~500 → 고등급(매우 희귀 이상) 드랍률 0.0% ~ +5.0% (0~50 permille)
   const luckPts = Math.floor((luckOf(state) * 50) / LUCK_MAX);
-  const artifact = (nm ? 8 : 2) + (nm ? shift * 2 : 0) + Math.floor(luckPts * 0.08);
-  const unique = (nm ? 32 : 12) + shift * (nm ? 6 : 3) + Math.floor(luckPts * 0.16);
-  const legendary = (nm ? 80 : 36) + shift * (nm ? 12 : 8) + Math.floor(luckPts * 0.26);
-  const rare = (nm ? 160 : 95) + shift * 15 + (luckPts - Math.floor(luckPts * 0.08) - Math.floor(luckPts * 0.16) - Math.floor(luckPts * 0.26));
-  const uncommon = (nm ? 250 : 185) + (nm ? 0 : shift * 12);
-  const common = nm ? 270 : 320;
+  // QA 3: 일반 던전은 유물·유일한 드랍 불가(최대 전설적, 전설적 확률 매우 낮음 0.4%~), 나이트메어만 최대 유물까지 드랍
+  const artifact = nm ? 8 + shift * 2 + Math.floor(luckPts * 0.08) : 0;
+  const unique = nm ? 32 + shift * 6 + Math.floor(luckPts * 0.16) : 0;
+  const legendary = nm ? 80 + shift * 12 + Math.floor(luckPts * 0.26) : 4 + shift * 2 + Math.floor(luckPts * 0.14);
+  const rare = nm
+    ? 160 + shift * 15 + (luckPts - Math.floor(luckPts * 0.08) - Math.floor(luckPts * 0.16) - Math.floor(luckPts * 0.26))
+    : 85 + shift * 12 + (luckPts - Math.floor(luckPts * 0.14));
+  const uncommon = (nm ? 250 : 195) + (nm ? 0 : shift * 12);
+  const common = nm ? 270 : 330;
   let rarity: Rarity =
     r < artifact
       ? 'artifact'
@@ -566,9 +574,9 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
               : r < artifact + unique + legendary + rare + uncommon + common
                 ? 'common'
                 : 'plain';
-  const effFloor = floor === 'named' ? 'rare' : floor;
+  const effFloor = capRarityForDifficulty(floor === 'named' ? 'rare' : floor, state.difficulty);
   if (DROP_RARITIES.indexOf(rarity) < DROP_RARITIES.indexOf(effFloor)) rarity = effFloor;
-  return rarity;
+  return capRarityForDifficulty(rarity, state.difficulty);
 }
 
 export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
@@ -713,9 +721,16 @@ function maybeGold(state: GameState, pct: number, lo: number, hi: number, out: I
  */
 export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): Item[] {
   const items: Item[] = [];
+  const nm = state.difficulty === 'nightmare';
   const luckBonus = Math.floor(luckDropBonusPct(luckOf(state)));
   if (c?.tier === 'hidden') {
-    const topFloor: Rarity = lootInt(state, 0, 99) < 12 + luckBonus ? 'artifact' : 'unique';
+    const topFloor: Rarity = nm
+      ? lootInt(state, 0, 99) < 12 + luckBonus
+        ? 'artifact'
+        : 'unique'
+      : lootInt(state, 0, 99) < 18 + luckBonus
+        ? 'legendary'
+        : 'rare';
     items.push(rollItem(state, topFloor, 'equip'));
     for (let i = 0; i < 3; i++) items.push(rollItem(state, 'rare'));
     items.push(rollItem(state, 'rare', 'valuable'));
@@ -726,9 +741,11 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
   }
   if (c?.tier === 'vault') {
     const n = lootInt(state, 3, 4);
+    const maxR: Rarity = nm ? 'artifact' : 'legendary';
     for (let i = 0; i < n; i++) {
       const it = rollItem(state, 'rare');
-      items.push(lootInt(state, 0, 99) < 20 + luckBonus && it.rarity !== 'artifact' ? rerollAt(state, it, bump(it.rarity)) : it);
+      const upPct = nm ? 20 + luckBonus : 8 + luckBonus;
+      items.push(lootInt(state, 0, 99) < upPct && it.rarity !== maxR ? rerollAt(state, it, capRarityForDifficulty(bump(it.rarity), state.difficulty)) : it);
     }
     maybeKey(state, 10, items);
     maybeMaterial(state, 100, 3, items);
@@ -776,12 +793,17 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     return items;
   }
   if (def.boss === true) {
+    const nm = state.difficulty === 'nightmare';
     const lb = Math.floor(luckDropBonusPct(luckOf(state)));
     for (let i = 0; i < 3; i++) items.push(rollItem(state, 'rare'));
     const br = lootInt(state, 0, 99);
-    if (br < 6 + lb) items[0] = rollItem(state, 'artifact', 'equip');
-    else if (br < 28 + lb) items[0] = rollItem(state, 'unique', 'equip');
-    else if (br < 56 + lb) items[0] = rollItem(state, 'legendary', 'equip');
+    if (nm) {
+      if (br < 6 + lb) items[0] = rollItem(state, 'artifact', 'equip');
+      else if (br < 28 + lb) items[0] = rollItem(state, 'unique', 'equip');
+      else if (br < 56 + lb) items[0] = rollItem(state, 'legendary', 'equip');
+    } else if (br < 12 + lb) {
+      items[0] = rollItem(state, 'legendary', 'equip');
+    }
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
     maybeMaterial(state, 100, 5, items);

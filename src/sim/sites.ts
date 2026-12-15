@@ -199,7 +199,8 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         const cost = Math.max(1, pct(h.hp, 25));
         h.hp = Math.max(1, h.hp - cost);
         const items = rewardItems(state, 1, 'rare', 'equip');
-        if (items[0].rarity !== 'unique' && items[0].rarity !== 'artifact' && rngPercent(state) < 35) {
+        const upChance = state.difficulty === 'nightmare' ? 35 : 15;
+        if (items[0].rarity === 'rare' && rngPercent(state) < upChance) {
           items[0] = rewardItems(state, 1, 'legendary', 'equip')[0];
         }
         say(state, `${name}: 피를 바쳤다 (체력 -${cost})`);
@@ -301,7 +302,7 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         h.hpCutPct = Math.min(40, h.hpCutPct + 20);
         recomputeHero(state);
         say(state, `${name}: 계약이 맺어졌다 · 이 판 동안 최대 체력 -20%`);
-        giveHere(state, `${name}의 대가`, rewardItems(state, 1, 'unique', 'equip'));
+        giveHere(state, `${name}의 대가`, rewardItems(state, 1, state.difficulty === 'nightmare' ? 'unique' : 'legendary', 'equip'));
       } else {
         say(state, `${name}: 목소리가 비명을 지르며 사라졌다`);
         giveHere(state, `${name}`, rewardItems(state, 1, 'rare'));

@@ -111,10 +111,21 @@ function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
     offers.push({ id: 2, item: makeItem(ctx, 'key', 'common', 1), price: 65, sold: false });
   }
 
-  // 3~5. 최소 매우 희귀 이상 장비 3종 (매우 희귀 58% · 전설적 28% · 유일한 11% · 유물 3%)
+  // 3~5. 최소 매우 희귀 이상 장비 3종 (일반: 매우 희귀 90% · 전설적 10% / 나이트메어: 유물 4% · 유일한 13% · 전설적 28% · 매우 희귀 55%)
+  const nm = state.difficulty === 'nightmare';
   for (let i = 0; i < 3; i++) {
     const roll = rng.int(0, 99);
-    const rarity = roll < 3 ? 'artifact' : roll < 14 ? 'unique' : roll < 42 ? 'legendary' : 'rare';
+    const rarity = nm
+      ? roll < 4
+        ? 'artifact'
+        : roll < 17
+          ? 'unique'
+          : roll < 45
+            ? 'legendary'
+            : 'rare'
+      : roll < 10
+        ? 'legendary'
+        : 'rare';
     const pool = i < 2 && classEquipIds.length > 0 ? classEquipIds : allEquipIds;
     const it = rollItemOf(ctx, pool, rarity);
     const price = Math.max(45, itemValue(it) * 2);

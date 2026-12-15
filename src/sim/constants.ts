@@ -124,14 +124,14 @@ export const GROGGY_MAGE_RUNE_BONUS_PCT = 175;
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
 export const RETREAT_CD_TICKS = 50;
-export const BACKSTEP_CD_TICKS = 40;
-/** 공격 패턴 중/직전 긴급 물러나기 회피 시 다음 물러나기 쿨타임 배율(%) — 근접 1.5배 · 원거리 1.2배 */
+export const BACKSTEP_CD_TICKS = 65;
+/** 공격 패턴 중/직전 긴급 물러나기 회피 시 다음 물러나기 쿨타임 배율(%) — 근접 1.5배 · 원거리 1.6배 (QA 4 너프) */
 export const BACKSTEP_PENALTY_MELEE_PCT = 150;
-export const BACKSTEP_PENALTY_RANGED_PCT = 120;
+export const BACKSTEP_PENALTY_RANGED_PCT = 160;
 /** 긴급 물러나기 회피 시 보스 패턴 회피 확률(%) (일반·엘리트·네임드는 100%) */
 export const BACKSTEP_BOSS_EVADE_PCT = 50;
-/** 공격 패턴 직전 선제 물러나기 시 다음 패턴 자동 회피 유효 시간(틱, 1.2초) */
-export const BACKSTEP_PRE_EVADE_TICKS = 12;
+/** 공격 패턴 직전 선제 물러나기 시 다음 패턴 자동 회피 유효 시간(틱, 0.8초) */
+export const BACKSTEP_PRE_EVADE_TICKS = 8;
 /** 후퇴 성공 시 몬스터가 멈춰 있는 시간 */
 export const RETREAT_STUN_TICKS = 15;
 /** 후퇴 성공 후 조우가 일어나지 않는 시간 */
