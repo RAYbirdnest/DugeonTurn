@@ -465,6 +465,11 @@ function takeHit(state: GameState, dmg: number, attacker?: Monster): boolean {
     }
     hurtHero(state, now);
   }
+  if (rawHit > 0 && h.hp > 0 && inCombat(state) && h.classId === 'barbarian') {
+    const prev = h.rage ?? 0;
+    h.rage = Math.min(100, prev + 20);
+    if (prev < 100 && h.rage >= 100) log(state, 'perk', '분노 100! 다음 스킬이 광전사 폭주로 발동한다');
+  }
   if (rawHit > 0 && h.hp > 0 && inCombat(state) && state.encounter !== null && hasActiveArtifact(state, 'abyssalPlate')) {
     const hits = (h.artCounters?.abyssalPlate ?? 0) + 1;
     (h.artCounters ??= {}).abyssalPlate = hits;
@@ -646,6 +651,10 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
   h.once = [];
   h.artCounters = {};
   h.nextCrit = false;
+  h.shieldMarks = 0;
+  h.rage = 0;
+  h.comboMarks = 0;
+  h.rogueEvade = false;
   h.shield = 0;
   h.backstepEvadeTicks = 0;
   h.goblinOpen = false;
@@ -1164,6 +1173,11 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
         }
         heroStrike(state, enc, target, w.damage, pct(200, distMult), 5, `${w.name} 처형 일격`, { extraPct: artFx.extraPct, pierceGuard: artFx.pierceGuard, opener, dmgType });
       } else heroStrike(state, enc, target, w.damage, distMult, 5, `${w.name} 공격`, { extraPct: artFx.extraPct, pierceGuard: artFx.pierceGuard, opener, dmgType });
+      if (inCombat(state)) {
+        if (h.classId === 'warrior' && (h.shieldMarks ?? 0) < 3) h.shieldMarks = (h.shieldMarks ?? 0) + 1;
+        else if (h.classId === 'barbarian') h.rage = Math.min(100, (h.rage ?? 0) + 15);
+        else if (h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) h.comboMarks = (h.comboMarks ?? 0) + 1;
+      }
       if (w.onHit !== undefined && inCombat(state) && target.alive && rngPercent(state) < w.onHit.pct) debuffMonster(state, target, w.onHit.debuff);
       if (dmgType === 'magic') afterMagicArtifactCast(state);
       return;
@@ -1200,6 +1214,30 @@ function useHeroSkill(
   }
   const opener = takeOpener(state, first);
   let extra = (h.mods?.skillPowerPct ?? 0) + artFx.extraPct;
+  let meleePoiseMult = 100;
+  let meleePierce = false;
+  let barbFrenzyBurst = false;
+  let rogueBurst = false;
+  if (h.classId === 'warrior' && (h.shieldMarks ?? 0) > 0) {
+    const marks = h.shieldMarks ?? 0;
+    h.shieldMarks = 0;
+    extra += marks * 15;
+    meleePoiseMult += marks * 20;
+    if (marks >= 3) meleePierce = true;
+    log(state, 'perk', `방패 각인 폭발! (${marks}중첩 · 피해 +${marks * 15}% · 무력화 +${marks * 20}%${marks >= 3 ? ' · 방어 무시' : ''})`);
+  } else if (h.classId === 'barbarian' && (h.rage ?? 0) >= 100) {
+    h.rage = 0;
+    extra += 35;
+    barbFrenzyBurst = true;
+    log(state, 'perk', '광전사 폭주! 피해 +35% · 출혈 · 행동 게이지 +50% 환급');
+  } else if (classSkill && h.classId === 'rogue' && (h.comboMarks ?? 0) >= 3) {
+    h.comboMarks = 0;
+    extra += 35;
+    h.nextCrit = true;
+    h.rogueEvade = true;
+    rogueBurst = true;
+    log(state, 'perk', '약점 폭발! 확정 치명타 +35% · 독×2 · 연막 은신(다음 공격 회피)');
+  }
   if ((s.executeBonusPct ?? 0) > 0 && first.hp * 2 <= first.maxHp) extra += s.executeBonusPct ?? 0;
   const targets = enc.followerIds.map((fid) => state.monsters[fid]).filter((m) => m.alive);
   const hits = Math.max(1, s.hits ?? 1);
@@ -1222,13 +1260,25 @@ function useHeroSkill(
     const target = state.monsters[enc.leaderId];
     heroStrike(state, enc, target, w.damage, effPowerPct, s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
       extraPct: extra,
-      pierceGuard: artFx.pierceGuard || s.pierceGuard === true || rune?.grade === 'perfect',
+      pierceGuard: meleePierce || artFx.pierceGuard || s.pierceGuard === true || rune?.grade === 'perfect',
       opener: i === 0 && opener,
+      poiseMult: meleePoiseMult,
       debuff: i === 0 ? s.debuff?.kind : undefined,
       dmgType,
       vampCap,
     });
     if (!inCombat(state)) return;
+  }
+  if (barbFrenzyBurst) {
+    if (first.alive) debuffMonster(state, first, { kind: 'bleed', ticks: 40, power: 4 });
+    h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, Math.floor(GAUGE_MAX / 2)));
+  } else if (h.classId === 'barbarian') {
+    h.rage = Math.min(100, (h.rage ?? 0) + 15);
+  }
+  if (rogueBurst && first.alive) {
+    debuffMonster(state, first, { kind: 'poison', ticks: 40, power: 3 }, 2);
+  } else if (!classSkill && h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) {
+    h.comboMarks = (h.comboMarks ?? 0) + 1;
   }
   if (s.debuff !== undefined && first.alive) debuffMonster(state, first, s.debuff, s.debuff.stacks ?? 1);
   if (s.pierceFollowersPct > 0) {
@@ -1323,8 +1373,10 @@ function heroStrike(
   }
   const hasGuillotine = hasActiveArtifact(state, 'executionerGuillotine');
   if (hasGuillotine && target.hp * 100 <= target.maxHp * 40) bonus += 35;
+  const barbEnraged = h.classId === 'barbarian' && (h.rage ?? 0) >= 50;
+  if (barbEnraged) bonus += 18;
   let dmg = weakened(pct(pct(base, powerPct), 100 + bonus), h.debuffs);
-  const pp = h.gear.poisePct ?? 0;
+  const pp = (h.gear.poisePct ?? 0) + (barbEnraged ? 15 : 0);
   let p = pct(pp > 0 ? pct(poise, 100 + pp) : poise, opts.poiseMult ?? 100);
   let note = '';
   let kind: CombatFx['kind'] = 'hit';
@@ -1573,6 +1625,15 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
     return;
   }
   const h = state.hero;
+  if (h.rogueEvade === true) {
+    h.rogueEvade = false;
+    log(state, 'perk', `연막 은신 회피! ${def.name}의 공격을 흘려보냈다`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: '연막 은신', ranged: def.minRange > 1, basicAttack: true } });
+    if ((h.mods?.shadowDodge ?? 0) > 0 && !h.nextCrit) {
+      h.nextCrit = true;
+      log(state, 'perk', '그림자 회피! 다음 공격이 치명타');
+    }
+    return;
+  }
   const bootsOn = hasActiveArtifact(state, 'shadowStriderBoots');
   const bootsUsed = h.artCounters?.shadowStriderBoots ?? 0;
   const bootsBonus = bootsOn && bootsUsed < 2 ? 25 : 0;
@@ -1731,6 +1792,20 @@ function resolveChecks(state: GameState, enc: Encounter): void {
     damageMonster(state, enc, m, back, 0, '방패 반사');
     if (!inCombat(state)) return;
   }
+  // 근거리 3직업 방어 성공(Perfect/Great) 시 고유 직업 자원 축적
+  if ((grade === 'perfect' || grade === 'great') && inCombat(state)) {
+    if (h.classId === 'warrior' && (h.shieldMarks ?? 0) < 3) {
+      h.shieldMarks = (h.shieldMarks ?? 0) + 1;
+      log(state, 'perk', `방패 각인 +1 (${h.shieldMarks}/3)`);
+    } else if (h.classId === 'barbarian') {
+      const prev = h.rage ?? 0;
+      h.rage = Math.min(100, prev + 20);
+      log(state, 'perk', `가로베기 분노 +20 (${h.rage}/100)`);
+    } else if (h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) {
+      h.comboMarks = (h.comboMarks ?? 0) + 1;
+      log(state, 'perk', `그림자 약점 표식 +1 (${h.comboMarks}/3)`);
+    }
+  }
   if (counter) {
     const parry = c.type === 'parry';
     const power = pct(parry ? 150 : 80, 100 + h.gear.counterPct);
@@ -1745,9 +1820,15 @@ function resolveChecks(state: GameState, enc: Encounter): void {
           ? parry
             ? '비전 역장 반격'
             : '대항 룬 반격'
-          : parry
-            ? '받아치기 반격'
-            : '반격';
+          : h.classId === 'warrior'
+            ? '방패 반격'
+            : h.classId === 'barbarian'
+              ? '가로베기 반격'
+              : h.classId === 'rogue'
+                ? '그림자 반격'
+                : parry
+                  ? '받아치기 반격'
+                  : '반격';
     const counterDmgType: DmgType = h.classId === 'mage' ? 'magic' : (cw.dmgType ?? 'phys');
     heroStrike(state, enc, state.monsters[enc.leaderId], cw.damage, power, parry ? 35 : 20, counterLabel, { poiseMult, dmgType: counterDmgType, fromCounter: true });
     const chain = h.mods?.chainCounterPct ?? 0;
@@ -1887,7 +1968,8 @@ function inCombat(state: GameState): boolean {
 
 function mitigate(h: Hero, dmg: number): number {
   const oath = (h.once ?? []).includes('oath') ? (h.mods?.oathPct ?? 0) : 0;
-  const low = ((h.mods?.lowHpArmorPct ?? 0) > 0 && h.hp * 100 <= h.maxHp * 35 ? h.mods.lowHpArmorPct : 0) + oath;
+  const shieldRed = h.classId === 'warrior' ? (h.shieldMarks ?? 0) * 4 : 0;
+  const low = ((h.mods?.lowHpArmorPct ?? 0) > 0 && h.hp * 100 <= h.maxHp * 35 ? h.mods.lowHpArmorPct : 0) + oath + shieldRed;
   return Math.max(1, pct(pct(pct(dmg, 100 - currentWeapon(h).guardPct), 100 - h.gear.armorPct), 100 - low));
 }
 
@@ -1928,6 +2010,10 @@ function endEncounter(state: GameState): void {
   state.hero.shield = 0;
   state.hero.backstepEvadeTicks = 0;
   state.hero.artCounters = {};
+  state.hero.shieldMarks = 0;
+  state.hero.rage = 0;
+  state.hero.comboMarks = 0;
+  state.hero.rogueEvade = false;
   if (enc !== null) releaseMonsters(state, enc);
 }
 

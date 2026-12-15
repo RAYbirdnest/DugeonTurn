@@ -17,6 +17,7 @@ import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getScreenShake } from './slash';
 import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
 import { drawRangerInterceptOverlay, isRangerPatternDefense, type RangerInterceptState } from './rangerDefense';
+import { drawMeleeDefenseOverlay, isMeleePatternDefense, type MeleeDefenseState } from './meleeDefense';
 import { drawTrainingDummy } from './tutorial';
 import { drawSpellCircle, resolveSpellAction, SPELL_RUNE_GLYPH, type SpellGuideView } from './spellCircle';
 import { fit, meter, pressFx, roundRect, wrap } from './theme';
@@ -75,6 +76,8 @@ export interface CombatView {
   rangedDodge?: RangedDodgeState | null;
   /** 레인저 전용 순수 패턴 수행 요격 상태 (리듬게임 완전 삭제) */
   rangerIntercept?: RangerInterceptState | null;
+  /** 근거리 3직업 전용 수행형 방어 상태 (전사 방패 박스 · 바바리안 가로베기 · 도적 그림자 스텝) */
+  meleeDefense?: MeleeDefenseState | null;
 }
 
 export type FxView = CombatFx & { born: number };
@@ -1180,7 +1183,47 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
     const maxPx = Math.max(9, Math.floor(11.5 * s));
     text(ctx, fit(ctx, tag, bw, 10 * s, true, false, maxPx), r.x + r.w - pad, r.y + pad + 3 * s, 10 * s, '#ffe9a8', 'right', true, 'top', maxPx);
   }
-  drawDebuffChips(ctx, h.debuffs, r.x, r.y - 22 * s, s, now);
+  const hasMeleeRes = drawMeleeResourceBar(ctx, r, h, s, now);
+  drawDebuffChips(ctx, h.debuffs, r.x, r.y - (hasMeleeRes ? 46 : 22) * s, s, now);
+}
+
+/** 근거리 3직업 고유 전투 자원 바 (전사 방패 각인 · 바바리안 분노 · 도적 약점 표식/은신) */
+function drawMeleeResourceBar(ctx: CanvasRenderingContext2D, r: Rect, h: Hero, s: number, now: number): boolean {
+  if (h.classId !== 'warrior' && h.classId !== 'barbarian' && h.classId !== 'rogue') return false;
+  const bh = 21 * s;
+  const by = r.y - bh - 4 * s;
+  const pulse = 0.55 + 0.45 * Math.sin(now / 160);
+  if (h.classId === 'warrior') {
+    const marks = h.shieldMarks ?? 0;
+    const full = marks >= 3;
+    panel(ctx, { x: r.x, y: by, w: r.w, h: bh }, 0.85, full ? `rgba(255,210,74,${0.6 + 0.4 * pulse})` : 'rgba(201,160,82,0.55)');
+    const pips = [0, 1, 2].map((i) => (i < marks ? '◆' : '◇')).join('');
+    const label = full ? `🛡 방패 각인 ${pips} · 스킬 방어무시!` : `🛡 방패 각인 ${pips} (${marks}/3 · 피해 -${marks * 4}%)`;
+    text(ctx, fit(ctx, label, r.w - 12 * s, 10.5 * s, true, false, 13), r.x + r.w / 2, by + bh / 2 + 0.5, 10.5 * s, full ? '#ffe48a' : '#e6d5ad', 'center', true, 'middle', 13);
+    return true;
+  }
+  if (h.classId === 'barbarian') {
+    const rage = h.rage ?? 0;
+    const full = rage >= 100;
+    const enraged = rage >= 50;
+    const col = full ? '#ff4a5a' : enraged ? '#ff9838' : '#d86848';
+    panel(ctx, { x: r.x, y: by, w: r.w, h: bh }, 0.85, full ? `rgba(255,74,90,${0.6 + 0.4 * pulse})` : enraged ? 'rgba(255,152,56,0.7)' : 'rgba(180,90,70,0.5)');
+    ctx.save();
+    ctx.fillStyle = full ? 'rgba(255,74,90,0.34)' : enraged ? 'rgba(255,152,56,0.28)' : 'rgba(216,104,72,0.22)';
+    ctx.fillRect(r.x + 2, by + 2, (r.w - 4) * Math.min(1, rage / 100), bh - 4);
+    ctx.restore();
+    const label = full ? '🔥 분노 100 · 다음 스킬 폭주 (+50% 게이지!)' : enraged ? `🔥 광폭화 · 분노 ${rage}/100 (피해 +18%)` : `🔥 분노 ${rage}/100`;
+    text(ctx, fit(ctx, label, r.w - 12 * s, 10.5 * s, true, false, 13), r.x + r.w / 2, by + bh / 2 + 0.5, 10.5 * s, full ? '#ffd0d4' : col, 'center', true, 'middle', 13);
+    return true;
+  }
+  const marks = h.comboMarks ?? 0;
+  const full = marks >= 3;
+  const ev = h.rogueEvade === true;
+  panel(ctx, { x: r.x, y: by, w: r.w, h: bh }, 0.85, full || ev ? `rgba(192,132,255,${0.6 + 0.4 * pulse})` : 'rgba(155,115,210,0.55)');
+  const pips = [0, 1, 2].map((i) => (i < marks ? '✦' : '✧')).join('');
+  const label = full ? `🗡 약점 표식 ${pips} · 직업스킬 폭발!` : ev ? `🗡 표식 ${pips} · 연막 은신(회피 대기)` : `🗡 약점 표식 ${pips} (${marks}/3)`;
+  text(ctx, fit(ctx, label, r.w - 12 * s, 10.5 * s, true, false, 13), r.x + r.w / 2, by + bh / 2 + 0.5, 10.5 * s, full || ev ? '#e8c4ff' : '#d2b4f2', 'center', true, 'middle', 13);
+  return true;
 }
 
 export function drawDebuffChips(ctx: CanvasRenderingContext2D, list: readonly Debuff[] | undefined, x0: number, y: number, s: number, now: number): void {
@@ -1284,7 +1327,17 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
       for (const r of L.actions) ctx.fillRect(r.x, r.y, r.w, r.h);
       ctx.restore();
       const clsCol = checkAccentColor(c.type, state.hero.classId);
-      const urgentNote = isRangerPatternDefense(state) ? '약점 표적 요격 먼저!' : isRangedDefense(state) ? '위험 구역 회피 먼저!' : '판정 먼저!';
+      const urgentNote = isRangerPatternDefense(state)
+        ? '약점 표적 요격 먼저!'
+        : isRangedDefense(state)
+          ? '위험 구역 회피 먼저!'
+          : isMeleePatternDefense(state)
+            ? state.hero.classId === 'warrior'
+              ? '방패 박스 막기 먼저!'
+              : state.hero.classId === 'barbarian'
+                ? '정면 가로베기 먼저!'
+                : '그림자 스텝 먼저!'
+            : '판정 먼저!';
       text(ctx, urgentNote, box.x + box.w / 2, box.y + box.h / 2, 14 * s, clsCol, 'center', true, 'middle');
     }
   } else if (rangerMissingBow(state)) {
@@ -1771,6 +1824,22 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   const lane = L.lane;
   const now = view.simMs;
   const w = lane.x * 2 + lane.w;
+
+  // 방향 2 (v0.58): 근거리 3직업 전용 수행형 방어 (전사 방패 박스 · 바바리안 정면 가로베기 · 도적 그림자 스텝)
+  if (isMeleePatternDefense(state)) {
+    if (c === null) return;
+    const attacker = state.monsters[c.monsterId];
+    if (attacker !== undefined) {
+      const eg = enemyGeom(L, h, enc.distance);
+      const lead = c.monsterId === enc.leaderId;
+      const ax = lead ? eg.cx : eg.cx + (enc.followerIds.indexOf(c.monsterId) % 2 === 0 ? -1 : 1) * eg.size * 0.5;
+      const ay = (lead ? eg.ground - eg.size * 1.05 : eg.ground - h * 0.04 - eg.size * 0.62) - 6 * s;
+      const bob = Math.sin(view.realMs / 90) * 3 * s;
+      note(ctx, ax, ay + bob, 14 * s, '!', checkAccentColor(c.type, state.hero.classId), 0.95);
+    }
+    drawMeleeDefenseOverlay(ctx, w, h, state, c, view.meleeDefense ?? null, now, view.realMs);
+    return;
+  }
 
   // QA 12: 레인저는 리듬게임·타이밍 판정을 완전히 삭제하고 순수 패턴 수행(약점 표적 요격)만 표시한다
   if (isRangerPatternDefense(state)) {
@@ -2966,13 +3035,46 @@ const RANGER_PATTERN_INTRO: Record<CheckType, { title: string; pc: string[]; tou
   },
 };
 
+const MELEE_CLASS_INTRO: Record<'warrior' | 'barbarian' | 'rogue', { title: string; badge: string; color: string; pc: string[]; touch: string[] }> = {
+  warrior: {
+    title: '방패 각도 막기',
+    badge: '방패 박스',
+    color: '#ffd24a',
+    pc: ['박자 대기 없이, 제한 시간 안에 중앙 방패를 황금 가드 박스로 끌어다 넣으면 즉시 완벽 방어!', '방어 성공 시 「방패 각인」이 쌓여 피해 감소가 오르고, 다음 스킬 사용 시 각인을 폭발시킨다(3중첩 방어 무시).', '방향키·Space로도 빠르게 막을 수 있으며, 스왑 패턴은 R 키로 즉시 완파한다.'],
+    touch: ['박자 대기 없이, 제한 시간 안에 중앙 방패를 황금 가드 박스로 드래그하면 즉시 완벽 방어!', '방어 성공 시 「방패 각인」이 쌓여 피해 감소가 오르고, 다음 스킬 사용 시 각인을 폭발시킨다(3중첩 방어 무시).'],
+  },
+  barbarian: {
+    title: '정면 가로베기',
+    badge: '궤적 베기',
+    color: '#ff6a4a',
+    pc: ['적이 날리는 붉은 공격 궤적선(1~3줄)을 마우스 드래그로 가로질러 베어 끊으면 즉시 완벽 쳐내기!', '가로베기 성공·공격·피격 시 「분노」가 쌓여 50+ 광폭화, 100 도달 시 다음 스킬이 폭주하며 게이지 +50%를 돌려받는다.', 'Space 키로도 빠르게 베어 끊을 수 있다.'],
+    touch: ['적이 날리는 붉은 공격 궤적선(1~3줄)을 손가락으로 가로질러 베어 끊으면 즉시 완벽 쳐내기!', '가로베기 성공·공격·피격 시 「분노」가 쌓여 50+ 광폭화, 100 도달 시 다음 스킬이 폭주하며 게이지 +50%를 돌려받는다.'],
+  },
+  rogue: {
+    title: '그림자 스텝',
+    badge: '빈틈 밟기',
+    color: '#c084ff',
+    pc: ['적 공격 바깥에 열리는 보라색 사각지대 발판(1~3곳)을 클릭하거나 스쳐 밟으면 즉시 완벽 흘려내기!', '스텝 성공·기본 공격 시 「약점 표식」이 쌓이며, 3중첩에 직업 스킬을 쓰면 확정 치명타+독×2+다음 공격 자동 회피가 발동한다.', 'Space 키로도 빠르게 다음 빈틈을 밟을 수 있다.'],
+    touch: ['적 공격 바깥에 열리는 보라색 사각지대 발판(1~3곳)을 터치하거나 드래그로 밟으면 즉시 완벽 흘려내기!', '스텝 성공·기본 공격 시 「약점 표식」이 쌓이며, 3중첩에 직업 스킬을 쓰면 확정 치명타+독×2+다음 공격 자동 회피가 발동한다.'],
+  },
+};
+
 /** 판정 종류를 처음 만났을 때 한 번 띄우는 설명. paused: 혼자 하는 판은 시간이 멈춰 있다 */
-export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: number, type: CheckType, paused: boolean, now: number, mode: boolean | 'ranger' = false): void {
+export function drawCheckIntro(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  type: CheckType,
+  paused: boolean,
+  now: number,
+  mode: boolean | 'ranger' | 'warrior' | 'barbarian' | 'rogue' = false,
+): void {
+  const isMeleeCls = mode === 'warrior' || mode === 'barbarian' || mode === 'rogue';
   const isRanger = mode === 'ranger';
   const ranged = mode === true;
-  const info = isRanger ? RANGER_PATTERN_INTRO[type] : ranged ? RANGED_INTRO[type] : INTRO[type];
+  const info = isMeleeCls ? MELEE_CLASS_INTRO[mode] : isRanger ? RANGER_PATTERN_INTRO[type] : ranged ? RANGED_INTRO[type] : INTRO[type];
   const lines = UI.touch ? info.touch : info.pc;
-  const color = isRanger || ranged ? (type === 'swap' ? '#5aa0ff' : '#5ee88a') : TYPE_COLOR[type];
+  const color = isMeleeCls ? (type === 'swap' ? '#5aa0ff' : MELEE_CLASS_INTRO[mode].color) : isRanger || ranged ? (type === 'swap' ? '#5aa0ff' : '#5ee88a') : TYPE_COLOR[type];
   const s = Math.max(0.75, Math.min(1.1, Math.min(w / 1000, h / 600)));
   if (paused) {
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -2998,7 +3100,11 @@ export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.restore();
   text(ctx, fit(ctx, `처음 보는 공격 · ${info.title}`, bw - 36 * s, 18 * s, true, false, 24), x + 18 * s, y + 14 * s, 18 * s, color, 'left', true, 'top', 24);
   // 큰 키 그림
-  const key = isRanger
+  const key = isMeleeCls
+    ? type === 'swap'
+      ? '⇄ 스왑 대응'
+      : MELEE_CLASS_INTRO[mode].badge
+    : isRanger
     ? type === 'swap'
       ? '⇄ 표적 / R'
       : type === 'multi'
