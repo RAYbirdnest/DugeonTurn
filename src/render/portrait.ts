@@ -4,7 +4,7 @@ import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 import type { Rect } from './layout';
 import { monsterImageUrl } from './monsterImages';
-import { lookupHeroPortrait, lookupNpcPortrait } from './portraitImages';
+import { lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait } from './portraitImages';
 
 const N = 24;
 type Grid = string[][];
@@ -454,14 +454,12 @@ function npcGrid(id: MerchantId, blink: boolean): Grid {
   return g;
 }
 
-/** 상인 얼굴: WebP 손그림 일러스트 우선 렌더링 (실패 시에만 도트 폴백) */
+/** 상인 얼굴: WebP 손그림 일러스트 우선 렌더링 (실패 시에만 폴백) */
 export function drawNpcFace(ctx: CanvasRenderingContext2D, r: Rect, id: MerchantId, now: number): void {
-  if (id === 'arcane') return drawArcaneMerchantFace(ctx, r, now);
-  if (id === 'broker') return drawBrokerFace(ctx, r, now);
   const looked = lookupNpcPortrait(id);
-  ctx.fillStyle = '#16121e';
-  ctx.fillRect(r.x, r.y, r.w, r.h);
   if (looked.state === 'ready') {
+    ctx.fillStyle = '#16121e';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
     ctx.save();
     ctx.beginPath();
     ctx.rect(r.x, r.y, r.w, r.h);
@@ -469,11 +467,26 @@ export function drawNpcFace(ctx: CanvasRenderingContext2D, r: Rect, id: Merchant
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(looked.img, r.x, r.y, r.w, r.h);
     ctx.restore();
-  } else if (looked.state === 'error') {
-    const offset = id === 'potion' ? 0 : id === 'weapon' ? 1200 : 2400;
-    const blink = (now + offset) % 3600 < 140;
-    paint(ctx, npcGrid(id, blink), r);
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+    return;
   }
+  if (looked.state === 'loading') {
+    ctx.fillStyle = '#16121e';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+    return;
+  }
+  if (id === 'arcane') return drawArcaneMerchantFace(ctx, r, now);
+  if (id === 'broker') return drawBrokerFace(ctx, r, now);
+  ctx.fillStyle = '#16121e';
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  const offset = id === 'potion' ? 0 : id === 'weapon' ? 1200 : 2400;
+  const blink = (now + offset) % 3600 < 140;
+  paint(ctx, npcGrid(id, blink), r);
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
   ctx.lineWidth = 2;
   ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
@@ -529,8 +542,24 @@ export function drawGoblinMerchantFace(ctx: CanvasRenderingContext2D, r: Rect): 
   ctx.restore();
 }
 
-/** 보석 세공사 오린 초상화 (Canvas 2D 다크 판타지 세공사 + 황금 확대경·보석 광채) */
+/** 보석 세공사 오린 초상화 (WebP 손그림 일러스트 우선, 로드 실패 시 Canvas 2D 폴백) */
 export function drawJewelerFace(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
+  const looked = lookupJewelerPortrait();
+  if (looked.state === 'ready') {
+    ctx.save();
+    ctx.fillStyle = '#16121e';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.beginPath();
+    ctx.rect(r.x, r.y, r.w, r.h);
+    ctx.clip();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(looked.img, r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = 'rgba(217,140,255,0.65)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+    ctx.restore();
+    return;
+  }
   const cx = r.x + r.w * 0.5;
   const cy = r.y + r.h * 0.52;
   const s = Math.min(r.w, r.h) / 100;

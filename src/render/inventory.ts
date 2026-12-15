@@ -33,6 +33,7 @@ import { ARTIFACTS, artifactOf } from '../sim/artifacts';
 import { JEWEL_SETS } from '../sim/sets';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
+import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { button, chip, divider, drawLineBlock, fit, font, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
 
@@ -655,8 +656,8 @@ export function drawRarityFx(ctx: CanvasRenderingContext2D, r: Rect, rarity: Rar
   }
 }
 
-/** 가방 칸의 아이템: 등급색 테두리, 레어 이상은 안쪽 빛, 소모품은 개수 */
-function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, selected: boolean, s: number, now: number, alpha = 1): void {
+/** 가방 칸의 아이템: 등급색 테두리 + 칸 비율 맞춤형 손그림 일러스트, 레어 이상은 안쪽 빛, 소모품은 개수 */
+function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, selected: boolean, s: number, now: number, alpha = 1, rot = false): void {
   ctx.save();
   ctx.globalAlpha = alpha;
   const isGoldItem = item.baseId === 'goldPouch' || item.baseId === 'dungeonGold';
@@ -688,15 +689,33 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     ctx.strokeRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
     ctx.globalAlpha = alpha;
   }
+  const drewIcon = drawItemIcon(ctx, r, item.baseId, rot, Math.max(2, 3 * s));
   const name = artifactOf(item)?.short ?? itemBase(item).short;
-  const tileMax = Math.max(8, Math.floor(Math.min(r.h * 0.45, 16)));
-  const tileSz = Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6);
-  text(ctx, fit(ctx, name, Math.max(8, r.w - 4), tileSz, true, false, tileMax), r.x + r.w / 2, r.y + r.h / 2 + 1, tileSz, color, 'center', true, 'middle', tileMax);
-  if (item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') {
-    const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}/${GOLD_POUCH_MAX}` : `${stackCount(item)}G`;
-    text(ctx, gLabel, r.x + r.w - 3, r.y + r.h - 2, 9.5 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.32)));
-  } else if (isConsumable(item)) {
-    text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + r.h - 2, 11 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.35)));
+  if (drewIcon) {
+    const stripH = Math.max(11, Math.min(16 * s, r.h * 0.34));
+    ctx.fillStyle = 'rgba(10,8,6,0.68)';
+    ctx.fillRect(r.x + 1, r.y + r.h - stripH - 1, r.w - 2, stripH);
+    const lblMax = Math.max(8, Math.floor(stripH * 0.8));
+    const lblSz = Math.min(10.5 * s, (r.w / Math.max(2, name.length)) * 1.5);
+    text(ctx, fit(ctx, name, Math.max(8, r.w - 4), lblSz, true, false, lblMax), r.x + r.w / 2, r.y + r.h - stripH / 2 - 0.5, lblSz, color, 'center', true, 'middle', lblMax);
+    if (item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') {
+      const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}/${GOLD_POUCH_MAX}` : `${stackCount(item)}G`;
+      ctx.fillStyle = 'rgba(10,8,6,0.72)';
+      ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, Math.max(11, 13 * s));
+      text(ctx, gLabel, r.x + r.w - 3, r.y + 2, 9 * s, T.goldHi, 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
+    } else if (isConsumable(item)) {
+      text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + 2, 10.5 * s, T.goldHi, 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.32)));
+    }
+  } else {
+    const tileMax = Math.max(8, Math.floor(Math.min(r.h * 0.45, 16)));
+    const tileSz = Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6);
+    text(ctx, fit(ctx, name, Math.max(8, r.w - 4), tileSz, true, false, tileMax), r.x + r.w / 2, r.y + r.h / 2 + 1, tileSz, color, 'center', true, 'middle', tileMax);
+    if (item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') {
+      const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}/${GOLD_POUCH_MAX}` : `${stackCount(item)}G`;
+      text(ctx, gLabel, r.x + r.w - 3, r.y + r.h - 2, 9.5 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.32)));
+    } else if (isConsumable(item)) {
+      text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + r.h - 2, 11 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.35)));
+    }
   }
   if (selected) {
     ctx.strokeStyle = T.goldHi;
@@ -777,7 +796,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
   drawGrid(ctx, L.bag, bc, br, L.cell);
   for (const e of state.bag) {
     const sel = ui.sel !== null && ui.sel.where === 'bag' && ui.sel.itemId === e.item.id;
-    drawItemTile(ctx, entryRect(L.bag, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1);
+    drawItemTile(ctx, entryRect(L.bag, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1, e.rot);
   }
   // 안전 주머니 (보랏빛 테두리: 죽어도 남는 칸)
   gridLabel(
@@ -792,7 +811,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
   drawGrid(ctx, L.pocket, POCKET_COLS, POCKET_ROWS, L.cell, 'rgba(185,160,255,0.65)');
   for (const e of state.pocket) {
     const sel = ui.sel !== null && ui.sel.where === 'pocket' && ui.sel.itemId === e.item.id;
-    drawItemTile(ctx, entryRect(L.pocket, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1);
+    drawItemTile(ctx, entryRect(L.pocket, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1, e.rot);
   }
 
   if (L.summary !== null) drawSummary(ctx, L, L.summary, state);
@@ -875,13 +894,31 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
     if (it !== null) drawRarityFx(ctx, r, it.rarity, now);
     const labMax = Math.max(8, Math.floor(r.h * 0.25));
     const nameMax = Math.max(9, Math.floor(r.h * 0.34));
-    text(ctx, EQUIP_SLOT_LABEL[slot], r.x + 9 * s, r.y + 3 * s, 9 * s, T.textFaint, 'left', false, 'top', labMax);
+    let txOff = 9 * s;
+    if (it !== null && r.h >= 24) {
+      const isz = Math.max(18, Math.min(r.h - 6, 30 * s));
+      const ic: Rect = { x: r.x + 5 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+      ctx.save();
+      if (it.id === dragId) ctx.globalAlpha = 0.3;
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+      ctx.fill();
+      if (drawItemIcon(ctx, ic, it.baseId, false, 1.5)) {
+        ctx.strokeStyle = RARITY_COLOR[it.rarity];
+        ctx.lineWidth = 1;
+        roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
+        ctx.stroke();
+        txOff = isz + 10 * s;
+      }
+      ctx.restore();
+    }
+    text(ctx, EQUIP_SLOT_LABEL[slot], r.x + txOff, r.y + 3 * s, 9 * s, T.textFaint, 'left', false, 'top', labMax);
     ctx.save();
     if (it !== null && it.id === dragId) ctx.globalAlpha = 0.3;
     const ny = r.y + Math.max(fontPx(9 * s, labMax) + 4 * s, L.compact ? r.h * 0.45 : r.h * 0.44);
     const bagNote = slot === 'bag' ? ` ${bagDimsOf(it)[0]}×${bagDimsOf(it)[1]}` : '';
     const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${artifactOf(it)?.name ?? itemBase(it).name}${bagNote}`;
-    text(ctx, fit(ctx, label, Math.max(12, r.w - 14 * s), 12 * s, it !== null, false, nameMax), r.x + 9 * s, ny, 12 * s, it === null ? '#4f463a' : RARITY_COLOR[it.rarity], 'left', it !== null, 'top', nameMax);
+    text(ctx, fit(ctx, label, Math.max(12, r.w - txOff - 6 * s), 12 * s, it !== null, false, nameMax), r.x + txOff, ny, 12 * s, it === null ? '#4f463a' : RARITY_COLOR[it.rarity], 'left', it !== null, 'top', nameMax);
     ctx.restore();
   }
 }
@@ -943,18 +980,21 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       rowPlate(ctx, rr, { selected, accent: color });
       drawRarityFx(ctx, rr, it.rarity, now);
       const b = itemBase(it);
-      // 작은 아이템 칸 그림 (크기 비율)
-      const ic = { x: rr.x + 10 * s, y: rr.y + rr.h / 2 - 11 * s, w: 22 * s, h: 22 * s };
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      // 아이템 손그림 썸네일 (원본 비율 유지 · 미로드 시 칸 크기 도형 폴백)
+      const isz = Math.min(rr.h - 6, 26 * s);
+      const ic = { x: rr.x + 8 * s, y: rr.y + (rr.h - isz) / 2, w: isz, h: isz };
+      ctx.fillStyle = 'rgba(0,0,0,0.48)';
       ctx.fillRect(ic.x, ic.y, ic.w, ic.h);
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.strokeRect(ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1);
-      ctx.fillStyle = color;
-      const cw = (ic.w - 6) / Math.max(b.w, b.h);
-      ctx.globalAlpha *= 0.7;
-      ctx.fillRect(ic.x + 3, ic.y + 3, cw * b.w, cw * b.h);
-      ctx.globalAlpha = it.id === dragId ? 0.3 : 1;
+      if (!drawItemIcon(ctx, ic, it.baseId, false, 2)) {
+        ctx.fillStyle = color;
+        const cw = (ic.w - 6) / Math.max(b.w, b.h);
+        ctx.globalAlpha *= 0.7;
+        ctx.fillRect(ic.x + 3, ic.y + 3, cw * b.w, cw * b.h);
+        ctx.globalAlpha = it.id === dragId ? 0.3 : 1;
+      }
       const topMax = Math.max(9, Math.floor(rr.h * 0.36));
       const subMax = Math.max(8, Math.floor(rr.h * 0.28));
       text(ctx, fit(ctx, itemTitle(it), Math.max(16, rr.w - 48 * s), 12 * s, true, false, topMax), rr.x + 40 * s, rr.y + 4 * s, 12 * s, color, 'left', true, 'top', topMax);
@@ -1535,14 +1575,14 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
     ctx.strokeStyle = drop.ok ? '#6fe08a' : '#ff6a6a';
     ctx.lineWidth = 2;
     ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
-    drawItemTile(ctx, { x: r.x + 3, y: r.y + 3, w: r.w - 6, h: r.h - 6 }, item, false, L.s, now, 0.85);
+    drawItemTile(ctx, { x: r.x + 3, y: r.y + 3, w: r.w - 6, h: r.h - 6 }, item, false, L.s, now, 0.85, drop.rot);
     if (drop.ok && drop.rot !== d.rot) text(ctx, '↻ 자동 회전', r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, '#6fe08a', 'center', true);
     return;
   }
   const w = (d.rot ? b.h : b.w) * L.cell;
   const h = (d.rot ? b.w : b.h) * L.cell;
   const r = { x: d.px - (d.grabDx + 0.5) * L.cell, y: d.py - (d.grabDy + 0.5) * L.cell, w, h };
-  drawItemTile(ctx, r, item, false, L.s, now, 0.8);
+  drawItemTile(ctx, r, item, false, L.s, now, 0.8, d.rot);
   if (drop !== null && drop.kind !== 'stack') {
     const ok = drop.ok;
     const label = drop.kind === 'equip' ? (ok ? `${EQUIP_SLOT_LABEL[drop.slot]}에 장착` : '여기에는 낄 수 없다') : ok ? (state.phase === 'lobby' ? '창고에 넣기' : '버리기') : item.baseId === 'goldPouch' ? '버릴 수 없다' : '';
