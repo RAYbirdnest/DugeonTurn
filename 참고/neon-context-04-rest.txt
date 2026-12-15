@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 7fb6145 (v0.55). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4753줄
+# neon-context-04-rest.txt · 코드 기준 커밋 bad870b (v0.56). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4776줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -3435,7 +3435,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (631줄) =====
+===== FILE: src/patchNotes.ts (643줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3447,6 +3447,18 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.56',
+    date: '2026-12-15',
+    title: '유물 시스템 전면 개편: 기존 일반 유물 전부 제거 · 고유 이름 & 발동형 패시브 전용 유물 10종 추가',
+    items: [
+      '기존 일반 장비에 무작위 옵션만 붙던 구 유물 아이템을 드랍과 기존 보유분(창고·장비·주머니)에서 전부 제거했다',
+      '나이트메어 던전 극저확률 드랍 전용으로 고유 이름과 발동형 고유 패시브를 지닌 전용 유물 10종을 새로 추가했다(5옵션 + 등급 비례 고유 스탯 + 전용 패시브)',
+      '전용 유물 장신구 3종: 수호자의 눈물(매 전투 첫 3회 피격 -35%) · 시간의 모래시계(매 전투 첫 2회 스킬 쿨 -30%) · 탐욕의 심장(처치 시 +15G · 체력 4% 회복)',
+      '전용 유물 방어구 4종: 불사조의 잿빛 망토(체력 25% 이하 시 20% 보호막+화상) · 그림자 추적자의 장화(첫 2회 회피 +25%p · 회피 시 게이지 +30%) · 심연의 철갑(피격 3회마다 40% 반사+무력화 15) · 현자의 성좌관(매 3번째 행동 피해/주문력 +35% · 10% 보호막)',
+      '전용 유물 무기 3종(활성 손 장착 시 발동): 처형자의 단두대(적 체력 40% 이하 피해 +35% · 그로기 추가 참격 50%) · 폭풍의 사냥꾼(매 3타 방어 무시 번개 화살 +45%) · 별빛의 서(마법 적중 25% 둔화+화상 · 2회 시전마다 쿨 -1.0초)',
+    ],
+  },
   {
     version: '0.55',
     date: '2026-12-15',
@@ -4068,13 +4080,14 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (438줄) =====
+===== FILE: src/profile.ts (449줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
 import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
+import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { clampOption, compactStacks, ITEM_BASES, RARITIES } from './sim/items';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, studyXpPct, trainingPct, type HideoutState } from './hideout';
@@ -4174,9 +4187,14 @@ function cleanItem(v: unknown): Item | null {
   const hasNamedTitle = typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1;
   // 기존 4등급 저장본 멱등 호환: 기존 네임드(name 있는 unique)는 'named'로, 소모품/재료는 'plain'으로 정리한다
   const rarity: Item['rarity'] = base.stack > 1 ? 'plain' : hasNamedTitle && rawRarity === 'unique' ? 'named' : rawRarity;
+  // v0.56 유물 개편: 전용 유물 id(artifactId)가 없는 구 유물 아이템은 전부 제거한다
+  if (rarity === 'artifact' && !isArtifactId(v.artifactId)) return null;
+  const artDef = rarity === 'artifact' && isArtifactId(v.artifactId) ? ARTIFACTS[v.artifactId] : null;
+  const effBaseId = artDef !== null ? artDef.baseId : v.baseId;
+  const effBase = ITEM_BASES[effBaseId];
   const it: Item = {
     id: typeof v.id === 'number' ? v.id : 0,
-    baseId: v.baseId,
+    baseId: effBaseId,
     rarity,
     // 옵션 최대치가 바뀌면(2026-12-13 QA) 예전 아이템도 불러올 때 새 최대치 안으로 자른다
     options: Array.isArray(v.options)
@@ -4184,13 +4202,18 @@ function cleanItem(v: unknown): Item | null {
           .map(cleanOption)
           .filter((o): o is ItemOption => o !== null)
           // 무기의 '모든 스탯'은 '물리 공격력'으로 바꾼다 (2026-12-13 QA: 무기에는 모든 스탯이 붙지 않는다)
-          .map((o) => (base.slot === 'weapon' && o.key === 'all' ? { key: 'atk' as const, value: o.value } : o))
+          .map((o) => (effBase.slot === 'weapon' && o.key === 'all' ? { key: 'atk' as const, value: o.value } : o))
           .map(clampOption)
       : [],
-    unique: ((u) => (u === null ? null : clampOption(u)))(cleanOption(v.unique)),
+    unique: artDef !== null ? null : ((u) => (u === null ? null : clampOption(u)))(cleanOption(v.unique)),
   };
-  if (typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1) it.name = v.name.slice(0, 40);
-  if (base.stack > 1) it.count = Math.max(1, Math.min(base.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
+  if (artDef !== null) {
+    it.artifactId = artDef.id;
+    it.name = artDef.name;
+  } else if (typeof v.name === 'string' && v.name.length > 0 && effBase.stack <= 1) {
+    it.name = v.name.slice(0, 40);
+  }
+  if (effBase.stack > 1) it.count = Math.max(1, Math.min(effBase.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
   return it;
 }
 

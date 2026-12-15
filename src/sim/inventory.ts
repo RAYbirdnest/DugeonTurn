@@ -4,6 +4,7 @@ import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENAL
 import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
+import { equippedArtifacts } from './artifacts';
 import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -417,7 +418,7 @@ export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
   const rar = (it: Item): number => -RARITIES.indexOf(it.rarity);
   const val = (it: Item): number => -itemValue(it);
   const stat = (it: Item): number => (spec.stat === null ? 0 : -statValue(it, spec.stat));
-  const name = (a: Item, b: Item): number => itemBase(a).name.localeCompare(itemBase(b).name, 'ko');
+  const name = (a: Item, b: Item): number => (a.name ?? itemBase(a).name).localeCompare(b.name ?? itemBase(b).name, 'ko');
   const by: Record<SortKey, (it: Item) => number> = { rarity: rar, kind, value: val, stat };
   const keys = spec.keys.map((k) => by[k]);
   return [...items].sort((a, b) => {
@@ -485,6 +486,7 @@ export function emptyGear(): GearBonus {
     platePieces: 0,
     luck: 0,
     activeSet: null,
+    artifacts: [],
   };
 }
 
@@ -630,6 +632,7 @@ export function recomputeHero(state: GameState): void {
   g.poisePct += mods.poisePct;
   g.evadePct = Math.min(45, g.evadePct + mods.evadePct);
   g.activeSet = activeJewelSet(state.equipment);
+  g.artifacts = equippedArtifacts(state.equipment);
   const setLuck = g.activeSet === 'fortune' ? 120 : 0;
   g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0) + setLuck));
   h.gear = g;
