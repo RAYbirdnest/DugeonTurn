@@ -526,3 +526,106 @@ export function drawGoblinMerchantFace(ctx: CanvasRenderingContext2D, r: Rect): 
   ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
   ctx.restore();
 }
+
+/** 보석 세공사 오린 초상화 (Canvas 2D 다크 판타지 세공사 + 황금 확대경·보석 광채) */
+export function drawJewelerFace(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
+  const cx = r.x + r.w * 0.5;
+  const cy = r.y + r.h * 0.52;
+  const s = Math.min(r.w, r.h) / 100;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+
+  // 자수정 벨벳 배경
+  const bg = ctx.createRadialGradient(cx, cy - 10 * s, 6 * s, cx, cy, 66 * s);
+  bg.addColorStop(0, '#4a2b68');
+  bg.addColorStop(0.6, '#231536');
+  bg.addColorStop(1, '#110a1a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+
+  // 어깨·예복
+  ctx.fillStyle = '#2d1c3d';
+  ctx.beginPath();
+  ctx.ellipse(cx, r.y + r.h + 4 * s, 44 * s, 32 * s, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.strokeStyle = '#c9a052';
+  ctx.lineWidth = Math.max(1.5, 2 * s);
+  ctx.beginPath();
+  ctx.moveTo(cx - 14 * s, r.y + r.h - 24 * s);
+  ctx.lineTo(cx, r.y + r.h - 8 * s);
+  ctx.lineTo(cx + 14 * s, r.y + r.h - 24 * s);
+  ctx.stroke();
+
+  // 얼굴 + 은회색 수염
+  ctx.fillStyle = '#e0be96';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 4 * s, 21 * s, 24 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c8c4d0';
+  ctx.beginPath();
+  ctx.moveTo(cx - 18 * s, cy + 4 * s);
+  ctx.quadraticCurveTo(cx, cy + 31 * s, cx + 18 * s, cy + 4 * s);
+  ctx.quadraticCurveTo(cx, cy + 16 * s, cx - 18 * s, cy + 4 * s);
+  ctx.fill();
+
+  // 장인 베레모/두건
+  ctx.fillStyle = '#53285e';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 23 * s, 26 * s, 13 * s, -0.08, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#e0b75a';
+  ctx.lineWidth = Math.max(1.2, 1.8 * s);
+  ctx.stroke();
+
+  // 눈 + 오른쪽 세공사 황금 루페(확대경)
+  const blink = now % 4100 < 130;
+  ctx.fillStyle = '#24182a';
+  if (blink) {
+    ctx.fillRect(cx - 12 * s, cy - 6 * s, 7 * s, 2 * s);
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx - 8.5 * s, cy - 6 * s, 2.7 * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const lx = cx + 9 * s;
+  const ly = cy - 6 * s;
+  const lr = 8.5 * s;
+  ctx.fillStyle = 'rgba(130,225,255,0.45)';
+  ctx.beginPath();
+  ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ffd24a';
+  ctx.lineWidth = Math.max(1.8, 2.4 * s);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(lx - 2.6 * s, ly - 2.6 * s, 2 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 손에 든 빛나는 보석(우하단)
+  const pulse = 0.65 + 0.35 * Math.sin(now / 260);
+  const gx = r.x + r.w - 18 * s;
+  const gy = r.y + r.h - 18 * s;
+  ctx.fillStyle = `rgba(176,120,255,${0.25 + 0.2 * pulse})`;
+  ctx.beginPath();
+  ctx.arc(gx, gy, 13 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#d98cff';
+  ctx.beginPath();
+  ctx.moveTo(gx, gy - 9 * s);
+  ctx.lineTo(gx + 7 * s, gy);
+  ctx.lineTo(gx, gy + 9 * s);
+  ctx.lineTo(gx - 7 * s, gy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#fff2ff';
+  ctx.lineWidth = Math.max(1, 1.3 * s);
+  ctx.stroke();
+
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(217,140,255,0.65)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+}

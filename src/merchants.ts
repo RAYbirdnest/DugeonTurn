@@ -5,6 +5,7 @@
 import type { ItemId, MonsterKind } from './sim/data';
 import { MONSTERS } from './sim/data';
 import { baseIdsWhere, isPlayableBase, itemBase, ITEM_BASES, itemValue, RARITIES, RARITY_LABEL, rollItemOf, type LootCtx } from './sim/items';
+import { ITEM_SET_BY_BASE } from './sim/sets';
 import type { Item, Rarity } from './sim/types';
 
 export type MerchantId = 'potion' | 'weapon' | 'armor';
@@ -31,7 +32,7 @@ export interface MerchantDef {
 }
 
 const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b));
-const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && isPlayableBase(b));
+const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && isPlayableBase(b)).filter((id) => !(id in ITEM_SET_BY_BASE));
 
 export const MERCHANTS: Record<MerchantId, MerchantDef> = {
   potion: {

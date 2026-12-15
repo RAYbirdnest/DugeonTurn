@@ -29,6 +29,7 @@ import {
 } from '../sim/inventory';
 import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, luckDropBonusPct, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
+import { JEWEL_SETS } from '../sim/sets';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
@@ -1060,6 +1061,10 @@ interface StatCardHit {
 function collectGearOptLines(state: GameState): string[] {
   const g = state.hero.gear;
   const out: string[] = [];
+  if (g.activeSet !== null && g.activeSet !== undefined) {
+    const sd = JEWEL_SETS[g.activeSet];
+    out.push(`★ ${sd.name} 3세트 (${sd.effectName}): ${sd.effectDesc}`);
+  }
   if (g.judgeMs > 0) out.push(`판정 여유 +${g.judgeMs}ms`);
   if (g.counterPct > 0) out.push(`반격 피해 +${g.counterPct}%`);
   if (g.retreatPct > 0) out.push(`후퇴 +${g.retreatPct}%p`);

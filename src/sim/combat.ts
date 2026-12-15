@@ -414,6 +414,11 @@ function debuffHero(state: GameState, spec: DebuffSpec): void {
 
 function takeHit(state: GameState, dmg: number): void {
   const h = state.hero;
+  if (dmg > 0 && inCombat(state) && h.gear.activeSet === 'guardian' && !(h.once ?? []).includes('setGuardian')) {
+    (h.once ??= []).push('setGuardian');
+    log(state, 'perk', '왕의 수호 3세트! 첫 피격 피해 무효', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '절대 수호' } });
+    return;
+  }
   if ((h.shield ?? 0) > 0 && dmg > 0) {
     const absorbed = Math.min(h.shield ?? 0, dmg);
     h.shield = (h.shield ?? 0) - absorbed;
@@ -455,6 +460,15 @@ function lowHpPerks(state: GameState): void {
   if (m.oathPct > 0 && h.hp * 100 < h.maxHp * 50 && !h.once.includes('oath')) {
     h.once.push('oath');
     log(state, 'perk', `수호의 맹세! 이번 전투 동안 받는 피해 -${m.oathPct}%`);
+  }
+  if (h.gear.activeSet === 'immortal' && h.hp * 100 <= h.maxHp * 35 && !h.once.includes('setImmortal')) {
+    h.once.push('setImmortal');
+    const amt = Math.max(1, pct(h.maxHp, 18));
+    h.hp = Math.min(h.maxHp, h.hp + amt);
+    const isDot = (k: string): boolean => k === 'bleed' || k === 'poison' || k === 'burn';
+    const cured = (h.debuffs ?? []).some((d) => isDot(d.kind));
+    h.debuffs = (h.debuffs ?? []).filter((d) => !isDot(d.kind));
+    log(state, 'perk', `불멸의 핵 3세트! 체력 +${amt}${cured ? ' · 출혈·독·화상 해제' : ''}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '불멸의 재생' } });
   }
 }
 
@@ -1188,7 +1202,7 @@ function heroStrike(
   powerPct: number,
   poise: number,
   label: string,
-  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType } = {},
+  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType; fromCounter?: boolean } = {},
 ): void {
   const h = state.hero;
   const mods = h.mods;
@@ -1219,7 +1233,7 @@ function heroStrike(
     note = ' (막힘)';
     kind = 'blocked';
   }
-  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic');
+  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic', false, opts.fromCounter === true);
 }
 
 function damageMonster(
@@ -1233,10 +1247,20 @@ function damageMonster(
   debuff?: DebuffKind,
   magic = false,
   rawBossDmg = false,
+  fromCounter = false,
 ): void {
   const def = defOf(state, m);
   const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
   m.hp -= finalDmg;
+  if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
+    const hero = state.hero;
+    const maxHeal = Math.max(1, pct(hero.maxHp, 12));
+    const leech = Math.min(hero.maxHp - hero.hp, Math.max(1, Math.min(maxHeal, pct(finalDmg, 25))));
+    if (leech > 0) {
+      hero.hp += leech;
+      log(state, 'perk', `진홍의 송곳니 3세트! 흡혈 +${leech}`, { fx: { target: 'hero', kind: 'heal', amount: leech, label: '선혈 갈증' } });
+    }
+  }
   if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
   log(state, 'heroHit', `${label}: ${def.name}에게 ${finalDmg}`, {
@@ -1583,7 +1607,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
             ? '받아치기 반격'
             : '반격';
     const counterDmgType: DmgType = h.classId === 'mage' ? 'magic' : (cw.dmgType ?? 'phys');
-    heroStrike(state, enc, state.monsters[enc.leaderId], cw.damage, power, parry ? 35 : 20, counterLabel, { poiseMult, dmgType: counterDmgType });
+    heroStrike(state, enc, state.monsters[enc.leaderId], cw.damage, power, parry ? 35 : 20, counterLabel, { poiseMult, dmgType: counterDmgType, fromCounter: true });
     const chain = h.mods?.chainCounterPct ?? 0;
     if (chain > 0 && inCombat(state)) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, chain));
     const cdCut = h.mods?.spellCounterTicks ?? 0;

@@ -4,6 +4,7 @@ import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENAL
 import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
+import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster, OptionKey } from './types';
@@ -483,6 +484,7 @@ export function emptyGear(): GearBonus {
     atkSub: 0,
     platePieces: 0,
     luck: 0,
+    activeSet: null,
   };
 }
 
@@ -627,7 +629,9 @@ export function recomputeHero(state: GameState): void {
   g.critPct += mods.groggyCritPct;
   g.poisePct += mods.poisePct;
   g.evadePct += mods.evadePct;
-  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0)));
+  g.activeSet = activeJewelSet(state.equipment);
+  const setLuck = g.activeSet === 'fortune' ? 120 : 0;
+  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0) + setLuck));
   h.gear = g;
   const main = state.equipment.main;
   const sub = state.equipment.sub;
@@ -678,7 +682,8 @@ export function openContainerHere(state: GameState): void {
   const c = accessibleContainer(state);
   if (c === undefined) return;
   if (c.kind === 'chest' && !c.generated) {
-    c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0));
+    const setLoot = state.hero.gear.activeSet === 'fortune' ? 40 : 0;
+    c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0) + setLoot);
     c.generated = true;
     addTrainXp(state, 'search', 3);
   }

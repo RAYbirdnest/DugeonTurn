@@ -4,6 +4,7 @@
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
+import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
@@ -172,6 +173,19 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   sapphireLocket: eq('사파이어 로켓', '사파로켓', 'neck', null, 1, 1, 36, 0),
   crimsonMedallion: eq('진홍 메달리온', '진홍메달', 'neck', null, 1, 1, 46, 0),
   fortuneTalisman: eq('행운의 부적', '행운부적', 'neck', null, 1, 1, 42, 0),
+  // 0.52 (QA 6): 보석 세공사 오린 전용 특수 제작 장신구 4세트(12종)
+  kingBastionRing: eq('왕의 성채 반지', '성채반지', 'ring', null, 1, 1, 60, 0),
+  knightVowRing: eq('기사의 맹세 반지', '맹세반지', 'ring', null, 1, 1, 60, 0),
+  sovereignAegisNeck: eq('왕관의 수호 목걸이', '수호목걸이', 'neck', null, 1, 1, 85, 0),
+  golemHeartRing: eq('핵심 맥동 반지', '맥동반지', 'ring', null, 1, 1, 60, 0),
+  toxinPurgeRing: eq('해독 결정 반지', '해독반지', 'ring', null, 1, 1, 60, 0),
+  immortalCoreNeck: eq('불멸의 핵 목걸이', '핵목걸이', 'neck', null, 1, 1, 85, 0),
+  crimsonFangRing: eq('진홍 송곳니 반지', '송곳니링', 'ring', null, 1, 1, 65, 0),
+  bloodMoonRing: eq('적월의 인장 반지', '적월반지', 'ring', null, 1, 1, 65, 0),
+  vladChaliceNeck: eq('진홍 성배 목걸이', '성배목걸이', 'neck', null, 1, 1, 90, 0),
+  goblinLuckyRing: eq('고블린 행운 반지', '고블린링', 'ring', null, 1, 1, 55, 0),
+  greedSeekerRing: eq('탐욕의 나침반 반지', '탐욕반지', 'ring', null, 1, 1, 55, 0),
+  gildedRelicNeck: eq('황금 유물 목걸이', '황금목걸이', 'neck', null, 1, 1, 75, 0),
   // 가방: 장비 가방 칸에 끼우면 등급에 따라 가방이 커진다 (능력치·랜덤 옵션 없음)
   backpack: eq('모험가 배낭', '배낭', 'bag', null, 2, 2, 15, 0),
   scoutPack: eq('정찰병 배낭', '정찰배낭', 'bag', null, 2, 2, 18, 0),
@@ -282,6 +296,7 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     ITEM_BASES[id].slot !== 'material' &&
     ITEM_BASES[id].slot !== 'pouch' &&
     ITEM_BASES[id].slot !== 'gold' &&
+    !(id in ITEM_SET_BY_BASE) &&
     isPlayableBase(ITEM_BASES[id]),
 );
 /** 전체 재료 종류 (기본 3종 + 몬스터 특색 7종 + 보스 전용 3종 = 13종) */
@@ -539,6 +554,19 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   sapphireLocket: { key: 'int', base: 2 },
   crimsonMedallion: { key: 'str', base: 2 },
   fortuneTalisman: { key: 'wil', base: 2 },
+  // 특수 제작 장신구 세트 12종 고유 스탯
+  kingBastionRing: { key: 'vit', base: 2 },
+  knightVowRing: { key: 'str', base: 2 },
+  sovereignAegisNeck: { key: 'wil', base: 3 },
+  golemHeartRing: { key: 'vit', base: 2 },
+  toxinPurgeRing: { key: 'wil', base: 2 },
+  immortalCoreNeck: { key: 'vit', base: 3 },
+  crimsonFangRing: { key: 'agi', base: 2 },
+  bloodMoonRing: { key: 'int', base: 2 },
+  vladChaliceNeck: { key: 'dex', base: 3 },
+  goblinLuckyRing: { key: 'det', base: 2 },
+  greedSeekerRing: { key: 'dex', base: 2 },
+  gildedRelicNeck: { key: 'wil', base: 3 },
   // 무기
   longsword: { key: 'str', base: 1 },
   broadsword: { key: 'str', base: 2 },
@@ -697,6 +725,8 @@ export function itemLines(item: Item): string[] {
   if (item.name !== undefined) lines.push(`네임드 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));
   if (item.unique !== null) lines.push(`★ ${item.rarity === 'artifact' ? '유물 고유 옵션 · ' : ''}${optionText(item.unique)}`);
+  const setDef = jewelSetOfBase(item.baseId);
+  if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
   return lines;
 }
 
