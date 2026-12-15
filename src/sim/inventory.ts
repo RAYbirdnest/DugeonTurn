@@ -9,7 +9,7 @@ import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster, OptionKey } from './types';
 import { clamp } from './util';
 
-export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck', 'bag'];
+export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck', 'bag', 'pouch'];
 
 export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
   main: '주무기',
@@ -24,6 +24,7 @@ export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
   ring2: '반지 2',
   neck: '목걸이',
   bag: '가방',
+  pouch: '골드 주머니',
 };
 
 /** 주무기·보조무기 중 활(단궁·곡궁·장궁)이 하나 이상 장착되어 있는지 */
@@ -39,12 +40,14 @@ export function rangerMissingBow(state: GameState): boolean {
 }
 
 export function emptyEquipment(): Record<EquipSlot, Item | null> {
-  return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null, bag: null };
+  return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null, bag: null, pouch: null };
 }
 
 // ---- 골드 주머니 (인게임 파밍 전용 · 최대 500골드) -----------------------------------
 
+/** QA 9: 장비창 골드 주머니 전용 칸을 우선 조회한다 (가방 칸 미차지 · 구 저장본 호환 fallback 포함) */
 export function findGoldPouch(state: GameState): Item | null {
+  if (state.equipment.pouch !== null && state.equipment.pouch.baseId === 'goldPouch') return state.equipment.pouch;
   for (const e of state.bag) if (e.item.baseId === 'goldPouch') return e.item;
   return null;
 }
@@ -383,8 +386,13 @@ export function sortFromString(v: unknown): SortSpec {
 
 export const STASH_MAX = 100;
 
-export function stashHasRoom(c: Container, item: Item): boolean {
-  if (c.items.length < STASH_MAX) return true;
+/** 은신처 대형 금고 레벨을 반영한 창고 최대 칸 수 (기본 100 · 최대 160) */
+export function stashMaxOfState(state: GameState): number {
+  return Math.max(STASH_MAX, state.stashMax ?? STASH_MAX);
+}
+
+export function stashHasRoom(c: Container, item: Item, cap = STASH_MAX): boolean {
+  if (c.items.length < cap) return true;
   if (!isConsumable(item)) return false;
   const max = itemBase(item).stack;
   const free = c.items.filter((it) => canStack(it, item)).reduce((a, it) => a + Math.max(0, max - stackCount(it)), 0);
@@ -619,7 +627,7 @@ export function recomputeHero(state: GameState): void {
   g.critPct += mods.groggyCritPct;
   g.poisePct += mods.poisePct;
   g.evadePct += mods.evadePct;
-  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck));
+  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0)));
   h.gear = g;
   const main = state.equipment.main;
   const sub = state.equipment.sub;
@@ -739,6 +747,7 @@ function removeFromSource(state: GameState, src: Source): void {
 }
 
 function canUnequipWeapon(state: GameState, slot: EquipSlot): boolean {
+  if (slot === 'pouch') return false;
   if (slot !== 'main' && slot !== 'sub') return true;
   // 레인저는 활 필수 규칙에 맞춰 무기 해제·교체가 가능하고(미장착 시 전투 공격/스킬 잠금), 로비에서도 자유 해제 가능
   return state.hero.classId === 'ranger' || state.phase === 'lobby';
@@ -809,8 +818,9 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         return true;
       }
       if (src.from === 'container') {
-        if (src.container.kind === 'stash' && src.container.items.length >= STASH_MAX) {
-          log(state, 'warn', `창고가 가득 찼다 (${src.container.items.length}/${STASH_MAX}) · 정리한 뒤에 나눌 수 있다`);
+        const cap = stashMaxOfState(state);
+        if (src.container.kind === 'stash' && src.container.items.length >= cap) {
+          log(state, 'warn', `창고가 가득 찼다 (${src.container.items.length}/${cap}) · 정리한 뒤에 나눌 수 있다`);
           return true;
         }
         const idx = src.container.items.indexOf(src.item);
@@ -824,7 +834,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     }
     case 'stack': {
       const src = findSource(state, cmd.itemId);
-      const target = state.bag.find((e) => e.item.id === cmd.targetId);
+      const pouchIt = state.equipment.pouch;
+      const target =
+        state.bag.find((e) => e.item.id === cmd.targetId) ??
+        (pouchIt !== null && pouchIt.id === cmd.targetId ? { item: pouchIt } : undefined);
       if (src === null || target === undefined || src.from === 'equip') return true;
       if (src.item.baseId === 'dungeonGold' && target.item.baseId === 'goldPouch') {
         const before = stackCount(src.item);
@@ -925,8 +938,9 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, true);
       const here = accessibleContainer(state);
-      if (state.phase === 'lobby' && here !== undefined && here.kind === 'stash' && !stashHasRoom(here, src.item)) {
-        log(state, 'warn', `창고가 가득 찼다 (${here.items.length}/${STASH_MAX}) · 팔거나 정리한 뒤에 넣을 수 있다`);
+      const cap = stashMaxOfState(state);
+      if (state.phase === 'lobby' && here !== undefined && here.kind === 'stash' && !stashHasRoom(here, src.item, cap)) {
+        log(state, 'warn', `창고가 가득 찼다 (${here.items.length}/${cap}) · 팔거나 정리한 뒤에 넣을 수 있다`);
         return true;
       }
       removeFromSource(state, src);
