@@ -359,6 +359,61 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
   return state;
 }
 
+/** 로비 훈련장 전용 허수아비 정의: 피해 0 · 4종 방어 패턴 연습 · 무한 체력 · 그로기 연습 */
+export function trainingDummyDef(): MonsterDef {
+  return {
+    name: '훈련 허수아비',
+    glyph: '허',
+    color: '#d4ad64',
+    hp: 99999,
+    poise: 90,
+    atk: 0,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 36,
+    moveFill: 0,
+    guardPct: 0,
+    difficulty: 20,
+    boss: true,
+    supportDamage: 0,
+    traits: ['피해 없음', '4종 패턴 연습', '무한 체력'],
+    skills: [
+      { name: '연습 강타', check: 'parry', castTicks: 20, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
+      { name: '연습 휩쓸기', check: 'swipe', castTicks: 18, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
+      { name: '연습 연속 타격', check: 'multi', castTicks: 18, damage: 0, cd: 70, minRange: 1, maxRange: 3, beats: 3 },
+      { name: '연습 스왑 강타', check: 'swap', castTicks: 16, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
+    ],
+    xp: 0,
+  };
+}
+
+/** 로비 훈련장 전투 상태 생성 (장비·스킬·퍽·은신처 보너스를 그대로 반영해 실제 딜을 측정한다) */
+export function createTraining(opts: {
+  seed: number;
+  classId: ClassId;
+  loadout: Partial<Record<EquipSlot, Item>> | null;
+  perks?: readonly string[];
+  classSkills?: readonly SkillId[];
+  camp?: CampBonus;
+}): GameState {
+  const state = createDuel({
+    seed: opts.seed,
+    classId: opts.classId,
+    loadout: opts.loadout,
+    rival: trainingDummyDef(),
+    perks: opts.perks,
+    classSkills: opts.classSkills,
+    camp: opts.camp,
+  });
+  state.training = true;
+  state.trainingPassive = false;
+  // 원거리 직업은 최적 사거리 2에서 시작해 바로 실전 감각으로 연습 가능
+  if (state.encounter !== null && (opts.classId === 'ranger' || opts.classId === 'mage')) {
+    state.encounter.distance = 2;
+  }
+  return state;
+}
+
 export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) !== 'lobby') return;
   state.events.length = 0;

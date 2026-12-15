@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.50단계 (v0.50 · Gemini NEON 029 · 직접 QA 3/5)**
+
+- 직업별 첫 전투 상세 튜토리얼 & 로비 허수아비 훈련장(`src/render/tutorial.ts` 신설 · `src/sim/types.ts`·`sim.ts`·`combat.ts`·`render/lobby.ts`·`render/combat.ts`·`main.ts`): 전사·바바리안·도적·레인저·마법사 5직업별 4단계 상세 튜토리얼(공격·스킬·방어·그로기·긴급 회피, 첫 전투 시 일시정지 자동 표시 & `Settings.seenClassTutorials` 저장), 로비 홈 「🎯 훈련장」 허수아비 연습 모드(피해 0 · 무한 체력 · 4종 방어 패턴 연습 · 레인저 활 필수 장착 연동) 및 실시간 DPS·누적 피해·치명타·최고 1타·방어 숙련도 미터기와 4종 연습 컨트롤(패턴 ON/딜체크 · ★ 즉시 그로기 · 딜 초기화 · 📖 가이드) 구현
+
 **4.49단계 (v0.49 · Gemini NEON 028 · 직접 QA 2/5)**
 
 - 장비 등급별 고유 스탯 · 활 3계열 다양화 · 레인저 활 필수 장착 & 순수 패턴 수행 요격(`src/render/rangerDefense.ts` 신설 · `src/sim/data.ts`·`items.ts`·`inventory.ts`·`combat.ts`·`render/inventory.ts`·`render/combat.ts`·`main.ts`): 전 장비·반지·목걸이·무기에 등급(평범~유물) 비례 고유 스탯(`itemInnateStat`) 적용 및 상세창 명시, 활 3계열(단궁 피해 11/+18% · 신규 곡궁 피해 14/보통/「곡사 화살」 · 장궁 피해 19/-15%) 및 무기별 행동 속도 `heroTurn` 실시간 반영, 레인저 활 미장착 시 던전 입장 차단 및 전투 공격·스킬 잠금(`rangerMissingBow`), 레인저 리듬게임·박자 판정 완전 삭제 후 제한 시간 내 약점 표적 사격 요격(`drawRangerInterceptOverlay`) 구현

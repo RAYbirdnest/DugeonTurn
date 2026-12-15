@@ -17,6 +17,7 @@ import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getScreenShake } from './slash';
 import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
 import { drawRangerInterceptOverlay, isRangerPatternDefense, type RangerInterceptState } from './rangerDefense';
+import { drawTrainingDummy } from './tutorial';
 import { drawSpellCircle, resolveSpellAction, SPELL_RUNE_GLYPH, type SpellGuideView } from './spellCircle';
 import { fit, meter, pressFx, roundRect, wrap } from './theme';
 
@@ -651,7 +652,11 @@ function drawEnemies(
   const drawGround = g.ground + 18 * L.s * lungeT;
   ctx.save();
   if (vDist.dist > 2.2) ctx.globalAlpha = Math.max(0.78, 1 - (vDist.dist - 2.2) * 0.22);
-  drawFigure(ctx, leader.kind, g.cx, drawGround, drawSize, def.color, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs, flash);
+  if (state.training === true) {
+    drawTrainingDummy(ctx, g.cx, drawGround, drawSize, leader.castingCheckId !== -1, flash);
+  } else {
+    drawFigure(ctx, leader.kind, g.cx, drawGround, drawSize, def.color, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs, flash);
+  }
   ctx.restore();
   if (lungeT > 0.25) {
     ctx.save();
@@ -1345,14 +1350,15 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
 
   // 후퇴
   panel(ctx, L.retreat, 0.75, 'rgba(224,98,74,0.6)');
-  const duel = state.rival !== null;
+  const training = state.training === true;
+  const duel = state.rival !== null && !training;
   ctx.save();
   roundRect(ctx, L.retreat.x + 1, L.retreat.y + 1, L.retreat.w - 2, L.retreat.h - 2, 4);
   ctx.clip();
   const retMainMax = Math.max(10, Math.floor(L.retreat.h * 0.4));
   const retSubMax = Math.max(9, Math.floor(L.retreat.h * 0.28));
-  text(ctx, duel ? '항복' : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.32, 16 * s, '#ffd0d0', 'center', true, 'middle', retMainMax);
-  text(ctx, fit(ctx, duel ? '결투 포기' : `성공 ${retreatChance(state, enc)}%`, Math.max(12, L.retreat.w - 10), 12 * s, true, false, retSubMax), L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.74, 12 * s, '#ece0c2', 'center', true, 'middle', retSubMax);
+  text(ctx, training ? '나가기' : duel ? '항복' : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.32, 16 * s, training ? '#d2ffe0' : '#ffd0d0', 'center', true, 'middle', retMainMax);
+  text(ctx, fit(ctx, training ? '로비로 복귀' : duel ? '결투 포기' : `성공 ${retreatChance(state, enc)}%`, Math.max(12, L.retreat.w - 10), 12 * s, true, false, retSubMax), L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.74, 12 * s, '#ece0c2', 'center', true, 'middle', retSubMax);
   ctx.restore();
   if (!UI.touch) text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#b0a283', 'right', true, 'top', 12);
   cdOverlay(ctx, L.retreat, h.retreatCd / 50);

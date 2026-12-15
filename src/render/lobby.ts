@@ -355,6 +355,8 @@ interface HomeLayout {
   right: Rect[];
   center: Rect;
   enter: Rect;
+  /** 로비 훈련장 (허수아비 연습) 버튼 */
+  training: Rect;
   solo: Rect | null;
   /** 파티원(게스트): 방장이 고른 던전 테마·난이도 안내 배지 */
   partyPlan: Rect | null;
@@ -388,24 +390,30 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const newsBox = { x: w - pad - sideW, y: boxY, w: sideW, h: top + availH - boxY };
   const cx0 = pad + sideW + pad;
   const center = { x: cx0, y: top, w: w - cx0 * 2, h: availH };
-  const ew = Math.min(center.w - 20, UI.compact ? 260 : 320 * s);
+  const totalW = Math.min(center.w - 16, UI.compact ? 286 : 360 * s);
   const eh = UI.compact ? 52 : 62 * s;
   const guest = party !== null && !party.amLeader;
-  const enter = { x: center.x + (center.w - ew) / 2, y: center.y + center.h - eh, w: ew, h: eh };
-  const solo = guest ? { x: enter.x + enter.w * 0.18, y: enter.y - (UI.compact ? 50 : 46 * s), w: enter.w * 0.64, h: UI.compact ? MIN_TOUCH : 36 * s } : null;
+  const rowX = center.x + (center.w - totalW) / 2;
+  const rowY = center.y + center.h - eh;
+  const btnGap = UI.compact ? 6 : 8 * s;
+  const trainW = Math.max(UI.compact ? 84 : 96 * s, Math.round(totalW * 0.3));
+  const enterW = totalW - trainW - btnGap;
+  const enter = { x: rowX, y: rowY, w: enterW, h: eh };
+  const training = { x: rowX + enterW + btnGap, y: rowY, w: trainW, h: eh };
+  const solo = guest ? { x: rowX + totalW * 0.18, y: rowY - (UI.compact ? 50 : 46 * s), w: totalW * 0.64, h: UI.compact ? MIN_TOUCH : 36 * s } : null;
   const dh = UI.compact ? 28 : 28 * s;
   const dg = UI.compact ? 6 : 8 * s;
-  const dw = (enter.w - dg) / 2;
-  const diffY = enter.y - dh - (UI.compact ? 5 : 8 * s);
+  const dw = (totalW - dg) / 2;
+  const diffY = rowY - dh - (UI.compact ? 5 : 8 * s);
   const themeY = diffY - dh - (UI.compact ? 5 : 6 * s);
-  const diff = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: diffY, w: dw, h: dh }));
-  const theme = guest ? [] : [0, 1].map((i) => ({ x: enter.x + i * (dw + dg), y: themeY, w: dw, h: dh }));
+  const diff = guest ? [] : [0, 1].map((i) => ({ x: rowX + i * (dw + dg), y: diffY, w: dw, h: dh }));
+  const theme = guest ? [] : [0, 1].map((i) => ({ x: rowX + i * (dw + dg), y: themeY, w: dw, h: dh }));
   const planH = UI.compact ? 28 : 30 * s;
-  const partyPlan = guest && solo !== null ? { x: enter.x, y: solo.y - planH - (UI.compact ? 5 : 7 * s), w: enter.w, h: planH } : null;
+  const partyPlan = guest && solo !== null ? { x: rowX, y: solo.y - planH - (UI.compact ? 5 : 7 * s), w: totalW, h: planH } : null;
   const supH = UI.compact ? 36 : 36 * s;
-  const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : enter.y;
-  const supply = canClaimSupply ? { x: enter.x, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: enter.w, h: supH } : null;
-  return { s, left, right, center, enter, solo, partyPlan, supply, theme, diff, chat, news: newsBox };
+  const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : rowY;
+  const supply = canClaimSupply ? { x: rowX, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: totalW, h: supH } : null;
+  return { s, left, right, center, enter, training, solo, partyPlan, supply, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -741,7 +749,8 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     label = me?.ready === true ? '준비 완료 (취소하려면 누르기)' : '준비';
     sub = me?.linked === true ? '방장이 입장하면 함께 들어간다' : p.trouble !== undefined && p.trouble !== '' ? p.trouble : '방장과 연결 중…';
   }
-  button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 17 : 20, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
+  button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 16 : 19, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
+  button(ctx, H.training, '🎯 훈련장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '허수아비 연습' });
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
   if (H.partyPlan !== null && p !== null) {
     const me = p.members.find((m) => m.me);
@@ -781,6 +790,7 @@ export function difficultyNote(d: Difficulty): string {
 export type HomeHit =
   | { kind: 'card'; key: LobbyTab | 'party' }
   | { kind: 'enter' }
+  | { kind: 'training' }
   | { kind: 'solo' }
   | { kind: 'supply' }
   | { kind: 'chatCh'; ch: 'all' | 'party' }
@@ -800,6 +810,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
     if (inRect(H.right[i], x, y)) return { kind: 'card', key: keysR[i] };
   }
   if (inRect(H.enter, x, y)) return { kind: 'enter' };
+  if (inRect(H.training, x, y)) return { kind: 'training' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
   for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: i === 0 ? 'dungeon' : 'castle' };
