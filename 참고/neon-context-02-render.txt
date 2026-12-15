@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 656e24e (v0.61). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 29개 · 19371줄
+# neon-context-02-render.txt · 코드 기준 커밋 67f7645 (v0.62). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 29개 · 19557줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -94,7 +94,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3190줄) =====
+===== FILE: src/render/combat.ts (3306줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -108,6 +108,7 @@ import { bagCount, rangerMissingBow } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawMonsterArt } from './monsterArt';
+import { hasMonsterPose, type MonsterPose } from './monsterImages';
 import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
@@ -689,6 +690,7 @@ function drawFigure(
   aura: string | null = null,
   now = 0,
   flashAlpha = 0,
+  pose: MonsterPose = 'idle',
 ): void {
   ctx.save();
   if (aura !== null) {
@@ -711,12 +713,12 @@ function drawFigure(
   ctx.fill();
   if (casting) {
     // shadowBlur는 모바일에서 무거워서 반투명 테두리로 대신한다
-    ctx.fillStyle = 'rgba(255,106,58,0.22)';
+    ctx.fillStyle = 'rgba(255,106,58,0.24)';
     ctx.beginPath();
-    ctx.ellipse(cx, ground - size * 0.45, size * 0.38, size * 0.52, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, ground - size * 0.45, size * 0.4, size * 0.54, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  drawMonsterArt(ctx, kind, cx, ground, size, color, silhouette, flashAlpha);
+  drawMonsterArt(ctx, kind, cx, ground, size, color, silhouette, flashAlpha, null, pose);
   ctx.restore();
 }
 
@@ -776,21 +778,53 @@ function drawEnemies(
     squashY = 1 - 0.095 * power * wave;
     knockY = -g.size * (heavyHit ? 0.062 : blockedHit ? 0.015 : 0.036) * Math.sin(Math.min(1, p * 1.4) * Math.PI);
   }
-  const drawSize = g.size * (1 + 0.24 * lungeT);
+  const castingNow = leader.castingCheckId !== -1;
+  const pose: MonsterPose = !leader.alive || leader.hp <= 0
+    ? 'dead'
+    : hitAge < 380 && hitKind !== 'heal'
+      ? 'hurt'
+      : castingNow || lungeAge < 420
+        ? 'attack'
+        : 'idle';
+  const hasBossPose = hasMonsterPose(leader.kind);
+  const breath = pose === 'idle' ? Math.sin(view.realMs / 460) * 0.016 : 0;
+  let tiltRad = 0;
+  if (!hasBossPose) {
+    if (pose === 'hurt') tiltRad = -(heavyHit ? 0.14 : 0.085) * hitT;
+    else if (pose === 'attack') tiltRad = 0.075 * Math.max(lungeT, castingNow ? 0.5 + 0.5 * Math.sin(view.realMs / 110) : 0);
+    else if (leader.groggy > 0) tiltRad = Math.sin(view.realMs / 190) * 0.055;
+  }
+  const castBoost = !hasBossPose && castingNow ? 0.045 + 0.025 * Math.sin(view.realMs / 110) : 0;
+  const drawSize = g.size * (1 + 0.24 * lungeT + castBoost);
   const drawGround = g.ground + 18 * L.s * lungeT + knockY;
   ctx.save();
   if (vDist.dist > 2.2) ctx.globalAlpha = Math.max(0.78, 1 - (vDist.dist - 2.2) * 0.22);
-  if (squashX !== 1 || squashY !== 1) {
+  const sx = squashX * (1 - breath * 0.5);
+  const sy = squashY * (1 + breath);
+  if (sx !== 1 || sy !== 1 || tiltRad !== 0) {
     ctx.translate(g.cx, drawGround);
-    ctx.scale(squashX, squashY);
+    if (tiltRad !== 0) ctx.rotate(tiltRad);
+    ctx.scale(sx, sy);
     ctx.translate(-g.cx, -drawGround);
   }
   if (state.training === true) {
-    drawTrainingDummy(ctx, g.cx, drawGround, drawSize, leader.castingCheckId !== -1, flash);
+    drawTrainingDummy(ctx, g.cx, drawGround, drawSize, castingNow, flash);
   } else {
-    drawFigure(ctx, leader.kind, g.cx, drawGround, drawSize, def.color, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs, flash);
+    drawFigure(ctx, leader.kind, g.cx, drawGround, drawSize, def.color, false, castingNow, auraOf(leader.tier, def.named !== undefined), view.realMs, flash, pose);
   }
   ctx.restore();
+  if (!hasBossPose && castingNow && state.training !== true) {
+    const glowP = 0.55 + 0.45 * Math.sin(view.realMs / 95);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.48 * glowP;
+    ctx.strokeStyle = '#ff5a3a';
+    ctx.lineWidth = 3 * L.s;
+    ctx.beginPath();
+    ctx.arc(g.cx, drawGround - drawSize * 0.55, drawSize * (0.34 + 0.05 * glowP), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (lungeT > 0.25) {
     ctx.save();
     ctx.globalAlpha = Math.min(0.75, lungeT * 0.85);
@@ -1286,7 +1320,16 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   drawFaceFrame(ctx, face, h.hp, h.maxHp, now);
   const hurt = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
   const heal = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'heal');
-  drawHeroFace(ctx, face, { hp: h.hp, maxHp: h.maxHp, hurtAge: hurt === null ? 9999 : now - hurt.born, healAge: heal === null ? 9999 : now - heal.born, now, classId: h.classId });
+  const atk = latest(view.fx, (f) => f.target === 'enemy' && (f.kind === 'cast' || f.kind === 'hit' || f.kind === 'crit'));
+  drawHeroFace(ctx, face, {
+    hp: h.hp,
+    maxHp: h.maxHp,
+    hurtAge: hurt === null ? 9999 : now - hurt.born,
+    healAge: heal === null ? 9999 : now - heal.born,
+    attackAge: atk === null ? 9999 : now - atk.born,
+    now,
+    classId: h.classId,
+  });
   const x = face.x + face.w + 10 * s;
   const bw = r.x + r.w - pad - x;
   const hpRatio = h.hp / Math.max(1, h.maxHp);
@@ -3283,6 +3326,79 @@ export function drawCheckIntro(
   });
   const footStr = paused ? '아무 키나 누르거나 화면을 눌러 계속 (지금은 시간이 멈춰 있다)' : '파티 중에는 멈추지 않는다 · 잠시 뒤 사라진다';
   text(ctx, fit(ctx, footStr, bw - 24 * s, 12 * s, true, false, 16), w / 2, footY, 12 * s, paused ? '#ffe9a8' : '#b0a283', 'center', true, 'top', 16);
+}
+
+
+export interface DefeatFx {
+  kind: MonsterKind;
+  name: string;
+  color: string;
+  boss: boolean;
+  born: number;
+  life: number;
+}
+
+/**
+ * 몬스터·보스 처치 직후 짧은 쓰러짐·붕괴 연출(비차단 오버레이).
+ * - 보스 3종은 전용 손그림 사망(dead) 일러스트로 무너지며 금빛/붉은 불씨와 함께 소멸한다.
+ * - 일반·네임드 몬스터는 옆으로 쓰러지며 어두워지고 소멸하는 역동 모션으로 연출한다.
+ */
+export function drawDefeatFx(ctx: CanvasRenderingContext2D, w: number, h: number, fx: DefeatFx, now: number): void {
+  const age = now - fx.born;
+  if (age < 0 || age >= fx.life) return;
+  const t = age / fx.life;
+  const L = combatLayout(w, h);
+  const s = L.s;
+  const hasDeadArt = hasMonsterPose(fx.kind);
+  const alpha = t < 0.14 ? t / 0.14 : t < 0.62 ? 1 : 1 - (t - 0.62) / 0.38;
+  const size = L.enemySize * (fx.boss ? 0.94 : 0.72);
+  const cx = w * 0.5;
+  const ground = L.enemyGround - (fx.boss ? 0 : 12 * s);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  if (fx.boss) {
+    const grad = ctx.createRadialGradient(cx, ground - size * 0.38, size * 0.05, cx, ground - size * 0.38, size * 0.68);
+    grad.addColorStop(0, 'rgba(255,210,110,0.28)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, ground - size * 0.38, size * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.save();
+  if (hasDeadArt) {
+    const dropY = Math.min(1, t * 3.2) * 14 * s;
+    ctx.translate(cx, ground + dropY);
+    const settle = 1 - Math.min(1, t * 2.5) * 0.04;
+    ctx.scale(1 + (1 - settle) * 0.6, settle);
+    ctx.translate(-cx, -(ground + dropY));
+    drawMonsterArt(ctx, fx.kind, cx, ground + dropY, size, fx.color, false, t < 0.18 ? (1 - t / 0.18) * 0.75 : 0, null, 'dead');
+  } else {
+    const fall = Math.min(1, t * 1.9);
+    const tilt = fall * 0.58;
+    const sink = fall * size * 0.18;
+    ctx.translate(cx, ground + sink);
+    ctx.rotate(tilt);
+    ctx.scale(1 + fall * 0.12, 1 - fall * 0.28);
+    ctx.translate(-cx, -(ground + sink));
+    drawMonsterArt(ctx, fx.kind, cx, ground + sink, size, fx.color, false, t < 0.15 ? (1 - t / 0.15) * 0.8 : 0, null, 'idle');
+  }
+  ctx.restore();
+  const count = fx.boss ? 16 : 9;
+  for (let i = 0; i < count; i++) {
+    const seed = i * 1.37;
+    const px = cx + Math.sin(seed * 3.1) * size * 0.38 + Math.cos(seed + t * 2) * 14 * s;
+    const py = ground - size * (0.1 + ((i % 5) * 0.14)) - t * size * 0.45;
+    const pr = (fx.boss ? 3.5 : 2.5) * s * (1 - t * 0.6);
+    ctx.fillStyle = i % 2 === 0 ? '#ffd27a' : fx.color;
+    ctx.beginPath();
+    ctx.arc(px, py, Math.max(1, pr), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (fx.boss) {
+    outlinedText(ctx, `★ ${fx.name} 격파! ★`, cx, ground - size * 0.88 - t * 14 * s, 24 * s, '#ffd24a');
+  }
+  ctx.restore();
 }
 
 
@@ -9320,11 +9436,11 @@ export function drawMeleeDefenseOverlay(
 }
 
 
-===== FILE: src/render/monsterArt.ts (786줄) =====
+===== FILE: src/render/monsterArt.ts (787줄) =====
 // 전투 화면 몬스터 전용 24×24 픽셀 아트 (19종: 일반 10 · 미믹 · 보스 2 · 네임드 4 · 추격자 · 고스트).
 // 오프스크린 캔버스에 한 번 그려 캐시해서 매 프레임 drawImage 한 번으로 빠르게 그린다 (shadowBlur 미사용).
 import type { MonsterKind } from '../sim/data';
-import { drawMonsterImage } from './monsterImages';
+import { drawMonsterImage, type MonsterPose } from './monsterImages';
 
 const N = 24;
 
@@ -10078,8 +10194,9 @@ export function drawMonsterArt(
   silhouette: boolean,
   flashAlpha = 0,
   outlineColor: string | null = null,
+  pose: MonsterPose = 'idle',
 ): void {
-  if (drawMonsterImage(ctx, kind, cx, ground, size, rimColor, silhouette, flashAlpha, outlineColor)) {
+  if (drawMonsterImage(ctx, kind, cx, ground, size, rimColor, silhouette, flashAlpha, outlineColor, pose)) {
     return;
   }
   const w = size * 1.02;
@@ -10108,13 +10225,30 @@ export function drawMonsterArt(
 }
 
 
-===== FILE: src/render/monsterImages.ts (367줄) =====
+===== FILE: src/render/monsterImages.ts (421줄) =====
 /// <reference types="vite/client" />
 // 전투 화면 몬스터 이미지 에셋 로더·렌더러 (public/assets/monsters/<MonsterKind>.webp).
 // drawMonsterArt가 처음 불릴 때 19종을 URL로 미리 불러오고, 준비된 종류만 이미지로 그린다.
 // 아직 불러오는 중이거나 파일이 없는 종류는 false를 돌려 기존 도트로 그리게 한다.
 // 후위 실루엣·피격 흰 번쩍임·등급 테두리는 오프스크린 캔버스('source-in')로 런타임에 만들어 캐시한다 (shadowBlur 미사용).
 import type { MonsterKind } from '../sim/data';
+
+export type MonsterPose = 'idle' | 'attack' | 'hurt' | 'dead';
+
+type NonIdlePose = Exclude<MonsterPose, 'idle'>;
+
+const POSE_KINDS: Partial<Record<MonsterKind, true>> = {
+  boneKing: true,
+  fleshGolem: true,
+  countVlad: true,
+};
+
+const POSE_SUFFIXES: readonly NonIdlePose[] = ['attack', 'hurt', 'dead'];
+
+/** 전용 공격·피격·사망 일러스트를 보유한 보스 몬스터인지 여부 */
+export function hasMonsterPose(kind: MonsterKind): boolean {
+  return POSE_KINDS[kind] === true;
+}
 
 const ALL_KINDS: Record<MonsterKind, true> = {
   goblin: true,
@@ -10150,6 +10284,7 @@ interface Entry {
 }
 
 const entries = new Map<MonsterKind, Entry>();
+const poseEntries = new Map<string, Entry>();
 const tintCache = new Map<string, HTMLCanvasElement>();
 const silCache = new Map<string, HTMLCanvasElement>();
 const rimCache = new Map<string, HTMLCanvasElement>();
@@ -10183,19 +10318,45 @@ function loadOne(kind: MonsterKind): void {
   img.src = monsterImageUrl(kind);
 }
 
-/** 19종 몬스터 이미지를 한꺼번에 미리 불러오기 시작한다 (한 번만 실행) */
+function loadPose(kind: MonsterKind, pose: NonIdlePose): void {
+  const key = `${kind}_${pose}`;
+  if (poseEntries.has(key) || typeof Image === 'undefined') return;
+  const img = new Image();
+  img.decoding = 'async';
+  const entry: Entry = { status: 'loading', img };
+  poseEntries.set(key, entry);
+  const markReady = (): void => {
+    entry.status = img.naturalWidth > 0 && img.naturalHeight > 0 ? 'ready' : 'error';
+  };
+  img.onload = () => {
+    if (typeof img.decode === 'function') {
+      void img.decode().then(markReady, markReady);
+    } else {
+      markReady();
+    }
+  };
+  img.onerror = () => {
+    entry.status = 'error';
+  };
+  img.src = `${import.meta.env.BASE_URL}assets/monsters/${kind}_${pose}.webp?v=${__BUILD_ID__}`;
+}
+
+/** 몬스터 기본 25종 및 보스 3종 상태별 포즈(9종)를 미리 불러온다 (한 번만 실행) */
 export function preloadMonsterImages(): void {
   if (preloaded || typeof Image === 'undefined') return;
   preloaded = true;
   for (const kind of Object.keys(ALL_KINDS) as MonsterKind[]) {
     loadOne(kind);
+    if (POSE_KINDS[kind] === true) {
+      for (const pose of POSE_SUFFIXES) loadPose(kind, pose);
+    }
   }
 }
 
 /** 이미지 실루엣을 단색으로 칠한 오프스크린 캔버스를 만들어 캐시한다 ('source-in') */
-function tintedCanvas(kind: MonsterKind, img: HTMLImageElement, color: string): HTMLCanvasElement | null {
+function tintedCanvas(cacheKey: string, img: HTMLImageElement, color: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const key = `${kind}:${color}`;
+  const key = `${cacheKey}:${color}`;
   const hit = tintCache.get(key);
   if (hit !== undefined) return hit;
   const c = document.createElement('canvas');
@@ -10224,12 +10385,12 @@ const DIRS: readonly (readonly [number, number])[] = [
 ];
 
 /** 단색 외곽 테두리 오프스크린 캔버스 (등급 테두리·후위 실루엣 테두리 공용) */
-function rimCanvas(kind: MonsterKind, img: HTMLImageElement, color: string): HTMLCanvasElement | null {
+function rimCanvas(cacheKey: string, img: HTMLImageElement, color: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const key = `${kind}:${color}`;
+  const key = `${cacheKey}:${color}`;
   const hit = rimCache.get(key);
   if (hit !== undefined) return hit;
-  const tint = tintedCanvas(kind, img, color);
+  const tint = tintedCanvas(cacheKey, img, color);
   if (tint === null) return null;
   const c = document.createElement('canvas');
   c.width = img.naturalWidth;
@@ -10245,13 +10406,13 @@ function rimCanvas(kind: MonsterKind, img: HTMLImageElement, color: string): HTM
 }
 
 /** 후위 실루엣 오프스크린 캔버스 (외곽 테두리 + 어두운 몸체) */
-function silhouetteCanvas(kind: MonsterKind, img: HTMLImageElement, rimColor: string): HTMLCanvasElement | null {
+function silhouetteCanvas(cacheKey: string, img: HTMLImageElement, rimColor: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const key = `${kind}:${rimColor}`;
+  const key = `${cacheKey}:${rimColor}`;
   const hit = silCache.get(key);
   if (hit !== undefined) return hit;
-  const body = tintedCanvas(kind, img, '#1b1826');
-  const rim = rimCanvas(kind, img, rimColor);
+  const body = tintedCanvas(cacheKey, img, '#1b1826');
+  const rim = rimCanvas(cacheKey, img, rimColor);
   if (body === null) return null;
   const c = document.createElement('canvas');
   c.width = img.naturalWidth;
@@ -10278,9 +10439,19 @@ export function drawMonsterImage(
   silhouette: boolean,
   flashAlpha = 0,
   outlineColor: string | null = null,
+  pose: MonsterPose = 'idle',
 ): boolean {
   if (!preloaded) preloadMonsterImages();
-  const entry = entries.get(kind);
+  let entry = entries.get(kind);
+  let cacheKey: string = kind;
+  if (pose !== 'idle' && POSE_KINDS[kind] === true) {
+    const pKey = `${kind}_${pose}`;
+    const pEntry = poseEntries.get(pKey);
+    if (pEntry !== undefined && pEntry.status === 'ready') {
+      entry = pEntry;
+      cacheKey = pKey;
+    }
+  }
   if (entry === undefined) return false;
   // 네트워크로 불러오는 동안에는 도트로 잠깐 그렸다가 바뀌는 깜빡임을 막고, 실패했을 때만 도트로 대체한다
   if (entry.status === 'loading') return true;
@@ -10295,7 +10466,7 @@ export function drawMonsterImage(
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   if (silhouette) {
-    const sil = silhouetteCanvas(kind, img, rimColor);
+    const sil = silhouetteCanvas(cacheKey, img, rimColor);
     if (sil !== null) {
       ctx.drawImage(sil, x, y, w, h);
     } else {
@@ -10303,12 +10474,12 @@ export function drawMonsterImage(
     }
   } else {
     if (outlineColor !== null) {
-      const rim = rimCanvas(kind, img, outlineColor);
+      const rim = rimCanvas(cacheKey, img, outlineColor);
       if (rim !== null) ctx.drawImage(rim, x, y, w, h);
     }
     ctx.drawImage(img, x, y, w, h);
     if (flashAlpha > 0.01) {
-      const flash = tintedCanvas(kind, img, '#ffffff');
+      const flash = tintedCanvas(cacheKey, img, '#ffffff');
       if (flash !== null) {
         ctx.globalAlpha = Math.min(1, flashAlpha);
         ctx.drawImage(flash, x, y, w, h);
@@ -11054,14 +11225,14 @@ export function drawFullscreenButton(ctx: CanvasRenderingContext2D, r: Rect, isF
 }
 
 
-===== FILE: src/render/portrait.ts (863줄) =====
+===== FILE: src/render/portrait.ts (871줄) =====
 // 포트레이트: 직업 5종·상인 3종 손그림 WebP 일러스트 우선 렌더링 + 체력 단계별 핏빛 비네트·피격/회복·쓰러짐 연출.
 // 일러스트 파일 로드 실패 시에만 24×24 픽셀 도트로 폴백한다.
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 import type { Rect } from './layout';
 import { monsterImageUrl } from './monsterImages';
-import { lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait } from './portraitImages';
+import { lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait, type HeroPortraitState } from './portraitImages';
 
 const N = 24;
 type Grid = string[][];
@@ -11151,10 +11322,12 @@ function paint(ctx: CanvasRenderingContext2D, g: Grid, r: Rect): void {
 export interface HeroFaceState {
   hp: number;
   maxHp: number;
-  /** 마지막으로 맞은 뒤 지난 시간(ms). 0~400ms는 찡그림 */
+  /** 마지막으로 맞은 뒤 지난 시간(ms). 0~420ms는 피격 표정 */
   hurtAge: number;
   /** 마지막으로 회복한 뒤 지난 시간(ms) */
   healAge: number;
+  /** 마지막으로 공격·스킬·반격한 뒤 지난 시간(ms). 0~550ms는 공격 표정 */
+  attackAge?: number;
   now: number;
   /** 직업 (생략하면 전사) */
   classId?: ClassId;
@@ -11310,8 +11483,11 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
   const cls: ClassId = st.classId ?? 'warrior';
   const stage = damageStage(st.hp, st.maxHp);
   const dead = stage === 5;
-  const flinch = !dead && st.hurtAge < 400;
-  const looked = lookupHeroPortrait(cls);
+  const flinch = !dead && st.hurtAge < 420;
+  const atkAge = st.attackAge ?? 9999;
+  const attacking = !dead && !flinch && atkAge < 550;
+  const faceState: HeroPortraitState = dead ? 'dead' : flinch ? 'hurt' : attacking ? 'attack' : 'idle';
+  const looked = lookupHeroPortrait(cls, faceState);
 
   if (looked.state === 'loading') {
     ctx.fillStyle = '#1a1512';
@@ -11325,10 +11501,18 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
     ctx.rect(r.x, r.y, r.w, r.h);
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
+    if (attacking) {
+      const punch = 1 + 0.06 * (1 - atkAge / 550);
+      const cx = r.x + r.w * 0.5;
+      const cy = r.y + r.h * 0.5;
+      ctx.translate(cx, cy);
+      ctx.scale(punch, punch);
+      ctx.translate(-cx, -cy);
+    }
     ctx.drawImage(looked.img, r.x, r.y, r.w, r.h);
 
     if (dead) {
-      ctx.fillStyle = 'rgba(14, 10, 12, 0.66)';
+      ctx.fillStyle = 'rgba(10, 8, 12, 0.24)';
       ctx.fillRect(r.x, r.y, r.w, r.h);
     } else if (stage >= 1) {
       const cx = r.x + r.w * 0.5;
@@ -11336,13 +11520,16 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
       const rad = Math.max(r.w, r.h) * 0.72;
       const vig = ctx.createRadialGradient(cx, cy, rad * 0.35, cx, cy, rad);
       vig.addColorStop(0, 'rgba(140, 12, 16, 0)');
-      vig.addColorStop(1, `rgba(155, 14, 18, ${(0.14 * stage).toFixed(2)})`);
+      vig.addColorStop(1, `rgba(155, 14, 18, ${(0.12 * stage).toFixed(2)})`);
       ctx.fillStyle = vig;
       ctx.fillRect(r.x, r.y, r.w, r.h);
     }
 
     if (flinch) {
-      ctx.fillStyle = `rgba(255,40,40,${0.36 * (1 - st.hurtAge / 400)})`;
+      ctx.fillStyle = `rgba(255,40,40,${0.26 * (1 - st.hurtAge / 420)})`;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    } else if (attacking && atkAge < 220) {
+      ctx.fillStyle = `rgba(255,224,132,${0.22 * (1 - atkAge / 220)})`;
       ctx.fillRect(r.x, r.y, r.w, r.h);
     } else if (st.healAge < 500) {
       ctx.fillStyle = `rgba(80,220,120,${0.3 * (1 - st.healAge / 500)})`;
@@ -11525,14 +11712,6 @@ export function drawNpcFace(ctx: CanvasRenderingContext2D, r: Rect, id: Merchant
     ctx.drawImage(looked.img, r.x, r.y, r.w, r.h);
     ctx.restore();
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
-    return;
-  }
-  if (looked.state === 'loading') {
-    ctx.fillStyle = '#16121e';
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
     ctx.lineWidth = 2;
     ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     return;
@@ -11919,21 +12098,24 @@ export function drawBrokerFace(ctx: CanvasRenderingContext2D, r: Rect, now: numb
 }
 
 
-===== FILE: src/render/portraitImages.ts (88줄) =====
+===== FILE: src/render/portraitImages.ts (95줄) =====
 /// <reference types="vite/client" />
 // 직업(5종)·상인/제작 NPC(6종) 초상화 일러스트 에셋 로더 (public/assets/portraits/<key>.webp).
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 
+export type HeroPortraitState = 'idle' | 'attack' | 'hurt' | 'dead';
+
+type HeroStateSuffix = Exclude<HeroPortraitState, 'idle'>;
 type WebpNpcId = MerchantId | 'jeweler';
-type PortraitKey = ClassId | `npc_${WebpNpcId}`;
+type PortraitKey = ClassId | `${ClassId}_${HeroStateSuffix}` | `npc_${WebpNpcId}`;
+
+const HERO_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
+const HERO_STATE_SUFFIXES: readonly HeroStateSuffix[] = ['attack', 'hurt', 'dead'];
 
 const ALL_KEYS: readonly PortraitKey[] = [
-  'warrior',
-  'barbarian',
-  'rogue',
-  'ranger',
-  'mage',
+  ...HERO_CLASSES,
+  ...HERO_CLASSES.flatMap((c) => HERO_STATE_SUFFIXES.map((s) => `${c}_${s}` as PortraitKey)),
   'npc_potion',
   'npc_weapon',
   'npc_armor',
@@ -11976,7 +12158,7 @@ function loadOne(key: PortraitKey): void {
   img.src = portraitImageUrl(key);
 }
 
-/** 직업·상인·세공사 초상화 11종을 미리 불러온다 (한 번만 실행) */
+/** 직업(5종×4상태)·상인/세공사(6종) 초상화 26종을 미리 불러온다 (한 번만 실행) */
 export function preloadPortraitImages(): void {
   if (preloaded || typeof Image === 'undefined') return;
   preloaded = true;
@@ -11996,7 +12178,11 @@ function lookup(key: PortraitKey): PortraitLookup {
   return { state: 'error' };
 }
 
-export function lookupHeroPortrait(classId: ClassId): PortraitLookup {
+export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 'idle'): PortraitLookup {
+  if (state !== 'idle') {
+    const variant = lookup(`${classId}_${state}` as PortraitKey);
+    if (variant.state === 'ready') return variant;
+  }
   return lookup(classId);
 }
 

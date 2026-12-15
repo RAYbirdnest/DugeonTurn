@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 656e24e (v0.61). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5730줄
+# neon-context-03-main.txt · 코드 기준 커밋 67f7645 (v0.62). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5767줄
 
 
-===== FILE: src/main.ts (5730줄) =====
+===== FILE: src/main.ts (5767줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -27,7 +27,7 @@ import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fa
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, parryWidgetGeom, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type FxView, type Popup } from './render/combat';
+import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, drawDefeatFx, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, parryWidgetGeom, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type DefeatFx, type FxView, type Popup } from './render/combat';
 import { drawGoblinShop, hitGoblinShop, openGoblinShop } from './render/goblinShop';
 import {
   actionsFor,
@@ -88,7 +88,7 @@ import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { GAUGE_MAX, TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
+import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
@@ -221,6 +221,9 @@ let combatFeed: CombatFeedEntry[] = [];
 let nextFeedId = 1;
 /** 중앙 레인 위 "방금 결과" 1.2초 배너 (D안) */
 let combatBanner: CombatBanner | null = null;
+/** 몬스터·보스 처치 직후 쓰러짐·붕괴 비차단 시각 연출 */
+let defeatFx: DefeatFx | null = null;
+let lastLeaderSnap: { kind: MonsterKind; name: string; color: string; boss: boolean } | null = null;
 /** 타격 정지(히트스톱 70ms · D안 · 리듬 판정 시계에는 영향 없음) */
 let hitstopUntil = 0;
 let hitstopFrozenMs = 0;
@@ -271,6 +274,7 @@ function resetCombatUiState(clearPopups = true): void {
   combatFx = [];
   combatFeed = [];
   combatBanner = null;
+  defeatFx = null;
   hitstopUntil = 0;
   hitstopFrozenMs = 0;
   lastHeroHitAt = 0;
@@ -3472,6 +3476,17 @@ function handleEvent(ev: GameEvent): void {
         }
       }
       break;
+    case 'kill': {
+      if (lastLeaderSnap !== null && trainingCtx === null) {
+        const snap = lastLeaderSnap;
+        defeatFx = { ...snap, born: performance.now(), life: snap.boss ? 1150 : 620 };
+        if (snap.boss) {
+          triggerScreenShake(14, 280, 0, 5);
+          triggerHitZoom(1.045, 240);
+        }
+      }
+      break;
+    }
     case 'encounter': {
       resetCombatUiState();
       const enc = state.encounter;
@@ -3569,6 +3584,13 @@ function handleEvent(ev: GameEvent): void {
 }
 
 function tickOnce(): void {
+  if (state.encounter !== null) {
+    const lm = state.monsters[state.encounter.leaderId];
+    if (lm !== undefined && lm.alive) {
+      const ld = defOf(state, lm);
+      lastLeaderSnap = { kind: lm.kind, name: ld.name, color: ld.color, boss: ld.boss === true && lm.kind !== 'stalker' && lm.kind !== 'rival' };
+    }
+  }
   const cmd = nextCmd();
   if (state.party !== null && host !== null) {
     hostTick(cmd);
@@ -3807,6 +3829,17 @@ function frame(now: number): void {
       rangerIntercept,
       meleeDefense,
     });
+    if (state.encounter !== null) {
+      const lm = state.monsters[state.encounter.leaderId];
+      if (lm !== undefined && lm.alive) {
+        const ld = defOf(state, lm);
+        lastLeaderSnap = { kind: lm.kind, name: ld.name, color: ld.color, boss: ld.boss === true && lm.kind !== 'stalker' && lm.kind !== 'rival' };
+      }
+    }
+    if (defeatFx !== null) {
+      if (now - defeatFx.born >= defeatFx.life) defeatFx = null;
+      else drawDefeatFx(ctx, cssW, cssH, defeatFx, now);
+    }
     drawSlash(ctx, now);
     if (trainingCtx !== null) {
       drawTrainingHud(ctx, cssW, cssH, trainingCtx.stats, now, classTutorial !== null);
@@ -3839,6 +3872,10 @@ function frame(now: number): void {
     } else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
+    if (defeatFx !== null) {
+      if (now - defeatFx.born >= defeatFx.life) defeatFx = null;
+      else drawDefeatFx(ctx, cssW, cssH, defeatFx, now);
+    }
     if (state.phase === 'dead' || state.phase === 'escaped') {
       const n = watchableMates();
       drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp);
