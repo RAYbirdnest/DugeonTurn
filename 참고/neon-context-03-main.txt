@@ -1,4 +1,4 @@
-# neon-context-03-main.txt · 코드 기준 커밋 7fb6145 (v0.55). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5501줄
+# neon-context-03-main.txt · 코드 기준 커밋 bad870b (v0.56). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5501줄
 
 
 ===== FILE: src/main.ts (5501줄) =====
@@ -89,7 +89,7 @@ import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpV
 import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
-import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rollItemOf, stackCount } from './sim/items';
+import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
@@ -588,17 +588,17 @@ function normalDungeonGearError(): string | null {
     if (s2 === 'pouch') continue;
     const it = state.equipment[s2];
     if (it !== null && isBlockedEquip(it)) {
-      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (장착: [${RARITY_LABEL[it.rarity]}] ${itemBase(it).name})`;
+      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (장착: [${RARITY_LABEL[it.rarity]}] ${itemName(it)})`;
     }
   }
   for (const e of state.bag) {
     if (isBlockedEquip(e.item)) {
-      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (가방: [${RARITY_LABEL[e.item.rarity]}] ${itemBase(e.item).name})`;
+      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (가방: [${RARITY_LABEL[e.item.rarity]}] ${itemName(e.item)})`;
     }
   }
   for (const e of state.pocket) {
     if (isBlockedEquip(e.item)) {
-      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (주머니: [${RARITY_LABEL[e.item.rarity]}] ${itemBase(e.item).name})`;
+      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (주머니: [${RARITY_LABEL[e.item.rarity]}] ${itemName(e.item)})`;
     }
   }
   return null;
