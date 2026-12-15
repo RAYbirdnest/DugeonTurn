@@ -337,8 +337,18 @@ export interface Hero {
   trainXp: Partial<Record<TrainKey, number>>;
 }
 
-/** 훈련 스킬 (모든 직업 공통, 쓰면서 오른다: 타르코프식) */
-export type TrainKey = 'endurance' | 'strength' | 'vitality' | 'reflex' | 'search' | 'firstAid';
+/** 훈련 스킬 (모든 직업 공통, 쓰면서 오른다: 타르코프식 · 10종) */
+export type TrainKey =
+  | 'endurance'
+  | 'strength'
+  | 'vitality'
+  | 'reflex'
+  | 'search'
+  | 'firstAid'
+  | 'fortitude'
+  | 'precision'
+  | 'agilityTrain'
+  | 'survival';
 
 /** 은신처 시설과 훈련 스킬에서 오는 보너스 */
 export interface CampBonus {
@@ -351,8 +361,20 @@ export interface CampBonus {
   potionPct: number;
   /** 훈련 스킬 경험치 +% (훈련장) */
   trainXpPct: number;
-  /** 은신처 보물 감정대 행운 보너스 (최대 120) */
+  /** 은신처 보물 감정대 행운 보너스 (최대 50) */
   luck?: number;
+  /** 은신처 방구 수리대 받는 피해 감소 +% (최대 5) */
+  armorPct?: number;
+  /** 훈련 스킬 약점 간파 치명타 피해 +% (최대 11) */
+  critPct?: number;
+  /** 훈련 스킬 기민함 회피 +%p (최대 3) */
+  evadePct?: number;
+  /** 은신처 정찰 망루 + 훈련 기민함 후퇴 확률 +%p (최대 13) */
+  retreatPct?: number;
+  /** 은신처 정찰 망루 + 훈련 생존 본능 탈출 충전 -% (최대 21) */
+  extractPct?: number;
+  /** 은신처 정화의 화로 + 훈련 인내 받는 상태이상 지속 -% (최대 28) */
+  debuffResPct?: number;
 }
 
 export interface Monster {
@@ -609,7 +631,7 @@ export interface GameState {
   dungeonTheme?: DungeonTheme;
   /** 은신처 지도 탁자 레벨 (방장 것): 탈출구 힌트가 정확해진다 */
   mapTable: number;
-  /** 은신처 대형 금고가 반영된 로비 창고 최대 칸 수 (기본 100 · 최대 160) */
+  /** 은신처 대형 금고가 반영된 로비 창고 최대 칸 수 (기본 100 · 최대 150) */
   stashMax?: number;
   /** 결투장·훈련장: 상대 정의 (일반 던전은 null) */
   rival: MonsterDef | null;

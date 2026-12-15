@@ -201,8 +201,9 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (!e.open) continue;
     const cx = ox + (e.hintX + 0.5) * ts;
     const cy = oy + (e.hintY + 0.5) * ts;
-    if (e.hintX === e.x && e.hintY === e.y && state.explored[e.y * state.width + e.x] === 1) {
-      // 봉인 문자로 정확한 자리를 알아냈다
+    const mt = state.mapTable ?? 0;
+    if (e.hintX === e.x && e.hintY === e.y && (mt >= 5 || state.explored[e.y * state.width + e.x] === 1)) {
+      // 지도 탁자 Lv 5 또는 봉인 문자로 정확한 자리를 알아냈다
       ctx.beginPath();
       ctx.arc(cx, cy, Math.max(4, ts * 0.9), 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(138,92,255,0.9)';
@@ -211,7 +212,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       continue;
     }
     ctx.beginPath();
-    ctx.arc(cx, cy, Math.max(2, EXIT_HINT_RADIUS - (state.mapTable ?? 0)) * ts, 0, Math.PI * 2);
+    ctx.arc(cx, cy, Math.max(2, EXIT_HINT_RADIUS - Math.min(4, mt)) * ts, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(138,92,255,0.18)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(170,130,255,0.8)';

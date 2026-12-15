@@ -10,7 +10,7 @@ import { listingExpired } from './online/config';
 import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, stashMaxOf, type FacilityId } from './hideout';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
-import { canAfford, drawHideout, hitHideout, type HideoutInfo } from './render/hideout';
+import { canAfford, drawHideout, hitHideout, type HideoutInfo, type HideoutTab } from './render/hideout';
 import type { StatKey } from './sim/stats';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
@@ -200,7 +200,8 @@ let lobbyTab: LobbyTab = 'home';
 let classView: 'perk' | 'skill' = 'perk';
 let statSel: StatKey | null = null;
 /** 은신처 탭 보기: 0 기본 시설(4) · 1 확장 시설(5) */
-let hideoutTab: 0 | 1 = 0;
+let hideoutTab: HideoutTab = 0;
+let hideoutTrainPage = 0;
 /** 탭을 바꾼 시각 (내용이 어둠에서 떠오르는 연출) */
 let tabChangedAt = -9999;
 let finalized = false;
@@ -1995,10 +1996,15 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       return;
     }
     case 'hideout': {
-      const hit = hitHideout(cssW, cssH, x, y, hideoutTab);
+      const hit = hitHideout(cssW, cssH, x, y, hideoutTab, hideoutTrainPage);
       if (hit === null) return;
       if (hit.kind === 'tab') {
         hideoutTab = hit.tab;
+        return;
+      }
+      if (hit.kind === 'trainPage') {
+        const maxPage = Math.max(0, Math.ceil(TRAIN_KEYS.length / 5) - 1);
+        hideoutTrainPage = Math.max(0, Math.min(maxPage, hideoutTrainPage + hit.delta));
         return;
       }
       if (hit.kind === 'upgrade') upgradeFacility(hit.id);
@@ -2118,7 +2124,7 @@ function hideoutLine(): string {
   const tot = hideoutTotalLevel(hd);
   const maxTot = FACILITY_IDS.length * FACILITY_MAX;
   if (n > 0) return `약초밭 수확 ${n}개 · 시설 Lv ${tot}/${maxTot}`;
-  return tot === 0 ? '시설 9종을 지어 던전·창고 이점 확보' : `시설 총 Lv ${tot}/${maxTot} · 창고 ${stashMaxOf(hd)}칸`;
+  return tot === 0 ? '시설 12종을 지어 던전·창고 이점 확보' : `시설 총 Lv ${tot}/${maxTot} · 창고 ${stashMaxOf(hd)}칸`;
 }
 
 /** 로비에 보일 파티 (혼자면 null) */
@@ -3526,7 +3532,7 @@ function frame(now: number): void {
         statSel,
       });
     } else if (lobbyTab === 'hideout') {
-      drawHideout(ctx, cssW, cssH, hideoutInfo(), hideoutTab);
+      drawHideout(ctx, cssW, cssH, hideoutInfo(), hideoutTab, hideoutTrainPage);
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());

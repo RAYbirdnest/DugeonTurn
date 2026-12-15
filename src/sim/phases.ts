@@ -20,6 +20,7 @@ import {
   TICK_MS,
   TILE_FLOOR,
 } from './constants';
+import { addTrainXp } from './camp';
 import { hurtHero } from './combat';
 import { createMonster } from './dungeon';
 import { rngNext } from './rng';
@@ -339,8 +340,9 @@ function spawnExits(state: GameState): void {
   const farSafe = baseSafe.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
   const candidates = farSafe.length >= count ? [...farSafe] : [...baseSafe];
   let made = 0;
-  // 은신처 지도 탁자: 힌트가 덜 어긋난다
-  const jitter = Math.max(0, EXIT_HINT_JITTER - (state.mapTable ?? 0));
+  // 은신처 지도 탁자 (Lv 1~5): 힌트 오차 축소 · Lv 5는 정확한 자리
+  const mt = state.mapTable ?? 0;
+  const jitter = mt >= 5 ? 0 : mt >= 3 ? Math.max(1, EXIT_HINT_JITTER - 2) : mt >= 1 ? Math.max(1, EXIT_HINT_JITTER - 1) : EXIT_HINT_JITTER;
   // 지난 페이즈에 닫힌 탈출구 자리는 다시 쓸 수 있다
   state.exits = state.exits.filter((e) => e.open || e.fixed);
   for (let k = 0; k < count; k++) {
@@ -383,6 +385,7 @@ export function updateExtraction(state: GameState): void {
   }
   state.extract.progress++;
   if (state.extract.progress >= extractTicks(h)) {
+    addTrainXp(state, 'survival', 15);
     state.phase = 'escaped';
     state.endReason = '탈출 성공';
     state.extract = null;
