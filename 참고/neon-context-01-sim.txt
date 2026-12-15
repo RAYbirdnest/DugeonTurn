@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 c44551d (v0.53). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 10590줄
+# neon-context-01-sim.txt · 코드 기준 커밋 77d7fe4 (v0.54). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 10676줄
 
 
 ===== FILE: src/sim/boss.ts (1032줄) =====
@@ -1035,32 +1035,63 @@ export function onBossRelease(m: Monster): void {
 }
 
 
-===== FILE: src/sim/camp.ts (116줄) =====
+===== FILE: src/sim/camp.ts (167줄) =====
 // 은신처 보너스와 훈련 스킬 (모든 직업 공통, 타르코프식: 해당 행동을 할수록 경험치가 쌓여 레벨이 오른다).
 // 판 밖(프로필)에서 레벨을 계산해 CampBonus로 넣고, 판 안에서는 행동마다 trainXp를 쌓는다.
 import type { CampBonus, GameState, TrainKey } from './types';
 
 export function emptyCamp(): CampBonus {
-  return { hpPct: 0, staminaMaxPct: 0, staminaRegenPct: 0, powerPct: 0, judgeMs: 0, lootPct: 0, potionPct: 0, trainXpPct: 0, luck: 0 };
+  return {
+    hpPct: 0,
+    staminaMaxPct: 0,
+    staminaRegenPct: 0,
+    powerPct: 0,
+    judgeMs: 0,
+    lootPct: 0,
+    potionPct: 0,
+    trainXpPct: 0,
+    luck: 0,
+    armorPct: 0,
+    critPct: 0,
+    evadePct: 0,
+    retreatPct: 0,
+    extractPct: 0,
+    debuffResPct: 0,
+  };
 }
 
-export const TRAIN_KEYS: readonly TrainKey[] = ['endurance', 'strength', 'vitality', 'reflex', 'search', 'firstAid'];
+export const TRAIN_KEYS: readonly TrainKey[] = [
+  'endurance',
+  'strength',
+  'vitality',
+  'reflex',
+  'search',
+  'firstAid',
+  'fortitude',
+  'precision',
+  'agilityTrain',
+  'survival',
+];
 
 export interface TrainDef {
   name: string;
   /** 어떻게 오르는지 */
   how: string;
-  /** 무엇이 좋아지는지 (정확한 수치는 화면에 보이지 않는다) */
+  /** 레벨당 효과 및 Lv30 최대 버프 */
   per: string;
 }
 
 export const TRAIN_INFO: Record<TrainKey, TrainDef> = {
-  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '레벨업당 최대 스테미너 +0.67% · 회복 +1.0% (Lv30: +24% / +36%)' },
-  strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '레벨업당 주는 피해 +0.33% (Lv30: +12%)' },
-  vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '레벨업당 최대 체력 +0.33% (Lv30: +12%)' },
-  reflex: { name: '반사 신경', how: '판정을 Good 이상으로 막을 때마다', per: '레벨업당 판정 여유 +0.67ms (Lv30: +24ms)' },
-  search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '레벨업당 상자 추가 드랍 +1.0% (Lv30: +36%)' },
-  firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '레벨업당 물약 회복량 +1.33% (Lv30: +48%)' },
+  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '레벨업당 최대 스테미너 +0.67% · 회복 +1.0% (Lv30: +22% / +33%)' },
+  strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '레벨업당 주는 피해 +0.33% (Lv30: +11%)' },
+  vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '레벨업당 최대 체력 +0.33% (Lv30: +11%)' },
+  reflex: { name: '반사 신경', how: '판정을 Good 이상으로 막을 때마다', per: '레벨업당 판정 여유 +0.67ms (Lv30: +22ms)' },
+  search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '레벨업당 상자 추가 드랍 +0.33% (Lv30: +11%)' },
+  firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '레벨업당 물약 회복량 +1.33% (Lv30: +44%)' },
+  fortitude: { name: '인내', how: '출혈·독·화상·둔화·약화 상태이상을 견딜 때마다', per: '레벨업당 받는 상태이상 지속 -0.40% (Lv30: -13%)' },
+  precision: { name: '약점 간파', how: '치명타·그로기 피니시를 적중시킬 때마다', per: '레벨업당 치명타 피해 +0.33% (Lv30: +11%)' },
+  agilityTrain: { name: '기민함', how: '전투 중 물러나기·후퇴·무기 교체를 할 때마다', per: '레벨업당 후퇴 +0.27%p · 회피 +0.10%p (Lv30: +8%p / +3%p)' },
+  survival: { name: '생존 본능', how: '던전 이벤트를 해결하거나 탈출에 성공할 때마다', per: '레벨업당 탈출 충전 시간 -0.33% (Lv30: -11%)' },
 };
 
 export const TRAIN_MAX_LEVEL = 30;
@@ -1071,12 +1102,13 @@ export function trainToNext(lv: number): number {
 }
 
 /**
- * 훈련 스킬 효과 [수치는 화면에 보이지 않는다]: 29레벨까지는 최대치(base)의 lv/30만큼 늘고,
- * 30레벨(최고)에 닿으면 base의 120%로 한 번 더 커진다.
- * base(=예전 10레벨 최대치): 스테미너 20% · 스테미너 회복 30% · 피해 10% · 체력 10% · 판정 20ms · 상자 30% · 물약 40%
+ * 훈련 스킬 효과: 29레벨까지는 최대치(base)의 lv/30만큼 늘고,
+ * 30레벨(최고)에 닿으면 base의 110%(+10% 추가 버프, 기존 +20%에서 절반 너프)가 된다.
+ * base: 스테미너 20% · 스테미너 회복 30% · 피해 10% · 체력 10% · 판정 20ms · 수색 10%(너프) · 물약 40%
+ *       인내 12% · 약점 간파 10% · 기민함 후퇴 8%p / 회피 3%p · 생존 본능 10%
  */
 function trainValue(base: number, lv: number): number {
-  if (lv >= TRAIN_MAX_LEVEL) return Math.floor((base * 12) / 10);
+  if (lv >= TRAIN_MAX_LEVEL) return Math.floor((base * 11) / 10);
   return Math.floor((base * lv) / TRAIN_MAX_LEVEL);
 }
 
@@ -1093,9 +1125,17 @@ export function trainCurrentText(key: TrainKey, level: number): string {
     case 'reflex':
       return `판정 여유 +${trainValue(20, lv)}ms`;
     case 'search':
-      return `상자 추가 드랍 +${trainValue(30, lv)}%`;
+      return `상자 추가 드랍 +${trainValue(10, lv)}%`;
     case 'firstAid':
       return `물약 회복량 +${trainValue(40, lv)}%`;
+    case 'fortitude':
+      return `상태이상 지속 -${trainValue(12, lv)}%`;
+    case 'precision':
+      return `치명타 피해 +${trainValue(10, lv)}%`;
+    case 'agilityTrain':
+      return `후퇴 +${trainValue(8, lv)}%p · 회피 +${trainValue(3, lv)}%p`;
+    case 'survival':
+      return `탈출 충전 -${trainValue(10, lv)}%`;
   }
 }
 
@@ -1118,8 +1158,13 @@ export function trainBonus(levels: Partial<Record<TrainKey, number>>, into: Camp
   into.powerPct += trainValue(10, lv('strength'));
   into.hpPct += trainValue(10, lv('vitality'));
   into.judgeMs += trainValue(20, lv('reflex'));
-  into.lootPct += trainValue(30, lv('search'));
+  into.lootPct += trainValue(10, lv('search'));
   into.potionPct += trainValue(40, lv('firstAid'));
+  into.debuffResPct = (into.debuffResPct ?? 0) + trainValue(12, lv('fortitude'));
+  into.critPct = (into.critPct ?? 0) + trainValue(10, lv('precision'));
+  into.retreatPct = (into.retreatPct ?? 0) + trainValue(8, lv('agilityTrain'));
+  into.evadePct = (into.evadePct ?? 0) + trainValue(3, lv('agilityTrain'));
+  into.extractPct = (into.extractPct ?? 0) + trainValue(10, lv('survival'));
   return into;
 }
 
@@ -1140,20 +1185,26 @@ export function cleanCamp(raw: unknown): CampBonus {
     const v = r[k];
     if (typeof v === 'number' && Number.isFinite(v)) c[k] = Math.max(0, Math.min(max, Math.floor(v)));
   };
-  n('hpPct', 21);
-  n('staminaMaxPct', 24);
-  n('staminaRegenPct', 51);
-  n('powerPct', 22);
-  n('judgeMs', 24);
-  n('lootPct', 36);
-  n('potionPct', 83);
-  n('trainXpPct', 30);
-  n('luck', 120);
+  n('hpPct', 16);
+  n('staminaMaxPct', 22);
+  n('staminaRegenPct', 43);
+  n('powerPct', 16);
+  n('judgeMs', 22);
+  n('lootPct', 11);
+  n('potionPct', 59);
+  n('trainXpPct', 20);
+  n('luck', 50);
+  n('armorPct', 5);
+  n('critPct', 11);
+  n('evadePct', 3);
+  n('retreatPct', 13);
+  n('extractPct', 21);
+  n('debuffResPct', 28);
   return c;
 }
 
 
-===== FILE: src/sim/combat.ts (1819줄) =====
+===== FILE: src/sim/combat.ts (1825줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1543,6 +1594,7 @@ export function tickHeroDebuffs(state: GameState): void {
   if ((h.debuffs ?? []).length === 0) return;
   h.debuffs = tickDebuffs(h.debuffs, (kind, dmg) => {
     if (state.phase !== 'explore' && state.phase !== 'combat') return;
+    addTrainXp(state, 'fortitude', 2);
     log(state, 'heroHit', `${DEBUFF_LABEL[kind]}: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: DEBUFF_LABEL[kind] } });
     hurtHero(state, dmg, `${DEBUFF_LABEL[kind]}으로 쓰러졌다`);
   });
@@ -1565,6 +1617,7 @@ function debuffHero(state: GameState, spec: DebuffSpec): void {
   }
   h.debuffs ??= [];
   const dd = applyDebuff(h.debuffs, spec, -(h.gear.debuffResPct ?? 0));
+  addTrainXp(state, 'fortitude', 3);
   log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
 }
 
@@ -2051,6 +2104,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
     const cd = pct(BACKSTEP_CD_TICKS, cdMult);
     h.backstepCd = cd;
     h.backstepCdMax = cd;
+    addTrainXp(state, 'agilityTrain', 3);
 
     const refund = h.mods?.backstepRefundPct ?? 0;
     if (refund > 0) {
@@ -2427,6 +2481,7 @@ function damageMonster(
   }
   if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
+  if (!rawBossDmg && kind === 'crit') addTrainXp(state, 'precision', 4);
   log(state, 'heroHit', `${label}: ${def.name}에게 ${finalDmg}`, {
     fx: { target: 'enemy', kind, amount: finalDmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
@@ -2803,6 +2858,7 @@ function joinReinforcements(state: GameState, enc: Encounter): void {
 
 export function trySwap(state: GameState): void {
   if (state.hero.swapCd > 0) return;
+  if (inCombat(state)) addTrainXp(state, 'agilityTrain', 2);
   forceSwap(state);
 }
 
@@ -2869,6 +2925,7 @@ function tryRetreat(state: GameState, enc: Encounter): void {
   const h = state.hero;
   if (h.retreatCd > 0) return;
   h.retreatCd = RETREAT_CD_TICKS;
+  addTrainXp(state, 'agilityTrain', 4);
   const chance = retreatChance(state, enc);
   if (chance >= 100 && (h.mods?.smokeBomb ?? 0) > 0) {
     (h.once ??= []).push('smoke');
@@ -4998,20 +5055,20 @@ export function recomputeHero(state: GameState): void {
   h.maxHp = d.maxHp;
   h.hp = oldMax > 0 ? clamp(h.hp + (h.maxHp - oldMax), 1, h.maxHp) : h.maxHp;
   const wil = curve(CURVES.debuffWil, stats.wil);
-  g.armorPct = Math.min(75, curve(CURVES.armor, g.armor) + reduce + mods.armorPct);
-  g.evadePct = Math.min(30, g.evadePct);
+  g.armorPct = Math.min(75, curve(CURVES.armor, g.armor) + reduce + mods.armorPct + (camp?.armorPct ?? 0));
+  g.evadePct = Math.min(30, g.evadePct + (camp?.evadePct ?? 0));
   g.debuffDurPct += wil;
-  g.debuffResPct = Math.min(80, g.debuffResPct + wil);
-  g.extractPct = Math.min(50, g.extractPct);
+  g.debuffResPct = Math.min(80, g.debuffResPct + wil + (camp?.debuffResPct ?? 0));
+  g.extractPct = Math.min(50, g.extractPct + (camp?.extractPct ?? 0));
   g.judgeMs += mods.judgeMs + (camp?.judgeMs ?? 0);
   g.counterPct += mods.counterPct;
-  g.retreatPct += mods.retreatPct;
+  g.retreatPct += mods.retreatPct + (camp?.retreatPct ?? 0);
   g.potionPct += mods.potionPct;
-  g.extractPct += mods.extractPct;
+  g.extractPct = Math.min(60, g.extractPct + mods.extractPct);
   g.killHealPct += mods.killHealPct;
-  g.critPct += mods.groggyCritPct;
+  g.critPct += mods.groggyCritPct + (camp?.critPct ?? 0);
   g.poisePct += mods.poisePct;
-  g.evadePct += mods.evadePct;
+  g.evadePct = Math.min(45, g.evadePct + mods.evadePct);
   g.activeSet = activeJewelSet(state.equipment);
   const setLuck = g.activeSet === 'fortune' ? 120 : 0;
   g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0) + setLuck));
@@ -7323,7 +7380,7 @@ export function runXpReward(runXp: number, escaped: boolean): number {
 }
 
 
-===== FILE: src/sim/phases.ts (440줄) =====
+===== FILE: src/sim/phases.ts (443줄) =====
 // 4페이즈 저주의 안개 (원형 자기장). 전투 중에도 시간은 흐른다.
 // 1페이즈는 탐험 시간(탈출구 없음), 2페이즈 초반에 첫 탈출구가 열리고, 페이즈가 진행될수록 원형 안개가 중심으로 좁혀 온다.
 // 고정 탈출구를 제외한 랜덤 탈출구는 항상 저주의 안개 안쪽(안전 구역)에서만 생성된다.
@@ -7346,6 +7403,7 @@ import {
   TICK_MS,
   TILE_FLOOR,
 } from './constants';
+import { addTrainXp } from './camp';
 import { hurtHero } from './combat';
 import { createMonster } from './dungeon';
 import { rngNext } from './rng';
@@ -7665,8 +7723,9 @@ function spawnExits(state: GameState): void {
   const farSafe = baseSafe.filter((r) => manhattan(r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2), h.x, h.y) >= EXIT_MIN_DISTANCE);
   const candidates = farSafe.length >= count ? [...farSafe] : [...baseSafe];
   let made = 0;
-  // 은신처 지도 탁자: 힌트가 덜 어긋난다
-  const jitter = Math.max(0, EXIT_HINT_JITTER - (state.mapTable ?? 0));
+  // 은신처 지도 탁자 (Lv 1~5): 힌트 오차 축소 · Lv 5는 정확한 자리
+  const mt = state.mapTable ?? 0;
+  const jitter = mt >= 5 ? 0 : mt >= 3 ? Math.max(1, EXIT_HINT_JITTER - 2) : mt >= 1 ? Math.max(1, EXIT_HINT_JITTER - 1) : EXIT_HINT_JITTER;
   // 지난 페이즈에 닫힌 탈출구 자리는 다시 쓸 수 있다
   state.exits = state.exits.filter((e) => e.open || e.fixed);
   for (let k = 0; k < count; k++) {
@@ -7709,6 +7768,7 @@ export function updateExtraction(state: GameState): void {
   }
   state.extract.progress++;
   if (state.extract.progress >= extractTicks(h)) {
+    addTrainXp(state, 'survival', 15);
     state.phase = 'escaped';
     state.endReason = '탈출 성공';
     state.extract = null;
@@ -8199,7 +8259,7 @@ export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<s
 }
 
 
-===== FILE: src/sim/sim.ts (820줄) =====
+===== FILE: src/sim/sim.ts (822줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
@@ -8623,9 +8683,11 @@ function revealByMapTable(state: GameState): void {
   const cx = (r: Room): number => r.x + Math.floor(r.w / 2);
   const cy = (r: Room): number => r.y + Math.floor(r.h / 2);
   const near = state.rooms.filter((r) => r.id !== here).sort((a, b) => manhattan(cx(a), cy(a), h.x, h.y) - manhattan(cx(b), cy(b), h.x, h.y) || a.id - b.id);
-  const show: Room[] = near.slice(0, 3);
-  if (lv >= 3) {
+  const show: Room[] = near.slice(0, lv >= 3 ? 3 : 1);
+  if (lv >= 4) {
     for (const r of state.rooms) if (r.locked && !show.includes(r)) show.push(r);
+  }
+  if (lv >= 5) {
     const bossRoom = state.monsters.find((m) => m.roomSpawn && defOf(state, m).boss === true)?.roomId ?? -1;
     if (bossRoom >= 0 && !show.includes(state.rooms[bossRoom])) show.push(state.rooms[bossRoom]);
   }
@@ -9021,7 +9083,7 @@ export function updateSeen(state: GameState): void {
 }
 
 
-===== FILE: src/sim/sites.ts (444줄) =====
+===== FILE: src/sim/sites.ts (446줄) =====
 // 던전 이벤트: 위에서 상호작용하면 선택지 창이 뜬다. 선택지마다 스탯 조건이 붙는다.
 // 문턱형: 스탯이 기준 이상이어야 고를 수 있다 (예: 힘 23+, 나이트메어는 +5)
 // 확률형: 스탯이 높을수록 성공률이 오른다 (나이트메어는 -15%p)
@@ -9031,6 +9093,7 @@ import { hurtHero, startEncounter } from './combat';
 import { CLASSES, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import { defOf } from './monsters';
 import { createMonster } from './dungeon';
+import { addTrainXp } from './camp';
 import { addToBag, giveHere, recomputeHero } from './inventory';
 import { COMMON_MATERIAL_IDS, makeItem, rewardItems } from './items';
 import { rngNext, rngPercent } from './rng';
@@ -9211,6 +9274,7 @@ export function chooseSite(state: GameState, id: number, opt: number): void {
   const success = o.chance === undefined || rngPercent(state) < chanceOf(state, o);
   site.used = true;
   h.siteId = -1;
+  addTrainXp(state, 'survival', success ? 8 : 4);
   resolve(state, site.kind, opt, success);
 }
 
@@ -9716,7 +9780,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (736줄) =====
+===== FILE: src/sim/types.ts (758줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { JewelSetId } from './sets';
@@ -10056,8 +10120,18 @@ export interface Hero {
   trainXp: Partial<Record<TrainKey, number>>;
 }
 
-/** 훈련 스킬 (모든 직업 공통, 쓰면서 오른다: 타르코프식) */
-export type TrainKey = 'endurance' | 'strength' | 'vitality' | 'reflex' | 'search' | 'firstAid';
+/** 훈련 스킬 (모든 직업 공통, 쓰면서 오른다: 타르코프식 · 10종) */
+export type TrainKey =
+  | 'endurance'
+  | 'strength'
+  | 'vitality'
+  | 'reflex'
+  | 'search'
+  | 'firstAid'
+  | 'fortitude'
+  | 'precision'
+  | 'agilityTrain'
+  | 'survival';
 
 /** 은신처 시설과 훈련 스킬에서 오는 보너스 */
 export interface CampBonus {
@@ -10070,8 +10144,20 @@ export interface CampBonus {
   potionPct: number;
   /** 훈련 스킬 경험치 +% (훈련장) */
   trainXpPct: number;
-  /** 은신처 보물 감정대 행운 보너스 (최대 120) */
+  /** 은신처 보물 감정대 행운 보너스 (최대 50) */
   luck?: number;
+  /** 은신처 방구 수리대 받는 피해 감소 +% (최대 5) */
+  armorPct?: number;
+  /** 훈련 스킬 약점 간파 치명타 피해 +% (최대 11) */
+  critPct?: number;
+  /** 훈련 스킬 기민함 회피 +%p (최대 3) */
+  evadePct?: number;
+  /** 은신처 정찰 망루 + 훈련 기민함 후퇴 확률 +%p (최대 13) */
+  retreatPct?: number;
+  /** 은신처 정찰 망루 + 훈련 생존 본능 탈출 충전 -% (최대 21) */
+  extractPct?: number;
+  /** 은신처 정화의 화로 + 훈련 인내 받는 상태이상 지속 -% (최대 28) */
+  debuffResPct?: number;
 }
 
 export interface Monster {
@@ -10328,7 +10414,7 @@ export interface GameState {
   dungeonTheme?: DungeonTheme;
   /** 은신처 지도 탁자 레벨 (방장 것): 탈출구 힌트가 정확해진다 */
   mapTable: number;
-  /** 은신처 대형 금고가 반영된 로비 창고 최대 칸 수 (기본 100 · 최대 160) */
+  /** 은신처 대형 금고가 반영된 로비 창고 최대 칸 수 (기본 100 · 최대 150) */
   stashMax?: number;
   /** 결투장·훈련장: 상대 정의 (일반 던전은 null) */
   rival: MonsterDef | null;

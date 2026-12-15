@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 c44551d (v0.53). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4500줄
+# neon-context-04-rest.txt · 코드 기준 커밋 77d7fe4 (v0.54). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4685줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -605,18 +605,34 @@ export function applyResult(rec: DuelRecord, theirs: number, won: boolean): { re
 declare const __BUILD_ID__: string;
 
 
-===== FILE: src/hideout.ts (206줄) =====
-// 은신처: 골드와 재료(기본 3종 + 몬스터 특색 10종)로 시설을 올리면 던전·로비에서 상시 이점이 붙는다.
-//   기본 4종: 침상 · 약초밭 · 지도 탁자 · 훈련장
-//   확장 5종(v0.51 QA 7): 대장간 모루(피해+) · 연금술 작업대(물약+) · 보물 감정대(행운+·판매가+) · 대형 금고(창고 160칸) · 전술 서재(직업 경험치+)
+===== FILE: src/hideout.ts (377줄) =====
+// 은신처: 골드와 재료(기본 3종 + 몬스터 특색 10종)로 시설 12종을 Lv 5까지 올리면 던전·로비에서 상시 이점이 붙는다.
+//   기본 시설 4종: 침상 · 약초밭 · 지도 탁자 · 훈련장
+//   전투 시설 4종: 대장간 모루 · 연금술 작업대 · 방구 수리대 · 정화의 화로
+//   탐험·창고 4종: 보물 감정대 · 대형 금고 · 전술 서재 · 정찰 망루
 import { emptyCamp, TRAIN_KEYS, trainBonus, trainLevel } from './sim/camp';
 import type { CampBonus, TrainKey } from './sim/types';
 
-export type FacilityId = 'bed' | 'herb' | 'mapTable' | 'training' | 'anvil' | 'alchemy' | 'appraiser' | 'vault' | 'study';
-export const FACILITY_IDS: readonly FacilityId[] = ['bed', 'herb', 'mapTable', 'training', 'anvil', 'alchemy', 'appraiser', 'vault', 'study'];
+export type FacilityId =
+  | 'bed'
+  | 'herb'
+  | 'mapTable'
+  | 'training'
+  | 'anvil'
+  | 'alchemy'
+  | 'workbench'
+  | 'brazier'
+  | 'appraiser'
+  | 'vault'
+  | 'study'
+  | 'watchtower';
+
 export const BASIC_FACILITY_IDS: readonly FacilityId[] = ['bed', 'herb', 'mapTable', 'training'];
-export const EXTRA_FACILITY_IDS: readonly FacilityId[] = ['anvil', 'alchemy', 'appraiser', 'vault', 'study'];
-export const FACILITY_MAX = 3;
+export const COMBAT_FACILITY_IDS: readonly FacilityId[] = ['anvil', 'alchemy', 'workbench', 'brazier'];
+export const UTILITY_FACILITY_IDS: readonly FacilityId[] = ['appraiser', 'vault', 'study', 'watchtower'];
+export const EXTRA_FACILITY_IDS: readonly FacilityId[] = [...COMBAT_FACILITY_IDS, ...UTILITY_FACILITY_IDS];
+export const FACILITY_IDS: readonly FacilityId[] = [...BASIC_FACILITY_IDS, ...COMBAT_FACILITY_IDS, ...UTILITY_FACILITY_IDS];
+export const FACILITY_MAX = 5;
 
 export interface HideoutState {
   bed: number;
@@ -625,15 +641,32 @@ export interface HideoutState {
   training: number;
   anvil: number;
   alchemy: number;
+  workbench: number;
+  brazier: number;
   appraiser: number;
   vault: number;
   study: number;
+  watchtower: number;
   /** 약초밭에서 자란 물약 (반 개 단위) */
   herbHalves: number;
 }
 
 export function emptyHideout(): HideoutState {
-  return { bed: 0, herb: 0, mapTable: 0, training: 0, anvil: 0, alchemy: 0, appraiser: 0, vault: 0, study: 0, herbHalves: 0 };
+  return {
+    bed: 0,
+    herb: 0,
+    mapTable: 0,
+    training: 0,
+    anvil: 0,
+    alchemy: 0,
+    workbench: 0,
+    brazier: 0,
+    appraiser: 0,
+    vault: 0,
+    study: 0,
+    watchtower: 0,
+    herbHalves: 0,
+  };
 }
 
 export interface UpgradeCost {
@@ -645,9 +678,9 @@ export interface UpgradeCost {
 export interface FacilityDef {
   name: string;
   desc: string;
-  /** 레벨별 효과 한 줄 (0레벨은 '없음') */
+  /** 레벨별 효과 한 줄 (0레벨은 '없음', Lv 0~5 총 6개) */
   effect: readonly string[];
-  /** 레벨 n → n+1 비용 */
+  /** 레벨 n → n+1 비용 (Lv 0→1 ~ Lv 4→5 총 5개) */
   cost: readonly UpgradeCost[];
 }
 
@@ -655,21 +688,39 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
   bed: {
     name: '침상',
     desc: '푹 쉬고 나가면 몸이 가볍다',
-    effect: ['없음', '최대 체력 +3% · 스테미너 회복 +5%', '최대 체력 +6% · 스테미너 회복 +10%', '최대 체력 +9% · 스테미너 회복 +15%'],
+    effect: [
+      '없음',
+      '최대 체력 +1% · 스테미너 회복 +2%',
+      '최대 체력 +2% · 스테미너 회복 +4%',
+      '최대 체력 +3% · 스테미너 회복 +6%',
+      '최대 체력 +4% · 스테미너 회복 +8%',
+      '최대 체력 +5% · 스테미너 회복 +10%',
+    ],
     cost: [
-      { gold: 250, mats: { toughLeather: 3 } },
-      { gold: 700, mats: { toughLeather: 6, ironScrap: 3 } },
-      { gold: 1800, mats: { toughLeather: 10, ironScrap: 6, arcaneDust: 3 } },
+      { gold: 200, mats: { toughLeather: 2 } },
+      { gold: 450, mats: { toughLeather: 4, ironScrap: 2 } },
+      { gold: 900, mats: { toughLeather: 6, ironScrap: 4, rottenBone: 3 } },
+      { gold: 1600, mats: { toughLeather: 9, ironScrap: 6, orcFang: 4 } },
+      { gold: 2800, mats: { toughLeather: 12, arcaneDust: 6, golemCore: 1 } },
     ],
   },
   herb: {
     name: '약초밭',
     desc: '판이 끝날 때마다 회복 물약이 자란다 (수확해서 창고로)',
-    effect: ['없음', '판마다 물약 0.5개 (최대 4개 보관)', '판마다 물약 1개 (최대 6개 보관)', '판마다 물약 1.5개 (최대 8개 보관)'],
+    effect: [
+      '없음',
+      '판마다 물약 0.5개 (최대 2개 보관)',
+      '판마다 물약 0.5개 (최대 3개 보관)',
+      '판마다 물약 1개 (최대 4개 보관)',
+      '판마다 물약 1개 (최대 5개 보관)',
+      '판마다 물약 1.5개 (최대 6개 보관)',
+    ],
     cost: [
-      { gold: 200, mats: { toughLeather: 2, arcaneDust: 1 } },
-      { gold: 600, mats: { toughLeather: 4, arcaneDust: 3 } },
-      { gold: 1500, mats: { toughLeather: 8, arcaneDust: 6 } },
+      { gold: 180, mats: { toughLeather: 2, arcaneDust: 1 } },
+      { gold: 420, mats: { toughLeather: 3, arcaneDust: 2, venomGland: 2 } },
+      { gold: 850, mats: { toughLeather: 5, arcaneDust: 4, venomGland: 4 } },
+      { gold: 1500, mats: { arcaneDust: 6, venomGland: 6, wraithEssence: 3 } },
+      { gold: 2500, mats: { arcaneDust: 8, venomGland: 8, golemCore: 1 } },
     ],
   },
   mapTable: {
@@ -678,80 +729,195 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
     effect: [
       '없음',
       '탈출구 힌트 원이 작고 덜 어긋난다',
-      '+ 입장하면 가까운 방 3개가 지도에 보인다',
-      '+ 보스방·잠긴 방 위치도 보이고, 탈출구 힌트가 정확한 자리',
+      '+ 입장하면 가까운 방 1개가 지도에 보인다',
+      '+ 가까운 방 3개 표시 · 힌트 오차 추가 축소',
+      '+ 잠긴 방 위치도 지도에 보인다',
+      '+ 보스방 위치 및 탈출구 정확한 자리 표시',
     ],
     cost: [
-      { gold: 300, mats: { arcaneDust: 2 } },
-      { gold: 800, mats: { arcaneDust: 4, ironScrap: 2 } },
-      { gold: 2000, mats: { arcaneDust: 8, ironScrap: 5 } },
+      { gold: 240, mats: { arcaneDust: 2 } },
+      { gold: 520, mats: { arcaneDust: 3, ironScrap: 2 } },
+      { gold: 1000, mats: { arcaneDust: 5, goblinGear: 4 } },
+      { gold: 1800, mats: { arcaneDust: 7, wraithEssence: 4, cursedPlate: 2 } },
+      { gold: 3000, mats: { wraithEssence: 6, crimsonCrystal: 4, kingCrownShard: 1 } },
     ],
   },
   training: {
     name: '훈련장',
     desc: '훈련 스킬(모든 직업 공통)이 더 빨리 오른다',
-    effect: ['없음', '훈련 스킬 경험치 +10%', '훈련 스킬 경험치 +20%', '훈련 스킬 경험치 +30%'],
+    effect: [
+      '없음',
+      '훈련 스킬 경험치 +4%',
+      '훈련 스킬 경험치 +8%',
+      '훈련 스킬 경험치 +12%',
+      '훈련 스킬 경험치 +16%',
+      '훈련 스킬 경험치 +20%',
+    ],
     cost: [
-      { gold: 300, mats: { ironScrap: 3 } },
-      { gold: 900, mats: { ironScrap: 6, toughLeather: 3 } },
-      { gold: 2200, mats: { ironScrap: 10, toughLeather: 6, arcaneDust: 4 } },
+      { gold: 240, mats: { ironScrap: 3 } },
+      { gold: 550, mats: { ironScrap: 5, toughLeather: 2 } },
+      { gold: 1100, mats: { ironScrap: 7, toughLeather: 4, goblinGear: 3 } },
+      { gold: 1900, mats: { ironScrap: 10, orcFang: 5, rottenBone: 4 } },
+      { gold: 3200, mats: { orcFang: 8, cursedPlate: 4, kingCrownShard: 1 } },
     ],
   },
   anvil: {
     name: '대장간 모루',
     desc: '무기를 다듬어 물리·마법 피해를 끌어올린다',
-    effect: ['없음', '주는 피해 +3%', '주는 피해 +6%', '주는 피해 +10%'],
+    effect: [
+      '없음',
+      '주는 피해 +1%',
+      '주는 피해 +2%',
+      '주는 피해 +3%',
+      '주는 피해 +4%',
+      '주는 피해 +5%',
+    ],
     cost: [
-      { gold: 350, mats: { ironScrap: 4, goblinGear: 3 } },
-      { gold: 950, mats: { ironScrap: 8, orcFang: 4, cursedPlate: 2 } },
-      { gold: 2400, mats: { orcFang: 6, cursedPlate: 4, kingCrownShard: 2 } },
+      { gold: 280, mats: { ironScrap: 3, goblinGear: 2 } },
+      { gold: 620, mats: { ironScrap: 6, goblinGear: 4 } },
+      { gold: 1200, mats: { ironScrap: 8, orcFang: 4, cursedPlate: 2 } },
+      { gold: 2100, mats: { orcFang: 6, cursedPlate: 4, kingCrownShard: 1 } },
+      { gold: 3500, mats: { orcFang: 8, cursedPlate: 6, kingCrownShard: 2 } },
     ],
   },
   alchemy: {
     name: '연금술 작업대',
-    desc: '약초를 정제해 회복 물약의 효능을 크게 높인다',
-    effect: ['없음', '물약 회복량 +10%', '물약 회복량 +20%', '물약 회복량 +35%'],
+    desc: '약초를 정제해 회복 물약의 효능을 높인다',
+    effect: [
+      '없음',
+      '물약 회복량 +3%',
+      '물약 회복량 +6%',
+      '물약 회복량 +9%',
+      '물약 회복량 +12%',
+      '물약 회복량 +15%',
+    ],
     cost: [
-      { gold: 300, mats: { arcaneDust: 3, venomGland: 3 } },
-      { gold: 850, mats: { arcaneDust: 6, venomGland: 5, wraithEssence: 3 } },
-      { gold: 2100, mats: { venomGland: 8, wraithEssence: 5, golemCore: 2 } },
+      { gold: 250, mats: { arcaneDust: 3, venomGland: 2 } },
+      { gold: 580, mats: { arcaneDust: 5, venomGland: 4 } },
+      { gold: 1100, mats: { arcaneDust: 6, venomGland: 6, wraithEssence: 3 } },
+      { gold: 1950, mats: { venomGland: 8, wraithEssence: 5, golemCore: 1 } },
+      { gold: 3200, mats: { venomGland: 10, wraithEssence: 7, golemCore: 2 } },
+    ],
+  },
+  workbench: {
+    name: '방구 수리대',
+    desc: '방어구 이음새를 보강해 받는 피해를 줄인다',
+    effect: [
+      '없음',
+      '받는 피해 추가 감소 +1%',
+      '받는 피해 추가 감소 +2%',
+      '받는 피해 추가 감소 +3%',
+      '받는 피해 추가 감소 +4%',
+      '받는 피해 추가 감소 +5%',
+    ],
+    cost: [
+      { gold: 280, mats: { ironScrap: 3, toughLeather: 3 } },
+      { gold: 620, mats: { ironScrap: 5, toughLeather: 5, rottenBone: 3 } },
+      { gold: 1200, mats: { ironScrap: 7, cursedPlate: 3, orcFang: 3 } },
+      { gold: 2100, mats: { cursedPlate: 5, orcFang: 5, kingCrownShard: 1 } },
+      { gold: 3500, mats: { cursedPlate: 8, golemCore: 1, kingCrownShard: 1 } },
+    ],
+  },
+  brazier: {
+    name: '정화의 화로',
+    desc: '성스러운 불씨로 출혈·독·화상·저주 지속을 줄인다',
+    effect: [
+      '없음',
+      '받는 상태이상 지속 -3%',
+      '받는 상태이상 지속 -6%',
+      '받는 상태이상 지속 -9%',
+      '받는 상태이상 지속 -12%',
+      '받는 상태이상 지속 -15%',
+    ],
+    cost: [
+      { gold: 250, mats: { arcaneDust: 2, rottenBone: 3 } },
+      { gold: 580, mats: { arcaneDust: 4, venomGland: 3, rottenBone: 4 } },
+      { gold: 1100, mats: { venomGland: 5, wraithEssence: 4, crimsonCrystal: 2 } },
+      { gold: 1950, mats: { wraithEssence: 6, crimsonCrystal: 4, vladChaliceShard: 1 } },
+      { gold: 3200, mats: { wraithEssence: 8, crimsonCrystal: 6, vladChaliceShard: 2 } },
     ],
   },
   appraiser: {
     name: '보물 감정대',
     desc: '귀한 전리품을 감별해 행운과 상인 판매가를 높인다',
-    effect: ['없음', '행운 +30 · 상인 판매가 +8%', '행운 +70 · 상인 판매가 +16%', '행운 +120 · 상인 판매가 +25%'],
+    effect: [
+      '없음',
+      '행운 +10 · 상인 판매가 +3%',
+      '행운 +20 · 상인 판매가 +6%',
+      '행운 +30 · 상인 판매가 +9%',
+      '행운 +40 · 상인 판매가 +12%',
+      '행운 +50 · 상인 판매가 +15%',
+    ],
     cost: [
-      { gold: 350, mats: { toughLeather: 4, rottenBone: 3 } },
-      { gold: 950, mats: { rottenBone: 6, crimsonCrystal: 3, goblinGear: 4 } },
-      { gold: 2400, mats: { crimsonCrystal: 6, wraithEssence: 4, vladChaliceShard: 2 } },
+      { gold: 280, mats: { toughLeather: 3, rottenBone: 2 } },
+      { gold: 650, mats: { rottenBone: 5, goblinGear: 4 } },
+      { gold: 1250, mats: { rottenBone: 6, crimsonCrystal: 3, goblinGear: 5 } },
+      { gold: 2200, mats: { crimsonCrystal: 5, wraithEssence: 4, vladChaliceShard: 1 } },
+      { gold: 3600, mats: { crimsonCrystal: 8, wraithEssence: 6, vladChaliceShard: 2 } },
     ],
   },
   vault: {
     name: '대형 금고',
     desc: '로비 창고의 최대 보관 칸 수를 늘린다',
-    effect: ['없음 (기본 100칸)', '창고 최대 120칸 (+20)', '창고 최대 140칸 (+40)', '창고 최대 160칸 (+60)'],
+    effect: [
+      '없음 (기본 100칸)',
+      '창고 최대 110칸 (+10)',
+      '창고 최대 120칸 (+20)',
+      '창고 최대 130칸 (+30)',
+      '창고 최대 140칸 (+40)',
+      '창고 최대 150칸 (+50)',
+    ],
     cost: [
-      { gold: 400, mats: { ironScrap: 5, goblinGear: 3 } },
-      { gold: 1100, mats: { ironScrap: 8, cursedPlate: 4, rottenBone: 5 } },
-      { gold: 2600, mats: { cursedPlate: 6, orcFang: 5, kingCrownShard: 2 } },
+      { gold: 300, mats: { ironScrap: 4, goblinGear: 2 } },
+      { gold: 700, mats: { ironScrap: 6, goblinGear: 4, rottenBone: 3 } },
+      { gold: 1350, mats: { ironScrap: 9, cursedPlate: 3, rottenBone: 5 } },
+      { gold: 2300, mats: { cursedPlate: 5, orcFang: 5, kingCrownShard: 1 } },
+      { gold: 3800, mats: { cursedPlate: 7, orcFang: 7, kingCrownShard: 2 } },
     ],
   },
   study: {
     name: '전술 서재',
     desc: '전투 기록을 정리해 직업 경험치 획득량을 늘린다',
-    effect: ['없음', '직업 경험치 +10%', '직업 경험치 +20%', '직업 경험치 +30%'],
+    effect: [
+      '없음',
+      '직업 경험치 +3%',
+      '직업 경험치 +6%',
+      '직업 경험치 +9%',
+      '직업 경험치 +12%',
+      '직업 경험치 +15%',
+    ],
     cost: [
-      { gold: 300, mats: { arcaneDust: 3, rottenBone: 3 } },
-      { gold: 850, mats: { arcaneDust: 6, wraithEssence: 4, crimsonCrystal: 2 } },
-      { gold: 2100, mats: { wraithEssence: 6, crimsonCrystal: 4, golemCore: 1, vladChaliceShard: 1 } },
+      { gold: 250, mats: { arcaneDust: 3, rottenBone: 2 } },
+      { gold: 580, mats: { arcaneDust: 5, rottenBone: 4, wraithEssence: 2 } },
+      { gold: 1100, mats: { arcaneDust: 6, wraithEssence: 4, crimsonCrystal: 2 } },
+      { gold: 1950, mats: { wraithEssence: 6, crimsonCrystal: 4, golemCore: 1 } },
+      { gold: 3200, mats: { wraithEssence: 8, crimsonCrystal: 6, golemCore: 1, vladChaliceShard: 1 } },
+    ],
+  },
+  watchtower: {
+    name: '정찰 망루',
+    desc: '퇴로와 탈출 신호를 미리 파악해 탈출과 후퇴를 돕는다',
+    effect: [
+      '없음',
+      '탈출 충전 -2% · 후퇴 +1%p',
+      '탈출 충전 -4% · 후퇴 +2%p',
+      '탈출 충전 -6% · 후퇴 +3%p',
+      '탈출 충전 -8% · 후퇴 +4%p',
+      '탈출 충전 -10% · 후퇴 +5%p',
+    ],
+    cost: [
+      { gold: 240, mats: { toughLeather: 3, goblinGear: 2 } },
+      { gold: 560, mats: { toughLeather: 5, goblinGear: 4 } },
+      { gold: 1100, mats: { goblinGear: 6, orcFang: 4, wraithEssence: 2 } },
+      { gold: 1950, mats: { orcFang: 6, wraithEssence: 5, crimsonCrystal: 3 } },
+      { gold: 3200, mats: { orcFang: 8, crimsonCrystal: 5, golemCore: 1, vladChaliceShard: 1 } },
     ],
   },
 };
 
 /** 약초밭: 판마다 자라는 양(반 개 단위)과 최대 보관(개) */
-const HERB_RATE: readonly number[] = [0, 1, 2, 3];
-const HERB_CAP: readonly number[] = [0, 4, 6, 8];
+const HERB_RATE: readonly number[] = [0, 1, 1, 2, 2, 3];
+const HERB_CAP: readonly number[] = [0, 2, 3, 4, 5, 6];
 
 export function herbStored(h: HideoutState): number {
   return Math.floor(h.herbHalves / 2);
@@ -760,42 +926,47 @@ export function herbStored(h: HideoutState): number {
 /** 판이 끝났을 때 약초밭이 자란다 */
 export function growHerbs(h: HideoutState): HideoutState {
   if (h.herb <= 0) return h;
-  return { ...h, herbHalves: Math.min(HERB_CAP[h.herb] * 2, h.herbHalves + HERB_RATE[h.herb]) };
+  const lv = Math.min(FACILITY_MAX, h.herb);
+  return { ...h, herbHalves: Math.min(HERB_CAP[lv] * 2, h.herbHalves + HERB_RATE[lv]) };
 }
 
-/** 훈련장 레벨 → 훈련 스킬 경험치 +% */
+/** 훈련장 레벨 → 훈련 스킬 경험치 +% (Lv 1~5: 4~20%) */
 export function trainingPct(h: HideoutState): number {
-  return [0, 10, 20, 30][h.training] ?? 0;
+  return [0, 4, 8, 12, 16, 20][h.training] ?? 0;
 }
 
-/** 보물 감정대 레벨 → 상인 판매가 보너스 +% */
+/** 보물 감정대 레벨 → 상인 판매가 보너스 +% (Lv 1~5: 3~15%) */
 export function sellBonusPct(h: HideoutState): number {
-  return [0, 8, 16, 25][h.appraiser] ?? 0;
+  return [0, 3, 6, 9, 12, 15][h.appraiser] ?? 0;
 }
 
-/** 대형 금고 레벨 → 로비 창고 최대 칸 수 (100 · 120 · 140 · 160) */
+/** 대형 금고 레벨 → 로비 창고 최대 칸 수 (100 · 110 · 120 · 130 · 140 · 150) */
 export function stashMaxOf(h: HideoutState): number {
-  return 100 + ([0, 20, 40, 60][h.vault] ?? 0);
+  return 100 + ([0, 10, 20, 30, 40, 50][h.vault] ?? 0);
 }
 
-/** 전술 서재 레벨 → 판 종료 시 직업 경험치 +% */
+/** 전술 서재 레벨 → 판 종료 시 직업 경험치 +% (Lv 1~5: 3~15%) */
 export function studyXpPct(h: HideoutState): number {
-  return [0, 10, 20, 30][h.study] ?? 0;
+  return [0, 3, 6, 9, 12, 15][h.study] ?? 0;
 }
 
-/** 은신처 전체 시설 레벨 합계 (최대 9 × 3 = 27) */
+/** 은신처 전체 시설 레벨 합계 (최대 12 × 5 = 60) */
 export function hideoutTotalLevel(h: HideoutState): number {
   return FACILITY_IDS.reduce((a, id) => a + (h[id] ?? 0), 0);
 }
 
-/** 프로필에서 판에 넣을 보너스 (침상 + 훈련장 + 대장간 모루 + 연금술 작업대 + 보물 감정대 + 훈련 스킬 레벨) */
+/** 프로필에서 판에 넣을 보너스 (시설 12종 + 훈련 스킬 10종) */
 export function campBonusOf(h: HideoutState, trainXp: Partial<Record<TrainKey, number>>): CampBonus {
   const c = emptyCamp();
-  c.hpPct += [0, 3, 6, 9][h.bed] ?? 0;
-  c.staminaRegenPct += [0, 5, 10, 15][h.bed] ?? 0;
-  c.powerPct += [0, 3, 6, 10][h.anvil] ?? 0;
-  c.potionPct += [0, 10, 20, 35][h.alchemy] ?? 0;
-  c.luck = [0, 30, 70, 120][h.appraiser] ?? 0;
+  c.hpPct += [0, 1, 2, 3, 4, 5][h.bed] ?? 0;
+  c.staminaRegenPct += [0, 2, 4, 6, 8, 10][h.bed] ?? 0;
+  c.powerPct += [0, 1, 2, 3, 4, 5][h.anvil] ?? 0;
+  c.potionPct += [0, 3, 6, 9, 12, 15][h.alchemy] ?? 0;
+  c.armorPct = [0, 1, 2, 3, 4, 5][h.workbench] ?? 0;
+  c.debuffResPct = [0, 3, 6, 9, 12, 15][h.brazier] ?? 0;
+  c.luck = [0, 10, 20, 30, 40, 50][h.appraiser] ?? 0;
+  c.extractPct = [0, 2, 4, 6, 8, 10][h.watchtower] ?? 0;
+  c.retreatPct = [0, 1, 2, 3, 4, 5][h.watchtower] ?? 0;
   c.trainXpPct = trainingPct(h);
   const levels: Partial<Record<TrainKey, number>> = {};
   for (const k of TRAIN_KEYS) levels[k] = trainLevel(trainXp[k] ?? 0).level;
@@ -3208,7 +3379,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (608줄) =====
+===== FILE: src/patchNotes.ts (619줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3220,6 +3391,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.54',
+    date: '2026-12-15',
+    title: '은신처 Lv 5 확장·밸런스 조정 & 시설 3종 추가(총 12종) · 훈련 스킬 4종 추가(총 10종) 및 만렙/수색 너프',
+    items: [
+      '은신처 모든 시설의 최고 레벨을 Lv 3 → Lv 5로 확장하고, 전체 시설 버프 수치를 장기 성장에 맞게 대폭 하향 조정했다(침상 체력 +5%/회복 +10% · 모루 피해 +5% · 연금술 물약 +15% · 보물 감정대 행운 +50/판매가 +15% · 대형 금고 최대 150칸 · 전술 서재 경험치 +15% · 훈련장 +20% · 지도 탁자 5단계 세분화)',
+      '신규 은신처 시설 3종을 추가해 총 12종으로 확장하고 [기본 시설(4) | 전투 시설(4) | 탐험·창고(4) | 보유 재료] 4개 탭으로 정리했다: 방구 수리대(받는 피해 감소 +1~5%) · 정화의 화로(받는 상태이상 지속 -3~15%) · 정찰 망루(탈출 충전 -2~10% · 후퇴 +1~5%p)',
+      '훈련 스킬 만렙(Lv 30) 추가 버프를 기존 +20%에서 절반인 +10%로 너프하고, 「수색」의 상자 추가 드랍 확률을 기존 Lv 30 +36% → +11%로 크게 하향했다',
+      '신규 훈련 스킬 4종을 추가해 총 10종(오른쪽 2페이지 전환)으로 확장했다: 인내(상태이상 지속 감소) · 약점 간파(치명타 피해 증가) · 기민함(후퇴·회피 증가) · 생존 본능(탈출 충전 단축)',
+    ],
+  },
   {
     version: '0.53',
     date: '2026-12-15',
@@ -3818,7 +4000,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (435줄) =====
+===== FILE: src/profile.ts (438줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -4018,9 +4200,12 @@ function migrate(raw: unknown): Profile | null {
       training: lv(raw.hideout.training),
       anvil: lv(raw.hideout.anvil),
       alchemy: lv(raw.hideout.alchemy),
+      workbench: lv(raw.hideout.workbench),
+      brazier: lv(raw.hideout.brazier),
       appraiser: lv(raw.hideout.appraiser),
       vault: lv(raw.hideout.vault),
       study: lv(raw.hideout.study),
+      watchtower: lv(raw.hideout.watchtower),
       herbHalves: Math.min(16, num(raw.hideout.herbHalves, 0)),
     };
   }
