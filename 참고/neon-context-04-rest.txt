@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 8cad11f (v0.51). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4473줄
+# neon-context-04-rest.txt · 코드 기준 커밋 a0ad7c3 (v0.52). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 4486줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -895,7 +895,7 @@ export function activeCheck(state: GameState): Check | null {
 }
 
 
-===== FILE: src/merchants.ts (255줄) =====
+===== FILE: src/merchants.ts (256줄) =====
 // 로비 상인 3명: 포션 상인 · 무기 상인 · 방어구 상인.
 // 장비는 레어까지만 팔고, 우호도가 오를수록 더 높은 등급(커먼 → 언커먼 → 레어)을 들여놓는다.
 // 우호도는 상인이 주는 의뢰(잡템 가져오기 · 몬스터 처치)를 끝내면 오른다.
@@ -903,6 +903,7 @@ export function activeCheck(state: GameState): Check | null {
 import type { ItemId, MonsterKind } from './sim/data';
 import { MONSTERS } from './sim/data';
 import { baseIdsWhere, isPlayableBase, itemBase, ITEM_BASES, itemValue, RARITIES, RARITY_LABEL, rollItemOf, type LootCtx } from './sim/items';
+import { ITEM_SET_BY_BASE } from './sim/sets';
 import type { Item, Rarity } from './sim/types';
 
 export type MerchantId = 'potion' | 'weapon' | 'armor';
@@ -929,7 +930,7 @@ export interface MerchantDef {
 }
 
 const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b));
-const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && isPlayableBase(b));
+const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && isPlayableBase(b)).filter((id) => !(id in ITEM_SET_BY_BASE));
 
 export const MERCHANTS: Record<MerchantId, MerchantDef> = {
   potion: {
@@ -3207,7 +3208,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (582줄) =====
+===== FILE: src/patchNotes.ts (594줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -3219,6 +3220,18 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.52',
+    date: '2026-12-15',
+    title: '직접 QA 반영(5/5): 장신구 제작 NPC 「보석 세공사 오린」 · 특수 제작 장신구 4대 세트(12종) 추가',
+    items: [
+      '로비 상인 탭 왼쪽 목록에 신규 장신구 제작 NPC 「💎 보석 세공사 오린」을 추가했다: 던전 몬스터·보스 재료와 골드로 고유 3세트 효과를 지닌 특수 장신구(반지 1·반지 2·목걸이)를 직접 제작할 수 있다',
+      '「왕의 수호」 3세트(해골 왕·저주받은 기사 재료): 매 전투 시작 후 첫 피격 1회의 피해를 완전히 무효화(피해 0 · 절대 수호)',
+      '「불멸의 핵」 3세트(살덩이 골렘·독샘 재료): 전투 중 체력이 35% 이하로 떨어지면(1회) 최대 체력의 18%를 즉시 회복하고 출혈·독·화상을 해제한다',
+      '「진홍의 송곳니」 3세트(백작 블라드·흡혈귀 재료): 치명타 또는 완벽 반격 적중 시 피해량의 25%만큼 체력을 즉시 흡혈한다(타당 최대 체력 12% 한도)',
+      '「황금의 손」 3세트(고블린·오크·해골 복합 재료 · 3부위 매우 희귀 등급으로 일반 던전 착용 가능): 행운 +120 및 보물상자 추가 아이템 등장 확률 +40%p',
+    ],
+  },
   {
     version: '0.51',
     date: '2026-12-15',

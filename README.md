@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.52단계 (v0.52 · Gemini NEON 031 · 직접 QA 5/5)**
+
+- 장신구 제작 NPC 「보석 세공사 오린」 & 특수 제작 장신구 4대 세트(12종)(`src/sim/sets.ts` 신설 · `src/sim/types.ts`·`items.ts`·`inventory.ts`·`combat.ts`·`merchants.ts`·`render/portrait.ts`·`render/inventory.ts`·`render/lobby.ts`·`main.ts`): 상인 탭 4번째 NPC로 보석 세공사 오린(전용 초상화 `drawJewelerFace` · 4세트 탭 · 3세트 효과 배너 · 보유 재료 현황) 추가, 몬스터/보스 재료로 제작하는 전용 장신구 12종(4세트 × 고유 3부위: 왕의 수호 첫 피격 무효 · 불멸의 핵 저체력 회복+상태이상 해제 · 진홍의 송곳니 치명/반격 흡혈 · 황금의 손 행운+120/상자 +40%p) 및 장비 스탯창 3세트 활성화 표시 적용(`Profile`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.51단계 (v0.51 · Gemini NEON 030 · 직접 QA 4/5)**
 
 - 골드 주머니 전용 장비 칸 · 몬스터 특색별 재료 10종 · 은신처 시설 5종 확장(`src/sim/types.ts`·`camp.ts`·`items.ts`·`sites.ts`·`inventory.ts`·`sim.ts`·`hideout.ts`·`profile.ts`·`render/hideout.ts`·`render/inventory.ts`·`render/lobby.ts`·`render/render.ts`·`main.ts`): `EquipSlot`에 `pouch` 전용 칸 추가(가방 칸 미차지 · 결투 카드 11칸 보안 규칙 유지), 일반·네임드 7종 + 보스 확정 3종 몬스터 특색 재료 10종(총 13종) 추가, 은신처 확장 시설 5종(대장간 모루·연금술 작업대·보물 감정대·대형 금고 160칸·전술 서재) 추가 및 2탭 UI·보유 재료 현황 카드 적용(기존 저장본 100% 멱등 호환)

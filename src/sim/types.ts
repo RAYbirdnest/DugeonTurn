@@ -1,5 +1,6 @@
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
+import type { JewelSetId } from './sets';
 import type { Derived, Stats } from './stats';
 
 export type Dir = 'up' | 'down' | 'left' | 'right';
@@ -94,6 +95,8 @@ export interface GearBonus {
   platePieces: number;
   /** 행운 (모든 캐릭터 기본 0 · 장비·장신구 옵션으로 최대 500 → 고등급 드랍률 +0~5%) */
   luck: number;
+  /** 활성화된 특수 제작 장신구 3세트 효과 (반지1·반지2·목걸이 고유 3부위 착용 시) */
+  activeSet?: JewelSetId | null;
 }
 
 /** 서버 검증용 입력 로그 항목. tick은 해당 입력이 처리되는 틱 번호다. */
