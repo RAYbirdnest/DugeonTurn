@@ -11,6 +11,7 @@ import { bagCount, rangerMissingBow } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawMonsterArt } from './monsterArt';
+import { hasMonsterPose, type MonsterPose } from './monsterImages';
 import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
@@ -592,6 +593,7 @@ function drawFigure(
   aura: string | null = null,
   now = 0,
   flashAlpha = 0,
+  pose: MonsterPose = 'idle',
 ): void {
   ctx.save();
   if (aura !== null) {
@@ -614,12 +616,12 @@ function drawFigure(
   ctx.fill();
   if (casting) {
     // shadowBlur는 모바일에서 무거워서 반투명 테두리로 대신한다
-    ctx.fillStyle = 'rgba(255,106,58,0.22)';
+    ctx.fillStyle = 'rgba(255,106,58,0.24)';
     ctx.beginPath();
-    ctx.ellipse(cx, ground - size * 0.45, size * 0.38, size * 0.52, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, ground - size * 0.45, size * 0.4, size * 0.54, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  drawMonsterArt(ctx, kind, cx, ground, size, color, silhouette, flashAlpha);
+  drawMonsterArt(ctx, kind, cx, ground, size, color, silhouette, flashAlpha, null, pose);
   ctx.restore();
 }
 
@@ -679,21 +681,53 @@ function drawEnemies(
     squashY = 1 - 0.095 * power * wave;
     knockY = -g.size * (heavyHit ? 0.062 : blockedHit ? 0.015 : 0.036) * Math.sin(Math.min(1, p * 1.4) * Math.PI);
   }
-  const drawSize = g.size * (1 + 0.24 * lungeT);
+  const castingNow = leader.castingCheckId !== -1;
+  const pose: MonsterPose = !leader.alive || leader.hp <= 0
+    ? 'dead'
+    : hitAge < 380 && hitKind !== 'heal'
+      ? 'hurt'
+      : castingNow || lungeAge < 420
+        ? 'attack'
+        : 'idle';
+  const hasBossPose = hasMonsterPose(leader.kind);
+  const breath = pose === 'idle' ? Math.sin(view.realMs / 460) * 0.016 : 0;
+  let tiltRad = 0;
+  if (!hasBossPose) {
+    if (pose === 'hurt') tiltRad = -(heavyHit ? 0.14 : 0.085) * hitT;
+    else if (pose === 'attack') tiltRad = 0.075 * Math.max(lungeT, castingNow ? 0.5 + 0.5 * Math.sin(view.realMs / 110) : 0);
+    else if (leader.groggy > 0) tiltRad = Math.sin(view.realMs / 190) * 0.055;
+  }
+  const castBoost = !hasBossPose && castingNow ? 0.045 + 0.025 * Math.sin(view.realMs / 110) : 0;
+  const drawSize = g.size * (1 + 0.24 * lungeT + castBoost);
   const drawGround = g.ground + 18 * L.s * lungeT + knockY;
   ctx.save();
   if (vDist.dist > 2.2) ctx.globalAlpha = Math.max(0.78, 1 - (vDist.dist - 2.2) * 0.22);
-  if (squashX !== 1 || squashY !== 1) {
+  const sx = squashX * (1 - breath * 0.5);
+  const sy = squashY * (1 + breath);
+  if (sx !== 1 || sy !== 1 || tiltRad !== 0) {
     ctx.translate(g.cx, drawGround);
-    ctx.scale(squashX, squashY);
+    if (tiltRad !== 0) ctx.rotate(tiltRad);
+    ctx.scale(sx, sy);
     ctx.translate(-g.cx, -drawGround);
   }
   if (state.training === true) {
-    drawTrainingDummy(ctx, g.cx, drawGround, drawSize, leader.castingCheckId !== -1, flash);
+    drawTrainingDummy(ctx, g.cx, drawGround, drawSize, castingNow, flash);
   } else {
-    drawFigure(ctx, leader.kind, g.cx, drawGround, drawSize, def.color, false, leader.castingCheckId !== -1, auraOf(leader.tier, def.named !== undefined), view.realMs, flash);
+    drawFigure(ctx, leader.kind, g.cx, drawGround, drawSize, def.color, false, castingNow, auraOf(leader.tier, def.named !== undefined), view.realMs, flash, pose);
   }
   ctx.restore();
+  if (!hasBossPose && castingNow && state.training !== true) {
+    const glowP = 0.55 + 0.45 * Math.sin(view.realMs / 95);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.48 * glowP;
+    ctx.strokeStyle = '#ff5a3a';
+    ctx.lineWidth = 3 * L.s;
+    ctx.beginPath();
+    ctx.arc(g.cx, drawGround - drawSize * 0.55, drawSize * (0.34 + 0.05 * glowP), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (lungeT > 0.25) {
     ctx.save();
     ctx.globalAlpha = Math.min(0.75, lungeT * 0.85);
@@ -1189,7 +1223,16 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   drawFaceFrame(ctx, face, h.hp, h.maxHp, now);
   const hurt = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
   const heal = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'heal');
-  drawHeroFace(ctx, face, { hp: h.hp, maxHp: h.maxHp, hurtAge: hurt === null ? 9999 : now - hurt.born, healAge: heal === null ? 9999 : now - heal.born, now, classId: h.classId });
+  const atk = latest(view.fx, (f) => f.target === 'enemy' && (f.kind === 'cast' || f.kind === 'hit' || f.kind === 'crit'));
+  drawHeroFace(ctx, face, {
+    hp: h.hp,
+    maxHp: h.maxHp,
+    hurtAge: hurt === null ? 9999 : now - hurt.born,
+    healAge: heal === null ? 9999 : now - heal.born,
+    attackAge: atk === null ? 9999 : now - atk.born,
+    now,
+    classId: h.classId,
+  });
   const x = face.x + face.w + 10 * s;
   const bw = r.x + r.w - pad - x;
   const hpRatio = h.hp / Math.max(1, h.maxHp);
@@ -3186,4 +3229,77 @@ export function drawCheckIntro(
   });
   const footStr = paused ? '아무 키나 누르거나 화면을 눌러 계속 (지금은 시간이 멈춰 있다)' : '파티 중에는 멈추지 않는다 · 잠시 뒤 사라진다';
   text(ctx, fit(ctx, footStr, bw - 24 * s, 12 * s, true, false, 16), w / 2, footY, 12 * s, paused ? '#ffe9a8' : '#b0a283', 'center', true, 'top', 16);
+}
+
+
+export interface DefeatFx {
+  kind: MonsterKind;
+  name: string;
+  color: string;
+  boss: boolean;
+  born: number;
+  life: number;
+}
+
+/**
+ * 몬스터·보스 처치 직후 짧은 쓰러짐·붕괴 연출(비차단 오버레이).
+ * - 보스 3종은 전용 손그림 사망(dead) 일러스트로 무너지며 금빛/붉은 불씨와 함께 소멸한다.
+ * - 일반·네임드 몬스터는 옆으로 쓰러지며 어두워지고 소멸하는 역동 모션으로 연출한다.
+ */
+export function drawDefeatFx(ctx: CanvasRenderingContext2D, w: number, h: number, fx: DefeatFx, now: number): void {
+  const age = now - fx.born;
+  if (age < 0 || age >= fx.life) return;
+  const t = age / fx.life;
+  const L = combatLayout(w, h);
+  const s = L.s;
+  const hasDeadArt = hasMonsterPose(fx.kind);
+  const alpha = t < 0.14 ? t / 0.14 : t < 0.62 ? 1 : 1 - (t - 0.62) / 0.38;
+  const size = L.enemySize * (fx.boss ? 0.94 : 0.72);
+  const cx = w * 0.5;
+  const ground = L.enemyGround - (fx.boss ? 0 : 12 * s);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  if (fx.boss) {
+    const grad = ctx.createRadialGradient(cx, ground - size * 0.38, size * 0.05, cx, ground - size * 0.38, size * 0.68);
+    grad.addColorStop(0, 'rgba(255,210,110,0.28)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, ground - size * 0.38, size * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.save();
+  if (hasDeadArt) {
+    const dropY = Math.min(1, t * 3.2) * 14 * s;
+    ctx.translate(cx, ground + dropY);
+    const settle = 1 - Math.min(1, t * 2.5) * 0.04;
+    ctx.scale(1 + (1 - settle) * 0.6, settle);
+    ctx.translate(-cx, -(ground + dropY));
+    drawMonsterArt(ctx, fx.kind, cx, ground + dropY, size, fx.color, false, t < 0.18 ? (1 - t / 0.18) * 0.75 : 0, null, 'dead');
+  } else {
+    const fall = Math.min(1, t * 1.9);
+    const tilt = fall * 0.58;
+    const sink = fall * size * 0.18;
+    ctx.translate(cx, ground + sink);
+    ctx.rotate(tilt);
+    ctx.scale(1 + fall * 0.12, 1 - fall * 0.28);
+    ctx.translate(-cx, -(ground + sink));
+    drawMonsterArt(ctx, fx.kind, cx, ground + sink, size, fx.color, false, t < 0.15 ? (1 - t / 0.15) * 0.8 : 0, null, 'idle');
+  }
+  ctx.restore();
+  const count = fx.boss ? 16 : 9;
+  for (let i = 0; i < count; i++) {
+    const seed = i * 1.37;
+    const px = cx + Math.sin(seed * 3.1) * size * 0.38 + Math.cos(seed + t * 2) * 14 * s;
+    const py = ground - size * (0.1 + ((i % 5) * 0.14)) - t * size * 0.45;
+    const pr = (fx.boss ? 3.5 : 2.5) * s * (1 - t * 0.6);
+    ctx.fillStyle = i % 2 === 0 ? '#ffd27a' : fx.color;
+    ctx.beginPath();
+    ctx.arc(px, py, Math.max(1, pr), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (fx.boss) {
+    outlinedText(ctx, `★ ${fx.name} 격파! ★`, cx, ground - size * 0.88 - t * 14 * s, 24 * s, '#ffd24a');
+  }
+  ctx.restore();
 }
