@@ -4,6 +4,7 @@
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type NamedLoot } from './data';
 import { defOf } from './monsters';
+import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
@@ -177,9 +178,10 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   expeditionPack: eq('원정대 배낭', '원정배낭', 'bag', null, 2, 2, 24, 0),
   longsword: weapon('한손검', '한손검', 1, 3, 20, 14, ['warrior']),
   roundShield: weapon('원형 방패', '방패', 2, 2, 16, 7, ['warrior']),
-  shortbow: weapon('단궁', '단궁', 2, 3, 20, 12, ['ranger']),
-  longbow: weapon('장궁', '장궁', 2, 4, 26, 16, ['ranger']),
-  crossbow: weapon('석궁', '석궁', 2, 3, 28, 18, ['ranger', 'warrior']),
+  shortbow: weapon('단궁', '단궁', 2, 3, 20, 11, ['ranger']),
+  recurveBow: weapon('곡궁', '곡궁', 2, 3, 23, 14, ['ranger']),
+  longbow: weapon('장궁', '장궁', 2, 4, 26, 19, ['ranger']),
+  crossbow: weapon('석궁', '석궁', 2, 3, 28, 20, ['ranger', 'warrior']),
   shortsword: weapon('숏소드', '숏소드', 1, 2, 14, 10, ['warrior', 'ranger', 'rogue']),
   greataxe: weapon('양손 전투도끼', '전투도끼', 2, 4, 26, 20, ['barbarian']),
   handaxe: weapon('한손 도끼', '한손도끼', 1, 3, 18, 13, ['barbarian']),
@@ -383,6 +385,158 @@ export function optionText(o: ItemOption): string {
   return `${OPTION_NAME[o.key] ?? o.key} ${MINUS_OPTIONS.has(o.key) ? '-' : '+'}${o.value}${unit}`;
 }
 
+/**
+ * QA 3-1: 장비별 고유 스탯 (추가 랜덤 옵션과 별개, 등급이 오를수록 수치가 높아진다).
+ * 예: 천 바지 → 민첩, 판금 흉갑 → 활력, 마법사 모자 → 지능, 반지·목걸이·무기 포함.
+ */
+const RARITY_INNATE_STEP: Record<Rarity, number> = {
+  plain: 0,
+  common: 1,
+  uncommon: 2,
+  rare: 3,
+  legendary: 4,
+  unique: 5,
+  named: 5,
+  artifact: 6,
+};
+
+const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base: number }>>> = {
+  // 머리
+  hood: { key: 'det', base: 1 },
+  wizardHat: { key: 'int', base: 1 },
+  scholarCap: { key: 'int', base: 1 },
+  mysticCirclet: { key: 'wil', base: 2 },
+  leatherCap: { key: 'det', base: 1 },
+  hornedHelm: { key: 'str', base: 1 },
+  rangerHood: { key: 'det', base: 2 },
+  wolfMask: { key: 'agi', base: 2 },
+  plateHelm: { key: 'vit', base: 1 },
+  greatHelm: { key: 'vit', base: 2 },
+  knightVisor: { key: 'str', base: 2 },
+  crownHelm: { key: 'wil', base: 2 },
+  // 가슴
+  robe: { key: 'int', base: 1 },
+  paddedJacket: { key: 'vit', base: 1 },
+  velvetCoat: { key: 'wil', base: 1 },
+  archmageRobe: { key: 'int', base: 2 },
+  leatherArmor: { key: 'agi', base: 1 },
+  studdedArmor: { key: 'dex', base: 1 },
+  brigandine: { key: 'vit', base: 2 },
+  shadowVest: { key: 'agi', base: 2 },
+  plateCuirass: { key: 'vit', base: 1 },
+  chainMail: { key: 'str', base: 1 },
+  fullPlate: { key: 'vit', base: 2 },
+  scaleMail: { key: 'str', base: 2 },
+  gothicPlate: { key: 'vit', base: 2 },
+  // 다리 (천 바지 → 민첩!)
+  clothPants: { key: 'agi', base: 1 },
+  silkPants: { key: 'agi', base: 2 },
+  linenTrousers: { key: 'wil', base: 1 },
+  runicSkirt: { key: 'int', base: 2 },
+  leatherPants: { key: 'agi', base: 1 },
+  studdedPants: { key: 'dex', base: 1 },
+  hunterLeggings: { key: 'det', base: 2 },
+  curedChaps: { key: 'vit', base: 2 },
+  plateGreaves: { key: 'vit', base: 1 },
+  chainLeggings: { key: 'str', base: 1 },
+  steelCuisses: { key: 'vit', base: 2 },
+  knightGreaves: { key: 'str', base: 2 },
+  // 신발
+  clothShoes: { key: 'agi', base: 1 },
+  softBoots: { key: 'det', base: 1 },
+  velvetSlippers: { key: 'wil', base: 1 },
+  arcaneBoots: { key: 'int', base: 2 },
+  leatherBoots: { key: 'agi', base: 1 },
+  ridingBoots: { key: 'det', base: 1 },
+  stalkerBoots: { key: 'det', base: 2 },
+  swiftTreads: { key: 'agi', base: 2 },
+  plateSabatons: { key: 'vit', base: 1 },
+  ironBoots: { key: 'str', base: 1 },
+  warBoots: { key: 'str', base: 2 },
+  crusaderBoots: { key: 'vit', base: 2 },
+  // 손
+  clothGloves: { key: 'dex', base: 1 },
+  silkGloves: { key: 'int', base: 1 },
+  woolMitts: { key: 'wil', base: 1 },
+  runeWraps: { key: 'int', base: 2 },
+  leatherGloves: { key: 'dex', base: 1 },
+  studdedGloves: { key: 'str', base: 1 },
+  archerBracers: { key: 'dex', base: 2 },
+  assassinGloves: { key: 'agi', base: 2 },
+  gauntlets: { key: 'str', base: 1 },
+  chainGauntlets: { key: 'dex', base: 1 },
+  steelVambraces: { key: 'str', base: 2 },
+  titanGauntlets: { key: 'str', base: 2 },
+  // 망토
+  travelCloak: { key: 'det', base: 1 },
+  shadowCloak: { key: 'agi', base: 1 },
+  furCloak: { key: 'vit', base: 1 },
+  velvetCape: { key: 'wil', base: 1 },
+  astralMantle: { key: 'int', base: 2 },
+  wolfPeltCloak: { key: 'str', base: 2 },
+  knightBannerCloak: { key: 'vit', base: 2 },
+  // 반지
+  copperRing: { key: 'dex', base: 1 },
+  silverRing: { key: 'int', base: 1 },
+  goldRing: { key: 'wil', base: 1 },
+  garnetRing: { key: 'str', base: 1 },
+  ironRing: { key: 'vit', base: 1 },
+  emeraldRing: { key: 'agi', base: 2 },
+  obsidianRing: { key: 'str', base: 2 },
+  rubySignet: { key: 'vit', base: 2 },
+  cloverRing: { key: 'det', base: 2 },
+  // 목걸이
+  boneNecklace: { key: 'vit', base: 1 },
+  silverAmulet: { key: 'wil', base: 1 },
+  holyPendant: { key: 'int', base: 2 },
+  leatherChoker: { key: 'agi', base: 1 },
+  amberCharm: { key: 'det', base: 1 },
+  sapphireLocket: { key: 'int', base: 2 },
+  crimsonMedallion: { key: 'str', base: 2 },
+  fortuneTalisman: { key: 'wil', base: 2 },
+  // 무기
+  longsword: { key: 'str', base: 1 },
+  broadsword: { key: 'str', base: 2 },
+  falchion: { key: 'dex', base: 1 },
+  zweihander: { key: 'str', base: 2 },
+  roundShield: { key: 'vit', base: 1 },
+  kiteShield: { key: 'vit', base: 2 },
+  greataxe: { key: 'str', base: 2 },
+  handaxe: { key: 'str', base: 1 },
+  dagger: { key: 'agi', base: 1 },
+  shortsword: { key: 'dex', base: 1 },
+  rapier: { key: 'dex', base: 2 },
+  stiletto: { key: 'agi', base: 2 },
+  shortbow: { key: 'agi', base: 1 },
+  recurveBow: { key: 'dex', base: 1 },
+  longbow: { key: 'str', base: 2 },
+  crossbow: { key: 'dex', base: 2 },
+  staff: { key: 'int', base: 1 },
+  grimoire: { key: 'wil', base: 1 },
+  crystalStaff: { key: 'int', base: 2 },
+  arcaneWand: { key: 'int', base: 2 },
+  ancientTome: { key: 'wil', base: 2 },
+};
+
+function defaultInnateStat(b: ItemBase): { key: StatKey; base: number } | null {
+  if (b.slot === 'valuable' || b.slot === 'bag' || b.slot === 'consumable' || b.slot === 'material' || b.slot === 'pouch' || b.slot === 'gold') return null;
+  if (b.slot === 'ring') return { key: 'dex', base: 1 };
+  if (b.slot === 'neck') return { key: 'wil', base: 1 };
+  if (b.slot === 'weapon') return { key: 'str', base: 1 };
+  if (b.material === 'plate') return { key: 'vit', base: 1 };
+  if (b.material === 'leather') return { key: 'agi', base: 1 };
+  return { key: 'int', base: 1 };
+}
+
+/** 아이템의 등급 비례 고유 스탯 (장비·장신구·무기 대상, 보물·배낭·소모품은 null) */
+export function itemInnateStat(item: Item): { key: StatKey; value: number } | null {
+  const b = ITEM_BASES[item.baseId];
+  if (b === undefined) return null;
+  const spec = INNATE_STAT_BY_BASE[item.baseId] ?? defaultInnateStat(b);
+  if (spec === null) return null;
+  return { key: spec.key, value: spec.base + (RARITY_INNATE_STEP[item.rarity] ?? 0) };
+}
+
 export function itemBase(item: Item): ItemBase {
   return ITEM_BASES[item.baseId];
 }
@@ -479,12 +633,21 @@ export function itemLines(item: Item): string[] {
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
   if (b.damage > 0) {
-    const isMagic = isWeaponId(item.baseId) && WEAPONS[item.baseId].dmgType === 'magic';
+    const wdef = isWeaponId(item.baseId) ? WEAPONS[item.baseId] : undefined;
+    const isMagic = wdef?.dmgType === 'magic';
     head.push(`${isMagic ? '마법' : '물리'} 피해 ${b.damage}`);
-    if (isWeaponId(item.baseId) && WEAPONS[item.baseId].guardPct > 0) head.push(`받는 피해 -${WEAPONS[item.baseId].guardPct}%`);
+    if (wdef !== undefined) {
+      const spd = wdef.speedPct ?? 0;
+      if (spd > 0) head.push(`속도 +${spd}%`);
+      else if (spd < 0) head.push(`속도 ${spd}%`);
+      else if (wdef.bow === true) head.push('속도 보통');
+      if (wdef.guardPct > 0) head.push(`받는 피해 -${wdef.guardPct}%`);
+    }
   }
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
+  const innate = itemInnateStat(item);
+  if (innate !== null) lines.push(`고유 스탯 · ${STAT_NAMES[innate.key]} +${innate.value}`);
   if (b.material === 'plate') lines.push(`판금: 민첩 -${PLATE_AGI_PENALTY} · 행동 속도 -${PLATE_SPEED_PENALTY_PCT}%`);
   if (item.name !== undefined) lines.push(`네임드 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));

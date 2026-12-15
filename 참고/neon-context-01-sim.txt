@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 338c5ec (v0.48). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 10000줄
+# neon-context-01-sim.txt · 코드 기준 커밋 fce22b9 (v0.49). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 10215줄
 
 
 ===== FILE: src/sim/boss.ts (1032줄) =====
@@ -1152,7 +1152,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1749줄) =====
+===== FILE: src/sim/combat.ts (1771줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1269,7 +1269,7 @@ import {
   type SkillId,
   type WeaponDef,
 } from './data';
-import { addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere } from './inventory';
+import { addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow } from './inventory';
 import { addTrainXp } from './camp';
 import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
@@ -1461,6 +1461,18 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
         ? { label: '긴급 회피', ok: true, note: d < MAX_DISTANCE ? '회피 · 거리 +1' : '긴급 백스텝 회피' }
         : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 원거리' };
   const move: ActionInfo = w.ranged ? retreatStep : approach;
+  if (rangerMissingBow(state)) {
+    const locked = (a: ActionInfo): ActionInfo => ({ label: a.label, ok: false, note: '활 장착 필요' });
+    return {
+      basic: locked(basic),
+      classSkill: locked(skill(cs[0] ?? CLASSES[h.classId].classSkill, true)),
+      classSkill2: locked(classSkill2),
+      weaponSkill: locked(skill(w.skill, false)),
+      approach,
+      retreatStep,
+      move,
+    };
+  }
   return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
@@ -1844,6 +1856,10 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
 }
 
 function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotRaw?: number): void {
+  if (rangerMissingBow(state)) {
+    log(state, 'warn', '활을 장착해야 공격할 수 있다');
+    return;
+  }
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive || leader.groggy <= 0) return;
   const left = leader.groggyHitsLeft ?? 0;
@@ -1952,7 +1968,9 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
 function heroTurn(state: GameState, enc: Encounter): void {
   const h = state.hero;
   if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
-  h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(h.derived.combatFill, h.debuffs));
+  const wSpd = currentWeapon(h).speedPct ?? 0;
+  const fill = wSpd !== 0 ? Math.max(1, pct(h.derived.combatFill, 100 + wSpd)) : h.derived.combatFill;
+  h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(fill, h.debuffs));
   if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
 }
 
@@ -2045,6 +2063,10 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
   }
 
   if (!heroReady(h)) return;
+  if (rangerMissingBow(state) && (action === 'basic' || action === 'classSkill' || action === 'classSkill2' || action === 'weaponSkill')) {
+    log(state, 'warn', '활을 장착해야 공격·스킬을 사용할 수 있다 (가방에서 활 장착)');
+    return;
+  }
   const info = heroActionInfo(state, enc)[action];
   if (!info.ok) return;
   h.combatGauge = 0;
@@ -3155,7 +3177,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1006줄) =====
+===== FILE: src/sim/data.ts (1020줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -3169,6 +3191,7 @@ export type WeaponId =
   | 'longsword'
   | 'roundShield'
   | 'shortbow'
+  | 'recurveBow'
   | 'shortsword'
   | 'greataxe'
   | 'handaxe'
@@ -3215,6 +3238,7 @@ export type SkillId =
   | 'throatCut'
   | 'deathDance'
   // 0.34 레인저 무기·직업 스킬
+  | 'curvedShot'
   | 'heavyDraw'
   | 'boltVolley'
   | 'snareArrow'
@@ -3320,6 +3344,10 @@ export interface WeaponDef {
   guardPct: number;
   /** 피해 종류 (생략하면 물리) */
   dmgType?: DmgType;
+  /** 무기 고유 행동 속도 보정 % (양수 빠름 · 음수 느림) */
+  speedPct?: number;
+  /** 레인저 필수 장착 대상 활 여부 (단궁·곡궁·장궁) */
+  bow?: boolean;
   /** 기본 공격이 확률로 거는 디버프 */
   onHit?: { pct: number; debuff: DebuffSpec };
 }
@@ -3327,9 +3355,10 @@ export interface WeaponDef {
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   longsword: { name: '한손검', ranged: false, minRange: 1, maxRange: 1, damage: 14, skill: 'cleave', guardPct: 0 },
   roundShield: { name: '원형 방패', ranged: false, minRange: 1, maxRange: 1, damage: 7, skill: 'shieldBash', guardPct: 15 },
-  shortbow: { name: '단궁', ranged: true, minRange: 1, maxRange: 3, damage: 12, skill: 'piercingShot', guardPct: 0 },
-  longbow: { name: '장궁', ranged: true, minRange: 1, maxRange: 3, damage: 16, skill: 'heavyDraw', guardPct: 0 },
-  crossbow: { name: '석궁', ranged: true, minRange: 1, maxRange: 3, damage: 18, skill: 'boltVolley', guardPct: 0 },
+  shortbow: { name: '단궁', ranged: true, minRange: 1, maxRange: 3, damage: 11, skill: 'piercingShot', guardPct: 0, speedPct: 18, bow: true },
+  recurveBow: { name: '곡궁', ranged: true, minRange: 1, maxRange: 3, damage: 14, skill: 'curvedShot', guardPct: 0, speedPct: 0, bow: true },
+  longbow: { name: '장궁', ranged: true, minRange: 1, maxRange: 3, damage: 19, skill: 'heavyDraw', guardPct: 0, speedPct: -15, bow: true },
+  crossbow: { name: '석궁', ranged: true, minRange: 1, maxRange: 3, damage: 20, skill: 'boltVolley', guardPct: 0, speedPct: -12 },
   shortsword: { name: '숏소드', ranged: false, minRange: 1, maxRange: 1, damage: 10, skill: 'doubleSlash', guardPct: 0 },
   greataxe: { name: '양손 전투도끼', ranged: false, minRange: 1, maxRange: 1, damage: 20, skill: 'whirlwind', guardPct: 0 },
   handaxe: { name: '한손 도끼', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'skullCrack', guardPct: 0 },
@@ -3416,6 +3445,7 @@ export const SKILL_IDS: readonly SkillId[] = [
   'vanish',
   'throatCut',
   'deathDance',
+  'curvedShot',
   'heavyDraw',
   'boltVolley',
   'snareArrow',
@@ -3461,6 +3491,7 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '목을 그어 상대가 준비하던 기술을 끊고 출혈을 남긴다' },
   deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막을 수 없는 찌르기를 5번 퍼붓는다' },
   // ---- 0.34 레인저 무기·직업 스킬 ----
+  curvedShot: { name: '곡사 화살', cd: 75, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 35, desc: '포물선으로 쏘아 선두와 바로 뒤 상대(35%)에게 균형 잡힌 피해를 준다' },
   heavyDraw: { name: '강사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 180, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3), desc: '활시위를 끝까지 당겨 쏘아 큰 무력화 피해와 4초 출혈을 남긴다' },
   boltVolley: { name: '볼트 연사', cd: 80, minRange: 1, maxRange: 3, powerPct: 85, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, pierceGuard: true, desc: '막을 수 없는 석궁 볼트를 2연발로 쏜다' },
   snareArrow: { name: '속박 화살', cd: 90, minRange: 1, maxRange: 3, powerPct: 125, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 5), desc: '발을 묶는 화살을 쏘아 상대를 5초 동안 둔화시킨다 (둔화: 상대 행동이 느려짐)' },
@@ -3612,6 +3643,11 @@ export const CLASSES: Record<ClassId, ClassDef> = {
 
 export function isWeaponId(id: string): id is WeaponId {
   return id in WEAPONS;
+}
+
+/** 레인저 필수 장착 활(단궁·곡궁·장궁) 여부 */
+export function isBowWeapon(id: string): boolean {
+  return isWeaponId(id) && WEAPONS[id].bow === true;
 }
 
 // ---- 몬스터 ----------------------------------------------------------------
@@ -4295,12 +4331,12 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (987줄) =====
+===== FILE: src/sim/inventory.ts (1003줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
-import { CLASSES, isWeaponId, type ItemId } from './data';
-import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
+import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
+import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -4323,6 +4359,18 @@ export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
   neck: '목걸이',
   bag: '가방',
 };
+
+/** 주무기·보조무기 중 활(단궁·곡궁·장궁)이 하나 이상 장착되어 있는지 */
+export function hasEquippedBow(equipment: Record<EquipSlot, Item | null>): boolean {
+  const m = equipment.main;
+  const s = equipment.sub;
+  return (m !== null && isBowWeapon(m.baseId)) || (s !== null && isBowWeapon(s.baseId));
+}
+
+/** QA 10: 레인저가 활을 장착하지 않은 상태인지 (입장·전투 공격/스킬 차단 기준) */
+export function rangerMissingBow(state: GameState): boolean {
+  return state.hero.classId === 'ranger' && !hasEquippedBow(state.equipment);
+}
 
 export function emptyEquipment(): Record<EquipSlot, Item | null> {
   return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null, bag: null };
@@ -4859,6 +4907,8 @@ export function recomputeHero(state: GameState): void {
     if (it === null) continue;
     const b = itemBase(it);
     g.armor += b.armor;
+    const innate = itemInnateStat(it);
+    if (innate !== null) stats[innate.key] += innate.value;
     if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
     if (b.material === 'plate') g.platePieces++;
     it.options.forEach(apply);
@@ -5022,8 +5072,10 @@ function removeFromSource(state: GameState, src: Source): void {
   }
 }
 
-function isWeaponSlot(slot: EquipSlot): boolean {
-  return slot === 'main' || slot === 'sub';
+function canUnequipWeapon(state: GameState, slot: EquipSlot): boolean {
+  if (slot !== 'main' && slot !== 'sub') return true;
+  // 레인저는 활 필수 규칙에 맞춰 무기 해제·교체가 가능하고(미장착 시 전투 공격/스킬 잠금), 로비에서도 자유 해제 가능
+  return state.hero.classId === 'ranger' || state.phase === 'lobby';
 }
 
 // ---- 명령 ------------------------------------------------------------------
@@ -5130,7 +5182,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'place': {
       const src = findSource(state, cmd.itemId);
       if (src === null) return true;
-      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
+      if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;
       if (src.item.baseId === 'dungeonGold' && cmd.target === 'bag' && src.from === 'container') {
         const before = stackCount(src.item);
         const res = addToBag(state, src.item);
@@ -5184,7 +5236,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       return true;
     }
     case 'unequip': {
-      if (isWeaponSlot(cmd.slot)) return true;
+      if (!canUnequipWeapon(state, cmd.slot)) return true;
       const item = state.equipment[cmd.slot];
       if (item === null) return true;
       if (cmd.slot === 'bag') return changeBag(state, null, { from: 'equip', item, slot: 'bag' }, false);
@@ -5204,7 +5256,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         log(state, 'inventory', '골드 주머니는 버리거나 창고에 넣을 수 없다');
         return true;
       }
-      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
+      if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, true);
       const here = accessibleContainer(state);
       if (state.phase === 'lobby' && here !== undefined && here.kind === 'stash' && !stashHasRoom(here, src.item)) {
@@ -5284,13 +5336,14 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (849줄) =====
+===== FILE: src/sim/items.ts (1012줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type NamedLoot } from './data';
 import { defOf } from './monsters';
+import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
@@ -5464,9 +5517,10 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   expeditionPack: eq('원정대 배낭', '원정배낭', 'bag', null, 2, 2, 24, 0),
   longsword: weapon('한손검', '한손검', 1, 3, 20, 14, ['warrior']),
   roundShield: weapon('원형 방패', '방패', 2, 2, 16, 7, ['warrior']),
-  shortbow: weapon('단궁', '단궁', 2, 3, 20, 12, ['ranger']),
-  longbow: weapon('장궁', '장궁', 2, 4, 26, 16, ['ranger']),
-  crossbow: weapon('석궁', '석궁', 2, 3, 28, 18, ['ranger', 'warrior']),
+  shortbow: weapon('단궁', '단궁', 2, 3, 20, 11, ['ranger']),
+  recurveBow: weapon('곡궁', '곡궁', 2, 3, 23, 14, ['ranger']),
+  longbow: weapon('장궁', '장궁', 2, 4, 26, 19, ['ranger']),
+  crossbow: weapon('석궁', '석궁', 2, 3, 28, 20, ['ranger', 'warrior']),
   shortsword: weapon('숏소드', '숏소드', 1, 2, 14, 10, ['warrior', 'ranger', 'rogue']),
   greataxe: weapon('양손 전투도끼', '전투도끼', 2, 4, 26, 20, ['barbarian']),
   handaxe: weapon('한손 도끼', '한손도끼', 1, 3, 18, 13, ['barbarian']),
@@ -5670,6 +5724,158 @@ export function optionText(o: ItemOption): string {
   return `${OPTION_NAME[o.key] ?? o.key} ${MINUS_OPTIONS.has(o.key) ? '-' : '+'}${o.value}${unit}`;
 }
 
+/**
+ * QA 3-1: 장비별 고유 스탯 (추가 랜덤 옵션과 별개, 등급이 오를수록 수치가 높아진다).
+ * 예: 천 바지 → 민첩, 판금 흉갑 → 활력, 마법사 모자 → 지능, 반지·목걸이·무기 포함.
+ */
+const RARITY_INNATE_STEP: Record<Rarity, number> = {
+  plain: 0,
+  common: 1,
+  uncommon: 2,
+  rare: 3,
+  legendary: 4,
+  unique: 5,
+  named: 5,
+  artifact: 6,
+};
+
+const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base: number }>>> = {
+  // 머리
+  hood: { key: 'det', base: 1 },
+  wizardHat: { key: 'int', base: 1 },
+  scholarCap: { key: 'int', base: 1 },
+  mysticCirclet: { key: 'wil', base: 2 },
+  leatherCap: { key: 'det', base: 1 },
+  hornedHelm: { key: 'str', base: 1 },
+  rangerHood: { key: 'det', base: 2 },
+  wolfMask: { key: 'agi', base: 2 },
+  plateHelm: { key: 'vit', base: 1 },
+  greatHelm: { key: 'vit', base: 2 },
+  knightVisor: { key: 'str', base: 2 },
+  crownHelm: { key: 'wil', base: 2 },
+  // 가슴
+  robe: { key: 'int', base: 1 },
+  paddedJacket: { key: 'vit', base: 1 },
+  velvetCoat: { key: 'wil', base: 1 },
+  archmageRobe: { key: 'int', base: 2 },
+  leatherArmor: { key: 'agi', base: 1 },
+  studdedArmor: { key: 'dex', base: 1 },
+  brigandine: { key: 'vit', base: 2 },
+  shadowVest: { key: 'agi', base: 2 },
+  plateCuirass: { key: 'vit', base: 1 },
+  chainMail: { key: 'str', base: 1 },
+  fullPlate: { key: 'vit', base: 2 },
+  scaleMail: { key: 'str', base: 2 },
+  gothicPlate: { key: 'vit', base: 2 },
+  // 다리 (천 바지 → 민첩!)
+  clothPants: { key: 'agi', base: 1 },
+  silkPants: { key: 'agi', base: 2 },
+  linenTrousers: { key: 'wil', base: 1 },
+  runicSkirt: { key: 'int', base: 2 },
+  leatherPants: { key: 'agi', base: 1 },
+  studdedPants: { key: 'dex', base: 1 },
+  hunterLeggings: { key: 'det', base: 2 },
+  curedChaps: { key: 'vit', base: 2 },
+  plateGreaves: { key: 'vit', base: 1 },
+  chainLeggings: { key: 'str', base: 1 },
+  steelCuisses: { key: 'vit', base: 2 },
+  knightGreaves: { key: 'str', base: 2 },
+  // 신발
+  clothShoes: { key: 'agi', base: 1 },
+  softBoots: { key: 'det', base: 1 },
+  velvetSlippers: { key: 'wil', base: 1 },
+  arcaneBoots: { key: 'int', base: 2 },
+  leatherBoots: { key: 'agi', base: 1 },
+  ridingBoots: { key: 'det', base: 1 },
+  stalkerBoots: { key: 'det', base: 2 },
+  swiftTreads: { key: 'agi', base: 2 },
+  plateSabatons: { key: 'vit', base: 1 },
+  ironBoots: { key: 'str', base: 1 },
+  warBoots: { key: 'str', base: 2 },
+  crusaderBoots: { key: 'vit', base: 2 },
+  // 손
+  clothGloves: { key: 'dex', base: 1 },
+  silkGloves: { key: 'int', base: 1 },
+  woolMitts: { key: 'wil', base: 1 },
+  runeWraps: { key: 'int', base: 2 },
+  leatherGloves: { key: 'dex', base: 1 },
+  studdedGloves: { key: 'str', base: 1 },
+  archerBracers: { key: 'dex', base: 2 },
+  assassinGloves: { key: 'agi', base: 2 },
+  gauntlets: { key: 'str', base: 1 },
+  chainGauntlets: { key: 'dex', base: 1 },
+  steelVambraces: { key: 'str', base: 2 },
+  titanGauntlets: { key: 'str', base: 2 },
+  // 망토
+  travelCloak: { key: 'det', base: 1 },
+  shadowCloak: { key: 'agi', base: 1 },
+  furCloak: { key: 'vit', base: 1 },
+  velvetCape: { key: 'wil', base: 1 },
+  astralMantle: { key: 'int', base: 2 },
+  wolfPeltCloak: { key: 'str', base: 2 },
+  knightBannerCloak: { key: 'vit', base: 2 },
+  // 반지
+  copperRing: { key: 'dex', base: 1 },
+  silverRing: { key: 'int', base: 1 },
+  goldRing: { key: 'wil', base: 1 },
+  garnetRing: { key: 'str', base: 1 },
+  ironRing: { key: 'vit', base: 1 },
+  emeraldRing: { key: 'agi', base: 2 },
+  obsidianRing: { key: 'str', base: 2 },
+  rubySignet: { key: 'vit', base: 2 },
+  cloverRing: { key: 'det', base: 2 },
+  // 목걸이
+  boneNecklace: { key: 'vit', base: 1 },
+  silverAmulet: { key: 'wil', base: 1 },
+  holyPendant: { key: 'int', base: 2 },
+  leatherChoker: { key: 'agi', base: 1 },
+  amberCharm: { key: 'det', base: 1 },
+  sapphireLocket: { key: 'int', base: 2 },
+  crimsonMedallion: { key: 'str', base: 2 },
+  fortuneTalisman: { key: 'wil', base: 2 },
+  // 무기
+  longsword: { key: 'str', base: 1 },
+  broadsword: { key: 'str', base: 2 },
+  falchion: { key: 'dex', base: 1 },
+  zweihander: { key: 'str', base: 2 },
+  roundShield: { key: 'vit', base: 1 },
+  kiteShield: { key: 'vit', base: 2 },
+  greataxe: { key: 'str', base: 2 },
+  handaxe: { key: 'str', base: 1 },
+  dagger: { key: 'agi', base: 1 },
+  shortsword: { key: 'dex', base: 1 },
+  rapier: { key: 'dex', base: 2 },
+  stiletto: { key: 'agi', base: 2 },
+  shortbow: { key: 'agi', base: 1 },
+  recurveBow: { key: 'dex', base: 1 },
+  longbow: { key: 'str', base: 2 },
+  crossbow: { key: 'dex', base: 2 },
+  staff: { key: 'int', base: 1 },
+  grimoire: { key: 'wil', base: 1 },
+  crystalStaff: { key: 'int', base: 2 },
+  arcaneWand: { key: 'int', base: 2 },
+  ancientTome: { key: 'wil', base: 2 },
+};
+
+function defaultInnateStat(b: ItemBase): { key: StatKey; base: number } | null {
+  if (b.slot === 'valuable' || b.slot === 'bag' || b.slot === 'consumable' || b.slot === 'material' || b.slot === 'pouch' || b.slot === 'gold') return null;
+  if (b.slot === 'ring') return { key: 'dex', base: 1 };
+  if (b.slot === 'neck') return { key: 'wil', base: 1 };
+  if (b.slot === 'weapon') return { key: 'str', base: 1 };
+  if (b.material === 'plate') return { key: 'vit', base: 1 };
+  if (b.material === 'leather') return { key: 'agi', base: 1 };
+  return { key: 'int', base: 1 };
+}
+
+/** 아이템의 등급 비례 고유 스탯 (장비·장신구·무기 대상, 보물·배낭·소모품은 null) */
+export function itemInnateStat(item: Item): { key: StatKey; value: number } | null {
+  const b = ITEM_BASES[item.baseId];
+  if (b === undefined) return null;
+  const spec = INNATE_STAT_BY_BASE[item.baseId] ?? defaultInnateStat(b);
+  if (spec === null) return null;
+  return { key: spec.key, value: spec.base + (RARITY_INNATE_STEP[item.rarity] ?? 0) };
+}
+
 export function itemBase(item: Item): ItemBase {
   return ITEM_BASES[item.baseId];
 }
@@ -5766,12 +5972,21 @@ export function itemLines(item: Item): string[] {
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
   if (b.damage > 0) {
-    const isMagic = isWeaponId(item.baseId) && WEAPONS[item.baseId].dmgType === 'magic';
+    const wdef = isWeaponId(item.baseId) ? WEAPONS[item.baseId] : undefined;
+    const isMagic = wdef?.dmgType === 'magic';
     head.push(`${isMagic ? '마법' : '물리'} 피해 ${b.damage}`);
-    if (isWeaponId(item.baseId) && WEAPONS[item.baseId].guardPct > 0) head.push(`받는 피해 -${WEAPONS[item.baseId].guardPct}%`);
+    if (wdef !== undefined) {
+      const spd = wdef.speedPct ?? 0;
+      if (spd > 0) head.push(`속도 +${spd}%`);
+      else if (spd < 0) head.push(`속도 ${spd}%`);
+      else if (wdef.bow === true) head.push('속도 보통');
+      if (wdef.guardPct > 0) head.push(`받는 피해 -${wdef.guardPct}%`);
+    }
   }
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
+  const innate = itemInnateStat(item);
+  if (innate !== null) lines.push(`고유 스탯 · ${STAT_NAMES[innate.key]} +${innate.value}`);
   if (b.material === 'plate') lines.push(`판금: 민첩 -${PLATE_AGI_PENALTY} · 행동 속도 -${PLATE_SPEED_PENALTY_PCT}%`);
   if (item.name !== undefined) lines.push(`네임드 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));

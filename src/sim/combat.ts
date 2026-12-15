@@ -114,7 +114,7 @@ import {
   type SkillId,
   type WeaponDef,
 } from './data';
-import { addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere } from './inventory';
+import { addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow } from './inventory';
 import { addTrainXp } from './camp';
 import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
@@ -306,6 +306,18 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
         ? { label: '긴급 회피', ok: true, note: d < MAX_DISTANCE ? '회피 · 거리 +1' : '긴급 백스텝 회피' }
         : { label: '물러나기', ok: d < MAX_DISTANCE, note: d < MAX_DISTANCE ? '거리 +1' : '이미 원거리' };
   const move: ActionInfo = w.ranged ? retreatStep : approach;
+  if (rangerMissingBow(state)) {
+    const locked = (a: ActionInfo): ActionInfo => ({ label: a.label, ok: false, note: '활 장착 필요' });
+    return {
+      basic: locked(basic),
+      classSkill: locked(skill(cs[0] ?? CLASSES[h.classId].classSkill, true)),
+      classSkill2: locked(classSkill2),
+      weaponSkill: locked(skill(w.skill, false)),
+      approach,
+      retreatStep,
+      move,
+    };
+  }
   return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
@@ -689,6 +701,10 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
 }
 
 function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotRaw?: number): void {
+  if (rangerMissingBow(state)) {
+    log(state, 'warn', '활을 장착해야 공격할 수 있다');
+    return;
+  }
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive || leader.groggy <= 0) return;
   const left = leader.groggyHitsLeft ?? 0;
@@ -797,7 +813,9 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
 function heroTurn(state: GameState, enc: Encounter): void {
   const h = state.hero;
   if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
-  h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(h.derived.combatFill, h.debuffs));
+  const wSpd = currentWeapon(h).speedPct ?? 0;
+  const fill = wSpd !== 0 ? Math.max(1, pct(h.derived.combatFill, 100 + wSpd)) : h.derived.combatFill;
+  h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(fill, h.debuffs));
   if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
 }
 
@@ -890,6 +908,10 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
   }
 
   if (!heroReady(h)) return;
+  if (rangerMissingBow(state) && (action === 'basic' || action === 'classSkill' || action === 'classSkill2' || action === 'weaponSkill')) {
+    log(state, 'warn', '활을 장착해야 공격·스킬을 사용할 수 있다 (가방에서 활 장착)');
+    return;
+  }
   const info = heroActionInfo(state, enc)[action];
   if (!info.ok) return;
   h.combatGauge = 0;

@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.49단계 (v0.49 · Gemini NEON 028 · 직접 QA 2/5)**
+
+- 장비 등급별 고유 스탯 · 활 3계열 다양화 · 레인저 활 필수 장착 & 순수 패턴 수행 요격(`src/render/rangerDefense.ts` 신설 · `src/sim/data.ts`·`items.ts`·`inventory.ts`·`combat.ts`·`render/inventory.ts`·`render/combat.ts`·`main.ts`): 전 장비·반지·목걸이·무기에 등급(평범~유물) 비례 고유 스탯(`itemInnateStat`) 적용 및 상세창 명시, 활 3계열(단궁 피해 11/+18% · 신규 곡궁 피해 14/보통/「곡사 화살」 · 장궁 피해 19/-15%) 및 무기별 행동 속도 `heroTurn` 실시간 반영, 레인저 활 미장착 시 던전 입장 차단 및 전투 공격·스킬 잠금(`rangerMissingBow`), 레인저 리듬게임·박자 판정 완전 삭제 후 제한 시간 내 약점 표적 사격 요격(`drawRangerInterceptOverlay`) 구현
+
 **4.48단계 (v0.48 · Gemini NEON 027 · 직접 QA 1/5)**
 
 - 긴급 버그 수정 및 던전 등급·원거리 밸런스 조정(`src/main.ts`·`src/render/social.ts`·`src/render/rangedDefense.ts`·`src/sim/constants.ts`·`src/sim/items.ts`·`src/sim/populate.ts`·`src/sim/sites.ts`·`src/sim/combat.ts`): PC 전체화면 잔상/화면 밀림/마우스 좌표 오차 수정(`syncCanvasSize`·`fullscreenchange`·매 프레임 `setTransform`/`clearRect` 리셋·`pointerPos` 실시간 보정), 소셜 내 정보 카드 클리핑·`fit` 적용, 일반 던전 유물·유일한 드랍 차단(최대 전설적 매우 낮음 · 나이트메어 최대 유물), 일반 던전 입장 장비 등급 제한(장착·가방·주머니 최대 매우 희귀), 물러나기·원거리 긴급 회피 쿨타임 너프(6.5초 / 원거리 10.4초), 원거리 기본공격 전 거리 명시, 마법사 방어 안전 지대 고속 왕복 이동 난이도 상향
