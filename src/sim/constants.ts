@@ -228,8 +228,8 @@ export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [num
 export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 6, nightmare: 20 };
 /** 잠긴 방 수 */
 export const LOCKED_ROOMS: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 1, nightmare: 2 };
-/** 이벤트 장소 수 */
-export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 4, nightmare: 5 };
+/** 이벤트 장소 수 (v0.57: 이벤트 22종 확장 반영) */
+export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 6, nightmare: 7 };
 
 // ---- 성장 ------------------------------------------------------------------
 
@@ -239,10 +239,12 @@ export const MAX_LEVEL = 20;
 export const PERK_LEVELS: readonly number[] = [1, 2, 3, 5, 7, 9, 11, 13, 16, 19];
 /** 퍽 칸이 열리는 레벨 (최대 4칸) */
 export const PERK_SLOT_LEVELS: readonly number[] = [1, 4, 8, 12];
+/** 판 종료 기본 경험치 배율 (%) — 탈출 경험치 너프 반영 */
+export const RUN_XP_SCALE_PCT = 70;
 /** 탈출하면 이번 판 경험치에 더 주는 % */
-export const ESCAPE_XP_BONUS_PCT = 20;
+export const ESCAPE_XP_BONUS_PCT = 5;
 /** 사망하면 이번 판 경험치의 이만큼만 받는다 (%) */
-export const DEATH_XP_PCT = 50;
+export const DEATH_XP_PCT = 45;
 
 /** 판금 패널티 [확정, 2026-12-13 QA]: 판금 부위 하나마다 민첩 -1, 행동 속도 -3% (다섯 부위면 민첩 -5, 행동 속도 -15%) */
 export const PLATE_AGI_PENALTY = 1;

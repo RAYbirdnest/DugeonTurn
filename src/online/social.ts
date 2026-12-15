@@ -127,6 +127,12 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
   let lastSent = 0;
 
   const st: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [], onlineCount: null };
+  // 접속 시점에 이미 쌓여 있던 이전 채팅(전체·파티·귓속말)을 숨기고, 접속 이후 새 대화만 보여 준다
+  let sessionAt = 0;
+  let allReady = false;
+  let dmReady = false;
+  const oldAllIds = new Set<string>();
+  const oldDmIds = new Set<string>();
   const friendsA = new Map<string, DocumentData>();
   const friendsB = new Map<string, DocumentData>();
 
@@ -199,14 +205,25 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     partyUnsub = null;
     st.partyChat = [];
     if (p !== null) {
+      let partyReady = false;
+      const oldPartyIds = new Set<string>();
       partyUnsub = onSnapshot(
         query(collection(db, 'parties', p.id, 'msgs'), orderBy('at', 'desc'), limit(40)),
         (snap) => {
+          if (!partyReady) {
+            partyReady = true;
+            for (const d of snap.docs) oldPartyIds.add(d.id);
+            st.partyChat = [];
+            emit();
+            return;
+          }
           st.partyChat = snap.docs
+            .filter((d) => !oldPartyIds.has(d.id))
             .map((d) => {
               const x = dataOf(d);
               return { id: d.id, ch: 'party' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at) };
             })
+            .filter((m) => m.at === 0 || m.at >= sessionAt - 5000)
             .reverse();
           emit();
         },
@@ -232,6 +249,11 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
   function start(uid: string, name: string, code: string): void {
     stop();
     me = { uid, name, code };
+    sessionAt = Date.now();
+    allReady = false;
+    dmReady = false;
+    oldAllIds.clear();
+    oldDmIds.clear();
     const ping = async (): Promise<void> => {
       if (me === null || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
       await updateDoc(doc(db, 'players', me.uid), { seen: serverTimestamp() }).catch(() => undefined);
@@ -266,11 +288,20 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
       onSnapshot(
         query(collection(db, 'chat'), orderBy('at', 'desc'), limit(50)),
         (snap) => {
+          if (!allReady) {
+            allReady = true;
+            for (const d of snap.docs) oldAllIds.add(d.id);
+            st.all = [];
+            emit();
+            return;
+          }
           st.all = snap.docs
+            .filter((d) => !oldAllIds.has(d.id))
             .map((d) => {
               const x = dataOf(d);
               return { id: d.id, ch: 'all' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at) };
             })
+            .filter((m) => m.at === 0 || m.at >= sessionAt - 5000)
             .reverse();
           emit();
         },
@@ -279,7 +310,15 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
       onSnapshot(
         query(collection(db, 'users', uid, 'inbox'), orderBy('at', 'desc'), limit(60)),
         (snap) => {
+          if (!dmReady) {
+            dmReady = true;
+            for (const d of snap.docs) oldDmIds.add(d.id);
+            st.dms = [];
+            emit();
+            return;
+          }
           st.dms = snap.docs
+            .filter((d) => !oldDmIds.has(d.id))
             .map((d) => {
               const x = dataOf(d);
               const out = x.out === true;
@@ -295,6 +334,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
                 out,
               };
             })
+            .filter((m) => m.at === 0 || m.at >= sessionAt - 5000)
             .reverse();
           emit();
         },
