@@ -3,7 +3,8 @@
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 
-type PortraitKey = ClassId | `npc_${MerchantId}`;
+type WebpNpcId = 'potion' | 'weapon' | 'armor';
+type PortraitKey = ClassId | `npc_${WebpNpcId}`;
 
 const ALL_KEYS: readonly PortraitKey[] = [
   'warrior',
@@ -75,5 +76,6 @@ export function lookupHeroPortrait(classId: ClassId): PortraitLookup {
 }
 
 export function lookupNpcPortrait(id: MerchantId): PortraitLookup {
+  if (id !== 'potion' && id !== 'weapon' && id !== 'armor') return { state: 'error' };
   return lookup(`npc_${id}`);
 }

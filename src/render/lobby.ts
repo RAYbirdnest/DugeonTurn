@@ -21,8 +21,8 @@ import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../
 import { PERK_SLOT_LEVELS } from '../sim/constants';
 import { CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
-import { ITEM_BASES, itemInnateStat, itemLines, itemTitle, itemValue, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
-import { canCraftRecipe, equippedSetCount, JEWEL_RECIPES, JEWEL_SET_IDS, JEWEL_SETS, jewelRecipesForSet, type JewelRecipe, type JewelSetId } from '../sim/sets';
+import { ITEM_BASES, itemBase, itemLines, itemTitle, itemValue, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
+import { canCraftRecipe, equippedSetCount, JEWEL_RECIPES, JEWEL_SETS, type JewelRecipe } from '../sim/sets';
 import type { GameState, Hero, Item } from '../sim/types';
 import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
@@ -525,7 +525,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
       { key: 'hideout', title: '은신처', sub: info.hideoutLine, icon: 'camp' },
     ],
     right: [
-      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : '물약·장비·장신구 제작', icon: 'coin' },
+      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : '물약·무기·방어구·배낭', icon: 'coin' },
       { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
       { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
     ],
@@ -1248,30 +1248,29 @@ export function hitClassTab(w: number, h: number, selected: ClassId, view: 'perk
   return { kind: 'none' };
 }
 
-// ---- 상인 & 보석 세공사 탭 ----------------------------------------------------
+// ---- 상인 탭 (상인 5명 + 장신구 제작 NPC 보석 세공사 오린 · 매대 나열식) -------------------
+
+export type MerchantTabId = MerchantId | 'jeweler';
+
+const MERCHANT_TAB_IDS: readonly MerchantTabId[] = [...MERCHANT_IDS, 'jeweler'];
 
 export interface MerchUi {
-  merchant: MerchantId | 'jeweler';
+  merchant: MerchantTabId;
   mode: 'buy' | 'sell';
   page: number;
-  /** 고른 줄: 상인은 'c:potion' / 'i:<아이템 id>', 세공사는 제작 레시피 baseId */
+  /** 일반 상인: 'c:potion' 또는 'i:<id>' · 보석 세공사: 레시피 baseId */
   sel: string | null;
-  /** 보석 세공사 선택 세트 */
-  jewelSet: JewelSetId;
 }
 
 export function createMerchUi(): MerchUi {
-  return { merchant: 'potion', mode: 'buy', page: 0, sel: null, jewelSet: 'guardian' };
+  return { merchant: 'potion', mode: 'buy', page: 0, sel: null };
 }
 
 /** 상인 탭 아래 광고 버튼 칸을 둘로 나눈다: 새로 들여오기 · 일일 보상 */
 function splitExtra(r: Rect): [Rect, Rect] {
   const gap = 6;
   const w = (r.w - gap) / 2;
-  return [
-    { x: r.x, y: r.y, w, h: r.h },
-    { x: r.x + w + gap, y: r.y, w, h: r.h },
-  ];
+  return [{ x: r.x, y: r.y, w, h: r.h }, { x: r.x + w + gap, y: r.y, w, h: r.h }];
 }
 
 export interface MerchInfo {
@@ -1283,18 +1282,19 @@ export interface MerchInfo {
   dailyLeft: number;
   /** 은신처 보물 감정대 상인 판매가 보너스 +% */
   sellBonusPct?: number;
-  /** 창고에 있는 재료 개수 (보석 세공사 장신구 제작용) */
-  mats?: Record<string, number>;
+  /** 암시장 중개인 마르코 우호도 보물(잡템) 판매가 추가 보너스 +% */
+  valuableBonusPct?: number;
+  /** 로비 보유 재료 수량 (창고 + 가방 합산) */
+  mats: Record<string, number>;
+  /** 로비 보유 아이템 전체 (창고 + 가방 합산, 의뢰 진행도 표기용) */
+  lobbyItems?: readonly Item[];
 }
 
 interface MerchLayout {
   s: number;
-  /** 상인 3명 + 4번째 보석 세공사 오린 */
   cards: Rect[];
   modeBuy: Rect;
   modeSell: Rect;
-  /** 보석 세공사 4대 세트 탭 */
-  setTabs: Rect[];
   list: Rect;
   rowH: number;
   rowsPerPage: number;
@@ -1307,7 +1307,7 @@ interface MerchLayout {
   questBtn: Rect;
 }
 
-/** 왼쪽 상인 3명 + 보석 세공사 오린 · 가운데 목록과 상세 · 오른쪽 의뢰/세트 현황 */
+/** 왼쪽 NPC 6명(상인 5 + 보석 세공사) · 가운데 매대 목록과 상세 · 오른쪽 의뢰/우호도 또는 세트·재료 현황 */
 function merchLayout(w: number, h: number): MerchLayout {
   const L = lobbyLayout(w, h);
   const compact = UI.compact;
@@ -1315,33 +1315,31 @@ function merchLayout(w: number, h: number): MerchLayout {
   const pad = compact ? 8 : 14 * s;
   const top = L.top + (compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const cardsW = compact ? Math.max(152, Math.min(196, w * 0.22)) : 268 * s;
+  const cardsW = compact ? Math.max(152, Math.min(198, w * 0.22)) : 264 * s;
   const questW = compact ? Math.max(204, Math.min(286, w * 0.31)) : 326 * s;
-  const gap = compact ? 4 : 8 * s;
-  const ch = compact ? (availH - gap * 3) / 4 : Math.min(132 * s, (availH - gap * 3) / 4);
-  const cards = [0, 1, 2, 3].map((i) => ({ x: pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
+  const npcCount = MERCHANT_TAB_IDS.length;
+  const gap = compact ? 4 : 6 * s;
+  const ch = compact ? (availH - gap * (npcCount - 1)) / npcCount : Math.min(94 * s, (availH - gap * (npcCount - 1)) / npcCount);
+  const cards = MERCHANT_TAB_IDS.map((_, i) => ({ x: pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
   const mx = pad + cardsW + pad;
   const mw = w - mx - pad - questW - pad;
   const bh = compact ? MIN_TOUCH : 36 * s;
   const tw = compact ? 80 : 100 * s;
   const modeBuy = { x: mx, y: top, w: tw, h: bh };
   const modeSell = { x: mx + tw + 6, y: top, w: tw, h: bh };
-  const stGap = compact ? 4 : 5 * s;
-  const stW = (mw - stGap * 3) / 4;
-  const setTabs = [0, 1, 2, 3].map((i) => ({ x: mx + i * (stW + stGap), y: top, w: stW, h: bh }));
-  const nav = compact ? 46 : 46 * s;
+  const nav = compact ? 44 : 46 * s;
   const prev = { x: mx + mw - nav * 2 - 6, y: top, w: nav, h: bh };
   const next = { x: mx + mw - nav, y: top, w: nav, h: bh };
-  const dh = compact ? 112 : 154 * s;
+  const dh = compact ? 112 : 156 * s;
   const detail = { x: mx, y: h - pad - dh, w: mw, h: dh };
   const abh = compact ? MIN_TOUCH : 38 * s;
   const action = { x: detail.x + detail.w - 10 - (compact ? 132 : 170 * s), y: detail.y + detail.h - 10 - abh, w: compact ? 132 : 170 * s, h: abh };
   const extra = { x: detail.x + 10, y: action.y, w: compact ? 128 : 150 * s, h: abh };
   const list = { x: mx, y: top + bh + 8, w: mw, h: detail.y - 8 - (top + bh + 8) };
-  const rowH = compact ? 44 : 42 * s;
+  const rowH = compact ? 46 : 42 * s;
   const quest = { x: w - pad - questW, y: top, w: questW, h: availH };
   const questBtn = { x: quest.x + 10, y: quest.y + quest.h - 10 - abh, w: quest.w - 20, h: abh };
-  return { s, cards, modeBuy, modeSell, setTabs, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
+  return { s, cards, modeBuy, modeSell, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
 }
 
 function rowRectM(M: MerchLayout, i: number): Rect {
@@ -1362,15 +1360,32 @@ function stashItems(state: GameState): Item[] {
   return accessibleContainer(state)?.items ?? [];
 }
 
-/** 지금 목록에 보여 줄 줄들 (보석 세공사 선택 시 빈 배열) */
+function questInventory(state: GameState, info: MerchInfo): readonly Item[] {
+  return info.lobbyItems ?? stashItems(state);
+}
+
+/** 판매가 계산 (보물 감정대 + 암시장 중개인 마르코 보물 추가 보너스) */
+function sellPriceOf(it: Item, info: MerchInfo): number {
+  const baseBonus = info.sellBonusPct ?? 0;
+  const valBonus = itemBase(it).slot === 'valuable' ? (info.valuableBonusPct ?? 0) : 0;
+  const totalBonus = baseBonus + valBonus;
+  return totalBonus > 0 ? Math.floor((itemValue(it) * (100 + totalBonus)) / 100) : itemValue(it);
+}
+
+/** 지금 목록에 보여 줄 줄들 (일반 상인 5명 전용) */
 function rowsFor(state: GameState, ui: MerchUi, info: MerchInfo): Row[] {
   if (ui.merchant === 'jeweler') return [];
   const id = ui.merchant;
   const st = info.merchants[id];
   if (ui.mode === 'sell') {
-    const bonus = info.sellBonusPct ?? 0;
-    const sellPx = (it: Item): number => (bonus > 0 ? Math.floor((itemValue(it) * (100 + bonus)) / 100) : itemValue(it));
-    return stashItems(state).map((it) => ({ key: `i:${it.id}`, title: itemTitle(it), color: RARITY_COLOR[it.rarity], price: sellPx(it), item: it, consumable: null }));
+    return stashItems(state).map((it) => ({
+      key: `i:${it.id}`,
+      title: itemTitle(it),
+      color: RARITY_COLOR[it.rarity],
+      price: sellPriceOf(it, info),
+      item: it,
+      consumable: null,
+    }));
   }
   const rows: Row[] = MERCHANTS[id].consumables.map((c) => ({
     key: `c:${c.id}`,
@@ -1389,100 +1404,94 @@ export function selectedRow(state: GameState, ui: MerchUi, info: MerchInfo): Row
   return rowsFor(state, ui, info).find((r) => r.key === ui.sel) ?? null;
 }
 
-/** 보석 세공사에서 고른 레시피 (미선택이면 현재 세트의 첫 레시피) */
+/** 보석 세공사 오린: 매대 나열식 목록에서 현재 고른 장신구 제작 레시피 */
 export function selectedRecipe(ui: MerchUi): JewelRecipe | null {
   if (ui.merchant !== 'jeweler') return null;
-  const list = jewelRecipesForSet(ui.jewelSet);
-  return list.find((r) => r.baseId === ui.sel) ?? list[0] ?? null;
+  if (ui.sel !== null) {
+    const hit = JEWEL_RECIPES.find((r) => r.baseId === ui.sel);
+    if (hit !== undefined) return hit;
+  }
+  return JEWEL_RECIPES[0] ?? null;
 }
 
-function ownedStatusOfBase(state: GameState, baseId: string): 'equipped' | 'owned' | 'none' {
-  for (const slot of ['ring1', 'ring2', 'neck'] as const) {
-    if (state.equipment[slot]?.baseId === baseId) return 'equipped';
-  }
-  if (stashItems(state).some((it) => it.baseId === baseId) || state.bag.some((e) => e.item.baseId === baseId) || state.pocket.some((e) => e.item.baseId === baseId)) {
-    return 'owned';
-  }
-  return 'none';
+function ownedStatus(state: GameState, info: MerchInfo, baseId: string): 'worn' | 'owned' | null {
+  if ((['ring1', 'ring2', 'neck'] as const).some((sl) => state.equipment[sl]?.baseId === baseId)) return 'worn';
+  if (questInventory(state, info).some((it) => it.baseId === baseId) || state.pocket.some((e) => e.item.baseId === baseId)) return 'owned';
+  return null;
 }
 
-function shortMatName(id: string): string {
+function matShortName(id: string): string {
   return ITEM_BASES[id]?.short ?? ITEM_BASES[id]?.name ?? id;
 }
 
 export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, ui: MerchUi, info: MerchInfo, fx: InvUi, now: number): void {
   const M = merchLayout(w, h);
   const s = M.s;
-  const mats = info.mats ?? {};
+  const qItems = questInventory(state, info);
 
-  // 왼쪽 1~3: 기존 상인 카드 3장
-  MERCHANT_IDS.forEach((id, i) => {
+  // 왼쪽 NPC 카드 6장 (상인 5명 + 보석 세공사 오린)
+  MERCHANT_TAB_IDS.forEach((tabId, i) => {
     const r = M.cards[i];
-    const def = MERCHANTS[id];
-    const st = info.merchants[id];
-    const on = ui.merchant === id;
+    const on = ui.merchant === tabId;
     const hov = hot(r);
-    panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? def.color : hov ? 'rgba(201,160,82,0.75)' : undefined, glow: on, corners: on });
-    const q = currentQuest(id, st);
-    const ready = q !== null && questDone(st, q, stashItems(state));
-    const padIn = UI.compact ? 5 : 7 * s;
-    const fs = Math.min(r.w * 0.42, Math.max(40, r.h - padIn * 2));
-    drawNpcFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, id, now);
-    const tx = r.x + padIn + fs + (UI.compact ? 6 : 9 * s);
+    const padIn = UI.compact ? 4 : 6 * s;
+    const fs = Math.max(30, Math.min(r.w * 0.34, r.h - padIn * 2));
+    const tx = r.x + padIn + fs + (UI.compact ? 6 : 8 * s);
     const tw = Math.max(40, r.x + r.w - padIn - tx);
-    const nmMax = Math.max(11, Math.floor(r.h * 0.19));
-    const subMax = Math.max(9, Math.floor(r.h * 0.145));
-    txt(ctx, fit(ctx, def.name, tw, 13.5 * s, true, true, nmMax), tx, r.y + padIn, 13.5 * s, on ? def.color : T.text, { bold: true, title: true, maxPx: nmMax });
-    const titleY = r.y + padIn + fontPx(13.5 * s, nmMax) + 2 * s;
-    txt(ctx, fit(ctx, def.title, tw, 11.5 * s, false, false, subMax), tx, titleY, 11.5 * s, T.textDim, { maxPx: subMax });
-    if (ready) txt(ctx, fit(ctx, '! 의뢰 완료', tw, 10.5 * s, true, false, subMax), tx, titleY + fontPx(11.5 * s, subMax) + 2 * s, 10.5 * s, T.ok, { bold: true, maxPx: subMax });
+    const nmMax = Math.max(10, Math.floor(r.h * 0.24));
+    const subMax = Math.max(8.5, Math.floor(r.h * 0.18));
+
+    if (tabId === 'jeweler') {
+      const accent = '#d98cff';
+      const craftReady = JEWEL_RECIPES.filter((rec) => canCraftRecipe(rec, info.gold, info.mats)).length;
+      panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? accent : hov ? 'rgba(217,140,255,0.75)' : undefined, glow: on, corners: on });
+      drawJewelerFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, now);
+      txt(ctx, fit(ctx, '💎 보석 세공사 오린', tw, 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, on ? accent : T.text, { bold: true, title: true, maxPx: nmMax });
+      const titleY = r.y + padIn + fontPx(12.5 * s, nmMax) + 2 * s;
+      txt(ctx, fit(ctx, '세트 장신구 제작', tw, 10.5 * s, false, false, subMax), tx, titleY, 10.5 * s, T.textDim, { maxPx: subMax });
+      const statusY = r.y + r.h - padIn - fontPx(10 * s, subMax);
+      if (statusY > titleY + fontPx(10.5 * s, subMax) - 2) {
+        txt(
+          ctx,
+          fit(ctx, craftReady > 0 ? `★ 제작 가능 ${craftReady}종` : '4대 세트 12종 매대', tw, 10 * s, true, false, subMax),
+          tx,
+          statusY,
+          10 * s,
+          craftReady > 0 ? T.ok : T.goldHi,
+          { bold: true, maxPx: subMax },
+        );
+      }
+      return;
+    }
+
+    const def = MERCHANTS[tabId];
+    const st = info.merchants[tabId];
+    panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? def.color : hov ? 'rgba(201,160,82,0.75)' : undefined, glow: on, corners: on });
+    const q = currentQuest(tabId, st);
+    const ready = q !== null && questDone(st, q, qItems);
+    drawNpcFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, tabId, now);
+    txt(ctx, fit(ctx, def.name, tw, 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, on ? def.color : T.text, { bold: true, title: true, maxPx: nmMax });
+    const titleY = r.y + padIn + fontPx(12.5 * s, nmMax) + 2 * s;
+    txt(ctx, fit(ctx, ready ? '! 의뢰 완료' : def.title, tw, 10.5 * s, ready, false, subMax), tx, titleY, 10.5 * s, ready ? T.ok : T.textDim, { bold: ready, maxPx: subMax });
     const lv = affinityLevel(st.affinity);
     const nx = nextLevelAt(st.affinity);
-    const affStr = `우호도 Lv${lv}${nx === null ? ' (최고)' : ` · ${st.affinity}/${nx}`}`;
-    const barY = r.y + r.h - padIn - 5 * s;
-    const affY = barY - fontPx(10.5 * s, subMax) - 3 * s;
-    txt(ctx, fit(ctx, affStr, tw, 10.5 * s, true, false, subMax), tx, affY, 10.5 * s, T.goldHi, { bold: true, maxPx: subMax });
-    meter(ctx, tx, barY, tw, 5 * s, nx === null ? 1 : st.affinity / nx, def.color, `merch.aff.${id}`);
+    const barY = r.y + r.h - padIn - 4 * s;
+    const affY = barY - fontPx(10 * s, subMax) - 2 * s;
+    if (affY >= titleY + fontPx(10.5 * s, subMax) - 1) {
+      const affStr = `우호도 Lv${lv}${nx === null ? ' (최고)' : ` · ${st.affinity}/${nx}`}`;
+      txt(ctx, fit(ctx, affStr, tw, 10 * s, true, false, subMax), tx, affY, 10 * s, T.goldHi, { bold: true, maxPx: subMax });
+    }
+    meter(ctx, tx, barY, tw, 4 * s, nx === null ? 1 : st.affinity / nx, def.color, `merch.aff.${tabId}`);
   });
 
-  // 왼쪽 4: 보석 세공사 오린 카드 (QA 6)
-  {
-    const r = M.cards[3];
-    const on = ui.merchant === 'jeweler';
-    const hov = hot(r);
-    const accent = '#d48cff';
-    panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? accent : hov ? 'rgba(212,140,255,0.75)' : undefined, glow: on, corners: on });
-    const padIn = UI.compact ? 5 : 7 * s;
-    const fs = Math.min(r.w * 0.42, Math.max(40, r.h - padIn * 2));
-    drawJewelerFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, now);
-    const tx = r.x + padIn + fs + (UI.compact ? 6 : 9 * s);
-    const tw = Math.max(40, r.x + r.w - padIn - tx);
-    const nmMax = Math.max(11, Math.floor(r.h * 0.19));
-    const subMax = Math.max(9, Math.floor(r.h * 0.145));
-    txt(ctx, fit(ctx, '보석 세공사 오린', tw, 13.5 * s, true, true, nmMax), tx, r.y + padIn, 13.5 * s, on ? accent : T.text, { bold: true, title: true, maxPx: nmMax });
-    const titleY = r.y + padIn + fontPx(13.5 * s, nmMax) + 2 * s;
-    txt(ctx, fit(ctx, '특수 장신구 제작', tw, 11.5 * s, false, false, subMax), tx, titleY, 11.5 * s, T.textDim, { maxPx: subMax });
-    const craftable = JEWEL_RECIPES.filter((rec) => canCraftRecipe(rec, info.gold, mats)).length;
-    const footY = r.y + r.h - padIn - fontPx(10.5 * s, subMax) - 2 * s;
-    txt(
-      ctx,
-      fit(ctx, craftable > 0 ? `💎 제작 가능 ${craftable}종` : '4대 세트 · 12종 레시피', tw, 10.5 * s, true, false, subMax),
-      tx,
-      footY,
-      10.5 * s,
-      craftable > 0 ? T.ok : '#d9b8ff',
-      { bold: true, maxPx: subMax },
-    );
-  }
-
-  // 보석 세공사 오린 선택 시: 장신구 제작 화면 렌더링
   if (ui.merchant === 'jeweler') {
-    drawJewelerView(ctx, M, state, ui, info, mats, now);
+    drawJewelerCenter(ctx, M, state, ui, info, now);
+    drawJewelerRight(ctx, M, state, ui, info, now);
     drawFx(ctx, w, h, fx, now, s);
     return;
   }
 
-  // 사기 / 팔기
+  // 일반 상인 5명: 사기 / 팔기
   tabs(ctx, [M.modeBuy, M.modeSell], ['사기', '팔기'], ui.mode === 'buy' ? 0 : 1, 'merch.mode', { s });
   const rows = rowsFor(state, ui, info);
   const pages = Math.max(1, Math.ceil(rows.length / M.rowsPerPage));
@@ -1516,12 +1525,13 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
   const dx = M.detail.x + 12;
   const maxW = M.detail.w - 24;
   if (row === null) {
-    txt(ctx, ui.mode === 'buy' ? '물건을 골라 구매 · 산 물건은 창고로 들어간다' : '팔 물건을 고르세요 · 가치만큼 골드를 받는다', dx, M.detail.y + 12, 12 * s, T.textDim);
+    const bonusNote = (info.valuableBonusPct ?? 0) > 0 ? ` · 보물 판매 +${info.valuableBonusPct}% 적용` : '';
+    txt(ctx, ui.mode === 'buy' ? '물건을 골라 구매 · 산 물건은 창고로 들어간다' : `팔 물건을 고르세요 · 가치만큼 골드를 받는다${bonusNote}`, dx, M.detail.y + 12, 12 * s, T.textDim);
   } else {
     const dMax = 17;
     txt(ctx, fit(ctx, row.title, maxW, 14 * s, true, false, dMax), dx, M.detail.y + 8, 14 * s, row.color, { bold: true, maxPx: dMax });
     const dTop = M.detail.y + 8 + fontPx(14 * s, dMax) + 4 * s;
-    const lines = row.item !== null ? itemLines(row.item) : [ITEM_BASES[row.consumable ?? 'potion'].desc, '3개씩 겹쳐 쌓인다 · 창고로 들어간다'];
+    const lines = row.item !== null ? itemLines(row.item) : [ITEM_BASES[row.consumable ?? 'potion'].desc, '창고로 들어간다'];
     drawLineBlock(ctx, lines, { x: dx, y: dTop, w: maxW, h: M.action.y - 4 * s - dTop }, 11 * s, { first: T.textSub, rest: T.text, star: T.goldHi, boldFirst: true, boldRest: true });
   }
   if (ui.mode === 'buy') {
@@ -1539,154 +1549,142 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
   drawFx(ctx, w, h, fx, now, s);
 }
 
-/** 보석 세공사 오린: 가운데 4세트 탭 + 3부위 레시피 + 3세트 효과 배너 + 제작 상세 / 오른쪽 오린 소개 + 세트 현황 + 재료 보유량 */
-function drawJewelerView(
-  ctx: CanvasRenderingContext2D,
-  M: MerchLayout,
-  state: GameState,
-  ui: MerchUi,
-  info: MerchInfo,
-  mats: Record<string, number>,
-  now: number,
-): void {
+/** 보석 세공사 오린 가운데: 토글 버튼 없이 4대 세트 12종을 매대 나열식으로 진열 */
+function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state: GameState, ui: MerchUi, info: MerchInfo, now: number): void {
   const s = M.s;
-  const setIdx = Math.max(0, JEWEL_SET_IDS.indexOf(ui.jewelSet));
-  const setBadges = JEWEL_SET_IDS.map((sid) => jewelRecipesForSet(sid).filter((rec) => canCraftRecipe(rec, info.gold, mats)).length);
-  tabs(
+  const pages = Math.max(1, Math.ceil(JEWEL_RECIPES.length / M.rowsPerPage));
+  const page = Math.min(ui.page, pages - 1);
+  const headW = Math.max(80, M.prev.x - M.modeBuy.x - 16 * s);
+  panel(ctx, { x: M.modeBuy.x, y: M.modeBuy.y, w: headW, h: M.modeBuy.h }, { tone: 'raised', accent: 'rgba(217,140,255,0.6)' });
+  txt(
     ctx,
-    M.setTabs,
-    JEWEL_SET_IDS.map((sid) => JEWEL_SETS[sid].short),
-    setIdx,
-    'jeweler.set',
-    { s, size: UI.compact ? 11.5 : 12.5, badges: setBadges },
+    fit(ctx, `💎 특수 장신구 제작 매대 (${JEWEL_RECIPES.length}종 · 4대 세트)`, headW - 18 * s, 12.5 * s, true, true, 15),
+    M.modeBuy.x + 10 * s,
+    M.modeBuy.y + M.modeBuy.h / 2,
+    12.5 * s,
+    '#e8b8ff',
+    { bold: true, title: true, baseline: 'middle', maxPx: 15 },
   );
+  if (pages > 1) {
+    button(ctx, M.prev, '◀', { s, disabled: page === 0 });
+    button(ctx, M.next, '▶', { s, disabled: page >= pages - 1 });
+    txt(ctx, `${page + 1}/${pages}`, M.prev.x - 8, M.prev.y + M.prev.h / 2, 11.5 * s, T.textSub, { align: 'right', baseline: 'middle' });
+  }
 
-  const setDef = JEWEL_SETS[ui.jewelSet];
-  const recipes = jewelRecipesForSet(ui.jewelSet);
-  const picked = selectedRecipe(ui);
-
-  // 가운데 목록: 해당 세트 3부위 + 하단 3세트 효과 카드
-  panel(ctx, M.list, { tone: 'inset', accent: setDef.color });
-  recipes.forEach((rec, i) => {
+  panel(ctx, M.list, { tone: 'inset' });
+  const selRec = selectedRecipe(ui);
+  JEWEL_RECIPES.slice(page * M.rowsPerPage, (page + 1) * M.rowsPerPage).forEach((rec, i) => {
     const r = rowRectM(M, i);
-    const sel = picked?.baseId === rec.baseId;
-    const rarCol = RARITY_COLOR[rec.rarity];
-    const ok = canCraftRecipe(rec, info.gold, mats);
-    rowPlate(ctx, r, { selected: sel, accent: rarCol });
-    drawRarityFx(ctx, r, rec.rarity, now);
-    const rowMax = Math.max(10, Math.floor(r.h - 10));
     const base = ITEM_BASES[rec.baseId];
-    const own = ownedStatusOfBase(state, rec.baseId);
-    const ownTag = own === 'equipped' ? ' [착용 중]' : own === 'owned' ? ' [보유]' : '';
-    const title = `[${RARITY_LABEL[rec.rarity]}] ${base.name} (${rec.slotLabel})${ownTag}`;
-    if (ok) dot(ctx, r.x + 9, r.y + r.h / 2, 3.6, '#6fe08a');
-    txt(ctx, fit(ctx, title, r.w - 110, 12 * s, true, false, rowMax), r.x + 18, r.y + r.h / 2 + 1, 12 * s, rarCol, { bold: true, baseline: 'middle', maxPx: rowMax });
-    const shortGold = rec.gold > info.gold;
-    txt(ctx, `${rec.gold}`, r.x + r.w - 12, r.y + r.h / 2 + 1, 13 * s, shortGold ? '#ff8a7a' : T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: rowMax });
-    ctx.font = font(13 * s, true, false, rowMax);
-    coin(ctx, r.x + r.w - 12 - ctx.measureText(`${rec.gold}`).width - 10, r.y + r.h / 2, 5 * s);
+    const setDef = JEWEL_SETS[rec.setId];
+    const rarCol = RARITY_COLOR[rec.rarity];
+    const can = canCraftRecipe(rec, info.gold, info.mats);
+    const sel = selRec?.baseId === rec.baseId;
+    const own = ownedStatus(state, info, rec.baseId);
+    rowPlate(ctx, r, { selected: sel, accent: sel ? setDef.color : rarCol });
+    drawRarityFx(ctx, r, rec.rarity, now);
+    const rowMax = Math.max(10, Math.floor(r.h * 0.38));
+    // 세트 컬러 배지
+    const tagTxt = setDef.short;
+    ctx.font = font(10 * s, true, false, rowMax);
+    const tagW = Math.min(82 * s, ctx.measureText(tagTxt).width + 12 * s);
+    const tagR: Rect = { x: r.x + 8, y: r.y + (r.h - 20 * s) / 2, w: tagW, h: 20 * s };
+    ctx.fillStyle = 'rgba(14,10,18,0.85)';
+    roundRect(ctx, tagR.x, tagR.y, tagR.w, tagR.h, 3);
+    ctx.fill();
+    ctx.strokeStyle = setDef.color;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    txt(ctx, fit(ctx, tagTxt, tagR.w - 6, 10 * s, true, false, rowMax), tagR.x + tagR.w / 2, tagR.y + tagR.h / 2 + 0.5, 10 * s, setDef.color, { align: 'center', baseline: 'middle', bold: true, maxPx: rowMax });
+
+    const nameX = tagR.x + tagR.w + 8;
+    const rightReserve = (UI.compact ? 114 : 138) * s;
+    const ownTag = own === 'worn' ? ' · 착용' : own === 'owned' ? ' · 보유' : '';
+    const title = `[${RARITY_LABEL[rec.rarity]}] ${base.name} (${rec.slotLabel}${ownTag})`;
+    txt(ctx, fit(ctx, title, Math.max(40, r.x + r.w - rightReserve - nameX), 12 * s, true, false, rowMax), nameX, r.y + r.h / 2 + 1, 12 * s, rarCol, { bold: true, baseline: 'middle', maxPx: rowMax });
+
+    const statusStr = can ? '제작 가능' : `${rec.gold}G`;
+    txt(ctx, statusStr, r.x + r.w - 10, r.y + r.h / 2 + 1, 11.5 * s, can ? T.ok : info.gold < rec.gold ? '#ff8a7a' : T.textDim, { align: 'right', bold: true, baseline: 'middle', maxPx: rowMax });
   });
 
-  // 3부위 아래 남는 공간: 3세트 특수 효과 안내 배너
-  const setBoxY = M.list.y + 8 + recipes.length * M.rowH;
-  const setBoxH = M.list.y + M.list.h - setBoxY - 6;
-  if (setBoxH >= 48) {
-    const sb = { x: M.list.x + 6, y: setBoxY, w: M.list.w - 12, h: setBoxH };
-    const wornCnt = equippedSetCount(state.equipment, setDef.id);
-    panel(ctx, sb, { tone: 'raised', accent: wornCnt >= 3 ? '#6fe08a' : setDef.color, corners: false });
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(sb.x + 2, sb.y + 2, sb.w - 4, sb.h - 4);
-    ctx.clip();
-    const pad = 8 * s;
-    const hMax = Math.max(11, Math.floor(sb.h * 0.24));
-    const bMax = Math.max(10, Math.floor(sb.h * 0.2));
-    const statusStr = wornCnt >= 3 ? '★ 3세트 발동 중!' : `장착 ${wornCnt}/3 (반지1+반지2+목걸이)`;
-    txt(ctx, fit(ctx, `★ ${setDef.name} 3세트 · 「${setDef.effectName}」`, sb.w - 150 * s, 12.5 * s, true, true, hMax), sb.x + pad, sb.y + 6 * s, 12.5 * s, setDef.color, { bold: true, title: true, maxPx: hMax });
-    txt(ctx, fit(ctx, statusStr, 150 * s, 11 * s, true, false, bMax), sb.x + sb.w - pad, sb.y + 7 * s, 11 * s, wornCnt >= 3 ? T.ok : T.goldHi, { align: 'right', bold: true, maxPx: bMax });
-    let sy = sb.y + 6 * s + fontPx(12.5 * s, hMax) + 5 * s;
-    const lh = fontPx(11.5 * s, bMax) + 4 * s;
-    for (const ln of wrap(ctx, setDef.effectDesc, sb.w - pad * 2, 11.5 * s, true, bMax).slice(0, 2)) {
-      txt(ctx, ln, sb.x + pad, sy, 11.5 * s, T.text, { bold: true, maxPx: bMax });
-      sy += lh;
-    }
-    if (sy + lh <= sb.y + sb.h - 2) {
-      txt(ctx, fit(ctx, `주 재료: ${setDef.sourceHint}`, sb.w - pad * 2, 10.5 * s, false, false, bMax), sb.x + pad, sy + 1 * s, 10.5 * s, T.textDim, { maxPx: bMax });
-    }
-    ctx.restore();
-  }
-
   // 하단 상세 + 제작 버튼
-  panel(ctx, M.detail, { accent: picked !== null ? RARITY_COLOR[picked.rarity] : undefined });
+  panel(ctx, M.detail, { accent: selRec !== null ? JEWEL_SETS[selRec.setId].color : undefined });
   const dx = M.detail.x + 12;
   const maxW = M.detail.w - 24;
-  if (picked !== null) {
-    const base = ITEM_BASES[picked.baseId];
-    const rarCol = RARITY_COLOR[picked.rarity];
-    const dMax = 16;
-    txt(ctx, fit(ctx, `[${RARITY_LABEL[picked.rarity]}] ${base.name} · ${picked.slotLabel}`, maxW, 13.5 * s, true, false, dMax), dx, M.detail.y + 8, 13.5 * s, rarCol, { bold: true, maxPx: dMax });
-    let dy = M.detail.y + 8 + fontPx(13.5 * s, dMax) + 4 * s;
-    const optCnt = picked.rarity === 'legendary' ? 4 : 3;
-    const preview: Item = { id: 0, baseId: picked.baseId, rarity: picked.rarity, options: [], unique: null };
-    const innate = itemInnateStat(preview);
-    const innateStr = innate !== null ? `고유 스탯 ${STAT_NAMES[innate.key]} +${innate.value} · ` : '';
-    const fMax = 13;
-    txt(ctx, fit(ctx, `${innateStr}랜덤 옵션 ${optCnt}개 부여 · ${setDef.name} 세트`, maxW, 11 * s, true, false, fMax), dx, dy, 11 * s, T.textSub, { bold: true, maxPx: fMax });
-    dy += fontPx(11 * s, fMax) + 6 * s;
+  if (selRec === null) {
+    txt(ctx, '매대에서 제작할 세트 장신구를 고르세요', dx, M.detail.y + 12, 12 * s, T.textDim);
+    button(ctx, M.action, '제작하기', { s, disabled: true });
+    return;
+  }
+  const base = ITEM_BASES[selRec.baseId];
+  const setDef = JEWEL_SETS[selRec.setId];
+  const wornCnt = equippedSetCount(state.equipment, selRec.setId);
+  const can = canCraftRecipe(selRec, info.gold, info.mats);
+  const dMax = 16;
+  txt(
+    ctx,
+    fit(ctx, `[${RARITY_LABEL[selRec.rarity]}] ${base.name} · ${setDef.name} 세트 (${wornCnt}/3 착용)`, maxW, 13.5 * s, true, false, dMax),
+    dx,
+    M.detail.y + 8,
+    13.5 * s,
+    RARITY_COLOR[selRec.rarity],
+    { bold: true, maxPx: dMax },
+  );
+  let y = M.detail.y + 8 + fontPx(13.5 * s, dMax) + 5 * s;
+  const fs = (UI.compact ? 10.5 : 11.5) * s;
+  const fMax = 13;
+  const lh = fontPx(fs, fMax) + 4 * s;
+  txt(ctx, fit(ctx, `★ 3세트 (${setDef.effectName}): ${setDef.effectDesc}`, maxW, fs, true, false, fMax), dx, y, fs, setDef.color, { bold: true, maxPx: fMax });
+  y += lh;
 
-    // 제작 비용 (골드 + 재료별 보유/필요)
-    const parts: { t: string; ok: boolean }[] = [{ t: `${picked.gold}G`, ok: info.gold >= picked.gold }];
-    for (const [m, need] of Object.entries(picked.mats)) {
-      const have = mats[m] ?? 0;
-      parts.push({ t: `${shortMatName(m)} ${have}/${need}`, ok: have >= (need ?? 0) });
+  // 필요 골드 + 재료 (충족 시 금빛, 부족 시 붉은빛)
+  const parts: { t: string; ok: boolean }[] = [{ t: `${selRec.gold}G`, ok: info.gold >= selRec.gold }];
+  for (const [m, need] of Object.entries(selRec.mats)) {
+    const have = info.mats[m] ?? 0;
+    parts.push({ t: `${matShortName(m)} ${have}/${need}`, ok: have >= (need ?? 0) });
+  }
+  let cx = dx;
+  let cy = y;
+  ctx.font = font(fs, true, false, fMax);
+  for (const p of parts) {
+    const str = `${p.t}   `;
+    const tw = ctx.measureText(str).width;
+    if (cx > dx && cx + tw > dx + maxW) {
+      cx = dx;
+      cy += lh;
     }
-    let cx = dx;
-    let cy = dy;
-    const lh = fontPx(11.5 * s, fMax) + 4 * s;
-    ctx.font = font(11.5 * s, true, false, fMax);
-    for (const p of parts) {
-      const str = `${p.t}  `;
-      const tw = ctx.measureText(str).width;
-      if (cx > dx && cx + tw > dx + maxW) {
-        cx = dx;
-        cy += lh;
-      }
-      if (cy + fontPx(11.5 * s, fMax) > M.action.y - 3) break;
-      txt(ctx, str, cx, cy, 11.5 * s, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: fMax });
-      ctx.font = font(11.5 * s, true, false, fMax);
-      cx += tw;
-    }
-
-    const can = canCraftRecipe(picked, info.gold, mats);
-    button(ctx, M.action, `제작 · ${picked.gold}골드`, { s, kind: can ? 'primary' : 'normal', disabled: !can });
-    txt(ctx, fit(ctx, '제작품은 창고로 지급된다', Math.max(40, M.action.x - dx - 8), 10.5 * s, false, false, 12), dx, M.action.y + M.action.h / 2, 10.5 * s, T.textDim, { baseline: 'middle', maxPx: 12 });
+    if (cy + fontPx(fs, fMax) > M.action.y - 3) break;
+    txt(ctx, str, cx, cy, fs, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: fMax });
+    ctx.font = font(fs, true, false, fMax);
+    cx += tw;
   }
 
-  // 오른쪽: 보석 세공사 오린 소개 + 세트 3부위 현황 + 창고 보유 재료
-  drawJewelerPanel(ctx, M, state, setDef.id, mats, now);
+  txt(ctx, fit(ctx, `재료 출처: ${setDef.sourceHint}`, Math.max(60, M.action.x - dx - 10), 10.5 * s, false, false, 12), dx, M.action.y + M.action.h / 2, 10.5 * s, T.textDim, { baseline: 'middle', maxPx: 12 });
+  button(ctx, M.action, can ? `제작 · ${selRec.gold}G` : '재료·골드 부족', { s, kind: can ? 'primary' : 'normal', disabled: !can });
 }
 
-function drawJewelerPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: GameState, setId: JewelSetId, mats: Record<string, number>, now: number): void {
+/** 보석 세공사 오린 오른쪽: 오린 소개 + 선택 세트 3부위 현황 + 보유 재료 현황 */
+function drawJewelerRight(ctx: CanvasRenderingContext2D, M: MerchLayout, state: GameState, ui: MerchUi, info: MerchInfo, now: number): void {
   const s = M.s;
   const r = M.quest;
-  const accent = '#d48cff';
-  const setDef = JEWEL_SETS[setId];
-  panel(ctx, r, { accent });
+  const selRec = selectedRecipe(ui);
+  const setDef = selRec !== null ? JEWEL_SETS[selRec.setId] : JEWEL_SETS.guardian;
+  panel(ctx, r, { accent: setDef.color });
   const x = r.x + 12;
   const maxW = r.w - 24;
   let y = r.y + 12;
-  const fs = UI.compact ? Math.min(76, Math.floor(r.h * 0.22)) : Math.min(106 * s, Math.floor(r.h * 0.22));
-  const qMax = 14.5;
-  const qBodyMax = 12.5;
+  const fs = UI.compact ? Math.min(72, Math.floor(r.h * 0.22)) : Math.min(96 * s, Math.floor(r.h * 0.22));
+  const qMax = 14;
+  const qBodyMax = 12;
   drawJewelerFace(ctx, { x, y, w: fs, h: fs }, now);
   const rx = x + fs + 10;
   const rw = Math.max(60, maxW - fs - 10);
-  txt(ctx, fit(ctx, '보석 세공사 오린', rw, 15 * s, true, true, 17), rx, y + 2, 15 * s, accent, { bold: true, title: true, maxPx: 17 });
-  const ty = y + 4 + fontPx(15 * s, 17) + 2 * s;
-  txt(ctx, fit(ctx, '특수 장신구 장인', rw, 11.5 * s, false, false, qBodyMax), rx, ty, 11.5 * s, T.textDim, { maxPx: qBodyMax });
+  txt(ctx, fit(ctx, '보석 세공사 오린', rw, 14.5 * s, true, true, 17), rx, y + 2, 14.5 * s, '#e8b8ff', { bold: true, title: true, maxPx: 17 });
+  const ty = y + 4 + fontPx(14.5 * s, 17) + 2 * s;
+  txt(ctx, fit(ctx, '특수 세트 장신구 장인', rw, 11.5 * s, false, false, qBodyMax), rx, ty, 11.5 * s, T.textDim, { maxPx: qBodyMax });
   const grLh = fontPx(10.5 * s, qBodyMax) + 3 * s;
-  let gy = ty + fontPx(11.5 * s, qBodyMax) + 5 * s;
-  for (const ln of wrap(ctx, '“괴물의 정수를 깎아 세트로 꿰면 전장을 뒤집는 힘이 깃들지.”', rw, 10.5 * s, false, qBodyMax).slice(0, UI.compact ? 2 : 3)) {
+  let gy = ty + fontPx(11.5 * s, qBodyMax) + 4 * s;
+  for (const ln of wrap(ctx, '“던전 재료로 빚은 3부위를 맞추면 잠든 힘이 깨어나지.”', rw, 10.5 * s, false, qBodyMax).slice(0, 2)) {
     if (gy + grLh > y + fs + 4) break;
     txt(ctx, ln, rx, gy, 10.5 * s, T.textSub, { maxPx: qBodyMax });
     gy += grLh;
@@ -1695,44 +1693,39 @@ function drawJewelerPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: 
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(r.x + 2, y - 2, r.w - 4, Math.max(0, r.y + r.h - y - 8));
+  ctx.rect(r.x + 2, y, r.w - 4, Math.max(0, r.y + r.h - y - 8));
   ctx.clip();
 
-  // 선택 세트 3부위 착용/보유 현황
-  const wornCnt = equippedSetCount(state.equipment, setId);
-  txt(ctx, fit(ctx, `${setDef.name} 세트 현황 (${wornCnt}/3 장착)`, maxW, 12 * s, true, false, qMax), x, y, 12 * s, setDef.color, { bold: true, maxPx: qMax });
-  y += fontPx(12 * s, qMax) + 4 * s;
-  const pLh = fontPx(11 * s, qBodyMax) + 4 * s;
-  for (const baseId of setDef.pieces) {
-    const own = ownedStatusOfBase(state, baseId);
-    const stText = own === 'equipped' ? '✓ 장착' : own === 'owned' ? '보유' : '미보유';
-    const stCol = own === 'equipped' ? T.ok : own === 'owned' ? T.goldHi : T.textFaint;
-    txt(ctx, fit(ctx, `• ${ITEM_BASES[baseId].name}`, maxW - 56 * s, 11 * s, own !== 'none', false, qBodyMax), x, y, 11 * s, own !== 'none' ? T.text : T.textDim, { bold: own !== 'none', maxPx: qBodyMax });
-    txt(ctx, stText, x + maxW, y, 11 * s, stCol, { align: 'right', bold: true, maxPx: qBodyMax });
-    y += pLh;
-  }
-
-  y += 4 * s;
-  divider(ctx, x, y, maxW, accent);
+  divider(ctx, x, y, maxW, setDef.color);
   y += 8 * s;
+  const wornCnt = equippedSetCount(state.equipment, setDef.id);
+  txt(ctx, fit(ctx, `${setDef.name} 3세트 (${wornCnt}/3 착용)`, maxW, 12.5 * s, true, false, qMax), x, y, 12.5 * s, setDef.color, { bold: true, maxPx: qMax });
+  y += fontPx(12.5 * s, qMax) + 4 * s;
+  const effLh = fontPx(11 * s, qBodyMax) + 3 * s;
+  for (const ln of wrap(ctx, `${setDef.effectName}: ${setDef.effectDesc}`, maxW, 11 * s, true, qBodyMax).slice(0, 3)) {
+    txt(ctx, ln, x, y, 11 * s, wornCnt >= 3 ? T.ok : T.text, { bold: true, maxPx: qBodyMax });
+    y += effLh;
+  }
+  y += 4 * s;
+  divider(ctx, x, y, maxW, 'rgba(201,160,82,0.45)');
+  y += 7 * s;
+  txt(ctx, '보유 재료 (창고 + 가방)', x, y, 11.5 * s, T.goldHi, { bold: true, maxPx: qMax });
+  y += fontPx(11.5 * s, qMax) + 5 * s;
 
-  // 창고 보유 재료 2열 요약
-  txt(ctx, '보유 재료 (창고)', x, y, 11.5 * s, T.goldHi, { bold: true, maxPx: qBodyMax });
-  y += fontPx(11.5 * s, qBodyMax) + 4 * s;
-  const mFs = (UI.compact ? 9.5 : 10.5) * s;
-  const mMax = 11.5;
-  const mLh = fontPx(mFs, mMax) + 3.5 * s;
-  const colW = (maxW - 10 * s) / 2;
-  const sorted = [...MATERIAL_IDS].sort((a, b) => (mats[b] ?? 0) - (mats[a] ?? 0));
-  sorted.forEach((mid, idx) => {
+  const mf = (UI.compact ? 9.5 : 10.5) * s;
+  const mMax = Math.max(8.5, Math.floor((r.y + r.h - y - 10) / 7.5));
+  const mlh = fontPx(mf, mMax) + 3 * s;
+  const colW = (maxW - 8 * s) / 2;
+  const sortedMats = [...MATERIAL_IDS].sort((a, b) => (info.mats[b] ?? 0) - (info.mats[a] ?? 0));
+  sortedMats.forEach((id, idx) => {
     const col = idx % 2;
     const row = Math.floor(idx / 2);
-    const my = y + row * mLh;
-    if (my + mLh > r.y + r.h - 6) return;
-    const mx = x + col * (colW + 10 * s);
-    const cnt = mats[mid] ?? 0;
-    txt(ctx, fit(ctx, shortMatName(mid), colW - 22 * s, mFs, cnt > 0, false, mMax), mx, my, mFs, cnt > 0 ? T.text : T.textFaint, { bold: cnt > 0, maxPx: mMax });
-    txt(ctx, `${cnt}`, mx + colW, my, mFs, cnt > 0 ? T.goldHi : T.textFaint, { align: 'right', bold: cnt > 0, maxPx: mMax });
+    const ry = y + row * mlh;
+    if (ry + mlh > r.y + r.h - 6) return;
+    const mx = x + col * (colW + 8 * s);
+    const cnt = info.mats[id] ?? 0;
+    txt(ctx, fit(ctx, matShortName(id), colW - 24 * s, mf, cnt > 0, false, mMax), mx, ry, mf, cnt > 0 ? T.text : T.textFaint, { bold: cnt > 0, maxPx: mMax });
+    txt(ctx, `${cnt}`, mx + colW, ry, mf, cnt > 0 ? T.goldHi : T.textFaint, { align: 'right', bold: cnt > 0, maxPx: mMax });
   });
   ctx.restore();
 }
@@ -1745,6 +1738,7 @@ function drawQuestPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: Ga
   const id = ui.merchant;
   const def = MERCHANTS[id];
   const st = info.merchants[id];
+  const qItems = questInventory(state, info);
   panel(ctx, r, { accent: def.color });
   const x = r.x + 12;
   const maxW = r.w - 24;
@@ -1794,30 +1788,29 @@ function drawQuestPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: Ga
     txt(ctx, ln, x, y, 13 * s, T.text, { bold: true, maxPx: qMax });
     y += qtLh;
   }
-  const have = q.kind === 'fetch' ? fetchHave(stashItems(state), q) : st.progress;
-  const done = questDone(st, q, stashItems(state));
-  txt(ctx, q.kind === 'fetch' ? `창고에 ${Math.min(have, q.count)}/${q.count}개` : `처치 ${have}/${q.count}`, x, y + 2 * s, 12 * s, done ? T.ok : T.text, { bold: true, maxPx: qMax });
+  const have = q.kind === 'fetch' ? fetchHave(qItems, q) : st.progress;
+  const done = questDone(st, q, qItems);
+  txt(ctx, q.kind === 'fetch' ? `보유 ${Math.min(have, q.count)}/${q.count}개` : `처치 ${have}/${q.count}`, x, y + 2 * s, 12 * s, done ? T.ok : T.text, { bold: true, maxPx: qMax });
   y += fontPx(12 * s, qMax) + 5 * s;
   meter(ctx, x, y, maxW, 5 * s, Math.min(1, have / Math.max(1, q.count)), done ? '#7fc05a' : T.bronze, `quest.${id}`);
   y += 10 * s;
   txt(ctx, `보상: 우호도 +${q.affinity} · ${q.gold}골드`, x, y, 11 * s, T.goldHi, { bold: true, maxPx: qBodyMax });
   y += fontPx(11 * s, qBodyMax) + 4 * s;
-  const hint = q.kind === 'kill' ? '처치 수는 탈출에 성공해야 반영된다' : '창고에 있는 물건을 낸다 (등급 무관)';
+  const hint = q.kind === 'kill' ? '처치 수는 탈출에 성공해야 반영된다' : '창고·가방에 있는 물건을 낸다 (등급 무관)';
   if (y + fontPx(10 * s, qBodyMax) < M.questBtn.y - 4) txt(ctx, fit(ctx, hint, maxW, 10 * s, false, false, qBodyMax), x, y, 10 * s, T.textFaint, { maxPx: qBodyMax });
   ctx.restore();
   button(ctx, M.questBtn, done ? (q.kind === 'fetch' ? '물건 내기 · 의뢰 완료' : '보고 · 의뢰 완료') : '아직 끝나지 않았다', { s, kind: done ? 'primary' : 'normal', disabled: !done });
 }
 
 export type MerchHit =
-  | { kind: 'merchant'; id: MerchantId | 'jeweler' }
-  | { kind: 'jewelSet'; setId: JewelSetId }
-  | { kind: 'craft' }
+  | { kind: 'merchant'; id: MerchantTabId }
   | { kind: 'mode'; mode: 'buy' | 'sell' }
   | { kind: 'select'; key: string }
   | { kind: 'page'; delta: number }
   | { kind: 'buy' }
   | { kind: 'sell' }
   | { kind: 'sellValuables' }
+  | { kind: 'craft' }
   | { kind: 'quest' }
   | { kind: 'adRestock' }
   | { kind: 'daily' }
@@ -1825,17 +1818,24 @@ export type MerchHit =
 
 export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: number, h: number, x: number, y: number): MerchHit {
   const M = merchLayout(w, h);
-  for (let i = 0; i < MERCHANT_IDS.length; i++) if (inRect(M.cards[i], x, y)) return { kind: 'merchant', id: MERCHANT_IDS[i] };
-  if (inRect(M.cards[3], x, y)) return { kind: 'merchant', id: 'jeweler' };
+  for (let i = 0; i < MERCHANT_TAB_IDS.length; i++) if (inRect(M.cards[i], x, y)) return { kind: 'merchant', id: MERCHANT_TAB_IDS[i] };
+
   if (ui.merchant === 'jeweler') {
-    for (let i = 0; i < JEWEL_SET_IDS.length; i++) if (inRect(M.setTabs[i], x, y)) return { kind: 'jewelSet', setId: JEWEL_SET_IDS[i] };
+    const pages = Math.max(1, Math.ceil(JEWEL_RECIPES.length / M.rowsPerPage));
+    if (pages > 1) {
+      if (inRect(M.prev, x, y)) return { kind: 'page', delta: -1 };
+      if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
+    }
     if (inRect(M.action, x, y)) return { kind: 'craft' };
-    const recipes = jewelRecipesForSet(ui.jewelSet);
-    for (let i = 0; i < recipes.length; i++) {
-      if (inRect(rowRectM(M, i), x, y)) return { kind: 'select', key: recipes[i].baseId };
+    const page = Math.min(ui.page, pages - 1);
+    const start = page * M.rowsPerPage;
+    for (let i = 0; i < M.rowsPerPage; i++) {
+      const rec = JEWEL_RECIPES[start + i];
+      if (rec !== undefined && inRect(rowRectM(M, i), x, y)) return { kind: 'select', key: rec.baseId };
     }
     return null;
   }
+
   if (inRect(M.modeBuy, x, y)) return { kind: 'mode', mode: 'buy' };
   if (inRect(M.modeSell, x, y)) return { kind: 'mode', mode: 'sell' };
   if (inRect(M.prev, x, y)) return { kind: 'page', delta: -1 };
@@ -1857,7 +1857,7 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
   return null;
 }
 
-/** 구매·제작 연출 위치 (구매/제작 버튼 가운데) */
+/** 구매·제작 연출 위치 (하단 행동 버튼 가운데) */
 export function merchFxPoint(w: number, h: number): { x: number; y: number; s: number } {
   const M = merchLayout(w, h);
   return { x: M.action.x + M.action.w / 2, y: M.action.y, s: M.s };

@@ -27,7 +27,7 @@ export interface TrackerLayout {
   box: Rect;
 }
 
-export function trackerLayout(w: number, h: number, _top: number): TrackerLayout {
+export function trackerLayout(w: number, h: number, _top: number, count = 5): TrackerLayout {
   const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.2, w / 1100));
   const pad = UI.touch ? 10 : 12;
   const cw = (UI.compact ? 96 : 108) * s;
@@ -35,14 +35,15 @@ export function trackerLayout(w: number, h: number, _top: number): TrackerLayout
   // 오른쪽 영역에 퀘스트 진행도 배치 (모바일은 전체화면 버튼 바로 아래, PC는 오른쪽 위 끝)
   const cy = UI.touch ? 10 + MIN_TOUCH + 6 : 12;
   const chip = { x: w - pad - cw, y: cy, w: cw, h: ch };
-  const bw = Math.min(w * 0.44, 300 * s);
-  const box = { x: Math.max(8, w - pad - bw), y: chip.y + chip.h + 4, w: bw, h: Math.min(h - chip.y - chip.h - 12, (UI.compact ? 150 : 158) * s) };
+  const bw = Math.min(w * 0.46, 310 * s);
+  const wantH = ((UI.compact ? 42 : 44) * Math.max(3, count) + 34) * s;
+  const box = { x: Math.max(8, w - pad - bw), y: chip.y + chip.h + 4, w: bw, h: Math.min(h - chip.y - chip.h - 12, wantH) };
   return { chip, box };
 }
 
 /** 탐험 화면: 접힌 칩 (의뢰 n/3 · 탈출하면 완료 가능한 수) + 펼쳤으면 목록 */
 export function drawQuestTracker(ctx: CanvasRenderingContext2D, w: number, h: number, top: number, rows: readonly QuestRow[], open: boolean): void {
-  const L = trackerLayout(w, h, top);
+  const L = trackerLayout(w, h, top, rows.length);
   const s = UI.compact ? 1 : L.chip.h / 28;
   const live = rows.filter((r) => !r.finished);
   const soon = live.filter((r) => r.have + r.pending >= r.need).length;
@@ -70,11 +71,12 @@ interface PopupLayout {
 
 function popupLayout(w: number, h: number, n: number): PopupLayout {
   const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.25, Math.min(w / 1100, h / 640)));
-  const bw = Math.min(w - 24, 520 * s);
-  const rowH = (UI.compact ? 58 : 54) * s;
-  const bh = Math.min(h - 24, 70 * s + n * rowH + 40 * s);
+  const bw = Math.min(w - 24, 530 * s);
+  const maxListH = Math.max(120, h - 24 - 96 * s);
+  const rowH = Math.min((UI.compact ? 56 : 54) * s, maxListH / Math.max(1, n));
+  const bh = Math.min(h - 24, 58 * s + n * rowH + 34 * s);
   const box = { x: (w - bw) / 2, y: (h - bh) / 2, w: bw, h: bh };
-  const list = { x: box.x + 14 * s, y: box.y + 46 * s, w: bw - 28 * s, h: n * rowH };
+  const list = { x: box.x + 14 * s, y: box.y + 44 * s, w: bw - 28 * s, h: n * rowH };
   const close = { x: box.x + bw - (UI.touch ? MIN_TOUCH : 36 * s) - 6, y: box.y + 6, w: UI.touch ? MIN_TOUCH : 36 * s, h: UI.touch ? MIN_TOUCH : 32 * s };
   const dw = (UI.compact ? 76 : 70) * s;
   const done = Array.from({ length: n }, (_, i) => ({ x: list.x + list.w - dw, y: list.y + i * rowH + 8 * s, w: dw, h: Math.max(UI.touch ? 40 : 0, rowH - 20 * s) }));

@@ -1,15 +1,15 @@
-// 로비 상인 3명: 포션 상인 · 무기 상인 · 방어구 상인.
+// 로비 상인 5명: 포션 상인 · 무기 상인 · 방어구 상인 · 마법 서적상 · 암시장 중개인 (+ 제작 NPC 보석 세공사 오린).
 // 장비는 레어까지만 팔고, 우호도가 오를수록 더 높은 등급(커먼 → 언커먼 → 레어)을 들여놓는다.
 // 우호도는 상인이 주는 의뢰(잡템 가져오기 · 몬스터 처치)를 끝내면 오른다.
 // 입고는 판이 끝날 때마다 바뀐다. 지금은 브라우저에서 굴리고, Firebase 연동 후에는 서버가 정한다.
 import type { ItemId, MonsterKind } from './sim/data';
-import { MONSTERS } from './sim/data';
-import { baseIdsWhere, isPlayableBase, itemBase, ITEM_BASES, itemValue, RARITIES, RARITY_LABEL, rollItemOf, type LootCtx } from './sim/items';
+import { isWeaponId, MONSTERS, WEAPONS } from './sim/data';
+import { baseIdsWhere, COMMON_MATERIAL_IDS, isPlayableBase, itemBase, ITEM_BASES, itemValue, makeItem, RARITIES, RARITY_LABEL, rollItemOf, type LootCtx } from './sim/items';
 import { ITEM_SET_BY_BASE } from './sim/sets';
 import type { Item, Rarity } from './sim/types';
 
-export type MerchantId = 'potion' | 'weapon' | 'armor';
-export const MERCHANT_IDS: readonly MerchantId[] = ['potion', 'weapon', 'armor'];
+export type MerchantId = 'potion' | 'weapon' | 'armor' | 'arcane' | 'broker';
+export const MERCHANT_IDS: readonly MerchantId[] = ['potion', 'weapon', 'armor', 'arcane', 'broker'];
 
 export type QuestDef =
   | { kind: 'fetch'; baseId: string; count: number; affinity: number; gold: number }
@@ -33,6 +33,11 @@ export interface MerchantDef {
 
 const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b));
 const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && isPlayableBase(b)).filter((id) => !(id in ITEM_SET_BY_BASE));
+const ARCANE_IDS = [
+  ...baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b)).filter((id) => isWeaponId(id) && WEAPONS[id].ranged),
+  ...baseIdsWhere((b) => b.material === 'cloth' && isPlayableBase(b)),
+].filter((id) => !(id in ITEM_SET_BY_BASE));
+const BROKER_IDS = baseIdsWhere((b) => (b.slot === 'ring' || b.slot === 'neck' || b.slot === 'bag') && isPlayableBase(b)).filter((id) => !(id in ITEM_SET_BY_BASE));
 
 export const MERCHANTS: Record<MerchantId, MerchantDef> = {
   potion: {
@@ -84,6 +89,36 @@ export const MERCHANTS: Record<MerchantId, MerchantDef> = {
       { kind: 'kill', monster: 'skeletonArcher', count: 4, affinity: 80, gold: 150 },
     ],
   },
+  arcane: {
+    name: '마법 서적상 셀렌',
+    title: '마법·원거리 상인',
+    color: '#72d8ff',
+    greeting: '활시위와 비전 룬은 같은 결이지. 지팡이·마도서·활과 가벼운 천 갑옷을 들여온다.',
+    pool: ARCANE_IDS,
+    stockSize: 6,
+    consumables: [],
+    quests: [
+      { kind: 'kill', monster: 'cultist', count: 2, affinity: 40, gold: 70 },
+      { kind: 'fetch', baseId: 'manaCrystal', count: 1, affinity: 60, gold: 110 },
+      { kind: 'kill', monster: 'wraith', count: 3, affinity: 80, gold: 150 },
+      { kind: 'fetch', baseId: 'ancientScroll', count: 2, affinity: 100, gold: 240 },
+    ],
+  },
+  broker: {
+    name: '암시장 중개인 마르코',
+    title: '장신구·재료 중개인',
+    color: '#ffd24a',
+    greeting: '반지·목걸이·배낭에 귀한 재료까지. 보물을 넘기면 시세보다 후하게 쳐 주지.',
+    pool: BROKER_IDS,
+    stockSize: 4,
+    consumables: [{ id: 'key', price: 120 }],
+    quests: [
+      { kind: 'fetch', baseId: 'silverCoins', count: 2, affinity: 40, gold: 65 },
+      { kind: 'kill', monster: 'orc', count: 3, affinity: 60, gold: 110 },
+      { kind: 'fetch', baseId: 'sapphire', count: 1, affinity: 80, gold: 160 },
+      { kind: 'kill', monster: 'mimic', count: 1, affinity: 100, gold: 280 },
+    ],
+  },
 };
 
 // ---- 우호도 ----------------------------------------------------------------
@@ -101,6 +136,8 @@ const LEVEL_WEIGHTS: readonly (readonly number[])[] = [
 ];
 /** 포션 상인 레벨별 할인(%) */
 const POTION_DISCOUNT: readonly number[] = [0, 10, 20];
+/** 암시장 중개인 마르코 우호도별 보물(잡템) 판매가 추가 보너스(%) */
+const BROKER_VALUABLE_BONUS: readonly number[] = [5, 12, 20];
 
 export function affinityLevel(affinity: number): number {
   let lv = 1;
@@ -118,11 +155,17 @@ export function rarityCap(affinity: number): Rarity {
   return LEVEL_CAP[affinityLevel(affinity) - 1];
 }
 
+/** 암시장 중개인 마르코 우호도 → 보물 판매가 추가 +% (은신처 보물 감정대와 합산) */
+export function brokerValuableBonusPct(affinity: number): number {
+  return BROKER_VALUABLE_BONUS[affinityLevel(affinity) - 1] ?? 5;
+}
+
 /** 이 레벨에서 상인이 주는 혜택 한 줄 */
 export function levelPerk(id: MerchantId, affinity: number): string {
   const lv = affinityLevel(affinity);
   if (id === 'potion') return lv === 1 ? '정가' : `소모품 ${POTION_DISCOUNT[lv - 1]}% 할인`;
   const cap = rarityCap(affinity);
+  if (id === 'broker') return `${RARITY_LABEL[cap]} · 보물 판매가 +${brokerValuableBonusPct(affinity)}%`;
   return `${RARITY_LABEL[cap]}까지 판매`;
 }
 
@@ -178,7 +221,20 @@ export function rollStock(id: MerchantId, affinity: number): Item[] {
     out[out.length - 1] = rollItemOf(ctx, ['backpack', 'scoutPack', 'expeditionPack'], out[out.length - 1].rarity);
   }
   // 좋은 물건이 위로
-  return out.sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) || itemValue(b) - itemValue(a));
+  out.sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) || itemValue(b) - itemValue(a));
+  // 암시장 중개인 마르코: 일반 제작 재료 2종(각 2~3개)을 매 판 소량 함께 들여놓는다
+  if (id === 'broker' && COMMON_MATERIAL_IDS.length > 0) {
+    const picked: string[] = [];
+    for (let k = 0; k < 2; k++) {
+      const cand = COMMON_MATERIAL_IDS.filter((m) => !picked.includes(m));
+      const pool = cand.length > 0 ? cand : COMMON_MATERIAL_IDS;
+      const matId = pool[Math.floor(Math.random() * pool.length)];
+      picked.push(matId);
+      const cnt = 2 + Math.floor(Math.random() * 2);
+      out.push(makeItem(ctx, matId, 'plain', cnt));
+    }
+  }
+  return out;
 }
 
 /** 장비 구매 가격: 가치의 3배 */
