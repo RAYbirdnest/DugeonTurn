@@ -3,12 +3,12 @@
 // 확률형: 스탯이 높을수록 성공률이 오른다 (나이트메어는 -15%p)
 // 결과는 체력 회복·피해 · 아이템(발밑 더미) · 열쇠 · 이 판 버프·저주 · 소음 · 기습 · 지도 공개.
 // 한 번 고르면 그 자리는 끝난다. '그냥 지나간다'는 창만 닫는다 (다시 와서 고를 수 있다).
-import { hurtHero, startEncounter } from './combat';
+import { applyDebuff, hurtHero, startEncounter } from './combat';
 import { CLASSES, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import { defOf } from './monsters';
 import { createMonster } from './dungeon';
 import { addTrainXp } from './camp';
-import { addToBag, giveHere, recomputeHero } from './inventory';
+import { addToBag, giveHere, pouchGold, recomputeHero, spendPouchGold } from './inventory';
 import { COMMON_MATERIAL_IDS, makeItem, rewardItems } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { Stats } from './stats';
@@ -37,6 +37,17 @@ export const SITE_INFO: Record<SiteKind, SiteInfo> = {
   fallen: { name: '쓰러진 모험가', desc: '먼저 온 누군가가 벽에 기댄 채 숨을 거두었다. 짐이 그대로다.', glyph: '유', color: '#a8b0b8' },
   cache: { name: '무너진 보급 창고', desc: '무너진 판자 너머로 상자 몇 개가 보인다. 틈새가 좁다.', glyph: '창', color: '#b88a4a' },
   mirror: { name: '검은 거울', desc: '벽에 걸린 검은 거울에 던전의 다른 곳이 어른거린다.', glyph: '경', color: '#9a7ae0' },
+  // ---- v0.57 신규 이벤트 10종 (총 22종) ----
+  bloodChalice: { name: '피의 성배', desc: '검붉은 액체가 넘실대는 은빛 성배가 제단 위에 놓여 있다.', glyph: '배', color: '#d84a62' },
+  alchemyLab: { name: '무너진 연금술실', desc: '깨진 플라스크와 약초 가루 사이로 쓸 만한 시약이 남아 있다.', glyph: '연', color: '#68d488' },
+  ancientTablet: { name: '고대 석판', desc: '전투의 비기가 새겨진 석판이 희미한 푸른 빛을 뿜는다.', glyph: '비', color: '#72b8ff' },
+  fieldAnvil: { name: '떠돌이 대장장이의 모루', desc: '누군가 던전 한복판에 두고 간 야전 모루와 숫돌이다.', glyph: '모', color: '#e09848' },
+  whisperWell: { name: '속삭이는 우물', desc: '어두운 우물 아래에서 잔잔한 물소리와 속삭임이 들려온다.', glyph: '우', color: '#5ec8d8' },
+  thornAltar: { name: '가시덩굴 제단', desc: '붉은 가시덩굴이 얽힌 제단 안쪽에 빛나는 물건이 보인다.', glyph: '가', color: '#c45878' },
+  ghostChess: { name: '유령의 체스판', desc: '대리석 체스판 위의 말들이 주인을 기다리듯 서 있다.', glyph: '체', color: '#b4a0f0' },
+  frozenReliquary: { name: '얼어붙은 성유물함', desc: '성에가 두껍게 낀 성유물함에서 차가운 기운이 뿜어져 나온다.', glyph: '함', color: '#8ad8ff' },
+  smugglerStash: { name: '밀수꾼의 비밀 창고', desc: '벽돌 틈새 뒤로 자물쇠가 걸린 밀수꾼의 은닉처가 보인다.', glyph: '밀', color: '#e6be5a' },
+  knightGrave: { name: '전몰 기사의 묘비', desc: '부러진 검이 꽂힌 낡은 무덤. 아직 온전한 장비가 곁에 놓여 있다.', glyph: '묘', color: '#b8b0a0' },
 };
 
 type StatKey = keyof Stats;
@@ -54,6 +65,8 @@ interface OptDef {
   chance?: { stat: StatKey; base: number; per: number };
   /** 체력 비용 (현재 체력 %) */
   hpCost?: number;
+  /** 골드 주머니 비용 */
+  goldCost?: number;
   /** 결과 미리보기 */
   hint: string;
 }
@@ -108,6 +121,46 @@ const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
     { label: '들여다본다', chance: { stat: 'int', base: 15, per: 2 }, hint: '성공: 보스방·잠긴 방·탈출구가 지도에 드러난다 · 실패: 거울 속 환영이 기습' },
     { label: '깨뜨린다', gate: { stat: 'str', min: 20 }, hint: '거울 뒤의 보물 1개 (레어 이상) · 소음' },
   ],
+  bloodChalice: [
+    { label: '마신다', chance: { stat: 'wil', base: 18, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +12% · 실패: 출혈 (6초)' },
+    { label: '성배를 챙긴다', gate: { stat: 'dex', min: 21 }, hint: '매우 희귀 보물 1개 획득' },
+  ],
+  alchemyLab: [
+    { label: '시약을 조합한다', gate: { stat: 'int', min: 20 }, hint: '회복 물약 2개 제작' },
+    { label: '잔해를 뒤진다', chance: { stat: 'det', base: 20, per: 2 }, hint: '성공: 재료 3개 · 실패: 독가스 (체력 10% 피해)' },
+  ],
+  ancientTablet: [
+    { label: '비문을 해독한다', gate: { stat: 'int', min: 21 }, hint: '이 판 동안 스킬 쿨타임 -15%' },
+    { label: '탁본을 뜬다', hint: '보물 1개 · 소음 (주변 몬스터가 깨어남)' },
+  ],
+  fieldAnvil: [
+    { label: '무기를 벼린다', gate: { stat: 'str', min: 20 }, hint: '이 판 동안 주는 피해 +10%' },
+    { label: '고철을 줍는다', hint: '철 조각·고블린 톱니 등 제작 재료 2~3개' },
+  ],
+  whisperWell: [
+    { label: '동전을 던진다', goldCost: 20, hint: '골드 주머니 20G → 이 판 동안 행운 +80 · 치명타 피해 +10%' },
+    { label: '물을 길어 마신다', chance: { stat: 'vit', base: 20, per: 2 }, hint: '성공: 체력 20% 회복 + 출혈·독 해제 · 실패: 둔화 (5초)' },
+  ],
+  thornAltar: [
+    { label: '피를 흘려 바친다', hpCost: 20, hint: '현재 체력 20% → 희귀 이상 장비 1개' },
+    { label: '가시를 베어낸다', gate: { stat: 'str', min: 21 }, hint: '독샘 2개 + 일반 재료 1개' },
+  ],
+  ghostChess: [
+    { label: '한 수를 둔다', gate: { stat: 'int', min: 20 }, hint: '보물 2개 획득' },
+    { label: '판을 뒤엎는다', chance: { stat: 'agi', base: 18, per: 2 }, hint: '성공: 녹슨 열쇠 1개 · 실패: 망령 기습' },
+  ],
+  frozenReliquary: [
+    { label: '힘으로 부순다', gate: { stat: 'str', min: 22 }, hint: '매우 희귀 이상 장비 1개 · 큰 소음' },
+    { label: '성수를 뿌린다', gate: { stat: 'wil', min: 20 }, hint: '이 판 동안 받는 상태이상 지속 -25% · 출혈·독·화상 해제' },
+  ],
+  smugglerStash: [
+    { label: '틈새를 비집는다', gate: { stat: 'agi', min: 21 }, hint: '금화 45G + 보물 1개' },
+    { label: '자물쇠를 딴다', chance: { stat: 'dex', base: 12, per: 2 }, hint: '성공: 녹슨 열쇠 1개 + 재료 2개 · 실패: 함정 (체력 10% 피해)' },
+  ],
+  knightGrave: [
+    { label: '묵념하고 기도한다', gate: { stat: 'wil', min: 19 }, hint: '이 판 동안 받는 피해 -8%' },
+    { label: '부장품을 거둔다', chance: { stat: 'det', base: 18, per: 2 }, hint: '성공: 희귀 이상 장비 1개 · 실패: 이 판 최대 체력 -8%' },
+  ],
 };
 
 export interface SiteOptionView {
@@ -139,6 +192,9 @@ export function siteOptions(state: GameState, site: Site): SiteOptionView[] {
     } else if (o.hpCost !== undefined) {
       ok = h.hp > 1;
       cond = `체력 -${Math.max(1, pct(h.hp, o.hpCost))}`;
+    } else if (o.goldCost !== undefined) {
+      ok = pouchGold(state) >= o.goldCost;
+      cond = `골드 주머니 ${o.goldCost}G (보유 ${pouchGold(state)}G)`;
     }
     return { label: o.label, cond, hint: o.hint, ok };
   });
@@ -201,7 +257,7 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         const cost = Math.max(1, pct(h.hp, 25));
         h.hp = Math.max(1, h.hp - cost);
         const items = rewardItems(state, 1, 'rare', 'equip');
-        const upChance = state.difficulty === 'nightmare' ? 35 : 15;
+        const upChance = state.difficulty === 'nightmare' ? 20 : 6;
         if (items[0].rarity === 'rare' && rngPercent(state) < upChance) {
           items[0] = rewardItems(state, 1, 'legendary', 'equip')[0];
         }
@@ -377,6 +433,141 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         giveHere(state, `${name} 뒤`, rewardItems(state, 1, 'rare', 'valuable'));
       }
       return;
+    case 'bloodChalice':
+      if (opt === 0) {
+        if (ok) {
+          h.buffPower = (h.buffPower ?? 0) + 12;
+          say(state, `${name}: 피의 기운이 끓어오른다 · 이 판 동안 주는 피해 +12%`);
+        } else {
+          h.debuffs ??= [];
+          applyDebuff(h.debuffs, { kind: 'bleed', ticks: 60, power: 4 }, -(h.gear.debuffResPct ?? 0));
+          say(state, `${name}: 핏빛 독기에 목이 타오른다 · 출혈 6초`);
+        }
+      } else {
+        say(state, `${name}: 성배를 조심히 비워 챙겼다`);
+        giveHere(state, `${name}`, rewardItems(state, 1, 'rare', 'valuable'));
+      }
+      return;
+    case 'alchemyLab':
+      if (opt === 0) {
+        const potions = makeItem(state, 'potion', 'common', 2);
+        if (addToBag(state, potions) !== 'all') giveHere(state, `${name} 시약`, [potions]);
+        say(state, `${name}: 시약을 정제했다 · 회복 물약 +2`);
+      } else if (ok) {
+        const mats = Array.from({ length: 3 }, () => makeItem(state, COMMON_MATERIAL_IDS[Math.floor(rngNext(state) * COMMON_MATERIAL_IDS.length)], 'common', 1));
+        say(state, `${name}: 온전한 재료 3개를 건졌다`);
+        giveHere(state, `${name} 잔해`, mats);
+      } else {
+        const dmg = Math.max(1, pct(h.maxHp, 10));
+        say(state, `${name}: 깨진 병에서 독가스가 퍼졌다 · 피해 ${dmg}`);
+        hurtHero(state, dmg, '연금술실의 독가스를 마셨다');
+      }
+      return;
+    case 'ancientTablet':
+      if (opt === 0) {
+        h.buffCdrPct = Math.min(25, (h.buffCdrPct ?? 0) + 15);
+        recomputeHero(state);
+        say(state, `${name}: 고대의 비기를 깨우쳤다 · 이 판 동안 스킬 쿨타임 -15%`);
+      } else {
+        const woke = wake(state, 10);
+        say(state, `${name}: 탁본을 떠냈다${woke > 0 ? ` · 소리에 ${woke}마리가 깨어났다` : ''}`);
+        giveHere(state, `${name}`, rewardItems(state, 1, 'uncommon', 'valuable'));
+      }
+      return;
+    case 'fieldAnvil':
+      if (opt === 0) {
+        h.buffPower = (h.buffPower ?? 0) + 10;
+        say(state, `${name}: 무기를 날카롭게 벼렸다 · 이 판 동안 주는 피해 +10%`);
+      } else {
+        const forgeMats = ['ironScrap', 'goblinGear', 'cursedPlate'] as const;
+        const n = 2 + (rngNext(state) < 0.5 ? 1 : 0);
+        const mats = Array.from({ length: n }, () => makeItem(state, forgeMats[Math.floor(rngNext(state) * forgeMats.length)], 'common', 1));
+        say(state, `${name}: 쓸 만한 금속 재료 ${n}개를 주웠다`);
+        giveHere(state, `${name} 고철`, mats);
+      }
+      return;
+    case 'whisperWell':
+      if (opt === 0) {
+        if (!spendPouchGold(state, 20)) return;
+        h.buffLuck = Math.min(200, (h.buffLuck ?? 0) + 80);
+        h.buffCritPct = Math.min(25, (h.buffCritPct ?? 0) + 10);
+        recomputeHero(state);
+        say(state, `${name}: 우물이 금빛으로 반짝인다 · 이 판 행운 +80 · 치명타 피해 +10%`);
+      } else if (ok) {
+        const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 20));
+        h.hp += heal;
+        h.debuffs = (h.debuffs ?? []).filter((d) => d.kind !== 'bleed' && d.kind !== 'poison');
+        say(state, `${name}: 맑은 물이 기운을 북돋는다 · 체력 +${heal} · 출혈·독 해제`, heal);
+      } else {
+        h.debuffs ??= [];
+        applyDebuff(h.debuffs, { kind: 'slow', ticks: 50, power: 0 }, -(h.gear.debuffResPct ?? 0));
+        say(state, `${name}: 한기가 온몸에 스민다 · 둔화 5초`);
+      }
+      return;
+    case 'thornAltar':
+      if (opt === 0) {
+        const cost = Math.max(1, pct(h.hp, 20));
+        h.hp = Math.max(1, h.hp - cost);
+        say(state, `${name}: 가시에 피를 바쳤다 (체력 -${cost})`);
+        giveHere(state, `${name}의 대가`, rewardItems(state, 1, 'uncommon', 'equip'));
+      } else {
+        const extra = COMMON_MATERIAL_IDS[Math.floor(rngNext(state) * COMMON_MATERIAL_IDS.length)];
+        say(state, `${name}: 가시덩굴을 베어 독샘과 재료를 챙겼다`);
+        giveHere(state, `${name}`, [makeItem(state, 'venomGland', 'common', 2), makeItem(state, extra, 'common', 1)]);
+      }
+      return;
+    case 'ghostChess':
+      if (opt === 0) {
+        say(state, `${name}: 완벽한 외통수다 · 체스판 아래 숨겨진 보물이 열렸다`);
+        giveHere(state, `${name} 보상`, rewardItems(state, 2, 'uncommon', 'valuable'));
+      } else if (ok) {
+        say(state, `${name}: 무너진 판 속에서 녹슨 열쇠를 집어 들었다`);
+        giveHere(state, `${name}`, [makeItem(state, 'key')]);
+      } else {
+        say(state, `${name}: 분노한 체스판의 망령이 덮쳐 온다!`);
+        ambush(state, 'wraith');
+      }
+      return;
+    case 'frozenReliquary':
+      if (opt === 0) {
+        const woke = wake(state, 14);
+        say(state, `${name}: 얼어붙은 석관을 부쉈다 · 쾅!${woke > 0 ? ` ${woke}마리가 깨어났다` : ''}`);
+        giveHere(state, `${name}`, rewardItems(state, 1, 'rare', 'equip'));
+      } else {
+        h.buffDebuffResPct = Math.min(40, (h.buffDebuffResPct ?? 0) + 25);
+        h.debuffs = (h.debuffs ?? []).filter((d) => d.kind !== 'bleed' && d.kind !== 'poison' && d.kind !== 'burn');
+        recomputeHero(state);
+        say(state, `${name}: 성스러운 축복이 깃든다 · 이 판 상태이상 지속 -25% · 출혈·독·화상 해제`);
+      }
+      return;
+    case 'smugglerStash':
+      if (opt === 0) {
+        say(state, `${name}: 좁은 틈새에서 밀수꾼의 금화와 보물을 꺼냈다`);
+        giveHere(state, `${name}`, [makeItem(state, 'dungeonGold', 'common', 45), ...rewardItems(state, 1, 'uncommon', 'valuable')]);
+      } else if (ok) {
+        const mats = Array.from({ length: 2 }, () => makeItem(state, COMMON_MATERIAL_IDS[Math.floor(rngNext(state) * COMMON_MATERIAL_IDS.length)], 'common', 1));
+        say(state, `${name}: 자물쇠를 따고 열쇠와 재료를 챙겼다`);
+        giveHere(state, `${name}`, [makeItem(state, 'key'), ...mats]);
+      } else {
+        const dmg = Math.max(1, pct(h.maxHp, 10));
+        say(state, `${name}: 숨겨진 칼날 함정이 튀어나왔다! 피해 ${dmg}`);
+        hurtHero(state, dmg, '밀수꾼 창고의 함정에 걸렸다');
+      }
+      return;
+    case 'knightGrave':
+      if (opt === 0) {
+        h.buffArmorPct = Math.min(16, (h.buffArmorPct ?? 0) + 8);
+        recomputeHero(state);
+        say(state, `${name}: 기사의 영혼이 가호를 내린다 · 이 판 동안 받는 피해 -8%`);
+      } else if (ok) {
+        say(state, `${name}: 녹슨 갑옷 사이에서 온전한 장비를 찾았다`);
+        giveHere(state, `${name} 부장품`, rewardItems(state, 1, 'uncommon', 'equip'));
+      } else {
+        h.hpCutPct = Math.min(40, h.hpCutPct + 8);
+        recomputeHero(state);
+        say(state, `${name}: 도굴의 저주가 서린다 · 이 판 최대 체력 -8%`);
+      }
+      return;
   }
 }
 
@@ -404,10 +595,10 @@ function wake(state: GameState, radius: number): number {
 }
 
 /** 함정: 옆 칸에 엘리트가 나타나 기습한다 */
-function ambush(state: GameState): void {
+function ambush(state: GameState, forcedKind?: MonsterKind): void {
   const h = state.hero;
   const kinds: readonly MonsterKind[] = MONSTER_KIND_LIST;
-  const kind = kinds[Math.floor(rngNext(state) * kinds.length)];
+  const kind = forcedKind ?? kinds[Math.floor(rngNext(state) * kinds.length)];
   for (const [dx, dy] of [
     [1, 0],
     [-1, 0],

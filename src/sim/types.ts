@@ -236,8 +236,30 @@ export interface Container {
   tier?: 'vault' | 'hidden';
 }
 
-/** 던전 이벤트 종류 (스탯 조건이 붙은 선택지) */
-export type SiteKind = 'altar' | 'fountain' | 'rubble' | 'strongbox' | 'prisoner' | 'runes' | 'campfire' | 'demon' | 'shrine' | 'fallen' | 'cache' | 'mirror';
+/** 던전 이벤트 종류 (22종 · 스탯 조건·확률·비용 선택지) */
+export type SiteKind =
+  | 'altar'
+  | 'fountain'
+  | 'rubble'
+  | 'strongbox'
+  | 'prisoner'
+  | 'runes'
+  | 'campfire'
+  | 'demon'
+  | 'shrine'
+  | 'fallen'
+  | 'cache'
+  | 'mirror'
+  | 'bloodChalice'
+  | 'alchemyLab'
+  | 'ancientTablet'
+  | 'fieldAnvil'
+  | 'whisperWell'
+  | 'thornAltar'
+  | 'ghostChess'
+  | 'frozenReliquary'
+  | 'smugglerStash'
+  | 'knightGrave';
 
 /** 던전 이벤트 자리: 위에서 상호작용하면 선택지 창이 뜬다. 한 번 고르면 끝 (그냥 지나가면 다시 올 수 있다) */
 export interface Site {
@@ -319,6 +341,16 @@ export interface Hero {
   runXp: number;
   /** 이벤트로 얻은 이 판의 피해 보너스 % */
   buffPower: number;
+  /** 이벤트로 얻은 이 판의 쿨타임 감소 % */
+  buffCdrPct?: number;
+  /** 이벤트로 얻은 이 판의 받는 피해 감소 % */
+  buffArmorPct?: number;
+  /** 이벤트로 얻은 이 판의 상태이상 지속 감소 % */
+  buffDebuffResPct?: number;
+  /** 이벤트로 얻은 이 판의 치명타 피해 % */
+  buffCritPct?: number;
+  /** 이벤트로 얻은 이 판의 행운 */
+  buffLuck?: number;
   /** 지금 열려 있는 이벤트 선택지 (없으면 -1) */
   siteId: number;
   /** 던전 내 고블린 상인 창 열림 여부 (영웅별 개별 상태) */

@@ -1,6 +1,6 @@
 // 직업별 퍽 10개와 레벨. 퍽과 퍽 칸은 직업 레벨이 오르면서 열린다.
 // 퍽 효과는 PerkMods 숫자로만 표현하고, sim 곳곳(recomputeHero·전투·탈출·이벤트)에서 그 값을 읽는다.
-import { DEATH_XP_PCT, ESCAPE_XP_BONUS_PCT, MAX_LEVEL, PERK_LEVELS, PERK_SLOT_LEVELS } from './constants';
+import { DEATH_XP_PCT, ESCAPE_XP_BONUS_PCT, MAX_LEVEL, PERK_LEVELS, PERK_SLOT_LEVELS, RUN_XP_SCALE_PCT } from './constants';
 import type { ClassId } from './data';
 
 /** 퍽 효과 합계. 모두 0이 기본값 */
@@ -285,6 +285,6 @@ export function validPerks(classId: ClassId, level: number, ids: readonly unknow
 }
 
 export function runXpReward(runXp: number, escaped: boolean): number {
-  const base = Math.max(0, Math.floor(runXp));
-  return escaped ? base + Math.floor((base * ESCAPE_XP_BONUS_PCT) / 100) : Math.floor((base * DEATH_XP_PCT) / 100);
+  const scaled = Math.floor((Math.max(0, Math.floor(runXp)) * RUN_XP_SCALE_PCT) / 100);
+  return escaped ? scaled + Math.floor((scaled * ESCAPE_XP_BONUS_PCT) / 100) : Math.floor((scaled * DEATH_XP_PCT) / 100);
 }

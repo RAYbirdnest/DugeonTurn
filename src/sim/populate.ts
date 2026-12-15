@@ -9,7 +9,29 @@ import { createRng, type Rng } from './rng';
 import type { GameState, GoblinOffer, Room, SiteKind } from './types';
 import { manhattan } from './util';
 
-const SITE_POOL: readonly SiteKind[] = ['altar', 'fountain', 'rubble', 'strongbox', 'prisoner', 'runes', 'campfire', 'shrine', 'fallen', 'cache', 'mirror'];
+const SITE_POOL: readonly SiteKind[] = [
+  'altar',
+  'fountain',
+  'rubble',
+  'strongbox',
+  'prisoner',
+  'runes',
+  'campfire',
+  'shrine',
+  'fallen',
+  'cache',
+  'mirror',
+  'bloodChalice',
+  'alchemyLab',
+  'ancientTablet',
+  'fieldAnvil',
+  'whisperWell',
+  'thornAltar',
+  'ghostChess',
+  'frozenReliquary',
+  'smugglerStash',
+  'knightGrave',
+];
 
 function center(r: Room): { x: number; y: number } {
   return { x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) };
@@ -111,19 +133,19 @@ function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
     offers.push({ id: 2, item: makeItem(ctx, 'key', 'common', 1), price: 65, sold: false });
   }
 
-  // 3~5. 최소 매우 희귀 이상 장비 3종 (일반: 매우 희귀 90% · 전설적 10% / 나이트메어: 유물 4% · 유일한 13% · 전설적 28% · 매우 희귀 55%)
+  // 3~5. 최소 매우 희귀 이상 장비 3종 (일반: 매우 희귀 96% · 전설적 4% / 나이트메어: 유물 1% 고정 · 유일한 10% · 전설적 20% · 매우 희귀 69%)
   const nm = state.difficulty === 'nightmare';
   for (let i = 0; i < 3; i++) {
     const roll = rng.int(0, 99);
     const rarity = nm
-      ? roll < 4
+      ? roll < 1
         ? 'artifact'
-        : roll < 17
+        : roll < 11
           ? 'unique'
-          : roll < 45
+          : roll < 31
             ? 'legendary'
             : 'rare'
-      : roll < 10
+      : roll < 4
         ? 'legendary'
         : 'rare';
     const pool = i < 2 && classEquipIds.length > 0 ? classEquipIds : allEquipIds;
