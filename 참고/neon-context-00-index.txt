@@ -1,5 +1,5 @@
 DungeonTurn 코드 묶음 인덱스
-코드 기준 커밋 77d7fe4 (v0.54). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.
+코드 기준 커밋 7fb6145 (v0.55). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다.
 드라이브가 .ts를 동영상으로 인식하는 문제를 피하려고 .txt로 합친 것이다. 각 파일은 '===== FILE: 경로 (N줄) =====' 줄로 시작한다.
 이미지 에셋 (public/assets/): bg/lobby_tavern.webp, castle/castle_door.webp, castle/castle_floor_0.webp, castle/castle_floor_1.webp, castle/castle_floor_2.webp, castle/castle_wall.webp, castle/castle_wall_1.webp, castle/castle_wall_top.webp, dungeon/chest.webp, dungeon/chest_empty.webp, dungeon/chest_hidden.webp, dungeon/chest_vault.webp, dungeon/corpse.webp, dungeon/door.webp, dungeon/floor_0.webp, dungeon/floor_1.webp, dungeon/floor_2.webp, dungeon/pile.webp, dungeon/portal.webp, dungeon/site.webp, dungeon/wall.webp, dungeon/wall_top.webp, monsters/banshee.webp, monsters/boneKing.webp, monsters/countVlad.webp, monsters/cultist.webp, monsters/cursedKnight.webp, monsters/fleshGolem.webp, monsters/gargoyle.webp, monsters/ghoul.webp, monsters/goblin.webp, monsters/lordValerian.webp, monsters/mimic.webp, monsters/namedGhoul.webp, monsters/namedGoblin.webp, monsters/namedOrc.webp, monsters/namedWraith.webp, monsters/orc.webp, monsters/rat.webp, monsters/rival.webp, monsters/skeletonArcher.webp, monsters/skeletonWarrior.webp, monsters/slime.webp, monsters/spider.webp, monsters/stalker.webp, monsters/vampireNoble.webp, monsters/wraith.webp, portraits/barbarian.webp, portraits/mage.webp, portraits/npc_armor.webp, portraits/npc_potion.webp, portraits/npc_weapon.webp, portraits/ranger.webp, portraits/rogue.webp, portraits/warrior.webp
 
@@ -27,7 +27,7 @@ DungeonTurn 코드 묶음 인덱스
 - src/sim/vision.ts (59줄): hasLineOfSight, isVisible, revealAround, revealAroundAt
 - src/sim/world.ts (103줄): monsterAt, chaseTargets, distanceField, stepWorldMonsters
 
-## neon-context-02-render.txt (27개 파일, 17357줄)
+## neon-context-02-render.txt (27개 파일, 17563줄)
 - src/render/castleImages.ts (91줄): CastleAssetKey, castleImageUrl, preloadCastleImages, getCastleImage, getCastleImageDim
 - src/render/combat.ts (3029줄): Popup, CombatFeedEntry, CombatBanner, CombatView, FxView, actionOrder, FX_LIFE_MS, GRADE_COLOR, drawCombat, RogueSpotScreen, rogueGroggySpots, warriorChargeCircle, barbarianCrushZone, RangerSnipeScreen, rangerSnipeRing, RangerAimScreen, rangerAimTarget, groggyTargetRect, ParryWidgetGeom, tripleSlashAngles, parryWidgetGeom, drawDebuffChips, drawCheckIntro
 - src/render/dungeonImages.ts (181줄): DungeonAssetKey, dungeonImageUrl, preloadDungeonImages, getDungeonImage, getDungeonImageDim, drawCircleTokenFrame, drawHeroToken
@@ -35,15 +35,15 @@ DungeonTurn 코드 묶음 인덱스
 - src/render/hideout.ts (294줄): HideoutTab, HideoutInfo, canAfford, drawHideout, HideoutHit, hitHideout
 - src/render/inventory.ts (1826줄): InvSel, TOUCH_LIFT, DOUBLE_TAP_MS, InvUi, StatTipId, createInvUi, closePopup, REVEAL_MS, InvLayout, invLayout, visibleItems, storableCount, selectedItem, InvAction, actionsFor, takeAllCmds, updateReveal, spawnRevealFx, drawButton, drawShine, drawNamedAura, drawRarityFx, drawInventory, SortHit, hitSortPanel, drawFx, InvHit, hitInventory, invPointerDown, invPointerMove, quickMoveCmd, invPointerUp
 - src/render/layout.ts (340줄): UI, FONT_SCALES, MAP_ZOOMS, MIN_TOUCH, fontPx, FONT, Rect, inRect, CombatLayout, combatLayout, DPad, ExploreLayout, Hotbar, exploreLayout, statusRowY, dpadDir, formatTicks, fullscreenButton
-- src/render/lobby.ts (1865줄): LobbyTab, LOBBY_TABS, LobbyLayout, lobbyLayout, ChromeInfo, drawLobbyChrome, ChromeHit, hitLobbyChrome, contentRect, PartyMemberView, HomeInfo, HomeChatLine, HomeChat, homeChatInputRect, drawHome, difficultyNote, HomeHit, hitHome, OptionsInfo, OptionsHit, drawOptions, hitOptions, ClassLevelView, ClassTabInfo, drawClassTab, ClassHit, hitClassTab, MerchUi, createMerchUi, MerchInfo, selectedRow, selectedRecipe, drawMerchantTab, MerchHit, hitMerchant, merchFxPoint
+- src/render/lobby.ts (1865줄): LobbyTab, LOBBY_TABS, LobbyLayout, lobbyLayout, ChromeInfo, drawLobbyChrome, ChromeHit, hitLobbyChrome, contentRect, PartyMemberView, HomeInfo, HomeChatLine, HomeChat, homeChatInputRect, drawHome, difficultyNote, HomeHit, hitHome, OptionsInfo, OptionsHit, drawOptions, hitOptions, ClassLevelView, ClassTabInfo, drawClassTab, ClassHit, hitClassTab, MerchantTabId, MerchUi, createMerchUi, MerchInfo, selectedRow, selectedRecipe, drawMerchantTab, MerchHit, hitMerchant, merchFxPoint
 - src/render/lobbyBg.ts (81줄): lobbyBgUrl, preloadLobbyBg, drawLobbyBg
 - src/render/monsterArt.ts (786줄): drawMonsterArt
 - src/render/monsterImages.ts (367줄): monsterImageUrl, preloadMonsterImages, drawMonsterImage, drawMonsterHeadToken
 - src/render/news.ts (273줄): NewsTab, NewsUi, createNewsUi, NewsInfo, megaphoneIcon, newsLayout, drawNews, NewsHit, hitNews, MaintLayout, maintLayout, MaintInfo, drawMaintenance, hitMaintenance
 - src/render/overlays.ts (300줄): drawPhaseBadge, drawMap, drawFullscreenButton
-- src/render/portrait.ts (632줄): HeroFaceState, damageStage, drawHeroFace, drawFaceFrame, drawNpcFace, drawGoblinMerchantFace, drawJewelerFace
-- src/render/portraitImages.ts (80줄): portraitImageUrl, preloadPortraitImages, PortraitLookup, lookupHeroPortrait, lookupNpcPortrait
-- src/render/quests.ts (157줄): QuestRow, TrackerLayout, trackerLayout, drawQuestTracker, hitQuestTracker, drawQuestPopup, QuestPopupHit, hitQuestPopup
+- src/render/portrait.ts (834줄): HeroFaceState, damageStage, drawHeroFace, drawFaceFrame, drawNpcFace, drawGoblinMerchantFace, drawJewelerFace, drawArcaneMerchantFace, drawBrokerFace
+- src/render/portraitImages.ts (82줄): portraitImageUrl, preloadPortraitImages, PortraitLookup, lookupHeroPortrait, lookupNpcPortrait
+- src/render/quests.ts (159줄): QuestRow, TrackerLayout, trackerLayout, drawQuestTracker, hitQuestTracker, drawQuestPopup, QuestPopupHit, hitQuestPopup
 - src/render/rangedDefense.ts (525줄): isRangedDefense, RangedDodgeState, SafeZoneSpec, rangedArenaRect, rangedSafeZone, createRangedDodge, moveRangedDodgeTo, stepRangedDodgeKey, dashToSwapSafe, stepRangedDodge, evaluateRangedStep, drawRangedEvadeOverlay
 - src/render/rangerDefense.ts (446줄): isRangerPatternDefense, RangerInterceptTarget, RangerInterceptState, rangerInterceptArena, createRangerIntercept, shootRangerTarget, completeRangerSwap, evaluateRangerIntercept, drawRangerInterceptOverlay
 - src/render/render.ts (1387줄): ExploreInfo, questTrackerTop, setGuestDown, drawExplore, RunXpView, drawEndOverlay
@@ -56,10 +56,10 @@ DungeonTurn 코드 묶음 인덱스
 - src/render/trade.ts (523줄): TradeFilter, TradeUi, createTradeUi, OnlineStatus, TradeInfo, netOf, activeTrade, drawTradeTab, drawSignInCard, drawBusy, TradeHit, hitTrade
 - src/render/tutorial.ts (567줄): ClassTutorialState, TutorialLayout, tutorialLayout, TutorialHit, hitClassTutorial, tutorialPageCount, drawClassTutorial, drawTrainingDummy, TrainingStats, createTrainingStats, TrainingHudLayout, trainingHudLayout, TrainingHudHit, hitTrainingHud, drawTrainingHud
 
-## neon-context-03-main.txt (1개 파일, 5491줄)
-- src/main.ts (5491줄)
+## neon-context-03-main.txt (1개 파일, 5501줄)
+- src/main.ts (5501줄)
 
-## neon-context-04-rest.txt (21개 파일, 4685줄)
+## neon-context-04-rest.txt (21개 파일, 4753줄)
 - firestore.rules (231줄)
 - index.html (109줄)
 - package.json (21줄)
@@ -68,14 +68,14 @@ DungeonTurn 코드 묶음 인덱스
 - src/env.d.ts (2줄)
 - src/hideout.ts (377줄): FacilityId, BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, UTILITY_FACILITY_IDS, EXTRA_FACILITY_IDS, FACILITY_IDS, FACILITY_MAX, HideoutState, emptyHideout, UpgradeCost, FacilityDef, FACILITIES, herbStored, growHerbs, trainingPct, sellBonusPct, stashMaxOf, studyXpPct, hideoutTotalLevel, campBonusOf, addTrainXpTo
 - src/judge.ts (80줄): Windows, EARLY_IGNORE_MS, BEAT_EARLY_IGNORE_MS, windowsFor, gradeOf, beatTimesMs, combineBeats, activeCheck
-- src/merchants.ts (256줄): MerchantId, MERCHANT_IDS, QuestDef, MerchantDef, MERCHANTS, AFFINITY_LEVELS, affinityLevel, nextLevelAt, rarityCap, levelPerk, MerchantState, MerchantsState, emptyMerchants, rollStock, buyPrice, consumablePrice, currentQuest, questText, fetchHave, questDone, applyKills, markRestock, cleanMerchants
+- src/merchants.ts (312줄): MerchantId, MERCHANT_IDS, QuestDef, MerchantDef, MERCHANTS, AFFINITY_LEVELS, affinityLevel, nextLevelAt, rarityCap, brokerValuableBonusPct, levelPerk, MerchantState, MerchantsState, emptyMerchants, rollStock, buyPrice, consumablePrice, currentQuest, questText, fetchHave, questDone, applyKills, markRestock, cleanMerchants
 - src/net/sync.ts (175줄): ViewCache, ListDelta, ArrDelta, ViewDelta, newCache, diffView, applyView, GuestMsg, HostMsg, SlotExtra
 - src/online/config.ts (35줄): firebaseConfig, AUCTION_FEE_PCT, MAX_LISTINGS, LISTING_DAYS, listingExpired, leftText, MAX_PRICE
 - src/online/online.ts (797줄): Account, Listing, Side, Trade, OnlineCallbacks, OnlineApi, sideOf, other, initOnline
 - src/online/p2p.ts (324줄): hostLink, guestLink
 - src/online/social.ts (611줄): SocialApi, SocialHandle, createSocial
 - src/online/socialTypes.ts (101줄): ONLINE_MS, CHAT_MAX, PARTY_MAX, Friend, ChatChannel, ChatMsg, Party, SocialState, NetHandlers, NetLink, ServerStatus, Notice
-- src/patchNotes.ts (619줄): PatchNote, PATCH_NOTES, VERSION
+- src/patchNotes.ts (631줄): PatchNote, PATCH_NOTES, VERSION
 - src/profile.ts (438줄): Profile, cleanNickname, AdCounts, XP_BOOST_PCT, XP_BOOST_MAX, ClassProgress, DuelRecord, emptyProfile, cleanLoadout, cleanItemList, classXp, classLevel, classPerks, withPerks, validSkills, classSkillsOf, withSkills, canClaimSupply, withSupplyReady, withXp, runXpGain, adsToday, withAdUse, loadProfile, setProfileSaveHook, saveProfile, profileFromData, lobbySnapshot, NIGHTMARE_FEE, onEnter, onEnd
 - src/ui/chatInput.ts (87줄): placeChatInput, clearChatInput, chatInputText, focusChatInput, isTyping
 - src/ui/prompt.ts (150줄): AskOptions, askText, isAsking, ConfirmOptions, askConfirm, showNotice
