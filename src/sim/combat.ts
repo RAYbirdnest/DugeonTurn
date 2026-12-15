@@ -288,13 +288,14 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     cs[1] !== undefined ? skill(cs[1], true) : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
+  // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
   const basic: ActionInfo =
-    d > w.maxRange
+    !w.ranged && d > w.maxRange
       ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
       : h.classId === 'ranger' && w.ranged
-        ? { label: '빠른 속사', ok: true, note: `과녁 클릭 · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
+        ? { label: '빠른 속사', ok: true, note: `전 거리 ${distMult}% · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
         : h.classId === 'mage' && isMagic
-          ? { label: '비전탄', ok: true, note: `별자리 결속 · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
+          ? { label: '비전탄', ok: true, note: `전 거리 ${distMult}% · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
           : { label: '기본 공격', ok: true, note: `${isMagic ? '마법' : '물리'} ${distMult}% · ${basicDamage(h, d)}`, color: isMagic ? DMG_COLOR.magic : DMG_COLOR.phys };
   const approach: ActionInfo = { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 근접' };
   const imminent = isPatternImminent(state, enc);
@@ -933,7 +934,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       return;
     case 'basic': {
       const d = enc.distance;
-      if (d > w.maxRange) {
+      if (!w.ranged && d > w.maxRange) {
         changeDistance(enc, -1);
         log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
         return;

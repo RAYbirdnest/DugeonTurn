@@ -82,7 +82,7 @@ import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpV
 import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
-import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, stackCount } from './sim/items';
+import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, stackCount } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
@@ -517,12 +517,47 @@ function confirmNightmareFee(party: boolean): Promise<boolean> {
   });
 }
 
+/** QA 3-2: 일반 던전은 장착 장비·가방·안전 주머니 모두 최대 '매우 희귀' 등급까지만 입장 가능 */
+function normalDungeonGearError(): string | null {
+  const maxIdx = RARITIES.indexOf('rare');
+  const isBlockedEquip = (it: Item): boolean => {
+    const slot = itemBase(it).slot;
+    if (slot === 'valuable' || slot === 'consumable' || slot === 'material' || slot === 'pouch' || slot === 'gold') return false;
+    return RARITIES.indexOf(it.rarity) > maxIdx;
+  };
+  for (const s2 of EQUIP_SLOTS) {
+    const it = state.equipment[s2];
+    if (it !== null && isBlockedEquip(it)) {
+      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (장착: [${RARITY_LABEL[it.rarity]}] ${itemBase(it).name})`;
+    }
+  }
+  for (const e of state.bag) {
+    if (isBlockedEquip(e.item)) {
+      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (가방: [${RARITY_LABEL[e.item.rarity]}] ${itemBase(e.item).name})`;
+    }
+  }
+  for (const e of state.pocket) {
+    if (isBlockedEquip(e.item)) {
+      return `일반 던전은 매우 희귀 이하 장비만 입장 가능 (주머니: [${RARITY_LABEL[e.item.rarity]}] ${itemBase(e.item).name})`;
+    }
+  }
+  return null;
+}
+
 /** paid: 나이트메어 입장비 확인을 이미 받았다 */
 function startRun(paid = false): void {
   if (!isLobby()) return;
   if (maintenanceOn()) {
     toast('점검 중에는 던전에 들어갈 수 없다', 'err');
     return;
+  }
+  if (settings.difficulty === 'normal') {
+    const gearErr = normalDungeonGearError();
+    if (gearErr !== null) {
+      toast(gearErr, 'err');
+      haptic('err');
+      return;
+    }
   }
   const fee = settings.difficulty === 'nightmare' ? NIGHTMARE_FEE : 0;
   if (fee > 0 && !paid) {
@@ -1388,9 +1423,13 @@ let pad: { id: number; dir: Dir | null } | null = null;
 let swipe: { id: number; x0: number; y0: number; used: boolean } | null = null;
 /** 로비·인벤토리를 다루는 손가락 하나 (다른 손가락은 무시) */
 let primaryId: number | null = null;
-/** 캔버스의 화면 위치 (안전 영역 여백만큼 밀려 있을 수 있다) */
-let canvasLeft = 0;
-let canvasTop = 0;
+/** 포인터 이벤트를 현재 캔버스 실제 표시 영역(전체화면·소수점 DPR 포함)에 1:1 정확히 변환한다 */
+function pointerPos(e: PointerEvent): { x: number; y: number } {
+  const rect = canvas.getBoundingClientRect();
+  const rw = Math.max(1, rect.width);
+  const rh = Math.max(1, rect.height);
+  return { x: ((e.clientX - rect.left) * cssW) / rw, y: ((e.clientY - rect.top) * cssH) / rh };
+}
 
 function inventoryActive(): boolean {
   return (isLobby() && lobbyTab === 'gear') || (invOpen && state.phase === 'explore');
@@ -1975,6 +2014,14 @@ function triggerLobbyEnter(): void {
 
 /** 파티원 준비: 방장이 나이트메어를 골랐으면 먼저 입장비를 확인한다 */
 function setGuestReady(on: boolean): void {
+  if (on && partyDiff === 'normal') {
+    const gearErr = normalDungeonGearError();
+    if (gearErr !== null) {
+      toast(gearErr, 'err');
+      haptic('err');
+      return;
+    }
+  }
   // 준비할 때 방장과 아직 연결 전이면 바로 다시 잇는다
   if (on && social.party !== null && !linkOpen(social.party.leader)) relink();
   const go = (): void => {
@@ -2142,8 +2189,7 @@ canvas.addEventListener('pointerdown', (e) => {
   } catch {
     // 일부 브라우저에서 합성 이벤트는 잡을 수 없다
   }
-  const x = e.clientX - canvasLeft;
-  const y = e.clientY - canvasTop;
+  const { x, y } = pointerPos(e);
   const touch = e.pointerType !== 'mouse';
   pointerDown(x, y, !touch);
   if (closeCheckCard()) return;
@@ -2391,8 +2437,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  const x = e.clientX - canvasLeft;
-  const y = e.clientY - canvasTop;
+  const { x, y } = pointerPos(e);
   setPointer(x, y, e.pointerType === 'mouse');
   if (newsUi.drag !== null) {
     newsUi.scroll = Math.max(0, newsUi.drag.s0 - (y - newsUi.drag.y0));
@@ -2613,8 +2658,7 @@ const releasePointer = (e: PointerEvent): void => {
       const triple = isTripleSlash(c);
       const pw = parryWidgetGeom(cssW, cssH, state, c !== null && triple ? judgeFor(c).beats.length : 0);
       if (c !== null && pw !== null && c.id === drag.checkId && (c.type !== 'multi' || triple)) {
-        const rx = e.clientX - canvasLeft;
-        const ry = e.clientY - canvasTop;
+        const { x: rx, y: ry } = pointerPos(e);
         const inSock = drag.inSocket || Math.hypot(rx - pw.sockX, ry - pw.sockY) <= pw.sockR * 1.28;
         const hit = inSock && (triple ? triggerTripleSlashBeat(c, true) : triggerSocketParry(c, false, true));
         if (hit) {
@@ -3021,22 +3065,38 @@ function detectUi(): void {
   UI.compact = coarse && Math.min(cssW, cssH) < 600;
 }
 
-function resize(): void {
-  // 고해상도 화면은 2배까지만 (3배 화면에서 그리는 양이 너무 늘어난다)
+/** QA 5: 전체화면 전환·배율 변경·소수점 DPR에서도 캔버스 크기와 변환 행렬을 정확히 동기화한다 */
+function syncCanvasSize(force = false): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const rect = canvas.getBoundingClientRect();
-  cssW = Math.max(1, Math.round(rect.width));
-  cssH = Math.max(1, Math.round(rect.height));
-  canvasLeft = rect.left;
-  canvasTop = rect.top;
-  canvas.width = Math.floor(cssW * dpr);
-  canvas.height = Math.floor(cssH * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = Math.max(1, Math.round(rect.width));
+  const h = Math.max(1, Math.round(rect.height));
+  const pw = Math.max(1, Math.round(rect.width * dpr));
+  const ph = Math.max(1, Math.round(rect.height * dpr));
+  if (!force && w === cssW && h === cssH && pw === canvas.width && ph === canvas.height) return;
+  cssW = w;
+  cssH = h;
+  canvas.width = pw;
+  canvas.height = ph;
+  ctx.setTransform(pw / w, 0, 0, ph / h, 0, 0);
   detectUi();
+}
+
+function resize(): void {
+  syncCanvasSize(true);
 }
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 150));
 window.visualViewport?.addEventListener('resize', resize);
+document.addEventListener('fullscreenchange', () => {
+  resize();
+  setTimeout(resize, 120);
+  setTimeout(resize, 350);
+});
+document.addEventListener('webkitfullscreenchange', () => {
+  resize();
+  setTimeout(resize, 120);
+});
 resize();
 
 const urlClass = params.get('class');
@@ -3056,6 +3116,13 @@ function frame(now: number): void {
     requestAnimationFrame(frame);
     return;
   }
+  // 매 프레임 캔버스 크기 동기화 · 변환 행렬 완전 리셋 · 전체 지우기 (전체화면 잔상 및 누적 화면 밀림 원천 차단)
+  syncCanvasSize();
+  const scaleX = canvas.width / Math.max(1, cssW);
+  const scaleY = canvas.height / Math.max(1, cssH);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
   beginUiFrame(now);
   acc += dt;
   syncLink();
@@ -4380,6 +4447,14 @@ function startPartyRun(paid = false): void {
     toast('파티원을 기다리는 중…', 'info');
     return;
   }
+  if (settings.difficulty === 'normal') {
+    const gearErr = normalDungeonGearError();
+    if (gearErr !== null) {
+      toast(gearErr, 'err');
+      haptic('err');
+      return;
+    }
+  }
   if (settings.difficulty === 'nightmare' && !paid) {
     void confirmNightmareFee(true).then((go) => {
       if (go) startPartyRun(true);
@@ -4807,6 +4882,13 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   if (p.ready[account.uid] !== true) return no('준비하지 않았다');
   if (maintenanceOn()) return no('점검 중이다');
   if (isAsking()) return no('다른 창을 보고 있다');
+  if (difficulty === 'normal') {
+    const gearErr = normalDungeonGearError();
+    if (gearErr !== null) {
+      toast(gearErr, 'err');
+      return no('일반 던전 허용 등급 초과 장비를 보유 중');
+    }
+  }
   const fee = difficulty === 'nightmare' ? NIGHTMARE_FEE : 0;
   if (profile.gold < fee) {
     toast(`나이트메어 길잡이 비용 ${fee}골드가 모자라 함께 들어가지 못했다`, 'err');

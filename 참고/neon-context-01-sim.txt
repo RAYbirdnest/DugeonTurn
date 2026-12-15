@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 035f6e9 (v0.47). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 9965줄
+# neon-context-01-sim.txt · 코드 기준 커밋 338c5ec (v0.48). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 21개 · 10000줄
 
 
 ===== FILE: src/sim/boss.ts (1032줄) =====
@@ -1152,7 +1152,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1748줄) =====
+===== FILE: src/sim/combat.ts (1749줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1443,13 +1443,14 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     cs[1] !== undefined ? skill(cs[1], true) : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
+  // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
   const basic: ActionInfo =
-    d > w.maxRange
+    !w.ranged && d > w.maxRange
       ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
       : h.classId === 'ranger' && w.ranged
-        ? { label: '빠른 속사', ok: true, note: `과녁 클릭 · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
+        ? { label: '빠른 속사', ok: true, note: `전 거리 ${distMult}% · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
         : h.classId === 'mage' && isMagic
-          ? { label: '비전탄', ok: true, note: `별자리 결속 · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
+          ? { label: '비전탄', ok: true, note: `전 거리 ${distMult}% · 빠른 ${pct(basicDamage(h, d), MAGE_QUICK_CAST_PCT)}`, color: DMG_COLOR.magic }
           : { label: '기본 공격', ok: true, note: `${isMagic ? '마법' : '물리'} ${distMult}% · ${basicDamage(h, d)}`, color: isMagic ? DMG_COLOR.magic : DMG_COLOR.phys };
   const approach: ActionInfo = { label: '다가가기', ok: d > 1, note: d > 1 ? '거리 -1' : '이미 근접' };
   const imminent = isPatternImminent(state, enc);
@@ -2088,7 +2089,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       return;
     case 'basic': {
       const d = enc.distance;
-      if (d > w.maxRange) {
+      if (!w.ranged && d > w.maxRange) {
         changeDistance(enc, -1);
         log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
         return;
@@ -3029,14 +3030,14 @@ export const GROGGY_MAGE_RUNE_BONUS_PCT = 175;
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;
 export const RETREAT_CD_TICKS = 50;
-export const BACKSTEP_CD_TICKS = 40;
-/** 공격 패턴 중/직전 긴급 물러나기 회피 시 다음 물러나기 쿨타임 배율(%) — 근접 1.5배 · 원거리 1.2배 */
+export const BACKSTEP_CD_TICKS = 65;
+/** 공격 패턴 중/직전 긴급 물러나기 회피 시 다음 물러나기 쿨타임 배율(%) — 근접 1.5배 · 원거리 1.6배 (QA 4 너프) */
 export const BACKSTEP_PENALTY_MELEE_PCT = 150;
-export const BACKSTEP_PENALTY_RANGED_PCT = 120;
+export const BACKSTEP_PENALTY_RANGED_PCT = 160;
 /** 긴급 물러나기 회피 시 보스 패턴 회피 확률(%) (일반·엘리트·네임드는 100%) */
 export const BACKSTEP_BOSS_EVADE_PCT = 50;
-/** 공격 패턴 직전 선제 물러나기 시 다음 패턴 자동 회피 유효 시간(틱, 1.2초) */
-export const BACKSTEP_PRE_EVADE_TICKS = 12;
+/** 공격 패턴 직전 선제 물러나기 시 다음 패턴 자동 회피 유효 시간(틱, 0.8초) */
+export const BACKSTEP_PRE_EVADE_TICKS = 8;
 /** 후퇴 성공 시 몬스터가 멈춰 있는 시간 */
 export const RETREAT_STUN_TICKS = 15;
 /** 후퇴 성공 후 조우가 일어나지 않는 시간 */
@@ -5283,7 +5284,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (827줄) =====
+===== FILE: src/sim/items.ts (849줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -5826,18 +5827,26 @@ function luckOf(state: LootCtx): number {
   return Math.max(0, Math.min(LUCK_MAX, Math.floor(v)));
 }
 
+function capRarityForDifficulty(r: Rarity, diff?: Difficulty): Rarity {
+  if (diff === 'nightmare' || r === 'named') return r;
+  return DROP_RARITIES.indexOf(r) > DROP_RARITIES.indexOf('legendary') ? 'legendary' : r;
+}
+
 function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 999);
   const shift = state.phaseIdx;
   const nm = state.difficulty === 'nightmare';
   // 행운 0~500 → 고등급(매우 희귀 이상) 드랍률 0.0% ~ +5.0% (0~50 permille)
   const luckPts = Math.floor((luckOf(state) * 50) / LUCK_MAX);
-  const artifact = (nm ? 8 : 2) + (nm ? shift * 2 : 0) + Math.floor(luckPts * 0.08);
-  const unique = (nm ? 32 : 12) + shift * (nm ? 6 : 3) + Math.floor(luckPts * 0.16);
-  const legendary = (nm ? 80 : 36) + shift * (nm ? 12 : 8) + Math.floor(luckPts * 0.26);
-  const rare = (nm ? 160 : 95) + shift * 15 + (luckPts - Math.floor(luckPts * 0.08) - Math.floor(luckPts * 0.16) - Math.floor(luckPts * 0.26));
-  const uncommon = (nm ? 250 : 185) + (nm ? 0 : shift * 12);
-  const common = nm ? 270 : 320;
+  // QA 3: 일반 던전은 유물·유일한 드랍 불가(최대 전설적, 전설적 확률 매우 낮음 0.4%~), 나이트메어만 최대 유물까지 드랍
+  const artifact = nm ? 8 + shift * 2 + Math.floor(luckPts * 0.08) : 0;
+  const unique = nm ? 32 + shift * 6 + Math.floor(luckPts * 0.16) : 0;
+  const legendary = nm ? 80 + shift * 12 + Math.floor(luckPts * 0.26) : 4 + shift * 2 + Math.floor(luckPts * 0.14);
+  const rare = nm
+    ? 160 + shift * 15 + (luckPts - Math.floor(luckPts * 0.08) - Math.floor(luckPts * 0.16) - Math.floor(luckPts * 0.26))
+    : 85 + shift * 12 + (luckPts - Math.floor(luckPts * 0.14));
+  const uncommon = (nm ? 250 : 195) + (nm ? 0 : shift * 12);
+  const common = nm ? 270 : 330;
   let rarity: Rarity =
     r < artifact
       ? 'artifact'
@@ -5852,9 +5861,9 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
               : r < artifact + unique + legendary + rare + uncommon + common
                 ? 'common'
                 : 'plain';
-  const effFloor = floor === 'named' ? 'rare' : floor;
+  const effFloor = capRarityForDifficulty(floor === 'named' ? 'rare' : floor, state.difficulty);
   if (DROP_RARITIES.indexOf(rarity) < DROP_RARITIES.indexOf(effFloor)) rarity = effFloor;
-  return rarity;
+  return capRarityForDifficulty(rarity, state.difficulty);
 }
 
 export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
@@ -5999,9 +6008,16 @@ function maybeGold(state: GameState, pct: number, lo: number, hi: number, out: I
  */
 export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): Item[] {
   const items: Item[] = [];
+  const nm = state.difficulty === 'nightmare';
   const luckBonus = Math.floor(luckDropBonusPct(luckOf(state)));
   if (c?.tier === 'hidden') {
-    const topFloor: Rarity = lootInt(state, 0, 99) < 12 + luckBonus ? 'artifact' : 'unique';
+    const topFloor: Rarity = nm
+      ? lootInt(state, 0, 99) < 12 + luckBonus
+        ? 'artifact'
+        : 'unique'
+      : lootInt(state, 0, 99) < 18 + luckBonus
+        ? 'legendary'
+        : 'rare';
     items.push(rollItem(state, topFloor, 'equip'));
     for (let i = 0; i < 3; i++) items.push(rollItem(state, 'rare'));
     items.push(rollItem(state, 'rare', 'valuable'));
@@ -6012,9 +6028,11 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
   }
   if (c?.tier === 'vault') {
     const n = lootInt(state, 3, 4);
+    const maxR: Rarity = nm ? 'artifact' : 'legendary';
     for (let i = 0; i < n; i++) {
       const it = rollItem(state, 'rare');
-      items.push(lootInt(state, 0, 99) < 20 + luckBonus && it.rarity !== 'artifact' ? rerollAt(state, it, bump(it.rarity)) : it);
+      const upPct = nm ? 20 + luckBonus : 8 + luckBonus;
+      items.push(lootInt(state, 0, 99) < upPct && it.rarity !== maxR ? rerollAt(state, it, capRarityForDifficulty(bump(it.rarity), state.difficulty)) : it);
     }
     maybeKey(state, 10, items);
     maybeMaterial(state, 100, 3, items);
@@ -6062,12 +6080,17 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     return items;
   }
   if (def.boss === true) {
+    const nm = state.difficulty === 'nightmare';
     const lb = Math.floor(luckDropBonusPct(luckOf(state)));
     for (let i = 0; i < 3; i++) items.push(rollItem(state, 'rare'));
     const br = lootInt(state, 0, 99);
-    if (br < 6 + lb) items[0] = rollItem(state, 'artifact', 'equip');
-    else if (br < 28 + lb) items[0] = rollItem(state, 'unique', 'equip');
-    else if (br < 56 + lb) items[0] = rollItem(state, 'legendary', 'equip');
+    if (nm) {
+      if (br < 6 + lb) items[0] = rollItem(state, 'artifact', 'equip');
+      else if (br < 28 + lb) items[0] = rollItem(state, 'unique', 'equip');
+      else if (br < 56 + lb) items[0] = rollItem(state, 'legendary', 'equip');
+    } else if (br < 12 + lb) {
+      items[0] = rollItem(state, 'legendary', 'equip');
+    }
     items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
     maybeMaterial(state, 100, 5, items);
@@ -7351,7 +7374,7 @@ function log(state: GameState, type: EventType, text: string, fx?: CombatFx): vo
 }
 
 
-===== FILE: src/sim/populate.ts (228줄) =====
+===== FILE: src/sim/populate.ts (239줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
@@ -7465,10 +7488,21 @@ function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
     offers.push({ id: 2, item: makeItem(ctx, 'key', 'common', 1), price: 65, sold: false });
   }
 
-  // 3~5. 최소 매우 희귀 이상 장비 3종 (매우 희귀 58% · 전설적 28% · 유일한 11% · 유물 3%)
+  // 3~5. 최소 매우 희귀 이상 장비 3종 (일반: 매우 희귀 90% · 전설적 10% / 나이트메어: 유물 4% · 유일한 13% · 전설적 28% · 매우 희귀 55%)
+  const nm = state.difficulty === 'nightmare';
   for (let i = 0; i < 3; i++) {
     const roll = rng.int(0, 99);
-    const rarity = roll < 3 ? 'artifact' : roll < 14 ? 'unique' : roll < 42 ? 'legendary' : 'rare';
+    const rarity = nm
+      ? roll < 4
+        ? 'artifact'
+        : roll < 17
+          ? 'unique'
+          : roll < 45
+            ? 'legendary'
+            : 'rare'
+      : roll < 10
+        ? 'legendary'
+        : 'rare';
     const pool = i < 2 && classEquipIds.length > 0 ? classEquipIds : allEquipIds;
     const it = rollItemOf(ctx, pool, rarity);
     const price = Math.max(45, itemValue(it) * 2);
@@ -8406,7 +8440,7 @@ export function updateSeen(state: GameState): void {
 }
 
 
-===== FILE: src/sim/sites.ts (443줄) =====
+===== FILE: src/sim/sites.ts (444줄) =====
 // 던전 이벤트: 위에서 상호작용하면 선택지 창이 뜬다. 선택지마다 스탯 조건이 붙는다.
 // 문턱형: 스탯이 기준 이상이어야 고를 수 있다 (예: 힘 23+, 나이트메어는 +5)
 // 확률형: 스탯이 높을수록 성공률이 오른다 (나이트메어는 -15%p)
@@ -8608,7 +8642,8 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         const cost = Math.max(1, pct(h.hp, 25));
         h.hp = Math.max(1, h.hp - cost);
         const items = rewardItems(state, 1, 'rare', 'equip');
-        if (items[0].rarity !== 'unique' && items[0].rarity !== 'artifact' && rngPercent(state) < 35) {
+        const upChance = state.difficulty === 'nightmare' ? 35 : 15;
+        if (items[0].rarity === 'rare' && rngPercent(state) < upChance) {
           items[0] = rewardItems(state, 1, 'legendary', 'equip')[0];
         }
         say(state, `${name}: 피를 바쳤다 (체력 -${cost})`);
@@ -8710,7 +8745,7 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         h.hpCutPct = Math.min(40, h.hpCutPct + 20);
         recomputeHero(state);
         say(state, `${name}: 계약이 맺어졌다 · 이 판 동안 최대 체력 -20%`);
-        giveHere(state, `${name}의 대가`, rewardItems(state, 1, 'unique', 'equip'));
+        giveHere(state, `${name}의 대가`, rewardItems(state, 1, state.difficulty === 'nightmare' ? 'unique' : 'legendary', 'equip'));
       } else {
         say(state, `${name}: 목소리가 비명을 지르며 사라졌다`);
         giveHere(state, `${name}`, rewardItems(state, 1, 'rare'));

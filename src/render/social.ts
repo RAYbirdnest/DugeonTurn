@@ -8,7 +8,7 @@ import type { Account } from '../online/online';
 import { ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type Party, type SocialState } from '../online/socialTypes';
 import type { DuelRecord } from '../profile';
 import { CLASSES, type ClassId } from '../sim/data';
-import { inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { badge, button, chip, divider, dot, fit, font, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
@@ -107,7 +107,7 @@ function layout(w: number, h: number): SL {
   const nh = 46 * s;
   const nav = SOCIAL_VIEWS.map((_, i) => ({ x: pad, y: top + i * (nh + 6 * s), w: navW, h: nh }));
   const meY = top + 4 * (nh + 6 * s) + 8 * s;
-  const me = { x: pad, y: meY, w: navW, h: Math.min(170 * s, h - pad - meY) };
+  const me = { x: pad, y: meY, w: navW, h: Math.max(120 * s, Math.min(196 * s, h - pad - meY)) };
   const bx = pad + navW + pad;
   return { s, pad, bh, nav, me, body: { x: bx, y: top, w: w - pad - bx, h: h - pad - top } };
 }
@@ -162,18 +162,49 @@ export function drawSocialTab(ctx: CanvasRenderingContext2D, w: number, h: numbe
 function drawMe(ctx: CanvasRenderingContext2D, r: Rect, info: SocialInfo, s: number): void {
   const acc = info.account;
   const cy = panel(ctx, r, { title: '내 정보', s });
+  const padX = 10 * s;
+  const maxW = Math.max(40, r.w - padX * 2);
+  const maxBot = r.y + r.h - 6 * s;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x + 2, cy, Math.max(0, r.w - 4), Math.max(0, r.y + r.h - cy - 2));
+  ctx.clip();
   if (acc === null) {
-    txt(ctx, '로그인하지 않음', r.x + 12 * s, cy + 6 * s, 12 * s, T.textDim);
+    txt(ctx, fit(ctx, '로그인하지 않음', maxW, 12 * s, false, false, 14), r.x + padX, cy + 6 * s, 12 * s, T.textDim, { maxPx: 14 });
+    ctx.restore();
     return;
   }
-  dot(ctx, r.x + 17 * s, cy + 14 * s, 4 * s, '#6fd05a');
-  txt(ctx, fit(ctx, acc.name, r.w - 40 * s, 14 * s, true), r.x + 28 * s, cy + 6 * s, 14 * s, T.text, { bold: true });
-  txt(ctx, '내 코드', r.x + 12 * s, cy + 32 * s, 11 * s, T.textDim);
-  txt(ctx, acc.code, r.x + 12 * s, cy + 46 * s, 20 * s, T.goldHi, { bold: true, title: true, shadow: true });
-  txt(ctx, '친구·거래에 이 코드를 알려 주세요', r.x + 12 * s, cy + 74 * s, 10 * s, T.textFaint);
+  let y = cy + 6 * s;
+  const nameMax = Math.max(12, Math.floor(16 * s));
+  dot(ctx, r.x + padX + 5 * s, y + 7 * s, 3.8 * s, '#6fd05a');
+  txt(ctx, fit(ctx, acc.name, Math.max(30, maxW - 16 * s), 13.5 * s, true, false, nameMax), r.x + padX + 14 * s, y, 13.5 * s, T.text, { bold: true, maxPx: nameMax });
+  y += fontPx(13.5 * s, nameMax) + 7 * s;
+
+  const subMax = Math.max(10, Math.floor(12 * s));
+  if (y + 14 * s <= maxBot) {
+    txt(ctx, fit(ctx, '내 코드', maxW, 10.5 * s, false, false, subMax), r.x + padX, y, 10.5 * s, T.textDim, { maxPx: subMax });
+    y += fontPx(10.5 * s, subMax) + 3 * s;
+  }
+  const codeMax = Math.max(15, Math.floor(22 * s));
+  if (y + 18 * s <= maxBot) {
+    txt(ctx, fit(ctx, acc.code, maxW, 18.5 * s, true, true, codeMax), r.x + padX, y, 18.5 * s, T.goldHi, { bold: true, title: true, shadow: true, maxPx: codeMax });
+    y += fontPx(18.5 * s, codeMax) + 5 * s;
+  }
+  const hintMax = Math.max(9, Math.floor(11 * s));
+  if (y + fontPx(9.5 * s, hintMax) <= maxBot) {
+    txt(ctx, fit(ctx, '친구·거래에 이 코드를 공유하세요', maxW, 9.5 * s, false, false, hintMax), r.x + padX, y, 9.5 * s, T.textFaint, { maxPx: hintMax });
+    y += fontPx(9.5 * s, hintMax) + 6 * s;
+  }
   const online = info.social.friends.filter((f) => f.status === 'accepted' && f.online).length;
-  if (cy + 96 * s < r.y + r.h) txt(ctx, `접속 중인 친구 ${online}명 · 결투 ${info.duel.rating}점`, r.x + 12 * s, cy + 92 * s, 11 * s, T.textSub);
-  if (info.social.onlineCount !== null && cy + 114 * s < r.y + r.h) txt(ctx, `전체 접속 ${info.social.onlineCount.toLocaleString('ko-KR')}명`, r.x + 12 * s, cy + 110 * s, 11 * s, '#bfe8b4', { bold: true });
+  const statLine = `접속 친구 ${online}명 · 결투 ${info.duel.rating}점`;
+  if (y + fontPx(10.5 * s, subMax) <= maxBot) {
+    txt(ctx, fit(ctx, statLine, maxW, 10.5 * s, true, false, subMax), r.x + padX, y, 10.5 * s, T.textSub, { bold: true, maxPx: subMax });
+    y += fontPx(10.5 * s, subMax) + 4 * s;
+  }
+  if (info.social.onlineCount !== null && y + fontPx(10.5 * s, subMax) <= maxBot) {
+    txt(ctx, fit(ctx, `전체 접속 ${info.social.onlineCount.toLocaleString('ko-KR')}명`, maxW, 10.5 * s, true, false, subMax), r.x + padX, y, 10.5 * s, '#bfe8b4', { bold: true, maxPx: subMax });
+  }
+  ctx.restore();
 }
 
 // ---- 친구 ------------------------------------------------------------------

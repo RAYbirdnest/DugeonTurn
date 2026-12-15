@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.48단계 (v0.48 · Gemini NEON 027 · 직접 QA 1/5)**
+
+- 긴급 버그 수정 및 던전 등급·원거리 밸런스 조정(`src/main.ts`·`src/render/social.ts`·`src/render/rangedDefense.ts`·`src/sim/constants.ts`·`src/sim/items.ts`·`src/sim/populate.ts`·`src/sim/sites.ts`·`src/sim/combat.ts`): PC 전체화면 잔상/화면 밀림/마우스 좌표 오차 수정(`syncCanvasSize`·`fullscreenchange`·매 프레임 `setTransform`/`clearRect` 리셋·`pointerPos` 실시간 보정), 소셜 내 정보 카드 클리핑·`fit` 적용, 일반 던전 유물·유일한 드랍 차단(최대 전설적 매우 낮음 · 나이트메어 최대 유물), 일반 던전 입장 장비 등급 제한(장착·가방·주머니 최대 매우 희귀), 물러나기·원거리 긴급 회피 쿨타임 너프(6.5초 / 원거리 10.4초), 원거리 기본공격 전 거리 명시, 마법사 방어 안전 지대 고속 왕복 이동 난이도 상향
+
 **4.47단계 (v0.47 · Gemini NEON 026 · QA 반영 2/2)**
 
 - 원거리 무기 리듬게임 제거 & A안 위험 구역(탄도) 회피형 원거리 방어 개편(`src/render/rangedDefense.ts` 신설 · `src/render/combat.ts`·`src/main.ts`): 원거리 무기 장착 시 하단 리듬 노트 레인·슬링 패링·진자 왕복을 완전 제거하고, 붉은 위험 구역(탄도·충격파)과 안전 지대(Safe Pocket)를 클릭·드래그·방향키로 벗어나는 전술 회피 아레나 구현. 적 난이도·나이트메어에 비례한 안전 지대 축소·고난이도 강공 이동 안전 지대·연속 공격 다단 안전 지대 예고(2·3…)·정중앙(★) 또는 직전 진입 저스트 스텝 완벽 회피(피해 0 + 반격) 적용
