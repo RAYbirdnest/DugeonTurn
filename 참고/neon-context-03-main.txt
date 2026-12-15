@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 3eb0998 (v0.57). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5501줄
+# neon-context-03-main.txt · 코드 기준 커밋 55ef52c (v0.58). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5640줄
 
 
-===== FILE: src/main.ts (5501줄) =====
+===== FILE: src/main.ts (5640줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -76,6 +76,7 @@ import { chatInputRect } from './render/social';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
 import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
+import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, isMeleePatternDefense, meleeDefenseArena, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeDefenseState } from './render/meleeDefense';
 import { createTrainingStats, drawClassTutorial, drawTrainingHud, hitClassTutorial, hitTrainingHud, tutorialPageCount, type ClassTutorialState, type TrainingStats } from './render/tutorial';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
@@ -261,6 +262,8 @@ let pendulum: { pointerId: number; checkId: number; beatIdx: number; pivotX: num
 let rangedDodge: RangedDodgeState | null = null;
 /** 레인저 전용 순수 패턴 수행 요격 상태 (리듬게임 삭제) */
 let rangerIntercept: RangerInterceptState | null = null;
+/** 근거리 3직업 전용 수행형 방어 상태 (전사 방패 박스 · 바바리안 가로베기 · 도적 그림자 스텝) */
+let meleeDefense: MeleeDefenseState | null = null;
 
 /** 전투 UI·판정·드래그·잔상 상태를 한곳에서 초기화한다 */
 function resetCombatUiState(clearPopups = true): void {
@@ -282,6 +285,7 @@ function resetCombatUiState(clearPopups = true): void {
   pendulum = null;
   rangedDodge = null;
   rangerIntercept = null;
+  meleeDefense = null;
   pressedAction = null;
   swipe = null;
   judge = null;
@@ -1115,19 +1119,28 @@ function isTripleSlash(c: Check | null): boolean {
 
 function syncJudge(dtMs = 16): void {
   const curCk = currentCheck();
-  const rangerPat = state.phase === 'combat' && isRangerPatternDefense(state);
-  const ranged = !rangerPat && state.phase === 'combat' && isRangedDefense(state);
-  if (rangerPat) {
+  const meleePat = state.phase === 'combat' && isMeleePatternDefense(state);
+  const rangerPat = !meleePat && state.phase === 'combat' && isRangerPatternDefense(state);
+  const ranged = !meleePat && !rangerPat && state.phase === 'combat' && isRangedDefense(state);
+  if (meleePat) {
     parryDrag = null;
     pendulum = null;
     rangedDodge = null;
+    rangerIntercept = null;
+  } else if (rangerPat) {
+    parryDrag = null;
+    pendulum = null;
+    rangedDodge = null;
+    meleeDefense = null;
   } else if (ranged) {
     parryDrag = null;
     pendulum = null;
     rangerIntercept = null;
+    meleeDefense = null;
   } else {
     rangedDodge = null;
     rangerIntercept = null;
+    meleeDefense = null;
   }
   if (parryDrag !== null && (curCk === null || curCk.id !== parryDrag.checkId || (curCk.type === 'multi' && !isTripleSlash(curCk)))) parryDrag = null;
   if (pendulum !== null && (curCk === null || curCk.id !== pendulum.checkId || curCk.type !== 'multi' || isTripleSlash(curCk))) pendulum = null;
@@ -1148,6 +1161,26 @@ function syncJudge(dtMs = 16): void {
     }
   }
   const c = currentCheck();
+  if (meleePat) {
+    if (c === null) {
+      meleeDefense = null;
+      return;
+    }
+    if (meleeDefense === null || meleeDefense.checkId !== c.id || meleeDefense.startTick !== c.startTick || meleeDefense.classId !== state.hero.classId) {
+      meleeDefense = createMeleeDefense(state, c);
+    }
+    if (checkCard !== null && checkCard.paused) return;
+    const j = judgeFor(c);
+    if (j.sent) return;
+    const leadMs = guest !== null || host !== null || state.party !== null ? 140 : 80;
+    const impactMs = c.impactTick * TICK_MS;
+    if (inputMs() >= impactMs - leadMs) {
+      const g = evaluateMeleeDefense(meleeDefense);
+      haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
+      sendGrade(c, g, 0);
+    }
+    return;
+  }
   if (rangerPat) {
     if (c === null) {
       rangerIntercept = null;
@@ -1266,6 +1299,25 @@ function onTap(fromKey = false): void {
     triggerGroggyHit();
     return;
   }
+  // 근거리 3직업 전용 수행형 방어: Space 키로 다음 방패 박스/궤적/발판 수행
+  if (isMeleePatternDefense(state)) {
+    const j = judgeFor(c);
+    if (j.sent) return;
+    if (meleeDefense === null || meleeDefense.checkId !== c.id || meleeDefense.startTick !== c.startTick) {
+      meleeDefense = createMeleeDefense(state, c);
+    }
+    const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH), 'space', performance.now());
+    if (res.hit) {
+      if (res.fx !== undefined) {
+        slashStart(res.fx.x1, res.fx.y1, 'melee');
+        slashMove(res.fx.x2, res.fx.y2);
+        slashEnd();
+      }
+      haptic(res.allDone ? 'ok' : 'tap');
+      if (res.allDone) sendGrade(c, 'perfect', 0);
+    }
+    return;
+  }
   // 레인저(표적 요격) 및 원거리 무기(위험 구역 회피)에서는 스페이스바 리듬 탭을 비활성화한다
   if (isRangerPatternDefense(state) || isRangedDefense(state)) return;
   const j = judgeFor(c);
@@ -1293,6 +1345,17 @@ function onTap(fromKey = false): void {
 function onSwap(): void {
   const c = currentCheck();
   if (c !== null && c.type === 'swap') {
+    if (isMeleePatternDefense(state)) {
+      const j = judgeFor(c);
+      if (j.sent) return;
+      if (meleeDefense === null || meleeDefense.checkId !== c.id || meleeDefense.startTick !== c.startTick) {
+        meleeDefense = createMeleeDefense(state, c);
+      }
+      completeMeleeSwap(meleeDefense, performance.now());
+      haptic('ok');
+      sendGrade(c, 'perfect', 0);
+      return;
+    }
     if (isRangerPatternDefense(state)) {
       const j = judgeFor(c);
       if (j.sent) return;
@@ -1724,6 +1787,21 @@ window.addEventListener('keydown', (e) => {
       case 'ArrowLeft':
       case 'KeyA': {
         e.preventDefault();
+        const mck = isMeleePatternDefense(state) ? currentCheck() : null;
+        if (mck !== null && !judgeFor(mck).sent) {
+          if (meleeDefense === null || meleeDefense.checkId !== mck.id || meleeDefense.startTick !== mck.startTick) meleeDefense = createMeleeDefense(state, mck);
+          const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH), 'left', performance.now());
+          if (res.hit) {
+            if (res.fx !== undefined) {
+              slashStart(res.fx.x1, res.fx.y1, 'melee');
+              slashMove(res.fx.x2, res.fx.y2);
+              slashEnd();
+            }
+            haptic(res.allDone ? 'ok' : 'tap');
+            if (res.allDone) sendGrade(mck, 'perfect', 0);
+          }
+          break;
+        }
         const ck = isRangedDefense(state) ? currentCheck() : null;
         if (ck !== null) {
           if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
@@ -1736,6 +1814,21 @@ window.addEventListener('keydown', (e) => {
       case 'ArrowRight':
       case 'KeyD': {
         e.preventDefault();
+        const mck = isMeleePatternDefense(state) ? currentCheck() : null;
+        if (mck !== null && !judgeFor(mck).sent) {
+          if (meleeDefense === null || meleeDefense.checkId !== mck.id || meleeDefense.startTick !== mck.startTick) meleeDefense = createMeleeDefense(state, mck);
+          const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH), 'right', performance.now());
+          if (res.hit) {
+            if (res.fx !== undefined) {
+              slashStart(res.fx.x1, res.fx.y1, 'melee');
+              slashMove(res.fx.x2, res.fx.y2);
+              slashEnd();
+            }
+            haptic(res.allDone ? 'ok' : 'tap');
+            if (res.allDone) sendGrade(mck, 'perfect', 0);
+          }
+          break;
+        }
         const ck = isRangedDefense(state) ? currentCheck() : null;
         if (ck !== null) {
           if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
@@ -2543,6 +2636,24 @@ canvas.addEventListener('pointerdown', (e) => {
     // 적 공격 방어: 레인저는 약점 표적 요격(리듬 삭제) / 마법사는 고속 위험 구역 회피 / 근접은 슬링 패링·진자 왕복
     const ac = currentCheck();
     if (ac !== null) {
+      if (isMeleePatternDefense(state)) {
+        const j = judgeFor(ac);
+        if (j.sent) return;
+        if (meleeDefense === null || meleeDefense.checkId !== ac.id || meleeDefense.startTick !== ac.startTick) {
+          meleeDefense = createMeleeDefense(state, ac);
+        }
+        const res = meleeDefenseDown(meleeDefense, meleeDefenseArena(cssW, cssH), x, y, e.pointerId, performance.now());
+        if (res.hit) {
+          if (res.fx !== undefined) {
+            slashStart(res.fx.x1, res.fx.y1, 'melee');
+            slashMove(res.fx.x2, res.fx.y2);
+            slashEnd();
+          }
+          haptic(res.allDone ? 'ok' : 'tap');
+          if (res.allDone) sendGrade(ac, 'perfect', 0);
+        }
+        return;
+      }
       if (isRangerPatternDefense(state)) {
         const j = judgeFor(ac);
         if (j.sent) return;
@@ -2755,6 +2866,25 @@ canvas.addEventListener('pointermove', (e) => {
   if (pad !== null && e.pointerId === pad.id) {
     const L = exploreLayout(cssW, cssH);
     if (L.dpad !== null) pad.dir = dpadDir(L.dpad, x, y);
+  }
+  if (meleeDefense !== null && e.pointerId === meleeDefense.pointerId) {
+    const c = currentCheck();
+    if (c === null || !isMeleePatternDefense(state) || c.id !== meleeDefense.checkId) {
+      meleeDefense = null;
+      return;
+    }
+    if (judgeFor(c).sent) return;
+    const res = meleeDefenseMove(meleeDefense, meleeDefenseArena(cssW, cssH), x, y, e.pointerId, performance.now());
+    if (res.hit) {
+      if (res.fx !== undefined) {
+        slashStart(res.fx.x1, res.fx.y1, 'melee');
+        slashMove(res.fx.x2, res.fx.y2);
+        slashEnd();
+      }
+      haptic(res.allDone ? 'ok' : 'tap');
+      if (res.allDone) sendGrade(c, 'perfect', 0);
+    }
+    return;
   }
   if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) {
     const c = currentCheck();
@@ -2977,6 +3107,7 @@ const releasePointer = (e: PointerEvent): void => {
     }
   }
   if (pendulum !== null && e.pointerId === pendulum.pointerId) pendulum = null;
+  if (meleeDefense !== null && e.pointerId === meleeDefense.pointerId) meleeDefenseUp(meleeDefense, e.pointerId);
   if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) rangedDodge.pointerId = null;
   if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
     const cur = spellDraw;
@@ -3592,6 +3723,7 @@ function frame(now: number): void {
       pendulumOffset: pendulum !== null ? pendulum.offsetX : 0,
       rangedDodge,
       rangerIntercept,
+      meleeDefense,
     });
     drawSlash(ctx, now);
     if (trainingCtx !== null) {
@@ -3601,7 +3733,14 @@ function frame(now: number): void {
       drawClassTutorial(ctx, cssW, cssH, classTutorial);
     } else if (checkCard !== null) {
       if (now > checkCard.until) checkCard = null;
-      else drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now, isRangerPatternDefense(state) ? 'ranger' : isRangedDefense(state));
+      else {
+        const introMode = isMeleePatternDefense(state)
+          ? (state.hero.classId as 'warrior' | 'barbarian' | 'rogue')
+          : isRangerPatternDefense(state)
+            ? 'ranger'
+            : isRangedDefense(state);
+        drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now, introMode);
+      }
     }
     if (state.phase === 'dead' && duelCtx === null) {
       const n = watchableMates();
