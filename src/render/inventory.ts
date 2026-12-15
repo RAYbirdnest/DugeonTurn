@@ -1288,9 +1288,14 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
 
     if (id === 'gearOpts') {
       const hasOpts = uniq.length > 0;
-      const summary = hasOpts
-        ? `★ 옵션 ${uniq.length}개 · ${uniq.slice(0, 2).join(' · ')}`
-        : `${g.platePieces > 0 ? `판금 ${g.platePieces}부위 · ` : ''}소모품: ${consumableLine(state)}`;
+      const setDef = g.activeSet !== null && g.activeSet !== undefined ? JEWEL_SETS[g.activeSet] : null;
+      const optOnly = setDef !== null ? uniq.slice(1) : uniq;
+      const summary =
+        setDef !== null
+          ? `★ ${setDef.name} 3세트${optOnly.length > 0 ? ` · 옵션 ${optOnly.length}개` : ''}`
+          : hasOpts
+            ? `★ 옵션 ${uniq.length}개 · ${uniq.slice(0, 2).join(' · ')}`
+            : `${g.platePieces > 0 ? `판금 ${g.platePieces}부위 · ` : ''}소모품: ${consumableLine(state)}`;
       ctx.fillStyle = isHov ? 'rgba(201,160,82,0.16)' : 'rgba(12,9,7,0.55)';
       roundRect(ctx, cr.x, cr.y, cr.w, cr.h, 3);
       ctx.fill();

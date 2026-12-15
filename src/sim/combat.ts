@@ -412,19 +412,20 @@ function debuffHero(state: GameState, spec: DebuffSpec): void {
   log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
 }
 
-function takeHit(state: GameState, dmg: number): void {
+/** 피격 처리: 「왕의 수호」 3세트 첫 피격 무효 발동 시 false(상태이상·흡혈도 함께 차단) */
+function takeHit(state: GameState, dmg: number): boolean {
   const h = state.hero;
   if (dmg > 0 && inCombat(state) && h.gear.activeSet === 'guardian' && !(h.once ?? []).includes('setGuardian')) {
     (h.once ??= []).push('setGuardian');
-    log(state, 'perk', '왕의 수호 3세트! 첫 피격 피해 무효', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '절대 수호' } });
-    return;
+    log(state, 'perk', '왕의 수호 3세트! 첫 피격·상태이상 완전 무효', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '절대 수호' } });
+    return false;
   }
   if ((h.shield ?? 0) > 0 && dmg > 0) {
     const absorbed = Math.min(h.shield ?? 0, dmg);
     h.shield = (h.shield ?? 0) - absorbed;
     dmg -= absorbed;
     log(state, 'info', `마력 보호막이 피해 ${absorbed} 흡수${(h.shield ?? 0) > 0 ? ` (남음 ${h.shield})` : ' (소멸)'}`);
-    if (dmg <= 0) return;
+    if (dmg <= 0) return true;
   }
   const split = h.mods?.painSplitPct ?? 0;
   let now = dmg;
@@ -439,6 +440,7 @@ function takeHit(state: GameState, dmg: number): void {
     h.debuffs = [...h.debuffs.filter((d) => d.kind !== 'pain'), pain];
   }
   hurtHero(state, now);
+  return true;
 }
 
 function lowHpPerks(state: GameState): void {
@@ -950,6 +952,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
         h.hp = Math.max(1, h.hp - cost);
         log(state, 'perk', `피의 대가! 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '피의 대가' } });
+        lowHpPerks(state);
       }
       const sk = SKILLS[id];
       const isMageMagic = h.classId === 'mage' && skillDmgType(id) === 'magic';
@@ -1112,6 +1115,7 @@ function useHeroSkill(
   }
   const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
   const effPowerPct = pct(pct(pct(s.powerPct, mult), distMult), runeMult);
+  const vampCap = hits > 1 ? { left: Math.max(1, pct(h.maxHp, 18)) } : undefined;
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
     heroStrike(state, enc, target, w.damage, effPowerPct, s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
@@ -1120,6 +1124,7 @@ function useHeroSkill(
       opener: i === 0 && opener,
       debuff: i === 0 ? s.debuff?.kind : undefined,
       dmgType,
+      vampCap,
     });
     if (!inCombat(state)) return;
   }
@@ -1202,7 +1207,7 @@ function heroStrike(
   powerPct: number,
   poise: number,
   label: string,
-  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType; fromCounter?: boolean } = {},
+  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType; fromCounter?: boolean; vampCap?: { left: number } } = {},
 ): void {
   const h = state.hero;
   const mods = h.mods;
@@ -1233,7 +1238,7 @@ function heroStrike(
     note = ' (막힘)';
     kind = 'blocked';
   }
-  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic', false, opts.fromCounter === true);
+  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic', false, opts.fromCounter === true, opts.vampCap);
 }
 
 function damageMonster(
@@ -1248,15 +1253,18 @@ function damageMonster(
   magic = false,
   rawBossDmg = false,
   fromCounter = false,
+  vampCap?: { left: number },
 ): void {
   const def = defOf(state, m);
   const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
   m.hp -= finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
     const hero = state.hero;
-    const maxHeal = Math.max(1, pct(hero.maxHp, 12));
-    const leech = Math.min(hero.maxHp - hero.hp, Math.max(1, Math.min(maxHeal, pct(finalDmg, 25))));
+    const perHitCap = Math.max(1, pct(hero.maxHp, 12));
+    const cap = vampCap !== undefined ? Math.min(perHitCap, vampCap.left) : perHitCap;
+    const leech = cap > 0 ? Math.min(hero.maxHp - hero.hp, Math.max(1, Math.min(cap, pct(finalDmg, 25)))) : 0;
     if (leech > 0) {
+      if (vampCap !== undefined) vampCap.left = Math.max(0, vampCap.left - leech);
       hero.hp += leech;
       log(state, 'perk', `진홍의 송곳니 3세트! 흡혈 +${leech}`, { fx: { target: 'hero', kind: 'heal', amount: leech, label: '선혈 갈증' } });
     }
@@ -1451,9 +1459,10 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   }
   const dmg = state.training === true ? 0 : mitigate(h, weakened(pct(pct(def.atk, d < def.minRange ? 50 : 100), bossDamageDealtPct(m)), m.debuffs));
   log(state, 'monsterHit', `${def.name} 공격: ${dmg > 0 ? `피해 ${dmg}` : '피해 없음 (연습)'}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
-  if (dmg > 0) takeHit(state, dmg);
+  let hitLanded = false;
+  if (dmg > 0) hitLanded = takeHit(state, dmg);
   if (!inCombat(state)) return;
-  onVladDealDamage(state, m, dmg);
+  if (hitLanded) onVladDealDamage(state, m, dmg);
   lowHpPerks(state);
 }
 
@@ -1571,13 +1580,14 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   const counter = grade === 'perfect' && c.type !== 'support';
   addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'great' ? 2 : grade === 'good' ? 1 : 0);
   log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
+  let hitLanded = false;
   if (dmg > 0) {
-    takeHit(state, dmg);
+    hitLanded = takeHit(state, dmg);
     if (!inCombat(state)) return;
     lowHpPerks(state);
   }
-  if (c.debuff !== undefined && dmg > 0) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
-  onBossCheckResolved(state, enc, m, c, grade, dmg, false, {
+  if (c.debuff !== undefined && hitLanded) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
+  onBossCheckResolved(state, enc, m, c, grade, hitLanded ? dmg : 0, false, {
     makeGroggy: (why, extra) => makeGroggy(state, enc, m, why, extra),
     damagePoise: (amt, why) => applyBossPoise(state, enc, m, amt, why),
     killGuard: (g) => killMonster(state, enc, g),
@@ -1755,7 +1765,10 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
   const h = state.hero;
   addTrainXp(state, 'vitality', Math.ceil(Math.min(dmg, h.hp) / 6));
   h.hp = Math.max(0, h.hp - dmg);
-  if (h.hp > 0) return;
+  if (h.hp > 0) {
+    lowHpPerks(state);
+    return;
+  }
   if ((h.mods?.cheatDeath ?? 0) > 0 && !h.cheatDeathUsed) {
     h.cheatDeathUsed = true;
     h.hp = 1;

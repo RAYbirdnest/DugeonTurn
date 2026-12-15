@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.53단계 (v0.53 · Gemini NEON 032 · 패치 점검 버그 수정 & 밸런스/UX 개선)**
+
+- v0.46~v0.52 전수 점검 버그 7건 수정 및 세트·방어·UX 개선(`src/sim/inventory.ts`·`src/sim/combat.ts`·`src/render/rangedDefense.ts`·`src/render/inventory.ts`·`src/main.ts`): 던전 내 레인저 마지막 활 해제/비활 덮어쓰기 차단(`wouldLoseLastBow`), 로비 창고+가방 재료·의뢰 물품 합산/소모(`lobbyInventoryItems`·`consumeLobbyItems`), 도트·안개·지면 균열·자해 피해 시 저체력 퍽·「불멸의 핵」 3세트 발동(`hurtHero`·`피의 대가`), 일반 던전 등급 제한에서 배낭 제외, 방장 난이도 변경 시 게스트 준비 자동 해제, 훈련장 일시정지 중 DPS 시간 동결, 마법사 다단 위험 구역 저스트 스텝(240ms) 및 이동 속도 조정, 「왕의 수호」 3세트 첫 피격 무효 시 디버프·보스 흡혈 동시 차단, 「진홍의 송곳니」 다단 히트 행동당 흡혈 상한(18%), 보석 세공사 중복 제작 경고·전체화면 `keyboard.unlock()`·스탯창 3세트 축약 표시 적용
+
 **4.52단계 (v0.52 · Gemini NEON 031 · 직접 QA 5/5)**
 
 - 장신구 제작 NPC 「보석 세공사 오린」 & 특수 제작 장신구 4대 세트(12종)(`src/sim/sets.ts` 신설 · `src/sim/types.ts`·`items.ts`·`inventory.ts`·`combat.ts`·`merchants.ts`·`render/portrait.ts`·`render/inventory.ts`·`render/lobby.ts`·`main.ts`): 상인 탭 4번째 NPC로 보석 세공사 오린(전용 초상화 `drawJewelerFace` · 4세트 탭 · 3세트 효과 배너 · 보유 재료 현황) 추가, 몬스터/보스 재료로 제작하는 전용 장신구 12종(4세트 × 고유 3부위: 왕의 수호 첫 피격 무효 · 불멸의 핵 저체력 회복+상태이상 해제 · 진홍의 송곳니 치명/반격 흡혈 · 황금의 손 행운+120/상자 +40%p) 및 장비 스탯창 3세트 활성화 표시 적용(`Profile`·`sync.ts`·`firestore.rules` 무변경)

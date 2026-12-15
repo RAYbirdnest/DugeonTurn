@@ -168,7 +168,7 @@ export function rangedSafeZone(arena: Rect, state: GameState, c: Check, stepIdx:
   if (drifting) {
     const dir = (c.id + stepIdx) % 2 === 0 ? 1 : -1;
     if (isMage) {
-      const speed = (c.type === 'multi' ? 3.8 : 3.4) + diffNorm * 1.15;
+      const speed = (c.type === 'multi' ? 2.6 : 3.4) + diffNorm * (c.type === 'multi' ? 0.85 : 1.15);
       const phase = hash01(c.id * 41 + stepIdx * 17) * Math.PI * 2;
       const ox = Math.sin(prog * Math.PI * speed * dir + phase);
       const oy = Math.cos(prog * Math.PI * (speed * 0.75) * -dir + phase);
@@ -273,7 +273,7 @@ export function evaluateRangedStep(
   const zone = rangedSafeZone(arena, state, c, stepIdx, beatTimeMs);
   const pos = normToScreen(arena, d.tx, d.ty);
   const dist = Math.hypot(pos.x - zone.sx, pos.y - zone.sy);
-  const justWindow = (state.hero.classId === 'mage' ? 380 : 480) + bonusMs;
+  const justWindow = (c.type === 'multi' ? 240 : state.hero.classId === 'mage' ? 380 : 480) + bonusMs;
   const justStep = d.enteredSafeMs >= 0 && d.enteredSafeMs >= beatTimeMs - justWindow;
 
   if (zone.shape === 'side') {
@@ -325,7 +325,7 @@ export function drawRangedEvadeOverlay(
   const tgtPos = dodge !== null ? normToScreen(arena, dodge.tx, dodge.ty) : curPos;
   const inSafe = isPointInSafe(arena, zone, curPos.x, curPos.y);
   const distToCore = Math.hypot(curPos.x - zone.sx, curPos.y - zone.sy);
-  const justWindow = (cls === 'mage' ? 380 : 480) + state.hero.gear.judgeMs;
+  const justWindow = (c.type === 'multi' ? 240 : cls === 'mage' ? 380 : 480) + state.hero.gear.judgeMs;
   const isJust = dodge !== null && dodge.enteredSafeMs >= 0 && dodge.enteredSafeMs >= targetT - justWindow;
   const isPerfectNow = inSafe && (distToCore <= zone.coreR || isJust);
   const pulse = 0.65 + 0.35 * Math.sin(realMs / 105);
