@@ -3,15 +3,18 @@
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 
+export type HeroPortraitState = 'idle' | 'attack' | 'hurt' | 'dead';
+
+type HeroStateSuffix = Exclude<HeroPortraitState, 'idle'>;
 type WebpNpcId = MerchantId | 'jeweler';
-type PortraitKey = ClassId | `npc_${WebpNpcId}`;
+type PortraitKey = ClassId | `${ClassId}_${HeroStateSuffix}` | `npc_${WebpNpcId}`;
+
+const HERO_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
+const HERO_STATE_SUFFIXES: readonly HeroStateSuffix[] = ['attack', 'hurt', 'dead'];
 
 const ALL_KEYS: readonly PortraitKey[] = [
-  'warrior',
-  'barbarian',
-  'rogue',
-  'ranger',
-  'mage',
+  ...HERO_CLASSES,
+  ...HERO_CLASSES.flatMap((c) => HERO_STATE_SUFFIXES.map((s) => `${c}_${s}` as PortraitKey)),
   'npc_potion',
   'npc_weapon',
   'npc_armor',
@@ -54,7 +57,7 @@ function loadOne(key: PortraitKey): void {
   img.src = portraitImageUrl(key);
 }
 
-/** 직업·상인·세공사 초상화 11종을 미리 불러온다 (한 번만 실행) */
+/** 직업(5종×4상태)·상인/세공사(6종) 초상화 26종을 미리 불러온다 (한 번만 실행) */
 export function preloadPortraitImages(): void {
   if (preloaded || typeof Image === 'undefined') return;
   preloaded = true;
@@ -74,7 +77,11 @@ function lookup(key: PortraitKey): PortraitLookup {
   return { state: 'error' };
 }
 
-export function lookupHeroPortrait(classId: ClassId): PortraitLookup {
+export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 'idle'): PortraitLookup {
+  if (state !== 'idle') {
+    const variant = lookup(`${classId}_${state}` as PortraitKey);
+    if (variant.state === 'ready') return variant;
+  }
   return lookup(classId);
 }
 

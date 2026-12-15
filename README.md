@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.62단계 (v0.62 · Gemini NEON 041 · QA 개편 3/4: 영웅 5직업·보스 3종 상태별 손그림 일러스트 & 일반 몬스터 역동 연출)**
+
+- 영웅 5직업 초상화 4상태(평상시·공격·피격·사망) 및 보스 3종 4상태 손그림 일러스트 + 일반 몬스터 역동 연출(`public/assets/portraits/{warrior,barbarian,rogue,ranger,mage}[_{attack,hurt,dead}].webp` 20종 · `public/assets/monsters/{boneKing,fleshGolem,countVlad}[_{attack,hurt,dead}].webp` 12종 · `src/render/portraitImages.ts`·`portrait.ts`·`monsterImages.ts`·`monsterArt.ts`·`combat.ts`·`src/main.ts`): 영웅 공격·스킬·반격 시 공격 표정(`attackAge`), 피격 시 고통 표정, 사망 시 쓰러짐 표정으로 전환, 보스 3종 공격·피격·격파 전용 포즈 및 비차단 쓰러짐 소멸 연출(`drawDefeatFx`), 일반·네임드 몬스터 호흡·공격 돌진/안광·피격 뒤젖힘·그로기 비틀거림·처치 쓰러짐 소멸 연출 적용(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.61단계 (v0.61 · Gemini NEON 040 · QA 개편 2/4: 전투 시각 타격감 강화 · 실전 상황형 인터랙티브 튜토리얼)**
 
 - 전투 시각 타격감 전면 강화 및 실전 상황형 인터랙티브 튜토리얼 개편(`src/render/slash.ts`·`combat.ts`·`tutorial.ts`·`src/main.ts`): 적 피격 넉백·스쿼시/스트레치 탄성 반동·순백 섬광, 명중 이중 충격파 링·4각 십자 섬광·비산 스파크(`spawnHitImpact`), 카메라 순간 줌 펄스(`triggerHitZoom`)·방향성 킥·단계별 히트스톱(38/65/95ms)·이중 초승달 참격·탄성 피해 숫자 적용(오디오 추후 추가), 텍스트 4페이지 팝업을 제거하고 전투 중 실제 상황(공격→스킬→방어→그로기)에 맞춰 움직이는 고스트 드래그/클릭 시연을 보여 주는 실시간 인터랙티브 튜토리얼 및 훈련장 「🎓 튜토리얼」 상시 실습 구현(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)

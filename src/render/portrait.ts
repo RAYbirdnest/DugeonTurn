@@ -4,7 +4,7 @@ import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 import type { Rect } from './layout';
 import { monsterImageUrl } from './monsterImages';
-import { lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait } from './portraitImages';
+import { lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait, type HeroPortraitState } from './portraitImages';
 
 const N = 24;
 type Grid = string[][];
@@ -94,10 +94,12 @@ function paint(ctx: CanvasRenderingContext2D, g: Grid, r: Rect): void {
 export interface HeroFaceState {
   hp: number;
   maxHp: number;
-  /** 마지막으로 맞은 뒤 지난 시간(ms). 0~400ms는 찡그림 */
+  /** 마지막으로 맞은 뒤 지난 시간(ms). 0~420ms는 피격 표정 */
   hurtAge: number;
   /** 마지막으로 회복한 뒤 지난 시간(ms) */
   healAge: number;
+  /** 마지막으로 공격·스킬·반격한 뒤 지난 시간(ms). 0~550ms는 공격 표정 */
+  attackAge?: number;
   now: number;
   /** 직업 (생략하면 전사) */
   classId?: ClassId;
@@ -253,8 +255,11 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
   const cls: ClassId = st.classId ?? 'warrior';
   const stage = damageStage(st.hp, st.maxHp);
   const dead = stage === 5;
-  const flinch = !dead && st.hurtAge < 400;
-  const looked = lookupHeroPortrait(cls);
+  const flinch = !dead && st.hurtAge < 420;
+  const atkAge = st.attackAge ?? 9999;
+  const attacking = !dead && !flinch && atkAge < 550;
+  const faceState: HeroPortraitState = dead ? 'dead' : flinch ? 'hurt' : attacking ? 'attack' : 'idle';
+  const looked = lookupHeroPortrait(cls, faceState);
 
   if (looked.state === 'loading') {
     ctx.fillStyle = '#1a1512';
@@ -268,10 +273,18 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
     ctx.rect(r.x, r.y, r.w, r.h);
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
+    if (attacking) {
+      const punch = 1 + 0.06 * (1 - atkAge / 550);
+      const cx = r.x + r.w * 0.5;
+      const cy = r.y + r.h * 0.5;
+      ctx.translate(cx, cy);
+      ctx.scale(punch, punch);
+      ctx.translate(-cx, -cy);
+    }
     ctx.drawImage(looked.img, r.x, r.y, r.w, r.h);
 
     if (dead) {
-      ctx.fillStyle = 'rgba(14, 10, 12, 0.66)';
+      ctx.fillStyle = 'rgba(10, 8, 12, 0.24)';
       ctx.fillRect(r.x, r.y, r.w, r.h);
     } else if (stage >= 1) {
       const cx = r.x + r.w * 0.5;
@@ -279,13 +292,16 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
       const rad = Math.max(r.w, r.h) * 0.72;
       const vig = ctx.createRadialGradient(cx, cy, rad * 0.35, cx, cy, rad);
       vig.addColorStop(0, 'rgba(140, 12, 16, 0)');
-      vig.addColorStop(1, `rgba(155, 14, 18, ${(0.14 * stage).toFixed(2)})`);
+      vig.addColorStop(1, `rgba(155, 14, 18, ${(0.12 * stage).toFixed(2)})`);
       ctx.fillStyle = vig;
       ctx.fillRect(r.x, r.y, r.w, r.h);
     }
 
     if (flinch) {
-      ctx.fillStyle = `rgba(255,40,40,${0.36 * (1 - st.hurtAge / 400)})`;
+      ctx.fillStyle = `rgba(255,40,40,${0.26 * (1 - st.hurtAge / 420)})`;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    } else if (attacking && atkAge < 220) {
+      ctx.fillStyle = `rgba(255,224,132,${0.22 * (1 - atkAge / 220)})`;
       ctx.fillRect(r.x, r.y, r.w, r.h);
     } else if (st.healAge < 500) {
       ctx.fillStyle = `rgba(80,220,120,${0.3 * (1 - st.healAge / 500)})`;
@@ -468,14 +484,6 @@ export function drawNpcFace(ctx: CanvasRenderingContext2D, r: Rect, id: Merchant
     ctx.drawImage(looked.img, r.x, r.y, r.w, r.h);
     ctx.restore();
     ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
-    return;
-  }
-  if (looked.state === 'loading') {
-    ctx.fillStyle = '#16121e';
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
     ctx.lineWidth = 2;
     ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     return;
