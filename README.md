@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.56단계 (v0.56 · Gemini NEON 035 · 개편 3/3: 유물 전면 개편 — 구 유물 제거 & 고유 패시브 전용 유물 10종)**
+
+- 기존 일반 유물 전부 제거 및 고유 이름·발동형 패시브 전용 유물 10종 전면 개편(`src/sim/artifacts.ts` 신설 · `src/sim/types.ts`·`items.ts`·`inventory.ts`·`combat.ts`·`profile.ts`·`render/inventory.ts`·`main.ts`): `cleanItem`에서 `artifactId`가 없는 구 유물 일괄 제거(환급 없음), 나이트메어 전용 10종 전용 유물(장신구 3: 수호자의 눈물·시간의 모래시계·탐욕의 심장 / 방어구 4: 불사조의 잿빛 망토·그림자 추적자의 장화·심연의 철갑·현자의 성좌관 / 무기 3: 처형자의 단두대·폭풍의 사냥꾼·별빛의 서) 추가 및 전투 발동·스탯창 표시 연동(저장 키·`version: 3`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.55단계 (v0.55 · Gemini NEON 034 · 개편 2/3: 신규 상인 2종 & 보석 세공사 매대 나열식 개편)**
 
 - 신규 상인 2종 추가 & 보석 세공사 오린 매대 나열식 UI 개편(`src/merchants.ts`·`src/render/portraitImages.ts`·`src/render/portrait.ts`·`src/render/quests.ts`·`src/render/lobby.ts`·`src/main.ts`): `마법 서적상 셀렌`(마법 무기·활/석궁·천 방어구 6칸 · 전용 의뢰 4종 · `drawArcaneMerchantFace`)과 `암시장 중개인 마르코`(반지·목걸이·배낭 4칸 + 일반 제작 재료 2종 + 녹슨 열쇠 · 우호도별 보물 판매가 +5/12/20% · 전용 의뢰 4종 · `drawBrokerFace`) 추가(총 상인 5명 + 오린 6명, 기존 v3 저장본 자동 호환), 보석 세공사 오린 상단 4세트 토글 버튼을 제거하고 12종 전체 매대 나열식 목록으로 개편, 의뢰 빠른 보기 5상인 높이 보정

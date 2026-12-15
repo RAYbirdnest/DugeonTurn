@@ -29,6 +29,7 @@ import {
 } from '../sim/inventory';
 import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, luckDropBonusPct, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
+import { ARTIFACTS, artifactOf } from '../sim/artifacts';
 import { JEWEL_SETS } from '../sim/sets';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
@@ -687,7 +688,7 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     ctx.strokeRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
     ctx.globalAlpha = alpha;
   }
-  const name = itemBase(item).short;
+  const name = artifactOf(item)?.short ?? itemBase(item).short;
   const tileMax = Math.max(8, Math.floor(Math.min(r.h * 0.45, 16)));
   const tileSz = Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6);
   text(ctx, fit(ctx, name, Math.max(8, r.w - 4), tileSz, true, false, tileMax), r.x + r.w / 2, r.y + r.h / 2 + 1, tileSz, color, 'center', true, 'middle', tileMax);
@@ -879,7 +880,7 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
     if (it !== null && it.id === dragId) ctx.globalAlpha = 0.3;
     const ny = r.y + Math.max(fontPx(9 * s, labMax) + 4 * s, L.compact ? r.h * 0.45 : r.h * 0.44);
     const bagNote = slot === 'bag' ? ` ${bagDimsOf(it)[0]}×${bagDimsOf(it)[1]}` : '';
-    const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${itemBase(it).name}${bagNote}`;
+    const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${artifactOf(it)?.name ?? itemBase(it).name}${bagNote}`;
     text(ctx, fit(ctx, label, Math.max(12, r.w - 14 * s), 12 * s, it !== null, false, nameMax), r.x + 9 * s, ny, 12 * s, it === null ? '#4f463a' : RARITY_COLOR[it.rarity], 'left', it !== null, 'top', nameMax);
     ctx.restore();
   }
@@ -1061,6 +1062,10 @@ interface StatCardHit {
 function collectGearOptLines(state: GameState): string[] {
   const g = state.hero.gear;
   const out: string[] = [];
+  for (const aid of g.artifacts ?? []) {
+    const ad = ARTIFACTS[aid];
+    out.push(`★ [유물] ${ad.name} (${ad.passiveName}): ${ad.passiveDesc}`);
+  }
   if (g.activeSet !== null && g.activeSet !== undefined) {
     const sd = JEWEL_SETS[g.activeSet];
     out.push(`★ ${sd.name} 3세트 (${sd.effectName}): ${sd.effectDesc}`);
@@ -1288,11 +1293,17 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
 
     if (id === 'gearOpts') {
       const hasOpts = uniq.length > 0;
+      const artCnt = (g.artifacts ?? []).length;
       const setDef = g.activeSet !== null && g.activeSet !== undefined ? JEWEL_SETS[g.activeSet] : null;
-      const optOnly = setDef !== null ? uniq.slice(1) : uniq;
+      const specialCnt = artCnt + (setDef !== null ? 1 : 0);
+      const optOnly = uniq.slice(specialCnt);
+      const badges: string[] = [];
+      if (artCnt > 0) badges.push(`유물 ${artCnt}종`);
+      if (setDef !== null) badges.push(`${setDef.name} 3세트`);
+      if (optOnly.length > 0) badges.push(`옵션 ${optOnly.length}개`);
       const summary =
-        setDef !== null
-          ? `★ ${setDef.name} 3세트${optOnly.length > 0 ? ` · 옵션 ${optOnly.length}개` : ''}`
+        specialCnt > 0
+          ? `★ ${badges.join(' · ')}`
           : hasOpts
             ? `★ 옵션 ${uniq.length}개 · ${uniq.slice(0, 2).join(' · ')}`
             : `${g.platePieces > 0 ? `판금 ${g.platePieces}부위 · ` : ''}소모품: ${consumableLine(state)}`;

@@ -1,5 +1,6 @@
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
+import type { ArtifactId } from './artifacts';
 import type { JewelSetId } from './sets';
 import type { Derived, Stats } from './stats';
 
@@ -97,6 +98,8 @@ export interface GearBonus {
   luck: number;
   /** 활성화된 특수 제작 장신구 3세트 효과 (반지1·반지2·목걸이 고유 3부위 착용 시) */
   activeSet?: JewelSetId | null;
+  /** 장착 중인 전용 유물 목록 (중복 제거) */
+  artifacts?: ArtifactId[];
 }
 
 /** 서버 검증용 입력 로그 항목. tick은 해당 입력이 처리되는 틱 번호다. */
@@ -187,8 +190,10 @@ export interface Item {
   unique: ItemOption | null;
   /** 소모품 개수 (겹쳐 쌓기). 소모품이 아니면 없다 */
   count?: number;
-  /** 네임드 유니크의 고유 이름 */
+  /** 네임드·전용 유물의 고유 이름 */
   name?: string;
+  /** 전용 유물 식별자 (고유 이름·발동형 패시브 보유) */
+  artifactId?: ArtifactId;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */
@@ -327,6 +332,8 @@ export interface Hero {
   debuffs: Debuff[];
   /** 이번 전투에서 이미 쓴 퍽 효과 (두 번째 숨결·광전사·연막탄·소매치기·수호의 맹세 등). 조우할 때 비운다 */
   once: string[];
+  /** 전투 중 전용 유물 발동 횟수 카운터 (조우 시 초기화) */
+  artCounters?: Partial<Record<ArtifactId, number>>;
   /** 다음 공격이 치명타 (그림자 회피·도전자) */
   nextCrit: boolean;
   /** 들고 간 직업 스킬 (최대 2개, 첫째가 '직업' 버튼, 둘째가 '직업 2' 버튼) */

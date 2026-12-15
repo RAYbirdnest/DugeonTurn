@@ -4,6 +4,7 @@
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
+import { ARTIFACT_IDS, ARTIFACTS, artifactOf, type ArtifactId } from './artifacts';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
@@ -394,7 +395,6 @@ const STAT_OPTIONS: readonly OptionKey[] = ['agi', 'det', 'dex', 'str', 'int', '
 const WEAPON_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'atk', 'power', 'atkSpd', 'poise', 'crit', 'cdr', 'debuffDur', 'luck'];
 const ARMOR_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'reduce', 'evade', 'debuffRes', 'cdr', 'extract', 'potion', 'luck'];
 const JEWEL_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'power', 'reduce', 'atkSpd', 'crit', 'evade', 'cdr', 'debuffDur', 'debuffRes', 'extract', 'potion', 'luck'];
-const UNIQUE_OPTIONS: readonly OptionKey[] = ['judge', 'counter', 'retreat', 'killHeal'];
 
 /** 행운 수치(0~500) → 고등급 장비 드랍률 보너스(0.00% ~ +5.00%) */
 export function luckDropBonusPct(luck: number): number {
@@ -665,14 +665,16 @@ export function itemTitle(item: Item): string {
   if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
   if (item.baseId === 'dungeonGold') return `금화 ${stackCount(item)}골드`;
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
+  const art = artifactOf(item);
+  if (art !== null) return `[유물] ${art.name}`;
   if (item.name !== undefined) return `[네임드] ${item.name}`;
   if (itemBase(item).slot === 'valuable') return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name} (보물)`;
   return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}`;
 }
 
-/** 표시 이름 (네임드는 고유 이름) */
+/** 표시 이름 (유물·네임드는 고유 이름) */
 export function itemName(item: Item): string {
-  return item.name ?? itemBase(item).name;
+  return artifactOf(item)?.name ?? item.name ?? itemBase(item).name;
 }
 
 /** 가치(골드). 소모품은 개수만큼 */
@@ -722,9 +724,12 @@ export function itemLines(item: Item): string[] {
   const innate = itemInnateStat(item);
   if (innate !== null) lines.push(`고유 스탯 · ${STAT_NAMES[innate.key]} +${innate.value}`);
   if (b.material === 'plate') lines.push(`판금: 민첩 -${PLATE_AGI_PENALTY} · 행동 속도 -${PLATE_SPEED_PENALTY_PCT}%`);
-  if (item.name !== undefined) lines.push(`네임드 · ${itemBase(item).name}`);
+  const art = artifactOf(item);
+  if (art !== null) lines.push(`전용 유물 · ${itemBase(item).name}`);
+  else if (item.name !== undefined) lines.push(`네임드 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));
-  if (item.unique !== null) lines.push(`★ ${item.rarity === 'artifact' ? '유물 고유 옵션 · ' : ''}${optionText(item.unique)}`);
+  if (art !== null) lines.push(`★ 유물 패시브 (${art.passiveName}): ${art.passiveDesc}`);
+  else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
   if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
   return lines;
@@ -757,6 +762,7 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   const copy: Item = { id: state.nextItemId++, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
   if (it.count !== undefined) copy.count = it.count;
   if (it.name !== undefined) copy.name = it.name;
+  if (it.artifactId !== undefined) copy.artifactId = it.artifactId;
   return copy;
 }
 
@@ -898,9 +904,29 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
   }
 }
 
+/** 전용 유물 1종을 생성한다 (고유 이름 + 발동형 패시브 + 5랜덤 옵션) */
+export function makeArtifactItem(state: LootCtx, forcedId?: ArtifactId): Item {
+  const aid = forcedId ?? ARTIFACT_IDS[lootInt(state, 0, ARTIFACT_IDS.length - 1)];
+  const def = ARTIFACTS[aid];
+  const slot = ITEM_BASES[def.baseId].slot;
+  const item: Item = { id: state.nextItemId++, baseId: def.baseId, rarity: 'artifact', options: [], unique: null, name: def.name, artifactId: aid };
+  const keys = [...optionPool(slot)];
+  const [lo, hi] = OPTION_COUNT.artifact;
+  const count = Math.min(5, lootInt(state, lo, hi));
+  for (let i = 0; i < count && keys.length > 0; i++) {
+    const key = keys.splice(lootInt(state, 0, keys.length - 1), 1)[0];
+    item.options.push({ key, value: optionValue(state, key, key === 'luck' ? 6 : 4) });
+  }
+  return item;
+}
+
 /** pool: any 전부 · valuable 보물만 · equip 장비만 */
 export function rollItem(state: LootCtx, floor: Rarity = 'plain', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
   const rarity = rollRarity(state, floor);
+  if (rarity === 'artifact') {
+    if (pool === 'valuable') return rollItemOf(state, VALUABLE_IDS, 'unique');
+    return makeArtifactItem(state);
+  }
   const ids = pool === 'valuable' ? VALUABLE_IDS : pool === 'equip' ? EQUIP_IDS : DROP_IDS;
   return rollItemOf(state, ids, rarity);
 }
@@ -912,6 +938,16 @@ export function baseIdsWhere(pred: (b: ItemBase) => boolean): string[] {
 
 /** 정해진 베이스 목록에서 정해진 등급으로 하나 (등급에 맞는 랜덤 옵션 포함). count: 옵션 수 [최소, 최대]를 바꿀 때 */
 export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarity, count0?: readonly [number, number]): Item {
+  if (rarity === 'artifact') {
+    const isEquip = (id: string): boolean => {
+      const sl = ITEM_BASES[id]?.slot;
+      return sl !== undefined && sl !== 'valuable' && sl !== 'bag' && sl !== 'consumable' && sl !== 'material' && sl !== 'pouch' && sl !== 'gold';
+    };
+    if (!ids.some(isEquip)) return rollItemOf(state, ids, 'unique', count0);
+    const matching = ARTIFACT_IDS.filter((aid) => ids.includes(ARTIFACTS[aid].baseId));
+    const pool = matching.length > 0 ? matching : ARTIFACT_IDS;
+    return makeArtifactItem(state, pool[lootInt(state, 0, pool.length - 1)]);
+  }
   const rawTier = Math.max(0, DROP_RARITIES.indexOf(rarity === 'named' ? 'legendary' : rarity));
   const statTier = Math.min(4, Math.max(0, Math.round((rawTier * 4) / 6)));
   const baseId = ids[lootInt(state, 0, ids.length - 1)];
@@ -924,10 +960,6 @@ export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarit
   for (let i = 0; i < count && keys.length > 0; i++) {
     const key = keys.splice(lootInt(state, 0, keys.length - 1), 1)[0];
     item.options.push({ key, value: optionValue(state, key, key === 'luck' ? rawTier : statTier) });
-  }
-  if (rarity === 'artifact') {
-    const key = UNIQUE_OPTIONS[lootInt(state, 0, UNIQUE_OPTIONS.length - 1)];
-    item.unique = { key, value: optionValue(state, key, statTier) };
   }
   return item;
 }
