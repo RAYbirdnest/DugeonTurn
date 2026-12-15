@@ -7,7 +7,7 @@ import { BACKSTEP_CD_TICKS, GAUGE_MAX, GROGGY_SLASH_POWER_PCT, RANGER_AIM_MAX_PC
 import { canEmergencyBackstep, currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, isPatternImminent, nextMonsterIntent, rangedDistPct, retreatChance, type EnemyIntent } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
-import { bagCount } from '../sim/inventory';
+import { bagCount, rangerMissingBow } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout, type Rect } from './layout';
 import { drawMonsterArt } from './monsterArt';
@@ -16,6 +16,7 @@ import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getScreenShake } from './slash';
 import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
+import { drawRangerInterceptOverlay, isRangerPatternDefense, type RangerInterceptState } from './rangerDefense';
 import { drawSpellCircle, resolveSpellAction, SPELL_RUNE_GLYPH, type SpellGuideView } from './spellCircle';
 import { fit, meter, pressFx, roundRect, wrap } from './theme';
 
@@ -69,8 +70,10 @@ export interface CombatView {
   parryDrag?: { x: number; y: number; armed?: boolean } | null;
   /** 연속 공격 진자 왕복 흘려내기 현재 수평 오프셋(-1..1) */
   pendulumOffset?: number;
-  /** 원거리 무기 전용 위험 구역 회피 상태 (리듬게임 대체) */
+  /** 원거리 무기 전용 위험 구역 회피 상태 (마법사 고속 회피) */
   rangedDodge?: RangedDodgeState | null;
+  /** 레인저 전용 순수 패턴 수행 요격 상태 (리듬게임 완전 삭제) */
+  rangerIntercept?: RangerInterceptState | null;
 }
 
 export type FxView = CombatFx & { born: number };
@@ -437,7 +440,7 @@ export interface RangerSnipeScreen {
 
 export function rangerSnipeRing(w: number, h: number, state: GameState, now: number): RangerSnipeScreen | null {
   const enc = state.encounter;
-  if (enc === null || state.hero.classId !== 'ranger') return null;
+  if (enc === null || state.hero.classId !== 'ranger' || rangerMissingBow(state)) return null;
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return null;
   const L = combatLayout(w, h);
@@ -466,7 +469,7 @@ export function rangerAimTarget(w: number, h: number, state: GameState, now: num
   const enc = state.encounter;
   if (state.phase !== 'combat' || enc === null) return null;
   const hero = state.hero;
-  if (hero.classId !== 'ranger' || !currentWeapon(hero).ranged || !heroReady(hero)) return null;
+  if (hero.classId !== 'ranger' || !currentWeapon(hero).ranged || !heroReady(hero) || rangerMissingBow(state)) return null;
   if (activeCheck(state) !== null) return null;
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive) return null;
@@ -1276,9 +1279,17 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
       for (const r of L.actions) ctx.fillRect(r.x, r.y, r.w, r.h);
       ctx.restore();
       const clsCol = checkAccentColor(c.type, state.hero.classId);
-      const urgentNote = isRangedDefense(state) ? '위험 구역 회피 먼저!' : '판정 먼저!';
+      const urgentNote = isRangerPatternDefense(state) ? '약점 표적 요격 먼저!' : isRangedDefense(state) ? '위험 구역 회피 먼저!' : '판정 먼저!';
       text(ctx, urgentNote, box.x + box.w / 2, box.y + box.h / 2, 14 * s, clsCol, 'center', true, 'middle');
     }
+  } else if (rangerMissingBow(state)) {
+    const a0 = L.actions[0];
+    const a3 = L.actions[L.actions.length - 1];
+    const bx = Math.min(a0.x, a3.x);
+    const bw = Math.max(a0.x + a0.w, a3.x + a3.w) - bx;
+    const by = Math.min(a0.y, a3.y) - 24 * s;
+    panel(ctx, { x: bx, y: by, w: bw, h: 20 * s }, 0.88, '#ff6a5a');
+    text(ctx, fit(ctx, '⚠ 활 미장착 — 가방에서 활을 다시 장착해야 공격·스킬 사용 가능', bw - 12, 11 * s, true, false, 13), bx + bw / 2, by + 10 * s, 11 * s, '#ffd2c8', 'center', true, 'middle', 13);
   }
 }
 
@@ -1755,7 +1766,23 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   const now = view.simMs;
   const w = lane.x * 2 + lane.w;
 
-  // QA 1·1-1: 원거리 무기 장착 시 하단 리듬 레인·노트·슬링 패링을 완전히 제거하고 위험 구역 회피 아레나를 표시한다
+  // QA 12: 레인저는 리듬게임·타이밍 판정을 완전히 삭제하고 순수 패턴 수행(약점 표적 요격)만 표시한다
+  if (isRangerPatternDefense(state)) {
+    if (c === null) return;
+    const attacker = state.monsters[c.monsterId];
+    if (attacker !== undefined) {
+      const eg = enemyGeom(L, h, enc.distance);
+      const lead = c.monsterId === enc.leaderId;
+      const ax = lead ? eg.cx : eg.cx + (enc.followerIds.indexOf(c.monsterId) % 2 === 0 ? -1 : 1) * eg.size * 0.5;
+      const ay = (lead ? eg.ground - eg.size * 1.05 : eg.ground - h * 0.04 - eg.size * 0.62) - 6 * s;
+      const bob = Math.sin(view.realMs / 90) * 3 * s;
+      note(ctx, ax, ay + bob, 14 * s, '!', checkAccentColor(c.type, state.hero.classId), 0.95);
+    }
+    drawRangerInterceptOverlay(ctx, w, h, state, c, view.rangerIntercept ?? null, now, view.realMs);
+    return;
+  }
+
+  // QA 1·1-1·11: 마법사 등 원거리 무기 장착 시 하단 리듬 레인 대신 고속 위험 구역 회피 아레나를 표시한다
   if (isRangedDefense(state)) {
     if (c === null) return;
     const attacker = state.monsters[c.monsterId];
@@ -2363,16 +2390,27 @@ function intentDisplay(intent: EnemyIntent, classId: ClassId, ranged = false): {
   if (intent.kind === 'basic') return { text: '⚔ 기본 공격 예정', color: '#ff8a72' };
   if (intent.kind === 'move') return { text: `👣 ${intent.label} 예정`, color: '#c9bb98' };
   const ck = intent.check ?? 'parry';
-  const icon = ranged
-    ? ck === 'swap'
-      ? '⇄ 스왑 회피'
-      : ck === 'swipe'
-        ? '⚠ 광역 회피'
-        : ck === 'multi'
-          ? '⚠ 연속 회피'
-          : ck === 'support'
-            ? '⚡ 견제 회피'
-            : '⚠ 위험 구역'
+  const icon =
+    classId === 'ranger'
+      ? ck === 'swap'
+        ? '⇄ 스왑 요격'
+        : ck === 'swipe'
+          ? '🎯 측면 표적'
+          : ck === 'multi'
+            ? '🎯 연속 표적'
+            : ck === 'support'
+              ? '🎯 후위 표적'
+              : '🎯 약점 요격'
+      : ranged
+        ? ck === 'swap'
+          ? '⇄ 스왑 회피'
+          : ck === 'swipe'
+            ? '⚠ 광역 회피'
+            : ck === 'multi'
+              ? '⚠ 연속 회피'
+              : ck === 'support'
+                ? '⚡ 견제 회피'
+                : '⚠ 위험 구역'
     : ck === 'parry'
       ? '🛡️ 받아치기'
       : ck === 'swap'
@@ -2894,11 +2932,41 @@ const RANGED_INTRO: Record<CheckType, { title: string; pc: string[]; touch: stri
   },
 };
 
+const RANGER_PATTERN_INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }> = {
+  parry: {
+    title: '약점 표적 요격',
+    pc: ['적이 강한 공격을 준비할 때 약점 표적(2~3개)이 나타난다.', '박자 타이밍 없이, 제한 시간 안에 표적을 모두 클릭해 쏴 맞히면 즉시 완벽 요격(피해 0 + 반격)!', '일부만 맞혀도 맞힌 비율만큼 피해가 줄어든다.'],
+    touch: ['적이 강한 공격을 준비할 때 약점 표적(2~3개)이 나타난다.', '박자 타이밍 없이, 제한 시간 안에 표적을 모두 터치해 맞히면 즉시 완벽 요격(피해 0 + 반격)!', '일부만 맞혀도 맞힌 비율만큼 피해가 줄어든다.'],
+  },
+  multi: {
+    title: '연속 표적 요격',
+    pc: ['여러 번 이어서 공격한다. 번호가 붙은 표적(1→2→3…)이 차례로 활성화된다.', '제한 시간 안에 순서대로 표적을 모두 클릭해 맞히면 즉시 완벽 요격 + 반격!'],
+    touch: ['여러 번 이어서 공격한다. 번호가 붙은 표적(1→2→3…)이 차례로 활성화된다.', '제한 시간 안에 순서대로 표적을 모두 터치해 맞히면 즉시 완벽 요격 + 반격!'],
+  },
+  swipe: {
+    title: '측면 표적 요격',
+    pc: ['넓게 휩쓰는 공격이다. 공격 방향 쪽에 표적들이 뜬다.', '제한 시간 안에 표적을 모두 클릭해 쏴 맞히면 즉시 완벽 요격 + 반격!'],
+    touch: ['넓게 휩쓰는 공격이다. 공격 방향 쪽에 표적들이 뜬다.', '제한 시간 안에 표적을 모두 터치해 맞히면 즉시 완벽 요격 + 반격!'],
+  },
+  swap: {
+    title: '스왑 표적 요격',
+    pc: ['무기를 바꿔 들며 대응해야 하는 공격이다.', '파란 ⇄ 표적을 클릭하거나 R 키를 누르면 즉시 피해를 전부 막고 반격한다!'],
+    touch: ['무기를 바꿔 들며 대응해야 하는 공격이다.', '파란 ⇄ 표적을 터치하거나 스왑 버튼을 누르면 즉시 피해를 전부 막고 반격한다!'],
+  },
+  support: {
+    title: '후위 견제 요격',
+    pc: ['뒤에 있는 상대가 견제 공격을 날린다.', '제한 시간 안에 표적 1개를 클릭해 빠르게 요격한다.'],
+    touch: ['뒤에 있는 상대가 견제 공격을 날린다.', '제한 시간 안에 표적 1개를 터치해 빠르게 요격한다.'],
+  },
+};
+
 /** 판정 종류를 처음 만났을 때 한 번 띄우는 설명. paused: 혼자 하는 판은 시간이 멈춰 있다 */
-export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: number, type: CheckType, paused: boolean, now: number, ranged = false): void {
-  const info = ranged ? RANGED_INTRO[type] : INTRO[type];
+export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: number, type: CheckType, paused: boolean, now: number, mode: boolean | 'ranger' = false): void {
+  const isRanger = mode === 'ranger';
+  const ranged = mode === true;
+  const info = isRanger ? RANGER_PATTERN_INTRO[type] : ranged ? RANGED_INTRO[type] : INTRO[type];
   const lines = UI.touch ? info.touch : info.pc;
-  const color = ranged ? (type === 'swap' ? '#5aa0ff' : '#5ee88a') : TYPE_COLOR[type];
+  const color = isRanger || ranged ? (type === 'swap' ? '#5aa0ff' : '#5ee88a') : TYPE_COLOR[type];
   const s = Math.max(0.75, Math.min(1.1, Math.min(w / 1000, h / 600)));
   if (paused) {
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
@@ -2924,13 +2992,19 @@ export function drawCheckIntro(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.restore();
   text(ctx, fit(ctx, `처음 보는 공격 · ${info.title}`, bw - 36 * s, 18 * s, true, false, 24), x + 18 * s, y + 14 * s, 18 * s, color, 'left', true, 'top', 24);
   // 큰 키 그림
-  const key = ranged
+  const key = isRanger
     ? type === 'swap'
-      ? '⇄ 안전지대'
+      ? '⇄ 표적 / R'
       : type === 'multi'
-        ? '연속 회피'
-        : '안전지대 이동'
-    : type === 'swap'
+        ? '순서대로 사격'
+        : '표적 클릭 요격'
+    : ranged
+      ? type === 'swap'
+        ? '⇄ 안전지대'
+        : type === 'multi'
+          ? '연속 회피'
+          : '안전지대 이동'
+      : type === 'swap'
       ? '목표 ⇄ 넣기'
       : type === 'multi'
         ? '좌↔우 왕복'

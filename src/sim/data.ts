@@ -11,6 +11,7 @@ export type WeaponId =
   | 'longsword'
   | 'roundShield'
   | 'shortbow'
+  | 'recurveBow'
   | 'shortsword'
   | 'greataxe'
   | 'handaxe'
@@ -57,6 +58,7 @@ export type SkillId =
   | 'throatCut'
   | 'deathDance'
   // 0.34 레인저 무기·직업 스킬
+  | 'curvedShot'
   | 'heavyDraw'
   | 'boltVolley'
   | 'snareArrow'
@@ -162,6 +164,10 @@ export interface WeaponDef {
   guardPct: number;
   /** 피해 종류 (생략하면 물리) */
   dmgType?: DmgType;
+  /** 무기 고유 행동 속도 보정 % (양수 빠름 · 음수 느림) */
+  speedPct?: number;
+  /** 레인저 필수 장착 대상 활 여부 (단궁·곡궁·장궁) */
+  bow?: boolean;
   /** 기본 공격이 확률로 거는 디버프 */
   onHit?: { pct: number; debuff: DebuffSpec };
 }
@@ -169,9 +175,10 @@ export interface WeaponDef {
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   longsword: { name: '한손검', ranged: false, minRange: 1, maxRange: 1, damage: 14, skill: 'cleave', guardPct: 0 },
   roundShield: { name: '원형 방패', ranged: false, minRange: 1, maxRange: 1, damage: 7, skill: 'shieldBash', guardPct: 15 },
-  shortbow: { name: '단궁', ranged: true, minRange: 1, maxRange: 3, damage: 12, skill: 'piercingShot', guardPct: 0 },
-  longbow: { name: '장궁', ranged: true, minRange: 1, maxRange: 3, damage: 16, skill: 'heavyDraw', guardPct: 0 },
-  crossbow: { name: '석궁', ranged: true, minRange: 1, maxRange: 3, damage: 18, skill: 'boltVolley', guardPct: 0 },
+  shortbow: { name: '단궁', ranged: true, minRange: 1, maxRange: 3, damage: 11, skill: 'piercingShot', guardPct: 0, speedPct: 18, bow: true },
+  recurveBow: { name: '곡궁', ranged: true, minRange: 1, maxRange: 3, damage: 14, skill: 'curvedShot', guardPct: 0, speedPct: 0, bow: true },
+  longbow: { name: '장궁', ranged: true, minRange: 1, maxRange: 3, damage: 19, skill: 'heavyDraw', guardPct: 0, speedPct: -15, bow: true },
+  crossbow: { name: '석궁', ranged: true, minRange: 1, maxRange: 3, damage: 20, skill: 'boltVolley', guardPct: 0, speedPct: -12 },
   shortsword: { name: '숏소드', ranged: false, minRange: 1, maxRange: 1, damage: 10, skill: 'doubleSlash', guardPct: 0 },
   greataxe: { name: '양손 전투도끼', ranged: false, minRange: 1, maxRange: 1, damage: 20, skill: 'whirlwind', guardPct: 0 },
   handaxe: { name: '한손 도끼', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'skullCrack', guardPct: 0 },
@@ -258,6 +265,7 @@ export const SKILL_IDS: readonly SkillId[] = [
   'vanish',
   'throatCut',
   'deathDance',
+  'curvedShot',
   'heavyDraw',
   'boltVolley',
   'snareArrow',
@@ -303,6 +311,7 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   throatCut: { name: '목 긋기', cd: 100, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '목을 그어 상대가 준비하던 기술을 끊고 출혈을 남긴다' },
   deathDance: { name: '죽음의 춤', cd: 160, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막을 수 없는 찌르기를 5번 퍼붓는다' },
   // ---- 0.34 레인저 무기·직업 스킬 ----
+  curvedShot: { name: '곡사 화살', cd: 75, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 35, desc: '포물선으로 쏘아 선두와 바로 뒤 상대(35%)에게 균형 잡힌 피해를 준다' },
   heavyDraw: { name: '강사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 180, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3), desc: '활시위를 끝까지 당겨 쏘아 큰 무력화 피해와 4초 출혈을 남긴다' },
   boltVolley: { name: '볼트 연사', cd: 80, minRange: 1, maxRange: 3, powerPct: 85, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, pierceGuard: true, desc: '막을 수 없는 석궁 볼트를 2연발로 쏜다' },
   snareArrow: { name: '속박 화살', cd: 90, minRange: 1, maxRange: 3, powerPct: 125, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 5), desc: '발을 묶는 화살을 쏘아 상대를 5초 동안 둔화시킨다 (둔화: 상대 행동이 느려짐)' },
@@ -454,6 +463,11 @@ export const CLASSES: Record<ClassId, ClassDef> = {
 
 export function isWeaponId(id: string): id is WeaponId {
   return id in WEAPONS;
+}
+
+/** 레인저 필수 장착 활(단궁·곡궁·장궁) 여부 */
+export function isBowWeapon(id: string): boolean {
+  return isWeaponId(id) && WEAPONS[id].bow === true;
 }
 
 // ---- 몬스터 ----------------------------------------------------------------

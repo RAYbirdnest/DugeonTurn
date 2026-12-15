@@ -478,7 +478,7 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out;
     case 'equip':
-      if (sel.slot === 'main' || sel.slot === 'sub') return out;
+      if ((sel.slot === 'main' || sel.slot === 'sub') && state.hero.classId !== 'ranger' && !lobby) return out;
       out.push({ label: '해제', cmd: { kind: 'unequip', slot: sel.slot } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out;

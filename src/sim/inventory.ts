@@ -1,8 +1,8 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
-import { CLASSES, isWeaponId, type ItemId } from './data';
-import { canStack, isConsumable, itemBase, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
+import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
+import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -25,6 +25,18 @@ export const EQUIP_SLOT_LABEL: Record<EquipSlot, string> = {
   neck: '목걸이',
   bag: '가방',
 };
+
+/** 주무기·보조무기 중 활(단궁·곡궁·장궁)이 하나 이상 장착되어 있는지 */
+export function hasEquippedBow(equipment: Record<EquipSlot, Item | null>): boolean {
+  const m = equipment.main;
+  const s = equipment.sub;
+  return (m !== null && isBowWeapon(m.baseId)) || (s !== null && isBowWeapon(s.baseId));
+}
+
+/** QA 10: 레인저가 활을 장착하지 않은 상태인지 (입장·전투 공격/스킬 차단 기준) */
+export function rangerMissingBow(state: GameState): boolean {
+  return state.hero.classId === 'ranger' && !hasEquippedBow(state.equipment);
+}
 
 export function emptyEquipment(): Record<EquipSlot, Item | null> {
   return { main: null, sub: null, head: null, chest: null, legs: null, feet: null, hands: null, cloak: null, ring1: null, ring2: null, neck: null, bag: null };
@@ -561,6 +573,8 @@ export function recomputeHero(state: GameState): void {
     if (it === null) continue;
     const b = itemBase(it);
     g.armor += b.armor;
+    const innate = itemInnateStat(it);
+    if (innate !== null) stats[innate.key] += innate.value;
     if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
     if (b.material === 'plate') g.platePieces++;
     it.options.forEach(apply);
@@ -724,8 +738,10 @@ function removeFromSource(state: GameState, src: Source): void {
   }
 }
 
-function isWeaponSlot(slot: EquipSlot): boolean {
-  return slot === 'main' || slot === 'sub';
+function canUnequipWeapon(state: GameState, slot: EquipSlot): boolean {
+  if (slot !== 'main' && slot !== 'sub') return true;
+  // 레인저는 활 필수 규칙에 맞춰 무기 해제·교체가 가능하고(미장착 시 전투 공격/스킬 잠금), 로비에서도 자유 해제 가능
+  return state.hero.classId === 'ranger' || state.phase === 'lobby';
 }
 
 // ---- 명령 ------------------------------------------------------------------
@@ -832,7 +848,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'place': {
       const src = findSource(state, cmd.itemId);
       if (src === null) return true;
-      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
+      if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;
       if (src.item.baseId === 'dungeonGold' && cmd.target === 'bag' && src.from === 'container') {
         const before = stackCount(src.item);
         const res = addToBag(state, src.item);
@@ -886,7 +902,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       return true;
     }
     case 'unequip': {
-      if (isWeaponSlot(cmd.slot)) return true;
+      if (!canUnequipWeapon(state, cmd.slot)) return true;
       const item = state.equipment[cmd.slot];
       if (item === null) return true;
       if (cmd.slot === 'bag') return changeBag(state, null, { from: 'equip', item, slot: 'bag' }, false);
@@ -906,7 +922,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         log(state, 'inventory', '골드 주머니는 버리거나 창고에 넣을 수 없다');
         return true;
       }
-      if (src.from === 'equip' && isWeaponSlot(src.slot)) return true;
+      if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, true);
       const here = accessibleContainer(state);
       if (state.phase === 'lobby' && here !== undefined && here.kind === 'stash' && !stashHasRoom(here, src.item)) {
