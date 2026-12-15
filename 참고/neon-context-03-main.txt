@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 18c97d5 (v0.48). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5094줄
+# neon-context-03-main.txt · 코드 기준 커밋 fce22b9 (v0.49). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5185줄
 
 
-===== FILE: src/main.ts (5094줄) =====
+===== FILE: src/main.ts (5185줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -74,6 +74,7 @@ import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
+import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
@@ -85,7 +86,7 @@ import { heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
-import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
+import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, STASH_MAX, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, isConsumable, ITEM_BASES, itemBase, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, stackCount } from './sim/items';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
@@ -247,8 +248,10 @@ let lastWheelMoveAt = 0;
 let parryDrag: { pointerId: number; checkId: number; x: number; y: number; inSocket: boolean } | null = null;
 /** 연속 공격(multi) 진자 왕복 흘려내기 상태 */
 let pendulum: { pointerId: number; checkId: number; beatIdx: number; pivotX: number; minX: number; maxX: number; offsetX: number } | null = null;
-/** 원거리 무기 전용 위험 구역 회피 상태 (리듬게임 대체) */
+/** 원거리 무기 전용 위험 구역 회피 상태 (마법사 고속 회피) */
 let rangedDodge: RangedDodgeState | null = null;
+/** 레인저 전용 순수 패턴 수행 요격 상태 (리듬게임 삭제) */
+let rangerIntercept: RangerInterceptState | null = null;
 
 /** 전투 UI·판정·드래그·잔상 상태를 한곳에서 초기화한다 */
 function resetCombatUiState(clearPopups = true): void {
@@ -269,6 +272,7 @@ function resetCombatUiState(clearPopups = true): void {
   parryDrag = null;
   pendulum = null;
   rangedDodge = null;
+  rangerIntercept = null;
   pressedAction = null;
   swipe = null;
   judge = null;
@@ -521,6 +525,11 @@ function confirmNightmareFee(party: boolean): Promise<boolean> {
   });
 }
 
+/** QA 10: 레인저는 활(단궁·곡궁·장궁)을 장착해야 던전·훈련장에 입장 가능 */
+function rangerBowEntryError(): string | null {
+  return rangerMissingBow(state) ? '레인저는 활(단궁·곡궁·장궁)을 장착해야 입장할 수 있다' : null;
+}
+
 /** QA 3-2: 일반 던전은 장착 장비·가방·안전 주머니 모두 최대 '매우 희귀' 등급까지만 입장 가능 */
 function normalDungeonGearError(): string | null {
   const maxIdx = RARITIES.indexOf('rare');
@@ -553,6 +562,12 @@ function startRun(paid = false): void {
   if (!isLobby()) return;
   if (maintenanceOn()) {
     toast('점검 중에는 던전에 들어갈 수 없다', 'err');
+    return;
+  }
+  const bowErr = rangerBowEntryError();
+  if (bowErr !== null) {
+    toast(bowErr, 'err');
+    haptic('err');
     return;
   }
   if (settings.difficulty === 'normal') {
@@ -965,12 +980,19 @@ function isTripleSlash(c: Check | null): boolean {
 
 function syncJudge(dtMs = 16): void {
   const curCk = currentCheck();
-  const ranged = state.phase === 'combat' && isRangedDefense(state);
-  if (ranged) {
+  const rangerPat = state.phase === 'combat' && isRangerPatternDefense(state);
+  const ranged = !rangerPat && state.phase === 'combat' && isRangedDefense(state);
+  if (rangerPat) {
     parryDrag = null;
     pendulum = null;
+    rangedDodge = null;
+  } else if (ranged) {
+    parryDrag = null;
+    pendulum = null;
+    rangerIntercept = null;
   } else {
     rangedDodge = null;
+    rangerIntercept = null;
   }
   if (parryDrag !== null && (curCk === null || curCk.id !== parryDrag.checkId || (curCk.type === 'multi' && !isTripleSlash(curCk)))) parryDrag = null;
   if (pendulum !== null && (curCk === null || curCk.id !== pendulum.checkId || curCk.type !== 'multi' || isTripleSlash(curCk))) pendulum = null;
@@ -991,6 +1013,26 @@ function syncJudge(dtMs = 16): void {
     }
   }
   const c = currentCheck();
+  if (rangerPat) {
+    if (c === null) {
+      rangerIntercept = null;
+      return;
+    }
+    if (rangerIntercept === null || rangerIntercept.checkId !== c.id || rangerIntercept.startTick !== c.startTick) {
+      rangerIntercept = createRangerIntercept(state, c);
+    }
+    if (checkCard !== null && checkCard.paused) return;
+    const j = judgeFor(c);
+    if (j.sent) return;
+    const leadMs = guest !== null || host !== null || state.party !== null ? 140 : 80;
+    const impactMs = c.impactTick * TICK_MS;
+    if (inputMs() >= impactMs - leadMs) {
+      const g = evaluateRangerIntercept(rangerIntercept);
+      haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
+      sendGrade(c, g, 0);
+    }
+    return;
+  }
   if (ranged) {
     if (c === null) {
       rangedDodge = null;
@@ -1089,8 +1131,8 @@ function onTap(fromKey = false): void {
     triggerGroggyHit();
     return;
   }
-  // 원거리 무기 장착 시 스페이스바 리듬 탭을 제거하고 위험 구역 회피로 대체한다
-  if (isRangedDefense(state)) return;
+  // 레인저(표적 요격) 및 원거리 무기(위험 구역 회피)에서는 스페이스바 리듬 탭을 비활성화한다
+  if (isRangerPatternDefense(state) || isRangedDefense(state)) return;
   const j = judgeFor(c);
   if (j.sent) return;
   const now = inputMs();
@@ -1116,6 +1158,17 @@ function onTap(fromKey = false): void {
 function onSwap(): void {
   const c = currentCheck();
   if (c !== null && c.type === 'swap') {
+    if (isRangerPatternDefense(state)) {
+      const j = judgeFor(c);
+      if (j.sent) return;
+      if (rangerIntercept === null || rangerIntercept.checkId !== c.id || rangerIntercept.startTick !== c.startTick) {
+        rangerIntercept = createRangerIntercept(state, c);
+      }
+      completeRangerSwap(rangerIntercept, performance.now());
+      haptic('ok');
+      sendGrade(c, 'perfect', 0);
+      return;
+    }
     if (isRangedDefense(state)) {
       if (rangedDodge === null || rangedDodge.checkId !== c.id || rangedDodge.startTick !== c.startTick) {
         rangedDodge = createRangedDodge(c);
@@ -2018,6 +2071,14 @@ function triggerLobbyEnter(): void {
 
 /** 파티원 준비: 방장이 나이트메어를 골랐으면 먼저 입장비를 확인한다 */
 function setGuestReady(on: boolean): void {
+  if (on) {
+    const bowErr = rangerBowEntryError();
+    if (bowErr !== null) {
+      toast(bowErr, 'err');
+      haptic('err');
+      return;
+    }
+  }
   if (on && partyDiff === 'normal') {
     const gearErr = normalDungeonGearError();
     if (gearErr !== null) {
@@ -2257,9 +2318,27 @@ canvas.addEventListener('pointerdown', (e) => {
       retreatOrForfeit();
       return;
     }
-    // 적 공격 방어: 원거리 무기는 위험 구역 회피 아레나 클릭·드래그 / 근접 무기는 슬링 패링·진자 왕복
+    // 적 공격 방어: 레인저는 약점 표적 요격(리듬 삭제) / 마법사는 고속 위험 구역 회피 / 근접은 슬링 패링·진자 왕복
     const ac = currentCheck();
     if (ac !== null) {
+      if (isRangerPatternDefense(state)) {
+        const j = judgeFor(ac);
+        if (j.sent) return;
+        if (rangerIntercept === null || rangerIntercept.checkId !== ac.id || rangerIntercept.startTick !== ac.startTick) {
+          rangerIntercept = createRangerIntercept(state, ac);
+        }
+        const arena = rangerInterceptArena(cssW, cssH);
+        const now = performance.now();
+        const res = shootRangerTarget(rangerIntercept, arena, state, ac, x, y, simNowMs(), now);
+        slashStart(cssW / 2, cssH - 28, 'ranger');
+        slashMove(res.tx, res.ty);
+        slashEnd();
+        if (res.hit) {
+          haptic(res.allDone ? 'ok' : 'tap');
+          if (res.allDone) sendGrade(ac, 'perfect', 0);
+        }
+        return;
+      }
       if (isRangedDefense(state)) {
         const arena = rangedArenaRect(cssW, cssH);
         const pad = UI.touch ? 24 : 16;
@@ -3266,11 +3345,12 @@ function frame(now: number): void {
       parryDrag: parryDrag !== null ? { x: parryDrag.x, y: parryDrag.y, armed: parryDrag.inSocket } : null,
       pendulumOffset: pendulum !== null ? pendulum.offsetX : 0,
       rangedDodge,
+      rangerIntercept,
     });
     drawSlash(ctx, now);
     if (checkCard !== null) {
       if (now > checkCard.until) checkCard = null;
-      else drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now, isRangedDefense(state));
+      else drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now, isRangerPatternDefense(state) ? 'ranger' : isRangedDefense(state));
     }
     if (state.phase === 'dead' && duelCtx === null) {
       const n = watchableMates();
@@ -4451,6 +4531,12 @@ function startPartyRun(paid = false): void {
     toast('파티원을 기다리는 중…', 'info');
     return;
   }
+  const bowErr = rangerBowEntryError();
+  if (bowErr !== null) {
+    toast(bowErr, 'err');
+    haptic('err');
+    return;
+  }
   if (settings.difficulty === 'normal') {
     const gearErr = normalDungeonGearError();
     if (gearErr !== null) {
@@ -4886,6 +4972,11 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   if (p.ready[account.uid] !== true) return no('준비하지 않았다');
   if (maintenanceOn()) return no('점검 중이다');
   if (isAsking()) return no('다른 창을 보고 있다');
+  const bowErr = rangerBowEntryError();
+  if (bowErr !== null) {
+    toast(bowErr, 'err');
+    return no('레인저가 활을 장착하지 않았다');
+  }
   if (difficulty === 'normal') {
     const gearErr = normalDungeonGearError();
     if (gearErr !== null) {
