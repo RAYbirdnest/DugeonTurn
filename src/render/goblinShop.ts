@@ -6,6 +6,7 @@ import { itemLines, itemTitle, RARITY_COLOR } from '../sim/items';
 import type { GameState, GoblinMerchant } from '../sim/types';
 import { drawRarityFx } from './inventory';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { drawItemIcon } from './itemImages';
 import { drawGoblinMerchantFace } from './portrait';
 import { button, coin, fit, font, panel, rowPlate, T, txt } from './theme';
 
@@ -89,7 +90,6 @@ export function drawGoblinShop(ctx: CanvasRenderingContext2D, w: number, h: numb
     rowPlate(ctx, r, { accent: off.sold ? '#5a5044' : col, dim: off.sold });
     if (!off.sold) drawRarityFx(ctx, r, off.item.rarity, now);
 
-    const textW = Math.max(60, b.x - r.x - 18);
     const keyTag = UI.touch ? '' : `${i + 1}. `;
     const m1 = Math.max(11, Math.floor(r.h * 0.34));
     const m2 = Math.max(9, Math.floor(r.h * 0.27));
@@ -98,8 +98,20 @@ export function drawGoblinShop(ctx: CanvasRenderingContext2D, w: number, h: numb
 
     ctx.save();
     if (off.sold) ctx.globalAlpha = 0.5;
-    txt(ctx, fit(ctx, `${keyTag}${itemTitle(off.item)}`, textW, 13, true, false, m1), r.x + 12, r.y + 6, 13, off.sold ? T.textDim : col, { bold: true, maxPx: m1 });
-    txt(ctx, fit(ctx, summary, textW, 11, false, false, m2), r.x + 12, r.y + r.h - fontPx(11, m2) - 6, 11, T.textSub, { maxPx: m2 });
+    const isz = Math.max(24, Math.min(r.h - 10, 36));
+    const ic: Rect = { x: r.x + 8, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    let textX = r.x + 12;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(ic.x, ic.y, ic.w, ic.h);
+    if (drawItemIcon(ctx, ic, off.item.baseId, false, 2)) {
+      ctx.strokeStyle = off.sold ? '#5a5044' : col;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1);
+      textX = ic.x + ic.w + 10;
+    }
+    const textW = Math.max(60, b.x - textX - 10);
+    txt(ctx, fit(ctx, `${keyTag}${itemTitle(off.item)}`, textW, 13, true, false, m1), textX, r.y + 6, 13, off.sold ? T.textDim : col, { bold: true, maxPx: m1 });
+    txt(ctx, fit(ctx, summary, textW, 11, false, false, m2), textX, r.y + r.h - fontPx(11, m2) - 6, 11, T.textSub, { maxPx: m2 });
     ctx.restore();
 
     button(ctx, b, off.sold ? '품절' : `${off.price}G`, {

@@ -28,6 +28,7 @@ import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
 import { drawFullscreenButton } from './overlays';
+import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
 import { NIGHTMARE_FEE } from '../profile';
@@ -1508,7 +1509,23 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     rowPlate(ctx, r, { selected: sel, accent: row.color });
     if (row.item !== null) drawRarityFx(ctx, r, row.item.rarity, now);
     const rowMax = Math.max(10, Math.floor(r.h - 10));
-    txt(ctx, fit(ctx, row.title, r.w - 120, 12 * s, true, false, rowMax), r.x + 14, r.y + r.h / 2 + 1, 12 * s, row.color, { bold: true, baseline: 'middle', maxPx: rowMax });
+    const bid = row.item !== null ? row.item.baseId : row.consumable;
+    let titleX = r.x + 14;
+    if (bid !== null) {
+      const isz = Math.max(18, Math.min(r.h - 6, 26 * s));
+      const ic: Rect = { x: r.x + 8, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+      ctx.fill();
+      if (drawItemIcon(ctx, ic, bid, false, 1.5)) {
+        ctx.strokeStyle = row.color;
+        ctx.lineWidth = 1;
+        roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
+        ctx.stroke();
+        titleX = ic.x + ic.w + 8;
+      }
+    }
+    txt(ctx, fit(ctx, row.title, Math.max(40, r.x + r.w - 96 - titleX), 12 * s, true, false, rowMax), titleX, r.y + r.h / 2 + 1, 12 * s, row.color, { bold: true, baseline: 'middle', maxPx: rowMax });
     const short = ui.mode === 'buy' && row.price > info.gold;
     txt(ctx, `${row.price}`, r.x + r.w - 12, r.y + r.h / 2 + 1, 13 * s, short ? '#ff8a7a' : T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: rowMax });
     ctx.font = font(13 * s, true, false, rowMax);
@@ -1584,11 +1601,24 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
     rowPlate(ctx, r, { selected: sel, accent: sel ? setDef.color : rarCol });
     drawRarityFx(ctx, r, rec.rarity, now);
     const rowMax = Math.max(10, Math.floor(r.h * 0.38));
-    // 세트 컬러 배지
+    // 특수 장신구 아이콘 썸네일 + 세트 컬러 배지
+    const isz = Math.max(18, Math.min(r.h - 6, 24 * s));
+    const ic: Rect = { x: r.x + 7, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    let tagX = r.x + 8;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    if (drawItemIcon(ctx, ic, rec.baseId, false, 1.5)) {
+      ctx.strokeStyle = rarCol;
+      ctx.lineWidth = 1;
+      roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
+      ctx.stroke();
+      tagX = ic.x + ic.w + 6;
+    }
     const tagTxt = setDef.short;
     ctx.font = font(10 * s, true, false, rowMax);
     const tagW = Math.min(82 * s, ctx.measureText(tagTxt).width + 12 * s);
-    const tagR: Rect = { x: r.x + 8, y: r.y + (r.h - 20 * s) / 2, w: tagW, h: 20 * s };
+    const tagR: Rect = { x: tagX, y: r.y + (r.h - 20 * s) / 2, w: tagW, h: 20 * s };
     ctx.fillStyle = 'rgba(14,10,18,0.85)';
     roundRect(ctx, tagR.x, tagR.y, tagR.w, tagR.h, 3);
     ctx.fill();

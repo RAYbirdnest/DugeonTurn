@@ -1,9 +1,9 @@
 /// <reference types="vite/client" />
-// 직업(5종)·상인(3종) 초상화 일러스트 에셋 로더 (public/assets/portraits/<key>.webp).
+// 직업(5종)·상인/제작 NPC(6종) 초상화 일러스트 에셋 로더 (public/assets/portraits/<key>.webp).
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 
-type WebpNpcId = 'potion' | 'weapon' | 'armor';
+type WebpNpcId = MerchantId | 'jeweler';
 type PortraitKey = ClassId | `npc_${WebpNpcId}`;
 
 const ALL_KEYS: readonly PortraitKey[] = [
@@ -15,6 +15,9 @@ const ALL_KEYS: readonly PortraitKey[] = [
   'npc_potion',
   'npc_weapon',
   'npc_armor',
+  'npc_arcane',
+  'npc_broker',
+  'npc_jeweler',
 ];
 
 interface Entry {
@@ -51,7 +54,7 @@ function loadOne(key: PortraitKey): void {
   img.src = portraitImageUrl(key);
 }
 
-/** 직업·상인 초상화 8종을 미리 불러온다 (한 번만 실행) */
+/** 직업·상인·세공사 초상화 11종을 미리 불러온다 (한 번만 실행) */
 export function preloadPortraitImages(): void {
   if (preloaded || typeof Image === 'undefined') return;
   preloaded = true;
@@ -76,6 +79,9 @@ export function lookupHeroPortrait(classId: ClassId): PortraitLookup {
 }
 
 export function lookupNpcPortrait(id: MerchantId): PortraitLookup {
-  if (id !== 'potion' && id !== 'weapon' && id !== 'armor') return { state: 'error' };
   return lookup(`npc_${id}`);
+}
+
+export function lookupJewelerPortrait(): PortraitLookup {
+  return lookup('npc_jeweler');
 }
