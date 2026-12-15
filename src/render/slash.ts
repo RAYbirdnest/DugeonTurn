@@ -43,7 +43,9 @@ export function slashClear(): void {
   fParticles = [];
   fBursts = [];
   spellAnims = [];
+  hitImpacts = [];
   shakeUntil = 0;
+  zoomUntil = 0;
 }
 
 function strokePalette(style: SlashStyle): { glow: string; core: string; tip: string } {
@@ -55,6 +57,7 @@ function strokePalette(style: SlashStyle): { glow: string; core: string; tip: st
 /** 잔상 그리기 (전투 화면 맨 위에) */
 export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
   strokes = strokes.filter((s) => !s.done || now - s.pts[s.pts.length - 1].t < Math.max(LIFE, TAP_LIFE));
+  drawHitImpacts(ctx, now);
   drawFinisherFx(ctx, now);
   drawSpellVfx(ctx, now);
   if (strokes.length === 0) return;
@@ -479,26 +482,208 @@ interface SpellAnim {
 }
 
 let spellAnims: SpellAnim[] = [];
+export type HitImpactKind = 'hit' | 'skill' | 'crit' | 'blocked' | 'counter';
+
+interface ImpactSpark {
+  vx: number;
+  vy: number;
+  len: number;
+  w: number;
+  col: string;
+}
+
+interface HitImpactAnim {
+  x: number;
+  y: number;
+  size: number;
+  kind: HitImpactKind;
+  color: string;
+  angle: number;
+  born: number;
+  life: number;
+  sparks: ImpactSpark[];
+}
+
+let hitImpacts: HitImpactAnim[] = [];
 let shakeBorn = 0;
 let shakeUntil = 0;
 let shakeAmp = 0;
+let kickDx = 0;
+let kickDy = 0;
+let zoomBorn = 0;
+let zoomUntil = 0;
+let zoomExtra = 0;
 
-export function triggerScreenShake(amp: number, ms: number): void {
+export function triggerScreenShake(amp: number, ms: number, dx = 0, dy = 0): void {
   const now = performance.now();
   if (now < shakeUntil && amp < shakeAmp) return;
   shakeBorn = now;
   shakeUntil = now + ms;
   shakeAmp = amp;
+  kickDx = dx;
+  kickDy = dy;
 }
 
 export function getScreenShake(now: number): { x: number; y: number } {
   if (now >= shakeUntil || shakeUntil <= shakeBorn) return { x: 0, y: 0 };
   const left = (shakeUntil - now) / (shakeUntil - shakeBorn);
-  const mag = shakeAmp * left;
+  const mag = shakeAmp * left * left;
+  const kick = Math.pow(left, 2.2);
   return {
-    x: Math.sin(now * 0.17) * mag,
-    y: Math.cos(now * 0.23) * mag * 0.75,
+    x: Math.sin(now * 0.21) * mag + kickDx * kick,
+    y: Math.cos(now * 0.27) * mag * 0.75 + kickDy * kick,
   };
+}
+
+/** 타격 시 짧은 카메라 줌 펄스(1.015~1.05×)를 일으켜 타격감을 살린다 */
+export function triggerHitZoom(scale: number, ms = 170): void {
+  const now = performance.now();
+  const extra = Math.max(0, Math.min(0.06, scale - 1));
+  if (now < zoomUntil && extra < zoomExtra) return;
+  zoomBorn = now;
+  zoomUntil = now + ms;
+  zoomExtra = extra;
+}
+
+export function getHitZoom(now: number): number {
+  if (now >= zoomUntil || zoomUntil <= zoomBorn) return 1;
+  const t = (now - zoomBorn) / (zoomUntil - zoomBorn);
+  const env = t < 0.22 ? t / 0.22 : Math.pow(1 - (t - 0.22) / 0.78, 1.8);
+  return 1 + zoomExtra * Math.max(0, env);
+}
+
+/** 명중 지점에 충격파 링 · 4각 십자 섬광 · 비산 파편 스파크 · 참격 균열선을 생성한다 */
+export function spawnHitImpact(x: number, y: number, size: number, kind: HitImpactKind, color: string, angle?: number): void {
+  const now = performance.now();
+  const heavy = kind === 'crit' || kind === 'counter';
+  const med = kind === 'skill';
+  const blocked = kind === 'blocked';
+  const count = heavy ? 18 : med ? 13 : blocked ? 10 : 8;
+  const spdBase = Math.max(150, size * (heavy ? 1.85 : med ? 1.45 : 1.15));
+  const ang = angle ?? (-0.65 + (Math.random() - 0.5) * 0.6);
+  const sparks: ImpactSpark[] = [];
+  for (let i = 0; i < count; i++) {
+    const spread = blocked ? -Math.PI * 0.5 + (Math.random() - 0.5) * 2.4 : (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+    const spd = spdBase * (0.45 + Math.random() * 0.85);
+    const col = i % 3 === 0 ? '#ffffff' : blocked ? '#d8e4f2' : heavy && i % 2 === 0 ? '#ffd24a' : color;
+    sparks.push({
+      vx: Math.cos(spread) * spd,
+      vy: Math.sin(spread) * spd - (blocked ? 60 : 30),
+      len: (heavy ? 18 : med ? 14 : 10) * (0.7 + Math.random() * 0.7),
+      w: (heavy ? 3.2 : med ? 2.5 : 2) * (0.75 + Math.random() * 0.5),
+      col,
+    });
+  }
+  hitImpacts.push({
+    x,
+    y,
+    size: Math.max(58, size),
+    kind,
+    color: blocked ? '#d2dce8' : color,
+    angle: ang,
+    born: now,
+    life: heavy ? 360 : med ? 300 : 240,
+    sparks,
+  });
+  if (hitImpacts.length > 12) hitImpacts.shift();
+}
+
+function drawHitImpacts(ctx: CanvasRenderingContext2D, now: number): void {
+  hitImpacts = hitImpacts.filter((h) => now - h.born < h.life);
+  if (hitImpacts.length === 0) return;
+  ctx.save();
+  for (const h of hitImpacts) {
+    const dt = (now - h.born) / 1000;
+    const t = Math.min(1, (now - h.born) / h.life);
+    const inv = 1 - t;
+    const heavy = h.kind === 'crit' || h.kind === 'counter';
+    const med = h.kind === 'skill';
+    const blocked = h.kind === 'blocked';
+
+    const ringR = h.size * (heavy ? 0.18 + t * 0.72 : med ? 0.16 + t * 0.58 : 0.14 + t * 0.45);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.max(0, inv * (heavy ? 0.88 : 0.72));
+    ctx.strokeStyle = h.color;
+    ctx.lineWidth = Math.max(1.5, (heavy ? 7.5 : med ? 5.5 : 4) * inv);
+    ctx.beginPath();
+    ctx.arc(h.x, h.y, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (heavy || med) {
+      const innerR = ringR * 0.62;
+      ctx.globalAlpha = Math.max(0, inv * 0.65);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1, (heavy ? 3.2 : 2.2) * inv);
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, innerR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (t < 0.52) {
+      const ft = 1 - t / 0.52;
+      const arm = h.size * (heavy ? 0.46 : med ? 0.34 : 0.24) * (0.45 + 0.55 * ft);
+      const thick = Math.max(2, arm * 0.17);
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(h.angle);
+      ctx.globalAlpha = Math.min(1, ft * 1.15);
+      ctx.fillStyle = h.color;
+      for (const rot of [0, Math.PI / 2]) {
+        ctx.save();
+        ctx.rotate(rot);
+        ctx.beginPath();
+        ctx.moveTo(-arm, 0);
+        ctx.quadraticCurveTo(0, -thick, arm, 0);
+        ctx.quadraticCurveTo(0, thick, -arm, 0);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, (heavy ? 11 : med ? 8 : 6) * ft, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (!blocked && t < 0.68) {
+      const gt = 1 - t / 0.68;
+      const halfL = h.size * (heavy ? 0.56 : med ? 0.44 : 0.34) * (0.7 + 0.3 * (1 - gt));
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(h.angle);
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = gt * 0.72;
+      ctx.strokeStyle = h.color;
+      ctx.lineWidth = (heavy ? 11 : med ? 8 : 6) * gt;
+      ctx.beginPath();
+      ctx.moveTo(-halfL, 0);
+      ctx.lineTo(halfL, 0);
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = gt * 0.95;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = (heavy ? 3.6 : 2.5) * gt;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (const sp of h.sparks) {
+      const drag = 1 - t * 0.42;
+      const sx = h.x + sp.vx * dt * drag;
+      const sy = h.y + sp.vy * dt * drag + 220 * dt * dt;
+      const tail = (sp.len / Math.max(120, Math.hypot(sp.vx, sp.vy))) * inv;
+      ctx.globalAlpha = Math.max(0, inv * 0.95);
+      ctx.strokeStyle = sp.col;
+      ctx.lineWidth = Math.max(1, sp.w * inv);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - sp.vx * tail, sy - sp.vy * tail);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 export function spawnSpellVfx(

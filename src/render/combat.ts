@@ -14,7 +14,7 @@ import { drawMonsterArt } from './monsterArt';
 import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { drawFaceFrame, drawHeroFace } from './portrait';
-import { getScreenShake } from './slash';
+import { getHitZoom, getScreenShake } from './slash';
 import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
 import { drawRangerInterceptOverlay, isRangerPatternDefense, type RangerInterceptState } from './rangerDefense';
 import { drawMeleeDefenseOverlay, isMeleePatternDefense, type MeleeDefenseState } from './meleeDefense';
@@ -125,10 +125,16 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const lastHeroHit = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
   const vDist = visualDistance(state, enc, now);
   const shake = getScreenShake(now);
+  const zoom = getHitZoom(now);
   ctx.save();
+  if (zoom > 1.0005) {
+    ctx.translate(w * 0.5, h * 0.44);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-w * 0.5, -h * 0.44);
+  }
   if (shake.x !== 0 || shake.y !== 0) ctx.translate(shake.x, shake.y);
   drawBackground(ctx, w, h, L, state, enc, vDist, now);
-  drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : Math.max(0, fxNow - lastEnemyHit.born), fxNow, vDist);
+  drawEnemies(ctx, L, h, state, enc, view, lastEnemyHit === null ? 9999 : Math.max(0, fxNow - lastEnemyHit.born), lastEnemyHit?.kind ?? 'hit', fxNow, vDist);
   const leaderMon = state.monsters[enc.leaderId];
   const ld = defOf(state, leaderMon);
   const boss = ld.boss === true || ld.named !== undefined;
@@ -159,7 +165,10 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawDistance(ctx, L, state, enc, view);
   const heroAge = lastHeroHit === null ? 9999 : Math.max(0, fxNow - lastHeroHit.born);
   ctx.save();
-  if (heroAge < 260) ctx.translate(Math.sin(heroAge / 18) * 7 * (1 - heroAge / 260), 0);
+  if (heroAge < 280) {
+    const ht = 1 - heroAge / 280;
+    ctx.translate(Math.sin(heroAge / 14) * 11 * ht, Math.cos(heroAge / 19) * 4 * ht);
+  }
   drawPortrait(ctx, L, state, view);
   ctx.restore();
   drawActions(ctx, L, state, enc, view);
@@ -627,11 +636,17 @@ function drawEnemies(
   enc: Encounter,
   view: CombatView,
   hitAge: number,
+  hitKind: CombatFx['kind'],
   fxNow: number,
   vDist: { dist: number; dir: number; moving: number },
 ): void {
   const g0 = enemyGeom(L, h, vDist.dist);
-  const shake = hitAge < 220 ? Math.sin(hitAge / 16) * g0.size * 0.04 * (1 - hitAge / 220) : 0;
+  const heavyHit = hitKind === 'crit';
+  const blockedHit = hitKind === 'blocked';
+  const hitDur = heavyHit ? 280 : blockedHit ? 180 : 230;
+  const hitT = hitAge < hitDur ? 1 - hitAge / hitDur : 0;
+  const shakeAmp = heavyHit ? 0.068 : blockedHit ? 0.025 : 0.046;
+  const shake = hitT > 0 ? Math.sin(hitAge / 13) * g0.size * shakeAmp * hitT : 0;
   const g = { ...g0, cx: g0.cx + shake };
   const followers = enc.followerIds.map((id) => state.monsters[id]).filter((m) => m.alive);
   followers.slice(0, 4).forEach((m, i) => {
@@ -646,15 +661,33 @@ function drawEnemies(
   });
   const leader = state.monsters[enc.leaderId];
   const def = defOf(state, leader);
-  const flash = hitAge < 160 ? (1 - hitAge / 160) * 0.7 : 0;
+  const flashDur = heavyHit ? 170 : blockedHit ? 110 : 140;
+  const flashPeak = heavyHit ? 0.94 : blockedHit ? 0.42 : 0.78;
+  const flash = hitAge < flashDur ? Math.pow(1 - hitAge / flashDur, 1.35) * flashPeak : 0;
   const lastBasic = latest(view.fx, (f) => f.target === 'hero' && f.basicAttack === true);
   const lungeAge = lastBasic === null ? 9999 : Math.max(0, fxNow - lastBasic.born);
   let lungeT = 0;
   if (lungeAge < 250) lungeT = lungeAge < 100 ? lungeAge / 100 : 1 - (lungeAge - 100) / 150;
+  let squashX = 1;
+  let squashY = 1;
+  let knockY = 0;
+  if (hitAge < hitDur && hitKind !== 'heal') {
+    const p = hitAge / hitDur;
+    const power = heavyHit ? 1.45 : blockedHit ? 0.45 : 1;
+    const wave = p < 0.28 ? Math.sin((p / 0.28) * Math.PI) : -Math.sin(((p - 0.28) / 0.72) * Math.PI) * 0.34;
+    squashX = 1 + 0.11 * power * wave;
+    squashY = 1 - 0.095 * power * wave;
+    knockY = -g.size * (heavyHit ? 0.062 : blockedHit ? 0.015 : 0.036) * Math.sin(Math.min(1, p * 1.4) * Math.PI);
+  }
   const drawSize = g.size * (1 + 0.24 * lungeT);
-  const drawGround = g.ground + 18 * L.s * lungeT;
+  const drawGround = g.ground + 18 * L.s * lungeT + knockY;
   ctx.save();
   if (vDist.dist > 2.2) ctx.globalAlpha = Math.max(0.78, 1 - (vDist.dist - 2.2) * 0.22);
+  if (squashX !== 1 || squashY !== 1) {
+    ctx.translate(g.cx, drawGround);
+    ctx.scale(squashX, squashY);
+    ctx.translate(-g.cx, -drawGround);
+  }
   if (state.training === true) {
     drawTrainingDummy(ctx, g.cx, drawGround, drawSize, leader.castingCheckId !== -1, flash);
   } else {
@@ -2844,22 +2877,24 @@ function drawCastFx(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h
         ctx.lineTo(hx, hy);
         ctx.stroke();
       } else {
-        const sweep = Math.PI * 0.45 * Math.min(1, k * 2.2);
-        if (fxCol !== null) {
-          ctx.strokeStyle = fxCol;
-          ctx.lineWidth = 13 * s;
-          ctx.beginPath();
-          ctx.arc(g.cx - g.size * 0.35, cy - g.size * 0.35, g.size * 0.7, Math.PI * 0.05, Math.PI * 0.05 + sweep);
-          ctx.stroke();
-        }
-        ctx.strokeStyle = fxCol !== null ? '#fff8f0' : '#ffffff';
+        const sweep = Math.PI * 0.56 * Math.min(1, k * 2.4);
+        const a0 = Math.PI * 0.02;
+        const glowCol = fxCol ?? '#ffcf6a';
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = glowCol;
+        ctx.lineWidth = 17 * s * (1 - k * 0.35);
+        ctx.beginPath();
+        ctx.arc(g.cx - g.size * 0.36, cy - g.size * 0.34, g.size * 0.74, a0, a0 + sweep);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = '#ffffff';
         for (const [off, lw] of [
-          [0, 6.5],
-          [g.size * 0.08, 3],
+          [0, 8.2],
+          [g.size * 0.09, 3.6],
         ] as const) {
-          ctx.lineWidth = lw * s;
+          ctx.lineWidth = lw * s * (1 - k * 0.3);
           ctx.beginPath();
-          ctx.arc(g.cx - g.size * 0.35, cy - g.size * 0.35 + off, g.size * 0.7, Math.PI * 0.05, Math.PI * 0.05 + sweep);
+          ctx.arc(g.cx - g.size * 0.36, cy - g.size * 0.34 + off, g.size * 0.74, a0, a0 + sweep);
           ctx.stroke();
         }
       }
@@ -2895,17 +2930,37 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
     ctx.save();
     ctx.globalAlpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3;
     if (f.target === 'enemy') {
-      const x = g.cx + ((ei % 3) - 1) * g.size * 0.28;
+      const laneOff = ((ei % 3) - 1) * g.size * 0.28;
+      const x = g.cx + laneOff + (ei % 2 === 0 ? 1 : -1) * t * 14 * s;
       ei++;
-      const pop = age < 120 ? 1.4 - (age / 120) * 0.4 : 1;
+      const big = f.kind === 'crit';
+      const peak = big ? 1.82 : 1.55;
+      const pop = age < 65 ? 0.85 + (age / 65) * (peak - 0.85) : age < 175 ? peak - ((age - 65) / 110) * (peak - 1) : 1;
+      const hop = Math.sin(Math.min(1, t * 2.2) * Math.PI) * (big ? 16 : 9) * s;
+      const numY = headY - rise - hop;
       if (f.kind === 'heal') {
-        outlinedText(ctx, `+${f.amount}`, x, headY - rise, 26 * s * pop, '#6fe08a');
-        outlinedText(ctx, f.label, x, headY - rise + 22 * s, 12 * s, '#bdf0a0');
+        outlinedText(ctx, `+${f.amount}`, x, numY, 26 * s * pop, '#6fe08a');
+        outlinedText(ctx, f.label, x, numY + 22 * s, 12 * s, '#bdf0a0');
       } else {
-        const big = f.kind === 'crit';
-        const color = big ? '#ffb347' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
-        outlinedText(ctx, `${f.amount}${big ? '!' : ''}`, x, headY - rise, (big ? 34 : 26) * s * pop, color);
-        if (f.kind !== 'hit') outlinedText(ctx, big ? '치명타' : '막힘', x, headY - rise + 24 * s, 13 * s, color);
+        const color = big ? '#ffd24a' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
+        if (big && age < 260) {
+          const bt = 1 - age / 260;
+          const r = 24 * s * (0.6 + 0.7 * (1 - bt));
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = bt * 0.65;
+          ctx.fillStyle = '#ff9838';
+          ctx.beginPath();
+          ctx.moveTo(x, numY - r);
+          ctx.lineTo(x + r * 1.4, numY);
+          ctx.lineTo(x, numY + r);
+          ctx.lineTo(x - r * 1.4, numY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        outlinedText(ctx, `${f.amount}${big ? '!' : ''}`, x, numY, (big ? 38 : 28) * s * pop, color);
+        if (f.kind !== 'hit') outlinedText(ctx, big ? '⚡ 치명타' : '막힘', x, numY + (big ? 28 : 24) * s, (big ? 14 : 13) * s, color);
       }
     } else {
       const x = L.portrait.x + L.portrait.w * 0.6 + (hi % 2) * 40 * s;
