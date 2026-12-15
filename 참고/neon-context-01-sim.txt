@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 a0ad7c3 (v0.52). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 10549줄
+# neon-context-01-sim.txt · 코드 기준 커밋 4728c7c (v0.53). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 10590줄
 
 
 ===== FILE: src/sim/boss.ts (1032줄) =====
@@ -1153,7 +1153,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (1806줄) =====
+===== FILE: src/sim/combat.ts (1819줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1568,19 +1568,20 @@ function debuffHero(state: GameState, spec: DebuffSpec): void {
   log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
 }
 
-function takeHit(state: GameState, dmg: number): void {
+/** 피격 처리: 「왕의 수호」 3세트 첫 피격 무효 발동 시 false(상태이상·흡혈도 함께 차단) */
+function takeHit(state: GameState, dmg: number): boolean {
   const h = state.hero;
   if (dmg > 0 && inCombat(state) && h.gear.activeSet === 'guardian' && !(h.once ?? []).includes('setGuardian')) {
     (h.once ??= []).push('setGuardian');
-    log(state, 'perk', '왕의 수호 3세트! 첫 피격 피해 무효', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '절대 수호' } });
-    return;
+    log(state, 'perk', '왕의 수호 3세트! 첫 피격·상태이상 완전 무효', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '절대 수호' } });
+    return false;
   }
   if ((h.shield ?? 0) > 0 && dmg > 0) {
     const absorbed = Math.min(h.shield ?? 0, dmg);
     h.shield = (h.shield ?? 0) - absorbed;
     dmg -= absorbed;
     log(state, 'info', `마력 보호막이 피해 ${absorbed} 흡수${(h.shield ?? 0) > 0 ? ` (남음 ${h.shield})` : ' (소멸)'}`);
-    if (dmg <= 0) return;
+    if (dmg <= 0) return true;
   }
   const split = h.mods?.painSplitPct ?? 0;
   let now = dmg;
@@ -1595,6 +1596,7 @@ function takeHit(state: GameState, dmg: number): void {
     h.debuffs = [...h.debuffs.filter((d) => d.kind !== 'pain'), pain];
   }
   hurtHero(state, now);
+  return true;
 }
 
 function lowHpPerks(state: GameState): void {
@@ -2106,6 +2108,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
         h.hp = Math.max(1, h.hp - cost);
         log(state, 'perk', `피의 대가! 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '피의 대가' } });
+        lowHpPerks(state);
       }
       const sk = SKILLS[id];
       const isMageMagic = h.classId === 'mage' && skillDmgType(id) === 'magic';
@@ -2268,6 +2271,7 @@ function useHeroSkill(
   }
   const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
   const effPowerPct = pct(pct(pct(s.powerPct, mult), distMult), runeMult);
+  const vampCap = hits > 1 ? { left: Math.max(1, pct(h.maxHp, 18)) } : undefined;
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
     heroStrike(state, enc, target, w.damage, effPowerPct, s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
@@ -2276,6 +2280,7 @@ function useHeroSkill(
       opener: i === 0 && opener,
       debuff: i === 0 ? s.debuff?.kind : undefined,
       dmgType,
+      vampCap,
     });
     if (!inCombat(state)) return;
   }
@@ -2358,7 +2363,7 @@ function heroStrike(
   powerPct: number,
   poise: number,
   label: string,
-  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType; fromCounter?: boolean } = {},
+  opts: { extraPct?: number; pierceGuard?: boolean; opener?: boolean; poiseMult?: number; debuff?: DebuffKind; dmgType?: DmgType; fromCounter?: boolean; vampCap?: { left: number } } = {},
 ): void {
   const h = state.hero;
   const mods = h.mods;
@@ -2389,7 +2394,7 @@ function heroStrike(
     note = ' (막힘)';
     kind = 'blocked';
   }
-  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic', false, opts.fromCounter === true);
+  damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic', false, opts.fromCounter === true, opts.vampCap);
 }
 
 function damageMonster(
@@ -2404,15 +2409,18 @@ function damageMonster(
   magic = false,
   rawBossDmg = false,
   fromCounter = false,
+  vampCap?: { left: number },
 ): void {
   const def = defOf(state, m);
   const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
   m.hp -= finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
     const hero = state.hero;
-    const maxHeal = Math.max(1, pct(hero.maxHp, 12));
-    const leech = Math.min(hero.maxHp - hero.hp, Math.max(1, Math.min(maxHeal, pct(finalDmg, 25))));
+    const perHitCap = Math.max(1, pct(hero.maxHp, 12));
+    const cap = vampCap !== undefined ? Math.min(perHitCap, vampCap.left) : perHitCap;
+    const leech = cap > 0 ? Math.min(hero.maxHp - hero.hp, Math.max(1, Math.min(cap, pct(finalDmg, 25)))) : 0;
     if (leech > 0) {
+      if (vampCap !== undefined) vampCap.left = Math.max(0, vampCap.left - leech);
       hero.hp += leech;
       log(state, 'perk', `진홍의 송곳니 3세트! 흡혈 +${leech}`, { fx: { target: 'hero', kind: 'heal', amount: leech, label: '선혈 갈증' } });
     }
@@ -2607,9 +2615,10 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   }
   const dmg = state.training === true ? 0 : mitigate(h, weakened(pct(pct(def.atk, d < def.minRange ? 50 : 100), bossDamageDealtPct(m)), m.debuffs));
   log(state, 'monsterHit', `${def.name} 공격: ${dmg > 0 ? `피해 ${dmg}` : '피해 없음 (연습)'}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
-  if (dmg > 0) takeHit(state, dmg);
+  let hitLanded = false;
+  if (dmg > 0) hitLanded = takeHit(state, dmg);
   if (!inCombat(state)) return;
-  onVladDealDamage(state, m, dmg);
+  if (hitLanded) onVladDealDamage(state, m, dmg);
   lowHpPerks(state);
 }
 
@@ -2727,13 +2736,14 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   const counter = grade === 'perfect' && c.type !== 'support';
   addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'great' ? 2 : grade === 'good' ? 1 : 0);
   log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
+  let hitLanded = false;
   if (dmg > 0) {
-    takeHit(state, dmg);
+    hitLanded = takeHit(state, dmg);
     if (!inCombat(state)) return;
     lowHpPerks(state);
   }
-  if (c.debuff !== undefined && dmg > 0) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
-  onBossCheckResolved(state, enc, m, c, grade, dmg, false, {
+  if (c.debuff !== undefined && hitLanded) debuffHero(state, grade === 'great' || grade === 'good' ? { ...c.debuff, ticks: Math.floor(c.debuff.ticks / 2) } : c.debuff);
+  onBossCheckResolved(state, enc, m, c, grade, hitLanded ? dmg : 0, false, {
     makeGroggy: (why, extra) => makeGroggy(state, enc, m, why, extra),
     damagePoise: (amt, why) => applyBossPoise(state, enc, m, amt, why),
     killGuard: (g) => killMonster(state, enc, g),
@@ -2911,7 +2921,10 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
   const h = state.hero;
   addTrainXp(state, 'vitality', Math.ceil(Math.min(dmg, h.hp) / 6));
   h.hp = Math.max(0, h.hp - dmg);
-  if (h.hp > 0) return;
+  if (h.hp > 0) {
+    lowHpPerks(state);
+    return;
+  }
   if ((h.mods?.cheatDeath ?? 0) > 0 && !h.cheatDeathUsed) {
     h.cheatDeathUsed = true;
     h.hp = 1;
@@ -4367,7 +4380,7 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (1022줄) =====
+===== FILE: src/sim/inventory.ts (1050줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
@@ -5121,11 +5134,23 @@ function removeFromSource(state: GameState, src: Source): void {
   }
 }
 
+/** 던전 안에서 레인저가 마지막으로 장착한 활을 잃게 되는지 (전투 중 재장착 불가 잠금 방지) */
+function wouldLoseLastBow(state: GameState, slot: EquipSlot, replacement: Item | null = null): boolean {
+  if (state.phase === 'lobby' || state.hero.classId !== 'ranger') return false;
+  if (slot !== 'main' && slot !== 'sub') return false;
+  const cur = state.equipment[slot];
+  if (cur === null || !isBowWeapon(cur.baseId)) return false;
+  if (replacement !== null && isBowWeapon(replacement.baseId)) return false;
+  const otherSlot: EquipSlot = slot === 'main' ? 'sub' : 'main';
+  const other = state.equipment[otherSlot];
+  return other === null || !isBowWeapon(other.baseId);
+}
+
 function canUnequipWeapon(state: GameState, slot: EquipSlot): boolean {
   if (slot === 'pouch') return false;
   if (slot !== 'main' && slot !== 'sub') return true;
-  // 레인저는 활 필수 규칙에 맞춰 무기 해제·교체가 가능하고(미장착 시 전투 공격/스킬 잠금), 로비에서도 자유 해제 가능
-  return state.hero.classId === 'ranger' || state.phase === 'lobby';
+  if (state.phase === 'lobby') return true;
+  return state.hero.classId === 'ranger' && !wouldLoseLastBow(state, slot);
 }
 
 // ---- 명령 ------------------------------------------------------------------
@@ -5236,6 +5261,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'place': {
       const src = findSource(state, cmd.itemId);
       if (src === null) return true;
+      if (src.from === 'equip' && wouldLoseLastBow(state, src.slot)) {
+        log(state, 'inventory', '던전에서는 레인저의 마지막 활을 해제할 수 없다');
+        return true;
+      }
       if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;
       if (src.item.baseId === 'dungeonGold' && cmd.target === 'bag' && src.from === 'container') {
         const before = stackCount(src.item);
@@ -5277,6 +5306,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         log(state, 'inventory', '그 칸에는 낄 수 없다');
         return true;
       }
+      if (wouldLoseLastBow(state, cmd.slot, src.item)) {
+        log(state, 'inventory', '던전에서는 레인저의 마지막 활을 비활 무기로 교체할 수 없다');
+        return true;
+      }
       if (cmd.slot === 'bag') return changeBag(state, src.item, src, false);
       removeFromSource(state, src);
       const old = state.equipment[cmd.slot];
@@ -5290,6 +5323,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       return true;
     }
     case 'unequip': {
+      if (wouldLoseLastBow(state, cmd.slot)) {
+        log(state, 'inventory', '던전에서는 레인저의 마지막 활을 해제할 수 없다');
+        return true;
+      }
       if (!canUnequipWeapon(state, cmd.slot)) return true;
       const item = state.equipment[cmd.slot];
       if (item === null) return true;
@@ -5308,6 +5345,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       if (src === null || src.from === 'container') return true;
       if (src.item.baseId === 'goldPouch') {
         log(state, 'inventory', '골드 주머니는 버리거나 창고에 넣을 수 없다');
+        return true;
+      }
+      if (src.from === 'equip' && wouldLoseLastBow(state, src.slot)) {
+        log(state, 'inventory', '던전에서는 레인저의 마지막 활을 버릴 수 없다');
         return true;
       }
       if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;

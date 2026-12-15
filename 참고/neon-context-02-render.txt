@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 a0ad7c3 (v0.52). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 17309줄
+# neon-context-02-render.txt · 코드 기준 커밋 4728c7c (v0.53). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 17314줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -3694,7 +3694,7 @@ export function hitHideout(w: number, h: number, x: number, y: number, tab: 0 | 
 }
 
 
-===== FILE: src/render/inventory.ts (1821줄) =====
+===== FILE: src/render/inventory.ts (1826줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -4985,9 +4985,14 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
 
     if (id === 'gearOpts') {
       const hasOpts = uniq.length > 0;
-      const summary = hasOpts
-        ? `★ 옵션 ${uniq.length}개 · ${uniq.slice(0, 2).join(' · ')}`
-        : `${g.platePieces > 0 ? `판금 ${g.platePieces}부위 · ` : ''}소모품: ${consumableLine(state)}`;
+      const setDef = g.activeSet !== null && g.activeSet !== undefined ? JEWEL_SETS[g.activeSet] : null;
+      const optOnly = setDef !== null ? uniq.slice(1) : uniq;
+      const summary =
+        setDef !== null
+          ? `★ ${setDef.name} 3세트${optOnly.length > 0 ? ` · 옵션 ${optOnly.length}개` : ''}`
+          : hasOpts
+            ? `★ 옵션 ${uniq.length}개 · ${uniq.slice(0, 2).join(' · ')}`
+            : `${g.platePieces > 0 ? `판금 ${g.platePieces}부위 · ` : ''}소모품: ${consumableLine(state)}`;
       ctx.fillStyle = isHov ? 'rgba(201,160,82,0.16)' : 'rgba(12,9,7,0.55)';
       roundRect(ctx, cr.x, cr.y, cr.w, cr.h, 3);
       ctx.fill();
@@ -10588,7 +10593,7 @@ export function rangedSafeZone(arena: Rect, state: GameState, c: Check, stepIdx:
   if (drifting) {
     const dir = (c.id + stepIdx) % 2 === 0 ? 1 : -1;
     if (isMage) {
-      const speed = (c.type === 'multi' ? 3.8 : 3.4) + diffNorm * 1.15;
+      const speed = (c.type === 'multi' ? 2.6 : 3.4) + diffNorm * (c.type === 'multi' ? 0.85 : 1.15);
       const phase = hash01(c.id * 41 + stepIdx * 17) * Math.PI * 2;
       const ox = Math.sin(prog * Math.PI * speed * dir + phase);
       const oy = Math.cos(prog * Math.PI * (speed * 0.75) * -dir + phase);
@@ -10693,7 +10698,7 @@ export function evaluateRangedStep(
   const zone = rangedSafeZone(arena, state, c, stepIdx, beatTimeMs);
   const pos = normToScreen(arena, d.tx, d.ty);
   const dist = Math.hypot(pos.x - zone.sx, pos.y - zone.sy);
-  const justWindow = (state.hero.classId === 'mage' ? 380 : 480) + bonusMs;
+  const justWindow = (c.type === 'multi' ? 240 : state.hero.classId === 'mage' ? 380 : 480) + bonusMs;
   const justStep = d.enteredSafeMs >= 0 && d.enteredSafeMs >= beatTimeMs - justWindow;
 
   if (zone.shape === 'side') {
@@ -10745,7 +10750,7 @@ export function drawRangedEvadeOverlay(
   const tgtPos = dodge !== null ? normToScreen(arena, dodge.tx, dodge.ty) : curPos;
   const inSafe = isPointInSafe(arena, zone, curPos.x, curPos.y);
   const distToCore = Math.hypot(curPos.x - zone.sx, curPos.y - zone.sy);
-  const justWindow = (cls === 'mage' ? 380 : 480) + state.hero.gear.judgeMs;
+  const justWindow = (c.type === 'multi' ? 240 : cls === 'mage' ? 380 : 480) + state.hero.gear.judgeMs;
   const isJust = dodge !== null && dodge.enteredSafeMs >= 0 && dodge.enteredSafeMs >= targetT - justWindow;
   const isPerfectNow = inSafe && (distToCore <= zone.coreR || isJust);
   const pulse = 0.65 + 0.35 * Math.sin(realMs / 105);

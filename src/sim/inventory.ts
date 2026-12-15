@@ -751,11 +751,23 @@ function removeFromSource(state: GameState, src: Source): void {
   }
 }
 
+/** 던전 안에서 레인저가 마지막으로 장착한 활을 잃게 되는지 (전투 중 재장착 불가 잠금 방지) */
+function wouldLoseLastBow(state: GameState, slot: EquipSlot, replacement: Item | null = null): boolean {
+  if (state.phase === 'lobby' || state.hero.classId !== 'ranger') return false;
+  if (slot !== 'main' && slot !== 'sub') return false;
+  const cur = state.equipment[slot];
+  if (cur === null || !isBowWeapon(cur.baseId)) return false;
+  if (replacement !== null && isBowWeapon(replacement.baseId)) return false;
+  const otherSlot: EquipSlot = slot === 'main' ? 'sub' : 'main';
+  const other = state.equipment[otherSlot];
+  return other === null || !isBowWeapon(other.baseId);
+}
+
 function canUnequipWeapon(state: GameState, slot: EquipSlot): boolean {
   if (slot === 'pouch') return false;
   if (slot !== 'main' && slot !== 'sub') return true;
-  // 레인저는 활 필수 규칙에 맞춰 무기 해제·교체가 가능하고(미장착 시 전투 공격/스킬 잠금), 로비에서도 자유 해제 가능
-  return state.hero.classId === 'ranger' || state.phase === 'lobby';
+  if (state.phase === 'lobby') return true;
+  return state.hero.classId === 'ranger' && !wouldLoseLastBow(state, slot);
 }
 
 // ---- 명령 ------------------------------------------------------------------
@@ -866,6 +878,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
     case 'place': {
       const src = findSource(state, cmd.itemId);
       if (src === null) return true;
+      if (src.from === 'equip' && wouldLoseLastBow(state, src.slot)) {
+        log(state, 'inventory', '던전에서는 레인저의 마지막 활을 해제할 수 없다');
+        return true;
+      }
       if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;
       if (src.item.baseId === 'dungeonGold' && cmd.target === 'bag' && src.from === 'container') {
         const before = stackCount(src.item);
@@ -907,6 +923,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         log(state, 'inventory', '그 칸에는 낄 수 없다');
         return true;
       }
+      if (wouldLoseLastBow(state, cmd.slot, src.item)) {
+        log(state, 'inventory', '던전에서는 레인저의 마지막 활을 비활 무기로 교체할 수 없다');
+        return true;
+      }
       if (cmd.slot === 'bag') return changeBag(state, src.item, src, false);
       removeFromSource(state, src);
       const old = state.equipment[cmd.slot];
@@ -920,6 +940,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       return true;
     }
     case 'unequip': {
+      if (wouldLoseLastBow(state, cmd.slot)) {
+        log(state, 'inventory', '던전에서는 레인저의 마지막 활을 해제할 수 없다');
+        return true;
+      }
       if (!canUnequipWeapon(state, cmd.slot)) return true;
       const item = state.equipment[cmd.slot];
       if (item === null) return true;
@@ -938,6 +962,10 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       if (src === null || src.from === 'container') return true;
       if (src.item.baseId === 'goldPouch') {
         log(state, 'inventory', '골드 주머니는 버리거나 창고에 넣을 수 없다');
+        return true;
+      }
+      if (src.from === 'equip' && wouldLoseLastBow(state, src.slot)) {
+        log(state, 'inventory', '던전에서는 레인저의 마지막 활을 버릴 수 없다');
         return true;
       }
       if (src.from === 'equip' && !canUnequipWeapon(state, src.slot)) return true;
