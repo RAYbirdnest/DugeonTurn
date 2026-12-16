@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 0c2cc0e (v0.72). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21740줄
+# neon-context-02-render.txt · 코드 기준 커밋 f9a9387 (v0.73). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21792줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -3789,9 +3789,9 @@ export function hitGoblinShop(w: number, h: number, state: GameState, x: number,
 }
 
 
-===== FILE: src/render/goldSinksUi.ts (827줄) =====
-// 골드 공방 모달 UI (v0.64 완전체: ① 옵션 재감정 · ② 출정 장비 보험 · ③ 출정 1판 축복 · ④ 암시장 보급 상자).
-// 그리기(drawGoldWorkshop)와 클릭 판정(hitGoldWorkshop)이 같은 배치 함수(workshopLayout)를 공유한다.
+===== FILE: src/render/goldSinksUi.ts (811줄) =====
+// 상인 NPC별 전용 「서비스」(골드 소모처) 임베디드 UI + 암시장 상자 단계별 빛줄기 개봉 연출.
+// 그리기(drawMerchantService)와 클릭 판정(hitMerchantService)이 같은 배치 함수(serviceBodyLayout)를 공유한다.
 import { guestAllowsCrateTier } from '../guestPolicy';
 import {
   BLESSING_COOLDOWN_RUNS,
@@ -3821,12 +3821,31 @@ import { itemLines, itemTitle, RARITY_COLOR, RARITY_LABEL, SLOT_LABEL } from '..
 import type { EquipSlot, Item, Rarity } from '../sim/types';
 import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, coin, divider, drawLineBlock, fit, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
+import { button, divider, drawLineBlock, fit, panel, roundRect, rowPlate, T, txt } from './theme';
 
 export type WorkshopTab = 'reroll' | 'insurance' | 'blessing' | 'crate';
 
-export const WORKSHOP_TABS: readonly WorkshopTab[] = ['reroll', 'insurance', 'blessing', 'crate'];
-const WORKSHOP_TAB_LABELS: readonly string[] = ['🎲 재감정', '🛡 장비 보험', '✨ 출정 축복', '🎁 암시장 상자'];
+export type ServiceMerchantId = 'weapon' | 'armor' | 'arcane' | 'broker';
+
+export interface MerchantServiceMeta {
+  tab: WorkshopTab;
+  tabLabel: string;
+  shortTag: string;
+  title: string;
+  accent: string;
+}
+
+/** 각 상인 NPC에 분할 배치된 전용 서비스(골드 소모처) 정의 */
+export const MERCHANT_SERVICES: Record<ServiceMerchantId, MerchantServiceMeta> = {
+  weapon: { tab: 'reroll', tabLabel: '🎲 서비스', shortTag: '🎲 재감정', title: '🎲 대장장이 브론 · 장비 옵션 재감정', accent: '#ff9a4a' },
+  armor: { tab: 'insurance', tabLabel: '🛡 서비스', shortTag: '🛡 보험', title: '🛡 갑옷장이 하넬 · 출정 장비 보험', accent: '#5aa0ff' },
+  arcane: { tab: 'blessing', tabLabel: '✨ 서비스', shortTag: '✨ 축복', title: '✨ 마법 서적상 셀렌 · 출정 1판 축복', accent: '#72d8ff' },
+  broker: { tab: 'crate', tabLabel: '🎁 서비스', shortTag: '🎁 상자', title: '🎁 암시장 중개인 마르코 · 암시장 보급 상자', accent: '#ffd24a' },
+};
+
+export function merchantServiceOf(id: string): MerchantServiceMeta | null {
+  return id === 'weapon' || id === 'armor' || id === 'arcane' || id === 'broker' ? MERCHANT_SERVICES[id] : null;
+}
 
 export interface RerollEntry {
   source: 'equip' | 'stash';
@@ -3912,9 +3931,6 @@ export function isRevealDone(anim: CrateRevealAnim, now: number): boolean {
 
 interface WorkshopLayout {
   s: number;
-  box: Rect;
-  close: Rect;
-  tabRects: Rect[];
   body: Rect;
   listRect: Rect;
   rows: Rect[];
@@ -3930,36 +3946,19 @@ interface WorkshopLayout {
   crateBtns: Rect[];
 }
 
-function workshopLayout(w: number, h: number): WorkshopLayout {
-  const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.22, Math.min(w / 1180, h / 680)));
-  const bw = Math.min(w - (UI.compact ? 16 : 48), UI.compact ? w - 16 : Math.round(920 * s));
-  const bh = Math.min(h - (UI.compact ? 16 : 42), UI.compact ? h - 16 : Math.round(570 * s));
-  const box: Rect = { x: Math.round((w - bw) / 2), y: Math.round((h - bh) / 2), w: bw, h: bh };
-  const pad = UI.compact ? 10 : Math.round(16 * s);
-  const headH = UI.compact ? 34 : Math.round(42 * s);
-  const closeSz = UI.compact ? Math.max(30, MIN_TOUCH - 10) : Math.round(32 * s);
-  const close: Rect = { x: box.x + box.w - pad - closeSz, y: box.y + Math.round((headH - closeSz) / 2) + 4, w: closeSz, h: closeSz };
-
-  const tabH = UI.compact ? 32 : Math.round(36 * s);
-  const tabY = box.y + headH + 8;
-  const tabGap = 6;
-  const tabW = (box.w - pad * 2 - tabGap * 3) / 4;
-  const tabRects: Rect[] = WORKSHOP_TABS.map((_, i) => ({ x: box.x + pad + i * (tabW + tabGap), y: tabY, w: tabW, h: tabH }));
-
-  const bodyY = tabY + tabH + (UI.compact ? 8 : 12 * s);
-  const body: Rect = { x: box.x + pad, y: bodyY, w: box.w - pad * 2, h: box.y + box.h - pad - bodyY };
-
+/** 상인 탭 내 확장된 「서비스」 영역(body) 기준 공용 레이아웃 (그리기·클릭 판정 공유) */
+function serviceBodyLayout(body: Rect, s: number): WorkshopLayout {
   // ① 옵션 재감정 레이아웃 (좌 목록 · 우 상세)
-  const listW = Math.round(body.w * (UI.compact ? 0.45 : 0.44));
+  const listW = Math.round(body.w * (UI.compact ? 0.44 : 0.43));
   const listRect: Rect = { x: body.x, y: body.y, w: listW, h: body.h };
   const detailRect: Rect = { x: body.x + listW + 10, y: body.y, w: body.w - listW - 10, h: body.h };
-  const pgH = UI.compact ? 28 : Math.round(30 * s);
+  const pgH = UI.compact ? 26 : Math.round(30 * s);
   const pgY = listRect.y + listRect.h - pgH - 6;
-  const pgW = Math.round(72 * s);
+  const pgW = Math.round(68 * s);
   const prevBtn: Rect = { x: listRect.x + 8, y: pgY, w: pgW, h: pgH };
   const nextBtn: Rect = { x: listRect.x + listRect.w - 8 - pgW, y: pgY, w: pgW, h: pgH };
   const rowTop = listRect.y + 8;
-  const rowAvail = Math.max(80, pgY - 6 - rowTop);
+  const rowAvail = Math.max(72, pgY - 6 - rowTop);
   const perPage = UI.compact ? 5 : 7;
   const rowGap = 4;
   const rowH = Math.floor((rowAvail - rowGap * (perPage - 1)) / perPage);
@@ -3969,15 +3968,15 @@ function workshopLayout(w: number, h: number): WorkshopLayout {
     w: listRect.w - 16,
     h: rowH,
   }));
-  const actH = UI.compact ? Math.max(36, MIN_TOUCH - 4) : Math.round(44 * s);
+  const actH = UI.compact ? Math.max(34, MIN_TOUCH - 6) : Math.round(42 * s);
   const rerollAct: Rect = { x: detailRect.x + 12, y: detailRect.y + detailRect.h - actH - 10, w: detailRect.w - 24, h: actH };
 
-  // 보험 레이아웃 (2열 6행 = 11개 장착 부위 전부 수용)
-  const insTop = body.y + (UI.compact ? 38 : Math.round(48 * s));
-  const insBotH = UI.compact ? 36 : Math.round(42 * s);
+  // ② 출정 장비 보험 레이아웃 (2열 6행 = 11개 장착 부위 전부 수용)
+  const insTop = body.y + (UI.compact ? 34 : Math.round(46 * s));
+  const insBotH = UI.compact ? 34 : Math.round(40 * s);
   const insAllW = Math.min(Math.round(280 * s), Math.round(body.w * 0.52));
   const insAllBtn: Rect = { x: body.x + body.w - insAllW, y: body.y + body.h - insBotH, w: insAllW, h: insBotH };
-  const insAvailH = Math.max(90, insAllBtn.y - 8 - insTop);
+  const insAvailH = Math.max(84, insAllBtn.y - 6 - insTop);
   const insGapX = 8;
   const insGapY = 4;
   const insW = (body.w - insGapX) / 2;
@@ -3987,24 +3986,24 @@ function workshopLayout(w: number, h: number): WorkshopLayout {
     insRows.push({ x: body.x + (i % 2) * (insW + insGapX), y: insTop + Math.floor(i / 2) * (insH + insGapY), w: insW, h: insH });
   }
 
-  // 암시장 상자 레이아웃 (3카드 가로)
-  const cHeadH = UI.compact ? 38 : Math.round(46 * s);
+  // ④ 암시장 상자 레이아웃 (3카드 가로)
+  const cHeadH = UI.compact ? 34 : Math.round(44 * s);
   const cGap = UI.compact ? 8 : Math.round(12 * s);
   const cCardW = (body.w - cGap * 2) / 3;
   const cCardY = body.y + cHeadH;
-  const cCardH = body.h - cHeadH;
-  const cBtnH = UI.compact ? Math.max(34, MIN_TOUCH - 6) : Math.round(42 * s);
+  const cCardH = Math.max(120, body.h - cHeadH);
+  const cBtnH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : Math.round(40 * s);
   const crateCards: Rect[] = [0, 1, 2].map((i) => ({ x: body.x + i * (cCardW + cGap), y: cCardY, w: cCardW, h: cCardH }));
-  const crateBtns: Rect[] = crateCards.map((c) => ({ x: c.x + 10, y: c.y + c.h - cBtnH - 10, w: c.w - 20, h: cBtnH }));
+  const crateBtns: Rect[] = crateCards.map((c) => ({ x: c.x + 8, y: c.y + c.h - cBtnH - 8, w: c.w - 16, h: cBtnH }));
 
   // ③ 출정 1판 축복 레이아웃 (3카드 가로)
-  const bHeadH = UI.compact ? 42 : Math.round(52 * s);
+  const bHeadH = UI.compact ? 36 : Math.round(48 * s);
   const bCardY = body.y + bHeadH;
-  const bCardH = body.h - bHeadH;
+  const bCardH = Math.max(120, body.h - bHeadH);
   const blessCards: Rect[] = [0, 1, 2].map((i) => ({ x: body.x + i * (cCardW + cGap), y: bCardY, w: cCardW, h: bCardH }));
-  const blessBtns: Rect[] = blessCards.map((c) => ({ x: c.x + 10, y: c.y + c.h - cBtnH - 10, w: c.w - 20, h: cBtnH }));
+  const blessBtns: Rect[] = blessCards.map((c) => ({ x: c.x + 8, y: c.y + c.h - cBtnH - 8, w: c.w - 16, h: cBtnH }));
 
-  return { s, box, close, tabRects, body, listRect, rows, prevBtn, nextBtn, detailRect, rerollAct, insRows, insAllBtn, blessCards, blessBtns, crateCards, crateBtns };
+  return { s, body, listRect, rows, prevBtn, nextBtn, detailRect, rerollAct, insRows, insAllBtn, blessCards, blessBtns, crateCards, crateBtns };
 }
 
 export type WorkshopHit =
@@ -4050,18 +4049,21 @@ function drawGuestWorkshopLock(ctx: CanvasRenderingContext2D, L: WorkshopLayout,
   button(ctx, guestLockButtonRect(B, s), 'G Google 로그인으로 즉시 해금', { s, kind: 'primary', size: 13, title: true });
 }
 
-export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: WorkshopInfo, x: number, y: number): WorkshopHit {
+export function hitMerchantService(
+  body: Rect,
+  s: number,
+  tab: WorkshopTab,
+  ui: WorkshopUi,
+  info: WorkshopInfo,
+  x: number,
+  y: number,
+): WorkshopHit {
   if (ui.reveal !== null) return { kind: 'revealClick' };
-  const L = workshopLayout(w, h);
-  if (!inRect(L.box, x, y)) return { kind: 'close' };
-  if (inRect(L.close, x, y)) return { kind: 'close' };
-  for (let i = 0; i < L.tabRects.length; i++) {
-    if (inRect(L.tabRects[i], x, y)) return { kind: 'tab', tab: WORKSHOP_TABS[i] };
-  }
-  if (info.signedIn === false && ui.tab !== 'crate') {
+  const L = serviceBodyLayout(body, s);
+  if (info.signedIn === false && tab !== 'crate') {
     return inRect(guestLockButtonRect(L.body, L.s), x, y) ? { kind: 'login' } : { kind: 'noop' };
   }
-  if (ui.tab === 'reroll') {
+  if (tab === 'reroll') {
     const list = rerollCandidates(info.equipment, info.stash);
     const per = L.rows.length;
     const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
@@ -4077,7 +4079,7 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
     if (sel !== undefined && inRect(L.rerollAct, x, y)) return { kind: 'rerollDo', entry: sel };
     return { kind: 'noop' };
   }
-  if (ui.tab === 'insurance') {
+  if (tab === 'insurance') {
     const slots = EQUIP_SLOTS.filter((sl) => sl !== 'bag' && sl !== 'pouch');
     for (let i = 0; i < slots.length && i < L.insRows.length; i++) {
       if (inRect(L.insRows[i], x, y)) return { kind: 'insureSlot', slot: slots[i] };
@@ -4085,7 +4087,7 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
     if (inRect(L.insAllBtn, x, y)) return { kind: 'insureAll' };
     return { kind: 'noop' };
   }
-  if (ui.tab === 'blessing') {
+  if (tab === 'blessing') {
     for (let i = 0; i < BLESSING_IDS.length; i++) {
       if (inRect(L.blessBtns[i], x, y)) return { kind: 'bless', id: BLESSING_IDS[i] };
     }
@@ -4097,38 +4099,20 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
   return { kind: 'noop' };
 }
 
-export function drawGoldWorkshop(ctx: CanvasRenderingContext2D, w: number, h: number, ui: WorkshopUi, info: WorkshopInfo): void {
-  const L = workshopLayout(w, h);
-  const s = L.s;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(5,4,3,0.74)';
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
-
-  panel(ctx, L.box, { tone: 'raised', accent: T.gold, glow: true, s });
-
-  const pad = UI.compact ? 10 : Math.round(16 * s);
-  const hy = L.box.y + (UI.compact ? 20 : Math.round(25 * s));
-  txt(ctx, '💰 골드 공방', L.box.x + pad, hy, (UI.compact ? 16 : 19) * s, T.goldHi, { bold: true, title: true, baseline: 'middle', shadow: true, maxPx: 22 });
-  const gx = L.close.x - 16 * s;
-  coin(ctx, gx - 78 * s, hy, 7 * s);
-  txt(ctx, `${info.gold.toLocaleString('ko-KR')} G`, gx, hy, (UI.compact ? 13 : 15) * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: 18 });
-  button(ctx, L.close, '✕', { s, kind: 'ghost', size: 13 });
-
-  const tabLabels =
-    info.signedIn === false ? ['🔒 재감정', '🔒 장비 보험', '🔒 출정 축복', '암시장 상자'] : WORKSHOP_TAB_LABELS;
-  tabs(ctx, L.tabRects, tabLabels, WORKSHOP_TABS.indexOf(ui.tab), 'goldWorkshop.tabs', { s });
-
-  if (info.signedIn === false && ui.tab !== 'crate') drawGuestWorkshopLock(ctx, L, ui.tab);
-  else if (ui.tab === 'reroll') drawRerollTab(ctx, L, ui, info);
-  else if (ui.tab === 'insurance') drawInsuranceTab(ctx, L, info);
-  else if (ui.tab === 'blessing') drawBlessingTab(ctx, L, info);
+export function drawMerchantService(
+  ctx: CanvasRenderingContext2D,
+  body: Rect,
+  s: number,
+  tab: WorkshopTab,
+  ui: WorkshopUi,
+  info: WorkshopInfo,
+): void {
+  const L = serviceBodyLayout(body, s);
+  if (info.signedIn === false && tab !== 'crate') drawGuestWorkshopLock(ctx, L, tab);
+  else if (tab === 'reroll') drawRerollTab(ctx, L, ui, info);
+  else if (tab === 'insurance') drawInsuranceTab(ctx, L, info);
+  else if (tab === 'blessing') drawBlessingTab(ctx, L, info);
   else drawCrateTab(ctx, L, info);
-
-  if (ui.reveal !== null) {
-    drawCrateRevealOverlay(ctx, w, h, ui.reveal, info.now);
-  }
 }
 
 function drawRerollTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, ui: WorkshopUi, info: WorkshopInfo): void {
@@ -4475,7 +4459,7 @@ function drawChestGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, w
 }
 
 /** 단계별 빛줄기 승급 개봉 이펙트 오버레이 (흔함 → 최종 등급까지 빛줄기·진동 고조 후 폭발 공개) */
-function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, anim: CrateRevealAnim, now: number): void {
+export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, anim: CrateRevealAnim, now: number): void {
   const s = UI.compact ? 1 : Math.max(0.9, Math.min(1.25, Math.min(w / 1180, h / 680)));
   const totalBuild = anim.stages.length * STAGE_MS;
   const elapsed = anim.skipped ? totalBuild + 180 : Math.max(0, now - anim.startedAt);
@@ -7520,7 +7504,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2122줄) =====
+===== FILE: src/render/lobby.ts (2190줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -7547,6 +7531,8 @@ import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemBase, itemLines, itemTitle, itemValue, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
 import { canCraftRecipe, equippedSetCount, JEWEL_RECIPES, JEWEL_SETS, type JewelRecipe } from '../sim/sets';
 import type { GameState, Hero, Item } from '../sim/types';
+import { isSlotInsured } from '../goldSinks';
+import { drawMerchantService, hitMerchantService, merchantServiceOf, type WorkshopHit, type WorkshopInfo, type WorkshopUi } from './goldSinksUi';
 import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
@@ -7955,7 +7941,6 @@ interface HomeLayout {
   /** 로비 훈련장 (허수아비 연습) 버튼 */
   training: Rect;
   face: Rect;
-  workshop: Rect;
   solo: Rect | null;
   /** 파티원(게스트): 방장이 고른 던전 테마·난이도 안내 배지 */
   partyPlan: Rect | null;
@@ -8026,14 +8011,7 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const fx = center.x + (center.w - fs) / 2;
   const fy = center.y + (UI.compact ? 2 : 6 * s);
   const face: Rect = { x: fx, y: fy, w: fs, h: fs };
-  const wGap = UI.compact ? 6 : 12 * s;
-  const wAvail = center.x + center.w - (fx + fs + wGap);
-  const wW = Math.max(72, Math.min(UI.compact ? 96 : 134 * s, wAvail));
-  const wH = Math.max(UI.compact ? MIN_TOUCH : 54 * s, Math.min(fs, UI.compact ? 64 : 78 * s));
-  const wX = Math.min(center.x + center.w - wW, fx + fs + wGap);
-  const wY = fy + Math.round((fs - wH) / 2);
-  const workshop: Rect = { x: wX, y: wY, w: wW, h: wH };
-  return { s, left, right, center, enter, training, face, workshop, solo, partyPlan, supply, guestBanner, theme, diff, chat, news: newsBox };
+  return { s, left, right, center, enter, training, face, solo, partyPlan, supply, guestBanner, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -8203,7 +8181,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
       { key: 'hideout', title: '은신처', sub: info.hideoutLine, icon: 'camp' },
     ],
     right: [
-      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : '물약·무기·방어구·배낭', icon: 'coin' },
+      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `✦ ${info.workshopNote}` : '거래·의뢰·재감정·보험·축복·상자', icon: 'coin' },
       { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
       { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
     ],
@@ -8352,23 +8330,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   ctx.fillRect(C.x, fy - fs * 0.3, C.w, fs * 1.9);
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
-  // 영웅 초상화 오른쪽 전용 골드 공방 버튼 (재감정 · 보험 · 축복 · 암시장 상자)
-  const W = H.workshop;
-  const wHasActive = info.workshopActive === true;
-  button(ctx, W, '', { s, kind: wHasActive ? 'ok' : 'primary' });
-  const wTitleMax = Math.max(10, Math.floor(W.h * 0.28));
-  const wSubMax = Math.max(8, Math.floor(W.h * 0.2));
-  txt(ctx, fit(ctx, '💰 골드 공방', W.w - 10, 12.5 * s, true, false, wTitleMax), W.x + W.w / 2, W.y + W.h * 0.34, 12.5 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', shadow: true, maxPx: wTitleMax });
-  txt(
-    ctx,
-    fit(ctx, info.workshopNote ?? '재감정·보험·축복·상자', W.w - 10, 9.5 * s, true, false, wSubMax),
-    W.x + W.w / 2,
-    W.y + W.h * 0.69,
-    9.5 * s,
-    wHasActive ? '#a8ffd0' : T.textSub,
-    { align: 'center', bold: true, baseline: 'middle', maxPx: wSubMax },
-  );
-  if (!UI.touch) txt(ctx, 'G', W.x + W.w - 6 * s, W.y + 4 * s, 9 * s, T.textDim, { align: 'right', bold: true, maxPx: 11 });
+
   const limitY = (H.guestBanner ?? H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
@@ -8387,6 +8349,10 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const s2H = fontPx(11.5 * s, statMax) + 5 * s;
   if (y + s2H <= limitY) {
     txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판 · 결투 ${info.duelRating}점`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, T.textSub, { align: 'center', bold: true, maxPx: statMax });
+    y += s2H;
+  }
+  if (info.workshopActive === true && info.workshopNote !== undefined && y + s2H <= limitY) {
+    txt(ctx, fit(ctx, `✦ 출정 적용: ${info.workshopNote}`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, '#9ef0c0', { align: 'center', bold: true, maxPx: statMax });
     y += s2H;
   }
   if (info.xpBoost > 0 && y + s2H <= limitY) {
@@ -8501,7 +8467,6 @@ export type HomeHit =
   | { kind: 'news' }
   | { kind: 'theme'; t: DungeonTheme }
   | { kind: 'difficulty'; d: Difficulty }
-  | { kind: 'workshop' }
   | null;
 
 export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'> & { signedIn?: boolean }, x: number, y: number): HomeHit {
@@ -8514,7 +8479,6 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   }
   if (inRect(H.enter, x, y)) return { kind: 'enter' };
   if (inRect(H.training, x, y)) return { kind: 'training' };
-  if (inRect(H.workshop, x, y)) return { kind: 'workshop' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
   if (H.guestBanner !== null && inRect(H.guestBanner, x, y)) return { kind: 'login' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
@@ -8963,7 +8927,7 @@ const MERCHANT_TAB_IDS: readonly MerchantTabId[] = [...MERCHANT_IDS, 'jeweler'];
 
 export interface MerchUi {
   merchant: MerchantTabId;
-  mode: 'buy' | 'sell';
+  mode: 'buy' | 'sell' | 'service';
   page: number;
   /** 일반 상인: 'c:potion' 또는 'i:<id>' · 보석 세공사: 레시피 baseId */
   sel: string | null;
@@ -8995,6 +8959,9 @@ export interface MerchInfo {
   mats: Record<string, number>;
   /** 로비 보유 아이템 전체 (창고 + 가방 합산, 의뢰 진행도 표기용) */
   lobbyItems?: readonly Item[];
+  /** 상인별 전용 「서비스」(재감정·보험·축복·암시장 상자) 상태 및 UI */
+  workshop: WorkshopInfo;
+  workshopUi: WorkshopUi;
 }
 
 interface MerchLayout {
@@ -9002,6 +8969,9 @@ interface MerchLayout {
   cards: Rect[];
   modeBuy: Rect;
   modeSell: Rect;
+  modeService: Rect;
+  serviceBanner: Rect;
+  serviceArea: Rect;
   list: Rect;
   rowH: number;
   rowsPerPage: number;
@@ -9014,7 +8984,7 @@ interface MerchLayout {
   questBtn: Rect;
 }
 
-/** 왼쪽 NPC 6명(상인 5 + 보석 세공사) · 가운데 매대 목록과 상세 · 오른쪽 의뢰/우호도 또는 세트·재료 현황 */
+/** 왼쪽 NPC 6명(상인 5 + 보석 세공사) · 가운데 매대(사기/팔기) · 오른쪽 의뢰, 또는 서비스 탭 시 확장 서비스 패널 */
 function merchLayout(w: number, h: number): MerchLayout {
   const L = lobbyLayout(w, h);
   const compact = UI.compact;
@@ -9031,10 +9001,18 @@ function merchLayout(w: number, h: number): MerchLayout {
   const mx = pad + cardsW + pad;
   const mw = w - mx - pad - questW - pad;
   const bh = compact ? MIN_TOUCH : 36 * s;
-  const tw = compact ? 80 : 100 * s;
+  const nav = compact ? 40 : 44 * s;
+  const tabGap = compact ? 4 : 6;
+  const maxTw = Math.floor((mw - nav * 2 - 48 * s - tabGap * 2) / 3);
+  const tw = Math.max(compact ? 58 : 74 * s, Math.min(compact ? 78 : 98 * s, maxTw));
+  const svcTw = Math.max(compact ? 76 : 94 * s, Math.min(compact ? 94 : 118 * s, tw + (compact ? 14 : 18 * s)));
   const modeBuy = { x: mx, y: top, w: tw, h: bh };
-  const modeSell = { x: mx + tw + 6, y: top, w: tw, h: bh };
-  const nav = compact ? 44 : 46 * s;
+  const modeSell = { x: mx + tw + tabGap, y: top, w: tw, h: bh };
+  const modeService = { x: modeSell.x + tw + tabGap, y: top, w: svcTw, h: bh };
+  const fullW = w - mx - pad;
+  const bannerX = modeService.x + modeService.w + (compact ? 8 : 12 * s);
+  const serviceBanner = { x: bannerX, y: top, w: Math.max(60, mx + fullW - bannerX), h: bh };
+  const serviceArea = { x: mx, y: top + bh + 8, w: fullW, h: h - pad - (top + bh + 8) };
   const prev = { x: mx + mw - nav * 2 - 6, y: top, w: nav, h: bh };
   const next = { x: mx + mw - nav, y: top, w: nav, h: bh };
   const dh = compact ? 112 : 156 * s;
@@ -9046,7 +9024,12 @@ function merchLayout(w: number, h: number): MerchLayout {
   const rowH = compact ? 46 : 42 * s;
   const quest = { x: w - pad - questW, y: top, w: questW, h: availH };
   const questBtn = { x: quest.x + 10, y: quest.y + quest.h - 10 - abh, w: quest.w - 20, h: abh };
-  return { s, cards, modeBuy, modeSell, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
+  return { s, cards, modeBuy, modeSell, modeService, serviceBanner, serviceArea, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
+}
+
+function serviceInnerRect(area: Rect, s: number): Rect {
+  const pad = UI.compact ? 8 : Math.round(12 * s);
+  return { x: area.x + pad, y: area.y + pad, w: Math.max(120, area.w - pad * 2), h: Math.max(120, area.h - pad * 2) };
 }
 
 function rowRectM(M: MerchLayout, i: number): Rect {
@@ -9177,7 +9160,43 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const q = currentQuest(tabId, st);
     const ready = q !== null && questDone(st, q, qItems);
     drawNpcFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, tabId, now);
-    txt(ctx, fit(ctx, def.name, tw, 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, on ? def.color : T.text, { bold: true, title: true, maxPx: nmMax });
+    const svcMeta = merchantServiceOf(tabId);
+    let badgeReserve = 0;
+    if (svcMeta !== null) {
+      let tagText = svcMeta.shortTag;
+      let tagColor = svcMeta.accent;
+      if (tabId === 'armor') {
+        let insCnt = 0;
+        for (const [sl, it] of Object.entries(info.workshop.equipment) as [keyof typeof info.workshop.equipment, Item | null][]) {
+          if (isSlotInsured(info.workshop.sinks, info.workshop.classId, sl, it)) insCnt++;
+        }
+        if (insCnt > 0) {
+          tagText = `🛡 보험 ${insCnt}`;
+          tagColor = '#72f0a8';
+        }
+      } else if (tabId === 'arcane' && info.workshop.sinks.activeBlessing !== null) {
+        tagText = '✨ 축복 ✓';
+        tagColor = '#72f0a8';
+      }
+      const bFs = (UI.compact ? 8.5 : 9.5) * s;
+      const bMax = Math.max(8, Math.floor(r.h * 0.17));
+      ctx.font = font(bFs, true, false, bMax);
+      const bw = Math.min(tw * 0.48, Math.ceil(ctx.measureText(tagText).width) + 8 * s);
+      const bh = fontPx(bFs, bMax) + 4 * s;
+      const bx = r.x + r.w - padIn - bw;
+      const by = r.y + padIn;
+      ctx.save();
+      ctx.fillStyle = 'rgba(12,10,8,0.82)';
+      roundRect(ctx, bx, by, bw, bh, 4);
+      ctx.fill();
+      ctx.strokeStyle = tagColor;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      txt(ctx, fit(ctx, tagText, bw - 4, bFs, true, false, bMax), bx + bw / 2, by + bh / 2 + 0.5, bFs, tagColor, { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
+      ctx.restore();
+      badgeReserve = bw + 4 * s;
+    }
+    txt(ctx, fit(ctx, def.name, Math.max(32, tw - badgeReserve), 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, on ? def.color : T.text, { bold: true, title: true, maxPx: nmMax });
     const titleY = r.y + padIn + fontPx(12.5 * s, nmMax) + 2 * s;
     txt(ctx, fit(ctx, ready ? '! 의뢰 완료' : def.title, tw, 10.5 * s, ready, false, subMax), tx, titleY, 10.5 * s, ready ? T.ok : T.textDim, { bold: ready, maxPx: subMax });
     const lv = affinityLevel(st.affinity);
@@ -9198,8 +9217,32 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     return;
   }
 
-  // 일반 상인 5명: 사기 / 팔기
-  tabs(ctx, [M.modeBuy, M.modeSell], ['사기', '팔기'], ui.mode === 'buy' ? 0 : 1, 'merch.mode', { s });
+  // 일반 상인 5명: 사기 / 팔기 (+ 브론·하넬·셀렌·마르코 전용 「서비스」 탭)
+  const svc = merchantServiceOf(ui.merchant);
+  if (svc !== null) {
+    const svcLocked = info.workshop.signedIn === false && svc.tab !== 'crate';
+    const svcLab = svcLocked ? '🔒 서비스' : svc.tabLabel;
+    const activeIdx = ui.mode === 'service' ? 2 : ui.mode === 'sell' ? 1 : 0;
+    tabs(ctx, [M.modeBuy, M.modeSell, M.modeService], ['사기', '팔기', svcLab], activeIdx, 'merch.mode', { s });
+    if (ui.mode === 'service') {
+      panel(ctx, M.serviceBanner, { tone: 'raised', accent: svc.accent, corners: false, s });
+      txt(
+        ctx,
+        fit(ctx, svc.title, M.serviceBanner.w - 16 * s, (UI.compact ? 11.5 : 13) * s, true, true, 16),
+        M.serviceBanner.x + 10 * s,
+        M.serviceBanner.y + M.serviceBanner.h / 2 + 0.5,
+        (UI.compact ? 11.5 : 13) * s,
+        svc.accent,
+        { bold: true, title: true, baseline: 'middle', maxPx: 16 },
+      );
+      panel(ctx, M.serviceArea, { tone: 'raised', accent: svc.accent, s });
+      drawMerchantService(ctx, serviceInnerRect(M.serviceArea, s), s, svc.tab, info.workshopUi, info.workshop);
+      drawFx(ctx, w, h, fx, now, s);
+      return;
+    }
+  } else {
+    tabs(ctx, [M.modeBuy, M.modeSell], ['사기', '팔기'], ui.mode === 'sell' ? 1 : 0, 'merch.mode', { s });
+  }
   const rows = rowsFor(state, ui, info);
   const pages = Math.max(1, Math.ceil(rows.length / M.rowsPerPage));
   const page = Math.min(ui.page, pages - 1);
@@ -9584,7 +9627,8 @@ function drawQuestPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: Ga
 
 export type MerchHit =
   | { kind: 'merchant'; id: MerchantTabId }
-  | { kind: 'mode'; mode: 'buy' | 'sell' }
+  | { kind: 'mode'; mode: 'buy' | 'sell' | 'service' }
+  | { kind: 'service'; hit: WorkshopHit }
   | { kind: 'select'; key: string }
   | { kind: 'page'; delta: number }
   | { kind: 'buy' }
@@ -9616,8 +9660,16 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
     return null;
   }
 
+  const svc = merchantServiceOf(ui.merchant);
   if (inRect(M.modeBuy, x, y)) return { kind: 'mode', mode: 'buy' };
   if (inRect(M.modeSell, x, y)) return { kind: 'mode', mode: 'sell' };
+  if (svc !== null && inRect(M.modeService, x, y)) return { kind: 'mode', mode: 'service' };
+  if (svc !== null && ui.mode === 'service') {
+    if (inRect(M.serviceArea, x, y)) {
+      return { kind: 'service', hit: hitMerchantService(serviceInnerRect(M.serviceArea, M.s), M.s, svc.tab, info.workshopUi, info.workshop, x, y) };
+    }
+    return null;
+  }
   if (inRect(M.prev, x, y)) return { kind: 'page', delta: -1 };
   if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
   if (inRect(M.action, x, y)) return ui.mode === 'buy' ? { kind: 'buy' } : { kind: 'sell' };
