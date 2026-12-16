@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 e074207 (v0.76). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 11701줄
+# neon-context-01-sim.txt · 코드 기준 커밋 046503b (v0.77). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 11931줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -3697,7 +3697,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1034줄) =====
+===== FILE: src/sim/data.ts (1044줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -3732,7 +3732,12 @@ export type WeaponId =
   | 'emberWand'
   | 'frostWand'
   | 'runicStaff'
-  | 'archmageStaff';
+  | 'archmageStaff'
+  | 'bossKingSword'
+  | 'bossGolemAxe'
+  | 'bossVladDagger'
+  | 'bossVladBow'
+  | 'bossVladTome';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -3904,6 +3909,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   frostWand: { name: '서리 마법봉', ranged: true, minRange: 1, maxRange: 3, damage: 15, skill: 'frostLance', guardPct: 0, speedPct: 8, dmgType: 'magic', onHit: { pct: 40, debuff: db('slow', 4) } },
   runicStaff: { name: '룬 긴 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 18, skill: 'arcaneBlast', guardPct: 0, speedPct: -8, dmgType: 'magic' },
   archmageStaff: { name: '대현자의 장지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 21, skill: 'chainLightning', guardPct: 0, speedPct: -12, dmgType: 'magic' },
+  bossKingSword: { name: '망자의 장검', ranged: false, minRange: 1, maxRange: 1, damage: 17, skill: 'cleave', guardPct: 0, onHit: { pct: 30, debuff: db('weaken', 4) } },
+  bossGolemAxe: { name: '파쇄자의 대형 도끼', ranged: false, minRange: 1, maxRange: 1, damage: 23, skill: 'whirlwind', guardPct: 0, onHit: { pct: 35, debuff: db('slow', 4) } },
+  bossVladDagger: { name: '선혈의 쌍단검', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'flurry', guardPct: 0, speedPct: 8, onHit: { pct: 55, debuff: db('bleed', 4, 3) } },
+  bossVladBow: { name: '적월의 장궁', ranged: true, minRange: 1, maxRange: 3, damage: 21, skill: 'heavyDraw', guardPct: 0, speedPct: -8, bow: true, onHit: { pct: 40, debuff: db('bleed', 4, 3) } },
+  bossVladTome: { name: '진홍빛 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 17, skill: 'manaPulse', guardPct: 15, dmgType: 'magic', onHit: { pct: 40, debuff: db('burn', 4, 3) } },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------
@@ -4865,10 +4875,10 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/forge.ts (216줄) =====
+===== FILE: src/sim/forge.ts (399줄) =====
 // 순수 시뮬레이션: 대장간 장비 정련 강화(+1~+3 · 파괴 없음) 및 +3 몬스터 재료 특성 각인(7종).
 // 브라우저 DOM이나 비결정적 난수/시각에 의존하지 않는 순수 함수 모듈.
-import type { Item } from './types';
+import type { Item, Rarity } from './types';
 
 export const ENHANCE_MAX = 3;
 
@@ -5082,8 +5092,191 @@ export function enhanceStepCost(slot: string, material: string | null, currentLe
   return { nextLevel: 3, gold: 700, mats: { [baseMat]: 6, [monMat]: 2 }, baseChancePct: 55 };
 }
 
+// ---- 보스·몬스터 테마 전용 대장간 제작 8종 (무기 5직업 각 1 + 공용 방어구 3) --------
 
-===== FILE: src/sim/inventory.ts (1074줄) =====
+export interface ForgeCraftRecipe {
+  baseId: string;
+  bossName: string;
+  category: 'weapon' | 'armor';
+  classLabel: string;
+  rarity: Rarity;
+  /** 해금에 필요한 은신처 대장간 모루 레벨 (1~3) */
+  anvilReq: 1 | 2 | 3;
+  gold: number;
+  mats: Partial<Record<string, number>>;
+  color: string;
+  traitName: string;
+  traitDesc: string;
+  poisePct?: number;
+  armorPct?: number;
+  critPct?: number;
+  killHealPct?: number;
+  powerPct?: number;
+  cdrPct?: number;
+  debuffDurPct?: number;
+  debuffResPct?: number;
+  hp?: number;
+  potionPct?: number;
+  evadePct?: number;
+}
+
+export const FORGE_CRAFT_RECIPES: readonly ForgeCraftRecipe[] = [
+  // 해골 왕 테마 (모루 Lv 1 해금 · 매우 희귀 → 일반 던전 입장 규칙 통과)
+  {
+    baseId: 'bossKingSword',
+    bossName: '해골 왕',
+    category: 'weapon',
+    classLabel: '전사',
+    rarity: 'rare',
+    anvilReq: 1,
+    gold: 650,
+    mats: { kingCrownShard: 1, rottenBone: 4, ironScrap: 6 },
+    color: '#e0b75a',
+    traitName: '망자의 위압',
+    traitDesc: '무력화 피해 +12% · 받는 피해 -2% · 적중 30% 약화',
+    poisePct: 12,
+    armorPct: 2,
+  },
+  {
+    baseId: 'bossKingPlate',
+    bossName: '해골 왕',
+    category: 'armor',
+    classLabel: '전사·바바리안',
+    rarity: 'rare',
+    anvilReq: 1,
+    gold: 700,
+    mats: { kingCrownShard: 1, cursedPlate: 4, ironScrap: 6 },
+    color: '#6ec4ff',
+    traitName: '군주의 갑주',
+    traitDesc: '받는 피해 -3% · 최대 체력 +18',
+    armorPct: 3,
+    hp: 18,
+  },
+  // 살덩이 골렘 테마 (모루 Lv 2 해금 · 전설적)
+  {
+    baseId: 'bossGolemAxe',
+    bossName: '살덩이 골렘',
+    category: 'weapon',
+    classLabel: '바바리안',
+    rarity: 'legendary',
+    anvilReq: 2,
+    gold: 950,
+    mats: { golemCore: 2, orcFang: 5, ironScrap: 8 },
+    color: '#ff9838',
+    traitName: '대지 파쇄',
+    traitDesc: '무력화 피해 +15% · 그로기 치명타 +12% · 적중 35% 둔화',
+    poisePct: 15,
+    critPct: 12,
+  },
+  {
+    baseId: 'bossGolemCoat',
+    bossName: '살덩이 골렘',
+    category: 'armor',
+    classLabel: '전직업 (가죽)',
+    rarity: 'legendary',
+    anvilReq: 2,
+    gold: 950,
+    mats: { golemCore: 2, venomGland: 5, toughLeather: 8 },
+    color: '#6fe08a',
+    traitName: '생체 재생',
+    traitDesc: '물약 회복량 +15% · 받는 상태이상 지속 -15%',
+    potionPct: 15,
+    debuffResPct: 15,
+  },
+  // 백작 블라드 테마 (모루 Lv 3 해금 · 전설적)
+  {
+    baseId: 'bossVladDagger',
+    bossName: '백작 블라드',
+    category: 'weapon',
+    classLabel: '도적',
+    rarity: 'legendary',
+    anvilReq: 3,
+    gold: 1050,
+    mats: { vladChaliceShard: 2, crimsonCrystal: 5, toughLeather: 6 },
+    color: '#ff6a82',
+    traitName: '선혈의 칼날',
+    traitDesc: '치명타 피해 +12% · 처치 시 체력 +2% 회복 · 적중 55% 출혈',
+    critPct: 12,
+    killHealPct: 2,
+  },
+  {
+    baseId: 'bossVladBow',
+    bossName: '백작 블라드',
+    category: 'weapon',
+    classLabel: '레인저',
+    rarity: 'legendary',
+    anvilReq: 3,
+    gold: 1050,
+    mats: { vladChaliceShard: 2, wraithEssence: 5, toughLeather: 6 },
+    color: '#ff7a64',
+    traitName: '적월 사냥',
+    traitDesc: '주는 피해 +6% · 치명타 피해 +10% · 적중 40% 출혈',
+    powerPct: 6,
+    critPct: 10,
+  },
+  {
+    baseId: 'bossVladTome',
+    bossName: '백작 블라드',
+    category: 'weapon',
+    classLabel: '마법사',
+    rarity: 'legendary',
+    anvilReq: 3,
+    gold: 1050,
+    mats: { vladChaliceShard: 2, crimsonCrystal: 4, arcaneDust: 8 },
+    color: '#c87cff',
+    traitName: '진홍 비술',
+    traitDesc: '쿨타임 감소 +6% · 거는 디버프 지속 +15% · 적중 40% 화상',
+    cdrPct: 6,
+    debuffDurPct: 15,
+  },
+  {
+    baseId: 'bossVladRobe',
+    bossName: '백작 블라드',
+    category: 'armor',
+    classLabel: '전직업 (천)',
+    rarity: 'legendary',
+    anvilReq: 3,
+    gold: 1000,
+    mats: { vladChaliceShard: 2, wraithEssence: 5, arcaneDust: 8 },
+    color: '#9c8cff',
+    traitName: '적월의 장막',
+    traitDesc: '주는 피해 +5% · 쿨타임 감소 +5% · 회피 +3%p',
+    powerPct: 5,
+    cdrPct: 5,
+    evadePct: 3,
+  },
+];
+
+export const FORGE_CRAFT_BY_BASE: Readonly<Partial<Record<string, ForgeCraftRecipe>>> = (() => {
+  const map: Partial<Record<string, ForgeCraftRecipe>> = {};
+  for (const r of FORGE_CRAFT_RECIPES) map[r.baseId] = r;
+  return map;
+})();
+
+export function forgeCraftOfBase(baseId: string): ForgeCraftRecipe | null {
+  return FORGE_CRAFT_BY_BASE[baseId] ?? null;
+}
+
+export function isForgeCraftBase(baseId: string): boolean {
+  return baseId in FORGE_CRAFT_BY_BASE;
+}
+
+export function canCraftForgeRecipe(
+  recipe: ForgeCraftRecipe,
+  gold: number,
+  mats: Record<string, number>,
+  anvilLevel: number,
+): boolean {
+  if (anvilLevel < recipe.anvilReq) return false;
+  if (gold < recipe.gold) return false;
+  for (const [m, need] of Object.entries(recipe.mats)) {
+    if ((mats[m] ?? 0) < (need ?? 0)) return false;
+  }
+  return true;
+}
+
+
+===== FILE: src/sim/inventory.ts (1090줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
@@ -5091,7 +5284,7 @@ import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
-import { enhanceLevelOf, forgeCategoryOfSlot, infusionOf } from './forge';
+import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf } from './forge';
 import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -5667,6 +5860,7 @@ export function recomputeHero(state: GameState): void {
         return;
     }
   };
+  const seenCraft = new Set<string>();
   for (const slot of EQUIP_SLOTS) {
     const it = state.equipment[slot];
     if (it === null) continue;
@@ -5697,6 +5891,21 @@ export function recomputeHero(state: GameState): void {
       if (inf.hp !== undefined) hp += inf.hp;
       if (inf.killHealPct !== undefined) g.killHealPct += inf.killHealPct;
       if (inf.luck !== undefined) g.luck += inf.luck;
+    }
+    const craft = forgeCraftOfBase(it.baseId);
+    if (craft !== null && !seenCraft.has(craft.baseId)) {
+      seenCraft.add(craft.baseId);
+      if (craft.poisePct !== undefined) g.poisePct += craft.poisePct;
+      if (craft.armorPct !== undefined) reduce += craft.armorPct;
+      if (craft.critPct !== undefined) g.critPct += craft.critPct;
+      if (craft.killHealPct !== undefined) g.killHealPct += craft.killHealPct;
+      if (craft.powerPct !== undefined) power += craft.powerPct;
+      if (craft.cdrPct !== undefined) cdr += craft.cdrPct;
+      if (craft.debuffDurPct !== undefined) g.debuffDurPct += craft.debuffDurPct;
+      if (craft.debuffResPct !== undefined) g.debuffResPct += craft.debuffResPct;
+      if (craft.hp !== undefined) hp += craft.hp;
+      if (craft.potionPct !== undefined) g.potionPct += craft.potionPct;
+      if (craft.evadePct !== undefined) g.evadePct += craft.evadePct;
     }
     const atk = it.options.reduce((n, o) => n + (o.key === 'atk' ? o.value : 0), 0) + (fcat === 'weapon' ? enh : 0);
     if (slot === 'main') g.atkMain = atk;
@@ -6159,7 +6368,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1186줄) =====
+===== FILE: src/sim/items.ts (1207줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -6167,7 +6376,7 @@ import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { ARTIFACT_IDS, ARTIFACTS, artifactOf, type ArtifactId } from './artifacts';
-import { enhanceLevelOf, forgeCategoryOfSlot, infusionOf } from './forge';
+import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf, isForgeCraftBase } from './forge';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
@@ -6379,6 +6588,15 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   frostWand: weapon('서리 마법봉', '서리봉', 1, 3, 25, 15, ['mage']),
   runicStaff: weapon('룬 긴 지팡이', '룬지팡이', 1, 4, 30, 18, ['mage']),
   archmageStaff: weapon('대현자의 장지팡이', '장지팡이', 1, 4, 36, 21, ['mage']),
+  // 0.77 (대장간·제작 2/2): 보스·몬스터 테마 전용 제작 무기 5종 & 공용 방어구 3종
+  bossKingSword: weapon('망자의 장검', '망자장검', 1, 3, 52, 17, ['warrior']),
+  bossGolemAxe: weapon('파쇄자의 대형 도끼', '파쇄도끼', 2, 4, 70, 23, ['barbarian']),
+  bossVladDagger: weapon('선혈의 쌍단검', '선혈단검', 1, 2, 64, 13, ['rogue']),
+  bossVladBow: weapon('적월의 장궁', '적월장궁', 2, 4, 74, 21, ['ranger']),
+  bossVladTome: weapon('진홍빛 마도서', '진홍마도서', 2, 2, 72, 17, ['mage']),
+  bossKingPlate: eq('군주의 판금 흉갑', '군주흉갑', 'chest', 'plate', 2, 3, 62, 15, PLATE),
+  bossGolemCoat: eq('재생의 가죽 외투', '재생외투', 'chest', 'leather', 2, 3, 72, 11, LEATHER),
+  bossVladRobe: eq('적월의 비전 로브', '적월로브', 'chest', 'cloth', 2, 3, 76, 6),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
@@ -6465,6 +6683,7 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     ITEM_BASES[id].slot !== 'pouch' &&
     ITEM_BASES[id].slot !== 'gold' &&
     !(id in ITEM_SET_BY_BASE) &&
+    !isForgeCraftBase(id) &&
     isPlayableBase(ITEM_BASES[id]),
 );
 /** 전체 재료 종류 (기본 3종 + 몬스터 특색 7종 + 보스 전용 3종 = 13종) */
@@ -6760,6 +6979,15 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   frostWand: { key: 'wil', base: 2 },
   runicStaff: { key: 'int', base: 2 },
   archmageStaff: { key: 'int', base: 3 },
+  // 보스 테마 제작 장비 8종 고유 스탯
+  bossKingSword: { key: 'str', base: 2 },
+  bossGolemAxe: { key: 'str', base: 3 },
+  bossVladDagger: { key: 'agi', base: 3 },
+  bossVladBow: { key: 'dex', base: 3 },
+  bossVladTome: { key: 'int', base: 3 },
+  bossKingPlate: { key: 'vit', base: 3 },
+  bossGolemCoat: { key: 'agi', base: 3 },
+  bossVladRobe: { key: 'int', base: 3 },
 };
 
 function defaultInnateStat(b: ItemBase): { key: StatKey; base: number } | null {
@@ -6911,6 +7139,8 @@ export function itemLines(item: Item): string[] {
   else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
   if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
+  const craftDef = forgeCraftOfBase(item.baseId);
+  if (craftDef !== null) lines.push(`★ 보스 제작 (${craftDef.bossName} · ${craftDef.traitName}): ${craftDef.traitDesc}`);
   if (enh > 0 && cat !== null) {
     const eff = cat === 'weapon' ? `기본 피해 +${enh}` : cat === 'armor' ? `받는 피해 감소 +${enh}%` : `고유 스탯 +${enh}`;
     lines.push(`대장간 정련 +${enh}: ${eff}`);
