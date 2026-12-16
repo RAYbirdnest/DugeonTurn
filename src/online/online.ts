@@ -44,7 +44,7 @@ import {
   type Firestore,
   type Transaction,
 } from 'firebase/firestore';
-import { cleanNickname, profileFromData, type Profile } from '../profile';
+import { cleanItem, cleanNickname, profileFromData, type Profile } from '../profile';
 import { compactStacks } from '../sim/items';
 import type { Item } from '../sim/types';
 import { AUCTION_FEE_PCT, firebaseConfig, LISTING_DAYS, listingExpired, MAX_LISTINGS, MAX_PRICE } from './config';
@@ -182,10 +182,15 @@ function millis(v: unknown): number {
   return 0;
 }
 
-/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0) */
+/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0 · 유물·네임드·정련·각인·재감정 속성 전부 보존) */
 function plainItem(it: Item): Item {
   const out: Item = { id: 0, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
   if (it.count !== undefined) out.count = it.count;
+  if (it.name !== undefined && it.name.length > 0) out.name = it.name;
+  if (it.artifactId !== undefined) out.artifactId = it.artifactId;
+  if (it.rerollCount !== undefined && it.rerollCount > 0) out.rerollCount = it.rerollCount;
+  if (it.enhance !== undefined && it.enhance > 0) out.enhance = it.enhance;
+  if (it.infusion !== undefined) out.infusion = it.infusion;
   return out;
 }
 
@@ -195,12 +200,19 @@ function withIds(stash: Item[], items: readonly Item[]): Item[] {
   return compactStacks([...stash, ...items.map((it) => ({ ...plainItem(it), id: next++ }))]);
 }
 
+const FALLBACK_ITEM: Item = { id: 0, baseId: 'goldCoins', rarity: 'plain', options: [], unique: null };
+
+function cleanOnlineItem(raw: unknown): Item | null {
+  return cleanItem(raw);
+}
+
 function toListing(id: string, d: DocumentData): Listing {
+  const cleaned = cleanOnlineItem(d.item);
   return {
     id,
     sellerUid: String(d.sellerUid ?? ''),
     sellerName: String(d.sellerName ?? '?'),
-    item: d.item as Item,
+    item: cleaned ?? FALLBACK_ITEM,
     price: Number(d.price ?? 0),
     status: d.status as Listing['status'],
     buyerUid: (d.buyerUid as string | null) ?? null,
@@ -211,9 +223,18 @@ function toListing(id: string, d: DocumentData): Listing {
   };
 }
 
-
 function toTrade(id: string, d: DocumentData): Trade {
-  const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]) : []);
+  const items = (v: unknown): Item[] =>
+    Array.isArray(v)
+      ? v
+          .map((raw) => {
+            const c = cleanOnlineItem(raw);
+            if (c === null) return null;
+            const rawId = typeof raw === 'object' && raw !== null && 'id' in raw && typeof (raw as { id: unknown }).id === 'number' ? (raw as { id: number }).id : 0;
+            return { ...c, id: rawId };
+          })
+          .filter((x): x is Item => x !== null)
+      : [];
   return {
     id,
     a: String(d.a),
@@ -462,7 +483,9 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       try {
         const snap = await getDocs(query(collection(db, 'listings'), where('status', '==', 'open'), limit(200)));
         const list: Listing[] = [];
-        snap.forEach((d) => list.push(toListing(d.id, d.data())));
+        snap.forEach((d) => {
+          if (cleanOnlineItem(d.data().item) !== null) list.push(toListing(d.id, d.data()));
+        });
         return list.filter((l) => !listingExpired(l)).sort((x, y) => y.createdAt - x.createdAt);
       } catch (e) {
         return fail(e);

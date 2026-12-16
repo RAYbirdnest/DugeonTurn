@@ -1435,7 +1435,10 @@ function craftJewel(): void {
     }
     const item = addToStash((c) => {
       const rngSeed = ((Date.now() ^ Math.imul(c.nextItemId + profile.gold, 2654435761)) >>> 0) || 1;
-      return rollItemOf({ ...c, lootRng: rngSeed }, [recipe.baseId], recipe.rarity);
+      const lctx = { ...c, lootRng: rngSeed };
+      const built = rollItemOf(lctx, [recipe.baseId], recipe.rarity);
+      c.nextItemId = lctx.nextItemId;
+      return built;
     });
     if (item === null) return;
     profile.gold -= recipe.gold;
@@ -2456,7 +2459,7 @@ window.addEventListener('keydown', (e) => {
         }
         const ck = isRangedDefense(state) ? currentCheck() : null;
         if (ck !== null) {
-          if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
+          if (rangedDodge === null || rangedDodge.checkId !== ck.id || rangedDodge.startTick !== ck.startTick) rangedDodge = createRangedDodge(ck);
           stepRangedDodgeKey(rangedDodge, -0.34, 0);
         } else {
           onSwipe('left');
@@ -2475,7 +2478,7 @@ window.addEventListener('keydown', (e) => {
         }
         const ck = isRangedDefense(state) ? currentCheck() : null;
         if (ck !== null) {
-          if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
+          if (rangedDodge === null || rangedDodge.checkId !== ck.id || rangedDodge.startTick !== ck.startTick) rangedDodge = createRangedDodge(ck);
           stepRangedDodgeKey(rangedDodge, 0.34, 0);
         } else {
           onSwipe('right');
@@ -2487,7 +2490,7 @@ window.addEventListener('keydown', (e) => {
         e.preventDefault();
         const ck = e.code === 'ArrowUp' && isRangedDefense(state) ? currentCheck() : null;
         if (ck !== null) {
-          if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
+          if (rangedDodge === null || rangedDodge.checkId !== ck.id || rangedDodge.startTick !== ck.startTick) rangedDodge = createRangedDodge(ck);
           stepRangedDodgeKey(rangedDodge, 0, -0.34);
         } else {
           heroStepMove('approach');
@@ -2499,7 +2502,7 @@ window.addEventListener('keydown', (e) => {
         const ck = isRangedDefense(state) ? currentCheck() : null;
         if (ck !== null) {
           e.preventDefault();
-          if (rangedDodge === null || rangedDodge.checkId !== ck.id) rangedDodge = createRangedDodge(ck);
+          if (rangedDodge === null || rangedDodge.checkId !== ck.id || rangedDodge.startTick !== ck.startTick) rangedDodge = createRangedDodge(ck);
           stepRangedDodgeKey(rangedDodge, 0, 0.34);
         } else if (groggyReady() && state.hero.classId === 'barbarian') {
           e.preventDefault();
@@ -2915,11 +2918,12 @@ function isAdminNow(): boolean {
 
 function adminContext(): AdminUiContext {
   const inLobby = isLobby();
-  const inCombat = !inLobby && state.encounter !== null && state.phase === 'combat';
+  const inCombat = !inLobby && guest === null && state.encounter !== null && state.phase === 'combat';
+  const inRealRun = !inLobby && trainingCtx === null && duelCtx === null && guest === null && state.phase !== 'dead' && state.phase !== 'escaped';
   return {
     where: inLobby ? 'lobby' : inCombat ? 'combat' : 'explore',
     lobbyTab,
-    inRun: !inLobby && state.phase !== 'dead' && state.phase !== 'escaped',
+    inRun: inRealRun,
     inCombat,
     accountName: account?.name ?? '',
     accountUid: account?.uid ?? '',
@@ -3054,7 +3058,25 @@ function runAdminAction(id: AdminActionId): void {
       return;
     }
     case 'enhanceWornMax': {
+      const prevFps = new Map<EquipSlot, string>();
+      for (const sl of EQUIP_SLOTS) {
+        if (sl === 'bag' || sl === 'pouch') continue;
+        const it = state.equipment[sl];
+        if (it !== null) prevFps.set(sl, itemFingerprint(it));
+      }
       const n = adminEnhanceWornMax(state);
+      let insUpdated = false;
+      for (const [sl, prevFp] of prevFps) {
+        const it = state.equipment[sl];
+        if (it !== null) {
+          const nextGs = refreshInsuredAfterReroll(goldSinks, cls, sl, it, prevFp);
+          if (nextGs !== goldSinks) {
+            goldSinks = nextGs;
+            insUpdated = true;
+          }
+        }
+      }
+      if (insUpdated) saveGoldSinks(goldSinks);
       recomputeHero(state);
       saveLobby();
       haptic('ok');
@@ -3125,7 +3147,7 @@ function runAdminAction(id: AdminActionId): void {
       return;
     }
     case 'instantEscape':
-      if (!isLobby() && state.phase !== 'dead' && state.phase !== 'escaped') {
+      if (!isLobby() && trainingCtx === null && duelCtx === null && guest === null && state.phase !== 'dead' && state.phase !== 'escaped') {
         state.encounter = null;
         state.phase = 'escaped';
         state.endReason = '운영자 즉시 탈출';
@@ -4899,6 +4921,8 @@ function frame(now: number): void {
     }
   }
   if (duelCtx !== null) drawDuelHud(now);
+  // [ADMIN_HOOK] 운영자 모달이 열려 있으면 HTML 채팅 입력창이 모달 위에 겹치지 않게 숨긴다
+  if (adminUi.open) chatRect = null;
   placeChatInput(chatRect, chatPh, chatSend);
   // [ADMIN_HOOK] 운영자 플로팅 GM 버튼 및 전용 테스트 콘솔 모달
   if (isAdminNow()) {
