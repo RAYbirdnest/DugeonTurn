@@ -9,7 +9,7 @@ import { currentWeapon } from '../sim/combat';
 import { TICK_MS } from '../sim/constants';
 import type { Grade } from '../sim/data';
 import type { Check, GameState } from '../sim/types';
-import { combatLayout, FONT, fontPx, UI, type Rect } from './layout';
+import { combatDefenseBounds, combatLayout, FONT, fontPx, UI, type Rect } from './layout';
 import { fit, roundRect } from './theme';
 
 /** 현재 영웅이 원거리 무기 방어 모드(위험 구역 회피형)를 쓰는지 */
@@ -75,8 +75,9 @@ function drawTxt(
   ctx.fillText(str, x, y);
 }
 
-/** 위험 구역 회피 아레나 영역 (그리기와 클릭·드래그 판정이 동일한 함수를 공유) */
-export function rangedArenaRect(w: number, h: number): Rect {
+/** 위험 구역 회피 아레나 영역 (그리기와 클릭·드래그 판정이 동일한 함수를 공유 · windowless=실전 던전 넓은 영역) */
+export function rangedArenaRect(w: number, h: number, windowless = false): Rect {
+  if (windowless) return combatDefenseBounds(w, h);
   const L = combatLayout(w, h);
   const s = L.s;
   if (UI.compact) {
@@ -96,7 +97,7 @@ export function rangedArenaRect(w: number, h: number): Rect {
 }
 
 function playFieldRect(arena: Rect): Rect {
-  const headH = UI.compact ? 22 : Math.round(Math.max(22, arena.h * 0.165));
+  const headH = UI.compact ? 22 : Math.round(Math.max(22, Math.min(28, arena.h * 0.165)));
   return { x: arena.x + 6, y: arena.y + headH, w: arena.w - 12, h: arena.h - headH - 6 };
 }
 
@@ -110,7 +111,8 @@ function hash01(seed: number): number {
 /** 특정 스텝(웨이브)의 안전 지대 좌표·반경 계산 (시뮬레이션 난수 미사용, 결정적) */
 export function rangedSafeZone(arena: Rect, state: GameState, c: Check, stepIdx: number, simMs: number): SafeZoneSpec {
   const field = playFieldRect(arena);
-  const minDim = Math.min(field.w, field.h);
+  // 넓은 실전 노-윈도우 영역에서도 안전 지대 원 반경이 과도하게 커지지 않도록 단축 기준 상한 적용
+  const minDim = Math.min(Math.min(field.w, field.h), UI.compact ? 148 : 178);
   const isMage = state.hero.classId === 'mage';
   const diffNorm = Math.min(1, Math.max(0, c.difficulty / 72)) + (state.difficulty === 'nightmare' ? 0.16 : 0);
   const bonusFactor = Math.min(0.18, (state.hero.gear.judgeMs ?? 0) / 180);
@@ -305,10 +307,11 @@ export function drawRangedEvadeOverlay(
   beatGrades: readonly Grade[],
   simMs: number,
   realMs: number,
+  windowless = false,
 ): void {
   const L = combatLayout(w, h);
   const s = L.s;
-  const arena = rangedArenaRect(w, h);
+  const arena = rangedArenaRect(w, h, windowless);
   const field = playFieldRect(arena);
   const cls = state.hero.classId;
   const stepIdx = c.type === 'multi' ? Math.min(c.beats - 1, beatGrades.length) : 0;
@@ -330,18 +333,7 @@ export function drawRangedEvadeOverlay(
   const isPerfectNow = inSafe && (distToCore <= zone.coreR || isJust);
   const pulse = 0.65 + 0.35 * Math.sin(realMs / 105);
 
-  ctx.save();
-  ctx.fillStyle = 'rgba(13,10,9,0.88)';
-  roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 8 * s);
-  ctx.fill();
-  ctx.strokeStyle = inSafe ? safeCol : `rgba(255,82,64,${0.65 + 0.35 * pulse})`;
-  ctx.lineWidth = inSafe ? 2 : 2.4;
-  ctx.stroke();
-
   const headH = field.y - arena.y;
-  ctx.fillStyle = 'rgba(26,20,16,0.9)';
-  roundRect(ctx, arena.x + 1, arena.y + 1, arena.w - 2, headH - 2, 6 * s);
-  ctx.fill();
   const titleTag =
     c.type === 'multi'
       ? `⚠ 연속 회피 (${stepIdx + 1}/${c.beats}) · ${c.name}`
@@ -353,33 +345,69 @@ export function drawRangedEvadeOverlay(
             : `⚠ 이동 탄도 회피 · ${c.name}`
           : `⚠ 위험 구역 회피 · ${c.name}`;
   const headMax = Math.max(10, Math.floor(headH * 0.58));
-  drawTxt(ctx, fit(ctx, titleTag, arena.w - 64 * s, 11 * s, true, false, headMax), arena.x + 8 * s, arena.y + headH / 2, 11 * s, inSafe ? '#d8ffe8' : '#ffb8a8', 'left', true, 'middle', headMax);
-  drawTxt(ctx, `${remSec}초`, arena.x + arena.w - 8 * s, arena.y + headH / 2, 11 * s, prog > 0.72 ? '#ff725a' : '#ffe49e', 'right', true, 'middle', headMax);
 
   ctx.save();
-  roundRect(ctx, field.x, field.y, field.w, field.h, 5 * s);
+  if (!windowless) {
+    ctx.fillStyle = 'rgba(13,10,9,0.88)';
+    roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 8 * s);
+    ctx.fill();
+    ctx.strokeStyle = inSafe ? safeCol : `rgba(255,82,64,${0.65 + 0.35 * pulse})`;
+    ctx.lineWidth = inSafe ? 2 : 2.4;
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(26,20,16,0.9)';
+    roundRect(ctx, arena.x + 1, arena.y + 1, arena.w - 2, headH - 2, 6 * s);
+    ctx.fill();
+    drawTxt(ctx, fit(ctx, titleTag, arena.w - 64 * s, 11 * s, true, false, headMax), arena.x + 8 * s, arena.y + headH / 2, 11 * s, inSafe ? '#d8ffe8' : '#ffb8a8', 'left', true, 'middle', headMax);
+    drawTxt(ctx, `${remSec}초`, arena.x + arena.w - 8 * s, arena.y + headH / 2, 11 * s, prog > 0.72 ? '#ff725a' : '#ffe49e', 'right', true, 'middle', headMax);
+  } else {
+    // 실전 던전(노-윈도우): 어두운 창·격자 없이 상단 플로팅 배지 + 남은 시간 바만 표시
+    const pillW = Math.min(arena.w - 16 * s, 300 * s);
+    const pillH = Math.max(20, headH - 2);
+    const pillX = arena.x + (arena.w - pillW) / 2;
+    const pillY = arena.y;
+    ctx.fillStyle = 'rgba(14,10,10,0.68)';
+    roundRect(ctx, pillX, pillY, pillW, pillH, 11 * s);
+    ctx.fill();
+    ctx.strokeStyle = inSafe ? safeCol : `rgba(255,82,64,${0.7 + 0.3 * pulse})`;
+    ctx.lineWidth = 1.4;
+    roundRect(ctx, pillX, pillY, pillW, pillH, 11 * s);
+    ctx.stroke();
+    drawTxt(ctx, fit(ctx, titleTag, pillW - 62 * s, 10.5 * s, true, false, headMax), pillX + 10 * s, pillY + pillH * 0.44, 10.5 * s, inSafe ? '#d8ffe8' : '#ffb8a8', 'left', true, 'middle', headMax);
+    drawTxt(ctx, `${remSec}초`, pillX + pillW - 10 * s, pillY + pillH * 0.44, 10.5 * s, prog > 0.72 ? '#ff725a' : '#ffe49e', 'right', true, 'middle', headMax);
+    const barFull = pillW - 20 * s;
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(pillX + 10 * s, pillY + pillH - 4 * s, barFull, 2.5 * s);
+    ctx.fillStyle = prog > 0.72 ? '#ff6a4a' : safeCol;
+    ctx.fillRect(pillX + 10 * s, pillY + pillH - 4 * s, Math.max(0, barFull * (1 - prog)), 2.5 * s);
+  }
+
+  ctx.save();
+  roundRect(ctx, field.x, field.y, field.w, field.h, windowless ? 10 * s : 5 * s);
   ctx.clip();
 
-  ctx.fillStyle = 'rgba(18,14,12,0.92)';
-  ctx.fillRect(field.x, field.y, field.w, field.h);
-  ctx.strokeStyle = 'rgba(201,160,82,0.09)';
-  ctx.lineWidth = 1;
-  for (let gx = 1; gx <= 5; gx++) {
-    const x = field.x + (field.w * gx) / 6;
-    ctx.beginPath();
-    ctx.moveTo(x, field.y);
-    ctx.lineTo(x, field.y + field.h);
-    ctx.stroke();
-  }
-  for (let gy = 1; gy <= 2; gy++) {
-    const y = field.y + (field.h * gy) / 3;
-    ctx.beginPath();
-    ctx.moveTo(field.x, y);
-    ctx.lineTo(field.x + field.w, y);
-    ctx.stroke();
+  if (!windowless) {
+    ctx.fillStyle = 'rgba(18,14,12,0.92)';
+    ctx.fillRect(field.x, field.y, field.w, field.h);
+    ctx.strokeStyle = 'rgba(201,160,82,0.09)';
+    ctx.lineWidth = 1;
+    for (let gx = 1; gx <= 5; gx++) {
+      const x = field.x + (field.w * gx) / 6;
+      ctx.beginPath();
+      ctx.moveTo(x, field.y);
+      ctx.lineTo(x, field.y + field.h);
+      ctx.stroke();
+    }
+    for (let gy = 1; gy <= 2; gy++) {
+      const y = field.y + (field.h * gy) / 3;
+      ctx.beginPath();
+      ctx.moveTo(field.x, y);
+      ctx.lineTo(field.x + field.w, y);
+      ctx.stroke();
+    }
   }
 
-  const redAlpha = 0.22 + 0.34 * prog * prog;
+  const redAlpha = windowless ? 0.12 + 0.22 * prog * prog : 0.22 + 0.34 * prog * prog;
   if (zone.shape === 'side') {
     const splitX = zone.sideDir === 'left' ? field.x + field.w * 0.4 : field.x + field.w * 0.6;
     const dx = zone.sideDir === 'left' ? splitX : field.x;
@@ -425,7 +453,17 @@ export function drawRangedEvadeOverlay(
   }
 
   ctx.save();
-  ctx.fillStyle = 'rgba(12,24,18,0.88)';
+  if (windowless) {
+    // 노-윈도우 외곽 위험 영역 은은한 점선 경계(몬스터 시야를 가리지 않고 회피 가능 범위만 표시)
+    ctx.save();
+    ctx.setLineDash([6 * s, 5 * s]);
+    ctx.strokeStyle = inSafe ? 'rgba(114,216,255,0.34)' : `rgba(255,96,74,${0.32 + 0.22 * pulse})`;
+    ctx.lineWidth = 1.6;
+    roundRect(ctx, field.x + 1, field.y + 1, field.w - 2, field.h - 2, 10 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.fillStyle = windowless ? 'rgba(10,22,18,0.62)' : 'rgba(12,24,18,0.88)';
   ctx.beginPath();
   ctx.arc(zone.sx, zone.sy, zone.safeR, 0, Math.PI * 2);
   ctx.fill();
@@ -503,15 +541,17 @@ export function drawRangedEvadeOverlay(
   drawTxt(ctx, icon, curPos.x, curPos.y + 0.5, tokenR * 1.05, tokenCol, 'center', true, 'middle', 16);
   ctx.restore();
 
-  const statStr = isPerfectNow ? '✦ 완벽 회피 (반격!)' : inSafe ? '✓ 안전 구역 (★ 중앙=반격)' : c.type === 'swap' ? '⚠ 파란 ⇄ 안전지대 클릭 또는 R!' : '⚠ 안전 구역으로 클릭·드래그!';
-  const statCol = isPerfectNow ? '#ffd24a' : inSafe ? '#8fe8a8' : '#ffb0a0';
-  drawTxt(ctx, fit(ctx, statStr, field.w - 10, 10.5 * s, true, false, 13), field.x + field.w / 2, field.y + field.h - 4 * s, 10.5 * s, statCol, 'center', true, 'bottom', 13);
+  if (!windowless || isPerfectNow) {
+    const statStr = isPerfectNow ? '✦ 완벽 회피 (반격!)' : inSafe ? '✓ 안전 구역 (★ 중앙=반격)' : c.type === 'swap' ? '⚠ 파란 ⇄ 안전지대 클릭 또는 R!' : '⚠ 안전 구역으로 클릭·드래그!';
+    const statCol = isPerfectNow ? '#ffd24a' : inSafe ? '#8fe8a8' : '#ffb0a0';
+    drawTxt(ctx, fit(ctx, statStr, field.w - 10, 10.5 * s, true, false, 13), field.x + field.w / 2, field.y + field.h - 4 * s, 10.5 * s, statCol, 'center', true, 'bottom', 13);
+  }
   ctx.restore();
 
   if (c.type === 'multi') {
     const dotGap = 12 * s;
     const dotStart = arena.x + arena.w / 2 - ((c.beats - 1) * dotGap) / 2;
-    const dotY = arena.y + arena.h + 8 * s;
+    const dotY = windowless ? field.y + 6 * s : arena.y + arena.h + 8 * s;
     for (let k = 0; k < c.beats; k++) {
       const gk = beatGrades[k];
       ctx.beginPath();

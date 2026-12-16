@@ -7,7 +7,7 @@ import { TICK_MS } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import type { Grade } from '../sim/data';
 import type { Check, GameState } from '../sim/types';
-import { combatLayout, FONT, fontPx, UI, type Rect } from './layout';
+import { combatDefenseBounds, combatLayout, FONT, fontPx, UI, type Rect } from './layout';
 import { isRangedDefense } from './rangedDefense';
 import { isRangerPatternDefense } from './rangerDefense';
 import { fit, roundRect } from './theme';
@@ -85,8 +85,9 @@ export function isMeleePatternDefense(state: GameState): boolean {
   return !currentWeapon(state.hero).ranged;
 }
 
-/** 근거리 수행형 방어 아레나 영역 (그리기와 입력 판정이 동일한 좌표를 공유) */
-export function meleeDefenseArena(w: number, h: number): Rect {
+/** 근거리 수행형 방어 아레나 영역 (그리기와 입력 판정이 동일한 좌표를 공유 · windowless=실전 던전 넓은 영역) */
+export function meleeDefenseArena(w: number, h: number, windowless = false): Rect {
+  if (windowless) return combatDefenseBounds(w, h);
   const L = combatLayout(w, h);
   const s = L.s;
   const aw = Math.min(w - (UI.compact ? 24 : 56), Math.max(UI.compact ? 284 : 330, 420 * s));
@@ -107,6 +108,12 @@ function arenaInner(arena: Rect): { ix: number; iy: number; iw: number; ih: numb
     iw: Math.max(40, arena.w - padX * 2),
     ih: Math.max(40, arena.h - padTop - padBot),
   };
+}
+
+/** 넓은 실전 영역에서도 박스·발판 크기가 과도하게 커지지 않도록 그리기와 판정이 공유하는 유효 단축 기준 */
+function effMinDim(arena: Rect): number {
+  const inner = arenaInner(arena);
+  return Math.min(Math.min(inner.iw, inner.ih), UI.compact ? 190 : 240);
 }
 
 function toScreen(arena: Rect, nx: number, ny: number): { x: number; y: number } {
@@ -303,8 +310,7 @@ function pointSegDist(px: number, py: number, x1: number, y1: number, x2: number
 function checkWarriorBoxHit(st: MeleeDefenseState, arena: Rect, nowMs: number): MeleeActionResult {
   const nextBox = st.boxes.find((b) => !b.done);
   if (nextBox === undefined) return { hit: false, allDone: true };
-  const inner = arenaInner(arena);
-  const minDim = Math.min(inner.iw, inner.ih);
+  const minDim = effMinDim(arena);
   const cPt = toScreen(arena, st.coreX, st.coreY);
   const bPt = toScreen(arena, nextBox.nx, nextBox.ny);
   const hitR = nextBox.r * minDim * 1.18;
@@ -326,8 +332,7 @@ function checkWarriorBoxHit(st: MeleeDefenseState, arena: Rect, nowMs: number): 
 function checkRoguePadHit(st: MeleeDefenseState, arena: Rect, x: number, y: number, nowMs: number): MeleeActionResult {
   const nextPad = st.pads.find((p) => !p.stepped);
   if (nextPad === undefined) return { hit: false, allDone: true };
-  const inner = arenaInner(arena);
-  const minDim = Math.min(inner.iw, inner.ih);
+  const minDim = effMinDim(arena);
   const prev = toScreen(arena, st.rogueX, st.rogueY);
   // 남은 발판 중 밟힌 곳을 즉시 처리(순서 부담 없이 직관적인 빈틈 밟기)
   for (const p of st.pads) {
@@ -390,9 +395,8 @@ export function meleeDefenseDown(
     const nextBox = st.boxes.find((b) => !b.done);
     // 스왑 방패 박스는 직접 눌러도 즉시 발동
     if (nextBox !== undefined && nextBox.swap === true) {
-      const inner = arenaInner(arena);
       const bPt = toScreen(arena, nextBox.nx, nextBox.ny);
-      if (Math.hypot(x - bPt.x, y - bPt.y) <= nextBox.r * Math.min(inner.iw, inner.ih) * 1.45) {
+      if (Math.hypot(x - bPt.x, y - bPt.y) <= nextBox.r * effMinDim(arena) * 1.45) {
         st.coreX = nextBox.nx;
         st.coreY = nextBox.ny;
         return checkWarriorBoxHit(st, arena, nowMs);
@@ -592,8 +596,9 @@ export function drawMeleeDefenseOverlay(
   st: MeleeDefenseState | null,
   simMs: number,
   realMs: number,
+  windowless = false,
 ): void {
-  const arena = meleeDefenseArena(w, h);
+  const arena = meleeDefenseArena(w, h, windowless);
   const L = combatLayout(w, h);
   const s = L.s;
   const cur = st ?? createMeleeDefense(state, c);
@@ -604,17 +609,7 @@ export function drawMeleeDefenseOverlay(
   const accent = cur.classId === 'warrior' ? '#ffd24a' : cur.classId === 'barbarian' ? '#ff6a4a' : '#c084ff';
   const pulse = 0.55 + 0.45 * Math.sin(realMs / 130);
 
-  // 아레나 패널 바탕
-  ctx.save();
-  ctx.fillStyle = cur.classId === 'warrior' ? 'rgba(20,16,10,0.88)' : cur.classId === 'barbarian' ? 'rgba(26,11,10,0.88)' : 'rgba(16,10,24,0.88)';
-  roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 10 * s);
-  ctx.fill();
-  ctx.strokeStyle = urgent ? `rgba(255,90,90,${0.65 + 0.35 * pulse})` : accent;
-  ctx.lineWidth = urgent ? 2.4 : 1.8;
-  roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 10 * s);
-  ctx.stroke();
-
-  // 상단 안내 + 남은 시간 바
+  // 상단 안내 문구
   const title =
     cur.classId === 'warrior'
       ? c.type === 'swap'
@@ -629,19 +624,51 @@ export function drawMeleeDefenseOverlay(
         : c.type === 'swap'
           ? '🗡 그림자 스왑 · 파란 발판 밟기 또는 R'
           : `🗡 그림자 스텝 · 보라 사각지대 ${cur.pads.length}곳 밟기`;
-  drawText(ctx, fit(ctx, title, arena.w - 22 * s, 11.5 * s, true, false, 14), arena.x + arena.w / 2, arena.y + 12 * s, 11.5 * s, accent, 'center', true, 'middle', 14);
 
-  const barX = arena.x + 12 * s;
-  const barY = arena.y + 22 * s;
-  const barW = arena.w - 24 * s;
-  const barH = 4 * s;
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.fillRect(barX, barY, barW, barH);
-  ctx.fillStyle = urgent ? '#ff5a5a' : accent;
-  ctx.fillRect(barX, barY, barW * remain, barH);
+  ctx.save();
+  if (!windowless) {
+    // 튜토리얼·훈련장: 기존 어두운 프레임 창 유지
+    ctx.fillStyle = cur.classId === 'warrior' ? 'rgba(20,16,10,0.88)' : cur.classId === 'barbarian' ? 'rgba(26,11,10,0.88)' : 'rgba(16,10,24,0.88)';
+    roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 10 * s);
+    ctx.fill();
+    ctx.strokeStyle = urgent ? `rgba(255,90,90,${0.65 + 0.35 * pulse})` : accent;
+    ctx.lineWidth = urgent ? 2.4 : 1.8;
+    roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 10 * s);
+    ctx.stroke();
 
-  const inner = arenaInner(arena);
-  const minDim = Math.min(inner.iw, inner.ih);
+    drawText(ctx, fit(ctx, title, arena.w - 22 * s, 11.5 * s, true, false, 14), arena.x + arena.w / 2, arena.y + 12 * s, 11.5 * s, accent, 'center', true, 'middle', 14);
+    const barX = arena.x + 12 * s;
+    const barY = arena.y + 22 * s;
+    const barW = arena.w - 24 * s;
+    const barH = 4 * s;
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = urgent ? '#ff5a5a' : accent;
+    ctx.fillRect(barX, barY, barW * remain, barH);
+  } else {
+    // 실전 던전(노-윈도우): 어두운 창 없이 상단 콤팩트 플로팅 배지 + 남은 시간 바만 표시
+    const pillW = Math.min(arena.w - 16 * s, 320 * s);
+    const pillH = 22 * s;
+    const pillX = arena.x + (arena.w - pillW) / 2;
+    const pillY = arena.y;
+    ctx.fillStyle = 'rgba(12,10,8,0.68)';
+    roundRect(ctx, pillX, pillY, pillW, pillH, 11 * s);
+    ctx.fill();
+    ctx.strokeStyle = urgent ? `rgba(255,90,90,${0.7 + 0.3 * pulse})` : accent;
+    ctx.lineWidth = 1.4;
+    roundRect(ctx, pillX, pillY, pillW, pillH, 11 * s);
+    ctx.stroke();
+    drawText(ctx, fit(ctx, title, pillW - 18 * s, 11 * s, true, false, 13), pillX + pillW / 2, pillY + pillH * 0.44, 11 * s, accent, 'center', true, 'middle', 13);
+    const barW = pillW - 22 * s;
+    const barX = pillX + 11 * s;
+    const barY = pillY + pillH - 4 * s;
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(barX, barY, barW, 2.6 * s);
+    ctx.fillStyle = urgent ? '#ff5a5a' : accent;
+    ctx.fillRect(barX, barY, barW * remain, 2.6 * s);
+  }
+
+  const minDim = effMinDim(arena);
 
   if (cur.classId === 'warrior') {
     const corePt = toScreen(arena, cur.coreX, cur.coreY);
@@ -676,7 +703,15 @@ export function drawMeleeDefenseOverlay(
         ctx.stroke();
         ctx.restore();
       }
-      ctx.fillStyle = b.done ? 'rgba(126,224,122,0.22)' : isNext ? `rgba(255,210,74,${0.14 + 0.12 * pulse})` : 'rgba(255,210,74,0.08)';
+      ctx.fillStyle = b.done
+        ? 'rgba(20,56,24,0.62)'
+        : isNext
+          ? windowless
+            ? `rgba(28,22,10,${0.66 + 0.14 * pulse})`
+            : `rgba(255,210,74,${0.14 + 0.12 * pulse})`
+          : windowless
+            ? 'rgba(18,14,10,0.5)'
+            : 'rgba(255,210,74,0.08)';
       roundRect(ctx, pt.x - rad, pt.y - rad, rad * 2, rad * 2, 8 * s);
       ctx.fill();
       ctx.strokeStyle = col;
@@ -718,6 +753,15 @@ export function drawMeleeDefenseOverlay(
       } else {
         const col = sl.swap === true ? '#5aa0ff' : '#ff4d4d';
         ctx.save();
+        if (windowless) {
+          ctx.strokeStyle = 'rgba(10,4,4,0.52)';
+          ctx.lineWidth = 10 * s;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
         ctx.strokeStyle = sl.swap === true ? 'rgba(90,160,255,0.28)' : `rgba(255,70,70,${0.22 + 0.16 * pulse})`;
         ctx.lineWidth = 14 * s;
         ctx.lineCap = 'round';
@@ -851,7 +895,15 @@ export function drawMeleeDefenseOverlay(
       const pt = toScreen(arena, p.nx, p.ny);
       const rad = p.r * minDim;
       const col = p.stepped ? '#7ee07a' : p.swap === true ? '#5aa0ff' : '#c98aff';
-      ctx.fillStyle = p.stepped ? 'rgba(126,224,122,0.22)' : p.swap === true ? 'rgba(90,160,255,0.2)' : `rgba(185,120,255,${0.16 + 0.12 * pulse})`;
+      ctx.fillStyle = p.stepped
+        ? 'rgba(24,58,28,0.62)'
+        : p.swap === true
+          ? windowless
+            ? 'rgba(14,28,54,0.72)'
+            : 'rgba(90,160,255,0.2)'
+          : windowless
+            ? `rgba(28,12,46,${0.66 + 0.12 * pulse})`
+            : `rgba(185,120,255,${0.16 + 0.12 * pulse})`;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
       ctx.fill();
