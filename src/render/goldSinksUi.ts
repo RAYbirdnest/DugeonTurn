@@ -55,13 +55,14 @@ export interface CrateRevealAnim {
 export interface WorkshopUi {
   open: boolean;
   tab: WorkshopTab;
-  selIdx: number;
+  /** 선택 중인 장비 ID (창고 자동 정렬 후에도 같은 장비를 유지) */
+  selId: number | null;
   page: number;
   reveal: CrateRevealAnim | null;
 }
 
 export function createWorkshopUi(): WorkshopUi {
-  return { open: false, tab: 'reroll', selIdx: 0, page: 0, reveal: null };
+  return { open: false, tab: 'reroll', selId: null, page: 0, reveal: null };
 }
 
 export interface WorkshopInfo {
@@ -86,6 +87,15 @@ export function rerollCandidates(equipment: Record<EquipSlot, Item | null>, stas
     if (canRerollItem(it)) out.push({ source: 'stash', stashIndex: idx, item: it });
   });
   return out;
+}
+
+function resolveSelectedRerollIndex(list: readonly RerollEntry[], selId: number | null): number {
+  if (list.length === 0) return -1;
+  if (selId !== null) {
+    const found = list.findIndex((e) => e.item.id === selId);
+    if (found >= 0) return found;
+  }
+  return 0;
 }
 
 const RARITY_LADDER: readonly Rarity[] = ['common', 'uncommon', 'rare', 'legendary', 'unique', 'artifact'];
@@ -205,8 +215,8 @@ function workshopLayout(w: number, h: number): WorkshopLayout {
 export type WorkshopHit =
   | { kind: 'close' }
   | { kind: 'tab'; tab: WorkshopTab }
-  | { kind: 'rerollSel'; index: number }
-  | { kind: 'rerollPage'; delta: -1 | 1 }
+  | { kind: 'rerollSel'; itemId: number }
+  | { kind: 'rerollPage'; page: number }
   | { kind: 'rerollDo'; entry: RerollEntry }
   | { kind: 'insureSlot'; slot: EquipSlot }
   | { kind: 'insureAll' }
@@ -228,13 +238,14 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
     const per = L.rows.length;
     const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
     const page = Math.max(0, Math.min(maxPage, ui.page));
-    if (inRect(L.prevBtn, x, y)) return { kind: 'rerollPage', delta: -1 };
-    if (inRect(L.nextBtn, x, y)) return { kind: 'rerollPage', delta: 1 };
+    if (inRect(L.prevBtn, x, y)) return page > 0 ? { kind: 'rerollPage', page: page - 1 } : { kind: 'noop' };
+    if (inRect(L.nextBtn, x, y)) return page < maxPage ? { kind: 'rerollPage', page: page + 1 } : { kind: 'noop' };
     for (let i = 0; i < per; i++) {
       const idx = page * per + i;
-      if (idx < list.length && inRect(L.rows[i], x, y)) return { kind: 'rerollSel', index: idx };
+      if (idx < list.length && inRect(L.rows[i], x, y)) return { kind: 'rerollSel', itemId: list[idx].item.id };
     }
-    const sel = list[Math.max(0, Math.min(list.length - 1, ui.selIdx))];
+    const selIdx = resolveSelectedRerollIndex(list, ui.selId);
+    const sel = selIdx >= 0 ? list[selIdx] : undefined;
     if (sel !== undefined && inRect(L.rerollAct, x, y)) return { kind: 'rerollDo', entry: sel };
     return { kind: 'noop' };
   }
@@ -295,7 +306,7 @@ function drawRerollTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, ui: Wor
   const per = L.rows.length;
   const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
   const page = Math.max(0, Math.min(maxPage, ui.page));
-  const selIdx = list.length === 0 ? -1 : Math.max(0, Math.min(list.length - 1, ui.selIdx));
+  const selIdx = resolveSelectedRerollIndex(list, ui.selId);
 
   panel(ctx, L.listRect, { tone: 'inset', corners: false, s });
   if (list.length === 0) {
@@ -498,19 +509,37 @@ function drawInsuranceTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info
     const rightW = Math.round(98 * s);
     const nameW = Math.max(40, r.x + r.w - rightW - tx - 4);
     const slotPrefix = equipSlotLabel(sl);
+    const twoLines = r.h >= 34;
+    const mainMax = Math.max(9.5, Math.min(13.5, Math.floor(r.h * (twoLines ? 0.36 : 0.52))));
+    const subMax = Math.max(8.5, Math.min(11.5, Math.floor(r.h * 0.28)));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x + 2, r.y + 1, r.w - 4, r.h - 2);
+    ctx.clip();
     if (it === null) {
-      txt(ctx, `${slotPrefix} · 비어 있음`, tx, r.y + r.h / 2 + 0.5, 11 * s, T.textFaint, { baseline: 'middle', maxPx: 13 });
+      txt(ctx, fit(ctx, `${slotPrefix} · 비어 있음`, nameW, 11 * s, false, false, mainMax), tx, r.y + r.h / 2 + 0.5, 11 * s, T.textFaint, { baseline: 'middle', maxPx: mainMax });
     } else {
-      txt(ctx, fit(ctx, `${slotPrefix} · ${itemTitle(it)}`, nameW, 11 * s, true, false, 13.5), tx, r.y + r.h * 0.34, 11 * s, RARITY_COLOR[it.rarity], { bold: true, baseline: 'middle', maxPx: 13.5 });
-      txt(ctx, RARITY_LABEL[it.rarity], tx, r.y + r.h * 0.72, 9.5 * s, T.textDim, { baseline: 'middle', maxPx: 11.5 });
+      txt(
+        ctx,
+        fit(ctx, `${slotPrefix} · ${itemTitle(it)}`, nameW, 11 * s, true, false, mainMax),
+        tx,
+        twoLines ? r.y + r.h * 0.34 : r.y + r.h / 2 + 0.5,
+        11 * s,
+        RARITY_COLOR[it.rarity],
+        { bold: true, baseline: 'middle', maxPx: mainMax },
+      );
+      if (twoLines) {
+        txt(ctx, RARITY_LABEL[it.rarity], tx, r.y + r.h * 0.72, 9.5 * s, T.textDim, { baseline: 'middle', maxPx: subMax });
+      }
       const cost = insuranceCostOf(it);
       if (insured) {
-        txt(ctx, '✓ 가입됨 (50%)', r.x + r.w - 10, r.y + r.h / 2 + 0.5, 10.5 * s, '#6fe08a', { align: 'right', bold: true, baseline: 'middle', maxPx: 13 });
+        txt(ctx, '✓ 가입됨 (50%)', r.x + r.w - 10, r.y + r.h / 2 + 0.5, 10.5 * s, '#6fe08a', { align: 'right', bold: true, baseline: 'middle', maxPx: mainMax });
       } else {
         const ok = info.gold >= cost;
-        txt(ctx, `가입 ${cost}G`, r.x + r.w - 10, r.y + r.h / 2 + 0.5, 11 * s, ok ? T.goldHi : '#ff7a6a', { align: 'right', bold: true, baseline: 'middle', maxPx: 13.5 });
+        txt(ctx, `가입 ${cost}G`, r.x + r.w - 10, r.y + r.h / 2 + 0.5, 11 * s, ok ? T.goldHi : '#ff7a6a', { align: 'right', bold: true, baseline: 'middle', maxPx: mainMax });
       }
     }
+    ctx.restore();
   }
 
   txt(

@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.65단계 (v0.65 · Gemini NEON 044 · 긴급 안정화 패치: 게임 시작 크래시 수정 및 골드 공방·파티·입력 버그 10건 수정)**
+
+- 전체 코드 점검 및 버그 10건 수정(`src/main.ts`·`src/goldSinks.ts`·`src/render/goldSinksUi.ts`): ① `main.ts` `goldSinks` 초기화 순서(TDZ) 크래시 수정(게임 시작 무반응 복구) ② `doOpenCrate` 아이템 ID 중복 발급 버그 수정 ③ 게스트 파티 취소(`guestAbort`) 시 보험·축복·쿨타임 원복(`GuestRun.preGoldSinks`) ④ 던전 중단 재접속 시 잔류 `inRunInsurance`/`inRunBlessing` 자동 정산 ⑤ 재감정 `item.id` 기반 선택 유지 및 페이지 상한 클램프 ⑥ `openNews`/`openLobby`/`setLobbyTab`/`startTraining`/`startDuel`/의뢰 모달 전환 정리 및 `resetAll`/`withdraw` 시 `goldSinks` 초기화 ⑦ `window.blur` 포인터 고착(`primaryId`) 해제 ⑧ 암시장 상자 `isPlayableBase` 필터 및 보험 저장본 `OPTION_NAME`/`clampOption`/`isArtifactId` 검증 ⑨ 모바일 보험 행 클리핑·단일 줄 자동 전환(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.64단계 (v0.64 · Gemini NEON 043 · 골드 공방 2/2 완성: 장비 옵션 재감정 · 출정 1판 축복)**
 
 - 골드 공방 4탭 완전체 완성(`src/goldSinks.ts`·`src/render/goldSinksUi.ts`·`src/sim/types.ts`·`items.ts`·`camp.ts`·`src/profile.ts`·`src/render/lobby.ts`·`src/main.ts`): ① **장비 옵션 재감정**(`Item.rerollCount` · `rerollItemOptions`: 장착·창고 랜덤 옵션 장비 최대 3회 `500G → 1,000G → 2,000G`, 직전 중복 방지, 고유 스탯/유물 패시브/세트 유지, 장착 보험 지문 자동 갱신) ② **출정 1판 축복·연마**(축복 출정 후 일반 던전 4판 재충전 = 5판당 1회 / 10판 중 2판 가능 · 무기 연마 `400G` / 성수의 가호 `400G` / 황금의 축복 `500G` · 파티 `cleanCamp` 상한 확장 · 훈련장/결투장 미소모). 저장 키·`version: 3`·`src/net/sync.ts`·`firestore.rules` 무변경
