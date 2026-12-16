@@ -194,6 +194,8 @@ export interface Item {
   name?: string;
   /** 전용 유물 식별자 (고유 이름·발동형 패시브 보유) */
   artifactId?: ArtifactId;
+  /** 장비 옵션 재감정 횟수 (0~3회) */
+  rerollCount?: number;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */

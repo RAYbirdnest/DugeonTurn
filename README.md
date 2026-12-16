@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.64단계 (v0.64 · Gemini NEON 043 · 골드 공방 2/2 완성: 장비 옵션 재감정 · 출정 1판 축복)**
+
+- 골드 공방 4탭 완전체 완성(`src/goldSinks.ts`·`src/render/goldSinksUi.ts`·`src/sim/types.ts`·`items.ts`·`camp.ts`·`src/profile.ts`·`src/render/lobby.ts`·`src/main.ts`): ① **장비 옵션 재감정**(`Item.rerollCount` · `rerollItemOptions`: 장착·창고 랜덤 옵션 장비 최대 3회 `500G → 1,000G → 2,000G`, 직전 중복 방지, 고유 스탯/유물 패시브/세트 유지, 장착 보험 지문 자동 갱신) ② **출정 1판 축복·연마**(축복 출정 후 일반 던전 4판 재충전 = 5판당 1회 / 10판 중 2판 가능 · 무기 연마 `400G` / 성수의 가호 `400G` / 황금의 축복 `500G` · 파티 `cleanCamp` 상한 확장 · 훈련장/결투장 미소모). 저장 키·`version: 3`·`src/net/sync.ts`·`firestore.rules` 무변경
+
 **4.63단계 (v0.63 · Gemini NEON 042 · 골드 공방 1/2: 출정 장비 보험 · 암시장 보급 상자 & 단계별 빛줄기 개봉)**
 
 - 골드 공방 1/2 「💰 골드 공방」(단축키 `G`) 신설(`src/goldSinks.ts`·`src/render/goldSinksUi.ts` 신설 · `src/render/lobby.ts`·`src/main.ts`): ① **출정 장비 보험**(장착 장비 11부위 개별/일괄 가입 · 등급별 40G~2,000G · 출정 전 교체 방지 지문 대조 · 던전 사망 시 부위별 `50%` 확률 창고 귀환 및 정산 토스트 · 탈출 시 1판 보험 소멸) ② **암시장 미확인 보급 상자 3종**(`350G` / `900G` / `2,200G`, 각 최대 재고 3개 · 10분당 +1 자동 입고 타이머 `MM:SS` · 흔함→최종 등급 단계별 빛줄기 승급·진동·폭발 개봉 연출 + 클릭/Space 스킵). `src/sim/`·`Profile`·`src/net/sync.ts`·`firestore.rules` 무변경

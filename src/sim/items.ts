@@ -740,6 +740,7 @@ export function itemLines(item: Item): string[] {
   else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
   if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
+  if ((item.rerollCount ?? 0) > 0) lines.push(`옵션 재감정: ${item.rerollCount}/3회`);
   return lines;
 }
 
@@ -771,6 +772,7 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   if (it.count !== undefined) copy.count = it.count;
   if (it.name !== undefined) copy.name = it.name;
   if (it.artifactId !== undefined) copy.artifactId = it.artifactId;
+  if (it.rerollCount !== undefined && it.rerollCount > 0) copy.rerollCount = it.rerollCount;
   return copy;
 }
 
@@ -946,6 +948,29 @@ export function baseIdsWhere(pred: (b: ItemBase) => boolean): string[] {
 }
 
 /** 정해진 베이스 목록에서 정해진 등급으로 하나 (등급에 맞는 랜덤 옵션 포함). count: 옵션 수 [최소, 최대]를 바꿀 때 */
+/** 기존 장비의 랜덤 옵션만 등급에 맞춰 새로 굴린다 (고유 스탯·유물 패시브·세트 유지, 직전과 완전 동일 방지) */
+export function rerollItemOptions(state: LootCtx, item: Item): ItemOption[] {
+  const b = ITEM_BASES[item.baseId];
+  if (b === undefined) return item.options.map((o) => ({ ...o }));
+  const count = Math.max(0, Math.min(5, item.options.length));
+  if (count === 0) return [];
+  const rawTier = Math.max(0, DROP_RARITIES.indexOf(item.rarity === 'named' ? 'legendary' : item.rarity));
+  const statTier = item.rarity === 'artifact' ? 4 : Math.min(4, Math.max(0, Math.round((rawTier * 4) / 6)));
+  const prevSig = item.options.map((o) => `${o.key}:${o.value}`).join(',');
+  let best: ItemOption[] = [];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const keys = [...optionPool(b.slot)];
+    const rolled: ItemOption[] = [];
+    for (let i = 0; i < count && keys.length > 0; i++) {
+      const key = keys.splice(lootInt(state, 0, keys.length - 1), 1)[0];
+      rolled.push({ key, value: optionValue(state, key, key === 'luck' ? rawTier : statTier) });
+    }
+    best = rolled;
+    if (rolled.map((o) => `${o.key}:${o.value}`).join(',') !== prevSig) break;
+  }
+  return best;
+}
+
 export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarity, count0?: readonly [number, number]): Item {
   if (rarity === 'artifact') {
     const isEquip = (id: string): boolean => {

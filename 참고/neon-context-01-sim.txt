@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 5579b73 (v0.63). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11414줄
+# neon-context-01-sim.txt · 코드 기준 커밋 eee98ce (v0.64). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11441줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -1363,21 +1363,21 @@ export function cleanCamp(raw: unknown): CampBonus {
     const v = r[k];
     if (typeof v === 'number' && Number.isFinite(v)) c[k] = Math.max(0, Math.min(max, Math.floor(v)));
   };
-  n('hpPct', 16);
+  n('hpPct', 28);
   n('staminaMaxPct', 22);
   n('staminaRegenPct', 43);
-  n('powerPct', 16);
-  n('judgeMs', 22);
-  n('lootPct', 11);
+  n('powerPct', 28);
+  n('judgeMs', 32);
+  n('lootPct', 26);
   n('potionPct', 59);
   n('trainXpPct', 20);
-  n('luck', 50);
-  n('armorPct', 5);
-  n('critPct', 11);
+  n('luck', 150);
+  n('armorPct', 11);
+  n('critPct', 23);
   n('evadePct', 3);
   n('retreatPct', 13);
-  n('extractPct', 21);
-  n('debuffResPct', 28);
+  n('extractPct', 31);
+  n('debuffResPct', 43);
   return c;
 }
 
@@ -5920,7 +5920,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1141줄) =====
+===== FILE: src/sim/items.ts (1166줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -6663,6 +6663,7 @@ export function itemLines(item: Item): string[] {
   else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
   if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
+  if ((item.rerollCount ?? 0) > 0) lines.push(`옵션 재감정: ${item.rerollCount}/3회`);
   return lines;
 }
 
@@ -6694,6 +6695,7 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   if (it.count !== undefined) copy.count = it.count;
   if (it.name !== undefined) copy.name = it.name;
   if (it.artifactId !== undefined) copy.artifactId = it.artifactId;
+  if (it.rerollCount !== undefined && it.rerollCount > 0) copy.rerollCount = it.rerollCount;
   return copy;
 }
 
@@ -6869,6 +6871,29 @@ export function baseIdsWhere(pred: (b: ItemBase) => boolean): string[] {
 }
 
 /** 정해진 베이스 목록에서 정해진 등급으로 하나 (등급에 맞는 랜덤 옵션 포함). count: 옵션 수 [최소, 최대]를 바꿀 때 */
+/** 기존 장비의 랜덤 옵션만 등급에 맞춰 새로 굴린다 (고유 스탯·유물 패시브·세트 유지, 직전과 완전 동일 방지) */
+export function rerollItemOptions(state: LootCtx, item: Item): ItemOption[] {
+  const b = ITEM_BASES[item.baseId];
+  if (b === undefined) return item.options.map((o) => ({ ...o }));
+  const count = Math.max(0, Math.min(5, item.options.length));
+  if (count === 0) return [];
+  const rawTier = Math.max(0, DROP_RARITIES.indexOf(item.rarity === 'named' ? 'legendary' : item.rarity));
+  const statTier = item.rarity === 'artifact' ? 4 : Math.min(4, Math.max(0, Math.round((rawTier * 4) / 6)));
+  const prevSig = item.options.map((o) => `${o.key}:${o.value}`).join(',');
+  let best: ItemOption[] = [];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const keys = [...optionPool(b.slot)];
+    const rolled: ItemOption[] = [];
+    for (let i = 0; i < count && keys.length > 0; i++) {
+      const key = keys.splice(lootInt(state, 0, keys.length - 1), 1)[0];
+      rolled.push({ key, value: optionValue(state, key, key === 'luck' ? rawTier : statTier) });
+    }
+    best = rolled;
+    if (rolled.map((o) => `${o.key}:${o.value}`).join(',') !== prevSig) break;
+  }
+  return best;
+}
+
 export function rollItemOf(state: LootCtx, ids: readonly string[], rarity: Rarity, count0?: readonly [number, number]): Item {
   if (rarity === 'artifact') {
     const isEquip = (id: string): boolean => {
@@ -10473,7 +10498,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (805줄) =====
+===== FILE: src/sim/types.ts (807줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -10670,6 +10695,8 @@ export interface Item {
   name?: string;
   /** 전용 유물 식별자 (고유 이름·발동형 패시브 보유) */
   artifactId?: ArtifactId;
+  /** 장비 옵션 재감정 횟수 (0~3회) */
+  rerollCount?: number;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */
