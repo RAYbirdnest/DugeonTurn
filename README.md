@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.77단계 (v0.77 · Gemini NEON 056 · 대장간·제작 2/2 완성: 은신처 「⚒ 보스 테마 제작」 8종 — 직업별 무기 5 · 공용 방어구 3)**
+
+- 대장간·제작 2/2 완성 (`src/sim/forge.ts`·`data.ts`·`items.ts`·`inventory.ts`·`src/merchants.ts`·`goldSinks.ts`·`hideout.ts`·`render/itemImages.ts`·`render/hideout.ts`·`src/main.ts`): ① **보스 테마 전용 제작 8종**(`FORGE_CRAFT_RECIPES` · 일반 드랍/상인/암시장 상자 제외 · 제작 후 정련/각인/보험 적용 가능): 해골 왕 모루 Lv 1(`망자의 장검` 전사 · `군주의 판금 흉갑` 판금, 매우 희귀) · 살덩이 골렘 모루 Lv 2(`파쇄자의 대형 도끼` 바바리안 · `재생의 가죽 외투` 가죽, 전설적) · 백작 블라드 모루 Lv 3(`선혈의 쌍단검` 도적 · `적월의 장궁` 레인저 · `진홍빛 마도서` 마법사 · `적월의 비전 로브` 천, 전설적) ② **테마 전용 특성**(`recomputeHero` 중복 방지 반영 · `itemLines` 표기) ③ **은신처 대장간 2서브탭 UI**(`[🔨 장비 정련 · 각인 | ⚒ 보스 테마 제작 (8)]`, 제작 가능 개수 배지 연동). `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.76단계 (v0.76 · Gemini NEON 055 · 대장간·제작 1/2: 은신처 「🔨 대장간」 장비 정련(+1~+3) & +3 몬스터 재료 특성 각인 7종)**
 
 - 대장간·제작 1/2 (`src/sim/forge.ts` 신설 · `src/sim/types.ts`·`items.ts`·`inventory.ts`·`src/profile.ts`·`guestPolicy.ts`·`goldSinks.ts`·`hideout.ts`·`render/hideout.ts`·`inventory.ts`·`src/main.ts`): ① **장비 정련 강화(`+1~+3` · 파괴 없음)**(`Item.enhance` · 무기 기본 피해 +1~+3 / 방어구 피해 감소 +1~+3% / 장신구 고유 스탯 +1~+3 · +1/+2 100% 성공, +3 성공률 55%+모루 Lv×7% 최대 90% · 게스트 +2 상한) ② **+3 몬스터 재료 특성 각인 7종**(`Item.infusion` · 모루 Lv 1+ 해금 · 톱니/백골/맹독/망령/송곳니/저주철/선혈 각인 100% 부여·교체) ③ **은신처 5번째 「🔨 대장간」 탭** 및 가방/장비 칸 배지·출정 장비 보험 연동(`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경)

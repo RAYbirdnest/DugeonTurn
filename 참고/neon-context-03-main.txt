@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 e074207 (v0.76). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6490줄
+# neon-context-03-main.txt · 코드 기준 커밋 046503b (v0.77). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6571줄
 
 
-===== FILE: src/main.ts (6490줄) =====
+===== FILE: src/main.ts (6571줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -28,7 +28,7 @@ import {
 import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, emptyGoldSinks, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, hasPendingInRunGoldSinks, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier, type GoldSinksState } from './goldSinks';
 import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDone, merchantServiceOf, type RerollEntry, type WorkshopHit, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
-import { ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, forgeCategoryOfSlot, INFUSIONS, type InfusionId } from './sim/forge';
+import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, forgeCraftOfBase, INFUSIONS, type InfusionId } from './sim/forge';
 import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
 import type { StatKey } from './sim/stats';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
@@ -231,7 +231,7 @@ let statSel: StatKey | null = null;
 /** 은신처 탭 보기: 0 기본 시설(4) · 1 확장 시설(5) */
 let hideoutTab: HideoutTab = 0;
 let hideoutTrainPage = 0;
-const forgeUi: ForgeUiState = { selId: null, page: 0, infusionSel: 'goblinGear' };
+const forgeUi: ForgeUiState = { mode: 'enhance', selId: null, page: 0, infusionSel: 'goblinGear', craftBaseId: FORGE_CRAFT_RECIPES[0].baseId, craftPage: 0 };
 /** 탭을 바꾼 시각 (내용이 어둠에서 떠오르는 연출) */
 let tabChangedAt = -9999;
 let finalized = false;
@@ -898,6 +898,71 @@ function doForgeInfuse(itemId: number, infId: InfusionId): void {
   saveLobby();
   haptic('ok');
   toast(`✦ ${itemTitle(it)} — 「${def.name}」 각인 완료! (${def.desc})`, 'gold');
+}
+
+function doForgeCraft(baseId: string): void {
+  const rec = forgeCraftOfBase(baseId);
+  if (rec === null) return;
+  const anvilLv = profile.hideout.anvil ?? 0;
+  if (account === null && rec.anvilReq > GUEST_FACILITY_MAX) {
+    return promptGuestLogin(`대장간 모루 Lv ${rec.anvilReq} 이상 보스 테마 제작은 Google 로그인 후 이용할 수 있습니다.`);
+  }
+  if (anvilLv < rec.anvilReq) {
+    toast(`은신처 「대장간 모루」 Lv ${rec.anvilReq} 이상이 필요하다 (현재 Lv ${anvilLv})`, 'err');
+    haptic('err');
+    return;
+  }
+  const mats = stashMats();
+  if (!canCraftForgeRecipe(rec, profile.gold, mats, anvilLv)) {
+    const miss: string[] = [];
+    if (profile.gold < rec.gold) miss.push(`골드 ${rec.gold - profile.gold}`);
+    for (const [m, need] of Object.entries(rec.mats)) {
+      const have = mats[m] ?? 0;
+      if (have < (need ?? 0)) miss.push(`${ITEM_BASES[m]?.name ?? m} ${(need ?? 0) - have}`);
+    }
+    toast(`모자란 것: ${miss.join(' · ')}`, 'err');
+    haptic('err');
+    return;
+  }
+  if (stashFree() < 1) return stashFullToast();
+  const base = ITEM_BASES[rec.baseId];
+  const costLine = `${rec.gold.toLocaleString('ko-KR')}G · ${Object.entries(rec.mats)
+    .map(([m, n]) => `${ITEM_BASES[m]?.name ?? m} ${n}`)
+    .join(' · ')}`;
+  const worn = EQUIP_SLOTS.some((sl) => state.equipment[sl]?.baseId === rec.baseId);
+  const owned = worn || lobbyInventoryItems().some((it) => it.baseId === rec.baseId);
+  const dupWarn = owned ? [`⚠ 이미 ${worn ? '착용' : '보유'} 중인 테마 장비입니다 (중복 제작 가능)`] : [];
+  void askConfirm({
+    title: `[${RARITY_LABEL[rec.rarity]}] ${base.name} 제작`,
+    lines: [`${rec.bossName} 테마 (${rec.classLabel}) · ★ ${rec.traitName}: ${rec.traitDesc}`, `비용: ${costLine}`, ...dupWarn],
+    ok: '제작하기',
+    cancel: '취소',
+  }).then((go) => {
+    if (!go || !isLobby()) return;
+    const nowAnvil = profile.hideout.anvil ?? 0;
+    const nowMats = stashMats();
+    if (!canCraftForgeRecipe(rec, profile.gold, nowMats, nowAnvil)) {
+      toast('재료나 골드가 모자라다', 'err');
+      haptic('err');
+      return;
+    }
+    if (accessibleContainer(state) === undefined) return;
+    if (stashFree() < 1) return stashFullToast();
+    for (const [m, n] of Object.entries(rec.mats)) consumeLobbyItems(m, n ?? 0);
+    const item = addToStash((c) => {
+      const rngSeed = ((Date.now() ^ Math.imul(c.nextItemId + profile.gold, 2654435761)) >>> 0) || 1;
+      const lctx = { ...c, lootRng: rngSeed };
+      const built = rollItemOf(lctx, [rec.baseId], rec.rarity);
+      c.nextItemId = lctx.nextItemId;
+      return built;
+    });
+    if (item === null) return;
+    profile = { ...profile, gold: profile.gold - rec.gold };
+    forgeUi.selId = item.id;
+    saveLobby();
+    haptic('ok');
+    toast(`⚒ ${itemTitle(item)} 제작 완료! 창고에 보관됐다`, 'gold');
+  });
 }
 
 /** 은신처·훈련 보너스를 로비 영웅에 다시 반영 */
@@ -2731,6 +2796,22 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
         doForgeInfuse(hit.itemId, hit.id);
         return;
       }
+      if (hit.kind === 'forgeMode') {
+        forgeUi.mode = hit.mode;
+        return;
+      }
+      if (hit.kind === 'forgeCraftSel') {
+        forgeUi.craftBaseId = hit.baseId;
+        return;
+      }
+      if (hit.kind === 'forgeCraftPage') {
+        forgeUi.craftPage = hit.page;
+        return;
+      }
+      if (hit.kind === 'forgeCraftDo') {
+        doForgeCraft(hit.baseId);
+        return;
+      }
       if (hit.kind === 'trainPage') {
         const maxPage = Math.max(0, Math.ceil(TRAIN_KEYS.length / 5) - 1);
         hideoutTrainPage = Math.max(0, Math.min(maxPage, hideoutTrainPage + hit.delta));
@@ -2866,7 +2947,7 @@ function hideoutLine(): string {
   return tot === 0
     ? account === null
       ? `시설 12종 · 대장간 정련(+${GUEST_ENHANCE_MAX} 상한)`
-      : '시설 12종 · 대장간 정련·각인'
+      : '시설 12종 · 대장간 정련·각인·제작'
     : `시설 총 Lv ${tot}/${maxTot} · 창고 ${currentStashMax()}칸`;
 }
 

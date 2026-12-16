@@ -2,9 +2,11 @@
 import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
 import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
-import { ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, forgeCategoryOfSlot, INFUSION_IDS, INFUSIONS, infusionOf, type InfusionId } from '../sim/forge';
+import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, INFUSION_IDS, INFUSIONS, infusionOf, type ForgeCraftRecipe, type InfusionId } from '../sim/forge';
 import { EQUIP_SLOTS } from '../sim/inventory';
-import { ITEM_BASES, itemBase, itemLines, itemTitle, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
+import { isWeaponId, WEAPONS } from '../sim/data';
+import { ITEM_BASES, itemBase, itemInnateStat, itemLines, itemTitle, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
+import { STAT_NAMES } from '../sim/stats';
 import type { EquipSlot, Item, TrainKey } from '../sim/types';
 import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
@@ -19,10 +21,15 @@ export interface ForgeEntry {
   item: Item;
 }
 
+export type ForgeMode = 'enhance' | 'craft';
+
 export interface ForgeUiState {
+  mode: ForgeMode;
   selId: number | null;
   page: number;
   infusionSel: InfusionId;
+  craftBaseId: string;
+  craftPage: number;
 }
 
 export interface HideoutInfo {
@@ -145,6 +152,23 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   return { s, tabBtns, ids, cards, ups, harvest, matPanel, forgeArea, train, trainPrev, trainNext, trainKeys, rows };
 }
 
+interface ForgeSubLayout {
+  subTabs: [Rect, Rect];
+  body: Rect;
+}
+
+function forgeSubLayout(area: Rect, s: number): ForgeSubLayout {
+  const subH = UI.compact ? 28 : 30 * s;
+  const gap = UI.compact ? 6 : 8 * s;
+  const subW = Math.min(UI.compact ? 170 : 210 * s, (area.w - gap) / 2);
+  const subTabs: [Rect, Rect] = [
+    { x: area.x, y: area.y, w: subW, h: subH },
+    { x: area.x + subW + gap, y: area.y, w: subW, h: subH },
+  ];
+  const body: Rect = { x: area.x, y: area.y + subH + gap, w: area.w, h: Math.max(120, area.h - subH - gap) };
+  return { subTabs, body };
+}
+
 interface ForgeLayout {
   listRect: Rect;
   rows: Rect[];
@@ -257,9 +281,221 @@ function drawMaterialBoard(ctx: CanvasRenderingContext2D, r: Rect, info: Hideout
   });
 }
 
+interface ForgeCraftLayout {
+  listRect: Rect;
+  rows: Rect[];
+  prevBtn: Rect;
+  nextBtn: Rect;
+  detailRect: Rect;
+  traitBox: Rect;
+  costBox: Rect;
+  craftBtn: Rect;
+}
+
+function forgeCraftLayout(area: Rect, s: number): ForgeCraftLayout {
+  const pad = UI.compact ? 6 : 10 * s;
+  const listW = Math.round(area.w * (UI.compact ? 0.41 : 0.42));
+  const listRect: Rect = { x: area.x, y: area.y, w: listW, h: area.h };
+  const detailRect: Rect = { x: area.x + listW + pad, y: area.y, w: area.w - listW - pad, h: area.h };
+
+  const perPage = UI.compact ? 4 : 8;
+  const showPager = FORGE_CRAFT_RECIPES.length > perPage;
+  const pgH = showPager ? (UI.compact ? 26 : 30 * s) : 0;
+  const pgY = listRect.y + listRect.h - pgH - 6;
+  const pgW = Math.round(64 * s);
+  const prevBtn: Rect = { x: listRect.x + 8, y: pgY, w: pgW, h: pgH };
+  const nextBtn: Rect = { x: listRect.x + listRect.w - 8 - pgW, y: pgY, w: pgW, h: pgH };
+  const rowTop = listRect.y + 8;
+  const rowAvail = Math.max(72, (showPager ? pgY - 6 : listRect.y + listRect.h - 8) - rowTop);
+  const rowGap = 4;
+  const rowH = Math.floor((rowAvail - rowGap * (perPage - 1)) / perPage);
+  const rows: Rect[] = Array.from({ length: perPage }, (_, i) => ({
+    x: listRect.x + 8,
+    y: rowTop + i * (rowH + rowGap),
+    w: listRect.w - 16,
+    h: rowH,
+  }));
+
+  const dPad = UI.compact ? 8 : 12 * s;
+  const headH = UI.compact ? 66 : 84 * s;
+  const bodyTop = detailRect.y + dPad + headH + 6;
+  const btnH = UI.compact ? Math.max(36, MIN_TOUCH - 4) : Math.round(42 * s);
+  const craftBtn: Rect = { x: detailRect.x + dPad, y: detailRect.y + detailRect.h - dPad - btnH, w: detailRect.w - dPad * 2, h: btnH };
+  const bodyH = Math.max(90, craftBtn.y - 8 - bodyTop);
+  const boxGap = UI.compact ? 6 : 10 * s;
+  const traitH = Math.floor((bodyH - boxGap) * 0.48);
+  const costH = bodyH - boxGap - traitH;
+  const traitBox: Rect = { x: detailRect.x + dPad, y: bodyTop, w: detailRect.w - dPad * 2, h: traitH };
+  const costBox: Rect = { x: detailRect.x + dPad, y: traitBox.y + traitH + boxGap, w: detailRect.w - dPad * 2, h: costH };
+  return { listRect, rows, prevBtn, nextBtn, detailRect, traitBox, costBox, craftBtn };
+}
+
+function selectedCraftRecipe(baseId: string): ForgeCraftRecipe {
+  return FORGE_CRAFT_RECIPES.find((r) => r.baseId === baseId) ?? FORGE_CRAFT_RECIPES[0];
+}
+
+function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: HideoutInfo, ui: ForgeUiState, s: number): void {
+  const C = forgeCraftLayout(area, s);
+  const anvilLv = info.hideout.anvil ?? 0;
+  const signedIn = info.signedIn !== false;
+  const per = C.rows.length;
+  const maxPage = Math.max(0, Math.ceil(FORGE_CRAFT_RECIPES.length / per) - 1);
+  const page = Math.max(0, Math.min(maxPage, ui.craftPage));
+  const sel = selectedCraftRecipe(ui.craftBaseId);
+
+  // 왼쪽: 보스·몬스터 테마 전용 제작 8종 목록
+  panel(ctx, C.listRect, { tone: 'raised', accent: 'rgba(224,183,90,0.55)', s });
+  for (let i = 0; i < per; i++) {
+    const idx = page * per + i;
+    const rec = FORGE_CRAFT_RECIPES[idx];
+    if (rec === undefined) break;
+    const r = C.rows[i];
+    const base = ITEM_BASES[rec.baseId];
+    const rCol = RARITY_COLOR[rec.rarity];
+    const unlocked = anvilLv >= rec.anvilReq;
+    const craftable = canCraftForgeRecipe(rec, info.gold, info.mats, anvilLv);
+    rowPlate(ctx, r, { selected: rec.baseId === sel.baseId, accent: rec.color, dim: !unlocked });
+    const isz = Math.max(20, Math.min(r.h - 6, 28 * s));
+    const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, rec.baseId, false, 1.5);
+    const tx = ic.x + ic.w + 8;
+    const tagW = 74 * s;
+    const maxW = Math.max(36, r.x + r.w - tagW - tx);
+    const titleStr = `${base.name} (${rec.classLabel})`;
+    txt(ctx, fit(ctx, titleStr, maxW, 11.2 * s, true, false, 13.5), tx, r.y + r.h * 0.34, 11.2 * s, rCol, { bold: true, baseline: 'middle', maxPx: 13.5 });
+    const subStr = `${rec.bossName} · ${rec.traitName}`;
+    txt(ctx, fit(ctx, subStr, maxW, 9.5 * s, false, false, 11.5), tx, r.y + r.h * 0.72, 9.5 * s, rec.color, { baseline: 'middle', maxPx: 11.5 });
+    const statusTxt = !unlocked ? `🔒 모루 Lv${rec.anvilReq}` : craftable ? '⚒ 제작 가능' : `${rec.gold}G`;
+    const statusCol = !unlocked ? '#ffb88a' : craftable ? '#72f0a8' : T.textDim;
+    txt(ctx, statusTxt, r.x + r.w - 7, r.y + r.h / 2 + 0.5, 10 * s, statusCol, { align: 'right', bold: true, baseline: 'middle', maxPx: 12.5 });
+  }
+  if (maxPage > 0) {
+    button(ctx, C.prevBtn, '◀ 이전', { s, kind: 'ghost', size: 10.5, disabled: page <= 0 });
+    button(ctx, C.nextBtn, '다음 ▶', { s, kind: 'ghost', size: 10.5, disabled: page >= maxPage });
+    txt(ctx, `${page + 1} / ${maxPage + 1}`, C.listRect.x + C.listRect.w / 2, C.prevBtn.y + C.prevBtn.h / 2, 11 * s, T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 13 });
+  }
+
+  // 오른쪽: 선택 레시피 상세 & 제작 버튼
+  panel(ctx, C.detailRect, { tone: 'raised', accent: sel.color, s });
+  const base = ITEM_BASES[sel.baseId];
+  const rCol = RARITY_COLOR[sel.rarity];
+  const dPad = UI.compact ? 8 : 12 * s;
+  const isz = UI.compact ? 56 : Math.round(72 * s);
+  const ic: Rect = { x: C.detailRect.x + dPad, y: C.detailRect.y + dPad, w: isz, h: isz };
+  ctx.save();
+  ctx.fillStyle = 'rgba(16,12,9,0.94)';
+  roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
+  ctx.fill();
+  drawItemIcon(ctx, ic, sel.baseId, false, 4);
+  ctx.strokeStyle = rCol;
+  ctx.lineWidth = 1.8;
+  roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 6);
+  ctx.stroke();
+  ctx.restore();
+
+  const tx = ic.x + ic.w + 10 * s;
+  const tw = Math.max(80, C.detailRect.x + C.detailRect.w - dPad - tx);
+  txt(ctx, fit(ctx, `[${RARITY_LABEL[sel.rarity]}] ${base.name}`, tw, (UI.compact ? 13.5 : 16) * s, true, true, 19), tx, ic.y + 1, (UI.compact ? 13.5 : 16) * s, rCol, { bold: true, title: true, maxPx: 19 });
+  const subY = ic.y + fontPx((UI.compact ? 13.5 : 16) * s, 19) + 4 * s;
+  const previewItem: Item = { id: 0, baseId: sel.baseId, rarity: sel.rarity, options: [], unique: null };
+  const innate = itemInnateStat(previewItem);
+  const statParts: string[] = [`${sel.bossName} 테마 · ${sel.classLabel}`];
+  if (base.damage > 0) {
+    const wdef = isWeaponId(sel.baseId) ? WEAPONS[sel.baseId] : undefined;
+    statParts.push(`${wdef?.dmgType === 'magic' ? '마법' : '물리'} 피해 ${base.damage}`);
+  }
+  if (base.armor > 0) statParts.push(`방어도 ${base.armor}`);
+  if (innate !== null) statParts.push(`${STAT_NAMES[innate.key]} +${innate.value}`);
+  const optCount = sel.rarity === 'legendary' ? 4 : 3;
+  const headLines = [
+    statParts.join(' · '),
+    `랜덤 옵션 ${optCount}개 부여 · 정련(+1~+3) 및 특성 각인 가능${sel.rarity === 'rare' ? ' · 일반 던전 착용 가능' : ' · 나이트메어 추천'}`,
+  ];
+  drawLineBlock(ctx, headLines, { x: tx, y: subY, w: tw, h: Math.max(24, ic.y + ic.h - subY) }, (UI.compact ? 10 : 11) * s, {
+    first: T.text,
+    rest: T.textDim,
+    boldFirst: true,
+  });
+
+  // ① 보스 테마 전용 특성 카드
+  panel(ctx, C.traitBox, { tone: 'inset', accent: sel.color, corners: false, s });
+  const tPad = 9 * s;
+  let ty = C.traitBox.y + 7 * s;
+  txt(ctx, fit(ctx, `★ 보스 제작 전용 특성 — ${sel.traitName}`, C.traitBox.w - tPad * 2, (UI.compact ? 11.5 : 13) * s, true, false, 15), C.traitBox.x + tPad, ty, (UI.compact ? 11.5 : 13) * s, sel.color, { bold: true, maxPx: 15 });
+  ty += fontPx((UI.compact ? 11.5 : 13) * s, 15) + 4 * s;
+  txt(ctx, fit(ctx, sel.traitDesc, C.traitBox.w - tPad * 2, (UI.compact ? 10.5 : 12) * s, true, false, 14), C.traitBox.x + tPad, ty, (UI.compact ? 10.5 : 12) * s, T.text, { bold: true, maxPx: 14 });
+  ty += fontPx((UI.compact ? 10.5 : 12) * s, 14) + 4 * s;
+  const reqMet = anvilLv >= sel.anvilReq;
+  txt(
+    ctx,
+    fit(ctx, `해금 조건: 은신처 「대장간 모루」 Lv ${sel.anvilReq} 이상 (현재 Lv ${anvilLv})`, C.traitBox.w - tPad * 2, (UI.compact ? 10 : 11) * s, true, false, 13),
+    C.traitBox.x + tPad,
+    ty,
+    (UI.compact ? 10 : 11) * s,
+    reqMet ? '#72f0a8' : '#ffb88a',
+    { bold: true, maxPx: 13 },
+  );
+
+  // ② 제작 비용 & 재료 카드
+  panel(ctx, C.costBox, { tone: 'inset', accent: 'rgba(201,160,82,0.5)', corners: false, s });
+  let cy = C.costBox.y + 7 * s;
+  txt(ctx, '⚒ 제작 비용 및 필요 재료 (창고 + 가방 합산)', C.costBox.x + tPad, cy, (UI.compact ? 11 : 12.5) * s, T.goldHi, { bold: true, maxPx: 14.5 });
+  cy += fontPx((UI.compact ? 11 : 12.5) * s, 14.5) + 5 * s;
+  const costParts: { t: string; ok: boolean }[] = [{ t: `${sel.gold.toLocaleString('ko-KR')}G`, ok: info.gold >= sel.gold }];
+  for (const [m, need] of Object.entries(sel.mats)) {
+    const have = info.mats[m] ?? 0;
+    costParts.push({ t: `${ITEM_BASES[m]?.name ?? m} ${have}/${need}`, ok: have >= (need ?? 0) });
+  }
+  let cx = C.costBox.x + tPad;
+  const cFs = (UI.compact ? 10.5 : 12) * s;
+  const cLh = fontPx(cFs, 14) + 5 * s;
+  ctx.font = font(cFs, true, false, 14);
+  for (const p of costParts) {
+    const str = `${p.t}   `;
+    const pw = ctx.measureText(str).width;
+    if (cx > C.costBox.x + tPad && cx + pw > C.costBox.x + C.costBox.w - tPad) {
+      cx = C.costBox.x + tPad;
+      cy += cLh;
+    }
+    if (cy + fontPx(cFs, 14) > C.costBox.y + C.costBox.h - 4) break;
+    txt(ctx, str, cx, cy, cFs, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: 14 });
+    ctx.font = font(cFs, true, false, 14);
+    cx += pw;
+  }
+
+  const guestLocked = !signedIn && sel.anvilReq > GUEST_FACILITY_MAX;
+  const craftable = canCraftForgeRecipe(sel, info.gold, info.mats, anvilLv);
+  const btnLab = guestLocked
+    ? `🔒 Google 로그인 해금 (모루 Lv ${sel.anvilReq})`
+    : !reqMet
+      ? `🔒 대장간 모루 Lv ${sel.anvilReq} 필요 (현재 Lv ${anvilLv})`
+      : craftable
+        ? `⚒ ${base.name} 제작 (${sel.gold.toLocaleString('ko-KR')}G)`
+        : `재료·골드 부족 (${sel.gold.toLocaleString('ko-KR')}G)`;
+  button(ctx, C.craftBtn, btnLab, { s, kind: guestLocked ? 'ghost' : craftable ? 'primary' : 'normal', disabled: !guestLocked && !craftable, size: 12.5 });
+}
+
 function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: HideoutInfo, s: number): void {
-  const F = forgeLayout(area, s);
-  const ui: ForgeUiState = info.forgeUi ?? { selId: null, page: 0, infusionSel: 'goblinGear' };
+  const ui: ForgeUiState = info.forgeUi ?? { mode: 'enhance', selId: null, page: 0, infusionSel: 'goblinGear', craftBaseId: FORGE_CRAFT_RECIPES[0].baseId, craftPage: 0 };
+  const sub = forgeSubLayout(area, s);
+  const anvilLv = info.hideout.anvil ?? 0;
+  const craftReady = FORGE_CRAFT_RECIPES.filter((r) => canCraftForgeRecipe(r, info.gold, info.mats, anvilLv)).length;
+  tabs(
+    ctx,
+    sub.subTabs,
+    UI.compact ? ['🔨 정련·각인', '⚒ 보스 제작(8)'] : ['🔨 장비 정련 · 각인', '⚒ 보스 테마 제작 (8)'],
+    ui.mode === 'craft' ? 1 : 0,
+    'hideout.forge.sub',
+    { s, size: UI.compact ? 11 : 12, badges: [0, craftReady] },
+  );
+  if (ui.mode === 'craft') {
+    drawForgeCraftPanel(ctx, sub.body, info, ui, s);
+    return;
+  }
+  const F = forgeLayout(sub.body, s);
   const list = forgeCandidates(info.equipment, info.stash);
   const per = F.rows.length;
   const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
@@ -329,7 +565,6 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
 
   const tx = ic.x + ic.w + 10 * s;
   const tw = Math.max(80, F.detailRect.x + F.detailRect.w - dPad - tx);
-  const anvilLv = info.hideout.anvil ?? 0;
   txt(ctx, fit(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, tw, (UI.compact ? 13.5 : 16) * s, true, true, 19), tx, ic.y + 1, (UI.compact ? 13.5 : 16) * s, col, { bold: true, title: true, maxPx: 19 });
   const subY = ic.y + fontPx((UI.compact ? 13.5 : 16) * s, 19) + 4 * s;
   const infoArr = itemLines(it).slice(0, 2);
@@ -481,8 +716,9 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const ready0 = BASIC_FACILITY_IDS.filter((id) => canAfford(info, id)).length + (herbStored(info.hideout) > 0 ? 1 : 0);
   const ready1 = COMBAT_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
   const ready2 = UTILITY_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
+  const readyCraft = FORGE_CRAFT_RECIPES.filter((r) => canCraftForgeRecipe(r, info.gold, info.mats, info.hideout.anvil ?? 0)).length;
   const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '🔨 대장간'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '🔨 대장간'];
-  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 11 : 12, badges: [ready0, ready1, ready2, 0, 0] });
+  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 11 : 12, badges: [ready0, ready1, ready2, 0, readyCraft] });
 
   if (H.forgeArea !== null) {
     drawForgePanel(ctx, H.forgeArea, info, s);
@@ -630,6 +866,10 @@ export type HideoutHit =
   | { kind: 'forgeEnhance'; itemId: number }
   | { kind: 'forgeInfusePick'; id: InfusionId }
   | { kind: 'forgeInfuseDo'; itemId: number; id: InfusionId }
+  | { kind: 'forgeMode'; mode: ForgeMode }
+  | { kind: 'forgeCraftSel'; baseId: string }
+  | { kind: 'forgeCraftPage'; page: number }
+  | { kind: 'forgeCraftDo'; baseId: string }
   | null;
 
 export function hitHideout(
@@ -646,8 +886,29 @@ export function hitHideout(
     if (inRect(H.tabBtns[i], x, y)) return { kind: 'tab', tab: i as HideoutTab };
   }
   if (H.forgeArea !== null) {
-    const F = forgeLayout(H.forgeArea, H.s);
-    const ui: ForgeUiState = info?.forgeUi ?? { selId: null, page: 0, infusionSel: 'goblinGear' };
+    const sub = forgeSubLayout(H.forgeArea, H.s);
+    if (inRect(sub.subTabs[0], x, y)) return { kind: 'forgeMode', mode: 'enhance' };
+    if (inRect(sub.subTabs[1], x, y)) return { kind: 'forgeMode', mode: 'craft' };
+    const ui: ForgeUiState = info?.forgeUi ?? { mode: 'enhance', selId: null, page: 0, infusionSel: 'goblinGear', craftBaseId: FORGE_CRAFT_RECIPES[0].baseId, craftPage: 0 };
+    if (ui.mode === 'craft') {
+      const C = forgeCraftLayout(sub.body, H.s);
+      const per = C.rows.length;
+      const maxPage = Math.max(0, Math.ceil(FORGE_CRAFT_RECIPES.length / per) - 1);
+      const page = Math.max(0, Math.min(maxPage, ui.craftPage));
+      if (maxPage > 0) {
+        if (inRect(C.prevBtn, x, y)) return page > 0 ? { kind: 'forgeCraftPage', page: page - 1 } : null;
+        if (inRect(C.nextBtn, x, y)) return page < maxPage ? { kind: 'forgeCraftPage', page: page + 1 } : null;
+      }
+      for (let i = 0; i < per; i++) {
+        const idx = page * per + i;
+        const rec = FORGE_CRAFT_RECIPES[idx];
+        if (rec !== undefined && inRect(C.rows[i], x, y)) return { kind: 'forgeCraftSel', baseId: rec.baseId };
+      }
+      const sel = selectedCraftRecipe(ui.craftBaseId);
+      if (inRect(C.craftBtn, x, y)) return { kind: 'forgeCraftDo', baseId: sel.baseId };
+      return null;
+    }
+    const F = forgeLayout(sub.body, H.s);
     const list = forgeCandidates(info?.equipment, info?.stash);
     const per = F.rows.length;
     const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);

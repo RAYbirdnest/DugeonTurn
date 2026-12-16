@@ -5,7 +5,7 @@
 // ④ 암시장 미확인 보급 상자 3종: 상자별 최대 3개 · 10분당 +1 자동 입고 · 등급별 단계적 빛줄기 개봉
 import type { ClassId } from './sim/data';
 import { isArtifactId } from './sim/artifacts';
-import { ENHANCE_MAX, enhanceLevelOf, forgeCategoryOfSlot, infusionOf, isInfusionId } from './sim/forge';
+import { ENHANCE_MAX, enhanceLevelOf, forgeCategoryOfSlot, infusionOf, isForgeCraftBase, isInfusionId } from './sim/forge';
 import { clampOption, isPlayableBase, ITEM_BASES, makeArtifactItem, OPTION_NAME, rollItemOf, type LootCtx } from './sim/items';
 import { jewelSetOfBase } from './sim/sets';
 import type { CampBonus, EquipSlot, Item, ItemOption, OptionKey, Rarity } from './sim/types';
@@ -316,6 +316,7 @@ const CRATE_EQUIP_IDS: readonly string[] = Object.keys(ITEM_BASES).filter((id) =
     sl !== 'pouch' &&
     sl !== 'gold' &&
     jewelSetOfBase(id) === null &&
+    !isForgeCraftBase(id) &&
     isPlayableBase(ITEM_BASES[id])
   );
 });
