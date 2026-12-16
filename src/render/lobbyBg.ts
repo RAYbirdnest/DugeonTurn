@@ -5,6 +5,30 @@
 
 let status: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
 let img: HTMLImageElement | null = null;
+let bgCache: { w: number; h: number; k: number; c: HTMLCanvasElement } | null = null;
+
+function buildLobbyBgCache(source: HTMLImageElement, w: number, h: number, k: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.floor(w * k));
+  c.height = Math.max(1, Math.floor(h * k));
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  g.scale(k, k);
+  const iw = source.naturalWidth;
+  const ih = source.naturalHeight;
+  const scale = Math.max(w / iw, h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  g.imageSmoothingEnabled = true;
+  g.drawImage(source, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  const vig = g.createRadialGradient(w * 0.45, h * 0.48, Math.min(w, h) * 0.22, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+  vig.addColorStop(0, 'rgba(10,7,4,0.10)');
+  vig.addColorStop(1, 'rgba(6,4,3,0.48)');
+  g.fillStyle = vig;
+  g.fillRect(0, 0, w, h);
+  return c;
+}
 
 /** GitHub Pages 하위 경로와 캐시 무효화를 반영한 로비 배경 주소 */
 export function lobbyBgUrl(): string {
@@ -42,24 +66,21 @@ export function drawLobbyBg(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (status === 'idle') preloadLobbyBg();
   if (status !== 'ready' || img === null) return false;
 
-  const iw = img.naturalWidth;
-  const ih = img.naturalHeight;
-  const scale = Math.max(w / iw, h / ih);
-  const dw = iw * scale;
-  const dh = ih * scale;
-  const dx = (w - dw) / 2;
-  const dy = (h - dh) / 2;
-
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(img, dx, dy, dw, dh);
-  // 로비 UI 가독성을 위해 상단·가장자리에 은은한 어둠을 한 번 더 깐다
-  const vig = ctx.createRadialGradient(w * 0.45, h * 0.48, Math.min(w, h) * 0.22, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
-  vig.addColorStop(0, 'rgba(10,7,4,0.10)');
-  vig.addColorStop(1, 'rgba(6,4,3,0.48)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
+  const k = Math.min(2, Math.max(1, ctx.getTransform().a || 1));
+  if (bgCache === null || bgCache.w !== w || bgCache.h !== h || bgCache.k !== k) {
+    const built = buildLobbyBgCache(img, w, h, k);
+    bgCache = built === null ? null : { w, h, k, c: built };
+  }
+  if (bgCache !== null) {
+    ctx.drawImage(bgCache.c, 0, 0, w, h);
+  } else {
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    const scale = Math.max(w / iw, h / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  }
 
   if (embers) {
     ctx.save();

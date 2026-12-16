@@ -218,12 +218,29 @@ function text(
   ctx.fillText(str, x, y);
 }
 
+let panelGradCtx: CanvasRenderingContext2D | null = null;
+const panelGradCache = new Map<string, CanvasGradient>();
+
+function panelGrad(ctx: CanvasRenderingContext2D, y: number, h: number, alpha: number): CanvasGradient {
+  if (panelGradCtx !== ctx) {
+    panelGradCtx = ctx;
+    panelGradCache.clear();
+  }
+  const key = `${Math.round(y)}:${Math.round(h)}:${alpha}`;
+  let g = panelGradCache.get(key);
+  if (g === undefined) {
+    g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, `rgba(40,32,24,${alpha})`);
+    g.addColorStop(1, `rgba(14,11,8,${alpha})`);
+    if (panelGradCache.size >= 48) panelGradCache.clear();
+    panelGradCache.set(key, g);
+  }
+  return g;
+}
+
 function panel(ctx: CanvasRenderingContext2D, r: Rect, alpha = 0.6, border = 'rgba(168,131,76,0.45)'): void {
   ctx.save();
-  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  g.addColorStop(0, `rgba(40,32,24,${alpha})`);
-  g.addColorStop(1, `rgba(14,11,8,${alpha})`);
-  ctx.fillStyle = g;
+  ctx.fillStyle = panelGrad(ctx, r.y, r.h, alpha);
   roundRect(ctx, r.x, r.y, r.w, r.h, 4);
   ctx.fill();
   ctx.strokeStyle = 'rgba(0,0,0,0.6)';
@@ -283,6 +300,40 @@ function weaponRangeStatus(h: Hero, dist: number): { tone: 'optimal' | 'penalty'
   return { tone: 'out', color: '#b0a283', label: '사거리 밖 · ▲ 다가가기', mult: 0 };
 }
 
+let combatBgCache: { w: number; h: number; k: number; cx: number; topY: number; botY: number; c: HTMLCanvasElement } | null = null;
+
+function buildCombatBg(w: number, h: number, k: number, cx: number, topY: number, botY: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.floor(w * k));
+  c.height = Math.max(1, Math.floor(h * k));
+  const bg = c.getContext('2d');
+  if (bg === null) return null;
+  bg.scale(k, k);
+  const g = bg.createRadialGradient(w / 2, h * 0.44, h * 0.05, w / 2, h * 0.44, Math.max(w, h) * 0.78);
+  g.addColorStop(0, '#3a2a1c');
+  g.addColorStop(1, '#080605');
+  bg.fillStyle = g;
+  bg.fillRect(0, 0, w, h);
+  bg.fillStyle = 'rgba(255,255,255,0.03)';
+  for (let i = 0; i < 6; i++) bg.fillRect(w * (0.08 + i * 0.17), h * 0.1, w * 0.035, h * 0.6);
+  const floorG = bg.createLinearGradient(0, topY, 0, botY);
+  floorG.addColorStop(0, 'rgba(12,9,7,0.72)');
+  floorG.addColorStop(0.5, 'rgba(24,18,12,0.52)');
+  floorG.addColorStop(1, 'rgba(8,6,5,0.78)');
+  bg.fillStyle = floorG;
+  bg.fillRect(0, topY, w, h - topY);
+  bg.strokeStyle = 'rgba(201,160,82,0.08)';
+  bg.lineWidth = 1;
+  for (const frac of [-0.52, -0.32, -0.14, 0.14, 0.32, 0.52]) {
+    bg.beginPath();
+    bg.moveTo(cx + w * frac * 0.35, topY);
+    bg.lineTo(cx + w * frac * 0.92, botY);
+    bg.stroke();
+  }
+  return c;
+}
+
 function drawBackground(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -293,36 +344,33 @@ function drawBackground(
   vDist: { dist: number; dir: number; moving: number },
   now: number,
 ): void {
-  const g = ctx.createRadialGradient(w / 2, h * 0.44, h * 0.05, w / 2, h * 0.44, Math.max(w, h) * 0.78);
-  g.addColorStop(0, '#3a2a1c');
-  g.addColorStop(1, '#080605');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  for (let i = 0; i < 6; i++) ctx.fillRect(w * (0.08 + i * 0.17), h * 0.1, w * 0.035, h * 0.6);
-
   const g3 = enemyGeom(L, h, 3).ground;
   const g2 = enemyGeom(L, h, 2).ground;
   const g1 = enemyGeom(L, h, 1).ground;
   const topY = g3 - h * 0.045;
   const botY = Math.min(h, g1 + h * 0.08);
   const cx = L.enemyX;
-  const floorG = ctx.createLinearGradient(0, topY, 0, botY);
-  floorG.addColorStop(0, 'rgba(12,9,7,0.72)');
-  floorG.addColorStop(0.5, 'rgba(24,18,12,0.52)');
-  floorG.addColorStop(1, 'rgba(8,6,5,0.78)');
-  ctx.fillStyle = floorG;
-  ctx.fillRect(0, topY, w, h - topY);
+  const k = Math.min(2, Math.max(1, ctx.getTransform().a || 1));
+  if (
+    combatBgCache === null ||
+    combatBgCache.w !== w ||
+    combatBgCache.h !== h ||
+    combatBgCache.k !== k ||
+    combatBgCache.cx !== cx ||
+    combatBgCache.topY !== topY ||
+    combatBgCache.botY !== botY
+  ) {
+    const built = buildCombatBg(w, h, k, cx, topY, botY);
+    combatBgCache = built === null ? null : { w, h, k, cx, topY, botY, c: built };
+  }
+  if (combatBgCache !== null) {
+    ctx.drawImage(combatBgCache.c, 0, 0, w, h);
+  } else {
+    ctx.fillStyle = '#18120c';
+    ctx.fillRect(0, 0, w, h);
+  }
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(201,160,82,0.08)';
-  ctx.lineWidth = 1;
-  for (const frac of [-0.52, -0.32, -0.14, 0.14, 0.32, 0.52]) {
-    ctx.beginPath();
-    ctx.moveTo(cx + w * frac * 0.35, topY);
-    ctx.lineTo(cx + w * frac * 0.92, botY);
-    ctx.stroke();
-  }
 
   const bands: { d: number; y: number; rx: number; ry: number }[] = [
     { d: 3, y: g3, rx: w * 0.19, ry: h * 0.017 },
@@ -1230,9 +1278,16 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const pad = 6 * s;
   const face = { x: r.x + pad, y: r.y + pad, w: r.h - pad * 2, h: r.h - pad * 2 };
   drawFaceFrame(ctx, face, h.hp, h.maxHp, now);
-  const hurt = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
-  const heal = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'heal');
-  const atk = latest(view.fx, (f) => f.target === 'enemy' && (f.kind === 'cast' || f.kind === 'hit' || f.kind === 'crit'));
+  let hurt: FxView | null = null;
+  let heal: FxView | null = null;
+  let atk: FxView | null = null;
+  for (let i = view.fx.length - 1; i >= 0; i--) {
+    const f = view.fx[i];
+    if (hurt === null && f.target === 'hero' && f.kind === 'hit') hurt = f;
+    if (heal === null && f.target === 'hero' && f.kind === 'heal') heal = f;
+    if (atk === null && f.target === 'enemy' && (f.kind === 'cast' || f.kind === 'hit' || f.kind === 'crit')) atk = f;
+    if (hurt !== null && heal !== null && atk !== null) break;
+  }
   drawHeroFace(ctx, face, {
     hp: h.hp,
     maxHp: h.maxHp,
@@ -3092,19 +3147,47 @@ function outlinedText(ctx: CanvasRenderingContext2D, str: string, x: number, y: 
 }
 
 /** 맞은 순간 화면 가장자리 붉은 테두리 (흐림 효과 없이 그라디언트 띠 4개) */
-function drawHurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, alpha: number): void {
+let hurtVigCache: { w: number; h: number; c: HTMLCanvasElement } | null = null;
+
+function buildHurtVignette(w: number, h: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g2 = c.getContext('2d');
+  if (g2 === null) return null;
   const band = Math.min(w, h) * 0.12;
   const edge = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number): void => {
-    const g = ctx.createLinearGradient(x0, y0, x1, y1);
-    g.addColorStop(0, `rgba(255,40,40,${alpha})`);
+    const g = g2.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, 'rgba(255,40,40,1)');
     g.addColorStop(1, 'rgba(255,40,40,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(rx, ry, rw, rh);
+    g2.fillStyle = g;
+    g2.fillRect(rx, ry, rw, rh);
   };
   edge(0, 0, 0, band, 0, 0, w, band);
   edge(0, h, 0, h - band, 0, h - band, w, band);
   edge(0, 0, band, 0, 0, 0, band, h);
   edge(w, 0, w - band, 0, w - band, 0, band, h);
+  return c;
+}
+
+function drawHurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, alpha: number): void {
+  if (alpha <= 0.005) return;
+  const rw = Math.max(1, Math.round(w));
+  const rh = Math.max(1, Math.round(h));
+  if (hurtVigCache === null || hurtVigCache.w !== rw || hurtVigCache.h !== rh) {
+    const built = buildHurtVignette(rw, rh);
+    hurtVigCache = built === null ? null : { w: rw, h: rh, c: built };
+  }
+  if (hurtVigCache !== null) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.drawImage(hurtVigCache.c, 0, 0, w, h);
+    ctx.restore();
+    return;
+  }
+  ctx.fillStyle = `rgba(255,40,40,${alpha * 0.35})`;
+  ctx.fillRect(0, 0, w, h);
 }
 
 // ---- 처음 보는 판정 설명 카드 ----------------------------------------------------
