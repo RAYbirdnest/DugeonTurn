@@ -4,9 +4,10 @@
 // ③ 출정 1판 축복·연마: 축복 출정 후 4판 재충전 (5판당 1회 = 10판 중 2판 가능)
 // ④ 암시장 미확인 보급 상자 3종: 상자별 최대 3개 · 10분당 +1 자동 입고 · 등급별 단계적 빛줄기 개봉
 import type { ClassId } from './sim/data';
-import { ITEM_BASES, makeArtifactItem, rollItemOf, type LootCtx } from './sim/items';
+import { isArtifactId } from './sim/artifacts';
+import { clampOption, isPlayableBase, ITEM_BASES, makeArtifactItem, OPTION_NAME, rollItemOf, type LootCtx } from './sim/items';
 import { jewelSetOfBase } from './sim/sets';
-import type { CampBonus, EquipSlot, Item, Rarity } from './sim/types';
+import type { CampBonus, EquipSlot, Item, ItemOption, OptionKey, Rarity } from './sim/types';
 
 const STORAGE_KEY = 'dungeonturn.goldSinks.v1';
 
@@ -198,6 +199,11 @@ export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId, equipme
   };
 }
 
+/** 이전 던전이 비정상 종료(창 닫기·새로고침)되어 정산되지 않은 보험·축복이 남아 있는지 */
+export function hasPendingInRunGoldSinks(gs: GoldSinksState): boolean {
+  return gs.inRunInsurance.length > 0 || gs.inRunBlessing !== null;
+}
+
 /** 던전 종료 시 정산: 사망 시 보험 장비 각 50% 회수 + 일반(비축복) 던전 완료 시 축복 재충전 -1 */
 export function settleRunGoldSinks(gs: GoldSinksState, escaped: boolean): { next: GoldSinksState; recovered: Item[]; lostCount: number; blessingReadyNow: boolean } {
   const recovered: Item[] = [];
@@ -304,7 +310,8 @@ const CRATE_EQUIP_IDS: readonly string[] = Object.keys(ITEM_BASES).filter((id) =
     sl !== 'material' &&
     sl !== 'pouch' &&
     sl !== 'gold' &&
-    jewelSetOfBase(id) === null
+    jewelSetOfBase(id) === null &&
+    isPlayableBase(ITEM_BASES[id])
   );
 });
 
@@ -397,21 +404,23 @@ function isBlessingId(v: unknown): v is BlessingId {
   return v === 'hone' || v === 'ward' || v === 'fortune';
 }
 
+function cleanSavedOption(raw: unknown): ItemOption | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const o = raw as Record<string, unknown>;
+  const key = o.key;
+  const value = o.value;
+  if (typeof key !== 'string' || !(key in OPTION_NAME)) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return clampOption({ key: key as OptionKey, value: Math.floor(value) });
+}
+
 function cleanOneSavedItem(raw: unknown): Item | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const x = raw as Record<string, unknown>;
   if (typeof x.baseId !== 'string' || !(x.baseId in ITEM_BASES)) return null;
   if (typeof x.rarity !== 'string' || !(x.rarity in INSURANCE_COST)) return null;
-  const opts = Array.isArray(x.options)
-    ? x.options
-        .filter((o): o is { key: string; value: number } => typeof o === 'object' && o !== null && typeof (o as Record<string, unknown>).key === 'string' && typeof (o as Record<string, unknown>).value === 'number')
-        .map((o) => ({ key: o.key as Item['options'][number]['key'], value: Math.floor(o.value) }))
-    : [];
-  const uqRaw = x.unique;
-  const unique =
-    typeof uqRaw === 'object' && uqRaw !== null && typeof (uqRaw as Record<string, unknown>).key === 'string' && typeof (uqRaw as Record<string, unknown>).value === 'number'
-      ? { key: (uqRaw as Record<string, unknown>).key as Item['options'][number]['key'], value: Math.floor((uqRaw as Record<string, unknown>).value as number) }
-      : null;
+  const opts = Array.isArray(x.options) ? x.options.map(cleanSavedOption).filter((o): o is ItemOption => o !== null) : [];
+  const unique = cleanSavedOption(x.unique);
   const out: Item = {
     id: typeof x.id === 'number' && Number.isFinite(x.id) ? Math.floor(x.id) : 1,
     baseId: x.baseId,
@@ -420,7 +429,7 @@ function cleanOneSavedItem(raw: unknown): Item | null {
     unique,
   };
   if (typeof x.name === 'string' && x.name.length > 0) out.name = x.name.slice(0, 40);
-  if (typeof x.artifactId === 'string' && x.artifactId.length > 0) out.artifactId = x.artifactId as Item['artifactId'];
+  if (isArtifactId(x.artifactId)) out.artifactId = x.artifactId;
   if (typeof x.rerollCount === 'number' && Number.isFinite(x.rerollCount) && x.rerollCount > 0) {
     out.rerollCount = Math.min(REROLL_MAX, Math.floor(x.rerollCount));
   }

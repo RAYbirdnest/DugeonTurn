@@ -9,7 +9,7 @@ import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partySt
 import { listingExpired } from './online/config';
 import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, stashMaxOf, type FacilityId } from './hideout';
-import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier } from './goldSinks';
+import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, emptyGoldSinks, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, hasPendingInRunGoldSinks, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier, type GoldSinksState } from './goldSinks';
 import { buildRevealStages, createWorkshopUi, drawGoldWorkshop, hitGoldWorkshop, isRevealDone, type RerollEntry, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo, type HideoutTab } from './render/hideout';
@@ -194,6 +194,9 @@ function setLatency(v: number): void {
 let latencyMs = settings.latencyMs;
 
 let profile: Profile = loadProfile();
+/** 골드 공방 상태 (보험·축복·암시장 상자) — createLobbyState가 참조하므로 먼저 초기화한다 */
+let goldSinks = loadGoldSinks();
+const workshopUi = createWorkshopUi();
 /** 지금 판의 던전 시드 (createLobbyState가 정한다) */
 let seed = 0;
 /** 로비에서는 phase === 'lobby'인 상태를 쓴다 (창고·장비 정리용) */
@@ -237,8 +240,6 @@ let invOpen = false;
 /** 의뢰 빠른 보기: 탐험 중 펼침 · 로비 창 [2026-12-13 QA] */
 let questTrackOpen = false;
 let questPopupOpen = false;
-let goldSinks = loadGoldSinks();
-const workshopUi = createWorkshopUi();
 
 function effectiveCampOf(p: Profile): CampBonus {
   return applyBlessingToCamp(campBonusOf(p.hideout, p.trainXp), goldSinks.activeBlessing);
@@ -257,16 +258,26 @@ function workshopInfo(now: number): WorkshopInfo {
   };
 }
 
+function closeGoldWorkshop(): void {
+  workshopUi.open = false;
+  workshopUi.reveal = null;
+}
+
 function openGoldWorkshop(): void {
   if (!isLobby()) return;
   newsUi.open = false;
   questPopupOpen = false;
+  primaryId = null;
   workshopUi.open = true;
   workshopUi.reveal = null;
 }
 
 function doReroll(entry: RerollEntry): void {
-  const it = entry.source === 'equip' && entry.slot !== undefined ? state.equipment[entry.slot] : entry.stashIndex !== undefined ? accessibleContainer(state)?.items[entry.stashIndex] : null;
+  const stash = accessibleContainer(state);
+  const it =
+    entry.source === 'equip' && entry.slot !== undefined
+      ? state.equipment[entry.slot]
+      : stash?.items.find((x) => x.id === entry.item.id) ?? (entry.stashIndex !== undefined ? stash?.items[entry.stashIndex] : null);
   if (it === null || it === undefined || !canRerollItem(it)) return;
   const cost = nextRerollCost(it);
   if (cost === null) {
@@ -289,6 +300,7 @@ function doReroll(entry: RerollEntry): void {
     saveGoldSinks(goldSinks);
     recomputeHero(state);
   }
+  workshopUi.selId = it.id;
   saveLobby();
   haptic('ok');
   toast(`🎲 ${itemTitle(it)} 옵션 재감정 완료! (${it.rerollCount}/${REROLL_MAX}회 · -${cost.toLocaleString('ko-KR')}G)`, 'gold');
@@ -397,9 +409,9 @@ function doOpenCrate(tier: CrateTier): void {
     stashFullToast();
     return;
   }
-  const rolled = rollCrateItem(tier, state.nextItemId);
-  const added = addToStash(() => {
-    state.nextItemId = rolled.nextItemId;
+  const added = addToStash((c) => {
+    const rolled = rollCrateItem(tier, c.nextItemId);
+    c.nextItemId = rolled.nextItemId;
     return rolled.item;
   });
   if (added === null) return;
@@ -421,19 +433,18 @@ function onWorkshopDown(x: number, y: number): void {
   const hit = hitGoldWorkshop(cssW, cssH, workshopUi, workshopInfo(performance.now()), x, y);
   switch (hit.kind) {
     case 'close':
-      workshopUi.open = false;
-      workshopUi.reveal = null;
+      closeGoldWorkshop();
       return;
     case 'tab':
       workshopUi.tab = hit.tab;
-      workshopUi.selIdx = 0;
+      workshopUi.selId = null;
       workshopUi.page = 0;
       return;
     case 'rerollSel':
-      workshopUi.selIdx = hit.index;
+      workshopUi.selId = hit.itemId;
       return;
     case 'rerollPage':
-      workshopUi.page = Math.max(0, workshopUi.page + hit.delta);
+      workshopUi.page = hit.page;
       return;
     case 'rerollDo':
       doReroll(hit.entry);
@@ -598,6 +609,7 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   lastHp = -1;
   mapOpen = false;
   invOpen = false;
+  closeGoldWorkshop();
   inv = createInvUi();
   inv.sort = sortFromString(settings.stashSort);
   merch = { ...createMerchUi(), merchant: merch.merchant };
@@ -2029,6 +2041,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (isLobby() && e.code === 'KeyJ' && !newsUi.open && document.activeElement?.tagName !== 'INPUT') {
+    closeGoldWorkshop();
     questPopupOpen = true;
     return;
   }
@@ -2365,7 +2378,10 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     else if (chrome.kind === 'fullscreen') toggleFullscreen();
     else if (chrome.kind === 'options') setLobbyTab(lobbyTab === 'options' ? 'home' : 'options');
     else if (chrome.kind === 'news') openNews();
-    else if (chrome.kind === 'quest') questPopupOpen = true;
+    else if (chrome.kind === 'quest') {
+      closeGoldWorkshop();
+      questPopupOpen = true;
+    }
     else setLobbyTab('home');
     return;
   }
@@ -2531,8 +2547,10 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     xpBoost: profile.xpBoost,
     hideoutLine: hideoutLine(),
     canClaimSupply: canClaimSupply(profile, h.classId),
-    workshopNote: goldWorkshopSummary(goldSinks, h.classId, state.equipment).text,
-    workshopActive: goldWorkshopSummary(goldSinks, h.classId, state.equipment).active,
+    ...(() => {
+      const ws = goldWorkshopSummary(goldSinks, h.classId, state.equipment);
+      return { workshopNote: ws.text, workshopActive: ws.active };
+    })(),
   };
 }
 
@@ -2786,6 +2804,8 @@ function onOptionsDown(x: number, y: number): void {
         }
         profile = emptyProfile();
         saveProfile(profile);
+        goldSinks = emptyGoldSinks();
+        saveGoldSinks(goldSinks);
         openLobby(profile.lastClass, 'options');
         toast('모든 기록을 초기화했다', 'info');
       });
@@ -2809,6 +2829,8 @@ function onOptionsDown(x: number, y: number): void {
           if (r === null) return;
           profile = emptyProfile();
           saveProfile(profile);
+          goldSinks = emptyGoldSinks();
+          saveGoldSinks(goldSinks);
           openLobby(profile.lastClass, 'home');
           toast('탈퇴했다: 계정과 서버 기록을 지웠다', 'info');
         });
@@ -2841,6 +2863,8 @@ function resetClass(): void {
 function setLobbyTab(tab: LobbyTab): void {
   if (tab !== lobbyTab) tabChangedAt = performance.now();
   lobbyTab = tab;
+  primaryId = null;
+  closeGoldWorkshop();
   closePopup(inv);
   if (tab === 'trade' && account !== null) void refreshListings();
   if (tab === 'social' && socialUi.view === 'duel') maybeRefreshDuelists();
@@ -3928,9 +3952,32 @@ document.addEventListener('webkitfullscreenchange', () => {
 });
 resize();
 
+// 이전 던전이 창 닫기·새로고침으로 중단됐다면 잔류 보험(50% 회수)·축복을 사망 종료로 정산한다
+let startupSettleMsg: { text: string; kind: ToastKind } | null = null;
+if (hasPendingInRunGoldSinks(goldSinks)) {
+  const settled = settleRunGoldSinks(goldSinks, false);
+  goldSinks = settled.next;
+  saveGoldSinks(goldSinks);
+  if (settled.recovered.length > 0) {
+    profile = { ...profile, stash: [...profile.stash, ...settled.recovered] };
+    saveProfile(profile);
+    const names = settled.recovered.map((it) => itemTitle(it)).join(', ');
+    startupSettleMsg = {
+      text: `🛡 중단된 판 장비 보험 정산 (${INSURANCE_RECOVERY_PCT}%): ${settled.recovered.length}개 창고 귀환 (${names})${settled.lostCount > 0 ? ` · ${settled.lostCount}개 소실` : ''}`,
+      kind: 'gold',
+    };
+  } else if (settled.lostCount > 0) {
+    startupSettleMsg = {
+      text: `🛡 중단된 판 장비 보험 정산 (${INSURANCE_RECOVERY_PCT}%): ${settled.lostCount}개 회수 실패`,
+      kind: 'err',
+    };
+  }
+}
+
 const urlClass = params.get('class');
 if (urlClass !== null && PLAYABLE_CLASSES.includes(urlClass as ClassId) && urlClass !== state.hero.classId) openLobby(urlClass as ClassId, 'gear');
 else openLobby(state.hero.classId, lobbyTab);
+if (startupSettleMsg !== null) toast(startupSettleMsg.text, startupSettleMsg.kind);
 
 function frame(now: number): void {
   const rawDt = Math.max(0, now - lastFrame);
@@ -4717,6 +4764,8 @@ function markNewsSeen(tab: NewsTab): void {
 }
 
 function openNews(tab?: NewsTab): void {
+  closeGoldWorkshop();
+  primaryId = null;
   const t = tab ?? (unseenNotice() ? 'notice' : 'patch');
   newsUi = { ...newsUi, open: true, tab: t, scroll: 0, drag: null };
   markNewsSeen(t);
@@ -5095,6 +5144,7 @@ function onSocialDown(x: number, y: number): void {
 /** 결투 시작: 로비 상태는 맡겨 두고, 상대 고스트와 거리 1에서 바로 붙는다 */
 function startDuel(card: DuelCard): void {
   if (!isLobby() || duelCtx !== null) return;
+  closeGoldWorkshop();
   saveLobby();
   const lobby = state;
   const classId = state.hero.classId;
@@ -5160,6 +5210,7 @@ function startTraining(): void {
     haptic('err');
     return;
   }
+  closeGoldWorkshop();
   saveLobby();
   const lobby = state;
   const classId = state.hero.classId;
@@ -5291,6 +5342,8 @@ interface GuestRun {
   leader: string;
   /** 입장 전 기록 (판이 취소되면 이것으로 되돌린다) */
   preRun: Profile;
+  /** 입장 전 골드 공방 상태 (보험·축복 원복용) */
+  preGoldSinks: GoldSinksState;
   stashLeft: Item[];
   deadline: number;
   lastDir: Dir | null;
@@ -5845,6 +5898,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     return no(`길잡이 비용 ${fee}골드가 모자란다`);
   }
   setCamp(state, effectiveCampOf(profile));
+  const preGoldSinks = goldSinks;
   const usedBless = goldSinks.activeBlessing;
   goldSinks = commitRunGoldSinks(goldSinks, state.hero.classId, state.equipment);
   saveGoldSinks(goldSinks);
@@ -5870,7 +5924,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     bag: state.bag.map((e) => e.item),
     pocket: state.pocket.map((e) => e.item),
   };
-  guest = { run, stage: 'joining', leader: p.leader, preRun, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastDir: null };
+  guest = { run, stage: 'joining', leader: p.leader, preRun, preGoldSinks, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastDir: null };
   profile = onEnter(profile, state);
   if (fee > 0) {
     profile = { ...profile, gold: profile.gold - fee };
@@ -5975,6 +6029,8 @@ function guestAbort(msg: string): void {
   }
   profile = g.preRun;
   saveProfile(profile);
+  goldSinks = g.preGoldSinks;
+  saveGoldSinks(goldSinks);
   openLobby(profile.lastClass, 'home');
   toast(`${msg} · 들고 간 것은 그대로 돌려받았다`, 'err');
 }
@@ -6016,6 +6072,16 @@ function leaveNow(): void {
   openLobby(state.hero.classId, wasDead ? 'home' : 'gear');
   syncLink();
 }
+
+// 창 포커스 이탈(확인창·알림·탭 전환 등) 시 포인터·키 고착을 방지한다
+window.addEventListener('blur', () => {
+  primaryId = null;
+  pointer = null;
+  pad = null;
+  held.length = 0;
+  newsUi.drag = null;
+  pointerUp(true);
+});
 
 // 판 도중에 창을 닫으려 하면 브라우저가 한 번 더 묻는다 (혼자: 사망과 같음 / 방장: 미궁이 닫힘)
 window.addEventListener('beforeunload', (e) => {
