@@ -624,8 +624,8 @@ export function drawMeleeDefenseOverlay(
           : '🛡 방패 각도 막기 · 방패를 황금 박스로 드래그'
       : cur.classId === 'barbarian'
         ? c.type === 'swap'
-          ? '⚔ 스왑 가로베기 · 파란 선 베기 또는 R'
-          : `⚔ 정면 가로베기 · 붉은 궤적 ${cur.slashes.length}줄 베어 끊기`
+          ? '⚔ 스왑 가로베기 · 화살표 방향으로 파란 선 베기 또는 R'
+          : `⚔ 정면 가로베기 · 화살표 방향으로 붉은 선 ${cur.slashes.length}줄 베기`
         : c.type === 'swap'
           ? '🗡 그림자 스왑 · 파란 발판 밟기 또는 R'
           : `🗡 그림자 스텝 · 보라 사각지대 ${cur.pads.length}곳 밟기`;
@@ -731,21 +731,83 @@ export function drawMeleeDefenseOverlay(
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
-        // 가로베기 방향 십자 안내
+        // 가로베기 파훼 방향 화살표 가이드 (궤적에 수직으로 가로지르는 명확한 시작→끝 화살표)
         const dx = p2.x - p1.x;
         const dy = p2.y - p1.y;
         const len = Math.max(1, Math.hypot(dx, dy));
-        const nx = (-dy / len) * 20 * s;
-        const ny = (dx / len) * 20 * s;
-        ctx.setLineDash([4 * s, 3 * s]);
-        ctx.strokeStyle = '#ffd27a';
-        ctx.lineWidth = 1.8 * s;
+        let ux = -dy / len;
+        let uy = dx / len;
+        // 직관적인 긋기 방향 통일: 수평 성분 우세 시 좌→우, 수직 성분 우세 시 위→아래
+        if (Math.abs(ux) >= Math.abs(uy)) {
+          if (ux < 0) {
+            ux = -ux;
+            uy = -uy;
+          }
+        } else if (uy < 0) {
+          ux = -ux;
+          uy = -uy;
+        }
+        const halfSpan = Math.max(28 * s, Math.min(42 * s, minDim * 0.32));
+        const sx = mx - ux * halfSpan;
+        const sy = my - uy * halfSpan;
+        const ex = mx + ux * halfSpan;
+        const ey = my + uy * halfSpan;
+        const ang = Math.atan2(uy, ux);
+        const guideCol = sl.swap === true ? '#9ad2ff' : '#ffd86b';
+
+        // 점선 절단 가이드 선
+        ctx.setLineDash([5 * s, 4 * s]);
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 2.4 * s;
         ctx.beginPath();
-        ctx.moveTo(mx - nx, my - ny);
-        ctx.lineTo(mx + nx, my + ny);
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 시작점 원
+        ctx.fillStyle = guideCol;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.6 * s, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 끝점 선명한 채움 화살촉(▶)
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#fff5cc';
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 1.6 * s;
+        ctx.beginPath();
+        ctx.moveTo(8 * s, 0);
+        ctx.lineTo(-6 * s, -6.5 * s);
+        ctx.lineTo(-3 * s, 0);
+        ctx.lineTo(-6 * s, 6.5 * s);
+        ctx.closePath();
+        ctx.fill();
         ctx.stroke();
         ctx.restore();
-        drawText(ctx, sl.swap === true ? '⇄' : '✂', mx, my, 13 * s, '#fff0c4', 'center', true, 'middle', 16);
+
+        // 시작→끝으로 반복 이동하는 긋기 셰브론 애니메이션
+        const prog = ((realMs + sl.id * 180) % 720) / 720;
+        const ax = sx + (ex - sx) * prog;
+        const ay = sy + (ey - sy) * prog;
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(ang);
+        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.95;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.6 * s;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-4 * s, -6 * s);
+        ctx.lineTo(4 * s, 0);
+        ctx.lineTo(-4 * s, 6 * s);
+        ctx.stroke();
+        ctx.restore();
+        ctx.restore();
+        drawText(ctx, sl.swap === true ? '⇄' : '✂', sx - ux * 9 * s, sy - uy * 9 * s, 11 * s, '#fff0c4', 'center', true, 'middle', 14);
       }
     }
     if (cur.slashTrail.length >= 2) {

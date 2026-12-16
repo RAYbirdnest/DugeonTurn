@@ -106,8 +106,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     groggy: {
       wait: '무력화를 모두 깎아 적을 그로기로 만들면 피니시 시연이 뜹니다!',
-      ready: '그로기! 황금 원을 꾹 눌러 차징한 뒤 오른쪽으로 그어 승리의 일격!',
-      demoLabel: '꾹 누르기 → 오른쪽 긋기!',
+      ready: '그로기! 황금 원 안을 꾹 눌러 차징한 뒤 원 밖으로 그어 승리의 일격!',
+      demoLabel: '원 안 꾹 누르기 → 원 밖으로!',
     },
   },
   barbarian: {
