@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 ab844d7 (v0.74). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21926줄
+# neon-context-02-render.txt · 코드 기준 커밋 b19e1c5 (v0.75). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 22168줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -94,7 +94,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3366줄) =====
+===== FILE: src/render/combat.ts (3449줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -315,12 +315,29 @@ function text(
   ctx.fillText(str, x, y);
 }
 
+let panelGradCtx: CanvasRenderingContext2D | null = null;
+const panelGradCache = new Map<string, CanvasGradient>();
+
+function panelGrad(ctx: CanvasRenderingContext2D, y: number, h: number, alpha: number): CanvasGradient {
+  if (panelGradCtx !== ctx) {
+    panelGradCtx = ctx;
+    panelGradCache.clear();
+  }
+  const key = `${Math.round(y)}:${Math.round(h)}:${alpha}`;
+  let g = panelGradCache.get(key);
+  if (g === undefined) {
+    g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, `rgba(40,32,24,${alpha})`);
+    g.addColorStop(1, `rgba(14,11,8,${alpha})`);
+    if (panelGradCache.size >= 48) panelGradCache.clear();
+    panelGradCache.set(key, g);
+  }
+  return g;
+}
+
 function panel(ctx: CanvasRenderingContext2D, r: Rect, alpha = 0.6, border = 'rgba(168,131,76,0.45)'): void {
   ctx.save();
-  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  g.addColorStop(0, `rgba(40,32,24,${alpha})`);
-  g.addColorStop(1, `rgba(14,11,8,${alpha})`);
-  ctx.fillStyle = g;
+  ctx.fillStyle = panelGrad(ctx, r.y, r.h, alpha);
   roundRect(ctx, r.x, r.y, r.w, r.h, 4);
   ctx.fill();
   ctx.strokeStyle = 'rgba(0,0,0,0.6)';
@@ -380,6 +397,40 @@ function weaponRangeStatus(h: Hero, dist: number): { tone: 'optimal' | 'penalty'
   return { tone: 'out', color: '#b0a283', label: '사거리 밖 · ▲ 다가가기', mult: 0 };
 }
 
+let combatBgCache: { w: number; h: number; k: number; cx: number; topY: number; botY: number; c: HTMLCanvasElement } | null = null;
+
+function buildCombatBg(w: number, h: number, k: number, cx: number, topY: number, botY: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.floor(w * k));
+  c.height = Math.max(1, Math.floor(h * k));
+  const bg = c.getContext('2d');
+  if (bg === null) return null;
+  bg.scale(k, k);
+  const g = bg.createRadialGradient(w / 2, h * 0.44, h * 0.05, w / 2, h * 0.44, Math.max(w, h) * 0.78);
+  g.addColorStop(0, '#3a2a1c');
+  g.addColorStop(1, '#080605');
+  bg.fillStyle = g;
+  bg.fillRect(0, 0, w, h);
+  bg.fillStyle = 'rgba(255,255,255,0.03)';
+  for (let i = 0; i < 6; i++) bg.fillRect(w * (0.08 + i * 0.17), h * 0.1, w * 0.035, h * 0.6);
+  const floorG = bg.createLinearGradient(0, topY, 0, botY);
+  floorG.addColorStop(0, 'rgba(12,9,7,0.72)');
+  floorG.addColorStop(0.5, 'rgba(24,18,12,0.52)');
+  floorG.addColorStop(1, 'rgba(8,6,5,0.78)');
+  bg.fillStyle = floorG;
+  bg.fillRect(0, topY, w, h - topY);
+  bg.strokeStyle = 'rgba(201,160,82,0.08)';
+  bg.lineWidth = 1;
+  for (const frac of [-0.52, -0.32, -0.14, 0.14, 0.32, 0.52]) {
+    bg.beginPath();
+    bg.moveTo(cx + w * frac * 0.35, topY);
+    bg.lineTo(cx + w * frac * 0.92, botY);
+    bg.stroke();
+  }
+  return c;
+}
+
 function drawBackground(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -390,36 +441,33 @@ function drawBackground(
   vDist: { dist: number; dir: number; moving: number },
   now: number,
 ): void {
-  const g = ctx.createRadialGradient(w / 2, h * 0.44, h * 0.05, w / 2, h * 0.44, Math.max(w, h) * 0.78);
-  g.addColorStop(0, '#3a2a1c');
-  g.addColorStop(1, '#080605');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  for (let i = 0; i < 6; i++) ctx.fillRect(w * (0.08 + i * 0.17), h * 0.1, w * 0.035, h * 0.6);
-
   const g3 = enemyGeom(L, h, 3).ground;
   const g2 = enemyGeom(L, h, 2).ground;
   const g1 = enemyGeom(L, h, 1).ground;
   const topY = g3 - h * 0.045;
   const botY = Math.min(h, g1 + h * 0.08);
   const cx = L.enemyX;
-  const floorG = ctx.createLinearGradient(0, topY, 0, botY);
-  floorG.addColorStop(0, 'rgba(12,9,7,0.72)');
-  floorG.addColorStop(0.5, 'rgba(24,18,12,0.52)');
-  floorG.addColorStop(1, 'rgba(8,6,5,0.78)');
-  ctx.fillStyle = floorG;
-  ctx.fillRect(0, topY, w, h - topY);
+  const k = Math.min(2, Math.max(1, ctx.getTransform().a || 1));
+  if (
+    combatBgCache === null ||
+    combatBgCache.w !== w ||
+    combatBgCache.h !== h ||
+    combatBgCache.k !== k ||
+    combatBgCache.cx !== cx ||
+    combatBgCache.topY !== topY ||
+    combatBgCache.botY !== botY
+  ) {
+    const built = buildCombatBg(w, h, k, cx, topY, botY);
+    combatBgCache = built === null ? null : { w, h, k, cx, topY, botY, c: built };
+  }
+  if (combatBgCache !== null) {
+    ctx.drawImage(combatBgCache.c, 0, 0, w, h);
+  } else {
+    ctx.fillStyle = '#18120c';
+    ctx.fillRect(0, 0, w, h);
+  }
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(201,160,82,0.08)';
-  ctx.lineWidth = 1;
-  for (const frac of [-0.52, -0.32, -0.14, 0.14, 0.32, 0.52]) {
-    ctx.beginPath();
-    ctx.moveTo(cx + w * frac * 0.35, topY);
-    ctx.lineTo(cx + w * frac * 0.92, botY);
-    ctx.stroke();
-  }
 
   const bands: { d: number; y: number; rx: number; ry: number }[] = [
     { d: 3, y: g3, rx: w * 0.19, ry: h * 0.017 },
@@ -1327,9 +1375,16 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   const pad = 6 * s;
   const face = { x: r.x + pad, y: r.y + pad, w: r.h - pad * 2, h: r.h - pad * 2 };
   drawFaceFrame(ctx, face, h.hp, h.maxHp, now);
-  const hurt = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'hit');
-  const heal = latest(view.fx, (f) => f.target === 'hero' && f.kind === 'heal');
-  const atk = latest(view.fx, (f) => f.target === 'enemy' && (f.kind === 'cast' || f.kind === 'hit' || f.kind === 'crit'));
+  let hurt: FxView | null = null;
+  let heal: FxView | null = null;
+  let atk: FxView | null = null;
+  for (let i = view.fx.length - 1; i >= 0; i--) {
+    const f = view.fx[i];
+    if (hurt === null && f.target === 'hero' && f.kind === 'hit') hurt = f;
+    if (heal === null && f.target === 'hero' && f.kind === 'heal') heal = f;
+    if (atk === null && f.target === 'enemy' && (f.kind === 'cast' || f.kind === 'hit' || f.kind === 'crit')) atk = f;
+    if (hurt !== null && heal !== null && atk !== null) break;
+  }
   drawHeroFace(ctx, face, {
     hp: h.hp,
     maxHp: h.maxHp,
@@ -3189,19 +3244,47 @@ function outlinedText(ctx: CanvasRenderingContext2D, str: string, x: number, y: 
 }
 
 /** 맞은 순간 화면 가장자리 붉은 테두리 (흐림 효과 없이 그라디언트 띠 4개) */
-function drawHurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, alpha: number): void {
+let hurtVigCache: { w: number; h: number; c: HTMLCanvasElement } | null = null;
+
+function buildHurtVignette(w: number, h: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g2 = c.getContext('2d');
+  if (g2 === null) return null;
   const band = Math.min(w, h) * 0.12;
   const edge = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number): void => {
-    const g = ctx.createLinearGradient(x0, y0, x1, y1);
-    g.addColorStop(0, `rgba(255,40,40,${alpha})`);
+    const g = g2.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, 'rgba(255,40,40,1)');
     g.addColorStop(1, 'rgba(255,40,40,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(rx, ry, rw, rh);
+    g2.fillStyle = g;
+    g2.fillRect(rx, ry, rw, rh);
   };
   edge(0, 0, 0, band, 0, 0, w, band);
   edge(0, h, 0, h - band, 0, h - band, w, band);
   edge(0, 0, band, 0, 0, 0, band, h);
   edge(w, 0, w - band, 0, w - band, 0, band, h);
+  return c;
+}
+
+function drawHurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, alpha: number): void {
+  if (alpha <= 0.005) return;
+  const rw = Math.max(1, Math.round(w));
+  const rh = Math.max(1, Math.round(h));
+  if (hurtVigCache === null || hurtVigCache.w !== rw || hurtVigCache.h !== rh) {
+    const built = buildHurtVignette(rw, rh);
+    hurtVigCache = built === null ? null : { w: rw, h: rh, c: built };
+  }
+  if (hurtVigCache !== null) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.drawImage(hurtVigCache.c, 0, 0, w, h);
+    ctx.restore();
+    return;
+  }
+  ctx.fillStyle = `rgba(255,40,40,${alpha * 0.35})`;
+  ctx.fillRect(0, 0, w, h);
 }
 
 // ---- 처음 보는 판정 설명 카드 ----------------------------------------------------
@@ -9704,7 +9787,7 @@ export function merchFxPoint(w: number, h: number): { x: number; y: number; s: n
 }
 
 
-===== FILE: src/render/lobbyBg.ts (81줄) =====
+===== FILE: src/render/lobbyBg.ts (102줄) =====
 /// <reference types="vite/client" />
 // 로비 선술집 배경 일러스트 로더·렌더러 (public/assets/bg/lobby_tavern.webp).
 // 앱 시작 시 미리 불러와 cover 비율로 화면을 채우고, 위로 떠오르는 따뜻한 불씨를 얹는다.
@@ -9712,6 +9795,30 @@ export function merchFxPoint(w: number, h: number): { x: number; y: number; s: n
 
 let status: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
 let img: HTMLImageElement | null = null;
+let bgCache: { w: number; h: number; k: number; c: HTMLCanvasElement } | null = null;
+
+function buildLobbyBgCache(source: HTMLImageElement, w: number, h: number, k: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.floor(w * k));
+  c.height = Math.max(1, Math.floor(h * k));
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  g.scale(k, k);
+  const iw = source.naturalWidth;
+  const ih = source.naturalHeight;
+  const scale = Math.max(w / iw, h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  g.imageSmoothingEnabled = true;
+  g.drawImage(source, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  const vig = g.createRadialGradient(w * 0.45, h * 0.48, Math.min(w, h) * 0.22, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+  vig.addColorStop(0, 'rgba(10,7,4,0.10)');
+  vig.addColorStop(1, 'rgba(6,4,3,0.48)');
+  g.fillStyle = vig;
+  g.fillRect(0, 0, w, h);
+  return c;
+}
 
 /** GitHub Pages 하위 경로와 캐시 무효화를 반영한 로비 배경 주소 */
 export function lobbyBgUrl(): string {
@@ -9749,24 +9856,21 @@ export function drawLobbyBg(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (status === 'idle') preloadLobbyBg();
   if (status !== 'ready' || img === null) return false;
 
-  const iw = img.naturalWidth;
-  const ih = img.naturalHeight;
-  const scale = Math.max(w / iw, h / ih);
-  const dw = iw * scale;
-  const dh = ih * scale;
-  const dx = (w - dw) / 2;
-  const dy = (h - dh) / 2;
-
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(img, dx, dy, dw, dh);
-  // 로비 UI 가독성을 위해 상단·가장자리에 은은한 어둠을 한 번 더 깐다
-  const vig = ctx.createRadialGradient(w * 0.45, h * 0.48, Math.min(w, h) * 0.22, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
-  vig.addColorStop(0, 'rgba(10,7,4,0.10)');
-  vig.addColorStop(1, 'rgba(6,4,3,0.48)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
+  const k = Math.min(2, Math.max(1, ctx.getTransform().a || 1));
+  if (bgCache === null || bgCache.w !== w || bgCache.h !== h || bgCache.k !== k) {
+    const built = buildLobbyBgCache(img, w, h, k);
+    bgCache = built === null ? null : { w, h, k, c: built };
+  }
+  if (bgCache !== null) {
+    ctx.drawImage(bgCache.c, 0, 0, w, h);
+  } else {
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    const scale = Math.max(w / iw, h / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  }
 
   if (embers) {
     ctx.save();
@@ -12574,7 +12678,7 @@ export function hitMaintenance(w: number, h: number, x: number, y: number): 'new
 }
 
 
-===== FILE: src/render/overlays.ts (300줄) =====
+===== FILE: src/render/overlays.ts (355줄) =====
 // 지도, 페이즈 배지
 import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { DIFFICULTY_LABEL } from '../sim/data';
@@ -12631,6 +12735,56 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
 
 // ---- 지도 ------------------------------------------------------------------
 
+let mapTileCache: { seed: number; width: number; height: number; ts: number; exploredCount: number; doorHash: number; c: HTMLCanvasElement } | null = null;
+
+function mapTilesCanvas(state: GameState, ts: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  let exploredCount = 0;
+  let doorHash = 0;
+  const n = state.width * state.height;
+  for (let i = 0; i < n; i++) {
+    if (state.explored[i] === 0) continue;
+    exploredCount++;
+    if (state.tiles[i] === TILE_DOOR) doorHash = ((doorHash * 31) ^ i) | 0;
+  }
+  if (
+    mapTileCache !== null &&
+    mapTileCache.seed === state.seed &&
+    mapTileCache.width === state.width &&
+    mapTileCache.height === state.height &&
+    mapTileCache.ts === ts &&
+    mapTileCache.exploredCount === exploredCount &&
+    mapTileCache.doorHash === doorHash
+  ) {
+    return mapTileCache.c;
+  }
+  const c =
+    mapTileCache !== null && mapTileCache.width === state.width && mapTileCache.height === state.height && mapTileCache.ts === ts
+      ? mapTileCache.c
+      : document.createElement('canvas');
+  const cw = state.width * ts;
+  const ch = state.height * ts;
+  if (c.width !== cw || c.height !== ch) {
+    c.width = cw;
+    c.height = ch;
+  }
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  g.clearRect(0, 0, cw, ch);
+  for (let y = 0; y < state.height; y++) {
+    const row = y * state.width;
+    for (let x = 0; x < state.width; x++) {
+      const i = row + x;
+      if (state.explored[i] === 0) continue;
+      const t = state.tiles[i];
+      g.fillStyle = t === TILE_DOOR ? '#c08a30' : t === TILE_WALL ? '#2a2219' : '#6a5a44';
+      g.fillRect(x * ts, y * ts, ts, ts);
+    }
+  }
+  mapTileCache = { seed: state.seed, width: state.width, height: state.height, ts, exploredCount, doorHash, c };
+  return c;
+}
+
 /** 현재 위치는 정확히, 지나간 길은 탐험 기록으로, 탈출구는 대략적인 원으로만 보여준다. 게임은 멈추지 않는다 */
 export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, realMs: number): void {
   ctx.fillStyle = 'rgba(8,6,4,0.93)';
@@ -12642,13 +12796,18 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
 
   text(ctx, fit(ctx, `지도 · ${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w - 24, 15, true, false, 18), w / 2, Math.max(8, oy - 46), 15, '#ece0c2', 'center', true, 18);
 
-  for (let y = 0; y < state.height; y++) {
-    for (let x = 0; x < state.width; x++) {
-      const i = y * state.width + x;
-      if (state.explored[i] === 0) continue;
-      const wall = state.tiles[i] === TILE_WALL;
-      ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : '#6a5a44';
-      ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
+  const tileLayer = mapTilesCanvas(state, ts);
+  if (tileLayer !== null) {
+    ctx.drawImage(tileLayer, ox, oy);
+  } else {
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        const i = y * state.width + x;
+        if (state.explored[i] === 0) continue;
+        const wall = state.tiles[i] === TILE_WALL;
+        ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : '#6a5a44';
+        ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
+      }
     }
   }
   // 저주의 안개 (원형 자기장)와 다음 안전 구역
@@ -12876,7 +13035,7 @@ export function drawFullscreenButton(ctx: CanvasRenderingContext2D, r: Rect, isF
 }
 
 
-===== FILE: src/render/portrait.ts (871줄) =====
+===== FILE: src/render/portrait.ts (916줄) =====
 // 포트레이트: 직업 5종·상인 3종 손그림 WebP 일러스트 우선 렌더링 + 체력 단계별 핏빛 비네트·피격/회복·쓰러짐 연출.
 // 일러스트 파일 로드 실패 시에만 24×24 픽셀 도트로 폴백한다.
 import type { MerchantId } from '../merchants';
@@ -13129,6 +13288,29 @@ const WOUNDS: readonly (readonly (readonly [number, number, string])[])[] = [
   [[9, 16, 'r'], [9, 17, 'r'], [10, 18, 'R'], [14, 16, 'R'], [14, 17, 'r'], [15, 17, 'r'], [13, 17, 'r'], [13, 18, 'r'], [8, 11, 'v'], [16, 14, 'r'], [16, 15, 'R'], [10, 19, 'r']],
 ];
 
+const bloodVigCache = new Map<number, HTMLCanvasElement>();
+
+/** 체력 손상 단계(1~4) 핏빛 비네트 64×64 오프스크린 캐시 (매 프레임 createRadialGradient 제거) */
+function bloodVignetteTex(stage: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || stage < 1 || stage > 4) return null;
+  let c = bloodVigCache.get(stage);
+  if (c === undefined) {
+    c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g !== null) {
+      const vig = g.createRadialGradient(32, 32, 64 * 0.72 * 0.35, 32, 32, 64 * 0.72);
+      vig.addColorStop(0, 'rgba(140, 12, 16, 0)');
+      vig.addColorStop(1, `rgba(155, 14, 18, ${(0.12 * stage).toFixed(2)})`);
+      g.fillStyle = vig;
+      g.fillRect(0, 0, 64, 64);
+    }
+    bloodVigCache.set(stage, c);
+  }
+  return c;
+}
+
 /** 플레이어 얼굴: WebP 손그림 일러스트 우선 렌더링 + 체력 단계별 핏빛 비네트·피격/회복·쓰러짐 연출 */
 export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFaceState): void {
   const cls: ClassId = st.classId ?? 'warrior';
@@ -13166,14 +13348,13 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
       ctx.fillStyle = 'rgba(10, 8, 12, 0.24)';
       ctx.fillRect(r.x, r.y, r.w, r.h);
     } else if (stage >= 1) {
-      const cx = r.x + r.w * 0.5;
-      const cy = r.y + r.h * 0.5;
-      const rad = Math.max(r.w, r.h) * 0.72;
-      const vig = ctx.createRadialGradient(cx, cy, rad * 0.35, cx, cy, rad);
-      vig.addColorStop(0, 'rgba(140, 12, 16, 0)');
-      vig.addColorStop(1, `rgba(155, 14, 18, ${(0.12 * stage).toFixed(2)})`);
-      ctx.fillStyle = vig;
-      ctx.fillRect(r.x, r.y, r.w, r.h);
+      const tex = bloodVignetteTex(stage);
+      if (tex !== null) {
+        ctx.drawImage(tex, r.x, r.y, r.w, r.h);
+      } else {
+        ctx.fillStyle = `rgba(155, 14, 18, ${(0.08 * stage).toFixed(2)})`;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+      }
     }
 
     if (flinch) {
@@ -13404,14 +13585,37 @@ function ensureGoblinPortrait(): HTMLImageElement | null {
   return null;
 }
 
+let goblinBgCache: HTMLCanvasElement | null | undefined;
+
+function goblinBgTex(): HTMLCanvasElement | null {
+  if (goblinBgCache !== undefined) return goblinBgCache;
+  goblinBgCache = null;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (g !== null) {
+    const bg = g.createRadialGradient(64 * 0.45, 64 * 0.35, 64 * 0.08, 32, 32, 64 * 0.72);
+    bg.addColorStop(0, '#3a2c1a');
+    bg.addColorStop(1, '#140f0a');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 64, 64);
+    goblinBgCache = c;
+  }
+  return goblinBgCache;
+}
+
 /** 던전 내 고블린 상인 초상화 프레임 (namedGoblin.webp 일러스트 크롭) */
 export function drawGoblinMerchantFace(ctx: CanvasRenderingContext2D, r: Rect): void {
   ctx.save();
-  const bg = ctx.createRadialGradient(r.x + r.w * 0.45, r.y + r.h * 0.35, r.w * 0.08, r.x + r.w * 0.5, r.y + r.h * 0.5, r.w * 0.72);
-  bg.addColorStop(0, '#3a2c1a');
-  bg.addColorStop(1, '#140f0a');
-  ctx.fillStyle = bg;
-  ctx.fillRect(r.x, r.y, r.w, r.h);
+  const bgTex = goblinBgTex();
+  if (bgTex !== null) {
+    ctx.drawImage(bgTex, r.x, r.y, r.w, r.h);
+  } else {
+    ctx.fillStyle = '#241b11';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+  }
 
   const img = ensureGoblinPortrait();
   if (img !== null) {
@@ -19495,7 +19699,7 @@ export function drawSpellCircle(
 }
 
 
-===== FILE: src/render/theme.ts (1061줄) =====
+===== FILE: src/render/theme.ts (1099줄) =====
 // 다크 판타지 UI 테마와 공통 위젯. 모든 화면이 같은 패널·버튼·탭·칩을 써서 한 결로 보이게 한다.
 // 그을린 석재 바탕 + 청동 테두리 + 금빛 강조. 제목은 명조 계열(Gowun Batang), 본문은 고딕.
 //
@@ -20418,32 +20622,70 @@ export function meter(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
   ctx.restore();
 }
 
-/** #rrggbb를 어둡게 (막대 아래쪽) */
+const shadeCache = new Map<string, string>();
+
+/** #rrggbb를 어둡게 (막대 아래쪽 · 경량 캐시) */
 function shade(hex: string): string {
-  if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
-  const n = parseInt(hex.slice(1), 16);
-  const f = (v: number): number => Math.round(v * 0.55);
-  return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+  const hit = shadeCache.get(hex);
+  if (hit !== undefined) return hit;
+  let out = hex;
+  if (/^#[0-9a-f]{6}$/i.test(hex)) {
+    const n = parseInt(hex.slice(1), 16);
+    const f = (v: number): number => Math.round(v * 0.55);
+    out = `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+  }
+  if (shadeCache.size >= 128) shadeCache.clear();
+  shadeCache.set(hex, out);
+  return out;
 }
 
-/** 금화 아이콘 */
-export function coin(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
-  ctx.save();
-  const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.35, r * 0.1, cx, cy, r);
+let coinSprite: HTMLCanvasElement | null | undefined;
+
+function getCoinSprite(): HTMLCanvasElement | null {
+  if (coinSprite !== undefined) return coinSprite;
+  coinSprite = null;
+  if (typeof document === 'undefined') return null;
+  const sz = 48;
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const g2 = c.getContext('2d');
+  if (g2 === null) return null;
+  const half = sz / 2;
+  const r = half - 3;
+  const g = g2.createRadialGradient(half - r * 0.35, half - r * 0.35, r * 0.1, half, half, r);
   g.addColorStop(0, '#fff0b0');
   g.addColorStop(0.55, '#e0b040');
   g.addColorStop(1, '#8a6418');
-  ctx.fillStyle = g;
+  g2.fillStyle = g;
+  g2.beginPath();
+  g2.arc(half, half, r, 0, Math.PI * 2);
+  g2.fill();
+  g2.strokeStyle = '#5a3f0c';
+  g2.lineWidth = 2.6;
+  g2.stroke();
+  g2.strokeStyle = 'rgba(90,63,12,0.7)';
+  g2.lineWidth = 2;
+  g2.beginPath();
+  g2.arc(half, half, r * 0.6, 0, Math.PI * 2);
+  g2.stroke();
+  coinSprite = c;
+  return c;
+}
+
+/** 금화 아이콘 (오프스크린 스프라이트 캐시로 매 프레임 그라디언트 생성 제거) */
+export function coin(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  const sp = getCoinSprite();
+  if (sp !== null) {
+    const padR = r * (24 / 21);
+    ctx.drawImage(sp, cx - padR, cy - padR, padR * 2, padR * 2);
+    return;
+  }
+  ctx.save();
+  ctx.fillStyle = '#e0b040';
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#5a3f0c';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(90,63,12,0.7)';
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.6, 0, Math.PI * 2);
-  ctx.stroke();
   ctx.restore();
 }
 
