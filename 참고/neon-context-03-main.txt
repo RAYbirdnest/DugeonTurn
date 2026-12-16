@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 738c6a3 (v0.80). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6872줄
+# neon-context-03-main.txt · 코드 기준 커밋 fd33c3c (v0.81). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6882줄
 
 
-===== FILE: src/main.ts (6872줄) =====
+===== FILE: src/main.ts (6882줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -100,6 +100,7 @@ import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpell
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
 import { preloadCastleImages } from './render/castleImages';
+import { preloadInfernoImages } from './render/infernoImages';
 import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
 import { defOf } from './sim/monsters';
@@ -179,7 +180,7 @@ function loadSettings(): Settings {
       if (typeof v.seenNoticeAt === 'number' && Number.isFinite(v.seenNoticeAt)) out.seenNoticeAt = v.seenNoticeAt;
       if (v.homeChat === 'party') out.homeChat = 'party';
       if (v.difficulty === 'nightmare') out.difficulty = 'nightmare';
-      if (v.dungeonTheme === 'castle') out.dungeonTheme = 'castle';
+      if (v.dungeonTheme === 'castle' || v.dungeonTheme === 'inferno') out.dungeonTheme = v.dungeonTheme;
       if (FONT_SCALES.some((f) => f.v === v.fontScale)) out.fontScale = Number(v.fontScale);
       if (MAP_ZOOMS.some((z) => z.v === v.mapZoom)) out.mapZoom = Number(v.mapZoom);
       if (typeof v.onboardingDone === 'boolean') out.onboardingDone = v.onboardingDone;
@@ -1097,7 +1098,7 @@ function startRun(paid = false): void {
     settings.difficulty = 'normal';
     state.dungeonTheme = 'dungeon';
     saveSettings();
-    return promptGuestLogin('저주받은 성 및 나이트메어 던전은 Google 로그인 후 입장할 수 있습니다 (일반·지하미궁으로 전환됨).');
+    return promptGuestLogin('저주받은 성 · 불타는 심연 및 나이트메어 던전은 Google 로그인 후 입장할 수 있습니다 (일반·지하미궁으로 전환됨).');
   }
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
@@ -3288,7 +3289,7 @@ function onHomeDown(x: number, y: number): void {
   if (hit.kind === 'news') return openNews();
   if (hit.kind === 'theme') {
     if (account === null && !guestAllowsTheme(hit.t)) {
-      promptGuestLogin('「저주받은 성」 던전 테마는 Google 로그인 후 입장할 수 있습니다.');
+      promptGuestLogin(`「${THEME_LABEL[hit.t]}」 던전 테마는 Google 로그인 후 입장할 수 있습니다.`);
       return;
     }
     if (settings.dungeonTheme !== hit.t) {
@@ -3296,7 +3297,13 @@ function onHomeDown(x: number, y: number): void {
       state.dungeonTheme = hit.t;
       saveSettings();
       tellPartyDifficulty();
-      toast(hit.t === 'castle' ? `${THEME_LABEL[hit.t]} 테마: 저주받은 기사·가고일·흡혈귀 귀족·밴시 · 백작 블라드` : `${THEME_LABEL[hit.t]} 테마: 고블린·해골·구울·오크 등 고전 던전`, hit.t === 'castle' ? 'gold' : 'info');
+      const desc =
+        hit.t === 'inferno'
+          ? `${THEME_LABEL[hit.t]} 테마: 지옥 임프·지옥 사냥개·화염 골렘·심연 악마 · 지옥군주 말로크`
+          : hit.t === 'castle'
+            ? `${THEME_LABEL[hit.t]} 테마: 저주받은 기사·가고일·흡혈귀 귀족·밴시 · 백작 블라드`
+            : `${THEME_LABEL[hit.t]} 테마: 고블린·해골·구울·오크 등 고전 던전`;
+      toast(desc, hit.t === 'dungeon' ? 'info' : 'gold');
     }
     return;
   }
@@ -6450,12 +6457,14 @@ function matesStillIn(): number {
 function onHostMsg(m: HostMsg): void {
   if (typeof m !== 'object' || m === null) return;
   switch (m.t) {
-    case 'prep':
-      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', m.dungeonTheme === 'castle' ? 'castle' : 'dungeon');
+    case 'prep': {
+      const pt: DungeonTheme = m.dungeonTheme === 'castle' || m.dungeonTheme === 'inferno' ? m.dungeonTheme : 'dungeon';
+      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', pt);
       return;
+    }
     case 'diff': {
       const nextDiff: Difficulty = m.d === 'nightmare' ? 'nightmare' : 'normal';
-      const nextTheme: DungeonTheme = m.theme === 'castle' ? 'castle' : 'dungeon';
+      const nextTheme: DungeonTheme = m.theme === 'castle' || m.theme === 'inferno' ? m.theme : 'dungeon';
       const diffChanged = partyDiff !== nextDiff;
       const changed = diffChanged || partyTheme !== nextTheme;
       partyDiff = nextDiff;
@@ -6859,6 +6868,7 @@ preloadMonsterImages();
 preloadPortraitImages();
 preloadDungeonImages();
 preloadCastleImages();
+preloadInfernoImages();
 preloadLobbyBg();
 // 완전 최초 접속(저장본 없음 · 기존 설정 없음): 바로 훈련장 전투 튜토리얼로 시작해 완료 후 로비 고스트 가이드로 이어진다
 if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
