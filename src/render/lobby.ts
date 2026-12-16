@@ -333,6 +333,8 @@ export interface HomeInfo {
   hideoutLine: string;
   /** 로비 무료 기본 보급품 수령 가능 여부 (최초 시작 · 던전 사망 후) */
   canClaimSupply?: boolean;
+  /** 골드 공방 버튼 보조 요약 */
+  workshopNote?: string;
 }
 
 export interface HomeChatLine {
@@ -359,6 +361,8 @@ interface HomeLayout {
   enter: Rect;
   /** 로비 훈련장 (허수아비 연습) 버튼 */
   training: Rect;
+  face: Rect;
+  workshop: Rect;
   solo: Rect | null;
   /** 파티원(게스트): 방장이 고른 던전 테마·난이도 안내 배지 */
   partyPlan: Rect | null;
@@ -415,7 +419,22 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const supH = UI.compact ? 36 : 36 * s;
   const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : rowY;
   const supply = canClaimSupply ? { x: rowX, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: totalW, h: supH } : null;
-  return { s, left, right, center, enter, training, solo, partyPlan, supply, theme, diff, chat, news: newsBox };
+  const below = UI.compact ? 96 : 150 * s;
+  const themeExtra = theme.length > 0 ? theme[0].h + 6 : 0;
+  const planExtra = partyPlan !== null ? partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
+  const supplyExtra = supply !== null ? supply.h + (UI.compact ? 6 : 8 * s) : 0;
+  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - (diff.length > 0 ? diff[0].h + 10 : 0) - themeExtra - supplyExtra));
+  const fx = center.x + (center.w - fs) / 2;
+  const fy = center.y + (UI.compact ? 2 : 6 * s);
+  const face: Rect = { x: fx, y: fy, w: fs, h: fs };
+  const wGap = UI.compact ? 6 : 12 * s;
+  const wAvail = center.x + center.w - (fx + fs + wGap);
+  const wW = Math.max(72, Math.min(UI.compact ? 96 : 134 * s, wAvail));
+  const wH = Math.max(UI.compact ? MIN_TOUCH : 54 * s, Math.min(fs, UI.compact ? 64 : 78 * s));
+  const wX = Math.min(center.x + center.w - wW, fx + fs + wGap);
+  const wY = fy + Math.round((fs - wH) / 2);
+  const workshop: Rect = { x: wX, y: wY, w: wW, h: wH };
+  return { s, left, right, center, enter, training, face, workshop, solo, partyPlan, supply, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -664,22 +683,34 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const C = H.center;
   const cls = CLASSES[info.classId];
   const nameS = (UI.compact ? 22 : 30) * s;
-  const below = UI.compact ? 96 : 150 * s;
-  const themeExtra = H.theme.length > 0 ? H.theme[0].h + 6 : 0;
-  const planExtra = H.partyPlan !== null ? H.partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
-  const supplyExtra = H.supply !== null ? H.supply.h + (UI.compact ? 6 : 8 * s) : 0;
-  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, C.w * 0.5, H.enter.y - C.y - below - (H.solo !== null ? 46 : 0) - planExtra - (H.diff.length > 0 ? H.diff[0].h + 10 : 0) - themeExtra - supplyExtra));
-  const fx = C.x + (C.w - fs) / 2;
-  const fy = C.y + (UI.compact ? 2 : 6 * s);
+  const fr = H.face;
+  const fs = fr.w;
+  const fy = fr.y;
   // 발밑 빛
   const glow = ctx.createRadialGradient(C.x + C.w / 2, fy + fs * 0.6, fs * 0.1, C.x + C.w / 2, fy + fs * 0.6, fs * 1.1);
   glow.addColorStop(0, 'rgba(224,160,80,0.22)');
   glow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(C.x, fy - fs * 0.3, C.w, fs * 1.9);
-  const fr = { x: fx, y: fy, w: fs, h: fs };
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
+  // 영웅 초상화 오른쪽 전용 골드 공방 버튼 (장비 보험 · 암시장 상자)
+  const W = H.workshop;
+  const wHasActive = info.workshopNote !== undefined && info.workshopNote.includes('보험');
+  button(ctx, W, '', { s, kind: wHasActive ? 'ok' : 'primary' });
+  const wTitleMax = Math.max(10, Math.floor(W.h * 0.28));
+  const wSubMax = Math.max(8, Math.floor(W.h * 0.2));
+  txt(ctx, fit(ctx, '💰 골드 공방', W.w - 10, 12.5 * s, true, false, wTitleMax), W.x + W.w / 2, W.y + W.h * 0.34, 12.5 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', shadow: true, maxPx: wTitleMax });
+  txt(
+    ctx,
+    fit(ctx, info.workshopNote ?? '보험 · 암시장 상자', W.w - 10, 9.5 * s, true, false, wSubMax),
+    W.x + W.w / 2,
+    W.y + W.h * 0.69,
+    9.5 * s,
+    wHasActive ? '#a8ffd0' : T.textSub,
+    { align: 'center', bold: true, baseline: 'middle', maxPx: wSubMax },
+  );
+  if (!UI.touch) txt(ctx, 'G', W.x + W.w - 6 * s, W.y + 4 * s, 9 * s, T.textDim, { align: 'right', bold: true, maxPx: 11 });
   const limitY = (H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
@@ -801,6 +832,7 @@ export type HomeHit =
   | { kind: 'news' }
   | { kind: 'theme'; t: DungeonTheme }
   | { kind: 'difficulty'; d: Difficulty }
+  | { kind: 'workshop' }
   | null;
 
 export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'>, x: number, y: number): HomeHit {
@@ -813,6 +845,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   }
   if (inRect(H.enter, x, y)) return { kind: 'enter' };
   if (inRect(H.training, x, y)) return { kind: 'training' };
+  if (inRect(H.workshop, x, y)) return { kind: 'workshop' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
   for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: i === 0 ? 'dungeon' : 'castle' };
