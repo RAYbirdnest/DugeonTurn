@@ -10,6 +10,16 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '0.71',
+    date: '2026-12-16',
+    title: '개편 6/6: 정식 명칭 「어비스 본 (Abyssborn)」 리브랜딩 · 전용 앱 아이콘 & 로비 타이틀 리디자인',
+    items: [
+      '임시 이름 「던전턴 (DungeonTurn)」에서 정식 명칭 「어비스 본 (Abyssborn)」으로 브랜드를 전면 리브랜딩했다(브라우저 탭 제목 · PWA 설치 매니페스트 · 모바일 세로 안내 · 로비 헤더 전체 반영, 기존 저장 데이터 100% 유지)',
+      'PC·모바일 홈 화면 설치용 전용 앱 아이콘(어두운 흑요석 방패 프레임 + 황금 해골 왕관 & 교차 검, 512×512 · 192×192 · 180×180 Apple Touch Icon)을 새로 제작해 적용했다',
+      '로비 홈 좌상단 헤더에 신규 엠블럼 아이콘과 「ABYSSBORN / 어비스 본」 공식 타이틀 디자인을 적용했다',
+    ],
+  },
+  {
     version: '0.70',
     date: '2026-12-16',
     title: '개편 5/6: 게스트 균형형 제한 및 Google 로그인 영구 백업·혜택 유도',

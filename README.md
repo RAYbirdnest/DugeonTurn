@@ -1,6 +1,6 @@
-# DungeonTurn 프로토타입
+# 어비스 본 (Abyssborn)
 
-던전 익스트랙션 RPG의 프로토타입입니다. 기획 내용은 `기획서.md`를 참고하세요. 그림은 모두 임시입니다.
+다크 판타지 2D 던전 익스트랙션 RPG **어비스 본 (Abyssborn)** (구 프로젝트명 DungeonTurn)입니다. 기획 내용은 `기획서.md`를 참고하세요. 그림은 모두 임시입니다.
 
 > **다른 AI(Gemini 등)와 병행 작업할 때는 먼저 [`GEMINI.md`](GEMINI.md)를 읽으세요.** 브랜치 규칙(`main` 배포용 · 사이클마다 새로 따는 `neon-NNN` · `claude/dev`는 사용 안 함), 지켜야 할 코드 규칙, 현재 진행 상황이 정리돼 있습니다. 구글 드라이브로 결과물을 받아 올리는 담당(muse)용 명령은 [`MUSE.md`](MUSE.md)에 있습니다.
 
@@ -188,6 +188,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 둠 스타일 포트레이트: 체력이 줄수록 얼굴이 피범벅(5단계), 맞으면 찡그림, 평소 두리번, 쓰러지면 X 눈. 상인 얼굴 3종
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
+
+**4.71단계 (v0.71 · Gemini NEON 050 · 개편 6/6: 정식 명칭 「어비스 본 (Abyssborn)」 리브랜딩 및 전용 앱 아이콘 적용)**
+
+- 개편 6/6 (`index.html`·`public/manifest.webmanifest`·`public/icon-512.png`·`public/icon-192.png`·`public/apple-touch-icon.png`·`src/render/lobby.ts`): ① 정식 게임명을 **어비스 본 (Abyssborn)**으로 리브랜딩(브라우저 `<title>` · PWA `name`/`short_name`/`description`/`theme_color` · `apple-mobile-web-app-title` · 모바일 세로 안내 · 로비 헤더 전체 반영, 기존 `localStorage` 저장 키 및 Firestore 구조 100% 무변경 보존) ② 1안 전용 앱 아이콘(어두운 흑요석 방패 프레임 + 황금 해골 왕관 & 교차 검 · 512/192/180 PNG · AI 워터마크/떨어진 조각 0) 제작·교체 ③ 로비 홈 좌상단 `drawBrandHeader`로 전용 엠블럼 + `ABYSSBORN / 어비스 본` 타이틀 리디자인(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)
 
 **4.70단계 (v0.70 · Gemini NEON 049 · 개편 5/6: 게스트 균형형 제한 및 Google 로그인 유도)**
 

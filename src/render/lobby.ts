@@ -105,6 +105,61 @@ export interface ChromeInfo {
 
 let shownGold = -1;
 
+let brandIconImg: HTMLImageElement | null = null;
+let brandIconLoaded = false;
+
+function getBrandIcon(): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  if (brandIconImg === null) {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      brandIconLoaded = true;
+    };
+    img.src = `${import.meta.env.BASE_URL}icon-192.png`;
+    brandIconImg = img;
+  }
+  return brandIconLoaded ? brandIconImg : null;
+}
+
+/** 로비 홈 좌상단 공식 브랜드 엠블럼(앱 아이콘) + ABYSSBORN / 어비스 본 타이틀 */
+function drawBrandHeader(ctx: CanvasRenderingContext2D, L: LobbyLayout, s: number): number {
+  const x = UI.compact ? 10 : 14 * s;
+  const iconSz = Math.round(L.back.h);
+  const iy = L.back.y;
+  const rad = Math.max(5, Math.round(7 * s));
+  ctx.save();
+  ctx.fillStyle = '#0e0b08';
+  roundRect(ctx, x, iy, iconSz, iconSz, rad);
+  ctx.fill();
+  const icon = getBrandIcon();
+  if (icon !== null) {
+    ctx.save();
+    roundRect(ctx, x + 1, iy + 1, iconSz - 2, iconSz - 2, Math.max(4, rad - 1));
+    ctx.clip();
+    ctx.drawImage(icon, x + 1, iy + 1, iconSz - 2, iconSz - 2);
+    ctx.restore();
+  } else {
+    txt(ctx, '👑', x + iconSz / 2, iy + iconSz / 2 + 1, iconSz * 0.48, T.goldHi, { align: 'center', baseline: 'middle', maxPx: 22 });
+  }
+  ctx.strokeStyle = T.gold;
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, x + 0.5, iy + 0.5, iconSz - 1, iconSz - 1, rad);
+  ctx.stroke();
+  ctx.restore();
+
+  const tx = x + iconSz + (UI.compact ? 8 : 10 * s);
+  const subSize = (UI.compact ? 9.5 : 10.5) * s;
+  const titleSize = (UI.compact ? 19 : 22) * s;
+  const subMax = Math.max(9, Math.floor(L.back.h * 0.28));
+  const titleMax = Math.max(14, Math.floor(L.back.h * 0.56));
+  txt(ctx, 'ABYSSBORN', tx + 1, iy + 1 * s, subSize, T.bronze, { bold: true, title: true, maxPx: subMax });
+  txt(ctx, '어비스 본', tx, iy + fontPx(subSize, subMax) + 2 * s, titleSize, T.goldHi, { bold: true, title: true, shadow: true, maxPx: titleMax });
+  ctx.font = font(titleSize, true, true, titleMax);
+  const titleW = Math.ceil(ctx.measureText('어비스 본').width);
+  return tx + Math.max(titleW, 88 * s);
+}
+
 /** 톱니바퀴 아이콘 */
 function gearIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
   ctx.save();
@@ -145,13 +200,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   const home = info.tab === 'home';
   let leftEnd: number;
   if (home) {
-    // 로비: 왼쪽 위 게임 이름
-    const x = UI.compact ? 12 : 14 * s;
-    const subMax = Math.max(9, Math.floor(L.back.h * 0.28));
-    const titleMax = Math.max(14, Math.floor(L.back.h * 0.56));
-    txt(ctx, 'DUNGEON TURN', x + 1, L.back.y + 1 * s, (UI.compact ? 10 : 11) * s, T.bronze, { bold: true, title: true, maxPx: subMax });
-    txt(ctx, '던전턴', x, L.back.y + fontPx((UI.compact ? 10 : 11) * s, subMax) + 2 * s, (UI.compact ? 20 : 22) * s, T.goldHi, { bold: true, title: true, shadow: true, maxPx: titleMax });
-    leftEnd = x + 140 * s;
+    leftEnd = drawBrandHeader(ctx, L, s);
   } else {
     button(ctx, L.back, '◀ 로비', { s, kind: 'ghost', title: true });
     const tabMax = Math.max(14, Math.floor(L.back.h * 0.56));
