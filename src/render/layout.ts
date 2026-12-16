@@ -209,6 +209,36 @@ function combatLayoutCompact(w: number, h: number): CombatLayout {
   };
 }
 
+/**
+ * 실전 던전 노-윈도우(배경 창 없음) 방어 패턴 전개 영역.
+ * 상단 보스/상태 바 아래부터 하단 거리·행동·초상화 버튼 위까지 넓게 펼치며,
+ * PC·모바일 모든 전투 버튼 및 HUD와 겹치지 않는 안전 영역을 반환한다.
+ */
+export function combatDefenseBounds(w: number, h: number): Rect {
+  const L = combatLayout(w, h);
+  const s = L.s;
+  if (UI.compact) {
+    const left = L.retreat.x + L.retreat.w + 8;
+    const right = L.potion.x - 8;
+    const top = L.topBar.y + L.topBar.h + 24 * s;
+    const bot = Math.min(L.approach.y, L.portrait.y) - 8;
+    const aw = Math.max(210, right - left);
+    const ah = Math.max(116, bot - top);
+    const x = left + Math.max(0, (right - left - aw) / 2);
+    return { x, y: top, w: aw, h: ah };
+  }
+  const top = L.topBar.y + L.topBar.h + 32 * s;
+  const bot = L.distance.y - 24 * s;
+  const rightLim = Math.min(L.info.x, L.retreat.x) - 10 * s;
+  const leftLim = Math.max(24 * s, w - rightLim);
+  const halfW = Math.min(L.enemyX - leftLim, rightLim - L.enemyX, 370 * s);
+  const aw = Math.max(320 * s, halfW * 2);
+  const availH = Math.max(160 * s, bot - top);
+  const ah = Math.min(availH, 420 * s);
+  const y = top + (availH - ah) * 0.5;
+  return { x: L.enemyX - aw / 2, y, w: aw, h: ah };
+}
+
 export interface DPad {
   /** 패드 전체 (이 안에서 누르면 방향 입력) */
   area: Rect;

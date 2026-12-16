@@ -1393,6 +1393,11 @@ function judgeFor(c: Check): { id: number; startTick: number; beats: Grade[]; se
   return judge;
 }
 
+/** 실전 던전 노-윈도우 방어 여부 (튜토리얼·훈련장은 기존 창 유지, 실전 던전은 배경 창 없이 넓은 영역 전개) */
+function isDefenseWindowless(): boolean {
+  return state.training !== true && classTutorial === null;
+}
+
 /** 아직 판정 결과가 전송되지 않은 활성 방어 체크가 있는지 */
 function hasUnsentCheck(): boolean {
   const c = currentCheck();
@@ -1532,7 +1537,7 @@ function syncJudge(dtMs = 16): void {
     if (rangedDodge === null || rangedDodge.checkId !== c.id || rangedDodge.startTick !== c.startTick) {
       rangedDodge = createRangedDodge(c);
     }
-    const arena = rangedArenaRect(cssW, cssH);
+    const arena = rangedArenaRect(cssW, cssH, isDefenseWindowless());
     const sNow = simNowMs();
     stepRangedDodge(rangedDodge, arena, state, c, sNow, dtMs);
     if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused)) return;
@@ -1639,7 +1644,7 @@ function onTap(fromKey = false): void {
     if (meleeDefense === null || meleeDefense.checkId !== c.id || meleeDefense.startTick !== c.startTick) {
       meleeDefense = createMeleeDefense(state, c);
     }
-    const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH), 'space', performance.now());
+    const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'space', performance.now());
     if (res.hit) {
       if (res.fx !== undefined) {
         slashStart(res.fx.x1, res.fx.y1, 'melee');
@@ -1704,7 +1709,7 @@ function onSwap(): void {
       if (rangedDodge === null || rangedDodge.checkId !== c.id || rangedDodge.startTick !== c.startTick) {
         rangedDodge = createRangedDodge(c);
       }
-      dashToSwapSafe(rangedDodge, rangedArenaRect(cssW, cssH), state, c, simNowMs());
+      dashToSwapSafe(rangedDodge, rangedArenaRect(cssW, cssH, isDefenseWindowless()), state, c, simNowMs());
       haptic('ok');
       return;
     }
@@ -2128,7 +2133,7 @@ window.addEventListener('keydown', (e) => {
         const mck = isMeleePatternDefense(state) ? currentCheck() : null;
         if (mck !== null && !judgeFor(mck).sent) {
           if (meleeDefense === null || meleeDefense.checkId !== mck.id || meleeDefense.startTick !== mck.startTick) meleeDefense = createMeleeDefense(state, mck);
-          const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH), 'left', performance.now());
+          const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'left', performance.now());
           if (res.hit) {
             if (res.fx !== undefined) {
               slashStart(res.fx.x1, res.fx.y1, 'melee');
@@ -2155,7 +2160,7 @@ window.addEventListener('keydown', (e) => {
         const mck = isMeleePatternDefense(state) ? currentCheck() : null;
         if (mck !== null && !judgeFor(mck).sent) {
           if (meleeDefense === null || meleeDefense.checkId !== mck.id || meleeDefense.startTick !== mck.startTick) meleeDefense = createMeleeDefense(state, mck);
-          const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH), 'right', performance.now());
+          const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'right', performance.now());
           if (res.hit) {
             if (res.fx !== undefined) {
               slashStart(res.fx.x1, res.fx.y1, 'melee');
@@ -3001,7 +3006,7 @@ canvas.addEventListener('pointerdown', (e) => {
         if (meleeDefense === null || meleeDefense.checkId !== ac.id || meleeDefense.startTick !== ac.startTick) {
           meleeDefense = createMeleeDefense(state, ac);
         }
-        const res = meleeDefenseDown(meleeDefense, meleeDefenseArena(cssW, cssH), x, y, e.pointerId, performance.now());
+        const res = meleeDefenseDown(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), x, y, e.pointerId, performance.now());
         if (res.hit) {
           if (res.fx !== undefined) {
             slashStart(res.fx.x1, res.fx.y1, 'melee');
@@ -3019,7 +3024,7 @@ canvas.addEventListener('pointerdown', (e) => {
         if (rangerIntercept === null || rangerIntercept.checkId !== ac.id || rangerIntercept.startTick !== ac.startTick) {
           rangerIntercept = createRangerIntercept(state, ac);
         }
-        const arena = rangerInterceptArena(cssW, cssH);
+        const arena = rangerInterceptArena(cssW, cssH, isDefenseWindowless());
         const now = performance.now();
         const res = shootRangerTarget(rangerIntercept, arena, state, ac, x, y, simNowMs(), now);
         slashStart(cssW / 2, cssH - 28, 'ranger');
@@ -3032,7 +3037,7 @@ canvas.addEventListener('pointerdown', (e) => {
         return;
       }
       if (isRangedDefense(state)) {
-        const arena = rangedArenaRect(cssW, cssH);
+        const arena = rangedArenaRect(cssW, cssH, isDefenseWindowless());
         const pad = UI.touch ? 24 : 16;
         if (x >= arena.x - pad && x <= arena.x + arena.w + pad && y >= arena.y - pad && y <= arena.y + arena.h + pad) {
           if (rangedDodge === null || rangedDodge.checkId !== ac.id || rangedDodge.startTick !== ac.startTick) {
@@ -3233,7 +3238,7 @@ canvas.addEventListener('pointermove', (e) => {
       return;
     }
     if (judgeFor(c).sent) return;
-    const res = meleeDefenseMove(meleeDefense, meleeDefenseArena(cssW, cssH), x, y, e.pointerId, performance.now());
+    const res = meleeDefenseMove(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), x, y, e.pointerId, performance.now());
     if (res.hit) {
       if (res.fx !== undefined) {
         slashStart(res.fx.x1, res.fx.y1, 'melee');
@@ -3251,7 +3256,7 @@ canvas.addEventListener('pointermove', (e) => {
       rangedDodge = null;
       return;
     }
-    moveRangedDodgeTo(rangedDodge, rangedArenaRect(cssW, cssH), x, y);
+    moveRangedDodgeTo(rangedDodge, rangedArenaRect(cssW, cssH, isDefenseWindowless()), x, y);
     return;
   }
   if (parryDrag !== null && e.pointerId === parryDrag.pointerId) {
@@ -4176,6 +4181,7 @@ function frame(now: number): void {
       rangedDodge,
       rangerIntercept,
       meleeDefense,
+      defenseWindowless: isDefenseWindowless(),
     });
     if (state.encounter !== null) {
       const lm = state.monsters[state.encounter.leaderId];

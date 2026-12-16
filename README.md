@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.68단계 (v0.68 · Gemini NEON 047 · 개편 3/6: 실전 던전 방어 노-윈도우화 및 넓은 전장 영역 확장)**
+
+- 개편 3/6 (`src/render/layout.ts`·`meleeDefense.ts`·`rangerDefense.ts`·`rangedDefense.ts`·`combat.ts`·`src/main.ts`): ① `combatDefenseBounds(w, h)` 신설로 상단 바 아래~하단 거리·행동·초상화 버튼 위·좌우 버튼 사이 넓은 무겹침 안전 영역을 PC·모바일 공통 산출 ② `isDefenseWindowless()`(`!state.training && classTutorial === null`) 기준으로 튜토리얼·훈련장은 기존 어두운 방어 창을 유지하고, 실전 던전에서는 전 직업(전사·바바리안·도적·레인저·마법사)의 어두운 배경 창·외곽 테두리·격자를 제거해 상단 플로팅 배지·시간 바와 함께 전장 위에 직접 패턴 전개 ③ `effMinDim`·`safeR` 상한으로 넓은 전장에서도 그리기와 입력 판정 크기·난이도 일치(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.67단계 (v0.67 · Gemini NEON 046 · 개편 2/6: 암시장 상자·잠긴 방 금고 유물 확률 보정 · 전사 그로기 판정 수정 · 긋기 방향 화살표)**
 
 - 개편 2/6 (`src/goldSinks.ts`·`src/sim/items.ts`·`src/render/meleeDefense.ts`·`src/render/combat.ts`·`src/render/tutorial.ts`·`src/main.ts`): ① 암시장 상자 유물 확률 A안 적용(`350G 0.05%` · `900G 0.15%` · `2,200G 0.3%`) 및 나이트메어 잠긴 방 금고 유물 `0.5%` 추가(일반 `0%`) ② 전사 그로기 「승리의 일격」 완료 체크 잔여 틱 클릭 먹힘 수정(`hasUnsentCheck`) · 차징 원 안전 좌표 클램프(`warriorChargeCircle`) · 차징 후 원 바깥(`exitR`) 이탈 시 즉시 발동(원 안 해제 시 취소) 및 이탈 경계선/테더/화살표 시각화 ③ 바바리안 「정면 가로베기」 및 긋기(`swipe`) 파훼선 위에 시작점·화살촉·이동 셰브론 방향 화살표 가이드 추가(`Profile`·`sync.ts`·`firestore.rules` 무변경)
