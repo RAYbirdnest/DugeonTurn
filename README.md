@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.66단계 (v0.66 · Gemini NEON 045 · 개편 1/6: 유물 드랍처 3곳 한정 · 암시장 상자 확률 · 네임드 상향 · UI/잔상 정리)**
+
+- 유물 드랍처 3곳 한정 및 1단계 정비(`src/sim/items.ts`·`populate.ts`·`constants.ts`·`src/goldSinks.ts`·`src/render/lobby.ts`·`src/main.ts`): ① 전용 유물 습득처를 나이트메어 보스(`1.5%`)·나이트메어 숨겨진 상자(`1%`)·암시장 상자 3곳으로 한정(일반 드랍·일반 상자·잠긴 방·고블린 상인·이벤트 0%) ② 암시장 상자 3종 유물 확률 재조정(`350G 0.015%` · `900G 0.03%` · `2,200G 0.1%`, 10만 분율 가중치) ③ 네임드 몬스터 출현 확률 상향(`NAMED_PCT` 일반 6→10% · 나이트메어 20→28%) ④ 직업 선택(`class`) 탭 우측 상단 던전 입장 버튼 제거(`showTopEnter`) ⑤ 전투 종료 후 탐험 화면 복귀 시 몬스터 쓰러짐 잔상(`defeatFx`) 즉시 정리(`Profile`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.65단계 (v0.65 · Gemini NEON 044 · 긴급 안정화 패치: 게임 시작 크래시 수정 및 골드 공방·파티·입력 버그 10건 수정)**
 
 - 전체 코드 점검 및 버그 10건 수정(`src/main.ts`·`src/goldSinks.ts`·`src/render/goldSinksUi.ts`): ① `main.ts` `goldSinks` 초기화 순서(TDZ) 크래시 수정(게임 시작 무반응 복구) ② `doOpenCrate` 아이템 ID 중복 발급 버그 수정 ③ 게스트 파티 취소(`guestAbort`) 시 보험·축복·쿨타임 원복(`GuestRun.preGoldSinks`) ④ 던전 중단 재접속 시 잔류 `inRunInsurance`/`inRunBlessing` 자동 정산 ⑤ 재감정 `item.id` 기반 선택 유지 및 페이지 상한 클램프 ⑥ `openNews`/`openLobby`/`setLobbyTab`/`startTraining`/`startDuel`/의뢰 모달 전환 정리 및 `resetAll`/`withdraw` 시 `goldSinks` 초기화 ⑦ `window.blur` 포인터 고착(`primaryId`) 해제 ⑧ 암시장 상자 `isPlayableBase` 필터 및 보험 저장본 `OPTION_NAME`/`clampOption`/`isArtifactId` 검증 ⑨ 모바일 보험 행 클리핑·단일 줄 자동 전환(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)

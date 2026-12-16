@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 50737a1 (v0.65). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11441줄
+# neon-context-01-sim.txt · 코드 기준 커밋 ba5f99a (v0.66). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11434줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -3670,8 +3670,8 @@ export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [num
   normal: [82, 18, 0],
   nightmare: [25, 52, 23],
 };
-/** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
-export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 6, nightmare: 20 };
+/** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 (v0.66 소폭 상향) */
+export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 10, nightmare: 28 };
 /** 잠긴 방 수 */
 export const LOCKED_ROOMS: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 1, nightmare: 2 };
 /** 이벤트 장소 수 (v0.57: 이벤트 22종 확장 반영) */
@@ -5920,7 +5920,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1166줄) =====
+===== FILE: src/sim/items.ts (1161줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -6722,14 +6722,14 @@ function capRarityForDifficulty(r: Rarity, diff?: Difficulty): Rarity {
   return DROP_RARITIES.indexOf(r) > DROP_RARITIES.indexOf('legendary') ? 'legendary' : r;
 }
 
-function rollRarity(state: LootCtx, floor: Rarity, noArtifact = false): Rarity {
+function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 999);
   const shift = state.phaseIdx;
   const nm = state.difficulty === 'nightmare';
   // 행운 0~500 → 고등급(매우 희귀 이상) 드랍률 0.0% ~ +5.0% (0~50 permille)
   const luckPts = Math.floor((luckOf(state) * 50) / LUCK_MAX);
-  // 일반 던전은 유물·유일한 드랍 불가(최대 전설적 극저확률), 나이트메어 유물 드랍 확률은 1%(10/1000)로 고정
-  const artifact = nm && !noArtifact ? 10 : 0;
+  // v0.66: 유물은 나이트메어 보스(1.5%) · 숨겨진 상자(1%) · 암시장 상자에서만 드랍 (일반 드랍/상자/이벤트/잠긴 방 0%)
+  const artifact = 0;
   const unique = nm ? 22 + shift * 4 + Math.floor(luckPts * 0.14) : 0;
   const legendary = nm ? 60 + shift * 10 + Math.floor(luckPts * 0.24) : 3 + shift + Math.floor(luckPts * 0.1);
   const rare = nm
@@ -6754,7 +6754,7 @@ function rollRarity(state: LootCtx, floor: Rarity, noArtifact = false): Rarity {
   const effFloor = capRarityForDifficulty(floor === 'named' ? 'rare' : floor, state.difficulty);
   if (DROP_RARITIES.indexOf(rarity) < DROP_RARITIES.indexOf(effFloor)) rarity = effFloor;
   const out = capRarityForDifficulty(rarity, state.difficulty);
-  return noArtifact && out === 'artifact' ? 'unique' : out;
+  return out === 'artifact' ? 'unique' : out;
 }
 
 export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
@@ -6854,9 +6854,9 @@ export function makeArtifactItem(state: LootCtx, forcedId?: ArtifactId): Item {
   return item;
 }
 
-/** pool: any 전부 · valuable 보물만 · equip 장비만 (noArtifact=true면 유물 제외, 특수 파밍처 1% 고정 유지용) */
-export function rollItem(state: LootCtx, floor: Rarity = 'plain', pool: 'any' | 'valuable' | 'equip' = 'any', noArtifact = false): Item {
-  const rarity = rollRarity(state, floor, noArtifact);
+/** pool: any 전부 · valuable 보물만 · equip 장비만 (유물은 나이트메어 보스·숨겨진 상자 전용 롤에서만 등장) */
+export function rollItem(state: LootCtx, floor: Rarity = 'plain', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
+  const rarity = rollRarity(state, floor);
   if (rarity === 'artifact') {
     if (pool === 'valuable') return rollItemOf(state, VALUABLE_IDS, 'unique');
     return makeArtifactItem(state);
@@ -6960,8 +6960,8 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
     } else {
       items.push(rollItemOf(state, EQUIP_IDS, hr < 5 + Math.floor(luckBonus / 2) ? 'legendary' : 'rare'));
     }
-    for (let i = 0; i < 3; i++) items.push(rollItem(state, 'uncommon', 'any', true));
-    items.push(rollItem(state, 'rare', 'valuable', true));
+    for (let i = 0; i < 3; i++) items.push(rollItem(state, 'uncommon', 'any'));
+    items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 35, items);
     maybeMaterial(state, 100, 4, items);
     maybeGold(state, 100, 50, 90, items);
@@ -6969,14 +6969,9 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
   }
   if (c?.tier === 'vault') {
     const n = lootInt(state, 3, 4);
-    const vaultArt = nm && lootInt(state, 0, 99) < 1;
     const maxR: Rarity = nm ? 'unique' : 'legendary';
     for (let i = 0; i < n; i++) {
-      if (i === 0 && vaultArt) {
-        items.push(makeArtifactItem(state));
-        continue;
-      }
-      const it = rollItem(state, nm ? 'rare' : 'uncommon', 'any', true);
+      const it = rollItem(state, nm ? 'rare' : 'uncommon', 'any');
       const upPct = nm ? 10 + luckBonus : 4 + Math.floor(luckBonus / 2);
       const bumped = capRarityForDifficulty(bump(it.rarity), state.difficulty);
       const capped: Rarity = bumped === 'artifact' ? 'unique' : bumped;
@@ -7032,17 +7027,17 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
   if (def.boss === true) {
     const nm = state.difficulty === 'nightmare';
     const lb = Math.floor(luckDropBonusPct(luckOf(state)));
-    const br = lootInt(state, 0, 99);
+    const br = lootInt(state, 0, 999);
     if (nm) {
-      if (br < 1) items.push(makeArtifactItem(state));
-      else if (br < 18 + lb) items.push(rollItemOf(state, EQUIP_IDS, 'unique'));
-      else if (br < 45 + lb) items.push(rollItemOf(state, EQUIP_IDS, 'legendary'));
+      if (br < 15) items.push(makeArtifactItem(state));
+      else if (br < 180 + lb * 10) items.push(rollItemOf(state, EQUIP_IDS, 'unique'));
+      else if (br < 450 + lb * 10) items.push(rollItemOf(state, EQUIP_IDS, 'legendary'));
       else items.push(rollItemOf(state, EQUIP_IDS, 'rare'));
     } else {
-      items.push(rollItemOf(state, EQUIP_IDS, br < 5 + Math.floor(lb / 2) ? 'legendary' : 'rare'));
+      items.push(rollItemOf(state, EQUIP_IDS, br < 50 + Math.floor(lb / 2) * 10 ? 'legendary' : 'rare'));
     }
-    for (let i = 0; i < 2; i++) items.push(rollItem(state, 'uncommon', 'any', true));
-    items.push(rollItem(state, 'rare', 'valuable', true));
+    for (let i = 0; i < 2; i++) items.push(rollItem(state, 'uncommon', 'any'));
+    items.push(rollItem(state, 'rare', 'valuable'));
     maybeKey(state, 50, items);
     maybeMaterial(state, 100, 5, items);
     if (themeMat !== undefined) items.push(makeItem(state, themeMat, 'plain', nm ? 2 : 1));
@@ -8330,7 +8325,7 @@ function log(state: GameState, type: EventType, text: string, fx?: CombatFx): vo
 }
 
 
-===== FILE: src/sim/populate.ts (261줄) =====
+===== FILE: src/sim/populate.ts (259줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
@@ -8466,18 +8461,16 @@ function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
     offers.push({ id: 2, item: makeItem(ctx, 'key', 'common', 1), price: 65, sold: false });
   }
 
-  // 3~5. 최소 매우 희귀 이상 장비 3종 (일반: 매우 희귀 96% · 전설적 4% / 나이트메어: 유물 1% 고정 · 유일한 10% · 전설적 20% · 매우 희귀 69%)
+  // 3~5. 최소 매우 희귀 이상 장비 3종 (일반: 매우 희귀 96% · 전설적 4% / 나이트메어: 유일한 10% · 전설적 20% · 매우 희귀 70% · 유물 미판매)
   const nm = state.difficulty === 'nightmare';
   for (let i = 0; i < 3; i++) {
     const roll = rng.int(0, 99);
     const rarity = nm
-      ? roll < 1
-        ? 'artifact'
-        : roll < 11
-          ? 'unique'
-          : roll < 31
-            ? 'legendary'
-            : 'rare'
+      ? roll < 10
+        ? 'unique'
+        : roll < 30
+          ? 'legendary'
+          : 'rare'
       : roll < 4
         ? 'legendary'
         : 'rare';

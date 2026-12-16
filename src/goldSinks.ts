@@ -250,7 +250,7 @@ export interface CrateDef {
   color: string;
   desc: string;
   oddsText: string;
-  /** [등급, 가중치(합 1000)] */
+  /** [등급, 가중치(합 100,000 = 0.001% 단위)] */
   weights: readonly (readonly [Rarity, number])[];
 }
 
@@ -261,13 +261,14 @@ export const CRATES: Record<CrateTier, CrateDef> = {
     cost: 350,
     color: '#6fe08a',
     desc: '던전 보급대에서 회수한 장비 상자. 초·중반 장비 보강용.',
-    oddsText: '흔함 38% · 희귀 40% · 매우 희귀 18% · 전설적 3.5% · 유일한 0.5%',
+    oddsText: '흔함 38% · 희귀 40% · 매우 희귀 18% · 전설적 3.5% · 유일한 0.5% · 유물 0.015%',
     weights: [
-      ['common', 380],
-      ['uncommon', 400],
-      ['rare', 180],
-      ['legendary', 35],
-      ['unique', 5],
+      ['common', 38000],
+      ['uncommon', 40000],
+      ['rare', 17985],
+      ['legendary', 3500],
+      ['unique', 500],
+      ['artifact', 15],
     ],
   },
   blackmarket: {
@@ -276,13 +277,13 @@ export const CRATES: Record<CrateTier, CrateDef> = {
     cost: 900,
     color: '#b87dff',
     desc: '밀수업자가 엄선한 고급 장비 상자. 매우 희귀~전설적 주력.',
-    oddsText: '희귀 32% · 매우 희귀 42% · 전설적 20% · 유일한 5.5% · 유물 0.5%',
+    oddsText: '희귀 32% · 매우 희귀 42% · 전설적 20.5% · 유일한 5.5% · 유물 0.03%',
     weights: [
-      ['uncommon', 320],
-      ['rare', 420],
-      ['legendary', 200],
-      ['unique', 55],
-      ['artifact', 5],
+      ['uncommon', 32000],
+      ['rare', 42000],
+      ['legendary', 20470],
+      ['unique', 5500],
+      ['artifact', 30],
     ],
   },
   abyss: {
@@ -291,12 +292,12 @@ export const CRATES: Record<CrateTier, CrateDef> = {
     cost: 2200,
     color: '#ff6454',
     desc: '심층에서 빼돌린 최상급 금고. 유일한·전용 유물 도전용.',
-    oddsText: '매우 희귀 34% · 전설적 42% · 유일한 22% · 전용 유물 2.0%',
+    oddsText: '매우 희귀 34% · 전설적 43.9% · 유일한 22% · 전용 유물 0.1%',
     weights: [
-      ['rare', 340],
-      ['legendary', 420],
-      ['unique', 220],
-      ['artifact', 20],
+      ['rare', 34000],
+      ['legendary', 43900],
+      ['unique', 22000],
+      ['artifact', 100],
     ],
   },
 };
@@ -351,7 +352,8 @@ export function formatCrateTimer(ms: number): string {
 /** 상자 등급 확률표에 따라 장비 1개를 생성한다 (전용 유물 포함) */
 export function rollCrateItem(tier: CrateTier, nextItemId: number): { item: Item; nextItemId: number } {
   const def = CRATES[tier];
-  const roll = Math.floor(Math.random() * 1000);
+  const totalW = def.weights.reduce((sum, [, w]) => sum + w, 0);
+  const roll = Math.floor(Math.random() * totalW);
   let acc = 0;
   let rarity: Rarity = def.weights[0][0];
   for (const [r, w] of def.weights) {

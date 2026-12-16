@@ -224,8 +224,8 @@ export const TIER_WEIGHTS: Readonly<Record<'normal' | 'nightmare', readonly [num
   normal: [82, 18, 0],
   nightmare: [25, 52, 23],
 };
-/** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 */
-export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 6, nightmare: 20 };
+/** 네임드가 한 판에 나올 확률 (%). 모든 난이도에서 낮은 확률로 1마리 (v0.66 소폭 상향) */
+export const NAMED_PCT: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 10, nightmare: 28 };
 /** 잠긴 방 수 */
 export const LOCKED_ROOMS: Readonly<Record<'normal' | 'nightmare', number>> = { normal: 1, nightmare: 2 };
 /** 이벤트 장소 수 (v0.57: 이벤트 22종 확장 반영) */
