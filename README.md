@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.63단계 (v0.63 · Gemini NEON 042 · 골드 공방 1/2: 출정 장비 보험 · 암시장 보급 상자 & 단계별 빛줄기 개봉)**
+
+- 골드 공방 1/2 「💰 골드 공방」(단축키 `G`) 신설(`src/goldSinks.ts`·`src/render/goldSinksUi.ts` 신설 · `src/render/lobby.ts`·`src/main.ts`): ① **출정 장비 보험**(장착 장비 11부위 개별/일괄 가입 · 등급별 40G~2,000G · 출정 전 교체 방지 지문 대조 · 던전 사망 시 부위별 `50%` 확률 창고 귀환 및 정산 토스트 · 탈출 시 1판 보험 소멸) ② **암시장 미확인 보급 상자 3종**(`350G` / `900G` / `2,200G`, 각 최대 재고 3개 · 10분당 +1 자동 입고 타이머 `MM:SS` · 흔함→최종 등급 단계별 빛줄기 승급·진동·폭발 개봉 연출 + 클릭/Space 스킵). `src/sim/`·`Profile`·`src/net/sync.ts`·`firestore.rules` 무변경
+
 **4.62단계 (v0.62 · Gemini NEON 041 · QA 개편 3/4: 영웅 5직업·보스 3종 상태별 손그림 일러스트 & 일반 몬스터 역동 연출)**
 
 - 영웅 5직업 초상화 4상태(평상시·공격·피격·사망) 및 보스 3종 4상태 손그림 일러스트 + 일반 몬스터 역동 연출(`public/assets/portraits/{warrior,barbarian,rogue,ranger,mage}[_{attack,hurt,dead}].webp` 20종 · `public/assets/monsters/{boneKing,fleshGolem,countVlad}[_{attack,hurt,dead}].webp` 12종 · `src/render/portraitImages.ts`·`portrait.ts`·`monsterImages.ts`·`monsterArt.ts`·`combat.ts`·`src/main.ts`): 영웅 공격·스킬·반격 시 공격 표정(`attackAge`), 피격 시 고통 표정, 사망 시 쓰러짐 표정으로 전환, 보스 3종 공격·피격·격파 전용 포즈 및 비차단 쓰러짐 소멸 연출(`drawDefeatFx`), 일반·네임드 몬스터 호흡·공격 돌진/안광·피격 뒤젖힘·그로기 비틀거림·처치 쓰러짐 소멸 연출 적용(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)

@@ -9,6 +9,8 @@ import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partySt
 import { listingExpired } from './online/config';
 import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, stashMaxOf, type FacilityId } from './hideout';
+import { commitRunInsurance, consumeCrateStock, CRATES, goldWorkshopSummary, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, rollCrateItem, saveGoldSinks, settleRunInsurance, type CrateTier } from './goldSinks';
+import { buildRevealStages, createWorkshopUi, drawGoldWorkshop, hitGoldWorkshop, isRevealDone, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo, type HideoutTab } from './render/hideout';
 import type { StatKey } from './sim/stats';
@@ -235,6 +237,157 @@ let invOpen = false;
 /** 의뢰 빠른 보기: 탐험 중 펼침 · 로비 창 [2026-12-13 QA] */
 let questTrackOpen = false;
 let questPopupOpen = false;
+let goldSinks = loadGoldSinks();
+const workshopUi = createWorkshopUi();
+
+function workshopInfo(now: number): WorkshopInfo {
+  return {
+    gold: profile.gold,
+    classId: state.hero.classId,
+    equipment: state.equipment,
+    stashFree: stashFree(),
+    sinks: goldSinks,
+    now,
+    epochMs: Date.now(),
+  };
+}
+
+function openGoldWorkshop(): void {
+  if (!isLobby()) return;
+  newsUi.open = false;
+  questPopupOpen = false;
+  workshopUi.open = true;
+  workshopUi.reveal = null;
+}
+
+function doInsureSlot(slot: EquipSlot): void {
+  const it = state.equipment[slot];
+  const cls = state.hero.classId;
+  if (!isInsurableSlot(slot, it)) {
+    toast('장착된 무기·방어구·장신구만 보험에 가입할 수 있다', 'info');
+    return;
+  }
+  if (isSlotInsured(goldSinks, cls, slot, it)) {
+    toast(`${itemTitle(it)}은(는) 이미 이번 출정 보험에 가입돼 있다`, 'info');
+    return;
+  }
+  const cost = insuranceCostOf(it);
+  if (profile.gold < cost) {
+    toast(`보험료 ${cost}G가 부족하다`, 'err');
+    haptic('err');
+    return;
+  }
+  const copy = cloneItem({ lootRng: 0, nextItemId: state.nextItemId++, phaseIdx: 0 }, it);
+  goldSinks = {
+    ...goldSinks,
+    insuredByClass: {
+      ...goldSinks.insuredByClass,
+      [cls]: { ...(goldSinks.insuredByClass[cls] ?? {}), [slot]: { fp: itemFingerprint(it), item: copy } },
+    },
+  };
+  saveGoldSinks(goldSinks);
+  profile = { ...profile, gold: profile.gold - cost };
+  saveProfile(profile);
+  haptic('ok');
+  toast(`🛡 ${itemTitle(it)} 보험 가입 (-${cost}G · 사망 시 ${INSURANCE_RECOVERY_PCT}% 확률 창고 귀환)`, 'ok');
+}
+
+function doInsureAll(): void {
+  const cls = state.hero.classId;
+  const targets: { slot: EquipSlot; item: Item; cost: number }[] = [];
+  for (const sl of EQUIP_SLOTS) {
+    const it = state.equipment[sl];
+    if (isInsurableSlot(sl, it) && !isSlotInsured(goldSinks, cls, sl, it)) {
+      targets.push({ slot: sl, item: it, cost: insuranceCostOf(it) });
+    }
+  }
+  if (targets.length === 0) return;
+  const total = targets.reduce((a, t) => a + t.cost, 0);
+  if (profile.gold < total) {
+    toast(`일괄 보험료 ${total.toLocaleString('ko-KR')}G가 부족하다`, 'err');
+    haptic('err');
+    return;
+  }
+  const nextSlots = { ...(goldSinks.insuredByClass[cls] ?? {}) };
+  for (const t of targets) {
+    const copy = cloneItem({ lootRng: 0, nextItemId: state.nextItemId++, phaseIdx: 0 }, t.item);
+    nextSlots[t.slot] = { fp: itemFingerprint(t.item), item: copy };
+  }
+  goldSinks = { ...goldSinks, insuredByClass: { ...goldSinks.insuredByClass, [cls]: nextSlots } };
+  saveGoldSinks(goldSinks);
+  profile = { ...profile, gold: profile.gold - total };
+  saveProfile(profile);
+  haptic('ok');
+  toast(`🛡 장비 ${targets.length}부위 일괄 보험 가입 (-${total.toLocaleString('ko-KR')}G · 사망 시 각 ${INSURANCE_RECOVERY_PCT}% 회수)`, 'gold');
+}
+
+function doOpenCrate(tier: CrateTier): void {
+  const def = CRATES[tier];
+  const nextEntry = consumeCrateStock(goldSinks.crates[tier], Date.now());
+  if (nextEntry === null) {
+    toast(`${def.name} 재고가 없다 · 10분마다 1개 자동 입고된다`, 'err');
+    haptic('err');
+    return;
+  }
+  if (profile.gold < def.cost) {
+    toast(`골드가 부족하다 (${def.cost.toLocaleString('ko-KR')}G 필요)`, 'err');
+    haptic('err');
+    return;
+  }
+  if (stashFree() <= 0) {
+    stashFullToast();
+    return;
+  }
+  const rolled = rollCrateItem(tier, state.nextItemId);
+  const added = addToStash(() => {
+    state.nextItemId = rolled.nextItemId;
+    return rolled.item;
+  });
+  if (added === null) return;
+  goldSinks = { ...goldSinks, crates: { ...goldSinks.crates, [tier]: nextEntry } };
+  saveGoldSinks(goldSinks);
+  profile = { ...profile, gold: profile.gold - def.cost };
+  saveLobby();
+  haptic('ok');
+  workshopUi.reveal = {
+    tier,
+    item: added,
+    stages: buildRevealStages(added.rarity),
+    startedAt: performance.now(),
+    skipped: false,
+  };
+}
+
+function onWorkshopDown(x: number, y: number): void {
+  const hit = hitGoldWorkshop(cssW, cssH, workshopUi, x, y);
+  switch (hit.kind) {
+    case 'close':
+      workshopUi.open = false;
+      workshopUi.reveal = null;
+      return;
+    case 'tab':
+      workshopUi.tab = hit.tab;
+      return;
+    case 'insureSlot':
+      doInsureSlot(hit.slot);
+      return;
+    case 'insureAll':
+      doInsureAll();
+      return;
+    case 'crate':
+      doOpenCrate(hit.tier);
+      return;
+    case 'revealClick': {
+      const rv = workshopUi.reveal;
+      if (rv === null) return;
+      if (!isRevealDone(rv, performance.now())) rv.skipped = true;
+      else workshopUi.reveal = null;
+      return;
+    }
+    case 'noop':
+      return;
+  }
+}
 let inv: InvUi = createInvUi();
 let merch: MerchUi = createMerchUi();
 /** 지금 판정 중인 대응 창 */
@@ -641,9 +794,13 @@ function startRun(paid = false): void {
     return;
   }
   newsUi.open = false;
+  workshopUi.open = false;
+  workshopUi.reveal = null;
   placeChatInput(null, '', sendChat);
   (document.activeElement as HTMLElement | null)?.blur();
   resetCombatUiState();
+  goldSinks = commitRunInsurance(goldSinks, state.hero.classId, state.equipment);
+  saveGoldSinks(goldSinks);
   saveLobby();
   enterDungeon(state, settings.difficulty, settings.dungeonTheme);
   runXp = null;
@@ -668,6 +825,23 @@ function finalizeRun(): void {
   const trainBefore = { ...profile.trainXp };
   const herbBefore = profile.hideout.herbHalves;
   profile = onEnd(profile, state);
+  const settled = settleRunInsurance(goldSinks, state.phase === 'escaped');
+  goldSinks = settled.next;
+  saveGoldSinks(goldSinks);
+  if (settled.recovered.length > 0) {
+    profile = { ...profile, stash: [...profile.stash, ...settled.recovered] };
+  }
+  if (settled.recovered.length > 0 || settled.lostCount > 0) {
+    const names = settled.recovered.map((it) => itemTitle(it)).join(', ');
+    if (settled.recovered.length > 0) {
+      toast(
+        `🛡 장비 보험 정산 (${INSURANCE_RECOVERY_PCT}%): ${settled.recovered.length}개 창고 귀환 (${names})${settled.lostCount > 0 ? ` · ${settled.lostCount}개 소실` : ''}`,
+        'gold',
+      );
+    } else {
+      toast(`🛡 장비 보험 정산 (${INSURANCE_RECOVERY_PCT}%): 아쉽게도 ${settled.lostCount}개 모두 회수에 실패했다`, 'err');
+    }
+  }
   // 훈련 스킬 레벨 업 · 약초밭
   const trainUps = TRAIN_KEYS.filter((k) => trainLevel(profile.trainXp[k] ?? 0).level > trainLevel(trainBefore[k] ?? 0).level).map((k) => {
     const nl = trainLevel(profile.trainXp[k] ?? 0).level;
@@ -1754,6 +1928,22 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
+  if (isLobby() && workshopUi.open) {
+    if (workshopUi.reveal !== null) {
+      if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
+        e.preventDefault();
+        if (!isRevealDone(workshopUi.reveal, performance.now())) workshopUi.reveal.skipped = true;
+        else workshopUi.reveal = null;
+      }
+      return;
+    }
+    if (e.code === 'Escape' || e.code === 'Backspace' || e.code === 'KeyG') workshopUi.open = false;
+    return;
+  }
+  if (isLobby() && e.code === 'KeyG' && !newsUi.open && !questPopupOpen && document.activeElement?.tagName !== 'INPUT') {
+    openGoldWorkshop();
+    return;
+  }
   if (isLobby() && questPopupOpen) {
     if (e.code === 'Escape' || e.code === 'Backspace' || e.code === 'KeyJ') questPopupOpen = false;
     return;
@@ -2077,6 +2267,7 @@ function toggleFullscreen(): void {
 }
 
 function onLobbyDown(x: number, y: number, touch: boolean): void {
+  if (workshopUi.open) return onWorkshopDown(x, y);
   if (newsUi.open) return onNewsDown(x, y);
   if (questPopupOpen) {
     const rows = questRows();
@@ -2260,6 +2451,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     xpBoost: profile.xpBoost,
     hideoutLine: hideoutLine(),
     canClaimSupply: canClaimSupply(profile, h.classId),
+    workshopNote: goldWorkshopSummary(goldSinks, h.classId, state.equipment),
   };
 }
 
@@ -2325,6 +2517,10 @@ function onHomeDown(x: number, y: number): void {
   }
   if (hit.kind === 'training') {
     startTraining();
+    return;
+  }
+  if (hit.kind === 'workshop') {
+    openGoldWorkshop();
     return;
   }
   if (hit.kind === 'solo') {
@@ -3749,7 +3945,7 @@ function frame(now: number): void {
       const hInfo = homeInfo(now, sb);
       drawHome(ctx, cssW, cssH, hInfo);
       if (hInfo.chat.ch === 'party') partyChatSeen = Date.now();
-      if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open) {
+      if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open && !workshopUi.open) {
         chatRect = homeChatInputRect(cssW, cssH, hInfo.party);
         chatPh = hInfo.chat.ch === 'party' ? '파티원에게 (Enter)' : '모두에게 (Enter)';
         chatSend = sendHomeChat;
@@ -3791,7 +3987,8 @@ function frame(now: number): void {
       chatRect = chatInputRectNow();
     }
     fadeIn(ctx, contentRect(cssW, cssH), tabChangedAt);
-    if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
+    if (workshopUi.open) drawGoldWorkshop(ctx, cssW, cssH, workshopUi, workshopInfo(now));
+    else if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
     else if (questPopupOpen) drawQuestPopup(ctx, cssW, cssH, questRows());
   } else if (guest !== null && guest.stage === 'joining') {
     drawBackdrop(ctx, cssW, cssH);
@@ -5566,6 +5763,8 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     toast(`나이트메어 길잡이 비용 ${fee}골드가 모자라 함께 들어가지 못했다`, 'err');
     return no(`길잡이 비용 ${fee}골드가 모자란다`);
   }
+  goldSinks = commitRunInsurance(goldSinks, state.hero.classId, state.equipment);
+  saveGoldSinks(goldSinks);
   saveLobby();
   const preRun = profile;
   enterDungeon(state, difficulty, dungeonTheme);
@@ -5596,6 +5795,8 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   saveProfile(profile);
   newsUi.open = false;
   questPopupOpen = false;
+  workshopUi.open = false;
+  workshopUi.reveal = null;
   placeChatInput(null, '', sendChat);
   (document.activeElement as HTMLElement | null)?.blur();
   held.length = 0;
