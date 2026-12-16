@@ -5,6 +5,7 @@ import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { ARTIFACT_IDS, ARTIFACTS, artifactOf, type ArtifactId } from './artifacts';
+import { enhanceLevelOf, forgeCategoryOfSlot, infusionOf } from './forge';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
@@ -615,7 +616,8 @@ export function itemInnateStat(item: Item): { key: StatKey; value: number } | nu
   if (b === undefined) return null;
   const spec = INNATE_STAT_BY_BASE[item.baseId] ?? defaultInnateStat(b);
   if (spec === null) return null;
-  return { key: spec.key, value: spec.base + (RARITY_INNATE_STEP[item.rarity] ?? 0) };
+  const enhAcc = forgeCategoryOfSlot(b.slot) === 'accessory' ? enhanceLevelOf(item) : 0;
+  return { key: spec.key, value: spec.base + (RARITY_INNATE_STEP[item.rarity] ?? 0) + enhAcc };
 }
 
 export function itemBase(item: Item): ItemBase {
@@ -673,11 +675,13 @@ export function itemTitle(item: Item): string {
   if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
   if (item.baseId === 'dungeonGold') return `금화 ${stackCount(item)}골드`;
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
+  const enh = enhanceLevelOf(item);
+  const enhTag = enh > 0 ? ` +${enh}` : '';
   const art = artifactOf(item);
-  if (art !== null) return `[유물] ${art.name}`;
-  if (item.name !== undefined) return `[네임드] ${item.name}`;
+  if (art !== null) return `[유물] ${art.name}${enhTag}`;
+  if (item.name !== undefined) return `[네임드] ${item.name}${enhTag}`;
   if (itemBase(item).slot === 'valuable') return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name} (보물)`;
-  return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}`;
+  return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}${enhTag}`;
 }
 
 /** 표시 이름 (유물·네임드는 고유 이름) */
@@ -689,7 +693,9 @@ export function itemName(item: Item): string {
 export function itemValue(item: Item): number {
   if (item.baseId === 'goldPouch') return 0;
   if (item.baseId === 'dungeonGold') return stackCount(item);
-  return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item);
+  const enh = enhanceLevelOf(item);
+  const inf = infusionOf(item);
+  return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item) + enh * 60 + (inf !== null ? 120 : 0);
 }
 
 /** 기본 정보 한 줄 + 옵션 줄들 */
@@ -712,13 +718,16 @@ export function itemLines(item: Item): string[] {
     return [`가방 · 담는 양 ${c * r} · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 30)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (35 ~ 72칸)'];
   }
   if (b.slot === 'valuable') return [`보물 · ${itemValue(item)}골드`, '팔면 골드가 된다 (상인에게 판다)'];
+  const enh = enhanceLevelOf(item);
+  const cat = forgeCategoryOfSlot(b.slot);
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
   if (b.damage > 0) {
     const wdef = isWeaponId(item.baseId) ? WEAPONS[item.baseId] : undefined;
     const isMagic = wdef?.dmgType === 'magic';
-    head.push(`${isMagic ? '마법' : '물리'} 피해 ${b.damage}`);
+    const wDmg = b.damage + (cat === 'weapon' ? enh : 0);
+    head.push(`${isMagic ? '마법' : '물리'} 피해 ${wDmg}${cat === 'weapon' && enh > 0 ? ` (+${enh})` : ''}`);
     if (wdef !== undefined) {
       const spd = wdef.speedPct ?? 0;
       if (spd > 0) head.push(`속도 +${spd}%`);
@@ -740,6 +749,14 @@ export function itemLines(item: Item): string[] {
   else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
   if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
+  if (enh > 0 && cat !== null) {
+    const eff = cat === 'weapon' ? `기본 피해 +${enh}` : cat === 'armor' ? `받는 피해 감소 +${enh}%` : `고유 스탯 +${enh}`;
+    lines.push(`대장간 정련 +${enh}: ${eff}`);
+  }
+  const inf = infusionOf(item);
+  if (inf !== null) {
+    lines.push(`★ ${inf.name} (${inf.materialName}): ${inf.desc}`);
+  }
   if ((item.rerollCount ?? 0) > 0) lines.push(`옵션 재감정: ${item.rerollCount}/3회`);
   return lines;
 }
@@ -773,6 +790,8 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   if (it.name !== undefined) copy.name = it.name;
   if (it.artifactId !== undefined) copy.artifactId = it.artifactId;
   if (it.rerollCount !== undefined && it.rerollCount > 0) copy.rerollCount = it.rerollCount;
+  if (it.enhance !== undefined && it.enhance > 0) copy.enhance = it.enhance;
+  if (it.infusion !== undefined) copy.infusion = it.infusion;
   return copy;
 }
 

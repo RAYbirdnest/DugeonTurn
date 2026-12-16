@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 b19e1c5 (v0.75). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 22168줄
+# neon-context-02-render.txt · 코드 기준 커밋 e074207 (v0.76). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 22554줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -4685,18 +4685,33 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
 }
 
 
-===== FILE: src/render/hideout.ts (304줄) =====
-// 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료]), 오른쪽은 훈련 스킬 10종(2페이지).
-import { effectiveFacilityMax, GUEST_FACILITY_MAX } from '../guestPolicy';
+===== FILE: src/render/hideout.ts (679줄) =====
+// 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료 | 🔨 대장간]), 오른쪽은 훈련 스킬 10종(2페이지).
+import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
 import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
-import { ITEM_BASES, MATERIAL_IDS } from '../sim/items';
-import type { TrainKey } from '../sim/types';
+import { ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, forgeCategoryOfSlot, INFUSION_IDS, INFUSIONS, infusionOf, type InfusionId } from '../sim/forge';
+import { EQUIP_SLOTS } from '../sim/inventory';
+import { ITEM_BASES, itemBase, itemLines, itemTitle, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
+import type { EquipSlot, Item, TrainKey } from '../sim/types';
+import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
-import { button, fit, font, meter, panel, T, tabs, txt } from './theme';
+import { button, chip, drawLineBlock, fit, font, meter, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
 
-export type HideoutTab = 0 | 1 | 2 | 3;
+export type HideoutTab = 0 | 1 | 2 | 3 | 4;
+
+export interface ForgeEntry {
+  source: 'equip' | 'stash';
+  slot?: EquipSlot;
+  item: Item;
+}
+
+export interface ForgeUiState {
+  selId: number | null;
+  page: number;
+  infusionSel: InfusionId;
+}
 
 export interface HideoutInfo {
   hideout: HideoutState;
@@ -4706,6 +4721,40 @@ export interface HideoutInfo {
   trainXp: Partial<Record<TrainKey, number>>;
   /** Google 로그인 여부 (false면 시설 Lv 1 상한 · 이후 로그인 해금 표시) */
   signedIn?: boolean;
+  /** 대장간 탭용 장착·창고 장비 목록 및 UI 상태 */
+  equipment?: Record<EquipSlot, Item | null>;
+  stash?: readonly Item[];
+  forgeUi?: ForgeUiState;
+}
+
+export function forgeCandidates(equipment?: Record<EquipSlot, Item | null>, stash?: readonly Item[]): ForgeEntry[] {
+  const out: ForgeEntry[] = [];
+  if (equipment !== undefined) {
+    for (const sl of EQUIP_SLOTS) {
+      if (sl === 'bag' || sl === 'pouch') continue;
+      const it = equipment[sl];
+      if (it !== null && forgeCategoryOfSlot(itemBase(it).slot) !== null) {
+        out.push({ source: 'equip', slot: sl, item: it });
+      }
+    }
+  }
+  if (stash !== undefined) {
+    for (const it of stash) {
+      if (forgeCategoryOfSlot(itemBase(it).slot) !== null) {
+        out.push({ source: 'stash', item: it });
+      }
+    }
+  }
+  return out;
+}
+
+function resolveSelectedForgeIndex(list: readonly ForgeEntry[], selId: number | null): number {
+  if (list.length === 0) return -1;
+  if (selId !== null) {
+    const idx = list.findIndex((e) => e.item.id === selId);
+    if (idx >= 0) return idx;
+  }
+  return 0;
 }
 
 const TRAIN_PER_PAGE = 5;
@@ -4719,6 +4768,7 @@ interface HL {
   ups: Rect[];
   harvest: Rect | null;
   matPanel: Rect | null;
+  forgeArea: Rect | null;
   train: Rect;
   trainPrev: Rect;
   trainNext: Rect;
@@ -4743,9 +4793,9 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const trainW = UI.compact ? Math.max(226, w * 0.35) : Math.min(420 * s, w * 0.35);
   const leftW = w - pad * 3 - trainW;
   const tabH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34 * s;
-  const tabGap = UI.compact ? 4 : 6 * s;
-  const tabW = (leftW - tabGap * 3) / 4;
-  const tabBtns: Rect[] = [0, 1, 2, 3].map((i) => ({ x: pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
+  const tabGap = UI.compact ? 3 : 5 * s;
+  const tabW = (leftW - tabGap * 4) / 5;
+  const tabBtns: Rect[] = [0, 1, 2, 3, 4].map((i) => ({ x: pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
   const gridY = top + tabH + (UI.compact ? 6 : 8 * s);
   const gridH = availH - tabH - (UI.compact ? 6 : 8 * s);
 
@@ -4756,6 +4806,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const ch = (gridH - gap * (rowsCnt - 1)) / rowsCnt;
   const cards = ids.map((_, i) => ({ x: pad + (i % cols) * (cw + gap), y: gridY + Math.floor(i / cols) * (ch + gap), w: cw, h: ch }));
   const matPanel = tab === 3 ? { x: pad, y: gridY, w: leftW, h: gridH } : null;
+  const forgeArea = tab === 4 ? { x: pad, y: gridY, w: w - pad * 2, h: gridH } : null;
 
   const bh = UI.compact ? 30 : 32 * s;
   const inner = UI.compact ? 7 : 10 * s;
@@ -4779,7 +4830,73 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const rg = UI.compact ? 5 : 7 * s;
   const rh = (train.h - headH - inner - rg * (TRAIN_PER_PAGE - 1)) / TRAIN_PER_PAGE;
   const rows = trainKeys.map((_, i) => ({ x: train.x + inner, y: train.y + headH + i * (rh + rg), w: train.w - inner * 2, h: rh }));
-  return { s, tabBtns, ids, cards, ups, harvest, matPanel, train, trainPrev, trainNext, trainKeys, rows };
+  return { s, tabBtns, ids, cards, ups, harvest, matPanel, forgeArea, train, trainPrev, trainNext, trainKeys, rows };
+}
+
+interface ForgeLayout {
+  listRect: Rect;
+  rows: Rect[];
+  prevBtn: Rect;
+  nextBtn: Rect;
+  detailRect: Rect;
+  refineBox: Rect;
+  refineBtn: Rect;
+  infuseBox: Rect;
+  infuseChips: Rect[];
+  infuseBtn: Rect;
+}
+
+function forgeLayout(area: Rect, s: number): ForgeLayout {
+  const pad = UI.compact ? 6 : 10 * s;
+  const listW = Math.round(area.w * (UI.compact ? 0.39 : 0.4));
+  const listRect: Rect = { x: area.x, y: area.y, w: listW, h: area.h };
+  const detailRect: Rect = { x: area.x + listW + pad, y: area.y, w: area.w - listW - pad, h: area.h };
+
+  const pgH = UI.compact ? 26 : 30 * s;
+  const pgY = listRect.y + listRect.h - pgH - 6;
+  const pgW = Math.round(64 * s);
+  const prevBtn: Rect = { x: listRect.x + 8, y: pgY, w: pgW, h: pgH };
+  const nextBtn: Rect = { x: listRect.x + listRect.w - 8 - pgW, y: pgY, w: pgW, h: pgH };
+  const rowTop = listRect.y + 8;
+  const rowAvail = Math.max(72, pgY - 6 - rowTop);
+  const perPage = UI.compact ? 5 : 7;
+  const rowGap = 4;
+  const rowH = Math.floor((rowAvail - rowGap * (perPage - 1)) / perPage);
+  const rows: Rect[] = Array.from({ length: perPage }, (_, i) => ({
+    x: listRect.x + 8,
+    y: rowTop + i * (rowH + rowGap),
+    w: listRect.w - 16,
+    h: rowH,
+  }));
+
+  const dPad = UI.compact ? 8 : 12 * s;
+  const headH = UI.compact ? 66 : 84 * s;
+  const bodyTop = detailRect.y + dPad + headH + 6;
+  const bodyH = Math.max(120, detailRect.y + detailRect.h - dPad - bodyTop);
+  const boxGap = UI.compact ? 6 : 10 * s;
+  const refineH = Math.floor((bodyH - boxGap) * 0.47);
+  const infuseH = bodyH - boxGap - refineH;
+  const refineBox: Rect = { x: detailRect.x + dPad, y: bodyTop, w: detailRect.w - dPad * 2, h: refineH };
+  const infuseBox: Rect = { x: detailRect.x + dPad, y: refineBox.y + refineH + boxGap, w: detailRect.w - dPad * 2, h: infuseH };
+
+  const btnW = UI.compact ? 146 : Math.round(188 * s);
+  const rBtnH = Math.min(refineBox.h - 14, UI.compact ? Math.max(34, MIN_TOUCH - 6) : Math.round(42 * s));
+  const refineBtn: Rect = { x: refineBox.x + refineBox.w - 10 - btnW, y: refineBox.y + refineBox.h - rBtnH - 8, w: btnW, h: rBtnH };
+
+  const chipY = infuseBox.y + (UI.compact ? 22 : 26 * s);
+  const chipH = UI.compact ? 22 : 25 * s;
+  const cGap = UI.compact ? 3 : 5 * s;
+  const chipW = (infuseBox.w - 16 - cGap * (INFUSION_IDS.length - 1)) / INFUSION_IDS.length;
+  const infuseChips: Rect[] = INFUSION_IDS.map((_, i) => ({
+    x: infuseBox.x + 8 + i * (chipW + cGap),
+    y: chipY,
+    w: chipW,
+    h: chipH,
+  }));
+  const iBtnH = Math.min(infuseBox.h - chipH - 28, UI.compact ? Math.max(32, MIN_TOUCH - 8) : Math.round(38 * s));
+  const infuseBtn: Rect = { x: infuseBox.x + infuseBox.w - 10 - btnW, y: infuseBox.y + infuseBox.h - Math.max(28, iBtnH) - 7, w: btnW, h: Math.max(28, iBtnH) };
+
+  return { listRect, rows, prevBtn, nextBtn, detailRect, refineBox, refineBtn, infuseBox, infuseChips, infuseBtn };
 }
 
 /** 다음 레벨 비용을 낼 수 있는지 */
@@ -4828,6 +4945,222 @@ function drawMaterialBoard(ctx: CanvasRenderingContext2D, r: Rect, info: Hideout
   });
 }
 
+function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: HideoutInfo, s: number): void {
+  const F = forgeLayout(area, s);
+  const ui: ForgeUiState = info.forgeUi ?? { selId: null, page: 0, infusionSel: 'goblinGear' };
+  const list = forgeCandidates(info.equipment, info.stash);
+  const per = F.rows.length;
+  const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
+  const page = Math.max(0, Math.min(maxPage, ui.page));
+  const selIdx = resolveSelectedForgeIndex(list, ui.selId);
+
+  // 왼쪽: 정련·각인 대상 장비 목록
+  panel(ctx, F.listRect, { tone: 'raised', accent: 'rgba(224,183,90,0.55)', s });
+  if (list.length === 0) {
+    txt(ctx, '강화할 무기·방어구·장신구가 없습니다', F.listRect.x + F.listRect.w / 2, F.listRect.y + F.listRect.h * 0.44, 12.5 * s, T.textDim, { align: 'center', bold: true });
+    txt(ctx, '(장착 장비 또는 창고 장비 필요)', F.listRect.x + F.listRect.w / 2, F.listRect.y + F.listRect.h * 0.56, 11 * s, T.textFaint, { align: 'center' });
+  } else {
+    for (let i = 0; i < per; i++) {
+      const idx = page * per + i;
+      const ent = list[idx];
+      if (ent === undefined) break;
+      const r = F.rows[i];
+      const col = RARITY_COLOR[ent.item.rarity];
+      rowPlate(ctx, r, { selected: idx === selIdx, accent: col });
+      const isz = Math.max(20, Math.min(r.h - 6, 28 * s));
+      const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+      ctx.fill();
+      drawItemIcon(ctx, ic, ent.item.baseId, false, 1.5, ent.item.artifactId);
+      const enh = enhanceLevelOf(ent.item);
+      const inf = infusionOf(ent.item);
+      const rightTag = inf !== null ? `✦+${enh} ${inf.short}` : enh > 0 ? `+${enh}/${ENHANCE_MAX}` : `0/${ENHANCE_MAX}`;
+      const srcTag = ent.source === 'equip' ? '[착용] ' : '';
+      const tx = ic.x + ic.w + 8;
+      const maxW = Math.max(36, r.x + r.w - 72 * s - tx);
+      txt(ctx, fit(ctx, `${srcTag}${itemTitle(ent.item)}`, maxW, 11.5 * s, true, false, 14), tx, r.y + r.h / 2 + 0.5, 11.5 * s, col, { bold: true, baseline: 'middle', maxPx: 14 });
+      txt(ctx, rightTag, r.x + r.w - 8, r.y + r.h / 2 + 0.5, 10.5 * s, inf !== null ? inf.color : enh >= ENHANCE_MAX ? '#72f0a8' : T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: 13 });
+    }
+  }
+  button(ctx, F.prevBtn, '◀ 이전', { s, kind: 'ghost', size: 10.5, disabled: page <= 0 });
+  button(ctx, F.nextBtn, '다음 ▶', { s, kind: 'ghost', size: 10.5, disabled: page >= maxPage });
+  txt(ctx, `${page + 1} / ${maxPage + 1}`, F.listRect.x + F.listRect.w / 2, F.prevBtn.y + F.prevBtn.h / 2, 11 * s, T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 13 });
+
+  // 오른쪽: 선택 장비 정련(+1~+3) + 몬스터 재료 특성 각인(7종)
+  panel(ctx, F.detailRect, { tone: 'raised', accent: 'rgba(224,183,90,0.65)', s });
+  const sel = selIdx >= 0 ? list[selIdx] : undefined;
+  if (sel === undefined) {
+    txt(ctx, '왼쪽에서 정련·각인할 장비를 고르세요', F.detailRect.x + F.detailRect.w / 2, F.detailRect.y + F.detailRect.h * 0.45, 13 * s, T.textDim, { align: 'center', bold: true });
+    return;
+  }
+
+  const it = sel.item;
+  const base = itemBase(it);
+  const fcat = forgeCategoryOfSlot(base.slot) ?? 'weapon';
+  const curEnh = enhanceLevelOf(it);
+  const curInf = infusionOf(it);
+  const col = RARITY_COLOR[it.rarity];
+  const dPad = UI.compact ? 8 : 12 * s;
+  const isz = UI.compact ? 56 : Math.round(72 * s);
+  const ic: Rect = { x: F.detailRect.x + dPad, y: F.detailRect.y + dPad, w: isz, h: isz };
+  ctx.save();
+  ctx.fillStyle = 'rgba(16,12,9,0.94)';
+  roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
+  ctx.fill();
+  drawItemIcon(ctx, ic, it.baseId, false, 4, it.artifactId);
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.8;
+  roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 6);
+  ctx.stroke();
+  ctx.restore();
+
+  const tx = ic.x + ic.w + 10 * s;
+  const tw = Math.max(80, F.detailRect.x + F.detailRect.w - dPad - tx);
+  const anvilLv = info.hideout.anvil ?? 0;
+  txt(ctx, fit(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, tw, (UI.compact ? 13.5 : 16) * s, true, true, 19), tx, ic.y + 1, (UI.compact ? 13.5 : 16) * s, col, { bold: true, title: true, maxPx: 19 });
+  const subY = ic.y + fontPx((UI.compact ? 13.5 : 16) * s, 19) + 4 * s;
+  const infoArr = itemLines(it).slice(0, 2);
+  drawLineBlock(ctx, infoArr, { x: tx, y: subY, w: tw, h: Math.max(24, ic.y + ic.h - subY) }, (UI.compact ? 10 : 11) * s, {
+    first: T.textSub,
+    rest: curInf !== null ? curInf.color : T.text,
+    star: T.goldHi,
+    boldFirst: true,
+    boldRest: true,
+  });
+
+  // ① 상단 카드: 장비 정련 (+1 ~ +3)
+  panel(ctx, F.refineBox, { tone: 'inset', accent: curEnh >= ENHANCE_MAX ? '#72f0a8' : T.gold, corners: false, s });
+  const rPad = 9 * s;
+  const rMaxW = Math.max(60, F.refineBtn.x - F.refineBox.x - rPad * 2);
+  let ry = F.refineBox.y + 7 * s;
+  const step = enhanceStepCost(base.slot, base.material, curEnh);
+  const signedIn = info.signedIn !== false;
+  const guestEnhLock = !signedIn && step !== null && step.nextLevel > GUEST_ENHANCE_MAX;
+  const chance = step !== null ? enhanceSuccessChance(step.nextLevel, anvilLv) : 100;
+
+  txt(
+    ctx,
+    fit(ctx, `🔨 ① 장비 정련 (+${curEnh} / +${ENHANCE_MAX}) · 대장간 모루 Lv ${anvilLv}`, rMaxW, (UI.compact ? 11.5 : 13) * s, true, false, 15),
+    F.refineBox.x + rPad,
+    ry,
+    (UI.compact ? 11.5 : 13) * s,
+    T.goldHi,
+    { bold: true, maxPx: 15 },
+  );
+  ry += fontPx((UI.compact ? 11.5 : 13) * s, 15) + 4 * s;
+
+  if (step === null) {
+    txt(ctx, fit(ctx, `최고 정련 달성! 현재 효과: ${enhanceEffectText(fcat, curEnh)}`, rMaxW, 11.5 * s, true, false, 14), F.refineBox.x + rPad, ry, 11.5 * s, '#72f0a8', { bold: true, maxPx: 14 });
+    button(ctx, F.refineBtn, '정련 완료 (+3)', { s, kind: 'ok', disabled: true, size: 11.5 });
+  } else {
+    const effLine = `${enhanceEffectText(fcat, curEnh)} → ${enhanceEffectText(fcat, step.nextLevel)} · 성공률 ${chance}%${chance < 100 ? ' (실패 시 파괴 없음)' : ''}`;
+    txt(ctx, fit(ctx, effLine, rMaxW, (UI.compact ? 10.5 : 11.5) * s, true, false, 13.5), F.refineBox.x + rPad, ry, (UI.compact ? 10.5 : 11.5) * s, chance < 100 ? '#ffd88a' : T.text, { bold: true, maxPx: 13.5 });
+    ry += fontPx((UI.compact ? 10.5 : 11.5) * s, 13.5) + 4 * s;
+
+    const costParts: { t: string; ok: boolean }[] = [{ t: `${step.gold}G`, ok: info.gold >= step.gold }];
+    let matsOk = true;
+    for (const [m, need] of Object.entries(step.mats)) {
+      const have = info.mats[m] ?? 0;
+      const ok = have >= (need ?? 0);
+      if (!ok) matsOk = false;
+      costParts.push({ t: `${shortName(m)} ${have}/${need}`, ok });
+    }
+    let cx = F.refineBox.x + rPad;
+    const cFs = (UI.compact ? 10.5 : 11.5) * s;
+    ctx.font = font(cFs, true, false, 13);
+    for (const p of costParts) {
+      const str = `${p.t}  `;
+      const pw = ctx.measureText(str).width;
+      if (cx + pw > F.refineBtn.x - 6) break;
+      txt(ctx, str, cx, ry, cFs, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: 13 });
+      ctx.font = font(cFs, true, false, 13);
+      cx += pw;
+    }
+
+    const canDo = !guestEnhLock && info.gold >= step.gold && matsOk;
+    const btnLab = guestEnhLock ? '🔒 +3 로그인 전용' : `+${step.nextLevel} 정련 (${step.gold}G)`;
+    button(ctx, F.refineBtn, btnLab, { s, kind: guestEnhLock ? 'ghost' : canDo ? 'primary' : 'normal', disabled: !guestEnhLock && !canDo, size: 11.5 });
+  }
+
+  // ② 하단 카드: +3 몬스터 재료 특성 각인 (7종)
+  const infLocked = !signedIn || curEnh < ENHANCE_MAX || anvilLv < 1;
+  panel(ctx, F.infuseBox, { tone: 'inset', accent: curInf !== null ? curInf.color : !infLocked ? '#b89cff' : 'rgba(168,131,76,0.35)', corners: false, s });
+  txt(
+    ctx,
+    fit(
+      ctx,
+      !signedIn
+        ? '🔒 ② 몬스터 재료 특성 각인 (Google 로그인 전용)'
+        : curEnh < ENHANCE_MAX
+          ? `✦ ② 몬스터 재료 특성 각인 (+3 정련 달성 시 해금 · 현재 +${curEnh})`
+          : anvilLv < 1
+            ? '✦ ② 몬스터 재료 특성 각인 (은신처 「대장간 모루」 Lv 1 필요)'
+            : `✦ ② 몬스터 재료 특성 각인 (100% 성공 · 교체 가능${curInf !== null ? ` · 현재: ${curInf.name}` : ''})`,
+      F.infuseBox.w - 16,
+      (UI.compact ? 11 : 12.5) * s,
+      true,
+      false,
+      14.5,
+    ),
+    F.infuseBox.x + 8,
+    F.infuseBox.y + 6 * s,
+    (UI.compact ? 11 : 12.5) * s,
+    !infLocked ? '#e2c8ff' : T.textDim,
+    { bold: true, maxPx: 14.5 },
+  );
+
+  INFUSION_IDS.forEach((infId, idx) => {
+    const def = INFUSIONS[infId];
+    const have = info.mats[infId] ?? 0;
+    const active = ui.infusionSel === infId;
+    chip(ctx, F.infuseChips[idx], `${def.short} ${have}`, active, {
+      s,
+      color: def.color,
+      textColor: have >= def.matCount ? def.color : T.textDim,
+      bold: active || have >= def.matCount,
+    });
+  });
+
+  const selInf = INFUSIONS[ui.infusionSel];
+  const haveMat = info.mats[selInf.id] ?? 0;
+  const alreadySame = curInf?.id === selInf.id;
+  const iMaxW = Math.max(60, F.infuseBtn.x - F.infuseBox.x - 16);
+  const iy0 = F.infuseChips[0].y + F.infuseChips[0].h + 5 * s;
+  txt(
+    ctx,
+    fit(ctx, `${selInf.name}: ${selInf.desc}`, iMaxW, (UI.compact ? 10.5 : 11.5) * s, true, false, 13.5),
+    F.infuseBox.x + 8,
+    iy0,
+    (UI.compact ? 10.5 : 11.5) * s,
+    selInf.color,
+    { bold: true, maxPx: 13.5 },
+  );
+  const iy1 = iy0 + fontPx((UI.compact ? 10.5 : 11.5) * s, 13.5) + 3 * s;
+  const costTxt = `비용: ${selInf.materialName} ${haveMat}/${selInf.matCount} · ${selInf.gold}G`;
+  txt(
+    ctx,
+    fit(ctx, costTxt, iMaxW, (UI.compact ? 10 : 11) * s, true, false, 13),
+    F.infuseBox.x + 8,
+    iy1,
+    (UI.compact ? 10 : 11) * s,
+    haveMat >= selInf.matCount && info.gold >= selInf.gold ? T.goldHi : '#ff9a9a',
+    { bold: true, maxPx: 13 },
+  );
+
+  const canInfuse = !infLocked && !alreadySame && haveMat >= selInf.matCount && info.gold >= selInf.gold;
+  const iBtnLab = !signedIn
+    ? '🔒 로그인 해금'
+    : curEnh < ENHANCE_MAX
+      ? '+3 정련 필요'
+      : anvilLv < 1
+        ? '모루 Lv 1 필요'
+        : alreadySame
+          ? '적용 중'
+          : `${curInf !== null ? '교체' : '각인'} (${selInf.gold}G)`;
+  button(ctx, F.infuseBtn, iBtnLab, { s, kind: !signedIn ? 'ghost' : canInfuse ? 'primary' : 'normal', disabled: signedIn && !canInfuse, size: 11 });
+}
+
 export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number, info: HideoutInfo, tab: HideoutTab = 0, trainPage = 0): void {
   const H = hideoutLayout(w, h, tab, trainPage);
   const s = H.s;
@@ -4836,8 +5169,13 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const ready0 = BASIC_FACILITY_IDS.filter((id) => canAfford(info, id)).length + (herbStored(info.hideout) > 0 ? 1 : 0);
   const ready1 = COMBAT_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
   const ready2 = UTILITY_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
-  const labels = UI.compact ? ['기본(4)', '전투(4)', '탐험(4)', '재료'] : ['기본 시설 (4)', '전투 시설 (4)', '탐험·창고 (4)', '보유 재료'];
-  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 11.5 : 12.5, badges: [ready0, ready1, ready2, 0] });
+  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '🔨 대장간'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '🔨 대장간'];
+  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 11 : 12, badges: [ready0, ready1, ready2, 0, 0] });
+
+  if (H.forgeArea !== null) {
+    drawForgePanel(ctx, H.forgeArea, info, s);
+    return;
+  }
 
   H.ids.forEach((id, i) => {
     const r = H.cards[i];
@@ -4975,12 +5313,49 @@ export type HideoutHit =
   | { kind: 'upgrade'; id: FacilityId }
   | { kind: 'harvest' }
   | { kind: 'train'; key: TrainKey }
+  | { kind: 'forgeSel'; itemId: number }
+  | { kind: 'forgePage'; page: number }
+  | { kind: 'forgeEnhance'; itemId: number }
+  | { kind: 'forgeInfusePick'; id: InfusionId }
+  | { kind: 'forgeInfuseDo'; itemId: number; id: InfusionId }
   | null;
 
-export function hitHideout(w: number, h: number, x: number, y: number, tab: HideoutTab = 0, trainPage = 0): HideoutHit {
+export function hitHideout(
+  w: number,
+  h: number,
+  x: number,
+  y: number,
+  tab: HideoutTab = 0,
+  trainPage = 0,
+  info?: Pick<HideoutInfo, 'equipment' | 'stash' | 'forgeUi'>,
+): HideoutHit {
   const H = hideoutLayout(w, h, tab, trainPage);
   for (let i = 0; i < H.tabBtns.length; i++) {
     if (inRect(H.tabBtns[i], x, y)) return { kind: 'tab', tab: i as HideoutTab };
+  }
+  if (H.forgeArea !== null) {
+    const F = forgeLayout(H.forgeArea, H.s);
+    const ui: ForgeUiState = info?.forgeUi ?? { selId: null, page: 0, infusionSel: 'goblinGear' };
+    const list = forgeCandidates(info?.equipment, info?.stash);
+    const per = F.rows.length;
+    const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
+    const page = Math.max(0, Math.min(maxPage, ui.page));
+    if (inRect(F.prevBtn, x, y)) return page > 0 ? { kind: 'forgePage', page: page - 1 } : null;
+    if (inRect(F.nextBtn, x, y)) return page < maxPage ? { kind: 'forgePage', page: page + 1 } : null;
+    for (let i = 0; i < per; i++) {
+      const idx = page * per + i;
+      if (idx < list.length && inRect(F.rows[i], x, y)) return { kind: 'forgeSel', itemId: list[idx].item.id };
+    }
+    const selIdx = resolveSelectedForgeIndex(list, ui.selId);
+    const sel = selIdx >= 0 ? list[selIdx] : undefined;
+    if (sel !== undefined) {
+      if (inRect(F.refineBtn, x, y)) return { kind: 'forgeEnhance', itemId: sel.item.id };
+      for (let i = 0; i < INFUSION_IDS.length; i++) {
+        if (inRect(F.infuseChips[i], x, y)) return { kind: 'forgeInfusePick', id: INFUSION_IDS[i] };
+      }
+      if (inRect(F.infuseBtn, x, y)) return { kind: 'forgeInfuseDo', itemId: sel.item.id, id: ui.infusionSel };
+    }
+    return null;
   }
   if (inRect(H.trainPrev, x, y)) return { kind: 'trainPage', delta: -1 };
   if (inRect(H.trainNext, x, y)) return { kind: 'trainPage', delta: 1 };
@@ -4991,7 +5366,7 @@ export function hitHideout(w: number, h: number, x: number, y: number, tab: Hide
 }
 
 
-===== FILE: src/render/inventory.ts (1902줄) =====
+===== FILE: src/render/inventory.ts (1913줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -5024,6 +5399,7 @@ import {
 import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, luckDropBonusPct, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { ARTIFACTS, artifactOf } from '../sim/artifacts';
+import { enhanceLevelOf, infusionOf } from '../sim/forge';
 import { JEWEL_SETS } from '../sim/sets';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
@@ -5699,6 +6075,13 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
       text(ctx, gLabel, r.x + r.w - 3, r.y + 2, 9 * s, T.goldHi, 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
     } else if (isConsumable(item)) {
       text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + 2, 10.5 * s, T.goldHi, 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.32)));
+    } else if (enhanceLevelOf(item) > 0) {
+      const enh = enhanceLevelOf(item);
+      const inf = infusionOf(item);
+      const tag = `${inf !== null ? '✦' : ''}+${enh}`;
+      ctx.fillStyle = 'rgba(10,8,6,0.78)';
+      ctx.fillRect(r.x + 1, r.y + 1, Math.min(r.w - 2, (inf !== null ? 32 : 24) * s), Math.max(11, 13 * s));
+      text(ctx, tag, r.x + 3, r.y + 2, 9.5 * s, inf !== null ? inf.color : T.goldHi, 'left', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
     }
   } else {
     const tileMax = Math.max(8, Math.floor(Math.min(r.h * 0.45, 16)));
@@ -5911,7 +6294,10 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
     if (it !== null && it.id === dragId) ctx.globalAlpha = 0.3;
     const ny = r.y + Math.max(fontPx(9 * s, labMax) + 4 * s, L.compact ? r.h * 0.45 : r.h * 0.44);
     const bagNote = slot === 'bag' ? ` ${bagDimsOf(it)[0]}×${bagDimsOf(it)[1]}` : '';
-    const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${artifactOf(it)?.name ?? itemBase(it).name}${bagNote}`;
+    const enh = it !== null ? enhanceLevelOf(it) : 0;
+    const inf = it !== null ? infusionOf(it) : null;
+    const enhSuffix = enh > 0 ? ` ${inf !== null ? '✦' : ''}+${enh}` : '';
+    const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${artifactOf(it)?.name ?? itemBase(it).name}${enhSuffix}${bagNote}`;
     text(ctx, fit(ctx, label, Math.max(12, r.w - txOff - 6 * s), 12 * s, it !== null, false, nameMax), r.x + txOff, ny, 12 * s, it === null ? '#4f463a' : RARITY_COLOR[it.rarity], 'left', it !== null, 'top', nameMax);
     ctx.restore();
   }

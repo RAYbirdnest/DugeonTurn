@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 b19e1c5 (v0.75). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 5638줄
+# neon-context-04-rest.txt · 코드 기준 커밋 e074207 (v0.76). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 5667줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -606,7 +606,7 @@ export function applyResult(rec: DuelRecord, theirs: number, won: boolean): { re
 declare const __BUILD_ID__: string;
 
 
-===== FILE: src/goldSinks.ts (519줄) =====
+===== FILE: src/goldSinks.ts (528줄) =====
 // 골드 공방 (v0.64 완전체 — 4대 골드 소모처):
 // ① 장비 옵션 재감정: 최대 3회 (500G → 1,000G → 2,000G), 고유 스탯·유물 패시브·세트 유지
 // ② 출정 장비 보험: 부위별·일괄 가입(1판 유효), 던전 사망 시 가입 장비 각각 50% 확률로 창고 귀환
@@ -614,6 +614,7 @@ declare const __BUILD_ID__: string;
 // ④ 암시장 미확인 보급 상자 3종: 상자별 최대 3개 · 10분당 +1 자동 입고 · 등급별 단계적 빛줄기 개봉
 import type { ClassId } from './sim/data';
 import { isArtifactId } from './sim/artifacts';
+import { ENHANCE_MAX, enhanceLevelOf, forgeCategoryOfSlot, infusionOf, isInfusionId } from './sim/forge';
 import { clampOption, isPlayableBase, ITEM_BASES, makeArtifactItem, OPTION_NAME, rollItemOf, type LootCtx } from './sim/items';
 import { jewelSetOfBase } from './sim/sets';
 import type { CampBonus, EquipSlot, Item, ItemOption, OptionKey, Rarity } from './sim/types';
@@ -675,14 +676,17 @@ export function isInsurableSlot(slot: EquipSlot, item: Item | null): item is Ite
 }
 
 export function insuranceCostOf(item: Item): number {
-  return INSURANCE_COST[item.rarity] ?? 100;
+  const base = INSURANCE_COST[item.rarity] ?? 100;
+  const enh = enhanceLevelOf(item);
+  const inf = infusionOf(item);
+  return base + enh * 25 + (inf !== null ? 50 : 0);
 }
 
 /** 출정 전 장비 교체 꼼수를 막기 위한 아이템 지문 문자열 */
 export function itemFingerprint(item: Item): string {
   const opts = item.options.map((o) => `${o.key}:${o.value}`).join(',');
   const uq = item.unique !== null ? `${item.unique.key}:${item.unique.value}` : '';
-  return `${item.baseId}|${item.rarity}|${item.name ?? ''}|${item.artifactId ?? ''}|${opts}|${uq}|${item.rerollCount ?? 0}`;
+  return `${item.baseId}|${item.rarity}|${item.name ?? ''}|${item.artifactId ?? ''}|${opts}|${uq}|${item.rerollCount ?? 0}|${enhanceLevelOf(item)}|${item.infusion ?? ''}`;
 }
 
 export function isSlotInsured(gs: GoldSinksState, classId: ClassId, slot: EquipSlot, item: Item | null): boolean {
@@ -1044,6 +1048,11 @@ function cleanOneSavedItem(raw: unknown): Item | null {
   if (typeof x.rerollCount === 'number' && Number.isFinite(x.rerollCount) && x.rerollCount > 0) {
     out.rerollCount = Math.min(REROLL_MAX, Math.floor(x.rerollCount));
   }
+  if (forgeCategoryOfSlot(ITEM_BASES[x.baseId].slot) !== null && typeof x.enhance === 'number' && Number.isFinite(x.enhance) && x.enhance > 0) {
+    const enh = Math.min(ENHANCE_MAX, Math.floor(x.enhance));
+    out.enhance = enh;
+    if (enh >= ENHANCE_MAX && isInfusionId(x.infusion)) out.infusion = x.infusion;
+  }
   return out;
 }
 
@@ -1127,7 +1136,7 @@ export function goldWorkshopSummary(gs: GoldSinksState, classId: ClassId, equipm
 }
 
 
-===== FILE: src/guestPolicy.ts (75줄) =====
+===== FILE: src/guestPolicy.ts (78줄) =====
 // 게스트(비로그인) 균형형 제한 정책 및 Google 로그인 유도 문구 (v0.70 개편 5/6).
 // · 게스트도 일반 던전(지하미궁)의 핵심 손맛은 온전히 체험하되,
 //   레벨 5 · 창고 30칸 · 은신처 Lv 1 · 고급 던전/골드 공방에서 자연스럽게 Google 로그인을 유도한다.
@@ -1145,6 +1154,9 @@ export const GUEST_STASH_CAP = 30;
 
 /** 게스트 은신처 시설 레벨 상한 (로그인 시 Lv 5 해제) */
 export const GUEST_FACILITY_MAX = 1;
+
+/** 게스트 대장간 정련 강화 상한 (+2까지 허용 · +3 및 특성 각인은 로그인 전용) */
+export const GUEST_ENHANCE_MAX = 2;
 
 /** GUEST_MAX_LEVEL에 도달하기 위한 누적 경험치 */
 export function guestMaxXp(): number {
@@ -1200,7 +1212,7 @@ export const GUEST_END_BANNER =
 export const GUEST_BENEFITS_LINES: readonly string[] = [
   '• 지금 키운 장비·골드·레벨 기록이 Google 계정에 그대로 영구 저장됩니다',
   `• 창고 ${GUEST_STASH_CAP}칸 → 100칸(최대 150칸) · 직업 레벨 Lv ${GUEST_MAX_LEVEL} → Lv 20 · 은신처 Lv ${GUEST_FACILITY_MAX} → Lv ${FACILITY_MAX} 해금`,
-  '• 나이트메어 던전 · 저주받은 성 · 상인 서비스(재감정·장비 보험·출정 축복·고급/심연 상자) · 경매장·파티 즉시 해금',
+  '• 나이트메어 던전 · 저주받은 성 · 대장간 정련(+3·특성 각인) · 상인 서비스 · 경매장·파티 즉시 해금',
 ];
 
 
@@ -1362,14 +1374,14 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
   },
   anvil: {
     name: '대장간 모루',
-    desc: '무기를 다듬어 물리·마법 피해를 끌어올린다',
+    desc: '무기를 다듬고 대장간 정련(+3)·각인을 해금한다',
     effect: [
-      '없음',
-      '주는 피해 +1%',
-      '주는 피해 +2%',
-      '주는 피해 +3%',
-      '주는 피해 +4%',
-      '주는 피해 +5%',
+      '없음 (+3 정련 성공률 55%)',
+      '주는 피해 +1% · +3 성공률 62% · 각인 해금',
+      '주는 피해 +2% · +3 성공률 69% · 각인 해금',
+      '주는 피해 +3% · +3 성공률 76% · 각인 해금',
+      '주는 피해 +4% · +3 성공률 83% · 각인 해금',
+      '주는 피해 +5% · +3 성공률 90% · 각인 해금',
     ],
     cost: [
       { gold: 280, mats: { ironScrap: 3, goblinGear: 2 } },
@@ -4074,7 +4086,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (856줄) =====
+===== FILE: src/patchNotes.ts (867줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -4086,6 +4098,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.76',
+    date: '2026-12-16',
+    title: '대장간·제작 1/2: 은신처 「🔨 대장간」 탭 · 장비 정련 강화(+1~+3) & +3 몬스터 재료 특성 각인(7종)',
+    items: [
+      '은신처에 5번째 탭 「🔨 대장간」을 신설했다(다음 업데이트 neon-056에서 보스·몬스터 테마 전용 무기·방어구 제작이 추가된다)',
+      '장비 정련 강화(+1 ~ +3 · 파괴/하락 없음): 장착·창고의 무기(기본 피해 +1/+2/+3)·방어구(받는 피해 감소 +1%/+2%/+3%)·장신구(고유 스탯 +1/+2/+3)를 강화할 수 있다(+1·+2 100% 성공 · +3은 기본 55% + 대장간 모루 Lv당 +7%로 최대 90%, 실패 시에도 장비는 파괴되지 않는다)',
+      '+3 몬스터 재료 특성 각인(7종 · 100% 성공 · 교체 가능): +3 정련 완료 장비에 은신처 대장간 모루 Lv 1 이상에서 몬스터 재료 3개를 녹여 전용 특성을 새길 수 있다 — 톱니 각인(행동 속도+4%·판정+8ms) · 백골 각인(무력화+8%·그로기+8%) · 맹독 각인(상태이상 지속+12%·저항+8%) · 망령 각인(회피+3%p·쿨감+4%) · 송곳니 각인(피해+4%·반격+10%) · 저주철 각인(피해감소+2%·체력+12) · 선혈 각인(처치 회복+2%·행운+25)',
+      '정련 등급은 아이템 등급(매우 희귀 등)을 바꾸지 않아 일반 던전 입장 규칙이 그대로 유지되며, 가방·장비 칸 배지(+1~+3 · ✦)와 하넬 출정 장비 보험 회수에도 그대로 보존된다',
+    ],
+  },
   {
     version: '0.75',
     date: '2026-12-16',
@@ -4932,7 +4955,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (463줄) =====
+===== FILE: src/profile.ts (469줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -4940,6 +4963,7 @@ import { applyKills, cleanMerchants, emptyMerchants, markRestock, type Merchants
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
 import { ARTIFACTS, isArtifactId } from './sim/artifacts';
+import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { clampOption, compactStacks, ITEM_BASES, RARITIES } from './sim/items';
 import { capGuestXpGain } from './guestPolicy';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
@@ -5069,6 +5093,11 @@ function cleanItem(v: unknown): Item | null {
   if (effBase.stack > 1) it.count = Math.max(1, Math.min(effBase.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
   if (typeof v.rerollCount === 'number' && Number.isFinite(v.rerollCount) && v.rerollCount > 0) {
     it.rerollCount = Math.min(3, Math.floor(v.rerollCount));
+  }
+  if (forgeCategoryOfSlot(effBase.slot) !== null && typeof v.enhance === 'number' && Number.isFinite(v.enhance) && v.enhance > 0) {
+    const enh = Math.min(ENHANCE_MAX, Math.floor(v.enhance));
+    it.enhance = enh;
+    if (enh >= ENHANCE_MAX && isInfusionId(v.infusion)) it.infusion = v.infusion;
   }
   return it;
 }

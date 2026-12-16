@@ -5,6 +5,7 @@ import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
+import { enhanceLevelOf, forgeCategoryOfSlot, infusionOf } from './forge';
 import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -584,14 +585,34 @@ export function recomputeHero(state: GameState): void {
     const it = state.equipment[slot];
     if (it === null) continue;
     const b = itemBase(it);
+    const enh = enhanceLevelOf(it);
+    const fcat = forgeCategoryOfSlot(b.slot);
     g.armor += b.armor;
+    if (fcat === 'armor' && enh > 0) reduce += enh;
     const innate = itemInnateStat(it);
     if (innate !== null) stats[innate.key] += innate.value;
     if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
     if (b.material === 'plate') g.platePieces++;
     it.options.forEach(apply);
     if (it.unique !== null) apply(it.unique);
-    const atk = it.options.reduce((n, o) => n + (o.key === 'atk' ? o.value : 0), 0);
+    const inf = infusionOf(it);
+    if (inf !== null) {
+      if (inf.atkSpdPct !== undefined) g.atkSpdPct += inf.atkSpdPct;
+      if (inf.judgeMs !== undefined) g.judgeMs += inf.judgeMs;
+      if (inf.poisePct !== undefined) g.poisePct += inf.poisePct;
+      if (inf.critPct !== undefined) g.critPct += inf.critPct;
+      if (inf.debuffDurPct !== undefined) g.debuffDurPct += inf.debuffDurPct;
+      if (inf.debuffResPct !== undefined) g.debuffResPct += inf.debuffResPct;
+      if (inf.evadePct !== undefined) g.evadePct += inf.evadePct;
+      if (inf.cdrPct !== undefined) cdr += inf.cdrPct;
+      if (inf.powerPct !== undefined) power += inf.powerPct;
+      if (inf.counterPct !== undefined) g.counterPct += inf.counterPct;
+      if (inf.armorPct !== undefined) reduce += inf.armorPct;
+      if (inf.hp !== undefined) hp += inf.hp;
+      if (inf.killHealPct !== undefined) g.killHealPct += inf.killHealPct;
+      if (inf.luck !== undefined) g.luck += inf.luck;
+    }
+    const atk = it.options.reduce((n, o) => n + (o.key === 'atk' ? o.value : 0), 0) + (fcat === 'weapon' ? enh : 0);
     if (slot === 'main') g.atkMain = atk;
     if (slot === 'sub') g.atkSub = atk;
   }
