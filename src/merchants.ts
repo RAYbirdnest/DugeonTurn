@@ -5,6 +5,7 @@
 import type { ItemId, MonsterKind } from './sim/data';
 import { isWeaponId, MONSTERS, WEAPONS } from './sim/data';
 import { baseIdsWhere, COMMON_MATERIAL_IDS, isPlayableBase, itemBase, ITEM_BASES, itemValue, makeItem, RARITIES, RARITY_LABEL, rollItemOf, type LootCtx } from './sim/items';
+import { isForgeCraftBase } from './sim/forge';
 import { ITEM_SET_BY_BASE } from './sim/sets';
 import type { Item, Rarity } from './sim/types';
 
@@ -31,12 +32,12 @@ export interface MerchantDef {
   quests: readonly QuestDef[];
 }
 
-const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b));
-const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && isPlayableBase(b)).filter((id) => !(id in ITEM_SET_BY_BASE));
+const WEAPON_IDS = baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b)).filter((id) => !isForgeCraftBase(id));
+const ARMOR_IDS = baseIdsWhere((b) => b.slot !== 'weapon' && b.slot !== 'valuable' && b.slot !== 'consumable' && b.slot !== 'material' && b.slot !== 'pouch' && b.slot !== 'gold' && isPlayableBase(b)).filter((id) => !(id in ITEM_SET_BY_BASE) && !isForgeCraftBase(id));
 const ARCANE_IDS = [
   ...baseIdsWhere((b) => b.slot === 'weapon' && isPlayableBase(b)).filter((id) => isWeaponId(id) && WEAPONS[id].ranged),
   ...baseIdsWhere((b) => b.material === 'cloth' && isPlayableBase(b)),
-].filter((id) => !(id in ITEM_SET_BY_BASE));
+].filter((id) => !(id in ITEM_SET_BY_BASE) && !isForgeCraftBase(id));
 const BROKER_IDS = baseIdsWhere((b) => (b.slot === 'ring' || b.slot === 'neck' || b.slot === 'bag') && isPlayableBase(b)).filter((id) => !(id in ITEM_SET_BY_BASE));
 
 export const MERCHANTS: Record<MerchantId, MerchantDef> = {

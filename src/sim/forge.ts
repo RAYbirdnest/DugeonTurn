@@ -1,6 +1,6 @@
 // 순수 시뮬레이션: 대장간 장비 정련 강화(+1~+3 · 파괴 없음) 및 +3 몬스터 재료 특성 각인(7종).
 // 브라우저 DOM이나 비결정적 난수/시각에 의존하지 않는 순수 함수 모듈.
-import type { Item } from './types';
+import type { Item, Rarity } from './types';
 
 export const ENHANCE_MAX = 3;
 
@@ -212,4 +212,187 @@ export function enhanceStepCost(slot: string, material: string | null, currentLe
     return { nextLevel: 2, gold: 350, mats: { [baseMat]: 4, [monMat]: 1 }, baseChancePct: 100 };
   }
   return { nextLevel: 3, gold: 700, mats: { [baseMat]: 6, [monMat]: 2 }, baseChancePct: 55 };
+}
+
+// ---- 보스·몬스터 테마 전용 대장간 제작 8종 (무기 5직업 각 1 + 공용 방어구 3) --------
+
+export interface ForgeCraftRecipe {
+  baseId: string;
+  bossName: string;
+  category: 'weapon' | 'armor';
+  classLabel: string;
+  rarity: Rarity;
+  /** 해금에 필요한 은신처 대장간 모루 레벨 (1~3) */
+  anvilReq: 1 | 2 | 3;
+  gold: number;
+  mats: Partial<Record<string, number>>;
+  color: string;
+  traitName: string;
+  traitDesc: string;
+  poisePct?: number;
+  armorPct?: number;
+  critPct?: number;
+  killHealPct?: number;
+  powerPct?: number;
+  cdrPct?: number;
+  debuffDurPct?: number;
+  debuffResPct?: number;
+  hp?: number;
+  potionPct?: number;
+  evadePct?: number;
+}
+
+export const FORGE_CRAFT_RECIPES: readonly ForgeCraftRecipe[] = [
+  // 해골 왕 테마 (모루 Lv 1 해금 · 매우 희귀 → 일반 던전 입장 규칙 통과)
+  {
+    baseId: 'bossKingSword',
+    bossName: '해골 왕',
+    category: 'weapon',
+    classLabel: '전사',
+    rarity: 'rare',
+    anvilReq: 1,
+    gold: 650,
+    mats: { kingCrownShard: 1, rottenBone: 4, ironScrap: 6 },
+    color: '#e0b75a',
+    traitName: '망자의 위압',
+    traitDesc: '무력화 피해 +12% · 받는 피해 -2% · 적중 30% 약화',
+    poisePct: 12,
+    armorPct: 2,
+  },
+  {
+    baseId: 'bossKingPlate',
+    bossName: '해골 왕',
+    category: 'armor',
+    classLabel: '전사·바바리안',
+    rarity: 'rare',
+    anvilReq: 1,
+    gold: 700,
+    mats: { kingCrownShard: 1, cursedPlate: 4, ironScrap: 6 },
+    color: '#6ec4ff',
+    traitName: '군주의 갑주',
+    traitDesc: '받는 피해 -3% · 최대 체력 +18',
+    armorPct: 3,
+    hp: 18,
+  },
+  // 살덩이 골렘 테마 (모루 Lv 2 해금 · 전설적)
+  {
+    baseId: 'bossGolemAxe',
+    bossName: '살덩이 골렘',
+    category: 'weapon',
+    classLabel: '바바리안',
+    rarity: 'legendary',
+    anvilReq: 2,
+    gold: 950,
+    mats: { golemCore: 2, orcFang: 5, ironScrap: 8 },
+    color: '#ff9838',
+    traitName: '대지 파쇄',
+    traitDesc: '무력화 피해 +15% · 그로기 치명타 +12% · 적중 35% 둔화',
+    poisePct: 15,
+    critPct: 12,
+  },
+  {
+    baseId: 'bossGolemCoat',
+    bossName: '살덩이 골렘',
+    category: 'armor',
+    classLabel: '전직업 (가죽)',
+    rarity: 'legendary',
+    anvilReq: 2,
+    gold: 950,
+    mats: { golemCore: 2, venomGland: 5, toughLeather: 8 },
+    color: '#6fe08a',
+    traitName: '생체 재생',
+    traitDesc: '물약 회복량 +15% · 받는 상태이상 지속 -15%',
+    potionPct: 15,
+    debuffResPct: 15,
+  },
+  // 백작 블라드 테마 (모루 Lv 3 해금 · 전설적)
+  {
+    baseId: 'bossVladDagger',
+    bossName: '백작 블라드',
+    category: 'weapon',
+    classLabel: '도적',
+    rarity: 'legendary',
+    anvilReq: 3,
+    gold: 1050,
+    mats: { vladChaliceShard: 2, crimsonCrystal: 5, toughLeather: 6 },
+    color: '#ff6a82',
+    traitName: '선혈의 칼날',
+    traitDesc: '치명타 피해 +12% · 처치 시 체력 +2% 회복 · 적중 55% 출혈',
+    critPct: 12,
+    killHealPct: 2,
+  },
+  {
+    baseId: 'bossVladBow',
+    bossName: '백작 블라드',
+    category: 'weapon',
+    classLabel: '레인저',
+    rarity: 'legendary',
+    anvilReq: 3,
+    gold: 1050,
+    mats: { vladChaliceShard: 2, wraithEssence: 5, toughLeather: 6 },
+    color: '#ff7a64',
+    traitName: '적월 사냥',
+    traitDesc: '주는 피해 +6% · 치명타 피해 +10% · 적중 40% 출혈',
+    powerPct: 6,
+    critPct: 10,
+  },
+  {
+    baseId: 'bossVladTome',
+    bossName: '백작 블라드',
+    category: 'weapon',
+    classLabel: '마법사',
+    rarity: 'legendary',
+    anvilReq: 3,
+    gold: 1050,
+    mats: { vladChaliceShard: 2, crimsonCrystal: 4, arcaneDust: 8 },
+    color: '#c87cff',
+    traitName: '진홍 비술',
+    traitDesc: '쿨타임 감소 +6% · 거는 디버프 지속 +15% · 적중 40% 화상',
+    cdrPct: 6,
+    debuffDurPct: 15,
+  },
+  {
+    baseId: 'bossVladRobe',
+    bossName: '백작 블라드',
+    category: 'armor',
+    classLabel: '전직업 (천)',
+    rarity: 'legendary',
+    anvilReq: 3,
+    gold: 1000,
+    mats: { vladChaliceShard: 2, wraithEssence: 5, arcaneDust: 8 },
+    color: '#9c8cff',
+    traitName: '적월의 장막',
+    traitDesc: '주는 피해 +5% · 쿨타임 감소 +5% · 회피 +3%p',
+    powerPct: 5,
+    cdrPct: 5,
+    evadePct: 3,
+  },
+];
+
+export const FORGE_CRAFT_BY_BASE: Readonly<Partial<Record<string, ForgeCraftRecipe>>> = (() => {
+  const map: Partial<Record<string, ForgeCraftRecipe>> = {};
+  for (const r of FORGE_CRAFT_RECIPES) map[r.baseId] = r;
+  return map;
+})();
+
+export function forgeCraftOfBase(baseId: string): ForgeCraftRecipe | null {
+  return FORGE_CRAFT_BY_BASE[baseId] ?? null;
+}
+
+export function isForgeCraftBase(baseId: string): boolean {
+  return baseId in FORGE_CRAFT_BY_BASE;
+}
+
+export function canCraftForgeRecipe(
+  recipe: ForgeCraftRecipe,
+  gold: number,
+  mats: Record<string, number>,
+  anvilLevel: number,
+): boolean {
+  if (anvilLevel < recipe.anvilReq) return false;
+  if (gold < recipe.gold) return false;
+  for (const [m, need] of Object.entries(recipe.mats)) {
+    if ((mats[m] ?? 0) < (need ?? 0)) return false;
+  }
+  return true;
 }

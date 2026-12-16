@@ -5,7 +5,7 @@ import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { ARTIFACT_IDS, ARTIFACTS, artifactOf, type ArtifactId } from './artifacts';
-import { enhanceLevelOf, forgeCategoryOfSlot, infusionOf } from './forge';
+import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf, isForgeCraftBase } from './forge';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
@@ -217,6 +217,15 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   frostWand: weapon('서리 마법봉', '서리봉', 1, 3, 25, 15, ['mage']),
   runicStaff: weapon('룬 긴 지팡이', '룬지팡이', 1, 4, 30, 18, ['mage']),
   archmageStaff: weapon('대현자의 장지팡이', '장지팡이', 1, 4, 36, 21, ['mage']),
+  // 0.77 (대장간·제작 2/2): 보스·몬스터 테마 전용 제작 무기 5종 & 공용 방어구 3종
+  bossKingSword: weapon('망자의 장검', '망자장검', 1, 3, 52, 17, ['warrior']),
+  bossGolemAxe: weapon('파쇄자의 대형 도끼', '파쇄도끼', 2, 4, 70, 23, ['barbarian']),
+  bossVladDagger: weapon('선혈의 쌍단검', '선혈단검', 1, 2, 64, 13, ['rogue']),
+  bossVladBow: weapon('적월의 장궁', '적월장궁', 2, 4, 74, 21, ['ranger']),
+  bossVladTome: weapon('진홍빛 마도서', '진홍마도서', 2, 2, 72, 17, ['mage']),
+  bossKingPlate: eq('군주의 판금 흉갑', '군주흉갑', 'chest', 'plate', 2, 3, 62, 15, PLATE),
+  bossGolemCoat: eq('재생의 가죽 외투', '재생외투', 'chest', 'leather', 2, 3, 72, 11, LEATHER),
+  bossVladRobe: eq('적월의 비전 로브', '적월로브', 'chest', 'cloth', 2, 3, 76, 6),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
@@ -303,6 +312,7 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     ITEM_BASES[id].slot !== 'pouch' &&
     ITEM_BASES[id].slot !== 'gold' &&
     !(id in ITEM_SET_BY_BASE) &&
+    !isForgeCraftBase(id) &&
     isPlayableBase(ITEM_BASES[id]),
 );
 /** 전체 재료 종류 (기본 3종 + 몬스터 특색 7종 + 보스 전용 3종 = 13종) */
@@ -598,6 +608,15 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   frostWand: { key: 'wil', base: 2 },
   runicStaff: { key: 'int', base: 2 },
   archmageStaff: { key: 'int', base: 3 },
+  // 보스 테마 제작 장비 8종 고유 스탯
+  bossKingSword: { key: 'str', base: 2 },
+  bossGolemAxe: { key: 'str', base: 3 },
+  bossVladDagger: { key: 'agi', base: 3 },
+  bossVladBow: { key: 'dex', base: 3 },
+  bossVladTome: { key: 'int', base: 3 },
+  bossKingPlate: { key: 'vit', base: 3 },
+  bossGolemCoat: { key: 'agi', base: 3 },
+  bossVladRobe: { key: 'int', base: 3 },
 };
 
 function defaultInnateStat(b: ItemBase): { key: StatKey; base: number } | null {
@@ -749,6 +768,8 @@ export function itemLines(item: Item): string[] {
   else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
   if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
+  const craftDef = forgeCraftOfBase(item.baseId);
+  if (craftDef !== null) lines.push(`★ 보스 제작 (${craftDef.bossName} · ${craftDef.traitName}): ${craftDef.traitDesc}`);
   if (enh > 0 && cat !== null) {
     const eff = cat === 'weapon' ? `기본 피해 +${enh}` : cat === 'armor' ? `받는 피해 감소 +${enh}%` : `고유 스탯 +${enh}`;
     lines.push(`대장간 정련 +${enh}: ${eff}`);
