@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.80단계 (v0.80 · Gemini NEON 059 · 3차 렌더링·메모리 최적화 & 거래/재료 아이콘·스탯창 보스제작/각인 요약 보완)**
+
+- 3차 최적화 & 누락 UI 보완 (`src/render/theme.ts`·`inventory.ts`·`lobby.ts`·`render.ts`·`trade.ts`·`hideout.ts`·`src/duel.ts`): ① **공통 UI 위젯 그라디언트 캐시**(`theme.ts` `gradV`/`gradH3` · `panel`/`button`/`tabs`/`rowPlate`/`meter`/`divider`/`drawToasts` 매 프레임 그라디언트 할당 제거) ② **타일·홈·탐험 오프스크린 텍스처 캐시 & 결투장 `WeakMap` 최적화**(`inventory.ts` `tileGlowTex` · `lobby.ts` `homeHeroGlowCache` · `render.ts` `downedVigCache`/`fogVigCache` · `duel.ts` `statRefCache`) ③ **누락 UI 완성**(`trade.ts` 경매장·1:1 거래 손그림 아이콘/대형 쇼케이스 프레임/각인 표기 · `hideout.ts` 재료 현황판 13종 아이콘 · `inventory.ts` 스탯창 `gearOpts` 보스 제작 특성/각인 요약 & 창고 목록 `✦` 각인 배지). `src/sim/`·`src/main.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.79단계 (v0.79 · Gemini NEON 058 · 전반 안정화 패치: 거래/경매장 유물·정련·각인 보존 & 보석 세공사·결투장·마법사 방어·GM 콘솔 버그 8건 수정)**
 
 - 안정화 버그 수정 (`src/online/online.ts`·`src/profile.ts`·`src/duel.ts`·`src/render/rangedDefense.ts`·`src/admin.ts`·`src/main.ts`): ① **경매장·1:1 거래 아이템 속성 보존**(`online.ts` `plainItem`에 `name`·`artifactId`·`rerollCount`·`enhance`·`infusion` 반영 + `toListing`/`toTrade`/`fetchListings` `cleanItem` 정제 적용) ② **보석 세공사 `craftJewel` 아이템 ID 중복 발급 수정**(`lctx.nextItemId` 동기화) ③ **결투장 고스트 무기 정련/공격력 옵션 반영**(`duel.ts` `atkMain`/`atkSub`) ④ **마법사 궤도 방어 창 클리핑 및 키보드 `startTick` 검증 수정**(`rangedDefense.ts`·`main.ts`) ⑤ **운영자 GM 콘솔 4건 수정**(도적 그로기 약점 원/체크 취소 · 훈련장/결투장/게스트 `inRun` 차단 · 장착 `+3` 정련 시 보험 지문 갱신 · 모달 오픈 시 HTML 채팅창 숨김). `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경

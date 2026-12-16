@@ -4,12 +4,14 @@
 import { AUCTION_FEE_PCT, leftText, LISTING_DAYS, listingExpired } from '../online/config';
 import type { Account, Listing, Trade } from '../online/online';
 import { CATEGORIES, CATEGORY_LABEL, inCategory, type ItemCategory } from '../sim/inventory';
+import { infusionOf } from '../sim/forge';
 import { itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Item } from '../sim/types';
 import { drawButton } from './inventory';
+import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
-import { chip, coin, divider, drawLineBlock, fit, panel, rowPlate, T as TH, tabs, txt } from './theme';
+import { chip, coin, divider, drawLineBlock, fit, panel, roundRect, rowPlate, T as TH, tabs, txt } from './theme';
 
 export type TradeFilter = ItemCategory;
 const FILTERS: readonly TradeFilter[] = CATEGORIES;
@@ -252,9 +254,18 @@ function drawList(ctx: CanvasRenderingContext2D, T: TL, rows: readonly Row[], ui
     const r = rowRect(T, i);
     const sel = ui.sel === row.key;
     rowPlate(ctx, r, { selected: sel, accent: row.color });
-    const rightW = Math.min(r.w * 0.45, 190 * s);
+    const isz = Math.max(18, Math.min(r.h - 6, 26 * s));
+    const ic: Rect = { x: r.x + 7, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, row.item.baseId, false, 1.5, row.item.artifactId);
+    const inf = infusionOf(row.item);
+    const titleStr = inf !== null ? `${row.title} ✦${inf.short}` : row.title;
+    const tx = ic.x + ic.w + 7;
+    const rightW = Math.min(r.w * 0.42, 180 * s);
     const rowMax = Math.max(10, Math.floor(r.h - 10));
-    text(ctx, fit(ctx, row.title, r.w - rightW - 24, 12 * s, true, false, rowMax), r.x + 12, r.y + r.h / 2 + 1, 12 * s, row.color, 'left', true, 'middle', rowMax);
+    text(ctx, fit(ctx, titleStr, Math.max(24, r.x + r.w - rightW - 14 - tx), 12 * s, true, false, rowMax), tx, r.y + r.h / 2 + 1, 12 * s, row.color, 'left', true, 'middle', rowMax);
     text(ctx, fit(ctx, row.right, rightW, 11 * s, true, false, rowMax), r.x + r.w - 10, r.y + r.h / 2 + 1, 11 * s, TH.goldHi, 'right', true, 'middle', rowMax);
   });
   if (rows.length === 0) text(ctx, empty, T.list.x + T.list.w / 2, T.list.y + 30, 13 * s, TH.textFaint, 'center');
@@ -273,14 +284,33 @@ function drawItemDetail(ctx: CanvasRenderingContext2D, T: TL, item: Item | null,
     extra.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 24, 12 * s), r.x + 12, r.y + 12 + i * 18 * s, 12 * s, TH.textDim));
     return;
   }
-  const dMax = 18;
-  txt(ctx, fit(ctx, itemTitle(item), r.w - 24, 15 * s, true, true, dMax), r.x + 12, r.y + 10, 15 * s, RARITY_COLOR[item.rarity], { bold: true, title: true, maxPx: dMax });
-  const divY = r.y + 10 + fontPx(15 * s, dMax) + 5 * s;
-  divider(ctx, r.x + 12, divY, r.w * 0.5, RARITY_COLOR[item.rarity]);
-  const lines = [...itemLines(item), ...extra];
+  const rCol = RARITY_COLOR[item.rarity];
   const maxY = T.buttons[0].y - 6;
+  const availH = Math.max(40, maxY - (r.y + 10));
+  const showIcon = r.w >= 180 && availH >= 56;
+  const iconSz = showIcon ? Math.round(Math.max(44, Math.min(72 * s, availH - 8, r.w * 0.24))) : 0;
+  if (showIcon) {
+    const ic: Rect = { x: r.x + 10, y: r.y + 10, w: iconSz, h: iconSz };
+    ctx.save();
+    ctx.fillStyle = 'rgba(16,12,9,0.94)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
+    ctx.fill();
+    drawItemIcon(ctx, ic, item.baseId, false, 4, item.artifactId);
+    ctx.strokeStyle = rCol;
+    ctx.lineWidth = 1.6;
+    roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 6);
+    ctx.stroke();
+    ctx.restore();
+  }
+  const tx = showIcon ? r.x + 10 + iconSz + 10 : r.x + 12;
+  const tw = Math.max(60, r.x + r.w - 12 - tx);
+  const dMax = 18;
+  txt(ctx, fit(ctx, itemTitle(item), tw, 15 * s, true, true, dMax), tx, r.y + 10, 15 * s, rCol, { bold: true, title: true, maxPx: dMax });
+  const divY = r.y + 10 + fontPx(15 * s, dMax) + 5 * s;
+  divider(ctx, tx, divY, Math.min(tw, r.w * 0.5), rCol);
+  const lines = [...itemLines(item), ...extra];
   const topY = divY + 6 * s;
-  drawLineBlock(ctx, lines, { x: r.x + 12, y: topY, w: r.w - 24, h: maxY - topY }, 11.5 * s, { first: TH.textSub, rest: '#f0e4c8', star: TH.goldHi, tail: extra.length, tailColor: TH.goldHi, boldFirst: true, boldRest: true });
+  drawLineBlock(ctx, lines, { x: tx, y: topY, w: tw, h: maxY - topY }, 11.5 * s, { first: TH.textSub, rest: '#f0e4c8', star: TH.goldHi, tail: extra.length, tailColor: TH.goldHi, boldFirst: true, boldRest: true });
 }
 
 function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: TradeInfo, now: number): void {
@@ -369,7 +399,14 @@ function drawDirect(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
     const r = colRow(T.colStash, T, i, 30);
     const on = offeredIds.has(it.id);
     rowPlate(ctx, r, { selected: on, accent: on ? TH.ok : RARITY_COLOR[it.rarity], dim: escrowed });
-    text(ctx, fit(ctx, `${on ? '✔ ' : ''}${itemTitle(it)}`, r.w - 18, 12 * s, true), r.x + 11, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
+    const isz = Math.max(16, Math.min(r.h - 6, 22 * s));
+    const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, it.baseId, false, 1.5, it.artifactId);
+    const tx = ic.x + ic.w + 6;
+    text(ctx, fit(ctx, `${on ? '✔ ' : ''}${itemTitle(it)}`, Math.max(20, r.x + r.w - 8 - tx), 12 * s, true), tx, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
   });
   const db = directButtons(T);
   if (pages > 1) {
@@ -399,7 +436,14 @@ function drawOffer(ctx: CanvasRenderingContext2D, T: TL, c: Rect, title: string,
   items.slice(0, maxRows).forEach((it, i) => {
     const r = colRow(c, T, i, 54 * s);
     rowPlate(ctx, r, { accent: RARITY_COLOR[it.rarity] });
-    text(ctx, fit(ctx, itemTitle(it), r.w - 18, 12 * s, true), r.x + 11, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
+    const isz = Math.max(16, Math.min(r.h - 6, 22 * s));
+    const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, it.baseId, false, 1.5, it.artifactId);
+    const tx = ic.x + ic.w + 6;
+    text(ctx, fit(ctx, itemTitle(it), Math.max(20, r.x + r.w - 8 - tx), 12 * s, true), tx, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
   });
   if (items.length > maxRows) text(ctx, `외 ${items.length - maxRows}개`, c.x + 10, c.y + 54 * s + maxRows * T.rowH, 11 * s, TH.textDim);
   if (items.length === 0 && gold === 0) text(ctx, '아직 없음', c.x + c.w / 2, c.y + 60 * s, 12 * s, TH.textFaint, 'center');

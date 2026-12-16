@@ -36,7 +36,7 @@ import { PARTY_MAX } from '../online/socialTypes';
 import { GUEST_HOME_BANNER, GUEST_MAX_LEVEL, GUEST_STASH_CAP } from '../guestPolicy';
 import { NIGHTMARE_FEE } from '../profile';
 import { megaphoneIcon } from './news';
-import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
+import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, gradV, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
 
 export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options';
 /** 숫자 키로 바로 가는 화면 */
@@ -106,6 +106,24 @@ export interface ChromeInfo {
 
 
 let shownGold = -1;
+
+let homeHeroGlowCache: HTMLCanvasElement | null = null;
+function getHomeHeroGlowTex(): HTMLCanvasElement | null {
+  if (homeHeroGlowCache !== null) return homeHeroGlowCache;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const rg = g.createRadialGradient(64, 64, 6, 64, 64, 64);
+  rg.addColorStop(0, 'rgba(224,160,80,0.22)');
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 128, 128);
+  homeHeroGlowCache = c;
+  return c;
+}
 
 let brandIconImg: HTMLImageElement | null = null;
 let brandIconLoaded = false;
@@ -191,10 +209,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   const s = L.s;
   if (!drawLobbyBg(ctx, w, h, info.now)) drawBackdrop(ctx, w, h);
   // 위쪽 띠
-  const g = ctx.createLinearGradient(0, 0, 0, L.top);
-  g.addColorStop(0, 'rgba(30,24,18,0.96)');
-  g.addColorStop(1, 'rgba(14,11,8,0.96)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradV(ctx, 0, L.top, 'rgba(30,24,18,0.96)', 'rgba(14,11,8,0.96)');
   ctx.fillRect(0, 0, w, L.top);
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   ctx.fillRect(0, L.top, w, 4);
@@ -815,12 +830,12 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const fr = H.face;
   const fs = fr.w;
   const fy = fr.y;
-  // 발밑 빛
-  const glow = ctx.createRadialGradient(C.x + C.w / 2, fy + fs * 0.6, fs * 0.1, C.x + C.w / 2, fy + fs * 0.6, fs * 1.1);
-  glow.addColorStop(0, 'rgba(224,160,80,0.22)');
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(C.x, fy - fs * 0.3, C.w, fs * 1.9);
+  // 발밑 빛 (128×128 오프스크린 텍스처 캐시)
+  const gTex = getHomeHeroGlowTex();
+  if (gTex !== null) {
+    const gr = fs * 1.1;
+    ctx.drawImage(gTex, C.x + C.w / 2 - gr, fy + fs * 0.6 - gr, gr * 2, gr * 2);
+  }
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
 

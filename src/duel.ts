@@ -32,15 +32,25 @@ function heroOf(card: Pick<DuelCard, 'classId' | 'loadout'>): ReturnType<typeof 
 }
 
 const statCache = new Map<string, CardStats>();
+const statRefCache = new WeakMap<object, Map<ClassId, CardStats>>();
 
 export function cardStats(card: Pick<DuelCard, 'classId' | 'loadout'>): CardStats {
+  const byCls = statRefCache.get(card.loadout);
+  const fast = byCls?.get(card.classId);
+  if (fast !== undefined) return fast;
   const key = JSON.stringify([card.classId, card.loadout]);
-  const hit = statCache.get(key);
-  if (hit !== undefined) return hit;
-  const h = heroOf(card);
-  const st = { hp: h.maxHp, armorPct: h.gear.armorPct, equipCost: h.gear.equipCost, weapon: WEAPONS[h.weapons[0]].name };
-  if (statCache.size > 200) statCache.clear();
-  statCache.set(key, st);
+  let st = statCache.get(key);
+  if (st === undefined) {
+    const h = heroOf(card);
+    st = { hp: h.maxHp, armorPct: h.gear.armorPct, equipCost: h.gear.equipCost, weapon: WEAPONS[h.weapons[0]].name };
+    if (statCache.size > 200) statCache.clear();
+    statCache.set(key, st);
+  }
+  if (byCls !== undefined) {
+    byCls.set(card.classId, st);
+  } else {
+    statRefCache.set(card.loadout, new Map([[card.classId, st]]));
+  }
   return st;
 }
 

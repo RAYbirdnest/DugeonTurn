@@ -411,10 +411,7 @@ export function drawToasts(ctx: CanvasRenderingContext2D, w: number, top: number
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     roundRect(ctx, r.x + 1, r.y + 3, r.w, r.h, 6);
     ctx.fill();
-    const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-    g.addColorStop(0, '#2a2219');
-    g.addColorStop(1, '#17120d');
-    ctx.fillStyle = g;
+    ctx.fillStyle = gradV(ctx, r.y, r.h, '#2a2219', '#17120d');
     roundRect(ctx, r.x, r.y, r.w, r.h, 6);
     ctx.fill();
     ctx.strokeStyle = st.bar;
@@ -503,11 +500,7 @@ function corners(ctx: CanvasRenderingContext2D, r: Rect, color: string): void {
 
 /** 금빛 구분선. 왼쪽에 작은 마름모 */
 export function divider(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color: string = T.bronze, diamond = true): void {
-  const g = ctx.createLinearGradient(x, 0, x + w, 0);
-  g.addColorStop(0, color);
-  g.addColorStop(0.6, 'rgba(168,131,76,0.25)');
-  g.addColorStop(1, 'rgba(168,131,76,0)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradH3(ctx, x, w, color, 0.6, 'rgba(168,131,76,0.25)', 'rgba(168,131,76,0)');
   ctx.fillRect(x + (diamond ? 8 : 0), Math.round(y), w - (diamond ? 8 : 0), 1);
   if (!diamond) return;
   ctx.fillStyle = color;
@@ -543,25 +536,17 @@ export function panel(ctx: CanvasRenderingContext2D, r: Rect, o: PanelOpts = {})
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.fillRect(r.x + 2, r.y + 3, r.w, r.h);
   }
-  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  if (tone === 'inset') {
-    g.addColorStop(0, 'rgba(9,7,5,0.94)');
-    g.addColorStop(1, 'rgba(17,14,11,0.94)');
-  } else if (tone === 'raised') {
-    g.addColorStop(0, '#2e261c');
-    g.addColorStop(1, '#1b1611');
-  } else {
-    g.addColorStop(0, 'rgba(36,29,22,0.97)');
-    g.addColorStop(1, 'rgba(21,17,13,0.97)');
-  }
-  ctx.fillStyle = g;
+  const [pc0, pc1] =
+    tone === 'inset'
+      ? ['rgba(9,7,5,0.94)', 'rgba(17,14,11,0.94)']
+      : tone === 'raised'
+        ? ['#2e261c', '#1b1611']
+        : ['rgba(36,29,22,0.97)', 'rgba(21,17,13,0.97)'];
+  ctx.fillStyle = gradV(ctx, r.y, r.h, pc0, pc1);
   ctx.fillRect(r.x, r.y, r.w, r.h);
   texture(ctx, r);
   if (tone === 'inset') {
-    const sh = ctx.createLinearGradient(0, r.y, 0, r.y + 12);
-    sh.addColorStop(0, 'rgba(0,0,0,0.55)');
-    sh.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = sh;
+    ctx.fillStyle = gradV(ctx, r.y, 12, 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0)');
     ctx.fillRect(r.x, r.y, r.w, Math.min(12, r.h));
   }
   ctx.lineWidth = 1;
@@ -676,15 +661,8 @@ export function button(ctx: CanvasRenderingContext2D, r: Rect, label: string, o:
     roundRect(ctx, R.x + 1, R.y + 2, R.w, R.h, rad);
     ctx.fill();
   }
-  const g = ctx.createLinearGradient(0, R.y, 0, R.y + R.h);
-  if (pressed || o.active === true) {
-    g.addColorStop(0, pal.bot);
-    g.addColorStop(1, pal.top);
-  } else {
-    g.addColorStop(0, hover ? pal.hoverTop : pal.top);
-    g.addColorStop(1, pal.bot);
-  }
-  ctx.fillStyle = g;
+  const down = pressed || o.active === true;
+  ctx.fillStyle = gradV(ctx, R.y, R.h, down ? pal.bot : hover ? pal.hoverTop : pal.top, down ? pal.top : pal.bot);
   roundRect(ctx, R.x, R.y, R.w, R.h, rad);
   ctx.fill();
   if (!pressed && o.active !== true) {
@@ -792,15 +770,7 @@ export function tabs(ctx: CanvasRenderingContext2D, rects: readonly Rect[], labe
     const hover = over && ptr.mouse && !ptr.down;
     const pressed = over && ptr.down;
     ctx.save();
-    const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-    if (on) {
-      g.addColorStop(0, '#3a2f22');
-      g.addColorStop(1, '#201912');
-    } else {
-      g.addColorStop(0, hover ? 'rgba(58,47,35,0.9)' : 'rgba(34,28,21,0.75)');
-      g.addColorStop(1, 'rgba(18,14,11,0.75)');
-    }
-    ctx.fillStyle = g;
+    ctx.fillStyle = gradV(ctx, r.y, r.h, on ? '#3a2f22' : hover ? 'rgba(58,47,35,0.9)' : 'rgba(34,28,21,0.75)', on ? '#201912' : 'rgba(18,14,11,0.75)');
     roundRect(ctx, r.x, r.y + (pressed ? 1 : 0), r.w, r.h, 4);
     ctx.fill();
     ctx.strokeStyle = on ? 'rgba(201,160,82,0.85)' : o.highlight === i ? T.ok : hover ? 'rgba(201,160,82,0.5)' : 'rgba(110,86,58,0.45)';
@@ -825,11 +795,7 @@ export function tabs(ctx: CanvasRenderingContext2D, rects: readonly Rect[], labe
   ctx.fillStyle = T.gold;
   ctx.fillRect(x - 2, y - 2, w + 4, 5);
   ctx.globalAlpha = 1;
-  const g = ctx.createLinearGradient(x, 0, x + w, 0);
-  g.addColorStop(0, 'rgba(246,220,150,0.2)');
-  g.addColorStop(0.5, T.goldHi);
-  g.addColorStop(1, 'rgba(246,220,150,0.2)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradH3(ctx, x, w, 'rgba(246,220,150,0.2)', 0.5, T.goldHi, 'rgba(246,220,150,0.2)');
   ctx.fillRect(x, y, w, 2);
   ctx.restore();
 }
@@ -863,15 +829,15 @@ export function rowPlate(ctx: CanvasRenderingContext2D, r: Rect, o: { selected?:
   const over = hot(r);
   const hover = over && ptr.mouse && !ptr.down;
   ctx.save();
-  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  if (o.selected === true) {
-    g.addColorStop(0, '#3d3122');
-    g.addColorStop(1, '#271f16');
-  } else {
-    g.addColorStop(0, hover ? '#2f271d' : o.dim === true ? 'rgba(22,18,14,0.9)' : '#241d16');
-    g.addColorStop(1, hover ? '#211a13' : o.dim === true ? 'rgba(16,13,10,0.9)' : '#19140f');
-  }
-  ctx.fillStyle = g;
+  const [rc0, rc1] =
+    o.selected === true
+      ? ['#3d3122', '#271f16']
+      : hover
+        ? ['#2f271d', '#211a13']
+        : o.dim === true
+          ? ['rgba(22,18,14,0.9)', 'rgba(16,13,10,0.9)']
+          : ['#241d16', '#19140f'];
+  ctx.fillStyle = gradV(ctx, r.y, r.h, rc0, rc1);
   roundRect(ctx, r.x, r.y, r.w, r.h, 3);
   ctx.fill();
   if (o.accent !== undefined) {
@@ -903,10 +869,7 @@ export function meter(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
     ctx.fillStyle = 'rgba(255,240,220,0.55)';
     ctx.fillRect(x + 1, y + 1, Math.max(0, (w - 2) * lag), h - 2);
   }
-  const g = ctx.createLinearGradient(0, y, 0, y + h);
-  g.addColorStop(0, color);
-  g.addColorStop(1, shade(color));
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradV(ctx, y, h, color, shade(color));
   ctx.fillRect(x + 1, y + 1, Math.max(0, (w - 2) * shown), h - 2);
   if (h >= 5) {
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
@@ -918,6 +881,53 @@ export function meter(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
   ctx.strokeStyle = 'rgba(120,95,62,0.45)';
   ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
   ctx.restore();
+}
+
+let gradCtx: CanvasRenderingContext2D | null = null;
+const gradVCache = new Map<string, CanvasGradient>();
+const gradHCache = new Map<string, CanvasGradient>();
+
+function ensureGradCtx(ctx: CanvasRenderingContext2D): void {
+  if (gradCtx !== ctx) {
+    gradCtx = ctx;
+    gradVCache.clear();
+    gradHCache.clear();
+  }
+}
+
+/** 수직 2스톱 선형 그라디언트 캐시 (정수 픽셀 양자화 · 매 프레임 GC 할당 제거) */
+export function gradV(ctx: CanvasRenderingContext2D, y: number, h: number, c0: string, c1: string): CanvasGradient {
+  ensureGradCtx(ctx);
+  const iy = Math.round(y);
+  const ih = Math.max(1, Math.round(h));
+  const key = `${iy}:${ih}:${c0}:${c1}`;
+  let g = gradVCache.get(key);
+  if (g === undefined) {
+    g = ctx.createLinearGradient(0, iy, 0, iy + ih);
+    g.addColorStop(0, c0);
+    g.addColorStop(1, c1);
+    if (gradVCache.size >= 256) gradVCache.clear();
+    gradVCache.set(key, g);
+  }
+  return g;
+}
+
+/** 수평 3스톱 선형 그라디언트 캐시 (구분선·탭 하이라이트용) */
+function gradH3(ctx: CanvasRenderingContext2D, x: number, w: number, c0: string, p1: number, c1: string, c2: string): CanvasGradient {
+  ensureGradCtx(ctx);
+  const ix = Math.round(x);
+  const iw = Math.max(1, Math.round(w));
+  const key = `${ix}:${iw}:${c0}:${p1}:${c1}:${c2}`;
+  let g = gradHCache.get(key);
+  if (g === undefined) {
+    g = ctx.createLinearGradient(ix, 0, ix + iw, 0);
+    g.addColorStop(0, c0);
+    g.addColorStop(p1, c1);
+    g.addColorStop(1, c2);
+    if (gradHCache.size >= 128) gradHCache.clear();
+    gradHCache.set(key, g);
+  }
+  return g;
 }
 
 const shadeCache = new Map<string, string>();
