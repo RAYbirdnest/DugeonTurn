@@ -32,7 +32,12 @@ export type WeaponId =
   | 'emberWand'
   | 'frostWand'
   | 'runicStaff'
-  | 'archmageStaff';
+  | 'archmageStaff'
+  | 'bossKingSword'
+  | 'bossGolemAxe'
+  | 'bossVladDagger'
+  | 'bossVladBow'
+  | 'bossVladTome';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -204,6 +209,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   frostWand: { name: '서리 마법봉', ranged: true, minRange: 1, maxRange: 3, damage: 15, skill: 'frostLance', guardPct: 0, speedPct: 8, dmgType: 'magic', onHit: { pct: 40, debuff: db('slow', 4) } },
   runicStaff: { name: '룬 긴 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 18, skill: 'arcaneBlast', guardPct: 0, speedPct: -8, dmgType: 'magic' },
   archmageStaff: { name: '대현자의 장지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 21, skill: 'chainLightning', guardPct: 0, speedPct: -12, dmgType: 'magic' },
+  bossKingSword: { name: '망자의 장검', ranged: false, minRange: 1, maxRange: 1, damage: 17, skill: 'cleave', guardPct: 0, onHit: { pct: 30, debuff: db('weaken', 4) } },
+  bossGolemAxe: { name: '파쇄자의 대형 도끼', ranged: false, minRange: 1, maxRange: 1, damage: 23, skill: 'whirlwind', guardPct: 0, onHit: { pct: 35, debuff: db('slow', 4) } },
+  bossVladDagger: { name: '선혈의 쌍단검', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'flurry', guardPct: 0, speedPct: 8, onHit: { pct: 55, debuff: db('bleed', 4, 3) } },
+  bossVladBow: { name: '적월의 장궁', ranged: true, minRange: 1, maxRange: 3, damage: 21, skill: 'heavyDraw', guardPct: 0, speedPct: -8, bow: true, onHit: { pct: 40, debuff: db('bleed', 4, 3) } },
+  bossVladTome: { name: '진홍빛 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 17, skill: 'manaPulse', guardPct: 15, dmgType: 'magic', onHit: { pct: 40, debuff: db('burn', 4, 3) } },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------

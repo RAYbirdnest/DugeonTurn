@@ -5,7 +5,7 @@ import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
-import { enhanceLevelOf, forgeCategoryOfSlot, infusionOf } from './forge';
+import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf } from './forge';
 import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -581,6 +581,7 @@ export function recomputeHero(state: GameState): void {
         return;
     }
   };
+  const seenCraft = new Set<string>();
   for (const slot of EQUIP_SLOTS) {
     const it = state.equipment[slot];
     if (it === null) continue;
@@ -611,6 +612,21 @@ export function recomputeHero(state: GameState): void {
       if (inf.hp !== undefined) hp += inf.hp;
       if (inf.killHealPct !== undefined) g.killHealPct += inf.killHealPct;
       if (inf.luck !== undefined) g.luck += inf.luck;
+    }
+    const craft = forgeCraftOfBase(it.baseId);
+    if (craft !== null && !seenCraft.has(craft.baseId)) {
+      seenCraft.add(craft.baseId);
+      if (craft.poisePct !== undefined) g.poisePct += craft.poisePct;
+      if (craft.armorPct !== undefined) reduce += craft.armorPct;
+      if (craft.critPct !== undefined) g.critPct += craft.critPct;
+      if (craft.killHealPct !== undefined) g.killHealPct += craft.killHealPct;
+      if (craft.powerPct !== undefined) power += craft.powerPct;
+      if (craft.cdrPct !== undefined) cdr += craft.cdrPct;
+      if (craft.debuffDurPct !== undefined) g.debuffDurPct += craft.debuffDurPct;
+      if (craft.debuffResPct !== undefined) g.debuffResPct += craft.debuffResPct;
+      if (craft.hp !== undefined) hp += craft.hp;
+      if (craft.potionPct !== undefined) g.potionPct += craft.potionPct;
+      if (craft.evadePct !== undefined) g.evadePct += craft.evadePct;
     }
     const atk = it.options.reduce((n, o) => n + (o.key === 'atk' ? o.value : 0), 0) + (fcat === 'weapon' ? enh : 0);
     if (slot === 'main') g.atkMain = atk;

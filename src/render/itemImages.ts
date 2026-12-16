@@ -169,6 +169,15 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   kiteShield: 'kiteShield',
   greataxe: 'greataxe',
   longbow: 'longbow',
+  // 보스·몬스터 테마 전용 제작 장비 8종 (칸 비율 1:1 일치)
+  bossKingSword: 'longsword',
+  bossGolemAxe: 'greataxe',
+  bossVladDagger: 'stiletto',
+  bossVladBow: 'longbow',
+  bossVladTome: 'grimoire',
+  bossKingPlate: 'chestPlate',
+  bossGolemCoat: 'chestLeather',
+  bossVladRobe: 'chestCloth',
   // 보물 (1×1 · 1×2 · 2×1 · 2×2)
   goldCoins: 'goldPouch',
   ancientCoin: 'dungeonGold',
