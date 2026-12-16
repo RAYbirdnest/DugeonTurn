@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 ad41add (v0.69). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21098줄
+# neon-context-02-render.txt · 코드 기준 커밋 96718bb (v0.70). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21237줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -3789,9 +3789,10 @@ export function hitGoblinShop(w: number, h: number, state: GameState, x: number,
 }
 
 
-===== FILE: src/render/goldSinksUi.ts (781줄) =====
+===== FILE: src/render/goldSinksUi.ts (827줄) =====
 // 골드 공방 모달 UI (v0.64 완전체: ① 옵션 재감정 · ② 출정 장비 보험 · ③ 출정 1판 축복 · ④ 암시장 보급 상자).
 // 그리기(drawGoldWorkshop)와 클릭 판정(hitGoldWorkshop)이 같은 배치 함수(workshopLayout)를 공유한다.
+import { guestAllowsCrateTier } from '../guestPolicy';
 import {
   BLESSING_COOLDOWN_RUNS,
   BLESSING_IDS,
@@ -3866,6 +3867,8 @@ export interface WorkshopInfo {
   sinks: GoldSinksState;
   now: number;
   epochMs: number;
+  /** Google 로그인 여부 (false면 일반 보급 상자만 체험 가능, 나머지는 로그인 전용) */
+  signedIn?: boolean;
 }
 
 /** 장착 장비 + 창고 장비 중 재감정 가능한 항목 목록 */
@@ -4014,8 +4017,38 @@ export type WorkshopHit =
   | { kind: 'insureAll' }
   | { kind: 'bless'; id: BlessingId }
   | { kind: 'crate'; tier: CrateTier }
+  | { kind: 'login' }
   | { kind: 'revealClick' }
   | { kind: 'noop' };
+
+function guestLockButtonRect(body: Rect, s: number): Rect {
+  const bw = Math.min(body.w - 32, UI.compact ? 250 : 280 * s);
+  const bh = UI.compact ? MIN_TOUCH : Math.round(44 * s);
+  return { x: body.x + (body.w - bw) / 2, y: body.y + body.h * 0.68, w: bw, h: bh };
+}
+
+function drawGuestWorkshopLock(ctx: CanvasRenderingContext2D, L: WorkshopLayout, tab: WorkshopTab): void {
+  const s = L.s;
+  const B = L.body;
+  panel(ctx, B, { tone: 'inset', accent: 'rgba(224,183,90,0.65)', s });
+  const cx = B.x + B.w / 2;
+  const title =
+    tab === 'reroll'
+      ? '🔒 장비 옵션 재감정은 Google 로그인 전용입니다'
+      : tab === 'insurance'
+        ? '🔒 출정 장비 보험은 Google 로그인 전용입니다'
+        : '🔒 출정 1판 축복·연마는 Google 로그인 전용입니다';
+  const desc =
+    tab === 'reroll'
+      ? '로그인하면 장착·창고 장비의 랜덤 옵션을 최대 3회까지 새로 감정할 수 있습니다.'
+      : tab === 'insurance'
+        ? '로그인하면 사망 시 가입 장비를 50% 확률로 창고로 회수하는 출정 보험을 이용할 수 있습니다.'
+        : '로그인하면 무기 연마 · 성수의 가호 · 황금의 축복 중 1종을 골라 던전에 적용할 수 있습니다.';
+  txt(ctx, fit(ctx, title, B.w - 24, (UI.compact ? 14 : 17) * s, true, true, 20), cx, B.y + B.h * 0.24, (UI.compact ? 14 : 17) * s, T.goldHi, { align: 'center', bold: true, title: true, maxPx: 20 });
+  txt(ctx, fit(ctx, desc, B.w - 32, (UI.compact ? 11.5 : 13) * s, false, false, 15), cx, B.y + B.h * 0.4, (UI.compact ? 11.5 : 13) * s, T.text, { align: 'center', maxPx: 15 });
+  txt(ctx, fit(ctx, '지금 Google 로그인하면 현재 장비·골드가 그대로 영구 백업되고 모든 기능이 즉시 열립니다 (일반 보급 상자는 게스트 체험 가능)', B.w - 32, (UI.compact ? 10.5 : 11.5) * s, true, false, 14), cx, B.y + B.h * 0.52, (UI.compact ? 10.5 : 11.5) * s, '#a8f0b8', { align: 'center', bold: true, maxPx: 14 });
+  button(ctx, guestLockButtonRect(B, s), 'G Google 로그인으로 즉시 해금', { s, kind: 'primary', size: 13, title: true });
+}
 
 export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: WorkshopInfo, x: number, y: number): WorkshopHit {
   if (ui.reveal !== null) return { kind: 'revealClick' };
@@ -4024,6 +4057,9 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
   if (inRect(L.close, x, y)) return { kind: 'close' };
   for (let i = 0; i < L.tabRects.length; i++) {
     if (inRect(L.tabRects[i], x, y)) return { kind: 'tab', tab: WORKSHOP_TABS[i] };
+  }
+  if (info.signedIn === false && ui.tab !== 'crate') {
+    return inRect(guestLockButtonRect(L.body, L.s), x, y) ? { kind: 'login' } : { kind: 'noop' };
   }
   if (ui.tab === 'reroll') {
     const list = rerollCandidates(info.equipment, info.stash);
@@ -4080,9 +4116,12 @@ export function drawGoldWorkshop(ctx: CanvasRenderingContext2D, w: number, h: nu
   txt(ctx, `${info.gold.toLocaleString('ko-KR')} G`, gx, hy, (UI.compact ? 13 : 15) * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: 18 });
   button(ctx, L.close, '✕', { s, kind: 'ghost', size: 13 });
 
-  tabs(ctx, L.tabRects, WORKSHOP_TAB_LABELS, WORKSHOP_TABS.indexOf(ui.tab), 'goldWorkshop.tabs', { s });
+  const tabLabels =
+    info.signedIn === false ? ['🔒 재감정', '🔒 장비 보험', '🔒 출정 축복', '암시장 상자'] : WORKSHOP_TAB_LABELS;
+  tabs(ctx, L.tabRects, tabLabels, WORKSHOP_TABS.indexOf(ui.tab), 'goldWorkshop.tabs', { s });
 
-  if (ui.tab === 'reroll') drawRerollTab(ctx, L, ui, info);
+  if (info.signedIn === false && ui.tab !== 'crate') drawGuestWorkshopLock(ctx, L, ui.tab);
+  else if (ui.tab === 'reroll') drawRerollTab(ctx, L, ui, info);
   else if (ui.tab === 'insurance') drawInsuranceTab(ctx, L, info);
   else if (ui.tab === 'blessing') drawBlessingTab(ctx, L, info);
   else drawCrateTab(ctx, L, info);
@@ -4399,9 +4438,16 @@ function drawCrateTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info: Wo
       boldRest: false,
     });
 
-    const ok = st.count > 0 && info.gold >= def.cost && info.stashFree > 0;
-    const lab = st.count <= 0 ? `입고 대기 (${formatCrateTimer(st.nextInMs)})` : info.stashFree <= 0 ? '창고 가득 참' : `${def.cost.toLocaleString('ko-KR')} G · 개봉하기`;
-    button(ctx, L.crateBtns[i], lab, { s, kind: ok ? 'primary' : 'normal', disabled: !ok, size: 11.5 });
+    const guestBlocked = info.signedIn === false && !guestAllowsCrateTier(tier);
+    const ok = !guestBlocked && st.count > 0 && info.gold >= def.cost && info.stashFree > 0;
+    const lab = guestBlocked
+      ? '🔒 Google 로그인 전용'
+      : st.count <= 0
+        ? `입고 대기 (${formatCrateTimer(st.nextInMs)})`
+        : info.stashFree <= 0
+          ? '창고 가득 참'
+          : `${def.cost.toLocaleString('ko-KR')} G · 개봉하기`;
+    button(ctx, L.crateBtns[i], lab, { s, kind: guestBlocked ? 'ghost' : ok ? 'primary' : 'normal', disabled: !guestBlocked && !ok, size: 11.5 });
   });
 }
 
@@ -4572,8 +4618,9 @@ function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number, h: num
 }
 
 
-===== FILE: src/render/hideout.ts (294줄) =====
+===== FILE: src/render/hideout.ts (304줄) =====
 // 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료]), 오른쪽은 훈련 스킬 10종(2페이지).
+import { effectiveFacilityMax, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
 import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
 import { ITEM_BASES, MATERIAL_IDS } from '../sim/items';
@@ -4590,6 +4637,8 @@ export interface HideoutInfo {
   /** 창고·가방에 있는 재료 개수 (베이스 id → 개수) */
   mats: Record<string, number>;
   trainXp: Partial<Record<TrainKey, number>>;
+  /** Google 로그인 여부 (false면 시설 Lv 1 상한 · 이후 로그인 해금 표시) */
+  signedIn?: boolean;
 }
 
 const TRAIN_PER_PAGE = 5;
@@ -4669,6 +4718,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
 /** 다음 레벨 비용을 낼 수 있는지 */
 export function canAfford(info: HideoutInfo, id: FacilityId): boolean {
   const lv = info.hideout[id];
+  if (lv >= effectiveFacilityMax(info.signedIn !== false)) return false;
   const c = FACILITIES[id].cost[lv];
   if (c === undefined) return false;
   if (info.gold < c.gold) return false;
@@ -4726,7 +4776,9 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     const r = H.cards[i];
     const def = FACILITIES[id];
     const lv = info.hideout[id] ?? 0;
+    const cap = effectiveFacilityMax(info.signedIn !== false);
     const max = lv >= FACILITY_MAX;
+    const guestLocked = !max && lv >= cap;
     panel(ctx, r, { tone: 'raised', accent: lv > 0 ? T.gold : undefined });
     const ts = (UI.compact ? 14.5 : 17) * s;
     const tsMax = Math.max(11, Math.floor(r.h * 0.14));
@@ -4755,7 +4807,11 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
     txt(ctx, fit(ctx, `Lv ${lv}: ${def.effect[lv]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, lv > 0 ? T.ok : T.textFaint, { bold: true, maxPx: fsMax });
     y += lh;
-    if (!max) {
+    if (guestLocked) {
+      txt(ctx, fit(ctx, `🔒 게스트 상한 Lv ${GUEST_FACILITY_MAX} · 로그인 시 Lv ${FACILITY_MAX} 해금`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, '#ffd27a', { bold: true, maxPx: fsMax });
+      y += lh;
+      txt(ctx, fit(ctx, `다음: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, false, false, fsMax), r.x + inner, y, fs, T.textDim, { maxPx: fsMax });
+    } else if (!max) {
       txt(ctx, fit(ctx, `다음: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, T.text, { bold: true, maxPx: fsMax });
       y += lh;
       const c = def.cost[lv];
@@ -4788,7 +4844,7 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
       const n = herbStored(info.hideout);
       button(ctx, H.harvest, n > 0 ? `수확 ${n}개` : '수확', { s, disabled: n <= 0, kind: n > 0 ? 'ok' : 'normal' });
     }
-    button(ctx, H.ups[i], max ? '최고 레벨' : '업그레이드', { s, disabled: max || !canAfford(info, id), kind: 'primary', size: 12.5 });
+    button(ctx, H.ups[i], max ? '최고 레벨' : guestLocked ? '🔒 로그인 해금' : '업그레이드', { s, disabled: max || (!guestLocked && !canAfford(info, id)), kind: guestLocked ? 'ghost' : 'primary', size: 12.5 });
   });
 
   if (H.matPanel !== null) drawMaterialBoard(ctx, H.matPanel, info, s);
@@ -7464,7 +7520,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (1979줄) =====
+===== FILE: src/render/lobby.ts (2028줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -7498,6 +7554,7 @@ import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
+import { GUEST_HOME_BANNER, GUEST_MAX_LEVEL, GUEST_STASH_CAP } from '../guestPolicy';
 import { NIGHTMARE_FEE } from '../profile';
 import { megaphoneIcon } from './news';
 import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
@@ -7564,6 +7621,8 @@ export interface ChromeInfo {
   onlineCount?: number | null;
   /** 파티 상태 (하위 탭 오른쪽 위 입장 버튼 동기화용) */
   party?: HomeInfo['party'];
+  /** Google 로그인 여부 (false면 홈·옵션·직업 탭 우상단에 원클릭 로그인 버튼 표시) */
+  signedIn?: boolean;
 }
 
 
@@ -7656,6 +7715,16 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
       ctx.restore();
     }
     button(ctx, L.enter, enterLabel, { kind: enterKind, s, size: UI.compact ? 13 : 14, title: true, active: enterActive });
+  } else if (info.signedIn === false) {
+    // 비로그인 게스트: 비어 있는 우상단 자리에 원클릭 Google 로그인 버튼 배치
+    const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
+    ctx.save();
+    ctx.globalAlpha = 0.14 + 0.14 * pulse;
+    ctx.fillStyle = T.gold;
+    roundRect(ctx, L.enter.x - 2, L.enter.y - 2, L.enter.w + 4, L.enter.h + 4, 6);
+    ctx.fill();
+    ctx.restore();
+    button(ctx, L.enter, 'G Google 로그인', { kind: 'primary', s, size: UI.compact ? 12 : 13, title: true });
   } else if (onlineCount !== null) {
     // 홈·옵션·직업 선택 화면에서는 비어 있는 오른쪽 위 자리에 현재 접속자 배지를 표시한다
     const badgeH = Math.min(L.enter.h, (UI.compact ? 32 : 30) * s);
@@ -7737,11 +7806,12 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   void CLASSES;
 }
 
-export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'quest' } | null;
+export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'login' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'quest' } | null;
 
-export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number): ChromeHit {
+export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number, signedIn = true): ChromeHit {
   const L = lobbyLayout(w, h);
   if (showTopEnter(tab) && inRect(L.enter, x, y)) return { kind: 'enter' };
+  if (!showTopEnter(tab) && !signedIn && inRect(L.enter, x, y)) return { kind: 'login' };
   if (inRect(L.fullscreen, x, y)) return { kind: 'fullscreen' };
   if (inRect(L.options, x, y)) return { kind: 'options' };
   if (inRect(L.news, x, y)) return { kind: 'news' };
@@ -7842,6 +7912,8 @@ interface HomeLayout {
   partyPlan: Rect | null;
   /** 무료 기본 보급품 수령 버튼 (수령 가능할 때만) */
   supply: Rect | null;
+  /** 비로그인 게스트: 기록 백업 & 혜택 해금 유도 배너 (클릭 시 Google 로그인) */
+  guestBanner: Rect | null;
   /** 던전 테마 칩 2개 (파티원이면 없음) */
   theme: Rect[];
   /** 던전 난이도 칩 2개 (파티원이면 없음) */
@@ -7851,7 +7923,7 @@ interface HomeLayout {
   news: Rect;
 }
 
-function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false): HomeLayout {
+function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false, signedIn = true): HomeLayout {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
   const pad = UI.compact ? 8 : 18 * s;
@@ -7893,11 +7965,15 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const supH = UI.compact ? 36 : 36 * s;
   const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : rowY;
   const supply = canClaimSupply ? { x: rowX, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: totalW, h: supH } : null;
+  const gbH = UI.compact ? 26 : Math.round(28 * s);
+  const gbAnchorY = supply !== null ? supply.y : supAnchorY;
+  const guestBanner = !signedIn && party === null ? { x: rowX, y: gbAnchorY - gbH - (UI.compact ? 4 : 6 * s), w: totalW, h: gbH } : null;
   const below = UI.compact ? 96 : 150 * s;
   const themeExtra = theme.length > 0 ? theme[0].h + 6 : 0;
   const planExtra = partyPlan !== null ? partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
   const supplyExtra = supply !== null ? supply.h + (UI.compact ? 6 : 8 * s) : 0;
-  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - (diff.length > 0 ? diff[0].h + 10 : 0) - themeExtra - supplyExtra));
+  const gbExtra = guestBanner !== null ? guestBanner.h + (UI.compact ? 5 : 7 * s) : 0;
+  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - (diff.length > 0 ? diff[0].h + 10 : 0) - themeExtra - supplyExtra - gbExtra));
   const fx = center.x + (center.w - fs) / 2;
   const fy = center.y + (UI.compact ? 2 : 6 * s);
   const face: Rect = { x: fx, y: fy, w: fs, h: fs };
@@ -7908,7 +7984,7 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const wX = Math.min(center.x + center.w - wW, fx + fs + wGap);
   const wY = fy + Math.round((fs - wH) / 2);
   const workshop: Rect = { x: wX, y: wY, w: wW, h: wH };
-  return { s, left, right, center, enter, training, face, workshop, solo, partyPlan, supply, theme, diff, chat, news: newsBox };
+  return { s, left, right, center, enter, training, face, workshop, solo, partyPlan, supply, guestBanner, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -8014,8 +8090,22 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
   const p = info.party;
   return {
     left: [
-      { key: 'class', title: '직업·퍽·스킬', sub: `${cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`, icon: 'helm' },
-      { key: 'gear', title: '창고·장비', sub: `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`, icon: 'chest' },
+      {
+        key: 'class',
+        title: '직업·퍽·스킬',
+        sub: !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
+          ? `${cls.name} Lv ${info.level.level} (🔒 게스트 상한)`
+          : `${cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
+        icon: 'helm',
+      },
+      {
+        key: 'gear',
+        title: '창고·장비',
+        sub: info.signedIn
+          ? `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`
+          : `창고 ${info.stashCount}/${GUEST_STASH_CAP} · 로그인 시 100칸`,
+        icon: 'chest',
+      },
       { key: 'hideout', title: '은신처', sub: info.hideoutLine, icon: 'camp' },
     ],
     right: [
@@ -8146,7 +8236,7 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
 }
 
 export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, info: HomeInfo): void {
-  const H = homeLayout(w, h, info.party, info.canClaimSupply === true);
+  const H = homeLayout(w, h, info.party, info.canClaimSupply === true, info.signedIn);
   const s = H.s;
   const cards = homeCards(info);
   cards.left.forEach((c, i) => drawCard(ctx, H.left[i], c, info.badges[c.key] ?? 0, s, false));
@@ -8185,11 +8275,11 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     { align: 'center', bold: true, baseline: 'middle', maxPx: wSubMax },
   );
   if (!UI.touch) txt(ctx, 'G', W.x + W.w - 6 * s, W.y + 4 * s, 9 * s, T.textDim, { align: 'right', bold: true, maxPx: 11 });
-  const limitY = (H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
+  const limitY = (H.guestBanner ?? H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
-  const nameStr = `${cls.name} Lv ${info.level.level}`;
+  const nameStr = !info.signedIn && info.level.level >= GUEST_MAX_LEVEL ? `${cls.name} Lv ${info.level.level} (상한)` : `${cls.name} Lv ${info.level.level}`;
   txt(ctx, fit(ctx, nameStr, C.w - 8, nameS, true, true, nameMax), C.x + C.w / 2, y, nameS, cls.color, { align: 'center', bold: true, title: true, shadow: true, maxPx: nameMax });
   y += fontPx(nameS, nameMax) + 4 * s;
   const xw = Math.min(C.w * 0.6, 200 * s);
@@ -8271,21 +8361,32 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     panel(ctx, H.partyPlan, { tone: 'inset', accent, corners: false });
     txt(ctx, fit(ctx, planLabel, H.partyPlan.w - 14 * s, 11.5 * s, true, false, pMax), H.partyPlan.x + H.partyPlan.w / 2, H.partyPlan.y + H.partyPlan.h / 2 + 0.5, 11.5 * s, isNm ? '#ffb0c0' : T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: pMax });
   }
+  if (H.guestBanner !== null) {
+    const gb = H.guestBanner;
+    const hov = hot(gb);
+    panel(ctx, gb, { tone: 'inset', accent: hov ? T.goldHi : 'rgba(224,183,90,0.78)', glow: hov, corners: false });
+    const gMax = Math.max(9.5, Math.floor(gb.h * 0.46));
+    txt(ctx, fit(ctx, GUEST_HOME_BANNER, gb.w - 14 * s, 10.5 * s, true, false, gMax), gb.x + gb.w / 2, gb.y + gb.h / 2 + 0.5, 10.5 * s, hov ? '#fff5d0' : '#ffe29a', { align: 'center', bold: true, baseline: 'middle', maxPx: gMax });
+  }
   if (H.supply !== null) button(ctx, H.supply, '📦 기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
-  // 던전 테마: 지하미궁 · 저주받은 성
+  // 던전 테마: 지하미궁 · 저주받은 성 (게스트는 저주받은 성 잠금)
   const themes: DungeonTheme[] = ['dungeon', 'castle'];
   const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
   H.theme.forEach((r, i) => {
     const th = themes[i];
-    const on = curTheme === th;
-    chip(ctx, r, th === 'castle' ? `🏰 ${THEME_LABEL[th]}` : `⛏ ${THEME_LABEL[th]}`, on, { s, color: th === 'castle' ? '#d47a96' : '#c9a052' });
+    const locked = !info.signedIn && th === 'castle';
+    const on = !locked && curTheme === th;
+    const lab = locked ? `🔒 ${THEME_LABEL[th]}` : th === 'castle' ? `🏰 ${THEME_LABEL[th]}` : `⛏ ${THEME_LABEL[th]}`;
+    chip(ctx, r, lab, on, { s, color: locked ? T.textDim : th === 'castle' ? '#d47a96' : '#c9a052' });
   });
-  // 던전 난이도: 일반 · 나이트메어
+  // 던전 난이도: 일반 · 나이트메어 (게스트는 나이트메어 잠금)
   const diffs: Difficulty[] = ['normal', 'nightmare'];
   H.diff.forEach((r, i) => {
     const d = diffs[i];
-    const on = info.difficulty === d;
-    chip(ctx, r, d === 'nightmare' ? `☠ ${DIFFICULTY_LABEL[d]}` : DIFFICULTY_LABEL[d], on, { s, color: d === 'nightmare' ? '#ff5a7a' : T.gold });
+    const locked = !info.signedIn && d === 'nightmare';
+    const on = !locked && info.difficulty === d;
+    const lab = locked ? `🔒 ${DIFFICULTY_LABEL[d]}` : d === 'nightmare' ? `☠ ${DIFFICULTY_LABEL[d]}` : DIFFICULTY_LABEL[d];
+    chip(ctx, r, lab, on, { s, color: locked ? T.textDim : d === 'nightmare' ? '#ff5a7a' : T.gold });
   });
 }
 
@@ -8309,8 +8410,8 @@ export type HomeHit =
   | { kind: 'workshop' }
   | null;
 
-export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'>, x: number, y: number): HomeHit {
-  const H = homeLayout(w, h, info.party, info.canClaimSupply === true);
+export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'> & { signedIn?: boolean }, x: number, y: number): HomeHit {
+  const H = homeLayout(w, h, info.party, info.canClaimSupply === true, info.signedIn !== false);
   const keysL: (LobbyTab | 'party')[] = ['class', 'gear', 'hideout'];
   const keysR: LobbyTab[] = ['merchant', 'trade', 'social'];
   for (let i = 0; i < 3; i++) {
@@ -8321,6 +8422,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   if (inRect(H.training, x, y)) return { kind: 'training' };
   if (inRect(H.workshop, x, y)) return { kind: 'workshop' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
+  if (H.guestBanner !== null && inRect(H.guestBanner, x, y)) return { kind: 'login' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
   for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: i === 0 ? 'dungeon' : 'castle' };
   for (let i = 0; i < H.diff.length; i++) if (inRect(H.diff[i], x, y)) return { kind: 'difficulty', d: i === 0 ? 'normal' : 'nightmare' };
@@ -8437,7 +8539,7 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
-  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인하면 기록이 계정에 저장된다');
+  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인 시 기록 영구 저장 + 창고 100칸·나이트메어·Lv 20 해금');
   button(ctx, R.nickname, info.nickname !== '' ? '닉네임 변경' : '닉네임 설정', { s, kind: info.signedIn && info.nickname === '' ? 'primary' : 'normal' });
   note(R.nickname, info.nickname !== '' ? `지금 닉네임: ${info.nickname}` : info.signedIn ? `임시 이름: ${info.account}` : '닉네임을 미리 정해 둘 수 있다', info.nickname !== '' ? T.goldHi : T.textDim);
   button(ctx, R.copyId, '내 계정 ID 복사', { s, kind: 'ghost', disabled: !info.signedIn, size: 13 });
@@ -8492,6 +8594,8 @@ export interface ClassTabInfo {
   view: 'perk' | 'skill';
   /** 눌러서 설명을 보는 스탯 */
   statSel: StatKey | null;
+  /** Google 로그인 여부 (false면 Lv 5 게스트 상한 표시) */
+  signedIn?: boolean;
 }
 
 interface ClassLayout {
@@ -8598,7 +8702,8 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   txt(ctx, `Lv ${lv.level}`, H.x + nameW + 10 * s, H.y + tsPx * 0.25, 14 * s, T.goldHi, { bold: true, maxPx: Math.max(12, Math.floor(tsPx * 0.72)) });
   const bw = Math.min(220 * s, H.w * 0.38);
   meter(ctx, H.x + H.w - bw, H.y + tsPx * 0.25, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
-  txt(ctx, lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, T.textSub, { align: 'right', bold: true, maxPx: 13 });
+  const guestCap = info.signedIn === false && lv.level >= GUEST_MAX_LEVEL;
+  txt(ctx, guestCap ? `🔒 게스트 상한 Lv ${GUEST_MAX_LEVEL} · 로그인 시 Lv 20 해제` : lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
   const saved = info.savedGear[id] ?? 0;
   const ty = H.y + tsPx + (UI.compact ? 4 : 7 * s);
   const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
@@ -14874,7 +14979,7 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1387줄) =====
+===== FILE: src/render/render.ts (1421줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
@@ -14886,7 +14991,8 @@ import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
-import { exploreLayout, fontPx, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
+import { GUEST_END_BANNER, GUEST_MAX_LEVEL } from '../guestPolicy';
+import { exploreLayout, fontPx, inRect, MIN_TOUCH, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
 import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
@@ -16195,32 +16301,56 @@ export interface RunXpView {
   boosted: boolean;
   /** 광고로 2배를 받았다 */
   doubled: boolean;
+  /** 게스트 레벨 상한(Lv 5) 도달 여부 */
+  guestCapped?: boolean;
 }
 
 /** 결과 화면 패널 크기 (그리기와 누르기가 같은 계산을 쓴다) */
-function endPanel(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): { r: Rect; ph: number; xpH: number; shown: number; itemLh: number } {
+function endPanel(
+  w: number,
+  h: number,
+  state: GameState,
+  xp: RunXpView | null | undefined,
+  signedIn = true,
+): { r: Rect; ph: number; xpH: number; guestH: number; loginBtn: Rect | null; shown: number; itemLh: number } {
   const bag = state.bag.length;
   const itemLh = fontPx(13, 16) + 7;
-  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) : 0;
-  const maxPh = Math.max(220, h - 24);
-  const pw = Math.min(480, w - 20);
+  const hasXpSub = xp !== undefined && xp !== null && (xp.unlocked.length > 0 || xp.guestCapped === true);
+  const xpH = xp !== undefined && xp !== null ? (hasXpSub ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) : 0;
+  const guestH = signedIn ? 0 : UI.compact ? 64 : 68;
+  const maxPh = Math.max(240, h - 24);
+  const pw = Math.min(500, w - 20);
   const headH = 136;
   const footH = 42;
-  const cap = Math.max(0, Math.floor((maxPh - headH - footH - xpH - 20) / itemLh));
-  const shown = Math.min(bag, Math.min(h < 480 ? 4 : 8, cap));
-  // 결과 화면의 '광고 보고 경험치 2배'는 없앴다 [2026-12-13 QA]
-  const ph = Math.min(maxPh, headH + shown * itemLh + (bag > shown ? 20 : 0) + xpH + footH);
-  return { r: { x: (w - pw) / 2, y: Math.max(10, (h - ph) / 2), w: pw, h: ph }, ph, xpH, shown, itemLh };
+  const cap = Math.max(0, Math.floor((maxPh - headH - footH - xpH - guestH - 20) / itemLh));
+  const shown = Math.min(bag, Math.min(h < 480 ? 3 : 7, cap));
+  const ph = Math.min(maxPh, headH + shown * itemLh + (bag > shown ? 20 : 0) + xpH + guestH + footH);
+  const r: Rect = { x: (w - pw) / 2, y: Math.max(10, (h - ph) / 2), w: pw, h: ph };
+  let loginBtn: Rect | null = null;
+  if (!signedIn) {
+    const footY = r.y + ph - fontPx(13, 16) - 12;
+    const bh = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34;
+    const bw = Math.min(pw - 40, 270);
+    loginBtn = { x: r.x + (pw - bw) / 2, y: footY - bh - 8, w: bw, h: bh };
+  }
+  return { r, ph, xpH, guestH, loginBtn, shown, itemLh };
+}
+
+/** 비로그인 게스트 결과 화면의 'Google 로그인으로 기록 백업' 버튼 클릭 판정 */
+export function hitEndLogin(w: number, h: number, state: GameState, xp: RunXpView | null | undefined, signedIn: boolean, x: number, y: number): boolean {
+  if (signedIn) return false;
+  const P = endPanel(w, h, state, xp, false);
+  return P.loginBtn !== null && inRect(P.loginBtn, x, y);
 }
 
 /** 결과 화면: 탈출·사망 요약과 이번 판 경험치 */
-export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null): void {
+export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null, signedIn = true): void {
   const dead = state.phase === 'dead';
   const farmedGold = pouchGold(state);
   const bag = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
   const pocket = state.pocket.map((e) => e.item);
   const equipped = EQUIP_SLOTS.filter((s) => s !== 'pouch').map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
-  const P = endPanel(w, h, state, xp);
+  const P = endPanel(w, h, state, xp, signedIn);
   const shown = bag.slice(0, P.shown);
   const xpH = P.xpH;
   const ph = P.ph;
@@ -16250,13 +16380,22 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 126 + shown.length * P.itemLh, 12, T.textDim, 'center', false, 14);
   const footY = r.y + ph - fontPx(13, 16) - 12;
   if (xp !== undefined && xp !== null) {
-    const xy = footY - xpH - 6;
+    const xy = footY - P.guestH - xpH - 6;
     const tags = [dead ? '사망: 절반' : '탈출 +20%'];
     if (xp.boosted) tags.push('일일 보너스 +50%');
     const total = xp.gained;
     const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, maxW, 14, true, false, 17), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true, 17);
-    if (xp.unlocked.length > 0) text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
+    if (xp.guestCapped === true) {
+      text(ctx, fit(ctx, `🔒 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
+    } else if (xp.unlocked.length > 0) {
+      text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
+    }
+  }
+  if (!signedIn && P.loginBtn !== null) {
+    const warnY = P.loginBtn.y - fontPx(11.5, 14) - 6;
+    text(ctx, fit(ctx, GUEST_END_BANNER, maxW, 11.5, true, false, 14), w / 2, warnY, 11.5, '#ffb8a0', 'center', true, 14);
+    button(ctx, P.loginBtn, 'G Google 로그인으로 기록 영구 백업', { kind: 'primary', size: 12.5, title: true });
   }
   text(ctx, fit(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), maxW, 13, true, false, 16), w / 2, footY, 13, T.goldHi, 'center', true, 16);
   ctx.restore();

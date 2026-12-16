@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 ad41add (v0.69). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 5484줄
+# neon-context-04-rest.txt · 코드 기준 커밋 96718bb (v0.70). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 5572줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1124,6 +1124,83 @@ export function goldWorkshopSummary(gs: GoldSinksState, classId: ClassId, equipm
   if (parts.length > 0) return { text: parts.join(' · '), active: true };
   return { text: '재감정·보험·축복·상자', active: false };
 }
+
+
+===== FILE: src/guestPolicy.ts (75줄) =====
+// 게스트(비로그인) 균형형 제한 정책 및 Google 로그인 유도 문구 (v0.70 개편 5/6).
+// · 게스트도 일반 던전(지하미궁)의 핵심 손맛은 온전히 체험하되,
+//   레벨 5 · 창고 30칸 · 은신처 Lv 1 · 고급 던전/골드 공방에서 자연스럽게 Google 로그인을 유도한다.
+// · 로그인 즉시 기존 게스트 진행도(장비·골드·레벨·창고)가 계정에 그대로 합쳐지며 모든 제한이 해금된다.
+import type { CrateTier } from './goldSinks';
+import { FACILITY_MAX, stashMaxOf, type HideoutState } from './hideout';
+import type { Difficulty, DungeonTheme } from './sim/data';
+import { xpToNext } from './sim/perks';
+
+/** 게스트 직업 레벨 상한 (Lv 5 도달 시 로그인으로 Lv 20 해제) */
+export const GUEST_MAX_LEVEL = 5;
+
+/** 게스트 창고 최대 칸 수 (로그인 시 기본 100칸 · 대형 금고 최대 150칸) */
+export const GUEST_STASH_CAP = 30;
+
+/** 게스트 은신처 시설 레벨 상한 (로그인 시 Lv 5 해제) */
+export const GUEST_FACILITY_MAX = 1;
+
+/** GUEST_MAX_LEVEL에 도달하기 위한 누적 경험치 */
+export function guestMaxXp(): number {
+  let sum = 0;
+  for (let lv = 1; lv < GUEST_MAX_LEVEL; lv++) sum += xpToNext(lv);
+  return sum;
+}
+
+/**
+ * 게스트 경험치 상한 적용 (기존에 이미 Lv 5 이상을 달성한 기록은 절대 깎지 않는다).
+ * signedIn=true이면 제한 없이 전액 지급.
+ */
+export function capGuestXpGain(curXp: number, gained: number, signedIn: boolean): { gained: number; capped: boolean } {
+  const g = Math.max(0, Math.floor(gained));
+  if (signedIn) return { gained: g, capped: false };
+  const cap = guestMaxXp();
+  if (curXp >= cap) return { gained: 0, capped: true };
+  if (curXp + g >= cap) return { gained: cap - curXp, capped: true };
+  return { gained: g, capped: false };
+}
+
+/** 현재 로그인 상태에 따른 유효 창고 최대 칸 수 */
+export function effectiveStashMax(hideout: HideoutState, signedIn: boolean): number {
+  return signedIn ? stashMaxOf(hideout) : GUEST_STASH_CAP;
+}
+
+/** 현재 로그인 상태에 따른 유효 은신처 시설 최대 레벨 */
+export function effectiveFacilityMax(signedIn: boolean): number {
+  return signedIn ? FACILITY_MAX : GUEST_FACILITY_MAX;
+}
+
+/** 게스트가 입장 가능한 던전 테마인지 (지하미궁만 허용 · 저주받은 성은 로그인 전용) */
+export function guestAllowsTheme(theme: DungeonTheme): boolean {
+  return theme === 'dungeon';
+}
+
+/** 게스트가 입장 가능한 던전 난이도인지 (일반만 허용 · 나이트메어는 로그인 전용) */
+export function guestAllowsDifficulty(diff: Difficulty): boolean {
+  return diff === 'normal';
+}
+
+/** 게스트가 개봉 가능한 암시장 보급 상자인지 (일반 보급 상자만 체험 허용) */
+export function guestAllowsCrateTier(tier: CrateTier): boolean {
+  return tier === 'supply';
+}
+
+export const GUEST_HOME_BANNER =
+  '⚠ 게스트 기록은 브라우저 삭제 시 소실 · Google 로그인 시 장비·골드 영구 저장 + 창고 100칸·나이트메어·Lv 20 해금';
+
+export const GUEST_END_BANNER =
+  '⚠ 게스트 기록은 브라우저 삭제 시 사라집니다 · Google 로그인하면 지금 장비·골드가 그대로 영구 백업됩니다';
+
+export const GUEST_BENEFITS_LINES: readonly string[] = [
+  '• 지금 키운 장비·골드·레벨 기록이 Google 계정에 그대로 영구 저장됩니다',
+  `• 창고 ${GUEST_STASH_CAP}칸 → 100칸(최대 150칸) · 직업 레벨 Lv ${GUEST_MAX_LEVEL} → Lv 20 · 은신처 Lv ${GUEST_FACILITY_MAX} → Lv ${FACILITY_MAX} 해금`,
+  '• 나이트메어 던전 · 저주받은 성 · 골드 공방(재감정·장비 보험·출정 축복·고급/심연 상자) · 경매장·파티 즉시 해금',
+];
 
 
 ===== FILE: src/hideout.ts (377줄) =====
@@ -3996,7 +4073,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (789줄) =====
+===== FILE: src/patchNotes.ts (800줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -4008,6 +4085,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.70',
+    date: '2026-12-16',
+    title: '개편 5/6: 게스트 균형형 제한 및 Google 로그인 영구 백업·혜택 유도',
+    items: [
+      '비로그인(게스트) 상태에서도 일반 던전(지하미궁)의 핵심 재미를 그대로 체험할 수 있되, 성장·파밍·재산 보호 단계에서 Google 로그인으로 자연스럽게 이어지도록 균형형 제한을 적용했다(기존 보유 기록은 삭제·축소 없이 그대로 보존되며 로그인 즉시 계정에 합쳐진다)',
+      '게스트 제한선: 직업 레벨 상한 Lv 5(로그인 시 Lv 20 해제) · 창고 30칸(로그인 시 기본 100칸/최대 150칸) · 은신처 시설 Lv 1(로그인 시 Lv 5) · 던전은 일반/지하미궁(로그인 시 저주받은 성·나이트메어 해금) · 골드 공방은 일반 보급 상자(350G) 체험 허용(재감정·장비 보험·출정 축복·고급/심연 상자는 로그인 전용)',
+      '로비 상단 우측(홈·옵션·직업 탭)에 원클릭 「G Google 로그인」 버튼을 배치하고, 로비 홈 중앙과 던전 결과 화면(탈출·사망)에 게스트 데이터 소실 경고 및 원클릭 영구 백업 버튼을 추가했다',
+      '잠긴 기능(저주받은 성 · 나이트메어 · 은신처 Lv 2+ · 골드 공방)을 누르면 현재 장비·골드 영구 저장 및 해금 혜택을 안내하며 즉시 Google 로그인으로 연결된다',
+    ],
+  },
   {
     version: '0.69',
     date: '2026-12-16',
@@ -4787,7 +4875,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (452줄) =====
+===== FILE: src/profile.ts (454줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -4796,6 +4884,7 @@ import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
 import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { clampOption, compactStacks, ITEM_BASES, RARITIES } from './sim/items';
+import { capGuestXpGain } from './guestPolicy';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, studyXpPct, trainingPct, type HideoutState } from './hideout';
 import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, type SkillId } from './sim/data';
@@ -5204,12 +5293,13 @@ export function onEnter(p: Profile, state: GameState): Profile {
  * 판이 끝났을 때: 탈출하면 장비 유지 + 가방(남은 소모품 포함)은 창고로 + 처치 수가 상인 의뢰에 반영된다.
  * 사망하면 안전 주머니만 남는다. 어느 쪽이든 상인들은 새로 들여놓고, 직업 경험치가 쌓인다 (사망은 절반).
  */
-export function onEnd(p0: Profile, state: GameState, extraXpPct = 0): Profile {
+export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = true): Profile {
   const xp = runXpGain(p0, state, extraXpPct);
-  // 직업 경험치 · 훈련 스킬 경험치(훈련장 보너스, 죽어도 모두) · 약초밭 자람
+  const xpAdj = capGuestXpGain(classXp(p0, state.hero.classId), xp.gained, signedIn);
+  // 직업 경험치(게스트는 Lv 5 상한) · 훈련 스킬 경험치(훈련장 보너스, 죽어도 모두) · 약초밭 자람
   const p = {
-    ...withXp(p0, state.hero.classId, xp.gained),
-    xpBoost: xp.boosted ? p0.xpBoost - 1 : p0.xpBoost,
+    ...withXp(p0, state.hero.classId, xpAdj.gained),
+    xpBoost: xp.boosted && xpAdj.gained > 0 ? p0.xpBoost - 1 : p0.xpBoost,
     trainXp: addTrainXpTo(p0.trainXp, state.hero.trainXp ?? {}, trainingPct(p0.hideout)),
     hideout: growHerbs(p0.hideout),
   };

@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 ad41add (v0.69). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6188줄
+# neon-context-03-main.txt · 코드 기준 커밋 96718bb (v0.70). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6279줄
 
 
-===== FILE: src/main.ts (6188줄) =====
+===== FILE: src/main.ts (6279줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -12,7 +12,18 @@ import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotEx
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
 import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
-import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, stashMaxOf, type FacilityId } from './hideout';
+import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, type FacilityId } from './hideout';
+import {
+  capGuestXpGain,
+  effectiveFacilityMax,
+  effectiveStashMax,
+  GUEST_BENEFITS_LINES,
+  GUEST_FACILITY_MAX,
+  GUEST_MAX_LEVEL,
+  guestAllowsCrateTier,
+  guestAllowsDifficulty,
+  guestAllowsTheme,
+} from './guestPolicy';
 import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, emptyGoldSinks, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, hasPendingInRunGoldSinks, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier, type GoldSinksState } from './goldSinks';
 import { buildRevealStages, createWorkshopUi, drawGoldWorkshop, hitGoldWorkshop, isRevealDone, type RerollEntry, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
@@ -88,7 +99,7 @@ import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
 import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
-import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
+import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { GAUGE_MAX, TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
@@ -201,6 +212,8 @@ let profile: Profile = loadProfile();
 /** 골드 공방 상태 (보험·축복·암시장 상자) — createLobbyState가 참조하므로 먼저 초기화한다 */
 let goldSinks = loadGoldSinks();
 const workshopUi = createWorkshopUi();
+/** 로그인 계정 상태 — createLobbyState의 게스트 창고 상한 계산이 참조하므로 먼저 초기화한다 */
+let account: Account | null = null;
 /** 지금 판의 던전 시드 (createLobbyState가 정한다) */
 let seed = 0;
 /** 로비에서는 phase === 'lobby'인 상태를 쓴다 (창고·장비 정리용) */
@@ -249,6 +262,25 @@ function effectiveCampOf(p: Profile): CampBonus {
   return applyBlessingToCamp(campBonusOf(p.hideout, p.trainXp), goldSinks.activeBlessing);
 }
 
+/** 현재 로그인 상태에 따른 유효 창고 최대 칸 수 (게스트 30칸 · 로그인 시 100~150칸) */
+function currentStashMax(): number {
+  return effectiveStashMax(profile.hideout, account !== null);
+}
+
+/** 게스트가 잠긴 기능을 눌렀을 때 Google 로그인 유도 확인 창을 띄운다 */
+function promptGuestLogin(reason: string): void {
+  if (account !== null) return;
+  haptic('tap');
+  void askConfirm({
+    title: 'Google 로그인으로 해금',
+    lines: [reason, ...GUEST_BENEFITS_LINES],
+    ok: 'Google 로그인',
+    cancel: '나중에',
+  }).then((go) => {
+    if (go && account === null) void runOnline((a) => a.signIn());
+  });
+}
+
 function workshopInfo(now: number): WorkshopInfo {
   return {
     gold: profile.gold,
@@ -259,6 +291,7 @@ function workshopInfo(now: number): WorkshopInfo {
     sinks: goldSinks,
     now,
     epochMs: Date.now(),
+    signedIn: account !== null,
   };
 }
 
@@ -272,11 +305,13 @@ function openGoldWorkshop(): void {
   newsUi.open = false;
   questPopupOpen = false;
   primaryId = null;
+  if (account === null) workshopUi.tab = 'crate';
   workshopUi.open = true;
   workshopUi.reveal = null;
 }
 
 function doReroll(entry: RerollEntry): void {
+  if (account === null) return promptGuestLogin('장비 옵션 재감정은 Google 로그인 후 이용할 수 있습니다.');
   const stash = accessibleContainer(state);
   const it =
     entry.source === 'equip' && entry.slot !== undefined
@@ -311,6 +346,7 @@ function doReroll(entry: RerollEntry): void {
 }
 
 function doBuyBlessing(id: BlessingId): void {
+  if (account === null) return promptGuestLogin('출정 1판 축복·연마는 Google 로그인 후 이용할 수 있습니다.');
   if (goldSinks.activeBlessing !== null) {
     toast(`이미 「${BLESSINGS[goldSinks.activeBlessing].name}」 축복이 대기 중이다`, 'info');
     return;
@@ -336,6 +372,7 @@ function doBuyBlessing(id: BlessingId): void {
 }
 
 function doInsureSlot(slot: EquipSlot): void {
+  if (account === null) return promptGuestLogin('출정 장비 보험은 Google 로그인 후 이용할 수 있습니다.');
   const it = state.equipment[slot];
   const cls = state.hero.classId;
   if (!isInsurableSlot(slot, it)) {
@@ -368,6 +405,7 @@ function doInsureSlot(slot: EquipSlot): void {
 }
 
 function doInsureAll(): void {
+  if (account === null) return promptGuestLogin('출정 장비 보험은 Google 로그인 후 이용할 수 있습니다.');
   const cls = state.hero.classId;
   const targets: { slot: EquipSlot; item: Item; cost: number }[] = [];
   for (const sl of EQUIP_SLOTS) {
@@ -398,6 +436,9 @@ function doInsureAll(): void {
 
 function doOpenCrate(tier: CrateTier): void {
   const def = CRATES[tier];
+  if (account === null && !guestAllowsCrateTier(tier)) {
+    return promptGuestLogin(`「${def.name}」는 Google 로그인 후 개봉할 수 있습니다 (일반 보급 상자는 게스트 체험 가능).`);
+  }
   const nextEntry = consumeCrateStock(goldSinks.crates[tier], Date.now());
   if (nextEntry === null) {
     toast(`${def.name} 재고가 없다 · 10분마다 1개 자동 입고된다`, 'err');
@@ -464,6 +505,10 @@ function onWorkshopDown(x: number, y: number): void {
       return;
     case 'crate':
       doOpenCrate(hit.tier);
+      return;
+    case 'login':
+      closeGoldWorkshop();
+      if (account === null) void runOnline((a) => a.signIn());
       return;
     case 'revealClick': {
       const rv = workshopUi.reveal;
@@ -589,7 +634,8 @@ function createLobbyState(classId: ClassId): GameState {
     camp: effectiveCampOf(profile),
     mapTable: profile.hideout.mapTable,
   });
-  st.stashMax = stashMaxOf(profile.hideout);
+  st.stashMax = currentStashMax();
+  if (account === null) st.dungeonTheme = 'dungeon';
   return st;
 }
 
@@ -736,14 +782,14 @@ function stashMats(): Record<string, number> {
 }
 
 function hideoutInfo(): HideoutInfo {
-  return { hideout: profile.hideout, gold: profile.gold, mats: stashMats(), trainXp: profile.trainXp };
+  return { hideout: profile.hideout, gold: profile.gold, mats: stashMats(), trainXp: profile.trainXp, signedIn: account !== null };
 }
 
 /** 은신처·훈련 보너스를 로비 영웅에 다시 반영 */
 function refreshCamp(): void {
   setCamp(state, effectiveCampOf(profile));
   state.mapTable = profile.hideout.mapTable;
-  state.stashMax = stashMaxOf(profile.hideout);
+  state.stashMax = currentStashMax();
 }
 
 function upgradeFacility(id: FacilityId): void {
@@ -751,6 +797,9 @@ function upgradeFacility(id: FacilityId): void {
   const lv = profile.hideout[id];
   const def = FACILITIES[id];
   if (lv >= FACILITY_MAX) return void toast(`${def.name}은(는) 이미 최고 레벨이다`, 'info');
+  if (lv >= effectiveFacilityMax(account !== null)) {
+    return promptGuestLogin(`게스트는 은신처 시설 Lv ${GUEST_FACILITY_MAX}까지 이용할 수 있습니다. Google 로그인 시 Lv ${FACILITY_MAX}까지 즉시 해금됩니다.`);
+  }
   const cost = def.cost[lv];
   if (!canAfford(info, id)) {
     const miss: string[] = [];
@@ -857,6 +906,13 @@ function startRun(paid = false): void {
     toast('점검 중에는 던전에 들어갈 수 없다', 'err');
     return;
   }
+  if (account === null && (!guestAllowsTheme(settings.dungeonTheme) || !guestAllowsDifficulty(settings.difficulty))) {
+    settings.dungeonTheme = 'dungeon';
+    settings.difficulty = 'normal';
+    state.dungeonTheme = 'dungeon';
+    saveSettings();
+    return promptGuestLogin('저주받은 성 및 나이트메어 던전은 Google 로그인 후 입장할 수 있습니다 (일반·지하미궁으로 전환됨).');
+  }
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
     toast(bowErr, 'err');
@@ -914,10 +970,12 @@ function finalizeRun(): void {
   const cls = state.hero.classId;
   const before = classLevel(profile, cls);
   const blessXpPct = goldSinks.inRunBlessing === 'fortune' ? FORTUNE_XP_BONUS_PCT : 0;
-  const xp = runXpGain(profile, state, blessXpPct);
+  const signedInNow = account !== null;
+  const rawXp = runXpGain(profile, state, blessXpPct);
+  const xpAdj = capGuestXpGain(classXp(profile, cls), rawXp.gained, signedInNow);
   const trainBefore = { ...profile.trainXp };
   const herbBefore = profile.hideout.herbHalves;
-  profile = onEnd(profile, state, blessXpPct);
+  profile = onEnd(profile, state, blessXpPct, signedInNow);
   const settled = settleRunGoldSinks(goldSinks, state.phase === 'escaped');
   goldSinks = settled.next;
   saveGoldSinks(goldSinks);
@@ -945,17 +1003,21 @@ function finalizeRun(): void {
   });
   if (trainUps.length > 0) toast(`훈련 스킬 레벨 업: ${trainUps.join(' · ')}`, 'ok');
   if (profile.hideout.herbHalves > herbBefore && herbStored(profile.hideout) > Math.floor(herbBefore / 2)) toast(`약초밭: 물약이 자랐다 (수확 가능 ${herbStored(profile.hideout)}개)`, 'info');
-  if (profile.stash.length > stashMaxOf(profile.hideout)) toast(`창고가 넘쳤다 (${profile.stash.length}/${stashMaxOf(profile.hideout)}) · 전리품은 모두 넣어 두었다. ${stashMaxOf(profile.hideout)}개 이하로 정리할 때까지 구매·보상을 받을 수 없다`, 'err');
+  const capNow = currentStashMax();
+  if (profile.stash.length > capNow) toast(`창고가 넘쳤다 (${profile.stash.length}/${capNow}) · 전리품은 모두 넣어 두었다. ${capNow}개 이하로 정리할 때까지 구매·보상을 받을 수 없다${signedInNow ? '' : ' (Google 로그인 시 100칸으로 확장)'}`, 'err');
   saveProfile(profile);
   const after = classLevel(profile, cls);
   const unlocked: string[] = [];
   for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) unlocked.push(`퍽 ${p.name}`);
   const slotsUp = perkSlots(after) - perkSlots(before);
   if (slotsUp > 0) unlocked.push(`퍽 칸 +${slotsUp}`);
-  runXp = { gained: xp.gained, level: after, leveledUp: after > before, unlocked, boosted: xp.boosted, doubled: false };
+  runXp = { gained: xpAdj.gained, level: after, leveledUp: after > before, unlocked, boosted: rawXp.boosted && xpAdj.gained > 0, doubled: false, guestCapped: xpAdj.capped };
   if (after > before) {
     toast(`${CLASSES[cls].name} 레벨 업! Lv ${after}${unlocked.length > 0 ? ` · ${unlocked.join(' · ')}` : ''}`, 'gold');
     haptic('ok');
+  }
+  if (xpAdj.capped) {
+    toast(`🔒 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20까지 성장하고 기록이 영구 백업됩니다`, 'info');
   }
   invOpen = false;
   mapOpen = false;
@@ -989,13 +1051,14 @@ function restockIfNeeded(): void {
 /** 창고에 몇 개 더 넣을 수 있는지 (넘쳤으면 0) */
 function stashFree(): number {
   const stash = accessibleContainer(state);
-  return stash === undefined ? 0 : Math.max(0, stashMaxOf(profile.hideout) - stash.items.length);
+  return stash === undefined ? 0 : Math.max(0, currentStashMax() - stash.items.length);
 }
 
 function stashFullToast(): void {
   const n = accessibleContainer(state)?.items.length ?? 0;
-  const cap = stashMaxOf(profile.hideout);
-  toast(`창고가 가득 찼다 (${n}/${cap}) · 팔거나 정리한 뒤에 받을 수 있다`, 'err');
+  const cap = currentStashMax();
+  const extra = account === null ? ' · Google 로그인 시 100칸으로 확장!' : '';
+  toast(`창고가 가득 찼다 (${n}/${cap}) · 팔거나 정리한 뒤에 받을 수 있다${extra}`, 'err');
   haptic('err');
 }
 
@@ -1004,7 +1067,7 @@ function addToStash(make: (ctx: { lootRng: number; nextItemId: number; phaseIdx:
   if (stash === undefined) return null;
   const ctx2 = { lootRng: 0, nextItemId: state.nextItemId, phaseIdx: 0 };
   const item = make(ctx2);
-  if (!stashHasRoom(stash, item, stashMaxOf(profile.hideout))) {
+  if (!stashHasRoom(stash, item, currentStashMax())) {
     stashFullToast();
     return null;
   }
@@ -1022,7 +1085,7 @@ function storeAllToStash(): void {
   let moved = 0;
   let full = false;
   for (const it of list) {
-    if (!stashHasRoom(stash, it, stashMaxOf(profile.hideout))) {
+    if (!stashHasRoom(stash, it, currentStashMax())) {
       full = true;
       break;
     }
@@ -2417,9 +2480,12 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     return;
   }
   if (maintenanceOn()) return onMaintDown(x, y);
-  const chrome = hitLobbyChrome(cssW, cssH, lobbyTab, x, y);
+  const chrome = hitLobbyChrome(cssW, cssH, lobbyTab, x, y, account !== null);
   if (chrome !== null) {
     if (chrome.kind === 'enter') triggerLobbyEnter();
+    else if (chrome.kind === 'login') {
+      if (account === null) void runOnline((a) => a.signIn());
+    }
     else if (chrome.kind === 'fullscreen') toggleFullscreen();
     else if (chrome.kind === 'options') setLobbyTab(lobbyTab === 'options' ? 'home' : 'options');
     else if (chrome.kind === 'news') openNews();
@@ -2605,7 +2671,11 @@ function hideoutLine(): string {
   const tot = hideoutTotalLevel(hd);
   const maxTot = FACILITY_IDS.length * FACILITY_MAX;
   if (n > 0) return `약초밭 수확 ${n}개 · 시설 Lv ${tot}/${maxTot}`;
-  return tot === 0 ? '시설 12종을 지어 던전·창고 이점 확보' : `시설 총 Lv ${tot}/${maxTot} · 창고 ${stashMaxOf(hd)}칸`;
+  return tot === 0
+    ? account === null
+      ? `시설 12종 (게스트 Lv ${GUEST_FACILITY_MAX} 상한)`
+      : '시설 12종을 지어 던전·창고 이점 확보'
+    : `시설 총 Lv ${tot}/${maxTot} · 창고 ${currentStashMax()}칸`;
 }
 
 /** 로비에 보일 파티 (혼자면 null) */
@@ -2646,7 +2716,7 @@ function claimStarterSupply(): void {
 }
 
 function onHomeDown(x: number, y: number): void {
-  const hit = hitHome(cssW, cssH, { party: partyView(), canClaimSupply: canClaimSupply(profile, state.hero.classId) }, x, y);
+  const hit = hitHome(cssW, cssH, { party: partyView(), canClaimSupply: canClaimSupply(profile, state.hero.classId), signedIn: account !== null }, x, y);
   if (hit === null) return;
   if (hit.kind === 'card') {
     if (hit.key === 'party' || (hit.key === 'social' && social.party !== null)) {
@@ -2673,6 +2743,10 @@ function onHomeDown(x: number, y: number): void {
   }
   if (hit.kind === 'news') return openNews();
   if (hit.kind === 'theme') {
+    if (account === null && !guestAllowsTheme(hit.t)) {
+      promptGuestLogin('「저주받은 성」 던전 테마는 Google 로그인 후 입장할 수 있습니다.');
+      return;
+    }
     if (settings.dungeonTheme !== hit.t) {
       settings.dungeonTheme = hit.t;
       state.dungeonTheme = hit.t;
@@ -2683,6 +2757,10 @@ function onHomeDown(x: number, y: number): void {
     return;
   }
   if (hit.kind === 'difficulty') {
+    if (account === null && !guestAllowsDifficulty(hit.d)) {
+      promptGuestLogin('「나이트메어」 던전 난이도는 Google 로그인 후 이용할 수 있습니다.');
+      return;
+    }
     if (settings.difficulty !== hit.d) {
       settings.difficulty = hit.d;
       saveSettings();
@@ -2958,11 +3036,14 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (state.phase === 'dead' || state.phase === 'escaped') {
-    // 파티원이 남아 있으면 [관전하기 | 나가기] 버튼만 받는다
     if (watchableMates() > 0) {
       const hit = hitEndBar(cssW, cssH, x, y);
       if (hit === 'watch') startWatch();
       else if (hit === 'leave') leaveEndedRun();
+      return;
+    }
+    if (account === null && hitEndLogin(cssW, cssH, state, runXp, false, x, y)) {
+      void runOnline((a) => a.signIn());
       return;
     }
     leaveEndedRun();
@@ -4143,6 +4224,7 @@ function frame(now: number): void {
       questReady: questRows().filter((q) => q.ready).length,
       onlineCount: account === null ? null : social.onlineCount,
       party: partyView(),
+      signedIn: account !== null,
     });
     if (lobbyTab === 'home') {
       const hInfo = homeInfo(now, sb);
@@ -4174,6 +4256,7 @@ function frame(now: number): void {
         hero: state.hero,
         view: classView,
         statSel,
+        signedIn: account !== null,
       });
     } else if (lobbyTab === 'hideout') {
       drawHideout(ctx, cssW, cssH, hideoutInfo(), hideoutTab, hideoutTrainPage);
@@ -4265,7 +4348,7 @@ function frame(now: number): void {
     }
     if (state.phase === 'dead' && duelCtx === null) {
       const n = watchableMates();
-      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp);
+      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp, account !== null);
       if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
     } else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
@@ -4273,7 +4356,7 @@ function frame(now: number): void {
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
     if (state.phase === 'dead' || state.phase === 'escaped') {
       const n = watchableMates();
-      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp);
+      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp, account !== null);
       if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
     }
     else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
@@ -4298,7 +4381,6 @@ function frame(now: number): void {
 
 let api: OnlineApi | null = null;
 let onlineStatus: OnlineStatus = 'loading';
-let account: Account | null = null;
 let listings: Listing[] = [];
 let myListings: Listing[] = [];
 let trades: Trade[] = [];
@@ -4422,6 +4504,15 @@ function startOnline(): void {
             trades = [];
             myListings = [];
             listings = [];
+            if (!guestAllowsTheme(settings.dungeonTheme) || !guestAllowsDifficulty(settings.difficulty)) {
+              settings.dungeonTheme = 'dungeon';
+              settings.difficulty = 'normal';
+              saveSettings();
+            }
+          }
+          if (isLobby()) {
+            state.stashMax = currentStashMax();
+            if (acc === null) state.dungeonTheme = 'dungeon';
           }
         },
         onServerProfile(p) {

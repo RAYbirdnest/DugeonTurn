@@ -31,6 +31,7 @@ import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
 import { PARTY_MAX } from '../online/socialTypes';
+import { GUEST_HOME_BANNER, GUEST_MAX_LEVEL, GUEST_STASH_CAP } from '../guestPolicy';
 import { NIGHTMARE_FEE } from '../profile';
 import { megaphoneIcon } from './news';
 import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
@@ -97,6 +98,8 @@ export interface ChromeInfo {
   onlineCount?: number | null;
   /** 파티 상태 (하위 탭 오른쪽 위 입장 버튼 동기화용) */
   party?: HomeInfo['party'];
+  /** Google 로그인 여부 (false면 홈·옵션·직업 탭 우상단에 원클릭 로그인 버튼 표시) */
+  signedIn?: boolean;
 }
 
 
@@ -189,6 +192,16 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
       ctx.restore();
     }
     button(ctx, L.enter, enterLabel, { kind: enterKind, s, size: UI.compact ? 13 : 14, title: true, active: enterActive });
+  } else if (info.signedIn === false) {
+    // 비로그인 게스트: 비어 있는 우상단 자리에 원클릭 Google 로그인 버튼 배치
+    const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
+    ctx.save();
+    ctx.globalAlpha = 0.14 + 0.14 * pulse;
+    ctx.fillStyle = T.gold;
+    roundRect(ctx, L.enter.x - 2, L.enter.y - 2, L.enter.w + 4, L.enter.h + 4, 6);
+    ctx.fill();
+    ctx.restore();
+    button(ctx, L.enter, 'G Google 로그인', { kind: 'primary', s, size: UI.compact ? 12 : 13, title: true });
   } else if (onlineCount !== null) {
     // 홈·옵션·직업 선택 화면에서는 비어 있는 오른쪽 위 자리에 현재 접속자 배지를 표시한다
     const badgeH = Math.min(L.enter.h, (UI.compact ? 32 : 30) * s);
@@ -270,11 +283,12 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   void CLASSES;
 }
 
-export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'quest' } | null;
+export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'login' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'quest' } | null;
 
-export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number): ChromeHit {
+export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number, signedIn = true): ChromeHit {
   const L = lobbyLayout(w, h);
   if (showTopEnter(tab) && inRect(L.enter, x, y)) return { kind: 'enter' };
+  if (!showTopEnter(tab) && !signedIn && inRect(L.enter, x, y)) return { kind: 'login' };
   if (inRect(L.fullscreen, x, y)) return { kind: 'fullscreen' };
   if (inRect(L.options, x, y)) return { kind: 'options' };
   if (inRect(L.news, x, y)) return { kind: 'news' };
@@ -375,6 +389,8 @@ interface HomeLayout {
   partyPlan: Rect | null;
   /** 무료 기본 보급품 수령 버튼 (수령 가능할 때만) */
   supply: Rect | null;
+  /** 비로그인 게스트: 기록 백업 & 혜택 해금 유도 배너 (클릭 시 Google 로그인) */
+  guestBanner: Rect | null;
   /** 던전 테마 칩 2개 (파티원이면 없음) */
   theme: Rect[];
   /** 던전 난이도 칩 2개 (파티원이면 없음) */
@@ -384,7 +400,7 @@ interface HomeLayout {
   news: Rect;
 }
 
-function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false): HomeLayout {
+function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false, signedIn = true): HomeLayout {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
   const pad = UI.compact ? 8 : 18 * s;
@@ -426,11 +442,15 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const supH = UI.compact ? 36 : 36 * s;
   const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : rowY;
   const supply = canClaimSupply ? { x: rowX, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: totalW, h: supH } : null;
+  const gbH = UI.compact ? 26 : Math.round(28 * s);
+  const gbAnchorY = supply !== null ? supply.y : supAnchorY;
+  const guestBanner = !signedIn && party === null ? { x: rowX, y: gbAnchorY - gbH - (UI.compact ? 4 : 6 * s), w: totalW, h: gbH } : null;
   const below = UI.compact ? 96 : 150 * s;
   const themeExtra = theme.length > 0 ? theme[0].h + 6 : 0;
   const planExtra = partyPlan !== null ? partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
   const supplyExtra = supply !== null ? supply.h + (UI.compact ? 6 : 8 * s) : 0;
-  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - (diff.length > 0 ? diff[0].h + 10 : 0) - themeExtra - supplyExtra));
+  const gbExtra = guestBanner !== null ? guestBanner.h + (UI.compact ? 5 : 7 * s) : 0;
+  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - (diff.length > 0 ? diff[0].h + 10 : 0) - themeExtra - supplyExtra - gbExtra));
   const fx = center.x + (center.w - fs) / 2;
   const fy = center.y + (UI.compact ? 2 : 6 * s);
   const face: Rect = { x: fx, y: fy, w: fs, h: fs };
@@ -441,7 +461,7 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const wX = Math.min(center.x + center.w - wW, fx + fs + wGap);
   const wY = fy + Math.round((fs - wH) / 2);
   const workshop: Rect = { x: wX, y: wY, w: wW, h: wH };
-  return { s, left, right, center, enter, training, face, workshop, solo, partyPlan, supply, theme, diff, chat, news: newsBox };
+  return { s, left, right, center, enter, training, face, workshop, solo, partyPlan, supply, guestBanner, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -547,8 +567,22 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
   const p = info.party;
   return {
     left: [
-      { key: 'class', title: '직업·퍽·스킬', sub: `${cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`, icon: 'helm' },
-      { key: 'gear', title: '창고·장비', sub: `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`, icon: 'chest' },
+      {
+        key: 'class',
+        title: '직업·퍽·스킬',
+        sub: !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
+          ? `${cls.name} Lv ${info.level.level} (🔒 게스트 상한)`
+          : `${cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
+        icon: 'helm',
+      },
+      {
+        key: 'gear',
+        title: '창고·장비',
+        sub: info.signedIn
+          ? `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`
+          : `창고 ${info.stashCount}/${GUEST_STASH_CAP} · 로그인 시 100칸`,
+        icon: 'chest',
+      },
       { key: 'hideout', title: '은신처', sub: info.hideoutLine, icon: 'camp' },
     ],
     right: [
@@ -679,7 +713,7 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
 }
 
 export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, info: HomeInfo): void {
-  const H = homeLayout(w, h, info.party, info.canClaimSupply === true);
+  const H = homeLayout(w, h, info.party, info.canClaimSupply === true, info.signedIn);
   const s = H.s;
   const cards = homeCards(info);
   cards.left.forEach((c, i) => drawCard(ctx, H.left[i], c, info.badges[c.key] ?? 0, s, false));
@@ -718,11 +752,11 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     { align: 'center', bold: true, baseline: 'middle', maxPx: wSubMax },
   );
   if (!UI.touch) txt(ctx, 'G', W.x + W.w - 6 * s, W.y + 4 * s, 9 * s, T.textDim, { align: 'right', bold: true, maxPx: 11 });
-  const limitY = (H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
+  const limitY = (H.guestBanner ?? H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
-  const nameStr = `${cls.name} Lv ${info.level.level}`;
+  const nameStr = !info.signedIn && info.level.level >= GUEST_MAX_LEVEL ? `${cls.name} Lv ${info.level.level} (상한)` : `${cls.name} Lv ${info.level.level}`;
   txt(ctx, fit(ctx, nameStr, C.w - 8, nameS, true, true, nameMax), C.x + C.w / 2, y, nameS, cls.color, { align: 'center', bold: true, title: true, shadow: true, maxPx: nameMax });
   y += fontPx(nameS, nameMax) + 4 * s;
   const xw = Math.min(C.w * 0.6, 200 * s);
@@ -804,21 +838,32 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     panel(ctx, H.partyPlan, { tone: 'inset', accent, corners: false });
     txt(ctx, fit(ctx, planLabel, H.partyPlan.w - 14 * s, 11.5 * s, true, false, pMax), H.partyPlan.x + H.partyPlan.w / 2, H.partyPlan.y + H.partyPlan.h / 2 + 0.5, 11.5 * s, isNm ? '#ffb0c0' : T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: pMax });
   }
+  if (H.guestBanner !== null) {
+    const gb = H.guestBanner;
+    const hov = hot(gb);
+    panel(ctx, gb, { tone: 'inset', accent: hov ? T.goldHi : 'rgba(224,183,90,0.78)', glow: hov, corners: false });
+    const gMax = Math.max(9.5, Math.floor(gb.h * 0.46));
+    txt(ctx, fit(ctx, GUEST_HOME_BANNER, gb.w - 14 * s, 10.5 * s, true, false, gMax), gb.x + gb.w / 2, gb.y + gb.h / 2 + 0.5, 10.5 * s, hov ? '#fff5d0' : '#ffe29a', { align: 'center', bold: true, baseline: 'middle', maxPx: gMax });
+  }
   if (H.supply !== null) button(ctx, H.supply, '📦 기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
-  // 던전 테마: 지하미궁 · 저주받은 성
+  // 던전 테마: 지하미궁 · 저주받은 성 (게스트는 저주받은 성 잠금)
   const themes: DungeonTheme[] = ['dungeon', 'castle'];
   const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
   H.theme.forEach((r, i) => {
     const th = themes[i];
-    const on = curTheme === th;
-    chip(ctx, r, th === 'castle' ? `🏰 ${THEME_LABEL[th]}` : `⛏ ${THEME_LABEL[th]}`, on, { s, color: th === 'castle' ? '#d47a96' : '#c9a052' });
+    const locked = !info.signedIn && th === 'castle';
+    const on = !locked && curTheme === th;
+    const lab = locked ? `🔒 ${THEME_LABEL[th]}` : th === 'castle' ? `🏰 ${THEME_LABEL[th]}` : `⛏ ${THEME_LABEL[th]}`;
+    chip(ctx, r, lab, on, { s, color: locked ? T.textDim : th === 'castle' ? '#d47a96' : '#c9a052' });
   });
-  // 던전 난이도: 일반 · 나이트메어
+  // 던전 난이도: 일반 · 나이트메어 (게스트는 나이트메어 잠금)
   const diffs: Difficulty[] = ['normal', 'nightmare'];
   H.diff.forEach((r, i) => {
     const d = diffs[i];
-    const on = info.difficulty === d;
-    chip(ctx, r, d === 'nightmare' ? `☠ ${DIFFICULTY_LABEL[d]}` : DIFFICULTY_LABEL[d], on, { s, color: d === 'nightmare' ? '#ff5a7a' : T.gold });
+    const locked = !info.signedIn && d === 'nightmare';
+    const on = !locked && info.difficulty === d;
+    const lab = locked ? `🔒 ${DIFFICULTY_LABEL[d]}` : d === 'nightmare' ? `☠ ${DIFFICULTY_LABEL[d]}` : DIFFICULTY_LABEL[d];
+    chip(ctx, r, lab, on, { s, color: locked ? T.textDim : d === 'nightmare' ? '#ff5a7a' : T.gold });
   });
 }
 
@@ -842,8 +887,8 @@ export type HomeHit =
   | { kind: 'workshop' }
   | null;
 
-export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'>, x: number, y: number): HomeHit {
-  const H = homeLayout(w, h, info.party, info.canClaimSupply === true);
+export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'> & { signedIn?: boolean }, x: number, y: number): HomeHit {
+  const H = homeLayout(w, h, info.party, info.canClaimSupply === true, info.signedIn !== false);
   const keysL: (LobbyTab | 'party')[] = ['class', 'gear', 'hideout'];
   const keysR: LobbyTab[] = ['merchant', 'trade', 'social'];
   for (let i = 0; i < 3; i++) {
@@ -854,6 +899,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   if (inRect(H.training, x, y)) return { kind: 'training' };
   if (inRect(H.workshop, x, y)) return { kind: 'workshop' };
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
+  if (H.guestBanner !== null && inRect(H.guestBanner, x, y)) return { kind: 'login' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
   for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: i === 0 ? 'dungeon' : 'castle' };
   for (let i = 0; i < H.diff.length; i++) if (inRect(H.diff[i], x, y)) return { kind: 'difficulty', d: i === 0 ? 'normal' : 'nightmare' };
@@ -970,7 +1016,7 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
-  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인하면 기록이 계정에 저장된다');
+  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인 시 기록 영구 저장 + 창고 100칸·나이트메어·Lv 20 해금');
   button(ctx, R.nickname, info.nickname !== '' ? '닉네임 변경' : '닉네임 설정', { s, kind: info.signedIn && info.nickname === '' ? 'primary' : 'normal' });
   note(R.nickname, info.nickname !== '' ? `지금 닉네임: ${info.nickname}` : info.signedIn ? `임시 이름: ${info.account}` : '닉네임을 미리 정해 둘 수 있다', info.nickname !== '' ? T.goldHi : T.textDim);
   button(ctx, R.copyId, '내 계정 ID 복사', { s, kind: 'ghost', disabled: !info.signedIn, size: 13 });
@@ -1025,6 +1071,8 @@ export interface ClassTabInfo {
   view: 'perk' | 'skill';
   /** 눌러서 설명을 보는 스탯 */
   statSel: StatKey | null;
+  /** Google 로그인 여부 (false면 Lv 5 게스트 상한 표시) */
+  signedIn?: boolean;
 }
 
 interface ClassLayout {
@@ -1131,7 +1179,8 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   txt(ctx, `Lv ${lv.level}`, H.x + nameW + 10 * s, H.y + tsPx * 0.25, 14 * s, T.goldHi, { bold: true, maxPx: Math.max(12, Math.floor(tsPx * 0.72)) });
   const bw = Math.min(220 * s, H.w * 0.38);
   meter(ctx, H.x + H.w - bw, H.y + tsPx * 0.25, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
-  txt(ctx, lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, T.textSub, { align: 'right', bold: true, maxPx: 13 });
+  const guestCap = info.signedIn === false && lv.level >= GUEST_MAX_LEVEL;
+  txt(ctx, guestCap ? `🔒 게스트 상한 Lv ${GUEST_MAX_LEVEL} · 로그인 시 Lv 20 해제` : lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
   const saved = info.savedGear[id] ?? 0;
   const ty = H.y + tsPx + (UI.compact ? 4 : 7 * s);
   const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
