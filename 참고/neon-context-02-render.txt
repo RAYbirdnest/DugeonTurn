@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 7c185a5 (v0.73). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21792줄
+# neon-context-02-render.txt · 코드 기준 커밋 ab844d7 (v0.74). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21926줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -4908,7 +4908,7 @@ export function hitHideout(w: number, h: number, x: number, y: number, tab: Hide
 }
 
 
-===== FILE: src/render/inventory.ts (1898줄) =====
+===== FILE: src/render/inventory.ts (1902줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -6623,11 +6623,15 @@ export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, 
     const isStash = c.kind === 'stash';
     if (!isStash && inRect(L.takeAll, x, y)) return { kind: 'takeAll' };
     if (isStash && c.items.length > 1 && inRect(L.sort, x, y)) return { kind: 'sort' };
-    if (inRect(L.pagePrev, x, y)) return { kind: 'page', delta: -1 };
-    if (inRect(L.pageNext, x, y)) return { kind: 'page', delta: 1 };
     const items = visibleItems(c, ui);
     const rows = perPage(L, isStash);
-    const start = ui.page * rows;
+    const pages = Math.max(1, Math.ceil(items.length / rows));
+    const page = Math.max(0, Math.min(ui.page, pages - 1));
+    if (pages > 1) {
+      if (inRect(L.pagePrev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : { kind: 'none' };
+      if (inRect(L.pageNext, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : { kind: 'none' };
+    }
+    const start = page * rows;
     for (let i = 0; i < rows; i++) {
       const it = items[start + i];
       if (it !== undefined && inRect(rowRect(L, i, isStash), x, y)) return { kind: 'select', sel: { where: 'container', itemId: it.id } };
@@ -7504,7 +7508,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2190줄) =====
+===== FILE: src/render/lobby.ts (2194줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -9646,12 +9650,12 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
 
   if (ui.merchant === 'jeweler') {
     const pages = Math.max(1, Math.ceil(JEWEL_RECIPES.length / M.rowsPerPage));
+    const page = Math.max(0, Math.min(ui.page, pages - 1));
     if (pages > 1) {
-      if (inRect(M.prev, x, y)) return { kind: 'page', delta: -1 };
-      if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
+      if (inRect(M.prev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : null;
+      if (inRect(M.next, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : null;
     }
     if (inRect(M.action, x, y)) return { kind: 'craft' };
-    const page = Math.min(ui.page, pages - 1);
     const start = page * M.rowsPerPage;
     for (let i = 0; i < M.rowsPerPage; i++) {
       const rec = JEWEL_RECIPES[start + i];
@@ -9670,8 +9674,13 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
     }
     return null;
   }
-  if (inRect(M.prev, x, y)) return { kind: 'page', delta: -1 };
-  if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
+  const rows = rowsFor(state, ui, info);
+  const pages = Math.max(1, Math.ceil(rows.length / M.rowsPerPage));
+  const page = Math.max(0, Math.min(ui.page, pages - 1));
+  if (pages > 1) {
+    if (inRect(M.prev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : null;
+    if (inRect(M.next, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : null;
+  }
   if (inRect(M.action, x, y)) return ui.mode === 'buy' ? { kind: 'buy' } : { kind: 'sell' };
   if (ui.mode === 'sell' && inRect(M.extra, x, y)) return { kind: 'sellValuables' };
   if (ui.mode === 'buy') {
@@ -9680,8 +9689,7 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
     if (inRect(da, x, y)) return { kind: 'daily' };
   }
   if (inRect(M.questBtn, x, y)) return { kind: 'quest' };
-  const rows = rowsFor(state, ui, info);
-  const start = ui.page * M.rowsPerPage;
+  const start = page * M.rowsPerPage;
   for (let i = 0; i < M.rowsPerPage; i++) {
     const row = rows[start + i];
     if (row !== undefined && inRect(rowRectM(M, i), x, y)) return { kind: 'select', key: row.key };
@@ -15169,10 +15177,10 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1421줄) =====
+===== FILE: src/render/render.ts (1502줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
-import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { interactTarget } from '../sim/sim';
@@ -15853,8 +15861,13 @@ interface CarpetBounds {
   boss: boolean;
 }
 
-/** 저주받은 성: 보스방과 큰 방 중앙에만 이음새 없이 이어지는 금테 붉은 융단 영역을 계산한다 */
+let carpetCache: { seed: number; rooms: number; map: Map<number, CarpetBounds> } | null = null;
+
+/** 저주받은 성: 보스방과 큰 방 중앙에만 이음새 없이 이어지는 금테 붉은 융단 영역을 계산·캐시한다 */
 function castleCarpetMap(state: GameState): Map<number, CarpetBounds> {
+  if (carpetCache !== null && carpetCache.seed === state.seed && carpetCache.rooms === state.rooms.length) {
+    return carpetCache.map;
+  }
   const map = new Map<number, CarpetBounds>();
   let bossRoomId = -1;
   for (const m of state.monsters) {
@@ -15870,8 +15883,78 @@ function castleCarpetMap(state: GameState): Map<number, CarpetBounds> {
     if (r.w < 5 || r.h < 5) continue;
     map.set(r.id, { x0: r.x + 1, y0: r.y + 1, x1: r.x + r.w - 2, y1: r.y + r.h - 2, boss: isBoss });
   }
+  carpetCache = { seed: state.seed, rooms: state.rooms.length, map };
   return map;
 }
+
+const VIS_SPAN = LIGHT_RADIUS * 2 + 1;
+let visCache: { seed: number; hx: number; hy: number; doorHash: number; grid: Uint8Array } | null = null;
+
+/** 탐험 렌더 전용 시야 프레임 캐시: 영웅 위치·문 열림 상태가 같으면 LIGHT_RADIUS 반경 Raycast를 1회만 계산한다 */
+function exploreVisibleFn(state: GameState): (x: number, y: number) => boolean {
+  const hx = state.hero.x;
+  const hy = state.hero.y;
+  let doorHash = 0;
+  for (let dy = -LIGHT_RADIUS; dy <= LIGHT_RADIUS; dy++) {
+    const y = hy + dy;
+    if (y < 0 || y >= state.height) continue;
+    const row = y * state.width;
+    for (let dx = -LIGHT_RADIUS; dx <= LIGHT_RADIUS; dx++) {
+      const x = hx + dx;
+      if (x < 0 || x >= state.width) continue;
+      if (state.tiles[row + x] === TILE_DOOR) doorHash = ((doorHash * 31) ^ (row + x)) | 0;
+    }
+  }
+  if (visCache === null || visCache.seed !== state.seed || visCache.hx !== hx || visCache.hy !== hy || visCache.doorHash !== doorHash) {
+    const grid = visCache !== null ? visCache.grid : new Uint8Array(VIS_SPAN * VIS_SPAN);
+    grid.fill(0);
+    for (let dy = -LIGHT_RADIUS; dy <= LIGHT_RADIUS; dy++) {
+      const y = hy + dy;
+      if (y < 0 || y >= state.height) continue;
+      const gy = (dy + LIGHT_RADIUS) * VIS_SPAN;
+      for (let dx = -LIGHT_RADIUS; dx <= LIGHT_RADIUS; dx++) {
+        const x = hx + dx;
+        if (x < 0 || x >= state.width) continue;
+        if (isVisible(state, x, y)) grid[gy + dx + LIGHT_RADIUS] = 1;
+      }
+    }
+    visCache = { seed: state.seed, hx, hy, doorHash, grid };
+  }
+  const g = visCache.grid;
+  return (x: number, y: number): boolean => {
+    const dx = x - hx;
+    const dy = y - hy;
+    if (dx < -LIGHT_RADIUS || dx > LIGHT_RADIUS || dy < -LIGHT_RADIUS || dy > LIGHT_RADIUS) return false;
+    return g[(dy + LIGHT_RADIUS) * VIS_SPAN + (dx + LIGHT_RADIUS)] === 1;
+  };
+}
+
+let wallShadowCache: { h: number; bright: HTMLCanvasElement; dim: HTMLCanvasElement } | null = null;
+
+/** 북쪽 벽 아래 바닥 그림자용 1×H 오프스크린 텍스처 캐시 (매 프레임 타일마다 createLinearGradient 호출 제거) */
+function wallShadowStrip(shH: number, vis: boolean): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || shH <= 0) return null;
+  if (wallShadowCache === null || wallShadowCache.h !== shH) {
+    const make = (alpha: number): HTMLCanvasElement => {
+      const c = document.createElement('canvas');
+      c.width = 1;
+      c.height = shH;
+      const g = c.getContext('2d');
+      if (g !== null) {
+        const grad = g.createLinearGradient(0, 0, 0, shH);
+        grad.addColorStop(0, `rgba(0,0,0,${alpha})`);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 1, shH);
+      }
+      return c;
+    };
+    wallShadowCache = { h: shH, bright: make(0.44), dim: make(0.28) };
+  }
+  return vis ? wallShadowCache.bright : wallShadowCache.dim;
+}
+
+let torchGradCache: { ctx: CanvasRenderingContext2D; w: number; h: number; px: number; py: number; ts: number; grad: CanvasGradient } | null = null;
 
 /** 저주받은 성 연속 붉은 융단 한 칸: 바깥 경계 칸에만 금실 이중 테두리와 모서리 장식을 연결한다 */
 function drawCastleCarpetTile(ctx: CanvasRenderingContext2D, tx: number, ty: number, ts: number, x: number, y: number, b: CarpetBounds, vis: boolean): void {
@@ -15980,6 +16063,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const hero = state.hero;
   const isCastle = state.dungeonTheme === 'castle';
   const carpets = isCastle ? castleCarpetMap(state) : null;
+  const visAt = exploreVisibleFn(state);
+  const shH = Math.round(7 * UI.mapZoom);
   // 플레이어가 항상 화면 중앙에 오도록 카메라를 맞춘다
   const camX = hero.x * ts + ts / 2 - w / 2;
   const camY = hero.y * ts + ts / 2 - h / 2;
@@ -15991,7 +16076,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     for (let x = x0; x <= x1; x++) {
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
-      const vis = isVisible(state, x, y);
+      const vis = visAt(x, y);
       const tx = x * ts - camX;
       const ty = y * ts - camY;
       const tile = state.tiles[i];
@@ -16057,14 +16142,15 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
           ctx.strokeRect(tx + 0.5, ty + 0.5, ts - 1, ts - 1);
         }
       }
-      // 위쪽 칸이 벽이면 바닥 상단에 얕은 벽 그림자를 깐다
+      // 위쪽 칸이 벽이면 바닥 상단에 얕은 벽 그림자를 깐다 (오프스크린 1×H 캐시 사용)
       if (y > 0 && state.tiles[(y - 1) * state.width + x] === TILE_WALL) {
-        const shH = Math.round(7 * UI.mapZoom);
-        const sh = ctx.createLinearGradient(tx, ty, tx, ty + shH);
-        sh.addColorStop(0, vis ? 'rgba(0,0,0,0.44)' : 'rgba(0,0,0,0.28)');
-        sh.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = sh;
-        ctx.fillRect(tx, ty, ts, shH);
+        const strip = wallShadowStrip(shH, vis);
+        if (strip !== null) {
+          ctx.drawImage(strip, tx, ty, ts, shH);
+        } else {
+          ctx.fillStyle = vis ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.2)';
+          ctx.fillRect(tx, ty, ts, Math.max(2, Math.round(shH * 0.6)));
+        }
       }
     }
   }
@@ -16074,7 +16160,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (c.kind === 'stash' || state.explored[c.y * state.width + c.x] === 0) continue;
     const cx = c.x * ts - camX;
     const cy = c.y * ts - camY;
-    const vis = isVisible(state, c.x, c.y);
+    const vis = visAt(c.x, c.y);
     const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
     if (c.kind === 'chest') {
       const special = c.tier === 'hidden' ? '#ffe27a' : c.tier === 'vault' ? '#8ac8ff' : null;
@@ -16151,7 +16237,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (gm !== null && state.explored[gm.y * state.width + gm.x] !== 0) {
     const gx = gm.x * ts - camX + ts / 2;
     const gy = gm.y * ts - camY + ts / 2;
-    const vis = isVisible(state, gm.x, gm.y);
+    const vis = visAt(gm.x, gm.y);
     ctx.save();
     if (!vis) ctx.globalAlpha = 0.55;
     if (!drawMonsterHeadToken(ctx, 'namedGoblin', gx, gy, ts * 0.44, '#ffd24a', 2.4)) {
@@ -16175,7 +16261,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (state.explored[st.y * state.width + st.x] === 0) continue;
     const cx = st.x * ts - camX + ts / 2;
     const cy = st.y * ts - camY + ts / 2;
-    const vis = isVisible(state, st.x, st.y);
+    const vis = visAt(st.x, st.y);
     const si = SITE_INFO[st.kind];
     const siteImg = vis ? getDungeonImage('site') : getDungeonImageDim('site');
     ctx.save();
@@ -16226,7 +16312,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   // 탈출구 (보이는 것만 정확히 그린다. 멀리 있는 건 지도에서 대략 확인)
   for (const e of state.exits) {
-    if (!isVisible(state, e.x, e.y)) continue;
+    if (!visAt(e.x, e.y)) continue;
     const cx = e.x * ts - camX + ts / 2;
     const cy = e.y * ts - camY + ts / 2;
     if (!e.open) {
@@ -16277,7 +16363,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   for (const m of state.monsters) {
-    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    if (!m.alive || !visAt(m.x, m.y)) continue;
     const def = defOf(state, m);
     const cx = m.x * ts - camX + ts / 2;
     const cy = m.y * ts - camY + ts / 2;
@@ -16322,7 +16408,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   // 파티원 (쓰러지면 해골 + 남은 시간·살리는 진행 고리)
   for (const m of mateViews(state)) {
     if (m.gone || m.phase === 'escaped' || m.phase === 'dead') continue;
-    drawMate(ctx, m, m.x * ts - camX + ts / 2, m.y * ts - camY + ts / 2, info.realMs, isVisible(state, m.x, m.y), ts);
+    drawMate(ctx, m, m.x * ts - camX + ts / 2, m.y * ts - camY + ts / 2, info.realMs, visAt(m.x, m.y), ts);
   }
 
   // 플레이어
@@ -16406,12 +16492,15 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.restore();
   }
 
-  // 횃불빛: 플레이어 둘레는 따뜻하게, 화면 가장자리는 어둡게
-  const torch = ctx.createRadialGradient(px, py, ts * 1.5, px, py, Math.max(w, h) * 0.65);
-  torch.addColorStop(0, 'rgba(255,170,80,0.06)');
-  torch.addColorStop(0.45, 'rgba(0,0,0,0)');
-  torch.addColorStop(1, 'rgba(0,0,0,0.55)');
-  ctx.fillStyle = torch;
+  // 횃불빛: 플레이어 둘레는 따뜻하게, 화면 가장자리는 어둡게 (화면 크기·줌 불변 시 그라디언트 캐시)
+  if (torchGradCache === null || torchGradCache.ctx !== ctx || torchGradCache.w !== w || torchGradCache.h !== h || torchGradCache.px !== px || torchGradCache.py !== py || torchGradCache.ts !== ts) {
+    const grad = ctx.createRadialGradient(px, py, ts * 1.5, px, py, Math.max(w, h) * 0.65);
+    grad.addColorStop(0, 'rgba(255,170,80,0.06)');
+    grad.addColorStop(0.45, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.55)');
+    torchGradCache = { ctx, w, h, px, py, ts, grad };
+  }
+  ctx.fillStyle = torchGradCache.grad;
   ctx.fillRect(0, 0, w, h);
 
   // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대 + 상태 줄 + 파티원
@@ -17987,7 +18076,7 @@ function drawSlashCutFx(ctx: CanvasRenderingContext2D, now: number): void {
 }
 
 
-===== FILE: src/render/social.ts (856줄) =====
+===== FILE: src/render/social.ts (860줄) =====
 // 로비 소셜 탭: [친구 | 채팅 | 결투장 | 파티]. Google 로그인이 필요하다.
 // 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·결투·파티 초대 바로 가기
 // 채팅: 전체 · 파티 · 귓속말. 이름을 누르면 귓속말·친구 추가·차단·신고. 글은 아래 입력칸(HTML)에 쓴다
@@ -18344,13 +18433,17 @@ export type SocialHit =
 function hitFriends(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): SocialHit {
   const F = friendLayout(S);
   if (inRect(F.add, x, y)) return { kind: 'addFriend' };
-  if (inRect(F.prev, x, y)) return { kind: 'page', delta: -1 };
-  if (inRect(F.next, x, y)) return { kind: 'page', delta: 1 };
   const all = friendOrder(info.social.friends);
+  const pages = Math.max(1, Math.ceil(all.length / F.rows));
+  const page = Math.max(0, Math.min(ui.page, pages - 1));
+  if (pages > 1) {
+    if (inRect(F.prev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : null;
+    if (inRect(F.next, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : null;
+  }
   const sel = all.find((f) => f.id === ui.sel) ?? null;
   const acts = friendActions(sel);
   for (let i = 0; i < acts.length; i++) if (sel !== null && inRect(F.actions[i], x, y)) return { kind: 'friendAct', act: acts[i].act, friend: sel };
-  const start = ui.page * F.rows;
+  const start = page * F.rows;
   for (let i = 0; i < F.rows; i++) {
     const f = all[start + i];
     if (f !== undefined && inRect(friendRow(F, i), x, y)) return { kind: 'selFriend', id: f.id };
@@ -19402,7 +19495,7 @@ export function drawSpellCircle(
 }
 
 
-===== FILE: src/render/theme.ts (1028줄) =====
+===== FILE: src/render/theme.ts (1061줄) =====
 // 다크 판타지 UI 테마와 공통 위젯. 모든 화면이 같은 패널·버튼·탭·칩을 써서 한 결로 보이게 한다.
 // 그을린 석재 바탕 + 청동 테두리 + 금빛 강조. 제목은 명조 계열(Gowun Batang), 본문은 고딕.
 //
@@ -19549,18 +19642,48 @@ export function drawLineBlock(
   ctx.restore();
 }
 
-/** 폭에 맞게 자르고 …를 붙인다 */
+const fitCache = new Map<string, string>();
+const wrapCache = new Map<string, readonly string[]>();
+
+/** 폭에 맞게 자르고 …를 붙인다 (이진 탐색 + 경량 캐시로 프레임당 measureText 비용 절감) */
 export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, title = false, maxPx?: number): string {
-  ctx.font = font(size, bold, title, maxPx);
-  if (ctx.measureText(str).width <= maxW) return str;
-  let out = str;
-  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) out = out.slice(0, -1);
-  return `${out}…`;
+  const f = font(size, bold, title, maxPx);
+  const mw = Math.floor(maxW);
+  const key = `${f}${mw}${str}`;
+  const cached = fitCache.get(key);
+  if (cached !== undefined) return cached;
+  ctx.font = f;
+  let res: string;
+  if (ctx.measureText(str).width <= maxW || str.length <= 1) {
+    res = str;
+  } else {
+    let lo = 1;
+    let hi = str.length - 1;
+    let best = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (ctx.measureText(`${str.slice(0, mid)}…`).width <= maxW) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    res = `${str.slice(0, best)}…`;
+  }
+  if (fitCache.size >= 512) fitCache.clear();
+  fitCache.set(key, res);
+  return res;
 }
 
-/** 폭에 맞게 여러 줄로 (글자 단위) */
+/** 폭에 맞게 여러 줄로 (글자 단위 · 경량 캐시로 매 프레임 재분할 방지) */
 export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, maxPx?: number): string[] {
-  ctx.font = font(size, bold, false, maxPx);
+  const f = font(size, bold, false, maxPx);
+  const mw = Math.floor(maxW);
+  const key = `${f}${mw}${str}`;
+  const cached = wrapCache.get(key);
+  if (cached !== undefined) return cached.slice();
+  ctx.font = f;
   const lines: string[] = [];
   let cur = '';
   for (const ch of str) {
@@ -19570,7 +19693,9 @@ export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, s
     } else cur += ch;
   }
   if (cur !== '') lines.push(cur);
-  return lines;
+  if (wrapCache.size >= 256) wrapCache.clear();
+  wrapCache.set(key, lines);
+  return lines.slice();
 }
 
 // ---- 입력·피드백 상태 -------------------------------------------------------------
@@ -19713,6 +19838,7 @@ export function floatText(x: number, y: number, text: string, color: string): vo
 export function smooth(key: string, target: number, rate = 16): number {
   const v = smoothVals.get(key);
   if (v === undefined || !Number.isFinite(v)) {
+    if (smoothVals.size >= 256) smoothVals.clear();
     smoothVals.set(key, target);
     return target;
   }
@@ -20432,7 +20558,7 @@ export function fadeIn(ctx: CanvasRenderingContext2D, r: Rect, startedAt: number
 }
 
 
-===== FILE: src/render/trade.ts (523줄) =====
+===== FILE: src/render/trade.ts (531줄) =====
 // 로비 거래 탭: [경매장 | 1:1 거래]. 서버(Firebase)와 Google 로그인이 필요하다.
 // 경매장: 사기(올라온 매물) · 팔기(창고 물건을 즉시 구매가로 등록) · 내 물건(내리기·대금 받기).
 // 1:1 거래: 코드로 신청 → 수락 → 양쪽이 창고 물건·골드를 제안 → 확정(창고에서 빠져 거래에 맡겨짐) → 둘 다 확정하면 서로 받는다.
@@ -20902,8 +21028,13 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
     for (let i = 0; i < 3; i++) if (inRect(T.modes[i], x, y)) return { kind: 'mode', mode: modes[i] };
     if (ui.mode === 'buy') for (let i = 0; i < FILTERS.length; i++) if (inRect(T.filters[i], x, y)) return { kind: 'filter', filter: FILTERS[i] };
     if (inRect(T.refresh, x, y)) return { kind: 'refresh' };
-    if (inRect(T.prev, x, y)) return { kind: 'page', delta: -1 };
-    if (inRect(T.next, x, y)) return { kind: 'page', delta: 1 };
+    const rows = rowsFor(ui, info);
+    const pages = Math.max(1, Math.ceil(rows.length / T.rowsPerPage));
+    const page = Math.max(0, Math.min(ui.page, pages - 1));
+    if (pages > 1) {
+      if (inRect(T.prev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : null;
+      if (inRect(T.next, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : null;
+    }
     if (ui.mode === 'buy' && inRect(T.buttons[5], x, y)) return { kind: 'buy' };
     if (ui.mode === 'sell' && ui.sel !== null) {
       const deltas = [-100, -10, 0, 10, 100];
@@ -20912,8 +21043,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
     if (ui.mode === 'sell' && inRect(T.buttons[5], x, y)) return { kind: 'list' };
     if (ui.mode === 'mine' && inRect(T.buttons[3], x, y)) return { kind: 'collect' };
     if (ui.mode === 'mine' && inRect(T.buttons[4], x, y)) return { kind: 'cancelListing' };
-    const rows = rowsFor(ui, info);
-    const start = ui.page * T.rowsPerPage;
+    const start = page * T.rowsPerPage;
     for (let i = 0; i < T.rowsPerPage; i++) {
       const row = rows[start + i];
       if (row !== undefined && inRect(rowRect(T, i), x, y)) return { kind: 'select', key: row.key };
@@ -20944,10 +21074,14 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
   if (!escrowed && inRect(db.goldMinus, x, y)) return { kind: 'gold', delta: -10 };
   if (!escrowed && inRect(db.goldPlus, x, y)) return { kind: 'gold', delta: 10 };
   const stashRows = Math.max(1, Math.floor((T.colStash.h - 30 - T.bh - 8) / T.rowH));
-  if (inRect(db.stashPrev, x, y)) return { kind: 'page', delta: -1 };
-  if (inRect(db.stashNext, x, y)) return { kind: 'page', delta: 1 };
+  const stashPages = Math.max(1, Math.ceil(info.stash.length / stashRows));
+  const stashPage = Math.max(0, Math.min(ui.page, stashPages - 1));
+  if (stashPages > 1) {
+    if (inRect(db.stashPrev, x, y)) return stashPage > 0 ? { kind: 'page', delta: stashPage - 1 - ui.page } : null;
+    if (inRect(db.stashNext, x, y)) return stashPage < stashPages - 1 ? { kind: 'page', delta: stashPage + 1 - ui.page } : null;
+  }
   if (!escrowed) {
-    const start = ui.page * stashRows;
+    const start = stashPage * stashRows;
     for (let i = 0; i < stashRows; i++) {
       const it = info.stash[start + i];
       if (it !== undefined && inRect(colRow(T.colStash, T, i, 30), x, y)) return { kind: 'toggleOffer', itemId: it.id };
