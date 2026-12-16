@@ -48,6 +48,12 @@ const ALL_KINDS: Record<MonsterKind, true> = {
   banshee: true,
   lordValerian: true,
   countVlad: true,
+  hellImp: true,
+  hellhound: true,
+  magmaGolem: true,
+  abyssDemon: true,
+  ashExecutioner: true,
+  lordMalok: true,
 };
 
 interface Entry {
@@ -289,6 +295,12 @@ const HEAD_SPEC: Record<MonsterKind, { rx: number; ry: number; rr: number }> = {
   banshee: { rx: 0.5, ry: 0.18, rr: 0.23 },
   lordValerian: { rx: 0.54, ry: 0.18, rr: 0.23 },
   countVlad: { rx: 0.51, ry: 0.17, rr: 0.22 },
+  hellImp: { rx: 0.5, ry: 0.25, rr: 0.24 },
+  hellhound: { rx: 0.31, ry: 0.36, rr: 0.26 },
+  magmaGolem: { rx: 0.5, ry: 0.18, rr: 0.22 },
+  abyssDemon: { rx: 0.5, ry: 0.16, rr: 0.22 },
+  ashExecutioner: { rx: 0.5, ry: 0.13, rr: 0.22 },
+  lordMalok: { rx: 0.5, ry: 0.21, rr: 0.23 },
 };
 
 /** 몬스터 일러스트의 실제 본체 바운딩 박스(0~1 정규화)를 1회 계산한다 */

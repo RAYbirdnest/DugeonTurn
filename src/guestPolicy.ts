@@ -49,7 +49,7 @@ export function effectiveFacilityMax(signedIn: boolean): number {
   return signedIn ? FACILITY_MAX : GUEST_FACILITY_MAX;
 }
 
-/** 게스트가 입장 가능한 던전 테마인지 (지하미궁만 허용 · 저주받은 성은 로그인 전용) */
+/** 게스트가 입장 가능한 던전 테마인지 (지하미궁만 허용 · 저주받은 성·불타는 심연은 로그인 전용) */
 export function guestAllowsTheme(theme: DungeonTheme): boolean {
   return theme === 'dungeon';
 }
@@ -73,5 +73,5 @@ export const GUEST_END_BANNER =
 export const GUEST_BENEFITS_LINES: readonly string[] = [
   '• 지금 키운 장비·골드·레벨 기록이 Google 계정에 그대로 영구 저장됩니다',
   `• 창고 ${GUEST_STASH_CAP}칸 → 100칸(최대 150칸) · 직업 레벨 Lv ${GUEST_MAX_LEVEL} → Lv 20 · 은신처 Lv ${GUEST_FACILITY_MAX} → Lv ${FACILITY_MAX} 해금`,
-  '• 나이트메어 던전 · 저주받은 성 · 대장간 정련(+3·특성 각인) · 상인 서비스 · 경매장·파티 즉시 해금',
+  '• 나이트메어 던전 · 저주받은 성 · 불타는 심연 · 대장간 정련(+3·특성 각인) · 상인 서비스 · 경매장·파티 즉시 해금',
 ];
