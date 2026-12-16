@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 550692b (v0.71). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21286줄
+# neon-context-02-render.txt · 코드 기준 커밋 517390f (v0.72). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 21740줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -7520,7 +7520,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2077줄) =====
+===== FILE: src/render/lobby.ts (2122줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -8047,6 +8047,51 @@ function chatParts(r: Rect): { all: Rect; party: Rect; open: Rect; list: Rect; i
     open: { x: r.x + r.w - 52, y: r.y + 5, w: 46, h: hh - 4 },
     list: { x: r.x + 8, y: r.y + hh + 6, w: r.w - 16, h: r.h - hh - ih - 14 },
     input: { x: r.x + 6, y: r.y + r.h - ih - 5, w: r.w - 12, h: ih },
+  };
+}
+
+/** 로비 상세 고스트 튜토리얼이 스포트라이트 좌표를 공유하기 위한 홈 핵심 영역 */
+export interface HomeGuideRects {
+  classCard: Rect;
+  gearCard: Rect;
+  hideoutCard: Rect;
+  merchantCard: Rect;
+  supply: Rect | null;
+  themeGroup: Rect | null;
+  diffGroup: Rect | null;
+  enter: Rect;
+  training: Rect;
+  top: number;
+}
+
+export function homeGuideRects(
+  w: number,
+  h: number,
+  party: HomeInfo['party'],
+  canClaimSupply: boolean,
+  signedIn: boolean,
+): HomeGuideRects {
+  const L = lobbyLayout(w, h);
+  const H = homeLayout(w, h, party, canClaimSupply, signedIn);
+  const themeGroup =
+    H.theme.length >= 2
+      ? { x: H.theme[0].x, y: H.theme[0].y, w: H.theme[1].x + H.theme[1].w - H.theme[0].x, h: H.theme[0].h }
+      : null;
+  const diffGroup =
+    H.diff.length >= 2
+      ? { x: H.diff[0].x, y: H.diff[0].y, w: H.diff[1].x + H.diff[1].w - H.diff[0].x, h: H.diff[0].h }
+      : null;
+  return {
+    classCard: H.left[0],
+    gearCard: H.left[1],
+    hideoutCard: H.left[2],
+    merchantCard: H.right[0],
+    supply: H.supply,
+    themeGroup,
+    diffGroup,
+    enter: H.enter,
+    training: H.training,
+    top: L.top,
   };
 }
 
@@ -9682,7 +9727,7 @@ export function drawLobbyBg(ctx: CanvasRenderingContext2D, w: number, h: number,
 }
 
 
-===== FILE: src/render/meleeDefense.ts (1254줄) =====
+===== FILE: src/render/meleeDefense.ts (1298줄) =====
 // 근거리 3직업 전용 수행형 방어 시스템 (방향 2: 리듬 타이밍 대기 완전 제거).
 // - 전사 (warrior): 「방패 각도 막기」 — 중앙 방패 코어를 목표 가드 박스로 끌어다 넣으면 즉시 완벽 방어 (다단은 1→2→3 연속 통과)
 // - 바바리안 (barbarian): 「정면 가로베기」 — 화면에 그어지는 적의 붉은 공격 궤적선(1~3개)을 드래그로 가로질러 베어 끊어내면 즉시 완벽 쳐내기
@@ -9777,10 +9822,25 @@ export interface MeleeDefenseState {
   afterimages: { x: number; y: number; at: number }[];
 }
 
+export interface SlashCutFx {
+  lx1: number;
+  ly1: number;
+  lx2: number;
+  ly2: number;
+  sx1: number;
+  sy1: number;
+  sx2: number;
+  sy2: number;
+  ix: number;
+  iy: number;
+  precise: boolean;
+}
+
 export interface MeleeActionResult {
   hit: boolean;
   allDone: boolean;
   fx?: { x1: number; y1: number; x2: number; y2: number };
+  cutFx?: SlashCutFx;
 }
 
 /** 근거리 3직업(전사·바바리안·도적)이 근접 무기를 들고 싸울 때 전용 수행형 방어를 사용한다 */
@@ -10019,15 +10079,29 @@ export function createMeleeDefense(state: GameState, c: Check): MeleeDefenseStat
   };
 }
 
-/** 2D 선분 교차 판정 (바바리안 정면 가로베기) */
-function segmentsCross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
-  const ccw = (px: number, py: number, qx: number, qy: number, rx: number, ry: number): number => (qy - py) * (rx - qx) - (qx - px) * (ry - qy);
-  const d1 = ccw(ax, ay, bx, by, cx, cy);
-  const d2 = ccw(ax, ay, bx, by, dx, dy);
-  const d3 = ccw(cx, cy, dx, dy, ax, ay);
-  const d4 = ccw(cx, cy, dx, dy, bx, by);
-  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
-  return false;
+/** 2D 선분 교차점 계산 (교차하지 않으면 null) */
+function segmentIntersection(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): { x: number; y: number } | null {
+  const rX = bx - ax;
+  const rY = by - ay;
+  const sX = dx - cx;
+  const sY = dy - cy;
+  const denom = rX * sY - rY * sX;
+  if (Math.abs(denom) < 1e-6) return null;
+  const t = ((cx - ax) * sY - (cy - ay) * sX) / denom;
+  const u = ((cx - ax) * rY - (cy - ay) * rX) / denom;
+  if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+    return { x: ax + t * rX, y: ay + t * rY };
+  }
+  return null;
 }
 
 function pointSegDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
@@ -10119,6 +10193,8 @@ function checkBarbarianCut(st: MeleeDefenseState, arena: Rect, x0: number, y0: n
   const moved = Math.hypot(x1 - x0, y1 - y0);
   if (moved < 6) return { hit: false, allDone: false };
   st.dragDistThisStroke += moved;
+  // 선에 닿기만 한 조기 판정을 없애고 실제 선을 가로질러 통과할 때 절단한다
+  const trailStart = st.slashTrail.length >= 3 ? st.slashTrail[Math.max(0, st.slashTrail.length - 4)] : { x: x0, y: y0 };
   for (const sl of st.slashes) {
     if (sl.cut) continue;
     const p1 = toScreen(arena, sl.x1, sl.y1);
@@ -10126,22 +10202,30 @@ function checkBarbarianCut(st: MeleeDefenseState, arena: Rect, x0: number, y0: n
     const midX = (p1.x + p2.x) / 2;
     const midY = (p1.y + p2.y) / 2;
     const segLen = Math.max(20, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-    const crossed = segmentsCross(x0, y0, x1, y1, p1.x, p1.y, p2.x, p2.y);
+    const hitPt = segmentIntersection(x0, y0, x1, y1, p1.x, p1.y, p2.x, p2.y);
     const midDist = pointSegDist(midX, midY, x0, y0, x1, y1);
-    const nearMid = moved >= 16 && midDist <= (UI.touch ? 32 : 24);
-    if (crossed || nearMid) {
+    const touchPass = UI.touch && st.dragDistThisStroke >= 24 && moved >= 14 && midDist <= 12;
+    if (hitPt !== null || touchPass) {
+      const ix = hitPt !== null ? hitPt.x : midX;
+      const iy = hitPt !== null ? hitPt.y : midY;
       sl.cut = true;
       sl.cutAt = nowMs;
       st.totalHits++;
       st.dragHitThisStroke = true;
       const precLimit = Math.max(18, segLen * (st.nightmare ? 0.28 : 0.34));
-      if (midDist <= precLimit) st.preciseHits++;
+      const precise = Math.hypot(ix - midX, iy - midY) <= precLimit;
+      if (precise) st.preciseHits++;
       const allDone = st.slashes.every((s) => s.cut);
       if (allDone) {
         st.resolved = true;
         st.pointerId = null;
       }
-      return { hit: true, allDone, fx: { x1: x0, y1: y0, x2: x1, y2: y1 } };
+      return {
+        hit: true,
+        allDone,
+        fx: { x1: trailStart.x, y1: trailStart.y, x2: x1, y2: y1 },
+        cutFx: { lx1: p1.x, ly1: p1.y, lx2: p2.x, ly2: p2.y, sx1: trailStart.x, sy1: trailStart.y, sx2: x1, sy2: y1, ix, iy, precise },
+      };
     }
   }
   return { hit: false, allDone: false };
@@ -10286,7 +10370,12 @@ export function meleeDefenseKey(
     st.totalHits++;
     const allDone = st.slashes.every((q) => q.cut);
     if (allDone) st.resolved = true;
-    return { hit: true, allDone, fx: { x1: mx - nx, y1: my - ny, x2: mx + nx, y2: my + ny } };
+    return {
+      hit: true,
+      allDone,
+      fx: { x1: mx - nx, y1: my - ny, x2: mx + nx, y2: my + ny },
+      cutFx: { lx1: p1.x, ly1: p1.y, lx2: p2.x, ly2: p2.y, sx1: mx - nx, sy1: my - ny, sx2: mx + nx, sy2: my + ny, ix: mx, iy: my, precise: false },
+    };
   }
   const pad = st.pads.find((p) => !p.stepped);
   if (pad === undefined) return { hit: false, allDone: true };
@@ -16545,7 +16634,7 @@ export function hitSitePrompt(ctx: CanvasRenderingContext2D, w: number, h: numbe
 }
 
 
-===== FILE: src/render/slash.ts (1133줄) =====
+===== FILE: src/render/slash.ts (1299줄) =====
 // 전투 화면에서 누르고 긋는 손가락·마우스 경로에 직업별(근접 칼날 · 레인저 바람 화살 · 마법사 비전 룬) 잔상을 남긴다.
 interface Pt {
   x: number;
@@ -16592,6 +16681,7 @@ export function slashClear(): void {
   fBursts = [];
   spellAnims = [];
   hitImpacts = [];
+  cutAnims = [];
   shakeUntil = 0;
   zoomUntil = 0;
 }
@@ -16606,6 +16696,7 @@ function strokePalette(style: SlashStyle): { glow: string; core: string; tip: st
 export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
   strokes = strokes.filter((s) => !s.done || now - s.pts[s.pts.length - 1].t < Math.max(LIFE, TAP_LIFE));
   drawHitImpacts(ctx, now);
+  drawSlashCutFx(ctx, now);
   drawFinisherFx(ctx, now);
   drawSpellVfx(ctx, now);
   if (strokes.length === 0) return;
@@ -17675,6 +17766,170 @@ function drawSpellVfx(ctx: CanvasRenderingContext2D, now: number): void {
       }
       ctx.globalCompositeOperation = 'source-over';
     }
+  }
+  ctx.restore();
+}
+
+
+// ---- 긋기 패턴 절단 잔상 이펙트 (패턴이 닫혀도 0.44초간 두 조각 분리·섬광·스파크 유지) ----
+
+interface CutSpark {
+  ang: number;
+  speed: number;
+  size: number;
+  color: string;
+}
+
+interface SlashCutAnim {
+  lx1: number;
+  ly1: number;
+  lx2: number;
+  ly2: number;
+  sx1: number;
+  sy1: number;
+  sx2: number;
+  sy2: number;
+  ix: number;
+  iy: number;
+  precise: boolean;
+  start: number;
+  dur: number;
+  sparks: CutSpark[];
+}
+
+let cutAnims: SlashCutAnim[] = [];
+
+export function spawnSlashCutFx(
+  lx1: number,
+  ly1: number,
+  lx2: number,
+  ly2: number,
+  sx1: number,
+  sy1: number,
+  sx2: number,
+  sy2: number,
+  ix: number,
+  iy: number,
+  precise: boolean,
+): void {
+  const now = performance.now();
+  const count = precise ? 16 : 12;
+  const sparks: CutSpark[] = [];
+  const pal = precise ? ['#ffffff', '#ffe47a', '#ff9a4a', '#ff5a3a'] : ['#fff0cc', '#ffae52', '#ff6a4a'];
+  for (let i = 0; i < count; i++) {
+    const ang = (Math.PI * 2 * i) / count + ((i * 73) % 19) * 0.03;
+    const speed = (precise ? 68 : 52) + ((i * 37) % 64);
+    sparks.push({ ang, speed, size: 2.2 + ((i * 13) % 3) * 0.9, color: pal[i % pal.length] });
+  }
+  cutAnims.push({ lx1, ly1, lx2, ly2, sx1, sy1, sx2, sy2, ix, iy, precise, start: now, dur: 440, sparks });
+  if (cutAnims.length > 6) cutAnims.shift();
+}
+
+function drawSlashCutFx(ctx: CanvasRenderingContext2D, now: number): void {
+  cutAnims = cutAnims.filter((a) => now - a.start < a.dur);
+  if (cutAnims.length === 0) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const a of cutAnims) {
+    const t = Math.max(0, Math.min(1, (now - a.start) / a.dur));
+    const ease = 1 - Math.pow(1 - t, 2.4);
+    const fade = 1 - t;
+    const ldx = a.lx2 - a.lx1;
+    const ldy = a.ly2 - a.ly1;
+    const llen = Math.max(1, Math.hypot(ldx, ldy));
+    const lux = ldx / llen;
+    const luy = ldy / llen;
+    const lnx = -luy;
+    const lny = lux;
+    const splitAlong = 10 + ease * 26;
+    const splitSide = ease * 14;
+    const pieces: readonly [number, number, number, number][] = [
+      [a.lx1 - lux * (splitAlong * 0.4) + lnx * splitSide, a.ly1 - luy * (splitAlong * 0.4) + lny * splitSide, a.ix - lux * splitAlong + lnx * splitSide, a.iy - luy * splitAlong + lny * splitSide],
+      [a.ix + lux * splitAlong - lnx * splitSide, a.iy + luy * splitAlong - lny * splitSide, a.lx2 + lux * (splitAlong * 0.4) - lnx * splitSide, a.ly2 + luy * (splitAlong * 0.4) - lny * splitSide],
+    ];
+    ctx.globalAlpha = 0.85 * fade;
+    for (const [x1, y1, x2, y2] of pieces) {
+      ctx.strokeStyle = 'rgba(255,90,64,0.6)';
+      ctx.lineWidth = 9 * (0.4 + 0.6 * fade);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.strokeStyle = a.precise ? '#ffe47a' : '#ff9a7a';
+      ctx.lineWidth = 3.2 * (0.4 + 0.6 * fade);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+
+    const sdx = a.sx2 - a.sx1;
+    const sdy = a.sy2 - a.sy1;
+    const slen = Math.max(1, Math.hypot(sdx, sdy));
+    const sux = sdx / slen;
+    const suy = sdy / slen;
+    const reach = (a.precise ? 76 : 62) * (0.7 + 0.4 * ease);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.9 * fade;
+    ctx.strokeStyle = a.precise ? '#ffd24a' : '#ff8c42';
+    ctx.lineWidth = (a.precise ? 11 : 8.5) * fade;
+    ctx.beginPath();
+    ctx.moveTo(a.ix - sux * reach, a.iy - suy * reach);
+    ctx.lineTo(a.ix + sux * reach, a.iy + suy * reach);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = (a.precise ? 4 : 3) * fade;
+    ctx.beginPath();
+    ctx.moveTo(a.ix - sux * reach * 0.85, a.iy - suy * reach * 0.85);
+    ctx.lineTo(a.ix + sux * reach * 0.85, a.iy + suy * reach * 0.85);
+    ctx.stroke();
+
+    const ringR = 10 + ease * (a.precise ? 44 : 34);
+    ctx.strokeStyle = a.precise ? '#ffe87a' : '#ff9a5a';
+    ctx.lineWidth = 3.2 * fade;
+    ctx.globalAlpha = 0.92 * fade;
+    ctx.beginPath();
+    ctx.arc(a.ix, a.iy, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    if (t < 0.42) {
+      const ft = 1 - t / 0.42;
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.95 * ft;
+      ctx.beginPath();
+      ctx.arc(a.ix, a.iy, (a.precise ? 16 : 12) * ft, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const sp of a.sparks) {
+      const dist = sp.speed * ease;
+      const px = a.ix + Math.cos(sp.ang) * dist;
+      const py = a.iy + Math.sin(sp.ang) * dist;
+      const tx = a.ix + Math.cos(sp.ang) * Math.max(0, dist - 10);
+      const ty = a.iy + Math.sin(sp.ang) * Math.max(0, dist - 10);
+      ctx.strokeStyle = sp.color;
+      ctx.lineWidth = sp.size * (0.4 + 0.6 * fade);
+      ctx.globalAlpha = 0.9 * fade;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    const pop = t < 0.22 ? 0.72 + (t / 0.22) * 0.42 : 1.14 - Math.min(0.14, ((t - 0.22) / 0.25) * 0.14);
+    const label = a.precise ? '✂ 완벽 절단!' : '✂ 절단!';
+    ctx.save();
+    ctx.translate(a.ix, a.iy - 22 - ease * 18);
+    ctx.scale(pop, pop);
+    ctx.globalAlpha = Math.min(1, fade * 1.45);
+    ctx.font = `bold ${a.precise ? 16 : 14}px 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(12,8,4,0.78)';
+    ctx.fillText(label, 1.5, 1.5);
+    ctx.fillStyle = a.precise ? '#ffe87a' : '#ffb86a';
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -20650,18 +20905,19 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/tutorial.ts (695줄) =====
+===== FILE: src/render/tutorial.ts (894줄) =====
 // 실전 상황형 인터랙티브 튜토리얼(전투 중 해당 상황에 맞춘 스포트라이트·움직이는 예시) + 로비 훈련장(허수아비) 드로잉 및 실시간 딜 미터기 HUD.
 import { activeCheck } from '../judge';
 import { heroReady } from '../sim/combat';
 import { CLASSES, type ClassId } from '../sim/data';
 import type { GameState, HeroAction } from '../sim/types';
-import { combatLayout, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { combatLayout, fontPx, inRect, UI, type Rect } from './layout';
 import { isMeleePatternDefense, meleeDefenseArena, type MeleeDefenseState } from './meleeDefense';
 import { isRangedDefense, rangedArenaRect, rangedSafeZone, type RangedDodgeState } from './rangedDefense';
 import { isRangerPatternDefense, rangerInterceptArena, type RangerInterceptState } from './rangerDefense';
 import { activeConstellation, spellCircleGeom } from './spellCircle';
-import { button, fit, panel, roundRect, T, txt } from './theme';
+import { homeGuideRects, type HomeInfo } from './lobby';
+import { button, fit, panel, roundRect, T, txt, wrap } from './theme';
 
 export type TutorialStep = 'attack' | 'skill' | 'defense' | 'groggy';
 
@@ -20707,14 +20963,15 @@ export interface TutorialBarLayout {
 export function tutorialBarLayout(w: number, h: number): TutorialBarLayout {
   const L = combatLayout(w, h);
   const s = L.s;
-  const bw = Math.min(w - 24, UI.compact ? 450 : 540 * s);
-  const bh = UI.compact ? 54 : Math.max(50, 56 * s);
+  // 1행(단계 칩 + 버튼) · 2~3행(전체 폭 자동 줄바꿈 안내 문구)으로 텍스트 잘림을 완전히 방지한다
+  const bw = Math.min(w - 16, UI.compact ? Math.min(540, w - 16) : 660 * s);
+  const bh = UI.compact ? 72 : Math.max(74, 80 * s);
   const bx = (w - bw) / 2;
-  const by = L.topBar.y + L.topBar.h + (UI.compact ? 6 : 10 * s);
-  const btnH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : Math.max(28, 30 * s);
-  const skipW = Math.max(54, 62 * s);
-  const nextW = Math.max(66, 76 * s);
-  const btnY = by + (bh - btnH) / 2;
+  const by = L.topBar.y + L.topBar.h + (UI.compact ? 5 : 8 * s);
+  const btnH = UI.compact ? 24 : Math.max(24, 26 * s);
+  const skipW = Math.max(50, 58 * s);
+  const nextW = Math.max(62, 72 * s);
+  const btnY = by + 6 * s;
   const skip: Rect = { x: bx + bw - 8 * s - skipW, y: btnY, w: skipW, h: btnH };
   const next: Rect = { x: skip.x - 5 * s - nextW, y: btnY, w: nextW, h: btnH };
   return { bar: { x: bx, y: by, w: bw, h: bh }, next, skip, s };
@@ -21083,31 +21340,32 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
     }
   }
 
-  // 상단 콤팩트 상황 안내 바 (전투 시야·버튼을 가리지 않는 위치)
+  // 상단 상황 안내 바 (1행: 단계 칩 + 버튼 · 2~3행: 전체 폭 자동 줄바꿈 안내 문구)
   const barCol = tut.defensePaused ? '#ffd24a' : cls.color;
   panel(ctx, B.bar, { tone: 'raised', accent: barCol, glow: tut.defensePaused, s });
   const padX = 10 * s;
-  const textW = Math.max(80, B.next.x - B.bar.x - padX - 8 * s);
+  const chipAreaW = Math.max(120, B.next.x - B.bar.x - padX - 8 * s);
+  const fullTextW = Math.max(140, B.bar.w - padX * 2);
 
   let px = B.bar.x + padX;
-  const py = B.bar.y + 6 * s;
-  const chipMax = Math.max(9, Math.floor(11 * s));
+  const py = B.bar.y + 7 * s;
+  const chipH = Math.min(22 * s, B.next.h - 2);
+  const chipMax = Math.max(9.5, Math.floor(11.5 * s));
   TUTORIAL_STEPS.forEach((st, idx) => {
     const done = idx < tut.stepIdx;
     const cur = idx === tut.stepIdx;
     const label = `${done ? '✓' : idx + 1}.${STEP_SHORT[st]}`;
-    const cw = Math.min(64 * s, (textW - 14 * s) / 4);
-    const ch = 17 * s;
+    const cw = Math.min(72 * s, (chipAreaW - 14 * s) / 4);
     ctx.save();
     ctx.fillStyle = cur ? `${cls.color}38` : done ? 'rgba(95,209,106,0.2)' : 'rgba(255,255,255,0.06)';
-    roundRect(ctx, px, py, cw, ch, 4);
+    roundRect(ctx, px, py, cw, chipH, 4);
     ctx.fill();
     if (cur) {
       ctx.strokeStyle = cls.color;
       ctx.lineWidth = 1.2;
       ctx.stroke();
     }
-    txt(ctx, fit(ctx, label, cw - 4, 10 * s, true, false, chipMax), px + cw / 2, py + ch / 2 + 0.5, 10 * s, cur ? '#fff5cc' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: chipMax });
+    txt(ctx, fit(ctx, label, cw - 4, 10.5 * s, true, false, chipMax), px + cw / 2, py + chipH / 2 + 0.5, 10.5 * s, cur ? '#fff5cc' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: chipMax });
     ctx.restore();
     px += cw + 4 * s;
   });
@@ -21115,8 +21373,18 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
   const activeNow = (step === 'attack' && ready) || (step === 'skill' && ready) || (step === 'defense' && c !== null) || (step === 'groggy' && hasGroggy);
   const baseLine = activeNow ? copy.ready : copy.wait;
   const prompt = tut.defensePaused ? `⏸ ${baseLine} (조작 시 즉시 진행)` : baseLine;
-  const pMax = Math.max(10, Math.floor(13 * s));
-  txt(ctx, fit(ctx, prompt, textW, 11.5 * s, true, false, pMax), B.bar.x + padX, B.bar.y + B.bar.h - 14 * s, 11.5 * s, tut.defensePaused ? '#ffe9a8' : '#f2e8ce', { bold: true, baseline: 'middle', maxPx: pMax });
+  const pSize = (UI.compact ? 11 : 12) * s;
+  const pMax = UI.compact ? 12.5 : 14;
+  const wrapped = wrap(ctx, prompt, fullTextW, pSize, true, pMax);
+  const textTop = B.next.y + B.next.h + 5 * s;
+  const textAvailH = Math.max(16, B.bar.y + B.bar.h - 5 * s - textTop);
+  const showLines = wrapped.slice(0, 2);
+  if (wrapped.length > 2) showLines[1] = fit(ctx, `${wrapped[1]} ${wrapped.slice(2).join(' ')}`, fullTextW, pSize, true, false, pMax);
+  const lh = Math.min(fontPx(pSize, pMax) + 3 * s, textAvailH / Math.max(1, showLines.length));
+  const startY = textTop + (textAvailH - lh * showLines.length) / 2 + lh / 2;
+  showLines.forEach((ln, idx) => {
+    txt(ctx, ln, B.bar.x + padX, startY + idx * lh, pSize, tut.defensePaused ? '#ffe9a8' : '#f2e8ce', { bold: true, baseline: 'middle', maxPx: pMax });
+  });
 
   button(ctx, B.next, tut.stepIdx + 1 >= TUTORIAL_STEPS.length ? '완료' : '다음 ▸', { s, kind: 'primary', size: 10.5 });
   button(ctx, B.skip, '종료', { s, kind: 'ghost', size: 10.5 });
@@ -21344,4 +21612,190 @@ export function drawTrainingHud(ctx: CanvasRenderingContext2D, w: number, h: num
   button(ctx, H.groggy, '★ 그로기', { s, kind: 'primary', size: 10.5 });
   button(ctx, H.reset, '딜 초기화', { s, kind: 'ghost', size: 10.5 });
   button(ctx, H.guide, tutorialActive ? '🎓 실습 중' : '🎓 튜토리얼', { s, kind: tutorialActive ? 'ok' : 'primary', size: 10.5, active: tutorialActive });
+}
+
+
+// ---- 로비 상세 고스트 튜토리얼 (훈련장 온보딩 완료 직후 로비 흐름 안내) ---------------
+
+export type LobbyTutorialStep = 'supply' | 'gear' | 'class' | 'merchant' | 'difficulty' | 'enter';
+
+export const LOBBY_TUTORIAL_STEPS: readonly LobbyTutorialStep[] = ['supply', 'gear', 'class', 'merchant', 'difficulty', 'enter'];
+
+export interface LobbyTutorialState {
+  stepIdx: number;
+  startedAt: number;
+}
+
+interface LobbyStepCopy {
+  short: string;
+  title: string;
+  body: string;
+  demoLabel: string;
+}
+
+const LOBBY_STEP_COPY: Record<LobbyTutorialStep, LobbyStepCopy> = {
+  supply: {
+    short: '보급',
+    title: '1/6 · 무료 기본 보급품 수령',
+    body: '첫 출정이나 던전 사망 직후에는 여기서 무료 기본 장비·물약을 받을 수 있습니다! 지금 눌러 챙기거나 [다음]으로 넘어가세요.',
+    demoLabel: '무료 보급품 수령!',
+  },
+  gear: {
+    short: '장비',
+    title: '2/6 · 창고 · 장비 · 안전 주머니',
+    body: '장비 착용·가방 정리는 [창고·장비]에서 합니다. 안전 주머니(3칸)에 넣은 보물·장신구는 던전에서 사망해도 잃지 않습니다!',
+    demoLabel: '장비·가방 정비',
+  },
+  class: {
+    short: '직업',
+    title: '3/6 · 직업 변경 · 퍽 · 스킬',
+    body: '전사·바바리안·도적·레인저·마법사 5직업을 자유롭게 바꾸고, 레벨업으로 열리는 퍽(최대 4개)과 직업 스킬 2개를 장착하세요.',
+    demoLabel: '5직업·퍽·스킬',
+  },
+  merchant: {
+    short: '상인',
+    title: '4/6 · 상인 거래·의뢰 · 은신처 시설',
+    body: '[상인]에서 물약 구매·전리품 판매·의뢰를 진행하고, 던전에서 얻은 재료로 [은신처] 시설을 올려 영구 버프를 확보하세요.',
+    demoLabel: '상인·은신처 활용',
+  },
+  difficulty: {
+    short: '던전',
+    title: '5/6 · 던전 테마 & 난이도 선택',
+    body: '처음엔 [지하미궁 · 일반]을 추천합니다. Google 로그인 시 장비·골드 영구 백업과 함께 저주받은 성·나이트메어·창고 100칸이 해금됩니다!',
+    demoLabel: '테마·난이도 선택',
+  },
+  enter: {
+    short: '입장',
+    title: '6/6 · 준비 완료 — 던전 입장!',
+    body: '던전에 들어가 전리품을 모으고, 2페이즈에 열리는 탈출구에서 15초 버텨 살아 돌아오세요! 연습이 필요하면 옆 [훈련장]을 이용하세요.',
+    demoLabel: '던전으로 출발!',
+  },
+};
+
+interface LobbyTutBarLayout {
+  bar: Rect;
+  prev: Rect;
+  next: Rect;
+  skip: Rect;
+  s: number;
+}
+
+function lobbyTutorialBarLayout(w: number, h: number, topY: number): LobbyTutBarLayout {
+  const s = UI.compact ? 1 : Math.max(0.75, Math.min(1.12, Math.min(w / 1180, h / 700)));
+  const bw = Math.min(w - 16, UI.compact ? Math.min(540, w - 16) : 640 * s);
+  const bh = UI.compact ? 92 : Math.max(94, 102 * s);
+  const bx = (w - bw) / 2;
+  const by = topY + (UI.compact ? 6 : 10 * s);
+  const btnH = UI.compact ? 26 : Math.max(26, 28 * s);
+  const skipW = Math.max(58, 66 * s);
+  const nextW = Math.max(66, 74 * s);
+  const prevW = Math.max(54, 62 * s);
+  const btnY = by + 7 * s;
+  const skip: Rect = { x: bx + bw - 8 * s - skipW, y: btnY, w: skipW, h: btnH };
+  const next: Rect = { x: skip.x - 5 * s - nextW, y: btnY, w: nextW, h: btnH };
+  const prev: Rect = { x: next.x - 5 * s - prevW, y: btnY, w: prevW, h: btnH };
+  return { bar: { x: bx, y: by, w: bw, h: bh }, prev, next, skip, s };
+}
+
+export type LobbyTutorialHit = 'prev' | 'next' | 'skip' | 'bar' | null;
+
+export function hitLobbyTutorial(
+  w: number,
+  h: number,
+  party: HomeInfo['party'],
+  canClaimSupply: boolean,
+  signedIn: boolean,
+  x: number,
+  y: number,
+): LobbyTutorialHit {
+  const G = homeGuideRects(w, h, party, canClaimSupply, signedIn);
+  const B = lobbyTutorialBarLayout(w, h, G.top);
+  if (inRect(B.skip, x, y)) return 'skip';
+  if (inRect(B.next, x, y)) return 'next';
+  if (inRect(B.prev, x, y)) return 'prev';
+  if (inRect(B.bar, x, y)) return 'bar';
+  return null;
+}
+
+export function drawLobbyTutorial(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  tut: LobbyTutorialState,
+  info: Pick<HomeInfo, 'party' | 'canClaimSupply' | 'signedIn'>,
+  now: number,
+): void {
+  const idx = Math.max(0, Math.min(LOBBY_TUTORIAL_STEPS.length - 1, tut.stepIdx));
+  const step = LOBBY_TUTORIAL_STEPS[idx];
+  const copy = LOBBY_STEP_COPY[step];
+  const G = homeGuideRects(w, h, info.party, info.canClaimSupply === true, info.signedIn);
+  const B = lobbyTutorialBarLayout(w, h, G.top);
+  const s = B.s;
+
+  const targets: Rect[] = [];
+  if (step === 'supply') {
+    targets.push(G.supply ?? G.gearCard);
+  } else if (step === 'gear') {
+    targets.push(G.gearCard);
+  } else if (step === 'class') {
+    targets.push(G.classCard);
+  } else if (step === 'merchant') {
+    targets.push(G.merchantCard, G.hideoutCard);
+  } else if (step === 'difficulty') {
+    if (G.themeGroup !== null) targets.push(G.themeGroup);
+    if (G.diffGroup !== null) targets.push(G.diffGroup);
+    if (targets.length === 0) targets.push(G.enter);
+  } else {
+    targets.push(G.enter);
+  }
+
+  targets.forEach((tr, ti) => {
+    drawSpotlightRect(ctx, tr, ti === 0 ? '#ffd24a' : '#72d8ff', now, ti === 0 ? copy.demoLabel : undefined);
+  });
+  const primary = targets[0];
+  if (primary !== undefined) {
+    drawGhostTap(ctx, primary.x + primary.w / 2, primary.y + primary.h / 2, '#ffd24a', now, '');
+  }
+
+  panel(ctx, B.bar, { tone: 'raised', accent: '#ffd24a', glow: true, s });
+  const padX = 10 * s;
+  const titleW = Math.max(80, B.prev.x - B.bar.x - padX - 8 * s);
+  const titleMax = UI.compact ? 14 : 16;
+  txt(ctx, fit(ctx, `🎓 ${copy.title}`, titleW, (UI.compact ? 12.5 : 13.5) * s, true, true, titleMax), B.bar.x + padX, B.prev.y + B.prev.h / 2, (UI.compact ? 12.5 : 13.5) * s, '#ffe48a', { bold: true, title: true, baseline: 'middle', maxPx: titleMax });
+
+  button(ctx, B.prev, '◀ 이전', { s, kind: 'ghost', size: 10, disabled: idx <= 0 });
+  button(ctx, B.next, idx + 1 >= LOBBY_TUTORIAL_STEPS.length ? '완료 ✓' : '다음 ▸', { s, kind: 'primary', size: 10.5 });
+  button(ctx, B.skip, '건너뛰기', { s, kind: 'ghost', size: 10 });
+
+  const chipY = B.prev.y + B.prev.h + 4 * s;
+  const chipH = 14 * s;
+  const fullW = B.bar.w - padX * 2;
+  const cw = (fullW - 5 * 4 * s) / LOBBY_TUTORIAL_STEPS.length;
+  LOBBY_TUTORIAL_STEPS.forEach((st, i) => {
+    const cx = B.bar.x + padX + i * (cw + 4 * s);
+    const done = i < idx;
+    const cur = i === idx;
+    ctx.save();
+    ctx.fillStyle = cur ? 'rgba(255,210,74,0.28)' : done ? 'rgba(95,209,106,0.22)' : 'rgba(255,255,255,0.06)';
+    roundRect(ctx, cx, chipY, cw, chipH, 3);
+    ctx.fill();
+    if (cur) {
+      ctx.strokeStyle = '#ffd24a';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+    txt(ctx, `${done ? '✓' : i + 1}.${LOBBY_STEP_COPY[st].short}`, cx + cw / 2, chipY + chipH / 2 + 0.5, 9 * s, cur ? '#fff4c8' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 11 });
+    ctx.restore();
+  });
+
+  const bodyTop = chipY + chipH + 4 * s;
+  const bodyAvailH = Math.max(24, B.bar.y + B.bar.h - 5 * s - bodyTop);
+  const bSize = (UI.compact ? 10.5 : 11.5) * s;
+  const bMax = UI.compact ? 12 : 13.5;
+  const lines = wrap(ctx, copy.body, fullW, bSize, true, bMax).slice(0, 3);
+  const lh = Math.min(fontPx(bSize, bMax) + 2.5 * s, bodyAvailH / Math.max(1, lines.length));
+  const sy = bodyTop + (bodyAvailH - lh * lines.length) / 2 + lh / 2;
+  lines.forEach((ln, i) => {
+    txt(ctx, ln, B.bar.x + padX, sy + i * lh, bSize, '#f4ebd4', { bold: true, baseline: 'middle', maxPx: bMax });
+  });
 }

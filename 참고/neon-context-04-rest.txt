@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 550692b (v0.71). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 5583줄
+# neon-context-04-rest.txt · 코드 기준 커밋 517390f (v0.72). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 5603줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -4074,7 +4074,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (810줄) =====
+===== FILE: src/patchNotes.ts (821줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -4086,6 +4086,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.72',
+    date: '2026-12-16',
+    title: '개편 1/2: 최초 시작 훈련장 온보딩 & 로비 고스트 튜토리얼 · 튜토리얼 텍스트 잘림 수정 · 긋기 절단 피드백 강화',
+    items: [
+      '완전 처음 게임을 시작하는 신규 모험가는 허수아비 훈련장(4단계 실전 전투 튜토리얼)에서 바로 시작해 조작을 익히고, 튜토리얼을 마치면 자동으로 로비로 이동하도록 온보딩 흐름을 개선했다(기존 저장본·로그인 계정은 바로 로비 진입)',
+      '훈련장 온보딩을 마치고 로비에 들어오면 6단계 상세 고스트 튜토리얼(무료 보급품 수령 → 창고·장비·안전 주머니 → 직업·퍽·스킬 → 상인·은신처 → 던전 테마·난이도 → 던전 입장)이 스포트라이트와 움직이는 고스트 시연으로 로비 흐름을 안내한다',
+      '실전 튜토리얼 상단 안내 바의 가로폭을 넓히고 1행(단계 칩·버튼)과 2~3행(전체 폭 자동 줄바꿈 안내 문구)으로 분리해 긴 안내 문구가 잘리던 문제를 완전히 수정했다',
+      '바바리안 정면 가로베기 등 긋기 방어 패턴에서 선에 살짝 닿기만 해도 사라지던 조기 판정을 실제 선 교차 절단으로 다듬고, 패턴이 끝난 뒤에도 0.44초간 두 조각으로 갈라지는 붉은 선·교차점 충격파·비산 스파크·「✂ 절단!」 잔상 이펙트를 추가했다',
+    ],
+  },
   {
     version: '0.71',
     date: '2026-12-16',
@@ -4886,7 +4897,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (454줄) =====
+===== FILE: src/profile.ts (463줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -5209,6 +5220,15 @@ export function adsToday(p: Profile, today: string): AdCounts {
 export function withAdUse(p: Profile, today: string, kind: 'daily' | 'restock'): Profile {
   const cur = adsToday(p, today);
   return { ...p, ads: { ...cur, [kind]: cur[kind] + 1 } };
+}
+
+/** 이 브라우저에 기존 저장본이 있는지 확인 (완전 최초 접속 온보딩 판별용) */
+export function hasSavedProfile(): boolean {
+  try {
+    return window.localStorage.getItem(KEY) !== null;
+  } catch {
+    return false;
+  }
 }
 
 export function loadProfile(): Profile {
