@@ -81,6 +81,8 @@ export interface CombatView {
   rangerIntercept?: RangerInterceptState | null;
   /** 근거리 3직업 전용 수행형 방어 상태 (전사 방패 박스 · 바바리안 가로베기 · 도적 그림자 스텝) */
   meleeDefense?: MeleeDefenseState | null;
+  /** 실전 던전 노-윈도우 방어 모드 (true: 어두운 창 제거·넓은 영역 전개 · false: 튜토리얼/훈련장 기존 창 유지) */
+  defenseWindowless?: boolean;
 }
 
 export type FxView = CombatFx & { born: number };
@@ -1948,7 +1950,7 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
       const bob = Math.sin(view.realMs / 90) * 3 * s;
       note(ctx, ax, ay + bob, 14 * s, '!', checkAccentColor(c.type, state.hero.classId), 0.95);
     }
-    drawMeleeDefenseOverlay(ctx, w, h, state, c, view.meleeDefense ?? null, now, view.realMs);
+    drawMeleeDefenseOverlay(ctx, w, h, state, c, view.meleeDefense ?? null, now, view.realMs, view.defenseWindowless === true);
     return;
   }
 
@@ -1964,7 +1966,7 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
       const bob = Math.sin(view.realMs / 90) * 3 * s;
       note(ctx, ax, ay + bob, 14 * s, '!', checkAccentColor(c.type, state.hero.classId), 0.95);
     }
-    drawRangerInterceptOverlay(ctx, w, h, state, c, view.rangerIntercept ?? null, now, view.realMs);
+    drawRangerInterceptOverlay(ctx, w, h, state, c, view.rangerIntercept ?? null, now, view.realMs, view.defenseWindowless === true);
     return;
   }
 
@@ -1980,7 +1982,7 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
       const bob = Math.sin(view.realMs / 90) * 3 * s;
       note(ctx, ax, ay + bob, 14 * s, '!', checkAccentColor(c.type, state.hero.classId), 0.95);
     }
-    drawRangedEvadeOverlay(ctx, w, h, state, c, view.rangedDodge ?? null, view.beatGrades, now, view.realMs);
+    drawRangedEvadeOverlay(ctx, w, h, state, c, view.rangedDodge ?? null, view.beatGrades, now, view.realMs, view.defenseWindowless === true);
     return;
   }
 

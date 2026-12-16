@@ -6,7 +6,7 @@
 import { TICK_MS } from '../sim/constants';
 import type { Grade } from '../sim/data';
 import type { Check, GameState } from '../sim/types';
-import { combatLayout, FONT, fontPx, UI, type Rect } from './layout';
+import { combatDefenseBounds, combatLayout, FONT, fontPx, UI, type Rect } from './layout';
 import { fit, roundRect } from './theme';
 
 /** 레인저 전용 순수 패턴 수행 방어 모드 여부 (주/보조 무기와 무관하게 레인저는 리듬게임 제거) */
@@ -64,8 +64,9 @@ function hash01(seed: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** 레인저 패턴 수행 요격 아레나 영역 (그리기와 클릭·터치 판정이 동일한 함수를 공유) */
-export function rangerInterceptArena(w: number, h: number): Rect {
+/** 레인저 패턴 수행 요격 아레나 영역 (그리기와 클릭·터치 판정이 동일한 함수를 공유 · windowless=실전 던전 넓은 영역) */
+export function rangerInterceptArena(w: number, h: number, windowless = false): Rect {
+  if (windowless) return combatDefenseBounds(w, h);
   const L = combatLayout(w, h);
   const s = L.s;
   if (UI.compact) {
@@ -85,7 +86,7 @@ export function rangerInterceptArena(w: number, h: number): Rect {
 }
 
 function fieldOf(arena: Rect): Rect {
-  const headH = UI.compact ? 24 : Math.round(Math.max(24, arena.h * 0.165));
+  const headH = UI.compact ? 24 : Math.round(Math.max(24, Math.min(30, arena.h * 0.165)));
   return { x: arena.x + 6, y: arena.y + headH, w: arena.w - 12, h: arena.h - headH - 6 };
 }
 
@@ -241,6 +242,84 @@ export function evaluateRangerIntercept(ir: RangerInterceptState): Grade {
   return 'miss';
 }
 
+/** 실전 던전(노-윈도우) 레인저 상단 플로팅 배지 + 남은 시간 바 */
+function drawRangerWindowlessHeader(
+  ctx: CanvasRenderingContext2D,
+  arena: Rect,
+  headH: number,
+  s: number,
+  titleStr: string,
+  remSec: string,
+  prog: number,
+  done: boolean,
+  isSwap: boolean,
+  accent: string,
+): void {
+  const pillW = Math.min(arena.w - 16 * s, 300 * s);
+  const pillH = Math.max(20, headH - 2);
+  const pillX = arena.x + (arena.w - pillW) / 2;
+  const pillY = arena.y;
+  const headMax = Math.max(10, Math.floor(headH * 0.56));
+  ctx.fillStyle = 'rgba(10,16,13,0.68)';
+  roundRect(ctx, pillX, pillY, pillW, pillH, 11 * s);
+  ctx.fill();
+  ctx.strokeStyle = done ? '#ffd24a' : isSwap ? '#5aa0ff' : accent;
+  ctx.lineWidth = 1.4;
+  roundRect(ctx, pillX, pillY, pillW, pillH, 11 * s);
+  ctx.stroke();
+  drawTxt(ctx, fit(ctx, titleStr, pillW - 62 * s, 10.5 * s, true, false, headMax), pillX + 10 * s, pillY + pillH * 0.44, 10.5 * s, done ? '#ffd24a' : '#d8ffe4', 'left', true, 'middle', headMax);
+  drawTxt(ctx, `${remSec}초`, pillX + pillW - 10 * s, pillY + pillH * 0.44, 10.5 * s, prog > 0.72 ? '#ff7a5a' : '#ffe49e', 'right', true, 'middle', headMax);
+  const barFull = pillW - 20 * s;
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillRect(pillX + 10 * s, pillY + pillH - 4 * s, barFull, 2.5 * s);
+  ctx.fillStyle = prog > 0.72 ? '#ff6a4a' : accent;
+  ctx.fillRect(pillX + 10 * s, pillY + pillH - 4 * s, Math.max(0, barFull * (1 - prog)), 2.5 * s);
+}
+
+/** 튜토리얼·훈련장 전용 레인저 어두운 프레임 창 + 스코프 격자 바탕 */
+function drawRangerFramedBg(
+  ctx: CanvasRenderingContext2D,
+  arena: Rect,
+  f: Rect,
+  s: number,
+  titleStr: string,
+  remSec: string,
+  prog: number,
+  done: boolean,
+  isSwap: boolean,
+  accent: string,
+  pulse: number,
+): void {
+  const headH = f.y - arena.y;
+  const headMax = Math.max(10, Math.floor(headH * 0.56));
+  ctx.fillStyle = 'rgba(10,16,13,0.82)';
+  roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 8 * s);
+  ctx.fill();
+  ctx.strokeStyle = done ? '#ffd24a' : isSwap ? '#5aa0ff' : `rgba(94,232,138,${0.55 + 0.4 * pulse})`;
+  ctx.lineWidth = done ? 2.6 : 2;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(18,28,22,0.92)';
+  roundRect(ctx, arena.x + 1, arena.y + 1, arena.w - 2, headH - 2, 6 * s);
+  ctx.fill();
+  drawTxt(ctx, fit(ctx, titleStr, arena.w - 64 * s, 11 * s, true, false, headMax), arena.x + 8 * s, arena.y + headH / 2, 11 * s, done ? '#ffd24a' : '#d8ffe4', 'left', true, 'middle', headMax);
+  drawTxt(ctx, `${remSec}초`, arena.x + arena.w - 8 * s, arena.y + headH / 2, 11 * s, prog > 0.72 ? '#ff7a5a' : '#ffe49e', 'right', true, 'middle', headMax);
+  const barW = Math.max(0, (arena.w - 12) * (1 - prog));
+  ctx.fillStyle = prog > 0.72 ? '#ff6a4a' : accent;
+  ctx.fillRect(arena.x + 6, f.y - 3, barW, 2.5);
+  roundRect(ctx, f.x, f.y, f.w, f.h, 5 * s);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(12,18,15,0.72)';
+  ctx.fillRect(f.x, f.y, f.w, f.h);
+  ctx.strokeStyle = 'rgba(94,232,138,0.1)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(f.x + f.w / 2, f.y);
+  ctx.lineTo(f.x + f.w / 2, f.y + f.h);
+  ctx.moveTo(f.x, f.y + f.h / 2);
+  ctx.lineTo(f.x + f.w, f.y + f.h / 2);
+  ctx.stroke();
+}
+
 /** 레인저 전용 약점 사격 요격 오버레이 (리듬 레인·박자 노트 없음) */
 export function drawRangerInterceptOverlay(
   ctx: CanvasRenderingContext2D,
@@ -251,10 +330,11 @@ export function drawRangerInterceptOverlay(
   ir: RangerInterceptState | null,
   simMs: number,
   realMs: number,
+  windowless = false,
 ): void {
   const L = combatLayout(w, h);
   const s = L.s;
-  const arena = rangerInterceptArena(w, h);
+  const arena = rangerInterceptArena(w, h, windowless);
   const f = fieldOf(arena);
   const totalMs = Math.max(300, (c.impactTick - c.startTick) * TICK_MS);
   const prog = Math.max(0, Math.min(1, (simMs - c.startTick * TICK_MS) / totalMs));
@@ -266,50 +346,20 @@ export function drawRangerInterceptOverlay(
   const done = hits >= total;
   const pulse = 0.68 + 0.32 * Math.sin(realMs / 100);
 
-  ctx.save();
-  // 1. 반투명 전술 조준 패널
-  ctx.fillStyle = 'rgba(10,16,13,0.82)';
-  roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 8 * s);
-  ctx.fill();
-  ctx.strokeStyle = done ? '#ffd24a' : isSwap ? '#5aa0ff' : `rgba(94,232,138,${0.55 + 0.4 * pulse})`;
-  ctx.lineWidth = done ? 2.6 : 2;
-  ctx.stroke();
-
-  // 2. 상단 헤더 (패턴 이름 · 진행도 · 남은 제한 시간 바)
-  const headH = f.y - arena.y;
-  ctx.fillStyle = 'rgba(18,28,22,0.92)';
-  roundRect(ctx, arena.x + 1, arena.y + 1, arena.w - 2, headH - 2, 6 * s);
-  ctx.fill();
   const titleStr = isSwap
     ? `⇄ 스왑 요격 · ${c.name}`
     : c.type === 'multi'
       ? `🎯 연속 표적 (${hits}/${total}) · ${c.name}`
       : `🎯 약점 요격 (${hits}/${total}) · ${c.name}`;
-  const headMax = Math.max(10, Math.floor(headH * 0.56));
-  drawTxt(ctx, fit(ctx, titleStr, arena.w - 64 * s, 11 * s, true, false, headMax), arena.x + 8 * s, arena.y + headH / 2, 11 * s, done ? '#ffd24a' : '#d8ffe4', 'left', true, 'middle', headMax);
-  drawTxt(ctx, `${remSec}초`, arena.x + arena.w - 8 * s, arena.y + headH / 2, 11 * s, prog > 0.72 ? '#ff7a5a' : '#ffe49e', 'right', true, 'middle', headMax);
 
-  // 제한 시간 감소 바 (헤더 바로 아래 얇은 띠)
-  const barW = Math.max(0, (arena.w - 12) * (1 - prog));
-  ctx.fillStyle = prog > 0.72 ? '#ff6a4a' : accent;
-  ctx.fillRect(arena.x + 6, f.y - 3, barW, 2.5);
-
-  // 3. 필드 클리핑
   ctx.save();
-  roundRect(ctx, f.x, f.y, f.w, f.h, 5 * s);
-  ctx.clip();
-
-  // 가벼운 스코프 격자선
-  ctx.fillStyle = 'rgba(12,18,15,0.72)';
-  ctx.fillRect(f.x, f.y, f.w, f.h);
-  ctx.strokeStyle = 'rgba(94,232,138,0.1)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(f.x + f.w / 2, f.y);
-  ctx.lineTo(f.x + f.w / 2, f.y + f.h);
-  ctx.moveTo(f.x, f.y + f.h / 2);
-  ctx.lineTo(f.x + f.w, f.y + f.h / 2);
-  ctx.stroke();
+  if (windowless) {
+    drawRangerWindowlessHeader(ctx, arena, f.y - arena.y, s, titleStr, remSec, prog, done, isSwap, accent);
+    ctx.save();
+  } else {
+    ctx.save();
+    drawRangerFramedBg(ctx, arena, f, s, titleStr, remSec, prog, done, isSwap, accent, pulse);
+  }
 
   // 휩쓸기(swipe) 방향 힌트 음영
   if (c.type === 'swipe') {
@@ -426,14 +476,16 @@ export function drawRangerInterceptOverlay(
         : UI.touch
           ? '시간 안에 빛나는 표적을 모두 터치해 요격!'
           : '시간 안에 빛나는 표적을 모두 클릭해 요격!';
-  drawTxt(ctx, fit(ctx, footStr, f.w - 10, 10.5 * s, true, false, 13), f.x + f.w / 2, f.y + f.h - 4 * s, 10.5 * s, done ? '#ffd24a' : '#c8ffd8', 'center', true, 'bottom', 13);
+  if (!windowless || done) {
+    drawTxt(ctx, fit(ctx, footStr, f.w - 10, 10.5 * s, true, false, 13), f.x + f.w / 2, f.y + f.h - 4 * s, 10.5 * s, done ? '#ffd24a' : '#c8ffd8', 'center', true, 'bottom', 13);
+  }
   ctx.restore();
 
-  // 6. 표적 진행 점 (아레나 하단 바깥)
+  // 6. 표적 진행 점 (창 모드는 하단 바깥 · 노-윈도우는 상단 배지 바로 아래 내부)
   if (total > 1) {
     const gap = 12 * s;
     const x0 = arena.x + arena.w / 2 - ((total - 1) * gap) / 2;
-    const py = arena.y + arena.h + 8 * s;
+    const py = windowless ? f.y + 6 * s : arena.y + arena.h + 8 * s;
     for (let i = 0; i < total; i++) {
       ctx.beginPath();
       ctx.arc(x0 + i * gap, py, 4 * s, 0, Math.PI * 2);
