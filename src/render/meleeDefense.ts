@@ -92,10 +92,25 @@ export interface MeleeDefenseState {
   afterimages: { x: number; y: number; at: number }[];
 }
 
+export interface SlashCutFx {
+  lx1: number;
+  ly1: number;
+  lx2: number;
+  ly2: number;
+  sx1: number;
+  sy1: number;
+  sx2: number;
+  sy2: number;
+  ix: number;
+  iy: number;
+  precise: boolean;
+}
+
 export interface MeleeActionResult {
   hit: boolean;
   allDone: boolean;
   fx?: { x1: number; y1: number; x2: number; y2: number };
+  cutFx?: SlashCutFx;
 }
 
 /** 근거리 3직업(전사·바바리안·도적)이 근접 무기를 들고 싸울 때 전용 수행형 방어를 사용한다 */
@@ -334,15 +349,29 @@ export function createMeleeDefense(state: GameState, c: Check): MeleeDefenseStat
   };
 }
 
-/** 2D 선분 교차 판정 (바바리안 정면 가로베기) */
-function segmentsCross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
-  const ccw = (px: number, py: number, qx: number, qy: number, rx: number, ry: number): number => (qy - py) * (rx - qx) - (qx - px) * (ry - qy);
-  const d1 = ccw(ax, ay, bx, by, cx, cy);
-  const d2 = ccw(ax, ay, bx, by, dx, dy);
-  const d3 = ccw(cx, cy, dx, dy, ax, ay);
-  const d4 = ccw(cx, cy, dx, dy, bx, by);
-  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
-  return false;
+/** 2D 선분 교차점 계산 (교차하지 않으면 null) */
+function segmentIntersection(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): { x: number; y: number } | null {
+  const rX = bx - ax;
+  const rY = by - ay;
+  const sX = dx - cx;
+  const sY = dy - cy;
+  const denom = rX * sY - rY * sX;
+  if (Math.abs(denom) < 1e-6) return null;
+  const t = ((cx - ax) * sY - (cy - ay) * sX) / denom;
+  const u = ((cx - ax) * rY - (cy - ay) * rX) / denom;
+  if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+    return { x: ax + t * rX, y: ay + t * rY };
+  }
+  return null;
 }
 
 function pointSegDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
@@ -434,6 +463,8 @@ function checkBarbarianCut(st: MeleeDefenseState, arena: Rect, x0: number, y0: n
   const moved = Math.hypot(x1 - x0, y1 - y0);
   if (moved < 6) return { hit: false, allDone: false };
   st.dragDistThisStroke += moved;
+  // 선에 닿기만 한 조기 판정을 없애고 실제 선을 가로질러 통과할 때 절단한다
+  const trailStart = st.slashTrail.length >= 3 ? st.slashTrail[Math.max(0, st.slashTrail.length - 4)] : { x: x0, y: y0 };
   for (const sl of st.slashes) {
     if (sl.cut) continue;
     const p1 = toScreen(arena, sl.x1, sl.y1);
@@ -441,22 +472,30 @@ function checkBarbarianCut(st: MeleeDefenseState, arena: Rect, x0: number, y0: n
     const midX = (p1.x + p2.x) / 2;
     const midY = (p1.y + p2.y) / 2;
     const segLen = Math.max(20, Math.hypot(p2.x - p1.x, p2.y - p1.y));
-    const crossed = segmentsCross(x0, y0, x1, y1, p1.x, p1.y, p2.x, p2.y);
+    const hitPt = segmentIntersection(x0, y0, x1, y1, p1.x, p1.y, p2.x, p2.y);
     const midDist = pointSegDist(midX, midY, x0, y0, x1, y1);
-    const nearMid = moved >= 16 && midDist <= (UI.touch ? 32 : 24);
-    if (crossed || nearMid) {
+    const touchPass = UI.touch && st.dragDistThisStroke >= 24 && moved >= 14 && midDist <= 12;
+    if (hitPt !== null || touchPass) {
+      const ix = hitPt !== null ? hitPt.x : midX;
+      const iy = hitPt !== null ? hitPt.y : midY;
       sl.cut = true;
       sl.cutAt = nowMs;
       st.totalHits++;
       st.dragHitThisStroke = true;
       const precLimit = Math.max(18, segLen * (st.nightmare ? 0.28 : 0.34));
-      if (midDist <= precLimit) st.preciseHits++;
+      const precise = Math.hypot(ix - midX, iy - midY) <= precLimit;
+      if (precise) st.preciseHits++;
       const allDone = st.slashes.every((s) => s.cut);
       if (allDone) {
         st.resolved = true;
         st.pointerId = null;
       }
-      return { hit: true, allDone, fx: { x1: x0, y1: y0, x2: x1, y2: y1 } };
+      return {
+        hit: true,
+        allDone,
+        fx: { x1: trailStart.x, y1: trailStart.y, x2: x1, y2: y1 },
+        cutFx: { lx1: p1.x, ly1: p1.y, lx2: p2.x, ly2: p2.y, sx1: trailStart.x, sy1: trailStart.y, sx2: x1, sy2: y1, ix, iy, precise },
+      };
     }
   }
   return { hit: false, allDone: false };
@@ -601,7 +640,12 @@ export function meleeDefenseKey(
     st.totalHits++;
     const allDone = st.slashes.every((q) => q.cut);
     if (allDone) st.resolved = true;
-    return { hit: true, allDone, fx: { x1: mx - nx, y1: my - ny, x2: mx + nx, y2: my + ny } };
+    return {
+      hit: true,
+      allDone,
+      fx: { x1: mx - nx, y1: my - ny, x2: mx + nx, y2: my + ny },
+      cutFx: { lx1: p1.x, ly1: p1.y, lx2: p2.x, ly2: p2.y, sx1: mx - nx, sy1: my - ny, sx2: mx + nx, sy2: my + ny, ix: mx, iy: my, precise: false },
+    };
   }
   const pad = st.pads.find((p) => !p.stepped);
   if (pad === undefined) return { hit: false, allDone: true };

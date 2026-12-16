@@ -44,6 +44,7 @@ export function slashClear(): void {
   fBursts = [];
   spellAnims = [];
   hitImpacts = [];
+  cutAnims = [];
   shakeUntil = 0;
   zoomUntil = 0;
 }
@@ -58,6 +59,7 @@ function strokePalette(style: SlashStyle): { glow: string; core: string; tip: st
 export function drawSlash(ctx: CanvasRenderingContext2D, now: number): void {
   strokes = strokes.filter((s) => !s.done || now - s.pts[s.pts.length - 1].t < Math.max(LIFE, TAP_LIFE));
   drawHitImpacts(ctx, now);
+  drawSlashCutFx(ctx, now);
   drawFinisherFx(ctx, now);
   drawSpellVfx(ctx, now);
   if (strokes.length === 0) return;
@@ -1127,6 +1129,170 @@ function drawSpellVfx(ctx: CanvasRenderingContext2D, now: number): void {
       }
       ctx.globalCompositeOperation = 'source-over';
     }
+  }
+  ctx.restore();
+}
+
+
+// ---- 긋기 패턴 절단 잔상 이펙트 (패턴이 닫혀도 0.44초간 두 조각 분리·섬광·스파크 유지) ----
+
+interface CutSpark {
+  ang: number;
+  speed: number;
+  size: number;
+  color: string;
+}
+
+interface SlashCutAnim {
+  lx1: number;
+  ly1: number;
+  lx2: number;
+  ly2: number;
+  sx1: number;
+  sy1: number;
+  sx2: number;
+  sy2: number;
+  ix: number;
+  iy: number;
+  precise: boolean;
+  start: number;
+  dur: number;
+  sparks: CutSpark[];
+}
+
+let cutAnims: SlashCutAnim[] = [];
+
+export function spawnSlashCutFx(
+  lx1: number,
+  ly1: number,
+  lx2: number,
+  ly2: number,
+  sx1: number,
+  sy1: number,
+  sx2: number,
+  sy2: number,
+  ix: number,
+  iy: number,
+  precise: boolean,
+): void {
+  const now = performance.now();
+  const count = precise ? 16 : 12;
+  const sparks: CutSpark[] = [];
+  const pal = precise ? ['#ffffff', '#ffe47a', '#ff9a4a', '#ff5a3a'] : ['#fff0cc', '#ffae52', '#ff6a4a'];
+  for (let i = 0; i < count; i++) {
+    const ang = (Math.PI * 2 * i) / count + ((i * 73) % 19) * 0.03;
+    const speed = (precise ? 68 : 52) + ((i * 37) % 64);
+    sparks.push({ ang, speed, size: 2.2 + ((i * 13) % 3) * 0.9, color: pal[i % pal.length] });
+  }
+  cutAnims.push({ lx1, ly1, lx2, ly2, sx1, sy1, sx2, sy2, ix, iy, precise, start: now, dur: 440, sparks });
+  if (cutAnims.length > 6) cutAnims.shift();
+}
+
+function drawSlashCutFx(ctx: CanvasRenderingContext2D, now: number): void {
+  cutAnims = cutAnims.filter((a) => now - a.start < a.dur);
+  if (cutAnims.length === 0) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const a of cutAnims) {
+    const t = Math.max(0, Math.min(1, (now - a.start) / a.dur));
+    const ease = 1 - Math.pow(1 - t, 2.4);
+    const fade = 1 - t;
+    const ldx = a.lx2 - a.lx1;
+    const ldy = a.ly2 - a.ly1;
+    const llen = Math.max(1, Math.hypot(ldx, ldy));
+    const lux = ldx / llen;
+    const luy = ldy / llen;
+    const lnx = -luy;
+    const lny = lux;
+    const splitAlong = 10 + ease * 26;
+    const splitSide = ease * 14;
+    const pieces: readonly [number, number, number, number][] = [
+      [a.lx1 - lux * (splitAlong * 0.4) + lnx * splitSide, a.ly1 - luy * (splitAlong * 0.4) + lny * splitSide, a.ix - lux * splitAlong + lnx * splitSide, a.iy - luy * splitAlong + lny * splitSide],
+      [a.ix + lux * splitAlong - lnx * splitSide, a.iy + luy * splitAlong - lny * splitSide, a.lx2 + lux * (splitAlong * 0.4) - lnx * splitSide, a.ly2 + luy * (splitAlong * 0.4) - lny * splitSide],
+    ];
+    ctx.globalAlpha = 0.85 * fade;
+    for (const [x1, y1, x2, y2] of pieces) {
+      ctx.strokeStyle = 'rgba(255,90,64,0.6)';
+      ctx.lineWidth = 9 * (0.4 + 0.6 * fade);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.strokeStyle = a.precise ? '#ffe47a' : '#ff9a7a';
+      ctx.lineWidth = 3.2 * (0.4 + 0.6 * fade);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+
+    const sdx = a.sx2 - a.sx1;
+    const sdy = a.sy2 - a.sy1;
+    const slen = Math.max(1, Math.hypot(sdx, sdy));
+    const sux = sdx / slen;
+    const suy = sdy / slen;
+    const reach = (a.precise ? 76 : 62) * (0.7 + 0.4 * ease);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.9 * fade;
+    ctx.strokeStyle = a.precise ? '#ffd24a' : '#ff8c42';
+    ctx.lineWidth = (a.precise ? 11 : 8.5) * fade;
+    ctx.beginPath();
+    ctx.moveTo(a.ix - sux * reach, a.iy - suy * reach);
+    ctx.lineTo(a.ix + sux * reach, a.iy + suy * reach);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = (a.precise ? 4 : 3) * fade;
+    ctx.beginPath();
+    ctx.moveTo(a.ix - sux * reach * 0.85, a.iy - suy * reach * 0.85);
+    ctx.lineTo(a.ix + sux * reach * 0.85, a.iy + suy * reach * 0.85);
+    ctx.stroke();
+
+    const ringR = 10 + ease * (a.precise ? 44 : 34);
+    ctx.strokeStyle = a.precise ? '#ffe87a' : '#ff9a5a';
+    ctx.lineWidth = 3.2 * fade;
+    ctx.globalAlpha = 0.92 * fade;
+    ctx.beginPath();
+    ctx.arc(a.ix, a.iy, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    if (t < 0.42) {
+      const ft = 1 - t / 0.42;
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.95 * ft;
+      ctx.beginPath();
+      ctx.arc(a.ix, a.iy, (a.precise ? 16 : 12) * ft, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (const sp of a.sparks) {
+      const dist = sp.speed * ease;
+      const px = a.ix + Math.cos(sp.ang) * dist;
+      const py = a.iy + Math.sin(sp.ang) * dist;
+      const tx = a.ix + Math.cos(sp.ang) * Math.max(0, dist - 10);
+      const ty = a.iy + Math.sin(sp.ang) * Math.max(0, dist - 10);
+      ctx.strokeStyle = sp.color;
+      ctx.lineWidth = sp.size * (0.4 + 0.6 * fade);
+      ctx.globalAlpha = 0.9 * fade;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    const pop = t < 0.22 ? 0.72 + (t / 0.22) * 0.42 : 1.14 - Math.min(0.14, ((t - 0.22) / 0.25) * 0.14);
+    const label = a.precise ? '✂ 완벽 절단!' : '✂ 절단!';
+    ctx.save();
+    ctx.translate(a.ix, a.iy - 22 - ease * 18);
+    ctx.scale(pop, pop);
+    ctx.globalAlpha = Math.min(1, fade * 1.45);
+    ctx.font = `bold ${a.precise ? 16 : 14}px 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(12,8,4,0.78)';
+    ctx.fillText(label, 1.5, 1.5);
+    ctx.fillStyle = a.precise ? '#ffe87a' : '#ffb86a';
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
   }
   ctx.restore();
 }
