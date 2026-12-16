@@ -70,5 +70,5 @@ export const GUEST_END_BANNER =
 export const GUEST_BENEFITS_LINES: readonly string[] = [
   '• 지금 키운 장비·골드·레벨 기록이 Google 계정에 그대로 영구 저장됩니다',
   `• 창고 ${GUEST_STASH_CAP}칸 → 100칸(최대 150칸) · 직업 레벨 Lv ${GUEST_MAX_LEVEL} → Lv 20 · 은신처 Lv ${GUEST_FACILITY_MAX} → Lv ${FACILITY_MAX} 해금`,
-  '• 나이트메어 던전 · 저주받은 성 · 골드 공방(재감정·장비 보험·출정 축복·고급/심연 상자) · 경매장·파티 즉시 해금',
+  '• 나이트메어 던전 · 저주받은 성 · 상인 서비스(재감정·장비 보험·출정 축복·고급/심연 상자) · 경매장·파티 즉시 해금',
 ];

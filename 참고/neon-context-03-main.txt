@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 f9a9387 (v0.73). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6313줄
+# neon-context-03-main.txt · 코드 기준 커밋 ab844d7 (v0.74). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6351줄
 
 
-===== FILE: src/main.ts (6313줄) =====
+===== FILE: src/main.ts (6351줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -978,7 +978,7 @@ function finalizeRun(): void {
   goldSinks = settled.next;
   saveGoldSinks(goldSinks);
   if (settled.blessingReadyNow) {
-    toast('✨ 골드 공방 출정 축복이 다시 충전됐다!', 'info');
+    toast('✨ 마법 서적상 셀렌의 출정 축복이 다시 충전됐다!', 'info');
   }
   if (settled.recovered.length > 0) {
     profile = { ...profile, stash: [...profile.stash, ...settled.recovered] };
@@ -2173,6 +2173,25 @@ window.addEventListener('keydown', (e) => {
   }
   if (isLobby() && maintenanceOn()) return;
   if (isLobby()) {
+    if (lobbyTab === 'home' && lobbyTutorial !== null && !e.repeat) {
+      if (e.code === 'Escape' || e.code === 'Backspace') {
+        closeLobbyTutorial(true);
+        return;
+      }
+      if (e.code === 'ArrowRight') {
+        if (lobbyTutorial.stepIdx + 1 >= LOBBY_TUTORIAL_STEPS.length) {
+          closeLobbyTutorial(true);
+          toast('🎓 로비 가이드 완료! 이제 던전으로 출정해 보세요', 'gold');
+        } else {
+          lobbyTutorial.stepIdx++;
+        }
+        return;
+      }
+      if (e.code === 'ArrowLeft') {
+        lobbyTutorial.stepIdx = Math.max(0, lobbyTutorial.stepIdx - 1);
+        return;
+      }
+    }
     if (e.code === 'Enter' && !e.repeat) triggerLobbyEnter();
     // 1~6: 홈 카드 순서 (직업 · 창고 · 은신처 | 상인 · 거래 · 소셜), 0: 옵션
     const keys: Record<string, LobbyTab> = { Digit0: 'options' };
@@ -4083,8 +4102,18 @@ function detectUi(): void {
 }
 
 /** QA 5: 전체화면 전환·배율 변경·소수점 DPR에서도 캔버스 크기와 변환 행렬을 정확히 동기화한다 */
+let lastWinW = 0;
+let lastWinH = 0;
+let lastDpr = 0;
+
 function syncCanvasSize(force = false): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const winW = window.innerWidth;
+  const winH = window.innerHeight;
+  if (!force && winW === lastWinW && winH === lastWinH && dpr === lastDpr && canvas.width > 0 && canvas.height > 0) return;
+  lastWinW = winW;
+  lastWinH = winH;
+  lastDpr = dpr;
   const rect = canvas.getBoundingClientRect();
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));
@@ -4238,11 +4267,11 @@ function frame(now: number): void {
     if (lobbyTab === 'home') {
       const hInfo = homeInfo(now, sb);
       drawHome(ctx, cssW, cssH, hInfo);
-      if (lobbyTutorial !== null && !workshopUi.open && !newsUi.open && !questPopupOpen) {
+      if (lobbyTutorial !== null && workshopUi.reveal === null && !newsUi.open && !questPopupOpen) {
         drawLobbyTutorial(ctx, cssW, cssH, lobbyTutorial, hInfo, now);
       }
       if (hInfo.chat.ch === 'party') partyChatSeen = Date.now();
-      if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open && !workshopUi.open) {
+      if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open && workshopUi.reveal === null) {
         chatRect = homeChatInputRect(cssW, cssH, hInfo.party);
         chatPh = hInfo.chat.ch === 'party' ? '파티원에게 (Enter)' : '모두에게 (Enter)';
         chatSend = sendHomeChat;
@@ -6264,19 +6293,28 @@ function leaveNow(): void {
   syncLink();
 }
 
-// 창 포커스 이탈(확인창·알림·탭 전환 등) 시 포인터·키 고착을 방지한다
+// 창 포커스 이탈(확인창·알림·탭 전환 등) 시 포인터·키·전투/인벤토리 드래그 고착을 방지한다
 window.addEventListener('blur', () => {
   primaryId = null;
   pointer = null;
   pad = null;
   held.length = 0;
   newsUi.drag = null;
+  inv.drag = null;
+  swipe = null;
+  parryDrag = null;
+  pendulum = null;
+  spellDraw = null;
+  warriorCharge = null;
+  if (meleeDefense !== null && meleeDefense.pointerId !== null) meleeDefenseUp(meleeDefense, meleeDefense.pointerId);
+  if (rangedDodge !== null) rangedDodge.pointerId = null;
+  slashEnd();
   pointerUp(true);
 });
 
-// 판 도중에 창을 닫으려 하면 브라우저가 한 번 더 묻는다 (혼자: 사망과 같음 / 방장: 미궁이 닫힘)
+// 판 도중에 창을 닫으려 하면 브라우저가 한 번 더 묻는다 (혼자: 사망과 같음 / 방장: 미궁이 닫힘 · 훈련장·결투장 제외)
 window.addEventListener('beforeunload', (e) => {
-  const inRun = !isLobby() && !finalized && duelCtx === null;
+  const inRun = !isLobby() && !finalized && duelCtx === null && trainingCtx === null;
   if (inRun || (host !== null && matesStillIn() > 0)) {
     e.preventDefault();
     e.returnValue = '';

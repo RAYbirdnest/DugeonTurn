@@ -354,13 +354,17 @@ export type SocialHit =
 function hitFriends(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): SocialHit {
   const F = friendLayout(S);
   if (inRect(F.add, x, y)) return { kind: 'addFriend' };
-  if (inRect(F.prev, x, y)) return { kind: 'page', delta: -1 };
-  if (inRect(F.next, x, y)) return { kind: 'page', delta: 1 };
   const all = friendOrder(info.social.friends);
+  const pages = Math.max(1, Math.ceil(all.length / F.rows));
+  const page = Math.max(0, Math.min(ui.page, pages - 1));
+  if (pages > 1) {
+    if (inRect(F.prev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : null;
+    if (inRect(F.next, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : null;
+  }
   const sel = all.find((f) => f.id === ui.sel) ?? null;
   const acts = friendActions(sel);
   for (let i = 0; i < acts.length; i++) if (sel !== null && inRect(F.actions[i], x, y)) return { kind: 'friendAct', act: acts[i].act, friend: sel };
-  const start = ui.page * F.rows;
+  const start = page * F.rows;
   for (let i = 0; i < F.rows; i++) {
     const f = all[start + i];
     if (f !== undefined && inRect(friendRow(F, i), x, y)) return { kind: 'selFriend', id: f.id };

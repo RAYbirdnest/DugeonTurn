@@ -144,18 +144,48 @@ export function drawLineBlock(
   ctx.restore();
 }
 
-/** 폭에 맞게 자르고 …를 붙인다 */
+const fitCache = new Map<string, string>();
+const wrapCache = new Map<string, readonly string[]>();
+
+/** 폭에 맞게 자르고 …를 붙인다 (이진 탐색 + 경량 캐시로 프레임당 measureText 비용 절감) */
 export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, title = false, maxPx?: number): string {
-  ctx.font = font(size, bold, title, maxPx);
-  if (ctx.measureText(str).width <= maxW) return str;
-  let out = str;
-  while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) out = out.slice(0, -1);
-  return `${out}…`;
+  const f = font(size, bold, title, maxPx);
+  const mw = Math.floor(maxW);
+  const key = `${f}${mw}${str}`;
+  const cached = fitCache.get(key);
+  if (cached !== undefined) return cached;
+  ctx.font = f;
+  let res: string;
+  if (ctx.measureText(str).width <= maxW || str.length <= 1) {
+    res = str;
+  } else {
+    let lo = 1;
+    let hi = str.length - 1;
+    let best = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (ctx.measureText(`${str.slice(0, mid)}…`).width <= maxW) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    res = `${str.slice(0, best)}…`;
+  }
+  if (fitCache.size >= 512) fitCache.clear();
+  fitCache.set(key, res);
+  return res;
 }
 
-/** 폭에 맞게 여러 줄로 (글자 단위) */
+/** 폭에 맞게 여러 줄로 (글자 단위 · 경량 캐시로 매 프레임 재분할 방지) */
 export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, maxPx?: number): string[] {
-  ctx.font = font(size, bold, false, maxPx);
+  const f = font(size, bold, false, maxPx);
+  const mw = Math.floor(maxW);
+  const key = `${f}${mw}${str}`;
+  const cached = wrapCache.get(key);
+  if (cached !== undefined) return cached.slice();
+  ctx.font = f;
   const lines: string[] = [];
   let cur = '';
   for (const ch of str) {
@@ -165,7 +195,9 @@ export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, s
     } else cur += ch;
   }
   if (cur !== '') lines.push(cur);
-  return lines;
+  if (wrapCache.size >= 256) wrapCache.clear();
+  wrapCache.set(key, lines);
+  return lines.slice();
 }
 
 // ---- 입력·피드백 상태 -------------------------------------------------------------
@@ -308,6 +340,7 @@ export function floatText(x: number, y: number, text: string, color: string): vo
 export function smooth(key: string, target: number, rate = 16): number {
   const v = smoothVals.get(key);
   if (v === undefined || !Number.isFinite(v)) {
+    if (smoothVals.size >= 256) smoothVals.clear();
     smoothVals.set(key, target);
     return target;
   }
