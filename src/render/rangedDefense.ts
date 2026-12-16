@@ -34,6 +34,10 @@ export interface RangedDodgeState {
   enteredSafeMs: number;
   /** 이번 스텝에서 플레이어가 이동 조작을 했는지 */
   moved: boolean;
+  /** 이번 스텝에서 안전 지대에 진입한 적이 있는지 (이탈/오조작 판별용) */
+  wasInSafe: boolean;
+  /** 이번 스텝 오조작 횟수 (안전 지대 이탈·위험 구역 오클릭 시 Perfect 상한 차단) */
+  mistakes: number;
   /** 직전 웨이브 판정 플래시 연출 */
   lastFlash: { at: number; grade: Grade; nx: number; ny: number } | null;
 }
@@ -130,7 +134,9 @@ export function rangedSafeZone(arena: Rect, state: GameState, c: Check, stepIdx:
   const minR = Math.max(UI.touch ? 20 : 17, minDim * (isMage ? 0.185 : 0.21));
   const maxR = minDim * (isMage ? 0.33 : 0.38);
   const safeR = Math.max(minR, Math.min(maxR, minDim * (baseScale + bonusFactor * 0.09)));
-  const coreR = safeR * ((isMage ? 0.44 : 0.48) + Math.min(0.16, bonusFactor * 0.8));
+  // v0.69 Perfect 난이도 개편: 강적·나이트메어일수록 황금 ★ 중앙 코어 축소
+  const coreScale = Math.max(0.28, (isMage ? 0.36 : 0.4) - diffNorm * 0.06 + Math.min(0.12, bonusFactor * 0.6));
+  const coreR = Math.max(UI.touch ? 10 : 8.5, safeR * coreScale);
 
   const padX = safeR + 8;
   const padY = safeR + 6;
@@ -199,6 +205,8 @@ export function createRangedDodge(c: Check): RangedDodgeState {
     ty: 0.5,
     enteredSafeMs: -1,
     moved: false,
+    wasInSafe: false,
+    mistakes: 0,
     lastFlash: null,
   };
 }
@@ -248,8 +256,19 @@ export function stepRangedDodge(d: RangedDodgeState, arena: Rect, state: GameSta
   const inSafe = isPointInSafe(arena, zone, pos.x, pos.y);
   if (inSafe) {
     if (d.enteredSafeMs < 0) d.enteredSafeMs = simMs;
+    d.wasInSafe = true;
   } else {
     d.enteredSafeMs = -1;
+  }
+}
+
+/** 포인터를 뗐을 때 깊은 위험 구역에 잘못 탭한 경우(오조작) 기록해 Perfect 상한을 차단한다 */
+export function finishRangedDodgeTap(d: RangedDodgeState, arena: Rect, state: GameState, c: Check, simMs: number): void {
+  const zone = rangedSafeZone(arena, state, c, d.stepIdx, simMs);
+  const pos = normToScreen(arena, d.tx, d.ty);
+  const inSafe = isPointInSafe(arena, zone, pos.x, pos.y);
+  if (!inSafe && Math.hypot(pos.x - zone.sx, pos.y - zone.sy) > zone.safeR * 1.25) {
+    d.mistakes++;
   }
 }
 
@@ -275,13 +294,16 @@ export function evaluateRangedStep(
   const zone = rangedSafeZone(arena, state, c, stepIdx, beatTimeMs);
   const pos = normToScreen(arena, d.tx, d.ty);
   const dist = Math.hypot(pos.x - zone.sx, pos.y - zone.sy);
-  const justWindow = (c.type === 'multi' ? 240 : state.hero.classId === 'mage' ? 380 : 480) + bonusMs;
+  const diffNorm = Math.min(1, Math.max(0, c.difficulty / 72)) + (state.difficulty === 'nightmare' ? 0.16 : 0);
+  const baseJust = c.type === 'multi' ? 200 : state.hero.classId === 'mage' ? 300 : 380;
+  const justWindow = Math.max(120, baseJust - Math.round(diffNorm * 55)) + bonusMs;
   const justStep = d.enteredSafeMs >= 0 && d.enteredSafeMs >= beatTimeMs - justWindow;
+  const canPerfect = d.mistakes === 0;
 
   if (zone.shape === 'side') {
     const f = playFieldRect(arena);
     const inBand = zone.sideDir === 'left' ? pos.x <= f.x + f.w * 0.4 : pos.x >= f.x + f.w * 0.6;
-    if (dist <= zone.coreR || (inBand && justStep)) return 'perfect';
+    if (canPerfect && (dist <= zone.coreR || (inBand && justStep && dist <= zone.safeR * 0.92))) return 'perfect';
     if (inBand || dist <= zone.safeR) return 'great';
     const nearEdge = zone.sideDir === 'left' ? pos.x <= f.x + f.w * 0.54 : pos.x >= f.x + f.w * 0.46;
     if (nearEdge && d.moved) return 'good';
@@ -289,7 +311,7 @@ export function evaluateRangedStep(
   }
 
   if (dist <= zone.safeR) {
-    if (dist <= zone.coreR || justStep) return 'perfect';
+    if (canPerfect && (dist <= zone.coreR || (justStep && dist <= zone.safeR * 0.85))) return 'perfect';
     return 'great';
   }
   if (dist <= zone.safeR * 1.48) return 'good';
@@ -410,9 +432,11 @@ export function drawRangedEvadeOverlay(
   const tgtPos = dodge !== null ? normToScreen(arena, dodge.tx, dodge.ty) : curPos;
   const inSafe = isPointInSafe(arena, zone, curPos.x, curPos.y);
   const distToCore = Math.hypot(curPos.x - zone.sx, curPos.y - zone.sy);
-  const justWindow = (c.type === 'multi' ? 240 : cls === 'mage' ? 380 : 480) + state.hero.gear.judgeMs;
+  const diffNormNow = Math.min(1, Math.max(0, c.difficulty / 72)) + (state.difficulty === 'nightmare' ? 0.16 : 0);
+  const baseJustNow = c.type === 'multi' ? 200 : cls === 'mage' ? 300 : 380;
+  const justWindow = Math.max(120, baseJustNow - Math.round(diffNormNow * 55)) + state.hero.gear.judgeMs;
   const isJust = dodge !== null && dodge.enteredSafeMs >= 0 && dodge.enteredSafeMs >= targetT - justWindow;
-  const isPerfectNow = inSafe && (distToCore <= zone.coreR || isJust);
+  const isPerfectNow = inSafe && (dodge?.mistakes ?? 0) === 0 && (distToCore <= zone.coreR || (isJust && distToCore <= zone.safeR * 0.85));
   const pulse = 0.65 + 0.35 * Math.sin(realMs / 105);
 
   const titleTag =

@@ -48,12 +48,33 @@ export interface ShadowPadTarget {
   swap?: boolean;
 }
 
+/** 도적 A안: 적의 붉은 공격선·위험 범위 예고 (바깥 안전 지점에 보라 단검 잔영 배치) */
+export interface RogueAttackBand {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** 공격선 폭 비율(단축 대비) */
+  width: number;
+}
+
 export interface MeleeDefenseState {
   checkId: number;
   startTick: number;
   classId: MeleeDefenseClass;
   pointerId: number | null;
   resolved: boolean;
+  // 전직업 Perfect 난이도(신속·정밀·무오조작·강적 스케일링) 추적
+  difficulty: number;
+  nightmare: boolean;
+  judgeBonusMs: number;
+  mistakes: number;
+  preciseHits: number;
+  totalHits: number;
+  keyAssisted: boolean;
+  dragHitThisStroke: boolean;
+  dragDistThisStroke: number;
+  missFlashes: { x: number; y: number; at: number }[];
   // 전사 방패 각도 막기
   coreX: number;
   coreY: number;
@@ -63,8 +84,9 @@ export interface MeleeDefenseState {
   slashes: SlashLineTarget[];
   slashTrail: { x: number; y: number }[];
   lastDragPt: { x: number; y: number } | null;
-  // 도적 그림자 스텝
+  // 도적 그림자 도약 (A안)
   pads: ShadowPadTarget[];
+  rogueBands: RogueAttackBand[];
   rogueX: number;
   rogueY: number;
   afterimages: { x: number; y: number; at: number }[];
@@ -163,6 +185,7 @@ export function createMeleeDefense(state: GameState, c: Check): MeleeDefenseStat
   const boxes: ShieldBoxTarget[] = [];
   const slashes: SlashLineTarget[] = [];
   const pads: ShadowPadTarget[] = [];
+  const rogueBands: RogueAttackBand[] = [];
 
   if (cls === 'warrior') {
     const r = Math.max(0.11, Math.min(0.18, 0.145 * rs));
@@ -233,36 +256,49 @@ export function createMeleeDefense(state: GameState, c: Check): MeleeDefenseStat
       );
     }
   } else {
-    // rogue: 그림자 스텝 (사각지대 발판 1~3개)
-    const r = Math.max(0.11, Math.min(0.18, 0.145 * rs));
+    // rogue A안: 적 붉은 공격선/위험 범위 예고 → 바깥 안전 지점에 보라 단검 잔영 1~3개 배치
+    const r = Math.max(0.11, Math.min(0.18, 0.142 * rs));
     if (c.type === 'swap') {
-      pads.push({ id: 1, nx: c.id % 2 === 0 ? 0.8 : 0.2, ny: 0.42, r: r * 1.12, stepped: false, hitAt: 0, swap: true });
+      const goRight = c.id % 2 === 0;
+      rogueBands.push({ x1: goRight ? 0.38 : 0.62, y1: 0.08, x2: goRight ? 0.32 : 0.68, y2: 0.92, width: 0.36 });
+      pads.push({ id: 1, nx: goRight ? 0.82 : 0.18, ny: 0.44, r: r * 1.08, stepped: false, hitAt: 0, swap: true });
     } else if (count === 1) {
-      const spots: readonly [number, number][] =
-        c.type === 'swipe'
-          ? c.dir === 'left'
-            ? [[0.18, 0.45]]
-            : [[0.82, 0.45]]
-          : [
-              [0.18, 0.36],
-              [0.82, 0.36],
-              [0.2, 0.66],
-              [0.8, 0.66],
-            ];
-      const p = spots[Math.floor(hash01(seed0) * spots.length)];
-      pads.push({ id: 1, nx: p[0], ny: p[1], r, stepped: false, hitAt: 0 });
+      if (c.type === 'swipe') {
+        const goLeft = c.dir === 'left';
+        rogueBands.push({ x1: goLeft ? 0.68 : 0.32, y1: 0.08, x2: goLeft ? 0.64 : 0.36, y2: 0.92, width: 0.44 });
+        pads.push({ id: 1, nx: goLeft ? 0.17 : 0.83, ny: 0.46, r, stepped: false, hitAt: 0 });
+      } else {
+        const spots: readonly [number, number][] = [
+          [0.17, 0.36],
+          [0.83, 0.36],
+          [0.18, 0.66],
+          [0.82, 0.66],
+        ];
+        const p = spots[Math.floor(hash01(seed0) * spots.length)];
+        const diag = p[0] < 0.5 ? 0.08 : -0.08;
+        rogueBands.push({ x1: 0.5 + diag, y1: 0.08, x2: 0.5 - diag * 0.5, y2: 0.92, width: 0.34 });
+        pads.push({ id: 1, nx: p[0], ny: p[1], r, stepped: false, hitAt: 0 });
+      }
     } else if (count === 2) {
       const flip = hash01(seed0) < 0.5;
+      rogueBands.push(
+        { x1: 0.5, y1: 0.08, x2: 0.5, y2: 0.92, width: 0.28 },
+        { x1: 0.22, y1: flip ? 0.74 : 0.26, x2: 0.78, y2: flip ? 0.26 : 0.74, width: 0.22 },
+      );
       pads.push(
-        { id: 1, nx: flip ? 0.18 : 0.82, ny: 0.36, r: r * 0.96, stepped: false, hitAt: 0 },
-        { id: 2, nx: flip ? 0.82 : 0.18, ny: 0.58, r: r * 0.96, stepped: false, hitAt: 0 },
+        { id: 1, nx: flip ? 0.17 : 0.83, ny: 0.34, r: r * 0.95, stepped: false, hitAt: 0 },
+        { id: 2, nx: flip ? 0.83 : 0.17, ny: 0.64, r: r * 0.95, stepped: false, hitAt: 0 },
       );
     } else {
       const flip = hash01(seed0) < 0.5;
+      rogueBands.push(
+        { x1: 0.5, y1: 0.42, x2: 0.5, y2: 0.94, width: 0.26 },
+        { x1: 0.18, y1: 0.52, x2: 0.82, y2: 0.52, width: 0.2 },
+      );
       pads.push(
-        { id: 1, nx: flip ? 0.18 : 0.82, ny: 0.32, r: r * 0.92, stepped: false, hitAt: 0 },
-        { id: 2, nx: 0.5, ny: 0.24, r: r * 0.92, stepped: false, hitAt: 0 },
-        { id: 3, nx: flip ? 0.82 : 0.18, ny: 0.66, r: r * 0.92, stepped: false, hitAt: 0 },
+        { id: 1, nx: flip ? 0.16 : 0.84, ny: 0.3, r: r * 0.9, stepped: false, hitAt: 0 },
+        { id: 2, nx: 0.5, ny: 0.2, r: r * 0.9, stepped: false, hitAt: 0 },
+        { id: 3, nx: flip ? 0.84 : 0.16, ny: 0.76, r: r * 0.9, stepped: false, hitAt: 0 },
       );
     }
   }
@@ -273,6 +309,16 @@ export function createMeleeDefense(state: GameState, c: Check): MeleeDefenseStat
     classId: cls,
     pointerId: null,
     resolved: false,
+    difficulty: c.difficulty,
+    nightmare: state.difficulty === 'nightmare',
+    judgeBonusMs: state.hero.gear.judgeMs ?? 0,
+    mistakes: 0,
+    preciseHits: 0,
+    totalHits: 0,
+    keyAssisted: false,
+    dragHitThisStroke: false,
+    dragDistThisStroke: 0,
+    missFlashes: [],
     coreX: 0.5,
     coreY: 0.5,
     dragging: false,
@@ -281,8 +327,9 @@ export function createMeleeDefense(state: GameState, c: Check): MeleeDefenseStat
     slashTrail: [],
     lastDragPt: null,
     pads,
+    rogueBands,
     rogueX: 0.5,
-    rogueY: 0.78,
+    rogueY: 0.8,
     afterimages: [],
   };
 }
@@ -307,16 +354,36 @@ function pointSegDist(px: number, py: number, x1: number, y1: number, x2: number
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
+function pushMeleeMistake(st: MeleeDefenseState, x: number, y: number, nowMs: number): void {
+  st.mistakes++;
+  st.missFlashes.push({ x, y, at: nowMs });
+  if (st.missFlashes.length > 6) st.missFlashes.shift();
+}
+
+/** 강적·나이트메어·장비 판정 여유를 반영한 Perfect 신속 기준선 (남은 시간 비율 0..1 이상이어야 Perfect 자격) */
+export function meleePerfectCutoff(st: MeleeDefenseState): number {
+  const diffAdd = Math.min(0.12, (Math.max(0, st.difficulty) / 100) * 0.15);
+  const nmAdd = st.nightmare ? 0.06 : 0;
+  const gearEase = Math.min(0.08, Math.max(0, st.judgeBonusMs) / 360);
+  return Math.max(0.24, Math.min(0.56, 0.36 + diffAdd + nmAdd - gearEase));
+}
+
 function checkWarriorBoxHit(st: MeleeDefenseState, arena: Rect, nowMs: number): MeleeActionResult {
   const nextBox = st.boxes.find((b) => !b.done);
   if (nextBox === undefined) return { hit: false, allDone: true };
   const minDim = effMinDim(arena);
   const cPt = toScreen(arena, st.coreX, st.coreY);
   const bPt = toScreen(arena, nextBox.nx, nextBox.ny);
-  const hitR = nextBox.r * minDim * 1.18;
-  if (Math.hypot(cPt.x - bPt.x, cPt.y - bPt.y) <= hitR) {
+  const boxRad = nextBox.r * minDim;
+  const hitR = boxRad * 1.12;
+  const d = Math.hypot(cPt.x - bPt.x, cPt.y - bPt.y);
+  if (d <= hitR) {
     nextBox.done = true;
     nextBox.hitAt = nowMs;
+    st.totalHits++;
+    st.dragHitThisStroke = true;
+    const precScale = Math.max(0.62, 0.78 - (st.nightmare ? 0.06 : 0) - Math.min(0.08, st.difficulty / 900));
+    if (d <= boxRad * precScale) st.preciseHits++;
     const allDone = st.boxes.every((b) => b.done);
     if (allDone) {
       st.resolved = true;
@@ -329,21 +396,26 @@ function checkWarriorBoxHit(st: MeleeDefenseState, arena: Rect, nowMs: number): 
   return { hit: false, allDone: false };
 }
 
-function checkRoguePadHit(st: MeleeDefenseState, arena: Rect, x: number, y: number, nowMs: number): MeleeActionResult {
+function checkRoguePadHit(st: MeleeDefenseState, arena: Rect, x: number, y: number, nowMs: number, countMistake = false): MeleeActionResult {
   const nextPad = st.pads.find((p) => !p.stepped);
   if (nextPad === undefined) return { hit: false, allDone: true };
   const minDim = effMinDim(arena);
   const prev = toScreen(arena, st.rogueX, st.rogueY);
-  // 남은 발판 중 밟힌 곳을 즉시 처리(순서 부담 없이 직관적인 빈틈 밟기)
+  // 남은 안전 지점 중 클릭·터치된 단검 잔영으로 즉시 순간이동 회피
   for (const p of st.pads) {
     if (p.stepped) continue;
     const pt = toScreen(arena, p.nx, p.ny);
-    const hitR = p.r * minDim * (UI.touch ? 1.38 : 1.24);
-    if (Math.hypot(x - pt.x, y - pt.y) <= hitR) {
+    const rad = p.r * minDim;
+    const hitR = rad * (UI.touch ? 1.32 : 1.18);
+    const d = Math.hypot(x - pt.x, y - pt.y);
+    if (d <= hitR) {
       st.afterimages.push({ x: prev.x, y: prev.y, at: nowMs });
       if (st.afterimages.length > 5) st.afterimages.shift();
       p.stepped = true;
       p.hitAt = nowMs;
+      st.totalHits++;
+      const precScale = Math.max(0.58, (UI.touch ? 0.78 : 0.7) - (st.nightmare ? 0.06 : 0) - Math.min(0.08, st.difficulty / 900));
+      if (d <= rad * precScale) st.preciseHits++;
       st.rogueX = p.nx;
       st.rogueY = p.ny;
       const allDone = st.pads.every((q) => q.stepped);
@@ -354,23 +426,31 @@ function checkRoguePadHit(st: MeleeDefenseState, arena: Rect, x: number, y: numb
       return { hit: true, allDone, fx: { x1: prev.x, y1: prev.y, x2: pt.x, y2: pt.y } };
     }
   }
+  if (countMistake) pushMeleeMistake(st, x, y, nowMs);
   return { hit: false, allDone: false };
 }
 
 function checkBarbarianCut(st: MeleeDefenseState, arena: Rect, x0: number, y0: number, x1: number, y1: number, nowMs: number): MeleeActionResult {
   const moved = Math.hypot(x1 - x0, y1 - y0);
   if (moved < 6) return { hit: false, allDone: false };
+  st.dragDistThisStroke += moved;
   for (const sl of st.slashes) {
     if (sl.cut) continue;
     const p1 = toScreen(arena, sl.x1, sl.y1);
     const p2 = toScreen(arena, sl.x2, sl.y2);
     const midX = (p1.x + p2.x) / 2;
     const midY = (p1.y + p2.y) / 2;
+    const segLen = Math.max(20, Math.hypot(p2.x - p1.x, p2.y - p1.y));
     const crossed = segmentsCross(x0, y0, x1, y1, p1.x, p1.y, p2.x, p2.y);
-    const nearMid = moved >= 16 && pointSegDist(midX, midY, x0, y0, x1, y1) <= (UI.touch ? 34 : 26);
+    const midDist = pointSegDist(midX, midY, x0, y0, x1, y1);
+    const nearMid = moved >= 16 && midDist <= (UI.touch ? 32 : 24);
     if (crossed || nearMid) {
       sl.cut = true;
       sl.cutAt = nowMs;
+      st.totalHits++;
+      st.dragHitThisStroke = true;
+      const precLimit = Math.max(18, segLen * (st.nightmare ? 0.28 : 0.34));
+      if (midDist <= precLimit) st.preciseHits++;
       const allDone = st.slashes.every((s) => s.cut);
       if (allDone) {
         st.resolved = true;
@@ -408,6 +488,8 @@ export function meleeDefenseDown(
     if (inArena || Math.hypot(x - cPt.x, y - cPt.y) <= 68) {
       st.pointerId = pointerId;
       st.dragging = true;
+      st.dragHitThisStroke = false;
+      st.dragDistThisStroke = 0;
       if (Math.hypot(x - cPt.x, y - cPt.y) <= 58) {
         const n = toNorm(arena, x, y);
         st.coreX = n.nx;
@@ -415,17 +497,20 @@ export function meleeDefenseDown(
       }
       return checkWarriorBoxHit(st, arena, nowMs);
     }
+    pushMeleeMistake(st, x, y, nowMs);
     return { hit: false, allDone: false };
   }
   if (st.classId === 'barbarian') {
     st.pointerId = pointerId;
     st.lastDragPt = { x, y };
     st.slashTrail = [{ x, y }];
+    st.dragHitThisStroke = false;
+    st.dragDistThisStroke = 0;
     return { hit: false, allDone: false };
   }
-  // rogue: 클릭/터치로 바로 빈틈 밟기 + 드래그 연속 밟기 지원
+  // rogue A안: 보라 단검 잔영 안전 지점을 클릭·터치해 순간이동 회피 (위험 구역·빈 곳 오클릭 시 오조작 기록)
   st.pointerId = pointerId;
-  return checkRoguePadHit(st, arena, x, y, nowMs);
+  return checkRoguePadHit(st, arena, x, y, nowMs, true);
 }
 
 export function meleeDefenseMove(
@@ -439,6 +524,8 @@ export function meleeDefenseMove(
   if (st.resolved || st.pointerId !== pointerId) return { hit: false, allDone: false };
   if (st.classId === 'warrior') {
     if (!st.dragging) return { hit: false, allDone: false };
+    const prevPt = toScreen(arena, st.coreX, st.coreY);
+    st.dragDistThisStroke += Math.hypot(x - prevPt.x, y - prevPt.y);
     const n = toNorm(arena, x, y);
     st.coreX = n.nx;
     st.coreY = n.ny;
@@ -454,11 +541,20 @@ export function meleeDefenseMove(
   return checkRoguePadHit(st, arena, x, y, nowMs);
 }
 
-export function meleeDefenseUp(st: MeleeDefenseState, pointerId: number): void {
+export function meleeDefenseUp(st: MeleeDefenseState, pointerId: number, nowMs = performance.now()): void {
   if (st.pointerId !== pointerId) return;
+  if (!st.resolved && !st.dragHitThisStroke && st.dragDistThisStroke >= 28) {
+    if (st.classId === 'barbarian' && st.lastDragPt !== null) {
+      pushMeleeMistake(st, st.lastDragPt.x, st.lastDragPt.y, nowMs);
+    } else if (st.classId === 'warrior') {
+      st.mistakes++;
+    }
+  }
   st.pointerId = null;
   st.dragging = false;
   st.lastDragPt = null;
+  st.dragHitThisStroke = false;
+  st.dragDistThisStroke = 0;
 }
 
 /** 키보드 보조 입력 (Space · 방향키 · WASD)으로 근거리 수행형 방어를 깔끔하게 수행한다 */
@@ -469,6 +565,8 @@ export function meleeDefenseKey(
   nowMs: number,
 ): MeleeActionResult {
   if (st.resolved) return { hit: false, allDone: true };
+  // 키보드 보조 입력은 안정적인 Great 완수용 (Perfect는 직접 마우스·터치 정밀 수행 필요)
+  st.keyAssisted = true;
   if (st.classId === 'warrior') {
     const nextBox = st.boxes.find((b) => !b.done);
     if (nextBox === undefined) return { hit: false, allDone: true };
@@ -478,7 +576,10 @@ export function meleeDefenseKey(
       (dir === 'right' && nextBox.nx > 0.55) ||
       (dir === 'up' && nextBox.ny < 0.45) ||
       (dir === 'down' && nextBox.ny > 0.55);
-    if (!matchDir) return { hit: false, allDone: false };
+    if (!matchDir) {
+      st.mistakes++;
+      return { hit: false, allDone: false };
+    }
     st.coreX = nextBox.nx;
     st.coreY = nextBox.ny;
     return checkWarriorBoxHit(st, arena, nowMs);
@@ -497,6 +598,7 @@ export function meleeDefenseKey(
     const ny = (dx / len) * 44;
     sl.cut = true;
     sl.cutAt = nowMs;
+    st.totalHits++;
     const allDone = st.slashes.every((q) => q.cut);
     if (allDone) st.resolved = true;
     return { hit: true, allDone, fx: { x1: mx - nx, y1: my - ny, x2: mx + nx, y2: my + ny } };
@@ -508,6 +610,7 @@ export function meleeDefenseKey(
   st.afterimages.push({ x: prev.x, y: prev.y, at: nowMs });
   pad.stepped = true;
   pad.hitAt = nowMs;
+  st.totalHits++;
   st.rogueX = pad.nx;
   st.rogueY = pad.ny;
   const allDone = st.pads.every((q) => q.stepped);
@@ -521,47 +624,80 @@ export function completeMeleeSwap(st: MeleeDefenseState, nowMs: number): void {
   st.pointerId = null;
   st.dragging = false;
   for (const b of st.boxes) {
-    b.done = true;
-    b.hitAt = nowMs;
+    if (!b.done) {
+      b.done = true;
+      b.hitAt = nowMs;
+      st.totalHits++;
+      st.preciseHits++;
+    }
   }
   for (const sl of st.slashes) {
-    sl.cut = true;
-    sl.cutAt = nowMs;
+    if (!sl.cut) {
+      sl.cut = true;
+      sl.cutAt = nowMs;
+      st.totalHits++;
+      st.preciseHits++;
+    }
   }
   for (const p of st.pads) {
-    p.stepped = true;
-    p.hitAt = nowMs;
+    if (!p.stepped) {
+      p.stepped = true;
+      p.hitAt = nowMs;
+      st.totalHits++;
+      st.preciseHits++;
+    }
   }
 }
 
-/** 제한 시간 만료 시점 판정 (전부 완수 = Perfect · 일부 완수 또는 전사 외곽 안전존 = Great/Good/Bad · 미수행 = Miss) */
+/**
+ * 모든 목표 완수 시점의 최종 등급 산정 (v0.69 Perfect 난이도 개편):
+ * - 무오조작 + 신속(황금 P 구간 이내) + 정밀 충족(직접 마우스·터치) 시에만 Perfect(피해 0 + 반격)
+ * - 시간 내 일반 완수 또는 오조작 발생 시 Great / Good으로 제한
+ */
+export function gradeMeleeComplete(st: MeleeDefenseState, c: Check, simMs: number): Grade {
+  const totalMs = Math.max(250, (c.impactTick - c.startTick) * TICK_MS);
+  const remain = Math.max(0, Math.min(1, (c.impactTick * TICK_MS - simMs) / totalMs));
+  const cutoff = meleePerfectCutoff(st);
+  const targetCnt =
+    st.classId === 'warrior' ? st.boxes.length : st.classId === 'barbarian' ? st.slashes.length : st.pads.length;
+  const needPrecise = Math.max(1, Math.ceil(targetCnt * (st.nightmare ? 0.9 : 0.75)));
+  if (st.mistakes === 0 && !st.keyAssisted && remain >= cutoff && st.preciseHits >= needPrecise) {
+    return 'perfect';
+  }
+  if (st.mistakes === 0 && (remain >= 0.14 || st.preciseHits >= Math.ceil(targetCnt * 0.5))) {
+    return 'great';
+  }
+  if (st.mistakes <= 1 && remain >= 0.16) return 'great';
+  return 'good';
+}
+
+/** 제한 시간 만료 시점 판정 (미완수 상태이므로 Perfect 불가 · 일부 완수 또는 전사 외곽 안전존 = Great/Good/Bad · 미수행 = Miss) */
 export function evaluateMeleeDefense(st: MeleeDefenseState): Grade {
   if (st.classId === 'warrior') {
     const total = Math.max(1, st.boxes.length);
     const done = st.boxes.filter((b) => b.done).length;
-    if (done >= total) return 'perfect';
+    if (done >= total) return st.mistakes === 0 ? 'great' : 'good';
     if (done > 0) return done / total >= 0.66 ? 'great' : 'good';
-    // 방향 3 보완: 전사 외곽 안전 가드 존(1.85× 반지름)에 코어가 걸쳐 있으면 Great, 절반 이상 접근했으면 Good
     const first = st.boxes[0];
     if (first !== undefined) {
       const d = Math.hypot(st.coreX - first.nx, st.coreY - first.ny);
-      if (d <= first.r * 1.85) return 'great';
+      if (d <= first.r * 1.85) return 'good';
       const orig = Math.hypot(0.5 - first.nx, 0.5 - first.ny);
-      if (orig > 0.05 && d < orig * 0.65) return 'good';
+      if (orig > 0.05 && d < orig * 0.65) return 'bad';
     }
     return 'miss';
   }
   if (st.classId === 'barbarian') {
     const total = Math.max(1, st.slashes.length);
     const done = st.slashes.filter((s) => s.cut).length;
-    if (done >= total) return 'perfect';
+    if (done >= total) return st.mistakes === 0 ? 'great' : 'good';
     if (done === 0) return 'miss';
     const ratio = done / total;
     return ratio >= 0.66 ? 'great' : ratio >= 0.34 ? 'good' : 'bad';
   }
   const total = Math.max(1, st.pads.length);
   const done = st.pads.filter((p) => p.stepped).length;
-  if (done >= total) return 'perfect';
+  if (done >= total) return st.mistakes === 0 ? 'great' : 'good';
   if (done === 0) return 'miss';
   const ratio = done / total;
   return ratio >= 0.66 ? 'great' : ratio >= 0.34 ? 'good' : 'bad';
@@ -586,6 +722,215 @@ function drawText(
   ctx.fillText(str, x, y);
 }
 
+/** 남은 시간 바 + 황금 Perfect 컷오프 눈금 표시 */
+function drawPerfectTimerBar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  remain: number,
+  cutoff: number,
+  perfectAlive: boolean,
+  urgent: boolean,
+  accent: string,
+): void {
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillRect(x, y, w, h);
+  const inPerfect = perfectAlive && remain >= cutoff;
+  ctx.fillStyle = urgent ? '#ff5a5a' : inPerfect ? '#ffd24a' : accent;
+  ctx.fillRect(x, y, w * remain, h);
+  const mx = x + w * cutoff;
+  ctx.fillStyle = inPerfect ? '#ffffff' : 'rgba(255,210,74,0.55)';
+  ctx.fillRect(mx - 1, y - 2, 2, h + 4);
+}
+
+/** 도적 A안: 보라색 단검 잔영 아이콘(Canvas 2D) */
+function drawDaggerGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-Math.PI / 4);
+  ctx.fillStyle = '#f2dcff';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.2, r * 0.08);
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 0.62);
+  ctx.lineTo(r * 0.2, r * 0.06);
+  ctx.lineTo(0, r * 0.16);
+  ctx.lineTo(-r * 0.2, r * 0.06);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#ffd27a';
+  ctx.lineWidth = Math.max(1.8, r * 0.13);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.28, r * 0.14);
+  ctx.lineTo(r * 0.28, r * 0.14);
+  ctx.moveTo(0, r * 0.16);
+  ctx.lineTo(0, r * 0.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 도적 A안 전용 렌더러: 붉은 적 공격선/범위 예고 → 바깥 보라 단검 잔영 + 도약 화살표 */
+function drawRogueShadowLeap(
+  ctx: CanvasRenderingContext2D,
+  arena: Rect,
+  cur: MeleeDefenseState,
+  minDim: number,
+  s: number,
+  pulse: number,
+  realMs: number,
+  windowless: boolean,
+): void {
+  for (const band of cur.rogueBands) {
+    const p1 = toScreen(arena, band.x1, band.y1);
+    const p2 = toScreen(arena, band.x2, band.y2);
+    const halfW = Math.max(16 * s, band.width * minDim * 0.5);
+    const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    const len = Math.max(20, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    ctx.save();
+    ctx.translate(p1.x, p1.y);
+    ctx.rotate(ang);
+    ctx.fillStyle = windowless ? `rgba(218,36,54,${0.18 + 0.1 * pulse})` : `rgba(220,42,60,${0.22 + 0.12 * pulse})`;
+    roundRect(ctx, 0, -halfW, len, halfW * 2, halfW * 0.35);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255,88,88,${0.55 + 0.3 * pulse})`;
+    ctx.lineWidth = 1.8 * s;
+    roundRect(ctx, 0, -halfW, len, halfW * 2, halfW * 0.35);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,120,104,0.85)';
+    ctx.lineWidth = 2.6 * s;
+    ctx.setLineDash([8 * s, 5 * s]);
+    ctx.beginPath();
+    ctx.moveTo(8 * s, 0);
+    ctx.lineTo(len - 8 * s, 0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    drawText(ctx, '⚠ 적 공격', (p1.x + p2.x) / 2, (p1.y + p2.y) / 2, 10 * s, 'rgba(255,180,170,0.9)', 'center', true, 'middle', 12);
+  }
+
+  for (const img of cur.afterimages) {
+    const age = realMs - img.at;
+    if (age > 450) continue;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 0.6 * (1 - age / 450));
+    drawDaggerGlyph(ctx, img.x, img.y, 13 * s, '#b978ff');
+    ctx.restore();
+  }
+
+  const rPt = toScreen(arena, cur.rogueX, cur.rogueY);
+  const nextPad = cur.pads.find((p) => !p.stepped);
+  if (nextPad !== undefined) {
+    const tgt = toScreen(arena, nextPad.nx, nextPad.ny);
+    const dx = tgt.x - rPt.x;
+    const dy = tgt.y - rPt.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const ang = Math.atan2(uy, ux);
+    const padR = nextPad.r * minDim;
+    const sx = rPt.x + ux * 14 * s;
+    const sy = rPt.y + uy * 14 * s;
+    const ex = tgt.x - ux * (padR + 6 * s);
+    const ey = tgt.y - uy * (padR + 6 * s);
+    const arrowCol = nextPad.swap === true ? '#7cc0ff' : '#d69eff';
+    if (Math.hypot(ex - sx, ey - sy) > 10 * s) {
+      ctx.save();
+      ctx.setLineDash([6 * s, 4 * s]);
+      ctx.strokeStyle = arrowCol;
+      ctx.lineWidth = 2.4 * s;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#f8e6ff';
+      ctx.strokeStyle = arrowCol;
+      ctx.lineWidth = 1.4 * s;
+      ctx.beginPath();
+      ctx.moveTo(7 * s, 0);
+      ctx.lineTo(-5 * s, -5.5 * s);
+      ctx.lineTo(-2.5 * s, 0);
+      ctx.lineTo(-5 * s, 5.5 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      const prog = (realMs % 640) / 640;
+      const ax = sx + (ex - sx) * prog;
+      const ay = sy + (ey - sy) * prog;
+      ctx.translate(ax, ay);
+      ctx.rotate(ang);
+      ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.95;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.4 * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4 * s, -5.5 * s);
+      ctx.lineTo(4 * s, 0);
+      ctx.lineTo(-4 * s, 5.5 * s);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  for (const p of cur.pads) {
+    const pt = toScreen(arena, p.nx, p.ny);
+    const rad = p.r * minDim;
+    const isNext = nextPad?.id === p.id;
+    const col = p.stepped ? '#7ee07a' : p.swap === true ? '#5aa0ff' : '#d294ff';
+    ctx.fillStyle = p.stepped
+      ? 'rgba(24,58,28,0.62)'
+      : p.swap === true
+        ? windowless
+          ? 'rgba(14,28,54,0.78)'
+          : 'rgba(90,160,255,0.24)'
+        : windowless
+          ? `rgba(28,10,48,${0.72 + 0.14 * pulse})`
+          : `rgba(185,120,255,${0.2 + 0.14 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = p.stepped ? 1.8 : isNext ? 3 : 2;
+    ctx.stroke();
+    if (!p.stepped) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,216,104,0.75)';
+      ctx.lineWidth = 1.4 * s;
+      ctx.setLineDash([3 * s, 3 * s]);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, rad * 0.56, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drawDaggerGlyph(ctx, pt.x, pt.y - 2 * s, rad * 0.62, col);
+      ctx.restore();
+      const sub = p.swap === true ? '⇄' : cur.pads.length > 1 ? String(p.id) : '도약';
+      drawText(ctx, sub, pt.x, pt.y + rad * 0.68, 10.5 * s, '#f6e4ff', 'center', true, 'middle', 13);
+    } else {
+      drawText(ctx, '✓', pt.x, pt.y + 1, 14 * s, '#7ee07a', 'center', true, 'middle', 17);
+    }
+  }
+
+  ctx.fillStyle = '#e8c4ff';
+  ctx.beginPath();
+  ctx.moveTo(rPt.x, rPt.y - 10 * s);
+  ctx.lineTo(rPt.x + 8 * s, rPt.y);
+  ctx.lineTo(rPt.x, rPt.y + 10 * s);
+  ctx.lineTo(rPt.x - 8 * s, rPt.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+}
+
 /** 실전 던전(노-윈도우) 상단 콤팩트 플로팅 배지 + 남은 시간 바 */
 function drawMeleeWindowlessHeader(
   ctx: CanvasRenderingContext2D,
@@ -594,17 +939,19 @@ function drawMeleeWindowlessHeader(
   title: string,
   accent: string,
   remain: number,
+  cutoff: number,
+  perfectAlive: boolean,
   urgent: boolean,
   pulse: number,
 ): void {
-  const pillW = Math.min(arena.w - 16 * s, 320 * s);
+  const pillW = Math.min(arena.w - 16 * s, 336 * s);
   const pillH = 22 * s;
   const pillX = arena.x + (arena.w - pillW) / 2;
   const pillY = arena.y;
   ctx.fillStyle = 'rgba(12,10,8,0.68)';
   roundRect(ctx, pillX, pillY, pillW, pillH, 11 * s);
   ctx.fill();
-  ctx.strokeStyle = urgent ? `rgba(255,90,90,${0.7 + 0.3 * pulse})` : accent;
+  ctx.strokeStyle = urgent ? `rgba(255,90,90,${0.7 + 0.3 * pulse})` : perfectAlive && remain >= cutoff ? '#ffd24a' : accent;
   ctx.lineWidth = 1.4;
   roundRect(ctx, pillX, pillY, pillW, pillH, 11 * s);
   ctx.stroke();
@@ -612,10 +959,7 @@ function drawMeleeWindowlessHeader(
   const barW = pillW - 22 * s;
   const barX = pillX + 11 * s;
   const barY = pillY + pillH - 4 * s;
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fillRect(barX, barY, barW, 2.6 * s);
-  ctx.fillStyle = urgent ? '#ff5a5a' : accent;
-  ctx.fillRect(barX, barY, barW * remain, 2.6 * s);
+  drawPerfectTimerBar(ctx, barX, barY, barW, 2.6 * s, remain, cutoff, perfectAlive, urgent, accent);
 }
 
 /** 근거리 3직업 전용 수행형 방어 오버레이 렌더링 (전사 방패 박스 · 바바리안 정면 가로베기 · 도적 그림자 스텝) */
@@ -653,33 +997,33 @@ export function drawMeleeDefenseOverlay(
     ctx.stroke();
   }
 
-  // 상단 안내 + 남은 시간 바
+  const cutoff = meleePerfectCutoff(cur);
+  const perfectAlive = cur.mistakes === 0 && !cur.keyAssisted;
+  const errSuffix = cur.mistakes > 0 ? ' · ✕ 오조작' : '';
+  // 상단 안내 + 남은 시간 바 (황금 눈금 안 정밀 완수 = Perfect)
   const title =
     cur.classId === 'warrior'
       ? c.type === 'swap'
-        ? '🛡 방패 스왑 막기 · 파란 박스로 이동 또는 R'
+        ? `🛡 방패 스왑 막기 · 파란 박스 중앙 또는 R${errSuffix}`
         : cur.boxes.length > 1
-          ? `🛡 연속 방패 막기 · 1→${cur.boxes.length} 박스 통과`
-          : '🛡 방패 각도 막기 · 방패를 황금 박스로 드래그'
+          ? `🛡 연속 방패 막기 · 1→${cur.boxes.length} 중앙 통과${errSuffix}`
+          : `🛡 방패 각도 막기 · 황금 박스 중앙으로 드래그${errSuffix}`
       : cur.classId === 'barbarian'
         ? c.type === 'swap'
-          ? '⚔ 스왑 가로베기 · 화살표 방향으로 파란 선 베기 또는 R'
-          : `⚔ 정면 가로베기 · 화살표 방향으로 붉은 선 ${cur.slashes.length}줄 베기`
+          ? `⚔ 스왑 가로베기 · 화살표 중앙 베기 또는 R${errSuffix}`
+          : `⚔ 정면 가로베기 · 화살표 중앙 ${cur.slashes.length}줄 베기${errSuffix}`
         : c.type === 'swap'
-          ? '🗡 그림자 스왑 · 파란 발판 밟기 또는 R'
-          : `🗡 그림자 스텝 · 보라 사각지대 ${cur.pads.length}곳 밟기`;
+          ? `🗡 그림자 도약 · 안전 단검 ⇄ 클릭 또는 R${errSuffix}`
+          : `🗡 그림자 도약 · 공격 바깥 보라 단검 ${cur.pads.length}곳 클릭${errSuffix}`;
   if (windowless) {
-    drawMeleeWindowlessHeader(ctx, arena, s, title, accent, remain, urgent, pulse);
+    drawMeleeWindowlessHeader(ctx, arena, s, title, accent, remain, cutoff, perfectAlive, urgent, pulse);
   } else {
     drawText(ctx, fit(ctx, title, arena.w - 22 * s, 11.5 * s, true, false, 14), arena.x + arena.w / 2, arena.y + 12 * s, 11.5 * s, accent, 'center', true, 'middle', 14);
     const barX = arena.x + 12 * s;
     const barY = arena.y + 22 * s;
     const barW = arena.w - 24 * s;
     const barH = 4 * s;
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(barX, barY, barW, barH);
-    ctx.fillStyle = urgent ? '#ff5a5a' : accent;
-    ctx.fillRect(barX, barY, barW * remain, barH);
+    drawPerfectTimerBar(ctx, barX, barY, barW, barH, remain, cutoff, perfectAlive, urgent, accent);
   }
 
   const minDim = effMinDim(arena);
@@ -732,6 +1076,16 @@ export function drawMeleeDefenseOverlay(
       ctx.lineWidth = isNext ? 2.6 : 1.5;
       roundRect(ctx, pt.x - rad, pt.y - rad, rad * 2, rad * 2, 8 * s);
       ctx.stroke();
+      if (!b.done && isNext) {
+        const cr = rad * 0.56;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,236,156,0.75)';
+        ctx.lineWidth = 1.4 * s;
+        ctx.setLineDash([3 * s, 3 * s]);
+        roundRect(ctx, pt.x - cr, pt.y - cr, cr * 2, cr * 2, 5 * s);
+        ctx.stroke();
+        ctx.restore();
+      }
       const label = b.done ? '✓' : b.swap === true ? '⇄' : cur.boxes.length > 1 ? String(b.id) : '🛡';
       drawText(ctx, label, pt.x, pt.y + 1, 16 * s, col, 'center', true, 'middle', 20);
     }
@@ -881,65 +1235,18 @@ export function drawMeleeDefenseOverlay(
       ctx.restore();
     }
   } else {
-    // 도적 그림자 스텝: 중앙 붉은 적 공격 위험 띠 + 외곽 보라색 사각지대 발판
+    drawRogueShadowLeap(ctx, arena, cur, minDim, s, pulse, realMs, windowless);
+  }
+
+  // 오조작 붉은 ✕ 플래시
+  for (const mf of cur.missFlashes) {
+    const age = realMs - mf.at;
+    if (age >= 360) continue;
+    const a = 1 - age / 360;
     ctx.save();
-    ctx.fillStyle = `rgba(220,45,65,${0.14 + 0.08 * pulse})`;
-    ctx.beginPath();
-    ctx.ellipse(arena.x + arena.w * 0.5, arena.y + arena.h * 0.56, arena.w * 0.24, arena.h * 0.34, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,90,90,0.45)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    drawText(ctx, '위험', arena.x + arena.w * 0.5, arena.y + arena.h * 0.56, 10.5 * s, 'rgba(255,140,140,0.75)', 'center', true, 'middle', 12);
+    ctx.globalAlpha = a * 0.9;
+    drawText(ctx, '✕', mf.x, mf.y, 16 * s, '#ff5a5a', 'center', true, 'middle', 20);
     ctx.restore();
-
-    for (const img of cur.afterimages) {
-      const age = realMs - img.at;
-      if (age > 450) continue;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, 0.55 * (1 - age / 450));
-      ctx.fillStyle = '#b978ff';
-      ctx.beginPath();
-      ctx.arc(img.x, img.y, 11 * s, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    for (const p of cur.pads) {
-      const pt = toScreen(arena, p.nx, p.ny);
-      const rad = p.r * minDim;
-      const col = p.stepped ? '#7ee07a' : p.swap === true ? '#5aa0ff' : '#c98aff';
-      ctx.fillStyle = p.stepped
-        ? 'rgba(24,58,28,0.62)'
-        : p.swap === true
-          ? windowless
-            ? 'rgba(14,28,54,0.72)'
-            : 'rgba(90,160,255,0.2)'
-          : windowless
-            ? `rgba(28,12,46,${0.66 + 0.12 * pulse})`
-            : `rgba(185,120,255,${0.16 + 0.12 * pulse})`;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = col;
-      ctx.lineWidth = p.stepped ? 1.8 : 2.6;
-      ctx.stroke();
-      const label = p.stepped ? '✓' : p.swap === true ? '⇄' : cur.pads.length > 1 ? String(p.id) : '스텝';
-      drawText(ctx, label, pt.x, pt.y + 1, 13 * s, col, 'center', true, 'middle', 16);
-    }
-
-    const rPt = toScreen(arena, cur.rogueX, cur.rogueY);
-    ctx.fillStyle = '#e8c4ff';
-    ctx.beginPath();
-    ctx.moveTo(rPt.x, rPt.y - 10 * s);
-    ctx.lineTo(rPt.x + 8 * s, rPt.y);
-    ctx.lineTo(rPt.x, rPt.y + 10 * s);
-    ctx.lineTo(rPt.x - 8 * s, rPt.y);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
   }
 
   ctx.restore();
