@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 ba5f99a (v0.66). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 20378줄
+# neon-context-02-render.txt · 코드 기준 커밋 f2632ec (v0.67). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 20498줄
 
 
 ===== FILE: src/render/castleImages.ts (91줄) =====
@@ -94,7 +94,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3306줄) =====
+===== FILE: src/render/combat.ts (3364줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -158,6 +158,8 @@ export interface CombatView {
   pressed: { index: number; at: number } | null;
   /** 전사 승리의 일격 차징 진행률 (0~1, 누르고 있는 동안) */
   warriorCharge?: number;
+  /** 전사 승리의 일격 차징 중 현재 포인터 좌표 (원 중심→포인터 가이드 선용) */
+  warriorChargePos?: { x: number; y: number } | null;
   /** 미니 전투 행동 피드 (C안 · 왼쪽 3~4줄) */
   feed?: readonly CombatFeedEntry[];
   /** 중앙 레인 위 "방금 결과" 1.2초 배너 (D안) */
@@ -517,15 +519,20 @@ export function rogueGroggySpots(w: number, h: number, state: GameState): RogueS
   }));
 }
 
-/** 전사 그로기 '승리의 일격' 차징 원의 화면 좌표 (그리기와 판정 공유) */
-export function warriorChargeCircle(w: number, h: number, state: GameState): { cx: number; cy: number; r: number; size: number } | null {
+/** 전사 그로기 '승리의 일격' 차징 원의 화면 좌표 및 이탈 발동 반경 (그리기와 판정 공유) */
+export function warriorChargeCircle(w: number, h: number, state: GameState): { cx: number; cy: number; r: number; exitR: number; size: number } | null {
   const enc = state.encounter;
   if (enc === null || state.hero.classId !== 'warrior') return null;
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return null;
   const L = combatLayout(w, h);
   const g = enemyGeom(L, h, enc.distance);
-  return { cx: g.cx, cy: g.ground - g.size * 0.48, r: Math.max(UI.touch ? 40 : 34, g.size * 0.23), size: g.size };
+  const r = Math.max(UI.touch ? 42 : 36, Math.min(58 * L.s, g.size * 0.23));
+  const minCy = L.topBar.y + L.topBar.h + r + 14 * L.s;
+  const maxCy = Math.min(L.distance.y, L.lane.y) - r - 14 * L.s;
+  const rawCy = g.ground - g.size * 0.48;
+  const cy = maxCy > minCy ? Math.max(minCy, Math.min(maxCy, rawCy)) : rawCy;
+  return { cx: g.cx, cy, r, exitR: r * 1.12, size: g.size };
 }
 
 /** 바바리안 그로기 '두개골 분쇄' 상단→하단 수직 긋기 가이드 좌표 */
@@ -891,7 +898,7 @@ function drawEnemies(
           ? '원을 눌러 약점 찌르기! (정중앙일수록 추가 피해)'
           : cls === 'warrior'
             ? UI.touch
-              ? '원을 꾹 눌러 차징한 뒤 그어서 승리의 일격!'
+              ? '원 안을 꾹 눌러 차징한 뒤 원 밖으로 그어 승리의 일격!'
               : '원을 좌클릭 꾹 눌러 차징 후 드래그!'
             : cls === 'barbarian'
               ? UI.touch
@@ -1805,29 +1812,57 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
       ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ch);
       ctx.stroke();
     }
+    // 차징 중일 때: 이탈 경계선(exitR) 점선 원 + 현재 드래그 연결선 표시
+    if (charging) {
+      ctx.save();
+      ctx.setLineDash([5 * s, 4 * s]);
+      ctx.strokeStyle = maxReady ? '#ffffff' : 'rgba(255,224,112,0.85)';
+      ctx.lineWidth = 2 * s;
+      ctx.beginPath();
+      ctx.arc(wc.cx, wc.cy, wc.exitR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const ptr = view.warriorChargePos;
+      if (ptr !== undefined && ptr !== null) {
+        ctx.strokeStyle = maxReady ? '#ffffff' : '#ffd24a';
+        ctx.lineWidth = 3 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(wc.cx, wc.cy);
+        ctx.lineTo(ptr.x, ptr.y);
+        ctx.stroke();
+        ctx.fillStyle = '#fff5cc';
+        ctx.beginPath();
+        ctx.arc(ptr.x, ptr.y, 4.5 * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     // 안쪽 라벨
     if (charging) {
-      text(ctx, maxReady ? 'MAX!' : `${Math.round(ch * 100)}%`, cx, cy - 6 * s, 16 * s, maxReady ? '#ffffff' : '#ffd24a', 'center', true, 'middle', 22);
-      text(ctx, '그어라 →', cx, cy + 12 * s, 10.5 * s, '#fff2c4', 'center', true, 'middle', 14);
+      text(ctx, maxReady ? 'MAX!' : `${Math.round(ch * 100)}%`, cx, cy - 7 * s, 16 * s, maxReady ? '#ffffff' : '#ffd24a', 'center', true, 'middle', 22);
+      text(ctx, '원 밖으로 →', cx, cy + 12 * s, 10 * s, '#fff2c4', 'center', true, 'middle', 13);
     } else {
       text(ctx, '꾹 누르기', cx, cy - 7 * s, 12.5 * s, '#ffd24a', 'center', true, 'middle', 16);
-      text(ctx, '후에 긋기 →', cx, cy + 10 * s, 10 * s, '#ece0c2', 'center', true, 'middle', 13);
+      text(ctx, '원 밖으로 →', cx, cy + 10 * s, 10 * s, '#ece0c2', 'center', true, 'middle', 13);
     }
-    // 차징 중 긋기 유도 화살표
-    if (charging && ch >= 0.2) {
-      const slide = ((now % 650) / 650) * 28 * s;
-      const ax = cx + R + 12 * s + slide;
+    // 차징 중 원 밖 이탈 유도 화살표 (좌·우 바깥 방향)
+    if (charging) {
+      const slide = ((now % 620) / 620) * 24 * s;
       ctx.strokeStyle = maxReady ? '#ffffff' : '#ffd24a';
       ctx.lineWidth = 3 * s;
       ctx.lineCap = 'round';
       ctx.globalAlpha = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(ax - 14 * s, cy);
-      ctx.lineTo(ax + 6 * s, cy);
-      ctx.moveTo(ax - 2 * s, cy - 8 * s);
-      ctx.lineTo(ax + 6 * s, cy);
-      ctx.lineTo(ax - 2 * s, cy + 8 * s);
-      ctx.stroke();
+      for (const dirSign of [1, -1] as const) {
+        const ax = wc.cx + dirSign * (wc.exitR + 10 * s + slide);
+        ctx.beginPath();
+        ctx.moveTo(ax - dirSign * 12 * s, wc.cy);
+        ctx.lineTo(ax + dirSign * 6 * s, wc.cy);
+        ctx.moveTo(ax - dirSign * 1 * s, wc.cy - 7 * s);
+        ctx.lineTo(ax + dirSign * 6 * s, wc.cy);
+        ctx.lineTo(ax - dirSign * 1 * s, wc.cy + 7 * s);
+        ctx.stroke();
+      }
     }
     ctx.restore();
     return;
@@ -2258,18 +2293,41 @@ function drawSlingParryWidget(
       ctx.restore();
     }
   }
-  // 1. 은은한 점선 유도선 (일반 던전만 표시, 나이트메어는 쐐기와 목표 원 윤곽만 표시)
-  if (showGuideLine) {
+  // 1. 은은한 점선 유도선 + 긋기(swipe) 방향 이동 화살표
+  if (showGuideLine || c.type === 'swipe') {
     ctx.save();
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.28 + close * 0.14;
-    ctx.lineWidth = 2 * s;
-    ctx.setLineDash([5 * s, 5 * s]);
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(angle) * (coreR + 4 * s), cy + Math.sin(angle) * (coreR + 4 * s));
-    ctx.lineTo(sockX - Math.cos(angle) * (sockR + 4 * s), sockY - Math.sin(angle) * (sockR + 4 * s));
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const sx = cx + Math.cos(angle) * (coreR + 4 * s);
+    const sy = cy + Math.sin(angle) * (coreR + 4 * s);
+    const ex = sockX - Math.cos(angle) * (sockR + 4 * s);
+    const ey = sockY - Math.sin(angle) * (sockR + 4 * s);
+    if (showGuideLine) {
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.3 + close * 0.16;
+      ctx.lineWidth = 2 * s;
+      ctx.setLineDash([5 * s, 5 * s]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (c.type === 'swipe') {
+      const prog = (realMs % 680) / 680;
+      const ax = sx + (ex - sx) * prog;
+      const ay = sy + (ey - sy) * prog;
+      ctx.translate(ax, ay);
+      ctx.rotate(angle);
+      ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.92;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6 * s;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4 * s, -6 * s);
+      ctx.lineTo(4 * s, 0);
+      ctx.lineTo(-4 * s, 6 * s);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -9438,7 +9496,7 @@ export function drawLobbyBg(ctx: CanvasRenderingContext2D, w: number, h: number,
 }
 
 
-===== FILE: src/render/meleeDefense.ts (819줄) =====
+===== FILE: src/render/meleeDefense.ts (881줄) =====
 // 근거리 3직업 전용 수행형 방어 시스템 (방향 2: 리듬 타이밍 대기 완전 제거).
 // - 전사 (warrior): 「방패 각도 막기」 — 중앙 방패 코어를 목표 가드 박스로 끌어다 넣으면 즉시 완벽 방어 (다단은 1→2→3 연속 통과)
 // - 바바리안 (barbarian): 「정면 가로베기」 — 화면에 그어지는 적의 붉은 공격 궤적선(1~3개)을 드래그로 가로질러 베어 끊어내면 즉시 완벽 쳐내기
@@ -10065,8 +10123,8 @@ export function drawMeleeDefenseOverlay(
           : '🛡 방패 각도 막기 · 방패를 황금 박스로 드래그'
       : cur.classId === 'barbarian'
         ? c.type === 'swap'
-          ? '⚔ 스왑 가로베기 · 파란 선 베기 또는 R'
-          : `⚔ 정면 가로베기 · 붉은 궤적 ${cur.slashes.length}줄 베어 끊기`
+          ? '⚔ 스왑 가로베기 · 화살표 방향으로 파란 선 베기 또는 R'
+          : `⚔ 정면 가로베기 · 화살표 방향으로 붉은 선 ${cur.slashes.length}줄 베기`
         : c.type === 'swap'
           ? '🗡 그림자 스왑 · 파란 발판 밟기 또는 R'
           : `🗡 그림자 스텝 · 보라 사각지대 ${cur.pads.length}곳 밟기`;
@@ -10172,21 +10230,83 @@ export function drawMeleeDefenseOverlay(
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
-        // 가로베기 방향 십자 안내
+        // 가로베기 파훼 방향 화살표 가이드 (궤적에 수직으로 가로지르는 명확한 시작→끝 화살표)
         const dx = p2.x - p1.x;
         const dy = p2.y - p1.y;
         const len = Math.max(1, Math.hypot(dx, dy));
-        const nx = (-dy / len) * 20 * s;
-        const ny = (dx / len) * 20 * s;
-        ctx.setLineDash([4 * s, 3 * s]);
-        ctx.strokeStyle = '#ffd27a';
-        ctx.lineWidth = 1.8 * s;
+        let ux = -dy / len;
+        let uy = dx / len;
+        // 직관적인 긋기 방향 통일: 수평 성분 우세 시 좌→우, 수직 성분 우세 시 위→아래
+        if (Math.abs(ux) >= Math.abs(uy)) {
+          if (ux < 0) {
+            ux = -ux;
+            uy = -uy;
+          }
+        } else if (uy < 0) {
+          ux = -ux;
+          uy = -uy;
+        }
+        const halfSpan = Math.max(28 * s, Math.min(42 * s, minDim * 0.32));
+        const sx = mx - ux * halfSpan;
+        const sy = my - uy * halfSpan;
+        const ex = mx + ux * halfSpan;
+        const ey = my + uy * halfSpan;
+        const ang = Math.atan2(uy, ux);
+        const guideCol = sl.swap === true ? '#9ad2ff' : '#ffd86b';
+
+        // 점선 절단 가이드 선
+        ctx.setLineDash([5 * s, 4 * s]);
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 2.4 * s;
         ctx.beginPath();
-        ctx.moveTo(mx - nx, my - ny);
-        ctx.lineTo(mx + nx, my + ny);
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 시작점 원
+        ctx.fillStyle = guideCol;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.6 * s, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 끝점 선명한 채움 화살촉(▶)
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#fff5cc';
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 1.6 * s;
+        ctx.beginPath();
+        ctx.moveTo(8 * s, 0);
+        ctx.lineTo(-6 * s, -6.5 * s);
+        ctx.lineTo(-3 * s, 0);
+        ctx.lineTo(-6 * s, 6.5 * s);
+        ctx.closePath();
+        ctx.fill();
         ctx.stroke();
         ctx.restore();
-        drawText(ctx, sl.swap === true ? '⇄' : '✂', mx, my, 13 * s, '#fff0c4', 'center', true, 'middle', 16);
+
+        // 시작→끝으로 반복 이동하는 긋기 셰브론 애니메이션
+        const prog = ((realMs + sl.id * 180) % 720) / 720;
+        const ax = sx + (ex - sx) * prog;
+        const ay = sy + (ey - sy) * prog;
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(ang);
+        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.95;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.6 * s;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-4 * s, -6 * s);
+        ctx.lineTo(4 * s, 0);
+        ctx.lineTo(-4 * s, 6 * s);
+        ctx.stroke();
+        ctx.restore();
+        ctx.restore();
+        drawText(ctx, sl.swap === true ? '⇄' : '✂', sx - ux * 9 * s, sy - uy * 9 * s, 11 * s, '#fff0c4', 'center', true, 'middle', 14);
       }
     }
     if (cur.slashTrail.length >= 2) {
@@ -19851,8 +19971,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     groggy: {
       wait: '무력화를 모두 깎아 적을 그로기로 만들면 피니시 시연이 뜹니다!',
-      ready: '그로기! 황금 원을 꾹 눌러 차징한 뒤 오른쪽으로 그어 승리의 일격!',
-      demoLabel: '꾹 누르기 → 오른쪽 긋기!',
+      ready: '그로기! 황금 원 안을 꾹 눌러 차징한 뒤 원 밖으로 그어 승리의 일격!',
+      demoLabel: '원 안 꾹 누르기 → 원 밖으로!',
     },
   },
   barbarian: {

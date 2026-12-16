@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 ba5f99a (v0.66). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 5451줄
+# neon-context-04-rest.txt · 코드 기준 커밋 f2632ec (v0.67). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 22개 · 5462줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -869,14 +869,14 @@ export const CRATES: Record<CrateTier, CrateDef> = {
     cost: 350,
     color: '#6fe08a',
     desc: '던전 보급대에서 회수한 장비 상자. 초·중반 장비 보강용.',
-    oddsText: '흔함 38% · 희귀 40% · 매우 희귀 18% · 전설적 3.5% · 유일한 0.5% · 유물 0.015%',
+    oddsText: '흔함 38% · 희귀 40% · 매우 희귀 17.95% · 전설적 3.5% · 유일한 0.5% · 유물 0.05%',
     weights: [
       ['common', 38000],
       ['uncommon', 40000],
-      ['rare', 17985],
+      ['rare', 17950],
       ['legendary', 3500],
       ['unique', 500],
-      ['artifact', 15],
+      ['artifact', 50],
     ],
   },
   blackmarket: {
@@ -885,13 +885,13 @@ export const CRATES: Record<CrateTier, CrateDef> = {
     cost: 900,
     color: '#b87dff',
     desc: '밀수업자가 엄선한 고급 장비 상자. 매우 희귀~전설적 주력.',
-    oddsText: '희귀 32% · 매우 희귀 42% · 전설적 20.5% · 유일한 5.5% · 유물 0.03%',
+    oddsText: '희귀 32% · 매우 희귀 42% · 전설적 20.35% · 유일한 5.5% · 유물 0.15%',
     weights: [
       ['uncommon', 32000],
       ['rare', 42000],
-      ['legendary', 20470],
+      ['legendary', 20350],
       ['unique', 5500],
-      ['artifact', 30],
+      ['artifact', 150],
     ],
   },
   abyss: {
@@ -900,12 +900,12 @@ export const CRATES: Record<CrateTier, CrateDef> = {
     cost: 2200,
     color: '#ff6454',
     desc: '심층에서 빼돌린 최상급 금고. 유일한·전용 유물 도전용.',
-    oddsText: '매우 희귀 34% · 전설적 43.9% · 유일한 22% · 전용 유물 0.1%',
+    oddsText: '매우 희귀 34% · 전설적 43.7% · 유일한 22% · 전용 유물 0.3%',
     weights: [
       ['rare', 34000],
-      ['legendary', 43900],
+      ['legendary', 43700],
       ['unique', 22000],
-      ['artifact', 100],
+      ['artifact', 300],
     ],
   },
 };
@@ -3996,7 +3996,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (756줄) =====
+===== FILE: src/patchNotes.ts (767줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -4008,6 +4008,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.67',
+    date: '2026-12-16',
+    title: '개편 2/6: 암시장 상자·잠긴 방 금고 유물 확률 보정 · 전사 그로기 차징 원 판정 수정 · 가로베기 방향 화살표 추가',
+    items: [
+      '골드 공방 암시장 상자 3종의 유물 드랍 확률을 A안으로 조정했다(일반 보급 350G 0.05% · 암시장 고급 900G 0.15% · 심연의 밀수 상자 2,200G 0.3%)',
+      '나이트메어 던전의 잠긴 방 금고에서도 낮은 확률(0.5%)로 전용 유물이 드랍되도록 보강했다(일반 던전 및 그 외 일반 드랍처 0% 유지)',
+      '전사 그로기 「승리의 일격」에서 원 안을 눌러도 인식이 누락되던 버그(완료된 방어 체크 잔여 틱 간섭 및 원 위치 클램프)를 수정하고, 원 안에서 차징한 뒤 차징 원 바깥으로 드래그해 벗어나면 정확히 발동되도록 개편했다',
+      '바바리안 「정면 가로베기」와 긋기 공격 패턴의 파훼선 위에 시작점·채움 화살촉·이동 셰브론 방향 화살표 가이드를 추가해 어느 방향으로 그어 끊어야 할지 직관적으로 보이도록 개선했다',
+    ],
+  },
   {
     version: '0.66',
     date: '2026-12-16',
