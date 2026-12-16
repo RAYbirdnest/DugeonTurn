@@ -275,8 +275,18 @@ function drawMaterialBoard(ctx: CanvasRenderingContext2D, r: Rect, info: Hideout
     const cr = { x: r.x + inner + col * (cw + gap), y: y + row * (ch + gap), w: cw, h: ch };
     const cnt = info.mats[id] ?? 0;
     panel(ctx, cr, { tone: 'inset', accent: cnt > 0 ? 'rgba(201,160,82,0.45)' : undefined });
+    const isz = Math.max(18, Math.min(cr.h - 6, 26 * s));
+    const ic: Rect = { x: cr.x + 6 * s, y: cr.y + (cr.h - isz) / 2, w: isz, h: isz };
+    ctx.save();
+    ctx.globalAlpha = cnt > 0 ? 1 : 0.36;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, id, false, 1.5);
+    ctx.restore();
+    const tx = ic.x + ic.w + 6 * s;
     const name = ITEM_BASES[id]?.name ?? id;
-    txt(ctx, fit(ctx, name, cr.w - 46 * s, fs, cnt > 0, false, fMax), cr.x + 8 * s, cr.y + cr.h / 2, fs, cnt > 0 ? T.text : T.textFaint, { bold: cnt > 0, baseline: 'middle', maxPx: fMax });
+    txt(ctx, fit(ctx, name, Math.max(24, cr.x + cr.w - 42 * s - tx), fs, cnt > 0, false, fMax), tx, cr.y + cr.h / 2, fs, cnt > 0 ? T.text : T.textFaint, { bold: cnt > 0, baseline: 'middle', maxPx: fMax });
     txt(ctx, `${cnt}개`, cr.x + cr.w - 8 * s, cr.y + cr.h / 2, fs, cnt > 0 ? T.goldHi : T.textFaint, { align: 'right', bold: cnt > 0, baseline: 'middle', maxPx: fMax });
   });
 }

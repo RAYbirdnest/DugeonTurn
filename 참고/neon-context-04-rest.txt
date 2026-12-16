@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 5a7c1ed (v0.79). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 6081줄
+# neon-context-04-rest.txt · 코드 기준 커밋 71c91a6 (v0.80). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 6102줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -853,7 +853,7 @@ export function todayKey(now = new Date()): string {
 }
 
 
-===== FILE: src/duel.ts (103줄) =====
+===== FILE: src/duel.ts (113줄) =====
 // 결투장 (비동기 고스트): 상대가 올려 둔 결투 카드(직업·장비·점수)로 고스트를 만들어 싸운다.
 // 내 장비로 싸우고 소모품은 없다. 아이템을 잃거나 얻지 않고, 결투 점수(엘로)와 전적만 바뀐다.
 // 점수는 지금은 클라이언트가 계산한다 (서버 검증은 Cloud Functions 도입 후).
@@ -888,15 +888,25 @@ function heroOf(card: Pick<DuelCard, 'classId' | 'loadout'>): ReturnType<typeof 
 }
 
 const statCache = new Map<string, CardStats>();
+const statRefCache = new WeakMap<object, Map<ClassId, CardStats>>();
 
 export function cardStats(card: Pick<DuelCard, 'classId' | 'loadout'>): CardStats {
+  const byCls = statRefCache.get(card.loadout);
+  const fast = byCls?.get(card.classId);
+  if (fast !== undefined) return fast;
   const key = JSON.stringify([card.classId, card.loadout]);
-  const hit = statCache.get(key);
-  if (hit !== undefined) return hit;
-  const h = heroOf(card);
-  const st = { hp: h.maxHp, armorPct: h.gear.armorPct, equipCost: h.gear.equipCost, weapon: WEAPONS[h.weapons[0]].name };
-  if (statCache.size > 200) statCache.clear();
-  statCache.set(key, st);
+  let st = statCache.get(key);
+  if (st === undefined) {
+    const h = heroOf(card);
+    st = { hp: h.maxHp, armorPct: h.gear.armorPct, equipCost: h.gear.equipCost, weapon: WEAPONS[h.weapons[0]].name };
+    if (statCache.size > 200) statCache.clear();
+    statCache.set(key, st);
+  }
+  if (byCls !== undefined) {
+    byCls.set(card.classId, st);
+  } else {
+    statRefCache.set(card.loadout, new Map([[card.classId, st]]));
+  }
   return st;
 }
 
@@ -4467,7 +4477,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (902줄) =====
+===== FILE: src/patchNotes.ts (913줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -4479,6 +4489,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.80',
+    date: '2026-12-17',
+    title: '3차 렌더링·메모리 최적화 & 거래·은신처 재료 아이콘 · 스탯창 보스제작/각인 요약 보완',
+    items: [
+      '공통 UI 위젯(패널·버튼·탭·목록 줄·게이지·구분선·토스트)에 정수 좌표 선형 그라디언트 캐시(gradV/gradH3)를 적용해 전 화면에서 매 프레임 반복되던 그라디언트 객체 할당을 대폭 절감했다',
+      '인벤토리 아이템 타일의 등급별 바닥 빛과 로비 홈 영웅 발밑 빛, 탐험 쓰러짐/저주의 안개 비네트를 오프스크린 텍스처 캐시로 전환하고, 결투장 cardStats()에 WeakMap 빠른 경로를 추가해 매 프레임 JSON 직렬화를 제거했다',
+      '손그림 아이템 일러스트가 빠져 있던 거래 탭(경매장 목록·상세창 대형 쇼케이스 프레임·1:1 거래 창고/제안 목록)과 은신처 「재료」 현황판(13종 재료 카드)에 손그림 아이콘을 일괄 적용했다',
+      '창고·장비 스탯창의 특수 옵션 요약 카드와 호버/탭 툴팁에 장착 중인 보스 테마 제작 장비 전용 특성과 대장간 +3 몬스터 재료 특성 각인 요약을 추가하고, 창고 목록에도 ✦ 각인 배지를 통일 표시했다',
+    ],
+  },
   {
     version: '0.79',
     date: '2026-12-17',

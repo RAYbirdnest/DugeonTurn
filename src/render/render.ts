@@ -611,18 +611,49 @@ function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: Exp
   });
 }
 
+let downedVigCache: HTMLCanvasElement | null = null;
+function getDownedVigTex(): HTMLCanvasElement | null {
+  if (downedVigCache !== null) return downedVigCache;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const rg = g.createRadialGradient(32, 32, 12, 32, 32, 46);
+  rg.addColorStop(0, 'rgba(40,0,0,0.25)');
+  rg.addColorStop(1, 'rgba(60,0,0,0.75)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 64, 64);
+  downedVigCache = c;
+  return c;
+}
+
+let fogVigCache: HTMLCanvasElement | null = null;
+function getFogVigTex(): HTMLCanvasElement | null {
+  if (fogVigCache !== null) return fogVigCache;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const rg = g.createRadialGradient(32, 32, 14, 32, 32, 44);
+  rg.addColorStop(0, 'rgba(0,0,0,0)');
+  rg.addColorStop(1, 'rgba(170,32,145,1)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 64, 64);
+  fogVigCache = c;
+  return c;
+}
+
 /** 내가 쓰러졌을 때: 붉게 어두워지고, 남은 시간과 살리는 진행 */
 function drawDownedOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): void {
   const me = state.party?.[state.me] ?? null;
   const down = me?.downTicks ?? downedTicksOf(state);
   const revive = me?.revive ?? reviveOf(state);
-  ctx.save();
-  const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.2, w / 2, h / 2, Math.max(w, h) * 0.7);
-  g.addColorStop(0, 'rgba(40,0,0,0.25)');
-  g.addColorStop(1, 'rgba(60,0,0,0.75)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
+  const dv = getDownedVigTex();
+  if (dv !== null) ctx.drawImage(dv, 0, 0, w, h);
   const pulse = 1 + 0.04 * Math.sin(info.realMs / 200);
   txt(ctx, '쓰러졌다', w / 2, h * 0.28, 30 * pulse, '#ff8a72', { align: 'center', bold: true, title: true, shadow: true });
   txt(ctx, `파티원이 옆에서 5초 가만히 있으면 살아난다 · 남은 시간 ${Math.ceil((down * TICK_MS) / 1000)}초`, w / 2, h * 0.28 + 44, 14, '#ffd6c8', { align: 'center', bold: true, shadow: true });
@@ -1303,11 +1334,13 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.setLineDash([]);
     }
     if (isInFog(state, hero.x, hero.y)) {
-      const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.65);
-      vig.addColorStop(0, 'rgba(0,0,0,0)');
-      vig.addColorStop(1, `rgba(170,32,145,${0.25 + 0.15 * Math.sin(info.realMs / 150)})`);
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, w, h);
+      const fv = getFogVigTex();
+      if (fv !== null) {
+        ctx.save();
+        ctx.globalAlpha = 0.25 + 0.15 * Math.sin(info.realMs / 150);
+        ctx.drawImage(fv, 0, 0, w, h);
+        ctx.restore();
+      }
     }
     ctx.restore();
   }

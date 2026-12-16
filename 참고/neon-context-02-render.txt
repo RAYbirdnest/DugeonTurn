@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 5a7c1ed (v0.79). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 23142줄
+# neon-context-02-render.txt · 코드 기준 커밋 71c91a6 (v0.80). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 23299줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -4920,7 +4920,7 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
 }
 
 
-===== FILE: src/render/hideout.ts (940줄) =====
+===== FILE: src/render/hideout.ts (950줄) =====
 // 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료 | 🔨 대장간]), 오른쪽은 훈련 스킬 10종(2페이지).
 import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
@@ -5198,8 +5198,18 @@ function drawMaterialBoard(ctx: CanvasRenderingContext2D, r: Rect, info: Hideout
     const cr = { x: r.x + inner + col * (cw + gap), y: y + row * (ch + gap), w: cw, h: ch };
     const cnt = info.mats[id] ?? 0;
     panel(ctx, cr, { tone: 'inset', accent: cnt > 0 ? 'rgba(201,160,82,0.45)' : undefined });
+    const isz = Math.max(18, Math.min(cr.h - 6, 26 * s));
+    const ic: Rect = { x: cr.x + 6 * s, y: cr.y + (cr.h - isz) / 2, w: isz, h: isz };
+    ctx.save();
+    ctx.globalAlpha = cnt > 0 ? 1 : 0.36;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, id, false, 1.5);
+    ctx.restore();
+    const tx = ic.x + ic.w + 6 * s;
     const name = ITEM_BASES[id]?.name ?? id;
-    txt(ctx, fit(ctx, name, cr.w - 46 * s, fs, cnt > 0, false, fMax), cr.x + 8 * s, cr.y + cr.h / 2, fs, cnt > 0 ? T.text : T.textFaint, { bold: cnt > 0, baseline: 'middle', maxPx: fMax });
+    txt(ctx, fit(ctx, name, Math.max(24, cr.x + cr.w - 42 * s - tx), fs, cnt > 0, false, fMax), tx, cr.y + cr.h / 2, fs, cnt > 0 ? T.text : T.textFaint, { bold: cnt > 0, baseline: 'middle', maxPx: fMax });
     txt(ctx, `${cnt}개`, cr.x + cr.w - 8 * s, cr.y + cr.h / 2, fs, cnt > 0 ? T.goldHi : T.textFaint, { align: 'right', bold: cnt > 0, baseline: 'middle', maxPx: fMax });
   });
 }
@@ -5862,7 +5872,7 @@ export function hitHideout(
 }
 
 
-===== FILE: src/render/inventory.ts (1913줄) =====
+===== FILE: src/render/inventory.ts (1958줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -5895,13 +5905,13 @@ import {
 import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, luckDropBonusPct, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { ARTIFACTS, artifactOf } from '../sim/artifacts';
-import { enhanceLevelOf, infusionOf } from '../sim/forge';
+import { enhanceLevelOf, forgeCraftOfBase, infusionOf } from '../sim/forge';
 import { JEWEL_SETS } from '../sim/sets';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, chip, divider, drawLineBlock, fit, font, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
+import { button, chip, divider, drawLineBlock, fit, font, gradV, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
 
 export type InvSel =
   | { where: 'container'; itemId: number }
@@ -6522,24 +6532,40 @@ export function drawRarityFx(ctx: CanvasRenderingContext2D, r: Rect, rarity: Rar
   }
 }
 
+const tileGlowCache = new Map<string, HTMLCanvasElement>();
+
+function tileGlowTex(fill0: string): HTMLCanvasElement | null {
+  const hit = tileGlowCache.get(fill0);
+  if (hit !== undefined) return hit;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const rg = g.createRadialGradient(32, 42, 2, 32, 42, 44);
+  rg.addColorStop(0, fill0);
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 64, 64);
+  if (tileGlowCache.size >= 32) tileGlowCache.clear();
+  tileGlowCache.set(fill0, c);
+  return c;
+}
+
 /** 가방 칸의 아이템: 등급색 테두리 + 칸 비율 맞춤형 손그림 일러스트, 레어 이상은 안쪽 빛, 소모품은 개수 */
 function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, selected: boolean, s: number, now: number, alpha = 1, rot = false): void {
   ctx.save();
   ctx.globalAlpha = alpha;
   const isGoldItem = item.baseId === 'goldPouch' || item.baseId === 'dungeonGold';
   const color = isGoldItem ? '#f6dc96' : RARITY_COLOR[item.rarity];
-  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  g.addColorStop(0, isGoldItem ? '#3b2e16' : '#2e261d');
-  g.addColorStop(1, isGoldItem ? '#1e160a' : '#17130e');
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradV(ctx, r.y, r.h, isGoldItem ? '#3b2e16' : '#2e261d', isGoldItem ? '#1e160a' : '#17130e');
   roundRect(ctx, r.x, r.y, r.w, r.h, 3);
   ctx.fill();
-  // 등급색 바닥 빛
-  const glow = ctx.createRadialGradient(r.x + r.w / 2, r.y + r.h * 0.65, 2, r.x + r.w / 2, r.y + r.h * 0.65, Math.max(r.w, r.h) * 0.7);
-  glow.addColorStop(0, isGoldItem ? 'rgba(246,220,150,0.22)' : item.rarity === 'plain' ? 'rgba(200,190,170,0.08)' : `${color}40`);
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(r.x, r.y, r.w, r.h);
+  // 등급색 바닥 빛 (64×64 오프스크린 텍스처 캐시)
+  const glowCol = isGoldItem ? 'rgba(246,220,150,0.22)' : item.rarity === 'plain' ? 'rgba(200,190,170,0.08)' : `${color}40`;
+  const glowTex = tileGlowTex(glowCol);
+  if (glowTex !== null) ctx.drawImage(glowTex, r.x, r.y, r.w, r.h);
   drawRarityFx(ctx, r, item.rarity, now);
   ctx.strokeStyle = color;
   ctx.lineWidth = selected ? 2.5 : item.rarity === 'artifact' || item.rarity === 'named' ? 1.8 : 1.3;
@@ -6873,7 +6899,12 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       }
       const topMax = Math.max(9, Math.floor(rr.h * 0.36));
       const subMax = Math.max(8, Math.floor(rr.h * 0.28));
-      text(ctx, fit(ctx, itemTitle(it), Math.max(16, rr.w - 48 * s), 12 * s, true, false, topMax), rr.x + 40 * s, rr.y + 4 * s, 12 * s, color, 'left', true, 'top', topMax);
+      const inf = infusionOf(it);
+      const infW = inf !== null ? 48 * s : 0;
+      text(ctx, fit(ctx, itemTitle(it), Math.max(16, rr.w - 48 * s - infW), 12 * s, true, false, topMax), rr.x + 40 * s, rr.y + 4 * s, 12 * s, color, 'left', true, 'top', topMax);
+      if (inf !== null) {
+        text(ctx, `✦${inf.short}`, rr.x + rr.w - 8 * s, rr.y + 4 * s, 10 * s, inf.color, 'right', true, 'top', subMax);
+      }
       text(ctx, fit(ctx, `${isConsumable(it) ? `${stackCount(it)}개 · ` : ''}가치 ${itemValue(it)}`, Math.max(16, rr.w - 48 * s), 10 * s, true, false, subMax), rr.x + 40 * s, rr.y + rr.h - fontPx(10 * s, subMax) - 3 * s, 10 * s, T.textSub, 'left', true, 'top', subMax);
       ctx.restore();
       return;
@@ -6985,6 +7016,26 @@ function collectGearOptLines(state: GameState): string[] {
   if (g.activeSet !== null && g.activeSet !== undefined) {
     const sd = JEWEL_SETS[g.activeSet];
     out.push(`★ ${sd.name} 3세트 (${sd.effectName}): ${sd.effectDesc}`);
+  }
+  const seenCraft = new Set<string>();
+  const infCounts = new Map<string, { name: string; desc: string; count: number }>();
+  for (const sl of EQUIP_SLOTS) {
+    const it = state.equipment[sl];
+    if (it === null) continue;
+    const cf = forgeCraftOfBase(it.baseId);
+    if (cf !== null && !seenCraft.has(cf.baseId)) {
+      seenCraft.add(cf.baseId);
+      out.push(`★ [보스 제작] ${cf.traitName} (${cf.bossName}): ${cf.traitDesc}`);
+    }
+    const inf = infusionOf(it);
+    if (inf !== null) {
+      const prev = infCounts.get(inf.id);
+      if (prev !== undefined) prev.count++;
+      else infCounts.set(inf.id, { name: inf.name, desc: inf.desc, count: 1 });
+    }
+  }
+  for (const entry of infCounts.values()) {
+    out.push(`✦ [각인] ${entry.name}${entry.count > 1 ? ` ×${entry.count}` : ''}: ${entry.desc}`);
   }
   if (g.judgeMs > 0) out.push(`판정 여유 +${g.judgeMs}ms`);
   if (g.counterPct > 0) out.push(`반격 피해 +${g.counterPct}%`);
@@ -7211,11 +7262,15 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       const hasOpts = uniq.length > 0;
       const artCnt = (g.artifacts ?? []).length;
       const setDef = g.activeSet !== null && g.activeSet !== undefined ? JEWEL_SETS[g.activeSet] : null;
-      const specialCnt = artCnt + (setDef !== null ? 1 : 0);
+      const craftCnt = uniq.filter((ln) => ln.startsWith('★ [보스 제작]')).length;
+      const infCnt = uniq.filter((ln) => ln.startsWith('✦ [각인]')).length;
+      const specialCnt = artCnt + (setDef !== null ? 1 : 0) + craftCnt + infCnt;
       const optOnly = uniq.slice(specialCnt);
       const badges: string[] = [];
       if (artCnt > 0) badges.push(`유물 ${artCnt}종`);
       if (setDef !== null) badges.push(`${setDef.name} 3세트`);
+      if (craftCnt > 0) badges.push(`보스제작 ${craftCnt}`);
+      if (infCnt > 0) badges.push(`각인 ${infCnt}`);
       if (optOnly.length > 0) badges.push(`옵션 ${optOnly.length}개`);
       const summary =
         specialCnt > 0
@@ -8482,7 +8537,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2194줄) =====
+===== FILE: src/render/lobby.ts (2209줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -8521,7 +8576,7 @@ import { PARTY_MAX } from '../online/socialTypes';
 import { GUEST_HOME_BANNER, GUEST_MAX_LEVEL, GUEST_STASH_CAP } from '../guestPolicy';
 import { NIGHTMARE_FEE } from '../profile';
 import { megaphoneIcon } from './news';
-import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
+import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, gradV, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
 
 export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options';
 /** 숫자 키로 바로 가는 화면 */
@@ -8591,6 +8646,24 @@ export interface ChromeInfo {
 
 
 let shownGold = -1;
+
+let homeHeroGlowCache: HTMLCanvasElement | null = null;
+function getHomeHeroGlowTex(): HTMLCanvasElement | null {
+  if (homeHeroGlowCache !== null) return homeHeroGlowCache;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const rg = g.createRadialGradient(64, 64, 6, 64, 64, 64);
+  rg.addColorStop(0, 'rgba(224,160,80,0.22)');
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 128, 128);
+  homeHeroGlowCache = c;
+  return c;
+}
 
 let brandIconImg: HTMLImageElement | null = null;
 let brandIconLoaded = false;
@@ -8676,10 +8749,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   const s = L.s;
   if (!drawLobbyBg(ctx, w, h, info.now)) drawBackdrop(ctx, w, h);
   // 위쪽 띠
-  const g = ctx.createLinearGradient(0, 0, 0, L.top);
-  g.addColorStop(0, 'rgba(30,24,18,0.96)');
-  g.addColorStop(1, 'rgba(14,11,8,0.96)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradV(ctx, 0, L.top, 'rgba(30,24,18,0.96)', 'rgba(14,11,8,0.96)');
   ctx.fillRect(0, 0, w, L.top);
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   ctx.fillRect(0, L.top, w, 4);
@@ -9300,12 +9370,12 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   const fr = H.face;
   const fs = fr.w;
   const fy = fr.y;
-  // 발밑 빛
-  const glow = ctx.createRadialGradient(C.x + C.w / 2, fy + fs * 0.6, fs * 0.1, C.x + C.w / 2, fy + fs * 0.6, fs * 1.1);
-  glow.addColorStop(0, 'rgba(224,160,80,0.22)');
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(C.x, fy - fs * 0.3, C.w, fs * 1.9);
+  // 발밑 빛 (128×128 오프스크린 텍스처 캐시)
+  const gTex = getHomeHeroGlowTex();
+  if (gTex !== null) {
+    const gr = fs * 1.1;
+    ctx.drawImage(gTex, C.x + C.w / 2 - gr, fy + fs * 0.6 - gr, gr * 2, gr * 2);
+  }
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
 
@@ -16357,7 +16427,7 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1502줄) =====
+===== FILE: src/render/render.ts (1535줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
@@ -16971,18 +17041,49 @@ function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: Exp
   });
 }
 
+let downedVigCache: HTMLCanvasElement | null = null;
+function getDownedVigTex(): HTMLCanvasElement | null {
+  if (downedVigCache !== null) return downedVigCache;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const rg = g.createRadialGradient(32, 32, 12, 32, 32, 46);
+  rg.addColorStop(0, 'rgba(40,0,0,0.25)');
+  rg.addColorStop(1, 'rgba(60,0,0,0.75)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 64, 64);
+  downedVigCache = c;
+  return c;
+}
+
+let fogVigCache: HTMLCanvasElement | null = null;
+function getFogVigTex(): HTMLCanvasElement | null {
+  if (fogVigCache !== null) return fogVigCache;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const rg = g.createRadialGradient(32, 32, 14, 32, 32, 44);
+  rg.addColorStop(0, 'rgba(0,0,0,0)');
+  rg.addColorStop(1, 'rgba(170,32,145,1)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 64, 64);
+  fogVigCache = c;
+  return c;
+}
+
 /** 내가 쓰러졌을 때: 붉게 어두워지고, 남은 시간과 살리는 진행 */
 function drawDownedOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): void {
   const me = state.party?.[state.me] ?? null;
   const down = me?.downTicks ?? downedTicksOf(state);
   const revive = me?.revive ?? reviveOf(state);
-  ctx.save();
-  const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.2, w / 2, h / 2, Math.max(w, h) * 0.7);
-  g.addColorStop(0, 'rgba(40,0,0,0.25)');
-  g.addColorStop(1, 'rgba(60,0,0,0.75)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
+  const dv = getDownedVigTex();
+  if (dv !== null) ctx.drawImage(dv, 0, 0, w, h);
   const pulse = 1 + 0.04 * Math.sin(info.realMs / 200);
   txt(ctx, '쓰러졌다', w / 2, h * 0.28, 30 * pulse, '#ff8a72', { align: 'center', bold: true, title: true, shadow: true });
   txt(ctx, `파티원이 옆에서 5초 가만히 있으면 살아난다 · 남은 시간 ${Math.ceil((down * TICK_MS) / 1000)}초`, w / 2, h * 0.28 + 44, 14, '#ffd6c8', { align: 'center', bold: true, shadow: true });
@@ -17663,11 +17764,13 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.setLineDash([]);
     }
     if (isInFog(state, hero.x, hero.y)) {
-      const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.65);
-      vig.addColorStop(0, 'rgba(0,0,0,0)');
-      vig.addColorStop(1, `rgba(170,32,145,${0.25 + 0.15 * Math.sin(info.realMs / 150)})`);
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, w, h);
+      const fv = getFogVigTex();
+      if (fv !== null) {
+        ctx.save();
+        ctx.globalAlpha = 0.25 + 0.15 * Math.sin(info.realMs / 150);
+        ctx.drawImage(fv, 0, 0, w, h);
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
@@ -20675,7 +20778,7 @@ export function drawSpellCircle(
 }
 
 
-===== FILE: src/render/theme.ts (1099줄) =====
+===== FILE: src/render/theme.ts (1109줄) =====
 // 다크 판타지 UI 테마와 공통 위젯. 모든 화면이 같은 패널·버튼·탭·칩을 써서 한 결로 보이게 한다.
 // 그을린 석재 바탕 + 청동 테두리 + 금빛 강조. 제목은 명조 계열(Gowun Batang), 본문은 고딕.
 //
@@ -21089,10 +21192,7 @@ export function drawToasts(ctx: CanvasRenderingContext2D, w: number, top: number
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     roundRect(ctx, r.x + 1, r.y + 3, r.w, r.h, 6);
     ctx.fill();
-    const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-    g.addColorStop(0, '#2a2219');
-    g.addColorStop(1, '#17120d');
-    ctx.fillStyle = g;
+    ctx.fillStyle = gradV(ctx, r.y, r.h, '#2a2219', '#17120d');
     roundRect(ctx, r.x, r.y, r.w, r.h, 6);
     ctx.fill();
     ctx.strokeStyle = st.bar;
@@ -21181,11 +21281,7 @@ function corners(ctx: CanvasRenderingContext2D, r: Rect, color: string): void {
 
 /** 금빛 구분선. 왼쪽에 작은 마름모 */
 export function divider(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color: string = T.bronze, diamond = true): void {
-  const g = ctx.createLinearGradient(x, 0, x + w, 0);
-  g.addColorStop(0, color);
-  g.addColorStop(0.6, 'rgba(168,131,76,0.25)');
-  g.addColorStop(1, 'rgba(168,131,76,0)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradH3(ctx, x, w, color, 0.6, 'rgba(168,131,76,0.25)', 'rgba(168,131,76,0)');
   ctx.fillRect(x + (diamond ? 8 : 0), Math.round(y), w - (diamond ? 8 : 0), 1);
   if (!diamond) return;
   ctx.fillStyle = color;
@@ -21221,25 +21317,17 @@ export function panel(ctx: CanvasRenderingContext2D, r: Rect, o: PanelOpts = {})
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.fillRect(r.x + 2, r.y + 3, r.w, r.h);
   }
-  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  if (tone === 'inset') {
-    g.addColorStop(0, 'rgba(9,7,5,0.94)');
-    g.addColorStop(1, 'rgba(17,14,11,0.94)');
-  } else if (tone === 'raised') {
-    g.addColorStop(0, '#2e261c');
-    g.addColorStop(1, '#1b1611');
-  } else {
-    g.addColorStop(0, 'rgba(36,29,22,0.97)');
-    g.addColorStop(1, 'rgba(21,17,13,0.97)');
-  }
-  ctx.fillStyle = g;
+  const [pc0, pc1] =
+    tone === 'inset'
+      ? ['rgba(9,7,5,0.94)', 'rgba(17,14,11,0.94)']
+      : tone === 'raised'
+        ? ['#2e261c', '#1b1611']
+        : ['rgba(36,29,22,0.97)', 'rgba(21,17,13,0.97)'];
+  ctx.fillStyle = gradV(ctx, r.y, r.h, pc0, pc1);
   ctx.fillRect(r.x, r.y, r.w, r.h);
   texture(ctx, r);
   if (tone === 'inset') {
-    const sh = ctx.createLinearGradient(0, r.y, 0, r.y + 12);
-    sh.addColorStop(0, 'rgba(0,0,0,0.55)');
-    sh.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = sh;
+    ctx.fillStyle = gradV(ctx, r.y, 12, 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0)');
     ctx.fillRect(r.x, r.y, r.w, Math.min(12, r.h));
   }
   ctx.lineWidth = 1;
@@ -21354,15 +21442,8 @@ export function button(ctx: CanvasRenderingContext2D, r: Rect, label: string, o:
     roundRect(ctx, R.x + 1, R.y + 2, R.w, R.h, rad);
     ctx.fill();
   }
-  const g = ctx.createLinearGradient(0, R.y, 0, R.y + R.h);
-  if (pressed || o.active === true) {
-    g.addColorStop(0, pal.bot);
-    g.addColorStop(1, pal.top);
-  } else {
-    g.addColorStop(0, hover ? pal.hoverTop : pal.top);
-    g.addColorStop(1, pal.bot);
-  }
-  ctx.fillStyle = g;
+  const down = pressed || o.active === true;
+  ctx.fillStyle = gradV(ctx, R.y, R.h, down ? pal.bot : hover ? pal.hoverTop : pal.top, down ? pal.top : pal.bot);
   roundRect(ctx, R.x, R.y, R.w, R.h, rad);
   ctx.fill();
   if (!pressed && o.active !== true) {
@@ -21470,15 +21551,7 @@ export function tabs(ctx: CanvasRenderingContext2D, rects: readonly Rect[], labe
     const hover = over && ptr.mouse && !ptr.down;
     const pressed = over && ptr.down;
     ctx.save();
-    const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-    if (on) {
-      g.addColorStop(0, '#3a2f22');
-      g.addColorStop(1, '#201912');
-    } else {
-      g.addColorStop(0, hover ? 'rgba(58,47,35,0.9)' : 'rgba(34,28,21,0.75)');
-      g.addColorStop(1, 'rgba(18,14,11,0.75)');
-    }
-    ctx.fillStyle = g;
+    ctx.fillStyle = gradV(ctx, r.y, r.h, on ? '#3a2f22' : hover ? 'rgba(58,47,35,0.9)' : 'rgba(34,28,21,0.75)', on ? '#201912' : 'rgba(18,14,11,0.75)');
     roundRect(ctx, r.x, r.y + (pressed ? 1 : 0), r.w, r.h, 4);
     ctx.fill();
     ctx.strokeStyle = on ? 'rgba(201,160,82,0.85)' : o.highlight === i ? T.ok : hover ? 'rgba(201,160,82,0.5)' : 'rgba(110,86,58,0.45)';
@@ -21503,11 +21576,7 @@ export function tabs(ctx: CanvasRenderingContext2D, rects: readonly Rect[], labe
   ctx.fillStyle = T.gold;
   ctx.fillRect(x - 2, y - 2, w + 4, 5);
   ctx.globalAlpha = 1;
-  const g = ctx.createLinearGradient(x, 0, x + w, 0);
-  g.addColorStop(0, 'rgba(246,220,150,0.2)');
-  g.addColorStop(0.5, T.goldHi);
-  g.addColorStop(1, 'rgba(246,220,150,0.2)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradH3(ctx, x, w, 'rgba(246,220,150,0.2)', 0.5, T.goldHi, 'rgba(246,220,150,0.2)');
   ctx.fillRect(x, y, w, 2);
   ctx.restore();
 }
@@ -21541,15 +21610,15 @@ export function rowPlate(ctx: CanvasRenderingContext2D, r: Rect, o: { selected?:
   const over = hot(r);
   const hover = over && ptr.mouse && !ptr.down;
   ctx.save();
-  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  if (o.selected === true) {
-    g.addColorStop(0, '#3d3122');
-    g.addColorStop(1, '#271f16');
-  } else {
-    g.addColorStop(0, hover ? '#2f271d' : o.dim === true ? 'rgba(22,18,14,0.9)' : '#241d16');
-    g.addColorStop(1, hover ? '#211a13' : o.dim === true ? 'rgba(16,13,10,0.9)' : '#19140f');
-  }
-  ctx.fillStyle = g;
+  const [rc0, rc1] =
+    o.selected === true
+      ? ['#3d3122', '#271f16']
+      : hover
+        ? ['#2f271d', '#211a13']
+        : o.dim === true
+          ? ['rgba(22,18,14,0.9)', 'rgba(16,13,10,0.9)']
+          : ['#241d16', '#19140f'];
+  ctx.fillStyle = gradV(ctx, r.y, r.h, rc0, rc1);
   roundRect(ctx, r.x, r.y, r.w, r.h, 3);
   ctx.fill();
   if (o.accent !== undefined) {
@@ -21581,10 +21650,7 @@ export function meter(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
     ctx.fillStyle = 'rgba(255,240,220,0.55)';
     ctx.fillRect(x + 1, y + 1, Math.max(0, (w - 2) * lag), h - 2);
   }
-  const g = ctx.createLinearGradient(0, y, 0, y + h);
-  g.addColorStop(0, color);
-  g.addColorStop(1, shade(color));
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradV(ctx, y, h, color, shade(color));
   ctx.fillRect(x + 1, y + 1, Math.max(0, (w - 2) * shown), h - 2);
   if (h >= 5) {
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
@@ -21596,6 +21662,53 @@ export function meter(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
   ctx.strokeStyle = 'rgba(120,95,62,0.45)';
   ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
   ctx.restore();
+}
+
+let gradCtx: CanvasRenderingContext2D | null = null;
+const gradVCache = new Map<string, CanvasGradient>();
+const gradHCache = new Map<string, CanvasGradient>();
+
+function ensureGradCtx(ctx: CanvasRenderingContext2D): void {
+  if (gradCtx !== ctx) {
+    gradCtx = ctx;
+    gradVCache.clear();
+    gradHCache.clear();
+  }
+}
+
+/** 수직 2스톱 선형 그라디언트 캐시 (정수 픽셀 양자화 · 매 프레임 GC 할당 제거) */
+export function gradV(ctx: CanvasRenderingContext2D, y: number, h: number, c0: string, c1: string): CanvasGradient {
+  ensureGradCtx(ctx);
+  const iy = Math.round(y);
+  const ih = Math.max(1, Math.round(h));
+  const key = `${iy}:${ih}:${c0}:${c1}`;
+  let g = gradVCache.get(key);
+  if (g === undefined) {
+    g = ctx.createLinearGradient(0, iy, 0, iy + ih);
+    g.addColorStop(0, c0);
+    g.addColorStop(1, c1);
+    if (gradVCache.size >= 256) gradVCache.clear();
+    gradVCache.set(key, g);
+  }
+  return g;
+}
+
+/** 수평 3스톱 선형 그라디언트 캐시 (구분선·탭 하이라이트용) */
+function gradH3(ctx: CanvasRenderingContext2D, x: number, w: number, c0: string, p1: number, c1: string, c2: string): CanvasGradient {
+  ensureGradCtx(ctx);
+  const ix = Math.round(x);
+  const iw = Math.max(1, Math.round(w));
+  const key = `${ix}:${iw}:${c0}:${p1}:${c1}:${c2}`;
+  let g = gradHCache.get(key);
+  if (g === undefined) {
+    g = ctx.createLinearGradient(ix, 0, ix + iw, 0);
+    g.addColorStop(0, c0);
+    g.addColorStop(p1, c1);
+    g.addColorStop(1, c2);
+    if (gradHCache.size >= 128) gradHCache.clear();
+    gradHCache.set(key, g);
+  }
+  return g;
 }
 
 const shadeCache = new Map<string, string>();
@@ -21776,19 +21889,21 @@ export function fadeIn(ctx: CanvasRenderingContext2D, r: Rect, startedAt: number
 }
 
 
-===== FILE: src/render/trade.ts (531줄) =====
+===== FILE: src/render/trade.ts (575줄) =====
 // 로비 거래 탭: [경매장 | 1:1 거래]. 서버(Firebase)와 Google 로그인이 필요하다.
 // 경매장: 사기(올라온 매물) · 팔기(창고 물건을 즉시 구매가로 등록) · 내 물건(내리기·대금 받기).
 // 1:1 거래: 코드로 신청 → 수락 → 양쪽이 창고 물건·골드를 제안 → 확정(창고에서 빠져 거래에 맡겨짐) → 둘 다 확정하면 서로 받는다.
 import { AUCTION_FEE_PCT, leftText, LISTING_DAYS, listingExpired } from '../online/config';
 import type { Account, Listing, Trade } from '../online/online';
 import { CATEGORIES, CATEGORY_LABEL, inCategory, type ItemCategory } from '../sim/inventory';
+import { infusionOf } from '../sim/forge';
 import { itemLines, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Item } from '../sim/types';
 import { drawButton } from './inventory';
+import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
-import { chip, coin, divider, drawLineBlock, fit, panel, rowPlate, T as TH, tabs, txt } from './theme';
+import { chip, coin, divider, drawLineBlock, fit, panel, roundRect, rowPlate, T as TH, tabs, txt } from './theme';
 
 export type TradeFilter = ItemCategory;
 const FILTERS: readonly TradeFilter[] = CATEGORIES;
@@ -22031,9 +22146,18 @@ function drawList(ctx: CanvasRenderingContext2D, T: TL, rows: readonly Row[], ui
     const r = rowRect(T, i);
     const sel = ui.sel === row.key;
     rowPlate(ctx, r, { selected: sel, accent: row.color });
-    const rightW = Math.min(r.w * 0.45, 190 * s);
+    const isz = Math.max(18, Math.min(r.h - 6, 26 * s));
+    const ic: Rect = { x: r.x + 7, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, row.item.baseId, false, 1.5, row.item.artifactId);
+    const inf = infusionOf(row.item);
+    const titleStr = inf !== null ? `${row.title} ✦${inf.short}` : row.title;
+    const tx = ic.x + ic.w + 7;
+    const rightW = Math.min(r.w * 0.42, 180 * s);
     const rowMax = Math.max(10, Math.floor(r.h - 10));
-    text(ctx, fit(ctx, row.title, r.w - rightW - 24, 12 * s, true, false, rowMax), r.x + 12, r.y + r.h / 2 + 1, 12 * s, row.color, 'left', true, 'middle', rowMax);
+    text(ctx, fit(ctx, titleStr, Math.max(24, r.x + r.w - rightW - 14 - tx), 12 * s, true, false, rowMax), tx, r.y + r.h / 2 + 1, 12 * s, row.color, 'left', true, 'middle', rowMax);
     text(ctx, fit(ctx, row.right, rightW, 11 * s, true, false, rowMax), r.x + r.w - 10, r.y + r.h / 2 + 1, 11 * s, TH.goldHi, 'right', true, 'middle', rowMax);
   });
   if (rows.length === 0) text(ctx, empty, T.list.x + T.list.w / 2, T.list.y + 30, 13 * s, TH.textFaint, 'center');
@@ -22052,14 +22176,33 @@ function drawItemDetail(ctx: CanvasRenderingContext2D, T: TL, item: Item | null,
     extra.forEach((ln, i) => text(ctx, fit(ctx, ln, r.w - 24, 12 * s), r.x + 12, r.y + 12 + i * 18 * s, 12 * s, TH.textDim));
     return;
   }
-  const dMax = 18;
-  txt(ctx, fit(ctx, itemTitle(item), r.w - 24, 15 * s, true, true, dMax), r.x + 12, r.y + 10, 15 * s, RARITY_COLOR[item.rarity], { bold: true, title: true, maxPx: dMax });
-  const divY = r.y + 10 + fontPx(15 * s, dMax) + 5 * s;
-  divider(ctx, r.x + 12, divY, r.w * 0.5, RARITY_COLOR[item.rarity]);
-  const lines = [...itemLines(item), ...extra];
+  const rCol = RARITY_COLOR[item.rarity];
   const maxY = T.buttons[0].y - 6;
+  const availH = Math.max(40, maxY - (r.y + 10));
+  const showIcon = r.w >= 180 && availH >= 56;
+  const iconSz = showIcon ? Math.round(Math.max(44, Math.min(72 * s, availH - 8, r.w * 0.24))) : 0;
+  if (showIcon) {
+    const ic: Rect = { x: r.x + 10, y: r.y + 10, w: iconSz, h: iconSz };
+    ctx.save();
+    ctx.fillStyle = 'rgba(16,12,9,0.94)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
+    ctx.fill();
+    drawItemIcon(ctx, ic, item.baseId, false, 4, item.artifactId);
+    ctx.strokeStyle = rCol;
+    ctx.lineWidth = 1.6;
+    roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 6);
+    ctx.stroke();
+    ctx.restore();
+  }
+  const tx = showIcon ? r.x + 10 + iconSz + 10 : r.x + 12;
+  const tw = Math.max(60, r.x + r.w - 12 - tx);
+  const dMax = 18;
+  txt(ctx, fit(ctx, itemTitle(item), tw, 15 * s, true, true, dMax), tx, r.y + 10, 15 * s, rCol, { bold: true, title: true, maxPx: dMax });
+  const divY = r.y + 10 + fontPx(15 * s, dMax) + 5 * s;
+  divider(ctx, tx, divY, Math.min(tw, r.w * 0.5), rCol);
+  const lines = [...itemLines(item), ...extra];
   const topY = divY + 6 * s;
-  drawLineBlock(ctx, lines, { x: r.x + 12, y: topY, w: r.w - 24, h: maxY - topY }, 11.5 * s, { first: TH.textSub, rest: '#f0e4c8', star: TH.goldHi, tail: extra.length, tailColor: TH.goldHi, boldFirst: true, boldRest: true });
+  drawLineBlock(ctx, lines, { x: tx, y: topY, w: tw, h: maxY - topY }, 11.5 * s, { first: TH.textSub, rest: '#f0e4c8', star: TH.goldHi, tail: extra.length, tailColor: TH.goldHi, boldFirst: true, boldRest: true });
 }
 
 function drawMarket(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: TradeInfo, now: number): void {
@@ -22148,7 +22291,14 @@ function drawDirect(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
     const r = colRow(T.colStash, T, i, 30);
     const on = offeredIds.has(it.id);
     rowPlate(ctx, r, { selected: on, accent: on ? TH.ok : RARITY_COLOR[it.rarity], dim: escrowed });
-    text(ctx, fit(ctx, `${on ? '✔ ' : ''}${itemTitle(it)}`, r.w - 18, 12 * s, true), r.x + 11, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
+    const isz = Math.max(16, Math.min(r.h - 6, 22 * s));
+    const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, it.baseId, false, 1.5, it.artifactId);
+    const tx = ic.x + ic.w + 6;
+    text(ctx, fit(ctx, `${on ? '✔ ' : ''}${itemTitle(it)}`, Math.max(20, r.x + r.w - 8 - tx), 12 * s, true), tx, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
   });
   const db = directButtons(T);
   if (pages > 1) {
@@ -22178,7 +22328,14 @@ function drawOffer(ctx: CanvasRenderingContext2D, T: TL, c: Rect, title: string,
   items.slice(0, maxRows).forEach((it, i) => {
     const r = colRow(c, T, i, 54 * s);
     rowPlate(ctx, r, { accent: RARITY_COLOR[it.rarity] });
-    text(ctx, fit(ctx, itemTitle(it), r.w - 18, 12 * s, true), r.x + 11, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
+    const isz = Math.max(16, Math.min(r.h - 6, 22 * s));
+    const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+    ctx.fill();
+    drawItemIcon(ctx, ic, it.baseId, false, 1.5, it.artifactId);
+    const tx = ic.x + ic.w + 6;
+    text(ctx, fit(ctx, itemTitle(it), Math.max(20, r.x + r.w - 8 - tx), 12 * s, true), tx, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
   });
   if (items.length > maxRows) text(ctx, `외 ${items.length - maxRows}개`, c.x + 10, c.y + 54 * s + maxRows * T.rowH, 11 * s, TH.textDim);
   if (items.length === 0 && gold === 0) text(ctx, '아직 없음', c.x + c.w / 2, c.y + 60 * s, 12 * s, TH.textFaint, 'center');

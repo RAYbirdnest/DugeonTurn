@@ -30,13 +30,13 @@ import {
 import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, luckDropBonusPct, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { ARTIFACTS, artifactOf } from '../sim/artifacts';
-import { enhanceLevelOf, infusionOf } from '../sim/forge';
+import { enhanceLevelOf, forgeCraftOfBase, infusionOf } from '../sim/forge';
 import { JEWEL_SETS } from '../sim/sets';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, chip, divider, drawLineBlock, fit, font, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
+import { button, chip, divider, drawLineBlock, fit, font, gradV, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
 
 export type InvSel =
   | { where: 'container'; itemId: number }
@@ -657,24 +657,40 @@ export function drawRarityFx(ctx: CanvasRenderingContext2D, r: Rect, rarity: Rar
   }
 }
 
+const tileGlowCache = new Map<string, HTMLCanvasElement>();
+
+function tileGlowTex(fill0: string): HTMLCanvasElement | null {
+  const hit = tileGlowCache.get(fill0);
+  if (hit !== undefined) return hit;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const rg = g.createRadialGradient(32, 42, 2, 32, 42, 44);
+  rg.addColorStop(0, fill0);
+  rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, 64, 64);
+  if (tileGlowCache.size >= 32) tileGlowCache.clear();
+  tileGlowCache.set(fill0, c);
+  return c;
+}
+
 /** 가방 칸의 아이템: 등급색 테두리 + 칸 비율 맞춤형 손그림 일러스트, 레어 이상은 안쪽 빛, 소모품은 개수 */
 function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, selected: boolean, s: number, now: number, alpha = 1, rot = false): void {
   ctx.save();
   ctx.globalAlpha = alpha;
   const isGoldItem = item.baseId === 'goldPouch' || item.baseId === 'dungeonGold';
   const color = isGoldItem ? '#f6dc96' : RARITY_COLOR[item.rarity];
-  const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  g.addColorStop(0, isGoldItem ? '#3b2e16' : '#2e261d');
-  g.addColorStop(1, isGoldItem ? '#1e160a' : '#17130e');
-  ctx.fillStyle = g;
+  ctx.fillStyle = gradV(ctx, r.y, r.h, isGoldItem ? '#3b2e16' : '#2e261d', isGoldItem ? '#1e160a' : '#17130e');
   roundRect(ctx, r.x, r.y, r.w, r.h, 3);
   ctx.fill();
-  // 등급색 바닥 빛
-  const glow = ctx.createRadialGradient(r.x + r.w / 2, r.y + r.h * 0.65, 2, r.x + r.w / 2, r.y + r.h * 0.65, Math.max(r.w, r.h) * 0.7);
-  glow.addColorStop(0, isGoldItem ? 'rgba(246,220,150,0.22)' : item.rarity === 'plain' ? 'rgba(200,190,170,0.08)' : `${color}40`);
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(r.x, r.y, r.w, r.h);
+  // 등급색 바닥 빛 (64×64 오프스크린 텍스처 캐시)
+  const glowCol = isGoldItem ? 'rgba(246,220,150,0.22)' : item.rarity === 'plain' ? 'rgba(200,190,170,0.08)' : `${color}40`;
+  const glowTex = tileGlowTex(glowCol);
+  if (glowTex !== null) ctx.drawImage(glowTex, r.x, r.y, r.w, r.h);
   drawRarityFx(ctx, r, item.rarity, now);
   ctx.strokeStyle = color;
   ctx.lineWidth = selected ? 2.5 : item.rarity === 'artifact' || item.rarity === 'named' ? 1.8 : 1.3;
@@ -1008,7 +1024,12 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       }
       const topMax = Math.max(9, Math.floor(rr.h * 0.36));
       const subMax = Math.max(8, Math.floor(rr.h * 0.28));
-      text(ctx, fit(ctx, itemTitle(it), Math.max(16, rr.w - 48 * s), 12 * s, true, false, topMax), rr.x + 40 * s, rr.y + 4 * s, 12 * s, color, 'left', true, 'top', topMax);
+      const inf = infusionOf(it);
+      const infW = inf !== null ? 48 * s : 0;
+      text(ctx, fit(ctx, itemTitle(it), Math.max(16, rr.w - 48 * s - infW), 12 * s, true, false, topMax), rr.x + 40 * s, rr.y + 4 * s, 12 * s, color, 'left', true, 'top', topMax);
+      if (inf !== null) {
+        text(ctx, `✦${inf.short}`, rr.x + rr.w - 8 * s, rr.y + 4 * s, 10 * s, inf.color, 'right', true, 'top', subMax);
+      }
       text(ctx, fit(ctx, `${isConsumable(it) ? `${stackCount(it)}개 · ` : ''}가치 ${itemValue(it)}`, Math.max(16, rr.w - 48 * s), 10 * s, true, false, subMax), rr.x + 40 * s, rr.y + rr.h - fontPx(10 * s, subMax) - 3 * s, 10 * s, T.textSub, 'left', true, 'top', subMax);
       ctx.restore();
       return;
@@ -1120,6 +1141,26 @@ function collectGearOptLines(state: GameState): string[] {
   if (g.activeSet !== null && g.activeSet !== undefined) {
     const sd = JEWEL_SETS[g.activeSet];
     out.push(`★ ${sd.name} 3세트 (${sd.effectName}): ${sd.effectDesc}`);
+  }
+  const seenCraft = new Set<string>();
+  const infCounts = new Map<string, { name: string; desc: string; count: number }>();
+  for (const sl of EQUIP_SLOTS) {
+    const it = state.equipment[sl];
+    if (it === null) continue;
+    const cf = forgeCraftOfBase(it.baseId);
+    if (cf !== null && !seenCraft.has(cf.baseId)) {
+      seenCraft.add(cf.baseId);
+      out.push(`★ [보스 제작] ${cf.traitName} (${cf.bossName}): ${cf.traitDesc}`);
+    }
+    const inf = infusionOf(it);
+    if (inf !== null) {
+      const prev = infCounts.get(inf.id);
+      if (prev !== undefined) prev.count++;
+      else infCounts.set(inf.id, { name: inf.name, desc: inf.desc, count: 1 });
+    }
+  }
+  for (const entry of infCounts.values()) {
+    out.push(`✦ [각인] ${entry.name}${entry.count > 1 ? ` ×${entry.count}` : ''}: ${entry.desc}`);
   }
   if (g.judgeMs > 0) out.push(`판정 여유 +${g.judgeMs}ms`);
   if (g.counterPct > 0) out.push(`반격 피해 +${g.counterPct}%`);
@@ -1346,11 +1387,15 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       const hasOpts = uniq.length > 0;
       const artCnt = (g.artifacts ?? []).length;
       const setDef = g.activeSet !== null && g.activeSet !== undefined ? JEWEL_SETS[g.activeSet] : null;
-      const specialCnt = artCnt + (setDef !== null ? 1 : 0);
+      const craftCnt = uniq.filter((ln) => ln.startsWith('★ [보스 제작]')).length;
+      const infCnt = uniq.filter((ln) => ln.startsWith('✦ [각인]')).length;
+      const specialCnt = artCnt + (setDef !== null ? 1 : 0) + craftCnt + infCnt;
       const optOnly = uniq.slice(specialCnt);
       const badges: string[] = [];
       if (artCnt > 0) badges.push(`유물 ${artCnt}종`);
       if (setDef !== null) badges.push(`${setDef.name} 3세트`);
+      if (craftCnt > 0) badges.push(`보스제작 ${craftCnt}`);
+      if (infCnt > 0) badges.push(`각인 ${infCnt}`);
       if (optOnly.length > 0) badges.push(`옵션 ${optOnly.length}개`);
       const summary =
         specialCnt > 0
