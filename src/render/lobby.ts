@@ -2139,12 +2139,12 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
 
   if (ui.merchant === 'jeweler') {
     const pages = Math.max(1, Math.ceil(JEWEL_RECIPES.length / M.rowsPerPage));
+    const page = Math.max(0, Math.min(ui.page, pages - 1));
     if (pages > 1) {
-      if (inRect(M.prev, x, y)) return { kind: 'page', delta: -1 };
-      if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
+      if (inRect(M.prev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : null;
+      if (inRect(M.next, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : null;
     }
     if (inRect(M.action, x, y)) return { kind: 'craft' };
-    const page = Math.min(ui.page, pages - 1);
     const start = page * M.rowsPerPage;
     for (let i = 0; i < M.rowsPerPage; i++) {
       const rec = JEWEL_RECIPES[start + i];
@@ -2163,8 +2163,13 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
     }
     return null;
   }
-  if (inRect(M.prev, x, y)) return { kind: 'page', delta: -1 };
-  if (inRect(M.next, x, y)) return { kind: 'page', delta: 1 };
+  const rows = rowsFor(state, ui, info);
+  const pages = Math.max(1, Math.ceil(rows.length / M.rowsPerPage));
+  const page = Math.max(0, Math.min(ui.page, pages - 1));
+  if (pages > 1) {
+    if (inRect(M.prev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : null;
+    if (inRect(M.next, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : null;
+  }
   if (inRect(M.action, x, y)) return ui.mode === 'buy' ? { kind: 'buy' } : { kind: 'sell' };
   if (ui.mode === 'sell' && inRect(M.extra, x, y)) return { kind: 'sellValuables' };
   if (ui.mode === 'buy') {
@@ -2173,8 +2178,7 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
     if (inRect(da, x, y)) return { kind: 'daily' };
   }
   if (inRect(M.questBtn, x, y)) return { kind: 'quest' };
-  const rows = rowsFor(state, ui, info);
-  const start = ui.page * M.rowsPerPage;
+  const start = page * M.rowsPerPage;
   for (let i = 0; i < M.rowsPerPage; i++) {
     const row = rows[start + i];
     if (row !== undefined && inRect(rowRectM(M, i), x, y)) return { kind: 'select', key: row.key };

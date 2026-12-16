@@ -1,6 +1,6 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
-import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { interactTarget } from '../sim/sim';
@@ -681,8 +681,13 @@ interface CarpetBounds {
   boss: boolean;
 }
 
-/** 저주받은 성: 보스방과 큰 방 중앙에만 이음새 없이 이어지는 금테 붉은 융단 영역을 계산한다 */
+let carpetCache: { seed: number; rooms: number; map: Map<number, CarpetBounds> } | null = null;
+
+/** 저주받은 성: 보스방과 큰 방 중앙에만 이음새 없이 이어지는 금테 붉은 융단 영역을 계산·캐시한다 */
 function castleCarpetMap(state: GameState): Map<number, CarpetBounds> {
+  if (carpetCache !== null && carpetCache.seed === state.seed && carpetCache.rooms === state.rooms.length) {
+    return carpetCache.map;
+  }
   const map = new Map<number, CarpetBounds>();
   let bossRoomId = -1;
   for (const m of state.monsters) {
@@ -698,8 +703,78 @@ function castleCarpetMap(state: GameState): Map<number, CarpetBounds> {
     if (r.w < 5 || r.h < 5) continue;
     map.set(r.id, { x0: r.x + 1, y0: r.y + 1, x1: r.x + r.w - 2, y1: r.y + r.h - 2, boss: isBoss });
   }
+  carpetCache = { seed: state.seed, rooms: state.rooms.length, map };
   return map;
 }
+
+const VIS_SPAN = LIGHT_RADIUS * 2 + 1;
+let visCache: { seed: number; hx: number; hy: number; doorHash: number; grid: Uint8Array } | null = null;
+
+/** 탐험 렌더 전용 시야 프레임 캐시: 영웅 위치·문 열림 상태가 같으면 LIGHT_RADIUS 반경 Raycast를 1회만 계산한다 */
+function exploreVisibleFn(state: GameState): (x: number, y: number) => boolean {
+  const hx = state.hero.x;
+  const hy = state.hero.y;
+  let doorHash = 0;
+  for (let dy = -LIGHT_RADIUS; dy <= LIGHT_RADIUS; dy++) {
+    const y = hy + dy;
+    if (y < 0 || y >= state.height) continue;
+    const row = y * state.width;
+    for (let dx = -LIGHT_RADIUS; dx <= LIGHT_RADIUS; dx++) {
+      const x = hx + dx;
+      if (x < 0 || x >= state.width) continue;
+      if (state.tiles[row + x] === TILE_DOOR) doorHash = ((doorHash * 31) ^ (row + x)) | 0;
+    }
+  }
+  if (visCache === null || visCache.seed !== state.seed || visCache.hx !== hx || visCache.hy !== hy || visCache.doorHash !== doorHash) {
+    const grid = visCache !== null ? visCache.grid : new Uint8Array(VIS_SPAN * VIS_SPAN);
+    grid.fill(0);
+    for (let dy = -LIGHT_RADIUS; dy <= LIGHT_RADIUS; dy++) {
+      const y = hy + dy;
+      if (y < 0 || y >= state.height) continue;
+      const gy = (dy + LIGHT_RADIUS) * VIS_SPAN;
+      for (let dx = -LIGHT_RADIUS; dx <= LIGHT_RADIUS; dx++) {
+        const x = hx + dx;
+        if (x < 0 || x >= state.width) continue;
+        if (isVisible(state, x, y)) grid[gy + dx + LIGHT_RADIUS] = 1;
+      }
+    }
+    visCache = { seed: state.seed, hx, hy, doorHash, grid };
+  }
+  const g = visCache.grid;
+  return (x: number, y: number): boolean => {
+    const dx = x - hx;
+    const dy = y - hy;
+    if (dx < -LIGHT_RADIUS || dx > LIGHT_RADIUS || dy < -LIGHT_RADIUS || dy > LIGHT_RADIUS) return false;
+    return g[(dy + LIGHT_RADIUS) * VIS_SPAN + (dx + LIGHT_RADIUS)] === 1;
+  };
+}
+
+let wallShadowCache: { h: number; bright: HTMLCanvasElement; dim: HTMLCanvasElement } | null = null;
+
+/** 북쪽 벽 아래 바닥 그림자용 1×H 오프스크린 텍스처 캐시 (매 프레임 타일마다 createLinearGradient 호출 제거) */
+function wallShadowStrip(shH: number, vis: boolean): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || shH <= 0) return null;
+  if (wallShadowCache === null || wallShadowCache.h !== shH) {
+    const make = (alpha: number): HTMLCanvasElement => {
+      const c = document.createElement('canvas');
+      c.width = 1;
+      c.height = shH;
+      const g = c.getContext('2d');
+      if (g !== null) {
+        const grad = g.createLinearGradient(0, 0, 0, shH);
+        grad.addColorStop(0, `rgba(0,0,0,${alpha})`);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 1, shH);
+      }
+      return c;
+    };
+    wallShadowCache = { h: shH, bright: make(0.44), dim: make(0.28) };
+  }
+  return vis ? wallShadowCache.bright : wallShadowCache.dim;
+}
+
+let torchGradCache: { ctx: CanvasRenderingContext2D; w: number; h: number; px: number; py: number; ts: number; grad: CanvasGradient } | null = null;
 
 /** 저주받은 성 연속 붉은 융단 한 칸: 바깥 경계 칸에만 금실 이중 테두리와 모서리 장식을 연결한다 */
 function drawCastleCarpetTile(ctx: CanvasRenderingContext2D, tx: number, ty: number, ts: number, x: number, y: number, b: CarpetBounds, vis: boolean): void {
@@ -808,6 +883,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const hero = state.hero;
   const isCastle = state.dungeonTheme === 'castle';
   const carpets = isCastle ? castleCarpetMap(state) : null;
+  const visAt = exploreVisibleFn(state);
+  const shH = Math.round(7 * UI.mapZoom);
   // 플레이어가 항상 화면 중앙에 오도록 카메라를 맞춘다
   const camX = hero.x * ts + ts / 2 - w / 2;
   const camY = hero.y * ts + ts / 2 - h / 2;
@@ -819,7 +896,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     for (let x = x0; x <= x1; x++) {
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
-      const vis = isVisible(state, x, y);
+      const vis = visAt(x, y);
       const tx = x * ts - camX;
       const ty = y * ts - camY;
       const tile = state.tiles[i];
@@ -885,14 +962,15 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
           ctx.strokeRect(tx + 0.5, ty + 0.5, ts - 1, ts - 1);
         }
       }
-      // 위쪽 칸이 벽이면 바닥 상단에 얕은 벽 그림자를 깐다
+      // 위쪽 칸이 벽이면 바닥 상단에 얕은 벽 그림자를 깐다 (오프스크린 1×H 캐시 사용)
       if (y > 0 && state.tiles[(y - 1) * state.width + x] === TILE_WALL) {
-        const shH = Math.round(7 * UI.mapZoom);
-        const sh = ctx.createLinearGradient(tx, ty, tx, ty + shH);
-        sh.addColorStop(0, vis ? 'rgba(0,0,0,0.44)' : 'rgba(0,0,0,0.28)');
-        sh.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = sh;
-        ctx.fillRect(tx, ty, ts, shH);
+        const strip = wallShadowStrip(shH, vis);
+        if (strip !== null) {
+          ctx.drawImage(strip, tx, ty, ts, shH);
+        } else {
+          ctx.fillStyle = vis ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.2)';
+          ctx.fillRect(tx, ty, ts, Math.max(2, Math.round(shH * 0.6)));
+        }
       }
     }
   }
@@ -902,7 +980,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (c.kind === 'stash' || state.explored[c.y * state.width + c.x] === 0) continue;
     const cx = c.x * ts - camX;
     const cy = c.y * ts - camY;
-    const vis = isVisible(state, c.x, c.y);
+    const vis = visAt(c.x, c.y);
     const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
     if (c.kind === 'chest') {
       const special = c.tier === 'hidden' ? '#ffe27a' : c.tier === 'vault' ? '#8ac8ff' : null;
@@ -979,7 +1057,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (gm !== null && state.explored[gm.y * state.width + gm.x] !== 0) {
     const gx = gm.x * ts - camX + ts / 2;
     const gy = gm.y * ts - camY + ts / 2;
-    const vis = isVisible(state, gm.x, gm.y);
+    const vis = visAt(gm.x, gm.y);
     ctx.save();
     if (!vis) ctx.globalAlpha = 0.55;
     if (!drawMonsterHeadToken(ctx, 'namedGoblin', gx, gy, ts * 0.44, '#ffd24a', 2.4)) {
@@ -1003,7 +1081,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (state.explored[st.y * state.width + st.x] === 0) continue;
     const cx = st.x * ts - camX + ts / 2;
     const cy = st.y * ts - camY + ts / 2;
-    const vis = isVisible(state, st.x, st.y);
+    const vis = visAt(st.x, st.y);
     const si = SITE_INFO[st.kind];
     const siteImg = vis ? getDungeonImage('site') : getDungeonImageDim('site');
     ctx.save();
@@ -1054,7 +1132,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   // 탈출구 (보이는 것만 정확히 그린다. 멀리 있는 건 지도에서 대략 확인)
   for (const e of state.exits) {
-    if (!isVisible(state, e.x, e.y)) continue;
+    if (!visAt(e.x, e.y)) continue;
     const cx = e.x * ts - camX + ts / 2;
     const cy = e.y * ts - camY + ts / 2;
     if (!e.open) {
@@ -1105,7 +1183,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   for (const m of state.monsters) {
-    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    if (!m.alive || !visAt(m.x, m.y)) continue;
     const def = defOf(state, m);
     const cx = m.x * ts - camX + ts / 2;
     const cy = m.y * ts - camY + ts / 2;
@@ -1150,7 +1228,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   // 파티원 (쓰러지면 해골 + 남은 시간·살리는 진행 고리)
   for (const m of mateViews(state)) {
     if (m.gone || m.phase === 'escaped' || m.phase === 'dead') continue;
-    drawMate(ctx, m, m.x * ts - camX + ts / 2, m.y * ts - camY + ts / 2, info.realMs, isVisible(state, m.x, m.y), ts);
+    drawMate(ctx, m, m.x * ts - camX + ts / 2, m.y * ts - camY + ts / 2, info.realMs, visAt(m.x, m.y), ts);
   }
 
   // 플레이어
@@ -1234,12 +1312,15 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.restore();
   }
 
-  // 횃불빛: 플레이어 둘레는 따뜻하게, 화면 가장자리는 어둡게
-  const torch = ctx.createRadialGradient(px, py, ts * 1.5, px, py, Math.max(w, h) * 0.65);
-  torch.addColorStop(0, 'rgba(255,170,80,0.06)');
-  torch.addColorStop(0.45, 'rgba(0,0,0,0)');
-  torch.addColorStop(1, 'rgba(0,0,0,0.55)');
-  ctx.fillStyle = torch;
+  // 횃불빛: 플레이어 둘레는 따뜻하게, 화면 가장자리는 어둡게 (화면 크기·줌 불변 시 그라디언트 캐시)
+  if (torchGradCache === null || torchGradCache.ctx !== ctx || torchGradCache.w !== w || torchGradCache.h !== h || torchGradCache.px !== px || torchGradCache.py !== py || torchGradCache.ts !== ts) {
+    const grad = ctx.createRadialGradient(px, py, ts * 1.5, px, py, Math.max(w, h) * 0.65);
+    grad.addColorStop(0, 'rgba(255,170,80,0.06)');
+    grad.addColorStop(0.45, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.55)');
+    torchGradCache = { ctx, w, h, px, py, ts, grad };
+  }
+  ctx.fillStyle = torchGradCache.grad;
   ctx.fillRect(0, 0, w, h);
 
   // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대 + 상태 줄 + 파티원

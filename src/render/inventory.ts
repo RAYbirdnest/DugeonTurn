@@ -1712,11 +1712,15 @@ export function hitInventory(state: GameState, ui: InvUi, w: number, h: number, 
     const isStash = c.kind === 'stash';
     if (!isStash && inRect(L.takeAll, x, y)) return { kind: 'takeAll' };
     if (isStash && c.items.length > 1 && inRect(L.sort, x, y)) return { kind: 'sort' };
-    if (inRect(L.pagePrev, x, y)) return { kind: 'page', delta: -1 };
-    if (inRect(L.pageNext, x, y)) return { kind: 'page', delta: 1 };
     const items = visibleItems(c, ui);
     const rows = perPage(L, isStash);
-    const start = ui.page * rows;
+    const pages = Math.max(1, Math.ceil(items.length / rows));
+    const page = Math.max(0, Math.min(ui.page, pages - 1));
+    if (pages > 1) {
+      if (inRect(L.pagePrev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : { kind: 'none' };
+      if (inRect(L.pageNext, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : { kind: 'none' };
+    }
+    const start = page * rows;
     for (let i = 0; i < rows; i++) {
       const it = items[start + i];
       if (it !== undefined && inRect(rowRect(L, i, isStash), x, y)) return { kind: 'select', sel: { where: 'container', itemId: it.id } };

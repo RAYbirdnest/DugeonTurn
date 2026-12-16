@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.74단계 (v0.74 · Gemini NEON 053 · 전반 안정화 & 렌더링·프레임 성능 최적화)**
+
+- 안정화 & 최적화 (`src/render/render.ts`·`theme.ts`·`inventory.ts`·`lobby.ts`·`trade.ts`·`social.ts`·`src/guestPolicy.ts`·`src/main.ts`): ① **탐험 렌더링 4대 최적화**(시야 `Uint8Array` 프레임 캐시 · 북쪽 벽 그림자 1×H 오프스크린 스트립 캐시 · 저주받은 성 융단 맵 캐시 · 횃불 방사형 그라디언트 캐시) ② **UI/프레임 최적화**(`theme.ts` `fit` 이진 탐색+캐시 / `wrap` 캐시 / `smoothVals` 256 상한 · `main.ts` `syncCanvasSize` 불변 시 `getBoundingClientRect` 생략) ③ **안정화 버그 수정**(창고/상인/거래/친구 4대 화면 페이지네이션 그리기·클릭 불일치 및 `pages>1` 가드 일괄 수정 · 훈련장 `beforeunload` 경고 오작동 수정 · `window.blur` 전투/인벤토리 드래그 고착 해제 · 로비 고스트 튜토리얼 `Esc`/`←`/`→` 키 지원 · `골드 공방` 잔존 문구 정리). `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.73단계 (v0.73 · Gemini NEON 052 · 개편 2/2: 로비 「골드 공방」 해체 → 상인 NPC 4인 전용 「서비스」 탭 통합)**
 
 - 개편 2/2 (`src/render/goldSinksUi.ts`·`src/render/lobby.ts`·`src/main.ts`): ① 로비 홈 「💰 골드 공방」 사이드 버튼 및 단독 모달을 제거하고, 상인 탭의 4인 NPC에게 전용 3번째 탭(`[사기 | 팔기 | 서비스]`)과 확장 서비스 패널(`serviceArea` · `drawMerchantService`/`hitMerchantService`)로 자연스럽게 분할 통합 ② **대장장이 브론**(`🎲 장비 옵션 재감정`) · **갑옷장이 하넬**(`🛡 출정 장비 보험`) · **마법 서적상 셀렌**(`✨ 출정 1판 축복`) · **암시장 중개인 마르코**(`🎁 암시장 미확인 보급 상자`) 배치 및 좌측 NPC 카드 서비스·활성 상태 배지 추가 ③ 마르코 상자 개봉 시 전체화면 단계별 빛줄기 연출(`drawCrateRevealOverlay`) 유지 및 로비 홈 활성 보험·축복 한 줄 요약 표시(`src/sim/`·`src/goldSinks.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경)

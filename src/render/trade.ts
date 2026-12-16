@@ -467,8 +467,13 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
     for (let i = 0; i < 3; i++) if (inRect(T.modes[i], x, y)) return { kind: 'mode', mode: modes[i] };
     if (ui.mode === 'buy') for (let i = 0; i < FILTERS.length; i++) if (inRect(T.filters[i], x, y)) return { kind: 'filter', filter: FILTERS[i] };
     if (inRect(T.refresh, x, y)) return { kind: 'refresh' };
-    if (inRect(T.prev, x, y)) return { kind: 'page', delta: -1 };
-    if (inRect(T.next, x, y)) return { kind: 'page', delta: 1 };
+    const rows = rowsFor(ui, info);
+    const pages = Math.max(1, Math.ceil(rows.length / T.rowsPerPage));
+    const page = Math.max(0, Math.min(ui.page, pages - 1));
+    if (pages > 1) {
+      if (inRect(T.prev, x, y)) return page > 0 ? { kind: 'page', delta: page - 1 - ui.page } : null;
+      if (inRect(T.next, x, y)) return page < pages - 1 ? { kind: 'page', delta: page + 1 - ui.page } : null;
+    }
     if (ui.mode === 'buy' && inRect(T.buttons[5], x, y)) return { kind: 'buy' };
     if (ui.mode === 'sell' && ui.sel !== null) {
       const deltas = [-100, -10, 0, 10, 100];
@@ -477,8 +482,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
     if (ui.mode === 'sell' && inRect(T.buttons[5], x, y)) return { kind: 'list' };
     if (ui.mode === 'mine' && inRect(T.buttons[3], x, y)) return { kind: 'collect' };
     if (ui.mode === 'mine' && inRect(T.buttons[4], x, y)) return { kind: 'cancelListing' };
-    const rows = rowsFor(ui, info);
-    const start = ui.page * T.rowsPerPage;
+    const start = page * T.rowsPerPage;
     for (let i = 0; i < T.rowsPerPage; i++) {
       const row = rows[start + i];
       if (row !== undefined && inRect(rowRect(T, i), x, y)) return { kind: 'select', key: row.key };
@@ -509,10 +513,14 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
   if (!escrowed && inRect(db.goldMinus, x, y)) return { kind: 'gold', delta: -10 };
   if (!escrowed && inRect(db.goldPlus, x, y)) return { kind: 'gold', delta: 10 };
   const stashRows = Math.max(1, Math.floor((T.colStash.h - 30 - T.bh - 8) / T.rowH));
-  if (inRect(db.stashPrev, x, y)) return { kind: 'page', delta: -1 };
-  if (inRect(db.stashNext, x, y)) return { kind: 'page', delta: 1 };
+  const stashPages = Math.max(1, Math.ceil(info.stash.length / stashRows));
+  const stashPage = Math.max(0, Math.min(ui.page, stashPages - 1));
+  if (stashPages > 1) {
+    if (inRect(db.stashPrev, x, y)) return stashPage > 0 ? { kind: 'page', delta: stashPage - 1 - ui.page } : null;
+    if (inRect(db.stashNext, x, y)) return stashPage < stashPages - 1 ? { kind: 'page', delta: stashPage + 1 - ui.page } : null;
+  }
   if (!escrowed) {
-    const start = ui.page * stashRows;
+    const start = stashPage * stashRows;
     for (let i = 0; i < stashRows; i++) {
       const it = info.stash[start + i];
       if (it !== undefined && inRect(colRow(T.colStash, T, i, 30), x, y)) return { kind: 'toggleOffer', itemId: it.id };
