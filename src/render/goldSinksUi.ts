@@ -1,5 +1,5 @@
-// 골드 공방 모달 UI (v0.64 완전체: ① 옵션 재감정 · ② 출정 장비 보험 · ③ 출정 1판 축복 · ④ 암시장 보급 상자).
-// 그리기(drawGoldWorkshop)와 클릭 판정(hitGoldWorkshop)이 같은 배치 함수(workshopLayout)를 공유한다.
+// 상인 NPC별 전용 「서비스」(골드 소모처) 임베디드 UI + 암시장 상자 단계별 빛줄기 개봉 연출.
+// 그리기(drawMerchantService)와 클릭 판정(hitMerchantService)이 같은 배치 함수(serviceBodyLayout)를 공유한다.
 import { guestAllowsCrateTier } from '../guestPolicy';
 import {
   BLESSING_COOLDOWN_RUNS,
@@ -29,12 +29,31 @@ import { itemLines, itemTitle, RARITY_COLOR, RARITY_LABEL, SLOT_LABEL } from '..
 import type { EquipSlot, Item, Rarity } from '../sim/types';
 import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, coin, divider, drawLineBlock, fit, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
+import { button, divider, drawLineBlock, fit, panel, roundRect, rowPlate, T, txt } from './theme';
 
 export type WorkshopTab = 'reroll' | 'insurance' | 'blessing' | 'crate';
 
-export const WORKSHOP_TABS: readonly WorkshopTab[] = ['reroll', 'insurance', 'blessing', 'crate'];
-const WORKSHOP_TAB_LABELS: readonly string[] = ['🎲 재감정', '🛡 장비 보험', '✨ 출정 축복', '🎁 암시장 상자'];
+export type ServiceMerchantId = 'weapon' | 'armor' | 'arcane' | 'broker';
+
+export interface MerchantServiceMeta {
+  tab: WorkshopTab;
+  tabLabel: string;
+  shortTag: string;
+  title: string;
+  accent: string;
+}
+
+/** 각 상인 NPC에 분할 배치된 전용 서비스(골드 소모처) 정의 */
+export const MERCHANT_SERVICES: Record<ServiceMerchantId, MerchantServiceMeta> = {
+  weapon: { tab: 'reroll', tabLabel: '🎲 서비스', shortTag: '🎲 재감정', title: '🎲 대장장이 브론 · 장비 옵션 재감정', accent: '#ff9a4a' },
+  armor: { tab: 'insurance', tabLabel: '🛡 서비스', shortTag: '🛡 보험', title: '🛡 갑옷장이 하넬 · 출정 장비 보험', accent: '#5aa0ff' },
+  arcane: { tab: 'blessing', tabLabel: '✨ 서비스', shortTag: '✨ 축복', title: '✨ 마법 서적상 셀렌 · 출정 1판 축복', accent: '#72d8ff' },
+  broker: { tab: 'crate', tabLabel: '🎁 서비스', shortTag: '🎁 상자', title: '🎁 암시장 중개인 마르코 · 암시장 보급 상자', accent: '#ffd24a' },
+};
+
+export function merchantServiceOf(id: string): MerchantServiceMeta | null {
+  return id === 'weapon' || id === 'armor' || id === 'arcane' || id === 'broker' ? MERCHANT_SERVICES[id] : null;
+}
 
 export interface RerollEntry {
   source: 'equip' | 'stash';
@@ -120,9 +139,6 @@ export function isRevealDone(anim: CrateRevealAnim, now: number): boolean {
 
 interface WorkshopLayout {
   s: number;
-  box: Rect;
-  close: Rect;
-  tabRects: Rect[];
   body: Rect;
   listRect: Rect;
   rows: Rect[];
@@ -138,36 +154,19 @@ interface WorkshopLayout {
   crateBtns: Rect[];
 }
 
-function workshopLayout(w: number, h: number): WorkshopLayout {
-  const s = UI.compact ? 1 : Math.max(0.85, Math.min(1.22, Math.min(w / 1180, h / 680)));
-  const bw = Math.min(w - (UI.compact ? 16 : 48), UI.compact ? w - 16 : Math.round(920 * s));
-  const bh = Math.min(h - (UI.compact ? 16 : 42), UI.compact ? h - 16 : Math.round(570 * s));
-  const box: Rect = { x: Math.round((w - bw) / 2), y: Math.round((h - bh) / 2), w: bw, h: bh };
-  const pad = UI.compact ? 10 : Math.round(16 * s);
-  const headH = UI.compact ? 34 : Math.round(42 * s);
-  const closeSz = UI.compact ? Math.max(30, MIN_TOUCH - 10) : Math.round(32 * s);
-  const close: Rect = { x: box.x + box.w - pad - closeSz, y: box.y + Math.round((headH - closeSz) / 2) + 4, w: closeSz, h: closeSz };
-
-  const tabH = UI.compact ? 32 : Math.round(36 * s);
-  const tabY = box.y + headH + 8;
-  const tabGap = 6;
-  const tabW = (box.w - pad * 2 - tabGap * 3) / 4;
-  const tabRects: Rect[] = WORKSHOP_TABS.map((_, i) => ({ x: box.x + pad + i * (tabW + tabGap), y: tabY, w: tabW, h: tabH }));
-
-  const bodyY = tabY + tabH + (UI.compact ? 8 : 12 * s);
-  const body: Rect = { x: box.x + pad, y: bodyY, w: box.w - pad * 2, h: box.y + box.h - pad - bodyY };
-
+/** 상인 탭 내 확장된 「서비스」 영역(body) 기준 공용 레이아웃 (그리기·클릭 판정 공유) */
+function serviceBodyLayout(body: Rect, s: number): WorkshopLayout {
   // ① 옵션 재감정 레이아웃 (좌 목록 · 우 상세)
-  const listW = Math.round(body.w * (UI.compact ? 0.45 : 0.44));
+  const listW = Math.round(body.w * (UI.compact ? 0.44 : 0.43));
   const listRect: Rect = { x: body.x, y: body.y, w: listW, h: body.h };
   const detailRect: Rect = { x: body.x + listW + 10, y: body.y, w: body.w - listW - 10, h: body.h };
-  const pgH = UI.compact ? 28 : Math.round(30 * s);
+  const pgH = UI.compact ? 26 : Math.round(30 * s);
   const pgY = listRect.y + listRect.h - pgH - 6;
-  const pgW = Math.round(72 * s);
+  const pgW = Math.round(68 * s);
   const prevBtn: Rect = { x: listRect.x + 8, y: pgY, w: pgW, h: pgH };
   const nextBtn: Rect = { x: listRect.x + listRect.w - 8 - pgW, y: pgY, w: pgW, h: pgH };
   const rowTop = listRect.y + 8;
-  const rowAvail = Math.max(80, pgY - 6 - rowTop);
+  const rowAvail = Math.max(72, pgY - 6 - rowTop);
   const perPage = UI.compact ? 5 : 7;
   const rowGap = 4;
   const rowH = Math.floor((rowAvail - rowGap * (perPage - 1)) / perPage);
@@ -177,15 +176,15 @@ function workshopLayout(w: number, h: number): WorkshopLayout {
     w: listRect.w - 16,
     h: rowH,
   }));
-  const actH = UI.compact ? Math.max(36, MIN_TOUCH - 4) : Math.round(44 * s);
+  const actH = UI.compact ? Math.max(34, MIN_TOUCH - 6) : Math.round(42 * s);
   const rerollAct: Rect = { x: detailRect.x + 12, y: detailRect.y + detailRect.h - actH - 10, w: detailRect.w - 24, h: actH };
 
-  // 보험 레이아웃 (2열 6행 = 11개 장착 부위 전부 수용)
-  const insTop = body.y + (UI.compact ? 38 : Math.round(48 * s));
-  const insBotH = UI.compact ? 36 : Math.round(42 * s);
+  // ② 출정 장비 보험 레이아웃 (2열 6행 = 11개 장착 부위 전부 수용)
+  const insTop = body.y + (UI.compact ? 34 : Math.round(46 * s));
+  const insBotH = UI.compact ? 34 : Math.round(40 * s);
   const insAllW = Math.min(Math.round(280 * s), Math.round(body.w * 0.52));
   const insAllBtn: Rect = { x: body.x + body.w - insAllW, y: body.y + body.h - insBotH, w: insAllW, h: insBotH };
-  const insAvailH = Math.max(90, insAllBtn.y - 8 - insTop);
+  const insAvailH = Math.max(84, insAllBtn.y - 6 - insTop);
   const insGapX = 8;
   const insGapY = 4;
   const insW = (body.w - insGapX) / 2;
@@ -195,24 +194,24 @@ function workshopLayout(w: number, h: number): WorkshopLayout {
     insRows.push({ x: body.x + (i % 2) * (insW + insGapX), y: insTop + Math.floor(i / 2) * (insH + insGapY), w: insW, h: insH });
   }
 
-  // 암시장 상자 레이아웃 (3카드 가로)
-  const cHeadH = UI.compact ? 38 : Math.round(46 * s);
+  // ④ 암시장 상자 레이아웃 (3카드 가로)
+  const cHeadH = UI.compact ? 34 : Math.round(44 * s);
   const cGap = UI.compact ? 8 : Math.round(12 * s);
   const cCardW = (body.w - cGap * 2) / 3;
   const cCardY = body.y + cHeadH;
-  const cCardH = body.h - cHeadH;
-  const cBtnH = UI.compact ? Math.max(34, MIN_TOUCH - 6) : Math.round(42 * s);
+  const cCardH = Math.max(120, body.h - cHeadH);
+  const cBtnH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : Math.round(40 * s);
   const crateCards: Rect[] = [0, 1, 2].map((i) => ({ x: body.x + i * (cCardW + cGap), y: cCardY, w: cCardW, h: cCardH }));
-  const crateBtns: Rect[] = crateCards.map((c) => ({ x: c.x + 10, y: c.y + c.h - cBtnH - 10, w: c.w - 20, h: cBtnH }));
+  const crateBtns: Rect[] = crateCards.map((c) => ({ x: c.x + 8, y: c.y + c.h - cBtnH - 8, w: c.w - 16, h: cBtnH }));
 
   // ③ 출정 1판 축복 레이아웃 (3카드 가로)
-  const bHeadH = UI.compact ? 42 : Math.round(52 * s);
+  const bHeadH = UI.compact ? 36 : Math.round(48 * s);
   const bCardY = body.y + bHeadH;
-  const bCardH = body.h - bHeadH;
+  const bCardH = Math.max(120, body.h - bHeadH);
   const blessCards: Rect[] = [0, 1, 2].map((i) => ({ x: body.x + i * (cCardW + cGap), y: bCardY, w: cCardW, h: bCardH }));
-  const blessBtns: Rect[] = blessCards.map((c) => ({ x: c.x + 10, y: c.y + c.h - cBtnH - 10, w: c.w - 20, h: cBtnH }));
+  const blessBtns: Rect[] = blessCards.map((c) => ({ x: c.x + 8, y: c.y + c.h - cBtnH - 8, w: c.w - 16, h: cBtnH }));
 
-  return { s, box, close, tabRects, body, listRect, rows, prevBtn, nextBtn, detailRect, rerollAct, insRows, insAllBtn, blessCards, blessBtns, crateCards, crateBtns };
+  return { s, body, listRect, rows, prevBtn, nextBtn, detailRect, rerollAct, insRows, insAllBtn, blessCards, blessBtns, crateCards, crateBtns };
 }
 
 export type WorkshopHit =
@@ -258,18 +257,21 @@ function drawGuestWorkshopLock(ctx: CanvasRenderingContext2D, L: WorkshopLayout,
   button(ctx, guestLockButtonRect(B, s), 'G Google 로그인으로 즉시 해금', { s, kind: 'primary', size: 13, title: true });
 }
 
-export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: WorkshopInfo, x: number, y: number): WorkshopHit {
+export function hitMerchantService(
+  body: Rect,
+  s: number,
+  tab: WorkshopTab,
+  ui: WorkshopUi,
+  info: WorkshopInfo,
+  x: number,
+  y: number,
+): WorkshopHit {
   if (ui.reveal !== null) return { kind: 'revealClick' };
-  const L = workshopLayout(w, h);
-  if (!inRect(L.box, x, y)) return { kind: 'close' };
-  if (inRect(L.close, x, y)) return { kind: 'close' };
-  for (let i = 0; i < L.tabRects.length; i++) {
-    if (inRect(L.tabRects[i], x, y)) return { kind: 'tab', tab: WORKSHOP_TABS[i] };
-  }
-  if (info.signedIn === false && ui.tab !== 'crate') {
+  const L = serviceBodyLayout(body, s);
+  if (info.signedIn === false && tab !== 'crate') {
     return inRect(guestLockButtonRect(L.body, L.s), x, y) ? { kind: 'login' } : { kind: 'noop' };
   }
-  if (ui.tab === 'reroll') {
+  if (tab === 'reroll') {
     const list = rerollCandidates(info.equipment, info.stash);
     const per = L.rows.length;
     const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
@@ -285,7 +287,7 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
     if (sel !== undefined && inRect(L.rerollAct, x, y)) return { kind: 'rerollDo', entry: sel };
     return { kind: 'noop' };
   }
-  if (ui.tab === 'insurance') {
+  if (tab === 'insurance') {
     const slots = EQUIP_SLOTS.filter((sl) => sl !== 'bag' && sl !== 'pouch');
     for (let i = 0; i < slots.length && i < L.insRows.length; i++) {
       if (inRect(L.insRows[i], x, y)) return { kind: 'insureSlot', slot: slots[i] };
@@ -293,7 +295,7 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
     if (inRect(L.insAllBtn, x, y)) return { kind: 'insureAll' };
     return { kind: 'noop' };
   }
-  if (ui.tab === 'blessing') {
+  if (tab === 'blessing') {
     for (let i = 0; i < BLESSING_IDS.length; i++) {
       if (inRect(L.blessBtns[i], x, y)) return { kind: 'bless', id: BLESSING_IDS[i] };
     }
@@ -305,38 +307,20 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
   return { kind: 'noop' };
 }
 
-export function drawGoldWorkshop(ctx: CanvasRenderingContext2D, w: number, h: number, ui: WorkshopUi, info: WorkshopInfo): void {
-  const L = workshopLayout(w, h);
-  const s = L.s;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(5,4,3,0.74)';
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
-
-  panel(ctx, L.box, { tone: 'raised', accent: T.gold, glow: true, s });
-
-  const pad = UI.compact ? 10 : Math.round(16 * s);
-  const hy = L.box.y + (UI.compact ? 20 : Math.round(25 * s));
-  txt(ctx, '💰 골드 공방', L.box.x + pad, hy, (UI.compact ? 16 : 19) * s, T.goldHi, { bold: true, title: true, baseline: 'middle', shadow: true, maxPx: 22 });
-  const gx = L.close.x - 16 * s;
-  coin(ctx, gx - 78 * s, hy, 7 * s);
-  txt(ctx, `${info.gold.toLocaleString('ko-KR')} G`, gx, hy, (UI.compact ? 13 : 15) * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: 18 });
-  button(ctx, L.close, '✕', { s, kind: 'ghost', size: 13 });
-
-  const tabLabels =
-    info.signedIn === false ? ['🔒 재감정', '🔒 장비 보험', '🔒 출정 축복', '암시장 상자'] : WORKSHOP_TAB_LABELS;
-  tabs(ctx, L.tabRects, tabLabels, WORKSHOP_TABS.indexOf(ui.tab), 'goldWorkshop.tabs', { s });
-
-  if (info.signedIn === false && ui.tab !== 'crate') drawGuestWorkshopLock(ctx, L, ui.tab);
-  else if (ui.tab === 'reroll') drawRerollTab(ctx, L, ui, info);
-  else if (ui.tab === 'insurance') drawInsuranceTab(ctx, L, info);
-  else if (ui.tab === 'blessing') drawBlessingTab(ctx, L, info);
+export function drawMerchantService(
+  ctx: CanvasRenderingContext2D,
+  body: Rect,
+  s: number,
+  tab: WorkshopTab,
+  ui: WorkshopUi,
+  info: WorkshopInfo,
+): void {
+  const L = serviceBodyLayout(body, s);
+  if (info.signedIn === false && tab !== 'crate') drawGuestWorkshopLock(ctx, L, tab);
+  else if (tab === 'reroll') drawRerollTab(ctx, L, ui, info);
+  else if (tab === 'insurance') drawInsuranceTab(ctx, L, info);
+  else if (tab === 'blessing') drawBlessingTab(ctx, L, info);
   else drawCrateTab(ctx, L, info);
-
-  if (ui.reveal !== null) {
-    drawCrateRevealOverlay(ctx, w, h, ui.reveal, info.now);
-  }
 }
 
 function drawRerollTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, ui: WorkshopUi, info: WorkshopInfo): void {
@@ -683,7 +667,7 @@ function drawChestGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, w
 }
 
 /** 단계별 빛줄기 승급 개봉 이펙트 오버레이 (흔함 → 최종 등급까지 빛줄기·진동 고조 후 폭발 공개) */
-function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, anim: CrateRevealAnim, now: number): void {
+export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, anim: CrateRevealAnim, now: number): void {
   const s = UI.compact ? 1 : Math.max(0.9, Math.min(1.25, Math.min(w / 1180, h / 680)));
   const totalBuild = anim.stages.length * STAGE_MS;
   const elapsed = anim.skipped ? totalBuild + 180 : Math.max(0, now - anim.startedAt);

@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.73단계 (v0.73 · Gemini NEON 052 · 개편 2/2: 로비 「골드 공방」 해체 → 상인 NPC 4인 전용 「서비스」 탭 통합)**
+
+- 개편 2/2 (`src/render/goldSinksUi.ts`·`src/render/lobby.ts`·`src/main.ts`): ① 로비 홈 「💰 골드 공방」 사이드 버튼 및 단독 모달을 제거하고, 상인 탭의 4인 NPC에게 전용 3번째 탭(`[사기 | 팔기 | 서비스]`)과 확장 서비스 패널(`serviceArea` · `drawMerchantService`/`hitMerchantService`)로 자연스럽게 분할 통합 ② **대장장이 브론**(`🎲 장비 옵션 재감정`) · **갑옷장이 하넬**(`🛡 출정 장비 보험`) · **마법 서적상 셀렌**(`✨ 출정 1판 축복`) · **암시장 중개인 마르코**(`🎁 암시장 미확인 보급 상자`) 배치 및 좌측 NPC 카드 서비스·활성 상태 배지 추가 ③ 마르코 상자 개봉 시 전체화면 단계별 빛줄기 연출(`drawCrateRevealOverlay`) 유지 및 로비 홈 활성 보험·축복 한 줄 요약 표시(`src/sim/`·`src/goldSinks.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.72단계 (v0.72 · Gemini NEON 051 · 개편 1/2: 최초 시작 훈련장 온보딩 & 로비 고스트 튜토리얼 · 튜토리얼 줄바꿈 · 긋기 절단 이펙트)**
 
 - 개편 1/2 (`src/profile.ts`·`src/render/tutorial.ts`·`src/render/lobby.ts`·`src/render/meleeDefense.ts`·`src/render/slash.ts`·`src/main.ts`): ① **최초 시작 훈련장 온보딩 & 로비 상세 고스트 튜토리얼**(`hasSavedProfile` · `Settings.onboardingDone` · `startTraining(true)` → 완료 시 `finishTraining(true)` → `drawLobbyTutorial` 6단계 스포트라이트/고스트 탭 가이드: 보급품·창고/장비·직업/퍽/스킬·상인/은신처·테마/난이도·던전 입장 · 기존 유저/로그인 계정 무방해) ② **실전 튜토리얼 텍스트 잘림 수정**(`tutorialBarLayout` 폭 확장 및 1행 칩/버튼 + 2~3행 전체 폭 `wrap` 자동 줄바꿈) ③ **긋기 절단 피드백 강화**(`segmentIntersection` 정밀 교차 절단 + `spawnSlashCutFx` 0.44초 독립 잔상 레이어: 두 조각 분리·교차점 충격파/스파크·연장 베기 섬광·`✂ 완벽 절단!/절단!`). `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
