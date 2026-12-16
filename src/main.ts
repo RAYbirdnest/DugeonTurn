@@ -72,9 +72,9 @@ import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type 
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
-import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
-import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
-import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, isMeleePatternDefense, meleeDefenseArena, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeDefenseState } from './render/meleeDefense';
+import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
+import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, gradeRangerComplete, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
+import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, gradeMeleeComplete, isMeleePatternDefense, meleeDefenseArena, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeDefenseState } from './render/meleeDefense';
 import { createTrainingStats, drawClassTutorial, drawTrainingHud, hitClassTutorial, hitTrainingHud, TUTORIAL_STEPS, type ClassTutorialState, type TrainingStats } from './render/tutorial';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
@@ -1555,6 +1555,8 @@ function syncJudge(dtMs = 16): void {
         rangedDodge.stepIdx = j.beats.length;
         rangedDodge.enteredSafeMs = -1;
         rangedDodge.moved = false;
+        rangedDodge.wasInSafe = false;
+        rangedDodge.mistakes = 0;
         haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
         if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), 0);
       }
@@ -1651,8 +1653,13 @@ function onTap(fromKey = false): void {
         slashMove(res.fx.x2, res.fx.y2);
         slashEnd();
       }
-      haptic(res.allDone ? 'ok' : 'tap');
-      if (res.allDone) sendGrade(c, 'perfect', 0);
+      if (res.allDone) {
+        const g = gradeMeleeComplete(meleeDefense, c, simNowMs());
+        haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+        sendGrade(c, g, 0);
+      } else {
+        haptic('tap');
+      }
     }
     return;
   }
@@ -1690,8 +1697,9 @@ function onSwap(): void {
         meleeDefense = createMeleeDefense(state, c);
       }
       completeMeleeSwap(meleeDefense, performance.now());
-      haptic('ok');
-      sendGrade(c, 'perfect', 0);
+      const g = gradeMeleeComplete(meleeDefense, c, simNowMs());
+      haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+      sendGrade(c, g, 0);
       return;
     }
     if (isRangerPatternDefense(state)) {
@@ -1701,8 +1709,9 @@ function onSwap(): void {
         rangerIntercept = createRangerIntercept(state, c);
       }
       completeRangerSwap(rangerIntercept, performance.now());
-      haptic('ok');
-      sendGrade(c, 'perfect', 0);
+      const g = gradeRangerComplete(rangerIntercept, c, simNowMs());
+      haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+      sendGrade(c, g, 0);
       return;
     }
     if (isRangedDefense(state)) {
@@ -2140,8 +2149,13 @@ window.addEventListener('keydown', (e) => {
               slashMove(res.fx.x2, res.fx.y2);
               slashEnd();
             }
-            haptic(res.allDone ? 'ok' : 'tap');
-            if (res.allDone) sendGrade(mck, 'perfect', 0);
+            if (res.allDone) {
+              const g = gradeMeleeComplete(meleeDefense, mck, simNowMs());
+              haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+              sendGrade(mck, g, 0);
+            } else {
+              haptic('tap');
+            }
           }
           break;
         }
@@ -2167,8 +2181,13 @@ window.addEventListener('keydown', (e) => {
               slashMove(res.fx.x2, res.fx.y2);
               slashEnd();
             }
-            haptic(res.allDone ? 'ok' : 'tap');
-            if (res.allDone) sendGrade(mck, 'perfect', 0);
+            if (res.allDone) {
+              const g = gradeMeleeComplete(meleeDefense, mck, simNowMs());
+              haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+              sendGrade(mck, g, 0);
+            } else {
+              haptic('tap');
+            }
           }
           break;
         }
@@ -3013,8 +3032,13 @@ canvas.addEventListener('pointerdown', (e) => {
             slashMove(res.fx.x2, res.fx.y2);
             slashEnd();
           }
-          haptic(res.allDone ? 'ok' : 'tap');
-          if (res.allDone) sendGrade(ac, 'perfect', 0);
+          if (res.allDone) {
+            const g = gradeMeleeComplete(meleeDefense, ac, simNowMs());
+            haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+            sendGrade(ac, g, 0);
+          } else {
+            haptic('tap');
+          }
         }
         return;
       }
@@ -3031,8 +3055,13 @@ canvas.addEventListener('pointerdown', (e) => {
         slashMove(res.tx, res.ty);
         slashEnd();
         if (res.hit) {
-          haptic(res.allDone ? 'ok' : 'tap');
-          if (res.allDone) sendGrade(ac, 'perfect', 0);
+          if (res.allDone) {
+            const g = gradeRangerComplete(rangerIntercept, ac, simNowMs());
+            haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+            sendGrade(ac, g, 0);
+          } else {
+            haptic('tap');
+          }
         }
         return;
       }
@@ -3245,8 +3274,13 @@ canvas.addEventListener('pointermove', (e) => {
         slashMove(res.fx.x2, res.fx.y2);
         slashEnd();
       }
-      haptic(res.allDone ? 'ok' : 'tap');
-      if (res.allDone) sendGrade(c, 'perfect', 0);
+      if (res.allDone) {
+        const g = gradeMeleeComplete(meleeDefense, c, simNowMs());
+        haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+        sendGrade(c, g, 0);
+      } else {
+        haptic('tap');
+      }
     }
     return;
   }
@@ -3471,8 +3505,14 @@ const releasePointer = (e: PointerEvent): void => {
     }
   }
   if (pendulum !== null && e.pointerId === pendulum.pointerId) pendulum = null;
-  if (meleeDefense !== null && e.pointerId === meleeDefense.pointerId) meleeDefenseUp(meleeDefense, e.pointerId);
-  if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) rangedDodge.pointerId = null;
+  if (meleeDefense !== null && e.pointerId === meleeDefense.pointerId) meleeDefenseUp(meleeDefense, e.pointerId, performance.now());
+  if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) {
+    const rc = currentCheck();
+    if (rc !== null && isRangedDefense(state) && rc.id === rangedDodge.checkId) {
+      finishRangedDodgeTap(rangedDodge, rangedArenaRect(cssW, cssH, isDefenseWindowless()), state, rc, simNowMs());
+    }
+    rangedDodge.pointerId = null;
+  }
   if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
     const cur = spellDraw;
     spellDraw = null;

@@ -35,7 +35,12 @@ export interface RangerInterceptState {
   targets: RangerInterceptTarget[];
   total: number;
   hits: number;
-  flashes: { x: number; y: number; at: number; ok: boolean }[];
+  preciseHits: number;
+  mistakes: number;
+  difficulty: number;
+  nightmare: boolean;
+  judgeBonusMs: number;
+  flashes: { x: number; y: number; at: number; ok: boolean; precise?: boolean }[];
 }
 
 function drawTxt(
@@ -143,7 +148,19 @@ export function createRangerIntercept(state: GameState, c: Check): RangerInterce
     });
   }
 
-  return { checkId: c.id, startTick: c.startTick, targets, total: count, hits: 0, flashes: [] };
+  return {
+    checkId: c.id,
+    startTick: c.startTick,
+    targets,
+    total: count,
+    hits: 0,
+    preciseHits: 0,
+    mistakes: 0,
+    difficulty: c.difficulty,
+    nightmare: state.difficulty === 'nightmare',
+    judgeBonusMs: state.hero.gear.judgeMs ?? 0,
+    flashes: [],
+  };
 }
 
 function targetGeom(
@@ -210,16 +227,29 @@ export function shootRangerTarget(
     }
   }
   if (best === null) {
+    ir.mistakes++;
     ir.flashes.push({ x, y, at: realMs, ok: false });
     if (ir.flashes.length > 8) ir.flashes.shift();
     return { hit: false, allDone: false, tx: x, ty: y };
   }
+  const hitG = targetGeom(arena, best.t, state, c, simMs);
+  const precRatio = Math.max(0.54, (UI.touch ? 0.76 : 0.66) - (ir.nightmare ? 0.06 : 0) - Math.min(0.08, ir.difficulty / 900));
+  const precise = best.d <= hitG.r * precRatio;
   best.t.hit = true;
   best.t.hitAt = realMs;
   ir.hits++;
-  ir.flashes.push({ x: best.gx, y: best.gy, at: realMs, ok: true });
+  if (precise) ir.preciseHits++;
+  ir.flashes.push({ x: best.gx, y: best.gy, at: realMs, ok: true, precise });
   if (ir.flashes.length > 8) ir.flashes.shift();
   return { hit: true, allDone: ir.hits >= ir.total, tx: best.gx, ty: best.gy };
+}
+
+/** 강적·나이트메어·장비 판정 여유를 반영한 레인저 Perfect 신속 기준선(남은 시간 비율) */
+export function rangerPerfectCutoff(ir: RangerInterceptState): number {
+  const diffAdd = Math.min(0.12, (Math.max(0, ir.difficulty) / 100) * 0.15);
+  const nmAdd = ir.nightmare ? 0.06 : 0;
+  const gearEase = Math.min(0.08, Math.max(0, ir.judgeBonusMs) / 360);
+  return Math.max(0.22, Math.min(0.54, 0.34 + diffAdd + nmAdd - gearEase));
 }
 
 /** 스왑 패턴(swap)에서 R 키 또는 스왑 버튼으로 즉시 요격 완료 */
@@ -228,15 +258,27 @@ export function completeRangerSwap(ir: RangerInterceptState, realMs: number): vo
     if (!t.hit) {
       t.hit = true;
       t.hitAt = realMs;
+      ir.preciseHits++;
     }
   }
   ir.hits = ir.total;
 }
 
-/** 시간 만료 시 명중률에 따른 최종 방어 등급 (타이밍 무관, 순수 패턴 수행률) */
+/** 모든 표적 완파 시 최종 등급 (신속 + 불스아이 정밀 + 무오조작 충족 시에만 Perfect) */
+export function gradeRangerComplete(ir: RangerInterceptState, c: Check, simMs: number): Grade {
+  const totalMs = Math.max(300, (c.impactTick - c.startTick) * TICK_MS);
+  const remain = Math.max(0, Math.min(1, (c.impactTick * TICK_MS - simMs) / totalMs));
+  const cutoff = rangerPerfectCutoff(ir);
+  const needPrecise = Math.max(1, Math.ceil(ir.total * (ir.nightmare ? 0.85 : 0.72)));
+  if (ir.mistakes === 0 && remain >= cutoff && ir.preciseHits >= needPrecise) return 'perfect';
+  if (ir.mistakes <= 1 && remain >= 0.14) return 'great';
+  return 'good';
+}
+
+/** 시간 만료 시 명중률에 따른 최종 방어 등급 (미완파 시 Perfect 불가) */
 export function evaluateRangerIntercept(ir: RangerInterceptState): Grade {
-  if (ir.total <= 0) return 'perfect';
-  if (ir.hits >= ir.total) return 'perfect';
+  if (ir.total <= 0) return 'great';
+  if (ir.hits >= ir.total) return ir.mistakes === 0 ? 'great' : 'good';
   if (ir.total >= 2 && ir.hits >= Math.ceil(ir.total * 0.66)) return 'great';
   if (ir.hits >= 1) return 'good';
   return 'miss';
@@ -270,10 +312,14 @@ function drawRangerWindowlessHeader(
   drawTxt(ctx, fit(ctx, titleStr, pillW - 62 * s, 10.5 * s, true, false, headMax), pillX + 10 * s, pillY + pillH * 0.44, 10.5 * s, done ? '#ffd24a' : '#d8ffe4', 'left', true, 'middle', headMax);
   drawTxt(ctx, `${remSec}초`, pillX + pillW - 10 * s, pillY + pillH * 0.44, 10.5 * s, prog > 0.72 ? '#ff7a5a' : '#ffe49e', 'right', true, 'middle', headMax);
   const barFull = pillW - 20 * s;
+  const bx = pillX + 10 * s;
+  const by = pillY + pillH - 4 * s;
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fillRect(pillX + 10 * s, pillY + pillH - 4 * s, barFull, 2.5 * s);
+  ctx.fillRect(bx, by, barFull, 2.5 * s);
   ctx.fillStyle = prog > 0.72 ? '#ff6a4a' : accent;
-  ctx.fillRect(pillX + 10 * s, pillY + pillH - 4 * s, Math.max(0, barFull * (1 - prog)), 2.5 * s);
+  ctx.fillRect(bx, by, Math.max(0, barFull * (1 - prog)), 2.5 * s);
+  ctx.fillStyle = 'rgba(255,210,74,0.85)';
+  ctx.fillRect(bx + barFull * 0.36 - 1, by - 1.5, 2, 2.5 * s + 3);
 }
 
 /** 튜토리얼·훈련장 전용 레인저 어두운 프레임 창 + 스코프 격자 바탕 */
@@ -303,9 +349,12 @@ function drawRangerFramedBg(
   ctx.fill();
   drawTxt(ctx, fit(ctx, titleStr, arena.w - 64 * s, 11 * s, true, false, headMax), arena.x + 8 * s, arena.y + headH / 2, 11 * s, done ? '#ffd24a' : '#d8ffe4', 'left', true, 'middle', headMax);
   drawTxt(ctx, `${remSec}초`, arena.x + arena.w - 8 * s, arena.y + headH / 2, 11 * s, prog > 0.72 ? '#ff7a5a' : '#ffe49e', 'right', true, 'middle', headMax);
-  const barW = Math.max(0, (arena.w - 12) * (1 - prog));
+  const barFull = arena.w - 12;
+  const barW = Math.max(0, barFull * (1 - prog));
   ctx.fillStyle = prog > 0.72 ? '#ff6a4a' : accent;
   ctx.fillRect(arena.x + 6, f.y - 3, barW, 2.5);
+  ctx.fillStyle = 'rgba(255,210,74,0.85)';
+  ctx.fillRect(arena.x + 6 + barFull * 0.36 - 1, f.y - 4.5, 2, 5.5);
   roundRect(ctx, f.x, f.y, f.w, f.h, 5 * s);
   ctx.clip();
   ctx.fillStyle = 'rgba(12,18,15,0.72)';
@@ -346,11 +395,12 @@ export function drawRangerInterceptOverlay(
   const done = hits >= total;
   const pulse = 0.68 + 0.32 * Math.sin(realMs / 100);
 
+  const errTag = (ir?.mistakes ?? 0) > 0 ? ' · ✕ 오조작' : '';
   const titleStr = isSwap
-    ? `⇄ 스왑 요격 · ${c.name}`
+    ? `⇄ 스왑 요격 · ${c.name}${errTag}`
     : c.type === 'multi'
-      ? `🎯 연속 표적 (${hits}/${total}) · ${c.name}`
-      : `🎯 약점 요격 (${hits}/${total}) · ${c.name}`;
+      ? `🎯 연속 표적 (${hits}/${total}) · ${c.name}${errTag}`
+      : `🎯 약점 요격 (${hits}/${total}) · ${c.name}${errTag}`;
 
   ctx.save();
   if (windowless) {
@@ -458,7 +508,7 @@ export function drawRangerInterceptOverlay(
     const a = 1 - age / 260;
     ctx.save();
     ctx.globalAlpha = a * 0.85;
-    ctx.strokeStyle = fl.ok ? '#ffd24a' : '#ff7060';
+    ctx.strokeStyle = fl.ok ? (fl.precise === true ? '#ffd24a' : '#7ee07a') : '#ff5a5a';
     ctx.lineWidth = 2.2 * s;
     ctx.beginPath();
     ctx.arc(fl.x, fl.y, (6 + (1 - a) * 18) * s, 0, Math.PI * 2);

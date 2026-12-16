@@ -144,9 +144,9 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
       demoLabel: '직업 스킬 (W)',
     },
     defense: {
-      wait: '적이 곧 공격 패턴을 시전합니다 — 예시가 뜨면 발판을 밟아보세요!',
-      ready: '예시처럼 보라색 사각지대 발판을 클릭·터치해 완벽 흘려내기!',
-      demoLabel: '보라 발판을 클릭·터치!',
+      wait: '적이 곧 공격 패턴을 시전합니다 — 붉은 공격 범위 바깥 단검 잔영을 노리세요!',
+      ready: '적의 붉은 공격 바깥 보라색 단검 잔영을 클릭·터치해 순간이동 회피!',
+      demoLabel: '보라 단검 잔영 클릭!',
     },
     groggy: {
       wait: '무력화를 모두 깎아 적을 그로기로 만들면 피니시 시연이 뜹니다!',

@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.69단계 (v0.69 · Gemini NEON 048 · 개편 4/6: 도적 「그림자 도약」 A안 개편 · 전직업 Perfect 난이도 개편)**
+
+- 개편 4/6 (`src/render/meleeDefense.ts`·`rangerDefense.ts`·`rangedDefense.ts`·`combat.ts`·`tutorial.ts`·`src/main.ts`): ① **도적 패턴 A안**(`RogueAttackBand` · `drawRogueShadowLeap` · `drawDaggerGlyph`): 적의 붉은 공격선/위험 범위 예고 → 바깥 안전 지점 보라색 단검 잔영(정밀 코어 포함) + 도약 화살표(점선·화살촉·이동 셰브론) 클릭·터치 순간이동 회피 & 반격 ② **전직업 Perfect 난이도 개편**(`gradeMeleeComplete`·`gradeRangerComplete`·`evaluateRangedStep`·`finishRangedDodgeTap`): 시간 내 일반 완수는 `Great`/`Good`, 상단 황금 `P` 눈금 이내 신속 + 직업별 정밀 조건(가드 박스 중앙 · 가로베기 화살표 중앙 절단 · 단검 잔영 중앙 · 표적 불스아이 · 축소된 안전 지대 코어/저스트 스텝) + 무오조작 충족 시에만 `Perfect(피해 0 + 반격)`, 오조작 시 붉은 `✕` 표시 및 `Perfect` 상한 차단, 강적·나이트메어 스케일링 적용(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.68단계 (v0.68 · Gemini NEON 047 · 개편 3/6: 실전 던전 방어 노-윈도우화 및 넓은 전장 영역 확장)**
 
 - 개편 3/6 (`src/render/layout.ts`·`meleeDefense.ts`·`rangerDefense.ts`·`rangedDefense.ts`·`combat.ts`·`src/main.ts`): ① `combatDefenseBounds(w, h)` 신설로 상단 바 아래~하단 거리·행동·초상화 버튼 위·좌우 버튼 사이 넓은 무겹침 안전 영역을 PC·모바일 공통 산출 ② `isDefenseWindowless()`(`!state.training && classTutorial === null`) 기준으로 튜토리얼·훈련장은 기존 어두운 방어 창을 유지하고, 실전 던전에서는 전 직업(전사·바바리안·도적·레인저·마법사)의 어두운 배경 창·외곽 테두리·격자를 제거해 상단 플로팅 배지·시간 바와 함께 전장 위에 직접 패턴 전개 ③ `effMinDim`·`safeR` 상한으로 넓은 전장에서도 그리기와 입력 판정 크기·난이도 일치(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)
