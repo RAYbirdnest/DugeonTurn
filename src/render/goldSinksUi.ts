@@ -1,5 +1,6 @@
 // 골드 공방 모달 UI (v0.64 완전체: ① 옵션 재감정 · ② 출정 장비 보험 · ③ 출정 1판 축복 · ④ 암시장 보급 상자).
 // 그리기(drawGoldWorkshop)와 클릭 판정(hitGoldWorkshop)이 같은 배치 함수(workshopLayout)를 공유한다.
+import { guestAllowsCrateTier } from '../guestPolicy';
 import {
   BLESSING_COOLDOWN_RUNS,
   BLESSING_IDS,
@@ -74,6 +75,8 @@ export interface WorkshopInfo {
   sinks: GoldSinksState;
   now: number;
   epochMs: number;
+  /** Google 로그인 여부 (false면 일반 보급 상자만 체험 가능, 나머지는 로그인 전용) */
+  signedIn?: boolean;
 }
 
 /** 장착 장비 + 창고 장비 중 재감정 가능한 항목 목록 */
@@ -222,8 +225,38 @@ export type WorkshopHit =
   | { kind: 'insureAll' }
   | { kind: 'bless'; id: BlessingId }
   | { kind: 'crate'; tier: CrateTier }
+  | { kind: 'login' }
   | { kind: 'revealClick' }
   | { kind: 'noop' };
+
+function guestLockButtonRect(body: Rect, s: number): Rect {
+  const bw = Math.min(body.w - 32, UI.compact ? 250 : 280 * s);
+  const bh = UI.compact ? MIN_TOUCH : Math.round(44 * s);
+  return { x: body.x + (body.w - bw) / 2, y: body.y + body.h * 0.68, w: bw, h: bh };
+}
+
+function drawGuestWorkshopLock(ctx: CanvasRenderingContext2D, L: WorkshopLayout, tab: WorkshopTab): void {
+  const s = L.s;
+  const B = L.body;
+  panel(ctx, B, { tone: 'inset', accent: 'rgba(224,183,90,0.65)', s });
+  const cx = B.x + B.w / 2;
+  const title =
+    tab === 'reroll'
+      ? '🔒 장비 옵션 재감정은 Google 로그인 전용입니다'
+      : tab === 'insurance'
+        ? '🔒 출정 장비 보험은 Google 로그인 전용입니다'
+        : '🔒 출정 1판 축복·연마는 Google 로그인 전용입니다';
+  const desc =
+    tab === 'reroll'
+      ? '로그인하면 장착·창고 장비의 랜덤 옵션을 최대 3회까지 새로 감정할 수 있습니다.'
+      : tab === 'insurance'
+        ? '로그인하면 사망 시 가입 장비를 50% 확률로 창고로 회수하는 출정 보험을 이용할 수 있습니다.'
+        : '로그인하면 무기 연마 · 성수의 가호 · 황금의 축복 중 1종을 골라 던전에 적용할 수 있습니다.';
+  txt(ctx, fit(ctx, title, B.w - 24, (UI.compact ? 14 : 17) * s, true, true, 20), cx, B.y + B.h * 0.24, (UI.compact ? 14 : 17) * s, T.goldHi, { align: 'center', bold: true, title: true, maxPx: 20 });
+  txt(ctx, fit(ctx, desc, B.w - 32, (UI.compact ? 11.5 : 13) * s, false, false, 15), cx, B.y + B.h * 0.4, (UI.compact ? 11.5 : 13) * s, T.text, { align: 'center', maxPx: 15 });
+  txt(ctx, fit(ctx, '지금 Google 로그인하면 현재 장비·골드가 그대로 영구 백업되고 모든 기능이 즉시 열립니다 (일반 보급 상자는 게스트 체험 가능)', B.w - 32, (UI.compact ? 10.5 : 11.5) * s, true, false, 14), cx, B.y + B.h * 0.52, (UI.compact ? 10.5 : 11.5) * s, '#a8f0b8', { align: 'center', bold: true, maxPx: 14 });
+  button(ctx, guestLockButtonRect(B, s), 'G Google 로그인으로 즉시 해금', { s, kind: 'primary', size: 13, title: true });
+}
 
 export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: WorkshopInfo, x: number, y: number): WorkshopHit {
   if (ui.reveal !== null) return { kind: 'revealClick' };
@@ -232,6 +265,9 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: Work
   if (inRect(L.close, x, y)) return { kind: 'close' };
   for (let i = 0; i < L.tabRects.length; i++) {
     if (inRect(L.tabRects[i], x, y)) return { kind: 'tab', tab: WORKSHOP_TABS[i] };
+  }
+  if (info.signedIn === false && ui.tab !== 'crate') {
+    return inRect(guestLockButtonRect(L.body, L.s), x, y) ? { kind: 'login' } : { kind: 'noop' };
   }
   if (ui.tab === 'reroll') {
     const list = rerollCandidates(info.equipment, info.stash);
@@ -288,9 +324,12 @@ export function drawGoldWorkshop(ctx: CanvasRenderingContext2D, w: number, h: nu
   txt(ctx, `${info.gold.toLocaleString('ko-KR')} G`, gx, hy, (UI.compact ? 13 : 15) * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: 18 });
   button(ctx, L.close, '✕', { s, kind: 'ghost', size: 13 });
 
-  tabs(ctx, L.tabRects, WORKSHOP_TAB_LABELS, WORKSHOP_TABS.indexOf(ui.tab), 'goldWorkshop.tabs', { s });
+  const tabLabels =
+    info.signedIn === false ? ['🔒 재감정', '🔒 장비 보험', '🔒 출정 축복', '암시장 상자'] : WORKSHOP_TAB_LABELS;
+  tabs(ctx, L.tabRects, tabLabels, WORKSHOP_TABS.indexOf(ui.tab), 'goldWorkshop.tabs', { s });
 
-  if (ui.tab === 'reroll') drawRerollTab(ctx, L, ui, info);
+  if (info.signedIn === false && ui.tab !== 'crate') drawGuestWorkshopLock(ctx, L, ui.tab);
+  else if (ui.tab === 'reroll') drawRerollTab(ctx, L, ui, info);
   else if (ui.tab === 'insurance') drawInsuranceTab(ctx, L, info);
   else if (ui.tab === 'blessing') drawBlessingTab(ctx, L, info);
   else drawCrateTab(ctx, L, info);
@@ -607,9 +646,16 @@ function drawCrateTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info: Wo
       boldRest: false,
     });
 
-    const ok = st.count > 0 && info.gold >= def.cost && info.stashFree > 0;
-    const lab = st.count <= 0 ? `입고 대기 (${formatCrateTimer(st.nextInMs)})` : info.stashFree <= 0 ? '창고 가득 참' : `${def.cost.toLocaleString('ko-KR')} G · 개봉하기`;
-    button(ctx, L.crateBtns[i], lab, { s, kind: ok ? 'primary' : 'normal', disabled: !ok, size: 11.5 });
+    const guestBlocked = info.signedIn === false && !guestAllowsCrateTier(tier);
+    const ok = !guestBlocked && st.count > 0 && info.gold >= def.cost && info.stashFree > 0;
+    const lab = guestBlocked
+      ? '🔒 Google 로그인 전용'
+      : st.count <= 0
+        ? `입고 대기 (${formatCrateTimer(st.nextInMs)})`
+        : info.stashFree <= 0
+          ? '창고 가득 참'
+          : `${def.cost.toLocaleString('ko-KR')} G · 개봉하기`;
+    button(ctx, L.crateBtns[i], lab, { s, kind: guestBlocked ? 'ghost' : ok ? 'primary' : 'normal', disabled: !guestBlocked && !ok, size: 11.5 });
   });
 }
 

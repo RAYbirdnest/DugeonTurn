@@ -9,7 +9,8 @@ import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
-import { exploreLayout, fontPx, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
+import { GUEST_END_BANNER, GUEST_MAX_LEVEL } from '../guestPolicy';
+import { exploreLayout, fontPx, inRect, MIN_TOUCH, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
 import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
@@ -1318,32 +1319,56 @@ export interface RunXpView {
   boosted: boolean;
   /** 광고로 2배를 받았다 */
   doubled: boolean;
+  /** 게스트 레벨 상한(Lv 5) 도달 여부 */
+  guestCapped?: boolean;
 }
 
 /** 결과 화면 패널 크기 (그리기와 누르기가 같은 계산을 쓴다) */
-function endPanel(w: number, h: number, state: GameState, xp: RunXpView | null | undefined): { r: Rect; ph: number; xpH: number; shown: number; itemLh: number } {
+function endPanel(
+  w: number,
+  h: number,
+  state: GameState,
+  xp: RunXpView | null | undefined,
+  signedIn = true,
+): { r: Rect; ph: number; xpH: number; guestH: number; loginBtn: Rect | null; shown: number; itemLh: number } {
   const bag = state.bag.length;
   const itemLh = fontPx(13, 16) + 7;
-  const xpH = xp !== undefined && xp !== null ? (xp.unlocked.length > 0 ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) : 0;
-  const maxPh = Math.max(220, h - 24);
-  const pw = Math.min(480, w - 20);
+  const hasXpSub = xp !== undefined && xp !== null && (xp.unlocked.length > 0 || xp.guestCapped === true);
+  const xpH = xp !== undefined && xp !== null ? (hasXpSub ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) : 0;
+  const guestH = signedIn ? 0 : UI.compact ? 64 : 68;
+  const maxPh = Math.max(240, h - 24);
+  const pw = Math.min(500, w - 20);
   const headH = 136;
   const footH = 42;
-  const cap = Math.max(0, Math.floor((maxPh - headH - footH - xpH - 20) / itemLh));
-  const shown = Math.min(bag, Math.min(h < 480 ? 4 : 8, cap));
-  // 결과 화면의 '광고 보고 경험치 2배'는 없앴다 [2026-12-13 QA]
-  const ph = Math.min(maxPh, headH + shown * itemLh + (bag > shown ? 20 : 0) + xpH + footH);
-  return { r: { x: (w - pw) / 2, y: Math.max(10, (h - ph) / 2), w: pw, h: ph }, ph, xpH, shown, itemLh };
+  const cap = Math.max(0, Math.floor((maxPh - headH - footH - xpH - guestH - 20) / itemLh));
+  const shown = Math.min(bag, Math.min(h < 480 ? 3 : 7, cap));
+  const ph = Math.min(maxPh, headH + shown * itemLh + (bag > shown ? 20 : 0) + xpH + guestH + footH);
+  const r: Rect = { x: (w - pw) / 2, y: Math.max(10, (h - ph) / 2), w: pw, h: ph };
+  let loginBtn: Rect | null = null;
+  if (!signedIn) {
+    const footY = r.y + ph - fontPx(13, 16) - 12;
+    const bh = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34;
+    const bw = Math.min(pw - 40, 270);
+    loginBtn = { x: r.x + (pw - bw) / 2, y: footY - bh - 8, w: bw, h: bh };
+  }
+  return { r, ph, xpH, guestH, loginBtn, shown, itemLh };
+}
+
+/** 비로그인 게스트 결과 화면의 'Google 로그인으로 기록 백업' 버튼 클릭 판정 */
+export function hitEndLogin(w: number, h: number, state: GameState, xp: RunXpView | null | undefined, signedIn: boolean, x: number, y: number): boolean {
+  if (signedIn) return false;
+  const P = endPanel(w, h, state, xp, false);
+  return P.loginBtn !== null && inRect(P.loginBtn, x, y);
 }
 
 /** 결과 화면: 탈출·사망 요약과 이번 판 경험치 */
-export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null): void {
+export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null, signedIn = true): void {
   const dead = state.phase === 'dead';
   const farmedGold = pouchGold(state);
   const bag = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
   const pocket = state.pocket.map((e) => e.item);
   const equipped = EQUIP_SLOTS.filter((s) => s !== 'pouch').map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
-  const P = endPanel(w, h, state, xp);
+  const P = endPanel(w, h, state, xp, signedIn);
   const shown = bag.slice(0, P.shown);
   const xpH = P.xpH;
   const ph = P.ph;
@@ -1373,13 +1398,22 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 126 + shown.length * P.itemLh, 12, T.textDim, 'center', false, 14);
   const footY = r.y + ph - fontPx(13, 16) - 12;
   if (xp !== undefined && xp !== null) {
-    const xy = footY - xpH - 6;
+    const xy = footY - P.guestH - xpH - 6;
     const tags = [dead ? '사망: 절반' : '탈출 +20%'];
     if (xp.boosted) tags.push('일일 보너스 +50%');
     const total = xp.gained;
     const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, maxW, 14, true, false, 17), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true, 17);
-    if (xp.unlocked.length > 0) text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
+    if (xp.guestCapped === true) {
+      text(ctx, fit(ctx, `🔒 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
+    } else if (xp.unlocked.length > 0) {
+      text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
+    }
+  }
+  if (!signedIn && P.loginBtn !== null) {
+    const warnY = P.loginBtn.y - fontPx(11.5, 14) - 6;
+    text(ctx, fit(ctx, GUEST_END_BANNER, maxW, 11.5, true, false, 14), w / 2, warnY, 11.5, '#ffb8a0', 'center', true, 14);
+    button(ctx, P.loginBtn, 'G Google 로그인으로 기록 영구 백업', { kind: 'primary', size: 12.5, title: true });
   }
   text(ctx, fit(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), maxW, 13, true, false, 16), w / 2, footY, 13, T.goldHi, 'center', true, 16);
   ctx.restore();

@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.70단계 (v0.70 · Gemini NEON 049 · 개편 5/6: 게스트 균형형 제한 및 Google 로그인 유도)**
+
+- 개편 5/6 (`src/guestPolicy.ts` 신설 · `src/profile.ts`·`src/render/lobby.ts`·`hideout.ts`·`goldSinksUi.ts`·`render.ts`·`src/main.ts`): ① **게스트 균형형 제한**(`GUEST_MAX_LEVEL=5`·`GUEST_STASH_CAP=30`·`GUEST_FACILITY_MAX=1` · 일반/지하미궁만 입장, 저주받은 성/나이트메어 잠금 · 골드 공방은 일반 보급 상자 350G 체험만 허용, 재감정/장비 보험/출정 축복/고급·심연 상자는 로그인 전용 · 기존 보유 데이터 무손실 보존 및 로그인 즉시 해금) ② **Google 로그인 유도 UI**(로비 상단 우측 원클릭 `G Google 로그인` 버튼 · 로비 홈 기록 백업/해금 배너 · 던전 결과 화면 경고 및 원클릭 백업 버튼 · 잠긴 기능 클릭 시 혜택 안내 확인 창). `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.69단계 (v0.69 · Gemini NEON 048 · 개편 4/6: 도적 「그림자 도약」 A안 개편 · 전직업 Perfect 난이도 개편)**
 
 - 개편 4/6 (`src/render/meleeDefense.ts`·`rangerDefense.ts`·`rangedDefense.ts`·`combat.ts`·`tutorial.ts`·`src/main.ts`): ① **도적 패턴 A안**(`RogueAttackBand` · `drawRogueShadowLeap` · `drawDaggerGlyph`): 적의 붉은 공격선/위험 범위 예고 → 바깥 안전 지점 보라색 단검 잔영(정밀 코어 포함) + 도약 화살표(점선·화살촉·이동 셰브론) 클릭·터치 순간이동 회피 & 반격 ② **전직업 Perfect 난이도 개편**(`gradeMeleeComplete`·`gradeRangerComplete`·`evaluateRangedStep`·`finishRangedDodgeTap`): 시간 내 일반 완수는 `Great`/`Good`, 상단 황금 `P` 눈금 이내 신속 + 직업별 정밀 조건(가드 박스 중앙 · 가로베기 화살표 중앙 절단 · 단검 잔영 중앙 · 표적 불스아이 · 축소된 안전 지대 코어/저스트 스텝) + 무오조작 충족 시에만 `Perfect(피해 0 + 반격)`, 오조작 시 붉은 `✕` 표시 및 `Perfect` 상한 차단, 강적·나이트메어 스케일링 적용(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)

@@ -1,4 +1,5 @@
 // 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료]), 오른쪽은 훈련 스킬 10종(2페이지).
+import { effectiveFacilityMax, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
 import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
 import { ITEM_BASES, MATERIAL_IDS } from '../sim/items';
@@ -15,6 +16,8 @@ export interface HideoutInfo {
   /** 창고·가방에 있는 재료 개수 (베이스 id → 개수) */
   mats: Record<string, number>;
   trainXp: Partial<Record<TrainKey, number>>;
+  /** Google 로그인 여부 (false면 시설 Lv 1 상한 · 이후 로그인 해금 표시) */
+  signedIn?: boolean;
 }
 
 const TRAIN_PER_PAGE = 5;
@@ -94,6 +97,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
 /** 다음 레벨 비용을 낼 수 있는지 */
 export function canAfford(info: HideoutInfo, id: FacilityId): boolean {
   const lv = info.hideout[id];
+  if (lv >= effectiveFacilityMax(info.signedIn !== false)) return false;
   const c = FACILITIES[id].cost[lv];
   if (c === undefined) return false;
   if (info.gold < c.gold) return false;
@@ -151,7 +155,9 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     const r = H.cards[i];
     const def = FACILITIES[id];
     const lv = info.hideout[id] ?? 0;
+    const cap = effectiveFacilityMax(info.signedIn !== false);
     const max = lv >= FACILITY_MAX;
+    const guestLocked = !max && lv >= cap;
     panel(ctx, r, { tone: 'raised', accent: lv > 0 ? T.gold : undefined });
     const ts = (UI.compact ? 14.5 : 17) * s;
     const tsMax = Math.max(11, Math.floor(r.h * 0.14));
@@ -180,7 +186,11 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
     txt(ctx, fit(ctx, `Lv ${lv}: ${def.effect[lv]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, lv > 0 ? T.ok : T.textFaint, { bold: true, maxPx: fsMax });
     y += lh;
-    if (!max) {
+    if (guestLocked) {
+      txt(ctx, fit(ctx, `🔒 게스트 상한 Lv ${GUEST_FACILITY_MAX} · 로그인 시 Lv ${FACILITY_MAX} 해금`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, '#ffd27a', { bold: true, maxPx: fsMax });
+      y += lh;
+      txt(ctx, fit(ctx, `다음: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, false, false, fsMax), r.x + inner, y, fs, T.textDim, { maxPx: fsMax });
+    } else if (!max) {
       txt(ctx, fit(ctx, `다음: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, T.text, { bold: true, maxPx: fsMax });
       y += lh;
       const c = def.cost[lv];
@@ -213,7 +223,7 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
       const n = herbStored(info.hideout);
       button(ctx, H.harvest, n > 0 ? `수확 ${n}개` : '수확', { s, disabled: n <= 0, kind: n > 0 ? 'ok' : 'normal' });
     }
-    button(ctx, H.ups[i], max ? '최고 레벨' : '업그레이드', { s, disabled: max || !canAfford(info, id), kind: 'primary', size: 12.5 });
+    button(ctx, H.ups[i], max ? '최고 레벨' : guestLocked ? '🔒 로그인 해금' : '업그레이드', { s, disabled: max || (!guestLocked && !canAfford(info, id)), kind: guestLocked ? 'ghost' : 'primary', size: 12.5 });
   });
 
   if (H.matPanel !== null) drawMaterialBoard(ctx, H.matPanel, info, s);
