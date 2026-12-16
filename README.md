@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.81단계 (v0.81 · Gemini NEON 060 · 3번째 던전 테마 「🔥 불타는 심연 (지옥)」 1/2: 전용 타일 7종 & 몬스터 6종)**
+
+- 세 번째 던전 테마 「🔥 불타는 심연」 1/2 (`public/assets/inferno/*.webp` 7종 · `public/assets/monsters/{hellImp,hellhound,magmaGolem,abyssDemon,ashExecutioner,lordMalok}.webp` 6종 · 신규 `src/render/infernoImages.ts` · `src/sim/data.ts`·`items.ts`·`guestPolicy.ts`·`render/monsterImages.ts`·`monsterArt.ts`·`lobby.ts`·`render.ts`·`src/main.ts`): ① 로비 홈 테마 3종 선택(`⛏ 지하미궁` · `🏰 저주받은 성` · `🔥 불타는 심연`) 및 파티 동기화·게스트 잠금 정책 연동 ② 흑요석 바닥·용암 균열·흑요석 성벽·지옥철 잠긴 문 7종(128×128 WebP) ③ 지옥 일반 4종(`hellImp`·`hellhound`·`magmaGolem`·`abyssDemon`)·네임드 1종(`ashExecutioner` · 고유 유니크 `잿빛 처형자의 심연 인장`)·보스 1종(`lordMalok` 지옥군주 말로크) 512×512 투명 WebP 일러스트(단일 연결 요소·떨어진 조각 0·마젠타 0) 및 도트 폴백·탐험 머리 토큰 적용. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.80단계 (v0.80 · Gemini NEON 059 · 3차 렌더링·메모리 최적화 & 거래/재료 아이콘·스탯창 보스제작/각인 요약 보완)**
 
 - 3차 최적화 & 누락 UI 보완 (`src/render/theme.ts`·`inventory.ts`·`lobby.ts`·`render.ts`·`trade.ts`·`hideout.ts`·`src/duel.ts`): ① **공통 UI 위젯 그라디언트 캐시**(`theme.ts` `gradV`/`gradH3` · `panel`/`button`/`tabs`/`rowPlate`/`meter`/`divider`/`drawToasts` 매 프레임 그라디언트 할당 제거) ② **타일·홈·탐험 오프스크린 텍스처 캐시 & 결투장 `WeakMap` 최적화**(`inventory.ts` `tileGlowTex` · `lobby.ts` `homeHeroGlowCache` · `render.ts` `downedVigCache`/`fogVigCache` · `duel.ts` `statRefCache`) ③ **누락 UI 완성**(`trade.ts` 경매장·1:1 거래 손그림 아이콘/대형 쇼케이스 프레임/각인 표기 · `hideout.ts` 재료 현황판 13종 아이콘 · `inventory.ts` 스탯창 `gearOpts` 보스 제작 특성/각인 요약 & 창고 목록 `✦` 각인 배지). `src/sim/`·`src/main.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경

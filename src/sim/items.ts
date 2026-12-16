@@ -350,6 +350,12 @@ export const MONSTER_MATERIAL: Readonly<Partial<Record<MonsterKind, string>>> = 
   boneKing: 'kingCrownShard',
   fleshGolem: 'golemCore',
   countVlad: 'vladChaliceShard',
+  hellImp: 'crimsonCrystal',
+  hellhound: 'orcFang',
+  magmaGolem: 'cursedPlate',
+  abyssDemon: 'crimsonCrystal',
+  ashExecutioner: 'crimsonCrystal',
+  lordMalok: 'vladChaliceShard',
 };
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');

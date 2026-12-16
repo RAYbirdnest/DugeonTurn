@@ -111,10 +111,16 @@ export type MonsterKind =
   | 'vampireNoble'
   | 'banshee'
   | 'lordValerian'
-  | 'countVlad';
+  | 'countVlad'
+  | 'hellImp'
+  | 'hellhound'
+  | 'magmaGolem'
+  | 'abyssDemon'
+  | 'ashExecutioner'
+  | 'lordMalok';
 /** 던전 테마 (v0.31: 지하미궁 · 저주받은 성) */
-export type DungeonTheme = 'dungeon' | 'castle';
-export const THEME_LABEL: Record<DungeonTheme, string> = { dungeon: '지하미궁', castle: '저주받은 성' };
+export type DungeonTheme = 'dungeon' | 'castle' | 'inferno';
+export const THEME_LABEL: Record<DungeonTheme, string> = { dungeon: '지하미궁', castle: '저주받은 성', inferno: '불타는 심연' };
 /** 가방에 들어가는 소모품 (key는 잠긴 문 앞에서 저절로 쓰인다) */
 export type ItemId = 'potion' | 'axe' | 'star' | 'key';
 /** 던전 난이도 */
@@ -558,16 +564,29 @@ export const CASTLE_BOSS_KINDS: readonly MonsterKind[] = ['countVlad'];
 /** 저주받은 성 네임드 (영주 발레리안) */
 export const CASTLE_NAMED_KINDS: readonly MonsterKind[] = ['lordValerian'];
 
+/** 불타는 심연 무작위 배치 일반 몬스터 4종 (지옥 임프·지옥 사냥개·화염 골렘·심연 악마) */
+export const INFERNO_MONSTER_KIND_LIST: readonly MonsterKind[] = ['hellImp', 'hellhound', 'magmaGolem', 'abyssDemon'];
+/** 불타는 심연 보스 (지옥군주 말로크) */
+export const INFERNO_BOSS_KINDS: readonly MonsterKind[] = ['lordMalok'];
+/** 불타는 심연 네임드 (잿빛 처형자) */
+export const INFERNO_NAMED_KINDS: readonly MonsterKind[] = ['ashExecutioner'];
+
 export function monsterPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
-  return theme === 'castle' ? CASTLE_MONSTER_KIND_LIST : MONSTER_KIND_LIST;
+  if (theme === 'castle') return CASTLE_MONSTER_KIND_LIST;
+  if (theme === 'inferno') return INFERNO_MONSTER_KIND_LIST;
+  return MONSTER_KIND_LIST;
 }
 
 export function bossPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
-  return theme === 'castle' ? CASTLE_BOSS_KINDS : BOSS_KINDS;
+  if (theme === 'castle') return CASTLE_BOSS_KINDS;
+  if (theme === 'inferno') return INFERNO_BOSS_KINDS;
+  return BOSS_KINDS;
 }
 
 export function namedPoolFor(theme: DungeonTheme | undefined): readonly MonsterKind[] {
-  return theme === 'castle' ? CASTLE_NAMED_KINDS : NAMED_KINDS;
+  if (theme === 'castle') return CASTLE_NAMED_KINDS;
+  if (theme === 'inferno') return INFERNO_NAMED_KINDS;
+  return NAMED_KINDS;
 }
 
 type Sk = MonsterSkillDef;
@@ -1039,5 +1058,115 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     traits: ['저주받은 성 군주', '선혈·저주 패턴', '처치 시 레어 이상 3개'],
     skills: [sk('진홍의 심판', 'parry', 22, 46, 110, 1, 2, 1, db('bleed', 6, 4)), sk('적월의 참격', 'swipe', 16, 34, 95, 1, 3, 1, db('weaken', 6)), sk('피의 향연', 'multi', 17, 32, 115, 1, 2, 4, db('bleed', 5, 3)), sk('마력 응시', 'swap', 12, 28, 90, 1, 3, 1, db('slow', 5))],
     xp: 220,
+  },
+  hellImp: {
+    name: '지옥 임프',
+    glyph: '임',
+    color: '#ff6e4a',
+    hp: 64,
+    poise: 46,
+    atk: 10,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 46,
+    moveFill: 270,
+    guardPct: 16,
+    difficulty: 36,
+    supportDamage: 7,
+    traits: ['원거리 화염', '빠른 견제', '화상 지속 피해'],
+    skills: [sk('불꽃 삼지창', 'swap', 12, 21, 80, 1, 3, 1, db('burn', 5, 3)), sk('화염탄 난사', 'multi', 15, 20, 105, 1, 3, 3, db('burn', 4, 2)), sk('불씨 폭발', 'swipe', 14, 23, 95, 1, 2)],
+    xp: 17,
+  },
+  hellhound: {
+    name: '지옥 사냥개',
+    glyph: '개',
+    color: '#e85838',
+    hp: 78,
+    poise: 58,
+    atk: 12,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 48,
+    moveFill: 290,
+    guardPct: 14,
+    difficulty: 40,
+    supportDamage: 7,
+    traits: ['초고속 돌진', '화염 이빨', '출혈·화상'],
+    skills: [sk('화염 도약 물기', 'parry', 17, 27, 95, 1, 2, 1, db('burn', 5, 3)), sk('연속 물어뜯기', 'multi', 14, 22, 105, 1, 1, 4, db('bleed', 4, 2)), sk('사슬 후려치기', 'swipe', 13, 22, 85, 1, 2)],
+    xp: 18,
+  },
+  magmaGolem: {
+    name: '화염 골렘',
+    glyph: '용',
+    color: '#ff9638',
+    hp: 106,
+    poise: 96,
+    atk: 13,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 31,
+    moveFill: 165,
+    guardPct: 30,
+    difficulty: 38,
+    supportDamage: 8,
+    traits: ['흑요석 장갑', '무력화 어려움', '용암 강타'],
+    skills: [sk('용암 대지 강타', 'parry', 21, 32, 110, 1, 2, 1, db('burn', 6, 4)), sk('마그마 휩쓸기', 'swipe', 15, 25, 95, 1, 2, 1, db('slow', 5)), sk('흑요석 철권', 'swap', 12, 23, 90, 1, 1)],
+    xp: 20,
+  },
+  abyssDemon: {
+    name: '심연 악마',
+    glyph: '악',
+    color: '#d84256',
+    hp: 94,
+    poise: 78,
+    atk: 13,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 39,
+    moveFill: 220,
+    guardPct: 26,
+    difficulty: 44,
+    supportDamage: 8,
+    traits: ['지옥 대검', '강공·약화', '화염 참격'],
+    skills: [sk('심연의 대참격', 'parry', 19, 31, 105, 1, 2, 1, db('burn', 5, 3)), sk('지옥불 휩쓸기', 'swipe', 14, 24, 90, 1, 2, 1, db('weaken', 5)), sk('악마의 3연격', 'multi', 15, 24, 115, 1, 1, 3, db('burn', 4, 2))],
+    xp: 21,
+  },
+  ashExecutioner: {
+    name: '잿빛 처형자',
+    glyph: '처',
+    color: '#ff945a',
+    hp: 230,
+    poise: 145,
+    atk: 16,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 41,
+    moveFill: 235,
+    guardPct: 26,
+    difficulty: 50,
+    supportDamage: 9,
+    named: { baseId: 'obsidianRing', title: '잿빛 처형자의 심연 인장', unique: { key: 'crit', value: 15 } },
+    traits: ['심연 네임드', '화염 처형 대검', '처치 시 고유 유니크'],
+    skills: [sk('재의 단두대', 'parry', 20, 44, 110, 1, 2, 1, db('burn', 6, 4)), sk('사슬 포박', 'swap', 11, 27, 80, 1, 2, 1, db('slow', 6)), sk('불꽃 연참', 'multi', 16, 32, 115, 1, 1, 4, db('burn', 5, 3))],
+    xp: 150,
+  },
+  lordMalok: {
+    name: '지옥군주 말로크',
+    glyph: '말',
+    color: '#ff5c2a',
+    hp: 490,
+    poise: 195,
+    atk: 18,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 42,
+    moveFill: 205,
+    guardPct: 30,
+    difficulty: 54,
+    supportDamage: 11,
+    boss: true,
+    traits: ['불타는 심연 군주', '지옥 철퇴·화염 파동', '처치 시 레어 이상 3개'],
+    skills: [sk('지옥 철퇴 분쇄', 'parry', 22, 48, 110, 1, 2, 1, db('burn', 6, 5)), sk('용암 파동', 'swipe', 16, 36, 95, 1, 3, 1, db('weaken', 6)), sk('불길의 맹공', 'multi', 17, 34, 115, 1, 2, 4, db('burn', 5, 4)), sk('심연의 낙인', 'swap', 12, 30, 90, 1, 3, 1, db('slow', 5))],
+    xp: 240,
   },
 };
