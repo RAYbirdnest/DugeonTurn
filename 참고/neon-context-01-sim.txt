@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 a3e2cda (v0.75). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11440줄
+# neon-context-01-sim.txt · 코드 기준 커밋 e074207 (v0.76). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 11701줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -4865,7 +4865,225 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/inventory.ts (1053줄) =====
+===== FILE: src/sim/forge.ts (216줄) =====
+// 순수 시뮬레이션: 대장간 장비 정련 강화(+1~+3 · 파괴 없음) 및 +3 몬스터 재료 특성 각인(7종).
+// 브라우저 DOM이나 비결정적 난수/시각에 의존하지 않는 순수 함수 모듈.
+import type { Item } from './types';
+
+export const ENHANCE_MAX = 3;
+
+export type ForgeCategory = 'weapon' | 'armor' | 'accessory';
+
+export type InfusionId =
+  | 'goblinGear'
+  | 'rottenBone'
+  | 'venomGland'
+  | 'wraithEssence'
+  | 'orcFang'
+  | 'cursedPlate'
+  | 'crimsonCrystal';
+
+export const INFUSION_IDS: readonly InfusionId[] = [
+  'goblinGear',
+  'rottenBone',
+  'venomGland',
+  'wraithEssence',
+  'orcFang',
+  'cursedPlate',
+  'crimsonCrystal',
+];
+
+export function isInfusionId(v: unknown): v is InfusionId {
+  return typeof v === 'string' && (INFUSION_IDS as readonly string[]).includes(v);
+}
+
+export interface InfusionDef {
+  id: InfusionId;
+  name: string;
+  short: string;
+  materialName: string;
+  color: string;
+  desc: string;
+  gold: number;
+  matCount: number;
+  atkSpdPct?: number;
+  judgeMs?: number;
+  poisePct?: number;
+  critPct?: number;
+  debuffDurPct?: number;
+  debuffResPct?: number;
+  evadePct?: number;
+  cdrPct?: number;
+  powerPct?: number;
+  counterPct?: number;
+  armorPct?: number;
+  hp?: number;
+  killHealPct?: number;
+  luck?: number;
+}
+
+export const INFUSIONS: Record<InfusionId, InfusionDef> = {
+  goblinGear: {
+    id: 'goblinGear',
+    name: '톱니 각인',
+    short: '톱니',
+    materialName: '고블린 톱니',
+    color: '#d8b464',
+    desc: '행동 속도 +4% · 판정 여유 +8ms',
+    gold: 450,
+    matCount: 3,
+    atkSpdPct: 4,
+    judgeMs: 8,
+  },
+  rottenBone: {
+    id: 'rottenBone',
+    name: '백골 각인',
+    short: '백골',
+    materialName: '부패한 뼈',
+    color: '#d8d0bc',
+    desc: '무력화 피해 +8% · 그로기 치명타 +8%',
+    gold: 450,
+    matCount: 3,
+    poisePct: 8,
+    critPct: 8,
+  },
+  venomGland: {
+    id: 'venomGland',
+    name: '맹독 각인',
+    short: '맹독',
+    materialName: '독샘',
+    color: '#7ee07a',
+    desc: '주는 상태이상 지속 +12% · 받는 상태이상 지속 -8%',
+    gold: 450,
+    matCount: 3,
+    debuffDurPct: 12,
+    debuffResPct: 8,
+  },
+  wraithEssence: {
+    id: 'wraithEssence',
+    name: '망령 각인',
+    short: '망령',
+    materialName: '망령의 정수',
+    color: '#88d8ff',
+    desc: '회피 +3%p · 쿨타임 감소 +4%',
+    gold: 500,
+    matCount: 3,
+    evadePct: 3,
+    cdrPct: 4,
+  },
+  orcFang: {
+    id: 'orcFang',
+    name: '송곳니 각인',
+    short: '송곳니',
+    materialName: '오크 송곳니',
+    color: '#ff9a5a',
+    desc: '주는 피해 +4% · 반격 피해 +10%',
+    gold: 500,
+    matCount: 3,
+    powerPct: 4,
+    counterPct: 10,
+  },
+  cursedPlate: {
+    id: 'cursedPlate',
+    name: '저주철 각인',
+    short: '저주철',
+    materialName: '저주받은 철편',
+    color: '#b89cff',
+    desc: '받는 피해 감소 +2% · 최대 체력 +12',
+    gold: 550,
+    matCount: 3,
+    armorPct: 2,
+    hp: 12,
+  },
+  crimsonCrystal: {
+    id: 'crimsonCrystal',
+    name: '선혈 각인',
+    short: '선혈',
+    materialName: '핏빛 결정',
+    color: '#ff6a82',
+    desc: '처치 시 최대 체력 +2% 회복 · 행운 +25',
+    gold: 600,
+    matCount: 3,
+    killHealPct: 2,
+    luck: 25,
+  },
+};
+
+export function enhanceLevelOf(item: Pick<Item, 'enhance'>): number {
+  const n = item.enhance ?? 0;
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(ENHANCE_MAX, Math.floor(n));
+}
+
+export function infusionOf(item: Pick<Item, 'enhance' | 'infusion'>): InfusionDef | null {
+  if (enhanceLevelOf(item) < ENHANCE_MAX) return null;
+  if (item.infusion === undefined || !isInfusionId(item.infusion)) return null;
+  return INFUSIONS[item.infusion];
+}
+
+export function forgeCategoryOfSlot(slot: string): ForgeCategory | null {
+  if (slot === 'weapon') return 'weapon';
+  if (slot === 'head' || slot === 'chest' || slot === 'legs' || slot === 'feet' || slot === 'hands' || slot === 'cloak') {
+    return 'armor';
+  }
+  if (slot === 'ring' || slot === 'neck') return 'accessory';
+  return null;
+}
+
+export function enhanceEffectText(cat: ForgeCategory, level: number): string {
+  if (level <= 0) return '없음';
+  if (cat === 'weapon') return `기본 피해 +${level}`;
+  if (cat === 'armor') return `받는 피해 감소 +${level}%`;
+  return `고유 스탯 +${level}`;
+}
+
+export interface EnhanceStepCost {
+  nextLevel: 1 | 2 | 3;
+  gold: number;
+  mats: Partial<Record<string, number>>;
+  baseChancePct: number;
+}
+
+export function enhanceSuccessChance(nextLevel: number, anvilLevel: number): number {
+  if (nextLevel <= 2) return 100;
+  const lv = Math.max(0, Math.min(5, Math.floor(anvilLevel)));
+  return Math.min(95, 55 + lv * 7);
+}
+
+export function enhanceStepCost(slot: string, material: string | null, currentLevel: number): EnhanceStepCost | null {
+  const cat = forgeCategoryOfSlot(slot);
+  if (cat === null || currentLevel < 0 || currentLevel >= ENHANCE_MAX) return null;
+  const baseMat =
+    cat === 'weapon'
+      ? 'ironScrap'
+      : cat === 'accessory'
+        ? 'arcaneDust'
+        : material === 'plate'
+          ? 'ironScrap'
+          : material === 'leather'
+            ? 'toughLeather'
+            : 'arcaneDust';
+  const monMat =
+    cat === 'weapon'
+      ? 'goblinGear'
+      : cat === 'accessory'
+        ? 'crimsonCrystal'
+        : material === 'plate'
+          ? 'cursedPlate'
+          : material === 'leather'
+            ? 'orcFang'
+            : 'wraithEssence';
+  if (currentLevel === 0) {
+    return { nextLevel: 1, gold: 150, mats: { [baseMat]: 2 }, baseChancePct: 100 };
+  }
+  if (currentLevel === 1) {
+    return { nextLevel: 2, gold: 350, mats: { [baseMat]: 4, [monMat]: 1 }, baseChancePct: 100 };
+  }
+  return { nextLevel: 3, gold: 700, mats: { [baseMat]: 6, [monMat]: 2 }, baseChancePct: 55 };
+}
+
+
+===== FILE: src/sim/inventory.ts (1074줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
@@ -4873,6 +5091,7 @@ import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
+import { enhanceLevelOf, forgeCategoryOfSlot, infusionOf } from './forge';
 import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -5452,14 +5671,34 @@ export function recomputeHero(state: GameState): void {
     const it = state.equipment[slot];
     if (it === null) continue;
     const b = itemBase(it);
+    const enh = enhanceLevelOf(it);
+    const fcat = forgeCategoryOfSlot(b.slot);
     g.armor += b.armor;
+    if (fcat === 'armor' && enh > 0) reduce += enh;
     const innate = itemInnateStat(it);
     if (innate !== null) stats[innate.key] += innate.value;
     if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
     if (b.material === 'plate') g.platePieces++;
     it.options.forEach(apply);
     if (it.unique !== null) apply(it.unique);
-    const atk = it.options.reduce((n, o) => n + (o.key === 'atk' ? o.value : 0), 0);
+    const inf = infusionOf(it);
+    if (inf !== null) {
+      if (inf.atkSpdPct !== undefined) g.atkSpdPct += inf.atkSpdPct;
+      if (inf.judgeMs !== undefined) g.judgeMs += inf.judgeMs;
+      if (inf.poisePct !== undefined) g.poisePct += inf.poisePct;
+      if (inf.critPct !== undefined) g.critPct += inf.critPct;
+      if (inf.debuffDurPct !== undefined) g.debuffDurPct += inf.debuffDurPct;
+      if (inf.debuffResPct !== undefined) g.debuffResPct += inf.debuffResPct;
+      if (inf.evadePct !== undefined) g.evadePct += inf.evadePct;
+      if (inf.cdrPct !== undefined) cdr += inf.cdrPct;
+      if (inf.powerPct !== undefined) power += inf.powerPct;
+      if (inf.counterPct !== undefined) g.counterPct += inf.counterPct;
+      if (inf.armorPct !== undefined) reduce += inf.armorPct;
+      if (inf.hp !== undefined) hp += inf.hp;
+      if (inf.killHealPct !== undefined) g.killHealPct += inf.killHealPct;
+      if (inf.luck !== undefined) g.luck += inf.luck;
+    }
+    const atk = it.options.reduce((n, o) => n + (o.key === 'atk' ? o.value : 0), 0) + (fcat === 'weapon' ? enh : 0);
     if (slot === 'main') g.atkMain = atk;
     if (slot === 'sub') g.atkSub = atk;
   }
@@ -5920,7 +6159,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1167줄) =====
+===== FILE: src/sim/items.ts (1186줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -5928,6 +6167,7 @@ import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
 import { ARTIFACT_IDS, ARTIFACTS, artifactOf, type ArtifactId } from './artifacts';
+import { enhanceLevelOf, forgeCategoryOfSlot, infusionOf } from './forge';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
@@ -6538,7 +6778,8 @@ export function itemInnateStat(item: Item): { key: StatKey; value: number } | nu
   if (b === undefined) return null;
   const spec = INNATE_STAT_BY_BASE[item.baseId] ?? defaultInnateStat(b);
   if (spec === null) return null;
-  return { key: spec.key, value: spec.base + (RARITY_INNATE_STEP[item.rarity] ?? 0) };
+  const enhAcc = forgeCategoryOfSlot(b.slot) === 'accessory' ? enhanceLevelOf(item) : 0;
+  return { key: spec.key, value: spec.base + (RARITY_INNATE_STEP[item.rarity] ?? 0) + enhAcc };
 }
 
 export function itemBase(item: Item): ItemBase {
@@ -6596,11 +6837,13 @@ export function itemTitle(item: Item): string {
   if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
   if (item.baseId === 'dungeonGold') return `금화 ${stackCount(item)}골드`;
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
+  const enh = enhanceLevelOf(item);
+  const enhTag = enh > 0 ? ` +${enh}` : '';
   const art = artifactOf(item);
-  if (art !== null) return `[유물] ${art.name}`;
-  if (item.name !== undefined) return `[네임드] ${item.name}`;
+  if (art !== null) return `[유물] ${art.name}${enhTag}`;
+  if (item.name !== undefined) return `[네임드] ${item.name}${enhTag}`;
   if (itemBase(item).slot === 'valuable') return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name} (보물)`;
-  return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}`;
+  return `[${RARITY_LABEL[item.rarity]}] ${itemBase(item).name}${enhTag}`;
 }
 
 /** 표시 이름 (유물·네임드는 고유 이름) */
@@ -6612,7 +6855,9 @@ export function itemName(item: Item): string {
 export function itemValue(item: Item): number {
   if (item.baseId === 'goldPouch') return 0;
   if (item.baseId === 'dungeonGold') return stackCount(item);
-  return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item);
+  const enh = enhanceLevelOf(item);
+  const inf = infusionOf(item);
+  return itemBase(item).value * RARITY_VALUE_MULT[item.rarity] * stackCount(item) + enh * 60 + (inf !== null ? 120 : 0);
 }
 
 /** 기본 정보 한 줄 + 옵션 줄들 */
@@ -6635,13 +6880,16 @@ export function itemLines(item: Item): string[] {
     return [`가방 · 담는 양 ${c * r} · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 30)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (35 ~ 72칸)'];
   }
   if (b.slot === 'valuable') return [`보물 · ${itemValue(item)}골드`, '팔면 골드가 된다 (상인에게 판다)'];
+  const enh = enhanceLevelOf(item);
+  const cat = forgeCategoryOfSlot(b.slot);
   const head = [SLOT_LABEL[b.slot]];
   if (b.material !== null) head.push(MATERIAL_LABEL[b.material]);
   if (b.armor > 0) head.push(`방어도 ${b.armor}`);
   if (b.damage > 0) {
     const wdef = isWeaponId(item.baseId) ? WEAPONS[item.baseId] : undefined;
     const isMagic = wdef?.dmgType === 'magic';
-    head.push(`${isMagic ? '마법' : '물리'} 피해 ${b.damage}`);
+    const wDmg = b.damage + (cat === 'weapon' ? enh : 0);
+    head.push(`${isMagic ? '마법' : '물리'} 피해 ${wDmg}${cat === 'weapon' && enh > 0 ? ` (+${enh})` : ''}`);
     if (wdef !== undefined) {
       const spd = wdef.speedPct ?? 0;
       if (spd > 0) head.push(`속도 +${spd}%`);
@@ -6663,6 +6911,14 @@ export function itemLines(item: Item): string[] {
   else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
   if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
+  if (enh > 0 && cat !== null) {
+    const eff = cat === 'weapon' ? `기본 피해 +${enh}` : cat === 'armor' ? `받는 피해 감소 +${enh}%` : `고유 스탯 +${enh}`;
+    lines.push(`대장간 정련 +${enh}: ${eff}`);
+  }
+  const inf = infusionOf(item);
+  if (inf !== null) {
+    lines.push(`★ ${inf.name} (${inf.materialName}): ${inf.desc}`);
+  }
   if ((item.rerollCount ?? 0) > 0) lines.push(`옵션 재감정: ${item.rerollCount}/3회`);
   return lines;
 }
@@ -6696,6 +6952,8 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   if (it.name !== undefined) copy.name = it.name;
   if (it.artifactId !== undefined) copy.artifactId = it.artifactId;
   if (it.rerollCount !== undefined && it.rerollCount > 0) copy.rerollCount = it.rerollCount;
+  if (it.enhance !== undefined && it.enhance > 0) copy.enhance = it.enhance;
+  if (it.infusion !== undefined) copy.infusion = it.infusion;
   return copy;
 }
 
@@ -10497,10 +10755,11 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (807줄) =====
+===== FILE: src/sim/types.ts (812줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
+import type { InfusionId } from './forge';
 import type { JewelSetId } from './sets';
 import type { Derived, Stats } from './stats';
 
@@ -10696,6 +10955,10 @@ export interface Item {
   artifactId?: ArtifactId;
   /** 장비 옵션 재감정 횟수 (0~3회) */
   rerollCount?: number;
+  /** 대장간 정련 강화 단계 (1~3 · 생략 시 0) */
+  enhance?: number;
+  /** +3 정련 장비 몬스터 재료 특성 각인 */
+  infusion?: InfusionId;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */

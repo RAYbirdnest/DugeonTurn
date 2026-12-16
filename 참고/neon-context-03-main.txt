@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 a3e2cda (v0.75). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6351줄
+# neon-context-03-main.txt · 코드 기준 커밋 e074207 (v0.76). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6490줄
 
 
-===== FILE: src/main.ts (6351줄) =====
+===== FILE: src/main.ts (6490줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -18,6 +18,7 @@ import {
   effectiveFacilityMax,
   effectiveStashMax,
   GUEST_BENEFITS_LINES,
+  GUEST_ENHANCE_MAX,
   GUEST_FACILITY_MAX,
   GUEST_MAX_LEVEL,
   guestAllowsCrateTier,
@@ -27,7 +28,8 @@ import {
 import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, emptyGoldSinks, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, hasPendingInRunGoldSinks, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier, type GoldSinksState } from './goldSinks';
 import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDone, merchantServiceOf, type RerollEntry, type WorkshopHit, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
-import { canAfford, drawHideout, hitHideout, type HideoutInfo, type HideoutTab } from './render/hideout';
+import { ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, forgeCategoryOfSlot, INFUSIONS, type InfusionId } from './sim/forge';
+import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
 import type { StatKey } from './sim/stats';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
@@ -229,6 +231,7 @@ let statSel: StatKey | null = null;
 /** 은신처 탭 보기: 0 기본 시설(4) · 1 확장 시설(5) */
 let hideoutTab: HideoutTab = 0;
 let hideoutTrainPage = 0;
+const forgeUi: ForgeUiState = { selId: null, page: 0, infusionSel: 'goblinGear' };
 /** 탭을 바꾼 시각 (내용이 어둠에서 떠오르는 연출) */
 let tabChangedAt = -9999;
 let finalized = false;
@@ -660,6 +663,8 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   inv = createInvUi();
   inv.sort = sortFromString(settings.stashSort);
   merch = { ...createMerchUi(), merchant: merch.merchant };
+  forgeUi.selId = null;
+  forgeUi.page = 0;
   restockIfNeeded();
   finalized = false;
   // 창고 물건은 이미 아는 것이라 바로 보인다
@@ -779,7 +784,120 @@ function stashMats(): Record<string, number> {
 }
 
 function hideoutInfo(): HideoutInfo {
-  return { hideout: profile.hideout, gold: profile.gold, mats: stashMats(), trainXp: profile.trainXp, signedIn: account !== null };
+  return {
+    hideout: profile.hideout,
+    gold: profile.gold,
+    mats: stashMats(),
+    trainXp: profile.trainXp,
+    signedIn: account !== null,
+    equipment: state.equipment,
+    stash: accessibleContainer(state)?.items ?? profile.stash,
+    forgeUi,
+  };
+}
+
+function findLobbyGearById(itemId: number): { item: Item; equipSlot: EquipSlot | null } | null {
+  for (const sl of EQUIP_SLOTS) {
+    if (sl === 'bag' || sl === 'pouch') continue;
+    const eq = state.equipment[sl];
+    if (eq !== null && eq.id === itemId) return { item: eq, equipSlot: sl };
+  }
+  const st = accessibleContainer(state)?.items.find((x) => x.id === itemId);
+  return st !== undefined ? { item: st, equipSlot: null } : null;
+}
+
+function doForgeEnhance(itemId: number): void {
+  const found = findLobbyGearById(itemId);
+  if (found === null) return;
+  const it = found.item;
+  const base = itemBase(it);
+  const fcat = forgeCategoryOfSlot(base.slot);
+  if (fcat === null) return;
+  const cur = enhanceLevelOf(it);
+  if (cur >= ENHANCE_MAX) return void toast(`이미 최고 +${ENHANCE_MAX} 정련 단계다`, 'info');
+  if (account === null && cur + 1 > GUEST_ENHANCE_MAX) {
+    return promptGuestLogin(`게스트는 +${GUEST_ENHANCE_MAX} 정련까지 이용할 수 있습니다. Google 로그인 시 +${ENHANCE_MAX} 정련 및 특성 각인이 즉시 해금됩니다.`);
+  }
+  const step = enhanceStepCost(base.slot, base.material, cur);
+  if (step === null) return;
+  if (profile.gold < step.gold) {
+    toast(`골드가 부족하다 (${step.gold.toLocaleString('ko-KR')}G 필요)`, 'err');
+    haptic('err');
+    return;
+  }
+  const mats = stashMats();
+  for (const [m, need] of Object.entries(step.mats)) {
+    if ((mats[m] ?? 0) < (need ?? 0)) {
+      toast(`${ITEM_BASES[m].name} 재료가 부족하다 (${mats[m] ?? 0}/${need})`, 'err');
+      haptic('err');
+      return;
+    }
+  }
+  const prevFp = itemFingerprint(it);
+  for (const [m, need] of Object.entries(step.mats)) consumeLobbyItems(m, need ?? 0);
+  profile = { ...profile, gold: profile.gold - step.gold };
+  const chance = enhanceSuccessChance(step.nextLevel, profile.hideout.anvil ?? 0);
+  const ok = chance >= 100 || Math.random() * 100 < chance;
+  forgeUi.selId = it.id;
+  if (ok) {
+    it.enhance = step.nextLevel;
+    if (found.equipSlot !== null) {
+      goldSinks = refreshInsuredAfterReroll(goldSinks, state.hero.classId, found.equipSlot, it, prevFp);
+      saveGoldSinks(goldSinks);
+      recomputeHero(state);
+    }
+    saveLobby();
+    haptic('ok');
+    toast(`🔨 ${itemTitle(it)} 정련 성공! (${enhanceEffectText(fcat, step.nextLevel)} · -${step.gold}G)`, 'gold');
+  } else {
+    saveLobby();
+    haptic('err');
+    toast(`💥 +${step.nextLevel} 정련 실패 (성공률 ${chance}%) — 장비는 무사하지만 재료·골드가 소모됐다`, 'err');
+  }
+}
+
+function doForgeInfuse(itemId: number, infId: InfusionId): void {
+  if (account === null) return promptGuestLogin('몬스터 재료 특성 각인은 Google 로그인 후 이용할 수 있습니다.');
+  if ((profile.hideout.anvil ?? 0) < 1) {
+    toast('은신처 「대장간 모루」 Lv 1 이상이 필요하다', 'err');
+    haptic('err');
+    return;
+  }
+  const found = findLobbyGearById(itemId);
+  if (found === null) return;
+  const it = found.item;
+  if (forgeCategoryOfSlot(itemBase(it).slot) === null) return;
+  if (enhanceLevelOf(it) < ENHANCE_MAX) {
+    toast(`+${ENHANCE_MAX} 정련을 마친 장비에만 각인할 수 있다`, 'err');
+    haptic('err');
+    return;
+  }
+  const def = INFUSIONS[infId];
+  if (it.infusion === infId) return void toast(`이미 「${def.name}」이 적용돼 있다`, 'info');
+  if (profile.gold < def.gold) {
+    toast(`골드가 부족하다 (${def.gold}G 필요)`, 'err');
+    haptic('err');
+    return;
+  }
+  const have = stashMats()[infId] ?? 0;
+  if (have < def.matCount) {
+    toast(`${def.materialName} 재료가 부족하다 (${have}/${def.matCount})`, 'err');
+    haptic('err');
+    return;
+  }
+  const prevFp = itemFingerprint(it);
+  consumeLobbyItems(infId, def.matCount);
+  profile = { ...profile, gold: profile.gold - def.gold };
+  it.infusion = infId;
+  if (found.equipSlot !== null) {
+    goldSinks = refreshInsuredAfterReroll(goldSinks, state.hero.classId, found.equipSlot, it, prevFp);
+    saveGoldSinks(goldSinks);
+    recomputeHero(state);
+  }
+  forgeUi.selId = it.id;
+  saveLobby();
+  haptic('ok');
+  toast(`✦ ${itemTitle(it)} — 「${def.name}」 각인 완료! (${def.desc})`, 'gold');
 }
 
 /** 은신처·훈련 보너스를 로비 영웅에 다시 반영 */
@@ -2586,10 +2704,31 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       return;
     }
     case 'hideout': {
-      const hit = hitHideout(cssW, cssH, x, y, hideoutTab, hideoutTrainPage);
+      const hInfo = hideoutInfo();
+      const hit = hitHideout(cssW, cssH, x, y, hideoutTab, hideoutTrainPage, hInfo);
       if (hit === null) return;
       if (hit.kind === 'tab') {
         hideoutTab = hit.tab;
+        return;
+      }
+      if (hit.kind === 'forgeSel') {
+        forgeUi.selId = hit.itemId;
+        return;
+      }
+      if (hit.kind === 'forgePage') {
+        forgeUi.page = hit.page;
+        return;
+      }
+      if (hit.kind === 'forgeEnhance') {
+        doForgeEnhance(hit.itemId);
+        return;
+      }
+      if (hit.kind === 'forgeInfusePick') {
+        forgeUi.infusionSel = hit.id;
+        return;
+      }
+      if (hit.kind === 'forgeInfuseDo') {
+        doForgeInfuse(hit.itemId, hit.id);
         return;
       }
       if (hit.kind === 'trainPage') {
@@ -2726,8 +2865,8 @@ function hideoutLine(): string {
   if (n > 0) return `약초밭 수확 ${n}개 · 시설 Lv ${tot}/${maxTot}`;
   return tot === 0
     ? account === null
-      ? `시설 12종 (게스트 Lv ${GUEST_FACILITY_MAX} 상한)`
-      : '시설 12종을 지어 던전·창고 이점 확보'
+      ? `시설 12종 · 대장간 정련(+${GUEST_ENHANCE_MAX} 상한)`
+      : '시설 12종 · 대장간 정련·각인'
     : `시설 총 Lv ${tot}/${maxTot} · 창고 ${currentStashMax()}칸`;
 }
 
