@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.72단계 (v0.72 · Gemini NEON 051 · 개편 1/2: 최초 시작 훈련장 온보딩 & 로비 고스트 튜토리얼 · 튜토리얼 줄바꿈 · 긋기 절단 이펙트)**
+
+- 개편 1/2 (`src/profile.ts`·`src/render/tutorial.ts`·`src/render/lobby.ts`·`src/render/meleeDefense.ts`·`src/render/slash.ts`·`src/main.ts`): ① **최초 시작 훈련장 온보딩 & 로비 상세 고스트 튜토리얼**(`hasSavedProfile` · `Settings.onboardingDone` · `startTraining(true)` → 완료 시 `finishTraining(true)` → `drawLobbyTutorial` 6단계 스포트라이트/고스트 탭 가이드: 보급품·창고/장비·직업/퍽/스킬·상인/은신처·테마/난이도·던전 입장 · 기존 유저/로그인 계정 무방해) ② **실전 튜토리얼 텍스트 잘림 수정**(`tutorialBarLayout` 폭 확장 및 1행 칩/버튼 + 2~3행 전체 폭 `wrap` 자동 줄바꿈) ③ **긋기 절단 피드백 강화**(`segmentIntersection` 정밀 교차 절단 + `spawnSlashCutFx` 0.44초 독립 잔상 레이어: 두 조각 분리·교차점 충격파/스파크·연장 베기 섬광·`✂ 완벽 절단!/절단!`). `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.71단계 (v0.71 · Gemini NEON 050 · 개편 6/6: 정식 명칭 「어비스 본 (Abyssborn)」 리브랜딩 및 전용 앱 아이콘 적용)**
 
 - 개편 6/6 (`index.html`·`public/manifest.webmanifest`·`public/icon-512.png`·`public/icon-192.png`·`public/apple-touch-icon.png`·`src/render/lobby.ts`): ① 정식 게임명을 **어비스 본 (Abyssborn)**으로 리브랜딩(브라우저 `<title>` · PWA `name`/`short_name`/`description`/`theme_color` · `apple-mobile-web-app-title` · 모바일 세로 안내 · 로비 헤더 전체 반영, 기존 `localStorage` 저장 키 및 Firestore 구조 100% 무변경 보존) ② 1안 전용 앱 아이콘(어두운 흑요석 방패 프레임 + 황금 해골 왕관 & 교차 검 · 512/192/180 PNG · AI 워터마크/떨어진 조각 0) 제작·교체 ③ 로비 홈 좌상단 `drawBrandHeader`로 전용 엠블럼 + `ABYSSBORN / 어비스 본` 타이틀 리디자인(`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경)

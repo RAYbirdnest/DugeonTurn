@@ -7,7 +7,7 @@ import { PATCH_NOTES, VERSION } from './patchNotes';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, type FacilityId } from './hideout';
 import {
   capGuestXpGain,
@@ -82,11 +82,11 @@ import { affinityLevel, brokerValuableBonusPct, currentQuest, fetchHave, levelPe
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
+import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
 import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, gradeRangerComplete, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
-import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, gradeMeleeComplete, isMeleePatternDefense, meleeDefenseArena, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeDefenseState } from './render/meleeDefense';
-import { createTrainingStats, drawClassTutorial, drawTrainingHud, hitClassTutorial, hitTrainingHud, TUTORIAL_STEPS, type ClassTutorialState, type TrainingStats } from './render/tutorial';
+import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, gradeMeleeComplete, isMeleePatternDefense, meleeDefenseArena, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeActionResult, type MeleeDefenseState } from './render/meleeDefense';
+import { createTrainingStats, drawClassTutorial, drawLobbyTutorial, drawTrainingHud, hitClassTutorial, hitLobbyTutorial, hitTrainingHud, LOBBY_TUTORIAL_STEPS, TUTORIAL_STEPS, type ClassTutorialState, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
@@ -148,10 +148,12 @@ interface Settings {
   fontScale: number;
   /** 탐험 던전 확대 배율 (옵션, 기본 1.5) */
   mapZoom: number;
+  /** 최초 시작 온보딩(훈련장 → 로비 가이드) 완료 여부 */
+  onboardingDone: boolean;
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5 };
+  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, onboardingDone: false };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -171,6 +173,7 @@ function loadSettings(): Settings {
       if (v.dungeonTheme === 'castle') out.dungeonTheme = 'castle';
       if (FONT_SCALES.some((f) => f.v === v.fontScale)) out.fontScale = Number(v.fontScale);
       if (MAP_ZOOMS.some((z) => z.v === v.mapZoom)) out.mapZoom = Number(v.mapZoom);
+      if (typeof v.onboardingDone === 'boolean') out.onboardingDone = v.onboardingDone;
     }
   } catch {
     // 못 읽으면 기본값
@@ -204,6 +207,7 @@ function setLatency(v: number): void {
 /** 스킬체크 판정에서 빼 주는 입력 지연 (로비 직업 탭에서 조절) */
 let latencyMs = settings.latencyMs;
 
+const isFreshStart = !hasSavedProfile();
 let profile: Profile = loadProfile();
 /** 골드 공방 상태 (보험·축복·암시장 상자) — createLobbyState가 참조하므로 먼저 초기화한다 */
 let goldSinks = loadGoldSinks();
@@ -604,10 +608,14 @@ let duelCtx: DuelCtx | null = null;
 interface TrainingCtx {
   lobby: GameState;
   stats: TrainingStats;
+  /** 완전 최초 접속 온보딩 훈련장 여부 (완료 시 로비 홈 + 로비 고스트 튜토리얼 자동 연결) */
+  onboarding?: boolean;
 }
 let trainingCtx: TrainingCtx | null = null;
-/** 직업별 첫 전투 상세 튜토리얼(4페이지) 카드 상태 */
+/** 직업별 첫 전투 상세 튜토리얼(4단계) 상태 */
 let classTutorial: ClassTutorialState | null = null;
+/** 로비 상세 고스트 튜토리얼(6단계) 상태 */
+let lobbyTutorial: LobbyTutorialState | null = null;
 /** 항복은 두 번 눌러야 한다 */
 let forfeitArmedAt = -9999;
 /** 방금 끝난 판의 경험치 (결과 화면) */
@@ -934,6 +942,7 @@ function startRun(paid = false): void {
     toast(`길잡이 비용 ${fee}골드가 모자란다`, 'err');
     return;
   }
+  if (lobbyTutorial !== null) closeLobbyTutorial(true);
   newsUi.open = false;
   workshopUi.open = false;
   workshopUi.reveal = null;
@@ -1412,8 +1421,14 @@ function advanceTutorialStep(expected: (typeof TUTORIAL_STEPS)[number]): void {
   if (TUTORIAL_STEPS[classTutorial.stepIdx] !== expected) return;
   classTutorial.defensePaused = false;
   if (classTutorial.stepIdx + 1 >= TUTORIAL_STEPS.length) {
+    const wasOnboarding = trainingCtx?.onboarding === true;
     closeClassTutorial();
-    toast('🎓 실전 전투 튜토리얼 완료!', 'ok');
+    if (wasOnboarding) {
+      finishTraining(true);
+      toast('🎓 전투 훈련 완료! 이제 로비에서 출정 준비를 안내합니다', 'gold');
+    } else {
+      toast('🎓 실전 전투 튜토리얼 완료!', 'ok');
+    }
     return;
   }
   classTutorial.stepIdx++;
@@ -1444,11 +1459,46 @@ function unpauseTutorialDefense(): void {
   lastFrame = performance.now();
 }
 
+function openLobbyTutorial(): void {
+  if (!isLobby() || lobbyTab !== 'home') return;
+  lobbyTutorial = { stepIdx: 0, startedAt: performance.now() };
+}
+
+function closeLobbyTutorial(markDone = true): void {
+  lobbyTutorial = null;
+  if (markDone && !settings.onboardingDone) {
+    settings.onboardingDone = true;
+    saveSettings();
+  }
+}
+
 function closeClassTutorial(): void {
   if (classTutorial === null) return;
   classTutorial = null;
   acc = 0;
   lastFrame = performance.now();
+}
+
+/** 근거리 수행형 방어(전사·바바리안·도적) 판정 결과 + 절단 잔상 이펙트 공통 처리 */
+function applyMeleeDefenseResult(res: MeleeActionResult, c: Check): void {
+  if (!res.hit || meleeDefense === null) return;
+  if (res.cutFx !== undefined) {
+    const cf = res.cutFx;
+    spawnSlashCutFx(cf.lx1, cf.ly1, cf.lx2, cf.ly2, cf.sx1, cf.sy1, cf.sx2, cf.sy2, cf.ix, cf.iy, cf.precise);
+    triggerScreenShake(cf.precise ? 6 : 4, 130);
+  }
+  if (res.fx !== undefined) {
+    slashStart(res.fx.x1, res.fx.y1, 'melee');
+    slashMove(res.fx.x2, res.fx.y2);
+    slashEnd();
+  }
+  if (res.allDone) {
+    const g = gradeMeleeComplete(meleeDefense, c, simNowMs());
+    haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
+    sendGrade(c, g, 0);
+  } else {
+    haptic('tap');
+  }
 }
 
 function judgeFor(c: Check): { id: number; startTick: number; beats: Grade[]; sent: boolean } {
@@ -1710,20 +1760,7 @@ function onTap(fromKey = false): void {
       meleeDefense = createMeleeDefense(state, c);
     }
     const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'space', performance.now());
-    if (res.hit) {
-      if (res.fx !== undefined) {
-        slashStart(res.fx.x1, res.fx.y1, 'melee');
-        slashMove(res.fx.x2, res.fx.y2);
-        slashEnd();
-      }
-      if (res.allDone) {
-        const g = gradeMeleeComplete(meleeDefense, c, simNowMs());
-        haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-        sendGrade(c, g, 0);
-      } else {
-        haptic('tap');
-      }
-    }
+    applyMeleeDefenseResult(res, c);
     return;
   }
   // 레인저(표적 요격) 및 원거리 무기(위험 구역 회피)에서는 스페이스바 리듬 탭을 비활성화한다
@@ -2206,20 +2243,7 @@ window.addEventListener('keydown', (e) => {
         if (mck !== null && !judgeFor(mck).sent) {
           if (meleeDefense === null || meleeDefense.checkId !== mck.id || meleeDefense.startTick !== mck.startTick) meleeDefense = createMeleeDefense(state, mck);
           const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'left', performance.now());
-          if (res.hit) {
-            if (res.fx !== undefined) {
-              slashStart(res.fx.x1, res.fx.y1, 'melee');
-              slashMove(res.fx.x2, res.fx.y2);
-              slashEnd();
-            }
-            if (res.allDone) {
-              const g = gradeMeleeComplete(meleeDefense, mck, simNowMs());
-              haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-              sendGrade(mck, g, 0);
-            } else {
-              haptic('tap');
-            }
-          }
+          applyMeleeDefenseResult(res, mck);
           break;
         }
         const ck = isRangedDefense(state) ? currentCheck() : null;
@@ -2238,20 +2262,7 @@ window.addEventListener('keydown', (e) => {
         if (mck !== null && !judgeFor(mck).sent) {
           if (meleeDefense === null || meleeDefense.checkId !== mck.id || meleeDefense.startTick !== mck.startTick) meleeDefense = createMeleeDefense(state, mck);
           const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'right', performance.now());
-          if (res.hit) {
-            if (res.fx !== undefined) {
-              slashStart(res.fx.x1, res.fx.y1, 'melee');
-              slashMove(res.fx.x2, res.fx.y2);
-              slashEnd();
-            }
-            if (res.allDone) {
-              const g = gradeMeleeComplete(meleeDefense, mck, simNowMs());
-              haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-              sendGrade(mck, g, 0);
-            } else {
-              haptic('tap');
-            }
-          }
+          applyMeleeDefenseResult(res, mck);
           break;
         }
         const ck = isRangedDefense(state) ? currentCheck() : null;
@@ -2316,7 +2327,7 @@ window.addEventListener('keydown', (e) => {
         retreatOrForfeit();
         break;
       case 'Escape':
-        if (trainingCtx !== null) finishTraining();
+        if (trainingCtx !== null) finishTraining(trainingCtx.onboarding === true);
         break;
     }
     return;
@@ -2476,6 +2487,30 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     return;
   }
   if (maintenanceOn()) return onMaintDown(x, y);
+  if (lobbyTab === 'home' && lobbyTutorial !== null) {
+    const lh = hitLobbyTutorial(cssW, cssH, partyView(), canClaimSupply(profile, state.hero.classId), account !== null, x, y);
+    if (lh === 'skip') {
+      closeLobbyTutorial(true);
+      haptic('tap');
+      return;
+    }
+    if (lh === 'prev') {
+      lobbyTutorial.stepIdx = Math.max(0, lobbyTutorial.stepIdx - 1);
+      haptic('tap');
+      return;
+    }
+    if (lh === 'next') {
+      if (lobbyTutorial.stepIdx + 1 >= LOBBY_TUTORIAL_STEPS.length) {
+        closeLobbyTutorial(true);
+        toast('🎓 로비 가이드 완료! 이제 던전으로 출정해 보세요', 'gold');
+      } else {
+        lobbyTutorial.stepIdx++;
+      }
+      haptic('tap');
+      return;
+    }
+    if (lh === 'bar') return;
+  }
   const chrome = hitLobbyChrome(cssW, cssH, lobbyTab, x, y, account !== null);
   if (chrome !== null) {
     if (chrome.kind === 'enter') triggerLobbyEnter();
@@ -2723,6 +2758,9 @@ function onHomeDown(x: number, y: number): void {
   }
   if (hit.kind === 'supply') {
     claimStarterSupply();
+    if (lobbyTutorial !== null && LOBBY_TUTORIAL_STEPS[lobbyTutorial.stepIdx] === 'supply') {
+      lobbyTutorial.stepIdx++;
+    }
     return;
   }
   if (hit.kind === 'training') {
@@ -3001,7 +3039,9 @@ canvas.addEventListener('pointerdown', (e) => {
   if (classTutorial !== null) {
     const th = hitClassTutorial(cssW, cssH, classTutorial, x, y);
     if (th === 'skip') {
+      const wasOnboarding = trainingCtx?.onboarding === true;
       closeClassTutorial();
+      if (wasOnboarding) finishTraining(true);
       return;
     }
     if (th === 'next') {
@@ -3107,20 +3147,7 @@ canvas.addEventListener('pointerdown', (e) => {
           meleeDefense = createMeleeDefense(state, ac);
         }
         const res = meleeDefenseDown(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), x, y, e.pointerId, performance.now());
-        if (res.hit) {
-          if (res.fx !== undefined) {
-            slashStart(res.fx.x1, res.fx.y1, 'melee');
-            slashMove(res.fx.x2, res.fx.y2);
-            slashEnd();
-          }
-          if (res.allDone) {
-            const g = gradeMeleeComplete(meleeDefense, ac, simNowMs());
-            haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-            sendGrade(ac, g, 0);
-          } else {
-            haptic('tap');
-          }
-        }
+        applyMeleeDefenseResult(res, ac);
         return;
       }
       if (isRangerPatternDefense(state)) {
@@ -3349,20 +3376,7 @@ canvas.addEventListener('pointermove', (e) => {
     }
     if (judgeFor(c).sent) return;
     const res = meleeDefenseMove(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), x, y, e.pointerId, performance.now());
-    if (res.hit) {
-      if (res.fx !== undefined) {
-        slashStart(res.fx.x1, res.fx.y1, 'melee');
-        slashMove(res.fx.x2, res.fx.y2);
-        slashEnd();
-      }
-      if (res.allDone) {
-        const g = gradeMeleeComplete(meleeDefense, c, simNowMs());
-        haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-        sendGrade(c, g, 0);
-      } else {
-        haptic('tap');
-      }
-    }
+    applyMeleeDefenseResult(res, c);
     return;
   }
   if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) {
@@ -4225,6 +4239,9 @@ function frame(now: number): void {
     if (lobbyTab === 'home') {
       const hInfo = homeInfo(now, sb);
       drawHome(ctx, cssW, cssH, hInfo);
+      if (lobbyTutorial !== null && !workshopUi.open && !newsUi.open && !questPopupOpen) {
+        drawLobbyTutorial(ctx, cssW, cssH, lobbyTutorial, hInfo, now);
+      }
       if (hInfo.chat.ch === 'party') partyChatSeen = Date.now();
       if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open && !workshopUi.open) {
         chatRect = homeChatInputRect(cssW, cssH, hInfo.party);
@@ -4513,6 +4530,12 @@ function startOnline(): void {
         },
         onServerProfile(p) {
           const localNick = cleanNickname(profile.nickname);
+          if (p !== null && trainingCtx?.onboarding === true) {
+            settings.onboardingDone = true;
+            saveSettings();
+            closeClassTutorial();
+            finishTraining(false);
+          }
           if (p === null || !isLobby()) {
             // 계정에 저장본이 없거나 판 도중이면 지금 기기의 기록을 올린다
             api?.pushProfile(profile);
@@ -5363,7 +5386,7 @@ function finishDuel(): void {
 }
 
 /** 로비 훈련장(허수아비) 시작: 피해 0 · 실시간 딜 체크 · 4종 패턴 & 그로기 연습 */
-function startTraining(): void {
+function startTraining(onboarding = false): void {
   if (!isLobby() || duelCtx !== null || trainingCtx !== null) return;
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
@@ -5372,7 +5395,7 @@ function startTraining(): void {
     return;
   }
   closeGoldWorkshop();
-  saveLobby();
+  if (!onboarding) saveLobby();
   const lobby = state;
   const classId = state.hero.classId;
   state = createTraining({
@@ -5383,7 +5406,7 @@ function startTraining(): void {
     classSkills: classSkillsOf(profile, classId),
     camp: campBonusOf(profile.hideout, profile.trainXp),
   });
-  trainingCtx = { lobby, stats: createTrainingStats(performance.now()) };
+  trainingCtx = { lobby, stats: createTrainingStats(performance.now()), onboarding };
   placeChatInput(null, '', sendChat);
   inputLog = [];
   pending.length = 0;
@@ -5396,13 +5419,14 @@ function startTraining(): void {
   lastHp = -1;
   mapOpen = false;
   invOpen = false;
-  addPopup('훈련장 입장', '허수아비 (피해 0 · 딜/패턴 연습)', '#6fe08a', 1300);
-  openClassTutorial(classId, false);
+  addPopup(onboarding ? '어비스 본 첫 훈련' : '훈련장 입장', onboarding ? '전투 조작을 익힌 뒤 로비로 이동합니다' : '허수아비 (피해 0 · 딜/패턴 연습)', '#6fe08a', 1400);
+  openClassTutorial(classId, onboarding);
 }
 
 /** 훈련장 종료: 아이템·골드·기록 변동 없이 로비 홈으로 즉시 복귀 */
-function finishTraining(): void {
+function finishTraining(startLobbyGuide = false): void {
   if (trainingCtx === null) return;
+  const wasOnboarding = trainingCtx.onboarding === true;
   state = trainingCtx.lobby;
   trainingCtx = null;
   resetCombatUiState();
@@ -5414,12 +5438,19 @@ function finishTraining(): void {
   lobbyTab = 'home';
   tabChangedAt = performance.now();
   saveLobby();
+  if (wasOnboarding) {
+    settings.onboardingDone = true;
+    saveSettings();
+    if (startLobbyGuide) openLobbyTutorial();
+  }
 }
 
 /** 후퇴 (훈련장에서는 즉시 로비로 · 결투에서는 두 번 눌러 항복) */
 function retreatOrForfeit(): void {
   if (trainingCtx !== null) {
-    finishTraining();
+    const ob = trainingCtx.onboarding === true;
+    finishTraining(ob);
+    if (ob) toast('로비로 이동했습니다 · 가이드를 따라 출정 준비를 해보세요!', 'info');
     return;
   }
   if (duelCtx === null) {
@@ -6271,6 +6302,14 @@ preloadPortraitImages();
 preloadDungeonImages();
 preloadCastleImages();
 preloadLobbyBg();
+// 완전 최초 접속(저장본 없음 · 기존 설정 없음): 바로 훈련장 전투 튜토리얼로 시작해 완료 후 로비 고스트 가이드로 이어진다
+if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
+  showPatchOnLobby = false;
+  startTraining(true);
+} else if (!settings.onboardingDone) {
+  settings.onboardingDone = true;
+  saveSettings();
+}
 startOnline();
 // 제목용 명조 글꼴을 미리 불러 둔다 (못 불러오면 기본 명조로)
 void document.fonts?.load('700 16px "Gowun Batang"').catch(() => undefined);

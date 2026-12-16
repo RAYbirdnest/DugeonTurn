@@ -3,12 +3,13 @@ import { activeCheck } from '../judge';
 import { heroReady } from '../sim/combat';
 import { CLASSES, type ClassId } from '../sim/data';
 import type { GameState, HeroAction } from '../sim/types';
-import { combatLayout, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
+import { combatLayout, fontPx, inRect, UI, type Rect } from './layout';
 import { isMeleePatternDefense, meleeDefenseArena, type MeleeDefenseState } from './meleeDefense';
 import { isRangedDefense, rangedArenaRect, rangedSafeZone, type RangedDodgeState } from './rangedDefense';
 import { isRangerPatternDefense, rangerInterceptArena, type RangerInterceptState } from './rangerDefense';
 import { activeConstellation, spellCircleGeom } from './spellCircle';
-import { button, fit, panel, roundRect, T, txt } from './theme';
+import { homeGuideRects, type HomeInfo } from './lobby';
+import { button, fit, panel, roundRect, T, txt, wrap } from './theme';
 
 export type TutorialStep = 'attack' | 'skill' | 'defense' | 'groggy';
 
@@ -54,14 +55,15 @@ export interface TutorialBarLayout {
 export function tutorialBarLayout(w: number, h: number): TutorialBarLayout {
   const L = combatLayout(w, h);
   const s = L.s;
-  const bw = Math.min(w - 24, UI.compact ? 450 : 540 * s);
-  const bh = UI.compact ? 54 : Math.max(50, 56 * s);
+  // 1행(단계 칩 + 버튼) · 2~3행(전체 폭 자동 줄바꿈 안내 문구)으로 텍스트 잘림을 완전히 방지한다
+  const bw = Math.min(w - 16, UI.compact ? Math.min(540, w - 16) : 660 * s);
+  const bh = UI.compact ? 72 : Math.max(74, 80 * s);
   const bx = (w - bw) / 2;
-  const by = L.topBar.y + L.topBar.h + (UI.compact ? 6 : 10 * s);
-  const btnH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : Math.max(28, 30 * s);
-  const skipW = Math.max(54, 62 * s);
-  const nextW = Math.max(66, 76 * s);
-  const btnY = by + (bh - btnH) / 2;
+  const by = L.topBar.y + L.topBar.h + (UI.compact ? 5 : 8 * s);
+  const btnH = UI.compact ? 24 : Math.max(24, 26 * s);
+  const skipW = Math.max(50, 58 * s);
+  const nextW = Math.max(62, 72 * s);
+  const btnY = by + 6 * s;
   const skip: Rect = { x: bx + bw - 8 * s - skipW, y: btnY, w: skipW, h: btnH };
   const next: Rect = { x: skip.x - 5 * s - nextW, y: btnY, w: nextW, h: btnH };
   return { bar: { x: bx, y: by, w: bw, h: bh }, next, skip, s };
@@ -430,31 +432,32 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
     }
   }
 
-  // 상단 콤팩트 상황 안내 바 (전투 시야·버튼을 가리지 않는 위치)
+  // 상단 상황 안내 바 (1행: 단계 칩 + 버튼 · 2~3행: 전체 폭 자동 줄바꿈 안내 문구)
   const barCol = tut.defensePaused ? '#ffd24a' : cls.color;
   panel(ctx, B.bar, { tone: 'raised', accent: barCol, glow: tut.defensePaused, s });
   const padX = 10 * s;
-  const textW = Math.max(80, B.next.x - B.bar.x - padX - 8 * s);
+  const chipAreaW = Math.max(120, B.next.x - B.bar.x - padX - 8 * s);
+  const fullTextW = Math.max(140, B.bar.w - padX * 2);
 
   let px = B.bar.x + padX;
-  const py = B.bar.y + 6 * s;
-  const chipMax = Math.max(9, Math.floor(11 * s));
+  const py = B.bar.y + 7 * s;
+  const chipH = Math.min(22 * s, B.next.h - 2);
+  const chipMax = Math.max(9.5, Math.floor(11.5 * s));
   TUTORIAL_STEPS.forEach((st, idx) => {
     const done = idx < tut.stepIdx;
     const cur = idx === tut.stepIdx;
     const label = `${done ? '✓' : idx + 1}.${STEP_SHORT[st]}`;
-    const cw = Math.min(64 * s, (textW - 14 * s) / 4);
-    const ch = 17 * s;
+    const cw = Math.min(72 * s, (chipAreaW - 14 * s) / 4);
     ctx.save();
     ctx.fillStyle = cur ? `${cls.color}38` : done ? 'rgba(95,209,106,0.2)' : 'rgba(255,255,255,0.06)';
-    roundRect(ctx, px, py, cw, ch, 4);
+    roundRect(ctx, px, py, cw, chipH, 4);
     ctx.fill();
     if (cur) {
       ctx.strokeStyle = cls.color;
       ctx.lineWidth = 1.2;
       ctx.stroke();
     }
-    txt(ctx, fit(ctx, label, cw - 4, 10 * s, true, false, chipMax), px + cw / 2, py + ch / 2 + 0.5, 10 * s, cur ? '#fff5cc' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: chipMax });
+    txt(ctx, fit(ctx, label, cw - 4, 10.5 * s, true, false, chipMax), px + cw / 2, py + chipH / 2 + 0.5, 10.5 * s, cur ? '#fff5cc' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: chipMax });
     ctx.restore();
     px += cw + 4 * s;
   });
@@ -462,8 +465,18 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
   const activeNow = (step === 'attack' && ready) || (step === 'skill' && ready) || (step === 'defense' && c !== null) || (step === 'groggy' && hasGroggy);
   const baseLine = activeNow ? copy.ready : copy.wait;
   const prompt = tut.defensePaused ? `⏸ ${baseLine} (조작 시 즉시 진행)` : baseLine;
-  const pMax = Math.max(10, Math.floor(13 * s));
-  txt(ctx, fit(ctx, prompt, textW, 11.5 * s, true, false, pMax), B.bar.x + padX, B.bar.y + B.bar.h - 14 * s, 11.5 * s, tut.defensePaused ? '#ffe9a8' : '#f2e8ce', { bold: true, baseline: 'middle', maxPx: pMax });
+  const pSize = (UI.compact ? 11 : 12) * s;
+  const pMax = UI.compact ? 12.5 : 14;
+  const wrapped = wrap(ctx, prompt, fullTextW, pSize, true, pMax);
+  const textTop = B.next.y + B.next.h + 5 * s;
+  const textAvailH = Math.max(16, B.bar.y + B.bar.h - 5 * s - textTop);
+  const showLines = wrapped.slice(0, 2);
+  if (wrapped.length > 2) showLines[1] = fit(ctx, `${wrapped[1]} ${wrapped.slice(2).join(' ')}`, fullTextW, pSize, true, false, pMax);
+  const lh = Math.min(fontPx(pSize, pMax) + 3 * s, textAvailH / Math.max(1, showLines.length));
+  const startY = textTop + (textAvailH - lh * showLines.length) / 2 + lh / 2;
+  showLines.forEach((ln, idx) => {
+    txt(ctx, ln, B.bar.x + padX, startY + idx * lh, pSize, tut.defensePaused ? '#ffe9a8' : '#f2e8ce', { bold: true, baseline: 'middle', maxPx: pMax });
+  });
 
   button(ctx, B.next, tut.stepIdx + 1 >= TUTORIAL_STEPS.length ? '완료' : '다음 ▸', { s, kind: 'primary', size: 10.5 });
   button(ctx, B.skip, '종료', { s, kind: 'ghost', size: 10.5 });
@@ -691,4 +704,190 @@ export function drawTrainingHud(ctx: CanvasRenderingContext2D, w: number, h: num
   button(ctx, H.groggy, '★ 그로기', { s, kind: 'primary', size: 10.5 });
   button(ctx, H.reset, '딜 초기화', { s, kind: 'ghost', size: 10.5 });
   button(ctx, H.guide, tutorialActive ? '🎓 실습 중' : '🎓 튜토리얼', { s, kind: tutorialActive ? 'ok' : 'primary', size: 10.5, active: tutorialActive });
+}
+
+
+// ---- 로비 상세 고스트 튜토리얼 (훈련장 온보딩 완료 직후 로비 흐름 안내) ---------------
+
+export type LobbyTutorialStep = 'supply' | 'gear' | 'class' | 'merchant' | 'difficulty' | 'enter';
+
+export const LOBBY_TUTORIAL_STEPS: readonly LobbyTutorialStep[] = ['supply', 'gear', 'class', 'merchant', 'difficulty', 'enter'];
+
+export interface LobbyTutorialState {
+  stepIdx: number;
+  startedAt: number;
+}
+
+interface LobbyStepCopy {
+  short: string;
+  title: string;
+  body: string;
+  demoLabel: string;
+}
+
+const LOBBY_STEP_COPY: Record<LobbyTutorialStep, LobbyStepCopy> = {
+  supply: {
+    short: '보급',
+    title: '1/6 · 무료 기본 보급품 수령',
+    body: '첫 출정이나 던전 사망 직후에는 여기서 무료 기본 장비·물약을 받을 수 있습니다! 지금 눌러 챙기거나 [다음]으로 넘어가세요.',
+    demoLabel: '무료 보급품 수령!',
+  },
+  gear: {
+    short: '장비',
+    title: '2/6 · 창고 · 장비 · 안전 주머니',
+    body: '장비 착용·가방 정리는 [창고·장비]에서 합니다. 안전 주머니(3칸)에 넣은 보물·장신구는 던전에서 사망해도 잃지 않습니다!',
+    demoLabel: '장비·가방 정비',
+  },
+  class: {
+    short: '직업',
+    title: '3/6 · 직업 변경 · 퍽 · 스킬',
+    body: '전사·바바리안·도적·레인저·마법사 5직업을 자유롭게 바꾸고, 레벨업으로 열리는 퍽(최대 4개)과 직업 스킬 2개를 장착하세요.',
+    demoLabel: '5직업·퍽·스킬',
+  },
+  merchant: {
+    short: '상인',
+    title: '4/6 · 상인 거래·의뢰 · 은신처 시설',
+    body: '[상인]에서 물약 구매·전리품 판매·의뢰를 진행하고, 던전에서 얻은 재료로 [은신처] 시설을 올려 영구 버프를 확보하세요.',
+    demoLabel: '상인·은신처 활용',
+  },
+  difficulty: {
+    short: '던전',
+    title: '5/6 · 던전 테마 & 난이도 선택',
+    body: '처음엔 [지하미궁 · 일반]을 추천합니다. Google 로그인 시 장비·골드 영구 백업과 함께 저주받은 성·나이트메어·창고 100칸이 해금됩니다!',
+    demoLabel: '테마·난이도 선택',
+  },
+  enter: {
+    short: '입장',
+    title: '6/6 · 준비 완료 — 던전 입장!',
+    body: '던전에 들어가 전리품을 모으고, 2페이즈에 열리는 탈출구에서 15초 버텨 살아 돌아오세요! 연습이 필요하면 옆 [훈련장]을 이용하세요.',
+    demoLabel: '던전으로 출발!',
+  },
+};
+
+interface LobbyTutBarLayout {
+  bar: Rect;
+  prev: Rect;
+  next: Rect;
+  skip: Rect;
+  s: number;
+}
+
+function lobbyTutorialBarLayout(w: number, h: number, topY: number): LobbyTutBarLayout {
+  const s = UI.compact ? 1 : Math.max(0.75, Math.min(1.12, Math.min(w / 1180, h / 700)));
+  const bw = Math.min(w - 16, UI.compact ? Math.min(540, w - 16) : 640 * s);
+  const bh = UI.compact ? 92 : Math.max(94, 102 * s);
+  const bx = (w - bw) / 2;
+  const by = topY + (UI.compact ? 6 : 10 * s);
+  const btnH = UI.compact ? 26 : Math.max(26, 28 * s);
+  const skipW = Math.max(58, 66 * s);
+  const nextW = Math.max(66, 74 * s);
+  const prevW = Math.max(54, 62 * s);
+  const btnY = by + 7 * s;
+  const skip: Rect = { x: bx + bw - 8 * s - skipW, y: btnY, w: skipW, h: btnH };
+  const next: Rect = { x: skip.x - 5 * s - nextW, y: btnY, w: nextW, h: btnH };
+  const prev: Rect = { x: next.x - 5 * s - prevW, y: btnY, w: prevW, h: btnH };
+  return { bar: { x: bx, y: by, w: bw, h: bh }, prev, next, skip, s };
+}
+
+export type LobbyTutorialHit = 'prev' | 'next' | 'skip' | 'bar' | null;
+
+export function hitLobbyTutorial(
+  w: number,
+  h: number,
+  party: HomeInfo['party'],
+  canClaimSupply: boolean,
+  signedIn: boolean,
+  x: number,
+  y: number,
+): LobbyTutorialHit {
+  const G = homeGuideRects(w, h, party, canClaimSupply, signedIn);
+  const B = lobbyTutorialBarLayout(w, h, G.top);
+  if (inRect(B.skip, x, y)) return 'skip';
+  if (inRect(B.next, x, y)) return 'next';
+  if (inRect(B.prev, x, y)) return 'prev';
+  if (inRect(B.bar, x, y)) return 'bar';
+  return null;
+}
+
+export function drawLobbyTutorial(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  tut: LobbyTutorialState,
+  info: Pick<HomeInfo, 'party' | 'canClaimSupply' | 'signedIn'>,
+  now: number,
+): void {
+  const idx = Math.max(0, Math.min(LOBBY_TUTORIAL_STEPS.length - 1, tut.stepIdx));
+  const step = LOBBY_TUTORIAL_STEPS[idx];
+  const copy = LOBBY_STEP_COPY[step];
+  const G = homeGuideRects(w, h, info.party, info.canClaimSupply === true, info.signedIn);
+  const B = lobbyTutorialBarLayout(w, h, G.top);
+  const s = B.s;
+
+  const targets: Rect[] = [];
+  if (step === 'supply') {
+    targets.push(G.supply ?? G.gearCard);
+  } else if (step === 'gear') {
+    targets.push(G.gearCard);
+  } else if (step === 'class') {
+    targets.push(G.classCard);
+  } else if (step === 'merchant') {
+    targets.push(G.merchantCard, G.hideoutCard);
+  } else if (step === 'difficulty') {
+    if (G.themeGroup !== null) targets.push(G.themeGroup);
+    if (G.diffGroup !== null) targets.push(G.diffGroup);
+    if (targets.length === 0) targets.push(G.enter);
+  } else {
+    targets.push(G.enter);
+  }
+
+  targets.forEach((tr, ti) => {
+    drawSpotlightRect(ctx, tr, ti === 0 ? '#ffd24a' : '#72d8ff', now, ti === 0 ? copy.demoLabel : undefined);
+  });
+  const primary = targets[0];
+  if (primary !== undefined) {
+    drawGhostTap(ctx, primary.x + primary.w / 2, primary.y + primary.h / 2, '#ffd24a', now, '');
+  }
+
+  panel(ctx, B.bar, { tone: 'raised', accent: '#ffd24a', glow: true, s });
+  const padX = 10 * s;
+  const titleW = Math.max(80, B.prev.x - B.bar.x - padX - 8 * s);
+  const titleMax = UI.compact ? 14 : 16;
+  txt(ctx, fit(ctx, `🎓 ${copy.title}`, titleW, (UI.compact ? 12.5 : 13.5) * s, true, true, titleMax), B.bar.x + padX, B.prev.y + B.prev.h / 2, (UI.compact ? 12.5 : 13.5) * s, '#ffe48a', { bold: true, title: true, baseline: 'middle', maxPx: titleMax });
+
+  button(ctx, B.prev, '◀ 이전', { s, kind: 'ghost', size: 10, disabled: idx <= 0 });
+  button(ctx, B.next, idx + 1 >= LOBBY_TUTORIAL_STEPS.length ? '완료 ✓' : '다음 ▸', { s, kind: 'primary', size: 10.5 });
+  button(ctx, B.skip, '건너뛰기', { s, kind: 'ghost', size: 10 });
+
+  const chipY = B.prev.y + B.prev.h + 4 * s;
+  const chipH = 14 * s;
+  const fullW = B.bar.w - padX * 2;
+  const cw = (fullW - 5 * 4 * s) / LOBBY_TUTORIAL_STEPS.length;
+  LOBBY_TUTORIAL_STEPS.forEach((st, i) => {
+    const cx = B.bar.x + padX + i * (cw + 4 * s);
+    const done = i < idx;
+    const cur = i === idx;
+    ctx.save();
+    ctx.fillStyle = cur ? 'rgba(255,210,74,0.28)' : done ? 'rgba(95,209,106,0.22)' : 'rgba(255,255,255,0.06)';
+    roundRect(ctx, cx, chipY, cw, chipH, 3);
+    ctx.fill();
+    if (cur) {
+      ctx.strokeStyle = '#ffd24a';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+    txt(ctx, `${done ? '✓' : i + 1}.${LOBBY_STEP_COPY[st].short}`, cx + cw / 2, chipY + chipH / 2 + 0.5, 9 * s, cur ? '#fff4c8' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 11 });
+    ctx.restore();
+  });
+
+  const bodyTop = chipY + chipH + 4 * s;
+  const bodyAvailH = Math.max(24, B.bar.y + B.bar.h - 5 * s - bodyTop);
+  const bSize = (UI.compact ? 10.5 : 11.5) * s;
+  const bMax = UI.compact ? 12 : 13.5;
+  const lines = wrap(ctx, copy.body, fullW, bSize, true, bMax).slice(0, 3);
+  const lh = Math.min(fontPx(bSize, bMax) + 2.5 * s, bodyAvailH / Math.max(1, lines.length));
+  const sy = bodyTop + (bodyAvailH - lh * lines.length) / 2 + lh / 2;
+  lines.forEach((ln, i) => {
+    txt(ctx, ln, B.bar.x + padX, sy + i * lh, bSize, '#f4ebd4', { bold: true, baseline: 'middle', maxPx: bMax });
+  });
 }

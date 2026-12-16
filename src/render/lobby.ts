@@ -527,6 +527,51 @@ function chatParts(r: Rect): { all: Rect; party: Rect; open: Rect; list: Rect; i
   };
 }
 
+/** 로비 상세 고스트 튜토리얼이 스포트라이트 좌표를 공유하기 위한 홈 핵심 영역 */
+export interface HomeGuideRects {
+  classCard: Rect;
+  gearCard: Rect;
+  hideoutCard: Rect;
+  merchantCard: Rect;
+  supply: Rect | null;
+  themeGroup: Rect | null;
+  diffGroup: Rect | null;
+  enter: Rect;
+  training: Rect;
+  top: number;
+}
+
+export function homeGuideRects(
+  w: number,
+  h: number,
+  party: HomeInfo['party'],
+  canClaimSupply: boolean,
+  signedIn: boolean,
+): HomeGuideRects {
+  const L = lobbyLayout(w, h);
+  const H = homeLayout(w, h, party, canClaimSupply, signedIn);
+  const themeGroup =
+    H.theme.length >= 2
+      ? { x: H.theme[0].x, y: H.theme[0].y, w: H.theme[1].x + H.theme[1].w - H.theme[0].x, h: H.theme[0].h }
+      : null;
+  const diffGroup =
+    H.diff.length >= 2
+      ? { x: H.diff[0].x, y: H.diff[0].y, w: H.diff[1].x + H.diff[1].w - H.diff[0].x, h: H.diff[0].h }
+      : null;
+  return {
+    classCard: H.left[0],
+    gearCard: H.left[1],
+    hideoutCard: H.left[2],
+    merchantCard: H.right[0],
+    supply: H.supply,
+    themeGroup,
+    diffGroup,
+    enter: H.enter,
+    training: H.training,
+    top: L.top,
+  };
+}
+
 /** 로비 홈 채팅 입력칸 자리 (로그인 안 했으면 null) */
 export function homeChatInputRect(w: number, h: number, party: HomeInfo['party']): Rect | null {
   const H = homeLayout(w, h, party);
