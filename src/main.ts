@@ -478,9 +478,9 @@ let merch: MerchUi = createMerchUi();
 let judge: { id: number; startTick: number; beats: Grade[]; sent: boolean } | null = null;
 /** 그로기 피니시 연타·드래그 간격 제어 (ms) */
 let lastGroggyHitAt = 0;
-/** 전사 그로기 '승리의 일격' 차징 상태 (pointerId -1: SPACE 홀드) */
-let warriorCharge: { pointerId: number; startedAt: number; x0: number; y0: number } | null = null;
-const WARRIOR_CHARGE_MS = 1200;
+/** 전사 그로기 '승리의 일격' 차징 상태 (pointerId -1: SPACE 홀드 · 포인터는 원 밖 이탈 시 발동) */
+let warriorCharge: { pointerId: number; startedAt: number; cx: number; cy: number; r: number; exitR: number; x: number; y: number } | null = null;
+const WARRIOR_CHARGE_MS = 1000;
 /** 도적 그로기 약점 찌르기 · 레인저 조준 사격 마지막 타격 좌표 (이펙트 위치용) */
 let lastRogueHitPos: { x: number; y: number } | null = null;
 let lastRangerAimPos: { x: number; y: number } | null = null;
@@ -1393,10 +1393,16 @@ function judgeFor(c: Check): { id: number; startTick: number; beats: Grade[]; se
   return judge;
 }
 
-/** 현재 그로기 피니시 입력이 가능한 상태인지 (방어 판정 창이 열려 있으면 방어 우선) */
+/** 아직 판정 결과가 전송되지 않은 활성 방어 체크가 있는지 */
+function hasUnsentCheck(): boolean {
+  const c = currentCheck();
+  return c !== null && !judgeFor(c).sent;
+}
+
+/** 현재 그로기 피니시 입력이 가능한 상태인지 (미완료 방어 판정 창이 열려 있으면 방어 우선) */
 function groggyReady(): boolean {
   if (state.phase !== 'combat' || state.encounter === null) return false;
-  if (currentCheck() !== null) return false;
+  if (hasUnsentCheck()) return false;
   const leader = state.monsters[state.encounter.leaderId];
   return leader !== undefined && leader.alive && leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0;
 }
@@ -1404,7 +1410,7 @@ function groggyReady(): boolean {
 /** 전사 '승리의 일격' 차징 진행률 (0~1) */
 function warriorChargeProgress(now: number): number {
   if (warriorCharge === null || !groggyReady() || state.hero.classId !== 'warrior') return 0;
-  return Math.min(1, Math.max(0.08, (now - warriorCharge.startedAt) / WARRIOR_CHARGE_MS));
+  return Math.min(1, Math.max(0.15, (now - warriorCharge.startedAt) / WARRIOR_CHARGE_MS));
 }
 
 /** 그로기 피니시 1타 입력 (직업별 정확도/차징 score 0~100, 도적 약점 번호 spot) */
@@ -1467,7 +1473,8 @@ function syncJudge(dtMs = 16): void {
   if (warriorCharge !== null) {
     if (!groggyReady() || state.hero.classId !== 'warrior') {
       warriorCharge = null;
-    } else if (state.encounter !== null) {
+    } else if (warriorCharge.pointerId === -1 && state.encounter !== null) {
+      // 키보드 SPACE 홀드 시에만 그로기 종료 직전 자동 발동 (포인터는 차징 원 밖 이탈로 발동)
       const leader = state.monsters[state.encounter.leaderId];
       if (leader !== undefined && leader.groggy <= 2) {
         const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
@@ -1592,7 +1599,17 @@ function onTap(fromKey = false): void {
     }
     if (cls === 'warrior') {
       if (fromKey && warriorCharge === null) {
-        warriorCharge = { pointerId: -1, startedAt: performance.now(), x0: 0, y0: 0 };
+        const wc = warriorChargeCircle(cssW, cssH, state);
+        warriorCharge = {
+          pointerId: -1,
+          startedAt: performance.now(),
+          cx: wc?.cx ?? 0,
+          cy: wc?.cy ?? 0,
+          r: wc?.r ?? 40,
+          exitR: wc?.exitR ?? 45,
+          x: wc?.cx ?? 0,
+          y: wc?.cy ?? 0,
+        };
       }
       return;
     }
@@ -2975,9 +2992,9 @@ canvas.addEventListener('pointerdown', (e) => {
       retreatOrForfeit();
       return;
     }
-    // 적 공격 방어: 레인저는 약점 표적 요격(리듬 삭제) / 마법사는 고속 위험 구역 회피 / 근접은 슬링 패링·진자 왕복
+    // 적 공격 방어: 아직 판정이 완료되지 않은 활성 패턴만 방어 입력을 받는다 (이미 전송된 잔여 틱은 그로기 클릭을 막지 않음)
     const ac = currentCheck();
-    if (ac !== null) {
+    if (ac !== null && !judgeFor(ac).sent) {
       if (isMeleePatternDefense(state)) {
         const j = judgeFor(ac);
         if (j.sent) return;
@@ -3072,11 +3089,11 @@ canvas.addEventListener('pointerdown', (e) => {
         }
       } else if (cls === 'warrior') {
         const wc = warriorChargeCircle(cssW, cssH, state);
-        const gr = groggyTargetRect(cssW, cssH, state);
-        if ((wc !== null && Math.hypot(x - wc.cx, y - wc.cy) <= wc.r * 1.65) || (gr !== null && inRect(gr, x, y))) {
-          warriorCharge = { pointerId: e.pointerId, startedAt: performance.now(), x0: x, y0: y };
+        if (wc !== null && Math.hypot(x - wc.cx, y - wc.cy) <= wc.r * 1.45) {
+          warriorCharge = { pointerId: e.pointerId, startedAt: performance.now(), cx: wc.cx, cy: wc.cy, r: wc.r, exitR: wc.exitR, x, y };
           swipe = { id: e.pointerId, x0: x, y0: y, used: false };
           slashStart(x, y);
+          haptic('tap');
           return;
         }
       } else if (cls === 'barbarian') {
@@ -3363,11 +3380,11 @@ canvas.addEventListener('pointermove', (e) => {
     if (groggyReady()) {
       const cls = state.hero.classId;
       if (cls === 'warrior') {
-        // 전사: 원을 꾹 눌러 차징한 뒤 일정 거리 이상 그으면 '승리의 일격' 발동
+        // 전사: 차징 원 안에서 눌러 모은 뒤 차징 원 바깥(exitR)을 벗어나면 '승리의 일격' 즉시 발동
         if (warriorCharge !== null && warriorCharge.pointerId === e.pointerId) {
-          const heldMs = performance.now() - warriorCharge.startedAt;
-          const swipePx = UI.touch ? 40 : 48;
-          if (heldMs >= 160 && Math.hypot(x - warriorCharge.x0, y - warriorCharge.y0) >= swipePx) {
+          warriorCharge.x = x;
+          warriorCharge.y = y;
+          if (Math.hypot(x - warriorCharge.cx, y - warriorCharge.cy) > warriorCharge.exitR) {
             const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
             warriorCharge = null;
             swipe.used = true;
@@ -3464,10 +3481,14 @@ const releasePointer = (e: PointerEvent): void => {
     }
   }
   if (warriorCharge !== null && e.pointerId === warriorCharge.pointerId) {
-    const heldMs = performance.now() - warriorCharge.startedAt;
+    const wcCur = warriorCharge;
+    const { x: rx, y: ry } = pointerPos(e);
     const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
     warriorCharge = null;
-    if (heldMs >= 260 && groggyReady() && state.hero.classId === 'warrior') triggerGroggyHit(sc);
+    // 차징 원 바깥으로 벗어난 상태에서 손을 뗀 경우에만 발동 (원 안에서 손을 떼면 취소)
+    if (Math.hypot(rx - wcCur.cx, ry - wcCur.cy) > wcCur.exitR && groggyReady() && state.hero.classId === 'warrior') {
+      triggerGroggyHit(sc);
+    }
   }
   if (swipe !== null && e.pointerId === swipe.id) {
     swipe = null;
@@ -4142,6 +4163,7 @@ function frame(now: number): void {
       fx: combatFx,
       pressed: pressedAction,
       warriorCharge: warriorChargeProgress(now),
+      warriorChargePos: warriorCharge !== null && warriorCharge.pointerId !== -1 ? { x: warriorCharge.x, y: warriorCharge.y } : null,
       feed: combatFeed,
       banner: combatBanner,
       fxMs: now < hitstopUntil ? hitstopFrozenMs : now,

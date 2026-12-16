@@ -61,6 +61,8 @@ export interface CombatView {
   pressed: { index: number; at: number } | null;
   /** 전사 승리의 일격 차징 진행률 (0~1, 누르고 있는 동안) */
   warriorCharge?: number;
+  /** 전사 승리의 일격 차징 중 현재 포인터 좌표 (원 중심→포인터 가이드 선용) */
+  warriorChargePos?: { x: number; y: number } | null;
   /** 미니 전투 행동 피드 (C안 · 왼쪽 3~4줄) */
   feed?: readonly CombatFeedEntry[];
   /** 중앙 레인 위 "방금 결과" 1.2초 배너 (D안) */
@@ -420,15 +422,20 @@ export function rogueGroggySpots(w: number, h: number, state: GameState): RogueS
   }));
 }
 
-/** 전사 그로기 '승리의 일격' 차징 원의 화면 좌표 (그리기와 판정 공유) */
-export function warriorChargeCircle(w: number, h: number, state: GameState): { cx: number; cy: number; r: number; size: number } | null {
+/** 전사 그로기 '승리의 일격' 차징 원의 화면 좌표 및 이탈 발동 반경 (그리기와 판정 공유) */
+export function warriorChargeCircle(w: number, h: number, state: GameState): { cx: number; cy: number; r: number; exitR: number; size: number } | null {
   const enc = state.encounter;
   if (enc === null || state.hero.classId !== 'warrior') return null;
   const leader = state.monsters[enc.leaderId];
   if (leader === undefined || !leader.alive || leader.groggy <= 0 || (leader.groggyHitsLeft ?? 0) <= 0) return null;
   const L = combatLayout(w, h);
   const g = enemyGeom(L, h, enc.distance);
-  return { cx: g.cx, cy: g.ground - g.size * 0.48, r: Math.max(UI.touch ? 40 : 34, g.size * 0.23), size: g.size };
+  const r = Math.max(UI.touch ? 42 : 36, Math.min(58 * L.s, g.size * 0.23));
+  const minCy = L.topBar.y + L.topBar.h + r + 14 * L.s;
+  const maxCy = Math.min(L.distance.y, L.lane.y) - r - 14 * L.s;
+  const rawCy = g.ground - g.size * 0.48;
+  const cy = maxCy > minCy ? Math.max(minCy, Math.min(maxCy, rawCy)) : rawCy;
+  return { cx: g.cx, cy, r, exitR: r * 1.12, size: g.size };
 }
 
 /** 바바리안 그로기 '두개골 분쇄' 상단→하단 수직 긋기 가이드 좌표 */
@@ -794,7 +801,7 @@ function drawEnemies(
           ? '원을 눌러 약점 찌르기! (정중앙일수록 추가 피해)'
           : cls === 'warrior'
             ? UI.touch
-              ? '원을 꾹 눌러 차징한 뒤 그어서 승리의 일격!'
+              ? '원 안을 꾹 눌러 차징한 뒤 원 밖으로 그어 승리의 일격!'
               : '원을 좌클릭 꾹 눌러 차징 후 드래그!'
             : cls === 'barbarian'
               ? UI.touch
@@ -1708,29 +1715,57 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
       ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ch);
       ctx.stroke();
     }
+    // 차징 중일 때: 이탈 경계선(exitR) 점선 원 + 현재 드래그 연결선 표시
+    if (charging) {
+      ctx.save();
+      ctx.setLineDash([5 * s, 4 * s]);
+      ctx.strokeStyle = maxReady ? '#ffffff' : 'rgba(255,224,112,0.85)';
+      ctx.lineWidth = 2 * s;
+      ctx.beginPath();
+      ctx.arc(wc.cx, wc.cy, wc.exitR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const ptr = view.warriorChargePos;
+      if (ptr !== undefined && ptr !== null) {
+        ctx.strokeStyle = maxReady ? '#ffffff' : '#ffd24a';
+        ctx.lineWidth = 3 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(wc.cx, wc.cy);
+        ctx.lineTo(ptr.x, ptr.y);
+        ctx.stroke();
+        ctx.fillStyle = '#fff5cc';
+        ctx.beginPath();
+        ctx.arc(ptr.x, ptr.y, 4.5 * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     // 안쪽 라벨
     if (charging) {
-      text(ctx, maxReady ? 'MAX!' : `${Math.round(ch * 100)}%`, cx, cy - 6 * s, 16 * s, maxReady ? '#ffffff' : '#ffd24a', 'center', true, 'middle', 22);
-      text(ctx, '그어라 →', cx, cy + 12 * s, 10.5 * s, '#fff2c4', 'center', true, 'middle', 14);
+      text(ctx, maxReady ? 'MAX!' : `${Math.round(ch * 100)}%`, cx, cy - 7 * s, 16 * s, maxReady ? '#ffffff' : '#ffd24a', 'center', true, 'middle', 22);
+      text(ctx, '원 밖으로 →', cx, cy + 12 * s, 10 * s, '#fff2c4', 'center', true, 'middle', 13);
     } else {
       text(ctx, '꾹 누르기', cx, cy - 7 * s, 12.5 * s, '#ffd24a', 'center', true, 'middle', 16);
-      text(ctx, '후에 긋기 →', cx, cy + 10 * s, 10 * s, '#ece0c2', 'center', true, 'middle', 13);
+      text(ctx, '원 밖으로 →', cx, cy + 10 * s, 10 * s, '#ece0c2', 'center', true, 'middle', 13);
     }
-    // 차징 중 긋기 유도 화살표
-    if (charging && ch >= 0.2) {
-      const slide = ((now % 650) / 650) * 28 * s;
-      const ax = cx + R + 12 * s + slide;
+    // 차징 중 원 밖 이탈 유도 화살표 (좌·우 바깥 방향)
+    if (charging) {
+      const slide = ((now % 620) / 620) * 24 * s;
       ctx.strokeStyle = maxReady ? '#ffffff' : '#ffd24a';
       ctx.lineWidth = 3 * s;
       ctx.lineCap = 'round';
       ctx.globalAlpha = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(ax - 14 * s, cy);
-      ctx.lineTo(ax + 6 * s, cy);
-      ctx.moveTo(ax - 2 * s, cy - 8 * s);
-      ctx.lineTo(ax + 6 * s, cy);
-      ctx.lineTo(ax - 2 * s, cy + 8 * s);
-      ctx.stroke();
+      for (const dirSign of [1, -1] as const) {
+        const ax = wc.cx + dirSign * (wc.exitR + 10 * s + slide);
+        ctx.beginPath();
+        ctx.moveTo(ax - dirSign * 12 * s, wc.cy);
+        ctx.lineTo(ax + dirSign * 6 * s, wc.cy);
+        ctx.moveTo(ax - dirSign * 1 * s, wc.cy - 7 * s);
+        ctx.lineTo(ax + dirSign * 6 * s, wc.cy);
+        ctx.lineTo(ax - dirSign * 1 * s, wc.cy + 7 * s);
+        ctx.stroke();
+      }
     }
     ctx.restore();
     return;
@@ -2161,18 +2196,41 @@ function drawSlingParryWidget(
       ctx.restore();
     }
   }
-  // 1. 은은한 점선 유도선 (일반 던전만 표시, 나이트메어는 쐐기와 목표 원 윤곽만 표시)
-  if (showGuideLine) {
+  // 1. 은은한 점선 유도선 + 긋기(swipe) 방향 이동 화살표
+  if (showGuideLine || c.type === 'swipe') {
     ctx.save();
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.28 + close * 0.14;
-    ctx.lineWidth = 2 * s;
-    ctx.setLineDash([5 * s, 5 * s]);
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(angle) * (coreR + 4 * s), cy + Math.sin(angle) * (coreR + 4 * s));
-    ctx.lineTo(sockX - Math.cos(angle) * (sockR + 4 * s), sockY - Math.sin(angle) * (sockR + 4 * s));
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const sx = cx + Math.cos(angle) * (coreR + 4 * s);
+    const sy = cy + Math.sin(angle) * (coreR + 4 * s);
+    const ex = sockX - Math.cos(angle) * (sockR + 4 * s);
+    const ey = sockY - Math.sin(angle) * (sockR + 4 * s);
+    if (showGuideLine) {
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.3 + close * 0.16;
+      ctx.lineWidth = 2 * s;
+      ctx.setLineDash([5 * s, 5 * s]);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (c.type === 'swipe') {
+      const prog = (realMs % 680) / 680;
+      const ax = sx + (ex - sx) * prog;
+      const ay = sy + (ey - sy) * prog;
+      ctx.translate(ax, ay);
+      ctx.rotate(angle);
+      ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.92;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6 * s;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4 * s, -6 * s);
+      ctx.lineTo(4 * s, 0);
+      ctx.lineTo(-4 * s, 6 * s);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 

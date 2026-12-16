@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 ba5f99a (v0.66). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11434줄
+# neon-context-01-sim.txt · 코드 기준 커밋 f2632ec (v0.67). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 11440줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -5920,7 +5920,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1161줄) =====
+===== FILE: src/sim/items.ts (1167줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -6728,7 +6728,7 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const nm = state.difficulty === 'nightmare';
   // 행운 0~500 → 고등급(매우 희귀 이상) 드랍률 0.0% ~ +5.0% (0~50 permille)
   const luckPts = Math.floor((luckOf(state) * 50) / LUCK_MAX);
-  // v0.66: 유물은 나이트메어 보스(1.5%) · 숨겨진 상자(1%) · 암시장 상자에서만 드랍 (일반 드랍/상자/이벤트/잠긴 방 0%)
+  // v0.67: 유물은 나이트메어 보스(1.5%) · 숨겨진 상자(1%) · 잠긴 방 금고(0.5%) · 암시장 상자에서만 드랍 (그 외 0%)
   const artifact = 0;
   const unique = nm ? 22 + shift * 4 + Math.floor(luckPts * 0.14) : 0;
   const legendary = nm ? 60 + shift * 10 + Math.floor(luckPts * 0.24) : 3 + shift + Math.floor(luckPts * 0.1);
@@ -6969,8 +6969,14 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
   }
   if (c?.tier === 'vault') {
     const n = lootInt(state, 3, 4);
+    // 나이트메어 잠긴 방 금고에서만 낮은 확률(0.5% = 5/1000)로 전용 유물 드랍
+    const vaultArt = nm && lootInt(state, 0, 999) < 5;
     const maxR: Rarity = nm ? 'unique' : 'legendary';
     for (let i = 0; i < n; i++) {
+      if (i === 0 && vaultArt) {
+        items.push(makeArtifactItem(state));
+        continue;
+      }
       const it = rollItem(state, nm ? 'rare' : 'uncommon', 'any');
       const upPct = nm ? 10 + luckBonus : 4 + Math.floor(luckBonus / 2);
       const bumped = capRarityForDifficulty(bump(it.rarity), state.difficulty);

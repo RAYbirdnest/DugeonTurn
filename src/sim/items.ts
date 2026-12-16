@@ -805,7 +805,7 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const nm = state.difficulty === 'nightmare';
   // 행운 0~500 → 고등급(매우 희귀 이상) 드랍률 0.0% ~ +5.0% (0~50 permille)
   const luckPts = Math.floor((luckOf(state) * 50) / LUCK_MAX);
-  // v0.66: 유물은 나이트메어 보스(1.5%) · 숨겨진 상자(1%) · 암시장 상자에서만 드랍 (일반 드랍/상자/이벤트/잠긴 방 0%)
+  // v0.67: 유물은 나이트메어 보스(1.5%) · 숨겨진 상자(1%) · 잠긴 방 금고(0.5%) · 암시장 상자에서만 드랍 (그 외 0%)
   const artifact = 0;
   const unique = nm ? 22 + shift * 4 + Math.floor(luckPts * 0.14) : 0;
   const legendary = nm ? 60 + shift * 10 + Math.floor(luckPts * 0.24) : 3 + shift + Math.floor(luckPts * 0.1);
@@ -1046,8 +1046,14 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
   }
   if (c?.tier === 'vault') {
     const n = lootInt(state, 3, 4);
+    // 나이트메어 잠긴 방 금고에서만 낮은 확률(0.5% = 5/1000)로 전용 유물 드랍
+    const vaultArt = nm && lootInt(state, 0, 999) < 5;
     const maxR: Rarity = nm ? 'unique' : 'legendary';
     for (let i = 0; i < n; i++) {
+      if (i === 0 && vaultArt) {
+        items.push(makeArtifactItem(state));
+        continue;
+      }
       const it = rollItem(state, nm ? 'rare' : 'uncommon', 'any');
       const upPct = nm ? 10 + luckBonus : 4 + Math.floor(luckBonus / 2);
       const bumped = capRarityForDifficulty(bump(it.rarity), state.difficulty);
