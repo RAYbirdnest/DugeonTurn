@@ -3776,7 +3776,12 @@ function handleEvent(ev: GameEvent): void {
     case 'kill': {
       if (lastLeaderSnap !== null && trainingCtx === null) {
         const snap = lastLeaderSnap;
-        defeatFx = { ...snap, born: performance.now(), life: snap.boss ? 1150 : 620 };
+        // 다수 전투에서 후위가 이어지는 경우에만 전투 화면 안에 쓰러짐 연출을 재생 (전투 종료 → 탐험 복귀 시 잔상 방지)
+        if (state.encounter !== null && state.phase === 'combat') {
+          defeatFx = { ...snap, born: performance.now(), life: snap.boss ? 1150 : 620 };
+        } else {
+          defeatFx = null;
+        }
         if (snap.boss) {
           triggerScreenShake(14, 280, 0, 5);
           triggerHitZoom(1.045, 240);
@@ -4192,11 +4197,8 @@ function frame(now: number): void {
       if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
     } else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
+    if (defeatFx !== null) defeatFx = null;
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
-    if (defeatFx !== null) {
-      if (now - defeatFx.born >= defeatFx.life) defeatFx = null;
-      else drawDefeatFx(ctx, cssW, cssH, defeatFx, now);
-    }
     if (state.phase === 'dead' || state.phase === 'escaped') {
       const n = watchableMates();
       drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp);

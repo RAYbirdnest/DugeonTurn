@@ -121,6 +121,11 @@ function gearIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numb
   ctx.restore();
 }
 
+/** 오른쪽 위 상단 바에 던전 입장 버튼을 표시할 탭인지 (홈·옵션·직업 선택에서는 숨긴다) */
+function showTopEnter(tab: LobbyTab): boolean {
+  return tab !== 'home' && tab !== 'options' && tab !== 'class';
+}
+
 export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: number, info: ChromeInfo): void {
   const L = lobbyLayout(w, h);
   const s = L.s;
@@ -152,7 +157,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
     leftEnd = L.back.x + L.back.w + 14 * s + ctx.measureText(TAB_TITLE[info.tab]).width;
   }
   const onlineCount = info.onlineCount ?? null;
-  if (!home && info.tab !== 'options') {
+  if (showTopEnter(info.tab)) {
     const p = info.party ?? null;
     let enterLabel = '던전 입장 ▶';
     let enterKind: 'primary' | 'normal' | 'ok' = 'primary';
@@ -185,7 +190,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
     }
     button(ctx, L.enter, enterLabel, { kind: enterKind, s, size: UI.compact ? 13 : 14, title: true, active: enterActive });
   } else if (onlineCount !== null) {
-    // 홈·옵션 화면에서는 비어 있는 오른쪽 위 입장 버튼 자리에 현재 접속자 배지를 표시한다
+    // 홈·옵션·직업 선택 화면에서는 비어 있는 오른쪽 위 자리에 현재 접속자 배지를 표시한다
     const badgeH = Math.min(L.enter.h, (UI.compact ? 32 : 30) * s);
     const by = L.enter.y + (L.enter.h - badgeH) / 2;
     ctx.save();
@@ -238,7 +243,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
     txt(ctx, accStr, right, L.options.y + L.options.h - fontPx(11 * s, accMax) * 0.55, 11 * s, T.textDim, { align: 'right', baseline: 'middle', maxPx: accMax });
   }
   // 하위 탭(직업·창고·은신처·상인·거래·소셜)에서도 폭이 넉넉하면 골드 왼쪽에 접속자 배지를 함께 보여 준다
-  if (!home && info.tab !== 'options' && onlineCount !== null) {
+  if (showTopEnter(info.tab) && onlineCount !== null) {
     const usedW = Math.max(gw + 22 * s, accW);
     const avail = room - usedW - 14 * s;
     const label = `접속 ${onlineCount.toLocaleString('ko-KR')}명`;
@@ -269,7 +274,7 @@ export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'fullscre
 
 export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number): ChromeHit {
   const L = lobbyLayout(w, h);
-  if (tab !== 'home' && tab !== 'options' && inRect(L.enter, x, y)) return { kind: 'enter' };
+  if (showTopEnter(tab) && inRect(L.enter, x, y)) return { kind: 'enter' };
   if (inRect(L.fullscreen, x, y)) return { kind: 'fullscreen' };
   if (inRect(L.options, x, y)) return { kind: 'options' };
   if (inRect(L.news, x, y)) return { kind: 'news' };
