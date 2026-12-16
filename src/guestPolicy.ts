@@ -16,6 +16,9 @@ export const GUEST_STASH_CAP = 30;
 /** 게스트 은신처 시설 레벨 상한 (로그인 시 Lv 5 해제) */
 export const GUEST_FACILITY_MAX = 1;
 
+/** 게스트 대장간 정련 강화 상한 (+2까지 허용 · +3 및 특성 각인은 로그인 전용) */
+export const GUEST_ENHANCE_MAX = 2;
+
 /** GUEST_MAX_LEVEL에 도달하기 위한 누적 경험치 */
 export function guestMaxXp(): number {
   let sum = 0;
@@ -70,5 +73,5 @@ export const GUEST_END_BANNER =
 export const GUEST_BENEFITS_LINES: readonly string[] = [
   '• 지금 키운 장비·골드·레벨 기록이 Google 계정에 그대로 영구 저장됩니다',
   `• 창고 ${GUEST_STASH_CAP}칸 → 100칸(최대 150칸) · 직업 레벨 Lv ${GUEST_MAX_LEVEL} → Lv 20 · 은신처 Lv ${GUEST_FACILITY_MAX} → Lv ${FACILITY_MAX} 해금`,
-  '• 나이트메어 던전 · 저주받은 성 · 상인 서비스(재감정·장비 보험·출정 축복·고급/심연 상자) · 경매장·파티 즉시 해금',
+  '• 나이트메어 던전 · 저주받은 성 · 대장간 정련(+3·특성 각인) · 상인 서비스 · 경매장·파티 즉시 해금',
 ];

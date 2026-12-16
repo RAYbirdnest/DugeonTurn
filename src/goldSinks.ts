@@ -5,6 +5,7 @@
 // ④ 암시장 미확인 보급 상자 3종: 상자별 최대 3개 · 10분당 +1 자동 입고 · 등급별 단계적 빛줄기 개봉
 import type { ClassId } from './sim/data';
 import { isArtifactId } from './sim/artifacts';
+import { ENHANCE_MAX, enhanceLevelOf, forgeCategoryOfSlot, infusionOf, isInfusionId } from './sim/forge';
 import { clampOption, isPlayableBase, ITEM_BASES, makeArtifactItem, OPTION_NAME, rollItemOf, type LootCtx } from './sim/items';
 import { jewelSetOfBase } from './sim/sets';
 import type { CampBonus, EquipSlot, Item, ItemOption, OptionKey, Rarity } from './sim/types';
@@ -66,14 +67,17 @@ export function isInsurableSlot(slot: EquipSlot, item: Item | null): item is Ite
 }
 
 export function insuranceCostOf(item: Item): number {
-  return INSURANCE_COST[item.rarity] ?? 100;
+  const base = INSURANCE_COST[item.rarity] ?? 100;
+  const enh = enhanceLevelOf(item);
+  const inf = infusionOf(item);
+  return base + enh * 25 + (inf !== null ? 50 : 0);
 }
 
 /** 출정 전 장비 교체 꼼수를 막기 위한 아이템 지문 문자열 */
 export function itemFingerprint(item: Item): string {
   const opts = item.options.map((o) => `${o.key}:${o.value}`).join(',');
   const uq = item.unique !== null ? `${item.unique.key}:${item.unique.value}` : '';
-  return `${item.baseId}|${item.rarity}|${item.name ?? ''}|${item.artifactId ?? ''}|${opts}|${uq}|${item.rerollCount ?? 0}`;
+  return `${item.baseId}|${item.rarity}|${item.name ?? ''}|${item.artifactId ?? ''}|${opts}|${uq}|${item.rerollCount ?? 0}|${enhanceLevelOf(item)}|${item.infusion ?? ''}`;
 }
 
 export function isSlotInsured(gs: GoldSinksState, classId: ClassId, slot: EquipSlot, item: Item | null): boolean {
@@ -434,6 +438,11 @@ function cleanOneSavedItem(raw: unknown): Item | null {
   if (isArtifactId(x.artifactId)) out.artifactId = x.artifactId;
   if (typeof x.rerollCount === 'number' && Number.isFinite(x.rerollCount) && x.rerollCount > 0) {
     out.rerollCount = Math.min(REROLL_MAX, Math.floor(x.rerollCount));
+  }
+  if (forgeCategoryOfSlot(ITEM_BASES[x.baseId].slot) !== null && typeof x.enhance === 'number' && Number.isFinite(x.enhance) && x.enhance > 0) {
+    const enh = Math.min(ENHANCE_MAX, Math.floor(x.enhance));
+    out.enhance = enh;
+    if (enh >= ENHANCE_MAX && isInfusionId(x.infusion)) out.infusion = x.infusion;
   }
   return out;
 }

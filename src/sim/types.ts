@@ -1,6 +1,7 @@
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
+import type { InfusionId } from './forge';
 import type { JewelSetId } from './sets';
 import type { Derived, Stats } from './stats';
 
@@ -196,6 +197,10 @@ export interface Item {
   artifactId?: ArtifactId;
   /** 장비 옵션 재감정 횟수 (0~3회) */
   rerollCount?: number;
+  /** 대장간 정련 강화 단계 (1~3 · 생략 시 0) */
+  enhance?: number;
+  /** +3 정련 장비 몬스터 재료 특성 각인 */
+  infusion?: InfusionId;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */

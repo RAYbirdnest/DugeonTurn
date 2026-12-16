@@ -30,6 +30,7 @@ import {
 import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, luckDropBonusPct, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { ARTIFACTS, artifactOf } from '../sim/artifacts';
+import { enhanceLevelOf, infusionOf } from '../sim/forge';
 import { JEWEL_SETS } from '../sim/sets';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
@@ -705,6 +706,13 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
       text(ctx, gLabel, r.x + r.w - 3, r.y + 2, 9 * s, T.goldHi, 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
     } else if (isConsumable(item)) {
       text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + 2, 10.5 * s, T.goldHi, 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.32)));
+    } else if (enhanceLevelOf(item) > 0) {
+      const enh = enhanceLevelOf(item);
+      const inf = infusionOf(item);
+      const tag = `${inf !== null ? '✦' : ''}+${enh}`;
+      ctx.fillStyle = 'rgba(10,8,6,0.78)';
+      ctx.fillRect(r.x + 1, r.y + 1, Math.min(r.w - 2, (inf !== null ? 32 : 24) * s), Math.max(11, 13 * s));
+      text(ctx, tag, r.x + 3, r.y + 2, 9.5 * s, inf !== null ? inf.color : T.goldHi, 'left', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
     }
   } else {
     const tileMax = Math.max(8, Math.floor(Math.min(r.h * 0.45, 16)));
@@ -917,7 +925,10 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
     if (it !== null && it.id === dragId) ctx.globalAlpha = 0.3;
     const ny = r.y + Math.max(fontPx(9 * s, labMax) + 4 * s, L.compact ? r.h * 0.45 : r.h * 0.44);
     const bagNote = slot === 'bag' ? ` ${bagDimsOf(it)[0]}×${bagDimsOf(it)[1]}` : '';
-    const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${artifactOf(it)?.name ?? itemBase(it).name}${bagNote}`;
+    const enh = it !== null ? enhanceLevelOf(it) : 0;
+    const inf = it !== null ? infusionOf(it) : null;
+    const enhSuffix = enh > 0 ? ` ${inf !== null ? '✦' : ''}+${enh}` : '';
+    const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${artifactOf(it)?.name ?? itemBase(it).name}${enhSuffix}${bagNote}`;
     text(ctx, fit(ctx, label, Math.max(12, r.w - txOff - 6 * s), 12 * s, it !== null, false, nameMax), r.x + txOff, ny, 12 * s, it === null ? '#4f463a' : RARITY_COLOR[it.rarity], 'left', it !== null, 'top', nameMax);
     ctx.restore();
   }

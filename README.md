@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.76단계 (v0.76 · Gemini NEON 055 · 대장간·제작 1/2: 은신처 「🔨 대장간」 장비 정련(+1~+3) & +3 몬스터 재료 특성 각인 7종)**
+
+- 대장간·제작 1/2 (`src/sim/forge.ts` 신설 · `src/sim/types.ts`·`items.ts`·`inventory.ts`·`src/profile.ts`·`guestPolicy.ts`·`goldSinks.ts`·`hideout.ts`·`render/hideout.ts`·`inventory.ts`·`src/main.ts`): ① **장비 정련 강화(`+1~+3` · 파괴 없음)**(`Item.enhance` · 무기 기본 피해 +1~+3 / 방어구 피해 감소 +1~+3% / 장신구 고유 스탯 +1~+3 · +1/+2 100% 성공, +3 성공률 55%+모루 Lv×7% 최대 90% · 게스트 +2 상한) ② **+3 몬스터 재료 특성 각인 7종**(`Item.infusion` · 모루 Lv 1+ 해금 · 톱니/백골/맹독/망령/송곳니/저주철/선혈 각인 100% 부여·교체) ③ **은신처 5번째 「🔨 대장간」 탭** 및 가방/장비 칸 배지·출정 장비 보험 연동(`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.75단계 (v0.75 · Gemini NEON 054 · 전투·초상화·배경·지도 렌더링 2차 최적화)**
 
 - 렌더링 2차 최적화 (`src/render/combat.ts`·`portrait.ts`·`lobbyBg.ts`·`overlays.ts`·`theme.ts`): ① **전투 화면 캐시**(`combatBgCache` 정적 배경·기둥·바닥 원근선 오프스크린 합성 · `hurtVigCache` 피격 4면 비네트 캐시 · `panelGradCache` 패널 그라디언트 캐시 · `drawPortrait` FX 단일 순회) ② **초상화 비네트 캐시**(`bloodVignetteTex` 1~4단계 64×64 캐시 · `goblinBgTex` 64×64 캐시) ③ **로비 배경 캐시**(`lobbyBg.ts` `buildLobbyBgCache` cover 스케일+비네트 합성 캐시) ④ **지도 타일 레이어 캐시**(`overlays.ts` `mapTilesCanvas` 6,144타일 탐색량/문 해시 캐시) ⑤ **공통 위젯 캐시**(`theme.ts` `shadeCache` · `coinSprite` 48×48 스프라이트). `src/sim/`·`src/main.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
