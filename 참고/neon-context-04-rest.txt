@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 85deef3 (v0.78). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 6021줄
+# neon-context-04-rest.txt · 코드 기준 커밋 5a7c1ed (v0.79). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 6081줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -369,7 +369,7 @@ service cloud.firestore {
 }
 
 
-===== FILE: src/admin.ts (329줄) =====
+===== FILE: src/admin.ts (354줄) =====
 // 운영자 전용 슈퍼계정 테스트 모듈 (Firestore meta/status.allow UID 연동).
 // 나중에 운영자 기능을 제거할 때는 src/admin.ts · src/render/adminUi.ts를 삭제하고
 // src/main.ts에서 'ADMIN_HOOK'으로 표시된 블록만 제거하면 깔끔하게 분리된다.
@@ -381,7 +381,7 @@ import { AFFINITY_LEVELS, MERCHANT_IDS, rollStock } from './merchants';
 import type { Profile } from './profile';
 import { ARTIFACT_IDS } from './sim/artifacts';
 import { TRAIN_KEYS } from './sim/camp';
-import { GAUGE_MAX, GOLD_POUCH_MAX, TILE_WALL } from './sim/constants';
+import { GAUGE_MAX, GOLD_POUCH_MAX, GROGGY_TICKS, TILE_WALL } from './sim/constants';
 import { PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { ENHANCE_MAX, FORGE_CRAFT_RECIPES } from './sim/forge';
 import { addGoldToPouch, EQUIP_SLOTS } from './sim/inventory';
@@ -655,13 +655,38 @@ export function adminResetHeroCombat(state: GameState): void {
   }
 }
 
+function buildAdminRogueSpots(seed: number, monsterId: number, tick: number, count: number): { x: number; y: number; hit: boolean }[] {
+  let h = (seed ^ Math.imul(monsterId + 1, 2654435761) ^ Math.imul(tick + 17, 1597334677)) >>> 0;
+  const next = (): number => {
+    h = (Math.imul(h ^ (h >>> 15), 2246822519) + 3266489917) >>> 0;
+    return h % 1000;
+  };
+  const out: { x: number; y: number; hit: boolean }[] = [];
+  for (let i = 0; i < count; i++) {
+    const cx = -56 + Math.floor((next() * 112) / 1000);
+    const cy = -62 + Math.floor((next() * 112) / 1000);
+    out.push({ x: cx, y: cy, hit: false });
+  }
+  return out;
+}
+
 export function adminForceGroggy(state: GameState): boolean {
   if (state.phase !== 'combat' || state.encounter === null) return false;
-  const m = state.monsters[state.encounter.leaderId];
+  const enc = state.encounter;
+  const m = state.monsters[enc.leaderId];
   if (m === undefined || !m.alive) return false;
+  const cls = state.hero.classId;
+  const dur = Math.max(GROGGY_TICKS + 20, 50);
+  const hits = cls === 'warrior' || cls === 'mage' ? 1 : cls === 'ranger' ? 2 : cls === 'barbarian' ? 2 : 3;
   m.poise = 0;
-  m.groggy = Math.max(m.groggy, 50);
-  m.groggyHitsLeft = Math.max(m.groggyHitsLeft ?? 0, 3);
+  m.groggy = dur;
+  m.groggyTotal = dur;
+  m.groggyHitsMax = hits;
+  m.groggyHitsLeft = hits;
+  m.groggySpots = cls === 'rogue' ? buildAdminRogueSpots(state.seed, m.id, state.tick, hits) : undefined;
+  m.combatGauge = 0;
+  m.castingCheckId = -1;
+  enc.checks = enc.checks.filter((c) => c.monsterId !== m.id);
   return true;
 }
 
@@ -888,7 +913,7 @@ export function rivalDef(card: DuelCard): MonsterDef {
   const cls = CLASSES[PLAYABLE_CLASSES.includes(card.classId) ? card.classId : 'warrior'];
   const main = WEAPONS[h.weapons[0]];
   const sub = WEAPONS[h.weapons[1]];
-  const dmg = Math.max(main.damage, sub.damage);
+  const dmg = Math.max(main.damage + h.gear.atkMain, sub.damage + h.gear.atkSub);
   const pBonus = main.dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct;
   const pow = (k: number): number => Math.max(4, Math.round((dmg * k * (100 + pBonus)) / 100));
   const skills: MonsterSkillDef[] = [
@@ -2538,7 +2563,7 @@ export function leftText(ms: number): string {
 export const MAX_PRICE = 1_000_000;
 
 
-===== FILE: src/online/online.ts (797줄) =====
+===== FILE: src/online/online.ts (820줄) =====
 // Firebase 연동 (처음 화면이 뜬 뒤에 따로 불러온다). Google 로그인 · 프로필 서버 저장 · 경매장(즉시 구매가) · 1:1 거래.
 //
 // 무료 요금제(Spark)라 서버 함수 없이 클라이언트가 Firestore 트랜잭션으로 처리한다.
@@ -2585,7 +2610,7 @@ import {
   type Firestore,
   type Transaction,
 } from 'firebase/firestore';
-import { cleanNickname, profileFromData, type Profile } from '../profile';
+import { cleanItem, cleanNickname, profileFromData, type Profile } from '../profile';
 import { compactStacks } from '../sim/items';
 import type { Item } from '../sim/types';
 import { AUCTION_FEE_PCT, firebaseConfig, LISTING_DAYS, listingExpired, MAX_LISTINGS, MAX_PRICE } from './config';
@@ -2723,10 +2748,15 @@ function millis(v: unknown): number {
   return 0;
 }
 
-/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0) */
+/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0 · 유물·네임드·정련·각인·재감정 속성 전부 보존) */
 function plainItem(it: Item): Item {
   const out: Item = { id: 0, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
   if (it.count !== undefined) out.count = it.count;
+  if (it.name !== undefined && it.name.length > 0) out.name = it.name;
+  if (it.artifactId !== undefined) out.artifactId = it.artifactId;
+  if (it.rerollCount !== undefined && it.rerollCount > 0) out.rerollCount = it.rerollCount;
+  if (it.enhance !== undefined && it.enhance > 0) out.enhance = it.enhance;
+  if (it.infusion !== undefined) out.infusion = it.infusion;
   return out;
 }
 
@@ -2736,12 +2766,19 @@ function withIds(stash: Item[], items: readonly Item[]): Item[] {
   return compactStacks([...stash, ...items.map((it) => ({ ...plainItem(it), id: next++ }))]);
 }
 
+const FALLBACK_ITEM: Item = { id: 0, baseId: 'goldCoins', rarity: 'plain', options: [], unique: null };
+
+function cleanOnlineItem(raw: unknown): Item | null {
+  return cleanItem(raw);
+}
+
 function toListing(id: string, d: DocumentData): Listing {
+  const cleaned = cleanOnlineItem(d.item);
   return {
     id,
     sellerUid: String(d.sellerUid ?? ''),
     sellerName: String(d.sellerName ?? '?'),
-    item: d.item as Item,
+    item: cleaned ?? FALLBACK_ITEM,
     price: Number(d.price ?? 0),
     status: d.status as Listing['status'],
     buyerUid: (d.buyerUid as string | null) ?? null,
@@ -2752,9 +2789,18 @@ function toListing(id: string, d: DocumentData): Listing {
   };
 }
 
-
 function toTrade(id: string, d: DocumentData): Trade {
-  const items = (v: unknown): Item[] => (Array.isArray(v) ? (v as Item[]) : []);
+  const items = (v: unknown): Item[] =>
+    Array.isArray(v)
+      ? v
+          .map((raw) => {
+            const c = cleanOnlineItem(raw);
+            if (c === null) return null;
+            const rawId = typeof raw === 'object' && raw !== null && 'id' in raw && typeof (raw as { id: unknown }).id === 'number' ? (raw as { id: number }).id : 0;
+            return { ...c, id: rawId };
+          })
+          .filter((x): x is Item => x !== null)
+      : [];
   return {
     id,
     a: String(d.a),
@@ -3003,7 +3049,9 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       try {
         const snap = await getDocs(query(collection(db, 'listings'), where('status', '==', 'open'), limit(200)));
         const list: Listing[] = [];
-        snap.forEach((d) => list.push(toListing(d.id, d.data())));
+        snap.forEach((d) => {
+          if (cleanOnlineItem(d.data().item) !== null) list.push(toListing(d.id, d.data()));
+        });
         return list.filter((l) => !listingExpired(l)).sort((x, y) => y.createdAt - x.createdAt);
       } catch (e) {
         return fail(e);
@@ -4419,7 +4467,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (890줄) =====
+===== FILE: src/patchNotes.ts (902줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -4431,6 +4479,18 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.79',
+    date: '2026-12-17',
+    title: '전반 안정화 패치: 경매장·1:1 거래 유물/정련/각인 보존 · 보석 세공사 ID 충돌 · 결투장·마법사 방어·GM 콘솔 버그 8건 수정',
+    items: [
+      '경매장 및 1:1 거래 시 아이템 전송 함수(plainItem)에서 전용 유물 식별자(artifactId)·네임드 고유 이름·대장간 정련(+1~+3)·특성 각인·옵션 재감정 횟수가 누락되던 치명적 버그를 수정하고, 서버 매물·거래 데이터 정제(cleanItem)를 적용했다',
+      '보석 세공사 오린에서 장신구를 연속 제작할 때 아이템 ID가 중복 발급되어 창고 선택·장착·판매가 꼬이던 버그를 수정했다',
+      '결투장 고스트 공격력 계산에 장착 무기의 대장간 정련(+1~+3)과 물리 공격력 옵션이 정상 반영되도록 수정했다',
+      '마법사 방어 「비전 방벽 궤도 회전」에서 훈련장·튜토리얼 창 바깥으로 투사체·위험 예고가 삐져나오던 클리핑 버그와 키보드 회전 시 이전 패턴 상태가 남던 버그를 수정했다',
+      '운영자 테스트 콘솔(GM)에서 도적 그로기 약점 원 미생성·적 체크 미취소, 훈련장/결투장/파티 게스트에서 즉시 탈출 오동작, 장착 장비 +3 정련 시 보험 지문 갱신 누락, 모달 위 채팅 입력창 겹침을 일괄 수정했다',
+    ],
+  },
   {
     version: '0.78',
     date: '2026-12-16',
@@ -5412,7 +5472,7 @@ function cleanOption(v: unknown): ItemOption | null {
 }
 
 /** 저장된 아이템을 검사한다. 모르는 아이템은 버리고, 소모품 개수는 1~최대로 맞춘다 */
-function cleanItem(v: unknown): Item | null {
+export function cleanItem(v: unknown): Item | null {
   if (!isObj(v) || typeof v.baseId !== 'string' || !(v.baseId in ITEM_BASES)) return null;
   if (v.baseId === 'goldPouch' || v.baseId === 'dungeonGold') return null;
   const base = ITEM_BASES[v.baseId];
