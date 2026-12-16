@@ -9,7 +9,7 @@ import { AFFINITY_LEVELS, MERCHANT_IDS, rollStock } from './merchants';
 import type { Profile } from './profile';
 import { ARTIFACT_IDS } from './sim/artifacts';
 import { TRAIN_KEYS } from './sim/camp';
-import { GAUGE_MAX, GOLD_POUCH_MAX, TILE_WALL } from './sim/constants';
+import { GAUGE_MAX, GOLD_POUCH_MAX, GROGGY_TICKS, TILE_WALL } from './sim/constants';
 import { PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { ENHANCE_MAX, FORGE_CRAFT_RECIPES } from './sim/forge';
 import { addGoldToPouch, EQUIP_SLOTS } from './sim/inventory';
@@ -283,13 +283,38 @@ export function adminResetHeroCombat(state: GameState): void {
   }
 }
 
+function buildAdminRogueSpots(seed: number, monsterId: number, tick: number, count: number): { x: number; y: number; hit: boolean }[] {
+  let h = (seed ^ Math.imul(monsterId + 1, 2654435761) ^ Math.imul(tick + 17, 1597334677)) >>> 0;
+  const next = (): number => {
+    h = (Math.imul(h ^ (h >>> 15), 2246822519) + 3266489917) >>> 0;
+    return h % 1000;
+  };
+  const out: { x: number; y: number; hit: boolean }[] = [];
+  for (let i = 0; i < count; i++) {
+    const cx = -56 + Math.floor((next() * 112) / 1000);
+    const cy = -62 + Math.floor((next() * 112) / 1000);
+    out.push({ x: cx, y: cy, hit: false });
+  }
+  return out;
+}
+
 export function adminForceGroggy(state: GameState): boolean {
   if (state.phase !== 'combat' || state.encounter === null) return false;
-  const m = state.monsters[state.encounter.leaderId];
+  const enc = state.encounter;
+  const m = state.monsters[enc.leaderId];
   if (m === undefined || !m.alive) return false;
+  const cls = state.hero.classId;
+  const dur = Math.max(GROGGY_TICKS + 20, 50);
+  const hits = cls === 'warrior' || cls === 'mage' ? 1 : cls === 'ranger' ? 2 : cls === 'barbarian' ? 2 : 3;
   m.poise = 0;
-  m.groggy = Math.max(m.groggy, 50);
-  m.groggyHitsLeft = Math.max(m.groggyHitsLeft ?? 0, 3);
+  m.groggy = dur;
+  m.groggyTotal = dur;
+  m.groggyHitsMax = hits;
+  m.groggyHitsLeft = hits;
+  m.groggySpots = cls === 'rogue' ? buildAdminRogueSpots(state.seed, m.id, state.tick, hits) : undefined;
+  m.combatGauge = 0;
+  m.castingCheckId = -1;
+  enc.checks = enc.checks.filter((c) => c.monsterId !== m.id);
   return true;
 }
 

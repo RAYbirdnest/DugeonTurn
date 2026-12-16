@@ -521,6 +521,14 @@ export function drawRangedEvadeOverlay(
     ctx.fillText(fit(ctx, headStr, arena.w - 16, hFs, true, false, 13), cx, arena.y + 12);
   }
 
+  // 창 모드(훈련장·튜토리얼)에서는 투사체와 붉은 예고 섹터가 프레임 밖으로 삐져나오지 않게 클리핑
+  if (!windowless) {
+    const f = playFieldRect(arena);
+    ctx.beginPath();
+    ctx.rect(f.x - 4, f.y - 2, f.w + 8, f.h + 6);
+    ctx.clip();
+  }
+
   // 3. 궤도 외곽 마법진 고리 + 8방위 눈금 + 회전 안내 셰브론 + 중앙 코어
   ctx.beginPath();
   ctx.arc(cx, cy, orbitR, 0, TWO_PI);
@@ -556,7 +564,7 @@ export function drawRangedEvadeOverlay(
 
   // 5. 들어오는 적 공격 궤적 부채꼴(예고) + 수렴 투사체
   const threatSpan = c.type === 'swipe' ? 0.34 : 0.16;
-  const outerDist = orbitR * 1.95;
+  const outerDist = windowless ? orbitR * 1.95 : orbitR * 1.62;
   const projDist = outerDist - (outerDist - orbitR) * progress;
   const px = cx + Math.cos(zone.angle) * projDist;
   const py = cy + Math.sin(zone.angle) * projDist;

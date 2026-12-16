@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.79단계 (v0.79 · Gemini NEON 058 · 전반 안정화 패치: 거래/경매장 유물·정련·각인 보존 & 보석 세공사·결투장·마법사 방어·GM 콘솔 버그 8건 수정)**
+
+- 안정화 버그 수정 (`src/online/online.ts`·`src/profile.ts`·`src/duel.ts`·`src/render/rangedDefense.ts`·`src/admin.ts`·`src/main.ts`): ① **경매장·1:1 거래 아이템 속성 보존**(`online.ts` `plainItem`에 `name`·`artifactId`·`rerollCount`·`enhance`·`infusion` 반영 + `toListing`/`toTrade`/`fetchListings` `cleanItem` 정제 적용) ② **보석 세공사 `craftJewel` 아이템 ID 중복 발급 수정**(`lctx.nextItemId` 동기화) ③ **결투장 고스트 무기 정련/공격력 옵션 반영**(`duel.ts` `atkMain`/`atkSub`) ④ **마법사 궤도 방어 창 클리핑 및 키보드 `startTick` 검증 수정**(`rangedDefense.ts`·`main.ts`) ⑤ **운영자 GM 콘솔 4건 수정**(도적 그로기 약점 원/체크 취소 · 훈련장/결투장/게스트 `inRun` 차단 · 장착 `+3` 정련 시 보험 지문 갱신 · 모달 오픈 시 HTML 채팅창 숨김). `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.78단계 (v0.78 · Gemini NEON 057 · 마법사 방어 「비전 방벽 궤도 회전」 개편 & 운영자 전용 테스트 콘솔)**
 
 - 마법사 방어 개편 & 운영자 콘솔 (`src/render/rangedDefense.ts`·`combat.ts`·`tutorial.ts` · 신규 `src/admin.ts`·`src/render/adminUi.ts` · `src/main.ts`): ① **마법사 방어 A안 「비전 방벽 궤도 회전」** — 전사(박스 드래그)와 겹치던 안전 지대 이동을 폐기하고, 중앙 마법사 코어 둘레 원형 궤도의 청옥 방벽(Arc)을 360° 회전시켜 사방 투사체·곡선 강공·연속 웨이브를 정중앙 황금 ★ 코어로 반사(공격 주문 그리기 별자리 결속 유지) ② **운영자 전용 슈퍼계정(GM)** — Firestore `meta/status.allow` UID 인증 연동, 별도 `🛠 GM` 플로팅 버튼 + `F9` 3탭 테스트 콘솔(재화·성장 / 장비·재료 / 던전·전투 무적·원킬·보스방 이동·즉시 탈출), 삭제 용이하도록 `src/admin.ts`·`src/render/adminUi.ts` + `ADMIN_HOOK` 완전 격리. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
