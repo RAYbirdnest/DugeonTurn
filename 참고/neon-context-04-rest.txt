@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 96718bb (v0.70). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 5572줄
+# neon-context-04-rest.txt · 코드 기준 커밋 550692b (v0.71). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 23개 · 5583줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -234,7 +234,7 @@ service cloud.firestore {
 }
 
 
-===== FILE: index.html (109줄) =====
+===== FILE: index.html (110줄) =====
 <!doctype html>
 <html lang="ko">
   <head>
@@ -244,13 +244,14 @@ service cloud.firestore {
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="어비스 본" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&display=swap" rel="stylesheet" />
-    <title>DungeonTurn 프로토타입</title>
+    <title>어비스 본 — Abyssborn</title>
     <style>
       html,
       body {
@@ -338,7 +339,7 @@ service cloud.firestore {
     <div id="rotate">
       <div class="phone"></div>
       <div>화면을 가로로 돌려 주세요</div>
-      <small>DungeonTurn은 가로 화면에서 플레이합니다. 세로 화면에서는 게임이 잠시 멈춥니다.</small>
+      <small>어비스 본(Abyssborn)은 가로 화면에서 플레이합니다. 세로 화면에서는 게임이 잠시 멈춥니다.</small>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
@@ -4073,7 +4074,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (800줄) =====
+===== FILE: src/patchNotes.ts (810줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -4085,6 +4086,16 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.71',
+    date: '2026-12-16',
+    title: '개편 6/6: 정식 명칭 「어비스 본 (Abyssborn)」 리브랜딩 · 전용 앱 아이콘 & 로비 타이틀 리디자인',
+    items: [
+      '임시 이름 「던전턴 (DungeonTurn)」에서 정식 명칭 「어비스 본 (Abyssborn)」으로 브랜드를 전면 리브랜딩했다(브라우저 탭 제목 · PWA 설치 매니페스트 · 모바일 세로 안내 · 로비 헤더 전체 반영, 기존 저장 데이터 100% 유지)',
+      'PC·모바일 홈 화면 설치용 전용 앱 아이콘(어두운 흑요석 방패 프레임 + 황금 해골 왕관 & 교차 검, 512×512 · 192×192 · 180×180 Apple Touch Icon)을 새로 제작해 적용했다',
+      '로비 홈 좌상단 헤더에 신규 엠블럼 아이콘과 「ABYSSBORN / 어비스 본」 공식 타이틀 디자인을 적용했다',
+    ],
+  },
   {
     version: '0.70',
     date: '2026-12-16',
