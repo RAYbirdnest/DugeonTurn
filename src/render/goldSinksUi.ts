@@ -1,6 +1,10 @@
-// 골드 공방 모달 UI (v0.63 · 1/2: 출정 장비 보험 · 암시장 미확인 보급 상자 & 단계별 빛줄기 개봉 이펙트).
+// 골드 공방 모달 UI (v0.64 완전체: ① 옵션 재감정 · ② 출정 장비 보험 · ③ 출정 1판 축복 · ④ 암시장 보급 상자).
 // 그리기(drawGoldWorkshop)와 클릭 판정(hitGoldWorkshop)이 같은 배치 함수(workshopLayout)를 공유한다.
 import {
+  BLESSING_COOLDOWN_RUNS,
+  BLESSING_IDS,
+  BLESSINGS,
+  canRerollItem,
   CRATE_MAX_STOCK,
   CRATE_TIERS,
   CRATES,
@@ -10,6 +14,11 @@ import {
   insuranceCostOf,
   isInsurableSlot,
   isSlotInsured,
+  nextRerollCost,
+  REROLL_COSTS,
+  REROLL_MAX,
+  rerollCountOf,
+  type BlessingId,
   type CrateTier,
   type GoldSinksState,
 } from '../goldSinks';
@@ -21,10 +30,17 @@ import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { button, coin, divider, drawLineBlock, fit, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
 
-export type WorkshopTab = 'insurance' | 'crate';
+export type WorkshopTab = 'reroll' | 'insurance' | 'blessing' | 'crate';
 
-export const WORKSHOP_TABS: readonly WorkshopTab[] = ['insurance', 'crate'];
-const WORKSHOP_TAB_LABELS: readonly string[] = ['🛡 출정 장비 보험', '🎁 암시장 보급 상자'];
+export const WORKSHOP_TABS: readonly WorkshopTab[] = ['reroll', 'insurance', 'blessing', 'crate'];
+const WORKSHOP_TAB_LABELS: readonly string[] = ['🎲 재감정', '🛡 장비 보험', '✨ 출정 축복', '🎁 암시장 상자'];
+
+export interface RerollEntry {
+  source: 'equip' | 'stash';
+  slot?: EquipSlot;
+  stashIndex?: number;
+  item: Item;
+}
 
 /** 단계별 빛줄기 개봉 연출 상태 */
 export interface CrateRevealAnim {
@@ -39,21 +55,37 @@ export interface CrateRevealAnim {
 export interface WorkshopUi {
   open: boolean;
   tab: WorkshopTab;
+  selIdx: number;
+  page: number;
   reveal: CrateRevealAnim | null;
 }
 
 export function createWorkshopUi(): WorkshopUi {
-  return { open: false, tab: 'insurance', reveal: null };
+  return { open: false, tab: 'reroll', selIdx: 0, page: 0, reveal: null };
 }
 
 export interface WorkshopInfo {
   gold: number;
   classId: ClassId;
   equipment: Record<EquipSlot, Item | null>;
+  stash: readonly Item[];
   stashFree: number;
   sinks: GoldSinksState;
   now: number;
   epochMs: number;
+}
+
+/** 장착 장비 + 창고 장비 중 재감정 가능한 항목 목록 */
+export function rerollCandidates(equipment: Record<EquipSlot, Item | null>, stash: readonly Item[]): RerollEntry[] {
+  const out: RerollEntry[] = [];
+  for (const sl of EQUIP_SLOTS) {
+    const it = equipment[sl];
+    if (it !== null && canRerollItem(it)) out.push({ source: 'equip', slot: sl, item: it });
+  }
+  stash.forEach((it, idx) => {
+    if (canRerollItem(it)) out.push({ source: 'stash', stashIndex: idx, item: it });
+  });
+  return out;
 }
 
 const RARITY_LADDER: readonly Rarity[] = ['common', 'uncommon', 'rare', 'legendary', 'unique', 'artifact'];
@@ -79,8 +111,16 @@ interface WorkshopLayout {
   close: Rect;
   tabRects: Rect[];
   body: Rect;
+  listRect: Rect;
+  rows: Rect[];
+  prevBtn: Rect;
+  nextBtn: Rect;
+  detailRect: Rect;
+  rerollAct: Rect;
   insRows: Rect[];
   insAllBtn: Rect;
+  blessCards: Rect[];
+  blessBtns: Rect[];
   crateCards: Rect[];
   crateBtns: Rect[];
 }
@@ -97,12 +137,35 @@ function workshopLayout(w: number, h: number): WorkshopLayout {
 
   const tabH = UI.compact ? 32 : Math.round(36 * s);
   const tabY = box.y + headH + 8;
-  const tabGap = 8;
-  const tabW = (box.w - pad * 2 - tabGap) / 2;
+  const tabGap = 6;
+  const tabW = (box.w - pad * 2 - tabGap * 3) / 4;
   const tabRects: Rect[] = WORKSHOP_TABS.map((_, i) => ({ x: box.x + pad + i * (tabW + tabGap), y: tabY, w: tabW, h: tabH }));
 
   const bodyY = tabY + tabH + (UI.compact ? 8 : 12 * s);
   const body: Rect = { x: box.x + pad, y: bodyY, w: box.w - pad * 2, h: box.y + box.h - pad - bodyY };
+
+  // ① 옵션 재감정 레이아웃 (좌 목록 · 우 상세)
+  const listW = Math.round(body.w * (UI.compact ? 0.45 : 0.44));
+  const listRect: Rect = { x: body.x, y: body.y, w: listW, h: body.h };
+  const detailRect: Rect = { x: body.x + listW + 10, y: body.y, w: body.w - listW - 10, h: body.h };
+  const pgH = UI.compact ? 28 : Math.round(30 * s);
+  const pgY = listRect.y + listRect.h - pgH - 6;
+  const pgW = Math.round(72 * s);
+  const prevBtn: Rect = { x: listRect.x + 8, y: pgY, w: pgW, h: pgH };
+  const nextBtn: Rect = { x: listRect.x + listRect.w - 8 - pgW, y: pgY, w: pgW, h: pgH };
+  const rowTop = listRect.y + 8;
+  const rowAvail = Math.max(80, pgY - 6 - rowTop);
+  const perPage = UI.compact ? 5 : 7;
+  const rowGap = 4;
+  const rowH = Math.floor((rowAvail - rowGap * (perPage - 1)) / perPage);
+  const rows: Rect[] = Array.from({ length: perPage }, (_, i) => ({
+    x: listRect.x + 8,
+    y: rowTop + i * (rowH + rowGap),
+    w: listRect.w - 16,
+    h: rowH,
+  }));
+  const actH = UI.compact ? Math.max(36, MIN_TOUCH - 4) : Math.round(44 * s);
+  const rerollAct: Rect = { x: detailRect.x + 12, y: detailRect.y + detailRect.h - actH - 10, w: detailRect.w - 24, h: actH };
 
   // 보험 레이아웃 (2열 6행 = 11개 장착 부위 전부 수용)
   const insTop = body.y + (UI.compact ? 38 : Math.round(48 * s));
@@ -129,19 +192,30 @@ function workshopLayout(w: number, h: number): WorkshopLayout {
   const crateCards: Rect[] = [0, 1, 2].map((i) => ({ x: body.x + i * (cCardW + cGap), y: cCardY, w: cCardW, h: cCardH }));
   const crateBtns: Rect[] = crateCards.map((c) => ({ x: c.x + 10, y: c.y + c.h - cBtnH - 10, w: c.w - 20, h: cBtnH }));
 
-  return { s, box, close, tabRects, body, insRows, insAllBtn, crateCards, crateBtns };
+  // ③ 출정 1판 축복 레이아웃 (3카드 가로)
+  const bHeadH = UI.compact ? 42 : Math.round(52 * s);
+  const bCardY = body.y + bHeadH;
+  const bCardH = body.h - bHeadH;
+  const blessCards: Rect[] = [0, 1, 2].map((i) => ({ x: body.x + i * (cCardW + cGap), y: bCardY, w: cCardW, h: bCardH }));
+  const blessBtns: Rect[] = blessCards.map((c) => ({ x: c.x + 10, y: c.y + c.h - cBtnH - 10, w: c.w - 20, h: cBtnH }));
+
+  return { s, box, close, tabRects, body, listRect, rows, prevBtn, nextBtn, detailRect, rerollAct, insRows, insAllBtn, blessCards, blessBtns, crateCards, crateBtns };
 }
 
 export type WorkshopHit =
   | { kind: 'close' }
   | { kind: 'tab'; tab: WorkshopTab }
+  | { kind: 'rerollSel'; index: number }
+  | { kind: 'rerollPage'; delta: -1 | 1 }
+  | { kind: 'rerollDo'; entry: RerollEntry }
   | { kind: 'insureSlot'; slot: EquipSlot }
   | { kind: 'insureAll' }
+  | { kind: 'bless'; id: BlessingId }
   | { kind: 'crate'; tier: CrateTier }
   | { kind: 'revealClick' }
   | { kind: 'noop' };
 
-export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, x: number, y: number): WorkshopHit {
+export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, info: WorkshopInfo, x: number, y: number): WorkshopHit {
   if (ui.reveal !== null) return { kind: 'revealClick' };
   const L = workshopLayout(w, h);
   if (!inRect(L.box, x, y)) return { kind: 'close' };
@@ -149,12 +223,33 @@ export function hitGoldWorkshop(w: number, h: number, ui: WorkshopUi, x: number,
   for (let i = 0; i < L.tabRects.length; i++) {
     if (inRect(L.tabRects[i], x, y)) return { kind: 'tab', tab: WORKSHOP_TABS[i] };
   }
+  if (ui.tab === 'reroll') {
+    const list = rerollCandidates(info.equipment, info.stash);
+    const per = L.rows.length;
+    const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
+    const page = Math.max(0, Math.min(maxPage, ui.page));
+    if (inRect(L.prevBtn, x, y)) return { kind: 'rerollPage', delta: -1 };
+    if (inRect(L.nextBtn, x, y)) return { kind: 'rerollPage', delta: 1 };
+    for (let i = 0; i < per; i++) {
+      const idx = page * per + i;
+      if (idx < list.length && inRect(L.rows[i], x, y)) return { kind: 'rerollSel', index: idx };
+    }
+    const sel = list[Math.max(0, Math.min(list.length - 1, ui.selIdx))];
+    if (sel !== undefined && inRect(L.rerollAct, x, y)) return { kind: 'rerollDo', entry: sel };
+    return { kind: 'noop' };
+  }
   if (ui.tab === 'insurance') {
     const slots = EQUIP_SLOTS.filter((sl) => sl !== 'bag' && sl !== 'pouch');
     for (let i = 0; i < slots.length && i < L.insRows.length; i++) {
       if (inRect(L.insRows[i], x, y)) return { kind: 'insureSlot', slot: slots[i] };
     }
     if (inRect(L.insAllBtn, x, y)) return { kind: 'insureAll' };
+    return { kind: 'noop' };
+  }
+  if (ui.tab === 'blessing') {
+    for (let i = 0; i < BLESSING_IDS.length; i++) {
+      if (inRect(L.blessBtns[i], x, y)) return { kind: 'bless', id: BLESSING_IDS[i] };
+    }
     return { kind: 'noop' };
   }
   for (let i = 0; i < CRATE_TIERS.length; i++) {
@@ -184,12 +279,163 @@ export function drawGoldWorkshop(ctx: CanvasRenderingContext2D, w: number, h: nu
 
   tabs(ctx, L.tabRects, WORKSHOP_TAB_LABELS, WORKSHOP_TABS.indexOf(ui.tab), 'goldWorkshop.tabs', { s });
 
-  if (ui.tab === 'insurance') drawInsuranceTab(ctx, L, info);
+  if (ui.tab === 'reroll') drawRerollTab(ctx, L, ui, info);
+  else if (ui.tab === 'insurance') drawInsuranceTab(ctx, L, info);
+  else if (ui.tab === 'blessing') drawBlessingTab(ctx, L, info);
   else drawCrateTab(ctx, L, info);
 
   if (ui.reveal !== null) {
     drawCrateRevealOverlay(ctx, w, h, ui.reveal, info.now);
   }
+}
+
+function drawRerollTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, ui: WorkshopUi, info: WorkshopInfo): void {
+  const s = L.s;
+  const list = rerollCandidates(info.equipment, info.stash);
+  const per = L.rows.length;
+  const maxPage = Math.max(0, Math.ceil(list.length / per) - 1);
+  const page = Math.max(0, Math.min(maxPage, ui.page));
+  const selIdx = list.length === 0 ? -1 : Math.max(0, Math.min(list.length - 1, ui.selIdx));
+
+  panel(ctx, L.listRect, { tone: 'inset', corners: false, s });
+  if (list.length === 0) {
+    txt(ctx, '재감정 가능한 장비가 없습니다', L.listRect.x + L.listRect.w / 2, L.listRect.y + L.listRect.h * 0.42, 13 * s, T.textDim, { align: 'center', bold: true });
+    txt(ctx, '(흔함 이상 랜덤 옵션 장비 필요)', L.listRect.x + L.listRect.w / 2, L.listRect.y + L.listRect.h * 0.54, 11 * s, T.textFaint, { align: 'center' });
+  } else {
+    for (let i = 0; i < per; i++) {
+      const idx = page * per + i;
+      const ent = list[idx];
+      if (ent === undefined) break;
+      const r = L.rows[i];
+      const col = RARITY_COLOR[ent.item.rarity];
+      rowPlate(ctx, r, { selected: idx === selIdx, accent: col });
+      const isz = Math.max(20, Math.min(r.h - 6, 28 * s));
+      const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+      ctx.fill();
+      drawItemIcon(ctx, ic, ent.item.baseId, false, 1.5, ent.item.artifactId);
+      const rc = rerollCountOf(ent.item);
+      const badgeStr = rc >= REROLL_MAX ? '완료 3/3' : `${rc}/${REROLL_MAX}`;
+      const srcTag = ent.source === 'equip' ? '[착용] ' : '';
+      const tx = ic.x + ic.w + 8;
+      const maxW = Math.max(40, r.x + r.w - 66 * s - tx);
+      txt(ctx, fit(ctx, `${srcTag}${itemTitle(ent.item)}`, maxW, 11.5 * s, true, false, 14), tx, r.y + r.h / 2 + 0.5, 11.5 * s, col, { bold: true, baseline: 'middle', maxPx: 14 });
+      txt(ctx, badgeStr, r.x + r.w - 8, r.y + r.h / 2 + 0.5, 10.5 * s, rc >= REROLL_MAX ? '#ff8a7a' : T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: 13 });
+    }
+  }
+  button(ctx, L.prevBtn, '◀ 이전', { s, kind: 'ghost', size: 10.5, disabled: page <= 0 });
+  button(ctx, L.nextBtn, '다음 ▶', { s, kind: 'ghost', size: 10.5, disabled: page >= maxPage });
+  txt(ctx, `${page + 1} / ${maxPage + 1}`, L.listRect.x + L.listRect.w / 2, L.prevBtn.y + L.prevBtn.h / 2, 11 * s, T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 13 });
+
+  panel(ctx, L.detailRect, { tone: 'inset', corners: false, s });
+  const sel = selIdx >= 0 ? list[selIdx] : undefined;
+  if (sel === undefined) {
+    txt(ctx, '왼쪽에서 재감정할 장비를 고르세요', L.detailRect.x + L.detailRect.w / 2, L.detailRect.y + L.detailRect.h * 0.45, 13 * s, T.textDim, { align: 'center', bold: true });
+    return;
+  }
+  const it = sel.item;
+  const col = RARITY_COLOR[it.rarity];
+  const rc = rerollCountOf(it);
+  const cost = nextRerollCost(it);
+  const isz = Math.max(48, Math.min(76 * s, L.detailRect.w * 0.2));
+  const ic: Rect = { x: L.detailRect.x + 12, y: L.detailRect.y + 12, w: isz, h: isz };
+  ctx.save();
+  ctx.fillStyle = 'rgba(18,14,10,0.92)';
+  roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
+  ctx.fill();
+  drawItemIcon(ctx, ic, it.baseId, false, 4, it.artifactId);
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 1.6;
+  roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 6);
+  ctx.stroke();
+  ctx.restore();
+
+  const tx = ic.x + ic.w + 12;
+  const tw = Math.max(80, L.detailRect.x + L.detailRect.w - 12 - tx);
+  txt(ctx, fit(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, tw, 14.5 * s, true, false, 18), tx, ic.y + 2, 14.5 * s, col, { bold: true, maxPx: 18 });
+  txt(
+    ctx,
+    fit(ctx, `재감정 횟수: ${rc} / ${REROLL_MAX}회 · 비용 ${REROLL_COSTS.map((c) => `${c}G`).join(' → ')}`, tw, 11 * s, true, false, 13),
+    tx,
+    ic.y + fontPx(14.5 * s, 18) + 8,
+    11 * s,
+    rc >= REROLL_MAX ? '#ff8a7a' : T.goldHi,
+    { bold: true, maxPx: 13 },
+  );
+  txt(
+    ctx,
+    fit(ctx, '고유 스탯 · 유물 패시브 · 세트 효과는 유지되고 랜덤 옵션만 새로 굴립니다', tw, 10.5 * s, false, false, 12.5),
+    tx,
+    ic.y + fontPx(14.5 * s, 18) + fontPx(11 * s, 13) + 14,
+    10.5 * s,
+    T.textDim,
+    { maxPx: 12.5 },
+  );
+
+  const infoTop = Math.max(ic.y + ic.h + 10, ic.y + 72 * s);
+  divider(ctx, L.detailRect.x + 12, infoTop - 4, L.detailRect.w - 24, T.bronze, false);
+  const avail = Math.max(24, L.rerollAct.y - 10 - infoTop);
+  drawLineBlock(ctx, itemLines(it), { x: L.detailRect.x + 14, y: infoTop + 4, w: L.detailRect.w - 28, h: avail }, 11.5 * s, {
+    first: T.textSub,
+    rest: T.text,
+    star: T.goldHi,
+    boldFirst: true,
+    boldRest: true,
+  });
+
+  const canAfford = cost !== null && info.gold >= cost;
+  const btnLab = cost === null ? '재감정 한도 도달 (3/3회)' : `🎲 옵션 재감정 (${rc + 1}/${REROLL_MAX}회 · ${cost.toLocaleString('ko-KR')} G)`;
+  button(ctx, L.rerollAct, btnLab, { s, kind: canAfford ? 'primary' : 'normal', disabled: !canAfford, size: 12.5 });
+}
+
+function drawBlessingTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info: WorkshopInfo): void {
+  const s = L.s;
+  const active = info.sinks.activeBlessing;
+  const cd = info.sinks.blessingCooldown;
+  const statusLine =
+    active !== null
+      ? `✨ 적용 대기 중: ${BLESSINGS[active].name} (${BLESSINGS[active].summary})`
+      : cd > 0
+        ? `⏳ 축복 재충전 대기: 일반 던전 ${cd}판 더 완료하면 다시 축복을 받을 수 있습니다 (10판 중 2판 가능)`
+        : `✨ 축복 가능! 3종 중 1종을 고르면 다음 던전 1판에 적용됩니다 (사용 후 ${BLESSING_COOLDOWN_RUNS}판 재충전 · 10판 중 2판)`;
+  const stCol = active !== null ? '#72f0a8' : cd > 0 ? '#ffb08a' : T.goldHi;
+  txt(ctx, fit(ctx, statusLine, L.body.w, 12.5 * s, true, false, 15), L.body.x, L.body.y + 4, 12.5 * s, stCol, { bold: true, maxPx: 15 });
+  txt(
+    ctx,
+    fit(ctx, '※ 솔로·파티 던전 1판에만 적용되며 훈련장·결투장에서는 소모되지 않습니다', L.body.w, 10.5 * s, false, false, 13),
+    L.body.x,
+    L.body.y + fontPx(12.5 * s, 15) + 8,
+    10.5 * s,
+    T.textDim,
+    { maxPx: 13 },
+  );
+
+  BLESSING_IDS.forEach((id, i) => {
+    const def = BLESSINGS[id];
+    const c = L.blessCards[i];
+    const isChosen = active === id;
+    panel(ctx, c, { tone: 'inset', accent: isChosen ? def.color : 'rgba(168,131,76,0.45)', glow: isChosen, s });
+    const cx = c.x + c.w / 2;
+    let y = c.y + (UI.compact ? 14 : Math.round(22 * s));
+    txt(ctx, def.icon, cx, y, (UI.compact ? 26 : 34) * s, def.color, { align: 'center', bold: true, maxPx: 38 });
+    y += UI.compact ? 30 : Math.round(42 * s);
+    txt(ctx, def.name, cx, y, (UI.compact ? 14 : 16) * s, def.color, { align: 'center', bold: true, title: true, maxPx: 19 });
+    y += fontPx((UI.compact ? 14 : 16) * s, 19) + 10;
+    divider(ctx, c.x + 14, y, c.w - 28, T.bronze, false);
+    y += 10;
+    const avail = Math.max(36, L.blessBtns[i].y - 10 - y);
+    drawLineBlock(ctx, [def.summary, def.detail], { x: c.x + 12, y, w: c.w - 24, h: avail }, 11 * s, {
+      first: T.text,
+      rest: T.textSub,
+      boldFirst: true,
+      boldRest: false,
+    });
+
+    const disabled = active !== null || cd > 0 || info.gold < def.cost;
+    const lab = isChosen ? '✓ 적용 대기 중' : active !== null ? '다른 축복 적용 중' : cd > 0 ? `대기 중 (${cd}판 남음)` : `${def.cost} G · 축복 받기`;
+    button(ctx, L.blessBtns[i], lab, { s, kind: isChosen ? 'ok' : disabled ? 'normal' : 'primary', disabled: disabled && !isChosen, size: 11.5 });
+  });
 }
 
 function equipSlotLabel(sl: EquipSlot): string {

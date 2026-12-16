@@ -335,6 +335,8 @@ export interface HomeInfo {
   canClaimSupply?: boolean;
   /** 골드 공방 버튼 보조 요약 */
   workshopNote?: string;
+  /** 골드 공방 활성 버프(보험·축복) 여부 */
+  workshopActive?: boolean;
 }
 
 export interface HomeChatLine {
@@ -694,16 +696,16 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   ctx.fillRect(C.x, fy - fs * 0.3, C.w, fs * 1.9);
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
-  // 영웅 초상화 오른쪽 전용 골드 공방 버튼 (장비 보험 · 암시장 상자)
+  // 영웅 초상화 오른쪽 전용 골드 공방 버튼 (재감정 · 보험 · 축복 · 암시장 상자)
   const W = H.workshop;
-  const wHasActive = info.workshopNote !== undefined && info.workshopNote.includes('보험');
+  const wHasActive = info.workshopActive === true;
   button(ctx, W, '', { s, kind: wHasActive ? 'ok' : 'primary' });
   const wTitleMax = Math.max(10, Math.floor(W.h * 0.28));
   const wSubMax = Math.max(8, Math.floor(W.h * 0.2));
   txt(ctx, fit(ctx, '💰 골드 공방', W.w - 10, 12.5 * s, true, false, wTitleMax), W.x + W.w / 2, W.y + W.h * 0.34, 12.5 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', shadow: true, maxPx: wTitleMax });
   txt(
     ctx,
-    fit(ctx, info.workshopNote ?? '보험 · 암시장 상자', W.w - 10, 9.5 * s, true, false, wSubMax),
+    fit(ctx, info.workshopNote ?? '재감정·보험·축복·상자', W.w - 10, 9.5 * s, true, false, wSubMax),
     W.x + W.w / 2,
     W.y + W.h * 0.69,
     9.5 * s,
