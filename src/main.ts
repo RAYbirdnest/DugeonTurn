@@ -21,7 +21,7 @@ import {
   guestAllowsTheme,
 } from './guestPolicy';
 import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, emptyGoldSinks, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, hasPendingInRunGoldSinks, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier, type GoldSinksState } from './goldSinks';
-import { buildRevealStages, createWorkshopUi, drawGoldWorkshop, hitGoldWorkshop, isRevealDone, type RerollEntry, type WorkshopInfo } from './render/goldSinksUi';
+import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDone, merchantServiceOf, type RerollEntry, type WorkshopHit, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo, type HideoutTab } from './render/hideout';
 import type { StatKey } from './sim/stats';
@@ -300,16 +300,6 @@ function closeGoldWorkshop(): void {
   workshopUi.reveal = null;
 }
 
-function openGoldWorkshop(): void {
-  if (!isLobby()) return;
-  newsUi.open = false;
-  questPopupOpen = false;
-  primaryId = null;
-  if (account === null) workshopUi.tab = 'crate';
-  workshopUi.open = true;
-  workshopUi.reveal = null;
-}
-
 function doReroll(entry: RerollEntry): void {
   if (account === null) return promptGuestLogin('장비 옵션 재감정은 Google 로그인 후 이용할 수 있습니다.');
   const stash = accessibleContainer(state);
@@ -474,8 +464,7 @@ function doOpenCrate(tier: CrateTier): void {
   };
 }
 
-function onWorkshopDown(x: number, y: number): void {
-  const hit = hitGoldWorkshop(cssW, cssH, workshopUi, workshopInfo(performance.now()), x, y);
+function handleServiceHit(hit: WorkshopHit): void {
   switch (hit.kind) {
     case 'close':
       closeGoldWorkshop();
@@ -1106,7 +1095,7 @@ function storeAllToStash(): void {
   else if (full) stashFullToast();
 }
 
-function merchInfo(): {
+function merchInfo(now = performance.now()): {
   gold: number;
   merchants: typeof profile.merchants;
   restockAds: number;
@@ -1115,6 +1104,8 @@ function merchInfo(): {
   valuableBonusPct: number;
   mats: Record<string, number>;
   lobbyItems: Item[];
+  workshop: WorkshopInfo;
+  workshopUi: typeof workshopUi;
 } {
   return {
     gold: profile.gold,
@@ -1125,6 +1116,8 @@ function merchInfo(): {
     valuableBonusPct: brokerValuableBonusPct(profile.merchants.broker.affinity),
     mats: stashMats(),
     lobbyItems: lobbyInventoryItems(),
+    workshop: workshopInfo(now),
+    workshopUi,
   };
 }
 
@@ -2151,20 +2144,12 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  if (isLobby() && workshopUi.open) {
-    if (workshopUi.reveal !== null) {
-      if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
-        e.preventDefault();
-        if (!isRevealDone(workshopUi.reveal, performance.now())) workshopUi.reveal.skipped = true;
-        else workshopUi.reveal = null;
-      }
-      return;
+  if (isLobby() && workshopUi.reveal !== null) {
+    if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
+      e.preventDefault();
+      if (!isRevealDone(workshopUi.reveal, performance.now())) workshopUi.reveal.skipped = true;
+      else workshopUi.reveal = null;
     }
-    if (e.code === 'Escape' || e.code === 'Backspace' || e.code === 'KeyG') workshopUi.open = false;
-    return;
-  }
-  if (isLobby() && e.code === 'KeyG' && !newsUi.open && !questPopupOpen && document.activeElement?.tagName !== 'INPUT') {
-    openGoldWorkshop();
     return;
   }
   if (isLobby() && questPopupOpen) {
@@ -2475,7 +2460,11 @@ function toggleFullscreen(): void {
 }
 
 function onLobbyDown(x: number, y: number, touch: boolean): void {
-  if (workshopUi.open) return onWorkshopDown(x, y);
+  if (workshopUi.reveal !== null) {
+    if (!isRevealDone(workshopUi.reveal, performance.now())) workshopUi.reveal.skipped = true;
+    else workshopUi.reveal = null;
+    return;
+  }
   if (newsUi.open) return onNewsDown(x, y);
   if (questPopupOpen) {
     const rows = questRows();
@@ -2598,13 +2587,16 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       onInventoryDown(x, y, touch);
       return;
     case 'merchant': {
-      const hit = hitMerchant(state, merch, merchInfo(), cssW, cssH, x, y);
+      const hit = hitMerchant(state, merch, merchInfo(performance.now()), cssW, cssH, x, y);
       if (hit === null) return;
       switch (hit.kind) {
         case 'merchant':
           if (merch.merchant !== hit.id) {
             const firstSel = hit.id === 'jeweler' ? (JEWEL_RECIPES[0]?.baseId ?? null) : null;
-            merch = { ...merch, merchant: hit.id, page: 0, sel: firstSel };
+            const keepService = merch.mode === 'service' && merchantServiceOf(hit.id) !== null;
+            merch = { ...merch, merchant: hit.id, mode: keepService ? 'service' : 'buy', page: 0, sel: firstSel };
+            workshopUi.selId = null;
+            workshopUi.page = 0;
           }
           return;
         case 'craft':
@@ -2612,6 +2604,13 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           return;
         case 'mode':
           merch = { ...merch, mode: hit.mode, page: 0, sel: null };
+          if (hit.mode === 'service') {
+            workshopUi.selId = null;
+            workshopUi.page = 0;
+          }
+          return;
+        case 'service':
+          handleServiceHit(hit.hit);
           return;
         case 'select':
           merch.sel = hit.key;
@@ -2765,10 +2764,6 @@ function onHomeDown(x: number, y: number): void {
   }
   if (hit.kind === 'training') {
     startTraining();
-    return;
-  }
-  if (hit.kind === 'workshop') {
-    openGoldWorkshop();
     return;
   }
   if (hit.kind === 'solo') {
@@ -4277,7 +4272,7 @@ function frame(now: number): void {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
     } else if (lobbyTab === 'merchant') {
-      drawMerchantTab(ctx, cssW, cssH, state, merch, merchInfo(), inv, now);
+      drawMerchantTab(ctx, cssW, cssH, state, merch, merchInfo(now), inv, now);
     } else if (lobbyTab === 'trade') {
       drawTradeTab(ctx, cssW, cssH, tradeUi, tradeInfo(), now);
     } else {
@@ -4286,7 +4281,7 @@ function frame(now: number): void {
       chatRect = chatInputRectNow();
     }
     fadeIn(ctx, contentRect(cssW, cssH), tabChangedAt);
-    if (workshopUi.open) drawGoldWorkshop(ctx, cssW, cssH, workshopUi, workshopInfo(now));
+    if (workshopUi.reveal !== null) drawCrateRevealOverlay(ctx, cssW, cssH, workshopUi.reveal, now);
     else if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
     else if (questPopupOpen) drawQuestPopup(ctx, cssW, cssH, questRows());
   } else if (guest !== null && guest.stage === 'joining') {
