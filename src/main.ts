@@ -26,6 +26,9 @@ import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDo
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, forgeCraftOfBase, INFUSIONS, type InfusionId } from './sim/forge';
 import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
+// [ADMIN_HOOK] 운영자 전용 슈퍼계정 모듈 (제거 시 src/admin.ts · src/render/adminUi.ts 삭제 후 ADMIN_HOOK 블록만 제거)
+import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminSetEnemyHp1, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
+import { drawAdminButton, drawAdminModal, hitAdminButton, hitAdminModal, type AdminUiContext } from './render/adminUi';
 import type { StatKey } from './sim/stats';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
@@ -216,6 +219,9 @@ let goldSinks = loadGoldSinks();
 const workshopUi = createWorkshopUi();
 /** 로그인 계정 상태 — createLobbyState의 게스트 창고 상한 계산이 참조하므로 먼저 초기화한다 */
 let account: Account | null = null;
+// [ADMIN_HOOK]
+const adminUi = createAdminUi();
+const adminFlags = emptyAdminFlags();
 /** 지금 판의 던전 시드 (createLobbyState가 정한다) */
 let seed = 0;
 /** 로비에서는 phase === 'lobby'인 상태를 쓴다 (창고·장비 정리용) */
@@ -2315,6 +2321,21 @@ function inventoryActive(): boolean {
 
 window.addEventListener('keydown', (e) => {
   if (isAsking() || isTyping() || isAdOpen()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
+  // [ADMIN_HOOK] F9: 운영자 콘솔 토글 · 열려 있으면 Esc로 닫기
+  if (isAdminNow()) {
+    if (e.code === 'F9' && !e.repeat) {
+      e.preventDefault();
+      adminUi.open = !adminUi.open;
+      return;
+    }
+    if (adminUi.open) {
+      if (e.code === 'Escape' || e.code === 'Backspace') {
+        e.preventDefault();
+        adminUi.open = false;
+      }
+      return;
+    }
+  }
   if (classTutorial !== null && !e.repeat) {
     if (e.code === 'Escape') {
       e.preventDefault();
@@ -2887,6 +2908,235 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
   }
 }
 
+// [ADMIN_HOOK] 운영자 권한 판정 · 컨텍스트 · 테스트 액션 실행
+function isAdminNow(): boolean {
+  return isAdminAccount(account, serverStatus);
+}
+
+function adminContext(): AdminUiContext {
+  const inLobby = isLobby();
+  const inCombat = !inLobby && state.encounter !== null && state.phase === 'combat';
+  return {
+    where: inLobby ? 'lobby' : inCombat ? 'combat' : 'explore',
+    lobbyTab,
+    inRun: !inLobby && state.phase !== 'dead' && state.phase !== 'escaped',
+    inCombat,
+    accountName: account?.name ?? '',
+    accountUid: account?.uid ?? '',
+    flags: adminFlags,
+  };
+}
+
+function adminPushItemsToStash(built: { items: Item[]; nextItemId: number }, label: string): void {
+  const stash = accessibleContainer(state);
+  if (stash === undefined) return void toast('로비 창고를 찾을 수 없다', 'err');
+  state.nextItemId = built.nextItemId;
+  for (const it of built.items) {
+    inv.revealed.add(it.id);
+    pushStacked(stash.items, it);
+  }
+  saveLobby();
+  haptic('ok');
+  toast(`🛠 [GM] ${label} (${built.items.length}개 창고 지급)`, 'gold');
+}
+
+function runAdminAction(id: AdminActionId): void {
+  if (!isAdminNow()) {
+    adminUi.open = false;
+    return;
+  }
+  const cls = state.hero.classId;
+  switch (id) {
+    case 'gold100k':
+      profile = { ...profile, gold: profile.gold + 100000 };
+      saveProfile(profile);
+      haptic('ok');
+      toast('🛠 [GM] +100,000G 지급 완료', 'gold');
+      return;
+    case 'goldZero':
+      profile = { ...profile, gold: 0 };
+      saveProfile(profile);
+      toast('🛠 [GM] 보유 골드 0G 초기화', 'info');
+      return;
+    case 'classLv20':
+      profile = adminWithClassLevel(profile, cls, true);
+      saveProfile(profile);
+      if (isLobby()) openLobby(cls, lobbyTab);
+      haptic('ok');
+      toast(`🛠 [GM] ${CLASSES[cls].name} Lv 20 (MAX) 적용`, 'gold');
+      return;
+    case 'classLv1':
+      profile = adminWithClassLevel(profile, cls, false);
+      saveProfile(profile);
+      if (isLobby()) openLobby(cls, lobbyTab);
+      toast(`🛠 [GM] ${CLASSES[cls].name} Lv 1 초기화`, 'info');
+      return;
+    case 'allClassLv20':
+      profile = adminWithAllClassesMax(profile);
+      saveProfile(profile);
+      if (isLobby()) openLobby(cls, lobbyTab);
+      haptic('ok');
+      toast('🛠 [GM] 전 직업 Lv 20 (MAX) 적용', 'gold');
+      return;
+    case 'trainMax':
+      profile = adminWithTrainMax(profile);
+      saveProfile(profile);
+      refreshCamp();
+      haptic('ok');
+      toast('🛠 [GM] 훈련 스킬 10종 Lv 30 (MAX) 적용', 'gold');
+      return;
+    case 'hideoutMax':
+      profile = adminWithHideoutLevel(profile, true);
+      saveProfile(profile);
+      refreshCamp();
+      haptic('ok');
+      toast('🛠 [GM] 은신처 12종 Lv 5 (MAX) 적용', 'gold');
+      return;
+    case 'hideoutZero':
+      profile = adminWithHideoutLevel(profile, false);
+      saveProfile(profile);
+      refreshCamp();
+      toast('🛠 [GM] 은신처 12종 Lv 0 초기화', 'info');
+      return;
+    case 'merchantsMax':
+      profile = adminWithMerchantsMax(profile);
+      saveProfile(profile);
+      haptic('ok');
+      toast('🛠 [GM] 상인 5인 우호도 Lv 3 + 재입고 완료', 'gold');
+      return;
+    case 'restockAll':
+      profile = adminRestockMerchants(profile);
+      goldSinks = adminRefillCratesAndBlessing(goldSinks);
+      saveProfile(profile);
+      saveGoldSinks(goldSinks);
+      haptic('ok');
+      toast('🛠 [GM] 상인 즉시 재입고 · 암시장 상자 3/3 충전', 'gold');
+      return;
+    case 'resetBlessingCd':
+      goldSinks = { ...goldSinks, blessingCooldown: 0 };
+      saveGoldSinks(goldSinks);
+      toast('🛠 [GM] 출정 축복 쿨타임 0 초기화', 'ok');
+      return;
+    case 'resetTutorials':
+      settings.seenClassTutorials = [];
+      settings.onboardingDone = false;
+      saveSettings();
+      toast('🛠 [GM] 직업 튜토리얼·온보딩 기록 초기화 완료', 'info');
+      return;
+    case 'giveMaterials':
+      adminPushItemsToStash(buildAdminMaterials(state.nextItemId, 20), '전체 재료 13종 ×20');
+      return;
+    case 'giveConsumables':
+      adminPushItemsToStash(buildAdminConsumables(state.nextItemId), '물약·열쇠·투척 소모품');
+      return;
+    case 'giveKitUnique':
+      adminPushItemsToStash(buildAdminClassKit(state.nextItemId, cls, 'unique'), `${CLASSES[cls].name} 유일한 풀세트`);
+      return;
+    case 'giveKitRare':
+      adminPushItemsToStash(buildAdminClassKit(state.nextItemId, cls, 'rare'), `${CLASSES[cls].name} 매우희귀 풀세트`);
+      return;
+    case 'giveArtifacts':
+      adminPushItemsToStash(buildAdminAllArtifacts(state.nextItemId), '전용 유물 12종 전체');
+      return;
+    case 'giveBossCraft':
+      adminPushItemsToStash(buildAdminAllBossCraft(state.nextItemId), '보스 테마 제작 8종 전체');
+      return;
+    case 'giveJewelSets':
+      adminPushItemsToStash(buildAdminAllJewelSets(state.nextItemId), '장신구 4세트(12종) 전체');
+      return;
+    case 'giveUniqueBag': {
+      const bag = addToStash((c) => makeItem(c, 'expeditionPack', 'unique'));
+      if (bag !== null) {
+        saveLobby();
+        haptic('ok');
+        toast('🛠 [GM] 유일한 원정대 배낭(72칸) 지급 완료', 'gold');
+      }
+      return;
+    }
+    case 'enhanceWornMax': {
+      const n = adminEnhanceWornMax(state);
+      recomputeHero(state);
+      saveLobby();
+      haptic('ok');
+      toast(`🛠 [GM] 장착 장비 ${n}개 즉시 +3 정련 완료`, 'gold');
+      return;
+    }
+    case 'clearStash': {
+      const stash = accessibleContainer(state);
+      if (stash !== undefined) {
+        stash.items = [];
+        saveLobby();
+        toast('🛠 [GM] 창고를 모두 비웠다', 'info');
+      }
+      return;
+    }
+    case 'toggleGod':
+      adminFlags.godMode = !adminFlags.godMode;
+      if (adminFlags.godMode) applyAdminGodMode(state, adminFlags);
+      haptic('tap');
+      toast(`🛠 [GM] 무적 모드 ${adminFlags.godMode ? 'ON' : 'OFF'}`, adminFlags.godMode ? 'gold' : 'info');
+      return;
+    case 'toggleOneHit':
+      adminFlags.oneHitKill = !adminFlags.oneHitKill;
+      haptic('tap');
+      toast(`🛠 [GM] 원킬 모드 ${adminFlags.oneHitKill ? 'ON' : 'OFF'}`, adminFlags.oneHitKill ? 'gold' : 'info');
+      return;
+    case 'fullHeal':
+      state.hero.hp = state.hero.maxHp;
+      state.hero.stamina = state.hero.derived.staminaMax;
+      state.hero.debuffs = [];
+      haptic('ok');
+      toast('🛠 [GM] 체력·스태미나 100% 회복 및 디버프 해제', 'ok');
+      return;
+    case 'readyAndCds':
+      adminResetHeroCombat(state);
+      haptic('ok');
+      toast('🛠 [GM] 행동 게이지 100% · 모든 쿨타임 초기화', 'ok');
+      return;
+    case 'forceGroggy':
+      if (adminForceGroggy(state)) {
+        haptic('ok');
+        toast('🛠 [GM] 선두 적 즉시 그로기 발동!', 'gold');
+      } else toast('전투 중인 적이 없다', 'err');
+      return;
+    case 'enemyHp1':
+      if (adminSetEnemyHp1(state)) {
+        haptic('ok');
+        toast('🛠 [GM] 선두 적 HP를 1로 만들었다', 'gold');
+      } else toast('전투 중인 적이 없다', 'err');
+      return;
+    case 'teleportBoss': {
+      const bname = adminTeleportToBoss(state);
+      if (bname !== null) {
+        adminUi.open = false;
+        haptic('ok');
+        toast(`🛠 [GM] 보스 「${bname}」 앞으로 즉시 이동!`, 'gold');
+      } else toast('탐험 중 살아있는 보스를 찾지 못했다', 'err');
+      return;
+    }
+    case 'revealMap':
+      adminRevealEntireMap(state);
+      haptic('ok');
+      toast('🛠 [GM] 던전 지도 전체를 밝혔다 (M으로 확인)', 'ok');
+      return;
+    case 'fillPouch': {
+      const added = adminFillGoldPouch(state);
+      toast(`🛠 [GM] 골드 주머니 +${added}G 충전`, 'gold');
+      return;
+    }
+    case 'instantEscape':
+      if (!isLobby() && state.phase !== 'dead' && state.phase !== 'escaped') {
+        state.encounter = null;
+        state.phase = 'escaped';
+        state.endReason = '운영자 즉시 탈출';
+        adminUi.open = false;
+        finalizeRun();
+        toast('🛠 [GM] 즉시 탈출 완료 (전리품·골드 정산)', 'gold');
+      }
+      return;
+  }
+}
+
 // ---- 로비 홈 · 옵션 -----------------------------------------------------------
 
 function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
@@ -3270,6 +3520,24 @@ canvas.addEventListener('pointerdown', (e) => {
   const { x, y } = pointerPos(e);
   const touch = e.pointerType !== 'mouse';
   pointerDown(x, y, !touch);
+  // [ADMIN_HOOK] 운영자 콘솔 모달 / 플로팅 GM 버튼 최우선 처리
+  if (isAdminNow()) {
+    const aCtx = adminContext();
+    if (adminUi.open) {
+      const ah = hitAdminModal(cssW, cssH, x, y, adminUi, aCtx);
+      if (ah === null) return;
+      if (ah.kind === 'close') adminUi.open = false;
+      else if (ah.kind === 'tab') adminUi.tab = ah.tab;
+      else runAdminAction(ah.id);
+      haptic('tap');
+      return;
+    }
+    if (hitAdminButton(cssW, cssH, x, y, aCtx.where, aCtx.lobbyTab)) {
+      adminUi.open = true;
+      haptic('tap');
+      return;
+    }
+  }
   if (classTutorial !== null) {
     const th = hitClassTutorial(cssW, cssH, classTutorial, x, y);
     if (th === 'skip') {
@@ -4294,7 +4562,10 @@ function tickOnce(): void {
     return;
   }
   if (cmd !== null) inputLog.push({ tick: state.tick + 1, cmd });
+  // [ADMIN_HOOK] 운영자 원킬 준비(정상 시뮬레이션 처치 루트 유지) · 무적 유지
+  if (isAdminNow()) applyAdminOneHitPrep(state, cmd, adminFlags);
   step(state, cmd);
+  if (isAdminNow()) applyAdminGodMode(state, adminFlags);
   for (const ev of state.events) handleEvent(ev);
 }
 
@@ -4629,6 +4900,12 @@ function frame(now: number): void {
   }
   if (duelCtx !== null) drawDuelHud(now);
   placeChatInput(chatRect, chatPh, chatSend);
+  // [ADMIN_HOOK] 운영자 플로팅 GM 버튼 및 전용 테스트 콘솔 모달
+  if (isAdminNow()) {
+    const aCtx = adminContext();
+    drawAdminButton(ctx, cssW, cssH, aCtx);
+    if (adminUi.open) drawAdminModal(ctx, cssW, cssH, adminUi, aCtx);
+  }
   drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : 50);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
   requestAnimationFrame(frame);
