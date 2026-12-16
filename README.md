@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.78단계 (v0.78 · Gemini NEON 057 · 마법사 방어 「비전 방벽 궤도 회전」 개편 & 운영자 전용 테스트 콘솔)**
+
+- 마법사 방어 개편 & 운영자 콘솔 (`src/render/rangedDefense.ts`·`combat.ts`·`tutorial.ts` · 신규 `src/admin.ts`·`src/render/adminUi.ts` · `src/main.ts`): ① **마법사 방어 A안 「비전 방벽 궤도 회전」** — 전사(박스 드래그)와 겹치던 안전 지대 이동을 폐기하고, 중앙 마법사 코어 둘레 원형 궤도의 청옥 방벽(Arc)을 360° 회전시켜 사방 투사체·곡선 강공·연속 웨이브를 정중앙 황금 ★ 코어로 반사(공격 주문 그리기 별자리 결속 유지) ② **운영자 전용 슈퍼계정(GM)** — Firestore `meta/status.allow` UID 인증 연동, 별도 `🛠 GM` 플로팅 버튼 + `F9` 3탭 테스트 콘솔(재화·성장 / 장비·재료 / 던전·전투 무적·원킬·보스방 이동·즉시 탈출), 삭제 용이하도록 `src/admin.ts`·`src/render/adminUi.ts` + `ADMIN_HOOK` 완전 격리. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.77단계 (v0.77 · Gemini NEON 056 · 대장간·제작 2/2 완성: 은신처 「⚒ 보스 테마 제작」 8종 — 직업별 무기 5 · 공용 방어구 3)**
 
 - 대장간·제작 2/2 완성 (`src/sim/forge.ts`·`data.ts`·`items.ts`·`inventory.ts`·`src/merchants.ts`·`goldSinks.ts`·`hideout.ts`·`render/itemImages.ts`·`render/hideout.ts`·`src/main.ts`): ① **보스 테마 전용 제작 8종**(`FORGE_CRAFT_RECIPES` · 일반 드랍/상인/암시장 상자 제외 · 제작 후 정련/각인/보험 적용 가능): 해골 왕 모루 Lv 1(`망자의 장검` 전사 · `군주의 판금 흉갑` 판금, 매우 희귀) · 살덩이 골렘 모루 Lv 2(`파쇄자의 대형 도끼` 바바리안 · `재생의 가죽 외투` 가죽, 전설적) · 백작 블라드 모루 Lv 3(`선혈의 쌍단검` 도적 · `적월의 장궁` 레인저 · `진홍빛 마도서` 마법사 · `적월의 비전 로브` 천, 전설적) ② **테마 전용 특성**(`recomputeHero` 중복 방지 반영 · `itemLines` 표기) ③ **은신처 대장간 2서브탭 UI**(`[🔨 장비 정련 · 각인 | ⚒ 보스 테마 제작 (8)]`, 제작 가능 개수 배지 연동). `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경

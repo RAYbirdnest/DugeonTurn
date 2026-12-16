@@ -190,9 +190,9 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
       demoLabel: '마법 스킬 선택 (W)',
     },
     defense: {
-      wait: '적이 곧 공격 패턴을 시전합니다 — 예시가 뜨면 안전 지대로 피하세요!',
-      ready: '예시처럼 붉은 위험 구역을 피해 푸른 안전 지대(★)로 이동하세요!',
-      demoLabel: '푸른 안전 지대(★)로 이동!',
+      wait: '적이 곧 공격 패턴을 시전합니다 — 투사체 방향으로 청옥 방벽을 돌릴 준비!',
+      ready: '예시처럼 날아오는 붉은 투사체 방향으로 청옥 비전 방벽(★)을 회전시켜 막으세요!',
+      demoLabel: '비전 방벽(★) 궤도 회전!',
     },
     groggy: {
       wait: '무력화를 모두 깎아 적을 그로기로 만들면 피니시 시연이 뜹니다!',
@@ -412,7 +412,7 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
     } else if (isRangedDefense(state)) {
       const ar = rangedArenaRect(w, h);
       const spec = rangedSafeZone(ar, state, c, v.rangedDodge?.stepIdx ?? 0, simMs);
-      drawGhostDrag(ctx, ar.x + ar.w * 0.5, ar.y + ar.h * 0.65, spec.sx, spec.sy, '#72d8ff', realMs, copy.demoLabel);
+      drawGhostDrag(ctx, spec.cx, spec.cy, spec.sx, spec.sy, '#68e2ff', realMs, copy.demoLabel);
     }
   } else if (step === 'groggy' && hasGroggy) {
     const eg = enemyCenterOf(w, h, state);
