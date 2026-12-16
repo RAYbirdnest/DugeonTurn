@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 5579b73 (v0.63). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 5968줄
+# neon-context-03-main.txt · 코드 기준 커밋 eee98ce (v0.64). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6052줄
 
 
-===== FILE: src/main.ts (5968줄) =====
+===== FILE: src/main.ts (6052줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -13,8 +13,8 @@ import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partySt
 import { listingExpired } from './online/config';
 import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, stashMaxOf, type FacilityId } from './hideout';
-import { commitRunInsurance, consumeCrateStock, CRATES, goldWorkshopSummary, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, rollCrateItem, saveGoldSinks, settleRunInsurance, type CrateTier } from './goldSinks';
-import { buildRevealStages, createWorkshopUi, drawGoldWorkshop, hitGoldWorkshop, isRevealDone, type WorkshopInfo } from './render/goldSinksUi';
+import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier } from './goldSinks';
+import { buildRevealStages, createWorkshopUi, drawGoldWorkshop, hitGoldWorkshop, isRevealDone, type RerollEntry, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canAfford, drawHideout, hitHideout, type HideoutInfo, type HideoutTab } from './render/hideout';
 import type { StatKey } from './sim/stats';
@@ -91,11 +91,11 @@ import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { GAUGE_MAX, TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
-import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
-import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rollItemOf, stackCount } from './sim/items';
+import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
+import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { CampBonus, Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -244,11 +244,16 @@ let questPopupOpen = false;
 let goldSinks = loadGoldSinks();
 const workshopUi = createWorkshopUi();
 
+function effectiveCampOf(p: Profile): CampBonus {
+  return applyBlessingToCamp(campBonusOf(p.hideout, p.trainXp), goldSinks.activeBlessing);
+}
+
 function workshopInfo(now: number): WorkshopInfo {
   return {
     gold: profile.gold,
     classId: state.hero.classId,
     equipment: state.equipment,
+    stash: accessibleContainer(state)?.items ?? profile.stash,
     stashFree: stashFree(),
     sinks: goldSinks,
     now,
@@ -262,6 +267,60 @@ function openGoldWorkshop(): void {
   questPopupOpen = false;
   workshopUi.open = true;
   workshopUi.reveal = null;
+}
+
+function doReroll(entry: RerollEntry): void {
+  const it = entry.source === 'equip' && entry.slot !== undefined ? state.equipment[entry.slot] : entry.stashIndex !== undefined ? accessibleContainer(state)?.items[entry.stashIndex] : null;
+  if (it === null || it === undefined || !canRerollItem(it)) return;
+  const cost = nextRerollCost(it);
+  if (cost === null) {
+    toast(`이미 최대 ${REROLL_MAX}회까지 재감정을 마쳤다`, 'err');
+    haptic('err');
+    return;
+  }
+  if (profile.gold < cost) {
+    toast(`골드가 부족하다 (${cost.toLocaleString('ko-KR')}G 필요)`, 'err');
+    haptic('err');
+    return;
+  }
+  const prevFp = itemFingerprint(it);
+  const lctx = { lootRng: Math.max(1, Math.floor(Math.random() * 0x7ffffff0)), nextItemId: state.nextItemId, phaseIdx: 3 };
+  it.options = rerollItemOptions(lctx, it);
+  it.rerollCount = rerollCountOf(it) + 1;
+  profile = { ...profile, gold: profile.gold - cost };
+  if (entry.source === 'equip' && entry.slot !== undefined) {
+    goldSinks = refreshInsuredAfterReroll(goldSinks, state.hero.classId, entry.slot, it, prevFp);
+    saveGoldSinks(goldSinks);
+    recomputeHero(state);
+  }
+  saveLobby();
+  haptic('ok');
+  toast(`🎲 ${itemTitle(it)} 옵션 재감정 완료! (${it.rerollCount}/${REROLL_MAX}회 · -${cost.toLocaleString('ko-KR')}G)`, 'gold');
+}
+
+function doBuyBlessing(id: BlessingId): void {
+  if (goldSinks.activeBlessing !== null) {
+    toast(`이미 「${BLESSINGS[goldSinks.activeBlessing].name}」 축복이 대기 중이다`, 'info');
+    return;
+  }
+  if (goldSinks.blessingCooldown > 0) {
+    toast(`축복 재충전 대기 중 · 일반 던전 ${goldSinks.blessingCooldown}판 후 다시 받을 수 있다`, 'err');
+    haptic('err');
+    return;
+  }
+  const def = BLESSINGS[id];
+  if (profile.gold < def.cost) {
+    toast(`축복 비용 ${def.cost}G가 부족하다`, 'err');
+    haptic('err');
+    return;
+  }
+  goldSinks = { ...goldSinks, activeBlessing: id };
+  saveGoldSinks(goldSinks);
+  profile = { ...profile, gold: profile.gold - def.cost };
+  setCamp(state, effectiveCampOf(profile));
+  saveProfile(profile);
+  haptic('ok');
+  toast(`✨ 「${def.name}」 축복 적용! 다음 던전 1판 동안 발동된다 (-${def.cost}G)`, 'gold');
 }
 
 function doInsureSlot(slot: EquipSlot): void {
@@ -363,7 +422,7 @@ function doOpenCrate(tier: CrateTier): void {
 }
 
 function onWorkshopDown(x: number, y: number): void {
-  const hit = hitGoldWorkshop(cssW, cssH, workshopUi, x, y);
+  const hit = hitGoldWorkshop(cssW, cssH, workshopUi, workshopInfo(performance.now()), x, y);
   switch (hit.kind) {
     case 'close':
       workshopUi.open = false;
@@ -371,12 +430,26 @@ function onWorkshopDown(x: number, y: number): void {
       return;
     case 'tab':
       workshopUi.tab = hit.tab;
+      workshopUi.selIdx = 0;
+      workshopUi.page = 0;
+      return;
+    case 'rerollSel':
+      workshopUi.selIdx = hit.index;
+      return;
+    case 'rerollPage':
+      workshopUi.page = Math.max(0, workshopUi.page + hit.delta);
+      return;
+    case 'rerollDo':
+      doReroll(hit.entry);
       return;
     case 'insureSlot':
       doInsureSlot(hit.slot);
       return;
     case 'insureAll':
       doInsureAll();
+      return;
+    case 'bless':
+      doBuyBlessing(hit.id);
       return;
     case 'crate':
       doOpenCrate(hit.tier);
@@ -502,7 +575,7 @@ function createLobbyState(classId: ClassId): GameState {
     stash: profile.stash,
     perks: classPerks(profile, classId),
     classSkills: classSkillsOf(profile, classId),
-    camp: campBonusOf(profile.hideout, profile.trainXp),
+    camp: effectiveCampOf(profile),
     mapTable: profile.hideout.mapTable,
   });
   st.stashMax = stashMaxOf(profile.hideout);
@@ -656,7 +729,7 @@ function hideoutInfo(): HideoutInfo {
 
 /** 은신처·훈련 보너스를 로비 영웅에 다시 반영 */
 function refreshCamp(): void {
-  setCamp(state, campBonusOf(profile.hideout, profile.trainXp));
+  setCamp(state, effectiveCampOf(profile));
   state.mapTable = profile.hideout.mapTable;
   state.stashMax = stashMaxOf(profile.hideout);
 }
@@ -803,10 +876,13 @@ function startRun(paid = false): void {
   placeChatInput(null, '', sendChat);
   (document.activeElement as HTMLElement | null)?.blur();
   resetCombatUiState();
-  goldSinks = commitRunInsurance(goldSinks, state.hero.classId, state.equipment);
+  setCamp(state, effectiveCampOf(profile));
+  const usedBless = goldSinks.activeBlessing;
+  goldSinks = commitRunGoldSinks(goldSinks, state.hero.classId, state.equipment);
   saveGoldSinks(goldSinks);
   saveLobby();
   enterDungeon(state, settings.difficulty, settings.dungeonTheme);
+  if (usedBless !== null) toast(`✨ 출정 축복 「${BLESSINGS[usedBless].name}」 발동!`, 'gold');
   runXp = null;
   profile = onEnter(profile, state);
   if (fee > 0) {
@@ -825,13 +901,17 @@ function finalizeRun(): void {
   finalized = true;
   const cls = state.hero.classId;
   const before = classLevel(profile, cls);
-  const xp = runXpGain(profile, state);
+  const blessXpPct = goldSinks.inRunBlessing === 'fortune' ? FORTUNE_XP_BONUS_PCT : 0;
+  const xp = runXpGain(profile, state, blessXpPct);
   const trainBefore = { ...profile.trainXp };
   const herbBefore = profile.hideout.herbHalves;
-  profile = onEnd(profile, state);
-  const settled = settleRunInsurance(goldSinks, state.phase === 'escaped');
+  profile = onEnd(profile, state, blessXpPct);
+  const settled = settleRunGoldSinks(goldSinks, state.phase === 'escaped');
   goldSinks = settled.next;
   saveGoldSinks(goldSinks);
+  if (settled.blessingReadyNow) {
+    toast('✨ 골드 공방 출정 축복이 다시 충전됐다!', 'info');
+  }
   if (settled.recovered.length > 0) {
     profile = { ...profile, stash: [...profile.stash, ...settled.recovered] };
   }
@@ -2455,7 +2535,8 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     xpBoost: profile.xpBoost,
     hideoutLine: hideoutLine(),
     canClaimSupply: canClaimSupply(profile, h.classId),
-    workshopNote: goldWorkshopSummary(goldSinks, h.classId, state.equipment),
+    workshopNote: goldWorkshopSummary(goldSinks, h.classId, state.equipment).text,
+    workshopActive: goldWorkshopSummary(goldSinks, h.classId, state.equipment).active,
   };
 }
 
@@ -5767,11 +5848,14 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     toast(`나이트메어 길잡이 비용 ${fee}골드가 모자라 함께 들어가지 못했다`, 'err');
     return no(`길잡이 비용 ${fee}골드가 모자란다`);
   }
-  goldSinks = commitRunInsurance(goldSinks, state.hero.classId, state.equipment);
+  setCamp(state, effectiveCampOf(profile));
+  const usedBless = goldSinks.activeBlessing;
+  goldSinks = commitRunGoldSinks(goldSinks, state.hero.classId, state.equipment);
   saveGoldSinks(goldSinks);
   saveLobby();
   const preRun = profile;
   enterDungeon(state, difficulty, dungeonTheme);
+  if (usedBless !== null) toast(`✨ 출정 축복 「${BLESSINGS[usedBless].name}」 발동!`, 'gold');
   const loadout: Partial<Record<EquipSlot, Item>> = {};
   for (const s2 of EQUIP_SLOTS) {
     if (s2 === 'pouch') continue;
