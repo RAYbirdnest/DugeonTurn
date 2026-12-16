@@ -456,7 +456,7 @@ interface HomeLayout {
   supply: Rect | null;
   /** 비로그인 게스트: 기록 백업 & 혜택 해금 유도 배너 (클릭 시 Google 로그인) */
   guestBanner: Rect | null;
-  /** 던전 테마 칩 2개 (파티원이면 없음) */
+  /** 던전 테마 칩 3개 (파티원이면 없음) */
   theme: Rect[];
   /** 던전 난이도 칩 2개 (파티원이면 없음) */
   diff: Rect[];
@@ -501,7 +501,9 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const diffY = rowY - dh - (UI.compact ? 5 : 8 * s);
   const themeY = diffY - dh - (UI.compact ? 5 : 6 * s);
   const diff = guest ? [] : [0, 1].map((i) => ({ x: rowX + i * (dw + dg), y: diffY, w: dw, h: dh }));
-  const theme = guest ? [] : [0, 1].map((i) => ({ x: rowX + i * (dw + dg), y: themeY, w: dw, h: dh }));
+  const tg = UI.compact ? 4 : 6 * s;
+  const tw = (totalW - tg * 2) / 3;
+  const theme = guest ? [] : [0, 1, 2].map((i) => ({ x: rowX + i * (tw + tg), y: themeY, w: tw, h: dh }));
   const planH = UI.compact ? 28 : 30 * s;
   const partyPlan = guest && solo !== null ? { x: rowX, y: solo.y - planH - (UI.compact ? 5 : 7 * s), w: totalW, h: planH } : null;
   const supH = UI.compact ? 36 : 36 * s;
@@ -559,9 +561,10 @@ export function homeGuideRects(
 ): HomeGuideRects {
   const L = lobbyLayout(w, h);
   const H = homeLayout(w, h, party, canClaimSupply, signedIn);
+  const lastTheme = H.theme[H.theme.length - 1];
   const themeGroup =
-    H.theme.length >= 2
-      ? { x: H.theme[0].x, y: H.theme[0].y, w: H.theme[1].x + H.theme[1].w - H.theme[0].x, h: H.theme[0].h }
+    H.theme.length >= 2 && lastTheme !== undefined
+      ? { x: H.theme[0].x, y: H.theme[0].y, w: lastTheme.x + lastTheme.w - H.theme[0].x, h: H.theme[0].h }
       : null;
   const diffGroup =
     H.diff.length >= 2
@@ -921,9 +924,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     const me = p.members.find((m) => m.me);
     const isNm = info.difficulty === 'nightmare';
     const curT: DungeonTheme = info.dungeonTheme ?? 'dungeon';
-    const themeTag = curT === 'castle' ? `🏰 ${THEME_LABEL[curT]}` : `⛏ ${THEME_LABEL[curT]}`;
+    const themeTag = curT === 'inferno' ? `🔥 ${THEME_LABEL[curT]}` : curT === 'castle' ? `🏰 ${THEME_LABEL[curT]}` : `⛏ ${THEME_LABEL[curT]}`;
     const diffTag = isNm ? `☠ ${DIFFICULTY_LABEL[info.difficulty]} (${NIGHTMARE_FEE}G)` : DIFFICULTY_LABEL[info.difficulty];
-    const accent = isNm ? '#ff5a7a' : curT === 'castle' ? '#d47a96' : T.gold;
+    const accent = isNm ? '#ff5a7a' : curT === 'inferno' ? '#ff7a45' : curT === 'castle' ? '#d47a96' : T.gold;
     const planLabel = me?.linked === true ? `방장 선택 · ${themeTag} · ${diffTag}` : `방장 설정 동기화 중… (${themeTag} · ${diffTag})`;
     const pMax = Math.max(10, Math.floor(H.partyPlan.h * 0.48));
     panel(ctx, H.partyPlan, { tone: 'inset', accent, corners: false });
@@ -937,15 +940,16 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     txt(ctx, fit(ctx, GUEST_HOME_BANNER, gb.w - 14 * s, 10.5 * s, true, false, gMax), gb.x + gb.w / 2, gb.y + gb.h / 2 + 0.5, 10.5 * s, hov ? '#fff5d0' : '#ffe29a', { align: 'center', bold: true, baseline: 'middle', maxPx: gMax });
   }
   if (H.supply !== null) button(ctx, H.supply, '📦 기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
-  // 던전 테마: 지하미궁 · 저주받은 성 (게스트는 저주받은 성 잠금)
-  const themes: DungeonTheme[] = ['dungeon', 'castle'];
+  // 던전 테마: 지하미궁 · 저주받은 성 · 불타는 심연 (게스트는 지하미궁만 허용)
+  const themes: DungeonTheme[] = ['dungeon', 'castle', 'inferno'];
   const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
   H.theme.forEach((r, i) => {
     const th = themes[i];
-    const locked = !info.signedIn && th === 'castle';
+    if (th === undefined) return;
+    const locked = !info.signedIn && th !== 'dungeon';
     const on = !locked && curTheme === th;
-    const lab = locked ? `🔒 ${THEME_LABEL[th]}` : th === 'castle' ? `🏰 ${THEME_LABEL[th]}` : `⛏ ${THEME_LABEL[th]}`;
-    chip(ctx, r, lab, on, { s, color: locked ? T.textDim : th === 'castle' ? '#d47a96' : '#c9a052' });
+    const lab = locked ? `🔒 ${THEME_LABEL[th]}` : th === 'inferno' ? `🔥 ${THEME_LABEL[th]}` : th === 'castle' ? `🏰 ${THEME_LABEL[th]}` : `⛏ ${THEME_LABEL[th]}`;
+    chip(ctx, r, lab, on, { s, color: locked ? T.textDim : th === 'inferno' ? '#ff7a45' : th === 'castle' ? '#d47a96' : '#c9a052' });
   });
   // 던전 난이도: 일반 · 나이트메어 (게스트는 나이트메어 잠금)
   const diffs: Difficulty[] = ['normal', 'nightmare'];
@@ -990,7 +994,8 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
   if (H.guestBanner !== null && inRect(H.guestBanner, x, y)) return { kind: 'login' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
-  for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: i === 0 ? 'dungeon' : 'castle' };
+  const themeKeys: readonly DungeonTheme[] = ['dungeon', 'castle', 'inferno'];
+  for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: themeKeys[i] ?? 'dungeon' };
   for (let i = 0; i < H.diff.length; i++) if (inRect(H.diff[i], x, y)) return { kind: 'difficulty', d: i === 0 ? 'normal' : 'nightmare' };
   if (H.news.h >= 70 && inRect(H.news, x, y)) return { kind: 'news' };
   if (H.chat.h >= 70 && inRect(H.chat, x, y)) {

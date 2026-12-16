@@ -19,6 +19,7 @@ import { openGoblinShop } from './goblinShop';
 import { openSite } from './sitePrompt';
 import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getCastleImage, getCastleImageDim, type CastleAssetKey } from './castleImages';
+import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './infernoImages';
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 
@@ -913,6 +914,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const zf = Math.min(1.35, Math.max(1, UI.mapZoom));
   const hero = state.hero;
   const isCastle = state.dungeonTheme === 'castle';
+  const isInferno = state.dungeonTheme === 'inferno';
   const carpets = isCastle ? castleCarpetMap(state) : null;
   const visAt = exploreVisibleFn(state);
   const shH = Math.round(7 * UI.mapZoom);
@@ -932,7 +934,11 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       const ty = y * ts - camY;
       const tile = state.tiles[i];
       if (tile === TILE_DOOR) {
-        const doorImg = isCastle ? (vis ? getCastleImage('castle_door') : getCastleImageDim('castle_door')) : vis ? getDungeonImage('door') : getDungeonImageDim('door');
+        const doorImg = isInferno
+          ? vis ? getInfernoImage('inferno_door') : getInfernoImageDim('inferno_door')
+          : isCastle
+            ? vis ? getCastleImage('castle_door') : getCastleImageDim('castle_door')
+            : vis ? getDungeonImage('door') : getDungeonImageDim('door');
         if (doorImg !== null) {
           ctx.drawImage(doorImg, tx, ty, ts, ts);
         } else {
@@ -943,6 +949,17 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
       if (tile === TILE_WALL) {
         const southOpen = y + 1 < state.height && state.tiles[(y + 1) * state.width + x] !== TILE_WALL;
+        if (isInferno) {
+          const iWallKey: InfernoAssetKey = southOpen ? (x % 2 === 0 && hash % 4 === 0 ? 'inferno_wall_1' : 'inferno_wall') : 'inferno_wall_top';
+          const wallImg = vis ? getInfernoImage(iWallKey) : getInfernoImageDim(iWallKey);
+          if (wallImg !== null) {
+            ctx.drawImage(wallImg, tx, ty, ts, ts);
+          } else {
+            ctx.fillStyle = southOpen ? (vis ? '#3a2824' : '#1b1210') : vis ? '#1e1412' : '#0f0908';
+            ctx.fillRect(tx, ty, ts, ts);
+          }
+          continue;
+        }
         if (isCastle) {
           const cWallKey: CastleAssetKey = southOpen ? (x % 2 === 0 && hash % 5 === 0 ? 'castle_wall_1' : 'castle_wall') : 'castle_wall_top';
           const wallImg = vis ? getCastleImage(cWallKey) : getCastleImageDim(cWallKey);
@@ -965,7 +982,16 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         continue;
       }
       const mod = hash % 20;
-      if (isCastle) {
+      if (isInferno) {
+        const iKey: InfernoAssetKey = mod < 11 ? 'inferno_floor_0' : mod < 16 ? 'inferno_floor_1' : 'inferno_floor_2';
+        const iImg = vis ? getInfernoImage(iKey) : getInfernoImageDim(iKey);
+        if (iImg !== null) {
+          ctx.drawImage(iImg, tx, ty, ts, ts);
+        } else {
+          ctx.fillStyle = vis ? '#281e1c' : '#140e0d';
+          ctx.fillRect(tx, ty, ts, ts);
+        }
+      } else if (isCastle) {
         const cKey: CastleAssetKey = mod < 12 ? 'castle_floor_0' : mod < 17 ? 'castle_floor_1' : 'castle_floor_2';
         const cImg = vis ? getCastleImage(cKey) : getCastleImageDim(cKey);
         if (cImg !== null) {
