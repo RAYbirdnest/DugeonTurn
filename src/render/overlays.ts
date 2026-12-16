@@ -54,6 +54,56 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
 
 // ---- 지도 ------------------------------------------------------------------
 
+let mapTileCache: { seed: number; width: number; height: number; ts: number; exploredCount: number; doorHash: number; c: HTMLCanvasElement } | null = null;
+
+function mapTilesCanvas(state: GameState, ts: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  let exploredCount = 0;
+  let doorHash = 0;
+  const n = state.width * state.height;
+  for (let i = 0; i < n; i++) {
+    if (state.explored[i] === 0) continue;
+    exploredCount++;
+    if (state.tiles[i] === TILE_DOOR) doorHash = ((doorHash * 31) ^ i) | 0;
+  }
+  if (
+    mapTileCache !== null &&
+    mapTileCache.seed === state.seed &&
+    mapTileCache.width === state.width &&
+    mapTileCache.height === state.height &&
+    mapTileCache.ts === ts &&
+    mapTileCache.exploredCount === exploredCount &&
+    mapTileCache.doorHash === doorHash
+  ) {
+    return mapTileCache.c;
+  }
+  const c =
+    mapTileCache !== null && mapTileCache.width === state.width && mapTileCache.height === state.height && mapTileCache.ts === ts
+      ? mapTileCache.c
+      : document.createElement('canvas');
+  const cw = state.width * ts;
+  const ch = state.height * ts;
+  if (c.width !== cw || c.height !== ch) {
+    c.width = cw;
+    c.height = ch;
+  }
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  g.clearRect(0, 0, cw, ch);
+  for (let y = 0; y < state.height; y++) {
+    const row = y * state.width;
+    for (let x = 0; x < state.width; x++) {
+      const i = row + x;
+      if (state.explored[i] === 0) continue;
+      const t = state.tiles[i];
+      g.fillStyle = t === TILE_DOOR ? '#c08a30' : t === TILE_WALL ? '#2a2219' : '#6a5a44';
+      g.fillRect(x * ts, y * ts, ts, ts);
+    }
+  }
+  mapTileCache = { seed: state.seed, width: state.width, height: state.height, ts, exploredCount, doorHash, c };
+  return c;
+}
+
 /** 현재 위치는 정확히, 지나간 길은 탐험 기록으로, 탈출구는 대략적인 원으로만 보여준다. 게임은 멈추지 않는다 */
 export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, realMs: number): void {
   ctx.fillStyle = 'rgba(8,6,4,0.93)';
@@ -65,13 +115,18 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
 
   text(ctx, fit(ctx, `지도 · ${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w - 24, 15, true, false, 18), w / 2, Math.max(8, oy - 46), 15, '#ece0c2', 'center', true, 18);
 
-  for (let y = 0; y < state.height; y++) {
-    for (let x = 0; x < state.width; x++) {
-      const i = y * state.width + x;
-      if (state.explored[i] === 0) continue;
-      const wall = state.tiles[i] === TILE_WALL;
-      ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : '#6a5a44';
-      ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
+  const tileLayer = mapTilesCanvas(state, ts);
+  if (tileLayer !== null) {
+    ctx.drawImage(tileLayer, ox, oy);
+  } else {
+    for (let y = 0; y < state.height; y++) {
+      for (let x = 0; x < state.width; x++) {
+        const i = y * state.width + x;
+        if (state.explored[i] === 0) continue;
+        const wall = state.tiles[i] === TILE_WALL;
+        ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#c08a30' : wall ? '#2a2219' : '#6a5a44';
+        ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
+      }
     }
   }
   // 저주의 안개 (원형 자기장)와 다음 안전 구역

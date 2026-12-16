@@ -920,32 +920,70 @@ export function meter(ctx: CanvasRenderingContext2D, x: number, y: number, w: nu
   ctx.restore();
 }
 
-/** #rrggbb를 어둡게 (막대 아래쪽) */
+const shadeCache = new Map<string, string>();
+
+/** #rrggbb를 어둡게 (막대 아래쪽 · 경량 캐시) */
 function shade(hex: string): string {
-  if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
-  const n = parseInt(hex.slice(1), 16);
-  const f = (v: number): number => Math.round(v * 0.55);
-  return `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+  const hit = shadeCache.get(hex);
+  if (hit !== undefined) return hit;
+  let out = hex;
+  if (/^#[0-9a-f]{6}$/i.test(hex)) {
+    const n = parseInt(hex.slice(1), 16);
+    const f = (v: number): number => Math.round(v * 0.55);
+    out = `rgb(${f((n >> 16) & 255)},${f((n >> 8) & 255)},${f(n & 255)})`;
+  }
+  if (shadeCache.size >= 128) shadeCache.clear();
+  shadeCache.set(hex, out);
+  return out;
 }
 
-/** 금화 아이콘 */
-export function coin(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
-  ctx.save();
-  const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.35, r * 0.1, cx, cy, r);
+let coinSprite: HTMLCanvasElement | null | undefined;
+
+function getCoinSprite(): HTMLCanvasElement | null {
+  if (coinSprite !== undefined) return coinSprite;
+  coinSprite = null;
+  if (typeof document === 'undefined') return null;
+  const sz = 48;
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const g2 = c.getContext('2d');
+  if (g2 === null) return null;
+  const half = sz / 2;
+  const r = half - 3;
+  const g = g2.createRadialGradient(half - r * 0.35, half - r * 0.35, r * 0.1, half, half, r);
   g.addColorStop(0, '#fff0b0');
   g.addColorStop(0.55, '#e0b040');
   g.addColorStop(1, '#8a6418');
-  ctx.fillStyle = g;
+  g2.fillStyle = g;
+  g2.beginPath();
+  g2.arc(half, half, r, 0, Math.PI * 2);
+  g2.fill();
+  g2.strokeStyle = '#5a3f0c';
+  g2.lineWidth = 2.6;
+  g2.stroke();
+  g2.strokeStyle = 'rgba(90,63,12,0.7)';
+  g2.lineWidth = 2;
+  g2.beginPath();
+  g2.arc(half, half, r * 0.6, 0, Math.PI * 2);
+  g2.stroke();
+  coinSprite = c;
+  return c;
+}
+
+/** 금화 아이콘 (오프스크린 스프라이트 캐시로 매 프레임 그라디언트 생성 제거) */
+export function coin(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  const sp = getCoinSprite();
+  if (sp !== null) {
+    const padR = r * (24 / 21);
+    ctx.drawImage(sp, cx - padR, cy - padR, padR * 2, padR * 2);
+    return;
+  }
+  ctx.save();
+  ctx.fillStyle = '#e0b040';
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#5a3f0c';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(90,63,12,0.7)';
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.6, 0, Math.PI * 2);
-  ctx.stroke();
   ctx.restore();
 }
 

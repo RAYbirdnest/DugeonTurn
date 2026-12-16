@@ -250,6 +250,29 @@ const WOUNDS: readonly (readonly (readonly [number, number, string])[])[] = [
   [[9, 16, 'r'], [9, 17, 'r'], [10, 18, 'R'], [14, 16, 'R'], [14, 17, 'r'], [15, 17, 'r'], [13, 17, 'r'], [13, 18, 'r'], [8, 11, 'v'], [16, 14, 'r'], [16, 15, 'R'], [10, 19, 'r']],
 ];
 
+const bloodVigCache = new Map<number, HTMLCanvasElement>();
+
+/** 체력 손상 단계(1~4) 핏빛 비네트 64×64 오프스크린 캐시 (매 프레임 createRadialGradient 제거) */
+function bloodVignetteTex(stage: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || stage < 1 || stage > 4) return null;
+  let c = bloodVigCache.get(stage);
+  if (c === undefined) {
+    c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d');
+    if (g !== null) {
+      const vig = g.createRadialGradient(32, 32, 64 * 0.72 * 0.35, 32, 32, 64 * 0.72);
+      vig.addColorStop(0, 'rgba(140, 12, 16, 0)');
+      vig.addColorStop(1, `rgba(155, 14, 18, ${(0.12 * stage).toFixed(2)})`);
+      g.fillStyle = vig;
+      g.fillRect(0, 0, 64, 64);
+    }
+    bloodVigCache.set(stage, c);
+  }
+  return c;
+}
+
 /** 플레이어 얼굴: WebP 손그림 일러스트 우선 렌더링 + 체력 단계별 핏빛 비네트·피격/회복·쓰러짐 연출 */
 export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFaceState): void {
   const cls: ClassId = st.classId ?? 'warrior';
@@ -287,14 +310,13 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
       ctx.fillStyle = 'rgba(10, 8, 12, 0.24)';
       ctx.fillRect(r.x, r.y, r.w, r.h);
     } else if (stage >= 1) {
-      const cx = r.x + r.w * 0.5;
-      const cy = r.y + r.h * 0.5;
-      const rad = Math.max(r.w, r.h) * 0.72;
-      const vig = ctx.createRadialGradient(cx, cy, rad * 0.35, cx, cy, rad);
-      vig.addColorStop(0, 'rgba(140, 12, 16, 0)');
-      vig.addColorStop(1, `rgba(155, 14, 18, ${(0.12 * stage).toFixed(2)})`);
-      ctx.fillStyle = vig;
-      ctx.fillRect(r.x, r.y, r.w, r.h);
+      const tex = bloodVignetteTex(stage);
+      if (tex !== null) {
+        ctx.drawImage(tex, r.x, r.y, r.w, r.h);
+      } else {
+        ctx.fillStyle = `rgba(155, 14, 18, ${(0.08 * stage).toFixed(2)})`;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+      }
     }
 
     if (flinch) {
@@ -525,14 +547,37 @@ function ensureGoblinPortrait(): HTMLImageElement | null {
   return null;
 }
 
+let goblinBgCache: HTMLCanvasElement | null | undefined;
+
+function goblinBgTex(): HTMLCanvasElement | null {
+  if (goblinBgCache !== undefined) return goblinBgCache;
+  goblinBgCache = null;
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  if (g !== null) {
+    const bg = g.createRadialGradient(64 * 0.45, 64 * 0.35, 64 * 0.08, 32, 32, 64 * 0.72);
+    bg.addColorStop(0, '#3a2c1a');
+    bg.addColorStop(1, '#140f0a');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 64, 64);
+    goblinBgCache = c;
+  }
+  return goblinBgCache;
+}
+
 /** 던전 내 고블린 상인 초상화 프레임 (namedGoblin.webp 일러스트 크롭) */
 export function drawGoblinMerchantFace(ctx: CanvasRenderingContext2D, r: Rect): void {
   ctx.save();
-  const bg = ctx.createRadialGradient(r.x + r.w * 0.45, r.y + r.h * 0.35, r.w * 0.08, r.x + r.w * 0.5, r.y + r.h * 0.5, r.w * 0.72);
-  bg.addColorStop(0, '#3a2c1a');
-  bg.addColorStop(1, '#140f0a');
-  ctx.fillStyle = bg;
-  ctx.fillRect(r.x, r.y, r.w, r.h);
+  const bgTex = goblinBgTex();
+  if (bgTex !== null) {
+    ctx.drawImage(bgTex, r.x, r.y, r.w, r.h);
+  } else {
+    ctx.fillStyle = '#241b11';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+  }
 
   const img = ensureGoblinPortrait();
   if (img !== null) {

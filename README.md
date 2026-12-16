@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.75단계 (v0.75 · Gemini NEON 054 · 전투·초상화·배경·지도 렌더링 2차 최적화)**
+
+- 렌더링 2차 최적화 (`src/render/combat.ts`·`portrait.ts`·`lobbyBg.ts`·`overlays.ts`·`theme.ts`): ① **전투 화면 캐시**(`combatBgCache` 정적 배경·기둥·바닥 원근선 오프스크린 합성 · `hurtVigCache` 피격 4면 비네트 캐시 · `panelGradCache` 패널 그라디언트 캐시 · `drawPortrait` FX 단일 순회) ② **초상화 비네트 캐시**(`bloodVignetteTex` 1~4단계 64×64 캐시 · `goblinBgTex` 64×64 캐시) ③ **로비 배경 캐시**(`lobbyBg.ts` `buildLobbyBgCache` cover 스케일+비네트 합성 캐시) ④ **지도 타일 레이어 캐시**(`overlays.ts` `mapTilesCanvas` 6,144타일 탐색량/문 해시 캐시) ⑤ **공통 위젯 캐시**(`theme.ts` `shadeCache` · `coinSprite` 48×48 스프라이트). `src/sim/`·`src/main.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
+
 **4.74단계 (v0.74 · Gemini NEON 053 · 전반 안정화 & 렌더링·프레임 성능 최적화)**
 
 - 안정화 & 최적화 (`src/render/render.ts`·`theme.ts`·`inventory.ts`·`lobby.ts`·`trade.ts`·`social.ts`·`src/guestPolicy.ts`·`src/main.ts`): ① **탐험 렌더링 4대 최적화**(시야 `Uint8Array` 프레임 캐시 · 북쪽 벽 그림자 1×H 오프스크린 스트립 캐시 · 저주받은 성 융단 맵 캐시 · 횃불 방사형 그라디언트 캐시) ② **UI/프레임 최적화**(`theme.ts` `fit` 이진 탐색+캐시 / `wrap` 캐시 / `smoothVals` 256 상한 · `main.ts` `syncCanvasSize` 불변 시 `getBoundingClientRect` 생략) ③ **안정화 버그 수정**(창고/상인/거래/친구 4대 화면 페이지네이션 그리기·클릭 불일치 및 `pages>1` 가드 일괄 수정 · 훈련장 `beforeunload` 경고 오작동 수정 · `window.blur` 전투/인벤토리 드래그 고착 해제 · 로비 고스트 튜토리얼 `Esc`/`←`/`→` 키 지원 · `골드 공방` 잔존 문구 정리). `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경
