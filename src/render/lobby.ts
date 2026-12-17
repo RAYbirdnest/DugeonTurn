@@ -551,10 +551,6 @@ interface HomeLayout {
   guestBanner: Rect | null;
   /** 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 */
   loadout: { bar: Rect; skills: Rect[]; perks: Rect[] };
-  /** 던전 테마 칩 3개 (파티원이면 없음) */
-  theme: Rect[];
-  /** 던전 난이도 칩 2개 (파티원이면 없음) */
-  diff: Rect[];
   /** 왼쪽 아래 채팅 · 오른쪽 아래 소식 */
   chat: Rect;
   news: Rect;
@@ -591,19 +587,10 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const enter = { x: rowX, y: rowY, w: enterW, h: eh };
   const training = { x: rowX + enterW + btnGap, y: rowY, w: trainW, h: eh };
   const solo = guest ? { x: rowX + totalW * 0.18, y: rowY - (UI.compact ? 50 : 46 * s), w: totalW * 0.64, h: UI.compact ? MIN_TOUCH : 36 * s } : null;
-  const dh = UI.compact ? 28 : 28 * s;
-  const dg = UI.compact ? 6 : 8 * s;
-  const dw = (totalW - dg) / 2;
-  const diffY = rowY - dh - (UI.compact ? 5 : 8 * s);
-  const themeY = diffY - dh - (UI.compact ? 5 : 6 * s);
-  const diff = guest ? [] : [0, 1].map((i) => ({ x: rowX + i * (dw + dg), y: diffY, w: dw, h: dh }));
-  const tg = UI.compact ? 4 : 6 * s;
-  const tw = (totalW - tg * 2) / 3;
-  const theme = guest ? [] : [0, 1, 2].map((i) => ({ x: rowX + i * (tw + tg), y: themeY, w: tw, h: dh }));
   const planH = UI.compact ? 28 : 30 * s;
   const partyPlan = guest && solo !== null ? { x: rowX, y: solo.y - planH - (UI.compact ? 5 : 7 * s), w: totalW, h: planH } : null;
   const supH = UI.compact ? 36 : 36 * s;
-  const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : theme.length > 0 ? theme[0].y : diff.length > 0 ? diff[0].y : rowY;
+  const supAnchorY = partyPlan !== null ? partyPlan.y : solo !== null ? solo.y : rowY;
   const supply = canClaimSupply ? { x: rowX, y: supAnchorY - supH - (UI.compact ? 5 : 7 * s), w: totalW, h: supH } : null;
   const gbH = UI.compact ? 26 : Math.round(28 * s);
   const gbAnchorY = supply !== null ? supply.y : supAnchorY;
@@ -611,28 +598,27 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   // 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 (하단 위젯 바로 위)
   const loGap = UI.compact ? 4 : Math.round(6 * s);
   const loSep = UI.compact ? 8 : Math.round(12 * s);
-  const loSz = Math.max(UI.compact ? 24 : 28, Math.min(UI.compact ? 30 : Math.round(36 * s), Math.floor((totalW - loGap * 4 - loSep - 16) / 6)));
+  const loSz = Math.max(UI.compact ? 26 : 30, Math.min(UI.compact ? 32 : Math.round(38 * s), Math.floor((totalW - loGap * 4 - loSep - 16) / 6)));
   const loH = loSz + (UI.compact ? 6 : Math.round(8 * s));
   const loW = loSz * 6 + loGap * 4 + loSep + (UI.compact ? 12 : Math.round(16 * s));
   const loAnchorY = guestBanner !== null ? guestBanner.y : gbAnchorY;
-  const loBar: Rect = { x: center.x + (center.w - loW) / 2, y: loAnchorY - loH - (UI.compact ? 4 : Math.round(7 * s)), w: loW, h: loH };
+  const loBar: Rect = { x: center.x + (center.w - loW) / 2, y: loAnchorY - loH - (UI.compact ? 6 : Math.round(10 * s)), w: loW, h: loH };
   const loStartX = loBar.x + (loBar.w - (loSz * 6 + loGap * 4 + loSep)) / 2;
   const loSlotY = loBar.y + (loBar.h - loSz) / 2;
   const loSkills: Rect[] = [0, 1].map((i) => ({ x: loStartX + i * (loSz + loGap), y: loSlotY, w: loSz, h: loSz }));
   const loPerkX = loStartX + loSz * 2 + loGap + loSep;
   const loPerks: Rect[] = [0, 1, 2, 3].map((i) => ({ x: loPerkX + i * (loSz + loGap), y: loSlotY, w: loSz, h: loSz }));
   const loadout = { bar: loBar, skills: loSkills, perks: loPerks };
-  const below = UI.compact ? 82 : 144 * s;
-  const themeExtra = theme.length > 0 ? theme[0].h + 6 : 0;
+  const below = UI.compact ? 84 : 148 * s;
   const planExtra = partyPlan !== null ? partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
   const supplyExtra = supply !== null ? supply.h + (UI.compact ? 6 : 8 * s) : 0;
   const gbExtra = guestBanner !== null ? guestBanner.h + (UI.compact ? 5 : 7 * s) : 0;
-  const loExtra = loH + (UI.compact ? 5 : 8 * s);
-  const fs = Math.max(44, Math.min(UI.compact ? 116 : 182 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - (diff.length > 0 ? diff[0].h + 10 : 0) - themeExtra - supplyExtra - gbExtra - loExtra));
+  const loExtra = loH + (UI.compact ? 8 : 12 * s);
+  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - supplyExtra - gbExtra - loExtra));
   const fx = center.x + (center.w - fs) / 2;
   const fy = center.y + (UI.compact ? 2 : 6 * s);
   const face: Rect = { x: fx, y: fy, w: fs, h: fs };
-  return { s, left, right, center, enter, training, face, solo, partyPlan, supply, guestBanner, loadout, theme, diff, chat, news: newsBox };
+  return { s, left, right, center, enter, training, face, solo, partyPlan, supply, guestBanner, loadout, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -672,15 +658,8 @@ export function homeGuideRects(
 ): HomeGuideRects {
   const L = lobbyLayout(w, h);
   const H = homeLayout(w, h, party, canClaimSupply, signedIn);
-  const lastTheme = H.theme[H.theme.length - 1];
-  const themeGroup =
-    H.theme.length >= 2 && lastTheme !== undefined
-      ? { x: H.theme[0].x, y: H.theme[0].y, w: lastTheme.x + lastTheme.w - H.theme[0].x, h: H.theme[0].h }
-      : null;
-  const diffGroup =
-    H.diff.length >= 2
-      ? { x: H.diff[0].x, y: H.diff[0].y, w: H.diff[1].x + H.diff[1].w - H.diff[0].x, h: H.diff[0].h }
-      : null;
+  const themeGroup = null;
+  const diffGroup = null;
   return {
     classCard: H.left[0],
     gearCard: H.left[1],
@@ -1038,8 +1017,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   roundRect(ctx, H.enter.x - 5, H.enter.y - 5, H.enter.w + 10, H.enter.h + 10, 8);
   ctx.fill();
   ctx.restore();
+  const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
   let label = '던전 입장 ▶';
-  let sub: string | undefined;
+  let sub: string | undefined = `${THEME_LABEL[curTheme]} · ${DIFFICULTY_LABEL[info.difficulty]}`;
   if (p !== null && p.amLeader) {
     const ready = p.members.filter((m) => !m.leader && m.ready && m.linked).length;
     const linking = p.members.filter((m) => !m.leader && m.ready && !m.linked).length;
@@ -1086,26 +1066,6 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     txt(ctx, fit(ctx, GUEST_HOME_BANNER, gb.w - 14 * s, 10.5 * s, true, false, gMax), gb.x + gb.w / 2, gb.y + gb.h / 2 + 0.5, 10.5 * s, hov ? '#fff5d0' : '#ffe29a', { align: 'center', bold: true, baseline: 'middle', maxPx: gMax });
   }
   if (H.supply !== null) button(ctx, H.supply, '기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
-  // 던전 테마: 지하미궁 · 저주받은 성 · 불타는 심연 (게스트는 지하미궁만 허용)
-  const themes: DungeonTheme[] = ['dungeon', 'castle', 'inferno'];
-  const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
-  H.theme.forEach((r, i) => {
-    const th = themes[i];
-    if (th === undefined) return;
-    const locked = !info.signedIn && th !== 'dungeon';
-    const on = !locked && curTheme === th;
-    const lab = locked ? `[잠금] ${THEME_LABEL[th]}` : THEME_LABEL[th];
-    chip(ctx, r, lab, on, { s, color: locked ? T.textDim : th === 'inferno' ? '#ff7a45' : th === 'castle' ? '#d47a96' : '#c9a052' });
-  });
-  // 던전 난이도: 일반 · 나이트메어 (게스트는 나이트메어 잠금)
-  const diffs: Difficulty[] = ['normal', 'nightmare'];
-  H.diff.forEach((r, i) => {
-    const d = diffs[i];
-    const locked = !info.signedIn && d === 'nightmare';
-    const on = !locked && info.difficulty === d;
-    const lab = locked ? `[잠금] ${DIFFICULTY_LABEL[d]}` : DIFFICULTY_LABEL[d];
-    chip(ctx, r, lab, on, { s, color: locked ? T.textDim : d === 'nightmare' ? '#ff5a7a' : T.gold });
-  });
 
   // 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 (호버·클릭 상세 툴팁 지원)
   const lo = H.loadout;
@@ -1245,8 +1205,6 @@ export type HomeHit =
   | { kind: 'chatOpen' }
   | { kind: 'login' }
   | { kind: 'news' }
-  | { kind: 'theme'; t: DungeonTheme }
-  | { kind: 'difficulty'; d: Difficulty }
   | { kind: 'loadoutSkill'; index: number }
   | { kind: 'loadoutPerk'; index: number }
   | null;
@@ -1266,9 +1224,6 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
   for (let i = 0; i < H.loadout.skills.length; i++) if (inRect(H.loadout.skills[i], x, y)) return { kind: 'loadoutSkill', index: i };
   for (let i = 0; i < H.loadout.perks.length; i++) if (inRect(H.loadout.perks[i], x, y)) return { kind: 'loadoutPerk', index: i };
-  const themeKeys: readonly DungeonTheme[] = ['dungeon', 'castle', 'inferno'];
-  for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: themeKeys[i] ?? 'dungeon' };
-  for (let i = 0; i < H.diff.length; i++) if (inRect(H.diff[i], x, y)) return { kind: 'difficulty', d: i === 0 ? 'normal' : 'nightmare' };
   if (H.news.h >= 70 && inRect(H.news, x, y)) return { kind: 'news' };
   if (H.chat.h >= 70 && inRect(H.chat, x, y)) {
     const P = chatParts(H.chat);

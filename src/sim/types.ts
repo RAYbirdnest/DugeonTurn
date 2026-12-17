@@ -603,6 +603,8 @@ export interface Encounter {
   lastImpactTick: number;
   /** 판정 직후 짧은 호흡 여운 남은 틱 (이 동안 나와 적의 행동 게이지 충전이 멈춘다) */
   pauseTicks?: number;
+  /** 플레이어 행동 게이지 100% 유지 틱 (공격 패턴 수행 중 적 방어 패턴 겹침 방지 유예용) */
+  heroReadyTicks?: number;
   /** 살덩이 골렘 지면 균열 · 지옥군주 말로크 용암 균열이 걸린 위험 거리 칸 (1~3, 0이면 없음) */
   hazardDist?: number;
   /** 지면·용암 균열 남은 틱 */

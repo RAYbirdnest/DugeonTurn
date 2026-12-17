@@ -529,11 +529,11 @@ export function rangerSnipeRing(w: number, h: number, state: GameState, now: num
   const g = enemyGeom(L, h, enc.distance);
   const targetR = Math.max(UI.touch ? 24 : 19, g.size * 0.125);
   const outerR = targetR * 2.75;
-  const minR = targetR * 0.68;
-  const phase = (now % 1050) / 1050;
-  const curR = outerR - (outerR - minR) * phase;
-  const diff = Math.abs(curR - targetR);
-  const timingScore = Math.round(Math.max(15, Math.min(100, (1 - diff / (targetR * 1.4)) * 100)));
+  const minR = 2;
+  const phase = (now % 1150) / 1150;
+  const curR = Math.max(minR, outerR - (outerR - minR) * phase);
+  const diff = curR <= targetR ? curR * 0.25 : curR - targetR;
+  const timingScore = Math.round(Math.max(15, Math.min(100, (1 - diff / (targetR * 1.5)) * 100)));
   return { cx: g.cx, cy: g.ground - g.size * 0.48, targetR, curR, outerR, timingScore, size: g.size };
 }
 
@@ -565,10 +565,13 @@ export function rangerAimTarget(w: number, h: number, state: GameState, now: num
   const markBoost = hero.nextCrit ? 1.22 : 1;
   const r = Math.max(UI.touch ? 36 : 30, g.size * distScale * markBoost);
   const sweetRatio = (hero.mods?.aimSweetPct ?? 0) > 0 ? 0.36 : 0.29;
-  const p = (now % 1350) / 1350;
-  const ringR = r * (1.45 - 1.13 * p);
-  const ringErr = Math.abs(ringR - r * sweetRatio);
-  const focusBonus = Math.round(Math.max(0, 14 * (1 - ringErr / (r * 0.7))));
+  const p = (now % 1450) / 1450;
+  const startR = r * 1.45;
+  const minR = 2;
+  const ringR = Math.max(minR, startR - (startR - minR) * p);
+  const sweetR = r * sweetRatio;
+  const ringErr = ringR <= sweetR ? 0 : ringR - sweetR;
+  const focusBonus = Math.round(Math.max(0, 14 * (1 - ringErr / (r * 0.85))));
   return { cx, cy, r, ringR, focusBonus, sweetRatio, dist: enc.distance };
 }
 
@@ -2061,11 +2064,17 @@ function drawRangerAimOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w:
   ctx.arc(cx, cy, Math.max(3, r * 0.1), 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = focused ? '#fff2b0' : 'rgba(126,242,166,0.75)';
+  ctx.strokeStyle = focused ? '#fff4b8' : 'rgba(126,242,166,0.82)';
   ctx.lineWidth = (focused ? 3 : 2) * s;
   ctx.beginPath();
   ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
   ctx.stroke();
+  if (ringR <= Math.max(4.5, r * 0.14)) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(2.5, ringR), 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.strokeStyle = marked ? '#ffe9a8' : 'rgba(220,255,230,0.85)';
   ctx.lineWidth = 1.5;

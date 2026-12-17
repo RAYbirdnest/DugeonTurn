@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 625b50f (v0.89). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 12726줄
+# neon-context-01-sim.txt · 코드 기준 커밋 62cab27 (v0.90). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 12767줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -1565,7 +1565,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2124줄) =====
+===== FILE: src/sim/combat.ts (2159줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1631,6 +1631,8 @@ import {
   GROGGY_TICKS,
   GROGGY_WARRIOR_BASE_PCT,
   GROGGY_WARRIOR_CHARGE_BONUS_PCT,
+  HERO_ACT_PAUSE_TICKS,
+  HERO_ATTACK_HOLD_TICKS,
   HERO_READY_ENEMY_SLOW_PCT,
   ITEM_CD_TICKS,
   LEADER_PATTERN_FREQ_PCT,
@@ -2205,6 +2207,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
     nextCheckId: state.me * 10000 + 1,
     lastImpactTick: -1000,
     pauseTicks: 0,
+    heroReadyTicks: 0,
   };
   if (!raidJoin) {
     for (const m of [leader, ...followers]) {
@@ -2460,13 +2463,31 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
 
 // ---- 영웅 행동 --------------------------------------------------------------
 
+/** 플레이어가 행동 게이지 100%로 공격 패턴을 수행 중일 때 일정 시간 적 방어 패턴 발동을 보류한다 */
+function isHeroAttackHolding(state: GameState, enc: Encounter): boolean {
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy > 0) return false;
+  return heroReady(state.hero) && (enc.heroReadyTicks ?? 0) < HERO_ATTACK_HOLD_TICKS && !isCheckPausing(enc);
+}
+
 function heroTurn(state: GameState, enc: Encounter): void {
   const h = state.hero;
-  if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
+  if (isCheckPausing(enc)) return;
+  if (h.combatGauge >= GAUGE_MAX) {
+    const leader = state.monsters[enc.leaderId];
+    if (leader !== undefined && leader.alive && leader.groggy === 0) {
+      enc.heroReadyTicks = Math.min(HERO_ATTACK_HOLD_TICKS + 1, (enc.heroReadyTicks ?? 0) + 1);
+    }
+    return;
+  }
+  enc.heroReadyTicks = 0;
   const wSpd = currentWeapon(h).speedPct ?? 0;
   const fill = wSpd !== 0 ? Math.max(1, pct(h.derived.combatFill, 100 + wSpd)) : h.derived.combatFill;
   h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(fill, h.debuffs));
-  if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
+  if (h.combatGauge >= GAUGE_MAX) {
+    enc.heroReadyTicks = 0;
+    log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
+  }
 }
 
 function spellVfxOf(id: SkillId | null): CombatFx['spellVfx'] {
@@ -2637,6 +2658,8 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
   const info = heroActionInfo(state, enc)[action];
   if (!info.ok) return;
   h.combatGauge = 0;
+  enc.heroReadyTicks = 0;
+  enc.pauseTicks = Math.max(enc.pauseTicks ?? 0, HERO_ACT_PAUSE_TICKS);
 
   switch (action) {
     case 'classSkill':
@@ -3203,6 +3226,10 @@ function leaderTurn(state: GameState, enc: Encounter): void {
       if (m.groggy > 0 || m.castingCheckId !== -1 || bossIsChanneling(m)) return;
       const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
       const fill = Math.max(1, pct(pct(pct(defOf(state, m).combatFill, LEADER_PATTERN_FREQ_PCT), tactic), bossFillPct(m)));
+      if (isHeroAttackHolding(state, tEnc)) {
+        m.combatGauge = Math.min(GAUGE_MAX - 1, m.combatGauge + slowed(fill, m.debuffs));
+        return;
+      }
       m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
       if (m.combatGauge < GAUGE_MAX) return;
       m.combatGauge = 0;
@@ -3230,6 +3257,10 @@ function leaderTurn(state: GameState, enc: Encounter): void {
   const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
   const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
   const fill = Math.max(1, pct(pct(pct(defOf(state, m).combatFill, freq), tactic), bossFillPct(m)));
+  if (isHeroAttackHolding(state, enc)) {
+    m.combatGauge = Math.min(GAUGE_MAX - 1, m.combatGauge + slowed(fill, m.debuffs));
+    return;
+  }
   m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
   if (m.combatGauge < GAUGE_MAX) return;
   m.combatGauge = 0;
@@ -3325,6 +3356,10 @@ function followersTurn(state: GameState, enc: Encounter): void {
       m.lastActTick = state.tick;
     }
     const fill = Math.max(1, pct(pct(def.combatFill, FOLLOWER_FILL_PCT), tactic));
+    if (isHeroAttackHolding(state, enc)) {
+      m.combatGauge = Math.min(GAUGE_MAX - 1, m.combatGauge + slowed(fill, m.debuffs));
+      continue;
+    }
     m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
     if (m.combatGauge < GAUGE_MAX) continue;
     m.combatGauge = 0;
@@ -3691,7 +3726,7 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
 }
 
 
-===== FILE: src/sim/constants.ts (252줄) =====
+===== FILE: src/sim/constants.ts (256줄) =====
 import type { Rarity } from './types';
 
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
@@ -3775,7 +3810,11 @@ export const LEADER_PATTERN_FREQ_PCT = 130;
 /** QA 8차(전투 가독성 A안): 스킬체크 종료 후 게이지 충전을 잠시 멈추는 짧은 여운(0.4초) */
 export const CHECK_AFTER_PAUSE_TICKS = 4;
 /** QA 8차(전투 가독성 A안): 내 행동 게이지 100% 도달 시 스킬 선택 중 적 게이지 충전 비율(%) */
-export const HERO_READY_ENEMY_SLOW_PCT = 45;
+export const HERO_READY_ENEMY_SLOW_PCT = 30;
+/** 플레이어 행동 게이지 100% 도달 후 공격 패턴 수행 중 적 방어 패턴 발동을 보류하는 최대 유예 (2.8초) */
+export const HERO_ATTACK_HOLD_TICKS = 28;
+/** 플레이어 공격 직후 적 방어 패턴이 바로 겹치지 않게 두는 짧은 전환 호흡 (0.6초) */
+export const HERO_ACT_PAUSE_TICKS = 6;
 
 /**
  * 판정 등급별 받는 피해 감소(%) [확정, 2026-12-13 QA]: Perfect 피해 0 · Great 70 · Good 40 · Bad 20 · Miss 0.
@@ -3867,8 +3906,8 @@ export const FOG_RADIUS_PCT: readonly number[] = [66, 40, 18, 0];
 export const FOG_DAMAGE_INTERVAL = 10;
 export const FOG_DAMAGE_PCT: readonly number[] = [3, 4, 5, 7];
 
-/** 탈출 충전 시간 (15초) */
-export const EXTRACT_TICKS = 150;
+/** 탈출 충전 시간 (10초) */
+export const EXTRACT_TICKS = 100;
 /** 탈출을 시작하면 이 거리 안의 몬스터가 소리를 듣고 깨어난다 */
 export const EXTRACT_NOISE_RADIUS = 12;
 /** 지도의 탈출구 표시: 실제 위치를 포함하는 반경 6칸 원, 중심은 최대 3칸 어긋남 */
@@ -11601,7 +11640,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (823줄) =====
+===== FILE: src/sim/types.ts (825줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -12207,6 +12246,8 @@ export interface Encounter {
   lastImpactTick: number;
   /** 판정 직후 짧은 호흡 여운 남은 틱 (이 동안 나와 적의 행동 게이지 충전이 멈춘다) */
   pauseTicks?: number;
+  /** 플레이어 행동 게이지 100% 유지 틱 (공격 패턴 수행 중 적 방어 패턴 겹침 방지 유예용) */
+  heroReadyTicks?: number;
   /** 살덩이 골렘 지면 균열 · 지옥군주 말로크 용암 균열이 걸린 위험 거리 칸 (1~3, 0이면 없음) */
   hazardDist?: number;
   /** 지면·용암 균열 남은 틱 */

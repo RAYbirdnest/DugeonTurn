@@ -145,10 +145,10 @@ function drawHotbar(ctx: CanvasRenderingContext2D, H: Hotbar, state: GameState, 
   [H.main, H.sub].forEach((r, i) => {
     const on = hero.weaponIdx === i;
     const wd = WEAPONS[hero.weapons[i]];
-    hotSlot(ctx, r, s, on ? `사용 중 · 물리 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조 무기'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
+    hotSlot(ctx, r, s, on ? `사용 중 · 피해 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
   });
-  // 두 무기 사이 ⇄
-  txt(ctx, '⇄', (H.main.x + H.main.w + H.sub.x) / 2, H.main.y + H.main.h / 2 - 7 * s, 13 * s, T.goldHi, { align: 'center', bold: true });
+  // 두 무기 사이 ⇄ (정중앙 정렬)
+  txt(ctx, '⇄', (H.main.x + H.main.w + H.sub.x) / 2, H.main.y + H.main.h / 2 + 1, 13 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
   const pot = bagCount(state, 'potion');
   hotSlot(ctx, H.potion, s, '회복 물약', `×${pot}`, '1', { dim: pot === 0, color: pot > 0 ? '#9fe08a' : T.textFaint });
   const tid = CLASSES[hero.classId].throwable;
@@ -547,12 +547,21 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
   const runLabel = h.winded ? '숨참 · 회복 중' : h.sprint ? '달리기 ×2' : '걷기';
   const runColor = h.winded ? '#ff9a4a' : '#f6d26a';
   if (!UI.touch && L.sprint !== null) {
-    // PC: 눌러서 켜고 끄는 버튼 (Shift)
-    const x0 = x;
-    pill(`${runLabel}`, runColor, h.sprint, runIcon(h.sprint ? runColor : T.textDim), L.sprint.w, 34);
-    const r = { x: x0, y, w: x - 6 - x0, h: ph };
+    // PC: 눌러서 켜고 끄는 버튼 (Shift) — 클릭 영역(L.sprint)과 1:1 폭·높이 일치
+    const r = { x, y, w: L.sprint.w, h: ph };
+    ctx.save();
+    ctx.fillStyle = h.sprint ? 'rgba(40,30,16,0.88)' : 'rgba(14,11,8,0.72)';
+    roundRect(ctx, r.x, r.y, r.w, r.h, ph / 2);
+    ctx.fill();
+    ctx.strokeStyle = h.sprint ? runColor : 'rgba(120,95,62,0.5)';
+    ctx.lineWidth = h.sprint ? 1.6 : 1;
+    ctx.stroke();
+    ctx.restore();
     pressFx(ctx, r, ph / 2);
+    runIcon(h.sprint ? runColor : T.textDim)(r.x + 15, r.y + ph / 2);
+    txt(ctx, fit(ctx, runLabel, r.w - 64, 11.5, true, false, pillMax), r.x + 28, r.y + ph / 2 + 1, 11.5, h.sprint ? runColor : T.textSub, { bold: true, baseline: 'middle', maxPx: pillMax });
     txt(ctx, 'Shift', r.x + r.w - 10, r.y + ph / 2 + 1, 9, T.textFaint, { align: 'right', baseline: 'middle', maxPx: 11 });
+    x += r.w + 6;
   } else if (h.sprint || h.winded) {
     pill(runLabel, runColor, true, runIcon(runColor));
   }
@@ -1490,7 +1499,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   if (info.spectating !== true) {
     noteWeaponSwap(state, info.realMs);
-    drawSwapFlash(ctx, w, L.hotbar !== null ? L.hotbar.box.y - 40 : L.swap !== null ? L.swap.y - (L.map.h + 30) : h - 120, state, info.realMs);
+    drawSwapFlash(ctx, w, L.hotbar !== null ? L.hotbar.box.y - 76 : L.swap !== null ? L.swap.y - (L.map.h + 30) : h - 120, state, info.realMs);
     drawRevivingBar(ctx, w, h, state);
   }
 
@@ -1505,7 +1514,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, '이동: WASD·방향키 또는 화면 누르기 · Shift 달리기 · 상자·시체·이벤트 위에서 E/F로 상호작용 · 탈출구 위에서 버티면 탈출', w / 2, L.hotbar.box.y - 16, 11, 'rgba(236,224,194,0.45)', 'center');
+    text(ctx, fit(ctx, '이동: WASD·방향키 · Shift 달리기 · E/F 상호작용 · 탈출구에서 10초 버티면 탈출', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 
