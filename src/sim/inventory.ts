@@ -6,6 +6,7 @@ import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue,
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
 import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf } from './forge';
+import { canSealInVoidPouch, hasSealedItem, isVoidPouch } from './voidPouch';
 import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -731,7 +732,7 @@ export function openContainerHere(state: GameState): void {
 }
 
 export function createRemains(state: GameState, x: number, y: number, label: string, items: Item[]): void {
-  const filtered = items.filter((it) => it.baseId !== 'goldPouch');
+  const filtered = items.filter((it) => it.baseId !== 'goldPouch' && !hasSealedItem(it));
   if (filtered.length === 0) return;
   newContainer(state, 'corpse', x, y, label, filtered, true);
 }
@@ -1047,6 +1048,57 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       }
       removeFromSource(state, src);
       placeInBag(state, src.item);
+      return true;
+    }
+    case 'sealVoid': {
+      if (state.phase !== 'explore') {
+        log(state, 'inventory', '공허 주머니 봉인은 던전 탐험 중에만 할 수 있다');
+        return true;
+      }
+      const pouchEntry = state.bag.find((e) => e.item.id === cmd.pouchId);
+      const src = findSource(state, cmd.itemId);
+      if (pouchEntry === undefined || src === null || src.from === 'equip') return true;
+      const b = itemBase(src.item);
+      const check = canSealInVoidPouch(pouchEntry.item, src.item, b.w, b.h);
+      if (!check.ok) {
+        log(state, 'inventory', `봉인 불가: ${check.reason ?? '넣을 수 없다'}`);
+        return true;
+      }
+      removeFromSource(state, src);
+      pouchEntry.item.sealed = src.item;
+      if (src.from === 'container') addTrainXp(state, 'search', 2);
+      log(state, src.from === 'container' ? 'loot' : 'inventory', `공허 주머니에 봉인했다: ${itemTitle(src.item)}`);
+      return true;
+    }
+    case 'unsealVoid': {
+      const pouchSrc = findSource(state, cmd.pouchId);
+      if (pouchSrc === null || !isVoidPouch(pouchSrc.item)) return true;
+      const sealed = pouchSrc.item.sealed;
+      if (sealed === null || sealed === undefined) return true;
+      if (pouchSrc.from === 'container') {
+        if (state.phase !== 'lobby' || pouchSrc.container.kind !== 'stash') return true;
+        const cap = stashMaxOfState(state);
+        if (!stashHasRoom(pouchSrc.container, sealed, cap)) {
+          log(state, 'warn', `창고가 가득 차서 봉인을 꺼낼 수 없다 (${pouchSrc.container.items.length}/${cap})`);
+          return true;
+        }
+        pouchSrc.item.sealed = null;
+        delete pouchSrc.item.sealed;
+        pushStacked(pouchSrc.container.items, sealed);
+        log(state, 'inventory', `공허 주머니에서 창고로 꺼냈다: ${itemTitle(sealed)}`);
+        return true;
+      }
+      if (pouchSrc.from === 'bag') {
+        if (!canFitInBag(state, sealed)) {
+          log(state, 'inventory', '가방에 봉인을 꺼낼 빈칸이 없다');
+          return true;
+        }
+        pouchSrc.item.sealed = null;
+        delete pouchSrc.item.sealed;
+        addToBag(state, sealed);
+        log(state, 'inventory', `공허 주머니에서 꺼냈다: ${itemTitle(sealed)}`);
+        return true;
+      }
       return true;
     }
     default:

@@ -6,6 +6,7 @@ import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, t
 import { defOf } from './monsters';
 import { ARTIFACT_IDS, ARTIFACTS, artifactOf, type ArtifactId } from './artifacts';
 import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf, isForgeCraftBase } from './forge';
+import { isVoidPouch, isVoidPouchBase, voidPouchOf } from './voidPouch';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
@@ -282,6 +283,48 @@ export const ITEM_BASES: Record<string, ItemBase> = {
     classes: null,
     stack: GOLD_POUCH_MAX,
     desc: '장비창 골드 주머니 전용 칸(가방 칸 미차지 · 최대 500골드) · 탈출 시 보유 골드로 자동 합산',
+  },
+  voidPouchS: {
+    name: '소형 공허 주머니',
+    short: '소형공허',
+    slot: 'pouch',
+    material: null,
+    w: 1,
+    h: 1,
+    value: 180,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: 1,
+    desc: '최대 2칸 이하 아이템 1개 봉인 · 사망 시 주머니 소멸 + 봉인 아이템 창고 자동 보존',
+  },
+  voidPouchM: {
+    name: '중형 공허 주머니',
+    short: '중형공허',
+    slot: 'pouch',
+    material: null,
+    w: 1,
+    h: 2,
+    value: 380,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: 1,
+    desc: '최대 4칸 이하 아이템 1개 봉인 · 사망 시 주머니 소멸 + 봉인 아이템 창고 자동 보존',
+  },
+  voidPouchL: {
+    name: '대형 공허 주머니',
+    short: '대형공허',
+    slot: 'pouch',
+    material: null,
+    w: 2,
+    h: 2,
+    value: 700,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: 1,
+    desc: '크기 무관 모든 아이템 1개 봉인 · 사망 시 주머니 소멸 + 봉인 아이템 창고 자동 보존',
   },
   dungeonGold: {
     name: '금화',
@@ -708,6 +751,11 @@ export function compactStacks(items: readonly Item[]): Item[] {
 
 export function itemTitle(item: Item): string {
   if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
+  if (isVoidPouch(item)) {
+    const baseName = itemBase(item).name;
+    if (item.sealed !== null && item.sealed !== undefined) return `${baseName} [봉인: ${itemName(item.sealed)}]`;
+    return `${baseName} (비어 있음)`;
+  }
   if (item.baseId === 'dungeonGold') return `금화 ${stackCount(item)}골드`;
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
   const enh = enhanceLevelOf(item);
@@ -727,6 +775,7 @@ export function itemName(item: Item): string {
 /** 가치(골드). 소모품은 개수만큼 */
 export function itemValue(item: Item): number {
   if (item.baseId === 'goldPouch') return 0;
+  if (isVoidPouchBase(item.baseId)) return itemBase(item).value;
   if (item.baseId === 'dungeonGold') return stackCount(item);
   const enh = enhanceLevelOf(item);
   const inf = infusionOf(item);
@@ -737,6 +786,24 @@ export function itemValue(item: Item): number {
 export function itemLines(item: Item): string[] {
   const b = itemBase(item);
   if (b.slot === 'pouch') {
+    if (isVoidPouch(item)) {
+      const def = voidPouchOf(item.baseId);
+      const capLine = `공허 주머니 (${b.w}×${b.h}) · ${def?.capLabel ?? ''}`;
+      if (item.sealed !== null && item.sealed !== undefined) {
+        return [
+          capLine,
+          `◆ 봉인 중: ${itemTitle(item.sealed)}`,
+          ...itemLines(item.sealed).slice(0, 4),
+          '사망 시 주머니 소멸 · 봉인 아이템 창고 자동 보존 / 탈출 시 주머니 유지',
+        ];
+      }
+      return [
+        capLine,
+        b.desc,
+        '던전에서 가방·상자 물건을 끌어다 놓거나 상세 버튼으로 1개 봉인',
+        '사망 시 주머니 소멸 · 봉인 아이템 창고 자동 보존 / 탈출 시 주머니 유지',
+      ];
+    }
     return [`장비 전용 칸 · ${stackCount(item)} / ${GOLD_POUCH_MAX} 골드`, b.desc, '가방 칸을 차지하지 않는다 · 입장 전 충전 불가 · 탈출 시 합산 · 사망 시 소실'];
   }
   if (b.slot === 'gold') {
@@ -829,6 +896,9 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   if (it.rerollCount !== undefined && it.rerollCount > 0) copy.rerollCount = it.rerollCount;
   if (it.enhance !== undefined && it.enhance > 0) copy.enhance = it.enhance;
   if (it.infusion !== undefined) copy.infusion = it.infusion;
+  if (it.sealed !== undefined && it.sealed !== null && isVoidPouchBase(it.baseId) && !isVoidPouchBase(it.sealed.baseId)) {
+    copy.sealed = cloneItem(state, it.sealed);
+  }
   return copy;
 }
 
