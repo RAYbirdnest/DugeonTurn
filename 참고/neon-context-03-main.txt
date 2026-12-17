@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 cb793b9 (v0.86). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 6946줄
+# neon-context-03-main.txt · 코드 기준 커밋 54090a9 (v0.87). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7028줄
 
 
-===== FILE: src/main.ts (6946줄) =====
+===== FILE: src/main.ts (7028줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -29,6 +29,7 @@ import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, cons
 import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDone, merchantServiceOf, type RerollEntry, type WorkshopHit, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, forgeCraftOfBase, INFUSIONS, type InfusionId } from './sim/forge';
+import { canCraftVoidPouch, hasSealedItem, settleVoidPouchesOnEnd, VOID_POUCH_IDS, voidPouchOf, type VoidPouchId } from './sim/voidPouch';
 import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
 // [ADMIN_HOOK] 운영자 전용 슈퍼계정 모듈 (제거 시 src/admin.ts · src/render/adminUi.ts 삭제 후 ADMIN_HOOK 블록만 제거)
 import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminSetEnemyHp1, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
@@ -241,6 +242,7 @@ let statSel: StatKey | null = null;
 let hideoutTab: HideoutTab = 0;
 let hideoutTrainPage = 0;
 const forgeUi: ForgeUiState = { mode: 'enhance', selId: null, page: 0, infusionSel: 'goblinGear', craftBaseId: FORGE_CRAFT_RECIPES[0].baseId, craftPage: 0 };
+let alchemySel: VoidPouchId = VOID_POUCH_IDS[0];
 /** 탭을 바꾼 시각 (내용이 어둠에서 떠오르는 연출) */
 let tabChangedAt = -9999;
 let finalized = false;
@@ -807,6 +809,7 @@ function hideoutInfo(): HideoutInfo {
     equipment: state.equipment,
     stash: accessibleContainer(state)?.items ?? profile.stash,
     forgeUi,
+    alchemySel,
   };
 }
 
@@ -976,6 +979,65 @@ function doForgeCraft(baseId: string): void {
     saveLobby();
     haptic('ok');
     toast(`${itemTitle(item)} 제작 완료! 창고에 보관됐다`, 'gold');
+  });
+}
+
+function doCraftVoidPouch(id: VoidPouchId): void {
+  const rec = voidPouchOf(id);
+  if (rec === null) return;
+  const alchLv = profile.hideout.alchemy ?? 0;
+  if (account === null && rec.alchemyReq > GUEST_FACILITY_MAX) {
+    return promptGuestLogin(`연금술 작업대 Lv ${rec.alchemyReq} 이상 공허 주머니 제작은 Google 로그인 후 이용할 수 있습니다.`);
+  }
+  if (alchLv < rec.alchemyReq) {
+    toast(`은신처 「연금술 작업대」 Lv ${rec.alchemyReq} 이상이 필요하다 (현재 Lv ${alchLv})`, 'err');
+    haptic('err');
+    return;
+  }
+  const mats = stashMats();
+  if (!canCraftVoidPouch(rec, profile.gold, mats, alchLv)) {
+    const miss: string[] = [];
+    if (profile.gold < rec.gold) miss.push(`골드 ${rec.gold - profile.gold}`);
+    for (const [m, need] of Object.entries(rec.mats)) {
+      const have = mats[m] ?? 0;
+      if (have < (need ?? 0)) miss.push(`${ITEM_BASES[m]?.name ?? m} ${(need ?? 0) - have}`);
+    }
+    toast(`모자란 것: ${miss.join(' · ')}`, 'err');
+    haptic('err');
+    return;
+  }
+  if (stashFree() < 1) return stashFullToast();
+  const costLine = [
+    `${rec.gold.toLocaleString('ko-KR')}골드`,
+    ...Object.entries(rec.mats).map(([m, n]) => `${ITEM_BASES[m]?.name ?? m} ${n}`),
+  ].join(' · ');
+  void askConfirm({
+    title: `${rec.name} (${rec.w}×${rec.h}) 제작`,
+    lines: [
+      `${rec.capLabel}`,
+      '던전 사망 시 주머니 소멸 + 봉인 아이템 창고 자동 보존 · 탈출 시 주머니 유지',
+      `비용: ${costLine}`,
+    ],
+    ok: '제작하기',
+    cancel: '취소',
+  }).then((go) => {
+    if (!go || !isLobby()) return;
+    const nowLv = profile.hideout.alchemy ?? 0;
+    const nowMats = stashMats();
+    if (!canCraftVoidPouch(rec, profile.gold, nowMats, nowLv)) {
+      toast('재료나 골드가 모자라다', 'err');
+      haptic('err');
+      return;
+    }
+    if (accessibleContainer(state) === undefined) return;
+    if (stashFree() < 1) return stashFullToast();
+    for (const [m, n] of Object.entries(rec.mats)) consumeLobbyItems(m, n ?? 0);
+    const item = addToStash((c) => makeItem(c, rec.id, rec.rarity));
+    if (item === null) return;
+    profile = { ...profile, gold: profile.gold - rec.gold };
+    saveLobby();
+    haptic('ok');
+    toast(`${itemTitle(item)} 제작 완료! 창고에 보관됐다 (던전 출정 전 가방에 챙겨 가세요)`, 'gold');
   });
 }
 
@@ -1170,7 +1232,13 @@ function finalizeRun(): void {
   const xpAdj = capGuestXpGain(classXp(profile, cls), rawXp.gained, signedInNow);
   const trainBefore = { ...profile.trainXp };
   const herbBefore = profile.hideout.herbHalves;
+  const bagRawForVoid = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
+  const voidSettled = settleVoidPouchesOnEnd(bagRawForVoid, state.phase === 'escaped');
   profile = onEnd(profile, state, blessXpPct, signedInNow);
+  if (state.phase !== 'escaped' && voidSettled.preserved.length > 0) {
+    const vNames = voidSettled.preserved.map((it) => itemTitle(it)).join(', ');
+    toast(`공허 주머니 ${voidSettled.consumedPouches}개 소멸 · 봉인된 ${voidSettled.preserved.length}개 창고 보존 (${vNames})`, 'gold');
+  }
   const settled = settleRunGoldSinks(goldSinks, state.phase === 'escaped');
   goldSinks = settled.next;
   saveGoldSinks(goldSinks);
@@ -1466,6 +1534,7 @@ function merchSell(): void {
   const row = selectedRow(state, merch, merchInfo());
   if (stash === undefined || row === null || row.item === null) return merchMessage('팔 물건을 먼저 고르세요', 'err');
   const item = row.item;
+  if (hasSealedItem(item)) return merchMessage('봉인된 공허 주머니는 창고에서 내용물을 먼저 꺼낸 뒤 팔 수 있다', 'err');
   const hideBonus = sellBonusPct(profile.hideout);
   const valBonus = itemBase(item).slot === 'valuable' ? brokerValuableBonusPct(profile.merchants.broker.affinity) : 0;
   const bonus = hideBonus + valBonus;
@@ -2869,6 +2938,14 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       }
       if (hit.kind === 'forgeCraftDo') {
         doForgeCraft(hit.baseId);
+        return;
+      }
+      if (hit.kind === 'alchemySel') {
+        alchemySel = hit.id;
+        return;
+      }
+      if (hit.kind === 'alchemyCraftDo') {
+        doCraftVoidPouch(hit.id);
         return;
       }
       if (hit.kind === 'trainPage') {
@@ -5272,6 +5349,8 @@ function onTradeDown(x: number, y: number): void {
       const key = tradeUi.sel;
       if (key === null || !key.startsWith('i:')) return tradeMessage('올릴 물건을 고르세요', 'err');
       const itemId = Number(key.slice(2));
+      const listIt = stash?.items.find((x) => x.id === itemId);
+      if (listIt !== undefined && hasSealedItem(listIt)) return tradeMessage('봉인된 공허 주머니는 먼저 내용물을 꺼낸 뒤 등록할 수 있다', 'err');
       const price = tradeUi.price;
       void runOnline((a) => a.createListing(itemId, price)).then((p) => {
         if (p === null) return;
@@ -5322,7 +5401,10 @@ function onTradeDown(x: number, y: number): void {
         const has = items.some((it) => it.id === hit.itemId);
         const it = stash.items.find((x) => x.id === hit.itemId);
         if (has) items = items.filter((x) => x.id !== hit.itemId);
-        else if (it !== undefined) items.push(it);
+        else if (it !== undefined) {
+          if (hasSealedItem(it)) return tradeMessage('봉인된 공허 주머니는 먼저 내용물을 꺼낸 뒤 거래할 수 있다', 'err');
+          items.push(it);
+        }
       } else {
         gold = Math.max(0, Math.min(profile.gold, gold + hit.delta));
       }
