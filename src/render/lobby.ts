@@ -31,6 +31,7 @@ import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from
 import { drawLobbyBg } from './lobbyBg';
 import { drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
 import { drawSkillIcon } from './skillIcons';
+import { drawPerkIcon } from './perkIcons';
 import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
@@ -499,6 +500,11 @@ export interface HomeInfo {
   /** 낀 퍽 수 / 칸 수 */
   perkCount: number;
   perkSlots: number;
+  /** 장착 중인 직업 스킬 2종 · 퍽 최대 4종 (로비 홈 미니 아이콘 스트립 표시용) */
+  skills?: readonly SkillId[];
+  perks?: readonly string[];
+  /** 로비 홈에서 클릭·터치로 고정 선택된 스킬/퍽 상세 툴팁 */
+  loadoutSel?: { kind: 'skill'; id: SkillId } | { kind: 'perk'; id: string } | null;
   /** 다음 판 경험치 +50% 남은 횟수 */
   xpBoost: number;
   /** 은신처 한 줄 (시설 레벨) */
@@ -543,6 +549,8 @@ interface HomeLayout {
   supply: Rect | null;
   /** 비로그인 게스트: 기록 백업 & 혜택 해금 유도 배너 (클릭 시 Google 로그인) */
   guestBanner: Rect | null;
+  /** 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 */
+  loadout: { bar: Rect; skills: Rect[]; perks: Rect[] };
   /** 던전 테마 칩 3개 (파티원이면 없음) */
   theme: Rect[];
   /** 던전 난이도 칩 2개 (파티원이면 없음) */
@@ -600,16 +608,31 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const gbH = UI.compact ? 26 : Math.round(28 * s);
   const gbAnchorY = supply !== null ? supply.y : supAnchorY;
   const guestBanner = !signedIn && party === null ? { x: rowX, y: gbAnchorY - gbH - (UI.compact ? 4 : 6 * s), w: totalW, h: gbH } : null;
-  const below = UI.compact ? 96 : 150 * s;
+  // 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 (하단 위젯 바로 위)
+  const loGap = UI.compact ? 4 : Math.round(6 * s);
+  const loSep = UI.compact ? 8 : Math.round(12 * s);
+  const loSz = Math.max(UI.compact ? 24 : 28, Math.min(UI.compact ? 30 : Math.round(36 * s), Math.floor((totalW - loGap * 4 - loSep - 16) / 6)));
+  const loH = loSz + (UI.compact ? 6 : Math.round(8 * s));
+  const loW = loSz * 6 + loGap * 4 + loSep + (UI.compact ? 12 : Math.round(16 * s));
+  const loAnchorY = guestBanner !== null ? guestBanner.y : gbAnchorY;
+  const loBar: Rect = { x: center.x + (center.w - loW) / 2, y: loAnchorY - loH - (UI.compact ? 4 : Math.round(7 * s)), w: loW, h: loH };
+  const loStartX = loBar.x + (loBar.w - (loSz * 6 + loGap * 4 + loSep)) / 2;
+  const loSlotY = loBar.y + (loBar.h - loSz) / 2;
+  const loSkills: Rect[] = [0, 1].map((i) => ({ x: loStartX + i * (loSz + loGap), y: loSlotY, w: loSz, h: loSz }));
+  const loPerkX = loStartX + loSz * 2 + loGap + loSep;
+  const loPerks: Rect[] = [0, 1, 2, 3].map((i) => ({ x: loPerkX + i * (loSz + loGap), y: loSlotY, w: loSz, h: loSz }));
+  const loadout = { bar: loBar, skills: loSkills, perks: loPerks };
+  const below = UI.compact ? 82 : 144 * s;
   const themeExtra = theme.length > 0 ? theme[0].h + 6 : 0;
   const planExtra = partyPlan !== null ? partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
   const supplyExtra = supply !== null ? supply.h + (UI.compact ? 6 : 8 * s) : 0;
   const gbExtra = guestBanner !== null ? guestBanner.h + (UI.compact ? 5 : 7 * s) : 0;
-  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - (diff.length > 0 ? diff[0].h + 10 : 0) - themeExtra - supplyExtra - gbExtra));
+  const loExtra = loH + (UI.compact ? 5 : 8 * s);
+  const fs = Math.max(44, Math.min(UI.compact ? 116 : 182 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - (diff.length > 0 ? diff[0].h + 10 : 0) - themeExtra - supplyExtra - gbExtra - loExtra));
   const fx = center.x + (center.w - fs) / 2;
   const fy = center.y + (UI.compact ? 2 : 6 * s);
   const face: Rect = { x: fx, y: fy, w: fs, h: fs };
-  return { s, left, right, center, enter, training, face, solo, partyPlan, supply, guestBanner, theme, diff, chat, news: newsBox };
+  return { s, left, right, center, enter, training, face, solo, partyPlan, supply, guestBanner, loadout, theme, diff, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -964,7 +987,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
 
-  const limitY = (H.guestBanner ?? H.supply ?? H.partyPlan ?? H.solo ?? H.theme[0] ?? H.diff[0] ?? H.enter).y - 4;
+  const limitY = H.loadout.bar.y - 4;
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
@@ -1083,6 +1106,128 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     const lab = locked ? `[잠금] ${DIFFICULTY_LABEL[d]}` : DIFFICULTY_LABEL[d];
     chip(ctx, r, lab, on, { s, color: locked ? T.textDim : d === 'nightmare' ? '#ff5a7a' : T.gold });
   });
+
+  // 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 (호버·클릭 상세 툴팁 지원)
+  const lo = H.loadout;
+  panel(ctx, lo.bar, { tone: 'inset', corners: false, accent: 'rgba(168,131,76,0.45)' });
+  const eqSkills = info.skills ?? [];
+  const eqPerks = info.perks ?? [];
+  type LoadoutTip = { kind: 'skill'; id: SkillId; slot: number; r: Rect } | { kind: 'perk'; id: string; r: Rect };
+  let hoveredTip: LoadoutTip | null = null;
+  let selectedTip: LoadoutTip | null = null;
+
+  for (let i = 0; i < lo.skills.length; i++) {
+    const r = lo.skills[i];
+    const sid = eqSkills[i];
+    const open = info.level.level >= (CLASS_SKILL_LEVELS[i] ?? 1);
+    const isHov = hot(r);
+    const isSel = sid !== undefined && info.loadoutSel?.kind === 'skill' && info.loadoutSel.id === sid;
+    ctx.save();
+    ctx.fillStyle = sid !== undefined ? 'rgba(14,11,8,0.92)' : 'rgba(10,8,6,0.65)';
+    roundRect(ctx, r.x, r.y, r.w, r.h, 4);
+    ctx.fill();
+    if (sid !== undefined) {
+      const drew = drawSkillIcon(ctx, sid, r, 4);
+      if (!drew) txt(ctx, `${i + 1}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 11 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
+      ctx.strokeStyle = isHov || isSel ? T.goldHi : cls.color;
+      ctx.lineWidth = isHov || isSel ? 1.8 : 1.3;
+      roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
+      ctx.stroke();
+      if (isHov) hoveredTip = { kind: 'skill', id: sid, slot: i + 1, r };
+      if (isSel) selectedTip = { kind: 'skill', id: sid, slot: i + 1, r };
+    } else {
+      ctx.strokeStyle = open ? 'rgba(168,131,76,0.4)' : 'rgba(90,78,62,0.35)';
+      ctx.lineWidth = 1;
+      roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
+      ctx.stroke();
+      txt(ctx, open ? '+' : `Lv${CLASS_SKILL_LEVELS[i] ?? 1}`, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 9 * s, T.textFaint, { align: 'center', baseline: 'middle', maxPx: 10 });
+    }
+    ctx.restore();
+  }
+
+  // 스킬 | 퍽 세로 구분선
+  const sepX = Math.round((lo.skills[1].x + lo.skills[1].w + lo.perks[0].x) / 2);
+  ctx.save();
+  ctx.fillStyle = 'rgba(168,131,76,0.45)';
+  ctx.fillRect(sepX, lo.bar.y + 6, 1, lo.bar.h - 12);
+  ctx.restore();
+
+  for (let i = 0; i < lo.perks.length; i++) {
+    const r = lo.perks[i];
+    const open = i < info.perkSlots;
+    const pid = eqPerks[i];
+    const pdef = pid !== undefined ? perkDef(pid) : undefined;
+    const isHov = hot(r);
+    const isSel = pid !== undefined && info.loadoutSel?.kind === 'perk' && info.loadoutSel.id === pid;
+    ctx.save();
+    ctx.fillStyle = pdef !== undefined ? 'rgba(14,11,8,0.92)' : 'rgba(10,8,6,0.65)';
+    roundRect(ctx, r.x, r.y, r.w, r.h, 4);
+    ctx.fill();
+    if (pdef !== undefined) {
+      const drew = drawPerkIcon(ctx, pdef.id, r, 4);
+      if (!drew) txt(ctx, fit(ctx, pdef.name, r.w - 4, 8.5 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 8.5 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: 9 });
+      ctx.strokeStyle = isHov || isSel ? T.goldHi : 'rgba(201,160,82,0.78)';
+      ctx.lineWidth = isHov || isSel ? 1.8 : 1.2;
+      roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
+      ctx.stroke();
+      if (isHov) hoveredTip = { kind: 'perk', id: pdef.id, r };
+      if (isSel) selectedTip = { kind: 'perk', id: pdef.id, r };
+    } else {
+      ctx.strokeStyle = open ? 'rgba(168,131,76,0.4)' : 'rgba(90,78,62,0.32)';
+      ctx.lineWidth = 1;
+      roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
+      ctx.stroke();
+      txt(ctx, open ? '+' : `Lv${PERK_SLOT_LEVELS[i]}`, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 8.5 * s, T.textFaint, { align: 'center', baseline: 'middle', maxPx: 10 });
+    }
+    ctx.restore();
+  }
+
+  const tip = hoveredTip ?? selectedTip;
+  if (tip !== null) {
+    const tipW = Math.min(w - 20, Math.max(UI.compact ? 250 : 280 * s, lo.bar.w + 48 * s));
+    const padX = 11 * s;
+    const fsHead = (UI.compact ? 12 : 13) * s;
+    const fsSub = (UI.compact ? 10 : 11) * s;
+    const fsDesc = (UI.compact ? 10.5 : 11.5) * s;
+    const headMax = 16;
+    const descMax = 14;
+    let titleStr = '';
+    let subStr = '';
+    let descStr = '';
+    let accentCol = cls.color;
+    if (tip.kind === 'skill') {
+      const sk = SKILLS[tip.id];
+      const coef = skillCoefParts(tip.id).map((p) => p.text).join(' · ');
+      titleStr = `직업 스킬 ${tip.slot} · ${sk.name}`;
+      subStr = `${coef !== '' ? `${coef} · ` : ''}쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`;
+      descStr = sk.desc ?? '';
+    } else {
+      const pd = perkDef(tip.id);
+      if (pd !== undefined) {
+        titleStr = `장착 퍽 · ${pd.name}`;
+        subStr = `해금 Lv ${pd.level} · 다시 누르면 퍽 탭으로 이동`;
+        descStr = pd.desc;
+        accentCol = T.goldHi;
+      }
+    }
+    if (titleStr !== '') {
+      const dLines = wrap(ctx, descStr, tipW - padX * 2, fsDesc, false, descMax).slice(0, 3);
+      const h1 = fontPx(fsHead, headMax);
+      const h2 = fontPx(fsSub, 13);
+      const lh = fontPx(fsDesc, descMax) + 4 * s;
+      const tipH = 10 * s + h1 + 3 * s + h2 + 6 * s + dLines.length * lh + 8 * s;
+      const tipX = Math.max(8, Math.min(w - tipW - 8, tip.r.x + tip.r.w / 2 - tipW / 2));
+      const tipY = Math.max(lobbyLayout(w, h).top + 6, lo.bar.y - tipH - 6 * s);
+      panel(ctx, { x: tipX, y: tipY, w: tipW, h: tipH }, { tone: 'raised', accent: accentCol, glow: true });
+      txt(ctx, fit(ctx, titleStr, tipW - padX * 2, fsHead, true, false, headMax), tipX + padX, tipY + 8 * s, fsHead, accentCol, { bold: true, maxPx: headMax });
+      txt(ctx, fit(ctx, subStr, tipW - padX * 2, fsSub, true, false, 13), tipX + padX, tipY + 8 * s + h1 + 3 * s, fsSub, T.textSub, { bold: true, maxPx: 13 });
+      let ty0 = tipY + 8 * s + h1 + 3 * s + h2 + 6 * s;
+      for (const ln of dLines) {
+        txt(ctx, ln, tipX + padX, ty0, fsDesc, T.text, { maxPx: descMax });
+        ty0 += lh;
+      }
+    }
+  }
 }
 
 /** 던전 난이도 한 줄 설명 (홈 아래 알림용) */
@@ -1102,6 +1247,8 @@ export type HomeHit =
   | { kind: 'news' }
   | { kind: 'theme'; t: DungeonTheme }
   | { kind: 'difficulty'; d: Difficulty }
+  | { kind: 'loadoutSkill'; index: number }
+  | { kind: 'loadoutPerk'; index: number }
   | null;
 
 export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'canClaimSupply'> & { signedIn?: boolean }, x: number, y: number): HomeHit {
@@ -1117,6 +1264,8 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
   if (H.guestBanner !== null && inRect(H.guestBanner, x, y)) return { kind: 'login' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
+  for (let i = 0; i < H.loadout.skills.length; i++) if (inRect(H.loadout.skills[i], x, y)) return { kind: 'loadoutSkill', index: i };
+  for (let i = 0; i < H.loadout.perks.length; i++) if (inRect(H.loadout.perks[i], x, y)) return { kind: 'loadoutPerk', index: i };
   const themeKeys: readonly DungeonTheme[] = ['dungeon', 'castle', 'inferno'];
   for (let i = 0; i < H.theme.length; i++) if (inRect(H.theme[i], x, y)) return { kind: 'theme', t: themeKeys[i] ?? 'dungeon' };
   for (let i = 0; i < H.diff.length; i++) if (inRect(H.diff[i], x, y)) return { kind: 'difficulty', d: i === 0 ? 'normal' : 'nightmare' };
@@ -1454,7 +1603,27 @@ function drawPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Class
       return;
     }
     rowPlate(ctx, r, { selected: def !== undefined, accent: def !== undefined ? color : undefined });
-    txt(ctx, fit(ctx, def?.name ?? '빈 퍽 칸', r.w - 10 * s, 11.5 * s, def !== undefined), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, def !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: def !== undefined, baseline: 'middle' });
+    if (def !== undefined) {
+      const isz = Math.max(16, Math.min(r.h - 6, 24 * s));
+      const ic: Rect = { x: r.x + 5 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+      ctx.save();
+      ctx.fillStyle = 'rgba(12,10,8,0.85)';
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+      ctx.fill();
+      const drew = drawPerkIcon(ctx, def.id, ic, 3);
+      if (drew) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.1;
+        roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
+        ctx.stroke();
+      }
+      ctx.restore();
+      const tx = drew ? ic.x + ic.w + 6 * s : r.x + r.w / 2;
+      const tw = drew ? Math.max(20, r.x + r.w - 6 * s - tx) : r.w - 10 * s;
+      txt(ctx, fit(ctx, def.name, tw, 11.5 * s, true), tx, r.y + r.h / 2 + 1, 11.5 * s, T.goldHi, { align: drew ? 'left' : 'center', bold: true, baseline: 'middle' });
+    } else {
+      txt(ctx, fit(ctx, '빈 퍽 칸', r.w - 10 * s, 11.5 * s, false), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, T.textFaint, { align: 'center', bold: false, baseline: 'middle' });
+    }
   });
   CLASS_PERKS[info.selected].forEach((p, i) => {
     const r = C.grid[i];
@@ -1469,10 +1638,24 @@ function drawPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Class
     const px1 = fontPx(fs1, m1);
     const px2 = fontPx(fs2, m2);
     const two = r.h >= px1 + px2 + 10;
+    const isz = Math.max(18, Math.min(r.h - 8, (UI.compact ? 30 : 40) * s));
+    const ic: Rect = { x: r.x + 7 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    let textX = r.x + 10 * s;
     ctx.save();
     if (!unlocked) ctx.globalAlpha = 0.5;
-    txt(ctx, fit(ctx, p.name, r.w - 60 * s, fs1, true, false, m1), r.x + 10 * s, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, on ? T.goldHi : T.text, { bold: true, maxPx: m1 });
-    if (two) txt(ctx, fit(ctx, p.desc, r.w - 20 * s, fs2, false, false, m2), r.x + 10 * s, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
+    ctx.fillStyle = 'rgba(12,10,8,0.85)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 4);
+    ctx.fill();
+    if (drawPerkIcon(ctx, p.id, ic, 4)) {
+      ctx.strokeStyle = on ? color : unlocked ? 'rgba(201,160,82,0.72)' : 'rgba(120,105,86,0.45)';
+      ctx.lineWidth = on ? 1.5 : 1.1;
+      roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 4);
+      ctx.stroke();
+      textX = ic.x + ic.w + 8 * s;
+    }
+    const rightReserve = 46 * s;
+    txt(ctx, fit(ctx, p.name, Math.max(30, r.x + r.w - rightReserve - textX), fs1, true, false, m1), textX, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, on ? T.goldHi : T.text, { bold: true, maxPx: m1 });
+    if (two) txt(ctx, fit(ctx, p.desc, Math.max(30, r.x + r.w - 10 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
     ctx.restore();
     const tag = unlocked ? (on ? '장착' : '') : `Lv ${p.level}`;
     if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true, maxPx: m2 });
