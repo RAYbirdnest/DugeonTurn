@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 625b50f (v0.89). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7067줄
+# neon-context-03-main.txt · 코드 기준 커밋 1d1d96b (v0.90). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7160줄
 
 
-===== FILE: src/main.ts (7067줄) =====
+===== FILE: src/main.ts (7160줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -108,6 +108,7 @@ import { preloadLobbyBg } from './render/lobbyBg';
 import { preloadUiIcons } from './render/uiIcons';
 import { preloadSkillIcons } from './render/skillIcons';
 import { preloadPerkIcons } from './render/perkIcons';
+import { drawSortieModal, hitSortieModal, preloadThemeBanners, type SortieModalInfo } from './render/sortieModal';
 import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
@@ -279,6 +280,8 @@ let invOpen = false;
 /** 의뢰 빠른 보기: 탐험 중 펼침 · 로비 창 [2026-12-13 QA] */
 let questTrackOpen = false;
 let questPopupOpen = false;
+/** 출정 테마·난이도 선택 별도 창 */
+let sortieModal: { open: boolean; soloOverride: boolean } = { open: false, soloOverride: false };
 
 function effectiveCampOf(p: Profile): CampBonus {
   return applyBlessingToCamp(campBonusOf(p.hideout, p.trainXp), goldSinks.activeBlessing);
@@ -681,6 +684,7 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   mapOpen = false;
   invOpen = false;
   closeGoldWorkshop();
+  sortieModal = { open: false, soloOverride: false };
   inv = createInvUi();
   inv.sort = sortFromString(settings.stashSort);
   merch = { ...createMerchUi(), merchant: merch.merchant };
@@ -1201,6 +1205,7 @@ function startRun(paid = false): void {
   }
   if (lobbyTutorial !== null) closeLobbyTutorial(true);
   newsUi.open = false;
+  sortieModal = { open: false, soloOverride: false };
   workshopUi.open = false;
   workshopUi.reveal = null;
   placeChatInput(null, '', sendChat);
@@ -2472,6 +2477,20 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (isLobby() && sortieModal.open) {
+    if (e.code === 'Escape' || e.code === 'Backspace') {
+      sortieModal = { open: false, soloOverride: false };
+    } else if (e.code === 'Enter' && !e.repeat) {
+      confirmSortieLaunch();
+    } else if (e.code === 'Digit1') {
+      selectDungeonTheme('dungeon');
+    } else if (e.code === 'Digit2') {
+      selectDungeonTheme('castle');
+    } else if (e.code === 'Digit3') {
+      selectDungeonTheme('inferno');
+    }
+    return;
+  }
   if (isLobby() && questPopupOpen) {
     if (e.code === 'Escape' || e.code === 'Backspace' || e.code === 'KeyJ') questPopupOpen = false;
     return;
@@ -2802,6 +2821,22 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
   if (workshopUi.reveal !== null) {
     if (!isRevealDone(workshopUi.reveal, performance.now())) workshopUi.reveal.skipped = true;
     else workshopUi.reveal = null;
+    return;
+  }
+  if (sortieModal.open) {
+    const sh = hitSortieModal(cssW, cssH, x, y);
+    if (sh.kind === 'close') {
+      sortieModal = { open: false, soloOverride: false };
+      haptic('tap');
+    } else if (sh.kind === 'theme') {
+      selectDungeonTheme(sh.t);
+      haptic('tap');
+    } else if (sh.kind === 'difficulty') {
+      selectDifficulty(sh.d);
+      haptic('tap');
+    } else if (sh.kind === 'launch') {
+      confirmSortieLaunch();
+    }
     return;
   }
   if (newsUi.open) return onNewsDown(x, y);
@@ -3430,43 +3465,10 @@ function onHomeDown(x: number, y: number): void {
     return;
   }
   if (hit.kind === 'solo') {
-    startRun();
+    openSortieModal(true);
     return;
   }
   if (hit.kind === 'news') return openNews();
-  if (hit.kind === 'theme') {
-    if (account === null && !guestAllowsTheme(hit.t)) {
-      promptGuestLogin(`「${THEME_LABEL[hit.t]}」 던전 테마는 Google 로그인 후 입장할 수 있습니다.`);
-      return;
-    }
-    if (settings.dungeonTheme !== hit.t) {
-      settings.dungeonTheme = hit.t;
-      state.dungeonTheme = hit.t;
-      saveSettings();
-      tellPartyDifficulty();
-      const desc =
-        hit.t === 'inferno'
-          ? `${THEME_LABEL[hit.t]} 테마: 지옥 임프·지옥 사냥개·화염 골렘·심연 악마 · 지옥군주 말로크`
-          : hit.t === 'castle'
-            ? `${THEME_LABEL[hit.t]} 테마: 저주받은 기사·가고일·흡혈귀 귀족·밴시 · 백작 블라드`
-            : `${THEME_LABEL[hit.t]} 테마: 고블린·해골·구울·오크 등 고전 던전`;
-      toast(desc, hit.t === 'dungeon' ? 'info' : 'gold');
-    }
-    return;
-  }
-  if (hit.kind === 'difficulty') {
-    if (account === null && !guestAllowsDifficulty(hit.d)) {
-      promptGuestLogin('「나이트메어」 던전 난이도는 Google 로그인 후 이용할 수 있습니다.');
-      return;
-    }
-    if (settings.difficulty !== hit.d) {
-      settings.difficulty = hit.d;
-      saveSettings();
-      tellPartyDifficulty();
-      toast(difficultyNote(hit.d), hit.d === 'nightmare' ? 'gold' : 'info');
-    }
-    return;
-  }
   if (hit.kind === 'chatCh') {
     settings.homeChat = hit.ch;
     saveSettings();
@@ -3485,24 +3487,108 @@ function onHomeDown(x: number, y: number): void {
   triggerLobbyEnter();
 }
 
-/** 로비 입장/준비 동작 공통화 (홈 큰 버튼과 키보드 Enter가 같은 경로를 탄다) */
-function triggerLobbyEnter(): void {
+function selectDungeonTheme(t: DungeonTheme): void {
+  if (account === null && !guestAllowsTheme(t)) {
+    promptGuestLogin(`「${THEME_LABEL[t]}」 던전 테마는 Google 로그인 후 입장할 수 있습니다.`);
+    return;
+  }
+  if (settings.dungeonTheme !== t) {
+    settings.dungeonTheme = t;
+    state.dungeonTheme = t;
+    saveSettings();
+    tellPartyDifficulty();
+    const desc =
+      t === 'inferno'
+        ? `${THEME_LABEL[t]} 테마: 지옥 임프·지옥 사냥개·화염 골렘·심연 악마 · 지옥군주 말로크`
+        : t === 'castle'
+          ? `${THEME_LABEL[t]} 테마: 저주받은 기사·가고일·흡혈귀 귀족·밴시 · 백작 블라드`
+          : `${THEME_LABEL[t]} 테마: 고블린·해골·구울·오크 등 고전 던전`;
+    toast(desc, t === 'dungeon' ? 'info' : 'gold');
+  }
+}
+
+function selectDifficulty(d: Difficulty): void {
+  if (account === null && !guestAllowsDifficulty(d)) {
+    promptGuestLogin('「나이트메어」 던전 난이도는 Google 로그인 후 이용할 수 있습니다.');
+    return;
+  }
+  if (settings.difficulty !== d) {
+    settings.difficulty = d;
+    saveSettings();
+    tellPartyDifficulty();
+    toast(difficultyNote(d), d === 'nightmare' ? 'gold' : 'info');
+  }
+}
+
+function openSortieModal(soloOverride = false): void {
+  if (!isLobby()) return;
+  if (maintenanceOn()) {
+    toast('점검 중에는 던전에 들어갈 수 없다', 'err');
+    return;
+  }
+  closeGoldWorkshop();
+  newsUi.open = false;
+  questPopupOpen = false;
+  homeLoadoutSel = null;
+  primaryId = null;
+  if (lobbyTutorial !== null) closeLobbyTutorial(true);
+  sortieModal = { open: true, soloOverride };
+  haptic('tap');
+}
+
+function sortieModalInfo(now: number): SortieModalInfo {
   const pv = partyView();
-  if (pv === null) return startRun();
-  if (pv.amLeader) {
+  const solo = sortieModal.soloOverride || pv === null || !pv.amLeader;
+  const partyReady = solo ? 0 : pv.members.filter((m) => !m.leader && m.ready && m.linked).length;
+  const partyLinking = solo ? 0 : pv.members.filter((m) => !m.leader && m.ready && !m.linked).length;
+  const partyTotal = solo ? 1 : pv.members.length;
+  const ws = goldWorkshopSummary(goldSinks, state.hero.classId, state.equipment);
+  const bowErr = rangerBowEntryError();
+  const gearErr = settings.difficulty === 'normal' ? normalDungeonGearError() : null;
+  const goldErr = settings.difficulty === 'nightmare' && profile.gold < NIGHTMARE_FEE ? `나이트메어 입장비 ${NIGHTMARE_FEE}G가 부족하다` : null;
+  return {
+    theme: account === null && !guestAllowsTheme(settings.dungeonTheme) ? 'dungeon' : settings.dungeonTheme,
+    difficulty: account === null && !guestAllowsDifficulty(settings.difficulty) ? 'normal' : settings.difficulty,
+    signedIn: account !== null,
+    gold: profile.gold,
+    now,
+    partyReady,
+    partyLinking,
+    partyTotal,
+    soloOverride: sortieModal.soloOverride,
+    activeBuffNote: ws.active ? ws.text : '',
+    blockReason: bowErr ?? gearErr ?? goldErr,
+  };
+}
+
+function confirmSortieLaunch(): void {
+  const soloOverride = sortieModal.soloOverride;
+  const pv = partyView();
+  if (!soloOverride && pv !== null && pv.amLeader) {
     const ready = pv.members.filter((m) => !m.leader && m.ready && m.linked).length;
     const waiting = pv.members.filter((m) => !m.leader && m.ready && !m.linked);
-    // 준비는 했는데 아직 기기끼리 연결 전: 혼자 들어가 버리지 않고 알려 준다 (혼자 입장은 작은 버튼) [2026-12-13 QA]
     if (ready === 0 && waiting.length > 0) {
       relink();
       toast(`${waiting.map((m) => m.name).join(', ')}님은 준비했지만 아직 연결 중이다. 잠시 뒤 다시 눌러 주세요${linkTrouble() !== '' ? ` · ${linkTrouble()}` : ''}`, 'info');
       return;
     }
+    sortieModal = { open: false, soloOverride: false };
     if (ready === 0) return startRun();
     return startPartyRun();
   }
-  const meReady = pv.members.find((m) => m.me)?.ready === true;
-  setGuestReady(!meReady);
+  sortieModal = { open: false, soloOverride: false };
+  startRun();
+}
+
+/** 로비 입장/준비 동작 공통화 (홈 큰 버튼 · 상단 입장 버튼 · 키보드 Enter가 같은 경로를 탄다) */
+function triggerLobbyEnter(): void {
+  const pv = partyView();
+  if (pv !== null && !pv.amLeader) {
+    const meReady = pv.members.find((m) => m.me)?.ready === true;
+    setGuestReady(!meReady);
+    return;
+  }
+  openSortieModal(false);
 }
 
 /** 파티원 준비: 방장이 나이트메어를 골랐으면 먼저 입장비를 확인한다 */
@@ -3685,6 +3771,7 @@ function setLobbyTab(tab: LobbyTab): void {
   if (tab !== lobbyTab) tabChangedAt = performance.now();
   lobbyTab = tab;
   homeLoadoutSel = null;
+  sortieModal = { open: false, soloOverride: false };
   primaryId = null;
   closeGoldWorkshop();
   closePopup(inv);
@@ -4961,11 +5048,11 @@ function frame(now: number): void {
     if (lobbyTab === 'home') {
       const hInfo = homeInfo(now, sb);
       drawHome(ctx, cssW, cssH, hInfo);
-      if (lobbyTutorial !== null && workshopUi.reveal === null && !newsUi.open && !questPopupOpen) {
+      if (lobbyTutorial !== null && workshopUi.reveal === null && !newsUi.open && !questPopupOpen && !sortieModal.open) {
         drawLobbyTutorial(ctx, cssW, cssH, lobbyTutorial, hInfo, now);
       }
       if (hInfo.chat.ch === 'party') partyChatSeen = Date.now();
-      if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open && workshopUi.reveal === null) {
+      if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open && !sortieModal.open && workshopUi.reveal === null) {
         chatRect = homeChatInputRect(cssW, cssH, hInfo.party);
         chatPh = hInfo.chat.ch === 'party' ? '파티원에게 (Enter)' : '모두에게 (Enter)';
         chatSend = sendHomeChat;
@@ -5009,7 +5096,10 @@ function frame(now: number): void {
     }
     fadeIn(ctx, contentRect(cssW, cssH), tabChangedAt);
     if (workshopUi.reveal !== null) drawCrateRevealOverlay(ctx, cssW, cssH, workshopUi.reveal, now);
-    else if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
+    else if (sortieModal.open) {
+      chatRect = null;
+      drawSortieModal(ctx, cssW, cssH, sortieModalInfo(now));
+    } else if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
     else if (questPopupOpen) drawQuestPopup(ctx, cssW, cssH, questRows());
   } else if (guest !== null && guest.stage === 'joining') {
     drawBackdrop(ctx, cssW, cssH);
@@ -5686,6 +5776,7 @@ function markNewsSeen(tab: NewsTab): void {
 
 function openNews(tab?: NewsTab): void {
   closeGoldWorkshop();
+  sortieModal = { open: false, soloOverride: false };
   primaryId = null;
   const t = tab ?? (unseenNotice() ? 'notice' : 'patch');
   newsUi = { ...newsUi, open: true, tab: t, scroll: 0, drag: null };
@@ -6864,6 +6955,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   saveProfile(profile);
   newsUi.open = false;
   questPopupOpen = false;
+  sortieModal = { open: false, soloOverride: false };
   workshopUi.open = false;
   workshopUi.reveal = null;
   placeChatInput(null, '', sendChat);
@@ -7055,6 +7147,7 @@ preloadLobbyBg();
 preloadUiIcons();
 preloadSkillIcons();
 preloadPerkIcons();
+preloadThemeBanners();
 // 완전 최초 접속(저장본 없음 · 기존 설정 없음): 바로 훈련장 전투 튜토리얼로 시작해 완료 후 로비 고스트 가이드로 이어진다
 if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
   showPatchOnLobby = false;
