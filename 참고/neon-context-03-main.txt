@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 1302d82 (v0.88). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7030줄
+# neon-context-03-main.txt · 코드 기준 커밋 9c93b09 (v0.89). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7067줄
 
 
-===== FILE: src/main.ts (7030줄) =====
+===== FILE: src/main.ts (7067줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -107,6 +107,7 @@ import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
 import { preloadUiIcons } from './render/uiIcons';
 import { preloadSkillIcons } from './render/skillIcons';
+import { preloadPerkIcons } from './render/perkIcons';
 import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
@@ -239,6 +240,8 @@ let lobbyTab: LobbyTab = 'home';
 /** 직업 탭: 아래 보기(퍽·스킬)와 눌러 본 스탯 */
 let classView: 'perk' | 'skill' = 'perk';
 let statSel: StatKey | null = null;
+/** 로비 홈 장착 스킬·퍽 아이콘 클릭 시 상세 툴팁 고정 선택 */
+let homeLoadoutSel: { kind: 'skill'; id: SkillId } | { kind: 'perk'; id: string } | null = null;
 /** 은신처 탭 보기: 0 기본 시설(4) · 1 확장 시설(5) */
 let hideoutTab: HideoutTab = 0;
 let hideoutTrainPage = 0;
@@ -664,6 +667,7 @@ function isLobby(): boolean {
 function openLobby(classId: ClassId, tab: LobbyTab): void {
   state = createLobbyState(classId);
   lobbyTab = tab;
+  homeLoadoutSel = null;
   inputLog = [];
   pending.length = 0;
   resetCombatUiState();
@@ -3313,6 +3317,9 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
     perkCount: classPerks(profile, h.classId).length,
     perkSlots: perkSlots(classLevel(profile, h.classId)),
+    skills: classSkillsOf(profile, h.classId),
+    perks: classPerks(profile, h.classId),
+    loadoutSel: homeLoadoutSel,
     xpBoost: profile.xpBoost,
     hideoutLine: hideoutLine(),
     canClaimSupply: canClaimSupply(profile, h.classId),
@@ -3375,7 +3382,35 @@ function claimStarterSupply(): void {
 
 function onHomeDown(x: number, y: number): void {
   const hit = hitHome(cssW, cssH, { party: partyView(), canClaimSupply: canClaimSupply(profile, state.hero.classId), signedIn: account !== null }, x, y);
-  if (hit === null) return;
+  if (hit === null) {
+    homeLoadoutSel = null;
+    return;
+  }
+  if (hit.kind === 'loadoutSkill') {
+    const sid = classSkillsOf(profile, state.hero.classId)[hit.index];
+    if (sid !== undefined && !(homeLoadoutSel?.kind === 'skill' && homeLoadoutSel.id === sid)) {
+      homeLoadoutSel = { kind: 'skill', id: sid };
+      haptic('tap');
+      return;
+    }
+    homeLoadoutSel = null;
+    classView = 'skill';
+    setLobbyTab('class');
+    return;
+  }
+  if (hit.kind === 'loadoutPerk') {
+    const pid = classPerks(profile, state.hero.classId)[hit.index];
+    if (pid !== undefined && !(homeLoadoutSel?.kind === 'perk' && homeLoadoutSel.id === pid)) {
+      homeLoadoutSel = { kind: 'perk', id: pid };
+      haptic('tap');
+      return;
+    }
+    homeLoadoutSel = null;
+    classView = 'perk';
+    setLobbyTab('class');
+    return;
+  }
+  homeLoadoutSel = null;
   if (hit.kind === 'card') {
     if (hit.key === 'party' || (hit.key === 'social' && social.party !== null)) {
       socialUi = { ...socialUi, view: 'party', sel: null, page: 0 };
@@ -3649,6 +3684,7 @@ function resetClass(): void {
 function setLobbyTab(tab: LobbyTab): void {
   if (tab !== lobbyTab) tabChangedAt = performance.now();
   lobbyTab = tab;
+  homeLoadoutSel = null;
   primaryId = null;
   closeGoldWorkshop();
   closePopup(inv);
@@ -7018,6 +7054,7 @@ preloadInfernoImages();
 preloadLobbyBg();
 preloadUiIcons();
 preloadSkillIcons();
+preloadPerkIcons();
 // 완전 최초 접속(저장본 없음 · 기존 설정 없음): 바로 훈련장 전투 튜토리얼로 시작해 완료 후 로비 고스트 가이드로 이어진다
 if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
   showPatchOnLobby = false;
