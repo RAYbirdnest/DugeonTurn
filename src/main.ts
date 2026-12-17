@@ -99,6 +99,7 @@ import { preloadCastleImages } from './render/castleImages';
 import { preloadInfernoImages } from './render/infernoImages';
 import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
+import { preloadUiIcons } from './render/uiIcons';
 import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
@@ -6866,6 +6867,7 @@ preloadDungeonImages();
 preloadCastleImages();
 preloadInfernoImages();
 preloadLobbyBg();
+preloadUiIcons();
 // 완전 최초 접속(저장본 없음 · 기존 설정 없음): 바로 훈련장 전투 튜토리얼로 시작해 완료 후 로비 고스트 가이드로 이어진다
 if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
   showPatchOnLobby = false;

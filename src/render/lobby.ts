@@ -29,6 +29,7 @@ import { drawMerchantService, hitMerchantService, merchantServiceOf, type Worksh
 import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
+import { drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
 import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
@@ -204,6 +205,75 @@ function showTopEnter(tab: LobbyTab): boolean {
   return tab !== 'home' && tab !== 'options' && tab !== 'class';
 }
 
+/** 손그림 UI 아이콘이 포함된 버튼 (로딩 전에는 기존 button 텍스트 폴백) */
+function drawIconButton(
+  ctx: CanvasRenderingContext2D,
+  r: Rect,
+  iconKey: UiIconKey,
+  label: string,
+  o: { kind?: 'normal' | 'primary' | 'danger' | 'ok' | 'ghost'; s?: number; size?: number; title?: boolean; sub?: string; active?: boolean },
+  fallbackLabel = label,
+): void {
+  if (lookupUiIcon(iconKey) === null) {
+    button(ctx, r, fallbackLabel, o);
+    return;
+  }
+  const s = o.s ?? 1;
+  button(ctx, r, '', { kind: o.kind, s, active: o.active });
+  const textColor = o.kind === 'primary' ? '#fff3d6' : o.kind === 'ok' ? '#e8f5e0' : o.kind === 'ghost' ? T.textSub : T.text;
+  const reqSize = (o.size ?? (UI.compact ? 14 : 13)) * s;
+  const compact = r.w < r.h * 2.2;
+  ctx.save();
+  roundRect(ctx, r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), Math.min(5, r.h / 5));
+  ctx.clip();
+  if (compact && o.sub !== undefined) {
+    const padX = Math.max(4, Math.round(5 * s));
+    const iconSz = Math.max(16, Math.round(r.h * (UI.compact ? 0.5 : 0.54)));
+    const ix = r.x + padX;
+    const iy = r.y + Math.max(3, Math.round(r.h * 0.08));
+    drawUiIcon(ctx, iconKey, { x: ix, y: iy, w: iconSz, h: iconSz });
+    const tx0 = ix + iconSz + Math.max(2, Math.round(3 * s));
+    const tw = Math.max(16, r.x + r.w - padX - tx0);
+    const labelMaxPx = Math.max(9, Math.floor(r.h * 0.36));
+    let px = fontPx(reqSize, labelMaxPx);
+    ctx.font = font(reqSize, true, o.title === true, px);
+    while (px > 9 && ctx.measureText(label).width > tw) {
+      px -= 1;
+      ctx.font = font(reqSize, true, o.title === true, px);
+    }
+    const shown = fit(ctx, label, tw, reqSize, true, o.title === true, px);
+    txt(ctx, shown, tx0 + tw / 2, iy + iconSz / 2 + 0.5, reqSize, textColor, { align: 'center', bold: true, baseline: 'middle', title: o.title, maxPx: px });
+    const subMaxPx = Math.max(8, Math.floor(r.h * 0.24));
+    txt(ctx, fit(ctx, o.sub, Math.max(8, r.w - 8), 10 * s, false, false, subMaxPx), r.x + r.w / 2, r.y + r.h * 0.79, 10 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMaxPx });
+  } else {
+    const padX = Math.max(6, Math.round((o.sub !== undefined ? 10 : 8) * s));
+    const iconSz = Math.max(16, Math.round(r.h * (o.sub !== undefined ? (UI.compact ? 0.7 : 0.74) : 0.66)));
+    const ix = r.x + padX;
+    const iy = r.y + (r.h - iconSz) / 2;
+    drawUiIcon(ctx, iconKey, { x: ix, y: iy, w: iconSz, h: iconSz });
+    const gap = Math.max(4, Math.round(6 * s));
+    const tx0 = ix + iconSz + gap;
+    const tw = Math.max(20, r.x + r.w - padX - tx0);
+    const labelMaxPx = o.sub !== undefined ? Math.max(9, Math.floor(r.h * 0.44)) : Math.max(9, Math.floor(r.h - 8));
+    let px = fontPx(reqSize, labelMaxPx);
+    ctx.font = font(reqSize, true, o.title === true, px);
+    while (px > 9 && ctx.measureText(label).width > tw) {
+      px -= 1;
+      ctx.font = font(reqSize, true, o.title === true, px);
+    }
+    const shown = fit(ctx, label, tw, reqSize, true, o.title === true, px);
+    const tcx = tx0 + tw / 2;
+    if (o.sub !== undefined) {
+      const subMaxPx = Math.max(8, Math.floor(r.h * 0.28));
+      txt(ctx, shown, tcx, r.y + r.h * 0.36, reqSize, textColor, { align: 'center', bold: true, baseline: 'middle', title: o.title, maxPx: px });
+      txt(ctx, fit(ctx, o.sub, tw, 10 * s, false, false, subMaxPx), tcx, r.y + r.h * 0.76, 10 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMaxPx });
+    } else {
+      txt(ctx, shown, tcx, r.y + r.h / 2 + 1, reqSize, textColor, { align: 'center', bold: true, baseline: 'middle', title: o.title, maxPx: px });
+    }
+  }
+  ctx.restore();
+}
+
 export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: number, info: ChromeInfo): void {
   const L = lobbyLayout(w, h);
   const s = L.s;
@@ -257,7 +327,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
       ctx.fillRect(L.enter.x - 3, L.enter.y - 3, L.enter.w + 6, L.enter.h + 6);
       ctx.restore();
     }
-    button(ctx, L.enter, enterLabel, { kind: enterKind, s, size: UI.compact ? 13 : 14, title: true, active: enterActive });
+    drawIconButton(ctx, L.enter, 'swords', enterLabel, { kind: enterKind, s, size: UI.compact ? 13 : 14, title: true, active: enterActive });
   } else if (info.signedIn === false) {
     // 비로그인 게스트: 비어 있는 우상단 자리에 원클릭 Google 로그인 버튼 배치
     const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
@@ -289,13 +359,22 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
     txt(ctx, label, cx + 4 * s, by + badgeH / 2 + 0.5, (UI.compact ? 12 : 12.5) * s, '#bfe8b4', { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
   }
   button(ctx, L.options, '', { s, kind: 'ghost', active: info.tab === 'options' });
-  gearIcon(ctx, L.options.x + L.options.w / 2, L.options.y + L.options.h / 2, L.options.w * 0.27, info.tab === 'options' ? T.goldHi : T.textSub);
+  if (!drawUiIcon(ctx, 'gear', L.options, Math.max(3, Math.round(L.options.w * 0.13)))) {
+    gearIcon(ctx, L.options.x + L.options.w / 2, L.options.y + L.options.h / 2, L.options.w * 0.27, info.tab === 'options' ? T.goldHi : T.textSub);
+  }
   drawFullscreenButton(ctx, L.fullscreen, info.isFull);
   button(ctx, L.news, '', { s, kind: 'ghost' });
-  megaphoneIcon(ctx, L.news.x + L.news.w / 2, L.news.y + L.news.h / 2, L.news.w * 0.28, info.newsBadge ? T.goldHi : T.textSub);
+  if (!drawUiIcon(ctx, 'news', L.news, Math.max(3, Math.round(L.news.w * 0.13)))) {
+    megaphoneIcon(ctx, L.news.x + L.news.w / 2, L.news.y + L.news.h / 2, L.news.w * 0.28, info.newsBadge ? T.goldHi : T.textSub);
+  }
   if (info.newsBadge) dot(ctx, L.news.x + L.news.w - 8, L.news.y + 8, 3.5, '#ff5a3a');
   // 선물(일일 보상 광고) 아이콘은 위 줄에서 뺐다 [2026-12-13 QA: 거슬린다] → 상인 탭 '일일 보상' 버튼. 그 자리는 의뢰 빠른 보기
-  button(ctx, L.quest, '의뢰', { s, kind: 'ghost', size: UI.compact ? 12 : 11 });
+  if (lookupUiIcon('quest') !== null) {
+    button(ctx, L.quest, '', { s, kind: 'ghost' });
+    drawUiIcon(ctx, 'quest', L.quest, Math.max(3, Math.round(L.quest.w * 0.13)));
+  } else {
+    button(ctx, L.quest, '의뢰', { s, kind: 'ghost', size: UI.compact ? 12 : 11 });
+  }
   if (info.questReady > 0) badge(ctx, L.quest.x + L.quest.w - 7, L.quest.y + 7, info.questReady);
   // 골드: 바뀌면 숫자가 굴러가고, 늘면 +N이 떠오른다
   const right = L.quest.x - 12 * s;
@@ -642,7 +721,9 @@ function drawHomeNews(ctx: CanvasRenderingContext2D, r: Rect, n: HomeInfo['news'
   const hov = hot(r);
   panel(ctx, r, { tone: 'raised', accent: hov ? 'rgba(224,183,90,0.85)' : undefined, glow: hov });
   ripplesIn(ctx, r, 2);
-  megaphoneIcon(ctx, r.x + 20, r.y + 18, 9, n.badge ? T.goldHi : T.gold);
+  if (!drawUiIconAt(ctx, 'news', r.x + 20, r.y + 18, 22)) {
+    megaphoneIcon(ctx, r.x + 20, r.y + 18, 9, n.badge ? T.goldHi : T.gold);
+  }
   const headMax = 16;
   const bodyMax = 14;
   txt(ctx, fit(ctx, '공지 · 패치노트', r.w - 64, 13 * s, true, true, headMax), r.x + 36, r.y + 10, 13 * s, T.goldHi, { bold: true, title: true, maxPx: headMax });
@@ -794,14 +875,35 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
   const ir = Math.min(r.h * 0.22, 26 * s);
   const ix = alignRight ? r.x + r.w - 14 * s - ir : r.x + 14 * s + ir;
   const iy = r.y + r.h / 2;
+  const cardUiKey: UiIconKey | null =
+    c.icon === 'helm' ? 'helm'
+    : c.icon === 'chest' ? 'chest'
+    : c.icon === 'camp' ? 'camp'
+    : c.icon === 'coin' ? 'coin'
+    : c.icon === 'scale' ? 'scale'
+    : c.icon === 'bubble' ? 'guild'
+    : null;
+  const hasCardArt = cardUiKey !== null && lookupUiIcon(cardUiKey) !== null;
   ctx.save();
-  ctx.globalAlpha = 0.18;
-  ctx.fillStyle = T.gold;
-  ctx.beginPath();
-  ctx.arc(ix, iy, ir * 1.35, 0, Math.PI * 2);
-  ctx.fill();
+  if (hasCardArt) {
+    ctx.fillStyle = hov ? 'rgba(34,26,18,0.82)' : 'rgba(18,14,10,0.74)';
+    ctx.beginPath();
+    ctx.arc(ix, iy, ir * 1.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = hov ? 'rgba(224,183,90,0.78)' : 'rgba(168,131,76,0.42)';
+    ctx.lineWidth = Math.max(1, 1.2 * s);
+    ctx.stroke();
+  } else {
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = T.gold;
+    ctx.beginPath();
+    ctx.arc(ix, iy, ir * 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
-  cardIcon(ctx, c.icon, ix, iy, ir, hov ? T.goldHi : T.gold);
+  if (!(cardUiKey !== null && drawUiIconAt(ctx, cardUiKey, ix, iy, ir * 2.38))) {
+    cardIcon(ctx, c.icon, ix, iy, ir, hov ? T.goldHi : T.gold);
+  }
   const tx = alignRight ? ix - ir * 1.6 : ix + ir * 1.6;
   const maxW = Math.max(40, r.w - ir * 2 - 44 * s);
   const ts = (UI.compact ? 17 : 19) * s;
@@ -917,8 +1019,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     label = me?.ready === true ? '준비 완료 (취소하려면 누르기)' : '준비';
     sub = me?.linked === true ? '방장이 입장하면 함께 들어간다' : p.trouble !== undefined && p.trouble !== '' ? p.trouble : '방장과 연결 중…';
   }
-  button(ctx, H.enter, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 16 : 19, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
-  button(ctx, H.training, '🎯 훈련장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '허수아비 연습' });
+  const enterIconKey: UiIconKey = p !== null ? 'swords' : 'dungeon';
+  drawIconButton(ctx, H.enter, enterIconKey, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 16 : 19, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
+  drawIconButton(ctx, H.training, 'training', '훈련장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '허수아비 연습' }, '🎯 훈련장');
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
   if (H.partyPlan !== null && p !== null) {
     const me = p.members.find((m) => m.me);
