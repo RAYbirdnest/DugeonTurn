@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.84단계 (v0.84 · Gemini NEON 063 · QA 개편 2/7 — 로비 화풍 아이콘 12종 전면 교체)**
+
+- 로비 UI 다크 판타지 손그림 아이콘 12종 제작 및 적용 (`public/assets/ui/*.webp`, `src/render/uiIcons.ts`, `src/render/lobby.ts`, `src/main.ts`): 128×128 투명 RGBA WebP 12종(`helm` 직업 투구 · `chest` 창고 보물 상자 · `camp` 은신처 화로 모루 · `coin` 상인 금화 주머니 · `scale` 거래 황금 천칭 · `guild` 소셜 길드 인장 · `gear` 옵션 고딕 톱니 · `news` 공지 밀랍 두루마리 · `quest` 의뢰 봉인서 · `training` 훈련장 허수아비 · `dungeon` 던전 입구 아치 · `swords` 교차 대검)을 추가하고, 앱 시작 시 비동기 선로딩(`preloadUiIcons`) 및 로비 홈 6종 카드·상단바(옵션/공지/의뢰/입장)·홈 소식 헤더·던전 입장/훈련장 버튼에 전면 교체했다 (`src/sim/` · `Profile` · `sync.ts` · `firestore.rules` 무변경)
+
 **4.83단계 (v0.83 · Gemini NEON 062 · QA 개편 1/7: 상세창 자동 줄바꿈 · 등급 중복 제거 · 전투 알림 분리 · 긋기 시인성 · 저주받은 성 좌우 벽 개선)**
 
 - 아이템 상세 정보 잘림 해소 및 등급 중복 제거 (`src/render/theme.ts`, `src/render/inventory.ts`, `src/render/goldSinksUi.ts`, `src/render/hideout.ts`): `drawLineBlock`을 자동 줄바꿈·특수효과 전폭 배치·짧은 옵션 한정 2열 압축 구조로 개편하고 `inventory.ts` 긴 제목 자동 축소를 추가해 `...` 잘림을 제거했으며, 암시장 상자 개봉·재감정·대장간 상세의 `[등급]` 중복 표기를 수정했다
