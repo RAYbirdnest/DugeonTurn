@@ -30,6 +30,7 @@ import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
 import { drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
+import { drawSkillIcon } from './skillIcons';
 import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
@@ -1490,7 +1491,27 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
       return;
     }
     rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? color : undefined });
-    txt(ctx, fit(ctx, sid !== undefined ? `${i + 1}. ${SKILLS[sid].name}` : '빈 스킬 칸', r.w - 10 * s, 11.5 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, sid !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: true, baseline: 'middle' });
+    if (sid !== undefined) {
+      const isz = Math.max(16, Math.min(r.h - 6, 26 * s));
+      const ic: Rect = { x: r.x + 5 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+      ctx.save();
+      ctx.fillStyle = 'rgba(12,10,8,0.85)';
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+      ctx.fill();
+      const drew = drawSkillIcon(ctx, sid, ic, 3);
+      if (drew) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.1;
+        roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
+        ctx.stroke();
+      }
+      ctx.restore();
+      const tx = drew ? ic.x + ic.w + 6 * s : r.x + r.w / 2;
+      const tw = drew ? Math.max(24, r.x + r.w - 6 * s - tx) : r.w - 10 * s;
+      txt(ctx, fit(ctx, `${i + 1}. ${SKILLS[sid].name}`, tw, 11.5 * s, true), tx, r.y + r.h / 2 + 1, 11.5 * s, T.goldHi, { align: drew ? 'left' : 'center', bold: true, baseline: 'middle' });
+    } else {
+      txt(ctx, fit(ctx, '빈 스킬 칸', r.w - 10 * s, 11.5 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, T.textFaint, { align: 'center', bold: true, baseline: 'middle' });
+    }
   });
   const note = { x: C.slots[2].x, y: C.slots[2].y, w: C.slots[3].x + C.slots[3].w - C.slots[2].x, h: C.slots[2].h };
   txt(ctx, fit(ctx, '전투 버튼: 직업 1 · 직업 2', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
@@ -1517,10 +1538,24 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     skillCoefParts(sid).forEach((p, k) => segs.push({ t: `${k > 0 ? ' · ' : ''}${p.text}`, c: p.color, bold: true }));
     if (dmg !== '') segs.push({ t: `  ${dmg}`, c: T.text, bold: true });
     segs.push({ t: ` · 쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`, c: T.textSub });
+    const isz = Math.max(20, Math.min(r.h - 8, (UI.compact ? 34 : 44) * s));
+    const ic: Rect = { x: r.x + 8 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    let textX = r.x + 10 * s;
     ctx.save();
     if (!unlocked) ctx.globalAlpha = 0.5;
-    richText(ctx, segs, r.x + 10 * s, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, { maxW: r.w - 70 * s, maxPx: m1 });
-    if (two) txt(ctx, fit(ctx, sk.desc ?? '', r.w - 20 * s, fs2, false, false, m2), r.x + 10 * s, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
+    ctx.fillStyle = 'rgba(12,10,8,0.85)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 4);
+    ctx.fill();
+    if (drawSkillIcon(ctx, sid, ic, 4)) {
+      ctx.strokeStyle = on ? color : unlocked ? 'rgba(201,160,82,0.72)' : 'rgba(120,105,86,0.45)';
+      ctx.lineWidth = on ? 1.6 : 1.1;
+      roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 4);
+      ctx.stroke();
+      textX = ic.x + ic.w + 9 * s;
+    }
+    const rightReserve = 62 * s;
+    richText(ctx, segs, textX, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, { maxW: Math.max(40, r.x + r.w - rightReserve - textX), maxPx: m1 });
+    if (two) txt(ctx, fit(ctx, sk.desc ?? '', Math.max(40, r.x + r.w - 12 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
     ctx.restore();
     const tag = !unlocked ? `Lv ${need}` : on ? `직업 ${slot + 1}` : '';
     if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true, maxPx: m2 });

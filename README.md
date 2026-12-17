@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.88단계 (v0.88 · Gemini NEON 067 · QA 개편 6/7 — 전직업 액티브 스킬 25종 손그림 아이콘 제작 및 UI 연동)**
+
+- 전직업 액티브 스킬 25종 손그림 아이콘 (`public/assets/skills/*.webp` 25종 · 신규 `src/render/skillIcons.ts` · `src/render/lobby.ts` · `src/render/combat.ts` · `src/main.ts`): 5개 직업 액티브 스킬 25종 전체를 다크 판타지 유화풍 `128×128` WebP 아이콘(총 ~108KB · 워터마크 0)으로 제작해 앱 시작 시 선로딩(`preloadSkillIcons`)하고, 로비 직업 탭 스킬 장착 칸/목록과 전투 하단 행동 버튼 4칸(직업 스킬 1·2 전용 아이콘 + 기본 공격·무기 스킬 장착 무기 아이콘 + 가독성 스크림)에 PC·모바일 공통 적용 (`src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.87단계 (v0.87 · Gemini NEON 066 · QA 개편 5/7 — 연금술 작업대 「공허 주머니」 3종 제작 & 사망 시 봉인 아이템 보존)**
 
 - 연금술 작업대 「공허 주머니」 3종 (`src/sim/voidPouch.ts` 신설 · `public/assets/items/voidPouch{S,M,L}.webp` 3종 · `src/sim/types.ts`·`items.ts`·`inventory.ts` · `src/profile.ts`·`online/online.ts`·`hideout.ts` · `src/render/itemImages.ts`·`hideout.ts`·`inventory.ts`·`render.ts` · `src/main.ts`): 은신처 6번째 `연금술` 탭에서 연금술 작업대 Lv 1/2/3 해금으로 소형(1×1 · 2칸 이하) · 중형(1×2 · 4칸 이하) · 대형(2×2 · 크기 무관) 공허 주머니를 제작한다. 던전 탐험 중 드래그&드롭 또는 상세창 `공허 봉인`으로 아이템 1개를 봉인할 수 있으며, 사망 시 주머니가 소멸하며 봉인 아이템을 창고로 자동 보존하고, 탈출 시에는 봉인 아이템을 창고로 보관하고 주머니를 빈 상태로 유지해 재사용한다 (`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules`·난수 호출 순서 무변경)
