@@ -6,6 +6,7 @@ import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim
 import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim/inventory';
+import { hasSealedItem, settleVoidPouchesOnEnd } from '../sim/voidPouch';
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
@@ -1533,14 +1534,17 @@ function endPanel(
   xp: RunXpView | null | undefined,
   signedIn = true,
 ): { r: Rect; ph: number; xpH: number; guestH: number; loginBtn: Rect | null; shown: number; itemLh: number } {
-  const bag = state.bag.length;
+  const bagRaw = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
+  const vp = settleVoidPouchesOnEnd(bagRaw, state.phase !== 'dead');
+  const hasVoidLine = vp.preserved.length > 0 || (state.phase !== 'dead' && vp.keptPouches > 0);
+  const bag = state.phase === 'dead' ? bagRaw.filter((it) => !hasSealedItem(it)).length : bagRaw.length;
   const itemLh = fontPx(13, 16) + 7;
   const hasXpSub = xp !== undefined && xp !== null && (xp.unlocked.length > 0 || xp.guestCapped === true);
   const xpH = xp !== undefined && xp !== null ? (hasXpSub ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) : 0;
   const guestH = signedIn ? 0 : UI.compact ? 64 : 68;
   const maxPh = Math.max(240, h - 24);
   const pw = Math.min(500, w - 20);
-  const headH = 136;
+  const headH = hasVoidLine ? 158 : 136;
   const footH = 42;
   const cap = Math.max(0, Math.floor((maxPh - headH - footH - xpH - guestH - 20) / itemLh));
   const shown = Math.min(bag, Math.min(h < 480 ? 3 : 7, cap));
@@ -1567,7 +1571,9 @@ export function hitEndLogin(w: number, h: number, state: GameState, xp: RunXpVie
 export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null, signedIn = true): void {
   const dead = state.phase === 'dead';
   const farmedGold = pouchGold(state);
-  const bag = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
+  const bagRaw = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
+  const vp = settleVoidPouchesOnEnd(bagRaw, !dead);
+  const bag = dead ? bagRaw.filter((it) => !hasSealedItem(it)) : bagRaw;
   const pocket = state.pocket.map((e) => e.item);
   const equipped = EQUIP_SLOTS.filter((s) => s !== 'pouch').map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
   const P = endPanel(w, h, state, xp, signedIn);
@@ -1591,13 +1597,24 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     : `창고로: 가방 ${bag.length}개 (가치 ${valueOf(bag)})${goldNote} · 착용 장비 유지`;
   text(ctx, fit(ctx, head, maxW, 14, true, false, 16), w / 2, r.y + 76, 14, dead ? '#ffb6a2' : '#e8dcff', 'center', true, 16);
   text(ctx, fit(ctx, `안전 주머니로 지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);
+  const hasVoidLine = vp.preserved.length > 0 || (!dead && vp.keptPouches > 0);
+  if (hasVoidLine) {
+    const vNames = vp.preserved.map((it) => itemTitle(it)).join(', ');
+    const vLine = dead
+      ? `공허 주머니 소멸 · 창고 보존 ${vp.preserved.length}개 (${vNames})`
+      : vp.preserved.length > 0
+        ? `공허 주머니: 봉인 ${vp.preserved.length}개 창고 보관 · 주머니 ${vp.keptPouches}개 유지`
+        : `공허 주머니 ${vp.keptPouches}개 유지 (창고 보관)`;
+    text(ctx, fit(ctx, vLine, maxW, 12.5, true, false, 15), w / 2, r.y + 122, 12.5, '#dfb8ff', 'center', true, 15);
+  }
+  const listTop = r.y + (hasVoidLine ? 148 : 126);
   shown.forEach((it, i) => {
     ctx.save();
     if (dead) ctx.globalAlpha = 0.45;
-    text(ctx, fit(ctx, itemTitle(it), maxW, 13, true, false, 16), w / 2, r.y + 126 + i * P.itemLh, 13, RARITY_COLOR[it.rarity], 'center', true, 16);
+    text(ctx, fit(ctx, itemTitle(it), maxW, 13, true, false, 16), w / 2, listTop + i * P.itemLh, 13, RARITY_COLOR[it.rarity], 'center', true, 16);
     ctx.restore();
   });
-  if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, r.y + 126 + shown.length * P.itemLh, 12, T.textDim, 'center', false, 14);
+  if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, listTop + shown.length * P.itemLh, 12, T.textDim, 'center', false, 14);
   const footY = r.y + ph - fontPx(13, 16) - 12;
   if (xp !== undefined && xp !== null) {
     const xy = footY - P.guestH - xpH - 6;

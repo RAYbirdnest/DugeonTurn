@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 cb793b9 (v0.86). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 6167줄
+# neon-context-04-rest.txt · 코드 기준 커밋 c4a6f48 (v0.87). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 6186줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1760,14 +1760,14 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
   },
   alchemy: {
     name: '연금술 작업대',
-    desc: '약초를 정제해 회복 물약의 효능을 높인다',
+    desc: '물약 효능을 높이고 연금술 탭에서 공허 주머니(소/중/대)를 제작한다',
     effect: [
       '없음',
-      '물약 회복량 +3%',
-      '물약 회복량 +6%',
-      '물약 회복량 +9%',
-      '물약 회복량 +12%',
-      '물약 회복량 +15%',
+      '물약 회복 +3% · 소형 공허 주머니 해금',
+      '물약 회복 +6% · 중형 공허 주머니 해금',
+      '물약 회복 +9% · 대형 공허 주머니 해금',
+      '물약 회복 +12% · 모든 공허 주머니 해금',
+      '물약 회복 +15% · 모든 공허 주머니 해금',
     ],
     cost: [
       { gold: 250, mats: { arcaneDust: 3, venomGland: 2 } },
@@ -2573,7 +2573,7 @@ export function leftText(ms: number): string {
 export const MAX_PRICE = 1_000_000;
 
 
-===== FILE: src/online/online.ts (820줄) =====
+===== FILE: src/online/online.ts (821줄) =====
 // Firebase 연동 (처음 화면이 뜬 뒤에 따로 불러온다). Google 로그인 · 프로필 서버 저장 · 경매장(즉시 구매가) · 1:1 거래.
 //
 // 무료 요금제(Spark)라 서버 함수 없이 클라이언트가 Firestore 트랜잭션으로 처리한다.
@@ -2758,8 +2758,8 @@ function millis(v: unknown): number {
   return 0;
 }
 
-/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0 · 유물·네임드·정련·각인·재감정 속성 전부 보존) */
-function plainItem(it: Item): Item {
+/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0 · 유물·네임드·정련·각인·재감정·공허봉인 속성 전부 보존) */
+function plainItem(it: Item, depth = 0): Item {
   const out: Item = { id: 0, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
   if (it.count !== undefined) out.count = it.count;
   if (it.name !== undefined && it.name.length > 0) out.name = it.name;
@@ -2767,6 +2767,7 @@ function plainItem(it: Item): Item {
   if (it.rerollCount !== undefined && it.rerollCount > 0) out.rerollCount = it.rerollCount;
   if (it.enhance !== undefined && it.enhance > 0) out.enhance = it.enhance;
   if (it.infusion !== undefined) out.infusion = it.infusion;
+  if (depth === 0 && it.sealed !== undefined && it.sealed !== null) out.sealed = plainItem(it.sealed, 1);
   return out;
 }
 
@@ -4477,7 +4478,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (978줄) =====
+===== FILE: src/patchNotes.ts (989줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다 (README 참고).
 
@@ -4489,6 +4490,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.87',
+    date: '2026-12-18',
+    title: '연금술 작업대 「공허 주머니」 3종 제작 & 사망 시 봉인 아이템 창고 보존',
+    items: [
+      '은신처에 6번째 「연금술」 탭을 신설하고, 연금술 작업대 레벨(Lv 1/2/3)에 따라 해금되는 등급별 「공허 주머니」 3종(소형 1×1 · 최대 2칸 이하 / 중형 1×2 · 최대 4칸 이하 / 대형 2×2 · 크기 무관)과 전용 손그림 아이콘 3종을 추가했다',
+      '던전 탐험 중 가방·상자·시체의 아이템을 가방 속 공허 주머니 위로 끌어다 놓거나 상세창 [공허 봉인] 버튼으로 1개를 봉인할 수 있으며, [봉인 꺼내기]로 언제든 꺼내 교체할 수 있다',
+      '던전 사망 시 봉인된 공허 주머니는 소멸하면서 내부 아이템을 창고로 자동 보존하고(빈 주머니는 소실), 던전 탈출 시에는 봉인 아이템이 창고로 자동 보관되며 주머니도 빈 상태로 유지되어 재사용할 수 있다',
+      '파티 사망 유해에서 봉인된 공허 주머니를 제외해 복제·탈취를 막고, 결과 화면 보존 요약 및 봉인 주머니 판매·거래 실수 방지 가드를 적용했다',
+    ],
+  },
   {
     version: '0.86',
     date: '2026-12-17',
@@ -5457,7 +5469,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (469줄) =====
+===== FILE: src/profile.ts (476줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -5466,6 +5478,7 @@ import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
 import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
+import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
 import { clampOption, compactStacks, ITEM_BASES, RARITIES } from './sim/items';
 import { capGuestXpGain } from './guestPolicy';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
@@ -5558,9 +5571,10 @@ function cleanOption(v: unknown): ItemOption | null {
 }
 
 /** 저장된 아이템을 검사한다. 모르는 아이템은 버리고, 소모품 개수는 1~최대로 맞춘다 */
-export function cleanItem(v: unknown): Item | null {
+export function cleanItem(v: unknown, depth = 0): Item | null {
   if (!isObj(v) || typeof v.baseId !== 'string' || !(v.baseId in ITEM_BASES)) return null;
   if (v.baseId === 'goldPouch' || v.baseId === 'dungeonGold') return null;
+  if (depth > 0 && isVoidPouchBase(v.baseId)) return null;
   const base = ITEM_BASES[v.baseId];
   const rawRarity = RARITIES.includes(v.rarity as Item['rarity']) ? (v.rarity as Item['rarity']) : 'plain';
   const hasNamedTitle = typeof v.name === 'string' && v.name.length > 0 && base.stack <= 1;
@@ -5600,6 +5614,10 @@ export function cleanItem(v: unknown): Item | null {
     const enh = Math.min(ENHANCE_MAX, Math.floor(v.enhance));
     it.enhance = enh;
     if (enh >= ENHANCE_MAX && isInfusionId(v.infusion)) it.infusion = v.infusion;
+  }
+  if (depth === 0 && isVoidPouchBase(effBaseId) && v.sealed !== undefined && v.sealed !== null) {
+    const sealed = cleanItem(v.sealed, 1);
+    if (sealed !== null) it.sealed = sealed;
   }
   return it;
 }
@@ -5903,10 +5921,12 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
   const cls = state.hero.classId;
   const pocket = state.pocket.map((e) => e.item);
   const merchants = markRestock(p.merchants);
+  const bagRaw = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
+  const vp = settleVoidPouchesOnEnd(bagRaw, state.phase === 'escaped');
   if (state.phase !== 'escaped') {
     return {
       ...p,
-      stash: compactStacks(state.stashLeft),
+      stash: compactStacks([...state.stashLeft, ...vp.preserved]),
       pocket,
       loadouts: { ...p.loadouts, [cls]: {} },
       supplyReady: { ...(p.supplyReady ?? {}), [cls]: true },
@@ -5914,11 +5934,10 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
     };
   }
   const farmedGold = pouchGold(state);
-  const bagItems = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
   return {
     ...p,
     gold: p.gold + farmedGold,
-    stash: compactStacks([...state.stashLeft, ...bagItems]),
+    stash: compactStacks([...state.stashLeft, ...vp.kept, ...vp.preserved]),
     pocket,
     loadouts: { ...p.loadouts, [cls]: equipmentOf(state) },
     supplyReady: { ...(p.supplyReady ?? {}), [cls]: false },

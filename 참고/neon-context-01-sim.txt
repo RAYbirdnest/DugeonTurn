@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 cb793b9 (v0.86). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 12431줄
+# neon-context-01-sim.txt · 코드 기준 커밋 c4a6f48 (v0.87). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 12726줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -5718,7 +5718,7 @@ export function canCraftForgeRecipe(
 }
 
 
-===== FILE: src/sim/inventory.ts (1090줄) =====
+===== FILE: src/sim/inventory.ts (1142줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
@@ -5727,6 +5727,7 @@ import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue,
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
 import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf } from './forge';
+import { canSealInVoidPouch, hasSealedItem, isVoidPouch } from './voidPouch';
 import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
@@ -6452,7 +6453,7 @@ export function openContainerHere(state: GameState): void {
 }
 
 export function createRemains(state: GameState, x: number, y: number, label: string, items: Item[]): void {
-  const filtered = items.filter((it) => it.baseId !== 'goldPouch');
+  const filtered = items.filter((it) => it.baseId !== 'goldPouch' && !hasSealedItem(it));
   if (filtered.length === 0) return;
   newContainer(state, 'corpse', x, y, label, filtered, true);
 }
@@ -6770,6 +6771,57 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       placeInBag(state, src.item);
       return true;
     }
+    case 'sealVoid': {
+      if (state.phase !== 'explore') {
+        log(state, 'inventory', '공허 주머니 봉인은 던전 탐험 중에만 할 수 있다');
+        return true;
+      }
+      const pouchEntry = state.bag.find((e) => e.item.id === cmd.pouchId);
+      const src = findSource(state, cmd.itemId);
+      if (pouchEntry === undefined || src === null || src.from === 'equip') return true;
+      const b = itemBase(src.item);
+      const check = canSealInVoidPouch(pouchEntry.item, src.item, b.w, b.h);
+      if (!check.ok) {
+        log(state, 'inventory', `봉인 불가: ${check.reason ?? '넣을 수 없다'}`);
+        return true;
+      }
+      removeFromSource(state, src);
+      pouchEntry.item.sealed = src.item;
+      if (src.from === 'container') addTrainXp(state, 'search', 2);
+      log(state, src.from === 'container' ? 'loot' : 'inventory', `공허 주머니에 봉인했다: ${itemTitle(src.item)}`);
+      return true;
+    }
+    case 'unsealVoid': {
+      const pouchSrc = findSource(state, cmd.pouchId);
+      if (pouchSrc === null || !isVoidPouch(pouchSrc.item)) return true;
+      const sealed = pouchSrc.item.sealed;
+      if (sealed === null || sealed === undefined) return true;
+      if (pouchSrc.from === 'container') {
+        if (state.phase !== 'lobby' || pouchSrc.container.kind !== 'stash') return true;
+        const cap = stashMaxOfState(state);
+        if (!stashHasRoom(pouchSrc.container, sealed, cap)) {
+          log(state, 'warn', `창고가 가득 차서 봉인을 꺼낼 수 없다 (${pouchSrc.container.items.length}/${cap})`);
+          return true;
+        }
+        pouchSrc.item.sealed = null;
+        delete pouchSrc.item.sealed;
+        pushStacked(pouchSrc.container.items, sealed);
+        log(state, 'inventory', `공허 주머니에서 창고로 꺼냈다: ${itemTitle(sealed)}`);
+        return true;
+      }
+      if (pouchSrc.from === 'bag') {
+        if (!canFitInBag(state, sealed)) {
+          log(state, 'inventory', '가방에 봉인을 꺼낼 빈칸이 없다');
+          return true;
+        }
+        pouchSrc.item.sealed = null;
+        delete pouchSrc.item.sealed;
+        addToBag(state, sealed);
+        log(state, 'inventory', `공허 주머니에서 꺼냈다: ${itemTitle(sealed)}`);
+        return true;
+      }
+      return true;
+    }
     default:
       return false;
   }
@@ -6810,7 +6862,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1223줄) =====
+===== FILE: src/sim/items.ts (1293줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -6819,6 +6871,7 @@ import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, t
 import { defOf } from './monsters';
 import { ARTIFACT_IDS, ARTIFACTS, artifactOf, type ArtifactId } from './artifacts';
 import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf, isForgeCraftBase } from './forge';
+import { isVoidPouch, isVoidPouchBase, voidPouchOf } from './voidPouch';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
@@ -7095,6 +7148,48 @@ export const ITEM_BASES: Record<string, ItemBase> = {
     classes: null,
     stack: GOLD_POUCH_MAX,
     desc: '장비창 골드 주머니 전용 칸(가방 칸 미차지 · 최대 500골드) · 탈출 시 보유 골드로 자동 합산',
+  },
+  voidPouchS: {
+    name: '소형 공허 주머니',
+    short: '소형공허',
+    slot: 'pouch',
+    material: null,
+    w: 1,
+    h: 1,
+    value: 180,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: 1,
+    desc: '최대 2칸 이하 아이템 1개 봉인 · 사망 시 주머니 소멸 + 봉인 아이템 창고 자동 보존',
+  },
+  voidPouchM: {
+    name: '중형 공허 주머니',
+    short: '중형공허',
+    slot: 'pouch',
+    material: null,
+    w: 1,
+    h: 2,
+    value: 380,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: 1,
+    desc: '최대 4칸 이하 아이템 1개 봉인 · 사망 시 주머니 소멸 + 봉인 아이템 창고 자동 보존',
+  },
+  voidPouchL: {
+    name: '대형 공허 주머니',
+    short: '대형공허',
+    slot: 'pouch',
+    material: null,
+    w: 2,
+    h: 2,
+    value: 700,
+    armor: 0,
+    damage: 0,
+    classes: null,
+    stack: 1,
+    desc: '크기 무관 모든 아이템 1개 봉인 · 사망 시 주머니 소멸 + 봉인 아이템 창고 자동 보존',
   },
   dungeonGold: {
     name: '금화',
@@ -7521,6 +7616,11 @@ export function compactStacks(items: readonly Item[]): Item[] {
 
 export function itemTitle(item: Item): string {
   if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
+  if (isVoidPouch(item)) {
+    const baseName = itemBase(item).name;
+    if (item.sealed !== null && item.sealed !== undefined) return `${baseName} [봉인: ${itemName(item.sealed)}]`;
+    return `${baseName} (비어 있음)`;
+  }
   if (item.baseId === 'dungeonGold') return `금화 ${stackCount(item)}골드`;
   if (isConsumable(item)) return `${itemBase(item).name} ×${stackCount(item)}`;
   const enh = enhanceLevelOf(item);
@@ -7540,6 +7640,7 @@ export function itemName(item: Item): string {
 /** 가치(골드). 소모품은 개수만큼 */
 export function itemValue(item: Item): number {
   if (item.baseId === 'goldPouch') return 0;
+  if (isVoidPouchBase(item.baseId)) return itemBase(item).value;
   if (item.baseId === 'dungeonGold') return stackCount(item);
   const enh = enhanceLevelOf(item);
   const inf = infusionOf(item);
@@ -7550,6 +7651,24 @@ export function itemValue(item: Item): number {
 export function itemLines(item: Item): string[] {
   const b = itemBase(item);
   if (b.slot === 'pouch') {
+    if (isVoidPouch(item)) {
+      const def = voidPouchOf(item.baseId);
+      const capLine = `공허 주머니 (${b.w}×${b.h}) · ${def?.capLabel ?? ''}`;
+      if (item.sealed !== null && item.sealed !== undefined) {
+        return [
+          capLine,
+          `◆ 봉인 중: ${itemTitle(item.sealed)}`,
+          ...itemLines(item.sealed).slice(0, 4),
+          '사망 시 주머니 소멸 · 봉인 아이템 창고 자동 보존 / 탈출 시 주머니 유지',
+        ];
+      }
+      return [
+        capLine,
+        b.desc,
+        '던전에서 가방·상자 물건을 끌어다 놓거나 상세 버튼으로 1개 봉인',
+        '사망 시 주머니 소멸 · 봉인 아이템 창고 자동 보존 / 탈출 시 주머니 유지',
+      ];
+    }
     return [`장비 전용 칸 · ${stackCount(item)} / ${GOLD_POUCH_MAX} 골드`, b.desc, '가방 칸을 차지하지 않는다 · 입장 전 충전 불가 · 탈출 시 합산 · 사망 시 소실'];
   }
   if (b.slot === 'gold') {
@@ -7642,6 +7761,9 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   if (it.rerollCount !== undefined && it.rerollCount > 0) copy.rerollCount = it.rerollCount;
   if (it.enhance !== undefined && it.enhance > 0) copy.enhance = it.enhance;
   if (it.infusion !== undefined) copy.infusion = it.infusion;
+  if (it.sealed !== undefined && it.sealed !== null && isVoidPouchBase(it.baseId) && !isVoidPouchBase(it.sealed.baseId)) {
+    copy.sealed = cloneItem(state, it.sealed);
+  }
   return copy;
 }
 
@@ -11479,7 +11601,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (818줄) =====
+===== FILE: src/sim/types.ts (823줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -11521,6 +11643,9 @@ export type Cmd =
   | { kind: 'split'; itemId: number; count: number }
   /** 가방 정리: 큰 것부터 빈틈없이 다시 놓는다 (다 안 들어가면 그대로 둔다) */
   | { kind: 'tidy' }
+  /** 공허 주머니: 던전 아이템 1개 봉인 · 봉인 꺼내기 */
+  | { kind: 'sealVoid'; itemId: number; pouchId: number }
+  | { kind: 'unsealVoid'; pouchId: number }
   /** 탐험: 발밑 상자·시체·이벤트·미믹·고블린 상인 상호작용 */
   | { kind: 'interact' }
   /** 던전 이벤트 선택지 (opt -1: 그냥 지나간다) */
@@ -11683,6 +11808,8 @@ export interface Item {
   enhance?: number;
   /** +3 정련 장비 몬스터 재료 특성 각인 */
   infusion?: InfusionId;
+  /** 공허 주머니 안에 봉인된 아이템 1개 (중첩 불가) */
+  sealed?: Item | null;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */
@@ -12372,6 +12499,176 @@ export function revealAroundAt(state: GameState, h: { x: number; y: number }): v
       if (visible(x, y)) state.explored[y * state.width + x] = 1;
     }
   }
+}
+
+
+===== FILE: src/sim/voidPouch.ts (168줄) =====
+// 순수 시뮬레이션: 연금술 작업대 「공허 주머니」 3종 (소형 1×1 · 중형 1×2 · 대형 2×2).
+// 던전에서 아이템 1개를 봉인해 두면 사망 시 주머니가 소멸하며 내부 아이템을 창고로 자동 보존한다.
+// 탈출 시에는 봉인 아이템이 창고로 자동 개봉되고 주머니는 빈 상태로 유지되어 재사용할 수 있다.
+import type { Item, Rarity } from './types';
+
+export type VoidPouchId = 'voidPouchS' | 'voidPouchM' | 'voidPouchL';
+
+export const VOID_POUCH_IDS: readonly VoidPouchId[] = ['voidPouchS', 'voidPouchM', 'voidPouchL'];
+
+export interface VoidPouchRecipe {
+  id: VoidPouchId;
+  name: string;
+  short: string;
+  rarity: Rarity;
+  /** 가방 안에서 차지하는 칸 (가로 × 세로) */
+  w: number;
+  h: number;
+  /** 봉인 가능한 아이템 최대 칸 수 (w * h 기준, 99는 크기 무관) */
+  maxCells: number;
+  capLabel: string;
+  /** 해금에 필요한 은신처 「연금술 작업대」 레벨 */
+  alchemyReq: number;
+  gold: number;
+  mats: Readonly<Record<string, number>>;
+  color: string;
+  desc: string;
+}
+
+export const VOID_POUCH_RECIPES: readonly VoidPouchRecipe[] = [
+  {
+    id: 'voidPouchS',
+    name: '소형 공허 주머니',
+    short: '소형공허',
+    rarity: 'uncommon',
+    w: 1,
+    h: 1,
+    maxCells: 2,
+    capLabel: '최대 2칸 이하 (1×1 · 1×2 · 2×1) 1개 봉인',
+    alchemyReq: 1,
+    gold: 350,
+    mats: { arcaneDust: 3, venomGland: 2 },
+    color: '#6eb6ff',
+    desc: '반지·목걸이·보스 재료·단검·완드 등 소형 전리품 1개를 차원 틈에 봉인한다',
+  },
+  {
+    id: 'voidPouchM',
+    name: '중형 공허 주머니',
+    short: '중형공허',
+    rarity: 'rare',
+    w: 1,
+    h: 2,
+    maxCells: 4,
+    capLabel: '최대 4칸 이하 (2×2 · 1×3 · 1×4 포함) 1개 봉인',
+    alchemyReq: 2,
+    gold: 750,
+    mats: { arcaneDust: 5, wraithEssence: 3, toughLeather: 3 },
+    color: '#c88aff',
+    desc: '투구·장갑·장화·망토·방패·한손검·지팡이 등 중형 장비 1개를 봉인한다',
+  },
+  {
+    id: 'voidPouchL',
+    name: '대형 공허 주머니',
+    short: '대형공허',
+    rarity: 'legendary',
+    w: 2,
+    h: 2,
+    maxCells: 99,
+    capLabel: '크기 무관 모든 장비·유물 1개 봉인',
+    alchemyReq: 3,
+    gold: 1400,
+    mats: { arcaneDust: 7, wraithEssence: 4, golemCore: 1 },
+    color: '#ffaa52',
+    desc: '판금 흉갑·장궁·양손도끼·전용 유물까지 크기 제한 없이 1개를 봉인한다',
+  },
+];
+
+export const VOID_POUCH_BY_ID: Readonly<Record<VoidPouchId, VoidPouchRecipe>> = {
+  voidPouchS: VOID_POUCH_RECIPES[0],
+  voidPouchM: VOID_POUCH_RECIPES[1],
+  voidPouchL: VOID_POUCH_RECIPES[2],
+};
+
+export function isVoidPouchBase(baseId: string): baseId is VoidPouchId {
+  return baseId === 'voidPouchS' || baseId === 'voidPouchM' || baseId === 'voidPouchL';
+}
+
+export function isVoidPouch(item: Item): boolean {
+  return isVoidPouchBase(item.baseId);
+}
+
+export function voidPouchOf(baseId: string): VoidPouchRecipe | null {
+  return isVoidPouchBase(baseId) ? VOID_POUCH_BY_ID[baseId] : null;
+}
+
+export function hasSealedItem(item: Item): boolean {
+  return isVoidPouch(item) && item.sealed !== null && item.sealed !== undefined;
+}
+
+/** 공허 주머니 안에 대상 아이템을 봉인할 수 있는지 검사 */
+export function canSealInVoidPouch(
+  pouch: Item,
+  target: Item,
+  targetW: number,
+  targetH: number,
+): { ok: boolean; reason?: string } {
+  const def = voidPouchOf(pouch.baseId);
+  if (def === null) return { ok: false, reason: '공허 주머니가 아니다' };
+  if (pouch.sealed !== null && pouch.sealed !== undefined) return { ok: false, reason: '이미 봉인됨' };
+  if (target.id === pouch.id || isVoidPouchBase(target.baseId)) return { ok: false, reason: '중첩 봉인 불가' };
+  if (target.baseId === 'goldPouch' || target.baseId === 'dungeonGold') return { ok: false, reason: '금화 봉인 불가' };
+  const cells = targetW * targetH;
+  if (cells > def.maxCells) return { ok: false, reason: `크기 초과 (최대 ${def.maxCells}칸)` };
+  return { ok: true };
+}
+
+export function canCraftVoidPouch(
+  rec: VoidPouchRecipe,
+  gold: number,
+  mats: Readonly<Record<string, number>>,
+  alchemyLv: number,
+): boolean {
+  if (alchemyLv < rec.alchemyReq || gold < rec.gold) return false;
+  for (const [m, need] of Object.entries(rec.mats)) {
+    if ((mats[m] ?? 0) < need) return false;
+  }
+  return true;
+}
+
+export interface VoidPouchSettleResult {
+  /** 탈출 시 창고로 들어가는 일반 가방 물품 + 비워진 공허 주머니 (사망 시 빈 배열) */
+  kept: Item[];
+  /** 공허 주머니에서 꺼내져 창고로 보존되는 봉인 아이템 목록 (사망·탈출 모두 보존) */
+  preserved: Item[];
+  /** 사망 시 봉인 아이템을 보존하며 소멸한 공허 주머니 수 */
+  consumedPouches: number;
+  /** 탈출 시 빈 상태로 유지되어 돌아온 공허 주머니 수 */
+  keptPouches: number;
+}
+
+/** 던전 종료(사망·탈출) 시 가방 속 공허 주머니와 봉인 아이템 정산 */
+export function settleVoidPouchesOnEnd(bagItems: readonly Item[], escaped: boolean): VoidPouchSettleResult {
+  const kept: Item[] = [];
+  const preserved: Item[] = [];
+  let consumedPouches = 0;
+  let keptPouches = 0;
+  for (const it of bagItems) {
+    if (isVoidPouch(it)) {
+      if (it.sealed !== null && it.sealed !== undefined) {
+        preserved.push(it.sealed);
+        if (escaped) {
+          const emptied: Item = { ...it };
+          delete emptied.sealed;
+          kept.push(emptied);
+          keptPouches++;
+        } else {
+          consumedPouches++;
+        }
+      } else if (escaped) {
+        kept.push(it);
+        keptPouches++;
+      }
+      continue;
+    }
+    if (escaped) kept.push(it);
+  }
+  return { kept, preserved, consumedPouches, keptPouches };
 }
 
 

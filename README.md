@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.87단계 (v0.87 · Gemini NEON 066 · QA 개편 5/7 — 연금술 작업대 「공허 주머니」 3종 제작 & 사망 시 봉인 아이템 보존)**
+
+- 연금술 작업대 「공허 주머니」 3종 (`src/sim/voidPouch.ts` 신설 · `public/assets/items/voidPouch{S,M,L}.webp` 3종 · `src/sim/types.ts`·`items.ts`·`inventory.ts` · `src/profile.ts`·`online/online.ts`·`hideout.ts` · `src/render/itemImages.ts`·`hideout.ts`·`inventory.ts`·`render.ts` · `src/main.ts`): 은신처 6번째 `연금술` 탭에서 연금술 작업대 Lv 1/2/3 해금으로 소형(1×1 · 2칸 이하) · 중형(1×2 · 4칸 이하) · 대형(2×2 · 크기 무관) 공허 주머니를 제작한다. 던전 탐험 중 드래그&드롭 또는 상세창 `공허 봉인`으로 아이템 1개를 봉인할 수 있으며, 사망 시 주머니가 소멸하며 봉인 아이템을 창고로 자동 보존하고, 탈출 시에는 봉인 아이템을 창고로 보관하고 주머니를 빈 상태로 유지해 재사용한다 (`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules`·난수 호출 순서 무변경)
+
 **4.86단계 (v0.86 · Gemini NEON 065 · QA 개편 4/7 — 근거리 3직업 공격 손맛 기믹 & PC·모바일 UI 정돈)**
 
 - 근거리 3직업 공격 손맛 개선 A안 (`src/render/meleeAttack.ts` 신설 · `src/sim/types.ts` · `src/sim/combat.ts` · `src/render/combat.ts` · `src/main.ts`): 내 차례에 몬스터 위로 황금/공격 톤 기믹을 전개한다(전사 검기 수축 링 타이밍 탭 · 바바리안 차지 스위트스팟 떼기 · 도적 급소 마크 2곳 빠른 탭). 성공 시 피해 120% + 직업 고유 자원 추가(방패 각인 +1 · 분노 +15 · 약점 표식 +1), 일반 완수 100%, 행동 버튼 2탭 또는 단축키(Q/W/E/F) 재입력 시 90% 빠른 즉시 공격을 지원한다 (`src/sim/` 난수 호출 순서·저장 형태 무변경)

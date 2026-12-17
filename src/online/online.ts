@@ -182,8 +182,8 @@ function millis(v: unknown): number {
   return 0;
 }
 
-/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0 · 유물·네임드·정련·각인·재감정 속성 전부 보존) */
-function plainItem(it: Item): Item {
+/** 서버에 올릴 아이템 (id는 판에 들어갈 때 새로 붙으므로 0 · 유물·네임드·정련·각인·재감정·공허봉인 속성 전부 보존) */
+function plainItem(it: Item, depth = 0): Item {
   const out: Item = { id: 0, baseId: it.baseId, rarity: it.rarity, options: it.options.map((o) => ({ ...o })), unique: it.unique === null ? null : { ...it.unique } };
   if (it.count !== undefined) out.count = it.count;
   if (it.name !== undefined && it.name.length > 0) out.name = it.name;
@@ -191,6 +191,7 @@ function plainItem(it: Item): Item {
   if (it.rerollCount !== undefined && it.rerollCount > 0) out.rerollCount = it.rerollCount;
   if (it.enhance !== undefined && it.enhance > 0) out.enhance = it.enhance;
   if (it.infusion !== undefined) out.infusion = it.infusion;
+  if (depth === 0 && it.sealed !== undefined && it.sealed !== null) out.sealed = plainItem(it.sealed, 1);
   return out;
 }
 

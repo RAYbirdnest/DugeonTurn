@@ -31,6 +31,7 @@ import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { ARTIFACTS, artifactOf } from '../sim/artifacts';
 import { enhanceLevelOf, forgeCraftOfBase, infusionOf } from '../sim/forge';
+import { canSealInVoidPouch, hasSealedItem, isVoidPouch, voidPouchOf } from '../sim/voidPouch';
 import { JEWEL_SETS } from '../sim/sets';
 import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
@@ -461,6 +462,25 @@ function equipActions(state: GameState, item: Item): InvAction[] {
   return out;
 }
 
+/** 대상 아이템을 봉인할 수 있는 가방 속 가장 작은 빈 공허 주머니를 찾는다 */
+function findBestEmptyVoidPouch(state: GameState, item: Item): Item | null {
+  if (state.phase !== 'explore') return null;
+  if (isVoidPouch(item) || item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') return null;
+  const b = itemBase(item);
+  let best: Item | null = null;
+  let bestMax = 999;
+  for (const e of state.bag) {
+    const p = e.item;
+    const def = voidPouchOf(p.baseId);
+    if (def === null) continue;
+    if (canSealInVoidPouch(p, item, b.w, b.h).ok && def.maxCells < bestMax) {
+      best = p;
+      bestMax = def.maxCells;
+    }
+  }
+  return best;
+}
+
 export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
   const sel = ui.sel;
   const item = selectedItem(state, sel);
@@ -473,22 +493,32 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       const c = accessibleContainer(state);
       if (c === undefined || !ui.revealed.has(item.id)) return out;
       out.push({ label: lobby ? '가방으로 꺼내기' : '가져가기', cmd: { kind: 'take', containerId: c.id, itemId: item.id } });
+      if (lobby && hasSealedItem(item)) out.push({ label: '봉인 꺼내기', cmd: { kind: 'unsealVoid', pouchId: item.id } });
+      const vpC = findBestEmptyVoidPouch(state, item);
+      if (vpC !== null) out.push({ label: '공허 봉인', cmd: { kind: 'sealVoid', itemId: item.id, pouchId: vpC.id } });
       if (isConsumable(item) && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
       out.push(...equipActions(state, item));
       return out.slice(0, 4);
     }
-    case 'bag':
+    case 'bag': {
       if (item.baseId === 'goldPouch') return out;
+      if (hasSealedItem(item)) out.push({ label: '봉인 꺼내기', cmd: { kind: 'unsealVoid', pouchId: item.id } });
       if (!lobby && item.baseId === 'potion') out.push({ label: '사용', cmd: { kind: 'item', item: 'potion' } });
       out.push(...equipActions(state, item));
+      const vpB = findBestEmptyVoidPouch(state, item);
+      if (vpB !== null) out.push({ label: '공허 봉인', cmd: { kind: 'sealVoid', itemId: item.id, pouchId: vpB.id } });
       if (isConsumable(item) && item.baseId !== 'dungeonGold' && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
       if (pocketAllowed(item)) out.push({ label: '주머니에 넣기', cmd: { kind: 'pocket', itemId: item.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out.slice(0, 4);
-    case 'pocket':
+    }
+    case 'pocket': {
       out.push({ label: '가방으로', cmd: { kind: 'unpocket', itemId: item.id } });
+      const vpP = findBestEmptyVoidPouch(state, item);
+      if (vpP !== null) out.push({ label: '공허 봉인', cmd: { kind: 'sealVoid', itemId: item.id, pouchId: vpP.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out;
+    }
     case 'equip':
       if (sel.slot === 'pouch') return out;
       if ((sel.slot === 'main' || sel.slot === 'sub') && state.hero.classId !== 'ranger' && !lobby) return out;
@@ -686,12 +716,14 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
   ctx.save();
   ctx.globalAlpha = alpha;
   const isGoldItem = item.baseId === 'goldPouch' || item.baseId === 'dungeonGold';
-  const color = isGoldItem ? '#f6dc96' : RARITY_COLOR[item.rarity];
-  ctx.fillStyle = gradV(ctx, r.y, r.h, isGoldItem ? '#3b2e16' : '#2e261d', isGoldItem ? '#1e160a' : '#17130e');
+  const isVoid = isVoidPouch(item);
+  const sealedIt = isVoid && item.sealed !== null && item.sealed !== undefined ? item.sealed : null;
+  const color = isGoldItem ? '#f6dc96' : sealedIt !== null ? '#d49eff' : RARITY_COLOR[item.rarity];
+  ctx.fillStyle = gradV(ctx, r.y, r.h, isGoldItem ? '#3b2e16' : isVoid ? '#2d1d42' : '#2e261d', isGoldItem ? '#1e160a' : isVoid ? '#160d24' : '#17130e');
   roundRect(ctx, r.x, r.y, r.w, r.h, 3);
   ctx.fill();
   // 등급색 바닥 빛 (64×64 오프스크린 텍스처 캐시)
-  const glowCol = isGoldItem ? 'rgba(246,220,150,0.22)' : item.rarity === 'plain' ? 'rgba(200,190,170,0.08)' : `${color}40`;
+  const glowCol = isGoldItem ? 'rgba(246,220,150,0.22)' : isVoid ? 'rgba(184,116,255,0.28)' : item.rarity === 'plain' ? 'rgba(200,190,170,0.08)' : `${color}40`;
   const glowTex = tileGlowTex(glowCol);
   if (glowTex !== null) ctx.drawImage(glowTex, r.x, r.y, r.w, r.h);
   drawRarityFx(ctx, r, item.rarity, now);
@@ -710,15 +742,20 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     ctx.globalAlpha = alpha;
   }
   const drewIcon = drawItemIcon(ctx, r, item.baseId, rot, Math.max(2, 3 * s), item.artifactId);
-  const name = artifactOf(item)?.short ?? itemBase(item).short;
+  const name = sealedIt !== null ? (artifactOf(sealedIt)?.short ?? itemBase(sealedIt).short) : (artifactOf(item)?.short ?? itemBase(item).short);
+  const nameColor = sealedIt !== null ? RARITY_COLOR[sealedIt.rarity] : color;
   if (drewIcon) {
     const stripH = Math.max(11, Math.min(16 * s, r.h * 0.34));
     ctx.fillStyle = 'rgba(10,8,6,0.68)';
     ctx.fillRect(r.x + 1, r.y + r.h - stripH - 1, r.w - 2, stripH);
     const lblMax = Math.max(8, Math.floor(stripH * 0.8));
     const lblSz = Math.min(10.5 * s, (r.w / Math.max(2, name.length)) * 1.5);
-    text(ctx, fit(ctx, name, Math.max(8, r.w - 4), lblSz, true, false, lblMax), r.x + r.w / 2, r.y + r.h - stripH / 2 - 0.5, lblSz, color, 'center', true, 'middle', lblMax);
-    if (item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') {
+    text(ctx, fit(ctx, name, Math.max(8, r.w - 4), lblSz, true, false, lblMax), r.x + r.w / 2, r.y + r.h - stripH / 2 - 0.5, lblSz, nameColor, 'center', true, 'middle', lblMax);
+    if (sealedIt !== null) {
+      ctx.fillStyle = 'rgba(34,14,56,0.86)';
+      ctx.fillRect(r.x + 1, r.y + 1, Math.min(r.w - 2, 28 * s), Math.max(11, 13 * s));
+      text(ctx, '봉인', r.x + 3, r.y + 2, 9 * s, '#e8c4ff', 'left', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
+    } else if (item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') {
       const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}/${GOLD_POUCH_MAX}` : `${stackCount(item)}G`;
       ctx.fillStyle = 'rgba(10,8,6,0.72)';
       ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, Math.max(11, 13 * s));
@@ -1028,10 +1065,13 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       const topMax = Math.max(9, Math.floor(rr.h * 0.36));
       const subMax = Math.max(8, Math.floor(rr.h * 0.28));
       const inf = infusionOf(it);
-      const infW = inf !== null ? 48 * s : 0;
+      const sealedBadge = hasSealedItem(it);
+      const infW = inf !== null || sealedBadge ? 48 * s : 0;
       text(ctx, fit(ctx, itemTitle(it), Math.max(16, rr.w - 48 * s - infW), 12 * s, true, false, topMax), rr.x + 40 * s, rr.y + 4 * s, 12 * s, color, 'left', true, 'top', topMax);
       if (inf !== null) {
         text(ctx, `◈${inf.short}`, rr.x + rr.w - 8 * s, rr.y + 4 * s, 10 * s, inf.color, 'right', true, 'top', subMax);
+      } else if (sealedBadge) {
+        text(ctx, '◈봉인', rr.x + rr.w - 8 * s, rr.y + 4 * s, 10 * s, '#d8a8ff', 'right', true, 'top', subMax);
       }
       text(ctx, fit(ctx, `${isConsumable(it) ? `${stackCount(it)}개 · ` : ''}가치 ${itemValue(it)}`, Math.max(16, rr.w - 48 * s), 10 * s, true, false, subMax), rr.x + 40 * s, rr.y + rr.h - fontPx(10 * s, subMax) - 3 * s, 10 * s, T.textSub, 'left', true, 'top', subMax);
       ctx.restore();
@@ -1586,6 +1626,7 @@ function findDragItem(state: GameState, itemId: number): Item | null {
 
 type Drop =
   | { kind: 'stack'; targetId: number; ok: boolean }
+  | { kind: 'sealVoid'; pouchId: number; ok: boolean; reason?: string }
   | { kind: 'grid'; target: 'bag' | 'pocket'; x: number; y: number; rot: boolean; ok: boolean }
   | { kind: 'equip'; slot: EquipSlot; ok: boolean }
   | { kind: 'container'; ok: boolean };
@@ -1597,6 +1638,15 @@ function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): D
     const under = hitGrid(state.bag, L.bag, L.cell, d.px, d.py);
     if (under !== undefined && under.item.baseId === 'goldPouch') {
       return { kind: 'stack', targetId: under.item.id, ok: stackRoom(under.item) > 0 };
+    }
+  }
+  // 던전 탐험 중 가방의 공허 주머니 위에 끌어다 놓으면 봉인한다
+  if (state.phase === 'explore' && d.from !== 'equip' && !isVoidPouch(item) && item.baseId !== 'goldPouch' && item.baseId !== 'dungeonGold') {
+    const under = hitGrid(state.bag, L.bag, L.cell, d.px, d.py);
+    if (under !== undefined && under.item.id !== item.id && isVoidPouch(under.item)) {
+      const b = itemBase(item);
+      const chk = canSealInVoidPouch(under.item, item, b.w, b.h);
+      return { kind: 'sealVoid', pouchId: under.item.id, ok: chk.ok, reason: chk.reason };
     }
   }
   // 같은 소모품 위에 놓으면 합친다
@@ -1658,6 +1708,18 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
       text(ctx, stackLabel, r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, drop.ok ? '#6fe08a' : '#ff8a8a', 'center', true);
     }
   }
+  if (drop !== null && drop.kind === 'sealVoid') {
+    const pe = state.bag.find((x) => x.item.id === drop.pouchId);
+    if (pe !== undefined) {
+      const r = entryRect(L.bag, L.cell, pe);
+      ctx.fillStyle = drop.ok ? 'rgba(176,112,255,0.42)' : 'rgba(230,70,70,0.35)';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = drop.ok ? '#e2b8ff' : '#ff6a6a';
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+      text(ctx, drop.ok ? '공허 봉인 (사망 시 보존)' : (drop.reason ?? '봉인 불가'), r.x + r.w / 2, r.y - 16 * L.s, 11 * L.s, drop.ok ? '#e6c4ff' : '#ff8a8a', 'center', true);
+    }
+  }
   if (drop !== null && drop.kind === 'grid') {
     const grid = drop.target === 'bag' ? L.bag : L.pocket;
     const w = drop.rot ? b.h : b.w;
@@ -1676,7 +1738,7 @@ function drawDragGhost(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameS
   const h = (d.rot ? b.w : b.h) * L.cell;
   const r = { x: d.px - (d.grabDx + 0.5) * L.cell, y: d.py - (d.grabDy + 0.5) * L.cell, w, h };
   drawItemTile(ctx, r, item, false, L.s, now, 0.8, d.rot);
-  if (drop !== null && drop.kind !== 'stack') {
+  if (drop !== null && drop.kind !== 'stack' && drop.kind !== 'sealVoid') {
     const ok = drop.ok;
     const label = drop.kind === 'equip' ? (ok ? `${EQUIP_SLOT_LABEL[drop.slot]}에 장착` : '여기에는 낄 수 없다') : ok ? (state.phase === 'lobby' ? '창고에 넣기' : '버리기') : item.baseId === 'goldPouch' ? '버릴 수 없다' : '';
     if (label !== '') text(ctx, label, d.px, r.y - 18 * L.s, 12 * L.s, ok ? '#6fe08a' : '#ff8a8a', 'center', true);
@@ -1963,6 +2025,8 @@ export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, 
   switch (drop.kind) {
     case 'stack':
       return { kind: 'stack', itemId: item.id, targetId: drop.targetId };
+    case 'sealVoid':
+      return { kind: 'sealVoid', itemId: item.id, pouchId: drop.pouchId };
     case 'grid':
       return { kind: 'place', itemId: item.id, target: drop.target, x: drop.x, y: drop.y, rot: drop.rot };
     case 'equip':

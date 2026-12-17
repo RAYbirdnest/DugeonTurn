@@ -13,6 +13,7 @@ export type ItemIconKey =
   | 'star'
   | 'key'
   | 'goldPouch'
+  | 'voidPouchS'
   | 'dungeonGold'
   | 'silverRing'
   | 'rubyRing'
@@ -48,6 +49,7 @@ export type ItemIconKey =
   | 'ancientScroll'
   | 'silverCandle'
   | 'skullChalice'
+  | 'voidPouchM'
   // 2×1 보물 (256×128)
   | 'oldMap'
   // 1×3 무기 (128×384)
@@ -77,6 +79,7 @@ export type ItemIconKey =
   | 'legsPlate'
   | 'cloak'
   | 'backpack'
+  | 'voidPouchL'
   | 'roundShield'
   | 'grimoire'
   | 'goldIdol'
@@ -130,6 +133,9 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   star: 'star',
   key: 'key',
   goldPouch: 'goldPouch',
+  voidPouchS: 'voidPouchS',
+  voidPouchM: 'voidPouchM',
+  voidPouchL: 'voidPouchL',
   dungeonGold: 'dungeonGold',
   // 재료 15종 (1×1)
   ironScrap: 'ironScrap',

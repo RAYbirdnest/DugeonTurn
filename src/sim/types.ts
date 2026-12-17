@@ -39,6 +39,9 @@ export type Cmd =
   | { kind: 'split'; itemId: number; count: number }
   /** 가방 정리: 큰 것부터 빈틈없이 다시 놓는다 (다 안 들어가면 그대로 둔다) */
   | { kind: 'tidy' }
+  /** 공허 주머니: 던전 아이템 1개 봉인 · 봉인 꺼내기 */
+  | { kind: 'sealVoid'; itemId: number; pouchId: number }
+  | { kind: 'unsealVoid'; pouchId: number }
   /** 탐험: 발밑 상자·시체·이벤트·미믹·고블린 상인 상호작용 */
   | { kind: 'interact' }
   /** 던전 이벤트 선택지 (opt -1: 그냥 지나간다) */
@@ -201,6 +204,8 @@ export interface Item {
   enhance?: number;
   /** +3 정련 장비 몬스터 재료 특성 각인 */
   infusion?: InfusionId;
+  /** 공허 주머니 안에 봉인된 아이템 1개 (중첩 불가) */
+  sealed?: Item | null;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */

@@ -3,6 +3,7 @@ import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
 import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
 import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, INFUSION_IDS, INFUSIONS, infusionOf, type ForgeCraftRecipe, type InfusionId } from '../sim/forge';
+import { canCraftVoidPouch, VOID_POUCH_RECIPES, voidPouchOf, type VoidPouchId, type VoidPouchRecipe } from '../sim/voidPouch';
 import { EQUIP_SLOTS } from '../sim/inventory';
 import { isWeaponId, WEAPONS } from '../sim/data';
 import { ITEM_BASES, itemBase, itemInnateStat, itemLines, itemTitle, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
@@ -13,7 +14,7 @@ import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { button, chip, drawLineBlock, fit, font, meter, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
 
-export type HideoutTab = 0 | 1 | 2 | 3 | 4;
+export type HideoutTab = 0 | 1 | 2 | 3 | 4 | 5;
 
 export interface ForgeEntry {
   source: 'equip' | 'stash';
@@ -44,6 +45,8 @@ export interface HideoutInfo {
   equipment?: Record<EquipSlot, Item | null>;
   stash?: readonly Item[];
   forgeUi?: ForgeUiState;
+  /** 연금술(공허 주머니 제작) 탭 선택 항목 */
+  alchemySel?: VoidPouchId;
 }
 
 export function forgeCandidates(equipment?: Record<EquipSlot, Item | null>, stash?: readonly Item[]): ForgeEntry[] {
@@ -88,6 +91,7 @@ interface HL {
   harvest: Rect | null;
   matPanel: Rect | null;
   forgeArea: Rect | null;
+  alchemyArea: Rect | null;
   train: Rect;
   trainPrev: Rect;
   trainNext: Rect;
@@ -115,8 +119,8 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const leftW = stageW - pad * 3 - trainW;
   const tabH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34 * s;
   const tabGap = UI.compact ? 3 : 5 * s;
-  const tabW = (leftW - tabGap * 4) / 5;
-  const tabBtns: Rect[] = [0, 1, 2, 3, 4].map((i) => ({ x: ox + pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
+  const tabW = (leftW - tabGap * 5) / 6;
+  const tabBtns: Rect[] = [0, 1, 2, 3, 4, 5].map((i) => ({ x: ox + pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
   const gridY = top + tabH + (UI.compact ? 6 : 8 * s);
   const gridH = availH - tabH - (UI.compact ? 6 : 8 * s);
 
@@ -128,6 +132,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const cards = ids.map((_, i) => ({ x: ox + pad + (i % cols) * (cw + gap), y: gridY + Math.floor(i / cols) * (ch + gap), w: cw, h: ch }));
   const matPanel = tab === 3 ? { x: ox + pad, y: gridY, w: leftW, h: gridH } : null;
   const forgeArea = tab === 4 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
+  const alchemyArea = tab === 5 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
 
   const bh = UI.compact ? 30 : 32 * s;
   const inner = UI.compact ? 7 : 10 * s;
@@ -151,7 +156,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const rg = UI.compact ? 5 : 7 * s;
   const rh = (train.h - headH - inner - rg * (TRAIN_PER_PAGE - 1)) / TRAIN_PER_PAGE;
   const rows = trainKeys.map((_, i) => ({ x: train.x + inner, y: train.y + headH + i * (rh + rg), w: train.w - inner * 2, h: rh }));
-  return { s, tabBtns, ids, cards, ups, harvest, matPanel, forgeArea, train, trainPrev, trainNext, trainKeys, rows };
+  return { s, tabBtns, ids, cards, ups, harvest, matPanel, forgeArea, alchemyArea, train, trainPrev, trainNext, trainKeys, rows };
 }
 
 interface ForgeSubLayout {
@@ -720,6 +725,213 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   button(ctx, F.infuseBtn, iBtnLab, { s, kind: !signedIn ? 'ghost' : canInfuse ? 'primary' : 'normal', disabled: signedIn && !canInfuse, size: 11 });
 }
 
+interface AlchemyLayout {
+  listRect: Rect;
+  rows: Rect[];
+  detailRect: Rect;
+  ruleBox: Rect;
+  costBox: Rect;
+  craftBtn: Rect;
+}
+
+function alchemyLayout(area: Rect, s: number): AlchemyLayout {
+  const pad = UI.compact ? 6 : 10 * s;
+  const listW = Math.round(area.w * (UI.compact ? 0.42 : 0.41));
+  const listRect: Rect = { x: area.x, y: area.y, w: listW, h: area.h };
+  const detailRect: Rect = { x: area.x + listW + pad, y: area.y, w: area.w - listW - pad, h: area.h };
+  const rowGap = UI.compact ? 6 : 10 * s;
+  const headH = UI.compact ? 28 : 34 * s;
+  const availH = Math.max(96, listRect.h - headH - 12);
+  const rowH = Math.floor((availH - rowGap * (VOID_POUCH_RECIPES.length - 1)) / VOID_POUCH_RECIPES.length);
+  const rows: Rect[] = VOID_POUCH_RECIPES.map((_, i) => ({
+    x: listRect.x + 8,
+    y: listRect.y + headH + i * (rowH + rowGap),
+    w: listRect.w - 16,
+    h: rowH,
+  }));
+  const dPad = UI.compact ? 8 : 12 * s;
+  const iconHeadH = UI.compact ? 68 : 88 * s;
+  const bodyTop = detailRect.y + dPad + iconHeadH + 6;
+  const btnH = UI.compact ? Math.max(36, MIN_TOUCH - 4) : Math.round(42 * s);
+  const craftBtn: Rect = { x: detailRect.x + dPad, y: detailRect.y + detailRect.h - dPad - btnH, w: detailRect.w - dPad * 2, h: btnH };
+  const bodyH = Math.max(90, craftBtn.y - 8 - bodyTop);
+  const boxGap = UI.compact ? 6 : 10 * s;
+  const ruleH = Math.floor((bodyH - boxGap) * 0.52);
+  const costH = bodyH - boxGap - ruleH;
+  const ruleBox: Rect = { x: detailRect.x + dPad, y: bodyTop, w: detailRect.w - dPad * 2, h: ruleH };
+  const costBox: Rect = { x: detailRect.x + dPad, y: ruleBox.y + ruleH + boxGap, w: detailRect.w - dPad * 2, h: costH };
+  return { listRect, rows, detailRect, ruleBox, costBox, craftBtn };
+}
+
+function selectedVoidPouch(selId?: VoidPouchId): VoidPouchRecipe {
+  return (selId !== undefined ? voidPouchOf(selId) : null) ?? VOID_POUCH_RECIPES[0];
+}
+
+function drawAlchemyPanel(ctx: CanvasRenderingContext2D, area: Rect, info: HideoutInfo, s: number): void {
+  const A = alchemyLayout(area, s);
+  const alchLv = info.hideout.alchemy ?? 0;
+  const signedIn = info.signedIn !== false;
+  const sel = selectedVoidPouch(info.alchemySel);
+
+  // 왼쪽: 공허 주머니 3종 목록
+  panel(ctx, A.listRect, { tone: 'raised', accent: 'rgba(184,132,255,0.6)', s });
+  txt(
+    ctx,
+    fit(ctx, `공허 주머니 제작 · 연금술 작업대 Lv ${alchLv}`, A.listRect.w - 16, (UI.compact ? 11.5 : 13.5) * s, true, true, 16),
+    A.listRect.x + 10,
+    A.listRect.y + (UI.compact ? 7 : 9 * s),
+    (UI.compact ? 11.5 : 13.5) * s,
+    '#d8b4ff',
+    { bold: true, title: true, maxPx: 16 },
+  );
+  VOID_POUCH_RECIPES.forEach((rec, i) => {
+    const r = A.rows[i];
+    const unlocked = alchLv >= rec.alchemyReq;
+    const craftable = canCraftVoidPouch(rec, info.gold, info.mats, alchLv);
+    rowPlate(ctx, r, { selected: rec.id === sel.id, accent: rec.color, dim: !unlocked });
+    const isz = Math.max(28, Math.min(r.h - 10, (UI.compact ? 42 : 52) * s));
+    const ic: Rect = { x: r.x + 8, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    ctx.save();
+    ctx.fillStyle = 'rgba(20,12,30,0.85)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 5);
+    ctx.fill();
+    drawItemIcon(ctx, ic, rec.id, false, 3);
+    ctx.strokeStyle = rec.color;
+    ctx.lineWidth = 1.2;
+    roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 5);
+    ctx.stroke();
+    ctx.restore();
+    const tx = ic.x + ic.w + 10;
+    const tagW = 84 * s;
+    const maxW = Math.max(40, r.x + r.w - tagW - tx);
+    txt(
+      ctx,
+      fit(ctx, `${rec.name} (${rec.w}×${rec.h})`, maxW, (UI.compact ? 12 : 13.5) * s, true, false, 16),
+      tx,
+      r.y + r.h * 0.34,
+      (UI.compact ? 12 : 13.5) * s,
+      rec.color,
+      { bold: true, baseline: 'middle', maxPx: 16 },
+    );
+    txt(
+      ctx,
+      fit(ctx, rec.capLabel, maxW, (UI.compact ? 9.5 : 11) * s, false, false, 13),
+      tx,
+      r.y + r.h * 0.7,
+      (UI.compact ? 9.5 : 11) * s,
+      T.textSub,
+      { baseline: 'middle', maxPx: 13 },
+    );
+    const statusTxt = !unlocked ? `[잠금] 연금 Lv${rec.alchemyReq}` : craftable ? '제작 가능' : `${rec.gold}G`;
+    const statusCol = !unlocked ? '#ffb88a' : craftable ? '#72f0a8' : T.textDim;
+    txt(ctx, statusTxt, r.x + r.w - 8, r.y + r.h / 2 + 0.5, (UI.compact ? 10 : 11) * s, statusCol, {
+      align: 'right',
+      bold: true,
+      baseline: 'middle',
+      maxPx: 13,
+    });
+  });
+
+  // 오른쪽: 선택 공허 주머니 상세 & 제작 버튼
+  panel(ctx, A.detailRect, { tone: 'raised', accent: sel.color, s });
+  const dPad = UI.compact ? 8 : 12 * s;
+  const isz = UI.compact ? 58 : Math.round(76 * s);
+  const ic: Rect = { x: A.detailRect.x + dPad, y: A.detailRect.y + dPad, w: isz, h: isz };
+  ctx.save();
+  ctx.fillStyle = 'rgba(20,12,30,0.92)';
+  roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
+  ctx.fill();
+  drawItemIcon(ctx, ic, sel.id, false, 4);
+  ctx.strokeStyle = sel.color;
+  ctx.lineWidth = 1.8;
+  roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 6);
+  ctx.stroke();
+  ctx.restore();
+
+  const tx = ic.x + ic.w + 10 * s;
+  const tw = Math.max(80, A.detailRect.x + A.detailRect.w - dPad - tx);
+  txt(
+    ctx,
+    fit(ctx, `[${RARITY_LABEL[sel.rarity]}] ${sel.name}`, tw, (UI.compact ? 13.5 : 16.5) * s, true, true, 19),
+    tx,
+    ic.y + 1,
+    (UI.compact ? 13.5 : 16.5) * s,
+    sel.color,
+    { bold: true, title: true, maxPx: 19 },
+  );
+  const subY = ic.y + fontPx((UI.compact ? 13.5 : 16.5) * s, 19) + 4 * s;
+  drawLineBlock(
+    ctx,
+    [`가방 크기 ${sel.w}×${sel.h}칸 · ${sel.capLabel}`, sel.desc],
+    { x: tx, y: subY, w: tw, h: Math.max(24, ic.y + ic.h - subY) },
+    (UI.compact ? 10 : 11.2) * s,
+    { first: T.text, rest: T.textSub, boldFirst: true },
+  );
+
+  // ① 공허 보존 규칙 카드
+  panel(ctx, A.ruleBox, { tone: 'inset', accent: sel.color, corners: false, s });
+  const tPad = 9 * s;
+  const reqMet = alchLv >= sel.alchemyReq;
+  drawLineBlock(
+    ctx,
+    [
+      '◆ 공허 주머니 작동 규칙',
+      '· 던전 탐험 중 가방·상자 아이템을 주머니 위로 끌어다 놓거나 상세창 [공허 봉인]으로 1개 봉인',
+      '· 사망 시: 주머니는 소멸하지만 봉인된 아이템은 창고로 자동 보존된다 (빈 주머니는 소실)',
+      '· 탈출 시: 봉인 아이템은 창고로 자동 보관되고 공허 주머니는 빈 상태로 유지되어 재사용 가능',
+      `해금 조건: 은신처 「연금술 작업대」 Lv ${sel.alchemyReq} 이상 (현재 Lv ${alchLv})`,
+    ],
+    { x: A.ruleBox.x + tPad, y: A.ruleBox.y + 6 * s, w: A.ruleBox.w - tPad * 2, h: A.ruleBox.h - 10 * s },
+    (UI.compact ? 10 : 11.2) * s,
+    {
+      first: sel.color,
+      rest: T.text,
+      star: sel.color,
+      tail: 1,
+      tailColor: reqMet ? '#72f0a8' : '#ffb88a',
+      boldFirst: true,
+    },
+  );
+
+  // ② 제작 비용 & 보유 재료 카드
+  panel(ctx, A.costBox, { tone: 'inset', accent: 'rgba(201,160,82,0.5)', corners: false, s });
+  let cy = A.costBox.y + 7 * s;
+  txt(ctx, '제작 비용 및 필요 재료 (창고 + 가방 합산)', A.costBox.x + tPad, cy, (UI.compact ? 11 : 12.5) * s, T.goldHi, { bold: true, maxPx: 14.5 });
+  cy += fontPx((UI.compact ? 11 : 12.5) * s, 14.5) + 5 * s;
+  const costParts: { t: string; ok: boolean }[] = [{ t: `${sel.gold.toLocaleString('ko-KR')}G`, ok: info.gold >= sel.gold }];
+  for (const [m, need] of Object.entries(sel.mats)) {
+    const have = info.mats[m] ?? 0;
+    costParts.push({ t: `${ITEM_BASES[m]?.name ?? m} ${have}/${need}`, ok: have >= (need ?? 0) });
+  }
+  let cx = A.costBox.x + tPad;
+  const cFs = (UI.compact ? 10.5 : 12) * s;
+  const cLh = fontPx(cFs, 14) + 5 * s;
+  ctx.font = font(cFs, true, false, 14);
+  for (const p of costParts) {
+    const str = `${p.t}  `;
+    const pw = ctx.measureText(str).width;
+    if (cx > A.costBox.x + tPad && cx + pw > A.costBox.x + A.costBox.w - tPad) {
+      cx = A.costBox.x + tPad;
+      cy += cLh;
+    }
+    if (cy + fontPx(cFs, 14) > A.costBox.y + A.costBox.h - 4) break;
+    txt(ctx, str, cx, cy, cFs, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: 14 });
+    ctx.font = font(cFs, true, false, 14);
+    cx += pw;
+  }
+
+  const guestLocked = !signedIn && sel.alchemyReq > GUEST_FACILITY_MAX;
+  const craftable = canCraftVoidPouch(sel, info.gold, info.mats, alchLv);
+  const btnLab = guestLocked
+    ? `[잠금] Google 로그인 해금 (연금술 Lv ${sel.alchemyReq})`
+    : !reqMet
+      ? `[잠금] 연금술 작업대 Lv ${sel.alchemyReq} 필요 (현재 Lv ${alchLv})`
+      : craftable
+        ? `${sel.name} 제작 (${sel.gold.toLocaleString('ko-KR')}G)`
+        : `재료·골드 부족 (${sel.gold.toLocaleString('ko-KR')}G)`;
+  button(ctx, A.craftBtn, btnLab, { s, kind: guestLocked ? 'ghost' : craftable ? 'primary' : 'normal', disabled: !guestLocked && !craftable, size: 12.5 });
+}
+
 export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number, info: HideoutInfo, tab: HideoutTab = 0, trainPage = 0): void {
   const H = hideoutLayout(w, h, tab, trainPage);
   const s = H.s;
@@ -729,11 +941,16 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const ready1 = COMBAT_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
   const ready2 = UTILITY_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
   const readyCraft = FORGE_CRAFT_RECIPES.filter((r) => canCraftForgeRecipe(r, info.gold, info.mats, info.hideout.anvil ?? 0)).length;
-  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '대장간'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '대장간'];
-  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 11 : 12, badges: [ready0, ready1, ready2, 0, readyCraft] });
+  const readyAlchemy = VOID_POUCH_RECIPES.filter((r) => canCraftVoidPouch(r, info.gold, info.mats, info.hideout.alchemy ?? 0)).length;
+  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '대장간', '연금술'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '대장간', '연금술'];
+  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 10.5 : 11.5, badges: [ready0, ready1, ready2, 0, readyCraft, readyAlchemy] });
 
   if (H.forgeArea !== null) {
     drawForgePanel(ctx, H.forgeArea, info, s);
+    return;
+  }
+  if (H.alchemyArea !== null) {
+    drawAlchemyPanel(ctx, H.alchemyArea, info, s);
     return;
   }
 
@@ -882,6 +1099,8 @@ export type HideoutHit =
   | { kind: 'forgeCraftSel'; baseId: string }
   | { kind: 'forgeCraftPage'; page: number }
   | { kind: 'forgeCraftDo'; baseId: string }
+  | { kind: 'alchemySel'; id: VoidPouchId }
+  | { kind: 'alchemyCraftDo'; id: VoidPouchId }
   | null;
 
 export function hitHideout(
@@ -891,11 +1110,20 @@ export function hitHideout(
   y: number,
   tab: HideoutTab = 0,
   trainPage = 0,
-  info?: Pick<HideoutInfo, 'equipment' | 'stash' | 'forgeUi'>,
+  info?: Pick<HideoutInfo, 'equipment' | 'stash' | 'forgeUi' | 'alchemySel'>,
 ): HideoutHit {
   const H = hideoutLayout(w, h, tab, trainPage);
   for (let i = 0; i < H.tabBtns.length; i++) {
     if (inRect(H.tabBtns[i], x, y)) return { kind: 'tab', tab: i as HideoutTab };
+  }
+  if (H.alchemyArea !== null) {
+    const A = alchemyLayout(H.alchemyArea, H.s);
+    for (let i = 0; i < VOID_POUCH_RECIPES.length; i++) {
+      if (inRect(A.rows[i], x, y)) return { kind: 'alchemySel', id: VOID_POUCH_RECIPES[i].id };
+    }
+    const sel = selectedVoidPouch(info?.alchemySel);
+    if (inRect(A.craftBtn, x, y)) return { kind: 'alchemyCraftDo', id: sel.id };
+    return null;
   }
   if (H.forgeArea !== null) {
     const sub = forgeSubLayout(H.forgeArea, H.s);
