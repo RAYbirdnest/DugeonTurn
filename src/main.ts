@@ -90,6 +90,7 @@ import { chatInputRect } from './render/social';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
 import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, gradeRangerComplete, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
+import { isMeleeAttackAction, meleeAttackDown, meleeAttackUp, resolveMeleeAttackAction, syncMeleeAttackState, type MeleeAttackState } from './render/meleeAttack';
 import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, gradeMeleeComplete, isMeleePatternDefense, meleeDefenseArena, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeActionResult, type MeleeDefenseState } from './render/meleeDefense';
 import { createTrainingStats, drawClassTutorial, drawLobbyTutorial, drawTrainingHud, hitClassTutorial, hitLobbyTutorial, hitTrainingHud, LOBBY_TUTORIAL_STEPS, TUTORIAL_STEPS, type ClassTutorialState, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
@@ -547,6 +548,9 @@ let pendulum: { pointerId: number; checkId: number; beatIdx: number; pivotX: num
 let rangedDodge: RangedDodgeState | null = null;
 /** 레인저 전용 순수 패턴 수행 요격 상태 (리듬게임 삭제) */
 let rangerIntercept: RangerInterceptState | null = null;
+/** 근거리 3직업 전용 공격 기믹 상태 (전사 검기 링 · 바바리안 차지 스위트스팟 · 도적 급소 2탭) */
+let meleeAttackAction: HeroAction | null = null;
+let meleeAttack: MeleeAttackState | null = null;
 /** 근거리 3직업 전용 수행형 방어 상태 (전사 방패 박스 · 바바리안 가로베기 · 도적 그림자 스텝) */
 let meleeDefense: MeleeDefenseState | null = null;
 
@@ -571,6 +575,8 @@ function resetCombatUiState(clearPopups = true): void {
   pendulum = null;
   rangedDodge = null;
   rangerIntercept = null;
+  meleeAttackAction = null;
+  meleeAttack = null;
   meleeDefense = null;
   pressedAction = null;
   swipe = null;
@@ -1775,6 +1781,13 @@ function syncJudge(dtMs = 16): void {
     if (spellSelectedAction !== null) spellSelectedAction = null;
     if (spellDraw !== null) spellDraw = null;
   }
+  const mAct = resolveMeleeAttackAction(state, meleeAttackAction);
+  if (mAct === null) {
+    if (meleeAttackAction !== null) meleeAttackAction = null;
+    if (meleeAttack !== null) meleeAttack = null;
+  } else {
+    meleeAttack = syncMeleeAttackState(meleeAttack, state, mAct, performance.now());
+  }
   if (warriorCharge !== null) {
     if (!groggyReady() || state.hero.classId !== 'warrior') {
       warriorCharge = null;
@@ -2130,8 +2143,26 @@ function heroAction(index: number, fromKey = false): void {
     }
     return;
   }
+  if (!fromKey && isMeleeAttackAction(state, action) && state.encounter !== null) {
+    const curAct = resolveMeleeAttackAction(state, meleeAttackAction);
+    if (curAct === action) {
+      meleeAttackAction = null;
+      meleeAttack = null;
+      pending.push({ kind: 'act', action });
+      haptic('tap');
+    } else if (curAct !== null) {
+      meleeAttackAction = action;
+      meleeAttack = syncMeleeAttackState(null, state, action, now);
+      haptic('tap');
+    } else {
+      pending.push({ kind: 'act', action });
+    }
+    return;
+  }
   spellSelectedAction = null;
   spellDraw = null;
+  meleeAttackAction = null;
+  meleeAttack = null;
   pending.push({ kind: 'act', action });
 }
 
@@ -2140,6 +2171,8 @@ function heroStepMove(action: 'approach' | 'retreatStep'): void {
   if (state.phase !== 'combat') return;
   spellSelectedAction = null;
   spellDraw = null;
+  meleeAttackAction = null;
+  meleeAttack = null;
   pending.push({ kind: 'act', action });
 }
 
@@ -3811,6 +3844,21 @@ canvas.addEventListener('pointerdown', (e) => {
         return;
       }
     }
+    const mAct = resolveMeleeAttackAction(state, meleeAttackAction);
+    if (mAct !== null) {
+      const now = performance.now();
+      meleeAttack = syncMeleeAttackState(meleeAttack, state, mAct, now);
+      const res = meleeAttackDown(meleeAttack, cssW, cssH, x, y, e.pointerId, now);
+      if (res.handled) {
+        if (res.haptic !== undefined) haptic(res.haptic);
+        if (res.completed === true && res.action !== undefined) {
+          meleeAttackAction = null;
+          meleeAttack = null;
+          pending.push({ kind: 'act', action: res.action, meleeScore: res.score });
+        }
+        return;
+      }
+    }
     const aim = rangerAimTarget(cssW, cssH, state, performance.now());
     if (aim !== null) {
       const dist = Math.hypot(x - aim.cx, y - aim.cy);
@@ -4150,6 +4198,17 @@ const releasePointer = (e: PointerEvent): void => {
     } else if (cur.litCount > 0 && cur.litCount < cur.spec.nodes.length) {
       spellFeedback = { text: `1→${cur.spec.nodes.length}번 별을 끝까지 한 붓으로 이어주세요!`, color: '#ffb08a', until: performance.now() + 950 };
       haptic('tap');
+    }
+  }
+  if (meleeAttack !== null && meleeAttack.chargePointerId === e.pointerId) {
+    const res = meleeAttackUp(meleeAttack, e.pointerId, performance.now());
+    if (res.handled) {
+      if (res.haptic !== undefined) haptic(res.haptic);
+      if (res.completed === true && res.action !== undefined) {
+        meleeAttackAction = null;
+        meleeAttack = null;
+        pending.push({ kind: 'act', action: res.action, meleeScore: res.score });
+      }
     }
   }
   if (warriorCharge !== null && e.pointerId === warriorCharge.pointerId) {
@@ -4865,6 +4924,8 @@ function frame(now: number): void {
       pendulumOffset: pendulum !== null ? pendulum.offsetX : 0,
       rangedDodge,
       rangerIntercept,
+      meleeAttack,
+      meleeAttackAction,
       meleeDefense,
       defenseWindowless: isDefenseWindowless(),
     });
@@ -6833,6 +6894,7 @@ window.addEventListener('blur', () => {
   pendulum = null;
   spellDraw = null;
   warriorCharge = null;
+  if (meleeAttack !== null) meleeAttack.chargePointerId = null;
   if (meleeDefense !== null && meleeDefense.pointerId !== null) meleeDefenseUp(meleeDefense, meleeDefense.pointerId);
   if (rangedDodge !== null) rangedDodge.pointerId = null;
   slashEnd();

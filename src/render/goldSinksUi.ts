@@ -157,7 +157,7 @@ interface WorkshopLayout {
 /** 상인 탭 내 확장된 「서비스」 영역(body) 기준 공용 레이아웃 (그리기·클릭 판정 공유) */
 function serviceBodyLayout(body: Rect, s: number): WorkshopLayout {
   // ① 옵션 재감정 레이아웃 (좌 목록 · 우 상세)
-  const listW = Math.round(body.w * (UI.compact ? 0.44 : 0.43));
+  const listW = Math.round(body.w * (UI.compact ? 0.46 : 0.43));
   const listRect: Rect = { x: body.x, y: body.y, w: listW, h: body.h };
   const detailRect: Rect = { x: body.x + listW + 10, y: body.y, w: body.w - listW - 10, h: body.h };
   const pgH = UI.compact ? 26 : Math.round(30 * s);
@@ -668,7 +668,7 @@ function drawChestGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, w
 
 /** 단계별 빛줄기 승급 개봉 이펙트 오버레이 (흔함 → 최종 등급까지 빛줄기·진동 고조 후 폭발 공개) */
 export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, anim: CrateRevealAnim, now: number): void {
-  const s = UI.compact ? 1 : Math.max(0.9, Math.min(1.25, Math.min(w / 1180, h / 680)));
+  const s = UI.compact ? 1 : Math.max(0.88, Math.min(1.12, Math.min(w / 1180, h / 680)));
   const totalBuild = anim.stages.length * STAGE_MS;
   const elapsed = anim.skipped ? totalBuild + 180 : Math.max(0, now - anim.startedAt);
   const revealed = elapsed >= totalBuild;

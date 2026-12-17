@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 32310f8 (v0.85). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 33개 · 24107줄
+# neon-context-02-render.txt · 코드 기준 커밋 cb793b9 (v0.86). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 34개 · 24670줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -329,7 +329,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3566줄) =====
+===== FILE: src/render/combat.ts (3584줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -350,6 +350,7 @@ import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getHitZoom, getScreenShake } from './slash';
 import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
 import { drawRangerInterceptOverlay, isRangerPatternDefense, type RangerInterceptState } from './rangerDefense';
+import { drawMeleeAttackOverlay, resolveMeleeAttackAction, type MeleeAttackState } from './meleeAttack';
 import { drawMeleeDefenseOverlay, isMeleePatternDefense, type MeleeDefenseState } from './meleeDefense';
 import { drawTrainingDummy } from './tutorial';
 import { drawSpellCircle, resolveSpellAction, SPELL_RUNE_GLYPH, type SpellGuideView } from './spellCircle';
@@ -411,6 +412,10 @@ export interface CombatView {
   rangedDodge?: RangedDodgeState | null;
   /** 레인저 전용 순수 패턴 수행 요격 상태 (리듬게임 완전 삭제) */
   rangerIntercept?: RangerInterceptState | null;
+  /** 근거리 3직업 전용 공격 기믹 상태 (전사 검기 링 · 바바리안 차지 스위트스팟 · 도적 급소 2탭) */
+  meleeAttack?: MeleeAttackState | null;
+  /** 근거리 3직업 전용 공격 기믹 선택 행동 */
+  meleeAttackAction?: HeroAction | null;
   /** 근거리 3직업 전용 수행형 방어 상태 (전사 방패 박스 · 바바리안 가로베기 · 도적 그림자 스텝) */
   meleeDefense?: MeleeDefenseState | null;
   /** 실전 던전 노-윈도우 방어 모드 (true: 어두운 창 제거·넓은 영역 전개 · false: 튜토리얼/훈련장 기존 창 유지) */
@@ -515,6 +520,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawGroggyOverlay(ctx, L, w, h, state, enc, view);
   drawRangerAimOverlay(ctx, L, w, h, state, view);
   drawSpellCircle(ctx, L, w, h, state, now, view.spellGuide ?? null);
+  drawMeleeAttackOverlay(ctx, L, w, h, state, view.meleeAttack ?? null, now);
   drawCheckEdge(ctx, w, h, state, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawResultBanner(ctx, L, state, view);
@@ -1773,13 +1779,21 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   };
   const isMageMagic = h.classId === 'mage' && w.dmgType === 'magic';
   const guidedAct = isMageMagic && ready ? resolveSpellAction(state, view.spellGuide?.selectedAction ?? null) : null;
+  const meleeAct = !isMageMagic && ready ? resolveMeleeAttackAction(state, view.meleeAttackAction ?? null) : null;
 
   actionOrder(h).forEach((act, i) => {
     const r = L.actions[i];
     const a = info[act];
     const usable = ready && a.ok;
     const isGuided = isMageMagic && usable && guidedAct === act;
-    const borderCol = isGuided ? `rgba(114,216,255,${0.7 + 0.3 * pulse})` : usable ? `rgba(255,210,74,${pulse})` : 'rgba(255,255,255,0.15)';
+    const isMeleeSel = !isMageMagic && usable && meleeAct === act;
+    const borderCol = isGuided
+      ? `rgba(114,216,255,${0.7 + 0.3 * pulse})`
+      : isMeleeSel
+        ? `rgba(255,232,126,${0.78 + 0.22 * pulse})`
+        : usable
+          ? `rgba(255,210,74,${pulse})`
+          : 'rgba(255,255,255,0.15)';
     panel(ctx, r, 0.82, borderCol);
     if (!ready) {
       ctx.fillStyle = 'rgba(90,160,255,0.18)';
@@ -1788,8 +1802,12 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     }
     if (usable) {
       ctx.save();
-      ctx.strokeStyle = isGuided ? `rgba(114,216,255,${0.75 + 0.25 * pulse})` : `rgba(255,210,74,${pulse})`;
-      ctx.lineWidth = isGuided ? 3.5 : 3;
+      ctx.strokeStyle = isGuided
+        ? `rgba(114,216,255,${0.75 + 0.25 * pulse})`
+        : isMeleeSel
+          ? `rgba(255,236,138,${0.82 + 0.18 * pulse})`
+          : `rgba(255,210,74,${pulse})`;
+      ctx.lineWidth = isGuided || isMeleeSel ? 3.5 : 3;
       ctx.strokeRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
       ctx.restore();
     }
@@ -1799,7 +1817,7 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     if (!a.ok) ctx.globalAlpha = 0.45;
     const tagMaxPx = Math.max(8, Math.floor(r.h * 0.19));
     const runeGlyph = isMageMagic && (act === 'basic' || act === 'classSkill' || act === 'weaponSkill' || act === 'classSkill2') ? `${SPELL_RUNE_GLYPH[act]} ` : '';
-    text(ctx, `${runeGlyph}${TAG[act]}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
+    text(ctx, `${runeGlyph}${TAG[act]}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff2aa' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
     const parts = a.label.split(' ');
     const fs = (UI.compact ? 13 : 12) * s;
     const nameMaxPx = Math.max(9, Math.floor(r.h * (parts.length > 1 ? 0.21 : 0.26)));
@@ -1807,9 +1825,9 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     const nameTop = r.y + Math.max(fontPx(9 * s, tagMaxPx) + 5 * s, r.h * (parts.length > 1 ? 0.26 : 0.34));
     parts.forEach((p, k) => text(ctx, fit(ctx, p, Math.max(8, r.w - 6), fs, true, false, nameMaxPx), r.x + r.w / 2, nameTop + k * (namePx + 2), fs, '#ece0c2', 'center', true, 'top', nameMaxPx));
     const noteMaxPx = Math.max(8, Math.floor(r.h * 0.2));
-    const noteLabel = isGuided ? '별자리 결속 · 재클릭 즉시' : a.note;
+    const noteLabel = isGuided ? '별자리 결속 · 재클릭 즉시' : isMeleeSel ? '기믹 120% · 재클릭 즉시' : a.note;
     const noteStr = fit(ctx, noteLabel, Math.max(8, r.w - 6), 9 * s, true, false, noteMaxPx);
-    text(ctx, noteStr, r.x + r.w / 2, r.y + r.h - fontPx(9 * s, noteMaxPx) - 3 * s, 9 * s, isGuided ? '#72d8ff' : a.ok ? (a.color ?? '#f6dc96') : '#ff9a9a', 'center', true, 'top', noteMaxPx);
+    text(ctx, noteStr, r.x + r.w / 2, r.y + r.h - fontPx(9 * s, noteMaxPx) - 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff0a0' : a.ok ? (a.color ?? '#f6dc96') : '#ff9a9a', 'center', true, 'top', noteMaxPx);
     ctx.restore();
     const cd = cds[act];
     if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);
@@ -4384,7 +4402,7 @@ interface WorkshopLayout {
 /** 상인 탭 내 확장된 「서비스」 영역(body) 기준 공용 레이아웃 (그리기·클릭 판정 공유) */
 function serviceBodyLayout(body: Rect, s: number): WorkshopLayout {
   // ① 옵션 재감정 레이아웃 (좌 목록 · 우 상세)
-  const listW = Math.round(body.w * (UI.compact ? 0.44 : 0.43));
+  const listW = Math.round(body.w * (UI.compact ? 0.46 : 0.43));
   const listRect: Rect = { x: body.x, y: body.y, w: listW, h: body.h };
   const detailRect: Rect = { x: body.x + listW + 10, y: body.y, w: body.w - listW - 10, h: body.h };
   const pgH = UI.compact ? 26 : Math.round(30 * s);
@@ -4895,7 +4913,7 @@ function drawChestGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, w
 
 /** 단계별 빛줄기 승급 개봉 이펙트 오버레이 (흔함 → 최종 등급까지 빛줄기·진동 고조 후 폭발 공개) */
 export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, anim: CrateRevealAnim, now: number): void {
-  const s = UI.compact ? 1 : Math.max(0.9, Math.min(1.25, Math.min(w / 1180, h / 680)));
+  const s = UI.compact ? 1 : Math.max(0.88, Math.min(1.12, Math.min(w / 1180, h / 680)));
   const totalBuild = anim.stages.length * STAGE_MS;
   const elapsed = anim.skipped ? totalBuild + 180 : Math.max(0, now - anim.startedAt);
   const revealed = elapsed >= totalBuild;
@@ -5037,7 +5055,7 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
 }
 
 
-===== FILE: src/render/hideout.ts (950줄) =====
+===== FILE: src/render/hideout.ts (952줄) =====
 // 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료 | 대장간]), 오른쪽은 훈련 스킬 10종(2페이지).
 import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
@@ -5145,16 +5163,18 @@ function idsForTab(tab: HideoutTab): readonly FacilityId[] {
 function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number): HL {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
+  const stageW = UI.compact ? w : Math.min(w, Math.round(1400 * s));
+  const ox = UI.compact ? 0 : Math.round((w - stageW) / 2);
   const pad = UI.compact ? 8 : 16 * s;
   const gap = UI.compact ? 6 : 10 * s;
   const top = L.top + (UI.compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const trainW = UI.compact ? Math.max(226, w * 0.35) : Math.min(420 * s, w * 0.35);
-  const leftW = w - pad * 3 - trainW;
+  const trainW = UI.compact ? Math.max(226, stageW * 0.35) : Math.min(410 * s, stageW * 0.34);
+  const leftW = stageW - pad * 3 - trainW;
   const tabH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34 * s;
   const tabGap = UI.compact ? 3 : 5 * s;
   const tabW = (leftW - tabGap * 4) / 5;
-  const tabBtns: Rect[] = [0, 1, 2, 3, 4].map((i) => ({ x: pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
+  const tabBtns: Rect[] = [0, 1, 2, 3, 4].map((i) => ({ x: ox + pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
   const gridY = top + tabH + (UI.compact ? 6 : 8 * s);
   const gridH = availH - tabH - (UI.compact ? 6 : 8 * s);
 
@@ -5163,9 +5183,9 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const rowsCnt = 2;
   const cw = (leftW - gap * (cols - 1)) / cols;
   const ch = (gridH - gap * (rowsCnt - 1)) / rowsCnt;
-  const cards = ids.map((_, i) => ({ x: pad + (i % cols) * (cw + gap), y: gridY + Math.floor(i / cols) * (ch + gap), w: cw, h: ch }));
-  const matPanel = tab === 3 ? { x: pad, y: gridY, w: leftW, h: gridH } : null;
-  const forgeArea = tab === 4 ? { x: pad, y: gridY, w: w - pad * 2, h: gridH } : null;
+  const cards = ids.map((_, i) => ({ x: ox + pad + (i % cols) * (cw + gap), y: gridY + Math.floor(i / cols) * (ch + gap), w: cw, h: ch }));
+  const matPanel = tab === 3 ? { x: ox + pad, y: gridY, w: leftW, h: gridH } : null;
+  const forgeArea = tab === 4 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
 
   const bh = UI.compact ? 30 : 32 * s;
   const inner = UI.compact ? 7 : 10 * s;
@@ -5177,7 +5197,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const herbIdx = ids.indexOf('herb');
   const harvest = herbIdx >= 0 ? { x: cards[herbIdx].x + inner, y: cards[herbIdx].y + cards[herbIdx].h - bh - inner, w: (cards[herbIdx].w - inner * 3) / 2, h: bh } : null;
 
-  const train = { x: pad * 2 + leftW, y: top, w: trainW, h: availH };
+  const train = { x: ox + pad * 2 + leftW, y: top, w: trainW, h: availH };
   const headH = UI.compact ? 44 : 54 * s;
   const pgW = UI.compact ? 28 : 30 * s;
   const pgH = UI.compact ? 24 : 26 * s;
@@ -6082,7 +6102,7 @@ export function getInfernoImageDim(key: InfernoAssetKey): HTMLCanvasElement | nu
 }
 
 
-===== FILE: src/render/inventory.ts (1971줄) =====
+===== FILE: src/render/inventory.ts (1974줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -6409,20 +6429,23 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip',
 export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' = 'bag', dims: readonly [number, number] = [BAG_COLS, BAG_ROWS]): InvLayout {
   if (UI.compact) return compactLayout(w, h, top, view, dims);
   const [bc, br] = dims;
-  const s = Math.max(0.55, Math.min(1.15, Math.min(w / 1180, (h - top) / 700)));
+  const s = Math.max(0.55, Math.min(1.08, Math.min(w / 1180, (h - top) / 700)));
+  const stageW = Math.min(w, Math.round(1420 * s));
+  const ox = Math.round((w - stageW) / 2);
+  const stageR = ox + stageW;
   const pad = 14 * s;
   const headerH = 36 * s;
   const cy = top + pad + headerH;
-  const container = { x: pad, y: cy, w: 300 * s, h: h - pad - cy };
+  const container = { x: ox + pad, y: cy, w: 308 * s, h: h - pad - cy };
   const midX = container.x + container.w + pad * 1.5;
   // 큰 가방은 칸을 줄여서 오른쪽 장비 칸(최소 220)과 아래 상세 칸을 남긴다
   const detailTop = h - pad - 150 * s;
-  const cell = Math.min(46 * s, (w - pad - midX - pad * 1.5 - 220 * s) / bc, (detailTop - (cy + 22 * s) - 34 * s - 8 * s) / (br + POCKET_ROWS));
+  const cell = Math.min(46 * s, (stageR - pad - midX - pad * 1.5 - 220 * s) / bc, (detailTop - (cy + 22 * s) - 34 * s - 8 * s) / (br + POCKET_ROWS));
   const bag = { x: midX, y: cy + 22 * s, w: cell * bc, h: cell * br };
   const pocket = { x: midX, y: bag.y + bag.h + 34 * s, w: cell * POCKET_COLS, h: cell * POCKET_ROWS };
   const rightX = bag.x + bag.w + pad * 1.5;
-  const rightW = Math.max(220 * s, w - pad - rightX);
-  const detail = { x: midX, y: h - pad - 148 * s, w: w - pad - midX, h: 148 * s };
+  const rightW = Math.max(220 * s, stageR - pad - rightX);
+  const detail = { x: midX, y: h - pad - 148 * s, w: stageR - pad - midX, h: 148 * s };
   const slotW = (rightW - 8 * s) / 2;
   const y0 = cy + 22 * s;
   const slotGapY = 5 * s;
@@ -6464,7 +6487,7 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
     tabEquip: null,
     popupClose: null,
     summary: null,
-    close: { x: w - pad - 46 * s, y: top + pad, w: 46 * s, h: 32 * s },
+    close: { x: stageR - pad - 46 * s, y: top + pad, w: 46 * s, h: 32 * s },
     container,
     takeAll: { x: container.x + container.w - 118 * s, y: container.y + 6 * s, w: 110 * s, h: 28 * s },
     sort: { x: container.x + container.w - 118 * s - 98 * s, y: container.y + 6 * s, w: 92 * s, h: 28 * s },
@@ -8767,7 +8790,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2317줄) =====
+===== FILE: src/render/lobby.ts (2338줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -8815,7 +8838,14 @@ export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'hideout', 'mer
 const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '직업·퍽·스킬', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
 
 function scaleOf(w: number, h: number): number {
-  return Math.max(0.55, Math.min(1.15, Math.min(w / 1180, h / 700)));
+  return Math.max(0.55, Math.min(1.08, Math.min(w / 1180, h / 700)));
+}
+
+/** PC 와이드 해상도에서 화면이 좌우 끝으로 과도하게 벌어지지 않도록 중앙 스테이지 영역을 계산한다 */
+function stageBounds(w: number, s: number, maxW = 1380): { ox: number; sw: number } {
+  if (UI.compact) return { ox: 0, sw: w };
+  const sw = Math.min(w, Math.round(maxW * s));
+  return { ox: Math.round((w - sw) / 2), sw };
 }
 
 // ---- 공통 테두리 ---------------------------------------------------------------
@@ -9317,22 +9347,23 @@ interface HomeLayout {
 function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false, signedIn = true): HomeLayout {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
+  const { ox, sw } = stageBounds(w, s, 1360);
   const pad = UI.compact ? 8 : 18 * s;
   const top = L.top + (UI.compact ? 8 : 18 * s);
   const availH = h - pad - top;
-  const sideW = UI.compact ? Math.max(150, Math.min(210, w * 0.25)) : Math.min(270 * s, w * 0.24);
+  const sideW = UI.compact ? Math.max(150, Math.min(210, sw * 0.25)) : Math.min(266 * s, sw * 0.245);
   const gap = UI.compact ? 6 : 12 * s;
   // 양쪽 아래는 채팅·소식 상자, 그 위에 메뉴 카드 3장
   const boxH = UI.compact ? Math.max(100, Math.min(140, availH * 0.36)) : Math.min(240 * s, Math.max(150 * s, availH * 0.36));
   const ch = Math.min(UI.compact ? 120 : 132 * s, (availH - boxH - gap * 3) / 3);
   const col = (x: number): Rect[] => [0, 1, 2].map((i) => ({ x, y: top + i * (ch + gap), w: sideW, h: ch }));
-  const left = col(pad);
-  const right = col(w - pad - sideW);
+  const left = col(ox + pad);
+  const right = col(ox + sw - pad - sideW);
   const boxY = top + 3 * (ch + gap);
-  const chat = { x: pad, y: boxY, w: sideW, h: top + availH - boxY };
-  const newsBox = { x: w - pad - sideW, y: boxY, w: sideW, h: top + availH - boxY };
-  const cx0 = pad + sideW + pad;
-  const center = { x: cx0, y: top, w: w - cx0 * 2, h: availH };
+  const chat = { x: ox + pad, y: boxY, w: sideW, h: top + availH - boxY };
+  const newsBox = { x: ox + sw - pad - sideW, y: boxY, w: sideW, h: top + availH - boxY };
+  const cx0 = ox + pad + sideW + pad;
+  const center = { x: cx0, y: top, w: ox + sw - pad - sideW - pad - cx0, h: availH };
   const totalW = Math.min(center.w - 16, UI.compact ? 286 : 360 * s);
   const eh = UI.compact ? 52 : 62 * s;
   const guest = party !== null && !party.amLeader;
@@ -9537,13 +9568,13 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
         title: '창고·장비',
         sub: info.signedIn
           ? `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`
-          : `창고 ${info.stashCount}/${GUEST_STASH_CAP} · 로그인 시 100칸`,
+          : `창고 ${info.stashCount}/${GUEST_STASH_CAP} · 로그인 확장`,
         icon: 'chest',
       },
       { key: 'hideout', title: '은신처', sub: info.hideoutLine, icon: 'camp' },
     ],
     right: [
-      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `◆ ${info.workshopNote}` : '거래·의뢰·재감정·보험·축복·상자', icon: 'coin' },
+      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `◆ ${info.workshopNote}` : '구매·의뢰 · 공방 서비스', icon: 'coin' },
       { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
       { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
     ],
@@ -9684,8 +9715,19 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
   ctx.beginPath();
   ctx.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
   ctx.clip();
-  txt(ctx, fit(ctx, c.title, maxW, ts, true, true, titleMax), tx, iy - titlePx * 0.42, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: titleMax });
-  txt(ctx, fit(ctx, c.sub, maxW, 11.5 * s, true, false, subMax), tx, iy + titlePx * 0.65, 11.5 * s, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
+  const subSize = 11.5 * s;
+  const subLines = r.h >= 66 * s ? wrap(ctx, c.sub, maxW, subSize, true, subMax).slice(0, 2) : [fit(ctx, c.sub, maxW, subSize, true, false, subMax)];
+  const subPx = fontPx(subSize, subMax);
+  const titleY = subLines.length > 1 ? iy - titlePx * 0.62 : iy - titlePx * 0.42;
+  txt(ctx, fit(ctx, c.title, maxW, ts, true, true, titleMax), tx, titleY, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: titleMax });
+  if (subLines.length > 1) {
+    const subTop = titleY + titlePx * 0.72;
+    subLines.forEach((ln, idx) => {
+      txt(ctx, fit(ctx, ln, maxW, subSize, true, false, subMax), tx, subTop + idx * (subPx + 2), subSize, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
+    });
+  } else {
+    txt(ctx, subLines[0] ?? '', tx, iy + titlePx * 0.65, subSize, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
+  }
   ctx.restore();
   if (badgeN > 0) badge(ctx, alignRight ? r.x + 16 : r.x + r.w - 16, r.y + 14, badgeN);
 }
@@ -10057,16 +10099,17 @@ interface ClassLayout {
 function classLayout(w: number, h: number): ClassLayout {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
+  const { ox, sw: stageW } = stageBounds(w, s, 1380);
   const pad = UI.compact ? 8 : 16 * s;
   const top = L.top + (UI.compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const listW = UI.compact ? Math.max(130, Math.min(190, w * 0.23)) : Math.min(250 * s, w * 0.22);
+  const listW = UI.compact ? Math.max(130, Math.min(190, stageW * 0.23)) : Math.min(250 * s, stageW * 0.22);
   const gap = UI.compact ? 4 : 8 * s;
   const n = CLASS_IDS.length;
   const ch = (availH - gap * (n - 1)) / n;
-  const list = CLASS_IDS.map((_, i) => ({ x: pad, y: top + i * (ch + gap), w: listW, h: ch }));
-  const dx = pad + listW + pad;
-  const detail = { x: dx, y: top, w: w - dx - pad, h: availH };
+  const list = CLASS_IDS.map((_, i) => ({ x: ox + pad, y: top + i * (ch + gap), w: listW, h: ch }));
+  const dx = ox + pad + listW + pad;
+  const detail = { x: dx, y: top, w: ox + stageW - dx - pad, h: availH };
   const inner = UI.compact ? 8 : 14 * s;
   const headH = UI.compact ? 84 : 118 * s;
   const head = { x: detail.x + inner, y: detail.y + (UI.compact ? 5 : 8 * s), w: detail.w - inner * 2, h: headH };
@@ -10375,27 +10418,28 @@ function merchLayout(w: number, h: number): MerchLayout {
   const L = lobbyLayout(w, h);
   const compact = UI.compact;
   const s = compact ? 1 : L.s;
+  const { ox, sw: stageW } = stageBounds(w, s, 1380);
   const pad = compact ? 8 : 14 * s;
   const top = L.top + (compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const cardsW = compact ? Math.max(152, Math.min(198, w * 0.22)) : 264 * s;
-  const questW = compact ? Math.max(204, Math.min(286, w * 0.31)) : 326 * s;
+  const cardsW = compact ? Math.max(152, Math.min(198, stageW * 0.22)) : 264 * s;
+  const questW = compact ? Math.max(204, Math.min(286, stageW * 0.31)) : 326 * s;
   const npcCount = MERCHANT_TAB_IDS.length;
   const gap = compact ? 4 : 6 * s;
   const ch = compact ? (availH - gap * (npcCount - 1)) / npcCount : Math.min(94 * s, (availH - gap * (npcCount - 1)) / npcCount);
-  const cards = MERCHANT_TAB_IDS.map((_, i) => ({ x: pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
-  const mx = pad + cardsW + pad;
-  const mw = w - mx - pad - questW - pad;
+  const cards = MERCHANT_TAB_IDS.map((_, i) => ({ x: ox + pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
+  const mx = ox + pad + cardsW + pad;
+  const mw = ox + stageW - mx - pad - questW - pad;
   const bh = compact ? MIN_TOUCH : 36 * s;
   const nav = compact ? 40 : 44 * s;
   const tabGap = compact ? 4 : 6;
   const maxTw = Math.floor((mw - nav * 2 - 48 * s - tabGap * 2) / 3);
   const tw = Math.max(compact ? 58 : 74 * s, Math.min(compact ? 78 : 98 * s, maxTw));
-  const svcTw = Math.max(compact ? 76 : 94 * s, Math.min(compact ? 94 : 118 * s, tw + (compact ? 14 : 18 * s)));
+  const svcTw = Math.max(compact ? 80 : 96 * s, Math.min(compact ? 98 : 120 * s, tw + (compact ? 18 : 20 * s)));
   const modeBuy = { x: mx, y: top, w: tw, h: bh };
   const modeSell = { x: mx + tw + tabGap, y: top, w: tw, h: bh };
   const modeService = { x: modeSell.x + tw + tabGap, y: top, w: svcTw, h: bh };
-  const fullW = w - mx - pad;
+  const fullW = ox + stageW - mx - pad;
   const bannerX = modeService.x + modeService.w + (compact ? 8 : 12 * s);
   const serviceBanner = { x: bannerX, y: top, w: Math.max(60, mx + fullW - bannerX), h: bh };
   const serviceArea = { x: mx, y: top + bh + 8, w: fullW, h: h - pad - (top + bh + 8) };
@@ -10408,7 +10452,7 @@ function merchLayout(w: number, h: number): MerchLayout {
   const extra = { x: detail.x + 10, y: action.y, w: compact ? 128 : 150 * s, h: abh };
   const list = { x: mx, y: top + bh + 8, w: mw, h: detail.y - 8 - (top + bh + 8) };
   const rowH = compact ? 46 : 42 * s;
-  const quest = { x: w - pad - questW, y: top, w: questW, h: availH };
+  const quest = { x: ox + stageW - pad - questW, y: top, w: questW, h: availH };
   const questBtn = { x: quest.x + 10, y: quest.y + quest.h - 10 - abh, w: quest.w - 20, h: abh };
   return { s, cards, modeBuy, modeSell, modeService, serviceBanner, serviceArea, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
 }
@@ -11187,6 +11231,521 @@ export function drawLobbyBg(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.restore();
   }
   return true;
+}
+
+
+===== FILE: src/render/meleeAttack.ts (513줄) =====
+// 근거리 3직업 전용 공격 손맛 기믹 (A안 · 내 차례 황금/공격 톤):
+// · 전사: 검기 수축 링 타이밍 클릭 (외곽 황금 링이 목표 원과 겹칠 때 탭 -> 120% + 방패 각인 +1)
+// · 바바리안: 차지 스위트스팟 떼기 (누른 채 게이지를 모아 황금 구간에서 떼기 -> 120% + 분노 +15)
+// · 도적: 급소 마크 2곳 빠른 탭 (황금 표적 2개를 연속 탭 -> 120% + 약점 표식 +1)
+// · 공통: 행동 버튼 1클릭=기믹 대상 전환, 재클릭 또는 단축키(Q/W/E/F)=90% 빠른 즉시 공격
+import { activeCheck } from '../judge';
+import { currentWeapon, heroActionInfo, heroReady } from '../sim/combat';
+import { CLASSES, SKILLS } from '../sim/data';
+import type { GameState, HeroAction } from '../sim/types';
+import { combatLayout, FONT, fontPx, UI, type CombatLayout } from './layout';
+import { fit, roundRect } from './theme';
+
+export type MeleeAttackAction = 'basic' | 'classSkill' | 'weaponSkill' | 'classSkill2';
+
+export interface MeleeAttackGeom {
+  cx: number;
+  cy: number;
+  r: number;
+}
+
+export interface RogueSpot {
+  x: number;
+  y: number;
+  r: number;
+  hit: boolean;
+}
+
+export interface MeleeAttackState {
+  classId: 'warrior' | 'barbarian' | 'rogue';
+  action: MeleeAttackAction;
+  /** 생성/전환 기준 시각(ms) */
+  startedAt: number;
+  /** 바바리안: 현재 누르고 있는 포인터 ID (미차징이면 null) */
+  chargePointerId: number | null;
+  /** 바바리안: 차징 시작 시각(ms) */
+  chargeStartAt: number;
+  /** 도적: 2개 급소 표적 (정규화 오프셋 -> 화면 좌표 계산에 사용) */
+  spots: { nx: number; ny: number; hit: boolean }[];
+  /** 도적: 첫 표적 적중 시각(ms) */
+  firstTapAt: number;
+  /** 도적 표적 시드 키 (틱·적 변화 감지) */
+  seedKey: string;
+}
+
+export interface MeleeAttackResult {
+  handled: boolean;
+  completed?: boolean;
+  action?: MeleeAttackAction;
+  score?: number;
+  haptic?: 'tap' | 'ok';
+}
+
+const WARRIOR_CYCLE_MS = 1120;
+const BARBARIAN_CHARGE_MS = 900;
+const BARBARIAN_SWEET_LO = 0.66;
+const BARBARIAN_SWEET_HI = 0.88;
+const ROGUE_FAST_MS = 850;
+
+export function isMeleeAttackClass(classId: string): classId is 'warrior' | 'barbarian' | 'rogue' {
+  return classId === 'warrior' || classId === 'barbarian' || classId === 'rogue';
+}
+
+/** 해당 행동이 근거리 공격 기믹 대상인지 판별 (이동·버프 전용 스킬은 즉시 발동 유지) */
+export function isMeleeAttackAction(state: GameState, action: HeroAction): action is MeleeAttackAction {
+  const enc = state.encounter;
+  if (state.phase !== 'combat' || enc === null) return false;
+  const h = state.hero;
+  if (!isMeleeAttackClass(h.classId)) return false;
+  const w = currentWeapon(h);
+  if (w.ranged) return false;
+  const info = heroActionInfo(state, enc)[action];
+  if (!info.ok) return false;
+  if (action === 'basic') return enc.distance <= w.maxRange;
+  if (action === 'classSkill' || action === 'classSkill2' || action === 'weaponSkill') {
+    const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
+    const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? (cs[0] ?? CLASSES[h.classId].classSkill) : cs[1];
+    return id !== undefined && SKILLS[id].powerPct > 0;
+  }
+  return false;
+}
+
+/** 현재 내 차례 근거리 공격 기믹을 띄울 수 있는지 확인 */
+export function isMeleeAttackReady(state: GameState): boolean {
+  const enc = state.encounter;
+  if (state.phase !== 'combat' || enc === null) return false;
+  const h = state.hero;
+  if (!isMeleeAttackClass(h.classId)) return false;
+  if (currentWeapon(h).ranged) return false;
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive) return false;
+  if (activeCheck(state) !== null) return false;
+  if (leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0) return false;
+  return heroReady(h);
+}
+
+/** 현재 기믹 대상 행동 결정 (사용자 선택 우선, 사용 불가 시 기본 공격 -> 가용 공격 스킬 순) */
+export function resolveMeleeAttackAction(state: GameState, preferred: HeroAction | null): MeleeAttackAction | null {
+  if (!isMeleeAttackReady(state)) return null;
+  if (preferred !== null && isMeleeAttackAction(state, preferred)) return preferred;
+  const order: readonly MeleeAttackAction[] = ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
+  for (const act of order) {
+    if (isMeleeAttackAction(state, act)) return act;
+  }
+  return null;
+}
+
+/** 그리기와 입력 판정이 공유하는 근거리 공격 기믹 중심·반지름 */
+export function meleeAttackGeom(w: number, h: number): MeleeAttackGeom {
+  const L = combatLayout(w, h);
+  const maxR = Math.min(w * 0.2, (L.lane.y - L.topBar.y - 46 * L.s) * 0.42);
+  const r = Math.max(UI.touch ? 64 : 58, Math.min(108 * L.s, maxR));
+  const cy = Math.max(L.topBar.y + r + 34 * L.s, Math.min(L.lane.y - r - 28 * L.s, h * 0.43));
+  return { cx: L.enemyX, cy, r };
+}
+
+function makeRogueSpots(seedNum: number): { nx: number; ny: number; hit: boolean }[] {
+  // 결정론 해시로 좌/우 서로 충분히 떨어진 2곳을 고른다 (겹침 방지)
+  const h1 = Math.abs((seedNum * 1103515245 + 12345) >>> 16);
+  const h2 = Math.abs((h1 * 214013 + 2531011) >>> 16);
+  const flip = h1 % 2 === 0 ? 1 : -1;
+  const y1 = ((h1 % 5) - 2) * 0.14;
+  const y2 = (((h2 % 5) - 2) * 0.14) * -1;
+  const x1 = -0.54 * flip + ((h1 % 3) - 1) * 0.08;
+  const x2 = 0.54 * flip + ((h2 % 3) - 1) * 0.08;
+  return [
+    { nx: x1, ny: y1 - 0.14, hit: false },
+    { nx: x2, ny: y2 + 0.14, hit: false },
+  ];
+}
+
+export function syncMeleeAttackState(
+  prev: MeleeAttackState | null,
+  state: GameState,
+  action: MeleeAttackAction,
+  now: number,
+): MeleeAttackState {
+  const cls = state.hero.classId as 'warrior' | 'barbarian' | 'rogue';
+  const enc = state.encounter;
+  const leaderId = enc?.leaderId ?? 0;
+  const seedKey = `${cls}:${action}:${leaderId}:${state.hero.hp}:${state.monsters[leaderId]?.hp ?? 0}`;
+  if (prev !== null && prev.classId === cls && prev.action === action && (cls !== 'rogue' || prev.seedKey === seedKey)) {
+    return prev;
+  }
+  const seedNum = leaderId * 97 + state.tick * 13 + (state.monsters[leaderId]?.hp ?? 0) * 7 + action.length * 31;
+  return {
+    classId: cls,
+    action,
+    startedAt: now,
+    chargePointerId: null,
+    chargeStartAt: 0,
+    spots: cls === 'rogue' ? makeRogueSpots(seedNum) : [],
+    firstTapAt: 0,
+    seedKey,
+  };
+}
+
+function warriorRingRadius(g: MeleeAttackGeom, startedAt: number, now: number): { outerR: number; targetR: number; band: number } {
+  const t = ((Math.max(0, now - startedAt) % WARRIOR_CYCLE_MS) / WARRIOR_CYCLE_MS);
+  // 부드러운 가속 수축: r*1.06 -> r*0.24
+  const eased = t * t * 0.35 + t * 0.65;
+  const outerR = g.r * (1.06 - eased * 0.82);
+  const targetR = g.r * 0.5;
+  const band = g.r * 0.15;
+  return { outerR, targetR, band };
+}
+
+function barbarianChargeProgress(st: MeleeAttackState, now: number): number {
+  if (st.chargePointerId === null) return 0;
+  const elapsed = Math.max(0, now - st.chargeStartAt);
+  const raw = elapsed / BARBARIAN_CHARGE_MS;
+  if (raw <= 1) return raw;
+  // 최대치 도달 후 부드럽게 왕복(0.55~1.0)해 과홀드 시에도 다시 타이밍을 노릴 수 있다
+  const over = (elapsed - BARBARIAN_CHARGE_MS) / 520;
+  return 0.775 + 0.225 * Math.cos(over * Math.PI);
+}
+
+function rogueScreenSpots(g: MeleeAttackGeom, st: MeleeAttackState): RogueSpot[] {
+  const sr = Math.max(UI.touch ? 28 : 24, g.r * 0.3);
+  return st.spots.map((sp) => ({
+    x: g.cx + sp.nx * g.r * 0.82,
+    y: g.cy + sp.ny * g.r * 0.78,
+    r: sr,
+    hit: sp.hit,
+  }));
+}
+
+export function meleeAttackDown(
+  st: MeleeAttackState,
+  w: number,
+  h: number,
+  x: number,
+  y: number,
+  pointerId: number,
+  now: number,
+): MeleeAttackResult {
+  const g = meleeAttackGeom(w, h);
+  if (st.classId === 'warrior') {
+    if (Math.hypot(x - g.cx, y - g.cy) > g.r * 1.42) return { handled: false };
+    const { outerR, targetR, band } = warriorRingRadius(g, st.startedAt, now);
+    const diff = Math.abs(outerR - targetR);
+    const score = diff <= band ? 100 : diff <= band * 1.8 ? 70 : 50;
+    return { handled: true, completed: true, action: st.action, score, haptic: score >= 80 ? 'ok' : 'tap' };
+  }
+  if (st.classId === 'barbarian') {
+    if (Math.hypot(x - g.cx, y - g.cy) > g.r * 1.45) return { handled: false };
+    st.chargePointerId = pointerId;
+    st.chargeStartAt = now;
+    return { handled: true, completed: false, haptic: 'tap' };
+  }
+  // 도적: 급소 마크 2곳 빠른 탭
+  const spots = rogueScreenSpots(g, st);
+  for (let i = 0; i < spots.length; i++) {
+    const sp = spots[i];
+    if (sp.hit) continue;
+    if (Math.hypot(x - sp.x, y - sp.y) <= sp.r * 1.45) {
+      st.spots[i].hit = true;
+      const doneCount = st.spots.filter((item) => item.hit).length;
+      if (doneCount === 1) {
+        st.firstTapAt = now;
+        return { handled: true, completed: false, haptic: 'tap' };
+      }
+      if (doneCount >= st.spots.length) {
+        const dt = st.firstTapAt > 0 ? now - st.firstTapAt : 0;
+        const score = dt <= ROGUE_FAST_MS ? 100 : 68;
+        return { handled: true, completed: true, action: st.action, score, haptic: score >= 80 ? 'ok' : 'tap' };
+      }
+    }
+  }
+  return { handled: false };
+}
+
+export function meleeAttackUp(
+  st: MeleeAttackState,
+  pointerId: number,
+  now: number,
+): MeleeAttackResult {
+  if (st.classId !== 'barbarian' || st.chargePointerId !== pointerId) return { handled: false };
+  const p = barbarianChargeProgress(st, now);
+  st.chargePointerId = null;
+  const inSweet = p >= BARBARIAN_SWEET_LO && p <= BARBARIAN_SWEET_HI;
+  const score = inSweet ? 100 : 58;
+  return { handled: true, completed: true, action: st.action, score, haptic: inSweet ? 'ok' : 'tap' };
+}
+
+function actionDisplayName(state: GameState, action: MeleeAttackAction): string {
+  const enc = state.encounter;
+  if (enc === null) return '공격';
+  return heroActionInfo(state, enc)[action].label;
+}
+
+/** 전투 화면 몬스터 위 황금/공격 톤 기믹 오버레이 */
+export function drawMeleeAttackOverlay(
+  ctx: CanvasRenderingContext2D,
+  L: CombatLayout,
+  w: number,
+  h: number,
+  state: GameState,
+  st: MeleeAttackState | null,
+  now: number,
+): void {
+  if (st === null || !isMeleeAttackReady(state)) return;
+  const g = meleeAttackGeom(w, h);
+  const s = L.s;
+  const actName = actionDisplayName(state, st.action);
+
+  ctx.save();
+  if (st.classId === 'warrior') {
+    const { outerR, targetR, band } = warriorRingRadius(g, st.startedAt, now);
+    const inSweet = Math.abs(outerR - targetR) <= band;
+
+    // 어두운 외곽 Halo + 목표 황금 띠 (붉은/어두운 몬스터 위 고대비)
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, targetR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(10,6,4,0.82)';
+    ctx.lineWidth = band * 2 + 5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, targetR, 0, Math.PI * 2);
+    ctx.strokeStyle = inSweet ? 'rgba(255,224,96,0.44)' : 'rgba(255,196,64,0.22)';
+    ctx.lineWidth = band * 2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, targetR, 0, Math.PI * 2);
+    ctx.strokeStyle = inSweet ? '#fff3b8' : '#f2c14e';
+    ctx.lineWidth = Math.max(2, 2.4 * s);
+    ctx.stroke();
+
+    // 수축하는 황금 검기 링
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, outerR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(8,5,4,0.88)';
+    ctx.lineWidth = Math.max(6, 7.5 * s);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, outerR, 0, Math.PI * 2);
+    ctx.strokeStyle = inSweet ? '#fff8d4' : '#ffbf3f';
+    ctx.lineWidth = Math.max(3, 4 * s);
+    ctx.stroke();
+
+    // 중앙 십자 조준점
+    const cr = Math.max(5, 7 * s);
+    ctx.strokeStyle = inSweet ? '#fff8d4' : '#ffd260';
+    ctx.lineWidth = Math.max(1.8, 2 * s);
+    ctx.beginPath();
+    ctx.moveTo(g.cx - cr, g.cy);
+    ctx.lineTo(g.cx + cr, g.cy);
+    ctx.moveTo(g.cx, g.cy - cr);
+    ctx.lineTo(g.cx, g.cy + cr);
+    ctx.stroke();
+
+    drawAttackBadge(ctx, g.cx, g.cy - g.r - 16 * s, s, `${actName} · 검기 링 타이밍 탭`, inSweet ? '지금! 120% + 방패 각인' : '황금 링이 겹칠 때 탭 (120%)', inSweet);
+  } else if (st.classId === 'barbarian') {
+    const charging = st.chargePointerId !== null;
+    const p = barbarianChargeProgress(st, now);
+    const inSweet = charging && p >= BARBARIAN_SWEET_LO && p <= BARBARIAN_SWEET_HI;
+    const pulse = 0.65 + 0.35 * Math.sin(now / 150);
+
+    // 원형 차지 트랙 (암색 Halo + 스위트스팟 황금 아크)
+    const ar = g.r * 0.72;
+    const startA = -Math.PI * 0.5;
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, ar, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(10,6,4,0.84)';
+    ctx.lineWidth = Math.max(12, 14 * s);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, ar, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(180,96,42,0.34)';
+    ctx.lineWidth = Math.max(7, 8.5 * s);
+    ctx.stroke();
+
+    // 황금 스위트스팟 아크 (0.66 ~ 0.88)
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, ar, startA + BARBARIAN_SWEET_LO * Math.PI * 2, startA + BARBARIAN_SWEET_HI * Math.PI * 2);
+    ctx.strokeStyle = inSweet ? '#fff5b8' : 'rgba(255,212,72,0.88)';
+    ctx.lineWidth = Math.max(8, 10 * s);
+    ctx.stroke();
+
+    // 현재 차지 진행 아크
+    if (charging && p > 0.01) {
+      ctx.beginPath();
+      ctx.arc(g.cx, g.cy, ar, startA, startA + p * Math.PI * 2);
+      ctx.strokeStyle = inSweet ? '#fff9d8' : '#ff9436';
+      ctx.lineWidth = Math.max(4.5, 5.5 * s);
+      ctx.stroke();
+    }
+
+    // 중앙 홀드 원
+    const coreR = g.r * (charging ? 0.34 + p * 0.1 : 0.34 + pulse * 0.04);
+    ctx.beginPath();
+    ctx.arc(g.cx, g.cy, coreR, 0, Math.PI * 2);
+    ctx.fillStyle = inSweet ? 'rgba(255,222,96,0.38)' : charging ? 'rgba(255,146,52,0.28)' : 'rgba(22,14,10,0.72)';
+    ctx.fill();
+    ctx.strokeStyle = inSweet ? '#fff7c4' : '#ffb84a';
+    ctx.lineWidth = Math.max(2, 2.5 * s);
+    ctx.stroke();
+
+    ctx.font = `bold ${fontPx(12 * s, 16)}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = inSweet ? '#fff8d4' : '#ffe4a8';
+    ctx.fillText(inSweet ? '떼기!' : charging ? `${Math.round(p * 100)}%` : 'HOLD', g.cx, g.cy + 1);
+
+    // 하단 가로 게이지 바 (직관적 스위트스팟 확인)
+    const bw = g.r * 1.75;
+    const bh = Math.max(10, 12 * s);
+    const bx = g.cx - bw / 2;
+    const by = g.cy + g.r * 0.88;
+    ctx.fillStyle = 'rgba(10,6,4,0.88)';
+    roundRect(ctx, bx - 2, by - 2, bw + 4, bh + 4, 5);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,212,72,0.42)';
+    ctx.fillRect(bx + bw * BARBARIAN_SWEET_LO, by, bw * (BARBARIAN_SWEET_HI - BARBARIAN_SWEET_LO), bh);
+    if (charging) {
+      ctx.fillStyle = inSweet ? '#fff6be' : '#ff9a3c';
+      ctx.fillRect(bx, by, bw * Math.min(1, p), bh);
+    }
+    ctx.strokeStyle = inSweet ? '#fff4b8' : 'rgba(240,188,82,0.85)';
+    ctx.lineWidth = 1.4;
+    roundRect(ctx, bx, by, bw, bh, 4);
+    ctx.stroke();
+
+    drawAttackBadge(
+      ctx,
+      g.cx,
+      g.cy - g.r - 16 * s,
+      s,
+      `${actName} · 차지 스위트스팟`,
+      inSweet ? '지금 손을 떼세요! (120% + 분노)' : charging ? '황금 구간에서 떼기' : '눌러서 차지 후 황금 구간에서 떼기',
+      inSweet,
+    );
+  } else {
+    // 도적: 급소 마크 2곳 빠른 탭
+    const spots = rogueScreenSpots(g, st);
+    const done = spots.filter((sp) => sp.hit).length;
+    const fastRemain = st.firstTapAt > 0 ? Math.max(0, 1 - (now - st.firstTapAt) / ROGUE_FAST_MS) : 1;
+    const pulse = 0.65 + 0.35 * Math.sin(now / 120);
+
+    spots.forEach((sp, idx) => {
+      ctx.save();
+      if (sp.hit) {
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.r * 0.72, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,214,82,0.28)';
+        ctx.fill();
+        ctx.strokeStyle = '#ffe99a';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(sp.x - sp.r * 0.48, sp.y - sp.r * 0.48);
+        ctx.lineTo(sp.x + sp.r * 0.48, sp.y + sp.r * 0.48);
+        ctx.moveTo(sp.x + sp.r * 0.48, sp.y - sp.r * 0.48);
+        ctx.lineTo(sp.x - sp.r * 0.48, sp.y + sp.r * 0.48);
+        ctx.stroke();
+      } else {
+        const ringR = sp.r * (0.94 + pulse * 0.14);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, ringR, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(12,8,6,0.78)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(8,5,4,0.92)';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, ringR, 0, Math.PI * 2);
+        ctx.strokeStyle = done > 0 && fastRemain > 0 ? '#fff2aa' : '#ffca44';
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+
+        // 마름모 급소 코어
+        const d = sp.r * 0.44;
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y - d);
+        ctx.lineTo(sp.x + d, sp.y);
+        ctx.lineTo(sp.x, sp.y + d);
+        ctx.lineTo(sp.x - d, sp.y);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(255,210,74,0.35)';
+        ctx.fill();
+        ctx.strokeStyle = '#fff3c4';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // 첫 탭 후 남은 보너스 타이머 아크
+        if (done > 0 && fastRemain > 0) {
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, ringR + 5, -Math.PI / 2, -Math.PI / 2 + fastRemain * Math.PI * 2);
+          ctx.strokeStyle = '#fff5bd';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+
+        ctx.font = `bold ${fontPx(11.5 * s, 15)}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff5d0';
+        ctx.fillText(`${idx + 1}`, sp.x, sp.y + 0.5);
+      }
+      ctx.restore();
+    });
+
+    drawAttackBadge(
+      ctx,
+      g.cx,
+      g.cy - g.r - 16 * s,
+      s,
+      `${actName} · 급소 2곳 빠른 탭 (${done}/2)`,
+      done === 0 ? '황금 급소 2곳을 빠르게 탭 (120% + 표식)' : fastRemain > 0 ? '나머지 1곳 빠르게 탭!' : '나머지 1곳 탭',
+      done > 0 && fastRemain > 0,
+    );
+  }
+  ctx.restore();
+}
+
+function drawAttackBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  s: number,
+  title: string,
+  sub: string,
+  hotGlow: boolean,
+): void {
+  const bw = Math.max(210, Math.min(310, Math.round(256 * s)));
+  const bh = Math.max(36, Math.round(40 * s));
+  const x = cx - bw / 2;
+  const y = Math.max(54, cy - bh / 2);
+  ctx.save();
+  ctx.fillStyle = 'rgba(14,10,6,0.86)';
+  roundRect(ctx, x, y, bw, bh, 7);
+  ctx.fill();
+  ctx.strokeStyle = hotGlow ? '#fff2aa' : 'rgba(240,188,82,0.82)';
+  ctx.lineWidth = hotGlow ? 2 : 1.3;
+  ctx.stroke();
+
+  const tMax = Math.max(10, Math.floor(bh * 0.34));
+  const sMax = Math.max(9, Math.floor(bh * 0.27));
+  ctx.font = `bold ${fontPx(11.5 * s, tMax)}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = hotGlow ? '#fff7cc' : '#ffd872';
+  ctx.fillText(fit(ctx, title, bw - 14, 11.5 * s, true, false, tMax), cx, y + bh * 0.34);
+
+  ctx.font = `bold ${fontPx(9.5 * s, sMax)}px ${FONT}`;
+  ctx.fillStyle = hotGlow ? '#ffeaa0' : '#dfd2b8';
+  ctx.fillText(fit(ctx, sub, bw - 14, 9.5 * s, true, false, sMax), cx, y + bh * 0.72);
+  ctx.restore();
 }
 
 
@@ -19996,7 +20555,7 @@ function drawSlashCutFx(ctx: CanvasRenderingContext2D, now: number): void {
 }
 
 
-===== FILE: src/render/social.ts (860줄) =====
+===== FILE: src/render/social.ts (863줄) =====
 // 로비 소셜 탭: [친구 | 채팅 | 결투장 | 파티]. Google 로그인이 필요하다.
 // 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·결투·파티 초대 바로 가기
 // 채팅: 전체 · 파티 · 귓속말. 이름을 누르면 귓속말·친구 추가·차단·신고. 글은 아래 입력칸(HTML)에 쓴다
@@ -20097,18 +20656,21 @@ function layout(w: number, h: number): SL {
   const top = L.top + (compact ? 6 : 14 * s);
   const bh = compact ? MIN_TOUCH : 36 * s;
   if (compact) {
-    const nw = Math.min(96, (w - pad * 2 - 200) / 4);
+    const codeReserve = Math.max(152, Math.min(200, Math.round(w * 0.28)));
+    const nw = Math.min(96, (w - pad * 2 - codeReserve) / 4);
     const nav = SOCIAL_VIEWS.map((_, i) => ({ x: pad + i * (nw + 4), y: top, w: nw, h: MIN_TOUCH }));
     const by = top + MIN_TOUCH + 6;
     return { s, pad, bh, nav, me: null, body: { x: pad, y: by, w: w - pad * 2, h: h - pad - by } };
   }
+  const stageW = Math.min(w, Math.round(1360 * s));
+  const ox = Math.round((w - stageW) / 2);
   const navW = 196 * s;
   const nh = 46 * s;
-  const nav = SOCIAL_VIEWS.map((_, i) => ({ x: pad, y: top + i * (nh + 6 * s), w: navW, h: nh }));
+  const nav = SOCIAL_VIEWS.map((_, i) => ({ x: ox + pad, y: top + i * (nh + 6 * s), w: navW, h: nh }));
   const meY = top + 4 * (nh + 6 * s) + 8 * s;
-  const me = { x: pad, y: meY, w: navW, h: Math.max(120 * s, Math.min(196 * s, h - pad - meY)) };
-  const bx = pad + navW + pad;
-  return { s, pad, bh, nav, me, body: { x: bx, y: top, w: w - pad - bx, h: h - pad - top } };
+  const me = { x: ox + pad, y: meY, w: navW, h: Math.max(120 * s, Math.min(196 * s, h - pad - meY)) };
+  const bx = ox + pad + navW + pad;
+  return { s, pad, bh, nav, me, body: { x: bx, y: top, w: ox + stageW - pad - bx, h: h - pad - top } };
 }
 
 // ---- 공통 ------------------------------------------------------------------
@@ -22586,7 +23148,7 @@ export function fadeIn(ctx: CanvasRenderingContext2D, r: Rect, startedAt: number
 }
 
 
-===== FILE: src/render/trade.ts (575줄) =====
+===== FILE: src/render/trade.ts (578줄) =====
 // 로비 거래 탭: [경매장 | 1:1 거래]. 서버(Firebase)와 Google 로그인이 필요하다.
 // 경매장: 사기(올라온 매물) · 팔기(창고 물건을 즉시 구매가로 등록) · 내 물건(내리기·대금 받기).
 // 1:1 거래: 코드로 신청 → 수락 → 양쪽이 창고 물건·골드를 제안 → 확정(창고에서 빠져 거래에 맡겨짐) → 둘 다 확정하면 서로 받는다.
@@ -22671,41 +23233,44 @@ function layout(w: number, h: number): TL {
   const L = lobbyLayout(w, h);
   const compact = UI.compact;
   const s = compact ? 1 : L.s;
+  const stageW = compact ? w : Math.min(w, Math.round(1380 * s));
+  const ox = compact ? 0 : Math.round((w - stageW) / 2);
+  const stageR = ox + stageW;
   const pad = compact ? 8 : 14 * s;
   const bh = compact ? MIN_TOUCH : 34 * s;
   const top = L.top + (compact ? 4 : 10 * s);
   const tw = compact ? 84 : 110 * s;
-  const viewMarket = { x: pad, y: top, w: tw, h: bh };
-  const viewDirect = { x: pad + tw + 6, y: top, w: tw, h: bh };
+  const viewMarket = { x: ox + pad, y: top, w: tw, h: bh };
+  const viewDirect = { x: ox + pad + tw + 6, y: top, w: tw, h: bh };
   const loginW = compact ? 120 : 150 * s;
-  const login = { x: w - pad - loginW, y: top, w: loginW, h: bh };
+  const login = { x: stageR - pad - loginW, y: top, w: loginW, h: bh };
   const account = { x: viewDirect.x + viewDirect.w + 10, y: top, w: login.x - 10 - (viewDirect.x + viewDirect.w + 10), h: bh };
   const row2 = top + bh + 6;
   const mw = compact ? 70 : 90 * s;
-  const modes = [0, 1, 2].map((i) => ({ x: pad + i * (mw + 6), y: row2, w: mw, h: bh }));
+  const modes = [0, 1, 2].map((i) => ({ x: ox + pad + i * (mw + 6), y: row2, w: mw, h: bh }));
   const fx0 = modes[2].x + mw + 14;
   const refreshW = compact ? 70 : 90 * s;
-  const refresh = { x: w - pad - refreshW, y: row2, w: refreshW, h: bh };
+  const refresh = { x: stageR - pad - refreshW, y: row2, w: refreshW, h: bh };
   const fw = Math.max(40, Math.min(compact ? 62 : 74 * s, (refresh.x - 8 - fx0) / FILTERS.length - 4));
   const filters = FILTERS.map((_, i) => ({ x: fx0 + i * (fw + 4), y: row2, w: fw, h: bh }));
   const bodyY = row2 + bh + 6;
   const bodyH = h - pad - bodyY;
-  const detailW = compact ? Math.max(250, Math.min(340, w * 0.4)) : 380 * s;
-  const list = { x: pad, y: bodyY, w: w - pad * 3 - detailW, h: bodyH - bh - 6 };
+  const detailW = compact ? Math.max(250, Math.min(340, stageW * 0.4)) : 380 * s;
+  const list = { x: ox + pad, y: bodyY, w: stageW - pad * 3 - detailW, h: bodyH - bh - 6 };
   const rowH = compact ? 44 : 38 * s;
   const nav = compact ? 52 : 60 * s;
   const prev = { x: list.x, y: list.y + list.h + 6, w: nav, h: bh };
   const next = { x: list.x + list.w - nav, y: list.y + list.h + 6, w: nav, h: bh };
-  const detail = { x: w - pad - detailW, y: bodyY, w: detailW, h: bodyH };
+  const detail = { x: stageR - pad - detailW, y: bodyY, w: detailW, h: bodyH };
   // 상세 아래 버튼: 마지막 줄은 큰 버튼 하나, 그 위 줄은 작은 버튼 4개(가격 조절 등)
   const big = { x: detail.x + 8, y: detail.y + detail.h - 8 - bh, w: detail.w - 16, h: bh };
   const sw = (detail.w - 16 - 6 * 4) / 5;
   const small = [0, 1, 2, 3, 4].map((i) => ({ x: detail.x + 8 + i * (sw + 6), y: big.y - 6 - bh, w: sw, h: bh }));
   // 1:1 거래 세 칸
-  const cw = (w - pad * 4) / 3;
-  const colStash = { x: pad, y: bodyY, w: cw, h: bodyH };
-  const colMine = { x: pad * 2 + cw, y: bodyY, w: cw, h: bodyH };
-  const colTheirs = { x: pad * 3 + cw * 2, y: bodyY, w: cw, h: bodyH };
+  const cw = (stageW - pad * 4) / 3;
+  const colStash = { x: ox + pad, y: bodyY, w: cw, h: bodyH };
+  const colMine = { x: ox + pad * 2 + cw, y: bodyY, w: cw, h: bodyH };
+  const colTheirs = { x: ox + pad * 3 + cw * 2, y: bodyY, w: cw, h: bodyH };
   return {
     s,
     bh,

@@ -98,18 +98,21 @@ function layout(w: number, h: number): SL {
   const top = L.top + (compact ? 6 : 14 * s);
   const bh = compact ? MIN_TOUCH : 36 * s;
   if (compact) {
-    const nw = Math.min(96, (w - pad * 2 - 200) / 4);
+    const codeReserve = Math.max(152, Math.min(200, Math.round(w * 0.28)));
+    const nw = Math.min(96, (w - pad * 2 - codeReserve) / 4);
     const nav = SOCIAL_VIEWS.map((_, i) => ({ x: pad + i * (nw + 4), y: top, w: nw, h: MIN_TOUCH }));
     const by = top + MIN_TOUCH + 6;
     return { s, pad, bh, nav, me: null, body: { x: pad, y: by, w: w - pad * 2, h: h - pad - by } };
   }
+  const stageW = Math.min(w, Math.round(1360 * s));
+  const ox = Math.round((w - stageW) / 2);
   const navW = 196 * s;
   const nh = 46 * s;
-  const nav = SOCIAL_VIEWS.map((_, i) => ({ x: pad, y: top + i * (nh + 6 * s), w: navW, h: nh }));
+  const nav = SOCIAL_VIEWS.map((_, i) => ({ x: ox + pad, y: top + i * (nh + 6 * s), w: navW, h: nh }));
   const meY = top + 4 * (nh + 6 * s) + 8 * s;
-  const me = { x: pad, y: meY, w: navW, h: Math.max(120 * s, Math.min(196 * s, h - pad - meY)) };
-  const bx = pad + navW + pad;
-  return { s, pad, bh, nav, me, body: { x: bx, y: top, w: w - pad - bx, h: h - pad - top } };
+  const me = { x: ox + pad, y: meY, w: navW, h: Math.max(120 * s, Math.min(196 * s, h - pad - meY)) };
+  const bx = ox + pad + navW + pad;
+  return { s, pad, bh, nav, me, body: { x: bx, y: top, w: ox + stageW - pad - bx, h: h - pad - top } };
 }
 
 // ---- 공통 ------------------------------------------------------------------

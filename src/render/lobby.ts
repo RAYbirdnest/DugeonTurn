@@ -45,7 +45,14 @@ export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'hideout', 'mer
 const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '직업·퍽·스킬', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
 
 function scaleOf(w: number, h: number): number {
-  return Math.max(0.55, Math.min(1.15, Math.min(w / 1180, h / 700)));
+  return Math.max(0.55, Math.min(1.08, Math.min(w / 1180, h / 700)));
+}
+
+/** PC 와이드 해상도에서 화면이 좌우 끝으로 과도하게 벌어지지 않도록 중앙 스테이지 영역을 계산한다 */
+function stageBounds(w: number, s: number, maxW = 1380): { ox: number; sw: number } {
+  if (UI.compact) return { ox: 0, sw: w };
+  const sw = Math.min(w, Math.round(maxW * s));
+  return { ox: Math.round((w - sw) / 2), sw };
 }
 
 // ---- 공통 테두리 ---------------------------------------------------------------
@@ -547,22 +554,23 @@ interface HomeLayout {
 function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false, signedIn = true): HomeLayout {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
+  const { ox, sw } = stageBounds(w, s, 1360);
   const pad = UI.compact ? 8 : 18 * s;
   const top = L.top + (UI.compact ? 8 : 18 * s);
   const availH = h - pad - top;
-  const sideW = UI.compact ? Math.max(150, Math.min(210, w * 0.25)) : Math.min(270 * s, w * 0.24);
+  const sideW = UI.compact ? Math.max(150, Math.min(210, sw * 0.25)) : Math.min(266 * s, sw * 0.245);
   const gap = UI.compact ? 6 : 12 * s;
   // 양쪽 아래는 채팅·소식 상자, 그 위에 메뉴 카드 3장
   const boxH = UI.compact ? Math.max(100, Math.min(140, availH * 0.36)) : Math.min(240 * s, Math.max(150 * s, availH * 0.36));
   const ch = Math.min(UI.compact ? 120 : 132 * s, (availH - boxH - gap * 3) / 3);
   const col = (x: number): Rect[] => [0, 1, 2].map((i) => ({ x, y: top + i * (ch + gap), w: sideW, h: ch }));
-  const left = col(pad);
-  const right = col(w - pad - sideW);
+  const left = col(ox + pad);
+  const right = col(ox + sw - pad - sideW);
   const boxY = top + 3 * (ch + gap);
-  const chat = { x: pad, y: boxY, w: sideW, h: top + availH - boxY };
-  const newsBox = { x: w - pad - sideW, y: boxY, w: sideW, h: top + availH - boxY };
-  const cx0 = pad + sideW + pad;
-  const center = { x: cx0, y: top, w: w - cx0 * 2, h: availH };
+  const chat = { x: ox + pad, y: boxY, w: sideW, h: top + availH - boxY };
+  const newsBox = { x: ox + sw - pad - sideW, y: boxY, w: sideW, h: top + availH - boxY };
+  const cx0 = ox + pad + sideW + pad;
+  const center = { x: cx0, y: top, w: ox + sw - pad - sideW - pad - cx0, h: availH };
   const totalW = Math.min(center.w - 16, UI.compact ? 286 : 360 * s);
   const eh = UI.compact ? 52 : 62 * s;
   const guest = party !== null && !party.amLeader;
@@ -767,13 +775,13 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
         title: '창고·장비',
         sub: info.signedIn
           ? `창고 ${info.stashCount}개 · 가방 ${info.bagUsed}/${info.bagCap}`
-          : `창고 ${info.stashCount}/${GUEST_STASH_CAP} · 로그인 시 100칸`,
+          : `창고 ${info.stashCount}/${GUEST_STASH_CAP} · 로그인 확장`,
         icon: 'chest',
       },
       { key: 'hideout', title: '은신처', sub: info.hideoutLine, icon: 'camp' },
     ],
     right: [
-      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `◆ ${info.workshopNote}` : '거래·의뢰·재감정·보험·축복·상자', icon: 'coin' },
+      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `◆ ${info.workshopNote}` : '구매·의뢰 · 공방 서비스', icon: 'coin' },
       { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
       { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
     ],
@@ -914,8 +922,19 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
   ctx.beginPath();
   ctx.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
   ctx.clip();
-  txt(ctx, fit(ctx, c.title, maxW, ts, true, true, titleMax), tx, iy - titlePx * 0.42, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: titleMax });
-  txt(ctx, fit(ctx, c.sub, maxW, 11.5 * s, true, false, subMax), tx, iy + titlePx * 0.65, 11.5 * s, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
+  const subSize = 11.5 * s;
+  const subLines = r.h >= 66 * s ? wrap(ctx, c.sub, maxW, subSize, true, subMax).slice(0, 2) : [fit(ctx, c.sub, maxW, subSize, true, false, subMax)];
+  const subPx = fontPx(subSize, subMax);
+  const titleY = subLines.length > 1 ? iy - titlePx * 0.62 : iy - titlePx * 0.42;
+  txt(ctx, fit(ctx, c.title, maxW, ts, true, true, titleMax), tx, titleY, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: titleMax });
+  if (subLines.length > 1) {
+    const subTop = titleY + titlePx * 0.72;
+    subLines.forEach((ln, idx) => {
+      txt(ctx, fit(ctx, ln, maxW, subSize, true, false, subMax), tx, subTop + idx * (subPx + 2), subSize, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
+    });
+  } else {
+    txt(ctx, subLines[0] ?? '', tx, iy + titlePx * 0.65, subSize, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
+  }
   ctx.restore();
   if (badgeN > 0) badge(ctx, alignRight ? r.x + 16 : r.x + r.w - 16, r.y + 14, badgeN);
 }
@@ -1287,16 +1306,17 @@ interface ClassLayout {
 function classLayout(w: number, h: number): ClassLayout {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
+  const { ox, sw: stageW } = stageBounds(w, s, 1380);
   const pad = UI.compact ? 8 : 16 * s;
   const top = L.top + (UI.compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const listW = UI.compact ? Math.max(130, Math.min(190, w * 0.23)) : Math.min(250 * s, w * 0.22);
+  const listW = UI.compact ? Math.max(130, Math.min(190, stageW * 0.23)) : Math.min(250 * s, stageW * 0.22);
   const gap = UI.compact ? 4 : 8 * s;
   const n = CLASS_IDS.length;
   const ch = (availH - gap * (n - 1)) / n;
-  const list = CLASS_IDS.map((_, i) => ({ x: pad, y: top + i * (ch + gap), w: listW, h: ch }));
-  const dx = pad + listW + pad;
-  const detail = { x: dx, y: top, w: w - dx - pad, h: availH };
+  const list = CLASS_IDS.map((_, i) => ({ x: ox + pad, y: top + i * (ch + gap), w: listW, h: ch }));
+  const dx = ox + pad + listW + pad;
+  const detail = { x: dx, y: top, w: ox + stageW - dx - pad, h: availH };
   const inner = UI.compact ? 8 : 14 * s;
   const headH = UI.compact ? 84 : 118 * s;
   const head = { x: detail.x + inner, y: detail.y + (UI.compact ? 5 : 8 * s), w: detail.w - inner * 2, h: headH };
@@ -1605,27 +1625,28 @@ function merchLayout(w: number, h: number): MerchLayout {
   const L = lobbyLayout(w, h);
   const compact = UI.compact;
   const s = compact ? 1 : L.s;
+  const { ox, sw: stageW } = stageBounds(w, s, 1380);
   const pad = compact ? 8 : 14 * s;
   const top = L.top + (compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const cardsW = compact ? Math.max(152, Math.min(198, w * 0.22)) : 264 * s;
-  const questW = compact ? Math.max(204, Math.min(286, w * 0.31)) : 326 * s;
+  const cardsW = compact ? Math.max(152, Math.min(198, stageW * 0.22)) : 264 * s;
+  const questW = compact ? Math.max(204, Math.min(286, stageW * 0.31)) : 326 * s;
   const npcCount = MERCHANT_TAB_IDS.length;
   const gap = compact ? 4 : 6 * s;
   const ch = compact ? (availH - gap * (npcCount - 1)) / npcCount : Math.min(94 * s, (availH - gap * (npcCount - 1)) / npcCount);
-  const cards = MERCHANT_TAB_IDS.map((_, i) => ({ x: pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
-  const mx = pad + cardsW + pad;
-  const mw = w - mx - pad - questW - pad;
+  const cards = MERCHANT_TAB_IDS.map((_, i) => ({ x: ox + pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
+  const mx = ox + pad + cardsW + pad;
+  const mw = ox + stageW - mx - pad - questW - pad;
   const bh = compact ? MIN_TOUCH : 36 * s;
   const nav = compact ? 40 : 44 * s;
   const tabGap = compact ? 4 : 6;
   const maxTw = Math.floor((mw - nav * 2 - 48 * s - tabGap * 2) / 3);
   const tw = Math.max(compact ? 58 : 74 * s, Math.min(compact ? 78 : 98 * s, maxTw));
-  const svcTw = Math.max(compact ? 76 : 94 * s, Math.min(compact ? 94 : 118 * s, tw + (compact ? 14 : 18 * s)));
+  const svcTw = Math.max(compact ? 80 : 96 * s, Math.min(compact ? 98 : 120 * s, tw + (compact ? 18 : 20 * s)));
   const modeBuy = { x: mx, y: top, w: tw, h: bh };
   const modeSell = { x: mx + tw + tabGap, y: top, w: tw, h: bh };
   const modeService = { x: modeSell.x + tw + tabGap, y: top, w: svcTw, h: bh };
-  const fullW = w - mx - pad;
+  const fullW = ox + stageW - mx - pad;
   const bannerX = modeService.x + modeService.w + (compact ? 8 : 12 * s);
   const serviceBanner = { x: bannerX, y: top, w: Math.max(60, mx + fullW - bannerX), h: bh };
   const serviceArea = { x: mx, y: top + bh + 8, w: fullW, h: h - pad - (top + bh + 8) };
@@ -1638,7 +1659,7 @@ function merchLayout(w: number, h: number): MerchLayout {
   const extra = { x: detail.x + 10, y: action.y, w: compact ? 128 : 150 * s, h: abh };
   const list = { x: mx, y: top + bh + 8, w: mw, h: detail.y - 8 - (top + bh + 8) };
   const rowH = compact ? 46 : 42 * s;
-  const quest = { x: w - pad - questW, y: top, w: questW, h: availH };
+  const quest = { x: ox + stageW - pad - questW, y: top, w: questW, h: availH };
   const questBtn = { x: quest.x + 10, y: quest.y + quest.h - 10 - abh, w: quest.w - 20, h: abh };
   return { s, cards, modeBuy, modeSell, modeService, serviceBanner, serviceArea, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
 }
