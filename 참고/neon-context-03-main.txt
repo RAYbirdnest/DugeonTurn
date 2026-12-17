@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 2d75541 (v0.87). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7028줄
+# neon-context-03-main.txt · 코드 기준 커밋 1f51696 (v0.88). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7030줄
 
 
-===== FILE: src/main.ts (7028줄) =====
+===== FILE: src/main.ts (7030줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -106,6 +106,7 @@ import { preloadInfernoImages } from './render/infernoImages';
 import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
 import { preloadUiIcons } from './render/uiIcons';
+import { preloadSkillIcons } from './render/skillIcons';
 import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
@@ -7016,6 +7017,7 @@ preloadCastleImages();
 preloadInfernoImages();
 preloadLobbyBg();
 preloadUiIcons();
+preloadSkillIcons();
 // 완전 최초 접속(저장본 없음 · 기존 설정 없음): 바로 훈련장 전투 튜토리얼로 시작해 완료 후 로비 고스트 가이드로 이어진다
 if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
   showPatchOnLobby = false;
