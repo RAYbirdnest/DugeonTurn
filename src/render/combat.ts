@@ -18,6 +18,7 @@ import { drawFaceFrame, drawHeroFace } from './portrait';
 import { getHitZoom, getScreenShake } from './slash';
 import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
 import { drawRangerInterceptOverlay, isRangerPatternDefense, type RangerInterceptState } from './rangerDefense';
+import { drawMeleeAttackOverlay, resolveMeleeAttackAction, type MeleeAttackState } from './meleeAttack';
 import { drawMeleeDefenseOverlay, isMeleePatternDefense, type MeleeDefenseState } from './meleeDefense';
 import { drawTrainingDummy } from './tutorial';
 import { drawSpellCircle, resolveSpellAction, SPELL_RUNE_GLYPH, type SpellGuideView } from './spellCircle';
@@ -79,6 +80,10 @@ export interface CombatView {
   rangedDodge?: RangedDodgeState | null;
   /** 레인저 전용 순수 패턴 수행 요격 상태 (리듬게임 완전 삭제) */
   rangerIntercept?: RangerInterceptState | null;
+  /** 근거리 3직업 전용 공격 기믹 상태 (전사 검기 링 · 바바리안 차지 스위트스팟 · 도적 급소 2탭) */
+  meleeAttack?: MeleeAttackState | null;
+  /** 근거리 3직업 전용 공격 기믹 선택 행동 */
+  meleeAttackAction?: HeroAction | null;
   /** 근거리 3직업 전용 수행형 방어 상태 (전사 방패 박스 · 바바리안 가로베기 · 도적 그림자 스텝) */
   meleeDefense?: MeleeDefenseState | null;
   /** 실전 던전 노-윈도우 방어 모드 (true: 어두운 창 제거·넓은 영역 전개 · false: 튜토리얼/훈련장 기존 창 유지) */
@@ -183,6 +188,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawGroggyOverlay(ctx, L, w, h, state, enc, view);
   drawRangerAimOverlay(ctx, L, w, h, state, view);
   drawSpellCircle(ctx, L, w, h, state, now, view.spellGuide ?? null);
+  drawMeleeAttackOverlay(ctx, L, w, h, state, view.meleeAttack ?? null, now);
   drawCheckEdge(ctx, w, h, state, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawResultBanner(ctx, L, state, view);
@@ -1441,13 +1447,21 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   };
   const isMageMagic = h.classId === 'mage' && w.dmgType === 'magic';
   const guidedAct = isMageMagic && ready ? resolveSpellAction(state, view.spellGuide?.selectedAction ?? null) : null;
+  const meleeAct = !isMageMagic && ready ? resolveMeleeAttackAction(state, view.meleeAttackAction ?? null) : null;
 
   actionOrder(h).forEach((act, i) => {
     const r = L.actions[i];
     const a = info[act];
     const usable = ready && a.ok;
     const isGuided = isMageMagic && usable && guidedAct === act;
-    const borderCol = isGuided ? `rgba(114,216,255,${0.7 + 0.3 * pulse})` : usable ? `rgba(255,210,74,${pulse})` : 'rgba(255,255,255,0.15)';
+    const isMeleeSel = !isMageMagic && usable && meleeAct === act;
+    const borderCol = isGuided
+      ? `rgba(114,216,255,${0.7 + 0.3 * pulse})`
+      : isMeleeSel
+        ? `rgba(255,232,126,${0.78 + 0.22 * pulse})`
+        : usable
+          ? `rgba(255,210,74,${pulse})`
+          : 'rgba(255,255,255,0.15)';
     panel(ctx, r, 0.82, borderCol);
     if (!ready) {
       ctx.fillStyle = 'rgba(90,160,255,0.18)';
@@ -1456,8 +1470,12 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     }
     if (usable) {
       ctx.save();
-      ctx.strokeStyle = isGuided ? `rgba(114,216,255,${0.75 + 0.25 * pulse})` : `rgba(255,210,74,${pulse})`;
-      ctx.lineWidth = isGuided ? 3.5 : 3;
+      ctx.strokeStyle = isGuided
+        ? `rgba(114,216,255,${0.75 + 0.25 * pulse})`
+        : isMeleeSel
+          ? `rgba(255,236,138,${0.82 + 0.18 * pulse})`
+          : `rgba(255,210,74,${pulse})`;
+      ctx.lineWidth = isGuided || isMeleeSel ? 3.5 : 3;
       ctx.strokeRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
       ctx.restore();
     }
@@ -1467,7 +1485,7 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     if (!a.ok) ctx.globalAlpha = 0.45;
     const tagMaxPx = Math.max(8, Math.floor(r.h * 0.19));
     const runeGlyph = isMageMagic && (act === 'basic' || act === 'classSkill' || act === 'weaponSkill' || act === 'classSkill2') ? `${SPELL_RUNE_GLYPH[act]} ` : '';
-    text(ctx, `${runeGlyph}${TAG[act]}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
+    text(ctx, `${runeGlyph}${TAG[act]}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff2aa' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
     const parts = a.label.split(' ');
     const fs = (UI.compact ? 13 : 12) * s;
     const nameMaxPx = Math.max(9, Math.floor(r.h * (parts.length > 1 ? 0.21 : 0.26)));
@@ -1475,9 +1493,9 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     const nameTop = r.y + Math.max(fontPx(9 * s, tagMaxPx) + 5 * s, r.h * (parts.length > 1 ? 0.26 : 0.34));
     parts.forEach((p, k) => text(ctx, fit(ctx, p, Math.max(8, r.w - 6), fs, true, false, nameMaxPx), r.x + r.w / 2, nameTop + k * (namePx + 2), fs, '#ece0c2', 'center', true, 'top', nameMaxPx));
     const noteMaxPx = Math.max(8, Math.floor(r.h * 0.2));
-    const noteLabel = isGuided ? '별자리 결속 · 재클릭 즉시' : a.note;
+    const noteLabel = isGuided ? '별자리 결속 · 재클릭 즉시' : isMeleeSel ? '기믹 120% · 재클릭 즉시' : a.note;
     const noteStr = fit(ctx, noteLabel, Math.max(8, r.w - 6), 9 * s, true, false, noteMaxPx);
-    text(ctx, noteStr, r.x + r.w / 2, r.y + r.h - fontPx(9 * s, noteMaxPx) - 3 * s, 9 * s, isGuided ? '#72d8ff' : a.ok ? (a.color ?? '#f6dc96') : '#ff9a9a', 'center', true, 'top', noteMaxPx);
+    text(ctx, noteStr, r.x + r.w / 2, r.y + r.h - fontPx(9 * s, noteMaxPx) - 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff0a0' : a.ok ? (a.color ?? '#f6dc96') : '#ff9a9a', 'center', true, 'top', noteMaxPx);
     ctx.restore();
     const cd = cds[act];
     if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);

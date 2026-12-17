@@ -17,8 +17,8 @@ export type Cmd =
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
-  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 점수 · runeScore: 마법사 마법진 룬 정확도(0~100) */
-  | { kind: 'act'; action: HeroAction; aimScore?: number; runeScore?: number }
+  /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 · runeScore: 마법사 룬 · meleeScore: 근거리 공격 기믹(0~100) */
+  | { kind: 'act'; action: HeroAction; aimScore?: number; runeScore?: number; meleeScore?: number }
   /** 전투: 그로기 직업별 피니시 (도적 약점 찌르기 · 전사 승리의 일격 · 바바리안 두개골 분쇄). score: 0~100 정확도/차징, spot: 약점 번호 */
   | { kind: 'groggyHit'; score?: number; spot?: number }
   /** 탐험: 달리기 켜기/끄기 */
@@ -661,6 +661,8 @@ export interface CombatFx {
   finisher?: 'rogueStab' | 'warriorStrike' | 'barbarianCrush' | 'rangerSnipe' | 'mageCollapse';
   /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
   aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
+  /** 근거리 공격 기믹 등급 (perfect: 120%+자원 · good: 100% · quick: 90% 즉시) */
+  meleeGrade?: 'perfect' | 'good' | 'quick';
   /** 마법사 룬 시전 여부·등급·모양·속성 대형 스펠 연출 */
   magic?: boolean;
   runeGrade?: 'perfect' | 'good' | 'weak' | 'quick';

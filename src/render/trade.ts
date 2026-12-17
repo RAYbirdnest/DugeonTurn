@@ -82,41 +82,44 @@ function layout(w: number, h: number): TL {
   const L = lobbyLayout(w, h);
   const compact = UI.compact;
   const s = compact ? 1 : L.s;
+  const stageW = compact ? w : Math.min(w, Math.round(1380 * s));
+  const ox = compact ? 0 : Math.round((w - stageW) / 2);
+  const stageR = ox + stageW;
   const pad = compact ? 8 : 14 * s;
   const bh = compact ? MIN_TOUCH : 34 * s;
   const top = L.top + (compact ? 4 : 10 * s);
   const tw = compact ? 84 : 110 * s;
-  const viewMarket = { x: pad, y: top, w: tw, h: bh };
-  const viewDirect = { x: pad + tw + 6, y: top, w: tw, h: bh };
+  const viewMarket = { x: ox + pad, y: top, w: tw, h: bh };
+  const viewDirect = { x: ox + pad + tw + 6, y: top, w: tw, h: bh };
   const loginW = compact ? 120 : 150 * s;
-  const login = { x: w - pad - loginW, y: top, w: loginW, h: bh };
+  const login = { x: stageR - pad - loginW, y: top, w: loginW, h: bh };
   const account = { x: viewDirect.x + viewDirect.w + 10, y: top, w: login.x - 10 - (viewDirect.x + viewDirect.w + 10), h: bh };
   const row2 = top + bh + 6;
   const mw = compact ? 70 : 90 * s;
-  const modes = [0, 1, 2].map((i) => ({ x: pad + i * (mw + 6), y: row2, w: mw, h: bh }));
+  const modes = [0, 1, 2].map((i) => ({ x: ox + pad + i * (mw + 6), y: row2, w: mw, h: bh }));
   const fx0 = modes[2].x + mw + 14;
   const refreshW = compact ? 70 : 90 * s;
-  const refresh = { x: w - pad - refreshW, y: row2, w: refreshW, h: bh };
+  const refresh = { x: stageR - pad - refreshW, y: row2, w: refreshW, h: bh };
   const fw = Math.max(40, Math.min(compact ? 62 : 74 * s, (refresh.x - 8 - fx0) / FILTERS.length - 4));
   const filters = FILTERS.map((_, i) => ({ x: fx0 + i * (fw + 4), y: row2, w: fw, h: bh }));
   const bodyY = row2 + bh + 6;
   const bodyH = h - pad - bodyY;
-  const detailW = compact ? Math.max(250, Math.min(340, w * 0.4)) : 380 * s;
-  const list = { x: pad, y: bodyY, w: w - pad * 3 - detailW, h: bodyH - bh - 6 };
+  const detailW = compact ? Math.max(250, Math.min(340, stageW * 0.4)) : 380 * s;
+  const list = { x: ox + pad, y: bodyY, w: stageW - pad * 3 - detailW, h: bodyH - bh - 6 };
   const rowH = compact ? 44 : 38 * s;
   const nav = compact ? 52 : 60 * s;
   const prev = { x: list.x, y: list.y + list.h + 6, w: nav, h: bh };
   const next = { x: list.x + list.w - nav, y: list.y + list.h + 6, w: nav, h: bh };
-  const detail = { x: w - pad - detailW, y: bodyY, w: detailW, h: bodyH };
+  const detail = { x: stageR - pad - detailW, y: bodyY, w: detailW, h: bodyH };
   // 상세 아래 버튼: 마지막 줄은 큰 버튼 하나, 그 위 줄은 작은 버튼 4개(가격 조절 등)
   const big = { x: detail.x + 8, y: detail.y + detail.h - 8 - bh, w: detail.w - 16, h: bh };
   const sw = (detail.w - 16 - 6 * 4) / 5;
   const small = [0, 1, 2, 3, 4].map((i) => ({ x: detail.x + 8 + i * (sw + 6), y: big.y - 6 - bh, w: sw, h: bh }));
   // 1:1 거래 세 칸
-  const cw = (w - pad * 4) / 3;
-  const colStash = { x: pad, y: bodyY, w: cw, h: bodyH };
-  const colMine = { x: pad * 2 + cw, y: bodyY, w: cw, h: bodyH };
-  const colTheirs = { x: pad * 3 + cw * 2, y: bodyY, w: cw, h: bodyH };
+  const cw = (stageW - pad * 4) / 3;
+  const colStash = { x: ox + pad, y: bodyY, w: cw, h: bodyH };
+  const colMine = { x: ox + pad * 2 + cw, y: bodyY, w: cw, h: bodyH };
+  const colTheirs = { x: ox + pad * 3 + cw * 2, y: bodyY, w: cw, h: bodyH };
   return {
     s,
     bh,

@@ -775,7 +775,7 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
       tryRetreat(state, enc);
       return;
     case 'act':
-      heroAct(state, enc, cmd.action, cmd.aimScore, cmd.runeScore);
+      heroAct(state, enc, cmd.action, cmd.aimScore, cmd.runeScore, cmd.meleeScore);
       return;
     default:
       return;
@@ -990,7 +990,22 @@ function afterMagicArtifactCast(state: GameState): void {
   }
 }
 
-function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?: number, runeScore?: number): void {
+interface MeleeAttackEval {
+  mult: number;
+  grade: 'perfect' | 'good' | 'quick';
+  bonusRes: boolean;
+}
+
+function evalMeleeAttack(meleeScore: number | undefined): MeleeAttackEval {
+  if (typeof meleeScore !== 'number' || !Number.isFinite(meleeScore)) {
+    return { mult: 90, grade: 'quick', bonusRes: false };
+  }
+  const sc = clamp(Math.floor(meleeScore), 0, 100);
+  if (sc >= 80) return { mult: 120, grade: 'perfect', bonusRes: true };
+  return { mult: 100, grade: 'good', bonusRes: false };
+}
+
+function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?: number, runeScore?: number, meleeScore?: number): void {
   const h = state.hero;
   const w = currentWeapon(h);
   const isStepBack = action === 'retreatStep' || (action === 'move' && w.ranged);
@@ -1070,10 +1085,20 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       }
       const sk = SKILLS[id];
       const isMageMagic = h.classId === 'mage' && skillDmgType(id) === 'magic';
+      const isMeleeAttackSkill =
+        (h.classId === 'warrior' || h.classId === 'barbarian' || h.classId === 'rogue') &&
+        !w.ranged &&
+        sk.powerPct > 0;
       const rune = isMageMagic ? evalMageRune(h, runeScore) : null;
+      const melee = isMeleeAttackSkill ? evalMeleeAttack(meleeScore) : null;
       const runeShape = action === 'classSkill' ? 'triangle' : action === 'weaponSkill' ? 'zigzag' : 'circle';
       const castDebuff = sk.debuff?.kind;
-      const castLabel = rune !== null && rune.grade === 'perfect' ? `${sk.name} 완벽 시전!` : sk.name;
+      const castLabel =
+        rune !== null && rune.grade === 'perfect'
+          ? `${sk.name} 완벽 시전!`
+          : melee !== null && melee.grade === 'perfect'
+            ? `${sk.name} 완벽 일격!`
+            : sk.name;
       log(state, 'heroAct', `${castLabel}!`, {
         fx: {
           target: 'enemy',
@@ -1083,11 +1108,12 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
           ranged: w.ranged,
           ...(isMageMagic ? { magic: true, spellVfx: spellVfxOf(id) } : {}),
           ...(rune !== null ? { runeGrade: rune.grade, runeShape, ...(rune.score !== undefined ? { score: rune.score } : {}) } : {}),
+          ...(melee !== null ? { meleeGrade: melee.grade } : {}),
           ...(castDebuff !== undefined ? { debuff: castDebuff } : {}),
         },
       });
       const artFx = beginArtifactAction(state);
-      useHeroSkill(state, enc, id, action !== 'weaponSkill', rune, artFx);
+      useHeroSkill(state, enc, id, action !== 'weaponSkill', rune, artFx, melee);
       if (skillDmgType(id) === 'magic') afterMagicArtifactCast(state);
       return;
     }
@@ -1180,8 +1206,34 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       }
       const basicDebuff = w.onHit?.debuff.kind;
       const dmgType = w.dmgType ?? 'phys';
-      log(state, 'heroAct', '기본 공격', {
-        fx: { target: 'enemy', kind: 'cast', amount: 0, label: '기본 공격', ranged: w.ranged, ...(dmgType === 'magic' ? { magic: true } : {}), ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}) },
+      const isMeleeBasic = (h.classId === 'warrior' || h.classId === 'barbarian' || h.classId === 'rogue') && !w.ranged;
+      const melee = isMeleeBasic ? evalMeleeAttack(meleeScore) : null;
+      const meleeMult = melee !== null ? melee.mult : 100;
+      const effBasicPct = pct(distMult, meleeMult);
+      const basicPoise = melee?.grade === 'perfect' ? 8 : 5;
+      const basicLabel =
+        melee === null
+          ? '기본 공격'
+          : melee.grade === 'perfect'
+            ? h.classId === 'warrior'
+              ? '완벽 검기!'
+              : h.classId === 'barbarian'
+                ? '광폭 일격!'
+                : '급소 연타!'
+            : melee.grade === 'quick'
+              ? '빠른 공격'
+              : '기본 공격';
+      log(state, 'heroAct', basicLabel, {
+        fx: {
+          target: 'enemy',
+          kind: 'cast',
+          amount: 0,
+          label: basicLabel,
+          ranged: w.ranged,
+          ...(dmgType === 'magic' ? { magic: true } : {}),
+          ...(melee !== null ? { meleeGrade: melee.grade } : {}),
+          ...(basicDebuff !== undefined ? { debuff: basicDebuff } : {}),
+        },
       });
       const exec = h.mods?.executePct ?? 0;
       if (exec > 0 && target.hp * 100 <= target.maxHp * exec) {
@@ -1191,12 +1243,13 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
           damageMonster(state, enc, target, target.hp, 0, '처형', 'crit');
           return;
         }
-        heroStrike(state, enc, target, w.damage, pct(200, distMult), 5, `${w.name} 처형 일격`, { extraPct: artFx.extraPct, pierceGuard: artFx.pierceGuard, opener, dmgType });
-      } else heroStrike(state, enc, target, w.damage, distMult, 5, `${w.name} 공격`, { extraPct: artFx.extraPct, pierceGuard: artFx.pierceGuard, opener, dmgType });
+        heroStrike(state, enc, target, w.damage, pct(200, effBasicPct), basicPoise, `${w.name} 처형 일격`, { extraPct: artFx.extraPct, pierceGuard: artFx.pierceGuard, opener, dmgType });
+      } else heroStrike(state, enc, target, w.damage, effBasicPct, basicPoise, melee?.grade === 'perfect' ? basicLabel : `${w.name} 공격`, { extraPct: artFx.extraPct, pierceGuard: artFx.pierceGuard, opener, dmgType });
       if (inCombat(state)) {
-        if (h.classId === 'warrior' && (h.shieldMarks ?? 0) < 3) h.shieldMarks = (h.shieldMarks ?? 0) + 1;
-        else if (h.classId === 'barbarian') h.rage = Math.min(100, (h.rage ?? 0) + 15);
-        else if (h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) h.comboMarks = (h.comboMarks ?? 0) + 1;
+        const bonus = melee?.bonusRes === true ? 1 : 0;
+        if (h.classId === 'warrior') h.shieldMarks = Math.min(3, (h.shieldMarks ?? 0) + 1 + bonus);
+        else if (h.classId === 'barbarian') h.rage = Math.min(100, (h.rage ?? 0) + 15 + bonus * 15);
+        else if (h.classId === 'rogue') h.comboMarks = Math.min(3, (h.comboMarks ?? 0) + 1 + bonus);
       }
       if (w.onHit !== undefined && inCombat(state) && target.alive && rngPercent(state) < w.onHit.pct) debuffMonster(state, target, w.onHit.debuff);
       if (dmgType === 'magic') afterMagicArtifactCast(state);
@@ -1212,12 +1265,14 @@ function useHeroSkill(
   classSkill: boolean,
   rune: { mult: number; grade: 'perfect' | 'good' | 'weak' | 'quick'; score?: number } | null = null,
   artFx: { extraPct: number; pierceGuard: boolean } = { extraPct: 0, pierceGuard: false },
+  melee: MeleeAttackEval | null = null,
 ): void {
   const h = state.hero;
   const s = SKILLS[id];
   const w = currentWeapon(h);
   const dmgType = skillDmgType(id);
   const runeMult = rune !== null ? rune.mult : 100;
+  const castMult = rune !== null ? rune.mult : melee !== null ? melee.mult : 100;
   h.skillCds[id] = effectiveCd(h, id);
   if (hasActiveArtifact(state, 'chronosHourglass')) {
     const used = h.artCounters?.chronosHourglass ?? 0;
@@ -1274,7 +1329,7 @@ function useHeroSkill(
     mult = 200;
   }
   const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
-  const effPowerPct = pct(pct(pct(s.powerPct, mult), distMult), runeMult);
+  const effPowerPct = pct(pct(pct(s.powerPct, mult), distMult), castMult);
   const vampCap = hits > 1 ? { left: Math.max(1, pct(h.maxHp, 18)) } : undefined;
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
@@ -1300,13 +1355,18 @@ function useHeroSkill(
   } else if (!classSkill && h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) {
     h.comboMarks = (h.comboMarks ?? 0) + 1;
   }
+  if (melee?.bonusRes === true && inCombat(state)) {
+    if (h.classId === 'warrior' && (h.shieldMarks ?? 0) < 3) h.shieldMarks = (h.shieldMarks ?? 0) + 1;
+    else if (h.classId === 'barbarian') h.rage = Math.min(100, (h.rage ?? 0) + 15);
+    else if (h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) h.comboMarks = (h.comboMarks ?? 0) + 1;
+  }
   if (s.debuff !== undefined && first.alive) debuffMonster(state, first, s.debuff, s.debuff.stacks ?? 1);
   if (s.pierceFollowersPct > 0) {
     const list = s.pierceAll === true ? targets : targets.slice(0, 1);
     const pBonus = powerBonusOf(h, dmgType);
     for (const t of list) {
       if (!t.alive || !enc.followerIds.includes(t.id)) continue;
-      const dmg = Math.max(1, pct(pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), runeMult), 100 + pBonus + extra));
+      const dmg = Math.max(1, pct(pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), castMult), 100 + pBonus + extra));
       damageMonster(state, enc, t, dmg, 0, `${s.name} ${s.pierceAll === true ? '휩쓸기' : '관통'}`, 'hit', undefined, dmgType === 'magic');
       if (!inCombat(state)) return;
       if (s.pierceAll === true && s.debuff !== undefined && t.alive) debuffMonster(state, t, s.debuff, s.debuff.stacks ?? 1);

@@ -324,20 +324,23 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip',
 export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' = 'bag', dims: readonly [number, number] = [BAG_COLS, BAG_ROWS]): InvLayout {
   if (UI.compact) return compactLayout(w, h, top, view, dims);
   const [bc, br] = dims;
-  const s = Math.max(0.55, Math.min(1.15, Math.min(w / 1180, (h - top) / 700)));
+  const s = Math.max(0.55, Math.min(1.08, Math.min(w / 1180, (h - top) / 700)));
+  const stageW = Math.min(w, Math.round(1420 * s));
+  const ox = Math.round((w - stageW) / 2);
+  const stageR = ox + stageW;
   const pad = 14 * s;
   const headerH = 36 * s;
   const cy = top + pad + headerH;
-  const container = { x: pad, y: cy, w: 300 * s, h: h - pad - cy };
+  const container = { x: ox + pad, y: cy, w: 308 * s, h: h - pad - cy };
   const midX = container.x + container.w + pad * 1.5;
   // 큰 가방은 칸을 줄여서 오른쪽 장비 칸(최소 220)과 아래 상세 칸을 남긴다
   const detailTop = h - pad - 150 * s;
-  const cell = Math.min(46 * s, (w - pad - midX - pad * 1.5 - 220 * s) / bc, (detailTop - (cy + 22 * s) - 34 * s - 8 * s) / (br + POCKET_ROWS));
+  const cell = Math.min(46 * s, (stageR - pad - midX - pad * 1.5 - 220 * s) / bc, (detailTop - (cy + 22 * s) - 34 * s - 8 * s) / (br + POCKET_ROWS));
   const bag = { x: midX, y: cy + 22 * s, w: cell * bc, h: cell * br };
   const pocket = { x: midX, y: bag.y + bag.h + 34 * s, w: cell * POCKET_COLS, h: cell * POCKET_ROWS };
   const rightX = bag.x + bag.w + pad * 1.5;
-  const rightW = Math.max(220 * s, w - pad - rightX);
-  const detail = { x: midX, y: h - pad - 148 * s, w: w - pad - midX, h: 148 * s };
+  const rightW = Math.max(220 * s, stageR - pad - rightX);
+  const detail = { x: midX, y: h - pad - 148 * s, w: stageR - pad - midX, h: 148 * s };
   const slotW = (rightW - 8 * s) / 2;
   const y0 = cy + 22 * s;
   const slotGapY = 5 * s;
@@ -379,7 +382,7 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
     tabEquip: null,
     popupClose: null,
     summary: null,
-    close: { x: w - pad - 46 * s, y: top + pad, w: 46 * s, h: 32 * s },
+    close: { x: stageR - pad - 46 * s, y: top + pad, w: 46 * s, h: 32 * s },
     container,
     takeAll: { x: container.x + container.w - 118 * s, y: container.y + 6 * s, w: 110 * s, h: 28 * s },
     sort: { x: container.x + container.w - 118 * s - 98 * s, y: container.y + 6 * s, w: 92 * s, h: 28 * s },

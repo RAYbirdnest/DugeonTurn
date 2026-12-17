@@ -105,16 +105,18 @@ function idsForTab(tab: HideoutTab): readonly FacilityId[] {
 function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number): HL {
   const L = lobbyLayout(w, h);
   const s = UI.compact ? 1 : L.s;
+  const stageW = UI.compact ? w : Math.min(w, Math.round(1400 * s));
+  const ox = UI.compact ? 0 : Math.round((w - stageW) / 2);
   const pad = UI.compact ? 8 : 16 * s;
   const gap = UI.compact ? 6 : 10 * s;
   const top = L.top + (UI.compact ? 6 : 14 * s);
   const availH = h - top - pad;
-  const trainW = UI.compact ? Math.max(226, w * 0.35) : Math.min(420 * s, w * 0.35);
-  const leftW = w - pad * 3 - trainW;
+  const trainW = UI.compact ? Math.max(226, stageW * 0.35) : Math.min(410 * s, stageW * 0.34);
+  const leftW = stageW - pad * 3 - trainW;
   const tabH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34 * s;
   const tabGap = UI.compact ? 3 : 5 * s;
   const tabW = (leftW - tabGap * 4) / 5;
-  const tabBtns: Rect[] = [0, 1, 2, 3, 4].map((i) => ({ x: pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
+  const tabBtns: Rect[] = [0, 1, 2, 3, 4].map((i) => ({ x: ox + pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
   const gridY = top + tabH + (UI.compact ? 6 : 8 * s);
   const gridH = availH - tabH - (UI.compact ? 6 : 8 * s);
 
@@ -123,9 +125,9 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const rowsCnt = 2;
   const cw = (leftW - gap * (cols - 1)) / cols;
   const ch = (gridH - gap * (rowsCnt - 1)) / rowsCnt;
-  const cards = ids.map((_, i) => ({ x: pad + (i % cols) * (cw + gap), y: gridY + Math.floor(i / cols) * (ch + gap), w: cw, h: ch }));
-  const matPanel = tab === 3 ? { x: pad, y: gridY, w: leftW, h: gridH } : null;
-  const forgeArea = tab === 4 ? { x: pad, y: gridY, w: w - pad * 2, h: gridH } : null;
+  const cards = ids.map((_, i) => ({ x: ox + pad + (i % cols) * (cw + gap), y: gridY + Math.floor(i / cols) * (ch + gap), w: cw, h: ch }));
+  const matPanel = tab === 3 ? { x: ox + pad, y: gridY, w: leftW, h: gridH } : null;
+  const forgeArea = tab === 4 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
 
   const bh = UI.compact ? 30 : 32 * s;
   const inner = UI.compact ? 7 : 10 * s;
@@ -137,7 +139,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const herbIdx = ids.indexOf('herb');
   const harvest = herbIdx >= 0 ? { x: cards[herbIdx].x + inner, y: cards[herbIdx].y + cards[herbIdx].h - bh - inner, w: (cards[herbIdx].w - inner * 3) / 2, h: bh } : null;
 
-  const train = { x: pad * 2 + leftW, y: top, w: trainW, h: availH };
+  const train = { x: ox + pad * 2 + leftW, y: top, w: trainW, h: availH };
   const headH = UI.compact ? 44 : 54 * s;
   const pgW = UI.compact ? 28 : 30 * s;
   const pgH = UI.compact ? 24 : 26 * s;
