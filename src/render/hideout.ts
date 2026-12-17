@@ -575,7 +575,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
 
   const tx = ic.x + ic.w + 10 * s;
   const tw = Math.max(80, F.detailRect.x + F.detailRect.w - dPad - tx);
-  txt(ctx, fit(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, tw, (UI.compact ? 13.5 : 16) * s, true, true, 19), tx, ic.y + 1, (UI.compact ? 13.5 : 16) * s, col, { bold: true, title: true, maxPx: 19 });
+  txt(ctx, fit(ctx, itemTitle(it), tw, (UI.compact ? 13.5 : 16) * s, true, true, 19), tx, ic.y + 1, (UI.compact ? 13.5 : 16) * s, col, { bold: true, title: true, maxPx: 19 });
   const subY = ic.y + fontPx((UI.compact ? 13.5 : 16) * s, 19) + 4 * s;
   const infoArr = itemLines(it).slice(0, 2);
   drawLineBlock(ctx, infoArr, { x: tx, y: subY, w: tw, h: Math.max(24, ic.y + ic.h - subY) }, (UI.compact ? 10 : 11) * s, {

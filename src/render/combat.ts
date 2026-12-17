@@ -187,7 +187,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawResultBanner(ctx, L, state, view);
   drawDamageNumbers(ctx, L, h, enc, view);
-  drawPopups(ctx, L, h, enc, view);
+  drawPopups(ctx, L, w, leaderMon, view);
   if (heroAge < 320) drawHurtVignette(ctx, w, h, (1 - heroAge / 320) * 0.45);
   ctx.restore();
 }
@@ -1878,37 +1878,45 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
     const curY = topY + span * prog;
 
     ctx.save();
-    // 상단→하단 세로 긋기 트랙
-    ctx.strokeStyle = 'rgba(255,90,74,0.45)';
-    ctx.lineWidth = 10 * s;
+    // 상단→하단 세로 긋기 트랙 (어두운 외곽 Halo + 고대비 금백색 점선으로 붉은 몬스터 위에서도 선명하게)
+    ctx.strokeStyle = 'rgba(6,4,10,0.88)';
+    ctx.lineWidth = 18 * s;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx, topY);
     ctx.lineTo(cx, botY);
     ctx.stroke();
-    // 중앙 붉은 점선
-    ctx.setLineDash([7 * s, 6 * s]);
-    ctx.strokeStyle = '#ff9a8a';
-    ctx.lineWidth = 2.4 * s;
+    ctx.strokeStyle = 'rgba(255,214,96,0.34)';
+    ctx.lineWidth = 11 * s;
+    ctx.beginPath();
+    ctx.moveTo(cx, topY);
+    ctx.lineTo(cx, botY);
+    ctx.stroke();
+    // 중앙 고대비 밝은 황금-백색 점선
+    ctx.setLineDash([8 * s, 6 * s]);
+    ctx.strokeStyle = '#fff0a8';
+    ctx.lineWidth = 3.2 * s;
     ctx.beginPath();
     ctx.moveTo(cx, topY);
     ctx.lineTo(cx, botY);
     ctx.stroke();
     ctx.setLineDash([]);
     // 상단 시작 원 + 하단 충격 표적
-    ctx.fillStyle = 'rgba(42,10,12,0.82)';
-    ctx.strokeStyle = '#ff5a4a';
-    ctx.lineWidth = 2.6 * s;
+    ctx.fillStyle = 'rgba(12,8,10,0.92)';
+    ctx.strokeStyle = '#ffe27a';
+    ctx.lineWidth = 3 * s;
     ctx.beginPath();
-    ctx.arc(cx, topY, 15 * s, 0, Math.PI * 2);
+    ctx.arc(cx, topY, 16 * s, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    text(ctx, '▼', cx, topY + 1, 13 * s, '#ffd2cc', 'center', true, 'middle', 16);
+    text(ctx, '▼', cx, topY + 1, 13 * s, '#ffffff', 'center', true, 'middle', 16);
     // 하단 충격 지점 원
-    ctx.strokeStyle = '#ff3a3a';
-    ctx.lineWidth = 2.2 * s;
+    ctx.fillStyle = 'rgba(12,8,10,0.68)';
     ctx.beginPath();
-    ctx.arc(cx, botY, 18 * s, 0, Math.PI * 2);
+    ctx.arc(cx, botY, 19 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffdf72';
+    ctx.lineWidth = 2.8 * s;
     ctx.stroke();
     // 아래로 흐르는 붉은 내리찍기 화살표 펄스
     ctx.globalAlpha = Math.sin(prog * Math.PI);
@@ -2301,11 +2309,19 @@ function drawSlingParryWidget(
     const sy = cy + Math.sin(angle) * (coreR + 4 * s);
     const ex = sockX - Math.cos(angle) * (sockR + 4 * s);
     const ey = sockY - Math.sin(angle) * (sockR + 4 * s);
-    if (showGuideLine) {
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.3 + close * 0.16;
-      ctx.lineWidth = 2 * s;
-      ctx.setLineDash([5 * s, 5 * s]);
+    if (showGuideLine || c.type === 'swipe') {
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(6,4,10,0.82)';
+      ctx.globalAlpha = c.type === 'swipe' ? 0.85 : 0.55;
+      ctx.lineWidth = (c.type === 'swipe' ? 9 : 6) * s;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.strokeStyle = c.type === 'swipe' ? '#6ef7ff' : color;
+      ctx.globalAlpha = c.type === 'swipe' ? 0.92 : 0.45 + close * 0.25;
+      ctx.lineWidth = (c.type === 'swipe' ? 3 : 2.2) * s;
+      ctx.setLineDash([6 * s, 5 * s]);
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.lineTo(ex, ey);
@@ -2313,21 +2329,28 @@ function drawSlingParryWidget(
       ctx.setLineDash([]);
     }
     if (c.type === 'swipe') {
-      const prog = (realMs % 680) / 680;
-      const ax = sx + (ex - sx) * prog;
-      const ay = sy + (ey - sy) * prog;
-      ctx.translate(ax, ay);
-      ctx.rotate(angle);
-      ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.92;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.6 * s;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-4 * s, -6 * s);
-      ctx.lineTo(4 * s, 0);
-      ctx.lineTo(-4 * s, 6 * s);
-      ctx.stroke();
+      for (let k = 0; k < 2; k++) {
+        const prog = ((realMs + k * 340) % 680) / 680;
+        const ax = sx + (ex - sx) * prog;
+        const ay = sy + (ey - sy) * prog;
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(angle);
+        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.98;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(6,4,10,0.92)';
+        ctx.lineWidth = 6 * s;
+        ctx.beginPath();
+        ctx.moveTo(-5 * s, -7 * s);
+        ctx.lineTo(5 * s, 0);
+        ctx.lineTo(-5 * s, 7 * s);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.8 * s;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
@@ -2673,20 +2696,73 @@ function drawCheckEdge(ctx: CanvasRenderingContext2D, w: number, h: number, stat
   ctx.restore();
 }
 
-function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, enc: Encounter, view: CombatView): void {
+function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, leader: Monster | undefined, view: CombatView): void {
+  const active = view.popups.filter((p) => p.until > view.realMs);
+  if (active.length === 0) return;
   const s = L.s;
-  const g = enemyGeom(L, h, enc.distance);
-  const baseY = g.ground - g.size * 0.5 - 46 * s * 2.2;
-  view.popups.forEach((p, i) => {
-    const life = (p.until - view.realMs) / (p.until - p.born);
-    if (life <= 0) return;
+  const pad = (UI.compact ? 10 : 12) * s;
+  const monsterRight = L.enemyX + L.enemySize * 0.44 + 8 * s;
+  const maxAvailW = Math.max(136 * s, w - pad - monsterRight);
+  const cardW = Math.min(UI.compact ? 210 * s : 254 * s, maxAvailW);
+  const x = w - pad - cardW;
+  // 2인 협동 레이드 패널이 열려 있으면 그 아래부터, 평소에는 오른쪽 상단 빈 공간에 쌓는다 (몬스터 가림 0)
+  const raidAllies = leader?.boss?.raid?.allies;
+  let curY = L.info.y;
+  if (raidAllies !== undefined && raidAllies.length >= 2) {
+    const rPad = 7 * s;
+    const headH = (UI.compact ? 20 : 22) * s;
+    const rowH = (UI.compact ? 38 : 44) * s;
+    const rGap = 5 * s;
+    curY += rPad * 2 + headH + raidAllies.length * rowH + (raidAllies.length - 1) * rGap + 6 * s;
+  }
+  const botLimit = (UI.compact ? L.potion.y : L.retreat.y) - 6 * s;
+  const shown = active.slice(-3).reverse();
+  const titleFs = (UI.compact ? 12.5 : 13.5) * s;
+  const titleMax = Math.max(10, Math.floor((UI.compact ? 14 : 16) * s));
+  const subFs = (UI.compact ? 10.5 : 11.5) * s;
+  const subMax = Math.max(9, Math.floor((UI.compact ? 12 : 13) * s));
+  const subLh = fontPx(subFs, subMax) + 3 * s;
+  const innerW = cardW - 20 * s;
+
+  for (const p of shown) {
+    const age = Math.max(0, view.realMs - p.born);
+    const left = Math.max(0, p.until - view.realMs);
+    const alpha = Math.min(1, age / 90, left / 260);
+    if (alpha <= 0.02) continue;
+    const slideX = age < 120 ? (1 - age / 120) * 18 * s : 0;
+    const subLines = p.sub !== '' ? wrap(ctx, p.sub, innerW, subFs, false, subMax).slice(0, 2) : [];
+    const padY = 7 * s;
+    const titleH = fontPx(titleFs, titleMax);
+    const cardH = padY * 2 + titleH + (subLines.length > 0 ? 4 * s + subLines.length * subLh : 0);
+    if (curY + cardH > botLimit) break;
+
     ctx.save();
-    ctx.globalAlpha = Math.min(1, life * 1.5);
-    const y = baseY - (1 - life) * 24 * s - i * 6 * s;
-    text(ctx, p.text, g.cx, y, 36 * s, p.color, 'center', true, 'middle');
-    if (p.sub !== '') text(ctx, p.sub, g.cx, y + 30 * s, 18 * s, '#ffffff', 'center', true, 'middle');
+    ctx.globalAlpha = alpha;
+    const cx = x + slideX;
+    // 어두운 반투명 플레이트 + 왼쪽 강조 색 띠로 어떤 배경에서도 선명한 가독성 확보
+    ctx.fillStyle = 'rgba(11,8,7,0.9)';
+    roundRect(ctx, cx, curY, cardW, cardH, 6 * s);
+    ctx.fill();
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 1.4;
+    roundRect(ctx, cx + 0.5, curY + 0.5, cardW - 1, cardH - 1, 6 * s);
+    ctx.stroke();
+    ctx.fillStyle = p.color;
+    roundRect(ctx, cx + 2 * s, curY + 3 * s, 3.5 * s, cardH - 6 * s, 2 * s);
+    ctx.fill();
+
+    const tx = cx + 11 * s;
+    text(ctx, fit(ctx, p.text, innerW, titleFs, true, false, titleMax), tx, curY + padY, titleFs, p.color, 'left', true, 'top', titleMax);
+    if (subLines.length > 0) {
+      let sy = curY + padY + titleH + 4 * s;
+      for (const sl of subLines) {
+        text(ctx, fit(ctx, sl, innerW, subFs, false, false, subMax), tx, sy, subFs, '#f2eadc', 'left', false, 'top', subMax);
+        sy += subLh;
+      }
+    }
     ctx.restore();
-  });
+    curY += cardH + 6 * s;
+  }
 }
 
 /**

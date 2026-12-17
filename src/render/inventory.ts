@@ -1544,9 +1544,22 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   const textX = iconBox.x + iconBox.w + 12 * s;
   const textRight = L.compact ? r.x + r.w - 14 * s : Math.min(r.x + r.w - 14 * s, Math.min(...L.actions.map((a) => a.x)) - 12 * s);
   const titleRight = L.compact ? r.x + r.w - 58 : textRight;
-  const titleMax = Math.max(12, Math.floor(19 * s));
-  txt(ctx, fit(ctx, itemTitle(item), Math.max(40, titleRight - textX), 15 * s, true, true, titleMax), textX, r.y + 10 * s, 15 * s, c, { bold: true, title: true, maxPx: titleMax });
-  const divY = r.y + 10 * s + fontPx(15 * s, titleMax) + 5 * s;
+  const titleAvailW = Math.max(40, titleRight - textX);
+  const fullTitle = itemTitle(item);
+  let titleSize = 15 * s;
+  let titleMax = Math.max(12, Math.floor(19 * s));
+  ctx.font = font(titleSize, true, true, titleMax);
+  if (ctx.measureText(fullTitle).width > titleAvailW) {
+    titleSize = 13 * s;
+    titleMax = Math.max(11, Math.floor(15 * s));
+    ctx.font = font(titleSize, true, true, titleMax);
+    if (ctx.measureText(fullTitle).width > titleAvailW) {
+      titleSize = 11.5 * s;
+      titleMax = Math.max(10, Math.floor(13 * s));
+    }
+  }
+  txt(ctx, fit(ctx, fullTitle, titleAvailW, titleSize, true, true, titleMax), textX, r.y + 10 * s, titleSize, c, { bold: true, title: true, maxPx: titleMax });
+  const divY = r.y + 10 * s + fontPx(titleSize, titleMax) + 5 * s;
   divider(ctx, textX, divY, Math.max(40, Math.min(260 * s, textRight - textX)), c);
   // 옵션이 많아도 겹치지 않게: 글 영역은 아이콘 오른쪽~행동 버튼 왼쪽(PC) · 위(작은 화면)까지 자동 배치
   const textTop = divY + 6 * s;

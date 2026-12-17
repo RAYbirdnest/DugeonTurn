@@ -966,8 +966,47 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
           if (wallImg !== null) {
             ctx.drawImage(wallImg, tx, ty, ts, ts);
           } else {
-            ctx.fillStyle = southOpen ? (vis ? '#383d46' : '#191c22') : vis ? '#1e2128' : '#101216';
+            ctx.fillStyle = southOpen ? (vis ? '#383d46' : '#191c22') : vis ? '#11141c' : '#090b10';
             ctx.fillRect(tx, ty, ts, ts);
+          }
+          // 좌·우·하단 성벽이 바닥처럼 보이지 않도록 열린 방 쪽 경계에 입체 석재 난간(코니스)과 줄눈 음영을 올린다
+          const eastOpen = x + 1 < state.width && state.tiles[i + 1] !== TILE_WALL;
+          const westOpen = x > 0 && state.tiles[i - 1] !== TILE_WALL;
+          const northOpen = y > 0 && state.tiles[(y - 1) * state.width + x] !== TILE_WALL;
+          const trim = Math.max(4, Math.round(ts * 0.17));
+          const stoneBody = vis ? '#414957' : '#1d2129';
+          const stoneRim = vis ? '#748094' : '#323845';
+          const stoneDark = vis ? '#161a22' : '#0a0c10';
+          if (eastOpen && !southOpen) {
+            ctx.fillStyle = stoneBody;
+            ctx.fillRect(tx + ts - trim, ty, trim, ts);
+            ctx.fillStyle = stoneRim;
+            ctx.fillRect(tx + ts - trim, ty, 1.5, ts);
+            ctx.fillStyle = stoneDark;
+            ctx.fillRect(tx + ts - 1.5, ty, 1.5, ts);
+            ctx.fillRect(tx + ts - trim, ty + Math.floor(ts * 0.5), trim, 1);
+          }
+          if (westOpen && !southOpen) {
+            ctx.fillStyle = stoneBody;
+            ctx.fillRect(tx, ty, trim, ts);
+            ctx.fillStyle = stoneRim;
+            ctx.fillRect(tx + trim - 1.5, ty, 1.5, ts);
+            ctx.fillStyle = stoneDark;
+            ctx.fillRect(tx, ty, 1.5, ts);
+            ctx.fillRect(tx, ty + Math.floor(ts * 0.5), trim, 1);
+          }
+          if (northOpen && !southOpen) {
+            ctx.fillStyle = stoneBody;
+            ctx.fillRect(tx, ty, ts, trim);
+            ctx.fillStyle = stoneRim;
+            ctx.fillRect(tx, ty + trim - 1.5, ts, 1.5);
+            ctx.fillStyle = stoneDark;
+            ctx.fillRect(tx, ty, ts, 1.5);
+            ctx.fillRect(tx + Math.floor(ts * 0.5), ty, 1, trim);
+          }
+          if (southOpen && !northOpen) {
+            ctx.fillStyle = stoneRim;
+            ctx.fillRect(tx, ty, ts, Math.max(1.5, Math.round(ts * 0.05)));
           }
           continue;
         }
@@ -1038,6 +1077,18 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         } else {
           ctx.fillStyle = vis ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.2)';
           ctx.fillRect(tx, ty, ts, Math.max(2, Math.round(shH * 0.6)));
+        }
+      }
+      // 저주받은 성: 좌·우 벽 바로 옆 바닥에 입체 측벽 그림자를 드리워 벽과 바닥 경계를 뚜렷이 분리한다
+      if (isCastle) {
+        const sideW = Math.max(3, Math.round(shH * 0.85));
+        if (x > 0 && state.tiles[i - 1] === TILE_WALL) {
+          ctx.fillStyle = vis ? 'rgba(4,6,12,0.42)' : 'rgba(4,6,12,0.24)';
+          ctx.fillRect(tx, ty, sideW, ts);
+        }
+        if (x + 1 < state.width && state.tiles[i + 1] === TILE_WALL) {
+          ctx.fillStyle = vis ? 'rgba(4,6,12,0.32)' : 'rgba(4,6,12,0.18)';
+          ctx.fillRect(tx + ts - sideW, ty, sideW, ts);
         }
       }
     }
