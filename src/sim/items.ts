@@ -226,6 +226,10 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   bossKingPlate: eq('군주의 판금 흉갑', '군주흉갑', 'chest', 'plate', 2, 3, 62, 15, PLATE),
   bossGolemCoat: eq('재생의 가죽 외투', '재생외투', 'chest', 'leather', 2, 3, 72, 11, LEATHER),
   bossVladRobe: eq('적월의 비전 로브', '적월로브', 'chest', 'cloth', 2, 3, 76, 6),
+  // 0.82 (불타는 심연 2/2): 지옥군주 말로크 테마 전용 대장간 제작 3종
+  bossMalokBlade: weapon('심연군주의 화염 대검', '화염대검', 1, 4, 82, 24, ['warrior', 'barbarian']),
+  bossMalokStaff: weapon('말로크의 업화 지팡이', '업화지팡이', 1, 4, 82, 22, ['mage']),
+  bossMalokPlate: eq('흑요석 용암 흉갑', '용암흉갑', 'chest', 'plate', 2, 3, 84, 17, PLATE),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
@@ -261,6 +265,9 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   kingCrownShard: material('왕관의 파편', '왕관파편', 30, '보스 「해골 왕」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
   golemCore: material('살덩이 핵', '살덩이핵', 30, '보스 「살덩이 골렘」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
   vladChaliceShard: material('진홍의 성배 조각', '성배조각', 35, '보스 「백작 블라드」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
+  // 0.82 (불타는 심연 2/2): 지옥 테마 전용 재료 2종 (일반·네임드 + 보스 말로크 확정)
+  infernoEmber: material('심연의 불씨', '심연불씨', 16, '불타는 심연 몬스터·잿빛 처형자 드랍 · 대장간 「업화 각인」 및 말로크 보스 제작 재료'),
+  malokHeart: material('말로크의 용암 심장', '용암심장', 40, '보스 「지옥군주 말로크」 확정 드랍 · 대장간 모루 Lv 4 지옥군주 장비 제작 재료'),
   key: consumable('녹슨 열쇠', '열쇠', 60, '가방에 넣고 잠긴 방의 문으로 걸어가면 문이 열린다 (1개 소모) · 엘리트·네임드·보스·상자에서 드물게 나온다'),
   goldPouch: {
     name: '골드 주머니',
@@ -315,13 +322,13 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     !isForgeCraftBase(id) &&
     isPlayableBase(ITEM_BASES[id]),
 );
-/** 전체 재료 종류 (기본 3종 + 몬스터 특색 7종 + 보스 전용 3종 = 13종) */
+/** 전체 재료 종류 (기본 3종 + 몬스터 특색 8종 + 보스 전용 4종 = 15종) */
 export const MATERIAL_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'material');
 /** 상자·기본 이벤트에 나오는 공통 재료 3종 */
 export const BASE_MATERIAL_IDS: readonly string[] = ['ironScrap', 'toughLeather', 'arcaneDust'];
-/** 보스 처치 전용 희귀 재료 3종 */
-export const BOSS_MATERIAL_IDS: readonly string[] = ['kingCrownShard', 'golemCore', 'vladChaliceShard'];
-/** 보스 전용을 제외한 일반/몬스터 재료 10종 (일일 보상·유품 이벤트용) */
+/** 보스 처치 전용 희귀 재료 4종 */
+export const BOSS_MATERIAL_IDS: readonly string[] = ['kingCrownShard', 'golemCore', 'vladChaliceShard', 'malokHeart'];
+/** 보스 전용을 제외한 일반/몬스터 재료 11종 (일일 보상·유품 이벤트용) */
 export const COMMON_MATERIAL_IDS: readonly string[] = MATERIAL_IDS.filter((id) => !BOSS_MATERIAL_IDS.includes(id));
 
 /** 몬스터 종류별 고유 드랍 재료 매핑 (QA 1) */
@@ -350,12 +357,12 @@ export const MONSTER_MATERIAL: Readonly<Partial<Record<MonsterKind, string>>> = 
   boneKing: 'kingCrownShard',
   fleshGolem: 'golemCore',
   countVlad: 'vladChaliceShard',
-  hellImp: 'crimsonCrystal',
-  hellhound: 'orcFang',
-  magmaGolem: 'cursedPlate',
-  abyssDemon: 'crimsonCrystal',
-  ashExecutioner: 'crimsonCrystal',
-  lordMalok: 'vladChaliceShard',
+  hellImp: 'infernoEmber',
+  hellhound: 'infernoEmber',
+  magmaGolem: 'infernoEmber',
+  abyssDemon: 'infernoEmber',
+  ashExecutioner: 'infernoEmber',
+  lordMalok: 'malokHeart',
 };
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
@@ -614,7 +621,7 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   frostWand: { key: 'wil', base: 2 },
   runicStaff: { key: 'int', base: 2 },
   archmageStaff: { key: 'int', base: 3 },
-  // 보스 테마 제작 장비 8종 고유 스탯
+  // 보스 테마 제작 장비 11종 고유 스탯
   bossKingSword: { key: 'str', base: 2 },
   bossGolemAxe: { key: 'str', base: 3 },
   bossVladDagger: { key: 'agi', base: 3 },
@@ -623,6 +630,9 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   bossKingPlate: { key: 'vit', base: 3 },
   bossGolemCoat: { key: 'agi', base: 3 },
   bossVladRobe: { key: 'int', base: 3 },
+  bossMalokBlade: { key: 'str', base: 3 },
+  bossMalokStaff: { key: 'int', base: 3 },
+  bossMalokPlate: { key: 'vit', base: 3 },
 };
 
 function defaultInnateStat(b: ItemBase): { key: StatKey; base: number } | null {

@@ -189,6 +189,13 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.82단계 (v0.82 · Gemini NEON 061 · 3번째 던전 테마 「🔥 불타는 심연 (지옥)」 2/2 완성: 말로크 보스 기믹·4상태 포즈 · 용암 균열 기믹 · 지옥 재료 2종·대장간 연계)**
+
+- 지옥군주 말로크 정식 보스전 기믹 & 2인 협동 레이드 편입 (`src/sim/boss.ts`, `src/sim/types.ts`, `src/sim/combat.ts`, `src/render/combat.ts`): 파괴 부위 「흑요석 화염 갑각」(피해 -25% · 스왑/무력화/투척 파괴 시 과열 취약 +30% + 그로기), 업화 게이지(화상 시 가속 · 100 도달 시 업화 폭주 + 용암 균열), HP 50% 이하 2페이즈 「심연 업화 대폭발」(5연타 · 파훼 시 갑각 대파손 + 과열 취약) 및 주기적 용암 분출 · 불타는 심연 전투 배경 테마 적용
+- 지옥군주 말로크 4상태 포즈 일러스트 완성 (`public/assets/monsters/lordMalok_{attack,hurt,dead}.webp`, `src/render/monsterImages.ts`): 512×512 투명 RGBA WebP 3종 추가 및 `POSE_KINDS.lordMalok` 연동
+- 불타는 심연 탐험 「용암 균열」 환경 기믹 (`src/sim/sim.ts`, `src/render/render.ts`): 결정론적 좌표 해시 기반 활화산 용암 균열 타일 시각화(주황-붉은 맥박 테두리) 및 진입/체류 시 열기 피해·화상(시작 방·상자·탈출구·이벤트·상인 칸 제외 · 난수 무변경)
+- 불타는 심연 전용 재료 2종 & 대장간 연계 (`public/assets/items/{infernoEmber,malokHeart}.webp`, `src/sim/items.ts`, `src/sim/forge.ts`, `src/sim/data.ts`, `src/render/itemImages.ts`, `src/render/hideout.ts`, `src/render/adminUi.ts`, `src/main.ts`): 「심연의 불씨」·「말로크의 용암 심장」(총 15종), 대장간 `+3` 「업화 각인」(총 8종), 모루 Lv 4 지옥군주 제작 3종(심연군주의 화염 대검 · 말로크의 업화 지팡이 · 흑요석 용암 흉갑, 총 11종) 추가 (`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.81단계 (v0.81 · Gemini NEON 060 · 3번째 던전 테마 「🔥 불타는 심연 (지옥)」 1/2: 전용 타일 7종 & 몬스터 6종)**
 
 - 세 번째 던전 테마 「🔥 불타는 심연」 1/2 (`public/assets/inferno/*.webp` 7종 · `public/assets/monsters/{hellImp,hellhound,magmaGolem,abyssDemon,ashExecutioner,lordMalok}.webp` 6종 · 신규 `src/render/infernoImages.ts` · `src/sim/data.ts`·`items.ts`·`guestPolicy.ts`·`render/monsterImages.ts`·`monsterArt.ts`·`lobby.ts`·`render.ts`·`src/main.ts`): ① 로비 홈 테마 3종 선택(`⛏ 지하미궁` · `🏰 저주받은 성` · `🔥 불타는 심연`) 및 파티 동기화·게스트 잠금 정책 연동 ② 흑요석 바닥·용암 균열·흑요석 성벽·지옥철 잠긴 문 7종(128×128 WebP) ③ 지옥 일반 4종(`hellImp`·`hellhound`·`magmaGolem`·`abyssDemon`)·네임드 1종(`ashExecutioner` · 고유 유니크 `잿빛 처형자의 심연 인장`)·보스 1종(`lordMalok` 지옥군주 말로크) 512×512 투명 WebP 일러스트(단일 연결 요소·떨어진 조각 0·마젠타 0) 및 도트 폴백·탐험 머리 토큰 적용. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경

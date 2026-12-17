@@ -1,4 +1,4 @@
-// 순수 시뮬레이션: 대장간 장비 정련 강화(+1~+3 · 파괴 없음) 및 +3 몬스터 재료 특성 각인(7종).
+// 순수 시뮬레이션: 대장간 장비 정련 강화(+1~+3 · 파괴 없음) 및 +3 몬스터 재료 특성 각인(8종).
 // 브라우저 DOM이나 비결정적 난수/시각에 의존하지 않는 순수 함수 모듈.
 import type { Item, Rarity } from './types';
 
@@ -13,7 +13,8 @@ export type InfusionId =
   | 'wraithEssence'
   | 'orcFang'
   | 'cursedPlate'
-  | 'crimsonCrystal';
+  | 'crimsonCrystal'
+  | 'infernoEmber';
 
 export const INFUSION_IDS: readonly InfusionId[] = [
   'goblinGear',
@@ -23,6 +24,7 @@ export const INFUSION_IDS: readonly InfusionId[] = [
   'orcFang',
   'cursedPlate',
   'crimsonCrystal',
+  'infernoEmber',
 ];
 
 export function isInfusionId(v: unknown): v is InfusionId {
@@ -139,6 +141,18 @@ export const INFUSIONS: Record<InfusionId, InfusionDef> = {
     killHealPct: 2,
     luck: 25,
   },
+  infernoEmber: {
+    id: 'infernoEmber',
+    name: '업화 각인',
+    short: '업화',
+    materialName: '심연의 불씨',
+    color: '#ff7038',
+    desc: '주는 피해 +5% · 치명타 피해 +10%',
+    gold: 650,
+    matCount: 3,
+    powerPct: 5,
+    critPct: 10,
+  },
 };
 
 export function enhanceLevelOf(item: Pick<Item, 'enhance'>): number {
@@ -214,7 +228,7 @@ export function enhanceStepCost(slot: string, material: string | null, currentLe
   return { nextLevel: 3, gold: 700, mats: { [baseMat]: 6, [monMat]: 2 }, baseChancePct: 55 };
 }
 
-// ---- 보스·몬스터 테마 전용 대장간 제작 8종 (무기 5직업 각 1 + 공용 방어구 3) --------
+// ---- 보스·몬스터 테마 전용 대장간 제작 11종 (해골 왕·살덩이 골렘·백작 블라드·지옥군주 말로크) --------
 
 export interface ForgeCraftRecipe {
   baseId: string;
@@ -222,8 +236,8 @@ export interface ForgeCraftRecipe {
   category: 'weapon' | 'armor';
   classLabel: string;
   rarity: Rarity;
-  /** 해금에 필요한 은신처 대장간 모루 레벨 (1~3) */
-  anvilReq: 1 | 2 | 3;
+  /** 해금에 필요한 은신처 대장간 모루 레벨 (1~4) */
+  anvilReq: 1 | 2 | 3 | 4;
   gold: number;
   mats: Partial<Record<string, number>>;
   color: string;
@@ -366,6 +380,53 @@ export const FORGE_CRAFT_RECIPES: readonly ForgeCraftRecipe[] = [
     powerPct: 5,
     cdrPct: 5,
     evadePct: 3,
+  },
+  // 지옥군주 말로크 테마 (모루 Lv 4 해금 · 전설적)
+  {
+    baseId: 'bossMalokBlade',
+    bossName: '지옥군주 말로크',
+    category: 'weapon',
+    classLabel: '전사·바바리안',
+    rarity: 'legendary',
+    anvilReq: 4,
+    gold: 1250,
+    mats: { malokHeart: 2, infernoEmber: 5, ironScrap: 8 },
+    color: '#ff6c34',
+    traitName: '업화의 심판',
+    traitDesc: '주는 피해 +8% · 무력화 피해 +12% · 적중 50% 화상',
+    powerPct: 8,
+    poisePct: 12,
+  },
+  {
+    baseId: 'bossMalokStaff',
+    bossName: '지옥군주 말로크',
+    category: 'weapon',
+    classLabel: '마법사',
+    rarity: 'legendary',
+    anvilReq: 4,
+    gold: 1250,
+    mats: { malokHeart: 2, infernoEmber: 5, arcaneDust: 8 },
+    color: '#ff8a40',
+    traitName: '지옥불 각성',
+    traitDesc: '주는 피해 +7% · 거는 디버프 지속 +18% · 적중 55% 화상',
+    powerPct: 7,
+    debuffDurPct: 18,
+  },
+  {
+    baseId: 'bossMalokPlate',
+    bossName: '지옥군주 말로크',
+    category: 'armor',
+    classLabel: '전사·바바리안',
+    rarity: 'legendary',
+    anvilReq: 4,
+    gold: 1200,
+    mats: { malokHeart: 2, infernoEmber: 5, cursedPlate: 4 },
+    color: '#ff5238',
+    traitName: '흑요석 갑각',
+    traitDesc: '받는 피해 -4% · 최대 체력 +22 · 받는 상태이상 지속 -15%',
+    armorPct: 4,
+    hp: 22,
+    debuffResPct: 15,
   },
 ];
 

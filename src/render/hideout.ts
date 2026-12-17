@@ -353,7 +353,7 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
   const page = Math.max(0, Math.min(maxPage, ui.craftPage));
   const sel = selectedCraftRecipe(ui.craftBaseId);
 
-  // 왼쪽: 보스·몬스터 테마 전용 제작 8종 목록
+  // 왼쪽: 보스·몬스터 테마 전용 제작 목록
   panel(ctx, C.listRect, { tone: 'raised', accent: 'rgba(224,183,90,0.55)', s });
   for (let i = 0; i < per; i++) {
     const idx = page * per + i;
@@ -496,7 +496,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   tabs(
     ctx,
     sub.subTabs,
-    UI.compact ? ['🔨 정련·각인', '⚒ 보스 제작(8)'] : ['🔨 장비 정련 · 각인', '⚒ 보스 테마 제작 (8)'],
+    UI.compact ? ['🔨 정련·각인', `⚒ 보스 제작(${FORGE_CRAFT_RECIPES.length})`] : ['🔨 장비 정련 · 각인', `⚒ 보스 테마 제작 (${FORGE_CRAFT_RECIPES.length})`],
     ui.mode === 'craft' ? 1 : 0,
     'hideout.forge.sub',
     { s, size: UI.compact ? 11 : 12, badges: [0, craftReady] },
@@ -545,7 +545,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   button(ctx, F.nextBtn, '다음 ▶', { s, kind: 'ghost', size: 10.5, disabled: page >= maxPage });
   txt(ctx, `${page + 1} / ${maxPage + 1}`, F.listRect.x + F.listRect.w / 2, F.prevBtn.y + F.prevBtn.h / 2, 11 * s, T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 13 });
 
-  // 오른쪽: 선택 장비 정련(+1~+3) + 몬스터 재료 특성 각인(7종)
+  // 오른쪽: 선택 장비 정련(+1~+3) + 몬스터 재료 특성 각인(8종)
   panel(ctx, F.detailRect, { tone: 'raised', accent: 'rgba(224,183,90,0.65)', s });
   const sel = selIdx >= 0 ? list[selIdx] : undefined;
   if (sel === undefined) {
@@ -640,7 +640,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
     button(ctx, F.refineBtn, btnLab, { s, kind: guestEnhLock ? 'ghost' : canDo ? 'primary' : 'normal', disabled: !guestEnhLock && !canDo, size: 11.5 });
   }
 
-  // ② 하단 카드: +3 몬스터 재료 특성 각인 (7종)
+  // ② 하단 카드: +3 몬스터 재료 특성 각인 (8종)
   const infLocked = !signedIn || curEnh < ENHANCE_MAX || anvilLv < 1;
   panel(ctx, F.infuseBox, { tone: 'inset', accent: curInf !== null ? curInf.color : !infLocked ? '#b89cff' : 'rgba(168,131,76,0.35)', corners: false, s });
   txt(

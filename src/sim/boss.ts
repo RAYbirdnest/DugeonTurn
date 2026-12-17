@@ -36,6 +36,14 @@ export const VLAD_BLOOD_MARK_CD = 180;
 export const BOSS_ENRAGE_DMG_PCT = 125;
 export const VLAD_ENRAGE_FILL_PCT = 120;
 
+export const MALOK_ARMOR_MAX = 120;
+export const MALOK_ARMOR_REDUCE_PCT = 25;
+export const MALOK_HELLFIRE_MAX = 100;
+export const MALOK_ENRAGE_TICKS = 80;
+export const MALOK_VULN_TICKS = 50;
+export const MALOK_LAVA_HAZARD_TICKS = 100;
+export const MALOK_ERUPTION_CD = 140;
+
 export const RAID_HP_SCALE_PCT = 145;
 export const RAID_POISE_SCALE_PCT = 135;
 export const RAID_BONUS_GOLD = 25;
@@ -43,7 +51,7 @@ export const RAID_BONUS_GOLD = 25;
 /** 보스 기믹·협동 레이드 대상 여부 (추격자·결투장 고스트·네임드 제외) */
 export function isRealBoss(m: Monster | undefined): boolean {
   if (m === undefined) return false;
-  return m.kind === 'boneKing' || m.kind === 'fleshGolem' || m.kind === 'countVlad';
+  return m.kind === 'boneKing' || m.kind === 'fleshGolem' || m.kind === 'countVlad' || m.kind === 'lordMalok';
 }
 
 function saveSlotLocal(state: GameState): void {
@@ -262,6 +270,18 @@ export function initBossEncounter(state: GameState, enc: Encounter, leader: Mons
         regenBreakNeed: GOLEM_REGEN_BREAK_NEED,
         enrageTicks: 0,
       };
+    } else if (leader.kind === 'lordMalok') {
+      leader.boss = {
+        phase: 1,
+        partName: '흑요석 화염 갑각',
+        partHp: MALOK_ARMOR_MAX,
+        partMaxHp: MALOK_ARMOR_MAX,
+        partBroken: false,
+        hellfireGauge: 0,
+        enrageTicks: 0,
+        vulnTicks: 0,
+        infernoEruptionCd: 0,
+      };
     } else {
       leader.boss = {
         phase: 1,
@@ -359,6 +379,8 @@ export function bossDamageTakenPct(state: GameState, enc: Encounter, m: Monster)
     const guards = countBossGuards(state, enc);
     m.boss.guardsAlive = guards;
     if (guards > 0) mult = pct(mult, 100 - BONE_KING_GUARD_REDUCE_PCT);
+  } else if (m.kind === 'lordMalok' && m.boss.partBroken !== true && (m.boss.partHp ?? 0) > 0) {
+    mult = pct(mult, 100 - MALOK_ARMOR_REDUCE_PCT);
   }
   if ((m.boss.vulnTicks ?? 0) > 0) mult = pct(mult, VLAD_VULN_DMG_PCT);
   return mult;
@@ -425,6 +447,40 @@ export function onVladDealDamage(state: GameState, m: Monster, dmg: number): voi
   if (m.boss.bloodGauge >= VLAD_BLOOD_MAX) triggerVladFrenzy(state, m);
 }
 
+function triggerMalokInferno(state: GameState, enc: Encounter, m: Monster): void {
+  if (m.boss === undefined || !m.alive) return;
+  m.boss.hellfireGauge = 0;
+  m.boss.enrageTicks = MALOK_ENRAGE_TICKS;
+  const slots = raidActiveSlots(state, m.id);
+  if (state.party !== null && slots.length > 0) {
+    for (const s of slots) {
+      const sEnc = s === state.me ? enc : state.party[s].encounter;
+      if (sEnc !== null) {
+        sEnc.hazardDist = sEnc.distance;
+        sEnc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+      }
+    }
+  } else {
+    enc.hazardDist = enc.distance;
+    enc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+  }
+  broadcastRaidEvent(
+    state,
+    m.id,
+    'warn',
+    '지옥군주 말로크 업화 폭주! 8초간 공격력 +25% · 발밑 용암 균열 분출 (다른 거리로 이동!)',
+  );
+}
+
+/** 지옥군주 말로크가 피해를 입혔을 때: 업화 게이지 누적 (화상 대상이면 가속) */
+export function onMalokDealDamage(state: GameState, enc: Encounter, m: Monster, dmg: number): void {
+  if (m.kind !== 'lordMalok' || m.boss === undefined || !m.alive || dmg <= 0) return;
+  const burning = (state.hero.debuffs ?? []).some((d) => d.kind === 'burn' && d.ticks > 0);
+  const gain = burning ? 22 : 12;
+  m.boss.hellfireGauge = Math.min(MALOK_HELLFIRE_MAX, (m.boss.hellfireGauge ?? 0) + gain);
+  if (m.boss.hellfireGauge >= MALOK_HELLFIRE_MAX) triggerMalokInferno(state, enc, m);
+}
+
 function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): void {
   const tier = state.difficulty === 'nightmare' ? 'elite' : 'normal';
   const slots = raidActiveSlots(state, boss.id);
@@ -457,6 +513,7 @@ function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): v
 export interface BossTickHooks {
   hurtHero: (dmg: number, reason: string) => void;
   slowHero: () => void;
+  burnHero: () => void;
   hurtSlot: (slotIdx: number, dmg: number, reason: string) => void;
   bleedSlot: (slotIdx: number) => void;
   damagePoise: (m: Monster, amount: number, why: string) => void;
@@ -465,15 +522,23 @@ export interface BossTickHooks {
 
 /** 전투 매 틱: 슬롯별 지면 균열 피해 + 공유 보스 버프/재생/어그로/2페이즈 (틱당 1회 보장) */
 export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTickHooks): void {
-  // 슬롯별 지면 균열은 각 참가자마다 독립 처리
+  // 슬롯별 지면 균열(골렘) · 용암 균열(말로크)은 각 참가자마다 독립 처리
   if ((enc.hazardTicks ?? 0) > 0) {
     enc.hazardTicks = (enc.hazardTicks ?? 1) - 1;
     if (enc.hazardDist === enc.distance && enc.hazardTicks % 10 === 0 && state.phase === 'combat') {
+      const leaderMon = state.monsters[enc.leaderId];
+      const isLava = leaderMon?.kind === 'lordMalok' || state.dungeonTheme === 'inferno';
       const dmg = Math.max(2, pct(state.hero.maxHp, 4));
-      logBoss(state, 'monsterHit', `지면 균열: 피해 ${dmg} (다른 거리로 이동하세요!)`, { target: 'hero', kind: 'hit', amount: dmg, label: '지면 균열' });
-      hooks.hurtHero(dmg, '지면 균열에 휩쓸려 쓰러졌다');
+      logBoss(
+        state,
+        'monsterHit',
+        isLava ? `용암 균열: 피해 ${dmg} · 화상 (다른 거리로 이동하세요!)` : `지면 균열: 피해 ${dmg} (다른 거리로 이동하세요!)`,
+        { target: 'hero', kind: 'hit', amount: dmg, label: isLava ? '용암 균열' : '지면 균열' },
+      );
+      hooks.hurtHero(dmg, isLava ? '용암 균열의 불길에 쓰러졌다' : '지면 균열에 휩쓸려 쓰러졌다');
       if (state.phase !== 'combat') return;
-      hooks.slowHero();
+      if (isLava) hooks.burnHero();
+      else hooks.slowHero();
     }
     if ((enc.hazardTicks ?? 0) <= 0) enc.hazardDist = 0;
   }
@@ -572,6 +637,44 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
     }
   }
 
+  // 지옥군주 말로크: 화상 중인 참가자마다 초당 업화 +5 · 2페이즈 주기적 용암 분출
+  if (m.kind === 'lordMalok') {
+    const slots = raidActiveSlots(state, m.id);
+    if (state.tick % 10 === 0) {
+      for (const s of slots) {
+        const h = state.party !== null && s !== state.me ? state.party[s].hero : state.hero;
+        const burning = (h.debuffs ?? []).some((d) => d.kind === 'burn' && d.ticks > 0);
+        if (burning) {
+          b.hellfireGauge = Math.min(MALOK_HELLFIRE_MAX, (b.hellfireGauge ?? 0) + 5);
+          if (b.hellfireGauge >= MALOK_HELLFIRE_MAX) {
+            triggerMalokInferno(state, enc, m);
+            break;
+          }
+        }
+      }
+    }
+    if (b.phase === 2) {
+      if ((b.infernoEruptionCd ?? 0) > 0) {
+        b.infernoEruptionCd = (b.infernoEruptionCd ?? 1) - 1;
+      } else if (m.groggy === 0 && m.castingCheckId === -1) {
+        b.infernoEruptionCd = MALOK_ERUPTION_CD;
+        if (state.party !== null && slots.length > 0) {
+          for (const s of slots) {
+            const sEnc = s === state.me ? enc : state.party[s].encounter;
+            if (sEnc !== null) {
+              sEnc.hazardDist = sEnc.distance;
+              sEnc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+            }
+          }
+        } else {
+          enc.hazardDist = enc.distance;
+          enc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+        }
+        broadcastRaidEvent(state, m.id, 'warn', '심연 용암 분출! 현재 거리 칸에 용암 균열 생성 (다른 거리로 이동하세요!)');
+      }
+    }
+  }
+
   // 살덩이 골렘: 심장 재생 시전 중 (5초간 초당 최대 체력 4% 회복)
   if (m.kind === 'fleshGolem' && (b.regenTicks ?? 0) > 0) {
     b.regenTicks = (b.regenTicks ?? 1) - 1;
@@ -629,6 +732,28 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
         }
         broadcastRaidEvent(state, m.id, 'warn', '백작 블라드 2페이즈! 적월 강림 · 6연타 핏빛 파도 (흘려내기 성공 시 실체화 취약!)');
       }
+    } else if (m.kind === 'lordMalok') {
+      const slots = raidActiveSlots(state, m.id);
+      const targetSlot = b.raid?.targetSlot ?? state.me;
+      const targetEnc = state.party !== null && targetSlot !== state.me ? state.party[targetSlot].encounter : enc;
+      if (targetEnc !== null && targetEnc.checks.length < CHECK_QUEUE_MAX) {
+        b.phase = 2;
+        b.infernoEruptionCd = MALOK_ERUPTION_CD;
+        m.combatGauge = 0;
+        const def = defOf(state, m);
+        const erupDmg = Math.max(26, pct(pct(def.atk, 220), bossDamageDealtPct(m)));
+        for (const s of slots) {
+          withPartySlot(state, s, () => {
+            const sEnc = state.encounter;
+            if (sEnc === null || sEnc.checks.length >= CHECK_QUEUE_MAX) return;
+            sEnc.hazardDist = sEnc.distance;
+            sEnc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+            const c = hooks.spawnCheck(sEnc, m, '심연 업화 대폭발', 'multi', 24, erupDmg, 5, def.difficulty, 'hellEruption');
+            if (s === targetSlot) m.castingCheckId = c.id;
+          });
+        }
+        broadcastRaidEvent(state, m.id, 'warn', '지옥군주 말로크 2페이즈! 심연 업화 대폭발 5연타 + 발밑 용암 균열 (파훼 시 갑각 대파손 · 과열 취약!)');
+      }
     }
   }
 }
@@ -678,6 +803,21 @@ export function onBossHit(
       b.partBroken = true;
       broadcastRaidEvent(state, m.id, 'warn', '왕의 대방패 파괴! 해골 왕 막기 확률 대폭 하락 + 그로기!');
       hooks.makeGroggy('대방패 파괴');
+    }
+  }
+
+  // 지옥군주 말로크: 흑요석 화염 갑각 (무력화·투척·시전 끊기 누적 시 파괴 → 피해감소 소멸 + 취약 + 그로기)
+  if (m.kind === 'lordMalok' && b.partBroken !== true && (b.partHp ?? 0) > 0) {
+    const special = opts.fromThrow === true || opts.fromInterrupt === true;
+    const partHit = special ? Math.max(25, poise) : poise;
+    if (partHit > 0) {
+      b.partHp = Math.max(0, (b.partHp ?? 0) - partHit);
+      if (b.partHp <= 0) {
+        b.partBroken = true;
+        b.vulnTicks = MALOK_VULN_TICKS;
+        broadcastRaidEvent(state, m.id, 'warn', '흑요석 화염 갑각 파괴! 말로크 피해 감소 해제 + 과열 취약 (5초간 피해 +30%) + 그로기!');
+        hooks.makeGroggy('화염 갑각 파괴');
+      }
     }
   }
 
@@ -817,6 +957,49 @@ export function onBossCheckResolved(
       b.bloodGauge = Math.max(0, (b.bloodGauge ?? 0) - 12);
     } else if (dmgTaken > 0) {
       onVladDealDamage(state, attacker, dmgTaken);
+    }
+  }
+
+  // 지옥군주 말로크: 심연 업화 대폭발 파훼 · 용암 파동 균열 생성 · 스왑 갑각 파쇄 · 업화 게이지 증감
+  if (attacker.kind === 'lordMalok') {
+    if (c.bossTag === 'hellEruption' && (evaded || grade === 'perfect' || grade === 'great' || grade === 'good')) {
+      const alreadyFresh = (b.vulnTicks ?? 0) >= MALOK_VULN_TICKS - 5;
+      b.vulnTicks = MALOK_VULN_TICKS;
+      b.hellfireGauge = Math.max(0, (b.hellfireGauge ?? 0) - 30);
+      if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
+        b.partHp = Math.max(0, (b.partHp ?? 0) - 45);
+        if (b.partHp <= 0) {
+          b.partBroken = true;
+          broadcastRaidEvent(state, attacker.id, 'warn', '업화 대폭발 파훼로 흑요석 화염 갑각 파괴! 과열 취약 (5초 +30%) + 그로기!');
+          hooks.makeGroggy('업화 대폭발 파훼');
+          return;
+        }
+      }
+      if (!alreadyFresh) {
+        broadcastRaidEvent(state, attacker.id, 'warn', '심연 업화 대폭발 파훼! 말로크 과열 취약 (5초간 받는 피해 +30%) · 업화 -30');
+      }
+    }
+    if (c.name === '용암 파동' && !evaded && dmgTaken > 0) {
+      enc.hazardDist = enc.distance;
+      enc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+      logBoss(state, 'warn', `용암 균열 발생! 거리 ${enc.distance} 위험 구역 (다른 거리로 이동하세요!)`);
+    }
+    if (c.type === 'swap' && b.partBroken !== true && (b.partHp ?? 0) > 0 && !evaded && grade !== 'miss') {
+      const shDmg = grade === 'perfect' ? 40 : 24;
+      b.partHp = Math.max(0, (b.partHp ?? 0) - shDmg);
+      if (b.partHp <= 0) {
+        b.partBroken = true;
+        b.vulnTicks = MALOK_VULN_TICKS;
+        broadcastRaidEvent(state, attacker.id, 'warn', '스왑 패링으로 흑요석 화염 갑각 파괴! 과열 취약 (5초 +30%) + 그로기!');
+        hooks.makeGroggy('화염 갑각 파괴');
+      } else {
+        logBoss(state, 'info', `흑요석 화염 갑각 균열! (${b.partHp}/${b.partMaxHp ?? MALOK_ARMOR_MAX})`);
+      }
+    }
+    if (!evaded && grade === 'perfect') {
+      b.hellfireGauge = Math.max(0, (b.hellfireGauge ?? 0) - 14);
+    } else if (dmgTaken > 0) {
+      onMalokDealDamage(state, enc, attacker, dmgTaken);
     }
   }
 }

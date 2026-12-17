@@ -13,6 +13,7 @@ const POSE_KINDS: Partial<Record<MonsterKind, true>> = {
   boneKing: true,
   fleshGolem: true,
   countVlad: true,
+  lordMalok: true,
 };
 
 const POSE_SUFFIXES: readonly NonIdlePose[] = ['attack', 'hurt', 'dead'];
@@ -119,7 +120,7 @@ function loadPose(kind: MonsterKind, pose: NonIdlePose): void {
   img.src = `${import.meta.env.BASE_URL}assets/monsters/${kind}_${pose}.webp?v=${__BUILD_ID__}`;
 }
 
-/** 몬스터 기본 25종 및 보스 3종 상태별 포즈(9종)를 미리 불러온다 (한 번만 실행) */
+/** 몬스터 기본 31종 및 보스 4종 상태별 포즈(12종)를 미리 불러온다 (한 번만 실행) */
 export function preloadMonsterImages(): void {
   if (preloaded || typeof Image === 'undefined') return;
   preloaded = true;
