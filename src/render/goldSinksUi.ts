@@ -387,7 +387,7 @@ function drawRerollTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, ui: Wor
 
   const tx = ic.x + ic.w + 12;
   const tw = Math.max(80, L.detailRect.x + L.detailRect.w - 12 - tx);
-  txt(ctx, fit(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, tw, 14.5 * s, true, false, 18), tx, ic.y + 2, 14.5 * s, col, { bold: true, maxPx: 18 });
+  txt(ctx, fit(ctx, itemTitle(it), tw, 14.5 * s, true, false, 18), tx, ic.y + 2, 14.5 * s, col, { bold: true, maxPx: 18 });
   txt(
     ctx,
     fit(ctx, `재감정 횟수: ${rc} / ${REROLL_MAX}회 · 비용 ${REROLL_COSTS.map((c) => `${c}G`).join(' → ')}`, tw, 11 * s, true, false, 13),
@@ -791,7 +791,7 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
   ctx.stroke();
 
   let y = ic.y + ic.h + 10 * s;
-  txt(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, cx, y, (UI.compact ? 15 : 18) * s, col, { align: 'center', bold: true, title: true, shadow: true, maxPx: 22 });
+  txt(ctx, fit(ctx, itemTitle(it), card.w - 32, (UI.compact ? 15 : 18) * s, true, true, 22), cx, y, (UI.compact ? 15 : 18) * s, col, { align: 'center', bold: true, title: true, shadow: true, maxPx: 22 });
   y += fontPx((UI.compact ? 15 : 18) * s, 22) + 8;
   divider(ctx, card.x + 18, y, card.w - 36, col, true);
   y += 10;

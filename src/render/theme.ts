@@ -104,43 +104,103 @@ export function drawLineBlock(
   if (lines.length === 0 || box.h <= 0 || box.w <= 0) return;
   const [first, ...rest] = lines;
   const startPx = fontPx(size);
-  const minPx = Math.min(startPx, 9);
-  let pick = { cols: 3, px: minPx };
-  search: for (const cols of [1, 2, 3]) {
-    for (let px = startPx; px >= minPx; px -= 1) {
-      const lh = px + 4;
-      const rows = Math.ceil(rest.length / cols);
-      if (lh + rows * lh <= box.h) {
-        pick = { cols, px };
-        break search;
-      }
-    }
-  }
-  const { cols, px } = pick;
-  const lh = px + 4;
+  const minPx = Math.min(startPx, 8);
   const boldFirst = colors.boldFirst === true;
   const boldRest = colors.boldRest === true;
+  const tail = colors.tail ?? 0;
+  const gap = 10;
+  const halfW = (box.w - gap) / 2;
+
+  type PlacedLine = { text: string; x: number; y: number; w: number; color: string; bold: boolean };
+  const buildPlan = (px: number, allowTwoCol: boolean): { items: PlacedLine[]; totalH: number } => {
+    const lh = px + 3;
+    const items: PlacedLine[] = [];
+    let curY = 0;
+    const firstWrapped = wrap(ctx, first, box.w, size, boldFirst, px);
+    for (const fl of firstWrapped) {
+      items.push({ text: fl, x: 0, y: curY, w: box.w, color: colors.first, bold: boldFirst });
+      curY += lh;
+    }
+    const entries = rest.map((ln, i) => {
+      const isTail = i >= rest.length - tail;
+      const isSpecial = ln.startsWith('★') || ln.startsWith('✦') || ln.startsWith('※');
+      const color = isTail ? (colors.tailColor ?? colors.rest) : isSpecial ? (colors.star ?? colors.rest) : colors.rest;
+      const bold = boldRest || isSpecial;
+      return { ln, isSpecial, color, bold };
+    });
+    let idx = 0;
+    while (idx < entries.length) {
+      if (allowTwoCol && halfW >= 80) {
+        // 연속된 짧은 일반 옵션 줄만 2열로 묶어 … 잘림 없이 공간을 절약한다
+        const runStart = idx;
+        while (idx < entries.length) {
+          const e = entries[idx];
+          if (e.isSpecial) break;
+          ctx.font = font(size, e.bold, false, px);
+          if (ctx.measureText(e.ln).width > halfW) break;
+          idx++;
+        }
+        const runLen = idx - runStart;
+        if (runLen >= 2) {
+          const rows = Math.ceil(runLen / 2);
+          for (let r = 0; r < rows; r++) {
+            const leftE = entries[runStart + r];
+            items.push({ text: leftE.ln, x: 0, y: curY, w: halfW, color: leftE.color, bold: leftE.bold });
+            const rightIdx = runStart + rows + r;
+            if (rightIdx < runStart + runLen) {
+              const rightE = entries[rightIdx];
+              items.push({ text: rightE.ln, x: halfW + gap, y: curY, w: halfW, color: rightE.color, bold: rightE.bold });
+            }
+            curY += lh;
+          }
+          continue;
+        }
+        idx = runStart;
+      }
+      const e = entries[idx++];
+      const wrapped = wrap(ctx, e.ln, box.w, size, e.bold, px);
+      for (const wl of wrapped) {
+        items.push({ text: wl, x: 0, y: curY, w: box.w, color: e.color, bold: e.bold });
+        curY += lh;
+      }
+    }
+    return { items, totalH: curY };
+  };
+
+  let chosenPx = minPx;
+  let chosen = buildPlan(minPx, true);
+  let found = false;
+  // 1열 전폭 자동 줄바꿈을 먼저 시도하고, 부족하면 2열(짧은 줄 한정) + 글자 축소로 … 잘림 없이 전부 표시한다
+  for (let px = startPx; px >= minPx; px -= 1) {
+    const p1 = buildPlan(px, false);
+    if (p1.totalH <= box.h + 1) {
+      chosenPx = px;
+      chosen = p1;
+      found = true;
+      break;
+    }
+    const p2 = buildPlan(px, true);
+    if (p2.totalH <= box.h + 1) {
+      chosenPx = px;
+      chosen = p2;
+      found = true;
+      break;
+    }
+  }
+  if (!found) {
+    chosenPx = minPx;
+    chosen = buildPlan(minPx, true);
+  }
+
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
-  txt(ctx, fit(ctx, first, box.w, size, boldFirst, false, px), box.x, box.y, size, colors.first, { bold: boldFirst, maxPx: px });
-  const gap = 10;
-  const cw = (box.w - gap * (cols - 1)) / cols;
-  const maxRows = Math.max(0, Math.floor((box.h - lh) / lh));
-  const rows = Math.ceil(rest.length / cols);
-  const tail = colors.tail ?? 0;
-  rest.forEach((ln, i) => {
-    const col = Math.floor(i / Math.max(1, rows));
-    const row = i % Math.max(1, rows);
-    if (row >= maxRows) return;
-    const last = row === maxRows - 1 && rows > maxRows && col === cols - 1;
-    const str = last ? `외 ${rest.length - i}개…` : ln;
-    const isTail = i >= rest.length - tail;
-    const color = isTail ? (colors.tailColor ?? colors.rest) : ln.startsWith('★') ? (colors.star ?? colors.rest) : colors.rest;
-    const bold = boldRest || ln.startsWith('★');
-    txt(ctx, fit(ctx, str, cw, size, bold, false, px), box.x + col * (cw + gap), box.y + lh + row * lh, size, color, { bold, maxPx: px });
-  });
+  const lh = chosenPx + 3;
+  for (const it of chosen.items) {
+    if (it.y + lh > box.h + 2) break;
+    txt(ctx, fit(ctx, it.text, it.w, size, it.bold, false, chosenPx), box.x + it.x, box.y + it.y, size, it.color, { bold: it.bold, maxPx: chosenPx });
+  }
   ctx.restore();
 }
 
@@ -195,7 +255,7 @@ export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, s
     } else cur += ch;
   }
   if (cur !== '') lines.push(cur);
-  if (wrapCache.size >= 256) wrapCache.clear();
+  if (wrapCache.size >= 512) wrapCache.clear();
   wrapCache.set(key, lines);
   return lines.slice();
 }

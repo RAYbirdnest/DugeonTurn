@@ -1165,29 +1165,33 @@ export function drawMeleeDefenseOverlay(
       } else {
         const col = sl.swap === true ? '#5aa0ff' : '#ff4d4d';
         ctx.save();
-        if (windowless) {
-          ctx.strokeStyle = 'rgba(10,4,4,0.52)';
-          ctx.lineWidth = 10 * s;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
-          ctx.stroke();
-        }
-        ctx.strokeStyle = sl.swap === true ? 'rgba(90,160,255,0.28)' : `rgba(255,70,70,${0.22 + 0.16 * pulse})`;
-        ctx.lineWidth = 14 * s;
         ctx.lineCap = 'round';
+        // 어떤 색 몬스터 위에서도 적 궤적이 뚜렷하게 분리되도록 두꺼운 암색 외곽 Halo + 백색 코어 적용
+        ctx.strokeStyle = 'rgba(6,4,10,0.92)';
+        ctx.lineWidth = 17 * s;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        ctx.strokeStyle = sl.swap === true ? 'rgba(90,160,255,0.45)' : `rgba(255,70,70,${0.36 + 0.2 * pulse})`;
+        ctx.lineWidth = 12 * s;
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
         ctx.strokeStyle = col;
-        ctx.lineWidth = 4 * s;
+        ctx.lineWidth = 5.5 * s;
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
-        // 가로베기 파훼 방향 화살표 가이드 (궤적에 수직으로 가로지르는 명확한 시작→끝 화살표)
+        ctx.strokeStyle = sl.swap === true ? '#e8f6ff' : '#ffe6e6';
+        ctx.lineWidth = 2 * s;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        // 가로베기 파훼 방향 화살표 가이드 (궤적에 수직으로 가로지르는 고대비 절단 통로)
         const dx = p2.x - p1.x;
         const dy = p2.y - p1.y;
         const len = Math.max(1, Math.hypot(dx, dy));
@@ -1203,78 +1207,116 @@ export function drawMeleeDefenseOverlay(
           ux = -ux;
           uy = -uy;
         }
-        const halfSpan = Math.max(28 * s, Math.min(42 * s, minDim * 0.32));
+        const halfSpan = Math.max(32 * s, Math.min(48 * s, minDim * 0.36));
         const sx = mx - ux * halfSpan;
         const sy = my - uy * halfSpan;
         const ex = mx + ux * halfSpan;
         const ey = my + uy * halfSpan;
         const ang = Math.atan2(uy, ux);
-        const guideCol = sl.swap === true ? '#9ad2ff' : '#ffd86b';
+        const guideCol = sl.swap === true ? '#ffd86b' : '#4cf4ff';
 
-        // 점선 절단 가이드 선
-        ctx.setLineDash([5 * s, 4 * s]);
+        // 절단 통로 암색 배경 띠 (붉은/주황 몬스터 위에서도 그을 구간이 한눈에 구분됨)
+        ctx.strokeStyle = 'rgba(6,4,10,0.88)';
+        ctx.lineWidth = 12 * s;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // 교차 타격 중심 링
+        ctx.fillStyle = 'rgba(6,4,10,0.82)';
         ctx.strokeStyle = guideCol;
-        ctx.lineWidth = 2.4 * s;
+        ctx.lineWidth = 2.2 * s;
+        ctx.beginPath();
+        ctx.arc(mx, my, (8.5 + 1.5 * pulse) * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 고대비 점선 절단 가이드 선
+        ctx.setLineDash([6 * s, 4.5 * s]);
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 3.4 * s;
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         ctx.lineTo(ex, ey);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // 시작점 원
-        ctx.fillStyle = guideCol;
+        // 시작점 고대비 원
+        ctx.fillStyle = 'rgba(6,4,10,0.92)';
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 2.4 * s;
         ctx.beginPath();
-        ctx.arc(sx, sy, 3.6 * s, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 6.2 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.4 * s, 0, Math.PI * 2);
         ctx.fill();
 
-        // 끝점 선명한 채움 화살촉(▶)
+        // 끝점 선명한 채움 화살촉(▶) + 암색 외곽
         ctx.save();
         ctx.translate(ex, ey);
         ctx.rotate(ang);
-        ctx.fillStyle = '#fff5cc';
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = 'rgba(6,4,10,0.95)';
+        ctx.lineWidth = 3.4 * s;
+        ctx.beginPath();
+        ctx.moveTo(11 * s, 0);
+        ctx.lineTo(-7 * s, -8.5 * s);
+        ctx.lineTo(-3.5 * s, 0);
+        ctx.lineTo(-7 * s, 8.5 * s);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
         ctx.strokeStyle = guideCol;
         ctx.lineWidth = 1.6 * s;
-        ctx.beginPath();
-        ctx.moveTo(8 * s, 0);
-        ctx.lineTo(-6 * s, -6.5 * s);
-        ctx.lineTo(-3 * s, 0);
-        ctx.lineTo(-6 * s, 6.5 * s);
-        ctx.closePath();
-        ctx.fill();
         ctx.stroke();
         ctx.restore();
 
-        // 시작→끝으로 반복 이동하는 긋기 셰브론 애니메이션
-        const prog = ((realMs + sl.id * 180) % 720) / 720;
-        const ax = sx + (ex - sx) * prog;
-        const ay = sy + (ey - sy) * prog;
-        ctx.save();
-        ctx.translate(ax, ay);
-        ctx.rotate(ang);
-        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.95;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2.6 * s;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-4 * s, -6 * s);
-        ctx.lineTo(4 * s, 0);
-        ctx.lineTo(-4 * s, 6 * s);
-        ctx.stroke();
+        // 시작→끝으로 반복 이동하는 이중 긋기 셰브론 애니메이션 (암색 외곽 + 순백 코어)
+        for (let k = 0; k < 2; k++) {
+          const prog = ((realMs + sl.id * 180 + k * 360) % 720) / 720;
+          const ax = sx + (ex - sx) * prog;
+          const ay = sy + (ey - sy) * prog;
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(ang);
+          ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.98;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = 'rgba(6,4,10,0.92)';
+          ctx.lineWidth = 6 * s;
+          ctx.beginPath();
+          ctx.moveTo(-5 * s, -7.5 * s);
+          ctx.lineTo(5 * s, 0);
+          ctx.lineTo(-5 * s, 7.5 * s);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.8 * s;
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.restore();
-        ctx.restore();
-        drawText(ctx, sl.swap === true ? '⇄' : '✂', sx - ux * 9 * s, sy - uy * 9 * s, 11 * s, '#fff0c4', 'center', true, 'middle', 14);
+        drawText(ctx, sl.swap === true ? '⇄' : '✂', sx - ux * 12 * s, sy - uy * 12 * s, 12 * s, '#fff4cc', 'center', true, 'middle', 15);
       }
     }
     if (cur.slashTrail.length >= 2) {
       ctx.save();
-      ctx.strokeStyle = '#ffb84a';
-      ctx.lineWidth = 4 * s;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
       ctx.moveTo(cur.slashTrail[0].x, cur.slashTrail[0].y);
       for (let i = 1; i < cur.slashTrail.length; i++) ctx.lineTo(cur.slashTrail[i].x, cur.slashTrail[i].y);
+      ctx.strokeStyle = 'rgba(6,4,10,0.8)';
+      ctx.lineWidth = 8.5 * s;
+      ctx.stroke();
+      ctx.strokeStyle = '#5ef6ff';
+      ctx.lineWidth = 4.6 * s;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2 * s;
       ctx.stroke();
       ctx.restore();
     }

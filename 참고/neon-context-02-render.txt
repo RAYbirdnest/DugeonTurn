@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 e27f0b6 (v0.82). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 23649줄
+# neon-context-02-render.txt · 코드 기준 커밋 a9c9a6f (v0.83). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 23891줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -329,7 +329,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3490줄) =====
+===== FILE: src/render/combat.ts (3566줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -519,7 +519,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawResultBanner(ctx, L, state, view);
   drawDamageNumbers(ctx, L, h, enc, view);
-  drawPopups(ctx, L, h, enc, view);
+  drawPopups(ctx, L, w, leaderMon, view);
   if (heroAge < 320) drawHurtVignette(ctx, w, h, (1 - heroAge / 320) * 0.45);
   ctx.restore();
 }
@@ -2210,37 +2210,45 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
     const curY = topY + span * prog;
 
     ctx.save();
-    // 상단→하단 세로 긋기 트랙
-    ctx.strokeStyle = 'rgba(255,90,74,0.45)';
-    ctx.lineWidth = 10 * s;
+    // 상단→하단 세로 긋기 트랙 (어두운 외곽 Halo + 고대비 금백색 점선으로 붉은 몬스터 위에서도 선명하게)
+    ctx.strokeStyle = 'rgba(6,4,10,0.88)';
+    ctx.lineWidth = 18 * s;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx, topY);
     ctx.lineTo(cx, botY);
     ctx.stroke();
-    // 중앙 붉은 점선
-    ctx.setLineDash([7 * s, 6 * s]);
-    ctx.strokeStyle = '#ff9a8a';
-    ctx.lineWidth = 2.4 * s;
+    ctx.strokeStyle = 'rgba(255,214,96,0.34)';
+    ctx.lineWidth = 11 * s;
+    ctx.beginPath();
+    ctx.moveTo(cx, topY);
+    ctx.lineTo(cx, botY);
+    ctx.stroke();
+    // 중앙 고대비 밝은 황금-백색 점선
+    ctx.setLineDash([8 * s, 6 * s]);
+    ctx.strokeStyle = '#fff0a8';
+    ctx.lineWidth = 3.2 * s;
     ctx.beginPath();
     ctx.moveTo(cx, topY);
     ctx.lineTo(cx, botY);
     ctx.stroke();
     ctx.setLineDash([]);
     // 상단 시작 원 + 하단 충격 표적
-    ctx.fillStyle = 'rgba(42,10,12,0.82)';
-    ctx.strokeStyle = '#ff5a4a';
-    ctx.lineWidth = 2.6 * s;
+    ctx.fillStyle = 'rgba(12,8,10,0.92)';
+    ctx.strokeStyle = '#ffe27a';
+    ctx.lineWidth = 3 * s;
     ctx.beginPath();
-    ctx.arc(cx, topY, 15 * s, 0, Math.PI * 2);
+    ctx.arc(cx, topY, 16 * s, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    text(ctx, '▼', cx, topY + 1, 13 * s, '#ffd2cc', 'center', true, 'middle', 16);
+    text(ctx, '▼', cx, topY + 1, 13 * s, '#ffffff', 'center', true, 'middle', 16);
     // 하단 충격 지점 원
-    ctx.strokeStyle = '#ff3a3a';
-    ctx.lineWidth = 2.2 * s;
+    ctx.fillStyle = 'rgba(12,8,10,0.68)';
     ctx.beginPath();
-    ctx.arc(cx, botY, 18 * s, 0, Math.PI * 2);
+    ctx.arc(cx, botY, 19 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffdf72';
+    ctx.lineWidth = 2.8 * s;
     ctx.stroke();
     // 아래로 흐르는 붉은 내리찍기 화살표 펄스
     ctx.globalAlpha = Math.sin(prog * Math.PI);
@@ -2633,11 +2641,19 @@ function drawSlingParryWidget(
     const sy = cy + Math.sin(angle) * (coreR + 4 * s);
     const ex = sockX - Math.cos(angle) * (sockR + 4 * s);
     const ey = sockY - Math.sin(angle) * (sockR + 4 * s);
-    if (showGuideLine) {
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.3 + close * 0.16;
-      ctx.lineWidth = 2 * s;
-      ctx.setLineDash([5 * s, 5 * s]);
+    if (showGuideLine || c.type === 'swipe') {
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(6,4,10,0.82)';
+      ctx.globalAlpha = c.type === 'swipe' ? 0.85 : 0.55;
+      ctx.lineWidth = (c.type === 'swipe' ? 9 : 6) * s;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.strokeStyle = c.type === 'swipe' ? '#6ef7ff' : color;
+      ctx.globalAlpha = c.type === 'swipe' ? 0.92 : 0.45 + close * 0.25;
+      ctx.lineWidth = (c.type === 'swipe' ? 3 : 2.2) * s;
+      ctx.setLineDash([6 * s, 5 * s]);
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.lineTo(ex, ey);
@@ -2645,21 +2661,28 @@ function drawSlingParryWidget(
       ctx.setLineDash([]);
     }
     if (c.type === 'swipe') {
-      const prog = (realMs % 680) / 680;
-      const ax = sx + (ex - sx) * prog;
-      const ay = sy + (ey - sy) * prog;
-      ctx.translate(ax, ay);
-      ctx.rotate(angle);
-      ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.92;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.6 * s;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-4 * s, -6 * s);
-      ctx.lineTo(4 * s, 0);
-      ctx.lineTo(-4 * s, 6 * s);
-      ctx.stroke();
+      for (let k = 0; k < 2; k++) {
+        const prog = ((realMs + k * 340) % 680) / 680;
+        const ax = sx + (ex - sx) * prog;
+        const ay = sy + (ey - sy) * prog;
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(angle);
+        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.98;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(6,4,10,0.92)';
+        ctx.lineWidth = 6 * s;
+        ctx.beginPath();
+        ctx.moveTo(-5 * s, -7 * s);
+        ctx.lineTo(5 * s, 0);
+        ctx.lineTo(-5 * s, 7 * s);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.8 * s;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
@@ -3005,20 +3028,73 @@ function drawCheckEdge(ctx: CanvasRenderingContext2D, w: number, h: number, stat
   ctx.restore();
 }
 
-function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, h: number, enc: Encounter, view: CombatView): void {
+function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, leader: Monster | undefined, view: CombatView): void {
+  const active = view.popups.filter((p) => p.until > view.realMs);
+  if (active.length === 0) return;
   const s = L.s;
-  const g = enemyGeom(L, h, enc.distance);
-  const baseY = g.ground - g.size * 0.5 - 46 * s * 2.2;
-  view.popups.forEach((p, i) => {
-    const life = (p.until - view.realMs) / (p.until - p.born);
-    if (life <= 0) return;
+  const pad = (UI.compact ? 10 : 12) * s;
+  const monsterRight = L.enemyX + L.enemySize * 0.44 + 8 * s;
+  const maxAvailW = Math.max(136 * s, w - pad - monsterRight);
+  const cardW = Math.min(UI.compact ? 210 * s : 254 * s, maxAvailW);
+  const x = w - pad - cardW;
+  // 2인 협동 레이드 패널이 열려 있으면 그 아래부터, 평소에는 오른쪽 상단 빈 공간에 쌓는다 (몬스터 가림 0)
+  const raidAllies = leader?.boss?.raid?.allies;
+  let curY = L.info.y;
+  if (raidAllies !== undefined && raidAllies.length >= 2) {
+    const rPad = 7 * s;
+    const headH = (UI.compact ? 20 : 22) * s;
+    const rowH = (UI.compact ? 38 : 44) * s;
+    const rGap = 5 * s;
+    curY += rPad * 2 + headH + raidAllies.length * rowH + (raidAllies.length - 1) * rGap + 6 * s;
+  }
+  const botLimit = (UI.compact ? L.potion.y : L.retreat.y) - 6 * s;
+  const shown = active.slice(-3).reverse();
+  const titleFs = (UI.compact ? 12.5 : 13.5) * s;
+  const titleMax = Math.max(10, Math.floor((UI.compact ? 14 : 16) * s));
+  const subFs = (UI.compact ? 10.5 : 11.5) * s;
+  const subMax = Math.max(9, Math.floor((UI.compact ? 12 : 13) * s));
+  const subLh = fontPx(subFs, subMax) + 3 * s;
+  const innerW = cardW - 20 * s;
+
+  for (const p of shown) {
+    const age = Math.max(0, view.realMs - p.born);
+    const left = Math.max(0, p.until - view.realMs);
+    const alpha = Math.min(1, age / 90, left / 260);
+    if (alpha <= 0.02) continue;
+    const slideX = age < 120 ? (1 - age / 120) * 18 * s : 0;
+    const subLines = p.sub !== '' ? wrap(ctx, p.sub, innerW, subFs, false, subMax).slice(0, 2) : [];
+    const padY = 7 * s;
+    const titleH = fontPx(titleFs, titleMax);
+    const cardH = padY * 2 + titleH + (subLines.length > 0 ? 4 * s + subLines.length * subLh : 0);
+    if (curY + cardH > botLimit) break;
+
     ctx.save();
-    ctx.globalAlpha = Math.min(1, life * 1.5);
-    const y = baseY - (1 - life) * 24 * s - i * 6 * s;
-    text(ctx, p.text, g.cx, y, 36 * s, p.color, 'center', true, 'middle');
-    if (p.sub !== '') text(ctx, p.sub, g.cx, y + 30 * s, 18 * s, '#ffffff', 'center', true, 'middle');
+    ctx.globalAlpha = alpha;
+    const cx = x + slideX;
+    // 어두운 반투명 플레이트 + 왼쪽 강조 색 띠로 어떤 배경에서도 선명한 가독성 확보
+    ctx.fillStyle = 'rgba(11,8,7,0.9)';
+    roundRect(ctx, cx, curY, cardW, cardH, 6 * s);
+    ctx.fill();
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 1.4;
+    roundRect(ctx, cx + 0.5, curY + 0.5, cardW - 1, cardH - 1, 6 * s);
+    ctx.stroke();
+    ctx.fillStyle = p.color;
+    roundRect(ctx, cx + 2 * s, curY + 3 * s, 3.5 * s, cardH - 6 * s, 2 * s);
+    ctx.fill();
+
+    const tx = cx + 11 * s;
+    text(ctx, fit(ctx, p.text, innerW, titleFs, true, false, titleMax), tx, curY + padY, titleFs, p.color, 'left', true, 'top', titleMax);
+    if (subLines.length > 0) {
+      let sy = curY + padY + titleH + 4 * s;
+      for (const sl of subLines) {
+        text(ctx, fit(ctx, sl, innerW, subFs, false, false, subMax), tx, sy, subFs, '#f2eadc', 'left', false, 'top', subMax);
+        sy += subLh;
+      }
+    }
     ctx.restore();
-  });
+    curY += cardH + 6 * s;
+  }
 }
 
 /**
@@ -4538,7 +4614,7 @@ function drawRerollTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, ui: Wor
 
   const tx = ic.x + ic.w + 12;
   const tw = Math.max(80, L.detailRect.x + L.detailRect.w - 12 - tx);
-  txt(ctx, fit(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, tw, 14.5 * s, true, false, 18), tx, ic.y + 2, 14.5 * s, col, { bold: true, maxPx: 18 });
+  txt(ctx, fit(ctx, itemTitle(it), tw, 14.5 * s, true, false, 18), tx, ic.y + 2, 14.5 * s, col, { bold: true, maxPx: 18 });
   txt(
     ctx,
     fit(ctx, `재감정 횟수: ${rc} / ${REROLL_MAX}회 · 비용 ${REROLL_COSTS.map((c) => `${c}G`).join(' → ')}`, tw, 11 * s, true, false, 13),
@@ -4942,7 +5018,7 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
   ctx.stroke();
 
   let y = ic.y + ic.h + 10 * s;
-  txt(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, cx, y, (UI.compact ? 15 : 18) * s, col, { align: 'center', bold: true, title: true, shadow: true, maxPx: 22 });
+  txt(ctx, fit(ctx, itemTitle(it), card.w - 32, (UI.compact ? 15 : 18) * s, true, true, 22), cx, y, (UI.compact ? 15 : 18) * s, col, { align: 'center', bold: true, title: true, shadow: true, maxPx: 22 });
   y += fontPx((UI.compact ? 15 : 18) * s, 22) + 8;
   divider(ctx, card.x + 18, y, card.w - 36, col, true);
   y += 10;
@@ -5539,7 +5615,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
 
   const tx = ic.x + ic.w + 10 * s;
   const tw = Math.max(80, F.detailRect.x + F.detailRect.w - dPad - tx);
-  txt(ctx, fit(ctx, `[${RARITY_LABEL[it.rarity]}] ${itemTitle(it)}`, tw, (UI.compact ? 13.5 : 16) * s, true, true, 19), tx, ic.y + 1, (UI.compact ? 13.5 : 16) * s, col, { bold: true, title: true, maxPx: 19 });
+  txt(ctx, fit(ctx, itemTitle(it), tw, (UI.compact ? 13.5 : 16) * s, true, true, 19), tx, ic.y + 1, (UI.compact ? 13.5 : 16) * s, col, { bold: true, title: true, maxPx: 19 });
   const subY = ic.y + fontPx((UI.compact ? 13.5 : 16) * s, 19) + 4 * s;
   const infoArr = itemLines(it).slice(0, 2);
   drawLineBlock(ctx, infoArr, { x: tx, y: subY, w: tw, h: Math.max(24, ic.y + ic.h - subY) }, (UI.compact ? 10 : 11) * s, {
@@ -6006,7 +6082,7 @@ export function getInfernoImageDim(key: InfernoAssetKey): HTMLCanvasElement | nu
 }
 
 
-===== FILE: src/render/inventory.ts (1958줄) =====
+===== FILE: src/render/inventory.ts (1971줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -7553,9 +7629,22 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   const textX = iconBox.x + iconBox.w + 12 * s;
   const textRight = L.compact ? r.x + r.w - 14 * s : Math.min(r.x + r.w - 14 * s, Math.min(...L.actions.map((a) => a.x)) - 12 * s);
   const titleRight = L.compact ? r.x + r.w - 58 : textRight;
-  const titleMax = Math.max(12, Math.floor(19 * s));
-  txt(ctx, fit(ctx, itemTitle(item), Math.max(40, titleRight - textX), 15 * s, true, true, titleMax), textX, r.y + 10 * s, 15 * s, c, { bold: true, title: true, maxPx: titleMax });
-  const divY = r.y + 10 * s + fontPx(15 * s, titleMax) + 5 * s;
+  const titleAvailW = Math.max(40, titleRight - textX);
+  const fullTitle = itemTitle(item);
+  let titleSize = 15 * s;
+  let titleMax = Math.max(12, Math.floor(19 * s));
+  ctx.font = font(titleSize, true, true, titleMax);
+  if (ctx.measureText(fullTitle).width > titleAvailW) {
+    titleSize = 13 * s;
+    titleMax = Math.max(11, Math.floor(15 * s));
+    ctx.font = font(titleSize, true, true, titleMax);
+    if (ctx.measureText(fullTitle).width > titleAvailW) {
+      titleSize = 11.5 * s;
+      titleMax = Math.max(10, Math.floor(13 * s));
+    }
+  }
+  txt(ctx, fit(ctx, fullTitle, titleAvailW, titleSize, true, true, titleMax), textX, r.y + 10 * s, titleSize, c, { bold: true, title: true, maxPx: titleMax });
+  const divY = r.y + 10 * s + fontPx(titleSize, titleMax) + 5 * s;
   divider(ctx, textX, divY, Math.max(40, Math.min(260 * s, textRight - textX)), c);
   // 옵션이 많아도 겹치지 않게: 글 영역은 아이콘 오른쪽~행동 버튼 왼쪽(PC) · 위(작은 화면)까지 자동 배치
   const textTop = divY + 6 * s;
@@ -10998,7 +11087,7 @@ export function drawLobbyBg(ctx: CanvasRenderingContext2D, w: number, h: number,
 }
 
 
-===== FILE: src/render/meleeDefense.ts (1298줄) =====
+===== FILE: src/render/meleeDefense.ts (1340줄) =====
 // 근거리 3직업 전용 수행형 방어 시스템 (방향 2: 리듬 타이밍 대기 완전 제거).
 // - 전사 (warrior): 「방패 각도 막기」 — 중앙 방패 코어를 목표 가드 박스로 끌어다 넣으면 즉시 완벽 방어 (다단은 1→2→3 연속 통과)
 // - 바바리안 (barbarian): 「정면 가로베기」 — 화면에 그어지는 적의 붉은 공격 궤적선(1~3개)을 드래그로 가로질러 베어 끊어내면 즉시 완벽 쳐내기
@@ -12166,29 +12255,33 @@ export function drawMeleeDefenseOverlay(
       } else {
         const col = sl.swap === true ? '#5aa0ff' : '#ff4d4d';
         ctx.save();
-        if (windowless) {
-          ctx.strokeStyle = 'rgba(10,4,4,0.52)';
-          ctx.lineWidth = 10 * s;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
-          ctx.stroke();
-        }
-        ctx.strokeStyle = sl.swap === true ? 'rgba(90,160,255,0.28)' : `rgba(255,70,70,${0.22 + 0.16 * pulse})`;
-        ctx.lineWidth = 14 * s;
         ctx.lineCap = 'round';
+        // 어떤 색 몬스터 위에서도 적 궤적이 뚜렷하게 분리되도록 두꺼운 암색 외곽 Halo + 백색 코어 적용
+        ctx.strokeStyle = 'rgba(6,4,10,0.92)';
+        ctx.lineWidth = 17 * s;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        ctx.strokeStyle = sl.swap === true ? 'rgba(90,160,255,0.45)' : `rgba(255,70,70,${0.36 + 0.2 * pulse})`;
+        ctx.lineWidth = 12 * s;
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
         ctx.strokeStyle = col;
-        ctx.lineWidth = 4 * s;
+        ctx.lineWidth = 5.5 * s;
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
-        // 가로베기 파훼 방향 화살표 가이드 (궤적에 수직으로 가로지르는 명확한 시작→끝 화살표)
+        ctx.strokeStyle = sl.swap === true ? '#e8f6ff' : '#ffe6e6';
+        ctx.lineWidth = 2 * s;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        // 가로베기 파훼 방향 화살표 가이드 (궤적에 수직으로 가로지르는 고대비 절단 통로)
         const dx = p2.x - p1.x;
         const dy = p2.y - p1.y;
         const len = Math.max(1, Math.hypot(dx, dy));
@@ -12204,78 +12297,116 @@ export function drawMeleeDefenseOverlay(
           ux = -ux;
           uy = -uy;
         }
-        const halfSpan = Math.max(28 * s, Math.min(42 * s, minDim * 0.32));
+        const halfSpan = Math.max(32 * s, Math.min(48 * s, minDim * 0.36));
         const sx = mx - ux * halfSpan;
         const sy = my - uy * halfSpan;
         const ex = mx + ux * halfSpan;
         const ey = my + uy * halfSpan;
         const ang = Math.atan2(uy, ux);
-        const guideCol = sl.swap === true ? '#9ad2ff' : '#ffd86b';
+        const guideCol = sl.swap === true ? '#ffd86b' : '#4cf4ff';
 
-        // 점선 절단 가이드 선
-        ctx.setLineDash([5 * s, 4 * s]);
+        // 절단 통로 암색 배경 띠 (붉은/주황 몬스터 위에서도 그을 구간이 한눈에 구분됨)
+        ctx.strokeStyle = 'rgba(6,4,10,0.88)';
+        ctx.lineWidth = 12 * s;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // 교차 타격 중심 링
+        ctx.fillStyle = 'rgba(6,4,10,0.82)';
         ctx.strokeStyle = guideCol;
-        ctx.lineWidth = 2.4 * s;
+        ctx.lineWidth = 2.2 * s;
+        ctx.beginPath();
+        ctx.arc(mx, my, (8.5 + 1.5 * pulse) * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 고대비 점선 절단 가이드 선
+        ctx.setLineDash([6 * s, 4.5 * s]);
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 3.4 * s;
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         ctx.lineTo(ex, ey);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // 시작점 원
-        ctx.fillStyle = guideCol;
+        // 시작점 고대비 원
+        ctx.fillStyle = 'rgba(6,4,10,0.92)';
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 2.4 * s;
         ctx.beginPath();
-        ctx.arc(sx, sy, 3.6 * s, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 6.2 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.4 * s, 0, Math.PI * 2);
         ctx.fill();
 
-        // 끝점 선명한 채움 화살촉(▶)
+        // 끝점 선명한 채움 화살촉(▶) + 암색 외곽
         ctx.save();
         ctx.translate(ex, ey);
         ctx.rotate(ang);
-        ctx.fillStyle = '#fff5cc';
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = 'rgba(6,4,10,0.95)';
+        ctx.lineWidth = 3.4 * s;
+        ctx.beginPath();
+        ctx.moveTo(11 * s, 0);
+        ctx.lineTo(-7 * s, -8.5 * s);
+        ctx.lineTo(-3.5 * s, 0);
+        ctx.lineTo(-7 * s, 8.5 * s);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
         ctx.strokeStyle = guideCol;
         ctx.lineWidth = 1.6 * s;
-        ctx.beginPath();
-        ctx.moveTo(8 * s, 0);
-        ctx.lineTo(-6 * s, -6.5 * s);
-        ctx.lineTo(-3 * s, 0);
-        ctx.lineTo(-6 * s, 6.5 * s);
-        ctx.closePath();
-        ctx.fill();
         ctx.stroke();
         ctx.restore();
 
-        // 시작→끝으로 반복 이동하는 긋기 셰브론 애니메이션
-        const prog = ((realMs + sl.id * 180) % 720) / 720;
-        const ax = sx + (ex - sx) * prog;
-        const ay = sy + (ey - sy) * prog;
-        ctx.save();
-        ctx.translate(ax, ay);
-        ctx.rotate(ang);
-        ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.95;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2.6 * s;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-4 * s, -6 * s);
-        ctx.lineTo(4 * s, 0);
-        ctx.lineTo(-4 * s, 6 * s);
-        ctx.stroke();
+        // 시작→끝으로 반복 이동하는 이중 긋기 셰브론 애니메이션 (암색 외곽 + 순백 코어)
+        for (let k = 0; k < 2; k++) {
+          const prog = ((realMs + sl.id * 180 + k * 360) % 720) / 720;
+          const ax = sx + (ex - sx) * prog;
+          const ay = sy + (ey - sy) * prog;
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(ang);
+          ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.98;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = 'rgba(6,4,10,0.92)';
+          ctx.lineWidth = 6 * s;
+          ctx.beginPath();
+          ctx.moveTo(-5 * s, -7.5 * s);
+          ctx.lineTo(5 * s, 0);
+          ctx.lineTo(-5 * s, 7.5 * s);
+          ctx.stroke();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.8 * s;
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.restore();
-        ctx.restore();
-        drawText(ctx, sl.swap === true ? '⇄' : '✂', sx - ux * 9 * s, sy - uy * 9 * s, 11 * s, '#fff0c4', 'center', true, 'middle', 14);
+        drawText(ctx, sl.swap === true ? '⇄' : '✂', sx - ux * 12 * s, sy - uy * 12 * s, 12 * s, '#fff4cc', 'center', true, 'middle', 15);
       }
     }
     if (cur.slashTrail.length >= 2) {
       ctx.save();
-      ctx.strokeStyle = '#ffb84a';
-      ctx.lineWidth = 4 * s;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
       ctx.moveTo(cur.slashTrail[0].x, cur.slashTrail[0].y);
       for (let i = 1; i < cur.slashTrail.length; i++) ctx.lineTo(cur.slashTrail[i].x, cur.slashTrail[i].y);
+      ctx.strokeStyle = 'rgba(6,4,10,0.8)';
+      ctx.lineWidth = 8.5 * s;
+      ctx.stroke();
+      ctx.strokeStyle = '#5ef6ff';
+      ctx.lineWidth = 4.6 * s;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2 * s;
       ctx.stroke();
       ctx.restore();
     }
@@ -16742,7 +16873,7 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1572줄) =====
+===== FILE: src/render/render.ts (1623줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
@@ -17711,8 +17842,47 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
           if (wallImg !== null) {
             ctx.drawImage(wallImg, tx, ty, ts, ts);
           } else {
-            ctx.fillStyle = southOpen ? (vis ? '#383d46' : '#191c22') : vis ? '#1e2128' : '#101216';
+            ctx.fillStyle = southOpen ? (vis ? '#383d46' : '#191c22') : vis ? '#11141c' : '#090b10';
             ctx.fillRect(tx, ty, ts, ts);
+          }
+          // 좌·우·하단 성벽이 바닥처럼 보이지 않도록 열린 방 쪽 경계에 입체 석재 난간(코니스)과 줄눈 음영을 올린다
+          const eastOpen = x + 1 < state.width && state.tiles[i + 1] !== TILE_WALL;
+          const westOpen = x > 0 && state.tiles[i - 1] !== TILE_WALL;
+          const northOpen = y > 0 && state.tiles[(y - 1) * state.width + x] !== TILE_WALL;
+          const trim = Math.max(4, Math.round(ts * 0.17));
+          const stoneBody = vis ? '#414957' : '#1d2129';
+          const stoneRim = vis ? '#748094' : '#323845';
+          const stoneDark = vis ? '#161a22' : '#0a0c10';
+          if (eastOpen && !southOpen) {
+            ctx.fillStyle = stoneBody;
+            ctx.fillRect(tx + ts - trim, ty, trim, ts);
+            ctx.fillStyle = stoneRim;
+            ctx.fillRect(tx + ts - trim, ty, 1.5, ts);
+            ctx.fillStyle = stoneDark;
+            ctx.fillRect(tx + ts - 1.5, ty, 1.5, ts);
+            ctx.fillRect(tx + ts - trim, ty + Math.floor(ts * 0.5), trim, 1);
+          }
+          if (westOpen && !southOpen) {
+            ctx.fillStyle = stoneBody;
+            ctx.fillRect(tx, ty, trim, ts);
+            ctx.fillStyle = stoneRim;
+            ctx.fillRect(tx + trim - 1.5, ty, 1.5, ts);
+            ctx.fillStyle = stoneDark;
+            ctx.fillRect(tx, ty, 1.5, ts);
+            ctx.fillRect(tx, ty + Math.floor(ts * 0.5), trim, 1);
+          }
+          if (northOpen && !southOpen) {
+            ctx.fillStyle = stoneBody;
+            ctx.fillRect(tx, ty, ts, trim);
+            ctx.fillStyle = stoneRim;
+            ctx.fillRect(tx, ty + trim - 1.5, ts, 1.5);
+            ctx.fillStyle = stoneDark;
+            ctx.fillRect(tx, ty, ts, 1.5);
+            ctx.fillRect(tx + Math.floor(ts * 0.5), ty, 1, trim);
+          }
+          if (southOpen && !northOpen) {
+            ctx.fillStyle = stoneRim;
+            ctx.fillRect(tx, ty, ts, Math.max(1.5, Math.round(ts * 0.05)));
           }
           continue;
         }
@@ -17783,6 +17953,18 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         } else {
           ctx.fillStyle = vis ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.2)';
           ctx.fillRect(tx, ty, ts, Math.max(2, Math.round(shH * 0.6)));
+        }
+      }
+      // 저주받은 성: 좌·우 벽 바로 옆 바닥에 입체 측벽 그림자를 드리워 벽과 바닥 경계를 뚜렷이 분리한다
+      if (isCastle) {
+        const sideW = Math.max(3, Math.round(shH * 0.85));
+        if (x > 0 && state.tiles[i - 1] === TILE_WALL) {
+          ctx.fillStyle = vis ? 'rgba(4,6,12,0.42)' : 'rgba(4,6,12,0.24)';
+          ctx.fillRect(tx, ty, sideW, ts);
+        }
+        if (x + 1 < state.width && state.tiles[i + 1] === TILE_WALL) {
+          ctx.fillStyle = vis ? 'rgba(4,6,12,0.32)' : 'rgba(4,6,12,0.18)';
+          ctx.fillRect(tx + ts - sideW, ty, sideW, ts);
         }
       }
     }
@@ -21130,7 +21312,7 @@ export function drawSpellCircle(
 }
 
 
-===== FILE: src/render/theme.ts (1109줄) =====
+===== FILE: src/render/theme.ts (1169줄) =====
 // 다크 판타지 UI 테마와 공통 위젯. 모든 화면이 같은 패널·버튼·탭·칩을 써서 한 결로 보이게 한다.
 // 그을린 석재 바탕 + 청동 테두리 + 금빛 강조. 제목은 명조 계열(Gowun Batang), 본문은 고딕.
 //
@@ -21237,43 +21419,103 @@ export function drawLineBlock(
   if (lines.length === 0 || box.h <= 0 || box.w <= 0) return;
   const [first, ...rest] = lines;
   const startPx = fontPx(size);
-  const minPx = Math.min(startPx, 9);
-  let pick = { cols: 3, px: minPx };
-  search: for (const cols of [1, 2, 3]) {
-    for (let px = startPx; px >= minPx; px -= 1) {
-      const lh = px + 4;
-      const rows = Math.ceil(rest.length / cols);
-      if (lh + rows * lh <= box.h) {
-        pick = { cols, px };
-        break search;
-      }
-    }
-  }
-  const { cols, px } = pick;
-  const lh = px + 4;
+  const minPx = Math.min(startPx, 8);
   const boldFirst = colors.boldFirst === true;
   const boldRest = colors.boldRest === true;
+  const tail = colors.tail ?? 0;
+  const gap = 10;
+  const halfW = (box.w - gap) / 2;
+
+  type PlacedLine = { text: string; x: number; y: number; w: number; color: string; bold: boolean };
+  const buildPlan = (px: number, allowTwoCol: boolean): { items: PlacedLine[]; totalH: number } => {
+    const lh = px + 3;
+    const items: PlacedLine[] = [];
+    let curY = 0;
+    const firstWrapped = wrap(ctx, first, box.w, size, boldFirst, px);
+    for (const fl of firstWrapped) {
+      items.push({ text: fl, x: 0, y: curY, w: box.w, color: colors.first, bold: boldFirst });
+      curY += lh;
+    }
+    const entries = rest.map((ln, i) => {
+      const isTail = i >= rest.length - tail;
+      const isSpecial = ln.startsWith('★') || ln.startsWith('✦') || ln.startsWith('※');
+      const color = isTail ? (colors.tailColor ?? colors.rest) : isSpecial ? (colors.star ?? colors.rest) : colors.rest;
+      const bold = boldRest || isSpecial;
+      return { ln, isSpecial, color, bold };
+    });
+    let idx = 0;
+    while (idx < entries.length) {
+      if (allowTwoCol && halfW >= 80) {
+        // 연속된 짧은 일반 옵션 줄만 2열로 묶어 … 잘림 없이 공간을 절약한다
+        const runStart = idx;
+        while (idx < entries.length) {
+          const e = entries[idx];
+          if (e.isSpecial) break;
+          ctx.font = font(size, e.bold, false, px);
+          if (ctx.measureText(e.ln).width > halfW) break;
+          idx++;
+        }
+        const runLen = idx - runStart;
+        if (runLen >= 2) {
+          const rows = Math.ceil(runLen / 2);
+          for (let r = 0; r < rows; r++) {
+            const leftE = entries[runStart + r];
+            items.push({ text: leftE.ln, x: 0, y: curY, w: halfW, color: leftE.color, bold: leftE.bold });
+            const rightIdx = runStart + rows + r;
+            if (rightIdx < runStart + runLen) {
+              const rightE = entries[rightIdx];
+              items.push({ text: rightE.ln, x: halfW + gap, y: curY, w: halfW, color: rightE.color, bold: rightE.bold });
+            }
+            curY += lh;
+          }
+          continue;
+        }
+        idx = runStart;
+      }
+      const e = entries[idx++];
+      const wrapped = wrap(ctx, e.ln, box.w, size, e.bold, px);
+      for (const wl of wrapped) {
+        items.push({ text: wl, x: 0, y: curY, w: box.w, color: e.color, bold: e.bold });
+        curY += lh;
+      }
+    }
+    return { items, totalH: curY };
+  };
+
+  let chosenPx = minPx;
+  let chosen = buildPlan(minPx, true);
+  let found = false;
+  // 1열 전폭 자동 줄바꿈을 먼저 시도하고, 부족하면 2열(짧은 줄 한정) + 글자 축소로 … 잘림 없이 전부 표시한다
+  for (let px = startPx; px >= minPx; px -= 1) {
+    const p1 = buildPlan(px, false);
+    if (p1.totalH <= box.h + 1) {
+      chosenPx = px;
+      chosen = p1;
+      found = true;
+      break;
+    }
+    const p2 = buildPlan(px, true);
+    if (p2.totalH <= box.h + 1) {
+      chosenPx = px;
+      chosen = p2;
+      found = true;
+      break;
+    }
+  }
+  if (!found) {
+    chosenPx = minPx;
+    chosen = buildPlan(minPx, true);
+  }
+
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
-  txt(ctx, fit(ctx, first, box.w, size, boldFirst, false, px), box.x, box.y, size, colors.first, { bold: boldFirst, maxPx: px });
-  const gap = 10;
-  const cw = (box.w - gap * (cols - 1)) / cols;
-  const maxRows = Math.max(0, Math.floor((box.h - lh) / lh));
-  const rows = Math.ceil(rest.length / cols);
-  const tail = colors.tail ?? 0;
-  rest.forEach((ln, i) => {
-    const col = Math.floor(i / Math.max(1, rows));
-    const row = i % Math.max(1, rows);
-    if (row >= maxRows) return;
-    const last = row === maxRows - 1 && rows > maxRows && col === cols - 1;
-    const str = last ? `외 ${rest.length - i}개…` : ln;
-    const isTail = i >= rest.length - tail;
-    const color = isTail ? (colors.tailColor ?? colors.rest) : ln.startsWith('★') ? (colors.star ?? colors.rest) : colors.rest;
-    const bold = boldRest || ln.startsWith('★');
-    txt(ctx, fit(ctx, str, cw, size, bold, false, px), box.x + col * (cw + gap), box.y + lh + row * lh, size, color, { bold, maxPx: px });
-  });
+  const lh = chosenPx + 3;
+  for (const it of chosen.items) {
+    if (it.y + lh > box.h + 2) break;
+    txt(ctx, fit(ctx, it.text, it.w, size, it.bold, false, chosenPx), box.x + it.x, box.y + it.y, size, it.color, { bold: it.bold, maxPx: chosenPx });
+  }
   ctx.restore();
 }
 
@@ -21328,7 +21570,7 @@ export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, s
     } else cur += ch;
   }
   if (cur !== '') lines.push(cur);
-  if (wrapCache.size >= 256) wrapCache.clear();
+  if (wrapCache.size >= 512) wrapCache.clear();
   wrapCache.set(key, lines);
   return lines.slice();
 }
