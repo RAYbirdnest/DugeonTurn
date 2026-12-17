@@ -1,4 +1,4 @@
-// 운영자 전용 테스트 콘솔 UI (🛠 GM 플로팅 버튼 + 3탭 모달).
+// 운영자 전용 테스트 콘솔 UI (GM 플로팅 버튼 + 3탭 모달).
 // 나중에 제거할 때 src/admin.ts와 함께 삭제하면 된다.
 import type { AdminActionId, AdminFlags, AdminTab, AdminUiState } from '../admin';
 import { fullscreenButton, inRect, MIN_TOUCH, UI, type Rect } from './layout';
@@ -66,9 +66,9 @@ const TAB_ACTIONS: Record<AdminTab, readonly ActionSpec[]> = {
 };
 
 const TAB_LIST: readonly { id: AdminTab; label: string }[] = [
-  { id: 'growth', label: '📈 재화·성장' },
-  { id: 'gear', label: '🎒 장비·재료' },
-  { id: 'combat', label: '⚔ 던전·전투' },
+  { id: 'growth', label: '재화·성장' },
+  { id: 'gear', label: '장비·재료' },
+  { id: 'combat', label: '던전·전투' },
 ];
 
 /** 운영자 전용 플로팅 버튼 위치 (로비 상단 중앙 여백 · 탐험/전투 우상단 전체화면 왼쪽) */
@@ -93,12 +93,12 @@ export function drawAdminButton(ctx: CanvasRenderingContext2D, w: number, h: num
   const active = ctxInfo.flags.godMode || ctxInfo.flags.oneHitKill;
   const tag =
     ctxInfo.flags.godMode && ctxInfo.flags.oneHitKill
-      ? '🛠 GM ★'
+      ? 'GM [무적·원킬]'
       : ctxInfo.flags.godMode
-        ? '🛠 무적'
+        ? 'GM [무적]'
         : ctxInfo.flags.oneHitKill
-          ? '🛠 원킬'
-          : '🛠 GM';
+          ? 'GM [원킬]'
+          : 'GM';
   ctx.save();
   ctx.fillStyle = active ? 'rgba(130, 32, 165, 0.92)' : 'rgba(42, 22, 58, 0.88)';
   roundRect(ctx, r.x, r.y, r.w, r.h, 6);
@@ -167,8 +167,8 @@ function actionDisabled(spec: ActionSpec, ctxInfo: AdminUiContext): boolean {
 }
 
 function actionLabel(spec: ActionSpec, ctxInfo: AdminUiContext): string {
-  if (spec.id === 'toggleGod') return `무적 모드: ${ctxInfo.flags.godMode ? 'ON ✓' : 'OFF'}`;
-  if (spec.id === 'toggleOneHit') return `원킬 모드: ${ctxInfo.flags.oneHitKill ? 'ON ✓' : 'OFF'}`;
+  if (spec.id === 'toggleGod') return `무적 모드: ${ctxInfo.flags.godMode ? 'ON' : 'OFF'}`;
+  if (spec.id === 'toggleOneHit') return `원킬 모드: ${ctxInfo.flags.oneHitKill ? 'ON' : 'OFF'}`;
   return spec.label;
 }
 
@@ -183,10 +183,10 @@ export function drawAdminModal(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.fillRect(0, 0, w, h);
 
   panel(ctx, M.box, { tone: 'raised', accent: '#c688ff', s });
-  txt(ctx, '🛠 운영자 슈퍼계정 콘솔 (GM · F9)', M.box.x + pad, M.box.y + pad, (UI.compact ? 14 : 16) * s, '#e8c4ff', { bold: true, title: true, maxPx: 18 });
+  txt(ctx, '운영자 슈퍼계정 콘솔 (GM · F9)', M.box.x + pad, M.box.y + pad, (UI.compact ? 14 : 16) * s, '#e8c4ff', { bold: true, title: true, maxPx: 18 });
   const statusLine = `계정: ${ctxInfo.accountName || ctxInfo.accountUid.slice(0, 8)} · 무적 ${ctxInfo.flags.godMode ? 'ON' : 'OFF'} · 원킬 ${ctxInfo.flags.oneHitKill ? 'ON' : 'OFF'}`;
   txt(ctx, fit(ctx, statusLine, M.closeBtn.x - M.box.x - pad - 10, (UI.compact ? 10 : 11) * s, false, false, 12.5), M.box.x + pad, M.box.y + pad + (UI.compact ? 18 : 22 * s), (UI.compact ? 10 : 11) * s, T.textDim, { maxPx: 12.5 });
-  button(ctx, M.closeBtn, '✕', { s, kind: 'ghost', size: 13 });
+  button(ctx, M.closeBtn, '×', { s, kind: 'ghost', size: 13 });
 
   const tabIdx = TAB_LIST.findIndex((t) => t.id === ui.tab);
   tabs(ctx, M.tabRects, TAB_LIST.map((t) => t.label), Math.max(0, tabIdx), 'admin.tab', { s, size: UI.compact ? 11 : 12 });

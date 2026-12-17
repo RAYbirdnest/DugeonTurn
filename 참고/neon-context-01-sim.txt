@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 fa6d9b4 (v0.84). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 12369줄
+# neon-context-01-sim.txt · 코드 기준 커밋 32310f8 (v0.85). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 12369줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -423,7 +423,7 @@ function syncRaidSnapshot(state: GameState, boss: Monster, allowSwitchMsg = fals
     boss.engaged = raid.targetSlot;
     if (allowSwitchMsg && raid.targetSlot !== prevTarget && slots.length > 1) {
       const name = state.party[raid.targetSlot]?.name ?? '파티원';
-      broadcastRaidEvent(state, boss.id, 'party', `👑 어그로 교대! ${defOf(state, boss).name}이(가) ${name}님을 노린다!`);
+      broadcastRaidEvent(state, boss.id, 'party', `[어그로] 교대! ${defOf(state, boss).name}이(가) ${name}님을 노린다!`);
     }
   }
   raid.allies = buildRaidAllies(state, slots, raid);
@@ -487,7 +487,7 @@ export function initBossEncounter(state: GameState, enc: Encounter, leader: Mons
     const bName = defOf(state, leader).name;
     state.party.forEach((p, i) => {
       if (i !== state.me && !p.gone) {
-        p.events.push({ type: 'party', text: `⚔ ${actor}님이 보스 ${bName}과 교전 시작! 가까이 다가가면 협동 레이드 합류` });
+        p.events.push({ type: 'party', text: `[레이드] ${actor}님이 보스 ${bName}과 교전 시작! 가까이 다가가면 협동 레이드 합류` });
       }
     });
   }
@@ -528,8 +528,8 @@ export function joinBossRaid(state: GameState, enc: Encounter, leader: Monster):
       leader.id,
       'party',
       scaledNow
-        ? `⚔ ${joiner}님이 보스 협동 레이드에 합류! (2인 스케일링 HP +45% · 협동 보너스 보상)`
-        : `⚔ ${joiner}님이 보스 협동 레이드에 합류했다! (체력·무력화·부위 공유)`,
+        ? `[레이드] ${joiner}님이 보스 협동 레이드에 합류! (2인 스케일링 HP +45% · 협동 보너스 보상)`
+        : `[레이드] ${joiner}님이 보스 협동 레이드에 합류했다! (체력·무력화·부위 공유)`,
     );
   }
 }
@@ -973,7 +973,7 @@ export function onBossHit(
         hooks.damagePoise?.(75, '피의 낙인 해제');
         if (!m.alive) return;
       } else {
-        broadcastRaidEvent(state, m.id, 'party', '⚔ 시선 분산 완료! 낙인 대상이 거리 3으로 물러나면 즉시 해제!');
+        broadcastRaidEvent(state, m.id, 'party', '[협동] 시선 분산 완료! 낙인 대상이 거리 3으로 물러나면 즉시 해제!');
       }
     }
   }
@@ -3751,7 +3751,7 @@ export const GROGGY_BARB_FORCE_BONUS_PCT = 20;
 /** 레인저: 심장 관통 (기본 3초 1발, 4.4초+ 2발 · 수축 저격 링 정확도 0~100%로 155%~320% + 그로기 시간 보너스) */
 export const GROGGY_RANGER_BASE_PCT = 155;
 export const GROGGY_RANGER_BULLSEYE_BONUS_PCT = 165;
-/** 마법사: 비전 붕괴 (기본 3초 1회, 4.4초+ 2회 · 오망성(☆) 룬 정확도 0~100%로 160%~335% + 그로기 시간 보너스) */
+/** 마법사: 비전 붕괴 (기본 3초 1회, 4.4초+ 2회 · 오망성 룬 정확도 0~100%로 160%~335% + 그로기 시간 보너스) */
 export const GROGGY_MAGE_BASE_PCT = 160;
 export const GROGGY_MAGE_RUNE_BONUS_PCT = 175;
 
@@ -7533,19 +7533,19 @@ export function itemLines(item: Item): string[] {
   if (art !== null) lines.push(`전용 유물 · ${itemBase(item).name}`);
   else if (item.name !== undefined) lines.push(`네임드 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));
-  if (art !== null) lines.push(`★ 유물 패시브 (${art.passiveName}): ${art.passiveDesc}`);
-  else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
+  if (art !== null) lines.push(`◆ 유물 패시브 (${art.passiveName}): ${art.passiveDesc}`);
+  else if (item.unique !== null) lines.push(`◆ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
-  if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
+  if (setDef !== null) lines.push(`◆ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
   const craftDef = forgeCraftOfBase(item.baseId);
-  if (craftDef !== null) lines.push(`★ 보스 제작 (${craftDef.bossName} · ${craftDef.traitName}): ${craftDef.traitDesc}`);
+  if (craftDef !== null) lines.push(`◆ 보스 제작 (${craftDef.bossName} · ${craftDef.traitName}): ${craftDef.traitDesc}`);
   if (enh > 0 && cat !== null) {
     const eff = cat === 'weapon' ? `기본 피해 +${enh}` : cat === 'armor' ? `받는 피해 감소 +${enh}%` : `고유 스탯 +${enh}`;
     lines.push(`대장간 정련 +${enh}: ${eff}`);
   }
   const inf = infusionOf(item);
   if (inf !== null) {
-    lines.push(`★ ${inf.name} (${inf.materialName}): ${inf.desc}`);
+    lines.push(`◆ ${inf.name} (${inf.materialName}): ${inf.desc}`);
   }
   if ((item.rerollCount ?? 0) > 0) lines.push(`옵션 재감정: ${item.rerollCount}/3회`);
   return lines;
@@ -10178,7 +10178,7 @@ export function checkCleared(state: GameState): void {
     if (spot === null) continue;
     addChest(state, spot.x, spot.y, { tier: 'hidden' });
     state.explored[spot.y * state.width + spot.x] = 1;
-    const text = `모든 방을 정리했다! 방 ${room.id + 1}에 숨겨진 보물상자가 나타났다 (지도에 ★)`;
+    const text = `모든 방을 정리했다! 방 ${room.id + 1}에 숨겨진 보물상자가 나타났다 (지도에 ◈)`;
     if (state.party !== null) for (const p of state.party) p.events.push({ type: 'warn', text });
     else state.events.push({ type: 'warn', text });
     return;
@@ -10352,7 +10352,7 @@ function applyInfernoLavaHazard(state: GameState): void {
   const dmg = Math.max(2, pct(h.maxHp, 3));
   state.events.push({
     type: 'warn',
-    text: `🔥 용암 균열! 열기 피해 ${dmg} · 화상 (불타는 균열을 피해 이동하세요)`,
+    text: `[용암 균열] 열기 피해 ${dmg} · 화상 (불타는 균열을 피해 이동하세요)`,
     fx: { target: 'hero', kind: 'hit', amount: dmg, label: '용암 균열' },
   });
   hurtHero(state, dmg, '용암 균열의 열기에 쓰러졌다');

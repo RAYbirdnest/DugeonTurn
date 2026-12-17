@@ -45,10 +45,10 @@ export interface MerchantServiceMeta {
 
 /** 각 상인 NPC에 분할 배치된 전용 서비스(골드 소모처) 정의 */
 export const MERCHANT_SERVICES: Record<ServiceMerchantId, MerchantServiceMeta> = {
-  weapon: { tab: 'reroll', tabLabel: '🎲 서비스', shortTag: '🎲 재감정', title: '🎲 대장장이 브론 · 장비 옵션 재감정', accent: '#ff9a4a' },
-  armor: { tab: 'insurance', tabLabel: '🛡 서비스', shortTag: '🛡 보험', title: '🛡 갑옷장이 하넬 · 출정 장비 보험', accent: '#5aa0ff' },
-  arcane: { tab: 'blessing', tabLabel: '✨ 서비스', shortTag: '✨ 축복', title: '✨ 마법 서적상 셀렌 · 출정 1판 축복', accent: '#72d8ff' },
-  broker: { tab: 'crate', tabLabel: '🎁 서비스', shortTag: '🎁 상자', title: '🎁 암시장 중개인 마르코 · 암시장 보급 상자', accent: '#ffd24a' },
+  weapon: { tab: 'reroll', tabLabel: '서비스', shortTag: '재감정', title: '대장장이 브론 · 장비 옵션 재감정', accent: '#ff9a4a' },
+  armor: { tab: 'insurance', tabLabel: '서비스', shortTag: '보험', title: '갑옷장이 하넬 · 출정 장비 보험', accent: '#5aa0ff' },
+  arcane: { tab: 'blessing', tabLabel: '서비스', shortTag: '축복', title: '마법 서적상 셀렌 · 출정 1판 축복', accent: '#72d8ff' },
+  broker: { tab: 'crate', tabLabel: '서비스', shortTag: '상자', title: '암시장 중개인 마르코 · 암시장 보급 상자', accent: '#ffd24a' },
 };
 
 export function merchantServiceOf(id: string): MerchantServiceMeta | null {
@@ -241,10 +241,10 @@ function drawGuestWorkshopLock(ctx: CanvasRenderingContext2D, L: WorkshopLayout,
   const cx = B.x + B.w / 2;
   const title =
     tab === 'reroll'
-      ? '🔒 장비 옵션 재감정은 Google 로그인 전용입니다'
+      ? '[잠금] 장비 옵션 재감정은 Google 로그인 전용입니다'
       : tab === 'insurance'
-        ? '🔒 출정 장비 보험은 Google 로그인 전용입니다'
-        : '🔒 출정 1판 축복·연마는 Google 로그인 전용입니다';
+        ? '[잠금] 출정 장비 보험은 Google 로그인 전용입니다'
+        : '[잠금] 출정 1판 축복·연마는 Google 로그인 전용입니다';
   const desc =
     tab === 'reroll'
       ? '로그인하면 장착·창고 장비의 랜덤 옵션을 최대 3회까지 새로 감정할 수 있습니다.'
@@ -419,7 +419,7 @@ function drawRerollTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, ui: Wor
   });
 
   const canAfford = cost !== null && info.gold >= cost;
-  const btnLab = cost === null ? '재감정 한도 도달 (3/3회)' : `🎲 옵션 재감정 (${rc + 1}/${REROLL_MAX}회 · ${cost.toLocaleString('ko-KR')} G)`;
+  const btnLab = cost === null ? '재감정 한도 도달 (3/3회)' : `옵션 재감정 (${rc + 1}/${REROLL_MAX}회 · ${cost.toLocaleString('ko-KR')} G)`;
   button(ctx, L.rerollAct, btnLab, { s, kind: canAfford ? 'primary' : 'normal', disabled: !canAfford, size: 12.5 });
 }
 
@@ -429,10 +429,10 @@ function drawBlessingTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info:
   const cd = info.sinks.blessingCooldown;
   const statusLine =
     active !== null
-      ? `✨ 적용 대기 중: ${BLESSINGS[active].name} (${BLESSINGS[active].summary})`
+      ? `적용 대기 중: ${BLESSINGS[active].name} (${BLESSINGS[active].summary})`
       : cd > 0
         ? `⏳ 축복 재충전 대기: 일반 던전 ${cd}판 더 완료하면 다시 축복을 받을 수 있습니다 (10판 중 2판 가능)`
-        : `✨ 축복 가능! 3종 중 1종을 고르면 다음 던전 1판에 적용됩니다 (사용 후 ${BLESSING_COOLDOWN_RUNS}판 재충전 · 10판 중 2판)`;
+        : `축복 가능 · 3종 중 1종을 고르면 다음 던전 1판에 적용됩니다 (사용 후 ${BLESSING_COOLDOWN_RUNS}판 재충전 · 10판 중 2판)`;
   const stCol = active !== null ? '#72f0a8' : cd > 0 ? '#ffb08a' : T.goldHi;
   txt(ctx, fit(ctx, statusLine, L.body.w, 12.5 * s, true, false, 15), L.body.x, L.body.y + 4, 12.5 * s, stCol, { bold: true, maxPx: 15 });
   txt(
@@ -467,7 +467,7 @@ function drawBlessingTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info:
     });
 
     const disabled = active !== null || cd > 0 || info.gold < def.cost;
-    const lab = isChosen ? '✓ 적용 대기 중' : active !== null ? '다른 축복 적용 중' : cd > 0 ? `대기 중 (${cd}판 남음)` : `${def.cost} G · 축복 받기`;
+    const lab = isChosen ? '적용 대기 중' : active !== null ? '다른 축복 적용 중' : cd > 0 ? `대기 중 (${cd}판 남음)` : `${def.cost} G · 축복 받기`;
     button(ctx, L.blessBtns[i], lab, { s, kind: isChosen ? 'ok' : disabled ? 'normal' : 'primary', disabled: disabled && !isChosen, size: 11.5 });
   });
 }
@@ -485,7 +485,7 @@ function drawInsuranceTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info
   const clsName = CLASSES[info.classId].name;
   txt(
     ctx,
-    fit(ctx, `🛡 ${clsName} 출정 장비 보험 · 던전 사망 시 가입 부위별 ${INSURANCE_RECOVERY_PCT}% 확률로 창고 귀환 (1판 유효)`, L.body.w, 12.5 * s, true, false, 15),
+    fit(ctx, `${clsName} 출정 장비 보험 · 던전 사망 시 가입 부위별 ${INSURANCE_RECOVERY_PCT}% 확률로 창고 귀환 (1판 유효)`, L.body.w, 12.5 * s, true, false, 15),
     L.body.x,
     L.body.y + 4,
     12.5 * s,
@@ -556,7 +556,7 @@ function drawInsuranceTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info
       }
       const cost = insuranceCostOf(it);
       if (insured) {
-        txt(ctx, '✓ 가입됨 (50%)', r.x + r.w - 10, r.y + r.h / 2 + 0.5, 10.5 * s, '#6fe08a', { align: 'right', bold: true, baseline: 'middle', maxPx: mainMax });
+        txt(ctx, '가입됨 (50%)', r.x + r.w - 10, r.y + r.h / 2 + 0.5, 10.5 * s, '#6fe08a', { align: 'right', bold: true, baseline: 'middle', maxPx: mainMax });
       } else {
         const ok = info.gold >= cost;
         txt(ctx, `가입 ${cost}G`, r.x + r.w - 10, r.y + r.h / 2 + 0.5, 11 * s, ok ? T.goldHi : '#ff7a6a', { align: 'right', bold: true, baseline: 'middle', maxPx: mainMax });
@@ -583,7 +583,7 @@ function drawCrateTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info: Wo
   const s = L.s;
   txt(
     ctx,
-    fit(ctx, `🎁 암시장 미확인 보급 상자 · 등급별 최대 ${CRATE_MAX_STOCK}개 보유, 10분마다 1개 자동 입고 · 빈 창고 ${info.stashFree}칸`, L.body.w, 12.5 * s, true, false, 15),
+    fit(ctx, `암시장 미확인 보급 상자 · 등급별 최대 ${CRATE_MAX_STOCK}개 보유, 10분마다 1개 자동 입고 · 빈 창고 ${info.stashFree}칸`, L.body.w, 12.5 * s, true, false, 15),
     L.body.x,
     L.body.y + 4,
     12.5 * s,
@@ -633,7 +633,7 @@ function drawCrateTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info: Wo
     const guestBlocked = info.signedIn === false && !guestAllowsCrateTier(tier);
     const ok = !guestBlocked && st.count > 0 && info.gold >= def.cost && info.stashFree > 0;
     const lab = guestBlocked
-      ? '🔒 Google 로그인 전용'
+      ? '[잠금] Google 로그인 전용'
       : st.count <= 0
         ? `입고 대기 (${formatCrateTimer(st.nextInMs)})`
         : info.stashFree <= 0
@@ -729,7 +729,7 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
     ctx.restore();
 
     txt(ctx, `${CRATES[anim.tier].name} 개봉 중…`, cx, cy - 84 * s, 14 * s, T.textSub, { align: 'center', bold: true, maxPx: 18 });
-    txt(ctx, `✦ ${RARITY_LABEL[rar]} 등급 기운! ✦`, cx, cy + 78 * s, (18 + power * 1.6) * s, col, { align: 'center', bold: true, title: true, shadow: true, maxPx: 28 });
+    txt(ctx, `${RARITY_LABEL[rar]} 등급 기운!`, cx, cy + 78 * s, (18 + power * 1.6) * s, col, { align: 'center', bold: true, title: true, shadow: true, maxPx: 28 });
     txt(ctx, '클릭 또는 Space로 즉시 공개', cx, h - 32 * s, 11.5 * s, T.textDim, { align: 'center', maxPx: 14 });
     ctx.restore();
     return;

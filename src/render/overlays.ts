@@ -174,7 +174,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (c.tier === 'hidden' && full) {
       const sx = ox + (c.x + 0.5) * ts;
       const sy = oy + (c.y + 0.5) * ts;
-      text(ctx, '★', sx, sy - 9, 16 + 2 * Math.sin(realMs / 200), '#ffe27a', 'center', true);
+      text(ctx, '◈', sx, sy - 9, 16 + 2 * Math.sin(realMs / 200), '#ffe27a', 'center', true);
       text(ctx, '숨겨진 상자', sx, sy - ts - 16, 11, '#ffe27a', 'center', true);
       continue;
     }
@@ -234,7 +234,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     ctx.setLineDash([4, 3]);
     ctx.strokeRect(ox + room.x * ts, oy + room.y * ts, room.w * ts, room.h * ts);
     ctx.setLineDash([]);
-    text(ctx, '🔒 잠긴 방', ox + (room.x + room.w / 2) * ts, oy + (room.y + room.h / 2) * ts - 6, 11, '#e0b84a', 'center', true);
+    text(ctx, '잠긴 방', ox + (room.x + room.w / 2) * ts, oy + (room.y + room.h / 2) * ts - 6, 11, '#e0b84a', 'center', true);
   }
   // 탈출구: 실제 위치가 아니라 대략적인 원
   for (const e of state.exits) {
@@ -306,7 +306,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       ctx.arc(mx, my, r, 0, Math.PI * 2);
       ctx.fillStyle = combat ? '#ffb066' : '#8fd8ff';
       ctx.fill();
-      text(ctx, combat ? `⚔ ${m.name}` : m.name, mx, my - r - 11, 11, combat ? '#ffd6a8' : '#b9e0ff', 'center', true);
+      text(ctx, combat ? `[전투] ${m.name}` : m.name, mx, my - r - 11, 11, combat ? '#ffd6a8' : '#b9e0ff', 'center', true);
     }
   }
   // 현재 위치 (정확)
@@ -321,7 +321,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.stroke();
 
   const legendY = oy + ts * state.height + 14;
-  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ★ 숨겨진 상자   ◯ 탈출구 근처   보라 영역: 저주의 안개   점선 원: 다음 안전 구역', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
+  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ◈ 숨겨진 상자   ◯ 탈출구 근처   보라 영역: 저주의 안개   점선 원: 다음 안전 구역', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------

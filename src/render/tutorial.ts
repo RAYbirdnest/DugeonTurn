@@ -191,8 +191,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 투사체 방향으로 청옥 방벽을 돌릴 준비!',
-      ready: '예시처럼 날아오는 붉은 투사체 방향으로 청옥 비전 방벽(★)을 회전시켜 막으세요!',
-      demoLabel: '비전 방벽(★) 궤도 회전!',
+      ready: '예시처럼 날아오는 붉은 투사체 방향으로 청옥 비전 방벽(◎)을 회전시켜 막으세요!',
+      demoLabel: '비전 방벽(◎) 궤도 회전!',
     },
     groggy: {
       wait: '무력화를 모두 깎아 적을 그로기로 만들면 피니시 시연이 뜹니다!',
@@ -446,7 +446,7 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
   TUTORIAL_STEPS.forEach((st, idx) => {
     const done = idx < tut.stepIdx;
     const cur = idx === tut.stepIdx;
-    const label = `${done ? '✓' : idx + 1}.${STEP_SHORT[st]}`;
+    const label = `${done ? '●' : idx + 1}.${STEP_SHORT[st]}`;
     const cw = Math.min(72 * s, (chipAreaW - 14 * s) / 4);
     ctx.save();
     ctx.fillStyle = cur ? `${cls.color}38` : done ? 'rgba(95,209,106,0.2)' : 'rgba(255,255,255,0.06)';
@@ -674,7 +674,7 @@ export function drawTrainingHud(ctx: CanvasRenderingContext2D, w: number, h: num
   // 왼쪽 상단 훈련장 배지
   panel(ctx, H.badge, { corners: false, accent: '#6fe08a' });
   const bMax = Math.max(10, Math.floor(H.badge.h * 0.45));
-  txt(ctx, fit(ctx, '🎯 훈련장 · 피해 0 연습', H.badge.w - 10, 11.5 * s, true, false, bMax), H.badge.x + H.badge.w / 2, H.badge.y + H.badge.h / 2 + 0.5, 11.5 * s, '#b8ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
+  txt(ctx, fit(ctx, '훈련장 · 피해 0 연습', H.badge.w - 10, 11.5 * s, true, false, bMax), H.badge.x + H.badge.w / 2, H.badge.y + H.badge.h / 2 + 0.5, 11.5 * s, '#b8ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
 
   // 오른쪽 상단 실시간 딜 미터기 + 연습 컨트롤
   panel(ctx, H.panel, { tone: 'raised', accent: 'rgba(111,224,138,0.68)', s });
@@ -701,9 +701,9 @@ export function drawTrainingHud(ctx: CanvasRenderingContext2D, w: number, h: num
   }
 
   button(ctx, H.togglePassive, st.passive ? '딜체크 중' : '패턴 ON', { s, kind: st.passive ? 'normal' : 'ok', size: 10.5, active: !st.passive });
-  button(ctx, H.groggy, '★ 그로기', { s, kind: 'primary', size: 10.5 });
+  button(ctx, H.groggy, '즉시 그로기', { s, kind: 'primary', size: 10.5 });
   button(ctx, H.reset, '딜 초기화', { s, kind: 'ghost', size: 10.5 });
-  button(ctx, H.guide, tutorialActive ? '🎓 실습 중' : '🎓 튜토리얼', { s, kind: tutorialActive ? 'ok' : 'primary', size: 10.5, active: tutorialActive });
+  button(ctx, H.guide, tutorialActive ? '실습 중' : '튜토리얼', { s, kind: tutorialActive ? 'ok' : 'primary', size: 10.5, active: tutorialActive });
 }
 
 
@@ -853,10 +853,10 @@ export function drawLobbyTutorial(
   const padX = 10 * s;
   const titleW = Math.max(80, B.prev.x - B.bar.x - padX - 8 * s);
   const titleMax = UI.compact ? 14 : 16;
-  txt(ctx, fit(ctx, `🎓 ${copy.title}`, titleW, (UI.compact ? 12.5 : 13.5) * s, true, true, titleMax), B.bar.x + padX, B.prev.y + B.prev.h / 2, (UI.compact ? 12.5 : 13.5) * s, '#ffe48a', { bold: true, title: true, baseline: 'middle', maxPx: titleMax });
+  txt(ctx, fit(ctx, copy.title, titleW, (UI.compact ? 12.5 : 13.5) * s, true, true, titleMax), B.bar.x + padX, B.prev.y + B.prev.h / 2, (UI.compact ? 12.5 : 13.5) * s, '#ffe48a', { bold: true, title: true, baseline: 'middle', maxPx: titleMax });
 
   button(ctx, B.prev, '◀ 이전', { s, kind: 'ghost', size: 10, disabled: idx <= 0 });
-  button(ctx, B.next, idx + 1 >= LOBBY_TUTORIAL_STEPS.length ? '완료 ✓' : '다음 ▸', { s, kind: 'primary', size: 10.5 });
+  button(ctx, B.next, idx + 1 >= LOBBY_TUTORIAL_STEPS.length ? '완료' : '다음 ▸', { s, kind: 'primary', size: 10.5 });
   button(ctx, B.skip, '건너뛰기', { s, kind: 'ghost', size: 10 });
 
   const chipY = B.prev.y + B.prev.h + 4 * s;
@@ -876,7 +876,7 @@ export function drawLobbyTutorial(
       ctx.lineWidth = 1.1;
       ctx.stroke();
     }
-    txt(ctx, `${done ? '✓' : i + 1}.${LOBBY_STEP_COPY[st].short}`, cx + cw / 2, chipY + chipH / 2 + 0.5, 9 * s, cur ? '#fff4c8' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 11 });
+    txt(ctx, `${done ? '●' : i + 1}.${LOBBY_STEP_COPY[st].short}`, cx + cw / 2, chipY + chipH / 2 + 0.5, 9 * s, cur ? '#fff4c8' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 11 });
     ctx.restore();
   });
 

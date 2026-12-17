@@ -189,6 +189,11 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.85단계 (v0.85 · Gemini NEON 064 · QA 개편 3/7 — 이모지 전면 제거 및 자동 점검 규칙 전환)**
+
+- 게임 내 이모지·장식 기호 전면 제거 (`src/` 27개 파일 · 총 408개 제거): 전투·로비·인벤토리·은신처·상인·거래·소셜·튜토리얼·탐험·운영자 콘솔·패치노트 전체에서 이모지와 장식 기호(`U+1F000~U+1FAFF`, `U+2600~U+27BF`)를 전면 제거하고 한국어 라벨과 단색 기호(`◆`·`◈`·`◎`·`×`)로 통일했다. `drawLineBlock`(`theme.ts`)·`itemLines`(`items.ts`)·`collectGearOptLines`(`inventory.ts`)의 특수 효과 접두사를 `◆`/`◈`로 일치시켜 기존 자동 줄바꿈과 강조 색상을 유지했다
+- 자동 점검 및 개발 규칙 전환 (`scripts/check-diff.mjs`, `GEMINI.md`): `check-diff.mjs`의 기존 '이모지 감소 경고'를 **이모지 추가 금지**(`src/` 수정·신규 파일 0개 강제, 기타 문서 신규 추가 금지)로 전환하고 `GEMINI.md` 0.3·4.5·9장에 이모지 금지 규칙을 명문화했다 (`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules`·시뮬레이션 난수/계산 로직 무변경)
+
 **4.84단계 (v0.84 · Gemini NEON 063 · QA 개편 2/7 — 로비 화풍 아이콘 12종 전면 교체)**
 
 - 로비 UI 다크 판타지 손그림 아이콘 12종 제작 및 적용 (`public/assets/ui/*.webp`, `src/render/uiIcons.ts`, `src/render/lobby.ts`, `src/main.ts`): 128×128 투명 RGBA WebP 12종(`helm` 직업 투구 · `chest` 창고 보물 상자 · `camp` 은신처 화로 모루 · `coin` 상인 금화 주머니 · `scale` 거래 황금 천칭 · `guild` 소셜 길드 인장 · `gear` 옵션 고딕 톱니 · `news` 공지 밀랍 두루마리 · `quest` 의뢰 봉인서 · `training` 훈련장 허수아비 · `dungeon` 던전 입구 아치 · `swords` 교차 대검)을 추가하고, 앱 시작 시 비동기 선로딩(`preloadUiIcons`) 및 로비 홈 6종 카드·상단바(옵션/공지/의뢰/입장)·홈 소식 헤더·던전 입장/훈련장 버튼에 전면 교체했다 (`src/sim/` · `Profile` · `sync.ts` · `firestore.rules` 무변경)

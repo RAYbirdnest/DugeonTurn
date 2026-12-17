@@ -91,7 +91,7 @@ export function drawQuestPopup(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.restore();
   panel(ctx, P.box, { tone: 'raised', accent: T.goldHi, glow: true });
   txt(ctx, '의뢰', P.box.x + 14 * P.s, P.box.y + 12 * P.s, 17 * P.s, T.goldHi, { bold: true, title: true, maxPx: 22 });
-  button(ctx, P.close, '✕', { kind: 'ghost', s: P.s });
+  button(ctx, P.close, '×', { kind: 'ghost', s: P.s });
   drawRows(ctx, P.list, rows, P.s, P.done);
   txt(ctx, fit(ctx, '처치 의뢰는 탈출해야 숫자가 오른다 · 가져오기 의뢰는 창고에 있어야 한다', P.box.w - 28 * P.s, 10.5 * P.s, false, false, 13), P.box.x + 14 * P.s, P.box.y + P.box.h - fontPx(10.5 * P.s, 13) - 8 * P.s, 10.5 * P.s, T.textDim, { maxPx: 13 });
 }

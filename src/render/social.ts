@@ -480,7 +480,7 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   // 입력 줄 (글자칸은 HTML이 위에 겹친다)
   if (ui.chatCh === 'dm') {
     if (ui.dmTo === null) chip(ctx, C.target, '받는 사람 없음', false, { s });
-    else chip(ctx, C.target, `→ ${ui.dmTo.name} ✕`, true, { s, color: T.arcane });
+    else chip(ctx, C.target, `→ ${ui.dmTo.name} ×`, true, { s, color: T.arcane });
   }
   const ir = chatInputRectFrom(C, ui);
   panel(ctx, ir, { tone: 'inset', accent: 'rgba(168,131,76,0.6)' });
@@ -517,7 +517,7 @@ function drawMsgMenu(ctx: CanvasRenderingContext2D, C: CL, m: ChatMsg, info: Soc
   txt(ctx, fit(ctx, who, 140 * s, 13 * s, true), bar.x + 10, bar.y + bar.h / 2 + 1, 13 * s, T.goldHi, { bold: true, baseline: 'middle' });
   const isFriend = info.social.friends.some((f) => f.uid === (m.ch === 'dm' ? m.peerUid : m.uid));
   const blocked = info.blocked.has(m.uid);
-  const labels = ['귓속말', isFriend ? '친구임' : '친구 추가', blocked ? '차단 풀기' : '차단', '신고', '✕'];
+  const labels = ['귓속말', isFriend ? '친구임' : '친구 추가', blocked ? '차단 풀기' : '차단', '신고', '×'];
   labels.forEach((l, i) => {
     const off = mine && i < 4 && !(m.ch === 'dm' && i === 0);
     button(ctx, rs[i], l, { s, kind: i === 3 ? 'danger' : i === 4 ? 'ghost' : 'normal', disabled: off || (i === 1 && isFriend) });
@@ -762,14 +762,14 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
     drawFaceFrame(ctx, face, 1, 1, info.now);
     drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: uid === myUid ? info.myClass : undefined });
     let y = face.y + fs + 10 * s;
-    txt(ctx, fit(ctx, `${uid === p.leader ? '♛ ' : ''}${p.names[uid] ?? '?'}`, r.w - 16, 14 * s, true), r.x + r.w / 2, y, 14 * s, uid === myUid ? T.goldHi : T.text, { align: 'center', bold: true });
+    txt(ctx, fit(ctx, `${uid === p.leader ? '[방장] ' : ''}${p.names[uid] ?? '?'}`, r.w - 16, 14 * s, true), r.x + r.w / 2, y, 14 * s, uid === myUid ? T.goldHi : T.text, { align: 'center', bold: true });
     y += 22 * s;
     if (y + 14 < r.y + r.h) {
       const isHost = uid === p.leader;
       dot(ctx, r.x + r.w / 2 - 34 * s, y + 7 * s, 3.5 * s, onlineOf(uid) ? '#6fd05a' : '#5a5246');
       txt(ctx, isHost ? '방장' : ready ? '준비 완료' : '대기 중', r.x + r.w / 2 - 26 * s, y, 12 * s, isHost ? T.gold : ready ? T.ok : T.textDim, { bold: isHost || ready });
     }
-    if (leader && uid !== myUid) button(ctx, P.kicks[i], '✕', { s, kind: 'ghost' });
+    if (leader && uid !== myUid) button(ctx, P.kicks[i], '×', { s, kind: 'ghost' });
   });
   const meReady = p.ready[myUid] === true;
   if (leader) {

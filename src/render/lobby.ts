@@ -161,7 +161,7 @@ function drawBrandHeader(ctx: CanvasRenderingContext2D, L: LobbyLayout, s: numbe
     ctx.drawImage(icon, x + 1, iy + 1, iconSz - 2, iconSz - 2);
     ctx.restore();
   } else {
-    txt(ctx, '👑', x + iconSz / 2, iy + iconSz / 2 + 1, iconSz * 0.48, T.goldHi, { align: 'center', baseline: 'middle', maxPx: 22 });
+    txt(ctx, 'A', x + iconSz / 2, iy + iconSz / 2 + 1, iconSz * 0.48, T.goldHi, { align: 'center', baseline: 'middle', maxPx: 22 });
   }
   ctx.strokeStyle = T.gold;
   ctx.lineWidth = 1.4;
@@ -314,7 +314,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
       }
     } else if (p !== null) {
       const meReady = p.members.find((m) => m.me)?.ready === true;
-      enterLabel = meReady ? '준비 완료 ✓' : '파티 준비';
+      enterLabel = meReady ? '준비 완료' : '파티 준비';
       enterKind = meReady ? 'ok' : 'primary';
       enterActive = meReady;
       glowColor = meReady ? '#6fd05a' : T.gold;
@@ -758,7 +758,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
         key: 'class',
         title: '직업·퍽·스킬',
         sub: !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
-          ? `${cls.name} Lv ${info.level.level} (🔒 게스트 상한)`
+          ? `${cls.name} Lv ${info.level.level} (게스트 상한)`
           : `${cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
         icon: 'helm',
       },
@@ -773,7 +773,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
       { key: 'hideout', title: '은신처', sub: info.hideoutLine, icon: 'camp' },
     ],
     right: [
-      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `✦ ${info.workshopNote}` : '거래·의뢰·재감정·보험·축복·상자', icon: 'coin' },
+      { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `◆ ${info.workshopNote}` : '거래·의뢰·재감정·보험·축복·상자', icon: 'coin' },
       { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
       { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
     ],
@@ -965,7 +965,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     y += s2H;
   }
   if (info.workshopActive === true && info.workshopNote !== undefined && y + s2H <= limitY) {
-    txt(ctx, fit(ctx, `✦ 출정 적용: ${info.workshopNote}`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, '#9ef0c0', { align: 'center', bold: true, maxPx: statMax });
+    txt(ctx, fit(ctx, `출정 적용: ${info.workshopNote}`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, '#9ef0c0', { align: 'center', bold: true, maxPx: statMax });
     y += s2H;
   }
   if (info.xpBoost > 0 && y + s2H <= limitY) {
@@ -983,7 +983,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     p.members.forEach((m, i) => {
       const px = C.x + (C.w - pw) / 2 + i * each + each / 2;
       dot(ctx, px - each * 0.32, y + 7 * s, 3.5 * s, m.linked ? '#6fd05a' : '#8a7a5a');
-      txt(ctx, fit(ctx, `${m.leader ? '♛' : ''}${m.name}`, each * 0.62, 11 * s, true, false, pMax), px - each * 0.22, y + 1 * s, 11 * s, m.me ? T.goldHi : T.text, { bold: true, maxPx: pMax });
+      txt(ctx, fit(ctx, `${m.leader ? '[방장] ' : ''}${m.name}`, each * 0.62, 11 * s, true, false, pMax), px - each * 0.22, y + 1 * s, 11 * s, m.me ? T.goldHi : T.text, { bold: true, maxPx: pMax });
       txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', px - each * 0.22, y + fontPx(11 * s, pMax) + 3 * s, 9.5 * s, m.leader ? T.gold : m.ready ? T.ok : T.textFaint, { bold: true, maxPx: Math.max(8, pMax - 1) });
     });
   }
@@ -1021,14 +1021,14 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   const enterIconKey: UiIconKey = p !== null ? 'swords' : 'dungeon';
   drawIconButton(ctx, H.enter, enterIconKey, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 16 : 19, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
-  drawIconButton(ctx, H.training, 'training', '훈련장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '허수아비 연습' }, '🎯 훈련장');
+  drawIconButton(ctx, H.training, 'training', '훈련장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '허수아비 연습' }, '훈련장');
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
   if (H.partyPlan !== null && p !== null) {
     const me = p.members.find((m) => m.me);
     const isNm = info.difficulty === 'nightmare';
     const curT: DungeonTheme = info.dungeonTheme ?? 'dungeon';
-    const themeTag = curT === 'inferno' ? `🔥 ${THEME_LABEL[curT]}` : curT === 'castle' ? `🏰 ${THEME_LABEL[curT]}` : `⛏ ${THEME_LABEL[curT]}`;
-    const diffTag = isNm ? `☠ ${DIFFICULTY_LABEL[info.difficulty]} (${NIGHTMARE_FEE}G)` : DIFFICULTY_LABEL[info.difficulty];
+    const themeTag = THEME_LABEL[curT];
+    const diffTag = isNm ? `${DIFFICULTY_LABEL[info.difficulty]} (${NIGHTMARE_FEE}G)` : DIFFICULTY_LABEL[info.difficulty];
     const accent = isNm ? '#ff5a7a' : curT === 'inferno' ? '#ff7a45' : curT === 'castle' ? '#d47a96' : T.gold;
     const planLabel = me?.linked === true ? `방장 선택 · ${themeTag} · ${diffTag}` : `방장 설정 동기화 중… (${themeTag} · ${diffTag})`;
     const pMax = Math.max(10, Math.floor(H.partyPlan.h * 0.48));
@@ -1042,7 +1042,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     const gMax = Math.max(9.5, Math.floor(gb.h * 0.46));
     txt(ctx, fit(ctx, GUEST_HOME_BANNER, gb.w - 14 * s, 10.5 * s, true, false, gMax), gb.x + gb.w / 2, gb.y + gb.h / 2 + 0.5, 10.5 * s, hov ? '#fff5d0' : '#ffe29a', { align: 'center', bold: true, baseline: 'middle', maxPx: gMax });
   }
-  if (H.supply !== null) button(ctx, H.supply, '📦 기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
+  if (H.supply !== null) button(ctx, H.supply, '기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
   // 던전 테마: 지하미궁 · 저주받은 성 · 불타는 심연 (게스트는 지하미궁만 허용)
   const themes: DungeonTheme[] = ['dungeon', 'castle', 'inferno'];
   const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
@@ -1051,7 +1051,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     if (th === undefined) return;
     const locked = !info.signedIn && th !== 'dungeon';
     const on = !locked && curTheme === th;
-    const lab = locked ? `🔒 ${THEME_LABEL[th]}` : th === 'inferno' ? `🔥 ${THEME_LABEL[th]}` : th === 'castle' ? `🏰 ${THEME_LABEL[th]}` : `⛏ ${THEME_LABEL[th]}`;
+    const lab = locked ? `[잠금] ${THEME_LABEL[th]}` : THEME_LABEL[th];
     chip(ctx, r, lab, on, { s, color: locked ? T.textDim : th === 'inferno' ? '#ff7a45' : th === 'castle' ? '#d47a96' : '#c9a052' });
   });
   // 던전 난이도: 일반 · 나이트메어 (게스트는 나이트메어 잠금)
@@ -1060,7 +1060,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     const d = diffs[i];
     const locked = !info.signedIn && d === 'nightmare';
     const on = !locked && info.difficulty === d;
-    const lab = locked ? `🔒 ${DIFFICULTY_LABEL[d]}` : d === 'nightmare' ? `☠ ${DIFFICULTY_LABEL[d]}` : DIFFICULTY_LABEL[d];
+    const lab = locked ? `[잠금] ${DIFFICULTY_LABEL[d]}` : DIFFICULTY_LABEL[d];
     chip(ctx, r, lab, on, { s, color: locked ? T.textDim : d === 'nightmare' ? '#ff5a7a' : T.gold });
   });
 }
@@ -1377,7 +1377,7 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   const bw = Math.min(220 * s, H.w * 0.38);
   meter(ctx, H.x + H.w - bw, H.y + tsPx * 0.25, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
   const guestCap = info.signedIn === false && lv.level >= GUEST_MAX_LEVEL;
-  txt(ctx, guestCap ? `🔒 게스트 상한 Lv ${GUEST_MAX_LEVEL} · 로그인 시 Lv 20 해제` : lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
+  txt(ctx, guestCap ? `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} · 로그인 시 Lv 20 해제` : lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
   const saved = info.savedGear[id] ?? 0;
   const ty = H.y + tsPx + (UI.compact ? 4 : 7 * s);
   const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
@@ -1429,7 +1429,7 @@ function drawPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Class
     const def = pid !== undefined ? perkDef(pid) : undefined;
     if (!open) {
       panel(ctx, r, { tone: 'inset' });
-      txt(ctx, `🔒 Lv ${PERK_SLOT_LEVELS[i]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      txt(ctx, `잠금 Lv ${PERK_SLOT_LEVELS[i]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
       return;
     }
     rowPlate(ctx, r, { selected: def !== undefined, accent: def !== undefined ? color : undefined });
@@ -1466,7 +1466,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     const open = level >= (CLASS_SKILL_LEVELS[i] ?? 1);
     if (!open && sid === undefined) {
       panel(ctx, r, { tone: 'inset' });
-      txt(ctx, `🔒 Lv ${CLASS_SKILL_LEVELS[1]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      txt(ctx, `잠금 Lv ${CLASS_SKILL_LEVELS[1]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
       return;
     }
     rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? color : undefined });
@@ -1752,14 +1752,14 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
       const craftReady = JEWEL_RECIPES.filter((rec) => canCraftRecipe(rec, info.gold, info.mats)).length;
       panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? accent : hov ? 'rgba(217,140,255,0.75)' : undefined, glow: on, corners: on });
       drawJewelerFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, now);
-      txt(ctx, fit(ctx, '💎 보석 세공사 오린', tw, 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, on ? accent : T.text, { bold: true, title: true, maxPx: nmMax });
+      txt(ctx, fit(ctx, '보석 세공사 오린', tw, 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, on ? accent : T.text, { bold: true, title: true, maxPx: nmMax });
       const titleY = r.y + padIn + fontPx(12.5 * s, nmMax) + 2 * s;
       txt(ctx, fit(ctx, '세트 장신구 제작', tw, 10.5 * s, false, false, subMax), tx, titleY, 10.5 * s, T.textDim, { maxPx: subMax });
       const statusY = r.y + r.h - padIn - fontPx(10 * s, subMax);
       if (statusY > titleY + fontPx(10.5 * s, subMax) - 2) {
         txt(
           ctx,
-          fit(ctx, craftReady > 0 ? `★ 제작 가능 ${craftReady}종` : '4대 세트 12종 매대', tw, 10 * s, true, false, subMax),
+          fit(ctx, craftReady > 0 ? `제작 가능 ${craftReady}종` : '4대 세트 12종 매대', tw, 10 * s, true, false, subMax),
           tx,
           statusY,
           10 * s,
@@ -1787,11 +1787,11 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
           if (isSlotInsured(info.workshop.sinks, info.workshop.classId, sl, it)) insCnt++;
         }
         if (insCnt > 0) {
-          tagText = `🛡 보험 ${insCnt}`;
+          tagText = `보험 ${insCnt}`;
           tagColor = '#72f0a8';
         }
       } else if (tabId === 'arcane' && info.workshop.sinks.activeBlessing !== null) {
-        tagText = '✨ 축복 ✓';
+        tagText = '축복 적용';
         tagColor = '#72f0a8';
       }
       const bFs = (UI.compact ? 8.5 : 9.5) * s;
@@ -1837,7 +1837,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
   const svc = merchantServiceOf(ui.merchant);
   if (svc !== null) {
     const svcLocked = info.workshop.signedIn === false && svc.tab !== 'crate';
-    const svcLab = svcLocked ? '🔒 서비스' : svc.tabLabel;
+    const svcLab = svcLocked ? '잠금' : svc.tabLabel;
     const activeIdx = ui.mode === 'service' ? 2 : ui.mode === 'sell' ? 1 : 0;
     tabs(ctx, [M.modeBuy, M.modeSell, M.modeService], ['사기', '팔기', svcLab], activeIdx, 'merch.mode', { s });
     if (ui.mode === 'service') {
@@ -1964,7 +1964,7 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
   panel(ctx, { x: M.modeBuy.x, y: M.modeBuy.y, w: headW, h: M.modeBuy.h }, { tone: 'raised', accent: 'rgba(217,140,255,0.6)' });
   txt(
     ctx,
-    fit(ctx, `💎 특수 장신구 제작 매대 (${JEWEL_RECIPES.length}종 · 4대 세트)`, headW - 18 * s, 12.5 * s, true, true, 15),
+    fit(ctx, `특수 장신구 제작 매대 (${JEWEL_RECIPES.length}종 · 4대 세트)`, headW - 18 * s, 12.5 * s, true, true, 15),
     M.modeBuy.x + 10 * s,
     M.modeBuy.y + M.modeBuy.h / 2,
     12.5 * s,
@@ -2073,7 +2073,7 @@ function drawJewelerCenter(ctx: CanvasRenderingContext2D, M: MerchLayout, state:
   const fs = (UI.compact ? 10.5 : 11.5) * s;
   const fMax = 13;
   const lh = fontPx(fs, fMax) + 4 * s;
-  txt(ctx, fit(ctx, `★ 3세트 (${setDef.effectName}): ${setDef.effectDesc}`, jMaxW, fs, true, false, fMax), jx, y, fs, setDef.color, { bold: true, maxPx: fMax });
+  txt(ctx, fit(ctx, `◆ 3세트 (${setDef.effectName}): ${setDef.effectDesc}`, jMaxW, fs, true, false, fMax), jx, y, fs, setDef.color, { bold: true, maxPx: fMax });
   y += lh;
 
   // 필요 골드 + 재료 (충족 시 금빛, 부족 시 붉은빛)

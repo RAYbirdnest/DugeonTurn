@@ -129,7 +129,7 @@ export const BLESSINGS: Record<BlessingId, BlessingDef> = {
   hone: {
     id: 'hone',
     name: '무기 연마',
-    icon: '⚔',
+    icon: '◈',
     cost: 400,
     color: '#ff9652',
     summary: '피해 +12% · 치명타 피해 +12% · 판정 여유 +10ms',
@@ -138,7 +138,7 @@ export const BLESSINGS: Record<BlessingId, BlessingDef> = {
   ward: {
     id: 'ward',
     name: '성수의 가호',
-    icon: '🛡',
+    icon: '⬡',
     cost: 400,
     color: '#72d8ff',
     summary: '최대 체력 +12% · 받는 피해 -6% · 상태이상 지속 -15%',
@@ -147,7 +147,7 @@ export const BLESSINGS: Record<BlessingId, BlessingDef> = {
   fortune: {
     id: 'fortune',
     name: '황금의 축복',
-    icon: '✦',
+    icon: '◆',
     cost: 500,
     color: '#ffd24a',
     summary: '행운 +100 · 상자 드랍 +15%p · 탈출 -10% · 경험치 +15%',

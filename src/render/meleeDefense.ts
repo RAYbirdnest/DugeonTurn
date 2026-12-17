@@ -853,7 +853,7 @@ function drawRogueShadowLeap(
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
-    drawText(ctx, '⚠ 적 공격', (p1.x + p2.x) / 2, (p1.y + p2.y) / 2, 10 * s, 'rgba(255,180,170,0.9)', 'center', true, 'middle', 12);
+    drawText(ctx, '적 공격', (p1.x + p2.x) / 2, (p1.y + p2.y) / 2, 10 * s, 'rgba(255,180,170,0.9)', 'center', true, 'middle', 12);
   }
 
   for (const img of cur.afterimages) {
@@ -958,7 +958,7 @@ function drawRogueShadowLeap(
       const sub = p.swap === true ? '⇄' : cur.pads.length > 1 ? String(p.id) : '도약';
       drawText(ctx, sub, pt.x, pt.y + rad * 0.68, 10.5 * s, '#f6e4ff', 'center', true, 'middle', 13);
     } else {
-      drawText(ctx, '✓', pt.x, pt.y + 1, 14 * s, '#7ee07a', 'center', true, 'middle', 17);
+      drawText(ctx, 'OK', pt.x, pt.y + 1, 14 * s, '#7ee07a', 'center', true, 'middle', 17);
     }
   }
 
@@ -1043,22 +1043,22 @@ export function drawMeleeDefenseOverlay(
 
   const cutoff = meleePerfectCutoff(cur);
   const perfectAlive = cur.mistakes === 0 && !cur.keyAssisted;
-  const errSuffix = cur.mistakes > 0 ? ' · ✕ 오조작' : '';
+  const errSuffix = cur.mistakes > 0 ? ' · × 오조작' : '';
   // 상단 안내 + 남은 시간 바 (황금 눈금 안 정밀 완수 = Perfect)
   const title =
     cur.classId === 'warrior'
       ? c.type === 'swap'
-        ? `🛡 방패 스왑 막기 · 파란 박스 중앙 또는 R${errSuffix}`
+        ? `방패 스왑 막기 · 파란 박스 중앙 또는 R${errSuffix}`
         : cur.boxes.length > 1
-          ? `🛡 연속 방패 막기 · 1→${cur.boxes.length} 중앙 통과${errSuffix}`
-          : `🛡 방패 각도 막기 · 황금 박스 중앙으로 드래그${errSuffix}`
+          ? `연속 방패 막기 · 1→${cur.boxes.length} 중앙 통과${errSuffix}`
+          : `방패 각도 막기 · 황금 박스 중앙으로 드래그${errSuffix}`
       : cur.classId === 'barbarian'
         ? c.type === 'swap'
-          ? `⚔ 스왑 가로베기 · 화살표 중앙 베기 또는 R${errSuffix}`
-          : `⚔ 정면 가로베기 · 화살표 중앙 ${cur.slashes.length}줄 베기${errSuffix}`
+          ? `스왑 가로베기 · 화살표 중앙 베기 또는 R${errSuffix}`
+          : `정면 가로베기 · 화살표 중앙 ${cur.slashes.length}줄 베기${errSuffix}`
         : c.type === 'swap'
-          ? `🗡 그림자 도약 · 안전 단검 ⇄ 클릭 또는 R${errSuffix}`
-          : `🗡 그림자 도약 · 공격 바깥 보라 단검 ${cur.pads.length}곳 클릭${errSuffix}`;
+          ? `그림자 도약 · 안전 단검 ⇄ 클릭 또는 R${errSuffix}`
+          : `그림자 도약 · 공격 바깥 보라 단검 ${cur.pads.length}곳 클릭${errSuffix}`;
   if (windowless) {
     drawMeleeWindowlessHeader(ctx, arena, s, title, accent, remain, cutoff, perfectAlive, urgent, pulse);
   } else {
@@ -1130,7 +1130,7 @@ export function drawMeleeDefenseOverlay(
         ctx.stroke();
         ctx.restore();
       }
-      const label = b.done ? '✓' : b.swap === true ? '⇄' : cur.boxes.length > 1 ? String(b.id) : '🛡';
+      const label = b.done ? 'OK' : b.swap === true ? '⇄' : cur.boxes.length > 1 ? String(b.id) : '◈';
       drawText(ctx, label, pt.x, pt.y + 1, 16 * s, col, 'center', true, 'middle', 20);
     }
     // 중앙 방패 코어
@@ -1142,7 +1142,7 @@ export function drawMeleeDefenseOverlay(
     ctx.strokeStyle = '#ffe28a';
     ctx.lineWidth = cur.dragging ? 3 : 2;
     ctx.stroke();
-    drawText(ctx, '🛡', corePt.x, corePt.y + 1, 15 * s, '#fff3c4', 'center', true, 'middle', 19);
+    drawText(ctx, '◆', corePt.x, corePt.y + 1, 15 * s, '#fff3c4', 'center', true, 'middle', 19);
   } else if (cur.classId === 'barbarian') {
     // 적의 붉은 공격 궤적선
     for (const sl of cur.slashes) {
@@ -1160,7 +1160,7 @@ export function drawMeleeDefenseOverlay(
         ctx.moveTo(mx + 10 * s, my + 6 * s);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
-        drawText(ctx, '✓ 격파', mx, my, 12 * s, '#7ee07a', 'center', true, 'middle', 14);
+        drawText(ctx, '격파', mx, my, 12 * s, '#7ee07a', 'center', true, 'middle', 14);
         ctx.restore();
       } else {
         const col = sl.swap === true ? '#5aa0ff' : '#ff4d4d';
@@ -1299,7 +1299,7 @@ export function drawMeleeDefenseOverlay(
           ctx.restore();
         }
         ctx.restore();
-        drawText(ctx, sl.swap === true ? '⇄' : '✂', sx - ux * 12 * s, sy - uy * 12 * s, 12 * s, '#fff4cc', 'center', true, 'middle', 15);
+        drawText(ctx, sl.swap === true ? '⇄' : '▸', sx - ux * 12 * s, sy - uy * 12 * s, 12 * s, '#fff4cc', 'center', true, 'middle', 15);
       }
     }
     if (cur.slashTrail.length >= 2) {
@@ -1324,14 +1324,14 @@ export function drawMeleeDefenseOverlay(
     drawRogueShadowLeap(ctx, arena, cur, minDim, s, pulse, realMs, windowless);
   }
 
-  // 오조작 붉은 ✕ 플래시
+  // 오조작 붉은 × 플래시
   for (const mf of cur.missFlashes) {
     const age = realMs - mf.at;
     if (age >= 360) continue;
     const a = 1 - age / 360;
     ctx.save();
     ctx.globalAlpha = a * 0.9;
-    drawText(ctx, '✕', mf.x, mf.y, 16 * s, '#ff5a5a', 'center', true, 'middle', 20);
+    drawText(ctx, '×', mf.x, mf.y, 16 * s, '#ff5a5a', 'center', true, 'middle', 20);
     ctx.restore();
   }
 

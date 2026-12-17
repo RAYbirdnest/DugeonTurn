@@ -1280,7 +1280,7 @@ function drawSlashCutFx(ctx: CanvasRenderingContext2D, now: number): void {
     ctx.globalCompositeOperation = 'source-over';
 
     const pop = t < 0.22 ? 0.72 + (t / 0.22) * 0.42 : 1.14 - Math.min(0.14, ((t - 0.22) / 0.25) * 0.14);
-    const label = a.precise ? '✂ 완벽 절단!' : '✂ 절단!';
+    const label = a.precise ? '완벽 절단!' : '절단!';
     ctx.save();
     ctx.translate(a.ix, a.iy - 22 - ease * 18);
     ctx.scale(pop, pop);

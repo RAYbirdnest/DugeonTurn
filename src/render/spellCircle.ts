@@ -44,9 +44,9 @@ export interface SpellGuideView {
 }
 
 export const SPELL_RUNE_GLYPH: Record<'basic' | 'classSkill' | 'weaponSkill' | 'classSkill2', string> = {
-  basic: '✦',
+  basic: '◆',
   classSkill: '△',
-  weaponSkill: '⚡',
+  weaponSkill: '◇',
   classSkill2: '◈',
 };
 
@@ -434,7 +434,7 @@ export function drawSpellCircle(
     ctx.fillStyle = isLit ? '#121620' : isNext ? '#ffffff' : spec.core;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isLit ? '★' : String(i + 1), nd.x, nd.y + 0.5);
+    ctx.fillText(isLit ? '◆' : String(i + 1), nd.x, nd.y + 0.5);
     ctx.restore();
   });
 
@@ -444,7 +444,7 @@ export function drawSpellCircle(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.fillStyle = spec.core;
-  ctx.fillText(`✦ ${spec.title} (${lit}/${spec.nodes.length})`, g.cx, titleY);
+  ctx.fillText(`${spec.title} (${lit}/${spec.nodes.length})`, g.cx, titleY);
 
   const fb = guide?.feedback ?? null;
   const hasFb = fb !== null && now < fb.until;
