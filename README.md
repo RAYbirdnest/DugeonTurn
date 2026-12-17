@@ -189,6 +189,10 @@ PC(키보드·마우스)와 휴대폰 가로 화면 모두 됩니다. 오른쪽 
 - 전투 로그·상대 정보·능력치 글, 탐험 글 HUD와 실시간 알림을 없애고 얼굴·막대로 대신
 - 전체화면 버튼, 홈 화면 설치(manifest·아이콘), 창고 정렬, 원거리 직업 임시 제외
 
+**4.89단계 (v0.89 · Gemini NEON 068 · QA 개편 7/7 — 전직업 퍽 50종 손그림 아이콘 제작 및 직업 탭·로비 홈 장착 표시)**
+
+- 전직업 퍽 50종 손그림 아이콘 & 로비 홈 장착 스트립 (`public/assets/perks/*.webp` 50종 · 신규 `src/render/perkIcons.ts` · `src/render/lobby.ts` · `src/main.ts`): 5개 직업 × 10종 퍽 총 50종 전체를 다크 판타지 유화풍 `128×128` WebP 아이콘(총 ~213KB · 워터마크 0)으로 제작해 앱 시작 시 선로딩(`preloadPerkIcons`)하고, 로비 직업 탭 퍽 장착 칸/목록과 로비 홈 장착 스킬 2종+퍽 4종 미니 아이콘 스트립(PC 호버·모바일/PC 클릭 상세 툴팁 및 직업 탭 바로 이동)에 PC·모바일 공통 적용 (`src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경)
+
 **4.88단계 (v0.88 · Gemini NEON 067 · QA 개편 6/7 — 전직업 액티브 스킬 25종 손그림 아이콘 제작 및 UI 연동)**
 
 - 전직업 액티브 스킬 25종 손그림 아이콘 (`public/assets/skills/*.webp` 25종 · 신규 `src/render/skillIcons.ts` · `src/render/lobby.ts` · `src/render/combat.ts` · `src/main.ts`): 5개 직업 액티브 스킬 25종 전체를 다크 판타지 유화풍 `128×128` WebP 아이콘(총 ~108KB · 워터마크 0)으로 제작해 앱 시작 시 선로딩(`preloadSkillIcons`)하고, 로비 직업 탭 스킬 장착 칸/목록과 전투 하단 행동 버튼 4칸(직업 스킬 1·2 전용 아이콘 + 기본 공격·무기 스킬 장착 무기 아이콘 + 가독성 스크림)에 PC·모바일 공통 적용 (`src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경)
