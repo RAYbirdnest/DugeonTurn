@@ -63,6 +63,8 @@ import {
   GROGGY_TICKS,
   GROGGY_WARRIOR_BASE_PCT,
   GROGGY_WARRIOR_CHARGE_BONUS_PCT,
+  HERO_ACT_PAUSE_TICKS,
+  HERO_ATTACK_HOLD_TICKS,
   HERO_READY_ENEMY_SLOW_PCT,
   ITEM_CD_TICKS,
   LEADER_PATTERN_FREQ_PCT,
@@ -637,6 +639,7 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
     nextCheckId: state.me * 10000 + 1,
     lastImpactTick: -1000,
     pauseTicks: 0,
+    heroReadyTicks: 0,
   };
   if (!raidJoin) {
     for (const m of [leader, ...followers]) {
@@ -892,13 +895,31 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
 
 // ---- 영웅 행동 --------------------------------------------------------------
 
+/** 플레이어가 행동 게이지 100%로 공격 패턴을 수행 중일 때 일정 시간 적 방어 패턴 발동을 보류한다 */
+function isHeroAttackHolding(state: GameState, enc: Encounter): boolean {
+  const leader = state.monsters[enc.leaderId];
+  if (leader === undefined || !leader.alive || leader.groggy > 0) return false;
+  return heroReady(state.hero) && (enc.heroReadyTicks ?? 0) < HERO_ATTACK_HOLD_TICKS && !isCheckPausing(enc);
+}
+
 function heroTurn(state: GameState, enc: Encounter): void {
   const h = state.hero;
-  if (h.combatGauge >= GAUGE_MAX || isCheckPausing(enc)) return;
+  if (isCheckPausing(enc)) return;
+  if (h.combatGauge >= GAUGE_MAX) {
+    const leader = state.monsters[enc.leaderId];
+    if (leader !== undefined && leader.alive && leader.groggy === 0) {
+      enc.heroReadyTicks = Math.min(HERO_ATTACK_HOLD_TICKS + 1, (enc.heroReadyTicks ?? 0) + 1);
+    }
+    return;
+  }
+  enc.heroReadyTicks = 0;
   const wSpd = currentWeapon(h).speedPct ?? 0;
   const fill = wSpd !== 0 ? Math.max(1, pct(h.derived.combatFill, 100 + wSpd)) : h.derived.combatFill;
   h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(fill, h.debuffs));
-  if (h.combatGauge >= GAUGE_MAX) log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
+  if (h.combatGauge >= GAUGE_MAX) {
+    enc.heroReadyTicks = 0;
+    log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
+  }
 }
 
 function spellVfxOf(id: SkillId | null): CombatFx['spellVfx'] {
@@ -1069,6 +1090,8 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
   const info = heroActionInfo(state, enc)[action];
   if (!info.ok) return;
   h.combatGauge = 0;
+  enc.heroReadyTicks = 0;
+  enc.pauseTicks = Math.max(enc.pauseTicks ?? 0, HERO_ACT_PAUSE_TICKS);
 
   switch (action) {
     case 'classSkill':
@@ -1635,6 +1658,10 @@ function leaderTurn(state: GameState, enc: Encounter): void {
       if (m.groggy > 0 || m.castingCheckId !== -1 || bossIsChanneling(m)) return;
       const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
       const fill = Math.max(1, pct(pct(pct(defOf(state, m).combatFill, LEADER_PATTERN_FREQ_PCT), tactic), bossFillPct(m)));
+      if (isHeroAttackHolding(state, tEnc)) {
+        m.combatGauge = Math.min(GAUGE_MAX - 1, m.combatGauge + slowed(fill, m.debuffs));
+        return;
+      }
       m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
       if (m.combatGauge < GAUGE_MAX) return;
       m.combatGauge = 0;
@@ -1662,6 +1689,10 @@ function leaderTurn(state: GameState, enc: Encounter): void {
   const freq = m.kind === 'rival' ? 100 : LEADER_PATTERN_FREQ_PCT;
   const tactic = heroReady(state.hero) ? HERO_READY_ENEMY_SLOW_PCT : 100;
   const fill = Math.max(1, pct(pct(pct(defOf(state, m).combatFill, freq), tactic), bossFillPct(m)));
+  if (isHeroAttackHolding(state, enc)) {
+    m.combatGauge = Math.min(GAUGE_MAX - 1, m.combatGauge + slowed(fill, m.debuffs));
+    return;
+  }
   m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
   if (m.combatGauge < GAUGE_MAX) return;
   m.combatGauge = 0;
@@ -1757,6 +1788,10 @@ function followersTurn(state: GameState, enc: Encounter): void {
       m.lastActTick = state.tick;
     }
     const fill = Math.max(1, pct(pct(def.combatFill, FOLLOWER_FILL_PCT), tactic));
+    if (isHeroAttackHolding(state, enc)) {
+      m.combatGauge = Math.min(GAUGE_MAX - 1, m.combatGauge + slowed(fill, m.debuffs));
+      continue;
+    }
     m.combatGauge = Math.min(GAUGE_MAX, m.combatGauge + slowed(fill, m.debuffs));
     if (m.combatGauge < GAUGE_MAX) continue;
     m.combatGauge = 0;

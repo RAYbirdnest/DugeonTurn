@@ -81,7 +81,11 @@ export const LEADER_PATTERN_FREQ_PCT = 130;
 /** QA 8차(전투 가독성 A안): 스킬체크 종료 후 게이지 충전을 잠시 멈추는 짧은 여운(0.4초) */
 export const CHECK_AFTER_PAUSE_TICKS = 4;
 /** QA 8차(전투 가독성 A안): 내 행동 게이지 100% 도달 시 스킬 선택 중 적 게이지 충전 비율(%) */
-export const HERO_READY_ENEMY_SLOW_PCT = 45;
+export const HERO_READY_ENEMY_SLOW_PCT = 30;
+/** 플레이어 행동 게이지 100% 도달 후 공격 패턴 수행 중 적 방어 패턴 발동을 보류하는 최대 유예 (2.8초) */
+export const HERO_ATTACK_HOLD_TICKS = 28;
+/** 플레이어 공격 직후 적 방어 패턴이 바로 겹치지 않게 두는 짧은 전환 호흡 (0.6초) */
+export const HERO_ACT_PAUSE_TICKS = 6;
 
 /**
  * 판정 등급별 받는 피해 감소(%) [확정, 2026-12-13 QA]: Perfect 피해 0 · Great 70 · Good 40 · Bad 20 · Miss 0.
@@ -173,8 +177,8 @@ export const FOG_RADIUS_PCT: readonly number[] = [66, 40, 18, 0];
 export const FOG_DAMAGE_INTERVAL = 10;
 export const FOG_DAMAGE_PCT: readonly number[] = [3, 4, 5, 7];
 
-/** 탈출 충전 시간 (15초) */
-export const EXTRACT_TICKS = 150;
+/** 탈출 충전 시간 (10초) */
+export const EXTRACT_TICKS = 100;
 /** 탈출을 시작하면 이 거리 안의 몬스터가 소리를 듣고 깨어난다 */
 export const EXTRACT_NOISE_RADIUS = 12;
 /** 지도의 탈출구 표시: 실제 위치를 포함하는 반경 6칸 원, 중심은 최대 3칸 어긋남 */

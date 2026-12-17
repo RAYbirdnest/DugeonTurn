@@ -32,8 +32,8 @@ export function trackerLayout(w: number, h: number, _top: number, count = 5): Tr
   const pad = UI.touch ? 10 : 12;
   const cw = (UI.compact ? 96 : 108) * s;
   const ch = UI.touch ? MIN_TOUCH - 6 : 28 * s;
-  // 오른쪽 영역에 퀘스트 진행도 배치 (모바일은 전체화면 버튼 바로 아래, PC는 오른쪽 위 끝)
-  const cy = UI.touch ? 10 + MIN_TOUCH + 6 : 12;
+  // 오른쪽 영역에 퀘스트 진행도 배치 (PC·모바일 모두 우상단 전체화면 버튼 바로 아래에 정렬)
+  const cy = 10 + (UI.touch ? MIN_TOUCH : 38) + 6;
   const chip = { x: w - pad - cw, y: cy, w: cw, h: ch };
   const bw = Math.min(w * 0.46, 310 * s);
   const wantH = ((UI.compact ? 42 : 44) * Math.max(3, count) + 34) * s;

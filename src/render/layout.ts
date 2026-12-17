@@ -277,30 +277,32 @@ export interface Hotbar {
 
 /** PC 탐험 단축 막대: 늘 보는 정보(지금 무기·물약 수)를 화면 아래 가운데에 모은다 */
 function hotbarLayout(w: number, h: number): Hotbar {
-  const s = Math.max(0.7, Math.min(1.15, (w - 40) / 760));
-  const bh = 58 * s;
-  const gap = 6 * s;
-  const ww = 150 * s;
-  const sw = 74 * s;
-  const total = ww * 2 + gap * 2 + (sw + gap) * 5 + gap * 3;
-  let x = w / 2 - total / 2;
+  const s = Math.max(0.7, Math.min(1.0, (w - 40) / 860));
+  const bh = Math.round(58 * s);
+  const gap = Math.round(6 * s);
+  const swapGap = Math.round(20 * s);
+  const secGap = Math.round(14 * s);
+  const ww = Math.round(148 * s);
+  const sw = Math.round(74 * s);
+  const total = ww * 2 + swapGap + secGap + sw * 3 + gap * 2 + secGap + sw * 2 + gap;
+  let x = Math.round((w - total) / 2);
   const y = h - 14 - bh;
-  const box = { x: x - 8 * s, y: y - 8 * s, w: total + 16 * s, h: bh + 16 * s };
+  const padX = Math.round(8 * s);
+  const padY = Math.round(7 * s);
+  const box = { x: x - padX, y: y - padY, w: total + padX * 2, h: bh + padY * 2 };
   const main = { x, y, w: ww, h: bh };
-  x += ww + gap;
+  x += ww + swapGap;
   const sub = { x, y, w: ww, h: bh };
-  x += ww + gap * 4;
-  const slot = (): Rect => {
-    const r = { x, y, w: sw, h: bh };
-    x += sw + gap;
-    return r;
-  };
-  const potion = slot();
-  const throwable = slot();
-  const key = slot();
-  x += gap * 3;
-  const map = slot();
-  const bag = slot();
+  x += ww + secGap;
+  const potion = { x, y, w: sw, h: bh };
+  x += sw + gap;
+  const throwable = { x, y, w: sw, h: bh };
+  x += sw + gap;
+  const key = { x, y, w: sw, h: bh };
+  x += sw + secGap;
+  const map = { x, y, w: sw, h: bh };
+  x += sw + gap;
+  const bag = { x, y, w: sw, h: bh };
   return { s, box, main, sub, potion, throwable, key, map, bag };
 }
 
@@ -317,8 +319,8 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
       // 무기 두 칸 어디를 눌러도 교체
       swap: { x: hb.main.x, y: hb.main.y, w: hb.sub.x + hb.sub.w - hb.main.x, h: hb.main.h },
       // PC: 얼굴 판 아래 상태 줄의 첫 칸 (눌러서 켜고 끈다)
-      sprint: { x: 4, y: statusRowY(), w: 128, h: 30 },
-      interact: { x: w / 2 - iw / 2, y: hb.box.y - ih - 24, w: iw, h: ih },
+      sprint: { x: 4, y: statusRowY(), w: 152, h: 28 },
+      interact: { x: Math.round(w / 2 - iw / 2), y: hb.box.y - ih - 28, w: iw, h: ih },
       dpad: null,
       hotbar: hb,
     };
@@ -364,6 +366,5 @@ export function formatTicks(ticks: number, tickMs: number): string {
 export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat', lobbyEnterX = 0, lobbyTop = 0): Rect {
   const size = UI.touch ? MIN_TOUCH : 38;
   if (where === 'lobby') return { x: lobbyEnterX - 6 - size, y: Math.max(4, (lobbyTop - size) / 2), w: size, h: size };
-  if (where === 'explore' && !UI.touch) return { x: w - 12 - 84 * 2 - 8 - 8 - size, y: 12, w: size, h: size };
   return { x: w - 10 - size, y: 10, w: size, h: size };
 }
