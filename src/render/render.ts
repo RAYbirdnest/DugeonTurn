@@ -3,7 +3,7 @@ import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
-import { interactTarget } from '../sim/sim';
+import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim/inventory';
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
@@ -983,13 +983,24 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       }
       const mod = hash % 20;
       if (isInferno) {
-        const iKey: InfernoAssetKey = mod < 11 ? 'inferno_floor_0' : mod < 16 ? 'inferno_floor_1' : 'inferno_floor_2';
+        const lavaHazard = isInfernoLavaTile(state, x, y);
+        const iKey: InfernoAssetKey = lavaHazard ? 'inferno_floor_1' : mod < 11 ? 'inferno_floor_0' : mod < 16 ? 'inferno_floor_1' : 'inferno_floor_2';
         const iImg = vis ? getInfernoImage(iKey) : getInfernoImageDim(iKey);
         if (iImg !== null) {
           ctx.drawImage(iImg, tx, ty, ts, ts);
         } else {
           ctx.fillStyle = vis ? '#281e1c' : '#140e0d';
           ctx.fillRect(tx, ty, ts, ts);
+        }
+        if (lavaHazard) {
+          const pulse = 0.5 + 0.5 * Math.sin(info.realMs / 240 + (x + y) * 0.7);
+          ctx.fillStyle = vis ? `rgba(255,92,28,${0.16 + 0.14 * pulse})` : 'rgba(180,52,18,0.14)';
+          ctx.fillRect(tx + 1, ty + 1, ts - 2, ts - 2);
+          if (vis) {
+            ctx.strokeStyle = `rgba(255,152,64,${0.48 + 0.34 * pulse})`;
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(tx + 1.5, ty + 1.5, ts - 3, ts - 3);
+          }
         }
       } else if (isCastle) {
         const cKey: CastleAssetKey = mod < 12 ? 'castle_floor_0' : mod < 17 ? 'castle_floor_1' : 'castle_floor_2';

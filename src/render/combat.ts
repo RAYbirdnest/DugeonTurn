@@ -1,11 +1,11 @@
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
-import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, VLAD_BLOOD_MAX } from '../sim/boss';
+import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
 import { BACKSTEP_CD_TICKS, GAUGE_MAX, GROGGY_SLASH_POWER_PCT, RANGER_AIM_MAX_PCT, TICK_MS } from '../sim/constants';
 import { canEmergencyBackstep, currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, isPatternImminent, nextMonsterIntent, rangedDistPct, retreatChance, type EnemyIntent } from '../sim/combat';
-import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type Grade, type MonsterKind } from '../sim/data';
+import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type DungeonTheme, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount, rangerMissingBow } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
@@ -300,9 +300,9 @@ function weaponRangeStatus(h: Hero, dist: number): { tone: 'optimal' | 'penalty'
   return { tone: 'out', color: '#b0a283', label: '사거리 밖 · ▲ 다가가기', mult: 0 };
 }
 
-let combatBgCache: { w: number; h: number; k: number; cx: number; topY: number; botY: number; c: HTMLCanvasElement } | null = null;
+let combatBgCache: { w: number; h: number; k: number; cx: number; topY: number; botY: number; theme: DungeonTheme; c: HTMLCanvasElement } | null = null;
 
-function buildCombatBg(w: number, h: number, k: number, cx: number, topY: number, botY: number): HTMLCanvasElement | null {
+function buildCombatBg(w: number, h: number, k: number, cx: number, topY: number, botY: number, theme: DungeonTheme): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.floor(w * k));
@@ -310,20 +310,21 @@ function buildCombatBg(w: number, h: number, k: number, cx: number, topY: number
   const bg = c.getContext('2d');
   if (bg === null) return null;
   bg.scale(k, k);
+  const isInferno = theme === 'inferno';
   const g = bg.createRadialGradient(w / 2, h * 0.44, h * 0.05, w / 2, h * 0.44, Math.max(w, h) * 0.78);
-  g.addColorStop(0, '#3a2a1c');
-  g.addColorStop(1, '#080605');
+  g.addColorStop(0, isInferno ? '#4a1b10' : '#3a2a1c');
+  g.addColorStop(1, isInferno ? '#0c0504' : '#080605');
   bg.fillStyle = g;
   bg.fillRect(0, 0, w, h);
-  bg.fillStyle = 'rgba(255,255,255,0.03)';
+  bg.fillStyle = isInferno ? 'rgba(255,112,56,0.045)' : 'rgba(255,255,255,0.03)';
   for (let i = 0; i < 6; i++) bg.fillRect(w * (0.08 + i * 0.17), h * 0.1, w * 0.035, h * 0.6);
   const floorG = bg.createLinearGradient(0, topY, 0, botY);
-  floorG.addColorStop(0, 'rgba(12,9,7,0.72)');
-  floorG.addColorStop(0.5, 'rgba(24,18,12,0.52)');
-  floorG.addColorStop(1, 'rgba(8,6,5,0.78)');
+  floorG.addColorStop(0, isInferno ? 'rgba(20,8,6,0.76)' : 'rgba(12,9,7,0.72)');
+  floorG.addColorStop(0.5, isInferno ? 'rgba(42,16,10,0.56)' : 'rgba(24,18,12,0.52)');
+  floorG.addColorStop(1, isInferno ? 'rgba(12,5,4,0.82)' : 'rgba(8,6,5,0.78)');
   bg.fillStyle = floorG;
   bg.fillRect(0, topY, w, h - topY);
-  bg.strokeStyle = 'rgba(201,160,82,0.08)';
+  bg.strokeStyle = isInferno ? 'rgba(255,112,54,0.13)' : 'rgba(201,160,82,0.08)';
   bg.lineWidth = 1;
   for (const frac of [-0.52, -0.32, -0.14, 0.14, 0.32, 0.52]) {
     bg.beginPath();
@@ -351,6 +352,7 @@ function drawBackground(
   const botY = Math.min(h, g1 + h * 0.08);
   const cx = L.enemyX;
   const k = Math.min(2, Math.max(1, ctx.getTransform().a || 1));
+  const theme: DungeonTheme = state.dungeonTheme ?? 'dungeon';
   if (
     combatBgCache === null ||
     combatBgCache.w !== w ||
@@ -358,10 +360,11 @@ function drawBackground(
     combatBgCache.k !== k ||
     combatBgCache.cx !== cx ||
     combatBgCache.topY !== topY ||
-    combatBgCache.botY !== botY
+    combatBgCache.botY !== botY ||
+    combatBgCache.theme !== theme
   ) {
-    const built = buildCombatBg(w, h, k, cx, topY, botY);
-    combatBgCache = built === null ? null : { w, h, k, cx, topY, botY, c: built };
+    const built = buildCombatBg(w, h, k, cx, topY, botY, theme);
+    combatBgCache = built === null ? null : { w, h, k, cx, topY, botY, theme, c: built };
   }
   if (combatBgCache !== null) {
     ctx.drawImage(combatBgCache.c, 0, 0, w, h);
@@ -401,7 +404,7 @@ function drawBackground(
     if (!UI.compact) {
       text(
         ctx,
-        hazard ? `⚠ ${b.d} 균열` : `${b.d} ${DIST_LABEL[b.d - 1]}`,
+        hazard ? (state.dungeonTheme === 'inferno' ? `🔥 ${b.d} 용암` : `⚠ ${b.d} 균열`) : `${b.d} ${DIST_LABEL[b.d - 1]}`,
         cx - b.rx - 10 * L.s,
         b.y,
         10 * L.s,
@@ -1038,6 +1041,38 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
           : '출혈 시 50% 흡혈 · Perfect -12';
       if ((b.vulnTicks ?? 0) > 0) textColor = '#9ceeff';
     }
+  } else if (leader.kind === 'lordMalok') {
+    const hf = b.hellfireGauge ?? 0;
+    if ((b.enrageTicks ?? 0) > 0) {
+      fillRatio = (b.enrageTicks ?? 0) / 80;
+      const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
+      accent = `rgba(255,92,42,${0.7 + 0.3 * pulse})`;
+      barColor = '#ff5c2a';
+      leftText = `🔥 업화 폭주 ${sec}초 (공격력 +25%)`;
+      rightText = (b.vulnTicks ?? 0) > 0 ? `✦ 과열 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30%)` : '발밑 용암 균열 주의!';
+      textColor = '#ffd2b8';
+    } else if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
+      const cur = b.partHp ?? 0;
+      const mx = b.partMaxHp ?? MALOK_ARMOR_MAX;
+      fillRatio = cur / Math.max(1, mx);
+      accent = 'rgba(255,122,64,0.85)';
+      barColor = '#e06834';
+      leftText = `🛡️ ${b.partName ?? '흑요석 화염 갑각'} ${cur}/${mx} (피해 -25%)`;
+      rightText = `🔥 업화 ${hf}/${MALOK_HELLFIRE_MAX} · 스왑/무력화 특효`;
+      textColor = '#ffe2c8';
+    } else {
+      fillRatio = hf / MALOK_HELLFIRE_MAX;
+      accent = hf >= 70 ? `rgba(255,88,40,${0.65 + 0.3 * pulse})` : 'rgba(224,108,52,0.78)';
+      barColor = '#ff682e';
+      leftText = `🔥 업화 게이지 ${hf}/${MALOK_HELLFIRE_MAX}`;
+      rightText =
+        (b.vulnTicks ?? 0) > 0
+          ? `✦ 과열 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30% 피해)`
+          : (enc.hazardTicks ?? 0) > 0 && (enc.hazardDist ?? 0) > 0
+            ? `🔥 거리 ${enc.hazardDist} 용암 균열 (${(((enc.hazardTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초)`
+            : '화상 시 업화 가속 · Perfect -14';
+      if ((b.vulnTicks ?? 0) > 0) textColor = '#9ceeff';
+    }
   } else {
     return 0;
   }
@@ -1195,7 +1230,9 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
       : needMeleeDistract
         ? '⚔ 동료 피의 낙인! 거리 1(근접)에서 타격해 시선 분산!'
         : standingHazard
-          ? `⚠ 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`
+          ? (leader.kind === 'lordMalok' || state.dungeonTheme === 'inferno'
+              ? `🔥 거리 ${enc.distance} 용암 균열 위험! 다른 거리로 이동하세요`
+              : `⚠ 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`)
           : `${st.label} · ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡️ 적 사거리 밖'}`;
     const statusCol = needRetreatMark ? '#ff6482' : needMeleeDistract ? '#ffd24a' : standingHazard ? '#ff7a5a' : st.color;
     const shown = fit(ctx, statusText, r.w + 150 * s, 11.5 * s, true, false, headMaxPx);
@@ -1249,7 +1286,7 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
-    const labelTop = isHaz ? `⚠ ${d} 균열` : `${d} ${DIST_LABEL[i]}`;
+    const labelTop = isHaz ? (leader.kind === 'lordMalok' || state.dungeonTheme === 'inferno' ? `🔥 ${d} 용암` : `⚠ ${d} 균열`) : `${d} ${DIST_LABEL[i]}`;
     const labelBot = dst.tone === 'out' ? '불가' : `${dst.mult}%${dst.tone === 'optimal' ? '★' : ''}`;
     text(ctx, fit(ctx, labelTop, wCell - 4, 10.5 * s, true, false, topMaxPx), cx + wCell / 2, cellY + cellH * 0.32, 10.5 * s, on ? '#1a120a' : '#e6dac0', 'center', true, 'middle', topMaxPx);
     text(
@@ -1572,6 +1609,10 @@ function checkAccentColor(type: CheckType, classId: ClassId): string {
 function keyGlyph(c: Check, classId: ClassId): { key: string; touch: string; verb: string } {
   if (c.bossTag === 'tripleSlash') {
     return { key: '3방향 연속 넣기', touch: '3방향 연속 넣기', verb: '왕의 3연 참격!' };
+  }
+  if (c.bossTag === 'hellEruption') {
+    if (classId === 'mage') return { key: '연속 궤도 회전', touch: '연속 궤도 회전', verb: `심연 업화 대폭발 ×${c.beats}!` };
+    return { key: '좌↔우 진자 왕복', touch: '좌↔우 진자 왕복', verb: `심연 업화 대폭발 ×${c.beats}!` };
   }
   if (classId === 'ranger') {
     switch (c.type) {

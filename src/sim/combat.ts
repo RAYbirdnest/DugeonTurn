@@ -21,6 +21,7 @@ import {
   onBossHit,
   onBossKilled,
   onBossRelease,
+  onMalokDealDamage,
   onVladDealDamage,
   raidActiveSlots,
   shouldUpgradeTripleSlash,
@@ -403,7 +404,7 @@ function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 
   log(state, 'info', `${defOf(state, m).name}: ${DEBUFF_LABEL[d.kind]}${tail} ${((d.ticks * TICK_MS) / 1000).toFixed(1)}초`);
 }
 
-function debuffHero(state: GameState, spec: DebuffSpec): void {
+export function debuffHero(state: GameState, spec: DebuffSpec): void {
   const h = state.hero;
   if ((spec.kind === 'slow' || spec.kind === 'weaken') && (h.mods?.steadfast ?? 0) > 0) {
     log(state, 'info', `굳건함: ${DEBUFF_LABEL[spec.kind]}에 걸리지 않았다`);
@@ -719,6 +720,7 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   tickBossCombat(state, enc, {
     hurtHero: (dmg, reason) => hurtHero(state, dmg, reason),
     slowHero: () => debuffHero(state, { kind: 'slow', ticks: 15, power: 0 }),
+    burnHero: () => debuffHero(state, { kind: 'burn', ticks: 30, power: 3 }),
     hurtSlot: (slotIdx, dmg, reason) => {
       withPartySlot(state, slotIdx, () => {
         if (state.phase === 'combat') hurtHero(state, dmg, reason);
@@ -1674,7 +1676,10 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   let hitLanded = false;
   if (dmg > 0) hitLanded = takeHit(state, dmg, m);
   if (!inCombat(state)) return;
-  if (hitLanded) onVladDealDamage(state, m, dmg);
+  if (hitLanded) {
+    onVladDealDamage(state, m, dmg);
+    onMalokDealDamage(state, enc, m, dmg);
+  }
   lowHpPerks(state);
 }
 

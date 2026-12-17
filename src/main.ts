@@ -3029,7 +3029,7 @@ function runAdminAction(id: AdminActionId): void {
       toast('🛠 [GM] 직업 튜토리얼·온보딩 기록 초기화 완료', 'info');
       return;
     case 'giveMaterials':
-      adminPushItemsToStash(buildAdminMaterials(state.nextItemId, 20), '전체 재료 13종 ×20');
+      adminPushItemsToStash(buildAdminMaterials(state.nextItemId, 20), '전체 재료 15종 ×20');
       return;
     case 'giveConsumables':
       adminPushItemsToStash(buildAdminConsumables(state.nextItemId), '물약·열쇠·투척 소모품');
@@ -3044,7 +3044,7 @@ function runAdminAction(id: AdminActionId): void {
       adminPushItemsToStash(buildAdminAllArtifacts(state.nextItemId), '전용 유물 12종 전체');
       return;
     case 'giveBossCraft':
-      adminPushItemsToStash(buildAdminAllBossCraft(state.nextItemId), '보스 테마 제작 8종 전체');
+      adminPushItemsToStash(buildAdminAllBossCraft(state.nextItemId), '보스 테마 제작 11종 전체');
       return;
     case 'giveJewelSets':
       adminPushItemsToStash(buildAdminAllJewelSets(state.nextItemId), '장신구 4세트(12종) 전체');

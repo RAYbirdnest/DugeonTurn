@@ -1,7 +1,7 @@
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
-import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, debuffHero, hurtHero, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -33,7 +33,7 @@ import { createRng } from './rng';
 import { chooseSite, openSiteHere, SITE_INFO, siteAt } from './sites';
 import { deriveStats } from './stats';
 import type { CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
-import { manhattan } from './util';
+import { manhattan, pct } from './util';
 import { isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
 import { defOf } from './monsters';
@@ -653,7 +653,42 @@ function buyFromGoblinMerchant(state: GameState, offerId: number): void {
   state.events.push({ type: 'loot', text: `고블린 상인 구매: ${itemTitle(offer.item)} (-${offer.price}G · 남음 ${pouchGold(state)}G)` });
 }
 
+/** 불타는 심연 전용: (x, y)가 활화산 용암 균열 위험 타일인지 (완전 결정론적 좌표 해시 · 난수 미사용) */
+export function isInfernoLavaTile(state: GameState, x: number, y: number): boolean {
+  if (state.dungeonTheme !== 'inferno' || state.rival !== null || state.training === true) return false;
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
+  const idx = y * state.width + x;
+  if (state.tiles[idx] !== TILE_FLOOR) return false;
+  // 시작 방·탈출구·상자·이벤트·고블린 상인 자리는 안전하게 제외한다
+  if (state.roomOf[idx] === 0) return false;
+  const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+  const mod = hash % 20;
+  if (mod !== 12 && mod !== 14) return false;
+  if (state.exits.some((e) => e.x === x && e.y === y)) return false;
+  if (state.containers.some((c) => c.x === x && c.y === y)) return false;
+  if (state.sites.some((s) => s.x === x && s.y === y)) return false;
+  if (state.goblinMerchant?.x === x && state.goblinMerchant?.y === y) return false;
+  return true;
+}
+
+function applyInfernoLavaHazard(state: GameState): void {
+  if (phaseOf(state) !== 'explore') return;
+  const h = state.hero;
+  if (!isInfernoLavaTile(state, h.x, h.y)) return;
+  const dmg = Math.max(2, pct(h.maxHp, 3));
+  state.events.push({
+    type: 'warn',
+    text: `🔥 용암 균열! 열기 피해 ${dmg} · 화상 (불타는 균열을 피해 이동하세요)`,
+    fx: { target: 'hero', kind: 'hit', amount: dmg, label: '용암 균열' },
+  });
+  hurtHero(state, dmg, '용암 균열의 열기에 쓰러졌다');
+  if (phaseOf(state) === 'explore') {
+    debuffHero(state, { kind: 'burn', ticks: 25, power: 2 });
+  }
+}
+
 export function exploreAfter(state: GameState): void {
+  if (phaseOf(state) === 'explore' && state.tick % 20 === 0) applyInfernoLavaHazard(state);
   if (phaseOf(state) === 'explore') detectEncounter(state);
   if (state.party === null) updateSeen(state);
   if (phaseOf(state) === 'explore') updateExtraction(state);
@@ -695,6 +730,7 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   if (h.goblinOpen === true) h.goblinOpen = false;
   revealAround(state);
   enterRoomIfNeeded(state);
+  applyInfernoLavaHazard(state);
   return true;
 }
 

@@ -37,7 +37,9 @@ export type WeaponId =
   | 'bossGolemAxe'
   | 'bossVladDagger'
   | 'bossVladBow'
-  | 'bossVladTome';
+  | 'bossVladTome'
+  | 'bossMalokBlade'
+  | 'bossMalokStaff';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -220,6 +222,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   bossVladDagger: { name: '선혈의 쌍단검', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'flurry', guardPct: 0, speedPct: 8, onHit: { pct: 55, debuff: db('bleed', 4, 3) } },
   bossVladBow: { name: '적월의 장궁', ranged: true, minRange: 1, maxRange: 3, damage: 21, skill: 'heavyDraw', guardPct: 0, speedPct: -8, bow: true, onHit: { pct: 40, debuff: db('bleed', 4, 3) } },
   bossVladTome: { name: '진홍빛 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 17, skill: 'manaPulse', guardPct: 15, dmgType: 'magic', onHit: { pct: 40, debuff: db('burn', 4, 3) } },
+  bossMalokBlade: { name: '심연군주의 화염 대검', ranged: false, minRange: 1, maxRange: 1, damage: 24, skill: 'overhead', guardPct: 0, onHit: { pct: 50, debuff: db('burn', 5, 4) } },
+  bossMalokStaff: { name: '말로크의 업화 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 22, skill: 'emberBolt', guardPct: 0, speedPct: -6, dmgType: 'magic', onHit: { pct: 55, debuff: db('burn', 5, 4) } },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------

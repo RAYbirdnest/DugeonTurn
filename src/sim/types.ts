@@ -479,7 +479,7 @@ export interface Monster {
   lastCdTick?: number;
   /** 협동 보스 레이드: 소환수 행동 게이지 중복 충전 방지용 마지막 처리 틱 */
   lastActTick?: number;
-  /** 보스 전용 전투 기믹 상태 (해골 왕·살덩이 골렘·백작 블라드) */
+  /** 보스 전용 전투 기믹 상태 (해골 왕·살덩이 골렘·백작 블라드·지옥군주 말로크) */
   boss?: BossState;
 }
 
@@ -547,6 +547,10 @@ export interface BossState {
   regenHitSlots?: number[];
   /** 백작 블라드: 선혈 게이지 (0~100) */
   bloodGauge?: number;
+  /** 지옥군주 말로크: 업화 게이지 (0~100) */
+  hellfireGauge?: number;
+  /** 지옥군주 말로크: 2페이즈 용암 분출 재발동 쿨타임 (틱) */
+  infernoEruptionCd?: number;
   /** 광폭화 남은 틱 (공격력 +25%, 블라드 행동 속도 +20%) */
   enrageTicks?: number;
   /** 실체화 취약 남은 틱 (받는 피해 +30%) */
@@ -581,7 +585,7 @@ export interface Check {
   /** 막지 못하면 거는 디버프 */
   debuff?: DebuffSpec;
   /** 보스 특수 패턴 식별 태그 */
-  bossTag?: 'bloodWave' | 'tripleSlash';
+  bossTag?: 'bloodWave' | 'tripleSlash' | 'hellEruption';
 }
 
 export interface Encounter {
@@ -594,9 +598,9 @@ export interface Encounter {
   lastImpactTick: number;
   /** 판정 직후 짧은 호흡 여운 남은 틱 (이 동안 나와 적의 행동 게이지 충전이 멈춘다) */
   pauseTicks?: number;
-  /** 살덩이 골렘 지면 균열이 걸린 위험 거리 칸 (1~3, 0이면 없음) */
+  /** 살덩이 골렘 지면 균열 · 지옥군주 말로크 용암 균열이 걸린 위험 거리 칸 (1~3, 0이면 없음) */
   hazardDist?: number;
-  /** 지면 균열 남은 틱 */
+  /** 지면·용암 균열 남은 틱 */
   hazardTicks?: number;
 }
 

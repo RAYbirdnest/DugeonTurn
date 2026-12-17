@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 2b9d38e (v0.81). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 23589줄
+# neon-context-02-render.txt · 코드 기준 커밋 e27f0b6 (v0.82). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 23649줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -44,12 +44,12 @@ const TAB_ACTIONS: Record<AdminTab, readonly ActionSpec[]> = {
     { id: 'resetTutorials', label: '튜토리얼·온보딩 초기화', kind: 'danger' },
   ],
   gear: [
-    { id: 'giveMaterials', label: '전체 재료 13종 ×20', kind: 'primary', needLobby: true },
+    { id: 'giveMaterials', label: '전체 재료 15종 ×20', kind: 'primary', needLobby: true },
     { id: 'giveConsumables', label: '물약×9 · 열쇠×6 · 투척×9', kind: 'ok', needLobby: true },
     { id: 'giveKitUnique', label: '현재 직업 유일한 풀세트', kind: 'primary', needLobby: true },
     { id: 'giveKitRare', label: '현재 직업 매우희귀 풀세트', kind: 'ok', needLobby: true },
     { id: 'giveArtifacts', label: '전용 유물 12종 전체', kind: 'primary', needLobby: true },
-    { id: 'giveBossCraft', label: '보스 제작 8종 전체', kind: 'primary', needLobby: true },
+    { id: 'giveBossCraft', label: '보스 제작 11종 전체', kind: 'primary', needLobby: true },
     { id: 'giveJewelSets', label: '장신구 4세트(12종) 전체', kind: 'ok', needLobby: true },
     { id: 'giveUniqueBag', label: '유일한 원정대 배낭 지급', kind: 'normal', needLobby: true },
     { id: 'enhanceWornMax', label: '장착 장비 전체 +3 정련', kind: 'ok', needLobby: true },
@@ -329,15 +329,15 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3449줄) =====
+===== FILE: src/render/combat.ts (3490줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
-import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, VLAD_BLOOD_MAX } from '../sim/boss';
+import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
 import { BACKSTEP_CD_TICKS, GAUGE_MAX, GROGGY_SLASH_POWER_PCT, RANGER_AIM_MAX_PCT, TICK_MS } from '../sim/constants';
 import { canEmergencyBackstep, currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, isPatternImminent, nextMonsterIntent, rangedDistPct, retreatChance, type EnemyIntent } from '../sim/combat';
-import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type Grade, type MonsterKind } from '../sim/data';
+import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type DungeonTheme, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount, rangerMissingBow } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
@@ -632,9 +632,9 @@ function weaponRangeStatus(h: Hero, dist: number): { tone: 'optimal' | 'penalty'
   return { tone: 'out', color: '#b0a283', label: '사거리 밖 · ▲ 다가가기', mult: 0 };
 }
 
-let combatBgCache: { w: number; h: number; k: number; cx: number; topY: number; botY: number; c: HTMLCanvasElement } | null = null;
+let combatBgCache: { w: number; h: number; k: number; cx: number; topY: number; botY: number; theme: DungeonTheme; c: HTMLCanvasElement } | null = null;
 
-function buildCombatBg(w: number, h: number, k: number, cx: number, topY: number, botY: number): HTMLCanvasElement | null {
+function buildCombatBg(w: number, h: number, k: number, cx: number, topY: number, botY: number, theme: DungeonTheme): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.floor(w * k));
@@ -642,20 +642,21 @@ function buildCombatBg(w: number, h: number, k: number, cx: number, topY: number
   const bg = c.getContext('2d');
   if (bg === null) return null;
   bg.scale(k, k);
+  const isInferno = theme === 'inferno';
   const g = bg.createRadialGradient(w / 2, h * 0.44, h * 0.05, w / 2, h * 0.44, Math.max(w, h) * 0.78);
-  g.addColorStop(0, '#3a2a1c');
-  g.addColorStop(1, '#080605');
+  g.addColorStop(0, isInferno ? '#4a1b10' : '#3a2a1c');
+  g.addColorStop(1, isInferno ? '#0c0504' : '#080605');
   bg.fillStyle = g;
   bg.fillRect(0, 0, w, h);
-  bg.fillStyle = 'rgba(255,255,255,0.03)';
+  bg.fillStyle = isInferno ? 'rgba(255,112,56,0.045)' : 'rgba(255,255,255,0.03)';
   for (let i = 0; i < 6; i++) bg.fillRect(w * (0.08 + i * 0.17), h * 0.1, w * 0.035, h * 0.6);
   const floorG = bg.createLinearGradient(0, topY, 0, botY);
-  floorG.addColorStop(0, 'rgba(12,9,7,0.72)');
-  floorG.addColorStop(0.5, 'rgba(24,18,12,0.52)');
-  floorG.addColorStop(1, 'rgba(8,6,5,0.78)');
+  floorG.addColorStop(0, isInferno ? 'rgba(20,8,6,0.76)' : 'rgba(12,9,7,0.72)');
+  floorG.addColorStop(0.5, isInferno ? 'rgba(42,16,10,0.56)' : 'rgba(24,18,12,0.52)');
+  floorG.addColorStop(1, isInferno ? 'rgba(12,5,4,0.82)' : 'rgba(8,6,5,0.78)');
   bg.fillStyle = floorG;
   bg.fillRect(0, topY, w, h - topY);
-  bg.strokeStyle = 'rgba(201,160,82,0.08)';
+  bg.strokeStyle = isInferno ? 'rgba(255,112,54,0.13)' : 'rgba(201,160,82,0.08)';
   bg.lineWidth = 1;
   for (const frac of [-0.52, -0.32, -0.14, 0.14, 0.32, 0.52]) {
     bg.beginPath();
@@ -683,6 +684,7 @@ function drawBackground(
   const botY = Math.min(h, g1 + h * 0.08);
   const cx = L.enemyX;
   const k = Math.min(2, Math.max(1, ctx.getTransform().a || 1));
+  const theme: DungeonTheme = state.dungeonTheme ?? 'dungeon';
   if (
     combatBgCache === null ||
     combatBgCache.w !== w ||
@@ -690,10 +692,11 @@ function drawBackground(
     combatBgCache.k !== k ||
     combatBgCache.cx !== cx ||
     combatBgCache.topY !== topY ||
-    combatBgCache.botY !== botY
+    combatBgCache.botY !== botY ||
+    combatBgCache.theme !== theme
   ) {
-    const built = buildCombatBg(w, h, k, cx, topY, botY);
-    combatBgCache = built === null ? null : { w, h, k, cx, topY, botY, c: built };
+    const built = buildCombatBg(w, h, k, cx, topY, botY, theme);
+    combatBgCache = built === null ? null : { w, h, k, cx, topY, botY, theme, c: built };
   }
   if (combatBgCache !== null) {
     ctx.drawImage(combatBgCache.c, 0, 0, w, h);
@@ -733,7 +736,7 @@ function drawBackground(
     if (!UI.compact) {
       text(
         ctx,
-        hazard ? `⚠ ${b.d} 균열` : `${b.d} ${DIST_LABEL[b.d - 1]}`,
+        hazard ? (state.dungeonTheme === 'inferno' ? `🔥 ${b.d} 용암` : `⚠ ${b.d} 균열`) : `${b.d} ${DIST_LABEL[b.d - 1]}`,
         cx - b.rx - 10 * L.s,
         b.y,
         10 * L.s,
@@ -1370,6 +1373,38 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
           : '출혈 시 50% 흡혈 · Perfect -12';
       if ((b.vulnTicks ?? 0) > 0) textColor = '#9ceeff';
     }
+  } else if (leader.kind === 'lordMalok') {
+    const hf = b.hellfireGauge ?? 0;
+    if ((b.enrageTicks ?? 0) > 0) {
+      fillRatio = (b.enrageTicks ?? 0) / 80;
+      const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
+      accent = `rgba(255,92,42,${0.7 + 0.3 * pulse})`;
+      barColor = '#ff5c2a';
+      leftText = `🔥 업화 폭주 ${sec}초 (공격력 +25%)`;
+      rightText = (b.vulnTicks ?? 0) > 0 ? `✦ 과열 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30%)` : '발밑 용암 균열 주의!';
+      textColor = '#ffd2b8';
+    } else if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
+      const cur = b.partHp ?? 0;
+      const mx = b.partMaxHp ?? MALOK_ARMOR_MAX;
+      fillRatio = cur / Math.max(1, mx);
+      accent = 'rgba(255,122,64,0.85)';
+      barColor = '#e06834';
+      leftText = `🛡️ ${b.partName ?? '흑요석 화염 갑각'} ${cur}/${mx} (피해 -25%)`;
+      rightText = `🔥 업화 ${hf}/${MALOK_HELLFIRE_MAX} · 스왑/무력화 특효`;
+      textColor = '#ffe2c8';
+    } else {
+      fillRatio = hf / MALOK_HELLFIRE_MAX;
+      accent = hf >= 70 ? `rgba(255,88,40,${0.65 + 0.3 * pulse})` : 'rgba(224,108,52,0.78)';
+      barColor = '#ff682e';
+      leftText = `🔥 업화 게이지 ${hf}/${MALOK_HELLFIRE_MAX}`;
+      rightText =
+        (b.vulnTicks ?? 0) > 0
+          ? `✦ 과열 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30% 피해)`
+          : (enc.hazardTicks ?? 0) > 0 && (enc.hazardDist ?? 0) > 0
+            ? `🔥 거리 ${enc.hazardDist} 용암 균열 (${(((enc.hazardTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초)`
+            : '화상 시 업화 가속 · Perfect -14';
+      if ((b.vulnTicks ?? 0) > 0) textColor = '#9ceeff';
+    }
   } else {
     return 0;
   }
@@ -1527,7 +1562,9 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
       : needMeleeDistract
         ? '⚔ 동료 피의 낙인! 거리 1(근접)에서 타격해 시선 분산!'
         : standingHazard
-          ? `⚠ 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`
+          ? (leader.kind === 'lordMalok' || state.dungeonTheme === 'inferno'
+              ? `🔥 거리 ${enc.distance} 용암 균열 위험! 다른 거리로 이동하세요`
+              : `⚠ 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`)
           : `${st.label} · ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡️ 적 사거리 밖'}`;
     const statusCol = needRetreatMark ? '#ff6482' : needMeleeDistract ? '#ffd24a' : standingHazard ? '#ff7a5a' : st.color;
     const shown = fit(ctx, statusText, r.w + 150 * s, 11.5 * s, true, false, headMaxPx);
@@ -1581,7 +1618,7 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
-    const labelTop = isHaz ? `⚠ ${d} 균열` : `${d} ${DIST_LABEL[i]}`;
+    const labelTop = isHaz ? (leader.kind === 'lordMalok' || state.dungeonTheme === 'inferno' ? `🔥 ${d} 용암` : `⚠ ${d} 균열`) : `${d} ${DIST_LABEL[i]}`;
     const labelBot = dst.tone === 'out' ? '불가' : `${dst.mult}%${dst.tone === 'optimal' ? '★' : ''}`;
     text(ctx, fit(ctx, labelTop, wCell - 4, 10.5 * s, true, false, topMaxPx), cx + wCell / 2, cellY + cellH * 0.32, 10.5 * s, on ? '#1a120a' : '#e6dac0', 'center', true, 'middle', topMaxPx);
     text(
@@ -1904,6 +1941,10 @@ function checkAccentColor(type: CheckType, classId: ClassId): string {
 function keyGlyph(c: Check, classId: ClassId): { key: string; touch: string; verb: string } {
   if (c.bossTag === 'tripleSlash') {
     return { key: '3방향 연속 넣기', touch: '3방향 연속 넣기', verb: '왕의 3연 참격!' };
+  }
+  if (c.bossTag === 'hellEruption') {
+    if (classId === 'mage') return { key: '연속 궤도 회전', touch: '연속 궤도 회전', verb: `심연 업화 대폭발 ×${c.beats}!` };
+    return { key: '좌↔우 진자 왕복', touch: '좌↔우 진자 왕복', verb: `심연 업화 대폭발 ×${c.beats}!` };
   }
   if (classId === 'ranger') {
     switch (c.type) {
@@ -5276,7 +5317,7 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
   const page = Math.max(0, Math.min(maxPage, ui.craftPage));
   const sel = selectedCraftRecipe(ui.craftBaseId);
 
-  // 왼쪽: 보스·몬스터 테마 전용 제작 8종 목록
+  // 왼쪽: 보스·몬스터 테마 전용 제작 목록
   panel(ctx, C.listRect, { tone: 'raised', accent: 'rgba(224,183,90,0.55)', s });
   for (let i = 0; i < per; i++) {
     const idx = page * per + i;
@@ -5419,7 +5460,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   tabs(
     ctx,
     sub.subTabs,
-    UI.compact ? ['🔨 정련·각인', '⚒ 보스 제작(8)'] : ['🔨 장비 정련 · 각인', '⚒ 보스 테마 제작 (8)'],
+    UI.compact ? ['🔨 정련·각인', `⚒ 보스 제작(${FORGE_CRAFT_RECIPES.length})`] : ['🔨 장비 정련 · 각인', `⚒ 보스 테마 제작 (${FORGE_CRAFT_RECIPES.length})`],
     ui.mode === 'craft' ? 1 : 0,
     'hideout.forge.sub',
     { s, size: UI.compact ? 11 : 12, badges: [0, craftReady] },
@@ -5468,7 +5509,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   button(ctx, F.nextBtn, '다음 ▶', { s, kind: 'ghost', size: 10.5, disabled: page >= maxPage });
   txt(ctx, `${page + 1} / ${maxPage + 1}`, F.listRect.x + F.listRect.w / 2, F.prevBtn.y + F.prevBtn.h / 2, 11 * s, T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 13 });
 
-  // 오른쪽: 선택 장비 정련(+1~+3) + 몬스터 재료 특성 각인(7종)
+  // 오른쪽: 선택 장비 정련(+1~+3) + 몬스터 재료 특성 각인(8종)
   panel(ctx, F.detailRect, { tone: 'raised', accent: 'rgba(224,183,90,0.65)', s });
   const sel = selIdx >= 0 ? list[selIdx] : undefined;
   if (sel === undefined) {
@@ -5563,7 +5604,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
     button(ctx, F.refineBtn, btnLab, { s, kind: guestEnhLock ? 'ghost' : canDo ? 'primary' : 'normal', disabled: !guestEnhLock && !canDo, size: 11.5 });
   }
 
-  // ② 하단 카드: +3 몬스터 재료 특성 각인 (7종)
+  // ② 하단 카드: +3 몬스터 재료 특성 각인 (8종)
   const infLocked = !signedIn || curEnh < ENHANCE_MAX || anvilLv < 1;
   panel(ctx, F.infuseBox, { tone: 'inset', accent: curInf !== null ? curInf.color : !infLocked ? '#b89cff' : 'rgba(168,131,76,0.35)', corners: false, s });
   txt(
@@ -7925,7 +7966,7 @@ export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, 
 }
 
 
-===== FILE: src/render/itemImages.ts (331줄) =====
+===== FILE: src/render/itemImages.ts (338줄) =====
 /// <reference types="vite/client" />
 // 무기·방어구·장신구·소모품·보물·재료 손그림 아이템 일러스트 로더 (public/assets/items/<key>.webp).
 // 각 이미지는 인게임 칸 수(1×1 · 1×2 · 2×1 · 1×3 · 1×4 · 2×2 · 2×3 · 2×4)에 맞춘 해상도(칸당 128px)로 제작되어
@@ -7951,7 +7992,7 @@ export type ItemIconKey =
   | 'manaCrystal'
   | 'spices'
   | 'silverCoins'
-  // 1×1 제작 재료 13종
+  // 1×1 제작 재료 15종
   | 'ironScrap'
   | 'toughLeather'
   | 'arcaneDust'
@@ -7965,6 +8006,8 @@ export type ItemIconKey =
   | 'kingCrownShard'
   | 'golemCore'
   | 'vladChaliceShard'
+  | 'infernoEmber'
+  | 'malokHeart'
   // 1×2 무기·보물 (128×256)
   | 'shortsword'
   | 'dagger'
@@ -8057,7 +8100,7 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   key: 'key',
   goldPouch: 'goldPouch',
   dungeonGold: 'dungeonGold',
-  // 재료 13종 (1×1)
+  // 재료 15종 (1×1)
   ironScrap: 'ironScrap',
   toughLeather: 'toughLeather',
   arcaneDust: 'arcaneDust',
@@ -8071,6 +8114,8 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   kingCrownShard: 'kingCrownShard',
   golemCore: 'golemCore',
   vladChaliceShard: 'vladChaliceShard',
+  infernoEmber: 'infernoEmber',
+  malokHeart: 'malokHeart',
   // 무기 (정확한 칸 비율 매칭)
   shortsword: 'shortsword',
   dagger: 'dagger',
@@ -8097,7 +8142,7 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   kiteShield: 'kiteShield',
   greataxe: 'greataxe',
   longbow: 'longbow',
-  // 보스·몬스터 테마 전용 제작 장비 8종 (칸 비율 1:1 일치)
+  // 보스·몬스터 테마 전용 제작 장비 11종 (칸 비율 1:1 일치)
   bossKingSword: 'longsword',
   bossGolemAxe: 'greataxe',
   bossVladDagger: 'stiletto',
@@ -8106,6 +8151,9 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   bossKingPlate: 'chestPlate',
   bossGolemCoat: 'chestLeather',
   bossVladRobe: 'chestCloth',
+  bossMalokBlade: 'zweihander',
+  bossMalokStaff: 'runicStaff',
+  bossMalokPlate: 'chestPlate',
   // 보물 (1×1 · 1×2 · 2×1 · 2×2)
   goldCoins: 'goldPouch',
   ancientCoin: 'dungeonGold',
@@ -13195,7 +13243,7 @@ export function drawMonsterArt(
 }
 
 
-===== FILE: src/render/monsterImages.ts (433줄) =====
+===== FILE: src/render/monsterImages.ts (434줄) =====
 /// <reference types="vite/client" />
 // 전투 화면 몬스터 이미지 에셋 로더·렌더러 (public/assets/monsters/<MonsterKind>.webp).
 // drawMonsterArt가 처음 불릴 때 19종을 URL로 미리 불러오고, 준비된 종류만 이미지로 그린다.
@@ -13211,6 +13259,7 @@ const POSE_KINDS: Partial<Record<MonsterKind, true>> = {
   boneKing: true,
   fleshGolem: true,
   countVlad: true,
+  lordMalok: true,
 };
 
 const POSE_SUFFIXES: readonly NonIdlePose[] = ['attack', 'hurt', 'dead'];
@@ -13317,7 +13366,7 @@ function loadPose(kind: MonsterKind, pose: NonIdlePose): void {
   img.src = `${import.meta.env.BASE_URL}assets/monsters/${kind}_${pose}.webp?v=${__BUILD_ID__}`;
 }
 
-/** 몬스터 기본 25종 및 보스 3종 상태별 포즈(9종)를 미리 불러온다 (한 번만 실행) */
+/** 몬스터 기본 31종 및 보스 4종 상태별 포즈(12종)를 미리 불러온다 (한 번만 실행) */
 export function preloadMonsterImages(): void {
   if (preloaded || typeof Image === 'undefined') return;
   preloaded = true;
@@ -16693,13 +16742,13 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1561줄) =====
+===== FILE: src/render/render.ts (1572줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
-import { interactTarget } from '../sim/sim';
+import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim/inventory';
 import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
@@ -17679,13 +17728,24 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       }
       const mod = hash % 20;
       if (isInferno) {
-        const iKey: InfernoAssetKey = mod < 11 ? 'inferno_floor_0' : mod < 16 ? 'inferno_floor_1' : 'inferno_floor_2';
+        const lavaHazard = isInfernoLavaTile(state, x, y);
+        const iKey: InfernoAssetKey = lavaHazard ? 'inferno_floor_1' : mod < 11 ? 'inferno_floor_0' : mod < 16 ? 'inferno_floor_1' : 'inferno_floor_2';
         const iImg = vis ? getInfernoImage(iKey) : getInfernoImageDim(iKey);
         if (iImg !== null) {
           ctx.drawImage(iImg, tx, ty, ts, ts);
         } else {
           ctx.fillStyle = vis ? '#281e1c' : '#140e0d';
           ctx.fillRect(tx, ty, ts, ts);
+        }
+        if (lavaHazard) {
+          const pulse = 0.5 + 0.5 * Math.sin(info.realMs / 240 + (x + y) * 0.7);
+          ctx.fillStyle = vis ? `rgba(255,92,28,${0.16 + 0.14 * pulse})` : 'rgba(180,52,18,0.14)';
+          ctx.fillRect(tx + 1, ty + 1, ts - 2, ts - 2);
+          if (vis) {
+            ctx.strokeStyle = `rgba(255,152,64,${0.48 + 0.34 * pulse})`;
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(tx + 1.5, ty + 1.5, ts - 3, ts - 3);
+          }
         }
       } else if (isCastle) {
         const cKey: CastleAssetKey = mod < 12 ? 'castle_floor_0' : mod < 17 ? 'castle_floor_1' : 'castle_floor_2';

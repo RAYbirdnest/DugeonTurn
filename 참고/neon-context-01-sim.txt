@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 2b9d38e (v0.81). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 12066줄
+# neon-context-01-sim.txt · 코드 기준 커밋 e27f0b6 (v0.82). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 12369줄
 
 
 ===== FILE: src/sim/artifacts.ts (176줄) =====
@@ -179,7 +179,7 @@ export function equippedArtifacts(equipment: Partial<Record<EquipSlot, Item | nu
 }
 
 
-===== FILE: src/sim/boss.ts (1032줄) =====
+===== FILE: src/sim/boss.ts (1215줄) =====
 // 보스전 전용 기믹 & 2인 협동 레이드 엔진
 // · 1단계: 조건 연동형 부위 파괴 · HP 50% 2페이즈 · 보스 3종 특수 기믹
 // · 2단계: 보스방 2인 협동 레이드 (체력·무력화·부위 공유 · 어그로 교대 · 2.B안 개인 보상 분리 지급)
@@ -218,6 +218,14 @@ export const VLAD_BLOOD_MARK_CD = 180;
 export const BOSS_ENRAGE_DMG_PCT = 125;
 export const VLAD_ENRAGE_FILL_PCT = 120;
 
+export const MALOK_ARMOR_MAX = 120;
+export const MALOK_ARMOR_REDUCE_PCT = 25;
+export const MALOK_HELLFIRE_MAX = 100;
+export const MALOK_ENRAGE_TICKS = 80;
+export const MALOK_VULN_TICKS = 50;
+export const MALOK_LAVA_HAZARD_TICKS = 100;
+export const MALOK_ERUPTION_CD = 140;
+
 export const RAID_HP_SCALE_PCT = 145;
 export const RAID_POISE_SCALE_PCT = 135;
 export const RAID_BONUS_GOLD = 25;
@@ -225,7 +233,7 @@ export const RAID_BONUS_GOLD = 25;
 /** 보스 기믹·협동 레이드 대상 여부 (추격자·결투장 고스트·네임드 제외) */
 export function isRealBoss(m: Monster | undefined): boolean {
   if (m === undefined) return false;
-  return m.kind === 'boneKing' || m.kind === 'fleshGolem' || m.kind === 'countVlad';
+  return m.kind === 'boneKing' || m.kind === 'fleshGolem' || m.kind === 'countVlad' || m.kind === 'lordMalok';
 }
 
 function saveSlotLocal(state: GameState): void {
@@ -444,6 +452,18 @@ export function initBossEncounter(state: GameState, enc: Encounter, leader: Mons
         regenBreakNeed: GOLEM_REGEN_BREAK_NEED,
         enrageTicks: 0,
       };
+    } else if (leader.kind === 'lordMalok') {
+      leader.boss = {
+        phase: 1,
+        partName: '흑요석 화염 갑각',
+        partHp: MALOK_ARMOR_MAX,
+        partMaxHp: MALOK_ARMOR_MAX,
+        partBroken: false,
+        hellfireGauge: 0,
+        enrageTicks: 0,
+        vulnTicks: 0,
+        infernoEruptionCd: 0,
+      };
     } else {
       leader.boss = {
         phase: 1,
@@ -541,6 +561,8 @@ export function bossDamageTakenPct(state: GameState, enc: Encounter, m: Monster)
     const guards = countBossGuards(state, enc);
     m.boss.guardsAlive = guards;
     if (guards > 0) mult = pct(mult, 100 - BONE_KING_GUARD_REDUCE_PCT);
+  } else if (m.kind === 'lordMalok' && m.boss.partBroken !== true && (m.boss.partHp ?? 0) > 0) {
+    mult = pct(mult, 100 - MALOK_ARMOR_REDUCE_PCT);
   }
   if ((m.boss.vulnTicks ?? 0) > 0) mult = pct(mult, VLAD_VULN_DMG_PCT);
   return mult;
@@ -607,6 +629,40 @@ export function onVladDealDamage(state: GameState, m: Monster, dmg: number): voi
   if (m.boss.bloodGauge >= VLAD_BLOOD_MAX) triggerVladFrenzy(state, m);
 }
 
+function triggerMalokInferno(state: GameState, enc: Encounter, m: Monster): void {
+  if (m.boss === undefined || !m.alive) return;
+  m.boss.hellfireGauge = 0;
+  m.boss.enrageTicks = MALOK_ENRAGE_TICKS;
+  const slots = raidActiveSlots(state, m.id);
+  if (state.party !== null && slots.length > 0) {
+    for (const s of slots) {
+      const sEnc = s === state.me ? enc : state.party[s].encounter;
+      if (sEnc !== null) {
+        sEnc.hazardDist = sEnc.distance;
+        sEnc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+      }
+    }
+  } else {
+    enc.hazardDist = enc.distance;
+    enc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+  }
+  broadcastRaidEvent(
+    state,
+    m.id,
+    'warn',
+    '지옥군주 말로크 업화 폭주! 8초간 공격력 +25% · 발밑 용암 균열 분출 (다른 거리로 이동!)',
+  );
+}
+
+/** 지옥군주 말로크가 피해를 입혔을 때: 업화 게이지 누적 (화상 대상이면 가속) */
+export function onMalokDealDamage(state: GameState, enc: Encounter, m: Monster, dmg: number): void {
+  if (m.kind !== 'lordMalok' || m.boss === undefined || !m.alive || dmg <= 0) return;
+  const burning = (state.hero.debuffs ?? []).some((d) => d.kind === 'burn' && d.ticks > 0);
+  const gain = burning ? 22 : 12;
+  m.boss.hellfireGauge = Math.min(MALOK_HELLFIRE_MAX, (m.boss.hellfireGauge ?? 0) + gain);
+  if (m.boss.hellfireGauge >= MALOK_HELLFIRE_MAX) triggerMalokInferno(state, enc, m);
+}
+
 function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): void {
   const tier = state.difficulty === 'nightmare' ? 'elite' : 'normal';
   const slots = raidActiveSlots(state, boss.id);
@@ -639,6 +695,7 @@ function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): v
 export interface BossTickHooks {
   hurtHero: (dmg: number, reason: string) => void;
   slowHero: () => void;
+  burnHero: () => void;
   hurtSlot: (slotIdx: number, dmg: number, reason: string) => void;
   bleedSlot: (slotIdx: number) => void;
   damagePoise: (m: Monster, amount: number, why: string) => void;
@@ -647,15 +704,23 @@ export interface BossTickHooks {
 
 /** 전투 매 틱: 슬롯별 지면 균열 피해 + 공유 보스 버프/재생/어그로/2페이즈 (틱당 1회 보장) */
 export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTickHooks): void {
-  // 슬롯별 지면 균열은 각 참가자마다 독립 처리
+  // 슬롯별 지면 균열(골렘) · 용암 균열(말로크)은 각 참가자마다 독립 처리
   if ((enc.hazardTicks ?? 0) > 0) {
     enc.hazardTicks = (enc.hazardTicks ?? 1) - 1;
     if (enc.hazardDist === enc.distance && enc.hazardTicks % 10 === 0 && state.phase === 'combat') {
+      const leaderMon = state.monsters[enc.leaderId];
+      const isLava = leaderMon?.kind === 'lordMalok' || state.dungeonTheme === 'inferno';
       const dmg = Math.max(2, pct(state.hero.maxHp, 4));
-      logBoss(state, 'monsterHit', `지면 균열: 피해 ${dmg} (다른 거리로 이동하세요!)`, { target: 'hero', kind: 'hit', amount: dmg, label: '지면 균열' });
-      hooks.hurtHero(dmg, '지면 균열에 휩쓸려 쓰러졌다');
+      logBoss(
+        state,
+        'monsterHit',
+        isLava ? `용암 균열: 피해 ${dmg} · 화상 (다른 거리로 이동하세요!)` : `지면 균열: 피해 ${dmg} (다른 거리로 이동하세요!)`,
+        { target: 'hero', kind: 'hit', amount: dmg, label: isLava ? '용암 균열' : '지면 균열' },
+      );
+      hooks.hurtHero(dmg, isLava ? '용암 균열의 불길에 쓰러졌다' : '지면 균열에 휩쓸려 쓰러졌다');
       if (state.phase !== 'combat') return;
-      hooks.slowHero();
+      if (isLava) hooks.burnHero();
+      else hooks.slowHero();
     }
     if ((enc.hazardTicks ?? 0) <= 0) enc.hazardDist = 0;
   }
@@ -754,6 +819,44 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
     }
   }
 
+  // 지옥군주 말로크: 화상 중인 참가자마다 초당 업화 +5 · 2페이즈 주기적 용암 분출
+  if (m.kind === 'lordMalok') {
+    const slots = raidActiveSlots(state, m.id);
+    if (state.tick % 10 === 0) {
+      for (const s of slots) {
+        const h = state.party !== null && s !== state.me ? state.party[s].hero : state.hero;
+        const burning = (h.debuffs ?? []).some((d) => d.kind === 'burn' && d.ticks > 0);
+        if (burning) {
+          b.hellfireGauge = Math.min(MALOK_HELLFIRE_MAX, (b.hellfireGauge ?? 0) + 5);
+          if (b.hellfireGauge >= MALOK_HELLFIRE_MAX) {
+            triggerMalokInferno(state, enc, m);
+            break;
+          }
+        }
+      }
+    }
+    if (b.phase === 2) {
+      if ((b.infernoEruptionCd ?? 0) > 0) {
+        b.infernoEruptionCd = (b.infernoEruptionCd ?? 1) - 1;
+      } else if (m.groggy === 0 && m.castingCheckId === -1) {
+        b.infernoEruptionCd = MALOK_ERUPTION_CD;
+        if (state.party !== null && slots.length > 0) {
+          for (const s of slots) {
+            const sEnc = s === state.me ? enc : state.party[s].encounter;
+            if (sEnc !== null) {
+              sEnc.hazardDist = sEnc.distance;
+              sEnc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+            }
+          }
+        } else {
+          enc.hazardDist = enc.distance;
+          enc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+        }
+        broadcastRaidEvent(state, m.id, 'warn', '심연 용암 분출! 현재 거리 칸에 용암 균열 생성 (다른 거리로 이동하세요!)');
+      }
+    }
+  }
+
   // 살덩이 골렘: 심장 재생 시전 중 (5초간 초당 최대 체력 4% 회복)
   if (m.kind === 'fleshGolem' && (b.regenTicks ?? 0) > 0) {
     b.regenTicks = (b.regenTicks ?? 1) - 1;
@@ -811,6 +914,28 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
         }
         broadcastRaidEvent(state, m.id, 'warn', '백작 블라드 2페이즈! 적월 강림 · 6연타 핏빛 파도 (흘려내기 성공 시 실체화 취약!)');
       }
+    } else if (m.kind === 'lordMalok') {
+      const slots = raidActiveSlots(state, m.id);
+      const targetSlot = b.raid?.targetSlot ?? state.me;
+      const targetEnc = state.party !== null && targetSlot !== state.me ? state.party[targetSlot].encounter : enc;
+      if (targetEnc !== null && targetEnc.checks.length < CHECK_QUEUE_MAX) {
+        b.phase = 2;
+        b.infernoEruptionCd = MALOK_ERUPTION_CD;
+        m.combatGauge = 0;
+        const def = defOf(state, m);
+        const erupDmg = Math.max(26, pct(pct(def.atk, 220), bossDamageDealtPct(m)));
+        for (const s of slots) {
+          withPartySlot(state, s, () => {
+            const sEnc = state.encounter;
+            if (sEnc === null || sEnc.checks.length >= CHECK_QUEUE_MAX) return;
+            sEnc.hazardDist = sEnc.distance;
+            sEnc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+            const c = hooks.spawnCheck(sEnc, m, '심연 업화 대폭발', 'multi', 24, erupDmg, 5, def.difficulty, 'hellEruption');
+            if (s === targetSlot) m.castingCheckId = c.id;
+          });
+        }
+        broadcastRaidEvent(state, m.id, 'warn', '지옥군주 말로크 2페이즈! 심연 업화 대폭발 5연타 + 발밑 용암 균열 (파훼 시 갑각 대파손 · 과열 취약!)');
+      }
     }
   }
 }
@@ -860,6 +985,21 @@ export function onBossHit(
       b.partBroken = true;
       broadcastRaidEvent(state, m.id, 'warn', '왕의 대방패 파괴! 해골 왕 막기 확률 대폭 하락 + 그로기!');
       hooks.makeGroggy('대방패 파괴');
+    }
+  }
+
+  // 지옥군주 말로크: 흑요석 화염 갑각 (무력화·투척·시전 끊기 누적 시 파괴 → 피해감소 소멸 + 취약 + 그로기)
+  if (m.kind === 'lordMalok' && b.partBroken !== true && (b.partHp ?? 0) > 0) {
+    const special = opts.fromThrow === true || opts.fromInterrupt === true;
+    const partHit = special ? Math.max(25, poise) : poise;
+    if (partHit > 0) {
+      b.partHp = Math.max(0, (b.partHp ?? 0) - partHit);
+      if (b.partHp <= 0) {
+        b.partBroken = true;
+        b.vulnTicks = MALOK_VULN_TICKS;
+        broadcastRaidEvent(state, m.id, 'warn', '흑요석 화염 갑각 파괴! 말로크 피해 감소 해제 + 과열 취약 (5초간 피해 +30%) + 그로기!');
+        hooks.makeGroggy('화염 갑각 파괴');
+      }
     }
   }
 
@@ -999,6 +1139,49 @@ export function onBossCheckResolved(
       b.bloodGauge = Math.max(0, (b.bloodGauge ?? 0) - 12);
     } else if (dmgTaken > 0) {
       onVladDealDamage(state, attacker, dmgTaken);
+    }
+  }
+
+  // 지옥군주 말로크: 심연 업화 대폭발 파훼 · 용암 파동 균열 생성 · 스왑 갑각 파쇄 · 업화 게이지 증감
+  if (attacker.kind === 'lordMalok') {
+    if (c.bossTag === 'hellEruption' && (evaded || grade === 'perfect' || grade === 'great' || grade === 'good')) {
+      const alreadyFresh = (b.vulnTicks ?? 0) >= MALOK_VULN_TICKS - 5;
+      b.vulnTicks = MALOK_VULN_TICKS;
+      b.hellfireGauge = Math.max(0, (b.hellfireGauge ?? 0) - 30);
+      if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
+        b.partHp = Math.max(0, (b.partHp ?? 0) - 45);
+        if (b.partHp <= 0) {
+          b.partBroken = true;
+          broadcastRaidEvent(state, attacker.id, 'warn', '업화 대폭발 파훼로 흑요석 화염 갑각 파괴! 과열 취약 (5초 +30%) + 그로기!');
+          hooks.makeGroggy('업화 대폭발 파훼');
+          return;
+        }
+      }
+      if (!alreadyFresh) {
+        broadcastRaidEvent(state, attacker.id, 'warn', '심연 업화 대폭발 파훼! 말로크 과열 취약 (5초간 받는 피해 +30%) · 업화 -30');
+      }
+    }
+    if (c.name === '용암 파동' && !evaded && dmgTaken > 0) {
+      enc.hazardDist = enc.distance;
+      enc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
+      logBoss(state, 'warn', `용암 균열 발생! 거리 ${enc.distance} 위험 구역 (다른 거리로 이동하세요!)`);
+    }
+    if (c.type === 'swap' && b.partBroken !== true && (b.partHp ?? 0) > 0 && !evaded && grade !== 'miss') {
+      const shDmg = grade === 'perfect' ? 40 : 24;
+      b.partHp = Math.max(0, (b.partHp ?? 0) - shDmg);
+      if (b.partHp <= 0) {
+        b.partBroken = true;
+        b.vulnTicks = MALOK_VULN_TICKS;
+        broadcastRaidEvent(state, attacker.id, 'warn', '스왑 패링으로 흑요석 화염 갑각 파괴! 과열 취약 (5초 +30%) + 그로기!');
+        hooks.makeGroggy('화염 갑각 파괴');
+      } else {
+        logBoss(state, 'info', `흑요석 화염 갑각 균열! (${b.partHp}/${b.partMaxHp ?? MALOK_ARMOR_MAX})`);
+      }
+    }
+    if (!evaded && grade === 'perfect') {
+      b.hellfireGauge = Math.max(0, (b.hellfireGauge ?? 0) - 14);
+    } else if (dmgTaken > 0) {
+      onMalokDealDamage(state, enc, attacker, dmgTaken);
     }
   }
 }
@@ -1382,7 +1565,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2059줄) =====
+===== FILE: src/sim/combat.ts (2064줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1406,6 +1589,7 @@ import {
   onBossHit,
   onBossKilled,
   onBossRelease,
+  onMalokDealDamage,
   onVladDealDamage,
   raidActiveSlots,
   shouldUpgradeTripleSlash,
@@ -1788,7 +1972,7 @@ function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 
   log(state, 'info', `${defOf(state, m).name}: ${DEBUFF_LABEL[d.kind]}${tail} ${((d.ticks * TICK_MS) / 1000).toFixed(1)}초`);
 }
 
-function debuffHero(state: GameState, spec: DebuffSpec): void {
+export function debuffHero(state: GameState, spec: DebuffSpec): void {
   const h = state.hero;
   if ((spec.kind === 'slow' || spec.kind === 'weaken') && (h.mods?.steadfast ?? 0) > 0) {
     log(state, 'info', `굳건함: ${DEBUFF_LABEL[spec.kind]}에 걸리지 않았다`);
@@ -2104,6 +2288,7 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
   tickBossCombat(state, enc, {
     hurtHero: (dmg, reason) => hurtHero(state, dmg, reason),
     slowHero: () => debuffHero(state, { kind: 'slow', ticks: 15, power: 0 }),
+    burnHero: () => debuffHero(state, { kind: 'burn', ticks: 30, power: 3 }),
     hurtSlot: (slotIdx, dmg, reason) => {
       withPartySlot(state, slotIdx, () => {
         if (state.phase === 'combat') hurtHero(state, dmg, reason);
@@ -3059,7 +3244,10 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   let hitLanded = false;
   if (dmg > 0) hitLanded = takeHit(state, dmg, m);
   if (!inCombat(state)) return;
-  if (hitLanded) onVladDealDamage(state, m, dmg);
+  if (hitLanded) {
+    onVladDealDamage(state, m, dmg);
+    onMalokDealDamage(state, enc, m, dmg);
+  }
   lowHpPerks(state);
 }
 
@@ -3697,7 +3885,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1173줄) =====
+===== FILE: src/sim/data.ts (1177줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -3737,7 +3925,9 @@ export type WeaponId =
   | 'bossGolemAxe'
   | 'bossVladDagger'
   | 'bossVladBow'
-  | 'bossVladTome';
+  | 'bossVladTome'
+  | 'bossMalokBlade'
+  | 'bossMalokStaff';
 export type SkillId =
   | 'crushingBlow'
   | 'backstepShot'
@@ -3920,6 +4110,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   bossVladDagger: { name: '선혈의 쌍단검', ranged: false, minRange: 1, maxRange: 1, damage: 13, skill: 'flurry', guardPct: 0, speedPct: 8, onHit: { pct: 55, debuff: db('bleed', 4, 3) } },
   bossVladBow: { name: '적월의 장궁', ranged: true, minRange: 1, maxRange: 3, damage: 21, skill: 'heavyDraw', guardPct: 0, speedPct: -8, bow: true, onHit: { pct: 40, debuff: db('bleed', 4, 3) } },
   bossVladTome: { name: '진홍빛 마도서', ranged: true, minRange: 1, maxRange: 3, damage: 17, skill: 'manaPulse', guardPct: 15, dmgType: 'magic', onHit: { pct: 40, debuff: db('burn', 4, 3) } },
+  bossMalokBlade: { name: '심연군주의 화염 대검', ranged: false, minRange: 1, maxRange: 1, damage: 24, skill: 'overhead', guardPct: 0, onHit: { pct: 50, debuff: db('burn', 5, 4) } },
+  bossMalokStaff: { name: '말로크의 업화 지팡이', ranged: true, minRange: 1, maxRange: 3, damage: 22, skill: 'emberBolt', guardPct: 0, speedPct: -6, dmgType: 'magic', onHit: { pct: 55, debuff: db('burn', 5, 4) } },
 };
 
 // ---- 영웅 스킬 --------------------------------------------------------------
@@ -5004,8 +5196,8 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/forge.ts (399줄) =====
-// 순수 시뮬레이션: 대장간 장비 정련 강화(+1~+3 · 파괴 없음) 및 +3 몬스터 재료 특성 각인(7종).
+===== FILE: src/sim/forge.ts (460줄) =====
+// 순수 시뮬레이션: 대장간 장비 정련 강화(+1~+3 · 파괴 없음) 및 +3 몬스터 재료 특성 각인(8종).
 // 브라우저 DOM이나 비결정적 난수/시각에 의존하지 않는 순수 함수 모듈.
 import type { Item, Rarity } from './types';
 
@@ -5020,7 +5212,8 @@ export type InfusionId =
   | 'wraithEssence'
   | 'orcFang'
   | 'cursedPlate'
-  | 'crimsonCrystal';
+  | 'crimsonCrystal'
+  | 'infernoEmber';
 
 export const INFUSION_IDS: readonly InfusionId[] = [
   'goblinGear',
@@ -5030,6 +5223,7 @@ export const INFUSION_IDS: readonly InfusionId[] = [
   'orcFang',
   'cursedPlate',
   'crimsonCrystal',
+  'infernoEmber',
 ];
 
 export function isInfusionId(v: unknown): v is InfusionId {
@@ -5146,6 +5340,18 @@ export const INFUSIONS: Record<InfusionId, InfusionDef> = {
     killHealPct: 2,
     luck: 25,
   },
+  infernoEmber: {
+    id: 'infernoEmber',
+    name: '업화 각인',
+    short: '업화',
+    materialName: '심연의 불씨',
+    color: '#ff7038',
+    desc: '주는 피해 +5% · 치명타 피해 +10%',
+    gold: 650,
+    matCount: 3,
+    powerPct: 5,
+    critPct: 10,
+  },
 };
 
 export function enhanceLevelOf(item: Pick<Item, 'enhance'>): number {
@@ -5221,7 +5427,7 @@ export function enhanceStepCost(slot: string, material: string | null, currentLe
   return { nextLevel: 3, gold: 700, mats: { [baseMat]: 6, [monMat]: 2 }, baseChancePct: 55 };
 }
 
-// ---- 보스·몬스터 테마 전용 대장간 제작 8종 (무기 5직업 각 1 + 공용 방어구 3) --------
+// ---- 보스·몬스터 테마 전용 대장간 제작 11종 (해골 왕·살덩이 골렘·백작 블라드·지옥군주 말로크) --------
 
 export interface ForgeCraftRecipe {
   baseId: string;
@@ -5229,8 +5435,8 @@ export interface ForgeCraftRecipe {
   category: 'weapon' | 'armor';
   classLabel: string;
   rarity: Rarity;
-  /** 해금에 필요한 은신처 대장간 모루 레벨 (1~3) */
-  anvilReq: 1 | 2 | 3;
+  /** 해금에 필요한 은신처 대장간 모루 레벨 (1~4) */
+  anvilReq: 1 | 2 | 3 | 4;
   gold: number;
   mats: Partial<Record<string, number>>;
   color: string;
@@ -5373,6 +5579,53 @@ export const FORGE_CRAFT_RECIPES: readonly ForgeCraftRecipe[] = [
     powerPct: 5,
     cdrPct: 5,
     evadePct: 3,
+  },
+  // 지옥군주 말로크 테마 (모루 Lv 4 해금 · 전설적)
+  {
+    baseId: 'bossMalokBlade',
+    bossName: '지옥군주 말로크',
+    category: 'weapon',
+    classLabel: '전사·바바리안',
+    rarity: 'legendary',
+    anvilReq: 4,
+    gold: 1250,
+    mats: { malokHeart: 2, infernoEmber: 5, ironScrap: 8 },
+    color: '#ff6c34',
+    traitName: '업화의 심판',
+    traitDesc: '주는 피해 +8% · 무력화 피해 +12% · 적중 50% 화상',
+    powerPct: 8,
+    poisePct: 12,
+  },
+  {
+    baseId: 'bossMalokStaff',
+    bossName: '지옥군주 말로크',
+    category: 'weapon',
+    classLabel: '마법사',
+    rarity: 'legendary',
+    anvilReq: 4,
+    gold: 1250,
+    mats: { malokHeart: 2, infernoEmber: 5, arcaneDust: 8 },
+    color: '#ff8a40',
+    traitName: '지옥불 각성',
+    traitDesc: '주는 피해 +7% · 거는 디버프 지속 +18% · 적중 55% 화상',
+    powerPct: 7,
+    debuffDurPct: 18,
+  },
+  {
+    baseId: 'bossMalokPlate',
+    bossName: '지옥군주 말로크',
+    category: 'armor',
+    classLabel: '전사·바바리안',
+    rarity: 'legendary',
+    anvilReq: 4,
+    gold: 1200,
+    mats: { malokHeart: 2, infernoEmber: 5, cursedPlate: 4 },
+    color: '#ff5238',
+    traitName: '흑요석 갑각',
+    traitDesc: '받는 피해 -4% · 최대 체력 +22 · 받는 상태이상 지속 -15%',
+    armorPct: 4,
+    hp: 22,
+    debuffResPct: 15,
   },
 ];
 
@@ -6497,7 +6750,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1213줄) =====
+===== FILE: src/sim/items.ts (1223줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -6726,6 +6979,10 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   bossKingPlate: eq('군주의 판금 흉갑', '군주흉갑', 'chest', 'plate', 2, 3, 62, 15, PLATE),
   bossGolemCoat: eq('재생의 가죽 외투', '재생외투', 'chest', 'leather', 2, 3, 72, 11, LEATHER),
   bossVladRobe: eq('적월의 비전 로브', '적월로브', 'chest', 'cloth', 2, 3, 76, 6),
+  // 0.82 (불타는 심연 2/2): 지옥군주 말로크 테마 전용 대장간 제작 3종
+  bossMalokBlade: weapon('심연군주의 화염 대검', '화염대검', 1, 4, 82, 24, ['warrior', 'barbarian']),
+  bossMalokStaff: weapon('말로크의 업화 지팡이', '업화지팡이', 1, 4, 82, 22, ['mage']),
+  bossMalokPlate: eq('흑요석 용암 흉갑', '용암흉갑', 'chest', 'plate', 2, 3, 84, 17, PLATE),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
@@ -6761,6 +7018,9 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   kingCrownShard: material('왕관의 파편', '왕관파편', 30, '보스 「해골 왕」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
   golemCore: material('살덩이 핵', '살덩이핵', 30, '보스 「살덩이 골렘」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
   vladChaliceShard: material('진홍의 성배 조각', '성배조각', 35, '보스 「백작 블라드」 확정 드랍 · 최고급 은신처 시설 및 전설 장신구 제작 재료'),
+  // 0.82 (불타는 심연 2/2): 지옥 테마 전용 재료 2종 (일반·네임드 + 보스 말로크 확정)
+  infernoEmber: material('심연의 불씨', '심연불씨', 16, '불타는 심연 몬스터·잿빛 처형자 드랍 · 대장간 「업화 각인」 및 말로크 보스 제작 재료'),
+  malokHeart: material('말로크의 용암 심장', '용암심장', 40, '보스 「지옥군주 말로크」 확정 드랍 · 대장간 모루 Lv 4 지옥군주 장비 제작 재료'),
   key: consumable('녹슨 열쇠', '열쇠', 60, '가방에 넣고 잠긴 방의 문으로 걸어가면 문이 열린다 (1개 소모) · 엘리트·네임드·보스·상자에서 드물게 나온다'),
   goldPouch: {
     name: '골드 주머니',
@@ -6815,13 +7075,13 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     !isForgeCraftBase(id) &&
     isPlayableBase(ITEM_BASES[id]),
 );
-/** 전체 재료 종류 (기본 3종 + 몬스터 특색 7종 + 보스 전용 3종 = 13종) */
+/** 전체 재료 종류 (기본 3종 + 몬스터 특색 8종 + 보스 전용 4종 = 15종) */
 export const MATERIAL_IDS: readonly string[] = ITEM_BASE_IDS.filter((id) => ITEM_BASES[id].slot === 'material');
 /** 상자·기본 이벤트에 나오는 공통 재료 3종 */
 export const BASE_MATERIAL_IDS: readonly string[] = ['ironScrap', 'toughLeather', 'arcaneDust'];
-/** 보스 처치 전용 희귀 재료 3종 */
-export const BOSS_MATERIAL_IDS: readonly string[] = ['kingCrownShard', 'golemCore', 'vladChaliceShard'];
-/** 보스 전용을 제외한 일반/몬스터 재료 10종 (일일 보상·유품 이벤트용) */
+/** 보스 처치 전용 희귀 재료 4종 */
+export const BOSS_MATERIAL_IDS: readonly string[] = ['kingCrownShard', 'golemCore', 'vladChaliceShard', 'malokHeart'];
+/** 보스 전용을 제외한 일반/몬스터 재료 11종 (일일 보상·유품 이벤트용) */
 export const COMMON_MATERIAL_IDS: readonly string[] = MATERIAL_IDS.filter((id) => !BOSS_MATERIAL_IDS.includes(id));
 
 /** 몬스터 종류별 고유 드랍 재료 매핑 (QA 1) */
@@ -6850,12 +7110,12 @@ export const MONSTER_MATERIAL: Readonly<Partial<Record<MonsterKind, string>>> = 
   boneKing: 'kingCrownShard',
   fleshGolem: 'golemCore',
   countVlad: 'vladChaliceShard',
-  hellImp: 'crimsonCrystal',
-  hellhound: 'orcFang',
-  magmaGolem: 'cursedPlate',
-  abyssDemon: 'crimsonCrystal',
-  ashExecutioner: 'crimsonCrystal',
-  lordMalok: 'vladChaliceShard',
+  hellImp: 'infernoEmber',
+  hellhound: 'infernoEmber',
+  magmaGolem: 'infernoEmber',
+  abyssDemon: 'infernoEmber',
+  ashExecutioner: 'infernoEmber',
+  lordMalok: 'malokHeart',
 };
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
@@ -7114,7 +7374,7 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   frostWand: { key: 'wil', base: 2 },
   runicStaff: { key: 'int', base: 2 },
   archmageStaff: { key: 'int', base: 3 },
-  // 보스 테마 제작 장비 8종 고유 스탯
+  // 보스 테마 제작 장비 11종 고유 스탯
   bossKingSword: { key: 'str', base: 2 },
   bossGolemAxe: { key: 'str', base: 3 },
   bossVladDagger: { key: 'agi', base: 3 },
@@ -7123,6 +7383,9 @@ const INNATE_STAT_BY_BASE: Readonly<Partial<Record<string, { key: StatKey; base:
   bossKingPlate: { key: 'vit', base: 3 },
   bossGolemCoat: { key: 'agi', base: 3 },
   bossVladRobe: { key: 'int', base: 3 },
+  bossMalokBlade: { key: 'str', base: 3 },
+  bossMalokStaff: { key: 'int', base: 3 },
+  bossMalokPlate: { key: 'vit', base: 3 },
 };
 
 function defaultInnateStat(b: ItemBase): { key: StatKey; base: number } | null {
@@ -9408,11 +9671,11 @@ export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<s
 }
 
 
-===== FILE: src/sim/sim.ts (822줄) =====
+===== FILE: src/sim/sim.ts (858줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
-import { currentWeapon, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, debuffHero, hurtHero, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -9444,7 +9707,7 @@ import { createRng } from './rng';
 import { chooseSite, openSiteHere, SITE_INFO, siteAt } from './sites';
 import { deriveStats } from './stats';
 import type { CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
-import { manhattan } from './util';
+import { manhattan, pct } from './util';
 import { isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
 import { defOf } from './monsters';
@@ -10064,7 +10327,42 @@ function buyFromGoblinMerchant(state: GameState, offerId: number): void {
   state.events.push({ type: 'loot', text: `고블린 상인 구매: ${itemTitle(offer.item)} (-${offer.price}G · 남음 ${pouchGold(state)}G)` });
 }
 
+/** 불타는 심연 전용: (x, y)가 활화산 용암 균열 위험 타일인지 (완전 결정론적 좌표 해시 · 난수 미사용) */
+export function isInfernoLavaTile(state: GameState, x: number, y: number): boolean {
+  if (state.dungeonTheme !== 'inferno' || state.rival !== null || state.training === true) return false;
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
+  const idx = y * state.width + x;
+  if (state.tiles[idx] !== TILE_FLOOR) return false;
+  // 시작 방·탈출구·상자·이벤트·고블린 상인 자리는 안전하게 제외한다
+  if (state.roomOf[idx] === 0) return false;
+  const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+  const mod = hash % 20;
+  if (mod !== 12 && mod !== 14) return false;
+  if (state.exits.some((e) => e.x === x && e.y === y)) return false;
+  if (state.containers.some((c) => c.x === x && c.y === y)) return false;
+  if (state.sites.some((s) => s.x === x && s.y === y)) return false;
+  if (state.goblinMerchant?.x === x && state.goblinMerchant?.y === y) return false;
+  return true;
+}
+
+function applyInfernoLavaHazard(state: GameState): void {
+  if (phaseOf(state) !== 'explore') return;
+  const h = state.hero;
+  if (!isInfernoLavaTile(state, h.x, h.y)) return;
+  const dmg = Math.max(2, pct(h.maxHp, 3));
+  state.events.push({
+    type: 'warn',
+    text: `🔥 용암 균열! 열기 피해 ${dmg} · 화상 (불타는 균열을 피해 이동하세요)`,
+    fx: { target: 'hero', kind: 'hit', amount: dmg, label: '용암 균열' },
+  });
+  hurtHero(state, dmg, '용암 균열의 열기에 쓰러졌다');
+  if (phaseOf(state) === 'explore') {
+    debuffHero(state, { kind: 'burn', ticks: 25, power: 2 });
+  }
+}
+
 export function exploreAfter(state: GameState): void {
+  if (phaseOf(state) === 'explore' && state.tick % 20 === 0) applyInfernoLavaHazard(state);
   if (phaseOf(state) === 'explore') detectEncounter(state);
   if (state.party === null) updateSeen(state);
   if (phaseOf(state) === 'explore') updateExtraction(state);
@@ -10106,6 +10404,7 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   if (h.goblinOpen === true) h.goblinOpen = false;
   revealAround(state);
   enterRoomIfNeeded(state);
+  applyInfernoLavaHazard(state);
   return true;
 }
 
@@ -11120,7 +11419,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (812줄) =====
+===== FILE: src/sim/types.ts (816줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -11602,7 +11901,7 @@ export interface Monster {
   lastCdTick?: number;
   /** 협동 보스 레이드: 소환수 행동 게이지 중복 충전 방지용 마지막 처리 틱 */
   lastActTick?: number;
-  /** 보스 전용 전투 기믹 상태 (해골 왕·살덩이 골렘·백작 블라드) */
+  /** 보스 전용 전투 기믹 상태 (해골 왕·살덩이 골렘·백작 블라드·지옥군주 말로크) */
   boss?: BossState;
 }
 
@@ -11670,6 +11969,10 @@ export interface BossState {
   regenHitSlots?: number[];
   /** 백작 블라드: 선혈 게이지 (0~100) */
   bloodGauge?: number;
+  /** 지옥군주 말로크: 업화 게이지 (0~100) */
+  hellfireGauge?: number;
+  /** 지옥군주 말로크: 2페이즈 용암 분출 재발동 쿨타임 (틱) */
+  infernoEruptionCd?: number;
   /** 광폭화 남은 틱 (공격력 +25%, 블라드 행동 속도 +20%) */
   enrageTicks?: number;
   /** 실체화 취약 남은 틱 (받는 피해 +30%) */
@@ -11704,7 +12007,7 @@ export interface Check {
   /** 막지 못하면 거는 디버프 */
   debuff?: DebuffSpec;
   /** 보스 특수 패턴 식별 태그 */
-  bossTag?: 'bloodWave' | 'tripleSlash';
+  bossTag?: 'bloodWave' | 'tripleSlash' | 'hellEruption';
 }
 
 export interface Encounter {
@@ -11717,9 +12020,9 @@ export interface Encounter {
   lastImpactTick: number;
   /** 판정 직후 짧은 호흡 여운 남은 틱 (이 동안 나와 적의 행동 게이지 충전이 멈춘다) */
   pauseTicks?: number;
-  /** 살덩이 골렘 지면 균열이 걸린 위험 거리 칸 (1~3, 0이면 없음) */
+  /** 살덩이 골렘 지면 균열 · 지옥군주 말로크 용암 균열이 걸린 위험 거리 칸 (1~3, 0이면 없음) */
   hazardDist?: number;
-  /** 지면 균열 남은 틱 */
+  /** 지면·용암 균열 남은 틱 */
   hazardTicks?: number;
 }
 

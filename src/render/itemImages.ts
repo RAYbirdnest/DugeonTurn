@@ -23,7 +23,7 @@ export type ItemIconKey =
   | 'manaCrystal'
   | 'spices'
   | 'silverCoins'
-  // 1×1 제작 재료 13종
+  // 1×1 제작 재료 15종
   | 'ironScrap'
   | 'toughLeather'
   | 'arcaneDust'
@@ -37,6 +37,8 @@ export type ItemIconKey =
   | 'kingCrownShard'
   | 'golemCore'
   | 'vladChaliceShard'
+  | 'infernoEmber'
+  | 'malokHeart'
   // 1×2 무기·보물 (128×256)
   | 'shortsword'
   | 'dagger'
@@ -129,7 +131,7 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   key: 'key',
   goldPouch: 'goldPouch',
   dungeonGold: 'dungeonGold',
-  // 재료 13종 (1×1)
+  // 재료 15종 (1×1)
   ironScrap: 'ironScrap',
   toughLeather: 'toughLeather',
   arcaneDust: 'arcaneDust',
@@ -143,6 +145,8 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   kingCrownShard: 'kingCrownShard',
   golemCore: 'golemCore',
   vladChaliceShard: 'vladChaliceShard',
+  infernoEmber: 'infernoEmber',
+  malokHeart: 'malokHeart',
   // 무기 (정확한 칸 비율 매칭)
   shortsword: 'shortsword',
   dagger: 'dagger',
@@ -169,7 +173,7 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   kiteShield: 'kiteShield',
   greataxe: 'greataxe',
   longbow: 'longbow',
-  // 보스·몬스터 테마 전용 제작 장비 8종 (칸 비율 1:1 일치)
+  // 보스·몬스터 테마 전용 제작 장비 11종 (칸 비율 1:1 일치)
   bossKingSword: 'longsword',
   bossGolemAxe: 'greataxe',
   bossVladDagger: 'stiletto',
@@ -178,6 +182,9 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   bossKingPlate: 'chestPlate',
   bossGolemCoat: 'chestLeather',
   bossVladRobe: 'chestCloth',
+  bossMalokBlade: 'zweihander',
+  bossMalokStaff: 'runicStaff',
+  bossMalokPlate: 'chestPlate',
   // 보물 (1×1 · 1×2 · 2×1 · 2×2)
   goldCoins: 'goldPouch',
   ancientCoin: 'dungeonGold',
