@@ -117,7 +117,7 @@ export const GROGGY_BARB_FORCE_BONUS_PCT = 20;
 /** 레인저: 심장 관통 (기본 3초 1발, 4.4초+ 2발 · 수축 저격 링 정확도 0~100%로 155%~320% + 그로기 시간 보너스) */
 export const GROGGY_RANGER_BASE_PCT = 155;
 export const GROGGY_RANGER_BULLSEYE_BONUS_PCT = 165;
-/** 마법사: 비전 붕괴 (기본 3초 1회, 4.4초+ 2회 · 오망성(☆) 룬 정확도 0~100%로 160%~335% + 그로기 시간 보너스) */
+/** 마법사: 비전 붕괴 (기본 3초 1회, 4.4초+ 2회 · 오망성 룬 정확도 0~100%로 160%~335% + 그로기 시간 보너스) */
 export const GROGGY_MAGE_BASE_PCT = 160;
 export const GROGGY_MAGE_RUNE_BONUS_PCT = 175;
 

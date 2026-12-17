@@ -123,7 +123,7 @@ export function drawLineBlock(
     }
     const entries = rest.map((ln, i) => {
       const isTail = i >= rest.length - tail;
-      const isSpecial = ln.startsWith('★') || ln.startsWith('✦') || ln.startsWith('※');
+      const isSpecial = ln.startsWith('◆') || ln.startsWith('◈') || ln.startsWith('※');
       const color = isTail ? (colors.tailColor ?? colors.rest) : isSpecial ? (colors.star ?? colors.rest) : colors.rest;
       const bold = boldRest || isSpecial;
       return { ln, isSpecial, color, bold };
@@ -447,8 +447,8 @@ export function toast(text: string, kind: ToastKind = 'info'): void {
 }
 
 const TOAST_STYLE: Record<ToastKind, { bar: string; icon: string; color: string }> = {
-  ok: { bar: '#6fae4a', icon: '✔', color: '#dff5cf' },
-  err: { bar: '#c8503a', icon: '✖', color: '#ffd2c6' },
+  ok: { bar: '#6fae4a', icon: '●', color: '#dff5cf' },
+  err: { bar: '#c8503a', icon: '×', color: '#ffd2c6' },
   info: { bar: '#a8834c', icon: '◆', color: '#f3e6c6' },
   gold: { bar: '#e0b75a', icon: '●', color: '#ffe9a8' },
 };

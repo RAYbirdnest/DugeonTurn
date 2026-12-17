@@ -65,10 +65,10 @@ export function guestAllowsCrateTier(tier: CrateTier): boolean {
 }
 
 export const GUEST_HOME_BANNER =
-  '⚠ 게스트 기록은 브라우저 삭제 시 소실 · Google 로그인 시 장비·골드 영구 저장 + 창고 100칸·나이트메어·Lv 20 해금';
+  '[주의] 게스트 기록은 브라우저 삭제 시 소실 · Google 로그인 시 장비·골드 영구 저장 + 창고 100칸·나이트메어·Lv 20 해금';
 
 export const GUEST_END_BANNER =
-  '⚠ 게스트 기록은 브라우저 삭제 시 사라집니다 · Google 로그인하면 지금 장비·골드가 그대로 영구 백업됩니다';
+  '[주의] 게스트 기록은 브라우저 삭제 시 사라집니다 · Google 로그인하면 지금 장비·골드가 그대로 영구 백업됩니다';
 
 export const GUEST_BENEFITS_LINES: readonly string[] = [
   '• 지금 키운 장비·골드·레벨 기록이 Google 계정에 그대로 영구 저장됩니다',

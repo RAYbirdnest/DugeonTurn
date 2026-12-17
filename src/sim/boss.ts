@@ -241,7 +241,7 @@ function syncRaidSnapshot(state: GameState, boss: Monster, allowSwitchMsg = fals
     boss.engaged = raid.targetSlot;
     if (allowSwitchMsg && raid.targetSlot !== prevTarget && slots.length > 1) {
       const name = state.party[raid.targetSlot]?.name ?? '파티원';
-      broadcastRaidEvent(state, boss.id, 'party', `👑 어그로 교대! ${defOf(state, boss).name}이(가) ${name}님을 노린다!`);
+      broadcastRaidEvent(state, boss.id, 'party', `[어그로] 교대! ${defOf(state, boss).name}이(가) ${name}님을 노린다!`);
     }
   }
   raid.allies = buildRaidAllies(state, slots, raid);
@@ -305,7 +305,7 @@ export function initBossEncounter(state: GameState, enc: Encounter, leader: Mons
     const bName = defOf(state, leader).name;
     state.party.forEach((p, i) => {
       if (i !== state.me && !p.gone) {
-        p.events.push({ type: 'party', text: `⚔ ${actor}님이 보스 ${bName}과 교전 시작! 가까이 다가가면 협동 레이드 합류` });
+        p.events.push({ type: 'party', text: `[레이드] ${actor}님이 보스 ${bName}과 교전 시작! 가까이 다가가면 협동 레이드 합류` });
       }
     });
   }
@@ -346,8 +346,8 @@ export function joinBossRaid(state: GameState, enc: Encounter, leader: Monster):
       leader.id,
       'party',
       scaledNow
-        ? `⚔ ${joiner}님이 보스 협동 레이드에 합류! (2인 스케일링 HP +45% · 협동 보너스 보상)`
-        : `⚔ ${joiner}님이 보스 협동 레이드에 합류했다! (체력·무력화·부위 공유)`,
+        ? `[레이드] ${joiner}님이 보스 협동 레이드에 합류! (2인 스케일링 HP +45% · 협동 보너스 보상)`
+        : `[레이드] ${joiner}님이 보스 협동 레이드에 합류했다! (체력·무력화·부위 공유)`,
     );
   }
 }
@@ -791,7 +791,7 @@ export function onBossHit(
         hooks.damagePoise?.(75, '피의 낙인 해제');
         if (!m.alive) return;
       } else {
-        broadcastRaidEvent(state, m.id, 'party', '⚔ 시선 분산 완료! 낙인 대상이 거리 3으로 물러나면 즉시 해제!');
+        broadcastRaidEvent(state, m.id, 'party', '[협동] 시선 분산 완료! 낙인 대상이 거리 3으로 물러나면 즉시 해제!');
       }
     }
   }

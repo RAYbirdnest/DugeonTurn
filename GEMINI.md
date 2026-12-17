@@ -60,7 +60,7 @@
 muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점검" 워크플로우, `.github/workflows/check.yml`)가 대신** 한다.
 
 1. muse가 `neon-NNN` 브랜치(= 그 시점 `main`에서 새로 만든 브랜치)에 ZIP 내용을 올린다. 올리기 전에 BASE가 `main` 최신과 같은지, `handoff` 파일 목록이 ZIP과 같은지 확인한다 (`MUSE.md`).
-2. 올리면 **자동 점검**이 돈다: `npm run typecheck` → `npm run build` → `node scripts/check-diff.mjs`(공백만 뭉개진 파일·깨진 글자·줄 끝 문자 점검; 이모지 감소·50줄 넘게 짧아진 파일은 경고) → 통과하면 `npm run context`로 `참고/neon-context-*.txt`를 만들어 같은 브랜치에 봇이 커밋한다. 하나라도 실패하면 muse가 오류를 그대로 사용자에게 보고하고 멈춘다. **너는 ZIP을 올리기 전에 가능하면 같은 명령으로 먼저 확인한다.** 못 했으면 보고서에 "미확인"이라고 적는다.
+2. 올리면 **자동 점검**이 돈다: `npm run typecheck` → `npm run build` → `node scripts/check-diff.mjs`(공백만 뭉개진 파일·깨진 글자·줄 끝 문자·이모지 추가 금지 점검; 50줄 넘게 짧아진 파일은 경고) → 통과하면 `npm run context`로 `참고/neon-context-*.txt`를 만들어 같은 브랜치에 봇이 커밋한다. 하나라도 실패하면 muse가 오류를 그대로 사용자에게 보고하고 멈춘다. **너는 ZIP을 올리기 전에 가능하면 같은 명령으로 먼저 확인한다.** 못 했으면 보고서에 "미확인"이라고 적는다.
 3. 통과하면 muse가 `neon-NNN` → `main` PR을 **머지 커밋**으로 합친다(기본 자동 배포). 사용자가 "보류"라고 했거나 경고가 있거나 `firestore.rules`가 들어 있으면 합치지 않고 기다린다.
 4. muse가 배포(GitHub Pages) 결과와 **새 BASE(= `main` 최신 커밋 7자리)**를 알려 준다 → 다음 사이클은 그 BASE로 시작한다. **브랜치를 맞추는(fast-forward) 일은 없다** — 다음 사이클은 또 `main`에서 새 브랜치를 딴다.
 5. sim 결정론·저장본 호환·번들 크기·그리기/판정 쌍(4장) 같은 **규칙 점검은 자동 점검이 하지 않는다.** 네가 보고서에 "4장 규칙 확인 결과"를 적고, 사용자가 플레이로 확인한다. 그만큼 4장을 스스로 더 엄격하게 지킨다.
@@ -196,6 +196,7 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 - **판정 UI는 리듬 노트 방식**(둥근 노트 → 둥근 과녁, `render/combat.ts drawCheckOverlay`). 네모 키 그림·좁혀 오는 네모 테두리로 되돌리지 않는다(사용자: "사각형이라 이상하다").
 - `shadowBlur`는 쓰지 않는다(모바일 성능).
 - 판정 시각 신호는 소리 없이도 보이게 한다(접근성 원칙).
+- **이모지·장식 기호 전면 금지 (v0.85~):** `src/` 코드(UI 문구·토스트·피드·버튼·패치노트·주석 포함)에 유니코드 이모지 및 딩뱃 장식 기호(`U+1F000~U+1FAFF`, `U+2600~U+27BF`)를 넣지 않는다. 아이콘이 필요하면 `public/assets/ui/*.webp` 손그림 아이콘을 사용하고, 텍스트 구분에는 한국어 라벨 또는 단색 기호(`◆`·`◈`·`◎`·`×`·`⇄`·`·`)만 쓴다. `scripts/check-diff.mjs`가 자동 차단한다.
 
 ### 4.6 수치와 데이터
 
@@ -305,6 +306,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.85 | **neon-064 (QA 개편 3/7 — 이모지 전면 제거 & 이모지 추가 금지 규칙 전환)**: ① `src/` 27개 파일의 이모지·장식 기호 408개 전면 제거(잔여 0건 · 한국어 라벨 및 단색 기호 `◆`·`◈`·`◎`·`×` 통일 · `theme.ts` `drawLineBlock`/`items.ts`/`inventory.ts` 특수 효과 접두사 `◆`/`◈` 일치) ② `scripts/check-diff.mjs` 기존 '이모지 감소 주의'를 '이모지 추가 금지'(`src/` 수정·신규 파일 0개 강제 · 비-`src/` 추가 금지)로 전환 ③ `GEMINI.md` 0.3·4.5·9장에 이모지 금지 규칙 명문화. `Profile`·`sync.ts`·`firestore.rules`·시뮬레이션 난수/계산 무변경 |
 | v0.84 | **neon-063 (QA 개편 2/7 — 로비 화풍 아이콘 12종 전면 교체)**: ① `public/assets/ui/*.webp` 12종(128×128 투명 RGBA WebP · 단일 연결 요소 · 떨어진 조각 0 · 마젠타 0 · AI 반짝이 0: `helm`·`chest`·`camp`·`coin`·`scale`·`guild`·`gear`·`news`·`quest`·`training`·`dungeon`·`swords`) 추가 ② 신규 `src/render/uiIcons.ts` 비동기 선로딩·contain 렌더링 로더 및 `src/main.ts` `preloadUiIcons()` 연결 ③ `src/render/lobby.ts` 홈 6종 카드 메달리온·상단바(옵션/공지/의뢰/입장)·홈 소식 헤더·던전 입장/훈련장 버튼 아이콘 전면 교체(로딩 전 기존 도형/표기 폴백 유지 · 이모지 감소 0건). `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.83 | **neon-062 (QA 개편 1/7 — 상세창 줄바꿈 · 등급 중복 수정 · 전투 알림 분리 · 긋기 시인성 · 저주받은 성 좌우 벽 개선)**: ① `render/theme.ts` `drawLineBlock` 자동 줄바꿈·특수효과 전폭·짧은 옵션 2열 압축 + `render/inventory.ts` 긴 제목 축소 맞춤(`...` 잘림 해소) ② `render/goldSinksUi.ts`·`hideout.ts` 암시장 상자 개봉·재감정·대장간 `[등급]` 중복 제거 ③ `render/combat.ts` `drawPopups`를 몬스터 바깥 오른쪽 전용 알림 카드 스택(최대 3장·자동 줄바꿈·레이드 패널 회피)으로 개편 ④ `render/meleeDefense.ts`·`combat.ts` 바바리안 가로베기·그로기 내려긋기·슬링 긋기 패턴 암색 외곽 Halo + 고대비 가이드·이중 화살표 적용 ⑤ `public/assets/castle/castle_wall_top.webp` 흑요석 벽 윗면 리뉴얼 + `render/render.ts` 저주받은 성 좌·우·하단 입체 석재 난간·측벽 그림자 추가. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.82 | **neon-061 (3번째 던전 테마 「🔥 불타는 심연」 2/2 완성 — 말로크 보스 기믹·4상태 포즈 · 용암 균열 환경 기믹 · 지옥 재료·대장간 연계)**: ① `sim/boss.ts`·`types.ts`·`combat.ts`·`render/combat.ts` `lordMalok` 정식 레이드 보스 편입(흑요석 화염 갑각 파괴·업화 게이지/폭주·HP 50% 2페이즈 「심연 업화 대폭발」 5연타·용암 균열 위험 거리·지옥 전투 배경 캐시) ② `public/assets/monsters/lordMalok_{attack,hurt,dead}.webp`(512×512 투명 WebP · 단일 연결 요소 · 떨어진 조각 0 · 마젠타 0) + `render/monsterImages.ts` `POSE_KINDS.lordMalok` 연동 ③ `sim/sim.ts` `isInfernoLavaTile`·`applyInfernoLavaHazard` + `render/render.ts` 탐험 활화산 용암 균열 타일 시각화·열기 피해/화상(완전 결정론 · 난수 미사용) ④ `public/assets/items/{infernoEmber,malokHeart}.webp`(128×128 투명 WebP) + `sim/items.ts`·`forge.ts`·`data.ts`·`render/itemImages.ts`·`hideout.ts`·`adminUi.ts`·`main.ts` 전용 재료 2종(총 15종)·「업화 각인」(총 8종)·모루 Lv 4 말로크 제작 3종(총 11종) 추가. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
@@ -449,6 +451,7 @@ Claude가 함께 개발하지 않으므로 '충돌'보다는 **'게임·저장 �
 - 그리기만 고치고 눌림 판정(`hitXxx`)을 안 고치는 것
 - 사용자가 시키지 않은 테스트 코드 작성, 시간 많이 드는 전체 테스트·스크린샷·긴 로그
 - 한국어가 아닌 UI 글자·주석·커밋 메시지
+- `src/` 코드에 이모지·장식 기호(`U+1F000~U+1FAFF`, `U+2600~U+27BF`) 추가 (`scripts/check-diff.mjs` 실패 대상)
 
 ---
 

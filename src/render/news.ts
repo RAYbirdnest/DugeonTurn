@@ -112,7 +112,7 @@ function linesFor(ctx: CanvasRenderingContext2D, ui: NewsUi, info: NewsInfo, wid
   if (ui.tab === 'notice') {
     if (info.notices.length === 0) push('지금은 공지가 없다.', 14 * s, T.textDim, 6);
     for (const n of info.notices) {
-      push(`${n.pinned ? '📌 ' : ''}${n.title}`, 17 * s, T.goldHi, out.length === 0 ? 4 : 18, { bold: true, title: true });
+      push(`${n.pinned ? '[고정] ' : ''}${n.title}`, 17 * s, T.goldHi, out.length === 0 ? 4 : 18, { bold: true, title: true });
       const date = fmtDate(n.at);
       if (date !== '') push(date, 11 * s, T.textFaint, 2);
       for (const para of n.body.split('\n')) push(para === '' ? ' ' : para, 13.5 * s, T.text, 6);
@@ -142,7 +142,7 @@ export function drawNews(ctx: CanvasRenderingContext2D, w: number, h: number, ui
   if (info.unseenNotice) dot(ctx, L.tabs.x + half - 12, L.tabs.y + 10, 4, '#ff5a3a');
   if (info.unseenPatch) dot(ctx, L.tabs.x + L.tabs.w - 12, L.tabs.y + 10, 4, '#ff5a3a');
   if (L.reload !== null) button(ctx, L.reload, '새 버전 · 새로고침', { kind: 'ok', size: 13 });
-  button(ctx, L.close, '✕', { kind: 'ghost', size: 16 });
+  button(ctx, L.close, '×', { kind: 'ghost', size: 16 });
   const lines = linesFor(ctx, ui, info, L.body.w - 8);
   const lineH = (l: Line): number => Math.round(fontPx(l.size) * 1.38);
   let total = 0;

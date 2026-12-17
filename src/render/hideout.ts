@@ -1,4 +1,4 @@
-// 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료 | 🔨 대장간]), 오른쪽은 훈련 스킬 10종(2페이지).
+// 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료 | 대장간]), 오른쪽은 훈련 스킬 10종(2페이지).
 import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
 import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
@@ -378,7 +378,7 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
     txt(ctx, fit(ctx, titleStr, maxW, 11.2 * s, true, false, 13.5), tx, r.y + r.h * 0.34, 11.2 * s, rCol, { bold: true, baseline: 'middle', maxPx: 13.5 });
     const subStr = `${rec.bossName} · ${rec.traitName}`;
     txt(ctx, fit(ctx, subStr, maxW, 9.5 * s, false, false, 11.5), tx, r.y + r.h * 0.72, 9.5 * s, rec.color, { baseline: 'middle', maxPx: 11.5 });
-    const statusTxt = !unlocked ? `🔒 모루 Lv${rec.anvilReq}` : craftable ? '⚒ 제작 가능' : `${rec.gold}G`;
+    const statusTxt = !unlocked ? `[잠금] 모루 Lv${rec.anvilReq}` : craftable ? '제작 가능' : `${rec.gold}G`;
     const statusCol = !unlocked ? '#ffb88a' : craftable ? '#72f0a8' : T.textDim;
     txt(ctx, statusTxt, r.x + r.w - 7, r.y + r.h / 2 + 0.5, 10 * s, statusCol, { align: 'right', bold: true, baseline: 'middle', maxPx: 12.5 });
   }
@@ -434,7 +434,7 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
   panel(ctx, C.traitBox, { tone: 'inset', accent: sel.color, corners: false, s });
   const tPad = 9 * s;
   let ty = C.traitBox.y + 7 * s;
-  txt(ctx, fit(ctx, `★ 보스 제작 전용 특성 — ${sel.traitName}`, C.traitBox.w - tPad * 2, (UI.compact ? 11.5 : 13) * s, true, false, 15), C.traitBox.x + tPad, ty, (UI.compact ? 11.5 : 13) * s, sel.color, { bold: true, maxPx: 15 });
+  txt(ctx, fit(ctx, `◆ 보스 제작 전용 특성 — ${sel.traitName}`, C.traitBox.w - tPad * 2, (UI.compact ? 11.5 : 13) * s, true, false, 15), C.traitBox.x + tPad, ty, (UI.compact ? 11.5 : 13) * s, sel.color, { bold: true, maxPx: 15 });
   ty += fontPx((UI.compact ? 11.5 : 13) * s, 15) + 4 * s;
   txt(ctx, fit(ctx, sel.traitDesc, C.traitBox.w - tPad * 2, (UI.compact ? 10.5 : 12) * s, true, false, 14), C.traitBox.x + tPad, ty, (UI.compact ? 10.5 : 12) * s, T.text, { bold: true, maxPx: 14 });
   ty += fontPx((UI.compact ? 10.5 : 12) * s, 14) + 4 * s;
@@ -452,7 +452,7 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
   // ② 제작 비용 & 재료 카드
   panel(ctx, C.costBox, { tone: 'inset', accent: 'rgba(201,160,82,0.5)', corners: false, s });
   let cy = C.costBox.y + 7 * s;
-  txt(ctx, '⚒ 제작 비용 및 필요 재료 (창고 + 가방 합산)', C.costBox.x + tPad, cy, (UI.compact ? 11 : 12.5) * s, T.goldHi, { bold: true, maxPx: 14.5 });
+  txt(ctx, '제작 비용 및 필요 재료 (창고 + 가방 합산)', C.costBox.x + tPad, cy, (UI.compact ? 11 : 12.5) * s, T.goldHi, { bold: true, maxPx: 14.5 });
   cy += fontPx((UI.compact ? 11 : 12.5) * s, 14.5) + 5 * s;
   const costParts: { t: string; ok: boolean }[] = [{ t: `${sel.gold.toLocaleString('ko-KR')}G`, ok: info.gold >= sel.gold }];
   for (const [m, need] of Object.entries(sel.mats)) {
@@ -479,11 +479,11 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
   const guestLocked = !signedIn && sel.anvilReq > GUEST_FACILITY_MAX;
   const craftable = canCraftForgeRecipe(sel, info.gold, info.mats, anvilLv);
   const btnLab = guestLocked
-    ? `🔒 Google 로그인 해금 (모루 Lv ${sel.anvilReq})`
+    ? `[잠금] Google 로그인 해금 (모루 Lv ${sel.anvilReq})`
     : !reqMet
-      ? `🔒 대장간 모루 Lv ${sel.anvilReq} 필요 (현재 Lv ${anvilLv})`
+      ? `[잠금] 대장간 모루 Lv ${sel.anvilReq} 필요 (현재 Lv ${anvilLv})`
       : craftable
-        ? `⚒ ${base.name} 제작 (${sel.gold.toLocaleString('ko-KR')}G)`
+        ? `${base.name} 제작 (${sel.gold.toLocaleString('ko-KR')}G)`
         : `재료·골드 부족 (${sel.gold.toLocaleString('ko-KR')}G)`;
   button(ctx, C.craftBtn, btnLab, { s, kind: guestLocked ? 'ghost' : craftable ? 'primary' : 'normal', disabled: !guestLocked && !craftable, size: 12.5 });
 }
@@ -496,7 +496,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   tabs(
     ctx,
     sub.subTabs,
-    UI.compact ? ['🔨 정련·각인', `⚒ 보스 제작(${FORGE_CRAFT_RECIPES.length})`] : ['🔨 장비 정련 · 각인', `⚒ 보스 테마 제작 (${FORGE_CRAFT_RECIPES.length})`],
+    UI.compact ? ['정련·각인', `보스 제작(${FORGE_CRAFT_RECIPES.length})`] : ['장비 정련 · 각인', `보스 테마 제작 (${FORGE_CRAFT_RECIPES.length})`],
     ui.mode === 'craft' ? 1 : 0,
     'hideout.forge.sub',
     { s, size: UI.compact ? 11 : 12, badges: [0, craftReady] },
@@ -533,7 +533,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
       drawItemIcon(ctx, ic, ent.item.baseId, false, 1.5, ent.item.artifactId);
       const enh = enhanceLevelOf(ent.item);
       const inf = infusionOf(ent.item);
-      const rightTag = inf !== null ? `✦+${enh} ${inf.short}` : enh > 0 ? `+${enh}/${ENHANCE_MAX}` : `0/${ENHANCE_MAX}`;
+      const rightTag = inf !== null ? `◈+${enh} ${inf.short}` : enh > 0 ? `+${enh}/${ENHANCE_MAX}` : `0/${ENHANCE_MAX}`;
       const srcTag = ent.source === 'equip' ? '[착용] ' : '';
       const tx = ic.x + ic.w + 8;
       const maxW = Math.max(36, r.x + r.w - 72 * s - tx);
@@ -598,7 +598,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
 
   txt(
     ctx,
-    fit(ctx, `🔨 ① 장비 정련 (+${curEnh} / +${ENHANCE_MAX}) · 대장간 모루 Lv ${anvilLv}`, rMaxW, (UI.compact ? 11.5 : 13) * s, true, false, 15),
+    fit(ctx, `① 장비 정련 (+${curEnh} / +${ENHANCE_MAX}) · 대장간 모루 Lv ${anvilLv}`, rMaxW, (UI.compact ? 11.5 : 13) * s, true, false, 15),
     F.refineBox.x + rPad,
     ry,
     (UI.compact ? 11.5 : 13) * s,
@@ -636,7 +636,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
     }
 
     const canDo = !guestEnhLock && info.gold >= step.gold && matsOk;
-    const btnLab = guestEnhLock ? '🔒 +3 로그인 전용' : `+${step.nextLevel} 정련 (${step.gold}G)`;
+    const btnLab = guestEnhLock ? '[잠금] +3 로그인 전용' : `+${step.nextLevel} 정련 (${step.gold}G)`;
     button(ctx, F.refineBtn, btnLab, { s, kind: guestEnhLock ? 'ghost' : canDo ? 'primary' : 'normal', disabled: !guestEnhLock && !canDo, size: 11.5 });
   }
 
@@ -648,12 +648,12 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
     fit(
       ctx,
       !signedIn
-        ? '🔒 ② 몬스터 재료 특성 각인 (Google 로그인 전용)'
+        ? '[잠금] ② 몬스터 재료 특성 각인 (Google 로그인 전용)'
         : curEnh < ENHANCE_MAX
-          ? `✦ ② 몬스터 재료 특성 각인 (+3 정련 달성 시 해금 · 현재 +${curEnh})`
+          ? `② 몬스터 재료 특성 각인 (+3 정련 달성 시 해금 · 현재 +${curEnh})`
           : anvilLv < 1
-            ? '✦ ② 몬스터 재료 특성 각인 (은신처 「대장간 모루」 Lv 1 필요)'
-            : `✦ ② 몬스터 재료 특성 각인 (100% 성공 · 교체 가능${curInf !== null ? ` · 현재: ${curInf.name}` : ''})`,
+            ? '② 몬스터 재료 특성 각인 (은신처 「대장간 모루」 Lv 1 필요)'
+            : `② 몬스터 재료 특성 각인 (100% 성공 · 교체 가능${curInf !== null ? ` · 현재: ${curInf.name}` : ''})`,
       F.infuseBox.w - 16,
       (UI.compact ? 11 : 12.5) * s,
       true,
@@ -707,7 +707,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
 
   const canInfuse = !infLocked && !alreadySame && haveMat >= selInf.matCount && info.gold >= selInf.gold;
   const iBtnLab = !signedIn
-    ? '🔒 로그인 해금'
+    ? '로그인 해금'
     : curEnh < ENHANCE_MAX
       ? '+3 정련 필요'
       : anvilLv < 1
@@ -727,7 +727,7 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const ready1 = COMBAT_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
   const ready2 = UTILITY_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
   const readyCraft = FORGE_CRAFT_RECIPES.filter((r) => canCraftForgeRecipe(r, info.gold, info.mats, info.hideout.anvil ?? 0)).length;
-  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '🔨 대장간'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '🔨 대장간'];
+  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '대장간'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '대장간'];
   tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 11 : 12, badges: [ready0, ready1, ready2, 0, readyCraft] });
 
   if (H.forgeArea !== null) {
@@ -771,7 +771,7 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     txt(ctx, fit(ctx, `Lv ${lv}: ${def.effect[lv]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, lv > 0 ? T.ok : T.textFaint, { bold: true, maxPx: fsMax });
     y += lh;
     if (guestLocked) {
-      txt(ctx, fit(ctx, `🔒 게스트 상한 Lv ${GUEST_FACILITY_MAX} · 로그인 시 Lv ${FACILITY_MAX} 해금`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, '#ffd27a', { bold: true, maxPx: fsMax });
+      txt(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_FACILITY_MAX} · 로그인 시 Lv ${FACILITY_MAX} 해금`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, '#ffd27a', { bold: true, maxPx: fsMax });
       y += lh;
       txt(ctx, fit(ctx, `다음: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, false, false, fsMax), r.x + inner, y, fs, T.textDim, { maxPx: fsMax });
     } else if (!max) {
@@ -807,7 +807,7 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
       const n = herbStored(info.hideout);
       button(ctx, H.harvest, n > 0 ? `수확 ${n}개` : '수확', { s, disabled: n <= 0, kind: n > 0 ? 'ok' : 'normal' });
     }
-    button(ctx, H.ups[i], max ? '최고 레벨' : guestLocked ? '🔒 로그인 해금' : '업그레이드', { s, disabled: max || (!guestLocked && !canAfford(info, id)), kind: guestLocked ? 'ghost' : 'primary', size: 12.5 });
+    button(ctx, H.ups[i], max ? '최고 레벨' : guestLocked ? '로그인 해금' : '업그레이드', { s, disabled: max || (!guestLocked && !canAfford(info, id)), kind: guestLocked ? 'ghost' : 'primary', size: 12.5 });
   });
 
   if (H.matPanel !== null) drawMaterialBoard(ctx, H.matPanel, info, s);

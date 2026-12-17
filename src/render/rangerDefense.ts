@@ -395,12 +395,12 @@ export function drawRangerInterceptOverlay(
   const done = hits >= total;
   const pulse = 0.68 + 0.32 * Math.sin(realMs / 100);
 
-  const errTag = (ir?.mistakes ?? 0) > 0 ? ' · ✕ 오조작' : '';
+  const errTag = (ir?.mistakes ?? 0) > 0 ? ' · × 오조작' : '';
   const titleStr = isSwap
     ? `⇄ 스왑 요격 · ${c.name}${errTag}`
     : c.type === 'multi'
-      ? `🎯 연속 표적 (${hits}/${total}) · ${c.name}${errTag}`
-      : `🎯 약점 요격 (${hits}/${total}) · ${c.name}${errTag}`;
+      ? `연속 표적 (${hits}/${total}) · ${c.name}${errTag}`
+      : `약점 요격 (${hits}/${total}) · ${c.name}${errTag}`;
 
   ctx.save();
   if (windowless) {
@@ -452,7 +452,7 @@ export function drawRangerInterceptOverlay(
         ctx.beginPath();
         ctx.arc(g.x, g.y, g.r * (0.9 + (1 - a) * 0.7), 0, Math.PI * 2);
         ctx.stroke();
-        drawTxt(ctx, '✓', g.x, g.y + 1, g.r * 0.9, '#ffd24a', 'center', true, 'middle', 20);
+        drawTxt(ctx, 'OK', g.x, g.y + 1, g.r * 0.9, '#ffd24a', 'center', true, 'middle', 20);
         ctx.restore();
       }
       continue;
@@ -518,7 +518,7 @@ export function drawRangerInterceptOverlay(
 
   // 하단 안내 한 줄
   const footStr = done
-    ? '✦ 완벽 요격! 반격!'
+    ? '완벽 요격! 반격!'
     : isSwap
       ? '파란 ⇄ 표적 클릭 또는 R 키로 즉시 요격!'
       : c.type === 'multi'

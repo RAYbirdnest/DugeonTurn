@@ -349,7 +349,7 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
       ctx.stroke();
     }
     drawBar(ctx, x - ts * 0.35, y + ts * 0.42, ts * 0.7, m.hp / Math.max(1, m.maxHp), m.phase === 'combat' ? '#e0602a' : '#5fbf5a', 3);
-    if (m.phase === 'combat') txt(ctx, '⚔', x + ts * 0.38, y - ts * 0.55, 11, '#ffb08a', { bold: true });
+    if (m.phase === 'combat') txt(ctx, '전투', x + ts * 0.38, y - ts * 0.55, 9.5, '#ffb08a', { bold: true });
   }
   txt(ctx, m.name, x, y - ts * 0.85, 10, '#b9e0ff', { align: 'center', bold: true, shadow: true });
   ctx.restore();
@@ -446,7 +446,7 @@ function drawOffscreenMatePointers(ctx: CanvasRenderingContext2D, w: number, h: 
         ctx.fill();
         txt(ctx, cls.short, px, py + 1, 10, '#ffffff', { align: 'center', bold: true, baseline: 'middle', maxPx: 12 });
       }
-      if (combat) txt(ctx, '⚔', px + r * 0.72, py - r * 0.72, 11, '#ffb066', { align: 'center', bold: true, baseline: 'middle', shadow: true, maxPx: 13 });
+      if (combat) txt(ctx, '!', px + r * 0.72, py - r * 0.72, 11, '#ffb066', { align: 'center', bold: true, baseline: 'middle', shadow: true, maxPx: 13 });
     }
 
     // 이름·거리(쓰러짐은 남은 구조 시간) 라벨
@@ -479,7 +479,7 @@ function drawDownedMateAlert(ctx: CanvasRenderingContext2D, w: number, state: Ga
   const reviving = downed.revive > 0;
   const msg = reviving
     ? `${downed.name} 살리는 중… (${Math.ceil(((REVIVE_TICKS - downed.revive) * TICK_MS) / 1000)}초)`
-    : `☠ ${downed.name} 쓰러짐! ${sec}초 · ${dist}칸 (옆에서 5초 대기)`;
+    : `[구조] ${downed.name} 쓰러짐! ${sec}초 · ${dist}칸 (옆에서 5초 대기)`;
   const pw = Math.min(UI.compact ? 300 : 360, w - 180);
   if (pw < 120) return;
   const ph = 24;
@@ -1128,7 +1128,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
         ctx.lineWidth = 2;
         ctx.strokeRect(cx + 6, cy + 9, ts - 12, ts - 16);
       }
-      if (c.tier === 'hidden' && full) text(ctx, '★', cx + ts / 2, cy - 4, 12, '#fff3b0', 'center', true);
+      if (c.tier === 'hidden' && full) text(ctx, '◈', cx + ts / 2, cy - 4, 12, '#fff3b0', 'center', true);
       // 퍽 '도둑의 눈': 미믹을 알아본다
       if (c.mimic === true && !c.generated && (state.hero.mods?.mimicSense ?? 0) > 0 && vis) {
         text(ctx, '미믹?', cx + ts / 2, cy - 6, 10, '#ff7a6a', 'center', true);
@@ -1336,7 +1336,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
     }
     if (def.named !== undefined || (def.boss === true && m.kind !== 'stalker')) {
-      text(ctx, def.named !== undefined ? '♛' : '☠', cx, cy - ts * 1.02, 13, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
+      text(ctx, def.named !== undefined ? '네임드' : '보스', cx, cy - ts * 1.02, 10, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
     }
     if (regroup) {
       // 후퇴로 떼어 낸 상대: 재정비 중에는 쫓아오지도, 다시 싸우지도 않는다
@@ -1607,7 +1607,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, maxW, 14, true, false, 17), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true, 17);
     if (xp.guestCapped === true) {
-      text(ctx, fit(ctx, `🔒 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
+      text(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
     } else if (xp.unlocked.length > 0) {
       text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
     }

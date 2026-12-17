@@ -504,7 +504,7 @@ export function checkCleared(state: GameState): void {
     if (spot === null) continue;
     addChest(state, spot.x, spot.y, { tier: 'hidden' });
     state.explored[spot.y * state.width + spot.x] = 1;
-    const text = `모든 방을 정리했다! 방 ${room.id + 1}에 숨겨진 보물상자가 나타났다 (지도에 ★)`;
+    const text = `모든 방을 정리했다! 방 ${room.id + 1}에 숨겨진 보물상자가 나타났다 (지도에 ◈)`;
     if (state.party !== null) for (const p of state.party) p.events.push({ type: 'warn', text });
     else state.events.push({ type: 'warn', text });
     return;
@@ -678,7 +678,7 @@ function applyInfernoLavaHazard(state: GameState): void {
   const dmg = Math.max(2, pct(h.maxHp, 3));
   state.events.push({
     type: 'warn',
-    text: `🔥 용암 균열! 열기 피해 ${dmg} · 화상 (불타는 균열을 피해 이동하세요)`,
+    text: `[용암 균열] 열기 피해 ${dmg} · 화상 (불타는 균열을 피해 이동하세요)`,
     fx: { target: 'hero', kind: 'hit', amount: dmg, label: '용암 균열' },
   });
   hurtHero(state, dmg, '용암 균열의 열기에 쓰러졌다');

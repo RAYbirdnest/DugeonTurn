@@ -780,19 +780,19 @@ export function itemLines(item: Item): string[] {
   if (art !== null) lines.push(`전용 유물 · ${itemBase(item).name}`);
   else if (item.name !== undefined) lines.push(`네임드 · ${itemBase(item).name}`);
   for (const o of item.options) lines.push(optionText(o));
-  if (art !== null) lines.push(`★ 유물 패시브 (${art.passiveName}): ${art.passiveDesc}`);
-  else if (item.unique !== null) lines.push(`★ ${optionText(item.unique)}`);
+  if (art !== null) lines.push(`◆ 유물 패시브 (${art.passiveName}): ${art.passiveDesc}`);
+  else if (item.unique !== null) lines.push(`◆ ${optionText(item.unique)}`);
   const setDef = jewelSetOfBase(item.baseId);
-  if (setDef !== null) lines.push(`★ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
+  if (setDef !== null) lines.push(`◆ ${setDef.name} 세트 (3부위: ${setDef.effectName} — ${setDef.effectDesc})`);
   const craftDef = forgeCraftOfBase(item.baseId);
-  if (craftDef !== null) lines.push(`★ 보스 제작 (${craftDef.bossName} · ${craftDef.traitName}): ${craftDef.traitDesc}`);
+  if (craftDef !== null) lines.push(`◆ 보스 제작 (${craftDef.bossName} · ${craftDef.traitName}): ${craftDef.traitDesc}`);
   if (enh > 0 && cat !== null) {
     const eff = cat === 'weapon' ? `기본 피해 +${enh}` : cat === 'armor' ? `받는 피해 감소 +${enh}%` : `고유 스탯 +${enh}`;
     lines.push(`대장간 정련 +${enh}: ${eff}`);
   }
   const inf = infusionOf(item);
   if (inf !== null) {
-    lines.push(`★ ${inf.name} (${inf.materialName}): ${inf.desc}`);
+    lines.push(`◆ ${inf.name} (${inf.materialName}): ${inf.desc}`);
   }
   if ((item.rerollCount ?? 0) > 0) lines.push(`옵션 재감정: ${item.rerollCount}/3회`);
   return lines;

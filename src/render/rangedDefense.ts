@@ -3,7 +3,7 @@
 //   완전히 다른 360° 궤도 회전형 방어 조작으로 개편했다.
 // · 화면 중앙 마법사 코어 둘레 원형 궤도에 청옥 비전 방벽(Arc)을 펼쳐두고,
 //   마우스/터치 클릭·드래그(또는 좌/우/상/하 방향키)로 360° 회전시켜 사방에서 날아오는 적 투사체를 받아낸다.
-// · 방벽 정중앙 황금 코어(★)로 정면 포착하거나 충돌 직전 저스트 턴(0.38초 이내)으로 막으면 Perfect(피해 0 + 비전 반격)!
+// · 방벽 정중앙 황금 코어(◎)로 정면 포착하거나 충돌 직전 저스트 턴(0.38초 이내)으로 막으면 Perfect(피해 0 + 비전 반격)!
 import { beatTimesMs } from '../judge';
 import { currentWeapon } from '../sim/combat';
 import { TICK_MS } from '../sim/constants';
@@ -75,7 +75,7 @@ export interface SafeZoneSpec {
   angle: number;
   /** 비전 방벽 허용 반각 (rad) */
   arcHalf: number;
-  /** 정중앙 황금 ★ 코어 반각 (rad) */
+  /** 정중앙 황금 ◎ 코어 반각 (rad) */
   coreHalf: number;
 }
 
@@ -139,7 +139,7 @@ export function rangedSafeZone(arena: Rect, state: GameState, c: Check, stepIdx:
           ? 38 - diffNorm * 6
           : 40 - diffNorm * 8;
   const arcHalf = Math.max(0.46, Math.min(0.84, ((baseDeg - (isMage ? 2 : 0)) * Math.PI) / 180 + bonusRad));
-  // 정중앙 황금 ★ 코어 반각 (방벽 폭의 32%~40%)
+  // 정중앙 황금 ◎ 코어 반각 (방벽 폭의 32%~40%)
   const coreScale = Math.max(0.3, (isMage ? 0.36 : 0.4) - diffNorm * 0.05 + bonusRad * 0.35);
   const coreHalf = Math.max(0.18, arcHalf * coreScale);
 
@@ -321,15 +321,15 @@ export function evaluateRangedStep(
 function gradeBadge(g: Grade): { label: string; color: string } {
   switch (g) {
     case 'perfect':
-      return { label: '★ PERFECT 반사!', color: '#72f0ff' };
+      return { label: 'PERFECT 반사!', color: '#72f0ff' };
     case 'great':
-      return { label: '✦ GREAT 방벽', color: '#7ee088' };
+      return { label: 'GREAT 방벽', color: '#7ee088' };
     case 'good':
-      return { label: '✦ GOOD 스침', color: '#ffd24a' };
+      return { label: 'GOOD 스침', color: '#ffd24a' };
     case 'bad':
-      return { label: '⚠ BAD 빗나감', color: '#ff9a52' };
+      return { label: 'BAD 빗나감', color: '#ff9a52' };
     case 'miss':
-      return { label: '⚠ MISS 관통', color: '#ff5252' };
+      return { label: 'MISS 관통', color: '#ff5252' };
   }
 }
 
@@ -434,7 +434,7 @@ function drawCenterArcaneCore(
   ctx.fillStyle = '#e8faff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(isMage ? '✦' : '◎', cx, cy + 0.5);
+  ctx.fillText(isMage ? '◈' : '◎', cx, cy + 0.5);
 }
 
 /** 마법사(및 비-활 원거리 무기) 전용 「비전 방벽 궤도 회전」 오버레이 렌더링 (가벼운 반투명 호 기반) */
@@ -487,14 +487,14 @@ export function drawRangedEvadeOverlay(
   // 2. 상단 안내 바 (훈련장/실전 공통 — 실전은 슬림 플로팅 배지)
   const typeLabel =
     c.type === 'swap'
-      ? '⚡ ⇄ 관통창 · 방벽 회전 또는 R'
+      ? '⇄ 관통창 · 방벽 회전 또는 R'
       : c.type === 'multi'
-        ? `⚡ 연속 마력탄 ${stepIdx + 1}/${c.beats} · 방벽 회전`
+        ? `연속 마력탄 ${stepIdx + 1}/${c.beats} · 방벽 회전`
         : c.type === 'swipe'
-          ? '⚠ 광역 파동 · 방벽 정면 회전'
+          ? '광역 파동 · 방벽 정면 회전'
           : zone.drifting
-            ? '⚠ 곡선 마력탄 · 끝까지 방벽 추적!'
-            : '✦ 비전 방벽 회전 · 투사체 정면(★) 막기';
+            ? '곡선 마력탄 · 끝까지 방벽 추적!'
+            : '비전 방벽 회전 · 투사체 정면(◎) 막기';
   const headStr = `${typeLabel} · ${remainSec.toFixed(1)}s`;
   const hFs = (UI.compact ? 10.5 : 11.5) * s;
   if (windowless) {
@@ -656,7 +656,7 @@ export function drawRangedEvadeOverlay(
   ctx.fillStyle = inCore ? '#1a1208' : '#ffd24a';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('★', starX, starY + 0.5);
+  ctx.fillText('◎', starX, starY + 0.5);
 
   // 7. 연속 공격 박자 결과 점 (하단 중앙)
   if (c.type === 'multi' && c.beats > 1) {

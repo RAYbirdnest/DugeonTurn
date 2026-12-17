@@ -611,7 +611,7 @@ export function drawShine(ctx: CanvasRenderingContext2D, r: Rect, now: number, r
   ctx.restore();
 }
 
-/** 네임드 등급 전용 보라색 특수 이펙트 (이중 보라 맥박 오라 · 사선 빛결 · 모서리 별빛 ✦) */
+/** 네임드 등급 전용 보라색 특수 이펙트 (이중 보라 맥박 오라 · 사선 빛결 · 모서리 별빛) */
 export function drawNamedAura(ctx: CanvasRenderingContext2D, r: Rect, now: number): void {
   const pulse = 0.55 + 0.45 * Math.sin(now / 260);
   ctx.save();
@@ -627,7 +627,7 @@ export function drawNamedAura(ctx: CanvasRenderingContext2D, r: Rect, now: numbe
   ctx.strokeStyle = `rgba(232,158,255,${0.45 + 0.4 * pulse})`;
   ctx.lineWidth = 1.4;
   ctx.strokeRect(r.x + 2.5, r.y + 2.5, Math.max(0, r.w - 5), Math.max(0, r.h - 5));
-  // 모서리 반짝이는 ✦ 별빛
+  // 모서리 반짝이는 별빛
   const sp = 0.45 + 0.55 * Math.sin(now / 180 + r.x * 0.05);
   ctx.globalAlpha = sp;
   ctx.fillStyle = '#f8d8ff';
@@ -725,7 +725,7 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     } else if (enhanceLevelOf(item) > 0) {
       const enh = enhanceLevelOf(item);
       const inf = infusionOf(item);
-      const tag = `${inf !== null ? '✦' : ''}+${enh}`;
+      const tag = `${inf !== null ? '◈' : ''}+${enh}`;
       ctx.fillStyle = 'rgba(10,8,6,0.78)';
       ctx.fillRect(r.x + 1, r.y + 1, Math.min(r.w - 2, (inf !== null ? 32 : 24) * s), Math.max(11, 13 * s));
       text(ctx, tag, r.x + 3, r.y + 2, 9.5 * s, inf !== null ? inf.color : T.goldHi, 'left', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
@@ -795,7 +795,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
     txt(ctx, lobby ? '창고와 장비' : '인벤토리', 14 * s, top + 12 * s, 17 * s, T.goldHi, { bold: true, title: true, shadow: true });
     txt(ctx, lobby ? '눌러서 보기 · 끌어서 옮기기 · 두 번 눌러 빠른 이동' : '게임은 계속 진행됩니다 · 눌러서 보기 · 끌어서 옮기기 · 두 번 눌러 빠른 이동', 14 * s + (lobby ? 110 : 94) * s, top + 16 * s, 12 * s, T.textDim);
   }
-  if (!lobby) button(ctx, L.close, '✕', { s, kind: 'ghost' });
+  if (!lobby) button(ctx, L.close, '×', { s, kind: 'ghost' });
   if (L.tabBag !== null && L.tabEquip !== null) {
     const hover = ui.drag === null ? undefined : inRect(L.tabBag, ui.drag.px, ui.drag.py) ? 0 : inRect(L.tabEquip, ui.drag.px, ui.drag.py) ? 1 : undefined;
     tabs(ctx, [L.tabBag, L.tabEquip], [`가방 ${usedCells(state.bag)}/${bagCapacity(state)}`, '장비'], ui.view === 'bag' ? 0 : 1, 'inv.view', { highlight: hover });
@@ -898,7 +898,7 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
         ctx.fillRect(r.x + 2, r.y + 2, (r.w - 4) * gRatio, r.h - 4);
       }
       const pMax = Math.max(10, Math.floor(r.h * 0.44));
-      const leftStr = `🪙 ${EQUIP_SLOT_LABEL.pouch}`;
+      const leftStr = EQUIP_SLOT_LABEL.pouch;
       const rightStr = it !== null ? `${gCur}/${GOLD_POUCH_MAX}G` : state.phase === 'lobby' ? '입장 시 지급' : '0/500G';
       text(ctx, fit(ctx, leftStr, r.w * 0.52, 11.5 * s, true, false, pMax), r.x + 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, it !== null ? '#ffe082' : T.textDim, 'left', true, 'middle', pMax);
       text(ctx, fit(ctx, rightStr, r.w * 0.46, 11.5 * s, true, false, pMax), r.x + r.w - 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, gCur >= GOLD_POUCH_MAX ? '#ff9a8a' : it !== null ? '#ffd24a' : T.textFaint, 'right', true, 'middle', pMax);
@@ -943,7 +943,7 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
     const bagNote = slot === 'bag' ? ` ${bagDimsOf(it)[0]}×${bagDimsOf(it)[1]}` : '';
     const enh = it !== null ? enhanceLevelOf(it) : 0;
     const inf = it !== null ? infusionOf(it) : null;
-    const enhSuffix = enh > 0 ? ` ${inf !== null ? '✦' : ''}+${enh}` : '';
+    const enhSuffix = enh > 0 ? ` ${inf !== null ? '◈' : ''}+${enh}` : '';
     const label = it === null ? (slot === 'bag' ? `없음 ·${bagNote}` : '비어 있음') : `${artifactOf(it)?.name ?? itemBase(it).name}${enhSuffix}${bagNote}`;
     text(ctx, fit(ctx, label, Math.max(12, r.w - txOff - 6 * s), 12 * s, it !== null, false, nameMax), r.x + txOff, ny, 12 * s, it === null ? '#4f463a' : RARITY_COLOR[it.rarity], 'left', it !== null, 'top', nameMax);
     ctx.restore();
@@ -1028,7 +1028,7 @@ function drawContainerPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: 
       const infW = inf !== null ? 48 * s : 0;
       text(ctx, fit(ctx, itemTitle(it), Math.max(16, rr.w - 48 * s - infW), 12 * s, true, false, topMax), rr.x + 40 * s, rr.y + 4 * s, 12 * s, color, 'left', true, 'top', topMax);
       if (inf !== null) {
-        text(ctx, `✦${inf.short}`, rr.x + rr.w - 8 * s, rr.y + 4 * s, 10 * s, inf.color, 'right', true, 'top', subMax);
+        text(ctx, `◈${inf.short}`, rr.x + rr.w - 8 * s, rr.y + 4 * s, 10 * s, inf.color, 'right', true, 'top', subMax);
       }
       text(ctx, fit(ctx, `${isConsumable(it) ? `${stackCount(it)}개 · ` : ''}가치 ${itemValue(it)}`, Math.max(16, rr.w - 48 * s), 10 * s, true, false, subMax), rr.x + 40 * s, rr.y + rr.h - fontPx(10 * s, subMax) - 3 * s, 10 * s, T.textSub, 'left', true, 'top', subMax);
       ctx.restore();
@@ -1136,11 +1136,11 @@ function collectGearOptLines(state: GameState): string[] {
   const out: string[] = [];
   for (const aid of g.artifacts ?? []) {
     const ad = ARTIFACTS[aid];
-    out.push(`★ [유물] ${ad.name} (${ad.passiveName}): ${ad.passiveDesc}`);
+    out.push(`◆ [유물] ${ad.name} (${ad.passiveName}): ${ad.passiveDesc}`);
   }
   if (g.activeSet !== null && g.activeSet !== undefined) {
     const sd = JEWEL_SETS[g.activeSet];
-    out.push(`★ ${sd.name} 3세트 (${sd.effectName}): ${sd.effectDesc}`);
+    out.push(`◆ ${sd.name} 3세트 (${sd.effectName}): ${sd.effectDesc}`);
   }
   const seenCraft = new Set<string>();
   const infCounts = new Map<string, { name: string; desc: string; count: number }>();
@@ -1150,7 +1150,7 @@ function collectGearOptLines(state: GameState): string[] {
     const cf = forgeCraftOfBase(it.baseId);
     if (cf !== null && !seenCraft.has(cf.baseId)) {
       seenCraft.add(cf.baseId);
-      out.push(`★ [보스 제작] ${cf.traitName} (${cf.bossName}): ${cf.traitDesc}`);
+      out.push(`◆ [보스 제작] ${cf.traitName} (${cf.bossName}): ${cf.traitDesc}`);
     }
     const inf = infusionOf(it);
     if (inf !== null) {
@@ -1160,7 +1160,7 @@ function collectGearOptLines(state: GameState): string[] {
     }
   }
   for (const entry of infCounts.values()) {
-    out.push(`✦ [각인] ${entry.name}${entry.count > 1 ? ` ×${entry.count}` : ''}: ${entry.desc}`);
+    out.push(`◈ [각인] ${entry.name}${entry.count > 1 ? ` ×${entry.count}` : ''}: ${entry.desc}`);
   }
   if (g.judgeMs > 0) out.push(`판정 여유 +${g.judgeMs}ms`);
   if (g.counterPct > 0) out.push(`반격 피해 +${g.counterPct}%`);
@@ -1250,7 +1250,7 @@ function statTooltipContent(state: GameState, id: StatTipId): { title: string; b
   if (id === 'luck') {
     const bonus = luckDropBonusPct(g.luck);
     return {
-      title: '🍀 행운',
+      title: '행운',
       badge: `${g.luck} / ${LUCK_MAX}`,
       accent: '#ffd24a',
       lines: [
@@ -1263,7 +1263,7 @@ function statTooltipContent(state: GameState, id: StatTipId): { title: string; b
   if (id === 'hp') {
     const campHp = h.camp?.hpPct ?? 0;
     return {
-      title: '❤ 최대 체력',
+      title: '최대 체력',
       badge: `${h.hp} / ${h.maxHp}`,
       accent: '#6fe08a',
       lines: [
@@ -1274,7 +1274,7 @@ function statTooltipContent(state: GameState, id: StatTipId): { title: string; b
   }
   if (id === 'armor') {
     return {
-      title: '🛡 방어도 · 피해 감소',
+      title: '방어도 · 피해 감소',
       badge: `방어도 ${g.armor} (-${g.armorPct}%)`,
       accent: '#8fd8ff',
       lines: [
@@ -1290,7 +1290,7 @@ function statTooltipContent(state: GameState, id: StatTipId): { title: string; b
     const val = isMage ? h.derived.magicPowerPct : h.derived.powerPct;
     const campP = h.camp?.powerPct ?? 0;
     return {
-      title: isMage ? '✦ 주문력 (마법 피해)' : '⚔ 물리 피해 증가',
+      title: isMage ? '주문력 (마법 피해)' : '물리 피해 증가',
       badge: `${val >= 0 ? '+' : ''}${val}%`,
       accent: isMage ? '#72d8ff' : '#ff9a72',
       lines: [
@@ -1303,7 +1303,7 @@ function statTooltipContent(state: GameState, id: StatTipId): { title: string; b
   }
   if (id === 'cost') {
     return {
-      title: '⚖ 장비 착용 코스트',
+      title: '장비 착용 코스트',
       badge: `코스트 ${g.equipCost}`,
       accent: '#e0c078',
       lines: [
@@ -1316,7 +1316,7 @@ function statTooltipContent(state: GameState, id: StatTipId): { title: string; b
   if (id === 'gearOpts') {
     const list = collectGearOptLines(state);
     return {
-      title: '★ 착용 장비 특수 옵션 합계',
+      title: '착용 장비 특수 옵션 합계',
       badge: `${list.length}개 적용`,
       accent: T.goldHi,
       lines: list.length > 0 ? list : ['장비에 붙은 특수 옵션이 아직 없습니다'],
@@ -1387,8 +1387,8 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       const hasOpts = uniq.length > 0;
       const artCnt = (g.artifacts ?? []).length;
       const setDef = g.activeSet !== null && g.activeSet !== undefined ? JEWEL_SETS[g.activeSet] : null;
-      const craftCnt = uniq.filter((ln) => ln.startsWith('★ [보스 제작]')).length;
-      const infCnt = uniq.filter((ln) => ln.startsWith('✦ [각인]')).length;
+      const craftCnt = uniq.filter((ln) => ln.startsWith('◆ [보스 제작]')).length;
+      const infCnt = uniq.filter((ln) => ln.startsWith('◈ [각인]')).length;
       const specialCnt = artCnt + (setDef !== null ? 1 : 0) + craftCnt + infCnt;
       const optOnly = uniq.slice(specialCnt);
       const badges: string[] = [];
@@ -1399,9 +1399,9 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       if (optOnly.length > 0) badges.push(`옵션 ${optOnly.length}개`);
       const summary =
         specialCnt > 0
-          ? `★ ${badges.join(' · ')}`
+          ? `◆ ${badges.join(' · ')}`
           : hasOpts
-            ? `★ 옵션 ${uniq.length}개 · ${uniq.slice(0, 2).join(' · ')}`
+            ? `◆ 옵션 ${uniq.length}개 · ${uniq.slice(0, 2).join(' · ')}`
             : `${g.platePieces > 0 ? `판금 ${g.platePieces}부위 · ` : ''}소모품: ${consumableLine(state)}`;
       ctx.fillStyle = isHov ? 'rgba(201,160,82,0.16)' : 'rgba(12,9,7,0.55)';
       roundRect(ctx, cr.x, cr.y, cr.w, cr.h, 3);
@@ -1426,7 +1426,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
     const labMax = Math.max(8, Math.floor(cr.h * 0.34));
     const valMax = Math.max(10, Math.floor(cr.h * 0.48));
     if (id === 'hp' || id === 'armor' || id === 'power' || id === 'cost') {
-      const label = id === 'hp' ? '❤ 체력' : id === 'armor' ? '🛡 방어도' : id === 'power' ? (isMage ? '✦ 주문력' : '⚔ 피해') : '⚖ 코스트';
+      const label = id === 'hp' ? '체력' : id === 'armor' ? '방어도' : id === 'power' ? (isMage ? '주문력' : '피해') : '코스트';
       const valStr =
         id === 'hp'
           ? `${h.hp}/${h.maxHp}`
@@ -1443,7 +1443,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
       }
     } else if (id === 'luck') {
       const luckVal = g.luck;
-      text(ctx, '🍀 행운', cr.x + 5 * s, cr.y + cr.h / 2 + 0.5, 9.5 * s, luckVal > 0 ? '#ffe494' : T.textDim, 'left', true, 'middle', labMax);
+      text(ctx, '행운', cr.x + 5 * s, cr.y + cr.h / 2 + 0.5, 9.5 * s, luckVal > 0 ? '#ffe494' : T.textDim, 'left', true, 'middle', labMax);
       text(ctx, String(luckVal), cr.x + cr.w - 5 * s, cr.y + cr.h / 2 + 0.5, 12 * s, luckVal > 0 ? '#ffd24a' : T.textSub, 'right', true, 'middle', valMax);
     } else {
       const v = st[id];
@@ -1513,7 +1513,7 @@ function drawDetail(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameStat
   const item = selectedItem(state, ui.sel);
   const color = item === null ? undefined : RARITY_COLOR[item.rarity];
   panel(ctx, r, { tone: L.compact ? 'raised' : 'base', accent: L.compact ? color : undefined, glow: L.compact });
-  if (L.popupClose !== null) button(ctx, L.popupClose, '✕', { kind: 'ghost' });
+  if (L.popupClose !== null) button(ctx, L.popupClose, '×', { kind: 'ghost' });
   if (item === null || (ui.sel?.where === 'container' && !ui.revealed.has(item.id))) {
     text(ctx, '아이템을 누르면 자세히 볼 수 있고, 끌어서 가방·주머니·장비 칸·왼쪽 칸으로 옮길 수 있습니다', r.x + 14 * s, r.y + 14 * s, 12 * s, T.textDim);
     text(ctx, '놓을 자리에 그대로 안 들어가면 자동으로 돌려서 넣습니다', r.x + 14 * s, r.y + 34 * s, 12 * s, T.textFaint);

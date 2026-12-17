@@ -261,7 +261,7 @@ function drawList(ctx: CanvasRenderingContext2D, T: TL, rows: readonly Row[], ui
     ctx.fill();
     drawItemIcon(ctx, ic, row.item.baseId, false, 1.5, row.item.artifactId);
     const inf = infusionOf(row.item);
-    const titleStr = inf !== null ? `${row.title} ✦${inf.short}` : row.title;
+    const titleStr = inf !== null ? `${row.title} ◈${inf.short}` : row.title;
     const tx = ic.x + ic.w + 7;
     const rightW = Math.min(r.w * 0.42, 180 * s);
     const rowMax = Math.max(10, Math.floor(r.h - 10));
@@ -406,7 +406,7 @@ function drawDirect(ctx: CanvasRenderingContext2D, T: TL, ui: TradeUi, info: Tra
     ctx.fill();
     drawItemIcon(ctx, ic, it.baseId, false, 1.5, it.artifactId);
     const tx = ic.x + ic.w + 6;
-    text(ctx, fit(ctx, `${on ? '✔ ' : ''}${itemTitle(it)}`, Math.max(20, r.x + r.w - 8 - tx), 12 * s, true), tx, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
+    text(ctx, fit(ctx, `${on ? '[선택] ' : ''}${itemTitle(it)}`, Math.max(20, r.x + r.w - 8 - tx), 12 * s, true), tx, r.y + r.h / 2 + 1, 12 * s, RARITY_COLOR[it.rarity], 'left', true, 'middle');
   });
   const db = directButtons(T);
   if (pages > 1) {

@@ -292,11 +292,11 @@ function weaponRangeStatus(h: Hero, dist: number): { tone: 'optimal' | 'penalty'
   const w = currentWeapon(h);
   if (w.ranged) {
     const mult = rangedDistPct(h, dist);
-    if (mult >= 100) return { tone: 'optimal', color: '#6fe08a', label: `★ 최적 사거리 ${mult}%`, mult };
-    if (dist === 1) return { tone: 'penalty', color: '#ff9a52', label: `⚠ 근접 패널티 ${mult}%`, mult };
+    if (mult >= 100) return { tone: 'optimal', color: '#6fe08a', label: `최적 사거리 ${mult}%`, mult };
+    if (dist === 1) return { tone: 'penalty', color: '#ff9a52', label: `근접 패널티 ${mult}%`, mult };
     return { tone: 'penalty', color: '#ffd27a', label: `원거리 사격 ${mult}%`, mult };
   }
-  if (dist <= w.maxRange) return { tone: 'optimal', color: '#ffd24a', label: '★ 근접 사거리 100%', mult: 100 };
+  if (dist <= w.maxRange) return { tone: 'optimal', color: '#ffd24a', label: '근접 사거리 100%', mult: 100 };
   return { tone: 'out', color: '#b0a283', label: '사거리 밖 · ▲ 다가가기', mult: 0 };
 }
 
@@ -404,7 +404,7 @@ function drawBackground(
     if (!UI.compact) {
       text(
         ctx,
-        hazard ? (state.dungeonTheme === 'inferno' ? `🔥 ${b.d} 용암` : `⚠ ${b.d} 균열`) : `${b.d} ${DIST_LABEL[b.d - 1]}`,
+        hazard ? (state.dungeonTheme === 'inferno' ? `${b.d} 용암!` : `${b.d} 균열!`) : `${b.d} ${DIST_LABEL[b.d - 1]}`,
         cx - b.rx - 10 * L.s,
         b.y,
         10 * L.s,
@@ -814,18 +814,18 @@ function drawEnemies(
     const subCol = cls === 'rogue' ? '#f0dcff' : cls === 'barbarian' ? '#ffc2b8' : cls === 'ranger' ? '#c8ffd8' : cls === 'mage' ? '#d4f4ff' : '#ffe699';
     const title =
       left <= 0
-        ? `★ 그로기 ${sec}초 · 치명타 구간 ★`
+        ? `[그로기 ${sec}초] 치명타 구간`
         : cls === 'rogue'
-          ? `★ 그로기 ${sec}초 · 약점 ${left}/${max}곳 ★`
+          ? `[그로기 ${sec}초] 약점 ${left}/${max}곳`
           : cls === 'warrior'
-            ? `★ 그로기 ${sec}초 · 승리의 일격 ${left}/${max} ★`
+            ? `[그로기 ${sec}초] 승리의 일격 ${left}/${max}`
             : cls === 'barbarian'
-              ? `★ 그로기 ${sec}초 · 두개골 분쇄 ${left}/${max}타 ★`
+              ? `[그로기 ${sec}초] 두개골 분쇄 ${left}/${max}타`
               : cls === 'ranger'
-                ? `★ 그로기 ${sec}초 · 심장 관통 ${left}/${max}발 ★`
+                ? `[그로기 ${sec}초] 심장 관통 ${left}/${max}발`
                 : cls === 'mage'
-                  ? `★ 그로기 ${sec}초 · 비전 붕괴 ${left}/${max}회 ★`
-                  : `★ 그로기 ${sec}초 · 난도질 ${left}/${max}타 ★`;
+                  ? `[그로기 ${sec}초] 비전 붕괴 ${left}/${max}회`
+                  : `[그로기 ${sec}초] 난도질 ${left}/${max}타`;
     text(ctx, title, g.cx, headY - (left > 0 ? 44 : 26) * L.s, 17 * L.s, col, 'center', true, 'top', 22);
     if (left > 0 && max > 0) {
       const pipGap = 14 * L.s;
@@ -970,16 +970,16 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
       fillRatio = cur / Math.max(1, mx);
       accent = 'rgba(224,183,90,0.85)';
       barColor = '#d8b454';
-      leftText = `🛡️ ${b.partName ?? '왕의 대방패'} ${cur}/${mx}`;
+      leftText = `[부위] ${b.partName ?? '왕의 대방패'} ${cur}/${mx}`;
       rightText = '스왑 패링·무력화 특효';
     } else if ((b.guardsAlive ?? 0) > 0) {
       accent = `rgba(255,104,84,${0.65 + 0.3 * pulse})`;
-      leftText = `⚔ 근위병 ${b.guardsAlive}기 호위 중 (보스 피해 -40%)`;
+      leftText = `[호위] 근위병 ${b.guardsAlive}기 호위 중 (보스 피해 -40%)`;
       rightText = '지원 패링으로 격파!';
       textColor = '#ffd2c4';
     } else {
       accent = 'rgba(138,214,120,0.6)';
-      leftText = '💥 왕의 대방패 파괴됨 (막기 확률 대폭 하락)';
+      leftText = '[파괴] 왕의 대방패 파괴됨 (막기 확률 대폭 하락)';
       textColor = '#cfeec4';
     }
   } else if (leader.kind === 'fleshGolem') {
@@ -992,18 +992,18 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
       fillRatio = Math.min(1, (b.regenTicks ?? 0) / GOLEM_REGEN_TICKS);
       accent = `rgba(110,232,126,${0.6 + 0.35 * pulse})`;
       barColor = '#5fd16a';
-      leftText = raidOn ? `❤ 협동 재생 ${sec}초 · 차단 ${br}/${need}` : `❤ 심장 재생 ${sec}초 · 차단 ${br}/${need}`;
+      leftText = raidOn ? `[재생] 협동 재생 ${sec}초 · 차단 ${br}/${need}` : `[재생] 심장 재생 ${sec}초 · 차단 ${br}/${need}`;
       rightText = raidOn ? `합공 ${hitCnt}/2명 · 무력화·투척!` : '무력화·끊기·투척!';
       textColor = '#d4ffd8';
     } else if ((b.enrageTicks ?? 0) > 0) {
       const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
       accent = `rgba(255,82,58,${0.65 + 0.3 * pulse})`;
-      leftText = `🔥 골렘 광폭화 ${sec}초 (공격력 +25%)`;
+      leftText = `[폭주] 골렘 광폭화 ${sec}초 (공격력 +25%)`;
       textColor = '#ffc8be';
     } else if ((enc.hazardTicks ?? 0) > 0 && (enc.hazardDist ?? 0) > 0) {
       const sec = (((enc.hazardTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
       accent = `rgba(255,108,54,${0.65 + 0.3 * pulse})`;
-      leftText = `⚠ 거리 ${enc.hazardDist} 지면 균열 (${sec}초)`;
+      leftText = `[균열] 거리 ${enc.hazardDist} 지면 균열 (${sec}초)`;
       rightText = enc.hazardDist === enc.distance ? '지금 거리 위험! 이동!' : '안전 거리';
       textColor = '#ffd4b8';
     } else {
@@ -1020,24 +1020,24 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
       fillRatio = bm.ticks / Math.max(1, bm.maxTicks);
       accent = `rgba(255,58,90,${0.65 + 0.35 * pulse})`;
       barColor = '#ff2a52';
-      leftText = `🩸 피의 낙인 → ${who} (${sec}초)`;
-      rightText = `거리3 ${at3 ? '✓' : '후퇴!'} · 동료근접 ${bm.distracted ? '✓' : '타격!'}`;
+      leftText = `[낙인] 피의 낙인 → ${who} (${sec}초)`;
+      rightText = `거리3 ${at3 ? '완료' : '후퇴!'} · 동료근접 ${bm.distracted ? '완료' : '타격!'}`;
       textColor = '#ffd2dc';
     } else if ((b.enrageTicks ?? 0) > 0) {
       fillRatio = bg / VLAD_BLOOD_MAX;
       const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
       accent = `rgba(255,64,96,${0.7 + 0.3 * pulse})`;
       barColor = '#ff3a5a';
-      leftText = `🔥 선혈 폭주 ${sec}초 (공격+25% · 속도+20%)`;
+      leftText = `[폭주] 선혈 폭주 ${sec}초 (공격+25% · 속도+20%)`;
       textColor = '#ffc8d4';
     } else {
       fillRatio = bg / VLAD_BLOOD_MAX;
       accent = bg >= 70 ? `rgba(255,74,108,${0.65 + 0.3 * pulse})` : 'rgba(208,68,94,0.75)';
       barColor = '#d63254';
-      leftText = `🩸 선혈 게이지 ${bg}/${VLAD_BLOOD_MAX}`;
+      leftText = `[선혈] 게이지 ${bg}/${VLAD_BLOOD_MAX}`;
       rightText =
         (b.vulnTicks ?? 0) > 0
-          ? `✦ 실체화 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30% 피해)`
+          ? `[취약] 실체화 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30% 피해)`
           : '출혈 시 50% 흡혈 · Perfect -12';
       if ((b.vulnTicks ?? 0) > 0) textColor = '#9ceeff';
     }
@@ -1048,8 +1048,8 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
       const sec = (((b.enrageTicks ?? 0) * TICK_MS) / 1000).toFixed(1);
       accent = `rgba(255,92,42,${0.7 + 0.3 * pulse})`;
       barColor = '#ff5c2a';
-      leftText = `🔥 업화 폭주 ${sec}초 (공격력 +25%)`;
-      rightText = (b.vulnTicks ?? 0) > 0 ? `✦ 과열 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30%)` : '발밑 용암 균열 주의!';
+      leftText = `[폭주] 업화 폭주 ${sec}초 (공격력 +25%)`;
+      rightText = (b.vulnTicks ?? 0) > 0 ? `[취약] 과열 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30%)` : '발밑 용암 균열 주의!';
       textColor = '#ffd2b8';
     } else if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
       const cur = b.partHp ?? 0;
@@ -1057,19 +1057,19 @@ function drawBossGimmickBar(ctx: CanvasRenderingContext2D, r: Rect, s: number, e
       fillRatio = cur / Math.max(1, mx);
       accent = 'rgba(255,122,64,0.85)';
       barColor = '#e06834';
-      leftText = `🛡️ ${b.partName ?? '흑요석 화염 갑각'} ${cur}/${mx} (피해 -25%)`;
-      rightText = `🔥 업화 ${hf}/${MALOK_HELLFIRE_MAX} · 스왑/무력화 특효`;
+      leftText = `[부위] ${b.partName ?? '흑요석 화염 갑각'} ${cur}/${mx} (피해 -25%)`;
+      rightText = `업화 ${hf}/${MALOK_HELLFIRE_MAX} · 스왑/무력화 특효`;
       textColor = '#ffe2c8';
     } else {
       fillRatio = hf / MALOK_HELLFIRE_MAX;
       accent = hf >= 70 ? `rgba(255,88,40,${0.65 + 0.3 * pulse})` : 'rgba(224,108,52,0.78)';
       barColor = '#ff682e';
-      leftText = `🔥 업화 게이지 ${hf}/${MALOK_HELLFIRE_MAX}`;
+      leftText = `[업화] 게이지 ${hf}/${MALOK_HELLFIRE_MAX}`;
       rightText =
         (b.vulnTicks ?? 0) > 0
-          ? `✦ 과열 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30% 피해)`
+          ? `[취약] 과열 취약 ${(((b.vulnTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초 (+30% 피해)`
           : (enc.hazardTicks ?? 0) > 0 && (enc.hazardDist ?? 0) > 0
-            ? `🔥 거리 ${enc.hazardDist} 용암 균열 (${(((enc.hazardTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초)`
+            ? `[용암] 거리 ${enc.hazardDist} 용암 균열 (${(((enc.hazardTicks ?? 0) * TICK_MS) / 1000).toFixed(1)}초)`
             : '화상 시 업화 가속 · Perfect -14';
       if ((b.vulnTicks ?? 0) > 0) textColor = '#9ceeff';
     }
@@ -1118,7 +1118,7 @@ function drawBossRaidPanel(ctx: CanvasRenderingContext2D, L: CombatLayout, state
 
   panel(ctx, { x, y, w, h }, 0.78, 'rgba(224,183,90,0.72)');
   const headMax = Math.max(10, Math.floor(13 * s));
-  text(ctx, fit(ctx, `⚔ 협동 레이드 (${allies.length}명)`, w - pad * 2, 11.5 * s, true, false, headMax), x + pad, y + pad, 11.5 * s, '#ffe49e', 'left', true, 'top', headMax);
+  text(ctx, fit(ctx, `협동 레이드 (${allies.length}명)`, w - pad * 2, 11.5 * s, true, false, headMax), x + pad, y + pad, 11.5 * s, '#ffe49e', 'left', true, 'top', headMax);
 
   let ry = y + pad + headH;
   for (const a of allies) {
@@ -1148,7 +1148,7 @@ function drawBossRaidPanel(ctx: CanvasRenderingContext2D, L: CombatLayout, state
     ctx.fill();
     ctx.restore();
 
-    const badgeStr = isMarked ? '🩸 낙인' : a.isTarget ? '👑 어그로' : '';
+    const badgeStr = isMarked ? '[낙인]' : a.isTarget ? '[어그로]' : '';
     const crownW = badgeStr !== '' ? 54 * s : 0;
     const nameLabel = `${a.name}${isMe ? ' (나)' : ''}`;
     text(ctx, fit(ctx, nameLabel, Math.max(24, iw - 12 * s - crownW), 11 * s, true, false, nameMax), ix + 12 * s, ry + 5 * s, 11 * s, isMe ? '#ffe9a8' : '#ece0c2', 'left', true, 'top', nameMax);
@@ -1214,7 +1214,7 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   };
   drawStepBtn(L.approach, '▲', info.approach.label, '휠↑', info.approach, 0, false);
   const backstepDenom = Math.max(BACKSTEP_CD_TICKS, h.backstepCdMax ?? BACKSTEP_CD_TICKS);
-  drawStepBtn(L.retreatStep, emergencyReady ? '⚡' : '▼', info.retreatStep.label, '휠↓', info.retreatStep, h.backstepCd / backstepDenom, emergencyReady);
+  drawStepBtn(L.retreatStep, emergencyReady ? '!' : '▼', info.retreatStep.label, '휠↓', info.retreatStep, h.backstepCd / backstepDenom, emergencyReady);
 
   const st = weaponRangeStatus(h, enc.distance);
   const enemyCanHit = enc.distance >= ldef.minRange && enc.distance <= ldef.maxRange;
@@ -1226,14 +1226,14 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
   if (!UI.compact) {
     const headMaxPx = Math.max(10, Math.floor(14 * s));
     const statusText = needRetreatMark
-      ? '🩸 피의 낙인! 거리 3(원거리)으로 물러나세요!'
+      ? '[낙인] 피의 낙인! 거리 3(원거리)으로 물러나세요!'
       : needMeleeDistract
-        ? '⚔ 동료 피의 낙인! 거리 1(근접)에서 타격해 시선 분산!'
+        ? '[협동] 동료 피의 낙인! 거리 1(근접)에서 타격해 시선 분산!'
         : standingHazard
           ? (leader.kind === 'lordMalok' || state.dungeonTheme === 'inferno'
-              ? `🔥 거리 ${enc.distance} 용암 균열 위험! 다른 거리로 이동하세요`
-              : `⚠ 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`)
-          : `${st.label} · ${enemyCanHit ? '⚔ 적 사거리 안' : '🛡️ 적 사거리 밖'}`;
+              ? `[용암] 거리 ${enc.distance} 용암 균열 위험! 다른 거리로 이동하세요`
+              : `[균열] 거리 ${enc.distance} 지면 균열 위험! 다른 거리로 이동하세요`)
+          : `${st.label} · ${enemyCanHit ? '적 사거리 안' : '적 사거리 밖'}`;
     const statusCol = needRetreatMark ? '#ff6482' : needMeleeDistract ? '#ffd24a' : standingHazard ? '#ff7a5a' : st.color;
     const shown = fit(ctx, statusText, r.w + 150 * s, 11.5 * s, true, false, headMaxPx);
     text(ctx, shown, r.x + r.w / 2, r.y - fontPx(11.5 * s, headMaxPx) - 5 * s, 11.5 * s, statusCol, 'center', true, 'top', headMaxPx);
@@ -1286,8 +1286,8 @@ function drawDistance(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
-    const labelTop = isHaz ? (leader.kind === 'lordMalok' || state.dungeonTheme === 'inferno' ? `🔥 ${d} 용암` : `⚠ ${d} 균열`) : `${d} ${DIST_LABEL[i]}`;
-    const labelBot = dst.tone === 'out' ? '불가' : `${dst.mult}%${dst.tone === 'optimal' ? '★' : ''}`;
+    const labelTop = isHaz ? (leader.kind === 'lordMalok' || state.dungeonTheme === 'inferno' ? `${d} 용암` : `${d} 균열`) : `${d} ${DIST_LABEL[i]}`;
+    const labelBot = dst.tone === 'out' ? '불가' : `${dst.mult}%${dst.tone === 'optimal' ? '↑' : ''}`;
     text(ctx, fit(ctx, labelTop, wCell - 4, 10.5 * s, true, false, topMaxPx), cx + wCell / 2, cellY + cellH * 0.32, 10.5 * s, on ? '#1a120a' : '#e6dac0', 'center', true, 'middle', topMaxPx);
     text(
       ctx,
@@ -1375,7 +1375,7 @@ function drawMeleeResourceBar(ctx: CanvasRenderingContext2D, r: Rect, h: Hero, s
     const full = marks >= 3;
     panel(ctx, { x: r.x, y: by, w: r.w, h: bh }, 0.85, full ? `rgba(255,210,74,${0.6 + 0.4 * pulse})` : 'rgba(201,160,82,0.55)');
     const pips = [0, 1, 2].map((i) => (i < marks ? '◆' : '◇')).join('');
-    const label = full ? `🛡 방패 각인 ${pips} · 스킬 방어무시!` : `🛡 방패 각인 ${pips} (${marks}/3 · 피해 -${marks * 4}%)`;
+    const label = full ? `방패 각인 ${pips} · 스킬 방어무시!` : `방패 각인 ${pips} (${marks}/3 · 피해 -${marks * 4}%)`;
     text(ctx, fit(ctx, label, r.w - 12 * s, 10.5 * s, true, false, 13), r.x + r.w / 2, by + bh / 2 + 0.5, 10.5 * s, full ? '#ffe48a' : '#e6d5ad', 'center', true, 'middle', 13);
     return true;
   }
@@ -1389,7 +1389,7 @@ function drawMeleeResourceBar(ctx: CanvasRenderingContext2D, r: Rect, h: Hero, s
     ctx.fillStyle = full ? 'rgba(255,74,90,0.34)' : enraged ? 'rgba(255,152,56,0.28)' : 'rgba(216,104,72,0.22)';
     ctx.fillRect(r.x + 2, by + 2, (r.w - 4) * Math.min(1, rage / 100), bh - 4);
     ctx.restore();
-    const label = full ? '🔥 분노 100 · 다음 스킬 폭주 (+50% 게이지!)' : enraged ? `🔥 광폭화 · 분노 ${rage}/100 (피해 +18%)` : `🔥 분노 ${rage}/100`;
+    const label = full ? '분노 100 · 다음 스킬 폭주 (+50% 게이지!)' : enraged ? `광폭화 · 분노 ${rage}/100 (피해 +18%)` : `분노 ${rage}/100`;
     text(ctx, fit(ctx, label, r.w - 12 * s, 10.5 * s, true, false, 13), r.x + r.w / 2, by + bh / 2 + 0.5, 10.5 * s, full ? '#ffd0d4' : col, 'center', true, 'middle', 13);
     return true;
   }
@@ -1397,8 +1397,8 @@ function drawMeleeResourceBar(ctx: CanvasRenderingContext2D, r: Rect, h: Hero, s
   const full = marks >= 3;
   const ev = h.rogueEvade === true;
   panel(ctx, { x: r.x, y: by, w: r.w, h: bh }, 0.85, full || ev ? `rgba(192,132,255,${0.6 + 0.4 * pulse})` : 'rgba(155,115,210,0.55)');
-  const pips = [0, 1, 2].map((i) => (i < marks ? '✦' : '✧')).join('');
-  const label = full ? `🗡 약점 표식 ${pips} · 직업스킬 폭발!` : ev ? `🗡 표식 ${pips} · 연막 은신(회피 대기)` : `🗡 약점 표식 ${pips} (${marks}/3)`;
+  const pips = [0, 1, 2].map((i) => (i < marks ? '◆' : '◇')).join('');
+  const label = full ? `약점 표식 ${pips} · 직업스킬 폭발!` : ev ? `표식 ${pips} · 연막 은신(회피 대기)` : `약점 표식 ${pips} (${marks}/3)`;
   text(ctx, fit(ctx, label, r.w - 12 * s, 10.5 * s, true, false, 13), r.x + r.w / 2, by + bh / 2 + 0.5, 10.5 * s, full || ev ? '#e8c4ff' : '#d2b4f2', 'center', true, 'middle', 13);
   return true;
 }
@@ -1524,7 +1524,7 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     const bw = Math.max(a0.x + a0.w, a3.x + a3.w) - bx;
     const by = Math.min(a0.y, a3.y) - 24 * s;
     panel(ctx, { x: bx, y: by, w: bw, h: 20 * s }, 0.88, '#ff6a5a');
-    text(ctx, fit(ctx, '⚠ 활 미장착 — 가방에서 활을 다시 장착해야 공격·스킬 사용 가능', bw - 12, 11 * s, true, false, 13), bx + bw / 2, by + 10 * s, 11 * s, '#ffd2c8', 'center', true, 'middle', 13);
+    text(ctx, fit(ctx, '[주의] 활 미장착 — 가방에서 활을 다시 장착해야 공격·스킬 사용 가능', bw - 12, 11 * s, true, false, 13), bx + bw / 2, by + 10 * s, 11 * s, '#ffd2c8', 'center', true, 'middle', 13);
   }
 }
 
@@ -1637,7 +1637,7 @@ function keyGlyph(c: Check, classId: ClassId): { key: string; touch: string; ver
       case 'multi':
         return { key: '연속 궤도 회전', touch: '연속 궤도 회전', verb: `연속 방벽 반사 ×${c.beats}` };
       case 'parry':
-        return { key: '궤도 회전 (★)', touch: '궤도 회전 (★)', verb: '비전 방벽 궤도 회전!' };
+        return { key: '궤도 회전 (◎)', touch: '궤도 회전 (◎)', verb: '비전 방벽 궤도 회전!' };
       case 'support':
         return { key: '궤도 회전', touch: '궤도 회전', verb: '후위 투사체 반사' };
     }
@@ -2418,12 +2418,12 @@ function drawSlingParryWidget(
             ? '←'
             : '→'
           : c.type === 'support'
-            ? '⚡'
+            ? '!'
             : cls === 'ranger'
               ? '⊕'
               : cls === 'mage'
                 ? '⬡'
-                : '🛡️';
+                : '◎';
   text(ctx, sockSym, sockX, sockY + 1, sR * 0.72, '#fff6dc', 'center', true, 'middle', Math.max(12, Math.floor(sR * 0.9)));
 
   if (armed) {
@@ -2770,39 +2770,39 @@ function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, l
  * 조우하자마자 상대가 언제 움직일지 눈에 들어오게 한다 (위쪽 띠의 같은 정보를 가까이에 한 번 더)
  */
 function intentDisplay(intent: EnemyIntent, classId: ClassId, ranged = false): { text: string; color: string } {
-  if (intent.kind === 'basic') return { text: '⚔ 기본 공격 예정', color: '#ff8a72' };
-  if (intent.kind === 'move') return { text: `👣 ${intent.label} 예정`, color: '#c9bb98' };
+  if (intent.kind === 'basic') return { text: '기본 공격 예정', color: '#ff8a72' };
+  if (intent.kind === 'move') return { text: `${intent.label} 예정`, color: '#c9bb98' };
   const ck = intent.check ?? 'parry';
   const icon =
     classId === 'ranger'
       ? ck === 'swap'
         ? '⇄ 스왑 요격'
         : ck === 'swipe'
-          ? '🎯 측면 표적'
+          ? '측면 표적'
           : ck === 'multi'
-            ? '🎯 연속 표적'
+            ? '연속 표적'
             : ck === 'support'
-              ? '🎯 후위 표적'
-              : '🎯 약점 요격'
+              ? '후위 표적'
+              : '약점 요격'
       : ranged
         ? ck === 'swap'
           ? '⇄ 스왑 회피'
           : ck === 'swipe'
-            ? '⚠ 광역 회피'
+            ? '광역 회피'
             : ck === 'multi'
-              ? '⚠ 연속 회피'
+              ? '연속 회피'
               : ck === 'support'
-                ? '⚡ 견제 회피'
-                : '⚠ 위험 구역'
+                ? '견제 회피'
+                : '위험 구역'
     : ck === 'parry'
-      ? '🛡️ 받아치기'
+      ? '받아치기'
       : ck === 'swap'
         ? '⇄ 스왑'
         : ck === 'swipe'
           ? '↔ 긋기'
           : ck === 'multi'
             ? '◎ 연타'
-            : '⚡ 지원';
+            : '지원';
   return { text: `${icon}: ${intent.label}`, color: checkAccentColor(ck, classId) };
 }
 
@@ -3235,13 +3235,13 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
           ctx.restore();
         }
         outlinedText(ctx, `${f.amount}${big ? '!' : ''}`, x, numY, (big ? 38 : 28) * s * pop, color);
-        if (f.kind !== 'hit') outlinedText(ctx, big ? '⚡ 치명타' : '막힘', x, numY + (big ? 28 : 24) * s, (big ? 14 : 13) * s, color);
+        if (f.kind !== 'hit') outlinedText(ctx, big ? '치명타!' : '막힘', x, numY + (big ? 28 : 24) * s, (big ? 14 : 13) * s, color);
       }
     } else {
       const x = L.portrait.x + L.portrait.w * 0.6 + (hi % 2) * 40 * s;
       hi++;
       const y = L.portrait.y - 8 * s - rise;
-      if (f.kind === 'heal') outlinedText(ctx, `${f.magic === true ? '🛡️+' : '+'}${f.amount}`, x, y, 24 * s, f.magic === true ? '#72d8ff' : '#6fe08a');
+      if (f.kind === 'heal') outlinedText(ctx, `${f.magic === true ? '방벽+' : '+'}${f.amount}`, x, y, 24 * s, f.magic === true ? '#72d8ff' : '#6fe08a');
       else if (f.kind === 'evade') outlinedText(ctx, f.label === '긴급 회피' || f.label === '선제 회피' ? `${f.label}!` : '회피!', x, y, 20 * s, '#7fd8ff');
       else {
         outlinedText(ctx, `-${f.amount}`, x, y, 26 * s, '#ff6a6a');
@@ -3340,18 +3340,18 @@ const INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }>
 const RANGED_INTRO: Record<CheckType, { title: string; pc: string[]; touch: string[] }> = {
   parry: {
     title: '비전 방벽 궤도 회전',
-    pc: ['적의 강력한 마력탄이 원형 궤도 바깥에서 날아온다.', '마우스 클릭·드래그(또는 좌/우 방향키)로 청옥 비전 방벽을 360° 회전시켜 투사체 정면으로 막는다.', '정중앙 황금 ★ 코어로 정면 포착하거나 직전 회전으로 막으면 Perfect(피해 0 + 비전 반격)!'],
-    touch: ['적의 강력한 마력탄이 원형 궤도 바깥에서 날아온다.', '손가락으로 궤도 주변을 터치·드래그해 청옥 비전 방벽을 360° 회전시켜 막는다.', '정중앙 ★ 코어로 정면 포착하거나 직전 회전으로 막으면 완벽 반사!'],
+    pc: ['적의 강력한 마력탄이 원형 궤도 바깥에서 날아온다.', '마우스 클릭·드래그(또는 좌/우 방향키)로 청옥 비전 방벽을 360° 회전시켜 투사체 정면으로 막는다.', '정중앙 황금 ◎ 코어로 정면 포착하거나 직전 회전으로 막으면 Perfect(피해 0 + 비전 반격)!'],
+    touch: ['적의 강력한 마력탄이 원형 궤도 바깥에서 날아온다.', '손가락으로 궤도 주변을 터치·드래그해 청옥 비전 방벽을 360° 회전시켜 막는다.', '정중앙 ◎ 코어로 정면 포착하거나 직전 회전으로 막으면 완벽 반사!'],
   },
   multi: {
     title: '연속 투사체 궤도 방어',
-    pc: ['사방에서 마력탄이 연달아 날아온다.', '예고 번호(2·3…)를 보며 청옥 비전 방벽을 연속 회전시켜 궤도 위에서 차례로 막아낸다.', '정중앙 ★ 코어에 맞출수록 피해가 크게 줄고 반격이 터진다.'],
-    touch: ['사방에서 마력탄이 연달아 날아온다.', '예고 번호(2·3…)를 보며 청옥 비전 방벽을 연속 회전시켜 궤도 위에서 차례로 막아낸다.', '정중앙 ★ 코어에 맞출수록 피해가 크게 줄고 반격이 터진다.'],
+    pc: ['사방에서 마력탄이 연달아 날아온다.', '예고 번호(2·3…)를 보며 청옥 비전 방벽을 연속 회전시켜 궤도 위에서 차례로 막아낸다.', '정중앙 ◎ 코어에 맞출수록 피해가 크게 줄고 반격이 터진다.'],
+    touch: ['사방에서 마력탄이 연달아 날아온다.', '예고 번호(2·3…)를 보며 청옥 비전 방벽을 연속 회전시켜 궤도 위에서 차례로 막아낸다.', '정중앙 ◎ 코어에 맞출수록 피해가 크게 줄고 반격이 터진다.'],
   },
   swipe: {
     title: '광역 파동 정면 상쇄',
-    pc: ['측면에서 넓은 붉은 파동이 쇄도한다.', '파동이 날아오는 방향으로 청옥 비전 방벽을 돌려(또는 A/D) 정면으로 받아낸다.', '정중앙 ★로 받아내면 완벽 반사!'],
-    touch: ['측면에서 넓은 붉은 파동이 쇄도한다.', '파동이 날아오는 방향으로 청옥 비전 방벽을 돌려 정면으로 받아낸다.', '정중앙 ★로 받아내면 완벽 반사!'],
+    pc: ['측면에서 넓은 붉은 파동이 쇄도한다.', '파동이 날아오는 방향으로 청옥 비전 방벽을 돌려(또는 A/D) 정면으로 받아낸다.', '정중앙 ◎로 받아내면 완벽 반사!'],
+    touch: ['측면에서 넓은 붉은 파동이 쇄도한다.', '파동이 날아오는 방향으로 청옥 비전 방벽을 돌려 정면으로 받아낸다.', '정중앙 ◎로 받아내면 완벽 반사!'],
   },
   swap: {
     title: '관통창 궤도 방어',
@@ -3559,7 +3559,7 @@ export function drawDefeatFx(ctx: CanvasRenderingContext2D, w: number, h: number
     ctx.fill();
   }
   if (fx.boss) {
-    outlinedText(ctx, `★ ${fx.name} 격파! ★`, cx, ground - size * 0.88 - t * 14 * s, 24 * s, '#ffd24a');
+    outlinedText(ctx, `${fx.name} 격파!`, cx, ground - size * 0.88 - t * 14 * s, 24 * s, '#ffd24a');
   }
   ctx.restore();
 }
