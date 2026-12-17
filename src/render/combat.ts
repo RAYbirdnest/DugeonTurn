@@ -14,7 +14,9 @@ import { drawMonsterArt } from './monsterArt';
 import { hasMonsterPose, type MonsterPose } from './monsterImages';
 import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
+import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace } from './portrait';
+import { drawSkillIcon } from './skillIcons';
 import { getHitZoom, getScreenShake } from './slash';
 import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
 import { drawRangerInterceptOverlay, isRangerPatternDefense, type RangerInterceptState } from './rangerDefense';
@@ -1482,7 +1484,34 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     ctx.save();
     roundRect(ctx, r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), 4);
     ctx.clip();
-    if (!a.ok) ctx.globalAlpha = 0.45;
+    const innerR: Rect = { x: r.x + 1, y: r.y + 1, w: Math.max(0, r.w - 2), h: Math.max(0, r.h - 2) };
+    let hasArt = false;
+    const actSkillId = act === 'classSkill' ? cs[0] : act === 'classSkill2' ? cs[1] : undefined;
+    if (actSkillId !== undefined) {
+      ctx.save();
+      ctx.globalAlpha = usable ? 0.68 : a.ok ? 0.44 : 0.24;
+      hasArt = drawSkillIcon(ctx, actSkillId, innerR, 3);
+      ctx.restore();
+    } else if (act === 'basic' || act === 'weaponSkill') {
+      const eqIt = state.equipment[h.weaponIdx === 0 ? 'main' : 'sub'] ?? state.equipment.main;
+      const wBaseId = eqIt?.baseId ?? h.weapons[h.weaponIdx];
+      const padArt = Math.max(4, Math.round(Math.min(innerR.w, innerR.h) * 0.1));
+      ctx.save();
+      ctx.globalAlpha = usable ? 0.48 : a.ok ? 0.3 : 0.18;
+      hasArt = drawItemIcon(ctx, innerR, wBaseId, false, padArt, eqIt?.artifactId);
+      ctx.restore();
+    }
+    if (hasArt) {
+      const topH = Math.max(14, Math.round(innerR.h * 0.26));
+      const botH = Math.max(14, Math.round(innerR.h * 0.27));
+      ctx.fillStyle = 'rgba(8,6,4,0.68)';
+      ctx.fillRect(innerR.x, innerR.y, innerR.w, topH);
+      ctx.fillStyle = 'rgba(8,6,4,0.34)';
+      ctx.fillRect(innerR.x, innerR.y + topH, innerR.w, Math.max(0, innerR.h - topH - botH));
+      ctx.fillStyle = 'rgba(8,6,4,0.74)';
+      ctx.fillRect(innerR.x, innerR.y + innerR.h - botH, innerR.w, botH);
+    }
+    if (!a.ok) ctx.globalAlpha = 0.5;
     const tagMaxPx = Math.max(8, Math.floor(r.h * 0.19));
     const runeGlyph = isMageMagic && (act === 'basic' || act === 'classSkill' || act === 'weaponSkill' || act === 'classSkill2') ? `${SPELL_RUNE_GLYPH[act]} ` : '';
     text(ctx, `${runeGlyph}${TAG[act]}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff2aa' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
@@ -1491,7 +1520,12 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     const nameMaxPx = Math.max(9, Math.floor(r.h * (parts.length > 1 ? 0.21 : 0.26)));
     const namePx = fontPx(fs, nameMaxPx);
     const nameTop = r.y + Math.max(fontPx(9 * s, tagMaxPx) + 5 * s, r.h * (parts.length > 1 ? 0.26 : 0.34));
-    parts.forEach((p, k) => text(ctx, fit(ctx, p, Math.max(8, r.w - 6), fs, true, false, nameMaxPx), r.x + r.w / 2, nameTop + k * (namePx + 2), fs, '#ece0c2', 'center', true, 'top', nameMaxPx));
+    parts.forEach((p, k) => {
+      const fitted = fit(ctx, p, Math.max(8, r.w - 6), fs, true, false, nameMaxPx);
+      const ny = nameTop + k * (namePx + 2);
+      if (hasArt) text(ctx, fitted, r.x + r.w / 2 + 1, ny + 1, fs, 'rgba(0,0,0,0.9)', 'center', true, 'top', nameMaxPx);
+      text(ctx, fitted, r.x + r.w / 2, ny, fs, hasArt ? '#fff6dc' : '#ece0c2', 'center', true, 'top', nameMaxPx);
+    });
     const noteMaxPx = Math.max(8, Math.floor(r.h * 0.2));
     const noteLabel = isGuided ? '별자리 결속 · 재클릭 즉시' : isMeleeSel ? '기믹 120% · 재클릭 즉시' : a.note;
     const noteStr = fit(ctx, noteLabel, Math.max(8, r.w - 6), 9 * s, true, false, noteMaxPx);

@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 c4a6f48 (v0.87). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 34개 · 24985줄
+# neon-context-02-render.txt · 코드 기준 커밋 efb8914 (v0.88). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 35개 · 25166줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -329,7 +329,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3584줄) =====
+===== FILE: src/render/combat.ts (3618줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -346,7 +346,9 @@ import { drawMonsterArt } from './monsterArt';
 import { hasMonsterPose, type MonsterPose } from './monsterImages';
 import { isInFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
+import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace } from './portrait';
+import { drawSkillIcon } from './skillIcons';
 import { getHitZoom, getScreenShake } from './slash';
 import { drawRangedEvadeOverlay, isRangedDefense, type RangedDodgeState } from './rangedDefense';
 import { drawRangerInterceptOverlay, isRangerPatternDefense, type RangerInterceptState } from './rangerDefense';
@@ -1814,7 +1816,34 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     ctx.save();
     roundRect(ctx, r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), 4);
     ctx.clip();
-    if (!a.ok) ctx.globalAlpha = 0.45;
+    const innerR: Rect = { x: r.x + 1, y: r.y + 1, w: Math.max(0, r.w - 2), h: Math.max(0, r.h - 2) };
+    let hasArt = false;
+    const actSkillId = act === 'classSkill' ? cs[0] : act === 'classSkill2' ? cs[1] : undefined;
+    if (actSkillId !== undefined) {
+      ctx.save();
+      ctx.globalAlpha = usable ? 0.68 : a.ok ? 0.44 : 0.24;
+      hasArt = drawSkillIcon(ctx, actSkillId, innerR, 3);
+      ctx.restore();
+    } else if (act === 'basic' || act === 'weaponSkill') {
+      const eqIt = state.equipment[h.weaponIdx === 0 ? 'main' : 'sub'] ?? state.equipment.main;
+      const wBaseId = eqIt?.baseId ?? h.weapons[h.weaponIdx];
+      const padArt = Math.max(4, Math.round(Math.min(innerR.w, innerR.h) * 0.1));
+      ctx.save();
+      ctx.globalAlpha = usable ? 0.48 : a.ok ? 0.3 : 0.18;
+      hasArt = drawItemIcon(ctx, innerR, wBaseId, false, padArt, eqIt?.artifactId);
+      ctx.restore();
+    }
+    if (hasArt) {
+      const topH = Math.max(14, Math.round(innerR.h * 0.26));
+      const botH = Math.max(14, Math.round(innerR.h * 0.27));
+      ctx.fillStyle = 'rgba(8,6,4,0.68)';
+      ctx.fillRect(innerR.x, innerR.y, innerR.w, topH);
+      ctx.fillStyle = 'rgba(8,6,4,0.34)';
+      ctx.fillRect(innerR.x, innerR.y + topH, innerR.w, Math.max(0, innerR.h - topH - botH));
+      ctx.fillStyle = 'rgba(8,6,4,0.74)';
+      ctx.fillRect(innerR.x, innerR.y + innerR.h - botH, innerR.w, botH);
+    }
+    if (!a.ok) ctx.globalAlpha = 0.5;
     const tagMaxPx = Math.max(8, Math.floor(r.h * 0.19));
     const runeGlyph = isMageMagic && (act === 'basic' || act === 'classSkill' || act === 'weaponSkill' || act === 'classSkill2') ? `${SPELL_RUNE_GLYPH[act]} ` : '';
     text(ctx, `${runeGlyph}${TAG[act]}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff2aa' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
@@ -1823,7 +1852,12 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     const nameMaxPx = Math.max(9, Math.floor(r.h * (parts.length > 1 ? 0.21 : 0.26)));
     const namePx = fontPx(fs, nameMaxPx);
     const nameTop = r.y + Math.max(fontPx(9 * s, tagMaxPx) + 5 * s, r.h * (parts.length > 1 ? 0.26 : 0.34));
-    parts.forEach((p, k) => text(ctx, fit(ctx, p, Math.max(8, r.w - 6), fs, true, false, nameMaxPx), r.x + r.w / 2, nameTop + k * (namePx + 2), fs, '#ece0c2', 'center', true, 'top', nameMaxPx));
+    parts.forEach((p, k) => {
+      const fitted = fit(ctx, p, Math.max(8, r.w - 6), fs, true, false, nameMaxPx);
+      const ny = nameTop + k * (namePx + 2);
+      if (hasArt) text(ctx, fitted, r.x + r.w / 2 + 1, ny + 1, fs, 'rgba(0,0,0,0.9)', 'center', true, 'top', nameMaxPx);
+      text(ctx, fitted, r.x + r.w / 2, ny, fs, hasArt ? '#fff6dc' : '#ece0c2', 'center', true, 'top', nameMaxPx);
+    });
     const noteMaxPx = Math.max(8, Math.floor(r.h * 0.2));
     const noteLabel = isGuided ? '별자리 결속 · 재클릭 즉시' : isMeleeSel ? '기믹 120% · 재클릭 즉시' : a.note;
     const noteStr = fit(ctx, noteLabel, Math.max(8, r.w - 6), 9 * s, true, false, noteMaxPx);
@@ -9088,7 +9122,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2338줄) =====
+===== FILE: src/render/lobby.ts (2373줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -9121,6 +9155,7 @@ import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
 import { drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
+import { drawSkillIcon } from './skillIcons';
 import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
@@ -10581,7 +10616,27 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
       return;
     }
     rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? color : undefined });
-    txt(ctx, fit(ctx, sid !== undefined ? `${i + 1}. ${SKILLS[sid].name}` : '빈 스킬 칸', r.w - 10 * s, 11.5 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, sid !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: true, baseline: 'middle' });
+    if (sid !== undefined) {
+      const isz = Math.max(16, Math.min(r.h - 6, 26 * s));
+      const ic: Rect = { x: r.x + 5 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+      ctx.save();
+      ctx.fillStyle = 'rgba(12,10,8,0.85)';
+      roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
+      ctx.fill();
+      const drew = drawSkillIcon(ctx, sid, ic, 3);
+      if (drew) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.1;
+        roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 3);
+        ctx.stroke();
+      }
+      ctx.restore();
+      const tx = drew ? ic.x + ic.w + 6 * s : r.x + r.w / 2;
+      const tw = drew ? Math.max(24, r.x + r.w - 6 * s - tx) : r.w - 10 * s;
+      txt(ctx, fit(ctx, `${i + 1}. ${SKILLS[sid].name}`, tw, 11.5 * s, true), tx, r.y + r.h / 2 + 1, 11.5 * s, T.goldHi, { align: drew ? 'left' : 'center', bold: true, baseline: 'middle' });
+    } else {
+      txt(ctx, fit(ctx, '빈 스킬 칸', r.w - 10 * s, 11.5 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, T.textFaint, { align: 'center', bold: true, baseline: 'middle' });
+    }
   });
   const note = { x: C.slots[2].x, y: C.slots[2].y, w: C.slots[3].x + C.slots[3].w - C.slots[2].x, h: C.slots[2].h };
   txt(ctx, fit(ctx, '전투 버튼: 직업 1 · 직업 2', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
@@ -10608,10 +10663,24 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     skillCoefParts(sid).forEach((p, k) => segs.push({ t: `${k > 0 ? ' · ' : ''}${p.text}`, c: p.color, bold: true }));
     if (dmg !== '') segs.push({ t: `  ${dmg}`, c: T.text, bold: true });
     segs.push({ t: ` · 쿨 ${(sk.cd / 10).toFixed(0)}초 · 거리 ${sk.minRange}~${sk.maxRange}`, c: T.textSub });
+    const isz = Math.max(20, Math.min(r.h - 8, (UI.compact ? 34 : 44) * s));
+    const ic: Rect = { x: r.x + 8 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+    let textX = r.x + 10 * s;
     ctx.save();
     if (!unlocked) ctx.globalAlpha = 0.5;
-    richText(ctx, segs, r.x + 10 * s, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, { maxW: r.w - 70 * s, maxPx: m1 });
-    if (two) txt(ctx, fit(ctx, sk.desc ?? '', r.w - 20 * s, fs2, false, false, m2), r.x + 10 * s, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
+    ctx.fillStyle = 'rgba(12,10,8,0.85)';
+    roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 4);
+    ctx.fill();
+    if (drawSkillIcon(ctx, sid, ic, 4)) {
+      ctx.strokeStyle = on ? color : unlocked ? 'rgba(201,160,82,0.72)' : 'rgba(120,105,86,0.45)';
+      ctx.lineWidth = on ? 1.6 : 1.1;
+      roundRect(ctx, ic.x + 0.5, ic.y + 0.5, ic.w - 1, ic.h - 1, 4);
+      ctx.stroke();
+      textX = ic.x + ic.w + 9 * s;
+    }
+    const rightReserve = 62 * s;
+    richText(ctx, segs, textX, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, { maxW: Math.max(40, r.x + r.w - rightReserve - textX), maxPx: m1 });
+    if (two) txt(ctx, fit(ctx, sk.desc ?? '', Math.max(40, r.x + r.w - 12 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
     ctx.restore();
     const tag = !unlocked ? `Lv ${need}` : on ? `직업 ${slot + 1}` : '';
     if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true, maxPx: m2 });
@@ -19566,6 +19635,120 @@ export function hitSitePrompt(ctx: CanvasRenderingContext2D, w: number, h: numbe
   const L = layout(w, h, opts.length, descLines.length);
   for (let i = 0; i < L.rows.length; i++) if (inRect(L.rows[i], x, y)) return i === opts.length - 1 ? -1 : i;
   return inRect(L.box, x, y) ? -2 : null;
+}
+
+
+===== FILE: src/render/skillIcons.ts (112줄) =====
+/// <reference types="vite/client" />
+// 전직업 액티브 스킬 25종 다크 판타지 손그림 아이콘 로더 (public/assets/skills/<SkillId>.webp).
+import type { SkillId } from '../sim/data';
+import type { Rect } from './layout';
+import { roundRect } from './theme';
+
+export const CLASS_SKILL_ICON_IDS: readonly SkillId[] = [
+  'crushingBlow',
+  'shieldCharge',
+  'rally',
+  'sweep',
+  'judgment',
+  'savageStrike',
+  'leapSmash',
+  'bloodRoar',
+  'frenzyBlows',
+  'decapitate',
+  'shadowStab',
+  'poisonDart',
+  'vanish',
+  'throatCut',
+  'deathDance',
+  'backstepShot',
+  'snareArrow',
+  'rapidFire',
+  'hunterMark',
+  'piercingSnipe',
+  'fireball',
+  'frostNova',
+  'arcaneShield',
+  'thunderbolt',
+  'meteor',
+];
+
+const SKILL_ICON_SET: ReadonlySet<string> = new Set(CLASS_SKILL_ICON_IDS);
+
+interface Entry {
+  status: 'loading' | 'ready' | 'error';
+  img: HTMLImageElement;
+}
+
+const entries = new Map<SkillId, Entry>();
+let preloaded = false;
+
+export function skillIconUrl(id: SkillId): string {
+  return `${import.meta.env.BASE_URL}assets/skills/${id}.webp?v=${__BUILD_ID__}`;
+}
+
+function loadOne(id: SkillId): Entry | null {
+  if (!SKILL_ICON_SET.has(id)) return null;
+  const existing = entries.get(id);
+  if (existing !== undefined) return existing;
+  if (typeof Image === 'undefined') return null;
+  const img = new Image();
+  img.decoding = 'async';
+  const entry: Entry = { status: 'loading', img };
+  entries.set(id, entry);
+  const markReady = (): void => {
+    entry.status = img.naturalWidth > 0 && img.naturalHeight > 0 ? 'ready' : 'error';
+  };
+  img.onload = () => {
+    if (typeof img.decode === 'function') {
+      void img.decode().then(markReady, markReady);
+    } else {
+      markReady();
+    }
+  };
+  img.onerror = () => {
+    entry.status = 'error';
+  };
+  img.src = skillIconUrl(id);
+  return entry;
+}
+
+/** 앱 시작 시 전직업 액티브 스킬 아이콘 25종을 백그라운드로 미리 불러온다 */
+export function preloadSkillIcons(): void {
+  if (preloaded || typeof Image === 'undefined') return;
+  preloaded = true;
+  for (const id of CLASS_SKILL_ICON_IDS) loadOne(id);
+}
+
+/** 로드 완료된 스킬 아이콘 이미지를 반환한다 (전용 아이콘이 없거나 미완료 시 null) */
+export function lookupSkillIcon(id: SkillId): HTMLImageElement | null {
+  const entry = loadOne(id);
+  return entry !== null && entry.status === 'ready' ? entry.img : null;
+}
+
+/**
+ * 스킬 아이콘을 사각형 r 안에 둥근 모서리 클리핑과 비율 유지(cover)로 선명하게 그린다.
+ * 로딩 전이거나 전용 아이콘이 없으면 false를 반환해 호출부가 기존 스타일 폴백을 유지하게 한다.
+ */
+export function drawSkillIcon(ctx: CanvasRenderingContext2D, id: SkillId, r: Rect, radius = 4): boolean {
+  const img = lookupSkillIcon(id);
+  if (img === null) return false;
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  if (nw <= 0 || nh <= 0 || r.w <= 2 || r.h <= 2) return false;
+  const scale = Math.max(r.w / nw, r.h / nh);
+  const dw = nw * scale;
+  const dh = nh * scale;
+  const dx = r.x + (r.w - dw) / 2;
+  const dy = r.y + (r.h - dh) / 2;
+  ctx.save();
+  roundRect(ctx, r.x, r.y, r.w, r.h, radius);
+  ctx.clip();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, dx, dy, dw, dh);
+  ctx.restore();
+  return true;
 }
 
 
