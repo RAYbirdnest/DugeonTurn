@@ -1,7 +1,7 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 a355f72 (v0.90). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 12767줄
+# neon-context-01-sim.txt · 코드 기준 커밋 2d9a88e (v0.91). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 12768줄
 
 
-===== FILE: src/sim/artifacts.ts (176줄) =====
+===== FILE: src/sim/artifacts.ts (177줄) =====
 // 고유 이름·발동형 패시브 전용 유물 12종 (나이트메어 전용 극저확률 드랍).
 // 순수 데이터·조회 모듈: DOM·Math.random·Date 미사용.
 import type { EquipSlot, Item } from './types';
@@ -156,7 +156,8 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
 };
 
 export function isArtifactId(v: unknown): v is ArtifactId {
-  return typeof v === 'string' && v in ARTIFACTS;
+  // in 대신 자기 키만 본다 ('constructor' 같은 이름이 통과하지 않게)
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(ARTIFACTS, v);
 }
 
 export function artifactOf(item: Pick<Item, 'rarity' | 'artifactId'> | null | undefined): ArtifactDef | null {
@@ -4483,7 +4484,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
 };
 
 export function isWeaponId(id: string): id is WeaponId {
-  return id in WEAPONS;
+  return Object.prototype.hasOwnProperty.call(WEAPONS, id);
 }
 
 /** 레인저 필수 장착 활(단궁·곡궁·장궁) 여부 */
