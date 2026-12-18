@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 bf44075 (v0.93). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7239줄
+# neon-context-03-main.txt · 코드 기준 커밋 574b19b (v0.94). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7389줄
 
 
-===== FILE: src/main.ts (7239줄) =====
+===== FILE: src/main.ts (7389줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -10,9 +10,10 @@ import { createNewsUi, drawMaintenance, drawNews, hitMaintenance, hitNews, type 
 import type { PatchNote } from './patchNotes';
 import { drawCrash, frameFailed, frameOk, installCrashGuard, isCrashStuck, resetContext } from './crashGuard';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
+import { cleanDir, cleanGuestCmd } from './net/guestCmd';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, setSaveFailHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, type FacilityId } from './hideout';
 import {
   capGuestXpGain,
@@ -251,6 +252,22 @@ let goldSinks = loadGoldSinks();
 const workshopUi = createWorkshopUi();
 /** 로그인 계정 상태 — createLobbyState의 게스트 창고 상한 계산이 참조하므로 먼저 초기화한다 */
 let account: Account | null = null;
+/** 기기 저장 실패를 이미 알렸는지 (한 번만 알린다) */
+let saveFailWarned = false;
+// 기기 저장 실패(사생활 보호 모드·저장 공간 부족 등)는 조용히 넘기지 않고 한 번 알린다
+setSaveFailHook(() => {
+  if (saveFailWarned) return;
+  saveFailWarned = true;
+  // 시작 도중일 수 있어 화면 준비가 끝난 뒤 띄운다
+  setTimeout(() => {
+    const lines =
+      account !== null
+        ? ['이 기기의 저장 공간에 기록을 쓰지 못했다.', 'Google 계정에는 계속 저장되므로 진행은 안전하다.', '다만 인터넷이 끊긴 사이의 진행은 이 기기에 남지 않는다.']
+        : ['이 기기의 저장 공간에 기록을 쓰지 못했다. 이대로 창을 닫으면 진행이 사라진다.', '사생활 보호(시크릿) 모드를 끄거나 기기 저장 공간을 비워 주세요.', 'Google로 로그인하면 계정에 저장된다.'];
+    if (isAsking()) toast(`기기에 저장하지 못했다 · ${lines[1]}`, 'err');
+    else void showNotice('기기에 저장하지 못했다', lines, '확인');
+  }, 0);
+});
 // [ADMIN_HOOK]
 const adminUi = createAdminUi();
 const adminFlags = emptyAdminFlags();
@@ -5282,6 +5299,31 @@ function frameBody(now: number): void {
 // ---- 온라인 (Firebase: Google 로그인 · 서버 저장 · 경매장 · 1:1 거래) ---------------------------
 
 let api: OnlineApi | null = null;
+
+/** 다른 기기·탭이 이 계정 기록을 바꿔, 이 화면은 더 저장하지 않는다 (다시 불러와야 한다) */
+let accountStale = false;
+let staleShown = false;
+
+/** 다른 기기·탭에서 계정 기록이 바뀌었다고 알리고 다시 불러온다 */
+function showAccountStale(): void {
+  accountStale = true;
+  if (staleShown) return;
+  // 다른 창이 떠 있으면 닫힐 때까지 기다렸다가 띄운다
+  if (isAsking()) {
+    setTimeout(showAccountStale, 500);
+    return;
+  }
+  staleShown = true;
+  void showNotice(
+    '다른 곳에서 이 계정을 쓰고 있다',
+    [
+      '다른 기기나 다른 탭에서 이 계정의 기록이 바뀌었다.',
+      '서로 덮어써서 진행이 사라지거나 물건이 겹치지 않도록, 이 화면의 진행은 더 저장하지 않는다.',
+      '다시 불러오면 최신 기록으로 이어서 할 수 있다.',
+    ],
+    '다시 불러오기',
+  ).then(() => window.location.reload());
+}
 let onlineStatus: OnlineStatus = 'loading';
 let listings: Listing[] = [];
 let myListings: Listing[] = [];
@@ -5393,7 +5435,10 @@ function autoSettle(): void {
 }
 
 function startOnline(): void {
-  setProfileSaveHook((p) => api?.pushProfile(p));
+  // 다른 곳에서 계정 기록이 바뀐 뒤에는 이 화면 기록을 올리지 않는다
+  setProfileSaveHook((p) => {
+    if (!accountStale) api?.pushProfile(p);
+  });
   import('./online/online')
     .then((m) =>
       m.initOnline({
@@ -5417,13 +5462,18 @@ function startOnline(): void {
             if (acc === null) state.dungeonTheme = 'dungeon';
           }
         },
-        onServerProfile(p) {
+        onServerProfile(p, behind) {
           const localNick = cleanNickname(profile.nickname);
           if (p !== null && trainingCtx?.onboarding === true) {
             settings.onboardingDone = true;
             saveSettings();
             closeClassTutorial();
             finishTraining(false);
+          }
+          if (p !== null && behind && !isLobby()) {
+            // 판 도중인데 이 기기 기록이 서버보다 옛것이다: 올리면 다른 기기에서 한 진행을 덮어쓴다
+            showAccountStale();
+            return;
           }
           if (p === null || !isLobby()) {
             // 계정에 저장본이 없거나 판 도중이면 지금 기기의 기록을 올린다
@@ -5456,6 +5506,9 @@ function startOnline(): void {
         onTrades(list) {
           trades = list;
           autoSettle();
+        },
+        onStale() {
+          showAccountStale();
         },
         onMyListings(list) {
           myListings = list;
@@ -6436,8 +6489,31 @@ interface GuestRun {
   stashLeft: Item[];
   deadline: number;
   lastDir: Dir | null;
+  /** 방장에게서 마지막으로 무언가 받은 시각 */
+  lastMsgAt: number;
 }
 let guest: GuestRun | null = null;
+
+/** 방장이 이만큼 아무것도 보내지 않으면 방장 쪽이 멈춘 것으로 본다 */
+const HOST_SILENT_MS = 45000;
+/** 내 쪽 연결 문제(오프라인·앱 전환·통신망 바뀜)가 보인 뒤 이 시간 안에 끊기면 내 쪽 끊김으로 본다 */
+const MY_TROUBLE_WINDOW_MS = 30000;
+/** 내 쪽 연결 문제가 마지막으로 보인 시각 */
+let myNetTroubleAt = -Infinity;
+const markMyNetTrouble = (): void => {
+  myNetTroubleAt = performance.now();
+};
+window.addEventListener('offline', markMyNetTrouble);
+window.addEventListener('online', markMyNetTrouble);
+// 화면을 내렸다가 돌아온 때도 (휴대폰은 앱을 내리면 연결이 끊기기 쉽다)
+document.addEventListener('visibilitychange', markMyNetTrouble);
+// 와이파이↔데이터처럼 통신망이 바뀐 때 (지원하는 브라우저만)
+(navigator as unknown as { connection?: EventTarget }).connection?.addEventListener?.('change', markMyNetTrouble);
+
+/** 지금 끊기면 내 쪽 문제로 볼까 */
+function myNetTroubled(): boolean {
+  return document.hidden || navigator.onLine === false || performance.now() - myNetTroubleAt < MY_TROUBLE_WINDOW_MS;
+}
 
 function randId(): string {
   return Math.random().toString(36).slice(2, 10);
@@ -6485,7 +6561,7 @@ function syncLink(): void {
       onFail: (_uid, why) => {
         linkFails = { count: linkFails.count + 1, why };
       },
-      onClose: (uid) => (amLeader ? onGuestGone(uid) : guestAbort('방장과 연결이 끊겼다')),
+      onClose: (uid) => (amLeader ? onGuestGone(uid) : guestLinkLost()),
       onMessage: (uid, m) => (amLeader ? onGuestMsg(uid, m as GuestMsg) : onHostMsg(m as HostMsg)),
     });
   } catch {
@@ -6556,7 +6632,7 @@ function startPartyRun(paid = false): void {
   }
   const run = randId();
   host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), dirs: new Map(), watch: new Map() };
-  for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty, dungeonTheme: settings.dungeonTheme } satisfies HostMsg);
+  for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty, dungeonTheme: settings.dungeonTheme, build: __BUILD_ID__ } satisfies HostMsg);
   toast(`파티원 ${want.length}명을 기다리는 중…`, 'info');
 }
 
@@ -6630,11 +6706,14 @@ function viewOf(slot: number, cache: ViewCache): { v: ViewDelta | null; ev: Game
   const back = state.me;
   saveSlot(state);
   loadSlot(state, slot);
-  const p = P[slot];
-  const v = diffView(state, cache, { _slot: { downTicks: p.downTicks, revive: p.revive } satisfies SlotExtra });
-  const ev = state.events;
-  loadSlot(state, back);
-  return { v, ev };
+  try {
+    const p = P[slot];
+    const v = diffView(state, cache, { _slot: { downTicks: p.downTicks, revive: p.revive } satisfies SlotExtra });
+    return { v, ev: state.events };
+  } finally {
+    // 오류가 나도 보는 칸은 내 칸으로 (안 그러면 방장 화면·조작이 파티원 영웅으로 넘어간다)
+    loadSlot(state, back);
+  }
 }
 
 /** 관전할 수 있는 칸 (except 제외, from 다음부터 차례로) */
@@ -6678,13 +6757,16 @@ function hostTick(cmd: Cmd): void {
       const back = state.me;
       saveSlot(state);
       loadSlot(state, watchSlot);
-      for (const ev of P[watchSlot].events) {
-        if (ev.fx !== undefined) {
-          watchFx.push({ ...ev.fx, born: performance.now() });
-          spawnCombatVfx(state, ev.fx, false);
+      try {
+        for (const ev of P[watchSlot].events) {
+          if (ev.fx !== undefined) {
+            watchFx.push({ ...ev.fx, born: performance.now() });
+            spawnCombatVfx(state, ev.fx, false);
+          }
         }
+      } finally {
+        loadSlot(state, back);
       }
-      loadSlot(state, back);
     }
   }
   for (const [uid, slot] of h.slots) {
@@ -6727,6 +6809,12 @@ function onGuestMsg(uid: string, m: GuestMsg): void {
     case 'join':
       if (host.stage === 'prep' && m.run === host.run && host.waiting.has(uid)) {
         host.waiting.delete(uid);
+        // 게임 버전이 다르면 sim이 달라 함께 돌릴 수 없다
+        if (m.build !== __BUILD_ID__) {
+          link?.send(uid, { t: 'cancel', why: '게임 버전이 다르다 (새로고침 필요)' } satisfies HostMsg);
+          toast(`${partyName(uid)}: 게임 버전이 달라 함께 들어가지 못했다 (새로고침 필요)`, 'err');
+          return;
+        }
         host.joins.set(uid, m);
       } else link?.send(uid, { t: 'cancel', why: '이미 출발했다' } satisfies HostMsg);
       return;
@@ -6735,16 +6823,19 @@ function onGuestMsg(uid: string, m: GuestMsg): void {
       return;
     case 'cmd': {
       if (slot === undefined) return;
+      // 모양이 틀린 입력은 버린다 (그대로 넣으면 방장 판이 오류로 멈출 수 있다)
+      const c = cleanGuestCmd(m.c);
+      if (c === null) return;
       const q = host.queues.get(slot) ?? [];
       if (q.length >= 20) return;
       // 판정 결과는 다른 입력보다 먼저
-      if (m.c.kind === 'check') q.unshift(m.c);
-      else q.push(m.c);
+      if (c.kind === 'check') q.unshift(c);
+      else q.push(c);
       host.queues.set(slot, q);
       return;
     }
     case 'dir':
-      if (slot !== undefined) host.dirs.set(slot, m.d ?? null);
+      if (slot !== undefined) host.dirs.set(slot, cleanDir(m.d));
       return;
     case 'leave':
       onGuestGone(uid);
@@ -6797,10 +6888,11 @@ function matesStillIn(): number {
 
 function onHostMsg(m: HostMsg): void {
   if (typeof m !== 'object' || m === null) return;
+  if (guest !== null) guest.lastMsgAt = performance.now();
   switch (m.t) {
     case 'prep': {
       const pt: DungeonTheme = m.dungeonTheme === 'castle' || m.dungeonTheme === 'inferno' ? m.dungeonTheme : 'dungeon';
-      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', pt);
+      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', pt, typeof m.build === 'string' ? m.build : '');
       return;
     }
     case 'diff': {
@@ -6937,33 +7029,37 @@ function drawWatch(now: number): void {
     ws = gWatch.state;
     name = gWatch.name;
   }
-  if (ws === null) {
-    drawBackdrop(ctx, cssW, cssH);
-    txt(ctx, '파티원 화면을 받는 중…', cssW / 2, cssH / 2, 18, TH.gold, { align: 'center', bold: true, title: true, shadow: true });
-  } else {
-    const simMs = ws.tick * TICK_MS + acc + (performance.now() - lastFrame);
-    if (ws.encounter !== null && ws.phase === 'combat') {
-      drawCombat(ctx, cssW, cssH, ws, { simMs, realMs: now, popups: [], beatGrades: [], fx: watchFx, pressed: null });
-      drawSlash(ctx, now);
+  try {
+    if (ws === null) {
+      drawBackdrop(ctx, cssW, cssH);
+      txt(ctx, '파티원 화면을 받는 중…', cssW / 2, cssH / 2, 18, TH.gold, { align: 'center', bold: true, title: true, shadow: true });
     } else {
-      drawExplore(ctx, cssW, cssH, ws, { seed: ws.seed, realMs: now, hurtAt: -99999, healAt: -99999, padDir: null, spectating: true });
+      const simMs = ws.tick * TICK_MS + acc + (performance.now() - lastFrame);
+      if (ws.encounter !== null && ws.phase === 'combat') {
+        drawCombat(ctx, cssW, cssH, ws, { simMs, realMs: now, popups: [], beatGrades: [], fx: watchFx, pressed: null });
+        drawSlash(ctx, now);
+      } else {
+        drawExplore(ctx, cssW, cssH, ws, { seed: ws.seed, realMs: now, hurtAt: -99999, healAt: -99999, padDir: null, spectating: true });
+      }
+      const h = ws.hero;
+      drawWatchBar(ctx, cssW, cssH, {
+        name,
+        hp: h.hp,
+        maxHp: h.maxHp,
+        status: ws.phase === 'downed' ? '쓰러짐' : ws.phase === 'combat' ? '전투 중' : ws.extract !== null ? '탈출 중' : '',
+        many: hostView && matesStillIn() > 1,
+        host: host !== null,
+        now,
+      });
     }
-    const h = ws.hero;
-    drawWatchBar(ctx, cssW, cssH, {
-      name,
-      hp: h.hp,
-      maxHp: h.maxHp,
-      status: ws.phase === 'downed' ? '쓰러짐' : ws.phase === 'combat' ? '전투 중' : ws.extract !== null ? '탈출 중' : '',
-      many: hostView && matesStillIn() > 1,
-      host: host !== null,
-      now,
-    });
+  } finally {
+    // 그리다 오류가 나도 보는 칸은 내 칸으로 되돌린다
+    if (hostView) loadSlot(state, me);
   }
-  if (hostView) loadSlot(state, me);
 }
 
 /** 방장이 입장한다: 지금 장비·가방을 챙겨 들어간다 (입장과 같다) */
-function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = 'dungeon'): void {
+function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = 'dungeon', build = ''): void {
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   const p = social.party;
   if (p === null || account === null || link === null) return;
@@ -6972,6 +7068,10 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   if (p.ready[account.uid] !== true) return no('준비하지 않았다');
   if (maintenanceOn()) return no('점검 중이다');
   if (isAsking()) return no('다른 창을 보고 있다');
+  if (build !== __BUILD_ID__) {
+    toast('방장과 게임 버전이 달라 함께 들어가지 못했다 · 둘 다 새로고침해 주세요', 'err');
+    return no('게임 버전이 다르다 (새로고침 필요)');
+  }
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
     toast(bowErr, 'err');
@@ -7007,6 +7107,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   const join: GuestMsg = {
     t: 'join',
     run,
+    build: __BUILD_ID__,
     name: account.name,
     classId: state.hero.classId,
     perks: state.hero.perks,
@@ -7016,7 +7117,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     bag: state.bag.map((e) => e.item),
     pocket: state.pocket.map((e) => e.item),
   };
-  guest = { run, stage: 'joining', leader: p.leader, preRun, preGoldSinks, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastDir: null };
+  guest = { run, stage: 'joining', leader: p.leader, preRun, preGoldSinks, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastDir: null, lastMsgAt: performance.now() };
   profile = onEnter(profile, state);
   if (fee > 0) {
     profile = { ...profile, gold: profile.gold - fee };
@@ -7099,6 +7200,12 @@ function guestFrame(now: number): void {
   }
   acc = Math.min(acc, TICK_MS * 2);
   if (guest.stage !== 'run' || link === null) return;
+  // 방장이 오래 아무것도 보내지 않는다 (방장 앱이 멈췄거나 꺼졌다): 내 쪽 문제가 아니면 판을 접고 돌려받는다
+  if (now - guest.lastMsgAt > HOST_SILENT_MS && !myNetTroubled()) {
+    link.send(guest.leader, { t: 'leave' } satisfies GuestMsg);
+    guestAbort('방장이 응답하지 않는다');
+    return;
+  }
   while (pending.length > 0) {
     const c = pending.shift() as Exclude<Cmd, null>;
     link.send(guest.leader, { t: 'cmd', c } satisfies GuestMsg);
@@ -7110,7 +7217,39 @@ function guestFrame(now: number): void {
   }
 }
 
-/** 파티원: 판이 취소됐다 (방장이 나감·연결 끊김). 이미 끝난 판이면 결과는 그대로 */
+/**
+ * 파티원: 방장과 연결이 끊겼다.
+ * 판 도중 내 쪽 문제(오프라인·앱 전환·통신망 바뀜)로 보이면 사망과 같다 (판은 방장 기기에 있다).
+ * 그 밖에는 방장 쪽 문제로 보고 들고 간 것을 돌려받는다.
+ */
+function guestLinkLost(): void {
+  if (guest === null) return;
+  if (guest.stage === 'run' && myNetTroubled()) {
+    guestDropDead();
+    return;
+  }
+  guestAbort(guest.stage === 'run' ? '방장 쪽 연결이 끊겼다' : '방장과 연결이 끊겼다');
+}
+
+/** 파티원: 내 쪽 연결이 끊겨 사망으로 처리한다 (들고 간 것과 주운 것을 잃는다) */
+function guestDropDead(): void {
+  const g = guest;
+  if (g === null || g.stage !== 'run') return;
+  gWatch = { on: false, state: null, name: '' };
+  watchFx = [];
+  state.encounter = null;
+  state.extract = null;
+  state.hero.hp = 0;
+  state.phase = 'dead';
+  state.endReason = '연결 끊김';
+  setGuestDown(0, 0);
+  resetCombatUiState();
+  finalizeRun();
+  guest = null;
+  toast('내 쪽 연결이 끊겨 사망으로 처리됐다 · 들고 간 것을 잃었다', 'err');
+}
+
+/** 파티원: 판이 취소됐다 (방장이 나감·방장 쪽 연결 끊김). 이미 끝난 판이면 결과는 그대로 */
 function guestAbort(msg: string): void {
   if (guest === null) return;
   const g = guest;
@@ -7186,8 +7325,19 @@ window.addEventListener('blur', () => {
   pointerUp(true);
 });
 
+// 방장이 창을 닫으면 남은 파티원에게 알린다 (방장이 나간 것이므로 파티원은 들고 간 것을 돌려받는다)
+window.addEventListener('pagehide', () => {
+  if (host === null || link === null) return;
+  if (host.stage === 'prep') {
+    for (const u of [...host.waiting, ...host.joins.keys()]) link.send(u, { t: 'cancel', why: '방장이 창을 닫았다' } satisfies HostMsg);
+    return;
+  }
+  for (const uid of host.slots.keys()) link.send(uid, { t: 'end', why: '방장이 창을 닫았다' } satisfies HostMsg);
+});
+
 // 판 도중에 창을 닫으려 하면 브라우저가 한 번 더 묻는다 (혼자: 사망과 같음 / 방장: 미궁이 닫힘 · 훈련장·결투장 제외)
 window.addEventListener('beforeunload', (e) => {
+  if (accountStale) return; // 이미 저장하지 않는 화면: 다시 불러오기를 막지 않는다
   const inRun = !isLobby() && !finalized && duelCtx === null && trainingCtx === null;
   if (inRun || (host !== null && matesStillIn() > 0)) {
     e.preventDefault();
