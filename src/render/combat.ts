@@ -4,7 +4,7 @@ import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLF
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
 import { BACKSTEP_CD_TICKS, GAUGE_MAX, GROGGY_SLASH_POWER_PCT, RANGER_AIM_MAX_PCT, TICK_MS } from '../sim/constants';
-import { canEmergencyBackstep, currentWeapon, effectiveCd, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, isPatternImminent, nextMonsterIntent, rangedDistPct, retreatChance, type EnemyIntent } from '../sim/combat';
+import { canEmergencyBackstep, currentWeapon, effectiveCd, equippedClassSkill, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, isPatternImminent, nextMonsterIntent, rangedDistPct, retreatChance, type EnemyIntent } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type DungeonTheme, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount, rangerMissingBow } from '../sim/inventory';
@@ -25,6 +25,13 @@ import { drawMeleeDefenseOverlay, isMeleePatternDefense, type MeleeDefenseState 
 import { drawTrainingDummy } from './tutorial';
 import { drawSpellCircle, resolveSpellAction, SPELL_RUNE_GLYPH, type SpellGuideView } from './spellCircle';
 import { fit, meter, pressFx, roundRect, wrap } from './theme';
+import { drawSpellStrip } from './scrollbook';
+
+/** 마법사 주문 쿨타임 줄 자리: 오른쪽 장비(무기 교체·물약) 칸 바로 위 */
+function combatSpellStrip(L: CombatLayout): { right: number; bottom: number; size: number } {
+  const top = UI.compact ? Math.min(L.potion.y, L.axe.y) : L.retreat.y;
+  return { right: L.swap.x + L.swap.w, bottom: top - 6 * L.s, size: UI.compact ? 24 : Math.round(Math.max(24, Math.min(32, L.retreat.h * 0.8))) };
+}
 
 export interface Popup {
   text: string;
@@ -195,7 +202,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawResultBanner(ctx, L, state, view);
   drawDamageNumbers(ctx, L, h, enc, view);
-  drawPopups(ctx, L, w, leaderMon, view);
+  drawPopups(ctx, L, w, leaderMon, view, state.hero.classId === 'mage' ? combatSpellStrip(L).size + 6 * L.s : 0);
   if (heroAge < 320) drawHurtVignette(ctx, w, h, (1 - heroAge / 320) * 0.45);
   ctx.restore();
 }
@@ -1443,7 +1450,7 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   const info = heroActionInfo(state, enc);
   const ready = heroReady(h);
   const pulse = 0.55 + 0.45 * Math.sin(view.realMs / 120);
-  const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
+  const cs = [equippedClassSkill(h, 0), equippedClassSkill(h, 1)];
   const cdOf = (id: (typeof cs)[number] | undefined): { cd: number; max: number } | undefined => (id === undefined ? undefined : { cd: h.skillCds[id], max: effectiveCd(h, id) });
   const cds: Partial<Record<HeroAction, { cd: number; max: number }>> = {
     classSkill: cdOf(cs[0]),
@@ -1454,10 +1461,13 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   const guidedAct = isMageMagic && ready ? resolveSpellAction(state, view.spellGuide?.selectedAction ?? null) : null;
   const meleeAct = !isMageMagic && ready ? resolveMeleeAttackAction(state, view.meleeAttackAction ?? null) : null;
 
+  // 마법사: '직업 2' 칸은 스크롤북 휠을 여는 버튼 (전투 행동이 아니라 늘 누를 수 있게 그린다)
+  const mageBook = h.classId === 'mage';
   actionOrder(h).forEach((act, i) => {
     const r = L.actions[i];
-    const a = info[act];
-    const usable = ready && a.ok;
+    const isBook = mageBook && act === 'classSkill2';
+    const a = isBook ? { label: '스크롤북', ok: true, note: UI.touch ? '눌러서 주문 고르기' : 'Q·E 누르고 있기' } : info[act];
+    const usable = ready && a.ok && !isBook;
     const isGuided = isMageMagic && usable && guidedAct === act;
     const isMeleeSel = !isMageMagic && usable && meleeAct === act;
     const borderCol = isGuided
@@ -1517,7 +1527,8 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     if (!a.ok) ctx.globalAlpha = 0.5;
     const tagMaxPx = Math.max(8, Math.floor(r.h * 0.19));
     const runeGlyph = isMageMagic && (act === 'basic' || act === 'classSkill' || act === 'weaponSkill' || act === 'classSkill2') ? `${SPELL_RUNE_GLYPH[act]} ` : '';
-    text(ctx, `${runeGlyph}${TAG[act]}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff2aa' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
+    const tag = mageBook && act === 'classSkill' ? '주문' : TAG[act];
+    text(ctx, `${runeGlyph}${tag}`, r.x + 5 * s, r.y + 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff2aa' : usable ? '#ffe9a8' : '#b0a283', 'left', true, 'top', tagMaxPx);
     const parts = a.label.split(' ');
     const fs = (UI.compact ? 13 : 12) * s;
     const nameMaxPx = Math.max(9, Math.floor(r.h * (parts.length > 1 ? 0.21 : 0.26)));
@@ -1537,7 +1548,7 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
     const cd = cds[act];
     if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);
     pressFx(ctx, r);
-    if (!UI.touch) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 3 * s, 9 * s, '#b0a283', 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.19)));
+    if (!UI.touch && !isBook) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 3 * s, 9 * s, '#b0a283', 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.19)));
     if (view.pressed !== null && view.pressed.index === i) {
       const age = view.realMs - view.pressed.at;
       if (age < 220) {
@@ -1546,6 +1557,11 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
       }
     }
   });
+  // 마법사 스크롤북: 오른쪽 장비·물약 칸 위에 주문 쿨타임 줄
+  if (mageBook) {
+    const sp = combatSpellStrip(L);
+    drawSpellStrip(ctx, state, sp.right, sp.bottom, sp.size, 'right');
+  }
   const c = activeCheck(state);
   if (c !== null) {
     const nextT = c.type === 'multi' ? (beatTimesMs(c)[view.beatGrades.length] ?? c.impactTick * TICK_MS) : c.impactTick * TICK_MS;
@@ -2757,7 +2773,7 @@ function drawCheckEdge(ctx: CanvasRenderingContext2D, w: number, h: number, stat
   ctx.restore();
 }
 
-function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, leader: Monster | undefined, view: CombatView): void {
+function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, leader: Monster | undefined, view: CombatView, reserveBottom = 0): void {
   const active = view.popups.filter((p) => p.until > view.realMs);
   if (active.length === 0) return;
   const s = L.s;
@@ -2776,7 +2792,8 @@ function drawPopups(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, l
     const rGap = 5 * s;
     curY += rPad * 2 + headH + raidAllies.length * rowH + (raidAllies.length - 1) * rGap + 6 * s;
   }
-  const botLimit = (UI.compact ? L.potion.y : L.retreat.y) - 6 * s;
+  // reserveBottom: 마법사 주문 쿨타임 줄 자리
+  const botLimit = (UI.compact ? L.potion.y : L.retreat.y) - 6 * s - reserveBottom;
   const shown = active.slice(-3).reverse();
   const titleFs = (UI.compact ? 12.5 : 13.5) * s;
   const titleMax = Math.max(10, Math.floor((UI.compact ? 14 : 16) * s));

@@ -49,6 +49,8 @@ export type Cmd =
   /** 던전 내 고블린 상인 구매 · 닫기 */
   | { kind: 'goblinBuy'; offerId: number }
   | { kind: 'goblinClose' }
+  /** 마법사 스크롤북: 등록한 주문 중 index번째를 고른다 (탐험·전투 모두) */
+  | { kind: 'selectSpell'; index: number }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
@@ -388,8 +390,13 @@ export interface Hero {
   comboMarks?: number;
   /** 도적 연막 은신 활성 여부 (다음 적 기본 공격 1회 자동 회피) */
   rogueEvade?: boolean;
-  /** 들고 간 직업 스킬 (최대 2개, 첫째가 '직업' 버튼, 둘째가 '직업 2' 버튼) */
+  /**
+   * 들고 간 직업 스킬. 마법사가 아니면 최대 2개(첫째가 '직업' 버튼, 둘째가 '직업 2' 버튼).
+   * 마법사는 스크롤북에 등록한 주문(최대 SCROLLBOOK_SLOTS개)이고, spellSel번째가 '직업' 버튼으로 나간다
+   */
   classSkills: SkillId[];
+  /** 마법사 스크롤북에서 고른 주문 번호 (없으면 0) */
+  spellSel?: number;
   /** 은신처·훈련 스킬 보너스 (판 밖에서 계산해 넣는다) */
   camp: CampBonus;
   /** 이번 판에 쌓은 훈련 스킬 경험치 */

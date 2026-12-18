@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 // 전직업 퍽 50종 다크 판타지 손그림 아이콘 로더 (public/assets/perks/<perkId>.webp).
-import { assetUrl } from './assetUrl';
+import { assetUrl, hasAsset } from './assetUrl';
 import type { Rect } from './layout';
 import { roundRect } from './theme';
 
@@ -49,7 +49,7 @@ export const CLASS_PERK_ICON_IDS: readonly string[] = [
   'mg_mana_veil',
   'mg_elemental',
   'mg_flow',
-  'mg_insight',
+  'mg_spell_compress',
   'mg_pierce',
   'mg_counter_cd',
   'mg_blink',
@@ -72,7 +72,7 @@ export function perkIconUrl(id: string): string {
 }
 
 function loadOne(id: string): Entry | null {
-  if (!PERK_ICON_SET.has(id)) return null;
+  if (!PERK_ICON_SET.has(id) || !hasAsset(`perks/${id}.webp`)) return null;
   const existing = entries.get(id);
   if (existing !== undefined) return existing;
   if (typeof Image === 'undefined') return null;

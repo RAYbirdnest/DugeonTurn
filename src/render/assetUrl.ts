@@ -6,6 +6,11 @@
 // define 값은 쓰는 자리마다 통째로 들어가므로 한 번만 꺼내 둔다 (부를 때마다 큰 객체를 새로 만들지 않게)
 const HASH: Record<string, string> = __ASSET_HASH__;
 
+/** 빌드 때 public/assets에 있던 파일인가 (그림이 아직 없으면 받으러 가지 않게) */
+export function hasAsset(path: string): boolean {
+  return Object.prototype.hasOwnProperty.call(HASH, path);
+}
+
 /** path: assets/ 아래 경로 (예: 'monsters/goblin.webp') */
 export function assetUrl(path: string): string {
   const v = Object.prototype.hasOwnProperty.call(HASH, path) ? HASH[path] : __BUILD_ID__;

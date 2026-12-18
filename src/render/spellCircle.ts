@@ -3,7 +3,7 @@
 // 마우스·손가락을 누른 채 1번부터 마지막 노드까지 스윽 이으면 노드가 차례로 점화되고,
 // 마지막 노드에 닿는 즉시 과충전 마법이 폭발한다! (하단 버튼 1클릭=스킬 전환 · 재클릭/단축키=85% 즉시 시전)
 import { activeCheck } from '../judge';
-import { currentWeapon, heroActionInfo, heroReady } from '../sim/combat';
+import { currentWeapon, equippedClassSkill, heroActionInfo, heroReady } from '../sim/combat';
 import { CLASSES, SKILLS, type SkillId } from '../sim/data';
 import type { GameState, HeroAction } from '../sim/types';
 import { combatLayout, FONT, fontPx, UI, type CombatLayout } from './layout';
@@ -85,6 +85,10 @@ function themeOfSkill(id: SkillId | null): { theme: SpellTheme; color: string; c
       return { theme: 'lightning', color: '#b8e8ff', core: '#ffffff' };
     case 'arcaneShield':
       return { theme: 'shield', color: '#6ee2ff', core: '#d8f8ff' };
+    case 'timeWarp':
+      return { theme: 'shield', color: '#ffd27a', core: '#fff6d8' };
+    case 'manaDrain':
+      return { theme: 'arcane', color: '#c58aff', core: '#f2e2ff' };
     default:
       return { theme: 'arcane', color: '#72c8ff', core: '#e6f6ff' };
   }
@@ -195,10 +199,9 @@ export function activeConstellation(w: number, h: number, state: GameState, sele
   const act = resolveSpellAction(state, selected);
   if (act === null) return null;
   const hero = state.hero;
-  const cs = hero.classSkills ?? [CLASSES[hero.classId].classSkill];
   let skillId: SkillId | null = null;
-  if (act === 'classSkill') skillId = cs[0] ?? CLASSES[hero.classId].classSkill;
-  else if (act === 'classSkill2') skillId = cs[1] ?? null;
+  if (act === 'classSkill') skillId = equippedClassSkill(hero, 0) ?? CLASSES[hero.classId].classSkill;
+  else if (act === 'classSkill2') skillId = equippedClassSkill(hero, 1) ?? null;
   else if (act === 'weaponSkill') skillId = currentWeapon(hero).skill;
 
   const th = themeOfSkill(skillId);

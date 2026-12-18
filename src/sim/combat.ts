@@ -94,6 +94,7 @@ import {
 import {
   CHECK_LABEL,
   CLASS_SKILL_LEVELS,
+  CLASS_SKILLS,
   CLASSES,
   DEBUFF_LABEL,
   DMG_COLOR,
@@ -149,7 +150,32 @@ function powerBonusOf(h: Hero, dmgType: DmgType): number {
 
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
 export function effectiveCd(h: Hero, id: SkillId): number {
-  return Math.max(1, pct(SKILLS[id].cd, 100 - h.derived.cdrPct));
+  const spell = h.classId === 'mage' && CLASS_SKILLS.mage.includes(id) ? (h.mods?.spellCdrPct ?? 0) : 0;
+  return Math.max(1, pct(SKILLS[id].cd, Math.max(10, 100 - h.derived.cdrPct - spell)));
+}
+
+/**
+ * '직업'(which 0) · '직업 2'(which 1) 버튼에 나가는 스킬.
+ * 마법사는 스크롤북에서 고른 주문 하나가 '직업' 버튼이고 '직업 2'는 없다.
+ */
+export function equippedClassSkill(h: Hero, which: 0 | 1): SkillId | undefined {
+  const cs = h.classSkills ?? [];
+  if (h.classId === 'mage') {
+    if (which === 1) return undefined;
+    const sel = h.spellSel ?? 0;
+    return cs[sel >= 0 && sel < cs.length ? sel : 0] ?? CLASSES.mage.classSkill;
+  }
+  return which === 0 ? (cs[0] ?? CLASSES[h.classId].classSkill) : cs[1];
+}
+
+/** 마법사 스크롤북에서 주문을 고른다 (등록한 칸만) */
+export function selectSpell(state: GameState, index: number): void {
+  const h = state.hero;
+  if (h.classId !== 'mage') return;
+  if (!Number.isInteger(index) || index < 0 || index >= (h.classSkills?.length ?? 0)) return;
+  if ((h.spellSel ?? 0) === index) return;
+  h.spellSel = index;
+  log(state, 'info', `스크롤북: ${SKILLS[h.classSkills[index]].name} 준비`);
 }
 
 /** 몬스터가 내 공격을 받아칠 확률 (재주·장비 코스트로 감소) */
@@ -287,9 +313,14 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const parts = skillCoefParts(id);
     return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
   };
-  const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
+  const cs0 = equippedClassSkill(h, 0) ?? CLASSES[h.classId].classSkill;
+  const cs1 = equippedClassSkill(h, 1);
   const classSkill2: ActionInfo =
-    cs[1] !== undefined ? skill(cs[1], true) : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+    cs1 !== undefined
+      ? skill(cs1, true)
+      : h.classId === 'mage'
+        ? { label: '스크롤북', ok: false, note: 'Q·E로 주문 고르기' }
+        : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
   // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
@@ -314,7 +345,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const locked = (a: ActionInfo): ActionInfo => ({ label: a.label, ok: false, note: '활 장착 필요' });
     return {
       basic: locked(basic),
-      classSkill: locked(skill(cs[0] ?? CLASSES[h.classId].classSkill, true)),
+      classSkill: locked(skill(cs0, true)),
       classSkill2: locked(classSkill2),
       weaponSkill: locked(skill(w.skill, false)),
       approach,
@@ -322,7 +353,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       move,
     };
   }
-  return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
+  return { basic, classSkill: skill(cs0, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
 export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
@@ -757,6 +788,9 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
 function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   if (cmd === null) return;
   switch (cmd.kind) {
+    case 'selectSpell':
+      selectSpell(state, cmd.index);
+      return;
     case 'check': {
       const c = enc.checks.find((x) => x.id === cmd.id);
       if (c !== undefined && c.grade === null) {
@@ -934,6 +968,7 @@ function spellVfxOf(id: SkillId | null): CombatFx['spellVfx'] {
     case 'chainLightning':
       return 'lightning';
     case 'arcaneShield':
+    case 'timeWarp':
       return 'shield';
     case 'meteor':
       return 'meteor';
@@ -1097,8 +1132,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
     case 'classSkill':
     case 'classSkill2':
     case 'weaponSkill': {
-      const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
-      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? (cs[0] ?? CLASSES[h.classId].classSkill) : cs[1];
+      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? (equippedClassSkill(h, 0) ?? CLASSES[h.classId].classSkill) : equippedClassSkill(h, 1);
       if (id === undefined) return;
       if (h.skillCds[id] > 0) {
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
@@ -1354,9 +1388,11 @@ function useHeroSkill(
   const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
   const effPowerPct = pct(pct(pct(s.powerPct, mult), distMult), castMult);
   const vampCap = hits > 1 ? { left: Math.max(1, pct(h.maxHp, 18)) } : undefined;
+  const drainFrom = first.hp;
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
-    heroStrike(state, enc, target, w.damage, effPowerPct, s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
+    const hitPoise = i === hits - 1 && s.lastHitPoise !== undefined ? s.lastHitPoise : s.poise;
+    heroStrike(state, enc, target, w.damage, effPowerPct, hitPoise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
       extraPct: extra,
       pierceGuard: meleePierce || artFx.pierceGuard || s.pierceGuard === true || rune?.grade === 'perfect',
       opener: i === 0 && opener,
@@ -1365,8 +1401,18 @@ function useHeroSkill(
       dmgType,
       vampCap,
     });
-    if (!inCombat(state)) return;
+    if (!inCombat(state)) break;
   }
+  // 마력 흡수: 선두에게 준 피해의 %만큼 체력 회복 (상대가 쓰러져 싸움이 끝나도 회복은 받는다)
+  if ((s.drainPct ?? 0) > 0 && h.hp > 0 && h.hp < h.maxHp) {
+    const dealt = Math.max(0, drainFrom - Math.max(0, first.hp));
+    const amt = Math.min(h.maxHp - h.hp, pct(dealt, s.drainPct ?? 0));
+    if (amt > 0) {
+      h.hp += amt;
+      log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name, magic: true } });
+    }
+  }
+  if (!inCombat(state)) return;
   if (barbFrenzyBurst) {
     if (first.alive) debuffMonster(state, first, { kind: 'bleed', ticks: 40, power: 4 });
     h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, Math.floor(GAUGE_MAX / 2)));
@@ -1425,6 +1471,11 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
     log(state, 'item', `${s.name}: 보호막 +${amt} (총 ${h.shield})`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: `${s.name} 보호막`, magic: true } });
   }
   if (s.nextCrit === true) h.nextCrit = true;
+  if ((s.cdCutTicks ?? 0) > 0) {
+    const cut = s.cdCutTicks ?? 0;
+    for (const id of h.classSkills ?? []) if (SKILLS[id] !== s && h.skillCds[id] > 0) h.skillCds[id] = Math.max(0, h.skillCds[id] - cut);
+    log(state, 'perk', `${s.name}: 다른 주문 쿨타임 -${(cut * TICK_MS) / 1000}초`);
+  }
   if ((s.gaugeRefundPct ?? 0) > 0) h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, s.gaugeRefundPct ?? 0)));
   if (perfectRune && (h.mods?.castRefundPct ?? 0) > 0) {
     h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, h.mods.castRefundPct)));

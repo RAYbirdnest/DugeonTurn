@@ -11,7 +11,7 @@ import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from '.
 import { capGuestXpGain } from './guestPolicy';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, studyXpPct, trainingPct, type HideoutState } from './hideout';
-import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, type SkillId } from './sim/data';
+import { CLASS_SKILLS, CLASSES, classSkillLevel, classSkillSlots, type SkillId } from './sim/data';
 import { TRAIN_KEYS } from './sim/camp';
 import type { TrainKey } from './sim/types';
 import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
@@ -281,15 +281,16 @@ export function withPerks(p: Profile, cls: ClassId, perks: readonly string[]): P
   return { ...p, progress: { ...p.progress, [cls]: { ...cur, perks: validPerks(cls, levelOf(cur.xp).level, perks) } } };
 }
 
-/** 열린 직업 스킬만, 최대 2개 (없으면 첫 스킬) */
+/** 열린 직업 스킬만, 최대 2개 · 마법사는 스크롤북 칸 수만큼 (없으면 첫 스킬) */
 export function validSkills(cls: ClassId, level: number, ids: readonly unknown[]): SkillId[] {
   const pool = CLASS_SKILLS[cls];
+  const max = classSkillSlots(cls);
   const out: SkillId[] = [];
   for (const id of ids) {
     if (typeof id !== 'string' || out.includes(id as SkillId)) continue;
     const i = pool.indexOf(id as SkillId);
-    if (i < 0 || (CLASS_SKILL_LEVELS[i] ?? 99) > level) continue;
-    if (out.length >= 2) break;
+    if (i < 0 || classSkillLevel(cls, i) > level) continue;
+    if (out.length >= max) break;
     out.push(id as SkillId);
   }
   if (out.length === 0) out.push(CLASSES[cls].classSkill);
