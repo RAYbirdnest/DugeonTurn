@@ -11,6 +11,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '0.93',
+    date: '2026-12-18',
+    title: '최적화 2차: 고주사율 휴대폰 발열·배터리 줄이기',
+    items: [
+      '120Hz·144Hz 같은 고주사율 휴대폰에서 화면을 초당 60번까지만 그린다. 그리는 일이 절반으로 줄어 발열과 배터리 소모가 줄어든다',
+      '판정은 실제 누른 시각으로 재므로 정확도는 그대로다',
+    ],
+  },
+  {
     version: '0.92',
     date: '2026-12-18',
     title: '최적화 1차: 첫 로딩 줄이기 · 업데이트 뒤 그림 다시 받지 않기',
