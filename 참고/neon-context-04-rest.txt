@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 62cab27 (v0.90). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 6219줄
+# neon-context-04-rest.txt · 코드 기준 커밋 30fee9a (v0.90). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 24개 · 6219줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -5553,7 +5553,7 @@ export interface Profile {
 /** 닉네임 정리: 앞뒤 공백 제거, '@' 포함(이메일) 차단, 2~12자. 조건에 안 맞으면 빈 문자열 */
 export function cleanNickname(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const s = raw.replace(/[ -]/g, '').replace(/\s+/g, ' ').trim();
+  const s = raw.replace(/[\u0000-\u001F\u007F]/g, '').replace(/\s+/g, ' ').trim();
   if (s.includes('@') || s.length < 2) return '';
   return s.slice(0, 12).trim();
 }
