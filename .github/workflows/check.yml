@@ -1,10 +1,10 @@
-# neon-* 브랜치에 올릴 때마다 자동 점검한다 (muse는 git·npm을 못 쓰므로 여기서 대신 한다)
+# neon-*(Gemini)·claude-*(Claude) 브랜치에 올릴 때마다 자동 점검한다 (muse는 git·npm을 못 쓰므로 여기서 대신 한다)
 # 1) typecheck  2) build  3) 손상 점검(scripts/check-diff.mjs)  4) 통과하면 코드 묶음(참고/neon-context-*.txt)을 만들어 같은 브랜치에 커밋
 name: 점검
 
 on:
   push:
-    branches: ['neon-*']
+    branches: ['neon-*', 'claude-*']
   workflow_dispatch:
 
 permissions:

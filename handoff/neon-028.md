@@ -51,7 +51,7 @@ BASE: 18c97d5
 - 못 확인:
   - 실행 환경에 Node/TypeScript가 없어 `npm run typecheck`·`npm run build`·`node scripts/check-diff.mjs` 및 실브라우저 플레이 테스트는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - **레인저 활 필수 장착 & 무기 해제 허용 (`src/sim/inventory.ts`, `src/sim/combat.ts`, `src/render/inventory.ts`, `src/main.ts`)**: 레인저(및 로비)에서 무기 슬롯 해제를 허용하고, 레인저가 활 미장착 시 던전 입장·전투 공격/스킬을 차단한다. 저장 형태(`Profile`)·파티 동기화·`firestore.rules`·난수 순서·외부 의존성 변경 없음.
 
 ## 문서에 반영한 것

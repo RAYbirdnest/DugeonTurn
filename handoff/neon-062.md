@@ -6,7 +6,7 @@ BASE: d036d6f
 
 ## 한 일
 - **아이템 상세 정보 `...` 잘림 해소 (`src/render/theme.ts`, `src/render/inventory.ts`)**:
-  - `drawLineBlock`을 자동 줄바꿈(`wrap`) + 특수 효과(`★`/`✦`/`※`)·긴 설명 전폭 배치 + 연속된 짧은 옵션 한정 2열 압축 + 폰트 크기 자동 맞춤(`startPx`~`8px`) 구조로 개편해 가방·창고·상인·경매장·골드 공방·대장간 상세창에서 긴 설명이 `...`으로 잘리지 않도록 개선했다(`wrapCache` 상한 `512`로 확장).
+  - `drawLineBlock`을 자동 줄바꿈(`wrap`) + 특수 효과(`별`/`반짝이 별`/`※`)·긴 설명 전폭 배치 + 연속된 짧은 옵션 한정 2열 압축 + 폰트 크기 자동 맞춤(`startPx`~`8px`) 구조로 개편해 가방·창고·상인·경매장·골드 공방·대장간 상세창에서 긴 설명이 `...`으로 잘리지 않도록 개선했다(`wrapCache` 상한 `512`로 확장).
   - `inventory.ts` `drawDetail`에서 긴 아이템 제목이 폭을 넘으면 단계적으로 폰트를 축소(`15→13→11.5`)해 제목 잘림을 방지했다.
 - **암시장 상자 개봉 · 재감정 · 대장간 상세 등급 중복 표기 제거 (`src/render/goldSinksUi.ts`, `src/render/hideout.ts`)**:
   - `itemTitle(it)`이 이미 `[등급]` 접두사를 포함하는데 바깥에서 `[${RARITY_LABEL[it.rarity]}]`를 한 번 더 붙이던 3곳(암시장 상자 개봉 결과 · 재감정 상세 · 대장간 정련/각인 상세)을 `itemTitle(it)` 단독 표기로 수정했다.
@@ -45,7 +45,7 @@ BASE: d036d6f
 - 못 확인:
   - 실행 환경에 Node/TypeScript가 없어 `npm run typecheck`·`npm run build`·`node scripts/check-diff.mjs` 및 실브라우저 PC/모바일 화면 테스트는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - 없음 (`src/sim/`·`Profile` 저장 형태·`src/net/sync.ts`·`firestore.rules`·외부 의존성 변경 없음).
 
 ## 문서에 반영한 것

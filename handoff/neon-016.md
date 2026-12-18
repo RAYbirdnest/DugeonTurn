@@ -33,7 +33,7 @@ BASE: f42f0aa
 - 확인: 전 수정 파일 UTF-8(BOM 없음)·LF·2칸 들여쓰기·이모지 보존, 괄호/구문 균형, import/export 심볼 일치 및 미사용 변수/인자 0건, 4장 규칙 점검(sim 순수성·난수 미변경·프로필 호환·그리기/판정 좌표 함수 `parryWidgetGeom`/`spellCircleGeom`/`activeConstellation` 공유·`shadowBlur` 미사용·메인 번들 Firebase 미포함).
 - 못 확인: 실행 환경에 Node/tsc가 없어 `npm run typecheck`·`npm run build` 및 브라우저 실플레이는 미확인 (GitHub Actions 자동 점검으로 검증).
 
-## ⚠ 위험 변경
+## 위험 변경
 - 없음 (저장 형태·파티 동기화·`firestore.rules`·난수 호출 순서 미변경. `CombatFx.spellVfx`는 연출 전용 선택 필드이며 `main.ts` 변경은 슬링 패링·진자 왕복·별자리 입력과 VFX 연결에 한정됨)
 
 ## 문서에 반영한 것

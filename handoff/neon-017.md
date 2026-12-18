@@ -45,7 +45,7 @@ BASE: 2ec9130
 - 못 확인:
   - 실행 환경에 Node.js/TypeScript가 없어 `npm run typecheck`, `npm run build`, `node scripts/check-diff.mjs` 및 실브라우저·파티 플레이는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - **파티 동기화 (`Hero.goblinOpen?`)**: `Hero`에 선택 필드 `goblinOpen?: boolean`을 추가해 `sync.ts`에서 영웅별로 자동 동기화된다(기존 `GoblinMerchant.open` 필드는 호환용으로 유지하며 `false` 고정).
 - **저장 형태(`Profile`) / `firestore.rules` / 난수 순서 / 외부 의존성**: 변경 없음.
 

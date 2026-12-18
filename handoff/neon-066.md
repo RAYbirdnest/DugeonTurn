@@ -53,7 +53,7 @@ BASE: fd95aaf
 - 못 확인:
   - 실행 환경에 Node/TypeScript가 없어 `npm run typecheck`·`npm run build`·`node scripts/check-diff.mjs` 및 실브라우저 PC/모바일 화면 테스트는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - **저장 형태 선택 필드 추가 (사전 동의 완료):** `Item` 인터페이스(`src/sim/types.ts`)에 선택 필드 `sealed?: Item | null` 1개를 추가했다. 기존 `Profile` 저장 키(`dungeonturn.profile.v1`)·`version: 3`·`src/net/sync.ts`·`firestore.rules`는 변경하지 않았으며 `cleanItem` 1단 깊이 검증으로 기존 저장본과 100% 멱등 호환된다.
 
 ## 문서에 반영한 것

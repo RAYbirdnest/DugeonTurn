@@ -50,7 +50,7 @@ BASE: 52b3721
 - 못 확인:
   - 실행 환경에 Node/TypeScript가 없어 `npm run typecheck`·`npm run build`·`node scripts/check-diff.mjs` 및 실브라우저 PC 전체화면 테스트는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - **일반 던전 드랍 테이블 & 입장 등급 검증 (`src/sim/items.ts`, `src/sim/populate.ts`, `src/sim/sites.ts`, `src/main.ts`)**: 일반 던전 최대 드랍을 `legendary`(극저확률)로 제한하고 일반 던전 입장 시 장착·가방·주머니 최대 `rare` 제한을 추가했다. 저장 형태(`Profile`)·파티 동기화·`firestore.rules`·외부 의존성 변경 없음.
 
 ## 문서에 반영한 것

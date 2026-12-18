@@ -10,7 +10,7 @@ BASE: ce68e80
   - 브라우저 `<title>`, iOS 홈 화면 앱 이름(`apple-mobile-web-app-title`), 모바일 세로 화면 안내 문구, PWA 매니페스트(`name` · `short_name` · `description` · `theme_color`/`background_color: #0b0907`)를 모두 통일했다.
   - 기존 플레이어 데이터를 보호하기 위해 `localStorage` 저장 키(`dungeonturn.profile.v1` 등)와 `Profile` 구조·Firestore 경로는 변경하지 않았다.
 - **PC · 모바일 설치용 전용 앱 아이콘 1안 제작 및 교체 (`public/icon-512.png`, `public/icon-192.png`, `public/apple-touch-icon.png`)**:
-  - 다크 판타지 유화풍의 **어두운 흑요석 방패 프레임 + 황금 해골 왕관 & 교차 검** 아이콘을 제작하고, 우측 하단 AI 반짝이 표시(✦)를 픽셀 단위로 완전 제거한 뒤 `512×512` · `192×192` · `180×180` PNG 3종으로 최적화해 교체했다(글자·워터마크·떨어진 조각 0건 확인).
+  - 다크 판타지 유화풍의 **어두운 흑요석 방패 프레임 + 황금 해골 왕관 & 교차 검** 아이콘을 제작하고, 우측 하단 AI 반짝이 표시(반짝이 별)를 픽셀 단위로 완전 제거한 뒤 `512×512` · `192×192` · `180×180` PNG 3종으로 최적화해 교체했다(글자·워터마크·떨어진 조각 0건 확인).
 - **로비 홈 타이틀 엠블럼 리디자인 (`src/render/lobby.ts`)**:
   - 로비 홈 좌상단 헤더에 신규 앱 아이콘 엠블럼(청동/금빛 테두리 프레임 · 비동기 로드 + 폴백)과 `ABYSSBORN` / `어비스 본` 공식 타이틀을 조합한 `drawBrandHeader`를 적용해 PC·모바일 모두 골드·접속자 배지와 겹치지 않게 배치했다.
 
@@ -33,13 +33,13 @@ BASE: ce68e80
 - 확인:
   - **4장 규칙 확인 결과**:
     - `src/sim/` · `Profile` 저장 키(`dungeonturn.profile.v1`)/`version: 3` · `src/net/sync.ts` · `firestore.rules`: 무변경.
-    - 앱 아이콘 3종(`512×512` · `192×192` · `180×180` PNG): 우측 하단 AI 반짝이(✦) 완전 제거(배경 밝기 일치), 글자·워터마크 없음 검증 완료.
+    - 앱 아이콘 3종(`512×512` · `192×192` · `180×180` PNG): 우측 하단 AI 반짝이(반짝이 별) 완전 제거(배경 밝기 일치), 글자·워터마크 없음 검증 완료.
     - `shadowBlur` 추가 0건, Firebase 동적 import 유지.
   - **정적 검증**: 수정 텍스트 파일 6개 + 보고서 1개 전체 UTF-8(BOM 없음)·LF(CR 0건)·깨진 글자(`U+FFFD` 0건)·이모지 감소 0건·파일 축소 경고 0건·`check-diff.mjs` 동일 기준(전체 변경 vs 공백 제외 변경 비율) 전 파일 통과·`manifest.webmanifest` JSON 파싱 통과·TS 괄호/문자열/템플릿 균형 및 미사용 import/매개변수 0건 검증 완료.
 - 못 확인:
   - 실행 환경에 Node/TypeScript가 없어 `npm run typecheck`·`npm run build`·`node scripts/check-diff.mjs` 및 실기기 PWA 설치 아이콘 테스트는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - 없음 (`src/sim/`·`Profile` 저장 키·`src/net/sync.ts`·`firestore.rules`·외부 의존성 변경 없음).
 
 ## 문서에 반영한 것
