@@ -211,7 +211,7 @@ const wrapCache = new Map<string, readonly string[]>();
 export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, title = false, maxPx?: number): string {
   const f = font(size, bold, title, maxPx);
   const mw = Math.floor(maxW);
-  const key = `${f}${mw}${str}`;
+  const key = `${f}\u0001${mw}\u0001${str}`;
   const cached = fitCache.get(key);
   if (cached !== undefined) return cached;
   ctx.font = f;
@@ -242,7 +242,7 @@ export function fit(ctx: CanvasRenderingContext2D, str: string, maxW: number, si
 export function wrap(ctx: CanvasRenderingContext2D, str: string, maxW: number, size: number, bold = false, maxPx?: number): string[] {
   const f = font(size, bold, false, maxPx);
   const mw = Math.floor(maxW);
-  const key = `${f}${mw}${str}`;
+  const key = `${f}\u0001${mw}\u0001${str}`;
   const cached = wrapCache.get(key);
   if (cached !== undefined) return cached.slice();
   ctx.font = f;

@@ -2,7 +2,7 @@
 
 다크 판타지 2D 던전 익스트랙션 RPG **어비스 본 (Abyssborn)** (구 프로젝트명 DungeonTurn)입니다. 기획 내용은 `기획서.md`를 참고하세요. 그림은 모두 임시입니다.
 
-> **다른 AI(Gemini 등)와 병행 작업할 때는 먼저 [`GEMINI.md`](GEMINI.md)를 읽으세요.** 브랜치 규칙(`main` 배포용 · 사이클마다 새로 따는 `neon-NNN` · `claude/dev`는 사용 안 함), 지켜야 할 코드 규칙, 현재 진행 상황이 정리돼 있습니다. 구글 드라이브로 결과물을 받아 올리는 담당(muse)용 명령은 [`MUSE.md`](MUSE.md)에 있습니다.
+> **다른 AI(Gemini 등)와 병행 작업할 때는 먼저 [`GEMINI.md`](GEMINI.md)를 읽으세요.** 브랜치 규칙(`main` 배포용 · Gemini가 사이클마다 새로 따는 `neon-NNN` · Claude의 `claude-NNN`), 지켜야 할 코드 규칙, 현재 진행 상황이 정리돼 있습니다. 구글 드라이브로 결과물을 받아 올리는 담당(muse)용 명령은 [`MUSE.md`](MUSE.md)에 있습니다.
 
 ## 바로 플레이
 
