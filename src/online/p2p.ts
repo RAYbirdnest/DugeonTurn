@@ -80,11 +80,14 @@ class Pipe {
       this.parts.delete(id);
       s = list.join('');
     }
+    let msg: unknown;
     try {
-      this.onMsg(JSON.parse(s));
+      msg = JSON.parse(s);
     } catch {
-      // 깨진 메시지는 버린다
+      return; // 깨진 메시지는 버린다
     }
+    // 처리 중 오류는 삼키지 않는다: 전역 오류 기록(crashGuard)에 남아야 원인을 찾을 수 있다
+    this.onMsg(msg);
   }
 }
 

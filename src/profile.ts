@@ -7,7 +7,7 @@ import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
 import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
-import { clampOption, compactStacks, ITEM_BASES, RARITIES } from './sim/items';
+import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
 import { capGuestXpGain } from './guestPolicy';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, studyXpPct, trainingPct, type HideoutState } from './hideout';
@@ -93,14 +93,20 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
 
+/** 표에 자기 키로 있는지 ('in'은 'constructor'·'__proto__' 같은 기본 이름도 통과시켜 깨진 저장본·조작된 파티 데이터로 오류가 난다) */
+function hasOwn(o: object, k: string): boolean {
+  return Object.prototype.hasOwnProperty.call(o, k);
+}
+
 function cleanOption(v: unknown): ItemOption | null {
-  if (!isObj(v) || typeof v.key !== 'string' || typeof v.value !== 'number') return null;
+  // 모르는 옵션 이름 · NaN · 무한대는 버린다 (NaN이 섞이면 능력치 계산 전체가 NaN이 된다)
+  if (!isObj(v) || typeof v.key !== 'string' || !hasOwn(OPTION_NAME, v.key) || typeof v.value !== 'number' || !Number.isFinite(v.value)) return null;
   return { key: v.key as ItemOption['key'], value: Math.floor(v.value) };
 }
 
 /** 저장된 아이템을 검사한다. 모르는 아이템은 버리고, 소모품 개수는 1~최대로 맞춘다 */
 export function cleanItem(v: unknown, depth = 0): Item | null {
-  if (!isObj(v) || typeof v.baseId !== 'string' || !(v.baseId in ITEM_BASES)) return null;
+  if (!isObj(v) || typeof v.baseId !== 'string' || !hasOwn(ITEM_BASES, v.baseId)) return null;
   if (v.baseId === 'goldPouch' || v.baseId === 'dungeonGold') return null;
   if (depth > 0 && isVoidPouchBase(v.baseId)) return null;
   const base = ITEM_BASES[v.baseId];
@@ -114,7 +120,7 @@ export function cleanItem(v: unknown, depth = 0): Item | null {
   const effBaseId = artDef !== null ? artDef.baseId : v.baseId;
   const effBase = ITEM_BASES[effBaseId];
   const it: Item = {
-    id: typeof v.id === 'number' ? v.id : 0,
+    id: typeof v.id === 'number' && Number.isFinite(v.id) ? Math.floor(v.id) : 0,
     baseId: effBaseId,
     rarity,
     // 옵션 최대치가 바뀌면(2026-12-13 QA) 예전 아이템도 불러올 때 새 최대치 안으로 자른다
@@ -134,7 +140,7 @@ export function cleanItem(v: unknown, depth = 0): Item | null {
   } else if (typeof v.name === 'string' && v.name.length > 0 && effBase.stack <= 1) {
     it.name = v.name.slice(0, 40);
   }
-  if (effBase.stack > 1) it.count = Math.max(1, Math.min(effBase.stack, typeof v.count === 'number' ? Math.floor(v.count) : 1));
+  if (effBase.stack > 1) it.count = Math.max(1, Math.min(effBase.stack, typeof v.count === 'number' && Number.isFinite(v.count) ? Math.floor(v.count) : 1));
   if (typeof v.rerollCount === 'number' && Number.isFinite(v.rerollCount) && v.rerollCount > 0) {
     it.rerollCount = Math.min(3, Math.floor(v.rerollCount));
   }

@@ -4,6 +4,7 @@ import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
 import { createNewsUi, drawMaintenance, drawNews, hitMaintenance, hitNews, type NewsInfo, type NewsTab, type NewsUi } from './render/news';
 import { PATCH_NOTES, VERSION } from './patchNotes';
+import { drawCrash, frameFailed, frameOk, installCrashGuard, isCrashStuck, resetContext } from './crashGuard';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
@@ -120,6 +121,8 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
 if (maybeCtx === null) throw new Error('Canvas 2D를 사용할 수 없습니다');
 const ctx: CanvasRenderingContext2D = maybeCtx;
+// 전역 오류 보호 (crashGuard.ts): 오류 기록 · 오류 화면일 때 입력 가로채기
+installCrashGuard(pointerPos, () => ({ w: cssW, h: cssH }));
 
 // ?seed=123 같은 던전 · ?class=warrior|ranger 직업 지정 · ?latency=40 입력 지연 보정(ms) · ?fast=1 페이즈 시간 1/4
 // ?ui=mobile|pc 화면 모드 강제 (기본은 기기에 맞춰 자동)
@@ -4950,7 +4953,32 @@ if (urlClass !== null && PLAYABLE_CLASSES.includes(urlClass as ClassId) && urlCl
 else openLobby(state.hero.classId, lobbyTab);
 if (startupSettleMsg !== null) toast(startupSettleMsg.text, startupSettleMsg.kind);
 
+/**
+ * 매 프레임. 본문에서 오류가 나도 다음 프레임은 반드시 예약한다 (예전에는 오류 한 번이면 루프가 멈춰 화면이 굳었다).
+ * 오류가 계속 이어지면 crashGuard가 오류 화면을 띄우고 진행을 멈춘다.
+ */
 function frame(now: number): void {
+  if (!isCrashStuck()) {
+    try {
+      frameBody(now);
+      frameOk();
+    } catch (e) {
+      frameFailed(e, now);
+      resetContext(ctx);
+    }
+  } else {
+    lastFrame = now;
+    acc = 0;
+  }
+  try {
+    drawCrash(ctx, cssW, cssH, now);
+  } catch {
+    // 오류 표시 자체가 실패해도 루프는 이어 간다
+  }
+  requestAnimationFrame(frame);
+}
+
+function frameBody(now: number): void {
   const rawDt = Math.max(0, now - lastFrame);
   const dt = Math.min(rawDt, 250);
   lastFrame = now;
@@ -4961,7 +4989,6 @@ function frame(now: number): void {
     pointer = null;
     pad = null;
     placeChatInput(null, '', sendChat);
-    requestAnimationFrame(frame);
     return;
   }
   // 매 프레임 캔버스 크기 동기화 · 변환 행렬 완전 리셋 · 전체 지우기 (전체화면 잔상 및 누적 화면 밀림 원천 차단)
@@ -5205,7 +5232,6 @@ function frame(now: number): void {
   }
   drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : 50);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
-  requestAnimationFrame(frame);
 }
 
 // ---- 온라인 (Firebase: Google 로그인 · 서버 저장 · 경매장 · 1:1 거래) ---------------------------
@@ -7157,3 +7183,6 @@ startOnline();
 void document.fonts?.load('700 16px "Gowun Batang"').catch(() => undefined);
 
 requestAnimationFrame(frame);
+// 시작 완료 표시: index.html의 시작 실패 안내는 이 뒤로 뜨지 않는다
+(window as unknown as { __abyssStarted?: boolean }).__abyssStarted = true;
+document.getElementById('bootfail')?.setAttribute('hidden', '');
