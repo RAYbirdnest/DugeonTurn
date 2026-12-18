@@ -44,7 +44,7 @@ BASE: 38e7062
 - 못 확인:
   - 실행 환경에 Node/TypeScript가 없어 `npm run typecheck`·`npm run build`·`node scripts/check-diff.mjs` 및 실브라우저 플레이 테스트는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - 없음 (`Profile` 저장 형태·`src/net/sync.ts`·`firestore.rules`·외부 의존성 변경 없음).
 
 ## 문서에 반영한 것

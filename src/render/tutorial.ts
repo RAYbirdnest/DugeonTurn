@@ -464,7 +464,7 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
 
   const activeNow = (step === 'attack' && ready) || (step === 'skill' && ready) || (step === 'defense' && c !== null) || (step === 'groggy' && hasGroggy);
   const baseLine = activeNow ? copy.ready : copy.wait;
-  const prompt = tut.defensePaused ? `⏸ ${baseLine} (조작 시 즉시 진행)` : baseLine;
+  const prompt = tut.defensePaused ? `[일시정지] ${baseLine} (조작 시 즉시 진행)` : baseLine;
   const pSize = (UI.compact ? 11 : 12) * s;
   const pMax = UI.compact ? 12.5 : 14;
   const wrapped = wrap(ctx, prompt, fullTextW, pSize, true, pMax);

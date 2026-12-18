@@ -57,7 +57,7 @@ BASE: 4e66a17
 - 못 확인:
   - 이 환경에 Node/TypeScript가 없어 `npm run typecheck`, `npm run build`, `node scripts/check-diff.mjs` 및 실제 브라우저·Firebase 실시간 집계·모바일 화면 렌더링은 미확인 (GitHub Actions 자동 점검 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - 없음 (`src/sim/`, `Profile`, `src/net/sync.ts`, `firestore.rules`, 외부 의존성 미변경. 기존 `firestore.rules`의 `players/{uid}` 로그인 읽기 권한을 그대로 사용해 `getCountFromServer` 집계를 수행하므로 규칙 수정도 불필요)
 
 ## 문서에 반영한 것

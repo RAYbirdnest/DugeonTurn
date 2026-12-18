@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 30fee9a (v0.90). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 37개 · 25879줄
+# neon-context-02-render.txt · 코드 기준 커밋 f873073 (v0.90). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 37개 · 25879줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -4719,7 +4719,7 @@ function drawBlessingTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info:
     active !== null
       ? `적용 대기 중: ${BLESSINGS[active].name} (${BLESSINGS[active].summary})`
       : cd > 0
-        ? `⏳ 축복 재충전 대기: 일반 던전 ${cd}판 더 완료하면 다시 축복을 받을 수 있습니다 (10판 중 2판 가능)`
+        ? `축복 재충전 대기: 일반 던전 ${cd}판 더 완료하면 다시 축복을 받을 수 있습니다 (10판 중 2판 가능)`
         : `축복 가능 · 3종 중 1종을 고르면 다음 던전 1판에 적용됩니다 (사용 후 ${BLESSING_COOLDOWN_RUNS}판 재충전 · 10판 중 2판)`;
   const stCol = active !== null ? '#72f0a8' : cd > 0 ? '#ffb08a' : T.goldHi;
   txt(ctx, fit(ctx, statusLine, L.body.w, 12.5 * s, true, false, 15), L.body.x, L.body.y + 4, 12.5 * s, stCol, { bold: true, maxPx: 15 });
@@ -25410,7 +25410,7 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
 
   const activeNow = (step === 'attack' && ready) || (step === 'skill' && ready) || (step === 'defense' && c !== null) || (step === 'groggy' && hasGroggy);
   const baseLine = activeNow ? copy.ready : copy.wait;
-  const prompt = tut.defensePaused ? `⏸ ${baseLine} (조작 시 즉시 진행)` : baseLine;
+  const prompt = tut.defensePaused ? `[일시정지] ${baseLine} (조작 시 즉시 진행)` : baseLine;
   const pSize = (UI.compact ? 11 : 12) * s;
   const pMax = UI.compact ? 12.5 : 14;
   const wrapped = wrap(ctx, prompt, fullTextW, pSize, true, pMax);

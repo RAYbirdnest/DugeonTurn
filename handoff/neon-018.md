@@ -41,7 +41,7 @@ BASE: f3ca5a7
 - 못 확인:
   - 실행 환경에 Node.js/TypeScript가 없어 `npm run typecheck`, `npm run build`, `node scripts/check-diff.mjs` 및 실브라우저 2인 WebRTC 파티 플레이는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - **파티 메시지 (`src/net/sync.ts`)**: `HostMsg`의 `watch` 메시지에 선택 필드 `ev?: GameEvent[]`를 추가했다(구 클라이언트에서는 무시되어 하위 호환됨).
 - **저장 형태(`Profile`) / `firestore.rules` / 난수 순서 / 외부 의존성**: 변경 없음 (`src/profile.ts`는 `cleanItemList` 헬퍼 추가만).
 

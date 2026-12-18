@@ -44,7 +44,7 @@ BASE: 61f9926
 - 확인: 3종 이미지 모두 512×512 RGBA 투명 WebP·파일당 80KB 이하(42.5~45.9KB)·발바닥 아래 여백 3.9%·상단 여백 6.1%·가로 중앙 정렬·마젠타 테두리 제거(잔여 강마젠타 0px), `src/render/monsterImages.ts`·`src/render/monsterArt.ts` UTF-8(BOM 없음)·LF 인코딩, `shadowBlur`·정적 이미지 `import`·Firebase `import` 미사용, `src/main.ts`·`src/render/combat.ts` 무변경
 - 못 확인: 작업 환경에 Node.js/TypeScript가 없어 `npm run typecheck`·`npm run build` 및 실제 브라우저·모바일 렌더링은 직접 실행하지 못함 (Claude 검증 단계에서 `/// <reference types="vite/client" />` 포함 타입 체크 및 빌드·화면 확인 필요)
 
-## ⚠ 위험 변경 (없으면 "없음")
+## 위험 변경 (없으면 "없음")
 - 없음 (`src/sim`, `Profile`, `net/sync.ts`, `firestore.rules`, `src/main.ts`, `src/render/combat.ts` 미수정)
 
 ## 문서에 반영할 것 (Claude용)

@@ -29,7 +29,7 @@ BASE: 38d63c9
 - 확인: 19종 몬스터 24×24 격자 크기·팔레트 키 정합성, UTF-8(BOM 없음)·LF 인코딩, `shadowBlur` 미사용, `src/sim` 및 `Profile` 무변경
 - 못 확인: 작업 환경에 Node.js/TypeScript가 없어 `npm run typecheck`·`npm run build` 및 실제 브라우저·휴대폰 화면 렌더링은 직접 실행하지 못함 (Claude 머지 검증 단계에서 확인 필요)
 
-## ⚠ 위험 변경 (없으면 "없음")
+## 위험 변경 (없으면 "없음")
 - 없음 (`src/sim`, `Profile`, `net/sync.ts`, `firestore.rules`, `src/main.ts` 미수정)
 
 ## 문서에 반영할 것 (Claude용)

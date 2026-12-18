@@ -7,13 +7,15 @@
 
 ---
 
-## ★ 2026-12-18부터: Gemini·Claude 공동 개발
+## 2026-12-18부터: Gemini·Claude 공동 개발
 
 - **개발은 너(Gemini)와 Claude가 번갈아 한다.** 사용자가 일을 나눠 준다. Claude는 코드 작업(브랜치 `claude-NNN`)과 **검증**(네 `neon-NNN` PR을 머지 전에 검토)을 한다. Claude는 그림을 잘 못 만들어서, **그림·아이콘·배경 같은 리소스는 Claude가 "리소스 요청서"(4.9)로 너에게 맡긴다.** 요청서가 오면 그 규격 그대로 만든다.
 - **한 번에 한 쪽만 `main`을 바꾼다.** Claude가 `main`에 합치면 BASE가 바뀐다. 사용자가 새 BASE를 알려 주면, 진행 중이던 일은 **새 BASE의 파일로 다시 맞춘 뒤** ZIP을 만든다. 옛 BASE로 만든 ZIP은 muse가 멈춘다(겹치지 않는 경우만 예외, 3.1).
 - 예전에 "Claude와 충돌 주의"로 묶어 둔 큰 파일(`main.ts`·`types.ts`·`data.ts`·`combat.ts`·`lobby.ts`·`inventory.ts`·`profile.ts`·`sync.ts` 등)도 고쳐도 된다. 다만 크고 여러 기능이 얽혀 있다. **고칠 때는 반드시 BASE 시점의 최신 파일 전체를 기준으로** 고치고(옛 파일로 고치면 이미 반영된 수정이 되돌아간다), 관련 없는 줄은 건드리지 않는다.
 - 사용자가 직접 QA를 하고 목록을 준다. **QA 목록이 오면 그게 1순위**다. 항목이 모호하면 짧게 한두 개만 물어본다.
-- **버전·패치노트·`기획서.md`·`README.md`·이 문서의 6.2 표는 네가 ZIP 안에서 직접 고친다**(3.3). `참고/neon-context-*.txt`는 만들지 않는다(점검 봇이 만든다).
+- **버전·패치노트·`기획서.md`·이 문서의 6.2 표는 네가 ZIP 안에서 직접 고친다**(3.3). `참고/neon-context-*.txt`는 만들지 않는다(점검 봇이 만든다).
+- **`README.md`는 게임 소개만 둔다. 고치지 않는다(추가 금지).** 바뀐 점·구현 목록은 **게임 안 패치노트(`src/patchNotes.ts`)에만** 쓴다. 사용자가 직접 시킬 때만 고친다. 자동 점검이 README가 길어지면 실패시킨다.
+- **이모지·장식 기호 전면 금지.** 게임 코드(`src/`)뿐 아니라 **서로 공유하는 모든 글**(이 문서·`MUSE.md`·`기획서.md`·`참고/`·`handoff` 보고서·패치노트·커밋 메시지·사용자에게 보내는 보고)에도 쓰지 않는다. 표시가 필요하면 글자로 쓴다(예: '주의:', '높음', '완료'). 화살표(→)와 도형 기호(▶ ◆ ● ■ ▲)는 괜찮다. 자동 점검이 모든 텍스트 파일에서 실패시킨다(4.10).
 - **사용자가 정한 것을 되돌리지 않는다.** v0.24 이후 정해진 규칙(판정 5등급·노트 UI·키 배치·판금 패널티·무기 물리 공격력·의뢰 보기·글자 크기·이모지 전면 금지 등)은 4.5·4.6의 규칙과 6.2 표에 있다.
 
 ---
@@ -39,7 +41,7 @@
 - 최신 코드 받는 법 (공개 저장소, 로그인 불필요):
   - 브라우저: https://github.com/RAYbirdnest/DugeonTurn/tree/main
   - zip: https://github.com/RAYbirdnest/DugeonTurn/archive/refs/heads/main.zip
-  - 파일 하나씩: https://raw.githubusercontent.com/RAYbirdnest/DugeonTurn/main/<경로> (들여쓰기·이모지가 깨지지 않는 가장 정확한 방법)
+  - 파일 하나씩: https://raw.githubusercontent.com/RAYbirdnest/DugeonTurn/main/<경로> (들여쓰기·특수 기호가 깨지지 않는 가장 정확한 방법)
   - 접속이 안 되면 사용자에게 zip을 올려 달라고 한다. 옛 코드로 추측하며 진행하지 않는다.
 - 받은 코드의 최신 커밋이 `BASE`와 다르면 **작업 전에 사용자에게 알린다.**
 - 처음이거나 오랜만이면 `참고/코드_참고서.md`의 1~4장(구조·루프·상태·입력 흐름)과 이번 일에 해당하는 장을 먼저 읽는다.
@@ -50,7 +52,7 @@
 - zip의 **루트 = 저장소 루트**다. 그 안에 **바뀌었거나 새로 만든 파일만** 저장소 상대 경로 그대로 넣는다. (예: `src/render/hideout.ts`) 안 바뀐 파일을 같이 넣지 않는다(다른 곳의 수정을 덮어쓸 수 있다).
 - 지운 파일은 zip 루트의 **`DELETE.txt`**에 저장소 상대 경로를 한 줄에 하나씩 적는다. 없으면 파일을 만들지 않는다.
 - **필수: `handoff/neon-NNN.md`** (보고서, 12장 형식). 이 파일도 zip 안 `handoff/` 폴더에 넣는다.
-- **들여쓰기·이모지가 깨져 보이는 파일은 전체를 다시 쓰지 않는다.** 구글 드라이브 읽기 도구가 들여쓰기를 1칸으로 뭉개고 이모지·문서 끝을 망가뜨리는 일이 있다. 그런 내용으로 파일을 다시 쓰면 자동 점검(`scripts/check-diff.mjs`)이 "공백 변경 과다·깨진 글자"로 실패시킨다. GitHub 원본(`raw.githubusercontent.com/RAYbirdnest/DugeonTurn/main/<경로>`)이나 사용자가 준 파일을 기준으로 하고, 못 받았으면 그 파일은 고치지 않고 보고서에 적는다.
+- **들여쓰기·글자가 깨져 보이는 파일은 전체를 다시 쓰지 않는다.** 구글 드라이브 읽기 도구가 들여쓰기를 1칸으로 뭉개고 특수 기호·문서 끝을 망가뜨리는 일이 있다. 그런 내용으로 파일을 다시 쓰면 자동 점검(`scripts/check-diff.mjs`)이 "공백 변경 과다·깨진 글자"로 실패시킨다. GitHub 원본(`raw.githubusercontent.com/RAYbirdnest/DugeonTurn/main/<경로>`)이나 사용자가 준 파일을 기준으로 하고, 못 받았으면 그 파일은 고치지 않고 보고서에 적는다.
 - 넣으면 안 되는 것: `.git/`, `.github/`, `node_modules/`, `dist/`, `.env*`, 비밀 값, 절대 경로, `..`가 든 경로, **`참고/neon-context-*.txt`**(코드 묶음은 muse가 만든다. 묶음 파일을 고쳐도 코드는 바뀌지 않는다. 코드를 고칠 때는 원래 경로 `src/…`의 `.ts` 파일로 넣는다). (muse가 이런 zip은 올리지 않고 돌려보낸다.)
 - 파일 형식: **UTF-8(BOM 없음), 줄바꿈 LF.** 한글이 깨지지 않게 한다. 기존 파일의 들여쓰기·따옴표 스타일을 그대로 따른다.
 - 파일을 통째로 다시 쓸 때는 **기존 내용 중 관련 없는 부분을 임의로 바꾸지 않는다**(공백·순서·주석 포함). 작은 변경이면 그 파일의 해당 부분만 고친 전체 파일을 넣는다.
@@ -61,7 +63,7 @@
 muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점검" 워크플로우, `.github/workflows/check.yml`)가 대신** 한다.
 
 1. muse가 `neon-NNN` 브랜치(= 그 시점 `main`에서 새로 만든 브랜치)에 ZIP 내용을 올린다. 올리기 전에 BASE가 `main` 최신과 같은지, `handoff` 파일 목록이 ZIP과 같은지 확인한다 (`MUSE.md`).
-2. 올리면 **자동 점검**이 돈다: `npm run typecheck` → `npm run build` → `node scripts/check-diff.mjs`(공백만 뭉개진 파일·깨진 글자·줄 끝 문자·이모지 추가 금지 점검; 50줄 넘게 짧아진 파일은 경고) → 통과하면 `npm run context`로 `참고/neon-context-*.txt`를 만들어 같은 브랜치에 봇이 커밋한다. 하나라도 실패하면 muse가 오류를 그대로 사용자에게 보고하고 멈춘다. **너는 ZIP을 올리기 전에 가능하면 같은 명령으로 먼저 확인한다.** 못 했으면 보고서에 "미확인"이라고 적는다.
+2. 올리면 **자동 점검**이 돈다: `npm run typecheck` → `npm run build` → `node scripts/check-diff.mjs`(공백만 뭉개진 파일·깨진 글자·줄 끝 문자·제어 문자·이모지(모든 텍스트 파일과 커밋 메시지)·README 길어짐 점검; 50줄 넘게 짧아진 파일은 경고) → 통과하면 `npm run context`로 `참고/neon-context-*.txt`를 만들어 같은 브랜치에 봇이 커밋한다. 하나라도 실패하면 muse가 오류를 그대로 사용자에게 보고하고 멈춘다. **너는 ZIP을 올리기 전에 가능하면 같은 명령으로 먼저 확인한다.** 못 했으면 보고서에 "미확인"이라고 적는다.
 3. 통과하면 muse가 `neon-NNN` → `main` PR을 **머지 커밋**으로 합친다(기본 자동 배포). 사용자가 "보류"라고 했거나 경고가 있거나 `firestore.rules`가 들어 있으면 합치지 않고 기다린다. **보류한 PR은 사용자가 Claude에게 검증을 맡길 수 있다.** Claude가 문제를 찾으면 사용자가 너에게 다음 사이클로 돌려보낸다(Claude는 네 브랜치를 고치지 않는다).
 4. muse가 배포(GitHub Pages) 결과와 **새 BASE(= `main` 최신 커밋 7자리)**를 알려 준다 → 다음 사이클은 그 BASE로 시작한다. **브랜치를 맞추는(fast-forward) 일은 없다** — 다음 사이클은 또 `main`에서 새 브랜치를 딴다.
 5. sim 결정론·저장본 호환·번들 크기·그리기/판정 쌍(4장) 같은 **규칙 점검은 자동 점검이 하지 않는다.** 네가 보고서에 "4장 규칙 확인 결과"를 적고, 사용자가 플레이로 확인한다(Claude가 검증할 때는 결정론 재실행·규칙 점검도 한다). 그만큼 4장을 스스로 더 엄격하게 지킨다.
@@ -131,7 +133,6 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 | `src/net/sync.ts` | 약 170 | 파티 동기화 |
 | `src/patchNotes.ts` | | 맨 위 항목이 곧 게임 버전 |
 | `기획서.md` | | 3번째 줄 머리말이 매번 바뀜 |
-| `README.md` | | "구현된 것" 목록 |
 | `firestore.rules` | | 서버 보안 규칙 (3.4 참고) |
 
 큰 파일을 다루는 방법:
@@ -142,8 +143,8 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 
 ### 3.3 버전·패치노트·문서 (2026-12-13부터 네가 직접 한다)
 
-- 사이클마다 ZIP 안에서 직접 고친다: `src/patchNotes.ts` 맨 위에 새 항목(버전 +0.01, 날짜, 제목, 사용자가 읽을 쉬운 문장 3~7개), `기획서.md` 3번째 줄 머리말과 해당 장, `README.md` '구현된 것' 맨 위 단계와 `package.json`의 version(있으면), 이 문서의 6.2 표. 숫자 비밀(훈련 스킬 수치)은 패치노트에 쓰지 않는다.
-- `기획서.md`·`README.md`의 **기존 문장은 사용자가 정한 내용**이다. 이번 일과 관련 있는 부분만 고치고, 사용자가 정한 규칙(판정 5등급·키 배치 등)을 바꾸는 기획 변경은 먼저 사용자에게 묻는다.
+- 사이클마다 ZIP 안에서 직접 고친다: `src/patchNotes.ts` 맨 위에 새 항목(버전 +0.01, 날짜, 제목, 사용자가 읽을 쉬운 문장 3~7개), `기획서.md` 3번째 줄 머리말과 해당 장, 이 문서의 6.2 표. (`README.md`는 고치지 않는다) 숫자 비밀(훈련 스킬 수치)은 패치노트에 쓰지 않는다.
+- `기획서.md`의 **기존 문장은 사용자가 정한 내용**이다. 이번 일과 관련 있는 부분만 고치고, 사용자가 정한 규칙(판정 5등급·키 배치 등)을 바꾸는 기획 변경은 먼저 사용자에게 묻는다.
 - `handoff/neon-NNN.md` 보고서(12장)는 그대로 필수다. 문서에 반영한 내용도 보고서에 적는다.
 - 기획서 문서 태그 관례: `[확정]` 사용자가 정함 / `[제안]` Claude 제안(시작값) / `[구현]` 코드에 있음. 수치는 모두 "시작값"이고 플레이로 조정한다.
 
@@ -199,7 +200,7 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 - **판정 UI는 리듬 노트 방식**(둥근 노트 → 둥근 과녁, `render/combat.ts drawCheckOverlay`). 네모 키 그림·좁혀 오는 네모 테두리로 되돌리지 않는다(사용자: "사각형이라 이상하다").
 - `shadowBlur`는 쓰지 않는다(모바일 성능).
 - 판정 시각 신호는 소리 없이도 보이게 한다(접근성 원칙).
-- **이모지·장식 기호 전면 금지 (v0.85~):** `src/` 코드(UI 문구·토스트·피드·버튼·패치노트·주석 포함)에 유니코드 이모지 및 딩뱃 장식 기호(`U+1F000~U+1FAFF`, `U+2600~U+27BF`)를 넣지 않는다. 아이콘이 필요하면 `public/assets/ui/*.webp` 손그림 아이콘을 사용하고, 텍스트 구분에는 한국어 라벨 또는 단색 기호(`◆`·`◈`·`◎`·`×`·`⇄`·`·`)만 쓴다. `scripts/check-diff.mjs`가 자동 차단한다.
+- **이모지·장식 기호 전면 금지 (v0.85~, 2026-12-18부터 문서·보고서·커밋 메시지까지, 4.10):** `src/` 코드(UI 문구·토스트·피드·버튼·패치노트·주석 포함)에 유니코드 이모지 및 딩뱃 장식 기호(`U+1F000~U+1FAFF`, `U+2600~U+27BF`)를 넣지 않는다. 아이콘이 필요하면 `public/assets/ui/*.webp` 손그림 아이콘을 사용하고, 텍스트 구분에는 한국어 라벨 또는 단색 기호(`◆`·`◈`·`◎`·`×`·`⇄`·`·`)만 쓴다. `scripts/check-diff.mjs`가 자동 차단한다.
 
 ### 4.6 수치와 데이터
 
@@ -240,7 +241,7 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 
 - 이름은 코드의 id와 글자 하나까지 같게(`src/sim/data.ts`의 `MonsterKind`, 아이템 키, 퍽·스킬 id).
 - 화풍은 neon-002 보고서의 **공통 프롬프트 접두 문구**를 그대로 쓴다(다크 판타지 손그림).
-- **글자·로고·서명·워터마크 금지. AI 생성 표시(제미나이의 ✦ 반짝이 등)도 남기면 안 된다.** 투명 배경 그림은 몸과 떨어진 작은 조각(반짝이·얼룩·잔여 배경)이 없어야 하고(일부러 그린 불꽃·뼛조각은 괜찮다), 마젠타 잔여 0, 네 모서리 투명.
+- **글자·로고·서명·워터마크 금지. AI 생성 표시(제미나이 로고 같은 네 갈래 반짝이 등)도 남기면 안 된다.** 투명 배경 그림은 몸과 떨어진 작은 조각(반짝이·얼룩·잔여 배경)이 없어야 하고(일부러 그린 불꽃·뼛조각은 괜찮다), 마젠타 잔여 0, 네 모서리 투명.
 - 보고서에 이미지마다 크기·용량·"떨어진 조각 없음"을 적는다.
 - 이미지는 바이너리라 UTF-8·LF 규칙의 예외. zip 안에 같은 경로로 넣는다.
 
@@ -285,6 +286,12 @@ Claude가 코드를 짜다가 그림이 필요하면, 사용자가 아래 형식
 - 코드 연결: Claude가 한다 (너는 파일만)
 ```
 
+### 4.10 이모지 금지 (자동 점검)
+
+- 금지 범위: `U+1F000~U+1FAFF`(그림 문자), `U+2600~U+27BF`(별·칼·톱니바퀴 같은 장식 기호 포함), 시계·모래시계·재생 버튼류(`U+231A~231B`, `U+23E9~23F3`, `U+23F8~23FA`), `U+2B05~2B07`·`U+2B1B~2B1C`·`U+2B50`·`U+2B55`, 이모지 변형 선택자 `U+FE0F`.
+- 대상: 저장소의 **모든 텍스트 파일**(코드·문서·보고서). 새로 만들거나 고친 파일에 하나라도 있으면 `scripts/check-diff.mjs`가 실패시킨다.
+- 허용: 화살표(`→ ← ↔`), 도형(`▶ ◆ ● ■ ▲ ○`), 상자 선(`─ │ └`), 한글·영문 글자.
+
 ## 5. 코드 지도
 
 > 파일마다의 자세한 설명·데이터 흐름·수치 위치·추가 레시피는 **`참고/코드_참고서.md`** 에 있다. 아래는 한눈 요약.
@@ -299,7 +306,7 @@ src/
   ads.ts             보상형 광고 (지금은 5초 테스트 창)
   judge.ts           스킬체크 판정 (클라이언트 시계)
   patchNotes.ts      패치노트 (맨 위 항목 = 게임 버전)
-  sim/               ★ 순수 시뮬레이션 (4.1 규칙)
+  sim/               (핵심) 순수 시뮬레이션 (4.1 규칙)
     sim.ts           탐험 진행·조우·로비 명령·createGame/enterDungeon·방/문
     combat.ts        전투 전체 (행동·스킬·스킬체크·디버프·퍽 발동·사망)
     phases.ts        4페이즈 붕괴·탈출구·탈출 충전·추격자
@@ -329,7 +336,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 ## 6. 현재 진행 상황 (6.2 표는 v0.90까지, 6.1은 v0.24 요약)
 
-### 6.1 만들어진 것 (요약, 자세한 건 `기획서.md` 10장·`README.md` "구현된 것")
+### 6.1 만들어진 것 (요약, 자세한 건 `기획서.md` 10장·게임 안 패치노트)
 
 - **탐험**: 행동 게이지 이동(0.45초/칸), 달리기(스테미너), 안개 시야, 지도, 던전 96×64·방 22개, **4페이즈 붕괴**(4분 30초·4분·3분 15초·2분 30초), 페이즈별 랜덤 탈출구 + 고정 탈출구, 탈출 충전 15초, 소음·추격자.
 - **던전 콘텐츠(v0.14~)**: 난이도 **일반 / 나이트메어**(입장비 200G, v0.23에 강화), 몬스터 등급(일반·엘리트·나이트메어), 몬스터 10종 + 보스방 2종 + 네임드 4종(일러스트 19종), 미믹, 숨겨진 상자(모든 방 정리 시), 잠긴 방과 녹슨 열쇠, **이벤트 선택지 12종**(스탯 조건·확률). 조우는 **바로 옆 칸**(v0.23).
@@ -353,28 +360,28 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 | v0.85 | **neon-064 (QA 개편 3/7 — 이모지 전면 제거 & 이모지 추가 금지 규칙 전환)**: ① `src/` 27개 파일의 이모지·장식 기호 408개 전면 제거(잔여 0건 · 한국어 라벨 및 단색 기호 `◆`·`◈`·`◎`·`×` 통일 · `theme.ts` `drawLineBlock`/`items.ts`/`inventory.ts` 특수 효과 접두사 `◆`/`◈` 일치) ② `scripts/check-diff.mjs` 기존 '이모지 감소 주의'를 '이모지 추가 금지'(`src/` 수정·신규 파일 0개 강제 · 비-`src/` 추가 금지)로 전환 ③ `GEMINI.md` 0.3·4.5·9장에 이모지 금지 규칙 명문화. `Profile`·`sync.ts`·`firestore.rules`·시뮬레이션 난수/계산 무변경 |
 | v0.84 | **neon-063 (QA 개편 2/7 — 로비 화풍 아이콘 12종 전면 교체)**: ① `public/assets/ui/*.webp` 12종(128×128 투명 RGBA WebP · 단일 연결 요소 · 떨어진 조각 0 · 마젠타 0 · AI 반짝이 0: `helm`·`chest`·`camp`·`coin`·`scale`·`guild`·`gear`·`news`·`quest`·`training`·`dungeon`·`swords`) 추가 ② 신규 `src/render/uiIcons.ts` 비동기 선로딩·contain 렌더링 로더 및 `src/main.ts` `preloadUiIcons()` 연결 ③ `src/render/lobby.ts` 홈 6종 카드 메달리온·상단바(옵션/공지/의뢰/입장)·홈 소식 헤더·던전 입장/훈련장 버튼 아이콘 전면 교체(로딩 전 기존 도형/표기 폴백 유지 · 이모지 감소 0건). `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.83 | **neon-062 (QA 개편 1/7 — 상세창 줄바꿈 · 등급 중복 수정 · 전투 알림 분리 · 긋기 시인성 · 저주받은 성 좌우 벽 개선)**: ① `render/theme.ts` `drawLineBlock` 자동 줄바꿈·특수효과 전폭·짧은 옵션 2열 압축 + `render/inventory.ts` 긴 제목 축소 맞춤(`...` 잘림 해소) ② `render/goldSinksUi.ts`·`hideout.ts` 암시장 상자 개봉·재감정·대장간 `[등급]` 중복 제거 ③ `render/combat.ts` `drawPopups`를 몬스터 바깥 오른쪽 전용 알림 카드 스택(최대 3장·자동 줄바꿈·레이드 패널 회피)으로 개편 ④ `render/meleeDefense.ts`·`combat.ts` 바바리안 가로베기·그로기 내려긋기·슬링 긋기 패턴 암색 외곽 Halo + 고대비 가이드·이중 화살표 적용 ⑤ `public/assets/castle/castle_wall_top.webp` 흑요석 벽 윗면 리뉴얼 + `render/render.ts` 저주받은 성 좌·우·하단 입체 석재 난간·측벽 그림자 추가. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.82 | **neon-061 (3번째 던전 테마 「🔥 불타는 심연」 2/2 완성 — 말로크 보스 기믹·4상태 포즈 · 용암 균열 환경 기믹 · 지옥 재료·대장간 연계)**: ① `sim/boss.ts`·`types.ts`·`combat.ts`·`render/combat.ts` `lordMalok` 정식 레이드 보스 편입(흑요석 화염 갑각 파괴·업화 게이지/폭주·HP 50% 2페이즈 「심연 업화 대폭발」 5연타·용암 균열 위험 거리·지옥 전투 배경 캐시) ② `public/assets/monsters/lordMalok_{attack,hurt,dead}.webp`(512×512 투명 WebP · 단일 연결 요소 · 떨어진 조각 0 · 마젠타 0) + `render/monsterImages.ts` `POSE_KINDS.lordMalok` 연동 ③ `sim/sim.ts` `isInfernoLavaTile`·`applyInfernoLavaHazard` + `render/render.ts` 탐험 활화산 용암 균열 타일 시각화·열기 피해/화상(완전 결정론 · 난수 미사용) ④ `public/assets/items/{infernoEmber,malokHeart}.webp`(128×128 투명 WebP) + `sim/items.ts`·`forge.ts`·`data.ts`·`render/itemImages.ts`·`hideout.ts`·`adminUi.ts`·`main.ts` 전용 재료 2종(총 15종)·「업화 각인」(총 8종)·모루 Lv 4 말로크 제작 3종(총 11종) 추가. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.81 | **neon-060 (3번째 던전 테마 「🔥 불타는 심연」 1/2 — 전용 타일 7종 & 몬스터 6종)**: ① `sim/data.ts`·`items.ts`·`guestPolicy.ts`·`render/lobby.ts`·`main.ts` `DungeonTheme` `'inferno'` 추가(로비 3종 선택 칩·파티 테마 동기화·게스트 잠금 연동) 및 `INFERNO_MONSTER_KIND_LIST`/`INFERNO_BOSS_KINDS`/`INFERNO_NAMED_KINDS` 풀 연동 ② `public/assets/inferno/*.webp` 7종(128×128) + 신규 `render/infernoImages.ts` + `render/render.ts` 흑요석/용암 바닥·벽·지옥철 문 렌더링 ③ `public/assets/monsters/*.webp` 6종(512×512 투명 WebP · 단일 연결 요소 · 떨어진 조각 0 · 마젠타 0: `hellImp`·`hellhound`·`magmaGolem`·`abyssDemon`·`ashExecutioner`·`lordMalok`) 및 `monsterImages.ts`(`ALL_KINDS`·`HEAD_SPEC`)·`monsterArt.ts` 24×24 도트 폴백 추가. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.80 | **neon-059 (3차 렌더링·메모리 최적화 & 거래·재료 아이콘·스탯창 보스제작/각인 요약 보완)**: ① `render/theme.ts` `gradV`/`gradH3` 캐시로 `panel`·`button`·`tabs`·`rowPlate`·`meter`·`divider`·`drawToasts` 매 프레임 그라디언트 할당 제거 ② `render/inventory.ts`(`tileGlowTex` 64×64 캐시)·`lobby.ts`(`homeHeroGlowCache` 128×128 캐시)·`render.ts`(`downedVigCache`/`fogVigCache` 64×64 캐시)·`duel.ts`(`statRefCache` WeakMap 빠른 경로) 3차 최적화 ③ `render/trade.ts` 경매장 목록/상세 대형 쇼케이스 프레임/1:1 거래 목록 손그림 아이콘 & 각인 배지 추가 ④ `render/hideout.ts` 재료 현황판 13종 손그림 아이콘 추가 ⑤ `render/inventory.ts` `collectGearOptLines`/`gearOpts` 보스 테마 제작 특성·대장간 각인 요약 및 창고 목록 `✦` 배지 보완. `src/sim/`·`src/main.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.82 | **neon-061 (3번째 던전 테마 「불타는 심연」 2/2 완성 — 말로크 보스 기믹·4상태 포즈 · 용암 균열 환경 기믹 · 지옥 재료·대장간 연계)**: ① `sim/boss.ts`·`types.ts`·`combat.ts`·`render/combat.ts` `lordMalok` 정식 레이드 보스 편입(흑요석 화염 갑각 파괴·업화 게이지/폭주·HP 50% 2페이즈 「심연 업화 대폭발」 5연타·용암 균열 위험 거리·지옥 전투 배경 캐시) ② `public/assets/monsters/lordMalok_{attack,hurt,dead}.webp`(512×512 투명 WebP · 단일 연결 요소 · 떨어진 조각 0 · 마젠타 0) + `render/monsterImages.ts` `POSE_KINDS.lordMalok` 연동 ③ `sim/sim.ts` `isInfernoLavaTile`·`applyInfernoLavaHazard` + `render/render.ts` 탐험 활화산 용암 균열 타일 시각화·열기 피해/화상(완전 결정론 · 난수 미사용) ④ `public/assets/items/{infernoEmber,malokHeart}.webp`(128×128 투명 WebP) + `sim/items.ts`·`forge.ts`·`data.ts`·`render/itemImages.ts`·`hideout.ts`·`adminUi.ts`·`main.ts` 전용 재료 2종(총 15종)·「업화 각인」(총 8종)·모루 Lv 4 말로크 제작 3종(총 11종) 추가. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.81 | **neon-060 (3번째 던전 테마 「불타는 심연」 1/2 — 전용 타일 7종 & 몬스터 6종)**: ① `sim/data.ts`·`items.ts`·`guestPolicy.ts`·`render/lobby.ts`·`main.ts` `DungeonTheme` `'inferno'` 추가(로비 3종 선택 칩·파티 테마 동기화·게스트 잠금 연동) 및 `INFERNO_MONSTER_KIND_LIST`/`INFERNO_BOSS_KINDS`/`INFERNO_NAMED_KINDS` 풀 연동 ② `public/assets/inferno/*.webp` 7종(128×128) + 신규 `render/infernoImages.ts` + `render/render.ts` 흑요석/용암 바닥·벽·지옥철 문 렌더링 ③ `public/assets/monsters/*.webp` 6종(512×512 투명 WebP · 단일 연결 요소 · 떨어진 조각 0 · 마젠타 0: `hellImp`·`hellhound`·`magmaGolem`·`abyssDemon`·`ashExecutioner`·`lordMalok`) 및 `monsterImages.ts`(`ALL_KINDS`·`HEAD_SPEC`)·`monsterArt.ts` 24×24 도트 폴백 추가. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.80 | **neon-059 (3차 렌더링·메모리 최적화 & 거래·재료 아이콘·스탯창 보스제작/각인 요약 보완)**: ① `render/theme.ts` `gradV`/`gradH3` 캐시로 `panel`·`button`·`tabs`·`rowPlate`·`meter`·`divider`·`drawToasts` 매 프레임 그라디언트 할당 제거 ② `render/inventory.ts`(`tileGlowTex` 64×64 캐시)·`lobby.ts`(`homeHeroGlowCache` 128×128 캐시)·`render.ts`(`downedVigCache`/`fogVigCache` 64×64 캐시)·`duel.ts`(`statRefCache` WeakMap 빠른 경로) 3차 최적화 ③ `render/trade.ts` 경매장 목록/상세 대형 쇼케이스 프레임/1:1 거래 목록 손그림 아이콘 & 각인 배지 추가 ④ `render/hideout.ts` 재료 현황판 13종 손그림 아이콘 추가 ⑤ `render/inventory.ts` `collectGearOptLines`/`gearOpts` 보스 테마 제작 특성·대장간 각인 요약 및 창고 목록 `반짝이 별` 배지 보완. `src/sim/`·`src/main.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.79 | **neon-058 (전반 안정화 — 거래/경매장 유물·정련·각인 보존 & 버그 8건 수정)**: ① `online/online.ts`·`profile.ts` `plainItem()`에 `name`·`artifactId`·`rerollCount`·`enhance`·`infusion` 누락 수정(유물 삭제·정련/각인 증발 방지) 및 `toListing`/`toTrade`/`fetchListings` `cleanItem` 정제 ② `main.ts` `craftJewel` `nextItemId` 중복 발급 수정 ③ `duel.ts` `rivalDef` 무기 정련·물리 공격력(`atkMain`/`atkSub`) 반영 ④ `render/rangedDefense.ts`·`main.ts` 훈련장/튜토리얼 창 모드 클리핑·`outerDist` 보정 및 키보드 `startTick` 검증 통일 ⑤ `admin.ts`·`main.ts` `adminForceGroggy`(도적 약점 원·`groggyHitsMax`·체크 취소)·`adminContext`(훈련장/결투장/게스트 `inRun` 제외)·`enhanceWornMax` 보험 지문 갱신·모달 오픈 시 채팅 입력창 숨김. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.78 | **neon-057 (마법사 방어 「비전 방벽 궤도 회전」 개편 & 운영자 전용 슈퍼계정 테스트 콘솔)**: ① `render/rangedDefense.ts`·`combat.ts`·`tutorial.ts` 마법사(비-활 원거리) 방어를 360° 원형 궤도 청옥 비전 방벽 회전(사방 투사체·곡선 강공·연속 예고·정중앙 ★ 코어/저스트 턴 Perfect 반사)으로 개편(전사 박스 드래그와 차별화 · 마법사 공격 주문 그리기 별자리 결속 유지) ② 신규 `src/admin.ts`·`src/render/adminUi.ts` + `main.ts`(`ADMIN_HOOK` 격리) Firestore `meta/status.allow` UID 연동 운영자 슈퍼계정 전용 `🛠 GM` 버튼·`F9` 3탭 콘솔(재화·성장 / 장비·재료 / 던전·전투 무적·원킬·그로기·보스방 이동·즉시 탈출) 구현. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.77 | **neon-056 (대장간·제작 2/2 완성 — 은신처 「⚒ 보스 테마 제작」 8종: 직업별 무기 5 · 공용 방어구 3)**: ① `src/sim/forge.ts` `ForgeCraftRecipe`·`FORGE_CRAFT_RECIPES` 8종·`FORGE_CRAFT_BY_BASE`·`forgeCraftOfBase`·`isForgeCraftBase`·`canCraftForgeRecipe` 추가 ② `sim/data.ts`·`items.ts`·`inventory.ts`·`render/itemImages.ts` 5직업 테마 무기(`bossKingSword`·`bossGolemAxe`·`bossVladDagger`·`bossVladBow`·`bossVladTome`) + 3종 공용 방어구(`bossKingPlate`·`bossGolemCoat`·`bossVladRobe`) 추가, `DROP_IDS`/`merchants.ts`/`goldSinks.ts` 제외, `recomputeHero` 전용 특성(중복 방지) & `itemLines` 반영 ③ `hideout.ts`·`render/hideout.ts`·`main.ts` 모루 Lv 1~3 해금 연동 및 대장간 2서브탭(`[정련·각인 | ⚒ 보스 테마 제작]`)·`doForgeCraft` 완성. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.76 | **neon-055 (대장간·제작 1/2 — 은신처 「🔨 대장간」 탭 · 장비 정련 +1~+3 & +3 몬스터 재료 특성 각인 7종)**: ① `src/sim/forge.ts` 신설(`ENHANCE_MAX=3`·`InfusionId`·`INFUSIONS` 7종·`enhanceStepCost`·`enhanceSuccessChance`·`infusionOf`·`enhanceLevelOf`) ② `sim/types.ts`·`items.ts`·`inventory.ts` `Item.enhance`/`Item.infusion` 추가 및 `recomputeHero`·`itemInnateStat`·`itemTitle`·`itemLines`·`itemValue`·`cloneItem` 반영(무기 기본피해+1~3 · 방어구 피해감소+1~3% · 장신구 고유스탯+1~3 · 각인 7종 스탯) ③ `profile.ts`·`guestPolicy.ts`·`goldSinks.ts`·`hideout.ts` `cleanItem` 검증·게스트 +2 상한·보험 지문/비용/복원·모루 효과 연동 ④ `render/hideout.ts`·`render/inventory.ts`·`main.ts` 은신처 5번째 「🔨 대장간」 탭 UI 및 가방/장비 칸 `+1~+3`/`✦` 배지 구현. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.78 | **neon-057 (마법사 방어 「비전 방벽 궤도 회전」 개편 & 운영자 전용 슈퍼계정 테스트 콘솔)**: ① `render/rangedDefense.ts`·`combat.ts`·`tutorial.ts` 마법사(비-활 원거리) 방어를 360° 원형 궤도 청옥 비전 방벽 회전(사방 투사체·곡선 강공·연속 예고·정중앙 코어/저스트 턴 Perfect 반사)으로 개편(전사 박스 드래그와 차별화 · 마법사 공격 주문 그리기 별자리 결속 유지) ② 신규 `src/admin.ts`·`src/render/adminUi.ts` + `main.ts`(`ADMIN_HOOK` 격리) Firestore `meta/status.allow` UID 연동 운영자 슈퍼계정 전용 `GM` 버튼·`F9` 3탭 콘솔(재화·성장 / 장비·재료 / 던전·전투 무적·원킬·그로기·보스방 이동·즉시 탈출) 구현. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.77 | **neon-056 (대장간·제작 2/2 완성 — 은신처 「보스 테마 제작」 8종: 직업별 무기 5 · 공용 방어구 3)**: ① `src/sim/forge.ts` `ForgeCraftRecipe`·`FORGE_CRAFT_RECIPES` 8종·`FORGE_CRAFT_BY_BASE`·`forgeCraftOfBase`·`isForgeCraftBase`·`canCraftForgeRecipe` 추가 ② `sim/data.ts`·`items.ts`·`inventory.ts`·`render/itemImages.ts` 5직업 테마 무기(`bossKingSword`·`bossGolemAxe`·`bossVladDagger`·`bossVladBow`·`bossVladTome`) + 3종 공용 방어구(`bossKingPlate`·`bossGolemCoat`·`bossVladRobe`) 추가, `DROP_IDS`/`merchants.ts`/`goldSinks.ts` 제외, `recomputeHero` 전용 특성(중복 방지) & `itemLines` 반영 ③ `hideout.ts`·`render/hideout.ts`·`main.ts` 모루 Lv 1~3 해금 연동 및 대장간 2서브탭(`[정련·각인 | 보스 테마 제작]`)·`doForgeCraft` 완성. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.76 | **neon-055 (대장간·제작 1/2 — 은신처 「대장간」 탭 · 장비 정련 +1~+3 & +3 몬스터 재료 특성 각인 7종)**: ① `src/sim/forge.ts` 신설(`ENHANCE_MAX=3`·`InfusionId`·`INFUSIONS` 7종·`enhanceStepCost`·`enhanceSuccessChance`·`infusionOf`·`enhanceLevelOf`) ② `sim/types.ts`·`items.ts`·`inventory.ts` `Item.enhance`/`Item.infusion` 추가 및 `recomputeHero`·`itemInnateStat`·`itemTitle`·`itemLines`·`itemValue`·`cloneItem` 반영(무기 기본피해+1~3 · 방어구 피해감소+1~3% · 장신구 고유스탯+1~3 · 각인 7종 스탯) ③ `profile.ts`·`guestPolicy.ts`·`goldSinks.ts`·`hideout.ts` `cleanItem` 검증·게스트 +2 상한·보험 지문/비용/복원·모루 효과 연동 ④ `render/hideout.ts`·`render/inventory.ts`·`main.ts` 은신처 5번째 「대장간」 탭 UI 및 가방/장비 칸 `+1~+3`/`반짝이 별` 배지 구현. `Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.75 | **neon-054 (전투·초상화·배경·지도 렌더링 2차 최적화)**: ① `render/combat.ts` 정적 배경·기둥·바닥 오프스크린 캐시(`combatBgCache`) · 피격 4면 비네트 캐시(`hurtVigCache`) · 패널 그라디언트 캐시(`panelGradCache`) · `drawPortrait` FX 단일 순회 ② `render/portrait.ts` 체력 1~4단계 핏빛 비네트 64×64 캐시(`bloodVignetteTex`) · 고블린 상인 배경 64×64 캐시(`goblinBgTex`) ③ `render/lobbyBg.ts` 선술집 배경+비네트 합성 오프스크린 캐시(`buildLobbyBgCache`) ④ `render/overlays.ts` 지도(M) 6,144타일 오프스크린 레이어 캐시(`mapTilesCanvas`) ⑤ `render/theme.ts` `shadeCache` · `coinSprite` 48×48 캐시. `src/sim/`·`src/main.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.74 | **neon-053 (전반 안정화 & 렌더링·프레임 성능 최적화)**: ① `render/render.ts` 탐험 4대 캐시 최적화(`exploreVisibleFn` 시야 `Uint8Array` 캐시 · `wallShadowStrip` 1×H 오프스크린 벽 그림자 캐시 · `castleCarpetMap` 시드 캐시 · `torchGradCache`) ② `render/theme.ts` `fit()` 이진 탐색+캐시(512)·`wrap()` 캐시(256)·`smoothVals` 상한(256) ③ `main.ts` `syncCanvasSize` 크기 불변 시 `getBoundingClientRect()` 생략(리플로우 제거)·`beforeunload` `trainingCtx === null` 보강·`window.blur` 전투/인벤토리 드래그 해제·로비 튜토리얼 `Esc`/`←`/`→` 키 지원·죽은 `workshopUi.open` 정리 ④ `render/inventory.ts`·`lobby.ts`·`trade.ts`·`social.ts` 4대 화면 페이지네이션 그리기/클릭 불일치 및 `pages > 1` 가드 일괄 수정 + `guestPolicy.ts`/`main.ts` 옛 `골드 공방` 문구 통일. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.73 | **neon-052 (개편 2/2 — 로비 「골드 공방」 해체 → 상인 NPC 4인 전용 「서비스」 탭 분할 통합)**: ① `render/goldSinksUi.ts` `MERCHANT_SERVICES`·`merchantServiceOf`·`serviceBodyLayout`·`drawMerchantService`·`hitMerchantService`·`drawCrateRevealOverlay` 개편(대장장이 브론=🎲 옵션 재감정 · 갑옷장이 하넬=🛡 출정 장비 보험 · 마법 서적상 셀렌=✨ 출정 1판 축복 · 암시장 중개인 마르코=🎁 암시장 보급 상자) ② `render/lobby.ts` 로비 홈 「골드 공방」 사이드 버튼 제거(활성 보험/축복은 영웅 정보 아래 한 줄·상인 카드 보조 문구로 정리) + 상인 좌측 카드 서비스/활성 배지 + `[사기 | 팔기 | 서비스]` 3탭 및 확장 서비스 패널(`serviceArea`) 구현 ③ `main.ts` 단독 모달·`KeyG` 제거 및 상인 `service` 탭·전체화면 상자 개봉 연출 연동. `src/sim/`·`goldSinks.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.72 | **neon-051 (개편 1/2 — 최초 시작 훈련장 온보딩 & 로비 고스트 튜토리얼 · 튜토리얼 텍스트 잘림 수정 · 긋기 절단 피드백 강화)**: ① `profile.ts` `hasSavedProfile()` · `main.ts` `Settings.onboardingDone` + `startTraining(true)`/`finishTraining(true)`: 완전 최초 접속 시 훈련장 4단계 실전 튜토리얼로 시작해 완료 후 로비 홈 자동 복귀 + 6단계 로비 상세 고스트 튜토리얼(`tutorial.ts` `drawLobbyTutorial`/`hitLobbyTutorial` · `lobby.ts` `homeGuideRects`) 연동 ② `tutorial.ts` `tutorialBarLayout`·`drawClassTutorial` 1행(칩+버튼)/2~3행(전체 폭 `wrap` 자동 줄바꿈)으로 텍스트 잘림 완전 해소 ③ `meleeDefense.ts` `segmentIntersection` 정밀 교차 절단·`SlashCutFx` 반환 + `slash.ts` `spawnSlashCutFx`/`drawSlashCutFx`(0.44초 두 조각 분리·충격파·스파크·`✂ 절단!` 독립 잔상) + `main.ts` `applyMeleeDefenseResult` 통합. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.71 | **neon-050 (개편 6/6 — 정식 명칭 「어비스 본 (Abyssborn)」 리브랜딩 & 전용 앱 아이콘 1안 적용)**: ① `public/icon-512.png`(512×512)·`icon-192.png`(192×192)·`apple-touch-icon.png`(180×180) 흑요석 방패+황금 해골 왕관&교차 검 다크 판타지 손그림 아이콘 교체(AI ✦ 제거 확인) ② `index.html`·`public/manifest.webmanifest` 정식 타이틀 `어비스 본 (Abyssborn)` 및 `apple-mobile-web-app-title` 반영 ③ `render/lobby.ts` `drawBrandHeader`로 로비 홈 좌상단 전용 엠블럼+`ABYSSBORN / 어비스 본` 리디자인. 저장 키·`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.73 | **neon-052 (개편 2/2 — 로비 「골드 공방」 해체 → 상인 NPC 4인 전용 「서비스」 탭 분할 통합)**: ① `render/goldSinksUi.ts` `MERCHANT_SERVICES`·`merchantServiceOf`·`serviceBodyLayout`·`drawMerchantService`·`hitMerchantService`·`drawCrateRevealOverlay` 개편(대장장이 브론=옵션 재감정 · 갑옷장이 하넬=출정 장비 보험 · 마법 서적상 셀렌=출정 1판 축복 · 암시장 중개인 마르코=암시장 보급 상자) ② `render/lobby.ts` 로비 홈 「골드 공방」 사이드 버튼 제거(활성 보험/축복은 영웅 정보 아래 한 줄·상인 카드 보조 문구로 정리) + 상인 좌측 카드 서비스/활성 배지 + `[사기 | 팔기 | 서비스]` 3탭 및 확장 서비스 패널(`serviceArea`) 구현 ③ `main.ts` 단독 모달·`KeyG` 제거 및 상인 `service` 탭·전체화면 상자 개봉 연출 연동. `src/sim/`·`goldSinks.ts`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.72 | **neon-051 (개편 1/2 — 최초 시작 훈련장 온보딩 & 로비 고스트 튜토리얼 · 튜토리얼 텍스트 잘림 수정 · 긋기 절단 피드백 강화)**: ① `profile.ts` `hasSavedProfile()` · `main.ts` `Settings.onboardingDone` + `startTraining(true)`/`finishTraining(true)`: 완전 최초 접속 시 훈련장 4단계 실전 튜토리얼로 시작해 완료 후 로비 홈 자동 복귀 + 6단계 로비 상세 고스트 튜토리얼(`tutorial.ts` `drawLobbyTutorial`/`hitLobbyTutorial` · `lobby.ts` `homeGuideRects`) 연동 ② `tutorial.ts` `tutorialBarLayout`·`drawClassTutorial` 1행(칩+버튼)/2~3행(전체 폭 `wrap` 자동 줄바꿈)으로 텍스트 잘림 완전 해소 ③ `meleeDefense.ts` `segmentIntersection` 정밀 교차 절단·`SlashCutFx` 반환 + `slash.ts` `spawnSlashCutFx`/`drawSlashCutFx`(0.44초 두 조각 분리·충격파·스파크·`절단!` 독립 잔상) + `main.ts` `applyMeleeDefenseResult` 통합. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.71 | **neon-050 (개편 6/6 — 정식 명칭 「어비스 본 (Abyssborn)」 리브랜딩 & 전용 앱 아이콘 1안 적용)**: ① `public/icon-512.png`(512×512)·`icon-192.png`(192×192)·`apple-touch-icon.png`(180×180) 흑요석 방패+황금 해골 왕관&교차 검 다크 판타지 손그림 아이콘 교체(AI 제거 확인) ② `index.html`·`public/manifest.webmanifest` 정식 타이틀 `어비스 본 (Abyssborn)` 및 `apple-mobile-web-app-title` 반영 ③ `render/lobby.ts` `drawBrandHeader`로 로비 홈 좌상단 전용 엠블럼+`ABYSSBORN / 어비스 본` 리디자인. 저장 키·`src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.70 | **neon-049 (개편 5/6 — 게스트 균형형 제한 & Google 로그인 유도)**: ① `src/guestPolicy.ts` 신설(`GUEST_MAX_LEVEL=5`·`GUEST_STASH_CAP=30`·`GUEST_FACILITY_MAX=1`·`capGuestXpGain`·`effectiveStashMax`·`effectiveFacilityMax`·테마/난이도/상자 정책) ② `profile.ts`·`render/lobby.ts`·`hideout.ts`·`goldSinksUi.ts`·`render.ts`·`main.ts` 연동: 게스트는 일반/지하미궁·일반 보급 상자(350G)·Lv 5·창고 30칸·은신처 Lv 1까지 이용 가능(기존 기록 무손실), 저주받은 성·나이트메어·은신처 Lv 2+·골드 공방(재감정/보험/축복/고급·심연 상자) 잠금 + 로비 상단/홈 배너/결과 화면 원클릭 Google 로그인 유도. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.69 | **neon-048 (개편 4/6 — 도적 「그림자 도약」 A안 · 전직업 Perfect 난이도 개편)**: ① `render/meleeDefense.ts`·`combat.ts`·`tutorial.ts` 도적 방어 A안 적용(`RogueAttackBand` 붉은 적 공격선/위험 범위 + 바깥 보라 단검 잔영 `drawDaggerGlyph` + 도약 화살표 클릭·터치 순간이동 회피) ② `meleeDefense.ts`·`rangerDefense.ts`·`rangedDefense.ts`·`main.ts` 전직업 `Perfect` 난이도 개편(`gradeMeleeComplete`·`gradeRangerComplete`·`finishRangedDodgeTap`): 시간 내 일반 완수=`Great`/`Good`, 황금 `P` 눈금 신속 + 정밀(박스 중앙·화살표 중앙 절단·단검 중앙·불스아이·축소 코어/저스트) + 무오조작 시에만 `Perfect`, 오조작 시 붉은 `✕` & `Perfect` 상한 차단, 강적·나이트메어 스케일링 적용. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.69 | **neon-048 (개편 4/6 — 도적 「그림자 도약」 A안 · 전직업 Perfect 난이도 개편)**: ① `render/meleeDefense.ts`·`combat.ts`·`tutorial.ts` 도적 방어 A안 적용(`RogueAttackBand` 붉은 적 공격선/위험 범위 + 바깥 보라 단검 잔영 `drawDaggerGlyph` + 도약 화살표 클릭·터치 순간이동 회피) ② `meleeDefense.ts`·`rangerDefense.ts`·`rangedDefense.ts`·`main.ts` 전직업 `Perfect` 난이도 개편(`gradeMeleeComplete`·`gradeRangerComplete`·`finishRangedDodgeTap`): 시간 내 일반 완수=`Great`/`Good`, 황금 `P` 눈금 신속 + 정밀(박스 중앙·화살표 중앙 절단·단검 중앙·불스아이·축소 코어/저스트) + 무오조작 시에만 `Perfect`, 오조작 시 붉은 `X` & `Perfect` 상한 차단, 강적·나이트메어 스케일링 적용. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.68 | **neon-047 (개편 3/6 — 실전 던전 방어 노-윈도우화 및 넓은 전장 영역 확장)**: ① `render/layout.ts` `combatDefenseBounds(w, h)` 추가(PC·모바일 상단 바~하단 버튼 사이 무겹침 넓은 영역) ② `render/meleeDefense.ts`·`rangerDefense.ts`·`rangedDefense.ts`·`combat.ts`·`main.ts` `isDefenseWindowless()`(`!state.training && classTutorial === null`)로 튜토리얼·훈련장은 기존 창 유지, 실전 던전에서는 어두운 방어 창·격자 제거 후 상단 플로팅 배지·시간 바와 함께 전장 위에 직접 패턴 전개(모든 그리기·입력 판정 좌표 및 `effMinDim`/`safeR` 상한 일치). `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.67 | **neon-046 (개편 2/6 — 암시장 상자·잠긴 방 금고 유물 확률 보정 · 전사 그로기 원 밖 이탈 발동 · 긋기 방향 화살표)**: ① `goldSinks.ts` 암시장 상자 3종 유물 확률 A안 적용(`350G 0.05%` · `900G 0.15%` · `2,200G 0.3%`) ② `sim/items.ts` 나이트메어 잠긴 방 금고(`vault`) 유물 `0.5%` 드랍 추가(일반 `0%`, 그 외 일반 드랍처 `0%` 유지) ③ `render/combat.ts`·`main.ts`·`tutorial.ts` 전사 그로기 `hasUnsentCheck`로 완료 체크 잔여 틱 클릭 먹힘 수정, `warriorChargeCircle` 안전 클램프·`exitR` 공유, 원 안 차징 후 원 바깥 이탈 시 즉시 발동(원 안 해제 취소)·경계 점선/테더 시각화 ④ `render/meleeDefense.ts`·`combat.ts` 바바리안 정면 가로베기 및 `swipe` 파훼선 수직 절단 방향 화살표(시작점·화살촉·이동 셰브론) 추가. `Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.66 | **neon-045 (개편 1/6 — 유물 드랍처 3곳 한정 · 암시장 상자 확률 · 네임드 상향 · UI/잔상 정리)**: ① `sim/items.ts`·`populate.ts` 전용 유물 드랍처를 나이트메어 보스(`1.5%`)·나이트메어 숨겨진 상자(`1%`)·암시장 상자 3곳으로 한정(일반 드랍/상자/잠긴 방/고블린 상인/이벤트 0%) ② `goldSinks.ts` 암시장 상자 3종 10만 분율 확률 재조정(`350G 0.015%` · `900G 0.03%` · `2,200G 0.1%`) ③ `sim/constants.ts` `NAMED_PCT` 상향(일반 6→10% · 나이트메어 20→28%) ④ `render/lobby.ts` `showTopEnter`로 `class` 탭 우상단 던전 입장 버튼 제거 ⑤ `main.ts` 전투 종료 → 탐험 화면 복귀 시 `defeatFx` 잔상 즉시 제거. `Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.65 | **neon-044 (긴급 안정화 — 게임 시작 무반응 크래시 수정 & 골드 공방·파티·입력 버그 10건 수정)**: ① `main.ts` `goldSinks`/`workshopUi` 선언을 `createLobbyState` 앞으로 이동해 부팅 TDZ 크래시 수정 ② `doOpenCrate` `addToStash` 콜백 내 `c.nextItemId` 갱신으로 아이템 ID 중복 충돌 수정 ③ `GuestRun.preGoldSinks` 보관·`guestAbort` 원복 ④ 로비 기동 시 `hasPendingInRunGoldSinks` 잔류 출정 보험·축복 자동 정산 ⑤ `WorkshopUi.selId` 기반 재감정 선택 유지·페이지 상한 클램프 ⑥ 모달 전환(`closeGoldWorkshop`) 및 `resetAll`/`withdraw` `goldSinks` 초기화 ⑦ `window.blur` `primaryId` 고착 방어 ⑧ `goldSinks.ts` `isPlayableBase`·`cleanSavedOption`/`OPTION_NAME`/`clampOption`/`isArtifactId` 검증 및 모바일 보험 행 클리핑 보강. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.64 | **neon-043 (골드 공방 2/2 완성 — 옵션 재감정 · 출정 1판 축복)**: ① 장비 옵션 재감정(`types.ts` `Item.rerollCount` · `items.ts` `rerollItemOptions`/`cloneItem`/`itemLines` · `profile.ts` `cleanItem` 0~3 정제: 최대 3회 `500G→1,000G→2,000G` · 직전 중복 방지 · 고유 스탯/유물/세트 유지 · 보험 장착 지문 자동 갱신) ② 출정 1판 축복(`goldSinks.ts` `BLESSINGS`/`applyBlessingToCamp`/`commitRunGoldSinks`/`settleRunGoldSinks` · `camp.ts` `cleanCamp` 상한 확장 · `profile.ts` `runXpGain`/`onEnd` `extraXpPct`: 축복 출정 후 4판 재충전 = 5판당 1회 / 10판 중 2판 가능 · 무기 연마 `400G`/성수의 가호 `400G`/황금의 축복 `500G`) ③ `render/goldSinksUi.ts` 4탭(`재감정·장비 보험·출정 축복·암시장 상자`) 완성 및 홈 `workshopActive` 배지 연동. 저장 키·`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.63 | **neon-042 (골드 공방 1/2 — 출정 장비 보험 · 암시장 보급 상자 & 단계별 빛줄기 개봉)**: ① `src/goldSinks.ts`·`src/render/goldSinksUi.ts` 신설(`localStorage` `dungeonturn.goldSinks.v1` 보관 · `Profile`/`firestore.rules` 무변경) ② 출정 장비 보험(`commitRunInsurance` 지문 대조 · `settleRunInsurance` 사망 시 부위별 `50%` 확률 창고 귀환 · 11부위 개별/일괄 가입) ③ 암시장 보급 상자 3종(`350G`/`900G`/`2,200G` · 최대 3개 · 10분당 +1 자동 입고 `MM:SS` · 흔함→최종 등급 단계별 빛줄기 승급/폭발 개봉 연출 + 클릭/Space 스킵) ④ 로비 홈 「💰 골드 공방」(단축키 `G`) 연동. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.63 | **neon-042 (골드 공방 1/2 — 출정 장비 보험 · 암시장 보급 상자 & 단계별 빛줄기 개봉)**: ① `src/goldSinks.ts`·`src/render/goldSinksUi.ts` 신설(`localStorage` `dungeonturn.goldSinks.v1` 보관 · `Profile`/`firestore.rules` 무변경) ② 출정 장비 보험(`commitRunInsurance` 지문 대조 · `settleRunInsurance` 사망 시 부위별 `50%` 확률 창고 귀환 · 11부위 개별/일괄 가입) ③ 암시장 보급 상자 3종(`350G`/`900G`/`2,200G` · 최대 3개 · 10분당 +1 자동 입고 `MM:SS` · 흔함→최종 등급 단계별 빛줄기 승급/폭발 개봉 연출 + 클릭/Space 스킵) ④ 로비 홈 「골드 공방」(단축키 `G`) 연동. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.62 | **neon-041 (QA 개편 3/4 — 영웅 5직업·보스 3종 상태별 일러스트 & 일반 몬스터 역동 연출)**: ① 영웅 5직업 4상태 초상화 WebP 20종(5종 갱신 + `_{attack,hurt,dead}.webp` 15종) 및 `portraitImages.ts`(`HeroPortraitState`)·`portrait.ts`(`HeroFaceState.attackAge`)·`combat.ts` 연동 ② 보스 3종(`boneKing`·`fleshGolem`·`countVlad`) 4상태 투명 WebP 12종(3종 갱신 + `_{attack,hurt,dead}.webp` 9종 · 마젠타 잔여 0 · 떨어진 조각 0) 및 `monsterImages.ts`(`MonsterPose`·`hasMonsterPose`)·`monsterArt.ts`·`combat.ts` 연동 ③ 일반·네임드 몬스터 호흡·공격 돌진/안광·피격 뒤젖힘·그로기 비틀거림 + 전 몬스터/보스 처치 비차단 쓰러짐 소멸 연출(`drawDefeatFx` · `main.ts` `defeatFx`). `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
-| v0.61 | **neon-040 (QA 개편 2/4 — 전투 시각 타격감 강화 · 실전 상황형 인터랙티브 튜토리얼)**: ① `render/slash.ts` `spawnHitImpact`(이중 충격파 링·4각 십자 섬광·참격 균열선·비산 파편 스파크)·`triggerHitZoom`/`getHitZoom`·방향성 킥 추가 ② `render/combat.ts` 카메라 줌 펄스·적 피격 물리 넉백/스쿼시&스트레치/강도별 백색 섬광·이중 초승달 베기·탄성 오버슈트 피해 숫자·초상화 피격 킥 강화 ③ `render/tutorial.ts`·`main.ts` 텍스트 4페이지 팝업 제거 → 전투 상황별(공격·스킬·방어·그로기) 실시간 스포트라이트 & 움직이는 고스트 시연 인터랙티브 튜토리얼 전면 개편 + 훈련장 「🎓 튜토리얼」 상시 실습 자동 유도. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
+| v0.61 | **neon-040 (QA 개편 2/4 — 전투 시각 타격감 강화 · 실전 상황형 인터랙티브 튜토리얼)**: ① `render/slash.ts` `spawnHitImpact`(이중 충격파 링·4각 십자 섬광·참격 균열선·비산 파편 스파크)·`triggerHitZoom`/`getHitZoom`·방향성 킥 추가 ② `render/combat.ts` 카메라 줌 펄스·적 피격 물리 넉백/스쿼시&스트레치/강도별 백색 섬광·이중 초승달 베기·탄성 오버슈트 피해 숫자·초상화 피격 킥 강화 ③ `render/tutorial.ts`·`main.ts` 텍스트 4페이지 팝업 제거 → 전투 상황별(공격·스킬·방어·그로기) 실시간 스포트라이트 & 움직이는 고스트 시연 인터랙티브 튜토리얼 전면 개편 + 훈련장 「튜토리얼」 상시 실습 자동 유도. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.60 | **neon-039 (QA 개편 1/4 — 상세창 대형 아이콘 · 유물 12종 고유 일러스트 · 마법사 가죽 & 지팡이/완드·유물 확장)**: ① `public/assets/items/art_*.webp`(유물 12종 고유 손그림) + `emberWand`/`frostWand`/`runicStaff`/`archmageStaff.webp`(총 16종 · ~150KB) 추가 및 `itemImages.ts` `ARTIFACT_TO_ICON`·`artifactId` 우선 조회 적용 ② `render/inventory.ts`·`lobby.ts`·`goblinShop.ts` 상세창 대형 아이콘 쇼케이스 프레임(PC·모바일 팝업·상인·보석 세공사) 및 전 화면 유물 고유 외형 전달 ③ `sim/items.ts`·`data.ts` 마법사 가죽(`LEATHER`) 착용 개방 + 신규 마법 무기 4종(`emberWand` 1×2·`frostWand` 1×3·`runicStaff` 1×4·`archmageStaff` 1×4) & 무기 스킬 2종(`emberBolt`·`frostLance`) 추가 ④ `sim/artifacts.ts`·`combat.ts` 신규 마법사 무기 유물 2종(`solarScepter` 태양의 홀 · `eternalStaff` 영겁의 대지팡이, 총 12종) 패시브 구현. `Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.59 | **neon-038 (개편 3/3 — NPC 3명 손그림 초상화 & 칸 비율별 아이템 일러스트 70종)**: ① `public/assets/portraits/npc_{arcane,broker,jeweler}.webp`(512×512 손그림 유화풍 · 워터마크 0%) 추가 및 `portraitImages.ts`·`portrait.ts` 연동(11종 전원 WebP 프리로드) ② `public/assets/items/*.webp` 70종(칸 비율 8종 `1×1` 128×128 ~ `2×4` 256×512 투명 WebP · 총 ~509KB) 제작 및 `src/render/itemImages.ts` 신설(158개 `ITEM_BASES` 100% 정확한 칸 비율 매핑 · `drawItemIcon` 비율 유지 `contain` + 가방 회전 90° 렌더링) ③ `render/inventory.ts`·`lobby.ts`·`goblinShop.ts` 가방·주머니·드래그·장비칸·창고/상자·상인/세공사/고블린 매대에 일러스트 적용. `src/sim/`·`Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.58 | **neon-037 (개편 2/3 — 근거리 3직업 전용 수행형 방어 & 고유 전투 메커니즘)**: ① `src/render/meleeDefense.ts` 신설(`isMeleePatternDefense`·`drawMeleeDefenseOverlay` — 리듬 타이밍 대기 제거, 전사 방패 각도 막기 가드 박스+외곽 안전존 / 바바리안 정면 가로베기 2D 선분 교차 절단 / 도적 그림자 스텝 사각지대 발판 밟기 + 키보드 방향키/Space/R 보조) ② `src/sim/types.ts`·`combat.ts` 근거리 3직업 고유 자원(`shieldMarks` 전사 방패 각인 0~3 · `rage` 바바리안 분노 0~100 광폭화/폭주 게이지 50% 환급 · `comboMarks`/`rogueEvade` 도적 약점 표식 0~3 폭발+독×2+연막 은신 회피) ③ `src/render/combat.ts`·`main.ts` 초상화 상단 `drawMeleeResourceBar` · 방어 오버레이 · 직업별 `drawCheckIntro` 연동. `Profile`·`sync.ts`·`firestore.rules` 무변경 |
@@ -385,13 +392,13 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 | v0.53 | **neon-032 (패치 점검 안정화 & 밸런스/UX 개선)**: ① 레인저 던전 내 마지막 활 해제/비활 교체 차단(`inventory.ts` `wouldLoseLastBow`) ② 로비 창고+가방 재료·의뢰 물품 합산/소모(`main.ts` `lobbyInventoryItems`·`consumeLobbyItems`) ③ 도트·안개·지면 균열·자해 시 저체력 퍽·「불멸의 핵」 3세트 발동(`combat.ts` `hurtHero`·`피의 대가`) ④ 일반 던전 등급 제한에서 배낭(`bag`) 제외(`normalDungeonGearError`) ⑤ 방장 난이도 변경 시 게스트 준비 자동 해제(`case 'diff'`) ⑥ 훈련장 일시정지 중 DPS 경과 시간 동결(`frame` `rawDt`) ⑦ 마법사 다단(`multi`) 위험 구역 저스트 스텝 240ms·속도 보정(`rangedDefense.ts`) ⑧ 「왕의 수호」 3세트 첫 피격 무효 시 디버프·흡혈 동시 차단(`takeHit` 반환값) ⑨ 「진홍의 송곳니」 다단 히트 행동당 흡혈 18% 상한(`vampCap`) ⑩ 보석 세공사 중복 제작 경고·전체화면 `unlockEscape()`·스탯창 3세트 요약 축약(`render/inventory.ts`). `Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.52 | **neon-031 (직접 QA 5/5)**: 장신구 제작 NPC 「보석 세공사 오린」 & 특수 제작 장신구 4대 세트(12종) — `src/sim/sets.ts` 신설(`JEWEL_SETS`·`JEWEL_RECIPES`·`activeJewelSet`·`equippedSetCount`·`canCraftRecipe`), `items.ts` 12종 전용 장신구(일반 드랍·갑옷상인 제외 · 상세창 세트 효과 표기), `inventory.ts`(`GearBonus.activeSet` · 황금의 손 행운+120/상자 +40%p), `combat.ts`(왕의 수호 첫 피격 무효 · 불멸의 핵 35% 이하 18% 회복+출혈/독/화상 해제 · 진홍의 송곳니 치명/완벽 반격 25% 흡혈), `render/portrait.ts`(`drawJewelerFace`), `render/lobby.ts`(상인 탭 4번째 카드 오린·4세트 탭·제작 UI), `render/inventory.ts`(스탯창 3세트 발동 표시), `main.ts`(`craftJewel`). `Profile`·`sync.ts`·`firestore.rules` 무변경 |
 | v0.51 | **neon-030 (직접 QA 4/5)**: ① 골드 주머니 장비 전용 칸 분리(`EquipSlot` `'pouch'` 추가 · `ensureGoldPouch` 가방 미차지 · `render/inventory.ts` PC/모바일 전용 골드 바 · `myCardData` `bag`/`pouch` 제외로 Firestore 11칸 보안 규칙 유지) ② 몬스터 특색별 재료 10종 추가(`items.ts` `MONSTER_MATERIAL`·`BASE_MATERIAL_IDS`·`BOSS_MATERIAL_IDS`·`COMMON_MATERIAL_IDS`: 일반·네임드 7종 + 보스 확정 3종, 총 13종) ③ 은신처 시설 5종 추가(총 9종 · `hideout.ts`·`profile.ts`·`render/hideout.ts` 2탭+재료 현황 카드: 대장간 모루 피해+10% · 연금술 물약+35% · 보물 감정대 행운+120/판매가+25% · 대형 금고 창고 160칸 · 전술 서재 직업 경험치+30%, 기존 저장본 멱등 호환) |
-| v0.50 | **neon-029 (직접 QA 3/5)**: ① 직업별 첫 전투 4단계 상세 튜토리얼(`src/render/tutorial.ts` 신설 · `main.ts` `openClassTutorial`/`Settings.seenClassTutorials`: 5직업 공격·스킬·방어·그로기·긴급 회피 가이드, 솔로 일시정지) ② 로비 허수아비 훈련장(`sim.ts` `trainingDummyDef`/`createTraining` · `combat.ts` 무피해/무한 체력/`forceTrainingGroggy` · `lobby.ts` 홈 「🎯 훈련장」 버튼 · `render/combat.ts` `drawTrainingDummy` · `tutorial.ts` 실시간 DPS/누적 피해/방어 숙련 HUD & 패턴 ON/딜체크·즉시 그로기·딜 초기화·가이드 버튼, 레인저 활 필수 장착 연동). `Profile`·파티 동기화 무변경 |
+| v0.50 | **neon-029 (직접 QA 3/5)**: ① 직업별 첫 전투 4단계 상세 튜토리얼(`src/render/tutorial.ts` 신설 · `main.ts` `openClassTutorial`/`Settings.seenClassTutorials`: 5직업 공격·스킬·방어·그로기·긴급 회피 가이드, 솔로 일시정지) ② 로비 허수아비 훈련장(`sim.ts` `trainingDummyDef`/`createTraining` · `combat.ts` 무피해/무한 체력/`forceTrainingGroggy` · `lobby.ts` 홈 「훈련장」 버튼 · `render/combat.ts` `drawTrainingDummy` · `tutorial.ts` 실시간 DPS/누적 피해/방어 숙련 HUD & 패턴 ON/딜체크·즉시 그로기·딜 초기화·가이드 버튼, 레인저 활 필수 장착 연동). `Profile`·파티 동기화 무변경 |
 | v0.49 | **neon-028 (직접 QA 2/5)**: ① 장비·장신구·무기별 등급(평범~유물) 비례 고유 스탯(`items.ts` `itemInnateStat`·`inventory.ts` `recomputeHero`, 기존 보유 장비 자동 반영) ② 활 3계열 다양화 & 무기별 행동 속도(`data.ts`·`items.ts`·`combat.ts`: 단궁 11/+18% · 신규 곡궁 `recurveBow` 14/보통/「곡사 화살」 `curvedShot` · 장궁 19/-15%) ③ 레인저 활 필수 장착(`isBowWeapon`·`hasEquippedBow`·`rangerMissingBow`: 미장착 시 솔로·파티 입장 차단 및 던전 내 공격·스킬·조준 잠금) ④ 레인저 리듬게임 완전 삭제 → 순수 패턴 수행 「약점 표적 요격」(`src/render/rangerDefense.ts` 신설 · `render/combat.ts`·`main.ts`: 시간 내 표적 1~4개 사격 완파 시 즉시 Perfect 반격) |
 | v0.48 | **neon-027 (직접 QA 1/5)**: ① PC 전체화면 잔상·화면 밀림·마우스 좌표 불일치 수정(`syncCanvasSize`·`fullscreenchange`·매 프레임 `setTransform`/`clearRect` 리셋·`pointerPos` 실시간 비율 매핑) ② 소셜 `내 정보` 카드 텍스트 넘침 수정(`social.ts` `drawMe` 클리핑·`fit`·동적 줄간격) ③ 일반 던전 유물/유일한 드랍 차단(`items.ts`·`populate.ts`·`sites.ts` 일반 최대 `legendary` 극저확률 · 나이트메어 최대 `artifact`) ④ 일반 던전 입장 등급 제한(`normalDungeonGearError` 장착·가방·주머니 최대 `rare`, 솔로·파티 공통) ⑤ 물러나기/원거리 긴급 회피 쿨타임 너프(`BACKSTEP_CD_TICKS=65`, 원거리 160%) ⑥ 원거리 기본공격 전 거리 명시(`combat.ts`) ⑦ 마법사 방어 안전 지대 고속 왕복 이동 난이도 상향(`rangedDefense.ts`) |
-| v0.47 | **neon-026 (QA 2/2)**: 원거리 리듬게임 제거 + A안 위험 구역(탄도) 회피형 원거리 방어(`src/render/rangedDefense.ts` 신설 · `render/combat.ts`·`main.ts`) — 원거리 무기 장착 시 하단 리듬 노트 레인·슬링 패링·진자 왕복 완전 제거, 붉은 위험 구역(탄도/광역/연속 포격)과 안전 지대(Safe Pocket) 전술 회피 아레나 구현(클릭 대시·드래그·방향키/A·D·스왑 R). 적 난이도·나이트메어 비례 안전 지대 축소 + 고난이도 강공 이동 안전 지대 + 정중앙(★)/직전 저스트 스텝 Perfect 반격. sim 결정론·파티 동기화 무변경 |
+| v0.47 | **neon-026 (QA 2/2)**: 원거리 리듬게임 제거 + A안 위험 구역(탄도) 회피형 원거리 방어(`src/render/rangedDefense.ts` 신설 · `render/combat.ts`·`main.ts`) — 원거리 무기 장착 시 하단 리듬 노트 레인·슬링 패링·진자 왕복 완전 제거, 붉은 위험 구역(탄도/광역/연속 포격)과 안전 지대(Safe Pocket) 전술 회피 아레나 구현(클릭 대시·드래그·방향키/A·D·스왑 R). 적 난이도·나이트메어 비례 안전 지대 축소 + 고난이도 강공 이동 안전 지대 + 정중앙(별)/직전 저스트 스텝 Perfect 반격. sim 결정론·파티 동기화 무변경 |
 | v0.46 | **neon-025 (QA 1/2)**: ① 장비 8등급 개편(`plain` 평범/흰/0옵 · `common` 흔함/초록/1옵 · `uncommon` 희귀/파랑/2옵 · `rare` 매우 희귀/보라/3옵 · `legendary` 전설적/주황/4옵 · `unique` 유일한/금/5옵 · `artifact` 유물/빨강/5옵+고유 · `named` 네임드/보라/3옵+특수 보라 오라 `drawNamedAura`, 기존 저장본 멱등 호환) ② 행운 스탯(`luck` 0~500 → 고등급 드랍 +0~5%, 전 장비·장신구 옵션 및 창고 정렬 추가) ③ 전 부위·장신구·배낭 신규 장비 46종 추가(`items.ts`) ④ 창고/인벤토리 카드형 스탯창 전면 개편(`drawStats`) + PC 마우스 호버/모바일 탭 상세 툴팁(`drawStatTooltip`) ⑤ 훈련 스킬 레벨업당 %·현재/최대 버프 명시(`camp.ts`·`main.ts`) |
 | v0.45 | **neon-024**: 보스전 3단계 완성(협동 전용 기믹 & 3연속 슬링 패링) — ① 해골 왕 「왕의 3연 참격」(`bossTag: 'tripleSlash'`, 3방향 연속 이동 슬링 패링 + 예고 고스트 링, Perfect 완파 초대형 그로기 +1.5초/대방패 파쇄) ② 백작 블라드 2인 협동 「피의 낙인」(`BossBloodMark`, 낙인 거리 3 후퇴 + 동료 거리 1 타격 시선 분산 → 대무력화·4.5초 실체화 취약) ③ 살덩이 골렘 「협동 재생 차단」(2인 목표 65 · 합공 차단 시 반동 14%·초대형 그로기·전원 게이지 +50%) ④ 2인 레이드 스케일링(HP +45%·무력화 +35%) & 협동 보너스(+25G·재료 1개) (`boss.ts`·`combat.ts`·`render/combat.ts`·`main.ts`) |
-| v0.44 | **neon-023**: 보스전 2단계 개편(2인 협동 레이드 · 2.B안 개인 보상 분리 지급) — `BossRaidState`/`BossRaidAlly` 추가(`types.ts`), 보스 합류(`sim.ts`·`combat.ts` `joinBossRaid`), 공유 보스/소환수 중복 틱 차단(`lastTick`/`lastCdTick`/`lastActTick`), 어그로 시스템(거리 1 ×1.4·무력화 가중·히스테리시스 교대 · 주 타깃 본 패턴 + 비타깃 견제 여파), 이탈/쓰러짐 시 레이드 유지(`leaveBossRaid`), 처치 시 참가자별 개인 전리품·경험치 분리 지급(`distributeRaidBossRewards`), 전투 우상단 `drawBossRaidPanel`(체력·거리·👑 어그로) (`render/combat.ts`·`main.ts`) |
+| v0.44 | **neon-023**: 보스전 2단계 개편(2인 협동 레이드 · 2.B안 개인 보상 분리 지급) — `BossRaidState`/`BossRaidAlly` 추가(`types.ts`), 보스 합류(`sim.ts`·`combat.ts` `joinBossRaid`), 공유 보스/소환수 중복 틱 차단(`lastTick`/`lastCdTick`/`lastActTick`), 어그로 시스템(거리 1 ×1.4·무력화 가중·히스테리시스 교대 · 주 타깃 본 패턴 + 비타깃 견제 여파), 이탈/쓰러짐 시 레이드 유지(`leaveBossRaid`), 처치 시 참가자별 개인 전리품·경험치 분리 지급(`distributeRaidBossRewards`), 전투 우상단 `drawBossRaidPanel`(체력·거리·어그로) (`render/combat.ts`·`main.ts`) |
 | v0.43 | **neon-022**: 보스전 1단계 개편(1.A안 조건 연동형) — `src/sim/boss.ts` 신설 + `BossState`·`hazardDist` 추가. 해골 왕(왕의 대방패 스왑 패링/무력화 파괴→그로기 · 2P 근위병 2기 소집 피해 -40%/지원 패링 격파), 살덩이 골렘(대지 강타 지면 균열 위험 거리 · 2P 심장 재생 무력화/끊기/투척 차단→반동 폭발·그로기), 백작 블라드(선혈 게이지·출혈 50% 흡혈·선혈 폭주 · 2P 6연타 적월의 핏빛 파도 파훼→실체화 취약 +30%). 전투 상단 보스 기믹 바·균열 바닥/트랙 경고·적 회복 수치 표시 (`render/combat.ts`·`main.ts`) |
 | v0.42 | **neon-021**: 파티 멀티플레이 2차 안정화 & 협동 UX 개선 — ① 관전 중 쓰러진 파티원 `_slot` 시간·부활 바 복구 & `unwatch` 즉시 `sendView` 동기화 ② WebRTC `relink` 시 지난 `answer` 삭제 재협상·`disconnected` 4초 유예·`dc.onopen` 리스너 해제(`p2p.ts`) ③ `partyStep` 동시 사망 대칭 처리(`party.ts`, 난수·결정론 무영향) ④ 관전 탐험 전역 상태 오염 차단(`spectating`) ⑤ 잠긴 방·보스방·네임드·고블린 상인 파티 공유 알림(`sim.ts`) ⑥ 부활 진행 바(`drawRevivingBar`) ⑦ 공동 루팅 선택·팝업 자동 해제(`pruneMissingSel`) |
 | v0.41 | **neon-020**: 로비·파티 입장 흐름 안정화 & 파티 탭 정비 — ① 하위 탭 우상단 입장 버튼 `triggerLobbyEnter()` 통일 및 파티 상태 동기화(`lobby.ts`·`main.ts`) ② 파티 합류 인원 0명 시 혼자 강제 입장 대신 대기 취소(나이트메어 200G 미차감) ③ `guestPrep` 준비 해제 `socialUi.busy` 우회 및 `joining` 대기 입력/팝업 차단 ④ 파티 탭 `PARTY_MAX` 슬롯 수정(4칸 오버스캔 버그 해소) 및 역할별 버튼 정리(`social.ts` `partyGo` 연결) |
@@ -400,7 +407,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 | v0.38 | **neon-017**: 안정화 버그 7건 수정 + `resetCombatUiState` 단일화 — ① 고블린 상인 구매 `canFitInBag` 사전 검사(부분 합치기 증발·전액 차감 차단) ② 배낭 교체·해제 시 `goldPouch` 최우선 배치·바닥 드랍 차단 ③ 파티 게스트 `ensureGoldPouch` 넘침 방장 창고 오염 차단 ④ 슬링 패링 목표 원 직접 클릭 우회 차단 & 조기 투입 타이밍 해제 대기(`inSocket`) ⑤ 연속 공격 진자 왕복 `flushExpiredMultiBeats` 선행 정리·위상 꼬임 해소 ⑥ `Hero.goblinOpen` 영웅별 분리 & 조우/쓰러짐 시 닫기 ⑦ `dungeonGold → goldPouch` 직접 드래그 합산 + `resetCombatUiState` 단일화 |
 | v0.37 | **neon-016**: 전투 슬링 패링 & 진자 왕복 연속 방어(좌클릭 탭 패링 제거 · 받아치기/휩쓸기/스왑/지원은 중앙 원→목표 원 넣기 + 테두리 쐐기·수축 링·일반 던전 점선 유도선 / 연속 공격은 좌↔우 진자 왕복 흘려내기 / 기본 공격 버튼 클릭 유지 · 휠↑↓ 거리·긴급 회피) / 마법사 「별자리 노드 결속(한 붓 잇기)」 마법진 개편(`spellCircle.ts`) / 속성별 대형 스펠 VFX 6종(`slash.ts`: 화염구·운석·서리·낙뢰·보호막·호밍 비전 미사일 + 화면 흔들림) |
 | v0.36 | **neon-015**: 원거리 방어 개성화(레인저 「약점 요격 사격」·마법사 「비전 역장 & 대항 룬」·직업별 베기 잔상) / 적 패턴 중·직전 게이지 무관 「긴급 물러나기 회피」(일반 100%·보스 50%, 쿨타임 근접 1.5배·원거리 1.2배) / 인게임 골드 주머니(최대 500G·입장 전 충전 불가·탈출 합산·사망 소실) & 던전 금화 파밍 / 던전 내 암시장 고블린 상인 「그릭」(`goblinShop.ts`, 소모품+레어 이상·10% 유니크 거래) |
-| v0.35 | **neon-014**: 다섯 번째 직업 「마법사」 정식 출시(`public/assets/portraits/mage.webp`, 지능 23·의지 20, 천 방어구 전용) / 주문력(지능+의지 `magicPowerPct`)·신규 디버프 `화상(burn)`·`마력 보호막(Hero.shield)` 흡수 시스템 가동 / C안 하이브리드 마법진 룬 시전(`spellCircle.ts`: 1탭 가이드 따라 그리기·숙련자 자유 그리기 70~135%·2탭/단축키 85% 즉시 시전, 룬 `─ △ Z ○`) / 마법 무기 5종·무기 스킬 3종·직업 스킬 5종·특수 퍽 10종·그로기 오망성(`☆`) 「비전 붕괴」 추가 |
+| v0.35 | **neon-014**: 다섯 번째 직업 「마법사」 정식 출시(`public/assets/portraits/mage.webp`, 지능 23·의지 20, 천 방어구 전용) / 주문력(지능+의지 `magicPowerPct`)·신규 디버프 `화상(burn)`·`마력 보호막(Hero.shield)` 흡수 시스템 가동 / C안 하이브리드 마법진 룬 시전(`spellCircle.ts`: 1탭 가이드 따라 그리기·숙련자 자유 그리기 70~135%·2탭/단축키 85% 즉시 시전, 룬 `─ △ Z ○`) / 마법 무기 5종·무기 스킬 3종·직업 스킬 5종·특수 퍽 10종·그로기 오망성(`별`) 「비전 붕괴」 추가 |
 | v0.34 | **neon-013**: 원거리 공통 규칙(원거리 조우 3칸 · 거리 1=80% / 2=100% / 3=90%) / 레인저 정식 복귀(게이지 100% 시 흔들리며 조여드는 자동 조준 원 1클릭 85~135% · Q 88% 속사 · 단궁/장궁/석궁 · 직업 스킬 5종 · 특수 퍽 10종 · 그로기 `심장 관통`) / 전 직업 공통 `다가가기(Z/↑)`·`물러나기(C/↓)` 별도 버튼 분리(4개 행동 칸 온전 사용) / 사거리 시각화 A+B+C(3단 원근 바닥 구역선·0.22초 거리 보간·전술 거리 트랙 내 딜 배율+적 사거리 띠·거리별 깊이 대비/상태 배지) |
 | v0.33 | **neon-012**: 전투 가독성 A+B+C+D 구현(판정 중·직후 0.4초 게이지 정지·내 차례 적 45% 전술 감속 / 선두 게이지 50%+ 다음 행동 예고 배지·적 평타 0.25초 돌진 / 왼쪽 `L.log` 미니 전투 피드 3~4줄 / 중앙 레인 위 1.2초 직전 결과 배너·70ms 히트스톱·디버프별 색상 베기) / 저주받은 성 고딕 타일 6종(`castle_floor_0~2`·`castle_wall`·`castle_wall_1`·`castle_wall_top`) 리뉴얼 및 보스방·큰 방 중앙 연속 금테 붉은 융단 적용 |
 | v0.32 | **neon-011 (QA 7차)**: 던전 상자·시체·이벤트·미믹 직접 상호작용 통일(`interact` 명령·PC `E`/`F`/`Space`·모바일 버튼) / 바바리안 그로기 `두개골 분쇄` 너프(1~3타, 기본 2타·45~65%) / 선두 그로기 중 후위 지원 공격 취소·차단 / 이벤트 문턱 요구 스탯 상향(18~23) 및 나이트메어 차등(+5·-15%p) / 가방·창고 스택 아이템 `나누기`(`split` 명령) / 사망 시 자동 지급 제거(빈손) 및 로비 홈 `기본 보급품 수령` 수동 버튼(`Profile.supplyReady`) |
@@ -457,9 +464,9 @@ Claude와 번갈아 개발하지만 같은 시기에 같은 파일을 만지지 
 
 | 구분 | 예 | 하는 법 |
 | --- | --- | --- |
-| 🟢 낮음 | 문구 고치기, 수치 조정(15장 표), 새 이벤트·몬스터·아이템·스킬 추가, 그림 에셋, 한 화면 안의 UI 개선 | 바로 한다. 보고서에 바꾼 수치·문구를 적는다 |
-| 🟡 보통 | 여러 화면에 걸친 UI 개편, 전투 규칙 변경(판정·게이지·피해 공식), 새 로비 탭, `main.ts` 입력 처리 변경 | 시작 전에 무엇을 바꿀지 한두 줄로 사용자에게 알리고 한다. 한 사이클에 하나만 |
-| 🔴 높음 | **저장 형태(Profile·Item) 변경**, 파티 메시지·동기화 변경, `firestore.rules`, 난수 순서, 새 외부 라이브러리·광고 SDK, 파일 대규모 분할 | **먼저 사용자에게 물어본다.** 보고서 ⚠ 칸에 꼭 적는다 |
+| 낮음 | 문구 고치기, 수치 조정(15장 표), 새 이벤트·몬스터·아이템·스킬 추가, 그림 에셋, 한 화면 안의 UI 개선 | 바로 한다. 보고서에 바꾼 수치·문구를 적는다 |
+| 보통 | 여러 화면에 걸친 UI 개편, 전투 규칙 변경(판정·게이지·피해 공식), 새 로비 탭, `main.ts` 입력 처리 변경 | 시작 전에 무엇을 바꿀지 한두 줄로 사용자에게 알리고 한다. 한 사이클에 하나만 |
+| 높음 | **저장 형태(Profile·Item) 변경**, 파티 메시지·동기화 변경, `firestore.rules`, 난수 순서, 새 외부 라이브러리·광고 SDK, 파일 대규모 분할 | **먼저 사용자에게 물어본다.** 보고서 '위험 변경' 칸에 꼭 적는다 |
 
 ---
 
@@ -468,7 +475,7 @@ Claude와 번갈아 개발하지만 같은 시기에 같은 파일을 만지지 
 **시작할 때**
 1. 사용자에게서 **BASE 해시와 사이클 번호 NNN**을 받는다 (0.1). 최신 코드를 받아 BASE와 맞는지 확인
 2. 이 문서와 관련된 `기획서.md` 장 읽기
-3. 시킨 일이 모호하거나 🔴이면 **먼저 한두 가지만 짧게 질문**한다 (한꺼번에 여러 개 묻지 않기)
+3. 시킨 일이 모호하거나 위험도 '높음'(7장)이면 **먼저 한두 가지만 짧게 질문**한다 (한꺼번에 여러 개 묻지 않기)
 
 **작업 중**
 4. 한 번에 한 기능. 관련 없는 정리·리팩터링·포맷 변경 금지
@@ -477,7 +484,7 @@ Claude와 번갈아 개발하지만 같은 시기에 같은 파일을 만지지 
 
 **끝낼 때**
 7. 바꾼 파일 목록을 정리한다 (새 파일·수정 파일·삭제 파일)
-8. 저장 형태·파티 동기화·`firestore.rules`·난수 순서를 건드렸다면 보고서에 ⚠로 표시
+8. 저장 형태·파티 동기화·`firestore.rules`·난수 순서를 건드렸다면 보고서 '위험 변경' 칸에 적는다
 9. `neon-NNN.zip`(0.2)과 `handoff/neon-NNN.md`(12장)를 만들어 드라이브에 올린다
 10. 사용자에게 한국어로 **"neon-NNN.zip 업로드 완료, BASE=xxxxxxx"**, 무엇을 만들었는지, 어떻게 눌러 보는지, 아직 못 확인한 것을 짧게 보고
 
@@ -488,7 +495,9 @@ Claude와 번갈아 개발하지만 같은 시기에 같은 파일을 만지지 
 - `main`·`claude/dev`·`claude-NNN`에 푸시, force push, 이미 푸시한 이력 수정 (muse도 마찬가지)
 - BASE를 모른 채, 또는 옛 코드로 작업해서 zip을 만드는 것
 - zip에 안 바뀐 파일을 넣는 것, `handoff` 보고서 없이 올리는 것
-- 3.3을 건너뛰는 것 (버전·패치노트·`기획서.md`·`README.md`·6.2 표는 이제 네가 고친다. 예전의 "고치지 마라" 문장은 폐기)
+- 3.3을 건너뛰는 것 (버전·패치노트·`기획서.md`·6.2 표는 네가 고친다. 예전의 "고치지 마라" 문장은 폐기)
+- `README.md`에 내용을 더하는 것 (게임 소개만, 사용자가 시킬 때만 고친다)
+- 공유하는 글(문서·보고서·커밋 메시지·보고)이나 코드에 이모지·장식 기호를 쓰는 것
 - `src/sim`에서 `Math.random`·`Date`·`Math.exp/pow`·DOM 사용, 기존 난수 호출 순서 변경
 - 저장 키(`dungeonturn.profile.v1`)·`version: 3` 변경, 검증 없이 `Profile`에 필드 추가
 - 메인 번들에 Firebase import, 사용자 허락 없는 의존성·SDK·외부 스크립트 추가
@@ -497,7 +506,6 @@ Claude와 번갈아 개발하지만 같은 시기에 같은 파일을 만지지 
 - 그리기만 고치고 눌림 판정(`hitXxx`)을 안 고치는 것
 - 사용자가 시키지 않은 테스트 코드 작성, 시간 많이 드는 전체 테스트·스크린샷·긴 로그
 - 한국어가 아닌 UI 글자·주석·커밋 메시지
-- `src/` 코드에 이모지·장식 기호(`U+1F000~U+1FAFF`, `U+2600~U+27BF`) 추가 (`scripts/check-diff.mjs` 실패 대상)
 - `src/` 코드에 제어 문자(NUL·`\x01` 등)를 날것으로 넣는 것 (`\u0001`처럼 이스케이프로 쓴다, 실패 대상)
 - 리소스 요청서(4.9)의 경로·이름·크기를 마음대로 바꾸는 것
 
@@ -555,11 +563,11 @@ BASE: <main 최신 커밋 해시 7자리 이상>
 - 확인: …
 - 못 확인: …
 
-## ⚠ 위험 변경 (없으면 "없음")
+## 위험 변경 (없으면 "없음")
 - 저장 형태(Profile) / 파티 동기화 / firestore.rules(사용자 게시 필요) / 난수 호출 순서 / 새 의존성 / main.ts 대형 수정
 
 ## 문서에 반영한 것
-- 이번에 고친 문서(패치노트·버전·기획서 몇 장·README·6.2 표)를 적는다
+- 이번에 고친 문서(패치노트·버전·기획서 몇 장·6.2 표)를 적는다
 ```
 
 `파일 목록`은 **zip 내용과 정확히 같아야** 한다. muse가 이 목록과 실제 변경을 대조해서 다르면 올리지 않는다.

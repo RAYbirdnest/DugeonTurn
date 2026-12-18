@@ -431,7 +431,7 @@ function drawBlessingTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info:
     active !== null
       ? `적용 대기 중: ${BLESSINGS[active].name} (${BLESSINGS[active].summary})`
       : cd > 0
-        ? `⏳ 축복 재충전 대기: 일반 던전 ${cd}판 더 완료하면 다시 축복을 받을 수 있습니다 (10판 중 2판 가능)`
+        ? `축복 재충전 대기: 일반 던전 ${cd}판 더 완료하면 다시 축복을 받을 수 있습니다 (10판 중 2판 가능)`
         : `축복 가능 · 3종 중 1종을 고르면 다음 던전 1판에 적용됩니다 (사용 후 ${BLESSING_COOLDOWN_RUNS}판 재충전 · 10판 중 2판)`;
   const stCol = active !== null ? '#72f0a8' : cd > 0 ? '#ffb08a' : T.goldHi;
   txt(ctx, fit(ctx, statusLine, L.body.w, 12.5 * s, true, false, 15), L.body.x, L.body.y + 4, 12.5 * s, stCol, { bold: true, maxPx: 15 });

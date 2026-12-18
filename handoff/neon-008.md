@@ -11,7 +11,7 @@ BASE: 1afa925
   - 열린 탈출구는 `portal.webp`를 천천히 회전·맥박 연출로 표시하고, 잠긴 문·상자 4종·해골 유해·가죽 보따리·이벤트 제단(우측 상단 이벤트 심볼 뱃지 포함)을 모두 적용했다. 앱 시작 시 `preloadDungeonImages()`로 14종을 선로딩한다(`src/main.ts`).
 - **영웅·파티원·몬스터 19종 원형 메달 토큰 통일 (`src/render/dungeonImages.ts`, `src/render/monsterImages.ts`, `src/render/render.ts`):**
   - 플레이어와 파티원은 사각형 여백이 없는 **원형 메달 토큰(`drawHeroToken`)**으로 통일해, 이미 선로딩된 직업 초상화 일러스트(`public/assets/portraits/*.webp`)를 원형 클립과 금속 테두리·바닥 그림자 안에 표시한다(달리기 금빛 테두리·스테미너 고리·쓰러짐 해골 유지).
-  - 몬스터 19종은 이미 선로딩된 전투 일러스트(`public/assets/monsters/*.webp`)의 실제 본체 바운딩 박스를 1회 측정해 각 몬스터의 머리 부위만 정밀 크롭한 96×96 원형 메달 캐시(`drawMonsterHeadToken`)로 표시한다(추가 이미지 용량 0 KB, 엘리트·나이트메어·네임드 등급 고리 및 ♛/☠·재정비·이동 게이지 유지).
+  - 몬스터 19종은 이미 선로딩된 전투 일러스트(`public/assets/monsters/*.webp`)의 실제 본체 바운딩 박스를 1회 측정해 각 몬스터의 머리 부위만 정밀 크롭한 96×96 원형 메달 캐시(`drawMonsterHeadToken`)로 표시한다(추가 이미지 용량 0 KB, 엘리트·나이트메어·네임드 등급 고리 및 왕관/해골·재정비·이동 게이지 유지).
 
 ## 파일 목록
 - 새 파일: public/assets/dungeon/chest.webp
@@ -55,7 +55,7 @@ BASE: 1afa925
 - 못 확인:
   - 이 환경에 Node.js/TypeScript가 없어 `npm run typecheck`, `npm run build`, `node scripts/check-diff.mjs` 및 실제 브라우저·모바일 가로 화면 렌더링은 미확인 (GitHub Actions 자동 점검 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - 없음 (`src/sim/`, `Profile`, `src/net/sync.ts`, `firestore.rules`, 외부 의존성 미변경)
 
 ## 문서에 반영한 것

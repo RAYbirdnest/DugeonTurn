@@ -6,7 +6,7 @@ BASE: dce0409
 
 ## 한 일
 - **던전 테마 선택 UI 및 설정/파티 동기화 (`src/render/lobby.ts`, `src/main.ts`, `src/net/sync.ts`, `src/sim/types.ts`, `src/sim/sim.ts`):**
-  - 로비 홈 입장 버튼·난이도 칩 위에 던전 테마 선택 칩(`⛏ 지하미궁` · `🏰 저주받은 성`)을 추가하고 브라우저 설정(`dungeonturn.settings.dungeonTheme`)에 저장한다.
+  - 로비 홈 입장 버튼·난이도 칩 위에 던전 테마 선택 칩(`지하미궁` · `저주받은 성`)을 추가하고 브라우저 설정(`dungeonturn.settings.dungeonTheme`)에 저장한다.
   - 방장이 고른 테마를 파티원에게 동기화(`HostMsg.diff`/`prep`)해 파티 입장 시에도 같은 테마가 적용되게 했다.
 - **저주받은 성 지형 타일 4종 제작 및 렌더링 (`public/assets/castle/*.webp`, `src/render/castleImages.ts`, `src/render/render.ts`):**
   - 고딕 석조 바닥(`castle_floor_0.webp`), 붉은 카펫 바닥(`castle_floor_1.webp`), 고딕 석벽(`castle_wall.webp`), 아치형 성문(`castle_door.webp`) 4종(128×128 WebP, 우측 하단 AI 표시 제거)을 제작하고, `castleImages.ts` 로더·시야 밖 어두운 타일 캐시(`getCastleImageDim`)와 `render.ts` 탐험 타일 분기에 연결했다.
@@ -43,7 +43,7 @@ BASE: dce0409
 - 삭제: 없음
 
 ## 눌러 보는 법
-- 로비 홈 화면에서 입장 버튼 위 테마 칩(`⛏ 지하미궁` / `🏰 저주받은 성`)을 누른 뒤 던전에 입장한다.
+- 로비 홈 화면에서 입장 버튼 위 테마 칩(`지하미궁` / `저주받은 성`)을 누른 뒤 던전에 입장한다.
 - `저주받은 성` 입장 후 탐험 화면에서 고딕 석조·붉은 카펫 바닥, 고딕 석벽, 아치형 성문 타일과 성 몬스터 머리 원형 토큰을 확인한다.
 - 성 몬스터·네임드·보스방(시작 방에서 가장 먼 방)과 조우해 512×512 전투 일러스트와 스킬 패턴을 PC와 `?ui=mobile`에서 확인한다.
 
@@ -61,7 +61,7 @@ BASE: dce0409
 - 못 확인:
   - 이 환경에 Node.js/TypeScript가 없어 `npm run typecheck`, `npm run build`, `node scripts/check-diff.mjs` 및 실제 브라우저·모바일 화면 렌더링은 미확인 (GitHub Actions 자동 점검 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - **파티 동기화(`GameState`·`HostMsg`):** `GameState.dungeonTheme?: DungeonTheme`, `HostMsg` `prep.dungeonTheme?` / `diff.theme?` 선택 필드 추가 (`src/net/sync.ts` 자동 동기화 대상, 하위 호환).
 - **저장 형태(`Profile`) / `firestore.rules` / 난수 순서 / 외부 의존성:** 변경 없음.
 

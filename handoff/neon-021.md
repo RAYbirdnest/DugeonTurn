@@ -41,7 +41,7 @@ BASE: e0801c2
 - 못 확인:
   - 실행 환경에 Node/TypeScript가 없어 `npm run typecheck`·`npm run build`·`node scripts/check-diff.mjs` 및 실브라우저 2인 WebRTC 플레이는 미확인 (GitHub Actions 자동 점검으로 검증 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - **시뮬레이션 (`src/sim/party.ts`, `src/sim/sim.ts`)**: `partyStep()`에서 동시 사망 시 `downIfDead()` 판정을 슬롯 루프 뒤로 모아 대칭화했고, `sim.ts`에서 파티 공유 이벤트 알림(`notifyMates`)을 추가했다. 두 변경 모두 난수(`rng`/`lootRng`)와 1인 플레이 경로를 전혀 건드리지 않으며 결정론을 유지한다.
 - **저장 형태(`Profile`) / `firestore.rules` / `src/net/sync.ts` / 외부 의존성**: 변경 없음.
 

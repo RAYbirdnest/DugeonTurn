@@ -52,7 +52,7 @@ BASE: 11a0a74
 - 못 확인:
   - 이 환경에 Node/TypeScript가 없어 `npm run typecheck`, `npm run build`, `node scripts/check-diff.mjs` 및 실제 브라우저·모바일 터치·파티 플레이 테스트는 미확인 (GitHub Actions 자동 점검 예정).
 
-## ⚠ 위험 변경
+## 위험 변경
 - **파티 동기화(`GameState`·`Cmd`):** `Monster`에 선택 필드 `groggyTotal?`·`groggySpots?`, `CombatFx`에 `finisher?`·`score?`, `Cmd` `groggyHit`에 선택 필드 `score?`·`spot?` 추가 (`src/net/sync.ts` 자동 필드 동기화 대상).
 - **저장 형태(`Profile`) / `firestore.rules`:** 변경 없음.
 
