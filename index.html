@@ -95,6 +95,38 @@
           display: flex;
         }
       }
+      #bootfail {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        background: #0b0908;
+        color: #e8c98a;
+        font: bold 18px 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif;
+        text-align: center;
+        padding: 20px;
+      }
+      #bootfail[hidden] {
+        display: none;
+      }
+      #bootfail small {
+        color: #9c8f78;
+        font-weight: normal;
+        font-size: 12px;
+        max-width: 90vw;
+        word-break: break-all;
+      }
+      #bootfail button {
+        font: bold 15px 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif;
+        color: #f0e2c4;
+        background: #6b4a1e;
+        border: 1px solid #b8924a;
+        padding: 10px 28px;
+      }
     </style>
   </head>
   <body>
@@ -104,6 +136,33 @@
       <div>화면을 가로로 돌려 주세요</div>
       <small>어비스 본(Abyssborn)은 가로 화면에서 플레이합니다. 세로 화면에서는 게임이 잠시 멈춥니다.</small>
     </div>
+    <div id="bootfail" hidden>
+      <div>게임을 시작하지 못했습니다</div>
+      <small id="bootmsg"></small>
+      <button type="button" onclick="location.reload()">새로고침</button>
+    </div>
+    <script>
+      // 시작 실패 안내: 게임이 뜨기 전에 난 오류나 스크립트 내려받기 실패를 검은 화면 대신 알린다 (뜬 뒤 오류는 crashGuard.ts가 맡는다)
+      window.__abyssBootFail = function (msg) {
+        if (window.__abyssStarted) return;
+        document.getElementById('bootmsg').textContent = String(msg || '').slice(0, 200);
+        document.getElementById('bootfail').hidden = false;
+      };
+      window.addEventListener(
+        'error',
+        function (e) {
+          // 캡처 단계: 스크립트 파일 내려받기 실패(오래된 캐시 · 끊긴 연결)도 여기서 잡힌다
+          // 그림·글꼴 같은 다른 파일 실패는 게임이 대신 그리므로 무시한다
+          var t = e && e.target;
+          if (t && t.tagName) {
+            if (t.tagName === 'SCRIPT') window.__abyssBootFail('파일을 내려받지 못했습니다. 연결을 확인하고 새로고침해 주세요.');
+            return;
+          }
+          window.__abyssBootFail(e && (e.message || (e.error && e.error.message)));
+        },
+        true,
+      );
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

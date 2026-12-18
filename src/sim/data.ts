@@ -496,7 +496,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
 };
 
 export function isWeaponId(id: string): id is WeaponId {
-  return id in WEAPONS;
+  return Object.prototype.hasOwnProperty.call(WEAPONS, id);
 }
 
 /** 레인저 필수 장착 활(단궁·곡궁·장궁) 여부 */

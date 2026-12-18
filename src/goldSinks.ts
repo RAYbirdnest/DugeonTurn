@@ -416,7 +416,7 @@ function cleanSavedOption(raw: unknown): ItemOption | null {
   const o = raw as Record<string, unknown>;
   const key = o.key;
   const value = o.value;
-  if (typeof key !== 'string' || !(key in OPTION_NAME)) return null;
+  if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(OPTION_NAME, key)) return null;
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return clampOption({ key: key as OptionKey, value: Math.floor(value) });
 }
@@ -424,8 +424,8 @@ function cleanSavedOption(raw: unknown): ItemOption | null {
 function cleanOneSavedItem(raw: unknown): Item | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const x = raw as Record<string, unknown>;
-  if (typeof x.baseId !== 'string' || !(x.baseId in ITEM_BASES)) return null;
-  if (typeof x.rarity !== 'string' || !(x.rarity in INSURANCE_COST)) return null;
+  if (typeof x.baseId !== 'string' || !Object.prototype.hasOwnProperty.call(ITEM_BASES, x.baseId)) return null;
+  if (typeof x.rarity !== 'string' || !Object.prototype.hasOwnProperty.call(INSURANCE_COST, x.rarity)) return null;
   const opts = Array.isArray(x.options) ? x.options.map(cleanSavedOption).filter((o): o is ItemOption => o !== null) : [];
   const unique = cleanSavedOption(x.unique);
   const out: Item = {

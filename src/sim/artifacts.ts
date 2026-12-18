@@ -152,7 +152,8 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
 };
 
 export function isArtifactId(v: unknown): v is ArtifactId {
-  return typeof v === 'string' && v in ARTIFACTS;
+  // in 대신 자기 키만 본다 ('constructor' 같은 이름이 통과하지 않게)
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(ARTIFACTS, v);
 }
 
 export function artifactOf(item: Pick<Item, 'rarity' | 'artifactId'> | null | undefined): ArtifactDef | null {

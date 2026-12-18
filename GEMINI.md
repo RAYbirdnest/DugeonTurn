@@ -202,6 +202,9 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 - 판정 시각 신호는 소리 없이도 보이게 한다(접근성 원칙).
 - **이모지·장식 기호 전면 금지 (v0.85~, 2026-12-18부터 문서·보고서·커밋 메시지까지, 4.10):** `src/` 코드(UI 문구·토스트·피드·버튼·패치노트·주석 포함)에 유니코드 이모지 및 딩뱃 장식 기호(`U+1F000~U+1FAFF`, `U+2600~U+27BF`)를 넣지 않는다. 아이콘이 필요하면 `public/assets/ui/*.webp` 손그림 아이콘을 사용하고, 텍스트 구분에는 한국어 라벨 또는 단색 기호(`◆`·`◈`·`◎`·`×`·`⇄`·`·`)만 쓴다. `scripts/check-diff.mjs`가 자동 차단한다.
 
+- **오류를 조용히 삼키지 않는다 (v0.91~).** `try { … } catch {}`로 게임 로직 오류를 숨기지 않는다. 프레임 루프 오류는 `crashGuard.ts`가 잡아 기록·알림하고 루프를 이어 가므로, 각 화면 코드에서 따로 감쌀 필요가 없다. 예외: 브라우저 기능이 없을 수 있는 곳(localStorage·클립보드·전체화면·포인터 캡처)과 네트워크 호출의 실패 처리.
+- `frame()`은 `frameBody()`를 감싸는 껍데기다. **`frameBody()` 안에서 `requestAnimationFrame`을 부르지 않는다**(껍데기가 항상 한 번만 예약한다).
+
 ### 4.6 수치와 데이터
 
 - 밸런스 수치는 **데이터 파일에** 둔다: `src/sim/data.ts`(직업·무기·스킬·몬스터), `stats.ts`(스탯 커브), `items.ts`(아이템·옵션·드랍), `constants.ts`(상수), `perks.ts`(퍽), `src/hideout.ts`·`src/sim/camp.ts`(은신처·훈련). 코드 중간에 매직 넘버를 박지 않는다.
@@ -306,6 +309,7 @@ src/
   ads.ts             보상형 광고 (지금은 5초 테스트 창)
   judge.ts           스킬체크 판정 (클라이언트 시계)
   patchNotes.ts      패치노트 (맨 위 항목 = 게임 버전)
+  crashGuard.ts      전역 오류 보호: 프레임 오류를 잡아 루프를 이어 가고, 계속되면 오류 화면 (v0.91). 시작 전 실패는 index.html의 #bootfail
   sim/               (핵심) 순수 시뮬레이션 (4.1 규칙)
     sim.ts           탐험 진행·조우·로비 명령·createGame/enterDungeon·방/문
     combat.ts        전투 전체 (행동·스킬·스킬체크·디버프·퍽 발동·사망)
@@ -351,6 +355,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.91 | **claude-002 (Claude, 안정화 1차)**: `src/crashGuard.ts` 신설 — 프레임 오류가 나도 루프 유지(예전엔 오류 한 번이면 화면이 굳음), 위쪽 오류 알림 띠, 1.5초 넘게 이어지면 오류 화면(새로고침·다시 시도·오류 복사), window error·unhandledrejection 기록 / `index.html` 시작 실패 안내(#bootfail, 스크립트 내려받기 실패 포함) / 저장본·파티 데이터 방어: `in` 대신 자기 키 검사(`constructor`·`__proto__` 통과 막음 — profile·goldSinks·artifacts·data), 옵션 이름·NaN·무한대 걸러냄, 소모품 개수 NaN 수정 / `p2p.ts` 메시지 처리 오류를 삼키지 않음 / 예전 파티 버그 8건(neon-020 목록) 현재 코드에서 모두 고쳐진 것 확인 |
 | (v0.90 정비) | **claude-001 (Claude, 버전 그대로)**: 공동 개발 규칙(3.1 겹침 규칙·4.9 리소스 요청서) / `profile.ts`·`theme.ts`의 날것 제어 문자를 이스케이프로 바꿈(동작 같음, `profile.ts`를 git이 바이너리로 봐서 점검·비교가 안 되던 문제) / 점검을 `claude-*` 브랜치에도 / `check-diff.mjs` 제어 문자 점검 추가 |
 | v0.90 | **neon-069 (출정 선택 별도 창·테마 일러스트 3종 · 레인저 조준 원 · PC 탐험 UI 정렬 · 탈출 10초 · 공방 겹침 최소화)**: ① `public/assets/bg/theme_{dungeon,castle,inferno}.webp`(640×360 WebP · 워터마크 0) + 신규 `src/render/sortieModal.ts` + `render/lobby.ts`·`tutorial.ts`·`main.ts` 로비 홈 테마/난이도 칩 분리 및 「출정 선택」 모달 구현 ② `render/combat.ts` 레인저 `rangerAimTarget`/`rangerSnipeRing` 정중앙 점(`2px`) 수축 ③ `render/layout.ts`·`render.ts`·`quests.ts` PC 탐험 하단 단축 막대 폭/중앙·`⇄` 간격·우상단 전체화면/의뢰·달리기/상호작용 정렬 수정 ④ `sim/constants.ts` `EXTRACT_TICKS` 150→100(10초) 단축 ⑤ `sim/types.ts`·`constants.ts`·`combat.ts` `HERO_ATTACK_HOLD_TICKS`(28)·`HERO_ACT_PAUSE_TICKS`(6)·`Encounter.heroReadyTicks`로 플레이어 공격 패턴 중 적 방어 패턴 겹침 최소화(결정론 유지 · 난수 순서/`Profile`/`sync.ts`/`firestore.rules` 무변경) |
 | v0.89 | **neon-068 (QA 개편 7/7 — 전직업 퍽 50종 손그림 아이콘 & 직업 탭·로비 홈 장착 스킬·퍽 표시)**: ① `public/assets/perks/*.webp` 50종(`128×128` 유화풍 WebP · 총 ~213KB · 워터마크 0 · 분할선 0) 제작 ② 신규 `src/render/perkIcons.ts`(`CLASS_PERK_ICON_IDS`·`preloadPerkIcons`·`lookupPerkIcon`·`drawPerkIcon`) 및 `src/main.ts` 부팅 선로딩 연결 ③ `src/render/lobby.ts` `drawPerkView` 상단 장착 칸 4곳·하단 10종 퍽 목록 프레임 아이콘 적용 ④ `src/render/lobby.ts`·`src/main.ts` 로비 홈 중앙 장착 스킬 2종+퍽 4종 미니 아이콘 스트립(`H.loadout`) 및 PC 호버/모바일·PC 클릭 상세 툴팁(`loadoutSel`·2회 클릭 시 직업 탭 직행) 적용. `src/sim/`·`Profile` 저장 키/`version: 3`·`sync.ts`·`firestore.rules` 무변경 |
