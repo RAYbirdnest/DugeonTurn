@@ -102,8 +102,13 @@ export interface Trade {
 
 export interface OnlineCallbacks {
   onAccount(acc: Account | null): void;
-  /** 로그인 직후 서버 프로필 (없으면 null: 지금 기기의 프로필을 올린다) */
-  onServerProfile(p: Profile | null): void;
+  /**
+   * 로그인 직후 서버 프로필 (없으면 null: 지금 기기의 프로필을 올린다).
+   * behind: 이 기기가 마지막으로 맞춘 뒤 다른 기기·탭이 서버 기록을 바꿨다 (이 기기 기록을 올리면 덮어쓴다)
+   */
+  onServerProfile(p: Profile | null, behind: boolean): void;
+  /** 다른 기기·탭이 서버 기록을 바꿨다: 이 화면은 더 저장하지 않는다 (다시 불러와야 한다) */
+  onStale(): void;
   onTrades(list: Trade[]): void;
   onMyListings(list: Listing[]): void;
   /** 친구·채팅·파티가 바뀔 때마다 */
@@ -278,6 +283,84 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** 로그인 직후 서버 프로필을 받기 전에는 올리지 않는다 (서버 것을 덮어쓰지 않게) */
   let synced = false;
+  // ---- 여러 기기·탭 덮어쓰기 막기 ----
+  // 서버 기록(profile)에 수정 번호(rev)와 쓴 화면 표시(writer)를 함께 적는다.
+  // 내 기록이 바탕으로 한 번호(baseRev)와 서버 번호가 다르고, 쓴 화면도 내가 아니면 다른 기기·탭이 바꾼 것이다.
+  // 그때는 이 화면이 더 쓰지 않는다 (나중에 쓴 쪽이 통째로 덮어써서 진행이 사라지거나, 경매장·거래와 섞여 물건이 복사되는 것을 막는다).
+  // 수정 번호는 profile 안에 있어 firestore.rules를 바꿀 필요가 없다.
+  /** 이 화면(페이지 한 번 열기)의 표시 */
+  const writer = Math.random().toString(36).slice(2, 10);
+  /** 내 기록이 바탕으로 한 서버 수정 번호 (로그인 전에는 null) */
+  let baseRev: number | null = null;
+  /** 다른 기기·탭이 기록을 바꿨다: 더 쓰지 않는다 */
+  let stale = false;
+  const revKey = (uid: string): string => `abyss.rev.${uid}`;
+  const revOf = (d: DocumentData | undefined): number => {
+    const r = (d?.profile as { rev?: unknown } | undefined)?.rev;
+    return typeof r === 'number' && Number.isFinite(r) ? r : 0;
+  };
+  const writerOf = (d: DocumentData | undefined): string => {
+    const w = (d?.profile as { writer?: unknown } | undefined)?.writer;
+    return typeof w === 'string' ? w : '';
+  };
+  /** 이 기기가 마지막으로 서버와 맞춘 번호 (다음에 열 때 로그인 직후 비교한다) */
+  function storedRev(uid: string): number | null {
+    try {
+      const v = window.localStorage.getItem(revKey(uid));
+      return v === null ? null : Number(v);
+    } catch {
+      return null; // 기기 저장소를 못 쓰면 모른다고 본다
+    }
+  }
+  function setBase(uid: string, rev: number): void {
+    baseRev = baseRev === null ? rev : Math.max(baseRev, rev);
+    try {
+      window.localStorage.setItem(revKey(uid), String(baseRev));
+    } catch {
+      // 기기 저장소를 못 쓰면 다음 로그인 때 비교만 못 한다 (서버 쪽 검사는 그대로)
+    }
+  }
+  /** 서버 문서가 다른 기기·탭이 바꾼 것인가 */
+  const foreign = (d: DocumentData | undefined): boolean => baseRev !== null && revOf(d) !== baseRev && writerOf(d) !== writer;
+  class StaleError extends Error {
+    constructor() {
+      super('다른 기기나 다른 탭에서 이 계정의 기록이 바뀌었다. 다시 불러와 주세요');
+    }
+  }
+  function goStale(): void {
+    if (stale) return;
+    stale = true;
+    pending = null;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    cb.onStale();
+  }
+  /** 트랜잭션마다: 프로필을 썼을 때 그 번호를 알려 줄 곳 */
+  const txWrote = new WeakMap<Transaction, (rev: number) => void>();
+  /** 트랜잭션마다: 읽은 서버 수정 번호 */
+  const txRev = new WeakMap<Transaction, number>();
+  /** 내 프로필을 쓰는 트랜잭션: 다른 기기·탭이 바꿨으면 멈추고, 끝나면 바탕 번호를 올린다 */
+  async function profileTx<T>(fn: (tx: Transaction) => Promise<T>): Promise<T> {
+    if (stale) throw new StaleError();
+    const uid = me().uid;
+    let wrote: number | null = null;
+    try {
+      const out = await runTransaction(db, async (tx) => {
+        wrote = null;
+        txWrote.set(tx, (r) => {
+          wrote = r;
+        });
+        return fn(tx);
+      });
+      if (wrote !== null) setBase(uid, wrote);
+      return out;
+    } catch (e) {
+      if (e instanceof StaleError) goStale();
+      throw e;
+    }
+  }
 
   const fail = (e: unknown): never => {
     const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
@@ -289,16 +372,22 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
   const userRef = (uid: string) => doc(db, 'users', uid);
   const social = createSocial(db, (st) => cb.onSocial(st), (m) => cb.onError(m), fail);
 
-  /** 트랜잭션 안에서 내 프로필을 읽는다 */
+  /** 트랜잭션 안에서 내 프로필을 읽는다 (다른 기기·탭이 바꿨으면 멈춘다) */
   async function readProfile(tx: Transaction, uid: string): Promise<Profile> {
     const snap = await tx.get(userRef(uid));
-    const p = profileFromData(snap.data()?.profile);
+    const d = snap.data();
+    if (foreign(d)) throw new StaleError();
+    const p = profileFromData(d?.profile);
     if (p === null) throw new Error('서버 프로필이 없다. 잠시 뒤 다시 시도해 주세요');
+    txRev.set(tx, revOf(d));
     return p;
   }
 
+  /** readProfile 다음에만 부른다: 수정 번호를 하나 올려 쓴다 */
   function writeProfile(tx: Transaction, uid: string, p: Profile): void {
-    tx.set(userRef(uid), { profile: p, updatedAt: serverTimestamp() }, { merge: true });
+    const rev = (txRev.get(tx) ?? 0) + 1;
+    tx.set(userRef(uid), { profile: { ...p, rev, writer }, updatedAt: serverTimestamp() }, { merge: true });
+    txWrote.get(tx)?.(rev);
   }
 
   function me(): Account {
@@ -313,8 +402,24 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
     }
     const p = pending;
     pending = null;
-    if (p === null || account === null || !synced) return;
-    await setDoc(userRef(account.uid), { profile: p, updatedAt: serverTimestamp() }, { merge: true }).catch((e: unknown) => cb.onError(e instanceof Error ? e.message : String(e)));
+    if (p === null || account === null || !synced || stale) return;
+    const uid = account.uid;
+    try {
+      await profileTx(async (tx) => {
+        const d = (await tx.get(userRef(uid))).data();
+        if (foreign(d)) throw new StaleError();
+        txRev.set(tx, revOf(d));
+        writeProfile(tx, uid, p);
+      });
+    } catch (e) {
+      if (e instanceof StaleError) return; // profileTx가 이미 알렸다
+      // 못 올렸다: 그사이 새 저장이 없으면 잠시 뒤 다시 올린다 (예전 setDoc처럼 연결이 돌아오면 이어서)
+      if (pending === null && !stale && account?.uid === uid) {
+        pending = p;
+        if (timer === null) timer = setTimeout(() => void flush(), 5000);
+      }
+      cb.onError(e instanceof Error ? e.message : String(e));
+    }
   }
 
   function listen(uid: string): void {
@@ -325,6 +430,14 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
     const emit = (): void => cb.onTrades([...tradesA.values(), ...tradesB.values()].sort((x, y) => y.createdAt - x.createdAt));
     const onErr = (e: Error): void => cb.onError(e.message);
     unsub.push(
+      // 다른 기기·탭이 내 기록을 바꾸면 바로 알아챈다 (내가 쓴 것은 writer로 거른다)
+      onSnapshot(
+        userRef(uid),
+        (snap) => {
+          if (foreign(snap.data())) goStale();
+        },
+        onErr,
+      ),
       onSnapshot(
         query(collection(db, 'trades'), where('a', '==', uid)),
         (snap) => {
@@ -360,6 +473,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       if (u === null) {
         account = null;
         synced = false;
+        baseRev = null;
         unsub.forEach((f) => f());
         unsub = [];
         social.stop();
@@ -374,6 +488,11 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       try {
         const [playerSnap, userSnap] = await Promise.all([getDoc(doc(db, 'players', u.uid)), getDoc(userRef(u.uid))]);
         const server = profileFromData(userSnap.data()?.profile);
+        const serverRev = revOf(userSnap.data());
+        const behind = server !== null && storedRev(u.uid) !== serverRev;
+        baseRev = null;
+        stale = false;
+        setBase(u.uid, serverRev);
         const profNick = cleanNickname(server?.nickname);
         const rawPlayerName = typeof playerSnap.data()?.name === 'string' ? cleanNickname(playerSnap.data()?.name) : '';
         const safePlayerName = rawPlayerName !== '' && !isRealOrEmailName(rawPlayerName, u) && !rawPlayerName.startsWith('모험가') ? rawPlayerName : '';
@@ -385,7 +504,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         // merge: 결투 카드·채팅 시각 같은 다른 칸은 남기고, 본명·이메일이 들어 있었으면 안전한 닉네임으로 덮어쓴다
         await setDoc(doc(db, 'players', u.uid), { name: finalName, code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
         synced = true;
-        cb.onServerProfile(server);
+        cb.onServerProfile(server, behind);
         listen(u.uid);
         social.start(u.uid, finalName, code);
       } catch (e) {
@@ -505,7 +624,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       if (open >= MAX_LISTINGS) throw new Error(`동시에 ${MAX_LISTINGS}개까지만 올릴 수 있다`);
       const ref = doc(collection(db, 'listings'));
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const p = await readProfile(tx, acc.uid);
           const item = p.stash.find((it) => it.id === itemId);
           if (item === undefined) throw new Error('창고에서 그 물건을 찾지 못했다 (새로고침 후 다시)');
@@ -533,7 +652,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'listings', id);
           const snap = await tx.get(ref);
           if (!snap.exists()) throw new Error('없는 매물이다');
@@ -557,7 +676,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'listings', id);
           const snap = await tx.get(ref);
           if (!snap.exists()) throw new Error('없는 매물이다');
@@ -589,7 +708,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       let gold = 0;
       for (const id of todo) {
         try {
-          const r = await runTransaction(db, async (tx) => {
+          const r = await profileTx(async (tx) => {
             const ref = doc(db, 'listings', id);
             const snap = await tx.get(ref);
             const l = toListing(id, snap.data() ?? {});
@@ -701,7 +820,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
           const p = await readProfile(tx, acc.uid);
@@ -738,7 +857,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
           const p = await readProfile(tx, acc.uid);
@@ -763,7 +882,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
           const p = await readProfile(tx, acc.uid);
@@ -788,7 +907,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
           const s = sideOf(t, acc.uid);

@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 bf44075 (v0.93). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 6571줄
+# neon-context-04-rest.txt · 코드 기준 커밋 574b19b (v0.94). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 6860줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1263,7 +1263,7 @@ declare const __ASSET_HASH__: Record<string, string>;
 declare const __PATCH_LATEST__: { version: string; date: string; title: string; items: string[] };
 
 
-===== FILE: src/goldSinks.ts (529줄) =====
+===== FILE: src/goldSinks.ts (530줄) =====
 // 골드 공방 (v0.64 완전체 — 4대 골드 소모처):
 // ① 장비 옵션 재감정: 최대 3회 (500G → 1,000G → 2,000G), 고유 스탯·유물 패시브·세트 유지
 // ② 출정 장비 보험: 부위별·일괄 가입(1판 유효), 던전 사망 시 가입 장비 각각 50% 확률로 창고 귀환
@@ -1275,6 +1275,7 @@ import { ENHANCE_MAX, enhanceLevelOf, forgeCategoryOfSlot, infusionOf, isForgeCr
 import { clampOption, isPlayableBase, ITEM_BASES, makeArtifactItem, OPTION_NAME, rollItemOf, type LootCtx } from './sim/items';
 import { jewelSetOfBase } from './sim/sets';
 import type { CampBonus, EquipSlot, Item, ItemOption, OptionKey, Rarity } from './sim/types';
+import { reportSaveFail } from './profile';
 
 const STORAGE_KEY = 'dungeonturn.goldSinks.v1';
 
@@ -1775,8 +1776,8 @@ export function loadGoldSinks(): GoldSinksState {
 export function saveGoldSinks(gs: GoldSinksState): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(gs));
-  } catch {
-    // 저장 공간 부족 등은 조용히 무시
+  } catch (e) {
+    reportSaveFail(e);
   }
 }
 
@@ -2650,7 +2651,152 @@ export function cleanMerchants(raw: unknown, cleanItem: (v: unknown) => Item | n
 }
 
 
-===== FILE: src/net/sync.ts (175줄) =====
+===== FILE: src/net/guestCmd.ts (143줄) =====
+// 파티원 입력 검사: 방장은 파티원이 보낸 입력을 그대로 sim에 넣지 않는다.
+// 모양이 틀리거나 모르는 값이면 버린다 (예전 버전 화면·조작된 기기가 방장 판을 깨지 않게).
+// 아래 표는 Record<타입, true>라서 sim에 방향·행동·아이템·등급이 늘면 여기서 타입 오류가 난다 (같이 고칠 것).
+import type { Grade, ItemId } from '../sim/data';
+import type { Cmd, Dir, EquipSlot, HeroAction } from '../sim/types';
+
+const DIR_SET: Record<Dir, true> = { up: true, down: true, left: true, right: true };
+const GRADE_SET: Record<Grade, true> = { perfect: true, great: true, good: true, bad: true, miss: true };
+const ITEM_SET: Record<ItemId, true> = { potion: true, axe: true, star: true, key: true };
+const ACTION_SET: Record<HeroAction, true> = { basic: true, classSkill: true, classSkill2: true, weaponSkill: true, approach: true, retreatStep: true, move: true };
+const SLOT_SET: Record<EquipSlot, true> = { main: true, sub: true, head: true, chest: true, legs: true, feet: true, hands: true, cloak: true, ring1: true, ring2: true, neck: true, bag: true, pouch: true };
+
+/** 아이템·상자·판정 번호의 상한 (음수는 없다) */
+const ID_MAX = 2 ** 31 - 1;
+
+function oneOf<T extends string>(set: Record<T, true>, v: unknown): T | null {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(set, v) ? (v as T) : null;
+}
+
+function int(v: unknown, lo: number, hi: number): number | null {
+  return typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : null;
+}
+
+/** 0~100 점수 (없거나 숫자가 아니면 뺀다) */
+function score(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : undefined;
+}
+
+/** 이동 방향 (멈춤은 null) */
+export function cleanDir(v: unknown): Dir | null {
+  return oneOf(DIR_SET, v);
+}
+
+/** 파티원 입력 하나를 검사해 새 객체로 다시 만든다. 쓸 수 없으면 null */
+export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const c = raw as Record<string, unknown>;
+  const id = (k: string): number | null => int(c[k], 0, ID_MAX);
+  switch (c.kind) {
+    case 'move': {
+      const dir = cleanDir(c.dir);
+      return dir === null ? null : { kind: 'move', dir };
+    }
+    case 'check': {
+      const i = id('id');
+      const grade = oneOf(GRADE_SET, c.grade);
+      if (i === null || grade === null) return null;
+      const off = typeof c.offsetMs === 'number' && Number.isFinite(c.offsetMs) ? Math.max(-5000, Math.min(5000, c.offsetMs)) : 0;
+      return { kind: 'check', id: i, grade, offsetMs: off };
+    }
+    case 'item': {
+      const item = oneOf(ITEM_SET, c.item);
+      return item === null ? null : { kind: 'item', item };
+    }
+    case 'act': {
+      const action = oneOf(ACTION_SET, c.action);
+      if (action === null) return null;
+      const out: Exclude<Cmd, null> & { kind: 'act' } = { kind: 'act', action };
+      const aim = score(c.aimScore);
+      const rune = score(c.runeScore);
+      const melee = score(c.meleeScore);
+      if (aim !== undefined) out.aimScore = aim;
+      if (rune !== undefined) out.runeScore = rune;
+      if (melee !== undefined) out.meleeScore = melee;
+      return out;
+    }
+    case 'groggyHit': {
+      const out: Exclude<Cmd, null> & { kind: 'groggyHit' } = { kind: 'groggyHit' };
+      const s = score(c.score);
+      const spot = int(c.spot, 0, 15);
+      if (s !== undefined) out.score = s;
+      if (spot !== null) out.spot = spot;
+      return out;
+    }
+    case 'sprint':
+      return typeof c.on === 'boolean' ? { kind: 'sprint', on: c.on } : null;
+    case 'swap':
+    case 'retreat':
+    case 'tidy':
+    case 'interact':
+    case 'goblinClose':
+      return { kind: c.kind };
+    case 'take': {
+      const containerId = id('containerId');
+      const itemId = id('itemId');
+      return containerId === null || itemId === null ? null : { kind: 'take', containerId, itemId };
+    }
+    case 'place': {
+      const itemId = id('itemId');
+      const target = c.target === 'bag' || c.target === 'pocket' ? c.target : null;
+      const x = int(c.x, -64, 256);
+      const y = int(c.y, -64, 256);
+      if (itemId === null || target === null || x === null || y === null || typeof c.rot !== 'boolean') return null;
+      return { kind: 'place', itemId, target, x, y, rot: c.rot };
+    }
+    case 'stack': {
+      const itemId = id('itemId');
+      const targetId = id('targetId');
+      return itemId === null || targetId === null ? null : { kind: 'stack', itemId, targetId };
+    }
+    case 'equip': {
+      const itemId = id('itemId');
+      const slot = oneOf(SLOT_SET, c.slot);
+      return itemId === null || slot === null ? null : { kind: 'equip', itemId, slot };
+    }
+    case 'unequip': {
+      const slot = oneOf(SLOT_SET, c.slot);
+      return slot === null ? null : { kind: 'unequip', slot };
+    }
+    case 'drop':
+    case 'pocket':
+    case 'unpocket': {
+      const itemId = id('itemId');
+      return itemId === null ? null : { kind: c.kind, itemId };
+    }
+    case 'split': {
+      const itemId = id('itemId');
+      const count = int(c.count, 1, 1_000_000);
+      return itemId === null || count === null ? null : { kind: 'split', itemId, count };
+    }
+    case 'sealVoid': {
+      const itemId = id('itemId');
+      const pouchId = id('pouchId');
+      return itemId === null || pouchId === null ? null : { kind: 'sealVoid', itemId, pouchId };
+    }
+    case 'unsealVoid': {
+      const pouchId = id('pouchId');
+      return pouchId === null ? null : { kind: 'unsealVoid', pouchId };
+    }
+    case 'site': {
+      const i = id('id');
+      const opt = int(c.opt, -1, 64);
+      return i === null || opt === null ? null : { kind: 'site', id: i, opt };
+    }
+    case 'goblinBuy': {
+      const offerId = id('offerId');
+      return offerId === null ? null : { kind: 'goblinBuy', offerId };
+    }
+    default:
+      return null;
+  }
+}
+
+
+===== FILE: src/net/sync.ts (176줄) =====
 // 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
 // 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
 import { mateViews } from '../sim/party';
@@ -2799,7 +2945,8 @@ import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
 
 /** 파티원 → 방장 */
 export type GuestMsg =
-  | { t: 'join'; run: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
+  /** build: 게임 빌드 번호 (방장과 다르면 함께 들어갈 수 없다) */
+  | { t: 'join'; run: string; build?: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'dir'; d: Dir | null }
@@ -2809,7 +2956,7 @@ export type GuestMsg =
 
 /** 방장 → 파티원 */
 export type HostMsg =
-  | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme }
+  | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme; build?: string }
   /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
   | { t: 'diff'; d: Difficulty; theme?: DungeonTheme }
   | { t: 'start'; run: string; v: ViewDelta }
@@ -2864,7 +3011,7 @@ export function leftText(ms: number): string {
 export const MAX_PRICE = 1_000_000;
 
 
-===== FILE: src/online/online.ts (821줄) =====
+===== FILE: src/online/online.ts (940줄) =====
 // Firebase 연동 (처음 화면이 뜬 뒤에 따로 불러온다). Google 로그인 · 프로필 서버 저장 · 경매장(즉시 구매가) · 1:1 거래.
 //
 // 무료 요금제(Spark)라 서버 함수 없이 클라이언트가 Firestore 트랜잭션으로 처리한다.
@@ -2969,8 +3116,13 @@ export interface Trade {
 
 export interface OnlineCallbacks {
   onAccount(acc: Account | null): void;
-  /** 로그인 직후 서버 프로필 (없으면 null: 지금 기기의 프로필을 올린다) */
-  onServerProfile(p: Profile | null): void;
+  /**
+   * 로그인 직후 서버 프로필 (없으면 null: 지금 기기의 프로필을 올린다).
+   * behind: 이 기기가 마지막으로 맞춘 뒤 다른 기기·탭이 서버 기록을 바꿨다 (이 기기 기록을 올리면 덮어쓴다)
+   */
+  onServerProfile(p: Profile | null, behind: boolean): void;
+  /** 다른 기기·탭이 서버 기록을 바꿨다: 이 화면은 더 저장하지 않는다 (다시 불러와야 한다) */
+  onStale(): void;
   onTrades(list: Trade[]): void;
   onMyListings(list: Listing[]): void;
   /** 친구·채팅·파티가 바뀔 때마다 */
@@ -3145,6 +3297,84 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** 로그인 직후 서버 프로필을 받기 전에는 올리지 않는다 (서버 것을 덮어쓰지 않게) */
   let synced = false;
+  // ---- 여러 기기·탭 덮어쓰기 막기 ----
+  // 서버 기록(profile)에 수정 번호(rev)와 쓴 화면 표시(writer)를 함께 적는다.
+  // 내 기록이 바탕으로 한 번호(baseRev)와 서버 번호가 다르고, 쓴 화면도 내가 아니면 다른 기기·탭이 바꾼 것이다.
+  // 그때는 이 화면이 더 쓰지 않는다 (나중에 쓴 쪽이 통째로 덮어써서 진행이 사라지거나, 경매장·거래와 섞여 물건이 복사되는 것을 막는다).
+  // 수정 번호는 profile 안에 있어 firestore.rules를 바꿀 필요가 없다.
+  /** 이 화면(페이지 한 번 열기)의 표시 */
+  const writer = Math.random().toString(36).slice(2, 10);
+  /** 내 기록이 바탕으로 한 서버 수정 번호 (로그인 전에는 null) */
+  let baseRev: number | null = null;
+  /** 다른 기기·탭이 기록을 바꿨다: 더 쓰지 않는다 */
+  let stale = false;
+  const revKey = (uid: string): string => `abyss.rev.${uid}`;
+  const revOf = (d: DocumentData | undefined): number => {
+    const r = (d?.profile as { rev?: unknown } | undefined)?.rev;
+    return typeof r === 'number' && Number.isFinite(r) ? r : 0;
+  };
+  const writerOf = (d: DocumentData | undefined): string => {
+    const w = (d?.profile as { writer?: unknown } | undefined)?.writer;
+    return typeof w === 'string' ? w : '';
+  };
+  /** 이 기기가 마지막으로 서버와 맞춘 번호 (다음에 열 때 로그인 직후 비교한다) */
+  function storedRev(uid: string): number | null {
+    try {
+      const v = window.localStorage.getItem(revKey(uid));
+      return v === null ? null : Number(v);
+    } catch {
+      return null; // 기기 저장소를 못 쓰면 모른다고 본다
+    }
+  }
+  function setBase(uid: string, rev: number): void {
+    baseRev = baseRev === null ? rev : Math.max(baseRev, rev);
+    try {
+      window.localStorage.setItem(revKey(uid), String(baseRev));
+    } catch {
+      // 기기 저장소를 못 쓰면 다음 로그인 때 비교만 못 한다 (서버 쪽 검사는 그대로)
+    }
+  }
+  /** 서버 문서가 다른 기기·탭이 바꾼 것인가 */
+  const foreign = (d: DocumentData | undefined): boolean => baseRev !== null && revOf(d) !== baseRev && writerOf(d) !== writer;
+  class StaleError extends Error {
+    constructor() {
+      super('다른 기기나 다른 탭에서 이 계정의 기록이 바뀌었다. 다시 불러와 주세요');
+    }
+  }
+  function goStale(): void {
+    if (stale) return;
+    stale = true;
+    pending = null;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    cb.onStale();
+  }
+  /** 트랜잭션마다: 프로필을 썼을 때 그 번호를 알려 줄 곳 */
+  const txWrote = new WeakMap<Transaction, (rev: number) => void>();
+  /** 트랜잭션마다: 읽은 서버 수정 번호 */
+  const txRev = new WeakMap<Transaction, number>();
+  /** 내 프로필을 쓰는 트랜잭션: 다른 기기·탭이 바꿨으면 멈추고, 끝나면 바탕 번호를 올린다 */
+  async function profileTx<T>(fn: (tx: Transaction) => Promise<T>): Promise<T> {
+    if (stale) throw new StaleError();
+    const uid = me().uid;
+    let wrote: number | null = null;
+    try {
+      const out = await runTransaction(db, async (tx) => {
+        wrote = null;
+        txWrote.set(tx, (r) => {
+          wrote = r;
+        });
+        return fn(tx);
+      });
+      if (wrote !== null) setBase(uid, wrote);
+      return out;
+    } catch (e) {
+      if (e instanceof StaleError) goStale();
+      throw e;
+    }
+  }
 
   const fail = (e: unknown): never => {
     const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
@@ -3156,16 +3386,22 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
   const userRef = (uid: string) => doc(db, 'users', uid);
   const social = createSocial(db, (st) => cb.onSocial(st), (m) => cb.onError(m), fail);
 
-  /** 트랜잭션 안에서 내 프로필을 읽는다 */
+  /** 트랜잭션 안에서 내 프로필을 읽는다 (다른 기기·탭이 바꿨으면 멈춘다) */
   async function readProfile(tx: Transaction, uid: string): Promise<Profile> {
     const snap = await tx.get(userRef(uid));
-    const p = profileFromData(snap.data()?.profile);
+    const d = snap.data();
+    if (foreign(d)) throw new StaleError();
+    const p = profileFromData(d?.profile);
     if (p === null) throw new Error('서버 프로필이 없다. 잠시 뒤 다시 시도해 주세요');
+    txRev.set(tx, revOf(d));
     return p;
   }
 
+  /** readProfile 다음에만 부른다: 수정 번호를 하나 올려 쓴다 */
   function writeProfile(tx: Transaction, uid: string, p: Profile): void {
-    tx.set(userRef(uid), { profile: p, updatedAt: serverTimestamp() }, { merge: true });
+    const rev = (txRev.get(tx) ?? 0) + 1;
+    tx.set(userRef(uid), { profile: { ...p, rev, writer }, updatedAt: serverTimestamp() }, { merge: true });
+    txWrote.get(tx)?.(rev);
   }
 
   function me(): Account {
@@ -3180,8 +3416,24 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
     }
     const p = pending;
     pending = null;
-    if (p === null || account === null || !synced) return;
-    await setDoc(userRef(account.uid), { profile: p, updatedAt: serverTimestamp() }, { merge: true }).catch((e: unknown) => cb.onError(e instanceof Error ? e.message : String(e)));
+    if (p === null || account === null || !synced || stale) return;
+    const uid = account.uid;
+    try {
+      await profileTx(async (tx) => {
+        const d = (await tx.get(userRef(uid))).data();
+        if (foreign(d)) throw new StaleError();
+        txRev.set(tx, revOf(d));
+        writeProfile(tx, uid, p);
+      });
+    } catch (e) {
+      if (e instanceof StaleError) return; // profileTx가 이미 알렸다
+      // 못 올렸다: 그사이 새 저장이 없으면 잠시 뒤 다시 올린다 (예전 setDoc처럼 연결이 돌아오면 이어서)
+      if (pending === null && !stale && account?.uid === uid) {
+        pending = p;
+        if (timer === null) timer = setTimeout(() => void flush(), 5000);
+      }
+      cb.onError(e instanceof Error ? e.message : String(e));
+    }
   }
 
   function listen(uid: string): void {
@@ -3192,6 +3444,14 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
     const emit = (): void => cb.onTrades([...tradesA.values(), ...tradesB.values()].sort((x, y) => y.createdAt - x.createdAt));
     const onErr = (e: Error): void => cb.onError(e.message);
     unsub.push(
+      // 다른 기기·탭이 내 기록을 바꾸면 바로 알아챈다 (내가 쓴 것은 writer로 거른다)
+      onSnapshot(
+        userRef(uid),
+        (snap) => {
+          if (foreign(snap.data())) goStale();
+        },
+        onErr,
+      ),
       onSnapshot(
         query(collection(db, 'trades'), where('a', '==', uid)),
         (snap) => {
@@ -3227,6 +3487,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       if (u === null) {
         account = null;
         synced = false;
+        baseRev = null;
         unsub.forEach((f) => f());
         unsub = [];
         social.stop();
@@ -3241,6 +3502,11 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       try {
         const [playerSnap, userSnap] = await Promise.all([getDoc(doc(db, 'players', u.uid)), getDoc(userRef(u.uid))]);
         const server = profileFromData(userSnap.data()?.profile);
+        const serverRev = revOf(userSnap.data());
+        const behind = server !== null && storedRev(u.uid) !== serverRev;
+        baseRev = null;
+        stale = false;
+        setBase(u.uid, serverRev);
         const profNick = cleanNickname(server?.nickname);
         const rawPlayerName = typeof playerSnap.data()?.name === 'string' ? cleanNickname(playerSnap.data()?.name) : '';
         const safePlayerName = rawPlayerName !== '' && !isRealOrEmailName(rawPlayerName, u) && !rawPlayerName.startsWith('모험가') ? rawPlayerName : '';
@@ -3252,7 +3518,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         // merge: 결투 카드·채팅 시각 같은 다른 칸은 남기고, 본명·이메일이 들어 있었으면 안전한 닉네임으로 덮어쓴다
         await setDoc(doc(db, 'players', u.uid), { name: finalName, code, updatedAt: serverTimestamp(), seen: serverTimestamp() }, { merge: true });
         synced = true;
-        cb.onServerProfile(server);
+        cb.onServerProfile(server, behind);
         listen(u.uid);
         social.start(u.uid, finalName, code);
       } catch (e) {
@@ -3372,7 +3638,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       if (open >= MAX_LISTINGS) throw new Error(`동시에 ${MAX_LISTINGS}개까지만 올릴 수 있다`);
       const ref = doc(collection(db, 'listings'));
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const p = await readProfile(tx, acc.uid);
           const item = p.stash.find((it) => it.id === itemId);
           if (item === undefined) throw new Error('창고에서 그 물건을 찾지 못했다 (새로고침 후 다시)');
@@ -3400,7 +3666,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'listings', id);
           const snap = await tx.get(ref);
           if (!snap.exists()) throw new Error('없는 매물이다');
@@ -3424,7 +3690,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'listings', id);
           const snap = await tx.get(ref);
           if (!snap.exists()) throw new Error('없는 매물이다');
@@ -3456,7 +3722,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       let gold = 0;
       for (const id of todo) {
         try {
-          const r = await runTransaction(db, async (tx) => {
+          const r = await profileTx(async (tx) => {
             const ref = doc(db, 'listings', id);
             const snap = await tx.get(ref);
             const l = toListing(id, snap.data() ?? {});
@@ -3568,7 +3834,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
           const p = await readProfile(tx, acc.uid);
@@ -3605,7 +3871,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
           const p = await readProfile(tx, acc.uid);
@@ -3630,7 +3896,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
           const p = await readProfile(tx, acc.uid);
@@ -3655,7 +3921,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const acc = me();
       await flush();
       try {
-        return await runTransaction(db, async (tx) => {
+        return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
           const s = sideOf(t, acc.uid);
@@ -4772,7 +5038,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1055줄) =====
+===== FILE: src/patchNotes.ts (1068줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -4785,6 +5051,19 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.94',
+    date: '2026-12-18',
+    title: '안정화 2차: 파티 연결 규칙 · 여러 기기 저장 덮어쓰기 막기',
+    items: [
+      '파티 도중 내 쪽 연결이 끊기면(비행기 모드·와이파이 끄기·앱 내리기 등) 사망으로 처리한다. 들고 간 것과 주운 것을 잃는다',
+      '방장이 나가거나 방장 쪽 연결이 끊긴 경우에는 지금처럼 들고 간 것을 그대로 돌려받는다. 방장이 45초 넘게 응답하지 않을 때도 같다',
+      '파티원 한 명의 잘못된 입력 때문에 방장 화면과 조작이 그 파티원 영웅으로 넘어가던 문제를 고쳤다',
+      '방장과 파티원의 게임 버전이 다르면 입장하지 않고 새로고침하라고 알려 준다',
+      '한 계정을 두 기기나 두 탭에서 열면 나중에 저장한 쪽이 기록을 통째로 덮어쓰던 문제를 고쳤다. 다른 곳에서 기록이 바뀌면 이 화면은 더 저장하지 않고 다시 불러오라고 알려 준다',
+      '기기에 저장하지 못했을 때(사생활 보호 모드·저장 공간 부족) 조용히 넘어가지 않고 한 번 알려 준다',
+    ],
+  },
   {
     version: '0.93',
     date: '2026-12-18',
@@ -5829,7 +6108,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (482줄) =====
+===== FILE: src/profile.ts (494줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -6212,11 +6491,23 @@ export function setProfileSaveHook(fn: ((p: Profile) => void) | null): void {
   onSaved = fn;
 }
 
+/** 기기 저장(localStorage)에 실패했을 때 불린다 (사생활 보호 모드·저장 공간 부족 등) */
+let onSaveFail: ((why: string) => void) | null = null;
+
+export function setSaveFailHook(fn: ((why: string) => void) | null): void {
+  onSaveFail = fn;
+}
+
+/** 기기 저장 실패를 알린다 (삼키지 않는다: 모르고 지나가면 진행이 사라진다) */
+export function reportSaveFail(e: unknown): void {
+  onSaveFail?.(e instanceof Error ? e.name : String(e));
+}
+
 export function saveProfile(p: Profile): void {
   try {
     window.localStorage.setItem(KEY, JSON.stringify(p));
-  } catch {
-    // 저장 실패는 무시 (다음 판에 반영되지 않을 뿐)
+  } catch (e) {
+    reportSaveFail(e);
   }
   onSaved?.(p);
 }

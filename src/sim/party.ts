@@ -318,6 +318,21 @@ function updateSeenParty(state: GameState): void {
 export function partyStep(state: GameState, cmds: readonly Cmd[], view = state.me): void {
   const P = state.party as PartySlot[];
   saveSlot(state);
+  let done = false;
+  try {
+    partyStepBody(state, cmds, P);
+    done = true;
+  } finally {
+    // 도중에 오류가 나도 보는 칸은 원래대로 되돌린다 (오류는 그대로 위로 올라간다).
+    // 되돌리지 않으면 방장 화면·조작이 다른 파티원 영웅으로 넘어간다
+    if (!done) saveSlot(state);
+    loadSlot(state, view);
+  }
+  refreshBossRaids(state);
+}
+
+/** partyStep의 한 틱 (보는 칸 되돌리기는 partyStep이 맡는다) */
+function partyStepBody(state: GameState, cmds: readonly Cmd[], P: PartySlot[]): void {
   for (const p of P) p.events = [];
   state.tick++;
   // 판 전체: 페이즈·탈출구 (탈출구 거리는 살아 있는 첫 영웅 기준)
@@ -384,8 +399,6 @@ export function partyStep(state: GameState, cmds: readonly Cmd[], view = state.m
     p.lastX = p.hero.x;
     p.lastY = p.hero.y;
   }
-  loadSlot(state, view);
-  refreshBossRaids(state);
 }
 
 /**

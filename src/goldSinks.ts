@@ -9,6 +9,7 @@ import { ENHANCE_MAX, enhanceLevelOf, forgeCategoryOfSlot, infusionOf, isForgeCr
 import { clampOption, isPlayableBase, ITEM_BASES, makeArtifactItem, OPTION_NAME, rollItemOf, type LootCtx } from './sim/items';
 import { jewelSetOfBase } from './sim/sets';
 import type { CampBonus, EquipSlot, Item, ItemOption, OptionKey, Rarity } from './sim/types';
+import { reportSaveFail } from './profile';
 
 const STORAGE_KEY = 'dungeonturn.goldSinks.v1';
 
@@ -509,8 +510,8 @@ export function loadGoldSinks(): GoldSinksState {
 export function saveGoldSinks(gs: GoldSinksState): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(gs));
-  } catch {
-    // 저장 공간 부족 등은 조용히 무시
+  } catch (e) {
+    reportSaveFail(e);
   }
 }
 
