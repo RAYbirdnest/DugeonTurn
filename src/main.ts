@@ -3,7 +3,7 @@ import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
 import { createNewsUi, drawMaintenance, drawNews, hitMaintenance, hitNews, type NewsInfo, type NewsTab, type NewsUi } from './render/news';
-import { PATCH_NOTES, VERSION } from './patchNotes';
+import type { PatchNote } from './patchNotes';
 import { drawCrash, frameFailed, frameOk, installCrashGuard, isCrashStuck, resetContext } from './crashGuard';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
@@ -121,6 +121,24 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
 if (maybeCtx === null) throw new Error('Canvas 2D를 사용할 수 없습니다');
 const ctx: CanvasRenderingContext2D = maybeCtx;
+// 게임 버전 = 패치노트 맨 위 항목. 빌드할 때 vite.config.ts가 넣는다 (패치노트 전문 약 100kB는 소식 창을 열 때 불러온다)
+const PATCH_LATEST: PatchNote = __PATCH_LATEST__;
+const VERSION = PATCH_LATEST.version;
+let patchList: readonly PatchNote[] | null = null;
+let patchLoading = false;
+function loadPatchNotes(): void {
+  if (patchList !== null || patchLoading) return;
+  patchLoading = true;
+  import('./patchNotes').then(
+    (m) => {
+      patchList = m.PATCH_NOTES;
+    },
+    () => {
+      patchLoading = false; // 연결이 끊겼으면 다음에 열 때 다시 시도
+    },
+  );
+}
+
 // 전역 오류 보호 (crashGuard.ts): 오류 기록 · 오류 화면일 때 입력 가로채기
 installCrashGuard(pointerPos, () => ({ w: cssW, h: cssH }));
 
@@ -1165,6 +1183,7 @@ function normalDungeonGearError(): string | null {
 
 /** paid: 나이트메어 입장비 확인을 이미 받았다 */
 function startRun(paid = false): void {
+  preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   if (!isLobby()) return;
   if (maintenanceOn()) {
     toast('점검 중에는 던전에 들어갈 수 없다', 'err');
@@ -5046,7 +5065,7 @@ function frameBody(now: number): void {
     if (showPatchOnLobby) {
       showPatchOnLobby = false;
       openNews('patch');
-      toast(`업데이트됐다: v${VERSION} · ${PATCH_NOTES[0].title}`, 'gold');
+      toast(`업데이트됐다: v${VERSION} · ${PATCH_LATEST.title}`, 'gold');
     }
     // 판 도중에 확정·취소된 거래가 있으면 로비에 돌아왔을 때 정리한다
     if (now > nextSettleCheck) {
@@ -5806,7 +5825,8 @@ function openNews(tab?: NewsTab): void {
 }
 
 function newsInfo(now: number): NewsInfo {
-  return { notices, patches: PATCH_NOTES, unseenNotice: unseenNotice(), unseenPatch: unseenPatch(), updateReady, version: VERSION, now };
+  loadPatchNotes();
+  return { notices, patches: patchList ?? [PATCH_LATEST], unseenNotice: unseenNotice(), unseenPatch: unseenPatch(), updateReady, version: VERSION, now };
 }
 
 function onNewsDown(x: number, y: number): void {
@@ -5890,7 +5910,7 @@ function homeNews(): HomeInfo['news'] {
   if (n !== undefined && (unseenNotice() || !unseenPatch())) {
     return { title: `공지 · ${n.title}`, lines: n.body.split('\n').slice(0, 4), badge: unseenNotice() };
   }
-  const p = PATCH_NOTES[0];
+  const p = PATCH_LATEST;
   return { title: `v${p.version} · ${p.title}`, lines: p.items.slice(0, 4).map((t) => `• ${t}`), badge: unseenPatch() || updateReady };
 }
 
@@ -6237,6 +6257,7 @@ function finishDuel(): void {
 
 /** 로비 훈련장(허수아비) 시작: 피해 0 · 실시간 딜 체크 · 4종 패턴 & 그로기 연습 */
 function startTraining(onboarding = false): void {
+  preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   if (!isLobby() || duelCtx !== null || trainingCtx !== null) return;
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
@@ -6917,6 +6938,7 @@ function drawWatch(now: number): void {
 
 /** 방장이 입장한다: 지금 장비·가방을 챙겨 들어간다 (입장과 같다) */
 function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = 'dungeon'): void {
+  preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   const p = social.party;
   if (p === null || account === null || link === null) return;
   const no = (why: string): void => link?.send(p.leader, { t: 'nojoin', run, why } satisfies GuestMsg);
@@ -7159,17 +7181,23 @@ setInterval(() => {
   }
 }, 250);
 
-// 전투 몬스터 19종·초상화 7종·탐험 던전 타일/오브젝트 14종을 첫 로비 진입 시 미리 불러와 디코딩한다
-preloadMonsterImages();
-preloadPortraitImages();
-preloadDungeonImages();
-preloadCastleImages();
-preloadInfernoImages();
+// 그림 미리 불러오기: 로비에 바로 보이는 것(배경·아이콘·초상화·테마 그림)을 먼저 받고,
+// 던전에서만 쓰는 큰 그림(몬스터 약 1.9MB·타일)은 로비가 뜬 뒤 조금 늦게 받는다 (첫 화면과 온라인 기능 내려받기를 먼저 끝내도록).
+// 던전에 들어가면 그 전에라도 바로 받는다(preloadDungeonAssets). 각 함수는 한 번만 실행된다.
+function preloadDungeonAssets(): void {
+  preloadMonsterImages();
+  preloadDungeonImages();
+  preloadCastleImages();
+  preloadInfernoImages();
+}
 preloadLobbyBg();
 preloadUiIcons();
+preloadPortraitImages();
 preloadSkillIcons();
 preloadPerkIcons();
 preloadThemeBanners();
+if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) preloadDungeonAssets();
+else setTimeout(preloadDungeonAssets, 2500);
 // 완전 최초 접속(저장본 없음 · 기존 설정 없음): 바로 훈련장 전투 튜토리얼로 시작해 완료 후 로비 고스트 가이드로 이어진다
 if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
   showPatchOnLobby = false;

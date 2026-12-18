@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 // 저주받은 성('castle') 테마 타일 이미지 로더·캐시 (`public/assets/castle/*.webp`).
 // 시야 밖 어두운 타일용 오프스크린 캔버스도 한 번만 만들어 재사용한다.
+import { assetUrl } from './assetUrl';
 
 export type CastleAssetKey =
   | 'castle_floor_0'
@@ -31,7 +32,7 @@ const dimCache = new Map<CastleAssetKey, HTMLCanvasElement>();
 let preloaded = false;
 
 export function castleImageUrl(key: CastleAssetKey): string {
-  return `${import.meta.env.BASE_URL}assets/castle/${key}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`castle/${key}.webp`);
 }
 
 function loadOne(key: CastleAssetKey): void {

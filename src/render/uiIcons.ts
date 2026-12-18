@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 // 로비 UI 다크 판타지 손그림 아이콘 로더 (public/assets/ui/<key>.webp).
+import { assetUrl } from './assetUrl';
 import type { Rect } from './layout';
 
 export type UiIconKey =
@@ -40,7 +41,7 @@ const entries = new Map<UiIconKey, Entry>();
 let preloaded = false;
 
 export function uiIconUrl(key: UiIconKey): string {
-  return `${import.meta.env.BASE_URL}assets/ui/${key}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`ui/${key}.webp`);
 }
 
 function loadOne(key: UiIconKey): Entry | null {

@@ -102,7 +102,19 @@ function fmtDate(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// 줄 나누기 결과 캐시: 패치노트 전문은 수천 줄이라 매 프레임 다시 나누면 무겁다 (탭·폭·글자 크기·내용이 같으면 재사용)
+let linesKey = '';
+let linesCache: Line[] = [];
+
 function linesFor(ctx: CanvasRenderingContext2D, ui: NewsUi, info: NewsInfo, width: number): Line[] {
+  const key = `${ui.tab}|${Math.round(width)}|${UI.compact}|${UI.fontScale}|${info.patches.length}|${info.patches[0]?.version ?? ''}|${info.notices.length}|${info.notices.reduce((a, n) => a + n.at, 0)}`;
+  if (key === linesKey) return linesCache;
+  linesKey = key;
+  linesCache = linesForUncached(ctx, ui, info, width);
+  return linesCache;
+}
+
+function linesForUncached(ctx: CanvasRenderingContext2D, ui: NewsUi, info: NewsInfo, width: number): Line[] {
   const out: Line[] = [];
   const s = UI.compact ? 0.95 : 1;
   const push = (text: string, size: number, color: string, gap: number, opts: Partial<Line> = {}): void => {

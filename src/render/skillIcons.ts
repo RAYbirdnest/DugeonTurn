@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 // 전직업 액티브 스킬 25종 다크 판타지 손그림 아이콘 로더 (public/assets/skills/<SkillId>.webp).
+import { assetUrl } from './assetUrl';
 import type { SkillId } from '../sim/data';
 import type { Rect } from './layout';
 import { roundRect } from './theme';
@@ -43,7 +44,7 @@ const entries = new Map<SkillId, Entry>();
 let preloaded = false;
 
 export function skillIconUrl(id: SkillId): string {
-  return `${import.meta.env.BASE_URL}assets/skills/${id}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`skills/${id}.webp`);
 }
 
 function loadOne(id: SkillId): Entry | null {

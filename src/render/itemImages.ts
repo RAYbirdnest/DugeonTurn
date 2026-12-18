@@ -2,6 +2,7 @@
 // 무기·방어구·장신구·소모품·보물·재료 손그림 아이템 일러스트 로더 (public/assets/items/<key>.webp).
 // 각 이미지는 인게임 칸 수(1×1 · 1×2 · 2×1 · 1×3 · 1×4 · 2×2 · 2×3 · 2×4)에 맞춘 해상도(칸당 128px)로 제작되어
 // 강제 늘이기/찌그러짐 없이 원본 비율 그대로 선명하게 렌더링된다.
+import { assetUrl } from './assetUrl';
 import type { ArtifactId } from '../sim/artifacts';
 import { ITEM_BASES } from '../sim/items';
 import type { Rect } from './layout';
@@ -274,7 +275,7 @@ interface Entry {
 const entries = new Map<ItemIconKey, Entry>();
 
 export function itemImageUrl(key: ItemIconKey): string {
-  return `${import.meta.env.BASE_URL}assets/items/${key}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`items/${key}.webp`);
 }
 
 function loadOne(key: ItemIconKey): Entry | null {

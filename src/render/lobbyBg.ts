@@ -2,6 +2,7 @@
 // 로비 선술집 배경 일러스트 로더·렌더러 (public/assets/bg/lobby_tavern.webp).
 // 앱 시작 시 미리 불러와 cover 비율로 화면을 채우고, 위로 떠오르는 따뜻한 불씨를 얹는다.
 // 아직 불러오는 중이거나 실패하면 false를 돌려 기존 석벽 배경(drawBackdrop)을 그리게 한다.
+import { assetUrl } from './assetUrl';
 
 let status: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
 let img: HTMLImageElement | null = null;
@@ -32,7 +33,7 @@ function buildLobbyBgCache(source: HTMLImageElement, w: number, h: number, k: nu
 
 /** GitHub Pages 하위 경로와 캐시 무효화를 반영한 로비 배경 주소 */
 export function lobbyBgUrl(): string {
-  return `${import.meta.env.BASE_URL}assets/bg/lobby_tavern.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`bg/lobby_tavern.webp`);
 }
 
 /** 로비 선술집 배경 이미지를 미리 불러온다 (한 번만 실행) */

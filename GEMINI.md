@@ -184,7 +184,7 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 
 ### 4.4 번들 크기와 Firebase
 
-- **메인 번들(`dist/assets/index-*.js`, v0.90 기준 약 1,068kB · gzip 364kB — 휴대폰 첫 로딩이 느려지는 크기다)에 Firebase를 넣지 않는다.** Firebase는 `src/online/` 안에서만 import하고, `main.ts`는 `import('./online/online')`로 **첫 화면이 뜬 뒤** 동적으로 불러온다. `npm run build` 후 메인 번들에 `initializeApp`이 없어야 한다.
+- **메인 번들(`dist/assets/index-*.js`, v0.92 기준 약 983kB · gzip 335kB — 휴대폰 첫 로딩이 느려지는 크기다)에 Firebase를 넣지 않는다.** Firebase는 `src/online/` 안에서만 import하고, `main.ts`는 `import('./online/online')`로 **첫 화면이 뜬 뒤** 동적으로 불러온다. `npm run build` 후 메인 번들에 `initializeApp`이 없어야 한다.
 - 이미지·폰트·라이브러리를 새로 넣으면 번들이 커진다. 큰 에셋은 먼저 사용자에게 알린다. **처음 화면에 필요 없는 큰 모듈(패치노트 전문·튜토리얼·관리자 화면 등)은 `import()`로 나중에 불러오는 쪽을 먼저 생각한다.** 보고서에 빌드 후 메인 번들 크기를 적는다.
 
 ### 4.5 화면(Canvas) 규칙
@@ -229,7 +229,8 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 
 ### 4.7 이미지 에셋
 
-- 코드에서 import하지 않고 URL(`public/assets/...`)로 불러온다. 파일이 없거나 못 읽으면 각 로더가 도형·도트로 대신 그린다(`render/*Images.ts`·`*Icons.ts`).
+- 코드에서 import하지 않고 URL(`public/assets/...`)로 불러온다. **주소는 반드시 `assetUrl('폴더/이름.webp')`(`src/render/assetUrl.ts`)로 만든다** (v0.92~). 파일 내용이 바뀔 때만 주소 번호가 바뀌어, 배포해도 그대로인 그림은 다시 받지 않는다. `?v=${__BUILD_ID__}`를 직접 붙이지 않는다.
+- 시작할 때 미리 받는 그림은 `main.ts` 끝의 preload 묶음에서 정한다: 로비에 보이는 것은 바로, 던전 전용 큰 그림은 `preloadDungeonAssets()`로 늦게(던전에 들어가면 바로). 파일이 없거나 못 읽으면 각 로더가 도형·도트로 대신 그린다(`render/*Images.ts`·`*Icons.ts`).
 - **폴더별 규격 (v0.90 실제 파일 기준).** 모두 WebP(품질 약 85), 파일당 80KB 이하.
 
 | 폴더 | 크기 | 배경 | 내용 |
@@ -308,7 +309,7 @@ src/
   duel.ts            결투장: 결투 카드 → 고스트, 엘로 점수
   ads.ts             보상형 광고 (지금은 5초 테스트 창)
   judge.ts           스킬체크 판정 (클라이언트 시계)
-  patchNotes.ts      패치노트 (맨 위 항목 = 게임 버전)
+  patchNotes.ts      패치노트 (맨 위 항목 = 게임 버전). 순수 데이터만(import 금지): vite.config.ts가 맨 위 항목만 첫 화면에 넣고(__PATCH_LATEST__), 전문은 소식 창을 열 때 import()로 불러온다. 개발 서버에서는 맨 위 항목을 바꾸면 서버를 다시 켜야 반영된다
   crashGuard.ts      전역 오류 보호: 프레임 오류를 잡아 루프를 이어 가고, 계속되면 오류 화면 (v0.91). 시작 전 실패는 index.html의 #bootfail
   sim/               (핵심) 순수 시뮬레이션 (4.1 규칙)
     sim.ts           탐험 진행·조우·로비 명령·createGame/enterDungeon·방/문
@@ -355,6 +356,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.92 | **claude-003 (Claude, 최적화 1차)**: 그림 주소를 파일 내용 번호로(`render/assetUrl.ts` + `vite.config.ts` `__ASSET_HASH__`) — 배포마다 그림 약 4MB를 다시 받던 문제 해결 / 시작 그림 받기 순서: 로비용 먼저, 몬스터·타일은 2.5초 뒤(던전 입장·훈련·파티 합류 때는 즉시) / 패치노트 전문을 소식 창 열 때 불러오기(`__PATCH_LATEST__`) — 메인 번들 1,073→983kB(gzip 366→335kB) / 소식 창 줄 나누기 캐시 |
 | v0.91 | **claude-002 (Claude, 안정화 1차)**: `src/crashGuard.ts` 신설 — 프레임 오류가 나도 루프 유지(예전엔 오류 한 번이면 화면이 굳음), 위쪽 오류 알림 띠, 1.5초 넘게 이어지면 오류 화면(새로고침·다시 시도·오류 복사), window error·unhandledrejection 기록 / `index.html` 시작 실패 안내(#bootfail, 스크립트 내려받기 실패 포함) / 저장본·파티 데이터 방어: `in` 대신 자기 키 검사(`constructor`·`__proto__` 통과 막음 — profile·goldSinks·artifacts·data), 옵션 이름·NaN·무한대 걸러냄, 소모품 개수 NaN 수정 / `p2p.ts` 메시지 처리 오류를 삼키지 않음 / 예전 파티 버그 8건(neon-020 목록) 현재 코드에서 모두 고쳐진 것 확인 |
 | (v0.90 정비) | **claude-001 (Claude, 버전 그대로)**: 공동 개발 규칙(3.1 겹침 규칙·4.9 리소스 요청서) / `profile.ts`·`theme.ts`의 날것 제어 문자를 이스케이프로 바꿈(동작 같음, `profile.ts`를 git이 바이너리로 봐서 점검·비교가 안 되던 문제) / 점검을 `claude-*` 브랜치에도 / `check-diff.mjs` 제어 문자 점검 추가 |
 | v0.90 | **neon-069 (출정 선택 별도 창·테마 일러스트 3종 · 레인저 조준 원 · PC 탐험 UI 정렬 · 탈출 10초 · 공방 겹침 최소화)**: ① `public/assets/bg/theme_{dungeon,castle,inferno}.webp`(640×360 WebP · 워터마크 0) + 신규 `src/render/sortieModal.ts` + `render/lobby.ts`·`tutorial.ts`·`main.ts` 로비 홈 테마/난이도 칩 분리 및 「출정 선택」 모달 구현 ② `render/combat.ts` 레인저 `rangerAimTarget`/`rangerSnipeRing` 정중앙 점(`2px`) 수축 ③ `render/layout.ts`·`render.ts`·`quests.ts` PC 탐험 하단 단축 막대 폭/중앙·`⇄` 간격·우상단 전체화면/의뢰·달리기/상호작용 정렬 수정 ④ `sim/constants.ts` `EXTRACT_TICKS` 150→100(10초) 단축 ⑤ `sim/types.ts`·`constants.ts`·`combat.ts` `HERO_ATTACK_HOLD_TICKS`(28)·`HERO_ACT_PAUSE_TICKS`(6)·`Encounter.heroReadyTicks`로 플레이어 공격 패턴 중 적 방어 패턴 겹침 최소화(결정론 유지 · 난수 순서/`Profile`/`sync.ts`/`firestore.rules` 무변경) |
