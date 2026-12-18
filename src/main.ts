@@ -4973,10 +4973,32 @@ else openLobby(state.hero.classId, lobbyTab);
 if (startupSettleMsg !== null) toast(startupSettleMsg.text, startupSettleMsg.kind);
 
 /**
+ * 화면 갱신 상한 (초당). 120Hz 같은 고주사율 휴대폰에서 매 화면을 다 그리면 발열·배터리가 두 배로 든다.
+ * 게임 시간·판정은 실제 시각(inputMs)으로 재므로 그리는 횟수를 줄여도 판정 정확도는 그대로다.
+ * 시험용: 주소에 ?fps=0 이면 상한 없음, ?fps=30 이면 30.
+ */
+const FPS_CAP = ((): number => {
+  const v = Number(params.get('fps') ?? '60');
+  return Number.isFinite(v) && v >= 0 ? v : 60;
+})();
+const FRAME_GAP_MS = FPS_CAP > 0 ? 1000 / FPS_CAP : 0;
+/** 다음에 그릴 차례 (고르게 나누기: 90Hz 화면에서도 평균 60이 되게) */
+let nextDrawAt = 0;
+
+/**
  * 매 프레임. 본문에서 오류가 나도 다음 프레임은 반드시 예약한다 (예전에는 오류 한 번이면 루프가 멈춰 화면이 굳었다).
  * 오류가 계속 이어지면 crashGuard가 오류 화면을 띄우고 진행을 멈춘다.
  */
 function frame(now: number): void {
+  if (FRAME_GAP_MS > 0) {
+    // 1ms 여유: 60Hz 화면의 vsync 흔들림으로 한 장씩 건너뛰지 않게
+    if (now < nextDrawAt - 1) {
+      requestAnimationFrame(frame);
+      return;
+    }
+    // 오래 멈췄다 돌아오면(탭 전환 등) 밀린 만큼 몰아 그리지 않게 기준을 다시 잡는다
+    nextDrawAt = now - nextDrawAt > FRAME_GAP_MS * 3 ? now + FRAME_GAP_MS : nextDrawAt + FRAME_GAP_MS;
+  }
   if (!isCrashStuck()) {
     try {
       frameBody(now);
