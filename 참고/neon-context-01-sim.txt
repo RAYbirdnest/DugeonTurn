@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 574b19b (v0.94). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 12781줄
+# neon-context-01-sim.txt · 코드 기준 커밋 387d18e (v0.95). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 12877줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -1566,7 +1566,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2159줄) =====
+===== FILE: src/sim/combat.ts (2210줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1663,6 +1663,7 @@ import {
 import {
   CHECK_LABEL,
   CLASS_SKILL_LEVELS,
+  CLASS_SKILLS,
   CLASSES,
   DEBUFF_LABEL,
   DMG_COLOR,
@@ -1718,7 +1719,32 @@ function powerBonusOf(h: Hero, dmgType: DmgType): number {
 
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
 export function effectiveCd(h: Hero, id: SkillId): number {
-  return Math.max(1, pct(SKILLS[id].cd, 100 - h.derived.cdrPct));
+  const spell = h.classId === 'mage' && CLASS_SKILLS.mage.includes(id) ? (h.mods?.spellCdrPct ?? 0) : 0;
+  return Math.max(1, pct(SKILLS[id].cd, Math.max(10, 100 - h.derived.cdrPct - spell)));
+}
+
+/**
+ * '직업'(which 0) · '직업 2'(which 1) 버튼에 나가는 스킬.
+ * 마법사는 스크롤북에서 고른 주문 하나가 '직업' 버튼이고 '직업 2'는 없다.
+ */
+export function equippedClassSkill(h: Hero, which: 0 | 1): SkillId | undefined {
+  const cs = h.classSkills ?? [];
+  if (h.classId === 'mage') {
+    if (which === 1) return undefined;
+    const sel = h.spellSel ?? 0;
+    return cs[sel >= 0 && sel < cs.length ? sel : 0] ?? CLASSES.mage.classSkill;
+  }
+  return which === 0 ? (cs[0] ?? CLASSES[h.classId].classSkill) : cs[1];
+}
+
+/** 마법사 스크롤북에서 주문을 고른다 (등록한 칸만) */
+export function selectSpell(state: GameState, index: number): void {
+  const h = state.hero;
+  if (h.classId !== 'mage') return;
+  if (!Number.isInteger(index) || index < 0 || index >= (h.classSkills?.length ?? 0)) return;
+  if ((h.spellSel ?? 0) === index) return;
+  h.spellSel = index;
+  log(state, 'info', `스크롤북: ${SKILLS[h.classSkills[index]].name} 준비`);
 }
 
 /** 몬스터가 내 공격을 받아칠 확률 (재주·장비 코스트로 감소) */
@@ -1856,9 +1882,14 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const parts = skillCoefParts(id);
     return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
   };
-  const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
+  const cs0 = equippedClassSkill(h, 0) ?? CLASSES[h.classId].classSkill;
+  const cs1 = equippedClassSkill(h, 1);
   const classSkill2: ActionInfo =
-    cs[1] !== undefined ? skill(cs[1], true) : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+    cs1 !== undefined
+      ? skill(cs1, true)
+      : h.classId === 'mage'
+        ? { label: '스크롤북', ok: false, note: 'Q·E로 주문 고르기' }
+        : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
   // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
@@ -1883,7 +1914,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const locked = (a: ActionInfo): ActionInfo => ({ label: a.label, ok: false, note: '활 장착 필요' });
     return {
       basic: locked(basic),
-      classSkill: locked(skill(cs[0] ?? CLASSES[h.classId].classSkill, true)),
+      classSkill: locked(skill(cs0, true)),
       classSkill2: locked(classSkill2),
       weaponSkill: locked(skill(w.skill, false)),
       approach,
@@ -1891,7 +1922,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       move,
     };
   }
-  return { basic, classSkill: skill(cs[0] ?? CLASSES[h.classId].classSkill, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
+  return { basic, classSkill: skill(cs0, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
 export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
@@ -2326,6 +2357,9 @@ export function stepCombat(state: GameState, cmd: Cmd): void {
 function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
   if (cmd === null) return;
   switch (cmd.kind) {
+    case 'selectSpell':
+      selectSpell(state, cmd.index);
+      return;
     case 'check': {
       const c = enc.checks.find((x) => x.id === cmd.id);
       if (c !== undefined && c.grade === null) {
@@ -2503,6 +2537,7 @@ function spellVfxOf(id: SkillId | null): CombatFx['spellVfx'] {
     case 'chainLightning':
       return 'lightning';
     case 'arcaneShield':
+    case 'timeWarp':
       return 'shield';
     case 'meteor':
       return 'meteor';
@@ -2666,8 +2701,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
     case 'classSkill':
     case 'classSkill2':
     case 'weaponSkill': {
-      const cs = h.classSkills ?? [CLASSES[h.classId].classSkill];
-      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? (cs[0] ?? CLASSES[h.classId].classSkill) : cs[1];
+      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? (equippedClassSkill(h, 0) ?? CLASSES[h.classId].classSkill) : equippedClassSkill(h, 1);
       if (id === undefined) return;
       if (h.skillCds[id] > 0) {
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
@@ -2923,9 +2957,11 @@ function useHeroSkill(
   const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
   const effPowerPct = pct(pct(pct(s.powerPct, mult), distMult), castMult);
   const vampCap = hits > 1 ? { left: Math.max(1, pct(h.maxHp, 18)) } : undefined;
+  const drainFrom = first.hp;
   for (let i = 0; i < hits; i++) {
     const target = state.monsters[enc.leaderId];
-    heroStrike(state, enc, target, w.damage, effPowerPct, s.poise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
+    const hitPoise = i === hits - 1 && s.lastHitPoise !== undefined ? s.lastHitPoise : s.poise;
+    heroStrike(state, enc, target, w.damage, effPowerPct, hitPoise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
       extraPct: extra,
       pierceGuard: meleePierce || artFx.pierceGuard || s.pierceGuard === true || rune?.grade === 'perfect',
       opener: i === 0 && opener,
@@ -2934,8 +2970,18 @@ function useHeroSkill(
       dmgType,
       vampCap,
     });
-    if (!inCombat(state)) return;
+    if (!inCombat(state)) break;
   }
+  // 마력 흡수: 선두에게 준 피해의 %만큼 체력 회복 (상대가 쓰러져 싸움이 끝나도 회복은 받는다)
+  if ((s.drainPct ?? 0) > 0 && h.hp > 0 && h.hp < h.maxHp) {
+    const dealt = Math.max(0, drainFrom - Math.max(0, first.hp));
+    const amt = Math.min(h.maxHp - h.hp, pct(dealt, s.drainPct ?? 0));
+    if (amt > 0) {
+      h.hp += amt;
+      log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name, magic: true } });
+    }
+  }
+  if (!inCombat(state)) return;
   if (barbFrenzyBurst) {
     if (first.alive) debuffMonster(state, first, { kind: 'bleed', ticks: 40, power: 4 });
     h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, Math.floor(GAUGE_MAX / 2)));
@@ -2994,6 +3040,11 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
     log(state, 'item', `${s.name}: 보호막 +${amt} (총 ${h.shield})`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: `${s.name} 보호막`, magic: true } });
   }
   if (s.nextCrit === true) h.nextCrit = true;
+  if ((s.cdCutTicks ?? 0) > 0) {
+    const cut = s.cdCutTicks ?? 0;
+    for (const id of h.classSkills ?? []) if (SKILLS[id] !== s && h.skillCds[id] > 0) h.skillCds[id] = Math.max(0, h.skillCds[id] - cut);
+    log(state, 'perk', `${s.name}: 다른 주문 쿨타임 -${(cut * TICK_MS) / 1000}초`);
+  }
   if ((s.gaugeRefundPct ?? 0) > 0) h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, s.gaugeRefundPct ?? 0)));
   if (perfectRune && (h.mods?.castRefundPct ?? 0) > 0) {
     h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, h.mods.castRefundPct)));
@@ -3985,7 +4036,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1177줄) =====
+===== FILE: src/sim/data.ts (1206줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -4074,7 +4125,10 @@ export type SkillId =
   | 'frostNova'
   | 'arcaneShield'
   | 'thunderbolt'
-  | 'meteor';
+  | 'meteor'
+  | 'arcaneBarrage'
+  | 'manaDrain'
+  | 'timeWarp';
 export type MonsterKind =
   | 'goblin'
   | 'skeletonArcher'
@@ -4254,6 +4308,12 @@ export interface HeroSkillDef {
   dmgType?: DmgType;
   /** 상대 체력이 50% 이하면 피해 +% */
   executeBonusPct?: number;
+  /** 여러 번 칠 때 마지막 한 번의 무력화 (생략하면 poise) */
+  lastHitPoise?: number;
+  /** 선두에게 준 피해의 %만큼 체력 회복 */
+  drainPct?: number;
+  /** 쓰고 나면 다른 장착 스킬 쿨타임을 이만큼(틱) 줄인다 */
+  cdCutTicks?: number;
 }
 
 export const SKILL_IDS: readonly SkillId[] = [
@@ -4300,6 +4360,9 @@ export const SKILL_IDS: readonly SkillId[] = [
   'arcaneShield',
   'thunderbolt',
   'meteor',
+  'arcaneBarrage',
+  'manaDrain',
+  'timeWarp',
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
@@ -4344,11 +4407,14 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   chainLightning: { name: '연쇄 번개', cd: 85, minRange: 1, maxRange: 3, powerPct: 135, poise: 14, distanceDelta: 0, pierceFollowersPct: 65, pierceAll: true, dmgType: 'magic', desc: '번개가 선두를 치고 후위 모두에게 65% 마법 피해를 연쇄한다' },
   emberBolt: { name: '화염 탄환', cd: 65, minRange: 1, maxRange: 3, powerPct: 75, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '빠른 화염 탄환 2발을 쏘아 마법 피해와 4초 화상을 입힌다' },
   frostLance: { name: '서리 창', cd: 75, minRange: 1, maxRange: 3, powerPct: 155, poise: 22, distanceDelta: 0, pierceFollowersPct: 45, pierceGuard: true, dmgType: 'magic', debuff: db('slow', 5), desc: '방어를 꿰뚫는 얼음 창을 날려 뒤의 상대(45%)까지 관통하고 5초 둔화시킨다' },
-  fireball: { name: '화염구', cd: 80, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구를 날려 무리 전체(후위 40%)에 마법 피해와 4초 화상을 입힌다' },
-  frostNova: { name: '서리 고리', cd: 90, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '차가운 서리 파동으로 거리를 1 벌리고 무리 전체를 5초 동안 둔화시킨다' },
-  arcaneShield: { name: '마력 보호막', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 행동 게이지 50%를 돌려받는다' },
-  thunderbolt: { name: '낙뢰', cd: 110, minRange: 1, maxRange: 3, powerPct: 165, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, pierceGuard: true, dmgType: 'magic', desc: '막을 수 없는 벼락을 내려쳐 상대의 시전을 끊고 큰 마법·무력화 피해를 준다' },
-  meteor: { name: '운석 낙하', cd: 170, minRange: 1, maxRange: 3, powerPct: 270, poise: 48, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('burn', 5, 4), desc: '막을 수 없는 거대 운석을 떨어뜨려 무리 전체(후위 60%)에 막대한 마법 피해와 화상을 입힌다' },
+  fireball: { name: '화염구', cd: 120, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구를 날려 무리 전체(후위 40%)에 마법 피해와 4초 화상을 입힌다' },
+  frostNova: { name: '서리 고리', cd: 140, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '차가운 서리 파동으로 거리를 1 벌리고 무리 전체를 5초 동안 둔화시킨다' },
+  arcaneShield: { name: '마력 보호막', cd: 200, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 행동 게이지 50%를 돌려받는다' },
+  thunderbolt: { name: '낙뢰', cd: 160, minRange: 1, maxRange: 3, powerPct: 165, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, pierceGuard: true, dmgType: 'magic', desc: '막을 수 없는 벼락을 내려쳐 상대의 시전을 끊고 큰 마법·무력화 피해를 준다' },
+  arcaneBarrage: { name: '비전 화살비', cd: 180, minRange: 1, maxRange: 3, powerPct: 60, poise: 6, lastHitPoise: 30, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, dmgType: 'magic', desc: '비전 화살 4발을 연달아 쏜다 (발마다 마법 피해 60%, 마지막 발은 무력화가 크다)' },
+  manaDrain: { name: '마력 흡수', cd: 220, minRange: 1, maxRange: 3, powerPct: 140, poise: 16, distanceDelta: 0, pierceFollowersPct: 0, drainPct: 30, dmgType: 'magic', desc: '상대의 마력을 빨아들여 마법 피해를 주고, 준 피해의 30%만큼 체력을 되찾는다' },
+  timeWarp: { name: '시간 왜곡', cd: 350, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, gaugeRefundPct: 100, cdCutTicks: 40, dmgType: 'magic', desc: '공격하지 않고 시간을 비틀어 행동 게이지를 바로 100% 채우고, 다른 주문의 쿨타임을 4초 줄인다' },
+  meteor: { name: '운석 낙하', cd: 300, minRange: 1, maxRange: 3, powerPct: 270, poise: 48, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('burn', 5, 4), desc: '막을 수 없는 거대 운석을 떨어뜨려 무리 전체(후위 60%)에 막대한 마법 피해와 화상을 입힌다' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -4357,10 +4423,24 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
   barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate'],
   rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance'],
   ranger: ['backstepShot', 'snareArrow', 'rapidFire', 'hunterMark', 'piercingSnipe'],
-  mage: ['fireball', 'frostNova', 'arcaneShield', 'thunderbolt', 'meteor'],
+  mage: ['fireball', 'frostNova', 'arcaneShield', 'thunderbolt', 'arcaneBarrage', 'manaDrain', 'meteor', 'timeWarp'],
 };
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
+/** 마법사 스크롤북 주문이 열리는 레벨 (CLASS_SKILLS.mage 순서) */
+export const MAGE_SPELL_LEVELS: readonly number[] = [1, 1, 3, 6, 9, 12, 15, 18];
+/** 마법사 스크롤북에 등록할 수 있는 주문 수 */
+export const SCROLLBOOK_SLOTS = 6;
+
+/** 직업 스킬 i번째가 열리는 레벨 */
+export function classSkillLevel(cls: ClassId, i: number): number {
+  return (cls === 'mage' ? MAGE_SPELL_LEVELS[i] : CLASS_SKILL_LEVELS[i]) ?? 99;
+}
+
+/** 직업 스킬을 몇 개까지 장착(등록)하나: 마법사는 스크롤북 칸 수, 나머지는 2칸 */
+export function classSkillSlots(cls: ClassId): number {
+  return cls === 'mage' ? SCROLLBOOK_SLOTS : 2;
+}
 
 /** 피해 종류: 물리(붉은색) · 마법(파란색) */
 export type DmgType = 'phys' | 'magic';
@@ -8714,7 +8794,7 @@ export function partyOver(state: GameState): boolean {
 }
 
 
-===== FILE: src/sim/perks.ts (291줄) =====
+===== FILE: src/sim/perks.ts (294줄) =====
 // 직업별 퍽 10개와 레벨. 퍽과 퍽 칸은 직업 레벨이 오르면서 열린다.
 // 퍽 효과는 PerkMods 숫자로만 표현하고, sim 곳곳(recomputeHero·전투·탈출·이벤트)에서 그 값을 읽는다.
 import { DEATH_XP_PCT, ESCAPE_XP_BONUS_PCT, MAX_LEVEL, PERK_LEVELS, PERK_SLOT_LEVELS, RUN_XP_SCALE_PCT } from './constants';
@@ -8793,6 +8873,8 @@ export interface PerkMods {
   burnAmpPct: number;
   startShieldPct: number;
   castRefundPct: number;
+  /** 마법사 스크롤북 주문 쿨타임 -% */
+  spellCdrPct: number;
   magicPierce: number;
   spellCounterTicks: number;
 }
@@ -8868,6 +8950,7 @@ export function emptyMods(): PerkMods {
     burnAmpPct: 0,
     startShieldPct: 0,
     castRefundPct: 0,
+    spellCdrPct: 0,
     magicPierce: 0,
     spellCounterTicks: 0,
   };
@@ -8940,7 +9023,7 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['mg_mana_veil', '마력 장막', '전투에 조우하면 최대 체력의 18% 마력 보호막을 자동으로 두른다', { startShieldPct: 18 }],
     ['mg_elemental', '원소 공명', '화상·둔화에 걸린 상대에게 주는 피해 +25%', { burnAmpPct: 25 }],
     ['mg_flow', '마력 회류', '마법진을 완벽하게 그려 시전하면 행동 게이지 30%를 돌려받는다', { castRefundPct: 30 }],
-    ['mg_insight', '고대의 통찰', '기습당하지 않는다 · 이벤트 성공 확률 +15%p', { ambushImmune: 1, eventPct: 15 }],
+    ['mg_spell_compress', '주문 압축', '스크롤북 주문의 쿨타임이 15% 줄어든다', { spellCdrPct: 15 }],
     ['mg_pierce', '비전 관통', '모든 마법 공격과 마법 스킬이 상대의 방어(막기)를 무시한다', { magicPierce: 1 }],
     ['mg_counter_cd', '비전 역류', '받아치기 등 Perfect 반격에 성공하면 모든 스킬 쿨타임이 1.5초 줄어든다', { spellCounterTicks: 15 }],
     ['mg_blink', '점멸 탈출', '전투마다 한 번 후퇴가 반드시 성공하고, 탈출 충전 시간이 20% 빨라진다', { smokeBomb: 1, extractPct: 20 }],
@@ -9906,11 +9989,11 @@ export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<s
 }
 
 
-===== FILE: src/sim/sim.ts (858줄) =====
+===== FILE: src/sim/sim.ts (864줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
-import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
+import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
-import { currentWeapon, debuffHero, hurtHero, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -9965,8 +10048,9 @@ export interface GameOptions {
 
 export function cleanClassSkills(classId: ClassId, ids: readonly unknown[] | undefined): SkillId[] {
   const pool = CLASS_SKILLS[classId];
+  const max = classSkillSlots(classId);
   const out: SkillId[] = [];
-  for (const id of ids ?? []) if (typeof id === 'string' && pool.includes(id as SkillId) && !out.includes(id as SkillId) && out.length < 2) out.push(id as SkillId);
+  for (const id of ids ?? []) if (typeof id === 'string' && pool.includes(id as SkillId) && !out.includes(id as SkillId) && out.length < max) out.push(id as SkillId);
   if (out.length === 0) out.push(CLASSES[classId].classSkill);
   return out;
 }
@@ -10346,7 +10430,11 @@ function revealByMapTable(state: GameState): void {
 }
 
 export function setClassSkills(state: GameState, ids: readonly SkillId[]): void {
-  state.hero.classSkills = cleanClassSkills(state.hero.classId, ids);
+  const h = state.hero;
+  const prev = equippedClassSkill(h, 0);
+  h.classSkills = cleanClassSkills(h.classId, ids);
+  // 스크롤북이 바뀌어도 고른 주문은 그대로 (빠졌으면 첫 칸)
+  if (h.classId === 'mage') h.spellSel = Math.max(0, prev === undefined ? 0 : h.classSkills.indexOf(prev));
 }
 
 export function setCamp(state: GameState, camp: CampBonus): void {
@@ -10529,6 +10617,7 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
     else if (cmd.kind === 'swap') trySwap(state);
     else if (cmd.kind === 'interact') interactHere(state);
     else if (cmd.kind === 'site') chooseSite(state, cmd.id, cmd.opt);
+    else if (cmd.kind === 'selectSpell') selectSpell(state, cmd.index);
     else if (cmd.kind === 'goblinClose') {
       h.goblinOpen = false;
     } else if (cmd.kind === 'goblinBuy') {
@@ -11654,7 +11743,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (825줄) =====
+===== FILE: src/sim/types.ts (832줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -11706,6 +11795,8 @@ export type Cmd =
   /** 던전 내 고블린 상인 구매 · 닫기 */
   | { kind: 'goblinBuy'; offerId: number }
   | { kind: 'goblinClose' }
+  /** 마법사 스크롤북: 등록한 주문 중 index번째를 고른다 (탐험·전투 모두) */
+  | { kind: 'selectSpell'; index: number }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
@@ -12045,8 +12136,13 @@ export interface Hero {
   comboMarks?: number;
   /** 도적 연막 은신 활성 여부 (다음 적 기본 공격 1회 자동 회피) */
   rogueEvade?: boolean;
-  /** 들고 간 직업 스킬 (최대 2개, 첫째가 '직업' 버튼, 둘째가 '직업 2' 버튼) */
+  /**
+   * 들고 간 직업 스킬. 마법사가 아니면 최대 2개(첫째가 '직업' 버튼, 둘째가 '직업 2' 버튼).
+   * 마법사는 스크롤북에 등록한 주문(최대 SCROLLBOOK_SLOTS개)이고, spellSel번째가 '직업' 버튼으로 나간다
+   */
   classSkills: SkillId[];
+  /** 마법사 스크롤북에서 고른 주문 번호 (없으면 0) */
+  spellSel?: number;
   /** 은신처·훈련 스킬 보너스 (판 밖에서 계산해 넣는다) */
   camp: CampBonus;
   /** 이번 판에 쌓은 훈련 스킬 경험치 */

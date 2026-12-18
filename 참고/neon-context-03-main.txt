@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 574b19b (v0.94). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7389줄
+# neon-context-03-main.txt · 코드 기준 커밋 387d18e (v0.95). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7494줄
 
 
-===== FILE: src/main.ts (7389줄) =====
+===== FILE: src/main.ts (7494줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -11,6 +11,7 @@ import type { PatchNote } from './patchNotes';
 import { drawCrash, frameFailed, frameOk, installCrashGuard, isCrashStuck, resetContext } from './crashGuard';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { cleanDir, cleanGuestCmd } from './net/guestCmd';
+import { drawSpellWheel, spellWheelPick } from './render/scrollbook';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
 import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, setSaveFailHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
@@ -115,7 +116,7 @@ import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { GAUGE_MAX, TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, CLASS_SKILL_LEVELS, type SkillId, type CheckType } from './sim/data';
+import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, type CheckType } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
@@ -772,23 +773,28 @@ function togglePerk(id: string): void {
   saveLobby();
 }
 
-/** 직업 스킬 들고 가기·빼기 (열린 스킬만, 최대 2개) */
+/** 직업 스킬 들고 가기·빼기 (열린 스킬만, 최대 2개 · 마법사는 스크롤북 칸 수만큼) */
 function toggleSkill(id: SkillId): void {
   const cls = state.hero.classId;
   const pool = CLASS_SKILLS[cls];
   const i = pool.indexOf(id);
   if (i < 0) return;
   const lv = classLevel(profile, cls);
-  const need = CLASS_SKILL_LEVELS[i] ?? 1;
+  const need = classSkillLevel(cls, i);
   const sk = SKILLS[id];
   const cur = classSkillsOf(profile, cls);
   let next: SkillId[];
+  const mage = cls === 'mage';
   if (cur.includes(id)) {
-    if (cur.length <= 1) return void toast('직업 스킬은 적어도 1개를 들고 가야 한다', 'err');
+    if (cur.length <= 1) return void toast(mage ? '스크롤북에는 적어도 주문 1개가 있어야 한다' : '직업 스킬은 적어도 1개를 들고 가야 한다', 'err');
     next = cur.filter((x) => x !== id);
-    toast(`스킬을 뺐다: ${sk.name}`, 'info');
+    toast(mage ? `스크롤북에서 뺐다: ${sk.name}` : `스킬을 뺐다: ${sk.name}`, 'info');
   } else if (need > lv) {
     return void toast(`${sk.name} (Lv ${need}에 열림, 지금 Lv ${lv}): ${skillCoef(id)} · ${sk.desc ?? ''}`, 'err');
+  } else if (mage) {
+    if (cur.length >= SCROLLBOOK_SLOTS) return void toast(`스크롤북이 가득 찼다 (${SCROLLBOOK_SLOTS}칸) · 등록한 주문을 눌러 먼저 빼세요`, 'err');
+    next = [...cur, id];
+    toast(`스크롤북 ${next.length}번에 등록: ${sk.name} · 쿨 ${(sk.cd / 10).toFixed(0)}초`, 'ok');
   } else if (cur.length >= 2) {
     // 둘 다 차 있으면 두 번째 칸을 바꾼다
     next = [cur[0], id];
@@ -2243,9 +2249,67 @@ function chooseSite(opt: number): void {
 }
 
 /** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 1 · 2 무기 스킬 · 3 직업 스킬 2). 마법사 마법진 활성 시 1클릭=별자리 전환 · 재클릭/단축키=즉시(85%) */
+// ---- 마법사 스크롤북 휠 ----------------------------------------------------------
+// PC: Q·E를 누르고 있으면 휠이 열리고, 주문 쪽으로 마우스를 옮겨 키를 떼면 고른다 (짧게 누르면 예전처럼 비전탄·무기 스킬).
+// 휴대폰·마우스: '스크롤북' 버튼을 누르면 휠이 열리고, 손가락을 주문 쪽으로 밀어 떼거나 주문을 누르면 고른다.
+/** 열린 휠 (via key: 그 키를 떼면 고른다 · click: 주문을 누르거나 끌어서 떼면 고른다) */
+let spellWheel: { via: 'key' | 'click'; code: string; hover: number | null } | null = null;
+/** Q·E를 누르고 휠이 열리기 전 (이 안에 떼면 원래 행동) */
+let wheelHold: { code: string; timer: number } | null = null;
+const WHEEL_HOLD_MS = 200;
+
+/** 지금 스크롤북 휠을 쓸 수 있나 */
+function scrollbookUsable(): boolean {
+  const h = state.hero;
+  return h.classId === 'mage' && (h.classSkills?.length ?? 0) > 0 && (state.phase === 'combat' || state.phase === 'explore') && !mapOpen && !invOpen;
+}
+
+function openSpellWheel(via: 'key' | 'click', code: string): void {
+  if (!scrollbookUsable()) return;
+  spellWheel = { via, code, hover: null };
+  haptic('tap');
+}
+
+/** 휠을 닫는다 (pick이 있으면 그 주문을 고른다) */
+function closeSpellWheel(pick: number | null): void {
+  spellWheel = null;
+  if (pick === null || !scrollbookUsable()) return;
+  const id = state.hero.classSkills[pick];
+  if (id === undefined) return;
+  pending.push({ kind: 'selectSpell', index: pick });
+  if (state.phase === 'combat') {
+    // 고른 주문으로 별자리 마법진을 펼친다 (쿨타임이면 기본 비전탄이 대신 뜬다)
+    spellSelectedAction = 'classSkill';
+    spellDraw = null;
+    spellFeedback = null;
+  }
+  haptic('tap');
+}
+
+function spellWheelHoverAt(x: number, y: number): number | null {
+  return spellWheelPick(cssW, cssH, state.hero.classSkills?.length ?? 0, x, y);
+}
+
+/** Q·E 누름: 잠깐 기다렸다가 휠을 연다 */
+function startWheelHold(code: string): void {
+  if (wheelHold !== null || spellWheel !== null) return;
+  const timer = window.setTimeout(() => {
+    if (wheelHold?.code !== code) return;
+    wheelHold = null;
+    openSpellWheel('key', code);
+  }, WHEEL_HOLD_MS);
+  wheelHold = { code, timer };
+}
+
 function heroAction(index: number, fromKey = false): void {
   const action = actionOrder(state.hero)[index];
   if (action === undefined || state.phase !== 'combat') return;
+  // 마법사의 '직업 2' 칸은 스크롤북 휠 버튼
+  if (state.hero.classId === 'mage' && action === 'classSkill2') {
+    if (spellWheel === null) openSpellWheel('click', '');
+    else closeSpellWheel(null);
+    return;
+  }
   const now = performance.now();
   pressedAction = { index, at: now };
   if (!fromKey && mageCircleMode(state) === 'cast' && state.encounter !== null) {
@@ -2694,13 +2758,15 @@ window.addEventListener('keydown', (e) => {
         useThrowable();
         break;
       case 'KeyQ':
-        heroAction(0, true);
+        if (scrollbookUsable()) startWheelHold('KeyQ');
+        else heroAction(0, true);
         break;
       case 'KeyW':
         heroAction(1, true);
         break;
       case 'KeyE':
-        heroAction(2, true);
+        if (scrollbookUsable()) startWheelHold('KeyE');
+        else heroAction(2, true);
         break;
       case 'KeyF':
         heroAction(3, true);
@@ -2709,9 +2775,19 @@ window.addEventListener('keydown', (e) => {
         retreatOrForfeit();
         break;
       case 'Escape':
-        if (trainingCtx !== null) finishTraining(trainingCtx.onboarding === true);
+        if (spellWheel !== null) closeSpellWheel(null);
+        else if (trainingCtx !== null) finishTraining(trainingCtx.onboarding === true);
         break;
     }
+    return;
+  }
+  // 탐험: 마법사는 Q를 누르고 있으면 스크롤북 휠 (탐험 중에도 다음 주문을 미리 고른다)
+  if (e.code === 'KeyQ' && !e.repeat && scrollbookUsable() && openSite(state) === null && openGoblinShop(state) === null) {
+    openSpellWheel('key', 'KeyQ');
+    return;
+  }
+  if (e.code === 'Escape' && spellWheel !== null) {
+    closeSpellWheel(null);
     return;
   }
   // 고블린 상인 창: 숫자 키(1~5)로 구매하고 Esc로 닫는다
@@ -2785,6 +2861,18 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  if (wheelHold !== null && e.code === wheelHold.code) {
+    // 짧게 눌렀다: 예전처럼 Q 비전탄 · E 무기 스킬
+    window.clearTimeout(wheelHold.timer);
+    const code = wheelHold.code;
+    wheelHold = null;
+    heroAction(code === 'KeyQ' ? 0 : 2, true);
+    return;
+  }
+  if (spellWheel !== null && spellWheel.via === 'key' && e.code === spellWheel.code) {
+    closeSpellWheel(spellWheel.hover);
+    return;
+  }
   if ((e.code === 'Space' || e.key === ' ') && warriorCharge !== null && warriorCharge.pointerId === -1) {
     const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
     warriorCharge = null;
@@ -2960,7 +3048,8 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           const cur = classSkillsOf(profile, state.hero.classId);
           const id = cur[hit.index];
           if (id !== undefined) toggleSkill(id);
-          else toast(`아래 목록에서 스킬을 눌러 넣으세요 (2번째 칸은 Lv ${CLASS_SKILL_LEVELS[1]}에 열리는 스킬부터)`, 'info');
+          else if (state.hero.classId === 'mage') toast('아래 목록에서 주문을 눌러 스크롤북에 등록하세요 · 전투에서 Q·E를 누르고 있으면 고를 수 있다', 'info');
+          else toast(`아래 목록에서 스킬을 눌러 넣으세요 (2번째 칸은 Lv ${classSkillLevel(state.hero.classId, 1)}에 열리는 스킬부터)`, 'info');
           return;
         }
         case 'slot': {
@@ -3827,6 +3916,11 @@ canvas.addEventListener('pointerdown', (e) => {
   const { x, y } = pointerPos(e);
   const touch = e.pointerType !== 'mouse';
   pointerDown(x, y, !touch);
+  // 스크롤북 휠이 열려 있으면: 주문을 누르면 고르고, 다른 곳을 누르면 닫는다
+  if (spellWheel !== null) {
+    closeSpellWheel(spellWheelHoverAt(x, y));
+    return;
+  }
   // [ADMIN_HOOK] 운영자 콘솔 모달 / 플로팅 GM 버튼 최우선 처리
   if (isAdminNow()) {
     const aCtx = adminContext();
@@ -4180,6 +4274,7 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   const { x, y } = pointerPos(e);
   setPointer(x, y, e.pointerType === 'mouse');
+  if (spellWheel !== null) spellWheel.hover = spellWheelHoverAt(x, y);
   if (newsUi.drag !== null) {
     newsUi.scroll = Math.max(0, newsUi.drag.s0 - (y - newsUi.drag.y0));
     return;
@@ -4392,6 +4487,12 @@ canvas.addEventListener('pointermove', (e) => {
 
 const releasePointer = (e: PointerEvent): void => {
   pointerUp(e.pointerType === 'mouse');
+  // 스크롤북 버튼을 누른 채 주문 쪽으로 끌어서 떼면 바로 고른다 (그 자리에서 떼면 휠은 열어 둔다)
+  if (spellWheel !== null && spellWheel.via === 'click' && e.type === 'pointerup') {
+    const { x, y } = pointerPos(e);
+    const pick = spellWheelHoverAt(x, y);
+    if (pick !== null) closeSpellWheel(pick);
+  }
   newsUi.drag = null;
   if (e.pointerId === primaryId) {
     if (inventoryActive()) onInventoryUp();
@@ -5291,6 +5392,10 @@ function frameBody(now: number): void {
     const aCtx = adminContext();
     drawAdminButton(ctx, cssW, cssH, aCtx);
     if (adminUi.open) drawAdminModal(ctx, cssW, cssH, adminUi, aCtx);
+  }
+  if (spellWheel !== null) {
+    if (scrollbookUsable()) drawSpellWheel(ctx, cssW, cssH, state, spellWheel.hover);
+    else spellWheel = null;
   }
   drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : 50);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
@@ -6668,7 +6773,7 @@ function pumpHostPrep(now: number): void {
     const classId = PLAYABLE_CLASSES.includes(j.classId) ? j.classId : 'warrior';
     // 파티원이 보낸 퍽은 그 직업 것만, 최대 4개 (레벨은 그 기기를 믿는다)
     const perks = validPerks(classId, 20, Array.isArray(j.perks) ? j.perks.slice(0, 4) : []);
-    const classSkills = cleanClassSkills(classId, Array.isArray(j.skills) ? j.skills.slice(0, 2) : []);
+    const classSkills = cleanClassSkills(classId, Array.isArray(j.skills) ? j.skills.slice(0, 8) : []);
     const slot = addMember(state, {
       uid,
       name: String(j.name).slice(0, 24),
