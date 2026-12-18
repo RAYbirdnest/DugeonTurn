@@ -15,7 +15,7 @@ import {
   type MerchantId,
   type MerchantsState,
 } from '../merchants';
-import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
+import { CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
 import { skillDamage } from '../sim/combat';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
 import { PERK_SLOT_LEVELS } from '../sim/constants';
@@ -1079,7 +1079,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   for (let i = 0; i < lo.skills.length; i++) {
     const r = lo.skills[i];
     const sid = eqSkills[i];
-    const open = info.level.level >= (CLASS_SKILL_LEVELS[i] ?? 1);
+    const open = info.level.level >= classSkillLevel(info.classId, i);
     const isHov = hot(r);
     const isSel = sid !== undefined && info.loadoutSel?.kind === 'skill' && info.loadoutSel.id === sid;
     ctx.save();
@@ -1100,7 +1100,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
       ctx.lineWidth = 1;
       roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
       ctx.stroke();
-      txt(ctx, open ? '+' : `Lv${CLASS_SKILL_LEVELS[i] ?? 1}`, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 9 * s, T.textFaint, { align: 'center', baseline: 'middle', maxPx: 10 });
+      txt(ctx, open ? '+' : `Lv${classSkillLevel(info.classId, i)}`, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 9 * s, T.textFaint, { align: 'center', baseline: 'middle', maxPx: 10 });
     }
     ctx.restore();
   }
@@ -1450,6 +1450,22 @@ function classLayout(w: number, h: number): ClassLayout {
   return { s, list, detail, head, chips, tabs, slots, rows, grid };
 }
 
+/** 스킬 칸: 마법사는 스크롤북 6칸(퍽 칸 자리를 나눠 쓴다), 나머지는 2칸 */
+function skillSlotRects(C: ClassLayout, cls: ClassId): Rect[] {
+  if (cls !== 'mage') return C.slots.slice(0, 2);
+  const n = SCROLLBOOK_SLOTS;
+  const x0 = C.slots[0].x;
+  const x1 = C.slots[3].x + C.slots[3].w;
+  const g = 4;
+  const sw = (x1 - x0 - g * (n - 1)) / n;
+  return Array.from({ length: n }, (_, i) => ({ x: x0 + i * (sw + g), y: C.slots[0].y, w: sw, h: C.slots[0].h }));
+}
+
+/** 스킬 목록 줄: 마법사는 주문 8개라 2열(퍽 격자), 나머지는 1열 5줄 */
+function skillListRects(C: ClassLayout, cls: ClassId): Rect[] {
+  return cls === 'mage' ? C.grid : C.rows;
+}
+
 function valueOf(items: readonly Item[]): number {
   return items.reduce((a, it) => a + itemValue(it), 0);
 }
@@ -1518,7 +1534,7 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   });
 
   // [퍽 | 스킬]
-  tabs(ctx, C.tabs, ['퍽', '스킬'], info.view === 'perk' ? 0 : 1, 'class.view', { s });
+  tabs(ctx, C.tabs, ['퍽', info.selected === 'mage' ? '스크롤북' : '스킬'], info.view === 'perk' ? 0 : 1, 'class.view', { s });
   if (info.view === 'perk') drawPerkView(ctx, C, info, lv.level, cls.color);
   else drawSkillView(ctx, C, info, lv.level, cls.color);
 
@@ -1619,13 +1635,24 @@ function drawPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Class
 
 function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: ClassTabInfo, level: number, color: string): void {
   const s = C.s;
-  // 칸 2개 (오른쪽 두 칸은 비워 둔다)
-  C.slots.slice(0, 2).forEach((r, i) => {
+  const mage = info.selected === 'mage';
+  // 칸: 마법사는 스크롤북 6칸, 나머지는 2칸 (오른쪽 두 칸은 비워 둔다)
+  skillSlotRects(C, info.selected).forEach((r, i) => {
     const sid = info.skills[i];
-    const open = level >= (CLASS_SKILL_LEVELS[i] ?? 1);
+    if (mage) {
+      // 스크롤북 칸: 아이콘(없으면 번호)만 작게
+      rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? color : undefined });
+      if (sid !== undefined) {
+        const isz = Math.max(14, Math.min(r.h - 6, r.w - 6));
+        const ic: Rect = { x: r.x + (r.w - isz) / 2, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+        if (!drawSkillIcon(ctx, sid, ic, 3)) txt(ctx, fit(ctx, SKILLS[sid].name, r.w - 6, 10 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 10 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
+      } else txt(ctx, `${i + 1}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      return;
+    }
+    const open = level >= classSkillLevel(info.selected, i);
     if (!open && sid === undefined) {
       panel(ctx, r, { tone: 'inset' });
-      txt(ctx, `잠금 Lv ${CLASS_SKILL_LEVELS[1]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      txt(ctx, `잠금 Lv ${classSkillLevel(info.selected, 1)}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
       return;
     }
     rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? color : undefined });
@@ -1651,14 +1678,17 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
       txt(ctx, fit(ctx, '빈 스킬 칸', r.w - 10 * s, 11.5 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, T.textFaint, { align: 'center', bold: true, baseline: 'middle' });
     }
   });
-  const note = { x: C.slots[2].x, y: C.slots[2].y, w: C.slots[3].x + C.slots[3].w - C.slots[2].x, h: C.slots[2].h };
-  txt(ctx, fit(ctx, '전투 버튼: 직업 1 · 직업 2', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
+  if (!mage) {
+    const note = { x: C.slots[2].x, y: C.slots[2].y, w: C.slots[3].x + C.slots[3].w - C.slots[2].x, h: C.slots[2].h };
+    txt(ctx, fit(ctx, '전투 버튼: 직업 1 · 직업 2', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
+  }
   const pool = CLASS_SKILLS[info.selected];
+  const rows = skillListRects(C, info.selected);
   pool.forEach((sid, i) => {
-    const r = C.rows[i];
+    const r = rows[i];
     if (r === undefined) return;
     const sk = SKILLS[sid];
-    const need = CLASS_SKILL_LEVELS[i] ?? 1;
+    const need = classSkillLevel(info.selected, i);
     const unlocked = level >= need;
     const slot = info.skills.indexOf(sid);
     const on = slot >= 0;
@@ -1695,7 +1725,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     richText(ctx, segs, textX, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, { maxW: Math.max(40, r.x + r.w - rightReserve - textX), maxPx: m1 });
     if (two) txt(ctx, fit(ctx, sk.desc ?? '', Math.max(40, r.x + r.w - 12 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
     ctx.restore();
-    const tag = !unlocked ? `Lv ${need}` : on ? `직업 ${slot + 1}` : '';
+    const tag = !unlocked ? `Lv ${need}` : on ? (mage ? `${slot + 1}번` : `직업 ${slot + 1}`) : '';
     if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true, maxPx: m2 });
   });
 }
@@ -1721,9 +1751,11 @@ export function hitClassTab(w: number, h: number, selected: ClassId, view: 'perk
     const list = CLASS_PERKS[selected];
     for (let i = 0; i < list.length && i < C.grid.length; i++) if (inRect(C.grid[i], x, y)) return { kind: 'perk', id: list[i].id };
   } else {
-    for (let i = 0; i < 2; i++) if (inRect(C.slots[i], x, y)) return { kind: 'skillSlot', index: i };
+    const slots = skillSlotRects(C, selected);
+    for (let i = 0; i < slots.length; i++) if (inRect(slots[i], x, y)) return { kind: 'skillSlot', index: i };
     const pool = CLASS_SKILLS[selected];
-    for (let i = 0; i < pool.length && i < C.rows.length; i++) if (inRect(C.rows[i], x, y)) return { kind: 'skill', id: pool[i] };
+    const rows = skillListRects(C, selected);
+    for (let i = 0; i < pool.length && i < rows.length; i++) if (inRect(rows[i], x, y)) return { kind: 'skill', id: pool[i] };
   }
   return { kind: 'none' };
 }

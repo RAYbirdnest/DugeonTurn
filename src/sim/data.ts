@@ -86,7 +86,10 @@ export type SkillId =
   | 'frostNova'
   | 'arcaneShield'
   | 'thunderbolt'
-  | 'meteor';
+  | 'meteor'
+  | 'arcaneBarrage'
+  | 'manaDrain'
+  | 'timeWarp';
 export type MonsterKind =
   | 'goblin'
   | 'skeletonArcher'
@@ -266,6 +269,12 @@ export interface HeroSkillDef {
   dmgType?: DmgType;
   /** 상대 체력이 50% 이하면 피해 +% */
   executeBonusPct?: number;
+  /** 여러 번 칠 때 마지막 한 번의 무력화 (생략하면 poise) */
+  lastHitPoise?: number;
+  /** 선두에게 준 피해의 %만큼 체력 회복 */
+  drainPct?: number;
+  /** 쓰고 나면 다른 장착 스킬 쿨타임을 이만큼(틱) 줄인다 */
+  cdCutTicks?: number;
 }
 
 export const SKILL_IDS: readonly SkillId[] = [
@@ -312,6 +321,9 @@ export const SKILL_IDS: readonly SkillId[] = [
   'arcaneShield',
   'thunderbolt',
   'meteor',
+  'arcaneBarrage',
+  'manaDrain',
+  'timeWarp',
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
@@ -356,11 +368,14 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   chainLightning: { name: '연쇄 번개', cd: 85, minRange: 1, maxRange: 3, powerPct: 135, poise: 14, distanceDelta: 0, pierceFollowersPct: 65, pierceAll: true, dmgType: 'magic', desc: '번개가 선두를 치고 후위 모두에게 65% 마법 피해를 연쇄한다' },
   emberBolt: { name: '화염 탄환', cd: 65, minRange: 1, maxRange: 3, powerPct: 75, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '빠른 화염 탄환 2발을 쏘아 마법 피해와 4초 화상을 입힌다' },
   frostLance: { name: '서리 창', cd: 75, minRange: 1, maxRange: 3, powerPct: 155, poise: 22, distanceDelta: 0, pierceFollowersPct: 45, pierceGuard: true, dmgType: 'magic', debuff: db('slow', 5), desc: '방어를 꿰뚫는 얼음 창을 날려 뒤의 상대(45%)까지 관통하고 5초 둔화시킨다' },
-  fireball: { name: '화염구', cd: 80, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구를 날려 무리 전체(후위 40%)에 마법 피해와 4초 화상을 입힌다' },
-  frostNova: { name: '서리 고리', cd: 90, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '차가운 서리 파동으로 거리를 1 벌리고 무리 전체를 5초 동안 둔화시킨다' },
-  arcaneShield: { name: '마력 보호막', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 행동 게이지 50%를 돌려받는다' },
-  thunderbolt: { name: '낙뢰', cd: 110, minRange: 1, maxRange: 3, powerPct: 165, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, pierceGuard: true, dmgType: 'magic', desc: '막을 수 없는 벼락을 내려쳐 상대의 시전을 끊고 큰 마법·무력화 피해를 준다' },
-  meteor: { name: '운석 낙하', cd: 170, minRange: 1, maxRange: 3, powerPct: 270, poise: 48, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('burn', 5, 4), desc: '막을 수 없는 거대 운석을 떨어뜨려 무리 전체(후위 60%)에 막대한 마법 피해와 화상을 입힌다' },
+  fireball: { name: '화염구', cd: 120, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구를 날려 무리 전체(후위 40%)에 마법 피해와 4초 화상을 입힌다' },
+  frostNova: { name: '서리 고리', cd: 140, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '차가운 서리 파동으로 거리를 1 벌리고 무리 전체를 5초 동안 둔화시킨다' },
+  arcaneShield: { name: '마력 보호막', cd: 200, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 행동 게이지 50%를 돌려받는다' },
+  thunderbolt: { name: '낙뢰', cd: 160, minRange: 1, maxRange: 3, powerPct: 165, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, pierceGuard: true, dmgType: 'magic', desc: '막을 수 없는 벼락을 내려쳐 상대의 시전을 끊고 큰 마법·무력화 피해를 준다' },
+  arcaneBarrage: { name: '비전 화살비', cd: 180, minRange: 1, maxRange: 3, powerPct: 60, poise: 6, lastHitPoise: 30, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, dmgType: 'magic', desc: '비전 화살 4발을 연달아 쏜다 (발마다 마법 피해 60%, 마지막 발은 무력화가 크다)' },
+  manaDrain: { name: '마력 흡수', cd: 220, minRange: 1, maxRange: 3, powerPct: 140, poise: 16, distanceDelta: 0, pierceFollowersPct: 0, drainPct: 30, dmgType: 'magic', desc: '상대의 마력을 빨아들여 마법 피해를 주고, 준 피해의 30%만큼 체력을 되찾는다' },
+  timeWarp: { name: '시간 왜곡', cd: 350, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, gaugeRefundPct: 100, cdCutTicks: 40, dmgType: 'magic', desc: '공격하지 않고 시간을 비틀어 행동 게이지를 바로 100% 채우고, 다른 주문의 쿨타임을 4초 줄인다' },
+  meteor: { name: '운석 낙하', cd: 300, minRange: 1, maxRange: 3, powerPct: 270, poise: 48, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('burn', 5, 4), desc: '막을 수 없는 거대 운석을 떨어뜨려 무리 전체(후위 60%)에 막대한 마법 피해와 화상을 입힌다' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -369,10 +384,24 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
   barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate'],
   rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance'],
   ranger: ['backstepShot', 'snareArrow', 'rapidFire', 'hunterMark', 'piercingSnipe'],
-  mage: ['fireball', 'frostNova', 'arcaneShield', 'thunderbolt', 'meteor'],
+  mage: ['fireball', 'frostNova', 'arcaneShield', 'thunderbolt', 'arcaneBarrage', 'manaDrain', 'meteor', 'timeWarp'],
 };
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
+/** 마법사 스크롤북 주문이 열리는 레벨 (CLASS_SKILLS.mage 순서) */
+export const MAGE_SPELL_LEVELS: readonly number[] = [1, 1, 3, 6, 9, 12, 15, 18];
+/** 마법사 스크롤북에 등록할 수 있는 주문 수 */
+export const SCROLLBOOK_SLOTS = 6;
+
+/** 직업 스킬 i번째가 열리는 레벨 */
+export function classSkillLevel(cls: ClassId, i: number): number {
+  return (cls === 'mage' ? MAGE_SPELL_LEVELS[i] : CLASS_SKILL_LEVELS[i]) ?? 99;
+}
+
+/** 직업 스킬을 몇 개까지 장착(등록)하나: 마법사는 스크롤북 칸 수, 나머지는 2칸 */
+export function classSkillSlots(cls: ClassId): number {
+  return cls === 'mage' ? SCROLLBOOK_SLOTS : 2;
+}
 
 /** 피해 종류: 물리(붉은색) · 마법(파란색) */
 export type DmgType = 'phys' | 'magic';

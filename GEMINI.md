@@ -207,6 +207,7 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 
 - **오류를 조용히 삼키지 않는다 (v0.91~).** `try { … } catch {}`로 게임 로직 오류를 숨기지 않는다. 프레임 루프 오류는 `crashGuard.ts`가 잡아 기록·알림하고 루프를 이어 가므로, 각 화면 코드에서 따로 감쌀 필요가 없다. 예외: 브라우저 기능이 없을 수 있는 곳(localStorage·클립보드·전체화면·포인터 캡처)과 네트워크 호출의 실패 처리.
 - `frame()`은 `frameBody()`를 감싸는 껍데기다. **`frameBody()` 안에서 `requestAnimationFrame`을 부르지 않는다**(껍데기가 항상 한 번만 예약한다).
+- **마법사 스킬 (v0.95~):** 버튼에 나가는 직업 스킬은 `classSkills[0]`을 바로 쓰지 말고 `equippedClassSkill(h, 0|1)`로 얻는다(마법사는 스크롤북에서 고른 주문). 해금 레벨은 `classSkillLevel(cls, i)`, 장착 칸 수는 `classSkillSlots(cls)`. 마법사 Q·E는 길게 누르면 스크롤북 휠이므로 다른 기능에 쓰지 않는다.
 - **파티 (v0.94~):** ① 새 `Cmd` 종류나 `ItemId`·`HeroAction`·`Dir`·`EquipSlot`·`Grade` 값을 더하면 `src/net/guestCmd.ts`의 표와 `cleanGuestCmd`에도 넣는다(표가 `Record<타입, true>`라 빠지면 타입 오류가 난다. 안 넣으면 파티원 입력만 버려진다). 방장은 파티원 `cmd`·`dir`을 이 검사 없이 큐에 넣지 않는다. ② 다른 칸을 `loadSlot`한 뒤에는 `try { … } finally { loadSlot(state, 원래 칸) }`으로 반드시 되돌린다(오류 한 번에 방장 화면·조작이 파티원 영웅으로 넘어간 적이 있다). ③ 파티원 연결 끊김 규칙: 내 쪽(오프라인·앱 내리기·통신망 바뀜)이면 사망, 방장 쪽이면 돌려받기 — `main.ts guestLinkLost`. 바꾸려면 사용자에게 먼저 묻는다.
 - **화면 갱신은 초당 60번까지다 (v0.93~, `FPS_CAP`).** 고주사율 화면에서는 `frame()`이 일부 프레임을 건너뛴다. 애니메이션·연출은 프레임 수가 아니라 시각(`now`·`realMs`)으로 움직여야 한다(프레임마다 고정량을 더하면 화면 주사율에 따라 속도가 달라진다). 시험할 때 주소에 `?fps=0`(상한 없음)·`?fps=30`.
 - 그리기 성능 측정(v0.93, 가짜 캔버스): 탐험 약 0.3ms·호출 660~880회, 전투 약 0.45ms·호출 1,180회로 JS 쪽은 가볍다. 무거운 건 화면 전체 채우기(GPU)다 — 화면 전체를 덮는 그라디언트·반투명 겹치기를 늘리지 않는다.
@@ -338,6 +339,7 @@ src/
   online/            Firebase (로그인·저장·경매장·거래·친구·채팅·결투·파티 연결) + p2p.ts(WebRTC)
   net/sync.ts        파티 동기화 (바뀐 부분만 전송)
   net/guestCmd.ts    파티원 입력 검사 (방장이 큐에 넣기 전에)
+  render/scrollbook.ts 마법사 스크롤북 휠·쿨타임 줄 (v0.95)
   ui/                HTML 입력 창 (prompt.ts, chatInput.ts)
 public/              아이콘·manifest      참고/   참고용 화면 이미지(전투·탐험)
 firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
@@ -363,6 +365,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.95 | **claude-007 (Claude, 마법사 스크롤북)**: 마법사 직업 스킬 2칸 → 스크롤북 6칸(`SCROLLBOOK_SLOTS`) · 주문 8종(새 주문 `arcaneBarrage`·`manaDrain`·`timeWarp`, 해금 `MAGE_SPELL_LEVELS`) · `hero.spellSel`과 `Cmd selectSpell` · 버튼에 나가는 스킬은 `equippedClassSkill()` · Q·E 누르고 있기/휴대폰 '스크롤북' 버튼 → 주문 휠(`render/scrollbook.ts`) · 장비칸 위 쿨타임 줄 · 퍽 `mg_insight` → `mg_spell_compress`(`spellCdrPct`) · 아이콘 로더가 빌드에 있는 파일만 받음(`hasAsset`) |
 | v0.94 | **claude-006 (Claude, 안정화 2차)**: 파티원 입력 검사 `src/net/guestCmd.ts`(잘못된 입력 하나에 방장 화면·조작이 파티원 영웅으로 넘어가던 문제) · `partyStep`·관전·화면 전송의 보는 칸 되돌리기(try/finally) · `prep`/`join` 빌드 번호 비교 / 파티원 끊김 규칙(사용자 선택): 내 쪽이면 사망, 방장 쪽·방장 45초 무응답·방장 창 닫기(`pagehide` → `end`)면 돌려받기 / 여러 기기·탭 덮어쓰기 막기: `online.ts` 수정 번호 `rev`·`writer`, `profileTx`, 자기 문서 구독, `main.ts showAccountStale` / 기기 저장 실패 알림 `reportSaveFail` |
 | (v0.93 문서) | **claude-005 (Claude, 문서 정리)**: `기획서.md` 새 제목(어비스 본) · 머리말 간소화(변경 기록은 패치노트에만) · 1-1장 '지금 게임 한눈에' 신설 · 2장 확정 사항에 지금 상태 표기 · 10장 미반영 목록 · 11장 미결 사항 갱신 / `참고/코드_참고서.md` v0.93 기준 재정리(구조·루프·직업별 방어·직업·아이템 등급·몬스터·이벤트·로비·그림 주소, 19장 새 시스템 지도, 20장 파일 목록 자동 생성) |
 | v0.93 | **claude-004 (Claude, 최적화 2차)**: 화면 갱신 상한 60(`main.ts` `FPS_CAP`, 고르게 나누기 — 90·120·144Hz에서 60, `?fps=` 시험용) / 그리기 측정 결과 JS는 가벼움(탐험 0.3ms·전투 0.45ms), 캐시 누수 없음 확인 |
@@ -450,7 +453,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 ### 6.3 알려진 한계·빚 (일부러 남겨 둔 것과 확인 못 한 것)
 
-- `기획서.md`(1-1장 '지금 게임 한눈에')와 `참고/코드_참고서.md`는 **v0.93 기준으로 다시 맞췄고**(2026-12-18, claude-005), **v0.94 변경까지 더했다**(claude-006). 앞으로 기능을 더하거나 바꾸면 3.3대로 두 문서의 해당 부분도 같이 고친다.
+- `기획서.md`(1-1장 '지금 게임 한눈에')와 `참고/코드_참고서.md`는 **v0.93 기준으로 다시 맞췄고**(2026-12-18, claude-005), **v0.94·v0.95 변경까지 더했다**(claude-006·007). 앞으로 기능을 더하거나 바꾸면 3.3대로 두 문서의 해당 부분도 같이 고친다.
 - **서버 검증 없음**: 던전 결과·드랍·거래·결투 점수는 모두 클라이언트가 계산한다(조작 가능). 정식 서비스 전에 Cloud Functions 필요. 지금은 친구끼리 쓰는 프로토타입 전제.
 - **광고는 테스트 창**이다. 광고 수익은 아직 없다.
 - **PC 폴더 동기화 안 됨**: 사용자 PC(`C:\Users\123\Desktop\DugeonTurn`)는 v0.13 상태이고, 최신은 GitHub에만 있다(Claude는 PC 연결이 안 됐다). 사용자는 `git pull`로 받으면 된다.

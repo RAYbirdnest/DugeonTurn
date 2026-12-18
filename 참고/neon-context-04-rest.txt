@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 574b19b (v0.94). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 6860줄
+# neon-context-04-rest.txt · 코드 기준 커밋 387d18e (v0.95). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 6879줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -2651,7 +2651,7 @@ export function cleanMerchants(raw: unknown, cleanItem: (v: unknown) => Item | n
 }
 
 
-===== FILE: src/net/guestCmd.ts (143줄) =====
+===== FILE: src/net/guestCmd.ts (147줄) =====
 // 파티원 입력 검사: 방장은 파티원이 보낸 입력을 그대로 sim에 넣지 않는다.
 // 모양이 틀리거나 모르는 값이면 버린다 (예전 버전 화면·조작된 기기가 방장 판을 깨지 않게).
 // 아래 표는 Record<타입, true>라서 sim에 방향·행동·아이템·등급이 늘면 여기서 타입 오류가 난다 (같이 고칠 것).
@@ -2785,6 +2785,10 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
       const i = id('id');
       const opt = int(c.opt, -1, 64);
       return i === null || opt === null ? null : { kind: 'site', id: i, opt };
+    }
+    case 'selectSpell': {
+      const index = int(c.index, 0, 15);
+      return index === null ? null : { kind: 'selectSpell', index };
     }
     case 'goblinBuy': {
       const offerId = id('offerId');
@@ -5038,7 +5042,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1068줄) =====
+===== FILE: src/patchNotes.ts (1082줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5051,6 +5055,20 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.95',
+    date: '2026-12-19',
+    title: '마법사 스크롤북',
+    items: [
+      '마법사의 직업 스킬 2칸을 스크롤북이 대신한다. 직업 탭의 스크롤북 화면에서 열린 주문을 최대 6개까지 등록한다',
+      'PC: 전투 중 Q나 E를 누르고 있으면 주문 휠이 열린다. 원하는 주문 쪽으로 마우스를 옮기고 키를 떼면 고른다. 짧게 누르면 지금처럼 Q 비전탄, E 무기 스킬이다. 탐험 중에도 Q로 미리 고를 수 있다',
+      '휴대폰: 전투 버튼의 「스크롤북」을 누르면 휠이 열린다. 손가락을 주문 쪽으로 밀어 떼거나 주문을 누르면 고른다',
+      '고른 주문은 「주문」 버튼으로 나가고, 행동 게이지가 차면 그 주문의 별자리 마법진이 펼쳐진다',
+      '주문 쿨타임이 길어졌다: 화염구 12초 · 서리 고리 14초 · 마력 보호막 20초 · 낙뢰 16초 · 운석 낙하 30초. 장비칸 위에 주문별 남은 쿨타임이 작게 보인다',
+      '새 주문 3종: 비전 화살비(Lv9, 18초) · 마력 흡수(Lv12, 22초) · 시간 왜곡(Lv18, 35초). 서리 고리는 Lv1부터 쓸 수 있다',
+      '마법사 퍽 「고대의 통찰」이 「주문 압축」(스크롤북 주문 쿨타임 -15%)으로 바뀌었다. 고대의 통찰을 끼고 있었다면 빠지니 다시 골라 주세요',
+    ],
+  },
   {
     version: '0.94',
     date: '2026-12-18',
@@ -6108,7 +6126,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (494줄) =====
+===== FILE: src/profile.ts (495줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -6122,7 +6140,7 @@ import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from '.
 import { capGuestXpGain } from './guestPolicy';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, studyXpPct, trainingPct, type HideoutState } from './hideout';
-import { CLASS_SKILL_LEVELS, CLASS_SKILLS, CLASSES, type SkillId } from './sim/data';
+import { CLASS_SKILLS, CLASSES, classSkillLevel, classSkillSlots, type SkillId } from './sim/data';
 import { TRAIN_KEYS } from './sim/camp';
 import type { TrainKey } from './sim/types';
 import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
@@ -6392,15 +6410,16 @@ export function withPerks(p: Profile, cls: ClassId, perks: readonly string[]): P
   return { ...p, progress: { ...p.progress, [cls]: { ...cur, perks: validPerks(cls, levelOf(cur.xp).level, perks) } } };
 }
 
-/** 열린 직업 스킬만, 최대 2개 (없으면 첫 스킬) */
+/** 열린 직업 스킬만, 최대 2개 · 마법사는 스크롤북 칸 수만큼 (없으면 첫 스킬) */
 export function validSkills(cls: ClassId, level: number, ids: readonly unknown[]): SkillId[] {
   const pool = CLASS_SKILLS[cls];
+  const max = classSkillSlots(cls);
   const out: SkillId[] = [];
   for (const id of ids) {
     if (typeof id !== 'string' || out.includes(id as SkillId)) continue;
     const i = pool.indexOf(id as SkillId);
-    if (i < 0 || (CLASS_SKILL_LEVELS[i] ?? 99) > level) continue;
-    if (out.length >= 2) break;
+    if (i < 0 || classSkillLevel(cls, i) > level) continue;
+    if (out.length >= max) break;
     out.push(id as SkillId);
   }
   if (out.length === 0) out.push(CLASSES[cls].classSkill);

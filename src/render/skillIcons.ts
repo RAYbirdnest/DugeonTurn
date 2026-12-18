@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 // 전직업 액티브 스킬 25종 다크 판타지 손그림 아이콘 로더 (public/assets/skills/<SkillId>.webp).
-import { assetUrl } from './assetUrl';
+import { assetUrl, hasAsset } from './assetUrl';
 import type { SkillId } from '../sim/data';
 import type { Rect } from './layout';
 import { roundRect } from './theme';
@@ -31,6 +31,10 @@ export const CLASS_SKILL_ICON_IDS: readonly SkillId[] = [
   'arcaneShield',
   'thunderbolt',
   'meteor',
+  // v0.95 스크롤북 새 주문 (그림은 Gemini 리소스 요청 중: 파일이 생기면 저절로 보인다)
+  'arcaneBarrage',
+  'manaDrain',
+  'timeWarp',
 ];
 
 const SKILL_ICON_SET: ReadonlySet<string> = new Set(CLASS_SKILL_ICON_IDS);
@@ -48,7 +52,7 @@ export function skillIconUrl(id: SkillId): string {
 }
 
 function loadOne(id: SkillId): Entry | null {
-  if (!SKILL_ICON_SET.has(id)) return null;
+  if (!SKILL_ICON_SET.has(id) || !hasAsset(`skills/${id}.webp`)) return null;
   const existing = entries.get(id);
   if (existing !== undefined) return existing;
   if (typeof Image === 'undefined') return null;

@@ -1,7 +1,7 @@
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
-import { CLASS_SKILLS, CLASSES, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
+import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
-import { currentWeapon, debuffHero, hurtHero, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -56,8 +56,9 @@ export interface GameOptions {
 
 export function cleanClassSkills(classId: ClassId, ids: readonly unknown[] | undefined): SkillId[] {
   const pool = CLASS_SKILLS[classId];
+  const max = classSkillSlots(classId);
   const out: SkillId[] = [];
-  for (const id of ids ?? []) if (typeof id === 'string' && pool.includes(id as SkillId) && !out.includes(id as SkillId) && out.length < 2) out.push(id as SkillId);
+  for (const id of ids ?? []) if (typeof id === 'string' && pool.includes(id as SkillId) && !out.includes(id as SkillId) && out.length < max) out.push(id as SkillId);
   if (out.length === 0) out.push(CLASSES[classId].classSkill);
   return out;
 }
@@ -437,7 +438,11 @@ function revealByMapTable(state: GameState): void {
 }
 
 export function setClassSkills(state: GameState, ids: readonly SkillId[]): void {
-  state.hero.classSkills = cleanClassSkills(state.hero.classId, ids);
+  const h = state.hero;
+  const prev = equippedClassSkill(h, 0);
+  h.classSkills = cleanClassSkills(h.classId, ids);
+  // 스크롤북이 바뀌어도 고른 주문은 그대로 (빠졌으면 첫 칸)
+  if (h.classId === 'mage') h.spellSel = Math.max(0, prev === undefined ? 0 : h.classSkills.indexOf(prev));
 }
 
 export function setCamp(state: GameState, camp: CampBonus): void {
@@ -620,6 +625,7 @@ export function exploreCmd(state: GameState, cmd: Cmd): void {
     else if (cmd.kind === 'swap') trySwap(state);
     else if (cmd.kind === 'interact') interactHere(state);
     else if (cmd.kind === 'site') chooseSite(state, cmd.id, cmd.opt);
+    else if (cmd.kind === 'selectSpell') selectSpell(state, cmd.index);
     else if (cmd.kind === 'goblinClose') {
       h.goblinOpen = false;
     } else if (cmd.kind === 'goblinBuy') {

@@ -132,6 +132,10 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
       const opt = int(c.opt, -1, 64);
       return i === null || opt === null ? null : { kind: 'site', id: i, opt };
     }
+    case 'selectSpell': {
+      const index = int(c.index, 0, 15);
+      return index === null ? null : { kind: 'selectSpell', index };
+    }
     case 'goblinBuy': {
       const offerId = id('offerId');
       return offerId === null ? null : { kind: 'goblinBuy', offerId };

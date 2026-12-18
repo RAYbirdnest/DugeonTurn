@@ -76,6 +76,8 @@ export interface PerkMods {
   burnAmpPct: number;
   startShieldPct: number;
   castRefundPct: number;
+  /** 마법사 스크롤북 주문 쿨타임 -% */
+  spellCdrPct: number;
   magicPierce: number;
   spellCounterTicks: number;
 }
@@ -151,6 +153,7 @@ export function emptyMods(): PerkMods {
     burnAmpPct: 0,
     startShieldPct: 0,
     castRefundPct: 0,
+    spellCdrPct: 0,
     magicPierce: 0,
     spellCounterTicks: 0,
   };
@@ -223,7 +226,7 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
     ['mg_mana_veil', '마력 장막', '전투에 조우하면 최대 체력의 18% 마력 보호막을 자동으로 두른다', { startShieldPct: 18 }],
     ['mg_elemental', '원소 공명', '화상·둔화에 걸린 상대에게 주는 피해 +25%', { burnAmpPct: 25 }],
     ['mg_flow', '마력 회류', '마법진을 완벽하게 그려 시전하면 행동 게이지 30%를 돌려받는다', { castRefundPct: 30 }],
-    ['mg_insight', '고대의 통찰', '기습당하지 않는다 · 이벤트 성공 확률 +15%p', { ambushImmune: 1, eventPct: 15 }],
+    ['mg_spell_compress', '주문 압축', '스크롤북 주문의 쿨타임이 15% 줄어든다', { spellCdrPct: 15 }],
     ['mg_pierce', '비전 관통', '모든 마법 공격과 마법 스킬이 상대의 방어(막기)를 무시한다', { magicPierce: 1 }],
     ['mg_counter_cd', '비전 역류', '받아치기 등 Perfect 반격에 성공하면 모든 스킬 쿨타임이 1.5초 줄어든다', { spellCounterTicks: 15 }],
     ['mg_blink', '점멸 탈출', '전투마다 한 번 후퇴가 반드시 성공하고, 탈출 충전 시간이 20% 빨라진다', { smokeBomb: 1, extractPct: 20 }],
