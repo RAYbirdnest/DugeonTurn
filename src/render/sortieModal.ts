@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 // 출정 선택 모달: 던전 테마(일러스트 포함) · 난이도 선택 및 출정 확인 (PC · 모바일 가로 공통).
+import { assetUrl } from './assetUrl';
 import { DIFFICULTY_LABEL, THEME_LABEL, type Difficulty, type DungeonTheme } from '../sim/data';
 import { NIGHTMARE_FEE } from '../profile';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
@@ -53,7 +54,7 @@ const banners = new Map<DungeonTheme, BannerEntry>();
 let preloaded = false;
 
 function bannerUrl(theme: DungeonTheme): string {
-  return `${import.meta.env.BASE_URL}assets/bg/theme_${theme}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`bg/theme_${theme}.webp`);
 }
 
 function loadBanner(theme: DungeonTheme): BannerEntry | null {

@@ -2,6 +2,7 @@
 // 탐험 화면 던전 지형 타일(7종)·오브젝트(7종) 에셋 로더 및 원형 메달 토큰 렌더러.
 // 앱 시작 시 미리 불러오고, 시야 밖(탐험 완료) 타일은 1회 오프스크린 캐시로 어둡게 저장해
 // 매 프레임 필터나 shadowBlur 없이 drawImage 한 번으로 빠르게 그린다.
+import { assetUrl } from './assetUrl';
 import type { ClassId } from '../sim/data';
 import { lookupHeroPortrait } from './portraitImages';
 
@@ -49,7 +50,7 @@ let preloaded = false;
 
 /** GitHub Pages 하위 경로와 캐시 무효화를 반영한 던전 에셋 주소 */
 export function dungeonImageUrl(key: DungeonAssetKey): string {
-  return `${import.meta.env.BASE_URL}assets/dungeon/${key}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`dungeon/${key}.webp`);
 }
 
 function loadOne(key: DungeonAssetKey): void {

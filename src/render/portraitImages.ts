@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 // 직업(5종)·상인/제작 NPC(6종) 초상화 일러스트 에셋 로더 (public/assets/portraits/<key>.webp).
+import { assetUrl } from './assetUrl';
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 
@@ -32,7 +33,7 @@ const entries = new Map<PortraitKey, Entry>();
 let preloaded = false;
 
 export function portraitImageUrl(key: PortraitKey): string {
-  return `${import.meta.env.BASE_URL}assets/portraits/${key}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`portraits/${key}.webp`);
 }
 
 function loadOne(key: PortraitKey): void {

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 // 불타는 심연('inferno') 테마 타일 이미지 로더·캐시 (`public/assets/inferno/*.webp`).
 // 시야 밖 어두운 타일용 오프스크린 캔버스도 한 번만 만들어 재사용한다.
+import { assetUrl } from './assetUrl';
 
 export type InfernoAssetKey =
   | 'inferno_floor_0'
@@ -31,7 +32,7 @@ const dimCache = new Map<InfernoAssetKey, HTMLCanvasElement>();
 let preloaded = false;
 
 export function infernoImageUrl(key: InfernoAssetKey): string {
-  return `${import.meta.env.BASE_URL}assets/inferno/${key}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`inferno/${key}.webp`);
 }
 
 function loadOne(key: InfernoAssetKey): void {

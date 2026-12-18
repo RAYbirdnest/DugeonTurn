@@ -3,6 +3,7 @@
 // drawMonsterArt가 처음 불릴 때 19종을 URL로 미리 불러오고, 준비된 종류만 이미지로 그린다.
 // 아직 불러오는 중이거나 파일이 없는 종류는 false를 돌려 기존 도트로 그리게 한다.
 // 후위 실루엣·피격 흰 번쩍임·등급 테두리는 오프스크린 캔버스('source-in')로 런타임에 만들어 캐시한다 (shadowBlur 미사용).
+import { assetUrl } from './assetUrl';
 import type { MonsterKind } from '../sim/data';
 
 export type MonsterPose = 'idle' | 'attack' | 'hurt' | 'dead';
@@ -72,7 +73,7 @@ let preloaded = false;
 
 /** GitHub Pages 하위 경로와 캐시 무효화를 반영한 이미지 주소 */
 export function monsterImageUrl(kind: MonsterKind): string {
-  return `${import.meta.env.BASE_URL}assets/monsters/${kind}.webp?v=${__BUILD_ID__}`;
+  return assetUrl(`monsters/${kind}.webp`);
 }
 
 function loadOne(kind: MonsterKind): void {
@@ -117,7 +118,7 @@ function loadPose(kind: MonsterKind, pose: NonIdlePose): void {
   img.onerror = () => {
     entry.status = 'error';
   };
-  img.src = `${import.meta.env.BASE_URL}assets/monsters/${kind}_${pose}.webp?v=${__BUILD_ID__}`;
+  img.src = assetUrl(`monsters/${kind}_${pose}.webp`);
 }
 
 /** 몬스터 기본 31종 및 보스 4종 상태별 포즈(12종)를 미리 불러온다 (한 번만 실행) */
