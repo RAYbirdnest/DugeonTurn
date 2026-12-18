@@ -380,11 +380,23 @@ export function setProfileSaveHook(fn: ((p: Profile) => void) | null): void {
   onSaved = fn;
 }
 
+/** 기기 저장(localStorage)에 실패했을 때 불린다 (사생활 보호 모드·저장 공간 부족 등) */
+let onSaveFail: ((why: string) => void) | null = null;
+
+export function setSaveFailHook(fn: ((why: string) => void) | null): void {
+  onSaveFail = fn;
+}
+
+/** 기기 저장 실패를 알린다 (삼키지 않는다: 모르고 지나가면 진행이 사라진다) */
+export function reportSaveFail(e: unknown): void {
+  onSaveFail?.(e instanceof Error ? e.name : String(e));
+}
+
 export function saveProfile(p: Profile): void {
   try {
     window.localStorage.setItem(KEY, JSON.stringify(p));
-  } catch {
-    // 저장 실패는 무시 (다음 판에 반영되지 않을 뿐)
+  } catch (e) {
+    reportSaveFail(e);
   }
   onSaved?.(p);
 }

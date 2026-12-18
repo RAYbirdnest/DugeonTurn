@@ -146,7 +146,8 @@ import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
 
 /** 파티원 → 방장 */
 export type GuestMsg =
-  | { t: 'join'; run: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
+  /** build: 게임 빌드 번호 (방장과 다르면 함께 들어갈 수 없다) */
+  | { t: 'join'; run: string; build?: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'dir'; d: Dir | null }
@@ -156,7 +157,7 @@ export type GuestMsg =
 
 /** 방장 → 파티원 */
 export type HostMsg =
-  | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme }
+  | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme; build?: string }
   /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
   | { t: 'diff'; d: Difficulty; theme?: DungeonTheme }
   | { t: 'start'; run: string; v: ViewDelta }
