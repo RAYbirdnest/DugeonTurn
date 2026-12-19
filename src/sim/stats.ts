@@ -243,4 +243,36 @@ function statEffectLines(key: StatKey, v: number): string[] {
   }
 }
 
+/** 스탯 분배 창: 한 줄 역할 */
+export const STAT_ROLE: Record<StatKey, string> = {
+  agi: '전투 행동 속도 · 스테미너',
+  det: '던전 이동 속도 · 탐색 이벤트',
+  dex: '쿨타임 감소 · 막기 뚫기',
+  str: '물리 피해 · 최대 체력',
+  int: '마법 피해 (마법 무기·주문)',
+  vit: '기본 최대 체력',
+  wil: '보조 마법 피해 · 디버프 지속',
+};
+
+/** 스탯 분배 창: 이 값일 때 핵심 효과 한 줄 (전후 비교용) */
+export function statHeadline(key: StatKey, v: number): string {
+  const sign = (n: number): string => `${n >= 0 ? '+' : ''}${n}`;
+  switch (key) {
+    case 'agi':
+      return `행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% · 스테미너 ${Math.floor(curve(CURVES.staminaMax, v) / 10)}`;
+    case 'det':
+      return `이동 속도 ${sign(curve(CURVES.moveSpeed, v))}%`;
+    case 'dex':
+      return `쿨타임 -${curve(CURVES.cdr, v)}% · 막기 -${curve(CURVES.guardPierce, v)}%p`;
+    case 'str':
+      return `물리 피해 ${sign(curve(CURVES.physPower, v))}% · 체력 +${curve(CURVES.hpFromStr, v)}`;
+    case 'int':
+      return `마법 피해 ${sign(curve(CURVES.magicPower, v))}%`;
+    case 'vit':
+      return `기본 체력 ${curve(CURVES.hpFromVit, v)}`;
+    case 'wil':
+      return `마법 +${curve(CURVES.wilMagicPower, v)}% · 디버프 ${curve(CURVES.debuffWil, v)}%`;
+  }
+}
+
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];

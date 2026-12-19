@@ -341,6 +341,7 @@ src/
   net/sync.ts        파티 동기화 (바뀐 부분만 전송)
   net/guestCmd.ts    파티원 입력 검사 (방장이 큐에 넣기 전에)
   render/scrollbook.ts 마법사 스크롤북 휠·쿨타임 줄 (v0.95)
+  render/statAlloc.ts 모험가 스탯 분배 창 (v0.98)
   adventurer.ts      모험가 저장 (3칸·스탯 배분·해금 퍽/스킬·장비) (v0.96)
   sim/books.ts       모험가 퍽·스킬 서적 (드랍 가중치·읽기) (v0.96)
   ui/                HTML 입력 창 (prompt.ts, chatInput.ts)
@@ -368,6 +369,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v0.98 | **claude-010 (Claude, 스탯 분배 창 · QA)**: 모험가 스탯 분배 전용 창(`render/statAlloc.ts`) · 홈 카드 알림 · 마법 비전 방벽 궤도 확대(`rangedDefense.ts orbitGeom` · `orbitScale`) · 튜토리얼 문구 갱신 |
 | v0.96 | **claude-008 (Claude, 모험가 모드 1단계)**: 직업 없는 모험가 3칸(`profile.adventurers`·`lastAdv`, `src/adventurer.ts`) · 전투 방식 = 든 무기 계열(`data.ts WEAPON_FAMILY`, `inventory.ts applyAdventurerStyle`, 스왑 시 `recomputeHero`) · 스탯 8 시작 + 레벨 포인트 자유 분배(최대 25) · 퍽/스킬 서적 아이템(`perkBook`·`skillBook`, `item.book`, `sim/books.ts`, 드랍 일반 2.5% · 나이트메어 4%) · 직업 탭 [직업 | 모험가] 전환(`drawAdvTab`) · 모험가는 파티·결투장·출정 보험 막음(다음 단계) |
 | v0.95 | **claude-007 (Claude, 마법사 스크롤북)**: 마법사 직업 스킬 2칸 → 스크롤북 6칸(`SCROLLBOOK_SLOTS`) · 주문 8종(새 주문 `arcaneBarrage`·`manaDrain`·`timeWarp`, 해금 `MAGE_SPELL_LEVELS`) · `hero.spellSel`과 `Cmd selectSpell` · 버튼에 나가는 스킬은 `equippedClassSkill()` · Q·E 누르고 있기/휴대폰 '스크롤북' 버튼 → 주문 휠(`render/scrollbook.ts`) · 장비칸 위 쿨타임 줄 · 퍽 `mg_insight` → `mg_spell_compress`(`spellCdrPct`) · 아이콘 로더가 빌드에 있는 파일만 받음(`hasAsset`) |
 | v0.94 | **claude-006 (Claude, 안정화 2차)**: 파티원 입력 검사 `src/net/guestCmd.ts`(잘못된 입력 하나에 방장 화면·조작이 파티원 영웅으로 넘어가던 문제) · `partyStep`·관전·화면 전송의 보는 칸 되돌리기(try/finally) · `prep`/`join` 빌드 번호 비교 / 파티원 끊김 규칙(사용자 선택): 내 쪽이면 사망, 방장 쪽·방장 45초 무응답·방장 창 닫기(`pagehide` → `end`)면 돌려받기 / 여러 기기·탭 덮어쓰기 막기: `online.ts` 수정 번호 `rev`·`writer`, `profileTx`, 자기 문서 구독, `main.ts showAccountStale` / 기기 저장 실패 알림 `reportSaveFail` |

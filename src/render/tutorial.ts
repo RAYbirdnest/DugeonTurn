@@ -89,6 +89,11 @@ interface ClassStepText {
   demoLabel: string;
 }
 
+/** 스크롤북 안내 (v0.98): Q·E 길게 → 주문 휠, W로 시전 */
+const UI_TOUCH_HINT = {
+  mageSkill: 'Q 또는 E를 길게 눌러 스크롤북 휠에서 주문을 고르고(모바일은 스크롤북 버튼), W로 별자리를 띄워 드래그 시전!',
+};
+
 const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
   warrior: {
     attack: {
@@ -186,8 +191,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '아래 스킬 버튼(W/E)을 눌러 별자리를 바꾼 뒤 드래그(또는 재클릭 즉시) 시전!',
-      demoLabel: '마법 스킬 선택 (W)',
+      ready: UI_TOUCH_HINT.mageSkill,
+      demoLabel: '스크롤북 주문 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 투사체 방향으로 청옥 방벽을 돌릴 준비!',
@@ -739,10 +744,10 @@ const LOBBY_STEP_COPY: Record<LobbyTutorialStep, LobbyStepCopy> = {
     demoLabel: '장비·가방 정비',
   },
   class: {
-    short: '직업',
-    title: '3/6 · 직업 변경 · 퍽 · 스킬',
-    body: '전사·바바리안·도적·레인저·마법사 5직업을 자유롭게 바꾸고, 레벨업으로 열리는 퍽(최대 4개)과 직업 스킬 2개를 장착하세요.',
-    demoLabel: '5직업·퍽·스킬',
+    short: '캐릭터',
+    title: '3/6 · 모험가 · 스탯 분배 · 퍽 · 스킬',
+    body: '모험가는 들고 있는 무기 계열(검·도끼·단검·활·마법 무기)로 싸웁니다. 레벨업 포인트는 [스탯 분배]에서 직접 나누고, 퍽·스킬은 던전에서 얻은 서적을 읽어 엽니다.',
+    demoLabel: '스탯 분배·퍽·스킬',
   },
   merchant: {
     short: '상인',
