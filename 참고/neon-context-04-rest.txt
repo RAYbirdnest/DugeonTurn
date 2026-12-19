@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 44d8e7a (v0.98). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7177줄
+# neon-context-04-rest.txt · 코드 기준 커밋 c64b4f0 (v1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7359줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -912,13 +912,13 @@ export function todayKey(now = new Date()): string {
 }
 
 
-===== FILE: src/adventurer.ts (196줄) =====
-// 모험가 모드 저장 데이터 (v0.96).
-// 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 직업 캐릭터와 같이 쓰고,
+===== FILE: src/adventurer.ts (239줄) =====
+// 모험가 저장 데이터 (v0.96, v1.0부터 유일한 캐릭터).
+// 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 모험가 모두가 같이 쓰고,
 // 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
 // 스탯은 모두 8에서 시작하고, 레벨마다 받는 포인트로 나눈다 (스탯 하나 최대 25: 모든 스탯을 높일 수는 없다).
 // 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
-import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, SCROLLBOOK_SLOTS, SKILLS, type SkillId } from './sim/data';
+import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, CLASSES, PLAYABLE_CLASSES, SCROLLBOOK_SLOTS, SKILLS, type ClassId, type SkillId } from './sim/data';
 import { bookOf } from './sim/books';
 import { levelOf, perkDef, perkSlots } from './sim/perks';
 import { STAT_NAMES, type StatKey, type Stats } from './sim/stats';
@@ -926,11 +926,26 @@ import type { AdvHero, EquipSlot, Item } from './sim/types';
 
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
-/** 처음 만들 때 주는 장비와 보급 (사망 뒤 다시 받는 기본 보급도 같다) */
+/** 처음 만들 때 주는 장비와 보급 (사망 뒤 다시 받는 기본 보급도 같다). 무기는 처음 고른 계열 (advStarterKit) */
 export const ADV_STARTER: { equip: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> } = {
   equip: { main: 'shortsword', chest: 'robe', legs: 'clothPants', feet: 'clothShoes' },
   supplies: { potion: 2 },
 };
+
+/** 처음 무기 계열 고르기 순서와 이름 (v1.0) */
+export const ADV_FAMILY_CHOICES: readonly { family: ClassId; label: string; sub: string }[] = [
+  { family: 'warrior', label: '검', sub: '롱소드 · 막고 버티는 방식 (전사)' },
+  { family: 'barbarian', label: '도끼', sub: '그레이트액스 · 묵직한 일격 (바바리안)' },
+  { family: 'rogue', label: '단검', sub: '단검 · 빠른 연타와 독 (도적)' },
+  { family: 'ranger', label: '활', sub: '숏보우 · 거리를 두고 쏘기 (레인저)' },
+  { family: 'mage', label: '마법 무기', sub: '지팡이 · 별자리 주문 (마법사)' },
+];
+
+/** 처음 무기 계열에 맞춘 기본 장비 (무기 하나 + 천 옷) */
+export function advStarterKit(family: ClassId): { equip: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> } {
+  const main = CLASSES[family].starter.main ?? ADV_STARTER.equip.main;
+  return { equip: { ...ADV_STARTER.equip, main }, supplies: ADV_STARTER.supplies };
+}
 
 /** 모험가 초상화 종류 (그림이 오기 전에는 무기 계열 직업 초상화로 그린다) */
 export const ADV_PORTRAITS = 4;
@@ -956,6 +971,8 @@ export interface AdventurerSave {
   loadout: Partial<Record<EquipSlot, Item>>;
   /** 기본 보급을 받을 수 있나 (처음 · 사망 뒤) */
   supplyReady: boolean;
+  /** 처음 고른 무기 계열 (기본 보급 무기, v1.0) */
+  family: ClassId;
 }
 
 /** 모험가 칸 3개 (빈 칸은 null) */
@@ -1031,7 +1048,7 @@ export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
 }
 
 /** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
-export function newAdventurer(id: string, name: string, portrait: number, loadout: Partial<Record<EquipSlot, Item>>): AdventurerSave {
+export function newAdventurer(id: string, name: string, portrait: number, loadout: Partial<Record<EquipSlot, Item>>, family: ClassId = 'rogue'): AdventurerSave {
   return {
     id,
     name: cleanAdvName(name) || '이름 없는 모험가',
@@ -1045,6 +1062,7 @@ export function newAdventurer(id: string, name: string, portrait: number, loadou
     spells: [],
     loadout,
     supplyReady: false,
+    family,
   };
 }
 
@@ -1096,6 +1114,7 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
       spells: skillList(v.spells),
       loadout: cleanLoadout(v.loadout),
       supplyReady: v.supplyReady === true,
+      family: PLAYABLE_CLASSES.includes(v.family as ClassId) ? (v.family as ClassId) : 'rogue',
     };
     // 배분이 레벨 포인트를 넘으면(저장본 손상) 처음부터 다시 나누게 한다
     if (advPointsUsed(a) > advPoints(advLevel(a))) a = { ...a, alloc: zeroStats() };
@@ -1108,6 +1127,30 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
 export function statName(k: StatKey): string {
   return STAT_NAMES[k];
 }
+
+/** 파티원이 보낸 모험가 정보 검사 (v1.0, 방장에서). 스탯 8~25 · 배분 합 Lv 최대 포인트 이하 · 스킬 칸 수 */
+export function cleanAdvHero(raw: unknown): AdvHero | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const v = raw as Record<string, unknown>;
+  const rb = (typeof v.base === 'object' && v.base !== null ? v.base : {}) as Record<string, unknown>;
+  const base = zeroStats();
+  let used = 0;
+  for (const k of STAT_KEYS) {
+    const n = rb[k];
+    base[k] = typeof n === 'number' && Number.isFinite(n) ? Math.max(ADV_BASE_STAT, Math.min(ADV_STAT_MAX, Math.floor(n))) : ADV_BASE_STAT;
+    used += base[k] - ADV_BASE_STAT;
+  }
+  if (used > advPoints(MAX_ADV_LEVEL)) for (const k of STAT_KEYS) base[k] = ADV_BASE_STAT;
+  const list = (x: unknown): SkillId[] => (Array.isArray(x) ? x.filter((s): s is SkillId => typeof s === 'string' && Object.prototype.hasOwnProperty.call(SKILLS, s)) : []);
+  const skills = uniq(list(v.skills).filter((id) => !isSpell(id))).slice(0, ADV_SKILL_SLOTS);
+  const spells = uniq(list(v.spells).filter((id) => isSpell(id))).slice(0, SCROLLBOOK_SLOTS);
+  const slot = typeof v.slot === 'number' && Number.isInteger(v.slot) && v.slot >= 0 && v.slot < ADV_SLOTS ? v.slot : 0;
+  const portrait = typeof v.portrait === 'number' && Number.isFinite(v.portrait) ? Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(v.portrait))) : 0;
+  return { slot, portrait, name: cleanAdvName(v.name) || '모험가', base, skills, spells };
+}
+
+/** 모험가 최고 레벨 (배분 포인트 상한 계산용) */
+const MAX_ADV_LEVEL = 20;
 
 
 ===== FILE: src/crashGuard.ts (226줄) =====
@@ -1461,19 +1504,18 @@ declare const __ASSET_HASH__: Record<string, string>;
 declare const __PATCH_LATEST__: { version: string; date: string; title: string; items: string[] };
 
 
-===== FILE: src/goldSinks.ts (531줄) =====
+===== FILE: src/goldSinks.ts (539줄) =====
 // 골드 공방 (v0.64 완전체 — 4대 골드 소모처):
 // ① 장비 옵션 재감정: 최대 3회 (500G → 1,000G → 2,000G), 고유 스탯·유물 패시브·세트 유지
 // ② 출정 장비 보험: 부위별·일괄 가입(1판 유효), 던전 사망 시 가입 장비 각각 50% 확률로 창고 귀환
 // ③ 출정 1판 축복·연마: 축복 출정 후 4판 재충전 (5판당 1회 = 10판 중 2판 가능)
 // ④ 암시장 미확인 보급 상자 3종: 상자별 최대 3개 · 10분당 +1 자동 입고 · 등급별 단계적 빛줄기 개봉
-import type { ClassId } from './sim/data';
 import { isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, enhanceLevelOf, forgeCategoryOfSlot, infusionOf, isForgeCraftBase, isInfusionId } from './sim/forge';
 import { clampOption, isPlayableBase, ITEM_BASES, makeArtifactItem, OPTION_NAME, rollItemOf, type LootCtx } from './sim/items';
 import { jewelSetOfBase } from './sim/sets';
 import type { CampBonus, EquipSlot, Item, ItemOption, OptionKey, Rarity } from './sim/types';
-import { reportSaveFail } from './profile';
+import { reportSaveFail, WIPE_GEN } from './profile';
 
 const STORAGE_KEY = 'dungeonturn.goldSinks.v1';
 
@@ -1545,14 +1587,17 @@ export function itemFingerprint(item: Item): string {
   return `${item.baseId}|${item.rarity}|${item.name ?? ''}|${item.artifactId ?? ''}|${opts}|${uq}|${item.rerollCount ?? 0}|${enhanceLevelOf(item)}|${item.infusion ?? ''}`;
 }
 
-export function isSlotInsured(gs: GoldSinksState, classId: ClassId, slot: EquipSlot, item: Item | null): boolean {
+/** 보험 주인: 모험가는 'adv:<모험가 id>' (옛 직업 캐릭터는 직업 id) */
+export type InsureKey = string;
+
+export function isSlotInsured(gs: GoldSinksState, classId: InsureKey, slot: EquipSlot, item: Item | null): boolean {
   if (!isInsurableSlot(slot, item)) return false;
   const entry = gs.insuredByClass[classId]?.[slot];
   return entry !== undefined && entry.fp === itemFingerprint(item);
 }
 
 /** 장착 중인 보험 장비의 옵션을 재감정했을 때 보험 지문을 최신 옵션으로 갱신한다 */
-export function refreshInsuredAfterReroll(gs: GoldSinksState, classId: ClassId, slot: EquipSlot, updated: Item, prevFp: string): GoldSinksState {
+export function refreshInsuredAfterReroll(gs: GoldSinksState, classId: InsureKey, slot: EquipSlot, updated: Item, prevFp: string): GoldSinksState {
   const clsIns = gs.insuredByClass[classId];
   const cur = clsIns?.[slot];
   if (cur === undefined || cur.fp !== prevFp) return gs;
@@ -1640,8 +1685,8 @@ export function applyBlessingToCamp(base: CampBonus, blessing: BlessingId | null
 }
 
 /** 출정 시점 확정: 실제 착용 중인 보험 장비 스냅샷 + 1판 축복 소모 및 4판 재충전 쿨타임 적용 */
-/** classId가 null이면(모험가) 보험은 건드리지 않는다 (직업 캐릭터의 보험을 쓰거나 지우지 않게) */
-export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId | null, equipment: Record<EquipSlot, Item | null>): GoldSinksState {
+/** classId가 null이면 보험은 건드리지 않는다 */
+export function commitRunGoldSinks(gs: GoldSinksState, classId: InsureKey | null, equipment: Record<EquipSlot, Item | null>): GoldSinksState {
   const clsIns = classId === null ? undefined : gs.insuredByClass[classId];
   const inRunInsurance: Item[] = [];
   if (clsIns !== undefined) {
@@ -1847,7 +1892,9 @@ export function rollCrateItem(tier: CrateTier, nextItemId: number): { item: Item
 // ---- 상태 보관 및 정제 ----------------------------------------------------------
 
 export interface GoldSinksState {
-  insuredByClass: Partial<Record<ClassId, Partial<Record<EquipSlot, InsuredEntry>>>>;
+  /** 전체 초기화 번호 (profile WIPE_GEN과 같아야 유효) */
+  wipe?: number;
+  insuredByClass: Partial<Record<InsureKey, Partial<Record<EquipSlot, InsuredEntry>>>>;
   inRunInsurance: Item[];
   /** 로비에서 미리 구매해 둔 다음 출정 1판 축복 */
   activeBlessing: BlessingId | null;
@@ -1860,6 +1907,7 @@ export interface GoldSinksState {
 
 export function emptyGoldSinks(): GoldSinksState {
   return {
+    wipe: WIPE_GEN,
     insuredByClass: {},
     inRunInsurance: [],
     activeBlessing: null,
@@ -1918,10 +1966,13 @@ export function cleanGoldSinks(raw: unknown): GoldSinksState {
   const base = emptyGoldSinks();
   if (typeof raw !== 'object' || raw === null) return base;
   const r = raw as Record<string, unknown>;
+  // 전체 초기화 이전 기록(보험에 맡긴 장비 포함)은 버린다
+  if (r.wipe !== WIPE_GEN) return base;
 
   if (typeof r.insuredByClass === 'object' && r.insuredByClass !== null) {
     const byClass: GoldSinksState['insuredByClass'] = {};
-    for (const cls of ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'] as const) {
+    const keys = Object.keys(r.insuredByClass as Record<string, unknown>).filter((k) => /^(warrior|barbarian|rogue|ranger|mage|adv:[A-Za-z0-9]{1,24})$/.test(k)).slice(0, 8);
+    for (const cls of keys) {
       const cRaw = (r.insuredByClass as Record<string, unknown>)[cls];
       if (typeof cRaw !== 'object' || cRaw === null) continue;
       const slots: Partial<Record<EquipSlot, InsuredEntry>> = {};
@@ -1981,7 +2032,7 @@ export function saveGoldSinks(gs: GoldSinksState): void {
 }
 
 /** 홈 화면 골드 공방 버튼의 요약 배지 문자열 */
-export function goldWorkshopSummary(gs: GoldSinksState, classId: ClassId, equipment: Record<EquipSlot, Item | null>): { text: string; active: boolean } {
+export function goldWorkshopSummary(gs: GoldSinksState, classId: InsureKey, equipment: Record<EquipSlot, Item | null>): { text: string; active: boolean } {
   let insCnt = 0;
   for (const [sl, it] of Object.entries(equipment) as [EquipSlot, Item | null][]) {
     if (isSlotInsured(gs, classId, sl, it)) insCnt++;
@@ -2999,7 +3050,7 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
 }
 
 
-===== FILE: src/net/sync.ts (176줄) =====
+===== FILE: src/net/sync.ts (177줄) =====
 // 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
 // 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
 import { mateViews } from '../sim/party';
@@ -3149,7 +3200,8 @@ import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
 /** 파티원 → 방장 */
 export type GuestMsg =
   /** build: 게임 빌드 번호 (방장과 다르면 함께 들어갈 수 없다) */
-  | { t: 'join'; run: string; build?: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
+  /** adv: 모험가 정보 (v1.0, 방장이 cleanAdvHero로 범위를 검사한다) */
+  | { t: 'join'; run: string; build?: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[]; adv?: unknown }
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'dir'; d: Dir | null }
@@ -3214,7 +3266,7 @@ export function leftText(ms: number): string {
 export const MAX_PRICE = 1_000_000;
 
 
-===== FILE: src/online/online.ts (941줄) =====
+===== FILE: src/online/online.ts (970줄) =====
 // Firebase 연동 (처음 화면이 뜬 뒤에 따로 불러온다). Google 로그인 · 프로필 서버 저장 · 경매장(즉시 구매가) · 1:1 거래.
 //
 // 무료 요금제(Spark)라 서버 함수 없이 클라이언트가 Firestore 트랜잭션으로 처리한다.
@@ -3261,7 +3313,10 @@ import {
   type Firestore,
   type Transaction,
 } from 'firebase/firestore';
-import { cleanItem, cleanNickname, profileFromData, type Profile } from '../profile';
+import { cleanItem, cleanNickname, profileFromData, WIPE_GEN, type Profile } from '../profile';
+
+/** 초기화 이전 경매·거래를 건드리려 할 때 */
+const WIPED_MSG = '전체 초기화 이전 기록이라 손댈 수 없다';
 import { compactStacks } from '../sim/items';
 import type { Item } from '../sim/types';
 import { AUCTION_FEE_PCT, firebaseConfig, LISTING_DAYS, listingExpired, MAX_LISTINGS, MAX_PRICE } from './config';
@@ -3290,6 +3345,8 @@ export interface Listing {
   createdAt: number;
   /** 이 시각(ms)이 지나면 살 수 없고 판매자에게 돌아간다 (올린 지 3일) */
   expiresAt: number;
+  /** 전체 초기화 이전 등록품 (보이지 않고 손댈 수 없다) */
+  old: boolean;
 }
 
 export type Side = 'a' | 'b';
@@ -3315,6 +3372,8 @@ export interface Trade {
   aClaimed: boolean;
   bClaimed: boolean;
   createdAt: number;
+  /** 전체 초기화 이전 거래 (보이지 않고 손댈 수 없다) */
+  old: boolean;
 }
 
 export interface OnlineCallbacks {
@@ -3444,6 +3503,7 @@ function toListing(id: string, d: DocumentData): Listing {
     collected: d.collected === true,
     createdAt: millis(d.createdAt),
     expiresAt: millis(d.createdAt) + LISTING_DAYS * 86400000,
+    old: d.wipe !== WIPE_GEN,
   };
 }
 
@@ -3477,6 +3537,7 @@ function toTrade(id: string, d: DocumentData): Trade {
     aClaimed: d.aClaimed === true,
     bClaimed: d.bClaimed === true,
     createdAt: millis(d.createdAt),
+    old: d.wipe !== WIPE_GEN,
   };
 }
 
@@ -3660,7 +3721,10 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         query(collection(db, 'trades'), where('a', '==', uid)),
         (snap) => {
           tradesA.clear();
-          snap.forEach((d) => tradesA.set(d.id, toTrade(d.id, d.data())));
+          snap.forEach((d) => {
+            const t = toTrade(d.id, d.data());
+            if (!t.old) tradesA.set(d.id, t);
+          });
           emit();
         },
         onErr,
@@ -3669,7 +3733,10 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         query(collection(db, 'trades'), where('b', '==', uid)),
         (snap) => {
           tradesB.clear();
-          snap.forEach((d) => tradesB.set(d.id, toTrade(d.id, d.data())));
+          snap.forEach((d) => {
+            const t = toTrade(d.id, d.data());
+            if (!t.old) tradesB.set(d.id, t);
+          });
           emit();
         },
         onErr,
@@ -3678,7 +3745,10 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         query(collection(db, 'listings'), where('sellerUid', '==', uid)),
         (snap) => {
           const list: Listing[] = [];
-          snap.forEach((d) => list.push(toListing(d.id, d.data())));
+          snap.forEach((d) => {
+            const l = toListing(d.id, d.data());
+            if (!l.old) list.push(l);
+          });
           cb.onMyListings(list.sort((x, y) => y.createdAt - x.createdAt));
         },
         onErr,
@@ -3824,7 +3894,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         snap.forEach((d) => {
           if (cleanOnlineItem(d.data().item) !== null) list.push(toListing(d.id, d.data()));
         });
-        return list.filter((l) => !listingExpired(l)).sort((x, y) => y.createdAt - x.createdAt);
+        return list.filter((l) => !l.old && !listingExpired(l)).sort((x, y) => y.createdAt - x.createdAt);
       } catch (e) {
         return fail(e);
       }
@@ -3837,7 +3907,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const mine = await getDocs(query(collection(db, 'listings'), where('sellerUid', '==', acc.uid)));
       let open = 0;
       mine.forEach((d) => {
-        if (d.data().status === 'open') open++;
+        if (d.data().status === 'open' && d.data().wipe === WIPE_GEN) open++;
       });
       if (open >= MAX_LISTINGS) throw new Error(`동시에 ${MAX_LISTINGS}개까지만 올릴 수 있다`);
       const ref = doc(collection(db, 'listings'));
@@ -3849,6 +3919,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
           const next: Profile = { ...p, stash: p.stash.filter((it) => it !== item) };
           writeProfile(tx, acc.uid, next);
           tx.set(ref, {
+            wipe: WIPE_GEN,
             sellerUid: acc.uid,
             sellerName: acc.name,
             item: plainItem(item),
@@ -3875,6 +3946,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
           const snap = await tx.get(ref);
           if (!snap.exists()) throw new Error('없는 매물이다');
           const l = toListing(id, snap.data());
+          if (l.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           if (l.status !== 'open') throw new Error('이미 팔렸거나 내려간 매물이다');
           if (l.sellerUid === acc.uid) throw new Error('내 매물은 살 수 없다 (내 물건 탭에서 취소)');
@@ -3899,6 +3971,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
           const snap = await tx.get(ref);
           if (!snap.exists()) throw new Error('없는 매물이다');
           const l = toListing(id, snap.data());
+          if (l.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           if (l.sellerUid !== acc.uid) throw new Error('내 매물이 아니다');
           if (l.status !== 'open') throw new Error('이미 팔렸다 (대금 받기)');
@@ -3919,7 +3992,8 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const todo: string[] = [];
       mine.forEach((d) => {
         const v = d.data();
-        if (v.status === 'sold' && v.collected !== true) todo.push(d.id);
+        // 초기화 이전 판매 대금은 받지 않는다
+        if (v.status === 'sold' && v.collected !== true && v.wipe === WIPE_GEN) todo.push(d.id);
       });
       if (todo.length === 0) return null;
       let profile: Profile | null = null;
@@ -3930,6 +4004,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
             const ref = doc(db, 'listings', id);
             const snap = await tx.get(ref);
             const l = toListing(id, snap.data() ?? {});
+            if (l.old) throw new Error(WIPED_MSG);
             const p = await readProfile(tx, acc.uid);
             if (l.status !== 'sold' || l.collected) return { p, net: 0 };
             const net = l.price - Math.floor((l.price * AUCTION_FEE_PCT) / 100);
@@ -3986,6 +4061,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const name = String(target.data().name ?? '?');
       try {
         await setDoc(doc(collection(db, 'trades')), {
+          wipe: WIPE_GEN,
           a: acc.uid,
           b: target.id,
           aName: acc.name,
@@ -4023,6 +4099,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         await runTransaction(db, async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const s = sideOf(t, acc.uid);
           if (t.status !== 'open') throw new Error('지금은 제안을 바꿀 수 없다');
           if (t[`${s}Escrowed`]) throw new Error('맡긴 물건을 먼저 내려 주세요');
@@ -4041,6 +4118,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           const s = sideOf(t, acc.uid);
           const o = other(s);
@@ -4078,6 +4156,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           const s = sideOf(t, acc.uid);
           if (t.status !== 'open') throw new Error('이미 확정된 거래다');
@@ -4103,6 +4182,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           const s = sideOf(t, acc.uid);
           if (t.status !== 'pending' && t.status !== 'open') throw new Error('이미 확정되어 취소할 수 없다');
@@ -4128,6 +4208,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const s = sideOf(t, acc.uid);
           const o = other(s);
           if (t.status === 'locked' && !t[`${s}Claimed`]) {
@@ -4486,7 +4567,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
 }
 
 
-===== FILE: src/online/social.ts (651줄) =====
+===== FILE: src/online/social.ts (653줄) =====
 // 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 결투 카드 · 신고.
 // 무료 요금제라 서버 함수 없이 클라이언트가 쓰고, 보안 규칙(firestore.rules)이 남의 것을 고치지 못하게 막는다.
 // 도배 제한: 채팅·귓속말은 players/{uid}.chatAt을 같은 묶음 쓰기로 갱신하고, 규칙이 2초 안에 다시 쓰는 것을 거절한다.
@@ -4523,7 +4604,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import type { DuelCard } from '../duel';
-import { cleanLoadout } from '../profile';
+import { cleanLoadout, WIPE_GEN } from '../profile';
 import { PLAYABLE_CLASSES, type ClassId } from '../sim/data';
 import type { EquipSlot, Item } from '../sim/types';
 
@@ -4972,7 +5053,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
       const u = user();
       try {
         await updateDoc(doc(db, 'players', u.uid), {
-          duel: { classId: card.classId, loadout: card.loadout, rating: card.rating, wins: card.wins, losses: card.losses },
+          duel: { classId: card.classId, loadout: card.loadout, rating: card.rating, wins: card.wins, losses: card.losses, wipe: WIPE_GEN },
           duelAt: serverTimestamp(),
         });
       } catch (e) {
@@ -4990,6 +5071,8 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
           const x = d.data();
           const duel = x.duel as Record<string, unknown> | undefined;
           if (typeof duel !== 'object' || duel === null) return;
+          // 전체 초기화 이전 결투 카드는 상대로 나오지 않는다
+          if (duel.wipe !== WIPE_GEN) return;
           const classId = PLAYABLE_CLASSES.includes(duel.classId as ClassId) ? (duel.classId as ClassId) : null;
           if (classId === null) return;
           const n = (v: unknown, f: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : f);
@@ -5242,7 +5325,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1121줄) =====
+===== FILE: src/patchNotes.ts (1135줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5255,6 +5338,20 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '1.0',
+    date: '2026-12-19',
+    title: '모험가 중심으로 전환 · 전체 초기화',
+    items: [
+      '직업이 없어지고 모험가가 유일한 캐릭터가 됐다. 모험가는 3명까지 만들 수 있고, 들고 있는 무기 계열(검 · 도끼 · 단검 · 활 · 마법 무기)로 싸운다',
+      '전체 초기화: 모든 플레이어의 창고 · 골드 · 장비 · 레벨 · 은신처 · 상인 우호도와 의뢰 · 결투 점수 · 출정 보험을 새로 시작한다. 초기화 이전 경매장 등록품 · 1:1 거래 · 판매 대금 · 결투 카드는 보이지 않고 받을 수 없다. 닉네임 · 친구 · 채팅 · 옵션은 그대로다',
+      '모험가를 만들 때 이름과 처음 무기(5계열 중 하나)를 고른다. 기본 보급도 고른 계열 무기로 나온다',
+      '「직업」 탭이 「모험가」 탭이 됐다. 모험가 목록 · 스탯 분배 · 퍽 · 스킬을 여기서 다룬다',
+      '모험가도 파티 · 결투장 · 출정 장비 보험을 쓸 수 있다. 보험은 모험가마다 따로 든다',
+      '퍽 · 스킬은 던전에서 나오는 서적으로만 연다 (기초 스킬 3개는 처음부터)',
+      '튜토리얼: 첫 접속 훈련장은 견습 모험가로 시작하고, 로비 안내는 모험가 만들기 → 보급 → 스탯 분배 → 출정 순으로 바꿨다',
+    ],
+  },
   {
     version: '0.98',
     date: '2026-12-19',
@@ -6365,7 +6462,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (556줄) =====
+===== FILE: src/profile.ts (570줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -6387,8 +6484,16 @@ import { TRAIN_KEYS } from './sim/camp';
 import type { TrainKey } from './sim/types';
 import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
 
+/**
+ * 전체 초기화 번호 (v1.0 모험가 전환 때 1). 저장본의 wipe가 이 값과 다르면 새로 시작한다.
+ * 닉네임만 남긴다 (친구·채팅·옵션은 프로필 밖에 있어 그대로).
+ */
+export const WIPE_GEN = 1;
+
 export interface Profile {
   version: 3;
+  /** 전체 초기화 번호 (WIPE_GEN과 같아야 유효) */
+  wipe?: number;
   stash: Item[];
   pocket: Item[];
   loadouts: Partial<Record<ClassId, Partial<Record<EquipSlot, Item>>>>;
@@ -6459,7 +6564,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {}, supplyReady: { warrior: true, barbarian: true, rogue: true, ranger: true, mage: true } };
+  return { version: 3, wipe: WIPE_GEN, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {}, supplyReady: { warrior: true, barbarian: true, rogue: true, ranger: true, mage: true } };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -6575,6 +6680,12 @@ function supplyItems(baseId: string, n: number): Item[] {
 function migrate(raw: unknown): Profile | null {
   if (!isObj(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3)) return null;
   const p = emptyProfile();
+  // 초기화 이전 저장본: 닉네임만 남기고 모두 새로 시작
+  if (raw.wipe !== WIPE_GEN) {
+    const nick = cleanNickname(raw.nickname);
+    if (nick !== '') p.nickname = nick;
+    return p;
+  }
   p.stash = cleanList(raw.stash);
   p.pocket = cleanList(raw.pocket);
   if (isObj(raw.loadouts)) {
@@ -7012,7 +7123,7 @@ export function isTyping(): boolean {
 }
 
 
-===== FILE: src/ui/prompt.ts (150줄) =====
+===== FILE: src/ui/prompt.ts (221줄) =====
 // 캔버스에는 글자 입력칸이 없어서, 코드·가격처럼 직접 쳐야 하는 값은 작은 HTML 창으로 받는다 (모바일 키보드도 뜬다).
 
 export interface AskOptions {
@@ -7161,6 +7272,77 @@ export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
 /** 알림 창 (버튼 하나). 다른 창이 떠 있으면 띄우지 않는다 */
 export function showNotice(title: string, lines: string[], button = '확인'): Promise<boolean> {
   return askConfirm({ title, lines, ok: '', cancel: button, single: true });
+}
+
+export interface ChoiceOptions {
+  title: string;
+  lines?: string[];
+  choices: readonly { label: string; sub?: string }[];
+  cancel: string;
+}
+
+/** 여러 개 중 하나 고르기 (v1.0 모험가 처음 무기). 고른 번호, 취소·Esc·바깥 누르기면 null */
+export function askChoice(opts: ChoiceOptions): Promise<number | null> {
+  if (open) return Promise.resolve(null);
+  open = true;
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.style.cssText =
+      'position:fixed;inset:0;z-index:20;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;touch-action:auto';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:linear-gradient(#2a2219,#15110d);border:1.5px solid #c9a052;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:16px 18px;width:min(460px,92vw);max-height:92vh;overflow:auto;color:#ece0c2;display:flex;flex-direction:column;gap:8px';
+    const title = document.createElement('div');
+    title.textContent = opts.title;
+    title.style.cssText = 'font-weight:700;font-size:18px;color:#f6dc96;font-family:"Gowun Batang","Batang",serif';
+    box.appendChild(title);
+    for (const line of opts.lines ?? []) {
+      const p = document.createElement('div');
+      p.textContent = line;
+      p.style.cssText = 'font-size:13.5px;line-height:1.45;color:#d8ccb0';
+      box.appendChild(p);
+    }
+    const done = (v: number | null): void => {
+      open = false;
+      window.removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      resolve(v);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        done(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    opts.choices.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:8px 12px;text-align:left;background:linear-gradient(#3b3125,#221b14);color:#fff1d8;border:1.2px solid #6b5337;border-radius:5px';
+      const l = document.createElement('span');
+      l.textContent = c.label;
+      l.style.cssText = 'font-size:16px;font-weight:700;color:#f6dc96';
+      b.appendChild(l);
+      if (c.sub !== undefined) {
+        const sub = document.createElement('span');
+        sub.textContent = c.sub;
+        sub.style.cssText = 'font-size:12.5px;color:#cdbf9e';
+        b.appendChild(sub);
+      }
+      b.onclick = () => done(i);
+      box.appendChild(b);
+    });
+    const cancel = document.createElement('button');
+    cancel.textContent = opts.cancel;
+    cancel.style.cssText = 'align-self:flex-end;min-width:110px;min-height:44px;margin-top:4px;font-size:15px;font-weight:700;background:linear-gradient(#3b3125,#221b14);color:#ecdfbe;border:1.2px solid #6b5337;border-radius:5px';
+    cancel.onclick = () => done(null);
+    box.appendChild(cancel);
+    wrap.appendChild(box);
+    wrap.onpointerdown = (e) => {
+      e.stopPropagation();
+      if (e.target === wrap) done(null);
+    };
+    document.body.appendChild(wrap);
+  });
 }
 
 

@@ -614,7 +614,7 @@ function drawDuel(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
     txt(ctx, ln, D.card.x + 14, y, 12 * s, T.textSub);
     y += 18 * s;
   }
-  txt(ctx, fit(ctx, '지금 직업의 장비로 카드를 올린다', D.card.w - 24, 11 * s), D.card.x + 14, D.publish.y - 22 * s, 11 * s, T.textFaint);
+  txt(ctx, fit(ctx, '지금 모험가의 장비로 카드를 올린다', D.card.w - 24, 11 * s), D.card.x + 14, D.publish.y - 22 * s, 11 * s, T.textFaint);
   button(ctx, D.publish, info.published ? '카드 다시 올리기' : '결투 카드 올리기', { s, kind: info.published ? 'normal' : 'primary' });
   // 상대 목록
   DUEL_FILTERS.forEach((f, i) => chip(ctx, D.filters[i], DUEL_FILTER_LABEL[f], ui.duelFilter === f, { s }));

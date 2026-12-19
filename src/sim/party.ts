@@ -17,7 +17,7 @@ import { stepPhasesHero, stepPhasesWorld } from './phases';
 import { checkCleared, cleanClassSkills, ensureGoldPouch, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
 import { emptyCamp } from './camp';
 import type { ClassId, SkillId } from './data';
-import type { CampBonus, Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
+import type { AdvHero, CampBonus, Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight, revealAround } from './vision';
 import { stepWorldMonsters } from './world';
@@ -111,6 +111,8 @@ export interface MemberInfo {
   /** 들고 온 직업 스킬 · 은신처·훈련 보너스 */
   classSkills?: readonly SkillId[];
   camp?: CampBonus;
+  /** 모험가 (v1.0): 전투 방식은 든 무기 계열 */
+  adv?: AdvHero;
   loadout: Partial<Record<EquipSlot, Item>>;
   bag: readonly Item[];
   pocket: readonly Item[];
@@ -165,7 +167,10 @@ export function addMember(state: GameState, m: MemberInfo): number {
   });
   loadSlot(state, P.length - 1);
   state.hero.perks = [...m.perks];
-  state.hero.classSkills = cleanClassSkills(m.classId, m.classSkills ?? []);
+  if (m.adv !== undefined) {
+    state.hero.adv = { ...m.adv, base: { ...m.adv.base }, skills: [...m.adv.skills], spells: [...m.adv.spells] };
+    state.hero.classSkills = [];
+  } else state.hero.classSkills = cleanClassSkills(m.classId, m.classSkills ?? []);
   state.hero.camp = m.camp !== undefined ? { ...m.camp } : emptyCamp();
   // 장비에서 넘친 것(직업에 안 맞는 장비 등)은 equipLoadout이 stashLeft로 보내므로 잠시 따로 받는다
   const hostLeft = state.stashLeft;

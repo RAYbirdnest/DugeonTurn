@@ -19,8 +19,16 @@ import { TRAIN_KEYS } from './sim/camp';
 import type { TrainKey } from './sim/types';
 import type { EquipSlot, GameState, Item, ItemOption } from './sim/types';
 
+/**
+ * 전체 초기화 번호 (v1.0 모험가 전환 때 1). 저장본의 wipe가 이 값과 다르면 새로 시작한다.
+ * 닉네임만 남긴다 (친구·채팅·옵션은 프로필 밖에 있어 그대로).
+ */
+export const WIPE_GEN = 1;
+
 export interface Profile {
   version: 3;
+  /** 전체 초기화 번호 (WIPE_GEN과 같아야 유효) */
+  wipe?: number;
   stash: Item[];
   pocket: Item[];
   loadouts: Partial<Record<ClassId, Partial<Record<EquipSlot, Item>>>>;
@@ -91,7 +99,7 @@ const KEY = 'dungeonturn.profile.v1';
 const BACKUP_KEY = 'dungeonturn.profile.backup';
 
 export function emptyProfile(): Profile {
-  return { version: 3, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {}, supplyReady: { warrior: true, barbarian: true, rogue: true, ranger: true, mage: true } };
+  return { version: 3, wipe: WIPE_GEN, stash: [], pocket: [], loadouts: {}, gold: 100, lastClass: 'warrior', runs: 0, escapes: 0, merchants: emptyMerchants(), duel: { rating: 1000, wins: 0, losses: 0 }, progress: {}, ads: { day: '', daily: 0, restock: 0 }, xpBoost: 0, hideout: emptyHideout(), trainXp: {}, supplyReady: { warrior: true, barbarian: true, rogue: true, ranger: true, mage: true } };
 }
 
 // ---- 불러오기와 이전 저장본 변환 ---------------------------------------------------
@@ -207,6 +215,12 @@ function supplyItems(baseId: string, n: number): Item[] {
 function migrate(raw: unknown): Profile | null {
   if (!isObj(raw) || (raw.version !== 1 && raw.version !== 2 && raw.version !== 3)) return null;
   const p = emptyProfile();
+  // 초기화 이전 저장본: 닉네임만 남기고 모두 새로 시작
+  if (raw.wipe !== WIPE_GEN) {
+    const nick = cleanNickname(raw.nickname);
+    if (nick !== '') p.nickname = nick;
+    return p;
+  }
   p.stash = cleanList(raw.stash);
   p.pocket = cleanList(raw.pocket);
   if (isObj(raw.loadouts)) {

@@ -45,7 +45,7 @@ import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, f
 export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options';
 /** 숫자 키로 바로 가는 화면 */
 export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'hideout', 'merchant', 'trade', 'social'];
-const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '직업·퍽·스킬', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
+const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '모험가', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
 
 function scaleOf(w: number, h: number): number {
   return Math.max(0.55, Math.min(1.08, Math.min(w / 1180, h / 700)));
@@ -1481,16 +1481,15 @@ function classLayout(w: number, h: number): ClassLayout {
   const availH = h - top - pad;
   const listW = UI.compact ? Math.max(130, Math.min(190, stageW * 0.23)) : Math.min(250 * s, stageW * 0.22);
   const gap = UI.compact ? 4 : 8 * s;
-  // 왼쪽 맨 위 [직업 | 모험가] 전환, 그 아래 목록
-  const switchH = UI.compact ? 26 : 30 * s;
-  const modeTabs = [0, 1].map((i) => ({ x: ox + pad + i * (listW / 2 + 2), y: top, w: listW / 2 - 2, h: switchH }));
-  const listTop = top + switchH + gap;
-  const listH = availH - switchH - gap;
+  // v1.0: 직업이 없어져 왼쪽은 모험가 3칸뿐 (전환 탭 없음)
+  const modeTabs: Rect[] = [];
+  const listTop = top;
+  const listH = availH;
   const n = CLASS_IDS.length;
   const ch = (listH - gap * (n - 1)) / n;
   const list = CLASS_IDS.map((_, i) => ({ x: ox + pad, y: listTop + i * (ch + gap), w: listW, h: ch }));
   const an = ADV_SLOTS;
-  const ach = Math.min(ch * 1.7, (listH - gap * (an - 1)) / an);
+  const ach = Math.min(UI.compact ? 96 : 150 * s, (listH - gap * (an - 1)) / an);
   const advList = Array.from({ length: an }, (_, i) => ({ x: ox + pad, y: listTop + i * (ach + gap), w: listW, h: ach }));
   const dx = ox + pad + listW + pad;
   const detail = { x: dx, y: top, w: ox + stageW - dx - pad, h: availH };
@@ -1554,7 +1553,6 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   const C = classLayout(w, h);
   const s = C.s;
   const advMode = info.listMode === 'adv';
-  tabs(ctx, C.modeTabs, ['직업', '모험가'], advMode ? 1 : 0, 'class.mode', { s });
   if (advMode && info.adv !== undefined && info.adv !== null) {
     drawAdvTab(ctx, w, h, C, info, info.adv);
     return;
@@ -1844,7 +1842,6 @@ export interface AdvHitCtx {
 
 export function hitClassTab(w: number, h: number, selected: ClassId, view: 'perk' | 'skill', x: number, y: number, adv?: AdvHitCtx): ClassHit {
   const C = classLayout(w, h);
-  for (let i = 0; i < C.modeTabs.length; i++) if (inRect(C.modeTabs[i], x, y)) return { kind: 'mode', mode: i === 0 ? 'class' : 'adv' };
   if (adv !== undefined && adv.listMode === 'adv') return hitAdvTab(C, view, x, y, adv);
   for (let i = 0; i < CLASS_IDS.length; i++) if (inRect(C.list[i], x, y) && PLAYABLE_CLASSES.includes(CLASS_IDS[i])) return { kind: 'class', id: CLASS_IDS[i] };
   for (let i = 0; i < C.chips.length; i++) if (inRect(C.chips[i], x, y)) return { kind: 'stat', key: STAT_KEYS[i] };
@@ -1875,7 +1872,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
     if (v === null) {
       panel(ctx, r, { tone: 'inset', accent: hov ? 'rgba(201,160,82,0.75)' : undefined, corners: false });
       txt(ctx, '+ 새 모험가', r.x + r.w / 2, r.y + r.h / 2 - 7 * s, 14 * s, hov ? T.goldHi : T.textSub, { align: 'center', bold: true, title: true, baseline: 'middle' });
-      txt(ctx, fit(ctx, '스탯 8에서 시작 · 직업 없음', r.w - 16 * s, 10 * s), r.x + r.w / 2, r.y + r.h / 2 + 11 * s, 10 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      txt(ctx, fit(ctx, '이름 · 처음 무기 고르기', r.w - 16 * s, 10 * s), r.x + r.w / 2, r.y + r.h / 2 + 11 * s, 10 * s, T.textFaint, { align: 'center', baseline: 'middle' });
       return;
     }
     const color = CLASSES[v.style].color;
@@ -1901,14 +1898,14 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
   const H = C.head;
   if (a === null || A.sel === null) {
     const lines = [
-      '모험가는 직업이 없는 캐릭터다. 3명까지 키울 수 있다.',
-      '스탯은 모두 8에서 시작하고, 레벨이 오를 때마다 받는 포인트를 원하는 스탯에 나눈다 (스탯 하나 최대 25).',
-      '들고 있는 무기 계열이 전투 방식을 정한다: 검·방패 전사 · 도끼 바바리안 · 단검 도적 · 활 레인저 · 마법 무기 마법사.',
-      '퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 스킬은 같은 계열 무기를 들었을 때 쓴다.',
-      '창고·골드·은신처·상인은 직업 캐릭터와 같이 쓴다. 죽으면 들고 간 것을 잃는다.',
-      '왼쪽 빈 칸을 눌러 새 모험가를 만드세요.',
+      '모험가는 직업 없이 무기로 싸우는 캐릭터다. 3명까지 키울 수 있다.',
+      '스탯은 모두 8에서 시작하고, 레벨이 오를 때마다 받는 포인트를 「스탯 분배」에서 원하는 스탯에 나눈다 (스탯 하나 최대 25).',
+      '들고 있는 무기 계열이 전투 방식을 정한다: 검·방패 · 도끼 · 단검 · 활 · 마법 무기. 전투 중 무기를 바꾸면 방식도 바뀐다.',
+      '퍽·스킬은 던전에서 나오는 서적을 읽어서만 연다. 스킬은 같은 계열 무기를 들었을 때 쓴다 (기초 스킬은 어떤 무기로도).',
+      '창고·골드·은신처·상인은 모험가 모두가 같이 쓴다. 던전에서 죽으면 들고 간 것을 잃는다 (모험가는 남는다).',
+      '왼쪽 빈 칸을 눌러 첫 모험가를 만드세요.',
     ];
-    txt(ctx, '모험가 모드', H.x, H.y, (UI.compact ? 18 : 24) * s, T.goldHi, { bold: true, title: true, shadow: true });
+    txt(ctx, '모험가', H.x, H.y, (UI.compact ? 18 : 24) * s, T.goldHi, { bold: true, title: true, shadow: true });
     let y = H.y + (UI.compact ? 30 : 40 * s);
     for (const ln of lines) {
       for (const part of wrap(ctx, ln, H.w, 12 * s)) {
@@ -2365,7 +2362,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
       if (tabId === 'armor') {
         let insCnt = 0;
         for (const [sl, it] of Object.entries(info.workshop.equipment) as [keyof typeof info.workshop.equipment, Item | null][]) {
-          if (isSlotInsured(info.workshop.sinks, info.workshop.classId, sl, it)) insCnt++;
+          if (isSlotInsured(info.workshop.sinks, info.workshop.insureKey, sl, it)) insCnt++;
         }
         if (insCnt > 0) {
           tagText = `보험 ${insCnt}`;

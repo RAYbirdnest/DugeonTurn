@@ -147,7 +147,8 @@ import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
 /** 파티원 → 방장 */
 export type GuestMsg =
   /** build: 게임 빌드 번호 (방장과 다르면 함께 들어갈 수 없다) */
-  | { t: 'join'; run: string; build?: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[] }
+  /** adv: 모험가 정보 (v1.0, 방장이 cleanAdvHero로 범위를 검사한다) */
+  | { t: 'join'; run: string; build?: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[]; adv?: unknown }
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'dir'; d: Dir | null }

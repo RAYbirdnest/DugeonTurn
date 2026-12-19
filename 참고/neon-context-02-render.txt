@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 44d8e7a (v0.98). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 40개 · 26745줄
+# neon-context-02-render.txt · 코드 기준 커밋 c64b4f0 (v1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 40개 · 26746줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -4327,7 +4327,7 @@ export function hitGoblinShop(w: number, h: number, state: GameState, x: number,
 }
 
 
-===== FILE: src/render/goldSinksUi.ts (811줄) =====
+===== FILE: src/render/goldSinksUi.ts (815줄) =====
 // 상인 NPC별 전용 「서비스」(골드 소모처) 임베디드 UI + 암시장 상자 단계별 빛줄기 개봉 연출.
 // 그리기(drawMerchantService)와 클릭 판정(hitMerchantService)이 같은 배치 함수(serviceBodyLayout)를 공유한다.
 import { guestAllowsCrateTier } from '../guestPolicy';
@@ -4353,7 +4353,7 @@ import {
   type CrateTier,
   type GoldSinksState,
 } from '../goldSinks';
-import { CLASSES, type ClassId } from '../sim/data';
+import type { ClassId } from '../sim/data';
 import { EQUIP_SLOTS } from '../sim/inventory';
 import { itemLines, itemTitle, RARITY_COLOR, RARITY_LABEL, SLOT_LABEL } from '../sim/items';
 import type { EquipSlot, Item, Rarity } from '../sim/types';
@@ -4418,6 +4418,10 @@ export function createWorkshopUi(): WorkshopUi {
 export interface WorkshopInfo {
   gold: number;
   classId: ClassId;
+  /** 보험 주인 (모험가는 'adv:<id>') */
+  insureKey: string;
+  /** 보험 화면에 보일 이름 */
+  charName: string;
   equipment: Record<EquipSlot, Item | null>;
   stash: readonly Item[];
   stashFree: number;
@@ -4812,7 +4816,7 @@ function equipSlotLabel(sl: EquipSlot): string {
 
 function drawInsuranceTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info: WorkshopInfo): void {
   const s = L.s;
-  const clsName = CLASSES[info.classId].name;
+  const clsName = info.charName;
   txt(
     ctx,
     fit(ctx, `${clsName} 출정 장비 보험 · 던전 사망 시 가입 부위별 ${INSURANCE_RECOVERY_PCT}% 확률로 창고 귀환 (1판 유효)`, L.body.w, 12.5 * s, true, false, 15),
@@ -4842,7 +4846,7 @@ function drawInsuranceTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info
     const it = info.equipment[sl];
     const r = L.insRows[i];
     const insurable = isInsurableSlot(sl, it);
-    const insured = isSlotInsured(info.sinks, info.classId, sl, it);
+    const insured = isSlotInsured(info.sinks, info.insureKey, sl, it);
     if (insured) insuredCount++;
     else if (insurable && it !== null) {
       uninsuredCount++;
@@ -9180,7 +9184,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2898줄) =====
+===== FILE: src/render/lobby.ts (2895줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -9228,7 +9232,7 @@ import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, f
 export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options';
 /** 숫자 키로 바로 가는 화면 */
 export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'hideout', 'merchant', 'trade', 'social'];
-const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '직업·퍽·스킬', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
+const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '모험가', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
 
 function scaleOf(w: number, h: number): number {
   return Math.max(0.55, Math.min(1.08, Math.min(w / 1180, h / 700)));
@@ -10664,16 +10668,15 @@ function classLayout(w: number, h: number): ClassLayout {
   const availH = h - top - pad;
   const listW = UI.compact ? Math.max(130, Math.min(190, stageW * 0.23)) : Math.min(250 * s, stageW * 0.22);
   const gap = UI.compact ? 4 : 8 * s;
-  // 왼쪽 맨 위 [직업 | 모험가] 전환, 그 아래 목록
-  const switchH = UI.compact ? 26 : 30 * s;
-  const modeTabs = [0, 1].map((i) => ({ x: ox + pad + i * (listW / 2 + 2), y: top, w: listW / 2 - 2, h: switchH }));
-  const listTop = top + switchH + gap;
-  const listH = availH - switchH - gap;
+  // v1.0: 직업이 없어져 왼쪽은 모험가 3칸뿐 (전환 탭 없음)
+  const modeTabs: Rect[] = [];
+  const listTop = top;
+  const listH = availH;
   const n = CLASS_IDS.length;
   const ch = (listH - gap * (n - 1)) / n;
   const list = CLASS_IDS.map((_, i) => ({ x: ox + pad, y: listTop + i * (ch + gap), w: listW, h: ch }));
   const an = ADV_SLOTS;
-  const ach = Math.min(ch * 1.7, (listH - gap * (an - 1)) / an);
+  const ach = Math.min(UI.compact ? 96 : 150 * s, (listH - gap * (an - 1)) / an);
   const advList = Array.from({ length: an }, (_, i) => ({ x: ox + pad, y: listTop + i * (ach + gap), w: listW, h: ach }));
   const dx = ox + pad + listW + pad;
   const detail = { x: dx, y: top, w: ox + stageW - dx - pad, h: availH };
@@ -10737,7 +10740,6 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   const C = classLayout(w, h);
   const s = C.s;
   const advMode = info.listMode === 'adv';
-  tabs(ctx, C.modeTabs, ['직업', '모험가'], advMode ? 1 : 0, 'class.mode', { s });
   if (advMode && info.adv !== undefined && info.adv !== null) {
     drawAdvTab(ctx, w, h, C, info, info.adv);
     return;
@@ -11027,7 +11029,6 @@ export interface AdvHitCtx {
 
 export function hitClassTab(w: number, h: number, selected: ClassId, view: 'perk' | 'skill', x: number, y: number, adv?: AdvHitCtx): ClassHit {
   const C = classLayout(w, h);
-  for (let i = 0; i < C.modeTabs.length; i++) if (inRect(C.modeTabs[i], x, y)) return { kind: 'mode', mode: i === 0 ? 'class' : 'adv' };
   if (adv !== undefined && adv.listMode === 'adv') return hitAdvTab(C, view, x, y, adv);
   for (let i = 0; i < CLASS_IDS.length; i++) if (inRect(C.list[i], x, y) && PLAYABLE_CLASSES.includes(CLASS_IDS[i])) return { kind: 'class', id: CLASS_IDS[i] };
   for (let i = 0; i < C.chips.length; i++) if (inRect(C.chips[i], x, y)) return { kind: 'stat', key: STAT_KEYS[i] };
@@ -11058,7 +11059,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
     if (v === null) {
       panel(ctx, r, { tone: 'inset', accent: hov ? 'rgba(201,160,82,0.75)' : undefined, corners: false });
       txt(ctx, '+ 새 모험가', r.x + r.w / 2, r.y + r.h / 2 - 7 * s, 14 * s, hov ? T.goldHi : T.textSub, { align: 'center', bold: true, title: true, baseline: 'middle' });
-      txt(ctx, fit(ctx, '스탯 8에서 시작 · 직업 없음', r.w - 16 * s, 10 * s), r.x + r.w / 2, r.y + r.h / 2 + 11 * s, 10 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      txt(ctx, fit(ctx, '이름 · 처음 무기 고르기', r.w - 16 * s, 10 * s), r.x + r.w / 2, r.y + r.h / 2 + 11 * s, 10 * s, T.textFaint, { align: 'center', baseline: 'middle' });
       return;
     }
     const color = CLASSES[v.style].color;
@@ -11084,14 +11085,14 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
   const H = C.head;
   if (a === null || A.sel === null) {
     const lines = [
-      '모험가는 직업이 없는 캐릭터다. 3명까지 키울 수 있다.',
-      '스탯은 모두 8에서 시작하고, 레벨이 오를 때마다 받는 포인트를 원하는 스탯에 나눈다 (스탯 하나 최대 25).',
-      '들고 있는 무기 계열이 전투 방식을 정한다: 검·방패 전사 · 도끼 바바리안 · 단검 도적 · 활 레인저 · 마법 무기 마법사.',
-      '퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 스킬은 같은 계열 무기를 들었을 때 쓴다.',
-      '창고·골드·은신처·상인은 직업 캐릭터와 같이 쓴다. 죽으면 들고 간 것을 잃는다.',
-      '왼쪽 빈 칸을 눌러 새 모험가를 만드세요.',
+      '모험가는 직업 없이 무기로 싸우는 캐릭터다. 3명까지 키울 수 있다.',
+      '스탯은 모두 8에서 시작하고, 레벨이 오를 때마다 받는 포인트를 「스탯 분배」에서 원하는 스탯에 나눈다 (스탯 하나 최대 25).',
+      '들고 있는 무기 계열이 전투 방식을 정한다: 검·방패 · 도끼 · 단검 · 활 · 마법 무기. 전투 중 무기를 바꾸면 방식도 바뀐다.',
+      '퍽·스킬은 던전에서 나오는 서적을 읽어서만 연다. 스킬은 같은 계열 무기를 들었을 때 쓴다 (기초 스킬은 어떤 무기로도).',
+      '창고·골드·은신처·상인은 모험가 모두가 같이 쓴다. 던전에서 죽으면 들고 간 것을 잃는다 (모험가는 남는다).',
+      '왼쪽 빈 칸을 눌러 첫 모험가를 만드세요.',
     ];
-    txt(ctx, '모험가 모드', H.x, H.y, (UI.compact ? 18 : 24) * s, T.goldHi, { bold: true, title: true, shadow: true });
+    txt(ctx, '모험가', H.x, H.y, (UI.compact ? 18 : 24) * s, T.goldHi, { bold: true, title: true, shadow: true });
     let y = H.y + (UI.compact ? 30 : 40 * s);
     for (const ln of lines) {
       for (const part of wrap(ctx, ln, H.w, 12 * s)) {
@@ -11548,7 +11549,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
       if (tabId === 'armor') {
         let insCnt = 0;
         for (const [sl, it] of Object.entries(info.workshop.equipment) as [keyof typeof info.workshop.equipment, Item | null][]) {
-          if (isSlotInsured(info.workshop.sinks, info.workshop.classId, sl, it)) insCnt++;
+          if (isSlotInsured(info.workshop.sinks, info.workshop.insureKey, sl, it)) insCnt++;
         }
         if (insCnt > 0) {
           tagText = `보험 ${insCnt}`;
@@ -22604,7 +22605,7 @@ function drawDuel(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
     txt(ctx, ln, D.card.x + 14, y, 12 * s, T.textSub);
     y += 18 * s;
   }
-  txt(ctx, fit(ctx, '지금 직업의 장비로 카드를 올린다', D.card.w - 24, 11 * s), D.card.x + 14, D.publish.y - 22 * s, 11 * s, T.textFaint);
+  txt(ctx, fit(ctx, '지금 모험가의 장비로 카드를 올린다', D.card.w - 24, 11 * s), D.card.x + 14, D.publish.y - 22 * s, 11 * s, T.textFaint);
   button(ctx, D.publish, info.published ? '카드 다시 올리기' : '결투 카드 올리기', { s, kind: info.published ? 'normal' : 'primary' });
   // 상대 목록
   DUEL_FILTERS.forEach((f, i) => chip(ctx, D.filters[i], DUEL_FILTER_LABEL[f], ui.duelFilter === f, { s }));
@@ -25915,8 +25916,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '직업 1(W) 또는 무기 스킬(E)로 「방패 각인」을 폭발시켜 보세요!',
-      demoLabel: '직업 스킬 (W)',
+      ready: '스킬 1(W) 또는 무기 스킬(E)로 「방패 각인」을 폭발시켜 보세요!',
+      demoLabel: '스킬 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 예시가 뜨면 그대로 막아보세요!',
@@ -25937,8 +25938,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '직업 1(W) 또는 무기 스킬(E)로 출혈·분노 폭주 연계를 써보세요!',
-      demoLabel: '직업 스킬 (W)',
+      ready: '스킬 1(W) 또는 무기 스킬(E)로 출혈·분노 폭주 연계를 써보세요!',
+      demoLabel: '스킬 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 예시가 뜨면 그대로 베어 끊으세요!',
@@ -25959,8 +25960,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '직업 1(W) 또는 무기 스킬(E)로 약점 표식·독 연계를 써보세요!',
-      demoLabel: '직업 스킬 (W)',
+      ready: '스킬 1(W) 또는 무기 스킬(E)로 약점 표식·독 연계를 써보세요!',
+      demoLabel: '스킬 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 붉은 공격 범위 바깥 단검 잔영을 노리세요!',
@@ -25981,8 +25982,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '직업 1(W) 또는 무기 스킬(E)을 눌러 원거리 스킬을 써보세요!',
-      demoLabel: '직업 스킬 (W)',
+      ready: '스킬 1(W) 또는 무기 스킬(E)을 눌러 원거리 스킬을 써보세요!',
+      demoLabel: '스킬 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 예시가 뜨면 표적을 쏴 맞히세요!',
@@ -26545,8 +26546,8 @@ interface LobbyStepCopy {
 const LOBBY_STEP_COPY: Record<LobbyTutorialStep, LobbyStepCopy> = {
   supply: {
     short: '보급',
-    title: '1/6 · 무료 기본 보급품 수령',
-    body: '첫 출정이나 던전 사망 직후에는 여기서 무료 기본 장비·물약을 받을 수 있습니다! 지금 눌러 챙기거나 [다음]으로 넘어가세요.',
+    title: '1/6 · 모험가 만들기 · 무료 기본 보급품',
+    body: '먼저 모험가를 만드세요 (이름과 처음 무기). 첫 출정이나 던전 사망 직후에는 여기서 무료 기본 장비·물약을 받을 수 있습니다!',
     demoLabel: '무료 보급품 수령!',
   },
   gear: {

@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 44d8e7a (v0.98). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7918줄
+# neon-context-03-main.txt · 코드 기준 커밋 c64b4f0 (v1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7994줄
 
 
-===== FILE: src/main.ts (7918줄) =====
+===== FILE: src/main.ts (7994줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -39,7 +39,7 @@ import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo
 import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminSetEnemyHp1, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
 import { drawAdminButton, drawAdminModal, hitAdminButton, hitAdminModal, type AdminUiContext } from './render/adminUi';
 import { STAT_KEYS, STAT_NAMES, type StatKey, type Stats } from './sim/stats';
-import { ADV_PORTRAITS, ADV_STARTER, advHeroOf, advLevel, advPointsLeft, advStatRoom, allocate, cleanAdvName, isSpell, newAdventurer, readBook, type AdventurerSave } from './adventurer';
+import { ADV_FAMILY_CHOICES, ADV_PORTRAITS, advStarterKit, cleanAdvHero, advHeroOf, advLevel, advPointsLeft, advStatRoom, allocate, cleanAdvName, isSpell, newAdventurer, readBook, type AdventurerSave } from './adventurer';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
@@ -50,7 +50,7 @@ import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
 import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
-import { askConfirm, askText, isAsking, showNotice } from './ui/prompt';
+import { askChoice, askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
 import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, drawDefeatFx, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, parryWidgetGeom, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type DefeatFx, type FxView, type Popup } from './render/combat';
 import { drawGoblinShop, hitGoblinShop, openGoblinShop } from './render/goblinShop';
@@ -124,7 +124,7 @@ import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissi
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { CampBonus, Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { AdvHero, CampBonus, Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -354,6 +354,8 @@ function workshopInfo(now: number): WorkshopInfo {
   return {
     gold: profile.gold,
     classId: state.hero.classId,
+    insureKey: insureKey(),
+    charName: charName(),
     equipment: state.equipment,
     stash: accessibleContainer(state)?.items ?? profile.stash,
     stashFree: stashFree(),
@@ -394,7 +396,7 @@ function doReroll(entry: RerollEntry): void {
   it.rerollCount = rerollCountOf(it) + 1;
   profile = { ...profile, gold: profile.gold - cost };
   if (entry.source === 'equip' && entry.slot !== undefined) {
-    goldSinks = refreshInsuredAfterReroll(goldSinks, state.hero.classId, entry.slot, it, prevFp);
+    goldSinks = refreshInsuredAfterReroll(goldSinks, insureKey(), entry.slot, it, prevFp);
     saveGoldSinks(goldSinks);
     recomputeHero(state);
   }
@@ -432,9 +434,9 @@ function doBuyBlessing(id: BlessingId): void {
 
 function doInsureSlot(slot: EquipSlot): void {
   if (account === null) return promptGuestLogin('출정 장비 보험은 Google 로그인 후 이용할 수 있습니다.');
-  if (state.hero.adv !== undefined) return void toast('모험가는 아직 출정 보험을 들 수 없다', 'info');
+  if (needAdventurer()) return;
   const it = state.equipment[slot];
-  const cls = state.hero.classId;
+  const cls = insureKey();
   if (!isInsurableSlot(slot, it)) {
     toast('장착된 무기·방어구·장신구만 보험에 가입할 수 있다', 'info');
     return;
@@ -466,8 +468,8 @@ function doInsureSlot(slot: EquipSlot): void {
 
 function doInsureAll(): void {
   if (account === null) return promptGuestLogin('출정 장비 보험은 Google 로그인 후 이용할 수 있습니다.');
-  if (state.hero.adv !== undefined) return void toast('모험가는 아직 출정 보험을 들 수 없다', 'info');
-  const cls = state.hero.classId;
+  if (needAdventurer()) return;
+  const cls = insureKey();
   const targets: { slot: EquipSlot; item: Item; cost: number }[] = [];
   for (const sl of EQUIP_SLOTS) {
     const it = state.equipment[sl];
@@ -690,9 +692,12 @@ let runXp: RunXpView | null = null;
 
 function createLobbyState(classId: ClassId): GameState {
   seed = fixedSeed || Date.now() >>> 0;
-  // 모험가를 골라 두었으면 그 모험가로 (칸이 비었으면 직업 캐릭터로)
+  // v1.0: 캐릭터는 모험가뿐. 고른 칸이 비었으면 첫 모험가로, 하나도 없으면 빈 자리(만들기 전) 영웅
+  if (advSel === null || adventurerAt(profile, advSel) === null) {
+    const first = adventurersOf(profile).findIndex((a) => a !== null);
+    advSel = first >= 0 ? first : null;
+  }
   const adv = advSel !== null ? adventurerAt(profile, advSel) : null;
-  if (adv === null) advSel = null;
   const st = createGame({
     seed,
     classId,
@@ -923,7 +928,7 @@ function doForgeEnhance(itemId: number): void {
   if (ok) {
     it.enhance = step.nextLevel;
     if (found.equipSlot !== null) {
-      goldSinks = refreshInsuredAfterReroll(goldSinks, state.hero.classId, found.equipSlot, it, prevFp);
+      goldSinks = refreshInsuredAfterReroll(goldSinks, insureKey(), found.equipSlot, it, prevFp);
       saveGoldSinks(goldSinks);
       recomputeHero(state);
     }
@@ -971,7 +976,7 @@ function doForgeInfuse(itemId: number, infId: InfusionId): void {
   profile = { ...profile, gold: profile.gold - def.gold };
   it.infusion = infId;
   if (found.equipSlot !== null) {
-    goldSinks = refreshInsuredAfterReroll(goldSinks, state.hero.classId, found.equipSlot, it, prevFp);
+    goldSinks = refreshInsuredAfterReroll(goldSinks, insureKey(), found.equipSlot, it, prevFp);
     saveGoldSinks(goldSinks);
     recomputeHero(state);
   }
@@ -1171,7 +1176,7 @@ function switchClass(classId: ClassId): void {
 // ---- 모험가 (v0.96) ---------------------------------------------------------------
 
 /** 직업 탭 왼쪽 목록 */
-let classListMode: 'class' | 'adv' = advSel !== null ? 'adv' : 'class';
+let classListMode: 'class' | 'adv' = 'adv';
 /** 확정 전 스탯 배분 */
 let advDraft: Partial<Stats> | null = null;
 /** 해금 목록 쪽 */
@@ -1209,26 +1214,66 @@ function pickAdventurer(slot: number): void {
   openLobby(profile.lastClass, 'class');
 }
 
+/** 모험가 만들기 창이 떠 있는 동안 다시 열지 않는다 */
+let creatingAdv = false;
+
+/** 모험가 만들기: 이름 → 처음 무기 계열 (v1.0) */
 function createAdventurer(slot: number): void {
-  void askText({ title: `모험가 ${slot + 1}번 칸: 이름을 지어 주세요 (2~12자)`, placeholder: '이름', maxLength: 12 }).then((v) => {
-    const name = cleanAdvName(v);
-    if (v === null) return;
-    if (name.length < 2) return void toast('이름은 2자 이상이어야 한다', 'err');
-    if (!isLobby() || adventurerAt(profile, slot) !== null) return;
-    // 처음 장비: 숏소드(단검 계열) · 천 옷 (아이템 번호는 로비에 들어갈 때 새로 붙는다)
-    const loadout: Partial<Record<EquipSlot, Item>> = {};
-    for (const [sl, base] of Object.entries(ADV_STARTER.equip) as [EquipSlot, string][]) loadout[sl] = { id: 0, baseId: base, rarity: 'plain', options: [], unique: null };
-    const id = `a${Date.now().toString(36)}${slot}`;
-    saveLobby();
-    profile = withAdventurer(profile, slot, { ...newAdventurer(id, name, slot % ADV_PORTRAITS, loadout), supplyReady: true });
-    saveProfile(profile);
-    advSel = slot;
-    advDraft = null;
-    advPage = 0;
-    openLobby(profile.lastClass, 'class');
-    toast(`모험가 「${name}」이(가) 합류했다 · 홈에서 기본 보급(회복 물약)을 받을 수 있다`, 'ok');
-    haptic('ok');
-  });
+  if (creatingAdv) return;
+  creatingAdv = true;
+  void (async () => {
+    try {
+      const v = await askText({ title: `모험가 ${slot + 1}번 칸: 이름을 지어 주세요 (2~12자)`, placeholder: '이름', maxLength: 12 });
+      const name = cleanAdvName(v);
+      if (v === null) return;
+      if (name.length < 2) return void toast('이름은 2자 이상이어야 한다', 'err');
+      const pick = await askChoice({
+        title: `「${name}」의 처음 무기`,
+        lines: ['고른 무기를 들고 시작한다. 전투 방식은 지금 든 무기 계열로 정해지고, 다른 무기를 구해 언제든 바꿀 수 있다.'],
+        choices: ADV_FAMILY_CHOICES.map((c) => ({ label: c.label, sub: c.sub })),
+        cancel: '그만두기',
+      });
+      if (pick === null) return;
+      const family = ADV_FAMILY_CHOICES[pick]?.family ?? 'rogue';
+      if (!isLobby() || adventurerAt(profile, slot) !== null) return;
+      // 처음 장비: 고른 계열 무기 · 천 옷 (아이템 번호는 로비에 들어갈 때 새로 붙는다)
+      const loadout: Partial<Record<EquipSlot, Item>> = {};
+      for (const [sl, base] of Object.entries(advStarterKit(family).equip) as [EquipSlot, string][]) loadout[sl] = { id: 0, baseId: base, rarity: 'plain', options: [], unique: null };
+      const id = `a${Date.now().toString(36)}${slot}`;
+      saveLobby();
+      profile = withAdventurer(profile, slot, { ...newAdventurer(id, name, slot % ADV_PORTRAITS, loadout, family), supplyReady: true });
+      saveProfile(profile);
+      advSel = slot;
+      advDraft = null;
+      advPage = 0;
+      openLobby(profile.lastClass, lobbyTab === 'home' ? 'home' : 'class');
+      toast(`모험가 「${name}」이(가) 합류했다 · 홈에서 기본 보급(회복 물약)을 받을 수 있다`, 'ok');
+      haptic('ok');
+    } finally {
+      creatingAdv = false;
+    }
+  })();
+}
+
+/** 모험가가 없으면 만들기를 띄우고 true (출정·훈련·파티·결투·장비 앞에서 부른다) */
+function needAdventurer(): boolean {
+  if (currentAdv() !== null) return false;
+  const list = adventurersOf(profile);
+  const first = list.findIndex((a) => a !== null);
+  if (first >= 0) {
+    // 모험가는 있는데 고르지 않은 상태: 첫 모험가로
+    pickAdventurer(first);
+    return true;
+  }
+  toast('먼저 모험가를 만들어 주세요', 'info');
+  createAdventurer(Math.max(0, list.findIndex((a) => a === null)));
+  return true;
+}
+
+/** 출정 보험 주인 (모험가마다 따로) */
+function insureKey(): string {
+  const a = currentAdv();
+  return a !== null ? `adv:${a.id}` : state.hero.classId;
 }
 
 function deleteAdventurer(): void {
@@ -1550,6 +1595,7 @@ function normalDungeonGearError(): string | null {
 
 /** paid: 나이트메어 입장비 확인을 이미 받았다 */
 function startRun(paid = false): void {
+  if (isLobby() && currentAdv() === null) return void needAdventurer();
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   if (!isLobby()) return;
   if (maintenanceOn()) {
@@ -1598,7 +1644,7 @@ function startRun(paid = false): void {
   resetCombatUiState();
   setCamp(state, effectiveCampOf(profile));
   const usedBless = goldSinks.activeBlessing;
-  goldSinks = commitRunGoldSinks(goldSinks, state.hero.adv !== undefined ? null : state.hero.classId, state.equipment);
+  goldSinks = commitRunGoldSinks(goldSinks, insureKey(), state.equipment);
   saveGoldSinks(goldSinks);
   saveLobby();
   enterDungeon(state, settings.difficulty, settings.dungeonTheme);
@@ -3869,7 +3915,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     chat: homeChat(),
     news: homeNews(),
     level: levelOf(charXpNow()),
-    charName: state.hero.adv !== undefined ? `${state.hero.adv.name} (모험가)` : undefined,
+    charName: state.hero.adv !== undefined ? state.hero.adv.name : '모험가 없음 (만들어 주세요)',
     advPortrait: state.hero.adv?.portrait,
     difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
@@ -3882,7 +3928,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     hideoutLine: hideoutLine(),
     canClaimSupply: charCanClaimSupply(),
     ...(() => {
-      const ws = goldWorkshopSummary(goldSinks, h.classId, state.equipment);
+      const ws = goldWorkshopSummary(goldSinks, insureKey(), state.equipment);
       return { workshopNote: ws.text, workshopActive: ws.active };
     })(),
   };
@@ -3923,10 +3969,12 @@ function partyView(): HomeInfo['party'] {
 /** 로비 무료 기본 보급품 수령 (최초 시작 · 던전 사망 후 1회) */
 function claimStarterSupply(): void {
   if (!isLobby()) return;
+  if (needAdventurer()) return;
   const cls = state.hero.classId;
   const adv = currentAdv();
   if (!charCanClaimSupply()) return void toast('이미 보급품을 받았다 (사망 후 다시 받을 수 있다)', 'info');
-  const res = grantStarterSupplies(state, adv !== null ? { starter: ADV_STARTER.equip, supplies: ADV_STARTER.supplies } : undefined);
+  const kit = adv !== null ? advStarterKit(adv.family) : null;
+  const res = grantStarterSupplies(state, kit !== null ? { starter: kit.equip, supplies: kit.supplies } : undefined);
   const stash = accessibleContainer(state);
   if (stash !== undefined) for (const it of stash.items) inv.revealed.add(it.id);
   if (adv !== null && state.hero.adv !== undefined) {
@@ -4051,6 +4099,7 @@ function selectDifficulty(d: Difficulty): void {
 
 function openSortieModal(soloOverride = false): void {
   if (!isLobby()) return;
+  if (needAdventurer()) return;
   if (maintenanceOn()) {
     toast('점검 중에는 던전에 들어갈 수 없다', 'err');
     return;
@@ -4071,7 +4120,7 @@ function sortieModalInfo(now: number): SortieModalInfo {
   const partyReady = solo ? 0 : pv.members.filter((m) => !m.leader && m.ready && m.linked).length;
   const partyLinking = solo ? 0 : pv.members.filter((m) => !m.leader && m.ready && !m.linked).length;
   const partyTotal = solo ? 1 : pv.members.length;
-  const ws = goldWorkshopSummary(goldSinks, state.hero.classId, state.equipment);
+  const ws = goldWorkshopSummary(goldSinks, insureKey(), state.equipment);
   const bowErr = rangerBowEntryError();
   const gearErr = settings.difficulty === 'normal' ? normalDungeonGearError() : null;
   const goldErr = settings.difficulty === 'nightmare' && profile.gold < NIGHTMARE_FEE ? `나이트메어 입장비 ${NIGHTMARE_FEE}G가 부족하다` : null;
@@ -4301,6 +4350,11 @@ function resetClass(): void {
 
 /** 로비 탭 바꾸기 (거래 탭은 매물을, 결투장은 상대를 새로 불러온다) */
 function setLobbyTab(tab: LobbyTab): void {
+  // 장비를 낄 모험가가 없으면 먼저 만든다 (빈 자리 영웅에 장비가 묶이지 않게)
+  if (tab === 'gear' && isLobby() && currentAdv() === null) {
+    needAdventurer();
+    return;
+  }
   if (tab !== lobbyTab) tabChangedAt = performance.now();
   lobbyTab = tab;
   closeStatAlloc();
@@ -6797,14 +6851,24 @@ function onSocialDown(x: number, y: number): void {
 /** 결투 시작: 로비 상태는 맡겨 두고, 상대 고스트와 거리 1에서 바로 붙는다 */
 function startDuel(card: DuelCard): void {
   if (!isLobby() || duelCtx !== null) return;
-  if (state.hero.adv !== undefined) return void toast('모험가는 아직 결투장에 나갈 수 없다 · 직업 캐릭터로 바꿔 주세요', 'info');
+  if (needAdventurer()) return;
   closeGoldWorkshop();
   saveLobby();
   const lobby = state;
   const classId = state.hero.classId;
   if (!duelPublished) void publishCard(true);
   // 결투장은 공정하게: 은신처·훈련 보너스는 빼고 직업 스킬·퍽만 가져간다
-  state = createDuel({ seed: Date.now() >>> 0 || 1, classId, loadout: profile.loadouts[classId] ?? null, rival: rivalDef(card), perks: classPerks(profile, classId), classSkills: classSkillsOf(profile, classId) });
+  const advD = currentAdv();
+  const advSlotD = state.hero.adv?.slot;
+  state = createDuel({
+    seed: Date.now() >>> 0 || 1,
+    classId,
+    loadout: advD !== null ? advD.loadout : (profile.loadouts[classId] ?? null),
+    rival: rivalDef(card),
+    perks: advD !== null ? advD.perks : classPerks(profile, classId),
+    classSkills: advD !== null ? [] : classSkillsOf(profile, classId),
+    adventurer: advD !== null && advSlotD !== undefined ? advHeroOf(advD, advSlotD) : undefined,
+  });
   duelCtx = { card, lobby, result: null, startedAt: performance.now() };
   placeChatInput(null, '', sendChat);
   inputLog = [];
@@ -6856,9 +6920,17 @@ function finishDuel(): void {
 }
 
 /** 로비 훈련장(허수아비) 시작: 피해 0 · 실시간 딜 체크 · 4종 패턴 & 그로기 연습 */
+/** 모험가 없이 들어가는 첫 훈련장 (온보딩): 검을 든 견습 모험가 */
+const TRAINEE: AdvHero = { slot: 0, name: '견습 모험가', portrait: 0, base: { agi: 10, det: 8, dex: 10, str: 12, int: 8, vit: 12, wil: 8 }, skills: ['advStrike', 'advFirstAid'], spells: [] };
+const TRAINEE_LOADOUT: Partial<Record<EquipSlot, Item>> = {
+  main: { id: 0, baseId: 'longsword', rarity: 'plain', options: [], unique: null },
+  chest: { id: 0, baseId: 'robe', rarity: 'plain', options: [], unique: null },
+};
+
 function startTraining(onboarding = false): void {
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   if (!isLobby() || duelCtx !== null || trainingCtx !== null) return;
+  if (!onboarding && needAdventurer()) return;
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
     toast(bowErr, 'err');
@@ -6874,10 +6946,10 @@ function startTraining(onboarding = false): void {
   state = createTraining({
     seed: Date.now() >>> 0 || 1,
     classId,
-    adventurer: advT !== null && advSlotT !== undefined ? advHeroOf(advT, advSlotT) : undefined,
-    loadout: advT !== null ? advT.loadout : (profile.loadouts[classId] ?? null),
-    perks: advT !== null ? advT.perks : classPerks(profile, classId),
-    classSkills: advT !== null ? [] : classSkillsOf(profile, classId),
+    adventurer: advT !== null && advSlotT !== undefined ? advHeroOf(advT, advSlotT) : TRAINEE,
+    loadout: advT !== null ? advT.loadout : TRAINEE_LOADOUT,
+    perks: advT !== null ? advT.perks : [],
+    classSkills: [],
     camp: campBonusOf(profile.hideout, profile.trainXp),
   });
   trainingCtx = { lobby, stats: createTrainingStats(performance.now()), onboarding };
@@ -7118,7 +7190,7 @@ function partyName(uid: string): string {
 function startPartyRun(paid = false): void {
   const p = social.party;
   if (!isLobby() || p === null || account === null || link === null) return startRun();
-  if (state.hero.adv !== undefined) return void toast('모험가는 아직 파티로 들어갈 수 없다 · 혼자 출정하거나 직업 캐릭터로 바꿔 주세요', 'info');
+  if (needAdventurer()) return;
   if (host !== null) {
     toast('파티원을 기다리는 중…', 'info');
     return;
@@ -7191,9 +7263,11 @@ function pumpHostPrep(now: number): void {
   initParty(state, account.uid, account.name);
   for (const [uid, j] of joins) {
     const classId = PLAYABLE_CLASSES.includes(j.classId) ? j.classId : 'warrior';
-    // 파티원이 보낸 퍽은 그 직업 것만, 최대 4개 (레벨은 그 기기를 믿는다)
-    const perks = validPerks(classId, 20, Array.isArray(j.perks) ? j.perks.slice(0, 4) : []);
-    const classSkills = cleanClassSkills(classId, Array.isArray(j.skills) ? j.skills.slice(0, 8) : []);
+    // 모험가(v1.0): 퍽은 아무 직업 것이나 최대 4개 · 스탯·스킬은 cleanAdvHero가 범위를 지킨다 (레벨은 그 기기를 믿는다)
+    const adv = cleanAdvHero(j.adv);
+    const rawPerks = Array.isArray(j.perks) ? j.perks.slice(0, 4) : [];
+    const perks = adv !== null ? rawPerks.filter((id, i) => typeof id === 'string' && perkDef(id) !== undefined && rawPerks.indexOf(id) === i) : validPerks(classId, 20, rawPerks);
+    const classSkills = adv !== null ? [] : cleanClassSkills(classId, Array.isArray(j.skills) ? j.skills.slice(0, 8) : []);
     const slot = addMember(state, {
       uid,
       name: String(j.name).slice(0, 24),
@@ -7201,6 +7275,7 @@ function pumpHostPrep(now: number): void {
       perks,
       classSkills,
       camp: cleanCamp(j.camp),
+      adv: adv ?? undefined,
       loadout: cleanLoadout(j.loadout),
       bag: cleanItemList(j.bag, 80),
       pocket: cleanItemList(j.pocket, 10),
@@ -7597,9 +7672,9 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     toast('방장과 게임 버전이 달라 함께 들어가지 못했다 · 둘 다 새로고침해 주세요', 'err');
     return no('게임 버전이 다르다 (새로고침 필요)');
   }
-  if (state.hero.adv !== undefined) {
-    toast('모험가는 아직 파티로 들어갈 수 없다 · 직업 캐릭터로 바꿔 준비해 주세요', 'err');
-    return no('모험가는 아직 파티 불가');
+  if (currentAdv() === null) {
+    toast('파티로 들어가려면 먼저 모험가를 만들어 주세요', 'err');
+    return no('모험가가 없다');
   }
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
@@ -7621,7 +7696,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   setCamp(state, effectiveCampOf(profile));
   const preGoldSinks = goldSinks;
   const usedBless = goldSinks.activeBlessing;
-  goldSinks = commitRunGoldSinks(goldSinks, state.hero.adv !== undefined ? null : state.hero.classId, state.equipment);
+  goldSinks = commitRunGoldSinks(goldSinks, insureKey(), state.equipment);
   saveGoldSinks(goldSinks);
   saveLobby();
   const preRun = profile;
@@ -7645,6 +7720,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     loadout,
     bag: state.bag.map((e) => e.item),
     pocket: state.pocket.map((e) => e.item),
+    adv: state.hero.adv,
   };
   guest = { run, stage: 'joining', leader: p.leader, preRun, preGoldSinks, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastDir: null, lastMsgAt: performance.now() };
   profile = onEnter(profile, state);

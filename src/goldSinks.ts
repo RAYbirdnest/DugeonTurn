@@ -3,13 +3,12 @@
 // ② 출정 장비 보험: 부위별·일괄 가입(1판 유효), 던전 사망 시 가입 장비 각각 50% 확률로 창고 귀환
 // ③ 출정 1판 축복·연마: 축복 출정 후 4판 재충전 (5판당 1회 = 10판 중 2판 가능)
 // ④ 암시장 미확인 보급 상자 3종: 상자별 최대 3개 · 10분당 +1 자동 입고 · 등급별 단계적 빛줄기 개봉
-import type { ClassId } from './sim/data';
 import { isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, enhanceLevelOf, forgeCategoryOfSlot, infusionOf, isForgeCraftBase, isInfusionId } from './sim/forge';
 import { clampOption, isPlayableBase, ITEM_BASES, makeArtifactItem, OPTION_NAME, rollItemOf, type LootCtx } from './sim/items';
 import { jewelSetOfBase } from './sim/sets';
 import type { CampBonus, EquipSlot, Item, ItemOption, OptionKey, Rarity } from './sim/types';
-import { reportSaveFail } from './profile';
+import { reportSaveFail, WIPE_GEN } from './profile';
 
 const STORAGE_KEY = 'dungeonturn.goldSinks.v1';
 
@@ -81,14 +80,17 @@ export function itemFingerprint(item: Item): string {
   return `${item.baseId}|${item.rarity}|${item.name ?? ''}|${item.artifactId ?? ''}|${opts}|${uq}|${item.rerollCount ?? 0}|${enhanceLevelOf(item)}|${item.infusion ?? ''}`;
 }
 
-export function isSlotInsured(gs: GoldSinksState, classId: ClassId, slot: EquipSlot, item: Item | null): boolean {
+/** 보험 주인: 모험가는 'adv:<모험가 id>' (옛 직업 캐릭터는 직업 id) */
+export type InsureKey = string;
+
+export function isSlotInsured(gs: GoldSinksState, classId: InsureKey, slot: EquipSlot, item: Item | null): boolean {
   if (!isInsurableSlot(slot, item)) return false;
   const entry = gs.insuredByClass[classId]?.[slot];
   return entry !== undefined && entry.fp === itemFingerprint(item);
 }
 
 /** 장착 중인 보험 장비의 옵션을 재감정했을 때 보험 지문을 최신 옵션으로 갱신한다 */
-export function refreshInsuredAfterReroll(gs: GoldSinksState, classId: ClassId, slot: EquipSlot, updated: Item, prevFp: string): GoldSinksState {
+export function refreshInsuredAfterReroll(gs: GoldSinksState, classId: InsureKey, slot: EquipSlot, updated: Item, prevFp: string): GoldSinksState {
   const clsIns = gs.insuredByClass[classId];
   const cur = clsIns?.[slot];
   if (cur === undefined || cur.fp !== prevFp) return gs;
@@ -176,8 +178,8 @@ export function applyBlessingToCamp(base: CampBonus, blessing: BlessingId | null
 }
 
 /** 출정 시점 확정: 실제 착용 중인 보험 장비 스냅샷 + 1판 축복 소모 및 4판 재충전 쿨타임 적용 */
-/** classId가 null이면(모험가) 보험은 건드리지 않는다 (직업 캐릭터의 보험을 쓰거나 지우지 않게) */
-export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId | null, equipment: Record<EquipSlot, Item | null>): GoldSinksState {
+/** classId가 null이면 보험은 건드리지 않는다 */
+export function commitRunGoldSinks(gs: GoldSinksState, classId: InsureKey | null, equipment: Record<EquipSlot, Item | null>): GoldSinksState {
   const clsIns = classId === null ? undefined : gs.insuredByClass[classId];
   const inRunInsurance: Item[] = [];
   if (clsIns !== undefined) {
@@ -383,7 +385,9 @@ export function rollCrateItem(tier: CrateTier, nextItemId: number): { item: Item
 // ---- 상태 보관 및 정제 ----------------------------------------------------------
 
 export interface GoldSinksState {
-  insuredByClass: Partial<Record<ClassId, Partial<Record<EquipSlot, InsuredEntry>>>>;
+  /** 전체 초기화 번호 (profile WIPE_GEN과 같아야 유효) */
+  wipe?: number;
+  insuredByClass: Partial<Record<InsureKey, Partial<Record<EquipSlot, InsuredEntry>>>>;
   inRunInsurance: Item[];
   /** 로비에서 미리 구매해 둔 다음 출정 1판 축복 */
   activeBlessing: BlessingId | null;
@@ -396,6 +400,7 @@ export interface GoldSinksState {
 
 export function emptyGoldSinks(): GoldSinksState {
   return {
+    wipe: WIPE_GEN,
     insuredByClass: {},
     inRunInsurance: [],
     activeBlessing: null,
@@ -454,10 +459,13 @@ export function cleanGoldSinks(raw: unknown): GoldSinksState {
   const base = emptyGoldSinks();
   if (typeof raw !== 'object' || raw === null) return base;
   const r = raw as Record<string, unknown>;
+  // 전체 초기화 이전 기록(보험에 맡긴 장비 포함)은 버린다
+  if (r.wipe !== WIPE_GEN) return base;
 
   if (typeof r.insuredByClass === 'object' && r.insuredByClass !== null) {
     const byClass: GoldSinksState['insuredByClass'] = {};
-    for (const cls of ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'] as const) {
+    const keys = Object.keys(r.insuredByClass as Record<string, unknown>).filter((k) => /^(warrior|barbarian|rogue|ranger|mage|adv:[A-Za-z0-9]{1,24})$/.test(k)).slice(0, 8);
+    for (const cls of keys) {
       const cRaw = (r.insuredByClass as Record<string, unknown>)[cls];
       if (typeof cRaw !== 'object' || cRaw === null) continue;
       const slots: Partial<Record<EquipSlot, InsuredEntry>> = {};
@@ -517,7 +525,7 @@ export function saveGoldSinks(gs: GoldSinksState): void {
 }
 
 /** 홈 화면 골드 공방 버튼의 요약 배지 문자열 */
-export function goldWorkshopSummary(gs: GoldSinksState, classId: ClassId, equipment: Record<EquipSlot, Item | null>): { text: string; active: boolean } {
+export function goldWorkshopSummary(gs: GoldSinksState, classId: InsureKey, equipment: Record<EquipSlot, Item | null>): { text: string; active: boolean } {
   let insCnt = 0;
   for (const [sl, it] of Object.entries(equipment) as [EquipSlot, Item | null][]) {
     if (isSlotInsured(gs, classId, sl, it)) insCnt++;

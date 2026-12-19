@@ -34,7 +34,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import type { DuelCard } from '../duel';
-import { cleanLoadout } from '../profile';
+import { cleanLoadout, WIPE_GEN } from '../profile';
 import { PLAYABLE_CLASSES, type ClassId } from '../sim/data';
 import type { EquipSlot, Item } from '../sim/types';
 
@@ -483,7 +483,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
       const u = user();
       try {
         await updateDoc(doc(db, 'players', u.uid), {
-          duel: { classId: card.classId, loadout: card.loadout, rating: card.rating, wins: card.wins, losses: card.losses },
+          duel: { classId: card.classId, loadout: card.loadout, rating: card.rating, wins: card.wins, losses: card.losses, wipe: WIPE_GEN },
           duelAt: serverTimestamp(),
         });
       } catch (e) {
@@ -501,6 +501,8 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
           const x = d.data();
           const duel = x.duel as Record<string, unknown> | undefined;
           if (typeof duel !== 'object' || duel === null) return;
+          // 전체 초기화 이전 결투 카드는 상대로 나오지 않는다
+          if (duel.wipe !== WIPE_GEN) return;
           const classId = PLAYABLE_CLASSES.includes(duel.classId as ClassId) ? (duel.classId as ClassId) : null;
           if (classId === null) return;
           const n = (v: unknown, f: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : f);

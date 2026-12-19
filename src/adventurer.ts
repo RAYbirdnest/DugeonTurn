@@ -1,9 +1,9 @@
-// 모험가 모드 저장 데이터 (v0.96).
-// 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 직업 캐릭터와 같이 쓰고,
+// 모험가 저장 데이터 (v0.96, v1.0부터 유일한 캐릭터).
+// 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 모험가 모두가 같이 쓰고,
 // 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
 // 스탯은 모두 8에서 시작하고, 레벨마다 받는 포인트로 나눈다 (스탯 하나 최대 25: 모든 스탯을 높일 수는 없다).
 // 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
-import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, SCROLLBOOK_SLOTS, SKILLS, type SkillId } from './sim/data';
+import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, CLASSES, PLAYABLE_CLASSES, SCROLLBOOK_SLOTS, SKILLS, type ClassId, type SkillId } from './sim/data';
 import { bookOf } from './sim/books';
 import { levelOf, perkDef, perkSlots } from './sim/perks';
 import { STAT_NAMES, type StatKey, type Stats } from './sim/stats';
@@ -11,11 +11,26 @@ import type { AdvHero, EquipSlot, Item } from './sim/types';
 
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
-/** 처음 만들 때 주는 장비와 보급 (사망 뒤 다시 받는 기본 보급도 같다) */
+/** 처음 만들 때 주는 장비와 보급 (사망 뒤 다시 받는 기본 보급도 같다). 무기는 처음 고른 계열 (advStarterKit) */
 export const ADV_STARTER: { equip: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> } = {
   equip: { main: 'shortsword', chest: 'robe', legs: 'clothPants', feet: 'clothShoes' },
   supplies: { potion: 2 },
 };
+
+/** 처음 무기 계열 고르기 순서와 이름 (v1.0) */
+export const ADV_FAMILY_CHOICES: readonly { family: ClassId; label: string; sub: string }[] = [
+  { family: 'warrior', label: '검', sub: '롱소드 · 막고 버티는 방식 (전사)' },
+  { family: 'barbarian', label: '도끼', sub: '그레이트액스 · 묵직한 일격 (바바리안)' },
+  { family: 'rogue', label: '단검', sub: '단검 · 빠른 연타와 독 (도적)' },
+  { family: 'ranger', label: '활', sub: '숏보우 · 거리를 두고 쏘기 (레인저)' },
+  { family: 'mage', label: '마법 무기', sub: '지팡이 · 별자리 주문 (마법사)' },
+];
+
+/** 처음 무기 계열에 맞춘 기본 장비 (무기 하나 + 천 옷) */
+export function advStarterKit(family: ClassId): { equip: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> } {
+  const main = CLASSES[family].starter.main ?? ADV_STARTER.equip.main;
+  return { equip: { ...ADV_STARTER.equip, main }, supplies: ADV_STARTER.supplies };
+}
 
 /** 모험가 초상화 종류 (그림이 오기 전에는 무기 계열 직업 초상화로 그린다) */
 export const ADV_PORTRAITS = 4;
@@ -41,6 +56,8 @@ export interface AdventurerSave {
   loadout: Partial<Record<EquipSlot, Item>>;
   /** 기본 보급을 받을 수 있나 (처음 · 사망 뒤) */
   supplyReady: boolean;
+  /** 처음 고른 무기 계열 (기본 보급 무기, v1.0) */
+  family: ClassId;
 }
 
 /** 모험가 칸 3개 (빈 칸은 null) */
@@ -116,7 +133,7 @@ export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
 }
 
 /** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
-export function newAdventurer(id: string, name: string, portrait: number, loadout: Partial<Record<EquipSlot, Item>>): AdventurerSave {
+export function newAdventurer(id: string, name: string, portrait: number, loadout: Partial<Record<EquipSlot, Item>>, family: ClassId = 'rogue'): AdventurerSave {
   return {
     id,
     name: cleanAdvName(name) || '이름 없는 모험가',
@@ -130,6 +147,7 @@ export function newAdventurer(id: string, name: string, portrait: number, loadou
     spells: [],
     loadout,
     supplyReady: false,
+    family,
   };
 }
 
@@ -181,6 +199,7 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
       spells: skillList(v.spells),
       loadout: cleanLoadout(v.loadout),
       supplyReady: v.supplyReady === true,
+      family: PLAYABLE_CLASSES.includes(v.family as ClassId) ? (v.family as ClassId) : 'rogue',
     };
     // 배분이 레벨 포인트를 넘으면(저장본 손상) 처음부터 다시 나누게 한다
     if (advPointsUsed(a) > advPoints(advLevel(a))) a = { ...a, alloc: zeroStats() };
@@ -193,3 +212,27 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
 export function statName(k: StatKey): string {
   return STAT_NAMES[k];
 }
+
+/** 파티원이 보낸 모험가 정보 검사 (v1.0, 방장에서). 스탯 8~25 · 배분 합 Lv 최대 포인트 이하 · 스킬 칸 수 */
+export function cleanAdvHero(raw: unknown): AdvHero | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const v = raw as Record<string, unknown>;
+  const rb = (typeof v.base === 'object' && v.base !== null ? v.base : {}) as Record<string, unknown>;
+  const base = zeroStats();
+  let used = 0;
+  for (const k of STAT_KEYS) {
+    const n = rb[k];
+    base[k] = typeof n === 'number' && Number.isFinite(n) ? Math.max(ADV_BASE_STAT, Math.min(ADV_STAT_MAX, Math.floor(n))) : ADV_BASE_STAT;
+    used += base[k] - ADV_BASE_STAT;
+  }
+  if (used > advPoints(MAX_ADV_LEVEL)) for (const k of STAT_KEYS) base[k] = ADV_BASE_STAT;
+  const list = (x: unknown): SkillId[] => (Array.isArray(x) ? x.filter((s): s is SkillId => typeof s === 'string' && Object.prototype.hasOwnProperty.call(SKILLS, s)) : []);
+  const skills = uniq(list(v.skills).filter((id) => !isSpell(id))).slice(0, ADV_SKILL_SLOTS);
+  const spells = uniq(list(v.spells).filter((id) => isSpell(id))).slice(0, SCROLLBOOK_SLOTS);
+  const slot = typeof v.slot === 'number' && Number.isInteger(v.slot) && v.slot >= 0 && v.slot < ADV_SLOTS ? v.slot : 0;
+  const portrait = typeof v.portrait === 'number' && Number.isFinite(v.portrait) ? Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(v.portrait))) : 0;
+  return { slot, portrait, name: cleanAdvName(v.name) || '모험가', base, skills, spells };
+}
+
+/** 모험가 최고 레벨 (배분 포인트 상한 계산용) */
+const MAX_ADV_LEVEL = 20;
