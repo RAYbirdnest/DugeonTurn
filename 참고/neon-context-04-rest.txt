@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 d11da01 (v1.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 7495줄
+# neon-context-04-rest.txt · 코드 기준 커밋 58a4411 (v1.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 7514줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -2604,7 +2604,7 @@ export function addTrainXpTo(total: Partial<Record<TrainKey, number>>, run: Part
 }
 
 
-===== FILE: src/judge.ts (80줄) =====
+===== FILE: src/judge.ts (84줄) =====
 // 스킬체크 판정 (클라이언트 전용). 로컬 시계로 오차를 재고 등급만 sim에 보낸다.
 import { MULTI_BEAT_GAP_TICKS, TICK_MS } from './sim/constants';
 import type { Grade } from './sim/data';
@@ -2627,15 +2627,19 @@ export const BEAT_EARLY_IGNORE_MS = 240;
  * 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
  * bonusMs: 장비의 유니크 옵션 "판정 여유 +ms" (Perfect에는 절반만)
  */
-export function windowsFor(c: Check, bonusMs = 0): Windows {
-  if (c.type === 'support') return { perfect: 45 + (bonusMs >> 1), great: 90 + bonusMs, good: 140 + bonusMs, bad: 195 + bonusMs };
-  const d = c.difficulty;
-  return {
-    perfect: Math.max(30, 44 - Math.floor((d * 14) / 100)) + (bonusMs >> 1),
-    great: Math.max(66, 90 - Math.floor((d * 24) / 100)) + bonusMs,
-    good: Math.max(104, 138 - Math.floor((d * 34) / 100)) + bonusMs,
-    bad: Math.max(145, 188 - Math.floor((d * 43) / 100)) + bonusMs,
-  };
+export function windowsFor(c: Check, bonusMs = 0, perfectX2 = false): Windows {
+  const w: Windows =
+    c.type === 'support'
+      ? { perfect: 45 + (bonusMs >> 1), great: 90 + bonusMs, good: 140 + bonusMs, bad: 195 + bonusMs }
+      : {
+          perfect: Math.max(30, 44 - Math.floor((c.difficulty * 14) / 100)) + (bonusMs >> 1),
+          great: Math.max(66, 90 - Math.floor((c.difficulty * 24) / 100)) + bonusMs,
+          good: Math.max(104, 138 - Math.floor((c.difficulty * 34) / 100)) + bonusMs,
+          bad: Math.max(145, 188 - Math.floor((c.difficulty * 43) / 100)) + bonusMs,
+        };
+  // 빈틈 바꿔치기(v1.3): Perfect 범위 2배 (Great 범위까지만)
+  if (perfectX2) w.perfect = Math.min(w.great, w.perfect * 2);
+  return w;
 }
 
 export function gradeOf(offsetMs: number, w: Windows): Grade {
@@ -5425,7 +5429,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1173줄) =====
+===== FILE: src/patchNotes.ts (1188줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5438,6 +5442,21 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '1.3',
+    date: '2026-12-19',
+    title: '모험가 공용 퍽 40종',
+    items: [
+      '무기 계열과 상관없이 쓰는 공용 퍽 40종을 추가했다. 전환 · 대가 · 쌓기 · 던전 · 조합 다섯 갈래로, 던전 서적(봉인된 서적 해독 · 교환)으로 연다',
+      '전환: 손바꿈 · 흐름 잇기 · 빈틈 바꿔치기(상대 공격 직전 스왑하면 Perfect 범위 2배) · 즉흥 연주 · 이중 숙련 · 무기 수집가 · 계열 순환 · 만능 모험가',
+      '대가: 유리 대포 · 피의 계약 · 가벼운 몸 · 탐욕 · 광신 · 고독한 늑대 · 저주받은 행운 · 최후의 한 수(체력 1로 버티지만 5초 안에 못 이기면 쓰러짐)',
+      '쌓기: 상처 수집가 · 원한 · 사냥의 열기 · 연쇄 처치 · 완벽주의자 · 마무리 장인 · 독 순환 · 피 마시기',
+      '던전: 지도 제작자 · 도굴꾼 · 마지막 탈출 · 붕괴 질주 · 조용한 발 · 보물 감각(지도에 안 연 상자) · 시체 뒤지기 · 귀환의 부적(쓰러져도 가방 아이템 1개를 지킴)',
+      '조합(주무기 + 보조 무기 계열이 맞을 때): 마검사(검+마법) · 사냥꾼 전사(도끼+활) · 독 궁수(단검+활) · 성기사(검+도끼) · 그림자 마법사(단검+마법) · 대장군(검+활) · 피의 마술(도끼+마법) · 다섯 갈래 길',
+      '바뀐 규칙: 예전 직업 퍽(검·도끼·단검·활·마법 계열 퍽)은 이제 그 계열 무기를 들고 있을 때만 켜진다. 「이중 숙련」을 끼면 다른 손 무기 계열의 퍽도 함께 켜진다',
+      '퍽 목록에 「검 계열」 · 「공용 · 전환」처럼 갈래가 표시된다. 새 퍽 아이콘은 아직 없어 기본 모양으로 보인다',
+    ],
+  },
   {
     version: '1.2',
     date: '2026-12-19',
@@ -7153,7 +7172,7 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
   if (state.phase !== 'escaped') {
     return {
       ...p,
-      stash: compactStacks([...state.stashLeft, ...vp.preserved]),
+      stash: compactStacks([...state.stashLeft, ...vp.preserved, ...(state.deathKept !== undefined ? [state.deathKept] : [])]),
       pocket,
       ...withCharLoadout(p, state, {}, true),
       merchants,
