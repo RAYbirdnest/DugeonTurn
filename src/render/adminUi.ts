@@ -28,9 +28,9 @@ const TAB_ACTIONS: Record<AdminTab, readonly ActionSpec[]> = {
   growth: [
     { id: 'gold100k', label: '+100,000G 지급', kind: 'primary' },
     { id: 'goldZero', label: '골드 0 초기화', kind: 'danger' },
-    { id: 'classLv20', label: '현재 직업 Lv 20 (MAX)', kind: 'ok' },
+    { id: 'classLv20', label: '현재 직업 Lv 30 (MAX)', kind: 'ok' },
     { id: 'classLv1', label: '현재 직업 Lv 1 초기화', kind: 'normal' },
-    { id: 'allClassLv20', label: '전 직업 Lv 20 (MAX)', kind: 'ok' },
+    { id: 'allClassLv20', label: '전 직업 Lv 30 (MAX)', kind: 'ok' },
     { id: 'trainMax', label: '훈련 스킬 10종 Lv 30', kind: 'ok' },
     { id: 'hideoutMax', label: '은신처 12종 Lv 5 (MAX)', kind: 'primary' },
     { id: 'hideoutZero', label: '은신처 Lv 0 초기화', kind: 'normal' },

@@ -1639,7 +1639,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     const line = `경험치 +${total} (${tags.join(' · ')}) · ${state.hero.adv?.name ?? CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, maxW, 14, true, false, 17), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true, 17);
     if (xp.guestCapped === true) {
-      text(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
+      text(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 30 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
     } else if (xp.unlocked.length > 0) {
       text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
     }

@@ -107,7 +107,7 @@ export function applyAdminOneHitPrep(state: GameState, cmd: Cmd, flags: AdminFla
   }
 }
 
-/** 현재 직업 XP를 Lv 20 또는 Lv 1로 맞춘 프로필 반환 */
+/** 현재 직업 XP를 Lv 30 또는 Lv 1로 맞춘 프로필 반환 */
 export function adminWithClassLevel(profile: Profile, cls: ClassId, max: boolean): Profile {
   const cur = profile.progress[cls] ?? { xp: 0, perks: [], skills: [] };
   const nextXp = max ? 500000 : 0;
@@ -120,7 +120,7 @@ export function adminWithClassLevel(profile: Profile, cls: ClassId, max: boolean
   };
 }
 
-/** 전 직업 Lv 20 (MAX) 적용 */
+/** 전 직업 Lv 30 (MAX) 적용 */
 export function adminWithAllClassesMax(profile: Profile): Profile {
   let next = profile;
   for (const cls of PLAYABLE_CLASSES) next = adminWithClassLevel(next, cls, true);

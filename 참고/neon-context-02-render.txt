@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 11c83ee (v1.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27130줄
+# neon-context-02-render.txt · 코드 기준 커밋 63906a1 (v1.5). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27195줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -32,9 +32,9 @@ const TAB_ACTIONS: Record<AdminTab, readonly ActionSpec[]> = {
   growth: [
     { id: 'gold100k', label: '+100,000G 지급', kind: 'primary' },
     { id: 'goldZero', label: '골드 0 초기화', kind: 'danger' },
-    { id: 'classLv20', label: '현재 직업 Lv 20 (MAX)', kind: 'ok' },
+    { id: 'classLv20', label: '현재 직업 Lv 30 (MAX)', kind: 'ok' },
     { id: 'classLv1', label: '현재 직업 Lv 1 초기화', kind: 'normal' },
-    { id: 'allClassLv20', label: '전 직업 Lv 20 (MAX)', kind: 'ok' },
+    { id: 'allClassLv20', label: '전 직업 Lv 30 (MAX)', kind: 'ok' },
     { id: 'trainMax', label: '훈련 스킬 10종 Lv 30', kind: 'ok' },
     { id: 'hideoutMax', label: '은신처 12종 Lv 5 (MAX)', kind: 'primary' },
     { id: 'hideoutZero', label: '은신처 Lv 0 초기화', kind: 'normal' },
@@ -351,7 +351,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3645줄) =====
+===== FILE: src/render/combat.ts (3670줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -3867,6 +3867,31 @@ export function drawCheckIntro(
   const lines = UI.touch ? info.touch : info.pc;
   const color = isMeleeCls ? (type === 'swap' ? '#5aa0ff' : MELEE_CLASS_INTRO[mode].color) : isRanger || ranged ? (type === 'swap' ? '#5aa0ff' : '#5ee88a') : TYPE_COLOR[type];
   const s = Math.max(0.75, Math.min(1.1, Math.min(w / 1000, h / 600)));
+  if (UI.compact) {
+    // 모바일: 가운데 큰 창이 패턴을 가리던 것 → 화면 아래쪽 얇은 띠로, 어둡게 덮지 않는다
+    const bw2 = w - 16;
+    const fs2 = 11;
+    const lh2 = fontPx(fs2) + 3;
+    const body = wrap(ctx, lines.join(' '), bw2 - 20, fs2);
+    const maxBody = Math.max(1, Math.floor((h * 0.3 - 44) / lh2));
+    const shown = body.slice(0, maxBody);
+    const bh2 = 22 + shown.length * lh2 + 22;
+    const x2 = 8;
+    const y2 = h - bh2 - 6;
+    ctx.save();
+    ctx.fillStyle = 'rgba(22,17,12,0.9)';
+    roundRect(ctx, x2, y2, bw2, bh2, 8);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+    text(ctx, fit(ctx, `처음 보는 공격 · ${info.title}`, bw2 - 20, 13, true, false, 15), x2 + 10, y2 + 5, 13, color, 'left', true, 'top', 15);
+    shown.forEach((ln, i) => text(ctx, ln, x2 + 10, y2 + 22 + i * lh2, fs2, '#ece0c2', 'left'));
+    const foot = paused ? '화면을 눌러 계속 (지금은 멈춰 있다)' : '파티 중에는 멈추지 않는다';
+    text(ctx, fit(ctx, foot, bw2 - 20, 10.5, true, false, 12), w / 2, y2 + bh2 - 16, 10.5, paused ? '#ffe9a8' : '#b0a283', 'center', true, 'top', 12);
+    return;
+  }
   if (paused) {
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillRect(0, 0, w, h);
@@ -5402,7 +5427,7 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
 }
 
 
-===== FILE: src/render/hideout.ts (1179줄) =====
+===== FILE: src/render/hideout.ts (1196줄) =====
 // 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료 | 대장간]), 오른쪽은 훈련 스킬 10종(2페이지).
 import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
@@ -6474,15 +6499,18 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     ctx.clip();
     txt(ctx, t.name, r.x + p, r.y + p, fs1, T.text, { bold: true, maxPx: m1 });
-    txt(ctx, fit(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL} (${trainCurrentText(k, lv.level)})`, r.w * 0.66, fs1, true, false, m1), r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right', maxPx: m1 });
+    txt(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL}`, r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right', maxPx: m1 });
     const my = r.y + p + px1 + 3 * s;
     meter(ctx, r.x + p, my, r.w - p * 2, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `train.${k}`);
     const y1 = my + 8 * s;
+    // 오르는 스탯은 한 번만: 지금 효과 (Lv30 최대치)
+    const eff = `지금 ${trainCurrentText(k, lv.level)}${lv.level < TRAIN_MAX_LEVEL ? ` · Lv${TRAIN_MAX_LEVEL}: ${trainCurrentText(k, TRAIN_MAX_LEVEL)}` : ''}`;
+    const how = `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨'}`;
     if (y1 + px2 * 2 + 4 * s <= r.y + r.h - 2) {
-      txt(ctx, fit(ctx, t.per, r.w - p * 2, fs2, true, false, m2), r.x + p, y1, fs2, T.ok, { bold: true, maxPx: m2 });
-      txt(ctx, fit(ctx, `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨'}`, r.w - p * 2, fs2, false, false, m2), r.x + p, y1 + px2 + 3 * s, fs2, T.textDim, { maxPx: m2 });
+      shrinkTxt(ctx, eff, r.x + p, y1, r.w - p * 2, fs2, m2, T.ok, true);
+      shrinkTxt(ctx, how, r.x + p, y1 + px2 + 3 * s, r.w - p * 2, fs2, m2, T.textDim, false);
     } else if (y1 + px2 <= r.y + r.h - 2) {
-      txt(ctx, fit(ctx, `${t.per} · ${t.how}`, r.w - p * 2, fs2, true, false, m2), r.x + p, y1, fs2, T.ok, { bold: true, maxPx: m2 });
+      shrinkTxt(ctx, eff, r.x + p, y1, r.w - p * 2, fs2, m2, T.ok, true);
     }
     ctx.restore();
   });
@@ -6582,6 +6610,20 @@ export function hitHideout(
   return null;
 }
 
+/** 칸보다 길면 글자를 72%까지 줄이고, 그래도 넘치면 그때 자른다 */
+function shrinkTxt(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, maxW: number, size: number, maxPx: number, color: string, bold: boolean): void {
+  ctx.font = font(size, bold, false, maxPx);
+  const w = ctx.measureText(str).width;
+  let sz = size;
+  let mp = maxPx;
+  if (w > maxW && w > 0) {
+    const k = Math.max(0.72, maxW / w);
+    sz = size * k;
+    mp = maxPx * k;
+  }
+  txt(ctx, fit(ctx, str, maxW, sz, bold, false, mp), x, y, sz, color, { bold, maxPx: mp });
+}
+
 
 ===== FILE: src/render/infernoImages.ts (92줄) =====
 /// <reference types="vite/client" />
@@ -6677,7 +6719,7 @@ export function getInfernoImageDim(key: InfernoAssetKey): HTMLCanvasElement | nu
 }
 
 
-===== FILE: src/render/inventory.ts (2039줄) =====
+===== FILE: src/render/inventory.ts (2048줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -6717,7 +6759,7 @@ import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, chip, divider, drawLineBlock, fit, font, gradV, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
+import { button, chip, divider, drawLineBlock, fit, font, gradV, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, wrap, type BtnKind } from './theme';
 
 export type InvSel =
   | { where: 'container'; itemId: number }
@@ -8082,7 +8124,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   ctx.beginPath();
   ctx.arc(r.x + pad + 4 * s, headY + 6 * s, 3.5 * s, 0, Math.PI * 2);
   ctx.fill();
-  text(ctx, `${cls.name} 능력치`, r.x + pad + 11 * s, headY, L.compact ? 11 : 11 * s, T.goldHi, 'left', true, 'top', headMax);
+  text(ctx, h.adv !== undefined ? '모험가 능력치' : `${cls.name} 능력치`, r.x + pad + 11 * s, headY, L.compact ? 11 : 11 * s, T.goldHi, 'left', true, 'top', headMax);
   text(
     ctx,
     fit(ctx, UI.touch || L.compact ? '눌러서 설명' : '마우스 올려 설명', Math.max(40, r.w * 0.5), L.compact ? 9 : 9.5 * s, false, false, 11),
@@ -8191,14 +8233,21 @@ function drawStatTooltip(ctx: CanvasRenderingContext2D, w: number, h: number, L:
   const s = L.compact ? 1 : L.s;
   const info = statTooltipContent(state, tipId);
   const pad = 10 * s;
-  const tw = Math.min(w - 16, Math.max(260 * s, Math.min(360 * s, L.stats.w + 48 * s)));
+  const tw = L.compact ? Math.min(w - 16, 420) : Math.min(w - 16, Math.max(260 * s, Math.min(360 * s, L.stats.w + 48 * s)));
   const titleFs = 13 * s;
   const lineFs = 11 * s;
   const titleMax = 17;
   const lineMax = 14;
   const lh = fontPx(lineFs, lineMax) + 5 * s;
   const headH = fontPx(titleFs, titleMax) + 12 * s;
-  const shownLines = info.lines.slice(0, 7);
+  // 긴 줄은 자르지 않고 접는다 (모바일에서 잘리던 것)
+  const shownLines: string[] = [];
+  for (const ln of info.lines.slice(0, 7)) {
+    const parts = wrap(ctx, `· ${ln}`, tw - pad * 2, lineFs, true, lineMax);
+    for (let i = 0; i < parts.length; i++) shownLines.push(i === 0 ? parts[i] : `  ${parts[i]}`);
+  }
+  const maxLines = Math.max(3, Math.floor((h - 16 - pad * 2 - headH) / lh));
+  if (shownLines.length > maxLines) shownLines.length = maxLines;
   const th = pad * 2 + headH + shownLines.length * lh + 2 * s;
 
   let tx = card.rect.x + card.rect.w / 2 - tw / 2;
@@ -8219,7 +8268,7 @@ function drawStatTooltip(ctx: CanvasRenderingContext2D, w: number, h: number, L:
 
   let ly = box.y + pad + headH + 2 * s;
   for (const ln of shownLines) {
-    txt(ctx, fit(ctx, `· ${ln}`, box.w - pad * 2, lineFs, true, false, lineMax), box.x + pad, ly, lineFs, '#f2e8ce', { bold: true, maxPx: lineMax });
+    txt(ctx, ln, box.x + pad, ly, lineFs, '#f2e8ce', { bold: true, maxPx: lineMax });
     ly += lh;
   }
   ctx.restore();
@@ -8582,6 +8631,8 @@ export function invPointerDown(state: GameState, ui: InvUi, w: number, h: number
     }
   }
   const statHit = hitStatsCard(L, state, x, y);
+  // 터치는 마우스 올림이 없다: 누른 즉시 고정 설명만 쓴다 (남은 hover 때문에 한 번 더 눌러야 하던 것)
+  if (touch) ui.hoverStat = null;
   if (statHit !== null) {
     ui.pinnedStat = ui.pinnedStat === statHit ? null : statHit;
     return { kind: 'none' };
@@ -8610,7 +8661,7 @@ export function invPointerMove(state: GameState, ui: InvUi, w: number, h: number
     return;
   }
   if (ui.press === null) {
-    ui.hoverStat = hitStatsCard(Lnow, state, x, y);
+    if (!UI.touch) ui.hoverStat = hitStatsCard(Lnow, state, x, y);
     return;
   }
   if (ui.sel === null) return;
@@ -10790,7 +10841,7 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
-  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인 시 기록 영구 저장 + 창고 100칸·나이트메어·Lv 20 해금');
+  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인 시 기록 영구 저장 + 창고 100칸·나이트메어·Lv 30 해금');
   button(ctx, R.nickname, info.nickname !== '' ? '닉네임 변경' : '닉네임 설정', { s, kind: info.signedIn && info.nickname === '' ? 'primary' : 'normal' });
   note(R.nickname, info.nickname !== '' ? `지금 닉네임: ${info.nickname}` : info.signedIn ? `임시 이름: ${info.account}` : '닉네임을 미리 정해 둘 수 있다', info.nickname !== '' ? T.goldHi : T.textDim);
   button(ctx, R.copyId, '내 계정 ID 복사', { s, kind: 'ghost', disabled: !info.signedIn, size: 13 });
@@ -11049,7 +11100,7 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   const bw = Math.min(220 * s, H.w * 0.38);
   meter(ctx, H.x + H.w - bw, H.y + tsPx * 0.25, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
   const guestCap = info.signedIn === false && lv.level >= GUEST_MAX_LEVEL;
-  txt(ctx, guestCap ? `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} · 로그인 시 Lv 20 해제` : lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
+  txt(ctx, guestCap ? `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} · 로그인 시 Lv 30 해제` : lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
   const saved = info.savedGear[id] ?? 0;
   const ty = H.y + tsPx + (UI.compact ? 4 : 7 * s);
   const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
@@ -20749,7 +20800,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     const line = `경험치 +${total} (${tags.join(' · ')}) · ${state.hero.adv?.name ?? CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, maxW, 14, true, false, 17), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true, 17);
     if (xp.guestCapped === true) {
-      text(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
+      text(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 30 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
     } else if (xp.unlocked.length > 0) {
       text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
     }
@@ -26196,7 +26247,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/tutorial.ts (899줄) =====
+===== FILE: src/render/tutorial.ts (913줄) =====
 // 실전 상황형 인터랙티브 튜토리얼(전투 중 해당 상황에 맞춘 스포트라이트·움직이는 예시) + 로비 훈련장(허수아비) 드로잉 및 실시간 딜 미터기 HUD.
 import { activeCheck } from '../judge';
 import { heroReady } from '../sim/combat';
@@ -26251,9 +26302,22 @@ export interface TutorialBarLayout {
   s: number;
 }
 
+/** 모바일: 방어 패턴이 떠 있으면 안내 바를 아래쪽(행동 버튼 자리)으로 내린다 (draw가 정하고 hit도 같은 자리를 쓴다) */
+let barLow = false;
+
 export function tutorialBarLayout(w: number, h: number): TutorialBarLayout {
   const L = combatLayout(w, h);
   const s = L.s;
+  if (UI.compact && barLow) {
+    const bw = Math.min(w - 16, 540);
+    const bh = 64;
+    const bx = (w - bw) / 2;
+    const by = h - bh - 6;
+    const btnH = 24;
+    const skip: Rect = { x: bx + bw - 8 - 50, y: by + 6, w: 50, h: btnH };
+    const next: Rect = { x: skip.x - 5 - 62, y: by + 6, w: 62, h: btnH };
+    return { bar: { x: bx, y: by, w: bw, h: bh }, next, skip, s };
+  }
   // 1행(단계 칩 + 버튼) · 2~3행(전체 폭 자동 줄바꿈 안내 문구)으로 텍스트 잘림을 완전히 방지한다
   const bw = Math.min(w - 16, UI.compact ? Math.min(540, w - 16) : 660 * s);
   const bh = UI.compact ? 72 : Math.max(74, 80 * s);
@@ -26551,10 +26615,11 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
   const cls = CLASSES[tut.classId];
   const copy = STEP_COPY[tut.classId][step];
   const L = combatLayout(w, h);
-  const B = tutorialBarLayout(w, h);
-  const s = B.s;
   const ready = heroReady(state.hero);
   const c = activeCheck(state);
+  barLow = c !== null;
+  const B = tutorialBarLayout(w, h);
+  const s = B.s;
   const leader = state.monsters[enc.leaderId];
   const hasGroggy = leader !== undefined && leader.alive && leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0;
 

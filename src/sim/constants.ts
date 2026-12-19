@@ -237,8 +237,8 @@ export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { no
 
 // ---- 성장 ------------------------------------------------------------------
 
-/** 직업 최고 레벨 */
-export const MAX_LEVEL = 20;
+/** 모험가 최고 레벨 (v1.5: 20 → 30) */
+export const MAX_LEVEL = 30;
 /** 퍽이 열리는 레벨 (직업마다 10개, 순서대로) */
 export const PERK_LEVELS: readonly number[] = [1, 2, 3, 5, 7, 9, 11, 13, 16, 19];
 /** 퍽 칸이 열리는 레벨 (최대 4칸) */

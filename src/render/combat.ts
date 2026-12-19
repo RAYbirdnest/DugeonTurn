@@ -3513,6 +3513,31 @@ export function drawCheckIntro(
   const lines = UI.touch ? info.touch : info.pc;
   const color = isMeleeCls ? (type === 'swap' ? '#5aa0ff' : MELEE_CLASS_INTRO[mode].color) : isRanger || ranged ? (type === 'swap' ? '#5aa0ff' : '#5ee88a') : TYPE_COLOR[type];
   const s = Math.max(0.75, Math.min(1.1, Math.min(w / 1000, h / 600)));
+  if (UI.compact) {
+    // 모바일: 가운데 큰 창이 패턴을 가리던 것 → 화면 아래쪽 얇은 띠로, 어둡게 덮지 않는다
+    const bw2 = w - 16;
+    const fs2 = 11;
+    const lh2 = fontPx(fs2) + 3;
+    const body = wrap(ctx, lines.join(' '), bw2 - 20, fs2);
+    const maxBody = Math.max(1, Math.floor((h * 0.3 - 44) / lh2));
+    const shown = body.slice(0, maxBody);
+    const bh2 = 22 + shown.length * lh2 + 22;
+    const x2 = 8;
+    const y2 = h - bh2 - 6;
+    ctx.save();
+    ctx.fillStyle = 'rgba(22,17,12,0.9)';
+    roundRect(ctx, x2, y2, bw2, bh2, 8);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+    text(ctx, fit(ctx, `처음 보는 공격 · ${info.title}`, bw2 - 20, 13, true, false, 15), x2 + 10, y2 + 5, 13, color, 'left', true, 'top', 15);
+    shown.forEach((ln, i) => text(ctx, ln, x2 + 10, y2 + 22 + i * lh2, fs2, '#ece0c2', 'left'));
+    const foot = paused ? '화면을 눌러 계속 (지금은 멈춰 있다)' : '파티 중에는 멈추지 않는다';
+    text(ctx, fit(ctx, foot, bw2 - 20, 10.5, true, false, 12), w / 2, y2 + bh2 - 16, 10.5, paused ? '#ffe9a8' : '#b0a283', 'center', true, 'top', 12);
+    return;
+  }
   if (paused) {
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillRect(0, 0, w, h);

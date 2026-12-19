@@ -240,4 +240,4 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
 }
 
 /** 모험가 최고 레벨 (배분 포인트 상한 계산용) */
-const MAX_ADV_LEVEL = 20;
+const MAX_ADV_LEVEL = 30;
