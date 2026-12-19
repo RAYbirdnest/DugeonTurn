@@ -1069,15 +1069,18 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     ctx.clip();
     txt(ctx, t.name, r.x + p, r.y + p, fs1, T.text, { bold: true, maxPx: m1 });
-    txt(ctx, fit(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL} (${trainCurrentText(k, lv.level)})`, r.w * 0.66, fs1, true, false, m1), r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right', maxPx: m1 });
+    txt(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL}`, r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right', maxPx: m1 });
     const my = r.y + p + px1 + 3 * s;
     meter(ctx, r.x + p, my, r.w - p * 2, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `train.${k}`);
     const y1 = my + 8 * s;
+    // 오르는 스탯은 한 번만: 지금 효과 (Lv30 최대치)
+    const eff = `지금 ${trainCurrentText(k, lv.level)}${lv.level < TRAIN_MAX_LEVEL ? ` · Lv${TRAIN_MAX_LEVEL}: ${trainCurrentText(k, TRAIN_MAX_LEVEL)}` : ''}`;
+    const how = `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨'}`;
     if (y1 + px2 * 2 + 4 * s <= r.y + r.h - 2) {
-      txt(ctx, fit(ctx, t.per, r.w - p * 2, fs2, true, false, m2), r.x + p, y1, fs2, T.ok, { bold: true, maxPx: m2 });
-      txt(ctx, fit(ctx, `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨'}`, r.w - p * 2, fs2, false, false, m2), r.x + p, y1 + px2 + 3 * s, fs2, T.textDim, { maxPx: m2 });
+      shrinkTxt(ctx, eff, r.x + p, y1, r.w - p * 2, fs2, m2, T.ok, true);
+      shrinkTxt(ctx, how, r.x + p, y1 + px2 + 3 * s, r.w - p * 2, fs2, m2, T.textDim, false);
     } else if (y1 + px2 <= r.y + r.h - 2) {
-      txt(ctx, fit(ctx, `${t.per} · ${t.how}`, r.w - p * 2, fs2, true, false, m2), r.x + p, y1, fs2, T.ok, { bold: true, maxPx: m2 });
+      shrinkTxt(ctx, eff, r.x + p, y1, r.w - p * 2, fs2, m2, T.ok, true);
     }
     ctx.restore();
   });
@@ -1175,4 +1178,18 @@ export function hitHideout(
   for (let i = 0; i < H.ups.length; i++) if (inRect(H.ups[i], x, y)) return { kind: 'upgrade', id: H.ids[i] };
   for (let i = 0; i < H.rows.length; i++) if (inRect(H.rows[i], x, y)) return { kind: 'train', key: H.trainKeys[i] };
   return null;
+}
+
+/** 칸보다 길면 글자를 72%까지 줄이고, 그래도 넘치면 그때 자른다 */
+function shrinkTxt(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, maxW: number, size: number, maxPx: number, color: string, bold: boolean): void {
+  ctx.font = font(size, bold, false, maxPx);
+  const w = ctx.measureText(str).width;
+  let sz = size;
+  let mp = maxPx;
+  if (w > maxW && w > 0) {
+    const k = Math.max(0.72, maxW / w);
+    sz = size * k;
+    mp = maxPx * k;
+  }
+  txt(ctx, fit(ctx, str, maxW, sz, bold, false, mp), x, y, sz, color, { bold, maxPx: mp });
 }

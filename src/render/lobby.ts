@@ -1345,7 +1345,7 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
-  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인 시 기록 영구 저장 + 창고 100칸·나이트메어·Lv 20 해금');
+  note(R.login, info.signedIn ? '계정에 저장 중 · 본명·이메일 비공개' : '로그인 시 기록 영구 저장 + 창고 100칸·나이트메어·Lv 30 해금');
   button(ctx, R.nickname, info.nickname !== '' ? '닉네임 변경' : '닉네임 설정', { s, kind: info.signedIn && info.nickname === '' ? 'primary' : 'normal' });
   note(R.nickname, info.nickname !== '' ? `지금 닉네임: ${info.nickname}` : info.signedIn ? `임시 이름: ${info.account}` : '닉네임을 미리 정해 둘 수 있다', info.nickname !== '' ? T.goldHi : T.textDim);
   button(ctx, R.copyId, '내 계정 ID 복사', { s, kind: 'ghost', disabled: !info.signedIn, size: 13 });
@@ -1604,7 +1604,7 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
   const bw = Math.min(220 * s, H.w * 0.38);
   meter(ctx, H.x + H.w - bw, H.y + tsPx * 0.25, bw, 8 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `xp.${id}`);
   const guestCap = info.signedIn === false && lv.level >= GUEST_MAX_LEVEL;
-  txt(ctx, guestCap ? `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} · 로그인 시 Lv 20 해제` : lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
+  txt(ctx, guestCap ? `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} · 로그인 시 Lv 30 해제` : lv.need > 0 ? `경험치 ${lv.into} / ${lv.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
   const saved = info.savedGear[id] ?? 0;
   const ty = H.y + tsPx + (UI.compact ? 4 : 7 * s);
   const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));

@@ -52,9 +52,22 @@ export interface TutorialBarLayout {
   s: number;
 }
 
+/** 모바일: 방어 패턴이 떠 있으면 안내 바를 아래쪽(행동 버튼 자리)으로 내린다 (draw가 정하고 hit도 같은 자리를 쓴다) */
+let barLow = false;
+
 export function tutorialBarLayout(w: number, h: number): TutorialBarLayout {
   const L = combatLayout(w, h);
   const s = L.s;
+  if (UI.compact && barLow) {
+    const bw = Math.min(w - 16, 540);
+    const bh = 64;
+    const bx = (w - bw) / 2;
+    const by = h - bh - 6;
+    const btnH = 24;
+    const skip: Rect = { x: bx + bw - 8 - 50, y: by + 6, w: 50, h: btnH };
+    const next: Rect = { x: skip.x - 5 - 62, y: by + 6, w: 62, h: btnH };
+    return { bar: { x: bx, y: by, w: bw, h: bh }, next, skip, s };
+  }
   // 1행(단계 칩 + 버튼) · 2~3행(전체 폭 자동 줄바꿈 안내 문구)으로 텍스트 잘림을 완전히 방지한다
   const bw = Math.min(w - 16, UI.compact ? Math.min(540, w - 16) : 660 * s);
   const bh = UI.compact ? 72 : Math.max(74, 80 * s);
@@ -352,10 +365,11 @@ export function drawClassTutorial(ctx: CanvasRenderingContext2D, w: number, h: n
   const cls = CLASSES[tut.classId];
   const copy = STEP_COPY[tut.classId][step];
   const L = combatLayout(w, h);
-  const B = tutorialBarLayout(w, h);
-  const s = B.s;
   const ready = heroReady(state.hero);
   const c = activeCheck(state);
+  barLow = c !== null;
+  const B = tutorialBarLayout(w, h);
+  const s = B.s;
   const leader = state.monsters[enc.leaderId];
   const hasGroggy = leader !== undefined && leader.alive && leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0;
 

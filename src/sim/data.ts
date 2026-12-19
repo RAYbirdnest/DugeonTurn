@@ -641,7 +641,7 @@ export const ADV_SLOTS = 3;
 export const ADV_BASE_STAT = 8;
 /** 모험가 스탯 하나의 최대값 (배분 포함) */
 export const ADV_STAT_MAX = 25;
-/** 모험가가 그 레벨까지 받은 스탯 포인트 (레벨마다 2 + 5레벨마다 3, Lv20에 50) */
+/** 모험가가 그 레벨까지 받은 스탯 포인트 (레벨마다 2 + 5레벨마다 3, Lv20에 50 · Lv30에 76) */
 export function advPoints(level: number): number {
   const lv = Math.max(1, Math.floor(level));
   return (lv - 1) * 2 + Math.floor(lv / 5) * 3;

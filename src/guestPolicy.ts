@@ -7,7 +7,7 @@ import { FACILITY_MAX, stashMaxOf, type HideoutState } from './hideout';
 import type { Difficulty, DungeonTheme } from './sim/data';
 import { xpToNext } from './sim/perks';
 
-/** 게스트 직업 레벨 상한 (Lv 5 도달 시 로그인으로 Lv 20 해제) */
+/** 게스트 직업 레벨 상한 (Lv 5 도달 시 로그인으로 Lv 30 해제) */
 export const GUEST_MAX_LEVEL = 5;
 
 /** 게스트 창고 최대 칸 수 (로그인 시 기본 100칸 · 대형 금고 최대 150칸) */
@@ -65,13 +65,13 @@ export function guestAllowsCrateTier(tier: CrateTier): boolean {
 }
 
 export const GUEST_HOME_BANNER =
-  '[주의] 게스트 기록은 브라우저 삭제 시 소실 · Google 로그인 시 장비·골드 영구 저장 + 창고 100칸·나이트메어·Lv 20 해금';
+  '[주의] 게스트 기록은 브라우저 삭제 시 소실 · Google 로그인 시 장비·골드 영구 저장 + 창고 100칸·나이트메어·Lv 30 해금';
 
 export const GUEST_END_BANNER =
   '[주의] 게스트 기록은 브라우저 삭제 시 사라집니다 · Google 로그인하면 지금 장비·골드가 그대로 영구 백업됩니다';
 
 export const GUEST_BENEFITS_LINES: readonly string[] = [
   '• 지금 키운 장비·골드·레벨 기록이 Google 계정에 그대로 영구 저장됩니다',
-  `• 창고 ${GUEST_STASH_CAP}칸 → 100칸(최대 150칸) · 직업 레벨 Lv ${GUEST_MAX_LEVEL} → Lv 20 · 은신처 Lv ${GUEST_FACILITY_MAX} → Lv ${FACILITY_MAX} 해금`,
+  `• 창고 ${GUEST_STASH_CAP}칸 → 100칸(최대 150칸) · 직업 레벨 Lv ${GUEST_MAX_LEVEL} → Lv 30 · 은신처 Lv ${GUEST_FACILITY_MAX} → Lv ${FACILITY_MAX} 해금`,
   '• 나이트메어 던전 · 저주받은 성 · 불타는 심연 · 대장간 정련(+3·특성 각인) · 상인 서비스 · 경매장·파티 즉시 해금',
 ];

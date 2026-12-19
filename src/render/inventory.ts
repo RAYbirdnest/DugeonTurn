@@ -37,7 +37,7 @@ import { CLASSES } from '../sim/data';
 import type { Cmd, EquipSlot, GameState, GridEntry, Item, Rarity } from '../sim/types';
 import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
-import { button, chip, divider, drawLineBlock, fit, font, gradV, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, type BtnKind } from './theme';
+import { button, chip, divider, drawLineBlock, fit, font, gradV, hot, meter, panel, roundRect, rowPlate, T, tabs, txt, wrap, type BtnKind } from './theme';
 
 export type InvSel =
   | { where: 'container'; itemId: number }
@@ -1402,7 +1402,7 @@ function drawStats(ctx: CanvasRenderingContext2D, L: InvLayout, state: GameState
   ctx.beginPath();
   ctx.arc(r.x + pad + 4 * s, headY + 6 * s, 3.5 * s, 0, Math.PI * 2);
   ctx.fill();
-  text(ctx, `${cls.name} 능력치`, r.x + pad + 11 * s, headY, L.compact ? 11 : 11 * s, T.goldHi, 'left', true, 'top', headMax);
+  text(ctx, h.adv !== undefined ? '모험가 능력치' : `${cls.name} 능력치`, r.x + pad + 11 * s, headY, L.compact ? 11 : 11 * s, T.goldHi, 'left', true, 'top', headMax);
   text(
     ctx,
     fit(ctx, UI.touch || L.compact ? '눌러서 설명' : '마우스 올려 설명', Math.max(40, r.w * 0.5), L.compact ? 9 : 9.5 * s, false, false, 11),
@@ -1511,14 +1511,21 @@ function drawStatTooltip(ctx: CanvasRenderingContext2D, w: number, h: number, L:
   const s = L.compact ? 1 : L.s;
   const info = statTooltipContent(state, tipId);
   const pad = 10 * s;
-  const tw = Math.min(w - 16, Math.max(260 * s, Math.min(360 * s, L.stats.w + 48 * s)));
+  const tw = L.compact ? Math.min(w - 16, 420) : Math.min(w - 16, Math.max(260 * s, Math.min(360 * s, L.stats.w + 48 * s)));
   const titleFs = 13 * s;
   const lineFs = 11 * s;
   const titleMax = 17;
   const lineMax = 14;
   const lh = fontPx(lineFs, lineMax) + 5 * s;
   const headH = fontPx(titleFs, titleMax) + 12 * s;
-  const shownLines = info.lines.slice(0, 7);
+  // 긴 줄은 자르지 않고 접는다 (모바일에서 잘리던 것)
+  const shownLines: string[] = [];
+  for (const ln of info.lines.slice(0, 7)) {
+    const parts = wrap(ctx, `· ${ln}`, tw - pad * 2, lineFs, true, lineMax);
+    for (let i = 0; i < parts.length; i++) shownLines.push(i === 0 ? parts[i] : `  ${parts[i]}`);
+  }
+  const maxLines = Math.max(3, Math.floor((h - 16 - pad * 2 - headH) / lh));
+  if (shownLines.length > maxLines) shownLines.length = maxLines;
   const th = pad * 2 + headH + shownLines.length * lh + 2 * s;
 
   let tx = card.rect.x + card.rect.w / 2 - tw / 2;
@@ -1539,7 +1546,7 @@ function drawStatTooltip(ctx: CanvasRenderingContext2D, w: number, h: number, L:
 
   let ly = box.y + pad + headH + 2 * s;
   for (const ln of shownLines) {
-    txt(ctx, fit(ctx, `· ${ln}`, box.w - pad * 2, lineFs, true, false, lineMax), box.x + pad, ly, lineFs, '#f2e8ce', { bold: true, maxPx: lineMax });
+    txt(ctx, ln, box.x + pad, ly, lineFs, '#f2e8ce', { bold: true, maxPx: lineMax });
     ly += lh;
   }
   ctx.restore();
@@ -1902,6 +1909,8 @@ export function invPointerDown(state: GameState, ui: InvUi, w: number, h: number
     }
   }
   const statHit = hitStatsCard(L, state, x, y);
+  // 터치는 마우스 올림이 없다: 누른 즉시 고정 설명만 쓴다 (남은 hover 때문에 한 번 더 눌러야 하던 것)
+  if (touch) ui.hoverStat = null;
   if (statHit !== null) {
     ui.pinnedStat = ui.pinnedStat === statHit ? null : statHit;
     return { kind: 'none' };
@@ -1930,7 +1939,7 @@ export function invPointerMove(state: GameState, ui: InvUi, w: number, h: number
     return;
   }
   if (ui.press === null) {
-    ui.hoverStat = hitStatsCard(Lnow, state, x, y);
+    if (!UI.touch) ui.hoverStat = hitStatsCard(Lnow, state, x, y);
     return;
   }
   if (ui.sel === null) return;
