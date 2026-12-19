@@ -372,6 +372,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v1.2 | **claude-014 (Claude, 스킬 40종)**: `SKILLS`에 `special` 고유 규칙 40종(계열마다 8, `CLASS_SKILLS` 끝에 붙임) · 해금 레벨 `ADV_SKILL_LEVELS` · 전투 상태 `hero.sk`(`SkillFx`) · combat.ts `skillSpecialNoHit/Pre/Post` · `skillFxDefense` · `skillFxTick` · `skillFxStrikeBonus` |
 | v1.1.1 | **claude-013 (Claude, QA)**: 상인 탭 목록 화면(`drawMerchantGallery`, `MerchUi.open` · `companion`) · 동료들을 상인 탭으로 이동(`merchCompanionArea`) · 던전 인벤토리 E/Esc 닫기 |
 | v1.1 | **claude-012 (Claude, 은신처 동료들)**: 「동료들」(`render/companions.ts`, 옛 직업 초상화 재사용) · 봉인된 서적 `sealedBook`(`sim/books.ts` 해독·합치기·교환) · 대리 던전 파견(`src/dispatch.ts`, `AdventurerSave.dispatch`) |
 | v1.0 | **claude-011 (Claude, 모험가 중심 전환)**: 직업 제거(로비 직업 목록·전환 탭 없음, 탭 이름 모험가) · 전체 초기화 `WIPE_GEN`(저장·골드 공방·경매·거래·결투 카드) · 모험가 만들기 이름+처음 무기(`ADV_FAMILY_CHOICES`, `advStarterKit`) · 모험가 파티·결투·보험 · `askChoice`(ui/prompt.ts) |

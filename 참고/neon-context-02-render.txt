@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 811cd2a (v1.1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27143줄
+# neon-context-02-render.txt · 코드 기준 커밋 d11da01 (v1.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27143줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -18678,7 +18678,7 @@ export function createRangerIntercept(state: GameState, c: Check): RangerInterce
     mistakes: 0,
     difficulty: c.difficulty,
     nightmare: state.difficulty === 'nightmare',
-    judgeBonusMs: state.hero.gear.judgeMs ?? 0,
+    judgeBonusMs: (state.hero.gear.judgeMs ?? 0) + ((state.hero.sk?.hawk ?? 0) > 0 ? 40 : 0),
     flashes: [],
   };
 }
@@ -18693,7 +18693,7 @@ function targetGeom(
   const f = fieldOf(arena);
   const minDim = Math.min(f.w, f.h);
   const diffTrim = Math.min(0.055, (c.difficulty / 100) * 0.055);
-  const bonus = Math.min(0.04, (state.hero.gear.judgeMs ?? 0) / 600);
+  const bonus = Math.min(0.04, ((state.hero.gear.judgeMs ?? 0) + ((state.hero.sk?.hawk ?? 0) > 0 ? 40 : 0)) / 600);
   const baseR = Math.max(UI.touch ? 22 : 17, Math.min(30, minDim * (0.21 - diffTrim + bonus)));
   const r = baseR * t.rScale;
 
