@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 44d8e7a (v0.98). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 13189줄
+# neon-context-01-sim.txt · 코드 기준 커밋 c64b4f0 (v1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 13194줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -8583,7 +8583,7 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/party.ts (457줄) =====
+===== FILE: src/sim/party.ts (462줄) =====
 // 파티 플레이 (방장 기기의 sim): 한 던전에 영웅 최대 2명 (임시, 구조는 4명까지 된다).
 // 칸(PartySlot)마다 영웅·가방·장비·전투를 따로 들고, 기존 1인 로직을 그대로 쓰도록 한 틱 안에서
 // 칸을 하나씩 state에 불러와(loadSlot) 돌린 뒤 되돌려 놓는다(saveSlot). 몬스터 이동·페이즈는 판 전체에서 한 번.
@@ -8603,7 +8603,7 @@ import { stepPhasesHero, stepPhasesWorld } from './phases';
 import { checkCleared, cleanClassSkills, ensureGoldPouch, equipLoadout, exploreAfter, exploreCmd, isRunOver, newHero } from './sim';
 import { emptyCamp } from './camp';
 import type { ClassId, SkillId } from './data';
-import type { CampBonus, Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
+import type { AdvHero, CampBonus, Cmd, EquipSlot, GameEvent, GameState, Item, MateView, PartySlot } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight, revealAround } from './vision';
 import { stepWorldMonsters } from './world';
@@ -8697,6 +8697,8 @@ export interface MemberInfo {
   /** 들고 온 직업 스킬 · 은신처·훈련 보너스 */
   classSkills?: readonly SkillId[];
   camp?: CampBonus;
+  /** 모험가 (v1.0): 전투 방식은 든 무기 계열 */
+  adv?: AdvHero;
   loadout: Partial<Record<EquipSlot, Item>>;
   bag: readonly Item[];
   pocket: readonly Item[];
@@ -8751,7 +8753,10 @@ export function addMember(state: GameState, m: MemberInfo): number {
   });
   loadSlot(state, P.length - 1);
   state.hero.perks = [...m.perks];
-  state.hero.classSkills = cleanClassSkills(m.classId, m.classSkills ?? []);
+  if (m.adv !== undefined) {
+    state.hero.adv = { ...m.adv, base: { ...m.adv.base }, skills: [...m.adv.skills], spells: [...m.adv.spells] };
+    state.hero.classSkills = [];
+  } else state.hero.classSkills = cleanClassSkills(m.classId, m.classSkills ?? []);
   state.hero.camp = m.camp !== undefined ? { ...m.camp } : emptyCamp();
   // 장비에서 넘친 것(직업에 안 맞는 장비 등)은 equipLoadout이 stashLeft로 보내므로 잠시 따로 받는다
   const hostLeft = state.stashLeft;
