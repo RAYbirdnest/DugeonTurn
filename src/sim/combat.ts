@@ -127,7 +127,7 @@ import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropI
 import { addTrainXp } from './camp';
 import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
-import type { Check, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster, PerkFx, PerkRunFx, SkillFx } from './types';
+import type { Check, CheckAffix, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster, PerkFx, PerkRunFx, SkillFx } from './types';
 import { clamp, manhattan, pct } from './util';
 import { stepWorldMonsters } from './world';
 
@@ -2562,6 +2562,33 @@ function followersTurn(state: GameState, enc: Encounter): void {
   }
 }
 
+/** 무기 계열별로 붙을 수 있는 나이트메어 패턴 변형 */
+const AFFIX_POOL: Record<ClassId, readonly CheckAffix[]> = {
+  warrior: ['memory', 'haste', 'decoy', 'drift', 'chain'],
+  barbarian: ['haste', 'drift', 'blink', 'chain'],
+  rogue: ['memory', 'haste', 'decoy', 'blink', 'chain'],
+  ranger: ['memory', 'haste', 'decoy', 'drift', 'blink', 'chain'],
+  mage: ['haste', 'reverse'],
+};
+
+/** 나이트메어의 엘리트·나이트메어 등급·네임드는 변형 1개, 보스는 2개 (RNG를 쓰지 않는 해시로 정한다) */
+function rollAffixes(state: GameState, m: Monster, type: CheckType, checkId: number): CheckAffix[] | undefined {
+  if (state.difficulty !== 'nightmare' || type === 'swap' || type === 'support' || state.training === true) return undefined;
+  const def = defOf(state, m);
+  const boss = def.boss === true;
+  if (!boss && def.named === undefined && m.tier === 'normal') return undefined;
+  const pool = AFFIX_POOL[state.hero.classId] ?? AFFIX_POOL.warrior;
+  let x = (Math.imul(checkId + 1, 0x9e3779b1) ^ Math.imul(m.id + 7, 0x85ebca6b) ^ Math.imul(state.seed, 0xc2b2ae35)) >>> 0;
+  const out: CheckAffix[] = [];
+  const n = boss ? 2 : 1;
+  for (let i = 0; i < 6 && out.length < n; i++) {
+    x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) >>> 0;
+    const a = pool[x % pool.length];
+    if (!out.includes(a)) out.push(a);
+  }
+  return out;
+}
+
 function addCheck(
   state: GameState,
   enc: Encounter,
@@ -2573,6 +2600,9 @@ function addCheck(
   beats: number,
   difficulty: number,
 ): Check {
+  const affixes = rollAffixes(state, m, type, enc.nextCheckId);
+  // 급습: 제한 시간 -35%
+  if (affixes?.includes('haste') === true) castTicks = Math.max(8, Math.floor((castTicks * 65) / 100));
   const minCast = type === 'multi' ? (beats - 1) * MULTI_BEAT_GAP_TICKS + 10 : castTicks;
   const impactTick = Math.max(state.tick + Math.max(castTicks, minCast), enc.lastImpactTick + CHECK_GAP_TICKS);
   enc.lastImpactTick = impactTick;
@@ -2589,6 +2619,7 @@ function addCheck(
     difficulty,
     grade: null,
   };
+  if (affixes !== undefined) c.affixes = affixes;
   if ((state.hero.backstepEvadeTicks ?? 0) > 0) {
     state.hero.backstepEvadeTicks = 0;
     const isBoss = defOf(state, m).boss === true;

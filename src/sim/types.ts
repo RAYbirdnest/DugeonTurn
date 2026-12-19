@@ -691,7 +691,12 @@ export interface Check {
   debuff?: DebuffSpec;
   /** 보스 특수 패턴 식별 태그 */
   bossTag?: 'bloodWave' | 'tripleSlash' | 'hellEruption';
+  /** v1.6 나이트메어 패턴 변형 (엘리트·나이트메어 등급·네임드 1개, 보스 2개) */
+  affixes?: CheckAffix[];
 }
+
+/** 나이트메어 패턴 변형: 기억 · 급습 · 가짜 표적 · 떠도는 표적 · 깜박임 · 역회전 · 연쇄 */
+export type CheckAffix = 'memory' | 'haste' | 'decoy' | 'drift' | 'blink' | 'reverse' | 'chain';
 
 export interface Encounter {
   leaderId: number;

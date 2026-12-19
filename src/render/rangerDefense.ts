@@ -5,7 +5,8 @@
 // · 스왑 패턴(swap)은 파란 ⇄ 표적을 클릭하거나 R 키(스왑 버튼)로 즉시 완파한다.
 import { TICK_MS } from '../sim/constants';
 import type { Grade } from '../sim/data';
-import type { Check, GameState } from '../sim/types';
+import type { Check, CheckAffix, GameState } from '../sim/types';
+import { AFFIX_LABEL } from './affix';
 import { combatDefenseBounds, combatLayout, FONT, fontPx, UI, type Rect } from './layout';
 import { fit, roundRect } from './theme';
 
@@ -41,6 +42,19 @@ export interface RangerInterceptState {
   nightmare: boolean;
   judgeBonusMs: number;
   flashes: { x: number; y: number; at: number; ok: boolean; precise?: boolean }[];
+  /** v1.6 나이트메어 변형 */
+  affixes: CheckAffix[];
+  bornMs: number;
+  decoys: { nx: number; ny: number; touched: boolean }[];
+}
+
+/** 변형: 지금 표적이 보이는지 (기억: 처음 0.7초만 · 깜박임: 0.3초마다) */
+export function rangerTargetsVisible(ir: RangerInterceptState | null, nowMs: number): boolean {
+  if (ir === null) return true;
+  const age = nowMs - ir.bornMs;
+  if (ir.affixes.includes('memory') && age > 700) return false;
+  if (ir.affixes.includes('blink') && age > 600 && Math.floor(age / 300) % 2 === 1) return false;
+  return true;
 }
 
 function drawTxt(
@@ -98,7 +112,8 @@ function fieldOf(arena: Rect): Rect {
 /** 패턴 유형·적 난이도에 따라 요격 표적 세트 생성 (결정적, sim 난수 미사용) */
 export function createRangerIntercept(state: GameState, c: Check): RangerInterceptState {
   const hard = c.difficulty >= 38 || state.difficulty === 'nightmare';
-  const count =
+  const affixes = c.affixes ?? [];
+  const count0 =
     c.type === 'support' || c.type === 'swap'
       ? 1
       : c.type === 'swipe'
@@ -110,7 +125,9 @@ export function createRangerIntercept(state: GameState, c: Check): RangerInterce
           : hard
             ? 3
             : 2;
-  const sequential = c.type === 'multi';
+  const count = Math.min(5, count0 + (affixes.includes('chain') ? 1 : 0));
+  // 기억 변형: 번호 순서대로 쏴야 한다
+  const sequential = c.type === 'multi' || (affixes.includes('memory') && count > 1);
   const targets: RangerInterceptTarget[] = [];
   const baseSeed = c.id * 131 + c.startTick * 37 + 19;
 
@@ -148,7 +165,21 @@ export function createRangerIntercept(state: GameState, c: Check): RangerInterce
     });
   }
 
+  const decoys: RangerInterceptState['decoys'] = [];
+  if (affixes.includes('decoy')) {
+    const want = 1 + Math.floor(hash01(baseSeed + 91) * 2);
+    for (let k = 0; k < 12 && decoys.length < want; k++) {
+      const nx = 0.14 + hash01(baseSeed + k * 17 + 101) * 0.72;
+      const ny = 0.22 + hash01(baseSeed + k * 23 + 103) * 0.56;
+      if (targets.some((t) => Math.hypot(t.nx - nx, t.ny - ny) < 0.22)) continue;
+      if (decoys.some((d) => Math.hypot(d.nx - nx, d.ny - ny) < 0.22)) continue;
+      decoys.push({ nx, ny, touched: false });
+    }
+  }
   return {
+    affixes,
+    bornMs: performance.now(),
+    decoys,
     checkId: c.id,
     startTick: c.startTick,
     targets,
@@ -185,7 +216,9 @@ function targetGeom(
   if (sway && !t.hit && c.type !== 'swap') {
     const totalMs = Math.max(400, (c.impactTick - c.startTick) * TICK_MS);
     const prog = Math.max(0, Math.min(1, (simMs - c.startTick * TICK_MS) / totalMs));
-    const amp = (state.difficulty === 'nightmare' ? 0.095 : 0.06) * Math.min(f.w, f.h);
+    // 떠도는 표적 변형: 흔들림이 두 배
+    const driftK = c.affixes?.includes('drift') === true ? 2.1 : 1;
+    const amp = (state.difficulty === 'nightmare' ? 0.095 : 0.06) * Math.min(f.w, f.h) * driftK;
     x += Math.sin(prog * Math.PI * 2.2 + t.phase) * amp;
     y += Math.cos(prog * Math.PI * 1.8 + t.phase) * amp * 0.72;
   }
@@ -215,6 +248,22 @@ export function shootRangerTarget(
   realMs: number,
 ): { hit: boolean; allDone: boolean; tx: number; ty: number } {
   const reqSeq = nextSeqIndex(ir);
+  // 가짜 표적을 쏘면 오조작
+  {
+    const f = fieldOf(arena);
+    for (const dc of ir.decoys) {
+      if (dc.touched) continue;
+      const dx = f.x + dc.nx * f.w;
+      const dy = f.y + dc.ny * f.h;
+      if (Math.hypot(x - dx, y - dy) <= (UI.touch ? 26 : 21)) {
+        dc.touched = true;
+        ir.mistakes++;
+        ir.flashes.push({ x: dx, y: dy, at: realMs, ok: false });
+        if (ir.flashes.length > 8) ir.flashes.shift();
+        return { hit: false, allDone: false, tx: dx, ty: dy };
+      }
+    }
+  }
   let best: { t: RangerInterceptTarget; gx: number; gy: number; d: number } | null = null;
   for (const t of ir.targets) {
     if (t.hit) continue;
@@ -419,11 +468,31 @@ export function drawRangerInterceptOverlay(
   }
 
   // 4. 표적 그리기
+  const vis = rangerTargetsVisible(ir, realMs);
   const targets = ir?.targets ?? [];
+  // 가짜 표적 (붉은 ×)
+  for (const dc of ir?.decoys ?? []) {
+    if (!vis && !dc.touched) continue;
+    const dx = f.x + dc.nx * f.w;
+    const dy = f.y + dc.ny * f.h;
+    ctx.save();
+    ctx.globalAlpha = dc.touched ? 0.35 : 0.85;
+    ctx.strokeStyle = '#ff4a4a';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath();
+    ctx.arc(dx, dy, 18 * s, 0, Math.PI * 2);
+    ctx.stroke();
+    drawTxt(ctx, '×', dx, dy + 1, 18 * s, '#ff6a6a', 'center', true, 'middle', 22);
+    ctx.restore();
+  }
+  if ((ir?.affixes.length ?? 0) > 0) {
+    const lbl = `나이트메어 변형 · ${(ir?.affixes ?? []).map((a) => AFFIX_LABEL[a]).join(' · ')}${!vis ? ' (기억해서 대응)' : ''}`;
+    drawTxt(ctx, fit(ctx, lbl, f.w - 12 * s, 10.5 * s, true, false, 13), f.x + f.w / 2, f.y + f.h - 9 * s, 10.5 * s, '#ff8a9a', 'center', true, 'middle', 13);
+  }
   const reqSeq = ir !== null ? nextSeqIndex(ir) : -1;
 
   // 연속 표적(multi): 순차 연결 점선
-  if (c.type === 'multi' && targets.length > 1) {
+  if (c.type === 'multi' && targets.length > 1 && vis) {
     ctx.save();
     ctx.strokeStyle = 'rgba(255,210,74,0.34)';
     ctx.lineWidth = 1.6 * s;
@@ -440,6 +509,7 @@ export function drawRangerInterceptOverlay(
   }
 
   for (const t of targets) {
+    if (!t.hit && !vis) continue;
     const g = targetGeom(arena, t, state, c, simMs);
     if (t.hit) {
       const age = realMs - t.hitAt;

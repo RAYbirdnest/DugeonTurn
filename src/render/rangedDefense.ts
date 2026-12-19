@@ -10,6 +10,7 @@ import { TICK_MS } from '../sim/constants';
 import type { Grade } from '../sim/data';
 import type { Check, GameState } from '../sim/types';
 import { combatDefenseBounds, combatLayout, FONT, fontPx, UI, type Rect } from './layout';
+import { AFFIX_LABEL } from './affix';
 import { fit, roundRect } from './theme';
 
 const TWO_PI = Math.PI * 2;
@@ -182,6 +183,12 @@ export function rangedSafeZone(arena: Rect, state: GameState, c: Check, stepIdx:
     }
   }
 
+  // 역회전 변형(v1.6): 도중에 방향을 바꾸고 빨라졌다 느려졌다 한다
+  if (c.affixes?.includes('reverse') === true && c.type !== 'swap') {
+    drifting = true;
+    const sp = prog + 0.18 * Math.sin(prog * Math.PI * 4.2);
+    angle = normAngle(angle + Math.sin(sp * Math.PI * 2.4) * 0.95 * (c.id % 2 === 0 ? 1 : -1));
+  }
   const sx = cx + Math.cos(angle) * orbitR;
   const sy = cy + Math.sin(angle) * orbitR;
   const safeR = Math.max(16, orbitR * arcHalf * 0.85);
@@ -704,6 +711,17 @@ export function drawRangedEvadeOverlay(
       ctx.textBaseline = 'middle';
       ctx.fillText(b.label, cx, cy - orbitR * 0.45 - (1 - t) * 14 * s);
     }
+  }
+
+  // 나이트메어 변형 이름 (v1.6)
+  if ((c.affixes?.length ?? 0) > 0) {
+    ctx.globalAlpha = 1;
+    ctx.font = `bold ${fontPx(10.5 * s0, 13)}px ${FONT}`;
+    ctx.fillStyle = '#ff8a9a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const lbl = `나이트메어 변형 · ${(c.affixes ?? []).map((a) => AFFIX_LABEL[a]).join(' · ')}`;
+    ctx.fillText(fit(ctx, lbl, arena.w - 16, 10.5 * s0, true, false, 13), cx, cy + orbitR + 22 * s0);
   }
 
   ctx.restore();

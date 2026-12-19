@@ -6,10 +6,11 @@
 import { TICK_MS } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import type { Grade } from '../sim/data';
-import type { Check, GameState } from '../sim/types';
+import type { Check, CheckAffix, GameState } from '../sim/types';
 import { combatDefenseBounds, combatLayout, FONT, fontPx, UI, type Rect } from './layout';
 import { isRangedDefense } from './rangedDefense';
 import { isRangerPatternDefense } from './rangerDefense';
+import { AFFIX_LABEL } from './affix';
 import { fit, roundRect } from './theme';
 
 export type MeleeDefenseClass = 'warrior' | 'barbarian' | 'rogue';
@@ -90,7 +91,42 @@ export interface MeleeDefenseState {
   rogueX: number;
   rogueY: number;
   afterimages: { x: number; y: number; at: number }[];
+  /** v1.6 나이트메어 패턴 변형 */
+  affixes: CheckAffix[];
+  bornMs: number;
+  /** 가짜 표적 (누르거나 지나가면 오조작) */
+  decoys: { nx: number; ny: number; r: number; touched: boolean }[];
+  /** 떠도는 표적의 원래 자리 */
+  base: { nx: number; ny: number; x1?: number; x2?: number }[];
 }
+
+/** 변형: 지금 표적이 보이는지 (기억: 처음 0.7초만 · 깜박임: 0.3초마다) */
+export function meleeTargetsVisible(st: MeleeDefenseState, nowMs: number): boolean {
+  const age = nowMs - st.bornMs;
+  if (st.affixes.includes('memory') && age > 700) return false;
+  if (st.affixes.includes('blink') && age > 600 && Math.floor(age / 300) % 2 === 1) return false;
+  return true;
+}
+
+/** 변형: 떠도는 표적 위치 갱신 (그리기·판정 전에 부른다) */
+export function meleeAffixTick(st: MeleeDefenseState, nowMs: number): void {
+  if (!st.affixes.includes('drift')) return;
+  const t = (nowMs - st.bornMs) / 1000;
+  st.boxes.forEach((b, i) => {
+    const o = st.base[i];
+    if (o === undefined || b.done) return;
+    b.nx = Math.max(0.1, Math.min(0.9, o.nx + Math.sin(t * 1.7 + i * 2.1) * 0.09));
+    b.ny = Math.max(0.12, Math.min(0.88, o.ny + Math.cos(t * 1.3 + i) * 0.07));
+  });
+  st.slashes.forEach((sl, i) => {
+    const o = st.base[i];
+    if (o === undefined || sl.cut || o.x1 === undefined || o.x2 === undefined) return;
+    const dx = Math.sin(t * 1.5 + i * 1.7) * 0.08;
+    sl.x1 = Math.max(0.06, Math.min(0.94, o.x1 + dx));
+    sl.x2 = Math.max(0.06, Math.min(0.94, o.x2 + dx));
+  });
+}
+
 
 export interface SlashCutFx {
   lx1: number;
@@ -174,6 +210,11 @@ function hash01(seed: number): number {
 }
 
 function targetCountFor(state: GameState, c: Check): number {
+  const chain = c.affixes?.includes('chain') === true ? 1 : 0;
+  return Math.min(3, baseTargetCount(state, c) + chain);
+}
+
+function baseTargetCount(state: GameState, c: Check): number {
   if (c.type === 'swap' || c.type === 'support') return 1;
   if (c.bossTag === 'tripleSlash') return 3;
   if (c.type === 'multi') return Math.max(2, Math.min(3, c.beats >= 4 ? 3 : c.beats));
@@ -318,7 +359,27 @@ export function createMeleeDefense(state: GameState, c: Check): MeleeDefenseStat
     }
   }
 
+  // 가짜 표적: 진짜 표적과 겹치지 않는 자리에 붉은 표적 1~2개 (전사·도적)
+  const affixes = c.affixes ?? [];
+  const decoys: MeleeDefenseState['decoys'] = [];
+  if (affixes.includes('decoy') && cls !== 'barbarian') {
+    const real = cls === 'warrior' ? boxes : pads;
+    const spots: readonly [number, number][] = [[0.5, 0.22], [0.5, 0.8], [0.2, 0.5], [0.8, 0.5], [0.3, 0.3], [0.7, 0.72], [0.7, 0.3], [0.3, 0.72]];
+    const want = 1 + Math.floor(hash01(seed0 + 5) * 2);
+    for (let i = 0; i < spots.length && decoys.length < want; i++) {
+      const sp = spots[(i + Math.floor(hash01(seed0 + 9) * spots.length)) % spots.length];
+      if (real.some((t) => Math.hypot(t.nx - sp[0], t.ny - sp[1]) < 0.26)) continue;
+      if (Math.hypot(0.5 - sp[0], 0.5 - sp[1]) < 0.12 && cls === 'warrior') continue;
+      decoys.push({ nx: sp[0], ny: sp[1], r: (real[0]?.r ?? 0.14) * 0.9, touched: false });
+    }
+  }
+  const base = cls === 'barbarian' ? slashes.map((sl) => ({ nx: 0, ny: 0, x1: sl.x1, x2: sl.x2 })) : (cls === 'warrior' ? boxes : pads).map((t) => ({ nx: t.nx, ny: t.ny }));
+
   return {
+    affixes,
+    bornMs: performance.now(),
+    decoys,
+    base,
     checkId: c.id,
     startTick: c.startTick,
     classId: cls,
@@ -402,6 +463,14 @@ function checkWarriorBoxHit(st: MeleeDefenseState, arena: Rect, nowMs: number): 
   if (nextBox === undefined) return { hit: false, allDone: true };
   const minDim = effMinDim(arena);
   const cPt = toScreen(arena, st.coreX, st.coreY);
+  for (const dc of st.decoys) {
+    if (dc.touched) continue;
+    const dp = toScreen(arena, dc.nx, dc.ny);
+    if (Math.hypot(cPt.x - dp.x, cPt.y - dp.y) <= dc.r * minDim) {
+      dc.touched = true;
+      pushMeleeMistake(st, dp.x, dp.y, nowMs);
+    }
+  }
   const bPt = toScreen(arena, nextBox.nx, nextBox.ny);
   const boxRad = nextBox.r * minDim;
   const hitR = boxRad * 1.12;
@@ -430,9 +499,21 @@ function checkRoguePadHit(st: MeleeDefenseState, arena: Rect, x: number, y: numb
   if (nextPad === undefined) return { hit: false, allDone: true };
   const minDim = effMinDim(arena);
   const prev = toScreen(arena, st.rogueX, st.rogueY);
+  for (const dc of st.decoys) {
+    if (dc.touched) continue;
+    const dp = toScreen(arena, dc.nx, dc.ny);
+    if (Math.hypot(x - dp.x, y - dp.y) <= dc.r * minDim * 1.1) {
+      dc.touched = true;
+      pushMeleeMistake(st, dp.x, dp.y, nowMs);
+      return { hit: false, allDone: false };
+    }
+  }
+  // 기억 변형: 번호 순서대로만
+  const ordered = st.affixes.includes('memory') && st.pads.length > 1;
   // 남은 안전 지점 중 클릭·터치된 단검 잔영으로 즉시 순간이동 회피
   for (const p of st.pads) {
     if (p.stepped) continue;
+    if (ordered && p.id !== nextPad.id) continue;
     const pt = toScreen(arena, p.nx, p.ny);
     const rad = p.r * minDim;
     const hitR = rad * (UI.touch ? 1.32 : 1.18);
@@ -827,6 +908,7 @@ function drawRogueShadowLeap(
   pulse: number,
   realMs: number,
   windowless: boolean,
+  vis = true,
 ): void {
   for (const band of cur.rogueBands) {
     const p1 = toScreen(arena, band.x1, band.y1);
@@ -925,6 +1007,7 @@ function drawRogueShadowLeap(
   }
 
   for (const p of cur.pads) {
+    if (!p.stepped && !vis) continue;
     const pt = toScreen(arena, p.nx, p.ny);
     const rad = p.r * minDim;
     const isNext = nextPad?.id === p.id;
@@ -1022,6 +1105,8 @@ export function drawMeleeDefenseOverlay(
   const L = combatLayout(w, h);
   const s = L.s;
   const cur = st ?? createMeleeDefense(state, c);
+  meleeAffixTick(cur, realMs);
+  const vis = meleeTargetsVisible(cur, realMs);
   const totalMs = Math.max(250, (c.impactTick - c.startTick) * TICK_MS);
   const leftMs = Math.max(0, c.impactTick * TICK_MS - simMs);
   const remain = Math.max(0, Math.min(1, leftMs / totalMs));
@@ -1090,6 +1175,7 @@ export function drawMeleeDefenseOverlay(
     }
     // 목표 가드 박스들
     for (const b of cur.boxes) {
+      if (!b.done && !vis) continue;
       const pt = toScreen(arena, b.nx, b.ny);
       const rad = b.r * minDim;
       const isNext = nextBox?.id === b.id;
@@ -1146,6 +1232,7 @@ export function drawMeleeDefenseOverlay(
   } else if (cur.classId === 'barbarian') {
     // 적의 붉은 공격 궤적선
     for (const sl of cur.slashes) {
+      if (!sl.cut && !vis) continue;
       const p1 = toScreen(arena, sl.x1, sl.y1);
       const p2 = toScreen(arena, sl.x2, sl.y2);
       const mx = (p1.x + p2.x) / 2;
@@ -1321,7 +1408,28 @@ export function drawMeleeDefenseOverlay(
       ctx.restore();
     }
   } else {
-    drawRogueShadowLeap(ctx, arena, cur, minDim, s, pulse, realMs, windowless);
+    drawRogueShadowLeap(ctx, arena, cur, minDim, s, pulse, realMs, windowless, vis);
+  }
+
+  // 가짜 표적 (붉은 ×)
+  for (const dc of cur.decoys) {
+    if (!vis && !dc.touched) continue;
+    const dp = toScreen(arena, dc.nx, dc.ny);
+    const rr = dc.r * minDim;
+    ctx.save();
+    ctx.globalAlpha = dc.touched ? 0.35 : 0.85;
+    ctx.strokeStyle = '#ff4a4a';
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath();
+    ctx.arc(dp.x, dp.y, rr, 0, Math.PI * 2);
+    ctx.stroke();
+    drawText(ctx, '×', dp.x, dp.y + 1, 18 * s, '#ff6a6a', 'center', true, 'middle', 22);
+    ctx.restore();
+  }
+  // 변형 이름
+  if (cur.affixes.length > 0) {
+    const lbl = `나이트메어 변형 · ${cur.affixes.map((a) => AFFIX_LABEL[a]).join(' · ')}${!vis ? ' (기억해서 대응)' : ''}`;
+    drawText(ctx, fit(ctx, lbl, arena.w - 16 * s, 10.5 * s, true, false, 13), arena.x + arena.w / 2, arena.y + arena.h - 10 * s, 10.5 * s, '#ff8a9a', 'center', true, 'middle', 13);
   }
 
   // 오조작 붉은 × 플래시
