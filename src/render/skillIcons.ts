@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-// 전직업 액티브 스킬 25종 다크 판타지 손그림 아이콘 로더 (public/assets/skills/<SkillId>.webp).
+// 스킬 다크 판타지 손그림 아이콘 로더 (public/assets/skills/<SkillId>.webp).
 import { assetUrl, hasAsset } from './assetUrl';
 import type { SkillId } from '../sim/data';
 import type { Rect } from './layout';
@@ -35,6 +35,50 @@ export const CLASS_SKILL_ICON_IDS: readonly SkillId[] = [
   'arcaneBarrage',
   'manaDrain',
   'timeWarp',
+  // v1.2 모험가 스킬 40종 + 기초 스킬 3종 (neon-073)
+  'swParryStance',
+  'swOathMark',
+  'swSwordThrow',
+  'swDuel',
+  'swBlockEcho',
+  'swIssen',
+  'swVerdict',
+  'swKingReturn',
+  'axBloodOath',
+  'axWhirl',
+  'axRend',
+  'axRoar',
+  'axBoomerang',
+  'axStomp',
+  'axLastStand',
+  'axQuake',
+  'dgWeakSpot',
+  'dgVenomBurst',
+  'dgClone',
+  'dgSwitch',
+  'dgPickStrike',
+  'dgThroat',
+  'dgSmoke',
+  'dgDanse',
+  'bwFocus',
+  'bwTrap',
+  'bwRecover',
+  'bwLongShot',
+  'bwMarkPrey',
+  'bwScatter',
+  'bwHawkEye',
+  'bwSkyArrow',
+  'mgBrand',
+  'mgMirror',
+  'mgFrenzy',
+  'mgCurseShift',
+  'mgGravity',
+  'mgMine',
+  'mgRewind',
+  'mgDetonate',
+  'advStrike',
+  'advFirstAid',
+  'advPebble',
 ];
 
 const SKILL_ICON_SET: ReadonlySet<string> = new Set(CLASS_SKILL_ICON_IDS);
