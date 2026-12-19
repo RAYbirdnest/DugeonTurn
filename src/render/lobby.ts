@@ -474,6 +474,8 @@ export interface HomeInfo {
   classId: ClassId;
   /** 모험가 이름 (직업 캐릭터면 없음: 직업 이름을 쓴다) */
   charName?: string;
+  /** 모험가 초상 번호 (직업 캐릭터면 없음) */
+  advPortrait?: number;
   hp: number;
   armorPct: number;
   equipCost: number;
@@ -967,7 +969,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     ctx.drawImage(gTex, C.x + C.w / 2 - gr, fy + fs * 0.6 - gr, gr * 2, gr * 2);
   }
   drawFaceFrame(ctx, fr, 1, 1, info.now);
-  drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
+  drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId, advPortrait: info.advPortrait });
 
   const limitY = H.loadout.bar.y - 4;
   let y = fy + fs + 8 * s;
@@ -1409,6 +1411,8 @@ export interface ClassTabInfo {
 /** 모험가 목록 한 칸 */
 export interface AdvSlotView {
   name: string;
+  /** 초상 번호 (adv0~3) */
+  portrait: number;
   level: number;
   into: number;
   need: number;
@@ -1876,7 +1880,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
     const fs = Math.min(r.h * 0.6, UI.compact ? 40 : 56 * s);
     const fr = { x: r.x + 8 * s, y: r.y + (r.h - fs) / 2, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, info.now + i * 700);
-    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: v.style });
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: v.style, advPortrait: v.portrait });
     const tx = fr.x + fs + 8 * s;
     const tw = Math.max(24, r.x + r.w - tx - 8 * s);
     txt(ctx, fit(ctx, v.name, Math.max(16, tw - 34 * s), 14 * s, true, true), tx, r.y + r.h / 2 - 13 * s, 14 * s, on ? T.goldHi : T.text, { bold: true, title: true, baseline: 'middle' });
@@ -2083,8 +2087,8 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
     const spell = fam === 'mage';
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
-    const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${FAMILY_NAME[fam ?? 'warrior']} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub);
+    const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${fam !== null ? FAMILY_NAME[fam] : '모든 무기'} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub);
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }

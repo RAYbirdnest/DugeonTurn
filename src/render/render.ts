@@ -214,7 +214,7 @@ function drawHeroHud(ctx: CanvasRenderingContext2D, state: GameState, info: Expl
   const barW = UI.compact ? 120 : 150;
   panel(ctx, { x: 4, y: 4, w: size + barW + 26, h: size + 12 }, { corners: false });
   drawFaceFrame(ctx, face, hero.hp, hero.maxHp, info.realMs);
-  drawHeroFace(ctx, face, { hp: hero.hp, maxHp: hero.maxHp, hurtAge: info.realMs - info.hurtAt, healAge: info.realMs - info.healAt, now: info.realMs, classId: hero.classId });
+  drawHeroFace(ctx, face, { hp: hero.hp, maxHp: hero.maxHp, hurtAge: info.realMs - info.hurtAt, healAge: info.realMs - info.healAt, now: info.realMs, classId: hero.classId, advPortrait: hero.adv?.portrait });
   const x = face.x + size + 10;
   const ratio = hero.hp / Math.max(1, hero.maxHp);
   const color = ratio > 0.6 ? '#5fbf5a' : ratio > 0.3 ? '#e0b040' : '#e04a3a';
@@ -1373,7 +1373,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (hero.sprint && !hero.winded) drawSpeedLines(ctx, px, py, info.realMs, ts);
     const pr = ts * 0.44;
     const pRing = hero.sprint && !hero.winded ? '#f6d26a' : '#f4ecd8';
-    if (!drawHeroToken(ctx, px, py, pr, hero.classId, pRing, 2.2)) {
+    if (!drawHeroToken(ctx, px, py, pr, hero.classId, pRing, 2.2, hero.adv?.portrait)) {
       ctx.beginPath();
       ctx.arc(px, py, ts * 0.36, 0, Math.PI * 2);
       ctx.fillStyle = cls.color;

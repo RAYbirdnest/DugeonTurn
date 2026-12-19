@@ -315,6 +315,8 @@ export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' 
 export interface AdvHero {
   /** 모험가 칸 번호 (0~2) */
   slot: number;
+  /** 초상 번호 (화면 전용, 전투에 영향 없음) */
+  portrait?: number;
   name: string;
   /** 기본 스탯 (8 + 배분한 포인트) */
   base: Stats;

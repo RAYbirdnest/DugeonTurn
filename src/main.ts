@@ -114,7 +114,7 @@ import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { GAUGE_MAX, TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, type CheckType, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
+import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, type CheckType, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
@@ -1234,7 +1234,7 @@ function deleteAdventurer(): void {
   void askConfirm({
     title: `모험가 「${a.name}」을(를) 내보낼까요?`,
     lines: [
-      `Lv ${advLevel(a)} · 연 퍽 ${a.perksOpen.length}개 · 연 스킬 ${a.skillsOpen.length}개가 모두 사라진다. 되돌릴 수 없다.`,
+      `Lv ${advLevel(a)} · 연 퍽 ${a.perksOpen.length}개 · 연 스킬 ${a.skillsOpen.filter((s) => !ADV_BASIC_SKILLS.includes(s)).length}개가 모두 사라진다. 되돌릴 수 없다.`,
       gear > 0 ? `착용 중인 장비 ${gear}개는 창고로 옮긴다.` : '착용 중인 장비는 없다.',
     ],
     ok: '내보내기',
@@ -1361,7 +1361,7 @@ function advToggleSkill(id: SkillId): void {
   }
   if (a.skills.length >= ADV_SKILL_SLOTS) return void toast('스킬 칸이 가득 찼다 · 낀 스킬을 눌러 빼고 다시 끼우세요', 'err');
   updateAdv({ ...a, skills: [...a.skills, id] });
-  toast(`스킬 장착: ${sk.name} · ${fam !== null ? `${FAMILY_NAME[fam]} 계열 무기를 들었을 때 쓴다` : ''}`, 'ok');
+  toast(`스킬 장착: ${sk.name} · ${fam !== null ? `${FAMILY_NAME[fam]} 계열 무기를 들었을 때 쓴다` : '어떤 무기로도 쓴다 (마법 무기는 스크롤북이 비었을 때)'}`, 'ok');
 }
 
 /** 지금 캐릭터(직업 또는 모험가)의 누적 경험치 */
@@ -1379,7 +1379,7 @@ function charPerksNow(): string[] {
 /** 지금 캐릭터가 쓰는 스킬 (모험가는 지금 무기 계열 기준: 마법 무기면 스크롤북) */
 function charSkillsNow(): SkillId[] {
   const a = currentAdv();
-  if (a !== null) return state.hero.classId === 'mage' ? a.spells : a.skills;
+  if (a !== null) return advStyleSkills(a, state.hero.classId);
   return classSkillsOf(profile, state.hero.classId);
 }
 
@@ -1400,7 +1400,7 @@ function advTabInfo(): AdvTabInfo {
     const lv = levelOf(a.xp);
     const main = a.loadout.main;
     const wid = main !== undefined && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
-    return { name: a.name, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
+    return { name: a.name, portrait: a.portrait, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
   });
   const sel = state.hero.adv?.slot ?? null;
   const save = currentAdv();
@@ -3787,6 +3787,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     news: homeNews(),
     level: levelOf(charXpNow()),
     charName: state.hero.adv !== undefined ? `${state.hero.adv.name} (모험가)` : undefined,
+    advPortrait: state.hero.adv?.portrait,
     difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
     perkCount: charPerksNow().length,

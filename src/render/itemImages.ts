@@ -48,6 +48,8 @@ export type ItemIconKey =
   | 'emberWand'
   | 'silverGoblet'
   | 'ancientScroll'
+  | 'perkBook'
+  | 'skillBook'
   | 'silverCandle'
   | 'skullChalice'
   | 'voidPouchM'
@@ -204,6 +206,8 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   manaCrystal: 'manaCrystal',
   silverGoblet: 'silverGoblet',
   ancientScroll: 'ancientScroll',
+  perkBook: 'perkBook',
+  skillBook: 'skillBook',
   silverCandle: 'silverCandle',
   ivoryFigure: 'skullChalice',
   skullChalice: 'skullChalice',

@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 b3f821c (v0.96). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 39개 · 26490줄
+# neon-context-02-render.txt · 코드 기준 커밋 0cd9ff6 (v0.97). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 39개 · 26520줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -351,7 +351,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3644줄) =====
+===== FILE: src/render/combat.ts (3645줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
@@ -1705,6 +1705,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
     attackAge: atk === null ? 9999 : now - atk.born,
     now,
     classId: h.classId,
+    advPortrait: h.adv?.portrait,
   });
   const x = face.x + face.w + 10 * s;
   const bw = r.x + r.w - pad - x;
@@ -3997,7 +3998,7 @@ export function drawDefeatFx(ctx: CanvasRenderingContext2D, w: number, h: number
 }
 
 
-===== FILE: src/render/dungeonImages.ts (182줄) =====
+===== FILE: src/render/dungeonImages.ts (183줄) =====
 /// <reference types="vite/client" />
 // 탐험 화면 던전 지형 타일(7종)·오브젝트(7종) 에셋 로더 및 원형 메달 토큰 렌더러.
 // 앱 시작 시 미리 불러오고, 시야 밖(탐험 완료) 타일은 1회 오프스크린 캐시로 어둡게 저장해
@@ -4154,8 +4155,9 @@ export function drawHeroToken(
   classId: ClassId,
   ringColor: string,
   ringWidth = 2,
+  advPortrait?: number,
 ): boolean {
-  const looked = lookupHeroPortrait(classId);
+  const looked = lookupHeroPortrait(classId, 'idle', advPortrait);
   if (looked.state !== 'ready') return false;
 
   ctx.save();
@@ -8454,7 +8456,7 @@ export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, 
 }
 
 
-===== FILE: src/render/itemImages.ts (345줄) =====
+===== FILE: src/render/itemImages.ts (349줄) =====
 /// <reference types="vite/client" />
 // 무기·방어구·장신구·소모품·보물·재료 손그림 아이템 일러스트 로더 (public/assets/items/<key>.webp).
 // 각 이미지는 인게임 칸 수(1×1 · 1×2 · 2×1 · 1×3 · 1×4 · 2×2 · 2×3 · 2×4)에 맞춘 해상도(칸당 128px)로 제작되어
@@ -8505,6 +8507,8 @@ export type ItemIconKey =
   | 'emberWand'
   | 'silverGoblet'
   | 'ancientScroll'
+  | 'perkBook'
+  | 'skillBook'
   | 'silverCandle'
   | 'skullChalice'
   | 'voidPouchM'
@@ -8661,6 +8665,8 @@ const BASE_TO_ICON: Readonly<Record<string, ItemIconKey>> = {
   manaCrystal: 'manaCrystal',
   silverGoblet: 'silverGoblet',
   ancientScroll: 'ancientScroll',
+  perkBook: 'perkBook',
+  skillBook: 'skillBook',
   silverCandle: 'silverCandle',
   ivoryFigure: 'skullChalice',
   skullChalice: 'skullChalice',
@@ -9174,7 +9180,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2903줄) =====
+===== FILE: src/render/lobby.ts (2907줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -9651,6 +9657,8 @@ export interface HomeInfo {
   classId: ClassId;
   /** 모험가 이름 (직업 캐릭터면 없음: 직업 이름을 쓴다) */
   charName?: string;
+  /** 모험가 초상 번호 (직업 캐릭터면 없음) */
+  advPortrait?: number;
   hp: number;
   armorPct: number;
   equipCost: number;
@@ -10144,7 +10152,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     ctx.drawImage(gTex, C.x + C.w / 2 - gr, fy + fs * 0.6 - gr, gr * 2, gr * 2);
   }
   drawFaceFrame(ctx, fr, 1, 1, info.now);
-  drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId });
+  drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId, advPortrait: info.advPortrait });
 
   const limitY = H.loadout.bar.y - 4;
   let y = fy + fs + 8 * s;
@@ -10586,6 +10594,8 @@ export interface ClassTabInfo {
 /** 모험가 목록 한 칸 */
 export interface AdvSlotView {
   name: string;
+  /** 초상 번호 (adv0~3) */
+  portrait: number;
   level: number;
   into: number;
   need: number;
@@ -11053,7 +11063,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
     const fs = Math.min(r.h * 0.6, UI.compact ? 40 : 56 * s);
     const fr = { x: r.x + 8 * s, y: r.y + (r.h - fs) / 2, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, info.now + i * 700);
-    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: v.style });
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: v.style, advPortrait: v.portrait });
     const tx = fr.x + fs + 8 * s;
     const tw = Math.max(24, r.x + r.w - tx - 8 * s);
     txt(ctx, fit(ctx, v.name, Math.max(16, tw - 34 * s), 14 * s, true, true), tx, r.y + r.h / 2 - 13 * s, 14 * s, on ? T.goldHi : T.text, { bold: true, title: true, baseline: 'middle' });
@@ -11260,8 +11270,8 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
     const spell = fam === 'mage';
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
-    const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${FAMILY_NAME[fam ?? 'warrior']} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub);
+    const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${fam !== null ? FAMILY_NAME[fam] : '모든 무기'} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub);
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }
@@ -16206,7 +16216,7 @@ export function drawPerkIcon(ctx: CanvasRenderingContext2D, id: string, r: Rect,
 }
 
 
-===== FILE: src/render/portrait.ts (916줄) =====
+===== FILE: src/render/portrait.ts (918줄) =====
 // 포트레이트: 직업 5종·상인 3종 손그림 WebP 일러스트 우선 렌더링 + 체력 단계별 핏빛 비네트·피격/회복·쓰러짐 연출.
 // 일러스트 파일 로드 실패 시에만 24×24 픽셀 도트로 폴백한다.
 import type { MerchantId } from '../merchants';
@@ -16312,6 +16322,8 @@ export interface HeroFaceState {
   now: number;
   /** 직업 (생략하면 전사) */
   classId?: ClassId;
+  /** 모험가 초상 번호 (모험가일 때만) */
+  advPortrait?: number;
 }
 
 /** 체력 단계: 0 멀쩡 · 1 긁힘 · 2 멍과 피 · 3 피범벅 · 4 빈사 · 5 쓰러짐 */
@@ -16491,7 +16503,7 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
   const atkAge = st.attackAge ?? 9999;
   const attacking = !dead && !flinch && atkAge < 550;
   const faceState: HeroPortraitState = dead ? 'dead' : flinch ? 'hurt' : attacking ? 'attack' : 'idle';
-  const looked = lookupHeroPortrait(cls, faceState);
+  const looked = lookupHeroPortrait(cls, faceState, st.advPortrait);
 
   if (looked.state === 'loading') {
     ctx.fillStyle = '#1a1512';
@@ -17124,10 +17136,10 @@ export function drawBrokerFace(ctx: CanvasRenderingContext2D, r: Rect, now: numb
 }
 
 
-===== FILE: src/render/portraitImages.ts (96줄) =====
+===== FILE: src/render/portraitImages.ts (114줄) =====
 /// <reference types="vite/client" />
 // 직업(5종)·상인/제작 NPC(6종) 초상화 일러스트 에셋 로더 (public/assets/portraits/<key>.webp).
-import { assetUrl } from './assetUrl';
+import { assetUrl, hasAsset } from './assetUrl';
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 
@@ -17135,7 +17147,10 @@ export type HeroPortraitState = 'idle' | 'attack' | 'hurt' | 'dead';
 
 type HeroStateSuffix = Exclude<HeroPortraitState, 'idle'>;
 type WebpNpcId = MerchantId | 'jeweler';
-type PortraitKey = ClassId | `${ClassId}_${HeroStateSuffix}` | `npc_${WebpNpcId}`;
+type PortraitKey = ClassId | `${ClassId}_${HeroStateSuffix}` | `npc_${WebpNpcId}` | `adv${number}` | `adv${number}_${HeroStateSuffix}`;
+
+/** 모험가 초상 수 (adv0~adv3) */
+const ADV_PORTRAIT_COUNT = 4;
 
 const HERO_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
 const HERO_STATE_SUFFIXES: readonly HeroStateSuffix[] = ['attack', 'hurt', 'dead'];
@@ -17149,6 +17164,11 @@ const ALL_KEYS: readonly PortraitKey[] = [
   'npc_arcane',
   'npc_broker',
   'npc_jeweler',
+  ...Array.from({ length: ADV_PORTRAIT_COUNT }, (_, i) => `adv${i}` as PortraitKey),
+  // 모험가 상태별 그림은 빌드에 파일이 있을 때만 받는다 (없으면 기본 초상)
+  ...Array.from({ length: ADV_PORTRAIT_COUNT }, (_, i) => HERO_STATE_SUFFIXES.map((st) => `adv${i}_${st}` as PortraitKey))
+    .flat()
+    .filter((k) => hasAsset(`portraits/${k}.webp`)),
 ];
 
 interface Entry {
@@ -17205,7 +17225,17 @@ function lookup(key: PortraitKey): PortraitLookup {
   return { state: 'error' };
 }
 
-export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 'idle'): PortraitLookup {
+/** advPortrait: 모험가 초상 번호 (있으면 무기 계열이 아니라 그 모험가 얼굴. 상태별 그림 adv<n>_attack·hurt·dead가 있으면 그것을 쓴다) */
+export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 'idle', advPortrait?: number): PortraitLookup {
+  if (advPortrait !== undefined && advPortrait >= 0 && advPortrait < ADV_PORTRAIT_COUNT) {
+    const n = Math.floor(advPortrait);
+    if (state !== 'idle' && hasAsset(`portraits/adv${n}_${state}.webp`)) {
+      const v = lookup(`adv${n}_${state}`);
+      if (v.state === 'ready') return v;
+    }
+    const a = lookup(`adv${n}`);
+    if (a.state !== 'error') return a;
+  }
   if (state !== 'idle') {
     const variant = lookup(`${classId}_${state}` as PortraitKey);
     if (variant.state === 'ready') return variant;
@@ -18855,7 +18885,7 @@ function drawHeroHud(ctx: CanvasRenderingContext2D, state: GameState, info: Expl
   const barW = UI.compact ? 120 : 150;
   panel(ctx, { x: 4, y: 4, w: size + barW + 26, h: size + 12 }, { corners: false });
   drawFaceFrame(ctx, face, hero.hp, hero.maxHp, info.realMs);
-  drawHeroFace(ctx, face, { hp: hero.hp, maxHp: hero.maxHp, hurtAge: info.realMs - info.hurtAt, healAge: info.realMs - info.healAt, now: info.realMs, classId: hero.classId });
+  drawHeroFace(ctx, face, { hp: hero.hp, maxHp: hero.maxHp, hurtAge: info.realMs - info.hurtAt, healAge: info.realMs - info.healAt, now: info.realMs, classId: hero.classId, advPortrait: hero.adv?.portrait });
   const x = face.x + size + 10;
   const ratio = hero.hp / Math.max(1, hero.maxHp);
   const color = ratio > 0.6 ? '#5fbf5a' : ratio > 0.3 ? '#e0b040' : '#e04a3a';
@@ -20014,7 +20044,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (hero.sprint && !hero.winded) drawSpeedLines(ctx, px, py, info.realMs, ts);
     const pr = ts * 0.44;
     const pRing = hero.sprint && !hero.winded ? '#f6d26a' : '#f4ecd8';
-    if (!drawHeroToken(ctx, px, py, pr, hero.classId, pRing, 2.2)) {
+    if (!drawHeroToken(ctx, px, py, pr, hero.classId, pRing, 2.2, hero.adv?.portrait)) {
       ctx.beginPath();
       ctx.arc(px, py, ts * 0.36, 0, Math.PI * 2);
       ctx.fillStyle = cls.color;

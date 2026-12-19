@@ -3,7 +3,7 @@
 // 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
 // 스탯은 모두 8에서 시작하고, 레벨마다 받는 포인트로 나눈다 (스탯 하나 최대 25: 모든 스탯을 높일 수는 없다).
 // 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
-import { ADV_BASE_STAT, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, SCROLLBOOK_SLOTS, SKILLS, type SkillId } from './sim/data';
+import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, SCROLLBOOK_SLOTS, SKILLS, type SkillId } from './sim/data';
 import { bookOf } from './sim/books';
 import { levelOf, perkDef, perkSlots } from './sim/perks';
 import { STAT_NAMES, type StatKey, type Stats } from './sim/stats';
@@ -112,7 +112,7 @@ function uniq<T>(xs: readonly T[]): T[] {
 /** sim에 넘길 모험가 영웅 정보 */
 export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
   const f = fixLoadoutRules(a);
-  return { slot, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
+  return { slot, portrait: a.portrait, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
 }
 
 /** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
@@ -124,9 +124,9 @@ export function newAdventurer(id: string, name: string, portrait: number, loadou
     xp: 0,
     alloc: zeroStats(),
     perksOpen: [],
-    skillsOpen: [],
+    skillsOpen: [...ADV_BASIC_SKILLS],
     perks: [],
-    skills: [],
+    skills: ['advStrike', 'advFirstAid'],
     spells: [],
     loadout,
     supplyReady: false,
@@ -174,9 +174,10 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
       xp,
       alloc,
       perksOpen: uniq(strList(v.perksOpen).filter((id) => perkDef(id) !== undefined)),
-      skillsOpen: uniq(skillList(v.skillsOpen)),
+      // 기초 스킬은 늘 열려 있다. 기초 스킬이 생기기 전 저장본이면 일격·응급 처치를 빈 칸에 넣어 준다
+      skillsOpen: uniq([...ADV_BASIC_SKILLS, ...skillList(v.skillsOpen)]),
       perks: strList(v.perks),
-      skills: skillList(v.skills),
+      skills: skillList(v.skills).length === 0 && !skillList(v.skillsOpen).some((s) => ADV_BASIC_SKILLS.includes(s)) ? ['advStrike', 'advFirstAid'] : skillList(v.skills),
       spells: skillList(v.spells),
       loadout: cleanLoadout(v.loadout),
       supplyReady: v.supplyReady === true,

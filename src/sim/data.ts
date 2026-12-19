@@ -41,6 +41,10 @@ export type WeaponId =
   | 'bossMalokBlade'
   | 'bossMalokStaff';
 export type SkillId =
+  // 모험가 기초 스킬 (v0.97, 어떤 무기로도 쓴다)
+  | 'advStrike'
+  | 'advFirstAid'
+  | 'advPebble'
   | 'crushingBlow'
   | 'backstepShot'
   | 'cleave'
@@ -278,6 +282,9 @@ export interface HeroSkillDef {
 }
 
 export const SKILL_IDS: readonly SkillId[] = [
+  'advStrike',
+  'advFirstAid',
+  'advPebble',
   'crushingBlow',
   'backstepShot',
   'cleave',
@@ -327,6 +334,10 @@ export const SKILL_IDS: readonly SkillId[] = [
 ];
 
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
+  // ---- 모험가 기초 스킬: 처음부터 열려 있고 무기를 가리지 않는다. 직업 스킬보다 약하다 ----
+  advStrike: { name: '모험가의 일격', cd: 90, minRange: 1, maxRange: 1, powerPct: 140, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, desc: '어떤 무기로도 쓰는 기본 일격' },
+  advFirstAid: { name: '응급 처치', cd: 220, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 5, desc: '공격하지 않고 상처를 싸맨다. 최대 체력의 5%를 회복한다' },
+  advPebble: { name: '돌팔매', cd: 100, minRange: 1, maxRange: 3, powerPct: 70, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 2), desc: '거리 3까지 닿는 돌팔매. 2초 동안 둔화시킨다' },
   crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '묵직하게 내리쳐 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', debuff: db('weaken', 5) },
   backstepShot: { name: '백스텝 사격', cd: 80, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 1, pierceFollowersPct: 0, desc: '쏘고 나서 한 걸음 물러난다 (거리 +1)' },
   cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) , desc: '크게 베어 4초 동안 출혈을 남긴다' },
@@ -432,6 +443,15 @@ export const WEAPON_FAMILY: Record<WeaponId, ClassId> = {
 export const FAMILY_NAME: Record<ClassId, string> = { warrior: '검', barbarian: '도끼', rogue: '단검', ranger: '활', mage: '마법 무기' };
 
 /** 이 직업 스킬은 어느 계열 무기로 쓰나 (스킬이 들어 있는 직업) */
+/** 모험가 기초 스킬 (처음부터 열림 · 서적 없음 · 무기 계열 상관없음) */
+export const ADV_BASIC_SKILLS: readonly SkillId[] = ['advStrike', 'advFirstAid', 'advPebble'];
+
+/** 모험가 지금 무기 계열에서 쓰는 스킬 칸: 마법 무기면 스크롤북(비었으면 기초 스킬), 아니면 스킬 칸 */
+export function advStyleSkills(a: { skills: readonly SkillId[]; spells: readonly SkillId[] }, style: ClassId): SkillId[] {
+  if (style !== 'mage') return [...a.skills];
+  return a.spells.length > 0 ? [...a.spells] : a.skills.filter((id) => ADV_BASIC_SKILLS.includes(id));
+}
+
 export function skillFamily(id: SkillId): ClassId | null {
   for (const c of CLASS_IDS) if (CLASS_SKILLS[c].includes(id)) return c;
   return null;

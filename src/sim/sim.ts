@@ -184,7 +184,7 @@ export function createGame(opts: GameOptions): GameState {
   if (opts.adventurer !== undefined) {
     // 모험가: 스킬은 recomputeHero가 무기 계열에 맞춰 채운다
     const a = opts.adventurer;
-    state.hero.adv = { slot: a.slot, name: a.name, base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
+    state.hero.adv = { slot: a.slot, portrait: a.portrait, name: a.name, base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
     state.hero.classSkills = [];
   } else state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
   state.hero.camp = { ...(opts.camp ?? emptyCamp()) };
