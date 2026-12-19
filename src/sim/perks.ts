@@ -80,6 +80,45 @@ export interface PerkMods {
   spellCdrPct: number;
   magicPierce: number;
   spellCounterTicks: number;
+  // ---- 모험가 퍽 40종 (v1.3) ----
+  swapFirstPct: number;
+  flowPct: number;
+  gapSwap: number;
+  improvPct: number;
+  dualMastery: number;
+  collectorHpPct: number;
+  familyCyclePct: number;
+  allroundPct: number;
+  lightBodyPct: number;
+  greedExtractPct: number;
+  zealPct: number;
+  loneWolf: number;
+  cursedLuck: number;
+  lastStand: number;
+  woundPct: number;
+  grudgePct: number;
+  huntHeatPct: number;
+  chainKill: number;
+  perfectionist: number;
+  finisherHealPct: number;
+  poisonCycleTicks: number;
+  bloodDrinkPct: number;
+  cartographerPct: number;
+  graveRobPct: number;
+  lastEscapePct: number;
+  collapseDashPct: number;
+  quietStep: number;
+  treasureSense: number;
+  corpseLoot: number;
+  returnCharm: number;
+  spellblade: number;
+  hunterWarrior: number;
+  venomArcher: number;
+  paladinPct: number;
+  shadowMage: number;
+  generalPct: number;
+  bloodMagic: number;
+  fivePathsPct: number;
 }
 
 export function emptyMods(): PerkMods {
@@ -156,12 +195,53 @@ export function emptyMods(): PerkMods {
     spellCdrPct: 0,
     magicPierce: 0,
     spellCounterTicks: 0,
+    swapFirstPct: 0,
+    flowPct: 0,
+    gapSwap: 0,
+    improvPct: 0,
+    dualMastery: 0,
+    collectorHpPct: 0,
+    familyCyclePct: 0,
+    allroundPct: 0,
+    lightBodyPct: 0,
+    greedExtractPct: 0,
+    zealPct: 0,
+    loneWolf: 0,
+    cursedLuck: 0,
+    lastStand: 0,
+    woundPct: 0,
+    grudgePct: 0,
+    huntHeatPct: 0,
+    chainKill: 0,
+    perfectionist: 0,
+    finisherHealPct: 0,
+    poisonCycleTicks: 0,
+    bloodDrinkPct: 0,
+    cartographerPct: 0,
+    graveRobPct: 0,
+    lastEscapePct: 0,
+    collapseDashPct: 0,
+    quietStep: 0,
+    treasureSense: 0,
+    corpseLoot: 0,
+    returnCharm: 0,
+    spellblade: 0,
+    hunterWarrior: 0,
+    venomArcher: 0,
+    paladinPct: 0,
+    shadowMage: 0,
+    generalPct: 0,
+    bloodMagic: 0,
+    fivePathsPct: 0,
   };
 }
 
 export interface PerkDef {
   id: string;
-  classId: ClassId;
+  /** 직업(계열) 퍽이면 그 계열. 모험가 공용 퍽(v1.3)은 null */
+  classId: ClassId | null;
+  /** 모험가 공용 퍽 갈래 */
+  group?: AdvPerkGroup;
   name: string;
   desc: string;
   level: number;
@@ -235,8 +315,71 @@ export const CLASS_PERKS: Readonly<Record<ClassId, readonly PerkDef[]>> = {
   ]),
 };
 
+export type AdvPerkGroup = 'swap' | 'price' | 'stack' | 'dungeon' | 'combo';
+export const ADV_PERK_GROUP_NAME: Record<AdvPerkGroup, string> = { swap: '전환', price: '대가', stack: '쌓기', dungeon: '던전', combo: '조합' };
+
+function advPerk(group: AdvPerkGroup, id: string, name: string, level: number, desc: string, mods: Partial<PerkMods>): PerkDef {
+  return { id, classId: null, group, name, desc, level, mods };
+}
+
+/** 모험가 공용 퍽 40종 (v1.3). 무기 계열과 상관없이 켜진다. 조합 퍽은 주무기·보조 무기 계열이 맞을 때만 */
+export const ADV_PERKS: readonly PerkDef[] = [
+  advPerk('swap', 'ap_hand_swap', '손바꿈', 1, '무기를 바꾼 직후 첫 공격 피해 +35%', { swapFirstPct: 35 }),
+  advPerk('swap', 'ap_flow', '흐름 잇기', 3, '다른 계열 무기로 바꿀 때마다 흐름 1 (최대 3). 흐름마다 피해 +8%, 피해를 받으면 흐름이 사라진다', { flowPct: 8 }),
+  advPerk('swap', 'ap_gap_swap', '빈틈 바꿔치기', 5, '상대 공격이 다가올 때 무기를 바꾸면 1.5초 동안 Perfect 판정 범위 2배', { gapSwap: 1 }),
+  advPerk('swap', 'ap_improv', '즉흥 연주', 7, '바로 전에 쓴 스킬과 다른 계열의 스킬을 쓰면 피해 +30%', { improvPct: 30 }),
+  advPerk('swap', 'ap_dual_mastery', '이중 숙련', 10, '들고 있지 않은 다른 무기 계열의 계열 퍽도 함께 켜진다', { dualMastery: 1 }),
+  advPerk('swap', 'ap_collector', '무기 수집가', 12, '가방에 든 무기의 계열 1종마다 최대 체력 +3%', { collectorHpPct: 3 }),
+  advPerk('swap', 'ap_family_cycle', '계열 순환', 15, '한 판에 다섯 계열 스킬을 모두 쓰면 그 판이 끝날 때까지 스킬 쿨타임 -20%', { familyCyclePct: 20 }),
+  advPerk('swap', 'ap_allround', '만능 모험가', 20, '전투 중 무기 계열이 바뀔 때마다 체력 3% 회복 + 보호막 5%', { allroundPct: 3 }),
+  advPerk('price', 'ap_glass_cannon', '유리 대포', 2, '주는 피해 +25% · 최대 체력 -25%', { powerPct: 25, hpPct: -25 }),
+  advPerk('price', 'ap_blood_pact', '피의 계약', 6, '쿨타임 중인 계열 스킬도 최대 체력 8%를 내고 바로 쓴다', { bloodPricePct: 8 }),
+  advPerk('price', 'ap_light_body', '가벼운 몸', 8, '방어구를 3부위 이하로 입으면 행동 속도 +20% · 대신 피해 감소 0%', { lightBodyPct: 20 }),
+  advPerk('price', 'ap_greed', '탐욕', 9, '상자 전리품 +30% · 탈출 준비 시간 +50%', { lootPct: 30, greedExtractPct: 50 }),
+  advPerk('price', 'ap_zeal', '광신', 11, '물약·처치·퍽 회복이 절반 · 처치할 때마다 그 판 동안 피해 +5% (최대 +100%)', { zealPct: 5 }),
+  advPerk('price', 'ap_lone_wolf', '고독한 늑대', 13, '혼자 들어가면 모든 스탯 +2 · 파티로 들어가면 모든 스탯 -1', { loneWolf: 1 }),
+  advPerk('price', 'ap_cursed_luck', '저주받은 행운', 16, '일반 상자를 열면 아이템마다 25% 확률로 한 등급 위 · 대신 10% 확률로 미믹이 깨어난다', { cursedLuck: 1 }),
+  advPerk('price', 'ap_last_stand', '최후의 한 수', 18, '판마다 한 번, 쓰러질 피해를 받으면 체력 1로 버틴다. 5초 안에 그 전투를 이기지 못하면 쓰러진다', { lastStand: 1 }),
+  advPerk('stack', 'ap_wound_collector', '상처 수집가', 1, '상대에게 걸린 디버프 종류마다 주는 피해 +7%', { woundPct: 7 }),
+  advPerk('stack', 'ap_grudge', '원한', 4, '피해를 받을 때마다 원한 1 (최대 5). 다음 스킬이 원한마다 피해 +15%를 얻고 원한을 모두 쓴다', { grudgePct: 15 }),
+  advPerk('stack', 'ap_hunt_heat', '사냥의 열기', 5, '처치하면 다음 전투를 행동 게이지 40%로 시작한다', { huntHeatPct: 40 }),
+  advPerk('stack', 'ap_chain_kill', '연쇄 처치', 9, '전투마다 한 번, 처치하면 쿨타임이 가장 긴 스킬이 바로 준비된다', { chainKill: 1 }),
+  advPerk('stack', 'ap_perfectionist', '완벽주의자', 12, '방어 판정 Perfect를 3번 연속 내면 다음 공격이 확정 치명타', { perfectionist: 3 }),
+  advPerk('stack', 'ap_finisher', '마무리 장인', 14, '그로기 마무리 공격이 들어가면 체력 10% 회복 + 보호막 10%', { finisherHealPct: 10 }),
+  advPerk('stack', 'ap_poison_cycle', '독 순환', 16, '상대가 독 피해를 받을 때마다 내 스킬 쿨타임 0.2초 감소', { poisonCycleTicks: 2 }),
+  advPerk('stack', 'ap_blood_drink', '피 마시기', 19, '상대가 받는 출혈 피해의 25%만큼 체력 회복', { bloodDrinkPct: 25 }),
+  advPerk('dungeon', 'ap_cartographer', '지도 제작자', 2, '이번 판에 들어선 방 10개마다 주는 피해 +3%', { cartographerPct: 3 }),
+  advPerk('dungeon', 'ap_grave_robber', '도굴꾼', 4, '상자를 처음 열 때 15% 확률로 봉인된 서적이 하나 더 들어 있다', { graveRobPct: 15 }),
+  advPerk('dungeon', 'ap_last_escape', '마지막 탈출', 6, '탈출 준비 중에 받는 피해 -50%', { lastEscapePct: 50 }),
+  advPerk('dungeon', 'ap_collapse_dash', '붕괴 질주', 8, '마지막 페이즈(붕괴)가 시작되면 이동 속도 +30%', { collapseDashPct: 30 }),
+  advPerk('dungeon', 'ap_quiet_step', '조용한 발', 10, '달리는 중에 조우하면 기습당하지 않고 내가 먼저 행동한다', { quietStep: 1 }),
+  advPerk('dungeon', 'ap_treasure_sense', '보물 감각', 12, '지도에 아직 안 연 보물 상자가 보인다 (안 가 본 방도)', { treasureSense: 1 }),
+  advPerk('dungeon', 'ap_corpse_loot', '시체 뒤지기', 14, '몬스터 시체·쓰러진 모험가 짐을 처음 열 때 물건이 하나 더 나온다', { corpseLoot: 1 }),
+  advPerk('dungeon', 'ap_return_charm', '귀환의 부적', 17, '쓰러져도 가방 아이템 1개를 무작위로 지켜 창고로 가져온다', { returnCharm: 1 }),
+  advPerk('combo', 'ap_spellblade', '마검사', 7, '[검+마법 무기] 검을 들면 스킬 2번째 칸이 스크롤북 첫 주문이 된다', { spellblade: 1 }),
+  advPerk('combo', 'ap_hunter_warrior', '사냥꾼 전사', 9, '[도끼+활] 도끼를 들고 거리 2~3에서도 다가가지 않고 바로 기본 공격(던지기)', { hunterWarrior: 1 }),
+  advPerk('combo', 'ap_venom_archer', '독 궁수', 11, '[단검+활] 활 공격이 들어가면 독 1중첩', { venomArcher: 1 }),
+  advPerk('combo', 'ap_paladin', '성기사', 13, '[검+도끼] 방어 판정 Perfect·Great 뒤 다음 도끼 공격 피해 +40%', { paladinPct: 40 }),
+  advPerk('combo', 'ap_shadow_mage', '그림자 마법사', 15, '[단검+마법 무기] 주문이 맞으면 상대에게 약점 1 (다음 공격 피해 +40%)', { shadowMage: 1 }),
+  advPerk('combo', 'ap_general', '대장군', 16, '[검+활] 거리 3에서 시작한 전투는 첫 공격 피해 2배', { generalPct: 100 }),
+  advPerk('combo', 'ap_blood_magic', '피의 마술', 18, '[도끼+마법 무기] 체력을 내는 효과로 잃은 체력만큼 다음 주문이 추가 피해를 준다', { bloodMagic: 1 }),
+  advPerk('combo', 'ap_five_paths', '다섯 갈래 길', 20, '한 판에 다섯 계열 무기를 한 번씩 들어 보면 그 판 동안 주는 피해 +15%', { fivePathsPct: 15 }),
+];
+
+/** 조합 퍽이 요구하는 두 계열 */
+export const ADV_COMBO_FAMILIES: Readonly<Record<string, readonly [ClassId, ClassId]>> = {
+  ap_spellblade: ['warrior', 'mage'],
+  ap_hunter_warrior: ['barbarian', 'ranger'],
+  ap_venom_archer: ['rogue', 'ranger'],
+  ap_paladin: ['warrior', 'barbarian'],
+  ap_shadow_mage: ['rogue', 'mage'],
+  ap_general: ['warrior', 'ranger'],
+  ap_blood_magic: ['barbarian', 'mage'],
+};
+
 const PERK_BY_ID = new Map<string, PerkDef>();
 for (const list of Object.values(CLASS_PERKS)) for (const p of list) PERK_BY_ID.set(p.id, p);
+for (const p of ADV_PERKS) PERK_BY_ID.set(p.id, p);
 
 export function perkDef(id: string): PerkDef | undefined {
   return PERK_BY_ID.get(id);
@@ -248,6 +391,26 @@ export function perkMods(classId: ClassId | null, ids: readonly string[]): PerkM
   for (const id of ids) {
     const p = PERK_BY_ID.get(id);
     if (p === undefined || (classId !== null && p.classId !== classId)) continue;
+    for (const [k, v] of Object.entries(p.mods) as [keyof PerkMods, number][]) m[k] += v;
+  }
+  return m;
+}
+
+/**
+ * 모험가 퍽 합계 (v1.3). 계열 퍽은 들고 있는 무기 계열(이중 숙련이면 다른 손 계열도)만 켜지고,
+ * 공용 퍽은 늘 켜진다. 조합 퍽은 주무기·보조 무기 계열이 맞아야 한다.
+ */
+export function advPerkMods(held: ClassId, pair: readonly [ClassId | undefined, ClassId | undefined], ids: readonly string[]): PerkMods {
+  const m = emptyMods();
+  const dual = ids.includes('ap_dual_mastery');
+  const fams = new Set<ClassId>([held]);
+  if (dual) for (const f of pair) if (f !== undefined) fams.add(f);
+  for (const id of ids) {
+    const p = PERK_BY_ID.get(id);
+    if (p === undefined) continue;
+    if (p.classId !== null && !fams.has(p.classId)) continue;
+    const combo = ADV_COMBO_FAMILIES[id];
+    if (combo !== undefined && !(pair.includes(combo[0]) && pair.includes(combo[1]))) continue;
     for (const [k, v] of Object.entries(p.mods) as [keyof PerkMods, number][]) m[k] += v;
   }
   return m;

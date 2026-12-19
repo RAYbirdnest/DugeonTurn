@@ -2535,6 +2535,10 @@ function triggerGroggyHit(score = 65, spot?: number): boolean {
   return true;
 }
 
+function gapOn(): boolean {
+  return (state.hero.pk?.gap ?? 0) > 0;
+}
+
 function bonusMs(): number {
   // 매의 눈(v1.2): 켜져 있는 동안 판정 여유 +40ms
   return state.hero.gear.judgeMs + ((state.hero.sk?.hawk ?? 0) > 0 ? 40 : 0);
@@ -2693,7 +2697,7 @@ function flushExpiredMultiBeats(c: Check): boolean {
   const j = judgeFor(c);
   if (j.sent) return true;
   const beats = beatTimesMs(c);
-  const win = windowsFor(c, bonusMs());
+  const win = windowsFor(c, bonusMs(), gapOn());
   const now = inputMs();
   while (j.beats.length < beats.length && now > beats[j.beats.length] + win.bad) j.beats.push('miss');
   if (j.beats.length >= beats.length) {
@@ -2768,7 +2772,7 @@ function onTap(fromKey = false): void {
   const j = judgeFor(c);
   if (j.sent) return;
   const now = inputMs();
-  const win = windowsFor(c, bonusMs());
+  const win = windowsFor(c, bonusMs(), gapOn());
   if (c.type === 'multi') {
     if (flushExpiredMultiBeats(c)) return;
     const beats = beatTimesMs(c);
@@ -2826,7 +2830,7 @@ function onSwap(): void {
     if (j.sent) return;
     const off = inputMs() - c.impactTick * TICK_MS;
     if (off < -EARLY_IGNORE_MS) return;
-    sendGrade(c, gradeOf(off, windowsFor(c, bonusMs())), off);
+    sendGrade(c, gradeOf(off, windowsFor(c, bonusMs(), gapOn())), off);
     return;
   }
   pending.push({ kind: 'swap' });
@@ -2840,7 +2844,7 @@ function onSwipe(dir: SwipeDir): boolean {
   if (j.sent) return false;
   const off = inputMs() - c.impactTick * TICK_MS;
   if (off < -EARLY_IGNORE_MS) return false;
-  sendGrade(c, dir === c.dir ? gradeOf(off, windowsFor(c, bonusMs())) : 'miss', off);
+  sendGrade(c, dir === c.dir ? gradeOf(off, windowsFor(c, bonusMs(), gapOn())) : 'miss', off);
   return true;
 }
 
@@ -2850,7 +2854,7 @@ function triggerSocketParry(c: Check, forceMiss = false, allowEarlyMiss = false)
   const j = judgeFor(c);
   if (j.sent) return false;
   const off = inputMs() - c.impactTick * TICK_MS;
-  const win = windowsFor(c, bonusMs());
+  const win = windowsFor(c, bonusMs(), gapOn());
   if (!forceMiss) {
     const minOff = allowEarlyMiss ? -Math.min(EARLY_IGNORE_MS, win.bad + 120) : -win.bad;
     if (off < minOff) return false;
@@ -2869,7 +2873,7 @@ function triggerTripleSlashBeat(c: Check, allowEarlyMiss = false): boolean {
   const beats = beatTimesMs(c);
   const i = j.beats.length;
   if (i >= beats.length) return false;
-  const win = windowsFor(c, bonusMs());
+  const win = windowsFor(c, bonusMs(), gapOn());
   const off = inputMs() - beats[i];
   const minOff = allowEarlyMiss ? -Math.min(BEAT_EARLY_IGNORE_MS, win.bad + 90) : -win.bad;
   if (off < minOff) return false;
@@ -2889,7 +2893,7 @@ function triggerPendulumBeat(c: Check, dir: SwipeDir, x: number, y: number): boo
   if (i >= beats.length) return false;
   const expectedDir: SwipeDir = i % 2 === 0 ? 'left' : 'right';
   if (dir !== expectedDir) return false;
-  const win = windowsFor(c, bonusMs());
+  const win = windowsFor(c, bonusMs(), gapOn());
   const off = inputMs() - beats[i];
   // 왕복 준비 동작이 다음 박자의 조기 Miss로 소비되어 좌↔우 위상이 꼬이지 않도록 실제 판정 창 안만 받는다
   if (off < -win.bad) return false;

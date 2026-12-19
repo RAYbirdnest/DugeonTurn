@@ -2,8 +2,8 @@
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
 import { advStyleSkills, CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
-import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
-import { perkMods } from './perks';
+import { canStack, cursedLuckBump, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, lootInt, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, rollItem, rollSealedBook, stackCount, stackRoom } from './items';
+import { advPerkMods, perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
 import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf } from './forge';
 import { canSealInVoidPouch, hasSealedItem, isVoidPouch } from './voidPouch';
@@ -512,14 +512,20 @@ function applyAdventurerStyle(state: GameState): void {
   if (a === undefined) return;
   h.weapons = equippedWeaponIds(state);
   const style = WEAPON_FAMILY[h.weapons[h.weaponIdx]] ?? 'rogue';
+  const want = advStyleSkills(a, style);
+  // 마검사(v1.3): 검+마법 무기를 차고 검을 들면 2번째 칸이 스크롤북 첫 주문
+  const sp = a.spells[0];
+  if (style === 'warrior' && sp !== undefined && (h.perks ?? []).includes('ap_spellblade')) {
+    const pair = [WEAPON_FAMILY[h.weapons[0]], WEAPON_FAMILY[h.weapons[1]]];
+    if (pair.includes('warrior') && pair.includes('mage')) want.splice(1, want.length, sp);
+  }
   if (h.classId !== style) {
     const prev = h.classSkills?.[h.spellSel ?? 0];
     h.classId = style;
-    h.classSkills = advStyleSkills(a, style);
+    h.classSkills = want;
     h.spellSel = style === 'mage' && prev !== undefined ? Math.max(0, h.classSkills.indexOf(prev)) : 0;
   } else {
     // 같은 계열이어도 칸 구성이 바뀌었을 수 있다 (로비에서 바꿈)
-    const want = advStyleSkills(a, style);
     if (h.classSkills.length !== want.length || h.classSkills.some((id, i) => id !== want[i])) h.classSkills = [...want];
   }
   if ((h.spellSel ?? 0) >= h.classSkills.length) h.spellSel = 0;
@@ -528,17 +534,27 @@ function applyAdventurerStyle(state: GameState): void {
 export function recomputeHero(state: GameState): void {
   const h = state.hero;
   applyAdventurerStyle(state);
-  const mods = perkMods(h.adv !== undefined ? null : h.classId, h.perks ?? []);
+  const mods =
+    h.adv !== undefined
+      ? advPerkMods(h.classId, [WEAPON_FAMILY[h.weapons[0]], WEAPON_FAMILY[h.weapons[1]]], h.perks ?? [])
+      : perkMods(h.classId, h.perks ?? []);
   h.mods = mods;
+  // 다섯 갈래 길: 이번 판에 들어 본 계열
+  if (h.adv !== undefined && state.phase !== 'lobby') {
+    const run = (h.pkRun ??= {});
+    if (!(run.held ??= []).includes(h.classId)) run.held.push(h.classId);
+  }
   const base = h.adv?.base ?? CLASSES[h.classId].stats;
+  // 고독한 늑대: 혼자 +2 · 파티 -1
+  const wolf = mods.loneWolf > 0 ? (state.party === null ? 2 : -1) : 0;
   const stats: Stats = {
-    agi: base.agi + mods.agi,
-    det: base.det + mods.det,
-    dex: base.dex + mods.dex,
-    str: base.str + mods.str,
-    int: base.int + mods.int,
-    vit: base.vit + mods.vit,
-    wil: base.wil + mods.wil,
+    agi: base.agi + mods.agi + wolf,
+    det: base.det + mods.det + wolf,
+    dex: base.dex + mods.dex + wolf,
+    str: base.str + mods.str + wolf,
+    int: base.int + mods.int + wolf,
+    vit: base.vit + mods.vit + wolf,
+    wil: base.wil + mods.wil + wolf,
   };
   const g = emptyGear();
   let hp = 0;
@@ -672,11 +688,31 @@ export function recomputeHero(state: GameState): void {
   const d = deriveStats(stats, g.equipCost);
   d.maxHp += hp;
   const camp = h.camp;
-  const hpPct = mods.hpPct + (camp?.hpPct ?? 0);
-  if (hpPct > 0) d.maxHp += Math.floor((d.maxHp * hpPct) / 100);
+  // 무기 수집가: 가방 무기 계열 1종마다
+  let collect = 0;
+  if (mods.collectorHpPct > 0) {
+    const fams = new Set<string>();
+    for (const e of state.bag) if (isWeaponId(e.item.baseId)) fams.add(WEAPON_FAMILY[e.item.baseId]);
+    collect = fams.size * mods.collectorHpPct;
+  }
+  const hpPct = mods.hpPct + collect + (camp?.hpPct ?? 0);
+  if (hpPct !== 0) d.maxHp = Math.max(1, d.maxHp + Math.floor((d.maxHp * hpPct) / 100));
   const regenPct = mods.staminaRegenPct + (camp?.staminaRegenPct ?? 0);
   if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
   if ((camp?.staminaMaxPct ?? 0) > 0) d.staminaMax += Math.floor((d.staminaMax * (camp?.staminaMaxPct ?? 0)) / 100);
+  // 가벼운 몸: 방어구 3부위 이하면 행동 속도 +, 피해 감소 0
+  let lightBody = false;
+  if (mods.lightBodyPct > 0) {
+    let worn = 0;
+    for (const slot of EQUIP_SLOTS) {
+      const it = state.equipment[slot];
+      if (it !== null && forgeCategoryOfSlot(itemBase(it).slot) === 'armor') worn++;
+    }
+    if (worn <= 3) {
+      lightBody = true;
+      g.atkSpdPct += mods.lightBodyPct;
+    }
+  }
   g.atkSpdPct = Math.max(-50, Math.min(40, g.atkSpdPct - g.platePieces * PLATE_SPEED_PENALTY_PCT));
   if (g.atkSpdPct !== 0) d.combatFill = Math.max(1, Math.floor((d.combatFill * (100 + g.atkSpdPct)) / 100));
   if (h.hpCutPct > 0) d.maxHp = Math.max(1, Math.floor((d.maxHp * (100 - h.hpCutPct)) / 100));
@@ -690,6 +726,7 @@ export function recomputeHero(state: GameState): void {
   h.hp = oldMax > 0 ? clamp(h.hp + (h.maxHp - oldMax), 1, h.maxHp) : h.maxHp;
   const wil = curve(CURVES.debuffWil, stats.wil);
   g.armorPct = Math.min(75, curve(CURVES.armor, g.armor) + reduce + mods.armorPct + (camp?.armorPct ?? 0) + (h.buffArmorPct ?? 0));
+  if (lightBody) g.armorPct = 0;
   g.evadePct = Math.min(30, g.evadePct + (camp?.evadePct ?? 0));
   g.debuffDurPct += wil;
   g.debuffResPct = Math.min(80, g.debuffResPct + wil + (camp?.debuffResPct ?? 0) + (h.buffDebuffResPct ?? 0));
@@ -757,6 +794,21 @@ export function openContainerHere(state: GameState): void {
     c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0) + setLoot);
     c.generated = true;
     addTrainXp(state, 'search', 3);
+    const pm = state.hero.mods;
+    if (pm !== undefined && c.tier === undefined && pm.cursedLuck > 0) {
+      const up = cursedLuckBump(state, c.items);
+      if (up > 0) log(state, 'perk', `저주받은 행운: ${up}개가 한 등급 위로`);
+    }
+    if (pm !== undefined && pm.graveRobPct > 0 && lootInt(state, 0, 99) < pm.graveRobPct) {
+      c.items.push(rollSealedBook(state));
+      log(state, 'perk', '도굴꾼: 봉인된 서적이 하나 더 있다');
+    }
+  }
+  // 시체 뒤지기(v1.3): 시체·짐을 처음 열 때 하나 더
+  if (c.kind === 'corpse' && c.robbed !== true && (state.hero.mods?.corpseLoot ?? 0) > 0) {
+    c.robbed = true;
+    c.items.push(rollItem(state));
+    log(state, 'perk', '시체 뒤지기: 하나 더 찾았다');
   }
   if (c.items.length > 0 || c.kind === 'chest') log(state, 'container', `${c.label}${c.items.length === 0 ? ' (비어 있다)' : ''}`);
 }

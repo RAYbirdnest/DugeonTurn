@@ -550,7 +550,7 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
   if (state.phase !== 'escaped') {
     return {
       ...p,
-      stash: compactStacks([...state.stashLeft, ...vp.preserved]),
+      stash: compactStacks([...state.stashLeft, ...vp.preserved, ...(state.deathKept !== undefined ? [state.deathKept] : [])]),
       pocket,
       ...withCharLoadout(p, state, {}, true),
       merchants,

@@ -250,6 +250,8 @@ export interface Container {
   mimic?: boolean;
   /** 특별한 상자: vault 잠긴 방 · hidden 모든 방을 정리하면 나타나는 숨겨진 상자 */
   tier?: 'vault' | 'hidden';
+  /** 시체 뒤지기(v1.3)로 이미 하나 더 꺼냈다 */
+  robbed?: boolean;
 }
 
 /** 던전 이벤트 종류 (22종 · 스탯 조건·확률·비용 선택지) */
@@ -362,7 +364,39 @@ export interface SkillFx {
   ready?: number;
 }
 
+/** v1.3 모험가 퍽 전투 상태 (조우마다 비운다) */
+export interface PerkFx {
+  swapHit?: boolean;
+  flow?: number;
+  /** 빈틈 바꿔치기: Perfect 범위 2배 남은 틱 */
+  gap?: number;
+  lastSkillFam?: string;
+  grudge?: number;
+  chainUsed?: boolean;
+  perfects?: number;
+  paladin?: boolean;
+  general?: boolean;
+  bloodMagic?: number;
+}
+
+/** v1.3 모험가 퍽 판 상태 (판마다 비운다) */
+export interface PerkRunFx {
+  /** 스킬을 쓴 계열 */
+  fams?: string[];
+  /** 들어 본 무기 계열 */
+  held?: string[];
+  zeal?: number;
+  heat?: boolean;
+  lastStandUsed?: boolean;
+  /** 최후의 한 수 남은 틱 */
+  lastStand?: number;
+}
+
 export interface Hero {
+  /** v1.3 퍽 전투 상태 */
+  pk?: PerkFx;
+  /** v1.3 퍽 판 상태 */
+  pkRun?: PerkRunFx;
   /** 모험가면 있다. 이때 classId는 직업이 아니라 지금 들고 있는 무기 계열의 전투 방식이다 */
   adv?: AdvHero;
   /** v1.2 고유 규칙 스킬 전투 상태 */
@@ -818,6 +852,8 @@ export interface GameState {
   equipment: Record<EquipSlot, Item | null>;
   /** 입장할 때 창고에 남겨 둔 아이템 */
   stashLeft: Item[];
+  /** 귀환의 부적(v1.3): 쓰러질 때 지킨 가방 아이템 */
+  deathKept?: Item;
   nextItemId: number;
   /** 탈출 충전 중이면 진행 상황 */
   extract: Extraction | null;
