@@ -2536,7 +2536,8 @@ function triggerGroggyHit(score = 65, spot?: number): boolean {
 }
 
 function bonusMs(): number {
-  return state.hero.gear.judgeMs;
+  // 매의 눈(v1.2): 켜져 있는 동안 판정 여유 +40ms
+  return state.hero.gear.judgeMs + ((state.hero.sk?.hawk ?? 0) > 0 ? 40 : 0);
 }
 
 function sendGrade(c: Check, grade: Grade, offsetMs: number): void {

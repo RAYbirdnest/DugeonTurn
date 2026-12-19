@@ -158,7 +158,7 @@ export function createRangerIntercept(state: GameState, c: Check): RangerInterce
     mistakes: 0,
     difficulty: c.difficulty,
     nightmare: state.difficulty === 'nightmare',
-    judgeBonusMs: state.hero.gear.judgeMs ?? 0,
+    judgeBonusMs: (state.hero.gear.judgeMs ?? 0) + ((state.hero.sk?.hawk ?? 0) > 0 ? 40 : 0),
     flashes: [],
   };
 }
@@ -173,7 +173,7 @@ function targetGeom(
   const f = fieldOf(arena);
   const minDim = Math.min(f.w, f.h);
   const diffTrim = Math.min(0.055, (c.difficulty / 100) * 0.055);
-  const bonus = Math.min(0.04, (state.hero.gear.judgeMs ?? 0) / 600);
+  const bonus = Math.min(0.04, ((state.hero.gear.judgeMs ?? 0) + ((state.hero.sk?.hawk ?? 0) > 0 ? 40 : 0)) / 600);
   const baseR = Math.max(UI.touch ? 22 : 17, Math.min(30, minDim * (0.21 - diffTrim + bonus)));
   const r = baseR * t.rScale;
 

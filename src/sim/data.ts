@@ -45,6 +45,47 @@ export type SkillId =
   | 'advStrike'
   | 'advFirstAid'
   | 'advPebble'
+  // v1.2 모험가 고유 규칙 스킬 40종 (계열마다 8)
+  | 'swParryStance'
+  | 'swOathMark'
+  | 'swSwordThrow'
+  | 'swDuel'
+  | 'swBlockEcho'
+  | 'swIssen'
+  | 'swVerdict'
+  | 'swKingReturn'
+  | 'axBloodOath'
+  | 'axWhirl'
+  | 'axRend'
+  | 'axRoar'
+  | 'axBoomerang'
+  | 'axStomp'
+  | 'axLastStand'
+  | 'axQuake'
+  | 'dgWeakSpot'
+  | 'dgVenomBurst'
+  | 'dgClone'
+  | 'dgSwitch'
+  | 'dgPickStrike'
+  | 'dgThroat'
+  | 'dgSmoke'
+  | 'dgDanse'
+  | 'bwFocus'
+  | 'bwTrap'
+  | 'bwRecover'
+  | 'bwLongShot'
+  | 'bwMarkPrey'
+  | 'bwScatter'
+  | 'bwHawkEye'
+  | 'bwSkyArrow'
+  | 'mgBrand'
+  | 'mgMirror'
+  | 'mgFrenzy'
+  | 'mgCurseShift'
+  | 'mgGravity'
+  | 'mgMine'
+  | 'mgRewind'
+  | 'mgDetonate'
   | 'crushingBlow'
   | 'backstepShot'
   | 'cleave'
@@ -279,12 +320,61 @@ export interface HeroSkillDef {
   drainPct?: number;
   /** 쓰고 나면 다른 장착 스킬 쿨타임을 이만큼(틱) 줄인다 */
   cdCutTicks?: number;
+  /** v1.2 고유 규칙 (combat.ts 「고유 규칙 스킬」에서 처리) */
+  special?: SkillSpecial;
 }
+
+export type SkillSpecial =
+  | 'parryStance' | 'oathMark' | 'swordThrow' | 'duel' | 'blockEcho' | 'issen' | 'verdict' | 'kingReturn'
+  | 'bloodOath' | 'whirl' | 'rend' | 'berserk' | 'boomerang' | 'stomp' | 'lastStand' | 'quake'
+  | 'weakSpot' | 'venomBurst' | 'clone' | 'switch' | 'pickStrike' | 'throat' | 'smoke' | 'danse'
+  | 'focus' | 'trap' | 'arrows' | 'longShot' | 'markPrey' | 'scatter' | 'hawk' | 'sky'
+  | 'brand' | 'mirror' | 'frenzy' | 'curseShift' | 'gravity' | 'mine' | 'rewind' | 'detonate';
 
 export const SKILL_IDS: readonly SkillId[] = [
   'advStrike',
   'advFirstAid',
   'advPebble',
+  'swParryStance',
+  'swOathMark',
+  'swSwordThrow',
+  'swDuel',
+  'swBlockEcho',
+  'swIssen',
+  'swVerdict',
+  'swKingReturn',
+  'axBloodOath',
+  'axWhirl',
+  'axRend',
+  'axRoar',
+  'axBoomerang',
+  'axStomp',
+  'axLastStand',
+  'axQuake',
+  'dgWeakSpot',
+  'dgVenomBurst',
+  'dgClone',
+  'dgSwitch',
+  'dgPickStrike',
+  'dgThroat',
+  'dgSmoke',
+  'dgDanse',
+  'bwFocus',
+  'bwTrap',
+  'bwRecover',
+  'bwLongShot',
+  'bwMarkPrey',
+  'bwScatter',
+  'bwHawkEye',
+  'bwSkyArrow',
+  'mgBrand',
+  'mgMirror',
+  'mgFrenzy',
+  'mgCurseShift',
+  'mgGravity',
+  'mgMine',
+  'mgRewind',
+  'mgDetonate',
   'crushingBlow',
   'backstepShot',
   'cleave',
@@ -338,6 +428,47 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   advStrike: { name: '모험가의 일격', cd: 90, minRange: 1, maxRange: 1, powerPct: 140, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, desc: '어떤 무기로도 쓰는 기본 일격' },
   advFirstAid: { name: '응급 처치', cd: 220, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 5, desc: '공격하지 않고 상처를 싸맨다. 최대 체력의 5%를 회복한다' },
   advPebble: { name: '돌팔매', cd: 100, minRange: 1, maxRange: 3, powerPct: 70, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 2), desc: '거리 3까지 닿는 돌팔매. 2초 동안 둔화시킨다' },
+  // ---- v1.2 모험가 고유 규칙 스킬 (special: combat.ts 「고유 규칙 스킬」) ----
+  swParryStance: { name: '칼막이 자세', cd: 100, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'parryStance', noHit: true, desc: '다음 상대 공격을 Perfect로 막으면 받을 피해의 3배로 되받아친다 (10초 안)' },
+  swOathMark: { name: '맹세의 표식', cd: 140, minRange: 1, maxRange: 1, powerPct: 80, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'oathMark', desc: '표식을 새긴다. 8초 동안 그 상대가 공격할 때마다 체력 2% 회복' },
+  swSwordThrow: { name: '검 던지기', cd: 120, minRange: 1, maxRange: 3, powerPct: 220, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, special: 'swordThrow', desc: '검을 던진다. 5초 동안 보조 무기로 싸우다가 검을 다시 쥔다' },
+  swDuel: { name: '결투 선언', cd: 160, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'duel', noHit: true, desc: '8초 동안 후위가 끼어들지 못한다. 서로 받는 피해 +30%' },
+  swBlockEcho: { name: '막기 메아리', cd: 120, minRange: 1, maxRange: 1, powerPct: 100, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, special: 'blockEcho', desc: '이번 전투에서 막아 낸 피해를 모았다가 이 일격에 더한다' },
+  swIssen: { name: '일섬', cd: 150, minRange: 1, maxRange: 1, powerPct: 120, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'issen', pierceGuard: true, desc: '행동하지 않고 기다린 1초마다 +60% (최대 350%), 막을 수 없음' },
+  swVerdict: { name: '단죄', cd: 160, minRange: 1, maxRange: 1, powerPct: 150, poise: 25, distanceDelta: 0, pierceFollowersPct: 0, special: 'verdict', desc: '상대에게 걸린 디버프 하나당 피해 +50%' },
+  swKingReturn: { name: '왕의 귀환', cd: 220, minRange: 1, maxRange: 1, powerPct: 100, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, special: 'kingReturn', desc: '이번 전투에서 막은(Perfect·Great) 횟수 × 40% 피해, 막기 기록을 쓴다' },
+  axBloodOath: { name: '피의 맹세', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'bloodOath', noHit: true, desc: '체력 15%를 바치고 다음 공격 3번 피해 +60%' },
+  axWhirl: { name: '휘몰아치기', cd: 60, minRange: 1, maxRange: 1, powerPct: 90, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, special: 'whirl', desc: '3초 안에 다시 쓰면 쿨타임 절반 · 피해 +25%씩 (최대 5번), 끊기면 처음부터' },
+  axRend: { name: '상처 벌리기', cd: 110, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'rend', desc: '상대의 출혈을 즉시 터뜨려 남은 출혈 피해의 2배를 준다' },
+  axRoar: { name: '광전사의 포효', cd: 180, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'berserk', noHit: true, desc: '10초 동안 주는 피해 +40%, 받는 피해 +20%' },
+  axBoomerang: { name: '도끼 부메랑', cd: 100, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, special: 'boomerang', desc: '던진 도끼가 2초 뒤 돌아오며 한 번 더 때린다' },
+  axStomp: { name: '짓밟기', cd: 140, minRange: 1, maxRange: 1, powerPct: 100, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'stomp', desc: '그로기 상대에게만. 그로기 시간 +3초' },
+  axLastStand: { name: '마지막 일격', cd: 160, minRange: 1, maxRange: 1, powerPct: 120, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'lastStand', desc: '내가 잃은 체력 1%마다 피해 +4%' },
+  axQuake: { name: '대지 분쇄', cd: 240, minRange: 1, maxRange: 2, powerPct: 120, poise: 40, distanceDelta: 0, special: 'quake', pierceFollowersPct: 100, pierceAll: true, desc: '선두와 후위 전부를 치고, 준비하던 기술을 끊어 행동을 늦춘다' },
+  dgWeakSpot: { name: '약점 간파', cd: 100, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'weakSpot', noHit: true, desc: '약점 3개를 찾는다. 다음 공격들이 하나씩 쓰며 각 +40%' },
+  dgVenomBurst: { name: '맹독 조합', cd: 120, minRange: 1, maxRange: 1, powerPct: 60, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, special: 'venomBurst', desc: '독이 5번 이상 쌓였으면 남은 독 피해를 즉시 전부 준다' },
+  dgClone: { name: '그림자 분신', cd: 160, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'clone', noHit: true, desc: '4초 동안 상대 공격 1번을 분신이 대신 맞는다' },
+  dgSwitch: { name: '바꿔치기', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'switch', noHit: true, desc: '쿨타임 없이 즉시 무기를 바꾸고, 다음 공격은 확정 치명타' },
+  dgPickStrike: { name: '소매치기 일격', cd: 140, minRange: 1, maxRange: 1, powerPct: 100, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'pickStrike', desc: '맞히면서 상대가 가진 보물 하나를 훔친다 (전투당 1번)' },
+  dgThroat: { name: '목 긋기', cd: 140, minRange: 1, maxRange: 1, powerPct: 300, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'throat', interrupt: true, desc: '상대가 기술을 준비할 때만. 끊고 300%' },
+  dgSmoke: { name: '연막탄', cd: 200, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'smoke', noHit: true, desc: '반드시 후퇴하고, 다음 전투는 선공으로 시작한다' },
+  dgDanse: { name: '죽음의 무도', cd: 200, minRange: 1, maxRange: 1, powerPct: 100, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, special: 'danse', desc: '이번 전투에서 쓴 스킬 하나마다 피해 +30%' },
+  bwFocus: { name: '숨 고르기 조준', cd: 60, minRange: 1, maxRange: 3, powerPct: 80, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, special: 'focus', desc: '집중 1 (최대 5). 집중 5가 되면 다음 공격 확정 치명타' },
+  bwTrap: { name: '덫 놓기', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'trap', noHit: true, desc: '덫을 깐다. 상대가 다가오면 둔화 4초 · 출혈' },
+  bwRecover: { name: '화살 회수', cd: 120, minRange: 1, maxRange: 3, powerPct: 70, poise: 5, distanceDelta: 0, pierceFollowersPct: 0, special: 'arrows', desc: '다음 기본 공격 3번이 각각 다른 스킬 쿨타임을 1초 줄인다' },
+  bwLongShot: { name: '거리 사격', cd: 90, minRange: 1, maxRange: 3, powerPct: 90, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'longShot', desc: '거리 1칸마다 피해 +40% (거리 3에서 가장 세다)' },
+  bwMarkPrey: { name: '표적 지정', cd: 120, minRange: 1, maxRange: 3, powerPct: 100, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'markPrey', desc: '표적이 쓰러지면 다음 상대로 넘어가고 이 스킬 쿨타임이 초기화된다' },
+  bwScatter: { name: '산탄 사격', cd: 120, minRange: 1, maxRange: 1, powerPct: 100, poise: 10, distanceDelta: 0, special: 'scatter', pierceFollowersPct: 100, pierceAll: true, desc: '거리 1에서만. 선두와 후위 전부 100%' },
+  bwHawkEye: { name: '매의 눈', cd: 200, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'hawk', noHit: true, desc: '10초 동안 방어 판정 여유 +40ms' },
+  bwSkyArrow: { name: '하늘 화살', cd: 200, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'sky', noHit: true, desc: '3초 뒤 하늘에서 떨어지는 300%. 그 사이 무기를 바꿔도 터진다' },
+  mgBrand: { name: '원소 낙인', cd: 80, minRange: 1, maxRange: 3, powerPct: 100, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, special: 'brand', dmgType: 'magic', desc: '직전 주문의 원소(불 · 얼음 · 번개)를 새긴다. 다른 원소 주문이 맞으면 원소 반응' },
+  mgMirror: { name: '거울 장막', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'mirror', noHit: true, dmgType: 'magic', desc: '다음 상대 공격 1번을 상대에게 되돌린다' },
+  mgFrenzy: { name: '마나 폭주', cd: 240, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'frenzy', noHit: true, dmgType: 'magic', desc: '10초 동안 주문 쿨타임 없음, 대신 쓸 때마다 체력 5%' },
+  mgCurseShift: { name: '저주 전이', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'curseShift', noHit: true, dmgType: 'magic', desc: '내게 걸린 디버프를 전부 상대에게 옮긴다' },
+  mgGravity: { name: '중력 우물', cd: 140, minRange: 1, maxRange: 3, powerPct: 90, poise: 15, distanceDelta: 0, special: 'gravity', pierceFollowersPct: 100, pierceAll: true, dmgType: 'magic', desc: '모두를 끌어당겨 거리 1, 선두와 후위 각 90%' },
+  mgMine: { name: '비전 지뢰', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'mine', noHit: true, dmgType: 'magic', desc: '지뢰를 깐다. 상대가 다가오면 폭발 220%' },
+  mgRewind: { name: '시간 되감기', cd: 300, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'rewind', noHit: true, dmgType: 'magic', desc: '3초 전 체력으로 되돌린다 (지금보다 많을 때)' },
+  mgDetonate: { name: '원소 대폭발', cd: 260, minRange: 1, maxRange: 3, powerPct: 150, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'detonate', dmgType: 'magic', desc: '상대에게 새겨진 원소 낙인 하나마다 +100%, 낙인을 모두 쓴다' },
   crushingBlow: { name: '분쇄 강타', cd: 100, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '묵직하게 내리쳐 상대를 5초 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', debuff: db('weaken', 5) },
   backstepShot: { name: '백스텝 사격', cd: 80, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 1, pierceFollowersPct: 0, desc: '쏘고 나서 한 걸음 물러난다 (거리 +1)' },
   cleave: { name: '베어 가르기', cd: 60, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) , desc: '크게 베어 4초 동안 출혈을 남긴다' },
@@ -391,12 +522,59 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
 export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
-  warrior: ['crushingBlow', 'shieldCharge', 'rally', 'sweep', 'judgment'],
-  barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate'],
-  rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance'],
-  ranger: ['backstepShot', 'snareArrow', 'rapidFire', 'hunterMark', 'piercingSnipe'],
-  mage: ['fireball', 'frostNova', 'arcaneShield', 'thunderbolt', 'arcaneBarrage', 'manaDrain', 'meteor', 'timeWarp'],
+  warrior: ['crushingBlow', 'shieldCharge', 'rally', 'sweep', 'judgment', 'swParryStance', 'swOathMark', 'swSwordThrow', 'swDuel', 'swBlockEcho', 'swIssen', 'swVerdict', 'swKingReturn'],
+  barbarian: ['savageStrike', 'leapSmash', 'bloodRoar', 'frenzyBlows', 'decapitate', 'axBloodOath', 'axWhirl', 'axRend', 'axRoar', 'axBoomerang', 'axStomp', 'axLastStand', 'axQuake'],
+  rogue: ['shadowStab', 'poisonDart', 'vanish', 'throatCut', 'deathDance', 'dgWeakSpot', 'dgVenomBurst', 'dgClone', 'dgSwitch', 'dgPickStrike', 'dgThroat', 'dgSmoke', 'dgDanse'],
+  ranger: ['backstepShot', 'snareArrow', 'rapidFire', 'hunterMark', 'piercingSnipe', 'bwFocus', 'bwTrap', 'bwRecover', 'bwLongShot', 'bwMarkPrey', 'bwScatter', 'bwHawkEye', 'bwSkyArrow'],
+  mage: ['fireball', 'frostNova', 'arcaneShield', 'thunderbolt', 'arcaneBarrage', 'manaDrain', 'meteor', 'timeWarp', 'mgBrand', 'mgMirror', 'mgFrenzy', 'mgCurseShift', 'mgGravity', 'mgMine', 'mgRewind', 'mgDetonate'],
 };
+/** v1.2 모험가 스킬 해금 레벨 (서적 등급·드문 정도). 없으면 classSkillLevel */
+export const ADV_SKILL_LEVELS: Partial<Record<SkillId, number>> = {
+  swParryStance: 2,
+  swOathMark: 4,
+  swSwordThrow: 6,
+  swDuel: 8,
+  swBlockEcho: 10,
+  swIssen: 13,
+  swVerdict: 16,
+  swKingReturn: 19,
+  axBloodOath: 2,
+  axWhirl: 4,
+  axRend: 6,
+  axRoar: 8,
+  axBoomerang: 10,
+  axStomp: 13,
+  axLastStand: 16,
+  axQuake: 19,
+  dgWeakSpot: 2,
+  dgVenomBurst: 4,
+  dgClone: 6,
+  dgSwitch: 8,
+  dgPickStrike: 10,
+  dgThroat: 13,
+  dgSmoke: 16,
+  dgDanse: 19,
+  bwFocus: 2,
+  bwTrap: 4,
+  bwRecover: 6,
+  bwLongShot: 8,
+  bwMarkPrey: 10,
+  bwScatter: 13,
+  bwHawkEye: 16,
+  bwSkyArrow: 19,
+  mgBrand: 2,
+  mgMirror: 4,
+  mgFrenzy: 6,
+  mgCurseShift: 8,
+  mgGravity: 10,
+  mgMine: 13,
+  mgRewind: 16,
+  mgDetonate: 19,
+};
+
+/** 주문 원소 (원소 낙인·반응) */
+export const SPELL_ELEMENT: Partial<Record<SkillId, 'fire' | 'ice' | 'bolt'>> = { fireball: 'fire', meteor: 'fire', frostNova: 'ice', thunderbolt: 'bolt' };
+
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
 // ---- 모험가 (v0.96) ------------------------------------------------------------

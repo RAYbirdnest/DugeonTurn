@@ -326,9 +326,49 @@ export interface AdvHero {
   spells: SkillId[];
 }
 
+/** v1.2 고유 규칙 스킬이 쓰는 전투 중 상태 (전투가 시작될 때 비운다, 틱 단위) */
+export interface SkillFx {
+  parry?: number;
+  oath?: { m: number; t: number };
+  thrown?: number;
+  duel?: number;
+  echo?: number;
+  blocks?: number;
+  bloodOath?: number;
+  whirl?: number;
+  whirlAt?: number;
+  berserk?: number;
+  boomer?: { t: number; m: number; pct: number };
+  weak?: number;
+  clone?: number;
+  stole?: boolean;
+  used?: number;
+  focus?: number;
+  trap?: boolean;
+  mine?: number;
+  lastDist?: number;
+  arrows?: number;
+  mark?: number;
+  hawk?: number;
+  sky?: { t: number; pct: number };
+  /** 몬스터 번호 → 새겨진 원소 낙인 */
+  brands?: Record<number, string[]>;
+  lastElem?: string;
+  mirror?: boolean;
+  frenzy?: number;
+  /** 10틱마다 체력 (최근 4개, 시간 되감기) */
+  hpLog?: number[];
+  /** 직전 행동 전까지 기다린 틱 (일섬) */
+  ready?: number;
+}
+
 export interface Hero {
   /** 모험가면 있다. 이때 classId는 직업이 아니라 지금 들고 있는 무기 계열의 전투 방식이다 */
   adv?: AdvHero;
+  /** v1.2 고유 규칙 스킬 전투 상태 */
+  sk?: SkillFx;
+  /** 연막탄: 다음 전투 선공 */
+  smokeFirst?: boolean;
   x: number;
   y: number;
   classId: ClassId;
