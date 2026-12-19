@@ -41,6 +41,7 @@ import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perk
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
 import { siteOptions } from './sim/sites';
 import { difficultyNote, type AdvTabInfo } from './render/lobby';
+import { drawStatAlloc, hitStatAlloc, type StatAllocView } from './render/statAlloc';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
 import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
@@ -113,7 +114,7 @@ import { drawSortieModal, hitSortieModal, preloadThemeBanners, type SortieModalI
 import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
-import { GAUGE_MAX, TICK_MS } from './sim/constants';
+import { GAUGE_MAX, MAX_LEVEL, TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, type CheckType, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
@@ -1260,6 +1261,76 @@ function deleteAdventurer(): void {
 }
 
 /** 스탯 칩: 남은 포인트가 있으면 1씩 나눌 몫에 더한다 (확정해야 반영) */
+/** 스탯 분배 창 (v0.98) */
+let statAllocOpen = false;
+let statAllocSel: StatKey | null = null;
+
+function openStatAlloc(k: StatKey | null): void {
+  if (currentAdv() === null) return;
+  statAllocOpen = true;
+  statAllocSel = k;
+  advDraft = null;
+  haptic('tap');
+}
+
+function closeStatAlloc(): void {
+  statAllocOpen = false;
+  advDraft = null;
+}
+
+function statAllocView(): StatAllocView | null {
+  const a = currentAdv();
+  if (a === null) return null;
+  const lv = advLevel(a);
+  let next: { level: number; gain: number } | null = null;
+  for (let l = lv + 1; l <= MAX_LEVEL; l++) {
+    const g = advPoints(l) - advPoints(l - 1);
+    if (g > 0) {
+      next = { level: l, gain: g };
+      break;
+    }
+  }
+  return { name: a.name, level: lv, points: advPointsLeft(a), draft: advDraft ?? {}, alloc: a.alloc, cur: state.hero.stats, sel: statAllocSel, next };
+}
+
+function onStatAllocDown(x: number, y: number): void {
+  const hit = hitStatAlloc(cssW, cssH, x, y);
+  const drafting = STAT_KEYS.some((k) => (advDraft?.[k] ?? 0) > 0);
+  switch (hit.kind) {
+    case 'plus':
+      statAllocSel = hit.key;
+      advTapStat(hit.key);
+      return;
+    case 'minus': {
+      statAllocSel = hit.key;
+      const cur = advDraft?.[hit.key] ?? 0;
+      if (cur > 0) advDraft = { ...(advDraft ?? {}), [hit.key]: cur - 1 };
+      haptic('tap');
+      return;
+    }
+    case 'row':
+      statAllocSel = hit.key;
+      return;
+    case 'ok':
+      if (!drafting) return;
+      advConfirmAlloc();
+      closeStatAlloc();
+      return;
+    case 'reset':
+      advDraft = null;
+      return;
+    case 'outside':
+      if (drafting) return void toast('배분 중이다 · 확정하거나 취소를 누르세요', 'info');
+      closeStatAlloc();
+      return;
+    case 'close':
+      closeStatAlloc();
+      return;
+    case 'inside':
+      return;
+  }
+}
+
 function advTapStat(k: StatKey): void {
   const a = currentAdv();
   if (a === null) return;
@@ -1362,6 +1433,12 @@ function advToggleSkill(id: SkillId): void {
   if (a.skills.length >= ADV_SKILL_SLOTS) return void toast('스킬 칸이 가득 찼다 · 낀 스킬을 눌러 빼고 다시 끼우세요', 'err');
   updateAdv({ ...a, skills: [...a.skills, id] });
   toast(`스킬 장착: ${sk.name} · ${fam !== null ? `${FAMILY_NAME[fam]} 계열 무기를 들었을 때 쓴다` : '어떤 무기로도 쓴다 (마법 무기는 스크롤북이 비었을 때)'}`, 'ok');
+}
+
+/** 지금 모험가의 남은 스탯 포인트 (홈 카드 알림) */
+function advPointsNow(): number {
+  const a = currentAdv();
+  return a === null ? 0 : advPointsLeft(a);
 }
 
 /** 지금 캐릭터(직업 또는 모험가)의 누적 경험치 */
@@ -1590,7 +1667,7 @@ function finalizeRun(): void {
   // 모험가는 레벨로 퍽이 열리지 않는다 (서적). 대신 스탯 포인트를 받는다
   if (advRun === undefined) {
     for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) unlocked.push(`퍽 ${p.name}`);
-  } else if (after > before) unlocked.push(`스탯 포인트 +${advPoints(after) - advPoints(before)}`);
+  } else if (after > before) unlocked.push(`스탯 포인트 +${advPoints(after) - advPoints(before)} (직업 탭 「스탯 분배」에서 나누기)`);
   const slotsUp = perkSlots(after) - perkSlots(before);
   if (slotsUp > 0) unlocked.push(`퍽 칸 +${slotsUp}`);
   runXp = { gained: xpAdj.gained, level: after, leveledUp: after > before, unlocked, boosted: rawXp.boosted && xpAdj.gained > 0, doubled: false, guestCapped: xpAdj.capped };
@@ -2846,6 +2923,10 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (isLobby() && statAllocOpen) {
+    if (e.code === 'Escape' || e.code === 'Backspace') closeStatAlloc();
+    return;
+  }
   if (isLobby() && sortieModal.open) {
     if (e.code === 'Escape' || e.code === 'Backspace') {
       sortieModal = { open: false, soloOverride: false };
@@ -3216,6 +3297,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     else workshopUi.reveal = null;
     return;
   }
+  if (statAllocOpen) return onStatAllocDown(x, y);
   if (sortieModal.open) {
     const sh = hitSortieModal(cssW, cssH, x, y);
     if (sh.kind === 'close') {
@@ -3305,11 +3387,8 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
         case 'advDelete':
           deleteAdventurer();
           return;
-        case 'allocOk':
-          advConfirmAlloc();
-          return;
-        case 'allocCancel':
-          advDraft = null;
+        case 'allocOpen':
+          openStatAlloc(null);
           return;
         case 'readBooks':
           advReadBooks(hit.book);
@@ -3339,8 +3418,8 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           advPage = 0;
           return;
         case 'stat':
+          if (advNow !== null && classListMode === 'adv') return void openStatAlloc(hit.key);
           statSel = statSel === hit.key ? null : hit.key;
-          if (advNow !== null && classListMode === 'adv') advTapStat(hit.key);
           return;
         case 'skillSlot': {
           if (advNow !== null) {
@@ -3780,7 +3859,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     duelRating: profile.duel.rating,
     signedIn: account !== null,
     onlineFriends: social.friends.filter((f) => f.status === 'accepted' && f.online).length,
-    badges: { social: sb.friends + sb.chat + sb.party, trade: tradeBadge(), merchant: questsReady, hideout: herbStored(profile.hideout) },
+    badges: { social: sb.friends + sb.chat + sb.party, trade: tradeBadge(), merchant: questsReady, hideout: herbStored(profile.hideout), class: advPointsNow() },
     questsReady,
     party: partyView(),
     chat: homeChat(),
@@ -4220,6 +4299,7 @@ function resetClass(): void {
 function setLobbyTab(tab: LobbyTab): void {
   if (tab !== lobbyTab) tabChangedAt = performance.now();
   lobbyTab = tab;
+  closeStatAlloc();
   homeLoadoutSel = null;
   sortieModal = { open: false, soloOverride: false };
   primaryId = null;
@@ -5590,6 +5670,11 @@ function frameBody(now: number): void {
         listMode: classListMode,
         adv: classListMode === 'adv' ? advTabInfo() : null,
       });
+      if (statAllocOpen) {
+        const v = statAllocView();
+        if (v === null) closeStatAlloc();
+        else drawStatAlloc(ctx, cssW, cssH, v, now);
+      }
     } else if (lobbyTab === 'hideout') {
       drawHideout(ctx, cssW, cssH, hideoutInfo(), hideoutTab, hideoutTrainPage);
     } else if (lobbyTab === 'gear') {

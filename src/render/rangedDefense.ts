@@ -109,10 +109,16 @@ function orbitGeom(arena: Rect): { cx: number; cy: number; orbitR: number; f: Re
   const f = playFieldRect(arena);
   const cx = f.x + f.w * 0.5;
   const cy = f.y + f.h * 0.52;
-  const maxR = Math.min(f.w * 0.38, f.h * 0.42);
-  const capR = UI.compact ? 58 : 74;
-  const orbitR = Math.max(UI.compact ? 38 : 46, Math.min(capR, maxR));
+  // v0.98: PC 큰 화면에서 궤도가 너무 작아(지름 150px 남짓) 눈에 안 들어와 넓은 영역에서는 크게 키운다
+  const maxR = UI.compact ? Math.min(f.w * 0.38, f.h * 0.4) : Math.min(f.w * 0.3, f.h * 0.32);
+  const capR = UI.compact ? 72 : 132;
+  const orbitR = Math.max(UI.compact ? 40 : 46, Math.min(capR, maxR));
   return { cx, cy, orbitR, f };
+}
+
+/** 궤도 크기에 맞춘 그리기 배율 (예전 기준 궤도 반지름 대비, 1~1.7) */
+function orbitScale(orbitR: number): number {
+  return Math.max(1, Math.min(1.7, orbitR / (UI.compact ? 58 : 74)));
 }
 
 function hash01(seed: number): number {
@@ -451,9 +457,11 @@ export function drawRangedEvadeOverlay(
   windowless = false,
 ): void {
   const L = combatLayout(w, h);
-  const s = L.s;
   const arena = rangedArenaRect(w, h, windowless);
   const { cx, cy, orbitR } = orbitGeom(arena);
+  // 궤도·방벽·투사체는 궤도 크기에 맞춰 키우고, 안내 글자는 원래 크기(s0)를 쓴다
+  const s0 = L.s;
+  const s = L.s * orbitScale(orbitR);
   const isMage = state.hero.classId === 'mage';
   const stepIdx = c.type === 'multi' ? Math.min(c.beats - 1, beatGrades.length) : 0;
   const beats = c.type === 'multi' ? beatTimesMs(c) : [c.impactTick * TICK_MS];
@@ -496,7 +504,7 @@ export function drawRangedEvadeOverlay(
             ? '곡선 마력탄 · 끝까지 방벽 추적!'
             : '비전 방벽 회전 · 투사체 정면(◎) 막기';
   const headStr = `${typeLabel} · ${remainSec.toFixed(1)}s`;
-  const hFs = (UI.compact ? 10.5 : 11.5) * s;
+  const hFs = (UI.compact ? 10.5 : 11.5) * s0;
   if (windowless) {
     ctx.font = `bold ${fontPx(hFs, 13)}px ${FONT}`;
     const bw = Math.min(arena.w - 12, ctx.measureText(headStr).width + 20);
@@ -564,7 +572,7 @@ export function drawRangedEvadeOverlay(
 
   // 5. 들어오는 적 공격 궤적 부채꼴(예고) + 수렴 투사체
   const threatSpan = c.type === 'swipe' ? 0.34 : 0.16;
-  const outerDist = windowless ? orbitR * 1.95 : orbitR * 1.62;
+  const outerDist = windowless ? orbitR * (UI.compact ? 1.72 : 1.85) : orbitR * 1.62;
   const projDist = outerDist - (outerDist - orbitR) * progress;
   const px = cx + Math.cos(zone.angle) * projDist;
   const py = cy + Math.sin(zone.angle) * projDist;

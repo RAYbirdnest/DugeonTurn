@@ -772,7 +772,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
     left: [
       {
         key: 'class',
-        title: '직업·퍽·스킬',
+        title: info.charName !== undefined ? ((info.badges.class ?? 0) > 0 ? '스탯 분배 · 퍽 · 스킬' : '모험가 · 퍽 · 스킬') : '직업·퍽·스킬',
         sub: !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
           ? `${info.charName ?? cls.name} Lv ${info.level.level} (게스트 상한)`
           : `${info.charName ?? cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
@@ -1465,6 +1465,8 @@ interface ClassLayout {
   advList: Rect[];
   /** 모험가 내보내기 버튼 (머리 오른쪽) */
   advDel: Rect;
+  /** 모험가 스탯 분배 창 열기 (내보내기 왼쪽) */
+  advAlloc: Rect;
   /** 스탯 배분 확정 · 취소 (탭 줄 자리) */
   allocOk: Rect;
   allocCancel: Rect;
@@ -1520,10 +1522,12 @@ function classLayout(w: number, h: number): ClassLayout {
   const dbw = UI.compact ? 74 : 96 * s;
   const dbh = UI.compact ? 22 : 26 * s;
   const advDel = { x: head.x + head.w - dbw, y: chipY - dbh - (UI.compact ? 3 : 6 * s), w: dbw, h: dbh };
+  const abw = UI.compact ? 104 : 138 * s;
+  const advAlloc = { x: advDel.x - abw - (UI.compact ? 6 : 8 * s), y: advDel.y, w: abw, h: dbh };
   const half = (head.w - gap) / 2;
   const allocOk = { x: head.x, y: rowY, w: half, h: tabH };
   const allocCancel = { x: head.x + half + gap, y: rowY, w: half, h: tabH };
-  return { s, list, detail, head, chips, tabs, slots, rows, grid, modeTabs, advList, advDel, allocOk, allocCancel };
+  return { s, list, detail, head, chips, tabs, slots, rows, grid, modeTabs, advList, advDel, advAlloc, allocOk, allocCancel };
 }
 
 /** 스킬 칸: 마법사는 스크롤북 6칸(퍽 칸 자리를 나눠 쓴다), 나머지는 2칸 */
@@ -1816,8 +1820,7 @@ export type ClassHit =
   | { kind: 'mode'; mode: 'class' | 'adv' }
   | { kind: 'advPick'; slot: number }
   | { kind: 'advDelete' }
-  | { kind: 'allocOk' }
-  | { kind: 'allocCancel' }
+  | { kind: 'allocOpen' }
   | { kind: 'spellSlot'; index: number }
   | { kind: 'readBooks'; book: 'perk' | 'skill' }
   | { kind: 'page' }
@@ -1931,25 +1934,21 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
   txt(ctx, guestCap ? `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL}` : lvView.need > 0 ? `경험치 ${lvView.into} / ${lvView.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
   const ty = H.y + tsPx + (UI.compact ? 4 : 7 * s);
   const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
-  const pts = A.pointsLeft - draftSum(A.draft);
-  const trait = `모험가 · 지금 ${FAMILY_NAME[style]} 전투 방식 · ${pts > 0 ? `남은 스탯 포인트 ${pts} (스탯을 눌러 나누기)` : '남은 스탯 포인트 없음'}`;
-  txt(ctx, fit(ctx, trait, H.w - C.advDel.w - 10 * s, 11.5 * s, true, false, traitMax), H.x, ty, 11.5 * s, pts > 0 ? '#9fe08a' : T.text, { bold: true, maxPx: traitMax });
+  const pts = A.pointsLeft;
+  const trait = `모험가 · 지금 ${FAMILY_NAME[style]} 전투 방식${pts > 0 ? ` · 스탯 포인트 ${pts} 남음` : ''}`;
+  txt(ctx, fit(ctx, trait, C.advAlloc.x - H.x - 10 * s, 11.5 * s, true, false, traitMax), H.x, ty, 11.5 * s, pts > 0 ? '#9fe08a' : T.text, { bold: true, maxPx: traitMax });
   button(ctx, C.advDel, '내보내기', { s, kind: 'danger', size: 11 });
-  // 스탯 칩: 지금 값(장비 반영) + 확정 전 배분
+  button(ctx, C.advAlloc, pts > 0 ? `스탯 분배 (${pts})` : '스탯 분배', { s, kind: pts > 0 ? 'ok' : 'normal', size: 11.5, active: pts > 0 });
+  if (pts > 0) badge(ctx, C.advAlloc.x + C.advAlloc.w - 4, C.advAlloc.y + 2, pts);
+  // 스탯 칩: 지금 값(장비 반영). 누르면 스탯 분배 창이 열린다
   const st = info.hero.stats;
   STAT_KEYS.forEach((k, i) => {
     const r = C.chips[i];
-    const d = A.draft?.[k] ?? 0;
-    const label = `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k] + d}${d > 0 ? '+' : ''}`;
-    chip(ctx, r, label, info.statSel === k, { s, bold: true, textColor: d > 0 ? '#9fe08a' : st[k] < STAT_BASE ? '#ff8a7a' : st[k] > STAT_BASE ? '#9fe08a' : T.text });
+    const label = `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k]}`;
+    chip(ctx, r, label, false, { s, bold: true, textColor: st[k] < STAT_BASE ? '#ff8a7a' : st[k] > STAT_BASE ? '#9fe08a' : T.text });
   });
-  const drafting = draftSum(A.draft) > 0;
-  if (drafting) {
-    button(ctx, C.allocOk, `확정 (${draftSum(A.draft)}포인트)`, { s, kind: 'primary', size: 12 });
-    button(ctx, C.allocCancel, '취소', { s, size: 12 });
-  } else {
-    tabs(ctx, C.tabs, ['퍽', '스킬'], info.view === 'perk' ? 0 : 1, 'class.view', { s });
-  }
+  const drafting = false;
+  tabs(ctx, C.tabs, ['퍽', '스킬'], info.view === 'perk' ? 0 : 1, 'class.view', { s });
   if (info.view === 'perk') drawAdvPerkView(ctx, C, a, lvView.level, color, A, drafting);
   else drawAdvSkillView(ctx, C, a, color, A, drafting);
   // 스탯 설명
@@ -1973,10 +1972,6 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
   void w;
 }
 
-function draftSum(d: Partial<Stats> | null): number {
-  if (d === null) return 0;
-  return STAT_KEYS.reduce((n, k) => n + (d[k] ?? 0), 0);
-}
 
 /** 목록 칸 하나 (아이콘 · 이름 · 설명 · 오른쪽 위 꼬리표) */
 function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string): void {
@@ -2098,19 +2093,15 @@ function hitAdvTab(C: ClassLayout, view: 'perk' | 'skill', x: number, y: number,
   const a = adv.save;
   if (a === null) return { kind: 'none' };
   if (inRect(C.advDel, x, y)) return { kind: 'advDelete' };
+  if (inRect(C.advAlloc, x, y)) return { kind: 'allocOpen' };
   for (let i = 0; i < C.chips.length; i++) if (inRect(C.chips[i], x, y)) return { kind: 'stat', key: STAT_KEYS[i] };
-  if (adv.draft) {
-    if (inRect(C.allocOk, x, y)) return { kind: 'allocOk' };
-    if (inRect(C.allocCancel, x, y)) return { kind: 'allocCancel' };
+  for (let i = 0; i < C.tabs.length; i++) if (inRect(C.tabs[i], x, y)) return { kind: 'view', view: i === 0 ? 'perk' : 'skill' };
+  if (view === 'perk') {
+    for (let i = 0; i < C.slots.length; i++) if (inRect(C.slots[i], x, y)) return { kind: 'slot', index: i };
   } else {
-    for (let i = 0; i < C.tabs.length; i++) if (inRect(C.tabs[i], x, y)) return { kind: 'view', view: i === 0 ? 'perk' : 'skill' };
-    if (view === 'perk') {
-      for (let i = 0; i < C.slots.length; i++) if (inRect(C.slots[i], x, y)) return { kind: 'slot', index: i };
-    } else {
-      const R = advSkillSlotRects(C);
-      for (let i = 0; i < R.skills.length; i++) if (inRect(R.skills[i], x, y)) return { kind: 'skillSlot', index: i };
-      for (let i = 0; i < R.spells.length; i++) if (inRect(R.spells[i], x, y)) return { kind: 'spellSlot', index: i };
-    }
+    const R = advSkillSlotRects(C);
+    for (let i = 0; i < R.skills.length; i++) if (inRect(R.skills[i], x, y)) return { kind: 'skillSlot', index: i };
+    for (let i = 0; i < R.spells.length; i++) if (inRect(R.spells[i], x, y)) return { kind: 'spellSlot', index: i };
   }
   const rb = C.grid[ADV_PAGE];
   const rp = C.grid[ADV_PAGE + 1];
