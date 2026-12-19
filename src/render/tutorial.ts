@@ -103,8 +103,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '직업 1(W) 또는 무기 스킬(E)로 「방패 각인」을 폭발시켜 보세요!',
-      demoLabel: '직업 스킬 (W)',
+      ready: '스킬 1(W) 또는 무기 스킬(E)로 「방패 각인」을 폭발시켜 보세요!',
+      demoLabel: '스킬 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 예시가 뜨면 그대로 막아보세요!',
@@ -125,8 +125,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '직업 1(W) 또는 무기 스킬(E)로 출혈·분노 폭주 연계를 써보세요!',
-      demoLabel: '직업 스킬 (W)',
+      ready: '스킬 1(W) 또는 무기 스킬(E)로 출혈·분노 폭주 연계를 써보세요!',
+      demoLabel: '스킬 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 예시가 뜨면 그대로 베어 끊으세요!',
@@ -147,8 +147,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '직업 1(W) 또는 무기 스킬(E)로 약점 표식·독 연계를 써보세요!',
-      demoLabel: '직업 스킬 (W)',
+      ready: '스킬 1(W) 또는 무기 스킬(E)로 약점 표식·독 연계를 써보세요!',
+      demoLabel: '스킬 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 붉은 공격 범위 바깥 단검 잔영을 노리세요!',
@@ -169,8 +169,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
-      ready: '직업 1(W) 또는 무기 스킬(E)을 눌러 원거리 스킬을 써보세요!',
-      demoLabel: '직업 스킬 (W)',
+      ready: '스킬 1(W) 또는 무기 스킬(E)을 눌러 원거리 스킬을 써보세요!',
+      demoLabel: '스킬 (W)',
     },
     defense: {
       wait: '적이 곧 공격 패턴을 시전합니다 — 예시가 뜨면 표적을 쏴 맞히세요!',
@@ -733,8 +733,8 @@ interface LobbyStepCopy {
 const LOBBY_STEP_COPY: Record<LobbyTutorialStep, LobbyStepCopy> = {
   supply: {
     short: '보급',
-    title: '1/6 · 무료 기본 보급품 수령',
-    body: '첫 출정이나 던전 사망 직후에는 여기서 무료 기본 장비·물약을 받을 수 있습니다! 지금 눌러 챙기거나 [다음]으로 넘어가세요.',
+    title: '1/6 · 모험가 만들기 · 무료 기본 보급품',
+    body: '먼저 모험가를 만드세요 (이름과 처음 무기). 첫 출정이나 던전 사망 직후에는 여기서 무료 기본 장비·물약을 받을 수 있습니다!',
     demoLabel: '무료 보급품 수령!',
   },
   gear: {

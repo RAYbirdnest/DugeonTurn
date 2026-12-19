@@ -147,3 +147,74 @@ export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
 export function showNotice(title: string, lines: string[], button = '확인'): Promise<boolean> {
   return askConfirm({ title, lines, ok: '', cancel: button, single: true });
 }
+
+export interface ChoiceOptions {
+  title: string;
+  lines?: string[];
+  choices: readonly { label: string; sub?: string }[];
+  cancel: string;
+}
+
+/** 여러 개 중 하나 고르기 (v1.0 모험가 처음 무기). 고른 번호, 취소·Esc·바깥 누르기면 null */
+export function askChoice(opts: ChoiceOptions): Promise<number | null> {
+  if (open) return Promise.resolve(null);
+  open = true;
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.style.cssText =
+      'position:fixed;inset:0;z-index:20;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;touch-action:auto';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:linear-gradient(#2a2219,#15110d);border:1.5px solid #c9a052;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:16px 18px;width:min(460px,92vw);max-height:92vh;overflow:auto;color:#ece0c2;display:flex;flex-direction:column;gap:8px';
+    const title = document.createElement('div');
+    title.textContent = opts.title;
+    title.style.cssText = 'font-weight:700;font-size:18px;color:#f6dc96;font-family:"Gowun Batang","Batang",serif';
+    box.appendChild(title);
+    for (const line of opts.lines ?? []) {
+      const p = document.createElement('div');
+      p.textContent = line;
+      p.style.cssText = 'font-size:13.5px;line-height:1.45;color:#d8ccb0';
+      box.appendChild(p);
+    }
+    const done = (v: number | null): void => {
+      open = false;
+      window.removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      resolve(v);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        done(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    opts.choices.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:8px 12px;text-align:left;background:linear-gradient(#3b3125,#221b14);color:#fff1d8;border:1.2px solid #6b5337;border-radius:5px';
+      const l = document.createElement('span');
+      l.textContent = c.label;
+      l.style.cssText = 'font-size:16px;font-weight:700;color:#f6dc96';
+      b.appendChild(l);
+      if (c.sub !== undefined) {
+        const sub = document.createElement('span');
+        sub.textContent = c.sub;
+        sub.style.cssText = 'font-size:12.5px;color:#cdbf9e';
+        b.appendChild(sub);
+      }
+      b.onclick = () => done(i);
+      box.appendChild(b);
+    });
+    const cancel = document.createElement('button');
+    cancel.textContent = opts.cancel;
+    cancel.style.cssText = 'align-self:flex-end;min-width:110px;min-height:44px;margin-top:4px;font-size:15px;font-weight:700;background:linear-gradient(#3b3125,#221b14);color:#ecdfbe;border:1.2px solid #6b5337;border-radius:5px';
+    cancel.onclick = () => done(null);
+    box.appendChild(cancel);
+    wrap.appendChild(box);
+    wrap.onpointerdown = (e) => {
+      e.stopPropagation();
+      if (e.target === wrap) done(null);
+    };
+    document.body.appendChild(wrap);
+  });
+}

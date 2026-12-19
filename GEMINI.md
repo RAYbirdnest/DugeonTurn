@@ -208,6 +208,7 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 - **오류를 조용히 삼키지 않는다 (v0.91~).** `try { … } catch {}`로 게임 로직 오류를 숨기지 않는다. 프레임 루프 오류는 `crashGuard.ts`가 잡아 기록·알림하고 루프를 이어 가므로, 각 화면 코드에서 따로 감쌀 필요가 없다. 예외: 브라우저 기능이 없을 수 있는 곳(localStorage·클립보드·전체화면·포인터 캡처)과 네트워크 호출의 실패 처리.
 - `frame()`은 `frameBody()`를 감싸는 껍데기다. **`frameBody()` 안에서 `requestAnimationFrame`을 부르지 않는다**(껍데기가 항상 한 번만 예약한다).
 - **마법사 스킬 (v0.95~):** 버튼에 나가는 직업 스킬은 `classSkills[0]`을 바로 쓰지 말고 `equippedClassSkill(h, 0|1)`로 얻는다(마법사는 스크롤북에서 고른 주문). 해금 레벨은 `classSkillLevel(cls, i)`, 장착 칸 수는 `classSkillSlots(cls)`. 마법사 Q·E는 길게 누르면 스크롤북 휠이므로 다른 기능에 쓰지 않는다.
+- **v1.0부터 캐릭터는 모험가뿐이다.** 직업 캐릭터 코드(`profile.loadouts` · `progress` 등)는 남아 있지만 로비에서 닿지 않는다. 저장 형식을 크게 바꾸거나 전체 초기화가 필요하면 `profile.ts WIPE_GEN`을 올린다(사용자 허락 필수).
 - **모험가 (v0.96~):** 모험가 영웅은 `hero.adv`가 있고, `hero.classId`는 **지금 든 무기 계열**(`WEAPON_FAMILY`)이다(스왑하면 바뀜). 그래서 "이 영웅의 직업"을 물을 때 `classId`는 전투 방식일 뿐이다. 직업 전용 특성·제한·직업 경험치를 다룰 때는 `h.adv === undefined`인지 먼저 본다. 이름을 보일 때는 `h.adv?.name ?? CLASSES[classId].name`. 새 무기를 만들면 `WEAPON_FAMILY`에 계열을 넣는다(빠지면 타입 오류). 새 스킬을 만들면 `SKILLS`와 함께 `SKILL_IDS`에도 넣는다(빠지면 쿨타임이 줄지 않는다). 모험가 기초 스킬은 `ADV_BASIC_SKILLS`(v0.97).
 - **파티 (v0.94~):** ① 새 `Cmd` 종류나 `ItemId`·`HeroAction`·`Dir`·`EquipSlot`·`Grade` 값을 더하면 `src/net/guestCmd.ts`의 표와 `cleanGuestCmd`에도 넣는다(표가 `Record<타입, true>`라 빠지면 타입 오류가 난다. 안 넣으면 파티원 입력만 버려진다). 방장은 파티원 `cmd`·`dir`을 이 검사 없이 큐에 넣지 않는다. ② 다른 칸을 `loadSlot`한 뒤에는 `try { … } finally { loadSlot(state, 원래 칸) }`으로 반드시 되돌린다(오류 한 번에 방장 화면·조작이 파티원 영웅으로 넘어간 적이 있다). ③ 파티원 연결 끊김 규칙: 내 쪽(오프라인·앱 내리기·통신망 바뀜)이면 사망, 방장 쪽이면 돌려받기 — `main.ts guestLinkLost`. 바꾸려면 사용자에게 먼저 묻는다.
 - **화면 갱신은 초당 60번까지다 (v0.93~, `FPS_CAP`).** 고주사율 화면에서는 `frame()`이 일부 프레임을 건너뛴다. 애니메이션·연출은 프레임 수가 아니라 시각(`now`·`realMs`)으로 움직여야 한다(프레임마다 고정량을 더하면 화면 주사율에 따라 속도가 달라진다). 시험할 때 주소에 `?fps=0`(상한 없음)·`?fps=30`.
@@ -369,6 +370,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v1.0 | **claude-011 (Claude, 모험가 중심 전환)**: 직업 제거(로비 직업 목록·전환 탭 없음, 탭 이름 모험가) · 전체 초기화 `WIPE_GEN`(저장·골드 공방·경매·거래·결투 카드) · 모험가 만들기 이름+처음 무기(`ADV_FAMILY_CHOICES`, `advStarterKit`) · 모험가 파티·결투·보험 · `askChoice`(ui/prompt.ts) |
 | v0.98 | **claude-010 (Claude, 스탯 분배 창 · QA)**: 모험가 스탯 분배 전용 창(`render/statAlloc.ts`) · 홈 카드 알림 · 마법 비전 방벽 궤도 확대(`rangedDefense.ts orbitGeom` · `orbitScale`) · 튜토리얼 문구 갱신 |
 | v0.96 | **claude-008 (Claude, 모험가 모드 1단계)**: 직업 없는 모험가 3칸(`profile.adventurers`·`lastAdv`, `src/adventurer.ts`) · 전투 방식 = 든 무기 계열(`data.ts WEAPON_FAMILY`, `inventory.ts applyAdventurerStyle`, 스왑 시 `recomputeHero`) · 스탯 8 시작 + 레벨 포인트 자유 분배(최대 25) · 퍽/스킬 서적 아이템(`perkBook`·`skillBook`, `item.book`, `sim/books.ts`, 드랍 일반 2.5% · 나이트메어 4%) · 직업 탭 [직업 | 모험가] 전환(`drawAdvTab`) · 모험가는 파티·결투장·출정 보험 막음(다음 단계) |
 | v0.95 | **claude-007 (Claude, 마법사 스크롤북)**: 마법사 직업 스킬 2칸 → 스크롤북 6칸(`SCROLLBOOK_SLOTS`) · 주문 8종(새 주문 `arcaneBarrage`·`manaDrain`·`timeWarp`, 해금 `MAGE_SPELL_LEVELS`) · `hero.spellSel`과 `Cmd selectSpell` · 버튼에 나가는 스킬은 `equippedClassSkill()` · Q·E 누르고 있기/휴대폰 '스크롤북' 버튼 → 주문 휠(`render/scrollbook.ts`) · 장비칸 위 쿨타임 줄 · 퍽 `mg_insight` → `mg_spell_compress`(`spellCdrPct`) · 아이콘 로더가 빌드에 있는 파일만 받음(`hasAsset`) |

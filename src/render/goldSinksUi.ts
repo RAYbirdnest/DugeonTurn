@@ -23,7 +23,7 @@ import {
   type CrateTier,
   type GoldSinksState,
 } from '../goldSinks';
-import { CLASSES, type ClassId } from '../sim/data';
+import type { ClassId } from '../sim/data';
 import { EQUIP_SLOTS } from '../sim/inventory';
 import { itemLines, itemTitle, RARITY_COLOR, RARITY_LABEL, SLOT_LABEL } from '../sim/items';
 import type { EquipSlot, Item, Rarity } from '../sim/types';
@@ -88,6 +88,10 @@ export function createWorkshopUi(): WorkshopUi {
 export interface WorkshopInfo {
   gold: number;
   classId: ClassId;
+  /** 보험 주인 (모험가는 'adv:<id>') */
+  insureKey: string;
+  /** 보험 화면에 보일 이름 */
+  charName: string;
   equipment: Record<EquipSlot, Item | null>;
   stash: readonly Item[];
   stashFree: number;
@@ -482,7 +486,7 @@ function equipSlotLabel(sl: EquipSlot): string {
 
 function drawInsuranceTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info: WorkshopInfo): void {
   const s = L.s;
-  const clsName = CLASSES[info.classId].name;
+  const clsName = info.charName;
   txt(
     ctx,
     fit(ctx, `${clsName} 출정 장비 보험 · 던전 사망 시 가입 부위별 ${INSURANCE_RECOVERY_PCT}% 확률로 창고 귀환 (1판 유효)`, L.body.w, 12.5 * s, true, false, 15),
@@ -512,7 +516,7 @@ function drawInsuranceTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info
     const it = info.equipment[sl];
     const r = L.insRows[i];
     const insurable = isInsurableSlot(sl, it);
-    const insured = isSlotInsured(info.sinks, info.classId, sl, it);
+    const insured = isSlotInsured(info.sinks, info.insureKey, sl, it);
     if (insured) insuredCount++;
     else if (insurable && it !== null) {
       uninsuredCount++;

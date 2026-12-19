@@ -44,7 +44,10 @@ import {
   type Firestore,
   type Transaction,
 } from 'firebase/firestore';
-import { cleanItem, cleanNickname, profileFromData, type Profile } from '../profile';
+import { cleanItem, cleanNickname, profileFromData, WIPE_GEN, type Profile } from '../profile';
+
+/** 초기화 이전 경매·거래를 건드리려 할 때 */
+const WIPED_MSG = '전체 초기화 이전 기록이라 손댈 수 없다';
 import { compactStacks } from '../sim/items';
 import type { Item } from '../sim/types';
 import { AUCTION_FEE_PCT, firebaseConfig, LISTING_DAYS, listingExpired, MAX_LISTINGS, MAX_PRICE } from './config';
@@ -73,6 +76,8 @@ export interface Listing {
   createdAt: number;
   /** 이 시각(ms)이 지나면 살 수 없고 판매자에게 돌아간다 (올린 지 3일) */
   expiresAt: number;
+  /** 전체 초기화 이전 등록품 (보이지 않고 손댈 수 없다) */
+  old: boolean;
 }
 
 export type Side = 'a' | 'b';
@@ -98,6 +103,8 @@ export interface Trade {
   aClaimed: boolean;
   bClaimed: boolean;
   createdAt: number;
+  /** 전체 초기화 이전 거래 (보이지 않고 손댈 수 없다) */
+  old: boolean;
 }
 
 export interface OnlineCallbacks {
@@ -227,6 +234,7 @@ function toListing(id: string, d: DocumentData): Listing {
     collected: d.collected === true,
     createdAt: millis(d.createdAt),
     expiresAt: millis(d.createdAt) + LISTING_DAYS * 86400000,
+    old: d.wipe !== WIPE_GEN,
   };
 }
 
@@ -260,6 +268,7 @@ function toTrade(id: string, d: DocumentData): Trade {
     aClaimed: d.aClaimed === true,
     bClaimed: d.bClaimed === true,
     createdAt: millis(d.createdAt),
+    old: d.wipe !== WIPE_GEN,
   };
 }
 
@@ -443,7 +452,10 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         query(collection(db, 'trades'), where('a', '==', uid)),
         (snap) => {
           tradesA.clear();
-          snap.forEach((d) => tradesA.set(d.id, toTrade(d.id, d.data())));
+          snap.forEach((d) => {
+            const t = toTrade(d.id, d.data());
+            if (!t.old) tradesA.set(d.id, t);
+          });
           emit();
         },
         onErr,
@@ -452,7 +464,10 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         query(collection(db, 'trades'), where('b', '==', uid)),
         (snap) => {
           tradesB.clear();
-          snap.forEach((d) => tradesB.set(d.id, toTrade(d.id, d.data())));
+          snap.forEach((d) => {
+            const t = toTrade(d.id, d.data());
+            if (!t.old) tradesB.set(d.id, t);
+          });
           emit();
         },
         onErr,
@@ -461,7 +476,10 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         query(collection(db, 'listings'), where('sellerUid', '==', uid)),
         (snap) => {
           const list: Listing[] = [];
-          snap.forEach((d) => list.push(toListing(d.id, d.data())));
+          snap.forEach((d) => {
+            const l = toListing(d.id, d.data());
+            if (!l.old) list.push(l);
+          });
           cb.onMyListings(list.sort((x, y) => y.createdAt - x.createdAt));
         },
         onErr,
@@ -607,7 +625,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         snap.forEach((d) => {
           if (cleanOnlineItem(d.data().item) !== null) list.push(toListing(d.id, d.data()));
         });
-        return list.filter((l) => !listingExpired(l)).sort((x, y) => y.createdAt - x.createdAt);
+        return list.filter((l) => !l.old && !listingExpired(l)).sort((x, y) => y.createdAt - x.createdAt);
       } catch (e) {
         return fail(e);
       }
@@ -620,7 +638,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const mine = await getDocs(query(collection(db, 'listings'), where('sellerUid', '==', acc.uid)));
       let open = 0;
       mine.forEach((d) => {
-        if (d.data().status === 'open') open++;
+        if (d.data().status === 'open' && d.data().wipe === WIPE_GEN) open++;
       });
       if (open >= MAX_LISTINGS) throw new Error(`동시에 ${MAX_LISTINGS}개까지만 올릴 수 있다`);
       const ref = doc(collection(db, 'listings'));
@@ -632,6 +650,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
           const next: Profile = { ...p, stash: p.stash.filter((it) => it !== item) };
           writeProfile(tx, acc.uid, next);
           tx.set(ref, {
+            wipe: WIPE_GEN,
             sellerUid: acc.uid,
             sellerName: acc.name,
             item: plainItem(item),
@@ -658,6 +677,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
           const snap = await tx.get(ref);
           if (!snap.exists()) throw new Error('없는 매물이다');
           const l = toListing(id, snap.data());
+          if (l.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           if (l.status !== 'open') throw new Error('이미 팔렸거나 내려간 매물이다');
           if (l.sellerUid === acc.uid) throw new Error('내 매물은 살 수 없다 (내 물건 탭에서 취소)');
@@ -682,6 +702,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
           const snap = await tx.get(ref);
           if (!snap.exists()) throw new Error('없는 매물이다');
           const l = toListing(id, snap.data());
+          if (l.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           if (l.sellerUid !== acc.uid) throw new Error('내 매물이 아니다');
           if (l.status !== 'open') throw new Error('이미 팔렸다 (대금 받기)');
@@ -702,7 +723,8 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const todo: string[] = [];
       mine.forEach((d) => {
         const v = d.data();
-        if (v.status === 'sold' && v.collected !== true) todo.push(d.id);
+        // 초기화 이전 판매 대금은 받지 않는다
+        if (v.status === 'sold' && v.collected !== true && v.wipe === WIPE_GEN) todo.push(d.id);
       });
       if (todo.length === 0) return null;
       let profile: Profile | null = null;
@@ -713,6 +735,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
             const ref = doc(db, 'listings', id);
             const snap = await tx.get(ref);
             const l = toListing(id, snap.data() ?? {});
+            if (l.old) throw new Error(WIPED_MSG);
             const p = await readProfile(tx, acc.uid);
             if (l.status !== 'sold' || l.collected) return { p, net: 0 };
             const net = l.price - Math.floor((l.price * AUCTION_FEE_PCT) / 100);
@@ -769,6 +792,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
       const name = String(target.data().name ?? '?');
       try {
         await setDoc(doc(collection(db, 'trades')), {
+          wipe: WIPE_GEN,
           a: acc.uid,
           b: target.id,
           aName: acc.name,
@@ -806,6 +830,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         await runTransaction(db, async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const s = sideOf(t, acc.uid);
           if (t.status !== 'open') throw new Error('지금은 제안을 바꿀 수 없다');
           if (t[`${s}Escrowed`]) throw new Error('맡긴 물건을 먼저 내려 주세요');
@@ -824,6 +849,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           const s = sideOf(t, acc.uid);
           const o = other(s);
@@ -861,6 +887,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           const s = sideOf(t, acc.uid);
           if (t.status !== 'open') throw new Error('이미 확정된 거래다');
@@ -886,6 +913,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const p = await readProfile(tx, acc.uid);
           const s = sideOf(t, acc.uid);
           if (t.status !== 'pending' && t.status !== 'open') throw new Error('이미 확정되어 취소할 수 없다');
@@ -911,6 +939,7 @@ export async function initOnline(cb: OnlineCallbacks): Promise<OnlineApi> {
         return await profileTx(async (tx) => {
           const ref = doc(db, 'trades', id);
           const t = toTrade(id, (await tx.get(ref)).data() ?? {});
+          if (t.old) throw new Error(WIPED_MSG);
           const s = sideOf(t, acc.uid);
           const o = other(s);
           if (t.status === 'locked' && !t[`${s}Claimed`]) {
