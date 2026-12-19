@@ -343,6 +343,8 @@ src/
   net/guestCmd.ts    파티원 입력 검사 (방장이 큐에 넣기 전에)
   render/scrollbook.ts 마법사 스크롤북 휠·쿨타임 줄 (v0.95)
   render/statAlloc.ts 모험가 스탯 분배 창 (v0.98)
+  render/companions.ts 은신처 동료들 (v1.1)
+  dispatch.ts        대리 던전 파견 등급·결과 (v1.1)
   adventurer.ts      모험가 저장 (3칸·스탯 배분·해금 퍽/스킬·장비) (v0.96)
   sim/books.ts       모험가 퍽·스킬 서적 (드랍 가중치·읽기) (v0.96)
   ui/                HTML 입력 창 (prompt.ts, chatInput.ts)
@@ -370,6 +372,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v1.1 | **claude-012 (Claude, 은신처 동료들)**: 은신처 탭 6 「동료들」(`render/companions.ts`, 옛 직업 초상화 재사용) · 봉인된 서적 `sealedBook`(`sim/books.ts` 해독·합치기·교환) · 대리 던전 파견(`src/dispatch.ts`, `AdventurerSave.dispatch`) |
 | v1.0 | **claude-011 (Claude, 모험가 중심 전환)**: 직업 제거(로비 직업 목록·전환 탭 없음, 탭 이름 모험가) · 전체 초기화 `WIPE_GEN`(저장·골드 공방·경매·거래·결투 카드) · 모험가 만들기 이름+처음 무기(`ADV_FAMILY_CHOICES`, `advStarterKit`) · 모험가 파티·결투·보험 · `askChoice`(ui/prompt.ts) |
 | v0.98 | **claude-010 (Claude, 스탯 분배 창 · QA)**: 모험가 스탯 분배 전용 창(`render/statAlloc.ts`) · 홈 카드 알림 · 마법 비전 방벽 궤도 확대(`rangedDefense.ts orbitGeom` · `orbitScale`) · 튜토리얼 문구 갱신 |
 | v0.96 | **claude-008 (Claude, 모험가 모드 1단계)**: 직업 없는 모험가 3칸(`profile.adventurers`·`lastAdv`, `src/adventurer.ts`) · 전투 방식 = 든 무기 계열(`data.ts WEAPON_FAMILY`, `inventory.ts applyAdventurerStyle`, 스왑 시 `recomputeHero`) · 스탯 8 시작 + 레벨 포인트 자유 분배(최대 25) · 퍽/스킬 서적 아이템(`perkBook`·`skillBook`, `item.book`, `sim/books.ts`, 드랍 일반 2.5% · 나이트메어 4%) · 직업 탭 [직업 | 모험가] 전환(`drawAdvTab`) · 모험가는 파티·결투장·출정 보험 막음(다음 단계) |

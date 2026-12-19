@@ -14,7 +14,8 @@ import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { button, chip, drawLineBlock, fit, font, meter, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
 
-export type HideoutTab = 0 | 1 | 2 | 3 | 4 | 5;
+/** 6: 동료들 (v1.0 2-2, 옛 직업 다섯이 NPC로 머문다) */
+export type HideoutTab = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface ForgeEntry {
   source: 'equip' | 'stash';
@@ -35,6 +36,8 @@ export interface ForgeUiState {
 
 export interface HideoutInfo {
   hideout: HideoutState;
+  /** 동료들 탭 알림 (파견에서 돌아온 모험가 등) */
+  companionBadge?: number;
   gold: number;
   /** 창고·가방에 있는 재료 개수 (베이스 id → 개수) */
   mats: Record<string, number>;
@@ -92,6 +95,7 @@ interface HL {
   matPanel: Rect | null;
   forgeArea: Rect | null;
   alchemyArea: Rect | null;
+  companionArea: Rect | null;
   train: Rect;
   trainPrev: Rect;
   trainNext: Rect;
@@ -119,8 +123,9 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const leftW = stageW - pad * 3 - trainW;
   const tabH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34 * s;
   const tabGap = UI.compact ? 3 : 5 * s;
-  const tabW = (leftW - tabGap * 5) / 6;
-  const tabBtns: Rect[] = [0, 1, 2, 3, 4, 5].map((i) => ({ x: ox + pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
+  const tabN = 7;
+  const tabW = (leftW - tabGap * (tabN - 1)) / tabN;
+  const tabBtns: Rect[] = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ x: ox + pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
   const gridY = top + tabH + (UI.compact ? 6 : 8 * s);
   const gridH = availH - tabH - (UI.compact ? 6 : 8 * s);
 
@@ -133,6 +138,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const matPanel = tab === 3 ? { x: ox + pad, y: gridY, w: leftW, h: gridH } : null;
   const forgeArea = tab === 4 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
   const alchemyArea = tab === 5 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
+  const companionArea = tab === 6 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
 
   const bh = UI.compact ? 30 : 32 * s;
   const inner = UI.compact ? 7 : 10 * s;
@@ -156,7 +162,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const rg = UI.compact ? 5 : 7 * s;
   const rh = (train.h - headH - inner - rg * (TRAIN_PER_PAGE - 1)) / TRAIN_PER_PAGE;
   const rows = trainKeys.map((_, i) => ({ x: train.x + inner, y: train.y + headH + i * (rh + rg), w: train.w - inner * 2, h: rh }));
-  return { s, tabBtns, ids, cards, ups, harvest, matPanel, forgeArea, alchemyArea, train, trainPrev, trainNext, trainKeys, rows };
+  return { s, tabBtns, ids, cards, ups, harvest, matPanel, forgeArea, alchemyArea, companionArea, train, trainPrev, trainNext, trainKeys, rows };
 }
 
 interface ForgeSubLayout {
@@ -942,8 +948,11 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const ready2 = UTILITY_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
   const readyCraft = FORGE_CRAFT_RECIPES.filter((r) => canCraftForgeRecipe(r, info.gold, info.mats, info.hideout.anvil ?? 0)).length;
   const readyAlchemy = VOID_POUCH_RECIPES.filter((r) => canCraftVoidPouch(r, info.gold, info.mats, info.hideout.alchemy ?? 0)).length;
-  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '대장간', '연금술'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '대장간', '연금술'];
-  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 10.5 : 11.5, badges: [ready0, ready1, ready2, 0, readyCraft, readyAlchemy] });
+  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '대장간', '연금술', '동료들'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '대장간', '연금술', '동료들'];
+  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 10.5 : 11.5, badges: [ready0, ready1, ready2, 0, readyCraft, readyAlchemy, info.companionBadge ?? 0] });
+
+  // 동료들: 칸 안은 render/companions.ts가 그린다 (main에서)
+  if (H.companionArea !== null) return;
 
   if (H.forgeArea !== null) {
     drawForgePanel(ctx, H.forgeArea, info, s);
@@ -1116,6 +1125,7 @@ export function hitHideout(
   for (let i = 0; i < H.tabBtns.length; i++) {
     if (inRect(H.tabBtns[i], x, y)) return { kind: 'tab', tab: i as HideoutTab };
   }
+  if (H.companionArea !== null) return null;
   if (H.alchemyArea !== null) {
     const A = alchemyLayout(H.alchemyArea, H.s);
     for (let i = 0; i < VOID_POUCH_RECIPES.length; i++) {
@@ -1176,4 +1186,10 @@ export function hitHideout(
   for (let i = 0; i < H.ups.length; i++) if (inRect(H.ups[i], x, y)) return { kind: 'upgrade', id: H.ids[i] };
   for (let i = 0; i < H.rows.length; i++) if (inRect(H.rows[i], x, y)) return { kind: 'train', key: H.trainKeys[i] };
   return null;
+}
+
+/** 동료들 칸 영역 (그리기·판정 공유) */
+export function hideoutCompanionArea(w: number, h: number): { area: Rect; s: number } {
+  const H = hideoutLayout(w, h, 6, 0);
+  return { area: H.companionArea ?? { x: 0, y: 0, w, h }, s: H.s };
 }

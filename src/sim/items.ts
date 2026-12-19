@@ -10,7 +10,7 @@ import { isVoidPouch, isVoidPouchBase, voidPouchOf } from './voidPouch';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
-import { BOOK_BASE, bookLines, bookRarity, bookTargetAt, bookTitle, bookWeightTotal, isBookBase } from './books';
+import { bookLines, bookRarity, bookTargetAt, bookWeightTotal, isBookBase, SEALED_BOOK } from './books';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
@@ -234,8 +234,9 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   bossMalokPlate: eq('흑요석 용암 흉갑', '용암흉갑', 'chest', 'plate', 2, 3, 84, 17, PLATE),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   // 모험가 서적 (v0.96): 이름은 아이템마다 '퍽 서적: ○○'으로 붙는다
-  perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 직업 탭에서 읽으면 이 퍽이 영구히 열린다' },
-  skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 직업 탭에서 읽으면 이 스킬이 영구히 열린다' },
+  perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 모험가 탭에서 읽으면 이 퍽이 영구히 열린다' },
+  skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 모험가 탭에서 읽으면 이 스킬이 영구히 열린다' },
+  sealedBook: { ...valuable('봉인된 서적', '봉인서적', 1, 1, 40), desc: '내용을 알 수 없는 서적. 은신처 동료들의 해독가에게 맡기면 무엇이 열리는지 드러난다' },
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),
@@ -917,7 +918,7 @@ function lootRandom(state: LootCtx): number {
   return v;
 }
 
-function lootInt(state: LootCtx, lo: number, hi: number): number {
+export function lootInt(state: LootCtx, lo: number, hi: number): number {
   return lo + Math.floor(lootRandom(state) * (hi - lo + 1));
 }
 
@@ -1067,12 +1068,11 @@ export function makeArtifactItem(state: LootCtx, forcedId?: ArtifactId): Item {
 const BOOK_DROP_PER_MILLE: Record<Difficulty, number> = { normal: 25, nightmare: 40 };
 
 /** 서적 아이템 하나 (가중치 뽑기) */
+/** v1.0 2-2: 던전 서적은 봉인된 채로 나온다 (등급만 보인다 · 내용은 해독가가 정한다). 뽑기 가중치·난수 소비는 예전과 같다 */
 export function makeBookItem(state: LootCtx, roll: number): Item {
   const t = bookTargetAt(roll);
-  const it = makeItem(state, BOOK_BASE[t.kind], 'plain');
+  const it = makeItem(state, SEALED_BOOK, 'plain');
   it.rarity = bookRarity(t.level);
-  it.name = bookTitle(t.kind, t.id);
-  it.book = t.id;
   return it;
 }
 

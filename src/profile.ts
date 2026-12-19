@@ -8,7 +8,7 @@ import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
 import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
-import { bookOf, bookTitle, isBookBase } from './sim/books';
+import { bookOf, bookTitle, isReadableBookBase } from './sim/books';
 import { cleanAdventurers, emptyAdventurerSlots, fixLoadoutRules, type AdventurerSave, type AdventurerSlots } from './adventurer';
 import { ADV_SLOTS } from './sim/data';
 import { capGuestXpGain } from './guestPolicy';
@@ -165,7 +165,7 @@ export function cleanItem(v: unknown, depth = 0): Item | null {
     if (enh >= ENHANCE_MAX && isInfusionId(v.infusion)) it.infusion = v.infusion;
   }
   // 서적: 가리키는 퍽·스킬이 맞아야 하고, 이름은 대상에서 다시 만든다 (모르는 서적은 버린다)
-  if (isBookBase(effBaseId)) {
+  if (isReadableBookBase(effBaseId)) {
     const b = bookOf({ baseId: effBaseId, book: typeof v.book === 'string' ? v.book : undefined });
     if (b === null) return null;
     it.book = b.id;
