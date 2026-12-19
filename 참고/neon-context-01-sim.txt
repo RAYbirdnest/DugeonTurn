@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 02f2806 (v0.95). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 25개 · 12877줄
+# neon-context-01-sim.txt · 코드 기준 커밋 b854cf2 (v0.96). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 13135줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -177,6 +177,98 @@ export function equippedArtifacts(equipment: Partial<Record<EquipSlot, Item | nu
     if (def !== null && !out.includes(def.id)) out.push(def.id);
   }
   return out;
+}
+
+
+===== FILE: src/sim/books.ts (90줄) =====
+// 모험가 퍽·스킬 서적 (v0.96): 던전에서 나오고, 모험가가 로비에서 읽으면 그 퍽·스킬이 영구히 열린다.
+// 원래 해금 레벨이 높은 것일수록 드물게 나온다. 서적은 아이템이라 창고에 두거나 거래할 수 있다.
+import { CLASS_IDS, CLASS_SKILLS, classSkillLevel, FAMILY_NAME as WEAPON_FAMILY_LABEL, SKILLS, type SkillId } from './data';
+import { CLASS_PERKS, perkDef } from './perks';
+import type { Item, Rarity } from './types';
+
+export type BookKind = 'perk' | 'skill';
+
+/** 서적 아이템 베이스 id */
+export const BOOK_BASE: Readonly<Record<BookKind, string>> = { perk: 'perkBook', skill: 'skillBook' };
+
+export function isBookBase(baseId: string): boolean {
+  return baseId === BOOK_BASE.perk || baseId === BOOK_BASE.skill;
+}
+
+interface BookTarget {
+  kind: BookKind;
+  id: string;
+  /** 원래 해금 레벨 (높을수록 드물다) */
+  level: number;
+  weight: number;
+}
+
+function buildTargets(): BookTarget[] {
+  const out: BookTarget[] = [];
+  for (const c of CLASS_IDS) {
+    for (const p of CLASS_PERKS[c]) out.push({ kind: 'perk', id: p.id, level: p.level, weight: Math.max(1, 21 - p.level) });
+    CLASS_SKILLS[c].forEach((id, i) => {
+      const lv = classSkillLevel(c, i);
+      out.push({ kind: 'skill', id, level: lv, weight: Math.max(1, 21 - lv) });
+    });
+  }
+  return out;
+}
+
+let targets: BookTarget[] | null = null;
+function allTargets(): BookTarget[] {
+  if (targets === null) targets = buildTargets();
+  return targets;
+}
+
+/** 서적 뽑기 가중치 합 (0 ~ 합-1 사이 수로 bookTargetAt을 부른다) */
+export function bookWeightTotal(): number {
+  return allTargets().reduce((n, t) => n + t.weight, 0);
+}
+
+/** 가중치 뽑기 결과 roll(0 ~ 합-1)에 해당하는 서적 */
+export function bookTargetAt(roll: number): { kind: BookKind; id: string; level: number } {
+  let left = Math.max(0, Math.floor(roll));
+  const all = allTargets();
+  for (const t of all) {
+    if (left < t.weight) return t;
+    left -= t.weight;
+  }
+  return all[all.length - 1];
+}
+
+/** 서적 등급: 해금 레벨이 높을수록 높다 */
+export function bookRarity(level: number): Rarity {
+  return level <= 5 ? 'uncommon' : level <= 12 ? 'rare' : 'legendary';
+}
+
+/** 서적 이름 (아이템 이름으로 쓴다) */
+export function bookTitle(kind: BookKind, id: string): string {
+  if (kind === 'perk') return `퍽 서적: ${perkDef(id)?.name ?? id}`;
+  return `스킬 서적: ${SKILLS[id as SkillId]?.name ?? id}`;
+}
+
+/** 서적 아이템이 가리키는 퍽·스킬 (서적이 아니거나 모르는 대상이면 null) */
+/** 상세 창: 무엇이 열리는지 */
+export function bookLines(item: Pick<Item, 'baseId' | 'book'>, value: number): string[] | null {
+  const b = bookOf(item);
+  if (b === null) return null;
+  if (b.kind === 'perk') {
+    const p = perkDef(b.id);
+    return [`퍽 서적 · ${value}골드`, `${p?.name ?? b.id}: ${p?.desc ?? ''}`, '모험가가 로비 직업 탭(모험가)에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
+  }
+  const sid = b.id as SkillId;
+  const fam = CLASS_IDS.find((c) => CLASS_SKILLS[c].includes(sid));
+  const where = fam === 'mage' ? '마법 무기를 들었을 때 스크롤북 주문으로' : fam !== undefined ? `${WEAPON_FAMILY_LABEL[fam]} 계열 무기를 들었을 때` : '';
+  return [`스킬 서적 · ${value}골드`, `${SKILLS[sid].name}: ${where} 쓴다`, '모험가가 로비 직업 탭(모험가)에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
+}
+
+export function bookOf(item: Pick<Item, 'baseId' | 'book'>): { kind: BookKind; id: string } | null {
+  if (typeof item.book !== 'string') return null;
+  if (item.baseId === BOOK_BASE.perk) return perkDef(item.book) !== undefined ? { kind: 'perk', id: item.book } : null;
+  if (item.baseId === BOOK_BASE.skill) return Object.prototype.hasOwnProperty.call(SKILLS, item.book) ? { kind: 'skill', id: item.book } : null;
+  return null;
 }
 
 
@@ -1566,7 +1658,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2210줄) =====
+===== FILE: src/sim/combat.ts (2230줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1667,6 +1759,7 @@ import {
   CLASSES,
   DEBUFF_LABEL,
   DMG_COLOR,
+  FAMILY_NAME,
   GRADE_LABEL,
   POISON_MAX_STACKS,
   SKILL_IDS,
@@ -1677,6 +1770,7 @@ import {
   skillCoef,
   skillCoefParts,
   skillDmgType,
+  skillFamily,
   type CheckType,
   type ClassId,
   type DebuffKind,
@@ -1688,7 +1782,7 @@ import {
   type WeaponDef,
 } from './data';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
-import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow } from './inventory';
+import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow, recomputeHero } from './inventory';
 import { addTrainXp } from './camp';
 import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
@@ -1729,12 +1823,14 @@ export function effectiveCd(h: Hero, id: SkillId): number {
  */
 export function equippedClassSkill(h: Hero, which: 0 | 1): SkillId | undefined {
   const cs = h.classSkills ?? [];
+  // 모험가는 해금해서 낀 것만 (직업 기본 스킬을 공짜로 주지 않는다)
+  const adv = h.adv !== undefined;
   if (h.classId === 'mage') {
     if (which === 1) return undefined;
     const sel = h.spellSel ?? 0;
-    return cs[sel >= 0 && sel < cs.length ? sel : 0] ?? CLASSES.mage.classSkill;
+    return cs[sel >= 0 && sel < cs.length ? sel : 0] ?? (adv ? undefined : CLASSES.mage.classSkill);
   }
-  return which === 0 ? (cs[0] ?? CLASSES[h.classId].classSkill) : cs[1];
+  return which === 0 ? (cs[0] ?? (adv ? undefined : CLASSES[h.classId].classSkill)) : cs[1];
 }
 
 /** 마법사 스크롤북에서 주문을 고른다 (등록한 칸만) */
@@ -1871,6 +1967,11 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const d = enc.distance;
   const skill = (id: SkillId, cls: boolean): ActionInfo => {
     const s = SKILLS[id];
+    // 모험가: 직업 스킬은 그 계열 무기를 들었을 때만
+    if (cls && h.adv !== undefined) {
+      const fam = skillFamily(id);
+      if (fam !== null && fam !== h.classId) return { label: s.name, ok: false, note: `${FAMILY_NAME[fam]} 필요` };
+    }
     const outOfRange = d < s.minRange || d > s.maxRange;
     if (h.skillCds[id] > 0) {
       const price = cls ? (h.mods?.bloodPricePct ?? 0) : 0;
@@ -1882,14 +1983,16 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const parts = skillCoefParts(id);
     return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
   };
-  const cs0 = equippedClassSkill(h, 0) ?? CLASSES[h.classId].classSkill;
+  const cs0 = equippedClassSkill(h, 0);
   const cs1 = equippedClassSkill(h, 1);
+  const emptyNote = h.adv !== undefined ? (h.classId === 'mage' ? '스크롤북이 비었다' : '스킬 서적으로 해금') : '';
+  const classSkill1: ActionInfo = cs0 !== undefined ? skill(cs0, true) : { label: '빈 칸', ok: false, note: emptyNote };
   const classSkill2: ActionInfo =
     cs1 !== undefined
       ? skill(cs1, true)
       : h.classId === 'mage'
         ? { label: '스크롤북', ok: false, note: 'Q·E로 주문 고르기' }
-        : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+        : { label: '빈 칸', ok: false, note: h.adv !== undefined ? emptyNote : `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
   // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
@@ -1914,7 +2017,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const locked = (a: ActionInfo): ActionInfo => ({ label: a.label, ok: false, note: '활 장착 필요' });
     return {
       basic: locked(basic),
-      classSkill: locked(skill(cs0, true)),
+      classSkill: locked(classSkill1),
       classSkill2: locked(classSkill2),
       weaponSkill: locked(skill(w.skill, false)),
       approach,
@@ -1922,7 +2025,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       move,
     };
   }
-  return { basic, classSkill: skill(cs0, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
+  return { basic, classSkill: classSkill1, classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
 export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
@@ -2701,7 +2804,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
     case 'classSkill':
     case 'classSkill2':
     case 'weaponSkill': {
-      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? (equippedClassSkill(h, 0) ?? CLASSES[h.classId].classSkill) : equippedClassSkill(h, 1);
+      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? equippedClassSkill(h, 0) : equippedClassSkill(h, 1);
       if (id === undefined) return;
       if (h.skillCds[id] > 0) {
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
@@ -3369,7 +3472,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   const bootsOn = hasActiveArtifact(state, 'shadowStriderBoots');
   const bootsUsed = h.artCounters?.shadowStriderBoots ?? 0;
   const bootsBonus = bootsOn && bootsUsed < 2 ? 25 : 0;
-  if (rngPercent(state) < CLASSES[h.classId].evadePct + (h.gear.evadePct ?? 0) + bootsBonus) {
+  if (rngPercent(state) < (h.adv !== undefined ? 0 : CLASSES[h.classId].evadePct) + (h.gear.evadePct ?? 0) + bootsBonus) {
     log(state, 'monsterHit', `${def.name} 공격: 회피!`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
     if (bootsOn && bootsUsed < 2) {
       (h.artCounters ??= {}).shadowStriderBoots = bootsUsed + 1;
@@ -3607,6 +3710,15 @@ function forceSwap(state: GameState): void {
   const h = state.hero;
   h.weaponIdx = h.weaponIdx === 0 ? 1 : 0;
   h.swapCd = SWAP_CD_TICKS;
+  if (h.adv !== undefined) {
+    // 모험가: 무기 계열이 바뀌면 전투 방식도 바뀐다
+    const before = h.classId;
+    recomputeHero(state);
+    if (h.classId !== before) {
+      log(state, 'swap', `무기 교체: ${currentWeapon(h).name} · ${FAMILY_NAME[h.classId]} 전투 방식`);
+      return;
+    }
+  }
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
 }
 
@@ -3634,7 +3746,7 @@ export function useItem(state: GameState, item: ItemId): void {
   if (enc === null || !inCombat(state)) return;
   const users = ITEM_BASES[item].classes;
   const name = ITEM_BASES[item].name;
-  if (users !== null && !users.includes(h.classId)) {
+  if (users !== null && h.adv === undefined && !users.includes(h.classId)) {
     log(state, 'item', `${name}은(는) ${users.map((c) => CLASSES[c].name).join('·')}만 던질 수 있다`);
     return;
   }
@@ -4036,7 +4148,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1206줄) =====
+===== FILE: src/sim/data.ts (1269줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -4427,6 +4539,69 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
 };
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
+// ---- 모험가 (v0.96) ------------------------------------------------------------
+// 모험가는 직업이 없다. 들고 있는 무기의 계열이 전투 방식(방어·공격 기믹·직업 자원)을 정한다.
+// 영웅의 classId는 그 계열 직업으로 바뀌어(스왑·장착 때마다) 기존 직업별 전투 코드가 그대로 따라온다.
+
+/** 무기 계열 = 그 무기를 대표하는 직업의 전투 방식 (검·방패 전사 · 도끼 바바리안 · 단검 도적 · 활 레인저 · 마법 무기 마법사) */
+export const WEAPON_FAMILY: Record<WeaponId, ClassId> = {
+  longsword: 'warrior',
+  broadsword: 'warrior',
+  zweihander: 'warrior',
+  falchion: 'warrior',
+  roundShield: 'warrior',
+  kiteShield: 'warrior',
+  bossKingSword: 'warrior',
+  bossMalokBlade: 'warrior',
+  greataxe: 'barbarian',
+  handaxe: 'barbarian',
+  bossGolemAxe: 'barbarian',
+  dagger: 'rogue',
+  rapier: 'rogue',
+  stiletto: 'rogue',
+  shortsword: 'rogue',
+  bossVladDagger: 'rogue',
+  shortbow: 'ranger',
+  recurveBow: 'ranger',
+  longbow: 'ranger',
+  crossbow: 'ranger',
+  bossVladBow: 'ranger',
+  staff: 'mage',
+  grimoire: 'mage',
+  crystalStaff: 'mage',
+  arcaneWand: 'mage',
+  ancientTome: 'mage',
+  emberWand: 'mage',
+  frostWand: 'mage',
+  runicStaff: 'mage',
+  archmageStaff: 'mage',
+  bossVladTome: 'mage',
+  bossMalokStaff: 'mage',
+};
+
+/** 계열 이름 (화면용) */
+export const FAMILY_NAME: Record<ClassId, string> = { warrior: '검', barbarian: '도끼', rogue: '단검', ranger: '활', mage: '마법 무기' };
+
+/** 이 직업 스킬은 어느 계열 무기로 쓰나 (스킬이 들어 있는 직업) */
+export function skillFamily(id: SkillId): ClassId | null {
+  for (const c of CLASS_IDS) if (CLASS_SKILLS[c].includes(id)) return c;
+  return null;
+}
+
+/** 모험가 칸 수 */
+export const ADV_SLOTS = 3;
+/** 모험가 스탯 시작값 (직업 캐릭터는 합계 105, 모험가는 7×8=56에서 시작) */
+export const ADV_BASE_STAT = 8;
+/** 모험가 스탯 하나의 최대값 (배분 포함) */
+export const ADV_STAT_MAX = 25;
+/** 모험가가 그 레벨까지 받은 스탯 포인트 (레벨마다 2 + 5레벨마다 3, Lv20에 50) */
+export function advPoints(level: number): number {
+  const lv = Math.max(1, Math.floor(level));
+  return (lv - 1) * 2 + Math.floor(lv / 5) * 3;
+}
+/** 모험가 스킬 칸 수 (주문은 스크롤북에 따로) */
+export const ADV_SKILL_SLOTS = 2;
+
 /** 마법사 스크롤북 주문이 열리는 레벨 (CLASS_SKILLS.mage 순서) */
 export const MAGE_SPELL_LEVELS: readonly number[] = [1, 1, 3, 6, 9, 12, 15, 18];
 /** 마법사 스크롤북에 등록할 수 있는 주문 수 */
@@ -5838,11 +6013,11 @@ export function canCraftForgeRecipe(
 }
 
 
-===== FILE: src/sim/inventory.ts (1142줄) =====
+===== FILE: src/sim/inventory.ts (1172줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
-import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
+import { CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
@@ -5881,7 +6056,7 @@ export function hasEquippedBow(equipment: Record<EquipSlot, Item | null>): boole
 
 /** QA 10: 레인저가 활을 장착하지 않은 상태인지 (입장·전투 공격/스킬 차단 기준) */
 export function rangerMissingBow(state: GameState): boolean {
-  return state.hero.classId === 'ranger' && !hasEquippedBow(state.equipment);
+  return state.hero.classId === 'ranger' && state.hero.adv === undefined && !hasEquippedBow(state.equipment);
 }
 
 export function emptyEquipment(): Record<EquipSlot, Item | null> {
@@ -6277,7 +6452,8 @@ export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
 
 export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
   const b = itemBase(item);
-  if (b.classes !== null && !b.classes.includes(state.hero.classId)) return [];
+  // 모험가는 직업 제한 없이 무엇이든 낀다
+  if (b.classes !== null && state.hero.adv === undefined && !b.classes.includes(state.hero.classId)) return [];
   switch (b.slot) {
     case 'weapon':
       return item.baseId === 'roundShield' || item.baseId === 'kiteShield' ? ['sub'] : ['main', 'sub'];
@@ -6333,11 +6509,44 @@ export function emptyGear(): GearBonus {
   };
 }
 
+/** 장착한 주·보조 무기 (없으면 숏소드) */
+function equippedWeaponIds(state: GameState): [WeaponId, WeaponId] {
+  const main = state.equipment.main;
+  const sub = state.equipment.sub;
+  const mainId: WeaponId = main !== null && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
+  const subId: WeaponId = sub !== null && isWeaponId(sub.baseId) ? sub.baseId : mainId;
+  return [mainId, subId];
+}
+
+/**
+ * 모험가: 지금 들고 있는 무기 계열로 전투 방식(classId)과 쓸 스킬을 맞춘다.
+ * 마법 무기면 스크롤북 주문, 아니면 스킬 칸 (다른 계열 스킬은 버튼에 나오되 쓸 수 없다)
+ */
+function applyAdventurerStyle(state: GameState): void {
+  const h = state.hero;
+  const a = h.adv;
+  if (a === undefined) return;
+  h.weapons = equippedWeaponIds(state);
+  const style = WEAPON_FAMILY[h.weapons[h.weaponIdx]] ?? 'rogue';
+  if (h.classId !== style) {
+    const prev = h.classSkills?.[h.spellSel ?? 0];
+    h.classId = style;
+    h.classSkills = style === 'mage' ? [...a.spells] : [...a.skills];
+    h.spellSel = style === 'mage' && prev !== undefined ? Math.max(0, h.classSkills.indexOf(prev)) : 0;
+  } else {
+    // 같은 계열이어도 칸 구성이 바뀌었을 수 있다 (로비에서 바꿈)
+    const want = style === 'mage' ? a.spells : a.skills;
+    if (h.classSkills.length !== want.length || h.classSkills.some((id, i) => id !== want[i])) h.classSkills = [...want];
+  }
+  if ((h.spellSel ?? 0) >= h.classSkills.length) h.spellSel = 0;
+}
+
 export function recomputeHero(state: GameState): void {
   const h = state.hero;
-  const mods = perkMods(h.classId, h.perks ?? []);
+  applyAdventurerStyle(state);
+  const mods = perkMods(h.adv !== undefined ? null : h.classId, h.perks ?? []);
   h.mods = mods;
-  const base = CLASSES[h.classId].stats;
+  const base = h.adv?.base ?? CLASSES[h.classId].stats;
   const stats: Stats = {
     agi: base.agi + mods.agi,
     det: base.det + mods.det,
@@ -6515,11 +6724,7 @@ export function recomputeHero(state: GameState): void {
   const setLuck = g.activeSet === 'fortune' ? 120 : 0;
   g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0) + setLuck + (h.buffLuck ?? 0)));
   h.gear = g;
-  const main = state.equipment.main;
-  const sub = state.equipment.sub;
-  const mainId = main !== null && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
-  const subId = sub !== null && isWeaponId(sub.baseId) ? sub.baseId : mainId;
-  h.weapons = [mainId, subId];
+  h.weapons = equippedWeaponIds(state);
 }
 
 // ---- 컨테이너 ----------------------------------------------------------------
@@ -6649,7 +6854,7 @@ function canUnequipWeapon(state: GameState, slot: EquipSlot): boolean {
   if (slot === 'pouch') return false;
   if (slot !== 'main' && slot !== 'sub') return true;
   if (state.phase === 'lobby') return true;
-  return state.hero.classId === 'ranger' && !wouldLoseLastBow(state, slot);
+  return state.hero.classId === 'ranger' && state.hero.adv === undefined && !wouldLoseLastBow(state, slot);
 }
 
 // ---- 명령 ------------------------------------------------------------------
@@ -6982,7 +7187,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1293줄) =====
+===== FILE: src/sim/items.ts (1316줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -6995,6 +7200,7 @@ import { isVoidPouch, isVoidPouchBase, voidPouchOf } from './voidPouch';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
+import { BOOK_BASE, bookLines, bookRarity, bookTargetAt, bookTitle, bookWeightTotal, isBookBase } from './books';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
@@ -7217,6 +7423,9 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   bossMalokStaff: weapon('말로크의 업화 지팡이', '업화지팡이', 1, 4, 82, 22, ['mage']),
   bossMalokPlate: eq('흑요석 용암 흉갑', '용암흉갑', 'chest', 'plate', 2, 3, 84, 17, PLATE),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
+  // 모험가 서적 (v0.96): 이름은 아이템마다 '퍽 서적: ○○'으로 붙는다
+  perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 직업 탭에서 읽으면 이 퍽이 영구히 열린다' },
+  skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 직업 탭에서 읽으면 이 스킬이 영구히 열린다' },
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),
@@ -7348,6 +7557,7 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     ITEM_BASES[id].slot !== 'gold' &&
     !(id in ITEM_SET_BY_BASE) &&
     !isForgeCraftBase(id) &&
+    !isBookBase(id) &&
     isPlayableBase(ITEM_BASES[id]),
 );
 /** 전체 재료 종류 (기본 3종 + 몬스터 특색 8종 + 보스 전용 4종 = 15종) */
@@ -7804,7 +8014,7 @@ export function itemLines(item: Item): string[] {
     const [c, r] = BAG_DIMS[item.rarity];
     return [`가방 · 담는 양 ${c * r} · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 30)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (35 ~ 72칸)'];
   }
-  if (b.slot === 'valuable') return [`보물 · ${itemValue(item)}골드`, '팔면 골드가 된다 (상인에게 판다)'];
+  if (b.slot === 'valuable') return bookLines(item, itemValue(item)) ?? [`보물 · ${itemValue(item)}골드`, '팔면 골드가 된다 (상인에게 판다)'];
   const enh = enhanceLevelOf(item);
   const cat = forgeCategoryOfSlot(b.slot);
   const head = [SLOT_LABEL[b.slot]];
@@ -7881,6 +8091,7 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   if (it.rerollCount !== undefined && it.rerollCount > 0) copy.rerollCount = it.rerollCount;
   if (it.enhance !== undefined && it.enhance > 0) copy.enhance = it.enhance;
   if (it.infusion !== undefined) copy.infusion = it.infusion;
+  if (it.book !== undefined) copy.book = it.book;
   if (it.sealed !== undefined && it.sealed !== null && isVoidPouchBase(it.baseId) && !isVoidPouchBase(it.sealed.baseId)) {
     copy.sealed = cloneItem(state, it.sealed);
   }
@@ -8042,8 +8253,25 @@ export function makeArtifactItem(state: LootCtx, forcedId?: ArtifactId): Item {
   return item;
 }
 
+/** 무작위 드랍 한 번에 서적이 나올 확률 (천분율, 난이도별) */
+const BOOK_DROP_PER_MILLE: Record<Difficulty, number> = { normal: 25, nightmare: 40 };
+
+/** 서적 아이템 하나 (가중치 뽑기) */
+export function makeBookItem(state: LootCtx, roll: number): Item {
+  const t = bookTargetAt(roll);
+  const it = makeItem(state, BOOK_BASE[t.kind], 'plain');
+  it.rarity = bookRarity(t.level);
+  it.name = bookTitle(t.kind, t.id);
+  it.book = t.id;
+  return it;
+}
+
 /** pool: any 전부 · valuable 보물만 · equip 장비만 (유물은 나이트메어 보스·숨겨진 상자 전용 롤에서만 등장) */
 export function rollItem(state: LootCtx, floor: Rarity = 'plain', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
+  // 모험가 서적: 던전 드랍에서만 (difficulty가 없는 상점 등에서는 나오지 않는다)
+  if (pool !== 'equip' && state.difficulty !== undefined && lootInt(state, 0, 999) < BOOK_DROP_PER_MILLE[state.difficulty]) {
+    return makeBookItem(state, lootInt(state, 0, bookWeightTotal() - 1));
+  }
   const rarity = rollRarity(state, floor);
   if (rarity === 'artifact') {
     if (pool === 'valuable') return rollItemOf(state, VALUABLE_IDS, 'unique');
@@ -8794,7 +9022,7 @@ export function partyOver(state: GameState): boolean {
 }
 
 
-===== FILE: src/sim/perks.ts (294줄) =====
+===== FILE: src/sim/perks.ts (295줄) =====
 // 직업별 퍽 10개와 레벨. 퍽과 퍽 칸은 직업 레벨이 오르면서 열린다.
 // 퍽 효과는 PerkMods 숫자로만 표현하고, sim 곳곳(recomputeHero·전투·탈출·이벤트)에서 그 값을 읽는다.
 import { DEATH_XP_PCT, ESCAPE_XP_BONUS_PCT, MAX_LEVEL, PERK_LEVELS, PERK_SLOT_LEVELS, RUN_XP_SCALE_PCT } from './constants';
@@ -9039,11 +9267,12 @@ export function perkDef(id: string): PerkDef | undefined {
   return PERK_BY_ID.get(id);
 }
 
-export function perkMods(classId: ClassId, ids: readonly string[]): PerkMods {
+/** classId가 null이면 직업을 가리지 않는다 (모험가: 어느 직업 퍽이든 낄 수 있고, 계열 전용 효과는 그 계열 전투에서만 쓰인다) */
+export function perkMods(classId: ClassId | null, ids: readonly string[]): PerkMods {
   const m = emptyMods();
   for (const id of ids) {
     const p = PERK_BY_ID.get(id);
-    if (p === undefined || p.classId !== classId) continue;
+    if (p === undefined || (classId !== null && p.classId !== classId)) continue;
     for (const [k, v] of Object.entries(p.mods) as [keyof PerkMods, number][]) m[k] += v;
   }
   return m;
@@ -9989,7 +10218,7 @@ export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<s
 }
 
 
-===== FILE: src/sim/sim.ts (864줄) =====
+===== FILE: src/sim/sim.ts (878줄) =====
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
@@ -10024,7 +10253,7 @@ import { populateDungeon } from './populate';
 import { createRng } from './rng';
 import { chooseSite, openSiteHere, SITE_INFO, siteAt } from './sites';
 import { deriveStats } from './stats';
-import type { CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
+import type { AdvHero, CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
 import { manhattan, pct } from './util';
 import { isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
@@ -10044,6 +10273,8 @@ export interface GameOptions {
   classSkills?: readonly SkillId[];
   camp?: CampBonus;
   mapTable?: number;
+  /** 모험가로 들어갈 때 (classId는 무시되고 무기 계열로 정해진다) */
+  adventurer?: AdvHero;
 }
 
 export function cleanClassSkills(classId: ClassId, ids: readonly unknown[] | undefined): SkillId[] {
@@ -10171,7 +10402,12 @@ export function createGame(opts: GameOptions): GameState {
     mates: null,
   };
   state.hero.perks = [...(opts.perks ?? [])];
-  state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
+  if (opts.adventurer !== undefined) {
+    // 모험가: 스킬은 recomputeHero가 무기 계열에 맞춰 채운다
+    const a = opts.adventurer;
+    state.hero.adv = { slot: a.slot, name: a.name, base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
+    state.hero.classSkills = [];
+  } else state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
   state.hero.camp = { ...(opts.camp ?? emptyCamp()) };
   equipLoadout(state, opts.loadout ?? null);
   const stashItems = [...state.stashLeft, ...(opts.stash ?? []).map((it) => cloneItem(state, it))];
@@ -10210,8 +10446,12 @@ export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot
   }
 }
 
-export function grantStarterSupplies(state: GameState): { equipped: number; toBag: number; toStash: number } {
-  const cls = CLASSES[state.hero.classId];
+/** kit: 직업 기본 보급 대신 줄 것 (모험가) */
+export function grantStarterSupplies(
+  state: GameState,
+  kit?: { starter: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> },
+): { equipped: number; toBag: number; toStash: number } {
+  const cls = kit ?? CLASSES[state.hero.classId];
   const stash = state.containers.find((c) => c.kind === 'stash');
   let equipped = 0;
   let toBag = 0;
@@ -10235,7 +10475,7 @@ export function grantStarterSupplies(state: GameState): { equipped: number; toBa
     }
   }
   for (const id of Object.keys(cls.supplies) as ItemId[]) {
-    let left = cls.supplies[id] ?? 0;
+    let left = (cls.supplies as Readonly<Record<string, number>>)[id] ?? 0;
     while (left > 0) {
       const it = makeItem(state, id, 'common', Math.min(CONSUMABLE_STACK, left));
       left -= stackCount(it);
@@ -10289,8 +10529,8 @@ function interactHere(state: GameState): void {
   if (c.kind === 'chest' || c.items.length > 0) openContainerHere(state);
 }
 
-export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus }): GameState {
-  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp });
+export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus; adventurer?: AdvHero }): GameState {
+  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp, adventurer: opts.adventurer });
   state.phase = 'explore';
   state.containers = [];
   state.stashLeft = [];
@@ -10381,10 +10621,13 @@ export function createTraining(opts: {
   perks?: readonly string[];
   classSkills?: readonly SkillId[];
   camp?: CampBonus;
+  /** 모험가로 훈련할 때 */
+  adventurer?: AdvHero;
 }): GameState {
   const state = createDuel({
     seed: opts.seed,
     classId: opts.classId,
+    adventurer: opts.adventurer,
     loadout: opts.loadout,
     rival: trainingDummyDef(),
     perks: opts.perks,
@@ -11743,7 +11986,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (832줄) =====
+===== FILE: src/sim/types.ts (849줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -11954,6 +12197,8 @@ export interface Item {
   infusion?: InfusionId;
   /** 공허 주머니 안에 봉인된 아이템 1개 (중첩 불가) */
   sealed?: Item | null;
+  /** 퍽·스킬 서적이 가리키는 퍽 id 또는 스킬 id (모험가가 읽으면 열린다) */
+  book?: string;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */
@@ -12055,7 +12300,22 @@ export interface Extraction {
 /** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 1/2 · 무기 스킬 · 공통 다가가기/물러나기 (move는 하위 호환) */
 export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'approach' | 'retreatStep' | 'move';
 
+/** 모험가 영웅 정보 (직업 캐릭터면 Hero.adv가 없다) */
+export interface AdvHero {
+  /** 모험가 칸 번호 (0~2) */
+  slot: number;
+  name: string;
+  /** 기본 스탯 (8 + 배분한 포인트) */
+  base: Stats;
+  /** 스킬 칸 (주문이 아닌 직업 스킬, 최대 2) */
+  skills: SkillId[];
+  /** 스크롤북 주문 (마법 무기를 들었을 때, 최대 6) */
+  spells: SkillId[];
+}
+
 export interface Hero {
+  /** 모험가면 있다. 이때 classId는 직업이 아니라 지금 들고 있는 무기 계열의 전투 방식이다 */
+  adv?: AdvHero;
   x: number;
   y: number;
   classId: ClassId;
