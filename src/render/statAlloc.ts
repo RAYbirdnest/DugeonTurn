@@ -106,7 +106,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
   txt(ctx, '스탯 분배', P.x + pad, ty, (UI.compact ? 17 : 24) * s, T.goldHi, { bold: true, title: true, shadow: true });
   const subY = ty + (UI.compact ? 20 : 30 * s);
   const nextStr = v.next !== null ? ` · Lv ${v.next.level}에 +${v.next.gain}` : '';
-  txt(ctx, fit(ctx, `${v.name} Lv ${v.level}${nextStr}`, P.w * 0.45, 11 * s), P.x + pad, subY, 11 * s, T.textSub, { bold: true });
+  fitText(ctx, `${v.name} Lv ${v.level}${nextStr}`, P.x + pad, subY + 5.5 * s, P.w * 0.45, 11 * s, T.textSub, true);
   const pillW = UI.compact ? 150 : 210 * s;
   const pillH = UI.compact ? 30 : 40 * s;
   const px = P.x + P.w - pad - pillW;
@@ -150,7 +150,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
     const line2 = r.y + r.h * 0.7;
     // 이름 · 역할
     txt(ctx, STAT_NAMES[k], ix, line1, (UI.compact ? 14 : 16) * s, sel ? T.goldHi : T.text, { bold: true, title: true, baseline: 'middle' });
-    txt(ctx, fit(ctx, STAT_ROLE[k], nameW + valW - 6, 9.5 * s), ix, line2, 9.5 * s, T.textFaint, { baseline: 'middle' });
+    fitText(ctx, STAT_ROLE[k], ix, line2, nameW + valW - 6, 9.5 * s, T.textFaint, false);
     // 값
     const vx = ix + nameW;
     txt(ctx, String(after), vx, line1, (UI.compact ? 17 : 21) * s, d > 0 ? '#c8f5b0' : T.goldHi, { bold: true, baseline: 'middle' });
@@ -162,8 +162,8 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
     // 효과 (전 → 후)
     const effNow = statHeadline(k, now0);
     const effStr = d > 0 ? `${statHeadline(k, after)}` : effNow;
-    txt(ctx, fit(ctx, effStr, effW, 11 * s, true), effX, line1, 11 * s, d > 0 ? '#c8f5b0' : T.text, { bold: true, baseline: 'middle' });
-    if (d > 0 && !UI.compact) txt(ctx, fit(ctx, `지금: ${effNow}`, effW, 9.5 * s), effX, line1 + 13 * s, 9.5 * s, T.textFaint, { baseline: 'middle' });
+    fitText(ctx, effStr, effX, line1, effW, 11 * s, d > 0 ? '#c8f5b0' : T.text, true);
+    if (d > 0 && !UI.compact) fitText(ctx, `지금: ${effNow}`, effX, line1 + 13 * s, effW, 9.5 * s, T.textFaint, false);
     // 막대: 기본 8 · 배분 · 이번 몫 · 남은 칸 (25칸)
     const segs = ADV_STAT_MAX;
     const barY = line2 + (d > 0 && !UI.compact ? 3 * s : 0);
@@ -180,7 +180,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
       ctx.fillRect(bx + i * (cell + sg), barY - barH / 2, cell, barH);
     }
     const capLabel = `기본 ${ADV_BASE_STAT} + 배분 ${v.alloc[k] + d}${gear !== 0 ? ` · 장비 ${gear > 0 ? '+' : ''}${gear}` : ''} · 최대 ${ADV_STAT_MAX}`;
-    if (r.h >= (UI.compact ? 58 : 62 * s)) txt(ctx, fit(ctx, capLabel, bwid, 9 * s), bx, barY + barH / 2 + 2, 9 * s, T.textFaint, {});
+    if (r.h >= (UI.compact ? 58 : 62 * s)) fitText(ctx, capLabel, bx, barY + barH / 2 + 2 + 4.5 * s, bwid, 9 * s, T.textFaint, false);
     // 버튼
     const canMinus = d > 0;
     const canPlus = left > 0 && room(v, k) > 0;
@@ -188,7 +188,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
     button(ctx, R.plus, '+', { s, size: UI.compact ? 18 : 18, kind: canPlus ? 'ok' : 'normal', disabled: !canPlus });
   }
 
-  if (L.hintY !== null) txt(ctx, fit(ctx, '+를 눌러 포인트를 나누고 확정하세요. 한 스탯은 25까지라 모든 스탯을 올릴 수는 없다. 확정 전에는 되돌릴 수 있다.', P.w - pad * 2, 10.5 * s), P.x + pad, L.hintY, 10.5 * s, T.textSub, {});
+  if (L.hintY !== null) fitText(ctx, '+로 나누고 확정 · 한 스탯 최대 25 · 확정 전엔 되돌릴 수 있다', P.x + pad, L.hintY + 5 * s, P.w - pad * 2, 10.5 * s, T.textSub, false);
   button(ctx, L.close, used > 0 ? '취소' : '닫기', { s, size: 13 });
   button(ctx, L.reset, '되돌리기', { s, size: 13, disabled: used === 0 });
   button(ctx, L.ok, used > 0 ? `확정 (${used}포인트)` : '확정', { s, size: 14, kind: 'primary', disabled: used === 0 });
@@ -217,4 +217,37 @@ export function hitStatAlloc(w: number, h: number, x: number, y: number): StatAl
   if (inRect(L.reset, x, y)) return { kind: 'reset' };
   if (inRect(L.close, x, y)) return { kind: 'close' };
   return { kind: 'inside' };
+}
+
+/**
+ * 글자가 칸보다 길면 자르지 않고 먼저 글자를 줄이고(최소 72%),
+ * 그래도 넘치면 「 · 」에서 두 줄로 나눈다. y는 글자 가운데.
+ */
+function fitText(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, maxW: number, size: number, color: string, bold: boolean): void {
+  const w = maxW > 0 ? maxW : 1;
+  ctx.font = font(size, bold);
+  const full = ctx.measureText(str).width;
+  if (full <= w) {
+    txt(ctx, str, x, y, size, color, { bold, baseline: 'middle' });
+    return;
+  }
+  const min = size * 0.72;
+  const one = size * (w / full);
+  if (one >= min) {
+    txt(ctx, str, x, y, one, color, { bold, baseline: 'middle' });
+    return;
+  }
+  const parts = str.split(' · ');
+  if (parts.length >= 2) {
+    const cut = Math.ceil(parts.length / 2);
+    const a = parts.slice(0, cut).join(' · ');
+    const b = parts.slice(cut).join(' · ');
+    ctx.font = font(size, bold);
+    const lw = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
+    const sz = Math.max(min * 0.9, Math.min(size, size * (w / lw)));
+    txt(ctx, fit(ctx, a, w, sz, bold), x, y - sz * 0.55, sz, color, { bold, baseline: 'middle' });
+    txt(ctx, fit(ctx, b, w, sz, bold), x, y + sz * 0.55, sz, color, { bold, baseline: 'middle' });
+    return;
+  }
+  txt(ctx, fit(ctx, str, w, min, bold), x, y, min, color, { bold, baseline: 'middle' });
 }

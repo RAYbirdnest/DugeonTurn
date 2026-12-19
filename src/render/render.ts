@@ -1611,7 +1611,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     ? `잃은 것: 착용 장비 ${equipped.length}개 + 가방 ${bag.length}개 (가치 ${valueOf(bag) + valueOf(equipped)})${goldNote}`
     : `창고로: 가방 ${bag.length}개 (가치 ${valueOf(bag)})${goldNote} · 착용 장비 유지`;
   text(ctx, fit(ctx, head, maxW, 14, true, false, 16), w / 2, r.y + 76, 14, dead ? '#ffb6a2' : '#e8dcff', 'center', true, 16);
-  text(ctx, fit(ctx, `안전 주머니로 지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);
+  if (pocket.length > 0) text(ctx, fit(ctx, `지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);
   const hasVoidLine = vp.preserved.length > 0 || (!dead && vp.keptPouches > 0);
   if (hasVoidLine) {
     const vNames = vp.preserved.map((it) => itemTitle(it)).join(', ');

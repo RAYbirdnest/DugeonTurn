@@ -1,4 +1,4 @@
-// 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 결투 카드 · 신고.
+// 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 신고.
 // 무료 요금제라 서버 함수 없이 클라이언트가 쓰고, 보안 규칙(firestore.rules)이 남의 것을 고치지 못하게 막는다.
 // 도배 제한: 채팅·귓속말은 players/{uid}.chatAt을 같은 묶음 쓰기로 갱신하고, 규칙이 2초 안에 다시 쓰는 것을 거절한다.
 //
@@ -33,10 +33,6 @@ import {
   type Firestore,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import type { DuelCard } from '../duel';
-import { cleanLoadout, WIPE_GEN } from '../profile';
-import { PLAYABLE_CLASSES, type ClassId } from '../sim/data';
-import type { EquipSlot, Item } from '../sim/types';
 
 import { guestLink, hostLink } from './p2p';
 import { CHAT_MAX, ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type NetHandlers, type NetLink, type Party, type SocialState } from './socialTypes';
@@ -56,8 +52,6 @@ export interface SocialApi {
   removeFriend(id: string): Promise<void>;
   sendChat(ch: ChatChannel, text: string, to?: { uid: string; name: string }): Promise<void>;
   report(target: { uid: string; name: string }, text: string): Promise<void>;
-  publishDuel(card: Omit<DuelCard, 'uid' | 'at' | 'name'>): Promise<void>;
-  fetchDuelists(): Promise<DuelCard[]>;
   createParty(): Promise<void>;
   inviteParty(uid: string): Promise<void>;
   respondParty(id: string, accept: boolean): Promise<void>;
@@ -476,50 +470,6 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
         await setDoc(doc(collection(db, 'reports')), { by: u.uid, target: target.uid, targetName: target.name.slice(0, 24), text: text.slice(0, 200), at: serverTimestamp() });
       } catch (e) {
         fail(e);
-      }
-    },
-
-    async publishDuel(card) {
-      const u = user();
-      try {
-        await updateDoc(doc(db, 'players', u.uid), {
-          duel: { classId: card.classId, loadout: card.loadout, rating: card.rating, wins: card.wins, losses: card.losses, wipe: WIPE_GEN },
-          duelAt: serverTimestamp(),
-        });
-      } catch (e) {
-        fail(e);
-      }
-    },
-
-    async fetchDuelists() {
-      const u = user();
-      try {
-        const snap = await getDocs(query(collection(db, 'players'), orderBy('duelAt', 'desc'), limit(40)));
-        const out: DuelCard[] = [];
-        snap.forEach((d) => {
-          if (d.id === u.uid) return;
-          const x = d.data();
-          const duel = x.duel as Record<string, unknown> | undefined;
-          if (typeof duel !== 'object' || duel === null) return;
-          // 전체 초기화 이전 결투 카드는 상대로 나오지 않는다
-          if (duel.wipe !== WIPE_GEN) return;
-          const classId = PLAYABLE_CLASSES.includes(duel.classId as ClassId) ? (duel.classId as ClassId) : null;
-          if (classId === null) return;
-          const n = (v: unknown, f: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : f);
-          out.push({
-            uid: d.id,
-            name: str(x.name, 24, '?'),
-            classId,
-            loadout: cleanLoadout(duel.loadout) as Partial<Record<EquipSlot, Item>>,
-            rating: Math.min(5000, n(duel.rating, 1000)),
-            wins: n(duel.wins, 0),
-            losses: n(duel.losses, 0),
-            at: millis(x.duelAt),
-          });
-        });
-        return out;
-      } catch (e) {
-        return fail(e);
       }
     },
 

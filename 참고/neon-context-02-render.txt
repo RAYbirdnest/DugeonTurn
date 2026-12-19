@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 873c3c1 (v1.3.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27230줄
+# neon-context-02-render.txt · 코드 기준 커밋 11c83ee (v1.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27130줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -3998,10 +3998,10 @@ export function drawDefeatFx(ctx: CanvasRenderingContext2D, w: number, h: number
 }
 
 
-===== FILE: src/render/companions.ts (258줄) =====
-// 「동료들」 (v1.1, v1.1.1부터 상인 탭): 직업이 사라진 뒤 옛 직업 다섯이 모험가를 돕는다.
+===== FILE: src/render/companions.ts (256줄) =====
+// 「조력자」 (v1.1, v1.1.1부터 상인 탭): 서적 해독 · 서적 교환 · 스탯 재분배 · 대리 던전 · 훈련장을 맡는 NPC 다섯.
 // 마법사 해독가(봉인된 서적 해독·합치기) · 도적 교환상(서적 3권 → 새 서적) · 전사 교관(스탯 재분배)
-// · 레인저 정찰대장(대리 던전 파견) · 바바리안 투기장지기(훈련장·결투장 안내).
+// · 레인저 정찰대장(대리 던전 파견) · 바바리안 투기장지기(훈련장 안내).
 // 퍽·스킬을 직접 팔지는 않는다 (던전 서적으로만 연다).
 import type { ClassId, Difficulty } from '../sim/data';
 import type { BookRarity } from '../sim/books';
@@ -4018,7 +4018,7 @@ export const COMPANIONS: Record<CompanionId, { name: string; title: string; line
   rogue: { name: '렌', title: '서적 교환상', line: '이미 아는 책은 짐일 뿐이야. 같은 종류 세 권을 주면 아직 모르는 걸로 바꿔 주지.', cls: 'rogue' },
   warrior: { name: '브란', title: '교관', line: '몸은 다시 단련할 수 있다. 골드를 내면 나눈 스탯을 처음부터 다시 나누게 해 주마.', cls: 'warrior' },
   ranger: { name: '시엔', title: '정찰대장', line: '네가 가기 어려우면 모험가를 대신 보내라. 등급이 높을수록 좋은 걸 가져오고 덜 죽는다.', cls: 'ranger' },
-  barbarian: { name: '고룸', title: '투기장지기', line: '주먹이 근질거리면 허수아비부터 패라. 자신 있으면 결투장에서 다른 놈의 고스트와 붙어 봐.', cls: 'barbarian' },
+  barbarian: { name: '고룸', title: '투기장지기', line: '주먹이 근질거리면 허수아비부터 패라. 맞아 보면서 막는 법을 익히는 거다.', cls: 'barbarian' },
 };
 
 export interface DispatchSlotView {
@@ -4061,7 +4061,6 @@ export type CompanionHit =
   | { kind: 'dispatch'; diff: Difficulty }
   | { kind: 'claim'; slot: number }
   | { kind: 'training' }
-  | { kind: 'duel' }
   | null;
 
 interface Row {
@@ -4158,7 +4157,6 @@ function rowsFor(info: CompanionsInfo): Row[] {
     case 'barbarian':
       return [
         { label: '훈련장', sub: '허수아비와 연습한다 · 아이템·골드·기록은 바뀌지 않는다', btn: '들어가기', enabled: true, hit: { kind: 'training' } },
-        { label: '결투장', sub: '다른 모험가가 올린 고스트와 겨룬다 (소셜 탭)', btn: '결투장으로', enabled: true, hit: { kind: 'duel' } },
       ];
   }
 }
@@ -5031,7 +5029,7 @@ function drawBlessingTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info:
   txt(ctx, fit(ctx, statusLine, L.body.w, 12.5 * s, true, false, 15), L.body.x, L.body.y + 4, 12.5 * s, stCol, { bold: true, maxPx: 15 });
   txt(
     ctx,
-    fit(ctx, '※ 솔로·파티 던전 1판에만 적용되며 훈련장·결투장에서는 소모되지 않습니다', L.body.w, 10.5 * s, false, false, 13),
+    fit(ctx, '※ 솔로·파티 던전 1판에만 적용되며 훈련장에서는 소모되지 않습니다', L.body.w, 10.5 * s, false, false, 13),
     L.body.x,
     L.body.y + fontPx(12.5 * s, 15) + 8,
     10.5 * s,
@@ -5404,12 +5402,12 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
 }
 
 
-===== FILE: src/render/hideout.ts (1180줄) =====
+===== FILE: src/render/hideout.ts (1179줄) =====
 // 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료 | 대장간]), 오른쪽은 훈련 스킬 10종(2페이지).
 import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
 import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
-import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, INFUSION_IDS, INFUSIONS, infusionOf, type ForgeCraftRecipe, type InfusionId } from '../sim/forge';
+import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, INFUSION_IDS, INFUSIONS, infusionOf, type ForgeCraftRecipe, type InfusionId } from '../sim/forge';
 import { canCraftVoidPouch, VOID_POUCH_RECIPES, voidPouchOf, type VoidPouchId, type VoidPouchRecipe } from '../sim/voidPouch';
 import { EQUIP_SLOTS } from '../sim/inventory';
 import { isWeaponId, WEAPONS } from '../sim/data';
@@ -6008,7 +6006,6 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   const step = enhanceStepCost(base.slot, base.material, curEnh);
   const signedIn = info.signedIn !== false;
   const guestEnhLock = !signedIn && step !== null && step.nextLevel > GUEST_ENHANCE_MAX;
-  const chance = step !== null ? enhanceSuccessChance(step.nextLevel, anvilLv) : 100;
 
   txt(
     ctx,
@@ -6025,8 +6022,8 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
     txt(ctx, fit(ctx, `최고 정련 달성! 현재 효과: ${enhanceEffectText(fcat, curEnh)}`, rMaxW, 11.5 * s, true, false, 14), F.refineBox.x + rPad, ry, 11.5 * s, '#72f0a8', { bold: true, maxPx: 14 });
     button(ctx, F.refineBtn, '정련 완료 (+3)', { s, kind: 'ok', disabled: true, size: 11.5 });
   } else {
-    const effLine = `${enhanceEffectText(fcat, curEnh)} → ${enhanceEffectText(fcat, step.nextLevel)} · 성공률 ${chance}%${chance < 100 ? ' (실패 시 파괴 없음)' : ''}`;
-    txt(ctx, fit(ctx, effLine, rMaxW, (UI.compact ? 10.5 : 11.5) * s, true, false, 13.5), F.refineBox.x + rPad, ry, (UI.compact ? 10.5 : 11.5) * s, chance < 100 ? '#ffd88a' : T.text, { bold: true, maxPx: 13.5 });
+    const effLine = `${enhanceEffectText(fcat, curEnh)} → ${enhanceEffectText(fcat, step.nextLevel)}`;
+    txt(ctx, fit(ctx, effLine, rMaxW, (UI.compact ? 10.5 : 11.5) * s, true, false, 13.5), F.refineBox.x + rPad, ry, (UI.compact ? 10.5 : 11.5) * s, T.text, { bold: true, maxPx: 13.5 });
     ry += fontPx((UI.compact ? 10.5 : 11.5) * s, 13.5) + 4 * s;
 
     const costParts: { t: string; ok: boolean }[] = [{ t: `${step.gold}G`, ok: info.gold >= step.gold }];
@@ -6680,7 +6677,7 @@ export function getInfernoImageDim(key: InfernoAssetKey): HTMLCanvasElement | nu
 }
 
 
-===== FILE: src/render/inventory.ts (2038줄) =====
+===== FILE: src/render/inventory.ts (2039줄) =====
 // 인벤토리·루팅 화면. 왼쪽: 컨테이너(상자·시체·더미·창고), 가운데: 가방 6×5 + 안전 주머니 3칸, 오른쪽: 장비 11칸.
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
@@ -6931,12 +6928,13 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip',
   const s = Math.max(1, Math.min(1.25, cell / 46));
   const showBag = view === 'bag';
   const bag = showBag ? { x: rx, y: gridY, w: cell * bc, h: cell * br } : OFF;
-  const pocket = !showBag ? OFF : below ? { x: rx, y: gridY + cell * br + 26, w: cell * POCKET_COLS, h: cell * POCKET_ROWS } : { x: rx + cell * bc + gap, y: gridY, w: cell * POCKET_COLS, h: cell * POCKET_ROWS };
+  // v1.4: 안전 주머니는 없어졌다 (공허 주머니가 대신한다). 그 자리는 요약 칸이 쓴다
+  const pocket = OFF;
   const summary = !showBag
     ? null
     : below
-      ? { x: pocket.x + pocket.w + 14, y: pocket.y - 18, w: rw - pocket.w - 14, h: pocket.h + 18 }
-      : { x: pocket.x, y: pocket.y + pocket.h + 10, w: pocket.w, h: availH - pocket.h - 10 };
+      ? { x: rx, y: gridY + cell * br + 8, w: rw, h: Math.max(cell * POCKET_ROWS, availH - cell * br - 8) }
+      : { x: rx + cell * bc + gap, y: gridY, w: cell * POCKET_COLS, h: availH };
   // 장비: 3열 × 4줄 + 오른쪽 능력치
   const equip = {} as Record<EquipSlot, Rect>;
   const statsW = Math.max(150, Math.round(rw * 0.28));
@@ -7021,7 +7019,7 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
   const detailTop = h - pad - 150 * s;
   const cell = Math.min(46 * s, (stageR - pad - midX - pad * 1.5 - 220 * s) / bc, (detailTop - (cy + 22 * s) - 34 * s - 8 * s) / (br + POCKET_ROWS));
   const bag = { x: midX, y: cy + 22 * s, w: cell * bc, h: cell * br };
-  const pocket = { x: midX, y: bag.y + bag.h + 34 * s, w: cell * POCKET_COLS, h: cell * POCKET_ROWS };
+  const pocket = OFF;
   const rightX = bag.x + bag.w + pad * 1.5;
   const rightW = Math.max(220 * s, stageR - pad - rightX);
   const detail = { x: midX, y: h - pad - 148 * s, w: stageR - pad - midX, h: 148 * s };
@@ -7545,8 +7543,8 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
     const sel = ui.sel !== null && ui.sel.where === 'bag' && ui.sel.itemId === e.item.id;
     drawItemTile(ctx, entryRect(L.bag, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1, e.rot);
   }
-  // 안전 주머니 (보랏빛 테두리: 죽어도 남는 칸)
-  gridLabel(
+  // 안전 주머니는 v1.4에 없어졌다 (예전 저장본 내용물은 창고로)
+  if (L.pocket.w > 0) gridLabel(
     ctx,
     L.pocket.x,
     L.pocket.y - (L.compact ? 20 : 24 * s),
@@ -7555,7 +7553,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
     L.compact ? 1 : s,
     T.arcane,
   );
-  drawGrid(ctx, L.pocket, POCKET_COLS, POCKET_ROWS, L.cell, 'rgba(185,160,255,0.65)');
+  if (L.pocket.w > 0) drawGrid(ctx, L.pocket, POCKET_COLS, POCKET_ROWS, L.cell, 'rgba(185,160,255,0.65)');
   for (const e of state.pocket) {
     const sel = ui.sel !== null && ui.sel.where === 'pocket' && ui.sel.itemId === e.item.id;
     drawItemTile(ctx, entryRect(L.pocket, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1, e.rot);
@@ -9444,7 +9442,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3034줄) =====
+===== FILE: src/render/lobby.ts (3033줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -9933,7 +9931,6 @@ export interface HomeInfo {
   stashCount: number;
   runs: number;
   escapes: number;
-  duelRating: number;
   signedIn: boolean;
   onlineFriends: number;
   badges: Partial<Record<LobbyTab | 'party', number>>;
@@ -10220,7 +10217,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
     left: [
       {
         key: 'class',
-        title: info.charName !== undefined ? ((info.badges.class ?? 0) > 0 ? '스탯 분배 · 퍽 · 스킬' : '모험가 · 퍽 · 스킬') : '직업·퍽·스킬',
+        title: '모험가',
         sub: !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
           ? `${info.charName ?? cls.name} Lv ${info.level.level} (게스트 상한)`
           : `${info.charName ?? cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
@@ -10239,7 +10236,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
     right: [
       { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `◆ ${info.workshopNote}` : '구매·의뢰 · 공방 서비스', icon: 'coin' },
       { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
-      { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
+      { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명` : '로그인 필요', icon: 'bubble' },
     ],
   };
 }
@@ -10437,7 +10434,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   const s2H = fontPx(11.5 * s, statMax) + 5 * s;
   if (y + s2H <= limitY) {
-    txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판 · 결투 ${info.duelRating}점`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, T.textSub, { align: 'center', bold: true, maxPx: statMax });
+    txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, T.textSub, { align: 'center', bold: true, maxPx: statMax });
     y += s2H;
   }
   if (info.workshopActive === true && info.workshopNote !== undefined && y + s2H <= limitY) {
@@ -11091,7 +11088,7 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
       if (ly + lh <= by + bh + 2) txt(ctx, fit(ctx, `· ${ln}`, bwd - 20 * s, 11.5 * s, true, false, lineMax), bx + 10 * s, ly, 11.5 * s, T.text, { bold: true, maxPx: lineMax });
     });
   }
-  const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`;
+  const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 탈출 ${info.escapes}/${info.runs}판`;
   if (!UI.compact) txt(ctx, summary, C.detail.x + C.detail.w - 12 * s, C.detail.y + C.detail.h + 2 * s, 10.5 * s, T.textFaint, { align: 'right' });
 }
 
@@ -12383,7 +12380,7 @@ type GalleryEntry = { kind: 'merchant'; id: MerchantTabId } | { kind: 'companion
 
 const GALLERY: readonly { title: string; entries: readonly GalleryEntry[] }[] = [
   { title: '상인 · 장인', entries: MERCHANT_TAB_IDS.map((id) => ({ kind: 'merchant' as const, id })) },
-  { title: '동료들 · 옛 직업 다섯 (서적 · 스탯 · 파견 · 훈련)', entries: COMPANION_IDS.map((id) => ({ kind: 'companion' as const, id })) },
+  { title: '조력자 (서적 · 스탯 · 파견 · 훈련)', entries: COMPANION_IDS.map((id) => ({ kind: 'companion' as const, id })) },
 ];
 
 function galleryLayout(w: number, h: number): { s: number; heads: { title: string; r: Rect }[]; cards: { e: GalleryEntry; r: Rect }[] } {
@@ -20724,7 +20721,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     ? `잃은 것: 착용 장비 ${equipped.length}개 + 가방 ${bag.length}개 (가치 ${valueOf(bag) + valueOf(equipped)})${goldNote}`
     : `창고로: 가방 ${bag.length}개 (가치 ${valueOf(bag)})${goldNote} · 착용 장비 유지`;
   text(ctx, fit(ctx, head, maxW, 14, true, false, 16), w / 2, r.y + 76, 14, dead ? '#ffb6a2' : '#e8dcff', 'center', true, 16);
-  text(ctx, fit(ctx, `안전 주머니로 지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);
+  if (pocket.length > 0) text(ctx, fit(ctx, `지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);
   const hasVoidLine = vp.preserved.length > 0 || (!dead && vp.keptPouches > 0);
   if (hasVoidLine) {
     const vNames = vp.preserved.map((it) => itemTitle(it)).join(', ');
@@ -22474,30 +22471,24 @@ function drawSlashCutFx(ctx: CanvasRenderingContext2D, now: number): void {
 }
 
 
-===== FILE: src/render/social.ts (863줄) =====
-// 로비 소셜 탭: [친구 | 채팅 | 결투장 | 파티]. Google 로그인이 필요하다.
-// 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·결투·파티 초대 바로 가기
+===== FILE: src/render/social.ts (733줄) =====
+// 로비 소셜 탭: [친구 | 채팅 | 파티]. Google 로그인이 필요하다.
+// 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·파티 초대 바로 가기
 // 채팅: 전체 · 파티 · 귓속말. 이름을 누르면 귓속말·친구 추가·차단·신고. 글은 아래 입력칸(HTML)에 쓴다
-// 결투장: 상대 장비로 만든 고스트와 싸운다 (아이템 손실 없음, 점수만)
 // 파티: 최대 PARTY_MAX명 · 초대 · 준비. 방장이 입장하면 준비한 파티원이 함께 들어간다
-import type { CardStats, DuelCard } from '../duel';
 import type { Account } from '../online/online';
 import { ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type Party, type SocialState } from '../online/socialTypes';
-import type { DuelRecord } from '../profile';
-import { CLASSES, type ClassId } from '../sim/data';
+import type { ClassId } from '../sim/data';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { drawFaceFrame, drawHeroFace } from './portrait';
-import { badge, button, chip, divider, dot, fit, font, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
+import { badge, button, chip, dot, fit, font, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
 import { drawBusy, drawSignInCard, type OnlineStatus } from './trade';
 
-export type SocialView = 'friends' | 'chat' | 'duel' | 'party';
-export const SOCIAL_VIEWS: readonly SocialView[] = ['friends', 'chat', 'duel', 'party'];
-const VIEW_LABEL: Record<SocialView, string> = { friends: '친구', chat: '채팅', duel: '결투장', party: '파티' };
+export type SocialView = 'friends' | 'chat' | 'party';
+export const SOCIAL_VIEWS: readonly SocialView[] = ['friends', 'chat', 'party'];
+const VIEW_LABEL: Record<SocialView, string> = { friends: '친구', chat: '채팅', party: '파티' };
 
-export type DuelFilter = 'near' | 'friends' | 'all';
-const DUEL_FILTERS: readonly DuelFilter[] = ['near', 'friends', 'all'];
-const DUEL_FILTER_LABEL: Record<DuelFilter, string> = { near: '비슷한 점수', friends: '친구', all: '전체' };
 
 export interface SocialUi {
   view: SocialView;
@@ -22510,9 +22501,6 @@ export interface SocialUi {
   scroll: number;
   /** 채팅에서 누른 글 (이름 메뉴) */
   msgSel: string | null;
-  duelists: DuelCard[];
-  duelFilter: DuelFilter;
-  duelLoadedAt: number;
   /** 파티: 친구 초대 고르는 중 */
   invitePick: boolean;
   busy: boolean;
@@ -22521,7 +22509,7 @@ export interface SocialUi {
 }
 
 export function createSocialUi(): SocialUi {
-  return { view: 'friends', sel: null, page: 0, chatCh: 'all', dmTo: null, scroll: 0, msgSel: null, duelists: [], duelFilter: 'near', duelLoadedAt: 0, invitePick: false, busy: false, msgRects: [] };
+  return { view: 'friends', sel: null, page: 0, chatCh: 'all', dmTo: null, scroll: 0, msgSel: null, invitePick: false, busy: false, msgRects: [] };
 }
 
 export interface SocialInfo {
@@ -22531,11 +22519,7 @@ export interface SocialInfo {
   blocked: ReadonlySet<string>;
   /** 귓속말을 마지막으로 읽은 시각 */
   dmSeen: number;
-  duel: DuelRecord;
   myClass: ClassId;
-  myStats: CardStats;
-  /** 결투 카드를 올린 적이 있는지 (이번 접속에서) */
-  published: boolean;
   now: number;
 }
 
@@ -22549,7 +22533,6 @@ export function socialBadges(info: Pick<SocialInfo, 'social' | 'dmSeen' | 'block
   return {
     friends: info.social.friends.filter((f) => f.status === 'pending' && f.incoming).length,
     chat: unreadDms(info),
-    duel: 0,
     party: info.social.invites.length,
   };
 }
@@ -22634,7 +22617,6 @@ export function drawSocialTab(ctx: CanvasRenderingContext2D, w: number, h: numbe
   ui.msgRects = [];
   if (ui.view === 'friends') drawFriends(ctx, S, ui, info);
   else if (ui.view === 'chat') drawChat(ctx, S, ui, info);
-  else if (ui.view === 'duel') drawDuel(ctx, S, ui, info);
   else drawParty(ctx, S, ui, info);
   if (ui.busy) drawBusy(ctx, S.body, info.now);
 }
@@ -22676,7 +22658,7 @@ function drawMe(ctx: CanvasRenderingContext2D, r: Rect, info: SocialInfo, s: num
     y += fontPx(9.5 * s, hintMax) + 6 * s;
   }
   const online = info.social.friends.filter((f) => f.status === 'accepted' && f.online).length;
-  const statLine = `접속 친구 ${online}명 · 결투 ${info.duel.rating}점`;
+  const statLine = `접속 친구 ${online}명`;
   if (y + fontPx(10.5 * s, subMax) <= maxBot) {
     txt(ctx, fit(ctx, statLine, maxW, 10.5 * s, true, false, subMax), r.x + padX, y, 10.5 * s, T.textSub, { bold: true, maxPx: subMax });
     y += fontPx(10.5 * s, subMax) + 4 * s;
@@ -22744,13 +22726,12 @@ function friendActions(f: Friend | null): { label: string; kind: 'primary' | 'no
   return [
     { label: '귓속말', kind: 'primary', act: 'whisper' },
     { label: '거래 신청', kind: 'normal', act: 'trade' },
-    { label: '결투', kind: 'normal', act: 'duel' },
     { label: '파티 초대', kind: 'normal', act: 'invite' },
     { label: '친구 끊기', kind: 'danger', act: 'remove' },
   ];
 }
 
-export type FriendAct = 'accept' | 'decline' | 'remove' | 'whisper' | 'trade' | 'duel' | 'invite';
+export type FriendAct = 'accept' | 'decline' | 'remove' | 'whisper' | 'trade' | 'invite';
 
 function drawFriends(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: SocialInfo): void {
   const s = S.s;
@@ -22796,7 +22777,7 @@ function drawFriends(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: S
   const sel = all.find((f) => f.id === ui.sel) ?? null;
   const acts = friendActions(sel);
   if (acts.length === 0) {
-    txt(ctx, '친구를 누르면 귓속말·거래·결투·파티 초대를 할 수 있다', F.actions[0].x + 4, F.actions[0].y + F.actions[0].h / 2, 12 * s, T.textDim, { baseline: 'middle' });
+    txt(ctx, '친구를 누르면 귓속말·거래·파티 초대를 할 수 있다', F.actions[0].x + 4, F.actions[0].y + F.actions[0].h / 2, 12 * s, T.textDim, { baseline: 'middle' });
   }
   acts.forEach((a, i) => {
     const disabled = (a.act === 'invite' && (info.social.party === null ? false : info.social.party.leader !== info.account?.uid)) || (a.act === 'trade' && sel !== null && sel.code === '');
@@ -22816,11 +22797,6 @@ export type SocialHit =
   | { kind: 'msgAct'; act: 'whisper' | 'friend' | 'block' | 'report' | 'close'; msg: ChatMsg }
   | { kind: 'clearDm' }
   | { kind: 'send' }
-  | { kind: 'publish' }
-  | { kind: 'duelFilter'; f: DuelFilter }
-  | { kind: 'duelRefresh' }
-  | { kind: 'selDuelist'; uid: string }
-  | { kind: 'challenge'; card: DuelCard }
   | { kind: 'createParty' }
   | { kind: 'partyInvite'; id: string; accept: boolean }
   | { kind: 'ready' }
@@ -23019,114 +22995,6 @@ function hitChat(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): S
   if (inRect(C.send, x, y)) return { kind: 'send' };
   if (ui.chatCh === 'dm' && ui.dmTo !== null && inRect(C.target, x, y)) return { kind: 'clearDm' };
   for (const { id, r } of ui.msgRects) if (inRect(r, x, y)) return { kind: 'msg', id };
-  return null;
-}
-
-// ---- 결투장 -----------------------------------------------------------------
-
-interface DL {
-  card: Rect;
-  publish: Rect;
-  list: Rect;
-  filters: Rect[];
-  refresh: Rect;
-  rowH: number;
-  rows: number;
-  challenge: Rect;
-}
-
-function duelLayout(S: SL): DL {
-  const s = S.s;
-  const b = S.body;
-  const cw = UI.compact ? Math.max(220, Math.min(280, b.w * 0.36)) : 300 * s;
-  const card = { x: b.x, y: b.y, w: cw, h: b.h };
-  const publish = { x: card.x + 10, y: card.y + card.h - 10 - S.bh, w: card.w - 20, h: S.bh };
-  const lx = b.x + cw + S.pad;
-  const lw = b.w - cw - S.pad;
-  const fw = UI.compact ? 92 : 104 * s;
-  const filters = [0, 1, 2].map((i) => ({ x: lx + i * (fw + 6), y: b.y, w: fw, h: S.bh }));
-  const rw = UI.compact ? 84 : 100 * s;
-  const refresh = { x: lx + lw - rw, y: b.y, w: rw, h: S.bh };
-  const chH = S.bh + 12;
-  const list = { x: lx, y: b.y + S.bh + 8, w: lw, h: b.h - S.bh - 8 - chH - 6 };
-  const rowH = UI.compact ? 50 : 48 * s;
-  const rows = Math.max(1, Math.floor((list.h - 10) / rowH));
-  const challenge = { x: lx + lw - (UI.compact ? 200 : 240 * s), y: b.y + b.h - chH + 6, w: UI.compact ? 200 : 240 * s, h: S.bh };
-  return { card, publish, list, filters, refresh, rowH, rows, challenge };
-}
-
-function duelRow(D: DL, i: number): Rect {
-  return { x: D.list.x + 6, y: D.list.y + 6 + i * D.rowH, w: D.list.w - 12, h: D.rowH - 5 };
-}
-
-export function filteredDuelists(ui: SocialUi, info: Pick<SocialInfo, 'social' | 'duel'>): DuelCard[] {
-  const friends = new Set(info.social.friends.filter((f) => f.status === 'accepted').map((f) => f.uid));
-  const list = ui.duelists.filter((c) => (ui.duelFilter === 'friends' ? friends.has(c.uid) : true));
-  if (ui.duelFilter === 'near') return [...list].sort((a, b) => Math.abs(a.rating - info.duel.rating) - Math.abs(b.rating - info.duel.rating));
-  return [...list].sort((a, b) => b.rating - a.rating);
-}
-
-function drawDuel(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: SocialInfo): void {
-  const s = S.s;
-  const D = duelLayout(S);
-  // 내 카드
-  const cls = CLASSES[info.myClass];
-  const cy = panel(ctx, D.card, { title: '내 결투 카드', s, accent: cls.color });
-  const fs = UI.compact ? 52 : 70 * s;
-  const face = { x: D.card.x + 12, y: cy + 6, w: fs, h: fs };
-  drawFaceFrame(ctx, face, 1, 1, info.now);
-  drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.myClass });
-  const tx = face.x + fs + 12;
-  txt(ctx, cls.name, tx, face.y + 2, 16 * s, cls.color, { bold: true, title: true });
-  txt(ctx, `${info.duel.rating}`, tx, face.y + 24 * s, 24 * s, T.goldHi, { bold: true, title: true, shadow: true });
-  txt(ctx, '점', tx + measure(ctx, `${info.duel.rating}`, 24 * s, true) + 4, face.y + 33 * s, 12 * s, T.textDim);
-  let y = face.y + fs + 12;
-  txt(ctx, `전적 ${info.duel.wins}승 ${info.duel.losses}패`, D.card.x + 14, y, 13 * s, T.text, { bold: true });
-  y += 22 * s;
-  divider(ctx, D.card.x + 12, y, D.card.w - 24);
-  y += 10 * s;
-  const st = info.myStats;
-  for (const ln of [`체력 ${st.hp}`, `받는 피해 -${st.armorPct}%`, `장비 코스트 ${st.equipCost}`, `무기 ${st.weapon}`]) {
-    if (y + 16 * s > D.publish.y - 30 * s) break;
-    txt(ctx, ln, D.card.x + 14, y, 12 * s, T.textSub);
-    y += 18 * s;
-  }
-  txt(ctx, fit(ctx, '지금 모험가의 장비로 카드를 올린다', D.card.w - 24, 11 * s), D.card.x + 14, D.publish.y - 22 * s, 11 * s, T.textFaint);
-  button(ctx, D.publish, info.published ? '카드 다시 올리기' : '결투 카드 올리기', { s, kind: info.published ? 'normal' : 'primary' });
-  // 상대 목록
-  DUEL_FILTERS.forEach((f, i) => chip(ctx, D.filters[i], DUEL_FILTER_LABEL[f], ui.duelFilter === f, { s }));
-  button(ctx, D.refresh, '새로고침', { s, kind: 'ghost' });
-  panel(ctx, D.list, { tone: 'inset' });
-  const list = filteredDuelists(ui, info);
-  if (list.length === 0) {
-    const empty = ui.duelLoadedAt === 0 ? '새로고침을 눌러 상대를 불러오세요' : ui.duelFilter === 'friends' ? '결투 카드를 올린 친구가 없다' : '아직 결투 카드를 올린 사람이 없다';
-    txt(ctx, empty, D.list.x + D.list.w / 2, D.list.y + 30 * s, 13 * s, T.textFaint, { align: 'center' });
-  }
-  list.slice(0, D.rows).forEach((c, i) => {
-    const r = duelRow(D, i);
-    const sel = ui.sel === c.uid;
-    const ccls = CLASSES[c.classId];
-    rowPlate(ctx, r, { selected: sel, accent: ccls.color });
-    txt(ctx, fit(ctx, c.name, r.w * 0.32, 14 * s, true), r.x + 14, r.y + 7 * s, 14 * s, T.text, { bold: true });
-    txt(ctx, `${ccls.name} · ${c.wins}승 ${c.losses}패`, r.x + 14, r.y + 26 * s, 11 * s, T.textDim);
-    const diff = c.rating - info.duel.rating;
-    txt(ctx, `${c.rating}점`, r.x + r.w - 14, r.y + 7 * s, 15 * s, T.goldHi, { align: 'right', bold: true });
-    txt(ctx, diff === 0 ? '같은 점수' : `나보다 ${Math.abs(diff)}점 ${diff > 0 ? '높음' : '낮음'}`, r.x + r.w - 14, r.y + 27 * s, 11 * s, diff > 0 ? '#e0a070' : T.textDim, { align: 'right' });
-  });
-  const sel = list.find((c) => c.uid === ui.sel) ?? null;
-  txt(ctx, fit(ctx, sel === null ? '상대를 고르세요 · 고스트와 싸운다 · 소모품 없음 · 아이템을 잃지 않는다' : `${sel.name}의 고스트에게 도전 · 이기면 점수가 오른다`, D.challenge.x - D.list.x - 12, 12 * s), D.list.x + 4, D.challenge.y + D.challenge.h / 2, 12 * s, T.textDim, { baseline: 'middle' });
-  button(ctx, D.challenge, sel === null ? '도전' : `${sel.name}에게 도전`, { s, kind: 'primary', disabled: sel === null, title: true });
-}
-
-function hitDuel(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): SocialHit {
-  const D = duelLayout(S);
-  if (inRect(D.publish, x, y)) return { kind: 'publish' };
-  for (let i = 0; i < DUEL_FILTERS.length; i++) if (inRect(D.filters[i], x, y)) return { kind: 'duelFilter', f: DUEL_FILTERS[i] };
-  if (inRect(D.refresh, x, y)) return { kind: 'duelRefresh' };
-  const list = filteredDuelists(ui, info);
-  const sel = list.find((c) => c.uid === ui.sel) ?? null;
-  if (sel !== null && inRect(D.challenge, x, y)) return { kind: 'challenge', card: sel };
-  for (let i = 0; i < Math.min(D.rows, list.length); i++) if (inRect(duelRow(D, i), x, y)) return { kind: 'selDuelist', uid: list[i].uid };
   return null;
 }
 
@@ -23329,7 +23197,6 @@ export function hitSocial(ui: SocialUi, info: SocialInfo, w: number, h: number, 
   if (info.status !== 'signedIn' || ui.busy) return null;
   if (ui.view === 'friends') return hitFriends(S, ui, info, x, y);
   if (ui.view === 'chat') return hitChat(S, ui, info, x, y);
-  if (ui.view === 'duel') return hitDuel(S, ui, info, x, y);
   return hitParty(S, ui, info, x, y);
 }
 
@@ -24322,7 +24189,7 @@ export function drawSpellCircle(
 }
 
 
-===== FILE: src/render/statAlloc.ts (221줄) =====
+===== FILE: src/render/statAlloc.ts (254줄) =====
 // 모험가 스탯 분배 창 (v0.98)
 // 일곱 스탯을 한눈에: 지금 값 · 기본 8 + 배분 + 이번 배분 · 상한 25 막대 · 핵심 효과 전후 비교 · [-][+] 버튼.
 // 직업 탭의 「스탯 분배」 버튼이나 스탯 칩을 누르면 열린다. 확정하기 전에는 되돌릴 수 있다.
@@ -24431,7 +24298,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
   txt(ctx, '스탯 분배', P.x + pad, ty, (UI.compact ? 17 : 24) * s, T.goldHi, { bold: true, title: true, shadow: true });
   const subY = ty + (UI.compact ? 20 : 30 * s);
   const nextStr = v.next !== null ? ` · Lv ${v.next.level}에 +${v.next.gain}` : '';
-  txt(ctx, fit(ctx, `${v.name} Lv ${v.level}${nextStr}`, P.w * 0.45, 11 * s), P.x + pad, subY, 11 * s, T.textSub, { bold: true });
+  fitText(ctx, `${v.name} Lv ${v.level}${nextStr}`, P.x + pad, subY + 5.5 * s, P.w * 0.45, 11 * s, T.textSub, true);
   const pillW = UI.compact ? 150 : 210 * s;
   const pillH = UI.compact ? 30 : 40 * s;
   const px = P.x + P.w - pad - pillW;
@@ -24475,7 +24342,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
     const line2 = r.y + r.h * 0.7;
     // 이름 · 역할
     txt(ctx, STAT_NAMES[k], ix, line1, (UI.compact ? 14 : 16) * s, sel ? T.goldHi : T.text, { bold: true, title: true, baseline: 'middle' });
-    txt(ctx, fit(ctx, STAT_ROLE[k], nameW + valW - 6, 9.5 * s), ix, line2, 9.5 * s, T.textFaint, { baseline: 'middle' });
+    fitText(ctx, STAT_ROLE[k], ix, line2, nameW + valW - 6, 9.5 * s, T.textFaint, false);
     // 값
     const vx = ix + nameW;
     txt(ctx, String(after), vx, line1, (UI.compact ? 17 : 21) * s, d > 0 ? '#c8f5b0' : T.goldHi, { bold: true, baseline: 'middle' });
@@ -24487,8 +24354,8 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
     // 효과 (전 → 후)
     const effNow = statHeadline(k, now0);
     const effStr = d > 0 ? `${statHeadline(k, after)}` : effNow;
-    txt(ctx, fit(ctx, effStr, effW, 11 * s, true), effX, line1, 11 * s, d > 0 ? '#c8f5b0' : T.text, { bold: true, baseline: 'middle' });
-    if (d > 0 && !UI.compact) txt(ctx, fit(ctx, `지금: ${effNow}`, effW, 9.5 * s), effX, line1 + 13 * s, 9.5 * s, T.textFaint, { baseline: 'middle' });
+    fitText(ctx, effStr, effX, line1, effW, 11 * s, d > 0 ? '#c8f5b0' : T.text, true);
+    if (d > 0 && !UI.compact) fitText(ctx, `지금: ${effNow}`, effX, line1 + 13 * s, effW, 9.5 * s, T.textFaint, false);
     // 막대: 기본 8 · 배분 · 이번 몫 · 남은 칸 (25칸)
     const segs = ADV_STAT_MAX;
     const barY = line2 + (d > 0 && !UI.compact ? 3 * s : 0);
@@ -24505,7 +24372,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
       ctx.fillRect(bx + i * (cell + sg), barY - barH / 2, cell, barH);
     }
     const capLabel = `기본 ${ADV_BASE_STAT} + 배분 ${v.alloc[k] + d}${gear !== 0 ? ` · 장비 ${gear > 0 ? '+' : ''}${gear}` : ''} · 최대 ${ADV_STAT_MAX}`;
-    if (r.h >= (UI.compact ? 58 : 62 * s)) txt(ctx, fit(ctx, capLabel, bwid, 9 * s), bx, barY + barH / 2 + 2, 9 * s, T.textFaint, {});
+    if (r.h >= (UI.compact ? 58 : 62 * s)) fitText(ctx, capLabel, bx, barY + barH / 2 + 2 + 4.5 * s, bwid, 9 * s, T.textFaint, false);
     // 버튼
     const canMinus = d > 0;
     const canPlus = left > 0 && room(v, k) > 0;
@@ -24513,7 +24380,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
     button(ctx, R.plus, '+', { s, size: UI.compact ? 18 : 18, kind: canPlus ? 'ok' : 'normal', disabled: !canPlus });
   }
 
-  if (L.hintY !== null) txt(ctx, fit(ctx, '+를 눌러 포인트를 나누고 확정하세요. 한 스탯은 25까지라 모든 스탯을 올릴 수는 없다. 확정 전에는 되돌릴 수 있다.', P.w - pad * 2, 10.5 * s), P.x + pad, L.hintY, 10.5 * s, T.textSub, {});
+  if (L.hintY !== null) fitText(ctx, '+로 나누고 확정 · 한 스탯 최대 25 · 확정 전엔 되돌릴 수 있다', P.x + pad, L.hintY + 5 * s, P.w - pad * 2, 10.5 * s, T.textSub, false);
   button(ctx, L.close, used > 0 ? '취소' : '닫기', { s, size: 13 });
   button(ctx, L.reset, '되돌리기', { s, size: 13, disabled: used === 0 });
   button(ctx, L.ok, used > 0 ? `확정 (${used}포인트)` : '확정', { s, size: 14, kind: 'primary', disabled: used === 0 });
@@ -24542,6 +24409,39 @@ export function hitStatAlloc(w: number, h: number, x: number, y: number): StatAl
   if (inRect(L.reset, x, y)) return { kind: 'reset' };
   if (inRect(L.close, x, y)) return { kind: 'close' };
   return { kind: 'inside' };
+}
+
+/**
+ * 글자가 칸보다 길면 자르지 않고 먼저 글자를 줄이고(최소 72%),
+ * 그래도 넘치면 「 · 」에서 두 줄로 나눈다. y는 글자 가운데.
+ */
+function fitText(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, maxW: number, size: number, color: string, bold: boolean): void {
+  const w = maxW > 0 ? maxW : 1;
+  ctx.font = font(size, bold);
+  const full = ctx.measureText(str).width;
+  if (full <= w) {
+    txt(ctx, str, x, y, size, color, { bold, baseline: 'middle' });
+    return;
+  }
+  const min = size * 0.72;
+  const one = size * (w / full);
+  if (one >= min) {
+    txt(ctx, str, x, y, one, color, { bold, baseline: 'middle' });
+    return;
+  }
+  const parts = str.split(' · ');
+  if (parts.length >= 2) {
+    const cut = Math.ceil(parts.length / 2);
+    const a = parts.slice(0, cut).join(' · ');
+    const b = parts.slice(cut).join(' · ');
+    ctx.font = font(size, bold);
+    const lw = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
+    const sz = Math.max(min * 0.9, Math.min(size, size * (w / lw)));
+    txt(ctx, fit(ctx, a, w, sz, bold), x, y - sz * 0.55, sz, color, { bold, baseline: 'middle' });
+    txt(ctx, fit(ctx, b, w, sz, bold), x, y + sz * 0.55, sz, color, { bold, baseline: 'middle' });
+    return;
+  }
+  txt(ctx, fit(ctx, str, w, min, bold), x, y, min, color, { bold, baseline: 'middle' });
 }
 
 
@@ -25942,7 +25842,7 @@ export function drawSignInCard(ctx: CanvasRenderingContext2D, w: number, y: numb
   const cy = panel(ctx, r, { title: offline ? '서버에 연결하지 못했다' : 'Google 로그인이 필요합니다', s, tone: 'raised' });
   const lines = offline
     ? ['인터넷 연결을 확인하고 새로고침해 주세요']
-    : ['경매장·1:1 거래·친구·채팅·결투장·파티는 로그인해야 쓸 수 있어요', '로그인하면 창고·골드·상인 정보가 계정에 저장되어', '다른 기기에서도 이어서 할 수 있어요', '(처음 로그인하면 이 기기의 기록이 계정으로 올라갑니다)'];
+    : ['경매장·1:1 거래·친구·채팅·파티는 로그인해야 쓸 수 있어요', '로그인하면 창고·골드·상인 정보가 계정에 저장되어', '다른 기기에서도 이어서 할 수 있어요', '(처음 로그인하면 이 기기의 기록이 계정으로 올라갑니다)'];
   const lh = fontPx(13 * s, 16) + 8 * s;
   lines.forEach((ln, i) => {
     const ly = cy + 8 + i * lh;
@@ -27038,8 +26938,8 @@ const LOBBY_STEP_COPY: Record<LobbyTutorialStep, LobbyStepCopy> = {
   },
   gear: {
     short: '장비',
-    title: '2/6 · 창고 · 장비 · 안전 주머니',
-    body: '장비 착용·가방 정리는 [창고·장비]에서 합니다. 안전 주머니(3칸)에 넣은 보물·장신구는 던전에서 사망해도 잃지 않습니다!',
+    title: '2/6 · 창고 · 장비 · 공허 주머니',
+    body: '장비 착용·가방 정리는 [창고·장비]에서 합니다. 은신처 연금술 작업대에서 만든 공허 주머니에 아이템을 봉인하면 던전에서 사망해도 잃지 않습니다!',
     demoLabel: '장비·가방 정비',
   },
   class: {

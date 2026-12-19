@@ -223,7 +223,7 @@ export function drawSignInCard(ctx: CanvasRenderingContext2D, w: number, y: numb
   const cy = panel(ctx, r, { title: offline ? '서버에 연결하지 못했다' : 'Google 로그인이 필요합니다', s, tone: 'raised' });
   const lines = offline
     ? ['인터넷 연결을 확인하고 새로고침해 주세요']
-    : ['경매장·1:1 거래·친구·채팅·결투장·파티는 로그인해야 쓸 수 있어요', '로그인하면 창고·골드·상인 정보가 계정에 저장되어', '다른 기기에서도 이어서 할 수 있어요', '(처음 로그인하면 이 기기의 기록이 계정으로 올라갑니다)'];
+    : ['경매장·1:1 거래·친구·채팅·파티는 로그인해야 쓸 수 있어요', '로그인하면 창고·골드·상인 정보가 계정에 저장되어', '다른 기기에서도 이어서 할 수 있어요', '(처음 로그인하면 이 기기의 기록이 계정으로 올라갑니다)'];
   const lh = fontPx(13 * s, 16) + 8 * s;
   lines.forEach((ln, i) => {
     const ly = cy + 8 + i * lh;

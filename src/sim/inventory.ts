@@ -454,9 +454,9 @@ export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
   }
 }
 
-export function pocketAllowed(item: Item): boolean {
-  const s = itemBase(item).slot;
-  return s === 'valuable' || s === 'ring' || s === 'neck';
+/** 안전 주머니는 v1.4에 없어졌다 (공허 주머니가 대신한다): 새로 넣을 수 없다 */
+export function pocketAllowed(_item: Item): boolean {
+  return false;
 }
 
 export function accessibleContainer(state: GameState): Container | undefined {
@@ -1018,7 +1018,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         return true;
       }
       if (cmd.target === 'pocket' && !pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
+        log(state, 'inventory', '안전 주머니는 없어졌다 · 공허 주머니를 쓰세요');
         return true;
       }
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, false);
@@ -1108,7 +1108,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'bag') return true;
       if (!pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
+        log(state, 'inventory', '안전 주머니는 없어졌다 · 공허 주머니를 쓰세요');
         return true;
       }
       if (findFreeSpot(state.pocket, POCKET_COLS, POCKET_ROWS, src.item) === null) {

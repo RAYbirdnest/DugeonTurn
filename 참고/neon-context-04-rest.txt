@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 873c3c1 (v1.3.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 7523줄
+# neon-context-04-rest.txt · 코드 기준 커밋 11c83ee (v1.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7376줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1481,121 +1481,6 @@ export function cleanDispatch(raw: unknown): DispatchInfo | undefined {
 }
 
 
-===== FILE: src/duel.ts (113줄) =====
-// 결투장 (비동기 고스트): 상대가 올려 둔 결투 카드(직업·장비·점수)로 고스트를 만들어 싸운다.
-// 내 장비로 싸우고 소모품은 없다. 아이템을 잃거나 얻지 않고, 결투 점수(엘로)와 전적만 바뀐다.
-// 점수는 지금은 클라이언트가 계산한다 (서버 검증은 Cloud Functions 도입 후).
-import type { DuelRecord } from './profile';
-import { CLASSES, PLAYABLE_CLASSES, SKILLS, WEAPONS, type ClassId, type MonsterDef, type MonsterSkillDef } from './sim/data';
-import { createGame } from './sim/sim';
-import type { EquipSlot, Item } from './sim/types';
-
-export interface DuelCard {
-  uid: string;
-  name: string;
-  classId: ClassId;
-  loadout: Partial<Record<EquipSlot, Item>>;
-  rating: number;
-  wins: number;
-  losses: number;
-  /** 올린 시각 (ms) */
-  at: number;
-}
-
-/** 카드의 장비로 계산한 능력치 요약 (목록 표시용) */
-export interface CardStats {
-  hp: number;
-  armorPct: number;
-  equipCost: number;
-  weapon: string;
-}
-
-function heroOf(card: Pick<DuelCard, 'classId' | 'loadout'>): ReturnType<typeof createGame>['hero'] {
-  const classId = PLAYABLE_CLASSES.includes(card.classId) ? card.classId : 'warrior';
-  return createGame({ seed: 7, classId, lobby: true, loadout: card.loadout }).hero;
-}
-
-const statCache = new Map<string, CardStats>();
-const statRefCache = new WeakMap<object, Map<ClassId, CardStats>>();
-
-export function cardStats(card: Pick<DuelCard, 'classId' | 'loadout'>): CardStats {
-  const byCls = statRefCache.get(card.loadout);
-  const fast = byCls?.get(card.classId);
-  if (fast !== undefined) return fast;
-  const key = JSON.stringify([card.classId, card.loadout]);
-  let st = statCache.get(key);
-  if (st === undefined) {
-    const h = heroOf(card);
-    st = { hp: h.maxHp, armorPct: h.gear.armorPct, equipCost: h.gear.equipCost, weapon: WEAPONS[h.weapons[0]].name };
-    if (statCache.size > 200) statCache.clear();
-    statCache.set(key, st);
-  }
-  if (byCls !== undefined) {
-    byCls.set(card.classId, st);
-  } else {
-    statRefCache.set(card.loadout, new Map([[card.classId, st]]));
-  }
-  return st;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
-}
-
-/**
- * 고스트 정의: 상대 체력·장비 코스트·방어도·무기 피해로 만든다.
- * 장비 코스트가 높을수록 받아치기 어렵고(난이도), 방어도가 높을수록 내 공격을 잘 막는다(방어 숙련).
- */
-export function rivalDef(card: DuelCard): MonsterDef {
-  const h = heroOf(card);
-  const cls = CLASSES[PLAYABLE_CLASSES.includes(card.classId) ? card.classId : 'warrior'];
-  const main = WEAPONS[h.weapons[0]];
-  const sub = WEAPONS[h.weapons[1]];
-  const dmg = Math.max(main.damage + h.gear.atkMain, sub.damage + h.gear.atkSub);
-  const pBonus = main.dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct;
-  const pow = (k: number): number => Math.max(4, Math.round((dmg * k * (100 + pBonus)) / 100));
-  const skills: MonsterSkillDef[] = [
-    { name: SKILLS[cls.classSkill].name, check: 'parry', castTicks: 18, damage: pow(1.7), cd: 100, minRange: 1, maxRange: 1, beats: 1 },
-    { name: SKILLS[main.skill].name, check: 'multi', castTicks: 16, damage: pow(1.5), cd: 120, minRange: 1, maxRange: 1, beats: 3 },
-    { name: '빈틈 찌르기', check: 'swap', castTicks: 12, damage: pow(1.1), cd: 80, minRange: 1, maxRange: 1, beats: 1 },
-    { name: '휩쓸기', check: 'swipe', castTicks: 14, damage: pow(1.3), cd: 110, minRange: 1, maxRange: 1, beats: 1 },
-  ];
-  return {
-    name: `${card.name}의 고스트`,
-    xp: 0,
-    glyph: card.name.slice(0, 1) || '혼',
-    color: cls.color,
-    hp: Math.round(h.maxHp * 1.1),
-    poise: 40 + Math.round(h.maxHp * 0.25),
-    atk: pow(0.6),
-    minRange: 1,
-    maxRange: 1,
-    combatFill: clamp(Math.round(h.derived.combatFill * 0.85), 28, 48),
-    moveFill: 250,
-    guardPct: clamp(8 + Math.round(h.gear.armorPct / 3), 8, 35),
-    difficulty: clamp(10 + Math.round(h.gear.equipCost / 2), 10, 70),
-    supportDamage: pow(0.4),
-    traits: ['고스트', cls.name, `장비 코스트 ${h.gear.equipCost}`],
-    boss: true,
-    skills,
-  };
-}
-
-/** 엘로 점수 변화 (상대 점수는 바뀌지 않는다: 비동기 결투) */
-export function ratingDelta(mine: number, theirs: number, won: boolean): number {
-  const expected = 1 / (1 + 10 ** ((theirs - mine) / 400));
-  return Math.round(24 * ((won ? 1 : 0) - expected));
-}
-
-export function applyResult(rec: DuelRecord, theirs: number, won: boolean): { rec: DuelRecord; delta: number } {
-  const delta = ratingDelta(rec.rating, theirs, won);
-  return {
-    rec: { rating: Math.max(0, rec.rating + delta), wins: rec.wins + (won ? 1 : 0), losses: rec.losses + (won ? 0 : 1) },
-    delta,
-  };
-}
-
-
 ===== FILE: src/env.d.ts (6줄) =====
 declare const __BUILD_ID__: string;
 /** public/assets 아래 파일별 내용 번호 (vite.config.ts가 빌드할 때 만든다) */
@@ -2385,12 +2270,12 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
     name: '대장간 모루',
     desc: '대장간 정련(+3)·각인 및 보스 테마 제작을 해금한다',
     effect: [
-      '없음 (+3 정련 성공률 55%)',
-      '피해 +1% · +3 62% · 각인 · 해골 왕 제작 해금',
-      '피해 +2% · +3 69% · 살덩이 골렘 제작 해금',
-      '피해 +3% · +3 76% · 백작 블라드 제작 해금',
-      '피해 +4% · +3 83% · 모든 대장간 제작 해금',
-      '피해 +5% · +3 90% · 모든 대장간 제작 해금',
+      '없음',
+      '피해 +1% · 각인 · 해골 왕 제작 해금',
+      '피해 +2% · 살덩이 골렘 제작 해금',
+      '피해 +3% · 백작 블라드 제작 해금',
+      '피해 +4% · 모든 대장간 제작 해금',
+      '피해 +5% · 모든 대장간 제작 해금',
     ],
     cost: [
       { gold: 280, mats: { ironScrap: 3, goblinGear: 2 } },
@@ -4671,8 +4556,8 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
 }
 
 
-===== FILE: src/online/social.ts (653줄) =====
-// 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 결투 카드 · 신고.
+===== FILE: src/online/social.ts (603줄) =====
+// 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 신고.
 // 무료 요금제라 서버 함수 없이 클라이언트가 쓰고, 보안 규칙(firestore.rules)이 남의 것을 고치지 못하게 막는다.
 // 도배 제한: 채팅·귓속말은 players/{uid}.chatAt을 같은 묶음 쓰기로 갱신하고, 규칙이 2초 안에 다시 쓰는 것을 거절한다.
 //
@@ -4707,10 +4592,6 @@ import {
   type Firestore,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import type { DuelCard } from '../duel';
-import { cleanLoadout, WIPE_GEN } from '../profile';
-import { PLAYABLE_CLASSES, type ClassId } from '../sim/data';
-import type { EquipSlot, Item } from '../sim/types';
 
 import { guestLink, hostLink } from './p2p';
 import { CHAT_MAX, ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type NetHandlers, type NetLink, type Party, type SocialState } from './socialTypes';
@@ -4730,8 +4611,6 @@ export interface SocialApi {
   removeFriend(id: string): Promise<void>;
   sendChat(ch: ChatChannel, text: string, to?: { uid: string; name: string }): Promise<void>;
   report(target: { uid: string; name: string }, text: string): Promise<void>;
-  publishDuel(card: Omit<DuelCard, 'uid' | 'at' | 'name'>): Promise<void>;
-  fetchDuelists(): Promise<DuelCard[]>;
   createParty(): Promise<void>;
   inviteParty(uid: string): Promise<void>;
   respondParty(id: string, accept: boolean): Promise<void>;
@@ -5153,50 +5032,6 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
       }
     },
 
-    async publishDuel(card) {
-      const u = user();
-      try {
-        await updateDoc(doc(db, 'players', u.uid), {
-          duel: { classId: card.classId, loadout: card.loadout, rating: card.rating, wins: card.wins, losses: card.losses, wipe: WIPE_GEN },
-          duelAt: serverTimestamp(),
-        });
-      } catch (e) {
-        fail(e);
-      }
-    },
-
-    async fetchDuelists() {
-      const u = user();
-      try {
-        const snap = await getDocs(query(collection(db, 'players'), orderBy('duelAt', 'desc'), limit(40)));
-        const out: DuelCard[] = [];
-        snap.forEach((d) => {
-          if (d.id === u.uid) return;
-          const x = d.data();
-          const duel = x.duel as Record<string, unknown> | undefined;
-          if (typeof duel !== 'object' || duel === null) return;
-          // 전체 초기화 이전 결투 카드는 상대로 나오지 않는다
-          if (duel.wipe !== WIPE_GEN) return;
-          const classId = PLAYABLE_CLASSES.includes(duel.classId as ClassId) ? (duel.classId as ClassId) : null;
-          if (classId === null) return;
-          const n = (v: unknown, f: number): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : f);
-          out.push({
-            uid: d.id,
-            name: str(x.name, 24, '?'),
-            classId,
-            loadout: cleanLoadout(duel.loadout) as Partial<Record<EquipSlot, Item>>,
-            rating: Math.min(5000, n(duel.rating, 1000)),
-            wins: n(duel.wins, 0),
-            losses: n(duel.losses, 0),
-            at: millis(x.duelAt),
-          });
-        });
-        return out;
-      } catch (e) {
-        return fail(e);
-      }
-    },
-
     async createParty() {
       const u = user();
       if (st.party !== null) throw new Error('이미 파티에 있다');
@@ -5429,7 +5264,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1197줄) =====
+===== FILE: src/patchNotes.ts (1210줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5442,6 +5277,19 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '1.4',
+    date: '2026-12-20',
+    title: '결투장 정리 · 안전 주머니 → 공허 주머니 · 정련 확률 제거',
+    items: [
+      '결투 카드로 싸우던 결투장을 없앴다. 실시간 결투로 다시 만들 예정이다 (스킬 「결투 선언」은 그대로)',
+      '안전 주머니(3칸)를 없앴다. 죽어도 지키고 싶은 아이템은 은신처 연금술 작업대에서 만든 공허 주머니에 봉인한다. 안전 주머니에 있던 아이템은 창고로 옮겼다',
+      '대장간 정련은 이제 늘 성공한다. 대신 정련 재료가 두 배로 든다 (+1 기본 재료 4 · +2 기본 8 + 몬스터 재료 2 · +3 기본 12 + 몬스터 재료 4)',
+      '상인 탭 「동료들」을 「조력자」로 바꿨다',
+      '로비 홈의 모험가 메뉴 이름을 「모험가」 하나로 줄였다',
+      '모바일 스탯 분배 창에서 긴 글이 잘리지 않고 글자가 줄어들거나 두 줄로 나뉜다',
+    ],
+  },
   {
     version: '1.3.1',
     date: '2026-12-20',
@@ -6628,7 +6476,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (570줄) =====
+===== FILE: src/profile.ts (573줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -6853,7 +6701,10 @@ function migrate(raw: unknown): Profile | null {
     return p;
   }
   p.stash = cleanList(raw.stash);
-  p.pocket = cleanList(raw.pocket);
+  // v1.4: 안전 주머니가 없어졌다. 남아 있던 것은 창고로 옮긴다
+  p.pocket = [];
+  const oldPocket = cleanList(raw.pocket);
+  if (oldPocket.length > 0) p.stash = [...p.stash, ...oldPocket];
   if (isObj(raw.loadouts)) {
     for (const cls of CLASS_IDS) {
       const lo = raw.loadouts[cls];
