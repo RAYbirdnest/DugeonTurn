@@ -8,9 +8,10 @@ import { drawCrash, frameFailed, frameOk, installCrashGuard, isCrashStuck, reset
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { cleanDir, cleanGuestCmd } from './net/guestCmd';
 import { drawSpellWheel, spellWheelPick } from './render/scrollbook';
+import { bookOf, isBookBase } from './sim/books';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
-import { adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, setSaveFailHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adventurerAt, adventurersOf, charXp, withAdventurer, adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, setSaveFailHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, type FacilityId } from './hideout';
 import {
   capGuestXpGain,
@@ -33,12 +34,13 @@ import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo
 // [ADMIN_HOOK] 운영자 전용 슈퍼계정 모듈 (제거 시 src/admin.ts · src/render/adminUi.ts 삭제 후 ADMIN_HOOK 블록만 제거)
 import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminSetEnemyHp1, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
 import { drawAdminButton, drawAdminModal, hitAdminButton, hitAdminModal, type AdminUiContext } from './render/adminUi';
-import type { StatKey } from './sim/stats';
+import { STAT_KEYS, STAT_NAMES, type StatKey, type Stats } from './sim/stats';
+import { ADV_PORTRAITS, ADV_STARTER, advHeroOf, advLevel, advPointsLeft, advStatRoom, allocate, cleanAdvName, isSpell, newAdventurer, readBook, type AdventurerSave } from './adventurer';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
 import { siteOptions } from './sim/sites';
-import { difficultyNote } from './render/lobby';
+import { difficultyNote, type AdvTabInfo } from './render/lobby';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
 import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
@@ -112,7 +114,7 @@ import { defOf } from './sim/monsters';
 import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { GAUGE_MAX, TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, type CheckType } from './sim/data';
+import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, type CheckType, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
@@ -271,6 +273,8 @@ const adminFlags = emptyAdminFlags();
 /** 지금 판의 던전 시드 (createLobbyState가 정한다) */
 let seed = 0;
 /** 로비에서는 phase === 'lobby'인 상태를 쓴다 (창고·장비 정리용) */
+/** 로비에서 고른 모험가 칸 (null이면 직업 캐릭터) */
+let advSel: number | null = profile.lastAdv ?? null;
 let state: GameState = createLobbyState(profile.lastClass);
 let lobbyTab: LobbyTab = 'home';
 /** 직업 탭: 아래 보기(퍽·스킬)와 눌러 본 스탯 */
@@ -423,6 +427,7 @@ function doBuyBlessing(id: BlessingId): void {
 
 function doInsureSlot(slot: EquipSlot): void {
   if (account === null) return promptGuestLogin('출정 장비 보험은 Google 로그인 후 이용할 수 있습니다.');
+  if (state.hero.adv !== undefined) return void toast('모험가는 아직 출정 보험을 들 수 없다', 'info');
   const it = state.equipment[slot];
   const cls = state.hero.classId;
   if (!isInsurableSlot(slot, it)) {
@@ -456,6 +461,7 @@ function doInsureSlot(slot: EquipSlot): void {
 
 function doInsureAll(): void {
   if (account === null) return promptGuestLogin('출정 장비 보험은 Google 로그인 후 이용할 수 있습니다.');
+  if (state.hero.adv !== undefined) return void toast('모험가는 아직 출정 보험을 들 수 없다', 'info');
   const cls = state.hero.classId;
   const targets: { slot: EquipSlot; item: Item; cost: number }[] = [];
   for (const sl of EQUIP_SLOTS) {
@@ -679,18 +685,22 @@ let runXp: RunXpView | null = null;
 
 function createLobbyState(classId: ClassId): GameState {
   seed = fixedSeed || Date.now() >>> 0;
+  // 모험가를 골라 두었으면 그 모험가로 (칸이 비었으면 직업 캐릭터로)
+  const adv = advSel !== null ? adventurerAt(profile, advSel) : null;
+  if (adv === null) advSel = null;
   const st = createGame({
     seed,
     classId,
     timeScalePct,
     lobby: true,
-    loadout: profile.loadouts[classId] ?? null,
+    loadout: adv !== null ? adv.loadout : (profile.loadouts[classId] ?? null),
     pocket: profile.pocket,
     stash: profile.stash,
-    perks: classPerks(profile, classId),
-    classSkills: classSkillsOf(profile, classId),
+    perks: adv !== null ? adv.perks : classPerks(profile, classId),
+    classSkills: adv !== null ? [] : classSkillsOf(profile, classId),
     camp: effectiveCampOf(profile),
     mapTable: profile.hideout.mapTable,
+    adventurer: adv !== null && advSel !== null ? advHeroOf(adv, advSel) : undefined,
   });
   st.stashMax = currentStashMax();
   if (account === null) st.dungeonTheme = 'dungeon';
@@ -1147,9 +1157,262 @@ function harvestHerbs(): void {
 }
 
 function switchClass(classId: ClassId): void {
-  if (classId === state.hero.classId) return;
+  if (classId === state.hero.classId && state.hero.adv === undefined) return;
   saveLobby();
+  advSel = null;
   openLobby(classId, 'class');
+}
+
+// ---- 모험가 (v0.96) ---------------------------------------------------------------
+
+/** 직업 탭 왼쪽 목록 */
+let classListMode: 'class' | 'adv' = advSel !== null ? 'adv' : 'class';
+/** 확정 전 스탯 배분 */
+let advDraft: Partial<Stats> | null = null;
+/** 해금 목록 쪽 */
+let advPage = 0;
+
+/** 지금 로비 모험가 (직업 캐릭터면 null) */
+function currentAdv(): AdventurerSave | null {
+  const a = state.hero.adv;
+  return a === undefined ? null : adventurerAt(profile, a.slot);
+}
+
+/** 모험가 저장을 바꾸고 로비 영웅에도 바로 반영한다 */
+function updateAdv(next: AdventurerSave): void {
+  const a = state.hero.adv;
+  if (a === undefined) return;
+  profile = withAdventurer(profile, a.slot, next);
+  const fixed = adventurerAt(profile, a.slot);
+  if (fixed !== null) {
+    state.hero.adv = advHeroOf(fixed, a.slot);
+    state.hero.perks = [...fixed.perks];
+    recomputeHero(state);
+    state.hero.hp = state.hero.maxHp;
+  }
+  saveLobby();
+}
+
+function pickAdventurer(slot: number): void {
+  const a = adventurerAt(profile, slot);
+  if (a === null) return void createAdventurer(slot);
+  if (state.hero.adv?.slot === slot) return;
+  saveLobby();
+  advSel = slot;
+  advDraft = null;
+  advPage = 0;
+  openLobby(profile.lastClass, 'class');
+}
+
+function createAdventurer(slot: number): void {
+  void askText({ title: `모험가 ${slot + 1}번 칸: 이름을 지어 주세요 (2~12자)`, placeholder: '이름', maxLength: 12 }).then((v) => {
+    const name = cleanAdvName(v);
+    if (v === null) return;
+    if (name.length < 2) return void toast('이름은 2자 이상이어야 한다', 'err');
+    if (!isLobby() || adventurerAt(profile, slot) !== null) return;
+    // 처음 장비: 숏소드(단검 계열) · 천 옷 (아이템 번호는 로비에 들어갈 때 새로 붙는다)
+    const loadout: Partial<Record<EquipSlot, Item>> = {};
+    for (const [sl, base] of Object.entries(ADV_STARTER.equip) as [EquipSlot, string][]) loadout[sl] = { id: 0, baseId: base, rarity: 'plain', options: [], unique: null };
+    const id = `a${Date.now().toString(36)}${slot}`;
+    saveLobby();
+    profile = withAdventurer(profile, slot, { ...newAdventurer(id, name, slot % ADV_PORTRAITS, loadout), supplyReady: true });
+    saveProfile(profile);
+    advSel = slot;
+    advDraft = null;
+    advPage = 0;
+    openLobby(profile.lastClass, 'class');
+    toast(`모험가 「${name}」이(가) 합류했다 · 홈에서 기본 보급(회복 물약)을 받을 수 있다`, 'ok');
+    haptic('ok');
+  });
+}
+
+function deleteAdventurer(): void {
+  const a = currentAdv();
+  const slot = state.hero.adv?.slot;
+  if (a === null || slot === undefined) return;
+  const gear = Object.keys(a.loadout).length;
+  void askConfirm({
+    title: `모험가 「${a.name}」을(를) 내보낼까요?`,
+    lines: [
+      `Lv ${advLevel(a)} · 연 퍽 ${a.perksOpen.length}개 · 연 스킬 ${a.skillsOpen.length}개가 모두 사라진다. 되돌릴 수 없다.`,
+      gear > 0 ? `착용 중인 장비 ${gear}개는 창고로 옮긴다.` : '착용 중인 장비는 없다.',
+    ],
+    ok: '내보내기',
+    cancel: '그만두기',
+  }).then((ok) => {
+    if (!ok || !isLobby() || state.hero.adv?.slot !== slot) return;
+    // 착용 장비는 창고로
+    const stash = accessibleContainer(state);
+    if (stash !== undefined) for (const sl of EQUIP_SLOTS) {
+      const it = state.equipment[sl];
+      if (it !== null && sl !== 'pouch') pushStacked(stash.items, it);
+      state.equipment[sl] = null;
+    }
+    profile = lobbySnapshot(profile, state);
+    profile = { ...withAdventurer(profile, slot, null), lastAdv: null };
+    saveProfile(profile);
+    advSel = null;
+    advDraft = null;
+    openLobby(profile.lastClass, 'class');
+    classListMode = 'adv';
+    toast(`모험가 「${a.name}」을(를) 내보냈다`, 'info');
+  });
+}
+
+/** 스탯 칩: 남은 포인트가 있으면 1씩 나눌 몫에 더한다 (확정해야 반영) */
+function advTapStat(k: StatKey): void {
+  const a = currentAdv();
+  if (a === null) return;
+  const used = advDraft === null ? 0 : STAT_KEYS.reduce((n, x) => n + (advDraft?.[x] ?? 0), 0);
+  if (advPointsLeft(a) - used <= 0) return;
+  const cur = advDraft?.[k] ?? 0;
+  if (cur >= advStatRoom(a, k)) return void toast(`${STAT_NAMES[k]}은(는) ${ADV_STAT_MAX}까지만 올릴 수 있다`, 'err');
+  advDraft = { ...(advDraft ?? {}), [k]: cur + 1 };
+  haptic('tap');
+}
+
+function advConfirmAlloc(): void {
+  const a = currentAdv();
+  if (a === null || advDraft === null) return;
+  const next = allocate(a, advDraft);
+  const parts = STAT_KEYS.filter((k) => (advDraft?.[k] ?? 0) > 0).map((k) => `${STAT_NAMES[k]} +${advDraft?.[k] ?? 0}`);
+  advDraft = null;
+  if (next === null) return void toast('배분할 수 없다 (포인트·스탯 상한을 확인하세요)', 'err');
+  updateAdv(next);
+  toast(`스탯 배분: ${parts.join(' · ')}`, 'ok');
+  haptic('ok');
+}
+
+/** 창고의 서적 중 이 모험가에게 새 것 */
+function newBooksFor(a: AdventurerSave, kind: 'perk' | 'skill'): Item[] {
+  const stash = accessibleContainer(state);
+  if (stash === undefined) return [];
+  const seen = new Set<string>();
+  return stash.items.filter((it) => {
+    const b = bookOf(it);
+    if (b === null || b.kind !== kind || seen.has(b.id)) return false;
+    const fresh = kind === 'perk' ? !a.perksOpen.includes(b.id) : !a.skillsOpen.includes(b.id as SkillId);
+    if (fresh) seen.add(b.id);
+    return fresh;
+  });
+}
+
+function advReadBooks(kind: 'perk' | 'skill'): void {
+  const a = currentAdv();
+  if (a === null) return;
+  const books = newBooksFor(a, kind);
+  if (books.length === 0) return void toast(kind === 'perk' ? '창고에 이 모험가가 읽지 않은 퍽 서적이 없다' : '창고에 이 모험가가 읽지 않은 스킬 서적이 없다', 'info');
+  void askConfirm({
+    title: `「${a.name}」이(가) 서적 ${books.length}권을 읽는다`,
+    lines: [books.map((it) => itemName(it)).join(' · '), '읽은 서적은 사라진다. 이미 아는 것은 읽지 않고 창고에 남긴다.'],
+    ok: '읽기',
+    cancel: '그만두기',
+  }).then((ok) => {
+    if (!ok || !isLobby()) return;
+    let cur = currentAdv();
+    const stash = accessibleContainer(state);
+    if (cur === null || stash === undefined) return;
+    const learned: string[] = [];
+    for (const it of books) {
+      const r = readBook(cur, it);
+      if (r === null) continue;
+      cur = r.next;
+      learned.push(r.title);
+      stash.items = stash.items.filter((x) => x.id !== it.id);
+    }
+    if (learned.length === 0) return;
+    updateAdv(cur);
+    toast(`새로 익혔다: ${learned.join(' · ')}`, 'ok');
+    haptic('ok');
+  });
+}
+
+function advTogglePerk(id: string): void {
+  const a = currentAdv();
+  const def = perkDef(id);
+  if (a === null || def === undefined || !a.perksOpen.includes(id)) return;
+  const lv = advLevel(a);
+  if (a.perks.includes(id)) {
+    updateAdv({ ...a, perks: a.perks.filter((x) => x !== id) });
+    return void toast(`퍽을 뺐다: ${def.name}`, 'info');
+  }
+  if (a.perks.length >= perkSlots(lv)) return void toast('퍽 칸이 가득 찼다 · 낀 퍽을 눌러 빼고 다시 끼우세요', 'err');
+  updateAdv({ ...a, perks: [...a.perks, id] });
+  toast(`퍽 장착: ${def.name} · ${def.desc}`, 'ok');
+}
+
+function advToggleSkill(id: SkillId): void {
+  const a = currentAdv();
+  if (a === null || !a.skillsOpen.includes(id)) return;
+  const sk = SKILLS[id];
+  const fam = skillFamily(id);
+  if (isSpell(id)) {
+    if (a.spells.includes(id)) {
+      updateAdv({ ...a, spells: a.spells.filter((x) => x !== id) });
+      return void toast(`스크롤북에서 뺐다: ${sk.name}`, 'info');
+    }
+    if (a.spells.length >= SCROLLBOOK_SLOTS) return void toast(`스크롤북이 가득 찼다 (${SCROLLBOOK_SLOTS}칸)`, 'err');
+    updateAdv({ ...a, spells: [...a.spells, id] });
+    return void toast(`스크롤북 ${a.spells.length + 1}번에 등록: ${sk.name} · 마법 무기를 들었을 때 쓴다`, 'ok');
+  }
+  if (a.skills.includes(id)) {
+    updateAdv({ ...a, skills: a.skills.filter((x) => x !== id) });
+    return void toast(`스킬을 뺐다: ${sk.name}`, 'info');
+  }
+  if (a.skills.length >= ADV_SKILL_SLOTS) return void toast('스킬 칸이 가득 찼다 · 낀 스킬을 눌러 빼고 다시 끼우세요', 'err');
+  updateAdv({ ...a, skills: [...a.skills, id] });
+  toast(`스킬 장착: ${sk.name} · ${fam !== null ? `${FAMILY_NAME[fam]} 계열 무기를 들었을 때 쓴다` : ''}`, 'ok');
+}
+
+/** 지금 캐릭터(직업 또는 모험가)의 누적 경험치 */
+function charXpNow(): number {
+  const a = currentAdv();
+  return a !== null ? a.xp : classXp(profile, state.hero.classId);
+}
+
+/** 지금 캐릭터가 낀 퍽 */
+function charPerksNow(): string[] {
+  const a = currentAdv();
+  return a !== null ? a.perks : classPerks(profile, state.hero.classId);
+}
+
+/** 지금 캐릭터가 쓰는 스킬 (모험가는 지금 무기 계열 기준: 마법 무기면 스크롤북) */
+function charSkillsNow(): SkillId[] {
+  const a = currentAdv();
+  if (a !== null) return state.hero.classId === 'mage' ? a.spells : a.skills;
+  return classSkillsOf(profile, state.hero.classId);
+}
+
+function charCanClaimSupply(): boolean {
+  const a = currentAdv();
+  return a !== null ? a.supplyReady : canClaimSupply(profile, state.hero.classId);
+}
+
+/** 지금 캐릭터 이름 (모험가는 지은 이름) */
+function charName(): string {
+  return state.hero.adv?.name ?? CLASSES[state.hero.classId].name;
+}
+
+/** 직업 탭 모험가 정보 */
+function advTabInfo(): AdvTabInfo {
+  const slots = adventurersOf(profile).map((a) => {
+    if (a === null) return null;
+    const lv = levelOf(a.xp);
+    const main = a.loadout.main;
+    const wid = main !== undefined && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
+    return { name: a.name, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
+  });
+  const sel = state.hero.adv?.slot ?? null;
+  const save = currentAdv();
+  return {
+    slots,
+    sel,
+    save,
+    pointsLeft: save !== null ? advPointsLeft(save) : 0,
+    draft: advDraft,
+    page: advPage,
+    books: save !== null ? { perk: newBooksFor(save, 'perk').length, skill: newBooksFor(save, 'skill').length } : { perk: 0, skill: 0 },
+  };
 }
 
 /** 나이트메어 입장비 확인창: 길잡이가 200골드를 요구한다 */
@@ -1254,7 +1517,7 @@ function startRun(paid = false): void {
   resetCombatUiState();
   setCamp(state, effectiveCampOf(profile));
   const usedBless = goldSinks.activeBlessing;
-  goldSinks = commitRunGoldSinks(goldSinks, state.hero.classId, state.equipment);
+  goldSinks = commitRunGoldSinks(goldSinks, state.hero.adv !== undefined ? null : state.hero.classId, state.equipment);
   saveGoldSinks(goldSinks);
   saveLobby();
   enterDungeon(state, settings.difficulty, settings.dungeonTheme);
@@ -1276,11 +1539,13 @@ function finalizeRun(): void {
   if (finalized || duelCtx !== null || trainingCtx !== null) return;
   finalized = true;
   const cls = state.hero.classId;
-  const before = classLevel(profile, cls);
+  const advRun = state.hero.adv;
+  const xpBefore = charXp(profile, state);
+  const before = levelOf(xpBefore).level;
   const blessXpPct = goldSinks.inRunBlessing === 'fortune' ? FORTUNE_XP_BONUS_PCT : 0;
   const signedInNow = account !== null;
   const rawXp = runXpGain(profile, state, blessXpPct);
-  const xpAdj = capGuestXpGain(classXp(profile, cls), rawXp.gained, signedInNow);
+  const xpAdj = capGuestXpGain(xpBefore, rawXp.gained, signedInNow);
   const trainBefore = { ...profile.trainXp };
   const herbBefore = profile.hideout.herbHalves;
   const bagRawForVoid = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
@@ -1320,14 +1585,17 @@ function finalizeRun(): void {
   const capNow = currentStashMax();
   if (profile.stash.length > capNow) toast(`창고가 넘쳤다 (${profile.stash.length}/${capNow}) · 전리품은 모두 넣어 두었다. ${capNow}개 이하로 정리할 때까지 구매·보상을 받을 수 없다${signedInNow ? '' : ' (Google 로그인 시 100칸으로 확장)'}`, 'err');
   saveProfile(profile);
-  const after = classLevel(profile, cls);
+  const after = levelOf(charXp(profile, state)).level;
   const unlocked: string[] = [];
-  for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) unlocked.push(`퍽 ${p.name}`);
+  // 모험가는 레벨로 퍽이 열리지 않는다 (서적). 대신 스탯 포인트를 받는다
+  if (advRun === undefined) {
+    for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) unlocked.push(`퍽 ${p.name}`);
+  } else if (after > before) unlocked.push(`스탯 포인트 +${advPoints(after) - advPoints(before)}`);
   const slotsUp = perkSlots(after) - perkSlots(before);
   if (slotsUp > 0) unlocked.push(`퍽 칸 +${slotsUp}`);
   runXp = { gained: xpAdj.gained, level: after, leveledUp: after > before, unlocked, boosted: rawXp.boosted && xpAdj.gained > 0, doubled: false, guestCapped: xpAdj.capped };
   if (after > before) {
-    toast(`${CLASSES[cls].name} 레벨 업! Lv ${after}${unlocked.length > 0 ? ` · ${unlocked.join(' · ')}` : ''}`, 'gold');
+    toast(`${advRun?.name ?? CLASSES[cls].name} 레벨 업! Lv ${after}${unlocked.length > 0 ? ` · ${unlocked.join(' · ')}` : ''}`, 'gold');
     haptic('ok');
   }
   if (xpAdj.capped) {
@@ -1601,11 +1869,13 @@ function merchSell(): void {
 function sellValuables(): void {
   const stash = accessibleContainer(state);
   if (stash === undefined) return;
-  const sold = stash.items.filter((it) => itemBase(it).slot === 'valuable');
+  // 서적은 보물 일괄 판매에서 뺀다 (모험가가 읽을 수 있다 · 하나씩은 팔 수 있다)
+  const isLoot = (it: Item): boolean => itemBase(it).slot === 'valuable' && !isBookBase(it.baseId);
+  const sold = stash.items.filter(isLoot);
   if (sold.length === 0) return merchMessage('창고에 보물이 없다', 'err');
   const bonus = sellBonusPct(profile.hideout) + brokerValuableBonusPct(profile.merchants.broker.affinity);
   const total = sold.reduce((a, it) => a + (bonus > 0 ? Math.floor((itemValue(it) * (100 + bonus)) / 100) : itemValue(it)), 0);
-  stash.items = stash.items.filter((it) => itemBase(it).slot !== 'valuable');
+  stash.items = stash.items.filter((it) => !isLoot(it));
   profile.gold += total;
   merchMessage(`보물 ${sold.length}개를 ${total}골드에 팔았다${bonus > 0 ? ` (판매가 +${bonus}%)` : ''}`, 'gold');
   saveLobby();
@@ -2974,7 +3244,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
   }
   if (maintenanceOn()) return onMaintDown(x, y);
   if (lobbyTab === 'home' && lobbyTutorial !== null) {
-    const lh = hitLobbyTutorial(cssW, cssH, partyView(), canClaimSupply(profile, state.hero.classId), account !== null, x, y);
+    const lh = hitLobbyTutorial(cssW, cssH, partyView(), charCanClaimSupply(), account !== null, x, y);
     if (lh === 'skip') {
       closeLobbyTutorial(true);
       haptic('tap');
@@ -3021,26 +3291,64 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       onOptionsDown(x, y);
       return;
     case 'class': {
-      const hit = hitClassTab(cssW, cssH, state.hero.classId, classView, x, y);
+      const advNow = currentAdv();
+      const hit = hitClassTab(cssW, cssH, state.hero.classId, classView, x, y, { listMode: classListMode, save: advNow, draft: advDraft !== null, page: advPage });
       if (hit === null) return;
       if (hit.kind !== 'stat') statSel = null;
       switch (hit.kind) {
+        case 'mode':
+          classListMode = hit.mode;
+          return;
+        case 'advPick':
+          pickAdventurer(hit.slot);
+          return;
+        case 'advDelete':
+          deleteAdventurer();
+          return;
+        case 'allocOk':
+          advConfirmAlloc();
+          return;
+        case 'allocCancel':
+          advDraft = null;
+          return;
+        case 'readBooks':
+          advReadBooks(hit.book);
+          return;
+        case 'page':
+          advPage++;
+          return;
+        case 'spellSlot': {
+          const id = advNow?.spells[hit.index];
+          if (id !== undefined) advToggleSkill(id);
+          else toast('아래 목록에서 주문(마법사 계열 스킬)을 눌러 스크롤북에 등록하세요', 'info');
+          return;
+        }
         case 'class':
           switchClass(hit.id);
           return;
         case 'perk':
-          togglePerk(hit.id);
+          if (advNow !== null) advTogglePerk(hit.id);
+          else togglePerk(hit.id);
           return;
         case 'skill':
-          toggleSkill(hit.id);
+          if (advNow !== null) advToggleSkill(hit.id);
+          else toggleSkill(hit.id);
           return;
         case 'view':
           classView = hit.view;
+          advPage = 0;
           return;
         case 'stat':
           statSel = statSel === hit.key ? null : hit.key;
+          if (advNow !== null && classListMode === 'adv') advTapStat(hit.key);
           return;
         case 'skillSlot': {
+          if (advNow !== null) {
+            const id = advNow.skills[hit.index];
+            if (id !== undefined) advToggleSkill(id);
+            else toast('아래 목록에서 스킬을 눌러 넣으세요 (스킬 서적을 읽으면 목록에 열린다)', 'info');
+            return;
+          }
           const cur = classSkillsOf(profile, state.hero.classId);
           const id = cur[hit.index];
           if (id !== undefined) toggleSkill(id);
@@ -3049,6 +3357,12 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           return;
         }
         case 'slot': {
+          if (advNow !== null) {
+            const id = advNow.perks[hit.index];
+            if (id !== undefined) advTogglePerk(id);
+            else if (hit.index >= perkSlots(advLevel(advNow))) toast('아직 잠긴 퍽 칸이다 · 레벨을 올리면 열린다', 'info');
+            return;
+          }
           const cur = classPerks(profile, state.hero.classId);
           const id = cur[hit.index];
           if (id !== undefined) togglePerk(id);
@@ -3471,17 +3785,18 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     party: partyView(),
     chat: homeChat(),
     news: homeNews(),
-    level: levelOf(classXp(profile, h.classId)),
+    level: levelOf(charXpNow()),
+    charName: state.hero.adv !== undefined ? `${state.hero.adv.name} (모험가)` : undefined,
     difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
-    perkCount: classPerks(profile, h.classId).length,
-    perkSlots: perkSlots(classLevel(profile, h.classId)),
-    skills: classSkillsOf(profile, h.classId),
-    perks: classPerks(profile, h.classId),
+    perkCount: charPerksNow().length,
+    perkSlots: perkSlots(levelOf(charXpNow()).level),
+    skills: charSkillsNow(),
+    perks: charPerksNow(),
     loadoutSel: homeLoadoutSel,
     xpBoost: profile.xpBoost,
     hideoutLine: hideoutLine(),
-    canClaimSupply: canClaimSupply(profile, h.classId),
+    canClaimSupply: charCanClaimSupply(),
     ...(() => {
       const ws = goldWorkshopSummary(goldSinks, h.classId, state.equipment);
       return { workshopNote: ws.text, workshopActive: ws.active };
@@ -3525,28 +3840,34 @@ function partyView(): HomeInfo['party'] {
 function claimStarterSupply(): void {
   if (!isLobby()) return;
   const cls = state.hero.classId;
-  if (!canClaimSupply(profile, cls)) return void toast('이미 보급품을 받았다 (사망 후 다시 받을 수 있다)', 'info');
-  const res = grantStarterSupplies(state);
+  const adv = currentAdv();
+  if (!charCanClaimSupply()) return void toast('이미 보급품을 받았다 (사망 후 다시 받을 수 있다)', 'info');
+  const res = grantStarterSupplies(state, adv !== null ? { starter: ADV_STARTER.equip, supplies: ADV_STARTER.supplies } : undefined);
   const stash = accessibleContainer(state);
   if (stash !== undefined) for (const it of stash.items) inv.revealed.add(it.id);
-  profile = withSupplyReady(profile, cls, false);
+  if (adv !== null && state.hero.adv !== undefined) {
+    const slot = state.hero.adv.slot;
+    profile = lobbySnapshot(profile, state);
+    const cur = adventurerAt(profile, slot);
+    if (cur !== null) profile = withAdventurer(profile, slot, { ...cur, supplyReady: false });
+  } else profile = withSupplyReady(profile, cls, false);
   saveLobby();
   const parts: string[] = [];
   if (res.equipped > 0) parts.push(`장비 ${res.equipped}개 장착`);
   if (res.toBag > 0) parts.push(`가방 ${res.toBag}개`);
   if (res.toStash > 0) parts.push(`창고 ${res.toStash}개`);
-  toast(`${CLASSES[cls].name} 기본 보급품 수령: ${parts.join(' · ')}`, 'ok');
+  toast(`${charName()} 기본 보급품 수령: ${parts.join(' · ')}`, 'ok');
   haptic('ok');
 }
 
 function onHomeDown(x: number, y: number): void {
-  const hit = hitHome(cssW, cssH, { party: partyView(), canClaimSupply: canClaimSupply(profile, state.hero.classId), signedIn: account !== null }, x, y);
+  const hit = hitHome(cssW, cssH, { party: partyView(), canClaimSupply: charCanClaimSupply(), signedIn: account !== null }, x, y);
   if (hit === null) {
     homeLoadoutSel = null;
     return;
   }
   if (hit.kind === 'loadoutSkill') {
-    const sid = classSkillsOf(profile, state.hero.classId)[hit.index];
+    const sid = charSkillsNow()[hit.index];
     if (sid !== undefined && !(homeLoadoutSel?.kind === 'skill' && homeLoadoutSel.id === sid)) {
       homeLoadoutSel = { kind: 'skill', id: sid };
       haptic('tap');
@@ -3558,7 +3879,7 @@ function onHomeDown(x: number, y: number): void {
     return;
   }
   if (hit.kind === 'loadoutPerk') {
-    const pid = classPerks(profile, state.hero.classId)[hit.index];
+    const pid = charPerksNow()[hit.index];
     if (pid !== undefined && !(homeLoadoutSel?.kind === 'perk' && homeLoadoutSel.id === pid)) {
       homeLoadoutSel = { kind: 'perk', id: pid };
       haptic('tap');
@@ -3750,7 +4071,7 @@ function setGuestReady(on: boolean): void {
 
 function optionsInfo(): OptionsInfo {
   const nick = cleanNickname(profile.nickname) || (account?.hasNickname === true ? account.name : '');
-  return { latencyMs, vibrate: settings.vibrate, fontScale: UI.fontScale, mapZoom: UI.mapZoom, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId };
+  return { latencyMs, vibrate: settings.vibrate, fontScale: UI.fontScale, mapZoom: UI.mapZoom, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
 }
 
 /** 닉네임 설정·변경 창 (Google 본명·이메일 노출 금지) */
@@ -3834,6 +4155,7 @@ function onOptionsDown(x: number, y: number): void {
           return;
         }
         profile = emptyProfile();
+        advSel = null;
         saveProfile(profile);
         goldSinks = emptyGoldSinks();
         saveGoldSinks(goldSinks);
@@ -3859,6 +4181,7 @@ function onOptionsDown(x: number, y: number): void {
         void runOnline((a) => a.deleteAccount()).then((r) => {
           if (r === null) return;
           profile = emptyProfile();
+          advSel = null;
           saveProfile(profile);
           goldSinks = emptyGoldSinks();
           saveGoldSinks(goldSinks);
@@ -3873,7 +4196,8 @@ function onOptionsDown(x: number, y: number): void {
 /** 지금 직업 초기화: 끼던 장비를 모두 해제해 창고로 옮긴다 (무한 보급 방지를 위해 보급 수령 여부는 바꾸지 않는다) */
 function resetClass(): void {
   const cls = state.hero.classId;
-  if (!window.confirm(`${CLASSES[cls].name}의 착용 장비를 모두 해제해 창고로 옮길까요?`)) return;
+  const who = charName();
+  if (!window.confirm(`${who}의 착용 장비를 모두 해제해 창고로 옮길까요?`)) return;
   const stash = accessibleContainer(state);
   if (stash === undefined) return;
   for (const slot of EQUIP_SLOTS) {
@@ -3884,10 +4208,11 @@ function resetClass(): void {
     stash.items.push(it);
   }
   saveLobby();
-  profile = { ...profile, loadouts: { ...profile.loadouts, [cls]: {} } };
+  // 모험가는 saveLobby가 모험가 칸에 빈 장비를 남긴다 (직업 장비는 건드리지 않는다)
+  if (state.hero.adv === undefined) profile = { ...profile, loadouts: { ...profile.loadouts, [cls]: {} } };
   saveProfile(profile);
-  openLobby(cls, 'options');
-  toast(`${CLASSES[cls].name}의 착용 장비를 모두 창고로 옮겼다`, 'ok');
+  openLobby(profile.lastClass, 'options');
+  toast(`${who}의 착용 장비를 모두 창고로 옮겼다`, 'ok');
 }
 
 /** 로비 탭 바꾸기 (거래 탭은 매물을, 결투장은 상대를 새로 불러온다) */
@@ -5261,6 +5586,8 @@ function frameBody(now: number): void {
         view: classView,
         statSel,
         signedIn: account !== null,
+        listMode: classListMode,
+        adv: classListMode === 'adv' ? advTabInfo() : null,
       });
     } else if (lobbyTab === 'hideout') {
       drawHideout(ctx, cssW, cssH, hideoutInfo(), hideoutTab, hideoutTrainPage);
@@ -5592,6 +5919,8 @@ function startOnline(): void {
           const mergedNick = cleanNickname(p.nickname) || localNick;
           profile = mergedNick !== '' ? { ...p, nickname: mergedNick } : p;
           saveProfile(profile);
+          advSel = profile.lastAdv ?? null;
+          advDraft = null;
           openLobby(PLAYABLE_CLASSES.includes(p.lastClass) ? p.lastClass : 'warrior', lobbyTab);
           if (account !== null && !account.hasNickname) {
             if (mergedNick !== '') {
@@ -6378,6 +6707,7 @@ function onSocialDown(x: number, y: number): void {
 /** 결투 시작: 로비 상태는 맡겨 두고, 상대 고스트와 거리 1에서 바로 붙는다 */
 function startDuel(card: DuelCard): void {
   if (!isLobby() || duelCtx !== null) return;
+  if (state.hero.adv !== undefined) return void toast('모험가는 아직 결투장에 나갈 수 없다 · 직업 캐릭터로 바꿔 주세요', 'info');
   closeGoldWorkshop();
   saveLobby();
   const lobby = state;
@@ -6449,12 +6779,15 @@ function startTraining(onboarding = false): void {
   if (!onboarding) saveLobby();
   const lobby = state;
   const classId = state.hero.classId;
+  const advT = currentAdv();
+  const advSlotT = state.hero.adv?.slot;
   state = createTraining({
     seed: Date.now() >>> 0 || 1,
     classId,
-    loadout: profile.loadouts[classId] ?? null,
-    perks: classPerks(profile, classId),
-    classSkills: classSkillsOf(profile, classId),
+    adventurer: advT !== null && advSlotT !== undefined ? advHeroOf(advT, advSlotT) : undefined,
+    loadout: advT !== null ? advT.loadout : (profile.loadouts[classId] ?? null),
+    perks: advT !== null ? advT.perks : classPerks(profile, classId),
+    classSkills: advT !== null ? [] : classSkillsOf(profile, classId),
     camp: campBonusOf(profile.hideout, profile.trainXp),
   });
   trainingCtx = { lobby, stats: createTrainingStats(performance.now()), onboarding };
@@ -6695,6 +7028,7 @@ function partyName(uid: string): string {
 function startPartyRun(paid = false): void {
   const p = social.party;
   if (!isLobby() || p === null || account === null || link === null) return startRun();
+  if (state.hero.adv !== undefined) return void toast('모험가는 아직 파티로 들어갈 수 없다 · 혼자 출정하거나 직업 캐릭터로 바꿔 주세요', 'info');
   if (host !== null) {
     toast('파티원을 기다리는 중…', 'info');
     return;
@@ -7173,6 +7507,10 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     toast('방장과 게임 버전이 달라 함께 들어가지 못했다 · 둘 다 새로고침해 주세요', 'err');
     return no('게임 버전이 다르다 (새로고침 필요)');
   }
+  if (state.hero.adv !== undefined) {
+    toast('모험가는 아직 파티로 들어갈 수 없다 · 직업 캐릭터로 바꿔 준비해 주세요', 'err');
+    return no('모험가는 아직 파티 불가');
+  }
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
     toast(bowErr, 'err');
@@ -7193,7 +7531,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   setCamp(state, effectiveCampOf(profile));
   const preGoldSinks = goldSinks;
   const usedBless = goldSinks.activeBlessing;
-  goldSinks = commitRunGoldSinks(goldSinks, state.hero.classId, state.equipment);
+  goldSinks = commitRunGoldSinks(goldSinks, state.hero.adv !== undefined ? null : state.hero.classId, state.equipment);
   saveGoldSinks(goldSinks);
   saveLobby();
   const preRun = profile;

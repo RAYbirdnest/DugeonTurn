@@ -98,6 +98,7 @@ import {
   CLASSES,
   DEBUFF_LABEL,
   DMG_COLOR,
+  FAMILY_NAME,
   GRADE_LABEL,
   POISON_MAX_STACKS,
   SKILL_IDS,
@@ -108,6 +109,7 @@ import {
   skillCoef,
   skillCoefParts,
   skillDmgType,
+  skillFamily,
   type CheckType,
   type ClassId,
   type DebuffKind,
@@ -119,7 +121,7 @@ import {
   type WeaponDef,
 } from './data';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
-import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow } from './inventory';
+import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow, recomputeHero } from './inventory';
 import { addTrainXp } from './camp';
 import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
@@ -160,12 +162,14 @@ export function effectiveCd(h: Hero, id: SkillId): number {
  */
 export function equippedClassSkill(h: Hero, which: 0 | 1): SkillId | undefined {
   const cs = h.classSkills ?? [];
+  // 모험가는 해금해서 낀 것만 (직업 기본 스킬을 공짜로 주지 않는다)
+  const adv = h.adv !== undefined;
   if (h.classId === 'mage') {
     if (which === 1) return undefined;
     const sel = h.spellSel ?? 0;
-    return cs[sel >= 0 && sel < cs.length ? sel : 0] ?? CLASSES.mage.classSkill;
+    return cs[sel >= 0 && sel < cs.length ? sel : 0] ?? (adv ? undefined : CLASSES.mage.classSkill);
   }
-  return which === 0 ? (cs[0] ?? CLASSES[h.classId].classSkill) : cs[1];
+  return which === 0 ? (cs[0] ?? (adv ? undefined : CLASSES[h.classId].classSkill)) : cs[1];
 }
 
 /** 마법사 스크롤북에서 주문을 고른다 (등록한 칸만) */
@@ -302,6 +306,11 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const d = enc.distance;
   const skill = (id: SkillId, cls: boolean): ActionInfo => {
     const s = SKILLS[id];
+    // 모험가: 직업 스킬은 그 계열 무기를 들었을 때만
+    if (cls && h.adv !== undefined) {
+      const fam = skillFamily(id);
+      if (fam !== null && fam !== h.classId) return { label: s.name, ok: false, note: `${FAMILY_NAME[fam]} 필요` };
+    }
     const outOfRange = d < s.minRange || d > s.maxRange;
     if (h.skillCds[id] > 0) {
       const price = cls ? (h.mods?.bloodPricePct ?? 0) : 0;
@@ -313,14 +322,16 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const parts = skillCoefParts(id);
     return { label: s.name, ok: true, note: `${skillCoef(id)}${est}`, color: parts[0]?.color };
   };
-  const cs0 = equippedClassSkill(h, 0) ?? CLASSES[h.classId].classSkill;
+  const cs0 = equippedClassSkill(h, 0);
   const cs1 = equippedClassSkill(h, 1);
+  const emptyNote = h.adv !== undefined ? (h.classId === 'mage' ? '스크롤북이 비었다' : '스킬 서적으로 해금') : '';
+  const classSkill1: ActionInfo = cs0 !== undefined ? skill(cs0, true) : { label: '빈 칸', ok: false, note: emptyNote };
   const classSkill2: ActionInfo =
     cs1 !== undefined
       ? skill(cs1, true)
       : h.classId === 'mage'
         ? { label: '스크롤북', ok: false, note: 'Q·E로 주문 고르기' }
-        : { label: '빈 칸', ok: false, note: `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+        : { label: '빈 칸', ok: false, note: h.adv !== undefined ? emptyNote : `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
   // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
@@ -345,7 +356,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     const locked = (a: ActionInfo): ActionInfo => ({ label: a.label, ok: false, note: '활 장착 필요' });
     return {
       basic: locked(basic),
-      classSkill: locked(skill(cs0, true)),
+      classSkill: locked(classSkill1),
       classSkill2: locked(classSkill2),
       weaponSkill: locked(skill(w.skill, false)),
       approach,
@@ -353,7 +364,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       move,
     };
   }
-  return { basic, classSkill: skill(cs0, true), classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
+  return { basic, classSkill: classSkill1, classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
 export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
@@ -1132,7 +1143,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
     case 'classSkill':
     case 'classSkill2':
     case 'weaponSkill': {
-      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? (equippedClassSkill(h, 0) ?? CLASSES[h.classId].classSkill) : equippedClassSkill(h, 1);
+      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? equippedClassSkill(h, 0) : equippedClassSkill(h, 1);
       if (id === undefined) return;
       if (h.skillCds[id] > 0) {
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
@@ -1800,7 +1811,7 @@ function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   const bootsOn = hasActiveArtifact(state, 'shadowStriderBoots');
   const bootsUsed = h.artCounters?.shadowStriderBoots ?? 0;
   const bootsBonus = bootsOn && bootsUsed < 2 ? 25 : 0;
-  if (rngPercent(state) < CLASSES[h.classId].evadePct + (h.gear.evadePct ?? 0) + bootsBonus) {
+  if (rngPercent(state) < (h.adv !== undefined ? 0 : CLASSES[h.classId].evadePct) + (h.gear.evadePct ?? 0) + bootsBonus) {
     log(state, 'monsterHit', `${def.name} 공격: 회피!`, { fx: { target: 'hero', kind: 'evade', amount: 0, label: `${def.name} 공격`, ranged: def.minRange > 1, basicAttack: true } });
     if (bootsOn && bootsUsed < 2) {
       (h.artCounters ??= {}).shadowStriderBoots = bootsUsed + 1;
@@ -2038,6 +2049,15 @@ function forceSwap(state: GameState): void {
   const h = state.hero;
   h.weaponIdx = h.weaponIdx === 0 ? 1 : 0;
   h.swapCd = SWAP_CD_TICKS;
+  if (h.adv !== undefined) {
+    // 모험가: 무기 계열이 바뀌면 전투 방식도 바뀐다
+    const before = h.classId;
+    recomputeHero(state);
+    if (h.classId !== before) {
+      log(state, 'swap', `무기 교체: ${currentWeapon(h).name} · ${FAMILY_NAME[h.classId]} 전투 방식`);
+      return;
+    }
+  }
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
 }
 
@@ -2065,7 +2085,7 @@ export function useItem(state: GameState, item: ItemId): void {
   if (enc === null || !inCombat(state)) return;
   const users = ITEM_BASES[item].classes;
   const name = ITEM_BASES[item].name;
-  if (users !== null && !users.includes(h.classId)) {
+  if (users !== null && h.adv === undefined && !users.includes(h.classId)) {
     log(state, 'item', `${name}은(는) ${users.map((c) => CLASSES[c].name).join('·')}만 던질 수 있다`);
     return;
   }

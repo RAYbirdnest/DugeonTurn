@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 02f2806 (v0.95). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 6879줄
+# neon-context-04-rest.txt · 코드 기준 커밋 b854cf2 (v0.96). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7152줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -912,6 +912,203 @@ export function todayKey(now = new Date()): string {
 }
 
 
+===== FILE: src/adventurer.ts (195줄) =====
+// 모험가 모드 저장 데이터 (v0.96).
+// 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 직업 캐릭터와 같이 쓰고,
+// 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
+// 스탯은 모두 8에서 시작하고, 레벨마다 받는 포인트로 나눈다 (스탯 하나 최대 25: 모든 스탯을 높일 수는 없다).
+// 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
+import { ADV_BASE_STAT, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, SCROLLBOOK_SLOTS, SKILLS, type SkillId } from './sim/data';
+import { bookOf } from './sim/books';
+import { levelOf, perkDef, perkSlots } from './sim/perks';
+import { STAT_NAMES, type StatKey, type Stats } from './sim/stats';
+import type { AdvHero, EquipSlot, Item } from './sim/types';
+
+export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
+
+/** 처음 만들 때 주는 장비와 보급 (사망 뒤 다시 받는 기본 보급도 같다) */
+export const ADV_STARTER: { equip: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> } = {
+  equip: { main: 'shortsword', chest: 'robe', legs: 'clothPants', feet: 'clothShoes' },
+  supplies: { potion: 2 },
+};
+
+/** 모험가 초상화 종류 (그림이 오기 전에는 무기 계열 직업 초상화로 그린다) */
+export const ADV_PORTRAITS = 4;
+
+export interface AdventurerSave {
+  /** 칸이 바뀌어도 같은 모험가임을 알아보는 표시 */
+  id: string;
+  name: string;
+  portrait: number;
+  xp: number;
+  /** 배분한 스탯 포인트 (8 위에 더한다) */
+  alloc: Stats;
+  /** 서적으로 연 퍽 */
+  perksOpen: string[];
+  /** 서적으로 연 스킬 (주문 포함) */
+  skillsOpen: SkillId[];
+  /** 낀 퍽 (레벨에 따라 1~4칸) */
+  perks: string[];
+  /** 스킬 칸 (주문이 아닌 것, 최대 2) */
+  skills: SkillId[];
+  /** 스크롤북 주문 (최대 6, 마법 무기를 들었을 때) */
+  spells: SkillId[];
+  loadout: Partial<Record<EquipSlot, Item>>;
+  /** 기본 보급을 받을 수 있나 (처음 · 사망 뒤) */
+  supplyReady: boolean;
+}
+
+/** 모험가 칸 3개 (빈 칸은 null) */
+export type AdventurerSlots = (AdventurerSave | null)[];
+
+export function emptyAdventurerSlots(): AdventurerSlots {
+  return Array.from({ length: ADV_SLOTS }, () => null);
+}
+
+export function zeroStats(): Stats {
+  return { agi: 0, det: 0, dex: 0, str: 0, int: 0, vit: 0, wil: 0 };
+}
+
+export function isSpell(id: SkillId): boolean {
+  return CLASS_SKILLS.mage.includes(id);
+}
+
+export function advLevel(a: AdventurerSave): number {
+  return levelOf(a.xp).level;
+}
+
+/** 기본 스탯 = 8 + 배분 */
+export function advBase(a: AdventurerSave): Stats {
+  const out = zeroStats();
+  for (const k of STAT_KEYS) out[k] = ADV_BASE_STAT + a.alloc[k];
+  return out;
+}
+
+export function advPointsUsed(a: AdventurerSave): number {
+  return STAT_KEYS.reduce((n, k) => n + a.alloc[k], 0);
+}
+
+export function advPointsLeft(a: AdventurerSave): number {
+  return Math.max(0, advPoints(advLevel(a)) - advPointsUsed(a));
+}
+
+/** 스탯 하나에 더 넣을 수 있는 포인트 */
+export function advStatRoom(a: AdventurerSave, k: StatKey): number {
+  return Math.max(0, ADV_STAT_MAX - ADV_BASE_STAT - a.alloc[k]);
+}
+
+/** 포인트 배분 (draft: 스탯별로 더할 양). 남은 포인트·스탯 상한을 넘으면 null */
+export function allocate(a: AdventurerSave, draft: Partial<Stats>): AdventurerSave | null {
+  const alloc = { ...a.alloc };
+  let used = 0;
+  for (const k of STAT_KEYS) {
+    const add = Math.max(0, Math.floor(draft[k] ?? 0));
+    if (add > advStatRoom(a, k)) return null;
+    alloc[k] += add;
+    used += add;
+  }
+  if (used <= 0 || used > advPointsLeft(a)) return null;
+  return { ...a, alloc };
+}
+
+/** 낀 퍽·스킬·주문을 해금·칸 수에 맞게 거른다 */
+export function fixLoadoutRules(a: AdventurerSave): AdventurerSave {
+  const lv = advLevel(a);
+  const perks = uniq(a.perks.filter((id) => a.perksOpen.includes(id))).slice(0, perkSlots(lv));
+  const skills = uniq(a.skills.filter((id) => a.skillsOpen.includes(id) && !isSpell(id))).slice(0, ADV_SKILL_SLOTS);
+  const spells = uniq(a.spells.filter((id) => a.skillsOpen.includes(id) && isSpell(id))).slice(0, SCROLLBOOK_SLOTS);
+  return { ...a, perks, skills, spells };
+}
+
+function uniq<T>(xs: readonly T[]): T[] {
+  return xs.filter((x, i) => xs.indexOf(x) === i);
+}
+
+/** sim에 넘길 모험가 영웅 정보 */
+export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
+  const f = fixLoadoutRules(a);
+  return { slot, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
+}
+
+/** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
+export function newAdventurer(id: string, name: string, portrait: number, loadout: Partial<Record<EquipSlot, Item>>): AdventurerSave {
+  return {
+    id,
+    name: cleanAdvName(name) || '이름 없는 모험가',
+    portrait: Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(portrait))),
+    xp: 0,
+    alloc: zeroStats(),
+    perksOpen: [],
+    skillsOpen: [],
+    perks: [],
+    skills: [],
+    spells: [],
+    loadout,
+    supplyReady: false,
+  };
+}
+
+export function cleanAdvName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001F\u007F]/g, '').replace(/\s+/g, ' ').trim().slice(0, 12).trim();
+}
+
+/** 서적을 읽는다. 이미 연 것이면 null (서적은 남긴다) */
+export function readBook(a: AdventurerSave, item: Item): { next: AdventurerSave; title: string } | null {
+  const b = bookOf(item);
+  if (b === null) return null;
+  if (b.kind === 'perk') {
+    if (a.perksOpen.includes(b.id)) return null;
+    return { next: { ...a, perksOpen: [...a.perksOpen, b.id] }, title: perkDef(b.id)?.name ?? b.id };
+  }
+  const sid = b.id as SkillId;
+  if (a.skillsOpen.includes(sid)) return null;
+  return { next: { ...a, skillsOpen: [...a.skillsOpen, sid] }, title: SKILLS[sid].name };
+}
+
+/** 저장본 검사 (모르는 값은 버린다) */
+export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Partial<Record<EquipSlot, Item>>): AdventurerSlots {
+  const out = emptyAdventurerSlots();
+  if (!Array.isArray(raw)) return out;
+  for (let i = 0; i < ADV_SLOTS; i++) {
+    const v = raw[i] as Record<string, unknown> | null | undefined;
+    if (typeof v !== 'object' || v === null) continue;
+    const alloc = zeroStats();
+    const ra = (typeof v.alloc === 'object' && v.alloc !== null ? v.alloc : {}) as Record<string, unknown>;
+    for (const k of STAT_KEYS) {
+      const n = ra[k];
+      alloc[k] = typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.min(ADV_STAT_MAX - ADV_BASE_STAT, Math.floor(n))) : 0;
+    }
+    const strList = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : []);
+    const skillList = (x: unknown): SkillId[] => strList(x).filter((s): s is SkillId => Object.prototype.hasOwnProperty.call(SKILLS, s));
+    const xp = typeof v.xp === 'number' && Number.isFinite(v.xp) ? Math.max(0, Math.min(10_000_000, Math.floor(v.xp))) : 0;
+    let a: AdventurerSave = {
+      id: typeof v.id === 'string' && v.id.length > 0 ? v.id.slice(0, 24) : `adv${i}`,
+      name: cleanAdvName(v.name) || '이름 없는 모험가',
+      portrait: typeof v.portrait === 'number' && Number.isFinite(v.portrait) ? Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(v.portrait))) : 0,
+      xp,
+      alloc,
+      perksOpen: uniq(strList(v.perksOpen).filter((id) => perkDef(id) !== undefined)),
+      skillsOpen: uniq(skillList(v.skillsOpen)),
+      perks: strList(v.perks),
+      skills: skillList(v.skills),
+      spells: skillList(v.spells),
+      loadout: cleanLoadout(v.loadout),
+      supplyReady: v.supplyReady === true,
+    };
+    // 배분이 레벨 포인트를 넘으면(저장본 손상) 처음부터 다시 나누게 한다
+    if (advPointsUsed(a) > advPoints(advLevel(a))) a = { ...a, alloc: zeroStats() };
+    out[i] = fixLoadoutRules(a);
+  }
+  return out;
+}
+
+/** 스탯 이름 (화면용) */
+export function statName(k: StatKey): string {
+  return STAT_NAMES[k];
+}
+
+
 ===== FILE: src/crashGuard.ts (226줄) =====
 // 전역 오류 보호: 한 프레임에서 오류가 나도 게임 루프가 멈추지 않게 한다.
 // - 프레임 오류: 잡아서 기록하고, 화면 위쪽에 짧은 알림 띠를 그린다. 다음 프레임은 그대로 돈다.
@@ -1263,7 +1460,7 @@ declare const __ASSET_HASH__: Record<string, string>;
 declare const __PATCH_LATEST__: { version: string; date: string; title: string; items: string[] };
 
 
-===== FILE: src/goldSinks.ts (530줄) =====
+===== FILE: src/goldSinks.ts (531줄) =====
 // 골드 공방 (v0.64 완전체 — 4대 골드 소모처):
 // ① 장비 옵션 재감정: 최대 3회 (500G → 1,000G → 2,000G), 고유 스탯·유물 패시브·세트 유지
 // ② 출정 장비 보험: 부위별·일괄 가입(1판 유효), 던전 사망 시 가입 장비 각각 50% 확률로 창고 귀환
@@ -1442,8 +1639,9 @@ export function applyBlessingToCamp(base: CampBonus, blessing: BlessingId | null
 }
 
 /** 출정 시점 확정: 실제 착용 중인 보험 장비 스냅샷 + 1판 축복 소모 및 4판 재충전 쿨타임 적용 */
-export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId, equipment: Record<EquipSlot, Item | null>): GoldSinksState {
-  const clsIns = gs.insuredByClass[classId];
+/** classId가 null이면(모험가) 보험은 건드리지 않는다 (직업 캐릭터의 보험을 쓰거나 지우지 않게) */
+export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId | null, equipment: Record<EquipSlot, Item | null>): GoldSinksState {
+  const clsIns = classId === null ? undefined : gs.insuredByClass[classId];
   const inRunInsurance: Item[] = [];
   if (clsIns !== undefined) {
     for (const [sl, entry] of Object.entries(clsIns) as [EquipSlot, InsuredEntry][]) {
@@ -1458,7 +1656,7 @@ export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId, equipme
     }
   }
   const nextInsured = { ...gs.insuredByClass };
-  delete nextInsured[classId];
+  if (classId !== null) delete nextInsured[classId];
   const usedBlessing = gs.activeBlessing;
   return {
     ...gs,
@@ -3015,7 +3213,7 @@ export function leftText(ms: number): string {
 export const MAX_PRICE = 1_000_000;
 
 
-===== FILE: src/online/online.ts (940줄) =====
+===== FILE: src/online/online.ts (941줄) =====
 // Firebase 연동 (처음 화면이 뜬 뒤에 따로 불러온다). Google 로그인 · 프로필 서버 저장 · 경매장(즉시 구매가) · 1:1 거래.
 //
 // 무료 요금제(Spark)라 서버 함수 없이 클라이언트가 Firestore 트랜잭션으로 처리한다.
@@ -3214,6 +3412,7 @@ function plainItem(it: Item, depth = 0): Item {
   if (it.rerollCount !== undefined && it.rerollCount > 0) out.rerollCount = it.rerollCount;
   if (it.enhance !== undefined && it.enhance > 0) out.enhance = it.enhance;
   if (it.infusion !== undefined) out.infusion = it.infusion;
+  if (it.book !== undefined) out.book = it.book;
   if (depth === 0 && it.sealed !== undefined && it.sealed !== null) out.sealed = plainItem(it.sealed, 1);
   return out;
 }
@@ -5042,7 +5241,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1082줄) =====
+===== FILE: src/patchNotes.ts (1097줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5055,6 +5254,21 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '0.96',
+    date: '2026-12-19',
+    title: '특수 모드: 모험가 (1단계)',
+    items: [
+      '직업 탭 왼쪽 위 「모험가」를 누르면 직업이 없는 모험가를 3명까지 만들어 키울 수 있다. 창고 · 골드 · 은신처 · 상인은 직업 캐릭터와 함께 쓴다',
+      '모험가의 전투 방식은 지금 든 무기 계열로 정해진다: 검 · 방패 → 전사, 도끼 → 바바리안, 단검 · 레이피어 · 숏소드 → 도적, 활 → 레인저, 지팡이 · 마도서 · 완드 → 마법사. 전투 중 무기를 바꾸면 패링과 공격 패턴도 함께 바뀐다',
+      '모든 스탯이 8에서 시작한다. 레벨마다 스탯 포인트 2(5레벨마다 +3, Lv 20까지 50)를 받아 직접 나눈다. 한 스탯은 25까지라 모든 스탯을 좋게 올릴 수는 없다',
+      '퍽과 스킬은 던전에서 나오는 「퍽 서적」 · 「스킬 서적」을 읽어야 열린다. 원래 해금 레벨이 높은 것일수록 드물다. 서적은 아이템이라 창고에 두거나 거래할 수 있고, 「보물 모두 팔기」에서는 빠진다',
+      '열린 퍽은 직업에 상관없이 레벨에 따른 퍽 칸(최대 4칸)에 낀다. 자원을 쓰는 퍽(분노 · 방패 각인 · 약점 표식 등)은 그 계열 무기를 들었을 때만 효과가 난다',
+      '스킬은 2칸, 마법사 주문은 스크롤북 6칸에 따로 등록한다. 스킬은 그 계열 무기를 들었을 때만 쓸 수 있고, 마법 무기를 들면 스크롤북 주문을 쓴다',
+      '모험가도 던전에서 죽으면 들고 간 장비와 가방을 모두 잃는다(모험가 자신은 남는다). 직업 특성(도적 회피 등)과 직업 전용 장비 제한은 없다',
+      '이번 단계에서 모험가는 혼자 출정과 훈련장만 된다. 파티 · 결투장 · 출정 장비 보험은 다음 단계에서 연다',
+    ],
+  },
   {
     version: '0.95',
     date: '2026-12-19',
@@ -6126,7 +6340,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (495줄) =====
+===== FILE: src/profile.ts (556줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -6137,6 +6351,9 @@ import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
 import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
+import { bookOf, bookTitle, isBookBase } from './sim/books';
+import { cleanAdventurers, emptyAdventurerSlots, fixLoadoutRules, type AdventurerSave, type AdventurerSlots } from './adventurer';
+import { ADV_SLOTS } from './sim/data';
 import { capGuestXpGain } from './guestPolicy';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, studyXpPct, trainingPct, type HideoutState } from './hideout';
@@ -6172,6 +6389,10 @@ export interface Profile {
   nickname?: string;
   /** 직업별 무료 기본 보급품 수령 가능 여부 (최초 시작 · 던전 사망 시 true, 수령 · 탈출 시 false) */
   supplyReady?: Partial<Record<ClassId, boolean>>;
+  /** 모험가 3칸 (v0.96, 빈 칸은 null) */
+  adventurers?: AdventurerSlots;
+  /** 마지막으로 고른 모험가 칸 (null이면 직업 캐릭터 lastClass) */
+  lastAdv?: number | null;
 }
 
 /** 닉네임 정리: 앞뒤 공백 제거, '@' 포함(이메일) 차단, 2~12자. 조건에 안 맞으면 빈 문자열 */
@@ -6277,6 +6498,13 @@ export function cleanItem(v: unknown, depth = 0): Item | null {
     const enh = Math.min(ENHANCE_MAX, Math.floor(v.enhance));
     it.enhance = enh;
     if (enh >= ENHANCE_MAX && isInfusionId(v.infusion)) it.infusion = v.infusion;
+  }
+  // 서적: 가리키는 퍽·스킬이 맞아야 하고, 이름은 대상에서 다시 만든다 (모르는 서적은 버린다)
+  if (isBookBase(effBaseId)) {
+    const b = bookOf({ baseId: effBaseId, book: typeof v.book === 'string' ? v.book : undefined });
+    if (b === null) return null;
+    it.book = b.id;
+    it.name = bookTitle(b.kind, b.id);
   }
   if (depth === 0 && isVoidPouchBase(effBaseId) && v.sealed !== undefined && v.sealed !== null) {
     const sealed = cleanItem(v.sealed, 1);
@@ -6387,7 +6615,27 @@ function migrate(raw: unknown): Profile | null {
       p.progress[cls] = { xp, perks: validPerks(cls, level, Array.isArray(pr.perks) ? pr.perks : []), skills: validSkills(cls, level, Array.isArray(pr.skills) ? pr.skills : []) };
     }
   }
+  p.adventurers = cleanAdventurers(raw.adventurers, cleanLoadout);
+  const la = raw.lastAdv;
+  p.lastAdv = typeof la === 'number' && Number.isInteger(la) && la >= 0 && la < ADV_SLOTS && p.adventurers[la] !== null ? la : null;
   return p;
+}
+
+// ---- 모험가 ---------------------------------------------------------------------
+
+export function adventurersOf(p: Profile): AdventurerSlots {
+  return p.adventurers ?? emptyAdventurerSlots();
+}
+
+export function adventurerAt(p: Profile, slot: number): AdventurerSave | null {
+  return adventurersOf(p)[slot] ?? null;
+}
+
+/** 모험가 하나를 바꾼다 (null이면 칸을 비운다) */
+export function withAdventurer(p: Profile, slot: number, a: AdventurerSave | null): Profile {
+  const list = [...adventurersOf(p)];
+  list[slot] = a === null ? null : fixLoadoutRules(a);
+  return { ...p, adventurers: list };
 }
 
 // ---- 직업 레벨 · 퍽 ------------------------------------------------------------
@@ -6442,6 +6690,21 @@ export function canClaimSupply(p: Profile, cls: ClassId): boolean {
 
 export function withSupplyReady(p: Profile, cls: ClassId, ready: boolean): Profile {
   return { ...p, supplyReady: { ...(p.supplyReady ?? {}), [cls]: ready } };
+}
+
+/** 이번 판 캐릭터(직업 또는 모험가)의 누적 경험치 */
+export function charXp(p: Profile, state: GameState): number {
+  const adv = state.hero.adv;
+  if (adv !== undefined) return adventurerAt(p, adv.slot)?.xp ?? 0;
+  return classXp(p, state.hero.classId);
+}
+
+function withCharXp(p: Profile, state: GameState, gained: number): Profile {
+  const adv = state.hero.adv;
+  if (adv === undefined) return withXp(p, state.hero.classId, gained);
+  const a = adventurerAt(p, adv.slot);
+  if (a === null) return p;
+  return withAdventurer(p, adv.slot, { ...a, xp: a.xp + Math.max(0, Math.floor(gained)) });
 }
 
 export function withXp(p: Profile, cls: ClassId, gained: number): Profile {
@@ -6555,8 +6818,26 @@ export function lobbySnapshot(p: Profile, state: GameState): Profile {
     ...p,
     stash: compactStacks([...(stash?.items ?? []), ...state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold')]),
     pocket: state.pocket.map((e) => e.item),
-    loadouts: { ...p.loadouts, [state.hero.classId]: equipmentOf(state) },
-    lastClass: state.hero.classId,
+    ...withCharLoadout(p, state, equipmentOf(state)),
+  };
+}
+
+/** 지금 캐릭터(직업 또는 모험가)의 장비를 바꾸고 마지막 선택을 남긴다 */
+function withCharLoadout(p: Profile, state: GameState, loadout: Partial<Record<EquipSlot, Item>>, supplyReady?: boolean): Partial<Profile> {
+  const adv = state.hero.adv;
+  if (adv !== undefined) {
+    const a = adventurerAt(p, adv.slot);
+    if (a === null) return { lastAdv: null };
+    const list = [...adventurersOf(p)];
+    list[adv.slot] = { ...a, loadout, ...(supplyReady !== undefined ? { supplyReady } : {}) };
+    return { adventurers: list, lastAdv: adv.slot };
+  }
+  const cls = state.hero.classId;
+  return {
+    loadouts: { ...p.loadouts, [cls]: loadout },
+    lastClass: cls,
+    lastAdv: null,
+    ...(supplyReady !== undefined ? { supplyReady: { ...(p.supplyReady ?? {}), [cls]: supplyReady } } : {}),
   };
 }
 
@@ -6568,14 +6849,11 @@ export function lobbySnapshot(p: Profile, state: GameState): Profile {
 export const NIGHTMARE_FEE = 200;
 
 export function onEnter(p: Profile, state: GameState): Profile {
-  const cls = state.hero.classId;
   return {
     ...p,
     stash: compactStacks(state.stashLeft),
     pocket: state.pocket.map((e) => e.item),
-    loadouts: { ...p.loadouts, [cls]: {} },
-    supplyReady: { ...(p.supplyReady ?? {}), [cls]: true },
-    lastClass: cls,
+    ...withCharLoadout(p, state, {}, true),
     runs: p.runs + 1,
   };
 }
@@ -6586,15 +6864,14 @@ export function onEnter(p: Profile, state: GameState): Profile {
  */
 export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = true): Profile {
   const xp = runXpGain(p0, state, extraXpPct);
-  const xpAdj = capGuestXpGain(classXp(p0, state.hero.classId), xp.gained, signedIn);
-  // 직업 경험치(게스트는 Lv 5 상한) · 훈련 스킬 경험치(훈련장 보너스, 죽어도 모두) · 약초밭 자람
+  const xpAdj = capGuestXpGain(charXp(p0, state), xp.gained, signedIn);
+  // 직업(모험가) 경험치(게스트는 Lv 5 상한) · 훈련 스킬 경험치(훈련장 보너스, 죽어도 모두) · 약초밭 자람
   const p = {
-    ...withXp(p0, state.hero.classId, xpAdj.gained),
+    ...withCharXp(p0, state, xpAdj.gained),
     xpBoost: xp.boosted && xpAdj.gained > 0 ? p0.xpBoost - 1 : p0.xpBoost,
     trainXp: addTrainXpTo(p0.trainXp, state.hero.trainXp ?? {}, trainingPct(p0.hideout)),
     hideout: growHerbs(p0.hideout),
   };
-  const cls = state.hero.classId;
   const pocket = state.pocket.map((e) => e.item);
   const merchants = markRestock(p.merchants);
   const bagRaw = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
@@ -6604,8 +6881,7 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
       ...p,
       stash: compactStacks([...state.stashLeft, ...vp.preserved]),
       pocket,
-      loadouts: { ...p.loadouts, [cls]: {} },
-      supplyReady: { ...(p.supplyReady ?? {}), [cls]: true },
+      ...withCharLoadout(p, state, {}, true),
       merchants,
     };
   }
@@ -6615,8 +6891,7 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
     gold: p.gold + farmedGold,
     stash: compactStacks([...state.stashLeft, ...vp.kept, ...vp.preserved]),
     pocket,
-    loadouts: { ...p.loadouts, [cls]: equipmentOf(state) },
-    supplyReady: { ...(p.supplyReady ?? {}), [cls]: false },
+    ...withCharLoadout(p, state, equipmentOf(state), false),
     escapes: p.escapes + 1,
     merchants: applyKills(merchants, state.kills),
   };

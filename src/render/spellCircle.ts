@@ -200,7 +200,7 @@ export function activeConstellation(w: number, h: number, state: GameState, sele
   if (act === null) return null;
   const hero = state.hero;
   let skillId: SkillId | null = null;
-  if (act === 'classSkill') skillId = equippedClassSkill(hero, 0) ?? CLASSES[hero.classId].classSkill;
+  if (act === 'classSkill') skillId = equippedClassSkill(hero, 0) ?? (hero.adv !== undefined ? null : CLASSES[hero.classId].classSkill);
   else if (act === 'classSkill2') skillId = equippedClassSkill(hero, 1) ?? null;
   else if (act === 'weaponSkill') skillId = currentWeapon(hero).skill;
 

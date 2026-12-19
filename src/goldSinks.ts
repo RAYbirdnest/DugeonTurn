@@ -176,8 +176,9 @@ export function applyBlessingToCamp(base: CampBonus, blessing: BlessingId | null
 }
 
 /** 출정 시점 확정: 실제 착용 중인 보험 장비 스냅샷 + 1판 축복 소모 및 4판 재충전 쿨타임 적용 */
-export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId, equipment: Record<EquipSlot, Item | null>): GoldSinksState {
-  const clsIns = gs.insuredByClass[classId];
+/** classId가 null이면(모험가) 보험은 건드리지 않는다 (직업 캐릭터의 보험을 쓰거나 지우지 않게) */
+export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId | null, equipment: Record<EquipSlot, Item | null>): GoldSinksState {
+  const clsIns = classId === null ? undefined : gs.insuredByClass[classId];
   const inRunInsurance: Item[] = [];
   if (clsIns !== undefined) {
     for (const [sl, entry] of Object.entries(clsIns) as [EquipSlot, InsuredEntry][]) {
@@ -192,7 +193,7 @@ export function commitRunGoldSinks(gs: GoldSinksState, classId: ClassId, equipme
     }
   }
   const nextInsured = { ...gs.insuredByClass };
-  delete nextInsured[classId];
+  if (classId !== null) delete nextInsured[classId];
   const usedBlessing = gs.activeBlessing;
   return {
     ...gs,

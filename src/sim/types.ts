@@ -208,6 +208,8 @@ export interface Item {
   infusion?: InfusionId;
   /** 공허 주머니 안에 봉인된 아이템 1개 (중첩 불가) */
   sealed?: Item | null;
+  /** 퍽·스킬 서적이 가리키는 퍽 id 또는 스킬 id (모험가가 읽으면 열린다) */
+  book?: string;
 }
 
 /** 페이즈마다 랜덤 위치에 열리는 탈출구. 지도에는 hint 중심의 원으로 대략만 보인다 */
@@ -309,7 +311,22 @@ export interface Extraction {
 /** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 1/2 · 무기 스킬 · 공통 다가가기/물러나기 (move는 하위 호환) */
 export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'approach' | 'retreatStep' | 'move';
 
+/** 모험가 영웅 정보 (직업 캐릭터면 Hero.adv가 없다) */
+export interface AdvHero {
+  /** 모험가 칸 번호 (0~2) */
+  slot: number;
+  name: string;
+  /** 기본 스탯 (8 + 배분한 포인트) */
+  base: Stats;
+  /** 스킬 칸 (주문이 아닌 직업 스킬, 최대 2) */
+  skills: SkillId[];
+  /** 스크롤북 주문 (마법 무기를 들었을 때, 최대 6) */
+  spells: SkillId[];
+}
+
 export interface Hero {
+  /** 모험가면 있다. 이때 classId는 직업이 아니라 지금 들고 있는 무기 계열의 전투 방식이다 */
+  adv?: AdvHero;
   x: number;
   y: number;
   classId: ClassId;

@@ -8,6 +8,9 @@ import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
 import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
+import { bookOf, bookTitle, isBookBase } from './sim/books';
+import { cleanAdventurers, emptyAdventurerSlots, fixLoadoutRules, type AdventurerSave, type AdventurerSlots } from './adventurer';
+import { ADV_SLOTS } from './sim/data';
 import { capGuestXpGain } from './guestPolicy';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, studyXpPct, trainingPct, type HideoutState } from './hideout';
@@ -43,6 +46,10 @@ export interface Profile {
   nickname?: string;
   /** 직업별 무료 기본 보급품 수령 가능 여부 (최초 시작 · 던전 사망 시 true, 수령 · 탈출 시 false) */
   supplyReady?: Partial<Record<ClassId, boolean>>;
+  /** 모험가 3칸 (v0.96, 빈 칸은 null) */
+  adventurers?: AdventurerSlots;
+  /** 마지막으로 고른 모험가 칸 (null이면 직업 캐릭터 lastClass) */
+  lastAdv?: number | null;
 }
 
 /** 닉네임 정리: 앞뒤 공백 제거, '@' 포함(이메일) 차단, 2~12자. 조건에 안 맞으면 빈 문자열 */
@@ -148,6 +155,13 @@ export function cleanItem(v: unknown, depth = 0): Item | null {
     const enh = Math.min(ENHANCE_MAX, Math.floor(v.enhance));
     it.enhance = enh;
     if (enh >= ENHANCE_MAX && isInfusionId(v.infusion)) it.infusion = v.infusion;
+  }
+  // 서적: 가리키는 퍽·스킬이 맞아야 하고, 이름은 대상에서 다시 만든다 (모르는 서적은 버린다)
+  if (isBookBase(effBaseId)) {
+    const b = bookOf({ baseId: effBaseId, book: typeof v.book === 'string' ? v.book : undefined });
+    if (b === null) return null;
+    it.book = b.id;
+    it.name = bookTitle(b.kind, b.id);
   }
   if (depth === 0 && isVoidPouchBase(effBaseId) && v.sealed !== undefined && v.sealed !== null) {
     const sealed = cleanItem(v.sealed, 1);
@@ -258,7 +272,27 @@ function migrate(raw: unknown): Profile | null {
       p.progress[cls] = { xp, perks: validPerks(cls, level, Array.isArray(pr.perks) ? pr.perks : []), skills: validSkills(cls, level, Array.isArray(pr.skills) ? pr.skills : []) };
     }
   }
+  p.adventurers = cleanAdventurers(raw.adventurers, cleanLoadout);
+  const la = raw.lastAdv;
+  p.lastAdv = typeof la === 'number' && Number.isInteger(la) && la >= 0 && la < ADV_SLOTS && p.adventurers[la] !== null ? la : null;
   return p;
+}
+
+// ---- 모험가 ---------------------------------------------------------------------
+
+export function adventurersOf(p: Profile): AdventurerSlots {
+  return p.adventurers ?? emptyAdventurerSlots();
+}
+
+export function adventurerAt(p: Profile, slot: number): AdventurerSave | null {
+  return adventurersOf(p)[slot] ?? null;
+}
+
+/** 모험가 하나를 바꾼다 (null이면 칸을 비운다) */
+export function withAdventurer(p: Profile, slot: number, a: AdventurerSave | null): Profile {
+  const list = [...adventurersOf(p)];
+  list[slot] = a === null ? null : fixLoadoutRules(a);
+  return { ...p, adventurers: list };
 }
 
 // ---- 직업 레벨 · 퍽 ------------------------------------------------------------
@@ -313,6 +347,21 @@ export function canClaimSupply(p: Profile, cls: ClassId): boolean {
 
 export function withSupplyReady(p: Profile, cls: ClassId, ready: boolean): Profile {
   return { ...p, supplyReady: { ...(p.supplyReady ?? {}), [cls]: ready } };
+}
+
+/** 이번 판 캐릭터(직업 또는 모험가)의 누적 경험치 */
+export function charXp(p: Profile, state: GameState): number {
+  const adv = state.hero.adv;
+  if (adv !== undefined) return adventurerAt(p, adv.slot)?.xp ?? 0;
+  return classXp(p, state.hero.classId);
+}
+
+function withCharXp(p: Profile, state: GameState, gained: number): Profile {
+  const adv = state.hero.adv;
+  if (adv === undefined) return withXp(p, state.hero.classId, gained);
+  const a = adventurerAt(p, adv.slot);
+  if (a === null) return p;
+  return withAdventurer(p, adv.slot, { ...a, xp: a.xp + Math.max(0, Math.floor(gained)) });
 }
 
 export function withXp(p: Profile, cls: ClassId, gained: number): Profile {
@@ -426,8 +475,26 @@ export function lobbySnapshot(p: Profile, state: GameState): Profile {
     ...p,
     stash: compactStacks([...(stash?.items ?? []), ...state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold')]),
     pocket: state.pocket.map((e) => e.item),
-    loadouts: { ...p.loadouts, [state.hero.classId]: equipmentOf(state) },
-    lastClass: state.hero.classId,
+    ...withCharLoadout(p, state, equipmentOf(state)),
+  };
+}
+
+/** 지금 캐릭터(직업 또는 모험가)의 장비를 바꾸고 마지막 선택을 남긴다 */
+function withCharLoadout(p: Profile, state: GameState, loadout: Partial<Record<EquipSlot, Item>>, supplyReady?: boolean): Partial<Profile> {
+  const adv = state.hero.adv;
+  if (adv !== undefined) {
+    const a = adventurerAt(p, adv.slot);
+    if (a === null) return { lastAdv: null };
+    const list = [...adventurersOf(p)];
+    list[adv.slot] = { ...a, loadout, ...(supplyReady !== undefined ? { supplyReady } : {}) };
+    return { adventurers: list, lastAdv: adv.slot };
+  }
+  const cls = state.hero.classId;
+  return {
+    loadouts: { ...p.loadouts, [cls]: loadout },
+    lastClass: cls,
+    lastAdv: null,
+    ...(supplyReady !== undefined ? { supplyReady: { ...(p.supplyReady ?? {}), [cls]: supplyReady } } : {}),
   };
 }
 
@@ -439,14 +506,11 @@ export function lobbySnapshot(p: Profile, state: GameState): Profile {
 export const NIGHTMARE_FEE = 200;
 
 export function onEnter(p: Profile, state: GameState): Profile {
-  const cls = state.hero.classId;
   return {
     ...p,
     stash: compactStacks(state.stashLeft),
     pocket: state.pocket.map((e) => e.item),
-    loadouts: { ...p.loadouts, [cls]: {} },
-    supplyReady: { ...(p.supplyReady ?? {}), [cls]: true },
-    lastClass: cls,
+    ...withCharLoadout(p, state, {}, true),
     runs: p.runs + 1,
   };
 }
@@ -457,15 +521,14 @@ export function onEnter(p: Profile, state: GameState): Profile {
  */
 export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = true): Profile {
   const xp = runXpGain(p0, state, extraXpPct);
-  const xpAdj = capGuestXpGain(classXp(p0, state.hero.classId), xp.gained, signedIn);
-  // 직업 경험치(게스트는 Lv 5 상한) · 훈련 스킬 경험치(훈련장 보너스, 죽어도 모두) · 약초밭 자람
+  const xpAdj = capGuestXpGain(charXp(p0, state), xp.gained, signedIn);
+  // 직업(모험가) 경험치(게스트는 Lv 5 상한) · 훈련 스킬 경험치(훈련장 보너스, 죽어도 모두) · 약초밭 자람
   const p = {
-    ...withXp(p0, state.hero.classId, xpAdj.gained),
+    ...withCharXp(p0, state, xpAdj.gained),
     xpBoost: xp.boosted && xpAdj.gained > 0 ? p0.xpBoost - 1 : p0.xpBoost,
     trainXp: addTrainXpTo(p0.trainXp, state.hero.trainXp ?? {}, trainingPct(p0.hideout)),
     hideout: growHerbs(p0.hideout),
   };
-  const cls = state.hero.classId;
   const pocket = state.pocket.map((e) => e.item);
   const merchants = markRestock(p.merchants);
   const bagRaw = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
@@ -475,8 +538,7 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
       ...p,
       stash: compactStacks([...state.stashLeft, ...vp.preserved]),
       pocket,
-      loadouts: { ...p.loadouts, [cls]: {} },
-      supplyReady: { ...(p.supplyReady ?? {}), [cls]: true },
+      ...withCharLoadout(p, state, {}, true),
       merchants,
     };
   }
@@ -486,8 +548,7 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
     gold: p.gold + farmedGold,
     stash: compactStacks([...state.stashLeft, ...vp.kept, ...vp.preserved]),
     pocket,
-    loadouts: { ...p.loadouts, [cls]: equipmentOf(state) },
-    supplyReady: { ...(p.supplyReady ?? {}), [cls]: false },
+    ...withCharLoadout(p, state, equipmentOf(state), false),
     escapes: p.escapes + 1,
     merchants: applyKills(merchants, state.kills),
   };

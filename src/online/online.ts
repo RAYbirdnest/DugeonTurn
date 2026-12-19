@@ -196,6 +196,7 @@ function plainItem(it: Item, depth = 0): Item {
   if (it.rerollCount !== undefined && it.rerollCount > 0) out.rerollCount = it.rerollCount;
   if (it.enhance !== undefined && it.enhance > 0) out.enhance = it.enhance;
   if (it.infusion !== undefined) out.infusion = it.infusion;
+  if (it.book !== undefined) out.book = it.book;
   if (depth === 0 && it.sealed !== undefined && it.sealed !== null) out.sealed = plainItem(it.sealed, 1);
   return out;
 }

@@ -1,7 +1,7 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
-import { CLASSES, isBowWeapon, isWeaponId, type ItemId } from './data';
+import { CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
@@ -40,7 +40,7 @@ export function hasEquippedBow(equipment: Record<EquipSlot, Item | null>): boole
 
 /** QA 10: 레인저가 활을 장착하지 않은 상태인지 (입장·전투 공격/스킬 차단 기준) */
 export function rangerMissingBow(state: GameState): boolean {
-  return state.hero.classId === 'ranger' && !hasEquippedBow(state.equipment);
+  return state.hero.classId === 'ranger' && state.hero.adv === undefined && !hasEquippedBow(state.equipment);
 }
 
 export function emptyEquipment(): Record<EquipSlot, Item | null> {
@@ -436,7 +436,8 @@ export function sortItems(items: readonly Item[], spec: SortSpec): Item[] {
 
 export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
   const b = itemBase(item);
-  if (b.classes !== null && !b.classes.includes(state.hero.classId)) return [];
+  // 모험가는 직업 제한 없이 무엇이든 낀다
+  if (b.classes !== null && state.hero.adv === undefined && !b.classes.includes(state.hero.classId)) return [];
   switch (b.slot) {
     case 'weapon':
       return item.baseId === 'roundShield' || item.baseId === 'kiteShield' ? ['sub'] : ['main', 'sub'];
@@ -492,11 +493,44 @@ export function emptyGear(): GearBonus {
   };
 }
 
+/** 장착한 주·보조 무기 (없으면 숏소드) */
+function equippedWeaponIds(state: GameState): [WeaponId, WeaponId] {
+  const main = state.equipment.main;
+  const sub = state.equipment.sub;
+  const mainId: WeaponId = main !== null && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
+  const subId: WeaponId = sub !== null && isWeaponId(sub.baseId) ? sub.baseId : mainId;
+  return [mainId, subId];
+}
+
+/**
+ * 모험가: 지금 들고 있는 무기 계열로 전투 방식(classId)과 쓸 스킬을 맞춘다.
+ * 마법 무기면 스크롤북 주문, 아니면 스킬 칸 (다른 계열 스킬은 버튼에 나오되 쓸 수 없다)
+ */
+function applyAdventurerStyle(state: GameState): void {
+  const h = state.hero;
+  const a = h.adv;
+  if (a === undefined) return;
+  h.weapons = equippedWeaponIds(state);
+  const style = WEAPON_FAMILY[h.weapons[h.weaponIdx]] ?? 'rogue';
+  if (h.classId !== style) {
+    const prev = h.classSkills?.[h.spellSel ?? 0];
+    h.classId = style;
+    h.classSkills = style === 'mage' ? [...a.spells] : [...a.skills];
+    h.spellSel = style === 'mage' && prev !== undefined ? Math.max(0, h.classSkills.indexOf(prev)) : 0;
+  } else {
+    // 같은 계열이어도 칸 구성이 바뀌었을 수 있다 (로비에서 바꿈)
+    const want = style === 'mage' ? a.spells : a.skills;
+    if (h.classSkills.length !== want.length || h.classSkills.some((id, i) => id !== want[i])) h.classSkills = [...want];
+  }
+  if ((h.spellSel ?? 0) >= h.classSkills.length) h.spellSel = 0;
+}
+
 export function recomputeHero(state: GameState): void {
   const h = state.hero;
-  const mods = perkMods(h.classId, h.perks ?? []);
+  applyAdventurerStyle(state);
+  const mods = perkMods(h.adv !== undefined ? null : h.classId, h.perks ?? []);
   h.mods = mods;
-  const base = CLASSES[h.classId].stats;
+  const base = h.adv?.base ?? CLASSES[h.classId].stats;
   const stats: Stats = {
     agi: base.agi + mods.agi,
     det: base.det + mods.det,
@@ -674,11 +708,7 @@ export function recomputeHero(state: GameState): void {
   const setLuck = g.activeSet === 'fortune' ? 120 : 0;
   g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0) + setLuck + (h.buffLuck ?? 0)));
   h.gear = g;
-  const main = state.equipment.main;
-  const sub = state.equipment.sub;
-  const mainId = main !== null && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
-  const subId = sub !== null && isWeaponId(sub.baseId) ? sub.baseId : mainId;
-  h.weapons = [mainId, subId];
+  h.weapons = equippedWeaponIds(state);
 }
 
 // ---- 컨테이너 ----------------------------------------------------------------
@@ -808,7 +838,7 @@ function canUnequipWeapon(state: GameState, slot: EquipSlot): boolean {
   if (slot === 'pouch') return false;
   if (slot !== 'main' && slot !== 'sub') return true;
   if (state.phase === 'lobby') return true;
-  return state.hero.classId === 'ranger' && !wouldLoseLastBow(state, slot);
+  return state.hero.classId === 'ranger' && state.hero.adv === undefined && !wouldLoseLastBow(state, slot);
 }
 
 // ---- 명령 ------------------------------------------------------------------
