@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 3996c9d (v1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 13238줄
+# neon-context-01-sim.txt · 코드 기준 커밋 811cd2a (v1.1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 13238줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -295,7 +295,7 @@ export function bookTitle(kind: BookKind, id: string): string {
 /** 서적 아이템이 가리키는 퍽·스킬 (서적이 아니거나 모르는 대상이면 null) */
 /** 상세 창: 무엇이 열리는지 */
 export function bookLines(item: Pick<Item, 'baseId' | 'book'>, value: number): string[] | null {
-  if (item.baseId === SEALED_BOOK) return [`봉인된 서적 · ${value}골드`, '무엇이 열리는지 알 수 없다 (등급이 높을수록 높은 레벨의 퍽·스킬)', '은신처 「동료들」의 해독가에게 맡기면 내용이 드러난다 · 같은 등급 2권을 합쳐 등급을 올릴 수도 있다'];
+  if (item.baseId === SEALED_BOOK) return [`봉인된 서적 · ${value}골드`, '무엇이 열리는지 알 수 없다 (등급이 높을수록 높은 레벨의 퍽·스킬)', '상인 탭 「동료들」의 해독가에게 맡기면 내용이 드러난다 · 같은 등급 2권을 합쳐 등급을 올릴 수도 있다'];
   const b = bookOf(item);
   if (b === null) return null;
   if (b.kind === 'perk') {
@@ -7490,7 +7490,7 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   // 모험가 서적 (v0.96): 이름은 아이템마다 '퍽 서적: ○○'으로 붙는다
   perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 모험가 탭에서 읽으면 이 퍽이 영구히 열린다' },
   skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 모험가 탭에서 읽으면 이 스킬이 영구히 열린다' },
-  sealedBook: { ...valuable('봉인된 서적', '봉인서적', 1, 1, 40), desc: '내용을 알 수 없는 서적. 은신처 동료들의 해독가에게 맡기면 무엇이 열리는지 드러난다' },
+  sealedBook: { ...valuable('봉인된 서적', '봉인서적', 1, 1, 40), desc: '내용을 알 수 없는 서적. 상인 탭 동료들의 해독가에게 맡기면 무엇이 열리는지 드러난다' },
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),

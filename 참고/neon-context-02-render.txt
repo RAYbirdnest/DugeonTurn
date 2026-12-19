@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 3996c9d (v1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27020줄
+# neon-context-02-render.txt · 코드 기준 커밋 811cd2a (v1.1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27143줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -3998,8 +3998,8 @@ export function drawDefeatFx(ctx: CanvasRenderingContext2D, w: number, h: number
 }
 
 
-===== FILE: src/render/companions.ts (255줄) =====
-// 은신처 「동료들」 (v1.0 2-2): 직업이 사라진 뒤 옛 직업 다섯이 은신처에 머물며 모험가를 돕는다.
+===== FILE: src/render/companions.ts (258줄) =====
+// 「동료들」 (v1.1, v1.1.1부터 상인 탭): 직업이 사라진 뒤 옛 직업 다섯이 모험가를 돕는다.
 // 마법사 해독가(봉인된 서적 해독·합치기) · 도적 교환상(서적 3권 → 새 서적) · 전사 교관(스탯 재분배)
 // · 레인저 정찰대장(대리 던전 파견) · 바바리안 투기장지기(훈련장·결투장 안내).
 // 퍽·스킬을 직접 팔지는 않는다 (던전 서적으로만 연다).
@@ -4171,13 +4171,14 @@ interface CompanionLayout {
   rows: { r: Rect; btn: Rect }[];
 }
 
-function companionLayout(area: Rect, s0: number, nRows: number): CompanionLayout {
+function companionLayout(area: Rect, s0: number, nRows: number, withList = true): CompanionLayout {
   const s = UI.compact ? 1 : s0;
   const gap = UI.compact ? 5 : 8 * s;
-  const listW = UI.compact ? Math.max(150, Math.min(200, area.w * 0.27)) : Math.min(280 * s, area.w * 0.26);
+  const listW = withList ? (UI.compact ? Math.max(150, Math.min(200, area.w * 0.27)) : Math.min(280 * s, area.w * 0.26)) : 0;
   const lh = (area.h - gap * 4) / 5;
-  const list = COMPANION_IDS.map((_, i) => ({ x: area.x, y: area.y + i * (lh + gap), w: listW, h: lh }));
-  const detail = { x: area.x + listW + gap * 1.5, y: area.y, w: area.w - listW - gap * 1.5, h: area.h };
+  const list = withList ? COMPANION_IDS.map((_, i) => ({ x: area.x, y: area.y + i * (lh + gap), w: listW, h: lh })) : [];
+  const dx = withList ? area.x + listW + gap * 1.5 : area.x;
+  const detail = { x: dx, y: area.y, w: area.x + area.w - dx, h: area.h };
   const inner = UI.compact ? 8 : 14 * s;
   const headH = UI.compact ? 46 : 92 * s;
   const head = { x: detail.x + inner, y: detail.y + inner * 0.6, w: detail.w - inner * 2, h: headH };
@@ -4199,13 +4200,15 @@ function companionLayout(area: Rect, s0: number, nRows: number): CompanionLayout
   return { s, list, detail, head, rows };
 }
 
-export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: number, info: CompanionsInfo): void {
+/** withList=false: 상인 탭에서 동료 한 명을 연 화면 (왼쪽 목록 없이 오른쪽 내용만) */
+export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: number, info: CompanionsInfo, withList = true): void {
   const rows = rowsFor(info);
-  const C = companionLayout(area, s0, rows.length);
+  const C = companionLayout(area, s0, rows.length, withList);
   const s = C.s;
   // 왼쪽: 동료 다섯
   COMPANION_IDS.forEach((id, i) => {
     const r = C.list[i];
+    if (r === undefined) return;
     const d = COMPANIONS[id];
     const on = id === info.sel;
     panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? T.goldHi : undefined, glow: on, corners: false });
@@ -4238,10 +4241,10 @@ export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: nu
   });
 }
 
-export function hitCompanions(area: Rect, s0: number, info: CompanionsInfo, x: number, y: number): CompanionHit {
+export function hitCompanions(area: Rect, s0: number, info: CompanionsInfo, x: number, y: number, withList = true): CompanionHit {
   const rows = rowsFor(info);
-  const C = companionLayout(area, s0, rows.length);
-  for (let i = 0; i < COMPANION_IDS.length; i++) if (inRect(C.list[i], x, y)) return { kind: 'npc', id: COMPANION_IDS[i] };
+  const C = companionLayout(area, s0, rows.length, withList);
+  for (let i = 0; i < C.list.length; i++) if (inRect(C.list[i], x, y)) return { kind: 'npc', id: COMPANION_IDS[i] };
   for (let i = 0; i < rows.length; i++) {
     const R = C.rows[i];
     if (R !== undefined && rows[i].btn !== null && rows[i].hit !== null && inRect(R.btn, x, y)) return rows[i].hit;
@@ -4250,8 +4253,8 @@ export function hitCompanions(area: Rect, s0: number, info: CompanionsInfo, x: n
 }
 
 /** 배치 검사용 */
-export function companionRects(area: Rect, s0: number, info: CompanionsInfo): CompanionLayout {
-  return companionLayout(area, s0, rowsFor(info).length);
+export function companionRects(area: Rect, s0: number, info: CompanionsInfo, withList = true): CompanionLayout {
+  return companionLayout(area, s0, rowsFor(info).length, withList);
 }
 
 
@@ -5401,7 +5404,7 @@ export function drawCrateRevealOverlay(ctx: CanvasRenderingContext2D, w: number,
 }
 
 
-===== FILE: src/render/hideout.ts (1196줄) =====
+===== FILE: src/render/hideout.ts (1180줄) =====
 // 은신처 탭: 왼쪽은 시설 12종([기본 (4) | 전투 (4) | 탐험·창고 (4) | 보유 재료 | 대장간]), 오른쪽은 훈련 스킬 10종(2페이지).
 import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
@@ -5418,8 +5421,7 @@ import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { button, chip, drawLineBlock, fit, font, meter, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
 
-/** 6: 동료들 (v1.0 2-2, 옛 직업 다섯이 NPC로 머문다) */
-export type HideoutTab = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export type HideoutTab = 0 | 1 | 2 | 3 | 4 | 5;
 
 export interface ForgeEntry {
   source: 'equip' | 'stash';
@@ -5440,8 +5442,6 @@ export interface ForgeUiState {
 
 export interface HideoutInfo {
   hideout: HideoutState;
-  /** 동료들 탭 알림 (파견에서 돌아온 모험가 등) */
-  companionBadge?: number;
   gold: number;
   /** 창고·가방에 있는 재료 개수 (베이스 id → 개수) */
   mats: Record<string, number>;
@@ -5499,7 +5499,6 @@ interface HL {
   matPanel: Rect | null;
   forgeArea: Rect | null;
   alchemyArea: Rect | null;
-  companionArea: Rect | null;
   train: Rect;
   trainPrev: Rect;
   trainNext: Rect;
@@ -5527,9 +5526,8 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const leftW = stageW - pad * 3 - trainW;
   const tabH = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34 * s;
   const tabGap = UI.compact ? 3 : 5 * s;
-  const tabN = 7;
-  const tabW = (leftW - tabGap * (tabN - 1)) / tabN;
-  const tabBtns: Rect[] = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ x: ox + pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
+  const tabW = (leftW - tabGap * 5) / 6;
+  const tabBtns: Rect[] = [0, 1, 2, 3, 4, 5].map((i) => ({ x: ox + pad + i * (tabW + tabGap), y: top, w: tabW, h: tabH }));
   const gridY = top + tabH + (UI.compact ? 6 : 8 * s);
   const gridH = availH - tabH - (UI.compact ? 6 : 8 * s);
 
@@ -5542,7 +5540,6 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const matPanel = tab === 3 ? { x: ox + pad, y: gridY, w: leftW, h: gridH } : null;
   const forgeArea = tab === 4 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
   const alchemyArea = tab === 5 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
-  const companionArea = tab === 6 ? { x: ox + pad, y: gridY, w: stageW - pad * 2, h: gridH } : null;
 
   const bh = UI.compact ? 30 : 32 * s;
   const inner = UI.compact ? 7 : 10 * s;
@@ -5566,7 +5563,7 @@ function hideoutLayout(w: number, h: number, tab: HideoutTab, trainPage: number)
   const rg = UI.compact ? 5 : 7 * s;
   const rh = (train.h - headH - inner - rg * (TRAIN_PER_PAGE - 1)) / TRAIN_PER_PAGE;
   const rows = trainKeys.map((_, i) => ({ x: train.x + inner, y: train.y + headH + i * (rh + rg), w: train.w - inner * 2, h: rh }));
-  return { s, tabBtns, ids, cards, ups, harvest, matPanel, forgeArea, alchemyArea, companionArea, train, trainPrev, trainNext, trainKeys, rows };
+  return { s, tabBtns, ids, cards, ups, harvest, matPanel, forgeArea, alchemyArea, train, trainPrev, trainNext, trainKeys, rows };
 }
 
 interface ForgeSubLayout {
@@ -6352,11 +6349,8 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
   const ready2 = UTILITY_FACILITY_IDS.filter((id) => canAfford(info, id)).length;
   const readyCraft = FORGE_CRAFT_RECIPES.filter((r) => canCraftForgeRecipe(r, info.gold, info.mats, info.hideout.anvil ?? 0)).length;
   const readyAlchemy = VOID_POUCH_RECIPES.filter((r) => canCraftVoidPouch(r, info.gold, info.mats, info.hideout.alchemy ?? 0)).length;
-  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '대장간', '연금술', '동료들'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '대장간', '연금술', '동료들'];
-  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 10.5 : 11.5, badges: [ready0, ready1, ready2, 0, readyCraft, readyAlchemy, info.companionBadge ?? 0] });
-
-  // 동료들: 칸 안은 render/companions.ts가 그린다 (main에서)
-  if (H.companionArea !== null) return;
+  const labels = UI.compact ? ['기본', '전투', '탐험', '재료', '대장간', '연금술'] : ['기본 (4)', '전투 (4)', '탐험 (4)', '재료', '대장간', '연금술'];
+  tabs(ctx, H.tabBtns, labels, tab, 'hideout.tab', { s, size: UI.compact ? 10.5 : 11.5, badges: [ready0, ready1, ready2, 0, readyCraft, readyAlchemy] });
 
   if (H.forgeArea !== null) {
     drawForgePanel(ctx, H.forgeArea, info, s);
@@ -6529,7 +6523,6 @@ export function hitHideout(
   for (let i = 0; i < H.tabBtns.length; i++) {
     if (inRect(H.tabBtns[i], x, y)) return { kind: 'tab', tab: i as HideoutTab };
   }
-  if (H.companionArea !== null) return null;
   if (H.alchemyArea !== null) {
     const A = alchemyLayout(H.alchemyArea, H.s);
     for (let i = 0; i < VOID_POUCH_RECIPES.length; i++) {
@@ -6590,12 +6583,6 @@ export function hitHideout(
   for (let i = 0; i < H.ups.length; i++) if (inRect(H.ups[i], x, y)) return { kind: 'upgrade', id: H.ids[i] };
   for (let i = 0; i < H.rows.length; i++) if (inRect(H.rows[i], x, y)) return { kind: 'train', key: H.trainKeys[i] };
   return null;
-}
-
-/** 동료들 칸 영역 (그리기·판정 공유) */
-export function hideoutCompanionArea(w: number, h: number): { area: Rect; s: number } {
-  const H = hideoutLayout(w, h, 6, 0);
-  return { area: H.companionArea ?? { x: 0, y: 0, w, h }, s: H.s };
 }
 
 
@@ -9457,7 +9444,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (2898줄) =====
+===== FILE: src/render/lobby.ts (3034줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -9496,6 +9483,7 @@ import { drawPerkIcon } from './perkIcons';
 import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
+import { COMPANION_IDS, COMPANIONS, type CompanionId } from './companions';
 import { PARTY_MAX } from '../online/socialTypes';
 import { GUEST_HOME_BANNER, GUEST_MAX_LEVEL, GUEST_STASH_CAP } from '../guestPolicy';
 import { NIGHTMARE_FEE } from '../profile';
@@ -11582,6 +11570,10 @@ export type MerchantTabId = MerchantId | 'jeweler';
 const MERCHANT_TAB_IDS: readonly MerchantTabId[] = [...MERCHANT_IDS, 'jeweler'];
 
 export interface MerchUi {
+  /** false: 상인·동료를 종류별로 늘어놓은 목록 · true: 한 명을 연 화면 (v1.1.1) */
+  open: boolean;
+  /** 연 동료 (상인이면 null) */
+  companion: CompanionId | null;
   merchant: MerchantTabId;
   mode: 'buy' | 'sell' | 'service';
   page: number;
@@ -11590,7 +11582,7 @@ export interface MerchUi {
 }
 
 export function createMerchUi(): MerchUi {
-  return { merchant: 'potion', mode: 'buy', page: 0, sel: null };
+  return { open: false, companion: null, merchant: 'potion', mode: 'buy', page: 0, sel: null };
 }
 
 /** 상인 탭 아래 광고 버튼 칸을 둘로 나눈다: 새로 들여오기 · 일일 보상 */
@@ -11618,11 +11610,16 @@ export interface MerchInfo {
   /** 상인별 전용 「서비스」(재감정·보험·축복·암시장 상자) 상태 및 UI */
   workshop: WorkshopInfo;
   workshopUi: WorkshopUi;
+  /** 동료별 알림 수 (파견에서 돌아온 모험가 등) */
+  companionBadges?: Partial<Record<CompanionId, number>>;
 }
 
 interface MerchLayout {
   s: number;
   cards: Rect[];
+  /** 목록으로 돌아가기 · 연 상인 카드 (왼쪽 칸) */
+  back: Rect;
+  focus: Rect;
   modeBuy: Rect;
   modeSell: Rect;
   modeService: Rect;
@@ -11655,6 +11652,9 @@ function merchLayout(w: number, h: number): MerchLayout {
   const gap = compact ? 4 : 6 * s;
   const ch = compact ? (availH - gap * (npcCount - 1)) / npcCount : Math.min(94 * s, (availH - gap * (npcCount - 1)) / npcCount);
   const cards = MERCHANT_TAB_IDS.map((_, i) => ({ x: ox + pad, y: top + i * (ch + gap), w: cardsW, h: ch }));
+  const backH = compact ? MIN_TOUCH - 4 : 38 * s;
+  const back = { x: ox + pad, y: top, w: cardsW, h: backH };
+  const focus = { x: ox + pad, y: top + backH + gap * 2, w: cardsW, h: Math.min(availH - backH - gap * 2, compact ? 150 : 230 * s) };
   const mx = ox + pad + cardsW + pad;
   const mw = ox + stageW - mx - pad - questW - pad;
   const bh = compact ? MIN_TOUCH : 36 * s;
@@ -11681,7 +11681,7 @@ function merchLayout(w: number, h: number): MerchLayout {
   const rowH = compact ? 46 : 42 * s;
   const quest = { x: ox + stageW - pad - questW, y: top, w: questW, h: availH };
   const questBtn = { x: quest.x + 10, y: quest.y + quest.h - 10 - abh, w: quest.w - 20, h: abh };
-  return { s, cards, modeBuy, modeSell, modeService, serviceBanner, serviceArea, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
+  return { s, cards, back, focus, modeBuy, modeSell, modeService, serviceBanner, serviceArea, list, rowH, rowsPerPage: Math.max(1, Math.floor((list.h - 8) / rowH)), prev, next, detail, action, extra, quest, questBtn };
 }
 
 function serviceInnerRect(area: Rect, s: number): Rect {
@@ -11772,14 +11772,31 @@ function matShortName(id: string): string {
 }
 
 export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, ui: MerchUi, info: MerchInfo, fx: InvUi, now: number): void {
+  if (!ui.open) return drawMerchantGallery(ctx, w, h, state, info, now);
   const M = merchLayout(w, h);
   const s = M.s;
   const qItems = questInventory(state, info);
+  button(ctx, M.back, '← 상인 목록', { s, size: UI.compact ? 12 : 13 });
 
-  // 왼쪽 NPC 카드 6장 (상인 5명 + 보석 세공사 오린)
-  MERCHANT_TAB_IDS.forEach((tabId, i) => {
-    const r = M.cards[i];
-    const on = ui.merchant === tabId;
+  // 연 동료: 왼쪽 카드만 그리고 오른쪽 내용은 render/companions.ts (main에서)
+  if (ui.companion !== null) {
+    const r = M.focus;
+    const d = COMPANIONS[ui.companion];
+    panel(ctx, r, { tone: 'raised', accent: T.goldHi, glow: true, corners: true });
+    const fs = Math.min(r.w - 16, r.h * 0.58);
+    const fr = { x: r.x + (r.w - fs) / 2, y: r.y + 8 * s, w: fs, h: fs };
+    drawFaceFrame(ctx, fr, 1, 1, now);
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now, classId: d.cls });
+    txt(ctx, fit(ctx, d.name, r.w - 12, 15 * s, true, true), r.x + r.w / 2, fr.y + fs + 8 * s, 15 * s, T.goldHi, { align: 'center', bold: true, title: true });
+    txt(ctx, fit(ctx, d.title, r.w - 12, 11 * s), r.x + r.w / 2, fr.y + fs + 28 * s, 11 * s, T.textSub, { align: 'center' });
+    return;
+  }
+
+  // 왼쪽: 연 상인 한 명 (목록은 「← 상인 목록」)
+  MERCHANT_TAB_IDS.forEach((tabId) => {
+    if (ui.merchant !== tabId) return;
+    const r = M.focus;
+    const on = true;
     const hov = hot(r);
     const padIn = UI.compact ? 4 : 6 * s;
     const fs = Math.max(30, Math.min(r.w * 0.34, r.h - padIn * 2));
@@ -12284,6 +12301,8 @@ function drawQuestPanel(ctx: CanvasRenderingContext2D, M: MerchLayout, state: Ga
 
 export type MerchHit =
   | { kind: 'merchant'; id: MerchantTabId }
+  | { kind: 'companion'; id: CompanionId }
+  | { kind: 'back' }
   | { kind: 'mode'; mode: 'buy' | 'sell' | 'service' }
   | { kind: 'service'; hit: WorkshopHit }
   | { kind: 'select'; key: string }
@@ -12298,8 +12317,10 @@ export type MerchHit =
   | null;
 
 export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: number, h: number, x: number, y: number): MerchHit {
+  if (!ui.open) return hitMerchantGallery(w, h, x, y);
   const M = merchLayout(w, h);
-  for (let i = 0; i < MERCHANT_TAB_IDS.length; i++) if (inRect(M.cards[i], x, y)) return { kind: 'merchant', id: MERCHANT_TAB_IDS[i] };
+  if (inRect(M.back, x, y)) return { kind: 'back' };
+  if (ui.companion !== null) return null;
 
   if (ui.merchant === 'jeweler') {
     const pages = Math.max(1, Math.ceil(JEWEL_RECIPES.length / M.rowsPerPage));
@@ -12354,6 +12375,108 @@ export function hitMerchant(state: GameState, ui: MerchUi, info: MerchInfo, w: n
 export function merchFxPoint(w: number, h: number): { x: number; y: number; s: number } {
   const M = merchLayout(w, h);
   return { x: M.action.x + M.action.w / 2, y: M.action.y, s: M.s };
+}
+
+// ---- 상인 목록 화면 (v1.1.1): 상인·장인·동료를 종류별로 늘어놓고, 누르면 그 상인을 연다 -----------
+
+type GalleryEntry = { kind: 'merchant'; id: MerchantTabId } | { kind: 'companion'; id: CompanionId };
+
+const GALLERY: readonly { title: string; entries: readonly GalleryEntry[] }[] = [
+  { title: '상인 · 장인', entries: MERCHANT_TAB_IDS.map((id) => ({ kind: 'merchant' as const, id })) },
+  { title: '동료들 · 옛 직업 다섯 (서적 · 스탯 · 파견 · 훈련)', entries: COMPANION_IDS.map((id) => ({ kind: 'companion' as const, id })) },
+];
+
+function galleryLayout(w: number, h: number): { s: number; heads: { title: string; r: Rect }[]; cards: { e: GalleryEntry; r: Rect }[] } {
+  const L = lobbyLayout(w, h);
+  const compact = UI.compact;
+  const s = compact ? 1 : L.s;
+  const { ox, sw: stageW } = stageBounds(w, s, 1380);
+  const pad = compact ? 8 : 16 * s;
+  const gap = compact ? 6 : 12 * s;
+  const top = L.top + (compact ? 6 : 14 * s);
+  const availH = h - top - pad;
+  const headH = compact ? 20 : 30 * s;
+  const cols = 6;
+  const cw = (stageW - pad * 2 - gap * (cols - 1)) / cols;
+  const ch = Math.min(compact ? 130 : 230 * s, (availH - headH * GALLERY.length - gap * (GALLERY.length + 1)) / GALLERY.length);
+  const heads: { title: string; r: Rect }[] = [];
+  const cards: { e: GalleryEntry; r: Rect }[] = [];
+  let y = top;
+  for (const sec of GALLERY) {
+    heads.push({ title: sec.title, r: { x: ox + pad, y, w: stageW - pad * 2, h: headH } });
+    y += headH;
+    sec.entries.forEach((e, i) => cards.push({ e, r: { x: ox + pad + i * (cw + gap), y, w: cw, h: ch } }));
+    y += ch + gap * 1.5;
+  }
+  return { s, heads, cards };
+}
+
+function drawMerchantGallery(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: MerchInfo, now: number): void {
+  const G = galleryLayout(w, h);
+  const s = G.s;
+  const qItems = questInventory(state, info);
+  for (const hd of G.heads) txt(ctx, fit(ctx, hd.title, hd.r.w, (UI.compact ? 12.5 : 15) * s, true, true), hd.r.x + 2, hd.r.y + hd.r.h / 2, (UI.compact ? 12.5 : 15) * s, T.goldHi, { bold: true, title: true, baseline: 'middle', shadow: true });
+  G.cards.forEach(({ e, r }, i) => {
+    const hov = hot(r);
+    let name = '';
+    let title = '';
+    let color: string = T.goldHi;
+    let badgeN = 0;
+    if (e.kind === 'companion') {
+      const d = COMPANIONS[e.id];
+      name = d.name;
+      title = d.title;
+      badgeN = info.companionBadges?.[e.id] ?? 0;
+    } else if (e.id === 'jeweler') {
+      name = '보석 세공사 오린';
+      title = '세트 장신구 제작';
+      color = '#d98cff';
+      badgeN = JEWEL_RECIPES.filter((rec) => canCraftRecipe(rec, info.gold, info.mats)).length > 0 ? 1 : 0;
+    } else {
+      const def = MERCHANTS[e.id];
+      name = def.name;
+      title = def.title;
+      color = def.color;
+      const st = info.merchants[e.id];
+      const q = currentQuest(e.id, st);
+      badgeN = q !== null && questDone(st, q, qItems) ? 1 : 0;
+    }
+    panel(ctx, r, { tone: hov ? 'raised' : 'base', accent: hov ? color : undefined, glow: hov, corners: false });
+    const nameFs = (UI.compact ? 11.5 : 14) * s;
+    const subFs = (UI.compact ? 9.5 : 11) * s;
+    const textH = nameFs + subFs + (UI.compact ? 10 : 16 * s);
+    const fs = Math.max(24, Math.min(r.w - (UI.compact ? 12 : 24 * s), r.h - textH - (UI.compact ? 8 : 14 * s)));
+    const fr = { x: r.x + (r.w - fs) / 2, y: r.y + (UI.compact ? 5 : 10 * s), w: fs, h: fs };
+    if (e.kind === 'companion') {
+      drawFaceFrame(ctx, fr, 1, 1, now + i * 600);
+      drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: now + i * 600, classId: COMPANIONS[e.id].cls });
+    } else if (e.id === 'jeweler') drawJewelerFace(ctx, fr, now);
+    else drawNpcFace(ctx, fr, e.id, now);
+    const ty = fr.y + fs + (UI.compact ? 4 : 8 * s);
+    txt(ctx, fit(ctx, name, r.w - 8, nameFs, true, true), r.x + r.w / 2, ty, nameFs, color, { align: 'center', bold: true, title: true });
+    txt(ctx, fit(ctx, title, r.w - 8, subFs), r.x + r.w / 2, ty + nameFs + 3 * s, subFs, T.textSub, { align: 'center' });
+    if (badgeN > 0) badge(ctx, r.x + r.w - 12, r.y + 12, badgeN);
+  });
+}
+
+function hitMerchantGallery(w: number, h: number, x: number, y: number): MerchHit {
+  for (const { e, r } of galleryLayout(w, h).cards) {
+    if (!inRect(r, x, y)) continue;
+    return e.kind === 'companion' ? { kind: 'companion', id: e.id } : { kind: 'merchant', id: e.id };
+  }
+  return null;
+}
+
+/** 상인 탭에서 동료를 연 화면의 오른쪽 영역 (그리기·판정 공유) */
+export function merchCompanionArea(w: number, h: number): { area: Rect; s: number } {
+  const M = merchLayout(w, h);
+  const x = M.modeBuy.x;
+  return { area: { x, y: M.back.y, w: M.quest.x + M.quest.w - x, h: M.quest.y + M.quest.h - M.back.y }, s: M.s };
+}
+
+/** 배치 검사용 */
+export function merchGalleryRects(w: number, h: number): ReturnType<typeof galleryLayout> {
+  return galleryLayout(w, h);
 }
 
 
