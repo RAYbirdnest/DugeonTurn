@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 680f6e4 (v1.3.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14458줄
+# neon-context-01-sim.txt · 코드 기준 커밋 b6bdac8 (v1.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14457줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -296,7 +296,7 @@ export function bookTitle(kind: BookKind, id: string): string {
 /** 서적 아이템이 가리키는 퍽·스킬 (서적이 아니거나 모르는 대상이면 null) */
 /** 상세 창: 무엇이 열리는지 */
 export function bookLines(item: Pick<Item, 'baseId' | 'book'>, value: number): string[] | null {
-  if (item.baseId === SEALED_BOOK) return [`봉인된 서적 · ${value}골드`, '무엇이 열리는지 알 수 없다 (등급이 높을수록 높은 레벨의 퍽·스킬)', '상인 탭 「동료들」의 해독가에게 맡기면 내용이 드러난다 · 같은 등급 2권을 합쳐 등급을 올릴 수도 있다'];
+  if (item.baseId === SEALED_BOOK) return [`봉인된 서적 · ${value}골드`, '무엇이 열리는지 알 수 없다 (등급이 높을수록 높은 레벨의 퍽·스킬)', '상인 탭 「조력자」 해독가에게 맡기면 내용이 드러난다 · 같은 등급 2권을 합쳐 등급을 올릴 수도 있다'];
   const b = bookOf(item);
   if (b === null) return null;
   if (b.kind === 'perk') {
@@ -6512,7 +6512,7 @@ export function generateDungeon(rng: Rng): DungeonLayout {
 }
 
 
-===== FILE: src/sim/forge.ts (460줄) =====
+===== FILE: src/sim/forge.ts (459줄) =====
 // 순수 시뮬레이션: 대장간 장비 정련 강화(+1~+3 · 파괴 없음) 및 +3 몬스터 재료 특성 각인(8종).
 // 브라우저 DOM이나 비결정적 난수/시각에 의존하지 않는 순수 함수 모듈.
 import type { Item, Rarity } from './types';
@@ -6705,10 +6705,9 @@ export interface EnhanceStepCost {
   baseChancePct: number;
 }
 
-export function enhanceSuccessChance(nextLevel: number, anvilLevel: number): number {
-  if (nextLevel <= 2) return 100;
-  const lv = Math.max(0, Math.min(5, Math.floor(anvilLevel)));
-  return Math.min(95, 55 + lv * 7);
+/** 정련은 확률 없이 늘 성공한다 (v1.4). 대신 재료가 많이 든다 */
+export function enhanceSuccessChance(_nextLevel: number, _anvilLevel: number): number {
+  return 100;
 }
 
 export function enhanceStepCost(slot: string, material: string | null, currentLevel: number): EnhanceStepCost | null {
@@ -6735,12 +6734,12 @@ export function enhanceStepCost(slot: string, material: string | null, currentLe
             ? 'orcFang'
             : 'wraithEssence';
   if (currentLevel === 0) {
-    return { nextLevel: 1, gold: 150, mats: { [baseMat]: 2 }, baseChancePct: 100 };
+    return { nextLevel: 1, gold: 150, mats: { [baseMat]: 4 }, baseChancePct: 100 };
   }
   if (currentLevel === 1) {
-    return { nextLevel: 2, gold: 350, mats: { [baseMat]: 4, [monMat]: 1 }, baseChancePct: 100 };
+    return { nextLevel: 2, gold: 350, mats: { [baseMat]: 8, [monMat]: 2 }, baseChancePct: 100 };
   }
-  return { nextLevel: 3, gold: 700, mats: { [baseMat]: 6, [monMat]: 2 }, baseChancePct: 55 };
+  return { nextLevel: 3, gold: 700, mats: { [baseMat]: 12, [monMat]: 4 }, baseChancePct: 100 };
 }
 
 // ---- 보스·몬스터 테마 전용 대장간 제작 11종 (해골 왕·살덩이 골렘·백작 블라드·지옥군주 말로크) --------
@@ -7431,9 +7430,9 @@ export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
   }
 }
 
-export function pocketAllowed(item: Item): boolean {
-  const s = itemBase(item).slot;
-  return s === 'valuable' || s === 'ring' || s === 'neck';
+/** 안전 주머니는 v1.4에 없어졌다 (공허 주머니가 대신한다): 새로 넣을 수 없다 */
+export function pocketAllowed(_item: Item): boolean {
+  return false;
 }
 
 export function accessibleContainer(state: GameState): Container | undefined {
@@ -7995,7 +7994,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         return true;
       }
       if (cmd.target === 'pocket' && !pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
+        log(state, 'inventory', '안전 주머니는 없어졌다 · 공허 주머니를 쓰세요');
         return true;
       }
       if (src.from === 'equip' && src.slot === 'bag') return changeBag(state, null, src, false);
@@ -8085,7 +8084,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       const src = findSource(state, cmd.itemId);
       if (src === null || src.from !== 'bag') return true;
       if (!pocketAllowed(src.item)) {
-        log(state, 'inventory', '안전 주머니에는 보물·반지·목걸이만 넣을 수 있다');
+        log(state, 'inventory', '안전 주머니는 없어졌다 · 공허 주머니를 쓰세요');
         return true;
       }
       if (findFreeSpot(state.pocket, POCKET_COLS, POCKET_ROWS, src.item) === null) {
@@ -8439,7 +8438,7 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   // 모험가 서적 (v0.96): 이름은 아이템마다 '퍽 서적: ○○'으로 붙는다
   perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 모험가 탭에서 읽으면 이 퍽이 영구히 열린다' },
   skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 모험가 탭에서 읽으면 이 스킬이 영구히 열린다' },
-  sealedBook: { ...valuable('봉인된 서적', '봉인서적', 1, 1, 40), desc: '내용을 알 수 없는 서적. 상인 탭 동료들의 해독가에게 맡기면 무엇이 열리는지 드러난다' },
+  sealedBook: { ...valuable('봉인된 서적', '봉인서적', 1, 1, 40), desc: '내용을 알 수 없는 서적. 상인 탭 조력자 해독가에게 맡기면 무엇이 열리는지 드러난다' },
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),
@@ -9019,10 +9018,10 @@ export function itemLines(item: Item): string[] {
     return [`금화 · ${stackCount(item)} 골드`, b.desc];
   }
   if (b.slot === 'consumable') {
-    return [`소모품 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
+    return [`소모품 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 소모품 위에 끌어다 놓으면 합쳐진다'];
   }
   if (b.slot === 'material') {
-    return [`재료 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 재료 위에 끌어다 놓으면 합쳐진다 · 안전 주머니 불가'];
+    return [`재료 · 개당 ${b.value}골드 · ${stackCount(item)}/${b.stack}개`, b.desc, '같은 재료 위에 끌어다 놓으면 합쳐진다'];
   }
   if (b.slot === 'bag') {
     const [c, r] = BAG_DIMS[item.rarity];
