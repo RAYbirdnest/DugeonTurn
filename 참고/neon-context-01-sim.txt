@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 63906a1 (v1.5). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14457줄
+# neon-context-01-sim.txt · 코드 기준 커밋 35b68cb (v1.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14493줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -1703,7 +1703,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2948줄) =====
+===== FILE: src/sim/combat.ts (2979줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -1833,7 +1833,7 @@ import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropI
 import { addTrainXp } from './camp';
 import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
-import type { Check, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster, PerkFx, PerkRunFx, SkillFx } from './types';
+import type { Check, CheckAffix, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster, PerkFx, PerkRunFx, SkillFx } from './types';
 import { clamp, manhattan, pct } from './util';
 import { stepWorldMonsters } from './world';
 
@@ -4268,6 +4268,33 @@ function followersTurn(state: GameState, enc: Encounter): void {
   }
 }
 
+/** 무기 계열별로 붙을 수 있는 나이트메어 패턴 변형 */
+const AFFIX_POOL: Record<ClassId, readonly CheckAffix[]> = {
+  warrior: ['memory', 'haste', 'decoy', 'drift', 'chain'],
+  barbarian: ['haste', 'drift', 'blink', 'chain'],
+  rogue: ['memory', 'haste', 'decoy', 'blink', 'chain'],
+  ranger: ['memory', 'haste', 'decoy', 'drift', 'blink', 'chain'],
+  mage: ['haste', 'reverse'],
+};
+
+/** 나이트메어의 엘리트·나이트메어 등급·네임드는 변형 1개, 보스는 2개 (RNG를 쓰지 않는 해시로 정한다) */
+function rollAffixes(state: GameState, m: Monster, type: CheckType, checkId: number): CheckAffix[] | undefined {
+  if (state.difficulty !== 'nightmare' || type === 'swap' || type === 'support' || state.training === true) return undefined;
+  const def = defOf(state, m);
+  const boss = def.boss === true;
+  if (!boss && def.named === undefined && m.tier === 'normal') return undefined;
+  const pool = AFFIX_POOL[state.hero.classId] ?? AFFIX_POOL.warrior;
+  let x = (Math.imul(checkId + 1, 0x9e3779b1) ^ Math.imul(m.id + 7, 0x85ebca6b) ^ Math.imul(state.seed, 0xc2b2ae35)) >>> 0;
+  const out: CheckAffix[] = [];
+  const n = boss ? 2 : 1;
+  for (let i = 0; i < 6 && out.length < n; i++) {
+    x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) >>> 0;
+    const a = pool[x % pool.length];
+    if (!out.includes(a)) out.push(a);
+  }
+  return out;
+}
+
 function addCheck(
   state: GameState,
   enc: Encounter,
@@ -4279,6 +4306,9 @@ function addCheck(
   beats: number,
   difficulty: number,
 ): Check {
+  const affixes = rollAffixes(state, m, type, enc.nextCheckId);
+  // 급습: 제한 시간 -35%
+  if (affixes?.includes('haste') === true) castTicks = Math.max(8, Math.floor((castTicks * 65) / 100));
   const minCast = type === 'multi' ? (beats - 1) * MULTI_BEAT_GAP_TICKS + 10 : castTicks;
   const impactTick = Math.max(state.tick + Math.max(castTicks, minCast), enc.lastImpactTick + CHECK_GAP_TICKS);
   enc.lastImpactTick = impactTick;
@@ -4295,6 +4325,7 @@ function addCheck(
     difficulty,
     grade: null,
   };
+  if (affixes !== undefined) c.affixes = affixes;
   if ((state.hero.backstepEvadeTicks ?? 0) > 0) {
     state.hero.backstepEvadeTicks = 0;
     const isBoss = defOf(state, m).boss === true;
@@ -13230,7 +13261,7 @@ export function statHeadline(key: StatKey, v: number): string {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (927줄) =====
+===== FILE: src/sim/types.ts (932줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -13924,7 +13955,12 @@ export interface Check {
   debuff?: DebuffSpec;
   /** 보스 특수 패턴 식별 태그 */
   bossTag?: 'bloodWave' | 'tripleSlash' | 'hellEruption';
+  /** v1.6 나이트메어 패턴 변형 (엘리트·나이트메어 등급·네임드 1개, 보스 2개) */
+  affixes?: CheckAffix[];
 }
+
+/** 나이트메어 패턴 변형: 기억 · 급습 · 가짜 표적 · 떠도는 표적 · 깜박임 · 역회전 · 연쇄 */
+export type CheckAffix = 'memory' | 'haste' | 'decoy' | 'drift' | 'blink' | 'reverse' | 'chain';
 
 export interface Encounter {
   leaderId: number;
