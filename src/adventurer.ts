@@ -5,6 +5,7 @@
 // 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
 import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, CLASSES, PLAYABLE_CLASSES, SCROLLBOOK_SLOTS, SKILLS, type ClassId, type SkillId } from './sim/data';
 import { bookOf } from './sim/books';
+import { cleanDispatch, type DispatchInfo } from './dispatch';
 import { levelOf, perkDef, perkSlots } from './sim/perks';
 import { STAT_NAMES, type StatKey, type Stats } from './sim/stats';
 import type { AdvHero, EquipSlot, Item } from './sim/types';
@@ -58,6 +59,8 @@ export interface AdventurerSave {
   supplyReady: boolean;
   /** 처음 고른 무기 계열 (기본 보급 무기, v1.0) */
   family: ClassId;
+  /** 대리 던전 파견 중 (v1.0 2-2) */
+  dispatch?: DispatchInfo;
 }
 
 /** 모험가 칸 3개 (빈 칸은 null) */
@@ -200,7 +203,9 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
       loadout: cleanLoadout(v.loadout),
       supplyReady: v.supplyReady === true,
       family: PLAYABLE_CLASSES.includes(v.family as ClassId) ? (v.family as ClassId) : 'rogue',
+      dispatch: cleanDispatch(v.dispatch),
     };
+    if (a.dispatch === undefined) delete a.dispatch;
     // 배분이 레벨 포인트를 넘으면(저장본 손상) 처음부터 다시 나누게 한다
     if (advPointsUsed(a) > advPoints(advLevel(a))) a = { ...a, alloc: zeroStats() };
     out[i] = fixLoadoutRules(a);

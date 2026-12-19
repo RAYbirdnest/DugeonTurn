@@ -1411,6 +1411,8 @@ export interface ClassTabInfo {
 /** 모험가 목록 한 칸 */
 export interface AdvSlotView {
   name: string;
+  /** 파견 상태 (없으면 null) */
+  away?: string | null;
   /** 초상 번호 (adv0~3) */
   portrait: number;
   level: number;
@@ -1886,8 +1888,9 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
     txt(ctx, fit(ctx, v.name, Math.max(16, tw - 34 * s), 14 * s, true, true), tx, r.y + r.h / 2 - 13 * s, 14 * s, on ? T.goldHi : T.text, { bold: true, title: true, baseline: 'middle' });
     txt(ctx, `Lv ${v.level}`, r.x + r.w - 8 * s, r.y + r.h / 2 - 13 * s, 12 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle' });
     meter(ctx, tx, r.y + r.h / 2 + 2 * s, tw, 5 * s, v.need > 0 ? v.into / v.need : 1, T.gold);
-    const sub = `${FAMILY_NAME[v.style]}${v.pointsLeft > 0 ? ` · 포인트 ${v.pointsLeft}` : ''}`;
-    txt(ctx, fit(ctx, sub, tw, 10 * s), tx, r.y + r.h / 2 + 13 * s, 10 * s, v.pointsLeft > 0 ? '#9fe08a' : T.textSub, { bold: v.pointsLeft > 0, baseline: 'middle' });
+    const sub = v.away !== undefined && v.away !== null ? v.away : `${FAMILY_NAME[v.style]}${v.pointsLeft > 0 ? ` · 포인트 ${v.pointsLeft}` : ''}`;
+    const subCol = v.away !== undefined && v.away !== null ? '#ffd27a' : v.pointsLeft > 0 ? '#9fe08a' : T.textSub;
+    txt(ctx, fit(ctx, sub, tw, 10 * s), tx, r.y + r.h / 2 + 13 * s, 10 * s, subCol, { bold: v.pointsLeft > 0 || (v.away ?? null) !== null, baseline: 'middle' });
   });
 
   // 오른쪽: 고른 모험가

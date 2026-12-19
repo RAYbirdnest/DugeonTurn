@@ -9,8 +9,51 @@ export type BookKind = 'perk' | 'skill';
 /** 서적 아이템 베이스 id */
 export const BOOK_BASE: Readonly<Record<BookKind, string>> = { perk: 'perkBook', skill: 'skillBook' };
 
+/** 봉인된 서적 (v1.0 2-2: 던전에서는 이것으로 나온다) */
+export const SEALED_BOOK = 'sealedBook';
+
+/** 서적 아이템 전부 (봉인 포함): 드랍 목록 제외 · 보물 모두 팔기 제외 */
 export function isBookBase(baseId: string): boolean {
+  return baseId === BOOK_BASE.perk || baseId === BOOK_BASE.skill || baseId === SEALED_BOOK;
+}
+
+/** 읽을 수 있는(해독된) 서적: 가리키는 퍽·스킬이 있어야 한다 */
+export function isReadableBookBase(baseId: string): boolean {
   return baseId === BOOK_BASE.perk || baseId === BOOK_BASE.skill;
+}
+
+/** 해독·교환에 쓰는 서적 등급 */
+export type BookRarity = 'uncommon' | 'rare' | 'legendary';
+export const BOOK_RARITIES: readonly BookRarity[] = ['uncommon', 'rare', 'legendary'];
+
+/** 해독 비용 · 합치기 비용 (골드) */
+export const DECIPHER_FEE: Record<BookRarity, number> = { uncommon: 30, rare: 80, legendary: 200 };
+export const MERGE_FEE: Record<'uncommon' | 'rare', number> = { uncommon: 20, rare: 60 };
+/** 교환소: 같은 종류 서적 3권 → 새 서적 1권 */
+export const EXCHANGE_COUNT = 3;
+export const EXCHANGE_FEE = 50;
+
+/** 이 등급(해독 결과)에서 나올 수 있는 서적 중 하나 (rnd: 0~1). 드랍과 같은 가중치 */
+export function pickBookOfRarity(rarity: BookRarity, rnd: () => number): { kind: BookKind; id: string } {
+  const pool = allTargets().filter((t) => bookRarity(t.level) === rarity);
+  return weightedPick(pool.length > 0 ? pool : allTargets(), rnd);
+}
+
+/** 이 종류 서적 중 하나 (exclude에 있는 것은 될 수 있으면 피한다) */
+export function pickBookOfKind(kind: BookKind, rnd: () => number, exclude: ReadonlySet<string>): { kind: BookKind; id: string; level: number } {
+  const all = allTargets().filter((t) => t.kind === kind);
+  const fresh = all.filter((t) => !exclude.has(t.id));
+  return weightedPick(fresh.length > 0 ? fresh : all, rnd);
+}
+
+function weightedPick<T extends { weight: number }>(pool: readonly T[], rnd: () => number): T {
+  const total = pool.reduce((n, t) => n + t.weight, 0);
+  let left = Math.floor(Math.max(0, Math.min(0.999999, rnd())) * total);
+  for (const t of pool) {
+    if (left < t.weight) return t;
+    left -= t.weight;
+  }
+  return pool[pool.length - 1];
 }
 
 interface BookTarget {
@@ -69,6 +112,7 @@ export function bookTitle(kind: BookKind, id: string): string {
 /** 서적 아이템이 가리키는 퍽·스킬 (서적이 아니거나 모르는 대상이면 null) */
 /** 상세 창: 무엇이 열리는지 */
 export function bookLines(item: Pick<Item, 'baseId' | 'book'>, value: number): string[] | null {
+  if (item.baseId === SEALED_BOOK) return [`봉인된 서적 · ${value}골드`, '무엇이 열리는지 알 수 없다 (등급이 높을수록 높은 레벨의 퍽·스킬)', '은신처 「동료들」의 해독가에게 맡기면 내용이 드러난다 · 같은 등급 2권을 합쳐 등급을 올릴 수도 있다'];
   const b = bookOf(item);
   if (b === null) return null;
   if (b.kind === 'perk') {
