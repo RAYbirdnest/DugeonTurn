@@ -11,6 +11,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '1.3.1',
+    date: '2026-12-20',
+    title: '모험가 스킬 아이콘',
+    items: [
+      'v1.2 모험가 스킬 40종과 기초 스킬 3종(모험가의 일격 · 응급 처치 · 돌팔매)에 아이콘이 생겼다',
+      '공용 퍽 40종 아이콘은 다음에 들어온다',
+    ],
+  },
+  {
     version: '1.3',
     date: '2026-12-19',
     title: '모험가 공용 퍽 40종',
