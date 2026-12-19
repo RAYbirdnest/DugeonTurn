@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 825973c (v0.96). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7152줄
+# neon-context-04-rest.txt · 코드 기준 커밋 a191422 (v0.96). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7153줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1027,7 +1027,7 @@ function uniq<T>(xs: readonly T[]): T[] {
 /** sim에 넘길 모험가 영웅 정보 */
 export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
   const f = fixLoadoutRules(a);
-  return { slot, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
+  return { slot, portrait: a.portrait, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
 }
 
 /** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
@@ -5241,7 +5241,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1097줄) =====
+===== FILE: src/patchNotes.ts (1098줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5266,6 +5266,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
       '열린 퍽은 직업에 상관없이 레벨에 따른 퍽 칸(최대 4칸)에 낀다. 자원을 쓰는 퍽(분노 · 방패 각인 · 약점 표식 등)은 그 계열 무기를 들었을 때만 효과가 난다',
       '스킬은 2칸, 마법사 주문은 스크롤북 6칸에 따로 등록한다. 스킬은 그 계열 무기를 들었을 때만 쓸 수 있고, 마법 무기를 들면 스크롤북 주문을 쓴다',
       '모험가도 던전에서 죽으면 들고 간 장비와 가방을 모두 잃는다(모험가 자신은 남는다). 직업 특성(도적 회피 등)과 직업 전용 장비 제한은 없다',
+      '모험가는 무기 계열 직업 얼굴 대신 자기 초상화(4종)로 보인다. 퍽 서적 · 스킬 서적에도 전용 아이콘이 생겼다',
       '이번 단계에서 모험가는 혼자 출정과 훈련장만 된다. 파티 · 결투장 · 출정 장비 보험은 다음 단계에서 연다',
     ],
   },

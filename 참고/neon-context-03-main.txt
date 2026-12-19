@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 825973c (v0.96). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7832줄
+# neon-context-03-main.txt · 코드 기준 커밋 a191422 (v0.96). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7833줄
 
 
-===== FILE: src/main.ts (7832줄) =====
+===== FILE: src/main.ts (7833줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -1404,7 +1404,7 @@ function advTabInfo(): AdvTabInfo {
     const lv = levelOf(a.xp);
     const main = a.loadout.main;
     const wid = main !== undefined && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
-    return { name: a.name, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
+    return { name: a.name, portrait: a.portrait, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
   });
   const sel = state.hero.adv?.slot ?? null;
   const save = currentAdv();
@@ -3791,6 +3791,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     news: homeNews(),
     level: levelOf(charXpNow()),
     charName: state.hero.adv !== undefined ? `${state.hero.adv.name} (모험가)` : undefined,
+    advPortrait: state.hero.adv?.portrait,
     difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
     perkCount: charPerksNow().length,
