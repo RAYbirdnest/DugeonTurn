@@ -236,7 +236,7 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   // 모험가 서적 (v0.96): 이름은 아이템마다 '퍽 서적: ○○'으로 붙는다
   perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 모험가 탭에서 읽으면 이 퍽이 영구히 열린다' },
   skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 모험가 탭에서 읽으면 이 스킬이 영구히 열린다' },
-  sealedBook: { ...valuable('봉인된 서적', '봉인서적', 1, 1, 40), desc: '내용을 알 수 없는 서적. 은신처 동료들의 해독가에게 맡기면 무엇이 열리는지 드러난다' },
+  sealedBook: { ...valuable('봉인된 서적', '봉인서적', 1, 1, 40), desc: '내용을 알 수 없는 서적. 상인 탭 동료들의 해독가에게 맡기면 무엇이 열리는지 드러난다' },
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),

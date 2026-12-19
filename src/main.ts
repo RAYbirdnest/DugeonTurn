@@ -32,7 +32,7 @@ import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDo
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, forgeCraftOfBase, INFUSIONS, type InfusionId } from './sim/forge';
 import { canCraftVoidPouch, hasSealedItem, settleVoidPouchesOnEnd, VOID_POUCH_IDS, voidPouchOf, type VoidPouchId } from './sim/voidPouch';
-import { canAfford, drawHideout, hideoutCompanionArea, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
+import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
 // [ADMIN_HOOK] 운영자 전용 슈퍼계정 모듈 (제거 시 src/admin.ts · src/render/adminUi.ts 삭제 후 ADMIN_HOOK 블록만 제거)
 import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminSetEnemyHp1, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
 import { drawAdminButton, drawAdminModal, hitAdminButton, hitAdminModal, type AdminUiContext } from './render/adminUi';
@@ -42,7 +42,7 @@ import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
 import { siteOptions } from './sim/sites';
-import { difficultyNote, type AdvTabInfo } from './render/lobby';
+import { difficultyNote, merchCompanionArea, type AdvTabInfo } from './render/lobby';
 import { drawStatAlloc, hitStatAlloc, type StatAllocView } from './render/statAlloc';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
@@ -870,7 +870,6 @@ function stashMats(): Record<string, number> {
 function hideoutInfo(): HideoutInfo {
   return {
     hideout: profile.hideout,
-    companionBadge: dispatchBackCount(),
     gold: profile.gold,
     mats: stashMats(),
     trainXp: profile.trainXp,
@@ -1203,7 +1202,7 @@ function updateAdv(next: AdventurerSave): void {
   saveLobby();
 }
 
-// ---- 은신처 동료들 (v1.0 2-2) -----------------------------------------------------
+// ---- 상인 탭 동료들 (v1.0 2-2) -----------------------------------------------------
 
 let companionSel: CompanionId = 'mage';
 
@@ -1413,8 +1412,8 @@ function onCompanionHit(hit: Exclude<CompanionHit, null>): void {
         profile = withAdventurer(profile, slot, { ...saved, dispatch: { until: Date.now() + DISPATCH_MS[hit.diff], diff: hit.diff, grade: advGrade(saved).grade, seed } });
         saveProfile(profile);
         advSel = null;
-        openLobby(profile.lastClass, 'hideout');
-        hideoutTab = 6;
+        openLobby(profile.lastClass, 'merchant');
+        merch = { ...merch, open: true, companion: 'ranger' };
         haptic('ok');
         toast(`「${saved.name}」이(가) 파견을 떠났다 · ${DISPATCH_MS[hit.diff] / 60_000}분 뒤 동료들 탭에서 결과를 받으세요`, 'ok');
       });
@@ -1454,8 +1453,8 @@ function onCompanionHit(hit: Exclude<CompanionHit, null>): void {
       // 고른 모험가가 없던 로비면 돌아온 모험가로
       if (currentAdv() === null) {
         advSel = hit.slot;
-        openLobby(profile.lastClass, 'hideout');
-        hideoutTab = 6;
+        openLobby(profile.lastClass, 'merchant');
+        merch = { ...merch, open: true, companion: 'ranger' };
       }
       return;
     }
@@ -1475,7 +1474,7 @@ function pickAdventurer(slot: number): void {
   if (a === null) return void createAdventurer(slot);
   if (a.dispatch !== undefined) {
     const left = a.dispatch.until - Date.now();
-    return void toast(left > 0 ? `「${a.name}」은(는) 파견 중이다 · ${Math.ceil(left / 60_000)}분 남음` : `「${a.name}」이(가) 돌아왔다 · 은신처 동료들에서 결과를 받으세요`, 'info');
+    return void toast(left > 0 ? `「${a.name}」은(는) 파견 중이다 · ${Math.ceil(left / 60_000)}분 남음` : `「${a.name}」이(가) 돌아왔다 · 상인 탭 동료들에서 결과를 받으세요`, 'info');
   }
   if (state.hero.adv?.slot === slot) return;
   saveLobby();
@@ -1539,7 +1538,7 @@ function needAdventurer(): boolean {
   }
   const empty = list.findIndex((a) => a === null);
   if (empty < 0) {
-    toast('모든 모험가가 파견 중이다 · 은신처 동료들에서 돌아오기를 기다리세요', 'info');
+    toast('모든 모험가가 파견 중이다 · 상인 탭 동료들에서 돌아오기를 기다리세요', 'info');
     return true;
   }
   toast(list.some((a) => a !== null) ? '나머지 모험가가 파견 중이다 · 새 모험가를 만들 수 있다' : '먼저 모험가를 만들어 주세요', 'info');
@@ -2098,6 +2097,7 @@ function merchInfo(now = performance.now()): {
   lobbyItems: Item[];
   workshop: WorkshopInfo;
   workshopUi: typeof workshopUi;
+  companionBadges: Partial<Record<CompanionId, number>>;
 } {
   return {
     gold: profile.gold,
@@ -2110,6 +2110,7 @@ function merchInfo(now = performance.now()): {
     lobbyItems: lobbyInventoryItems(),
     workshop: workshopInfo(now),
     workshopUi,
+    companionBadges: { ranger: dispatchBackCount() },
   };
 }
 
@@ -3310,7 +3311,11 @@ window.addEventListener('keydown', (e) => {
     LOBBY_TABS.forEach((t, i) => (keys[`Digit${i + 1}`] = t));
     const t = keys[e.code];
     if (t !== undefined) setLobbyTab(t);
-    if (e.code === 'Escape' || e.code === 'Backspace') setLobbyTab('home');
+    if (e.code === 'Escape' || e.code === 'Backspace') {
+      // 상인 하나를 열어 둔 상태면 상인 목록으로, 아니면 홈으로
+      if (lobbyTab === 'merchant' && merch.open) merch = { ...merch, open: false, companion: null };
+      else setLobbyTab('home');
+    }
     return;
   }
   if (guest !== null && guest.stage === 'joining') return;
@@ -3452,6 +3457,15 @@ window.addEventListener('keydown', (e) => {
         if (spellWheel !== null) closeSpellWheel(null);
         else if (trainingCtx !== null) finishTraining(trainingCtx.onboarding === true);
         break;
+    }
+    return;
+  }
+  // 던전 인벤토리: E 또는 Esc로 닫는다 (v1.1.1, E가 발밑 상호작용보다 먼저)
+  if (invOpen && (e.code === 'KeyE' || e.code === 'Escape')) {
+    e.preventDefault();
+    if (!e.repeat) {
+      invOpen = false;
+      inv.drag = null;
     }
     return;
   }
@@ -3783,14 +3797,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     case 'hideout': {
       const hInfo = hideoutInfo();
       const hit = hitHideout(cssW, cssH, x, y, hideoutTab, hideoutTrainPage, hInfo);
-      if (hit === null) {
-        if (hideoutTab === 6) {
-          const ca = hideoutCompanionArea(cssW, cssH);
-          const ch = hitCompanions(ca.area, ca.s, companionsInfo(performance.now()), x, y);
-          if (ch !== null) onCompanionHit(ch);
-        }
-        return;
-      }
+      if (hit === null) return;
       if (hit.kind === 'tab') {
         hideoutTab = hit.tab;
         return;
@@ -3858,9 +3865,24 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       return;
     case 'merchant': {
       const hit = hitMerchant(state, merch, merchInfo(performance.now()), cssW, cssH, x, y);
-      if (hit === null) return;
+      if (hit === null) {
+        if (merch.open && merch.companion !== null) {
+          const ca = merchCompanionArea(cssW, cssH);
+          const ch = hitCompanions(ca.area, ca.s, { ...companionsInfo(performance.now()), sel: merch.companion }, x, y, false);
+          if (ch !== null) onCompanionHit(ch);
+        }
+        return;
+      }
       switch (hit.kind) {
+        case 'back':
+          merch = { ...merch, open: false, companion: null };
+          return;
+        case 'companion':
+          companionSel = hit.id;
+          merch = { ...merch, open: true, companion: hit.id };
+          return;
         case 'merchant':
+          merch = { ...merch, open: true, companion: null };
           if (merch.merchant !== hit.id) {
             const firstSel = hit.id === 'jeweler' ? (JEWEL_RECIPES[0]?.baseId ?? null) : null;
             const keepService = merch.mode === 'service' && merchantServiceOf(hit.id) !== null;
@@ -6019,15 +6041,15 @@ function frameBody(now: number): void {
       }
     } else if (lobbyTab === 'hideout') {
       drawHideout(ctx, cssW, cssH, hideoutInfo(), hideoutTab, hideoutTrainPage);
-      if (hideoutTab === 6) {
-        const ca = hideoutCompanionArea(cssW, cssH);
-        drawCompanions(ctx, ca.area, ca.s, companionsInfo(now));
-      }
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
     } else if (lobbyTab === 'merchant') {
       drawMerchantTab(ctx, cssW, cssH, state, merch, merchInfo(now), inv, now);
+      if (merch.open && merch.companion !== null) {
+        const ca = merchCompanionArea(cssW, cssH);
+        drawCompanions(ctx, ca.area, ca.s, { ...companionsInfo(now), sel: merch.companion }, false);
+      }
     } else if (lobbyTab === 'trade') {
       drawTradeTab(ctx, cssW, cssH, tradeUi, tradeInfo(), now);
     } else {
