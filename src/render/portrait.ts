@@ -103,6 +103,8 @@ export interface HeroFaceState {
   now: number;
   /** 직업 (생략하면 전사) */
   classId?: ClassId;
+  /** 모험가 초상 번호 (모험가일 때만) */
+  advPortrait?: number;
 }
 
 /** 체력 단계: 0 멀쩡 · 1 긁힘 · 2 멍과 피 · 3 피범벅 · 4 빈사 · 5 쓰러짐 */
@@ -282,7 +284,7 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
   const atkAge = st.attackAge ?? 9999;
   const attacking = !dead && !flinch && atkAge < 550;
   const faceState: HeroPortraitState = dead ? 'dead' : flinch ? 'hurt' : attacking ? 'attack' : 'idle';
-  const looked = lookupHeroPortrait(cls, faceState);
+  const looked = lookupHeroPortrait(cls, faceState, st.advPortrait);
 
   if (looked.state === 'loading') {
     ctx.fillStyle = '#1a1512';

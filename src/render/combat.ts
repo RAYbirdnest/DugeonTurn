@@ -1351,6 +1351,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Gam
     attackAge: atk === null ? 9999 : now - atk.born,
     now,
     classId: h.classId,
+    advPortrait: h.adv?.portrait,
   });
   const x = face.x + face.w + 10 * s;
   const bw = r.x + r.w - pad - x;

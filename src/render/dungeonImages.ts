@@ -154,8 +154,9 @@ export function drawHeroToken(
   classId: ClassId,
   ringColor: string,
   ringWidth = 2,
+  advPortrait?: number,
 ): boolean {
-  const looked = lookupHeroPortrait(classId);
+  const looked = lookupHeroPortrait(classId, 'idle', advPortrait);
   if (looked.state !== 'ready') return false;
 
   ctx.save();

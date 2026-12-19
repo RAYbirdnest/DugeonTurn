@@ -8,7 +8,10 @@ export type HeroPortraitState = 'idle' | 'attack' | 'hurt' | 'dead';
 
 type HeroStateSuffix = Exclude<HeroPortraitState, 'idle'>;
 type WebpNpcId = MerchantId | 'jeweler';
-type PortraitKey = ClassId | `${ClassId}_${HeroStateSuffix}` | `npc_${WebpNpcId}`;
+type PortraitKey = ClassId | `${ClassId}_${HeroStateSuffix}` | `npc_${WebpNpcId}` | `adv${number}`;
+
+/** 모험가 초상 수 (adv0~adv3) */
+const ADV_PORTRAIT_COUNT = 4;
 
 const HERO_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
 const HERO_STATE_SUFFIXES: readonly HeroStateSuffix[] = ['attack', 'hurt', 'dead'];
@@ -22,6 +25,7 @@ const ALL_KEYS: readonly PortraitKey[] = [
   'npc_arcane',
   'npc_broker',
   'npc_jeweler',
+  ...Array.from({ length: ADV_PORTRAIT_COUNT }, (_, i) => `adv${i}` as PortraitKey),
 ];
 
 interface Entry {
@@ -78,7 +82,12 @@ function lookup(key: PortraitKey): PortraitLookup {
   return { state: 'error' };
 }
 
-export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 'idle'): PortraitLookup {
+/** advPortrait: 모험가 초상 번호 (있으면 무기 계열이 아니라 그 모험가 얼굴. 상태별 그림은 없다) */
+export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 'idle', advPortrait?: number): PortraitLookup {
+  if (advPortrait !== undefined && advPortrait >= 0 && advPortrait < ADV_PORTRAIT_COUNT) {
+    const a = lookup(`adv${Math.floor(advPortrait)}`);
+    if (a.state !== 'error') return a;
+  }
   if (state !== 'idle') {
     const variant = lookup(`${classId}_${state}` as PortraitKey);
     if (variant.state === 'ready') return variant;

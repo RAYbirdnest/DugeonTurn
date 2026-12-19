@@ -1400,7 +1400,7 @@ function advTabInfo(): AdvTabInfo {
     const lv = levelOf(a.xp);
     const main = a.loadout.main;
     const wid = main !== undefined && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
-    return { name: a.name, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
+    return { name: a.name, portrait: a.portrait, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
   });
   const sel = state.hero.adv?.slot ?? null;
   const save = currentAdv();
@@ -3787,6 +3787,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     news: homeNews(),
     level: levelOf(charXpNow()),
     charName: state.hero.adv !== undefined ? `${state.hero.adv.name} (모험가)` : undefined,
+    advPortrait: state.hero.adv?.portrait,
     difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
     perkCount: charPerksNow().length,

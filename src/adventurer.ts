@@ -112,7 +112,7 @@ function uniq<T>(xs: readonly T[]): T[] {
 /** sim에 넘길 모험가 영웅 정보 */
 export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
   const f = fixLoadoutRules(a);
-  return { slot, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
+  return { slot, portrait: a.portrait, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
 }
 
 /** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
