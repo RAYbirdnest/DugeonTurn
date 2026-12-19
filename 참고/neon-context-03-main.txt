@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 11c83ee (v1.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8100줄
+# neon-context-03-main.txt · 코드 기준 커밋 63906a1 (v1.5). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8128줄
 
 
-===== FILE: src/main.ts (8100줄) =====
+===== FILE: src/main.ts (8128줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -1982,7 +1982,7 @@ function finalizeRun(): void {
     haptic('ok');
   }
   if (xpAdj.capped) {
-    toast(`[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20까지 성장하고 기록이 영구 백업됩니다`, 'info');
+    toast(`[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 30까지 성장하고 기록이 영구 백업됩니다`, 'info');
   }
   invOpen = false;
   mapOpen = false;
@@ -3977,7 +3977,7 @@ function runAdminAction(id: AdminActionId): void {
       saveProfile(profile);
       if (isLobby()) openLobby(cls, lobbyTab);
       haptic('ok');
-      toast(`[GM] ${CLASSES[cls].name} Lv 20 (MAX) 적용`, 'gold');
+      toast(`[GM] ${CLASSES[cls].name} Lv 30 (MAX) 적용`, 'gold');
       return;
     case 'classLv1':
       profile = adminWithClassLevel(profile, cls, false);
@@ -3990,7 +3990,7 @@ function runAdminAction(id: AdminActionId): void {
       saveProfile(profile);
       if (isLobby()) openLobby(cls, lobbyTab);
       haptic('ok');
-      toast('[GM] 전 직업 Lv 20 (MAX) 적용', 'gold');
+      toast('[GM] 전 직업 Lv 30 (MAX) 적용', 'gold');
       return;
     case 'trainMax':
       profile = adminWithTrainMax(profile);
@@ -7072,11 +7072,30 @@ const TRAINEE_LOADOUT: Partial<Record<EquipSlot, Item>> = {
   chest: { id: 0, baseId: 'robe', rarity: 'plain', options: [], unique: null },
 };
 
+/** 훈련장: 어떤 무기로 연습할지 고른다 (v1.5: 없는 무기도 연습할 수 있다) */
 function startTraining(onboarding = false): void {
+  if (onboarding) {
+    enterTraining(true, null);
+    return;
+  }
+  if (!isLobby() || trainingCtx !== null) return;
+  if (needAdventurer()) return;
+  void askChoice({
+    title: '훈련장 · 연습할 무기',
+    lines: ['가지고 있지 않은 무기도 빌려서 연습할 수 있다. 빌린 무기는 훈련장 안에서만 쓰고 돌려준다.'],
+    choices: [{ label: '내 장비 그대로', sub: '지금 든 무기와 스킬로' }, ...ADV_FAMILY_CHOICES.map((c) => ({ label: `${c.label} 빌리기`, sub: c.sub }))],
+    cancel: '그만두기',
+  }).then((pick) => {
+    if (pick === null) return;
+    enterTraining(false, pick === 0 ? null : (ADV_FAMILY_CHOICES[pick - 1]?.family ?? null));
+  });
+}
+
+function enterTraining(onboarding: boolean, borrow: ClassId | null): void {
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   if (!isLobby() || trainingCtx !== null) return;
   if (!onboarding && needAdventurer()) return;
-  const bowErr = rangerBowEntryError();
+  const bowErr = borrow === null ? rangerBowEntryError() : null;
   if (bowErr !== null) {
     toast(bowErr, 'err');
     haptic('err');
@@ -7085,14 +7104,23 @@ function startTraining(onboarding = false): void {
   closeGoldWorkshop();
   if (!onboarding) saveLobby();
   const lobby = state;
-  const classId = state.hero.classId;
   const advT = currentAdv();
   const advSlotT = state.hero.adv?.slot;
+  let advHero = advT !== null && advSlotT !== undefined ? advHeroOf(advT, advSlotT) : TRAINEE;
+  let loadout = advT !== null ? advT.loadout : TRAINEE_LOADOUT;
+  if (borrow !== null) {
+    // 빌린 무기: 주무기만 바꾸고 보조 무기는 비운다. 마법 무기인데 주문이 없으면 연습용 주문을 빌려준다
+    const mainId = CLASSES[borrow].starter.main ?? 'longsword';
+    loadout = { ...loadout, main: { id: 0, baseId: mainId, rarity: 'plain', options: [], unique: null } };
+    delete loadout.sub;
+    if (borrow === 'mage' && advHero.spells.length === 0) advHero = { ...advHero, spells: CLASS_SKILLS.mage.slice(0, 2) };
+  }
+  const classId = borrow ?? state.hero.classId;
   state = createTraining({
     seed: Date.now() >>> 0 || 1,
     classId,
-    adventurer: advT !== null && advSlotT !== undefined ? advHeroOf(advT, advSlotT) : TRAINEE,
-    loadout: advT !== null ? advT.loadout : TRAINEE_LOADOUT,
+    adventurer: advHero,
+    loadout,
     perks: advT !== null ? advT.perks : [],
     classSkills: [],
     camp: campBonusOf(profile.hideout, profile.trainXp),
@@ -7111,7 +7139,7 @@ function startTraining(onboarding = false): void {
   mapOpen = false;
   invOpen = false;
   addPopup(onboarding ? '어비스 본 첫 훈련' : '훈련장 입장', onboarding ? '전투 조작을 익힌 뒤 로비로 이동합니다' : '허수아비 (피해 0 · 딜/패턴 연습)', '#6fe08a', 1400);
-  openClassTutorial(classId, onboarding);
+  openClassTutorial(state.hero.classId, onboarding || borrow !== null);
 }
 
 /** 훈련장 종료: 아이템·골드·기록 변동 없이 로비 홈으로 즉시 복귀 */

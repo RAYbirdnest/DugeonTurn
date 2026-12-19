@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 11c83ee (v1.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14457줄
+# neon-context-01-sim.txt · 코드 기준 커밋 63906a1 (v1.5). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14457줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -4893,8 +4893,8 @@ export const SITE_COUNT: Readonly<Record<'normal' | 'nightmare', number>> = { no
 
 // ---- 성장 ------------------------------------------------------------------
 
-/** 직업 최고 레벨 */
-export const MAX_LEVEL = 20;
+/** 모험가 최고 레벨 (v1.5: 20 → 30) */
+export const MAX_LEVEL = 30;
 /** 퍽이 열리는 레벨 (직업마다 10개, 순서대로) */
 export const PERK_LEVELS: readonly number[] = [1, 2, 3, 5, 7, 9, 11, 13, 16, 19];
 /** 퍽 칸이 열리는 레벨 (최대 4칸) */
@@ -5555,7 +5555,7 @@ export const ADV_SLOTS = 3;
 export const ADV_BASE_STAT = 8;
 /** 모험가 스탯 하나의 최대값 (배분 포함) */
 export const ADV_STAT_MAX = 25;
-/** 모험가가 그 레벨까지 받은 스탯 포인트 (레벨마다 2 + 5레벨마다 3, Lv20에 50) */
+/** 모험가가 그 레벨까지 받은 스탯 포인트 (레벨마다 2 + 5레벨마다 3, Lv20에 50 · Lv30에 76) */
 export function advPoints(level: number): number {
   const lv = Math.max(1, Math.floor(level));
   return (lv - 1) * 2 + Math.floor(lv / 5) * 3;
