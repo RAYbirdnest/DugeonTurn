@@ -95,6 +95,7 @@ import {
   CHECK_LABEL,
   CLASS_SKILL_LEVELS,
   CLASS_SKILLS,
+  isBowWeapon,
   CLASSES,
   DEBUFF_LABEL,
   DMG_COLOR,
@@ -126,7 +127,7 @@ import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropI
 import { addTrainXp } from './camp';
 import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
-import type { Check, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster, SkillFx } from './types';
+import type { Check, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster, PerkFx, PerkRunFx, SkillFx } from './types';
 import { clamp, manhattan, pct } from './util';
 import { stepWorldMonsters } from './world';
 
@@ -154,7 +155,8 @@ function powerBonusOf(h: Hero, dmgType: DmgType): number {
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
 export function effectiveCd(h: Hero, id: SkillId): number {
   const spell = h.classId === 'mage' && CLASS_SKILLS.mage.includes(id) ? (h.mods?.spellCdrPct ?? 0) : 0;
-  return Math.max(1, pct(SKILLS[id].cd, Math.max(10, 100 - h.derived.cdrPct - spell)));
+  const cycle = (h.pkRun?.fams?.length ?? 0) >= 5 ? (h.mods?.familyCyclePct ?? 0) : 0;
+  return Math.max(1, pct(SKILLS[id].cd, Math.max(10, 100 - h.derived.cdrPct - spell - cycle)));
 }
 
 /**
@@ -310,7 +312,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     // 모험가: 직업 스킬은 그 계열 무기를 들었을 때만
     if (cls && h.adv !== undefined) {
       const fam = skillFamily(id);
-      if (fam !== null && fam !== h.classId) return { label: s.name, ok: false, note: `${FAMILY_NAME[fam]} 필요` };
+      if (fam !== null && fam !== h.classId && !spellbladeSkill(h, id)) return { label: s.name, ok: false, note: `${FAMILY_NAME[fam]} 필요` };
     }
     const outOfRange = d < s.minRange || d > s.maxRange;
     if (h.skillCds[id] > 0) {
@@ -338,8 +340,9 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
   // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
+  const axeThrow = axeThrowOk(h, d);
   const basic: ActionInfo =
-    !w.ranged && d > w.maxRange
+    !w.ranged && d > w.maxRange && !axeThrow
       ? { label: '다가가기', ok: true, note: `사거리 밖 (${w.minRange}~${w.maxRange})` }
       : h.classId === 'ranger' && w.ranged
         ? { label: '빠른 속사', ok: true, note: `전 거리 ${distMult}% · Q ${pct(basicDamage(h, d), RANGER_QUICK_SHOT_PCT)}`, color: DMG_COLOR.phys }
@@ -433,6 +436,8 @@ function tickDebuffs(list: Debuff[], onDot: (kind: DebuffKind, dmg: number) => v
 
 export function tickHeroDebuffs(state: GameState): void {
   const h = state.hero;
+  tickPerks(state);
+  if (state.phase === 'dead') return;
   if ((h.debuffs ?? []).length === 0) return;
   h.debuffs = tickDebuffs(h.debuffs, (kind, dmg) => {
     if (state.phase !== 'explore' && state.phase !== 'combat') return;
@@ -476,6 +481,8 @@ function hasActiveArtifact(state: GameState, id: ArtifactId): boolean {
 /** 피격 처리: 「왕의 수호」 3세트 첫 피격 무효 발동 시 false(상태이상·흡혈도 함께 차단) */
 function takeHit(state: GameState, dmg: number, attacker?: Monster): boolean {
   const h = state.hero;
+  const esc = h.mods?.lastEscapePct ?? 0;
+  if (esc > 0 && dmg > 0 && state.extract !== null) dmg = Math.max(1, pct(dmg, 100 - esc));
   if (dmg > 0 && inCombat(state) && h.gear.activeSet === 'guardian' && !(h.once ?? []).includes('setGuardian')) {
     (h.once ??= []).push('setGuardian');
     log(state, 'perk', '왕의 수호 3세트! 첫 피격·상태이상 완전 무효', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '절대 수호' } });
@@ -512,6 +519,7 @@ function takeHit(state: GameState, dmg: number, attacker?: Monster): boolean {
       h.debuffs = [...h.debuffs.filter((d) => d.kind !== 'pain'), pain];
     }
     hurtHero(state, now);
+    if (now > 0) perkOnHurt(state);
   }
   if (rawHit > 0 && h.hp > 0 && inCombat(state) && h.classId === 'barbarian') {
     const prev = h.rage ?? 0;
@@ -668,7 +676,8 @@ export { slowed as slowedFill };
 export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambushIn: boolean): void {
   const h = state.hero;
   const raidJoin = isBossRaidJoin(state, leader);
-  const ambush = !raidJoin && ambushIn && (h.mods?.ambushImmune ?? 0) === 0;
+  const quiet = (h.mods?.quietStep ?? 0) > 0 && h.sprint && !h.winded;
+  const ambush = !raidJoin && ambushIn && (h.mods?.ambushImmune ?? 0) === 0 && !quiet;
   const followers = raidJoin
     ? state.monsters.filter((m) => m.alive && m.bossSummon === true && m.roomId === leader.roomId)
     : state.monsters
@@ -693,12 +702,20 @@ export function startEncounter(state: GameState, leader: Monster, tileDistance: 
       m.engaged = state.me;
     }
   }
-  const sprintFirst = (h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded;
+  const sprintFirst = ((h.mods?.sprintStealth ?? 0) > 0 && h.sprint && !h.winded) || quiet;
   const smokeFirst = h.smokeFirst === true;
   h.smokeFirst = false;
   const firstStrike = !ambush && (currentWeapon(h).ranged || (h.mods?.firstStrike ?? 0) > 0 || sprintFirst || smokeFirst);
   h.combatGauge = firstStrike ? GAUGE_MAX : 0;
   h.sk = {};
+  h.pk = {};
+  const run = (h.pkRun ??= {});
+  if (run.heat === true) {
+    run.heat = false;
+    const heat = h.mods?.huntHeatPct ?? 0;
+    if (!firstStrike && heat > 0) h.combatGauge = pct(GAUGE_MAX, heat);
+  }
+  if ((h.mods?.generalPct ?? 0) > 0 && distance === 3) h.pk.general = true;
   h.openerReady = true;
   h.once = [];
   h.artCounters = {};
@@ -839,6 +856,24 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
 }
 
 function tryGroggyHit(state: GameState, enc: Encounter, scoreRaw?: number, spotRaw?: number): void {
+  const leader = state.monsters[enc.leaderId];
+  const before = leader?.groggyHitsLeft ?? 0;
+  groggyHitInner(state, enc, scoreRaw, spotRaw);
+  // 마무리 장인(v1.3): 그로기 마무리 공격을 끝까지 넣으면
+  const fin = state.hero.mods?.finisherHealPct ?? 0;
+  if (fin > 0 && leader !== undefined && before > 0 && (leader.groggyHitsLeft ?? 0) < before && ((leader.groggyHitsLeft ?? 0) === 0 || !leader.alive)) {
+    const h = state.hero;
+    if (h.hp > 0) {
+      const amt = zealHeal(h, Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, fin))));
+      const sh = Math.max(1, pct(h.maxHp, fin));
+      h.hp = Math.min(h.maxHp, h.hp + amt);
+      h.shield = Math.min(h.maxHp, (h.shield ?? 0) + sh);
+      log(state, 'perk', `마무리 장인! 체력 +${amt} · 보호막 +${sh}`, amt > 0 ? { fx: { target: 'hero', kind: 'heal', amount: amt, label: '마무리 장인' } } : undefined);
+    }
+  }
+}
+
+function groggyHitInner(state: GameState, enc: Encounter, scoreRaw?: number, spotRaw?: number): void {
   if (rangerMissingBow(state)) {
     log(state, 'warn', '활을 장착해야 공격할 수 있다');
     return;
@@ -926,7 +961,10 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
     }
     if (m.alive && (m.debuffs ?? []).length > 0) {
       m.debuffs = tickDebuffs(m.debuffs, (kind, dmg) => {
-        if (m.alive && inCombat(state)) damageMonster(state, enc, m, dmg, 0, DEBUFF_LABEL[kind]);
+        if (m.alive && inCombat(state)) {
+          damageMonster(state, enc, m, dmg, 0, DEBUFF_LABEL[kind]);
+          perkOnDot(state, kind, dmg);
+        }
       });
       if (!inCombat(state)) return;
       if (!m.alive) continue;
@@ -1157,6 +1195,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       if (h.skillCds[id] > 0) {
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
         h.hp = Math.max(1, h.hp - cost);
+        perkPaidHp(state, cost);
         log(state, 'perk', `피의 대가! 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '피의 대가' } });
         lowHpPerks(state);
       }
@@ -1201,7 +1240,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       return;
     case 'basic': {
       const d = enc.distance;
-      if (!w.ranged && d > w.maxRange) {
+      if (!w.ranged && d > w.maxRange && !axeThrowOk(h, d)) {
         changeDistance(enc, -1);
         log(state, 'heroAct', `다가갔다 (거리 ${enc.distance})`, { fx: { target: 'enemy', kind: 'cast', amount: 0, label: '다가가기' } });
         return;
@@ -1373,6 +1412,7 @@ function useHeroSkill(
     h.skillCds[id] = 0;
     const cost = Math.min(h.hp - 1, Math.max(1, pct(h.maxHp, 5)));
     h.hp -= cost;
+    perkPaidHp(state, cost);
     log(state, 'perk', `마나 폭주: 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '마나 폭주' } });
   }
   if (s.noHit === true) {
@@ -1410,6 +1450,7 @@ function useHeroSkill(
     log(state, 'perk', '약점 폭발! 확정 치명타 +35% · 독×2 · 연막 은신(다음 공격 회피)');
   }
   if ((s.executeBonusPct ?? 0) > 0 && first.hp * 2 <= first.maxHp) extra += s.executeBonusPct ?? 0;
+  extra += perkSkillBonus(state, id);
   const spPre = s.special !== undefined ? skillSpecialPre(state, enc, id, first) : { extra: 0, mult: 100 };
   extra += spPre.extra;
   const targets = enc.followerIds.map((fid) => state.monsters[fid]).filter((m) => m.alive);
@@ -1453,6 +1494,7 @@ function useHeroSkill(
       log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name, magic: true } });
     }
   }
+  if (inCombat(state)) perkAfterSpell(state, enc, id, first);
   if (!inCombat(state)) return;
   if (barbFrenzyBurst) {
     if (first.alive) debuffMonster(state, first, { kind: 'bleed', ticks: 40, power: 4 });
@@ -1929,6 +1971,217 @@ function skillFxTick(state: GameState, enc: Encounter): void {
   }
 }
 
+// ---- v1.3 모험가 퍽 -----------------------------------------------------------
+
+function pkOf(h: Hero): PerkFx {
+  return (h.pk ??= {});
+}
+
+function runOf(h: Hero): PerkRunFx {
+  return (h.pkRun ??= {});
+}
+
+/** 광신: 회복 절반 */
+function zealHeal(h: Hero, amt: number): number {
+  return (h.mods?.zealPct ?? 0) > 0 ? Math.floor(amt / 2) : amt;
+}
+
+/** 사냥꾼 전사: 도끼를 들고 거리 2~3이면 기본 공격을 던지기로 */
+function axeThrowOk(h: Hero, d: number): boolean {
+  return (h.mods?.hunterWarrior ?? 0) > 0 && h.classId === 'barbarian' && !currentWeapon(h).ranged && d >= 2 && d <= 3;
+}
+
+/** 마검사: 검을 든 채 쓰는 스크롤북 첫 주문 */
+function spellbladeSkill(h: Hero, id: SkillId): boolean {
+  return h.classId === 'warrior' && (h.perks ?? []).includes('ap_spellblade') && h.adv?.spells[0] === id && (h.classSkills ?? []).includes(id);
+}
+
+/** 영웅 공격에 붙는 퍽 보너스 % (반격이면 충전을 쓰지 않는다) */
+function perkStrikeBonus(state: GameState, target: Monster, fromCounter: boolean): number {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined) return 0;
+  const k = pkOf(h);
+  let b = 0;
+  if (!fromCounter && k.swapHit === true) {
+    k.swapHit = false;
+    b += m.swapFirstPct;
+  }
+  if (m.flowPct > 0) b += (k.flow ?? 0) * m.flowPct;
+  if (m.woundPct > 0) b += new Set((target.debuffs ?? []).filter((d) => d.ticks > 0).map((d) => d.kind)).size * m.woundPct;
+  if (m.zealPct > 0) b += Math.min(100, (h.pkRun?.zeal ?? 0) * m.zealPct);
+  if (m.cartographerPct > 0) b += Math.floor(state.rooms.filter((r) => r.entered).length / 10) * m.cartographerPct;
+  if (m.fivePathsPct > 0 && (h.pkRun?.held?.length ?? 0) >= 5) b += m.fivePathsPct;
+  if (!fromCounter && k.paladin === true && h.classId === 'barbarian') {
+    k.paladin = false;
+    b += m.paladinPct;
+  }
+  if (!fromCounter && k.general === true) {
+    k.general = false;
+    b += m.generalPct;
+  }
+  return b;
+}
+
+/** 스킬 피해 퍽 보너스 % (즉흥 연주 · 원한) + 계열 순환 기록 */
+function perkSkillBonus(state: GameState, id: SkillId): number {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined || h.adv === undefined) return 0;
+  const k = pkOf(h);
+  const fam = skillFamily(id) ?? h.classId;
+  let b = 0;
+  if (m.improvPct > 0 && k.lastSkillFam !== undefined && k.lastSkillFam !== fam) {
+    b += m.improvPct;
+    log(state, 'perk', `즉흥 연주! 피해 +${m.improvPct}%`);
+  }
+  k.lastSkillFam = fam;
+  if (m.grudgePct > 0 && (k.grudge ?? 0) > 0) {
+    b += (k.grudge ?? 0) * m.grudgePct;
+    log(state, 'perk', `원한 ${k.grudge}! 피해 +${(k.grudge ?? 0) * m.grudgePct}%`);
+    k.grudge = 0;
+  }
+  if (m.familyCyclePct > 0) {
+    const run = runOf(h);
+    const fams = (run.fams ??= []);
+    if (!fams.includes(fam)) {
+      fams.push(fam);
+      if (fams.length === 5) log(state, 'perk', `계열 순환! 이번 판 스킬 쿨타임 -${m.familyCyclePct}%`);
+    }
+  }
+  return b;
+}
+
+/** 주문을 쓴 뒤: 피의 마술 · 그림자 마법사 */
+function perkAfterSpell(state: GameState, enc: Encounter, id: SkillId, first: Monster): void {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined || !CLASS_SKILLS.mage.includes(id)) return;
+  const k = pkOf(h);
+  if (m.bloodMagic > 0 && (k.bloodMagic ?? 0) > 0 && first.alive) {
+    const amt = k.bloodMagic ?? 0;
+    k.bloodMagic = 0;
+    damageMonster(state, enc, first, amt, 0, `피의 마술 ${amt}`, 'hit', undefined, true);
+    if (!inCombat(state)) return;
+  }
+  if (m.shadowMage > 0 && first.alive) {
+    const sk = skOf(h);
+    sk.weak = (sk.weak ?? 0) + 1;
+    log(state, 'perk', '그림자 마법사: 약점 +1');
+  }
+}
+
+/** 체력을 내는 효과 (피의 마술) */
+function perkPaidHp(state: GameState, amt: number): void {
+  const h = state.hero;
+  if ((h.mods?.bloodMagic ?? 0) > 0 && amt > 0) pkOf(h).bloodMagic = Math.min(h.maxHp, (pkOf(h).bloodMagic ?? 0) + amt);
+}
+
+/** 실제로 체력이 깎였을 때 (흐름 초기화 · 원한) */
+function perkOnHurt(state: GameState): void {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined || h.hp <= 0) return;
+  const k = pkOf(h);
+  if ((k.flow ?? 0) > 0) k.flow = 0;
+  if (m.grudgePct > 0 && inCombat(state)) k.grudge = Math.min(5, (k.grudge ?? 0) + 1);
+}
+
+/** 방어 판정 결과 (완벽주의자 · 성기사) */
+function perkOnDefense(state: GameState, grade: Grade): void {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined) return;
+  const k = pkOf(h);
+  if (m.perfectionist > 0) {
+    k.perfects = grade === 'perfect' ? (k.perfects ?? 0) + 1 : 0;
+    if ((k.perfects ?? 0) >= m.perfectionist) {
+      k.perfects = 0;
+      h.nextCrit = true;
+      log(state, 'perk', '완벽주의자! 다음 공격 확정 치명타');
+    }
+  }
+  if (m.paladinPct > 0 && (grade === 'perfect' || grade === 'great')) k.paladin = true;
+}
+
+/** 처치할 때 (광신 · 사냥의 열기 · 연쇄 처치) */
+function perkOnKill(state: GameState): void {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined || h.hp <= 0) return;
+  const run = runOf(h);
+  if (m.zealPct > 0) run.zeal = Math.min(20, (run.zeal ?? 0) + 1);
+  if (m.huntHeatPct > 0) run.heat = true;
+  const k = pkOf(h);
+  if (m.chainKill > 0 && k.chainUsed !== true) {
+    let best: SkillId | null = null;
+    for (const sid of h.classSkills ?? []) if (h.skillCds[sid] > 0 && (best === null || h.skillCds[sid] > h.skillCds[best])) best = sid;
+    if (best !== null) {
+      k.chainUsed = true;
+      h.skillCds[best] = 0;
+      log(state, 'perk', `연쇄 처치! ${SKILLS[best].name} 준비`);
+    }
+  }
+}
+
+/** 전투를 이겼을 때 (최후의 한 수 해제) */
+function perkOnVictory(state: GameState): void {
+  const run = state.hero.pkRun;
+  if (run !== undefined && (run.lastStand ?? 0) > 0) {
+    run.lastStand = 0;
+    log(state, 'perk', '최후의 한 수를 이겨냈다!');
+  }
+}
+
+/** 상대 도트 피해 (독 순환 · 피 마시기) */
+function perkOnDot(state: GameState, kind: DebuffKind, dmg: number): void {
+  const h = state.hero;
+  const m = h.mods;
+  if (m === undefined) return;
+  if (kind === 'poison' && m.poisonCycleTicks > 0) {
+    for (const sid of h.classSkills ?? []) if (h.skillCds[sid] > 0) h.skillCds[sid] = Math.max(0, h.skillCds[sid] - m.poisonCycleTicks);
+  }
+  if (kind === 'bleed' && m.bloodDrinkPct > 0 && h.hp > 0 && h.hp < h.maxHp) {
+    const amt = Math.min(h.maxHp - h.hp, zealHeal(h, pct(dmg, m.bloodDrinkPct)));
+    if (amt > 0) h.hp += amt;
+  }
+}
+
+/** 무기를 바꿨을 때 (손바꿈 · 흐름 잇기 · 빈틈 바꿔치기 · 만능 모험가) */
+function perkOnSwap(state: GameState, famChanged: boolean): void {
+  const h = state.hero;
+  const m = h.mods;
+  const enc = state.encounter;
+  if (m === undefined || enc === null || !inCombat(state)) return;
+  const k = pkOf(h);
+  if (m.swapFirstPct > 0) k.swapHit = true;
+  if (m.gapSwap > 0 && enc.checks.some((c) => c.grade === null && !c.evaded)) {
+    k.gap = 15;
+    log(state, 'perk', '빈틈 바꿔치기! Perfect 판정 범위 2배', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '빈틈' } });
+  }
+  if (!famChanged) return;
+  if (m.flowPct > 0) k.flow = Math.min(3, (k.flow ?? 0) + 1);
+  if (m.allroundPct > 0 && h.hp > 0) {
+    const amt = zealHeal(h, Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, m.allroundPct))));
+    const sh = Math.max(1, pct(h.maxHp, 5));
+    h.hp = Math.min(h.maxHp, h.hp + amt);
+    h.shield = Math.min(h.maxHp, (h.shield ?? 0) + sh);
+    log(state, 'perk', `만능 모험가! 체력 +${amt} · 보호막 +${sh}`, amt > 0 ? { fx: { target: 'hero', kind: 'heal', amount: amt, label: '만능' } } : undefined);
+  }
+}
+
+/** 매 틱 (빈틈 시간 · 최후의 한 수 시간) */
+function tickPerks(state: GameState): void {
+  const h = state.hero;
+  const k = h.pk;
+  if (k !== undefined && (k.gap ?? 0) > 0) k.gap = (k.gap ?? 1) - 1;
+  const run = h.pkRun;
+  if (run !== undefined && (run.lastStand ?? 0) > 0) {
+    run.lastStand = (run.lastStand ?? 1) - 1;
+    if (run.lastStand === 0 && h.hp > 0 && (state.phase === 'combat' || state.phase === 'explore')) heroDies(state, '최후의 한 수가 끝났다');
+  }
+}
+
 function takeOpener(state: GameState, target: Monster): boolean {
   const h = state.hero;
   if (!h.openerReady) return false;
@@ -1956,7 +2209,7 @@ function heroStrike(
   const h = state.hero;
   const mods = h.mods;
   const dmgType = opts.dmgType ?? 'phys';
-  let bonus = powerBonusOf(h, dmgType) + (opts.extraPct ?? 0) + (h.buffPower ?? 0) + (opts.fromCounter === true ? 0 : skillFxStrikeBonus(state));
+  let bonus = powerBonusOf(h, dmgType) + (opts.extraPct ?? 0) + (h.buffPower ?? 0) + (opts.fromCounter === true ? 0 : skillFxStrikeBonus(state)) + perkStrikeBonus(state, target, opts.fromCounter === true);
   if (mods !== undefined) {
     if (mods.lowHpPowerPct > 0 && h.hp * 100 <= h.maxHp * 35) bonus += mods.lowHpPowerPct;
     if (mods.bossPct > 0 && isStrong(state, target)) bonus += mods.bossPct;
@@ -1989,6 +2242,8 @@ function heroStrike(
   }
   const wasGroggy = target.groggy > 0;
   damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic', false, opts.fromCounter === true, opts.vampCap);
+  // 독 궁수(v1.3): 활 공격에 독 1중첩
+  if ((mods?.venomArcher ?? 0) > 0 && isBowWeapon(h.weapons[h.weaponIdx]) && target.alive && inCombat(state)) debuffMonster(state, target, { kind: 'poison', ticks: 40, power: 2 });
   if (hasGuillotine && wasGroggy && inCombat(state) && target.alive) {
     const extraDmg = Math.max(1, pct(pct(base, 50), 100 + powerBonusOf(h, 'phys')));
     log(state, 'perk', `처형자의 단두대! 그로기 추가 참격 ${extraDmg}`);
@@ -2068,9 +2323,10 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   log(state, 'kill', `${def.name} 처치${def.xp > 0 ? ` · 경험치 +${def.xp}` : ''}`);
   if (def.named !== undefined) log(state, 'warn', `네임드 처치! ${def.name}`);
   else if (def.boss === true && m.kind !== 'stalker' && m.kind !== 'rival') log(state, 'warn', `보스 처치! ${def.name}`);
+  perkOnKill(state);
   const heal = h.gear.killHealPct ?? 0;
   if (heal > 0 && h.hp > 0 && h.hp < h.maxHp) {
-    const amt = Math.max(1, pct(h.maxHp, heal));
+    const amt = zealHeal(h, Math.max(1, pct(h.maxHp, heal)));
     h.hp = Math.min(h.maxHp, h.hp + amt);
     log(state, 'item', `처치 회복: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '처치 회복' } });
   }
@@ -2098,6 +2354,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
           aEnc.checks = aEnc.checks.filter((c) => c.monsterId !== bossId);
           const nxt = aEnc.followerIds.shift();
           if (nxt === undefined) {
+            perkOnVictory(state);
             endEncounter(state);
             log(state, 'victory', '협동 보스 레이드 승리!');
           } else {
@@ -2119,6 +2376,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   if (m.id !== enc.leaderId) return;
   const next = enc.followerIds.shift();
   if (next === undefined) {
+    perkOnVictory(state);
     endEncounter(state);
     log(state, 'victory', '전투 승리');
     return;
@@ -2383,6 +2641,7 @@ function resolveChecks(state: GameState, enc: Encounter): void {
   dmg = skillFxDefense(state, enc, c, m, grade, raw, dmg);
   if (!inCombat(state)) return;
   const counter = grade === 'perfect' && c.type !== 'support';
+  perkOnDefense(state, grade);
   addTrainXp(state, 'reflex', grade === 'perfect' ? 4 : grade === 'great' ? 2 : grade === 'good' ? 1 : 0);
   log(state, 'checkResolved', `${c.name} → ${GRADE_LABEL[grade]} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${counter ? ' · 반격!' : ''}`, { grade, fx: { target: 'hero', kind: 'hit', amount: dmg, label: c.name, check: c.type, grade } });
   let hitLanded = false;
@@ -2484,6 +2743,7 @@ function forceSwap(state: GameState): void {
     // 모험가: 무기 계열이 바뀌면 전투 방식도 바뀐다
     const before = h.classId;
     recomputeHero(state);
+    perkOnSwap(state, h.classId !== before);
     if (h.classId !== before) {
       log(state, 'swap', `무기 교체: ${currentWeapon(h).name} · ${FAMILY_NAME[h.classId]} 전투 방식`);
       return;
@@ -2504,7 +2764,7 @@ export function useItem(state: GameState, item: ItemId): void {
     if (h.hp >= h.maxHp && !(h.debuffs ?? []).some((d) => dot(d.kind))) return;
     consumeFromBag(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
-    const heal = pct(pct(h.maxHp, 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0));
+    const heal = zealHeal(h, pct(pct(h.maxHp, 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0)));
     addTrainXp(state, 'firstAid', 6);
     h.hp = Math.min(h.maxHp, h.hp + heal);
     const cured = (h.debuffs ?? []).some((d) => dot(d.kind));
@@ -2619,9 +2879,35 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
     }
     return;
   }
+  if ((h.mods?.lastStand ?? 0) > 0 && inCombat(state)) {
+    const run = (h.pkRun ??= {});
+    if (run.lastStandUsed !== true) {
+      run.lastStandUsed = true;
+      run.lastStand = 50;
+      h.hp = 1;
+      log(state, 'perk', '최후의 한 수! 체력 1 · 5초 안에 이겨라', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '최후의 한 수' } });
+      return;
+    }
+  }
+  heroDies(state, reason);
+}
+
+function heroDies(state: GameState, reason: string): void {
+  const h = state.hero;
+  h.hp = 0;
   state.phase = 'dead';
   state.endReason = reason;
   log(state, 'dead', `${reason}… 모든 장비를 잃었다`);
+  // 귀환의 부적(v1.3): 가방 아이템 하나를 지킨다
+  if ((h.mods?.returnCharm ?? 0) > 0 && state.rival === null && state.training !== true) {
+    const cand = state.bag.filter((e) => e.item.baseId !== 'goldPouch' && e.item.baseId !== 'dungeonGold');
+    if (cand.length > 0) {
+      const pick = cand[Math.min(cand.length - 1, Math.floor(rngNext(state) * cand.length))];
+      state.bag = state.bag.filter((e) => e !== pick);
+      state.deathKept = pick.item;
+      log(state, 'perk', `귀환의 부적! ${itemTitle(pick.item)}을(를) 지켰다`);
+    }
+  }
 }
 
 function endEncounter(state: GameState): void {

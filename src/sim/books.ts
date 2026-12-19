@@ -1,7 +1,7 @@
 // 모험가 퍽·스킬 서적 (v0.96): 던전에서 나오고, 모험가가 로비에서 읽으면 그 퍽·스킬이 영구히 열린다.
 // 원래 해금 레벨이 높은 것일수록 드물게 나온다. 서적은 아이템이라 창고에 두거나 거래할 수 있다.
 import { ADV_SKILL_LEVELS, CLASS_IDS, CLASS_SKILLS, classSkillLevel, FAMILY_NAME as WEAPON_FAMILY_LABEL, SKILLS, type SkillId } from './data';
-import { CLASS_PERKS, perkDef } from './perks';
+import { ADV_PERKS, CLASS_PERKS, perkDef } from './perks';
 import type { Item, Rarity } from './types';
 
 export type BookKind = 'perk' | 'skill';
@@ -73,6 +73,7 @@ function buildTargets(): BookTarget[] {
       out.push({ kind: 'skill', id, level: lv, weight: Math.max(1, 21 - lv) });
     });
   }
+  for (const p of ADV_PERKS) out.push({ kind: 'perk', id: p.id, level: p.level, weight: Math.max(1, 21 - p.level) });
   return out;
 }
 

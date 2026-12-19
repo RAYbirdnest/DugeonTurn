@@ -1224,6 +1224,25 @@ export function rollChestItems(state: GameState, c?: Container, bonusPct = 0): I
   return items;
 }
 
+/** 저주받은 행운(v1.3): 장비마다 25% 확률로 한 등급 위 */
+export function cursedLuckBump(state: GameState, items: Item[]): number {
+  let n = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!EQUIP_IDS.includes(it.baseId) || lootInt(state, 0, 99) >= 25) continue;
+    const up = capRarityForDifficulty(bump(it.rarity), state.difficulty);
+    if (up === 'artifact' || up === it.rarity) continue;
+    items[i] = rerollAt(state, it, up);
+    n++;
+  }
+  return n;
+}
+
+/** 봉인된 서적 하나 (도굴꾼) */
+export function rollSealedBook(state: LootCtx): Item {
+  return makeBookItem(state, lootInt(state, 0, bookWeightTotal() - 1));
+}
+
 function rerollAt(state: LootCtx, it: Item, rarity: Rarity): Item {
   return rollItemOf(state, [it.baseId], rarity);
 }

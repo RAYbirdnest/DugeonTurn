@@ -24,8 +24,8 @@ import {
   slotsForItem,
   spendPouchGold,
 } from './inventory';
-import { cloneItem, CONSUMABLE_STACK, itemTitle, makeItem, stackCount } from './items';
-import { emptyFog, firstExitTick, initPhases, isInFog, openExitAt, stepPhases, updateExtraction } from './phases';
+import { cloneItem, CONSUMABLE_STACK, itemTitle, lootInt, makeItem, stackCount } from './items';
+import { emptyFog, firstExitTick, initPhases, isInFog, isLastPhase, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
 import { populateDungeon } from './populate';
@@ -305,6 +305,12 @@ function interactHere(state: GameState): void {
     wakeMimic(state, c.id, c.x, c.y);
     return;
   }
+  // 저주받은 행운(v1.3): 일반 상자 10% 미믹
+  if (c.kind === 'chest' && !c.generated && c.tier === undefined && (h.mods?.cursedLuck ?? 0) > 0 && lootInt(state, 0, 99) < 10) {
+    state.events.push({ type: 'warn', text: '저주받은 행운: 상자가 꿈틀댄다' });
+    wakeMimic(state, c.id, c.x, c.y);
+    return;
+  }
   if (c.kind === 'chest' || c.items.length > 0) openContainerHere(state);
 }
 
@@ -480,6 +486,9 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.dungeonTheme = dungeonTheme;
   state.goblinMerchant = null;
   state.hero.goblinOpen = false;
+  state.deathKept = undefined;
+  state.hero.pkRun = { held: [state.hero.classId] };
+  state.hero.pk = {};
   ensureGoldPouch(state);
   populateDungeon(state);
   initPhases(state);
@@ -628,7 +637,8 @@ function stepExplore(state: GameState, cmd: Cmd): void {
 export function exploreCmd(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   if (h.encounterImmune > 0) h.encounterImmune--;
-  const fill = slowedFill(h.derived.moveFill, h.debuffs);
+  const dash = (h.mods?.collapseDashPct ?? 0) > 0 && isLastPhase(state) ? h.mods.collapseDashPct : 0;
+  const fill = slowedFill(dash > 0 ? Math.floor((h.derived.moveFill * (100 + dash)) / 100) : h.derived.moveFill, h.debuffs);
   h.moveGauge = Math.min(GAUGE_MAX + fill - 1, h.moveGauge + fill);
   if (cmd !== null) {
     if (cmd.kind === 'move' && h.moveGauge >= GAUGE_MAX) moveStep(state, cmd.dir);

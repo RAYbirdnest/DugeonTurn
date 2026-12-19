@@ -372,6 +372,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v1.3 | **claude-015 (Claude, 공용 퍽 40종)**: `perks.ts ADV_PERKS`(`classId` null, `group`) · `ADV_COMBO_FAMILIES` · `advPerkMods`(계열 퍽 거름 · 이중 숙련 · 조합) · 전투 상태 `hero.pk`(`PerkFx`) · 판 상태 `hero.pkRun`(`PerkRunFx`) · combat.ts 「v1.3 모험가 퍽」 · `state.deathKept` · `judge.ts windowsFor` 3번째 인자(Perfect 2배) |
 | v1.2 | **claude-014 (Claude, 스킬 40종)**: `SKILLS`에 `special` 고유 규칙 40종(계열마다 8, `CLASS_SKILLS` 끝에 붙임) · 해금 레벨 `ADV_SKILL_LEVELS` · 전투 상태 `hero.sk`(`SkillFx`) · combat.ts `skillSpecialNoHit/Pre/Post` · `skillFxDefense` · `skillFxTick` · `skillFxStrikeBonus` |
 | v1.1.1 | **claude-013 (Claude, QA)**: 상인 탭 목록 화면(`drawMerchantGallery`, `MerchUi.open` · `companion`) · 동료들을 상인 탭으로 이동(`merchCompanionArea`) · 던전 인벤토리 E/Esc 닫기 |
 | v1.1 | **claude-012 (Claude, 은신처 동료들)**: 「동료들」(`render/companions.ts`, 옛 직업 초상화 재사용) · 봉인된 서적 `sealedBook`(`sim/books.ts` 해독·합치기·교환) · 대리 던전 파견(`src/dispatch.ts`, `AdventurerSave.dispatch`) |

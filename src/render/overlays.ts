@@ -169,7 +169,9 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   }
   // 상자·시체 (본 것만, 아직 남은 게 있으면 밝게)
   for (const c of state.containers) {
-    if (c.kind === 'stash' || state.explored[c.y * state.width + c.x] === 0) continue;
+    // 보물 감각(v1.3): 안 연 상자는 안 가 본 곳도 보인다
+    const sensed = (state.hero.mods?.treasureSense ?? 0) > 0 && c.kind === 'chest' && !c.generated;
+    if (c.kind === 'stash' || (state.explored[c.y * state.width + c.x] === 0 && !sensed)) continue;
     const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
     if (c.tier === 'hidden' && full) {
       const sx = ox + (c.x + 0.5) * ts;

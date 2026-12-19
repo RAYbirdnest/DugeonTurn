@@ -20,7 +20,7 @@ import { skillDamage } from '../sim/combat';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey, type Stats } from '../sim/stats';
 import type { AdventurerSave } from '../adventurer';
 import { PERK_SLOT_LEVELS } from '../sim/constants';
-import { CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
+import { ADV_PERK_GROUP_NAME, CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemBase, itemLines, itemTitle, itemValue, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
 import { canCraftRecipe, equippedSetCount, JEWEL_RECIPES, JEWEL_SETS, type JewelRecipe } from '../sim/sets';
@@ -2034,7 +2034,7 @@ function drawAdvPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adven
     const p = perkDef(id);
     if (r === undefined || p === undefined) return;
     const on = a.perks.includes(id);
-    advListCell(ctx, r, s, (ic) => drawPerkIcon(ctx, id, ic, 4), p.name, p.desc, on ? '장착' : CLASSES[p.classId].name, on, color, on ? T.ok : T.textSub);
+    advListCell(ctx, r, s, (ic) => drawPerkIcon(ctx, id, ic, 4), p.name, p.desc, on ? '장착' : p.classId !== null ? `${FAMILY_NAME[p.classId]} 계열` : `공용 · ${ADV_PERK_GROUP_NAME[p.group ?? 'swap']}`, on, color, on ? T.ok : T.textSub);
   });
   drawAdvFooter(ctx, C, '퍽 서적', A.books.perk, A.page, advPageCount(a, 'perk'));
 }

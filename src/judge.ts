@@ -20,15 +20,19 @@ export const BEAT_EARLY_IGNORE_MS = 240;
  * 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
  * bonusMs: 장비의 유니크 옵션 "판정 여유 +ms" (Perfect에는 절반만)
  */
-export function windowsFor(c: Check, bonusMs = 0): Windows {
-  if (c.type === 'support') return { perfect: 45 + (bonusMs >> 1), great: 90 + bonusMs, good: 140 + bonusMs, bad: 195 + bonusMs };
-  const d = c.difficulty;
-  return {
-    perfect: Math.max(30, 44 - Math.floor((d * 14) / 100)) + (bonusMs >> 1),
-    great: Math.max(66, 90 - Math.floor((d * 24) / 100)) + bonusMs,
-    good: Math.max(104, 138 - Math.floor((d * 34) / 100)) + bonusMs,
-    bad: Math.max(145, 188 - Math.floor((d * 43) / 100)) + bonusMs,
-  };
+export function windowsFor(c: Check, bonusMs = 0, perfectX2 = false): Windows {
+  const w: Windows =
+    c.type === 'support'
+      ? { perfect: 45 + (bonusMs >> 1), great: 90 + bonusMs, good: 140 + bonusMs, bad: 195 + bonusMs }
+      : {
+          perfect: Math.max(30, 44 - Math.floor((c.difficulty * 14) / 100)) + (bonusMs >> 1),
+          great: Math.max(66, 90 - Math.floor((c.difficulty * 24) / 100)) + bonusMs,
+          good: Math.max(104, 138 - Math.floor((c.difficulty * 34) / 100)) + bonusMs,
+          bad: Math.max(145, 188 - Math.floor((c.difficulty * 43) / 100)) + bonusMs,
+        };
+  // 빈틈 바꿔치기(v1.3): Perfect 범위 2배 (Great 범위까지만)
+  if (perfectX2) w.perfect = Math.min(w.great, w.perfect * 2);
+  return w;
 }
 
 export function gradeOf(offsetMs: number, w: Windows): Grade {

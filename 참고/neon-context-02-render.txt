@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 d11da01 (v1.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27143줄
+# neon-context-02-render.txt · 코드 기준 커밋 58a4411 (v1.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 41개 · 27145줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -2557,7 +2557,7 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   const cls = state.hero.classId;
   const color = checkAccentColor(c.type, cls);
   const g = keyGlyph(c, cls);
-  const win = windowsFor(c, state.hero.gear.judgeMs);
+  const win = windowsFor(c, state.hero.gear.judgeMs, (state.hero.pk?.gap ?? 0) > 0);
 
   // 공격하는 상대 머리 위 !
   const attacker = state.monsters[c.monsterId];
@@ -9467,7 +9467,7 @@ import { skillDamage } from '../sim/combat';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey, type Stats } from '../sim/stats';
 import type { AdventurerSave } from '../adventurer';
 import { PERK_SLOT_LEVELS } from '../sim/constants';
-import { CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
+import { ADV_PERK_GROUP_NAME, CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemBase, itemLines, itemTitle, itemValue, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
 import { canCraftRecipe, equippedSetCount, JEWEL_RECIPES, JEWEL_SETS, type JewelRecipe } from '../sim/sets';
@@ -11481,7 +11481,7 @@ function drawAdvPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adven
     const p = perkDef(id);
     if (r === undefined || p === undefined) return;
     const on = a.perks.includes(id);
-    advListCell(ctx, r, s, (ic) => drawPerkIcon(ctx, id, ic, 4), p.name, p.desc, on ? '장착' : CLASSES[p.classId].name, on, color, on ? T.ok : T.textSub);
+    advListCell(ctx, r, s, (ic) => drawPerkIcon(ctx, id, ic, 4), p.name, p.desc, on ? '장착' : p.classId !== null ? `${FAMILY_NAME[p.classId]} 계열` : `공용 · ${ADV_PERK_GROUP_NAME[p.group ?? 'swap']}`, on, color, on ? T.ok : T.textSub);
   });
   drawAdvFooter(ctx, C, '퍽 서적', A.books.perk, A.page, advPageCount(a, 'perk'));
 }
@@ -16111,7 +16111,7 @@ export function hitMaintenance(w: number, h: number, x: number, y: number): 'new
 }
 
 
-===== FILE: src/render/overlays.ts (355줄) =====
+===== FILE: src/render/overlays.ts (357줄) =====
 // 지도, 페이즈 배지
 import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { DIFFICULTY_LABEL } from '../sim/data';
@@ -16283,7 +16283,9 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   }
   // 상자·시체 (본 것만, 아직 남은 게 있으면 밝게)
   for (const c of state.containers) {
-    if (c.kind === 'stash' || state.explored[c.y * state.width + c.x] === 0) continue;
+    // 보물 감각(v1.3): 안 연 상자는 안 가 본 곳도 보인다
+    const sensed = (state.hero.mods?.treasureSense ?? 0) > 0 && c.kind === 'chest' && !c.generated;
+    if (c.kind === 'stash' || (state.explored[c.y * state.width + c.x] === 0 && !sensed)) continue;
     const full = (c.kind === 'chest' && !c.generated) || c.items.length > 0;
     if (c.tier === 'hidden' && full) {
       const sx = ox + (c.x + 0.5) * ts;

@@ -2203,7 +2203,7 @@ function drawCheckOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, h: num
   const cls = state.hero.classId;
   const color = checkAccentColor(c.type, cls);
   const g = keyGlyph(c, cls);
-  const win = windowsFor(c, state.hero.gear.judgeMs);
+  const win = windowsFor(c, state.hero.gear.judgeMs, (state.hero.pk?.gap ?? 0) > 0);
 
   // 공격하는 상대 머리 위 !
   const attacker = state.monsters[c.monsterId];
