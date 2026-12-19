@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 c64b4f0 (v1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 13194줄
+# neon-context-01-sim.txt · 코드 기준 커밋 3996c9d (v1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 13238줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -180,7 +180,7 @@ export function equippedArtifacts(equipment: Partial<Record<EquipSlot, Item | nu
 }
 
 
-===== FILE: src/sim/books.ts (90줄) =====
+===== FILE: src/sim/books.ts (134줄) =====
 // 모험가 퍽·스킬 서적 (v0.96): 던전에서 나오고, 모험가가 로비에서 읽으면 그 퍽·스킬이 영구히 열린다.
 // 원래 해금 레벨이 높은 것일수록 드물게 나온다. 서적은 아이템이라 창고에 두거나 거래할 수 있다.
 import { CLASS_IDS, CLASS_SKILLS, classSkillLevel, FAMILY_NAME as WEAPON_FAMILY_LABEL, SKILLS, type SkillId } from './data';
@@ -192,8 +192,51 @@ export type BookKind = 'perk' | 'skill';
 /** 서적 아이템 베이스 id */
 export const BOOK_BASE: Readonly<Record<BookKind, string>> = { perk: 'perkBook', skill: 'skillBook' };
 
+/** 봉인된 서적 (v1.0 2-2: 던전에서는 이것으로 나온다) */
+export const SEALED_BOOK = 'sealedBook';
+
+/** 서적 아이템 전부 (봉인 포함): 드랍 목록 제외 · 보물 모두 팔기 제외 */
 export function isBookBase(baseId: string): boolean {
+  return baseId === BOOK_BASE.perk || baseId === BOOK_BASE.skill || baseId === SEALED_BOOK;
+}
+
+/** 읽을 수 있는(해독된) 서적: 가리키는 퍽·스킬이 있어야 한다 */
+export function isReadableBookBase(baseId: string): boolean {
   return baseId === BOOK_BASE.perk || baseId === BOOK_BASE.skill;
+}
+
+/** 해독·교환에 쓰는 서적 등급 */
+export type BookRarity = 'uncommon' | 'rare' | 'legendary';
+export const BOOK_RARITIES: readonly BookRarity[] = ['uncommon', 'rare', 'legendary'];
+
+/** 해독 비용 · 합치기 비용 (골드) */
+export const DECIPHER_FEE: Record<BookRarity, number> = { uncommon: 30, rare: 80, legendary: 200 };
+export const MERGE_FEE: Record<'uncommon' | 'rare', number> = { uncommon: 20, rare: 60 };
+/** 교환소: 같은 종류 서적 3권 → 새 서적 1권 */
+export const EXCHANGE_COUNT = 3;
+export const EXCHANGE_FEE = 50;
+
+/** 이 등급(해독 결과)에서 나올 수 있는 서적 중 하나 (rnd: 0~1). 드랍과 같은 가중치 */
+export function pickBookOfRarity(rarity: BookRarity, rnd: () => number): { kind: BookKind; id: string } {
+  const pool = allTargets().filter((t) => bookRarity(t.level) === rarity);
+  return weightedPick(pool.length > 0 ? pool : allTargets(), rnd);
+}
+
+/** 이 종류 서적 중 하나 (exclude에 있는 것은 될 수 있으면 피한다) */
+export function pickBookOfKind(kind: BookKind, rnd: () => number, exclude: ReadonlySet<string>): { kind: BookKind; id: string; level: number } {
+  const all = allTargets().filter((t) => t.kind === kind);
+  const fresh = all.filter((t) => !exclude.has(t.id));
+  return weightedPick(fresh.length > 0 ? fresh : all, rnd);
+}
+
+function weightedPick<T extends { weight: number }>(pool: readonly T[], rnd: () => number): T {
+  const total = pool.reduce((n, t) => n + t.weight, 0);
+  let left = Math.floor(Math.max(0, Math.min(0.999999, rnd())) * total);
+  for (const t of pool) {
+    if (left < t.weight) return t;
+    left -= t.weight;
+  }
+  return pool[pool.length - 1];
 }
 
 interface BookTarget {
@@ -252,6 +295,7 @@ export function bookTitle(kind: BookKind, id: string): string {
 /** 서적 아이템이 가리키는 퍽·스킬 (서적이 아니거나 모르는 대상이면 null) */
 /** 상세 창: 무엇이 열리는지 */
 export function bookLines(item: Pick<Item, 'baseId' | 'book'>, value: number): string[] | null {
+  if (item.baseId === SEALED_BOOK) return [`봉인된 서적 · ${value}골드`, '무엇이 열리는지 알 수 없다 (등급이 높을수록 높은 레벨의 퍽·스킬)', '은신처 「동료들」의 해독가에게 맡기면 내용이 드러난다 · 같은 등급 2권을 합쳐 등급을 올릴 수도 있다'];
   const b = bookOf(item);
   if (b === null) return null;
   if (b.kind === 'perk') {
@@ -7220,7 +7264,7 @@ import { isVoidPouch, isVoidPouchBase, voidPouchOf } from './voidPouch';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
-import { BOOK_BASE, bookLines, bookRarity, bookTargetAt, bookTitle, bookWeightTotal, isBookBase } from './books';
+import { bookLines, bookRarity, bookTargetAt, bookWeightTotal, isBookBase, SEALED_BOOK } from './books';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
@@ -7444,8 +7488,9 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   bossMalokPlate: eq('흑요석 용암 흉갑', '용암흉갑', 'chest', 'plate', 2, 3, 84, 17, PLATE),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
   // 모험가 서적 (v0.96): 이름은 아이템마다 '퍽 서적: ○○'으로 붙는다
-  perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 직업 탭에서 읽으면 이 퍽이 영구히 열린다' },
-  skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 직업 탭에서 읽으면 이 스킬이 영구히 열린다' },
+  perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 모험가 탭에서 읽으면 이 퍽이 영구히 열린다' },
+  skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 모험가 탭에서 읽으면 이 스킬이 영구히 열린다' },
+  sealedBook: { ...valuable('봉인된 서적', '봉인서적', 1, 1, 40), desc: '내용을 알 수 없는 서적. 은신처 동료들의 해독가에게 맡기면 무엇이 열리는지 드러난다' },
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),
@@ -8127,7 +8172,7 @@ function lootRandom(state: LootCtx): number {
   return v;
 }
 
-function lootInt(state: LootCtx, lo: number, hi: number): number {
+export function lootInt(state: LootCtx, lo: number, hi: number): number {
   return lo + Math.floor(lootRandom(state) * (hi - lo + 1));
 }
 
@@ -8277,12 +8322,11 @@ export function makeArtifactItem(state: LootCtx, forcedId?: ArtifactId): Item {
 const BOOK_DROP_PER_MILLE: Record<Difficulty, number> = { normal: 25, nightmare: 40 };
 
 /** 서적 아이템 하나 (가중치 뽑기) */
+/** v1.0 2-2: 던전 서적은 봉인된 채로 나온다 (등급만 보인다 · 내용은 해독가가 정한다). 뽑기 가중치·난수 소비는 예전과 같다 */
 export function makeBookItem(state: LootCtx, roll: number): Item {
   const t = bookTargetAt(roll);
-  const it = makeItem(state, BOOK_BASE[t.kind], 'plain');
+  const it = makeItem(state, SEALED_BOOK, 'plain');
   it.rarity = bookRarity(t.level);
-  it.name = bookTitle(t.kind, t.id);
-  it.book = t.id;
   return it;
 }
 

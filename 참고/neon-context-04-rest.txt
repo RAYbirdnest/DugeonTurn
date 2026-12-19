@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 c64b4f0 (v1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7359줄
+# neon-context-04-rest.txt · 코드 기준 커밋 3996c9d (v1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 7471줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -912,7 +912,7 @@ export function todayKey(now = new Date()): string {
 }
 
 
-===== FILE: src/adventurer.ts (239줄) =====
+===== FILE: src/adventurer.ts (244줄) =====
 // 모험가 저장 데이터 (v0.96, v1.0부터 유일한 캐릭터).
 // 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 모험가 모두가 같이 쓰고,
 // 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
@@ -920,6 +920,7 @@ export function todayKey(now = new Date()): string {
 // 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
 import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, CLASSES, PLAYABLE_CLASSES, SCROLLBOOK_SLOTS, SKILLS, type ClassId, type SkillId } from './sim/data';
 import { bookOf } from './sim/books';
+import { cleanDispatch, type DispatchInfo } from './dispatch';
 import { levelOf, perkDef, perkSlots } from './sim/perks';
 import { STAT_NAMES, type StatKey, type Stats } from './sim/stats';
 import type { AdvHero, EquipSlot, Item } from './sim/types';
@@ -973,6 +974,8 @@ export interface AdventurerSave {
   supplyReady: boolean;
   /** 처음 고른 무기 계열 (기본 보급 무기, v1.0) */
   family: ClassId;
+  /** 대리 던전 파견 중 (v1.0 2-2) */
+  dispatch?: DispatchInfo;
 }
 
 /** 모험가 칸 3개 (빈 칸은 null) */
@@ -1115,7 +1118,9 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
       loadout: cleanLoadout(v.loadout),
       supplyReady: v.supplyReady === true,
       family: PLAYABLE_CLASSES.includes(v.family as ClassId) ? (v.family as ClassId) : 'rogue',
+      dispatch: cleanDispatch(v.dispatch),
     };
+    if (a.dispatch === undefined) delete a.dispatch;
     // 배분이 레벨 포인트를 넘으면(저장본 손상) 처음부터 다시 나누게 한다
     if (advPointsUsed(a) > advPoints(advLevel(a))) a = { ...a, alloc: zeroStats() };
     out[i] = fixLoadoutRules(a);
@@ -1378,6 +1383,101 @@ export function installCrashGuard(
     },
     { capture: true },
   );
+}
+
+
+===== FILE: src/dispatch.ts (93줄) =====
+// 대리 던전 파견 (v1.0 2-2, 은신처 동료들의 레인저 「정찰대장」).
+// 모험가를 일정 시간 던전에 보내면 등급에 따라 재료·장비·서적·골드를 가져온다. 낮은 확률로 죽으면 들고 간 장비를 잃는다(모험가는 남는다).
+// 결과는 파견할 때 정한 seed로 받을 때 계산한다 (같은 파견은 언제 받아도 같은 결과).
+import type { AdventurerSave } from './adventurer';
+import { advLevel } from './adventurer';
+import { ADV_BASIC_SKILLS, type Difficulty } from './sim/data';
+import { lootInt, makeArtifactItem, rollItem, type LootCtx } from './sim/items';
+import type { Item, Rarity } from './sim/types';
+
+export type AdvGrade = 'D' | 'C' | 'B' | 'A' | 'S';
+export const ADV_GRADES: readonly AdvGrade[] = ['D', 'C', 'B', 'A', 'S'];
+
+/** 등급 기준 점수 (이상) */
+const GRADE_MIN: Record<AdvGrade, number> = { D: 0, C: 28, B: 50, A: 75, S: 100 };
+
+/** 파견 시간 (ms) */
+export const DISPATCH_MS: Record<Difficulty, number> = { normal: 30 * 60_000, nightmare: 120 * 60_000 };
+/** 사망 확률 (%) */
+export const DISPATCH_DEATH: Record<Difficulty, Record<AdvGrade, number>> = {
+  normal: { D: 20, C: 15, B: 10, A: 5, S: 2 },
+  nightmare: { D: 45, C: 35, B: 25, A: 15, S: 8 },
+};
+/** 나이트메어 파견 길잡이 비용 */
+export const DISPATCH_NIGHTMARE_FEE = 200;
+/** 유물: S등급 나이트메어에서만 (천분율) */
+const RELIC_PER_MILLE = 5;
+
+const RARITY_PTS: Record<Rarity, number> = { plain: 0, common: 1, uncommon: 2, rare: 3, legendary: 4, unique: 5, named: 5, artifact: 6 };
+
+export interface DispatchInfo {
+  /** 돌아오는 시각 (ms, 기기 시계) */
+  until: number;
+  diff: Difficulty;
+  grade: AdvGrade;
+  seed: number;
+}
+
+/** 모험가 등급: 레벨 · 장비 등급 · 연 퍽·스킬 수 */
+export function advGrade(a: AdventurerSave): { grade: AdvGrade; score: number; next: { grade: AdvGrade; need: number } | null } {
+  const lv = advLevel(a);
+  let gear = 0;
+  for (const it of Object.values(a.loadout)) if (it !== undefined) gear += RARITY_PTS[it.rarity] ?? 0;
+  const opened = a.perksOpen.length + a.skillsOpen.filter((s) => !ADV_BASIC_SKILLS.includes(s)).length;
+  const score = lv * 3 + Math.min(50, gear) + Math.min(30, opened);
+  let grade: AdvGrade = 'D';
+  for (const g of ADV_GRADES) if (score >= GRADE_MIN[g]) grade = g;
+  const gi = ADV_GRADES.indexOf(grade);
+  const ng = ADV_GRADES[gi + 1];
+  return { grade, score, next: ng === undefined ? null : { grade: ng, need: GRADE_MIN[ng] - score } };
+}
+
+/** 등급별 가져오는 아이템 수 · 바닥 등급 · 던전 단계(등급 분포) · 골드 */
+const LOOT: Record<AdvGrade, { n: number; floor: Rarity; phase: number; gold: [number, number] }> = {
+  D: { n: 2, floor: 'plain', phase: 0, gold: [30, 80] },
+  C: { n: 3, floor: 'common', phase: 1, gold: [50, 120] },
+  B: { n: 3, floor: 'uncommon', phase: 2, gold: [80, 180] },
+  A: { n: 4, floor: 'uncommon', phase: 3, gold: [120, 260] },
+  S: { n: 5, floor: 'rare', phase: 3, gold: [180, 380] },
+};
+
+export interface DispatchResult {
+  dead: boolean;
+  items: Item[];
+  gold: number;
+  nextItemId: number;
+}
+
+/** 파견 결과 (seed로 정해진다). nextItemId: 로비 판의 다음 아이템 번호 */
+export function dispatchResult(d: DispatchInfo, nextItemId: number): DispatchResult {
+  const ctx: LootCtx = { lootRng: d.seed >>> 0 || 1, nextItemId, phaseIdx: LOOT[d.grade].phase, difficulty: d.diff, luck: 0 };
+  const roll = (lo: number, hi: number): number => lootInt(ctx, lo, hi);
+  if (roll(0, 99) < DISPATCH_DEATH[d.diff][d.grade]) return { dead: true, items: [], gold: 0, nextItemId: ctx.nextItemId };
+  const L = LOOT[d.grade];
+  const n = L.n + (d.diff === 'nightmare' ? 2 : 0);
+  const items: Item[] = [];
+  for (let i = 0; i < n; i++) items.push(rollItem(ctx, L.floor, i === 0 ? 'equip' : 'any'));
+  if (d.grade === 'S' && d.diff === 'nightmare' && roll(0, 999) < RELIC_PER_MILLE) items.push(makeArtifactItem(ctx));
+  const gold = roll(L.gold[0], L.gold[1]) * (d.diff === 'nightmare' ? 3 : 1);
+  return { dead: false, items, gold, nextItemId: ctx.nextItemId };
+}
+
+/** 저장본의 파견 정보 검사 */
+export function cleanDispatch(raw: unknown): DispatchInfo | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const v = raw as Record<string, unknown>;
+  const diff: Difficulty | null = v.diff === 'normal' || v.diff === 'nightmare' ? v.diff : null;
+  const grade = ADV_GRADES.includes(v.grade as AdvGrade) ? (v.grade as AdvGrade) : null;
+  if (diff === null || grade === null) return undefined;
+  const until = typeof v.until === 'number' && Number.isFinite(v.until) ? Math.floor(v.until) : 0;
+  const seed = typeof v.seed === 'number' && Number.isFinite(v.seed) ? Math.floor(v.seed) >>> 0 : 1;
+  return { until, diff, grade, seed };
 }
 
 
@@ -5325,7 +5425,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1135줄) =====
+===== FILE: src/patchNotes.ts (1149줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5338,6 +5438,20 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '1.1',
+    date: '2026-12-19',
+    title: '은신처 동료들 · 봉인된 서적 · 대리 던전 파견',
+    items: [
+      '은신처에 「동료들」 탭이 생겼다. 직업에서 물러난 다섯 동료가 모험가를 돕는다 (퍽·스킬을 직접 팔지는 않는다)',
+      '던전 서적은 이제 「봉인된 서적」(등급만 보임)으로 나온다. 서적 해독가 이소에게 골드를 내면(고급 30 · 희귀 80 · 전설 200) 퍽 또는 스킬 서적으로 드러난다. 같은 등급 2권을 합쳐 한 등급 올릴 수도 있다',
+      '서적 교환상 렌: 같은 종류(퍽 또는 스킬) 서적 3권 + 50골드 → 지금 모험가가 아직 모르는 서적 1권. 이미 아는 서적 · 낮은 등급부터 쓴다',
+      '교관 브란: 레벨 × 100골드로 스탯 배분을 모두 되돌리고 다시 나눈다',
+      '정찰대장 시엔: 모험가를 대리 던전에 보낸다. 등급(D~S)은 레벨 · 장비 등급 · 연 퍽·스킬 수로 정해진다. 일반 30분 · 나이트메어 2시간(길잡이 200골드). 죽을 확률 일반 D 20% ~ S 2% · 나이트메어 D 45% ~ S 8%. 등급이 높을수록 아이템 · 골드가 많고, S등급 나이트메어에서만 아주 낮은 확률로 유물이 나온다',
+      '파견 중인 모험가로는 출정할 수 없고, 죽으면 착용 장비를 잃는다(모험가는 남는다). 돌아오면 동료들 탭에 알림이 뜬다',
+      '투기장지기 고룸: 훈련장과 결투장으로 바로 안내한다',
+    ],
+  },
   {
     version: '1.0',
     date: '2026-12-19',
@@ -6473,7 +6587,7 @@ import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
 import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
-import { bookOf, bookTitle, isBookBase } from './sim/books';
+import { bookOf, bookTitle, isReadableBookBase } from './sim/books';
 import { cleanAdventurers, emptyAdventurerSlots, fixLoadoutRules, type AdventurerSave, type AdventurerSlots } from './adventurer';
 import { ADV_SLOTS } from './sim/data';
 import { capGuestXpGain } from './guestPolicy';
@@ -6630,7 +6744,7 @@ export function cleanItem(v: unknown, depth = 0): Item | null {
     if (enh >= ENHANCE_MAX && isInfusionId(v.infusion)) it.infusion = v.infusion;
   }
   // 서적: 가리키는 퍽·스킬이 맞아야 하고, 이름은 대상에서 다시 만든다 (모르는 서적은 버린다)
-  if (isBookBase(effBaseId)) {
+  if (isReadableBookBase(effBaseId)) {
     const b = bookOf({ baseId: effBaseId, book: typeof v.book === 'string' ? v.book : undefined });
     if (b === null) return null;
     it.book = b.id;

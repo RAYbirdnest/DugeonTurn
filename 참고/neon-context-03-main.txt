@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 c64b4f0 (v1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 7994줄
+# neon-context-03-main.txt · 코드 기준 커밋 3996c9d (v1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8286줄
 
 
-===== FILE: src/main.ts (7994줄) =====
+===== FILE: src/main.ts (8286줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
@@ -12,7 +12,9 @@ import { drawCrash, frameFailed, frameOk, installCrashGuard, isCrashStuck, reset
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { cleanDir, cleanGuestCmd } from './net/guestCmd';
 import { drawSpellWheel, spellWheelPick } from './render/scrollbook';
-import { bookOf, isBookBase } from './sim/books';
+import { BOOK_BASE, bookOf, bookRarity, bookTitle, DECIPHER_FEE, EXCHANGE_COUNT, EXCHANGE_FEE, isBookBase, MERGE_FEE, pickBookOfKind, pickBookOfRarity, SEALED_BOOK, type BookRarity } from './sim/books';
+import { advGrade, DISPATCH_DEATH, DISPATCH_MS, DISPATCH_NIGHTMARE_FEE, dispatchResult } from './dispatch';
+import { drawCompanions, hitCompanions, type CompanionHit, type CompanionId, type CompanionsInfo } from './render/companions';
 import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
 import { listingExpired } from './online/config';
 import { adventurerAt, adventurersOf, charXp, withAdventurer, adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, setSaveFailHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
@@ -34,12 +36,12 @@ import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDo
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, forgeCraftOfBase, INFUSIONS, type InfusionId } from './sim/forge';
 import { canCraftVoidPouch, hasSealedItem, settleVoidPouchesOnEnd, VOID_POUCH_IDS, voidPouchOf, type VoidPouchId } from './sim/voidPouch';
-import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
+import { canAfford, drawHideout, hideoutCompanionArea, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
 // [ADMIN_HOOK] 운영자 전용 슈퍼계정 모듈 (제거 시 src/admin.ts · src/render/adminUi.ts 삭제 후 ADMIN_HOOK 블록만 제거)
 import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminSetEnemyHp1, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
 import { drawAdminButton, drawAdminModal, hitAdminButton, hitAdminModal, type AdminUiContext } from './render/adminUi';
 import { STAT_KEYS, STAT_NAMES, type StatKey, type Stats } from './sim/stats';
-import { ADV_FAMILY_CHOICES, ADV_PORTRAITS, advStarterKit, cleanAdvHero, advHeroOf, advLevel, advPointsLeft, advStatRoom, allocate, cleanAdvName, isSpell, newAdventurer, readBook, type AdventurerSave } from './adventurer';
+import { ADV_FAMILY_CHOICES, ADV_PORTRAITS, advStarterKit, cleanAdvHero, advHeroOf, advLevel, advPointsLeft, advPointsUsed, advStatRoom, allocate, cleanAdvName, isSpell, newAdventurer, readBook, zeroStats, type AdventurerSave } from './adventurer';
 import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
@@ -124,7 +126,7 @@ import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissi
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { AdvHero, CampBonus, Check, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -693,8 +695,9 @@ let runXp: RunXpView | null = null;
 function createLobbyState(classId: ClassId): GameState {
   seed = fixedSeed || Date.now() >>> 0;
   // v1.0: 캐릭터는 모험가뿐. 고른 칸이 비었으면 첫 모험가로, 하나도 없으면 빈 자리(만들기 전) 영웅
-  if (advSel === null || adventurerAt(profile, advSel) === null) {
-    const first = adventurersOf(profile).findIndex((a) => a !== null);
+  const selA = advSel !== null ? adventurerAt(profile, advSel) : null;
+  if (selA === null || selA.dispatch !== undefined) {
+    const first = adventurersOf(profile).findIndex((a) => a !== null && a.dispatch === undefined);
     advSel = first >= 0 ? first : null;
   }
   const adv = advSel !== null ? adventurerAt(profile, advSel) : null;
@@ -871,6 +874,7 @@ function stashMats(): Record<string, number> {
 function hideoutInfo(): HideoutInfo {
   return {
     hideout: profile.hideout,
+    companionBadge: dispatchBackCount(),
     gold: profile.gold,
     mats: stashMats(),
     trainXp: profile.trainXp,
@@ -1203,9 +1207,280 @@ function updateAdv(next: AdventurerSave): void {
   saveLobby();
 }
 
+// ---- 은신처 동료들 (v1.0 2-2) -----------------------------------------------------
+
+let companionSel: CompanionId = 'mage';
+
+/** 파견 중인 모험가인가 */
+function isAway(a: AdventurerSave | null): boolean {
+  return a !== null && a.dispatch !== undefined;
+}
+
+/** 창고 (로비 판) */
+function lobbyStash(): Item[] | null {
+  return accessibleContainer(state)?.items ?? null;
+}
+
+function companionsInfo(now: number): CompanionsInfo {
+  const stash = lobbyStash() ?? [];
+  const sealed: Record<BookRarity, number> = { uncommon: 0, rare: 0, legendary: 0 };
+  let perk = 0;
+  let skill = 0;
+  let knownPerk = 0;
+  let knownSkill = 0;
+  const a = currentAdv();
+  const usable = a !== null && !isAway(a) ? a : null;
+  for (const it of stash) {
+    if (it.baseId === SEALED_BOOK) {
+      if (it.rarity === 'uncommon' || it.rarity === 'rare' || it.rarity === 'legendary') sealed[it.rarity]++;
+      continue;
+    }
+    const b = bookOf(it);
+    if (b === null) continue;
+    const known = usable !== null && (b.kind === 'perk' ? usable.perksOpen.includes(b.id) : usable.skillsOpen.includes(b.id as SkillId));
+    if (b.kind === 'perk') {
+      perk++;
+      if (known) knownPerk++;
+    } else {
+      skill++;
+      if (known) knownSkill++;
+    }
+  }
+  const g = usable !== null ? advGrade(usable) : null;
+  const epoch = Date.now();
+  const slots = adventurersOf(profile).map((x) => {
+    if (x === null) return null;
+    const d = x.dispatch;
+    if (d === undefined) return { name: x.name, state: 'idle' as const, remainMs: 0, diff: 'normal' as const, grade: 'D' as const, sel: x === usable };
+    return { name: x.name, state: epoch >= d.until ? ('back' as const) : ('away' as const), remainMs: d.until - epoch, diff: d.diff, grade: d.grade, sel: false };
+  });
+  return {
+    now,
+    sel: companionSel,
+    gold: profile.gold,
+    adv: usable !== null ? { name: usable.name, level: advLevel(usable) } : null,
+    sealed,
+    decipherFee: DECIPHER_FEE,
+    mergeFee: MERGE_FEE,
+    exchange: { perk, skill, knownPerk, knownSkill, need: EXCHANGE_COUNT, fee: EXCHANGE_FEE },
+    respec: usable !== null ? { cost: respecCost(usable), used: advPointsUsed(usable) } : null,
+    dispatch: {
+      grade: g?.grade ?? null,
+      score: g?.score ?? 0,
+      next: g?.next ?? null,
+      death: { normal: g !== null ? DISPATCH_DEATH.normal[g.grade] : 0, nightmare: g !== null ? DISPATCH_DEATH.nightmare[g.grade] : 0 },
+      minutes: { normal: DISPATCH_MS.normal / 60_000, nightmare: DISPATCH_MS.nightmare / 60_000 },
+      nightmareFee: DISPATCH_NIGHTMARE_FEE,
+      slots,
+    },
+  };
+}
+
+/** 돌아와서 결과를 기다리는 모험가 수 (동료들 탭 알림) */
+function dispatchBackCount(): number {
+  const epoch = Date.now();
+  return adventurersOf(profile).filter((x) => x !== null && x.dispatch !== undefined && epoch >= x.dispatch.until).length;
+}
+
+function respecCost(a: AdventurerSave): number {
+  return Math.max(100, advLevel(a) * 100);
+}
+
+function spendGold(n: number): boolean {
+  if (profile.gold < n) {
+    toast(`골드가 부족하다 (${n}골드 필요)`, 'err');
+    return false;
+  }
+  profile = { ...profile, gold: profile.gold - n };
+  return true;
+}
+
+function newBookItem(kind: 'perk' | 'skill', id: string, rarity: Rarity): Item {
+  return { id: state.nextItemId++, baseId: BOOK_BASE[kind], rarity, options: [], unique: null, name: bookTitle(kind, id), book: id };
+}
+
+function onCompanionHit(hit: Exclude<CompanionHit, null>): void {
+  if (hit.kind === 'npc') {
+    companionSel = hit.id;
+    return;
+  }
+  const stash = lobbyStash();
+  if (stash === null) return;
+  switch (hit.kind) {
+    case 'decipher': {
+      const it = stash.find((x) => x.baseId === SEALED_BOOK && x.rarity === hit.rarity);
+      if (it === undefined) return void toast('그 등급의 봉인된 서적이 창고에 없다', 'info');
+      if (!spendGold(DECIPHER_FEE[hit.rarity])) return;
+      const t = pickBookOfRarity(hit.rarity, Math.random);
+      const book = newBookItem(t.kind, t.id, hit.rarity);
+      stash.splice(stash.indexOf(it), 1, book);
+      inv.revealed.add(book.id);
+      saveLobby();
+      haptic('ok');
+      return void toast(`해독했다: ${book.name ?? ''} (-${DECIPHER_FEE[hit.rarity]}G)`, 'gold');
+    }
+    case 'merge': {
+      const two = stash.filter((x) => x.baseId === SEALED_BOOK && x.rarity === hit.rarity).slice(0, 2);
+      if (two.length < 2) return void toast('같은 등급 봉인된 서적 2권이 필요하다', 'info');
+      if (!spendGold(MERGE_FEE[hit.rarity])) return;
+      const up: Rarity = hit.rarity === 'uncommon' ? 'rare' : 'legendary';
+      const merged: Item = { id: state.nextItemId++, baseId: SEALED_BOOK, rarity: up, options: [], unique: null };
+      stash.splice(stash.indexOf(two[0]), 1, merged);
+      stash.splice(stash.indexOf(two[1]), 1);
+      inv.revealed.add(merged.id);
+      saveLobby();
+      haptic('ok');
+      return void toast(`봉인된 서적 2권을 합쳤다 → ${RARITY_LABEL[up]} (-${MERGE_FEE[hit.rarity]}G)`, 'gold');
+    }
+    case 'exchange': {
+      const a = currentAdv();
+      if (a === null || isAway(a)) return void needAdventurer();
+      const opened = new Set<string>(hit.book === 'perk' ? a.perksOpen : a.skillsOpen);
+      const RANK: Record<string, number> = { uncommon: 0, rare: 1, legendary: 2 };
+      const books = stash
+        .map((it) => ({ it, b: bookOf(it) }))
+        .filter((x): x is { it: Item; b: { kind: 'perk' | 'skill'; id: string } } => x.b !== null && x.b.kind === hit.book)
+        .sort((p, q) => Number(opened.has(q.b.id)) - Number(opened.has(p.b.id)) || (RANK[p.it.rarity] ?? 0) - (RANK[q.it.rarity] ?? 0));
+      if (books.length < EXCHANGE_COUNT) return void toast(`같은 종류 서적 ${EXCHANGE_COUNT}권이 필요하다`, 'info');
+      const use = books.slice(0, EXCHANGE_COUNT);
+      void askConfirm({
+        title: `${hit.book === 'perk' ? '퍽' : '스킬'} 서적 ${EXCHANGE_COUNT}권을 바꿀까요?`,
+        lines: [`내는 것: ${use.map((x) => itemTitle(x.it)).join(' · ')}`, `${EXCHANGE_FEE}골드 · 「${a.name}」이(가) 아직 모르는 서적 1권을 무작위로 받는다`],
+        ok: '바꾸기',
+        cancel: '그만두기',
+      }).then((ok) => {
+        if (!ok || !isLobby()) return;
+        const st = lobbyStash();
+        if (st === null || use.some((x) => !st.includes(x.it))) return;
+        if (!spendGold(EXCHANGE_FEE)) return;
+        const exclude = new Set<string>(opened);
+        for (const x of books.slice(EXCHANGE_COUNT)) exclude.add(x.b.id);
+        const t = pickBookOfKind(hit.book, Math.random, exclude);
+        const book = newBookItem(t.kind, t.id, bookRarity(t.level));
+        for (const x of use) st.splice(st.indexOf(x.it), 1);
+        st.push(book);
+        inv.revealed.add(book.id);
+        saveLobby();
+        haptic('ok');
+        toast(`교환했다: ${book.name ?? ''} (-${EXCHANGE_FEE}G)`, 'gold');
+      });
+      return;
+    }
+    case 'respec': {
+      const a = currentAdv();
+      if (a === null || isAway(a)) return void needAdventurer();
+      const cost = respecCost(a);
+      if (advPointsUsed(a) === 0) return void toast('되돌릴 배분이 없다', 'info');
+      void askConfirm({
+        title: `「${a.name}」의 스탯을 다시 나눌까요?`,
+        lines: [`배분한 ${advPointsUsed(a)}포인트를 모두 되돌린다. 비용 ${cost}골드.`, '되돌린 뒤 스탯 분배 창이 열린다.'],
+        ok: `${cost}골드 내기`,
+        cancel: '그만두기',
+      }).then((ok) => {
+        if (!ok || !isLobby()) return;
+        const cur = currentAdv();
+        if (cur === null || cur.id !== a.id) return;
+        if (!spendGold(cost)) return;
+        updateAdv({ ...cur, alloc: zeroStats() });
+        haptic('ok');
+        toast(`스탯 배분을 되돌렸다 (-${cost}G)`, 'ok');
+        setLobbyTab('class');
+        openStatAlloc(null);
+      });
+      return;
+    }
+    case 'dispatch': {
+      const a = currentAdv();
+      const slot = state.hero.adv?.slot;
+      if (a === null || slot === undefined || isAway(a)) return void needAdventurer();
+      const g = advGrade(a);
+      const fee = hit.diff === 'nightmare' ? DISPATCH_NIGHTMARE_FEE : 0;
+      const gear = Object.keys(a.loadout).length;
+      void askConfirm({
+        title: `「${a.name}」을(를) ${hit.diff === 'nightmare' ? '나이트메어' : '일반'} 던전에 보낼까요?`,
+        lines: [
+          `등급 ${g.grade} · ${DISPATCH_MS[hit.diff] / 60_000}분 뒤 돌아온다 · 죽을 확률 ${DISPATCH_DEATH[hit.diff][g.grade]}%${fee > 0 ? ` · 길잡이 ${fee}골드` : ''}`,
+          `죽으면 착용 장비 ${gear}개를 잃는다 (모험가는 남는다). 파견 중에는 이 모험가로 출정할 수 없다.`,
+        ],
+        ok: '보내기',
+        cancel: '그만두기',
+        danger: true,
+      }).then((ok) => {
+        if (!ok || !isLobby()) return;
+        const cur = currentAdv();
+        if (cur === null || cur.id !== a.id || isAway(cur)) return;
+        if (fee > 0 && !spendGold(fee)) return;
+        saveLobby();
+        const saved = adventurerAt(profile, slot);
+        if (saved === null) return;
+        const seed = (Math.floor(Math.random() * 0xffffffff) >>> 0) || 1;
+        profile = withAdventurer(profile, slot, { ...saved, dispatch: { until: Date.now() + DISPATCH_MS[hit.diff], diff: hit.diff, grade: advGrade(saved).grade, seed } });
+        saveProfile(profile);
+        advSel = null;
+        openLobby(profile.lastClass, 'hideout');
+        hideoutTab = 6;
+        haptic('ok');
+        toast(`「${saved.name}」이(가) 파견을 떠났다 · ${DISPATCH_MS[hit.diff] / 60_000}분 뒤 동료들 탭에서 결과를 받으세요`, 'ok');
+      });
+      return;
+    }
+    case 'claim': {
+      const a = adventurerAt(profile, hit.slot);
+      const d = a?.dispatch;
+      if (a === null || d === undefined) return;
+      if (Date.now() < d.until) return void toast('아직 돌아오지 않았다', 'info');
+      const res = dispatchResult(d, state.nextItemId);
+      if (!res.dead && stashFree() < res.items.length) return void toast(`창고 칸이 ${res.items.length}개 필요하다 · 정리한 뒤 받으세요`, 'err');
+      saveLobby();
+      state.nextItemId = Math.max(state.nextItemId, res.nextItemId);
+      const cur = adventurerAt(profile, hit.slot);
+      if (cur === null) return;
+      const { dispatch: _done, ...rest } = cur;
+      void _done;
+      if (res.dead) {
+        profile = withAdventurer(profile, hit.slot, { ...rest, loadout: {}, supplyReady: true });
+        saveProfile(profile);
+        haptic('err');
+        void showNotice(`「${a.name}」이(가) 파견에서 쓰러졌다`, ['들고 간 장비를 모두 잃었다. 모험가는 살아 돌아와 다시 기본 보급을 받을 수 있다.']);
+      } else {
+        const st = lobbyStash();
+        if (st === null) return;
+        for (const it of res.items) {
+          inv.revealed.add(it.id);
+          pushStacked(st, it);
+        }
+        profile = withAdventurer(lobbySnapshot(profile, state), hit.slot, rest);
+        profile = { ...profile, gold: profile.gold + res.gold };
+        saveProfile(profile);
+        haptic('ok');
+        toast(`「${a.name}」이(가) 돌아왔다: ${res.items.map((it) => itemTitle(it)).join(' · ')} · +${res.gold}G`, 'gold');
+      }
+      // 고른 모험가가 없던 로비면 돌아온 모험가로
+      if (currentAdv() === null) {
+        advSel = hit.slot;
+        openLobby(profile.lastClass, 'hideout');
+        hideoutTab = 6;
+      }
+      return;
+    }
+    case 'training':
+      startTraining();
+      return;
+    case 'duel':
+      setLobbyTab('social');
+      socialUi = { ...socialUi, view: 'duel' };
+      maybeRefreshDuelists();
+      return;
+  }
+}
+
 function pickAdventurer(slot: number): void {
   const a = adventurerAt(profile, slot);
   if (a === null) return void createAdventurer(slot);
+  if (a.dispatch !== undefined) {
+    const left = a.dispatch.until - Date.now();
+    return void toast(left > 0 ? `「${a.name}」은(는) 파견 중이다 · ${Math.ceil(left / 60_000)}분 남음` : `「${a.name}」이(가) 돌아왔다 · 은신처 동료들에서 결과를 받으세요`, 'info');
+  }
   if (state.hero.adv?.slot === slot) return;
   saveLobby();
   advSel = slot;
@@ -1257,16 +1532,22 @@ function createAdventurer(slot: number): void {
 
 /** 모험가가 없으면 만들기를 띄우고 true (출정·훈련·파티·결투·장비 앞에서 부른다) */
 function needAdventurer(): boolean {
-  if (currentAdv() !== null) return false;
+  const cur = currentAdv();
+  if (cur !== null && cur.dispatch === undefined) return false;
   const list = adventurersOf(profile);
-  const first = list.findIndex((a) => a !== null);
+  const first = list.findIndex((a) => a !== null && a.dispatch === undefined);
   if (first >= 0) {
-    // 모험가는 있는데 고르지 않은 상태: 첫 모험가로
+    // 쓸 수 있는 모험가는 있는데 고르지 않은 상태: 그 모험가로
     pickAdventurer(first);
     return true;
   }
-  toast('먼저 모험가를 만들어 주세요', 'info');
-  createAdventurer(Math.max(0, list.findIndex((a) => a === null)));
+  const empty = list.findIndex((a) => a === null);
+  if (empty < 0) {
+    toast('모든 모험가가 파견 중이다 · 은신처 동료들에서 돌아오기를 기다리세요', 'info');
+    return true;
+  }
+  toast(list.some((a) => a !== null) ? '나머지 모험가가 파견 중이다 · 새 모험가를 만들 수 있다' : '먼저 모험가를 만들어 주세요', 'info');
+  createAdventurer(empty);
   return true;
 }
 
@@ -1526,7 +1807,7 @@ function advTabInfo(): AdvTabInfo {
     const lv = levelOf(a.xp);
     const main = a.loadout.main;
     const wid = main !== undefined && isWeaponId(main.baseId) ? main.baseId : 'shortsword';
-    return { name: a.name, portrait: a.portrait, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
+    return { name: a.name, away: a.dispatch === undefined ? null : Date.now() >= a.dispatch.until ? '파견에서 돌아옴 · 은신처에서 받기' : `파견 중 · ${Math.ceil((a.dispatch.until - Date.now()) / 60_000)}분 남음`, portrait: a.portrait, level: lv.level, into: lv.into, need: lv.need, style: WEAPON_FAMILY[wid], pointsLeft: advPointsLeft(a) };
   });
   const sel = state.hero.adv?.slot ?? null;
   const save = currentAdv();
@@ -3506,7 +3787,14 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     case 'hideout': {
       const hInfo = hideoutInfo();
       const hit = hitHideout(cssW, cssH, x, y, hideoutTab, hideoutTrainPage, hInfo);
-      if (hit === null) return;
+      if (hit === null) {
+        if (hideoutTab === 6) {
+          const ca = hideoutCompanionArea(cssW, cssH);
+          const ch = hitCompanions(ca.area, ca.s, companionsInfo(performance.now()), x, y);
+          if (ch !== null) onCompanionHit(ch);
+        }
+        return;
+      }
       if (hit.kind === 'tab') {
         hideoutTab = hit.tab;
         return;
@@ -4351,7 +4639,7 @@ function resetClass(): void {
 /** 로비 탭 바꾸기 (거래 탭은 매물을, 결투장은 상대를 새로 불러온다) */
 function setLobbyTab(tab: LobbyTab): void {
   // 장비를 낄 모험가가 없으면 먼저 만든다 (빈 자리 영웅에 장비가 묶이지 않게)
-  if (tab === 'gear' && isLobby() && currentAdv() === null) {
+  if (tab === 'gear' && isLobby() && (currentAdv() === null || isAway(currentAdv()))) {
     needAdventurer();
     return;
   }
@@ -5735,6 +6023,10 @@ function frameBody(now: number): void {
       }
     } else if (lobbyTab === 'hideout') {
       drawHideout(ctx, cssW, cssH, hideoutInfo(), hideoutTab, hideoutTrainPage);
+      if (hideoutTab === 6) {
+        const ca = hideoutCompanionArea(cssW, cssH);
+        drawCompanions(ctx, ca.area, ca.s, companionsInfo(now));
+      }
     } else if (lobbyTab === 'gear') {
       updateReveal(state, inv, dt, cssW, cssH, invTop(), now);
       drawInventory(ctx, cssW, cssH, state, inv, now, invTop());
