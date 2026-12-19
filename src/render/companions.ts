@@ -1,4 +1,4 @@
-// 은신처 「동료들」 (v1.0 2-2): 직업이 사라진 뒤 옛 직업 다섯이 은신처에 머물며 모험가를 돕는다.
+// 「동료들」 (v1.1, v1.1.1부터 상인 탭): 직업이 사라진 뒤 옛 직업 다섯이 모험가를 돕는다.
 // 마법사 해독가(봉인된 서적 해독·합치기) · 도적 교환상(서적 3권 → 새 서적) · 전사 교관(스탯 재분배)
 // · 레인저 정찰대장(대리 던전 파견) · 바바리안 투기장지기(훈련장·결투장 안내).
 // 퍽·스킬을 직접 팔지는 않는다 (던전 서적으로만 연다).
@@ -170,13 +170,14 @@ interface CompanionLayout {
   rows: { r: Rect; btn: Rect }[];
 }
 
-function companionLayout(area: Rect, s0: number, nRows: number): CompanionLayout {
+function companionLayout(area: Rect, s0: number, nRows: number, withList = true): CompanionLayout {
   const s = UI.compact ? 1 : s0;
   const gap = UI.compact ? 5 : 8 * s;
-  const listW = UI.compact ? Math.max(150, Math.min(200, area.w * 0.27)) : Math.min(280 * s, area.w * 0.26);
+  const listW = withList ? (UI.compact ? Math.max(150, Math.min(200, area.w * 0.27)) : Math.min(280 * s, area.w * 0.26)) : 0;
   const lh = (area.h - gap * 4) / 5;
-  const list = COMPANION_IDS.map((_, i) => ({ x: area.x, y: area.y + i * (lh + gap), w: listW, h: lh }));
-  const detail = { x: area.x + listW + gap * 1.5, y: area.y, w: area.w - listW - gap * 1.5, h: area.h };
+  const list = withList ? COMPANION_IDS.map((_, i) => ({ x: area.x, y: area.y + i * (lh + gap), w: listW, h: lh })) : [];
+  const dx = withList ? area.x + listW + gap * 1.5 : area.x;
+  const detail = { x: dx, y: area.y, w: area.x + area.w - dx, h: area.h };
   const inner = UI.compact ? 8 : 14 * s;
   const headH = UI.compact ? 46 : 92 * s;
   const head = { x: detail.x + inner, y: detail.y + inner * 0.6, w: detail.w - inner * 2, h: headH };
@@ -198,13 +199,15 @@ function companionLayout(area: Rect, s0: number, nRows: number): CompanionLayout
   return { s, list, detail, head, rows };
 }
 
-export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: number, info: CompanionsInfo): void {
+/** withList=false: 상인 탭에서 동료 한 명을 연 화면 (왼쪽 목록 없이 오른쪽 내용만) */
+export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: number, info: CompanionsInfo, withList = true): void {
   const rows = rowsFor(info);
-  const C = companionLayout(area, s0, rows.length);
+  const C = companionLayout(area, s0, rows.length, withList);
   const s = C.s;
   // 왼쪽: 동료 다섯
   COMPANION_IDS.forEach((id, i) => {
     const r = C.list[i];
+    if (r === undefined) return;
     const d = COMPANIONS[id];
     const on = id === info.sel;
     panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? T.goldHi : undefined, glow: on, corners: false });
@@ -237,10 +240,10 @@ export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: nu
   });
 }
 
-export function hitCompanions(area: Rect, s0: number, info: CompanionsInfo, x: number, y: number): CompanionHit {
+export function hitCompanions(area: Rect, s0: number, info: CompanionsInfo, x: number, y: number, withList = true): CompanionHit {
   const rows = rowsFor(info);
-  const C = companionLayout(area, s0, rows.length);
-  for (let i = 0; i < COMPANION_IDS.length; i++) if (inRect(C.list[i], x, y)) return { kind: 'npc', id: COMPANION_IDS[i] };
+  const C = companionLayout(area, s0, rows.length, withList);
+  for (let i = 0; i < C.list.length; i++) if (inRect(C.list[i], x, y)) return { kind: 'npc', id: COMPANION_IDS[i] };
   for (let i = 0; i < rows.length; i++) {
     const R = C.rows[i];
     if (R !== undefined && rows[i].btn !== null && rows[i].hit !== null && inRect(R.btn, x, y)) return rows[i].hit;
@@ -249,6 +252,6 @@ export function hitCompanions(area: Rect, s0: number, info: CompanionsInfo, x: n
 }
 
 /** 배치 검사용 */
-export function companionRects(area: Rect, s0: number, info: CompanionsInfo): CompanionLayout {
-  return companionLayout(area, s0, rowsFor(info).length);
+export function companionRects(area: Rect, s0: number, info: CompanionsInfo, withList = true): CompanionLayout {
+  return companionLayout(area, s0, rowsFor(info).length, withList);
 }
