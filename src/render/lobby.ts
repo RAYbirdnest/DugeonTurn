@@ -15,9 +15,10 @@ import {
   type MerchantId,
   type MerchantsState,
 } from '../merchants';
-import { CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
+import { ADV_BASE_STAT, ADV_SLOTS, ADV_STAT_MAX, FAMILY_NAME, skillFamily, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
 import { skillDamage } from '../sim/combat';
-import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
+import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey, type Stats } from '../sim/stats';
+import type { AdventurerSave } from '../adventurer';
 import { PERK_SLOT_LEVELS } from '../sim/constants';
 import { CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
@@ -471,6 +472,8 @@ export interface PartyMemberView {
 export interface HomeInfo {
   now: number;
   classId: ClassId;
+  /** 모험가 이름 (직업 캐릭터면 없음: 직업 이름을 쓴다) */
+  charName?: string;
   hp: number;
   armorPct: number;
   equipCost: number;
@@ -769,8 +772,8 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
         key: 'class',
         title: '직업·퍽·스킬',
         sub: !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
-          ? `${cls.name} Lv ${info.level.level} (게스트 상한)`
-          : `${cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
+          ? `${info.charName ?? cls.name} Lv ${info.level.level} (게스트 상한)`
+          : `${info.charName ?? cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
         icon: 'helm',
       },
       {
@@ -970,7 +973,8 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   let y = fy + fs + 8 * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
-  const nameStr = !info.signedIn && info.level.level >= GUEST_MAX_LEVEL ? `${cls.name} Lv ${info.level.level} (상한)` : `${cls.name} Lv ${info.level.level}`;
+  const shown = info.charName ?? cls.name;
+  const nameStr = !info.signedIn && info.level.level >= GUEST_MAX_LEVEL ? `${shown} Lv ${info.level.level} (상한)` : `${shown} Lv ${info.level.level}`;
   txt(ctx, fit(ctx, nameStr, C.w - 8, nameS, true, true, nameMax), C.x + C.w / 2, y, nameS, cls.color, { align: 'center', bold: true, title: true, shadow: true, maxPx: nameMax });
   y += fontPx(nameS, nameMax) + 4 * s;
   const xw = Math.min(C.w * 0.6, 200 * s);
@@ -1238,6 +1242,8 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
 // ---- 옵션 ------------------------------------------------------------------
 
 export interface OptionsInfo {
+  /** 모험가 이름 (직업 캐릭터면 없음) */
+  charName?: string;
   latencyMs: number;
   vibrate: boolean;
   /** 글자 크기 배율 */
@@ -1344,8 +1350,8 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   note(R.copyId, '운영자용: 점검 중 들어갈 수 있는 목록(allow)에 넣는 값');
 
   panel(ctx, O.cols[2], { title: '초기화', s, accent: 'rgba(224,98,74,0.7)' });
-  button(ctx, R.resetClass, `${CLASSES[info.classId].name} 초기화`, { s });
-  note(R.resetClass, '이 직업 착용 장비를 모두 해제해 창고로 옮긴다');
+  button(ctx, R.resetClass, `${info.charName ?? CLASSES[info.classId].name} 초기화`, { s });
+  note(R.resetClass, info.charName !== undefined ? '이 모험가의 착용 장비를 모두 해제해 창고로 옮긴다' : '이 직업 착용 장비를 모두 해제해 창고로 옮긴다');
   button(ctx, R.resetAll, '모든 기록 초기화', { s, kind: 'danger' });
   note(R.resetAll, '창고·장비·골드·상인·전적 전부 (되돌릴 수 없음)', '#ff9a8a');
   button(ctx, R.withdraw, '회원 탈퇴', { s, kind: 'danger', disabled: !info.signedIn });
@@ -1394,6 +1400,49 @@ export interface ClassTabInfo {
   statSel: StatKey | null;
   /** Google 로그인 여부 (false면 Lv 5 게스트 상한 표시) */
   signedIn?: boolean;
+  /** 왼쪽 목록: 직업 캐릭터 · 모험가 */
+  listMode?: 'class' | 'adv';
+  /** 모험가 정보 (모험가 목록일 때) */
+  adv?: AdvTabInfo | null;
+}
+
+/** 모험가 목록 한 칸 */
+export interface AdvSlotView {
+  name: string;
+  level: number;
+  into: number;
+  need: number;
+  /** 장착한 주무기 계열 (얼굴 그림·색) */
+  style: ClassId;
+  pointsLeft: number;
+}
+
+export interface AdvTabInfo {
+  slots: (AdvSlotView | null)[];
+  /** 고른 모험가 칸 (null이면 아직 없음) */
+  sel: number | null;
+  save: AdventurerSave | null;
+  pointsLeft: number;
+  /** 확정 전 스탯 배분 */
+  draft: Partial<Stats> | null;
+  page: number;
+  /** 창고에서 이 모험가가 새로 읽을 수 있는 서적 수 */
+  books: { perk: number; skill: number };
+}
+
+/** 모험가 퍽·스킬 목록 한 쪽 (8칸 + 서적 읽기 + 쪽 넘기기) */
+export const ADV_PAGE = 8;
+
+/** 이 쪽에 보이는 해금한 퍽·스킬 id (그리기·판정이 같이 쓴다) */
+export function advPageIds(save: AdventurerSave, view: 'perk' | 'skill', page: number): string[] {
+  const all: string[] = view === 'perk' ? save.perksOpen : save.skillsOpen;
+  const pages = Math.max(1, Math.ceil(all.length / ADV_PAGE));
+  const pg = ((page % pages) + pages) % pages;
+  return all.slice(pg * ADV_PAGE, pg * ADV_PAGE + ADV_PAGE);
+}
+
+export function advPageCount(save: AdventurerSave, view: 'perk' | 'skill'): number {
+  return Math.max(1, Math.ceil((view === 'perk' ? save.perksOpen : save.skillsOpen).length / ADV_PAGE));
 }
 
 interface ClassLayout {
@@ -1406,6 +1455,15 @@ interface ClassLayout {
   slots: Rect[];
   rows: Rect[];
   grid: Rect[];
+  /** [직업 | 모험가] 전환 */
+  modeTabs: Rect[];
+  /** 모험가 3칸 */
+  advList: Rect[];
+  /** 모험가 내보내기 버튼 (머리 오른쪽) */
+  advDel: Rect;
+  /** 스탯 배분 확정 · 취소 (탭 줄 자리) */
+  allocOk: Rect;
+  allocCancel: Rect;
 }
 
 function classLayout(w: number, h: number): ClassLayout {
@@ -1417,9 +1475,17 @@ function classLayout(w: number, h: number): ClassLayout {
   const availH = h - top - pad;
   const listW = UI.compact ? Math.max(130, Math.min(190, stageW * 0.23)) : Math.min(250 * s, stageW * 0.22);
   const gap = UI.compact ? 4 : 8 * s;
+  // 왼쪽 맨 위 [직업 | 모험가] 전환, 그 아래 목록
+  const switchH = UI.compact ? 26 : 30 * s;
+  const modeTabs = [0, 1].map((i) => ({ x: ox + pad + i * (listW / 2 + 2), y: top, w: listW / 2 - 2, h: switchH }));
+  const listTop = top + switchH + gap;
+  const listH = availH - switchH - gap;
   const n = CLASS_IDS.length;
-  const ch = (availH - gap * (n - 1)) / n;
-  const list = CLASS_IDS.map((_, i) => ({ x: ox + pad, y: top + i * (ch + gap), w: listW, h: ch }));
+  const ch = (listH - gap * (n - 1)) / n;
+  const list = CLASS_IDS.map((_, i) => ({ x: ox + pad, y: listTop + i * (ch + gap), w: listW, h: ch }));
+  const an = ADV_SLOTS;
+  const ach = Math.min(ch * 1.7, (listH - gap * (an - 1)) / an);
+  const advList = Array.from({ length: an }, (_, i) => ({ x: ox + pad, y: listTop + i * (ach + gap), w: listW, h: ach }));
   const dx = ox + pad + listW + pad;
   const detail = { x: dx, y: top, w: ox + stageW - dx - pad, h: availH };
   const inner = UI.compact ? 8 : 14 * s;
@@ -1447,7 +1513,13 @@ function classLayout(w: number, h: number): ClassLayout {
   const grid: Rect[] = [];
   for (let i = 0; i < 10; i++) grid.push({ x: head.x + (i % 2) * (pw + gap), y: gy + Math.floor(i / 2) * (ph + gap), w: pw, h: ph });
   const rows = [0, 1, 2, 3, 4].map((i) => ({ x: head.x, y: gy + i * (ph + gap), w: head.w, h: ph }));
-  return { s, list, detail, head, chips, tabs, slots, rows, grid };
+  const dbw = UI.compact ? 74 : 96 * s;
+  const dbh = UI.compact ? 22 : 26 * s;
+  const advDel = { x: head.x + head.w - dbw, y: chipY - dbh - (UI.compact ? 3 : 6 * s), w: dbw, h: dbh };
+  const half = (head.w - gap) / 2;
+  const allocOk = { x: head.x, y: rowY, w: half, h: tabH };
+  const allocCancel = { x: head.x + half + gap, y: rowY, w: half, h: tabH };
+  return { s, list, detail, head, chips, tabs, slots, rows, grid, modeTabs, advList, advDel, allocOk, allocCancel };
 }
 
 /** 스킬 칸: 마법사는 스크롤북 6칸(퍽 칸 자리를 나눠 쓴다), 나머지는 2칸 */
@@ -1473,6 +1545,12 @@ function valueOf(items: readonly Item[]): number {
 export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number, info: ClassTabInfo): void {
   const C = classLayout(w, h);
   const s = C.s;
+  const advMode = info.listMode === 'adv';
+  tabs(ctx, C.modeTabs, ['직업', '모험가'], advMode ? 1 : 0, 'class.mode', { s });
+  if (advMode && info.adv !== undefined && info.adv !== null) {
+    drawAdvTab(ctx, w, h, C, info, info.adv);
+    return;
+  }
   // 왼쪽: 직업 목록 (레벨·경험치)
   CLASS_IDS.forEach((id, i) => {
     const r = C.list[i];
@@ -1731,6 +1809,14 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
 }
 
 export type ClassHit =
+  | { kind: 'mode'; mode: 'class' | 'adv' }
+  | { kind: 'advPick'; slot: number }
+  | { kind: 'advDelete' }
+  | { kind: 'allocOk' }
+  | { kind: 'allocCancel' }
+  | { kind: 'spellSlot'; index: number }
+  | { kind: 'readBooks'; book: 'perk' | 'skill' }
+  | { kind: 'page' }
   | { kind: 'class'; id: ClassId }
   | { kind: 'perk'; id: string }
   | { kind: 'slot'; index: number }
@@ -1741,8 +1827,18 @@ export type ClassHit =
   | { kind: 'none' }
   | null;
 
-export function hitClassTab(w: number, h: number, selected: ClassId, view: 'perk' | 'skill', x: number, y: number): ClassHit {
+/** 모험가 판정에 필요한 것 */
+export interface AdvHitCtx {
+  listMode: 'class' | 'adv';
+  save: AdventurerSave | null;
+  draft: boolean;
+  page: number;
+}
+
+export function hitClassTab(w: number, h: number, selected: ClassId, view: 'perk' | 'skill', x: number, y: number, adv?: AdvHitCtx): ClassHit {
   const C = classLayout(w, h);
+  for (let i = 0; i < C.modeTabs.length; i++) if (inRect(C.modeTabs[i], x, y)) return { kind: 'mode', mode: i === 0 ? 'class' : 'adv' };
+  if (adv !== undefined && adv.listMode === 'adv') return hitAdvTab(C, view, x, y, adv);
   for (let i = 0; i < CLASS_IDS.length; i++) if (inRect(C.list[i], x, y) && PLAYABLE_CLASSES.includes(CLASS_IDS[i])) return { kind: 'class', id: CLASS_IDS[i] };
   for (let i = 0; i < C.chips.length; i++) if (inRect(C.chips[i], x, y)) return { kind: 'stat', key: STAT_KEYS[i] };
   for (let i = 0; i < C.tabs.length; i++) if (inRect(C.tabs[i], x, y)) return { kind: 'view', view: i === 0 ? 'perk' : 'skill' };
@@ -1756,6 +1852,270 @@ export function hitClassTab(w: number, h: number, selected: ClassId, view: 'perk
     const pool = CLASS_SKILLS[selected];
     const rows = skillListRects(C, selected);
     for (let i = 0; i < pool.length && i < rows.length; i++) if (inRect(rows[i], x, y)) return { kind: 'skill', id: pool[i] };
+  }
+  return { kind: 'none' };
+}
+
+// ---- 모험가 (직업 탭의 모험가 목록) ---------------------------------------------------
+
+function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: ClassLayout, info: ClassTabInfo, A: AdvTabInfo): void {
+  const s = C.s;
+  // 왼쪽: 모험가 3칸
+  C.advList.forEach((r, i) => {
+    const v = A.slots[i] ?? null;
+    const on = i === A.sel;
+    const hov = hot(r);
+    if (v === null) {
+      panel(ctx, r, { tone: 'inset', accent: hov ? 'rgba(201,160,82,0.75)' : undefined, corners: false });
+      txt(ctx, '+ 새 모험가', r.x + r.w / 2, r.y + r.h / 2 - 7 * s, 14 * s, hov ? T.goldHi : T.textSub, { align: 'center', bold: true, title: true, baseline: 'middle' });
+      txt(ctx, fit(ctx, '스탯 8에서 시작 · 직업 없음', r.w - 16 * s, 10 * s), r.x + r.w / 2, r.y + r.h / 2 + 11 * s, 10 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      return;
+    }
+    const color = CLASSES[v.style].color;
+    panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? color : hov ? 'rgba(201,160,82,0.75)' : undefined, glow: on, corners: false });
+    const fs = Math.min(r.h * 0.6, UI.compact ? 40 : 56 * s);
+    const fr = { x: r.x + 8 * s, y: r.y + (r.h - fs) / 2, w: fs, h: fs };
+    drawFaceFrame(ctx, fr, 1, 1, info.now + i * 700);
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: v.style });
+    const tx = fr.x + fs + 8 * s;
+    const tw = Math.max(24, r.x + r.w - tx - 8 * s);
+    txt(ctx, fit(ctx, v.name, Math.max(16, tw - 34 * s), 14 * s, true, true), tx, r.y + r.h / 2 - 13 * s, 14 * s, on ? T.goldHi : T.text, { bold: true, title: true, baseline: 'middle' });
+    txt(ctx, `Lv ${v.level}`, r.x + r.w - 8 * s, r.y + r.h / 2 - 13 * s, 12 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle' });
+    meter(ctx, tx, r.y + r.h / 2 + 2 * s, tw, 5 * s, v.need > 0 ? v.into / v.need : 1, T.gold);
+    const sub = `${FAMILY_NAME[v.style]}${v.pointsLeft > 0 ? ` · 포인트 ${v.pointsLeft}` : ''}`;
+    txt(ctx, fit(ctx, sub, tw, 10 * s), tx, r.y + r.h / 2 + 13 * s, 10 * s, v.pointsLeft > 0 ? '#9fe08a' : T.textSub, { bold: v.pointsLeft > 0, baseline: 'middle' });
+  });
+
+  // 오른쪽: 고른 모험가
+  const a = A.save;
+  const style = info.hero.classId;
+  const color = CLASSES[style].color;
+  panel(ctx, C.detail, { tone: 'base', accent: a !== null ? color : undefined });
+  const H = C.head;
+  if (a === null || A.sel === null) {
+    const lines = [
+      '모험가는 직업이 없는 캐릭터다. 3명까지 키울 수 있다.',
+      '스탯은 모두 8에서 시작하고, 레벨이 오를 때마다 받는 포인트를 원하는 스탯에 나눈다 (스탯 하나 최대 25).',
+      '들고 있는 무기 계열이 전투 방식을 정한다: 검·방패 전사 · 도끼 바바리안 · 단검 도적 · 활 레인저 · 마법 무기 마법사.',
+      '퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 스킬은 같은 계열 무기를 들었을 때 쓴다.',
+      '창고·골드·은신처·상인은 직업 캐릭터와 같이 쓴다. 죽으면 들고 간 것을 잃는다.',
+      '왼쪽 빈 칸을 눌러 새 모험가를 만드세요.',
+    ];
+    txt(ctx, '모험가 모드', H.x, H.y, (UI.compact ? 18 : 24) * s, T.goldHi, { bold: true, title: true, shadow: true });
+    let y = H.y + (UI.compact ? 30 : 40 * s);
+    for (const ln of lines) {
+      for (const part of wrap(ctx, ln, H.w, 12 * s)) {
+        if (y > C.detail.y + C.detail.h - 16) break;
+        txt(ctx, part, H.x, y, 12 * s, T.text, {});
+        y += 18 * s;
+      }
+      y += 4 * s;
+    }
+    return;
+  }
+  const lvView = A.slots[A.sel] ?? { level: 1, into: 0, need: 100, name: a.name, style, pointsLeft: 0 };
+  const ts = (UI.compact ? 18 : 24) * s;
+  const tsMax = Math.max(15, Math.floor(H.h * 0.28));
+  const tsPx = fontPx(ts, tsMax);
+  txt(ctx, a.name, H.x, H.y, ts, T.goldHi, { bold: true, title: true, shadow: true, maxPx: tsMax });
+  ctx.font = font(ts, true, true, tsMax);
+  const nameW = ctx.measureText(a.name).width;
+  txt(ctx, `Lv ${lvView.level}`, H.x + nameW + 10 * s, H.y + tsPx * 0.25, 14 * s, T.goldHi, { bold: true, maxPx: Math.max(12, Math.floor(tsPx * 0.72)) });
+  const bw = Math.min(220 * s, H.w * 0.38);
+  meter(ctx, H.x + H.w - bw, H.y + tsPx * 0.25, bw, 8 * s, lvView.need > 0 ? lvView.into / lvView.need : 1, T.gold, `xp.adv${A.sel}`);
+  const guestCap = info.signedIn === false && lvView.level >= GUEST_MAX_LEVEL;
+  txt(ctx, guestCap ? `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL}` : lvView.need > 0 ? `경험치 ${lvView.into} / ${lvView.need}` : '최고 레벨', H.x + H.w, H.y + tsPx * 0.25 + 11 * s, 10 * s, guestCap ? '#ffd27a' : T.textSub, { align: 'right', bold: true, maxPx: 13 });
+  const ty = H.y + tsPx + (UI.compact ? 4 : 7 * s);
+  const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
+  const pts = A.pointsLeft - draftSum(A.draft);
+  const trait = `모험가 · 지금 ${FAMILY_NAME[style]} 전투 방식 · ${pts > 0 ? `남은 스탯 포인트 ${pts} (스탯을 눌러 나누기)` : '남은 스탯 포인트 없음'}`;
+  txt(ctx, fit(ctx, trait, H.w - C.advDel.w - 10 * s, 11.5 * s, true, false, traitMax), H.x, ty, 11.5 * s, pts > 0 ? '#9fe08a' : T.text, { bold: true, maxPx: traitMax });
+  button(ctx, C.advDel, '내보내기', { s, kind: 'danger', size: 11 });
+  // 스탯 칩: 지금 값(장비 반영) + 확정 전 배분
+  const st = info.hero.stats;
+  STAT_KEYS.forEach((k, i) => {
+    const r = C.chips[i];
+    const d = A.draft?.[k] ?? 0;
+    const label = `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k] + d}${d > 0 ? '+' : ''}`;
+    chip(ctx, r, label, info.statSel === k, { s, bold: true, textColor: d > 0 ? '#9fe08a' : st[k] < STAT_BASE ? '#ff8a7a' : st[k] > STAT_BASE ? '#9fe08a' : T.text });
+  });
+  const drafting = draftSum(A.draft) > 0;
+  if (drafting) {
+    button(ctx, C.allocOk, `확정 (${draftSum(A.draft)}포인트)`, { s, kind: 'primary', size: 12 });
+    button(ctx, C.allocCancel, '취소', { s, size: 12 });
+  } else {
+    tabs(ctx, C.tabs, ['퍽', '스킬'], info.view === 'perk' ? 0 : 1, 'class.view', { s });
+  }
+  if (info.view === 'perk') drawAdvPerkView(ctx, C, a, lvView.level, color, A, drafting);
+  else drawAdvSkillView(ctx, C, a, color, A, drafting);
+  // 스탯 설명
+  if (info.statSel !== null) {
+    const k = info.statSel;
+    const val = st[k] + (A.draft?.[k] ?? 0);
+    const lines = statEffects(k, val);
+    const bx = H.x;
+    const by = C.chips[0].y + C.chips[0].h + 4;
+    const bwd = Math.min(H.w, UI.compact ? 460 : 520 * s);
+    const headH = fontPx(12.5 * s, 18) + 12 * s;
+    const lh = fontPx(11.5 * s, 16) + 6 * s;
+    const bh = Math.min(h - by - 8, headH + lines.length * lh + 8 * s);
+    panel(ctx, { x: bx, y: by, w: bwd, h: bh }, { tone: 'raised', accent: T.goldHi, glow: true });
+    txt(ctx, `${STAT_NAMES[k]} ${val} (기본 ${ADV_BASE_STAT + a.alloc[k]} · 최대 ${ADV_STAT_MAX})`, bx + 10 * s, by + 6 * s, 12.5 * s, T.goldHi, { bold: true, maxPx: 18 });
+    lines.forEach((ln, i) => {
+      const ly = by + headH + i * lh;
+      if (ly + lh <= by + bh + 2) txt(ctx, fit(ctx, `· ${ln}`, bwd - 20 * s, 11.5 * s, true, false, 16), bx + 10 * s, ly, 11.5 * s, T.text, { bold: true, maxPx: 16 });
+    });
+  }
+  void w;
+}
+
+function draftSum(d: Partial<Stats> | null): number {
+  if (d === null) return 0;
+  return STAT_KEYS.reduce((n, k) => n + (d[k] ?? 0), 0);
+}
+
+/** 목록 칸 하나 (아이콘 · 이름 · 설명 · 오른쪽 위 꼬리표) */
+function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string): void {
+  rowPlate(ctx, r, { selected: on, accent: on ? color : undefined });
+  const fs1 = (UI.compact ? 12 : 13) * s;
+  const fs2 = (UI.compact ? 10 : 11) * s;
+  const m1 = Math.max(10, Math.floor(r.h * 0.34));
+  const m2 = Math.max(9, Math.floor(r.h * 0.28));
+  const px1 = fontPx(fs1, m1);
+  const px2 = fontPx(fs2, m2);
+  const two = r.h >= px1 + px2 + 10;
+  const isz = Math.max(18, Math.min(r.h - 8, (UI.compact ? 30 : 40) * s));
+  const ic: Rect = { x: r.x + 7 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+  ctx.save();
+  ctx.fillStyle = 'rgba(12,10,8,0.85)';
+  roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 4);
+  ctx.fill();
+  const drew = icon(ic);
+  ctx.restore();
+  const textX = drew ? ic.x + ic.w + 8 * s : r.x + 10 * s;
+  const rightReserve = 54 * s;
+  txt(ctx, fit(ctx, name, Math.max(30, r.x + r.w - rightReserve - textX), fs1, true, false, m1), textX, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, on ? T.goldHi : T.text, { bold: true, maxPx: m1 });
+  if (two) txt(ctx, fit(ctx, desc, Math.max(30, r.x + r.w - 10 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
+  if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, tagColor, { align: 'right', bold: true, maxPx: m2 });
+}
+
+/** 마지막 줄: 서적 읽기 · 쪽 넘기기 */
+function drawAdvFooter(ctx: CanvasRenderingContext2D, C: ClassLayout, label: string, count: number, page: number, pages: number): void {
+  const s = C.s;
+  const rb = C.grid[ADV_PAGE];
+  const rp = C.grid[ADV_PAGE + 1];
+  if (rb !== undefined) button(ctx, rb, `${label} 읽기 (${count}권)`, { s, kind: count > 0 ? 'primary' : 'normal', disabled: count <= 0, size: 12, sub: count > 0 ? '창고의 새 서적을 읽는다' : '창고에 새 서적이 없다' });
+  if (rp !== undefined) button(ctx, rp, pages > 1 ? `쪽 ${((page % pages) + pages) % pages + 1} / ${pages}  ▶` : '쪽 1 / 1', { s, disabled: pages <= 1, size: 12 });
+}
+
+function drawAdvPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: AdventurerSave, level: number, color: string, A: AdvTabInfo, drafting: boolean): void {
+  const s = C.s;
+  const slots = perkSlots(level);
+  if (!drafting) {
+    C.slots.forEach((r, i) => {
+      const pid = a.perks[i];
+      const def = pid !== undefined ? perkDef(pid) : undefined;
+      if (i >= slots) {
+        panel(ctx, r, { tone: 'inset' });
+        txt(ctx, `잠금 Lv ${PERK_SLOT_LEVELS[i]}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 10.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+        return;
+      }
+      rowPlate(ctx, r, { selected: def !== undefined, accent: def !== undefined ? color : undefined });
+      txt(ctx, fit(ctx, def?.name ?? '빈 퍽 칸', r.w - 10 * s, 11.5 * s, def !== undefined), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, def !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: def !== undefined, baseline: 'middle' });
+    });
+  }
+  const ids = advPageIds(a, 'perk', A.page);
+  if (a.perksOpen.length === 0) {
+    const r = C.grid[0];
+    txt(ctx, fit(ctx, '아직 연 퍽이 없다 · 던전에서 퍽 서적을 찾아 읽으면 여기에 열린다', C.head.w, 12 * s), C.head.x, r.y + 8 * s, 12 * s, T.textSub, {});
+  }
+  ids.forEach((id, i) => {
+    const r = C.grid[i];
+    const p = perkDef(id);
+    if (r === undefined || p === undefined) return;
+    const on = a.perks.includes(id);
+    advListCell(ctx, r, s, (ic) => drawPerkIcon(ctx, id, ic, 4), p.name, p.desc, on ? '장착' : CLASSES[p.classId].name, on, color, on ? T.ok : T.textSub);
+  });
+  drawAdvFooter(ctx, C, '퍽 서적', A.books.perk, A.page, advPageCount(a, 'perk'));
+}
+
+/** 모험가 스킬 칸 2개 + 스크롤북 6칸 (칸 줄을 나눠 쓴다) */
+function advSkillSlotRects(C: ClassLayout): { skills: Rect[]; spells: Rect[] } {
+  const skills = C.slots.slice(0, 2);
+  const x0 = C.slots[2].x;
+  const x1 = C.slots[3].x + C.slots[3].w;
+  const g = 3;
+  const n = SCROLLBOOK_SLOTS;
+  const sw = (x1 - x0 - g * (n - 1)) / n;
+  const spells = Array.from({ length: n }, (_, i) => ({ x: x0 + i * (sw + g), y: C.slots[2].y, w: sw, h: C.slots[2].h }));
+  return { skills, spells };
+}
+
+function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: AdventurerSave, color: string, A: AdvTabInfo, drafting: boolean): void {
+  const s = C.s;
+  if (!drafting) {
+    const R = advSkillSlotRects(C);
+    R.skills.forEach((r, i) => {
+      const sid = a.skills[i];
+      rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? color : undefined });
+      txt(ctx, fit(ctx, sid !== undefined ? SKILLS[sid].name : `스킬 ${i + 1}`, r.w - 10 * s, 11.5 * s, sid !== undefined), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, sid !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: sid !== undefined, baseline: 'middle' });
+    });
+    R.spells.forEach((r, i) => {
+      const sid = a.spells[i];
+      rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? CLASSES.mage.color : undefined });
+      if (sid !== undefined) {
+        const isz = Math.max(12, Math.min(r.h - 6, r.w - 6));
+        const ic: Rect = { x: r.x + (r.w - isz) / 2, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
+        if (!drawSkillIcon(ctx, sid, ic, 3)) txt(ctx, SKILLS[sid].name.slice(0, 1), r.x + r.w / 2, r.y + r.h / 2 + 1, 10 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
+      } else txt(ctx, `${i + 1}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 9.5 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+    });
+  }
+  const ids = advPageIds(a, 'skill', A.page) as SkillId[];
+  if (a.skillsOpen.length === 0) {
+    const r = C.grid[0];
+    txt(ctx, fit(ctx, '아직 연 스킬이 없다 · 스킬 서적을 읽으면 열린다 (주문은 오른쪽 스크롤북 칸에 들어간다)', C.head.w, 12 * s), C.head.x, r.y + 8 * s, 12 * s, T.textSub, {});
+  }
+  ids.forEach((sid, i) => {
+    const r = C.grid[i];
+    if (r === undefined) return;
+    const sk = SKILLS[sid];
+    const fam = skillFamily(sid);
+    const spell = fam === 'mage';
+    const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
+    const on = slot >= 0;
+    const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '';
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${FAMILY_NAME[fam ?? 'warrior']} · 쿨 ${(sk.cd / 10).toFixed(0)}초 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub);
+  });
+  drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
+}
+
+function hitAdvTab(C: ClassLayout, view: 'perk' | 'skill', x: number, y: number, adv: AdvHitCtx): ClassHit {
+  for (let i = 0; i < C.advList.length; i++) if (inRect(C.advList[i], x, y)) return { kind: 'advPick', slot: i };
+  const a = adv.save;
+  if (a === null) return { kind: 'none' };
+  if (inRect(C.advDel, x, y)) return { kind: 'advDelete' };
+  for (let i = 0; i < C.chips.length; i++) if (inRect(C.chips[i], x, y)) return { kind: 'stat', key: STAT_KEYS[i] };
+  if (adv.draft) {
+    if (inRect(C.allocOk, x, y)) return { kind: 'allocOk' };
+    if (inRect(C.allocCancel, x, y)) return { kind: 'allocCancel' };
+  } else {
+    for (let i = 0; i < C.tabs.length; i++) if (inRect(C.tabs[i], x, y)) return { kind: 'view', view: i === 0 ? 'perk' : 'skill' };
+    if (view === 'perk') {
+      for (let i = 0; i < C.slots.length; i++) if (inRect(C.slots[i], x, y)) return { kind: 'slot', index: i };
+    } else {
+      const R = advSkillSlotRects(C);
+      for (let i = 0; i < R.skills.length; i++) if (inRect(R.skills[i], x, y)) return { kind: 'skillSlot', index: i };
+      for (let i = 0; i < R.spells.length; i++) if (inRect(R.spells[i], x, y)) return { kind: 'spellSlot', index: i };
+    }
+  }
+  const rb = C.grid[ADV_PAGE];
+  const rp = C.grid[ADV_PAGE + 1];
+  if (rb !== undefined && inRect(rb, x, y)) return { kind: 'readBooks', book: view };
+  if (rp !== undefined && inRect(rp, x, y)) return { kind: 'page' };
+  const ids = advPageIds(a, view, adv.page);
+  for (let i = 0; i < ids.length; i++) {
+    const r = C.grid[i];
+    if (r !== undefined && inRect(r, x, y)) return view === 'perk' ? { kind: 'perk', id: ids[i] } : { kind: 'skill', id: ids[i] as SkillId };
   }
   return { kind: 'none' };
 }

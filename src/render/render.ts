@@ -1636,7 +1636,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
     const tags = [dead ? '사망: 절반' : '탈출 +20%'];
     if (xp.boosted) tags.push('일일 보너스 +50%');
     const total = xp.gained;
-    const line = `경험치 +${total} (${tags.join(' · ')}) · ${CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
+    const line = `경험치 +${total} (${tags.join(' · ')}) · ${state.hero.adv?.name ?? CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
     text(ctx, fit(ctx, line, maxW, 14, true, false, 17), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true, 17);
     if (xp.guestCapped === true) {
       text(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 20 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);

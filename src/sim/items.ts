@@ -10,6 +10,7 @@ import { isVoidPouch, isVoidPouchBase, voidPouchOf } from './voidPouch';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
+import { BOOK_BASE, bookLines, bookRarity, bookTargetAt, bookTitle, bookWeightTotal, isBookBase } from './books';
 import type { Container, GameState, Item, ItemOption, Monster, OptionKey, Rarity } from './types';
 
 export type Material = 'cloth' | 'leather' | 'plate';
@@ -232,6 +233,9 @@ export const ITEM_BASES: Record<string, ItemBase> = {
   bossMalokStaff: weapon('말로크의 업화 지팡이', '업화지팡이', 1, 4, 82, 22, ['mage']),
   bossMalokPlate: eq('흑요석 용암 흉갑', '용암흉갑', 'chest', 'plate', 2, 3, 84, 17, PLATE),
   goldCoins: valuable('금화 주머니', '금화', 1, 1, 25),
+  // 모험가 서적 (v0.96): 이름은 아이템마다 '퍽 서적: ○○'으로 붙는다
+  perkBook: { ...valuable('퍽 서적', '퍽서적', 1, 1, 60), desc: '모험가가 로비 직업 탭에서 읽으면 이 퍽이 영구히 열린다' },
+  skillBook: { ...valuable('스킬 서적', '스킬서적', 1, 1, 80), desc: '모험가가 로비 직업 탭에서 읽으면 이 스킬이 영구히 열린다' },
   ruby: valuable('루비', '루비', 1, 1, 40),
   silverGoblet: valuable('은 잔', '은잔', 1, 2, 35),
   ancientScroll: valuable('고대 두루마리', '두루마리', 1, 2, 50),
@@ -363,6 +367,7 @@ const DROP_IDS: readonly string[] = ITEM_BASE_IDS.filter(
     ITEM_BASES[id].slot !== 'gold' &&
     !(id in ITEM_SET_BY_BASE) &&
     !isForgeCraftBase(id) &&
+    !isBookBase(id) &&
     isPlayableBase(ITEM_BASES[id]),
 );
 /** 전체 재료 종류 (기본 3종 + 몬스터 특색 8종 + 보스 전용 4종 = 15종) */
@@ -819,7 +824,7 @@ export function itemLines(item: Item): string[] {
     const [c, r] = BAG_DIMS[item.rarity];
     return [`가방 · 담는 양 ${c * r} · ${itemValue(item)}골드`, '장비의 가방 칸에 끼우면 가방이 커진다 (가방 없음: 30)', '능력치는 오르지 않는다 · 등급이 높을수록 크다 (35 ~ 72칸)'];
   }
-  if (b.slot === 'valuable') return [`보물 · ${itemValue(item)}골드`, '팔면 골드가 된다 (상인에게 판다)'];
+  if (b.slot === 'valuable') return bookLines(item, itemValue(item)) ?? [`보물 · ${itemValue(item)}골드`, '팔면 골드가 된다 (상인에게 판다)'];
   const enh = enhanceLevelOf(item);
   const cat = forgeCategoryOfSlot(b.slot);
   const head = [SLOT_LABEL[b.slot]];
@@ -896,6 +901,7 @@ export function cloneItem(state: LootCtx, it: Item): Item {
   if (it.rerollCount !== undefined && it.rerollCount > 0) copy.rerollCount = it.rerollCount;
   if (it.enhance !== undefined && it.enhance > 0) copy.enhance = it.enhance;
   if (it.infusion !== undefined) copy.infusion = it.infusion;
+  if (it.book !== undefined) copy.book = it.book;
   if (it.sealed !== undefined && it.sealed !== null && isVoidPouchBase(it.baseId) && !isVoidPouchBase(it.sealed.baseId)) {
     copy.sealed = cloneItem(state, it.sealed);
   }
@@ -1057,8 +1063,25 @@ export function makeArtifactItem(state: LootCtx, forcedId?: ArtifactId): Item {
   return item;
 }
 
+/** 무작위 드랍 한 번에 서적이 나올 확률 (천분율, 난이도별) */
+const BOOK_DROP_PER_MILLE: Record<Difficulty, number> = { normal: 25, nightmare: 40 };
+
+/** 서적 아이템 하나 (가중치 뽑기) */
+export function makeBookItem(state: LootCtx, roll: number): Item {
+  const t = bookTargetAt(roll);
+  const it = makeItem(state, BOOK_BASE[t.kind], 'plain');
+  it.rarity = bookRarity(t.level);
+  it.name = bookTitle(t.kind, t.id);
+  it.book = t.id;
+  return it;
+}
+
 /** pool: any 전부 · valuable 보물만 · equip 장비만 (유물은 나이트메어 보스·숨겨진 상자 전용 롤에서만 등장) */
 export function rollItem(state: LootCtx, floor: Rarity = 'plain', pool: 'any' | 'valuable' | 'equip' = 'any'): Item {
+  // 모험가 서적: 던전 드랍에서만 (difficulty가 없는 상점 등에서는 나오지 않는다)
+  if (pool !== 'equip' && state.difficulty !== undefined && lootInt(state, 0, 999) < BOOK_DROP_PER_MILLE[state.difficulty]) {
+    return makeBookItem(state, lootInt(state, 0, bookWeightTotal() - 1));
+  }
   const rarity = rollRarity(state, floor);
   if (rarity === 'artifact') {
     if (pool === 'valuable') return rollItemOf(state, VALUABLE_IDS, 'unique');

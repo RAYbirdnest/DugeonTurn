@@ -388,6 +388,69 @@ export const CLASS_SKILLS: Readonly<Record<ClassId, readonly SkillId[]>> = {
 };
 /** 직업 스킬이 열리는 레벨 (CLASS_SKILLS 순서) */
 export const CLASS_SKILL_LEVELS: readonly number[] = [1, 3, 6, 10, 14];
+// ---- 모험가 (v0.96) ------------------------------------------------------------
+// 모험가는 직업이 없다. 들고 있는 무기의 계열이 전투 방식(방어·공격 기믹·직업 자원)을 정한다.
+// 영웅의 classId는 그 계열 직업으로 바뀌어(스왑·장착 때마다) 기존 직업별 전투 코드가 그대로 따라온다.
+
+/** 무기 계열 = 그 무기를 대표하는 직업의 전투 방식 (검·방패 전사 · 도끼 바바리안 · 단검 도적 · 활 레인저 · 마법 무기 마법사) */
+export const WEAPON_FAMILY: Record<WeaponId, ClassId> = {
+  longsword: 'warrior',
+  broadsword: 'warrior',
+  zweihander: 'warrior',
+  falchion: 'warrior',
+  roundShield: 'warrior',
+  kiteShield: 'warrior',
+  bossKingSword: 'warrior',
+  bossMalokBlade: 'warrior',
+  greataxe: 'barbarian',
+  handaxe: 'barbarian',
+  bossGolemAxe: 'barbarian',
+  dagger: 'rogue',
+  rapier: 'rogue',
+  stiletto: 'rogue',
+  shortsword: 'rogue',
+  bossVladDagger: 'rogue',
+  shortbow: 'ranger',
+  recurveBow: 'ranger',
+  longbow: 'ranger',
+  crossbow: 'ranger',
+  bossVladBow: 'ranger',
+  staff: 'mage',
+  grimoire: 'mage',
+  crystalStaff: 'mage',
+  arcaneWand: 'mage',
+  ancientTome: 'mage',
+  emberWand: 'mage',
+  frostWand: 'mage',
+  runicStaff: 'mage',
+  archmageStaff: 'mage',
+  bossVladTome: 'mage',
+  bossMalokStaff: 'mage',
+};
+
+/** 계열 이름 (화면용) */
+export const FAMILY_NAME: Record<ClassId, string> = { warrior: '검', barbarian: '도끼', rogue: '단검', ranger: '활', mage: '마법 무기' };
+
+/** 이 직업 스킬은 어느 계열 무기로 쓰나 (스킬이 들어 있는 직업) */
+export function skillFamily(id: SkillId): ClassId | null {
+  for (const c of CLASS_IDS) if (CLASS_SKILLS[c].includes(id)) return c;
+  return null;
+}
+
+/** 모험가 칸 수 */
+export const ADV_SLOTS = 3;
+/** 모험가 스탯 시작값 (직업 캐릭터는 합계 105, 모험가는 7×8=56에서 시작) */
+export const ADV_BASE_STAT = 8;
+/** 모험가 스탯 하나의 최대값 (배분 포함) */
+export const ADV_STAT_MAX = 25;
+/** 모험가가 그 레벨까지 받은 스탯 포인트 (레벨마다 2 + 5레벨마다 3, Lv20에 50) */
+export function advPoints(level: number): number {
+  const lv = Math.max(1, Math.floor(level));
+  return (lv - 1) * 2 + Math.floor(lv / 5) * 3;
+}
+/** 모험가 스킬 칸 수 (주문은 스크롤북에 따로) */
+export const ADV_SKILL_SLOTS = 2;
+
 /** 마법사 스크롤북 주문이 열리는 레벨 (CLASS_SKILLS.mage 순서) */
 export const MAGE_SPELL_LEVELS: readonly number[] = [1, 1, 3, 6, 9, 12, 15, 18];
 /** 마법사 스크롤북에 등록할 수 있는 주문 수 */

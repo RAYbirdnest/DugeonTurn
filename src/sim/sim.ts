@@ -32,7 +32,7 @@ import { populateDungeon } from './populate';
 import { createRng } from './rng';
 import { chooseSite, openSiteHere, SITE_INFO, siteAt } from './sites';
 import { deriveStats } from './stats';
-import type { CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
+import type { AdvHero, CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
 import { manhattan, pct } from './util';
 import { isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
@@ -52,6 +52,8 @@ export interface GameOptions {
   classSkills?: readonly SkillId[];
   camp?: CampBonus;
   mapTable?: number;
+  /** 모험가로 들어갈 때 (classId는 무시되고 무기 계열로 정해진다) */
+  adventurer?: AdvHero;
 }
 
 export function cleanClassSkills(classId: ClassId, ids: readonly unknown[] | undefined): SkillId[] {
@@ -179,7 +181,12 @@ export function createGame(opts: GameOptions): GameState {
     mates: null,
   };
   state.hero.perks = [...(opts.perks ?? [])];
-  state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
+  if (opts.adventurer !== undefined) {
+    // 모험가: 스킬은 recomputeHero가 무기 계열에 맞춰 채운다
+    const a = opts.adventurer;
+    state.hero.adv = { slot: a.slot, name: a.name, base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
+    state.hero.classSkills = [];
+  } else state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
   state.hero.camp = { ...(opts.camp ?? emptyCamp()) };
   equipLoadout(state, opts.loadout ?? null);
   const stashItems = [...state.stashLeft, ...(opts.stash ?? []).map((it) => cloneItem(state, it))];
@@ -218,8 +225,12 @@ export function equipLoadout(state: GameState, loadout: Partial<Record<EquipSlot
   }
 }
 
-export function grantStarterSupplies(state: GameState): { equipped: number; toBag: number; toStash: number } {
-  const cls = CLASSES[state.hero.classId];
+/** kit: 직업 기본 보급 대신 줄 것 (모험가) */
+export function grantStarterSupplies(
+  state: GameState,
+  kit?: { starter: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> },
+): { equipped: number; toBag: number; toStash: number } {
+  const cls = kit ?? CLASSES[state.hero.classId];
   const stash = state.containers.find((c) => c.kind === 'stash');
   let equipped = 0;
   let toBag = 0;
@@ -243,7 +254,7 @@ export function grantStarterSupplies(state: GameState): { equipped: number; toBa
     }
   }
   for (const id of Object.keys(cls.supplies) as ItemId[]) {
-    let left = cls.supplies[id] ?? 0;
+    let left = (cls.supplies as Readonly<Record<string, number>>)[id] ?? 0;
     while (left > 0) {
       const it = makeItem(state, id, 'common', Math.min(CONSUMABLE_STACK, left));
       left -= stackCount(it);
@@ -297,8 +308,8 @@ function interactHere(state: GameState): void {
   if (c.kind === 'chest' || c.items.length > 0) openContainerHere(state);
 }
 
-export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus }): GameState {
-  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp });
+export function createDuel(opts: { seed: number; classId: ClassId; loadout: Partial<Record<EquipSlot, Item>> | null; rival: MonsterDef; perks?: readonly string[]; classSkills?: readonly SkillId[]; camp?: CampBonus; adventurer?: AdvHero }): GameState {
+  const state = createGame({ seed: opts.seed, classId: opts.classId, lobby: true, loadout: opts.loadout, perks: opts.perks, classSkills: opts.classSkills, camp: opts.camp, adventurer: opts.adventurer });
   state.phase = 'explore';
   state.containers = [];
   state.stashLeft = [];
@@ -389,10 +400,13 @@ export function createTraining(opts: {
   perks?: readonly string[];
   classSkills?: readonly SkillId[];
   camp?: CampBonus;
+  /** 모험가로 훈련할 때 */
+  adventurer?: AdvHero;
 }): GameState {
   const state = createDuel({
     seed: opts.seed,
     classId: opts.classId,
+    adventurer: opts.adventurer,
     loadout: opts.loadout,
     rival: trainingDummyDef(),
     perks: opts.perks,

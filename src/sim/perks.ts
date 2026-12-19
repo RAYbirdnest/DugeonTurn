@@ -242,11 +242,12 @@ export function perkDef(id: string): PerkDef | undefined {
   return PERK_BY_ID.get(id);
 }
 
-export function perkMods(classId: ClassId, ids: readonly string[]): PerkMods {
+/** classId가 null이면 직업을 가리지 않는다 (모험가: 어느 직업 퍽이든 낄 수 있고, 계열 전용 효과는 그 계열 전투에서만 쓰인다) */
+export function perkMods(classId: ClassId | null, ids: readonly string[]): PerkMods {
   const m = emptyMods();
   for (const id of ids) {
     const p = PERK_BY_ID.get(id);
-    if (p === undefined || p.classId !== classId) continue;
+    if (p === undefined || (classId !== null && p.classId !== classId)) continue;
     for (const [k, v] of Object.entries(p.mods) as [keyof PerkMods, number][]) m[k] += v;
   }
   return m;
