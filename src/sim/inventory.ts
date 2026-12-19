@@ -1,7 +1,7 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
-import { CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
+import { advStyleSkills, CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
 import { canStack, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, stackCount, stackRoom } from './items';
 import { perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
@@ -515,11 +515,11 @@ function applyAdventurerStyle(state: GameState): void {
   if (h.classId !== style) {
     const prev = h.classSkills?.[h.spellSel ?? 0];
     h.classId = style;
-    h.classSkills = style === 'mage' ? [...a.spells] : [...a.skills];
+    h.classSkills = advStyleSkills(a, style);
     h.spellSel = style === 'mage' && prev !== undefined ? Math.max(0, h.classSkills.indexOf(prev)) : 0;
   } else {
     // 같은 계열이어도 칸 구성이 바뀌었을 수 있다 (로비에서 바꿈)
-    const want = style === 'mage' ? a.spells : a.skills;
+    const want = advStyleSkills(a, style);
     if (h.classSkills.length !== want.length || h.classSkills.some((id, i) => id !== want[i])) h.classSkills = [...want];
   }
   if ((h.spellSel ?? 0) >= h.classSkills.length) h.spellSel = 0;
