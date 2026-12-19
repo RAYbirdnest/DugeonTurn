@@ -1,26 +1,20 @@
-// 로비 소셜 탭: [친구 | 채팅 | 결투장 | 파티]. Google 로그인이 필요하다.
-// 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·결투·파티 초대 바로 가기
+// 로비 소셜 탭: [친구 | 채팅 | 파티]. Google 로그인이 필요하다.
+// 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·파티 초대 바로 가기
 // 채팅: 전체 · 파티 · 귓속말. 이름을 누르면 귓속말·친구 추가·차단·신고. 글은 아래 입력칸(HTML)에 쓴다
-// 결투장: 상대 장비로 만든 고스트와 싸운다 (아이템 손실 없음, 점수만)
 // 파티: 최대 PARTY_MAX명 · 초대 · 준비. 방장이 입장하면 준비한 파티원이 함께 들어간다
-import type { CardStats, DuelCard } from '../duel';
 import type { Account } from '../online/online';
 import { ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type Party, type SocialState } from '../online/socialTypes';
-import type { DuelRecord } from '../profile';
-import { CLASSES, type ClassId } from '../sim/data';
+import type { ClassId } from '../sim/data';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
 import { drawFaceFrame, drawHeroFace } from './portrait';
-import { badge, button, chip, divider, dot, fit, font, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
+import { badge, button, chip, dot, fit, font, hot, panel, rowPlate, T, tabs, txt, wrap } from './theme';
 import { drawBusy, drawSignInCard, type OnlineStatus } from './trade';
 
-export type SocialView = 'friends' | 'chat' | 'duel' | 'party';
-export const SOCIAL_VIEWS: readonly SocialView[] = ['friends', 'chat', 'duel', 'party'];
-const VIEW_LABEL: Record<SocialView, string> = { friends: '친구', chat: '채팅', duel: '결투장', party: '파티' };
+export type SocialView = 'friends' | 'chat' | 'party';
+export const SOCIAL_VIEWS: readonly SocialView[] = ['friends', 'chat', 'party'];
+const VIEW_LABEL: Record<SocialView, string> = { friends: '친구', chat: '채팅', party: '파티' };
 
-export type DuelFilter = 'near' | 'friends' | 'all';
-const DUEL_FILTERS: readonly DuelFilter[] = ['near', 'friends', 'all'];
-const DUEL_FILTER_LABEL: Record<DuelFilter, string> = { near: '비슷한 점수', friends: '친구', all: '전체' };
 
 export interface SocialUi {
   view: SocialView;
@@ -33,9 +27,6 @@ export interface SocialUi {
   scroll: number;
   /** 채팅에서 누른 글 (이름 메뉴) */
   msgSel: string | null;
-  duelists: DuelCard[];
-  duelFilter: DuelFilter;
-  duelLoadedAt: number;
   /** 파티: 친구 초대 고르는 중 */
   invitePick: boolean;
   busy: boolean;
@@ -44,7 +35,7 @@ export interface SocialUi {
 }
 
 export function createSocialUi(): SocialUi {
-  return { view: 'friends', sel: null, page: 0, chatCh: 'all', dmTo: null, scroll: 0, msgSel: null, duelists: [], duelFilter: 'near', duelLoadedAt: 0, invitePick: false, busy: false, msgRects: [] };
+  return { view: 'friends', sel: null, page: 0, chatCh: 'all', dmTo: null, scroll: 0, msgSel: null, invitePick: false, busy: false, msgRects: [] };
 }
 
 export interface SocialInfo {
@@ -54,11 +45,7 @@ export interface SocialInfo {
   blocked: ReadonlySet<string>;
   /** 귓속말을 마지막으로 읽은 시각 */
   dmSeen: number;
-  duel: DuelRecord;
   myClass: ClassId;
-  myStats: CardStats;
-  /** 결투 카드를 올린 적이 있는지 (이번 접속에서) */
-  published: boolean;
   now: number;
 }
 
@@ -72,7 +59,6 @@ export function socialBadges(info: Pick<SocialInfo, 'social' | 'dmSeen' | 'block
   return {
     friends: info.social.friends.filter((f) => f.status === 'pending' && f.incoming).length,
     chat: unreadDms(info),
-    duel: 0,
     party: info.social.invites.length,
   };
 }
@@ -157,7 +143,6 @@ export function drawSocialTab(ctx: CanvasRenderingContext2D, w: number, h: numbe
   ui.msgRects = [];
   if (ui.view === 'friends') drawFriends(ctx, S, ui, info);
   else if (ui.view === 'chat') drawChat(ctx, S, ui, info);
-  else if (ui.view === 'duel') drawDuel(ctx, S, ui, info);
   else drawParty(ctx, S, ui, info);
   if (ui.busy) drawBusy(ctx, S.body, info.now);
 }
@@ -199,7 +184,7 @@ function drawMe(ctx: CanvasRenderingContext2D, r: Rect, info: SocialInfo, s: num
     y += fontPx(9.5 * s, hintMax) + 6 * s;
   }
   const online = info.social.friends.filter((f) => f.status === 'accepted' && f.online).length;
-  const statLine = `접속 친구 ${online}명 · 결투 ${info.duel.rating}점`;
+  const statLine = `접속 친구 ${online}명`;
   if (y + fontPx(10.5 * s, subMax) <= maxBot) {
     txt(ctx, fit(ctx, statLine, maxW, 10.5 * s, true, false, subMax), r.x + padX, y, 10.5 * s, T.textSub, { bold: true, maxPx: subMax });
     y += fontPx(10.5 * s, subMax) + 4 * s;
@@ -267,13 +252,12 @@ function friendActions(f: Friend | null): { label: string; kind: 'primary' | 'no
   return [
     { label: '귓속말', kind: 'primary', act: 'whisper' },
     { label: '거래 신청', kind: 'normal', act: 'trade' },
-    { label: '결투', kind: 'normal', act: 'duel' },
     { label: '파티 초대', kind: 'normal', act: 'invite' },
     { label: '친구 끊기', kind: 'danger', act: 'remove' },
   ];
 }
 
-export type FriendAct = 'accept' | 'decline' | 'remove' | 'whisper' | 'trade' | 'duel' | 'invite';
+export type FriendAct = 'accept' | 'decline' | 'remove' | 'whisper' | 'trade' | 'invite';
 
 function drawFriends(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: SocialInfo): void {
   const s = S.s;
@@ -319,7 +303,7 @@ function drawFriends(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: S
   const sel = all.find((f) => f.id === ui.sel) ?? null;
   const acts = friendActions(sel);
   if (acts.length === 0) {
-    txt(ctx, '친구를 누르면 귓속말·거래·결투·파티 초대를 할 수 있다', F.actions[0].x + 4, F.actions[0].y + F.actions[0].h / 2, 12 * s, T.textDim, { baseline: 'middle' });
+    txt(ctx, '친구를 누르면 귓속말·거래·파티 초대를 할 수 있다', F.actions[0].x + 4, F.actions[0].y + F.actions[0].h / 2, 12 * s, T.textDim, { baseline: 'middle' });
   }
   acts.forEach((a, i) => {
     const disabled = (a.act === 'invite' && (info.social.party === null ? false : info.social.party.leader !== info.account?.uid)) || (a.act === 'trade' && sel !== null && sel.code === '');
@@ -339,11 +323,6 @@ export type SocialHit =
   | { kind: 'msgAct'; act: 'whisper' | 'friend' | 'block' | 'report' | 'close'; msg: ChatMsg }
   | { kind: 'clearDm' }
   | { kind: 'send' }
-  | { kind: 'publish' }
-  | { kind: 'duelFilter'; f: DuelFilter }
-  | { kind: 'duelRefresh' }
-  | { kind: 'selDuelist'; uid: string }
-  | { kind: 'challenge'; card: DuelCard }
   | { kind: 'createParty' }
   | { kind: 'partyInvite'; id: string; accept: boolean }
   | { kind: 'ready' }
@@ -542,114 +521,6 @@ function hitChat(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): S
   if (inRect(C.send, x, y)) return { kind: 'send' };
   if (ui.chatCh === 'dm' && ui.dmTo !== null && inRect(C.target, x, y)) return { kind: 'clearDm' };
   for (const { id, r } of ui.msgRects) if (inRect(r, x, y)) return { kind: 'msg', id };
-  return null;
-}
-
-// ---- 결투장 -----------------------------------------------------------------
-
-interface DL {
-  card: Rect;
-  publish: Rect;
-  list: Rect;
-  filters: Rect[];
-  refresh: Rect;
-  rowH: number;
-  rows: number;
-  challenge: Rect;
-}
-
-function duelLayout(S: SL): DL {
-  const s = S.s;
-  const b = S.body;
-  const cw = UI.compact ? Math.max(220, Math.min(280, b.w * 0.36)) : 300 * s;
-  const card = { x: b.x, y: b.y, w: cw, h: b.h };
-  const publish = { x: card.x + 10, y: card.y + card.h - 10 - S.bh, w: card.w - 20, h: S.bh };
-  const lx = b.x + cw + S.pad;
-  const lw = b.w - cw - S.pad;
-  const fw = UI.compact ? 92 : 104 * s;
-  const filters = [0, 1, 2].map((i) => ({ x: lx + i * (fw + 6), y: b.y, w: fw, h: S.bh }));
-  const rw = UI.compact ? 84 : 100 * s;
-  const refresh = { x: lx + lw - rw, y: b.y, w: rw, h: S.bh };
-  const chH = S.bh + 12;
-  const list = { x: lx, y: b.y + S.bh + 8, w: lw, h: b.h - S.bh - 8 - chH - 6 };
-  const rowH = UI.compact ? 50 : 48 * s;
-  const rows = Math.max(1, Math.floor((list.h - 10) / rowH));
-  const challenge = { x: lx + lw - (UI.compact ? 200 : 240 * s), y: b.y + b.h - chH + 6, w: UI.compact ? 200 : 240 * s, h: S.bh };
-  return { card, publish, list, filters, refresh, rowH, rows, challenge };
-}
-
-function duelRow(D: DL, i: number): Rect {
-  return { x: D.list.x + 6, y: D.list.y + 6 + i * D.rowH, w: D.list.w - 12, h: D.rowH - 5 };
-}
-
-export function filteredDuelists(ui: SocialUi, info: Pick<SocialInfo, 'social' | 'duel'>): DuelCard[] {
-  const friends = new Set(info.social.friends.filter((f) => f.status === 'accepted').map((f) => f.uid));
-  const list = ui.duelists.filter((c) => (ui.duelFilter === 'friends' ? friends.has(c.uid) : true));
-  if (ui.duelFilter === 'near') return [...list].sort((a, b) => Math.abs(a.rating - info.duel.rating) - Math.abs(b.rating - info.duel.rating));
-  return [...list].sort((a, b) => b.rating - a.rating);
-}
-
-function drawDuel(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: SocialInfo): void {
-  const s = S.s;
-  const D = duelLayout(S);
-  // 내 카드
-  const cls = CLASSES[info.myClass];
-  const cy = panel(ctx, D.card, { title: '내 결투 카드', s, accent: cls.color });
-  const fs = UI.compact ? 52 : 70 * s;
-  const face = { x: D.card.x + 12, y: cy + 6, w: fs, h: fs };
-  drawFaceFrame(ctx, face, 1, 1, info.now);
-  drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.myClass });
-  const tx = face.x + fs + 12;
-  txt(ctx, cls.name, tx, face.y + 2, 16 * s, cls.color, { bold: true, title: true });
-  txt(ctx, `${info.duel.rating}`, tx, face.y + 24 * s, 24 * s, T.goldHi, { bold: true, title: true, shadow: true });
-  txt(ctx, '점', tx + measure(ctx, `${info.duel.rating}`, 24 * s, true) + 4, face.y + 33 * s, 12 * s, T.textDim);
-  let y = face.y + fs + 12;
-  txt(ctx, `전적 ${info.duel.wins}승 ${info.duel.losses}패`, D.card.x + 14, y, 13 * s, T.text, { bold: true });
-  y += 22 * s;
-  divider(ctx, D.card.x + 12, y, D.card.w - 24);
-  y += 10 * s;
-  const st = info.myStats;
-  for (const ln of [`체력 ${st.hp}`, `받는 피해 -${st.armorPct}%`, `장비 코스트 ${st.equipCost}`, `무기 ${st.weapon}`]) {
-    if (y + 16 * s > D.publish.y - 30 * s) break;
-    txt(ctx, ln, D.card.x + 14, y, 12 * s, T.textSub);
-    y += 18 * s;
-  }
-  txt(ctx, fit(ctx, '지금 모험가의 장비로 카드를 올린다', D.card.w - 24, 11 * s), D.card.x + 14, D.publish.y - 22 * s, 11 * s, T.textFaint);
-  button(ctx, D.publish, info.published ? '카드 다시 올리기' : '결투 카드 올리기', { s, kind: info.published ? 'normal' : 'primary' });
-  // 상대 목록
-  DUEL_FILTERS.forEach((f, i) => chip(ctx, D.filters[i], DUEL_FILTER_LABEL[f], ui.duelFilter === f, { s }));
-  button(ctx, D.refresh, '새로고침', { s, kind: 'ghost' });
-  panel(ctx, D.list, { tone: 'inset' });
-  const list = filteredDuelists(ui, info);
-  if (list.length === 0) {
-    const empty = ui.duelLoadedAt === 0 ? '새로고침을 눌러 상대를 불러오세요' : ui.duelFilter === 'friends' ? '결투 카드를 올린 친구가 없다' : '아직 결투 카드를 올린 사람이 없다';
-    txt(ctx, empty, D.list.x + D.list.w / 2, D.list.y + 30 * s, 13 * s, T.textFaint, { align: 'center' });
-  }
-  list.slice(0, D.rows).forEach((c, i) => {
-    const r = duelRow(D, i);
-    const sel = ui.sel === c.uid;
-    const ccls = CLASSES[c.classId];
-    rowPlate(ctx, r, { selected: sel, accent: ccls.color });
-    txt(ctx, fit(ctx, c.name, r.w * 0.32, 14 * s, true), r.x + 14, r.y + 7 * s, 14 * s, T.text, { bold: true });
-    txt(ctx, `${ccls.name} · ${c.wins}승 ${c.losses}패`, r.x + 14, r.y + 26 * s, 11 * s, T.textDim);
-    const diff = c.rating - info.duel.rating;
-    txt(ctx, `${c.rating}점`, r.x + r.w - 14, r.y + 7 * s, 15 * s, T.goldHi, { align: 'right', bold: true });
-    txt(ctx, diff === 0 ? '같은 점수' : `나보다 ${Math.abs(diff)}점 ${diff > 0 ? '높음' : '낮음'}`, r.x + r.w - 14, r.y + 27 * s, 11 * s, diff > 0 ? '#e0a070' : T.textDim, { align: 'right' });
-  });
-  const sel = list.find((c) => c.uid === ui.sel) ?? null;
-  txt(ctx, fit(ctx, sel === null ? '상대를 고르세요 · 고스트와 싸운다 · 소모품 없음 · 아이템을 잃지 않는다' : `${sel.name}의 고스트에게 도전 · 이기면 점수가 오른다`, D.challenge.x - D.list.x - 12, 12 * s), D.list.x + 4, D.challenge.y + D.challenge.h / 2, 12 * s, T.textDim, { baseline: 'middle' });
-  button(ctx, D.challenge, sel === null ? '도전' : `${sel.name}에게 도전`, { s, kind: 'primary', disabled: sel === null, title: true });
-}
-
-function hitDuel(S: SL, ui: SocialUi, info: SocialInfo, x: number, y: number): SocialHit {
-  const D = duelLayout(S);
-  if (inRect(D.publish, x, y)) return { kind: 'publish' };
-  for (let i = 0; i < DUEL_FILTERS.length; i++) if (inRect(D.filters[i], x, y)) return { kind: 'duelFilter', f: DUEL_FILTERS[i] };
-  if (inRect(D.refresh, x, y)) return { kind: 'duelRefresh' };
-  const list = filteredDuelists(ui, info);
-  const sel = list.find((c) => c.uid === ui.sel) ?? null;
-  if (sel !== null && inRect(D.challenge, x, y)) return { kind: 'challenge', card: sel };
-  for (let i = 0; i < Math.min(D.rows, list.length); i++) if (inRect(duelRow(D, i), x, y)) return { kind: 'selDuelist', uid: list[i].uid };
   return null;
 }
 
@@ -852,7 +723,6 @@ export function hitSocial(ui: SocialUi, info: SocialInfo, w: number, h: number, 
   if (info.status !== 'signedIn' || ui.busy) return null;
   if (ui.view === 'friends') return hitFriends(S, ui, info, x, y);
   if (ui.view === 'chat') return hitChat(S, ui, info, x, y);
-  if (ui.view === 'duel') return hitDuel(S, ui, info, x, y);
   return hitParty(S, ui, info, x, y);
 }
 

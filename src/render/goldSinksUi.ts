@@ -441,7 +441,7 @@ function drawBlessingTab(ctx: CanvasRenderingContext2D, L: WorkshopLayout, info:
   txt(ctx, fit(ctx, statusLine, L.body.w, 12.5 * s, true, false, 15), L.body.x, L.body.y + 4, 12.5 * s, stCol, { bold: true, maxPx: 15 });
   txt(
     ctx,
-    fit(ctx, '※ 솔로·파티 던전 1판에만 적용되며 훈련장·결투장에서는 소모되지 않습니다', L.body.w, 10.5 * s, false, false, 13),
+    fit(ctx, '※ 솔로·파티 던전 1판에만 적용되며 훈련장에서는 소모되지 않습니다', L.body.w, 10.5 * s, false, false, 13),
     L.body.x,
     L.body.y + fontPx(12.5 * s, 15) + 8,
     10.5 * s,

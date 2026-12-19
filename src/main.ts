@@ -1,5 +1,4 @@
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
-import { applyResult, cardStats, rivalDef, type DuelCard } from './duel';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
 import { createNewsUi, drawMaintenance, drawNews, hitMaintenance, hitNews, type NewsInfo, type NewsTab, type NewsUi } from './render/news';
@@ -30,7 +29,7 @@ import {
 import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, emptyGoldSinks, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, hasPendingInRunGoldSinks, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier, type GoldSinksState } from './goldSinks';
 import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDone, merchantServiceOf, type RerollEntry, type WorkshopHit, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
-import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, forgeCraftOfBase, INFUSIONS, type InfusionId } from './sim/forge';
+import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, forgeCraftOfBase, INFUSIONS, type InfusionId } from './sim/forge';
 import { canCraftVoidPouch, hasSealedItem, settleVoidPouchesOnEnd, VOID_POUCH_IDS, voidPouchOf, type VoidPouchId } from './sim/voidPouch';
 import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
 // [ADMIN_HOOK] 운영자 전용 슈퍼계정 모듈 (제거 시 src/admin.ts · src/render/adminUi.ts 삭제 후 ADMIN_HOOK 블록만 제거)
@@ -46,7 +45,7 @@ import { difficultyNote, merchCompanionArea, type AdvTabInfo } from './render/lo
 import { drawStatAlloc, hitStatAlloc, type StatAllocView } from './render/statAlloc';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
-import { beginUiFrame, button, divider, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, panel, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
+import { beginUiFrame, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askChoice, askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
@@ -121,7 +120,7 @@ import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
-import { applyLobbyCmd, cleanClassSkills, createDuel, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
+import { applyLobbyCmd, cleanClassSkills, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -652,23 +651,14 @@ function slashStyleOf(classId: ClassId): SlashStyle {
 /** 로그인 후 닉네임 미설정 안내를 한 번만 띄우기 위한 플래그 */
 let nickPromptedUid = '';
 
-// 소셜 (친구·채팅·결투장·파티)
+// 소셜 (친구·채팅·파티)
 let socialUi: SocialUi = createSocialUi();
 let social: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [], onlineCount: null };
 /** 로그인한 시각 (처음 몇 초는 지난 알림을 띄우지 않는다) */
 let socialSince = 0;
-let duelPublished = false;
 /** 파티가 없을 때 친구 초대를 누르면: 파티를 만든 뒤 이 친구를 초대한다 */
 let pendingInvite: string | null = null;
 
-/** 결투 중: 로비 상태는 잠시 맡겨 두고 결투 판으로 바꾼다 */
-interface DuelCtx {
-  card: DuelCard;
-  lobby: GameState;
-  result: { won: boolean; delta: number; reason: string } | null;
-  startedAt: number;
-}
-let duelCtx: DuelCtx | null = null;
 /** 로비 훈련장(허수아비 연습): 로비 상태를 맡겨 두고 피해 0 · 실시간 딜 체킹 연습 */
 interface TrainingCtx {
   lobby: GameState;
@@ -681,8 +671,6 @@ let trainingCtx: TrainingCtx | null = null;
 let classTutorial: ClassTutorialState | null = null;
 /** 로비 상세 고스트 튜토리얼(6단계) 상태 */
 let lobbyTutorial: LobbyTutorialState | null = null;
-/** 항복은 두 번 눌러야 한다 */
-let forfeitArmedAt = -9999;
 /** 방금 끝난 판의 경험치 (결과 화면) */
 let runXp: RunXpView | null = null;
 
@@ -921,24 +909,17 @@ function doForgeEnhance(itemId: number): void {
   const prevFp = itemFingerprint(it);
   for (const [m, need] of Object.entries(step.mats)) consumeLobbyItems(m, need ?? 0);
   profile = { ...profile, gold: profile.gold - step.gold };
-  const chance = enhanceSuccessChance(step.nextLevel, profile.hideout.anvil ?? 0);
-  const ok = chance >= 100 || Math.random() * 100 < chance;
+  // v1.4: 정련은 늘 성공한다
   forgeUi.selId = it.id;
-  if (ok) {
-    it.enhance = step.nextLevel;
-    if (found.equipSlot !== null) {
-      goldSinks = refreshInsuredAfterReroll(goldSinks, insureKey(), found.equipSlot, it, prevFp);
-      saveGoldSinks(goldSinks);
-      recomputeHero(state);
-    }
-    saveLobby();
-    haptic('ok');
-    toast(`${itemTitle(it)} 정련 성공! (${enhanceEffectText(fcat, step.nextLevel)} · -${step.gold}G)`, 'gold');
-  } else {
-    saveLobby();
-    haptic('err');
-    toast(`+${step.nextLevel} 정련 실패 (성공률 ${chance}%) — 장비는 무사하지만 재료·골드가 소모됐다`, 'err');
+  it.enhance = step.nextLevel;
+  if (found.equipSlot !== null) {
+    goldSinks = refreshInsuredAfterReroll(goldSinks, insureKey(), found.equipSlot, it, prevFp);
+    saveGoldSinks(goldSinks);
+    recomputeHero(state);
   }
+  saveLobby();
+  haptic('ok');
+  toast(`${itemTitle(it)} 정련 성공! (${enhanceEffectText(fcat, step.nextLevel)} · -${step.gold}G)`, 'gold');
 }
 
 function doForgeInfuse(itemId: number, infId: InfusionId): void {
@@ -1415,7 +1396,7 @@ function onCompanionHit(hit: Exclude<CompanionHit, null>): void {
         openLobby(profile.lastClass, 'merchant');
         merch = { ...merch, open: true, companion: 'ranger' };
         haptic('ok');
-        toast(`「${saved.name}」이(가) 파견을 떠났다 · ${DISPATCH_MS[hit.diff] / 60_000}분 뒤 동료들 탭에서 결과를 받으세요`, 'ok');
+        toast(`「${saved.name}」이(가) 파견을 떠났다 · ${DISPATCH_MS[hit.diff] / 60_000}분 뒤 상인 탭 조력자에서 결과를 받으세요`, 'ok');
       });
       return;
     }
@@ -1461,11 +1442,6 @@ function onCompanionHit(hit: Exclude<CompanionHit, null>): void {
     case 'training':
       startTraining();
       return;
-    case 'duel':
-      setLobbyTab('social');
-      socialUi = { ...socialUi, view: 'duel' };
-      maybeRefreshDuelists();
-      return;
   }
 }
 
@@ -1474,7 +1450,7 @@ function pickAdventurer(slot: number): void {
   if (a === null) return void createAdventurer(slot);
   if (a.dispatch !== undefined) {
     const left = a.dispatch.until - Date.now();
-    return void toast(left > 0 ? `「${a.name}」은(는) 파견 중이다 · ${Math.ceil(left / 60_000)}분 남음` : `「${a.name}」이(가) 돌아왔다 · 상인 탭 동료들에서 결과를 받으세요`, 'info');
+    return void toast(left > 0 ? `「${a.name}」은(는) 파견 중이다 · ${Math.ceil(left / 60_000)}분 남음` : `「${a.name}」이(가) 돌아왔다 · 상인 탭 조력자에서 결과를 받으세요`, 'info');
   }
   if (state.hero.adv?.slot === slot) return;
   saveLobby();
@@ -1525,7 +1501,7 @@ function createAdventurer(slot: number): void {
   })();
 }
 
-/** 모험가가 없으면 만들기를 띄우고 true (출정·훈련·파티·결투·장비 앞에서 부른다) */
+/** 모험가가 없으면 만들기를 띄우고 true (출정·훈련·파티·장비 앞에서 부른다) */
 function needAdventurer(): boolean {
   const cur = currentAdv();
   if (cur !== null && cur.dispatch === undefined) return false;
@@ -1538,7 +1514,7 @@ function needAdventurer(): boolean {
   }
   const empty = list.findIndex((a) => a === null);
   if (empty < 0) {
-    toast('모든 모험가가 파견 중이다 · 상인 탭 동료들에서 돌아오기를 기다리세요', 'info');
+    toast('모든 모험가가 파견 중이다 · 상인 탭 조력자에서 돌아오기를 기다리세요', 'info');
     return true;
   }
   toast(list.some((a) => a !== null) ? '나머지 모험가가 파견 중이다 · 새 모험가를 만들 수 있다' : '먼저 모험가를 만들어 주세요', 'info');
@@ -1939,7 +1915,7 @@ function startRun(paid = false): void {
 
 /** 판이 끝나면 한 번만 결과를 저장한다 */
 function finalizeRun(): void {
-  if (finalized || duelCtx !== null || trainingCtx !== null) return;
+  if (finalized || trainingCtx !== null) return;
   finalized = true;
   const cls = state.hero.classId;
   const advRun = state.hero.adv;
@@ -3324,10 +3300,6 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (guest !== null && guest.stage === 'joining') return;
-  if (duelCtx !== null && duelCtx.result !== null) {
-    if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR' || e.code === 'Escape') finishDuel();
-    return;
-  }
   if (watching()) {
     if (e.code === 'Tab' || e.code === 'ArrowRight') {
       e.preventDefault();
@@ -3953,7 +3925,7 @@ function isAdminNow(): boolean {
 function adminContext(): AdminUiContext {
   const inLobby = isLobby();
   const inCombat = !inLobby && guest === null && state.encounter !== null && state.phase === 'combat';
-  const inRealRun = !inLobby && trainingCtx === null && duelCtx === null && guest === null && state.phase !== 'dead' && state.phase !== 'escaped';
+  const inRealRun = !inLobby && trainingCtx === null && guest === null && state.phase !== 'dead' && state.phase !== 'escaped';
   return {
     where: inLobby ? 'lobby' : inCombat ? 'combat' : 'explore',
     lobbyTab,
@@ -4181,7 +4153,7 @@ function runAdminAction(id: AdminActionId): void {
       return;
     }
     case 'instantEscape':
-      if (!isLobby() && trainingCtx === null && duelCtx === null && guest === null && state.phase !== 'dead' && state.phase !== 'escaped') {
+      if (!isLobby() && trainingCtx === null && guest === null && state.phase !== 'dead' && state.phase !== 'escaped') {
         state.encounter = null;
         state.phase = 'escaped';
         state.endReason = '운영자 즉시 탈출';
@@ -4217,7 +4189,6 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     stashCount: stash?.items.length ?? 0,
     runs: profile.runs,
     escapes: profile.escapes,
-    duelRating: profile.duel.rating,
     signedIn: account !== null,
     onlineFriends: social.friends.filter((f) => f.status === 'accepted' && f.online).length,
     badges: { social: sb.friends + sb.chat + sb.party, trade: tradeBadge(), merchant: questsReady, hideout: herbStored(profile.hideout), class: advPointsNow() },
@@ -4659,7 +4630,7 @@ function resetClass(): void {
   toast(`${who}의 착용 장비를 모두 창고로 옮겼다`, 'ok');
 }
 
-/** 로비 탭 바꾸기 (거래 탭은 매물을, 결투장은 상대를 새로 불러온다) */
+/** 로비 탭 바꾸기 (거래 탭은 매물을 새로 불러온다) */
 function setLobbyTab(tab: LobbyTab): void {
   // 장비를 낄 모험가가 없으면 먼저 만든다 (빈 자리 영웅에 장비가 묶이지 않게)
   if (tab === 'gear' && isLobby() && (currentAdv() === null || isAway(currentAdv()))) {
@@ -4675,7 +4646,6 @@ function setLobbyTab(tab: LobbyTab): void {
   closeGoldWorkshop();
   closePopup(inv);
   if (tab === 'trade' && account !== null) void refreshListings();
-  if (tab === 'social' && socialUi.view === 'duel') maybeRefreshDuelists();
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -4734,10 +4704,6 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (guest !== null && guest.stage === 'joining') return;
-  if (duelCtx !== null && duelCtx.result !== null) {
-    finishDuel();
-    return;
-  }
   if (watching()) {
     const hit = hitWatchBar(cssW, host !== null && matesStillIn() > 1, x, y);
     if (hit === 'prev') cycleWatch(-1);
@@ -5003,7 +4969,7 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
-  if (duelCtx === null && hitQuestTracker(cssW, cssH, questTrackerTop(state), x, y)) {
+  if (hitQuestTracker(cssW, cssH, questTrackerTop(state), x, y)) {
     questTrackOpen = !questTrackOpen;
     return;
   }
@@ -5660,14 +5626,14 @@ function handleEvent(ev: GameEvent): void {
     case 'encounter': {
       resetCombatUiState();
       const enc = state.encounter;
-      if (enc !== null && duelCtx === null && trainingCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
+      if (enc !== null && trainingCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
       held.length = 0;
       pointer = null;
       pad = null;
       mapOpen = false;
       invOpen = false;
       inv.drag = null;
-      if (duelCtx === null) openClassTutorial(state.hero.classId, false);
+      openClassTutorial(state.hero.classId, false);
       break;
     }
     case 'container':
@@ -5942,7 +5908,7 @@ function frameBody(now: number): void {
       syncJudge(dt);
       watchNewCheck(now);
     }
-  } else if (!isLobby() && !(duelCtx !== null && duelCtx.result !== null)) {
+  } else if (!isLobby()) {
     const combatPaused = (checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused);
     if (combatPaused) {
       acc = 0;
@@ -5967,7 +5933,6 @@ function frameBody(now: number): void {
   if (lastHp >= 0 && state.hero.hp < lastHp) hurtAt = now;
   if (lastHp >= 0 && state.hero.hp > lastHp) healAt = now;
   lastHp = state.hero.hp;
-  checkDuelEnd();
 
   let chatRect: ReturnType<typeof chatInputRectNow> = null;
   let chatPh = chatPlaceholder();
@@ -6076,9 +6041,6 @@ function frameBody(now: number): void {
     txt(ctx, `${partyName(guest.leader)}님 기기에서 판이 열린다`, cssW / 2, cssH / 2 + 22, 13, TH.textDim, { align: 'center' });
   } else if (watching()) {
     drawWatch(now);
-  } else if (duelCtx !== null && state.encounter === null) {
-    // 결투가 끝나 상대가 쓰러졌다: 결과 화면만
-    drawBackdrop(ctx, cssW, cssH);
   } else if (state.encounter !== null && (state.phase === 'combat' || state.phase === 'dead')) {
     drawCombat(ctx, cssW, cssH, state, {
       simMs: simNowMs(),
@@ -6141,11 +6103,11 @@ function frameBody(now: number): void {
         drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now, introMode);
       }
     }
-    if (state.phase === 'dead' && duelCtx === null) {
+    if (state.phase === 'dead') {
       const n = watchableMates();
       drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp, account !== null);
       if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
-    } else if (duelCtx === null) drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
+    } else drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
     if (defeatFx !== null) defeatFx = null;
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
@@ -6159,13 +6121,12 @@ function frameBody(now: number): void {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
     } else {
-      if (duelCtx === null && state.phase === 'explore') drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
+      if (state.phase === 'explore') drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
       drawSitePrompt(ctx, cssW, cssH, state, now);
       drawGoblinShop(ctx, cssW, cssH, state, now);
       drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
     }
   }
-  if (duelCtx !== null) drawDuelHud(now);
   // [ADMIN_HOOK] 운영자 모달이 열려 있으면 HTML 채팅 입력창이 모달 위에 겹치지 않게 숨긴다
   if (adminUi.open) chatRect = null;
   placeChatInput(chatRect, chatPh, chatSend);
@@ -6333,7 +6294,6 @@ function startOnline(): void {
           account = acc;
           onlineStatus = acc === null ? 'signedOut' : 'signedIn';
           socialSince = performance.now();
-          duelPublished = false;
           if (acc === null) {
             trades = [];
             myListings = [];
@@ -6596,21 +6556,15 @@ function cleanWords(text: string): string {
   return out;
 }
 
-const NO_STATS = { hp: 0, armorPct: 0, equipCost: 0, weapon: '' };
-
 function socialInfo(now: number): SocialInfo {
-  const classId = (duelCtx?.lobby ?? state).hero.classId;
-  const needStats = lobbyTab === 'social' && socialUi.view === 'duel';
+  const classId = (trainingCtx?.lobby ?? state).hero.classId;
   return {
     status: onlineStatus,
     account,
     social,
     blocked,
     dmSeen: settings.dmSeen,
-    duel: profile.duel,
     myClass: classId,
-    myStats: needStats ? cardStats({ classId, loadout: profile.loadouts[classId] ?? {} }) : NO_STATS,
-    published: duelPublished,
     now,
   };
 }
@@ -6906,38 +6860,6 @@ function openWhisper(uid: string, name: string): void {
   setTimeout(focusChatInput, 80);
 }
 
-function maybeRefreshDuelists(): void {
-  if (performance.now() - socialUi.duelLoadedAt > 60000 || socialUi.duelLoadedAt === 0) void refreshDuelists();
-}
-
-async function refreshDuelists(): Promise<void> {
-  if (api === null || account === null) return;
-  const r = await runSocial((a) => a.social.fetchDuelists());
-  if (r === null) return;
-  socialUi.duelists = r.v;
-  socialUi.duelLoadedAt = performance.now();
-}
-
-function myCardData(): { classId: ClassId; loadout: Profile['loadouts'][ClassId] & object; rating: number; wins: number; losses: number } {
-  const classId = (duelCtx?.lobby ?? state).hero.classId;
-  // 배낭·골드 주머니는 능력치가 없어 결투에 쓰이지 않는다. 장비 칸 11개까지만 올린다 (보안 규칙: loadout 11칸 이하)
-  const { bag: _bag, pouch: _pouch, ...loadout } = profile.loadouts[classId] ?? {};
-  void _bag;
-  void _pouch;
-  return { classId, loadout, rating: profile.duel.rating, wins: profile.duel.wins, losses: profile.duel.losses };
-}
-
-async function publishCard(silent: boolean): Promise<void> {
-  if (api === null || account === null) return;
-  try {
-    await api.social.publishDuel(myCardData());
-    duelPublished = true;
-    if (!silent) toast('결투 카드를 올렸다 · 다른 사람이 내 고스트에게 도전할 수 있다', 'ok');
-  } catch (e) {
-    if (!silent) toast(e instanceof Error ? e.message : String(e), 'err');
-  }
-}
-
 function onSocialDown(x: number, y: number): void {
   const hit = hitSocial(socialUi, socialInfo(performance.now()), cssW, cssH, x, y);
   if (hit === null) {
@@ -6948,7 +6870,6 @@ function onSocialDown(x: number, y: number): void {
     case 'view':
       if (hit.view !== socialUi.view) tabChangedAt = performance.now();
       socialUi = { ...socialUi, view: hit.view, sel: null, page: 0, invitePick: false, msgSel: null };
-      if (hit.view === 'duel') maybeRefreshDuelists();
       return;
     case 'addFriend':
       void askText({ title: '친구의 코드 (6자리)', placeholder: '예: AB3CDE', maxLength: 6 }).then((code) => {
@@ -6995,13 +6916,6 @@ function onSocialDown(x: number, y: number): void {
             setLobbyTab('trade');
             tradeUi = { ...tradeUi, view: 'direct', page: 0, sel: null };
             toast(`${f.name}님에게 거래를 신청했다`, 'ok');
-          });
-          return;
-        case 'duel':
-          tabChangedAt = performance.now();
-          socialUi = { ...socialUi, view: 'duel', duelFilter: 'friends', sel: f.uid };
-          void refreshDuelists().then(() => {
-            if (!socialUi.duelists.some((c) => c.uid === f.uid)) toast(`${f.name}님은 아직 결투 카드를 올리지 않았다`, 'err');
           });
           return;
         case 'invite':
@@ -7075,21 +6989,6 @@ function onSocialDown(x: number, y: number): void {
     case 'send':
       sendChat(chatInputText());
       return;
-    case 'publish':
-      void publishCard(false);
-      return;
-    case 'duelFilter':
-      socialUi.duelFilter = hit.f;
-      return;
-    case 'duelRefresh':
-      void refreshDuelists();
-      return;
-    case 'selDuelist':
-      socialUi.sel = hit.uid;
-      return;
-    case 'challenge':
-      startDuel(hit.card);
-      return;
     case 'createParty':
       void runSocial((a) => a.social.createParty()).then((r) => {
         if (r !== null) toast('파티를 만들었다 · 친구를 초대하세요', 'ok');
@@ -7161,79 +7060,6 @@ function onSocialDown(x: number, y: number): void {
   }
 }
 
-// ---- 결투장 -----------------------------------------------------------------
-
-/** 결투 시작: 로비 상태는 맡겨 두고, 상대 고스트와 거리 1에서 바로 붙는다 */
-function startDuel(card: DuelCard): void {
-  if (!isLobby() || duelCtx !== null) return;
-  if (needAdventurer()) return;
-  closeGoldWorkshop();
-  saveLobby();
-  const lobby = state;
-  const classId = state.hero.classId;
-  if (!duelPublished) void publishCard(true);
-  // 결투장은 공정하게: 은신처·훈련 보너스는 빼고 직업 스킬·퍽만 가져간다
-  const advD = currentAdv();
-  const advSlotD = state.hero.adv?.slot;
-  state = createDuel({
-    seed: Date.now() >>> 0 || 1,
-    classId,
-    loadout: advD !== null ? advD.loadout : (profile.loadouts[classId] ?? null),
-    rival: rivalDef(card),
-    perks: advD !== null ? advD.perks : classPerks(profile, classId),
-    classSkills: advD !== null ? [] : classSkillsOf(profile, classId),
-    adventurer: advD !== null && advSlotD !== undefined ? advHeroOf(advD, advSlotD) : undefined,
-  });
-  duelCtx = { card, lobby, result: null, startedAt: performance.now() };
-  placeChatInput(null, '', sendChat);
-  inputLog = [];
-  pending.length = 0;
-  resetCombatUiState();
-  held.length = 0;
-  pointer = null;
-  pad = null;
-  hurtAt = -99999;
-  healAt = -99999;
-  lastHp = -1;
-  mapOpen = false;
-  invOpen = false;
-  addPopup('결투 시작!', `${card.name}의 고스트`, TH.goldHi, 1400);
-}
-
-function endDuel(won: boolean, reason: string): void {
-  if (duelCtx === null || duelCtx.result !== null) return;
-  const { rec, delta } = applyResult(profile.duel, duelCtx.card.rating, won);
-  profile = { ...profile, duel: rec };
-  saveProfile(profile);
-  duelCtx.result = { won, delta, reason };
-  toast(won ? `승리! 결투 점수 ${delta >= 0 ? '+' : ''}${delta}` : `패배 · 결투 점수 ${delta}`, won ? 'gold' : 'err');
-  // 바뀐 점수로 카드를 다시 올린다
-  void publishCard(true);
-}
-
-function checkDuelEnd(): void {
-  if (duelCtx === null || duelCtx.result !== null) return;
-  if (state.phase === 'dead') endDuel(false, '쓰러졌다');
-  else if (state.phase === 'explore' && state.monsters.every((m) => !m.alive)) endDuel(true, '고스트를 쓰러뜨렸다');
-}
-
-/** 결과 화면에서 누르면 로비(결투장)로 */
-function finishDuel(): void {
-  if (duelCtx === null) return;
-  state = duelCtx.lobby;
-  duelCtx = null;
-  resetCombatUiState();
-  pending.length = 0;
-  held.length = 0;
-  pointer = null;
-  pad = null;
-  lastHp = -1;
-  lobbyTab = 'social';
-  socialUi = { ...socialUi, view: 'duel' };
-  tabChangedAt = performance.now();
-  saveLobby();
-}
-
 /** 로비 훈련장(허수아비) 시작: 피해 0 · 실시간 딜 체크 · 4종 패턴 & 그로기 연습 */
 /** 모험가 없이 들어가는 첫 훈련장 (온보딩): 검을 든 견습 모험가 */
 const TRAINEE: AdvHero = { slot: 0, name: '견습 모험가', portrait: 0, base: { agi: 10, det: 8, dex: 10, str: 12, int: 8, vit: 12, wil: 8 }, skills: ['advStrike', 'advFirstAid'], spells: [] };
@@ -7244,7 +7070,7 @@ const TRAINEE_LOADOUT: Partial<Record<EquipSlot, Item>> = {
 
 function startTraining(onboarding = false): void {
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
-  if (!isLobby() || duelCtx !== null || trainingCtx !== null) return;
+  if (!isLobby() || trainingCtx !== null) return;
   if (!onboarding && needAdventurer()) return;
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
@@ -7306,7 +7132,7 @@ function finishTraining(startLobbyGuide = false): void {
   }
 }
 
-/** 후퇴 (훈련장에서는 즉시 로비로 · 결투에서는 두 번 눌러 항복) */
+/** 후퇴 (훈련장에서는 즉시 로비로) */
 function retreatOrForfeit(): void {
   if (trainingCtx !== null) {
     const ob = trainingCtx.onboarding === true;
@@ -7314,46 +7140,7 @@ function retreatOrForfeit(): void {
     if (ob) toast('로비로 이동했습니다 · 가이드를 따라 출정 준비를 해보세요!', 'info');
     return;
   }
-  if (duelCtx === null) {
-    pending.push({ kind: 'retreat' });
-    return;
-  }
-  const now = performance.now();
-  if (now - forfeitArmedAt < 2200) {
-    endDuel(false, '항복했다');
-    return;
-  }
-  forfeitArmedAt = now;
-  toast('한 번 더 누르면 항복한다 (점수가 내려간다)', 'err');
-}
-
-/** 결투 중: 왼쪽 위 상대 정보, 끝나면 가운데 결과 */
-function drawDuelHud(now: number): void {
-  const d = duelCtx;
-  if (d === null) return;
-  const L = combatLayout(cssW, cssH);
-  const s = L.s;
-  if (d.result === null) {
-    const r = { x: 12 * s, y: L.topBar.y, w: Math.max(120, L.topBar.x - 24 * s), h: 30 * L.s };
-    panel(ctx, r, { corners: false, accent: TH.arcane });
-    txt(ctx, `결투장 · 상대 ${d.card.rating}점`, r.x + r.w / 2, r.y + r.h / 2 + 1, 12 * s, TH.arcane, { align: 'center', bold: true, baseline: 'middle' });
-    return;
-  }
-  const won = d.result.won;
-  ctx.fillStyle = won ? 'rgba(20,14,0,0.55)' : 'rgba(30,4,2,0.6)';
-  ctx.fillRect(0, 0, cssW, cssH);
-  const w = Math.min(460, cssW - 40);
-  const h = 250;
-  const r = { x: (cssW - w) / 2, y: (cssH - h) / 2, w, h };
-  panel(ctx, r, { tone: 'raised', accent: won ? TH.gold : '#d0402a', glow: true });
-  const pulse = 1 + 0.03 * Math.sin(now / 160);
-  txt(ctx, won ? '승리' : '패배', cssW / 2, r.y + 18, 34 * pulse, won ? TH.goldHi : '#ff8a72', { align: 'center', bold: true, title: true, shadow: true });
-  txt(ctx, `${d.card.name}의 고스트 · ${d.result.reason}`, cssW / 2, r.y + 70, 13, TH.textSub, { align: 'center' });
-  divider(ctx, r.x + 30, r.y + 96, r.w - 60, won ? TH.gold : '#d0402a');
-  const delta = d.result.delta;
-  txt(ctx, `결투 점수 ${profile.duel.rating}  (${delta >= 0 ? '+' : ''}${delta})`, cssW / 2, r.y + 110, 20, won ? TH.goldHi : TH.text, { align: 'center', bold: true });
-  txt(ctx, `전적 ${profile.duel.wins}승 ${profile.duel.losses}패 · 아이템은 그대로`, cssW / 2, r.y + 142, 13, TH.textDim, { align: 'center' });
-  button(ctx, { x: cssW / 2 - 110, y: r.y + r.h - 64, w: 220, h: 44 }, '결투장으로 돌아가기', { kind: 'primary', title: true });
+  pending.push({ kind: 'retreat' });
 }
 
 // ---- 파티 플레이 (임시: 아래 partyplay 연결 전) ----------------------------------
@@ -7979,7 +7766,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   const p = social.party;
   if (p === null || account === null || link === null) return;
   const no = (why: string): void => link?.send(p.leader, { t: 'nojoin', run, why } satisfies GuestMsg);
-  if (!isLobby() || duelCtx !== null || guest !== null) return no('다른 걸 하는 중이다');
+  if (!isLobby() || guest !== null) return no('다른 걸 하는 중이다');
   if (p.ready[account.uid] !== true) return no('준비하지 않았다');
   if (maintenanceOn()) return no('점검 중이다');
   if (isAsking()) return no('다른 창을 보고 있다');
@@ -8258,7 +8045,7 @@ window.addEventListener('pagehide', () => {
 // 판 도중에 창을 닫으려 하면 브라우저가 한 번 더 묻는다 (혼자: 사망과 같음 / 방장: 미궁이 닫힘 · 훈련장·결투장 제외)
 window.addEventListener('beforeunload', (e) => {
   if (accountStale) return; // 이미 저장하지 않는 화면: 다시 불러오기를 막지 않는다
-  const inRun = !isLobby() && !finalized && duelCtx === null && trainingCtx === null;
+  const inRun = !isLobby() && !finalized && trainingCtx === null;
   if (inRun || (host !== null && matesStillIn() > 0)) {
     e.preventDefault();
     e.returnValue = '';

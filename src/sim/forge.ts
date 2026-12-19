@@ -190,10 +190,9 @@ export interface EnhanceStepCost {
   baseChancePct: number;
 }
 
-export function enhanceSuccessChance(nextLevel: number, anvilLevel: number): number {
-  if (nextLevel <= 2) return 100;
-  const lv = Math.max(0, Math.min(5, Math.floor(anvilLevel)));
-  return Math.min(95, 55 + lv * 7);
+/** 정련은 확률 없이 늘 성공한다 (v1.4). 대신 재료가 많이 든다 */
+export function enhanceSuccessChance(_nextLevel: number, _anvilLevel: number): number {
+  return 100;
 }
 
 export function enhanceStepCost(slot: string, material: string | null, currentLevel: number): EnhanceStepCost | null {
@@ -220,12 +219,12 @@ export function enhanceStepCost(slot: string, material: string | null, currentLe
             ? 'orcFang'
             : 'wraithEssence';
   if (currentLevel === 0) {
-    return { nextLevel: 1, gold: 150, mats: { [baseMat]: 2 }, baseChancePct: 100 };
+    return { nextLevel: 1, gold: 150, mats: { [baseMat]: 4 }, baseChancePct: 100 };
   }
   if (currentLevel === 1) {
-    return { nextLevel: 2, gold: 350, mats: { [baseMat]: 4, [monMat]: 1 }, baseChancePct: 100 };
+    return { nextLevel: 2, gold: 350, mats: { [baseMat]: 8, [monMat]: 2 }, baseChancePct: 100 };
   }
-  return { nextLevel: 3, gold: 700, mats: { [baseMat]: 6, [monMat]: 2 }, baseChancePct: 55 };
+  return { nextLevel: 3, gold: 700, mats: { [baseMat]: 12, [monMat]: 4 }, baseChancePct: 100 };
 }
 
 // ---- 보스·몬스터 테마 전용 대장간 제작 11종 (해골 왕·살덩이 골렘·백작 블라드·지옥군주 말로크) --------

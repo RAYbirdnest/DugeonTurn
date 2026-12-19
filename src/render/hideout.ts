@@ -2,7 +2,7 @@
 import { effectiveFacilityMax, GUEST_ENHANCE_MAX, GUEST_FACILITY_MAX } from '../guestPolicy';
 import { BASIC_FACILITY_IDS, COMBAT_FACILITY_IDS, FACILITIES, FACILITY_MAX, herbStored, trainingPct, UTILITY_FACILITY_IDS, type FacilityId, type HideoutState } from '../hideout';
 import { TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel, TRAIN_MAX_LEVEL } from '../sim/camp';
-import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, enhanceSuccessChance, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, INFUSION_IDS, INFUSIONS, infusionOf, type ForgeCraftRecipe, type InfusionId } from '../sim/forge';
+import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, INFUSION_IDS, INFUSIONS, infusionOf, type ForgeCraftRecipe, type InfusionId } from '../sim/forge';
 import { canCraftVoidPouch, VOID_POUCH_RECIPES, voidPouchOf, type VoidPouchId, type VoidPouchRecipe } from '../sim/voidPouch';
 import { EQUIP_SLOTS } from '../sim/inventory';
 import { isWeaponId, WEAPONS } from '../sim/data';
@@ -601,7 +601,6 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   const step = enhanceStepCost(base.slot, base.material, curEnh);
   const signedIn = info.signedIn !== false;
   const guestEnhLock = !signedIn && step !== null && step.nextLevel > GUEST_ENHANCE_MAX;
-  const chance = step !== null ? enhanceSuccessChance(step.nextLevel, anvilLv) : 100;
 
   txt(
     ctx,
@@ -618,8 +617,8 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
     txt(ctx, fit(ctx, `최고 정련 달성! 현재 효과: ${enhanceEffectText(fcat, curEnh)}`, rMaxW, 11.5 * s, true, false, 14), F.refineBox.x + rPad, ry, 11.5 * s, '#72f0a8', { bold: true, maxPx: 14 });
     button(ctx, F.refineBtn, '정련 완료 (+3)', { s, kind: 'ok', disabled: true, size: 11.5 });
   } else {
-    const effLine = `${enhanceEffectText(fcat, curEnh)} → ${enhanceEffectText(fcat, step.nextLevel)} · 성공률 ${chance}%${chance < 100 ? ' (실패 시 파괴 없음)' : ''}`;
-    txt(ctx, fit(ctx, effLine, rMaxW, (UI.compact ? 10.5 : 11.5) * s, true, false, 13.5), F.refineBox.x + rPad, ry, (UI.compact ? 10.5 : 11.5) * s, chance < 100 ? '#ffd88a' : T.text, { bold: true, maxPx: 13.5 });
+    const effLine = `${enhanceEffectText(fcat, curEnh)} → ${enhanceEffectText(fcat, step.nextLevel)}`;
+    txt(ctx, fit(ctx, effLine, rMaxW, (UI.compact ? 10.5 : 11.5) * s, true, false, 13.5), F.refineBox.x + rPad, ry, (UI.compact ? 10.5 : 11.5) * s, T.text, { bold: true, maxPx: 13.5 });
     ry += fontPx((UI.compact ? 10.5 : 11.5) * s, 13.5) + 4 * s;
 
     const costParts: { t: string; ok: boolean }[] = [{ t: `${step.gold}G`, ok: info.gold >= step.gold }];

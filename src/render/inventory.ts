@@ -248,12 +248,13 @@ function compactLayout(w: number, h: number, top: number, view: 'bag' | 'equip',
   const s = Math.max(1, Math.min(1.25, cell / 46));
   const showBag = view === 'bag';
   const bag = showBag ? { x: rx, y: gridY, w: cell * bc, h: cell * br } : OFF;
-  const pocket = !showBag ? OFF : below ? { x: rx, y: gridY + cell * br + 26, w: cell * POCKET_COLS, h: cell * POCKET_ROWS } : { x: rx + cell * bc + gap, y: gridY, w: cell * POCKET_COLS, h: cell * POCKET_ROWS };
+  // v1.4: 안전 주머니는 없어졌다 (공허 주머니가 대신한다). 그 자리는 요약 칸이 쓴다
+  const pocket = OFF;
   const summary = !showBag
     ? null
     : below
-      ? { x: pocket.x + pocket.w + 14, y: pocket.y - 18, w: rw - pocket.w - 14, h: pocket.h + 18 }
-      : { x: pocket.x, y: pocket.y + pocket.h + 10, w: pocket.w, h: availH - pocket.h - 10 };
+      ? { x: rx, y: gridY + cell * br + 8, w: rw, h: Math.max(cell * POCKET_ROWS, availH - cell * br - 8) }
+      : { x: rx + cell * bc + gap, y: gridY, w: cell * POCKET_COLS, h: availH };
   // 장비: 3열 × 4줄 + 오른쪽 능력치
   const equip = {} as Record<EquipSlot, Rect>;
   const statsW = Math.max(150, Math.round(rw * 0.28));
@@ -338,7 +339,7 @@ export function invLayout(w: number, h: number, top = 0, view: 'bag' | 'equip' =
   const detailTop = h - pad - 150 * s;
   const cell = Math.min(46 * s, (stageR - pad - midX - pad * 1.5 - 220 * s) / bc, (detailTop - (cy + 22 * s) - 34 * s - 8 * s) / (br + POCKET_ROWS));
   const bag = { x: midX, y: cy + 22 * s, w: cell * bc, h: cell * br };
-  const pocket = { x: midX, y: bag.y + bag.h + 34 * s, w: cell * POCKET_COLS, h: cell * POCKET_ROWS };
+  const pocket = OFF;
   const rightX = bag.x + bag.w + pad * 1.5;
   const rightW = Math.max(220 * s, stageR - pad - rightX);
   const detail = { x: midX, y: h - pad - 148 * s, w: stageR - pad - midX, h: 148 * s };
@@ -862,8 +863,8 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
     const sel = ui.sel !== null && ui.sel.where === 'bag' && ui.sel.itemId === e.item.id;
     drawItemTile(ctx, entryRect(L.bag, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1, e.rot);
   }
-  // 안전 주머니 (보랏빛 테두리: 죽어도 남는 칸)
-  gridLabel(
+  // 안전 주머니는 v1.4에 없어졌다 (예전 저장본 내용물은 창고로)
+  if (L.pocket.w > 0) gridLabel(
     ctx,
     L.pocket.x,
     L.pocket.y - (L.compact ? 20 : 24 * s),
@@ -872,7 +873,7 @@ export function drawInventory(ctx: CanvasRenderingContext2D, w: number, h: numbe
     L.compact ? 1 : s,
     T.arcane,
   );
-  drawGrid(ctx, L.pocket, POCKET_COLS, POCKET_ROWS, L.cell, 'rgba(185,160,255,0.65)');
+  if (L.pocket.w > 0) drawGrid(ctx, L.pocket, POCKET_COLS, POCKET_ROWS, L.cell, 'rgba(185,160,255,0.65)');
   for (const e of state.pocket) {
     const sel = ui.sel !== null && ui.sel.where === 'pocket' && ui.sel.itemId === e.item.id;
     drawItemTile(ctx, entryRect(L.pocket, L.cell, e), e.item, sel, s, now, e.item.id === dragId ? 0.3 : 1, e.rot);

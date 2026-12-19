@@ -486,7 +486,6 @@ export interface HomeInfo {
   stashCount: number;
   runs: number;
   escapes: number;
-  duelRating: number;
   signedIn: boolean;
   onlineFriends: number;
   badges: Partial<Record<LobbyTab | 'party', number>>;
@@ -773,7 +772,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
     left: [
       {
         key: 'class',
-        title: info.charName !== undefined ? ((info.badges.class ?? 0) > 0 ? '스탯 분배 · 퍽 · 스킬' : '모험가 · 퍽 · 스킬') : '직업·퍽·스킬',
+        title: '모험가',
         sub: !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
           ? `${info.charName ?? cls.name} Lv ${info.level.level} (게스트 상한)`
           : `${info.charName ?? cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
@@ -792,7 +791,7 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
     right: [
       { key: 'merchant', title: '상인', sub: info.questsReady > 0 ? `의뢰 완료 ${info.questsReady}건` : info.workshopActive === true && info.workshopNote !== undefined ? `◆ ${info.workshopNote}` : '구매·의뢰 · 공방 서비스', icon: 'coin' },
       { key: 'trade', title: '거래', sub: info.signedIn ? '경매장 · 1:1 거래' : '로그인 필요', icon: 'scale' },
-      { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명 · 결투 ${info.duelRating}점` : '로그인 필요', icon: 'bubble' },
+      { key: 'social', title: '소셜·파티', sub: p !== null ? `파티 ${p.members.length}/${PARTY_MAX}명 · 준비 ${p.members.filter((m) => m.ready || m.leader).length}` : info.signedIn ? `접속 친구 ${info.onlineFriends}명` : '로그인 필요', icon: 'bubble' },
     ],
   };
 }
@@ -990,7 +989,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   const s2H = fontPx(11.5 * s, statMax) + 5 * s;
   if (y + s2H <= limitY) {
-    txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판 · 결투 ${info.duelRating}점`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, T.textSub, { align: 'center', bold: true, maxPx: statMax });
+    txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, T.textSub, { align: 'center', bold: true, maxPx: statMax });
     y += s2H;
   }
   if (info.workshopActive === true && info.workshopNote !== undefined && y + s2H <= limitY) {
@@ -1644,7 +1643,7 @@ export function drawClassTab(ctx: CanvasRenderingContext2D, w: number, h: number
       if (ly + lh <= by + bh + 2) txt(ctx, fit(ctx, `· ${ln}`, bwd - 20 * s, 11.5 * s, true, false, lineMax), bx + 10 * s, ly, 11.5 * s, T.text, { bold: true, maxPx: lineMax });
     });
   }
-  const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 안전 주머니 ${info.pocket.length}개 · 탈출 ${info.escapes}/${info.runs}판`;
+  const summary = `창고 ${info.stash.length}개 · 가치 ${valueOf(info.stash)} · 탈출 ${info.escapes}/${info.runs}판`;
   if (!UI.compact) txt(ctx, summary, C.detail.x + C.detail.w - 12 * s, C.detail.y + C.detail.h + 2 * s, 10.5 * s, T.textFaint, { align: 'right' });
 }
 
@@ -2936,7 +2935,7 @@ type GalleryEntry = { kind: 'merchant'; id: MerchantTabId } | { kind: 'companion
 
 const GALLERY: readonly { title: string; entries: readonly GalleryEntry[] }[] = [
   { title: '상인 · 장인', entries: MERCHANT_TAB_IDS.map((id) => ({ kind: 'merchant' as const, id })) },
-  { title: '동료들 · 옛 직업 다섯 (서적 · 스탯 · 파견 · 훈련)', entries: COMPANION_IDS.map((id) => ({ kind: 'companion' as const, id })) },
+  { title: '조력자 (서적 · 스탯 · 파견 · 훈련)', entries: COMPANION_IDS.map((id) => ({ kind: 'companion' as const, id })) },
 ];
 
 function galleryLayout(w: number, h: number): { s: number; heads: { title: string; r: Rect }[]; cards: { e: GalleryEntry; r: Rect }[] } {

@@ -222,7 +222,10 @@ function migrate(raw: unknown): Profile | null {
     return p;
   }
   p.stash = cleanList(raw.stash);
-  p.pocket = cleanList(raw.pocket);
+  // v1.4: 안전 주머니가 없어졌다. 남아 있던 것은 창고로 옮긴다
+  p.pocket = [];
+  const oldPocket = cleanList(raw.pocket);
+  if (oldPocket.length > 0) p.stash = [...p.stash, ...oldPocket];
   if (isObj(raw.loadouts)) {
     for (const cls of CLASS_IDS) {
       const lo = raw.loadouts[cls];

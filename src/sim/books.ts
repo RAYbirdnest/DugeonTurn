@@ -113,7 +113,7 @@ export function bookTitle(kind: BookKind, id: string): string {
 /** 서적 아이템이 가리키는 퍽·스킬 (서적이 아니거나 모르는 대상이면 null) */
 /** 상세 창: 무엇이 열리는지 */
 export function bookLines(item: Pick<Item, 'baseId' | 'book'>, value: number): string[] | null {
-  if (item.baseId === SEALED_BOOK) return [`봉인된 서적 · ${value}골드`, '무엇이 열리는지 알 수 없다 (등급이 높을수록 높은 레벨의 퍽·스킬)', '상인 탭 「동료들」의 해독가에게 맡기면 내용이 드러난다 · 같은 등급 2권을 합쳐 등급을 올릴 수도 있다'];
+  if (item.baseId === SEALED_BOOK) return [`봉인된 서적 · ${value}골드`, '무엇이 열리는지 알 수 없다 (등급이 높을수록 높은 레벨의 퍽·스킬)', '상인 탭 「조력자」 해독가에게 맡기면 내용이 드러난다 · 같은 등급 2권을 합쳐 등급을 올릴 수도 있다'];
   const b = bookOf(item);
   if (b === null) return null;
   if (b.kind === 'perk') {

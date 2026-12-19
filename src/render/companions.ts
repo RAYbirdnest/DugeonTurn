@@ -1,6 +1,6 @@
-// 「동료들」 (v1.1, v1.1.1부터 상인 탭): 직업이 사라진 뒤 옛 직업 다섯이 모험가를 돕는다.
+// 「조력자」 (v1.1, v1.1.1부터 상인 탭): 서적 해독 · 서적 교환 · 스탯 재분배 · 대리 던전 · 훈련장을 맡는 NPC 다섯.
 // 마법사 해독가(봉인된 서적 해독·합치기) · 도적 교환상(서적 3권 → 새 서적) · 전사 교관(스탯 재분배)
-// · 레인저 정찰대장(대리 던전 파견) · 바바리안 투기장지기(훈련장·결투장 안내).
+// · 레인저 정찰대장(대리 던전 파견) · 바바리안 투기장지기(훈련장 안내).
 // 퍽·스킬을 직접 팔지는 않는다 (던전 서적으로만 연다).
 import type { ClassId, Difficulty } from '../sim/data';
 import type { BookRarity } from '../sim/books';
@@ -17,7 +17,7 @@ export const COMPANIONS: Record<CompanionId, { name: string; title: string; line
   rogue: { name: '렌', title: '서적 교환상', line: '이미 아는 책은 짐일 뿐이야. 같은 종류 세 권을 주면 아직 모르는 걸로 바꿔 주지.', cls: 'rogue' },
   warrior: { name: '브란', title: '교관', line: '몸은 다시 단련할 수 있다. 골드를 내면 나눈 스탯을 처음부터 다시 나누게 해 주마.', cls: 'warrior' },
   ranger: { name: '시엔', title: '정찰대장', line: '네가 가기 어려우면 모험가를 대신 보내라. 등급이 높을수록 좋은 걸 가져오고 덜 죽는다.', cls: 'ranger' },
-  barbarian: { name: '고룸', title: '투기장지기', line: '주먹이 근질거리면 허수아비부터 패라. 자신 있으면 결투장에서 다른 놈의 고스트와 붙어 봐.', cls: 'barbarian' },
+  barbarian: { name: '고룸', title: '투기장지기', line: '주먹이 근질거리면 허수아비부터 패라. 맞아 보면서 막는 법을 익히는 거다.', cls: 'barbarian' },
 };
 
 export interface DispatchSlotView {
@@ -60,7 +60,6 @@ export type CompanionHit =
   | { kind: 'dispatch'; diff: Difficulty }
   | { kind: 'claim'; slot: number }
   | { kind: 'training' }
-  | { kind: 'duel' }
   | null;
 
 interface Row {
@@ -157,7 +156,6 @@ function rowsFor(info: CompanionsInfo): Row[] {
     case 'barbarian':
       return [
         { label: '훈련장', sub: '허수아비와 연습한다 · 아이템·골드·기록은 바뀌지 않는다', btn: '들어가기', enabled: true, hit: { kind: 'training' } },
-        { label: '결투장', sub: '다른 모험가가 올린 고스트와 겨룬다 (소셜 탭)', btn: '결투장으로', enabled: true, hit: { kind: 'duel' } },
       ];
   }
 }
