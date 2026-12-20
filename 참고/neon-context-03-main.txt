@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 036739a (v1.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8203줄
+# neon-context-03-main.txt · 코드 기준 커밋 7a238f0 (v1.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8231줄
 
 
-===== FILE: src/main.ts (8203줄) =====
+===== FILE: src/main.ts (8231줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -99,12 +99,12 @@ import { affinityLevel, brokerValuableBonusPct, currentQuest, fetchHave, levelPe
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawFxSprites, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
+import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
 import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, gradeRangerComplete, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
 import { isMeleeAttackAction, meleeAttackDown, meleeAttackUp, resolveMeleeAttackAction, syncMeleeAttackState, type MeleeAttackState } from './render/meleeAttack';
-import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, gradeMeleeComplete, isMeleePatternDefense, meleeDefenseArena, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeActionResult, type MeleeDefenseState } from './render/meleeDefense';
+import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, gradeMeleeComplete, isMeleePatternDefense, meleeDefenseArena, meleeLastHitPoint, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeActionResult, type MeleeDefenseState } from './render/meleeDefense';
 import { createTrainingStats, drawClassTutorial, drawLobbyTutorial, drawTrainingHud, hitClassTutorial, hitLobbyTutorial, hitTrainingHud, LOBBY_TUTORIAL_STEPS, TUTORIAL_STEPS, type ClassTutorialState, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
 import { preloadMonsterImages } from './render/monsterImages';
@@ -2461,6 +2461,13 @@ function applyMeleeDefenseResult(res: MeleeActionResult, c: Check): void {
     spawnSlashCutFx(cf.lx1, cf.ly1, cf.lx2, cf.ly2, cf.sx1, cf.sy1, cf.sx2, cf.sy2, cf.ix, cf.iy, cf.precise);
     triggerScreenShake(cf.precise ? 6 : 4, 130);
   }
+  // v1.8 이펙트: 전사 막기 → 방패, 도적 도약 → 그림자 도약, 바바리안 베기 → 작은 불똥
+  const hp = meleeLastHitPoint(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()));
+  if (hp !== null) {
+    if (meleeDefense.classId === 'warrior') spawnFx(hasFx('fx_shield_raise') ? 'fx_shield_raise' : 'fx_block', hp.x, hp.y, hp.size, { durMs: 420 });
+    else if (meleeDefense.classId === 'rogue') spawnFx('fx_shadow_leap', hp.x, hp.y, hp.size, { durMs: 420 });
+    else spawnFx('fx_hit_phys', hp.x, hp.y, hp.size * 0.6, { durMs: 300 });
+  }
   if (res.fx !== undefined) {
     slashStart(res.fx.x1, res.fx.y1, 'melee');
     slashMove(res.fx.x2, res.fx.y2);
@@ -4762,8 +4769,13 @@ canvas.addEventListener('pointerdown', (e) => {
           for (const ev of state.events) handleEvent(ev);
           state.events.length = 0;
         } else if (th === 'reset') {
-          trainingCtx.stats = { ...createTrainingStats(performance.now()), passive: state.trainingPassive === true };
+          trainingCtx.stats = { ...createTrainingStats(performance.now()), passive: state.trainingPassive === true, nightmare: state.difficulty === 'nightmare' };
           toast('딜 미터기를 초기화했다', 'info');
+        } else if (th === 'difficulty') {
+          const nm = state.difficulty !== 'nightmare';
+          state.difficulty = nm ? 'nightmare' : 'normal';
+          trainingCtx.stats.nightmare = nm;
+          toast(nm ? '하이롤러 패턴: 나이트메어 패턴과 변형(기억·급습·가짜 표적 등)으로 연습한다' : '일반 패턴으로 연습한다', nm ? 'gold' : 'info');
         } else if (th === 'guide') {
           if (classTutorial !== null) closeClassTutorial();
           else openClassTutorial(state.hero.classId, true);
@@ -4808,6 +4820,7 @@ canvas.addEventListener('pointerdown', (e) => {
         slashStart(cssW / 2, cssH - 28, 'ranger');
         slashMove(res.tx, res.ty);
         slashEnd();
+        if (res.hit) spawnFx(hasFx('fx_target_lock') ? 'fx_target_lock' : 'fx_hit_phys', res.tx, res.ty, 70 * combatLayout(cssW, cssH).s, { durMs: 380 });
         if (res.hit) {
           if (res.allDone) {
             const g = gradeRangerComplete(rangerIntercept, ac, simNowMs());
@@ -5438,11 +5451,12 @@ function spawnCombatVfx(st: GameState, fx: CombatFx, withPopup: boolean): void {
 
 /** v1.7 이펙트 스프라이트: 사건마다 알맞은 그림을 띄운다 (그림이 없으면 아무것도 안 함) */
 const DOT_LABELS: ReadonlySet<string> = new Set(Object.values(DEBUFF_LABEL));
-const TRAIL_FX: Record<ClassId, FxName> = {
-  warrior: 'fx_trail_sword',
-  barbarian: 'fx_trail_axe',
+/** 무기별 타격 이펙트 (v1.8: 검은 깔끔한 검기, 도끼는 두개골 부수기, 활은 옆에서 날아오는 꼬리 대신 꽂히는 이펙트) */
+const TRAIL_FX: Record<ClassId, FxName | null> = {
+  warrior: 'fx_sword_qi',
+  barbarian: 'fx_skull_crush',
   rogue: 'fx_trail_dagger',
-  ranger: 'fx_trail_arrow',
+  ranger: 'fx_arrow_pierce',
   mage: 'fx_trail_magic',
 };
 const SPELL_FX: Record<string, FxName> = { fireball: 'fx_fire', meteor: 'fx_explode', frost: 'fx_ice', lightning: 'fx_bolt', arcane: 'fx_hit_magic' };
@@ -5462,15 +5476,29 @@ function spawnSpriteFxFor(ev: GameEvent): void {
     const jit = (Math.random() - 0.5) * egSize * 0.18;
     if (fx.target === 'enemy' && (fx.kind === 'hit' || fx.kind === 'crit' || fx.kind === 'blocked')) {
       const dot = DOT_LABELS.has(fx.label);
+      const cls = state.hero.classId;
+      if (fx.finisher === 'rogueStab') {
+        // 단검 그로기: 약점을 찌른 그 자리에 작게
+        const pos = lastRogueHitPos ?? { x: ex, y: ey };
+        spawnFx(hasFx('fx_stab_point') ? 'fx_stab_point' : 'fx_hit_phys', pos.x, pos.y, egSize * 0.42, { durMs: 300, rot: Math.random() * Math.PI * 2 });
+        return;
+      }
       if (fx.kind === 'blocked') spawnFx('fx_block', ex, ey, egSize * 0.9);
-      else {
-        spawnFx(fx.magic === true ? 'fx_hit_magic' : 'fx_hit_phys', ex + jit, ey + jit, egSize * (dot ? 0.45 : 0.85), { rot: Math.random() * Math.PI * 2 });
-        if (fx.kind === 'crit' || fx.finisher !== undefined) spawnFx('fx_crit', ex, ey, egSize * 1.25, { durMs: 500 });
+      else if (cls === 'warrior' || cls === 'barbarian') {
+        // 검·도끼: 둥근 폭발 불꽃은 빼고 작은 불똥만 (검기·두개골 이펙트가 주인공)
+        if (dot) spawnFx('fx_hit_phys', ex + jit, ey + jit, egSize * 0.4);
+        if (fx.kind === 'crit' || fx.finisher !== undefined) spawnFx('fx_crit', ex, ey, egSize * 0.95, { durMs: 420 });
+      } else {
+        spawnFx(fx.magic === true ? 'fx_hit_magic' : 'fx_hit_phys', ex + jit, ey + jit, egSize * (dot ? 0.45 : 0.75), { rot: Math.random() * Math.PI * 2 });
+        if (fx.kind === 'crit' || fx.finisher !== undefined) spawnFx('fx_crit', ex, ey, egSize * 1.1, { durMs: 480 });
       }
       if (!dot && ev.type === 'heroHit' && fx.spellVfx === undefined) {
-        const tr = TRAIL_FX[state.hero.classId];
-        const ranged = tr === 'fx_trail_arrow' || tr === 'fx_trail_magic';
-        spawnFx(tr, ranged ? ex - egSize * 0.35 : ex, ey, egSize * (ranged ? 1.1 : 1.25), { durMs: 320, flip: !ranged && Math.random() < 0.5 });
+        const tr = TRAIL_FX[cls];
+        if (tr === 'fx_trail_magic') spawnFx(tr, ex - egSize * 0.35, ey, egSize * 1.1, { durMs: 320 });
+        else if (tr === 'fx_arrow_pierce') spawnFx(tr, ex + jit, ey + jit, egSize * 0.8, { durMs: 360 });
+        else if (tr === 'fx_skull_crush') spawnFx(tr, ex, ey - egSize * 0.15, egSize * 1.05, { durMs: 480 });
+        else if (tr === 'fx_sword_qi') spawnFx(tr, ex, ey, egSize * 1.2, { durMs: 300, flip: Math.random() < 0.5, rot: (Math.random() - 0.5) * 0.5 });
+        else if (tr !== null) spawnFx(tr, ex, ey, egSize * 1.1, { durMs: 300, flip: Math.random() < 0.5 });
       }
     }
     if (fx.spellVfx !== undefined) {
