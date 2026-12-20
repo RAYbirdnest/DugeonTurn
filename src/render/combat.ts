@@ -1445,13 +1445,79 @@ function drawMeleeResourceBar(ctx: CanvasRenderingContext2D, r: Rect, h: Hero, s
   return true;
 }
 
+/** 지속 피해 글자 → 디버프 종류 (피해 숫자 색·아이콘용) */
+const DOT_KIND_BY_LABEL: ReadonlyMap<string, DebuffKind> = new Map((Object.keys(DEBUFF_LABEL) as DebuffKind[]).map((k) => [DEBUFF_LABEL[k], k]));
+
+/** v1.9 디버프 아이콘 (코드로 그린다): 출혈 핏방울 · 독 거품 · 화상 불꽃 · 둔화 눈송이 · 약화 아래 화살 · 고통 번개 */
+export function drawDebuffIcon(ctx: CanvasRenderingContext2D, kind: DebuffKind, cx: number, cy: number, size: number, color: string): void {
+  const r = size / 2;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.2, size * 0.13);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (kind === 'bleed') {
+    // 핏방울
+    ctx.moveTo(cx, cy - r);
+    ctx.bezierCurveTo(cx + r * 0.9, cy - r * 0.05, cx + r * 0.75, cy + r, cx, cy + r);
+    ctx.bezierCurveTo(cx - r * 0.75, cy + r, cx - r * 0.9, cy - r * 0.05, cx, cy - r);
+    ctx.fill();
+  } else if (kind === 'poison') {
+    // 독 거품 셋
+    ctx.arc(cx - r * 0.35, cy + r * 0.3, r * 0.5, 0, Math.PI * 2);
+    ctx.moveTo(cx + r * 0.75, cy + r * 0.15);
+    ctx.arc(cx + r * 0.4, cy + r * 0.15, r * 0.35, 0, Math.PI * 2);
+    ctx.moveTo(cx + r * 0.25, cy - r * 0.55);
+    ctx.arc(cx + r * 0.05, cy - r * 0.55, r * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'burn') {
+    // 불꽃
+    ctx.moveTo(cx, cy - r);
+    ctx.quadraticCurveTo(cx + r * 0.95, cy - r * 0.1, cx + r * 0.55, cy + r * 0.85);
+    ctx.quadraticCurveTo(cx, cy + r * 1.05, cx - r * 0.55, cy + r * 0.85);
+    ctx.quadraticCurveTo(cx - r * 0.85, cy + r * 0.1, cx - r * 0.2, cy - r * 0.35);
+    ctx.quadraticCurveTo(cx - r * 0.05, cy + r * 0.1, cx, cy - r);
+    ctx.fill();
+  } else if (kind === 'slow') {
+    // 눈송이
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.moveTo(cx - Math.cos(a) * r, cy - Math.sin(a) * r);
+      ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    }
+    ctx.stroke();
+  } else if (kind === 'weaken') {
+    // 아래로 꺾인 화살
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r * 0.7);
+    ctx.moveTo(cx - r * 0.6, cy + r * 0.15);
+    ctx.lineTo(cx, cy + r * 0.8);
+    ctx.lineTo(cx + r * 0.6, cy + r * 0.15);
+    ctx.stroke();
+  } else {
+    // 고통: 번개
+    ctx.moveTo(cx + r * 0.25, cy - r);
+    ctx.lineTo(cx - r * 0.45, cy + r * 0.1);
+    ctx.lineTo(cx + r * 0.05, cy + r * 0.1);
+    ctx.lineTo(cx - r * 0.25, cy + r);
+    ctx.lineTo(cx + r * 0.5, cy - r * 0.15);
+    ctx.lineTo(cx, cy - r * 0.15);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export function drawDebuffChips(ctx: CanvasRenderingContext2D, list: readonly Debuff[] | undefined, x0: number, y: number, s: number, now: number): void {
   let x = x0;
   for (const d of list ?? []) {
     if (d.ticks <= 0) continue;
     const label = `${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? `×${d.stacks}` : ''} ${Math.ceil((d.ticks * TICK_MS) / 1000)}`;
     ctx.font = `bold ${fontPx(10 * s)}px ${FONT}`;
-    const w = ctx.measureText(label).width + 12 * s;
+    const icon = 11 * s;
+    const w = ctx.measureText(label).width + 12 * s + icon + 3 * s;
     const hgt = 17 * s;
     ctx.save();
     ctx.globalAlpha = d.ticks < 20 ? 0.55 + 0.45 * Math.sin(now / 90) : 1;
@@ -1462,7 +1528,8 @@ export function drawDebuffChips(ctx: CanvasRenderingContext2D, list: readonly De
     ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.restore();
-    text(ctx, label, x + w / 2, y + 3 * s, 10 * s, DEBUFF_COLOR[d.kind], 'center', true);
+    drawDebuffIcon(ctx, d.kind, x + 6 * s + icon / 2, y + hgt / 2, icon, DEBUFF_COLOR[d.kind]);
+    text(ctx, label, x + 6 * s + icon + 3 * s + (w - 12 * s - icon - 3 * s) / 2, y + 3 * s, 10 * s, DEBUFF_COLOR[d.kind], 'center', true);
     x += w + 4 * s;
   }
 }
@@ -3319,7 +3386,18 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
         outlinedText(ctx, `+${f.amount}`, x, numY, 26 * s * pop, '#6fe08a');
         outlinedText(ctx, f.label, x, numY + 22 * s, 12 * s, '#bdf0a0');
       } else {
-        const color = big ? '#ffd24a' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
+        // v1.9: 출혈·독·화상 같은 지속 피해는 디버프 색 + 아이콘
+        const dotKind = DOT_KIND_BY_LABEL.get(f.label);
+        const color = dotKind !== undefined ? DEBUFF_COLOR[dotKind] : big ? '#ffd24a' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
+        if (dotKind !== undefined) {
+          const fs = 22 * s * pop;
+          outlinedText(ctx, `${f.amount}`, x + 9 * s, numY, fs, color);
+          ctx.font = `bold ${fontPx(fs)}px ${FONT}`;
+          const tw = ctx.measureText(`${f.amount}`).width;
+          drawDebuffIcon(ctx, dotKind, x + 9 * s - tw / 2 - 11 * s, numY, 15 * s, color);
+          ctx.restore();
+          continue;
+        }
         if (big && age < 260) {
           const bt = 1 - age / 260;
           const r = 24 * s * (0.6 + 0.7 * (1 - bt));
@@ -3346,8 +3424,11 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
       if (f.kind === 'heal') outlinedText(ctx, `${f.magic === true ? '방벽+' : '+'}${f.amount}`, x, y, 24 * s, f.magic === true ? '#72d8ff' : '#6fe08a');
       else if (f.kind === 'evade') outlinedText(ctx, f.label === '긴급 회피' || f.label === '선제 회피' ? `${f.label}!` : '회피!', x, y, 20 * s, '#7fd8ff');
       else {
-        outlinedText(ctx, `-${f.amount}`, x, y, 26 * s, '#ff6a6a');
-        outlinedText(ctx, f.label, x, y + 22 * s, 12 * s, '#ffc0c0');
+        const dk = DOT_KIND_BY_LABEL.get(f.label);
+        const col = dk !== undefined ? DEBUFF_COLOR[dk] : '#ff6a6a';
+        outlinedText(ctx, `-${f.amount}`, x, y, (dk !== undefined ? 22 : 26) * s, col);
+        if (dk !== undefined) drawDebuffIcon(ctx, dk, x - 30 * s, y, 14 * s, col);
+        else outlinedText(ctx, f.label, x, y + 22 * s, 12 * s, '#ffc0c0');
       }
     }
     ctx.restore();

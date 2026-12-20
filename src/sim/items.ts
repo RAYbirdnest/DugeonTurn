@@ -940,13 +940,14 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const luckPts = Math.floor((luckOf(state) * 50) / LUCK_MAX);
   // v0.67: 유물은 나이트메어 보스(1.5%) · 숨겨진 상자(1%) · 잠긴 방 금고(0.5%) · 암시장 상자에서만 드랍 (그 외 0%)
   const artifact = 0;
-  const unique = nm ? 22 + shift * 4 + Math.floor(luckPts * 0.14) : 0;
-  const legendary = nm ? 60 + shift * 10 + Math.floor(luckPts * 0.24) : 3 + shift + Math.floor(luckPts * 0.1);
+  // v1.9 밸런스: 고등급 드랍을 낮춘다 (예전 나이트메어 고유 22+4p · 전설 60+10p · 매우 희귀 155+14p / 일반 전설 3+p · 매우 희귀 80+10p · 희귀 195+12p)
+  const unique = nm ? 13 + shift * 3 + Math.floor(luckPts * 0.14) : 0;
+  const legendary = nm ? 38 + shift * 7 + Math.floor(luckPts * 0.24) : 1 + Math.floor(shift / 2) + Math.floor(luckPts * 0.1);
   const rare = nm
-    ? 155 + shift * 14 + (luckPts - Math.floor(luckPts * 0.14) - Math.floor(luckPts * 0.24))
-    : 80 + shift * 10 + (luckPts - Math.floor(luckPts * 0.1));
-  const uncommon = (nm ? 250 : 195) + (nm ? 0 : shift * 12);
-  const common = nm ? 270 : 330;
+    ? 115 + shift * 10 + (luckPts - Math.floor(luckPts * 0.14) - Math.floor(luckPts * 0.24))
+    : 52 + shift * 7 + (luckPts - Math.floor(luckPts * 0.1));
+  const uncommon = (nm ? 235 : 170) + (nm ? 0 : shift * 10);
+  const common = nm ? 290 : 340;
   let rarity: Rarity =
     r < artifact
       ? 'artifact'
@@ -1065,7 +1066,8 @@ export function makeArtifactItem(state: LootCtx, forcedId?: ArtifactId): Item {
 }
 
 /** 무작위 드랍 한 번에 서적이 나올 확률 (천분율, 난이도별) */
-const BOOK_DROP_PER_MILLE: Record<Difficulty, number> = { normal: 25, nightmare: 40 };
+// v1.9 밸런스: 서적이 너무 안 나와 루즈하던 것 → 약 2배 (예전 일반 25 · 나이트메어 40)
+const BOOK_DROP_PER_MILLE: Record<Difficulty, number> = { normal: 55, nightmare: 75 };
 
 /** 서적 아이템 하나 (가중치 뽑기) */
 /** v1.0 2-2: 던전 서적은 봉인된 채로 나온다 (등급만 보인다 · 내용은 해독가가 정한다). 뽑기 가중치·난수 소비는 예전과 같다 */

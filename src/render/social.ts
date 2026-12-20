@@ -109,6 +109,7 @@ function timeOf(ms: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** ms: 마지막 접속 시각 (Date.now 기준). now도 Date.now여야 한다 (performance.now를 넘기면 늘 「1분 전」이 되던 버그) */
 function agoOf(ms: number, now: number): string {
   if (ms <= 0) return '오프라인';
   const min = Math.floor((now - ms) / 60000);
@@ -295,7 +296,7 @@ function drawFriends(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: S
           : '요청 보냄 · 수락을 기다리는 중'
         : f.online
           ? '접속 중'
-          : `마지막 접속 ${agoOf(f.seenAt, info.now)}`;
+          : `마지막 접속 ${agoOf(f.seenAt, Date.now())}`;
     txt(ctx, right, r.x + r.w - 12, cy + 1, 12 * s, f.status === 'pending' ? T.goldHi : f.online ? T.ok : T.textFaint, { align: 'right', baseline: 'middle' });
     if (f.code !== '' && !UI.compact) txt(ctx, f.code, r.x + r.w * 0.45, cy + 1, 11 * s, T.textFaint, { baseline: 'middle' });
   });
