@@ -1105,16 +1105,21 @@ function afterMagicArtifactCast(state: GameState): void {
 
 interface MeleeAttackEval {
   mult: number;
-  grade: 'perfect' | 'good' | 'quick';
+  grade: 'perfect' | 'good' | 'quick' | 'whiff';
   bonusRes: boolean;
 }
 
-function evalMeleeAttack(meleeScore: number | undefined): MeleeAttackEval {
+/**
+ * v2.0 무기별 공격 조작: 단순 터치(점수 없음)는 90%.
+ * 검(방향 긋기) 완벽 125% · 도끼(힘 모으기) 완벽 140%, 너무 오래 쥐면 헛스윙 65% · 단검(급소 3곳 순서 연타) 완벽 120% + 확정 치명
+ */
+function evalMeleeAttack(meleeScore: number | undefined, cls: ClassId): MeleeAttackEval {
   if (typeof meleeScore !== 'number' || !Number.isFinite(meleeScore)) {
     return { mult: 90, grade: 'quick', bonusRes: false };
   }
   const sc = clamp(Math.floor(meleeScore), 0, 100);
-  if (sc >= 80) return { mult: 120, grade: 'perfect', bonusRes: true };
+  if (sc >= 80) return { mult: cls === 'barbarian' ? 140 : cls === 'warrior' ? 125 : 120, grade: 'perfect', bonusRes: true };
+  if (cls === 'barbarian' && sc < 30) return { mult: 65, grade: 'whiff', bonusRes: false };
   return { mult: 100, grade: 'good', bonusRes: false };
 }
 
@@ -1206,7 +1211,8 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
         !w.ranged &&
         sk.powerPct > 0;
       const rune = isMageMagic ? evalMageRune(h, runeScore) : null;
-      const melee = isMeleeAttackSkill ? evalMeleeAttack(meleeScore) : null;
+      const melee = isMeleeAttackSkill ? evalMeleeAttack(meleeScore, h.classId) : null;
+      if (melee?.grade === 'perfect' && h.classId === 'rogue') h.nextCrit = true;
       const runeShape = action === 'classSkill' ? 'triangle' : action === 'weaponSkill' ? 'zigzag' : 'circle';
       const castDebuff = sk.debuff?.kind;
       const castLabel =
@@ -1330,10 +1336,11 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       const basicDebuff = w.onHit?.debuff.kind;
       const dmgType = w.dmgType ?? 'phys';
       const isMeleeBasic = (h.classId === 'warrior' || h.classId === 'barbarian' || h.classId === 'rogue') && !w.ranged;
-      const melee = isMeleeBasic ? evalMeleeAttack(meleeScore) : null;
+      const melee = isMeleeBasic ? evalMeleeAttack(meleeScore, h.classId) : null;
+      if (melee?.grade === 'perfect' && h.classId === 'rogue') h.nextCrit = true;
       const meleeMult = melee !== null ? melee.mult : 100;
       const effBasicPct = pct(distMult, meleeMult);
-      const basicPoise = melee?.grade === 'perfect' ? 8 : 5;
+      const basicPoise = melee?.grade === 'perfect' ? (h.classId === 'warrior' ? 11 : 8) : melee?.grade === 'whiff' ? 2 : 5;
       const basicLabel =
         melee === null
           ? '기본 공격'
@@ -1345,7 +1352,9 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
                 : '급소 연타!'
             : melee.grade === 'quick'
               ? '빠른 공격'
-              : '기본 공격';
+              : melee.grade === 'whiff'
+                ? '헛스윙'
+                : '기본 공격';
       log(state, 'heroAct', basicLabel, {
         fx: {
           target: 'enemy',

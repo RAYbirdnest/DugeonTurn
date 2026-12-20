@@ -111,8 +111,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
   warrior: {
     attack: {
       wait: '파란 행동 게이지가 100% 찰 때까지 잠시 기다리세요…',
-      ready: '아래 기본 공격(Q)을 눌러 공격하고 「방패 각인」을 쌓아보세요!',
-      demoLabel: '기본 공격 (Q)',
+      ready: '적 위 금빛 화살표 방향으로 그어 공격! 맞는 방향이면 125% + 「방패 각인」 (버튼만 누르면 90%)',
+      demoLabel: '화살표 방향으로 긋기!',
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
@@ -133,8 +133,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
   barbarian: {
     attack: {
       wait: '파란 행동 게이지가 100% 찰 때까지 잠시 기다리세요…',
-      ready: '아래 기본 공격(Q)을 눌러 공격하고 「분노」를 모아보세요!',
-      demoLabel: '기본 공격 (Q)',
+      ready: '적 위 원을 꾹 눌러 힘을 모았다가 황금 구간에서 떼기! 140% + 「분노」 (너무 오래 쥐면 헛스윙)',
+      demoLabel: '꾹 눌렀다가 황금 구간에서 떼기!',
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
@@ -155,8 +155,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
   rogue: {
     attack: {
       wait: '파란 행동 게이지가 100% 찰 때까지 잠시 기다리세요…',
-      ready: '아래 기본 공격(Q)을 눌러 공격하고 「약점 표식」을 쌓아보세요!',
-      demoLabel: '기본 공격 (Q)',
+      ready: '급소 3곳을 1 → 2 → 3 순서로 빠르게 찌르기! 120% + 확정 치명 + 「약점 표식」',
+      demoLabel: '1 → 2 → 3 빠르게!',
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
@@ -177,8 +177,8 @@ const STEP_COPY: Record<ClassId, Record<TutorialStep, ClassStepText>> = {
   ranger: {
     attack: {
       wait: '파란 행동 게이지가 100% 찰 때까지 잠시 기다리세요…',
-      ready: '적 위 에메랄드 조준 과녁의 황금 중앙을 클릭해 정밀 사격!',
-      demoLabel: '과녁 정중앙 클릭!',
+      ready: '과녁을 누른 채 아래로 당겨 시위를 당기고, 원이 가장 작아질 때 손을 떼 사격!',
+      demoLabel: '누르고 아래로 당겼다가 놓기!',
     },
     skill: {
       wait: '다음 행동 게이지가 차면 아래 스킬 버튼을 써보세요…',
