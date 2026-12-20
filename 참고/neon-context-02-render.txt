@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 bcbb9f5 (v1.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 42개 · 27405줄
+# neon-context-02-render.txt · 코드 기준 커밋 036739a (v1.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 43개 · 27611줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -367,15 +367,16 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3670줄) =====
+===== FILE: src/render/combat.ts (3693줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
+import { drawFxLoop, type FxName } from './fxSprites';
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
 import { BACKSTEP_CD_TICKS, GAUGE_MAX, GROGGY_SLASH_POWER_PCT, RANGER_AIM_MAX_PCT, TICK_MS } from '../sim/constants';
 import { canEmergencyBackstep, currentWeapon, effectiveCd, equippedClassSkill, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, isPatternImminent, nextMonsterIntent, rangedDistPct, retreatChance, type EnemyIntent } from '../sim/combat';
-import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type DungeonTheme, type Grade, type MonsterKind } from '../sim/data';
+import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type DebuffKind, type DungeonTheme, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount, rangerMissingBow } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
@@ -503,6 +504,16 @@ const TYPE_COLOR: Record<CheckType, string> = {
 };
 
 const DIST_LABEL = ['근접', '중거리', '원거리'];
+
+/** 상태 이상 → 몸에 붙는 반복 이펙트 */
+const DEBUFF_FX: Partial<Record<DebuffKind, FxName>> = {
+  bleed: 'fx_bleed',
+  poison: 'fx_poison',
+  burn: 'fx_burn',
+  slow: 'fx_slow',
+  weaken: 'fx_weak',
+  pain: 'fx_weak',
+};
 
 export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, view: CombatView): void {
   const enc = state.encounter;
@@ -1193,6 +1204,18 @@ function drawEnemies(
     drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs, leader.tier !== 'normal' ? TIER_COLOR[leader.tier] : null, intent, gaugeMode, state.hero.classId, isRangedDefense(state));
   }
   const headY = g.ground - g.size * 1.08;
+  // v1.7 이펙트: 상태 이상은 몸에, 그로기 별은 머리 위에 (그림이 없으면 아무것도 안 그린다)
+  if (leader.alive) {
+    const kinds: DebuffKind[] = [];
+    for (const d of leader.debuffs ?? []) if (d.ticks > 0 && !kinds.includes(d.kind)) kinds.push(d.kind);
+    kinds.forEach((k, i) => {
+      const name = DEBUFF_FX[k];
+      if (name === undefined) return;
+      const ox = (i - (kinds.length - 1) / 2) * g.size * 0.22;
+      drawFxLoop(ctx, name, g.cx + ox, g.ground - g.size * (k === 'slow' ? 0.12 : 0.55), g.size * 0.6, view.realMs + i * 137, 0.85, 900);
+    });
+    if (leader.groggy > 0) drawFxLoop(ctx, 'fx_groggy', g.cx, headY + g.size * 0.08, g.size * 0.55, view.realMs, 1, 700);
+  }
   if (leader.groggy > 0) {
     const left = leader.groggyHitsLeft ?? 0;
     const max = leader.groggyHitsMax ?? 0;
@@ -4479,6 +4502,170 @@ export function drawHeroToken(
 
   drawCircleTokenFrame(ctx, cx, cy, r, ringColor, ringWidth);
   return true;
+}
+
+
+===== FILE: src/render/fxSprites.ts (162줄) =====
+// v1.7 이펙트 스프라이트 (Gemini 리소스: public/assets/fx/<이름>.webp, 128×128 8칸 가로 시트, 투명 배경)
+// 그림이 없거나 아직 못 받았으면 아무것도 그리지 않는다 (예전 코드 연출은 그대로 남아 있다).
+import { assetUrl, hasAsset } from './assetUrl';
+
+export type FxName =
+  | 'fx_hit_phys'
+  | 'fx_hit_magic'
+  | 'fx_crit'
+  | 'fx_block'
+  | 'fx_perfect'
+  | 'fx_groggy'
+  | 'fx_trail_sword'
+  | 'fx_trail_axe'
+  | 'fx_trail_dagger'
+  | 'fx_trail_arrow'
+  | 'fx_trail_magic'
+  | 'fx_fire'
+  | 'fx_ice'
+  | 'fx_bolt'
+  | 'fx_explode'
+  | 'fx_bleed'
+  | 'fx_poison'
+  | 'fx_burn'
+  | 'fx_slow'
+  | 'fx_weak'
+  | 'fx_heal'
+  | 'fx_shield'
+  | 'fx_levelup'
+  | 'fx_buff'
+  | 'fx_chest'
+  | 'fx_drop_beam'
+  | 'fx_extract'
+  | 'fx_collapse_dust';
+
+const FRAMES = 8;
+const CELL = 128;
+
+/** 빛 이펙트는 더해 그리기(lighter), 먼지·피는 보통으로 */
+const NORMAL_BLEND: ReadonlySet<FxName> = new Set<FxName>(['fx_bleed', 'fx_collapse_dust', 'fx_slow', 'fx_weak']);
+
+interface Entry {
+  img: HTMLImageElement;
+  ready: boolean;
+}
+const cache = new Map<FxName, Entry | null>();
+
+function sheet(name: FxName): HTMLImageElement | null {
+  let e = cache.get(name);
+  if (e === undefined) {
+    const path = `fx/${name}.webp`;
+    if (typeof Image === 'undefined' || !hasAsset(path)) {
+      cache.set(name, null);
+      return null;
+    }
+    const img = new Image();
+    img.decoding = 'async';
+    const entry: Entry = { img, ready: false };
+    img.onload = () => {
+      entry.ready = img.naturalWidth >= CELL;
+    };
+    img.src = assetUrl(path);
+    cache.set(name, entry);
+    e = entry;
+  }
+  return e !== null && e.ready ? e.img : null;
+}
+
+/** 전투·던전 진입 때 미리 받아 둔다 (첫 타격에 비어 보이지 않게) */
+export function preloadFxSprites(): void {
+  for (const n of ALL_FX) sheet(n);
+}
+
+const ALL_FX: readonly FxName[] = [
+  'fx_hit_phys', 'fx_hit_magic', 'fx_crit', 'fx_block', 'fx_perfect', 'fx_groggy',
+  'fx_trail_sword', 'fx_trail_axe', 'fx_trail_dagger', 'fx_trail_arrow', 'fx_trail_magic',
+  'fx_fire', 'fx_ice', 'fx_bolt', 'fx_explode',
+  'fx_bleed', 'fx_poison', 'fx_burn', 'fx_slow', 'fx_weak',
+  'fx_heal', 'fx_shield', 'fx_levelup', 'fx_buff',
+  'fx_chest', 'fx_drop_beam', 'fx_extract', 'fx_collapse_dust',
+];
+
+interface Live {
+  name: FxName;
+  x: number;
+  y: number;
+  size: number;
+  born: number;
+  dur: number;
+  rot: number;
+  flip: boolean;
+  alpha: number;
+}
+const live: Live[] = [];
+
+export interface FxOpts {
+  durMs?: number;
+  rot?: number;
+  flip?: boolean;
+  alpha?: number;
+  delayMs?: number;
+}
+
+/** 한 번 재생하는 이펙트를 띄운다 (화면 좌표 · 크기 px) */
+export function spawnFx(name: FxName, x: number, y: number, size: number, o: FxOpts = {}): void {
+  if (sheet(name) === null && cache.get(name) === null) return;
+  live.push({
+    name,
+    x,
+    y,
+    size,
+    born: performance.now() + (o.delayMs ?? 0),
+    dur: o.durMs ?? 420,
+    rot: o.rot ?? 0,
+    flip: o.flip ?? false,
+    alpha: o.alpha ?? 1,
+  });
+  if (live.length > 48) live.shift();
+}
+
+function drawFrame(ctx: CanvasRenderingContext2D, img: HTMLImageElement, name: FxName, frame: number, x: number, y: number, size: number, rot: number, flip: boolean, alpha: number): void {
+  const cw = img.naturalWidth / FRAMES;
+  const ch = img.naturalHeight;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (!NORMAL_BLEND.has(name)) ctx.globalCompositeOperation = 'lighter';
+  ctx.translate(x, y);
+  if (rot !== 0) ctx.rotate(rot);
+  if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(img, frame * cw, 0, cw, ch, -size / 2, -size / 2, size, size);
+  ctx.restore();
+}
+
+/** 떠 있는 일회성 이펙트를 모두 그린다 (프레임마다) */
+export function drawFxSprites(ctx: CanvasRenderingContext2D, now: number): void {
+  for (let i = live.length - 1; i >= 0; i--) {
+    const f = live[i];
+    const t = (now - f.born) / f.dur;
+    if (t >= 1) {
+      live.splice(i, 1);
+      continue;
+    }
+    if (t < 0) continue;
+    const img = sheet(f.name);
+    if (img === null) continue;
+    drawFrame(ctx, img, f.name, Math.min(FRAMES - 1, Math.floor(t * FRAMES)), f.x, f.y, f.size, f.rot, f.flip, f.alpha);
+  }
+}
+
+/** 반복 이펙트 한 장면 (상태 이상·그로기·드랍 빛기둥). periodMs 동안 8칸을 돈다 */
+export function drawFxLoop(ctx: CanvasRenderingContext2D, name: FxName, x: number, y: number, size: number, now: number, alpha = 1, periodMs = 800): boolean {
+  const img = sheet(name);
+  if (img === null) return false;
+  const frame = Math.floor(((now % periodMs) / periodMs) * FRAMES) % FRAMES;
+  drawFrame(ctx, img, name, frame, x, y, size, 0, false, alpha);
+  return true;
+}
+
+/** 전투가 끝나거나 화면이 바뀌면 비운다 */
+export function clearFxSprites(): void {
+  live.length = 0;
 }
 
 
@@ -19370,7 +19557,7 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1655줄) =====
+===== FILE: src/render/render.ts (1676줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
@@ -19380,7 +19567,8 @@ import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim/inventory';
 import { hasSealedItem, settleVoidPouchesOnEnd } from '../sim/voidPouch';
-import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
+import { ITEM_BASES, itemTitle, itemValue, RARITIES, RARITY_COLOR } from '../sim/items';
+import { drawFxLoop } from './fxSprites';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
 import { GUEST_END_BANNER, GUEST_MAX_LEVEL } from '../guestPolicy';
@@ -20553,6 +20741,26 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.fillStyle = `rgba(255,230,150,${0.3 + 0.3 * Math.sin(info.realMs / 200)})`;
       ctx.fillRect(cx + ts / 2 - 2, cy + 3, 4, 4);
     }
+  }
+
+  // v1.7 드랍 빛기둥: 시체·버린 물건에 희귀 이상 아이템이 있으면 등급 색 빛기둥
+  for (const c of state.containers) {
+    if (c.kind === 'chest' || c.kind === 'stash' || c.items.length === 0) continue;
+    if (state.explored[c.y * state.width + c.x] === 0 || !visAt(c.x, c.y)) continue;
+    let best = -1;
+    for (const it of c.items) best = Math.max(best, RARITIES.indexOf(it.rarity));
+    if (best < RARITIES.indexOf('rare')) continue;
+    const col = RARITY_COLOR[RARITIES[best]];
+    const bx = c.x * ts - camX + ts / 2;
+    const by = c.y * ts - camY + ts / 2;
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.15 * Math.sin(info.realMs / 260);
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(bx, by + ts * 0.3, ts * 0.42, ts * 0.17, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    drawFxLoop(ctx, 'fx_drop_beam', bx, by - ts * 0.35, ts * 1.5, info.realMs + c.id * 97, 0.9, 1100);
   }
 
   // 던전 내 고블린 상인
