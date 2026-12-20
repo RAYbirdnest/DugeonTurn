@@ -7,7 +7,8 @@ import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim/inventory';
 import { hasSealedItem, settleVoidPouchesOnEnd } from '../sim/voidPouch';
-import { ITEM_BASES, itemTitle, itemValue, RARITY_COLOR } from '../sim/items';
+import { ITEM_BASES, itemTitle, itemValue, RARITIES, RARITY_COLOR } from '../sim/items';
+import { drawFxLoop } from './fxSprites';
 import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
 import { GUEST_END_BANNER, GUEST_MAX_LEVEL } from '../guestPolicy';
@@ -1180,6 +1181,26 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.fillStyle = `rgba(255,230,150,${0.3 + 0.3 * Math.sin(info.realMs / 200)})`;
       ctx.fillRect(cx + ts / 2 - 2, cy + 3, 4, 4);
     }
+  }
+
+  // v1.7 드랍 빛기둥: 시체·버린 물건에 희귀 이상 아이템이 있으면 등급 색 빛기둥
+  for (const c of state.containers) {
+    if (c.kind === 'chest' || c.kind === 'stash' || c.items.length === 0) continue;
+    if (state.explored[c.y * state.width + c.x] === 0 || !visAt(c.x, c.y)) continue;
+    let best = -1;
+    for (const it of c.items) best = Math.max(best, RARITIES.indexOf(it.rarity));
+    if (best < RARITIES.indexOf('rare')) continue;
+    const col = RARITY_COLOR[RARITIES[best]];
+    const bx = c.x * ts - camX + ts / 2;
+    const by = c.y * ts - camY + ts / 2;
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.15 * Math.sin(info.realMs / 260);
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(bx, by + ts * 0.3, ts * 0.42, ts * 0.17, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    drawFxLoop(ctx, 'fx_drop_beam', bx, by - ts * 0.35, ts * 1.5, info.realMs + c.id * 97, 0.9, 1100);
   }
 
   // 던전 내 고블린 상인

@@ -1,11 +1,12 @@
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
+import { drawFxLoop, type FxName } from './fxSprites';
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
 import { defOf } from '../sim/monsters';
 import { activeCheck, beatTimesMs, windowsFor } from '../judge';
 import { BACKSTEP_CD_TICKS, GAUGE_MAX, GROGGY_SLASH_POWER_PCT, RANGER_AIM_MAX_PCT, TICK_MS } from '../sim/constants';
 import { canEmergencyBackstep, currentWeapon, effectiveCd, equippedClassSkill, effectiveGuard, heroActionInfo, heroReady, isCheckPausing, isPatternImminent, nextMonsterIntent, rangedDistPct, retreatChance, type EnemyIntent } from '../sim/combat';
-import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type DungeonTheme, type Grade, type MonsterKind } from '../sim/data';
+import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS, type CheckType, type ClassId, type DebuffKind, type DungeonTheme, type Grade, type MonsterKind } from '../sim/data';
 import { ITEM_BASES } from '../sim/items';
 import { bagCount, rangerMissingBow } from '../sim/inventory';
 import type { Check, CombatFx, Debuff, Encounter, GameState, Hero, HeroAction, Monster } from '../sim/types';
@@ -133,6 +134,16 @@ const TYPE_COLOR: Record<CheckType, string> = {
 };
 
 const DIST_LABEL = ['근접', '중거리', '원거리'];
+
+/** 상태 이상 → 몸에 붙는 반복 이펙트 */
+const DEBUFF_FX: Partial<Record<DebuffKind, FxName>> = {
+  bleed: 'fx_bleed',
+  poison: 'fx_poison',
+  burn: 'fx_burn',
+  slow: 'fx_slow',
+  weaken: 'fx_weak',
+  pain: 'fx_weak',
+};
 
 export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, view: CombatView): void {
   const enc = state.encounter;
@@ -823,6 +834,18 @@ function drawEnemies(
     drawHeadBars(ctx, L, g, leader, def.name, followers.length, effectiveGuard(state, leader), view.realMs, leader.tier !== 'normal' ? TIER_COLOR[leader.tier] : null, intent, gaugeMode, state.hero.classId, isRangedDefense(state));
   }
   const headY = g.ground - g.size * 1.08;
+  // v1.7 이펙트: 상태 이상은 몸에, 그로기 별은 머리 위에 (그림이 없으면 아무것도 안 그린다)
+  if (leader.alive) {
+    const kinds: DebuffKind[] = [];
+    for (const d of leader.debuffs ?? []) if (d.ticks > 0 && !kinds.includes(d.kind)) kinds.push(d.kind);
+    kinds.forEach((k, i) => {
+      const name = DEBUFF_FX[k];
+      if (name === undefined) return;
+      const ox = (i - (kinds.length - 1) / 2) * g.size * 0.22;
+      drawFxLoop(ctx, name, g.cx + ox, g.ground - g.size * (k === 'slow' ? 0.12 : 0.55), g.size * 0.6, view.realMs + i * 137, 0.85, 900);
+    });
+    if (leader.groggy > 0) drawFxLoop(ctx, 'fx_groggy', g.cx, headY + g.size * 0.08, g.size * 0.55, view.realMs, 1, 700);
+  }
   if (leader.groggy > 0) {
     const left = leader.groggyHitsLeft ?? 0;
     const max = leader.groggyHitsMax ?? 0;
