@@ -774,7 +774,7 @@ export interface CombatFx {
   /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
   aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
   /** 근거리 공격 기믹 등급 (perfect: 120%+자원 · good: 100% · quick: 90% 즉시) */
-  meleeGrade?: 'perfect' | 'good' | 'quick';
+  meleeGrade?: 'perfect' | 'good' | 'quick' | 'whiff';
   /** 마법사 룬 시전 여부·등급·모양·속성 대형 스펠 연출 */
   magic?: boolean;
   runeGrade?: 'perfect' | 'good' | 'weak' | 'quick';

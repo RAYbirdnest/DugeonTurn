@@ -67,13 +67,13 @@ interface BookTarget {
 function buildTargets(): BookTarget[] {
   const out: BookTarget[] = [];
   for (const c of CLASS_IDS) {
-    for (const p of CLASS_PERKS[c]) out.push({ kind: 'perk', id: p.id, level: p.level, weight: Math.max(1, 21 - p.level) });
+    for (const p of CLASS_PERKS[c]) out.push({ kind: 'perk', id: p.id, level: p.level, weight: bookWeight(p.level) });
     CLASS_SKILLS[c].forEach((id, i) => {
       const lv = ADV_SKILL_LEVELS[id] ?? classSkillLevel(c, i);
-      out.push({ kind: 'skill', id, level: lv, weight: Math.max(1, 21 - lv) });
+      out.push({ kind: 'skill', id, level: lv, weight: bookWeight(lv) });
     });
   }
-  for (const p of ADV_PERKS) out.push({ kind: 'perk', id: p.id, level: p.level, weight: Math.max(1, 21 - p.level) });
+  for (const p of ADV_PERKS) out.push({ kind: 'perk', id: p.id, level: p.level, weight: bookWeight(p.level) });
   return out;
 }
 
@@ -97,6 +97,12 @@ export function bookTargetAt(roll: number): { kind: BookKind; id: string; level:
     left -= t.weight;
   }
   return all[all.length - 1];
+}
+
+/** 서적 뽑기 가중치 (v1.9: 낮은 등급(희귀, Lv5 이하) 서적을 2.5배 더 자주) */
+function bookWeight(level: number): number {
+  const w = Math.max(1, 21 - level);
+  return level <= 5 ? Math.floor(w * 2.5) : w;
 }
 
 /** 서적 등급: 해금 레벨이 높을수록 높다 */

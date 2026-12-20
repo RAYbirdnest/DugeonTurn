@@ -80,6 +80,8 @@ export interface CombatView {
   banner?: CombatBanner | null;
   /** 히트스톱 적용 시각(ms · 리듬 판정 시계와 분리) */
   fxMs?: number;
+  /** v2.0 활 시위 당기기 (at: 시작 시각, x0·y0: 누른 곳, x·y: 지금) */
+  rangerPull?: { at: number; x0: number; y0: number; x: number; y: number } | null;
   /** 마법사 마법진 가이드·획 상태 */
   spellGuide?: SpellGuideView | null;
   /** 중앙 원 → 목표 원 슬링 패링 드래그 좌표 (armed: 조기 투입 대기 중) */
@@ -210,6 +212,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   drawSpellCircle(ctx, L, w, h, state, now, view.spellGuide ?? null);
   drawMeleeAttackOverlay(ctx, L, w, h, state, view.meleeAttack ?? null, now);
   drawCheckEdge(ctx, w, h, state, view);
+  drawTurnCue(ctx, L, w, h, state, enc, view);
   drawCheckOverlay(ctx, L, h, state, enc, view);
   drawResultBanner(ctx, L, state, view);
   drawDamageNumbers(ctx, L, h, enc, view);
@@ -565,7 +568,11 @@ export interface RangerAimScreen {
   dist: number;
 }
 
-export function rangerAimTarget(w: number, h: number, state: GameState, now: number): RangerAimScreen | null {
+/** 활 시위 당기기 (v2.0): 당기기 시작한 뒤 원이 이 시간 동안 줄어든다. 그 뒤로는 손이 떨려 다시 커진다 */
+export const RANGER_PULL_MS = 950;
+
+/** pullAt: 시위를 당기기 시작한 시각 (null이면 아직 안 당김: 조준원이 줄지 않는다) */
+export function rangerAimTarget(w: number, h: number, state: GameState, now: number, pullAt: number | null = null): RangerAimScreen | null {
   const enc = state.encounter;
   if (state.phase !== 'combat' || enc === null) return null;
   const hero = state.hero;
@@ -583,10 +590,14 @@ export function rangerAimTarget(w: number, h: number, state: GameState, now: num
   const markBoost = hero.nextCrit ? 1.22 : 1;
   const r = Math.max(UI.touch ? 36 : 30, g.size * distScale * markBoost);
   const sweetRatio = (hero.mods?.aimSweetPct ?? 0) > 0 ? 0.36 : 0.29;
-  const p = (now % 1450) / 1450;
   const startR = r * 1.45;
   const minR = 2;
-  const ringR = Math.max(minR, startR - (startR - minR) * p);
+  let ringR = startR;
+  if (pullAt !== null) {
+    const t = (now - pullAt) / RANGER_PULL_MS;
+    // 줄어들다가(0~1), 너무 오래 당기면 팔이 떨려 다시 커진다
+    ringR = t <= 1 ? Math.max(minR, startR - (startR - minR) * t) : Math.min(startR, minR + (startR - minR) * Math.min(1, (t - 1) * 1.6));
+  }
   const sweetR = r * sweetRatio;
   const ringErr = ringR <= sweetR ? 0 : ringR - sweetR;
   const focusBonus = Math.round(Math.max(0, 14 * (1 - ringErr / (r * 0.85))));
@@ -1445,13 +1456,79 @@ function drawMeleeResourceBar(ctx: CanvasRenderingContext2D, r: Rect, h: Hero, s
   return true;
 }
 
+/** 지속 피해 글자 → 디버프 종류 (피해 숫자 색·아이콘용) */
+const DOT_KIND_BY_LABEL: ReadonlyMap<string, DebuffKind> = new Map((Object.keys(DEBUFF_LABEL) as DebuffKind[]).map((k) => [DEBUFF_LABEL[k], k]));
+
+/** v1.9 디버프 아이콘 (코드로 그린다): 출혈 핏방울 · 독 거품 · 화상 불꽃 · 둔화 눈송이 · 약화 아래 화살 · 고통 번개 */
+export function drawDebuffIcon(ctx: CanvasRenderingContext2D, kind: DebuffKind, cx: number, cy: number, size: number, color: string): void {
+  const r = size / 2;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.2, size * 0.13);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (kind === 'bleed') {
+    // 핏방울
+    ctx.moveTo(cx, cy - r);
+    ctx.bezierCurveTo(cx + r * 0.9, cy - r * 0.05, cx + r * 0.75, cy + r, cx, cy + r);
+    ctx.bezierCurveTo(cx - r * 0.75, cy + r, cx - r * 0.9, cy - r * 0.05, cx, cy - r);
+    ctx.fill();
+  } else if (kind === 'poison') {
+    // 독 거품 셋
+    ctx.arc(cx - r * 0.35, cy + r * 0.3, r * 0.5, 0, Math.PI * 2);
+    ctx.moveTo(cx + r * 0.75, cy + r * 0.15);
+    ctx.arc(cx + r * 0.4, cy + r * 0.15, r * 0.35, 0, Math.PI * 2);
+    ctx.moveTo(cx + r * 0.25, cy - r * 0.55);
+    ctx.arc(cx + r * 0.05, cy - r * 0.55, r * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'burn') {
+    // 불꽃
+    ctx.moveTo(cx, cy - r);
+    ctx.quadraticCurveTo(cx + r * 0.95, cy - r * 0.1, cx + r * 0.55, cy + r * 0.85);
+    ctx.quadraticCurveTo(cx, cy + r * 1.05, cx - r * 0.55, cy + r * 0.85);
+    ctx.quadraticCurveTo(cx - r * 0.85, cy + r * 0.1, cx - r * 0.2, cy - r * 0.35);
+    ctx.quadraticCurveTo(cx - r * 0.05, cy + r * 0.1, cx, cy - r);
+    ctx.fill();
+  } else if (kind === 'slow') {
+    // 눈송이
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.moveTo(cx - Math.cos(a) * r, cy - Math.sin(a) * r);
+      ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    }
+    ctx.stroke();
+  } else if (kind === 'weaken') {
+    // 아래로 꺾인 화살
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r * 0.7);
+    ctx.moveTo(cx - r * 0.6, cy + r * 0.15);
+    ctx.lineTo(cx, cy + r * 0.8);
+    ctx.lineTo(cx + r * 0.6, cy + r * 0.15);
+    ctx.stroke();
+  } else {
+    // 고통: 번개
+    ctx.moveTo(cx + r * 0.25, cy - r);
+    ctx.lineTo(cx - r * 0.45, cy + r * 0.1);
+    ctx.lineTo(cx + r * 0.05, cy + r * 0.1);
+    ctx.lineTo(cx - r * 0.25, cy + r);
+    ctx.lineTo(cx + r * 0.5, cy - r * 0.15);
+    ctx.lineTo(cx, cy - r * 0.15);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export function drawDebuffChips(ctx: CanvasRenderingContext2D, list: readonly Debuff[] | undefined, x0: number, y: number, s: number, now: number): void {
   let x = x0;
   for (const d of list ?? []) {
     if (d.ticks <= 0) continue;
     const label = `${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? `×${d.stacks}` : ''} ${Math.ceil((d.ticks * TICK_MS) / 1000)}`;
     ctx.font = `bold ${fontPx(10 * s)}px ${FONT}`;
-    const w = ctx.measureText(label).width + 12 * s;
+    const icon = 11 * s;
+    const w = ctx.measureText(label).width + 12 * s + icon + 3 * s;
     const hgt = 17 * s;
     ctx.save();
     ctx.globalAlpha = d.ticks < 20 ? 0.55 + 0.45 * Math.sin(now / 90) : 1;
@@ -1462,9 +1539,34 @@ export function drawDebuffChips(ctx: CanvasRenderingContext2D, list: readonly De
     ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.restore();
-    text(ctx, label, x + w / 2, y + 3 * s, 10 * s, DEBUFF_COLOR[d.kind], 'center', true);
+    drawDebuffIcon(ctx, d.kind, x + 6 * s + icon / 2, y + hgt / 2, icon, DEBUFF_COLOR[d.kind]);
+    text(ctx, label, x + 6 * s + icon + 3 * s + (w - 12 * s - icon - 3 * s) / 2, y + 3 * s, 10 * s, DEBUFF_COLOR[d.kind], 'center', true);
     x += w + 4 * s;
   }
+}
+
+/** v2.0 막기 차례: 버튼 위에 어두운 막 + 방패 + 「막기!」 */
+function drawDefenseLock(ctx: CanvasRenderingContext2D, r: Rect, s: number, now: number): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(16,10,10,0.72)';
+  roundRect(ctx, r.x + 1, r.y + 1, r.w - 2, r.h - 2, 4);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255,96,96,${0.55 + 0.3 * Math.sin(now / 140)})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const sz = Math.min(r.w, r.h) * 0.36;
+  const cx = r.x + r.w / 2;
+  const cy = r.y + r.h * 0.42;
+  ctx.fillStyle = 'rgba(200,190,170,0.85)';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - sz * 0.6);
+  ctx.lineTo(cx + sz * 0.5, cy - sz * 0.4);
+  ctx.quadraticCurveTo(cx + sz * 0.48, cy + sz * 0.3, cx, cy + sz * 0.62);
+  ctx.quadraticCurveTo(cx - sz * 0.48, cy + sz * 0.3, cx - sz * 0.5, cy - sz * 0.4);
+  ctx.closePath();
+  ctx.fill();
+  text(ctx, '막기!', cx, r.y + r.h - 15 * s, 10 * s, '#ffb0a8', 'center', true, 'top', Math.max(9, Math.floor(r.h * 0.2)));
+  ctx.restore();
 }
 
 function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: GameState, enc: Encounter, view: CombatView): void {
@@ -1472,7 +1574,9 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   const h = state.hero;
   const w = currentWeapon(h);
   const info = heroActionInfo(state, enc);
-  const ready = heroReady(h);
+  // v2.0: 적 공격 패턴이 떠 있으면 막기 차례 → 공격 버튼을 방패 모양으로 잠근다
+  const defLock = activeCheck(state) !== null;
+  const ready = heroReady(h) && !defLock;
   const pulse = 0.55 + 0.45 * Math.sin(view.realMs / 120);
   const cs = [equippedClassSkill(h, 0), equippedClassSkill(h, 1)];
   const cdOf = (id: (typeof cs)[number] | undefined): { cd: number; max: number } | undefined => (id === undefined ? undefined : { cd: h.skillCds[id], max: effectiveCd(h, id) });
@@ -1502,7 +1606,7 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
           ? `rgba(255,210,74,${pulse})`
           : 'rgba(255,255,255,0.15)';
     panel(ctx, r, 0.82, borderCol);
-    if (!ready) {
+    if (!ready && !defLock) {
       ctx.fillStyle = 'rgba(90,160,255,0.18)';
       const fh = r.h * (h.combatGauge / GAUGE_MAX);
       ctx.fillRect(r.x, r.y + r.h - fh, r.w, fh);
@@ -1565,12 +1669,13 @@ function drawActions(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
       text(ctx, fitted, r.x + r.w / 2, ny, fs, hasArt ? '#fff6dc' : '#ece0c2', 'center', true, 'top', nameMaxPx);
     });
     const noteMaxPx = Math.max(8, Math.floor(r.h * 0.2));
-    const noteLabel = isGuided ? '별자리 결속 · 재클릭 즉시' : isMeleeSel ? '기믹 120% · 재클릭 즉시' : a.note;
+    const noteLabel = isGuided ? '별자리 결속 · 재클릭 즉시' : isMeleeSel ? '적 위 조작 · 재클릭 90%' : a.note;
     const noteStr = fit(ctx, noteLabel, Math.max(8, r.w - 6), 9 * s, true, false, noteMaxPx);
     text(ctx, noteStr, r.x + r.w / 2, r.y + r.h - fontPx(9 * s, noteMaxPx) - 3 * s, 9 * s, isGuided ? '#72d8ff' : isMeleeSel ? '#fff0a0' : a.ok ? (a.color ?? '#f6dc96') : '#ff9a9a', 'center', true, 'top', noteMaxPx);
     ctx.restore();
     const cd = cds[act];
     if (cd !== undefined && cd.cd > 0) cdOverlay(ctx, r, cd.cd / cd.max);
+    if (defLock && !isBook) drawDefenseLock(ctx, r, s, view.realMs);
     pressFx(ctx, r);
     if (!UI.touch && !isBook) text(ctx, ACTION_KEY[i], r.x + r.w - 5 * s, r.y + 3 * s, 9 * s, '#b0a283', 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.19)));
     if (view.pressed !== null && view.pressed.index === i) {
@@ -2069,7 +2174,8 @@ function drawGroggyOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: nu
 }
 
 function drawRangerAimOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, state: GameState, view: CombatView): void {
-  const aim = rangerAimTarget(w, h, state, view.realMs);
+  const pull = view.rangerPull ?? null;
+  const aim = rangerAimTarget(w, h, state, view.realMs, pull?.at ?? null);
   if (aim === null) return;
   const s = L.s;
   const { cx, cy, r, ringR, focusBonus, sweetRatio } = aim;
@@ -2131,7 +2237,18 @@ function drawRangerAimOverlay(ctx: CanvasRenderingContext2D, L: CombatLayout, w:
   ctx.lineTo(cx, cy + g1);
   ctx.stroke();
 
-  const cap = marked ? `표식 치명타! 중앙 ${sweetPct}%` : `조준 사격 · 중앙 ${sweetPct}%`;
+  // 시위 (누른 곳 → 지금 손가락)
+  if (pull !== null) {
+    const drawn = Math.max(0, pull.y - pull.y0);
+    ctx.strokeStyle = drawn >= 24 * s ? '#e8ffe0' : 'rgba(232,255,224,0.5)';
+    ctx.lineWidth = 2 * s;
+    ctx.beginPath();
+    ctx.moveTo(pull.x0 - r * 0.7, pull.y0);
+    ctx.lineTo(pull.x, pull.y);
+    ctx.lineTo(pull.x0 + r * 0.7, pull.y0);
+    ctx.stroke();
+  }
+  const cap = pull !== null ? (focused ? '지금 놓기!' : `당기는 중 · 원이 가장 작을 때 놓기 (${sweetPct}%)`) : marked ? `표식 치명타! 누르고 아래로 당기기` : '과녁을 누르고 아래로 당겼다가 놓기';
   text(ctx, cap, cx, cy - r - 6 * s, 11.5 * s, marked || focused ? '#ffd24a' : '#c8ffd8', 'center', true, 'bottom', 14);
   ctx.restore();
 }
@@ -2770,6 +2887,79 @@ function note(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, 
 }
 
 /** 화면 테두리 신호: 공격 종류 색으로, 판정 시각이 가까울수록 진하게 */
+/** 적 공격 예고 시작점: 적 행동 게이지가 이만큼 차면 머리 위에 「!」 */
+const WINDUP_FROM = 0.8;
+
+/** v2.0 적 공격 예고: 0(막 시작)~1(곧 공격). 예고 중이 아니면 null */
+export function enemyWindup(state: GameState): number | null {
+  const enc = state.encounter;
+  if (enc === null || state.phase !== 'combat' || activeCheck(state) !== null) return null;
+  if (state.training === true && state.trainingPassive === true) return null;
+  const m = state.monsters[enc.leaderId];
+  if (m === undefined || !m.alive || m.groggy > 0 || m.castingCheckId !== -1 || m.stun > 0) return null;
+  const r = m.combatGauge / GAUGE_MAX;
+  if (r < WINDUP_FROM) return null;
+  return Math.min(1, (r - WINDUP_FROM) / (1 - WINDUP_FROM));
+}
+
+/** v2.0 차례 표시: 막기 차례는 붉은 테두리 + 「막기 차례」, 공격 차례는 금빛 테두리 + 「공격 차례」, 적 공격 직전엔 머리 위 「!」 */
+function drawTurnCue(ctx: CanvasRenderingContext2D, L: CombatLayout, w: number, h: number, state: GameState, enc: Encounter, view: CombatView): void {
+  const s = L.s;
+  const c = activeCheck(state);
+  const ready = heroReady(state.hero);
+  const pulse = 0.5 + 0.5 * Math.sin(view.realMs / 160);
+  let col: string | null = null;
+  let label = '';
+  if (c !== null) {
+    col = `rgba(255,70,70,${0.45 + 0.35 * pulse})`;
+    label = '막기 차례 · 패턴을 막으세요';
+  } else if (ready) {
+    col = `rgba(255,206,84,${0.35 + 0.3 * pulse})`;
+    label = '공격 차례';
+  }
+  if (col !== null) {
+    ctx.save();
+    const t = Math.max(3, 4 * s);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = t;
+    ctx.strokeRect(t / 2, t / 2, w - t, h - t);
+    const fs = 11.5 * s;
+    ctx.font = `bold ${fontPx(fs, 14)}px ${FONT}`;
+    const tw = ctx.measureText(label).width + 22 * s;
+    const ph = fontPx(fs, 14) + 8 * s;
+    const px = w / 2 - tw / 2;
+    const py = L.topBar.y + L.topBar.h + 4 * s;
+    ctx.fillStyle = 'rgba(10,7,6,0.82)';
+    roundRect(ctx, px, py, tw, ph, ph / 2);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    text(ctx, label, w / 2, py + ph / 2, fs, c !== null ? '#ffb0a8' : '#ffe08a', 'center', true, 'middle', 14);
+    ctx.restore();
+  }
+  // 적 공격 예고: 머리 위 붉은 「!」와 닫혀 가는 고리
+  const wind = enemyWindup(state);
+  if (wind !== null) {
+    const g = enemyGeom(L, h, enc.distance);
+    const cx = g.cx;
+    const cy = g.ground - g.size * 1.16;
+    const r = Math.max(13, 15 * s);
+    ctx.save();
+    ctx.fillStyle = 'rgba(30,6,6,0.85)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ff5a4a';
+    ctx.lineWidth = Math.max(2.5, 3 * s);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 3 * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - wind));
+    ctx.stroke();
+    text(ctx, '!', cx, cy + 1, 20 * s * (1 + 0.15 * pulse), '#ff6a5a', 'center', true, 'middle', 26);
+    ctx.restore();
+  }
+}
+
 function drawCheckEdge(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, view: CombatView): void {
   const c = activeCheck(state);
   if (c === null) return;
@@ -3319,7 +3509,18 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
         outlinedText(ctx, `+${f.amount}`, x, numY, 26 * s * pop, '#6fe08a');
         outlinedText(ctx, f.label, x, numY + 22 * s, 12 * s, '#bdf0a0');
       } else {
-        const color = big ? '#ffd24a' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
+        // v1.9: 출혈·독·화상 같은 지속 피해는 디버프 색 + 아이콘
+        const dotKind = DOT_KIND_BY_LABEL.get(f.label);
+        const color = dotKind !== undefined ? DEBUFF_COLOR[dotKind] : big ? '#ffd24a' : f.kind === 'blocked' ? '#a89a7c' : f.magic === true ? '#9ce8ff' : '#ffffff';
+        if (dotKind !== undefined) {
+          const fs = 22 * s * pop;
+          outlinedText(ctx, `${f.amount}`, x + 9 * s, numY, fs, color);
+          ctx.font = `bold ${fontPx(fs)}px ${FONT}`;
+          const tw = ctx.measureText(`${f.amount}`).width;
+          drawDebuffIcon(ctx, dotKind, x + 9 * s - tw / 2 - 11 * s, numY, 15 * s, color);
+          ctx.restore();
+          continue;
+        }
         if (big && age < 260) {
           const bt = 1 - age / 260;
           const r = 24 * s * (0.6 + 0.7 * (1 - bt));
@@ -3346,8 +3547,11 @@ function drawDamageNumbers(ctx: CanvasRenderingContext2D, L: CombatLayout, h: nu
       if (f.kind === 'heal') outlinedText(ctx, `${f.magic === true ? '방벽+' : '+'}${f.amount}`, x, y, 24 * s, f.magic === true ? '#72d8ff' : '#6fe08a');
       else if (f.kind === 'evade') outlinedText(ctx, f.label === '긴급 회피' || f.label === '선제 회피' ? `${f.label}!` : '회피!', x, y, 20 * s, '#7fd8ff');
       else {
-        outlinedText(ctx, `-${f.amount}`, x, y, 26 * s, '#ff6a6a');
-        outlinedText(ctx, f.label, x, y + 22 * s, 12 * s, '#ffc0c0');
+        const dk = DOT_KIND_BY_LABEL.get(f.label);
+        const col = dk !== undefined ? DEBUFF_COLOR[dk] : '#ff6a6a';
+        outlinedText(ctx, `-${f.amount}`, x, y, (dk !== undefined ? 22 : 26) * s, col);
+        if (dk !== undefined) drawDebuffIcon(ctx, dk, x - 30 * s, y, 14 * s, col);
+        else outlinedText(ctx, f.label, x, y + 22 * s, 12 * s, '#ffc0c0');
       }
     }
     ctx.restore();

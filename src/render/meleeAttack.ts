@@ -40,6 +40,12 @@ export interface MeleeAttackState {
   firstTapAt: number;
   /** 도적 표적 시드 키 (틱·적 변화 감지) */
   seedKey: string;
+  /** v2.0 전사: 빈틈 방향 (0~7, 0=오른쪽에서 시계 방향 45도씩) · 긋기 시작점 · 지금 손가락 */
+  dirIdx: number;
+  swipeX0: number;
+  swipeY0: number;
+  swipeX: number;
+  swipeY: number;
 }
 
 export interface MeleeAttackResult {
@@ -50,11 +56,13 @@ export interface MeleeAttackResult {
   haptic?: 'tap' | 'ok';
 }
 
-const WARRIOR_CYCLE_MS = 1120;
 const BARBARIAN_CHARGE_MS = 900;
 const BARBARIAN_SWEET_LO = 0.66;
 const BARBARIAN_SWEET_HI = 0.88;
-const ROGUE_FAST_MS = 850;
+/** 도끼: 가득 찬 뒤 이만큼 더 쥐고 있으면 헛스윙 */
+const BARBARIAN_OVERHOLD_MS = 380;
+/** 단검: 첫 급소부터 세 번째 급소까지 이 안에 찌르면 완벽 */
+const ROGUE_FAST_MS = 1150;
 
 export function isMeleeAttackClass(classId: string): classId is 'warrior' | 'barbarian' | 'rogue' {
   return classId === 'warrior' || classId === 'barbarian' || classId === 'rogue';
@@ -114,18 +122,19 @@ export function meleeAttackGeom(w: number, h: number): MeleeAttackGeom {
 }
 
 function makeRogueSpots(seedNum: number): { nx: number; ny: number; hit: boolean }[] {
-  // 결정론 해시로 좌/우 서로 충분히 떨어진 2곳을 고른다 (겹침 방지)
+  // v2.0: 원 둘레에 서로 떨어진 급소 3곳 (번호 순서대로 찌른다)
   const h1 = Math.abs((seedNum * 1103515245 + 12345) >>> 16);
-  const h2 = Math.abs((h1 * 214013 + 2531011) >>> 16);
-  const flip = h1 % 2 === 0 ? 1 : -1;
-  const y1 = ((h1 % 5) - 2) * 0.14;
-  const y2 = (((h2 % 5) - 2) * 0.14) * -1;
-  const x1 = -0.54 * flip + ((h1 % 3) - 1) * 0.08;
-  const x2 = 0.54 * flip + ((h2 % 3) - 1) * 0.08;
-  return [
-    { nx: x1, ny: y1 - 0.14, hit: false },
-    { nx: x2, ny: y2 + 0.14, hit: false },
-  ];
+  const base = ((h1 % 360) * Math.PI) / 180;
+  const dir = h1 % 2 === 0 ? 1 : -1;
+  return [0, 1, 2].map((i) => {
+    const a = base + dir * i * ((Math.PI * 2) / 3) + ((((h1 >> (i * 3)) % 5) - 2) * Math.PI) / 30;
+    return { nx: Math.cos(a) * 0.62, ny: Math.sin(a) * 0.62, hit: false };
+  });
+}
+
+/** 전사 빈틈 방향 각도 (라디안, 화면 좌표: 0=오른쪽, π/2=아래) */
+function warriorDirAngle(idx: number): number {
+  return (idx * Math.PI) / 4;
 }
 
 export function syncMeleeAttackState(
@@ -143,6 +152,11 @@ export function syncMeleeAttackState(
   }
   const seedNum = leaderId * 97 + state.tick * 13 + (state.monsters[leaderId]?.hp ?? 0) * 7 + action.length * 31;
   return {
+    dirIdx: Math.abs((seedNum * 2654435761) >>> 7) % 8,
+    swipeX0: 0,
+    swipeY0: 0,
+    swipeX: 0,
+    swipeY: 0,
     classId: cls,
     action,
     startedAt: now,
@@ -154,24 +168,15 @@ export function syncMeleeAttackState(
   };
 }
 
-function warriorRingRadius(g: MeleeAttackGeom, startedAt: number, now: number): { outerR: number; targetR: number; band: number } {
-  const t = ((Math.max(0, now - startedAt) % WARRIOR_CYCLE_MS) / WARRIOR_CYCLE_MS);
-  // 부드러운 가속 수축: r*1.06 -> r*0.24
-  const eased = t * t * 0.35 + t * 0.65;
-  const outerR = g.r * (1.06 - eased * 0.82);
-  const targetR = g.r * 0.5;
-  const band = g.r * 0.15;
-  return { outerR, targetR, band };
-}
-
 function barbarianChargeProgress(st: MeleeAttackState, now: number): number {
   if (st.chargePointerId === null) return 0;
   const elapsed = Math.max(0, now - st.chargeStartAt);
-  const raw = elapsed / BARBARIAN_CHARGE_MS;
-  if (raw <= 1) return raw;
-  // 최대치 도달 후 부드럽게 왕복(0.55~1.0)해 과홀드 시에도 다시 타이밍을 노릴 수 있다
-  const over = (elapsed - BARBARIAN_CHARGE_MS) / 520;
-  return 0.775 + 0.225 * Math.cos(over * Math.PI);
+  return Math.min(1, elapsed / BARBARIAN_CHARGE_MS);
+}
+
+/** 도끼: 가득 찬 뒤 너무 오래 쥐었는지 */
+function barbarianOverheld(st: MeleeAttackState, now: number): boolean {
+  return st.chargePointerId !== null && now - st.chargeStartAt > BARBARIAN_CHARGE_MS + BARBARIAN_OVERHOLD_MS;
 }
 
 function rogueScreenSpots(g: MeleeAttackGeom, st: MeleeAttackState): RogueSpot[] {
@@ -195,11 +200,15 @@ export function meleeAttackDown(
 ): MeleeAttackResult {
   const g = meleeAttackGeom(w, h);
   if (st.classId === 'warrior') {
-    if (Math.hypot(x - g.cx, y - g.cy) > g.r * 1.42) return { handled: false };
-    const { outerR, targetR, band } = warriorRingRadius(g, st.startedAt, now);
-    const diff = Math.abs(outerR - targetR);
-    const score = diff <= band ? 100 : diff <= band * 1.8 ? 70 : 50;
-    return { handled: true, completed: true, action: st.action, score, haptic: score >= 80 ? 'ok' : 'tap' };
+    // v2.0: 빈틈 방향으로 긋기 (누른 곳에서 시작해 손을 뗄 때 판정)
+    if (Math.hypot(x - g.cx, y - g.cy) > g.r * 1.6) return { handled: false };
+    st.chargePointerId = pointerId;
+    st.chargeStartAt = now;
+    st.swipeX0 = x;
+    st.swipeY0 = y;
+    st.swipeX = x;
+    st.swipeY = y;
+    return { handled: true, completed: false, haptic: 'tap' };
   }
   if (st.classId === 'barbarian') {
     if (Math.hypot(x - g.cx, y - g.cy) > g.r * 1.45) return { handled: false };
@@ -207,18 +216,17 @@ export function meleeAttackDown(
     st.chargeStartAt = now;
     return { handled: true, completed: false, haptic: 'tap' };
   }
-  // 도적: 급소 마크 2곳 빠른 탭
+  // 도적: 급소 3곳을 번호 순서대로 빠르게
   const spots = rogueScreenSpots(g, st);
+  const nextIdx = st.spots.findIndex((sp) => !sp.hit);
   for (let i = 0; i < spots.length; i++) {
     const sp = spots[i];
-    if (sp.hit) continue;
+    if (sp.hit || i !== nextIdx) continue;
     if (Math.hypot(x - sp.x, y - sp.y) <= sp.r * 1.45) {
       st.spots[i].hit = true;
       const doneCount = st.spots.filter((item) => item.hit).length;
-      if (doneCount === 1) {
-        st.firstTapAt = now;
-        return { handled: true, completed: false, haptic: 'tap' };
-      }
+      if (doneCount === 1) st.firstTapAt = now;
+      if (doneCount < st.spots.length) return { handled: true, completed: false, haptic: 'tap' };
       if (doneCount >= st.spots.length) {
         const dt = st.firstTapAt > 0 ? now - st.firstTapAt : 0;
         const score = dt <= ROGUE_FAST_MS ? 100 : 68;
@@ -229,16 +237,46 @@ export function meleeAttackDown(
   return { handled: false };
 }
 
+/** 전사 긋기 중 손가락 위치 (그리기용) */
+export function meleeAttackMove(st: MeleeAttackState, pointerId: number, x: number, y: number): void {
+  if (st.classId === 'warrior' && st.chargePointerId === pointerId) {
+    st.swipeX = x;
+    st.swipeY = y;
+  }
+}
+
 export function meleeAttackUp(
   st: MeleeAttackState,
   pointerId: number,
   now: number,
+  w = 0,
+  h = 0,
+  x = 0,
+  y = 0,
 ): MeleeAttackResult {
-  if (st.classId !== 'barbarian' || st.chargePointerId !== pointerId) return { handled: false };
+  if (st.chargePointerId !== pointerId) return { handled: false };
+  if (st.classId === 'warrior') {
+    st.chargePointerId = null;
+    const g = meleeAttackGeom(w, h);
+    const dx = x - st.swipeX0;
+    const dy = y - st.swipeY0;
+    const len = Math.hypot(dx, dy);
+    // 너무 짧으면 그냥 휘두른 것
+    if (len < g.r * 0.4) return { handled: true, completed: true, action: st.action, score: 50, haptic: 'tap' };
+    const want = warriorDirAngle(st.dirIdx);
+    let diff = Math.abs(Math.atan2(dy, dx) - want) % (Math.PI * 2);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    const deg = (diff * 180) / Math.PI;
+    const score = deg <= 28 ? 100 : deg <= 55 ? 70 : 50;
+    return { handled: true, completed: true, action: st.action, score, haptic: score >= 80 ? 'ok' : 'tap' };
+  }
+  if (st.classId !== 'barbarian') return { handled: false };
+  const over = barbarianOverheld(st, now);
   const p = barbarianChargeProgress(st, now);
   st.chargePointerId = null;
-  const inSweet = p >= BARBARIAN_SWEET_LO && p <= BARBARIAN_SWEET_HI;
-  const score = inSweet ? 100 : 58;
+  const inSweet = !over && p >= BARBARIAN_SWEET_LO && p <= BARBARIAN_SWEET_HI;
+  // 헛스윙(너무 오래 쥠) 20 · 황금 구간 100 · 그 밖 58
+  const score = over ? 20 : inSweet ? 100 : 58;
   return { handled: true, completed: true, action: st.action, score, haptic: inSweet ? 'ok' : 'tap' };
 }
 
@@ -265,57 +303,61 @@ export function drawMeleeAttackOverlay(
 
   ctx.save();
   if (st.classId === 'warrior') {
-    const { outerR, targetR, band } = warriorRingRadius(g, st.startedAt, now);
-    const inSweet = Math.abs(outerR - targetR) <= band;
-
-    // 어두운 외곽 Halo + 목표 황금 띠 (붉은/어두운 몬스터 위 고대비)
+    // v2.0: 빈틈 방향 화살표대로 긋기
+    const ang = warriorDirAngle(st.dirIdx);
+    const pulse = 0.6 + 0.4 * Math.sin(now / 160);
+    const swiping = st.chargePointerId !== null;
     ctx.beginPath();
-    ctx.arc(g.cx, g.cy, targetR, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(10,6,4,0.82)';
-    ctx.lineWidth = band * 2 + 5;
+    ctx.arc(g.cx, g.cy, g.r * 0.95, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(12,8,6,0.32)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,214,96,0.45)';
+    ctx.lineWidth = Math.max(1.5, 2 * s);
     ctx.stroke();
-
+    // 화살표: 원을 가로지르는 굵은 금빛 화살
+    const ux = Math.cos(ang);
+    const uy = Math.sin(ang);
+    const L0 = g.r * 0.78;
+    const x0 = g.cx - ux * L0;
+    const y0 = g.cy - uy * L0;
+    const x1 = g.cx + ux * L0;
+    const y1 = g.cy + uy * L0;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(8,5,4,0.85)';
+    ctx.lineWidth = Math.max(10, 13 * s);
     ctx.beginPath();
-    ctx.arc(g.cx, g.cy, targetR, 0, Math.PI * 2);
-    ctx.strokeStyle = inSweet ? 'rgba(255,224,96,0.44)' : 'rgba(255,196,64,0.22)';
-    ctx.lineWidth = band * 2;
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
     ctx.stroke();
-
+    ctx.strokeStyle = `rgba(255,${200 + Math.round(40 * pulse)},${90 + Math.round(60 * pulse)},0.95)`;
+    ctx.lineWidth = Math.max(5, 6.5 * s);
     ctx.beginPath();
-    ctx.arc(g.cx, g.cy, targetR, 0, Math.PI * 2);
-    ctx.strokeStyle = inSweet ? '#fff3b8' : '#f2c14e';
-    ctx.lineWidth = Math.max(2, 2.4 * s);
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
     ctx.stroke();
-
-    // 수축하는 황금 검기 링
+    const hl = g.r * 0.3;
+    ctx.fillStyle = '#fff1b0';
     ctx.beginPath();
-    ctx.arc(g.cx, g.cy, outerR, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(8,5,4,0.88)';
-    ctx.lineWidth = Math.max(6, 7.5 * s);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(g.cx, g.cy, outerR, 0, Math.PI * 2);
-    ctx.strokeStyle = inSweet ? '#fff8d4' : '#ffbf3f';
-    ctx.lineWidth = Math.max(3, 4 * s);
-    ctx.stroke();
-
-    // 중앙 십자 조준점
-    const cr = Math.max(5, 7 * s);
-    ctx.strokeStyle = inSweet ? '#fff8d4' : '#ffd260';
-    ctx.lineWidth = Math.max(1.8, 2 * s);
-    ctx.beginPath();
-    ctx.moveTo(g.cx - cr, g.cy);
-    ctx.lineTo(g.cx + cr, g.cy);
-    ctx.moveTo(g.cx, g.cy - cr);
-    ctx.lineTo(g.cx, g.cy + cr);
-    ctx.stroke();
-
-    drawAttackBadge(ctx, g.cx, g.cy - g.r - 16 * s, s, `${actName} · 검기 링 타이밍 탭`, inSweet ? '지금! 120% + 방패 각인' : '황금 링이 겹칠 때 탭 (120%)', inSweet);
+    ctx.moveTo(x1 + ux * hl * 0.35, y1 + uy * hl * 0.35);
+    ctx.lineTo(x1 - ux * hl + -uy * hl * 0.6, y1 - uy * hl + ux * hl * 0.6);
+    ctx.lineTo(x1 - ux * hl - -uy * hl * 0.6, y1 - uy * hl - ux * hl * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    // 긋는 중인 선
+    if (swiping) {
+      ctx.strokeStyle = 'rgba(220,240,255,0.95)';
+      ctx.lineWidth = Math.max(3, 4 * s);
+      ctx.beginPath();
+      ctx.moveTo(st.swipeX0, st.swipeY0);
+      ctx.lineTo(st.swipeX, st.swipeY);
+      ctx.stroke();
+    }
+    drawAttackBadge(ctx, g.cx, g.cy - g.r - 16 * s, s, `${actName} · 빈틈 방향으로 긋기`, swiping ? '화살표 방향으로 끝까지 긋고 떼기' : '화살표 방향으로 그으면 125% + 무력화', swiping);
   } else if (st.classId === 'barbarian') {
     const charging = st.chargePointerId !== null;
     const p = barbarianChargeProgress(st, now);
-    const inSweet = charging && p >= BARBARIAN_SWEET_LO && p <= BARBARIAN_SWEET_HI;
+    const over = barbarianOverheld(st, now);
+    const inSweet = charging && !over && p >= BARBARIAN_SWEET_LO && p <= BARBARIAN_SWEET_HI;
     const pulse = 0.65 + 0.35 * Math.sin(now / 150);
 
     // 원형 차지 트랙 (암색 Halo + 스위트스팟 황금 아크)
@@ -363,7 +405,8 @@ export function drawMeleeAttackOverlay(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = inSweet ? '#fff8d4' : '#ffe4a8';
-    ctx.fillText(inSweet ? '떼기!' : charging ? `${Math.round(p * 100)}%` : 'HOLD', g.cx, g.cy + 1);
+    ctx.fillStyle = over ? '#ff7a6a' : inSweet ? '#fff8d4' : '#ffe4a8';
+    ctx.fillText(over ? '헛스윙!' : inSweet ? '떼기!' : charging ? `${Math.round(p * 100)}%` : 'HOLD', g.cx, g.cy + 1);
 
     // 하단 가로 게이지 바 (직관적 스위트스팟 확인)
     const bw = g.r * 1.75;
@@ -390,7 +433,7 @@ export function drawMeleeAttackOverlay(
       g.cy - g.r - 16 * s,
       s,
       `${actName} · 차지 스위트스팟`,
-      inSweet ? '지금 손을 떼세요! (120% + 분노)' : charging ? '황금 구간에서 떼기' : '눌러서 차지 후 황금 구간에서 떼기',
+      over ? '너무 오래 쥐었다 · 헛스윙 (65%)' : inSweet ? '지금 손을 떼세요! (140% + 분노)' : charging ? '황금 구간에서 떼기 (너무 오래 쥐면 헛스윙)' : '눌러서 힘을 모았다가 황금 구간에서 떼기',
       inSweet,
     );
   } else {
@@ -468,8 +511,8 @@ export function drawMeleeAttackOverlay(
       g.cx,
       g.cy - g.r - 16 * s,
       s,
-      `${actName} · 급소 2곳 빠른 탭 (${done}/2)`,
-      done === 0 ? '황금 급소 2곳을 빠르게 탭 (120% + 표식)' : fastRemain > 0 ? '나머지 1곳 빠르게 탭!' : '나머지 1곳 탭',
+      `${actName} · 급소 ${spots.length}곳 순서대로 (${done}/${spots.length})`,
+      done === 0 ? '1 → 2 → 3 순서로 빠르게 찌르면 120% + 확정 치명' : fastRemain > 0 ? `${done + 1}번 급소를 빠르게!` : `${done + 1}번 급소를 찌르기`,
       done > 0 && fastRemain > 0,
     );
   }

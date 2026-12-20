@@ -49,7 +49,7 @@ import { beginUiFrame, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, h
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askChoice, askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, drawDefeatFx, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, parryWidgetGeom, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type DefeatFx, type FxView, type Popup } from './render/combat';
+import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, drawDefeatFx, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, parryWidgetGeom, enemyWindup, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type DefeatFx, type FxView, type Popup } from './render/combat';
 import { drawGoblinShop, hitGoblinShop, openGoblinShop } from './render/goblinShop';
 import {
   actionsFor,
@@ -99,7 +99,7 @@ import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
 import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, gradeRangerComplete, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
-import { isMeleeAttackAction, meleeAttackDown, meleeAttackUp, resolveMeleeAttackAction, syncMeleeAttackState, type MeleeAttackState } from './render/meleeAttack';
+import { isMeleeAttackAction, meleeAttackDown, meleeAttackMove, meleeAttackUp, resolveMeleeAttackAction, syncMeleeAttackState, type MeleeAttackState } from './render/meleeAttack';
 import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, gradeMeleeComplete, isMeleePatternDefense, meleeDefenseArena, meleeLastHitPoint, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeActionResult, type MeleeDefenseState } from './render/meleeDefense';
 import { createTrainingStats, drawClassTutorial, drawLobbyTutorial, drawTrainingHud, hitClassTutorial, hitLobbyTutorial, hitTrainingHud, LOBBY_TUTORIAL_STEPS, TUTORIAL_STEPS, type ClassTutorialState, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
 import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
@@ -593,6 +593,10 @@ const WARRIOR_CHARGE_MS = 1000;
 /** 도적 그로기 약점 찌르기 · 레인저 조준 사격 마지막 타격 좌표 (이펙트 위치용) */
 let lastRogueHitPos: { x: number; y: number } | null = null;
 let lastRangerAimPos: { x: number; y: number } | null = null;
+/** v2.0 활: 과녁을 누르고 아래로 당겼다가 놓는 중 */
+/** 적 공격 예고 진동을 이번 예고에 이미 울렸는지 */
+let windupBuzzed = false;
+let rangerPull: { id: number; at: number; x0: number; y0: number; x: number; y: number } | null = null;
 /** 마법사 별자리 노드 결속 시전 상태 (한 붓 잇기 · 버튼 전환 · 재클릭 즉시) */
 let spellSelectedAction: HeroAction | null = null;
 let spellDraw: { pointerId: number; startedAt: number; litCount: number; spec: ConstellationSpec; pts: Pt[] } | null = null;
@@ -616,6 +620,7 @@ let meleeDefense: MeleeDefenseState | null = null;
 /** 전투 UI·판정·드래그·잔상 상태를 한곳에서 초기화한다 */
 function resetCombatUiState(clearPopups = true): void {
   if (clearPopups) popups = [];
+  rangerPull = null;
   combatFx = [];
   combatFeed = [];
   combatBanner = null;
@@ -1847,7 +1852,7 @@ function normalDungeonGearError(): string | null {
 }
 
 /** paid: 나이트메어 입장비 확인을 이미 받았다 */
-function startRun(paid = false): void {
+function startRun(paid = false, supplyAsked = false): void {
   if (isLobby() && currentAdv() === null) return void needAdventurer();
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   if (!isLobby()) return;
@@ -1861,6 +1866,26 @@ function startRun(paid = false): void {
     state.dungeonTheme = 'dungeon';
     saveSettings();
     return promptGuestLogin('저주받은 성 · 불타는 심연 및 나이트메어 던전은 Google 로그인 후 입장할 수 있습니다 (일반·지하미궁으로 전환됨).');
+  }
+  // v1.9: 받지 않은 무료 기본 보급품이 있으면 들어가기 전에 먼저 권한다 (무기·방어구 없이 들어가는 것 방지)
+  if (!supplyAsked && charCanClaimSupply()) {
+    const bare = state.equipment.main === null;
+    void askChoice({
+      title: '기본 보급품을 받고 출정할까요?',
+      lines: [bare ? '지금 무기가 없다. 무료 기본 보급품(무기 · 방어구 · 물약)을 받고 들어가자.' : '아직 받지 않은 무료 기본 보급품(무기 · 방어구 · 물약)이 있다.'],
+      choices: [{ label: '받고 출정', sub: '빈 칸에 장착하고 나머지는 가방 · 창고로' }, ...(bare ? [] : [{ label: '그냥 출정', sub: '보급품은 나중에 받는다' }])],
+      cancel: '그만두기',
+    }).then((pick) => {
+      if (pick === null) return;
+      if (pick === 0) claimStarterSupply();
+      startRun(paid, true);
+    });
+    return;
+  }
+  if (state.equipment.main === null) {
+    toast('무기 없이는 던전에 들어갈 수 없다 (창고에서 무기를 장착하세요)', 'err');
+    haptic('err');
+    return;
   }
   const bowErr = rangerBowEntryError();
   if (bowErr !== null) {
@@ -1879,7 +1904,7 @@ function startRun(paid = false): void {
   const fee = settings.difficulty === 'nightmare' ? NIGHTMARE_FEE : 0;
   if (fee > 0 && !paid) {
     void confirmNightmareFee(false).then((go) => {
-      if (go) startRun(true);
+      if (go) startRun(true, true);
     });
     return;
   }
@@ -2965,6 +2990,12 @@ function startWheelHold(code: string): void {
 function heroAction(index: number, fromKey = false): void {
   const action = actionOrder(state.hero)[index];
   if (action === undefined || state.phase !== 'combat') return;
+  // v2.0: 적 공격 패턴이 떠 있는 동안은 막기 차례 (공격 버튼 잠금)
+  if (activeCheck(state) !== null && !(state.hero.classId === 'mage' && action === 'classSkill2')) {
+    haptic('err');
+    setBanner('지금은 막기 차례! 패턴을 먼저 막으세요', '#ff8a7a', 900);
+    return;
+  }
   // 마법사의 '직업 2' 칸은 스크롤북 휠 버튼
   if (state.hero.classId === 'mage' && action === 'classSkill2') {
     if (spellWheel === null) openSpellWheel('click', '');
@@ -4953,11 +4984,10 @@ canvas.addEventListener('pointerdown', (e) => {
     if (aim !== null) {
       const dist = Math.hypot(x - aim.cx, y - aim.cy);
       if (dist <= aim.r * 1.3) {
-        const posScore = Math.max(0, Math.min(100, (1 - dist / (aim.r * 1.05)) * 100));
-        const aimScore = Math.min(100, Math.round(posScore + aim.focusBonus));
-        lastRangerAimPos = { x, y };
-        pending.push({ kind: 'act', action: 'basic', aimScore });
-        haptic(aimScore >= 80 ? 'ok' : 'tap');
+        // v2.0: 바로 쏘지 않고 시위를 당긴다 (손을 뗄 때 발사)
+        rangerPull = { id: e.pointerId, at: performance.now(), x0: x, y0: y, x, y };
+        lastRangerAimPos = { x: aim.cx, y: aim.cy };
+        haptic('tap');
         return;
       }
     }
@@ -5026,6 +5056,11 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   const { x, y } = pointerPos(e);
   setPointer(x, y, e.pointerType === 'mouse');
+  if (meleeAttack !== null) meleeAttackMove(meleeAttack, e.pointerId, x, y);
+  if (rangerPull !== null && rangerPull.id === e.pointerId) {
+    rangerPull.x = x;
+    rangerPull.y = y;
+  }
   if (spellWheel !== null) spellWheel.hover = spellWheelHoverAt(x, y);
   if (newsUi.drag !== null) {
     newsUi.scroll = Math.max(0, newsUi.drag.s0 - (y - newsUi.drag.y0));
@@ -5297,8 +5332,25 @@ const releasePointer = (e: PointerEvent): void => {
       haptic('tap');
     }
   }
+  if (rangerPull !== null && rangerPull.id === e.pointerId) {
+    const rp = rangerPull;
+    rangerPull = null;
+    const now = performance.now();
+    const aim = rangerAimTarget(cssW, cssH, state, now, rp.at);
+    if (aim !== null && state.phase === 'combat') {
+      const sweetR = aim.r * aim.sweetRatio;
+      const err = aim.ringR <= sweetR ? 0 : aim.ringR - sweetR;
+      let aimScore = Math.max(25, Math.round(100 - (err / (aim.r * 0.85)) * 75));
+      const drawn = rp.y - rp.y0;
+      // 아래로 충분히 당기지 않으면 약한 화살
+      if (drawn < 24 * combatLayout(cssW, cssH).s) aimScore = Math.min(aimScore, 40);
+      pending.push({ kind: 'act', action: 'basic', aimScore });
+      haptic(aimScore >= 80 ? 'ok' : 'tap');
+    }
+  }
   if (meleeAttack !== null && meleeAttack.chargePointerId === e.pointerId) {
-    const res = meleeAttackUp(meleeAttack, e.pointerId, performance.now());
+    const up = pointerPos(e);
+    const res = meleeAttackUp(meleeAttack, e.pointerId, performance.now(), cssW, cssH, up.x, up.y);
     if (res.handled) {
       if (res.haptic !== undefined) haptic(res.haptic);
       if (res.completed === true && res.action !== undefined) {
@@ -6143,6 +6195,12 @@ function frameBody(now: number): void {
   } else if (watching()) {
     drawWatch(now);
   } else if (state.encounter !== null && (state.phase === 'combat' || state.phase === 'dead')) {
+    // v2.0 적 공격 예고가 시작되면 한 번 진동
+    const wu = enemyWindup(state);
+    if (wu !== null && !windupBuzzed) {
+      windupBuzzed = true;
+      haptic('tap');
+    } else if (wu === null) windupBuzzed = false;
     drawCombat(ctx, cssW, cssH, state, {
       simMs: simNowMs(),
       realMs: now,
@@ -6152,6 +6210,7 @@ function frameBody(now: number): void {
       pressed: pressedAction,
       warriorCharge: warriorChargeProgress(now),
       warriorChargePos: warriorCharge !== null && warriorCharge.pointerId !== -1 ? { x: warriorCharge.x, y: warriorCharge.y } : null,
+      rangerPull: rangerPull !== null ? { at: rangerPull.at, x0: rangerPull.x0, y0: rangerPull.y0, x: rangerPull.x, y: rangerPull.y } : null,
       feed: combatFeed,
       banner: combatBanner,
       fxMs: now < hitstopUntil ? hitstopFrozenMs : now,

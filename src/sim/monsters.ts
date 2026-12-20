@@ -5,10 +5,11 @@ import type { GameState, Monster } from './types';
 
 /** 등급별 배율: 체력 · 피해 · 무력화 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
-  // 2026-12-13 QA 6차: 일반·엘리트·나이트메어 몬스터 전체 강화
-  normal: { hp: 150, dmg: 145, poise: 135, speed: 6, guard: 8, diff: 10, xp: 125 },
-  elite: { hp: 250, dmg: 180, poise: 190, speed: 15, guard: 12, diff: 22, xp: 300 },
-  nightmare: { hp: 400, dmg: 230, poise: 270, speed: 28, guard: 18, diff: 38, xp: 680 },
+  // v1.9 밸런스: 모험가 Lv30 · 스킬·퍽 80종에 맞춰 체력 약 +20% · 피해 약 +17% · 속도·대응 난이도 소폭 상향
+  // (2026-12-13 QA 6차 값: 일반 150·145 / 엘리트 250·180 / 나이트메어 400·230)
+  normal: { hp: 180, dmg: 170, poise: 150, speed: 8, guard: 9, diff: 13, xp: 125 },
+  elite: { hp: 300, dmg: 210, poise: 215, speed: 17, guard: 13, diff: 25, xp: 300 },
+  nightmare: { hp: 480, dmg: 270, poise: 300, speed: 30, guard: 19, diff: 41, xp: 680 },
 };
 
 const cache = new Map<string, MonsterDef>();

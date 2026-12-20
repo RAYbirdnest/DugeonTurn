@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 0c6566e (v1.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14495줄
+# neon-context-01-sim.txt · 코드 기준 커밋 3f01cb6 (v2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14513줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -180,7 +180,7 @@ export function equippedArtifacts(equipment: Partial<Record<EquipSlot, Item | nu
 }
 
 
-===== FILE: src/sim/books.ts (135줄) =====
+===== FILE: src/sim/books.ts (141줄) =====
 // 모험가 퍽·스킬 서적 (v0.96): 던전에서 나오고, 모험가가 로비에서 읽으면 그 퍽·스킬이 영구히 열린다.
 // 원래 해금 레벨이 높은 것일수록 드물게 나온다. 서적은 아이템이라 창고에 두거나 거래할 수 있다.
 import { ADV_SKILL_LEVELS, CLASS_IDS, CLASS_SKILLS, classSkillLevel, FAMILY_NAME as WEAPON_FAMILY_LABEL, SKILLS, type SkillId } from './data';
@@ -250,13 +250,13 @@ interface BookTarget {
 function buildTargets(): BookTarget[] {
   const out: BookTarget[] = [];
   for (const c of CLASS_IDS) {
-    for (const p of CLASS_PERKS[c]) out.push({ kind: 'perk', id: p.id, level: p.level, weight: Math.max(1, 21 - p.level) });
+    for (const p of CLASS_PERKS[c]) out.push({ kind: 'perk', id: p.id, level: p.level, weight: bookWeight(p.level) });
     CLASS_SKILLS[c].forEach((id, i) => {
       const lv = ADV_SKILL_LEVELS[id] ?? classSkillLevel(c, i);
-      out.push({ kind: 'skill', id, level: lv, weight: Math.max(1, 21 - lv) });
+      out.push({ kind: 'skill', id, level: lv, weight: bookWeight(lv) });
     });
   }
-  for (const p of ADV_PERKS) out.push({ kind: 'perk', id: p.id, level: p.level, weight: Math.max(1, 21 - p.level) });
+  for (const p of ADV_PERKS) out.push({ kind: 'perk', id: p.id, level: p.level, weight: bookWeight(p.level) });
   return out;
 }
 
@@ -280,6 +280,12 @@ export function bookTargetAt(roll: number): { kind: BookKind; id: string; level:
     left -= t.weight;
   }
   return all[all.length - 1];
+}
+
+/** 서적 뽑기 가중치 (v1.9: 낮은 등급(희귀, Lv5 이하) 서적을 2.5배 더 자주) */
+function bookWeight(level: number): number {
+  const w = Math.max(1, 21 - level);
+  return level <= 5 ? Math.floor(w * 2.5) : w;
 }
 
 /** 서적 등급: 해금 레벨이 높을수록 높다 */
@@ -1703,7 +1709,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2981줄) =====
+===== FILE: src/sim/combat.ts (2990줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -2811,16 +2817,21 @@ function afterMagicArtifactCast(state: GameState): void {
 
 interface MeleeAttackEval {
   mult: number;
-  grade: 'perfect' | 'good' | 'quick';
+  grade: 'perfect' | 'good' | 'quick' | 'whiff';
   bonusRes: boolean;
 }
 
-function evalMeleeAttack(meleeScore: number | undefined): MeleeAttackEval {
+/**
+ * v2.0 무기별 공격 조작: 단순 터치(점수 없음)는 90%.
+ * 검(방향 긋기) 완벽 125% · 도끼(힘 모으기) 완벽 140%, 너무 오래 쥐면 헛스윙 65% · 단검(급소 3곳 순서 연타) 완벽 120% + 확정 치명
+ */
+function evalMeleeAttack(meleeScore: number | undefined, cls: ClassId): MeleeAttackEval {
   if (typeof meleeScore !== 'number' || !Number.isFinite(meleeScore)) {
     return { mult: 90, grade: 'quick', bonusRes: false };
   }
   const sc = clamp(Math.floor(meleeScore), 0, 100);
-  if (sc >= 80) return { mult: 120, grade: 'perfect', bonusRes: true };
+  if (sc >= 80) return { mult: cls === 'barbarian' ? 140 : cls === 'warrior' ? 125 : 120, grade: 'perfect', bonusRes: true };
+  if (cls === 'barbarian' && sc < 30) return { mult: 65, grade: 'whiff', bonusRes: false };
   return { mult: 100, grade: 'good', bonusRes: false };
 }
 
@@ -2912,7 +2923,8 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
         !w.ranged &&
         sk.powerPct > 0;
       const rune = isMageMagic ? evalMageRune(h, runeScore) : null;
-      const melee = isMeleeAttackSkill ? evalMeleeAttack(meleeScore) : null;
+      const melee = isMeleeAttackSkill ? evalMeleeAttack(meleeScore, h.classId) : null;
+      if (melee?.grade === 'perfect' && h.classId === 'rogue') h.nextCrit = true;
       const runeShape = action === 'classSkill' ? 'triangle' : action === 'weaponSkill' ? 'zigzag' : 'circle';
       const castDebuff = sk.debuff?.kind;
       const castLabel =
@@ -3036,10 +3048,11 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       const basicDebuff = w.onHit?.debuff.kind;
       const dmgType = w.dmgType ?? 'phys';
       const isMeleeBasic = (h.classId === 'warrior' || h.classId === 'barbarian' || h.classId === 'rogue') && !w.ranged;
-      const melee = isMeleeBasic ? evalMeleeAttack(meleeScore) : null;
+      const melee = isMeleeBasic ? evalMeleeAttack(meleeScore, h.classId) : null;
+      if (melee?.grade === 'perfect' && h.classId === 'rogue') h.nextCrit = true;
       const meleeMult = melee !== null ? melee.mult : 100;
       const effBasicPct = pct(distMult, meleeMult);
-      const basicPoise = melee?.grade === 'perfect' ? 8 : 5;
+      const basicPoise = melee?.grade === 'perfect' ? (h.classId === 'warrior' ? 11 : 8) : melee?.grade === 'whiff' ? 2 : 5;
       const basicLabel =
         melee === null
           ? '기본 공격'
@@ -3051,7 +3064,9 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
                 : '급소 연타!'
             : melee.grade === 'quick'
               ? '빠른 공격'
-              : '기본 공격';
+              : melee.grade === 'whiff'
+                ? '헛스윙'
+                : '기본 공격';
       log(state, 'heroAct', basicLabel, {
         fx: {
           target: 'enemy',
@@ -8232,7 +8247,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1335줄) =====
+===== FILE: src/sim/items.ts (1337줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -9175,13 +9190,14 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const luckPts = Math.floor((luckOf(state) * 50) / LUCK_MAX);
   // v0.67: 유물은 나이트메어 보스(1.5%) · 숨겨진 상자(1%) · 잠긴 방 금고(0.5%) · 암시장 상자에서만 드랍 (그 외 0%)
   const artifact = 0;
-  const unique = nm ? 22 + shift * 4 + Math.floor(luckPts * 0.14) : 0;
-  const legendary = nm ? 60 + shift * 10 + Math.floor(luckPts * 0.24) : 3 + shift + Math.floor(luckPts * 0.1);
+  // v1.9 밸런스: 고등급 드랍을 낮춘다 (예전 나이트메어 고유 22+4p · 전설 60+10p · 매우 희귀 155+14p / 일반 전설 3+p · 매우 희귀 80+10p · 희귀 195+12p)
+  const unique = nm ? 13 + shift * 3 + Math.floor(luckPts * 0.14) : 0;
+  const legendary = nm ? 38 + shift * 7 + Math.floor(luckPts * 0.24) : 1 + Math.floor(shift / 2) + Math.floor(luckPts * 0.1);
   const rare = nm
-    ? 155 + shift * 14 + (luckPts - Math.floor(luckPts * 0.14) - Math.floor(luckPts * 0.24))
-    : 80 + shift * 10 + (luckPts - Math.floor(luckPts * 0.1));
-  const uncommon = (nm ? 250 : 195) + (nm ? 0 : shift * 12);
-  const common = nm ? 270 : 330;
+    ? 115 + shift * 10 + (luckPts - Math.floor(luckPts * 0.14) - Math.floor(luckPts * 0.24))
+    : 52 + shift * 7 + (luckPts - Math.floor(luckPts * 0.1));
+  const uncommon = (nm ? 235 : 170) + (nm ? 0 : shift * 10);
+  const common = nm ? 290 : 340;
   let rarity: Rarity =
     r < artifact
       ? 'artifact'
@@ -9300,7 +9316,8 @@ export function makeArtifactItem(state: LootCtx, forcedId?: ArtifactId): Item {
 }
 
 /** 무작위 드랍 한 번에 서적이 나올 확률 (천분율, 난이도별) */
-const BOOK_DROP_PER_MILLE: Record<Difficulty, number> = { normal: 25, nightmare: 40 };
+// v1.9 밸런스: 서적이 너무 안 나와 루즈하던 것 → 약 2배 (예전 일반 25 · 나이트메어 40)
+const BOOK_DROP_PER_MILLE: Record<Difficulty, number> = { normal: 55, nightmare: 75 };
 
 /** 서적 아이템 하나 (가중치 뽑기) */
 /** v1.0 2-2: 던전 서적은 봉인된 채로 나온다 (등급만 보인다 · 내용은 해독가가 정한다). 뽑기 가중치·난수 소비는 예전과 같다 */
@@ -9569,7 +9586,7 @@ export function rewardItems(state: GameState, n: number, floor: Rarity, pool: 'a
 }
 
 
-===== FILE: src/sim/monsters.ts (56줄) =====
+===== FILE: src/sim/monsters.ts (57줄) =====
 // 몬스터 정의 찾기. 결투장 고스트(rival)는 판마다 상대 장비로 만든 정의를 GameState에 들고 있다.
 // 등급(일반·엘리트·나이트메어)은 기본 정의에 배율을 곱한 정의로 바꿔서 돌려준다 (엘리트·나이트메어는 이름 앞에 등급이 붙는다).
 import { MONSTERS, TIER_LABEL, type MonsterDef, type MonsterKind, type MonsterTier } from './data';
@@ -9577,10 +9594,11 @@ import type { GameState, Monster } from './types';
 
 /** 등급별 배율: 체력 · 피해 · 무력화 % / 행동·이동 속도 +% / 방어 · 대응 난이도 +, 경험치 % */
 export const TIER_SCALE: Readonly<Record<MonsterTier, { hp: number; dmg: number; poise: number; speed: number; guard: number; diff: number; xp: number }>> = {
-  // 2026-12-13 QA 6차: 일반·엘리트·나이트메어 몬스터 전체 강화
-  normal: { hp: 150, dmg: 145, poise: 135, speed: 6, guard: 8, diff: 10, xp: 125 },
-  elite: { hp: 250, dmg: 180, poise: 190, speed: 15, guard: 12, diff: 22, xp: 300 },
-  nightmare: { hp: 400, dmg: 230, poise: 270, speed: 28, guard: 18, diff: 38, xp: 680 },
+  // v1.9 밸런스: 모험가 Lv30 · 스킬·퍽 80종에 맞춰 체력 약 +20% · 피해 약 +17% · 속도·대응 난이도 소폭 상향
+  // (2026-12-13 QA 6차 값: 일반 150·145 / 엘리트 250·180 / 나이트메어 400·230)
+  normal: { hp: 180, dmg: 170, poise: 150, speed: 8, guard: 9, diff: 13, xp: 125 },
+  elite: { hp: 300, dmg: 210, poise: 215, speed: 17, guard: 13, diff: 25, xp: 300 },
+  nightmare: { hp: 480, dmg: 270, poise: 300, speed: 30, guard: 19, diff: 41, xp: 680 },
 };
 
 const cache = new Map<string, MonsterDef>();
@@ -14040,7 +14058,7 @@ export interface CombatFx {
   /** 레인저 조준 사격 등급 (이펙트·피드 강조용) */
   aimGrade?: 'bullseye' | 'inner' | 'outer' | 'quick';
   /** 근거리 공격 기믹 등급 (perfect: 120%+자원 · good: 100% · quick: 90% 즉시) */
-  meleeGrade?: 'perfect' | 'good' | 'quick';
+  meleeGrade?: 'perfect' | 'good' | 'quick' | 'whiff';
   /** 마법사 룬 시전 여부·등급·모양·속성 대형 스펠 연출 */
   magic?: boolean;
   runeGrade?: 'perfect' | 'good' | 'weak' | 'quick';
