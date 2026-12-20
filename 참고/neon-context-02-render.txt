@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 b2fe9cc (v1.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 42개 · 27405줄
+# neon-context-02-render.txt · 코드 기준 커밋 7613633 (v1.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 42개 · 27405줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
