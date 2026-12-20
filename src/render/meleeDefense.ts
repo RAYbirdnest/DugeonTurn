@@ -194,6 +194,25 @@ function toScreen(arena: Rect, nx: number, ny: number): { x: number; y: number }
   return { x: ix + nx * iw, y: iy + ny * ih };
 }
 
+/** v1.8 이펙트: 방금 막은 상자(전사)·도약한 자리(도적)·벤 선 가운데(바바리안)의 화면 좌표와 크기 */
+export function meleeLastHitPoint(st: MeleeDefenseState, arena: Rect): { x: number; y: number; size: number } | null {
+  const md = effMinDim(arena);
+  if (st.classId === 'warrior') {
+    const b = [...st.boxes].reverse().find((t) => t.done);
+    if (b === undefined) return null;
+    const p = toScreen(arena, b.nx, b.ny);
+    return { ...p, size: Math.max(70, b.r * md * 2.6) };
+  }
+  if (st.classId === 'barbarian') {
+    const sl = [...st.slashes].reverse().find((t) => t.cut);
+    if (sl === undefined) return null;
+    const p = toScreen(arena, (sl.x1 + sl.x2) / 2, (sl.y1 + sl.y2) / 2);
+    return { ...p, size: md * 0.6 };
+  }
+  const p = toScreen(arena, st.rogueX, st.rogueY);
+  return { ...p, size: md * 0.55 };
+}
+
 function toNorm(arena: Rect, x: number, y: number): { nx: number; ny: number } {
   const { ix, iy, iw, ih } = arenaInner(arena);
   return {

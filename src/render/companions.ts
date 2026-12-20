@@ -198,6 +198,15 @@ function companionLayout(area: Rect, s0: number, nRows: number, withList = true)
 }
 
 /** withList=false: 상인 탭에서 동료 한 명을 연 화면 (왼쪽 목록 없이 오른쪽 내용만) */
+/** v1.8 조력자 전용 일러스트 (portraits/<키>.webp · 없으면 예전 직업 초상) */
+export const COMPANION_ART: Record<CompanionId, string> = {
+  mage: 'npc_sage',
+  rogue: 'npc_trader',
+  warrior: 'npc_drill',
+  ranger: 'npc_scout',
+  barbarian: 'npc_arena',
+};
+
 export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: number, info: CompanionsInfo, withList = true): void {
   const rows = rowsFor(info);
   const C = companionLayout(area, s0, rows.length, withList);
@@ -212,7 +221,7 @@ export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: nu
     const fs = Math.min(r.h - 8, UI.compact ? 36 : 60 * s);
     const fr = { x: r.x + 6 * s, y: r.y + (r.h - fs) / 2, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, info.now + i * 700);
-    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: d.cls });
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: d.cls, npcKey: COMPANION_ART[id] });
     const tx = fr.x + fs + 8 * s;
     const tw = r.x + r.w - tx - 6 * s;
     txt(ctx, fit(ctx, d.name, tw, (UI.compact ? 13 : 15) * s, true, true), tx, r.y + r.h / 2 - 8 * s, (UI.compact ? 13 : 15) * s, on ? T.goldHi : T.text, { bold: true, title: true, baseline: 'middle' });

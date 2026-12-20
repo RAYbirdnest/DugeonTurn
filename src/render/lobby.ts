@@ -36,7 +36,7 @@ import { drawPerkIcon } from './perkIcons';
 import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
-import { COMPANION_IDS, COMPANIONS, type CompanionId } from './companions';
+import { COMPANION_ART, COMPANION_IDS, COMPANIONS, type CompanionId } from './companions';
 import { PARTY_MAX } from '../online/socialTypes';
 import { GUEST_HOME_BANNER, GUEST_MAX_LEVEL, GUEST_STASH_CAP } from '../guestPolicy';
 import { NIGHTMARE_FEE } from '../profile';
@@ -2338,7 +2338,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const fs = Math.min(r.w - 16, r.h * 0.58);
     const fr = { x: r.x + (r.w - fs) / 2, y: r.y + 8 * s, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, now);
-    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now, classId: d.cls });
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now, classId: d.cls, npcKey: COMPANION_ART[ui.companion] });
     txt(ctx, fit(ctx, d.name, r.w - 12, 15 * s, true, true), r.x + r.w / 2, fr.y + fs + 8 * s, 15 * s, T.goldHi, { align: 'center', bold: true, title: true });
     txt(ctx, fit(ctx, d.title, r.w - 12, 11 * s), r.x + r.w / 2, fr.y + fs + 28 * s, 11 * s, T.textSub, { align: 'center' });
     return;
@@ -3001,7 +3001,7 @@ function drawMerchantGallery(ctx: CanvasRenderingContext2D, w: number, h: number
     const fr = { x: r.x + (r.w - fs) / 2, y: r.y + (UI.compact ? 5 : 10 * s), w: fs, h: fs };
     if (e.kind === 'companion') {
       drawFaceFrame(ctx, fr, 1, 1, now + i * 600);
-      drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: now + i * 600, classId: COMPANIONS[e.id].cls });
+      drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: now + i * 600, classId: COMPANIONS[e.id].cls, npcKey: COMPANION_ART[e.id] });
     } else if (e.id === 'jeweler') drawJewelerFace(ctx, fr, now);
     else drawNpcFace(ctx, fr, e.id, now);
     const ty = fr.y + fs + (UI.compact ? 4 : 8 * s);

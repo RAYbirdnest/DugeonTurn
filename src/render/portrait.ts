@@ -4,7 +4,7 @@ import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 import type { Rect } from './layout';
 import { monsterImageUrl } from './monsterImages';
-import { lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait, type HeroPortraitState } from './portraitImages';
+import { lookupExtraPortrait, lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait, type HeroPortraitState } from './portraitImages';
 
 const N = 24;
 type Grid = string[][];
@@ -105,6 +105,8 @@ export interface HeroFaceState {
   classId?: ClassId;
   /** 모험가 초상 번호 (모험가일 때만) */
   advPortrait?: number;
+  /** v1.8 조력자 일러스트 키 (portraits/<키>.webp가 있으면 그 그림) */
+  npcKey?: string;
 }
 
 /** 체력 단계: 0 멀쩡 · 1 긁힘 · 2 멍과 피 · 3 피범벅 · 4 빈사 · 5 쓰러짐 */
@@ -284,7 +286,8 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
   const atkAge = st.attackAge ?? 9999;
   const attacking = !dead && !flinch && atkAge < 550;
   const faceState: HeroPortraitState = dead ? 'dead' : flinch ? 'hurt' : attacking ? 'attack' : 'idle';
-  const looked = lookupHeroPortrait(cls, faceState, st.advPortrait);
+  const extra = st.npcKey !== undefined ? lookupExtraPortrait(st.npcKey) : null;
+  const looked = extra !== null && extra.state !== 'error' ? extra : lookupHeroPortrait(cls, faceState, st.advPortrait);
 
   if (looked.state === 'loading') {
     ctx.fillStyle = '#1a1512';
@@ -528,6 +531,9 @@ let goblinImg: HTMLImageElement | null = null;
 let goblinState: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
 
 function ensureGoblinPortrait(): HTMLImageElement | null {
+  // v1.8: 고블린 상인 전용 일러스트가 있으면 그것
+  const own = lookupExtraPortrait('npc_goblin');
+  if (own !== null && own.state === 'ready') return own.img;
   if (goblinState === 'ready') return goblinImg;
   if (goblinState === 'idle' && typeof Image !== 'undefined') {
     goblinState = 'loading';
@@ -589,7 +595,8 @@ export function drawGoblinMerchantFace(ctx: CanvasRenderingContext2D, r: Rect): 
     ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(img, nw * 0.14, nh * 0.02, nw * 0.72, nh * 0.72, r.x, r.y, r.w, r.h);
+    if (img !== goblinImg) ctx.drawImage(img, r.x, r.y, r.w, r.h);
+    else ctx.drawImage(img, nw * 0.14, nh * 0.02, nw * 0.72, nh * 0.72, r.x, r.y, r.w, r.h);
   }
   ctx.strokeStyle = '#e0b75a';
   ctx.lineWidth = 2;

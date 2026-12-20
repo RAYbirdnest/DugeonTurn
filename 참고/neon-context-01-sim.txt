@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 036739a (v1.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14493줄
+# neon-context-01-sim.txt · 코드 기준 커밋 7a238f0 (v1.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 26개 · 14495줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -1703,7 +1703,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2979줄) =====
+===== FILE: src/sim/combat.ts (2981줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -4279,10 +4279,12 @@ const AFFIX_POOL: Record<ClassId, readonly CheckAffix[]> = {
 
 /** 나이트메어의 엘리트·나이트메어 등급·네임드는 변형 1개, 보스는 2개 (RNG를 쓰지 않는 해시로 정한다) */
 function rollAffixes(state: GameState, m: Monster, type: CheckType, checkId: number): CheckAffix[] | undefined {
-  if (state.difficulty !== 'nightmare' || type === 'swap' || type === 'support' || state.training === true) return undefined;
+  if (state.difficulty !== 'nightmare' || type === 'swap' || type === 'support') return undefined;
   const def = defOf(state, m);
-  const boss = def.boss === true;
-  if (!boss && def.named === undefined && m.tier === 'normal') return undefined;
+  // 훈련장 하이롤러 연습: 허수아비도 변형 1개 (네 번에 한 번은 2개)
+  const training = state.training === true;
+  const boss = def.boss === true || (training && checkId % 4 === 3);
+  if (!training && !boss && def.named === undefined && m.tier === 'normal') return undefined;
   const pool = AFFIX_POOL[state.hero.classId] ?? AFFIX_POOL.warrior;
   let x = (Math.imul(checkId + 1, 0x9e3779b1) ^ Math.imul(m.id + 7, 0x85ebca6b) ^ Math.imul(state.seed, 0xc2b2ae35)) >>> 0;
   const out: CheckAffix[] = [];

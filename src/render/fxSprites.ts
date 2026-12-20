@@ -30,13 +30,21 @@ export type FxName =
   | 'fx_chest'
   | 'fx_drop_beam'
   | 'fx_extract'
-  | 'fx_collapse_dust';
+  | 'fx_collapse_dust'
+  // v1.8 추가 요청분 (파일이 들어오면 저절로 쓰인다)
+  | 'fx_sword_qi'
+  | 'fx_skull_crush'
+  | 'fx_stab_point'
+  | 'fx_shield_raise'
+  | 'fx_target_lock'
+  | 'fx_shadow_leap'
+  | 'fx_arrow_pierce';
 
 const FRAMES = 8;
 const CELL = 128;
 
 /** 빛 이펙트는 더해 그리기(lighter), 먼지·피는 보통으로 */
-const NORMAL_BLEND: ReadonlySet<FxName> = new Set<FxName>(['fx_bleed', 'fx_collapse_dust', 'fx_slow', 'fx_weak']);
+const NORMAL_BLEND: ReadonlySet<FxName> = new Set<FxName>(['fx_bleed', 'fx_collapse_dust', 'fx_slow', 'fx_weak', 'fx_skull_crush']);
 
 interface Entry {
   img: HTMLImageElement;
@@ -65,6 +73,11 @@ function sheet(name: FxName): HTMLImageElement | null {
   return e !== null && e.ready ? e.img : null;
 }
 
+/** 그 이펙트 그림 파일이 빌드에 들어 있는지 */
+export function hasFx(name: FxName): boolean {
+  return hasAsset(`fx/${name}.webp`);
+}
+
 /** 전투·던전 진입 때 미리 받아 둔다 (첫 타격에 비어 보이지 않게) */
 export function preloadFxSprites(): void {
   for (const n of ALL_FX) sheet(n);
@@ -77,6 +90,7 @@ const ALL_FX: readonly FxName[] = [
   'fx_bleed', 'fx_poison', 'fx_burn', 'fx_slow', 'fx_weak',
   'fx_heal', 'fx_shield', 'fx_levelup', 'fx_buff',
   'fx_chest', 'fx_drop_beam', 'fx_extract', 'fx_collapse_dust',
+  'fx_sword_qi', 'fx_skull_crush', 'fx_stab_point', 'fx_shield_raise', 'fx_target_lock', 'fx_shadow_leap', 'fx_arrow_pierce',
 ];
 
 interface Live {

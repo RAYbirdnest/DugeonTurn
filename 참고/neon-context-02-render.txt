@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 036739a (v1.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 43개 · 27611줄
+# neon-context-02-render.txt · 코드 기준 커밋 7a238f0 (v1.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 43개 · 27672줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -4062,7 +4062,7 @@ export function drawDefeatFx(ctx: CanvasRenderingContext2D, w: number, h: number
 }
 
 
-===== FILE: src/render/companions.ts (256줄) =====
+===== FILE: src/render/companions.ts (265줄) =====
 // 「조력자」 (v1.1, v1.1.1부터 상인 탭): 서적 해독 · 서적 교환 · 스탯 재분배 · 대리 던전 · 훈련장을 맡는 NPC 다섯.
 // 마법사 해독가(봉인된 서적 해독·합치기) · 도적 교환상(서적 3권 → 새 서적) · 전사 교관(스탯 재분배)
 // · 레인저 정찰대장(대리 던전 파견) · 바바리안 투기장지기(훈련장 안내).
@@ -4263,6 +4263,15 @@ function companionLayout(area: Rect, s0: number, nRows: number, withList = true)
 }
 
 /** withList=false: 상인 탭에서 동료 한 명을 연 화면 (왼쪽 목록 없이 오른쪽 내용만) */
+/** v1.8 조력자 전용 일러스트 (portraits/<키>.webp · 없으면 예전 직업 초상) */
+export const COMPANION_ART: Record<CompanionId, string> = {
+  mage: 'npc_sage',
+  rogue: 'npc_trader',
+  warrior: 'npc_drill',
+  ranger: 'npc_scout',
+  barbarian: 'npc_arena',
+};
+
 export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: number, info: CompanionsInfo, withList = true): void {
   const rows = rowsFor(info);
   const C = companionLayout(area, s0, rows.length, withList);
@@ -4277,7 +4286,7 @@ export function drawCompanions(ctx: CanvasRenderingContext2D, area: Rect, s0: nu
     const fs = Math.min(r.h - 8, UI.compact ? 36 : 60 * s);
     const fr = { x: r.x + 6 * s, y: r.y + (r.h - fs) / 2, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, info.now + i * 700);
-    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: d.cls });
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 700, classId: d.cls, npcKey: COMPANION_ART[id] });
     const tx = fr.x + fs + 8 * s;
     const tw = r.x + r.w - tx - 6 * s;
     txt(ctx, fit(ctx, d.name, tw, (UI.compact ? 13 : 15) * s, true, true), tx, r.y + r.h / 2 - 8 * s, (UI.compact ? 13 : 15) * s, on ? T.goldHi : T.text, { bold: true, title: true, baseline: 'middle' });
@@ -4505,7 +4514,7 @@ export function drawHeroToken(
 }
 
 
-===== FILE: src/render/fxSprites.ts (162줄) =====
+===== FILE: src/render/fxSprites.ts (176줄) =====
 // v1.7 이펙트 스프라이트 (Gemini 리소스: public/assets/fx/<이름>.webp, 128×128 8칸 가로 시트, 투명 배경)
 // 그림이 없거나 아직 못 받았으면 아무것도 그리지 않는다 (예전 코드 연출은 그대로 남아 있다).
 import { assetUrl, hasAsset } from './assetUrl';
@@ -4538,13 +4547,21 @@ export type FxName =
   | 'fx_chest'
   | 'fx_drop_beam'
   | 'fx_extract'
-  | 'fx_collapse_dust';
+  | 'fx_collapse_dust'
+  // v1.8 추가 요청분 (파일이 들어오면 저절로 쓰인다)
+  | 'fx_sword_qi'
+  | 'fx_skull_crush'
+  | 'fx_stab_point'
+  | 'fx_shield_raise'
+  | 'fx_target_lock'
+  | 'fx_shadow_leap'
+  | 'fx_arrow_pierce';
 
 const FRAMES = 8;
 const CELL = 128;
 
 /** 빛 이펙트는 더해 그리기(lighter), 먼지·피는 보통으로 */
-const NORMAL_BLEND: ReadonlySet<FxName> = new Set<FxName>(['fx_bleed', 'fx_collapse_dust', 'fx_slow', 'fx_weak']);
+const NORMAL_BLEND: ReadonlySet<FxName> = new Set<FxName>(['fx_bleed', 'fx_collapse_dust', 'fx_slow', 'fx_weak', 'fx_skull_crush']);
 
 interface Entry {
   img: HTMLImageElement;
@@ -4573,6 +4590,11 @@ function sheet(name: FxName): HTMLImageElement | null {
   return e !== null && e.ready ? e.img : null;
 }
 
+/** 그 이펙트 그림 파일이 빌드에 들어 있는지 */
+export function hasFx(name: FxName): boolean {
+  return hasAsset(`fx/${name}.webp`);
+}
+
 /** 전투·던전 진입 때 미리 받아 둔다 (첫 타격에 비어 보이지 않게) */
 export function preloadFxSprites(): void {
   for (const n of ALL_FX) sheet(n);
@@ -4585,6 +4607,7 @@ const ALL_FX: readonly FxName[] = [
   'fx_bleed', 'fx_poison', 'fx_burn', 'fx_slow', 'fx_weak',
   'fx_heal', 'fx_shield', 'fx_levelup', 'fx_buff',
   'fx_chest', 'fx_drop_beam', 'fx_extract', 'fx_collapse_dust',
+  'fx_sword_qi', 'fx_skull_crush', 'fx_stab_point', 'fx_shield_raise', 'fx_target_lock', 'fx_shadow_leap', 'fx_arrow_pierce',
 ];
 
 interface Live {
@@ -9735,7 +9758,7 @@ import { drawPerkIcon } from './perkIcons';
 import { drawFullscreenButton } from './overlays';
 import { drawItemIcon } from './itemImages';
 import { drawFaceFrame, drawHeroFace, drawJewelerFace, drawNpcFace } from './portrait';
-import { COMPANION_IDS, COMPANIONS, type CompanionId } from './companions';
+import { COMPANION_ART, COMPANION_IDS, COMPANIONS, type CompanionId } from './companions';
 import { PARTY_MAX } from '../online/socialTypes';
 import { GUEST_HOME_BANNER, GUEST_MAX_LEVEL, GUEST_STASH_CAP } from '../guestPolicy';
 import { NIGHTMARE_FEE } from '../profile';
@@ -12037,7 +12060,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     const fs = Math.min(r.w - 16, r.h * 0.58);
     const fr = { x: r.x + (r.w - fs) / 2, y: r.y + 8 * s, w: fs, h: fs };
     drawFaceFrame(ctx, fr, 1, 1, now);
-    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now, classId: d.cls });
+    drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now, classId: d.cls, npcKey: COMPANION_ART[ui.companion] });
     txt(ctx, fit(ctx, d.name, r.w - 12, 15 * s, true, true), r.x + r.w / 2, fr.y + fs + 8 * s, 15 * s, T.goldHi, { align: 'center', bold: true, title: true });
     txt(ctx, fit(ctx, d.title, r.w - 12, 11 * s), r.x + r.w / 2, fr.y + fs + 28 * s, 11 * s, T.textSub, { align: 'center' });
     return;
@@ -12700,7 +12723,7 @@ function drawMerchantGallery(ctx: CanvasRenderingContext2D, w: number, h: number
     const fr = { x: r.x + (r.w - fs) / 2, y: r.y + (UI.compact ? 5 : 10 * s), w: fs, h: fs };
     if (e.kind === 'companion') {
       drawFaceFrame(ctx, fr, 1, 1, now + i * 600);
-      drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: now + i * 600, classId: COMPANIONS[e.id].cls });
+      drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: now + i * 600, classId: COMPANIONS[e.id].cls, npcKey: COMPANION_ART[e.id] });
     } else if (e.id === 'jeweler') drawJewelerFace(ctx, fr, now);
     else drawNpcFace(ctx, fr, e.id, now);
     const ty = fr.y + fs + (UI.compact ? 4 : 8 * s);
@@ -13351,7 +13374,7 @@ function drawAttackBadge(
 }
 
 
-===== FILE: src/render/meleeDefense.ts (1448줄) =====
+===== FILE: src/render/meleeDefense.ts (1467줄) =====
 // 근거리 3직업 전용 수행형 방어 시스템 (방향 2: 리듬 타이밍 대기 완전 제거).
 // - 전사 (warrior): 「방패 각도 막기」 — 중앙 방패 코어를 목표 가드 박스로 끌어다 넣으면 즉시 완벽 방어 (다단은 1→2→3 연속 통과)
 // - 바바리안 (barbarian): 「정면 가로베기」 — 화면에 그어지는 적의 붉은 공격 궤적선(1~3개)을 드래그로 가로질러 베어 끊어내면 즉시 완벽 쳐내기
@@ -13546,6 +13569,25 @@ function effMinDim(arena: Rect): number {
 function toScreen(arena: Rect, nx: number, ny: number): { x: number; y: number } {
   const { ix, iy, iw, ih } = arenaInner(arena);
   return { x: ix + nx * iw, y: iy + ny * ih };
+}
+
+/** v1.8 이펙트: 방금 막은 상자(전사)·도약한 자리(도적)·벤 선 가운데(바바리안)의 화면 좌표와 크기 */
+export function meleeLastHitPoint(st: MeleeDefenseState, arena: Rect): { x: number; y: number; size: number } | null {
+  const md = effMinDim(arena);
+  if (st.classId === 'warrior') {
+    const b = [...st.boxes].reverse().find((t) => t.done);
+    if (b === undefined) return null;
+    const p = toScreen(arena, b.nx, b.ny);
+    return { ...p, size: Math.max(70, b.r * md * 2.6) };
+  }
+  if (st.classId === 'barbarian') {
+    const sl = [...st.slashes].reverse().find((t) => t.cut);
+    if (sl === undefined) return null;
+    const p = toScreen(arena, (sl.x1 + sl.x2) / 2, (sl.y1 + sl.y2) / 2);
+    return { ...p, size: md * 0.6 };
+  }
+  const p = toScreen(arena, st.rogueX, st.rogueY);
+  return { ...p, size: md * 0.55 };
 }
 
 function toNorm(arena: Rect, x: number, y: number): { nx: number; ny: number } {
@@ -17009,14 +17051,14 @@ export function drawPerkIcon(ctx: CanvasRenderingContext2D, id: string, r: Rect,
 }
 
 
-===== FILE: src/render/portrait.ts (918줄) =====
+===== FILE: src/render/portrait.ts (925줄) =====
 // 포트레이트: 직업 5종·상인 3종 손그림 WebP 일러스트 우선 렌더링 + 체력 단계별 핏빛 비네트·피격/회복·쓰러짐 연출.
 // 일러스트 파일 로드 실패 시에만 24×24 픽셀 도트로 폴백한다.
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
 import type { Rect } from './layout';
 import { monsterImageUrl } from './monsterImages';
-import { lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait, type HeroPortraitState } from './portraitImages';
+import { lookupExtraPortrait, lookupHeroPortrait, lookupJewelerPortrait, lookupNpcPortrait, type HeroPortraitState } from './portraitImages';
 
 const N = 24;
 type Grid = string[][];
@@ -17117,6 +17159,8 @@ export interface HeroFaceState {
   classId?: ClassId;
   /** 모험가 초상 번호 (모험가일 때만) */
   advPortrait?: number;
+  /** v1.8 조력자 일러스트 키 (portraits/<키>.webp가 있으면 그 그림) */
+  npcKey?: string;
 }
 
 /** 체력 단계: 0 멀쩡 · 1 긁힘 · 2 멍과 피 · 3 피범벅 · 4 빈사 · 5 쓰러짐 */
@@ -17296,7 +17340,8 @@ export function drawHeroFace(ctx: CanvasRenderingContext2D, r: Rect, st: HeroFac
   const atkAge = st.attackAge ?? 9999;
   const attacking = !dead && !flinch && atkAge < 550;
   const faceState: HeroPortraitState = dead ? 'dead' : flinch ? 'hurt' : attacking ? 'attack' : 'idle';
-  const looked = lookupHeroPortrait(cls, faceState, st.advPortrait);
+  const extra = st.npcKey !== undefined ? lookupExtraPortrait(st.npcKey) : null;
+  const looked = extra !== null && extra.state !== 'error' ? extra : lookupHeroPortrait(cls, faceState, st.advPortrait);
 
   if (looked.state === 'loading') {
     ctx.fillStyle = '#1a1512';
@@ -17540,6 +17585,9 @@ let goblinImg: HTMLImageElement | null = null;
 let goblinState: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
 
 function ensureGoblinPortrait(): HTMLImageElement | null {
+  // v1.8: 고블린 상인 전용 일러스트가 있으면 그것
+  const own = lookupExtraPortrait('npc_goblin');
+  if (own !== null && own.state === 'ready') return own.img;
   if (goblinState === 'ready') return goblinImg;
   if (goblinState === 'idle' && typeof Image !== 'undefined') {
     goblinState = 'loading';
@@ -17601,7 +17649,8 @@ export function drawGoblinMerchantFace(ctx: CanvasRenderingContext2D, r: Rect): 
     ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     ctx.clip();
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(img, nw * 0.14, nh * 0.02, nw * 0.72, nh * 0.72, r.x, r.y, r.w, r.h);
+    if (img !== goblinImg) ctx.drawImage(img, r.x, r.y, r.w, r.h);
+    else ctx.drawImage(img, nw * 0.14, nh * 0.02, nw * 0.72, nh * 0.72, r.x, r.y, r.w, r.h);
   }
   ctx.strokeStyle = '#e0b75a';
   ctx.lineWidth = 2;
@@ -17929,7 +17978,7 @@ export function drawBrokerFace(ctx: CanvasRenderingContext2D, r: Rect, now: numb
 }
 
 
-===== FILE: src/render/portraitImages.ts (114줄) =====
+===== FILE: src/render/portraitImages.ts (121줄) =====
 /// <reference types="vite/client" />
 // 직업(5종)·상인/제작 NPC(6종) 초상화 일러스트 에셋 로더 (public/assets/portraits/<key>.webp).
 import { assetUrl, hasAsset } from './assetUrl';
@@ -18034,6 +18083,13 @@ export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 
     if (variant.state === 'ready') return variant;
   }
   return lookup(classId);
+}
+
+/** v1.8 조력자·고블린 상인 일러스트 (portraits/<key>.webp, 파일이 있을 때만) */
+export function lookupExtraPortrait(key: string): PortraitLookup | null {
+  if (!hasAsset(`portraits/${key}.webp`)) return null;
+  loadOne(key as PortraitKey);
+  return lookup(key as PortraitKey);
 }
 
 export function lookupNpcPortrait(id: MerchantId): PortraitLookup {
@@ -19400,8 +19456,8 @@ export function drawRangerInterceptOverlay(
     drawRangerFramedBg(ctx, arena, f, s, titleStr, remSec, prog, done, isSwap, accent, pulse);
   }
 
-  // 휩쓸기(swipe) 방향 힌트 음영
-  if (c.type === 'swipe') {
+  // 휩쓸기(swipe) 방향 힌트 음영 (창 없는 던전 화면에서는 초록 사각형으로 남아 보여서 그리지 않는다)
+  if (c.type === 'swipe' && !windowless) {
     const leftSide = c.dir === 'left';
     ctx.fillStyle = 'rgba(94,232,138,0.09)';
     ctx.fillRect(leftSide ? f.x : f.x + f.w * 0.5, f.y, f.w * 0.5, f.h);
@@ -26667,7 +26723,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/tutorial.ts (913줄) =====
+===== FILE: src/render/tutorial.ts (918줄) =====
 // 실전 상황형 인터랙티브 튜토리얼(전투 중 해당 상황에 맞춘 스포트라이트·움직이는 예시) + 로비 훈련장(허수아비) 드로잉 및 실시간 딜 미터기 HUD.
 import { activeCheck } from '../judge';
 import { heroReady } from '../sim/combat';
@@ -27302,6 +27358,8 @@ export interface TrainingStats {
   defTotal: number;
   defPerfect: number;
   passive: boolean;
+  /** 하이롤러(나이트메어) 패턴 연습 중 */
+  nightmare?: boolean;
 }
 
 export function createTrainingStats(now: number): TrainingStats {
@@ -27345,7 +27403,7 @@ export function trainingHudLayout(w: number, h: number): TrainingHudLayout {
   };
 }
 
-export type TrainingHudHit = 'togglePassive' | 'groggy' | 'reset' | 'guide' | null;
+export type TrainingHudHit = 'togglePassive' | 'groggy' | 'reset' | 'guide' | 'difficulty' | null;
 
 export function hitTrainingHud(w: number, h: number, x: number, y: number): TrainingHudHit {
   const H = trainingHudLayout(w, h);
@@ -27353,6 +27411,7 @@ export function hitTrainingHud(w: number, h: number, x: number, y: number): Trai
   if (inRect(H.groggy, x, y)) return 'groggy';
   if (inRect(H.reset, x, y)) return 'reset';
   if (inRect(H.guide, x, y)) return 'guide';
+  if (inRect(H.badge, x, y)) return 'difficulty';
   return null;
 }
 
@@ -27361,9 +27420,11 @@ export function drawTrainingHud(ctx: CanvasRenderingContext2D, w: number, h: num
   const s = H.s;
 
   // 왼쪽 상단 훈련장 배지
-  panel(ctx, H.badge, { corners: false, accent: '#6fe08a' });
+  // 누르면 일반 ⇄ 하이롤러(나이트메어) 패턴 난이도가 바뀐다
+  const nm = st.nightmare === true;
+  panel(ctx, H.badge, { corners: false, accent: nm ? '#ff6a7a' : '#6fe08a', glow: nm });
   const bMax = Math.max(10, Math.floor(H.badge.h * 0.45));
-  txt(ctx, fit(ctx, '훈련장 · 피해 0 연습', H.badge.w - 10, 11.5 * s, true, false, bMax), H.badge.x + H.badge.w / 2, H.badge.y + H.badge.h / 2 + 0.5, 11.5 * s, '#b8ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
+  txt(ctx, fit(ctx, nm ? '난이도: 하이롤러 패턴 ⇄' : '난이도: 일반 패턴 ⇄', H.badge.w - 10, 11.5 * s, true, false, bMax), H.badge.x + H.badge.w / 2, H.badge.y + H.badge.h / 2 + 0.5, 11.5 * s, nm ? '#ffb0b8' : '#b8ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
 
   // 오른쪽 상단 실시간 딜 미터기 + 연습 컨트롤
   panel(ctx, H.panel, { tone: 'raised', accent: 'rgba(111,224,138,0.68)', s });
