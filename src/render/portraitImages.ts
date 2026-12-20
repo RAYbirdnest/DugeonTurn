@@ -104,6 +104,13 @@ export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 
   return lookup(classId);
 }
 
+/** v1.8 조력자·고블린 상인 일러스트 (portraits/<key>.webp, 파일이 있을 때만) */
+export function lookupExtraPortrait(key: string): PortraitLookup | null {
+  if (!hasAsset(`portraits/${key}.webp`)) return null;
+  loadOne(key as PortraitKey);
+  return lookup(key as PortraitKey);
+}
+
 export function lookupNpcPortrait(id: MerchantId): PortraitLookup {
   return lookup(`npc_${id}`);
 }

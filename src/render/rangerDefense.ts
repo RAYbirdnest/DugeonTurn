@@ -460,8 +460,8 @@ export function drawRangerInterceptOverlay(
     drawRangerFramedBg(ctx, arena, f, s, titleStr, remSec, prog, done, isSwap, accent, pulse);
   }
 
-  // 휩쓸기(swipe) 방향 힌트 음영
-  if (c.type === 'swipe') {
+  // 휩쓸기(swipe) 방향 힌트 음영 (창 없는 던전 화면에서는 초록 사각형으로 남아 보여서 그리지 않는다)
+  if (c.type === 'swipe' && !windowless) {
     const leftSide = c.dir === 'left';
     ctx.fillStyle = 'rgba(94,232,138,0.09)';
     ctx.fillRect(leftSide ? f.x : f.x + f.w * 0.5, f.y, f.w * 0.5, f.h);

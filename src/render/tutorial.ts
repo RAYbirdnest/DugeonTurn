@@ -632,6 +632,8 @@ export interface TrainingStats {
   defTotal: number;
   defPerfect: number;
   passive: boolean;
+  /** 하이롤러(나이트메어) 패턴 연습 중 */
+  nightmare?: boolean;
 }
 
 export function createTrainingStats(now: number): TrainingStats {
@@ -675,7 +677,7 @@ export function trainingHudLayout(w: number, h: number): TrainingHudLayout {
   };
 }
 
-export type TrainingHudHit = 'togglePassive' | 'groggy' | 'reset' | 'guide' | null;
+export type TrainingHudHit = 'togglePassive' | 'groggy' | 'reset' | 'guide' | 'difficulty' | null;
 
 export function hitTrainingHud(w: number, h: number, x: number, y: number): TrainingHudHit {
   const H = trainingHudLayout(w, h);
@@ -683,6 +685,7 @@ export function hitTrainingHud(w: number, h: number, x: number, y: number): Trai
   if (inRect(H.groggy, x, y)) return 'groggy';
   if (inRect(H.reset, x, y)) return 'reset';
   if (inRect(H.guide, x, y)) return 'guide';
+  if (inRect(H.badge, x, y)) return 'difficulty';
   return null;
 }
 
@@ -691,9 +694,11 @@ export function drawTrainingHud(ctx: CanvasRenderingContext2D, w: number, h: num
   const s = H.s;
 
   // 왼쪽 상단 훈련장 배지
-  panel(ctx, H.badge, { corners: false, accent: '#6fe08a' });
+  // 누르면 일반 ⇄ 하이롤러(나이트메어) 패턴 난이도가 바뀐다
+  const nm = st.nightmare === true;
+  panel(ctx, H.badge, { corners: false, accent: nm ? '#ff6a7a' : '#6fe08a', glow: nm });
   const bMax = Math.max(10, Math.floor(H.badge.h * 0.45));
-  txt(ctx, fit(ctx, '훈련장 · 피해 0 연습', H.badge.w - 10, 11.5 * s, true, false, bMax), H.badge.x + H.badge.w / 2, H.badge.y + H.badge.h / 2 + 0.5, 11.5 * s, '#b8ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
+  txt(ctx, fit(ctx, nm ? '난이도: 하이롤러 패턴 ⇄' : '난이도: 일반 패턴 ⇄', H.badge.w - 10, 11.5 * s, true, false, bMax), H.badge.x + H.badge.w / 2, H.badge.y + H.badge.h / 2 + 0.5, 11.5 * s, nm ? '#ffb0b8' : '#b8ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: bMax });
 
   // 오른쪽 상단 실시간 딜 미터기 + 연습 컨트롤
   panel(ctx, H.panel, { tone: 'raised', accent: 'rgba(111,224,138,0.68)', s });

@@ -2573,10 +2573,12 @@ const AFFIX_POOL: Record<ClassId, readonly CheckAffix[]> = {
 
 /** 나이트메어의 엘리트·나이트메어 등급·네임드는 변형 1개, 보스는 2개 (RNG를 쓰지 않는 해시로 정한다) */
 function rollAffixes(state: GameState, m: Monster, type: CheckType, checkId: number): CheckAffix[] | undefined {
-  if (state.difficulty !== 'nightmare' || type === 'swap' || type === 'support' || state.training === true) return undefined;
+  if (state.difficulty !== 'nightmare' || type === 'swap' || type === 'support') return undefined;
   const def = defOf(state, m);
-  const boss = def.boss === true;
-  if (!boss && def.named === undefined && m.tier === 'normal') return undefined;
+  // 훈련장 하이롤러 연습: 허수아비도 변형 1개 (네 번에 한 번은 2개)
+  const training = state.training === true;
+  const boss = def.boss === true || (training && checkId % 4 === 3);
+  if (!training && !boss && def.named === undefined && m.tier === 'normal') return undefined;
   const pool = AFFIX_POOL[state.hero.classId] ?? AFFIX_POOL.warrior;
   let x = (Math.imul(checkId + 1, 0x9e3779b1) ^ Math.imul(m.id + 7, 0x85ebca6b) ^ Math.imul(state.seed, 0xc2b2ae35)) >>> 0;
   const out: CheckAffix[] = [];
