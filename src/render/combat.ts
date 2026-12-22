@@ -1,5 +1,6 @@
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
+import { drawCardHand } from './cardHand';
 import { drawFxLoop, type FxName } from './fxSprites';
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
 import { defOf } from '../sim/monsters';
@@ -194,7 +195,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
     }
   }
   drawCombatFeed(ctx, L, state, view);
-  drawDistance(ctx, L, state, enc, view);
+  if (state.cards === undefined) drawDistance(ctx, L, state, enc, view);
   const heroAge = lastHeroHit === null ? 9999 : Math.max(0, fxNow - lastHeroHit.born);
   ctx.save();
   if (heroAge < 280) {
@@ -203,7 +204,8 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   }
   drawPortrait(ctx, L, state, view);
   ctx.restore();
-  drawActions(ctx, L, state, enc, view);
+  if (state.cards !== undefined) drawCardHand(ctx, w, h, state, view.realMs);
+  else drawActions(ctx, L, state, enc, view);
   drawButtons(ctx, L, state, enc, view);
   drawCastFx(ctx, L, w, h, enc, view);
   drawShieldFx(ctx, L, h, enc, view);
@@ -1428,7 +1430,7 @@ function drawMeleeResourceBar(ctx: CanvasRenderingContext2D, r: Rect, h: Hero, s
     const full = marks >= 3;
     panel(ctx, { x: r.x, y: by, w: r.w, h: bh }, 0.85, full ? `rgba(255,210,74,${0.6 + 0.4 * pulse})` : 'rgba(201,160,82,0.55)');
     const pips = [0, 1, 2].map((i) => (i < marks ? '◆' : '◇')).join('');
-    const label = full ? `방패 각인 ${pips} · 스킬 방어무시!` : `방패 각인 ${pips} (${marks}/3 · 피해 -${marks * 4}%)`;
+    const label = UI.cards ? `방패 각인 ${pips} (${marks}/3)` : full ? `방패 각인 ${pips} · 스킬 방어무시!` : `방패 각인 ${pips} (${marks}/3 · 피해 -${marks * 4}%)`;
     text(ctx, fit(ctx, label, r.w - 12 * s, 10.5 * s, true, false, 13), r.x + r.w / 2, by + bh / 2 + 0.5, 10.5 * s, full ? '#ffe48a' : '#e6d5ad', 'center', true, 'middle', 13);
     return true;
   }
@@ -1787,8 +1789,8 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   ctx.clip();
   const retMainMax = Math.max(10, Math.floor(L.retreat.h * 0.4));
   const retSubMax = Math.max(9, Math.floor(L.retreat.h * 0.28));
-  text(ctx, training ? '나가기' : duel ? '항복' : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.32, 16 * s, training ? '#d2ffe0' : '#ffd0d0', 'center', true, 'middle', retMainMax);
-  text(ctx, fit(ctx, training ? '로비로 복귀' : duel ? '결투 포기' : `성공 ${retreatChance(state, enc)}%`, Math.max(12, L.retreat.w - 10), 12 * s, true, false, retSubMax), L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.74, 12 * s, '#ece0c2', 'center', true, 'middle', retSubMax);
+  text(ctx, training ? '나가기' : duel ? (state.cards !== undefined ? '나가기' : '항복') : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.32, 16 * s, training ? '#d2ffe0' : '#ffd0d0', 'center', true, 'middle', retMainMax);
+  text(ctx, fit(ctx, training ? '로비로 복귀' : duel ? (state.cards !== undefined ? '시험 그만하기' : '결투 포기') : `성공 ${retreatChance(state, enc)}%`, Math.max(12, L.retreat.w - 10), 12 * s, true, false, retSubMax), L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.74, 12 * s, '#ece0c2', 'center', true, 'middle', retSubMax);
   ctx.restore();
   if (!UI.touch) text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#b0a283', 'right', true, 'top', 12);
   cdOverlay(ctx, L.retreat, h.retreatCd / 50);

@@ -7,7 +7,7 @@ import type { Dir } from '../sim/types';
  * compact: 휴대폰 가로 화면처럼 작은 화면 (모바일 전용 배치, 터치 영역 44px 이상)
  */
 /** fontScale: 옵션 '글자 크기' · mapZoom: 옵션 '던전 확대' (기본 1.5배) */
-export const UI = { touch: false, compact: false, fontScale: 1, mapZoom: 1.5 };
+export const UI = { cards: false, touch: false, compact: false, fontScale: 1, mapZoom: 1.5 };
 
 /** 옵션 '글자 크기' 단계 [2026-12-13 QA] */
 export const FONT_SCALES: readonly { v: number; label: string }[] = [
@@ -82,7 +82,55 @@ export interface CombatLayout {
 
 /** 블랙서바이벌식 대치 화면: 중앙 상대, 위 체력, 오른쪽 상대 정보, 왼쪽 아래 내 초상화, 아래 스킬·버튼 (가로 화면 기준) */
 export function combatLayout(w: number, h: number): CombatLayout {
-  if (UI.compact) return combatLayoutCompact(w, h);
+  const L = UI.compact ? combatLayoutCompact(w, h) : combatLayoutPc(w, h);
+  return UI.cards ? cardLayout(L, w, h) : L;
+}
+
+/** 카드 전투 시험: 손패가 놓이는 띠 */
+export function cardRowRect(w: number, h: number): Rect {
+  if (UI.compact) {
+    const s = Math.max(0.78, Math.min(1, Math.min(w / 900, h / 420)));
+    const x = 10 + 216 * s + 8;
+    const ch = Math.round(104 * s);
+    return { x, y: h - 8 - ch, w: w - 10 - x, h: ch };
+  }
+  const s = Math.max(0.55, Math.min(1.1, Math.min(w / 1100, h / 640)));
+  const side = 12 * s + 280 * s + 12;
+  const ch = 124 * s;
+  return { x: side, y: h - 12 * s - ch, w: w - side * 2, h: ch };
+}
+
+/** 카드 전투 시험 배치: 행동·스왑·소모품·이동 버튼을 화면 밖으로 치우고 그 자리에 손패를 놓는다 (y는 남겨 방어 영역 계산에 쓴다) */
+function cardLayout(L: CombatLayout, w: number, h: number): CombatLayout {
+  const row = cardRowRect(w, h);
+  const off = (r: Rect, y: number): Rect => ({ x: -9999, y, w: r.w, h: r.h });
+  L.actions = L.actions.map((r) => off(r, r.y));
+  L.swap = off(L.swap, L.swap.y);
+  L.axe = off(L.axe, L.axe.y);
+  if (!UI.compact) {
+    L.potion = off(L.potion, L.potion.y);
+    L.approach = off(L.approach, L.approach.y);
+    L.retreatStep = off(L.retreatStep, L.retreatStep.y);
+    L.distance = off(L.distance, L.distance.y);
+    return L;
+  }
+  const top = row.y - 26 * L.s;
+  L.portrait = { x: 10, y: h - 10 - 84 * L.s, w: 216 * L.s, h: 84 * L.s };
+  L.retreat = { x: 10, y: L.portrait.y - 30 * L.s - MIN_TOUCH, w: 130 * L.s, h: MIN_TOUCH };
+  // 물약 자리는 방어 영역의 오른쪽 끝 기준으로만 쓴다
+  L.potion = { x: w + 2, y: top, w: L.potion.w, h: L.potion.h };
+  L.approach = off(L.approach, top);
+  L.retreatStep = off(L.retreatStep, top);
+  L.distance = off(L.distance, top);
+  const mid = L.lane.y + L.lane.h;
+  const dy = top - 6 - mid;
+  L.lane = { ...L.lane, y: L.lane.y + dy };
+  L.tap = { ...L.tap, y: L.tap.y + dy };
+  L.enemyGround += dy;
+  return L;
+}
+
+function combatLayoutPc(w: number, h: number): CombatLayout {
   const s = Math.max(0.55, Math.min(1.1, Math.min(w / 1100, h / 640)));
   const pad = 12 * s;
   const btn = 68 * s;

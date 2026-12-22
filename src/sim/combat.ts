@@ -1,5 +1,6 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
+import { CARDS, drawTo, HAND_MAX, HAND_SIZE } from './cards';
 import {
   addBossThreat,
   bossDamageDealtPct,
@@ -847,7 +848,11 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
     case 'retreat':
       tryRetreat(state, enc);
       return;
+    case 'card':
+      playCard(state, enc, cmd.index);
+      return;
     case 'act':
+      if (state.cards !== undefined) return; // 카드 시험에서는 카드로만 공격한다
       heroAct(state, enc, cmd.action, cmd.aimScore, cmd.runeScore, cmd.meleeScore);
       return;
     default:
@@ -1006,7 +1011,7 @@ function heroTurn(state: GameState, enc: Encounter): void {
   enc.heroReadyTicks = 0;
   const wSpd = currentWeapon(h).speedPct ?? 0;
   const fill = wSpd !== 0 ? Math.max(1, pct(h.derived.combatFill, 100 + wSpd)) : h.derived.combatFill;
-  h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(fill, h.debuffs));
+  h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(state.cards !== undefined ? pct(fill, CARD_HERO_FILL_PCT) : fill, h.debuffs));
   if (h.combatGauge >= GAUGE_MAX) {
     enc.heroReadyTicks = 0;
     log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
@@ -2455,9 +2460,93 @@ function leaderTurn(state: GameState, enc: Encounter): void {
   monsterAct(state, enc, m);
 }
 
+/** 카드 시험: 적이 다음에 쓸 기술 (스왑 판정은 뺀다) */
+export function cardEnemyNext(state: GameState): ReturnType<typeof defOf>['skills'][number] | null {
+  const enc = state.encounter;
+  if (state.cards === undefined || enc === null) return null;
+  const list = defOf(state, state.monsters[enc.leaderId]).skills.filter((s) => s.check !== 'swap');
+  return list.length > 0 ? list[state.cards.enemyStep % list.length] : null;
+}
+
+/** 카드 시험에서 내 행동 게이지가 차는 속도 % (카드를 자주 내도록) */
+const CARD_HERO_FILL_PCT = 180;
+/** 카드 시험에서 적 기술 피해 % */
+const CARD_ENEMY_DMG_PCT = 45;
+
+export function cardEnemyDamage(damage: number): number {
+  return Math.max(1, pct(damage, CARD_ENEMY_DMG_PCT));
+}
+
+/** 카드 시험: 심판의 일격 피해 % (방패 각인마다 +130) */
+export function verdictPct(h: Hero): number {
+  return 60 + (h.shieldMarks ?? 0) * 130;
+}
+
+/** 카드 시험: 손패의 카드를 낸다. 행동 게이지가 가득 찼고 막을 패턴이 없을 때만 */
+function playCard(state: GameState, enc: Encounter, index: number): void {
+  const c = state.cards;
+  const h = state.hero;
+  if (c === undefined || !heroReady(h) || enc.checks.some((k) => k.grade === null)) return;
+  const id = c.hand[index];
+  const target = state.monsters[enc.leaderId];
+  if (id === undefined || target === undefined || !target.alive) return;
+  c.hand.splice(index, 1);
+  c.discard.push(id);
+  c.played++;
+  h.combatGauge = 0;
+  const base = currentWeapon(h).damage;
+  const name = CARDS[id].name;
+  let upTo = HAND_SIZE;
+  switch (id) {
+    case 'slash':
+      heroStrike(state, enc, target, base, 100, 8, name);
+      break;
+    case 'rend':
+      heroStrike(state, enc, target, base, 80, 6, name);
+      if (inCombat(state) && target.alive) debuffMonster(state, target, { kind: 'bleed', ticks: 80, power: 4 });
+      break;
+    case 'break':
+      heroStrike(state, enc, target, base, 60, 45, name);
+      break;
+    case 'verdict': {
+      const p = verdictPct(h);
+      h.shieldMarks = 0;
+      heroStrike(state, enc, target, base, p, 14, name);
+      break;
+    }
+    case 'guard': {
+      const sh = Math.max(1, pct(h.maxHp, 18));
+      h.shield = Math.min(h.maxHp, (h.shield ?? 0) + sh);
+      log(state, 'perk', `${name}! 보호막 +${sh}`, { fx: { target: 'hero', kind: 'heal', amount: sh, label: '보호막', magic: true } });
+      break;
+    }
+    case 'riposte':
+      c.riposte = true;
+      log(state, 'perk', '반격 태세! 다음 공격을 잘 막으면 추가 반격');
+      break;
+    case 'breath':
+      h.combatGauge = pct(GAUGE_MAX, 50);
+      upTo = HAND_MAX;
+      log(state, 'perk', '숨 고르기! 카드 2장 · 게이지 절반');
+      break;
+  }
+  if (inCombat(state)) drawTo(state, c, upTo);
+}
+
 function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   const def = defOf(state, m);
   const d = enc.distance;
+  if (state.cards !== undefined) {
+    // 카드 시험: 미리 보여 준 기술을 차례대로 쓴다
+    const s = cardEnemyNext(state);
+    if (s === null) return;
+    const c = addCheck(state, enc, m, s.name, s.check, s.castTicks, cardEnemyDamage(s.damage), s.beats, def.difficulty);
+    if (s.debuff !== undefined) c.debuff = { ...s.debuff, power: Math.min(s.debuff.power, 1) };
+    m.castingCheckId = c.id;
+    state.cards.enemyStep++;
+    log(state, 'checkOpen', `${def.name}: ${s.name} (${CHECK_LABEL[s.check]})`);
+    return;
+  }
   if (enc.checks.length < CHECK_QUEUE_MAX) {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
@@ -2717,6 +2806,14 @@ function resolveChecks(state: GameState, enc: Encounter): void {
     } else if (h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) {
       h.comboMarks = (h.comboMarks ?? 0) + 1;
       log(state, 'perk', `그림자 약점 표식 +1 (${h.comboMarks}/3)`);
+    }
+  }
+  if (state.cards !== undefined) {
+    if (grade === 'perfect') state.cards.perfects++;
+    if (state.cards.riposte && (grade === 'perfect' || grade === 'great')) {
+      state.cards.riposte = false;
+      heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, 250, 30, '반격 태세', { fromCounter: true });
+      if (!inCombat(state)) return;
     }
   }
   if (counter) {

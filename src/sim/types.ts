@@ -1,3 +1,4 @@
+import type { CardFight } from './cards';
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -51,6 +52,8 @@ export type Cmd =
   | { kind: 'goblinClose' }
   /** 마법사 스크롤북: 등록한 주문 중 index번째를 고른다 (탐험·전투 모두) */
   | { kind: 'selectSpell'; index: number }
+  /** 카드 전투 시험: 손패 index번째 카드를 낸다 */
+  | { kind: 'card'; index: number }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
@@ -811,6 +814,8 @@ export interface GameState {
   training?: boolean;
   /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */
   trainingPassive?: boolean;
+  /** 훈련장 카드 전투 시험 상태 (없으면 보통 전투) */
+  cards?: CardFight;
   tick: number;
   width: number;
   height: number;
