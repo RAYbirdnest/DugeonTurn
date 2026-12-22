@@ -103,7 +103,7 @@ export function isMeleeAttackReady(state: GameState): boolean {
 
 /** 현재 기믹 대상 행동 결정 (사용자 선택 우선, 사용 불가 시 기본 공격 -> 가용 공격 스킬 순) */
 export function resolveMeleeAttackAction(state: GameState, preferred: HeroAction | null): MeleeAttackAction | null {
-  if (!isMeleeAttackReady(state)) return null;
+  if (state.cards !== undefined || !isMeleeAttackReady(state)) return null; // 카드 시험에서는 카드로만 공격
   if (preferred !== null && isMeleeAttackAction(state, preferred)) return preferred;
   const order: readonly MeleeAttackAction[] = ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
   for (const act of order) {

@@ -372,6 +372,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v2.1 | **claude-023 (Claude, 카드 전투 시험)**: 훈련장 전용. `sim/cards.ts`(카드·덱) · `state.cards` · combat.ts `playCard` · sim.ts `createCardTrial` · `render/cardHand.ts` · `UI.cards` 배치. 본 게임 전투는 그대로 |
 | v1.4 | **claude-017 (Claude, QA)**: 결투장 제거(`src/duel.ts` 삭제, 소셜 탭 결투 보기·`publishDuel`·`fetchDuelists` 삭제, `profile.duel`은 저장본에만 남음) · 안전 주머니 제거(`pocketAllowed` 늘 false, 화면에서 숨김, `migrate`가 `pocket`을 창고로) · 정련 늘 성공(`enhanceSuccessChance` 100, 재료 2배) · 「조력자」 · 스탯 분배 창 `fitText` |
 | v1.3 | **claude-015 (Claude, 공용 퍽 40종)**: `perks.ts ADV_PERKS`(`classId` null, `group`) · `ADV_COMBO_FAMILIES` · `advPerkMods`(계열 퍽 거름 · 이중 숙련 · 조합) · 전투 상태 `hero.pk`(`PerkFx`) · 판 상태 `hero.pkRun`(`PerkRunFx`) · combat.ts 「v1.3 모험가 퍽」 · `state.deathKept` · `judge.ts windowsFor` 3번째 인자(Perfect 2배) |
 | v1.2 | **claude-014 (Claude, 스킬 40종)**: `SKILLS`에 `special` 고유 규칙 40종(계열마다 8, `CLASS_SKILLS` 끝에 붙임) · 해금 레벨 `ADV_SKILL_LEVELS` · 전투 상태 `hero.sk`(`SkillFx`) · combat.ts `skillSpecialNoHit/Pre/Post` · `skillFxDefense` · `skillFxTick` · `skillFxStrikeBonus` |

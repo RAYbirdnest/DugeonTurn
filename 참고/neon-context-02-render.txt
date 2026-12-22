@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 3f01cb6 (v2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 43개 · 27920줄
+# neon-context-02-render.txt · 코드 기준 커밋 e692baa (v2.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 44개 · 28086줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -273,6 +273,124 @@ export function assetUrl(path: string): string {
 }
 
 
+===== FILE: src/render/cardHand.ts (116줄) =====
+// 카드 전투 시험 화면: 아래쪽 손패 · 더미 수 · 적의 다음 공격 예고
+import { heroReady, cardEnemyDamage, cardEnemyNext, verdictPct } from '../sim/combat';
+import { CARDS, type CardId } from '../sim/cards';
+import { CHECK_LABEL, type SkillId } from '../sim/data';
+import type { GameState } from '../sim/types';
+import { activeCheck } from '../judge';
+import { cardRowRect, combatLayout, FONT, UI, type Rect } from './layout';
+import { drawSkillIcon } from './skillIcons';
+import { fit, roundRect, txt } from './theme';
+
+const ART: Record<CardId, SkillId> = {
+  slash: 'swIssen',
+  guard: 'swBlockEcho',
+  rend: 'swOathMark',
+  break: 'swDuel',
+  riposte: 'swParryStance',
+  breath: 'swKingReturn',
+  verdict: 'swVerdict',
+};
+const KIND_COLOR = { attack: '#e07a5a', defense: '#6fb4e8', utility: '#c9a052' } as const;
+
+/** 손패 n장의 칸 */
+export function cardRects(w: number, h: number, n: number): Rect[] {
+  const row = cardRowRect(w, h);
+  const gap = 6;
+  const cw = Math.min(row.h * 1.05, (row.w - gap * 4) / 5);
+  const total = cw * n + gap * Math.max(0, n - 1);
+  const x0 = row.x + (row.w - total) / 2;
+  return Array.from({ length: n }, (_, i) => ({ x: x0 + i * (cw + gap), y: row.y, w: cw, h: row.h }));
+}
+
+/** 누른 카드 번호 (없으면 -1) */
+export function hitCard(w: number, h: number, state: GameState, x: number, y: number): number {
+  const n = state.cards?.hand.length ?? 0;
+  return cardRects(w, h, n).findIndex((r) => x >= r.x && x <= r.x + r.w && y >= r.y - 6 && y <= r.y + r.h);
+}
+
+export function drawCardHand(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, now: number): void {
+  const c = state.cards;
+  if (c === undefined) return;
+  const s = combatLayout(w, h).s;
+  const defend = activeCheck(state) !== null;
+  const ready = heroReady(state.hero) && !defend;
+  const pulse = 0.55 + 0.45 * Math.sin(now / 150);
+  const rects = cardRects(w, h, c.hand.length);
+  c.hand.forEach((id, i) => {
+    const d = CARDS[id];
+    const r = rects[i];
+    const y = r.y - (ready ? 3 : 0);
+    const col = KIND_COLOR[d.kind];
+    ctx.save();
+    roundRect(ctx, r.x, y, r.w, r.h, 7);
+    ctx.fillStyle = '#1b1510';
+    ctx.fill();
+    ctx.clip();
+    ctx.globalAlpha = 0.4;
+    drawSkillIcon(ctx, ART[id], { x: r.x, y, w: r.w, h: r.h }, 0);
+    ctx.globalAlpha = 1;
+    const g = ctx.createLinearGradient(0, y, 0, y + r.h);
+    g.addColorStop(0, 'rgba(12,8,6,0.75)');
+    g.addColorStop(0.45, 'rgba(12,8,6,0.35)');
+    g.addColorStop(1, 'rgba(12,8,6,0.92)');
+    ctx.fillStyle = g;
+    ctx.fillRect(r.x, y, r.w, r.h);
+    ctx.fillStyle = col;
+    ctx.fillRect(r.x, y, r.w, 4);
+    const cx = r.x + r.w / 2;
+    const inner = r.w - 8;
+    const nameSz = r.h * 0.145;
+    const bigSz = r.h * 0.2;
+    const lineSz = r.h * 0.112;
+    shrink(ctx, d.name, cx, y + r.h * 0.17, inner, nameSz, '#fff1cc');
+    // 심판의 일격은 지금 각인으로 계산한 값을 보여 준다
+    shrink(ctx, id === 'verdict' ? `${verdictPct(state.hero)}%` : d.big, cx, y + r.h * 0.44, inner, bigSz, col);
+    d.lines.forEach((ln, k) => shrink(ctx, ln, cx, y + r.h * (0.69 + k * 0.14), inner, lineSz, '#e2d6b8'));
+    if (!ready) {
+      ctx.fillStyle = 'rgba(8,6,5,0.55)';
+      ctx.fillRect(r.x, y, r.w, r.h);
+    }
+    ctx.restore();
+    ctx.save();
+    roundRect(ctx, r.x, y, r.w, r.h, 7);
+    ctx.lineWidth = ready ? 2.5 : 1.5;
+    ctx.strokeStyle = ready ? `rgba(255,214,96,${0.5 + 0.5 * pulse})` : 'rgba(201,160,82,0.35)';
+    ctx.stroke();
+    ctx.restore();
+    if (!UI.touch) txt(ctx, `${i + 1}`, r.x + 6, y + 7, 11, '#b0a283', { bold: true });
+  });
+  const row = cardRowRect(w, h);
+  const label = defend ? '막기 차례: 패턴을 막으세요' : ready ? '카드를 한 장 고르세요' : '행동 게이지를 채우는 중';
+  const info = `${label} · 뽑을 카드 ${c.draw.length} · 버린 카드 ${c.discard.length}${c.riposte ? ' · 반격 태세 준비됨' : ''}`;
+  const sz = 11.5 * s;
+  txt(ctx, fit(ctx, info, row.w, sz, true), row.x + row.w / 2, row.y - 14 * s, sz, defend ? '#ffb0a8' : ready ? '#ffe08a' : '#c9bb98', { align: 'center', bold: true, baseline: 'middle' });
+  // 적의 다음 공격 예고
+  const next = cardEnemyNext(state);
+  if (next !== null && !defend) {
+    const L = combatLayout(w, h);
+    const t = `다음 공격: ${next.name} (${CHECK_LABEL[next.check]}) · 피해 약 ${cardEnemyDamage(next.damage)}`;
+    const ts = 12 * s;
+    txt(ctx, fit(ctx, t, L.topBar.w, ts, true), L.topBar.x + L.topBar.w / 2, L.topBar.y + L.topBar.h + 38 * s, ts, '#ffb48a', { align: 'center', bold: true, baseline: 'middle', shadow: true });
+  }
+}
+
+/** 칸보다 길면 글자를 줄인다 (자르지 않는다) */
+function shrink(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, maxW: number, size: number, color: string): void {
+  ctx.save();
+  ctx.font = `bold ${size}px ${FONT}`;
+  const w = ctx.measureText(str).width;
+  if (w > maxW) ctx.font = `bold ${(size * maxW) / w}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+
 ===== FILE: src/render/castleImages.ts (92줄) =====
 /// <reference types="vite/client" />
 // 저주받은 성('castle') 테마 타일 이미지 로더·캐시 (`public/assets/castle/*.webp`).
@@ -367,9 +485,10 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/combat.ts (3897줄) =====
+===== FILE: src/render/combat.ts (3899줄) =====
 // 전투 화면 (배경 위 중앙에 상대를 크게, 둘레에 정보와 버튼을 배치한다).
 // 행동 게이지가 차면 행동 버튼 4개가 빛나고 플레이어가 고른다. 맞고 때릴 때마다 피해 숫자·번쩍임·흔들림·기술 이름을 띄운다.
+import { drawCardHand } from './cardHand';
 import { drawFxLoop, type FxName } from './fxSprites';
 import { GOLEM_REGEN_BREAK_NEED, GOLEM_REGEN_TICKS, MALOK_ARMOR_MAX, MALOK_HELLFIRE_MAX, VLAD_BLOOD_MAX } from '../sim/boss';
 import { defOf } from '../sim/monsters';
@@ -564,7 +683,7 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
     }
   }
   drawCombatFeed(ctx, L, state, view);
-  drawDistance(ctx, L, state, enc, view);
+  if (state.cards === undefined) drawDistance(ctx, L, state, enc, view);
   const heroAge = lastHeroHit === null ? 9999 : Math.max(0, fxNow - lastHeroHit.born);
   ctx.save();
   if (heroAge < 280) {
@@ -573,7 +692,8 @@ export function drawCombat(ctx: CanvasRenderingContext2D, w: number, h: number, 
   }
   drawPortrait(ctx, L, state, view);
   ctx.restore();
-  drawActions(ctx, L, state, enc, view);
+  if (state.cards !== undefined) drawCardHand(ctx, w, h, state, view.realMs);
+  else drawActions(ctx, L, state, enc, view);
   drawButtons(ctx, L, state, enc, view);
   drawCastFx(ctx, L, w, h, enc, view);
   drawShieldFx(ctx, L, h, enc, view);
@@ -1798,7 +1918,7 @@ function drawMeleeResourceBar(ctx: CanvasRenderingContext2D, r: Rect, h: Hero, s
     const full = marks >= 3;
     panel(ctx, { x: r.x, y: by, w: r.w, h: bh }, 0.85, full ? `rgba(255,210,74,${0.6 + 0.4 * pulse})` : 'rgba(201,160,82,0.55)');
     const pips = [0, 1, 2].map((i) => (i < marks ? '◆' : '◇')).join('');
-    const label = full ? `방패 각인 ${pips} · 스킬 방어무시!` : `방패 각인 ${pips} (${marks}/3 · 피해 -${marks * 4}%)`;
+    const label = UI.cards ? `방패 각인 ${pips} (${marks}/3)` : full ? `방패 각인 ${pips} · 스킬 방어무시!` : `방패 각인 ${pips} (${marks}/3 · 피해 -${marks * 4}%)`;
     text(ctx, fit(ctx, label, r.w - 12 * s, 10.5 * s, true, false, 13), r.x + r.w / 2, by + bh / 2 + 0.5, 10.5 * s, full ? '#ffe48a' : '#e6d5ad', 'center', true, 'middle', 13);
     return true;
   }
@@ -2157,8 +2277,8 @@ function drawButtons(ctx: CanvasRenderingContext2D, L: CombatLayout, state: Game
   ctx.clip();
   const retMainMax = Math.max(10, Math.floor(L.retreat.h * 0.4));
   const retSubMax = Math.max(9, Math.floor(L.retreat.h * 0.28));
-  text(ctx, training ? '나가기' : duel ? '항복' : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.32, 16 * s, training ? '#d2ffe0' : '#ffd0d0', 'center', true, 'middle', retMainMax);
-  text(ctx, fit(ctx, training ? '로비로 복귀' : duel ? '결투 포기' : `성공 ${retreatChance(state, enc)}%`, Math.max(12, L.retreat.w - 10), 12 * s, true, false, retSubMax), L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.74, 12 * s, '#ece0c2', 'center', true, 'middle', retSubMax);
+  text(ctx, training ? '나가기' : duel ? (state.cards !== undefined ? '나가기' : '항복') : '후퇴', L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.32, 16 * s, training ? '#d2ffe0' : '#ffd0d0', 'center', true, 'middle', retMainMax);
+  text(ctx, fit(ctx, training ? '로비로 복귀' : duel ? (state.cards !== undefined ? '시험 그만하기' : '결투 포기') : `성공 ${retreatChance(state, enc)}%`, Math.max(12, L.retreat.w - 10), 12 * s, true, false, retSubMax), L.retreat.x + L.retreat.w / 2, L.retreat.y + L.retreat.h * 0.74, 12 * s, '#ece0c2', 'center', true, 'middle', retSubMax);
   ctx.restore();
   if (!UI.touch) text(ctx, 'X', L.retreat.x + L.retreat.w - 6 * s, L.retreat.y + L.retreat.h - 14 * s, 10 * s, '#b0a283', 'right', true, 'top', 12);
   cdOverlay(ctx, L.retreat, h.retreatCd / 50);
@@ -9550,7 +9670,7 @@ export function drawItemIcon(ctx: CanvasRenderingContext2D, r: Rect, baseId: str
 }
 
 
-===== FILE: src/render/layout.ts (371줄) =====
+===== FILE: src/render/layout.ts (419줄) =====
 // 화면 배치. 렌더러와 입력(버튼 영역)이 같은 값을 쓴다.
 import type { Dir } from '../sim/types';
 
@@ -9560,7 +9680,7 @@ import type { Dir } from '../sim/types';
  * compact: 휴대폰 가로 화면처럼 작은 화면 (모바일 전용 배치, 터치 영역 44px 이상)
  */
 /** fontScale: 옵션 '글자 크기' · mapZoom: 옵션 '던전 확대' (기본 1.5배) */
-export const UI = { touch: false, compact: false, fontScale: 1, mapZoom: 1.5 };
+export const UI = { cards: false, touch: false, compact: false, fontScale: 1, mapZoom: 1.5 };
 
 /** 옵션 '글자 크기' 단계 [2026-12-13 QA] */
 export const FONT_SCALES: readonly { v: number; label: string }[] = [
@@ -9635,7 +9755,55 @@ export interface CombatLayout {
 
 /** 블랙서바이벌식 대치 화면: 중앙 상대, 위 체력, 오른쪽 상대 정보, 왼쪽 아래 내 초상화, 아래 스킬·버튼 (가로 화면 기준) */
 export function combatLayout(w: number, h: number): CombatLayout {
-  if (UI.compact) return combatLayoutCompact(w, h);
+  const L = UI.compact ? combatLayoutCompact(w, h) : combatLayoutPc(w, h);
+  return UI.cards ? cardLayout(L, w, h) : L;
+}
+
+/** 카드 전투 시험: 손패가 놓이는 띠 */
+export function cardRowRect(w: number, h: number): Rect {
+  if (UI.compact) {
+    const s = Math.max(0.78, Math.min(1, Math.min(w / 900, h / 420)));
+    const x = 10 + 216 * s + 8;
+    const ch = Math.round(104 * s);
+    return { x, y: h - 8 - ch, w: w - 10 - x, h: ch };
+  }
+  const s = Math.max(0.55, Math.min(1.1, Math.min(w / 1100, h / 640)));
+  const side = 12 * s + 280 * s + 12;
+  const ch = 124 * s;
+  return { x: side, y: h - 12 * s - ch, w: w - side * 2, h: ch };
+}
+
+/** 카드 전투 시험 배치: 행동·스왑·소모품·이동 버튼을 화면 밖으로 치우고 그 자리에 손패를 놓는다 (y는 남겨 방어 영역 계산에 쓴다) */
+function cardLayout(L: CombatLayout, w: number, h: number): CombatLayout {
+  const row = cardRowRect(w, h);
+  const off = (r: Rect, y: number): Rect => ({ x: -9999, y, w: r.w, h: r.h });
+  L.actions = L.actions.map((r) => off(r, r.y));
+  L.swap = off(L.swap, L.swap.y);
+  L.axe = off(L.axe, L.axe.y);
+  if (!UI.compact) {
+    L.potion = off(L.potion, L.potion.y);
+    L.approach = off(L.approach, L.approach.y);
+    L.retreatStep = off(L.retreatStep, L.retreatStep.y);
+    L.distance = off(L.distance, L.distance.y);
+    return L;
+  }
+  const top = row.y - 26 * L.s;
+  L.portrait = { x: 10, y: h - 10 - 84 * L.s, w: 216 * L.s, h: 84 * L.s };
+  L.retreat = { x: 10, y: L.portrait.y - 30 * L.s - MIN_TOUCH, w: 130 * L.s, h: MIN_TOUCH };
+  // 물약 자리는 방어 영역의 오른쪽 끝 기준으로만 쓴다
+  L.potion = { x: w + 2, y: top, w: L.potion.w, h: L.potion.h };
+  L.approach = off(L.approach, top);
+  L.retreatStep = off(L.retreatStep, top);
+  L.distance = off(L.distance, top);
+  const mid = L.lane.y + L.lane.h;
+  const dy = top - 6 - mid;
+  L.lane = { ...L.lane, y: L.lane.y + dy };
+  L.tap = { ...L.tap, y: L.tap.y + dy };
+  L.enemyGround += dy;
+  return L;
+}
+
+function combatLayoutPc(w: number, h: number): CombatLayout {
   const s = Math.max(0.55, Math.min(1.1, Math.min(w / 1100, h / 640)));
   const pad = 12 * s;
   const btn = 68 * s;
@@ -13169,7 +13337,7 @@ export function isMeleeAttackReady(state: GameState): boolean {
 
 /** 현재 기믹 대상 행동 결정 (사용자 선택 우선, 사용 불가 시 기본 공격 -> 가용 공격 스킬 순) */
 export function resolveMeleeAttackAction(state: GameState, preferred: HeroAction | null): MeleeAttackAction | null {
-  if (!isMeleeAttackReady(state)) return null;
+  if (state.cards !== undefined || !isMeleeAttackReady(state)) return null; // 카드 시험에서는 카드로만 공격
   if (preferred !== null && isMeleeAttackAction(state, preferred)) return preferred;
   const order: readonly MeleeAttackAction[] = ['basic', 'classSkill', 'weaponSkill', 'classSkill2'];
   for (const act of order) {
