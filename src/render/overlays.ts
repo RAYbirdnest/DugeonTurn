@@ -1,5 +1,5 @@
 // 지도, 페이즈 배지
-import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { DIFFICULTY_LABEL } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { mateViews } from '../sim/party';
@@ -23,7 +23,7 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
   const shrinking = state.fog?.shrinking === true;
   const urgent = inFog || remain <= COLLAPSE_WARN_TICKS;
   const label = isLastPhase(state) ? '완전 잠식까지' : shrinking ? '안개 축소 중' : '저주의 안개';
-  const str = `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} · ${label} ${formatTicks(remain, TICK_MS)}`;
+  const str = `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} · ${label} ${state.turn !== undefined ? `${Math.ceil(remain / TURN_TICKS)}턴` : formatTicks(remain, TICK_MS)}`;
   const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
   if (inFog) {
     const a = 0.72 + 0.22 * Math.sin(realMs / 130);

@@ -96,6 +96,8 @@ import { affinityLevel, brokerValuableBonusPct, currentQuest, fetchHave, levelPe
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
+import { hitTurnButton, noteTurn } from './render/turnMap';
+import { inDanger } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
@@ -123,7 +125,7 @@ import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissi
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createCardTrial, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { TurnAction, AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -3055,8 +3057,34 @@ function heroStepMove(action: 'approach' | 'retreatStep'): void {
   pending.push({ kind: 'act', action });
 }
 
+/** 턴제 던전 키: 공격 · 스킬 · 대기 */
+const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', KeyQ: 'classSkill', KeyE: 'classSkill2', KeyX: 'weaponSkill', KeyZ: 'wait' };
+
+function turnAct(act: TurnAction | 'wait'): void {
+  if (state.phase !== 'explore' || state.turn === undefined || pending.length > 1) return;
+  haptic('tap');
+  const h = state.hero;
+  if (act === 'wait') pending.push({ kind: 'wait' });
+  else if (act === 'classSkill2' && h.classId === 'mage') {
+    const n = h.classSkills?.length ?? 0;
+    if (n > 1) pending.push({ kind: 'selectSpell', index: ((h.spellSel ?? 0) + 1) % n });
+  } else pending.push({ kind: 'tact', action: act });
+}
+
+/** 눌러서 걷기: 처음 누를 때 바로 한 칸, 계속 누르면 이어서 걷는다. 적이 보이면 한 번에 한 칸만 */
+const HOLD_FIRST_MS = 230;
+const HOLD_STEP_MS = 110;
+let stepAt = 0;
+let stepDir: Dir | null = null;
+function pressStep(dir: Dir): void {
+  if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1) return;
+  pending.push({ kind: 'move', dir });
+  stepDir = dir;
+  stepAt = performance.now() + HOLD_FIRST_MS;
+}
+
 function toggleSprint(): void {
-  if (state.phase !== 'explore') return;
+  if (state.phase !== 'explore' || state.turn !== undefined) return;
   pending.push({ kind: 'sprint', on: !state.hero.sprint });
 }
 
@@ -3531,11 +3559,20 @@ window.addEventListener('keydown', (e) => {
       return;
     }
   }
-  // 탐험 상호작용 (E/F/Space): 발밑 상자·시체·이벤트·미믹
-  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space')) {
+  // 탐험 상호작용 (F · 적이 없을 때는 E와 Space도): 발밑 상자·시체·이벤트·미믹
+  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || ((e.code === 'KeyE' || e.code === 'Space') && !inDanger(state)))) {
     if (interactTarget(state) !== null) {
       e.preventDefault();
       if (!e.repeat) pending.push({ kind: 'interact' });
+      return;
+    }
+  }
+  // 턴제 행동
+  if (state.turn !== undefined && !mapOpen && !invOpen) {
+    const act = TURN_KEYS[e.code];
+    if (act !== undefined) {
+      e.preventDefault();
+      if (!e.repeat || act === 'wait') turnAct(act);
       return;
     }
   }
@@ -3561,7 +3598,10 @@ window.addEventListener('keydown', (e) => {
   const dir = KEY_DIRS[e.code];
   if (dir !== undefined) {
     e.preventDefault();
-    if (!held.includes(dir)) held.push(dir);
+    if (!held.includes(dir)) {
+      held.push(dir);
+      pressStep(dir);
+    }
     return;
   }
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
@@ -3569,6 +3609,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Digit1') useItem('potion');
+  if (e.code === 'Digit2') useThrowable();
   if (e.code === 'KeyR') pending.push({ kind: 'swap' });
 });
 
@@ -5051,17 +5092,29 @@ canvas.addEventListener('pointerdown', (e) => {
     pending.push({ kind: 'swap' });
     return;
   }
+  if (state.turn !== undefined) {
+    const act = hitTurnButton(L.turn, x, y);
+    if (act !== null) {
+      turnAct(act);
+      return;
+    }
+  }
   if (L.dpad !== null && inRect(L.dpad.area, x, y)) {
     pad = { id: e.pointerId, dir: dpadDir(L.dpad, x, y) };
+    if (pad.dir !== null) pressStep(pad.dir);
     return;
   }
   // PC 단축 막대의 나머지 칸(투척·열쇠)은 눌러도 이동하지 않는다
   if (L.hotbar !== null && inRect(L.hotbar.box, x, y)) {
-    if (inRect(L.hotbar.throwable, x, y)) toast('투척은 전투 중에 쓴다 (2번 키)', 'info');
+    if (inRect(L.hotbar.throwable, x, y)) useItem('axe');
     return;
   }
   // 마우스(또는 패드가 없는 화면): 누른 방향으로 이동
-  if (!touch || L.dpad === null) pointer = { id: e.pointerId, x, y };
+  if (!touch || L.dpad === null) {
+    pointer = { id: e.pointerId, x, y };
+    const pd = pointerDir();
+    if (pd !== null) pressStep(pd);
+  }
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -5430,7 +5483,16 @@ function nextCmd(): Cmd {
   if (queued !== undefined) return queued;
   if (state.phase !== 'explore') return null;
   const dir = pointerDir() ?? pad?.dir ?? (held.length > 0 ? held[held.length - 1] : null);
-  return dir === null ? null : { kind: 'move', dir };
+  if (dir === null) return null;
+  if (state.turn !== undefined) {
+    const now = performance.now();
+    if (dir !== stepDir) {
+      stepDir = dir;
+      stepAt = now + HOLD_FIRST_MS;
+    } else if (now < stepAt || inDanger(state)) return null;
+    else stepAt = now + HOLD_STEP_MS;
+  }
+  return { kind: 'move', dir };
 }
 
 // ---- 이벤트 → 기록·연출 -------------------------------------------------------
@@ -5900,6 +5962,10 @@ function tickOnce(): void {
   if (isAdminNow()) applyAdminOneHitPrep(state, cmd, adminFlags);
   step(state, cmd);
   if (isAdminNow()) applyAdminGodMode(state, adminFlags);
+  if (cmd !== null && noteTurn(state, performance.now())) {
+    haptic('err');
+    triggerScreenShake(4, 120, 0, 2);
+  }
   for (const ev of state.events) handleEvent(ev);
 }
 
@@ -6285,6 +6351,7 @@ function frameBody(now: number): void {
   } else {
     if (defeatFx !== null) defeatFx = null;
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
+    drawFxSprites(ctx, now);
     if (state.phase === 'dead' || state.phase === 'escaped') {
       const n = watchableMates();
       drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp, account !== null);

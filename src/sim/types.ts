@@ -54,6 +54,9 @@ export type Cmd =
   | { kind: 'selectSpell'; index: number }
   /** 카드 전투 시험: 손패 index번째 카드를 낸다 */
   | { kind: 'card'; index: number }
+  /** 턴제 던전: 공격·스킬 · 제자리에서 기다리기 */
+  | { kind: 'tact'; action: TurnAction }
+  | { kind: 'wait' }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
@@ -572,6 +575,8 @@ export interface Monster {
   stun: number;
   /** 재정비 남은 틱: 플레이어가 후퇴로 떼어 낸 상대. 쫓아오지 않고 다시 싸울 수 없다 */
   regroup: number;
+  /** 턴제: 나를 알아챘다 (깨어난 첫 턴은 알아채기만 한다) */
+  noticed?: boolean;
   /** 스킬별 남은 쿨타임 (MONSTERS[kind].skills 순서) */
   skillCds: number[];
   /** 시전 중인 대응 창 id, 없으면 -1 */
@@ -719,6 +724,44 @@ export interface Encounter {
   hazardTicks?: number;
 }
 
+export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill';
+
+/** 예고된 공격: 다음 내 행동 뒤에 이 칸들을 때린다 */
+export interface TurnWind {
+  monsterId: number;
+  tiles: number[];
+  name: string;
+  damage: number;
+  debuff?: DebuffSpec;
+}
+
+/** 지도 위에 띄울 피해 숫자 (한 턴만 유지) */
+export interface TurnHit {
+  x: number;
+  y: number;
+  amount: number;
+  hero: boolean;
+  crit: boolean;
+  blocked: boolean;
+  label: string;
+  /** 때린 몬스터 (영웅이 맞았을 때) */
+  by?: number;
+}
+
+export interface TurnState {
+  /** 이번 턴에 내가 휘두른 칸 · 예고 공격이 떨어진 칸 (화면용) */
+  swung: number[];
+  struck: number[];
+  acted: boolean;
+  actor?: number;
+  n: number;
+  facing: Dir;
+  winds: TurnWind[];
+  hits: TurnHit[];
+  fighting: boolean;
+  calm: number;
+}
+
 /** lobby: 입장 전 준비 (창고·장비 정리, 시간이 흐르지 않음) */
 export type Phase = 'lobby' | 'explore' | 'combat' | 'escaped' | 'dead' | 'downed';
 
@@ -816,6 +859,8 @@ export interface GameState {
   trainingPassive?: boolean;
   /** 훈련장 카드 전투 시험 상태 (없으면 보통 전투) */
   cards?: CardFight;
+  /** 턴제 던전 상태 (v3.0, 혼자 하는 던전) */
+  turn?: TurnState;
   tick: number;
   width: number;
   height: number;

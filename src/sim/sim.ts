@@ -1,8 +1,9 @@
+import { awakeInSight, heroTurnAct, worldTurn } from './turn';
 import { createCardFight } from './cards';
-import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
-import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, turnFight, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -513,15 +514,21 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   initPhases(state);
   revealByMapTable(state);
   state.phase = 'explore';
+  // v3.0: 혼자 하는 던전은 턴제
+  state.turn = state.party === null ? { n: 0, facing: 'down', winds: [], hits: [], swung: [], struck: [], acted: false, fighting: false, calm: 0 } : undefined;
   state.events.length = 0;
   const first = firstExitTick(state);
-  const at = first < 0 ? '' : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
+  const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
   state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
 }
 
 export function step(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) === 'lobby') return;
   state.events.length = 0;
+  if (state.turn !== undefined) {
+    stepTurn(state, cmd);
+    return;
+  }
   state.tick++;
   if (isOver(state)) return;
   tickHeroCooldowns(state.hero);
@@ -876,7 +883,73 @@ function notifyMates(state: GameState, type: 'warn' | 'party', text: string): vo
   });
 }
 
+/** 「4.8초」 → 「10턴」 (한 턴 = TURN_TICKS 틱) */
+export function secondsToTurns(s: string): string {
+  return s.replace(/(\d+(?:\.\d+)?)초/g, (_, v: string) => `${Math.max(1, Math.round((Number(v) * 1000) / TICK_MS / TURN_TICKS))}턴`);
+}
+
+/** 턴제 던전: 내가 행동했을 때만 세상이 한 턴 흐른다 */
+function stepTurn(state: GameState, cmd: Cmd): void {
+  const t = state.turn;
+  if (t === undefined || cmd === null || isOver(state)) return;
+  t.hits = [];
+  t.swung = [];
+  t.struck = [];
+  t.acted = false;
+  const h = state.hero;
+  let spent = false;
+  switch (cmd.kind) {
+    case 'move': {
+      t.facing = cmd.dir;
+      const [dx, dy] = DIRS[cmd.dir];
+      if (monsterAt(state, h.x + dx, h.y + dy) !== undefined) {
+        // 몬스터 쪽으로 걸으면 공격
+        spent = heroTurnAct(state, 'basic');
+        break;
+      }
+      const x = h.x;
+      const y = h.y;
+      h.moveGauge = GAUGE_MAX;
+      moveStep(state, cmd.dir);
+      spent = h.x !== x || h.y !== y;
+      break;
+    }
+    case 'tact':
+      spent = heroTurnAct(state, cmd.action);
+      break;
+    case 'wait':
+      spent = true;
+      break;
+    case 'swap':
+      h.swapCd = 0;
+      trySwap(state);
+      spent = true;
+      break;
+    case 'item': {
+      const before = h.itemCd;
+      const foe = awakeInSight(state)[0];
+      if (foe === undefined) useItem(state, cmd.item);
+      else turnFight(state, foe, [], 1, () => useItem(state, cmd.item));
+      spent = h.itemCd > before;
+      break;
+    }
+    case 'interact':
+      interactHere(state);
+      spent = true;
+      break;
+    default:
+      exploreCmd(state, cmd);
+  }
+  if (spent && !isOver(state)) worldTurn(state, () => applyInfernoLavaHazard(state));
+  // 예전 문구의 「초」를 턴으로 바꿔 보여 준다
+  for (const ev of state.events) ev.text = secondsToTurns(ev.text);
+  if (isOver(state)) return;
+  updateSeen(state);
+  checkCleared(state);
+}
+
 function detectEncounter(state: GameState): void {
+  if (state.turn !== undefined) return;
   const h = state.hero;
   if (h.encounterImmune > 0) return;
   let leader: Monster | null = null;

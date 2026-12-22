@@ -309,6 +309,16 @@ export interface ExploreLayout {
   dpad: DPad | null;
   /** PC: 화면 아래 가운데 단축 막대 (무기 2칸 · 물약 · 투척 · 열쇠 · 지도 · 가방) */
   hotbar: Hotbar | null;
+  /** 턴제 던전: 공격 · 스킬 · 기다리기 */
+  turn: TurnButtons;
+}
+
+export interface TurnButtons {
+  basic: Rect;
+  skill1: Rect;
+  skill2: Rect;
+  weapon: Rect;
+  wait: Rect;
 }
 
 export interface Hotbar {
@@ -360,6 +370,11 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
     const hb = hotbarLayout(w, h);
     const iw = Math.min(260, Math.round(230 * hb.s));
     const ih = Math.max(34, Math.round(38 * hb.s));
+    // 오른쪽 끝에 세로로: 아래부터 공격 · 스킬 1 · 스킬 2 · 무기 스킬 · 대기
+    const ab = Math.round(Math.max(48, Math.min(66, h * 0.092)));
+    const ax = w - 16 - ab;
+    const ay = (ax - 10 > hb.box.x + hb.box.w ? h - 16 : hb.box.y - 10) - ab;
+    const at = (i: number): Rect => ({ x: ax, y: ay - i * (ab + 10), w: ab, h: ab });
     return {
       map: hb.map,
       bag: hb.bag,
@@ -367,25 +382,30 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
       // 무기 두 칸 어디를 눌러도 교체
       swap: { x: hb.main.x, y: hb.main.y, w: hb.sub.x + hb.sub.w - hb.main.x, h: hb.main.h },
       // PC: 얼굴 판 아래 상태 줄의 첫 칸 (눌러서 켜고 끈다)
-      sprint: { x: 4, y: statusRowY(), w: 152, h: 28 },
+      sprint: null,
       interact: { x: Math.round(w / 2 - iw / 2), y: hb.box.y - ih - 28, w: iw, h: ih },
       dpad: null,
       hotbar: hb,
+      turn: { basic: at(0), skill1: at(1), skill2: at(2), weapon: at(3), wait: at(4) },
     };
   }
   const pad = 12;
-  const b = Math.max(60, Math.min(76, Math.round(h * 0.17)));
-  const gap = 10;
-  const swap = { x: w - pad - b, y: h - pad - b, w: b, h: b };
-  const potion = { x: swap.x - gap - b, y: swap.y, w: b, h: b };
-  const bag = { x: swap.x, y: swap.y - gap - b, w: b, h: b };
-  const map = { x: potion.x, y: bag.y, w: b, h: b };
-  const interact = { x: map.x, y: map.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
+  // 아래 줄(엄지): 공격 · 스킬 1 · 스킬 2 · 무기 스킬 / 윗줄: 대기 · 교체 · 물약 · 가방 · 지도
+  const gap = 8;
+  const b = Math.max(54, Math.min(76, Math.round(h * 0.18)));
+  const u = Math.max(46, Math.min(58, Math.round(h * 0.135)));
+  const big = (i: number): Rect => ({ x: w - pad - b - i * (b + gap), y: h - pad - b, w: b, h: b });
+  const small = (i: number): Rect => ({ x: w - pad - u - i * (u + gap), y: h - pad - b - 10 - u, w: u, h: u });
+  const turn: TurnButtons = { basic: big(0), skill1: big(1), skill2: big(2), weapon: big(3), wait: small(0) };
+  const swap = small(1);
+  const potion = small(2);
+  const bag = small(3);
+  const map = small(4);
+  const interact = { x: w - pad - (b * 2 + gap), y: swap.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
   const key = Math.max(52, Math.min(64, Math.round(h * 0.15)));
   const size = key * 3;
   const area = { x: pad, y: h - pad - size, w: size, h: size };
-  const sprint = { x: pad, y: area.y - 10 - MIN_TOUCH, w: size, h: MIN_TOUCH };
-  return { map, bag, potion, swap, sprint, interact, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key }, hotbar: null };
+  return { map, bag, potion, swap, sprint: null, interact, turn, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key }, hotbar: null };
 }
 
 /** 탐험 화면 왼쪽 위 얼굴 판 아래 상태 줄의 y */

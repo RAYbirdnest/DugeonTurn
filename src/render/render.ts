@@ -1,6 +1,6 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
-import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { interactTarget, isInfernoLavaTile } from '../sim/sim';
@@ -25,6 +25,7 @@ import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './inf
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 import { drawSpellStrip } from './scrollbook';
+import { drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
 const BASE_TS = 32; // 기본 타일 크기(px)
 
@@ -567,14 +568,14 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
   } else if (h.sprint || h.winded) {
     pill(runLabel, runColor, true, runIcon(runColor));
   }
-  if (h.encounterImmune > 0) pill(`안전 ${Math.ceil((h.encounterImmune * TICK_MS) / 1000)}초`, '#8fd0ff', true, dotIcon('#8fd0ff'));
-  if (state.extract !== null) pill(`탈출 ${(((extractTicks(h) - state.extract.progress) * TICK_MS) / 1000).toFixed(0)}초`, T.arcane, true, dotIcon(T.arcane));
+  if (h.encounterImmune > 0) pill(`안전 ${Math.ceil(h.encounterImmune / TURN_TICKS)}턴`, '#8fd0ff', true, dotIcon('#8fd0ff'));
+  if (state.extract !== null) pill(`탈출 ${Math.ceil((extractTicks(h) - state.extract.progress) / TURN_TICKS)}턴`, T.arcane, true, dotIcon(T.arcane));
   if (state.rival === null) pill(`금화 ${pouchGold(state)}/${GOLD_POUCH_MAX}G`, T.goldHi, pouchGold(state) > 0, dotIcon(T.goldHi));
   if ((h.buffPower ?? 0) > 0) pill(`피해 +${h.buffPower}%`, '#ff9a5a', true, dotIcon('#ff9a5a'));
   for (const d of h.debuffs ?? []) {
     if (d.ticks <= 0) continue;
     const col = DEBUFF_COLOR[d.kind];
-    pill(`${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? ` ×${d.stacks}` : ''} ${Math.ceil((d.ticks * TICK_MS) / 1000)}초`, col, true, dotIcon(col));
+    pill(`${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? ` ×${d.stacks}` : ''} ${Math.ceil(d.ticks / TURN_TICKS)}턴`, col, true, dotIcon(col));
   }
   if (isInFog(state, h.x, h.y)) {
     const blink = 0.5 + 0.5 * Math.sin(info.realMs / 120);
@@ -931,8 +932,12 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const visAt = exploreVisibleFn(state);
   const shH = Math.round(7 * UI.mapZoom);
   // 플레이어가 항상 화면 중앙에 오도록 카메라를 맞춘다
-  const camX = hero.x * ts + ts / 2 - w / 2;
-  const camY = hero.y * ts + ts / 2 - h / 2;
+  const hv = heroVisual(state, info.realMs);
+  const hvx = Math.round(hv.x * ts);
+  const hvy = Math.round(hv.y * ts);
+  const camX = hvx + ts / 2 - w / 2;
+  const camY = hvy + ts / 2 - h / 2;
+  setTurnCamera(camX, camY, ts);
   const x0 = Math.max(0, Math.floor(camX / ts));
   const x1 = Math.min(state.width - 1, Math.ceil((camX + w) / ts));
   const y0 = Math.max(0, Math.floor(camY / ts));
@@ -1333,11 +1338,13 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
   }
 
+  drawTurnTiles(ctx, state, info.realMs);
   for (const m of state.monsters) {
     if (!m.alive || !visAt(m.x, m.y)) continue;
     const def = defOf(state, m);
-    const cx = m.x * ts - camX + ts / 2;
-    const cy = m.y * ts - camY + ts / 2;
+    const mv = monsterVisual(state, m, info.realMs);
+    const cx = mv.x * ts - camX + ts / 2;
+    const cy = mv.y * ts - camY + ts / 2;
     const encRange = currentWeapon(hero).ranged ? RANGED_ENCOUNTER_RANGE : ENCOUNTER_RANGE;
     const near = m.active && Math.abs(m.x - hero.x) + Math.abs(m.y - hero.y) <= encRange;
     const big = m.kind === 'stalker' || def.boss === true || def.named !== undefined;
@@ -1370,7 +1377,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     if (def.named !== undefined || (def.boss === true && m.kind !== 'stalker')) {
       text(ctx, def.named !== undefined ? '네임드' : '보스', cx, cy - ts * 1.02, 10, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
     }
-    if (regroup) {
+    if (state.turn !== undefined) drawTurnMonsterInfo(ctx, state, m, cx, cy, mr, info.realMs);
+    else if (regroup) {
       // 후퇴로 떼어 낸 상대: 재정비 중에는 쫓아오지도, 다시 싸우지도 않는다
       text(ctx, `재정비 ${Math.ceil((m.regroup * TICK_MS) / 1000)}`, cx, cy - ts * 0.98, 11, '#7fd8ff', 'center', true);
     } else if (m.active) drawBar(ctx, cx - ts * 0.35, cy + mr + 2, ts * 0.7, m.moveGauge / GAUGE_MAX, '#ff5a5a');
@@ -1384,8 +1392,9 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   // 플레이어
   const cls = CLASSES[hero.classId];
-  const px = hero.x * ts - camX + ts / 2;
-  const py = hero.y * ts - camY + ts / 2;
+  const lg = heroLunge(state, info.realMs);
+  const px = hvx - camX + ts / 2 + lg.x * ts;
+  const py = hvy - camY + ts / 2 + lg.y * ts;
   if (info.spectating !== true) trackFacing(hero.x, hero.y);
   if (state.phase === 'downed') {
     drawSkull(ctx, px, py, ts * 0.42, cls.color);
@@ -1406,7 +1415,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
     // 스테미너 고리 (가득 차 있고 걷는 중이면 숨긴다)
     const st = hero.stamina / hero.derived.staminaMax;
-    if (hero.sprint || st < 0.999) {
+    if (state.turn === undefined && (hero.sprint || st < 0.999)) {
       ctx.save();
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.6)';
@@ -1420,7 +1429,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.restore();
     }
     if (hero.winded) drawSweat(ctx, px, py, info.realMs, ts);
-    drawBar(ctx, px - ts * 0.35, py + pr + 4, ts * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
+    if (state.turn !== undefined) drawBar(ctx, px - ts * 0.42, py + pr + 4, ts * 0.84, hero.hp / hero.maxHp, '#6fd07a', 4);
+    else drawBar(ctx, px - ts * 0.35, py + pr + 4, ts * 0.7, hero.moveGauge / GAUGE_MAX, '#5aa0ff', 3);
   }
 
   // 저주의 안개 (원형 자기장): 원 바깥은 보랏빛 안개, 다음 안전 구역은 점선 원
@@ -1476,6 +1486,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   ctx.fillStyle = torchGradCache.grad;
   ctx.fillRect(0, 0, w, h);
 
+  drawTurnFloats(ctx, state, info.realMs);
   // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대 + 상태 줄 + 파티원
   drawOffscreenMatePointers(ctx, w, h, state, camX, camY, ts, info.realMs);
   drawHeroHud(ctx, state, info);
@@ -1513,6 +1524,10 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   } else if (L.hotbar !== null) {
     drawHotbar(ctx, L.hotbar, state, info.realMs);
   }
+  if (state.turn !== undefined && info.spectating !== true) {
+    drawTurnButtons(ctx, L.turn, state);
+    drawTurnLog(ctx, w, h, state, info.realMs);
+  }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
   if (hero.classId === 'mage') {
     if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');
@@ -1521,7 +1536,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
   const target = openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
   if (target !== null) {
-    const label = UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (E/F)`;
+    const label = UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (F)`;
     button(ctx, L.interact, label, { kind: 'primary', size: UI.touch ? 15 : 13, title: true });
   }
   if (info.spectating !== true) {
@@ -1536,12 +1551,12 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     const by = h * 0.68;
     panel(ctx, { x: w / 2 - bw / 2 - 12, y: by - 32, w: bw + 24, h: 60 }, { accent: 'rgba(185,160,255,0.8)' });
     const need = extractTicks(hero);
-    text(ctx, `탈출 ${(((need - state.extract.progress) * TICK_MS) / 1000).toFixed(1)}초`, w / 2, by - 24, 14, T.arcane, 'center', true);
+    text(ctx, `탈출까지 ${Math.ceil((need - state.extract.progress) / TURN_TICKS)}턴 · 이 자리에서 대기`, w / 2, by - 24, 14, T.arcane, 'center', true);
     meter(ctx, w / 2 - bw / 2, by, bw, 12, state.extract.progress / need, '#9a7aff');
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, fit(ctx, '이동: WASD·방향키 · Shift 달리기 · E/F 상호작용 · 탈출구에서 10초 버티면 탈출', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+    text(ctx, fit(ctx, '이동 WASD·방향키 · 공격 Space · 스킬 Q E X · 대기 Z · 상호작용 F · 내가 움직일 때만 시간이 흐른다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 

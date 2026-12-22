@@ -31,6 +31,7 @@ import {
 } from './boss';
 import { defOf, isStrong } from './monsters';
 import {
+  isBlockingTile,
   BACKSTEP_BOSS_EVADE_PCT,
   BACKSTEP_CD_TICKS,
   BACKSTEP_PENALTY_MELEE_PCT,
@@ -676,6 +677,23 @@ export { slowed as slowedFill };
 
 export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambushIn: boolean): void {
   const h = state.hero;
+  if (state.turn !== undefined) {
+    // 턴제: 전투 화면이 없다. 깨우기만 하고, 나와 같은 칸이면 옆으로 비켜 세운다
+    leader.active = true;
+    if (leader.x === h.x && leader.y === h.y) {
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const x = h.x + dx;
+        const y = h.y + dy;
+        if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) continue;
+        if (state.monsters.some((o) => o.alive && o !== leader && o.x === x && o.y === y)) continue;
+        leader.x = x;
+        leader.y = y;
+        break;
+      }
+    }
+    log(state, 'warn', `${defOf(state, leader).name}이(가) 덤벼든다!`);
+    return;
+  }
   const raidJoin = isBossRaidJoin(state, leader);
   const quiet = (h.mods?.quietStep ?? 0) > 0 && h.sprint && !h.winded;
   const ambush = !raidJoin && ambushIn && (h.mods?.ambushImmune ?? 0) === 0 && !quiet;
@@ -2280,7 +2298,12 @@ function damageMonster(
   vampCap?: { left: number },
 ): void {
   const def = defOf(state, m);
-  const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
+  let finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
+  if (state.turn !== undefined) {
+    // 턴제: 몇 번 만에 끝나도록 주는 피해를 키운다 (보스는 덜)
+    finalDmg = pct(finalDmg, def.boss === true ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT);
+    state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit', blocked: kind === 'blocked', label });
+  }
   m.hp -= finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
     const hero = state.hero;
@@ -3000,6 +3023,7 @@ function changeDistance(enc: Encounter, delta: number): void {
 
 export function hurtHero(state: GameState, dmg: number, reason = '전투에서 쓰러졌다'): void {
   const h = state.hero;
+  if (dmg > 0) state.turn?.hits.push({ x: h.x, y: h.y, amount: dmg, hero: true, crit: false, blocked: false, label: '', by: state.turn.actor });
   addTrainXp(state, 'vitality', Math.ceil(Math.min(dmg, h.hp) / 6));
   h.hp = Math.max(0, h.hp - dmg);
   if (h.hp > 0) {
@@ -3053,6 +3077,7 @@ function endEncounter(state: GameState): void {
   const enc = state.encounter;
   state.phase = 'explore';
   state.encounter = null;
+  if (state.turn !== undefined) return; // 턴제: 각인 · 보호막 등은 싸움이 끝날 때(turnFightEnd) 정리한다
   state.hero.combatGauge = 0;
   state.hero.shield = 0;
   state.hero.backstepEvadeTicks = 0;
@@ -3083,4 +3108,89 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
   if (extra?.grade !== undefined) ev.grade = extra.grade;
   if (extra?.fx !== undefined) ev.fx = extra.fx;
   state.events.push(ev);
+}
+
+// ---- 턴제 던전 (v3.0) 연결 ---------------------------------------------------
+
+/** 턴제에서 내가 주는 피해 배율 % */
+const TURN_HERO_DMG_PCT = 340;
+const TURN_BOSS_DMG_PCT = 200;
+
+/** 예전 전투 계산(퍽 · 치명타 · 전리품)을 그대로 쓰기 위해 이 행동 동안만 전투 상태를 연다 */
+export function turnFight(state: GameState, leader: Monster, followers: readonly Monster[], distance: number, fn: (enc: Encounter) => void): void {
+  const enc: Encounter = { leaderId: leader.id, followerIds: followers.map((m) => m.id), distance: clamp(distance, 1, MAX_DISTANCE), checks: [], nextCheckId: 1, lastImpactTick: -1000, pauseTicks: 0, heroReadyTicks: 0 };
+  state.phase = 'combat';
+  state.encounter = enc;
+  fn(enc);
+  if (inCombat(state)) state.phase = 'explore';
+  state.encounter = null;
+}
+
+export function turnHeroAct(state: GameState, action: HeroAction): void {
+  const enc = state.encounter;
+  if (enc === null) return;
+  state.hero.combatGauge = GAUGE_MAX;
+  // 조작 점수는 늘 「보통」으로 본다 (예전 긋기 · 조준은 없다)
+  heroAct(state, enc, action, 60, 60, 60);
+}
+
+/** 몬스터의 공격이 닿았다. 실제로 피해를 입었으면 true */
+export function turnMonsterHit(state: GameState, m: Monster, raw: number, label: string): boolean {
+  const h = state.hero;
+  const def = defOf(state, m);
+  let hit = false;
+  if (state.turn !== undefined) state.turn.actor = m.id;
+  turnFight(state, m, [], 1, () => {
+    if (h.rogueEvade === true || rngPercent(state) < (h.gear.evadePct ?? 0)) {
+      h.rogueEvade = false;
+      log(state, 'monsterHit', `${def.name}: ${label} 회피!`);
+      if ((h.mods?.shadowDodge ?? 0) > 0) h.nextCrit = true;
+      return;
+    }
+    const dmg = Math.max(1, mitigate(h, weakened(pct(raw, bossDamageDealtPct(m)), m.debuffs)));
+    log(state, 'monsterHit', `${def.name}: ${label} · 피해 ${dmg}`);
+    hit = takeHit(state, dmg, m);
+    if (inCombat(state)) lowHpPerks(state);
+  });
+  if (state.turn !== undefined) state.turn.actor = undefined;
+  return hit;
+}
+
+export function debuffHeroTurn(state: GameState, spec: DebuffSpec): void {
+  debuffHero(state, spec);
+}
+
+/** 깨어 있는 몬스터의 쿨타임 · 디버프 · 그로기를 한 틱 흘린다 */
+export function turnTickMonsters(state: GameState): void {
+  const h = state.hero;
+  const awake = state.monsters.filter((m) => m.alive && m.active).sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
+  for (const m of awake) {
+    turnFight(state, m, [], 1, (enc) => tickMonsterCds(state, enc));
+    if (state.phase === 'dead') return;
+  }
+  const lead = awake.find((m) => m.alive);
+  if (lead !== undefined) turnFight(state, lead, awake.filter((m) => m !== lead && m.alive), 1, (enc) => skillFxTick(state, enc));
+}
+
+/** 싸움이 시작될 때 한 번 (전투 시작 퍽 포함) */
+export function turnFightStart(state: GameState, leader: Monster): void {
+  const h = state.hero;
+  h.sk = {};
+  h.pk = {};
+  h.openerReady = true;
+  h.once = [];
+  h.artCounters = {};
+  turnFight(state, leader, [], 1, (enc) => encounterPerks(state, enc, leader));
+}
+
+/** 주변에 적이 없어진 지 한참 지나면 */
+export function turnFightEnd(state: GameState): void {
+  const h = state.hero;
+  perkOnVictory(state);
+  h.shield = 0;
+  h.artCounters = {};
+  h.shieldMarks = 0;
+  h.rage = 0;
+  h.comboMarks = 0;
+  h.rogueEvade = false;
 }

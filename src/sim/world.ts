@@ -54,6 +54,11 @@ export function distanceField(state: GameState, sources: readonly { x: number; y
   return dist;
 }
 
+/** 턴제: 영웅 쪽으로 한 칸 */
+export function stepToward(state: GameState, m: Monster, field: Int16Array): void {
+  moveToward(state, m, field, [state.hero]);
+}
+
 function moveToward(state: GameState, m: Monster, field: Int16Array, targets: readonly { x: number; y: number }[]): void {
   const cur = field[m.y * state.width + m.x];
   if (cur === INF) return;
