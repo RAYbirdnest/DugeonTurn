@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 e692baa (v2.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 14707줄
+# neon-context-01-sim.txt · 코드 기준 커밋 16cf40e (v2.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 15135줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -1709,85 +1709,9 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/cards.ts (73줄) =====
-// 카드 전투 시험 (훈련장 전용): 공격은 손패에서 카드를 골라 내고, 막기와 그로기 마무리는 지금 조작 그대로 한다.
-// 여기에는 카드 자료와 덱 규칙만 둔다. 카드 효과는 combat.ts playCard가 처리한다. 본 게임 전투는 state.cards가 없어 영향을 받지 않는다.
-import { rngNext } from './rng';
-
-export type CardId = 'slash' | 'guard' | 'rend' | 'break' | 'riposte' | 'breath' | 'verdict';
-
-export interface CardDef {
-  name: string;
-  kind: 'attack' | 'defense' | 'utility';
-  /** 카드 가운데 크게 보이는 글자 */
-  big: string;
-  /** 짧은 설명 (줄 단위) */
-  lines: readonly string[];
-}
-
-export const CARDS: Readonly<Record<CardId, CardDef>> = {
-  slash: { name: '베기', kind: 'attack', big: '100%', lines: ['기본 공격'] },
-  guard: { name: '방패 세우기', kind: 'defense', big: '보호막', lines: ['체력의 18%'] },
-  rend: { name: '가르기', kind: 'attack', big: '80%', lines: ['출혈 8초'] },
-  break: { name: '갑옷 깨기', kind: 'attack', big: '60%', lines: ['무력화를 크게 깎음'] },
-  riposte: { name: '반격 태세', kind: 'defense', big: '250%', lines: ['다음 Perfect·Great', '막기에 추가 반격'] },
-  breath: { name: '숨 고르기', kind: 'utility', big: '2장 뽑기', lines: ['행동 게이지 절반 유지'] },
-  verdict: { name: '심판의 일격', kind: 'attack', big: '60%', lines: ['방패 각인 전부 소모', '각인마다 +130%'] },
-};
-
-/** 검 덱 10장 */
-export const SWORD_DECK: readonly CardId[] = ['slash', 'slash', 'slash', 'guard', 'guard', 'rend', 'break', 'riposte', 'breath', 'verdict'];
-
-export const HAND_SIZE = 4;
-export const HAND_MAX = 5;
-
-export interface CardFight {
-  draw: CardId[];
-  hand: CardId[];
-  discard: CardId[];
-  /** 반격 태세 준비됨 */
-  riposte: boolean;
-  /** 적이 다음에 쓸 기술 순번 (미리 보여 준다) */
-  enemyStep: number;
-  /** 결과 화면용 기록 */
-  played: number;
-  perfects: number;
-  startTick: number;
-}
-
-function shuffle(holder: { rng: number }, list: CardId[]): void {
-  for (let i = list.length - 1; i > 0; i--) {
-    const j = Math.min(i, Math.floor(rngNext(holder) * (i + 1)));
-    [list[i], list[j]] = [list[j], list[i]];
-  }
-}
-
-/** 손패가 upTo장이 될 때까지 뽑는다. 뽑을 더미가 비면 버린 더미를 섞어 다시 쓴다 */
-export function drawTo(holder: { rng: number }, c: CardFight, upTo: number): void {
-  const want = Math.min(HAND_MAX, upTo);
-  while (c.hand.length < want) {
-    if (c.draw.length === 0) {
-      if (c.discard.length === 0) return;
-      c.draw = c.discard;
-      c.discard = [];
-      shuffle(holder, c.draw);
-    }
-    c.hand.push(c.draw.pop() as CardId);
-  }
-}
-
-export function createCardFight(holder: { rng: number }, tick: number): CardFight {
-  const c: CardFight = { draw: [...SWORD_DECK], hand: [], discard: [], riposte: false, enemyStep: 0, played: 0, perfects: 0, startTick: tick };
-  shuffle(holder, c.draw);
-  drawTo(holder, c, HAND_SIZE);
-  return c;
-}
-
-
-===== FILE: src/sim/combat.ts (3087줄) =====
+===== FILE: src/sim/combat.ts (3100줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
-import { CARDS, drawTo, HAND_MAX, HAND_SIZE } from './cards';
 import {
   addBossThreat,
   bossDamageDealtPct,
@@ -1818,6 +1742,7 @@ import {
 } from './boss';
 import { defOf, isStrong } from './monsters';
 import {
+  isBlockingTile,
   BACKSTEP_BOSS_EVADE_PCT,
   BACKSTEP_CD_TICKS,
   BACKSTEP_PENALTY_MELEE_PCT,
@@ -2463,6 +2388,23 @@ export { slowed as slowedFill };
 
 export function startEncounter(state: GameState, leader: Monster, tileDistance: number, ambushIn: boolean): void {
   const h = state.hero;
+  if (state.turn !== undefined) {
+    // 턴제: 전투 화면이 없다. 깨우기만 하고, 나와 같은 칸이면 옆으로 비켜 세운다
+    leader.active = true;
+    if (leader.x === h.x && leader.y === h.y) {
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const x = h.x + dx;
+        const y = h.y + dy;
+        if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) continue;
+        if (state.monsters.some((o) => o.alive && o !== leader && o.x === x && o.y === y)) continue;
+        leader.x = x;
+        leader.y = y;
+        break;
+      }
+    }
+    log(state, 'warn', `${defOf(state, leader).name}이(가) 덤벼든다!`);
+    return;
+  }
   const raidJoin = isBossRaidJoin(state, leader);
   const quiet = (h.mods?.quietStep ?? 0) > 0 && h.sprint && !h.winded;
   const ambush = !raidJoin && ambushIn && (h.mods?.ambushImmune ?? 0) === 0 && !quiet;
@@ -2635,11 +2577,7 @@ function handleCombatCmd(state: GameState, enc: Encounter, cmd: Cmd): void {
     case 'retreat':
       tryRetreat(state, enc);
       return;
-    case 'card':
-      playCard(state, enc, cmd.index);
-      return;
     case 'act':
-      if (state.cards !== undefined) return; // 카드 시험에서는 카드로만 공격한다
       heroAct(state, enc, cmd.action, cmd.aimScore, cmd.runeScore, cmd.meleeScore);
       return;
     default:
@@ -2798,7 +2736,7 @@ function heroTurn(state: GameState, enc: Encounter): void {
   enc.heroReadyTicks = 0;
   const wSpd = currentWeapon(h).speedPct ?? 0;
   const fill = wSpd !== 0 ? Math.max(1, pct(h.derived.combatFill, 100 + wSpd)) : h.derived.combatFill;
-  h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(state.cards !== undefined ? pct(fill, CARD_HERO_FILL_PCT) : fill, h.debuffs));
+  h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + slowed(fill, h.debuffs));
   if (h.combatGauge >= GAUGE_MAX) {
     enc.heroReadyTicks = 0;
     log(state, 'info', '행동 게이지가 찼다: 행동을 고르자');
@@ -4067,7 +4005,12 @@ function damageMonster(
   vampCap?: { left: number },
 ): void {
   const def = defOf(state, m);
-  const finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
+  let finalDmg = rawBossDmg ? dmg : Math.max(1, pct(dmg, bossDamageTakenPct(state, enc, m)));
+  if (state.turn !== undefined) {
+    // 턴제: 몇 번 만에 끝나도록 주는 피해를 키운다 (보스는 덜)
+    finalDmg = pct(finalDmg, def.boss === true ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT);
+    state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit', blocked: kind === 'blocked', label });
+  }
   m.hp -= finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
     const hero = state.hero;
@@ -4247,93 +4190,9 @@ function leaderTurn(state: GameState, enc: Encounter): void {
   monsterAct(state, enc, m);
 }
 
-/** 카드 시험: 적이 다음에 쓸 기술 (스왑 판정은 뺀다) */
-export function cardEnemyNext(state: GameState): ReturnType<typeof defOf>['skills'][number] | null {
-  const enc = state.encounter;
-  if (state.cards === undefined || enc === null) return null;
-  const list = defOf(state, state.monsters[enc.leaderId]).skills.filter((s) => s.check !== 'swap');
-  return list.length > 0 ? list[state.cards.enemyStep % list.length] : null;
-}
-
-/** 카드 시험에서 내 행동 게이지가 차는 속도 % (카드를 자주 내도록) */
-const CARD_HERO_FILL_PCT = 180;
-/** 카드 시험에서 적 기술 피해 % */
-const CARD_ENEMY_DMG_PCT = 45;
-
-export function cardEnemyDamage(damage: number): number {
-  return Math.max(1, pct(damage, CARD_ENEMY_DMG_PCT));
-}
-
-/** 카드 시험: 심판의 일격 피해 % (방패 각인마다 +130) */
-export function verdictPct(h: Hero): number {
-  return 60 + (h.shieldMarks ?? 0) * 130;
-}
-
-/** 카드 시험: 손패의 카드를 낸다. 행동 게이지가 가득 찼고 막을 패턴이 없을 때만 */
-function playCard(state: GameState, enc: Encounter, index: number): void {
-  const c = state.cards;
-  const h = state.hero;
-  if (c === undefined || !heroReady(h) || enc.checks.some((k) => k.grade === null)) return;
-  const id = c.hand[index];
-  const target = state.monsters[enc.leaderId];
-  if (id === undefined || target === undefined || !target.alive) return;
-  c.hand.splice(index, 1);
-  c.discard.push(id);
-  c.played++;
-  h.combatGauge = 0;
-  const base = currentWeapon(h).damage;
-  const name = CARDS[id].name;
-  let upTo = HAND_SIZE;
-  switch (id) {
-    case 'slash':
-      heroStrike(state, enc, target, base, 100, 8, name);
-      break;
-    case 'rend':
-      heroStrike(state, enc, target, base, 80, 6, name);
-      if (inCombat(state) && target.alive) debuffMonster(state, target, { kind: 'bleed', ticks: 80, power: 4 });
-      break;
-    case 'break':
-      heroStrike(state, enc, target, base, 60, 45, name);
-      break;
-    case 'verdict': {
-      const p = verdictPct(h);
-      h.shieldMarks = 0;
-      heroStrike(state, enc, target, base, p, 14, name);
-      break;
-    }
-    case 'guard': {
-      const sh = Math.max(1, pct(h.maxHp, 18));
-      h.shield = Math.min(h.maxHp, (h.shield ?? 0) + sh);
-      log(state, 'perk', `${name}! 보호막 +${sh}`, { fx: { target: 'hero', kind: 'heal', amount: sh, label: '보호막', magic: true } });
-      break;
-    }
-    case 'riposte':
-      c.riposte = true;
-      log(state, 'perk', '반격 태세! 다음 공격을 잘 막으면 추가 반격');
-      break;
-    case 'breath':
-      h.combatGauge = pct(GAUGE_MAX, 50);
-      upTo = HAND_MAX;
-      log(state, 'perk', '숨 고르기! 카드 2장 · 게이지 절반');
-      break;
-  }
-  if (inCombat(state)) drawTo(state, c, upTo);
-}
-
 function monsterAct(state: GameState, enc: Encounter, m: Monster): void {
   const def = defOf(state, m);
   const d = enc.distance;
-  if (state.cards !== undefined) {
-    // 카드 시험: 미리 보여 준 기술을 차례대로 쓴다
-    const s = cardEnemyNext(state);
-    if (s === null) return;
-    const c = addCheck(state, enc, m, s.name, s.check, s.castTicks, cardEnemyDamage(s.damage), s.beats, def.difficulty);
-    if (s.debuff !== undefined) c.debuff = { ...s.debuff, power: Math.min(s.debuff.power, 1) };
-    m.castingCheckId = c.id;
-    state.cards.enemyStep++;
-    log(state, 'checkOpen', `${def.name}: ${s.name} (${CHECK_LABEL[s.check]})`);
-    return;
-  }
   if (enc.checks.length < CHECK_QUEUE_MAX) {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
@@ -4595,14 +4454,6 @@ function resolveChecks(state: GameState, enc: Encounter): void {
       log(state, 'perk', `그림자 약점 표식 +1 (${h.comboMarks}/3)`);
     }
   }
-  if (state.cards !== undefined) {
-    if (grade === 'perfect') state.cards.perfects++;
-    if (state.cards.riposte && (grade === 'perfect' || grade === 'great')) {
-      state.cards.riposte = false;
-      heroStrike(state, enc, state.monsters[enc.leaderId], currentWeapon(h).damage, 250, 30, '반격 태세', { fromCounter: true });
-      if (!inCombat(state)) return;
-    }
-  }
   if (counter) {
     const parry = c.type === 'parry';
     const power = pct(parry ? 150 : 80, 100 + h.gear.counterPct);
@@ -4787,6 +4638,7 @@ function changeDistance(enc: Encounter, delta: number): void {
 
 export function hurtHero(state: GameState, dmg: number, reason = '전투에서 쓰러졌다'): void {
   const h = state.hero;
+  if (dmg > 0) state.turn?.hits.push({ x: h.x, y: h.y, amount: dmg, hero: true, crit: false, blocked: false, label: '', by: state.turn.actor });
   addTrainXp(state, 'vitality', Math.ceil(Math.min(dmg, h.hp) / 6));
   h.hp = Math.max(0, h.hp - dmg);
   if (h.hp > 0) {
@@ -4840,6 +4692,7 @@ function endEncounter(state: GameState): void {
   const enc = state.encounter;
   state.phase = 'explore';
   state.encounter = null;
+  if (state.turn !== undefined) return; // 턴제: 각인 · 보호막 등은 싸움이 끝날 때(turnFightEnd) 정리한다
   state.hero.combatGauge = 0;
   state.hero.shield = 0;
   state.hero.backstepEvadeTicks = 0;
@@ -4872,8 +4725,93 @@ function log(state: GameState, type: EventType, text: string, extra?: { grade?: 
   state.events.push(ev);
 }
 
+// ---- 턴제 던전 (v3.0) 연결 ---------------------------------------------------
 
-===== FILE: src/sim/constants.ts (256줄) =====
+/** 턴제에서 내가 주는 피해 배율 % */
+const TURN_HERO_DMG_PCT = 340;
+const TURN_BOSS_DMG_PCT = 200;
+
+/** 예전 전투 계산(퍽 · 치명타 · 전리품)을 그대로 쓰기 위해 이 행동 동안만 전투 상태를 연다 */
+export function turnFight(state: GameState, leader: Monster, followers: readonly Monster[], distance: number, fn: (enc: Encounter) => void): void {
+  const enc: Encounter = { leaderId: leader.id, followerIds: followers.map((m) => m.id), distance: clamp(distance, 1, MAX_DISTANCE), checks: [], nextCheckId: 1, lastImpactTick: -1000, pauseTicks: 0, heroReadyTicks: 0 };
+  state.phase = 'combat';
+  state.encounter = enc;
+  fn(enc);
+  if (inCombat(state)) state.phase = 'explore';
+  state.encounter = null;
+}
+
+export function turnHeroAct(state: GameState, action: HeroAction): void {
+  const enc = state.encounter;
+  if (enc === null) return;
+  state.hero.combatGauge = GAUGE_MAX;
+  // 조작 점수는 늘 「보통」으로 본다 (예전 긋기 · 조준은 없다)
+  heroAct(state, enc, action, 60, 60, 60);
+}
+
+/** 몬스터의 공격이 닿았다. 실제로 피해를 입었으면 true */
+export function turnMonsterHit(state: GameState, m: Monster, raw: number, label: string): boolean {
+  const h = state.hero;
+  const def = defOf(state, m);
+  let hit = false;
+  if (state.turn !== undefined) state.turn.actor = m.id;
+  turnFight(state, m, [], 1, () => {
+    if (h.rogueEvade === true || rngPercent(state) < (h.gear.evadePct ?? 0)) {
+      h.rogueEvade = false;
+      log(state, 'monsterHit', `${def.name}: ${label} 회피!`);
+      if ((h.mods?.shadowDodge ?? 0) > 0) h.nextCrit = true;
+      return;
+    }
+    const dmg = Math.max(1, mitigate(h, weakened(pct(raw, bossDamageDealtPct(m)), m.debuffs)));
+    log(state, 'monsterHit', `${def.name}: ${label} · 피해 ${dmg}`);
+    hit = takeHit(state, dmg, m);
+    if (inCombat(state)) lowHpPerks(state);
+  });
+  if (state.turn !== undefined) state.turn.actor = undefined;
+  return hit;
+}
+
+export function debuffHeroTurn(state: GameState, spec: DebuffSpec): void {
+  debuffHero(state, spec);
+}
+
+/** 깨어 있는 몬스터의 쿨타임 · 디버프 · 그로기를 한 틱 흘린다 */
+export function turnTickMonsters(state: GameState): void {
+  const h = state.hero;
+  const awake = state.monsters.filter((m) => m.alive && m.active).sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
+  for (const m of awake) {
+    turnFight(state, m, [], 1, (enc) => tickMonsterCds(state, enc));
+    if (state.phase === 'dead') return;
+  }
+  const lead = awake.find((m) => m.alive);
+  if (lead !== undefined) turnFight(state, lead, awake.filter((m) => m !== lead && m.alive), 1, (enc) => skillFxTick(state, enc));
+}
+
+/** 싸움이 시작될 때 한 번 (전투 시작 퍽 포함) */
+export function turnFightStart(state: GameState, leader: Monster): void {
+  const h = state.hero;
+  h.sk = {};
+  h.pk = {};
+  h.openerReady = true;
+  h.once = [];
+  h.artCounters = {};
+  turnFight(state, leader, [], 1, (enc) => encounterPerks(state, enc, leader));
+}
+
+/** 주변에 적이 없어진 지 한참 지나면 */
+export function turnFightEnd(state: GameState): void {
+  const h = state.hero;
+  perkOnVictory(state);
+  h.shield = 0;
+  h.artCounters = {};
+  h.shieldMarks = 0;
+  h.rage = 0;
+  h.comboMarks = 0;
+  h.rogueEvade = false;
+}
+
+
+===== FILE: src/sim/constants.ts (258줄) =====
 import type { Rarity } from './types';
 
 // 시뮬레이션 상수. 모든 시간 단위는 "틱"이며 1틱 = TICK_MS 밀리초다.
@@ -4927,6 +4865,8 @@ export const REINFORCE_RANGE = 2;
 
 /** 행동 게이지 최대치. 틱마다 충전량(fill)만큼 차고, 가득 차면 행동한다. */
 export const GAUGE_MAX = 1000;
+/** 턴제 던전(v3.0): 한 턴에 흐르는 틱 */
+export const TURN_TICKS = 5;
 /** 민첩 보너스 0%일 때 전투 행동 게이지 충전량 (2.5초마다 행동) */
 export const HERO_COMBAT_BASE_FILL = 40;
 /** 탐지력 보너스 0%일 때 이동 게이지 충전량 (평균 0.45초마다 한 칸. 남은 게이지는 다음 칸으로 넘어간다) */
@@ -11643,12 +11583,12 @@ export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<s
 }
 
 
-===== FILE: src/sim/sim.ts (907줄) =====
-import { createCardFight } from './cards';
-import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+===== FILE: src/sim/sim.ts (961줄) =====
+import { awakeInSight, heroTurnAct, worldTurn } from './turn';
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
-import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, turnFight, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -12075,24 +12015,6 @@ export function createTraining(opts: {
   return state;
 }
 
-const CARD_TRIAL_ENEMY_HP = 420;
-
-/** 훈련장 카드 전투 시험: 누구나 같은 조건(견습 모험가 + 장검)으로 실제로 피해를 주고받는 한 판 */
-export function createCardTrial(opts: { seed: number; adventurer: AdvHero; loadout: Partial<Record<EquipSlot, Item>> }): GameState {
-  const state = createDuel({ seed: opts.seed, classId: 'warrior', loadout: opts.loadout, rival: trainingDummyDef(), perks: [], classSkills: [], adventurer: opts.adventurer });
-  const m = state.monsters[0];
-  m.kind = 'namedOrc';
-  const def = defOf(state, m);
-  m.maxHp = CARD_TRIAL_ENEMY_HP;
-  m.hp = m.maxHp;
-  m.poise = def.poise;
-  m.maxPoise = def.poise;
-  m.skillCds = def.skills.map(() => 0);
-  state.hero.combatGauge = 0;
-  state.cards = createCardFight(state, state.tick);
-  return state;
-}
-
 export function applyLobbyCmd(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) !== 'lobby') return;
   state.events.length = 0;
@@ -12159,15 +12081,21 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   initPhases(state);
   revealByMapTable(state);
   state.phase = 'explore';
+  // v3.0: 혼자 하는 던전은 턴제
+  state.turn = state.party === null ? { n: 0, facing: 'down', winds: [], hits: [], swung: [], struck: [], acted: false, fighting: false, calm: 0 } : undefined;
   state.events.length = 0;
   const first = firstExitTick(state);
-  const at = first < 0 ? '' : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
+  const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
   state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
 }
 
 export function step(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) === 'lobby') return;
   state.events.length = 0;
+  if (state.turn !== undefined) {
+    stepTurn(state, cmd);
+    return;
+  }
   state.tick++;
   if (isOver(state)) return;
   tickHeroCooldowns(state.hero);
@@ -12522,7 +12450,73 @@ function notifyMates(state: GameState, type: 'warn' | 'party', text: string): vo
   });
 }
 
+/** 「4.8초」 → 「10턴」 (한 턴 = TURN_TICKS 틱) */
+export function secondsToTurns(s: string): string {
+  return s.replace(/(\d+(?:\.\d+)?)초/g, (_, v: string) => `${Math.max(1, Math.round((Number(v) * 1000) / TICK_MS / TURN_TICKS))}턴`);
+}
+
+/** 턴제 던전: 내가 행동했을 때만 세상이 한 턴 흐른다 */
+function stepTurn(state: GameState, cmd: Cmd): void {
+  const t = state.turn;
+  if (t === undefined || cmd === null || isOver(state)) return;
+  t.hits = [];
+  t.swung = [];
+  t.struck = [];
+  t.acted = false;
+  const h = state.hero;
+  let spent = false;
+  switch (cmd.kind) {
+    case 'move': {
+      t.facing = cmd.dir;
+      const [dx, dy] = DIRS[cmd.dir];
+      if (monsterAt(state, h.x + dx, h.y + dy) !== undefined) {
+        // 몬스터 쪽으로 걸으면 공격
+        spent = heroTurnAct(state, 'basic');
+        break;
+      }
+      const x = h.x;
+      const y = h.y;
+      h.moveGauge = GAUGE_MAX;
+      moveStep(state, cmd.dir);
+      spent = h.x !== x || h.y !== y;
+      break;
+    }
+    case 'tact':
+      spent = heroTurnAct(state, cmd.action);
+      break;
+    case 'wait':
+      spent = true;
+      break;
+    case 'swap':
+      h.swapCd = 0;
+      trySwap(state);
+      spent = true;
+      break;
+    case 'item': {
+      const before = h.itemCd;
+      const foe = awakeInSight(state)[0];
+      if (foe === undefined) useItem(state, cmd.item);
+      else turnFight(state, foe, [], 1, () => useItem(state, cmd.item));
+      spent = h.itemCd > before;
+      break;
+    }
+    case 'interact':
+      interactHere(state);
+      spent = true;
+      break;
+    default:
+      exploreCmd(state, cmd);
+  }
+  if (spent && !isOver(state)) worldTurn(state, () => applyInfernoLavaHazard(state));
+  // 예전 문구의 「초」를 턴으로 바꿔 보여 준다
+  for (const ev of state.events) ev.text = secondsToTurns(ev.text);
+  if (isOver(state)) return;
+  updateSeen(state);
+  checkCleared(state);
+}
+
 function detectEncounter(state: GameState): void {
+  if (state.turn !== undefined) return;
   const h = state.hero;
   if (h.encounterImmune > 0) return;
   let leader: Monster | null = null;
@@ -13472,8 +13466,396 @@ export function statHeadline(key: StatKey, v: number): string {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/types.ts (937줄) =====
-import type { CardFight } from './cards';
+===== FILE: src/sim/turn.ts (387줄) =====
+// 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
+// 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
+// 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, tickHeroCooldowns, tickHeroDebuffs, turnFight, turnFightEnd, turnFightStart, turnHeroAct, turnMonsterHit, turnTickMonsters } from './combat';
+import { isBlockingTile, TURN_TICKS } from './constants';
+import { SKILLS, type SkillId } from './data';
+import { defOf } from './monsters';
+import { stepPhases, updateExtraction } from './phases';
+import { rngPercent } from './rng';
+import type { Dir, GameState, Monster, TurnAction, TurnWind } from './types';
+import { manhattan, pct } from './util';
+import { hasLineOfSight, isVisible } from './vision';
+import { distanceField, monsterAt, stepToward } from './world';
+
+export const DIR_VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const ALL_DIRS: readonly Dir[] = ['up', 'right', 'down', 'left'];
+/** 예전 거리(1~3)를 칸으로: 근접 1 · 중거리 3 · 원거리 5 */
+const REACH: readonly number[] = [0, 1, 3, 5];
+/** 몬스터 기본 공격 피해 % · 예고 공격 피해 % */
+const BASIC_DMG_PCT = 30;
+const HEAVY_DMG_PCT = 42;
+/** 예고 공격 재사용 대기 (예전 쿨타임의 %) */
+const HEAVY_CD_PCT = 110;
+/** 예고 공격을 고를 확률 % · 동시에 예고할 수 있는 수 */
+const HEAVY_CHANCE = 40;
+const MAX_WINDS = 2;
+
+/** 싸움이 끝난 뒤 한 턴에 회복하는 체력 % */
+const REST_PCT = 1;
+
+/** 받침에 맞는 조사 */
+function josa(word: string, yes: string, no: string): string {
+  const c = word.charCodeAt(word.length - 1) - 0xac00;
+  return word + (c >= 0 && c < 11172 && c % 28 !== 0 ? yes : no);
+}
+
+const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+
+function over(state: GameState): boolean {
+  return state.phase === 'dead' || state.phase === 'escaped';
+}
+
+/** 깨어 있고 내 눈에 보이는 몬스터 */
+export function awakeInSight(state: GameState, range = 7): Monster[] {
+  const h = state.hero;
+  return state.monsters.filter((m) => m.alive && m.active && cheb(m.x, m.y, h.x, h.y) <= range && isVisible(state, m.x, m.y));
+}
+
+/** 위험하면 길게 눌러 걷기를 멈춘다 (한 번에 한 칸) */
+export function inDanger(state: GameState): boolean {
+  return state.turn !== undefined && (state.turn.winds.length > 0 || awakeInSight(state).length > 0);
+}
+
+/** 근접 무기 범위: 검은 앞 3칸 · 도끼는 둘레 8칸 · 단검(그 밖)은 앞 1칸 */
+export function meleeTiles(state: GameState, dir: Dir): [number, number][] {
+  const h = state.hero;
+  const [dx, dy] = DIR_VEC[dir];
+  if (h.classId === 'barbarian') {
+    const out: [number, number][] = [];
+    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x !== 0 || y !== 0) out.push([h.x + x, h.y + y]);
+    return out;
+  }
+  const front: [number, number] = [h.x + dx, h.y + dy];
+  if (h.classId !== 'warrior') return [front];
+  return [front, [front[0] + dy, front[1] + dx], [front[0] - dy, front[1] - dx]];
+}
+
+function meleeTargets(state: GameState, dir: Dir): Monster[] {
+  const h = state.hero;
+  return meleeTiles(state, dir)
+    .map(([x, y]) => monsterAt(state, x, y))
+    .filter((m): m is Monster => m !== undefined && hasLineOfSight(state, h.x, h.y, m.x, m.y));
+}
+
+/** 보는 쪽에 적이 없으면 가장 많이 맞는 쪽으로 돌아선다 */
+function aimMelee(state: GameState): Monster[] {
+  const t = state.turn;
+  if (t === undefined) return [];
+  let best = meleeTargets(state, t.facing);
+  if (best.length > 0) return best;
+  for (const d of ALL_DIRS) {
+    const list = meleeTargets(state, d);
+    if (list.length > best.length) {
+      best = list;
+      t.facing = d;
+    }
+  }
+  return best;
+}
+
+function nearestInReach(state: GameState, reach: number): Monster | null {
+  const h = state.hero;
+  let best: Monster | null = null;
+  let bd = 99;
+  for (const m of state.monsters) {
+    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    const d = cheb(m.x, m.y, h.x, h.y);
+    if (d <= reach && (d < bd || (d === bd && best !== null && m.hp < best.hp))) {
+      best = m;
+      bd = d;
+    }
+  }
+  return best;
+}
+
+function faceTo(state: GameState, x: number, y: number): void {
+  const h = state.hero;
+  const t = state.turn;
+  if (t === undefined || (x === h.x && y === h.y)) return;
+  const dx = x - h.x;
+  const dy = y - h.y;
+  t.facing = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+}
+
+export function turnSkillId(state: GameState, action: TurnAction): SkillId | undefined {
+  const h = state.hero;
+  if (action === 'classSkill') return equippedClassSkill(h, 0);
+  if (action === 'classSkill2') return equippedClassSkill(h, 1);
+  if (action === 'weaponSkill') return currentWeapon(h).skill;
+  return undefined;
+}
+
+/** 이 행동이 닿는 적들 (첫 번째가 주 대상) */
+function pickTargets(state: GameState, action: TurnAction): Monster[] {
+  const h = state.hero;
+  const w = currentWeapon(h);
+  const id = turnSkillId(state, action);
+  if (action !== 'basic' && id === undefined) return [];
+  const range = id === undefined ? (w.ranged || w.dmgType === 'magic' ? 3 : 1) : Math.max(1, Math.min(3, SKILLS[id].maxRange));
+  if (range === 1) return aimMelee(state);
+  const lead = nearestInReach(state, REACH[range]);
+  if (lead === null) return [];
+  faceTo(state, lead.x, lead.y);
+  if (id === undefined) return [lead];
+  // 원거리 스킬은 대상 바로 옆의 적에게도 번진다 (관통 · 폭발 스킬만 실제로 피해를 준다)
+  return [lead, ...state.monsters.filter((m) => m.alive && m.id !== lead.id && cheb(m.x, m.y, lead.x, lead.y) <= 1 && isVisible(state, m.x, m.y))];
+}
+
+function oldDistance(state: GameState, m: Monster): number {
+  const d = cheb(m.x, m.y, state.hero.x, state.hero.y);
+  return d <= 1 ? 1 : d <= 3 ? 2 : 3;
+}
+
+function freeTile(state: GameState, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
+  const i = y * state.width + x;
+  return !isBlockingTile(state.tiles[i]) && state.collapsed[i] !== 1 && monsterAt(state, x, y) === undefined && !(state.hero.x === x && state.hero.y === y);
+}
+
+/** 밀치기(+) · 끌어당기기/돌진(-)을 칸으로 옮긴다 */
+function shove(state: GameState, m: Monster, delta: number): void {
+  const h = state.hero;
+  for (let i = 0; i < Math.abs(delta) * 2; i++) {
+    const sx = Math.sign(m.x - h.x);
+    const sy = Math.sign(m.y - h.y);
+    const horiz = Math.abs(m.x - h.x) >= Math.abs(m.y - h.y);
+    const dx = horiz ? sx : 0;
+    const dy = horiz ? 0 : sy;
+    if (delta > 0) {
+      if (!freeTile(state, m.x + dx, m.y + dy)) return;
+      m.x += dx;
+      m.y += dy;
+    } else {
+      if (manhattan(m.x, m.y, h.x, h.y) <= 1 || !freeTile(state, m.x - dx, m.y - dy)) return;
+      m.x -= dx;
+      m.y -= dy;
+    }
+  }
+}
+
+/** 공격 · 스킬. 턴을 썼으면 true */
+export function heroTurnAct(state: GameState, action: TurnAction): boolean {
+  const targets = pickTargets(state, action);
+  if (targets.length === 0) {
+    state.events.push({ type: 'info', text: action !== 'basic' && turnSkillId(state, action) === undefined ? '빈 스킬 칸이다' : '닿는 곳에 적이 없다' });
+    return false;
+  }
+  for (const m of targets) m.regroup = 0;
+  const lead = targets[0];
+  const winding = new Set(state.turn?.winds.map((w) => w.monsterId));
+  let acted = false;
+  const t = state.turn;
+  if (action === 'basic') {
+    if (t !== undefined) {
+      t.acted = true;
+      const near = oldDistance(state, lead) === 1 && !currentWeapon(state.hero).ranged && currentWeapon(state.hero).dmgType !== 'magic';
+      t.swung = (near ? meleeTiles(state, t.facing) : [[lead.x, lead.y] as [number, number]]).map(([x, y]) => y * state.width + x);
+    }
+    for (const m of targets) {
+      if (!m.alive || over(state)) continue;
+      m.active = true;
+      // 단검: 힘을 모으느라 무방비인 적은 급소를 찌른다
+      if (state.hero.classId === 'rogue' && winding.has(m.id)) state.hero.nextCrit = true;
+      turnFight(state, m, targets.filter((x) => x !== m && x.alive), oldDistance(state, m), () => turnHeroAct(state, 'basic'));
+      acted = true;
+    }
+    return acted;
+  }
+  const dist = oldDistance(state, lead);
+  let note = '';
+  let delta = 0;
+  turnFight(state, lead, targets.slice(1), dist, (enc) => {
+    const info = heroActionInfo(state, enc)[action];
+    if (!info.ok) {
+      note = `${info.label}: ${info.note}`;
+      return;
+    }
+    acted = true;
+    turnHeroAct(state, action);
+    delta = enc.distance - dist;
+  });
+  if (!acted) {
+    state.events.push({ type: 'info', text: note });
+    return false;
+  }
+  if (t !== undefined) {
+    t.acted = true;
+    t.swung = targets.map((m) => m.y * state.width + m.x);
+  }
+  for (const m of targets) m.active = true;
+  if (lead.alive && delta !== 0 && !over(state)) shove(state, lead, delta);
+  return true;
+}
+
+// ---- 몬스터 차례 -------------------------------------------------------------
+
+function windTiles(state: GameState, m: Monster, check: string, reach: number): number[] {
+  const h = state.hero;
+  const dx = h.x - m.x;
+  const dy = h.y - m.y;
+  const horiz = Math.abs(dx) >= Math.abs(dy);
+  const fx = horiz ? Math.sign(dx) : 0;
+  const fy = horiz ? 0 : Math.sign(dy);
+  const pts: [number, number][] = [];
+  if (reach === 1) {
+    if (check === 'swipe') {
+      // 휩쓸기: 몬스터 둘레 8칸
+      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x !== 0 || y !== 0) pts.push([m.x + x, m.y + y]);
+    } else if (check === 'multi') {
+      // 연속 공격: 앞으로 3칸
+      for (let i = 1; i <= 3; i++) pts.push([m.x + fx * i, m.y + fy * i]);
+    } else {
+      // 내려찍기: 앞 3칸 폭 × 2칸 깊이
+      for (let i = 1; i <= 2; i++) for (let k = -1; k <= 1; k++) pts.push([m.x + fx * i + fy * k, m.y + fy * i + fx * k]);
+    }
+  } else if (check === 'swipe' || check === 'multi') {
+    // 원거리: 나를 향한 직선
+    const n = Math.max(Math.abs(dx), Math.abs(dy));
+    for (let i = 1; i <= reach; i++) pts.push([m.x + Math.round((dx * i) / n), m.y + Math.round((dy * i) / n)]);
+  } else {
+    // 원거리: 내가 선 자리 둘레 3×3
+    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) pts.push([h.x + x, h.y + y]);
+  }
+  const out: number[] = [];
+  for (const [x, y] of pts) {
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+    const i = y * state.width + x;
+    if (isBlockingTile(state.tiles[i]) || (x === m.x && y === m.y) || !hasLineOfSight(state, m.x, m.y, x, y)) continue;
+    if (!out.includes(i)) out.push(i);
+  }
+  return out;
+}
+
+function resolveWind(state: GameState, w: TurnWind): void {
+  const m = state.monsters[w.monsterId];
+  if (m === undefined || !m.alive || m.groggy > 0 || m.stun > 0) return;
+  const h = state.hero;
+  if (!w.tiles.includes(h.y * state.width + h.x)) {
+    state.events.push({ type: 'info', text: `${defOf(state, m).name}: ${josa(w.name, '이', '가')} 빗나갔다` });
+    return;
+  }
+  const hit = turnMonsterHit(state, m, pct(w.damage, HEAVY_DMG_PCT), w.name);
+  if (hit && w.debuff !== undefined && !over(state)) debuffHeroTurn(state, w.debuff);
+}
+
+function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): void {
+  const t = state.turn;
+  const h = state.hero;
+  if (t === undefined) return;
+  if (m.noticed !== true) {
+    m.noticed = true;
+    return;
+  }
+  const def = defOf(state, m);
+  const slowed = (m.debuffs ?? []).some((d) => d.kind === 'slow' && d.ticks > 0);
+  if (slowed && t.n % 2 === 0) return;
+  const d = cheb(m.x, m.y, h.x, h.y);
+  const near = manhattan(m.x, m.y, h.x, h.y) === 1;
+  const sight = d <= 7 && hasLineOfSight(state, m.x, m.y, h.x, h.y);
+  if (sight) {
+    for (let i = 0; i < def.skills.length; i++) {
+      const s = def.skills[i];
+      const reach = REACH[Math.max(1, Math.min(3, s.maxRange))];
+      if (m.skillCds[i] > 0 || d > reach || (reach === 1 && !near && s.check !== 'swipe')) continue;
+      if ((s.check !== 'swap' && t.winds.length >= MAX_WINDS) || rngPercent(state) >= HEAVY_CHANCE) continue;
+      m.skillCds[i] = Math.max(TURN_TICKS * 3, pct(s.cd, HEAVY_CD_PCT));
+      if (s.check === 'swap') {
+        // 재빠른 공격: 예고 없이 바로
+        if (turnMonsterHit(state, m, pct(s.damage, BASIC_DMG_PCT), s.name) && s.debuff !== undefined && !over(state)) debuffHeroTurn(state, s.debuff);
+        return;
+      }
+      const tiles = windTiles(state, m, s.check, reach);
+      if (tiles.length === 0) continue;
+      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff });
+      m.castingCheckId = 1;
+      state.events.push({ type: 'warn', text: `${josa(def.name, '이', '가')} ${josa(s.name, '을', '를')} 준비한다` });
+      return;
+    }
+    const aligned = m.x === h.x || m.y === h.y;
+    if (near || (def.maxRange >= 2 && aligned && d <= REACH[Math.min(3, def.maxRange)])) {
+      turnMonsterHit(state, m, pct(def.atk, BASIC_DMG_PCT), `${def.name} 공격`);
+      return;
+    }
+  }
+  // 이동 속도: 내 이동 속도와 견준다 (느린 몬스터는 가끔 쉬고, 빠른 몬스터는 가끔 두 칸)
+  m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)));
+  while (m.moveGauge >= 1000 && !over(state)) {
+    m.moveGauge -= 1000;
+    if (manhattan(m.x, m.y, h.x, h.y) <= 1) break;
+    stepToward(state, m, field());
+  }
+}
+
+/** 세상 한 턴: 시간이 흐르고, 예고된 공격이 떨어지고, 몬스터가 움직인다 */
+export function worldTurn(state: GameState, hazard: () => void): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  t.n++;
+  for (let i = 0; i < TURN_TICKS; i++) {
+    state.tick++;
+    tickHeroCooldowns(state.hero);
+    tickHeroDebuffs(state);
+    if (over(state)) return;
+    stepPhases(state);
+    if (over(state)) return;
+    turnTickMonsters(state);
+    if (over(state)) return;
+    if (state.tick % 20 === 0) hazard();
+    if (over(state)) return;
+    updateExtraction(state);
+    if (over(state)) return;
+  }
+  const winds = t.winds;
+  t.winds = [];
+  const busy = new Set<number>();
+  for (const w of winds) {
+    busy.add(w.monsterId);
+    if (state.monsters[w.monsterId]?.alive === true) t.struck.push(...w.tiles);
+    if (state.monsters[w.monsterId] !== undefined) state.monsters[w.monsterId].castingCheckId = -1;
+    resolveWind(state, w);
+    if (over(state)) return;
+  }
+  let cache: Int16Array | null = null;
+  const field = (): Int16Array => (cache ??= distanceField(state));
+  const h = state.hero;
+  const order = state.monsters.filter((m) => m.alive && m.active && !busy.has(m.id)).sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
+  for (const m of order) {
+    if (!m.alive) continue;
+    if (m.regroup > 0) {
+      // 연막 등으로 나를 놓쳤다: 길어야 8턴
+      m.regroup = Math.max(0, Math.min(m.regroup, TURN_TICKS * 8) - TURN_TICKS);
+      continue;
+    }
+    if (m.stun > 0) {
+      m.stun = Math.max(0, m.stun - TURN_TICKS);
+      continue;
+    }
+    if (m.groggy > 0) continue;
+    monsterTurn(state, m, field);
+    if (over(state)) return;
+  }
+  // 싸움 시작·끝: 전투 동안만 쌓이는 것(각인 · 보호막 등)을 관리한다
+  const foes = awakeInSight(state);
+  if (foes.length > 0) {
+    t.calm = 0;
+    if (!t.fighting) {
+      t.fighting = true;
+      turnFightStart(state, foes[0]);
+    }
+  } else if (t.fighting && ++t.calm >= 8) {
+    t.fighting = false;
+    turnFightEnd(state);
+  }
+  // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
+  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + Math.max(1, pct(h.maxHp, REST_PCT)));
+}
+
+
+===== FILE: src/sim/types.ts (977줄) =====
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -13527,8 +13909,9 @@ export type Cmd =
   | { kind: 'goblinClose' }
   /** 마법사 스크롤북: 등록한 주문 중 index번째를 고른다 (탐험·전투 모두) */
   | { kind: 'selectSpell'; index: number }
-  /** 카드 전투 시험: 손패 index번째 카드를 낸다 */
-  | { kind: 'card'; index: number }
+  /** 턴제 던전: 공격·스킬 · 제자리에서 기다리기 */
+  | { kind: 'tact'; action: TurnAction }
+  | { kind: 'wait' }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
@@ -14047,6 +14430,8 @@ export interface Monster {
   stun: number;
   /** 재정비 남은 틱: 플레이어가 후퇴로 떼어 낸 상대. 쫓아오지 않고 다시 싸울 수 없다 */
   regroup: number;
+  /** 턴제: 나를 알아챘다 (깨어난 첫 턴은 알아채기만 한다) */
+  noticed?: boolean;
   /** 스킬별 남은 쿨타임 (MONSTERS[kind].skills 순서) */
   skillCds: number[];
   /** 시전 중인 대응 창 id, 없으면 -1 */
@@ -14194,6 +14579,44 @@ export interface Encounter {
   hazardTicks?: number;
 }
 
+export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill';
+
+/** 예고된 공격: 다음 내 행동 뒤에 이 칸들을 때린다 */
+export interface TurnWind {
+  monsterId: number;
+  tiles: number[];
+  name: string;
+  damage: number;
+  debuff?: DebuffSpec;
+}
+
+/** 지도 위에 띄울 피해 숫자 (한 턴만 유지) */
+export interface TurnHit {
+  x: number;
+  y: number;
+  amount: number;
+  hero: boolean;
+  crit: boolean;
+  blocked: boolean;
+  label: string;
+  /** 때린 몬스터 (영웅이 맞았을 때) */
+  by?: number;
+}
+
+export interface TurnState {
+  /** 이번 턴에 내가 휘두른 칸 · 예고 공격이 떨어진 칸 (화면용) */
+  swung: number[];
+  struck: number[];
+  acted: boolean;
+  actor?: number;
+  n: number;
+  facing: Dir;
+  winds: TurnWind[];
+  hits: TurnHit[];
+  fighting: boolean;
+  calm: number;
+}
+
 /** lobby: 입장 전 준비 (창고·장비 정리, 시간이 흐르지 않음) */
 export type Phase = 'lobby' | 'explore' | 'combat' | 'escaped' | 'dead' | 'downed';
 
@@ -14289,8 +14712,8 @@ export interface GameState {
   training?: boolean;
   /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */
   trainingPassive?: boolean;
-  /** 훈련장 카드 전투 시험 상태 (없으면 보통 전투) */
-  cards?: CardFight;
+  /** 턴제 던전 상태 (v3.0, 혼자 하는 던전) */
+  turn?: TurnState;
   tick: number;
   width: number;
   height: number;
@@ -14657,7 +15080,7 @@ export function settleVoidPouchesOnEnd(bagItems: readonly Item[], escaped: boole
 }
 
 
-===== FILE: src/sim/world.ts (103줄) =====
+===== FILE: src/sim/world.ts (108줄) =====
 // 맵 위 몬스터 이동. 탐험 중에도, 전투 중에도(전투에 참여하지 않은 몬스터) 돌아간다.
 import { defOf } from './monsters';
 import { GAUGE_MAX, isBlockingTile } from './constants';
@@ -14712,6 +15135,11 @@ export function distanceField(state: GameState, sources: readonly { x: number; y
     }
   }
   return dist;
+}
+
+/** 턴제: 영웅 쪽으로 한 칸 */
+export function stepToward(state: GameState, m: Monster, field: Int16Array): void {
+  moveToward(state, m, field, [state.hero]);
 }
 
 function moveToward(state: GameState, m: Monster, field: Int16Array, targets: readonly { x: number; y: number }[]): void {
