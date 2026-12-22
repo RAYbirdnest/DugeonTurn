@@ -1,5 +1,4 @@
 import { awakeInSight, heroTurnAct, worldTurn } from './turn';
-import { createCardFight } from './cards';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
@@ -427,24 +426,6 @@ export function createTraining(opts: {
   if (state.encounter !== null && (opts.classId === 'ranger' || opts.classId === 'mage')) {
     state.encounter.distance = 2;
   }
-  return state;
-}
-
-const CARD_TRIAL_ENEMY_HP = 420;
-
-/** 훈련장 카드 전투 시험: 누구나 같은 조건(견습 모험가 + 장검)으로 실제로 피해를 주고받는 한 판 */
-export function createCardTrial(opts: { seed: number; adventurer: AdvHero; loadout: Partial<Record<EquipSlot, Item>> }): GameState {
-  const state = createDuel({ seed: opts.seed, classId: 'warrior', loadout: opts.loadout, rival: trainingDummyDef(), perks: [], classSkills: [], adventurer: opts.adventurer });
-  const m = state.monsters[0];
-  m.kind = 'namedOrc';
-  const def = defOf(state, m);
-  m.maxHp = CARD_TRIAL_ENEMY_HP;
-  m.hp = m.maxHp;
-  m.poise = def.poise;
-  m.maxPoise = def.poise;
-  m.skillCds = def.skills.map(() => 0);
-  state.hero.combatGauge = 0;
-  state.cards = createCardFight(state, state.tick);
   return state;
 }
 

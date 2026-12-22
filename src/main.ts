@@ -1,4 +1,3 @@
-import { hitCard } from './render/cardHand';
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -124,7 +123,7 @@ import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
-import { applyLobbyCmd, cleanClassSkills, createCardTrial, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
+import { applyLobbyCmd, cleanClassSkills, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
 import type { TurnAction, AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -2992,7 +2991,7 @@ function startWheelHold(code: string): void {
 
 function heroAction(index: number, fromKey = false): void {
   const action = actionOrder(state.hero)[index];
-  if (action === undefined || state.phase !== 'combat' || state.cards !== undefined) return;
+  if (action === undefined || state.phase !== 'combat') return;
   // v2.0: 적 공격 패턴이 떠 있는 동안은 막기 차례 (공격 버튼 잠금)
   if (activeCheck(state) !== null && !(state.hero.classId === 'mage' && action === 'classSkill2')) {
     haptic('err');
@@ -3049,7 +3048,7 @@ function heroAction(index: number, fromKey = false): void {
 
 /** 전 직업 공통 전투 거리 조절 (approach: 다가가기 · retreatStep: 물러나기/긴급 회피) */
 function heroStepMove(action: 'approach' | 'retreatStep'): void {
-  if (state.phase !== 'combat' || state.cards !== undefined) return;
+  if (state.phase !== 'combat') return;
   spellSelectedAction = null;
   spellDraw = null;
   meleeAttackAction = null;
@@ -3395,12 +3394,6 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (state.phase === 'combat') {
-    // 카드 전투 시험: 1~5로 카드 내기
-    if (state.cards !== undefined && /^Digit[1-5]$/.test(e.code)) {
-      e.preventDefault();
-      if (!e.repeat) playCardAt(Number(e.code.slice(5)) - 1);
-      return;
-    }
     const isSpace = e.code === 'Space' || e.key === ' ';
     if (isSpace) e.preventDefault();
     if (e.repeat) return;
@@ -4831,7 +4824,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (state.phase === 'combat') {
     if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
-    if (trainingCtx !== null && state.cards === undefined) {
+    if (trainingCtx !== null) {
       const th = hitTrainingHud(cssW, cssH, x, y);
       if (th !== null) {
         if (th === 'togglePassive') {
@@ -4858,10 +4851,6 @@ canvas.addEventListener('pointerdown', (e) => {
         haptic('tap');
         return;
       }
-    }
-    if (state.cards !== undefined) {
-      const ci = hitCard(cssW, cssH, state, x, y);
-      if (ci >= 0) return playCardAt(ci);
     }
     const L = combatLayout(cssW, cssH);
     if (inRect(L.approach, x, y)) return heroStepMove('approach');
@@ -5106,7 +5095,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   // PC 단축 막대의 나머지 칸(투척·열쇠)은 눌러도 이동하지 않는다
   if (L.hotbar !== null && inRect(L.hotbar.box, x, y)) {
-    if (inRect(L.hotbar.throwable, x, y)) useItem('axe');
+    if (inRect(L.hotbar.throwable, x, y)) useThrowable();
     return;
   }
   // 마우스(또는 패드가 없는 화면): 누른 방향으로 이동
@@ -6149,9 +6138,7 @@ function frameBody(now: number): void {
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
-      if (state.cards !== undefined && (state.phase !== 'combat' || state.encounter === null)) break;
     }
-    checkCardTrialEnd();
     syncJudge(dt);
     watchNewCheck(now);
   } else {
@@ -6319,7 +6306,7 @@ function frameBody(now: number): void {
     }
     drawSlash(ctx, now);
     drawFxSprites(ctx, now);
-    if (trainingCtx !== null && state.cards === undefined) {
+    if (trainingCtx !== null) {
       drawTrainingHud(ctx, cssW, cssH, trainingCtx.stats, now, classTutorial !== null);
     }
     if (classTutorial !== null) {
@@ -7309,61 +7296,6 @@ const TRAINEE_LOADOUT: Partial<Record<EquipSlot, Item>> = {
   chest: { id: 0, baseId: 'robe', rarity: 'plain', options: [], unique: null },
 };
 
-/** 카드 전투 시험 시작: 견습 모험가 + 장검, 누구나 같은 조건 */
-function startCardTrial(): void {
-  if (!isLobby() || trainingCtx !== null) return;
-  preloadDungeonAssets();
-  closeGoldWorkshop();
-  saveLobby();
-  const lobby = state;
-  state = createCardTrial({ seed: Date.now() >>> 0 || 1, adventurer: TRAINEE, loadout: TRAINEE_LOADOUT });
-  trainingCtx = { lobby, stats: createTrainingStats(performance.now()), onboarding: false };
-  UI.cards = true;
-  placeChatInput(null, '', sendChat);
-  inputLog = [];
-  pending.length = 0;
-  resetCombatUiState();
-  held.length = 0;
-  pointer = null;
-  pad = null;
-  hurtAt = -99999;
-  healAt = -99999;
-  lastHp = -1;
-  mapOpen = false;
-  invOpen = false;
-  addPopup('카드 전투 시험', '카드로 공격하고, 막기는 직접 합니다', '#ffd24a', 1800);
-}
-
-/** 카드 전투 시험이 끝났으면 로비로 돌아와 결과를 보여 준다 */
-function checkCardTrialEnd(): void {
-  const c = state.cards;
-  if (c === undefined || trainingCtx === null || (state.phase === 'combat' && state.encounter !== null)) return;
-  const won = state.phase !== 'dead';
-  const sec = Math.round(((state.tick - c.startTick) * TICK_MS) / 1000);
-  finishTraining();
-  void askChoice({
-    title: won ? '카드 전투 시험: 승리' : '카드 전투 시험: 패배',
-    lines: [`걸린 시간 ${sec}초 · 낸 카드 ${c.played}장 · Perfect ${c.perfects}번`, '골드 · 아이템 · 기록은 그대로다.'],
-    choices: [{ label: '다시 하기', sub: '덱을 새로 섞어 처음부터' }],
-    cancel: '로비로',
-  }).then((pick) => {
-    if (pick === 0) startCardTrial();
-  });
-}
-
-/** 손패 카드 내기 */
-function playCardAt(index: number): void {
-  if (state.cards === undefined || state.phase !== 'combat' || state.cards.hand[index] === undefined) return;
-  if (activeCheck(state) !== null) {
-    haptic('err');
-    setBanner('지금은 막기 차례! 패턴을 먼저 막으세요', '#ff8a7a', 900);
-    return;
-  }
-  if (state.hero.combatGauge < GAUGE_MAX || pending.some((p) => p !== null && p.kind === 'card')) return;
-  pending.push({ kind: 'card', index });
-  haptic('tap');
-}
-
 /** 훈련장: 어떤 무기로 연습할지 고른다 (v1.5: 없는 무기도 연습할 수 있다) */
 function startTraining(onboarding = false): void {
   if (onboarding) {
@@ -7375,12 +7307,11 @@ function startTraining(onboarding = false): void {
   void askChoice({
     title: '훈련장 · 연습할 무기',
     lines: ['가지고 있지 않은 무기도 빌려서 연습할 수 있다. 빌린 무기는 훈련장 안에서만 쓰고 돌려준다.'],
-    choices: [{ label: '카드 전투 시험 (검 덱)', sub: '공격은 카드로, 막기는 직접 · 정해진 장비로 한 판' }, { label: '내 장비 그대로', sub: '지금 든 무기와 스킬로' }, ...ADV_FAMILY_CHOICES.map((c) => ({ label: `${c.label} 빌리기`, sub: c.sub }))],
+    choices: [{ label: '내 장비 그대로', sub: '지금 든 무기와 스킬로' }, ...ADV_FAMILY_CHOICES.map((c) => ({ label: `${c.label} 빌리기`, sub: c.sub }))],
     cancel: '그만두기',
   }).then((pick) => {
     if (pick === null) return;
-    if (pick === 0) startCardTrial();
-    else enterTraining(false, pick === 1 ? null : (ADV_FAMILY_CHOICES[pick - 2]?.family ?? null));
+    enterTraining(false, pick === 0 ? null : (ADV_FAMILY_CHOICES[pick - 1]?.family ?? null));
   });
 }
 
@@ -7441,7 +7372,6 @@ function finishTraining(startLobbyGuide = false): void {
   const wasOnboarding = trainingCtx.onboarding === true;
   state = trainingCtx.lobby;
   trainingCtx = null;
-  UI.cards = false;
   resetCombatUiState();
   pending.length = 0;
   held.length = 0;
@@ -7615,9 +7545,16 @@ function partyName(uid: string): string {
 // -- 방장 --
 
 /** 방장: 준비한 파티원에게 입장을 알리고, 받아 주면 함께 들어간다 */
+const PARTY_CLOSED: boolean = true;
 function startPartyRun(paid = false): void {
   const p = social.party;
   if (!isLobby() || p === null || account === null || link === null) return startRun();
+  // v3.0: 던전이 턴제로 바뀌는 동안 파티 던전은 잠시 닫는다
+  if (PARTY_CLOSED) {
+    toast('파티 던전은 턴제로 다시 만드는 중 · 혼자 들어가려면 파티를 나가 주세요', 'err');
+    haptic('err');
+    return;
+  }
   if (needAdventurer()) return;
   if (host !== null) {
     toast('파티원을 기다리는 중…', 'info');
