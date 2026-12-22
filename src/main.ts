@@ -5901,7 +5901,7 @@ function handleEvent(ev: GameEvent): void {
       break;
     case 'warn':
       // 네임드·보스·미믹·숨겨진 상자·잠긴 문·보스 기믹: 크게 알린다
-      toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
+      if (state.turn?.fighting !== true) toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
       if (!ev.text.startsWith('잠긴 문')) haptic('heavy');
       if (ev.text.includes('미믹')) addPopup('미믹!', '보물상자가 덤벼든다', '#ffb08a', 1300);
       else if (state.phase === 'combat') {
@@ -5920,7 +5920,7 @@ function handleEvent(ev: GameEvent): void {
       const title = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
       const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
       addPopup(title, sub, '#ffd27a', 1100);
-      if (state.phase !== 'combat') toast(ev.text, 'gold');
+      if (state.phase !== 'combat' && state.turn?.fighting !== true) toast(ev.text, 'gold');
       haptic('ok');
       break;
     }
