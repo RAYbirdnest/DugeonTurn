@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 f7136b8 (v4.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8670줄
+# neon-context-03-main.txt · 코드 기준 커밋 8ea52f7 (v4.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8728줄
 
 
-===== FILE: src/main.ts (8670줄) =====
+===== FILE: src/main.ts (8728줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -102,7 +102,7 @@ import { chatInputRect } from './render/social';
 import { setSfxVolume, sfx, VOLUMES, wakeSfx } from './render/sfx';
 import { TILE_WALL } from './sim/constants';
 import { isVisible } from './sim/vision';
-import { cancelPattern, drawPattern, type PatDir, patternActive, patternDown, patternInput, patternMove, patternUp, startPattern, tickPattern } from './render/fpsPattern';
+import { cancelPattern, drawPattern, type PatDir, patternActive, patternDown, patternInput, patternMove, patternPress, patternRelease, patternUp, startPattern, tickPattern } from './render/fpsPattern';
 import { finishTarget, fpsBanner, fpsBusy, fpsMonsterAt, fpsTileAt, relDir } from './render/fps';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger } from './sim/turn';
@@ -133,7 +133,7 @@ import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissi
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { TurnAction, AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { TurnWind, TurnAction, AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -3080,10 +3080,57 @@ const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', Digit3:
 
 const PATTERN_KEYS: Record<string, PatDir> = { ArrowLeft: 0, KeyA: 0, ArrowUp: 1, KeyW: 1, ArrowRight: 2, KeyD: 2, ArrowDown: 3, KeyS: 3 };
 
+// ---- 막기 패턴 · 보스의 이어지는 공격 (v4.1) ------------------------------------
+
+/** 보스의 큰 기술을 막기 시작하면 끝날 때까지 이어서 막는다 (그 사이 다른 행동을 하면 풀린다) */
+let guardChain: { tag: NonNullable<TurnWind['bossTag']>; i: number; total: number; at: number } | null = null;
+
+function beginGuard(wind: TurnWind): void {
+  const foe = state.monsters[wind.monsterId];
+  const tag = wind.bossTag;
+  let limit = foe?.tier === 'nightmare' ? 800 : foe !== undefined && defOf(state, foe).boss === true ? 880 : 1000;
+  if (tag !== undefined) {
+    if (guardChain === null || guardChain.tag !== tag) {
+      const total = state.turn?.winds.filter((w) => w.bossTag === tag).length ?? 1;
+      guardChain = { tag, i: 0, total, at: 0 };
+    }
+    guardChain.i++;
+    // 왕의 3연 참격은 갈수록 빨라진다
+    limit = tag === 'tripleSlash' ? 980 - guardChain.i * 100 : 950;
+  }
+  startPattern(
+    'guard',
+    {
+      family: state.hero.classId,
+      limitMs: limit,
+      ...(tag === 'bloodWave' ? { mod: 'feint' as const } : tag === 'hellEruption' ? { mod: 'double' as const } : {}),
+      ...(guardChain !== null && guardChain.total > 1 ? { chain: `${guardChain.i}/${guardChain.total}` } : {}),
+    },
+    performance.now(),
+    (grade) => {
+      pending.push({ kind: 'wait', grade });
+      if (guardChain !== null) guardChain.at = performance.now() + 700;
+    },
+  );
+}
+
+/** 다음 공격도 내 자리에 떨어지면 막기를 이어 간다 (매 프레임) */
+function stepGuardChain(now: number): void {
+  if (guardChain === null || patternActive() || pending.length > 0 || now < guardChain.at) return;
+  const t = state.turn;
+  const h = state.hero;
+  const here = h.y * state.width + h.x;
+  const tag = guardChain.tag;
+  const wind = state.phase === 'explore' ? t?.winds.find((w) => w.bossTag === tag && w.delay <= 0 && w.tiles.includes(here)) : undefined;
+  if (wind === undefined) guardChain = null;
+  else beginGuard(wind);
+}
+
 function turnAct(act: TurnAction | 'wait'): void {
   if (state.phase !== 'explore' || state.turn === undefined || pending.length > 0 || patternActive() || fpsBusy()) return;
   stopTravel();
   haptic('tap');
+  if (act !== 'wait') guardChain = null;
   const h = state.hero;
   const t = state.turn;
   const now = performance.now();
@@ -3095,15 +3142,14 @@ function turnAct(act: TurnAction | 'wait'): void {
       pending.push({ kind: 'wait' });
       return;
     }
-    const foe = state.monsters[wind.monsterId];
-    const limit = foe?.tier === 'nightmare' ? 780 : wind.bossTag !== undefined || (foe !== undefined && defOf(state, foe).boss === true) ? 850 : 1000;
-    startPattern('guard', 1, limit, now, (grade) => pending.push({ kind: 'wait', grade }));
+    guardChain = null;
+    beginGuard(wind);
     return;
   }
   if (act === 'basic') {
     const foe = finishTarget(state);
     if (foe !== null) {
-      startPattern('finish', 2, 1500, now, (grade) => {
+      startPattern('finish', { family: h.classId, limitMs: 1500, big: defOf(state, foe).boss === true && state.training !== true }, now, (grade) => {
         pending.push({ kind: 'tact', action: 'basic', target: foe.id, finish: grade });
         if (grade === 'perfect') fpsBanner('마무리!', '#ffd24a');
       });
@@ -3142,6 +3188,7 @@ function turnView(side: -1 | 1): void {
 function pressStep(dir: Dir, look = false): void {
   if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1 || patternActive()) return;
   stopTravel();
+  guardChain = null;
   pending.push(look ? { kind: 'move', dir } : { kind: 'move', dir: screenDir(dir), keep: true });
   stepDir = look ? null : dir;
   stepAt = performance.now() + HOLD_FIRST_MS;
@@ -3441,10 +3488,11 @@ function inventoryActive(): boolean {
 window.addEventListener('keydown', (e) => {
   if (isAsking() || isTyping() || isAdOpen()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
   if (patternActive()) {
-    // 1인칭 패턴: 방향키 · WASD만 받는다
+    // 1인칭 패턴: 방향키 · WASD · Space
     const d = PATTERN_KEYS[e.code];
     e.preventDefault();
     if (d !== undefined && !e.repeat) patternInput(d, performance.now());
+    else if ((e.code === 'Space' || e.code === 'KeyC' || e.code === 'Enter') && !e.repeat) patternPress(performance.now());
     return;
   }
   // [ADMIN_HOOK] F9: 운영자 콘솔 토글 · 열려 있으면 Esc로 닫기
@@ -3797,6 +3845,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  if (patternActive()) patternRelease(performance.now());
   if (wheelHold !== null && e.code === wheelHold.code) {
     // 짧게 눌렀다: 예전처럼 Q 비전탄 · E 무기 스킬
     window.clearTimeout(wheelHold.timer);
@@ -5668,7 +5717,7 @@ const releasePointer = (e: PointerEvent): void => {
     slashEnd();
   }
 };
-canvas.addEventListener('pointerup', patternUp);
+canvas.addEventListener('pointerup', () => patternUp(performance.now()));
 canvas.addEventListener('pointerup', releasePointer);
 canvas.addEventListener('pointercancel', releasePointer);
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -6589,6 +6638,7 @@ function frameBody(now: number): void {
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
     if (patternActive() && (state.phase !== 'explore' || state.turn === undefined)) cancelPattern();
     tickPattern(now);
+    stepGuardChain(now);
     drawPattern(ctx, cssW, cssH, now);
     drawFxSprites(ctx, now);
     if (state.phase === 'dead' || state.phase === 'escaped') {
@@ -7666,12 +7716,20 @@ function watchTraining(cmd: Exclude<Cmd, null>): void {
   } else if (st.step === 'attack') ok = dealt.length > 0;
   else if (st.step === 'skill') ok = cmd.kind === 'tact' && cmd.action !== 'basic' && t.acted;
   else if (st.step === 'dodge') ok = state.events.some((e) => e.text.includes('회피 성공'));
-  else ok = cmd.kind === 'wait';
+  else if (st.step === 'guard') ok = cmd.kind === 'wait' && cmd.grade !== undefined;
+  else ok = cmd.kind === 'tact' && cmd.finish !== undefined;
   if (!ok) return;
   haptic('ok');
   turnTr.step++;
   // 피하기 단계부터 허수아비가 공격한다
   state.trainingPassive = TURN_TUT[turnTr.step]?.step !== 'dodge' && TURN_TUT[turnTr.step]?.step !== 'guard';
+  if (TURN_TUT[turnTr.step]?.step === 'finish') {
+    // 마무리 단계: 허수아비를 무력화해 둔다
+    const m = state.monsters[0];
+    m.groggy = 99999;
+    m.groggyHitsLeft = 1;
+    t.winds = [];
+  }
   if (turnTr.step >= TURN_TUT.length) endTurnTutorial(false);
   else setBanner(`잘했어요! 다음: ${TURN_TUT[turnTr.step].title}`, '#8fd06a', 1200);
 }
