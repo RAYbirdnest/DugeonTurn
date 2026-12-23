@@ -507,9 +507,9 @@ export const OPTION_NAME: Record<OptionKey, string> = {
   extract: '탈출 충전 시간',
   potion: '물약 회복량',
   luck: '행운',
-  judge: '판정 여유',
+  judge: '막기 효과',
   counter: '반격 피해',
-  retreat: '후퇴 성공 확률',
+  retreat: '몸놀림 (회피)',
   killHeal: '처치 시 체력 회복',
 };
 
@@ -518,7 +518,7 @@ const MINUS_OPTIONS: ReadonlySet<OptionKey> = new Set<OptionKey>(['reduce', 'cdr
 const PCT_OPTIONS: ReadonlySet<OptionKey> = new Set<OptionKey>(['power', 'reduce', 'cdr', 'atkSpd', 'poise', 'crit', 'debuffDur', 'debuffRes', 'extract', 'potion', 'counter', 'killHeal']);
 
 export function optionText(o: ItemOption): string {
-  const unit = PCT_OPTIONS.has(o.key) ? '%' : o.key === 'judge' ? 'ms' : o.key === 'retreat' || o.key === 'evade' ? '%p' : '';
+  const unit = PCT_OPTIONS.has(o.key) ? '%' : o.key === 'judge' ? '%p' : o.key === 'retreat' || o.key === 'evade' ? '%p' : '';
   return `${OPTION_NAME[o.key] ?? o.key} ${MINUS_OPTIONS.has(o.key) ? '-' : '+'}${o.value}${unit}`;
 }
 

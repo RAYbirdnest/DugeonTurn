@@ -63,7 +63,7 @@ export const INFUSIONS: Record<InfusionId, InfusionDef> = {
     short: '톱니',
     materialName: '고블린 톱니',
     color: '#d8b464',
-    desc: '행동 속도 +4% · 판정 여유 +8ms',
+    desc: '행동 속도 +4% · 막기 효과 +8%p',
     gold: 450,
     matCount: 3,
     atkSpdPct: 4,

@@ -106,7 +106,7 @@ const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
     { label: '거절하고 빼앗는다', gate: { stat: 'wil', min: 22 }, hint: '레어 이상 1개' },
   ],
   shrine: [
-    { label: '기도한다', chance: { stat: 'wil', base: 20, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +5% · 30초 동안 조우하지 않음 · 실패: 아무 일도 없다' },
+    { label: '기도한다', chance: { stat: 'wil', base: 20, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +5% · 30턴 동안 몬스터가 다가오지 않음 · 실패: 아무 일도 없다' },
     { label: '헌금함을 턴다', gate: { stat: 'dex', min: 21 }, hint: '보물 1개 · 하지만 성소의 저주 (이 판 최대 체력 -5%)' },
   ],
   fallen: [
@@ -122,7 +122,7 @@ const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
     { label: '깨뜨린다', gate: { stat: 'str', min: 20 }, hint: '거울 뒤의 보물 1개 (레어 이상) · 소음' },
   ],
   bloodChalice: [
-    { label: '마신다', chance: { stat: 'wil', base: 18, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +12% · 실패: 출혈 (6초)' },
+    { label: '마신다', chance: { stat: 'wil', base: 18, per: 2 }, hint: '성공: 이 판 동안 주는 피해 +12% · 실패: 출혈 (6턴)' },
     { label: '성배를 챙긴다', gate: { stat: 'dex', min: 21 }, hint: '매우 희귀 보물 1개 획득' },
   ],
   alchemyLab: [
@@ -139,7 +139,7 @@ const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
   ],
   whisperWell: [
     { label: '동전을 던진다', goldCost: 20, hint: '골드 주머니 20G → 이 판 동안 행운 +80 · 치명타 피해 +10%' },
-    { label: '물을 길어 마신다', chance: { stat: 'vit', base: 20, per: 2 }, hint: '성공: 체력 20% 회복 + 출혈·독 해제 · 실패: 둔화 (5초)' },
+    { label: '물을 길어 마신다', chance: { stat: 'vit', base: 20, per: 2 }, hint: '성공: 체력 20% 회복 + 출혈·독 해제 · 실패: 둔화 (5턴)' },
   ],
   thornAltar: [
     { label: '피를 흘려 바친다', hpCost: 20, hint: '현재 체력 20% → 희귀 이상 장비 1개' },
@@ -371,7 +371,7 @@ function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): vo
         if (ok) {
           h.buffPower = (h.buffPower ?? 0) + 5;
           h.encounterImmune = Math.max(h.encounterImmune, 300);
-          say(state, `${name}: 따뜻한 빛이 감싼다 · 이 판 동안 주는 피해 +5% · 30초 동안 몬스터가 다가오지 않는다`);
+          say(state, `${name}: 따뜻한 빛이 감싼다 · 이 판 동안 주는 피해 +5% · 30턴 동안 몬스터가 다가오지 않는다`);
         } else {
           say(state, `${name}: 아무 대답도 없다`);
         }

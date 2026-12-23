@@ -95,7 +95,7 @@ import { affinityLevel, brokerValuableBonusPct, currentQuest, fetchHave, levelPe
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { hitTurnButton, noteTurn } from './render/turnMap';
+import { drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
@@ -805,7 +805,7 @@ function toggleSkill(id: SkillId): void {
   } else if (mage) {
     if (cur.length >= SCROLLBOOK_SLOTS) return void toast(`스크롤북이 가득 찼다 (${SCROLLBOOK_SLOTS}칸) · 등록한 주문을 눌러 먼저 빼세요`, 'err');
     next = [...cur, id];
-    toast(`스크롤북 ${next.length}번에 등록: ${sk.name} · 쿨 ${(sk.cd / 10).toFixed(0)}초`, 'ok');
+    toast(`스크롤북 ${next.length}번에 등록: ${sk.name} · 쿨 ${(sk.cd / 10).toFixed(0)}턴`, 'ok');
   } else if (cur.length >= 2) {
     // 둘 다 차 있으면 두 번째 칸을 바꾼다
     next = [cur[0], id];
@@ -3515,7 +3515,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // 탐험: 마법사는 Q를 누르고 있으면 스크롤북 휠 (탐험 중에도 다음 주문을 미리 고른다)
-  if (e.code === 'KeyQ' && !e.repeat && scrollbookUsable() && openSite(state) === null && openGoblinShop(state) === null) {
+  if (e.code === 'KeyQ' && !e.repeat && state.turn === undefined && scrollbookUsable() && openSite(state) === null && openGoblinShop(state) === null) {
     openSpellWheel('key', 'KeyQ');
     return;
   }
@@ -3584,6 +3584,10 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Escape') {
+    if (trainingCtx !== null && !mapOpen && !invOpen) {
+      leaveTraining();
+      return;
+    }
     mapOpen = false;
     invOpen = false;
     return;
@@ -5055,7 +5059,20 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
-  if (hitQuestTracker(cssW, cssH, questTrackerTop(state), x, y)) {
+  if (trainingCtx !== null) {
+    const th = hitTurnTraining(cssW, turnTr, x, y);
+    if (th !== null) {
+      haptic('tap');
+      if (th === 'exit') leaveTraining();
+      else if (th === 'mode') {
+        state.trainingPassive = state.trainingPassive !== true;
+        toast(state.trainingPassive ? '허수아비가 공격하지 않는다' : '허수아비가 빨간 칸을 예고하며 공격한다', 'info');
+      } else if (th === 'reset') turnTr = newTurnTraining(false);
+      else endTurnTutorial(true);
+      return;
+    }
+  }
+  if (trainingCtx === null && hitQuestTracker(cssW, cssH, questTrackerTop(state), x, y)) {
     questTrackOpen = !questTrackOpen;
     return;
   }
@@ -5955,6 +5972,7 @@ function tickOnce(): void {
     haptic('err');
     triggerScreenShake(4, 120, 0, 2);
   }
+  if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
   for (const ev of state.events) handleEvent(ev);
 }
 
@@ -6349,7 +6367,8 @@ function frameBody(now: number): void {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
     } else {
-      if (state.phase === 'explore') drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
+      if (trainingCtx !== null) drawTurnTraining(ctx, cssW, state, turnTr);
+      if (state.phase === 'explore' && trainingCtx === null) drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
       drawSitePrompt(ctx, cssW, cssH, state, now);
       drawGoblinShop(ctx, cssW, cssH, state, now);
       drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
@@ -7307,10 +7326,17 @@ function startTraining(onboarding = false): void {
   void askChoice({
     title: '훈련장 · 연습할 무기',
     lines: ['가지고 있지 않은 무기도 빌려서 연습할 수 있다. 빌린 무기는 훈련장 안에서만 쓰고 돌려준다.'],
-    choices: [{ label: '내 장비 그대로', sub: '지금 든 무기와 스킬로' }, ...ADV_FAMILY_CHOICES.map((c) => ({ label: `${c.label} 빌리기`, sub: c.sub }))],
+    choices: [{ label: '내 장비 그대로', sub: '지금 든 무기와 스킬로' }, ...ADV_FAMILY_CHOICES.map((c) => ({ label: `${c.label} 빌리기`, sub: c.sub })), { label: '기본 조작 배우기', sub: '움직이기 · 공격 · 스킬 · 피하기 · 막기' }],
     cancel: '그만두기',
   }).then((pick) => {
     if (pick === null) return;
+    if (pick > ADV_FAMILY_CHOICES.length) {
+      enterTraining(false, null);
+      if (trainingCtx === null) return;
+      turnTr = newTurnTraining(true);
+      state.trainingPassive = true;
+      return;
+    }
     enterTraining(false, pick === 0 ? null : (ADV_FAMILY_CHOICES[pick - 1]?.family ?? null));
   });
 }
@@ -7362,8 +7388,58 @@ function enterTraining(onboarding: boolean, borrow: ClassId | null): void {
   lastHp = -1;
   mapOpen = false;
   invOpen = false;
-  addPopup(onboarding ? '어비스 본 첫 훈련' : '훈련장 입장', onboarding ? '전투 조작을 익힌 뒤 로비로 이동합니다' : '허수아비 (피해 0 · 딜/패턴 연습)', '#6fe08a', 1400);
-  openClassTutorial(state.hero.classId, onboarding || borrow !== null);
+  addPopup(onboarding ? '어비스 본 첫 훈련' : '훈련장 입장', onboarding ? '전투 조작을 익힌 뒤 로비로 이동합니다' : '피해를 받지 않는 연습장', '#6fe08a', 1400);
+  turnTr = newTurnTraining(onboarding);
+  state.trainingPassive = onboarding;
+}
+
+// ---- 턴제 훈련 · 튜토리얼 (v3.0) ----------------------------------------------
+
+let turnTr: TurnTraining = newTurnTraining(false);
+
+function leaveTraining(): void {
+  const ob = trainingCtx?.onboarding === true;
+  finishTraining(ob);
+  if (ob) toast('로비로 이동했습니다 · 가이드를 따라 출정 준비를 해보세요!', 'info');
+}
+
+function endTurnTutorial(skipped: boolean): void {
+  if (trainingCtx?.onboarding === true) {
+    leaveTraining();
+    return;
+  }
+  turnTr = newTurnTraining(false);
+  state.trainingPassive = false;
+  if (!skipped) toast('기본 조작을 모두 익혔다! 마음껏 연습하세요', 'gold');
+}
+
+/** 훈련 기록과 튜토리얼 단계 */
+function watchTraining(cmd: Exclude<Cmd, null>): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const dealt = t.hits.filter((x) => !x.hero);
+  const sum = dealt.reduce((a, x) => a + x.amount, 0);
+  if (sum > 0 || turnTr.total > 0) turnTr.turns++;
+  turnTr.total += sum;
+  turnTr.hits += dealt.length;
+  for (const x of dealt) turnTr.best = Math.max(turnTr.best, x.amount);
+  const st = TURN_TUT[turnTr.step];
+  if (st === undefined) return;
+  let ok = false;
+  if (st.step === 'move') {
+    if (cmd.kind === 'move') turnTr.moves++;
+    ok = turnTr.moves >= 3;
+  } else if (st.step === 'attack') ok = dealt.length > 0;
+  else if (st.step === 'skill') ok = cmd.kind === 'tact' && cmd.action !== 'basic' && t.acted;
+  else if (st.step === 'dodge') ok = state.events.some((e) => e.text.includes('회피 성공'));
+  else ok = cmd.kind === 'wait';
+  if (!ok) return;
+  haptic('ok');
+  turnTr.step++;
+  // 피하기 단계부터 허수아비가 공격한다
+  state.trainingPassive = TURN_TUT[turnTr.step]?.step !== 'dodge' && TURN_TUT[turnTr.step]?.step !== 'guard';
+  if (turnTr.step >= TURN_TUT.length) endTurnTutorial(false);
+  else setBanner(`잘했어요! 다음: ${TURN_TUT[turnTr.step].title}`, '#8fd06a', 1200);
 }
 
 /** 훈련장 종료: 아이템·골드·기록 변동 없이 로비 홈으로 즉시 복귀 */

@@ -25,7 +25,7 @@ import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './inf
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 import { drawSpellStrip } from './scrollbook';
-import { drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
+import { drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
 const BASE_TS = 32; // 기본 타일 크기(px)
 
@@ -228,7 +228,9 @@ function drawHeroHud(ctx: CanvasRenderingContext2D, state: GameState, info: Expl
   const hpW = ctx.measureText(hpStr).width;
   txt(ctx, `/ ${hero.maxHp}`, x + hpW + 5, face.y + fontPx(UI.compact ? 20 : 24, hpMax) - fontPx(12, subMax) + 1, 12, T.textSub, { bold: true, maxPx: subMax });
   meter(ctx, x, face.y + size * 0.5, barW, 10, ratio, color, 'hud.hp');
-  meter(ctx, x, face.y + size * 0.5 + 17, barW, 6, hero.stamina / hero.derived.staminaMax, hero.winded ? '#e08a3a' : T.gold, 'hud.stamina');
+  // 턴제: 스테미너 대신 추가 행동 (가득 차면 한 번 더 행동)
+  if (state.turn !== undefined) meter(ctx, x, face.y + size * 0.5 + 17, barW, 6, Math.min(1, state.turn.bonus / GAUGE_MAX), T.arcane, 'hud.bonus');
+  else meter(ctx, x, face.y + size * 0.5 + 17, barW, 6, hero.stamina / hero.derived.staminaMax, hero.winded ? '#e08a3a' : T.gold, 'hud.stamina');
 }
 
 // ---- 상태 표시 (글 대신 그림) ------------------------------------------------------
@@ -1374,7 +1376,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
       ctx.stroke();
       text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
     }
-    if (def.named !== undefined || (def.boss === true && m.kind !== 'stalker')) {
+    if (state.training !== true && !(state.turn?.winds.some((x) => x.monsterId === m.id) === true) && (def.named !== undefined || (def.boss === true && m.kind !== 'stalker'))) {
       text(ctx, def.named !== undefined ? '네임드' : '보스', cx, cy - ts * 1.02, 10, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
     }
     if (state.turn !== undefined) drawTurnMonsterInfo(ctx, state, m, cx, cy, mr, info.realMs);
@@ -1497,7 +1499,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
   const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };
-  drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  if (state.training !== true) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  drawTurnBoss(ctx, w, state, info.realMs);
   // 열린 탈출구가 있으면 배지 옆에 초록 표시 (위치는 지도에서 대략)
   // 숨은 고정 탈출구는 세지 않는다 (직접 찾아야 한다)
   const open = state.exits.filter((e) => e.open && !e.fixed).length;
@@ -1556,7 +1559,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, fit(ctx, '이동 WASD·방향키 · 공격 Space · 스킬 Q E X · 대기 Z · 상호작용 F · 내가 움직일 때만 시간이 흐른다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+    text(ctx, fit(ctx, '이동 WASD·방향키 · 공격 Space · 스킬 Q E X · 막기 Z · 상호작용 F · 내가 움직일 때만 시간이 흐른다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 

@@ -54,7 +54,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     short: '수호눈물',
     baseId: 'holyPendant',
     passiveName: '수호의 가호',
-    passiveDesc: '매 전투 첫 3회 피격 시 받는 피해 -35%',
+    passiveDesc: '매 싸움 첫 3회 피격 시 받는 피해 -35%',
   },
   chronosHourglass: {
     id: 'chronosHourglass',
@@ -62,7 +62,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     short: '모래시계',
     baseId: 'goldRing',
     passiveName: '시간 왜곡',
-    passiveDesc: '매 전투 첫 2회 스킬 사용 시 해당 스킬 쿨타임 -30%',
+    passiveDesc: '매 싸움 첫 2회 스킬 사용 시 해당 스킬 쿨타임 -30%',
   },
   heartOfGreed: {
     id: 'heartOfGreed',
@@ -78,7 +78,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     short: '불사망토',
     baseId: 'astralMantle',
     passiveName: '잿빛 부활',
-    passiveDesc: '전투 중 체력 25% 이하 시 1회 최대 체력 20% 보호막 + 적 화상(4초)',
+    passiveDesc: '전투 중 체력 25% 이하 시 1회 최대 체력 20% 보호막 + 적 화상(4턴)',
   },
   shadowStriderBoots: {
     id: 'shadowStriderBoots',
@@ -86,7 +86,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     short: '추적장화',
     baseId: 'stalkerBoots',
     passiveName: '그림자 보법',
-    passiveDesc: '매 전투 첫 2회 회피율 +25%p · 회피 시 행동 게이지 +30%',
+    passiveDesc: '매 싸움 첫 2회 회피율 +25%p · 회피 시 추가 행동 +30%',
   },
   abyssalPlate: {
     id: 'abyssalPlate',
@@ -129,7 +129,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     baseId: 'ancientTome',
     weapon: true,
     passiveName: '성운 각인',
-    passiveDesc: '마법 적중 시 25% 확률로 둔화+화상 부여 · 2회 시전마다 모든 스킬 쿨 -1.0초',
+    passiveDesc: '마법 적중 시 25% 확률로 둔화+화상 부여 · 2회 시전마다 모든 스킬 쿨 -1턴',
   },
   solarScepter: {
     id: 'solarScepter',
@@ -138,7 +138,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     baseId: 'emberWand',
     weapon: true,
     passiveName: '태양 작열',
-    passiveDesc: '화상 대상 적중 시 추가 화염 폭발(+30%) · 2회 마법 시전마다 행동 게이지 +25%',
+    passiveDesc: '화상 대상 적중 시 추가 화염 폭발(+30%) · 2회 마법 시전마다 추가 행동 +25%',
   },
   eternalStaff: {
     id: 'eternalStaff',
@@ -147,7 +147,7 @@ export const ARTIFACTS: Record<ArtifactId, ArtifactDef> = {
     baseId: 'archmageStaff',
     weapon: true,
     passiveName: '영겁의 성좌',
-    passiveDesc: '마법진 완벽 시전 피해 +30% · 마법 시전 시 최대 체력 8% 보호막 생성',
+    passiveDesc: '대기로 힘을 모은 뒤 쓰는 마법 피해 +30% · 마법 시전 시 최대 체력 8% 보호막 생성',
   },
 };
 

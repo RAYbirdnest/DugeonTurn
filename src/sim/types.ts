@@ -719,6 +719,8 @@ export interface Encounter {
   hazardDist?: number;
   /** 지면·용암 균열 남은 틱 */
   hazardTicks?: number;
+  /** 턴제 던전에서 잠깐 연 전투 */
+  turn?: boolean;
 }
 
 export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill';
@@ -730,6 +732,21 @@ export interface TurnWind {
   name: string;
   damage: number;
   debuff?: DebuffSpec;
+  check: CheckType;
+  /** 0이면 다음 내 행동 뒤에 떨어진다. 1 이상이면 그만큼 더 뒤 */
+  delay: number;
+  /** 예고했을 때 내가 이 칸들 위에 있었다 (벗어나면 회피 성공) */
+  aimed: boolean;
+  /** 이어지는 공격(보스)의 마지막이 아니다 */
+  more?: boolean;
+  bossTag?: Check['bossTag'];
+}
+
+/** 바닥에 남는 위험 지역 (지면 균열 · 용암) */
+export interface TurnZone {
+  tiles: number[];
+  left: number;
+  lava: boolean;
 }
 
 /** 지도 위에 띄울 피해 숫자 (한 턴만 유지) */
@@ -751,6 +768,15 @@ export interface TurnState {
   struck: number[];
   acted: boolean;
   actor?: number;
+  zones: TurnZone[];
+  /** 추가 행동 게이지 0~1000: 가득 차면 이번 행동 뒤에 세상이 멈춰 있다 */
+  bonus: number;
+  /** 이번 턴 막기 자세 (대기) · 'swap'은 빈틈 바꿔치기 */
+  guard: '' | 'guard' | 'swap';
+  /** 직전 턴에 힘을 모았다: 다음 공격은 완벽 공격 */
+  focus: boolean;
+  /** 이어지는 보스 공격의 가장 나쁜 결과 (0 피함 · 1 막음 · 2 맞음) */
+  worst: number;
   n: number;
   facing: Dir;
   winds: TurnWind[];
