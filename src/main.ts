@@ -99,7 +99,7 @@ import { setSfxVolume, sfx, VOLUMES, wakeSfx } from './render/sfx';
 import { TILE_WALL } from './sim/constants';
 import { isVisible } from './sim/vision';
 import { cancelPattern, drawPattern, type PatDir, patternActive, patternDown, patternInput, patternMove, patternPress, patternRelease, patternUp, startPattern, tickPattern } from './render/fpsPattern';
-import { finishTarget, fpsBanner, fpsBusy, fpsMonsterAt, fpsTileAt, relDir } from './render/fps';
+import { finishTarget, fpsBanner, fpsBusy, fpsMonsterAt, fpsCueAt, fpsTileAt, setFpsSoft, relDir } from './render/fps';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
@@ -171,6 +171,8 @@ const LATENCY_MAX = 250;
 interface Settings {
   latencyMs: number;
   vibrate: boolean;
+  /** 화면 흔들림·번쩍임 약하게 */
+  soft: boolean;
   /** 효과음 크기 0~1 */
   sound: number;
   /** 창고 정렬 (sortToString 형식) */
@@ -202,7 +204,7 @@ interface Settings {
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, onboardingDone: false };
+  const out: Settings = { latencyMs: 0, vibrate: true, soft: false, sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, onboardingDone: false };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -210,6 +212,7 @@ function loadSettings(): Settings {
       const lat = Number(v.latencyMs);
       if (Number.isFinite(lat)) out.latencyMs = Math.max(LATENCY_MIN, Math.min(LATENCY_MAX, lat));
       if (typeof v.vibrate === 'boolean') out.vibrate = v.vibrate;
+      if (typeof v.soft === 'boolean') out.soft = v.soft;
       if (typeof v.sound === 'number' && v.sound >= 0 && v.sound <= 1) out.sound = v.sound;
       out.stashSort = sortToString(sortFromString(v.stashSort));
       if (typeof v.dmSeen === 'number' && Number.isFinite(v.dmSeen)) out.dmSeen = v.dmSeen;
@@ -237,6 +240,7 @@ const settings = loadSettings();
 UI.fontScale = settings.fontScale;
 UI.mapZoom = settings.mapZoom;
 feedback.vibrate = settings.vibrate;
+setFpsSoft(settings.soft);
 setSfxVolume(settings.sound);
 // 던전에서는 행동마다 따로 소리가 나므로 누르는 소리는 로비·창에서만 낸다
 feedback.onHaptic = (k) => {
@@ -3171,14 +3175,14 @@ const REL: Record<Dir, number> = { up: 0, right: 1, down: 2, left: 3 };
 const screenDir = (d: Dir): Dir => relDir(state.turn?.facing ?? 'up', REL[d]);
 
 /** 제자리에서 돌기 (턴을 쓰지 않는다): -1 왼쪽 · 1 오른쪽 */
-function turnView(side: -1 | 1): void {
+function turnView(side: -1 | 1 | 2): void {
   if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1 || patternActive()) return;
   stopTravel();
   haptic('tap');
   // 이미 눌러 둔 돌기까지 이어서 센다
   const last = [...pending].reverse().find((c) => c?.kind === 'face');
   const from = last?.kind === 'face' ? last.dir : state.turn.facing;
-  pending.push({ kind: 'face', dir: relDir(from, side === 1 ? 1 : 3) });
+  pending.push({ kind: 'face', dir: relDir(from, side === -1 ? 3 : side) });
 }
 
 function pressStep(dir: Dir, look = false): void {
@@ -3255,6 +3259,9 @@ function tapTile(sx: number, sy: number): void {
     else haptic('tap');
     return;
   }
+  // 화면 밖 적 화살표: 그쪽으로 돈다
+  const cue = fpsCueAt(sx, sy);
+  if (cue !== null) return turnView(cue);
   selectMonster(-1);
   const at = fpsTileAt(state, sx, sy);
   if (at === null) return;
@@ -4802,7 +4809,7 @@ function setGuestReady(on: boolean): void {
 
 function optionsInfo(): OptionsInfo {
   const nick = cleanNickname(profile.nickname) || (account?.hasNickname === true ? account.name : '');
-  return { latencyMs, vibrate: settings.vibrate, soundLabel: VOLUMES.find((x) => x.v === settings.sound)?.label ?? '보통', fontScale: UI.fontScale, mapZoom: UI.mapZoom, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
+  return { latencyMs, vibrate: settings.vibrate, soft: settings.soft, soundLabel: VOLUMES.find((x) => x.v === settings.sound)?.label ?? '보통', fontScale: UI.fontScale, mapZoom: UI.mapZoom, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
 }
 
 /** 닉네임 설정·변경 창 (Google 본명·이메일 노출 금지) */
@@ -4872,6 +4879,11 @@ function onOptionsDown(x: number, y: number): void {
       sfx('hit', 40);
       return;
     }
+    case 'soft':
+      settings.soft = !settings.soft;
+      setFpsSoft(settings.soft);
+      saveSettings();
+      return;
     case 'vibrate':
       settings.vibrate = !settings.vibrate;
       feedback.vibrate = settings.vibrate;
@@ -5350,14 +5362,9 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (L.dpad !== null && state.turn !== undefined) {
-    // 패드 위쪽 두 모서리: 돌기
-    const { cx, cy, key } = L.dpad;
-    for (const side of [-1, 1] as const) {
-      if (Math.hypot(x - (cx + side * key * 1.12), y - (cy - key * 1.12)) <= key * 0.5) {
-        turnView(side);
-        return;
-      }
-    }
+    // 패드 양옆: 돌기
+    if (inRect(L.dpad.turnL, x, y)) return turnView(-1);
+    if (inRect(L.dpad.turnR, x, y)) return turnView(1);
   }
   if (L.dpad !== null && inRect(L.dpad.area, x, y)) {
     pad = { id: e.pointerId, dir: dpadDir(L.dpad, x, y) };
@@ -6239,9 +6246,8 @@ function tickOnce(): void {
   step(state, cmd);
   if (isAdminNow()) applyAdminGodMode(state, adminFlags);
   if (cmd !== null && state.turn !== undefined && cmd.kind === 'move' && !state.turn.acted) sfx('step');
-  if (cmd !== null && noteTurn(state, performance.now())) {
+  if (cmd !== null && noteTurn(state, performance.now(), cmd)) {
     haptic('err');
-    triggerScreenShake(4, 120, 0, 2);
   }
   if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
   if (state.phase === 'dead' || state.phase === 'escaped') {

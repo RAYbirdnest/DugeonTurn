@@ -1,7 +1,7 @@
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
-import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, shieldUp, smokeEscape, tickHeroCooldowns, tickHeroDebuffs, turnBlast, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnTickMonsters } from './combat';
+import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnBlast, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
 import { SKILLS, type SkillId } from './data';
@@ -216,6 +216,11 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
   const targets = pickTargets(state, action, target);
   const shields = targets.filter((m) => shieldUp(state, m));
   if (targets.length === 0) {
+    if (action !== 'basic' && turnSkillId(state, action) === 'advFirstAid') {
+      if (!soloFirstAid(state)) return false;
+      if (state.turn !== undefined) state.turn.acted = true;
+      return true;
+    }
     state.events.push({ type: 'info', text: action !== 'basic' && turnSkillId(state, action) === undefined ? '빈 스킬 칸이다' : '닿는 곳에 적이 없다' });
     return false;
   }

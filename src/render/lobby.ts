@@ -1248,6 +1248,8 @@ export interface OptionsInfo {
   charName?: string;
   latencyMs: number;
   vibrate: boolean;
+  /** 흔들림·번쩍임 약하게 */
+  soft: boolean;
   soundLabel: string;
   /** 글자 크기 배율 */
   fontScale: number;
@@ -1261,7 +1263,7 @@ export interface OptionsInfo {
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'sound' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'sound' | 'soft' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -1295,8 +1297,9 @@ function optionsLayout(w: number, h: number): OL {
     s,
     cols,
     rows: {
-      sound: { x: c0.x + 14, y: y0Left(0), w: (c0.w - 36) / 2, h: bh0 },
-      vibrate: { x: c0.x + 22 + (c0.w - 36) / 2, y: y0Left(0), w: (c0.w - 36) / 2, h: bh0 },
+      sound: { x: c0.x + 14, y: y0Left(0), w: (c0.w - 40) / 3, h: bh0 },
+      vibrate: { x: c0.x + 20 + (c0.w - 40) / 3, y: y0Left(0), w: (c0.w - 40) / 3, h: bh0 },
+      soft: { x: c0.x + 26 + ((c0.w - 40) / 3) * 2, y: y0Left(0), w: (c0.w - 40) / 3, h: bh0 },
       latMinus: { x: c0.x + 14, y: latY, w: small, h: bh0 },
       latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh0 },
       fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh0 },
@@ -1322,29 +1325,30 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   const valMax = Math.max(12, Math.floor(R.latMinus.h * 0.44));
   const subMax = Math.max(9, Math.floor(R.latMinus.h * 0.28));
   panel(ctx, O.cols[0], { title: '조작', s });
-  button(ctx, R.vibrate, info.touch ? (info.vibrate ? '진동 켜짐' : '진동 꺼짐') : '진동 없음 (PC)', { s, active: info.vibrate && info.touch, disabled: !info.touch });
+  button(ctx, R.vibrate, info.touch ? (info.vibrate ? '진동 켜짐' : '진동 꺼짐') : '진동 없음', { s, active: info.vibrate && info.touch, disabled: !info.touch });
   button(ctx, R.sound, `소리 ${info.soundLabel}`, { s, active: info.soundLabel !== '꺼짐' });
-  note({ ...R.sound, w: O.cols[0].w - 28 }, '누를 때마다 꺼짐 · 작게 · 보통 · 크게');
+  note({ ...R.sound, w: O.cols[0].w - 28 }, '효과: 화면 흔들림과 번쩍임');
+  button(ctx, R.soft, info.soft ? '효과 약하게' : '효과 보통', { s, active: !info.soft });
   button(ctx, R.latMinus, '−', { s });
   button(ctx, R.latPlus, '+', { s });
   const midW = Math.max(40, R.latPlus.x - (R.latMinus.x + R.latMinus.w) - 6);
   txt(ctx, fit(ctx, `${info.latencyMs}ms`, midW, 16 * s, true, false, valMax), (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
   txt(ctx, fit(ctx, '입력 지연 보정', midW, 10.5 * s, false, false, subMax), (R.latMinus.x + R.latMinus.w + R.latPlus.x) / 2, R.latMinus.y + R.latMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
-  note(R.latMinus, '판정이 늦게 느껴지면 + (터치는 보통 30~80ms)');
+  note({ ...R.latMinus, w: O.cols[0].w - 28 }, '판정이 늦게 느껴지면 + (터치는 보통 30~80ms)');
   // 글자 크기 (PC·모바일 공통)
   button(ctx, R.fontMinus, '가−', { s });
   button(ctx, R.fontPlus, '가+', { s });
   const fl = FONT_SCALES.find((f) => f.v === info.fontScale)?.label ?? '보통';
   txt(ctx, fit(ctx, fl, midW, 16 * s, true, false, valMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
   txt(ctx, fit(ctx, '글자 크기', midW, 10.5 * s, false, false, subMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
-  note(R.fontMinus, '모든 화면의 글자 크기 (칸에 맞춰 자동 조정)');
+  note({ ...R.fontMinus, w: O.cols[0].w - 28 }, '모든 화면의 글자 크기 (칸에 맞춰 자동 조정)');
   // 던전 확대 (탐험 카메라 줌 배율, PC·모바일 공통)
   button(ctx, R.zoomMinus, '−', { s });
   button(ctx, R.zoomPlus, '+', { s });
   const zl = MAP_ZOOMS.find((z) => z.v === info.mapZoom)?.label ?? `${info.mapZoom}×`;
   txt(ctx, fit(ctx, zl, midW, 16 * s, true, false, valMax), (R.zoomMinus.x + R.zoomMinus.w + R.zoomPlus.x) / 2, R.zoomMinus.y + R.zoomMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
   txt(ctx, fit(ctx, '던전 확대', midW, 10.5 * s, false, false, subMax), (R.zoomMinus.x + R.zoomMinus.w + R.zoomPlus.x) / 2, R.zoomMinus.y + R.zoomMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
-  note(R.zoomMinus, '탐험 화면 카메라 확대 배율 (기본 1.5×)');
+  note({ ...R.zoomMinus, w: O.cols[0].w - 28 }, '탐험 화면 카메라 확대 배율 (기본 1.5×)');
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });

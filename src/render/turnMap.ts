@@ -6,9 +6,9 @@ import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { DIR_VEC } from '../sim/turn';
 import { isVisible } from '../sim/vision';
-import type { GameState, Monster, TurnAction } from '../sim/types';
+import type { Cmd, GameState, Monster, TurnAction } from '../sim/types';
 import { type Rect, type TurnButtons, UI } from './layout';
-import { noteFps } from './fps';
+import { fpsAct, noteFps } from './fps';
 import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
 import { drawSkillIcon } from './skillIcons';
@@ -120,12 +120,14 @@ function screenOf(x: number, y: number): { x: number; y: number } {
 const LOG_COLOR: Partial<Record<string, string>> = { heroHit: '#f2e6c8', monsterHit: '#ff9a86', warn: '#ffd24a', kill: '#8fd06a', perk: '#c9a8ff', item: '#8fe0b0', groggy: '#ffd24a', checkResolved: '#8fe8ff' };
 
 /** 이번 턴에 있었던 일을 소리로 */
-function turnSounds(state: GameState, hurt: boolean): void {
+function turnSounds(state: GameState, hurt: boolean, cmd: Cmd): void {
   const t = state.turn;
   if (t === undefined) return;
   const cls = state.hero.classId;
   const dealt = t.hits.filter((x) => !x.hero);
-  if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
+  const motion = fpsAct();
+  if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : 0);
+  else if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
   // fps.ts의 연출 시각에 맞춘다: 내 공격 170ms · 몬스터 공격 420ms
   const mine = t.acted ? 170 : 0;
   const foe = t.acted ? 420 : 110;
@@ -141,16 +143,16 @@ function turnSounds(state: GameState, hurt: boolean): void {
   if (has('warn', '터졌다')) sfx('boom', foe);
   if (has('groggy')) sfx('groggy', mine + 60);
   if (has('perk', '한 번 더')) sfx('extra', 160);
-  if (has('item')) sfx('item', 200);
+  if (has('item') && cmd?.kind !== 'item') sfx('item', 200);
   if (has('warn', '준비한다') || has('warn', '부풀어') || has('warn', '페이즈!')) sfx('warn', foe + 60);
 }
 
 /** 한 턴이 끝난 뒤: 숫자 · 몸짓 · 기록을 띄운다. 내가 피해를 입었으면 true */
-export function noteTurn(state: GameState, now: number): boolean {
+export function noteTurn(state: GameState, now: number, cmd: Cmd): boolean {
   const t = state.turn;
   if (t === undefined) return false;
   own(state);
-  noteFps(state);
+  noteFps(state, cmd);
   let hurt = false;
   for (const hit of t.hits) if (hit.hero) hurt = true;
   for (const ev of state.events) {
@@ -160,7 +162,7 @@ export function noteTurn(state: GameState, now: number): boolean {
     logs.unshift({ text: ev.text, color: color ?? T.textSub, at: now });
   }
   if (logs.length > 8) logs.length = 8;
-  turnSounds(state, hurt);
+  turnSounds(state, hurt, cmd);
   return hurt;
 }
 
@@ -419,7 +421,7 @@ export function drawTurnMonsterInfo(ctx: CanvasRenderingContext2D, state: GameSt
   ctx.fillRect(cx - bw / 2, y, (bw * Math.max(0, m.hp)) / m.maxHp, 4);
   const wind = state.turn?.winds.find((w) => w.monsterId === m.id);
   const top = cy - r - 14;
-  if (wind !== undefined) txt(ctx, `! ${wind.name}`, cx, top + Math.sin(now / 120) * 1.5, 12, '#ffb090', { align: 'center', bold: true, shadow: true });
+  if (wind !== undefined) txt(ctx, `! ${wind.name}`, cx, top, 12, '#ffb090', { align: 'center', bold: true, shadow: true });
   else if (m.groggy > 0) txt(ctx, '그로기', cx, top, 12, '#ffd24a', { align: 'center', bold: true, shadow: true });
   else if (m.stun > 0) txt(ctx, '기절', cx, top, 12, '#c9c9c9', { align: 'center', bold: true, shadow: true });
   else if (m.regroup > 0) txt(ctx, '놓침', cx, top, 12, '#7fd8ff', { align: 'center', bold: true, shadow: true });
@@ -449,8 +451,14 @@ function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined
   if (cd > 0) ctx.globalAlpha = 0.4;
   const drew = id !== undefined && drawSkillIcon(ctx, id, icon, 5);
   ctx.restore();
-  if (!drew) txt(ctx, fit(ctx, empty ? '빈 칸' : label, r.w - 8, main ? 17 : 13, true), r.x + r.w / 2, r.y + r.h / 2 + 1, main ? 17 : 13, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
-  else if (cd === 0) {
+  if (!drew) {
+    // 이름이 길면 띄어쓰기에서 두 줄로 나눈다
+    const cut = !empty && !main ? label.indexOf(' ') : -1;
+    const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
+    const size = main ? 17 : 13;
+    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 8, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
+  }
+  if (drew && cd === 0) {
     ctx.fillStyle = 'rgba(8,6,4,0.78)';
     ctx.fillRect(icon.x, icon.y + icon.h - 15, icon.w, 15);
     txt(ctx, fit(ctx, label, icon.w - 2, 10, true), r.x + r.w / 2, icon.y + icon.h - 7, 10, '#f2e6c8', { align: 'center', bold: true, baseline: 'middle' });
@@ -502,17 +510,17 @@ export function hitTurnButton(B: TurnButtons, x: number, y: number): TurnAction 
 }
 
 /** 최근 전투 기록 (PC 왼쪽 아래 · 터치 위쪽 가운데) */
-export function drawTurnLog(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, now: number): void {
+export function drawTurnLog(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, now: number, top = 118, floor = h): void {
   if (state.turn === undefined) return;
   logs = logs.filter((l) => now - l.at < LOG_MS);
-  const n = Math.min(UI.touch ? 3 : 6, logs.length);
   const size = UI.touch ? 12 : 13;
   const lh = size + 6;
+  // 터치: 돌기 버튼과 패드를 가리지 않을 만큼만
+  const n = Math.min(UI.touch ? Math.max(1, Math.min(3, Math.floor((floor - top) / lh))) : 6, logs.length);
   // 터치: 얼굴 판 아래 왼쪽 (가운데는 적이 서는 자리라 비운다)
   if (UI.touch && selectedMonster(state) !== null) return;
   const mw = UI.touch ? Math.min(230, w * 0.31) : Math.min(380, w * 0.32);
   const x = UI.touch ? 8 : 16;
-  const top = 118;
   const bottom = h - 110;
   for (let i = 0; i < n; i++) {
     const l = logs[i];
@@ -528,7 +536,7 @@ export function drawTurnLog(ctx: CanvasRenderingContext2D, w: number, h: number,
 }
 
 /** 보스 체력 막대와 지금 상태 (위쪽 가운데) */
-export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: GameState, now: number): void {
+export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: GameState): void {
   if (state.turn === undefined || state.training === true) return;
   const h = state.hero;
   const m = state.monsters.find((x) => x.alive && x.active && x.boss !== undefined && Math.max(Math.abs(x.x - h.x), Math.abs(x.y - h.y)) <= 10);
@@ -553,7 +561,7 @@ export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: Ga
   txt(ctx, fit(ctx, tags.join(' · '), bw * 0.68, 11, true), x + bw, y + 8, 11, (b.regenTicks ?? 0) > 0 ? '#ff9a86' : '#e6d8b8', { align: 'right', bold: true, baseline: 'middle' });
   ctx.fillStyle = '#2a120e';
   ctx.fillRect(x, y + 19, bw, 12);
-  ctx.fillStyle = (b.vulnTicks ?? 0) > 0 && Math.sin(now / 120) > 0 ? '#ff8a5a' : '#c8402c';
+  ctx.fillStyle = (b.vulnTicks ?? 0) > 0 ? '#ff8a5a' : '#c8402c';
   ctx.fillRect(x, y + 19, (bw * Math.max(0, m.hp)) / m.maxHp, 12);
   txt(ctx, `${m.hp} / ${m.maxHp}`, x + bw / 2, y + 26, 10, '#fff2e0', { align: 'center', bold: true, baseline: 'middle' });
 }
@@ -562,7 +570,7 @@ export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: Ga
 
 export type TurnTutStep = 'move' | 'attack' | 'skill' | 'dodge' | 'guard' | 'finish';
 export const TURN_TUT: readonly { step: TurnTutStep; title: string; pc: string; touch: string }[] = [
-  { step: 'move', title: '한 칸씩 움직이기', pc: 'W A S D로 걷고 Q E로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다', touch: '방향 패드로 걷고, 위쪽 두 모서리로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다' },
+  { step: 'move', title: '한 칸씩 움직이기', pc: 'W A S D로 걷고 Q E로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다', touch: '방향 패드로 걷고, 패드 양옆 버튼으로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다' },
   { step: 'attack', title: '공격', pc: '허수아비에게 다가가 Space로 공격하세요. 활과 마법은 멀리서도 닿습니다', touch: '허수아비에게 다가가 「공격」을 누르세요. 활과 마법은 멀리서도 닿습니다' },
   { step: 'skill', title: '스킬', pc: '3 · 4 · 5로 스킬을 써 보세요. 버튼의 숫자는 다시 쓸 때까지 남은 턴입니다', touch: '스킬 버튼을 눌러 보세요. 버튼의 숫자는 다시 쓸 때까지 남은 턴입니다' },
   { step: 'dodge', title: '피하기', pc: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요', touch: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요' },

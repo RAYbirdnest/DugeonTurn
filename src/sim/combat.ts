@@ -2829,6 +2829,25 @@ function forceSwap(state: GameState): void {
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
 }
 
+/** 응급 처치: 적이 없어도 쓸 수 있다. 썼으면 true (턴을 쓴다) */
+export function soloFirstAid(state: GameState): boolean {
+  const h = state.hero;
+  const s = SKILLS.advFirstAid;
+  if (h.skillCds.advFirstAid > 0) {
+    state.events.push({ type: 'info', text: `${s.name}: 재사용까지 ${Math.ceil(h.skillCds.advFirstAid / TURN_TICKS)}턴` });
+    return false;
+  }
+  if (h.hp >= h.maxHp) {
+    state.events.push({ type: 'info', text: `${s.name}: 다친 곳이 없다` });
+    return false;
+  }
+  const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, s.healPct ?? 0)));
+  h.hp += amt;
+  h.skillCds.advFirstAid = effectiveCd(h, 'advFirstAid');
+  log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name } });
+  return true;
+}
+
 export function useItem(state: GameState, item: ItemId): void {
   const h = state.hero;
   if (h.itemCd > 0 || item === 'key') return;

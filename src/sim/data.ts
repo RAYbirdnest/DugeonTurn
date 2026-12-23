@@ -426,7 +426,7 @@ export const SKILL_IDS: readonly SkillId[] = [
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
   // ---- 모험가 기초 스킬: 처음부터 열려 있고 무기를 가리지 않는다. 직업 스킬보다 약하다 ----
   advStrike: { name: '모험가의 일격', cd: 50, minRange: 1, maxRange: 1, powerPct: 140, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, desc: '어떤 무기로도 쓰는 기본 일격' },
-  advFirstAid: { name: '응급 처치', cd: 130, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 5, desc: '공격하지 않고 상처를 싸맨다. 최대 체력의 5%를 회복한다' },
+  advFirstAid: { name: '응급 처치', cd: 130, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 5, desc: '공격하지 않고 상처를 싸맨다. 최대 체력의 5%를 회복한다. 적이 없어도 쓸 수 있다' },
   advPebble: { name: '돌팔매', cd: 60, minRange: 1, maxRange: 3, powerPct: 70, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 2), desc: '5칸까지 닿는 돌팔매. 2턴 동안 둔화시킨다' },
   // ---- v1.2 모험가 고유 규칙 스킬 (special: combat.ts 「고유 규칙 스킬」) ----
   swParryStance: { name: '칼막이 자세', cd: 60, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'parryStance', noHit: true, desc: '다음 예고 공격을 피하면 받을 피해의 3배로 되받아친다 (10턴 안)' },

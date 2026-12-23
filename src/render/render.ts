@@ -180,32 +180,36 @@ function drawSprintToggle(ctx: CanvasRenderingContext2D, r: Rect, on: boolean, w
 function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null, turns = false): void {
   const k = p.key;
   if (turns) {
-    // 1인칭: 패드 위쪽 두 모서리는 왼쪽 · 오른쪽으로 돌기
+    // 1인칭: 패드 양옆의 큰 버튼은 왼쪽 · 오른쪽으로 돌기
     for (const side of [-1, 1]) {
-      const x = p.cx + side * k * 1.12;
-      const y = p.cy - k * 1.12;
+      const r = side < 0 ? p.turnL : p.turnR;
+      const x = r.x + r.w / 2;
+      const y = r.y + r.h * 0.42;
+      const q = r.w * 0.24;
       ctx.save();
-      ctx.fillStyle = 'rgba(30,58,72,0.88)';
-      ctx.beginPath();
-      ctx.arc(x, y, k * 0.4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(24,50,64,0.9)';
+      roundRect(ctx, r.x, r.y, r.w, r.h, 14);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(143,232,255,0.6)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(143,232,255,0.75)';
+      ctx.lineWidth = 2;
       ctx.stroke();
+      pressFx(ctx, r, 14);
       // 휘어진 화살표
       ctx.strokeStyle = '#d8f6ff';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(x, y, k * 0.18, side < 0 ? -Math.PI * 0.05 : Math.PI * 1.05, side < 0 ? Math.PI * 1.05 : -Math.PI * 0.05, side < 0);
+      ctx.arc(x, y, q, side < 0 ? 0 : Math.PI, side < 0 ? Math.PI : 0, side < 0);
       ctx.stroke();
-      const ax = x + side * k * 0.18;
+      const ax = x + side * q;
       ctx.fillStyle = '#d8f6ff';
       ctx.beginPath();
-      ctx.moveTo(ax - k * 0.12, y + k * 0.02);
-      ctx.lineTo(ax + k * 0.12, y + k * 0.02);
-      ctx.lineTo(ax, y + k * 0.17);
+      ctx.moveTo(ax - q * 0.72, y - q * 0.1);
+      ctx.lineTo(ax + q * 0.72, y - q * 0.1);
+      ctx.lineTo(ax, y + q * 0.85);
       ctx.fill();
       ctx.restore();
+      txt(ctx, side < 0 ? '왼쪽' : '오른쪽', x, r.y + r.h - 14, 11, '#bfeaf8', { align: 'center', bold: true, baseline: 'middle', maxPx: 13 });
     }
   }
   const arms: { dir: Dir; x: number; y: number; arrow: string }[] = [
@@ -534,15 +538,23 @@ function drawDownedMateAlert(ctx: CanvasRenderingContext2D, w: number, state: Ga
 }
 
 /** 얼굴 판 아래 상태 줄: 달리기(PC는 눌러서 켜고 끔) · 숨참 · 안전 · 탈출 중 · 저주의 안개. 끝나는 y를 돌려준다 */
-function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo): number {
+function drawStatusRow(ctx: CanvasRenderingContext2D, w: number, state: GameState): number {
   const h = state.hero;
-  const y = statusRowY();
+  let y = statusRowY();
   const ph = UI.compact ? 26 : 28;
   let x = 4;
+  let row = 0;
+  // 터치: 가운데(적이 서는 자리)를 덮지 않게 다음 줄로 넘긴다
+  const right = UI.touch && state.turn !== undefined ? w * 0.36 : Infinity;
   const pillMax = Math.max(9, ph - 10);
   const pill = (label: string, color: string, on: boolean, icon: (cx: number, cy: number) => void, minW = 0, padRight = 12): void => {
     ctx.font = font(12, true, false, pillMax);
     const pw = Math.max(minW, Math.ceil(ctx.measureText(label).width) + 28 + padRight);
+    if (x > 4 && x + pw > right && row < 2) {
+      x = 4;
+      row++;
+      y += ph + 3;
+    }
     ctx.save();
     ctx.fillStyle = on ? 'rgba(40,30,16,0.88)' : 'rgba(14,11,8,0.72)';
     roundRect(ctx, x, y, pw, ph, ph / 2);
@@ -610,8 +622,7 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, state: GameState, info: Ex
     pill(`${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? ` ×${d.stacks}` : ''} ${Math.ceil(d.ticks / TURN_TICKS)}턴`, col, true, dotIcon(col));
   }
   if (isInFog(state, h.x, h.y)) {
-    const blink = 0.5 + 0.5 * Math.sin(info.realMs / 120);
-    pill('저주의 안개! 피해 중', `rgba(232,120,255,${0.65 + 0.35 * blink})`, true, dotIcon('#e878ff'));
+    pill('저주의 안개! 피해 중', '#e878ff', true, dotIcon('#e878ff'));
   } else if (state.fog?.shrinking === true) {
     pill('안개 축소 중', '#c896ff', true, dotIcon('#c896ff'));
   } else if (isInNextFog(state, h.x, h.y)) {
@@ -1532,7 +1543,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (!fps) drawOffscreenMatePointers(ctx, w, h, state, cam.camX, cam.camY, cam.ts, info.realMs);
   else if (state.training !== true || !UI.touch) drawRadar(ctx, w, h, state);
   drawHeroHud(ctx, state, info);
-  const rowEnd = drawStatusRow(ctx, state, info);
+  const rowEnd = drawStatusRow(ctx, w, state);
   drawMatesHud(ctx, state, info, rowEnd);
   drawDownedMateAlert(ctx, w, state, info.realMs);
   if (state.phase === 'downed') drawDownedOverlay(ctx, w, h, state, info);
@@ -1540,7 +1551,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
   const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };
   if (state.training !== true) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
-  drawTurnBoss(ctx, w, state, info.realMs);
+  drawTurnBoss(ctx, w, state);
   // 열린 탈출구가 있으면 배지 옆에 초록 표시 (위치는 지도에서 대략)
   // 숨은 고정 탈출구는 세지 않는다 (직접 찾아야 한다)
   const open = state.exits.filter((e) => e.open && !e.fixed).length;
@@ -1569,7 +1580,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   if (state.turn !== undefined && info.spectating !== true) {
     drawTurnButtons(ctx, L.turn, state);
-    drawTurnLog(ctx, w, h, state, info.realMs);
+    drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + 6, L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
     drawMonsterInfo(ctx, w, h, state);
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
