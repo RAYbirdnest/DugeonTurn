@@ -246,6 +246,9 @@ export interface DPad {
   cy: number;
   /** 버튼 한 칸 크기 */
   key: number;
+  /** 1인칭 돌기 버튼 (패드 왼쪽 · 오른쪽) */
+  turnL: Rect;
+  turnR: Rect;
 }
 
 export interface ExploreLayout {
@@ -353,11 +356,18 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const potion = small(2);
   const bag = small(3);
   const map = small(4);
-  const interact = { x: w - pad - (b * 2 + gap), y: swap.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
-  const key = Math.max(52, Math.min(64, Math.round(h * 0.15)));
+  // 상호작용: 오른쪽 위 작은 지도의 왼쪽 옆 (지도를 덮지 않게)
+  const interact = { x: w - 130 - (b * 2 + gap), y: swap.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
+  // 돌기 버튼은 패드 양옆에 따로 둔다 (패드·기록 글에 가리지 않게)
+  const key = Math.max(48, Math.min(64, Math.round(h * 0.15)));
   const size = key * 3;
-  const area = { x: pad, y: h - pad - size, w: size, h: size };
-  return { map, bag, potion, swap, sprint: null, interact, turn, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key }, hotbar: null };
+  const tw = Math.max(48, Math.min(66, Math.round(key * 1.02)));
+  const th = Math.round(key * 1.7);
+  const area = { x: pad + tw + 8, y: h - pad - size, w: size, h: size };
+  const ty = area.y + (size - th) / 2;
+  const turnL = { x: pad, y: ty, w: tw, h: th };
+  const turnR = { x: area.x + size + 8, y: ty, w: tw, h: th };
+  return { map, bag, potion, swap, sprint: null, interact, turn, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key, turnL, turnR }, hotbar: null };
 }
 
 /** 탐험 화면 왼쪽 위 얼굴 판 아래 상태 줄의 y */

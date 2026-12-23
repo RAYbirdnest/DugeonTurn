@@ -372,6 +372,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v4.2 | **claude-028 (Claude, 깜빡임 제거·횃불)**: `render/torches.ts`(벽 횃불 자리·빛 지도·그리기) · fps.ts(밝기 고정, 거리별 작은 그림, 물약·붕대·함성 동작 `drawAct`, 적 투사체, `setFpsSoft`) · layout.ts `DPad.turnL/turnR` · combat.ts `soloFirstAid` · 옵션 「효과 약하게」 |
 | v4.1 | **claude-027 (Claude, 무기별 패턴)**: `render/fpsPattern.ts` 다시 작성(계열별 `MODES`: dir·ring·hold·gap·points·shoot·aim·ward·stars, 보스 변형 double·feint) · main.ts `beginGuard`/`stepGuardChain`(보스 연속 막기) · 튜토리얼 마무리 단계 |
 | v4.0 | **claude-026 (Claude, 1인칭 던전)**: `render/fps.ts`(벽·바닥 광선, 세워 그리는 몬스터·물건, 손에 든 무기, 레이더, `noteFps` 연출) · `render/fpsPattern.ts`(막기·마무리 패턴) · `Cmd` face/move keep/wait grade/tact finish · turn.ts `finishable` · 혼자 하는 던전·훈련장은 fps, 파티·관전은 `drawMapWorld` |
 | v3.1 | **claude-025 (Claude, 몬스터 역할)**: `sim/roles.ts`(종류별 역할·설명) · turn.ts `roleTurn`/`runCharge`/`stepBombs` · combat.ts `shieldUp`/`turnBlast` · `render/sfx.ts`(코드로 만드는 효과음, 파일 없음) · turnMap.ts 몬스터 정보 칸 · main.ts `tapTile`/`travelCmd` |

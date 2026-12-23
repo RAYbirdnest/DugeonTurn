@@ -1,5 +1,5 @@
 // 효과음 (v3.1): 파일 없이 WebAudio로 만들어 낸다. 첫 입력 뒤에만 소리가 난다 (브라우저 규칙).
-export type Sfx = 'tap' | 'step' | 'swing' | 'shot' | 'magic' | 'hit' | 'crit' | 'block' | 'hurt' | 'warn' | 'dodge' | 'kill' | 'extra' | 'boom' | 'groggy' | 'item' | 'win' | 'dead' | 'err';
+export type Sfx = 'drink' | 'wrap' | 'roar' | 'tap' | 'step' | 'swing' | 'shot' | 'magic' | 'hit' | 'crit' | 'block' | 'hurt' | 'warn' | 'dodge' | 'kill' | 'extra' | 'boom' | 'groggy' | 'item' | 'win' | 'dead' | 'err';
 
 export const VOLUMES: readonly { v: number; label: string }[] = [
   { v: 0, label: '꺼짐' },
@@ -75,6 +75,23 @@ function hiss(freq: number, end: number, q: number, dur: number, gain: number, d
 }
 
 const PLAY: Record<Sfx, (d: number) => void> = {
+  // 뚜껑을 따고 세 모금
+  drink: (d) => {
+    tone('sine', 900, 420, 0.05, 0.2, d - 0.18 > 0 ? d - 0.18 : 0);
+    for (let k = 0; k < 3; k++) {
+      tone('sine', 210 + k * 26, 420 + k * 40, 0.09, 0.3, d + k * 0.17);
+      hiss(620, 340, 2.4, 0.07, 0.2, d + k * 0.17 + 0.05);
+    }
+  },
+  // 천 감는 소리
+  wrap: (d) => {
+    for (let k = 0; k < 5; k++) hiss(1900 + (k % 2) * 700, 3000, 0.9, 0.12, 0.17, d + k * 0.15);
+  },
+  roar: (d) => {
+    tone('sawtooth', 150, 78, 0.5, 0.3, d);
+    tone('sawtooth', 221, 104, 0.42, 0.16, d + 0.03);
+    hiss(520, 210, 0.8, 0.5, 0.45, d);
+  },
   tap: (d) => tone('sine', 620, 520, 0.05, 0.12, d),
   step: (d) => hiss(260, 150, 1.2, 0.07, 0.22, d),
   swing: (d) => hiss(900, 2600, 1.4, 0.13, 0.4, d),

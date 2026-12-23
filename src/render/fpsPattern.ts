@@ -555,7 +555,7 @@ export function drawPattern(ctx: CanvasRenderingContext2D, w: number, h: number,
     case 'points': {
       const d = p.seq[p.i];
       const m = spot(d);
-      const pulse = 1 + 0.12 * Math.sin(now / 60);
+      const pulse = 1 + 0.06 * Math.sin(now / 160);
       const q = ctx.createRadialGradient(m.x, m.y, 1, m.x, m.y, m.r * 1.6);
       q.addColorStop(0, 'rgba(255,80,60,0.85)');
       q.addColorStop(1, 'rgba(255,60,40,0)');
@@ -648,7 +648,7 @@ export function drawPattern(ctx: CanvasRenderingContext2D, w: number, h: number,
         f.addColorStop(1, 'rgba(90,120,255,0)');
         ctx.fillStyle = f;
         ctx.fillRect(q.x - q.r * 2, q.y - q.r * 2, q.r * 4, q.r * 4);
-        if (next) ring(ctx, q.x, q.y, q.r * (1.15 + 0.12 * Math.sin(now / 70)), '#ffd66e', line * 0.8, left);
+        if (next) ring(ctx, q.x, q.y, q.r * (1.17 + 0.06 * Math.sin(now / 180)), '#ffd66e', line * 0.8, left);
       });
       break;
     }
