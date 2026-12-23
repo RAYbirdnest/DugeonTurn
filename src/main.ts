@@ -4016,7 +4016,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           const cur = classSkillsOf(profile, state.hero.classId);
           const id = cur[hit.index];
           if (id !== undefined) toggleSkill(id);
-          else if (state.hero.classId === 'mage') toast('아래 목록에서 주문을 눌러 스크롤북에 등록하세요 · 전투에서 Q·E를 누르고 있으면 고를 수 있다', 'info');
+          else if (state.hero.classId === 'mage') toast('아래 목록에서 주문을 눌러 스크롤북에 등록하세요 · 던전에서 「주문 바꿈」(4번 키)으로 고를 수 있다', 'info');
           else toast(`아래 목록에서 스킬을 눌러 넣으세요 (2번째 칸은 Lv ${classSkillLevel(state.hero.classId, 1)}에 열리는 스킬부터)`, 'info');
           return;
         }

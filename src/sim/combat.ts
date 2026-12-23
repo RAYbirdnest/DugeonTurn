@@ -339,7 +339,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     cs1 !== undefined
       ? skill(cs1, true)
       : h.classId === 'mage'
-        ? { label: '스크롤북', ok: false, note: 'Q·E로 주문 고르기' }
+        ? { label: '스크롤북', ok: false, note: '「주문 바꿈」으로 고르기' }
         : { label: '빈 칸', ok: false, note: h.adv !== undefined ? emptyNote : `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
