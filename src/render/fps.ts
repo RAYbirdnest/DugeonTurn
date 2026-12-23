@@ -767,14 +767,15 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
 
 // ---- 둘레 레이더 · 경고 -----------------------------------------------------------
 
-export function radarRect(w: number, h: number): Rect {
+export function radarRect(w: number, h: number, low = false): Rect {
   const s = UI.touch ? Math.min(112, h * 0.3) : Math.min(168, h * 0.24);
-  return { x: w - s - 10, y: UI.touch ? 104 : 96, w: s, h: s };
+  return { x: w - s - 10, y: (UI.touch ? 104 : 96) + (low ? 82 : 0), w: s, h: s };
 }
 
 /** 보는 방향이 늘 위쪽인 작은 지도. 발밑과 등 뒤의 위험을 여기서 본다 */
 export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
-  const r = radarRect(w, h);
+  // 훈련장에서는 오른쪽 위 버튼 아래로 내린다
+  const r = radarRect(w, h, state.training === true);
   const R = 4;
   const u = r.w / (R * 2 + 1);
   const hero = state.hero;
