@@ -292,7 +292,7 @@ let floaters: Floater[] = [];
 const smoothVals = new Map<string, number>();
 
 /** 진동을 쓸지 (설정) */
-export const feedback = { vibrate: true };
+export const feedback: { vibrate: boolean; onHaptic: ((kind: 'tap' | 'ok' | 'err' | 'heavy') => void) | null } = { vibrate: true, onHaptic: null };
 
 const RIPPLE_MS = 420;
 const SHAKE_MS = 380;
@@ -375,6 +375,7 @@ export function hot(r: Rect): boolean {
 }
 
 export function haptic(kind: 'tap' | 'ok' | 'err' | 'heavy'): void {
+  feedback.onHaptic?.(kind);
   if (!feedback.vibrate || !UI.touch) return;
   const nav = navigator as Navigator & { vibrate?: (p: number | number[]) => boolean };
   if (typeof nav.vibrate !== 'function') return;

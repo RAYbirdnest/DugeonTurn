@@ -1,0 +1,146 @@
+// 효과음 (v3.1): 파일 없이 WebAudio로 만들어 낸다. 첫 입력 뒤에만 소리가 난다 (브라우저 규칙).
+export type Sfx = 'tap' | 'step' | 'swing' | 'shot' | 'magic' | 'hit' | 'crit' | 'block' | 'hurt' | 'warn' | 'dodge' | 'kill' | 'extra' | 'boom' | 'groggy' | 'item' | 'win' | 'dead' | 'err';
+
+export const VOLUMES: readonly { v: number; label: string }[] = [
+  { v: 0, label: '꺼짐' },
+  { v: 0.35, label: '작게' },
+  { v: 0.7, label: '보통' },
+  { v: 1, label: '크게' },
+];
+
+let ac: AudioContext | null = null;
+let master: GainNode | null = null;
+let noise: AudioBuffer | null = null;
+let volume = 0.7;
+const last = new Map<Sfx, number>();
+
+export function setSfxVolume(v: number): void {
+  volume = v;
+  if (master !== null) master.gain.value = v * 0.5;
+}
+
+/** 누르거나 키를 칠 때마다 부른다 (소리 장치 깨우기) */
+export function wakeSfx(): void {
+  if (volume <= 0) return;
+  try {
+    if (ac === null) {
+      ac = new AudioContext();
+      master = ac.createGain();
+      master.gain.value = volume * 0.5;
+      master.connect(ac.destination);
+      noise = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.5), ac.sampleRate);
+      const d = noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === 'suspended') void ac.resume().catch(() => undefined);
+  } catch {
+    ac = null;
+  }
+}
+
+/** 음 하나: f0에서 f1로 미끄러진다 */
+function tone(type: OscillatorType, f0: number, f1: number, dur: number, gain: number, delay = 0): void {
+  if (ac === null || master === null) return;
+  const t = ac.currentTime + delay;
+  const o = ac.createOscillator();
+  const g = ac.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(master);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+
+/** 바람 · 타격 소리: 걸러 낸 잡음 */
+function hiss(freq: number, end: number, q: number, dur: number, gain: number, delay = 0): void {
+  if (ac === null || master === null || noise === null) return;
+  const t = ac.currentTime + delay;
+  const s = ac.createBufferSource();
+  const f = ac.createBiquadFilter();
+  const g = ac.createGain();
+  s.buffer = noise;
+  f.type = 'bandpass';
+  f.Q.value = q;
+  f.frequency.setValueAtTime(freq, t);
+  f.frequency.exponentialRampToValueAtTime(end, t + dur);
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f).connect(g).connect(master);
+  s.start(t);
+  s.stop(t + dur + 0.02);
+}
+
+const PLAY: Record<Sfx, (d: number) => void> = {
+  tap: (d) => tone('sine', 620, 520, 0.05, 0.12, d),
+  step: (d) => hiss(260, 150, 1.2, 0.07, 0.22, d),
+  swing: (d) => hiss(900, 2600, 1.4, 0.13, 0.4, d),
+  shot: (d) => {
+    tone('triangle', 520, 180, 0.09, 0.28, d);
+    hiss(2400, 900, 2, 0.12, 0.28, d);
+  },
+  magic: (d) => {
+    tone('sine', 420, 980, 0.2, 0.22, d);
+    tone('triangle', 640, 1480, 0.18, 0.1, d + 0.03);
+  },
+  hit: (d) => {
+    tone('square', 190, 70, 0.1, 0.22, d);
+    hiss(700, 250, 0.9, 0.09, 0.5, d);
+  },
+  crit: (d) => {
+    tone('square', 260, 60, 0.17, 0.3, d);
+    hiss(1500, 300, 0.8, 0.16, 0.7, d);
+    tone('triangle', 1250, 820, 0.14, 0.16, d + 0.02);
+  },
+  block: (d) => {
+    tone('triangle', 1500, 1100, 0.14, 0.25, d);
+    tone('square', 760, 700, 0.06, 0.1, d);
+  },
+  hurt: (d) => {
+    tone('sawtooth', 170, 60, 0.2, 0.3, d);
+    hiss(420, 160, 0.8, 0.14, 0.5, d);
+  },
+  warn: (d) => {
+    tone('triangle', 330, 330, 0.09, 0.2, d);
+    tone('triangle', 330, 330, 0.09, 0.2, d + 0.13);
+  },
+  dodge: (d) => {
+    hiss(1200, 4200, 1.6, 0.16, 0.35, d);
+    tone('sine', 740, 1180, 0.13, 0.2, d + 0.05);
+  },
+  kill: (d) => {
+    tone('triangle', 300, 90, 0.26, 0.3, d);
+    hiss(900, 120, 0.7, 0.24, 0.4, d);
+  },
+  extra: (d) => {
+    tone('sine', 660, 660, 0.08, 0.22, d);
+    tone('sine', 990, 990, 0.14, 0.22, d + 0.08);
+  },
+  boom: (d) => {
+    tone('sine', 130, 34, 0.42, 0.7, d);
+    hiss(500, 70, 0.5, 0.4, 0.9, d);
+  },
+  groggy: (d) => {
+    tone('square', 140, 52, 0.26, 0.3, d);
+    tone('triangle', 880, 440, 0.3, 0.18, d + 0.05);
+  },
+  item: (d) => {
+    tone('sine', 780, 780, 0.07, 0.18, d);
+    tone('sine', 1170, 1170, 0.13, 0.18, d + 0.07);
+  },
+  win: (d) => [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.24, 0.24, d + i * 0.12)),
+  dead: (d) => [330, 262, 208, 156].forEach((f, i) => tone('triangle', f, f * 0.97, 0.34, 0.26, d + i * 0.17)),
+  err: (d) => tone('square', 180, 150, 0.1, 0.12, d),
+};
+
+/** 소리 내기. 같은 소리는 60ms 안에 겹치지 않는다 */
+export function sfx(name: Sfx, delayMs = 0): void {
+  if (volume <= 0 || ac === null || ac.state !== 'running') return;
+  const at = performance.now() + delayMs;
+  if (Math.abs(at - (last.get(name) ?? -999)) < 60) return;
+  last.set(name, at);
+  PLAY[name](delayMs / 1000);
+}

@@ -25,7 +25,7 @@ import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './inf
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 import { drawSpellStrip } from './scrollbook';
-import { drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
+import { drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
 const BASE_TS = 32; // 기본 타일 크기(px)
 
@@ -1530,6 +1530,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (state.turn !== undefined && info.spectating !== true) {
     drawTurnButtons(ctx, L.turn, state);
     drawTurnLog(ctx, w, h, state, info.realMs);
+    drawMonsterInfo(ctx, w, h, state);
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
   if (hero.classId === 'mage') {
@@ -1559,7 +1560,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, fit(ctx, '이동 WASD·방향키 · 공격 Space · 스킬 Q E X · 막기 Z · 상호작용 F · 내가 움직일 때만 시간이 흐른다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+    text(ctx, fit(ctx, '이동 WASD·방향키 · 공격 Space · 스킬 Q E X · 막기 Z · 상호작용 F · 칸을 누르면 걸어가고 몬스터를 누르면 정보', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 

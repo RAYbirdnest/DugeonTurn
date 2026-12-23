@@ -1248,6 +1248,7 @@ export interface OptionsInfo {
   charName?: string;
   latencyMs: number;
   vibrate: boolean;
+  soundLabel: string;
   /** 글자 크기 배율 */
   fontScale: number;
   /** 탐험 던전 확대 배율 */
@@ -1260,7 +1261,7 @@ export interface OptionsInfo {
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'sound' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -1294,7 +1295,8 @@ function optionsLayout(w: number, h: number): OL {
     s,
     cols,
     rows: {
-      vibrate: { x: c0.x + 14, y: y0Left(0), w: c0.w - 28, h: bh0 },
+      sound: { x: c0.x + 14, y: y0Left(0), w: (c0.w - 36) / 2, h: bh0 },
+      vibrate: { x: c0.x + 22 + (c0.w - 36) / 2, y: y0Left(0), w: (c0.w - 36) / 2, h: bh0 },
       latMinus: { x: c0.x + 14, y: latY, w: small, h: bh0 },
       latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh0 },
       fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh0 },
@@ -1320,8 +1322,9 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   const valMax = Math.max(12, Math.floor(R.latMinus.h * 0.44));
   const subMax = Math.max(9, Math.floor(R.latMinus.h * 0.28));
   panel(ctx, O.cols[0], { title: '조작', s });
-  button(ctx, R.vibrate, info.touch ? (info.vibrate ? '진동 켜짐' : '진동 꺼짐') : '진동 (휴대폰 전용)', { s, active: info.vibrate && info.touch, disabled: !info.touch });
-  note(R.vibrate, info.touch ? '누를 때·성공·실패에 짧게 (안드로이드)' : 'PC에서는 진동이 없다');
+  button(ctx, R.vibrate, info.touch ? (info.vibrate ? '진동 켜짐' : '진동 꺼짐') : '진동 없음 (PC)', { s, active: info.vibrate && info.touch, disabled: !info.touch });
+  button(ctx, R.sound, `소리 ${info.soundLabel}`, { s, active: info.soundLabel !== '꺼짐' });
+  note({ ...R.sound, w: O.cols[0].w - 28 }, '누를 때마다 꺼짐 · 작게 · 보통 · 크게');
   button(ctx, R.latMinus, '−', { s });
   button(ctx, R.latPlus, '+', { s });
   const midW = Math.max(40, R.latPlus.x - (R.latMinus.x + R.latMinus.w) - 6);
