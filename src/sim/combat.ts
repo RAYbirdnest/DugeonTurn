@@ -339,7 +339,7 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
     cs1 !== undefined
       ? skill(cs1, true)
       : h.classId === 'mage'
-        ? { label: '스크롤북', ok: false, note: 'Q·E로 주문 고르기' }
+        ? { label: '스크롤북', ok: false, note: '「주문 바꿈」으로 고르기' }
         : { label: '빈 칸', ok: false, note: h.adv !== undefined ? emptyNote : `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
@@ -2305,6 +2305,7 @@ function damageMonster(
     // 턴제: 몇 번 만에 끝나도록 주는 피해를 키운다 (보스는 덜)
     poise = pct(poise, TURN_POISE_PCT);
     finalDmg = pct(finalDmg, def.boss === true ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT);
+    if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
     const shielded = poise > 0 && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
     state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
@@ -3164,7 +3165,7 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
 }
 
 /** 예고된 공격을 벗어났다: 회피 성공 (닿는 거리면 반격) */
-export function turnDodge(state: GameState, m: Monster, w: TurnWind): void {
+export function turnDodge(state: GameState, m: Monster, w: TurnWind, blocked = false): void {
   const h = state.hero;
   const near = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
   const cw = currentWeapon(h);
@@ -3172,7 +3173,7 @@ export function turnDodge(state: GameState, m: Monster, w: TurnWind): void {
   turnFight(state, m, [], near <= 1 ? 1 : near <= 3 ? 2 : 3, (enc) => {
     const raw = weakened(pct(w.damage, bossDamageDealtPct(m)), m.debuffs);
     const c = plainCheck(m, w, w.name, raw);
-    log(state, 'checkResolved', `${w.name} 회피 성공!`, { grade: 'perfect', fx: { target: 'hero', kind: 'evade', amount: 0, label: w.name } });
+    log(state, 'checkResolved', `${w.name} ${blocked ? '완벽한 막기!' : '회피 성공!'}`, { grade: 'perfect', fx: { target: 'hero', kind: 'evade', amount: 0, label: w.name } });
     skillFxDefense(state, enc, c, m, 'perfect', raw, 0);
     if (!inCombat(state)) return;
     perkOnDefense(state, 'perfect');
@@ -3187,7 +3188,7 @@ export function turnDodge(state: GameState, m: Monster, w: TurnWind): void {
       log(state, 'perk', '비전 역류! 모든 스킬 쿨타임 감소');
     }
     if (near > (far ? 5 : 1) || !hasLineOfSight(state, h.x, h.y, m.x, m.y)) return;
-    heroStrike(state, enc, m, cw.damage, pct(far ? 35 : 55, 100 + h.gear.counterPct), 15, '반격', { poiseMult: (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100, dmgType: cw.dmgType ?? 'phys', fromCounter: true });
+    heroStrike(state, enc, m, cw.damage, pct(blocked ? (far ? 50 : 80) : far ? 35 : 55, 100 + h.gear.counterPct), blocked ? 40 : 15, '반격', { poiseMult: (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100, dmgType: cw.dmgType ?? 'phys', fromCounter: true });
     const chain = h.mods?.chainCounterPct ?? 0;
     if (chain > 0) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, chain));
   });
@@ -3210,8 +3211,9 @@ export function smokeEscape(state: GameState, why: string): void {
 export function turnFinisher(state: GameState, m: Monster): void {
   const h = state.hero;
   const fin = h.mods?.finisherHealPct ?? 0;
-  if (fin <= 0 || (m.groggyHitsLeft ?? 0) <= 0 || h.hp <= 0) return;
+  if ((m.groggyHitsLeft ?? 0) <= 0) return;
   m.groggyHitsLeft = 0;
+  if (fin <= 0 || h.hp <= 0) return;
   const amt = zealHeal(h, Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, fin))));
   h.hp += amt;
   h.shield = Math.min(h.maxHp, (h.shield ?? 0) + Math.max(1, pct(h.maxHp, fin)));

@@ -432,3 +432,13 @@ export function drawMonsterHeadToken(
   ctx.restore();
   return true;
 }
+
+/** 원본 그림 (아직 안 왔으면 불러오기를 시작하고 null) */
+export function monsterImage(kind: MonsterKind): HTMLImageElement | null {
+  const e = entries.get(kind);
+  if (e === undefined) {
+    loadOne(kind);
+    return null;
+  }
+  return e.status === 'ready' ? e.img : null;
+}

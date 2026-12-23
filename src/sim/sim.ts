@@ -371,6 +371,27 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
 }
 
 /** 로비 훈련장 전용 허수아비 정의: 피해 0 · 4종 방어 패턴 연습 · 무한 체력 · 그로기 연습 */
+/** 1인칭: 벽을 보고 시작하지 않게, 가장 멀리 트인 쪽 */
+function openView(state: GameState): Dir {
+  let best: Dir = 'down';
+  let far = -1;
+  for (const d of ['up', 'right', 'down', 'left'] as const) {
+    const [dx, dy] = DIRS[d];
+    let n = 0;
+    while (n < 12) {
+      const x = state.hero.x + dx * (n + 1);
+      const y = state.hero.y + dy * (n + 1);
+      if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) break;
+      n++;
+    }
+    if (n > far) {
+      far = n;
+      best = d;
+    }
+  }
+  return best;
+}
+
 export function newTurn(): TurnState {
   return { n: 0, facing: 'down', winds: [], hits: [], swung: [], struck: [], acted: false, zones: [], bombs: [], bonus: 0, guard: '', focus: false, worst: 0, fighting: false, calm: 0 };
 }
@@ -429,6 +450,7 @@ export function createTraining(opts: {
   state.encounter = null;
   state.sites = [];
   state.turn = newTurn();
+  state.turn.facing = 'up';
   const h = state.hero;
   const room = state.rooms.filter((r) => !r.locked).sort((a, b) => b.w * b.h - a.w * a.h || a.id - b.id)[0];
   for (let y = 0; y < state.height; y++) {
@@ -519,6 +541,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.phase = 'explore';
   // v3.0: 혼자 하는 던전은 턴제
   state.turn = state.party === null ? newTurn() : undefined;
+  if (state.turn !== undefined) state.turn.facing = openView(state);
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
@@ -909,10 +932,15 @@ function stepTurn(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   let spent = false;
   switch (cmd.kind) {
-    case 'move': {
+    case 'face':
       t.facing = cmd.dir;
+      break;
+    case 'move': {
+      if (cmd.keep !== true) t.facing = cmd.dir;
       const [dx, dy] = DIRS[cmd.dir];
       if (monsterAt(state, h.x + dx, h.y + dy) !== undefined) {
+        // 옆걸음 · 뒷걸음으로는 공격하지 않는다
+        if (cmd.keep === true && cmd.dir !== t.facing) break;
         // 몬스터 쪽으로 걸으면 공격
         spent = heroTurnAct(state, 'basic');
         break;
@@ -935,11 +963,11 @@ function stepTurn(state: GameState, cmd: Cmd): void {
       break;
     }
     case 'tact':
-      spent = heroTurnAct(state, cmd.action, cmd.target);
+      spent = heroTurnAct(state, cmd.action, cmd.target, cmd.finish);
       break;
     case 'wait':
       // 막기 자세: 이번 턴에 받는 피해가 줄고, 다음 공격은 완벽 공격
-      t.guard = 'guard';
+      t.guard = cmd.grade === 'perfect' ? 'perfect' : 'guard';
       spent = true;
       break;
     case 'swap':
