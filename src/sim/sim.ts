@@ -372,7 +372,7 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
 
 /** 로비 훈련장 전용 허수아비 정의: 피해 0 · 4종 방어 패턴 연습 · 무한 체력 · 그로기 연습 */
 export function newTurn(): TurnState {
-  return { n: 0, facing: 'down', winds: [], hits: [], swung: [], struck: [], acted: false, zones: [], bonus: 0, guard: '', focus: false, worst: 0, fighting: false, calm: 0 };
+  return { n: 0, facing: 'down', winds: [], hits: [], swung: [], struck: [], acted: false, zones: [], bombs: [], bonus: 0, guard: '', focus: false, worst: 0, fighting: false, calm: 0 };
 }
 
 export function trainingDummyDef(): MonsterDef {
@@ -519,7 +519,6 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.phase = 'explore';
   // v3.0: 혼자 하는 던전은 턴제
   state.turn = state.party === null ? newTurn() : undefined;
-  /* facing: 'down', winds: [], hits: [], swung: [], struck: [], acted: false, zones: [], bonus: 0, guard: '', focus: false, worst: 0, */
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
@@ -920,6 +919,15 @@ function stepTurn(state: GameState, cmd: Cmd): void {
       }
       const x = h.x;
       const y = h.y;
+      const here = y * state.width + x;
+      const web = t.zones.find((z) => z.web === true && z.tiles.includes(here));
+      if (web !== undefined) {
+        // 거미줄: 한 턴 발버둥쳐 이 칸의 거미줄을 끊는다
+        web.tiles = web.tiles.filter((i) => i !== here);
+        state.events.push({ type: 'warn', text: '거미줄을 끊었다! 다음 턴부터 움직일 수 있다' });
+        spent = true;
+        break;
+      }
       h.moveGauge = GAUGE_MAX;
       moveStep(state, cmd.dir);
       spent = h.x !== x || h.y !== y;
@@ -927,7 +935,7 @@ function stepTurn(state: GameState, cmd: Cmd): void {
       break;
     }
     case 'tact':
-      spent = heroTurnAct(state, cmd.action);
+      spent = heroTurnAct(state, cmd.action, cmd.target);
       break;
     case 'wait':
       // 막기 자세: 이번 턴에 받는 피해가 줄고, 다음 공격은 완벽 공격

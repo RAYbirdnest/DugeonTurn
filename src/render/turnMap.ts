@@ -1,12 +1,15 @@
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
-import { TURN_TICKS } from '../sim/constants';
+import { isBlockingTile, TURN_TICKS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
 import { defOf } from '../sim/monsters';
+import { ROLE_INFO, roleOf } from '../sim/roles';
 import { DIR_VEC } from '../sim/turn';
+import { isVisible } from '../sim/vision';
 import type { GameState, Monster, TurnAction } from '../sim/types';
 import { spawnFx, type FxName } from './fxSprites';
 import { type Rect, type TurnButtons, UI } from './layout';
+import { sfx } from './sfx';
 import { drawSkillIcon } from './skillIcons';
 import { button, fit, roundRect, T, txt } from './theme';
 
@@ -46,6 +49,8 @@ const HERO = -1;
 function own(state: GameState): void {
   if (owner === state) return;
   owner = state;
+  selected = -1;
+  travelPath = [];
   slides = new Map();
   lunges = new Map();
   floats = [];
@@ -114,6 +119,25 @@ function screenOf(x: number, y: number): { x: number; y: number } {
 const SWING_FX: Record<string, FxName> = { warrior: 'fx_sword_qi', barbarian: 'fx_skull_crush', rogue: 'fx_trail_dagger', ranger: 'fx_arrow_pierce', mage: 'fx_trail_magic' };
 const LOG_COLOR: Partial<Record<string, string>> = { heroHit: '#f2e6c8', monsterHit: '#ff9a86', warn: '#ffd24a', kill: '#8fd06a', perk: '#c9a8ff', item: '#8fe0b0', groggy: '#ffd24a', checkResolved: '#8fe8ff' };
 
+/** 이번 턴에 있었던 일을 소리로 */
+function turnSounds(state: GameState, hurt: boolean): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const cls = state.hero.classId;
+  const dealt = t.hits.filter((x) => !x.hero);
+  if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
+  if (dealt.length > 0) sfx(dealt.some((x) => x.crit) ? 'crit' : dealt.every((x) => x.blocked) ? 'block' : 'hit', 60);
+  const has = (type: string, word = ''): boolean => state.events.some((e) => e.type === type && e.text.includes(word));
+  if (has('kill')) sfx('kill', 130);
+  if (has('checkResolved', '회피')) sfx('dodge', 60);
+  if (hurt) sfx(t.guard !== '' ? 'block' : 'hurt', 150);
+  if (has('warn', '터졌다')) sfx('boom', 80);
+  if (has('groggy')) sfx('groggy', 140);
+  if (has('perk', '한 번 더')) sfx('extra', 160);
+  if (has('item')) sfx('item', 200);
+  if (has('warn', '준비한다') || has('warn', '부풀어') || has('warn', '페이즈!')) sfx('warn', 240);
+}
+
 /** 한 턴이 끝난 뒤: 숫자 · 몸짓 · 기록을 띄운다. 내가 피해를 입었으면 true */
 export function noteTurn(state: GameState, now: number): boolean {
   const t = state.turn;
@@ -151,6 +175,7 @@ export function noteTurn(state: GameState, now: number): boolean {
     logs.unshift({ text: ev.text, color: color ?? T.textSub, at: now });
   }
   if (logs.length > 8) logs.length = 8;
+  turnSounds(state, hurt);
   return hurt;
 }
 
@@ -171,6 +196,28 @@ export function drawTurnTiles(ctx: CanvasRenderingContext2D, state: GameState, n
   for (const z of t.zones) {
     for (const i of z.tiles) {
       const p = tileRect(state, i);
+      if (z.web === true) {
+        const c = ts / 2;
+        ctx.strokeStyle = 'rgba(225,232,240,0.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let k = 0; k < 8; k++) {
+          const a = (Math.PI * k) / 4;
+          ctx.moveTo(p.x + c, p.y + c);
+          ctx.lineTo(p.x + c + Math.cos(a) * ts * 0.46, p.y + c + Math.sin(a) * ts * 0.46);
+        }
+        for (const q of [0.18, 0.33]) {
+          for (let k = 0; k <= 8; k++) {
+            const a = (Math.PI * k) / 4;
+            const vx = p.x + c + Math.cos(a) * ts * q;
+            const vy = p.y + c + Math.sin(a) * ts * q;
+            if (k === 0) ctx.moveTo(vx, vy);
+            else ctx.lineTo(vx, vy);
+          }
+        }
+        ctx.stroke();
+        continue;
+      }
       ctx.fillStyle = z.lava ? `rgba(255,120,30,${0.28 + 0.1 * Math.sin(now / 200 + i)})` : 'rgba(150,110,70,0.42)';
       ctx.fillRect(p.x + 1, p.y + 1, ts - 2, ts - 2);
       txt(ctx, `${z.left}`, p.x + ts / 2, p.y + ts / 2 + 1, 10, 'rgba(255,230,190,0.75)', { align: 'center', baseline: 'middle' });
@@ -201,6 +248,36 @@ export function drawTurnTiles(ctx: CanvasRenderingContext2D, state: GameState, n
       ctx.strokeRect(p.x + 2.5, p.y + 2.5, ts - 5, ts - 5);
     }
   }
+  for (const b of t.bombs) {
+    for (const i of b.tiles) {
+      const p = tileRect(state, i);
+      ctx.fillStyle = `rgba(255,140,30,${b.left <= 0 ? pulse + 0.1 : 0.16})`;
+      ctx.fillRect(p.x + 1, p.y + 1, ts - 2, ts - 2);
+      ctx.strokeStyle = 'rgba(255,200,90,0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(p.x + 2.5, p.y + 2.5, ts - 5, ts - 5);
+    }
+    const mid = tileRect(state, b.tiles[Math.floor(b.tiles.length / 2)] ?? hereI);
+    txt(ctx, '폭발', mid.x + ts / 2, mid.y + ts / 2, 12, '#ffe0a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+  }
+  // 자동으로 걸어갈 길
+  ctx.fillStyle = 'rgba(255,226,150,0.55)';
+  for (const i of travelPath) {
+    const p = tileRect(state, i);
+    ctx.beginPath();
+    ctx.arc(p.x + ts / 2, p.y + ts / 2, ts * 0.08, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const sel = selectedMonster(state);
+  if (sel !== null) {
+    // 고른 몬스터의 공격 범위 (연한 테두리)
+    ctx.strokeStyle = 'rgba(255,120,90,0.4)';
+    ctx.lineWidth = 1;
+    for (const i of threatTiles(state, sel)) {
+      const p = tileRect(state, i);
+      ctx.strokeRect(p.x + 3.5, p.y + 3.5, ts - 7, ts - 7);
+    }
+  }
   flashes = flashes.filter((f) => now - f.at < 240);
   for (const f of flashes) {
     const k = (now - f.at) / 240;
@@ -225,8 +302,127 @@ export function drawTurnTiles(ctx: CanvasRenderingContext2D, state: GameState, n
   ctx.restore();
 }
 
+// ---- 고른 몬스터 · 자동 걷기 (v3.1) ----------------------------------------------
+
+let selected = -1;
+let travelPath: readonly number[] = [];
+
+export function setTravelPath(path: readonly number[]): void {
+  travelPath = path;
+}
+
+export function selectMonster(id: number): void {
+  selected = id;
+}
+
+/** 고른 몬스터 (죽었거나 안 보이면 풀린다) */
+export function selectedMonster(state: GameState): Monster | null {
+  const m = selected >= 0 ? state.monsters[selected] : undefined;
+  if (state.turn === undefined || m === undefined || !m.alive || !isVisible(state, m.x, m.y)) return null;
+  return m;
+}
+
+/** 화면 좌표 → 칸 (지도 밖이면 null) */
+export function tileAtScreen(state: GameState, x: number, y: number): { x: number; y: number } | null {
+  const tx = Math.floor((x + cam.x) / cam.ts);
+  const ty = Math.floor((y + cam.y) / cam.ts);
+  return tx < 0 || ty < 0 || tx >= state.width || ty >= state.height ? null : { x: tx, y: ty };
+}
+
+/** 기본 공격이 닿는 칸 */
+function threatTiles(state: GameState, m: Monster): number[] {
+  const reach = [1, 1, 3, 5][Math.min(3, defOf(state, m).maxRange)];
+  const out: number[] = [];
+  for (const [dx, dy] of Object.values(DIR_VEC)) {
+    for (let i = 1; i <= reach; i++) {
+      const x = m.x + dx * i;
+      const y = m.y + dy * i;
+      if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) break;
+      out.push(y * state.width + x);
+    }
+  }
+  return out;
+}
+
+function infoRect(w: number, h: number): Rect {
+  return UI.touch ? { x: 8, y: 116, w: Math.min(250, w * 0.34), h: 68 } : { x: 16, y: h - 352, w: 300, h: 128 };
+}
+
+/** 고른 몬스터 정보. 누르면 닫힌다 */
+export function drawMonsterInfo(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
+  const m = selectedMonster(state);
+  if (m === null) return;
+  const def = defOf(state, m);
+  const r = infoRect(w, h);
+  const role = roleOf(m.kind);
+  const info = role !== undefined ? ROLE_INFO[role] : undefined;
+  ctx.fillStyle = 'rgba(8,6,4,0.86)';
+  roundRect(ctx, r.x, r.y, r.w, r.h, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,150,110,0.6)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  const tier = m.tier === 'nightmare' ? '나이트메어 ' : m.tier === 'elite' ? '엘리트 ' : '';
+  const px = r.x + 10;
+  const iw = r.w - 20;
+  const small = UI.touch ? 11 : 12.5;
+  txt(ctx, fit(ctx, `${tier}${def.name}`, iw * 0.66, small + 1.5, true), px, r.y + 14, small + 1.5, T.goldHi, { bold: true, baseline: 'middle' });
+  txt(ctx, `${Math.max(0, m.hp)}/${m.maxHp}`, r.x + r.w - 10, r.y + 14, small, '#ff9a86', { align: 'right', bold: true, baseline: 'middle' });
+  const lines: [string, string][] = [];
+  if (info !== undefined) {
+    lines.push([`${info.name}: ${info.desc}`, '#f2e6c8']);
+    lines.push([info.tip, '#8fe8ff']);
+  } else lines.push([def.traits.join(' · '), '#f2e6c8']);
+  if (!UI.touch) lines.push([`기본 공격 ${def.maxRange <= 1 ? '바로 옆' : def.maxRange === 2 ? '3칸까지' : '5칸까지'} · 큰 기술: ${def.skills.map((x) => x.name).join(', ')}`, T.textSub]);
+  const lh = UI.touch ? 15 : (r.h - 28) / 3;
+  lines.forEach(([s, c], i) => {
+    // 긴 줄은 두 줄까지 나눈다
+    const parts = wrapTwo(ctx, s, iw, small);
+    const y = r.y + (UI.touch ? 24 : 28) + i * lh;
+    parts.forEach((q, k) => txt(ctx, q, px, y + (parts.length > 1 || UI.touch ? 7 + k * (UI.touch ? 13 : 15) : lh / 2), small, c, { baseline: 'middle' }));
+  });
+}
+
+function wrapTwo(ctx: CanvasRenderingContext2D, s: string, w: number, size: number): string[] {
+  if (fit(ctx, s, w, size, false) === s) return [s];
+  const words = s.split(' ');
+  let a = '';
+  while (words.length > 0 && fit(ctx, `${a} ${words[0]}`.trim(), w, size, false) === `${a} ${words[0]}`.trim()) a = `${a} ${words.shift() ?? ''}`.trim();
+  return a === '' ? [fit(ctx, s, w, size, false)] : [a, fit(ctx, words.join(' '), w, size, false)];
+}
+
+export function hitMonsterInfo(w: number, h: number, state: GameState, x: number, y: number): boolean {
+  const r = infoRect(w, h);
+  return selectedMonster(state) !== null && x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
 /** 몬스터 머리 위 체력 막대와 공격 예고 */
 export function drawTurnMonsterInfo(ctx: CanvasRenderingContext2D, state: GameState, m: Monster, cx: number, cy: number, r: number, now: number): void {
+  if (m.id === selected) {
+    ctx.save();
+    ctx.strokeStyle = '#ffe296';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.lineDashOffset = -now / 60;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (m.active && m.face !== undefined && roleOf(m.kind) === 'shield') {
+    // 방패가 향한 쪽 (준비 중이거나 기절하면 흐리다)
+    const [fx, fy] = DIR_VEC[m.face];
+    const down = m.castingCheckId !== -1 || m.groggy > 0 || m.stun > 0;
+    const a = Math.atan2(fy, fx);
+    ctx.save();
+    ctx.globalAlpha = down ? 0.25 : 1;
+    ctx.strokeStyle = '#9fd0ff';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 3, a - 0.7, a + 0.7);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (!m.active && m.hp >= m.maxHp) return;
   const bw = Math.max(28, r * 1.9);
   const y = cy + r + 3;

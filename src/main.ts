@@ -95,7 +95,10 @@ import { affinityLevel, brokerValuableBonusPct, currentQuest, fetchHave, levelPe
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
-import { drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
+import { setSfxVolume, sfx, VOLUMES, wakeSfx } from './render/sfx';
+import { TILE_WALL } from './sim/constants';
+import { isVisible } from './sim/vision';
+import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, tileAtScreen, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
@@ -166,6 +169,8 @@ const LATENCY_MAX = 250;
 interface Settings {
   latencyMs: number;
   vibrate: boolean;
+  /** 효과음 크기 0~1 */
+  sound: number;
   /** 창고 정렬 (sortToString 형식) */
   stashSort: string;
   /** 귓속말을 마지막으로 읽은 시각 */
@@ -195,7 +200,7 @@ interface Settings {
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, onboardingDone: false };
+  const out: Settings = { latencyMs: 0, vibrate: true, sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, onboardingDone: false };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -203,6 +208,7 @@ function loadSettings(): Settings {
       const lat = Number(v.latencyMs);
       if (Number.isFinite(lat)) out.latencyMs = Math.max(LATENCY_MIN, Math.min(LATENCY_MAX, lat));
       if (typeof v.vibrate === 'boolean') out.vibrate = v.vibrate;
+      if (typeof v.sound === 'number' && v.sound >= 0 && v.sound <= 1) out.sound = v.sound;
       out.stashSort = sortToString(sortFromString(v.stashSort));
       if (typeof v.dmSeen === 'number' && Number.isFinite(v.dmSeen)) out.dmSeen = v.dmSeen;
       if (Array.isArray(v.seenChecks)) out.seenChecks = v.seenChecks.filter((x): x is string => typeof x === 'string').slice(0, 10);
@@ -229,6 +235,13 @@ const settings = loadSettings();
 UI.fontScale = settings.fontScale;
 UI.mapZoom = settings.mapZoom;
 feedback.vibrate = settings.vibrate;
+setSfxVolume(settings.sound);
+// 던전에서는 행동마다 따로 소리가 나므로 누르는 소리는 로비·창에서만 낸다
+feedback.onHaptic = (k) => {
+  if (state?.turn === undefined || state.phase !== 'explore') sfx(k === 'ok' ? 'item' : k === 'err' ? 'err' : 'tap');
+};
+window.addEventListener('pointerdown', wakeSfx, true);
+window.addEventListener('keydown', wakeSfx, true);
 let blocked = new Set(settings.blocked);
 
 function saveSettings(): void {
@@ -3061,13 +3074,17 @@ const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', KeyQ: '
 
 function turnAct(act: TurnAction | 'wait'): void {
   if (state.phase !== 'explore' || state.turn === undefined || pending.length > 1) return;
+  stopTravel();
   haptic('tap');
   const h = state.hero;
   if (act === 'wait') pending.push({ kind: 'wait' });
   else if (act === 'classSkill2' && h.classId === 'mage') {
     const n = h.classSkills?.length ?? 0;
     if (n > 1) pending.push({ kind: 'selectSpell', index: ((h.spellSel ?? 0) + 1) % n });
-  } else pending.push({ kind: 'tact', action: act });
+  } else {
+    const sel = selectedMonster(state);
+    pending.push({ kind: 'tact', action: act, ...(sel !== null ? { target: sel.id } : {}) });
+  }
 }
 
 /** 눌러서 걷기: 처음 누를 때 바로 한 칸, 계속 누르면 이어서 걷는다. 적이 보이면 한 번에 한 칸만 */
@@ -3077,9 +3094,118 @@ let stepAt = 0;
 let stepDir: Dir | null = null;
 function pressStep(dir: Dir): void {
   if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1) return;
+  stopTravel();
   pending.push({ kind: 'move', dir });
   stepDir = dir;
   stepAt = performance.now() + HOLD_FIRST_MS;
+}
+
+// ---- 칸을 눌러 걷기 · 몬스터 고르기 (v3.1) ---------------------------------------
+
+let endSounded = false;
+let travel: { x: number; y: number; at: number; stuck: number; px: number; py: number } | null = null;
+
+function stopTravel(): void {
+  travel = null;
+  setTravelPath([]);
+}
+
+/** 본 적 있는 칸만 밟아 목적지까지 가는 길 (문은 지나가고, 몬스터와 위험한 바닥은 피한다) */
+function findPath(tx: number, ty: number): number[] | null {
+  const W = state.width;
+  const h = state.hero;
+  const start = h.y * W + h.x;
+  const goal = ty * W + tx;
+  const avoid = new Set<number>();
+  for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) avoid.add(m.y * W + m.x);
+  for (const z of state.turn?.zones ?? []) for (const i of z.tiles) avoid.add(i);
+  for (const q of state.turn?.winds ?? []) for (const i of q.tiles) avoid.add(i);
+  avoid.delete(goal);
+  const from = new Map<number, number>([[start, -1]]);
+  const queue = [start];
+  for (let k = 0; k < queue.length; k++) {
+    const cur = queue[k];
+    if (cur === goal) break;
+    const cx = cur % W;
+    const cy = Math.floor(cur / W);
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const x = cx + dx;
+      const y = cy + dy;
+      if (x < 0 || y < 0 || x >= W || y >= state.height) continue;
+      const i = y * W + x;
+      if (from.has(i) || state.tiles[i] === TILE_WALL || state.explored[i] !== 1 || state.collapsed[i] === 1 || avoid.has(i)) continue;
+      from.set(i, cur);
+      queue.push(i);
+    }
+  }
+  if (!from.has(goal)) return null;
+  const path: number[] = [];
+  for (let i = goal; i !== start; i = from.get(i) ?? start) path.unshift(i);
+  return path;
+}
+
+const dirTo = (x: number, y: number): Dir => {
+  const dx = x - state.hero.x;
+  const dy = y - state.hero.y;
+  return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+};
+
+/** 지도 칸을 눌렀다: 몬스터면 고르고(이미 고른 몬스터면 공격), 빈칸이면 걸어간다 */
+function tapTile(sx: number, sy: number): void {
+  const at = tileAtScreen(state, sx, sy);
+  if (at === null || state.turn === undefined) return;
+  const h = state.hero;
+  const m = state.monsters.find((o) => o.alive && o.x === at.x && o.y === at.y && isVisible(state, o.x, o.y));
+  if (m !== undefined) {
+    const again = selectedMonster(state)?.id === m.id;
+    selectMonster(m.id);
+    stopTravel();
+    const next = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 1;
+    if (next || again) turnAct('basic');
+    else haptic('tap');
+    return;
+  }
+  selectMonster(-1);
+  if (at.x === h.x && at.y === h.y) {
+    if (interactTarget(state) !== null) pending.push({ kind: 'interact' });
+    return;
+  }
+  const path = findPath(at.x, at.y);
+  if (path === null || path.length === 0) {
+    // 아직 못 본 곳: 그쪽으로 한 칸
+    pressStep(dirTo(at.x, at.y));
+    return;
+  }
+  if (inDanger(state)) {
+    // 적이 보이면 누를 때마다 한 칸씩만
+    pressStep(dirTo(path[0] % state.width, Math.floor(path[0] / state.width)));
+    return;
+  }
+  travel = { x: at.x, y: at.y, at: 0, stuck: 0, px: h.x, py: h.y };
+  setTravelPath(path);
+}
+
+/** 자동 걷기의 다음 한 칸 (적이 보이거나 길이 막히면 멈춘다) */
+function travelCmd(): Cmd {
+  if (travel === null || state.turn === undefined) return null;
+  const h = state.hero;
+  const now = performance.now();
+  if (now < travel.at) return null;
+  if (mapOpen || invOpen || inDanger(state) || openSite(state) !== null || openGoblinShop(state) !== null) {
+    stopTravel();
+    return null;
+  }
+  travel.stuck = h.x === travel.px && h.y === travel.py ? travel.stuck + 1 : 0;
+  travel.px = h.x;
+  travel.py = h.y;
+  const path = travel.stuck > 3 ? null : findPath(travel.x, travel.y);
+  if (path === null || path.length === 0) {
+    stopTravel();
+    return null;
+  }
+  setTravelPath(path);
+  travel.at = now + HOLD_STEP_MS;
+  return { kind: 'move', dir: dirTo(path[0] % state.width, Math.floor(path[0] / state.width)) };
 }
 
 function toggleSprint(): void {
@@ -4571,7 +4697,7 @@ function setGuestReady(on: boolean): void {
 
 function optionsInfo(): OptionsInfo {
   const nick = cleanNickname(profile.nickname) || (account?.hasNickname === true ? account.name : '');
-  return { latencyMs, vibrate: settings.vibrate, fontScale: UI.fontScale, mapZoom: UI.mapZoom, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
+  return { latencyMs, vibrate: settings.vibrate, soundLabel: VOLUMES.find((x) => x.v === settings.sound)?.label ?? '보통', fontScale: UI.fontScale, mapZoom: UI.mapZoom, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
 }
 
 /** 닉네임 설정·변경 창 (Google 본명·이메일 노출 금지) */
@@ -4630,6 +4756,15 @@ function onOptionsDown(x: number, y: number): void {
       settings.mapZoom = UI.mapZoom;
       saveSettings();
       toast(`던전 확대: ${MAP_ZOOMS[j].label}`, 'info');
+      return;
+    }
+    case 'sound': {
+      const i = VOLUMES.findIndex((x) => x.v === settings.sound);
+      settings.sound = VOLUMES[(i + 1) % VOLUMES.length].v;
+      setSfxVolume(settings.sound);
+      wakeSfx();
+      saveSettings();
+      sfx('hit', 40);
       return;
     }
     case 'vibrate':
@@ -5115,6 +5250,12 @@ canvas.addEventListener('pointerdown', (e) => {
     if (inRect(L.hotbar.throwable, x, y)) useThrowable();
     return;
   }
+  if (state.turn !== undefined) {
+    // 턴제: 칸을 누르면 걸어가고, 몬스터를 누르면 정보
+    if (hitMonsterInfo(cssW, cssH, state, x, y)) selectMonster(-1);
+    else if (openSite(state) === null && openGoblinShop(state) === null) tapTile(x, y);
+    return;
+  }
   // 마우스(또는 패드가 없는 화면): 누른 방향으로 이동
   if (!touch || L.dpad === null) {
     pointer = { id: e.pointerId, x, y };
@@ -5489,8 +5630,9 @@ function nextCmd(): Cmd {
   if (queued !== undefined) return queued;
   if (state.phase !== 'explore') return null;
   const dir = pointerDir() ?? pad?.dir ?? (held.length > 0 ? held[held.length - 1] : null);
-  if (dir === null) return null;
+  if (dir === null) return travelCmd();
   if (state.turn !== undefined) {
+    stopTravel();
     const now = performance.now();
     if (dir !== stepDir) {
       stepDir = dir;
@@ -5918,7 +6060,7 @@ function handleEvent(ev: GameEvent): void {
       break;
     case 'warn':
       // 네임드·보스·미믹·숨겨진 상자·잠긴 문·보스 기믹: 크게 알린다
-      if (state.turn?.fighting !== true) toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
+      if ((state.turn === undefined || (!state.turn.fighting && !inDanger(state)))) toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
       if (!ev.text.startsWith('잠긴 문')) haptic('heavy');
       if (ev.text.includes('미믹')) addPopup('미믹!', '보물상자가 덤벼든다', '#ffb08a', 1300);
       else if (state.phase === 'combat') {
@@ -5937,7 +6079,7 @@ function handleEvent(ev: GameEvent): void {
       const title = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
       const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
       addPopup(title, sub, '#ffd27a', 1100);
-      if (state.phase !== 'combat' && state.turn?.fighting !== true) toast(ev.text, 'gold');
+      if (state.phase !== 'combat' && (state.turn === undefined || (!state.turn.fighting && !inDanger(state)))) toast(ev.text, 'gold');
       haptic('ok');
       break;
     }
@@ -5968,11 +6110,17 @@ function tickOnce(): void {
   if (isAdminNow()) applyAdminOneHitPrep(state, cmd, adminFlags);
   step(state, cmd);
   if (isAdminNow()) applyAdminGodMode(state, adminFlags);
+  if (cmd !== null && state.turn !== undefined && cmd.kind === 'move' && !state.turn.acted) sfx('step');
   if (cmd !== null && noteTurn(state, performance.now())) {
     haptic('err');
     triggerScreenShake(4, 120, 0, 2);
   }
   if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
+  if (state.phase === 'dead' || state.phase === 'escaped') {
+    if (!endSounded) sfx(state.phase === 'dead' ? 'dead' : 'win', 250);
+    endSounded = true;
+    stopTravel();
+  } else endSounded = false;
   for (const ev of state.events) handleEvent(ev);
 }
 

@@ -52,7 +52,7 @@ export type Cmd =
   /** 마법사 스크롤북: 등록한 주문 중 index번째를 고른다 (탐험·전투 모두) */
   | { kind: 'selectSpell'; index: number }
   /** 턴제 던전: 공격·스킬 · 제자리에서 기다리기 */
-  | { kind: 'tact'; action: TurnAction }
+  | { kind: 'tact'; action: TurnAction; target?: number }
   | { kind: 'wait' }
   | null;
 
@@ -574,6 +574,9 @@ export interface Monster {
   regroup: number;
   /** 턴제: 나를 알아챘다 (깨어난 첫 턴은 알아채기만 한다) */
   noticed?: boolean;
+  /** 역할(roles.ts): 방패 방향 · 역할 기술을 다시 쓸 때까지 남은 턴 */
+  face?: Dir;
+  roleCd?: number;
   /** 스킬별 남은 쿨타임 (MONSTERS[kind].skills 순서) */
   skillCds: number[];
   /** 시전 중인 대응 창 id, 없으면 -1 */
@@ -740,6 +743,17 @@ export interface TurnWind {
   /** 이어지는 공격(보스)의 마지막이 아니다 */
   more?: boolean;
   bossTag?: Check['bossTag'];
+  /** 돌진: 떨어질 때 몬스터가 이 줄을 따라 달린다 */
+  charge?: boolean;
+  /** 떨어진 자리에 거미줄을 남긴다 */
+  web?: boolean;
+}
+
+/** 죽은 폭발형이 남긴 폭발 (left가 0이면 다음 내 행동 뒤에 터진다) */
+export interface TurnBomb {
+  tiles: number[];
+  left: number;
+  name: string;
 }
 
 /** 바닥에 남는 위험 지역 (지면 균열 · 용암) */
@@ -747,6 +761,8 @@ export interface TurnZone {
   tiles: number[];
   left: number;
   lava: boolean;
+  /** 거미줄: 피해 없이 발을 묶는다 */
+  web?: boolean;
 }
 
 /** 지도 위에 띄울 피해 숫자 (한 턴만 유지) */
@@ -769,6 +785,7 @@ export interface TurnState {
   acted: boolean;
   actor?: number;
   zones: TurnZone[];
+  bombs: TurnBomb[];
   /** 추가 행동 게이지 0~1000: 가득 차면 이번 행동 뒤에 세상이 멈춰 있다 */
   bonus: number;
   /** 이번 턴 막기 자세 (대기) · 'swap'은 빈틈 바꿔치기 */

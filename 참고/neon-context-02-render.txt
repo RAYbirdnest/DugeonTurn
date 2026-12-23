@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 cb101ba (v3.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 44개 · 28408줄
+# neon-context-02-render.txt · 코드 기준 커밋 75f52c1 (v3.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 45개 · 28756줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -9943,7 +9943,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3033줄) =====
+===== FILE: src/render/lobby.ts (3036줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import {
@@ -11194,6 +11194,7 @@ export interface OptionsInfo {
   charName?: string;
   latencyMs: number;
   vibrate: boolean;
+  soundLabel: string;
   /** 글자 크기 배율 */
   fontScale: number;
   /** 탐험 던전 확대 배율 */
@@ -11206,7 +11207,7 @@ export interface OptionsInfo {
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'sound' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -11240,7 +11241,8 @@ function optionsLayout(w: number, h: number): OL {
     s,
     cols,
     rows: {
-      vibrate: { x: c0.x + 14, y: y0Left(0), w: c0.w - 28, h: bh0 },
+      sound: { x: c0.x + 14, y: y0Left(0), w: (c0.w - 36) / 2, h: bh0 },
+      vibrate: { x: c0.x + 22 + (c0.w - 36) / 2, y: y0Left(0), w: (c0.w - 36) / 2, h: bh0 },
       latMinus: { x: c0.x + 14, y: latY, w: small, h: bh0 },
       latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh0 },
       fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh0 },
@@ -11266,8 +11268,9 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   const valMax = Math.max(12, Math.floor(R.latMinus.h * 0.44));
   const subMax = Math.max(9, Math.floor(R.latMinus.h * 0.28));
   panel(ctx, O.cols[0], { title: '조작', s });
-  button(ctx, R.vibrate, info.touch ? (info.vibrate ? '진동 켜짐' : '진동 꺼짐') : '진동 (휴대폰 전용)', { s, active: info.vibrate && info.touch, disabled: !info.touch });
-  note(R.vibrate, info.touch ? '누를 때·성공·실패에 짧게 (안드로이드)' : 'PC에서는 진동이 없다');
+  button(ctx, R.vibrate, info.touch ? (info.vibrate ? '진동 켜짐' : '진동 꺼짐') : '진동 없음 (PC)', { s, active: info.vibrate && info.touch, disabled: !info.touch });
+  button(ctx, R.sound, `소리 ${info.soundLabel}`, { s, active: info.soundLabel !== '꺼짐' });
+  note({ ...R.sound, w: O.cols[0].w - 28 }, '누를 때마다 꺼짐 · 작게 · 보통 · 크게');
   button(ctx, R.latMinus, '−', { s });
   button(ctx, R.latPlus, '+', { s });
   const midW = Math.max(40, R.latPlus.x - (R.latMinus.x + R.latMinus.w) - 6);
@@ -19880,7 +19883,7 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1694줄) =====
+===== FILE: src/render/render.ts (1695줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
@@ -19908,7 +19911,7 @@ import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './inf
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 import { drawSpellStrip } from './scrollbook';
-import { drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
+import { drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
 const BASE_TS = 32; // 기본 타일 크기(px)
 
@@ -21413,6 +21416,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (state.turn !== undefined && info.spectating !== true) {
     drawTurnButtons(ctx, L.turn, state);
     drawTurnLog(ctx, w, h, state, info.realMs);
+    drawMonsterInfo(ctx, w, h, state);
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
   if (hero.classId === 'mage') {
@@ -21442,7 +21446,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, fit(ctx, '이동 WASD·방향키 · 공격 Space · 스킬 Q E X · 막기 Z · 상호작용 F · 내가 움직일 때만 시간이 흐른다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+    text(ctx, fit(ctx, '이동 WASD·방향키 · 공격 Space · 스킬 Q E X · 막기 Z · 상호작용 F · 칸을 누르면 걸어가고 몬스터를 누르면 정보', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 
@@ -21722,6 +21726,155 @@ export function drawSpellStrip(ctx: CanvasRenderingContext2D, state: GameState, 
   const sel = hero.spellSel ?? 0;
   const fs = Math.max(9, size * 0.36);
   list.forEach((id, i) => drawSpellCell(ctx, hero, id, { x: x0 + i * (size + gap), y: bottom - size, w: size, h: size }, i === sel, false, fs));
+}
+
+
+===== FILE: src/render/sfx.ts (147줄) =====
+// 효과음 (v3.1): 파일 없이 WebAudio로 만들어 낸다. 첫 입력 뒤에만 소리가 난다 (브라우저 규칙).
+export type Sfx = 'tap' | 'step' | 'swing' | 'shot' | 'magic' | 'hit' | 'crit' | 'block' | 'hurt' | 'warn' | 'dodge' | 'kill' | 'extra' | 'boom' | 'groggy' | 'item' | 'win' | 'dead' | 'err';
+
+export const VOLUMES: readonly { v: number; label: string }[] = [
+  { v: 0, label: '꺼짐' },
+  { v: 0.35, label: '작게' },
+  { v: 0.7, label: '보통' },
+  { v: 1, label: '크게' },
+];
+
+let ac: AudioContext | null = null;
+let master: GainNode | null = null;
+let noise: AudioBuffer | null = null;
+let volume = 0.7;
+const last = new Map<Sfx, number>();
+
+export function setSfxVolume(v: number): void {
+  volume = v;
+  if (master !== null) master.gain.value = v * 0.5;
+}
+
+/** 누르거나 키를 칠 때마다 부른다 (소리 장치 깨우기) */
+export function wakeSfx(): void {
+  if (volume <= 0) return;
+  try {
+    if (ac === null) {
+      ac = new AudioContext();
+      master = ac.createGain();
+      master.gain.value = volume * 0.5;
+      master.connect(ac.destination);
+      noise = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.5), ac.sampleRate);
+      const d = noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === 'suspended') void ac.resume().catch(() => undefined);
+  } catch {
+    ac = null;
+  }
+}
+
+/** 음 하나: f0에서 f1로 미끄러진다 */
+function tone(type: OscillatorType, f0: number, f1: number, dur: number, gain: number, delay = 0): void {
+  if (ac === null || master === null) return;
+  const t = ac.currentTime + delay;
+  const o = ac.createOscillator();
+  const g = ac.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(master);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+
+/** 바람 · 타격 소리: 걸러 낸 잡음 */
+function hiss(freq: number, end: number, q: number, dur: number, gain: number, delay = 0): void {
+  if (ac === null || master === null || noise === null) return;
+  const t = ac.currentTime + delay;
+  const s = ac.createBufferSource();
+  const f = ac.createBiquadFilter();
+  const g = ac.createGain();
+  s.buffer = noise;
+  f.type = 'bandpass';
+  f.Q.value = q;
+  f.frequency.setValueAtTime(freq, t);
+  f.frequency.exponentialRampToValueAtTime(end, t + dur);
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f).connect(g).connect(master);
+  s.start(t);
+  s.stop(t + dur + 0.02);
+}
+
+const PLAY: Record<Sfx, (d: number) => void> = {
+  tap: (d) => tone('sine', 620, 520, 0.05, 0.12, d),
+  step: (d) => hiss(260, 150, 1.2, 0.07, 0.22, d),
+  swing: (d) => hiss(900, 2600, 1.4, 0.13, 0.4, d),
+  shot: (d) => {
+    tone('triangle', 520, 180, 0.09, 0.28, d);
+    hiss(2400, 900, 2, 0.12, 0.28, d);
+  },
+  magic: (d) => {
+    tone('sine', 420, 980, 0.2, 0.22, d);
+    tone('triangle', 640, 1480, 0.18, 0.1, d + 0.03);
+  },
+  hit: (d) => {
+    tone('square', 190, 70, 0.1, 0.22, d);
+    hiss(700, 250, 0.9, 0.09, 0.5, d);
+  },
+  crit: (d) => {
+    tone('square', 260, 60, 0.17, 0.3, d);
+    hiss(1500, 300, 0.8, 0.16, 0.7, d);
+    tone('triangle', 1250, 820, 0.14, 0.16, d + 0.02);
+  },
+  block: (d) => {
+    tone('triangle', 1500, 1100, 0.14, 0.25, d);
+    tone('square', 760, 700, 0.06, 0.1, d);
+  },
+  hurt: (d) => {
+    tone('sawtooth', 170, 60, 0.2, 0.3, d);
+    hiss(420, 160, 0.8, 0.14, 0.5, d);
+  },
+  warn: (d) => {
+    tone('triangle', 330, 330, 0.09, 0.2, d);
+    tone('triangle', 330, 330, 0.09, 0.2, d + 0.13);
+  },
+  dodge: (d) => {
+    hiss(1200, 4200, 1.6, 0.16, 0.35, d);
+    tone('sine', 740, 1180, 0.13, 0.2, d + 0.05);
+  },
+  kill: (d) => {
+    tone('triangle', 300, 90, 0.26, 0.3, d);
+    hiss(900, 120, 0.7, 0.24, 0.4, d);
+  },
+  extra: (d) => {
+    tone('sine', 660, 660, 0.08, 0.22, d);
+    tone('sine', 990, 990, 0.14, 0.22, d + 0.08);
+  },
+  boom: (d) => {
+    tone('sine', 130, 34, 0.42, 0.7, d);
+    hiss(500, 70, 0.5, 0.4, 0.9, d);
+  },
+  groggy: (d) => {
+    tone('square', 140, 52, 0.26, 0.3, d);
+    tone('triangle', 880, 440, 0.3, 0.18, d + 0.05);
+  },
+  item: (d) => {
+    tone('sine', 780, 780, 0.07, 0.18, d);
+    tone('sine', 1170, 1170, 0.13, 0.18, d + 0.07);
+  },
+  win: (d) => [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.24, 0.24, d + i * 0.12)),
+  dead: (d) => [330, 262, 208, 156].forEach((f, i) => tone('triangle', f, f * 0.97, 0.34, 0.26, d + i * 0.17)),
+  err: (d) => tone('square', 180, 150, 0.1, 0.12, d),
+};
+
+/** 소리 내기. 같은 소리는 60ms 안에 겹치지 않는다 */
+export function sfx(name: Sfx, delayMs = 0): void {
+  if (volume <= 0 || ac === null || ac.state !== 'running') return;
+  const at = performance.now() + delayMs;
+  if (Math.abs(at - (last.get(name) ?? -999)) < 60) return;
+  last.set(name, at);
+  PLAY[name](delayMs / 1000);
 }
 
 
@@ -25258,7 +25411,7 @@ function fitText(ctx: CanvasRenderingContext2D, str: string, x: number, y: numbe
 }
 
 
-===== FILE: src/render/theme.ts (1169줄) =====
+===== FILE: src/render/theme.ts (1170줄) =====
 // 다크 판타지 UI 테마와 공통 위젯. 모든 화면이 같은 패널·버튼·탭·칩을 써서 한 결로 보이게 한다.
 // 그을린 석재 바탕 + 청동 테두리 + 금빛 강조. 제목은 명조 계열(Gowun Batang), 본문은 고딕.
 //
@@ -25553,7 +25706,7 @@ let floaters: Floater[] = [];
 const smoothVals = new Map<string, number>();
 
 /** 진동을 쓸지 (설정) */
-export const feedback = { vibrate: true };
+export const feedback: { vibrate: boolean; onHaptic: ((kind: 'tap' | 'ok' | 'err' | 'heavy') => void) | null } = { vibrate: true, onHaptic: null };
 
 const RIPPLE_MS = 420;
 const SHAKE_MS = 380;
@@ -25636,6 +25789,7 @@ export function hot(r: Rect): boolean {
 }
 
 export function haptic(kind: 'tap' | 'ok' | 'err' | 'heavy'): void {
+  feedback.onHaptic?.(kind);
   if (!feedback.vibrate || !UI.touch) return;
   const nav = navigator as Navigator & { vibrate?: (p: number | number[]) => boolean };
   if (typeof nav.vibrate !== 'function') return;
@@ -27009,16 +27163,19 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (450줄) =====
+===== FILE: src/render/turnMap.ts (646줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
-import { TURN_TICKS } from '../sim/constants';
+import { isBlockingTile, TURN_TICKS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
 import { defOf } from '../sim/monsters';
+import { ROLE_INFO, roleOf } from '../sim/roles';
 import { DIR_VEC } from '../sim/turn';
+import { isVisible } from '../sim/vision';
 import type { GameState, Monster, TurnAction } from '../sim/types';
 import { spawnFx, type FxName } from './fxSprites';
 import { type Rect, type TurnButtons, UI } from './layout';
+import { sfx } from './sfx';
 import { drawSkillIcon } from './skillIcons';
 import { button, fit, roundRect, T, txt } from './theme';
 
@@ -27058,6 +27215,8 @@ const HERO = -1;
 function own(state: GameState): void {
   if (owner === state) return;
   owner = state;
+  selected = -1;
+  travelPath = [];
   slides = new Map();
   lunges = new Map();
   floats = [];
@@ -27126,6 +27285,25 @@ function screenOf(x: number, y: number): { x: number; y: number } {
 const SWING_FX: Record<string, FxName> = { warrior: 'fx_sword_qi', barbarian: 'fx_skull_crush', rogue: 'fx_trail_dagger', ranger: 'fx_arrow_pierce', mage: 'fx_trail_magic' };
 const LOG_COLOR: Partial<Record<string, string>> = { heroHit: '#f2e6c8', monsterHit: '#ff9a86', warn: '#ffd24a', kill: '#8fd06a', perk: '#c9a8ff', item: '#8fe0b0', groggy: '#ffd24a', checkResolved: '#8fe8ff' };
 
+/** 이번 턴에 있었던 일을 소리로 */
+function turnSounds(state: GameState, hurt: boolean): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const cls = state.hero.classId;
+  const dealt = t.hits.filter((x) => !x.hero);
+  if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
+  if (dealt.length > 0) sfx(dealt.some((x) => x.crit) ? 'crit' : dealt.every((x) => x.blocked) ? 'block' : 'hit', 60);
+  const has = (type: string, word = ''): boolean => state.events.some((e) => e.type === type && e.text.includes(word));
+  if (has('kill')) sfx('kill', 130);
+  if (has('checkResolved', '회피')) sfx('dodge', 60);
+  if (hurt) sfx(t.guard !== '' ? 'block' : 'hurt', 150);
+  if (has('warn', '터졌다')) sfx('boom', 80);
+  if (has('groggy')) sfx('groggy', 140);
+  if (has('perk', '한 번 더')) sfx('extra', 160);
+  if (has('item')) sfx('item', 200);
+  if (has('warn', '준비한다') || has('warn', '부풀어') || has('warn', '페이즈!')) sfx('warn', 240);
+}
+
 /** 한 턴이 끝난 뒤: 숫자 · 몸짓 · 기록을 띄운다. 내가 피해를 입었으면 true */
 export function noteTurn(state: GameState, now: number): boolean {
   const t = state.turn;
@@ -27163,6 +27341,7 @@ export function noteTurn(state: GameState, now: number): boolean {
     logs.unshift({ text: ev.text, color: color ?? T.textSub, at: now });
   }
   if (logs.length > 8) logs.length = 8;
+  turnSounds(state, hurt);
   return hurt;
 }
 
@@ -27183,6 +27362,28 @@ export function drawTurnTiles(ctx: CanvasRenderingContext2D, state: GameState, n
   for (const z of t.zones) {
     for (const i of z.tiles) {
       const p = tileRect(state, i);
+      if (z.web === true) {
+        const c = ts / 2;
+        ctx.strokeStyle = 'rgba(225,232,240,0.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let k = 0; k < 8; k++) {
+          const a = (Math.PI * k) / 4;
+          ctx.moveTo(p.x + c, p.y + c);
+          ctx.lineTo(p.x + c + Math.cos(a) * ts * 0.46, p.y + c + Math.sin(a) * ts * 0.46);
+        }
+        for (const q of [0.18, 0.33]) {
+          for (let k = 0; k <= 8; k++) {
+            const a = (Math.PI * k) / 4;
+            const vx = p.x + c + Math.cos(a) * ts * q;
+            const vy = p.y + c + Math.sin(a) * ts * q;
+            if (k === 0) ctx.moveTo(vx, vy);
+            else ctx.lineTo(vx, vy);
+          }
+        }
+        ctx.stroke();
+        continue;
+      }
       ctx.fillStyle = z.lava ? `rgba(255,120,30,${0.28 + 0.1 * Math.sin(now / 200 + i)})` : 'rgba(150,110,70,0.42)';
       ctx.fillRect(p.x + 1, p.y + 1, ts - 2, ts - 2);
       txt(ctx, `${z.left}`, p.x + ts / 2, p.y + ts / 2 + 1, 10, 'rgba(255,230,190,0.75)', { align: 'center', baseline: 'middle' });
@@ -27213,6 +27414,36 @@ export function drawTurnTiles(ctx: CanvasRenderingContext2D, state: GameState, n
       ctx.strokeRect(p.x + 2.5, p.y + 2.5, ts - 5, ts - 5);
     }
   }
+  for (const b of t.bombs) {
+    for (const i of b.tiles) {
+      const p = tileRect(state, i);
+      ctx.fillStyle = `rgba(255,140,30,${b.left <= 0 ? pulse + 0.1 : 0.16})`;
+      ctx.fillRect(p.x + 1, p.y + 1, ts - 2, ts - 2);
+      ctx.strokeStyle = 'rgba(255,200,90,0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(p.x + 2.5, p.y + 2.5, ts - 5, ts - 5);
+    }
+    const mid = tileRect(state, b.tiles[Math.floor(b.tiles.length / 2)] ?? hereI);
+    txt(ctx, '폭발', mid.x + ts / 2, mid.y + ts / 2, 12, '#ffe0a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+  }
+  // 자동으로 걸어갈 길
+  ctx.fillStyle = 'rgba(255,226,150,0.55)';
+  for (const i of travelPath) {
+    const p = tileRect(state, i);
+    ctx.beginPath();
+    ctx.arc(p.x + ts / 2, p.y + ts / 2, ts * 0.08, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const sel = selectedMonster(state);
+  if (sel !== null) {
+    // 고른 몬스터의 공격 범위 (연한 테두리)
+    ctx.strokeStyle = 'rgba(255,120,90,0.4)';
+    ctx.lineWidth = 1;
+    for (const i of threatTiles(state, sel)) {
+      const p = tileRect(state, i);
+      ctx.strokeRect(p.x + 3.5, p.y + 3.5, ts - 7, ts - 7);
+    }
+  }
   flashes = flashes.filter((f) => now - f.at < 240);
   for (const f of flashes) {
     const k = (now - f.at) / 240;
@@ -27237,8 +27468,127 @@ export function drawTurnTiles(ctx: CanvasRenderingContext2D, state: GameState, n
   ctx.restore();
 }
 
+// ---- 고른 몬스터 · 자동 걷기 (v3.1) ----------------------------------------------
+
+let selected = -1;
+let travelPath: readonly number[] = [];
+
+export function setTravelPath(path: readonly number[]): void {
+  travelPath = path;
+}
+
+export function selectMonster(id: number): void {
+  selected = id;
+}
+
+/** 고른 몬스터 (죽었거나 안 보이면 풀린다) */
+export function selectedMonster(state: GameState): Monster | null {
+  const m = selected >= 0 ? state.monsters[selected] : undefined;
+  if (state.turn === undefined || m === undefined || !m.alive || !isVisible(state, m.x, m.y)) return null;
+  return m;
+}
+
+/** 화면 좌표 → 칸 (지도 밖이면 null) */
+export function tileAtScreen(state: GameState, x: number, y: number): { x: number; y: number } | null {
+  const tx = Math.floor((x + cam.x) / cam.ts);
+  const ty = Math.floor((y + cam.y) / cam.ts);
+  return tx < 0 || ty < 0 || tx >= state.width || ty >= state.height ? null : { x: tx, y: ty };
+}
+
+/** 기본 공격이 닿는 칸 */
+function threatTiles(state: GameState, m: Monster): number[] {
+  const reach = [1, 1, 3, 5][Math.min(3, defOf(state, m).maxRange)];
+  const out: number[] = [];
+  for (const [dx, dy] of Object.values(DIR_VEC)) {
+    for (let i = 1; i <= reach; i++) {
+      const x = m.x + dx * i;
+      const y = m.y + dy * i;
+      if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) break;
+      out.push(y * state.width + x);
+    }
+  }
+  return out;
+}
+
+function infoRect(w: number, h: number): Rect {
+  return UI.touch ? { x: 8, y: 116, w: Math.min(250, w * 0.34), h: 68 } : { x: 16, y: h - 352, w: 300, h: 128 };
+}
+
+/** 고른 몬스터 정보. 누르면 닫힌다 */
+export function drawMonsterInfo(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
+  const m = selectedMonster(state);
+  if (m === null) return;
+  const def = defOf(state, m);
+  const r = infoRect(w, h);
+  const role = roleOf(m.kind);
+  const info = role !== undefined ? ROLE_INFO[role] : undefined;
+  ctx.fillStyle = 'rgba(8,6,4,0.86)';
+  roundRect(ctx, r.x, r.y, r.w, r.h, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,150,110,0.6)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  const tier = m.tier === 'nightmare' ? '나이트메어 ' : m.tier === 'elite' ? '엘리트 ' : '';
+  const px = r.x + 10;
+  const iw = r.w - 20;
+  const small = UI.touch ? 11 : 12.5;
+  txt(ctx, fit(ctx, `${tier}${def.name}`, iw * 0.66, small + 1.5, true), px, r.y + 14, small + 1.5, T.goldHi, { bold: true, baseline: 'middle' });
+  txt(ctx, `${Math.max(0, m.hp)}/${m.maxHp}`, r.x + r.w - 10, r.y + 14, small, '#ff9a86', { align: 'right', bold: true, baseline: 'middle' });
+  const lines: [string, string][] = [];
+  if (info !== undefined) {
+    lines.push([`${info.name}: ${info.desc}`, '#f2e6c8']);
+    lines.push([info.tip, '#8fe8ff']);
+  } else lines.push([def.traits.join(' · '), '#f2e6c8']);
+  if (!UI.touch) lines.push([`기본 공격 ${def.maxRange <= 1 ? '바로 옆' : def.maxRange === 2 ? '3칸까지' : '5칸까지'} · 큰 기술: ${def.skills.map((x) => x.name).join(', ')}`, T.textSub]);
+  const lh = UI.touch ? 15 : (r.h - 28) / 3;
+  lines.forEach(([s, c], i) => {
+    // 긴 줄은 두 줄까지 나눈다
+    const parts = wrapTwo(ctx, s, iw, small);
+    const y = r.y + (UI.touch ? 24 : 28) + i * lh;
+    parts.forEach((q, k) => txt(ctx, q, px, y + (parts.length > 1 || UI.touch ? 7 + k * (UI.touch ? 13 : 15) : lh / 2), small, c, { baseline: 'middle' }));
+  });
+}
+
+function wrapTwo(ctx: CanvasRenderingContext2D, s: string, w: number, size: number): string[] {
+  if (fit(ctx, s, w, size, false) === s) return [s];
+  const words = s.split(' ');
+  let a = '';
+  while (words.length > 0 && fit(ctx, `${a} ${words[0]}`.trim(), w, size, false) === `${a} ${words[0]}`.trim()) a = `${a} ${words.shift() ?? ''}`.trim();
+  return a === '' ? [fit(ctx, s, w, size, false)] : [a, fit(ctx, words.join(' '), w, size, false)];
+}
+
+export function hitMonsterInfo(w: number, h: number, state: GameState, x: number, y: number): boolean {
+  const r = infoRect(w, h);
+  return selectedMonster(state) !== null && x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
 /** 몬스터 머리 위 체력 막대와 공격 예고 */
 export function drawTurnMonsterInfo(ctx: CanvasRenderingContext2D, state: GameState, m: Monster, cx: number, cy: number, r: number, now: number): void {
+  if (m.id === selected) {
+    ctx.save();
+    ctx.strokeStyle = '#ffe296';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.lineDashOffset = -now / 60;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (m.active && m.face !== undefined && roleOf(m.kind) === 'shield') {
+    // 방패가 향한 쪽 (준비 중이거나 기절하면 흐리다)
+    const [fx, fy] = DIR_VEC[m.face];
+    const down = m.castingCheckId !== -1 || m.groggy > 0 || m.stun > 0;
+    const a = Math.atan2(fy, fx);
+    ctx.save();
+    ctx.globalAlpha = down ? 0.25 : 1;
+    ctx.strokeStyle = '#9fd0ff';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 3, a - 0.7, a + 0.7);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (!m.active && m.hp >= m.maxHp) return;
   const bw = Math.max(28, r * 1.9);
   const y = cy + r + 3;

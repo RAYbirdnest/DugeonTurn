@@ -131,6 +131,7 @@ import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } f
 import { rngNext, rngPercent } from './rng';
 import type { TurnWind, Check, CheckAffix, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster, PerkFx, PerkRunFx, SkillFx } from './types';
 import { hasLineOfSight } from './vision';
+import { roleOf } from './roles';
 import { clamp, manhattan, pct } from './util';
 import { stepWorldMonsters } from './world';
 
@@ -2304,7 +2305,9 @@ function damageMonster(
     // 턴제: 몇 번 만에 끝나도록 주는 피해를 키운다 (보스는 덜)
     poise = pct(poise, TURN_POISE_PCT);
     finalDmg = pct(finalDmg, def.boss === true ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT);
-    state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit', blocked: kind === 'blocked', label });
+    const shielded = poise > 0 && shieldUp(state, m);
+    if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
+    state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
   }
   m.hp -= finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
@@ -2358,6 +2361,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   cancelChecks(enc, m);
   const def = defOf(state, m);
   const h = state.hero;
+  if (state.turn !== undefined && roleOf(m.kind) === 'bomber') leaveBomb(state, m, def.name);
   h.runXp = (h.runXp ?? 0) + def.xp;
   log(state, 'kill', `${def.name} 처치${def.xp > 0 ? ` · 경험치 +${def.xp}` : ''}`);
   if (def.named !== undefined) log(state, 'warn', `네임드 처치! ${def.name}`);
@@ -3307,4 +3311,39 @@ export function turnFightEnd(state: GameState): void {
   h.comboMarks = 0;
   h.rogueEvade = false;
   if (state.turn !== undefined) state.turn.bonus = 0;
+}
+
+// ---- 몬스터 역할 (v3.1) -------------------------------------------------------
+
+/** 방패병을 정면에서 쳤을 때 들어가는 피해 % */
+const SHIELD_FRONT_PCT = 40;
+
+/** 방패병이 정면을 막고 있다 (공격 준비 중 · 기절 · 그로기면 방패를 내린다) */
+export function shieldUp(state: GameState, m: Monster): boolean {
+  if (roleOf(m.kind) !== 'shield' || m.face === undefined || m.castingCheckId !== -1 || m.groggy > 0 || m.stun > 0) return false;
+  const dx = state.hero.x - m.x;
+  const dy = state.hero.y - m.y;
+  if (Math.abs(dx) === Math.abs(dy)) return false;
+  const side = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+  return side === m.face;
+}
+
+function leaveBomb(state: GameState, m: Monster, name: string): void {
+  const tiles: number[] = [];
+  for (let y = m.y - 1; y <= m.y + 1; y++) {
+    for (let x = m.x - 1; x <= m.x + 1; x++) {
+      if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+      const i = y * state.width + x;
+      if (!isBlockingTile(state.tiles[i])) tiles.push(i);
+    }
+  }
+  state.turn?.bombs.push({ tiles, left: 1, name });
+  log(state, 'warn', `${name}이(가) 부풀어 오른다! 한 턴 뒤 터진다`);
+}
+
+/** 폭발에 휘말린 몬스터: 최대 체력의 35% (보스는 8%) */
+export function turnBlast(state: GameState, m: Monster): void {
+  const boss = defOf(state, m).boss === true;
+  const want = pct(m.maxHp, boss ? 8 : 35);
+  turnFight(state, m, [], 1, (enc) => damageMonster(state, enc, m, Math.max(1, Math.floor((want * 100) / (boss ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT))), 0, '폭발'));
 }
