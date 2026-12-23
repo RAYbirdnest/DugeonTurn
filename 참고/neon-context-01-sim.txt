@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 8ea52f7 (v4.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 15891줄
+# neon-context-01-sim.txt · 코드 기준 커밋 04dfd02 (v4.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 15915줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -1709,7 +1709,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (3352줄) =====
+===== FILE: src/sim/combat.ts (3371줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import {
@@ -4541,6 +4541,25 @@ function forceSwap(state: GameState): void {
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
 }
 
+/** 응급 처치: 적이 없어도 쓸 수 있다. 썼으면 true (턴을 쓴다) */
+export function soloFirstAid(state: GameState): boolean {
+  const h = state.hero;
+  const s = SKILLS.advFirstAid;
+  if (h.skillCds.advFirstAid > 0) {
+    state.events.push({ type: 'info', text: `${s.name}: 재사용까지 ${Math.ceil(h.skillCds.advFirstAid / TURN_TICKS)}턴` });
+    return false;
+  }
+  if (h.hp >= h.maxHp) {
+    state.events.push({ type: 'info', text: `${s.name}: 다친 곳이 없다` });
+    return false;
+  }
+  const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, s.healPct ?? 0)));
+  h.hp += amt;
+  h.skillCds.advFirstAid = effectiveCd(h, 'advFirstAid');
+  log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name } });
+  return true;
+}
+
 export function useItem(state: GameState, item: ItemId): void {
   const h = state.hero;
   if (h.itemCd > 0 || item === 'key') return;
@@ -5754,7 +5773,7 @@ export const SKILL_IDS: readonly SkillId[] = [
 export const SKILLS: Record<SkillId, HeroSkillDef> = {
   // ---- 모험가 기초 스킬: 처음부터 열려 있고 무기를 가리지 않는다. 직업 스킬보다 약하다 ----
   advStrike: { name: '모험가의 일격', cd: 50, minRange: 1, maxRange: 1, powerPct: 140, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, desc: '어떤 무기로도 쓰는 기본 일격' },
-  advFirstAid: { name: '응급 처치', cd: 130, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 5, desc: '공격하지 않고 상처를 싸맨다. 최대 체력의 5%를 회복한다' },
+  advFirstAid: { name: '응급 처치', cd: 130, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 5, desc: '공격하지 않고 상처를 싸맨다. 최대 체력의 5%를 회복한다. 적이 없어도 쓸 수 있다' },
   advPebble: { name: '돌팔매', cd: 60, minRange: 1, maxRange: 3, powerPct: 70, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 2), desc: '5칸까지 닿는 돌팔매. 2턴 동안 둔화시킨다' },
   // ---- v1.2 모험가 고유 규칙 스킬 (special: combat.ts 「고유 규칙 스킬」) ----
   swParryStance: { name: '칼막이 자세', cd: 60, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'parryStance', noHit: true, desc: '다음 예고 공격을 피하면 받을 피해의 3배로 되받아친다 (10턴 안)' },
@@ -13852,11 +13871,11 @@ export function statHeadline(key: StatKey, v: number): string {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/turn.ts (709줄) =====
+===== FILE: src/sim/turn.ts (714줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
-import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, shieldUp, smokeEscape, tickHeroCooldowns, tickHeroDebuffs, turnBlast, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnTickMonsters } from './combat';
+import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnBlast, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
 import { SKILLS, type SkillId } from './data';
@@ -14071,6 +14090,11 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
   const targets = pickTargets(state, action, target);
   const shields = targets.filter((m) => shieldUp(state, m));
   if (targets.length === 0) {
+    if (action !== 'basic' && turnSkillId(state, action) === 'advFirstAid') {
+      if (!soloFirstAid(state)) return false;
+      if (state.turn !== undefined) state.turn.acted = true;
+      return true;
+    }
     state.events.push({ type: 'info', text: action !== 'basic' && turnSkillId(state, action) === undefined ? '빈 스킬 칸이다' : '닿는 곳에 적이 없다' });
     return false;
   }
