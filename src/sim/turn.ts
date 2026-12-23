@@ -9,7 +9,7 @@ import { defOf } from './monsters';
 import { roleOf } from './roles';
 import { stepPhases, updateExtraction } from './phases';
 import { rngPercent } from './rng';
-import type { Dir, GameState, Monster, TurnAction, TurnWind } from './types';
+import type { Dir, GameState, Monster, PatternGrade, TurnAction, TurnWind } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight, isVisible } from './vision';
 import { distanceField, monsterAt, stepToward } from './world';
@@ -112,8 +112,13 @@ function nearestInReach(state: GameState, reach: number, target?: number): Monst
   let bd = 99;
   for (const m of state.monsters) {
     if (!m.alive || !isVisible(state, m.x, m.y)) continue;
-    const d = cheb(m.x, m.y, h.x, h.y);
-    if (d <= reach && (d < bd || (d === bd && best !== null && m.hp < best.hp))) {
+    const far = cheb(m.x, m.y, h.x, h.y);
+    // 보는 쪽에 있는 적을 먼저 노린다
+    const [fx, fy] = DIR_VEC[state.turn?.facing ?? 'down'];
+    const fwd = (m.x - h.x) * fx + (m.y - h.y) * fy;
+    const side = Math.abs((m.x - h.x) * fy) + Math.abs((m.y - h.y) * fx);
+    const d = far + (fwd > 0 && side <= fwd ? 0 : 10);
+    if (far <= reach && (d < bd || (d === bd && best !== null && m.hp < best.hp))) {
       best = m;
       bd = d;
     }
@@ -202,7 +207,12 @@ export function speedGain(state: GameState): number {
 }
 
 /** 공격 · 스킬. 턴을 썼으면 true */
-export function heroTurnAct(state: GameState, action: TurnAction, target?: number): boolean {
+/** 마무리할 수 있는 상대: 무력화되어 있고 아직 마무리하지 않았다 */
+export function finishable(m: Monster): boolean {
+  return m.alive && m.groggy > 0 && (m.groggyHitsLeft ?? 0) > 0;
+}
+
+export function heroTurnAct(state: GameState, action: TurnAction, target?: number, finish?: PatternGrade): boolean {
   const targets = pickTargets(state, action, target);
   const shields = targets.filter((m) => shieldUp(state, m));
   if (targets.length === 0) {
@@ -230,7 +240,9 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
       m.active = true;
       // 단검: 힘을 모으느라 무방비인 적은 급소를 찌른다
       if (state.hero.classId === 'rogue' && winding.has(m.id)) state.hero.nextCrit = true;
+      if (t !== undefined && finish !== undefined && finishable(m)) t.finish = finish === 'perfect' ? 300 : 150;
       turnFight(state, m, targets.filter((x) => x !== m && x.alive), oldDistance(state, m), () => turnHeroAct(state, 'basic', focus));
+      if (t !== undefined) t.finish = undefined;
       acted = true;
     }
     if (t !== undefined && acted) t.bonus += gain;
@@ -313,6 +325,12 @@ function resolveWind(state: GameState, w: TurnWind): void {
   const t = state.turn;
   if (t === undefined || m === undefined || !m.alive || m.groggy > 0 || m.stun > 0) return;
   const h = state.hero;
+  if (t.guard === 'perfect' && w.tiles.includes(h.y * state.width + h.x)) {
+    // 완벽한 막기: 피해 없이 받아치고 크게 휘청이게 한다 (이어지는 공격은 마지막에 반격)
+    if (w.more === true) state.events.push({ type: 'checkResolved', text: `${w.name}: 완벽한 막기!` });
+    else turnDodge(state, m, w, true);
+    return;
+  }
   if (!w.tiles.includes(h.y * state.width + h.x)) {
     if (w.more === true) return;
     // 벗어났다: 회피 성공 (이어지는 공격은 모두 피했을 때만)

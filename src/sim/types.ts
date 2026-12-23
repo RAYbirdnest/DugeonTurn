@@ -13,7 +13,9 @@ export type SwipeDir = 'left' | 'right';
  * check: 스킬체크 판정 결과. 판정은 클라이언트 로컬 시계로 하고 sim은 등급만 쓴다 (offsetMs는 서버의 매크로 탐지용 기록).
  */
 export type Cmd =
-  | { kind: 'move'; dir: Dir }
+  | { kind: 'move'; dir: Dir; /** 1인칭: 보는 방향은 그대로 두고 걷는다 */ keep?: boolean }
+  /** 1인칭: 제자리에서 돌아본다 (턴을 쓰지 않는다) */
+  | { kind: 'face'; dir: Dir }
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
@@ -52,8 +54,8 @@ export type Cmd =
   /** 마법사 스크롤북: 등록한 주문 중 index번째를 고른다 (탐험·전투 모두) */
   | { kind: 'selectSpell'; index: number }
   /** 턴제 던전: 공격·스킬 · 제자리에서 기다리기 */
-  | { kind: 'tact'; action: TurnAction; target?: number }
-  | { kind: 'wait' }
+  | { kind: 'tact'; action: TurnAction; target?: number; /** 마무리 패턴 결과 */ finish?: PatternGrade }
+  | { kind: 'wait'; /** 막기 패턴 결과 */ grade?: PatternGrade }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
@@ -726,6 +728,9 @@ export interface Encounter {
   turn?: boolean;
 }
 
+/** 1인칭 패턴 결과: perfect 모두 맞음 · good 일부만 */
+export type PatternGrade = 'perfect' | 'good';
+
 export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill';
 
 /** 예고된 공격: 다음 내 행동 뒤에 이 칸들을 때린다 */
@@ -789,7 +794,9 @@ export interface TurnState {
   /** 추가 행동 게이지 0~1000: 가득 차면 이번 행동 뒤에 세상이 멈춰 있다 */
   bonus: number;
   /** 이번 턴 막기 자세 (대기) · 'swap'은 빈틈 바꿔치기 */
-  guard: '' | 'guard' | 'swap';
+  guard: '' | 'guard' | 'swap' | 'perfect';
+  /** 무력화된 적 마무리 피해 % (이번 공격 동안만) */
+  finish?: number;
   /** 직전 턴에 힘을 모았다: 다음 공격은 완벽 공격 */
   focus: boolean;
   /** 이어지는 보스 공격의 가장 나쁜 결과 (0 피함 · 1 막음 · 2 맞음) */

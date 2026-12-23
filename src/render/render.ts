@@ -25,7 +25,8 @@ import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './inf
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 import { drawSpellStrip } from './scrollbook';
-import { drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
+import { drawFps, drawRadar } from './fps';
+import { currentTravelPath, selectedMonster, drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
 const BASE_TS = 32; // 기본 타일 크기(px)
 
@@ -176,8 +177,37 @@ function drawSprintToggle(ctx: CanvasRenderingContext2D, r: Rect, on: boolean, w
 }
 
 /** 가상 방향 패드: 반투명 십자, 누르는 방향은 밝게 */
-function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null): void {
+function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null, turns = false): void {
   const k = p.key;
+  if (turns) {
+    // 1인칭: 패드 위쪽 두 모서리는 왼쪽 · 오른쪽으로 돌기
+    for (const side of [-1, 1]) {
+      const x = p.cx + side * k * 1.12;
+      const y = p.cy - k * 1.12;
+      ctx.save();
+      ctx.fillStyle = 'rgba(30,58,72,0.88)';
+      ctx.beginPath();
+      ctx.arc(x, y, k * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(143,232,255,0.6)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      // 휘어진 화살표
+      ctx.strokeStyle = '#d8f6ff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, k * 0.18, side < 0 ? -Math.PI * 0.05 : Math.PI * 1.05, side < 0 ? Math.PI * 1.05 : -Math.PI * 0.05, side < 0);
+      ctx.stroke();
+      const ax = x + side * k * 0.18;
+      ctx.fillStyle = '#d8f6ff';
+      ctx.beginPath();
+      ctx.moveTo(ax - k * 0.12, y + k * 0.02);
+      ctx.lineTo(ax + k * 0.12, y + k * 0.02);
+      ctx.lineTo(ax, y + k * 0.17);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
   const arms: { dir: Dir; x: number; y: number; arrow: string }[] = [
     { dir: 'up', x: p.cx - k / 2, y: p.cy - k * 1.5, arrow: '▲' },
     { dir: 'down', x: p.cx - k / 2, y: p.cy + k / 2, arrow: '▼' },
@@ -921,10 +951,8 @@ function drawDoor(ctx: CanvasRenderingContext2D, x: number, y: number, vis: bool
 
 // ---- 탐험 ------------------------------------------------------------------
 
-export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): void {
-  ctx.fillStyle = '#080605';
-  ctx.fillRect(0, 0, w, h);
-
+/** 위에서 본 지도 (파티 던전 · 관전). 혼자 하는 던전은 1인칭(fps.ts)으로 그린다 */
+function drawMapWorld(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): { camX: number; camY: number; ts: number } {
   const ts = tileSize();
   const zf = Math.min(1.35, Math.max(1, UI.mapZoom));
   const hero = state.hero;
@@ -1489,8 +1517,20 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   ctx.fillRect(0, 0, w, h);
 
   drawTurnFloats(ctx, state, info.realMs);
+  return { camX, camY, ts };
+}
+
+export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): void {
+  ctx.fillStyle = '#080605';
+  ctx.fillRect(0, 0, w, h);
+  const hero = state.hero;
+  const fps = state.turn !== undefined && info.spectating !== true;
+  let cam = { camX: 0, camY: 0, ts: 1 };
+  if (fps) drawFps(ctx, w, h, state, info.realMs, currentTravelPath(), selectedMonster(state)?.id ?? -1);
+  else cam = drawMapWorld(ctx, w, h, state, info);
   // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대 + 상태 줄 + 파티원
-  drawOffscreenMatePointers(ctx, w, h, state, camX, camY, ts, info.realMs);
+  if (!fps) drawOffscreenMatePointers(ctx, w, h, state, cam.camX, cam.camY, cam.ts, info.realMs);
+  else if (state.training !== true || !UI.touch) drawRadar(ctx, w, h, state);
   drawHeroHud(ctx, state, info);
   const rowEnd = drawStatusRow(ctx, state, info);
   drawMatesHud(ctx, state, info, rowEnd);
@@ -1518,7 +1558,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   const L = exploreLayout(w, h);
   if (L.dpad !== null && L.potion !== null && L.swap !== null) {
-    drawDPad(ctx, L.dpad, info.padDir);
+    drawDPad(ctx, L.dpad, info.padDir, fps);
     thumbButton(ctx, L.map, '지도', '');
     thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${bagCapacity(state)}`);
     thumbButton(ctx, L.potion, '물약', `${bagCount(state, 'potion')}개`, bagCount(state, 'potion') > 0 ? 'ok' : 'normal', bagCount(state, 'potion') === 0);
@@ -1560,7 +1600,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, fit(ctx, '이동 WASD·방향키 · 공격 Space · 스킬 Q E X · 막기 Z · 상호작용 F · 칸을 누르면 걸어가고 몬스터를 누르면 정보', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 

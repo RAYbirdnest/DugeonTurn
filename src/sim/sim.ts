@@ -909,10 +909,15 @@ function stepTurn(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   let spent = false;
   switch (cmd.kind) {
-    case 'move': {
+    case 'face':
       t.facing = cmd.dir;
+      break;
+    case 'move': {
+      if (cmd.keep !== true) t.facing = cmd.dir;
       const [dx, dy] = DIRS[cmd.dir];
       if (monsterAt(state, h.x + dx, h.y + dy) !== undefined) {
+        // 옆걸음 · 뒷걸음으로는 공격하지 않는다
+        if (cmd.keep === true && cmd.dir !== t.facing) break;
         // 몬스터 쪽으로 걸으면 공격
         spent = heroTurnAct(state, 'basic');
         break;
@@ -935,11 +940,11 @@ function stepTurn(state: GameState, cmd: Cmd): void {
       break;
     }
     case 'tact':
-      spent = heroTurnAct(state, cmd.action, cmd.target);
+      spent = heroTurnAct(state, cmd.action, cmd.target, cmd.finish);
       break;
     case 'wait':
       // 막기 자세: 이번 턴에 받는 피해가 줄고, 다음 공격은 완벽 공격
-      t.guard = 'guard';
+      t.guard = cmd.grade === 'perfect' ? 'perfect' : 'guard';
       spent = true;
       break;
     case 'swap':
