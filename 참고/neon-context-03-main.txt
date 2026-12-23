@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 75f52c1 (v3.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8588줄
+# neon-context-03-main.txt · 코드 기준 커밋 ca8cec7 (v3.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8670줄
 
 
-===== FILE: src/main.ts (8588줄) =====
+===== FILE: src/main.ts (8670줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -102,7 +102,9 @@ import { chatInputRect } from './render/social';
 import { setSfxVolume, sfx, VOLUMES, wakeSfx } from './render/sfx';
 import { TILE_WALL } from './sim/constants';
 import { isVisible } from './sim/vision';
-import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, tileAtScreen, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
+import { cancelPattern, drawPattern, type PatDir, patternActive, patternDown, patternInput, patternMove, patternUp, startPattern, tickPattern } from './render/fpsPattern';
+import { finishTarget, fpsBanner, fpsBusy, fpsMonsterAt, fpsTileAt, relDir } from './render/fps';
+import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
@@ -3074,15 +3076,41 @@ function heroStepMove(action: 'approach' | 'retreatStep'): void {
 }
 
 /** 턴제 던전 키: 공격 · 스킬 · 대기 */
-const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', KeyQ: 'classSkill', KeyE: 'classSkill2', KeyX: 'weaponSkill', KeyZ: 'wait' };
+const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', Digit3: 'classSkill', Digit4: 'classSkill2', Digit5: 'weaponSkill', KeyX: 'weaponSkill', KeyC: 'wait', KeyZ: 'wait' };
+
+const PATTERN_KEYS: Record<string, PatDir> = { ArrowLeft: 0, KeyA: 0, ArrowUp: 1, KeyW: 1, ArrowRight: 2, KeyD: 2, ArrowDown: 3, KeyS: 3 };
 
 function turnAct(act: TurnAction | 'wait'): void {
-  if (state.phase !== 'explore' || state.turn === undefined || pending.length > 1) return;
+  if (state.phase !== 'explore' || state.turn === undefined || pending.length > 0 || patternActive() || fpsBusy()) return;
   stopTravel();
   haptic('tap');
   const h = state.hero;
-  if (act === 'wait') pending.push({ kind: 'wait' });
-  else if (act === 'classSkill2' && h.classId === 'mage') {
+  const t = state.turn;
+  const now = performance.now();
+  if (act === 'wait') {
+    // 큰 공격이 지금 내 자리에 떨어진다: 막기 패턴
+    const here = h.y * state.width + h.x;
+    const wind = t.winds.find((w) => w.delay <= 0 && w.tiles.includes(here));
+    if (wind === undefined) {
+      pending.push({ kind: 'wait' });
+      return;
+    }
+    const foe = state.monsters[wind.monsterId];
+    const limit = foe?.tier === 'nightmare' ? 780 : wind.bossTag !== undefined || (foe !== undefined && defOf(state, foe).boss === true) ? 850 : 1000;
+    startPattern('guard', 1, limit, now, (grade) => pending.push({ kind: 'wait', grade }));
+    return;
+  }
+  if (act === 'basic') {
+    const foe = finishTarget(state);
+    if (foe !== null) {
+      startPattern('finish', 2, 1500, now, (grade) => {
+        pending.push({ kind: 'tact', action: 'basic', target: foe.id, finish: grade });
+        if (grade === 'perfect') fpsBanner('마무리!', '#ffd24a');
+      });
+      return;
+    }
+  }
+  if (act === 'classSkill2' && h.classId === 'mage') {
     const n = h.classSkills?.length ?? 0;
     if (n > 1) pending.push({ kind: 'selectSpell', index: ((h.spellSel ?? 0) + 1) % n });
   } else {
@@ -3092,15 +3120,30 @@ function turnAct(act: TurnAction | 'wait'): void {
 }
 
 /** 눌러서 걷기: 처음 누를 때 바로 한 칸, 계속 누르면 이어서 걷는다. 적이 보이면 한 번에 한 칸만 */
-const HOLD_FIRST_MS = 230;
-const HOLD_STEP_MS = 110;
+const HOLD_FIRST_MS = 260;
+const HOLD_STEP_MS = 150;
 let stepAt = 0;
 let stepDir: Dir | null = null;
-function pressStep(dir: Dir): void {
-  if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1) return;
+/** 화면 기준 방향(위 앞 · 오른쪽 · 아래 뒤 · 왼쪽) → 지도 방향 */
+const REL: Record<Dir, number> = { up: 0, right: 1, down: 2, left: 3 };
+const screenDir = (d: Dir): Dir => relDir(state.turn?.facing ?? 'up', REL[d]);
+
+/** 제자리에서 돌기 (턴을 쓰지 않는다): -1 왼쪽 · 1 오른쪽 */
+function turnView(side: -1 | 1): void {
+  if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1 || patternActive()) return;
   stopTravel();
-  pending.push({ kind: 'move', dir });
-  stepDir = dir;
+  haptic('tap');
+  // 이미 눌러 둔 돌기까지 이어서 센다
+  const last = [...pending].reverse().find((c) => c?.kind === 'face');
+  const from = last?.kind === 'face' ? last.dir : state.turn.facing;
+  pending.push({ kind: 'face', dir: relDir(from, side === 1 ? 1 : 3) });
+}
+
+function pressStep(dir: Dir, look = false): void {
+  if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1 || patternActive()) return;
+  stopTravel();
+  pending.push(look ? { kind: 'move', dir } : { kind: 'move', dir: screenDir(dir), keep: true });
+  stepDir = look ? null : dir;
   stepAt = performance.now() + HOLD_FIRST_MS;
 }
 
@@ -3156,10 +3199,10 @@ const dirTo = (x: number, y: number): Dir => {
 
 /** 지도 칸을 눌렀다: 몬스터면 고르고(이미 고른 몬스터면 공격), 빈칸이면 걸어간다 */
 function tapTile(sx: number, sy: number): void {
-  const at = tileAtScreen(state, sx, sy);
-  if (at === null || state.turn === undefined) return;
+  if (state.turn === undefined) return;
   const h = state.hero;
-  const m = state.monsters.find((o) => o.alive && o.x === at.x && o.y === at.y && isVisible(state, o.x, o.y));
+  const hitId = fpsMonsterAt(sx, sy);
+  const m = hitId === null ? undefined : state.monsters[hitId];
   if (m !== undefined) {
     const again = selectedMonster(state)?.id === m.id;
     selectMonster(m.id);
@@ -3170,6 +3213,8 @@ function tapTile(sx: number, sy: number): void {
     return;
   }
   selectMonster(-1);
+  const at = fpsTileAt(state, sx, sy);
+  if (at === null) return;
   if (at.x === h.x && at.y === h.y) {
     if (interactTarget(state) !== null) pending.push({ kind: 'interact' });
     return;
@@ -3177,12 +3222,12 @@ function tapTile(sx: number, sy: number): void {
   const path = findPath(at.x, at.y);
   if (path === null || path.length === 0) {
     // 아직 못 본 곳: 그쪽으로 한 칸
-    pressStep(dirTo(at.x, at.y));
+    pressStep(dirTo(at.x, at.y), true);
     return;
   }
   if (inDanger(state)) {
     // 적이 보이면 누를 때마다 한 칸씩만
-    pressStep(dirTo(path[0] % state.width, Math.floor(path[0] / state.width)));
+    pressStep(dirTo(path[0] % state.width, Math.floor(path[0] / state.width)), true);
     return;
   }
   travel = { x: at.x, y: at.y, at: 0, stuck: 0, px: h.x, py: h.y };
@@ -3395,6 +3440,13 @@ function inventoryActive(): boolean {
 
 window.addEventListener('keydown', (e) => {
   if (isAsking() || isTyping() || isAdOpen()) return; // 입력 창·채팅칸에 쓰는 중이면 게임 키를 쓰지 않는다
+  if (patternActive()) {
+    // 1인칭 패턴: 방향키 · WASD만 받는다
+    const d = PATTERN_KEYS[e.code];
+    e.preventDefault();
+    if (d !== undefined && !e.repeat) patternInput(d, performance.now());
+    return;
+  }
   // [ADMIN_HOOK] F9: 운영자 콘솔 토글 · 열려 있으면 Esc로 닫기
   if (isAdminNow()) {
     if (e.code === 'F9' && !e.repeat) {
@@ -3683,7 +3735,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
   // 탐험 상호작용 (F · 적이 없을 때는 E와 Space도): 발밑 상자·시체·이벤트·미믹
-  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || ((e.code === 'KeyE' || e.code === 'Space') && !inDanger(state)))) {
+  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || (e.code === 'Space' && !inDanger(state)))) {
     if (interactTarget(state) !== null) {
       e.preventDefault();
       if (!e.repeat) pending.push({ kind: 'interact' });
@@ -3691,6 +3743,10 @@ window.addEventListener('keydown', (e) => {
     }
   }
   // 턴제 행동
+  if (state.turn !== undefined && !mapOpen && !invOpen && (e.code === 'KeyQ' || e.code === 'KeyE')) {
+    if (!e.repeat) turnView(e.code === 'KeyQ' ? -1 : 1);
+    return;
+  }
   if (state.turn !== undefined && !mapOpen && !invOpen) {
     const act = TURN_KEYS[e.code];
     if (act !== undefined) {
@@ -4880,6 +4936,10 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   const { x, y } = pointerPos(e);
   const touch = e.pointerType !== 'mouse';
+  if (patternActive()) {
+    patternDown(x, y, performance.now());
+    return;
+  }
   pointerDown(x, y, !touch);
   // 스크롤북 휠이 열려 있으면: 주문을 누르면 고르고, 다른 곳을 누르면 닫는다
   if (spellWheel !== null) {
@@ -5244,6 +5304,16 @@ canvas.addEventListener('pointerdown', (e) => {
       return;
     }
   }
+  if (L.dpad !== null && state.turn !== undefined) {
+    // 패드 위쪽 두 모서리: 돌기
+    const { cx, cy, key } = L.dpad;
+    for (const side of [-1, 1] as const) {
+      if (Math.hypot(x - (cx + side * key * 1.12), y - (cy - key * 1.12)) <= key * 0.5) {
+        turnView(side);
+        return;
+      }
+    }
+  }
   if (L.dpad !== null && inRect(L.dpad.area, x, y)) {
     pad = { id: e.pointerId, dir: dpadDir(L.dpad, x, y) };
     if (pad.dir !== null) pressStep(pad.dir);
@@ -5252,6 +5322,10 @@ canvas.addEventListener('pointerdown', (e) => {
   // PC 단축 막대의 나머지 칸(투척·열쇠)은 눌러도 이동하지 않는다
   if (L.hotbar !== null && inRect(L.hotbar.box, x, y)) {
     if (inRect(L.hotbar.throwable, x, y)) useThrowable();
+    return;
+  }
+  if (state.turn !== undefined && e.button === 2) {
+    turnAct('wait');
     return;
   }
   if (state.turn !== undefined) {
@@ -5271,6 +5345,10 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   const { x, y } = pointerPos(e);
   setPointer(x, y, e.pointerType === 'mouse');
+  if (patternActive()) {
+    patternMove(x, y, performance.now());
+    return;
+  }
   if (meleeAttack !== null) meleeAttackMove(meleeAttack, e.pointerId, x, y);
   if (rangerPull !== null && rangerPull.id === e.pointerId) {
     rangerPull.x = x;
@@ -5590,6 +5668,7 @@ const releasePointer = (e: PointerEvent): void => {
     slashEnd();
   }
 };
+canvas.addEventListener('pointerup', patternUp);
 canvas.addEventListener('pointerup', releasePointer);
 canvas.addEventListener('pointercancel', releasePointer);
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -5632,7 +5711,7 @@ function pointerDir(): Dir | null {
 function nextCmd(): Cmd {
   const queued = pending.shift();
   if (queued !== undefined) return queued;
-  if (state.phase !== 'explore') return null;
+  if (state.phase !== 'explore' || patternActive()) return null;
   const dir = pointerDir() ?? pad?.dir ?? (held.length > 0 ? held[held.length - 1] : null);
   if (dir === null) return travelCmd();
   if (state.turn !== undefined) {
@@ -5644,7 +5723,7 @@ function nextCmd(): Cmd {
     } else if (now < stepAt || inDanger(state)) return null;
     else stepAt = now + HOLD_STEP_MS;
   }
-  return { kind: 'move', dir };
+  return state.turn !== undefined ? { kind: 'move', dir: screenDir(dir), keep: true } : { kind: 'move', dir };
 }
 
 // ---- 이벤트 → 기록·연출 -------------------------------------------------------
@@ -6508,6 +6587,9 @@ function frameBody(now: number): void {
   } else {
     if (defeatFx !== null) defeatFx = null;
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
+    if (patternActive() && (state.phase !== 'explore' || state.turn === undefined)) cancelPattern();
+    tickPattern(now);
+    drawPattern(ctx, cssW, cssH, now);
     drawFxSprites(ctx, now);
     if (state.phase === 'dead' || state.phase === 'escaped') {
       const n = watchableMates();
