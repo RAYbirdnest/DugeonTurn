@@ -9,6 +9,7 @@ import { isVisible } from '../sim/vision';
 import type { GameState, Monster, TurnAction } from '../sim/types';
 import { type Rect, type TurnButtons, UI } from './layout';
 import { noteFps } from './fps';
+import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
 import { drawSkillIcon } from './skillIcons';
 import { button, fit, roundRect, T, txt } from './theme';
@@ -559,13 +560,14 @@ export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: Ga
 
 // ---- 훈련장 · 튜토리얼 ---------------------------------------------------------
 
-export type TurnTutStep = 'move' | 'attack' | 'skill' | 'dodge' | 'guard';
+export type TurnTutStep = 'move' | 'attack' | 'skill' | 'dodge' | 'guard' | 'finish';
 export const TURN_TUT: readonly { step: TurnTutStep; title: string; pc: string; touch: string }[] = [
   { step: 'move', title: '한 칸씩 움직이기', pc: 'W A S D로 걷고 Q E로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다', touch: '방향 패드로 걷고, 위쪽 두 모서리로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다' },
   { step: 'attack', title: '공격', pc: '허수아비에게 다가가 Space로 공격하세요. 활과 마법은 멀리서도 닿습니다', touch: '허수아비에게 다가가 「공격」을 누르세요. 활과 마법은 멀리서도 닿습니다' },
   { step: 'skill', title: '스킬', pc: '3 · 4 · 5로 스킬을 써 보세요. 버튼의 숫자는 다시 쓸 때까지 남은 턴입니다', touch: '스킬 버튼을 눌러 보세요. 버튼의 숫자는 다시 쓸 때까지 남은 턴입니다' },
   { step: 'dodge', title: '피하기', pc: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요', touch: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요' },
-  { step: 'guard', title: '막기', pc: '빨간 칸에서 C로 막고, 공격이 오는 쪽 방향키를 누르거나 그쪽으로 끌어 보세요', touch: '빨간 칸에서 「막기」를 누르고, 공격이 오는 쪽으로 화면을 밀어 보세요' },
+  { step: 'guard', title: '막기', pc: '빨간 칸에서 C로 막으세요. 이 무기는: ', touch: '빨간 칸에서 「막기」. 이 무기는: ' },
+  { step: 'finish', title: '마무리', pc: '무력화된 적에게 다가가 Space로 공격하세요. 이 무기는: ', touch: '무력화된 적을 「공격」하세요. 이 무기는: ' },
 ];
 
 export interface TurnTraining {
@@ -608,7 +610,8 @@ export function drawTurnTraining(ctx: CanvasRenderingContext2D, w: number, state
     return;
   }
   txt(ctx, `${tr.step + 1}/${TURN_TUT.length} ${st.title}`, R.box.x + 12, R.box.y + 18, 14, T.goldHi, { bold: true, baseline: 'middle' });
-  const line = UI.touch ? st.touch : st.pc;
+  const help = patternHelp(state.hero.classId);
+  const line = `${UI.touch ? st.touch : st.pc}${st.step === 'guard' ? help.guard : st.step === 'finish' ? help.finish : ''}`;
   // 두 줄까지 나눠 쓴다
   const size = UI.touch ? 11 : 13;
   const cut = line.indexOf('. ');
