@@ -220,12 +220,11 @@ function statEffectLines(key: StatKey, v: number): string[] {
   switch (key) {
     case 'agi':
       return [
-        `전투 행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% (행동 게이지가 차는 속도)`,
-        `최대 스테미너 ${Math.floor(curve(CURVES.staminaMax, v) / 10)} · 초당 회복 ${((curve(CURVES.staminaRegen, v) * 10) / 10).toFixed(0)}`,
-        '스테미너는 달리기(한 번에 2칸)에 쓴다 · 이벤트 확률 (보급 창고 틈)',
+        `전투 행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% (추가 행동이 차는 속도: 빠를수록 자주 한 번 더 행동)`,
+        '이벤트 확률 (보급 창고 틈)',
       ];
     case 'det':
-      return [`던전 이동 속도 ${sign(curve(CURVES.moveSpeed, v))}% (이동 게이지가 차는 속도)`, '이벤트 조건 (모닥불 재 뒤지기) · 확률 (쓰러진 모험가 짐 뒤지기)'];
+      return [`던전 이동 속도 ${sign(curve(CURVES.moveSpeed, v))}% (몬스터가 나를 따라잡는 속도)`, '이벤트 조건 (모닥불 재 뒤지기) · 확률 (쓰러진 모험가 짐 뒤지기)'];
     case 'dex':
       return [`쿨타임 감소 ${curve(CURVES.cdr, v)}%`, `상대 방어(막기) 확률 -${curve(CURVES.guardPierce, v)}%p (장비 코스트로 더 줄어듦)`, '이벤트 조건 (성소 헌금함) · 확률 (자물쇠 따기·조심히 파내기)'];
     case 'str':
@@ -245,7 +244,7 @@ function statEffectLines(key: StatKey, v: number): string[] {
 
 /** 스탯 분배 창: 한 줄 역할 */
 export const STAT_ROLE: Record<StatKey, string> = {
-  agi: '전투 행동 속도 · 스테미너',
+  agi: '전투 행동 속도 (추가 행동)',
   det: '던전 이동 속도 · 탐색 이벤트',
   dex: '쿨타임 감소 · 막기 뚫기',
   str: '물리 피해 · 최대 체력',

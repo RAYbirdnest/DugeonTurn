@@ -371,7 +371,7 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
             : '준비한 파티원이 없어 지금 출정하면 혼자 들어갑니다';
       noteColor = info.partyReady > 0 ? '#9ef0c0' : T.goldHi;
     } else {
-      noteText = info.difficulty === 'nightmare' ? '나이트메어는 길잡이 비용 200G가 입장 시 차감됩니다' : '탈출구는 2페이즈부터 열리며, 위에서 10초 버티면 탈출합니다';
+      noteText = info.difficulty === 'nightmare' ? '나이트메어는 길잡이 비용 200G가 입장 시 차감됩니다' : '탈출구는 2페이즈부터 열리며, 위에서 10턴 버티면 탈출합니다';
       noteColor = T.textDim;
     }
     const nFs = (L.compact ? 10 : 11.5) * s;

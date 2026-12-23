@@ -51,6 +51,10 @@ export const REINFORCE_RANGE = 2;
 
 /** 행동 게이지 최대치. 틱마다 충전량(fill)만큼 차고, 가득 차면 행동한다. */
 export const GAUGE_MAX = 1000;
+/** 턴제 던전(v3.0): 한 턴에 흐르는 틱 */
+export const TURN_TICKS = 10;
+/** 턴제: 페이즈 길이 배율 (한 턴이 1초 분량이라 늘려 준다) % */
+export const TURN_PHASE_PCT = 200;
 /** 민첩 보너스 0%일 때 전투 행동 게이지 충전량 (2.5초마다 행동) */
 export const HERO_COMBAT_BASE_FILL = 40;
 /** 탐지력 보너스 0%일 때 이동 게이지 충전량 (평균 0.45초마다 한 칸. 남은 게이지는 다음 칸으로 넘어간다) */

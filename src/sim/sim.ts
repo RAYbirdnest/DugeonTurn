@@ -1,8 +1,8 @@
-import { createCardFight } from './cards';
-import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+import { awakeInSight, heroTurnAct, worldTurn } from './turn';
+import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
-import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, useItem } from './combat';
+import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, turnFight, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -33,7 +33,7 @@ import { populateDungeon } from './populate';
 import { createRng } from './rng';
 import { chooseSite, openSiteHere, SITE_INFO, siteAt } from './sites';
 import { deriveStats } from './stats';
-import type { AdvHero, CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
+import type { TurnState, AdvHero, CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room } from './types';
 import { manhattan, pct } from './util';
 import { isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
@@ -53,7 +53,6 @@ export interface GameOptions {
   classSkills?: readonly SkillId[];
   camp?: CampBonus;
   mapTable?: number;
-  /** 모험가로 들어갈 때 (classId는 무시되고 무기 계열로 정해진다) */
   adventurer?: AdvHero;
 }
 
@@ -372,6 +371,10 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
 }
 
 /** 로비 훈련장 전용 허수아비 정의: 피해 0 · 4종 방어 패턴 연습 · 무한 체력 · 그로기 연습 */
+export function newTurn(): TurnState {
+  return { n: 0, facing: 'down', winds: [], hits: [], swung: [], struck: [], acted: false, zones: [], bonus: 0, guard: '', focus: false, worst: 0, fighting: false, calm: 0 };
+}
+
 export function trainingDummyDef(): MonsterDef {
   return {
     name: '훈련 허수아비',
@@ -388,12 +391,11 @@ export function trainingDummyDef(): MonsterDef {
     difficulty: 20,
     boss: true,
     supportDamage: 0,
-    traits: ['피해 없음', '4종 패턴 연습', '무한 체력'],
+    traits: ['피해 없음', '피하기 연습', '무한 체력'],
     skills: [
       { name: '연습 강타', check: 'parry', castTicks: 20, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
-      { name: '연습 휩쓸기', check: 'swipe', castTicks: 18, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
+      { name: '연습 휩쓸기', check: 'swipe', castTicks: 18, damage: 0, cd: 60, minRange: 1, maxRange: 1, beats: 1 },
       { name: '연습 연속 타격', check: 'multi', castTicks: 18, damage: 0, cd: 70, minRange: 1, maxRange: 3, beats: 3 },
-      { name: '연습 스왑 강타', check: 'swap', castTicks: 16, damage: 0, cd: 60, minRange: 1, maxRange: 3, beats: 1 },
     ],
     xp: 0,
   };
@@ -422,28 +424,29 @@ export function createTraining(opts: {
   });
   state.training = true;
   state.trainingPassive = false;
-  // 원거리 직업은 최적 사거리 2에서 시작해 바로 실전 감각으로 연습 가능
-  if (state.encounter !== null && (opts.classId === 'ranger' || opts.classId === 'mage')) {
-    state.encounter.distance = 2;
+  // v3.0: 훈련장도 턴제. 가장 넓은 방 하나만 남기고 가운데에 허수아비를 세운다
+  state.phase = 'explore';
+  state.encounter = null;
+  state.sites = [];
+  state.turn = newTurn();
+  const h = state.hero;
+  const room = state.rooms.filter((r) => !r.locked).sort((a, b) => b.w * b.h - a.w * a.h || a.id - b.id)[0];
+  for (let y = 0; y < state.height; y++) {
+    for (let x = 0; x < state.width; x++) {
+      const i = y * state.width + x;
+      const inside = x >= room.x && y >= room.y && x < room.x + room.w && y < room.y + room.h;
+      if (inside) state.tiles[i] = TILE_FLOOR;
+      else state.tiles[i] = TILE_WALL;
+      if (x >= room.x - 1 && y >= room.y - 1 && x <= room.x + room.w && y <= room.y + room.h) state.explored[i] = 1;
+    }
   }
-  return state;
-}
-
-const CARD_TRIAL_ENEMY_HP = 420;
-
-/** 훈련장 카드 전투 시험: 누구나 같은 조건(견습 모험가 + 장검)으로 실제로 피해를 주고받는 한 판 */
-export function createCardTrial(opts: { seed: number; adventurer: AdvHero; loadout: Partial<Record<EquipSlot, Item>> }): GameState {
-  const state = createDuel({ seed: opts.seed, classId: 'warrior', loadout: opts.loadout, rival: trainingDummyDef(), perks: [], classSkills: [], adventurer: opts.adventurer });
   const m = state.monsters[0];
-  m.kind = 'namedOrc';
-  const def = defOf(state, m);
-  m.maxHp = CARD_TRIAL_ENEMY_HP;
-  m.hp = m.maxHp;
-  m.poise = def.poise;
-  m.maxPoise = def.poise;
-  m.skillCds = def.skills.map(() => 0);
-  state.hero.combatGauge = 0;
-  state.cards = createCardFight(state, state.tick);
+  m.x = room.x + Math.floor(room.w / 2);
+  m.y = room.y + Math.floor(room.h / 2) - 1;
+  m.roomId = room.id;
+  m.noticed = true;
+  h.x = m.x;
+  h.y = Math.min(room.y + room.h - 1, m.y + 3);
   return state;
 }
 
@@ -510,18 +513,26 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.hero.pk = {};
   ensureGoldPouch(state);
   populateDungeon(state);
+  if (state.party === null) state.phaseLengths = state.phaseLengths.map((v) => pct(v, TURN_PHASE_PCT));
   initPhases(state);
   revealByMapTable(state);
   state.phase = 'explore';
+  // v3.0: 혼자 하는 던전은 턴제
+  state.turn = state.party === null ? newTurn() : undefined;
+  /* facing: 'down', winds: [], hits: [], swung: [], struck: [], acted: false, zones: [], bonus: 0, guard: '', focus: false, worst: 0, */
   state.events.length = 0;
   const first = firstExitTick(state);
-  const at = first < 0 ? '' : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
+  const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
   state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
 }
 
 export function step(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) === 'lobby') return;
   state.events.length = 0;
+  if (state.turn !== undefined) {
+    stepTurn(state, cmd);
+    return;
+  }
   state.tick++;
   if (isOver(state)) return;
   tickHeroCooldowns(state.hero);
@@ -876,7 +887,93 @@ function notifyMates(state: GameState, type: 'warn' | 'party', text: string): vo
   });
 }
 
+/** 「블라드이(가)」 → 「블라드가」 */
+function fixJosa(s: string): string {
+  return s.replace(/([가-힣])(이\(가\)|을\(를\)|은\(는\))/g, (_, c: string, j: string) => c + ((c.charCodeAt(0) - 0xac00) % 28 !== 0 ? j[0] : j[2]));
+}
+
+/** 「4.8초」 → 「5턴」 (한 턴 = 1초 분량) */
+export function secondsToTurns(s: string): string {
+  return s.replace(/(\d+(?:\.\d+)?)초/g, (_, v: string) => `${Math.max(1, Math.round((Number(v) * 1000) / TICK_MS / TURN_TICKS))}턴`);
+}
+
+/** 턴제 던전: 내가 행동했을 때만 세상이 한 턴 흐른다 */
+function stepTurn(state: GameState, cmd: Cmd): void {
+  const t = state.turn;
+  if (t === undefined || cmd === null || isOver(state)) return;
+  t.hits = [];
+  t.swung = [];
+  t.struck = [];
+  t.acted = false;
+  t.guard = '';
+  const focusWas = t.focus;
+  const h = state.hero;
+  let spent = false;
+  switch (cmd.kind) {
+    case 'move': {
+      t.facing = cmd.dir;
+      const [dx, dy] = DIRS[cmd.dir];
+      if (monsterAt(state, h.x + dx, h.y + dy) !== undefined) {
+        // 몬스터 쪽으로 걸으면 공격
+        spent = heroTurnAct(state, 'basic');
+        break;
+      }
+      const x = h.x;
+      const y = h.y;
+      h.moveGauge = GAUGE_MAX;
+      moveStep(state, cmd.dir);
+      spent = h.x !== x || h.y !== y;
+      if (spent && t.n % 3 === 0) addTrainXp(state, 'endurance', 1);
+      break;
+    }
+    case 'tact':
+      spent = heroTurnAct(state, cmd.action);
+      break;
+    case 'wait':
+      // 막기 자세: 이번 턴에 받는 피해가 줄고, 다음 공격은 완벽 공격
+      t.guard = 'guard';
+      spent = true;
+      break;
+    case 'swap':
+      h.swapCd = 0;
+      if ((h.mods?.gapSwap ?? 0) > 0 && t.winds.length > 0) t.guard = 'swap';
+      trySwap(state);
+      spent = true;
+      break;
+    case 'item': {
+      const before = h.itemCd;
+      const foe = awakeInSight(state)[0];
+      if (foe === undefined) useItem(state, cmd.item);
+      else turnFight(state, foe, [], 1, () => useItem(state, cmd.item));
+      spent = h.itemCd > before;
+      break;
+    }
+    case 'interact':
+      interactHere(state);
+      spent = true;
+      break;
+    default:
+      exploreCmd(state, cmd);
+  }
+  if (spent) {
+    t.focus = cmd.kind === 'wait';
+    // 일섬: 기다린 턴이 쌓인다 (다른 행동을 하면 사라진다)
+    (h.sk ??= {}).ready = cmd.kind === 'wait' ? (h.sk.ready ?? 0) + TURN_TICKS : 0;
+  } else t.focus = focusWas;
+  if (spent && t.bonus >= GAUGE_MAX && t.fighting && !isOver(state)) {
+    // 추가 행동: 세상은 멈춰 있고 한 번 더 움직인다
+    t.bonus -= GAUGE_MAX;
+    state.events.push({ type: 'perk', text: '한 번 더 행동!' });
+  } else if (spent && !isOver(state)) worldTurn(state, () => applyInfernoLavaHazard(state));
+  // 예전 문구의 「초」를 턴으로 바꿔 보여 준다
+  for (const ev of state.events) ev.text = fixJosa(secondsToTurns(ev.text));
+  if (isOver(state)) return;
+  updateSeen(state);
+  checkCleared(state);
+}
+
 function detectEncounter(state: GameState): void {
+  if (state.turn !== undefined) return;
   const h = state.hero;
   if (h.encounterImmune > 0) return;
   let leader: Monster | null = null;

@@ -1206,9 +1206,9 @@ function collectGearOptLines(state: GameState): string[] {
   for (const entry of infCounts.values()) {
     out.push(`◈ [각인] ${entry.name}${entry.count > 1 ? ` ×${entry.count}` : ''}: ${entry.desc}`);
   }
-  if (g.judgeMs > 0) out.push(`판정 여유 +${g.judgeMs}ms`);
+  if (g.judgeMs > 0) out.push(`막기 효과 +${g.judgeMs}%p`);
   if (g.counterPct > 0) out.push(`반격 피해 +${g.counterPct}%`);
-  if (g.retreatPct > 0) out.push(`후퇴 +${g.retreatPct}%p`);
+  if (g.retreatPct > 0) out.push(`몸놀림(회피) +${g.retreatPct}%p`);
   if (g.evadePct > 0) out.push(`회피 +${g.evadePct}%p`);
   if (g.atkSpdPct !== 0) out.push(`행동 속도 ${g.atkSpdPct > 0 ? '+' : ''}${g.atkSpdPct}%${g.platePieces > 0 ? ' (판금 포함)' : ''}`);
   if (g.atkMain > 0 || g.atkSub > 0) out.push(`무기 물리 공격력 +${g.atkMain}${g.atkSub !== g.atkMain ? ` / 보조 +${g.atkSub}` : ''}`);

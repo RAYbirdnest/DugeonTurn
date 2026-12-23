@@ -120,7 +120,7 @@ export function drawSpellWheel(ctx: CanvasRenderingContext2D, w: number, h: numb
     const left = cdSec(hero, id);
     const inner = (g.dead + 18) * 2 - 10;
     txt(ctx, fit(ctx, sk.name, inner, 13, true), g.cx, g.cy - 8, 13, hover !== null ? T.goldHi : T.text, { align: 'center', baseline: 'middle', bold: true });
-    const sub = left > 0 ? `쿨타임 ${left.toFixed(1)}초` : `쿨 ${(effectiveCd(hero, id) * TICK_MS) / 1000}초`;
+    const sub = left > 0 ? `쿨타임 ${Math.ceil(left)}턴` : `쿨 ${(effectiveCd(hero, id) * TICK_MS) / 1000}턴`;
     txt(ctx, fit(ctx, sub, inner, 11), g.cx, g.cy + 10, 11, left > 0 ? '#ff9a9a' : T.textSub, { align: 'center', baseline: 'middle' });
   }
   const tip = '주문 쪽으로 옮기고 떼면 고른다 · 가운데에서 떼면 취소';

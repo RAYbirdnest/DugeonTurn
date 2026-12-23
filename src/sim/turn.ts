@@ -1,0 +1,497 @@
+// 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
+// 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
+// 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, smokeEscape, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnTickMonsters } from './combat';
+import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
+import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
+import { SKILLS, type SkillId } from './data';
+import { defOf } from './monsters';
+import { stepPhases, updateExtraction } from './phases';
+import { rngPercent } from './rng';
+import type { Dir, GameState, Monster, TurnAction, TurnWind } from './types';
+import { manhattan, pct } from './util';
+import { hasLineOfSight, isVisible } from './vision';
+import { distanceField, monsterAt, stepToward } from './world';
+
+export const DIR_VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const ALL_DIRS: readonly Dir[] = ['up', 'right', 'down', 'left'];
+/** 예전 거리(1~3)를 칸으로: 근접 1 · 중거리 3 · 원거리 5 */
+const REACH: readonly number[] = [0, 1, 3, 5];
+/** 몬스터 기본 공격 피해 % · 예고 공격 피해 % */
+const BASIC_DMG_PCT = 30;
+const HEAVY_DMG_PCT = 42;
+const BOSS_BASIC_DMG_PCT = 26;
+const BOSS_HEAVY_DMG_PCT = 36;
+/** 예고 공격 재사용 대기 (예전 쿨타임의 %) */
+const HEAVY_CD_PCT = 80;
+/** 예고 공격을 고를 확률 % · 동시에 예고할 수 있는 수 */
+const HEAVY_CHANCE = 40;
+const MAX_WINDS = 2;
+
+/** 싸움이 끝난 뒤 한 턴에 회복하는 체력 % */
+const REST_PCT = 1;
+
+/** 받침에 맞는 조사 */
+function josa(word: string, yes: string, no: string): string {
+  const c = word.charCodeAt(word.length - 1) - 0xac00;
+  return word + (c >= 0 && c < 11172 && c % 28 !== 0 ? yes : no);
+}
+
+const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+
+function over(state: GameState): boolean {
+  return state.phase === 'dead' || state.phase === 'escaped';
+}
+
+/** 깨어 있고 내 눈에 보이는 몬스터 */
+export function awakeInSight(state: GameState, range = 7): Monster[] {
+  const h = state.hero;
+  return state.monsters.filter((m) => m.alive && m.active && cheb(m.x, m.y, h.x, h.y) <= range && isVisible(state, m.x, m.y));
+}
+
+/** 위험하면 길게 눌러 걷기를 멈춘다 (한 번에 한 칸) */
+export function inDanger(state: GameState): boolean {
+  return state.turn !== undefined && (state.turn.winds.length > 0 || awakeInSight(state).length > 0);
+}
+
+/** 근접 무기 범위: 검은 앞 3칸 · 도끼는 둘레 8칸 · 단검(그 밖)은 앞 1칸 */
+export function meleeTiles(state: GameState, dir: Dir): [number, number][] {
+  const h = state.hero;
+  const [dx, dy] = DIR_VEC[dir];
+  if (h.classId === 'barbarian') {
+    const out: [number, number][] = [];
+    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x !== 0 || y !== 0) out.push([h.x + x, h.y + y]);
+    return out;
+  }
+  const front: [number, number] = [h.x + dx, h.y + dy];
+  if (h.classId !== 'warrior') return [front];
+  return [front, [front[0] + dy, front[1] + dx], [front[0] - dy, front[1] - dx]];
+}
+
+function meleeTargets(state: GameState, dir: Dir): Monster[] {
+  const h = state.hero;
+  return meleeTiles(state, dir)
+    .map(([x, y]) => monsterAt(state, x, y))
+    .filter((m): m is Monster => m !== undefined && hasLineOfSight(state, h.x, h.y, m.x, m.y));
+}
+
+/** 보는 쪽에 적이 없으면 가장 많이 맞는 쪽으로 돌아선다 */
+function aimMelee(state: GameState): Monster[] {
+  const t = state.turn;
+  if (t === undefined) return [];
+  let best = meleeTargets(state, t.facing);
+  if (best.length > 0) return best;
+  for (const d of ALL_DIRS) {
+    const list = meleeTargets(state, d);
+    if (list.length > best.length) {
+      best = list;
+      t.facing = d;
+    }
+  }
+  return best;
+}
+
+function nearestInReach(state: GameState, reach: number): Monster | null {
+  const h = state.hero;
+  let best: Monster | null = null;
+  let bd = 99;
+  for (const m of state.monsters) {
+    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    const d = cheb(m.x, m.y, h.x, h.y);
+    if (d <= reach && (d < bd || (d === bd && best !== null && m.hp < best.hp))) {
+      best = m;
+      bd = d;
+    }
+  }
+  return best;
+}
+
+function faceTo(state: GameState, x: number, y: number): void {
+  const h = state.hero;
+  const t = state.turn;
+  if (t === undefined || (x === h.x && y === h.y)) return;
+  const dx = x - h.x;
+  const dy = y - h.y;
+  t.facing = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+}
+
+export function turnSkillId(state: GameState, action: TurnAction): SkillId | undefined {
+  const h = state.hero;
+  if (action === 'classSkill') return equippedClassSkill(h, 0);
+  if (action === 'classSkill2') return equippedClassSkill(h, 1);
+  if (action === 'weaponSkill') return currentWeapon(h).skill;
+  return undefined;
+}
+
+/** 이 행동이 닿는 적들 (첫 번째가 주 대상) */
+function pickTargets(state: GameState, action: TurnAction): Monster[] {
+  const h = state.hero;
+  const w = currentWeapon(h);
+  const id = turnSkillId(state, action);
+  if (action !== 'basic' && id === undefined) return [];
+  const range = id === undefined ? (w.ranged || w.dmgType === 'magic' ? 3 : 1) : Math.max(1, Math.min(3, SKILLS[id].maxRange));
+  if (range === 1) {
+    const near = aimMelee(state);
+    // 사냥꾼 전사: 닿는 적이 없으면 도끼를 던진다
+    if (near.length > 0 || id !== undefined || (h.mods?.hunterWarrior ?? 0) <= 0 || h.classId !== 'barbarian') return near;
+    const far = nearestInReach(state, REACH[3]);
+    if (far === null) return [];
+    faceTo(state, far.x, far.y);
+    return [far];
+  }
+  const lead = nearestInReach(state, REACH[range]);
+  if (lead === null) return [];
+  faceTo(state, lead.x, lead.y);
+  if (id === undefined) return [lead];
+  // 원거리 스킬은 대상 바로 옆의 적에게도 번진다 (관통 · 폭발 스킬만 실제로 피해를 준다)
+  return [lead, ...state.monsters.filter((m) => m.alive && m.id !== lead.id && cheb(m.x, m.y, lead.x, lead.y) <= 1 && isVisible(state, m.x, m.y))];
+}
+
+function oldDistance(state: GameState, m: Monster): number {
+  const d = cheb(m.x, m.y, state.hero.x, state.hero.y);
+  return d <= 1 ? 1 : d <= 3 ? 2 : 3;
+}
+
+function freeTile(state: GameState, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
+  const i = y * state.width + x;
+  return !isBlockingTile(state.tiles[i]) && state.collapsed[i] !== 1 && monsterAt(state, x, y) === undefined && !(state.hero.x === x && state.hero.y === y);
+}
+
+/** 밀치기(+) · 끌어당기기/돌진(-)을 칸으로 옮긴다 */
+function shove(state: GameState, m: Monster, delta: number): void {
+  const h = state.hero;
+  for (let i = 0; i < Math.abs(delta) * 2; i++) {
+    const sx = Math.sign(m.x - h.x);
+    const sy = Math.sign(m.y - h.y);
+    const horiz = Math.abs(m.x - h.x) >= Math.abs(m.y - h.y);
+    const dx = horiz ? sx : 0;
+    const dy = horiz ? 0 : sy;
+    if (delta > 0) {
+      if (!freeTile(state, m.x + dx, m.y + dy)) return;
+      m.x += dx;
+      m.y += dy;
+    } else {
+      if (manhattan(m.x, m.y, h.x, h.y) <= 1 || !freeTile(state, m.x - dx, m.y - dy)) return;
+      m.x -= dx;
+      m.y -= dy;
+    }
+  }
+}
+
+/** 민첩 · 무기 속도: 공격할 때마다 추가 행동이 조금씩 찬다 (빠르면 몇 턴에 한 번 더 행동) */
+export function speedGain(state: GameState): number {
+  const h = state.hero;
+  const fill = pct(h.derived.combatFill, 100 + (currentWeapon(h).speedPct ?? 0));
+  return Math.max(0, Math.min(500, Math.floor((fill * 1000) / HERO_COMBAT_BASE_FILL) - 1000));
+}
+
+/** 공격 · 스킬. 턴을 썼으면 true */
+export function heroTurnAct(state: GameState, action: TurnAction): boolean {
+  const targets = pickTargets(state, action);
+  if (targets.length === 0) {
+    state.events.push({ type: 'info', text: action !== 'basic' && turnSkillId(state, action) === undefined ? '빈 스킬 칸이다' : '닿는 곳에 적이 없다' });
+    return false;
+  }
+  state.hero.encounterImmune = 0;
+  for (const m of targets) m.regroup = 0;
+  const lead = targets[0];
+  const id = turnSkillId(state, action);
+  const winding = new Set(state.turn?.winds.map((w) => w.monsterId));
+  let acted = false;
+  const t = state.turn;
+  const focus = t?.focus === true;
+  const wasGroggy = targets.filter((m) => m.groggy > 0);
+  const gain = speedGain(state);
+  if (action === 'basic') {
+    if (t !== undefined) {
+      t.acted = true;
+      const near = oldDistance(state, lead) === 1 && !currentWeapon(state.hero).ranged && currentWeapon(state.hero).dmgType !== 'magic';
+      t.swung = (near ? meleeTiles(state, t.facing) : [[lead.x, lead.y] as [number, number]]).map(([x, y]) => y * state.width + x);
+    }
+    for (const m of targets) {
+      if (!m.alive || over(state)) continue;
+      m.active = true;
+      // 단검: 힘을 모으느라 무방비인 적은 급소를 찌른다
+      if (state.hero.classId === 'rogue' && winding.has(m.id)) state.hero.nextCrit = true;
+      turnFight(state, m, targets.filter((x) => x !== m && x.alive), oldDistance(state, m), () => turnHeroAct(state, 'basic', focus));
+      acted = true;
+    }
+    if (t !== undefined && acted) t.bonus += gain;
+    for (const m of wasGroggy) turnFinisher(state, m);
+    return acted;
+  }
+  const dist = oldDistance(state, lead);
+  let note = '';
+  let delta = 0;
+  turnFight(state, lead, targets.slice(1), dist, (enc) => {
+    const info = heroActionInfo(state, enc)[action];
+    if (!info.ok) {
+      note = `${info.label}: ${info.note}`;
+      return;
+    }
+    acted = true;
+    turnHeroAct(state, action, focus);
+    delta = enc.distance - dist;
+  });
+  if (!acted) {
+    state.events.push({ type: 'info', text: note });
+    return false;
+  }
+  if (t !== undefined) {
+    t.acted = true;
+    t.swung = targets.map((m) => m.y * state.width + m.x);
+  }
+  for (const m of targets) m.active = true;
+  if (t !== undefined) t.bonus += gain;
+  for (const m of wasGroggy) turnFinisher(state, m);
+  if (id === 'swDuel') for (const m of awakeInSight(state)) if (m !== lead) m.regroup = TURN_TICKS * 8;
+  if (id === 'dgSmoke') smokeEscape(state, '연막탄');
+  if (id === 'mgGravity') for (const m of targets) if (m.alive) shove(state, m, -1);
+  if (lead.alive && delta !== 0 && !over(state)) shove(state, lead, delta);
+  return true;
+}
+
+// ---- 몬스터 차례 -------------------------------------------------------------
+
+function windTiles(state: GameState, m: Monster, check: string, reach: number, big = false): number[] {
+  const h = state.hero;
+  const dx = h.x - m.x;
+  const dy = h.y - m.y;
+  const horiz = Math.abs(dx) >= Math.abs(dy);
+  const fx = horiz ? Math.sign(dx) : 0;
+  const fy = horiz ? 0 : Math.sign(dy);
+  const pts: [number, number][] = [];
+  if (reach === 1) {
+    if (check === 'swipe') {
+      // 휩쓸기: 몬스터 둘레 8칸
+      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x !== 0 || y !== 0) pts.push([m.x + x, m.y + y]);
+    } else if (check === 'multi') {
+      // 연속 공격: 앞으로 3칸
+      for (let i = 1; i <= (big ? 5 : 3); i++) pts.push([m.x + fx * i, m.y + fy * i]);
+    } else {
+      // 내려찍기: 앞 3칸 폭 × 2칸 깊이
+      for (let i = 1; i <= (big ? 3 : 2); i++) for (let k = -1; k <= 1; k++) pts.push([m.x + fx * i + fy * k, m.y + fy * i + fx * k]);
+    }
+  } else if (check === 'swipe' || check === 'multi') {
+    // 원거리: 나를 향한 직선
+    const n = Math.max(Math.abs(dx), Math.abs(dy));
+    for (let i = 1; i <= reach; i++) pts.push([m.x + Math.round((dx * i) / n), m.y + Math.round((dy * i) / n)]);
+  } else {
+    // 원거리: 내가 선 자리 둘레 3×3
+    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) pts.push([h.x + x, h.y + y]);
+  }
+  const out: number[] = [];
+  for (const [x, y] of pts) {
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+    const i = y * state.width + x;
+    if (isBlockingTile(state.tiles[i]) || (x === m.x && y === m.y) || !hasLineOfSight(state, m.x, m.y, x, y)) continue;
+    if (!out.includes(i)) out.push(i);
+  }
+  return out;
+}
+
+function resolveWind(state: GameState, w: TurnWind): void {
+  const m = state.monsters[w.monsterId];
+  const t = state.turn;
+  if (t === undefined || m === undefined || !m.alive || m.groggy > 0 || m.stun > 0) return;
+  const h = state.hero;
+  if (!w.tiles.includes(h.y * state.width + h.x)) {
+    if (w.more === true) return;
+    // 벗어났다: 회피 성공 (이어지는 공격은 모두 피했을 때만)
+    if (w.aimed && t.worst === 0) turnDodge(state, m, w);
+    else state.events.push({ type: 'info', text: `${defOf(state, m).name}: ${josa(w.name, '이', '가')} 빗나갔다` });
+    return;
+  }
+  const guarded = t.guard !== '';
+  if (w.bossTag !== undefined) t.worst = Math.max(t.worst, guarded ? 1 : 2);
+  const hit = turnMonsterHit(state, m, pct(w.damage, isRealBoss(m) ? BOSS_HEAVY_DMG_PCT : HEAVY_DMG_PCT), w.name, w);
+  if (hit && w.debuff !== undefined && !over(state)) debuffHeroTurn(state, guarded ? { ...w.debuff, ticks: Math.floor(w.debuff.ticks / 2) } : w.debuff);
+}
+
+/** 보스의 이어지는 공격 (2페이즈 큰 기술 · 왕의 3연 참격). 칸 무늬가 턴마다 바뀐다 */
+export function bossPattern(state: GameState, m: Monster, name: string, tag: NonNullable<TurnWind['bossTag']>, damage: number): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const steps: number[][] = [];
+  const pick = (r: number, ok: (dx: number, dy: number) => boolean): number[] => {
+    const out: number[] = [];
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const x = m.x + dx;
+        const y = m.y + dy;
+        if ((dx === 0 && dy === 0) || x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+        const i = y * state.width + x;
+        if (!isBlockingTile(state.tiles[i]) && ok(dx, dy) && hasLineOfSight(state, m.x, m.y, x, y)) out.push(i);
+      }
+    }
+    return out;
+  };
+  const ring = (dx: number, dy: number): number => Math.max(Math.abs(dx), Math.abs(dy));
+  if (tag === 'tripleSlash') {
+    // 가까이 → 십자 → 바깥: 물러났다가 파고들면 모두 피한다
+    steps.push(pick(1, () => true), pick(4, (dx, dy) => dx === 0 || dy === 0), pick(3, (dx, dy) => ring(dx, dy) >= 2));
+  } else if (tag === 'bloodWave') {
+    // 안쪽에서 바깥으로 밀려 나가는 물결
+    for (let k = 0; k < 3; k++) steps.push(pick(6, (dx, dy) => (ring(dx, dy) - 1 - k + 6) % 3 !== 1));
+  } else {
+    // 바둑판이 번갈아 터진다: 매 턴 한 칸씩 움직이면 피한다
+    const p0 = (state.hero.x + state.hero.y) % 2;
+    for (let k = 0; k < 3; k++) steps.push(pick(6, (dx, dy) => (m.x + dx + m.y + dy) % 2 === (p0 + k) % 2));
+  }
+  t.worst = 0;
+  steps.forEach((tiles, i) => t.winds.push({ monsterId: m.id, tiles, name, damage: pct(damage, 45), check: 'multi', delay: i, aimed: true, more: i < steps.length - 1, bossTag: tag }));
+  m.castingCheckId = 1;
+}
+
+function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): void {
+  const t = state.turn;
+  const h = state.hero;
+  if (t === undefined) return;
+  if (m.noticed !== true) {
+    m.noticed = true;
+    // 그림자 걸음 · 숲의 경계 · 조용한 발: 한 턴 더 늦게 알아챈다
+    if ((h.mods?.ambushImmune ?? 0) > 0 || (h.mods?.quietStep ?? 0) > 0) m.stun = TURN_TICKS;
+    return;
+  }
+  if (h.encounterImmune > 0 && !isRealBoss(m)) return;
+  if (bossIsChanneling(m) || m.castingCheckId !== -1) return;
+  const def = defOf(state, m);
+  const boss = isRealBoss(m);
+  const slowed = (m.debuffs ?? []).some((d) => d.kind === 'slow' && d.ticks > 0);
+  if (slowed && t.n % 2 === 0) return;
+  const d = cheb(m.x, m.y, h.x, h.y);
+  const near = manhattan(m.x, m.y, h.x, h.y) === 1;
+  if (state.training === true && state.trainingPassive === true) return;
+  const sight = d <= 7 && hasLineOfSight(state, m.x, m.y, h.x, h.y);
+  if (sight) {
+    for (let i = 0; i < def.skills.length; i++) {
+      const s = def.skills[i];
+      const reach = REACH[Math.max(1, Math.min(3, s.maxRange))];
+      if (m.skillCds[i] > 0 || d > reach || (reach === 1 && !near && s.check !== 'swipe')) continue;
+      if (((s.check !== 'swap' || boss) && t.winds.length >= MAX_WINDS) || (state.training !== true && rngPercent(state) >= HEAVY_CHANCE)) continue;
+      m.skillCds[i] = Math.max(TURN_TICKS * 3, pct(s.cd, HEAVY_CD_PCT));
+      if (boss && s.name === '왕의 일격' && shouldUpgradeTripleSlash(m)) {
+        consumeTripleSlash(m);
+        bossPattern(state, m, '왕의 3연 참격', 'tripleSlash', pct(def.atk, 240));
+        state.events.push({ type: 'warn', text: '해골 왕: 왕의 3연 참격! 빨간 칸을 차례로 피하면 크게 휘청인다' });
+        return;
+      }
+      if (s.check === 'swap' && !boss) {
+        // 재빠른 공격: 예고 없이 바로
+        if (turnMonsterHit(state, m, pct(s.damage, BASIC_DMG_PCT), s.name) && s.debuff !== undefined && !over(state)) debuffHeroTurn(state, s.debuff);
+        return;
+      }
+      const tiles = windTiles(state, m, s.check === 'swap' ? 'parry' : s.check, reach, boss);
+      if (tiles.length === 0) continue;
+      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x) });
+      m.castingCheckId = 1;
+      state.events.push({ type: 'warn', text: `${josa(def.name, '이', '가')} ${josa(s.name, '을', '를')} 준비한다` });
+      return;
+    }
+    if (state.training === true) return;
+    const aligned = m.x === h.x || m.y === h.y;
+    if (near || (def.maxRange >= 2 && aligned && d <= REACH[Math.min(3, def.maxRange)])) {
+      turnMonsterHit(state, m, pct(def.atk, boss ? BOSS_BASIC_DMG_PCT : BASIC_DMG_PCT), `${def.name} 공격`);
+      return;
+    }
+  }
+  // 이동 속도: 내 이동 속도와 견준다 (느린 몬스터는 가끔 쉬고, 빠른 몬스터는 가끔 두 칸)
+  m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)));
+  while (m.moveGauge >= 1000 && !over(state)) {
+    m.moveGauge -= 1000;
+    if (manhattan(m.x, m.y, h.x, h.y) <= 1) break;
+    stepToward(state, m, field());
+  }
+}
+
+/** 세상 한 턴: 시간이 흐르고, 예고된 공격이 떨어지고, 몬스터가 움직인다 */
+export function worldTurn(state: GameState, hazard: () => void): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  t.n++;
+  state.hero.encounterImmune = Math.max(0, state.hero.encounterImmune - TURN_TICKS);
+  const h = state.hero;
+  const boss = state.monsters.find((m) => m.alive && m.active && isRealBoss(m) && cheb(m.x, m.y, h.x, h.y) <= 9);
+  if (boss !== undefined) bossSetup(state, boss);
+  for (let i = 0; i < TURN_TICKS; i++) {
+    state.tick++;
+    tickHeroCooldowns(state.hero);
+    tickHeroDebuffs(state);
+    if (over(state)) return;
+    stepPhases(state);
+    if (over(state)) return;
+    turnTickMonsters(state);
+    if (over(state)) return;
+    if (boss !== undefined && boss.alive) bossTick(state, boss, (name, tag, dmg) => bossPattern(state, boss, name, tag, dmg));
+    if (over(state)) return;
+    if (state.tick % 20 === 0) hazard();
+    if (over(state)) return;
+    updateExtraction(state);
+    if (over(state)) return;
+  }
+  // 바닥에 남은 균열 · 용암
+  const here = h.y * state.width + h.x;
+  for (const z of t.zones) {
+    z.left--;
+    if (!z.tiles.includes(here)) continue;
+    const dmg = Math.max(2, pct(h.maxHp, 5));
+    state.events.push({ type: 'monsterHit', text: `${z.lava ? '용암' : '지면'} 균열: 피해 ${dmg} · 이 칸을 벗어나세요` });
+    hurtHero(state, dmg, z.lava ? '용암 균열의 불길에 쓰러졌다' : '지면 균열에 휩쓸려 쓰러졌다');
+    if (over(state)) return;
+    debuffHeroTurn(state, z.lava ? { kind: 'burn', ticks: 30, power: 3 } : { kind: 'slow', ticks: 15, power: 0 });
+    break;
+  }
+  t.zones = t.zones.filter((z) => z.left > 0);
+  // 끊긴 기술(기절 · 그로기 · 시전 끊기)은 사라진다
+  const all = t.winds.filter((w) => {
+    const m = state.monsters[w.monsterId];
+    return m !== undefined && m.alive && m.castingCheckId !== -1 && m.groggy === 0;
+  });
+  const winds = all.filter((w) => w.delay <= 0);
+  t.winds = all.filter((w) => w.delay > 0);
+  for (const w of t.winds) w.delay--;
+  const busy = new Set<number>(t.winds.map((w) => w.monsterId));
+  for (const w of winds) {
+    busy.add(w.monsterId);
+    if (state.monsters[w.monsterId]?.alive === true) t.struck.push(...w.tiles);
+    resolveWind(state, w);
+    if (w.more !== true) state.monsters[w.monsterId].castingCheckId = -1;
+    if (over(state)) return;
+  }
+  let cache: Int16Array | null = null;
+  const field = (): Int16Array => (cache ??= distanceField(state));
+  const order = state.monsters.filter((m) => m.alive && m.active && !busy.has(m.id)).sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
+  for (const m of order) {
+    if (!m.alive) continue;
+    if (m.regroup > 0) {
+      // 연막 등으로 나를 놓쳤다: 길어야 8턴
+      m.regroup = Math.max(0, Math.min(m.regroup, TURN_TICKS * 8) - TURN_TICKS);
+      continue;
+    }
+    if (m.stun > 0) {
+      m.stun = Math.max(0, m.stun - TURN_TICKS);
+      continue;
+    }
+    if (m.groggy > 0) {
+      m.castingCheckId = -1;
+      continue;
+    }
+    monsterTurn(state, m, field);
+    if (over(state)) return;
+  }
+  // 싸움 시작·끝: 전투 동안만 쌓이는 것(각인 · 보호막 등)을 관리한다
+  const foes = awakeInSight(state);
+  if (foes.length > 0) {
+    t.calm = 0;
+    if (!t.fighting) {
+      t.fighting = true;
+      turnFightStart(state, foes[0]);
+    }
+  } else if (t.fighting && ++t.calm >= 8) {
+    t.fighting = false;
+    turnFightEnd(state);
+  }
+  // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
+  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + Math.max(1, pct(h.maxHp, REST_PCT)) + (t.n % 100 < (h.camp?.staminaRegenPct ?? 0) * 2 ? 1 : 0));
+}

@@ -1,4 +1,3 @@
-import { hitCard } from './render/cardHand';
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -96,6 +95,8 @@ import { affinityLevel, brokerValuableBonusPct, currentQuest, fetchHave, levelPe
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
+import { drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
+import { inDanger } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
@@ -122,8 +123,8 @@ import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
-import { applyLobbyCmd, cleanClassSkills, createCardTrial, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
+import { applyLobbyCmd, cleanClassSkills, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
+import type { TurnAction, AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -804,7 +805,7 @@ function toggleSkill(id: SkillId): void {
   } else if (mage) {
     if (cur.length >= SCROLLBOOK_SLOTS) return void toast(`스크롤북이 가득 찼다 (${SCROLLBOOK_SLOTS}칸) · 등록한 주문을 눌러 먼저 빼세요`, 'err');
     next = [...cur, id];
-    toast(`스크롤북 ${next.length}번에 등록: ${sk.name} · 쿨 ${(sk.cd / 10).toFixed(0)}초`, 'ok');
+    toast(`스크롤북 ${next.length}번에 등록: ${sk.name} · 쿨 ${(sk.cd / 10).toFixed(0)}턴`, 'ok');
   } else if (cur.length >= 2) {
     // 둘 다 차 있으면 두 번째 칸을 바꾼다
     next = [cur[0], id];
@@ -2990,7 +2991,7 @@ function startWheelHold(code: string): void {
 
 function heroAction(index: number, fromKey = false): void {
   const action = actionOrder(state.hero)[index];
-  if (action === undefined || state.phase !== 'combat' || state.cards !== undefined) return;
+  if (action === undefined || state.phase !== 'combat') return;
   // v2.0: 적 공격 패턴이 떠 있는 동안은 막기 차례 (공격 버튼 잠금)
   if (activeCheck(state) !== null && !(state.hero.classId === 'mage' && action === 'classSkill2')) {
     haptic('err');
@@ -3047,7 +3048,7 @@ function heroAction(index: number, fromKey = false): void {
 
 /** 전 직업 공통 전투 거리 조절 (approach: 다가가기 · retreatStep: 물러나기/긴급 회피) */
 function heroStepMove(action: 'approach' | 'retreatStep'): void {
-  if (state.phase !== 'combat' || state.cards !== undefined) return;
+  if (state.phase !== 'combat') return;
   spellSelectedAction = null;
   spellDraw = null;
   meleeAttackAction = null;
@@ -3055,8 +3056,34 @@ function heroStepMove(action: 'approach' | 'retreatStep'): void {
   pending.push({ kind: 'act', action });
 }
 
+/** 턴제 던전 키: 공격 · 스킬 · 대기 */
+const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', KeyQ: 'classSkill', KeyE: 'classSkill2', KeyX: 'weaponSkill', KeyZ: 'wait' };
+
+function turnAct(act: TurnAction | 'wait'): void {
+  if (state.phase !== 'explore' || state.turn === undefined || pending.length > 1) return;
+  haptic('tap');
+  const h = state.hero;
+  if (act === 'wait') pending.push({ kind: 'wait' });
+  else if (act === 'classSkill2' && h.classId === 'mage') {
+    const n = h.classSkills?.length ?? 0;
+    if (n > 1) pending.push({ kind: 'selectSpell', index: ((h.spellSel ?? 0) + 1) % n });
+  } else pending.push({ kind: 'tact', action: act });
+}
+
+/** 눌러서 걷기: 처음 누를 때 바로 한 칸, 계속 누르면 이어서 걷는다. 적이 보이면 한 번에 한 칸만 */
+const HOLD_FIRST_MS = 230;
+const HOLD_STEP_MS = 110;
+let stepAt = 0;
+let stepDir: Dir | null = null;
+function pressStep(dir: Dir): void {
+  if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1) return;
+  pending.push({ kind: 'move', dir });
+  stepDir = dir;
+  stepAt = performance.now() + HOLD_FIRST_MS;
+}
+
 function toggleSprint(): void {
-  if (state.phase !== 'explore') return;
+  if (state.phase !== 'explore' || state.turn !== undefined) return;
   pending.push({ kind: 'sprint', on: !state.hero.sprint });
 }
 
@@ -3367,12 +3394,6 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (state.phase === 'combat') {
-    // 카드 전투 시험: 1~5로 카드 내기
-    if (state.cards !== undefined && /^Digit[1-5]$/.test(e.code)) {
-      e.preventDefault();
-      if (!e.repeat) playCardAt(Number(e.code.slice(5)) - 1);
-      return;
-    }
     const isSpace = e.code === 'Space' || e.key === ' ';
     if (isSpace) e.preventDefault();
     if (e.repeat) return;
@@ -3494,7 +3515,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // 탐험: 마법사는 Q를 누르고 있으면 스크롤북 휠 (탐험 중에도 다음 주문을 미리 고른다)
-  if (e.code === 'KeyQ' && !e.repeat && scrollbookUsable() && openSite(state) === null && openGoblinShop(state) === null) {
+  if (e.code === 'KeyQ' && !e.repeat && state.turn === undefined && scrollbookUsable() && openSite(state) === null && openGoblinShop(state) === null) {
     openSpellWheel('key', 'KeyQ');
     return;
   }
@@ -3531,11 +3552,20 @@ window.addEventListener('keydown', (e) => {
       return;
     }
   }
-  // 탐험 상호작용 (E/F/Space): 발밑 상자·시체·이벤트·미믹
-  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Space')) {
+  // 탐험 상호작용 (F · 적이 없을 때는 E와 Space도): 발밑 상자·시체·이벤트·미믹
+  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || ((e.code === 'KeyE' || e.code === 'Space') && !inDanger(state)))) {
     if (interactTarget(state) !== null) {
       e.preventDefault();
       if (!e.repeat) pending.push({ kind: 'interact' });
+      return;
+    }
+  }
+  // 턴제 행동
+  if (state.turn !== undefined && !mapOpen && !invOpen) {
+    const act = TURN_KEYS[e.code];
+    if (act !== undefined) {
+      e.preventDefault();
+      if (!e.repeat || act === 'wait') turnAct(act);
       return;
     }
   }
@@ -3554,6 +3584,10 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Escape') {
+    if (trainingCtx !== null && !mapOpen && !invOpen) {
+      leaveTraining();
+      return;
+    }
     mapOpen = false;
     invOpen = false;
     return;
@@ -3561,7 +3595,10 @@ window.addEventListener('keydown', (e) => {
   const dir = KEY_DIRS[e.code];
   if (dir !== undefined) {
     e.preventDefault();
-    if (!held.includes(dir)) held.push(dir);
+    if (!held.includes(dir)) {
+      held.push(dir);
+      pressStep(dir);
+    }
     return;
   }
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
@@ -3569,6 +3606,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Digit1') useItem('potion');
+  if (e.code === 'Digit2') useThrowable();
   if (e.code === 'KeyR') pending.push({ kind: 'swap' });
 });
 
@@ -4790,7 +4828,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (state.phase === 'combat') {
     if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
-    if (trainingCtx !== null && state.cards === undefined) {
+    if (trainingCtx !== null) {
       const th = hitTrainingHud(cssW, cssH, x, y);
       if (th !== null) {
         if (th === 'togglePassive') {
@@ -4817,10 +4855,6 @@ canvas.addEventListener('pointerdown', (e) => {
         haptic('tap');
         return;
       }
-    }
-    if (state.cards !== undefined) {
-      const ci = hitCard(cssW, cssH, state, x, y);
-      if (ci >= 0) return playCardAt(ci);
     }
     const L = combatLayout(cssW, cssH);
     if (inRect(L.approach, x, y)) return heroStepMove('approach');
@@ -5025,7 +5059,20 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
-  if (hitQuestTracker(cssW, cssH, questTrackerTop(state), x, y)) {
+  if (trainingCtx !== null) {
+    const th = hitTurnTraining(cssW, turnTr, x, y);
+    if (th !== null) {
+      haptic('tap');
+      if (th === 'exit') leaveTraining();
+      else if (th === 'mode') {
+        state.trainingPassive = state.trainingPassive !== true;
+        toast(state.trainingPassive ? '허수아비가 공격하지 않는다' : '허수아비가 빨간 칸을 예고하며 공격한다', 'info');
+      } else if (th === 'reset') turnTr = newTurnTraining(false);
+      else endTurnTutorial(true);
+      return;
+    }
+  }
+  if (trainingCtx === null && hitQuestTracker(cssW, cssH, questTrackerTop(state), x, y)) {
     questTrackOpen = !questTrackOpen;
     return;
   }
@@ -5051,17 +5098,29 @@ canvas.addEventListener('pointerdown', (e) => {
     pending.push({ kind: 'swap' });
     return;
   }
+  if (state.turn !== undefined) {
+    const act = hitTurnButton(L.turn, x, y);
+    if (act !== null) {
+      turnAct(act);
+      return;
+    }
+  }
   if (L.dpad !== null && inRect(L.dpad.area, x, y)) {
     pad = { id: e.pointerId, dir: dpadDir(L.dpad, x, y) };
+    if (pad.dir !== null) pressStep(pad.dir);
     return;
   }
   // PC 단축 막대의 나머지 칸(투척·열쇠)은 눌러도 이동하지 않는다
   if (L.hotbar !== null && inRect(L.hotbar.box, x, y)) {
-    if (inRect(L.hotbar.throwable, x, y)) toast('투척은 전투 중에 쓴다 (2번 키)', 'info');
+    if (inRect(L.hotbar.throwable, x, y)) useThrowable();
     return;
   }
   // 마우스(또는 패드가 없는 화면): 누른 방향으로 이동
-  if (!touch || L.dpad === null) pointer = { id: e.pointerId, x, y };
+  if (!touch || L.dpad === null) {
+    pointer = { id: e.pointerId, x, y };
+    const pd = pointerDir();
+    if (pd !== null) pressStep(pd);
+  }
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -5430,7 +5489,16 @@ function nextCmd(): Cmd {
   if (queued !== undefined) return queued;
   if (state.phase !== 'explore') return null;
   const dir = pointerDir() ?? pad?.dir ?? (held.length > 0 ? held[held.length - 1] : null);
-  return dir === null ? null : { kind: 'move', dir };
+  if (dir === null) return null;
+  if (state.turn !== undefined) {
+    const now = performance.now();
+    if (dir !== stepDir) {
+      stepDir = dir;
+      stepAt = now + HOLD_FIRST_MS;
+    } else if (now < stepAt || inDanger(state)) return null;
+    else stepAt = now + HOLD_STEP_MS;
+  }
+  return { kind: 'move', dir };
 }
 
 // ---- 이벤트 → 기록·연출 -------------------------------------------------------
@@ -5850,7 +5918,7 @@ function handleEvent(ev: GameEvent): void {
       break;
     case 'warn':
       // 네임드·보스·미믹·숨겨진 상자·잠긴 문·보스 기믹: 크게 알린다
-      toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
+      if (state.turn?.fighting !== true) toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
       if (!ev.text.startsWith('잠긴 문')) haptic('heavy');
       if (ev.text.includes('미믹')) addPopup('미믹!', '보물상자가 덤벼든다', '#ffb08a', 1300);
       else if (state.phase === 'combat') {
@@ -5869,7 +5937,7 @@ function handleEvent(ev: GameEvent): void {
       const title = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
       const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
       addPopup(title, sub, '#ffd27a', 1100);
-      if (state.phase !== 'combat') toast(ev.text, 'gold');
+      if (state.phase !== 'combat' && state.turn?.fighting !== true) toast(ev.text, 'gold');
       haptic('ok');
       break;
     }
@@ -5900,6 +5968,11 @@ function tickOnce(): void {
   if (isAdminNow()) applyAdminOneHitPrep(state, cmd, adminFlags);
   step(state, cmd);
   if (isAdminNow()) applyAdminGodMode(state, adminFlags);
+  if (cmd !== null && noteTurn(state, performance.now())) {
+    haptic('err');
+    triggerScreenShake(4, 120, 0, 2);
+  }
+  if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
   for (const ev of state.events) handleEvent(ev);
 }
 
@@ -6083,9 +6156,7 @@ function frameBody(now: number): void {
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
-      if (state.cards !== undefined && (state.phase !== 'combat' || state.encounter === null)) break;
     }
-    checkCardTrialEnd();
     syncJudge(dt);
     watchNewCheck(now);
   } else {
@@ -6253,7 +6324,7 @@ function frameBody(now: number): void {
     }
     drawSlash(ctx, now);
     drawFxSprites(ctx, now);
-    if (trainingCtx !== null && state.cards === undefined) {
+    if (trainingCtx !== null) {
       drawTrainingHud(ctx, cssW, cssH, trainingCtx.stats, now, classTutorial !== null);
     }
     if (classTutorial !== null) {
@@ -6285,6 +6356,7 @@ function frameBody(now: number): void {
   } else {
     if (defeatFx !== null) defeatFx = null;
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
+    drawFxSprites(ctx, now);
     if (state.phase === 'dead' || state.phase === 'escaped') {
       const n = watchableMates();
       drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp, account !== null);
@@ -6295,7 +6367,8 @@ function frameBody(now: number): void {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
     } else {
-      if (state.phase === 'explore') drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
+      if (trainingCtx !== null) drawTurnTraining(ctx, cssW, state, turnTr);
+      if (state.phase === 'explore' && trainingCtx === null) drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
       drawSitePrompt(ctx, cssW, cssH, state, now);
       drawGoblinShop(ctx, cssW, cssH, state, now);
       drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
@@ -7242,61 +7315,6 @@ const TRAINEE_LOADOUT: Partial<Record<EquipSlot, Item>> = {
   chest: { id: 0, baseId: 'robe', rarity: 'plain', options: [], unique: null },
 };
 
-/** 카드 전투 시험 시작: 견습 모험가 + 장검, 누구나 같은 조건 */
-function startCardTrial(): void {
-  if (!isLobby() || trainingCtx !== null) return;
-  preloadDungeonAssets();
-  closeGoldWorkshop();
-  saveLobby();
-  const lobby = state;
-  state = createCardTrial({ seed: Date.now() >>> 0 || 1, adventurer: TRAINEE, loadout: TRAINEE_LOADOUT });
-  trainingCtx = { lobby, stats: createTrainingStats(performance.now()), onboarding: false };
-  UI.cards = true;
-  placeChatInput(null, '', sendChat);
-  inputLog = [];
-  pending.length = 0;
-  resetCombatUiState();
-  held.length = 0;
-  pointer = null;
-  pad = null;
-  hurtAt = -99999;
-  healAt = -99999;
-  lastHp = -1;
-  mapOpen = false;
-  invOpen = false;
-  addPopup('카드 전투 시험', '카드로 공격하고, 막기는 직접 합니다', '#ffd24a', 1800);
-}
-
-/** 카드 전투 시험이 끝났으면 로비로 돌아와 결과를 보여 준다 */
-function checkCardTrialEnd(): void {
-  const c = state.cards;
-  if (c === undefined || trainingCtx === null || (state.phase === 'combat' && state.encounter !== null)) return;
-  const won = state.phase !== 'dead';
-  const sec = Math.round(((state.tick - c.startTick) * TICK_MS) / 1000);
-  finishTraining();
-  void askChoice({
-    title: won ? '카드 전투 시험: 승리' : '카드 전투 시험: 패배',
-    lines: [`걸린 시간 ${sec}초 · 낸 카드 ${c.played}장 · Perfect ${c.perfects}번`, '골드 · 아이템 · 기록은 그대로다.'],
-    choices: [{ label: '다시 하기', sub: '덱을 새로 섞어 처음부터' }],
-    cancel: '로비로',
-  }).then((pick) => {
-    if (pick === 0) startCardTrial();
-  });
-}
-
-/** 손패 카드 내기 */
-function playCardAt(index: number): void {
-  if (state.cards === undefined || state.phase !== 'combat' || state.cards.hand[index] === undefined) return;
-  if (activeCheck(state) !== null) {
-    haptic('err');
-    setBanner('지금은 막기 차례! 패턴을 먼저 막으세요', '#ff8a7a', 900);
-    return;
-  }
-  if (state.hero.combatGauge < GAUGE_MAX || pending.some((p) => p !== null && p.kind === 'card')) return;
-  pending.push({ kind: 'card', index });
-  haptic('tap');
-}
-
 /** 훈련장: 어떤 무기로 연습할지 고른다 (v1.5: 없는 무기도 연습할 수 있다) */
 function startTraining(onboarding = false): void {
   if (onboarding) {
@@ -7308,12 +7326,18 @@ function startTraining(onboarding = false): void {
   void askChoice({
     title: '훈련장 · 연습할 무기',
     lines: ['가지고 있지 않은 무기도 빌려서 연습할 수 있다. 빌린 무기는 훈련장 안에서만 쓰고 돌려준다.'],
-    choices: [{ label: '카드 전투 시험 (검 덱)', sub: '공격은 카드로, 막기는 직접 · 정해진 장비로 한 판' }, { label: '내 장비 그대로', sub: '지금 든 무기와 스킬로' }, ...ADV_FAMILY_CHOICES.map((c) => ({ label: `${c.label} 빌리기`, sub: c.sub }))],
+    choices: [{ label: '내 장비 그대로', sub: '지금 든 무기와 스킬로' }, ...ADV_FAMILY_CHOICES.map((c) => ({ label: `${c.label} 빌리기`, sub: c.sub })), { label: '기본 조작 배우기', sub: '움직이기 · 공격 · 스킬 · 피하기 · 막기' }],
     cancel: '그만두기',
   }).then((pick) => {
     if (pick === null) return;
-    if (pick === 0) startCardTrial();
-    else enterTraining(false, pick === 1 ? null : (ADV_FAMILY_CHOICES[pick - 2]?.family ?? null));
+    if (pick > ADV_FAMILY_CHOICES.length) {
+      enterTraining(false, null);
+      if (trainingCtx === null) return;
+      turnTr = newTurnTraining(true);
+      state.trainingPassive = true;
+      return;
+    }
+    enterTraining(false, pick === 0 ? null : (ADV_FAMILY_CHOICES[pick - 1]?.family ?? null));
   });
 }
 
@@ -7364,8 +7388,58 @@ function enterTraining(onboarding: boolean, borrow: ClassId | null): void {
   lastHp = -1;
   mapOpen = false;
   invOpen = false;
-  addPopup(onboarding ? '어비스 본 첫 훈련' : '훈련장 입장', onboarding ? '전투 조작을 익힌 뒤 로비로 이동합니다' : '허수아비 (피해 0 · 딜/패턴 연습)', '#6fe08a', 1400);
-  openClassTutorial(state.hero.classId, onboarding || borrow !== null);
+  addPopup(onboarding ? '어비스 본 첫 훈련' : '훈련장 입장', onboarding ? '전투 조작을 익힌 뒤 로비로 이동합니다' : '피해를 받지 않는 연습장', '#6fe08a', 1400);
+  turnTr = newTurnTraining(onboarding);
+  state.trainingPassive = onboarding;
+}
+
+// ---- 턴제 훈련 · 튜토리얼 (v3.0) ----------------------------------------------
+
+let turnTr: TurnTraining = newTurnTraining(false);
+
+function leaveTraining(): void {
+  const ob = trainingCtx?.onboarding === true;
+  finishTraining(ob);
+  if (ob) toast('로비로 이동했습니다 · 가이드를 따라 출정 준비를 해보세요!', 'info');
+}
+
+function endTurnTutorial(skipped: boolean): void {
+  if (trainingCtx?.onboarding === true) {
+    leaveTraining();
+    return;
+  }
+  turnTr = newTurnTraining(false);
+  state.trainingPassive = false;
+  if (!skipped) toast('기본 조작을 모두 익혔다! 마음껏 연습하세요', 'gold');
+}
+
+/** 훈련 기록과 튜토리얼 단계 */
+function watchTraining(cmd: Exclude<Cmd, null>): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const dealt = t.hits.filter((x) => !x.hero);
+  const sum = dealt.reduce((a, x) => a + x.amount, 0);
+  if (sum > 0 || turnTr.total > 0) turnTr.turns++;
+  turnTr.total += sum;
+  turnTr.hits += dealt.length;
+  for (const x of dealt) turnTr.best = Math.max(turnTr.best, x.amount);
+  const st = TURN_TUT[turnTr.step];
+  if (st === undefined) return;
+  let ok = false;
+  if (st.step === 'move') {
+    if (cmd.kind === 'move') turnTr.moves++;
+    ok = turnTr.moves >= 3;
+  } else if (st.step === 'attack') ok = dealt.length > 0;
+  else if (st.step === 'skill') ok = cmd.kind === 'tact' && cmd.action !== 'basic' && t.acted;
+  else if (st.step === 'dodge') ok = state.events.some((e) => e.text.includes('회피 성공'));
+  else ok = cmd.kind === 'wait';
+  if (!ok) return;
+  haptic('ok');
+  turnTr.step++;
+  // 피하기 단계부터 허수아비가 공격한다
+  state.trainingPassive = TURN_TUT[turnTr.step]?.step !== 'dodge' && TURN_TUT[turnTr.step]?.step !== 'guard';
+  if (turnTr.step >= TURN_TUT.length) endTurnTutorial(false);
+  else setBanner(`잘했어요! 다음: ${TURN_TUT[turnTr.step].title}`, '#8fd06a', 1200);
 }
 
 /** 훈련장 종료: 아이템·골드·기록 변동 없이 로비 홈으로 즉시 복귀 */
@@ -7374,7 +7448,6 @@ function finishTraining(startLobbyGuide = false): void {
   const wasOnboarding = trainingCtx.onboarding === true;
   state = trainingCtx.lobby;
   trainingCtx = null;
-  UI.cards = false;
   resetCombatUiState();
   pending.length = 0;
   held.length = 0;
@@ -7548,9 +7621,16 @@ function partyName(uid: string): string {
 // -- 방장 --
 
 /** 방장: 준비한 파티원에게 입장을 알리고, 받아 주면 함께 들어간다 */
+const PARTY_CLOSED: boolean = true;
 function startPartyRun(paid = false): void {
   const p = social.party;
   if (!isLobby() || p === null || account === null || link === null) return startRun();
+  // v3.0: 던전이 턴제로 바뀌는 동안 파티 던전은 잠시 닫는다
+  if (PARTY_CLOSED) {
+    toast('파티 던전은 턴제로 다시 만드는 중 · 혼자 들어가려면 파티를 나가 주세요', 'err');
+    haptic('err');
+    return;
+  }
   if (needAdventurer()) return;
   if (host !== null) {
     toast('파티원을 기다리는 중…', 'info');

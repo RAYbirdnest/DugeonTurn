@@ -44,15 +44,15 @@ export interface TrainDef {
 }
 
 export const TRAIN_INFO: Record<TrainKey, TrainDef> = {
-  endurance: { name: '지구력', how: '달리기(2칸 이동)할 때마다', per: '레벨업당 최대 스테미너 +0.67% · 회복 +1.0% (Lv30: +22% / +33%)' },
+  endurance: { name: '지구력', how: '던전을 걸을 때마다', per: '레벨업당 싸움이 없을 때 체력 회복 +2% (Lv30: +60%)' },
   strength: { name: '근력', how: '상대에게 피해를 줄 때마다', per: '레벨업당 주는 피해 +0.33% (Lv30: +11%)' },
   vitality: { name: '활력 단련', how: '피해를 받을 때마다', per: '레벨업당 최대 체력 +0.33% (Lv30: +11%)' },
-  reflex: { name: '반사 신경', how: '판정을 Good 이상으로 막을 때마다', per: '레벨업당 판정 여유 +0.67ms (Lv30: +22ms)' },
+  reflex: { name: '반사 신경', how: '예고 공격을 피하거나 막을 때마다', per: '레벨업당 막을 때 피해 감소 +0.67%p (Lv30: +20%p)' },
   search: { name: '수색', how: '상자를 열고 물건을 챙길 때마다', per: '레벨업당 상자 추가 드랍 +0.33% (Lv30: +11%)' },
   firstAid: { name: '응급 처치', how: '회복 물약을 마실 때마다', per: '레벨업당 물약 회복량 +1.33% (Lv30: +44%)' },
   fortitude: { name: '인내', how: '출혈·독·화상·둔화·약화 상태이상을 견딜 때마다', per: '레벨업당 받는 상태이상 지속 -0.40% (Lv30: -13%)' },
   precision: { name: '약점 간파', how: '치명타·그로기 피니시를 적중시킬 때마다', per: '레벨업당 치명타 피해 +0.33% (Lv30: +11%)' },
-  agilityTrain: { name: '기민함', how: '전투 중 물러나기·후퇴·무기 교체를 할 때마다', per: '레벨업당 후퇴 +0.27%p · 회피 +0.10%p (Lv30: +8%p / +3%p)' },
+  agilityTrain: { name: '기민함', how: '전투 중 무기를 바꿀 때마다', per: '레벨업당 회피 +0.37%p (Lv30: +11%p)' },
   survival: { name: '생존 본능', how: '던전 이벤트를 해결하거나 탈출에 성공할 때마다', per: '레벨업당 탈출 충전 시간 -0.33% (Lv30: -11%)' },
 };
 
@@ -79,13 +79,13 @@ export function trainCurrentText(key: TrainKey, level: number): string {
   const lv = Math.max(0, Math.min(TRAIN_MAX_LEVEL, Math.floor(level)));
   switch (key) {
     case 'endurance':
-      return `최대 스테미너 +${trainValue(20, lv)}% · 회복 +${trainValue(30, lv)}%`;
+      return `싸움이 없을 때 체력 회복 +${trainValue(30, lv) * 2}%`;
     case 'strength':
       return `주는 피해 +${trainValue(10, lv)}%`;
     case 'vitality':
       return `최대 체력 +${trainValue(10, lv)}%`;
     case 'reflex':
-      return `판정 여유 +${trainValue(20, lv)}ms`;
+      return `막을 때 피해 감소 +${trainValue(20, lv)}%p`;
     case 'search':
       return `상자 추가 드랍 +${trainValue(10, lv)}%`;
     case 'firstAid':
@@ -95,7 +95,7 @@ export function trainCurrentText(key: TrainKey, level: number): string {
     case 'precision':
       return `치명타 피해 +${trainValue(10, lv)}%`;
     case 'agilityTrain':
-      return `후퇴 +${trainValue(8, lv)}%p · 회피 +${trainValue(3, lv)}%p`;
+      return `회피 +${trainValue(8, lv) + trainValue(3, lv)}%p`;
     case 'survival':
       return `탈출 충전 -${trainValue(10, lv)}%`;
   }

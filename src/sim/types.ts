@@ -1,4 +1,3 @@
-import type { CardFight } from './cards';
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -52,8 +51,9 @@ export type Cmd =
   | { kind: 'goblinClose' }
   /** 마법사 스크롤북: 등록한 주문 중 index번째를 고른다 (탐험·전투 모두) */
   | { kind: 'selectSpell'; index: number }
-  /** 카드 전투 시험: 손패 index번째 카드를 낸다 */
-  | { kind: 'card'; index: number }
+  /** 턴제 던전: 공격·스킬 · 제자리에서 기다리기 */
+  | { kind: 'tact'; action: TurnAction }
+  | { kind: 'wait' }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
@@ -572,6 +572,8 @@ export interface Monster {
   stun: number;
   /** 재정비 남은 틱: 플레이어가 후퇴로 떼어 낸 상대. 쫓아오지 않고 다시 싸울 수 없다 */
   regroup: number;
+  /** 턴제: 나를 알아챘다 (깨어난 첫 턴은 알아채기만 한다) */
+  noticed?: boolean;
   /** 스킬별 남은 쿨타임 (MONSTERS[kind].skills 순서) */
   skillCds: number[];
   /** 시전 중인 대응 창 id, 없으면 -1 */
@@ -717,6 +719,70 @@ export interface Encounter {
   hazardDist?: number;
   /** 지면·용암 균열 남은 틱 */
   hazardTicks?: number;
+  /** 턴제 던전에서 잠깐 연 전투 */
+  turn?: boolean;
+}
+
+export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill';
+
+/** 예고된 공격: 다음 내 행동 뒤에 이 칸들을 때린다 */
+export interface TurnWind {
+  monsterId: number;
+  tiles: number[];
+  name: string;
+  damage: number;
+  debuff?: DebuffSpec;
+  check: CheckType;
+  /** 0이면 다음 내 행동 뒤에 떨어진다. 1 이상이면 그만큼 더 뒤 */
+  delay: number;
+  /** 예고했을 때 내가 이 칸들 위에 있었다 (벗어나면 회피 성공) */
+  aimed: boolean;
+  /** 이어지는 공격(보스)의 마지막이 아니다 */
+  more?: boolean;
+  bossTag?: Check['bossTag'];
+}
+
+/** 바닥에 남는 위험 지역 (지면 균열 · 용암) */
+export interface TurnZone {
+  tiles: number[];
+  left: number;
+  lava: boolean;
+}
+
+/** 지도 위에 띄울 피해 숫자 (한 턴만 유지) */
+export interface TurnHit {
+  x: number;
+  y: number;
+  amount: number;
+  hero: boolean;
+  crit: boolean;
+  blocked: boolean;
+  label: string;
+  /** 때린 몬스터 (영웅이 맞았을 때) */
+  by?: number;
+}
+
+export interface TurnState {
+  /** 이번 턴에 내가 휘두른 칸 · 예고 공격이 떨어진 칸 (화면용) */
+  swung: number[];
+  struck: number[];
+  acted: boolean;
+  actor?: number;
+  zones: TurnZone[];
+  /** 추가 행동 게이지 0~1000: 가득 차면 이번 행동 뒤에 세상이 멈춰 있다 */
+  bonus: number;
+  /** 이번 턴 막기 자세 (대기) · 'swap'은 빈틈 바꿔치기 */
+  guard: '' | 'guard' | 'swap';
+  /** 직전 턴에 힘을 모았다: 다음 공격은 완벽 공격 */
+  focus: boolean;
+  /** 이어지는 보스 공격의 가장 나쁜 결과 (0 피함 · 1 막음 · 2 맞음) */
+  worst: number;
+  n: number;
+  facing: Dir;
+  winds: TurnWind[];
+  hits: TurnHit[];
+  fighting: boolean;
+  calm: number;
 }
 
 /** lobby: 입장 전 준비 (창고·장비 정리, 시간이 흐르지 않음) */
@@ -814,8 +880,8 @@ export interface GameState {
   training?: boolean;
   /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */
   trainingPassive?: boolean;
-  /** 훈련장 카드 전투 시험 상태 (없으면 보통 전투) */
-  cards?: CardFight;
+  /** 턴제 던전 상태 (v3.0, 혼자 하는 던전) */
+  turn?: TurnState;
   tick: number;
   width: number;
   height: number;

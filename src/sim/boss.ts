@@ -425,7 +425,7 @@ function triggerVladFrenzy(state: GameState, m: Monster): void {
     state,
     m.id,
     'warn',
-    `백작 블라드 선혈 폭주!${heal > 0 ? ` 체력 +${heal} ·` : ''} 8초간 공격력 +25% · 속도 +20%`,
+    `백작 블라드 선혈 폭주!${heal > 0 ? ` 체력 +${heal} ·` : ''} 8초간 공격력 +25%`,
     heal > 0 ? { target: 'enemy', kind: 'heal', amount: heal, label: '선혈 폭주' } : undefined,
   );
 }
@@ -468,7 +468,7 @@ function triggerMalokInferno(state: GameState, enc: Encounter, m: Monster): void
     state,
     m.id,
     'warn',
-    '지옥군주 말로크 업화 폭주! 8초간 공격력 +25% · 발밑 용암 균열 분출 (다른 거리로 이동!)',
+    '지옥군주 말로크 업화 폭주! 8초간 공격력 +25% · 발밑 용암 균열 분출 (그 자리를 벗어나세요!)',
   );
 }
 
@@ -507,7 +507,7 @@ function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): v
     }
   }
   if (boss.boss !== undefined) boss.boss.guardsAlive = countBossGuards(state, enc);
-  broadcastRaidEvent(state, boss.id, 'warn', '해골 왕 2페이즈! 근위병 2기 소집 (생존 중 보스 피해 -40% · 지원 패링으로 격파)');
+  broadcastRaidEvent(state, boss.id, 'warn', '해골 왕 2페이즈! 근위병 2기 소집 (생존 중 보스 피해 -40% · 먼저 쓰러뜨려라)');
 }
 
 export interface BossTickHooks {
@@ -670,7 +670,7 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
           enc.hazardDist = enc.distance;
           enc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
         }
-        broadcastRaidEvent(state, m.id, 'warn', '심연 용암 분출! 현재 거리 칸에 용암 균열 생성 (다른 거리로 이동하세요!)');
+        broadcastRaidEvent(state, m.id, 'warn', '심연 용암 분출! 발밑에 용암 균열 생성 (그 자리를 벗어나세요!)');
       }
     }
   }
@@ -730,7 +730,7 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
             if (s === targetSlot) m.castingCheckId = c.id;
           });
         }
-        broadcastRaidEvent(state, m.id, 'warn', '백작 블라드 2페이즈! 적월 강림 · 6연타 핏빛 파도 (흘려내기 성공 시 실체화 취약!)');
+        broadcastRaidEvent(state, m.id, 'warn', '백작 블라드 2페이즈! 적월 강림 · 번갈아 밀려오는 핏빛 파도 (모두 피하면 실체화 취약!)');
       }
     } else if (m.kind === 'lordMalok') {
       const slots = raidActiveSlots(state, m.id);
@@ -752,7 +752,7 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
             if (s === targetSlot) m.castingCheckId = c.id;
           });
         }
-        broadcastRaidEvent(state, m.id, 'warn', '지옥군주 말로크 2페이즈! 심연 업화 대폭발 5연타 + 발밑 용암 균열 (파훼 시 갑각 대파손 · 과열 취약!)');
+        broadcastRaidEvent(state, m.id, 'warn', '지옥군주 말로크 2페이즈! 심연 업화 대폭발: 바닥이 번갈아 터진다 (매 턴 움직여 모두 피하면 갑각 대파손 · 과열 취약!)');
       }
     }
   }
@@ -906,7 +906,7 @@ export function onBossCheckResolved(
         b.partHp = Math.max(0, (b.partHp ?? 0) - 60);
         if (b.partHp <= 0) b.partBroken = true;
       }
-      broadcastRaidEvent(state, attacker.id, 'warn', '왕의 3연 참격 완파! 초대형 그로기 (+1.5초)!');
+      broadcastRaidEvent(state, attacker.id, 'warn', '왕의 3연 참격을 모두 피했다! 오래 그로기!');
       hooks.makeGroggy('왕의 3연 참격 완파', 15);
     } else if (grade === 'great') {
       if (b.partBroken !== true && (b.partHp ?? 0) > 0) {
@@ -929,7 +929,7 @@ export function onBossCheckResolved(
     b.partHp = Math.max(0, (b.partHp ?? 0) - shDmg);
     if (b.partHp <= 0) {
       b.partBroken = true;
-      broadcastRaidEvent(state, attacker.id, 'warn', '스왑 패링으로 왕의 대방패 파괴! 해골 왕 막기 확률 대폭 하락 + 그로기!');
+      broadcastRaidEvent(state, attacker.id, 'warn', '방패 밀치기를 피해 왕의 대방패 파괴! 해골 왕 막기 확률 대폭 하락 + 그로기!');
       hooks.makeGroggy('대방패 파괴');
     } else {
       logBoss(state, 'info', `왕의 대방패 균열! (${b.partHp}/${b.partMaxHp ?? BONE_KING_SHIELD_MAX})`);
@@ -940,7 +940,7 @@ export function onBossCheckResolved(
   if (attacker.kind === 'fleshGolem' && c.name === '대지 강타' && !evaded && dmgTaken > 0) {
     enc.hazardDist = enc.distance;
     enc.hazardTicks = GOLEM_HAZARD_TICKS;
-    logBoss(state, 'warn', `지면 균열 발생! 거리 ${enc.distance} 위험 구역 (다른 거리로 이동하세요!)`);
+    logBoss(state, 'warn', `지면 균열 발생! 빨갛게 빛나는 칸을 벗어나세요`);
   }
 
   // 백작 블라드: 적월의 핏빛 파도 파훼 · 선혈 게이지 증감
@@ -950,7 +950,7 @@ export function onBossCheckResolved(
       b.vulnTicks = VLAD_VULN_TICKS;
       b.bloodGauge = Math.max(0, (b.bloodGauge ?? 0) - 20);
       if (!alreadyFresh) {
-        broadcastRaidEvent(state, attacker.id, 'warn', '적월의 핏빛 파도 파훼! 백작 블라드 실체화 (4.5초간 받는 피해 +30%)');
+        broadcastRaidEvent(state, attacker.id, 'warn', '적월의 핏빛 파도 파훼! 백작 블라드 실체화 (4초간 받는 피해 +30%)');
       }
     }
     if (!evaded && grade === 'perfect') {
@@ -982,7 +982,7 @@ export function onBossCheckResolved(
     if (c.name === '용암 파동' && !evaded && dmgTaken > 0) {
       enc.hazardDist = enc.distance;
       enc.hazardTicks = MALOK_LAVA_HAZARD_TICKS;
-      logBoss(state, 'warn', `용암 균열 발생! 거리 ${enc.distance} 위험 구역 (다른 거리로 이동하세요!)`);
+      logBoss(state, 'warn', `용암 균열 발생! 붉게 끓는 칸을 벗어나세요`);
     }
     if (c.type === 'swap' && b.partBroken !== true && (b.partHp ?? 0) > 0 && !evaded && grade !== 'miss') {
       const shDmg = grade === 'perfect' ? 40 : 24;
@@ -990,7 +990,7 @@ export function onBossCheckResolved(
       if (b.partHp <= 0) {
         b.partBroken = true;
         b.vulnTicks = MALOK_VULN_TICKS;
-        broadcastRaidEvent(state, attacker.id, 'warn', '스왑 패링으로 흑요석 화염 갑각 파괴! 과열 취약 (5초 +30%) + 그로기!');
+        broadcastRaidEvent(state, attacker.id, 'warn', '파고들기를 피해 흑요석 화염 갑각 파괴! 과열 취약 (5초 +30%) + 그로기!');
         hooks.makeGroggy('화염 갑각 파괴');
       } else {
         logBoss(state, 'info', `흑요석 화염 갑각 균열! (${b.partHp}/${b.partMaxHp ?? MALOK_ARMOR_MAX})`);
