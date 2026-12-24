@@ -42,6 +42,27 @@ export function preloadPropImages(): void {
   for (const path of assetPaths('props/')) propImage(path);
 }
 
+const shades = new Map<string, HTMLCanvasElement>();
+/** 어두운 곳의 그림: 그림 모양대로만 어둡게 한다 (l 0~1 밝기, 여섯 단계로 만들어 두고 다시 쓴다) */
+function shaded(path: string, img: HTMLImageElement, l: number): HTMLImageElement | HTMLCanvasElement {
+  const step = Math.round(Math.max(0, Math.min(1, l)) * 6);
+  if (step === 6) return img;
+  const key = `${path}|${step}`;
+  const hit = shades.get(key);
+  if (hit !== undefined) return hit;
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const g = c.getContext('2d');
+  if (g === null) return img;
+  g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = `rgba(8,5,3,${0.8 * (1 - step / 6)})`;
+  g.fillRect(0, 0, c.width, c.height);
+  shades.set(key, c);
+  return c;
+}
+
 type Ctx = CanvasRenderingContext2D;
 
 /** 폭발통. (x, y)는 바닥 가운데, s는 높이. fuse: 불이 붙었다 */
@@ -51,7 +72,7 @@ export function drawBarrel(ctx: Ctx, x: number, y: number, s: number, now: numbe
   ctx.beginPath();
   ctx.ellipse(x, y, s * 0.4, s * 0.09, 0, 0, Math.PI * 2);
   ctx.fill();
-  if (img !== null) ctx.drawImage(img, x - s / 2, y - s, s, s);
+  if (img !== null) ctx.drawImage(shaded('props/barrel.webp', img, 1 - dim), x - s / 2, y - s, s, s);
   else {
     const w = s * 0.34;
     const g = ctx.createLinearGradient(x - w, 0, x + w, 0);
@@ -99,7 +120,7 @@ export function drawBarrel(ctx: Ctx, x: number, y: number, s: number, now: numbe
     ctx.fill();
     drawFlame(ctx, x, y - s * 0.36, s * 0.2, 0, 0, '#ffcf6a', '#ffe9b0');
   }
-  if (dim > 0) {
+  if (img === null && dim > 0) {
     ctx.fillStyle = `rgba(8,5,3,${dim})`;
     ctx.beginPath();
     ctx.ellipse(x, y - s * 0.47, s * 0.4, s * 0.52, 0, 0, Math.PI * 2);
@@ -259,7 +280,7 @@ export function drawBrazier(ctx: Ctx, x: number, y: number, s: number, now: numb
   }
   const img = propImage('props/brazier.webp');
   if (img !== null) {
-    ctx.drawImage(img, x - s / 2, y - s, s, s);
+    ctx.drawImage(shaded('props/brazier.webp', img, on ? 1 : l), x - s / 2, y - s, s, s);
     return;
   }
   const b = on ? 1 : l;
@@ -299,9 +320,10 @@ export function drawBrazier(ctx: Ctx, x: number, y: number, s: number, now: numb
 /** 벽 지렛대. down 0~1: 내려간 정도 */
 export function drawLever(ctx: Ctx, x: number, y: number, u: number, down: number, l: number): void {
   const s = u * 0.15;
-  const img = propImage(down > 0.5 ? 'props/lever_down.webp' : 'props/lever_up.webp');
+  const path = down > 0.5 ? 'props/lever_down.webp' : 'props/lever_up.webp';
+  const img = propImage(path);
   if (img !== null) {
-    ctx.drawImage(img, x - s * 1.8, y - s * 1.8, s * 3.6, s * 3.6);
+    ctx.drawImage(shaded(path, img, l), x - s * 1.8, y - s * 1.8, s * 3.6, s * 3.6);
     return;
   }
   ctx.fillStyle = lit([46, 40, 36], l);
@@ -335,7 +357,7 @@ export function drawBell(ctx: Ctx, x: number, y: number, u: number, sway: number
   ctx.rotate(sway);
   const img = propImage('props/bell.webp');
   if (img !== null) {
-    ctx.drawImage(img, -s * 1.7, -s * 0.25, s * 3.4, s * 3.4);
+    ctx.drawImage(shaded('props/bell.webp', img, l), -s * 1.7, -s * 0.25, s * 3.4, s * 3.4);
     ctx.restore();
     return;
   }
@@ -369,7 +391,7 @@ export function drawTablet(ctx: Ctx, x: number, y: number, u: number, l: number,
   const s = u * 0.19;
   const img = propImage('props/tablet.webp');
   if (img !== null) {
-    ctx.drawImage(img, x - s * 1.2, y - s * 1.2, s * 2.4, s * 2.4);
+    ctx.drawImage(shaded('props/tablet.webp', img, read ? l * 0.7 : Math.max(0.45, l)), x - s * 1.2, y - s * 1.2, s * 2.4, s * 2.4);
     return;
   }
   ctx.fillStyle = lit([92, 82, 70], l);
