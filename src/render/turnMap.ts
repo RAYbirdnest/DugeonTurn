@@ -126,7 +126,7 @@ function turnSounds(state: GameState, hurt: boolean, cmd: Cmd): void {
   const cls = state.hero.classId;
   const dealt = t.hits.filter((x) => !x.hero);
   const motion = fpsAct();
-  if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : 0);
+  if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : motion === 'kick' ? 'block' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : motion === 'kick' ? 120 : 0);
   else if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
   // fps.ts의 연출 시각에 맞춘다: 내 공격 170ms · 몬스터 공격 420ms
   const mine = t.acted ? 170 : 0;
@@ -488,6 +488,7 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
   }
   drawAct(ctx, B.weapon, w.skill, SKILLS[w.skill].name, '5', cdTurns(state, w.skill));
   drawAct(ctx, B.wait, undefined, '막기', 'C', 0);
+  if (state.training !== true) drawAct(ctx, B.kick, undefined, '차기', 'V', state.turn?.kickCd ?? 0);
   if (state.turn?.focus === true) {
     // 힘을 모았다: 다음 공격은 완벽 공격
     ctx.save();
@@ -506,6 +507,7 @@ export function hitTurnButton(B: TurnButtons, x: number, y: number): TurnAction 
   if (inR(B.skill2)) return 'classSkill2';
   if (inR(B.weapon)) return 'weaponSkill';
   if (inR(B.wait)) return 'wait';
+  if (inR(B.kick)) return 'kick';
   return null;
 }
 

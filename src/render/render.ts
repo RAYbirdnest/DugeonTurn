@@ -1,4 +1,7 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
+import { contractMet, contractText } from '../sim/run';
+import { isRealBoss } from '../sim/boss';
+import { isLit } from '../sim/torch';
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
@@ -620,6 +623,11 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, w: number, state: GameStat
     if (d.ticks <= 0) continue;
     const col = DEBUFF_COLOR[d.kind];
     pill(`${DEBUFF_LABEL[d.kind]}${d.kind === 'poison' && d.stacks > 1 ? ` ×${d.stacks}` : ''} ${Math.ceil(d.ticks / TURN_TICKS)}턴`, col, true, dotIcon(col));
+  }
+  // 아직 나를 모르는 적이 보이면 지금 자리가 밝은지 알려 준다
+  if (state.ground !== undefined && state.monsters.some((m) => m.alive && !m.active && m.mood !== undefined && isVisible(state, m.x, m.y))) {
+    if (isLit(state, h.x, h.y)) pill('밝은 곳: 눈에 띈다', '#ffc860', true, dotIcon('#ffc860'));
+    else pill('어두운 곳: 숨었다', '#8fb8ff', true, dotIcon('#8fb8ff'));
   }
   if (isInFog(state, h.x, h.y)) {
     pill('저주의 안개! 피해 중', '#e878ff', true, dotIcon('#e878ff'));
@@ -1551,6 +1559,9 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
   const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };
   if (state.training !== true) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  const job = contractText(state);
+  const bossNear = state.monsters.some((m) => m.alive && m.active && isRealBoss(m) && isVisible(state, m.x, m.y));
+  if (job !== '' && !bossNear) txt(ctx, fit(ctx, job, badge.w + 60, 12, true), badge.x + badge.w / 2, badge.y + badge.h + 11, 12, contractMet(state) && state.run?.contract !== 'swift' ? '#a8f0b0' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
   drawTurnBoss(ctx, w, state);
   // 열린 탈출구가 있으면 배지 옆에 초록 표시 (위치는 지도에서 대략)
   // 숨은 고정 탈출구는 세지 않는다 (직접 찾아야 한다)
@@ -1611,7 +1622,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null) {
-    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 

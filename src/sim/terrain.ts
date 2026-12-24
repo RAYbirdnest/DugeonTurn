@@ -231,7 +231,7 @@ export function breakWall(state: GameState, x: number, y: number): boolean {
   return true;
 }
 
-/** 함정에 다쳤다. 이것으로 쓰러지면 의뢰 「덫꾼의 솜씨」가 오른다 */
+/** 함정에 다쳤다. 이것으로 쓰러지면 임무 「덫꾼의 솜씨」가 오른다 */
 function trapHurt(state: GameState, m: Monster, normal: number, boss: number, label: string): void {
   if (!m.alive) return;
   m.active = true;

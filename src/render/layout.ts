@@ -274,6 +274,8 @@ export interface TurnButtons {
   skill2: Rect;
   weapon: Rect;
   wait: Rect;
+  /** 걷어차기 (v5.0) */
+  kick: Rect;
 }
 
 export interface Hotbar {
@@ -341,7 +343,7 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
       interact: { x: Math.round(w / 2 - iw / 2), y: hb.box.y - ih - 28, w: iw, h: ih },
       dpad: null,
       hotbar: hb,
-      turn: { basic: at(0), skill1: at(1), skill2: at(2), weapon: at(3), wait: at(4) },
+      turn: { basic: at(0), skill1: at(1), skill2: at(2), weapon: at(3), wait: at(4), kick: at(5) },
     };
   }
   const pad = 12;
@@ -351,7 +353,7 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const u = Math.max(46, Math.min(58, Math.round(h * 0.135)));
   const big = (i: number): Rect => ({ x: w - pad - b - i * (b + gap), y: h - pad - b, w: b, h: b });
   const small = (i: number): Rect => ({ x: w - pad - u - i * (u + gap), y: h - pad - b - 10 - u, w: u, h: u });
-  const turn: TurnButtons = { basic: big(0), skill1: big(1), skill2: big(2), weapon: big(3), wait: small(0) };
+  const turn: TurnButtons = { basic: big(0), skill1: big(1), skill2: big(2), weapon: big(3), wait: small(0), kick: w >= 620 ? small(5) : { x: w - pad - u, y: small(0).y - gap - u, w: u, h: u } };
   const swap = small(1);
   const potion = small(2);
   const bag = small(3);

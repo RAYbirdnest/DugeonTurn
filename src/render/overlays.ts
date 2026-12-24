@@ -1,5 +1,7 @@
 // 지도, 페이즈 배지
-import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { G_STAIRS } from '../sim/ground';
+import { GROUND_COLOR } from './fps';
+import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TURN_TICKS, TILE_CRACK, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { DIFFICULTY_LABEL } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { mateViews } from '../sim/party';
@@ -23,7 +25,7 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
   const shrinking = state.fog?.shrinking === true;
   const urgent = inFog || remain <= COLLAPSE_WARN_TICKS;
   const label = isLastPhase(state) ? '완전 잠식까지' : shrinking ? '안개 축소 중' : '저주의 안개';
-  const str = `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} · ${label} ${state.turn !== undefined ? `${Math.ceil(remain / TURN_TICKS)}턴` : formatTicks(remain, TICK_MS)}`;
+  const str = `${state.floor !== undefined ? `${state.floor}층 · ` : ''}페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} · ${label} ${state.turn !== undefined ? `${Math.ceil(remain / TURN_TICKS)}턴` : formatTicks(remain, TICK_MS)}`;
   const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
   if (inFog) {
     const a = 0.72 + 0.22 * Math.sin(realMs / 130);
@@ -54,7 +56,7 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
 
 // ---- 지도 ------------------------------------------------------------------
 
-let mapTileCache: { seed: number; width: number; height: number; ts: number; exploredCount: number; doorHash: number; c: HTMLCanvasElement } | null = null;
+let mapTileCache: { tiles: Uint8Array; seed: number; width: number; height: number; ts: number; exploredCount: number; doorHash: number; c: HTMLCanvasElement } | null = null;
 
 function mapTilesCanvas(state: GameState, ts: number): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
@@ -64,10 +66,11 @@ function mapTilesCanvas(state: GameState, ts: number): HTMLCanvasElement | null 
   for (let i = 0; i < n; i++) {
     if (state.explored[i] === 0) continue;
     exploredCount++;
-    if (state.tiles[i] === TILE_DOOR) doorHash = ((doorHash * 31) ^ i) | 0;
+    if (state.tiles[i] === TILE_DOOR || state.tiles[i] === TILE_CRACK) doorHash = ((doorHash * 31) ^ i) | 0;
   }
   if (
     mapTileCache !== null &&
+    mapTileCache.tiles === state.tiles &&
     mapTileCache.seed === state.seed &&
     mapTileCache.width === state.width &&
     mapTileCache.height === state.height &&
@@ -96,11 +99,11 @@ function mapTilesCanvas(state: GameState, ts: number): HTMLCanvasElement | null 
       const i = row + x;
       if (state.explored[i] === 0) continue;
       const t = state.tiles[i];
-      g.fillStyle = t === TILE_DOOR ? '#c08a30' : t === TILE_WALL ? '#2a2219' : '#6a5a44';
+      g.fillStyle = t === TILE_DOOR ? '#c08a30' : t === TILE_CRACK ? '#8a7a5a' : t === TILE_WALL ? '#2a2219' : '#6a5a44';
       g.fillRect(x * ts, y * ts, ts, ts);
     }
   }
-  mapTileCache = { seed: state.seed, width: state.width, height: state.height, ts, exploredCount, doorHash, c };
+  mapTileCache = { tiles: state.tiles, seed: state.seed, width: state.width, height: state.height, ts, exploredCount, doorHash, c };
   return c;
 }
 
@@ -113,7 +116,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   const ox = Math.floor((w - ts * state.width) / 2);
   const oy = Math.floor((h - ts * state.height) / 2) + 20;
 
-  text(ctx, fit(ctx, `지도 · ${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w - 24, 15, true, false, 18), w / 2, Math.max(8, oy - 46), 15, '#ece0c2', 'center', true, 18);
+  text(ctx, fit(ctx, `지도 · ${state.floor !== undefined ? `${state.floor}층 · ` : ''}${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w - 24, 15, true, false, 18), w / 2, Math.max(8, oy - 46), 15, '#ece0c2', 'center', true, 18);
 
   const tileLayer = mapTilesCanvas(state, ts);
   if (tileLayer !== null) {
@@ -128,6 +131,26 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
         ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
       }
     }
+  }
+  // 지형 (본 것만)
+  if (state.ground !== undefined) {
+    for (let i = 0; i < state.ground.length; i++) {
+      const col = GROUND_COLOR[state.ground[i]];
+      if (col === undefined || state.explored[i] === 0) continue;
+      const x = i % state.width;
+      const y = Math.floor(i / state.width);
+      ctx.fillStyle = col;
+      ctx.fillRect(ox + x * ts, oy + y * ts, ts, ts);
+      if (state.ground[i] === G_STAIRS) text(ctx, '계단', ox + (x + 0.5) * ts, oy + y * ts - 14, 11, '#ffe2a0', 'center', true);
+    }
+  }
+  const rel = state.run?.relic;
+  if (rel !== undefined) {
+    ctx.fillStyle = '#c04aff';
+    ctx.beginPath();
+    ctx.arc(ox + (rel.x + 0.5) * ts, oy + (rel.y + 0.5) * ts, Math.max(4, ts * 0.8), 0, Math.PI * 2);
+    ctx.fill();
+    text(ctx, '저주받은 유물', ox + (rel.x + 0.5) * ts, oy + rel.y * ts - 16, 11, '#e0b0ff', 'center', true);
   }
   // 저주의 안개 (원형 자기장)와 다음 안전 구역
   const fog = state.fog;

@@ -96,7 +96,9 @@ import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type 
 import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { setSfxVolume, sfx, VOLUMES, wakeSfx } from './render/sfx';
-import { TILE_WALL } from './sim/constants';
+import { TILE_CRACK, TILE_WALL } from './sim/constants';
+import { G_BARREL, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, groundBlocked } from './sim/ground';
+import { CONTRACT_IDS, CONTRACTS, contractGold, MUTATOR_IDS, MUTATORS, newRun, type ContractId, type MutatorId } from './sim/run';
 import { isVisible } from './sim/vision';
 import { cancelPattern, drawPattern, type PatDir, patternActive, patternDown, patternInput, patternMove, patternPress, patternRelease, patternUp, startPattern, tickPattern } from './render/fpsPattern';
 import { finishTarget, fpsBanner, fpsBusy, fpsMonsterAt, fpsCueAt, fpsTileAt, setFpsSoft, relDir } from './render/fps';
@@ -121,7 +123,7 @@ import { preloadSkillIcons } from './render/skillIcons';
 import { preloadPerkIcons } from './render/perkIcons';
 import { drawSortieModal, hitSortieModal, preloadThemeBanners, type SortieModalInfo } from './render/sortieModal';
 import { defOf } from './sim/monsters';
-import { forceTrainingGroggy, heroActionInfo } from './sim/combat';
+import { currentWeapon, forceTrainingGroggy, heroActionInfo } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { GAUGE_MAX, MAX_LEVEL, TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, type CheckType, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
@@ -129,7 +131,7 @@ import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissi
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { TurnWind, TurnAction, AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, SwipeDir } from './sim/types';
+import type { TurnWind, TurnAction, AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, RunInfo, SwipeDir } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -173,6 +175,8 @@ interface Settings {
   vibrate: boolean;
   /** 화면 흔들림·번쩍임 약하게 */
   soft: boolean;
+  /** 이미 본 지형 안내 */
+  tips: string[];
   /** 효과음 크기 0~1 */
   sound: number;
   /** 창고 정렬 (sortToString 형식) */
@@ -204,7 +208,7 @@ interface Settings {
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, soft: false, sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, onboardingDone: false };
+  const out: Settings = { latencyMs: 0, vibrate: true, soft: false, tips: [], sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, onboardingDone: false };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -213,6 +217,7 @@ function loadSettings(): Settings {
       if (Number.isFinite(lat)) out.latencyMs = Math.max(LATENCY_MIN, Math.min(LATENCY_MAX, lat));
       if (typeof v.vibrate === 'boolean') out.vibrate = v.vibrate;
       if (typeof v.soft === 'boolean') out.soft = v.soft;
+      if (Array.isArray(v.tips)) out.tips = v.tips.filter((x: unknown): x is string => typeof x === 'string');
       if (typeof v.sound === 'number' && v.sound >= 0 && v.sound <= 1) out.sound = v.sound;
       out.stashSort = sortToString(sortFromString(v.stashSort));
       if (typeof v.dmSeen === 'number' && Number.isFinite(v.dmSeen)) out.dmSeen = v.dmSeen;
@@ -1873,7 +1878,36 @@ function normalDungeonGearError(): string | null {
 }
 
 /** paid: 나이트메어 입장비 확인을 이미 받았다 */
-function startRun(paid = false, supplyAsked = false): void {
+/** 이번에 들어갈 던전의 변수와 임무 후보 (들어가기 전까지는 다시 열어도 그대로) */
+let dealt: { mutator: MutatorId; offers: ContractId[] } | null = null;
+
+function dealRun(): { mutator: MutatorId; offers: ContractId[] } {
+  if (dealt !== null) return dealt;
+  const pool = [...CONTRACT_IDS];
+  const offers: ContractId[] = [];
+  while (offers.length < 3) offers.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  dealt = { mutator: MUTATOR_IDS[Math.floor(Math.random() * MUTATOR_IDS.length)], offers };
+  return dealt;
+}
+
+/** 임무를 고르고 출정한다 */
+function pickContract(paid: boolean): void {
+  const d = dealRun();
+  const m = MUTATORS[d.mutator];
+  const x = settings.difficulty === 'nightmare' ? 2 : 1;
+  void askChoice({
+    title: `이번 던전: ${m.name}`,
+    lines: [`${m.desc}${m.good !== '' ? ` · ${m.good}` : ''}`, '임무를 하나 고르세요. 목표를 채우고 탈출하면 보상을 받습니다.'],
+    choices: [...d.offers.map((id) => ({ label: `${CONTRACTS[id].name} · ${CONTRACTS[id].gold * x}G`, sub: CONTRACTS[id].desc })), { label: '임무 없이 출정', sub: '보상도 부담도 없다' }],
+    cancel: '그만두기',
+  }).then((pick) => {
+    if (pick === null) return;
+    dealt = null;
+    startRun(paid, true, newRun(d.mutator, d.offers[pick] ?? null));
+  });
+}
+
+function startRun(paid = false, supplyAsked = false, deal?: RunInfo): void {
   if (isLobby() && currentAdv() === null) return void needAdventurer();
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   if (!isLobby()) return;
@@ -1933,6 +1967,7 @@ function startRun(paid = false, supplyAsked = false): void {
     toast(`길잡이 비용 ${fee}골드가 모자란다`, 'err');
     return;
   }
+  if (deal === undefined) return pickContract(paid);
   if (lobbyTutorial !== null) closeLobbyTutorial(true);
   newsUi.open = false;
   sortieModal = { open: false, soloOverride: false };
@@ -1946,7 +1981,7 @@ function startRun(paid = false, supplyAsked = false): void {
   goldSinks = commitRunGoldSinks(goldSinks, insureKey(), state.equipment);
   saveGoldSinks(goldSinks);
   saveLobby();
-  enterDungeon(state, settings.difficulty, settings.dungeonTheme);
+  enterDungeon(state, settings.difficulty, settings.dungeonTheme, deal);
   if (usedBless !== null) toast(`출정 축복 「${BLESSINGS[usedBless].name}」 발동!`, 'gold');
   runXp = null;
   profile = onEnter(profile, state);
@@ -1977,6 +2012,11 @@ function finalizeRun(): void {
   const bagRawForVoid = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
   const voidSettled = settleVoidPouchesOnEnd(bagRawForVoid, state.phase === 'escaped');
   profile = onEnd(profile, state, blessXpPct, signedInNow);
+  const bounty = contractGold(state);
+  if (bounty > 0 && state.run?.contract != null) {
+    profile = { ...profile, gold: profile.gold + bounty };
+    state.endReason += ` · 임무 「${CONTRACTS[state.run.contract].name}」 완료 +${bounty}G`;
+  } else if (state.phase === 'escaped' && state.run?.contract != null) state.endReason += ' · 임무는 실패했다';
   if (state.phase !== 'escaped' && voidSettled.preserved.length > 0) {
     const vNames = voidSettled.preserved.map((it) => itemTitle(it)).join(', ');
     toast(`공허 주머니 ${voidSettled.consumedPouches}개 소멸 · 봉인된 ${voidSettled.preserved.length}개 창고 보존 (${vNames})`, 'gold');
@@ -3076,7 +3116,7 @@ function heroStepMove(action: 'approach' | 'retreatStep'): void {
 }
 
 /** 턴제 던전 키: 공격 · 스킬 · 대기 */
-const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', Digit3: 'classSkill', Digit4: 'classSkill2', Digit5: 'weaponSkill', KeyX: 'weaponSkill', KeyC: 'wait', KeyZ: 'wait' };
+const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', Digit3: 'classSkill', Digit4: 'classSkill2', Digit5: 'weaponSkill', KeyX: 'weaponSkill', KeyC: 'wait', KeyZ: 'wait', KeyV: 'kick' };
 
 const PATTERN_KEYS: Record<string, PatDir> = { ArrowLeft: 0, KeyA: 0, ArrowUp: 1, KeyW: 1, ArrowRight: 2, KeyD: 2, ArrowDown: 3, KeyS: 3 };
 
@@ -3214,6 +3254,8 @@ function findPath(tx: number, ty: number): number[] | null {
   for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) avoid.add(m.y * W + m.x);
   for (const z of state.turn?.zones ?? []) for (const i of z.tiles) avoid.add(i);
   for (const q of state.turn?.winds ?? []) for (const i of q.tiles) avoid.add(i);
+  // 구덩이와 폭발통은 돌아가고, 가시는 목적지가 아니면 피한다
+  if (state.ground !== undefined) for (let i = 0; i < state.ground.length; i++) if (groundBlocked(state, i) || state.ground[i] === G_SPIKE) avoid.add(i);
   avoid.delete(goal);
   const from = new Map<number, number>([[start, -1]]);
   const queue = [start];
@@ -3227,7 +3269,7 @@ function findPath(tx: number, ty: number): number[] | null {
       const y = cy + dy;
       if (x < 0 || y < 0 || x >= W || y >= state.height) continue;
       const i = y * W + x;
-      if (from.has(i) || state.tiles[i] === TILE_WALL || state.explored[i] !== 1 || state.collapsed[i] === 1 || avoid.has(i)) continue;
+      if (from.has(i) || state.tiles[i] === TILE_WALL || state.tiles[i] === TILE_CRACK || state.explored[i] !== 1 || state.collapsed[i] === 1 || avoid.has(i)) continue;
       from.set(i, cur);
       queue.push(i);
     }
@@ -3243,6 +3285,59 @@ const dirTo = (x: number, y: number): Dir => {
   const dy = y - state.hero.y;
   return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
 };
+
+/** 발밑이나 앞에 있는 것과 상호작용. 계단은 내려갈지 먼저 묻는다 */
+function interactNow(): void {
+  const what = interactTarget(state);
+  if (what === null || pending.length > 0) return;
+  stopTravel();
+  if (what.kind !== 'stairs') {
+    pending.push({ kind: 'interact' });
+    return;
+  }
+  const from = state.floor;
+  void askChoice({
+    title: what.label,
+    lines: ['아래로 갈수록 적이 강하고 전리품이 좋습니다. 한 번 내려가면 올라올 수 없고, 탈출구는 그 층에서 다시 열려야 합니다.'],
+    choices: [{ label: '내려간다', sub: '체력을 12% 회복한다' }],
+    cancel: '아직 둘러본다',
+  }).then((pick) => {
+    if (pick === 0 && state.floor === from) pending.push({ kind: 'descend' });
+  });
+}
+
+/** 처음 보는 지형을 한 번씩만 알려 준다 */
+const GROUND_TIP: Readonly<Record<string, string>> = {
+  [G_SPIKE]: '가시 바닥: 네 턴마다 솟는다. 구멍이 붉어지면 물러나세요. 적도 다칩니다',
+  [G_PIT]: '구덩이: 적을 걷어차(V · 차기 버튼) 떨어뜨리세요. 직접 뛰어내리면 아래층으로 갑니다',
+  [G_OIL]: '기름: 불이 닿으면 여섯 턴 동안 타오른다. 적을 꾀어 들이세요',
+  [G_BARREL]: '폭발통: 걸어서 밀고, 때리면 한 턴 뒤 터진다. 걷어차면 굴러가 부딪히면 터집니다',
+  [G_STAIRS]: '계단: 아래층은 더 위험하고 전리품이 좋다. 탈출할지 내려갈지 고르세요',
+  crack: '금 간 벽: 때리거나 걷어차면 무너진다. 뒤에 숨은 방이 있습니다',
+  calm: '적이 아직 나를 모른다. 등 뒤에서 치면 피해가 두 배입니다. 어두운 곳에서는 눈에 잘 띄지 않아요',
+};
+
+function terrainTips(): void {
+  if (state.turn === undefined || state.ground === undefined || state.phase !== 'explore') return;
+  const seen = settings.tips;
+  const h = state.hero;
+  const tell = (key: string): boolean => {
+    if (seen.includes(key)) return false;
+    seen.push(key);
+    saveSettings();
+    toast(GROUND_TIP[key], 'info');
+    return true;
+  };
+  for (let y = Math.max(0, h.y - 3); y <= Math.min(state.height - 1, h.y + 3); y++) {
+    for (let x = Math.max(0, h.x - 3); x <= Math.min(state.width - 1, h.x + 3); x++) {
+      const i = y * state.width + x;
+      if (state.explored[i] === 0) continue;
+      const g = state.ground[i];
+      if ((g !== 0 && tell(String(g))) || (state.tiles[i] === TILE_CRACK && tell('crack'))) return;
+    }
+  }
+  if (!seen.includes('calm') && state.monsters.some((m) => m.alive && !m.active && m.mood !== undefined && isVisible(state, m.x, m.y))) tell('calm');
+}
 
 /** 지도 칸을 눌렀다: 몬스터면 고르고(이미 고른 몬스터면 공격), 빈칸이면 걸어간다 */
 function tapTile(sx: number, sy: number): void {
@@ -3266,7 +3361,16 @@ function tapTile(sx: number, sy: number): void {
   const at = fpsTileAt(state, sx, sy);
   if (at === null) return;
   if (at.x === h.x && at.y === h.y) {
-    if (interactTarget(state) !== null) pending.push({ kind: 'interact' });
+    interactNow();
+    return;
+  }
+  if (groundAt(state, at.x, at.y) === G_BARREL) {
+    // 폭발통: 원거리 무기는 쏘고, 바로 앞이면 친다. 멀면 그쪽을 바라본다
+    const d = Math.max(Math.abs(at.x - h.x), Math.abs(at.y - h.y));
+    const w = currentWeapon(h);
+    if ((w.ranged || w.dmgType === 'magic') && d <= 5) pending.push({ kind: 'tact', action: 'basic', tile: at.y * state.width + at.x });
+    else if (Math.abs(at.x - h.x) + Math.abs(at.y - h.y) === 1) pending.push({ kind: 'face', dir: dirTo(at.x, at.y) }, { kind: 'tact', action: 'basic', tile: at.y * state.width + at.x });
+    else pending.push({ kind: 'face', dir: dirTo(at.x, at.y) });
     return;
   }
   const path = findPath(at.x, at.y);
@@ -3789,7 +3893,7 @@ window.addEventListener('keydown', (e) => {
   if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || (e.code === 'Space' && !inDanger(state)))) {
     if (interactTarget(state) !== null) {
       e.preventDefault();
-      if (!e.repeat) pending.push({ kind: 'interact' });
+      if (!e.repeat) interactNow();
       return;
     }
   }
@@ -5334,7 +5438,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   const L = exploreLayout(cssW, cssH);
   if (openSite(state) === null && openGoblinShop(state) === null && interactTarget(state) !== null && inRect(L.interact, x, y)) {
-    pending.push({ kind: 'interact' });
+    interactNow();
     return;
   }
   if (inRect(L.map, x, y)) {
@@ -6250,6 +6354,7 @@ function tickOnce(): void {
     haptic('err');
   }
   if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
+  if (cmd !== null) terrainTips();
   if (state.phase === 'dead' || state.phase === 'escaped') {
     if (!endSounded) sfx(state.phase === 'dead' ? 'dead' : 'win', 250);
     endSounded = true;

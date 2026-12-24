@@ -1,4 +1,4 @@
-// 판마다 달라지는 것 (v5.0): 던전 변수 하나와 의뢰 하나. 들어가기 전에 보고 고른다.
+// 판마다 달라지는 것 (v5.0): 던전 변수 하나와 임무 하나. 들어가기 전에 보고 고른다.
 import type { GameState, RunInfo } from './types';
 import { pct } from './util';
 
@@ -32,7 +32,7 @@ export function newRun(mutator: MutatorId, contract: ContractId | null): RunInfo
   return { mutator, contract, count: 0 };
 }
 
-/** 의뢰 목표를 채웠는지 (탈출까지 해야 보상을 받는다) */
+/** 임무 목표를 채웠는지 (탈출까지 해야 보상을 받는다) */
 export function contractMet(state: GameState): boolean {
   const r = state.run;
   if (r === undefined || r.contract === null) return false;
@@ -40,24 +40,24 @@ export function contractMet(state: GameState): boolean {
   return r.count >= CONTRACTS[r.contract].need;
 }
 
-/** 의뢰 진행 +1 */
+/** 임무 진행 +1 */
 export function contractStep(state: GameState, id: ContractId, n = 1): void {
   const r = state.run;
   if (r === undefined || r.contract !== id) return;
   const need = CONTRACTS[id].need;
   if (r.count >= need) return;
   r.count = Math.min(need, r.count + n);
-  state.events.push({ type: 'warn', text: r.count >= need ? `의뢰 「${CONTRACTS[id].name}」 목표 달성! 이제 탈출하면 보상을 받는다` : `의뢰 「${CONTRACTS[id].name}」 ${r.count}/${need}` });
+  state.events.push({ type: 'warn', text: r.count >= need ? `임무 「${CONTRACTS[id].name}」 목표 달성! 이제 탈출하면 보상을 받는다` : `임무 「${CONTRACTS[id].name}」 ${r.count}/${need}` });
 }
 
-/** 탈출하면 받는 의뢰 보상 골드 */
+/** 탈출하면 받는 임무 보상 골드 */
 export function contractGold(state: GameState): number {
   const r = state.run;
   if (r === undefined || r.contract === null || state.phase !== 'escaped' || !contractMet(state)) return 0;
   return CONTRACTS[r.contract].gold * (state.difficulty === 'nightmare' ? 2 : 1);
 }
 
-/** 화면에 보일 의뢰 한 줄 */
+/** 화면에 보일 임무 한 줄 */
 export function contractText(state: GameState): string {
   const r = state.run;
   if (r === undefined || r.contract === null) return '';

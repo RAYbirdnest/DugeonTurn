@@ -904,11 +904,11 @@ export interface GameEvent {
   fx?: CombatFx;
 }
 
-/** 이번 판의 던전 변수와 의뢰 (run.ts) */
+/** 이번 판의 던전 변수와 임무 (run.ts) */
 export interface RunInfo {
   mutator: MutatorId;
   contract: ContractId | null;
-  /** 의뢰 진행 */
+  /** 임무 진행 */
   count: number;
   /** 저주받은 유물이 놓인 곳 (아직 안 주웠을 때) · 들고 있다 */
   relic?: { x: number; y: number };
@@ -933,7 +933,7 @@ export interface GameState {
   trainingPassive?: boolean;
   /** 턴제 던전 상태 (v3.0, 혼자 하는 던전) */
   turn?: TurnState;
-  /** 지금 층 1~3 (v5.0) · 바닥 지형(ground.ts) · 꺼진 횃불 번호 · 이번 판의 변수와 의뢰 */
+  /** 지금 층 1~3 (v5.0) · 바닥 지형(ground.ts) · 꺼진 횃불 번호 · 이번 판의 변수와 임무 */
   floor?: number;
   ground?: Uint8Array;
   doused?: number[];

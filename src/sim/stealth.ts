@@ -30,6 +30,9 @@ export function sightNow(state: GameState): number {
   return isLit(state, state.hero.x, state.hero.y) ? SIGHT_LIT : SIGHT_DARK;
 }
 
+/** 화면용: 이 몬스터가 내 쪽을 보고 있다 */
+export const seesMe = (state: GameState, m: Monster): boolean => inFront(m, state.hero.x, state.hero.y);
+
 /** 이 몬스터가 바라보는 쪽에 내가 있다 */
 function inFront(m: Monster, x: number, y: number): boolean {
   const [fx, fy] = VEC[m.look ?? 'down'];

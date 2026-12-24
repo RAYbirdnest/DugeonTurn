@@ -655,8 +655,8 @@ function descend(state: GameState, fell: boolean): void {
     }
   }
   const r = state.run;
-  if (r?.relic !== undefined) state.events.push({ type: 'warn', text: '의뢰: 이 층 어딘가에 저주받은 유물이 있다 (지도에 표시)' });
-  if (next === 2 && r?.contract === 'named') state.events.push({ type: 'warn', text: '의뢰: 이 층 어딘가에 현상 수배된 네임드가 있다' });
+  if (r?.relic !== undefined) state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 저주받은 유물이 있다 (지도에 표시)' });
+  if (next === 2 && r?.contract === 'named') state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 현상 수배된 네임드가 있다' });
 }
 
 export function step(state: GameState, cmd: Cmd): void {
