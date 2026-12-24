@@ -452,7 +452,7 @@ function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined
   if (cd > 0) ctx.globalAlpha = 0.4;
   const drew = id !== undefined && drawSkillIcon(ctx, id, icon, 5);
   ctx.restore();
-  if (!drew) {
+  if (!drew && cd === 0) {
     // 이름이 길면 띄어쓰기에서 두 줄로 나눈다
     const cut = !empty && !main ? label.indexOf(' ') : -1;
     const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
