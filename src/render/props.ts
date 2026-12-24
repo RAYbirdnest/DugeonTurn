@@ -1,6 +1,7 @@
 // 1인칭 던전의 지형 그림 (v5.0): 폭발통 · 계단 · 솟은 가시 · 불길 · 유물.
 // public/assets에 그림이 있으면 그 그림을, 없으면 도형으로 그린다 (제미나이 그림이 들어오면 저절로 바뀐다).
 import { assetPaths, assetUrl, hasAsset } from './assetUrl';
+import { drawFire } from './fireArt';
 
 const cache = new Map<string, HTMLImageElement | null>();
 const tries = new Map<string, number>();
@@ -40,6 +41,7 @@ export function propPending(path: string): boolean {
 export function preloadPropImages(): void {
   for (const path of assetPaths('hands/')) propImage(path);
   for (const path of assetPaths('props/')) propImage(path);
+  for (const path of assetPaths('fps/')) propImage(path);
 }
 
 const shades = new Map<string, HTMLCanvasElement>();
@@ -118,7 +120,7 @@ export function drawBarrel(ctx: Ctx, x: number, y: number, s: number, now: numbe
     ctx.lineTo(x + w * 1.02, y - s * 0.38);
     ctx.quadraticCurveTo(x, y - s * 0.29, x - w * 1.02, y - s * 0.38);
     ctx.fill();
-    drawFlame(ctx, x, y - s * 0.36, s * 0.2, 0, 0, '#ffcf6a', '#ffe9b0');
+    drawFire(ctx, x, y - s * 0.36, s * 0.2, 0, 0);
   }
   if (img === null && dim > 0) {
     ctx.fillStyle = `rgba(8,5,3,${dim})`;
@@ -126,47 +128,43 @@ export function drawBarrel(ctx: Ctx, x: number, y: number, s: number, now: numbe
     ctx.ellipse(x, y - s * 0.47, s * 0.4, s * 0.52, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  if (fuse) drawFlame(ctx, x, y - s * 0.96, s * 0.32, now, 1, '#ff8a2a', '#fff0b8');
+  if (fuse) drawFire(ctx, x, y - s * 0.9, s * 0.36, now, 1);
 }
 
-/** 불꽃 하나. (x, y)는 밑동, s는 높이 */
-export function drawFlame(ctx: Ctx, x: number, y: number, s: number, now: number, seed: number, outer = '#f0761c', inner = '#ffd66e'): void {
-  const sway = Math.sin(now / 320 + seed * 2.1) * 0.12;
-  const tall = 1 + Math.sin(now / 260 + seed * 1.3) * 0.08;
-  for (const [k, c] of [[1, outer], [0.55, inner]] as const) {
-    const h = s * k * tall;
-    const w = s * 0.3 * k;
-    ctx.fillStyle = c;
+/** 구멍에서 솟은 가시 하나 (up 0~1: 얼마나 나왔는지). (x, y)는 구멍 가운데, u는 그 자리에서 한 칸의 크기 */
+export function drawSpike(ctx: Ctx, x: number, y: number, u: number, up: number, dim: number): void {
+  const h = u * 0.46;
+  const w = u * 0.052;
+  const out = h * up;
+  const img = propImage('props/spike.webp');
+  if (img !== null) {
+    // 바닥 선 위로 올라온 만큼만 보인다
+    const iw = (h * img.naturalWidth) / img.naturalHeight;
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(x + sway * s * k, y - h);
-    ctx.bezierCurveTo(x + w * 0.4, y - h * 0.6, x + w * 1.4, y - h * 0.35, x + w * 0.5, y);
-    ctx.lineTo(x - w * 0.5, y);
-    ctx.bezierCurveTo(x - w * 1.4, y - h * 0.35, x - w * 0.4, y - h * 0.6, x + sway * s * k, y - h);
-    ctx.fill();
+    ctx.rect(x - iw, y - h * 1.1, iw * 2, h * 1.1);
+    ctx.clip();
+    ctx.drawImage(shaded('props/spike.webp', img, 1 - dim), x - iw / 2, y - out, iw, h);
+    ctx.restore();
+    return;
   }
-}
-
-/** 솟아오른 가시 한 칸 (up 0~1: 얼마나 나왔는지). (x, y)는 칸 가운데 바닥, u는 한 칸 크기 */
-export function drawSpikes(ctx: Ctx, x: number, y: number, u: number, up: number, dim: number): void {
-  for (const [dx, dy] of [[-0.28, -0.05], [0.28, -0.05], [0, -0.05], [-0.14, 0.05], [0.14, 0.05], [-0.36, 0.05], [0.36, 0.05]]) {
-    const bx = x + dx * u;
-    const by = y + dy * u;
-    const h = u * 0.3 * up;
-    const w = u * 0.035;
-    const g = ctx.createLinearGradient(bx - w, 0, bx + w, 0);
-    g.addColorStop(0, '#c8c8cc');
-    g.addColorStop(0.5, '#8a8a92');
-    g.addColorStop(1, '#3a3a42');
-    ctx.fillStyle = g;
+  // 네모뿔: 왼쪽 면은 밝고 오른쪽 면은 어둡다
+  const k = 0.3 + 0.7 * (1 - dim);
+  const c = (v: number): string => `rgb(${Math.round(v * k)},${Math.round(v * 0.98 * k)},${Math.round(v * 1.04 * k)})`;
+  const base = w * up;
+  ctx.fillStyle = c(24);
+  ctx.beginPath();
+  ctx.moveTo(x, y - out - u * 0.012);
+  ctx.lineTo(x + base + u * 0.008, y + base * 0.2);
+  ctx.lineTo(x - base - u * 0.008, y + base * 0.2);
+  ctx.fill();
+  for (const [side, v] of [[-1, 196], [1, 92]] as const) {
+    ctx.fillStyle = c(v);
     ctx.beginPath();
-    ctx.moveTo(bx, by - h);
-    ctx.lineTo(bx + w, by);
-    ctx.lineTo(bx - w, by);
+    ctx.moveTo(x, y - out);
+    ctx.lineTo(x + side * base, y);
+    ctx.lineTo(x + base * 0.12, y + base * 0.22);
     ctx.fill();
-  }
-  if (dim > 0) {
-    ctx.fillStyle = `rgba(8,5,3,${dim * 0.7})`;
-    ctx.fillRect(x - u * 0.42, y - u * 0.3 * up, u * 0.84, u * 0.34);
   }
 }
 
@@ -276,7 +274,7 @@ export function drawBrazier(ctx: Ctx, x: number, y: number, s: number, now: numb
     g.addColorStop(1, 'rgba(255,120,30,0)');
     ctx.fillStyle = g;
     ctx.fillRect(x - s * 1.1, top - s * 1.3, s * 2.2, s * 2.2);
-    for (const [dx, k] of [[-0.17, 0.42], [0.18, 0.46], [0, 0.66]]) drawFlame(ctx, x + dx * s, top + s * 0.03, s * k, now, seed + dx * 9);
+    for (const [dx, k] of [[-0.17, 0.42], [0.18, 0.46], [0, 0.66]]) drawFire(ctx, x + dx * s, top + s * 0.05, s * k * 1.15, now, seed + dx * 9, false);
   }
   const img = propImage('props/brazier.webp');
   if (img !== null) {
@@ -415,10 +413,23 @@ export function drawTablet(ctx: Ctx, x: number, y: number, u: number, l: number,
 
 /** 불을 붙이는 불쏘시개. k 0~1: 앞으로 내민 정도 */
 export function drawTaper(ctx: Ctx, w: number, h: number, k: number, now: number): void {
-  const x0 = w * 0.68;
-  const y0 = h * 1.08;
   const x1 = w * (0.62 - 0.1 * k);
   const y1 = h * (1.02 - 0.5 * k);
+  const img = propImage('hands/taper.webp');
+  if (img !== null) {
+    // 그림에서 불쏘시개 끝은 위에서 14%, 가로 가운데. 손목은 아래 변까지 이어진다
+    const s = h * 0.92;
+    ctx.save();
+    ctx.translate(x1, y1);
+    ctx.rotate(-0.1 * k);
+    ctx.drawImage(img, -s / 2, -s * 0.14, s, s);
+    drawFire(ctx, 0, h * 0.02, h * 0.15, now, 3);
+    ctx.restore();
+    return;
+  }
+  if (propPending('hands/taper.webp')) return;
+  const x0 = w * 0.68;
+  const y0 = h * 1.08;
   ctx.strokeStyle = '#6b4728';
   ctx.lineWidth = h * 0.03;
   ctx.lineCap = 'round';
@@ -432,5 +443,5 @@ export function drawTaper(ctx: Ctx, w: number, h: number, k: number, now: number
   ctx.moveTo(x1 + (x0 - x1) * 0.12, y1 + (y0 - y1) * 0.12);
   ctx.lineTo(x1, y1);
   ctx.stroke();
-  drawFlame(ctx, x1, y1 + h * 0.01, h * 0.12, now, 3);
+  drawFire(ctx, x1, y1 + h * 0.02, h * 0.15, now, 3);
 }

@@ -1,6 +1,7 @@
 // 던전 벽 횃불 (v4.2): 벽을 따라 일정한 간격으로 걸린다. 빛은 한 번만 계산해 두므로 화면이 깜빡이지 않는다.
 import { isBlockingTile } from '../sim/constants';
 import { litBraziers, torchesOf, torchOut } from '../sim/torch';
+import { drawFire } from './fireArt';
 import { propImage, propPending } from './props';
 import type { GameState } from '../sim/types';
 import { hasLineOfSight } from '../sim/vision';
@@ -75,34 +76,13 @@ export function drawTorch(ctx: CanvasRenderingContext2D, x: number, y: number, u
   if (!out) glow(ctx, x, y, u, s, hell);
   const img = propImage('hands/torch_bracket.webp');
   if (img === null && !propPending('hands/torch_bracket.webp')) bracket(ctx, x, y, s);
-  if (!out) flames(ctx, x, y, img === null ? s : s * 1.35, now, seed, hell);
+  if (!out) drawFire(ctx, x, y, (img === null ? s : s * 1.35) * 2.5, now, seed, hell);
   if (img !== null) {
     // 불꽃은 쇠 바구니 안에서 올라온다: 바구니의 앞 살이 불꽃을 가린다
     const bh = s * 4.6;
     const bw = (bh * img.naturalWidth) / img.naturalHeight;
     ctx.drawImage(img, x - bw / 2, y - bh * 0.27, bw, bh);
   }
-}
-
-function flames(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, now: number, seed: number, hell: boolean): void {
-  // 불꽃: 천천히 일렁인다
-  const sway = Math.sin(now / 340 + seed) * 0.16 + Math.sin(now / 210 + seed * 2.3) * 0.07;
-  const tall = 1 + Math.sin(now / 270 + seed * 1.7) * 0.07;
-  const flame = (k: number, color: string): void => {
-    const h = s * 2.3 * k * tall;
-    const w = s * 0.62 * k;
-    const tip = x + sway * s * 1.6 * k;
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(tip, y - h);
-    ctx.bezierCurveTo(x + w * 0.4, y - h * 0.62, x + w * 1.25, y - h * 0.34, x + w * 0.55, y);
-    ctx.lineTo(x - w * 0.55, y);
-    ctx.bezierCurveTo(x - w * 1.25, y - h * 0.34, x - w * 0.4, y - h * 0.62, tip, y - h);
-    ctx.fill();
-  };
-  flame(1, hell ? '#e8401c' : '#f0761c');
-  flame(0.7, hell ? '#ff8a34' : '#ffb03a');
-  flame(0.4, '#fff0b8');
 }
 
 function glow(ctx: CanvasRenderingContext2D, x: number, y: number, u: number, s: number, hell: boolean): void {

@@ -372,6 +372,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v5.3 | **claude-034 (Claude, 1인칭 화면 완성도)**: `fps.ts` 면 256px·`sharpen`(이음매·밝기 고르게)·`markWalls`/`cornerShade`(구석 그늘)·`face`(`assets/fps/<테마>_<면>.webp`가 있으면 사용)·`tuneRes` 자동 선명도, `fireArt.ts`(불꽃 그림), `props.ts` `drawSpike`·`hands/taper.webp`·`props/spike.webp` 연결, 휴대폰 지평선·이름표 자리 |
 | v5.2.1 | **claude-033 (Claude, 손 그림 미리 받기 · neon-079 그림 17종 맞춤)**: `props.ts` `shaded`(밝기에 따라 그림을 어둡게) · `props.ts` `preloadPropImages`(hands·props 폴더 전부)·`propPending`·실패하면 다시 받기, `assetUrl.ts` `assetPaths` |
 | v5.2 | **claude-032 (Claude, 막기 · 타격감)**: `render/fpsGuard.ts`(막기: 공격 모양 heavy·sweep·flurry·shot, 닿는 때 판정, `guardPose` 몬스터 몸짓)·`patternDraw.ts`(공용 그리기)·`impact.ts`(재질·파편·칼자국·화면 상처·무기 무게), `fpsPattern.ts`는 마무리만 · `PatternGrade` 'great' · `TurnState.guard` 'great'·`parry` 연속 · 때리는 소리는 `fps.ts`가 닿는 순간에 낸다 |
 | v5.1 | **claude-031 (Claude, 상호작용)**: `sim/devices.ts`(횃불 켜기·화로·기름 점화·지렛대·종·새긴 지도, `frontTarget`/`useFront`) · 바닥 번호 6·7 화로 · `Monster.lure` 종소리 · `props.ts` 그림 자리 `props/brazier·lever_up·lever_down·bell·tablet.webp` · 효과음 ignite·douse·lever·bell |
