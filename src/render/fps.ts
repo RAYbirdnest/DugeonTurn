@@ -1287,13 +1287,15 @@ function drawAlly(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m: Ma
   const S = sw / c.rw;
   const gy = (c.hor + (c.ph / z) * 0.47) * S;
   const hh = unit * 0.84;
-  const ww = (hh * ALLY_W) / ALLY_H;
+  const file = 'naturalWidth' in img;
+  // 전용 그림은 그림의 비율대로. 누운 모습은 가로로 긴 그림이다
+  const tall = file && downed ? hh * 0.5 : hh;
+  const ww = file ? (tall * img.naturalWidth) / img.naturalHeight : (hh * ALLY_W) / ALLY_H;
   const X = sw / 2 + ((p.x - sw / 2) * p.z) / z + (look === 'side' ? flip * reach * hh * 0.14 : 0) - flip * back * hh * 0.05;
   const moving = Math.min(1, Math.hypot(m.x + 0.5 - a.x, m.y + 0.5 - a.y) * 2);
   const bob = moving * Math.abs(Math.sin(now / 95)) * hh * 0.025 + Math.sin(now / 620 + i) * hh * 0.004;
   // 눈앞을 가로막으면 조금 비쳐 보인다
   const thin = !downed && p.z < 1.8 && Math.abs(p.x - sw / 2) < p.unit * 0.42 && state.monsters.some((q) => q.alive && q.active && isVisible(state, q.x, q.y)) ? 0.72 : 1;
-  const file = 'naturalWidth' in img;
   const key = `ally_${file ? 'f' : 'd'}_${m.classId}_${look}`;
   const seen = occluded(ctx, c, X - hh * 0.62, X + hh * 0.62, z, () => {
     ctx.globalAlpha = thin;
@@ -1304,15 +1306,15 @@ function drawAlly(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m: Ma
     ctx.translate(X, gy - (downed ? 0 : bob));
     ctx.scale(flip, 1);
     ctx.rotate(reach * 0.1 - back * 0.12);
-    ctx.drawImage(img, -ww / 2, -hh, ww, hh);
+    ctx.drawImage(img, -ww / 2, -tall, ww, tall);
     const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, a.x, a.y) * 0.7);
     if (l < 0.97) {
       ctx.globalAlpha = (1 - l) * thin;
-      ctx.drawImage(silhouette(key, img, '#0a0705'), -ww / 2, -hh, ww, hh);
+      ctx.drawImage(silhouette(key, img, '#0a0705'), -ww / 2, -tall, ww, tall);
     }
     if (a.flash > 0) {
       ctx.globalAlpha = a.flash * (soft ? 0.2 : 0.5);
-      ctx.drawImage(silhouette(key, img, '#ff5a40'), -ww / 2, -hh, ww, hh);
+      ctx.drawImage(silhouette(key, img, '#ff5a40'), -ww / 2, -tall, ww, tall);
     }
     ctx.globalAlpha = 1;
     if (a.swing >= 0 && s < 0.75 && (kind === 'slash' || kind === 'chop')) {
