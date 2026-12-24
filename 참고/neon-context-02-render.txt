@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 5cc7146 (v5.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 49개 · 31508줄
+# neon-context-02-render.txt · 코드 기준 커밋 9d9e882 (v5.0.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 49개 · 31520줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -4718,7 +4718,7 @@ export function drawHeroToken(
 }
 
 
-===== FILE: src/render/fps.ts (1594줄) =====
+===== FILE: src/render/fps.ts (1602줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { currentWeapon, shieldUp } from '../sim/combat';
@@ -5681,8 +5681,16 @@ function drawAct(ctx: CanvasRenderingContext2D): void {
     const img = hand ?? lookupItemImage('potion');
     const s = H * (hand !== null ? 0.86 : 0.46);
     const gulp = tilt > 0.9 ? Math.sin(act.t / 70) * H * 0.006 : 0;
-    ctx.translate(w * (0.42 + 0.05 * tilt), H * (1.25 - 0.62 * up + 0.02 * tilt) + gulp);
-    ctx.rotate(-0.15 + 2.45 * tilt);
+    if (hand !== null) {
+      // 손과 소매가 이어진 그림: 소매 끝이 화면 밖에 있도록 뒤집지 않고, 입가로 당겨 크게 기울인다
+      const near = 1 + 0.55 * tilt;
+      ctx.translate(w * (0.55 - 0.04 * tilt), H * (1.5 - 0.85 * up + 0.16 * tilt) + gulp * 2);
+      ctx.rotate(0.12 - 0.55 * tilt);
+      ctx.scale(near, near);
+    } else {
+      ctx.translate(w * (0.42 + 0.05 * tilt), H * (1.25 - 0.62 * up + 0.02 * tilt) + gulp);
+      ctx.rotate(-0.15 + 2.45 * tilt);
+    }
     if (img !== null) {
       const r = img.naturalWidth / img.naturalHeight;
       // 손 그림은 병이 위쪽에 있다
@@ -5714,7 +5722,7 @@ function drawAct(ctx: CanvasRenderingContext2D): void {
       ctx.drawImage(done, x0, -H2 / 2, W2, H2);
       ctx.restore();
       const roll = propImage('hands/bandage_roll.webp');
-      if (roll !== null && at < 0.69) ctx.drawImage(roll, x0 + W2 * at - H2 * 0.18, Math.cos(((p - 0.18) / 0.62) * Math.PI * 10) * H2 * 0.3 - H2 * 0.18, H2 * 0.36, H2 * 0.36);
+      if (roll !== null && at < 0.6) ctx.drawImage(roll, x0 + W2 * at - H2 * 0.18, Math.cos(((p - 0.18) / 0.62) * Math.PI * 10) * H2 * 0.3 - H2 * 0.18, H2 * 0.36, H2 * 0.36);
       ctx.restore();
       healGlow(ctx, p, act);
       return;
@@ -29206,7 +29214,7 @@ export function fadeIn(ctx: CanvasRenderingContext2D, r: Rect, startedAt: number
 }
 
 
-===== FILE: src/render/torches.ts (136줄) =====
+===== FILE: src/render/torches.ts (140줄) =====
 // 던전 벽 횃불 (v4.2): 벽을 따라 일정한 간격으로 걸린다. 빛은 한 번만 계산해 두므로 화면이 깜빡이지 않는다.
 import { isBlockingTile } from '../sim/constants';
 import { torchesOf, torchOut } from '../sim/torch';
@@ -29283,13 +29291,17 @@ export function drawTorch(ctx: CanvasRenderingContext2D, x: number, y: number, u
   const s = u * 0.12;
   if (!out) glow(ctx, x, y, u, s, hell);
   const img = propImage('hands/torch_bracket.webp');
+  if (img === null) bracket(ctx, x, y, s);
+  if (!out) flames(ctx, x, y, img === null ? s : s * 1.35, now, seed, hell);
   if (img !== null) {
-    // 바구니 위 끝이 그림의 12% 자리에 온다
-    const bh = s * 4.4;
+    // 불꽃은 쇠 바구니 안에서 올라온다: 바구니의 앞 살이 불꽃을 가린다
+    const bh = s * 4.6;
     const bw = (bh * img.naturalWidth) / img.naturalHeight;
-    ctx.drawImage(img, x - bw / 2, y - bh * 0.12, bw, bh);
-  } else bracket(ctx, x, y, s);
-  if (out) return;
+    ctx.drawImage(img, x - bw / 2, y - bh * 0.27, bw, bh);
+  }
+}
+
+function flames(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, now: number, seed: number, hell: boolean): void {
   // 불꽃: 천천히 일렁인다
   const sway = Math.sin(now / 340 + seed) * 0.16 + Math.sin(now / 210 + seed * 2.3) * 0.07;
   const tall = 1 + Math.sin(now / 270 + seed * 1.7) * 0.07;
