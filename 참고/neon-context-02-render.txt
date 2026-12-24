@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 9d9e882 (v5.0.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 49개 · 31520줄
+# neon-context-02-render.txt · 코드 기준 커밋 c0c2e03 (v5.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 49개 · 31753줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -4718,7 +4718,7 @@ export function drawHeroToken(
 }
 
 
-===== FILE: src/render/fps.ts (1602줄) =====
+===== FILE: src/render/fps.ts (1637줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { currentWeapon, shieldUp } from '../sim/combat';
@@ -4727,9 +4727,9 @@ import { SKILLS, WEAPONS } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawTorch, lightAtPos, torchLight } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
-import { burning, G_BARREL, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
+import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
 import { seesMe } from '../sim/stealth';
-import { drawBarrel, drawBoot, drawFlame, drawSpikes, drawStairs, propImage } from './props';
+import { drawBarrel, drawBell, drawBoot, drawBrazier, drawFlame, drawLever, drawTablet, drawTaper, drawSpikes, drawStairs, propImage } from './props';
 import { defOf } from '../sim/monsters';
 import { isInFog } from '../sim/phases';
 import { isInfernoLavaTile } from '../sim/sim';
@@ -4797,11 +4797,11 @@ interface Shot {
 }
 /** 공격이 아닌 동작: 물약 마시기 · 붕대 감기 · 함성 · 기운 두르기 */
 interface Act {
-  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick';
+  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick' | 'light' | 'use';
   t: number;
   color: string;
 }
-const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420 };
+const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460 };
 type Swing = { kind: 'slash' | 'chop' | 'thrust' | 'shot' | 'cast'; t: number; big: boolean };
 
 let owner: GameState | null = null;
@@ -4825,6 +4825,8 @@ export function setFpsSoft(v: boolean): void {
 let cues: { r: Rect; turn: -1 | 1 | 2 }[] = [];
 let shake = 0;
 let fade = 0;
+/** 장치를 만진 시각 (지렛대 · 종이 움직인다) */
+let usedAt = -9999;
 let hurt = 0;
 let kick = 0;
 let guardUp = 0;
@@ -4894,6 +4896,9 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   else if (cmd?.kind === 'item' && t.hits.some((x) => !x.hero)) {
     const foe = state.monsters.find((m) => t.hits.some((x) => !x.hero && x.x === m.x && x.y === m.y));
     if (foe !== undefined) shots.push({ t: 0, id: foe.id, magic: false, item: cmd.item });
+  } else if (t.used !== undefined) {
+    act = { kind: t.used === 'light' ? 'light' : 'use', t: 0, color: '#ffb060' };
+    usedAt = ft;
   } else if (cmd?.kind === 'tact' && cmd.action === 'kick') {
     swing = null;
     if ((t.kickCd ?? 0) > 0 && state.events.some((e) => e.text.includes('걷어찼다') || e.text.includes('무너졌다'))) {
@@ -5606,12 +5611,13 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
       x -= 0.06 * go;
     }
   }
+  if (act?.kind === 'light') drawTaper(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.light)), act.t);
   if (act?.kind === 'kick') drawBoot(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.kick)) ** 0.7);
   // 물약을 마시거나 붕대를 감는 동안에는 무기를 내린다 · 기운을 두를 때는 들어 올린다
   if (act !== null) {
     const p = act.t / ACT_MS[act.kind];
     const k = Math.min(1, Math.min(p, 1 - p) * 6);
-    if (act.kind === 'drink' || act.kind === 'bandage') {
+    if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
       y += 0.55 * k;
       x += 0.08 * k;
     } else {
@@ -5667,7 +5673,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
 
 /** 물약 마시기 · 붕대 감기 · 함성 · 기운 */
 function drawAct(ctx: CanvasRenderingContext2D): void {
-  if (act === null || act.kind === 'kick') return;
+  if (act === null || act.kind === 'kick' || act.kind === 'light' || act.kind === 'use') return;
   const w = sw;
   const H = sh;
   const p = cl(act.t / ACT_MS[act.kind]);
@@ -5850,7 +5856,7 @@ export function radarRect(w: number, h: number, low = false): Rect {
 }
 
 /** 바닥 지형 색 (작은 지도 · 큰 지도) */
-export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8a94', [G_PIT]: '#0c0a10', [G_OIL]: '#3a3448', [G_BARREL]: '#c0482a', [G_STAIRS]: '#ffd98a' };
+export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8a94', [G_PIT]: '#0c0a10', [G_OIL]: '#3a3448', [G_BARREL]: '#c0482a', [G_STAIRS]: '#ffd98a', [G_BRAZIER]: '#6a5a4a', [G_BRAZIER_LIT]: '#ff9a3a' };
 
 /** 보는 방향이 늘 위쪽인 작은 지도. 발밑과 등 뒤의 위험을 여기서 본다 */
 export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
@@ -5889,6 +5895,7 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
   };
   for (const c of state.containers) if (c.kind !== 'stash' && state.explored[c.y * state.width + c.x] !== 0 && (c.items.length > 0 || (c.kind === 'chest' && !c.generated))) dot(c.x, c.y, '#ffd66e', 0.22);
   for (const s of state.sites) if (!s.used && state.explored[s.y * state.width + s.x] !== 0) dot(s.x, s.y, '#8fe0b0', 0.22);
+  for (const d of state.devices ?? []) if (!(d.used && (d.kind === 'gate' || d.kind === 'tablet')) && state.explored[d.fy * state.width + d.fx] !== 0) dot(d.fx, d.fy, '#8fe8ff', 0.18);
   for (const e of state.exits) if (e.open && isVisible(state, e.x, e.y)) dot(e.x, e.y, '#b98aff', 0.34);
   for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) {
     dot(m.x, m.y, m.active ? '#ff5a4a' : m.mood === 'sleep' ? '#8aa8e0' : '#e0c060', 0.34);
@@ -6109,6 +6116,33 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (p === null || p.z > 9.5 || p.x < -p.unit || p.x > w + p.unit) return;
     items.push({ z: p.z, draw: () => void occluded(ctx, c, p.x - p.unit * 0.5, p.x + p.unit * 0.5, p.z, () => drawTorch(ctx, p.x, p.foot - p.unit * 0.56, p.unit, now, i * 1.7, hell, torchOut(state, i))) });
   });
+  for (const d of state.devices ?? []) {
+    if (Math.abs(d.fx - view.x) > 8 || Math.abs(d.fy - view.y) > 8 || !lit(d.fx, d.fy)) continue;
+    const [dx, dy] = DIR_VEC[d.side];
+    const p = project(c, d.fx + 0.5 + dx * 0.43, d.fy + 0.5 + dy * 0.43);
+    if (p === null || p.z > 8 || p.x < -p.unit || p.x > w + p.unit) continue;
+    const l = cl(lightAt(p.z) + lightAtPos(torchLight(state), state.width, state.height, d.fx + 0.5, d.fy + 0.5) * 0.7);
+    // 바로 앞에서는 화면을 다 덮지 않을 만큼만 커진다
+    const size = Math.min(p.unit, h * 1.15);
+    const mine = d.fx === state.hero.x && d.fy === state.hero.y && d.side === state.turn?.facing;
+    const since = ft - usedAt;
+    items.push({
+      z: p.z,
+      draw: () => {
+        const y = p.foot - p.unit * 0.5;
+        const seen = occluded(ctx, c, p.x - p.unit * 0.3, p.x + p.unit * 0.3, p.z, () => {
+          if (d.kind === 'bell') drawBell(ctx, p.x, y, size, mine && since < 1800 ? Math.sin(since / 110) * 0.5 * (1 - since / 1800) : 0, l);
+          else if (d.kind === 'tablet') drawTablet(ctx, p.x, y, size, l, d.used);
+          else {
+            const to = d.kind === 'spikes' ? state.spikesOff === true : d.used;
+            const k = mine ? cl((since - 120) / 160) : 1;
+            drawLever(ctx, p.x, y, size, to ? k : 1 - k, l);
+          }
+        });
+        if (seen && p.z < 3.4 && p.z > 1.2) txt(ctx, d.kind === 'bell' ? '종' : d.kind === 'tablet' ? '새긴 지도' : '지렛대', p.x, y - p.unit * 0.3, Math.max(11, Math.min(15, p.unit * 0.05)), '#cfe6f0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+      },
+    });
+  }
   if (state.ground !== undefined) {
     const h0 = state.hero;
     const upNow = spikesUp(state);
@@ -6132,9 +6166,10 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
               if (g === G_BARREL) drawBarrel(ctx, p.x, p.foot, p.unit * 0.5, now, state.turn?.bombs.some((b) => b.at === y * state.width + x) === true, dim);
               else if (g === G_SPIKE) drawSpikes(ctx, p.x, p.foot, p.unit, upNow ? 1 : 0.22, dim);
               else if (g === G_STAIRS) drawStairs(ctx, p.x, p.foot, p.unit * 1.05);
+              else if (g === G_BRAZIER || g === G_BRAZIER_LIT) drawBrazier(ctx, p.x, p.foot, p.unit * 0.46, now, g === G_BRAZIER_LIT, x * 3 + y, 1 - dim);
             });
-            const label = g === G_BARREL ? '폭발통' : g === G_STAIRS ? `${(state.floor ?? 1) + 1}층으로 내려가는 계단` : '';
-            if (seen && near && label !== '') txt(ctx, label, p.x, p.foot - p.unit * (g === G_BARREL ? 0.58 : 0.92), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+            const label = g === G_BARREL ? '폭발통' : g === G_BRAZIER ? '꺼진 화로' : g === G_STAIRS ? `${(state.floor ?? 1) + 1}층으로 내려가는 계단` : '';
+            if (seen && near && label !== '' && !(g === G_BRAZIER && p.z < 1.7)) txt(ctx, label, p.x, p.foot - p.unit * (g === G_BARREL ? 0.58 : 0.92), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
           },
         });
       }
@@ -20709,7 +20744,7 @@ export function lookupJewelerPortrait(): PortraitLookup {
 }
 
 
-===== FILE: src/render/props.ts (212줄) =====
+===== FILE: src/render/props.ts (391줄) =====
 // 1인칭 던전의 지형 그림 (v5.0): 폭발통 · 계단 · 솟은 가시 · 불길 · 유물.
 // public/assets에 그림이 있으면 그 그림을, 없으면 도형으로 그린다 (제미나이 그림이 들어오면 저절로 바뀐다).
 import { assetUrl, hasAsset } from './assetUrl';
@@ -20920,6 +20955,185 @@ export function drawBoot(ctx: Ctx, w: number, h: number, k: number): void {
     ctx.stroke();
   }
   ctx.restore();
+}
+
+// ---- 손으로 다루는 것 (v5.1) --------------------------------------------------
+
+/** 어두운 곳에서는 색을 낮춘다 (l 0~1) */
+function lit(c: readonly [number, number, number], l: number): string {
+  const k = 0.18 + 0.82 * l;
+  return `rgb(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)})`;
+}
+
+/** 화로. (x, y)는 바닥 가운데, s는 높이 */
+export function drawBrazier(ctx: Ctx, x: number, y: number, s: number, now: number, on: boolean, seed: number, l: number): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.beginPath();
+  ctx.ellipse(x, y, s * 0.42, s * 0.09, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const top = y - s * 0.62;
+  if (on) {
+    const g = ctx.createRadialGradient(x, top - s * 0.2, 1, x, top - s * 0.2, s * 1.1);
+    g.addColorStop(0, 'rgba(255,170,80,0.36)');
+    g.addColorStop(1, 'rgba(255,120,30,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - s * 1.1, top - s * 1.3, s * 2.2, s * 2.2);
+    for (const [dx, k] of [[-0.17, 0.42], [0.18, 0.46], [0, 0.66]]) drawFlame(ctx, x + dx * s, top + s * 0.03, s * k, now, seed + dx * 9);
+  }
+  const img = propImage('props/brazier.webp');
+  if (img !== null) {
+    ctx.drawImage(img, x - s / 2, y - s, s, s);
+    return;
+  }
+  const b = on ? 1 : l;
+  // 세 다리
+  ctx.strokeStyle = lit([58, 50, 44], b);
+  ctx.lineWidth = s * 0.055;
+  ctx.lineCap = 'round';
+  for (const k of [-0.3, 0, 0.3]) {
+    ctx.beginPath();
+    ctx.moveTo(x + k * s * 0.55, y - s * 0.42);
+    ctx.lineTo(x + k * s, y - (k === 0 ? -s * 0.02 : s * 0.02));
+    ctx.stroke();
+  }
+  // 그릇
+  const g = ctx.createLinearGradient(x - s * 0.4, 0, x + s * 0.4, 0);
+  g.addColorStop(0, lit([44, 38, 34], b));
+  g.addColorStop(0.4, lit([112, 96, 80], b));
+  g.addColorStop(1, lit([34, 29, 26], b));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.4, top);
+  ctx.quadraticCurveTo(x - s * 0.32, y - s * 0.32, x, y - s * 0.31);
+  ctx.quadraticCurveTo(x + s * 0.32, y - s * 0.32, x + s * 0.4, top);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = on ? '#ff9a3a' : lit([30, 25, 22], l);
+  ctx.beginPath();
+  ctx.ellipse(x, top, s * 0.36, s * 0.05, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = lit([140, 120, 98], b);
+  ctx.lineWidth = s * 0.035;
+  ctx.beginPath();
+  ctx.ellipse(x, top, s * 0.4, s * 0.065, 0, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+/** 벽 지렛대. down 0~1: 내려간 정도 */
+export function drawLever(ctx: Ctx, x: number, y: number, u: number, down: number, l: number): void {
+  const s = u * 0.15;
+  const img = propImage(down > 0.5 ? 'props/lever_down.webp' : 'props/lever_up.webp');
+  if (img !== null) {
+    ctx.drawImage(img, x - s * 1.8, y - s * 1.8, s * 3.6, s * 3.6);
+    return;
+  }
+  ctx.fillStyle = lit([46, 40, 36], l);
+  ctx.fillRect(x - s * 0.62, y - s * 1.15, s * 1.24, s * 2.3);
+  ctx.strokeStyle = lit([104, 92, 78], l);
+  ctx.lineWidth = Math.max(1, s * 0.1);
+  ctx.strokeRect(x - s * 0.62, y - s * 1.15, s * 1.24, s * 2.3);
+  ctx.fillStyle = lit([12, 10, 9], l);
+  ctx.fillRect(x - s * 0.16, y - s * 0.85, s * 0.32, s * 1.7);
+  const ey = y + (down * 2 - 1) * s * 1.05;
+  ctx.strokeStyle = lit([150, 136, 116], l);
+  ctx.lineWidth = s * 0.24;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, ey);
+  ctx.stroke();
+  ctx.fillStyle = lit([190, 58, 40], l);
+  ctx.beginPath();
+  ctx.arc(x, ey, s * 0.34, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** 벽에 걸린 종. sway: 흔들린 각도 */
+export function drawBell(ctx: Ctx, x: number, y: number, u: number, sway: number, l: number): void {
+  const s = u * 0.17;
+  ctx.fillStyle = lit([60, 44, 30], l);
+  ctx.fillRect(x - s * 0.95, y - s * 1.25, s * 1.9, s * 0.26);
+  ctx.save();
+  ctx.translate(x, y - s * 1.02);
+  ctx.rotate(sway);
+  const img = propImage('props/bell.webp');
+  if (img !== null) {
+    ctx.drawImage(img, -s * 1.7, -s * 0.25, s * 3.4, s * 3.4);
+    ctx.restore();
+    return;
+  }
+  const g = ctx.createLinearGradient(-s * 0.8, 0, s * 0.8, 0);
+  g.addColorStop(0, lit([96, 66, 28], l));
+  g.addColorStop(0.35, lit([226, 178, 92], l));
+  g.addColorStop(1, lit([78, 50, 20], l));
+  ctx.fillStyle = lit([50, 36, 20], l);
+  ctx.beginPath();
+  ctx.arc(0, s * 1.72, s * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.16, 0);
+  ctx.bezierCurveTo(-s * 0.72, s * 0.14, -s * 0.42, s * 1.05, -s * 0.86, s * 1.55);
+  ctx.quadraticCurveTo(0, s * 1.78, s * 0.86, s * 1.55);
+  ctx.bezierCurveTo(s * 0.42, s * 1.05, s * 0.72, s * 0.14, s * 0.16, 0);
+  ctx.fill();
+  // 당기는 줄
+  ctx.strokeStyle = lit([170, 146, 104], l);
+  ctx.lineWidth = Math.max(1, s * 0.09);
+  ctx.beginPath();
+  ctx.moveTo(0, s * 1.8);
+  ctx.lineTo(0, s * 3);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 벽에 새긴 지도 */
+export function drawTablet(ctx: Ctx, x: number, y: number, u: number, l: number, read: boolean): void {
+  const s = u * 0.19;
+  const img = propImage('props/tablet.webp');
+  if (img !== null) {
+    ctx.drawImage(img, x - s * 1.2, y - s * 1.2, s * 2.4, s * 2.4);
+    return;
+  }
+  ctx.fillStyle = lit([92, 82, 70], l);
+  ctx.fillRect(x - s, y - s * 1.1, s * 2, s * 2.1);
+  ctx.strokeStyle = lit([40, 34, 28], l);
+  ctx.lineWidth = Math.max(1, s * 0.09);
+  ctx.strokeRect(x - s, y - s * 1.1, s * 2, s * 2.1);
+  ctx.strokeStyle = read ? lit([52, 46, 40], l) : lit([150, 214, 255], Math.max(0.55, l));
+  ctx.lineWidth = Math.max(1, s * 0.1);
+  ctx.strokeRect(x - s * 0.75, y - s * 0.85, s * 0.55, s * 0.5);
+  ctx.strokeRect(x + s * 0.2, y - s * 0.6, s * 0.5, s * 0.6);
+  ctx.strokeRect(x - s * 0.5, y + s * 0.25, s * 0.75, s * 0.45);
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.2, y - s * 0.6);
+  ctx.lineTo(x + s * 0.2, y - s * 0.4);
+  ctx.moveTo(x + s * 0.42, y);
+  ctx.lineTo(x + s * 0.42, y + s * 0.45);
+  ctx.lineTo(x + s * 0.25, y + s * 0.45);
+  ctx.stroke();
+}
+
+/** 불을 붙이는 불쏘시개. k 0~1: 앞으로 내민 정도 */
+export function drawTaper(ctx: Ctx, w: number, h: number, k: number, now: number): void {
+  const x0 = w * 0.68;
+  const y0 = h * 1.08;
+  const x1 = w * (0.62 - 0.1 * k);
+  const y1 = h * (1.02 - 0.5 * k);
+  ctx.strokeStyle = '#6b4728';
+  ctx.lineWidth = h * 0.03;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+  ctx.strokeStyle = '#2a1a10';
+  ctx.lineWidth = h * 0.034;
+  ctx.beginPath();
+  ctx.moveTo(x1 + (x0 - x1) * 0.12, y1 + (y0 - y1) * 0.12);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+  drawFlame(ctx, x1, y1 + h * 0.01, h * 0.12, now, 3);
 }
 
 
@@ -22435,7 +22649,7 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1757줄) =====
+===== FILE: src/render/render.ts (1758줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { contractMet, contractText } from '../sim/run';
 import { isRealBoss } from '../sim/boss';
@@ -24040,7 +24254,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
   const target = openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
   if (target !== null) {
-    const label = UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (F)`;
+    const front = target.kind === 'torch' || target.kind === 'brazier' || target.kind === 'oil' || target.kind === 'device';
+    const label = front ? `${target.label}${UI.touch ? '' : ' (F)'}` : UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (F)`;
     button(ctx, L.interact, label, { kind: 'primary', size: UI.touch ? 15 : 13, title: true });
   }
   if (info.spectating !== true) {
@@ -24343,9 +24558,9 @@ export function drawSpellStrip(ctx: CanvasRenderingContext2D, state: GameState, 
 }
 
 
-===== FILE: src/render/sfx.ts (164줄) =====
+===== FILE: src/render/sfx.ts (180줄) =====
 // 효과음 (v3.1): 파일 없이 WebAudio로 만들어 낸다. 첫 입력 뒤에만 소리가 난다 (브라우저 규칙).
-export type Sfx = 'drink' | 'wrap' | 'roar' | 'tap' | 'step' | 'swing' | 'shot' | 'magic' | 'hit' | 'crit' | 'block' | 'hurt' | 'warn' | 'dodge' | 'kill' | 'extra' | 'boom' | 'groggy' | 'item' | 'win' | 'dead' | 'err';
+export type Sfx = 'drink' | 'wrap' | 'roar' | 'ignite' | 'douse' | 'lever' | 'bell' | 'tap' | 'step' | 'swing' | 'shot' | 'magic' | 'hit' | 'crit' | 'block' | 'hurt' | 'warn' | 'dodge' | 'kill' | 'extra' | 'boom' | 'groggy' | 'item' | 'win' | 'dead' | 'err';
 
 export const VOLUMES: readonly { v: number; label: string }[] = [
   { v: 0, label: '꺼짐' },
@@ -24432,6 +24647,22 @@ const PLAY: Record<Sfx, (d: number) => void> = {
   // 천 감는 소리
   wrap: (d) => {
     for (let k = 0; k < 5; k++) hiss(1900 + (k % 2) * 700, 3000, 0.9, 0.12, 0.17, d + k * 0.15);
+  },
+  ignite: (d) => {
+    hiss(1400, 380, 0.8, 0.4, 0.3, d);
+    tone('triangle', 170, 90, 0.25, 0.12, d + 0.04);
+  },
+  douse: (d) => hiss(3800, 700, 0.9, 0.35, 0.24, d),
+  lever: (d) => {
+    tone('square', 180, 70, 0.07, 0.2, d);
+    hiss(900, 300, 2, 0.12, 0.3, d);
+    tone('square', 110, 52, 0.12, 0.24, d + 0.16);
+  },
+  bell: (d) => {
+    for (let k = 0; k < 3; k++) {
+      tone('sine', 660, 654, 1.1, 0.24, d + k * 0.42);
+      tone('sine', 1584, 1570, 0.6, 0.1, d + k * 0.42);
+    }
   },
   roar: (d) => {
     tone('sawtooth', 150, 78, 0.5, 0.3, d);
@@ -29217,7 +29448,7 @@ export function fadeIn(ctx: CanvasRenderingContext2D, r: Rect, startedAt: number
 ===== FILE: src/render/torches.ts (140줄) =====
 // 던전 벽 횃불 (v4.2): 벽을 따라 일정한 간격으로 걸린다. 빛은 한 번만 계산해 두므로 화면이 깜빡이지 않는다.
 import { isBlockingTile } from '../sim/constants';
-import { torchesOf, torchOut } from '../sim/torch';
+import { litBraziers, torchesOf, torchOut } from '../sim/torch';
 import { propImage } from './props';
 import type { GameState } from '../sim/types';
 import { hasLineOfSight } from '../sim/vision';
@@ -29236,7 +29467,7 @@ function build(state: GameState): Cache {
   const light = new Float32Array(W * H);
   const open = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < W && y < H && !isBlockingTile(state.tiles[y * W + x]);
   // 꺼진 횃불은 비추지 않는다
-  const list = torchesOf(state).filter((_, k) => !torchOut(state, k));
+  const list = [...torchesOf(state).filter((_, k) => !torchOut(state, k)), ...litBraziers(state).map((i) => ({ x: (i % W) + 0.5, y: Math.floor(i / W) + 0.5, fx: i % W, fy: Math.floor(i / W) }))];
   for (const t of list) {
     for (let y = Math.max(0, t.fy - REACH); y <= Math.min(H - 1, t.fy + REACH); y++) {
       for (let x = Math.max(0, t.fx - REACH); x <= Math.min(W - 1, t.fx + REACH); x++) {
@@ -29262,7 +29493,7 @@ function build(state: GameState): Cache {
   return { key: keyOf(state), light: out };
 }
 
-const keyOf = (state: GameState): string => `${(state.doused ?? []).join(',')}:${state.run?.mutator === 'dark' ? 1 : 0}`;
+const keyOf = (state: GameState): string => `${(state.doused ?? []).join(',')}:${litBraziers(state).join(',')}`;
 
 export function torchLight(state: GameState): Float32Array {
   let c = cache.get(state.tiles);
@@ -29936,7 +30167,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (645줄) =====
+===== FILE: src/render/turnMap.ts (647줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { isoldeInDark } from '../sim/boss2';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
@@ -30066,7 +30297,9 @@ function turnSounds(state: GameState, hurt: boolean, cmd: Cmd): void {
   const cls = state.hero.classId;
   const dealt = t.hits.filter((x) => !x.hero);
   const motion = fpsAct();
-  if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : motion === 'kick' ? 'block' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : motion === 'kick' ? 120 : 0);
+  const used = state.turn?.used;
+  if (used !== undefined) sfx(used === 'light' ? 'ignite' : used === 'douse' ? 'douse' : used === 'lever' ? 'lever' : used === 'bell' ? 'bell' : 'item', 120);
+  else if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : motion === 'kick' ? 'block' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : motion === 'kick' ? 120 : 0);
   else if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
   // fps.ts의 연출 시각에 맞춘다: 내 공격 170ms · 몬스터 공격 420ms
   const mine = t.acted ? 170 : 0;

@@ -3,7 +3,8 @@ import { hurtHero, turnBlast, turnFall } from './combat';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
 import { isRealBoss } from './boss';
 import { askarBlasted } from './boss2';
-import { burning, G_BARREL, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, SPIKE_EVERY } from './ground';
+import { kickBrazier, placeDevices } from './devices';
+import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { addChest } from './inventory';
 import { defOf } from './monsters';
 import { createRng, type Rng } from './rng';
@@ -46,7 +47,7 @@ export function placeTerrain(state: GameState): void {
     for (let k = 0; k < q.length; k++) {
       for (const d of [1, -1, W, -W]) {
         const n = q[k] + d;
-        if (n < 0 || n >= seen.length || seen[n] === 1 || isBlockingTile(state.tiles[n]) || ground[n] === G_PIT || ground[n] === G_BARREL) continue;
+        if (n < 0 || n >= seen.length || seen[n] === 1 || isBlockingTile(state.tiles[n]) || solidGround(ground[n])) continue;
         seen[n] = 1;
         q.push(n);
       }
@@ -61,7 +62,7 @@ export function placeTerrain(state: GameState): void {
       if (c.tile !== undefined) state.tiles[c.i] = c.tile;
       if (c.ground !== undefined) ground[c.i] = c.ground;
     }
-    const shut = todo.filter((c) => c.tile !== undefined || c.ground === G_PIT || c.ground === G_BARREL).length;
+    const shut = todo.filter((c) => c.tile !== undefined || solidGround(c.ground ?? G_NONE)).length;
     const now = reach();
     if (now !== open - shut) {
       for (const c of todo) {
@@ -149,6 +150,14 @@ export function placeTerrain(state: GameState): void {
     left--;
   }
   hideRooms(state, rng, state.run?.mutator === 'thin' ? 5 : rng.int(1, 2));
+  // 화로와 벽 장치 (v5.1)
+  for (let k = 0, n = 0; k < 30 && n < 4; k++) {
+    const r = state.rooms[rng.int(0, state.rooms.length - 1)];
+    if (r.w < 5 || r.h < 5 || r.id === bossId) continue;
+    const p = inside(r);
+    if (apply([{ i: at(p.x, p.y), ground: G_BRAZIER }])) n++;
+  }
+  placeDevices(state, rng);
 }
 
 /** 금 간 벽 뒤 숨은 방 */
@@ -291,7 +300,7 @@ export function stepHazards(state: GameState): void {
   if (t === undefined || state.ground === undefined) return;
   const W = state.width;
   const h = state.hero;
-  if (t.n % SPIKE_EVERY === 0) {
+  if (spikesUp(state)) {
     if (groundAt(state, h.x, h.y) === G_SPIKE) {
       const dmg = Math.max(2, pct(h.maxHp, 6));
       state.events.push({ type: 'monsterHit', text: `가시가 솟았다 · 피해 ${dmg}` });
@@ -333,6 +342,12 @@ export function pushMonster(state: GameState, m: Monster, dx: number, dy: number
     lightBarrel(state, y * W + x, 0);
     return 'stopped';
   }
+  if (g === G_BRAZIER || g === G_BRAZIER_LIT) {
+    m.stun = Math.max(m.stun, TURN_TICKS);
+    state.events.push({ type: 'groggy', text: `${defOf(state, m).name}이(가) 화로에 부딪혀 비틀거린다` });
+    trapHurt(state, m, g === G_BRAZIER_LIT ? 24 : 8, 0, g === G_BRAZIER_LIT ? '화로 불' : '충돌');
+    return 'stopped';
+  }
   const other = monsterAt(state, x, y);
   if (other !== undefined) {
     m.stun = Math.max(m.stun, TURN_TICKS);
@@ -356,7 +371,7 @@ export function moveBarrel(state: GameState, from: number, dx: number, dy: numbe
   const y = Math.floor(from / W) + dy;
   const to = y * W + x;
   if (x < 0 || y < 0 || x >= W || y >= state.height || isBlockingTile(state.tiles[to]) || monsterAt(state, x, y) !== undefined) return false;
-  if (g[to] === G_BARREL || g[to] === G_STAIRS || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y) || state.exits.some((e) => e.x === x && e.y === y)) return false;
+  if (g[to] === G_BARREL || g[to] >= G_STAIRS || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y) || state.exits.some((e) => e.x === x && e.y === y)) return false;
   const lit = state.turn?.bombs.find((b) => b.at === from);
   g[from] = G_NONE;
   if (g[to] === G_PIT) {
@@ -411,7 +426,8 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
       i += step;
       if (state.ground?.[i] !== G_BARREL) break;
     }
-  } else if (!breakWall(state, x, y)) {
+  } else if (groundAt(state, x, y) >= G_BRAZIER) kickBrazier(state, x, y, dx, dy);
+  else if (!breakWall(state, x, y)) {
     state.events.push({ type: 'info', text: '앞에 걷어찰 것이 없다' });
     return false;
   }

@@ -7,7 +7,7 @@ import { rngPercent } from './rng';
 import { isLit } from './torch';
 import type { Dir, GameState, Monster } from './types';
 import { hasLineOfSight } from './vision';
-import { monsterAt } from './world';
+import { distanceField, monsterAt } from './world';
 
 const VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const DIRS: readonly Dir[] = ['up', 'right', 'down', 'left'];
@@ -74,6 +74,7 @@ export function senseTurn(state: GameState): void {
   let sight = -1;
   for (const m of state.monsters) {
     if (!m.alive || m.active || m.mood === undefined) continue;
+    if (m.lure !== undefined && m.stun <= 0) follow(state, m);
     const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
     if (d > 9) continue;
     if (m.stun > 0) continue;
@@ -96,9 +97,37 @@ export function senseTurn(state: GameState): void {
       wake(state, m, '인기척에 돌아봤다');
       continue;
     }
+    if (m.lure !== undefined) continue;
     if (m.mood === 'patrol' && (t.n + m.id) % 2 === 0) patrol(state, m);
     else if (m.mood === 'watch' && (t.n + m.id * 3) % 9 === 0) m.look = DIRS[(DIRS.indexOf(m.look ?? 'down') + 1) % 4];
   }
+}
+
+/** 종소리를 따라간다. 닿거나 지치면 그 자리에서 두리번거린다 */
+function follow(state: GameState, m: Monster): void {
+  const l = m.lure;
+  if (l === undefined) return;
+  l.left--;
+  if (l.left <= 0 || Math.max(Math.abs(m.x - l.x), Math.abs(m.y - l.y)) <= 1) {
+    m.lure = undefined;
+    m.mood = 'watch';
+    return;
+  }
+  const dist = distanceField(state, [l]);
+  let best = dist[m.y * state.width + m.x];
+  let go: Dir | null = null;
+  for (const dir of DIRS) {
+    const x = m.x + VEC[dir][0];
+    const y = m.y + VEC[dir][1];
+    const i = y * state.width + x;
+    if (dist[i] >= best || groundBlocked(state, i) || monsterAt(state, x, y) !== undefined || (x === state.hero.x && y === state.hero.y)) continue;
+    best = dist[i];
+    go = dir;
+  }
+  if (go === null) return;
+  m.look = go;
+  m.x += VEC[go][0];
+  m.y += VEC[go][1];
 }
 
 /** 순찰: 앞으로 걷다가 막히면 돌아선다 (방 밖으로는 나가지 않는다) */

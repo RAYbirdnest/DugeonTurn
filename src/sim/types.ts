@@ -1,3 +1,4 @@
+import type { Device } from './devices';
 import type { ContractId, MutatorId } from './run';
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
@@ -583,6 +584,8 @@ export interface Monster {
   mood?: 'sleep' | 'watch' | 'patrol';
   look?: Dir;
   lost?: number;
+  /** 종소리에 이끌려 가는 곳 */
+  lure?: { x: number; y: number; left: number };
   /** 역할(roles.ts): 방패 방향 · 역할 기술을 다시 쓸 때까지 남은 턴 */
   face?: Dir;
   roleCd?: number;
@@ -809,6 +812,8 @@ export interface TurnState {
   bombs: TurnBomb[];
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */
   noise?: number;
+  /** 이번 턴에 손으로 다룬 것 (화면 · 소리) */
+  used?: 'light' | 'douse' | 'lever' | 'bell' | 'read';
   kickCd?: number;
   pit?: number;
   sneak?: number;
@@ -942,6 +947,10 @@ export interface GameState {
   floor?: number;
   ground?: Uint8Array;
   doused?: number[];
+  /** 벽 장치(devices.ts) · 가시를 멈췄다 · 몸을 녹인 화로 */
+  devices?: Device[];
+  spikesOff?: boolean;
+  warmed?: number[];
   run?: RunInfo;
   tick: number;
   width: number;

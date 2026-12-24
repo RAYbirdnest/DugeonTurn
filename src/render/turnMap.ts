@@ -127,7 +127,9 @@ function turnSounds(state: GameState, hurt: boolean, cmd: Cmd): void {
   const cls = state.hero.classId;
   const dealt = t.hits.filter((x) => !x.hero);
   const motion = fpsAct();
-  if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : motion === 'kick' ? 'block' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : motion === 'kick' ? 120 : 0);
+  const used = state.turn?.used;
+  if (used !== undefined) sfx(used === 'light' ? 'ignite' : used === 'douse' ? 'douse' : used === 'lever' ? 'lever' : used === 'bell' ? 'bell' : 'item', 120);
+  else if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : motion === 'kick' ? 'block' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : motion === 'kick' ? 120 : 0);
   else if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
   // fps.ts의 연출 시각에 맞춘다: 내 공격 170ms · 몬스터 공격 420ms
   const mine = t.acted ? 170 : 0;

@@ -6,9 +6,9 @@ import { SKILLS, WEAPONS } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawTorch, lightAtPos, torchLight } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
-import { burning, G_BARREL, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
+import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
 import { seesMe } from '../sim/stealth';
-import { drawBarrel, drawBoot, drawFlame, drawSpikes, drawStairs, propImage } from './props';
+import { drawBarrel, drawBell, drawBoot, drawBrazier, drawFlame, drawLever, drawTablet, drawTaper, drawSpikes, drawStairs, propImage } from './props';
 import { defOf } from '../sim/monsters';
 import { isInFog } from '../sim/phases';
 import { isInfernoLavaTile } from '../sim/sim';
@@ -76,11 +76,11 @@ interface Shot {
 }
 /** 공격이 아닌 동작: 물약 마시기 · 붕대 감기 · 함성 · 기운 두르기 */
 interface Act {
-  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick';
+  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick' | 'light' | 'use';
   t: number;
   color: string;
 }
-const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420 };
+const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460 };
 type Swing = { kind: 'slash' | 'chop' | 'thrust' | 'shot' | 'cast'; t: number; big: boolean };
 
 let owner: GameState | null = null;
@@ -104,6 +104,8 @@ export function setFpsSoft(v: boolean): void {
 let cues: { r: Rect; turn: -1 | 1 | 2 }[] = [];
 let shake = 0;
 let fade = 0;
+/** 장치를 만진 시각 (지렛대 · 종이 움직인다) */
+let usedAt = -9999;
 let hurt = 0;
 let kick = 0;
 let guardUp = 0;
@@ -173,6 +175,9 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   else if (cmd?.kind === 'item' && t.hits.some((x) => !x.hero)) {
     const foe = state.monsters.find((m) => t.hits.some((x) => !x.hero && x.x === m.x && x.y === m.y));
     if (foe !== undefined) shots.push({ t: 0, id: foe.id, magic: false, item: cmd.item });
+  } else if (t.used !== undefined) {
+    act = { kind: t.used === 'light' ? 'light' : 'use', t: 0, color: '#ffb060' };
+    usedAt = ft;
   } else if (cmd?.kind === 'tact' && cmd.action === 'kick') {
     swing = null;
     if ((t.kickCd ?? 0) > 0 && state.events.some((e) => e.text.includes('걷어찼다') || e.text.includes('무너졌다'))) {
@@ -885,12 +890,13 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
       x -= 0.06 * go;
     }
   }
+  if (act?.kind === 'light') drawTaper(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.light)), act.t);
   if (act?.kind === 'kick') drawBoot(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.kick)) ** 0.7);
   // 물약을 마시거나 붕대를 감는 동안에는 무기를 내린다 · 기운을 두를 때는 들어 올린다
   if (act !== null) {
     const p = act.t / ACT_MS[act.kind];
     const k = Math.min(1, Math.min(p, 1 - p) * 6);
-    if (act.kind === 'drink' || act.kind === 'bandage') {
+    if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
       y += 0.55 * k;
       x += 0.08 * k;
     } else {
@@ -946,7 +952,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
 
 /** 물약 마시기 · 붕대 감기 · 함성 · 기운 */
 function drawAct(ctx: CanvasRenderingContext2D): void {
-  if (act === null || act.kind === 'kick') return;
+  if (act === null || act.kind === 'kick' || act.kind === 'light' || act.kind === 'use') return;
   const w = sw;
   const H = sh;
   const p = cl(act.t / ACT_MS[act.kind]);
@@ -1129,7 +1135,7 @@ export function radarRect(w: number, h: number, low = false): Rect {
 }
 
 /** 바닥 지형 색 (작은 지도 · 큰 지도) */
-export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8a94', [G_PIT]: '#0c0a10', [G_OIL]: '#3a3448', [G_BARREL]: '#c0482a', [G_STAIRS]: '#ffd98a' };
+export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8a94', [G_PIT]: '#0c0a10', [G_OIL]: '#3a3448', [G_BARREL]: '#c0482a', [G_STAIRS]: '#ffd98a', [G_BRAZIER]: '#6a5a4a', [G_BRAZIER_LIT]: '#ff9a3a' };
 
 /** 보는 방향이 늘 위쪽인 작은 지도. 발밑과 등 뒤의 위험을 여기서 본다 */
 export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
@@ -1168,6 +1174,7 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
   };
   for (const c of state.containers) if (c.kind !== 'stash' && state.explored[c.y * state.width + c.x] !== 0 && (c.items.length > 0 || (c.kind === 'chest' && !c.generated))) dot(c.x, c.y, '#ffd66e', 0.22);
   for (const s of state.sites) if (!s.used && state.explored[s.y * state.width + s.x] !== 0) dot(s.x, s.y, '#8fe0b0', 0.22);
+  for (const d of state.devices ?? []) if (!(d.used && (d.kind === 'gate' || d.kind === 'tablet')) && state.explored[d.fy * state.width + d.fx] !== 0) dot(d.fx, d.fy, '#8fe8ff', 0.18);
   for (const e of state.exits) if (e.open && isVisible(state, e.x, e.y)) dot(e.x, e.y, '#b98aff', 0.34);
   for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) {
     dot(m.x, m.y, m.active ? '#ff5a4a' : m.mood === 'sleep' ? '#8aa8e0' : '#e0c060', 0.34);
@@ -1388,6 +1395,33 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (p === null || p.z > 9.5 || p.x < -p.unit || p.x > w + p.unit) return;
     items.push({ z: p.z, draw: () => void occluded(ctx, c, p.x - p.unit * 0.5, p.x + p.unit * 0.5, p.z, () => drawTorch(ctx, p.x, p.foot - p.unit * 0.56, p.unit, now, i * 1.7, hell, torchOut(state, i))) });
   });
+  for (const d of state.devices ?? []) {
+    if (Math.abs(d.fx - view.x) > 8 || Math.abs(d.fy - view.y) > 8 || !lit(d.fx, d.fy)) continue;
+    const [dx, dy] = DIR_VEC[d.side];
+    const p = project(c, d.fx + 0.5 + dx * 0.43, d.fy + 0.5 + dy * 0.43);
+    if (p === null || p.z > 8 || p.x < -p.unit || p.x > w + p.unit) continue;
+    const l = cl(lightAt(p.z) + lightAtPos(torchLight(state), state.width, state.height, d.fx + 0.5, d.fy + 0.5) * 0.7);
+    // 바로 앞에서는 화면을 다 덮지 않을 만큼만 커진다
+    const size = Math.min(p.unit, h * 1.15);
+    const mine = d.fx === state.hero.x && d.fy === state.hero.y && d.side === state.turn?.facing;
+    const since = ft - usedAt;
+    items.push({
+      z: p.z,
+      draw: () => {
+        const y = p.foot - p.unit * 0.5;
+        const seen = occluded(ctx, c, p.x - p.unit * 0.3, p.x + p.unit * 0.3, p.z, () => {
+          if (d.kind === 'bell') drawBell(ctx, p.x, y, size, mine && since < 1800 ? Math.sin(since / 110) * 0.5 * (1 - since / 1800) : 0, l);
+          else if (d.kind === 'tablet') drawTablet(ctx, p.x, y, size, l, d.used);
+          else {
+            const to = d.kind === 'spikes' ? state.spikesOff === true : d.used;
+            const k = mine ? cl((since - 120) / 160) : 1;
+            drawLever(ctx, p.x, y, size, to ? k : 1 - k, l);
+          }
+        });
+        if (seen && p.z < 3.4 && p.z > 1.2) txt(ctx, d.kind === 'bell' ? '종' : d.kind === 'tablet' ? '새긴 지도' : '지렛대', p.x, y - p.unit * 0.3, Math.max(11, Math.min(15, p.unit * 0.05)), '#cfe6f0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+      },
+    });
+  }
   if (state.ground !== undefined) {
     const h0 = state.hero;
     const upNow = spikesUp(state);
@@ -1411,9 +1445,10 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
               if (g === G_BARREL) drawBarrel(ctx, p.x, p.foot, p.unit * 0.5, now, state.turn?.bombs.some((b) => b.at === y * state.width + x) === true, dim);
               else if (g === G_SPIKE) drawSpikes(ctx, p.x, p.foot, p.unit, upNow ? 1 : 0.22, dim);
               else if (g === G_STAIRS) drawStairs(ctx, p.x, p.foot, p.unit * 1.05);
+              else if (g === G_BRAZIER || g === G_BRAZIER_LIT) drawBrazier(ctx, p.x, p.foot, p.unit * 0.46, now, g === G_BRAZIER_LIT, x * 3 + y, 1 - dim);
             });
-            const label = g === G_BARREL ? '폭발통' : g === G_STAIRS ? `${(state.floor ?? 1) + 1}층으로 내려가는 계단` : '';
-            if (seen && near && label !== '') txt(ctx, label, p.x, p.foot - p.unit * (g === G_BARREL ? 0.58 : 0.92), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+            const label = g === G_BARREL ? '폭발통' : g === G_BRAZIER ? '꺼진 화로' : g === G_STAIRS ? `${(state.floor ?? 1) + 1}층으로 내려가는 계단` : '';
+            if (seen && near && label !== '' && !(g === G_BRAZIER && p.z < 1.7)) txt(ctx, label, p.x, p.foot - p.unit * (g === G_BARREL ? 0.58 : 0.92), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
           },
         });
       }
