@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 9d9e882 (v5.0.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 35개 · 17356줄
+# neon-context-01-sim.txt · 코드 기준 커밋 c0c2e03 (v5.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 36개 · 17647줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -1558,9 +1558,9 @@ import { pct } from './util';
 import { hasLineOfSight } from './vision';
 import { monsterAt } from './world';
 
-/** 이졸데가 어둠 속에 있다 (모든 횃불이 꺼진 판에서는 늘 실체로 본다) */
+/** 이졸데가 어둠 속에 있다 */
 export function isoldeInDark(state: GameState, m: Monster): boolean {
-  return state.turn !== undefined && state.run?.mutator !== 'dark' && !isLit(state, m.x, m.y);
+  return state.turn !== undefined && !isLit(state, m.x, m.y);
 }
 
 const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
@@ -7123,6 +7123,231 @@ export function reachText(maxRange: number): string {
 }
 
 
+===== FILE: src/sim/devices.ts (223줄) =====
+// 손으로 다루는 것들 (v5.1): 벽 횃불 · 화로 · 기름에 불 붙이기 · 지렛대 · 종 · 벽에 새긴 지도.
+// 바로 앞에 두고 바라보면 상호작용할 수 있다. 자리는 층을 만들 때 정해진다.
+import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL } from './constants';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt } from './ground';
+import { rngPercent, type Rng } from './rng';
+import { breakWall, ignite } from './terrain';
+import { torchAhead, torchesOf, torchOut } from './torch';
+import type { Dir, GameState } from './types';
+import { pct } from './util';
+
+export type DeviceKind = 'spikes' | 'gate' | 'bell' | 'tablet';
+export interface Device {
+  kind: DeviceKind;
+  /** 앞 칸 */
+  fx: number;
+  fy: number;
+  /** 앞 칸에서 볼 때 벽이 있는 쪽 */
+  side: Dir;
+  used: boolean;
+  /** 종: 다시 울릴 수 있는 턴 */
+  ready?: number;
+}
+
+const VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const SIDES: readonly Dir[] = ['up', 'right', 'down', 'left'];
+/** 종소리가 닿는 거리 · 다시 울리기까지 */
+const BELL_REACH = 14;
+const BELL_EVERY = 20;
+
+export type FrontKind = 'torch' | 'brazier' | 'oil' | 'device';
+export interface Front {
+  kind: FrontKind;
+  label: string;
+  /** 이번 행동의 모습 (화면 · 소리) */
+  used: 'light' | 'douse' | 'lever' | 'bell' | 'read';
+}
+
+export const deviceAhead = (state: GameState): number => {
+  const h = state.hero;
+  return state.devices?.findIndex((d) => d.fx === h.x && d.fy === h.y && d.side === state.turn?.facing) ?? -1;
+};
+
+/** 바라보는 바로 앞에서 할 수 있는 일 */
+export function frontTarget(state: GameState): Front | null {
+  const t = state.turn;
+  const h = state.hero;
+  if (t === undefined || state.ground === undefined || state.training === true) return null;
+  const d = state.devices?.[deviceAhead(state)];
+  if (d !== undefined) {
+    if (d.kind === 'spikes') return { kind: 'device', label: state.spikesOff === true ? '지렛대: 가시 다시 켜기' : '지렛대: 가시 멈추기', used: 'lever' };
+    if (d.kind === 'gate' && !d.used) return { kind: 'device', label: '지렛대 당기기', used: 'lever' };
+    if (d.kind === 'bell' && (d.ready ?? 0) <= t.n) return { kind: 'device', label: '종 울려 적 꾀기', used: 'bell' };
+    if (d.kind === 'tablet' && !d.used) return { kind: 'device', label: '벽에 새긴 지도 읽기', used: 'read' };
+    return null;
+  }
+  const k = torchAhead(state);
+  if (k >= 0) return torchOut(state, k) ? { kind: 'torch', label: '횃불 켜기', used: 'light' } : { kind: 'torch', label: '횃불 끄기', used: 'douse' };
+  const [dx, dy] = VEC[t.facing];
+  const g = groundAt(state, h.x + dx, h.y + dy);
+  if (g === G_BRAZIER) return { kind: 'brazier', label: '화로에 불 피우기', used: 'light' };
+  if (g === G_BRAZIER_LIT) return { kind: 'brazier', label: '화로 불 끄기', used: 'douse' };
+  // 내가 기름 위에 있으면 같이 타므로 붙이지 않는다
+  if (g === G_OIL && groundAt(state, h.x, h.y) !== G_OIL) return { kind: 'oil', label: '기름에 불 붙이기', used: 'light' };
+  return null;
+}
+
+export function useFront(state: GameState, what: Front): void {
+  const t = state.turn;
+  const h = state.hero;
+  const g = state.ground;
+  if (t === undefined || g === undefined) return;
+  t.used = what.used;
+  const say = (text: string, type: 'item' | 'warn' = 'item'): void => void state.events.push({ type, text });
+  const [dx, dy] = VEC[t.facing];
+  const i = (h.y + dy) * state.width + h.x + dx;
+  if (what.kind === 'torch') {
+    const k = torchAhead(state);
+    if (what.used === 'light') {
+      state.doused = (state.doused ?? []).filter((x) => x !== k);
+      say('횃불을 켰다. 둘레가 환해졌다');
+    } else {
+      (state.doused ??= []).push(k);
+      say('횃불을 껐다. 어두운 곳에서는 적이 나를 잘 못 본다');
+    }
+    return;
+  }
+  if (what.kind === 'oil') {
+    ignite(state, i);
+    return;
+  }
+  if (what.kind === 'brazier') {
+    if (what.used === 'douse') {
+      g[i] = G_BRAZIER;
+      say('화로의 불을 껐다');
+      return;
+    }
+    g[i] = G_BRAZIER_LIT;
+    const warmed = state.warmed?.includes(i) === true;
+    (state.warmed ??= []).push(i);
+    const heal = warmed ? 0 : Math.min(h.maxHp - h.hp, pct(h.maxHp, 8));
+    h.hp += heal;
+    say(heal > 0 ? `화로에 불을 피워 몸을 녹였다: 체력 +${heal}` : '화로에 불을 피웠다. 걷어차면 앞으로 불이 쏟아진다');
+    return;
+  }
+  const d = state.devices?.[deviceAhead(state)];
+  if (d === undefined) return;
+  d.used = true;
+  if (d.kind === 'spikes') {
+    state.spikesOff = state.spikesOff !== true;
+    say(state.spikesOff ? '철컥! 이 층의 가시가 모두 멈췄다' : '철컥! 가시가 다시 움직인다', 'warn');
+  } else if (d.kind === 'gate') openGate(state, say);
+  else if (d.kind === 'bell') ringBell(state, d, say);
+  else readTablet(state, say);
+}
+
+/** 가장 가까운 금 간 벽이 열린다 */
+function openGate(state: GameState, say: (text: string, type?: 'item' | 'warn') => void): void {
+  const h = state.hero;
+  const W = state.width;
+  let best = -1;
+  let far = 9999;
+  for (let i = 0; i < state.tiles.length; i++) {
+    if (state.tiles[i] !== TILE_CRACK) continue;
+    const d = Math.abs((i % W) - h.x) + Math.abs(Math.floor(i / W) - h.y);
+    if (d < far) {
+      far = d;
+      best = i;
+    }
+  }
+  if (best < 0) {
+    say('철컥! 아무 일도 일어나지 않았다');
+    return;
+  }
+  const x = best % W;
+  const y = Math.floor(best / W);
+  breakWall(state, x, y);
+  for (let yy = y - 4; yy <= y + 4; yy++) for (let xx = x - 4; xx <= x + 4; xx++) if (xx >= 0 && yy >= 0 && xx < W && yy < state.height) state.explored[yy * W + xx] = 1;
+  say('철컥! 멀리서 돌이 갈리는 소리가 났다. 열린 곳이 지도에 표시됐다', 'warn');
+}
+
+/** 종소리: 나를 모르는 적이 종 앞으로 모인다 */
+function ringBell(state: GameState, d: Device, say: (text: string, type?: 'item' | 'warn') => void): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  d.ready = t.n + BELL_EVERY;
+  let n = 0;
+  for (const m of state.monsters) {
+    if (!m.alive || m.active || m.mood === undefined || Math.max(Math.abs(m.x - d.fx), Math.abs(m.y - d.fy)) > BELL_REACH) continue;
+    if (m.mood === 'sleep' && rngPercent(state) >= 70) continue;
+    m.mood = 'patrol';
+    m.lure = { x: d.fx, y: d.fy, left: 24 };
+    n++;
+  }
+  say(n > 0 ? `종소리에 ${n}마리가 이쪽으로 몰려온다. 숨어서 맞이하세요` : '종소리가 텅 빈 복도로 퍼져 나갔다', 'warn');
+}
+
+function readTablet(state: GameState, say: (text: string, type?: 'item' | 'warn') => void): void {
+  const h = state.hero;
+  const W = state.width;
+  let stairs = false;
+  const show = (cx: number, cy: number, r: number): void => {
+    for (let y = Math.max(0, cy - r); y <= Math.min(state.height - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(W - 1, cx + r); x++) state.explored[y * W + x] = 1;
+  };
+  show(h.x, h.y, 14);
+  state.ground?.forEach((g, i) => {
+    if (g !== G_STAIRS) return;
+    stairs = true;
+    show(i % W, Math.floor(i / W), 3);
+  });
+  say(stairs ? '벽에 새긴 지도를 읽었다. 둘레와 계단이 지도에 표시됐다' : '벽에 새긴 지도를 읽었다. 둘레가 지도에 표시됐다');
+}
+
+/** 걷어찬 화로: 켜져 있으면 앞으로 세 칸 불이 쏟아진다 */
+export function kickBrazier(state: GameState, x: number, y: number, dx: number, dy: number): void {
+  const t = state.turn;
+  const g = state.ground;
+  const W = state.width;
+  if (t === undefined || g === undefined) return;
+  const lit = g[y * W + x] === G_BRAZIER_LIT;
+  g[y * W + x] = G_NONE;
+  state.events.push({ type: 'heroAct', text: '화로를 걷어찼다!' });
+  if (!lit) return;
+  const tiles: number[] = [];
+  for (let k = 0; k <= 3; k++) {
+    const xx = x + dx * k;
+    const yy = y + dy * k;
+    if (xx < 0 || yy < 0 || xx >= W || yy >= state.height || isBlockingTile(state.tiles[yy * W + xx])) break;
+    const gv = g[yy * W + xx];
+    if (gv === G_PIT) break;
+    tiles.push(yy * W + xx);
+    if (gv === G_BARREL) break;
+  }
+  t.zones.push({ tiles, left: 5, lava: true, fire: true });
+  for (const i of tiles) ignite(state, i);
+  state.events.push({ type: 'warn', text: '타는 숯이 앞으로 쏟아졌다!' });
+}
+
+/** 층을 만들 때 벽 장치를 단다 (횃불 · 물건이 없는 방의 벽) */
+export function placeDevices(state: GameState, rng: Rng): void {
+  const W = state.width;
+  const list: Device[] = [];
+  state.devices = list;
+  const torch = new Set(torchesOf(state).map((t) => `${t.fx},${t.fy},${t.side}`));
+  const put = (kind: DeviceKind): void => {
+    for (let k = 0; k < 120; k++) {
+      const r = state.rooms[rng.int(0, state.rooms.length - 1)];
+      const side = SIDES[rng.int(0, 3)];
+      const x = side === 'left' ? r.x : side === 'right' ? r.x + r.w - 1 : rng.int(r.x + 1, r.x + r.w - 2);
+      const y = side === 'up' ? r.y : side === 'down' ? r.y + r.h - 1 : rng.int(r.y + 1, r.y + r.h - 2);
+      const [dx, dy] = VEC[side];
+      if (r.locked || state.tiles[y * W + x] !== TILE_FLOOR || state.tiles[(y + dy) * W + x + dx] !== TILE_WALL || state.ground?.[y * W + x] !== G_NONE) continue;
+      if (torch.has(`${x},${y},${side}`) || list.some((d) => d.fx === x && d.fy === y) || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y) || state.exits.some((e) => e.x === x && e.y === y)) continue;
+      list.push({ kind, fx: x, fy: y, side, used: false });
+      return;
+    }
+  };
+  if (state.ground?.includes(G_SPIKE) === true) put('spikes');
+  if (state.tiles.includes(TILE_CRACK)) put('gate');
+  put('bell');
+  put('bell');
+  put('tablet');
+}
+
+
 ===== FILE: src/sim/dungeon.ts (129줄) =====
 import { EXTRA_LINKS, MAP_H, MAP_W, ROOM_TARGET, TILE_FLOOR, TILE_WALL } from './constants';
 import type { MonsterKind, MonsterTier } from './data';
@@ -7749,7 +7974,7 @@ export function canCraftForgeRecipe(
 }
 
 
-===== FILE: src/sim/ground.ts (38줄) =====
+===== FILE: src/sim/ground.ts (42줄) =====
 // 바닥에 놓인 지형 (v5.0): 가시 · 구덩이 · 기름 · 폭발통 · 계단. 혼자 하는 던전에만 있다.
 import { isBlockingTile } from './constants';
 import type { GameState } from './types';
@@ -7760,6 +7985,10 @@ export const G_PIT = 2;
 export const G_OIL = 3;
 export const G_BARREL = 4;
 export const G_STAIRS = 5;
+/** 화로 (v5.1): 길을 막는다. 불을 피우거나 끄고, 걷어찰 수 있다 */
+export const G_BRAZIER = 6;
+export const G_BRAZIER_LIT = 7;
+export const solidGround = (g: number): boolean => g === G_PIT || g === G_BARREL || g === G_BRAZIER || g === G_BRAZIER_LIT;
 
 /** 가시는 네 턴마다 솟는다 */
 export const SPIKE_EVERY = 4;
@@ -7776,15 +8005,15 @@ export const burning = (state: GameState, i: number): boolean => state.turn?.zon
 /** 몬스터와 자동 걷기가 피하는 칸 */
 export function groundBlocked(state: GameState, i: number): boolean {
   const g = state.ground?.[i] ?? G_NONE;
-  return g === G_PIT || g === G_BARREL || burning(state, i);
+  return solidGround(g) || burning(state, i);
 }
 
 /** 아무것도 없는 바닥 (탈출구 · 상자 등을 놓을 때) */
 export const plainGround = (state: GameState, x: number, y: number): boolean => groundAt(state, x, y) === G_NONE;
 
 /** 이번 턴이 끝나면 가시가 솟는다 */
-export const spikesNext = (state: GameState): boolean => state.turn !== undefined && (state.turn.n + 1) % SPIKE_EVERY === 0;
-export const spikesUp = (state: GameState): boolean => state.turn !== undefined && state.turn.n > 0 && state.turn.n % SPIKE_EVERY === 0;
+export const spikesNext = (state: GameState): boolean => state.turn !== undefined && state.spikesOff !== true && (state.turn.n + 1) % SPIKE_EVERY === 0;
+export const spikesUp = (state: GameState): boolean => state.turn !== undefined && state.spikesOff !== true && state.turn.n > 0 && state.turn.n % SPIKE_EVERY === 0;
 
 export const solidAt = (state: GameState, x: number, y: number): boolean => x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x]);
 
@@ -12201,7 +12430,7 @@ export type ContractId = 'named' | 'relic' | 'sneak' | 'trap' | 'deep' | 'swift'
 
 export const MUTATORS: Readonly<Record<MutatorId, { name: string; desc: string; good: string }>> = {
   none: { name: '고요한 던전', desc: '특별한 일이 없다', good: '' },
-  dark: { name: '꺼진 횃불', desc: '모든 횃불이 꺼져 있다', good: '적이 나를 훨씬 늦게 알아챈다' },
+  dark: { name: '꺼진 횃불', desc: '모든 횃불이 꺼져 있다 (직접 켤 수 있다)', good: '적이 나를 훨씬 늦게 알아챈다' },
   restless: { name: '잠들지 않는 밤', desc: '방에 들어서면 적이 모두 깨어난다', good: '처치 경험치 +30%' },
   rich: { name: '도굴꾼의 소문', desc: '보물상자 넷 중 하나가 미믹이다', good: '모든 방에 보물상자가 있다' },
   crumble: { name: '서두르는 안개', desc: '저주의 안개가 25% 빨리 조여 온다', good: '좋은 장비가 더 잘 나온다' },
@@ -12414,7 +12643,7 @@ export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<s
 }
 
 
-===== FILE: src/sim/sim.ts (1214줄) =====
+===== FILE: src/sim/sim.ts (1212줄) =====
 import { awakeInSight, heroTurnAct, worldTurn } from './turn';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
@@ -12444,10 +12673,11 @@ import {
 } from './inventory';
 import { cloneItem, CONSUMABLE_STACK, itemTitle, lootInt, makeItem, stackCount, THROW_STATS } from './items';
 import { FLOOR_SIZE, FLOOR_TIME_PCT } from './floors';
-import { G_BARREL, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround } from './ground';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround } from './ground';
 import { contractStep, MUTATORS, newRun } from './run';
 import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
-import { torchAhead, torchOut } from './torch';
+import { frontTarget, useFront, type FrontKind } from './devices';
+import { torchesOf } from './torch';
 import { emptyFog, firstExitTick, initPhases, isInFog, isLastPhase, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
@@ -12691,7 +12921,7 @@ export function grantStarterSupplies(
 }
 
 export interface InteractTarget {
-  kind: 'site' | 'container' | 'goblin' | 'stairs' | 'relic' | 'torch';
+  kind: 'site' | 'container' | 'goblin' | 'stairs' | 'relic' | FrontKind;
   label: string;
 }
 
@@ -12709,9 +12939,7 @@ export function interactTarget(state: GameState): InteractTarget | null {
   if (s !== undefined) return { kind: 'site', label: SITE_INFO[s.kind].name };
   const c = accessibleContainer(state);
   if (c !== undefined && (c.kind === 'chest' || c.items.length > 0)) return { kind: 'container', label: c.label };
-  const k = state.turn !== undefined && state.training !== true && state.ground !== undefined ? torchAhead(state) : -1;
-  if (k >= 0 && state.run?.mutator !== 'dark') return { kind: 'torch', label: torchOut(state, k) ? '횃불 붙이기' : '횃불 끄기' };
-  return null;
+  return frontTarget(state);
 }
 
 function interactHere(state: GameState): void {
@@ -12730,15 +12958,9 @@ function interactHere(state: GameState): void {
     state.events.push({ type: 'warn', text: '저주받은 유물을 집었다. 어둠 속에서 눈들이 뜨인다…' });
     return;
   }
-  if (what?.kind === 'torch') {
-    const k = torchAhead(state);
-    if (torchOut(state, k)) {
-      state.doused = (state.doused ?? []).filter((x) => x !== k);
-      state.events.push({ type: 'item', text: '횃불에 다시 불을 붙였다' });
-      return;
-    }
-    (state.doused ??= []).push(k);
-    state.events.push({ type: 'item', text: '횃불을 껐다. 어두운 곳에서는 적이 나를 잘 못 본다' });
+  const front = what !== null && (what.kind === 'torch' || what.kind === 'brazier' || what.kind === 'oil' || what.kind === 'device') ? frontTarget(state) : null;
+  if (front !== null) {
+    useFront(state, front);
     return;
   }
   if (siteAt(state, h.x, h.y) !== undefined) {
@@ -13025,6 +13247,9 @@ function loadFloor(state: GameState, floor: number): void {
   state.exits = [];
   state.goblinMerchant = null;
   state.doused = [];
+  state.devices = [];
+  state.spikesOff = false;
+  state.warmed = [];
   state.ground = undefined;
   state.explored = new Uint8Array(n);
   state.collapsed = new Uint8Array(n);
@@ -13044,6 +13269,7 @@ function loadFloor(state: GameState, floor: number): void {
   populateDungeon(state);
   initPhases(state);
   placeTerrain(state);
+  if (state.run?.mutator === 'dark') state.doused = torchesOf(state).map((_, k) => k);
   revealByMapTable(state);
   revealAround(state);
   updateSeen(state);
@@ -13341,7 +13567,7 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   if (isBlockingTile(tile)) return false;
   if (monsterAt(state, nx, ny)) return false;
   const g = groundAt(state, nx, ny);
-  if (g === G_PIT) return false;
+  if (g === G_PIT || g === G_BRAZIER || g === G_BRAZIER_LIT) return false;
   if (g === G_BARREL && !moveBarrel(state, ny * state.width + nx, dx, dy)) {
     state.events.push({ type: 'info', text: '폭발통이 막혀서 더 밀리지 않는다' });
     return false;
@@ -13495,6 +13721,7 @@ function stepTurn(state: GameState, cmd: Cmd): void {
   t.struck = [];
   t.acted = false;
   t.guard = '';
+  t.used = undefined;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
   if (cmd.kind !== 'move') t.pit = undefined;
   const focusWas = t.focus;
@@ -14549,7 +14776,7 @@ export function statHeadline(key: StatKey, v: number): string {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/stealth.ts (141줄) =====
+===== FILE: src/sim/stealth.ts (170줄) =====
 // 기습과 어둠 (v5.0): 방의 몬스터는 자거나, 서서 지키거나, 돌아다닌다. 소리 · 눈길 · 횃불 빛으로 나를 알아챈다.
 import { MONSTERS } from './data';
 import { defOf } from './monsters';
@@ -14559,7 +14786,7 @@ import { rngPercent } from './rng';
 import { isLit } from './torch';
 import type { Dir, GameState, Monster } from './types';
 import { hasLineOfSight } from './vision';
-import { monsterAt } from './world';
+import { distanceField, monsterAt } from './world';
 
 const VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const DIRS: readonly Dir[] = ['up', 'right', 'down', 'left'];
@@ -14626,6 +14853,7 @@ export function senseTurn(state: GameState): void {
   let sight = -1;
   for (const m of state.monsters) {
     if (!m.alive || m.active || m.mood === undefined) continue;
+    if (m.lure !== undefined && m.stun <= 0) follow(state, m);
     const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
     if (d > 9) continue;
     if (m.stun > 0) continue;
@@ -14648,9 +14876,37 @@ export function senseTurn(state: GameState): void {
       wake(state, m, '인기척에 돌아봤다');
       continue;
     }
+    if (m.lure !== undefined) continue;
     if (m.mood === 'patrol' && (t.n + m.id) % 2 === 0) patrol(state, m);
     else if (m.mood === 'watch' && (t.n + m.id * 3) % 9 === 0) m.look = DIRS[(DIRS.indexOf(m.look ?? 'down') + 1) % 4];
   }
+}
+
+/** 종소리를 따라간다. 닿거나 지치면 그 자리에서 두리번거린다 */
+function follow(state: GameState, m: Monster): void {
+  const l = m.lure;
+  if (l === undefined) return;
+  l.left--;
+  if (l.left <= 0 || Math.max(Math.abs(m.x - l.x), Math.abs(m.y - l.y)) <= 1) {
+    m.lure = undefined;
+    m.mood = 'watch';
+    return;
+  }
+  const dist = distanceField(state, [l]);
+  let best = dist[m.y * state.width + m.x];
+  let go: Dir | null = null;
+  for (const dir of DIRS) {
+    const x = m.x + VEC[dir][0];
+    const y = m.y + VEC[dir][1];
+    const i = y * state.width + x;
+    if (dist[i] >= best || groundBlocked(state, i) || monsterAt(state, x, y) !== undefined || (x === state.hero.x && y === state.hero.y)) continue;
+    best = dist[i];
+    go = dir;
+  }
+  if (go === null) return;
+  m.look = go;
+  m.x += VEC[go][0];
+  m.y += VEC[go][1];
 }
 
 /** 순찰: 앞으로 걷다가 막히면 돌아선다 (방 밖으로는 나가지 않는다) */
@@ -14692,13 +14948,14 @@ export function loseTrack(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/terrain.ts (422줄) =====
+===== FILE: src/sim/terrain.ts (438줄) =====
 // 지형과 함정 (v5.0): 던전을 만들 때 방마다 기둥 · 구덩이 · 가시 · 기름 · 폭발통을 놓고, 턴마다 작동시킨다.
 import { hurtHero, turnBlast, turnFall } from './combat';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
 import { isRealBoss } from './boss';
 import { askarBlasted } from './boss2';
-import { burning, G_BARREL, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, SPIKE_EVERY } from './ground';
+import { kickBrazier, placeDevices } from './devices';
+import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { addChest } from './inventory';
 import { defOf } from './monsters';
 import { createRng, type Rng } from './rng';
@@ -14741,7 +14998,7 @@ export function placeTerrain(state: GameState): void {
     for (let k = 0; k < q.length; k++) {
       for (const d of [1, -1, W, -W]) {
         const n = q[k] + d;
-        if (n < 0 || n >= seen.length || seen[n] === 1 || isBlockingTile(state.tiles[n]) || ground[n] === G_PIT || ground[n] === G_BARREL) continue;
+        if (n < 0 || n >= seen.length || seen[n] === 1 || isBlockingTile(state.tiles[n]) || solidGround(ground[n])) continue;
         seen[n] = 1;
         q.push(n);
       }
@@ -14756,7 +15013,7 @@ export function placeTerrain(state: GameState): void {
       if (c.tile !== undefined) state.tiles[c.i] = c.tile;
       if (c.ground !== undefined) ground[c.i] = c.ground;
     }
-    const shut = todo.filter((c) => c.tile !== undefined || c.ground === G_PIT || c.ground === G_BARREL).length;
+    const shut = todo.filter((c) => c.tile !== undefined || solidGround(c.ground ?? G_NONE)).length;
     const now = reach();
     if (now !== open - shut) {
       for (const c of todo) {
@@ -14844,6 +15101,14 @@ export function placeTerrain(state: GameState): void {
     left--;
   }
   hideRooms(state, rng, state.run?.mutator === 'thin' ? 5 : rng.int(1, 2));
+  // 화로와 벽 장치 (v5.1)
+  for (let k = 0, n = 0; k < 30 && n < 4; k++) {
+    const r = state.rooms[rng.int(0, state.rooms.length - 1)];
+    if (r.w < 5 || r.h < 5 || r.id === bossId) continue;
+    const p = inside(r);
+    if (apply([{ i: at(p.x, p.y), ground: G_BRAZIER }])) n++;
+  }
+  placeDevices(state, rng);
 }
 
 /** 금 간 벽 뒤 숨은 방 */
@@ -14986,7 +15251,7 @@ export function stepHazards(state: GameState): void {
   if (t === undefined || state.ground === undefined) return;
   const W = state.width;
   const h = state.hero;
-  if (t.n % SPIKE_EVERY === 0) {
+  if (spikesUp(state)) {
     if (groundAt(state, h.x, h.y) === G_SPIKE) {
       const dmg = Math.max(2, pct(h.maxHp, 6));
       state.events.push({ type: 'monsterHit', text: `가시가 솟았다 · 피해 ${dmg}` });
@@ -15028,6 +15293,12 @@ export function pushMonster(state: GameState, m: Monster, dx: number, dy: number
     lightBarrel(state, y * W + x, 0);
     return 'stopped';
   }
+  if (g === G_BRAZIER || g === G_BRAZIER_LIT) {
+    m.stun = Math.max(m.stun, TURN_TICKS);
+    state.events.push({ type: 'groggy', text: `${defOf(state, m).name}이(가) 화로에 부딪혀 비틀거린다` });
+    trapHurt(state, m, g === G_BRAZIER_LIT ? 24 : 8, 0, g === G_BRAZIER_LIT ? '화로 불' : '충돌');
+    return 'stopped';
+  }
   const other = monsterAt(state, x, y);
   if (other !== undefined) {
     m.stun = Math.max(m.stun, TURN_TICKS);
@@ -15051,7 +15322,7 @@ export function moveBarrel(state: GameState, from: number, dx: number, dy: numbe
   const y = Math.floor(from / W) + dy;
   const to = y * W + x;
   if (x < 0 || y < 0 || x >= W || y >= state.height || isBlockingTile(state.tiles[to]) || monsterAt(state, x, y) !== undefined) return false;
-  if (g[to] === G_BARREL || g[to] === G_STAIRS || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y) || state.exits.some((e) => e.x === x && e.y === y)) return false;
+  if (g[to] === G_BARREL || g[to] >= G_STAIRS || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y) || state.exits.some((e) => e.x === x && e.y === y)) return false;
   const lit = state.turn?.bombs.find((b) => b.at === from);
   g[from] = G_NONE;
   if (g[to] === G_PIT) {
@@ -15106,7 +15377,8 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
       i += step;
       if (state.ground?.[i] !== G_BARREL) break;
     }
-  } else if (!breakWall(state, x, y)) {
+  } else if (groundAt(state, x, y) >= G_BRAZIER) kickBrazier(state, x, y, dx, dy);
+  else if (!breakWall(state, x, y)) {
     state.events.push({ type: 'info', text: '앞에 걷어찰 것이 없다' });
     return false;
   }
@@ -15116,9 +15388,10 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
 }
 
 
-===== FILE: src/sim/torch.ts (65줄) =====
+===== FILE: src/sim/torch.ts (77줄) =====
 // 던전 벽 횃불의 자리와 밝은 곳 (v5.0에서 render에서 옮김). 불을 끄면 그 둘레가 어두워져 적이 나를 잘 못 본다.
 import { isBlockingTile, TILE_WALL } from './constants';
+import { G_BRAZIER_LIT } from './ground';
 import type { Dir, GameState } from './types';
 import { hasLineOfSight } from './vision';
 
@@ -15167,10 +15440,21 @@ export function torchesOf(state: GameState): readonly Torch[] {
   return list;
 }
 
-export const torchOut = (state: GameState, k: number): boolean => state.run?.mutator === 'dark' || state.doused?.includes(k) === true;
+export const torchOut = (state: GameState, k: number): boolean => state.doused?.includes(k) === true;
 
-/** 횃불 빛이 닿는 칸 */
+/** 불 켜진 화로의 칸들 */
+export function litBraziers(state: GameState): number[] {
+  const out: number[] = [];
+  state.ground?.forEach((g, i) => {
+    if (g === G_BRAZIER_LIT) out.push(i);
+  });
+  return out;
+}
+
+/** 횃불이나 화로의 빛이 닿는 칸 */
 export function isLit(state: GameState, x: number, y: number): boolean {
+  const W = state.width;
+  if (litBraziers(state).some((i) => Math.max(Math.abs((i % W) - x), Math.abs(Math.floor(i / W) - y)) <= LIT + 1 && hasLineOfSight(state, i % W, Math.floor(i / W), x, y))) return true;
   return torchesOf(state).some((t, k) => Math.max(Math.abs(t.fx - x), Math.abs(t.fy - y)) <= LIT && !torchOut(state, k) && hasLineOfSight(state, t.fx, t.fy, x, y));
 }
 
@@ -16004,7 +16288,8 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1064줄) =====
+===== FILE: src/sim/types.ts (1073줄) =====
+import type { Device } from './devices';
 import type { ContractId, MutatorId } from './run';
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
@@ -16590,6 +16875,8 @@ export interface Monster {
   mood?: 'sleep' | 'watch' | 'patrol';
   look?: Dir;
   lost?: number;
+  /** 종소리에 이끌려 가는 곳 */
+  lure?: { x: number; y: number; left: number };
   /** 역할(roles.ts): 방패 방향 · 역할 기술을 다시 쓸 때까지 남은 턴 */
   face?: Dir;
   roleCd?: number;
@@ -16816,6 +17103,8 @@ export interface TurnState {
   bombs: TurnBomb[];
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */
   noise?: number;
+  /** 이번 턴에 손으로 다룬 것 (화면 · 소리) */
+  used?: 'light' | 'douse' | 'lever' | 'bell' | 'read';
   kickCd?: number;
   pit?: number;
   sneak?: number;
@@ -16949,6 +17238,10 @@ export interface GameState {
   floor?: number;
   ground?: Uint8Array;
   doused?: number[];
+  /** 벽 장치(devices.ts) · 가시를 멈췄다 · 몸을 녹인 화로 */
+  devices?: Device[];
+  spikesOff?: boolean;
+  warmed?: number[];
   run?: RunInfo;
   tick: number;
   width: number;
