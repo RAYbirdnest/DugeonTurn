@@ -1,22 +1,45 @@
 // 1인칭 던전의 지형 그림 (v5.0): 폭발통 · 계단 · 솟은 가시 · 불길 · 유물.
 // public/assets에 그림이 있으면 그 그림을, 없으면 도형으로 그린다 (제미나이 그림이 들어오면 저절로 바뀐다).
-import { assetUrl, hasAsset } from './assetUrl';
+import { assetPaths, assetUrl, hasAsset } from './assetUrl';
 
 const cache = new Map<string, HTMLImageElement | null>();
+const tries = new Map<string, number>();
+const MAX_TRIES = 4;
+
+function load(path: string): void {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    // 처음 그릴 때 끊기지 않게 미리 풀어 둔다
+    void img.decode?.().catch(() => undefined);
+  };
+  img.onerror = () => {
+    // 받다가 끊겼으면 잠시 뒤 다시 받는다
+    const n = (tries.get(path) ?? 0) + 1;
+    tries.set(path, n);
+    if (n >= MAX_TRIES) cache.set(path, null);
+    else setTimeout(() => load(path), 1500 * n);
+  };
+  img.src = assetUrl(path);
+  cache.set(path, img);
+}
 
 /** public/assets 아래 그림. 파일이 없거나 아직 안 왔으면 null */
 export function propImage(path: string): HTMLImageElement | null {
   const hit = cache.get(path);
   if (hit !== undefined) return hit !== null && hit.complete && hit.naturalWidth > 0 ? hit : null;
-  if (!hasAsset(path) || typeof Image === 'undefined') {
-    cache.set(path, null);
-    return null;
-  }
-  const img = new Image();
-  img.decoding = 'async';
-  img.src = assetUrl(path);
-  cache.set(path, img);
+  if (!hasAsset(path) || typeof Image === 'undefined') cache.set(path, null);
+  else load(path);
   return null;
+}
+/** 그림은 있는데 아직 받는 중이다: 이때는 도형을 대신 그리지 않는다 */
+export function propPending(path: string): boolean {
+  return propImage(path) === null && cache.get(path) !== null;
+}
+/** 던전에 들어가기 전에 손과 물건 그림을 모두 받아 둔다 (새로 들어온 그림도 저절로 포함) */
+export function preloadPropImages(): void {
+  for (const path of assetPaths('hands/')) propImage(path);
+  for (const path of assetPaths('props/')) propImage(path);
 }
 
 type Ctx = CanvasRenderingContext2D;
@@ -169,6 +192,7 @@ export function drawStairs(ctx: Ctx, x: number, y: number, s: number): void {
 /** 걷어차는 장화. k 0~1: 다리를 뻗은 정도 */
 export function drawBoot(ctx: Ctx, w: number, h: number, k: number): void {
   const img = propImage('hands/kick.webp');
+  if (propPending('hands/kick.webp')) return;
   const x = w * (0.62 - 0.1 * k);
   const y = h * (1.35 - 0.62 * k);
   if (img !== null) {

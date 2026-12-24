@@ -11,6 +11,9 @@ export function hasAsset(path: string): boolean {
   return Object.prototype.hasOwnProperty.call(HASH, path);
 }
 
+/** 그 폴더에 들어 있는 그림 전부 (예: 'hands/') */
+export const assetPaths = (dir: string): string[] => Object.keys(HASH).filter((p) => p.startsWith(dir));
+
 /** path: assets/ 아래 경로 (예: 'monsters/goblin.webp') */
 export function assetUrl(path: string): string {
   const v = Object.prototype.hasOwnProperty.call(HASH, path) ? HASH[path] : __BUILD_ID__;

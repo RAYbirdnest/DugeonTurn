@@ -11,6 +11,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '5.2.1',
+    date: '2026-12-24',
+    title: '손 그림이 늦게 나오던 문제',
+    items: [
+      '응급 처치나 회복 물약을 처음 쓸 때 예전 도형 그림이 나오던 문제를 고쳤다. 손 그림을 던전에 들어가기 전에 미리 받는다',
+      '그림을 받다가 연결이 끊기면 다시 받는다. 전에는 게임을 다시 켤 때까지 도형으로 남았다',
+    ],
+  },
+  {
     version: '5.2',
     date: '2026-12-24',
     title: '맞부딪히는 손맛: 새 막기와 타격',

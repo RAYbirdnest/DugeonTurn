@@ -8,7 +8,7 @@ import { drawTorch, lightAtPos, torchLight } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
 import { seesMe } from '../sim/stealth';
-import { drawBarrel, drawBell, drawBoot, drawBrazier, drawFlame, drawLever, drawTablet, drawTaper, drawSpikes, drawStairs, propImage } from './props';
+import { drawBarrel, drawBell, drawBoot, drawBrazier, drawFlame, drawLever, drawTablet, drawTaper, drawSpikes, drawStairs, propImage, propPending } from './props';
 import { defOf } from '../sim/monsters';
 import { isInFog } from '../sim/phases';
 import { isInfernoLavaTile } from '../sim/sim';
@@ -1160,7 +1160,9 @@ function drawAct(ctx: CanvasRenderingContext2D): void {
   const p = cl(act.t / ACT_MS[act.kind]);
   const u = Math.min(w, H);
   ctx.save();
-  if (act.kind === 'drink') {
+  if (act.kind === 'drink' ? propPending('hands/hand_potion.webp') : act.kind === 'bandage' && ['arm_wound', 'arm_bandaged'].some((k) => propPending(`hands/${k}.webp`))) {
+    // 그림이 아직 오는 중이면 빛만 보여 준다 (예전 도형으로 바뀌어 보이지 않게)
+  } else if (act.kind === 'drink') {
     // 병을 들어 올려 입가로 기울인다
     const up = ease(cl(p / 0.28)) * (1 - ease(cl((p - 0.8) / 0.2)));
     const tilt = ease(cl((p - 0.22) / 0.2)) * (1 - cl((p - 0.78) / 0.12));
