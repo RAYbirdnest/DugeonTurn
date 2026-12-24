@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 366193a (v5.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8855줄
+# neon-context-03-main.txt · 코드 기준 커밋 6982948 (v5.2.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8857줄
 
 
-===== FILE: src/main.ts (8855줄) =====
+===== FILE: src/main.ts (8857줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -121,6 +121,7 @@ import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpell
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
 import { preloadCastleImages } from './render/castleImages';
+import { preloadPropImages } from './render/props';
 import { preloadInfernoImages } from './render/infernoImages';
 import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
@@ -8831,6 +8832,7 @@ function preloadDungeonAssets(): void {
   preloadDungeonImages();
   preloadCastleImages();
   preloadInfernoImages();
+  preloadPropImages();
 }
 preloadLobbyBg();
 preloadUiIcons();
