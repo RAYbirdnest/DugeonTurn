@@ -5,12 +5,12 @@ import { createNewsUi, drawMaintenance, drawNews, hitMaintenance, hitNews, type 
 import type { PatchNote } from './patchNotes';
 import { drawCrash, frameFailed, frameOk, installCrashGuard, isCrashStuck, resetContext } from './crashGuard';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
-import { cleanDir, cleanGuestCmd } from './net/guestCmd';
+import { cleanGuestCmd } from './net/guestCmd';
 import { drawSpellWheel, spellWheelPick } from './render/scrollbook';
 import { BOOK_BASE, bookOf, bookRarity, bookTitle, DECIPHER_FEE, EXCHANGE_COUNT, EXCHANGE_FEE, isBookBase, MERGE_FEE, pickBookOfKind, pickBookOfRarity, SEALED_BOOK, type BookRarity } from './sim/books';
 import { advGrade, DISPATCH_DEATH, DISPATCH_MS, DISPATCH_NIGHTMARE_FEE, dispatchResult } from './dispatch';
 import { drawCompanions, hitCompanions, type CompanionHit, type CompanionId, type CompanionsInfo } from './render/companions';
-import { addMember, dropMember, initParty, isDone, loadSlot, PARTY_SIZE, partyStep, saveSlot } from './sim/party';
+import { accepts, addMember, dropMember, everyoneActed, guardsDone, initParty, isActive, isDone, isTurnCmd, loadSlot, mateViews, openGuards, PARTY_SIZE, partyCmd, partyEndTurn, partyIdle, saveSlot, tense } from './sim/party';
 import { listingExpired } from './online/config';
 import { adventurerAt, adventurersOf, charXp, withAdventurer, adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, setSaveFailHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, type FacilityId } from './hideout';
@@ -101,7 +101,7 @@ import { frontTarget } from './sim/devices';
 import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, groundBlocked } from './sim/ground';
 import { CONTRACT_IDS, CONTRACTS, contractGold, MUTATOR_IDS, MUTATORS, newRun, type ContractId, type MutatorId } from './sim/run';
 import { isVisible } from './sim/vision';
-import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive, patternDown, patternInput, patternMove, patternPress, patternRelease, patternUp, startFinish, startGuard, tickPattern } from './render/fpsPattern';
+import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive, patternDown, patternKind, patternInput, patternMove, patternPress, patternRelease, patternUp, startFinish, startGuard, tickPattern } from './render/fpsPattern';
 import { armOf } from './render/impact';
 import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsCueAt, fpsTileAt, setFpsSoft, relDir } from './render/fps';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
@@ -1894,7 +1894,7 @@ function dealRun(): { mutator: MutatorId; offers: ContractId[] } {
 }
 
 /** 임무를 고르고 출정한다 */
-function pickContract(paid: boolean): void {
+function pickContract(go: (deal: RunInfo) => void): void {
   const d = dealRun();
   const m = MUTATORS[d.mutator];
   const x = settings.difficulty === 'nightmare' ? 2 : 1;
@@ -1906,7 +1906,7 @@ function pickContract(paid: boolean): void {
   }).then((pick) => {
     if (pick === null) return;
     dealt = null;
-    startRun(paid, true, newRun(d.mutator, d.offers[pick] ?? null));
+    go(newRun(d.mutator, d.offers[pick] ?? null));
   });
 }
 
@@ -1970,7 +1970,7 @@ function startRun(paid = false, supplyAsked = false, deal?: RunInfo): void {
     toast(`길잡이 비용 ${fee}골드가 모자란다`, 'err');
     return;
   }
-  if (deal === undefined) return pickContract(paid);
+  if (deal === undefined) return pickContract((d) => startRun(paid, true, d));
   if (lobbyTutorial !== null) closeLobbyTutorial(true);
   newsUi.open = false;
   sortieModal = { open: false, soloOverride: false };
@@ -2424,7 +2424,7 @@ function watchNewCheck(now: number): void {
   const c = currentCheck();
   if (classTutorial !== null) {
     if (c !== null && TUTORIAL_STEPS[classTutorial.stepIdx] === 'defense' && classTutorial.shownDefenseId !== c.id) {
-      const solo = guest === null && host === null && state.party === null;
+      const solo = guest === null && host === null && state.squad === null;
       if (solo || trainingCtx !== null) {
         classTutorial.shownDefenseId = c.id;
         classTutorial.defensePaused = true;
@@ -2442,7 +2442,7 @@ function watchNewCheck(now: number): void {
   if (settings.seenChecks.includes(c.type)) return;
   settings.seenChecks = [...settings.seenChecks, c.type];
   saveSettings();
-  const solo = guest === null && host === null && state.party === null;
+  const solo = guest === null && host === null && state.squad === null;
   checkCard = { type: c.type, paused: solo, until: solo ? Infinity : now + 4500 };
 }
 
@@ -2463,7 +2463,7 @@ function openClassTutorial(classId: ClassId, force = false): void {
     settings.seenClassTutorials = [...settings.seenClassTutorials, classId];
     saveSettings();
   }
-  const solo = guest === null && host === null && state.party === null;
+  const solo = guest === null && host === null && state.squad === null;
   if (!solo && !force) {
     toast(`${CLASSES[classId].name} 조작 가이드: 로비 훈련장에서 실전 튜토리얼을 언제든 연습할 수 있다`, 'info');
     return;
@@ -2691,7 +2691,7 @@ function syncJudge(dtMs = 16): void {
     if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused)) return;
     const j = judgeFor(c);
     if (j.sent) return;
-    const leadMs = guest !== null || host !== null || state.party !== null ? 140 : 80;
+    const leadMs = guest !== null || host !== null || state.squad !== null ? 140 : 80;
     const impactMs = c.impactTick * TICK_MS;
     if (inputMs() >= impactMs - leadMs) {
       const g = evaluateMeleeDefense(meleeDefense);
@@ -2711,7 +2711,7 @@ function syncJudge(dtMs = 16): void {
     if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused)) return;
     const j = judgeFor(c);
     if (j.sent) return;
-    const leadMs = guest !== null || host !== null || state.party !== null ? 140 : 80;
+    const leadMs = guest !== null || host !== null || state.squad !== null ? 140 : 80;
     const impactMs = c.impactTick * TICK_MS;
     if (inputMs() >= impactMs - leadMs) {
       const g = evaluateRangerIntercept(rangerIntercept);
@@ -2734,7 +2734,7 @@ function syncJudge(dtMs = 16): void {
     if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused)) return;
     const j = judgeFor(c);
     if (j.sent) return;
-    const leadMs = guest !== null || host !== null || state.party !== null ? 140 : 80;
+    const leadMs = guest !== null || host !== null || state.squad !== null ? 140 : 80;
     const nowIn = inputMs();
     if (c.type === 'multi') {
       const beats = beatTimesMs(c);
@@ -3158,14 +3158,65 @@ function beginGuard(wind: TurnWind): void {
     },
     performance.now(),
     (grade) => {
-      pending.push({ kind: 'wait', grade });
+      pending.push(mySlot() !== undefined ? { kind: 'guard', grade } : { kind: 'wait', grade });
       if (guardChain !== null) guardChain.at = performance.now() + 700;
     },
   );
 }
 
+/** 내가 고를 차례가 아니다: 동료를 기다리거나, 막기 패턴 중이거나, 보낸 행동의 답을 기다린다 */
+function partyHold(): boolean {
+  const p = mySlot();
+  if (p === undefined) return false;
+  return p.hold || p.guarding || (guest !== null && sentAt > 0 && performance.now() - sentAt < 450);
+}
+
+/** 이번 막기 차례에 패턴을 시작했다 · 막기 차례를 처음 본 시각 */
+let guardTurn = -1;
+let guardSeenAt = 0;
+/** 동료의 「내려가자」에 이미 물어봤다 */
+let askedDown = false;
+
+/** 파티 판에서 매 프레임: 막기 차례가 오면 패턴을 띄우고, 동료가 내려가자고 하면 묻는다 */
+function stepParty(now: number): void {
+  const p = mySlot();
+  const t = state.turn;
+  if (p === undefined || t === undefined) return;
+  if (!p.guarding) {
+    guardSeenAt = 0;
+    if (patternKind() === 'guard') cancelPattern();
+    if (p.acted && patternKind() === 'finish') cancelPattern(); // 고르는 시간이 다 지났다
+  } else if (guardTurn !== t.n) {
+    if (guardSeenAt === 0) guardSeenAt = now;
+    // 마지막에 행동한 사람의 동작이 보이고 나서 시작한다
+    if (now - guardSeenAt > 380 && !fpsBusy()) {
+      guardTurn = t.n;
+      const here = state.hero.y * state.width + state.hero.x;
+      const wind = t.winds.find((w) => w.delay <= 0 && w.tiles.includes(here));
+      if (wind !== undefined) beginGuard(wind);
+      else pending.push({ kind: 'guard', grade: 'good' });
+    }
+  }
+  const mate = mateViews(state).find((m) => m.wantDown && !m.gone);
+  if (mate === undefined || p.wantDown) askedDown = false;
+  else if (!askedDown && state.phase === 'explore' && !patternActive() && !isAsking()) {
+    askedDown = true;
+    const from = state.floor;
+    void askChoice({
+      title: `${mate.name}: 아래층으로 내려가자`,
+      lines: ['함께 내려갑니다. 아래로 갈수록 적이 강하고 전리품이 좋습니다. 한 번 내려가면 올라올 수 없습니다.'],
+      choices: [{ label: '함께 내려간다', sub: '둘 다 체력을 12% 회복한다' }],
+      cancel: '아직 둘러본다',
+    }).then((pick) => {
+      if (state.floor !== from || mySlot() === undefined) return;
+      pending.push(pick === 0 ? { kind: 'descend' } : { kind: 'descend', no: true });
+    });
+  }
+}
+
 /** 다음 공격도 내 자리에 떨어지면 막기를 이어 간다 (매 프레임) */
 function stepGuardChain(now: number): void {
+  if (partyHold()) return;
   if (guardChain === null || patternActive() || pending.length > 0 || now < guardChain.at) return;
   const t = state.turn;
   const h = state.hero;
@@ -3173,11 +3224,12 @@ function stepGuardChain(now: number): void {
   const tag = guardChain.tag;
   const wind = state.phase === 'explore' ? t?.winds.find((w) => w.bossTag === tag && w.delay <= 0 && w.tiles.includes(here)) : undefined;
   if (wind === undefined) guardChain = null;
+  else if (mySlot() !== undefined) pending.push({ kind: 'wait' }); // 파티: 패턴은 막기 차례에 나온다
   else beginGuard(wind);
 }
 
 function turnAct(act: TurnAction | 'wait'): void {
-  if (state.phase !== 'explore' || state.turn === undefined || pending.length > 0 || patternActive() || fpsBusy()) return;
+  if (state.phase !== 'explore' || state.turn === undefined || pending.length > 0 || patternActive() || fpsBusy() || partyHold()) return;
   stopTravel();
   haptic('tap');
   if (act !== 'wait') guardChain = null;
@@ -3188,7 +3240,7 @@ function turnAct(act: TurnAction | 'wait'): void {
     // 큰 공격이 지금 내 자리에 떨어진다: 막기 패턴
     const here = h.y * state.width + h.x;
     const wind = t.winds.find((w) => w.delay <= 0 && w.tiles.includes(here));
-    if (wind === undefined) {
+    if (wind === undefined || mySlot() !== undefined) {
       pending.push({ kind: 'wait' });
       return;
     }
@@ -3236,7 +3288,7 @@ function turnView(side: -1 | 1 | 2): void {
 }
 
 function pressStep(dir: Dir, look = false): void {
-  if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1 || patternActive()) return;
+  if (state.turn === undefined || state.phase !== 'explore' || mapOpen || invOpen || pending.length > 1 || patternActive() || partyHold()) return;
   stopTravel();
   guardChain = null;
   pending.push(look ? { kind: 'move', dir } : { kind: 'move', dir: screenDir(dir), keep: true });
@@ -3299,17 +3351,18 @@ const dirTo = (x: number, y: number): Dir => {
 /** 발밑이나 앞에 있는 것과 상호작용. 계단은 내려갈지 먼저 묻는다 */
 function interactNow(): void {
   const what = interactTarget(state);
-  if (what === null || pending.length > 0) return;
+  if (what === null || pending.length > 0 || partyHold()) return;
   stopTravel();
   if (what.kind !== 'stairs') {
     pending.push({ kind: 'interact' });
     return;
   }
   const from = state.floor;
+  const party = mySlot() !== undefined;
   void askChoice({
     title: what.label,
     lines: ['아래로 갈수록 적이 강하고 전리품이 좋습니다. 한 번 내려가면 올라올 수 없고, 탈출구는 그 층에서 다시 열려야 합니다.'],
-    choices: [{ label: '내려간다', sub: '체력을 12% 회복한다' }],
+    choices: [party ? { label: '함께 내려가자고 한다', sub: '동료도 좋다고 하면 내려간다 (모두 계단 다섯 칸 안)' } : { label: '내려간다', sub: '체력을 12% 회복한다' }],
     cancel: '아직 둘러본다',
   }).then((pick) => {
     if (pick === 0 && state.floor === from) pending.push({ kind: 'descend' });
@@ -3331,6 +3384,15 @@ const GROUND_TIP: Readonly<Record<string, string>> = {
   crack: '금 간 벽: 때리거나 걷어차면 무너진다. 뒤에 숨은 방이 있습니다',
   calm: '적이 아직 나를 모른다. 등 뒤에서 치면 피해가 두 배입니다. 어두운 곳에서는 눈에 잘 띄지 않아요',
 };
+
+/** 파티 던전에 처음 들어왔을 때 한 번만 */
+function partyTip(): void {
+  if (settings.tips.includes('party')) return;
+  settings.tips.push('party');
+  saveSettings();
+  toast('함께하는 던전: 내 행동은 바로 나가고, 둘 다 행동하면 적이 움직입니다', 'info');
+  toast('적이 보일 때만 서로 10초까지 기다립니다. 시간이 지나면 막기로 넘어가요', 'info');
+}
 
 function terrainTips(): void {
   if (state.turn === undefined || state.ground === undefined || state.phase !== 'explore') return;
@@ -5886,7 +5948,7 @@ function pointerDir(): Dir | null {
 function nextCmd(): Cmd {
   const queued = pending.shift();
   if (queued !== undefined) return queued;
-  if (state.phase !== 'explore' || patternActive()) return null;
+  if (state.phase !== 'explore' || patternActive() || partyHold()) return null;
   const dir = pointerDir() ?? pad?.dir ?? (held.length > 0 ? held[held.length - 1] : null);
   if (dir === null) return travelCmd();
   if (state.turn !== undefined) {
@@ -6358,11 +6420,8 @@ function tickOnce(): void {
       lastLeaderSnap = { kind: lm.kind, name: ld.name, color: ld.color, boss: ld.boss === true && lm.kind !== 'stalker' && lm.kind !== 'rival' };
     }
   }
+  if (state.squad !== null && host !== null) return; // 파티 판은 hostFrame이 돌린다
   const cmd = nextCmd();
-  if (state.party !== null && host !== null) {
-    hostTick(cmd);
-    return;
-  }
   if (cmd !== null) inputLog.push({ tick: state.tick + 1, cmd });
   // [ADMIN_HOOK] 운영자 원킬 준비(정상 시뮬레이션 처치 루트 유지) · 무적 유지
   if (isAdminNow()) applyAdminOneHitPrep(state, cmd, adminFlags);
@@ -6557,6 +6616,7 @@ function frameBody(now: number): void {
         trainingCtx.stats.lastHitAt += rawDt;
       }
     }
+    if (state.squad !== null && host !== null) hostFrame(now);
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
       tickOnce();
@@ -6759,9 +6819,10 @@ function frameBody(now: number): void {
     } else drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
     if (defeatFx !== null) defeatFx = null;
-    drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null });
+    drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null, party: mySlot() });
     if (patternActive() && (state.phase !== 'explore' || state.turn === undefined)) cancelPattern();
     tickPattern(now);
+    stepParty(now);
     stepGuardChain(now);
     drawPattern(ctx, cssW, cssH, now);
     drawFxSprites(ctx, now);
@@ -7909,7 +7970,21 @@ interface HostRun {
   slots: Map<string, number>;
   caches: Map<string, ViewCache>;
   queues: Map<number, Exclude<Cmd, null>[]>;
-  dirs: Map<number, Dir | null>;
+  /** 이번 던전의 변수와 임무 (방장이 고른 것) */
+  deal: RunInfo;
+  /** 이번 턴에 처음 행동한 시각 (없으면 0) · 막기 차례가 열린 시각 */
+  turnAt: number;
+  guardAt: number;
+  /** 남은 시간을 세는 번호 · 칸마다 몇 ms 안에 고르면 되는지 · 시간을 거듭 넘긴 횟수 */
+  dueKey: number;
+  due: Map<number, { key: number; ms: number }>;
+  misses: Map<number, number>;
+  /** 누군가 위험하다: 모두 고를 때까지 기다린다 */
+  tense: boolean;
+  /** 화면에 이미 보여 준 소식 번호 */
+  shown: number;
+  /** 살아 있다는 신호를 마지막으로 보낸 시각 */
+  beatAt: number;
   /** 판이 끝나 관전 중인 파티원: 보고 있는 칸과 그 칸용 캐시 */
   watch: Map<string, { slot: number; cache: ViewCache }>;
 }
@@ -7934,7 +8009,6 @@ interface GuestRun {
   preGoldSinks: GoldSinksState;
   stashLeft: Item[];
   deadline: number;
-  lastDir: Dir | null;
   /** 방장에게서 마지막으로 무언가 받은 시각 */
   lastMsgAt: number;
 }
@@ -8037,16 +8111,9 @@ function partyName(uid: string): string {
 // -- 방장 --
 
 /** 방장: 준비한 파티원에게 입장을 알리고, 받아 주면 함께 들어간다 */
-const PARTY_CLOSED: boolean = true;
-function startPartyRun(paid = false): void {
+function startPartyRun(paid = false, deal?: RunInfo): void {
   const p = social.party;
   if (!isLobby() || p === null || account === null || link === null) return startRun();
-  // v3.0: 던전이 턴제로 바뀌는 동안 파티 던전은 잠시 닫는다
-  if (PARTY_CLOSED) {
-    toast('파티 던전은 턴제로 다시 만드는 중 · 혼자 들어가려면 파티를 나가 주세요', 'err');
-    haptic('err');
-    return;
-  }
   if (needAdventurer()) return;
   if (host !== null) {
     toast('파티원을 기다리는 중…', 'info');
@@ -8068,7 +8135,7 @@ function startPartyRun(paid = false): void {
   }
   if (settings.difficulty === 'nightmare' && !paid) {
     void confirmNightmareFee(true).then((go) => {
-      if (go) startPartyRun(true);
+      if (go) startPartyRun(true, deal);
     });
     return;
   }
@@ -8084,8 +8151,9 @@ function startPartyRun(paid = false): void {
     haptic('err');
     return;
   }
+  if (deal === undefined) return pickContract((d) => startPartyRun(paid, d));
   const run = randId();
-  host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), dirs: new Map(), watch: new Map() };
+  host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), deal, turnAt: 0, guardAt: 0, dueKey: 0, due: new Map(), misses: new Map(), tense: false, shown: 0, beatAt: 0, watch: new Map() };
   for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty, dungeonTheme: settings.dungeonTheme, build: __BUILD_ID__ } satisfies HostMsg);
   toast(`파티원 ${want.length}명을 기다리는 중…`, 'info');
 }
@@ -8111,7 +8179,7 @@ function pumpHostPrep(now: number): void {
     }
     return;
   }
-  startRun(true);
+  startRun(true, true, h.deal);
   if (isLobby()) {
     host = null;
     for (const [u] of joins) link?.send(u, { t: 'cancel', why: '방장이 입장하지 못했다' } satisfies HostMsg);
@@ -8140,16 +8208,18 @@ function pumpHostPrep(now: number): void {
     h.slots.set(uid, slot);
     h.caches.set(uid, newCache());
     h.queues.set(slot, []);
-    h.dirs.set(slot, null);
   }
   h.stage = 'run';
+  h.queues.set(state.me, []);
+  h.tense = (state.squad ?? []).some((_, i) => tense(state, i));
   for (const [uid, slot] of h.slots) sendView(uid, slot, true);
   toast(`파티 ${h.slots.size + 1}명이 함께 입장했다`, 'ok');
+  partyTip();
 }
 
 /** 파티원 한 명이 보는 판을 보낸다 (처음이면 전체, 아니면 바뀐 것만) */
 function sendView(uid: string, slot: number, first: boolean): void {
-  if (host === null || state.party === null || link === null) return;
+  if (host === null || state.squad === null || link === null) return;
   const cache = host.caches.get(uid);
   if (cache === undefined) return;
   const { v, ev } = viewOf(slot, cache);
@@ -8159,13 +8229,13 @@ function sendView(uid: string, slot: number, first: boolean): void {
 
 /** 칸 하나가 보는 판 (지난번 보낸 것과 달라진 부분) */
 function viewOf(slot: number, cache: ViewCache): { v: ViewDelta | null; ev: GameEvent[] } {
-  const P = state.party as NonNullable<GameState['party']>;
+  const P = state.squad as NonNullable<GameState['squad']>;
   const back = state.me;
   saveSlot(state);
   loadSlot(state, slot);
   try {
     const p = P[slot];
-    const v = diffView(state, cache, { _slot: { downTicks: p.downTicks, revive: p.revive } satisfies SlotExtra });
+    const v = diffView(state, cache, { _slot: slotExtra(slot, p) });
     return { v, ev: state.events };
   } finally {
     // 오류가 나도 보는 칸은 내 칸으로 (안 그러면 방장 화면·조작이 파티원 영웅으로 넘어간다)
@@ -8175,7 +8245,7 @@ function viewOf(slot: number, cache: ViewCache): { v: ViewDelta | null; ev: Game
 
 /** 관전할 수 있는 칸 (except 제외, from 다음부터 차례로) */
 function nextWatchable(except: number, from = -1): number {
-  const P = state.party ?? [];
+  const P = state.squad ?? [];
   for (let k = 1; k <= P.length; k++) {
     const i = (((from < 0 ? -1 : from) + k) % P.length + P.length) % P.length;
     if (i !== except && !isDone(P[i]) && !P[i].gone) return i;
@@ -8183,24 +8253,148 @@ function nextWatchable(except: number, from = -1): number {
   return -1;
 }
 
-/** 방장 1틱: 모든 칸을 함께 돌리고 파티원에게 보낸다 */
-function hostTick(cmd: Cmd): void {
-  const h = host as HostRun;
-  const P = state.party ?? [];
-  const cmds: Cmd[] = P.map((p, i) => {
-    if (i === state.me) return cmd;
-    const q = h.queues.get(i);
-    if (p.phase === 'downed') {
-      if (q !== undefined) q.length = 0;
-      return null;
+/** 함께 고르는 시간: 위험할 때 · 위험에서 떨어져 있을 때 · 시간을 거듭 넘겼을 때 · 적이 없을 때 기다리는 짧은 틈 · 막기 패턴 */
+const PICK_MS = 10000;
+const PICK_FAR_MS = 3000;
+const PICK_AWAY_MS = 3000;
+const CALM_MS = 340;
+const GUARD_MS = 6000;
+const BEAT_MS = 5000;
+
+function slotExtra(i: number, p: NonNullable<GameState['squad']>[number]): SlotExtra {
+  // 이미 고른 사람에게는 동료의 남은 시간을 알려 준다
+  const due = host?.due.get(i) ?? (p.acted ? [...(host?.due.values() ?? [])][0] : undefined);
+  return { downTicks: Math.max(0, p.downTicks), revive: p.revive, acted: p.acted, hold: p.acted && host?.tense === true, guarding: p.guarding, wantDown: p.wantDown, due: due === undefined ? null : { key: due.key, ms: due.ms } };
+}
+
+/** 방장 매 프레임: 온 명령을 처리하고, 모두 행동했거나 시간이 지나면 세상을 한 턴 돌린다 */
+function hostFrame(now: number): void {
+  const h = host;
+  const P = state.squad;
+  if (h === null || P === null || h.stage !== 'run') return;
+  // 아무도 움직이지 않으면 보낼 것이 없다: 파티원이 끊긴 줄 알지 않게 가끔 신호를 보낸다
+  if (now - h.beatAt > BEAT_MS) {
+    h.beatAt = now;
+    for (const uid of h.slots.keys()) if (linkOpen(uid)) link?.send(uid, { t: 'snap', v: null, ev: [] } satisfies HostMsg);
+  }
+  if (!isActive(P[state.me])) pending.length = 0;
+  const mine = isActive(P[state.me]) ? nextCmd() : null;
+  if (mine !== null) h.queues.get(state.me)?.push(mine);
+  // 먼저 온 사람이 늘 유리하지 않게 턴마다 차례를 바꿔 본다
+  const order = [...h.queues.keys()].sort((a, b) => ((state.turn?.n ?? 0) % 2 === 0 ? a - b : b - a));
+  for (const i of order) {
+    const q = h.queues.get(i) ?? [];
+    for (let k = 0; k < 6 && q.length > 0; k++) {
+      const c = q[0];
+      let ok = accepts(state, i, c);
+      if (ok === 'later' && state.squadTurn?.stage === 'act' && !h.tense) {
+        // 적이 없으면 서로 기다리지 않는다: 바로 한 턴을 넘기고 이어서 걷는다
+        endPartyTurn(now);
+        ok = accepts(state, i, c);
+      }
+      q.shift();
+      if (ok !== 'now') continue;
+      partyCmd(state, i, c);
+      if (isTurnCmd(c)) {
+        h.misses.set(i, 0);
+        h.tense = P.some((_, j) => tense(state, j));
+      }
+      const seq = h.shown;
+      afterParty(i, c);
+      // 막힌 걸음처럼 아무 일도 없었어도 답은 보낸다 (파티원이 다음 행동을 기다리지 않게)
+      if (i !== state.me && isTurnCmd(c) && h.shown === seq) for (const [uid, slot] of h.slots) if (slot === i) link?.send(uid, { t: 'snap', v: null, ev: [] } satisfies HostMsg);
     }
-    const next = q?.shift();
-    if (next !== undefined) return next;
-    const d = h.dirs.get(i) ?? null;
-    return p.phase === 'explore' && d !== null ? { kind: 'move', dir: d } : null;
-  });
-  partyStep(state, cmds, state.me);
-  for (const ev of state.events) handleEvent(ev);
+  }
+  pumpTurn(now);
+}
+
+/** 차례 넘기기: 모두 골랐는지, 기다릴 만큼 기다렸는지 */
+function pumpTurn(now: number): void {
+  const h = host;
+  const P = state.squad;
+  if (h === null || P === null || state.squadTurn === undefined || !P.some(isActive)) return;
+  if (state.squadTurn.stage === 'guard') {
+    // 시간 안에 못 했으면 보통 막기로 친다 (partyEndTurn이 자세를 푼다)
+    if (guardsDone(state) || now - h.guardAt > GUARD_MS) finishPartyTurn();
+    return;
+  }
+  if (!P.some((p) => p.acted)) return;
+  if (h.turnAt === 0) h.turnAt = now;
+  if (!everyoneActed(state)) {
+    let left = false;
+    let asked = false;
+    P.forEach((p, i) => {
+      if (!isActive(p) || p.acted) return;
+      const near = h.tense && tense(state, i);
+      const ms = !h.tense ? CALM_MS : (h.misses.get(i) ?? 0) >= 2 ? (near ? PICK_AWAY_MS : PICK_AWAY_MS / 3) : near ? PICK_MS : PICK_FAR_MS;
+      if (now - h.turnAt < ms) {
+        left = true;
+        if (h.tense && !h.due.has(i)) {
+          h.due.set(i, { key: ++h.dueKey, ms });
+          asked = true;
+        }
+        return;
+      }
+      if (h.tense) h.misses.set(i, (h.misses.get(i) ?? 0) + 1);
+      partyIdle(state, i, near);
+    });
+    if (asked) broadcast();
+    if (left) return;
+  }
+  endPartyTurn(now);
+}
+
+function endPartyTurn(now: number): void {
+  const h = host;
+  if (h === null) return;
+  h.due.clear();
+  if (openGuards(state)) {
+    h.guardAt = now;
+    broadcast();
+    return;
+  }
+  finishPartyTurn();
+}
+
+function finishPartyTurn(): void {
+  const h = host;
+  if (h === null || state.squad === null) return;
+  h.due.clear();
+  h.turnAt = 0;
+  partyEndTurn(state);
+  h.tense = state.squad.some((_, i) => tense(state, i));
+  afterParty(-1, null);
+}
+
+/** 한 가지 일이 끝날 때마다: 내 화면에 보여 주고 파티원에게 보낸다 */
+function afterParty(by: number, cmd: Cmd): void {
+  const h = host;
+  if (h === null) return;
+  const seq = state.squadTurn?.seq ?? 0;
+  showParty(seq !== h.shown, by === state.me ? cmd : null);
+  h.shown = seq;
+  for (const ev of [...state.events]) handleEvent(ev);
+  broadcast();
+}
+
+/** 새 소식이 있으면 연출과 소리를 낸다 (방장 · 파티원 공통). cmd는 내가 한 행동 */
+function showParty(fresh: boolean, cmd: Cmd): void {
+  if (state.phase === 'dead' || state.phase === 'escaped') {
+    if (!endSounded) sfx(state.phase === 'dead' ? 'dead' : 'win', 250);
+    endSounded = true;
+    stopTravel();
+  } else endSounded = false;
+  if (!fresh && state.events.length === 0) return;
+  if (cmd !== null && cmd.kind === 'move' && state.turn?.acted !== true) sfx('step');
+  noteTurn(state, performance.now(), fresh ? cmd : null);
+  if (fresh && cmd !== null) terrainTips();
+}
+
+/** 파티원마다 보이는 모습을 보내고, 방장이 관전 중이면 그 화면도 챙긴다 */
+function broadcast(): void {
+  const h = host;
+  const P = state.squad;
+  if (h === null || P === null) return;
   // 방장이 관전 중: 보던 파티원이 끝나면 다음 사람, 아무도 없으면 관전 끝
   if (watchSlot !== null) {
     if (isDone(P[watchSlot]) || P[watchSlot].gone) {
@@ -8210,17 +8404,12 @@ function hostTick(cmd: Cmd): void {
       slashClear();
       if (n < 0) toast('남은 파티원이 없다 · 관전을 마쳤다', 'info');
     }
-    if (watchSlot !== null && state.party !== null) {
+    if (watchSlot !== null && state.squad !== null) {
       const back = state.me;
       saveSlot(state);
       loadSlot(state, watchSlot);
       try {
-        for (const ev of P[watchSlot].events) {
-          if (ev.fx !== undefined) {
-            watchFx.push({ ...ev.fx, born: performance.now() });
-            spawnCombatVfx(state, ev.fx, false);
-          }
-        }
+        for (const ev of P[watchSlot].events) if (ev.fx !== undefined) watchFx.push({ ...ev.fx, born: performance.now() });
       } finally {
         loadSlot(state, back);
       }
@@ -8285,15 +8474,10 @@ function onGuestMsg(uid: string, m: GuestMsg): void {
       if (c === null) return;
       const q = host.queues.get(slot) ?? [];
       if (q.length >= 20) return;
-      // 판정 결과는 다른 입력보다 먼저
-      if (c.kind === 'check') q.unshift(c);
-      else q.push(c);
+      q.push(c);
       host.queues.set(slot, q);
       return;
     }
-    case 'dir':
-      if (slot !== undefined) host.dirs.set(slot, cleanDir(m.d));
-      return;
     case 'leave':
       onGuestGone(uid);
       return;
@@ -8301,6 +8485,7 @@ function onGuestMsg(uid: string, m: GuestMsg): void {
       if (slot === undefined) return;
       if (m.on) host.watch.set(uid, { slot: -1, cache: newCache() });
       else host.watch.delete(uid);
+      broadcast(); // 다음 턴을 기다리지 않고 바로 보여 준다
       return;
     default:
       return;
@@ -8316,15 +8501,16 @@ function onGuestGone(uid: string): void {
     return;
   }
   const slot = host.slots.get(uid);
-  if (slot === undefined || state.party === null) return;
-  const p = state.party[slot];
+  if (slot === undefined || state.squad === null) return;
+  const p = state.squad[slot];
   const wasPlaying = !isDone(p) && !p.gone;
   dropMember(state, slot);
   host.slots.delete(uid);
   host.watch.delete(uid);
   host.queues.delete(slot);
-  host.dirs.delete(slot);
+  host.due.delete(slot);
   if (wasPlaying) toast(`${p.name}님과 연결이 끊겼다`, 'err');
+  broadcast(); // 관전 중이었으면 다음 사람으로 넘긴다
 }
 
 /** 방장이 판을 떠난다: 남은 파티원 판은 취소 */
@@ -8337,8 +8523,8 @@ function endHostRun(why: string): void {
 
 /** 방장: 아직 던전에 있는 파티원 수 */
 function matesStillIn(): number {
-  if (host === null || state.party === null) return 0;
-  return state.party.filter((p, i) => i !== state.me && !isDone(p) && !p.gone).length;
+  if (host === null || state.squad === null) return 0;
+  return state.squad.filter((p, i) => i !== state.me && !isDone(p) && !p.gone).length;
 }
 
 // -- 파티원 --
@@ -8404,6 +8590,7 @@ function guestWatchView(v: ViewDelta, reset: boolean, name: string, ev: readonly
     ws = {} as GameState;
     applyView(ws, v);
     ws.party = null;
+    ws.squad = null;
     ws.stashLeft = [];
     ws.events = [];
     ws.rival = null;
@@ -8429,18 +8616,18 @@ function guestWatchView(v: ViewDelta, reset: boolean, name: string, ev: readonly
 
 /** 지금 관전 중인지 */
 function watching(): boolean {
-  return (host !== null && watchSlot !== null && state.party !== null) || (guest !== null && gWatch.on);
+  return (host !== null && watchSlot !== null && state.squad !== null) || (guest !== null && gWatch.on);
 }
 
 /** 내 판이 끝났을 때 관전할 수 있는 파티원 수 */
 function watchableMates(): number {
-  if (host !== null && state.party !== null) return matesStillIn();
+  if (host !== null && state.squad !== null) return matesStillIn();
   if (guest !== null) return (state.mates ?? []).filter((m) => !m.gone && m.phase !== 'escaped' && m.phase !== 'dead').length;
   return 0;
 }
 
 function startWatch(): void {
-  if (host !== null && state.party !== null) {
+  if (host !== null && state.squad !== null) {
     const n = nextWatchable(state.me);
     if (n < 0) return toast('관전할 파티원이 없다', 'info');
     watchSlot = n;
@@ -8458,8 +8645,8 @@ function startWatch(): void {
 
 /** 관전 대상 바꾸기 (방장만: 파티원은 방장이 정한다) */
 function cycleWatch(dir: 1 | -1): void {
-  if (watchSlot === null || state.party === null) return;
-  const P = state.party;
+  if (watchSlot === null || state.squad === null) return;
+  const P = state.squad;
   for (let k = 1; k < P.length; k++) {
     const i = (((watchSlot + dir * k) % P.length) + P.length) % P.length;
     if (i !== state.me && !isDone(P[i]) && !P[i].gone) {
@@ -8476,12 +8663,12 @@ function drawWatch(now: number): void {
   let ws: GameState | null = null;
   let name = '';
   const me = state.me;
-  const hostView = host !== null && watchSlot !== null && state.party !== null;
+  const hostView = host !== null && watchSlot !== null && state.squad !== null;
   if (hostView) {
     saveSlot(state);
     loadSlot(state, watchSlot as number);
     ws = state;
-    name = state.party?.[watchSlot as number].name ?? '';
+    name = state.squad?.[watchSlot as number].name ?? '';
   } else if (gWatch.state !== null) {
     ws = gWatch.state;
     name = gWatch.name;
@@ -8579,7 +8766,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
     pocket: state.pocket.map((e) => e.item),
     adv: state.hero.adv,
   };
-  guest = { run, stage: 'joining', leader: p.leader, preRun, preGoldSinks, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastDir: null, lastMsgAt: performance.now() };
+  guest = { run, stage: 'joining', leader: p.leader, preRun, preGoldSinks, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastMsgAt: performance.now() };
   profile = onEnter(profile, state);
   if (fee > 0) {
     profile = { ...profile, gold: profile.gold - fee };
@@ -8607,12 +8794,16 @@ function guestStart(run: string, v: ViewDelta): void {
   const s2 = {} as GameState;
   applyView(s2, v);
   s2.party = null;
+  s2.squad = null;
   s2.stashLeft = guest.stashLeft;
   s2.events = [];
   s2.rival = null;
   s2.rng = 0;
   s2.lootRng = 0;
   s2.mates ??= [];
+  guestSeq = s2.squadTurn?.seq ?? 0;
+  guestCmd = null;
+  sentAt = 0;
   state = s2;
   seed = s2.seed;
   guest.stage = 'run';
@@ -8634,11 +8825,24 @@ function guestStart(run: string, v: ViewDelta): void {
   acc = 0;
   applySlotExtra();
   toast(`방장의 ${THEME_LABEL[s2.dungeonTheme ?? 'dungeon']} · ${DIFFICULTY_LABEL[s2.difficulty ?? 'normal']} 던전에 들어왔다`, 'ok');
+  if (s2.run != null) toast(`${MUTATORS[s2.run.mutator].name}: ${MUTATORS[s2.run.mutator].desc}`, 'gold');
+  partyTip();
 }
 
+/** 파티원: 마지막으로 보여 준 소식 번호 · 마지막으로 보낸 내 행동과 보낸 시각 (답이 오면 0) */
+let guestSeq = 0;
+let guestCmd: Cmd = null;
+let sentAt = 0;
+
 function applySlotExtra(): void {
-  const ex = (state as unknown as { _slot?: SlotExtra })._slot;
+  const ex = mySlot();
   setGuestDown(ex?.downTicks ?? 0, ex?.revive ?? 0);
+}
+
+/** 내 칸의 정보 (방장은 판에서, 파티원은 받은 것에서). 혼자면 undefined */
+function mySlot(): SlotExtra | undefined {
+  if (state.squad !== null && host !== null) return slotExtra(state.me, state.squad[state.me]);
+  return guest === null ? undefined : (state as unknown as { _slot?: SlotExtra })._slot;
 }
 
 function guestSnap(v: ViewDelta | null, ev: GameEvent[]): void {
@@ -8650,6 +8854,12 @@ function guestSnap(v: ViewDelta | null, ev: GameEvent[]): void {
   const dtTicks = state.tick - before;
   if (dtTicks > 0) acc = Math.max(0, Math.min(TICK_MS, acc - dtTicks * TICK_MS));
   state.events = ev;
+  const seq = state.squadTurn?.seq ?? 0;
+  const fresh = seq !== guestSeq;
+  const mine = fresh && state.squadTurn?.by === state.me;
+  if (fresh || ev.length > 0 || v === null) sentAt = 0;
+  showParty(fresh, mine ? guestCmd : null);
+  guestSeq = seq;
   for (const e of ev) handleEvent(e);
 }
 
@@ -8668,14 +8878,18 @@ function guestFrame(now: number): void {
     guestAbort('방장이 응답하지 않는다');
     return;
   }
-  while (pending.length > 0) {
-    const c = pending.shift() as Exclude<Cmd, null>;
-    link.send(guest.leader, { t: 'cmd', c } satisfies GuestMsg);
+  if (state.phase !== 'explore') {
+    pending.length = 0;
+    return;
   }
-  const d = state.phase === 'explore' ? (pointerDir() ?? pad?.dir ?? (held.length > 0 ? held[held.length - 1] : null)) : null;
-  if (d !== guest.lastDir) {
-    guest.lastDir = d;
-    link.send(guest.leader, { t: 'dir', d } satisfies GuestMsg);
+  for (let k = 0; k < 6; k++) {
+    const c = nextCmd();
+    if (c === null) break;
+    if (isTurnCmd(c)) {
+      guestCmd = c;
+      sentAt = now;
+    }
+    link.send(guest.leader, { t: 'cmd', c } satisfies GuestMsg);
   }
 }
 
@@ -8811,12 +9025,8 @@ window.addEventListener('beforeunload', (e) => {
 setInterval(() => {
   if (!document.hidden || host === null || host.stage !== 'run') return;
   const now = performance.now();
-  acc += Math.min(now - lastFrame, 1500);
   lastFrame = now;
-  while (acc >= TICK_MS) {
-    acc -= TICK_MS;
-    tickOnce();
-  }
+  hostFrame(now);
 }, 250);
 
 // 그림 미리 불러오기: 로비에 바로 보이는 것(배경·아이콘·초상화·테마 그림)을 먼저 받고,

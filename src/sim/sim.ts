@@ -32,6 +32,7 @@ import { contractStep, MUTATORS, newRun } from './run';
 import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
 import { frontTarget, useFront, type FrontKind } from './devices';
 import { torchesOf } from './torch';
+import { downedMate, eachHero, heroAt, mateAt } from './heroes';
 import { emptyFog, firstExitTick, initPhases, isInFog, isLastPhase, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
@@ -41,7 +42,7 @@ import { chooseSite, openSiteHere, SITE_INFO, siteAt } from './sites';
 import { deriveStats } from './stats';
 import type { TurnState, AdvHero, CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room, RunInfo } from './types';
 import { manhattan, pct } from './util';
-import { isVisible, revealAround } from './vision';
+import { hasLineOfSight, isVisible, revealAround } from './vision';
 import { monsterAt, stepWorldMonsters } from './world';
 import { defOf } from './monsters';
 
@@ -182,6 +183,7 @@ export function createGame(opts: GameOptions): GameState {
     hiddenSpawned: false,
     doorMsgTick: -999,
     party: null,
+    squad: null,
     me: 0,
     collapsedAll: false,
     mates: null,
@@ -275,13 +277,15 @@ export function grantStarterSupplies(
 }
 
 export interface InteractTarget {
-  kind: 'site' | 'container' | 'goblin' | 'stairs' | 'relic' | FrontKind;
+  kind: 'revive' | 'site' | 'container' | 'goblin' | 'stairs' | 'relic' | FrontKind;
   label: string;
 }
 
 export function interactTarget(state: GameState): InteractTarget | null {
   if (phaseOf(state) !== 'explore') return null;
   const h = state.hero;
+  const down = downedMate(state);
+  if (down !== null) return { kind: 'revive', label: `${down.name} 일으키기 (${down.revive}/${REVIVE_STEPS})` };
   const gm = state.goblinMerchant;
   if (gm !== null && gm !== undefined && gm.x === h.x && gm.y === h.y) {
     return { kind: 'goblin', label: '고블린 상인 그릭' };
@@ -296,8 +300,20 @@ export function interactTarget(state: GameState): InteractTarget | null {
   return frontTarget(state);
 }
 
+/** 쓰러진 동료를 일으키는 데 드는 손길 */
+export const REVIVE_STEPS = 3;
+
 function interactHere(state: GameState): void {
   const h = state.hero;
+  const down = downedMate(state);
+  if (down !== null && state.squad !== null && down.i >= 0) {
+    // 다 채우면 party.ts가 일으켜 세운다
+    const p = state.squad[down.i];
+    p.revive++;
+    state.events.push({ type: 'party', text: `${p.name}님을 일으킨다 (${p.revive}/${REVIVE_STEPS})` });
+    p.events.push({ type: 'party', text: `${actorName(state)}님이 손을 내민다 (${p.revive}/${REVIVE_STEPS})` });
+    return;
+  }
   const gm = state.goblinMerchant;
   if (gm !== null && gm !== undefined && gm.x === h.x && gm.y === h.y) {
     h.goblinOpen = true;
@@ -395,7 +411,7 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
 
 /** 로비 훈련장 전용 허수아비 정의: 피해 0 · 4종 방어 패턴 연습 · 무한 체력 · 그로기 연습 */
 /** 1인칭: 벽을 보고 시작하지 않게, 가장 멀리 트인 쪽 */
-function openView(state: GameState): Dir {
+export function openView(state: GameState): Dir {
   let best: Dir = 'down';
   let far = -1;
   for (const d of ['up', 'right', 'down', 'left'] as const) {
@@ -629,34 +645,77 @@ function loadFloor(state: GameState, floor: number): void {
   updateSeen(state);
 }
 
+/** (cx, cy) 가까이의 빈 바닥 (다른 영웅 · 몬스터 · 물건과 겹치지 않게) */
+export function spotBeside(state: GameState, cx: number, cy: number): { x: number; y: number } {
+  for (let r = 1; r < 8; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+        const x = cx + dx;
+        const y = cy + dy;
+        if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x]) || !plainGround(state, x, y)) continue;
+        if (heroAt(state, x, y) || monsterAt(state, x, y) !== undefined || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((q) => q.x === x && q.y === y) || !hasLineOfSight(state, cx, cy, x, y)) continue;
+        return { x, y };
+      }
+    }
+  }
+  return { x: cx, y: cy };
+}
+
+/** 층을 옮긴 뒤 다른 영웅들도 시작 자리 곁에 세운다 (쓰러진 동료도 함께 데려온다) */
+function gatherHeroes(state: GameState): void {
+  const { x, y } = state.hero;
+  state.squad?.forEach((p, i) => {
+    if (i === state.me || p.phase === 'dead' || p.phase === 'escaped') return;
+    const at = spotBeside(state, x, y);
+    const h = p.hero;
+    h.x = at.x;
+    h.y = at.y;
+    h.siteId = -1;
+    h.goblinOpen = false;
+    h.encounterImmune = 0;
+    p.extract = null;
+    p.currentRoom = state.roomOf[at.y * state.width + at.x];
+  });
+}
+
 /** 아래층으로 내려간다 (fell: 구덩이로 뛰어내렸다) */
-function descend(state: GameState, fell: boolean): void {
+export function descend(state: GameState, fell: boolean): void {
   const next = (state.floor ?? 1) + 1;
   const t = state.turn;
   const h = state.hero;
   if (t === undefined || next > LAST_FLOOR) return;
-  if (t.fighting) turnFightEnd(state);
+  eachHero(state, () => {
+    if (state.turn?.fighting === true) turnFightEnd(state);
+  });
   loadFloor(state, next);
   t.winds = [];
   t.zones = [];
   t.bombs = [];
-  t.pit = undefined;
-  t.fighting = false;
-  t.calm = 0;
-  t.facing = openView(state);
+  gatherHeroes(state);
+  eachHero(state, () => {
+    const q = state.turn;
+    if (q === undefined) return;
+    q.pit = undefined;
+    q.fighting = false;
+    q.calm = 0;
+    q.facing = openView(state);
+  });
   state.events.push({ type: 'phase', text: `${next}층에 ${fell ? '떨어졌다' : '내려왔다'}. 적이 더 강하고 전리품이 더 좋다 · 탈출구는 다시 열려야 한다` });
   if (next === LAST_FLOOR) contractStep(state, 'deep', LAST_FLOOR);
   if (fell) {
     const dmg = Math.max(1, Math.min(h.hp - 1, pct(h.maxHp, 15)));
     state.events.push({ type: 'monsterHit', text: `떨어지며 다쳤다 · 피해 ${dmg}` });
     h.hp -= dmg;
-  } else {
-    const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 12));
-    if (heal > 0) {
-      h.hp += heal;
-      state.events.push({ type: 'item', text: `계단참에서 숨을 골랐다: 체력 +${heal}` });
-    }
-  }
+  } else
+    eachHero(state, () => {
+      const me = state.hero;
+      const heal = Math.min(me.maxHp - me.hp, pct(me.maxHp, 12));
+      if (heal > 0) {
+        me.hp += heal;
+        state.events.push({ type: 'item', text: `계단참에서 숨을 골랐다: 체력 +${heal}` });
+      }
+    });
   const r = state.run;
   if (r?.relic !== undefined) state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 저주받은 유물이 있다 (지도에 표시)' });
   if (next === 2 && r?.contract === 'named') state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 현상 수배된 네임드가 있다' });
@@ -699,8 +758,8 @@ export function checkCleared(state: GameState): void {
     addChest(state, spot.x, spot.y, { tier: 'hidden' });
     state.explored[spot.y * state.width + spot.x] = 1;
     const text = `모든 방을 정리했다! 방 ${room.id + 1}에 숨겨진 보물상자가 나타났다 (지도에 ◈)`;
-    if (state.party !== null) for (const p of state.party) p.events.push({ type: 'warn', text });
-    else state.events.push({ type: 'warn', text });
+    state.events.push({ type: 'warn', text });
+    notifyMates(state, 'warn', text);
     return;
   }
 }
@@ -712,7 +771,7 @@ function emptyTile(state: GameState, r: Room): { x: number; y: number } | null {
       if (state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y)) continue;
       if (state.exits.some((e) => e.x === x && e.y === y) || monsterAt(state, x, y) !== undefined) continue;
       if (state.goblinMerchant?.x === x && state.goblinMerchant?.y === y) continue;
-      if (x === state.hero.x && y === state.hero.y) continue;
+      if (heroAt(state, x, y)) continue;
       return { x, y };
     }
   }
@@ -1020,13 +1079,13 @@ function enterRoomIfNeeded(state: GameState): void {
 }
 
 function actorName(state: GameState): string {
-  return state.party?.[state.me]?.name ?? '파티원';
+  return state.squad?.[state.me]?.name ?? '파티원';
 }
 
 /** 파티 판이면 다른 파티원에게도 알림을 보낸다 (난수·상태 변경 없음) */
 function notifyMates(state: GameState, type: 'warn' | 'party', text: string): void {
-  if (state.party === null) return;
-  state.party.forEach((p, i) => {
+  if (state.squad === null) return;
+  state.squad.forEach((p, i) => {
     if (i !== state.me && !p.gone) p.events.push({ type, text });
   });
 }
@@ -1042,7 +1101,7 @@ export function secondsToTurns(s: string): string {
 }
 
 /** 예전 문구의 「초」를 턴으로 바꿔 보여 준다 */
-function finishEvents(state: GameState): void {
+export function finishEvents(state: GameState): void {
   for (const ev of state.events) ev.text = fixJosa(secondsToTurns(ev.text));
 }
 
@@ -1068,8 +1127,28 @@ function throwAtBarrel(state: GameState, item: ItemId): boolean {
 
 /** 턴제 던전: 내가 행동했을 때만 세상이 한 턴 흐른다 */
 function stepTurn(state: GameState, cmd: Cmd): void {
+  const did = turnCmd(state, cmd);
+  if (did === 'none') return;
+  if (did !== 'moved') {
+    if (did === 'spent' && !isOver(state)) worldTurn(state, () => applyInfernoLavaHazard(state));
+    finishEvents(state);
+    if (isOver(state)) return;
+    updateSeen(state);
+    checkCleared(state);
+  } else finishEvents(state);
+}
+
+/** 파티 판: 모두 행동한 뒤의 세상 한 턴 */
+export function squadWorldTurn(state: GameState): void {
+  worldTurn(state, () => applyInfernoLavaHazard(state));
+}
+
+/**
+ * 영웅 한 명의 행동. none 할 수 없음 · free 턴을 쓰지 않음 · spent 턴을 씀 · bonus 한 번 더 행동 · moved 층을 옮김
+ */
+export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' | 'bonus' | 'moved' {
   const t = state.turn;
-  if (t === undefined || cmd === null || isOver(state)) return;
+  if (t === undefined || cmd === null || isOver(state)) return 'none';
   t.hits = [];
   t.swung = [];
   t.struck = [];
@@ -1108,17 +1187,33 @@ function stepTurn(state: GameState, cmd: Cmd): void {
       }
       const to = (y + dy) * state.width + x + dx;
       if (groundAt(state, x + dx, y + dy) === G_PIT) {
-        if ((state.floor ?? 1) >= LAST_FLOOR) state.events.push({ type: 'info', text: '바닥이 보이지 않는 구덩이다. 적을 밀어 떨어뜨릴 수 있다' });
+        if (state.squad !== null) state.events.push({ type: 'info', text: '파티에서는 구덩이로 뛰어내릴 수 없다. 적을 밀어 떨어뜨리고, 아래층은 계단으로 함께 내려가세요' });
+        else if ((state.floor ?? 1) >= LAST_FLOOR) state.events.push({ type: 'info', text: '바닥이 보이지 않는 구덩이다. 적을 밀어 떨어뜨릴 수 있다' });
         else if (t.pit !== to) {
           t.pit = to;
           state.events.push({ type: 'warn', text: '구덩이다. 한 번 더 걸으면 아래층으로 뛰어내린다 (체력 15% 피해)' });
         } else {
           descend(state, true);
-          return finishEvents(state);
+          return 'moved';
         }
         break;
       }
       t.pit = undefined;
+      const mate = mateAt(state, x + dx, y + dy);
+      if (mate >= 0 && state.squad !== null) {
+        // 좁은 길에서 막히지 않게 동료와 자리를 바꾼다
+        const other = state.squad[mate].hero;
+        h.x = other.x;
+        h.y = other.y;
+        other.x = x;
+        other.y = y;
+        other.siteId = -1;
+        other.goblinOpen = false;
+        revealAround(state);
+        enterRoomIfNeeded(state);
+        spent = true;
+        break;
+      }
       h.moveGauge = GAUGE_MAX;
       moveStep(state, cmd.dir);
       spent = h.x !== x || h.y !== y;
@@ -1158,9 +1253,10 @@ function stepTurn(state: GameState, cmd: Cmd): void {
       spent = true;
       break;
     case 'descend':
-      if (groundAt(state, h.x, h.y) !== G_STAIRS) break;
+      // 파티는 party.ts가 모두의 뜻을 모아 함께 내려보낸다
+      if (state.squad !== null || groundAt(state, h.x, h.y) !== G_STAIRS) break;
       descend(state, false);
-      return finishEvents(state);
+      return 'moved';
     default:
       exploreCmd(state, cmd);
   }
@@ -1173,11 +1269,9 @@ function stepTurn(state: GameState, cmd: Cmd): void {
     // 추가 행동: 세상은 멈춰 있고 한 번 더 움직인다
     t.bonus -= GAUGE_MAX;
     state.events.push({ type: 'perk', text: '한 번 더 행동!' });
-  } else if (spent && !isOver(state)) worldTurn(state, () => applyInfernoLavaHazard(state));
-  finishEvents(state);
-  if (isOver(state)) return;
-  updateSeen(state);
-  checkCleared(state);
+    return 'bonus';
+  }
+  return spent ? 'spent' : 'free';
 }
 
 function detectEncounter(state: GameState): void {

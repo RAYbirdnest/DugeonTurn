@@ -4,11 +4,11 @@ import { mateViews } from '../sim/party';
 import type { GameEvent, GameState } from '../sim/types';
 
 /** 보내지 않는 칸: 파티 정보(방장만), 내 창고(파티원 것), 이번 틱 이벤트(따로 보냄), 난수 */
-const SKIP = new Set(['party', 'stashLeft', 'events', 'rng', 'lootRng', 'rival', 'mates']);
+const SKIP = new Set(['party', 'squad', 'stashLeft', 'events', 'rng', 'lootRng', 'rival', 'mates']);
 /** 원소마다 따로 비교하는 목록 */
 const LISTS = new Set(['monsters', 'containers', 'rooms']);
 /** 칸마다 비교하는 숫자 배열 */
-const ARRS = new Set(['tiles', 'roomOf', 'explored', 'collapsed']);
+const ARRS = new Set(['tiles', 'roomOf', 'explored', 'collapsed', 'ground']);
 
 type Typed = Uint8Array | Int16Array;
 
@@ -36,6 +36,8 @@ export interface ViewDelta {
   f?: Record<string, unknown>;
   l?: Record<string, ListDelta>;
   a?: Record<string, ArrDelta>;
+  /** 값이 없어진 칸 (null과 구별한다) */
+  u?: string[];
 }
 
 export function newCache(): ViewCache {
@@ -70,14 +72,22 @@ export function diffView(state: GameState, cache: ViewCache, extra: Record<strin
     fields[k] = rec[k];
   }
   for (const [k, v] of Object.entries(fields)) {
-    const s = JSON.stringify(v ?? null);
+    if (v === undefined) {
+      if (!cache.fields.delete(k)) continue;
+      (d.u ??= []).push(k);
+      any = true;
+      continue;
+    }
+    const s = JSON.stringify(v);
     if (cache.fields.get(k) === s) continue;
     cache.fields.set(k, s);
-    (d.f ??= {})[k] = v ?? null;
+    (d.f ??= {})[k] = v;
     any = true;
   }
   for (const k of LISTS) {
     const list = rec[k] as unknown[];
+    // 처음에는 빈 목록도 보낸다 (받는 쪽에 목록이 있어야 한다)
+    const first = !cache.lists.has(k);
     const prev = cache.lists.get(k) ?? [];
     const next: string[] = new Array<string>(list.length);
     const c: [number, unknown][] = [];
@@ -86,7 +96,7 @@ export function diffView(state: GameState, cache: ViewCache, extra: Record<strin
       next[i] = s;
       if (prev[i] !== s) c.push([i, list[i]]);
     }
-    if (c.length > 0 || prev.length !== list.length) {
+    if (first || c.length > 0 || prev.length !== list.length) {
       (d.l ??= {})[k] = { n: list.length, c };
       any = true;
     }
@@ -120,6 +130,7 @@ export function diffView(state: GameState, cache: ViewCache, extra: Record<strin
 /** 받은 조각을 state에 덮어쓴다 (처음에는 빈 객체에 판 전체) */
 export function applyView(state: GameState, d: ViewDelta): void {
   const rec = state as unknown as Record<string, unknown>;
+  for (const k of d.u ?? []) delete rec[k];
   if (d.f !== undefined) for (const [k, v] of Object.entries(d.f)) rec[k] = v;
   if (d.l !== undefined) {
     for (const [k, ld] of Object.entries(d.l)) {
@@ -142,7 +153,7 @@ export function applyView(state: GameState, d: ViewDelta): void {
 // ---- 주고받는 말 ----------------------------------------------------------------
 
 import type { ClassId, Difficulty, DungeonTheme } from '../sim/data';
-import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
+import type { Cmd, EquipSlot, Item } from '../sim/types';
 
 /** 파티원 → 방장 */
 export type GuestMsg =
@@ -151,7 +162,6 @@ export type GuestMsg =
   | { t: 'join'; run: string; build?: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[]; adv?: unknown }
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
-  | { t: 'dir'; d: Dir | null }
   | { t: 'leave' }
   /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
   | { t: 'watch'; on: boolean };
@@ -169,8 +179,16 @@ export type HostMsg =
   | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
   | { t: 'unwatch' };
 
-/** 파티원 칸의 쓰러짐 정보 (보는 판에 덧붙여 보낸다) */
+/** 파티원 칸의 정보 (보는 판에 덧붙여 보낸다) */
 export interface SlotExtra {
+  /** 쓰러진 뒤 남은 턴 · 일으키는 손길 */
   downTicks: number;
   revive: number;
+  /** 이번 턴에 행동했다 · 행동한 뒤 동료를 기다려야 한다 · 막기 패턴을 할 차례다 · 내려가자고 했다 */
+  acted: boolean;
+  hold: boolean;
+  guarding: boolean;
+  wantDown: boolean;
+  /** 이번에 남은 시간 (key가 바뀌면 새로 센다). 없으면 기다리는 사람이 없다 */
+  due: { key: number; ms: number } | null;
 }

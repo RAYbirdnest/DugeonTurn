@@ -2,6 +2,7 @@
 import { MONSTERS } from './data';
 import { defOf } from './monsters';
 import { groundBlocked } from './ground';
+import { asSlot, eachHero, heroAt } from './heroes';
 import { isBlockingTile } from './constants';
 import { rngPercent } from './rng';
 import { isLit } from './torch';
@@ -60,44 +61,57 @@ export function wake(state: GameState, m: Monster, why: string): void {
   if (n > 0) state.events.push({ type: 'warn', text: `고함에 ${n}마리가 더 깨어났다` });
 }
 
+/** 이 몬스터가 지금 불러온 영웅을 알아챘으면 true */
+function sense(state: GameState, m: Monster, sight: () => number): boolean {
+  const h = state.hero;
+  const noise = Math.max(0, (state.turn?.noise ?? 0) - ((h.mods?.quietStep ?? 0) > 0 ? 1 : 0));
+  const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
+  if (d > 9) return false;
+  const los = hasLineOfSight(state, m.x, m.y, h.x, h.y);
+  if (m.mood === 'sleep') {
+    if (noise >= 4 && d <= noise && (los || d <= 3)) wake(state, m, '소리에 잠에서 깼다');
+    else if (d <= 1 && noise >= 2 && rngPercent(state) < 20) wake(state, m, '인기척에 잠에서 깼다');
+    return m.active;
+  }
+  if (los && d <= sight() && inFront(m, h.x, h.y)) wake(state, m, '나를 알아챘다!');
+  else if (noise >= 4 && d <= noise && (los || d <= 3)) wake(state, m, '소리를 듣고 달려온다');
+  else if (d <= 1 && noise >= 2 && rngPercent(state) < 35) wake(state, m, '인기척에 돌아봤다');
+  return m.active;
+}
+
 /** 세상 한 턴: 아직 나를 모르는 몬스터 */
 export function senseTurn(state: GameState): void {
   const t = state.turn;
   if (t === undefined) return;
-  const h = state.hero;
-  const noise = Math.max(0, (t.noise ?? 0) - ((h.mods?.quietStep ?? 0) > 0 ? 1 : 0));
   if (state.run?.carry === true && t.n % 16 === 0) {
     // 저주받은 유물이 둘레의 적을 부른다
+    const h = state.hero;
     const near = state.monsters.find((m) => m.alive && !m.active && m.mood !== undefined && Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 14);
     if (near !== undefined) wake(state, near, '유물의 속삭임을 듣고 깨어났다');
   }
-  let sight = -1;
+  const heroes: number[] = [];
+  eachHero(state, () => heroes.push(state.me));
+  const seen = new Map<number, number>();
+  const sight = (): number => {
+    let v = seen.get(state.me);
+    if (v === undefined) seen.set(state.me, (v = sightNow(state)));
+    return v;
+  };
   for (const m of state.monsters) {
     if (!m.alive || m.active || m.mood === undefined) continue;
     if (m.lure !== undefined && m.stun <= 0) follow(state, m);
-    const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
-    if (d > 9) continue;
-    if (m.stun > 0) continue;
-    const los = hasLineOfSight(state, m.x, m.y, h.x, h.y);
-    if (m.mood === 'sleep') {
-      if (noise >= 4 && d <= noise && (los || d <= 3)) wake(state, m, '소리에 잠에서 깼다');
-      else if (d <= 1 && noise >= 2 && rngPercent(state) < 20) wake(state, m, '인기척에 잠에서 깼다');
-      continue;
+    const near = heroes.filter((i) => {
+      const h = i === state.me || state.squad === null ? state.hero : state.squad[i].hero;
+      return Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 9;
+    });
+    if (near.length === 0 || m.stun > 0) continue;
+    let woke = false;
+    for (const i of near) {
+      if (state.squad === null || i === state.me) woke = sense(state, m, sight);
+      else asSlot(state, i, () => (woke = sense(state, m, sight)));
+      if (woke) break;
     }
-    if (sight < 0) sight = sightNow(state);
-    if (los && d <= sight && inFront(m, h.x, h.y)) {
-      wake(state, m, '나를 알아챘다!');
-      continue;
-    }
-    if (noise >= 4 && d <= noise && (los || d <= 3)) {
-      wake(state, m, '소리를 듣고 달려온다');
-      continue;
-    }
-    if (d <= 1 && noise >= 2 && rngPercent(state) < 35) {
-      wake(state, m, '인기척에 돌아봤다');
-      continue;
-    }
-    if (m.lure !== undefined) continue;
+    if (woke || m.mood === 'sleep' || m.lure !== undefined) continue;
     if (m.mood === 'patrol' && (t.n + m.id) % 2 === 0) patrol(state, m);
     else if (m.mood === 'watch' && (t.n + m.id * 3) % 9 === 0) m.look = DIRS[(DIRS.indexOf(m.look ?? 'down') + 1) % 4];
   }
@@ -120,7 +134,7 @@ function follow(state: GameState, m: Monster): void {
     const x = m.x + VEC[dir][0];
     const y = m.y + VEC[dir][1];
     const i = y * state.width + x;
-    if (dist[i] >= best || groundBlocked(state, i) || monsterAt(state, x, y) !== undefined || (x === state.hero.x && y === state.hero.y)) continue;
+    if (dist[i] >= best || groundBlocked(state, i) || monsterAt(state, x, y) !== undefined || heroAt(state, x, y)) continue;
     best = dist[i];
     go = dir;
   }
@@ -139,7 +153,7 @@ function patrol(state: GameState, m: Monster): void {
     const y = m.y + VEC[dir][1];
     if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
     const i = y * state.width + x;
-    if (state.roomOf[i] !== m.roomId || isBlockingTile(state.tiles[i]) || groundBlocked(state, i) || monsterAt(state, x, y) !== undefined || (x === state.hero.x && y === state.hero.y)) continue;
+    if (state.roomOf[i] !== m.roomId || isBlockingTile(state.tiles[i]) || groundBlocked(state, i) || monsterAt(state, x, y) !== undefined || heroAt(state, x, y)) continue;
     m.look = dir;
     if (k === 0 || k === 2) {
       m.x = x;

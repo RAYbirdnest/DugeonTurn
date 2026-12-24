@@ -42,6 +42,7 @@ export function preloadPropImages(): void {
   for (const path of assetPaths('hands/')) propImage(path);
   for (const path of assetPaths('props/')) propImage(path);
   for (const path of assetPaths('fps/')) propImage(path);
+  for (const path of assetPaths('allies/')) propImage(path);
 }
 
 const shades = new Map<string, HTMLCanvasElement>();

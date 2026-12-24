@@ -20,7 +20,7 @@ export type Cmd =
   | { kind: 'face'; dir: Dir }
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   /** 층계로 내려가기 (v5.0) */
-  | { kind: 'descend' }
+  | { kind: 'descend'; /** 파티: 동료의 제안을 미룬다 */ no?: boolean }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 · runeScore: 마법사 룬 · meleeScore: 근거리 공격 기믹(0~100) */
@@ -60,6 +60,8 @@ export type Cmd =
   /** 턴제 던전: 공격·스킬 · 제자리에서 기다리기 */
   | { kind: 'tact'; action: TurnAction; target?: number; /** 노리는 칸 (폭발통) */ tile?: number; /** 마무리 패턴 결과 */ finish?: PatternGrade }
   | { kind: 'wait'; /** 막기 패턴 결과 */ grade?: PatternGrade }
+  /** 파티: 막기를 고른 뒤 공격이 떨어지는 순간의 패턴 결과 */
+  | { kind: 'guard'; grade: PatternGrade }
   | null;
 
 export type EquipSlot = 'main' | 'sub' | 'head' | 'chest' | 'legs' | 'feet' | 'hands' | 'cloak' | 'ring1' | 'ring2' | 'neck' | 'bag' | 'pouch';
@@ -449,6 +451,8 @@ export interface Hero {
   winded: boolean;
   /** 파티 판에서 살아날 때마다 깎인 최대 체력 % (이 판에서만, 최대 40) */
   hpCutPct: number;
+  /** 파티에서 끝내 사망해 유해로 남긴 것 (결과 화면용) */
+  lost?: { gear: number; bag: number; value: number };
   /** 낀 퍽 (직업별 퍽 id) */
   perks: string[];
   /** 퍽 효과 합계 (recomputeHero에서 다시 계산) */
@@ -546,6 +550,8 @@ export interface CampBonus {
 }
 
 export interface Monster {
+  /** 파티: 지금 쫓는 영웅의 칸 */
+  aim?: number;
   id: number;
   kind: MonsterKind;
   /** 등급: 일반 · 엘리트 · 나이트메어 (체력·피해·속도·드랍·경험치가 오른다) */
@@ -767,6 +773,8 @@ export interface TurnWind {
   pull?: boolean;
   /** 떨어진 자리에 거미줄을 남긴다 */
   web?: boolean;
+  /** 파티: 노린 영웅의 칸 (이 사람이 벗어나야 회피로 친다) */
+  who?: number;
 }
 
 /** 죽은 폭발형이 남긴 폭발 (left가 0이면 다음 내 행동 뒤에 터진다) */
@@ -800,6 +808,8 @@ export interface TurnHit {
   label: string;
   /** 때린 몬스터 (영웅이 맞았을 때) */
   by?: number;
+  /** 동료가 때렸거나 동료가 맞았다 */
+  ally?: boolean;
 }
 
 export interface TurnState {
@@ -1019,8 +1029,12 @@ export interface GameState {
   /** 잠긴 문 안내를 마지막으로 띄운 틱 (같은 말을 계속 띄우지 않게) */
   doorMsgTick: number;
 
-  /** 파티 플레이: 영웅별 칸 (혼자면 null). 위의 hero·phase·encounter·가방 등은 지금 불러온 칸(me)의 것이다 */
+  /** 예전 실시간 파티의 칸. 이제 언제나 null (boss.ts의 옛 레이드 규칙이 아직 본다) */
   party: PartySlot[] | null;
+  /** 파티 던전 (v6.0): 영웅별 칸 (혼자면 null). 위의 hero·phase·가방·turn 등은 지금 불러온 칸(me)의 것이다 */
+  squad: PartySlot[] | null;
+  /** 파티 던전의 차례: act 각자 행동 · guard 떨어지는 공격을 막는 중. seq는 화면이 새 소식인지 아는 번호, by는 누가 한 일인지(-1 세상) */
+  squadTurn?: { stage: 'act' | 'guard'; seq: number; by: number };
   /** 지금 불러온 칸 번호 (혼자면 0) */
   me: number;
   /** 마지막 페이즈가 끝나 저주의 안개가 던전을 완전히 삼켰다 (남은 영웅은 모두 사망) */
@@ -1043,6 +1057,14 @@ export interface MateView {
   revive: number;
   sprint: boolean;
   gone: boolean;
+  /** 보는 쪽 · 이번 턴에 행동했다 · 행동한 횟수 · 막는 중 · 내려가자고 했다 */
+  facing: Dir;
+  acted: boolean;
+  acts: number;
+  guard: boolean;
+  wantDown: boolean;
+  /** 모험가 초상화 번호 */
+  portrait?: number;
 }
 
 /** 파티 플레이에서 영웅 한 명의 몫 (방장 기기의 sim이 모두 들고 돌린다) */
@@ -1071,4 +1093,16 @@ export interface PartySlot {
   lastY: number;
   /** 이번 틱에 이 칸에서 생긴 이벤트 */
   events: GameEvent[];
+  /** 이 영웅의 턴 상태 (보는 쪽 · 막기 자세 등) */
+  turn: TurnState;
+  deathKept?: Item;
+  /** 이번 턴에 행동했다 · 지금까지 행동한 횟수 (화면용) */
+  acted: boolean;
+  acts: number;
+  /** 막기 패턴 결과를 기다린다 */
+  guarding: boolean;
+  /** 아래층으로 내려가자고 했다 */
+  wantDown: boolean;
+  /** 시간 안에 고르지 않아 넘어갔다 */
+  idle: boolean;
 }

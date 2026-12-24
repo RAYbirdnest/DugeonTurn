@@ -17,7 +17,7 @@ import { isVisible } from '../sim/vision';
 import { GUEST_END_BANNER, GUEST_MAX_LEVEL } from '../guestPolicy';
 import { exploreLayout, fontPx, inRect, MIN_TOUCH, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
 import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
-import { DOWN_TICKS, mateViews, REVIVE_TICKS } from '../sim/party';
+import { DOWN_TURNS, mateViews, REVIVE_STEPS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
 import { openGoblinShop } from './goblinShop';
@@ -28,7 +28,8 @@ import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './inf
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 import { drawSpellStrip } from './scrollbook';
-import { drawFps, drawRadar } from './fps';
+import { drawFps, drawRadar, fpsAngle } from './fps';
+import { patternActive } from './fpsPattern';
 import { currentTravelPath, selectedMonster, drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
 const BASE_TS = 32; // 기본 타일 크기(px)
@@ -48,6 +49,8 @@ export interface ExploreInfo {
   padDir: Dir | null;
   /** 관전 화면 여부 (전역 방향·무기 교체 연출 상태 오염 방지) */
   spectating?: boolean;
+  /** 파티: 이번 턴의 내 차례 (혼자면 없음) */
+  party?: { acted: boolean; hold: boolean; due: { key: number; ms: number } | null };
 }
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, maxPx?: number): void {
@@ -357,7 +360,7 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
   if (!visible) ctx.globalAlpha = 0.55;
   if (m.phase === 'downed') {
     drawSkull(ctx, x, y, ts * 0.4, cls.color);
-    const left = m.downTicks / DOWN_TICKS;
+    const left = m.downTicks / DOWN_TURNS;
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
     ctx.beginPath();
@@ -371,11 +374,11 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
       ctx.strokeStyle = '#8fe06a';
       ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.arc(x, y, ts * 0.78, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (m.revive / REVIVE_TICKS));
+      ctx.arc(x, y, ts * 0.78, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (m.revive / REVIVE_STEPS));
       ctx.stroke();
     }
-    txt(ctx, `${Math.ceil((m.downTicks * TICK_MS) / 1000)}초`, x, y + ts * 0.62, 10, '#ffd6c8', { align: 'center', bold: true, shadow: true });
-    txt(ctx, m.revive > 0 ? '살리는 중… (내 체력 절반)' : '옆에 가만히 서서 살리기', x, y - ts * 1.15, 10, m.revive > 0 ? '#bdf0a0' : '#ffd6c8', { align: 'center', bold: true, shadow: true });
+    txt(ctx, `${m.downTicks}턴`, x, y + ts * 0.62, 10, '#ffd6c8', { align: 'center', bold: true, shadow: true });
+    txt(ctx, m.revive > 0 ? `일으키는 중 ${m.revive}/${REVIVE_STEPS}` : '옆에서 일으키기', x, y - ts * 1.15, 10, m.revive > 0 ? '#bdf0a0' : '#ffd6c8', { align: 'center', bold: true, shadow: true });
   } else {
     if (m.sprint) {
       ctx.strokeStyle = 'rgba(246,210,106,0.6)';
@@ -431,7 +434,7 @@ function drawOffscreenMatePointers(ctx: CanvasRenderingContext2D, w: number, h: 
     const dist = Math.abs(m.x - state.hero.x) + Math.abs(m.y - state.hero.y);
     const downed = m.phase === 'downed';
     const combat = m.phase === 'combat';
-    const urgent = downed && m.downTicks < DOWN_TICKS * 0.3;
+    const urgent = downed && m.downTicks < DOWN_TURNS * 0.3;
     const pulse = downed ? 0.65 + 0.35 * Math.sin(now / (urgent ? 110 : 180)) : 1;
     const col = downed ? '#ff5a4a' : combat ? '#ffb066' : '#8fd8ff';
     const r = downed ? (UI.compact ? 19 : 21) : UI.compact ? 15 : 17;
@@ -475,7 +478,7 @@ function drawOffscreenMatePointers(ctx: CanvasRenderingContext2D, w: number, h: 
     ctx.stroke();
 
     if (downed) {
-      const left = m.downTicks / DOWN_TICKS;
+      const left = m.downTicks / DOWN_TURNS;
       ctx.strokeStyle = left < 0.25 ? '#ff3a2a' : '#ffd24a';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
@@ -496,7 +499,7 @@ function drawOffscreenMatePointers(ctx: CanvasRenderingContext2D, w: number, h: 
 
     // 이름·거리(쓰러짐은 남은 구조 시간) 라벨
     const labelStr = downed
-      ? `구조! ${Math.ceil((m.downTicks * TICK_MS) / 1000)}초 · ${dist}칸`
+      ? `구조! ${m.downTicks}턴 · ${dist}칸`
       : `${fit(ctx, m.name, 64, 10, true, false, 12)} · ${dist}칸`;
     const lx = Math.max(54, Math.min(w - 54, px));
     const ly = py > h - padBot - 24 ? py - r - 18 : py + r + 4;
@@ -520,11 +523,12 @@ function drawDownedMateAlert(ctx: CanvasRenderingContext2D, w: number, state: Ga
   const downed = mateViews(state).find((m) => !m.gone && m.phase === 'downed');
   if (downed === undefined) return;
   const dist = Math.abs(downed.x - state.hero.x) + Math.abs(downed.y - state.hero.y);
-  const sec = Math.ceil((downed.downTicks * TICK_MS) / 1000);
   const reviving = downed.revive > 0;
   const msg = reviving
-    ? `${downed.name} 살리는 중… (${Math.ceil(((REVIVE_TICKS - downed.revive) * TICK_MS) / 1000)}초)`
-    : `[구조] ${downed.name} 쓰러짐! ${sec}초 · ${dist}칸 (옆에서 5초 대기)`;
+    ? `${downed.name} 일으키는 중 ${downed.revive}/${REVIVE_STEPS} · 남은 시간 ${downed.downTicks}턴`
+    : dist <= 2 && Math.max(Math.abs(downed.x - state.hero.x), Math.abs(downed.y - state.hero.y)) <= 1
+      ? `${downed.name} 쓰러짐! 「일으키기」를 ${REVIVE_STEPS}번 누르세요 · ${downed.downTicks}턴`
+      : `[구조] ${downed.name} 쓰러짐! ${downed.downTicks}턴 · ${dist}칸 떨어져 있다`;
   const pw = Math.min(UI.compact ? 300 : 360, w - 180);
   if (pw < 120) return;
   const ph = 24;
@@ -657,14 +661,16 @@ function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: Exp
     const y = y0 + 8 + i * (fs + 8);
     panel(ctx, { x: 4, y, w, h: fs + 4 }, { corners: false });
     const face = { x: 6, y: y + 2, w: fs, h: fs };
-    drawHeroFace(ctx, face, { hp: Math.max(0, m.hp), maxHp: Math.max(1, m.maxHp), hurtAge: 9999, healAge: 9999, now: info.realMs + i * 700, classId: m.classId });
+    drawHeroFace(ctx, face, { hp: Math.max(0, m.hp), maxHp: Math.max(1, m.maxHp), hurtAge: 9999, healAge: 9999, now: info.realMs + i * 700, classId: m.classId, advPortrait: m.portrait });
     if (m.phase === 'downed' || m.phase === 'dead' || m.gone) {
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
       ctx.fillRect(face.x, face.y, face.w, face.h);
     }
     const tx = face.x + fs + 6;
+    const dist = Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y));
+    const busy = info.party !== undefined && (info.party.hold || info.party.due !== null);
     const status =
-      m.gone ? '연결 끊김' : m.phase === 'downed' ? `쓰러짐 ${Math.ceil((m.downTicks * TICK_MS) / 1000)}초` : m.phase === 'escaped' ? '탈출' : m.phase === 'dead' ? '사망' : m.phase === 'combat' ? '전투 중' : '';
+      m.gone ? '연결 끊김' : m.phase === 'downed' ? `쓰러짐 ${m.downTicks}턴` : m.phase === 'escaped' ? '탈출' : m.phase === 'dead' ? '사망' : m.wantDown ? '내려가자!' : busy ? (m.acted ? '행동함' : '고르는 중') : dist > 1 ? `${dist}칸` : '';
     const mateMax = Math.max(9, Math.floor(fs * 0.42));
     const stMax = Math.max(8, Math.floor(fs * 0.36));
     let stW = 0;
@@ -673,8 +679,23 @@ function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: Exp
       stW = Math.min(w * 0.45, ctx.measureText(status).width + 6);
     }
     txt(ctx, fit(ctx, m.name, Math.max(16, w - fs - 16 - stW), 11, true, false, mateMax), tx, y + 3, 11, '#b9e0ff', { bold: true, maxPx: mateMax });
-    if (status !== '') txt(ctx, fit(ctx, status, stW, 10, true, false, stMax), 4 + w - 6, y + 3, 10, m.phase === 'downed' ? '#ff9a7a' : m.phase === 'escaped' ? T.arcane : T.textDim, { align: 'right', bold: true, maxPx: stMax });
+    if (status !== '') txt(ctx, fit(ctx, status, stW, 10, true, false, stMax), 4 + w - 6, y + 3, 10, m.phase === 'downed' ? '#ff9a7a' : m.phase === 'escaped' ? T.arcane : m.wantDown || (busy && !m.acted) ? '#ffd98a' : T.textDim, { align: 'right', bold: true, maxPx: stMax });
     if (m.phase === 'explore' || m.phase === 'combat') meter(ctx, tx, y + fs - 8, w - fs - 16, 6, m.hp / Math.max(1, m.maxHp), m.hp / Math.max(1, m.maxHp) > 0.3 ? '#5fbf5a' : '#e04a3a', `mate.${m.uid}`);
+    if (state.turn !== undefined && info.spectating !== true && dist > 1 && !m.gone && m.phase !== 'escaped' && m.phase !== 'dead') {
+      // 내가 보는 쪽을 위로 두었을 때 동료가 있는 쪽
+      const a = Math.atan2(m.y - state.hero.y, m.x - state.hero.x) - fpsAngle();
+      ctx.save();
+      ctx.translate(4 + w + 14, y + (fs + 4) / 2);
+      ctx.rotate(a);
+      ctx.fillStyle = m.phase === 'downed' ? '#ff7a5a' : '#8fd8ff';
+      ctx.beginPath();
+      ctx.moveTo(9, 0);
+      ctx.lineTo(-6, -7);
+      ctx.lineTo(-2, 0);
+      ctx.lineTo(-6, 7);
+      ctx.fill();
+      ctx.restore();
+    }
   });
 }
 
@@ -716,18 +737,18 @@ function getFogVigTex(): HTMLCanvasElement | null {
 
 /** 내가 쓰러졌을 때: 붉게 어두워지고, 남은 시간과 살리는 진행 */
 function drawDownedOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): void {
-  const me = state.party?.[state.me] ?? null;
+  const me = state.squad?.[state.me] ?? null;
   const down = me?.downTicks ?? downedTicksOf(state);
   const revive = me?.revive ?? reviveOf(state);
   const dv = getDownedVigTex();
   if (dv !== null) ctx.drawImage(dv, 0, 0, w, h);
   const pulse = 1 + 0.04 * Math.sin(info.realMs / 200);
   txt(ctx, '쓰러졌다', w / 2, h * 0.28, 30 * pulse, '#ff8a72', { align: 'center', bold: true, title: true, shadow: true });
-  txt(ctx, `파티원이 옆에서 5초 가만히 있으면 살아난다 · 남은 시간 ${Math.ceil((down * TICK_MS) / 1000)}초`, w / 2, h * 0.28 + 44, 14, '#ffd6c8', { align: 'center', bold: true, shadow: true });
+  txt(ctx, `동료가 옆에서 ${REVIVE_STEPS}번 손을 쓰면 일어난다 · 남은 시간 ${down}턴`, w / 2, h * 0.28 + 44, 14, '#ffd6c8', { align: 'center', bold: true, shadow: true });
   if (revive > 0) {
     const bw = Math.min(320, w * 0.5);
-    meter(ctx, w / 2 - bw / 2, h * 0.28 + 72, bw, 10, revive / REVIVE_TICKS, '#8fe06a');
-    txt(ctx, '살아나는 중…', w / 2, h * 0.28 + 88, 12, '#bdf0a0', { align: 'center', bold: true, shadow: true });
+    meter(ctx, w / 2 - bw / 2, h * 0.28 + 72, bw, 10, revive / REVIVE_STEPS, '#8fe06a');
+    txt(ctx, `일으키는 중 ${revive}/${REVIVE_STEPS}`, w / 2, h * 0.28 + 88, 12, '#bdf0a0', { align: 'center', bold: true, shadow: true });
   }
 }
 
@@ -750,21 +771,41 @@ function reviveOf(state: GameState): number {
   return slotExtraOf(state)?.revive ?? guestDown.revive;
 }
 
-/** 살리는 사람 화면 하단·중앙에 부활 진행 바를 띄워 실수로 움직여 취소되는 상황을 줄인다 */
-function drawRevivingBar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
-  if (state.phase !== 'explore') return;
-  const hero = state.hero;
-  const target = mateViews(state).find(
-    (m) => !m.gone && m.phase === 'downed' && m.revive > 0 && Math.abs(m.x - hero.x) + Math.abs(m.y - hero.y) <= 1,
-  );
-  if (target === undefined) return;
-  const bw = Math.min(420, w * 0.6);
-  const by = state.extract !== null ? h * 0.56 : h * 0.68;
-  panel(ctx, { x: w / 2 - bw / 2 - 12, y: by - 36, w: bw + 24, h: 68 }, { accent: 'rgba(143,224,106,0.85)' });
-  const sec = (((REVIVE_TICKS - target.revive) * TICK_MS) / 1000).toFixed(1);
-  text(ctx, fit(ctx, `${target.name} 살리는 중… ${sec}초`, bw, 14, true, false, 16), w / 2, by - 28, 14, '#bdf0a0', 'center', true, 16);
-  meter(ctx, w / 2 - bw / 2, by - 6, bw, 12, target.revive / REVIVE_TICKS, '#8fe06a');
-  text(ctx, fit(ctx, '완료 시 내 체력 절반 소모 · 움직이면 취소', bw, 11, false, false, 13), w / 2, by + 11, 11, T.textSub, 'center', false, 13);
+/** 함께 고르는 턴: 남은 시간과 누구를 기다리는지. 시간은 새로 센 순간부터 이 화면의 시계로 센다 */
+let dueSeen = { key: -1, at: 0 };
+function drawPartyTurn(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, info: ExploreInfo): void {
+  const p = info.party;
+  if (p === undefined || state.phase !== 'explore' || patternActive()) return;
+  const mate = mateViews(state).find((m) => !m.gone && m.phase === 'explore');
+  if (mate === undefined) return;
+  if (p.due !== null && p.due.key !== dueSeen.key) dueSeen = { key: p.due.key, at: info.realMs };
+  const left = p.due === null ? 0 : Math.max(0, p.due.ms - (info.realMs - dueSeen.at));
+  const mine = !p.acted && p.due !== null;
+  if (!mine && !p.hold) return;
+  const label = mine ? UI.touch ? '내 차례' : `${mate.name}: 행동했다 · 내 차례` : mate.guard && p.due === null ? `${mate.name}: 막는 중` : `${mate.name}: 고르는 중`;
+  const sec = p.due === null ? '' : ` ${Math.ceil(left / 1000)}초`;
+  // 터치: 아래쪽 돌기 버튼과 공격 버튼 사이의 빈자리
+  const L = exploreLayout(w, h);
+  const low = [L.turn.basic, L.turn.skill1, L.turn.skill2, L.turn.weapon].filter((q) => q.y + q.h > h - 60);
+  const x0 = L.dpad === null ? w / 2 - 150 : L.dpad.turnR.x + L.dpad.turnR.w + 8;
+  const x1 = L.dpad === null ? w / 2 + 150 : Math.min(...low.map((q) => q.x)) - 8;
+  const bw = Math.max(150, Math.min(300, x1 - x0));
+  const y = L.dpad === null ? h * 0.76 : h - 44;
+  const x = (x0 + x1) / 2 - bw / 2;
+  const late = mine && left < 3500;
+  ctx.save();
+  ctx.fillStyle = mine ? 'rgba(52,34,12,0.86)' : 'rgba(10,16,24,0.8)';
+  roundRect(ctx, x, y, bw, 30, 7);
+  ctx.fill();
+  ctx.strokeStyle = late ? '#ff8a5a' : mine ? '#ffd24a' : 'rgba(143,216,255,0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  if (p.due !== null) {
+    ctx.fillStyle = late ? '#ff7a4a' : mine ? '#ffd24a' : '#6ab8e0';
+    ctx.fillRect(x + 6, y + 25, ((bw - 12) * left) / p.due.ms, 3);
+  }
+  txt(ctx, fit(ctx, `${label}${sec}`, bw - 16, 13, true), x + bw / 2, y + 13, 13, mine ? '#ffe9b0' : '#cfeaff', { align: 'center', bold: true, baseline: 'middle' });
+  ctx.restore();
 }
 
 function valueOf(items: readonly Item[]): number {
@@ -1581,7 +1622,9 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     txt(ctx, fit(ctx, `탈출구 ${open}`, pill.w - 10, 13, true, false, pill.h - 10), pill.x + pill.w / 2, pill.y + pill.h / 2 + 1, 13, '#e0ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: pill.h - 10 });
   }
   const L = exploreLayout(w, h);
-  if (L.dpad !== null && L.potion !== null && L.swap !== null) {
+  if (info.spectating === true) {
+    // 관전 중에는 조작 버튼이 없다
+  } else if (L.dpad !== null && L.potion !== null && L.swap !== null) {
     drawDPad(ctx, L.dpad, info.padDir, fps);
     thumbButton(ctx, L.map, '지도', '');
     thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${bagCapacity(state)}`);
@@ -1593,25 +1636,25 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   if (state.turn !== undefined && info.spectating !== true) {
     drawTurnButtons(ctx, L.turn, state);
-    drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + 6, L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
+    drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
     drawMonsterInfo(ctx, w, h, state);
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
-  if (hero.classId === 'mage') {
+  if (hero.classId === 'mage' && info.spectating !== true) {
     if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');
     else if (L.swap !== null) drawSpellStrip(ctx, state, L.swap.x + L.swap.w, L.interact.y - 8, 30, 'right');
   }
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
-  const target = openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
+  const target = info.spectating !== true && openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
   if (target !== null) {
-    const front = target.kind === 'torch' || target.kind === 'brazier' || target.kind === 'oil' || target.kind === 'device';
+    const front = target.kind === 'revive' || target.kind === 'torch' || target.kind === 'brazier' || target.kind === 'oil' || target.kind === 'device';
     const label = front ? `${target.label}${UI.touch ? '' : ' (F)'}` : UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (F)`;
     button(ctx, L.interact, label, { kind: 'primary', size: UI.touch ? 15 : 13, title: true });
   }
   if (info.spectating !== true) {
     noteWeaponSwap(state, info.realMs);
     drawSwapFlash(ctx, w, L.hotbar !== null ? L.hotbar.box.y - 76 : L.swap !== null ? L.swap.y - (L.map.h + 30) : h - 120, state, info.realMs);
-    drawRevivingBar(ctx, w, h, state);
+    drawPartyTurn(ctx, w, h, state, info);
   }
 
   // 탈출 충전
@@ -1624,7 +1667,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     meter(ctx, w / 2 - bw / 2, by, bw, 12, state.extract.progress / need, '#9a7aff');
   }
 
-  if (!UI.touch && L.hotbar !== null) {
+  if (!UI.touch && L.hotbar !== null && info.spectating !== true) {
     text(ctx, fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
@@ -1713,7 +1756,7 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   text(ctx, fit(ctx, state.endReason, maxW, 13, false, false, 16), w / 2, r.y + 52, 13, T.textSub, 'center', false, 16);
   const goldNote = farmedGold > 0 ? (dead ? ` · 금화 ${farmedGold}G 소실` : ` · 획득 금화 +${farmedGold}G`) : '';
   const head = dead
-    ? `잃은 것: 착용 장비 ${equipped.length}개 + 가방 ${bag.length}개 (가치 ${valueOf(bag) + valueOf(equipped)})${goldNote}`
+    ? `잃은 것: 착용 장비 ${state.hero.lost?.gear ?? equipped.length}개 + 가방 ${state.hero.lost?.bag ?? bag.length}개 (가치 ${state.hero.lost?.value ?? valueOf(bag) + valueOf(equipped)})${goldNote}`
     : `창고로: 가방 ${bag.length}개 (가치 ${valueOf(bag)})${goldNote} · 착용 장비 유지`;
   text(ctx, fit(ctx, head, maxW, 14, true, false, 16), w / 2, r.y + 76, 14, dead ? '#ffb6a2' : '#e8dcff', 'center', true, 16);
   if (pocket.length > 0) text(ctx, fit(ctx, `지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);

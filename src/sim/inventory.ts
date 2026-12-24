@@ -546,7 +546,7 @@ export function recomputeHero(state: GameState): void {
   }
   const base = h.adv?.base ?? CLASSES[h.classId].stats;
   // 고독한 늑대: 혼자 +2 · 파티 -1
-  const wolf = mods.loneWolf > 0 ? (state.party === null ? 2 : -1) : 0;
+  const wolf = mods.loneWolf > 0 ? (state.squad === null ? 2 : -1) : 0;
   const stats: Stats = {
     agi: base.agi + mods.agi + wolf,
     det: base.det + mods.det + wolf,

@@ -25,6 +25,7 @@ import { hurtHero } from './combat';
 import { createMonster } from './dungeon';
 import { toughen } from './floors';
 import { plainGround } from './ground';
+import { heroAt } from './heroes';
 import { rngNext } from './rng';
 import type { CombatFx, EventType, Exit, FogState, GameState, Hero, Phase, Room } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -161,7 +162,7 @@ function freeSpot(state: GameState, room: Room, insideFog: boolean): { x: number
     if (state.containers.some((c) => c.x === x && c.y === y)) return false;
     if (state.exits.some((e) => e.x === x && e.y === y)) return false;
     if (state.monsters.some((m) => m.alive && m.x === x && m.y === y)) return false;
-    if (x === h.x && y === h.y) return false;
+    if ((x === h.x && y === h.y) || heroAt(state, x, y)) return false;
     return true;
   };
   for (let tries = 0; tries < 24; tries++) {
@@ -230,7 +231,7 @@ export function stepPhasesWorld(state: GameState): void {
   if (remaining <= 0 && !state.collapsedAll) advancePhase(state);
   if (state.collapsedAll) {
     // 혼자 하는 판은 바로 사망 처리 (파티는 영웅마다 stepPhasesHero에서)
-    if (state.party === null) stepPhasesHero(state);
+    if (state.party === null && state.squad === null) stepPhasesHero(state);
     return;
   }
   if (state.nextExitTick >= 0 && state.tick >= state.nextExitTick) {
@@ -337,7 +338,7 @@ function spawnExits(state: GameState): void {
   const h = state.hero;
   const [lo, hi] = EXIT_COUNT[state.phaseIdx] ?? [1, 2];
   // 파티 판은 열릴 때마다 1~2개 더
-  const count = randInt(state, lo, hi) + (state.party !== null ? randInt(state, PARTY_EXTRA_EXITS[0], PARTY_EXTRA_EXITS[1]) : 0);
+  const count = randInt(state, lo, hi) + (state.party !== null || state.squad !== null ? randInt(state, PARTY_EXTRA_EXITS[0], PARTY_EXTRA_EXITS[1]) : 0);
   if (count <= 0) return;
   const openRooms = state.rooms.filter((r) => !r.locked);
   const nextSafe = openRooms.filter((r) => roomHasSafeTile(state, r, true));

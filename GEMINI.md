@@ -330,7 +330,7 @@ src/
     stats.ts         스탯 커브·파생 능력치·스탯 설명 / monsters.ts 몬스터 정의·등급 배율
     items.ts         아이템 베이스·등급·랜덤 옵션·드랍 / inventory.ts 칸 인벤토리·장비·컨테이너
     perks.ts         직업별 퍽 10개·레벨·경험치 / sites.ts 이벤트 선택지
-    camp.ts          훈련 스킬 6종·은신처 보너스 타입 / party.ts 파티 판 (영웅 여러 명)
+    camp.ts          훈련 스킬 6종·은신처 보너스 타입 / party.ts 파티 판 (영웅 2명의 차례·쓰러짐·함께 내려가기) / heroes.ts 칸 불러오기·저장 (v6.0)
     constants.ts     상수 / rng.ts 시드 난수 / types.ts 모든 타입 / util.ts
   render/            Canvas 렌더러 (theme.ts가 공통 위젯)
     render.ts 탐험 화면·결과 화면 / combat.ts 전투 화면 / overlays.ts 지도 등
@@ -343,6 +343,7 @@ src/
   net/guestCmd.ts    파티원 입력 검사 (방장이 큐에 넣기 전에)
   render/scrollbook.ts 마법사 스크롤북 휠·쿨타임 줄 (v0.95)
   render/statAlloc.ts 모험가 스탯 분배 창 (v0.98)
+  render/allyArt.ts  1인칭 화면의 동료 모습: 전용 그림이 없을 때 쓰는 임시 그림 (v6.0)
   render/companions.ts 은신처 동료들 (v1.1)
   dispatch.ts        대리 던전 파견 등급·결과 (v1.1)
   adventurer.ts      모험가 저장 (3칸·스탯 배분·해금 퍽/스킬·장비) (v0.96)
@@ -372,6 +373,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v6.0 | **claude-035 (Claude, 파티 던전 다시 열기)**: 칸(`state.squad: PartySlot[]`)을 한 명씩 불러와 혼자 규칙을 그대로 돌린다 — `sim/heroes.ts`(`loadSlot`·`asSlot`·`eachHero`) · `sim/party.ts`(명령 `partyCmd`·막기 차례 `openGuards`·세상 한 턴 `partyEndTurn`·쓰러짐·함께 내려가기) · `main.ts` `hostFrame`/`pumpTurn`(기다리는 시간)·`broadcast`·`showParty`·`stepParty` · `net/sync.ts` `_slot`에 차례와 남은 시간 · `render/allyArt.ts` 동료 모습(`assets/allies/<직업>_<front\|back\|side\|down>.webp`가 있으면 사용)·`fps.ts` `drawAlly`/`palHit`. 예전 `state.party`(합동 보스전 코드)는 쓰지 않는다 |
 | v5.3 | **claude-034 (Claude, 1인칭 화면 완성도)**: `fps.ts` 면 256px·`sharpen`(이음매·밝기 고르게)·`markWalls`/`cornerShade`(구석 그늘)·`face`(`assets/fps/<테마>_<면>.webp`가 있으면 사용)·`tuneRes` 자동 선명도, `fireArt.ts`(불꽃 그림), `props.ts` `drawSpike`·`hands/taper.webp`·`props/spike.webp` 연결, 휴대폰 지평선·이름표 자리 |
 | v5.2.1 | **claude-033 (Claude, 손 그림 미리 받기 · neon-079 그림 17종 맞춤)**: `props.ts` `shaded`(밝기에 따라 그림을 어둡게) · `props.ts` `preloadPropImages`(hands·props 폴더 전부)·`propPending`·실패하면 다시 받기, `assetUrl.ts` `assetPaths` |
 | v5.2 | **claude-032 (Claude, 막기 · 타격감)**: `render/fpsGuard.ts`(막기: 공격 모양 heavy·sweep·flurry·shot, 닿는 때 판정, `guardPose` 몬스터 몸짓)·`patternDraw.ts`(공용 그리기)·`impact.ts`(재질·파편·칼자국·화면 상처·무기 무게), `fpsPattern.ts`는 마무리만 · `PatternGrade` 'great' · `TurnState.guard` 'great'·`parry` 연속 · 때리는 소리는 `fps.ts`가 닿는 순간에 낸다 |

@@ -15,8 +15,10 @@ import { isInFog } from '../sim/phases';
 import { isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { DIR_VEC, finishable, turnSkillId } from '../sim/turn';
-import type { Cmd, Dir, GameState, Monster } from '../sim/types';
+import { mateViews } from '../sim/party';
+import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
+import { ALLY_H, ALLY_W, allyImage, type AllyView } from './allyArt';
 import { getCastleImage, type CastleAssetKey } from './castleImages';
 import { getDungeonImage, type DungeonAssetKey } from './dungeonImages';
 import { guardPose } from './fpsGuard';
@@ -78,6 +80,22 @@ interface Shot {
   color?: string;
   /** 던진 물건 그림 */
   item?: string;
+  /** 동료가 쏜 것 (동료의 uid) */
+  pal?: string;
+}
+/** 함께 있는 동료의 몸 */
+interface Pal {
+  x: number;
+  y: number;
+  hp: number;
+  /** 휘두른 뒤 지난 ms (안 휘두르면 -1) */
+  swing: number;
+  /** 화면에 보여 준 행동 횟수 */
+  acts: number;
+  flash: number;
+  kb: number;
+  /** 화면에서 휘두르는 쪽 */
+  side: 1 | -1;
 }
 /** 공격이 아닌 동작: 물약 마시기 · 붕대 감기 · 함성 · 기운 두르기 */
 interface Act {
@@ -96,6 +114,7 @@ let last = 0;
 let stop = 0;
 let view = { x: 0, y: 0, a: 0, idx: 0, target: 0 };
 let ents = new Map<number, Ent>();
+let pals = new Map<string, Pal>();
 let queue: { at: number; run: () => void }[] = [];
 let nums: Num[] = [];
 let shots: Shot[] = [];
@@ -142,6 +161,7 @@ function own(state: GameState): void {
   const idx = dirIndex(state.turn?.facing ?? 'down');
   view = { x: state.hero.x + 0.5, y: state.hero.y + 0.5, a: (idx * Math.PI) / 2, idx, target: idx };
   ents = new Map();
+  pals = new Map();
   queue = [];
   clearImpact();
   nums = [];
@@ -163,6 +183,17 @@ function entOf(m: Monster): Ent {
   }
   return e;
 }
+
+function palOf(m: MateView): Pal {
+  let p = pals.get(m.uid);
+  if (p === undefined) {
+    p = { x: m.x + 0.5, y: m.y + 0.5, hp: m.hp, swing: -1, acts: m.acts, flash: 0, kb: 0, side: 1 };
+    pals.set(m.uid, p);
+  }
+  return p;
+}
+/** 동료 머리 위 숫자의 번호 */
+const PAL_ID = -100;
 
 const cl = (x: number): number => Math.max(0, Math.min(1, x));
 const ease = (x: number): number => 1 - (1 - x) * (1 - x);
@@ -194,7 +225,21 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   if (t === undefined) return;
   own(state);
   const base = t.acted ? MY_HIT : 0;
-  const foe = t.acted ? FOE_HIT + 90 : ft - clashAt < 700 ? 30 : 110;
+  // 동료가 방금 휘둘렀으면 그 몸짓부터 보여 준다
+  const mates = mateViews(state);
+  for (const m of mates) {
+    const p = palOf(m);
+    if (m.acts > p.acts) {
+      p.swing = 0;
+      p.side = p.side === 1 ? -1 : 1;
+      if (m.phase !== 'downed' && !t.hits.some((x) => x.ally === true && !x.hero)) sfx(WEIGHT[SWING[m.classId] ?? 'slash'].sound, 0);
+    }
+    p.acts = m.acts;
+  }
+  // 파티에서는 행동과 적의 차례가 따로 온다: 방금 시작한 공격이 닿은 뒤에 적이 때린다
+  const lately = Math.min(swing === null ? 999 : swing.t, ...[...pals.values()].map((p) => (p.swing < 0 ? 999 : p.swing)));
+  const wait = state.squadTurn !== undefined && !t.acted && lately < 300 ? FOE_HIT + 90 - lately : 0;
+  const foe = t.acted ? FOE_HIT + 90 : ft - clashAt < 700 ? 30 : Math.max(110, wait);
   const kind = SWING[state.hero.classId] ?? 'slash';
   const w = WEIGHT[kind];
   const skill = cmd?.kind === 'tact' && cmd.action !== 'basic' && cmd.action !== 'kick';
@@ -227,9 +272,9 @@ export function noteFps(state: GameState, cmd: Cmd): void {
       act = sid === 'advFirstAid' ? { kind: 'bandage', t: 0, color: '#8fe0a0' } : sid === 'axRoar' || sid === 'bloodRoar' ? { kind: 'roar', t: 0, color: '#ff6a4a' } : { kind: 'aura', t: 0, color: SKILLS[sid].dmgType === 'magic' || state.hero.classId === 'mage' ? '#8fb8ff' : state.hero.classId === 'rogue' ? '#b08aff' : '#ffd66e' };
     }
   }
-  if (act !== null && act.t === 0 && healed !== undefined) queue.push({ at: ft + (act.kind === 'bandage' ? 700 : 560), run: () => nums.push({ id: -2, text: `+${healed}`, color: '#7ff09a', size: 1.15, t: 0, lane: 1 }) });
+  if (act !== null && act.t === 0 && healed !== undefined && cmd !== null) queue.push({ at: ft + (act.kind === 'bandage' ? 700 : 560), run: () => nums.push({ id: -2, text: `+${healed}`, color: '#7ff09a', size: 1.15, t: 0, lane: 1 }) });
   if (t.guard !== '') guardUntil = ft + 620;
-  for (const m of state.monsters) if (ents.has(m.id) || m.active) entOf(m).hold = ft + (t.acted ? 260 : 40);
+  for (const m of state.monsters) if (ents.has(m.id) || m.active) entOf(m).hold = Math.max(entOf(m).hold, ft + (t.acted ? 260 : Math.max(40, wait - 160)));
   let lane = 0;
   let mineLane = 0;
   // 지난 턴에 받은 피해 숫자는 치운다 (겹쳐 보이지 않게)
@@ -239,7 +284,12 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     for (const m of state.monsters) if (m.x === x && m.y === y && (m.alive || best < 0)) best = m.id;
     return best;
   };
+  let palLane = 0;
   for (const hit of t.hits) {
+    if (hit.ally === true) {
+      palHit(state, mates, hit, foe, palLane++, idAt(hit.x, hit.y));
+      continue;
+    }
     if (hit.hero) {
       const by = hit.by;
       const guard = t.guard !== '';
@@ -335,6 +385,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
       },
     });
   }
+  // 동료의 마지막 한 방에 쓰러지는 것도 아래에서 함께 챙긴다
   const tail = queue.reduce((a, q) => Math.max(a, q.at), ft);
   for (const m of state.monsters) {
     if (m.alive) continue;
@@ -375,6 +426,61 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     }
   }
   if (t.finish !== undefined) banner = null;
+}
+
+/** 동료가 때리거나 맞은 것: 내 화면은 흔들지 않고, 맞은 쪽만 또렷하게 보여 준다 */
+function palHit(state: GameState, mates: readonly MateView[], hit: TurnHit, foe: number, lane: number, id: number): void {
+  if (hit.hero) {
+    const at = mates.findIndex((m) => m.x === hit.x && m.y === hit.y);
+    const i = at < 0 ? 0 : at;
+    const m = mates[i];
+    if (m === undefined) return;
+    const by = hit.by === undefined ? undefined : state.monsters[hit.by];
+    if (by !== undefined) {
+      if (Math.max(Math.abs(by.x - m.x), Math.abs(by.y - m.y)) > 1) queue.push({ at: ft + foe - 190, run: () => shots.push({ t: 0, id: by.id, magic: by.kind !== 'skeletonArcher', foe: true, color: defOf(state, by).color, pal: m.uid }) });
+      else queue.push({ at: ft + foe - 110, run: () => foeSwing(entOf(by), by) });
+    }
+    queue.push({
+      at: ft + foe,
+      run: () => {
+        const p = palOf(m);
+        p.flash = 1;
+        p.kb = 1;
+        p.hp = Math.max(0, p.hp - hit.amount);
+        sfx('thump');
+        nums.push({ id: PAL_ID - i, text: `-${hit.amount}`, color: '#ffb09a', size: 0.8, t: 0, lane: lane % 3 });
+      },
+    });
+    return;
+  }
+  const m = mates[0];
+  if (m === undefined || id < 0) return;
+  const kind = SWING[m.classId] ?? 'slash';
+  const p = palOf(m);
+  const at = ft + (p.swing >= 0 && p.swing < 300 ? MY_HIT : 60) + (lane % 5) * 70;
+  if (kind === 'shot' || kind === 'cast') queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast', pal: m.uid }) });
+  queue.push({
+    at,
+    run: () => {
+      const q = state.monsters[id];
+      if (q === undefined) return;
+      const e = entOf(q);
+      const ang = kind === 'slash' ? (p.side > 0 ? 2.5 : 0.45) : kind === 'chop' ? 1.75 : -0.5;
+      const mat = hit.blocked ? 'metal' : materialOf(q.kind);
+      e.flash = hit.blocked ? 0.3 : 0.7;
+      e.kb = Math.min(1, WEIGHT[kind].kb * (hit.crit ? 1.2 : 0.85));
+      e.dir = p.side;
+      if (e.ghost < e.hp || ft > e.ghostAt) e.ghost = e.hp;
+      e.ghostAt = ft + 340;
+      e.hp = Math.max(0, e.hp - hit.amount);
+      if (!q.alive && (kind === 'slash' || kind === 'chop')) e.cut = ang;
+      addMark(id, kind, ang, hit.crit, '#9fe0ff');
+      const r = rects.find((x) => x.id === id)?.r;
+      if (r !== undefined) chips(mat, (r.x + r.w / 2) / sw, (r.y + r.h * 0.45) / sh, ang, hit.crit ? 12 : 7);
+      sfx(HIT_SOUND[mat]);
+      nums.push({ id, text: hit.crit ? `${hit.amount}!` : `${hit.amount}`, color: '#a8e4ff', size: hit.crit ? 1.05 : 0.82, t: 0, lane: lane % 3 });
+    },
+  });
 }
 
 /** 몬스터의 평범한 공격: 발톱은 후려치고, 큰 것은 내려찍고, 나머지는 달려든다 */
@@ -448,6 +554,8 @@ export function fpsBanner(text: string, color: string): void {
 /** 방금 시작한 특별한 동작 (소리용) */
 export const fpsAct = (): Act['kind'] | null => (act !== null && act.t === 0 ? act.kind : null);
 
+/** 지금 보는 방향 (라디안, 북쪽 0) */
+export const fpsAngle = (): number => view.a;
 export const fpsBusy = (): boolean => (swing !== null && swing.t < 240) || (act !== null && act.t < 450);
 
 // ---- 텍스처 -----------------------------------------------------------------
@@ -599,13 +707,15 @@ function themeOf(state: GameState): Theme {
 }
 
 const tint = new Map<string, HTMLCanvasElement>();
-function silhouette(key: string, img: HTMLImageElement, color: string): HTMLCanvasElement {
+function silhouette(key: string, img: HTMLImageElement | HTMLCanvasElement, color: string): HTMLCanvasElement {
   const k = `${key}:${color}`;
   const hit = tint.get(k);
   if (hit !== undefined) return hit;
   const c = document.createElement('canvas');
-  c.width = Math.min(256, img.naturalWidth);
-  c.height = Math.round((c.width * img.naturalHeight) / img.naturalWidth);
+  const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
+  const ih = 'naturalWidth' in img ? img.naturalHeight : img.height;
+  c.width = Math.min(256, iw);
+  c.height = Math.round((c.width * ih) / iw);
   const g = c.getContext('2d');
   if (g !== null) {
     g.drawImage(img, 0, 0, c.width, c.height);
@@ -1126,8 +1236,10 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   let label = '';
   let color = '#ffffff';
   if (wind !== undefined) {
-    label = `! ${wind.name}${wind.delay > 0 ? ` (${wind.delay + 1}턴)` : ''}`;
-    color = '#ffb090';
+    // 파티: 누구를 노리는지
+    const toPal = wind.who !== undefined && wind.who !== state.me;
+    label = `! ${wind.name}${toPal ? ' → 동료' : ''}${wind.delay > 0 ? ` (${wind.delay + 1}턴)` : ''}`;
+    color = toPal ? '#a8dcff' : '#ffb090';
   } else if (calm) {
     const see = m.mood !== 'sleep' && seesMe(state, m);
     label = m.mood === 'sleep' ? '잠듦 · 기습할 수 있다' : see ? '이쪽을 보고 있다' : '등을 돌렸다 · 기습할 수 있다';
@@ -1149,6 +1261,98 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
     color = tier ?? '#e6d8b8';
   }
   if (label !== '') txt(ctx, label, LX, by - size * 0.75 - 2, size, color, { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+}
+
+/** 함께 있는 동료: 보는 쪽에 따라 앞 · 뒤 · 옆모습 */
+function drawAlly(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m: MateView, a: Pal, i: number, now: number): void {
+  const p = project(c, a.x, a.y);
+  if (p === null) return;
+  const downed = m.phase === 'downed';
+  const [fx, fy] = DIR_VEC[m.facing];
+  const dx = c.x - a.x;
+  const dy = c.y - a.y;
+  const n = Math.max(0.001, Math.hypot(dx, dy));
+  const toMe = (dx * fx + dy * fy) / n;
+  const right = fx * Math.cos(view.a) + fy * Math.sin(view.a);
+  const look: AllyView = downed ? 'down' : toMe > 0.6 ? 'front' : toMe < -0.6 ? 'back' : 'side';
+  const flip = look === 'side' && right < 0 ? -1 : 1;
+  const img = allyImage(m.classId, look);
+  if (img === null) return;
+  const kind = SWING[m.classId] ?? 'slash';
+  const s = a.swing < 0 ? 0 : cl(a.swing / 420);
+  const reach = a.swing < 0 ? 0 : Math.sin(Math.PI * Math.min(1, s * 1.25));
+  const back = Math.sin(Math.PI * Math.min(1, a.kb));
+  const z = Math.max(0.5, p.z + (look === 'back' ? reach * 0.22 : look === 'front' ? -reach * 0.22 : 0));
+  const unit = (p.unit * p.z) / z;
+  const S = sw / c.rw;
+  const gy = (c.hor + (c.ph / z) * 0.47) * S;
+  const hh = unit * 0.84;
+  const ww = (hh * ALLY_W) / ALLY_H;
+  const X = sw / 2 + ((p.x - sw / 2) * p.z) / z + (look === 'side' ? flip * reach * hh * 0.14 : 0) - flip * back * hh * 0.05;
+  const moving = Math.min(1, Math.hypot(m.x + 0.5 - a.x, m.y + 0.5 - a.y) * 2);
+  const bob = moving * Math.abs(Math.sin(now / 95)) * hh * 0.025 + Math.sin(now / 620 + i) * hh * 0.004;
+  // 눈앞을 가로막으면 조금 비쳐 보인다
+  const thin = !downed && p.z < 1.8 && Math.abs(p.x - sw / 2) < p.unit * 0.42 && state.monsters.some((q) => q.alive && q.active && isVisible(state, q.x, q.y)) ? 0.72 : 1;
+  const file = 'naturalWidth' in img;
+  const key = `ally_${file ? 'f' : 'd'}_${m.classId}_${look}`;
+  const seen = occluded(ctx, c, X - hh * 0.62, X + hh * 0.62, z, () => {
+    ctx.globalAlpha = thin;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(X, gy, hh * (downed ? 0.4 : 0.22), hh * 0.05, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.translate(X, gy - (downed ? 0 : bob));
+    ctx.scale(flip, 1);
+    ctx.rotate(reach * 0.1 - back * 0.12);
+    ctx.drawImage(img, -ww / 2, -hh, ww, hh);
+    const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, a.x, a.y) * 0.7);
+    if (l < 0.97) {
+      ctx.globalAlpha = (1 - l) * thin;
+      ctx.drawImage(silhouette(key, img, '#0a0705'), -ww / 2, -hh, ww, hh);
+    }
+    if (a.flash > 0) {
+      ctx.globalAlpha = a.flash * (soft ? 0.2 : 0.5);
+      ctx.drawImage(silhouette(key, img, '#ff5a40'), -ww / 2, -hh, ww, hh);
+    }
+    ctx.globalAlpha = 1;
+    if (a.swing >= 0 && s < 0.75 && (kind === 'slash' || kind === 'chop')) {
+      // 휘두른 자국: 몸 앞쪽에 한 번 스치는 호
+      const k = cl(s / 0.5);
+      ctx.globalAlpha = (1 - cl((s - 0.35) / 0.4)) * 0.85;
+      ctx.strokeStyle = '#e8f4ff';
+      ctx.lineCap = 'round';
+      const from = kind === 'chop' ? -2.4 : a.side > 0 ? -2.2 : 0.9;
+      const span = kind === 'chop' ? 2.6 : a.side > 0 ? 2.8 : -2.8;
+      for (const [w, o] of [[0.05, 0.35], [0.018, 1]] as const) {
+        ctx.globalAlpha *= o;
+        ctx.lineWidth = Math.max(1.5, hh * w);
+        ctx.beginPath();
+        ctx.arc(hh * 0.08, -hh * 0.52, hh * 0.44, from + span * Math.max(0, k - 0.6), from + span * k, span < 0);
+        ctx.stroke();
+      }
+    } else if (a.swing >= 0 && s < 0.6 && (kind === 'cast' || kind === 'shot')) {
+      const r = hh * 0.2 * (1 - s);
+      const g = ctx.createRadialGradient(ww * 0.22, -hh * 0.6, 1, ww * 0.22, -hh * 0.6, r);
+      g.addColorStop(0, kind === 'cast' ? 'rgba(190,226,255,0.9)' : 'rgba(255,236,190,0.7)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(ww * 0.22 - r, -hh * 0.6 - r, r * 2, r * 2);
+    }
+  });
+  ctx.globalAlpha = 1;
+  if (!seen) return;
+  rects.push({ id: PAL_ID - i, r: { x: X - hh * 0.3, y: gy - hh, w: hh * 0.6, h: hh }, z });
+  if (guardPose(now) !== null) return;
+  const bw = Math.max(44, Math.min(130, hh * 0.4));
+  const by = Math.max(UI.touch ? 74 : 104, gy - hh * (downed ? 0.52 : 1) - 12);
+  if (!downed) {
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(X - bw / 2 - 1, by - 1, bw + 2, 7);
+    ctx.fillStyle = a.hp / Math.max(1, m.maxHp) > 0.3 ? '#5fbf5a' : '#e0503a';
+    ctx.fillRect(X - bw / 2, by, (bw * Math.max(0, a.hp)) / Math.max(1, m.maxHp), 5);
+  }
+  const size = Math.max(12, Math.min(17, hh * 0.055));
+  txt(ctx, downed ? `${m.name} · 쓰러짐 ${m.downTicks}턴` : m.guard && m.acted ? `${m.name} · 막기` : m.name, X, by - size * 0.75 - 2, size, downed ? '#ffb09a' : '#a8e0ff', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
 }
 
 /** 물건 · 상자 · 탈출구처럼 바닥에 서 있는 그림 */
@@ -1558,6 +1762,15 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       ctx.fill();
     }
   }
+  // 동료: 멀리 있으면 가장자리에 붙여 어느 쪽인지 알려 준다
+  for (const m of mateViews(state)) {
+    if (m.gone || m.phase === 'dead' || m.phase === 'escaped') continue;
+    const dx = m.x - hero.x;
+    const dy = m.y - hero.y;
+    const k = Math.min(1, (R + 0.1) / Math.max(1, Math.abs(dx), Math.abs(dy)));
+    dot(hero.x + dx * k, hero.y + dy * k, '#0c1a24', 0.44);
+    dot(hero.x + dx * k, hero.y + dy * k, m.phase === 'downed' ? '#ff6a4a' : '#5ac8ff', 0.34);
+  }
   ctx.restore();
   ctx.save();
   ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
@@ -1767,6 +1980,22 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     else if (e.ghost < e.hp) e.ghost = e.hp;
     add(e.x, e.y, () => drawMonster(ctx, c, state, m, e, now, m.id === selected));
   }
+  mateViews(state).forEach((m, i) => {
+    const a = palOf(m);
+    if (a.swing >= 0) {
+      a.swing += dt;
+      if (a.swing > 420) a.swing = -1;
+    }
+    a.flash = Math.max(0, a.flash - dt / 240);
+    a.kb = Math.max(0, a.kb - dt / 300);
+    if (queue.length === 0) a.hp = m.hp;
+    const far = Math.hypot(m.x + 0.5 - a.x, m.y + 0.5 - a.y) > 3;
+    a.x += (m.x + 0.5 - a.x) * (far ? 1 : k);
+    a.y += (m.y + 0.5 - a.y) * (far ? 1 : k);
+    if (m.gone || m.phase === 'dead' || m.phase === 'escaped') return;
+    if (Math.hypot(a.x - view.x, a.y - view.y) < 0.3) return;
+    add(a.x, a.y, () => drawAlly(ctx, c, state, m, a, i, now));
+  });
   const hell = state.dungeonTheme === 'inferno';
   torchesOf(state).forEach((t, i) => {
     if (Math.abs(t.x - view.x) > 9 || Math.abs(t.y - view.y) > 9) return;
@@ -1849,9 +2078,12 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     const m = state.monsters[s.id];
     const e = m === undefined ? undefined : ents.get(m.id);
     const p = e === undefined ? null : project(c, e.x, e.y);
+    const pal = s.pal === undefined ? undefined : pals.get(s.pal);
+    const pp = pal === undefined ? null : project(c, pal.x, pal.y);
+    if (s.pal !== undefined && pp === null) continue; // 화면 밖의 동료가 쏜 것
     const q = s.foe === true ? cl(s.t / 185) ** 1.6 : ease(cl(s.t / 130));
-    const hx = s.foe === true ? w * 0.5 : w * 0.66;
-    const hy = s.foe === true ? h * 0.7 : h * 0.72;
+    const hx = pp !== null ? pp.x : s.foe === true ? w * 0.5 : w * 0.66;
+    const hy = pp !== null ? pp.foot - pp.unit * 0.5 : s.foe === true ? h * 0.7 : h * 0.72;
     const mx = p?.x ?? w / 2;
     const my = p === null ? h * 0.45 : p.foot - p.unit * 0.45;
     const x0 = s.foe === true ? mx : hx;
@@ -1915,7 +2147,8 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     const r = rects.find((q) => q.id === n.id)?.r;
     const size = Math.min(w, h) * 0.075 * n.size * (n.t < 110 ? 1.6 - (0.6 * n.t) / 110 : 1);
     // 내가 받은 피해는 아래쪽에 세로로, 적이 받은 피해는 몸통 옆에
-    const mine = n.id < 0;
+    const mine = n.id < 0 && n.id > PAL_ID;
+    if (n.id <= PAL_ID && r === undefined) continue;
     const x = n.id === -2 ? w * 0.5 : mine ? w * 0.5 : (r !== undefined ? r.x + r.w / 2 : w * 0.54) + (n.lane - 1) * size * 1.15 + size * 0.9;
     const y = n.id === -2 ? h * 0.36 : mine ? h * 0.56 - n.lane * size * 1.02 : r !== undefined ? Math.max(h * (UI.touch ? 0.47 : 0.38), r.y + r.h * 0.34) : h * 0.4;
     ctx.globalAlpha = cl((1 - u) * 3);
@@ -1976,7 +2209,7 @@ export function fpsCueAt(x: number, y: number): -1 | 1 | 2 | null {
 /** 화면을 누른 곳에 있는 몬스터 (가장 가까운 것) */
 export function fpsMonsterAt(x: number, y: number): number | null {
   let best: { id: number; z: number } | null = null;
-  for (const q of rects) if (x >= q.r.x && x < q.r.x + q.r.w && y >= q.r.y && y < q.r.y + q.r.h && (best === null || q.z < best.z)) best = q;
+  for (const q of rects) if (q.id >= 0 && x >= q.r.x && x < q.r.x + q.r.w && y >= q.r.y && y < q.r.y + q.r.h && (best === null || q.z < best.z)) best = q;
   return best?.id ?? null;
 }
 
