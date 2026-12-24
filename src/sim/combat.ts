@@ -3062,6 +3062,9 @@ const TURN_POISE_PCT = 220;
 const GUARD_CUT = 50;
 const GUARD_SHIELD_CUT = 65;
 const GUARD_SWAP_CUT = 80;
+/** 제대로 막았을 때 더 줄어드는 피해 · 완벽한 막기가 이어질 때마다 커지는 반격 피해 */
+const GUARD_GREAT_CUT = 20;
+const PARRY_CHAIN_PCT = 20;
 
 /** 예전 전투 계산(퍽 · 치명타 · 전리품)을 그대로 쓰기 위해 이 행동 동안만 전투 상태를 연다 */
 export function turnFight(state: GameState, leader: Monster, followers: readonly Monster[], distance: number, fn: (enc: Encounter) => void): void {
@@ -3154,13 +3157,14 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
     const raw = weakened(pct(pct(raw0, bossDamageDealtPct(m)), floorDmgPct(state, m)), m.debuffs);
     const guard = t.guard !== '';
     const shield = currentWeapon(h).guardPct > 0;
-    const cut = guard ? Math.min(85, (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
+    const great = t.guard === 'great';
+    const cut = guard ? Math.min(great ? 92 : 85, (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + (great ? GUARD_GREAT_CUT : 0) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
     const grade: Grade = guard ? 'great' : 'miss';
     const c = plainCheck(m, w, label, raw);
     let dmg = state.training === true ? 0 : Math.max(1, mitigate(h, pct(raw, 100 - cut)));
     dmg = skillFxDefense(state, enc, c, m, grade, raw, dmg);
     if (!inCombat(state)) return;
-    log(state, 'monsterHit', `${def.name}: ${label} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${guard ? ' (막음)' : ''}`);
+    log(state, 'monsterHit', `${def.name}: ${label} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${great ? ' (잘 막음)' : guard ? ' (막음)' : ''}`);
     if (w !== undefined) {
       perkOnDefense(state, grade);
       if (guard) {
@@ -3170,6 +3174,7 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
     }
     if (dmg > 0) {
       hit = takeHit(state, dmg, m);
+      if (hit && !great) t.parry = 0;
       if (!inCombat(state)) return;
       lowHpPerks(state);
       if ((h.mods?.smokeBomb ?? 0) > 0 && h.hp * 100 < h.maxHp * 40 && !(h.once ?? []).includes('smoke')) {
@@ -3214,7 +3219,7 @@ export function turnDodge(state: GameState, m: Monster, w: TurnWind, blocked = f
       log(state, 'perk', '비전 역류! 모든 스킬 쿨타임 감소');
     }
     if (near > (far ? 5 : 1) || !hasLineOfSight(state, h.x, h.y, m.x, m.y)) return;
-    heroStrike(state, enc, m, cw.damage, pct(blocked ? (far ? 50 : 80) : far ? 35 : 55, 100 + h.gear.counterPct), blocked ? 40 : 15, '반격', { poiseMult: (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100, dmgType: cw.dmgType ?? 'phys', fromCounter: true });
+    heroStrike(state, enc, m, cw.damage, pct(blocked ? (far ? 50 : 80) : far ? 35 : 55, 100 + h.gear.counterPct + (blocked ? PARRY_CHAIN_PCT * Math.max(0, (state.turn?.parry ?? 1) - 1) : 0)), blocked ? 40 : 15, '반격', { poiseMult: (h.mods?.ironRiposte ?? 0) > 0 ? 200 : 100, dmgType: cw.dmgType ?? 'phys', fromCounter: true });
     const chain = h.mods?.chainCounterPct ?? 0;
     if (chain > 0) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, chain));
   });

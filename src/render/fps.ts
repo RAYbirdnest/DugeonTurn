@@ -18,12 +18,15 @@ import type { Cmd, Dir, GameState, Monster } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
 import { getCastleImage, type CastleAssetKey } from './castleImages';
 import { getDungeonImage, type DungeonAssetKey } from './dungeonImages';
-import { patternActive, patternDir, patternKind } from './fpsPattern';
+import { guardPose } from './fpsGuard';
+import { type GuardRes, patternActive, type PatDir, patternDir, patternKind } from './fpsPattern';
+import { addCut, addMark, armOf, burst, chips, clearImpact, drawCuts, drawMarks, drawSparks, HIT_SOUND, materialOf, spray, stepMarks, type SwingKind, WEIGHT } from './impact';
 import { getInfernoImage, type InfernoAssetKey } from './infernoImages';
 import { lookupItemImage } from './itemImages';
 import { exploreLayout, type Rect, UI } from './layout';
 import { monsterImage, standInTint } from './monsterImages';
-import { roundRect, txt } from './theme';
+import { sfx } from './sfx';
+import { haptic, roundRect, txt } from './theme';
 
 export const DIR_ORDER: readonly Dir[] = ['up', 'right', 'down', 'left'];
 export const dirIndex = (d: Dir): number => DIR_ORDER.indexOf(d);
@@ -46,15 +49,15 @@ interface Ent {
   dead: number;
   /** 이 시각 뒤에 움직이기 시작한다 */
   hold: number;
-}
-interface Spark {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  t: number;
-  c: string;
-  s: number;
+  /** 맞은 쪽 (-1 왼쪽으로 밀림 · 1 오른쪽) */
+  dir: number;
+  /** 뒤늦게 따라 줄어드는 체력 (방금 깎인 만큼이 밝게 남는다) */
+  ghost: number;
+  ghostAt: number;
+  /** 때리는 몸짓: 물기 · 후려치기 · 내려찍기 */
+  move: 'bite' | 'swipe' | 'slam';
+  /** 베여 쓰러진 각도 (없으면 그냥 무너진다) */
+  cut: number | null;
 }
 interface Num {
   id: number;
@@ -81,7 +84,8 @@ interface Act {
   color: string;
 }
 const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460 };
-type Swing = { kind: 'slash' | 'chop' | 'thrust' | 'shot' | 'cast'; t: number; big: boolean };
+/** side: 검은 오른쪽에서, 다음엔 왼쪽에서 번갈아 벤다 */
+type Swing = { kind: SwingKind; t: number; big: boolean; side: 1 | -1 };
 
 let owner: GameState | null = null;
 let ownFloor = 0;
@@ -91,7 +95,6 @@ let stop = 0;
 let view = { x: 0, y: 0, a: 0, idx: 0, target: 0 };
 let ents = new Map<number, Ent>();
 let queue: { at: number; run: () => void }[] = [];
-let sparks: Spark[] = [];
 let nums: Num[] = [];
 let shots: Shot[] = [];
 let swing: Swing | null = null;
@@ -108,6 +111,19 @@ let fade = 0;
 let usedAt = -9999;
 let hurt = 0;
 let kick = 0;
+/** 눈의 밀림: 때리고 맞는 방향으로 한 번 밀렸다가 돌아온다 (떨림이 아니다) */
+let camX = 0;
+let camY = 0;
+let punch = 0;
+/** 느려지는 시간 (쓰러뜨린 순간) */
+let slow = 0;
+/** 이어서 벤 횟수와 마지막으로 벤 때 */
+let combo = 0;
+let comboAt = -9999;
+/** 막기 패턴에서 이미 부딪혔다: 결과 연출을 되풀이하지 않는다 */
+let clashAt = -9999;
+let hurtX = 0;
+let hurtY = 0;
 let guardUp = 0;
 let guardUntil = 0;
 let banner: { text: string; color: string; t: number } | null = null;
@@ -125,11 +141,13 @@ function own(state: GameState): void {
   view = { x: state.hero.x + 0.5, y: state.hero.y + 0.5, a: (idx * Math.PI) / 2, idx, target: idx };
   ents = new Map();
   queue = [];
-  sparks = [];
+  clearImpact();
   nums = [];
   shots = [];
   swing = null;
   act = null;
+  camX = camY = punch = slow = combo = 0;
+  comboAt = clashAt = -9999;
   shake = hurt = kick = guardUp = guardUntil = stop = 0;
   banner = null;
   rects = [];
@@ -138,7 +156,7 @@ function own(state: GameState): void {
 function entOf(m: Monster): Ent {
   let e = ents.get(m.id);
   if (e === undefined) {
-    e = { x: m.x + 0.5, y: m.y + 0.5, hp: m.hp, flash: 0, kb: 0, lunge: 0, dead: 0, hold: 0 };
+    e = { x: m.x + 0.5, y: m.y + 0.5, hp: m.hp, flash: 0, kb: 0, lunge: 0, dead: 0, hold: 0, dir: 1, ghost: m.hp, ghostAt: 0, move: 'bite', cut: null };
     ents.set(m.id, e);
   }
   return e;
@@ -147,15 +165,23 @@ function entOf(m: Monster): Ent {
 const cl = (x: number): number => Math.max(0, Math.min(1, x));
 const ease = (x: number): number => 1 - (1 - x) * (1 - x);
 
-function burst(x: number, y: number, a: string, b: string, n: number): void {
-  for (let i = 0; i < n; i++) {
-    const q = Math.random() * Math.PI * 2;
-    const s = 0.15 + Math.random() * 0.75;
-    sparks.push({ x, y, vx: Math.cos(q) * s, vy: Math.sin(q) * s - 0.25, t: 0, c: i % 2 ? a : b, s: 0.004 + Math.random() * 0.009 });
-  }
+/** 눈을 한 번 민다 (화면 높이의 비율) */
+function shove(x: number, y: number, k: number): void {
+  if (soft) return;
+  camX = Math.max(-0.03, Math.min(0.03, camX + x));
+  camY = Math.max(-0.03, Math.min(0.03, camY + y));
+  punch = Math.min(1.4, Math.max(punch, k));
+}
+/** 나를 때린 몬스터가 있는 쪽 (보는 방향 기준: x 오른쪽 · y 뒤) */
+function sideFrom(state: GameState, m: Monster): { x: number; y: number } {
+  const dx = m.x - state.hero.x;
+  const dy = m.y - state.hero.y;
+  const a = (dirIndex(state.turn?.facing ?? 'up') * Math.PI) / 2;
+  const n = Math.max(1, Math.hypot(dx, dy));
+  return { x: (dx * Math.cos(a) + dy * Math.sin(a)) / n, y: (dy * Math.cos(a) - dx * Math.sin(a)) / n };
 }
 
-const SWING: Record<string, Swing['kind']> = { warrior: 'slash', barbarian: 'chop', rogue: 'thrust', ranger: 'shot', mage: 'cast' };
+const SWING: Record<string, SwingKind> = { warrior: 'slash', barbarian: 'chop', rogue: 'thrust', ranger: 'shot', mage: 'cast' };
 /** 내 공격이 닿는 때 · 몬스터의 공격이 닿는 때 (ms) */
 const MY_HIT = 170;
 const FOE_HIT = 330;
@@ -166,9 +192,17 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   if (t === undefined) return;
   own(state);
   const base = t.acted ? MY_HIT : 0;
-  const foe = t.acted ? FOE_HIT + 90 : 110;
+  const foe = t.acted ? FOE_HIT + 90 : ft - clashAt < 700 ? 30 : 110;
   const kind = SWING[state.hero.classId] ?? 'slash';
-  if (t.acted) swing = { kind, t: 0, big: t.hits.some((x) => x.crit) };
+  const w = WEIGHT[kind];
+  const skill = cmd?.kind === 'tact' && cmd.action !== 'basic' && cmd.action !== 'kick';
+  if (t.acted) {
+    combo = ft - comboAt < 1500 ? combo + 1 : 0;
+    comboAt = ft;
+    swing = { kind, t: 0, big: skill || t.hits.some((x) => x.crit), side: combo % 2 === 1 ? -1 : 1 };
+  }
+  // 막기 패턴에서 이미 부딪혔으면 결과만 이어서 보여 준다
+  const clash = ft - clashAt < 700;
   // 공격이 아닌 동작
   const healed = /체력 \+(\d+)/.exec(state.events.find((e) => e.type === 'item' || e.type === 'heroAct' || e.type === 'perk' ? /체력 \+\d+/.test(e.text) : false)?.text ?? '')?.[1];
   if (cmd?.kind === 'item' && state.events.some((e) => e.type === 'item' && e.text.startsWith('회복 물약:'))) act = { kind: 'drink', t: 0, color: '#6fe08a' };
@@ -207,24 +241,40 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     if (hit.hero) {
       const by = hit.by;
       const guard = t.guard !== '';
+      const great = t.guard === 'great';
       if (by !== undefined) {
         const m = state.monsters[by];
         // 멀리서 맞았으면 날아오는 것을 보여 준다
         if (Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) > 1) queue.push({ at: ft + foe - 190, run: () => shots.push({ t: 0, id: by, magic: m.kind !== 'skeletonArcher', foe: true, color: defOf(state, m).color }) });
-        else queue.push({ at: ft + foe - 110, run: () => (entOf(m).lunge = 1) });
+        else if (!clash) queue.push({ at: ft + foe - 110, run: () => foeSwing(entOf(m), m) });
       }
       queue.push({
         at: ft + foe,
         run: () => {
+          const m = by === undefined ? undefined : state.monsters[by];
+          const from = m === undefined ? { x: 0, y: -1 } : sideFrom(state, m);
           if (guard) {
-            kick = 0.8;
-            shake = 5;
-            stop = 60;
-            burst(0.45, 0.55, '#fff3b0', '#8fe8ff', 16);
+            if (!clash) {
+              kick = 0.8;
+              stop = 50;
+              shove(-from.x * 0.012, 0.012, 0.35);
+              spray(0.45, 0.55, -Math.PI / 2, 1.2, 14, '#fff3b0', '#8fe8ff');
+              sfx('block');
+              haptic('guard');
+            }
+            if (great) banner = { text: '잘 막았다!', color: '#8fe8ff', t: 0 };
           } else {
-            hurt = 1;
-            shake = 9;
-            stop = 40;
+            const heavy = hit.amount * 100 >= state.hero.maxHp * 18;
+            hurt = heavy ? 1.15 : 0.85;
+            hurtX = from.x;
+            hurtY = from.y;
+            shake = heavy ? 6 : 3;
+            stop = heavy ? 70 : 36;
+            shove(-from.x * 0.024, from.y > 0.5 ? -0.02 : 0.018, heavy ? 0.9 : 0.5);
+            if (m !== undefined && from.y < 0.5) addCut(armOf(m.kind, Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) > 1), from.x < -0.5 ? -1 : from.x > 0.5 ? 1 : 0, soft);
+            sfx('hurt');
+            if (heavy) sfx('thump');
+            haptic('err');
           }
           nums.push({ id: -1, text: `-${hit.amount}`, color: '#ff7a66', size: 1, t: 0, lane: mineLane++ % 3 });
         },
@@ -233,24 +283,52 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     }
     const id = idAt(hit.x, hit.y);
     const counter = hit.label === '반격' || hit.label === '방패 반사';
-    const at = ft + (counter ? foe + 260 : base + (lane % 5) * 60);
-    if (counter) queue.push({ at: at - MY_HIT, run: () => (swing = { kind, t: 0, big: true }) });
+    const at = ft + (counter ? foe + (clash ? 210 : 260) : base + (lane % 5) * 70);
+    if (counter)
+      queue.push({
+        at: at - MY_HIT,
+        run: () => {
+          swing = { kind, t: 0, big: true, side: -1 };
+          sfx(w.sound);
+        },
+      });
+    const lastOf = t.hits.filter((x) => !x.hero && idAt(x.x, x.y) === id).at(-1) === hit;
     const mine = lane++;
     if ((kind === 'shot' || kind === 'cast') && id >= 0) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast' }) });
     queue.push({
       at,
       run: () => {
         const m = state.monsters[id];
+        const heavy = (hit.crit ? 1.45 : 1) * (skill || counter ? 1.2 : 1);
+        const side = swing?.side ?? 1;
+        // 베는 방향: 검은 비스듬히 번갈아, 도끼는 위에서 아래로
+        const ang = kind === 'slash' ? (side > 0 ? 2.5 : 0.45) + (mine % 2) * 0.7 : kind === 'chop' ? 1.75 : -0.5;
+        const push = kind === 'slash' ? (side > 0 ? -1 : 1) : mine % 2 ? 1 : -1;
+        const dead = m !== undefined && !m.alive && lastOf;
         if (m !== undefined) {
           const e = entOf(m);
-          e.flash = 1;
-          e.kb = hit.crit ? 1 : 0.6;
+          const mat = hit.blocked ? 'metal' : materialOf(m.kind);
+          e.flash = hit.blocked ? 0.35 : 0.85;
+          e.kb = Math.min(1.2, w.kb * heavy * (hit.blocked ? 0.4 : 1));
+          e.dir = push;
+          if (e.ghost < e.hp || ft > e.ghostAt) e.ghost = e.hp;
+          e.ghostAt = ft + 340;
           e.hp = Math.max(0, e.hp - hit.amount);
-          const r = rects.find((q) => q.id === id)?.r;
-          if (r !== undefined) burst((r.x + r.w / 2) / sw, (r.y + r.h * 0.45) / sh, hit.blocked ? '#cfe4ff' : defOf(state, m).color, '#ffdf9a', hit.crit ? 24 : 13);
+          if (dead) e.cut = kind === 'slash' || kind === 'chop' ? ang : null;
+          addMark(id, kind, ang, hit.crit || skill || dead, hit.blocked ? '#9fd0ff' : kind === 'cast' ? '#8fb8ff' : hit.crit ? '#ffc23a' : '#ffb070');
+          const q = rects.find((x) => x.id === id)?.r;
+          if (q !== undefined) chips(mat, (q.x + q.w / 2) / sw, (q.y + q.h * 0.45) / sh, kind === 'slash' ? (push < 0 ? Math.PI : 0) : kind === 'chop' ? Math.PI / 2 : -Math.PI / 2, Math.round((hit.crit ? 22 : 12) * (0.7 + w.push * 0.5)));
+          sfx(HIT_SOUND[mat]);
+          if (dead) sfx(mat === 'bone' || mat === 'stone' ? 'shatter' : 'kill', 60);
         }
-        stop = Math.max(stop, hit.crit ? 100 : 50);
-        shake = Math.max(shake, hit.crit ? 8 : 4);
+        if (hit.crit) sfx('crit');
+        if (hit.crit || kind === 'chop' || skill) sfx('thump');
+        haptic(hit.crit || dead ? 'crit' : 'hit');
+        stop = Math.max(stop, Math.min(190, w.stop * heavy * (dead ? 1.3 : 1)) * (mine > 0 && !hit.crit ? 0.5 : 1));
+        shove(push * 0.01 * w.push * heavy * (kind === 'chop' ? 0.2 : 1), kind === 'chop' ? 0.018 * heavy : kind === 'shot' || kind === 'cast' ? -0.006 : 0.004, w.push * heavy);
+        if (hit.crit) shake = Math.max(shake, 4);
+        // 쓰러뜨린 순간만 잠깐 느려진다 (마지막 적이면 조금 더)
+        if (dead && !soft) slow = Math.max(slow, state.monsters.some((x) => x.alive && x.active) ? 170 : 330);
         nums.push({ id, text: hit.crit ? `${hit.amount}!` : `${hit.amount}`, color: hit.crit ? '#ffd24a' : hit.blocked ? '#b8c4d4' : '#ffffff', size: hit.crit ? 1.35 : 1, t: 0, lane: mine % 3 });
       },
     });
@@ -261,7 +339,14 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const e = ents.get(m.id);
     if (e !== undefined && e.dead === 0) {
       e.dead = -1;
-      queue.push({ at: Math.max(tail, ft + base) + 30, run: () => (e.dead = 1) });
+      const struck = t.hits.some((x) => !x.hero && x.x === m.x && x.y === m.y);
+      queue.push({
+        at: Math.max(tail, ft + base) + 30,
+        run: () => {
+          e.dead = 1;
+          if (!struck) sfx('kill');
+        },
+      });
     }
   }
   for (const ev of state.events) {
@@ -271,19 +356,85 @@ export function noteFps(state: GameState, cmd: Cmd): void {
         at: ft + foe - 20,
         run: () => {
           banner = { text: perfect ? '완벽한 막기!' : '회피!', color: '#8fe8ff', t: 0 };
-          if (perfect) {
+          const n = t.parry ?? 0;
+          if (perfect && n > 1) banner.text = `완벽한 막기! ${n}연속`;
+          if (!perfect) sfx('dodge');
+          else if (!clash) {
             kick = 1;
-            shake = 8;
-            stop = 110;
-            burst(0.45, 0.5, '#fff3b0', '#8fe8ff', 30);
+            stop = 100;
+            shove(0, 0.014, 0.8);
+            burst(0.45, 0.5, '#fff3b0', '#8fe8ff', 26);
+            sfx('parry');
           }
         },
       });
     } else if (ev.type === 'warn' && ev.text.includes('터졌다')) {
-      queue.push({ at: ft + foe, run: () => { shake = 11; burst(0.5, 0.6, '#ff9a3a', '#ffe08a', 34); } });
+      queue.push({ at: ft + foe, run: () => { shake = 9; stop = 60; shove(0, 0.02, 1.1); burst(0.5, 0.6, '#ff9a3a', '#ffe08a', 34); } });
     }
   }
   if (t.finish !== undefined) banner = null;
+}
+
+/** 몬스터의 평범한 공격: 발톱은 후려치고, 큰 것은 내려찍고, 나머지는 달려든다 */
+function foeSwing(e: Ent, m: Monster): void {
+  e.lunge = 1;
+  e.dir = m.id % 2 ? 1 : -1;
+  const arm = armOf(m.kind, false);
+  e.move = arm === 'claw' ? 'swipe' : arm === 'blade' ? 'slam' : 'bite';
+}
+
+/** 막기 패턴에서 공격이 닿는 순간 (at은 화면 비율) */
+export function fpsGuardBeat(res: GuardRes, dir: PatDir | null, at: { x: number; y: number }): void {
+  clashAt = ft;
+  guardUntil = ft + 620;
+  const px = dir === 0 ? 1 : dir === 2 ? -1 : 0;
+  const py = dir === 1 ? 1 : dir === 3 ? -1 : dir === null ? 0.7 : 0;
+  const ang = Math.atan2(at.y - 0.46, at.x - 0.5);
+  if (res === 2) {
+    kick = 1;
+    stop = 90;
+    shove(px * 0.016, py * 0.016, 0.9);
+    spray(at.x, at.y, ang, 1.1, 26, '#fff6cc', '#ffc23a', 1.25);
+    sfx('parry');
+    haptic('parry');
+  } else if (res === 1) {
+    kick = 0.75;
+    stop = 55;
+    shove(px * 0.022, py * 0.022, 0.55);
+    spray(at.x, at.y, ang + Math.PI, 0.9, 12, '#c8f4ff', '#fff3b0', 0.8);
+    sfx('block');
+    haptic('guard');
+  } else {
+    stop = 30;
+    shove(px * 0.026, py * 0.026, 0.5);
+    sfx('thump');
+  }
+}
+
+/** 마무리 패턴에서 하나를 해냈다: 몬스터가 그 자리에서 움찔한다 */
+export function fpsFinishBeat(state: GameState, id: number, ang: number, at: { x: number; y: number } | null): void {
+  const m = state.monsters[id];
+  if (m === undefined) return;
+  const e = entOf(m);
+  const kind = SWING[state.hero.classId] ?? 'slash';
+  e.flash = 0.5;
+  e.kb = 0.4;
+  e.dir = Math.cos(ang) < 0 ? -1 : 1;
+  addMark(id, kind, ang, false, '#ffc23a');
+  const q = rects.find((x) => x.id === id)?.r;
+  const x = at !== null ? at.x / sw : q !== undefined ? (q.x + q.w / 2) / sw : 0.5;
+  const y = at !== null ? at.y / sh : q !== undefined ? (q.y + q.h * 0.45) / sh : 0.45;
+  chips(materialOf(m.kind), x, y, ang, 9);
+  stop = 34;
+  shove(Math.cos(ang) * 0.008, Math.sin(ang) * 0.008, 0.35);
+  sfx(HIT_SOUND[materialOf(m.kind)]);
+  haptic('hit');
+}
+
+/** 뒤늦게 줄어드는 체력 (보스 막대도 쓴다) */
+export function fpsHp(m: Monster): { hp: number; ghost: number } {
+  const e = ents.get(m.id);
+  return e === undefined ? { hp: m.hp, ghost: m.hp } : { hp: Math.max(0, e.hp), ghost: Math.max(e.hp, e.ghost) };
 }
 
 /** 마무리 성공을 크게 알린다 */
@@ -703,15 +854,23 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const img = monsterImage(m.kind);
   const die = e.dead > 0 ? cl(e.dead / 520) : 0;
   const winding = state.turn?.winds.some((w) => w.monsterId === m.id) === true;
-  const z = Math.max(0.45, p.z + Math.sin(Math.PI * e.kb) * 0.28 - Math.sin(Math.PI * e.lunge) * 0.42);
+  // 막기 패턴 중에는 공격과 함께 몸을 젖혔다가 덮친다
+  const pose = guardPose(now);
+  const po = pose !== null && pose.foe === m.id ? pose : null;
+  const back = Math.sin(Math.PI * Math.min(1, e.kb));
+  const lean = Math.sin(Math.PI * e.lunge);
+  const z = Math.max(0.45, p.z + back * 0.32 - lean * 0.42 + (po === null ? 0 : po.wind * 0.14 - po.strike * Math.min(0.55, p.z * 0.3) * (po.res === 2 ? 0.4 : 1)));
   const unit = (p.unit * p.z) / z;
   const hh = unit * sizeOf(state, m);
   const S = sw / c.rw;
   const gy = (c.hor + ((c.ph / z) * 0.47)) * S;
-  const X = sw / 2 + ((p.x - sw / 2) * p.z) / z;
+  const X = sw / 2 + ((p.x - sw / 2) * p.z) / z + hh * (e.dir * back * 0.05 + (e.move === 'swipe' ? e.dir * Math.cos(Math.PI * e.lunge) * lean * 0.12 : 0) + (po === null ? 0 : po.side * (po.wind * 0.1 - po.strike * 0.06)));
   const down = m.groggy > 0 || m.stun > 0;
   const bob = 1 + 0.012 * Math.sin(now / 380 + m.id * 2) + (winding ? 0.02 * Math.sin(now / 150) : 0);
-  const tall = hh * bob * (1 - die * 0.8) * (m.groggy > 0 ? 0.93 : 1);
+  const cutDie = die > 0 && e.cut !== null;
+  const slam = e.move === 'slam' ? lean : 0;
+  const tall = hh * bob * (cutDie ? 1 : 1 - die * 0.8) * (m.groggy > 0 ? 0.93 : 1) * (1 - back * 0.05 + (po === null ? 0 : po.wind * 0.05 - po.strike * 0.07) - slam * 0.06);
+  const wide = hh * (1 + back * 0.05 + slam * 0.05);
   const tier = def.named !== undefined ? '#ff8ad8' : m.tier === 'nightmare' ? '#ff4a3a' : m.tier === 'elite' ? '#ffd24a' : null;
   const seen = occluded(ctx, c, X - hh * 0.62, X + hh * 0.62, z, () => {
     ctx.globalAlpha = 1 - die * die;
@@ -725,32 +884,57 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
       ctx.stroke();
     }
     ctx.translate(X, gy);
-    ctx.rotate(Math.sin(Math.PI * e.kb) * 0.1 * (m.id % 2 ? 1 : -1) + die * 0.5 + (m.groggy > 0 ? Math.sin(now / 260) * 0.05 : 0));
+    ctx.rotate(back * 0.13 * e.dir + (e.move === 'swipe' ? lean * 0.16 * e.dir : 0) + (po === null ? 0 : po.side * (po.wind * 0.1 - po.strike * 0.16)) + (cutDie ? 0 : die * 0.5 * e.dir) + (m.groggy > 0 ? Math.sin(now / 260) * 0.05 : 0));
     if (img === null) {
       ctx.fillStyle = def.color;
       ctx.fillRect(-hh * 0.25, -tall, hh * 0.5, tall);
       return;
     }
-    ctx.drawImage(img, -hh / 2, -tall, hh, tall);
-    const tone = standInTint(m.kind);
-    if (tone !== null) {
-      ctx.globalAlpha = (1 - die * die) * 0.42;
-      ctx.drawImage(silhouette(m.kind, img, tone), -hh / 2, -tall, hh, tall);
-    }
-    const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, e.x, e.y) * 0.7);
-    if (l < 0.97) {
-      ctx.globalAlpha = (1 - die * die) * (1 - l);
-      ctx.drawImage(silhouette(m.kind, img, '#0a0705'), -hh / 2, -tall, hh, tall);
-    }
-    const glow = e.flash > 0 ? e.flash * (soft ? 0.25 : 0.6) : winding ? 0.24 + (soft ? 0 : 0.06) * Math.sin(now / 260) : down ? 0.16 : 0;
-    if (glow > 0) {
-      ctx.globalAlpha = glow;
-      ctx.drawImage(silhouette(m.kind, img, e.flash > 0 ? '#ffffff' : winding ? '#ff3018' : '#ffd24a'), -hh / 2, -tall, hh, tall);
-    }
+    const body = (): void => {
+      ctx.drawImage(img, -wide / 2, -tall, wide, tall);
+      const tone = standInTint(m.kind);
+      if (tone !== null) {
+        ctx.globalAlpha = (1 - die * die) * 0.42;
+        ctx.drawImage(silhouette(m.kind, img, tone), -wide / 2, -tall, wide, tall);
+      }
+      const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, e.x, e.y) * 0.7);
+      if (l < 0.97) {
+        ctx.globalAlpha = (1 - die * die) * (1 - l);
+        ctx.drawImage(silhouette(m.kind, img, '#0a0705'), -wide / 2, -tall, wide, tall);
+      }
+      const glow = e.flash > 0 ? e.flash * (soft ? 0.25 : 0.6) : winding ? 0.24 + (soft ? 0 : 0.06) * Math.sin(now / 260) : down ? 0.16 : 0;
+      if (glow > 0) {
+        ctx.globalAlpha = glow;
+        ctx.drawImage(silhouette(m.kind, img, e.flash > 0 ? '#fff4e0' : winding ? '#ff3018' : '#ffd24a'), -wide / 2, -tall, wide, tall);
+      }
+      ctx.globalAlpha = 1 - die * die;
+    };
+    if (e.cut !== null && die > 0) {
+      // 베인 선을 따라 두 쪽이 미끄러진다
+      const go = ease(die);
+      for (const k of [-1, 1]) {
+        ctx.save();
+        ctx.translate(0, -tall * 0.48);
+        ctx.rotate(e.cut);
+        ctx.translate(k * hh * 0.07 * go, k * hh * 0.15 * go);
+        ctx.rotate(k * 0.14 * go);
+        ctx.beginPath();
+        ctx.rect(-hh * 1.5, k < 0 ? -hh * 1.5 : 0, hh * 3, hh * 1.5);
+        ctx.clip();
+        ctx.rotate(-e.cut);
+        ctx.translate(0, tall * 0.48 + (k < 0 ? 0.02 : 0.1) * hh * go * go);
+        body();
+        ctx.restore();
+      }
+    } else body();
+    ctx.translate(0, -tall * 0.5);
+    drawMarks(ctx, m.id, hh, 1 - die * die);
   });
   ctx.globalAlpha = 1;
   if (!seen || die > 0) return;
   rects.push({ id: m.id, r: { x: X - hh * 0.32, y: gy - hh, w: hh * 0.64, h: hh }, z });
+  // 막는 동안에는 공격만 보이게 이름표를 치운다
+  if (po !== null && po.res === -1) return;
   const calm = !m.active && m.mood !== undefined;
   if (!m.active && m.hp >= m.maxHp && !sel && !calm) return;
   // 이름 · 체력 · 상태 (화면 위로 넘치면 안쪽으로 당긴다)
@@ -762,6 +946,10 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
     ctx.fillRect(X - bw / 2 - 1, by - 1, bw + 2, 9);
     ctx.fillStyle = '#e0503a';
     ctx.fillRect(X - bw / 2, by, (bw * Math.max(0, e.hp)) / m.maxHp, 7);
+    if (e.ghost > e.hp) {
+      ctx.fillStyle = '#ffe2b0';
+      ctx.fillRect(X - bw / 2 + (bw * Math.max(0, e.hp)) / m.maxHp, by, (bw * (e.ghost - Math.max(0, e.hp))) / m.maxHp, 7);
+    }
   }
   if (sel) {
     ctx.strokeStyle = '#ffe296';
@@ -826,6 +1014,8 @@ function drawThing(ctx: CanvasRenderingContext2D, c: Cam, x: number, y: number, 
 
 // ---- 손에 든 무기와 방패 ----------------------------------------------------------
 
+let holdX = 0;
+let holdY = 0;
 function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number, walk: number): void {
   const h = state.hero;
   const w = sw;
@@ -833,9 +1023,12 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   const id = h.weapons[h.weaponIdx];
   const shieldId = h.weapons.find((x) => WEAPONS[x].guardPct > 0 && WEAPONS[x].dmgType !== 'magic');
   const sway = Math.sin(now / 520) * H * 0.006 + Math.sin(walk * Math.PI) * H * 0.035;
-  const pd = patternKind() === 'guard' ? patternDir(now) : null;
-  const pushX = pd === 0 ? -0.06 : pd === 2 ? 0.06 : 0;
-  const pushY = pd === 1 ? -0.06 : 0;
+  // 막은 쪽으로 방패(무기)를 내민다
+  const pd = patternDir(now);
+  holdX += ((pd === 0 ? -0.13 : pd === 2 ? 0.13 : 0) - holdX) * 0.35;
+  holdY += ((pd === 1 ? -0.13 : pd === 3 ? 0.05 : 0) - holdY) * 0.35;
+  const pushX = holdX;
+  const pushY = holdY;
   const img = lookupItemImage(id);
   const holdingShield = id === shieldId;
   if (shieldId !== undefined) {
@@ -872,7 +1065,12 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   if (swing !== null) {
     const go = ease(b) * (1 - e);
     const wind = ease(a) * (1 - b);
-    if (swing.kind === 'slash') {
+    if (swing.kind === 'slash' && swing.side < 0) {
+      // 되베기: 왼쪽 아래에서 오른쪽 위로
+      r += -1.75 * wind + 0.55 * go;
+      x += -0.5 * wind + 0.06 * go;
+      y += -0.1 * wind - 0.2 * go;
+    } else if (swing.kind === 'slash') {
       r += 0.75 * wind - 1.75 * go;
       x += 0.1 * wind - 0.42 * go;
       y -= 0.1 * a * (1 - e) + 0.14 * go;
@@ -935,6 +1133,10 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = (1 - k) * 0.85;
     ctx.fillStyle = g;
+    if (swing.kind === 'slash' && swing.side < 0) {
+      ctx.translate(w * 1.04, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.beginPath();
     if (swing.kind === 'slash') {
       ctx.moveTo(w * 0.86, H * 0.12);
@@ -1287,6 +1489,9 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   if (stop > 0) {
     stop -= raw;
     dt = 0;
+  } else if (slow > 0) {
+    slow -= raw;
+    dt = raw * 0.35;
   }
   ft += dt;
   for (const q of queue.filter((x) => x.at <= ft)) q.run();
@@ -1325,8 +1530,13 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   // 흔들림은 부드럽게 출렁인다 (프레임마다 튀지 않게)
   if (shake > 0.4 && !soft) ctx.translate(Math.sin(now / 23) * shake * 0.5, Math.cos(now / 29) * shake * 0.5);
   shake *= Math.pow(0.87, raw / 16);
-  const z = 1.025;
-  ctx.translate(w / 2, h / 2);
+  // 맞부딪힌 방향으로 밀렸다가 돌아온다
+  const cam = Math.pow(0.9, raw / 16);
+  camX *= cam;
+  camY *= cam;
+  punch *= cam;
+  const z = 1.025 + punch * 0.022 + (Math.abs(camX) + Math.abs(camY)) * 2;
+  ctx.translate(w / 2 + camX * h, h / 2 + camY * h);
   ctx.scale(z, z);
   ctx.translate(-w / 2, -h / 2);
   ctx.imageSmoothingEnabled = true;
@@ -1383,9 +1593,11 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       e.y += (m.y + 0.5 - e.y) * k;
     }
     e.flash = Math.max(0, e.flash - dt / 150);
-    e.kb = Math.max(0, e.kb - dt / 320);
+    e.kb = Math.max(0, e.kb - dt / 300);
     e.lunge = Math.max(0, e.lunge - dt / 300);
     if (queue.length === 0) e.hp = m.hp;
+    if (e.ghost > e.hp && ft > e.ghostAt) e.ghost = Math.max(e.hp, e.ghost - (m.maxHp * dt) / 900);
+    else if (e.ghost < e.hp) e.ghost = e.hp;
     add(e.x, e.y, () => drawMonster(ctx, c, state, m, e, now, m.id === selected));
   }
   const hell = state.dungeonTheme === 'inferno';
@@ -1523,17 +1735,8 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     ctx.restore();
   }
   drawHands(ctx, state, now, walk);
-  for (const s of sparks) {
-    s.t += dt;
-    s.x += (s.vx * dt) / 1000;
-    s.y += (s.vy * dt) / 1000;
-    s.vy += dt / 650;
-    ctx.globalAlpha = cl(1 - s.t / 650);
-    ctx.fillStyle = s.c;
-    ctx.fillRect(s.x * w, s.y * h, s.s * w, s.s * w);
-  }
-  ctx.globalAlpha = 1;
-  sparks = sparks.filter((s) => s.t < 650);
+  stepMarks(dt);
+  drawSparks(ctx, w, h, dt);
   for (const n of nums) {
     n.t += dt;
     const u = n.t / 850;
@@ -1551,12 +1754,16 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.restore();
   if (hurt > 0) {
     hurt -= raw / 420;
-    const g = ctx.createRadialGradient(w / 2, h / 2, h * 0.25, w / 2, h / 2, w * 0.6);
+    // 맞은 쪽이 더 붉다
+    const cx = w / 2 - hurtX * w * 0.26;
+    const cy = h / 2 - (hurtY > 0.5 ? h * 0.34 : 0);
+    const g = ctx.createRadialGradient(cx, cy, h * 0.3, cx, cy, w * (Math.abs(hurtX) > 0.5 ? 0.78 : 0.62));
     g.addColorStop(0, 'rgba(255,0,0,0)');
     g.addColorStop(1, `rgba(215,15,8,${cl(hurt) * (soft ? 0.25 : 0.45)})`);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   }
+  drawCuts(ctx, w, h, raw);
   const low = state.hero.hp / state.hero.maxHp;
   if (low < 0.3 && low > 0) {
     // 위험: 가장자리가 붉게 머문다 (깜빡이지 않는다)

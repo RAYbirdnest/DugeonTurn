@@ -372,6 +372,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v5.2 | **claude-032 (Claude, 막기 · 타격감)**: `render/fpsGuard.ts`(막기: 공격 모양 heavy·sweep·flurry·shot, 닿는 때 판정, `guardPose` 몬스터 몸짓)·`patternDraw.ts`(공용 그리기)·`impact.ts`(재질·파편·칼자국·화면 상처·무기 무게), `fpsPattern.ts`는 마무리만 · `PatternGrade` 'great' · `TurnState.guard` 'great'·`parry` 연속 · 때리는 소리는 `fps.ts`가 닿는 순간에 낸다 |
 | v5.1 | **claude-031 (Claude, 상호작용)**: `sim/devices.ts`(횃불 켜기·화로·기름 점화·지렛대·종·새긴 지도, `frontTarget`/`useFront`) · 바닥 번호 6·7 화로 · `Monster.lure` 종소리 · `props.ts` 그림 자리 `props/brazier·lever_up·lever_down·bell·tablet.webp` · 효과음 ignite·douse·lever·bell |
 | v5.0.1 | **claude-030 (Claude, neon-078 그림 맞춤)**: `fps.ts` 물약 동작(소매가 화면 밖에 있도록 당겨 기울임)·붕대 뭉치 자리, `torches.ts` 불꽃을 받침 바구니 안으로 |
 | v5.0 | **claude-029 (Claude, 살아 있는 던전)**: `sim/ground.ts`(바닥 지형 번호)·`terrain.ts`(지형 놓기·폭발·밀기·차기)·`torch.ts`·`stealth.ts`(잠듦·지킴·순찰·기습)·`floors.ts`(층 배율)·`run.ts`(변수·임무)·`boss2.ts`(이졸데·아스카르) · 새 몬스터 6종·보스 2종(그림이 없으면 `data.ts STAND_IN`의 닮은 그림) · `render/props.ts`(그림이 `public/assets/props`·`hands`에 들어오면 저절로 바뀜) · `Cmd` 'descend', `TurnAction` 'kick' |

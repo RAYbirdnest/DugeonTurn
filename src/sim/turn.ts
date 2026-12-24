@@ -305,7 +305,7 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
       if (t !== undefined && unaware.has(m)) sneakHit(state, m);
       // 단검: 힘을 모으느라 무방비인 적은 급소를 찌른다
       if (state.hero.classId === 'rogue' && winding.has(m.id)) state.hero.nextCrit = true;
-      if (t !== undefined && finish !== undefined && finishable(m)) t.finish = finish === 'perfect' ? 300 : 150;
+      if (t !== undefined && finish !== undefined && finishable(m)) t.finish = finish === 'perfect' ? 300 : finish === 'great' ? 220 : 150;
       turnFight(state, m, targets.filter((x) => x !== m && x.alive), oldDistance(state, m), () => turnHeroAct(state, 'basic', focus));
       if (t !== undefined) t.finish = t.sneak = undefined;
       acted = true;
@@ -414,7 +414,10 @@ function resolveWind(state: GameState, w: TurnWind): void {
   if (t.guard === 'perfect' && w.tiles.includes(h.y * state.width + h.x)) {
     // 완벽한 막기: 피해 없이 받아치고 크게 휘청이게 한다 (이어지는 공격은 마지막에 반격)
     if (w.more === true) state.events.push({ type: 'checkResolved', text: `${w.name}: 완벽한 막기!` });
-    else turnDodge(state, m, w, true);
+    else {
+      t.parry = Math.min(4, (t.parry ?? 0) + 1);
+      turnDodge(state, m, w, true);
+    }
     return;
   }
   if (!w.tiles.includes(h.y * state.width + h.x)) {
@@ -442,7 +445,8 @@ function resolveWind(state: GameState, w: TurnWind): void {
       state.events.push({ type: 'warn', text: `사슬에 걸려 ${n}칸 끌려갔다` });
     }
   }
-  if (hit && w.debuff !== undefined && !over(state)) debuffHeroTurn(state, guarded ? { ...w.debuff, ticks: Math.floor(w.debuff.ticks / 2) } : w.debuff);
+  // 제대로 막으면 상태 이상은 걸리지 않는다
+  if (hit && w.debuff !== undefined && t.guard !== 'great' && !over(state)) debuffHeroTurn(state, guarded ? { ...w.debuff, ticks: Math.floor(w.debuff.ticks / 2) } : w.debuff);
 }
 
 /** 보스의 이어지는 공격 (2페이즈 큰 기술 · 왕의 3연 참격). 칸 무늬가 턴마다 바뀐다 */

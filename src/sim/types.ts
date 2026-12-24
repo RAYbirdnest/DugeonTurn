@@ -741,8 +741,8 @@ export interface Encounter {
   turn?: boolean;
 }
 
-/** 1인칭 패턴 결과: perfect 모두 맞음 · good 일부만 */
-export type PatternGrade = 'perfect' | 'good';
+/** 1인칭 패턴 결과: perfect 때를 정확히 맞춤 · great 제대로 해냄 · good 놓침 */
+export type PatternGrade = 'perfect' | 'great' | 'good';
 
 export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'kick';
 
@@ -819,8 +819,10 @@ export interface TurnState {
   sneak?: number;
   /** 추가 행동 게이지 0~1000: 가득 차면 이번 행동 뒤에 세상이 멈춰 있다 */
   bonus: number;
-  /** 이번 턴 막기 자세 (대기) · 'swap'은 빈틈 바꿔치기 */
-  guard: '' | 'guard' | 'swap' | 'perfect';
+  /** 이번 턴 막기 자세 (대기) · 'great'는 제대로 막음 · 'swap'은 빈틈 바꿔치기 */
+  guard: '' | 'guard' | 'great' | 'swap' | 'perfect';
+  /** 맞지 않고 이어 온 완벽한 막기 횟수 (반격 피해가 커진다) */
+  parry?: number;
   /** 무력화된 적 마무리 피해 % (이번 공격 동안만) */
   finish?: number;
   /** 직전 턴에 힘을 모았다: 다음 공격은 완벽 공격 */

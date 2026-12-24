@@ -1,5 +1,5 @@
 // 효과음 (v3.1): 파일 없이 WebAudio로 만들어 낸다. 첫 입력 뒤에만 소리가 난다 (브라우저 규칙).
-export type Sfx = 'drink' | 'wrap' | 'roar' | 'ignite' | 'douse' | 'lever' | 'bell' | 'tap' | 'step' | 'swing' | 'shot' | 'magic' | 'hit' | 'crit' | 'block' | 'hurt' | 'warn' | 'dodge' | 'kill' | 'extra' | 'boom' | 'groggy' | 'item' | 'win' | 'dead' | 'err';
+export type Sfx = 'drink' | 'wrap' | 'roar' | 'ignite' | 'douse' | 'lever' | 'bell' | 'tap' | 'step' | 'swing' | 'shot' | 'magic' | 'hit' | 'crit' | 'block' | 'hurt' | 'warn' | 'dodge' | 'kill' | 'extra' | 'boom' | 'groggy' | 'item' | 'win' | 'dead' | 'err' | 'swingLight' | 'swingHeavy' | 'hitBone' | 'hitMetal' | 'hitStone' | 'hitSlime' | 'hitSpirit' | 'thump' | 'parry' | 'ready' | 'shatter';
 
 export const VOLUMES: readonly { v: number; label: string }[] = [
   { v: 0, label: '꺼짐' },
@@ -167,6 +167,48 @@ const PLAY: Record<Sfx, (d: number) => void> = {
   win: (d) => [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.24, 0.24, d + i * 0.12)),
   dead: (d) => [330, 262, 208, 156].forEach((f, i) => tone('triangle', f, f * 0.97, 0.34, 0.26, d + i * 0.17)),
   err: (d) => tone('square', 180, 150, 0.1, 0.12, d),
+  // 무기 무게에 따른 휘두르는 소리
+  swingLight: (d) => hiss(1900, 4600, 1.8, 0.08, 0.3, d),
+  swingHeavy: (d) => {
+    hiss(320, 1150, 1.1, 0.2, 0.55, d);
+    tone('sine', 120, 70, 0.18, 0.16, d);
+  },
+  // 맞은 것의 재질: 뼈 · 쇠 · 돌 · 점액 · 영혼
+  hitBone: (d) => {
+    hiss(2300, 900, 2.4, 0.06, 0.6, d);
+    tone('square', 520, 210, 0.05, 0.16, d);
+    hiss(3200, 1500, 3, 0.05, 0.28, d + 0.045);
+  },
+  hitMetal: (d) => {
+    tone('triangle', 1750, 1500, 0.2, 0.2, d);
+    tone('triangle', 2630, 2400, 0.12, 0.11, d);
+    hiss(4200, 1900, 1.2, 0.06, 0.4, d);
+  },
+  hitStone: (d) => {
+    hiss(900, 200, 0.7, 0.13, 0.75, d);
+    tone('square', 130, 62, 0.09, 0.26, d);
+  },
+  hitSlime: (d) => {
+    tone('sine', 330, 95, 0.13, 0.36, d);
+    hiss(520, 1300, 2.6, 0.1, 0.34, d + 0.02);
+  },
+  hitSpirit: (d) => {
+    tone('sine', 820, 360, 0.24, 0.2, d);
+    hiss(2600, 700, 3, 0.2, 0.26, d);
+  },
+  // 묵직한 한 방에 깔리는 낮은 소리
+  thump: (d) => tone('sine', 115, 38, 0.2, 0.62, d),
+  parry: (d) => {
+    tone('triangle', 2100, 1960, 0.42, 0.26, d);
+    tone('triangle', 3170, 2980, 0.3, 0.13, d + 0.01);
+    hiss(5200, 2400, 1, 0.08, 0.5, d);
+    tone('sine', 150, 52, 0.16, 0.5, d);
+  },
+  ready: (d) => tone('sine', 1320, 1320, 0.05, 0.13, d),
+  shatter: (d) => {
+    hiss(1700, 260, 0.7, 0.34, 0.6, d);
+    for (let k = 0; k < 4; k++) hiss(2700 - k * 380, 1300, 3.4, 0.05, 0.3, d + 0.07 + k * 0.055);
+  },
 };
 
 /** 소리 내기. 같은 소리는 60ms 안에 겹치지 않는다 */

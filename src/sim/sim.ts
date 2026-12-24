@@ -1130,7 +1130,7 @@ function stepTurn(state: GameState, cmd: Cmd): void {
       break;
     case 'wait':
       // 막기 자세: 이번 턴에 받는 피해가 줄고, 다음 공격은 완벽 공격
-      t.guard = cmd.grade === 'perfect' ? 'perfect' : 'guard';
+      t.guard = cmd.grade === 'perfect' || cmd.grade === 'great' ? cmd.grade : 'guard';
       spent = true;
       break;
     case 'swap':
