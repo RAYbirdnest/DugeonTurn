@@ -18,9 +18,12 @@ export const TILE_PORTAL = 2;
 /** 잠긴 방의 문: 열쇠로 열기 전까지 벽처럼 막고 시야도 가린다 */
 export const TILE_DOOR = 3;
 
-/** 지나갈 수 없는 타일 (벽·잠긴 문) */
+/** 금 간 벽 (v5.0): 부수면 숨은 방이 나온다 */
+export const TILE_CRACK = 4;
+
+/** 지나갈 수 없는 타일 (벽·잠긴 문·금 간 벽) */
 export function isBlockingTile(t: number): boolean {
-  return t === TILE_WALL || t === TILE_DOOR;
+  return t === TILE_WALL || t === TILE_DOOR || t === TILE_CRACK;
 }
 
 /** 광원 반경(타일) */

@@ -23,6 +23,8 @@ import {
 import { addTrainXp } from './camp';
 import { hurtHero } from './combat';
 import { createMonster } from './dungeon';
+import { toughen } from './floors';
+import { plainGround } from './ground';
 import { rngNext } from './rng';
 import type { CombatFx, EventType, Exit, FogState, GameState, Hero, Phase, Room } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -108,9 +110,10 @@ export function extractTicks(h: Hero): number {
 
 export function initPhases(state: GameState): void {
   state.phaseIdx = 0;
-  state.phaseEndTick = state.phaseLengths[0];
+  // 층을 옮기면 그때부터 다시 센다
+  state.phaseEndTick = state.tick + state.phaseLengths[0];
   initFogZone(state);
-  scheduleExits(state, 0);
+  scheduleExits(state, state.tick);
   placeFixedExits(state);
 }
 
@@ -153,7 +156,7 @@ function placeFixedExits(state: GameState): void {
 function freeSpot(state: GameState, room: Room, insideFog: boolean): { x: number; y: number } | null {
   const h = state.hero;
   const okTile = (x: number, y: number): boolean => {
-    if (state.tiles[y * state.width + x] !== TILE_FLOOR) return false;
+    if (state.tiles[y * state.width + x] !== TILE_FLOOR || !plainGround(state, x, y)) return false;
     if (insideFog && isInFog(state, x, y)) return false;
     if (state.containers.some((c) => c.x === x && c.y === y)) return false;
     if (state.exits.some((e) => e.x === x && e.y === y)) return false;
@@ -314,7 +317,7 @@ function fallbackSafeTile(state: GameState): { x: number; y: number } | null {
   const list: { x: number; y: number; d: number }[] = [];
   for (let y = 1; y < state.height - 1; y++) {
     for (let x = 1; x < state.width - 1; x++) {
-      if (state.tiles[y * state.width + x] !== TILE_FLOOR) continue;
+      if (state.tiles[y * state.width + x] !== TILE_FLOOR || !plainGround(state, x, y)) continue;
       if (isInFog(state, x, y)) continue;
       if (state.containers.some((c) => c.x === x && c.y === y)) continue;
       if (state.exits.some((e) => e.x === x && e.y === y)) continue;
@@ -405,6 +408,7 @@ function startExtraction(state: GameState, exit: Exit): void {
     if (!m.alive || m.active) continue;
     if (manhattan(m.x, m.y, h.x, h.y) > EXTRACT_NOISE_RADIUS) continue;
     m.active = true;
+    m.mood = undefined;
     woke++;
   }
   log(state, 'extract', `탈출 준비 시작: ${(extractTicks(h) * TICK_MS) / 1000}초 동안 이 자리를 지켜라${woke > 0 ? ` · 소리에 ${woke}마리가 깨어났다` : ''}`);
@@ -423,6 +427,7 @@ function spawnStalker(state: GameState): void {
     if (state.monsters.some((m) => m.alive && m.x === cx && m.y === cy)) continue;
     const m = createMonster(state.monsters.length, 'stalker', cx, cy, r.id, state.difficulty === 'nightmare' ? 'elite' : 'normal');
     m.active = true;
+    toughen(state, m);
     state.monsters.push(m);
     state.stalkerSpawned = true;
     log(state, 'extract', '어딘가에서 추격자가 깨어났다… 빠르게 다가온다');

@@ -1,0 +1,137 @@
+// 기습과 어둠 (v5.0): 방의 몬스터는 자거나, 서서 지키거나, 돌아다닌다. 소리 · 눈길 · 횃불 빛으로 나를 알아챈다.
+import { MONSTERS } from './data';
+import { defOf } from './monsters';
+import { groundBlocked } from './ground';
+import { isBlockingTile } from './constants';
+import { rngPercent } from './rng';
+import { isLit } from './torch';
+import type { Dir, GameState, Monster } from './types';
+import { hasLineOfSight } from './vision';
+import { monsterAt } from './world';
+
+const VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const DIRS: readonly Dir[] = ['up', 'right', 'down', 'left'];
+
+/** 밝은 곳 · 어두운 곳에서 적이 나를 알아보는 거리 */
+export const SIGHT_LIT = 6;
+export const SIGHT_DARK = 2;
+
+/** 처음 상태를 정한다 (보스와 네임드는 언제나 깨어 있다) */
+export function setMood(m: Monster, roll: number, nightmare: boolean): void {
+  const def = MONSTERS[m.kind];
+  if (def.boss === true || def.named !== undefined) return;
+  const sleep = nightmare ? 32 : 45;
+  m.mood = roll < sleep ? 'sleep' : roll < sleep + 30 ? 'watch' : 'patrol';
+  m.look = DIRS[roll % 4];
+}
+
+/** 지금 적이 나를 알아보는 거리 */
+export function sightNow(state: GameState): number {
+  return isLit(state, state.hero.x, state.hero.y) ? SIGHT_LIT : SIGHT_DARK;
+}
+
+/** 이 몬스터가 바라보는 쪽에 내가 있다 */
+function inFront(m: Monster, x: number, y: number): boolean {
+  const [fx, fy] = VEC[m.look ?? 'down'];
+  const fwd = (x - m.x) * fx + (y - m.y) * fy;
+  const side = Math.abs((x - m.x) * fy) + Math.abs((y - m.y) * fx);
+  return fwd > 0 && side <= fwd + 1;
+}
+
+export function wake(state: GameState, m: Monster, why: string): void {
+  m.active = true;
+  m.mood = undefined;
+  m.noticed = false;
+  m.lost = 0;
+  state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) ${why}` });
+  // 가까운 동료를 부른다 (깊이 잠든 녀석은 안 깰 수도 있다)
+  let n = 0;
+  for (const o of state.monsters) {
+    if (o === m || !o.alive || o.active || o.mood === undefined || Math.max(Math.abs(o.x - m.x), Math.abs(o.y - m.y)) > 5) continue;
+    if (!hasLineOfSight(state, m.x, m.y, o.x, o.y) || (o.mood === 'sleep' && rngPercent(state) >= 55)) continue;
+    o.active = true;
+    o.mood = undefined;
+    o.noticed = false;
+    n++;
+  }
+  if (n > 0) state.events.push({ type: 'warn', text: `고함에 ${n}마리가 더 깨어났다` });
+}
+
+/** 세상 한 턴: 아직 나를 모르는 몬스터 */
+export function senseTurn(state: GameState): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const h = state.hero;
+  const noise = Math.max(0, (t.noise ?? 0) - ((h.mods?.quietStep ?? 0) > 0 ? 1 : 0));
+  if (state.run?.carry === true && t.n % 16 === 0) {
+    // 저주받은 유물이 둘레의 적을 부른다
+    const near = state.monsters.find((m) => m.alive && !m.active && m.mood !== undefined && Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 14);
+    if (near !== undefined) wake(state, near, '유물의 속삭임을 듣고 깨어났다');
+  }
+  let sight = -1;
+  for (const m of state.monsters) {
+    if (!m.alive || m.active || m.mood === undefined) continue;
+    const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
+    if (d > 9) continue;
+    if (m.stun > 0) continue;
+    const los = hasLineOfSight(state, m.x, m.y, h.x, h.y);
+    if (m.mood === 'sleep') {
+      if (noise >= 4 && d <= noise && (los || d <= 3)) wake(state, m, '소리에 잠에서 깼다');
+      else if (d <= 1 && noise >= 2 && rngPercent(state) < 20) wake(state, m, '인기척에 잠에서 깼다');
+      continue;
+    }
+    if (sight < 0) sight = sightNow(state);
+    if (los && d <= sight && inFront(m, h.x, h.y)) {
+      wake(state, m, '나를 알아챘다!');
+      continue;
+    }
+    if (noise >= 4 && d <= noise && (los || d <= 3)) {
+      wake(state, m, '소리를 듣고 달려온다');
+      continue;
+    }
+    if (d <= 1 && noise >= 2 && rngPercent(state) < 35) {
+      wake(state, m, '인기척에 돌아봤다');
+      continue;
+    }
+    if (m.mood === 'patrol' && (t.n + m.id) % 2 === 0) patrol(state, m);
+    else if (m.mood === 'watch' && (t.n + m.id * 3) % 9 === 0) m.look = DIRS[(DIRS.indexOf(m.look ?? 'down') + 1) % 4];
+  }
+}
+
+/** 순찰: 앞으로 걷다가 막히면 돌아선다 (방 밖으로는 나가지 않는다) */
+function patrol(state: GameState, m: Monster): void {
+  const at = DIRS.indexOf(m.look ?? 'down');
+  for (const k of [0, 1, 3, 2]) {
+    const dir = DIRS[(at + k) % 4];
+    const x = m.x + VEC[dir][0];
+    const y = m.y + VEC[dir][1];
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
+    const i = y * state.width + x;
+    if (state.roomOf[i] !== m.roomId || isBlockingTile(state.tiles[i]) || groundBlocked(state, i) || monsterAt(state, x, y) !== undefined || (x === state.hero.x && y === state.hero.y)) continue;
+    m.look = dir;
+    if (k === 0 || k === 2) {
+      m.x = x;
+      m.y = y;
+    }
+    return;
+  }
+}
+
+/** 놓쳤다: 한참 못 보면 그 자리에서 다시 경계를 선다 */
+export function loseTrack(state: GameState, m: Monster): boolean {
+  const h = state.hero;
+  const def = defOf(state, m);
+  if (def.boss === true || def.named !== undefined || !m.roomSpawn || state.run?.carry === true) return false;
+  const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
+  if (d <= 4 || hasLineOfSight(state, m.x, m.y, h.x, h.y)) {
+    m.lost = 0;
+    return false;
+  }
+  m.lost = (m.lost ?? 0) + 1;
+  if (m.lost < 14) return false;
+  m.active = false;
+  m.mood = 'watch';
+  m.look = DIRS[m.id % 4];
+  m.lost = 0;
+  return true;
+}

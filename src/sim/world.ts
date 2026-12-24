@@ -1,6 +1,7 @@
 // 맵 위 몬스터 이동. 탐험 중에도, 전투 중에도(전투에 참여하지 않은 몬스터) 돌아간다.
 import { defOf } from './monsters';
 import { GAUGE_MAX, isBlockingTile } from './constants';
+import { groundBlocked } from './ground';
 import type { GameState, Monster } from './types';
 import { manhattan } from './util';
 
@@ -46,7 +47,7 @@ export function distanceField(state: GameState, sources: readonly { x: number; y
       if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
       const ni = ny * width + nx;
       // 무너진 곳은 몬스터도 지나가지 못한다
-      if (isBlockingTile(tiles[ni]) || state.collapsed[ni] === 1 || dist[ni] !== INF) continue;
+      if (isBlockingTile(tiles[ni]) || state.collapsed[ni] === 1 || dist[ni] !== INF || groundBlocked(state, ni)) continue;
       dist[ni] = d + 1;
       queue[tail++] = ni;
     }
@@ -68,7 +69,7 @@ function moveToward(state: GameState, m: Monster, field: Int16Array, targets: re
     if (nx < 0 || ny < 0 || nx >= state.width || ny >= state.height) continue;
     if (field[ny * state.width + nx] >= cur) continue;
     if (targets.some((t) => t.x === nx && t.y === ny)) continue;
-    if (monsterAt(state, nx, ny)) continue;
+    if (monsterAt(state, nx, ny) || groundBlocked(state, ny * state.width + nx)) continue;
     m.x = nx;
     m.y = ny;
     return;

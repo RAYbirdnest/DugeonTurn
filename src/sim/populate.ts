@@ -3,6 +3,8 @@
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
 import { bossPoolFor, CLASSES, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
+import { toughen } from './floors';
+import { setMood } from './stealth';
 import { addChest } from './inventory';
 import { baseIdsWhere, isPlayableBase, itemValue, makeItem, rollItemOf, type LootCtx } from './items';
 import { createRng, type Rng } from './rng';
@@ -157,7 +159,9 @@ function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
 }
 
 export function populateDungeon(state: GameState): void {
-  const rng = createRng((state.seed ^ 0x5bd1e995) >>> 0);
+  const floor = state.floor;
+  const mut = state.run?.mutator;
+  const rng = createRng((state.seed ^ 0x5bd1e995 ^ Math.imul((floor ?? 1) - 1, 0x27d4eb2f)) >>> 0);
   const diff = state.difficulty;
   const monPool = monsterPoolFor(state.dungeonTheme);
   const bossPool = bossPoolFor(state.dungeonTheme);
@@ -197,34 +201,43 @@ export function populateDungeon(state: GameState): void {
     const p = at ?? spot(r, true);
     if (p === null) return;
     taken.add(p.y * state.width + p.x);
-    state.monsters.push(createMonster(state.monsters.length, kind, p.x, p.y, r.id, tier, true));
+    const m = createMonster(state.monsters.length, kind, p.x, p.y, r.id, tier, true);
+    toughen(state, m);
+    // 혼자 하는 던전: 처음에는 나를 모른다
+    if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare');
+    state.monsters.push(m);
   };
 
   const plain = others.filter((r) => r !== bossRoom && !r.locked);
-  const namedRoom = rng.int(0, 99) < NAMED_PCT[diff] && plain.length > 0 ? plain[rng.int(0, plain.length - 1)] : null;
+  const hunt = floor === 2 && state.run?.contract === 'named';
+  const namedRoom = (rng.int(0, 99) < NAMED_PCT[diff] || hunt) && plain.length > 0 ? plain[rng.int(0, plain.length - 1)] : null;
 
   for (const room of others) {
-    if (room === bossRoom) {
+    if (room === bossRoom && floor === 1) {
+      // 1층에는 보스가 없다: 가장 먼 방을 정예가 지킨다
+      for (let k = 0; k < 2; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
+    } else if (room === bossRoom) {
       const c = center(room);
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
-      addMon(rng.pick(bossPool), room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
+      addMon(floor === undefined ? rng.pick(bossPool) : bossPool[(state.seed + floor) % bossPool.length], room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
       const guards = diff === 'nightmare' ? 2 : 1;
       for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
     } else if (room.locked) {
       const n = rng.int(2, 3);
       for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
     } else {
-      const n = diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 3);
-      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
+      const strong = mut === 'champions';
+      const n = Math.max(1, (diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 3)) - (strong ? 1 : 0));
+      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, strong && rng.int(0, 99) < 60 ? 'elite' : 'normal'));
       if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }
     if (room.locked) {
       const p = spot(room, true);
       if (p !== null) addChest(state, p.x, p.y, { tier: 'vault' });
-    } else if (rng.int(0, 99) < CHEST_ROOM_PCT) {
+    } else if (rng.int(0, 99) < (mut === 'rich' ? 100 : CHEST_ROOM_PCT)) {
       const p = spot(room, false);
-      if (p !== null) addChest(state, p.x, p.y, { mimic: room !== bossRoom && rng.int(0, 99) < MIMIC_PCT });
+      if (p !== null) addChest(state, p.x, p.y, { mimic: room !== bossRoom && rng.int(0, 99) < (mut === 'rich' ? 25 : MIMIC_PCT) });
     }
   }
 
@@ -238,6 +251,12 @@ export function populateDungeon(state: GameState): void {
     if (p === null) continue;
     const kind = pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
     state.sites.push({ id: state.sites.length + 1, kind, x: p.x, y: p.y, used: false });
+  }
+
+  if (floor === 2 && state.run !== undefined && state.run.contract === 'relic' && state.run.carry !== true) {
+    const room = siteRooms[rng.int(0, Math.max(0, siteRooms.length - 1))] ?? plain[0];
+    const p = room === undefined ? null : spot(room, true);
+    if (p !== null) state.run.relic = p;
   }
 
   // 던전 내 고블린 상인 배치 (일반 방 중 1곳)
