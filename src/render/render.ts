@@ -190,7 +190,7 @@ function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null, tu
       const y = r.y + r.h * 0.42;
       const q = r.w * 0.24;
       ctx.save();
-      ctx.fillStyle = 'rgba(24,50,64,0.9)';
+      ctx.fillStyle = 'rgba(24,50,64,0.62)';
       roundRect(ctx, r.x, r.y, r.w, r.h, 14);
       ctx.fill();
       ctx.strokeStyle = 'rgba(143,232,255,0.75)';
@@ -222,7 +222,9 @@ function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null, tu
     { dir: 'right', x: p.cx + k / 2, y: p.cy - k / 2, arrow: '▶' },
   ];
   ctx.save();
-  ctx.fillStyle = 'rgba(12,9,6,0.5)';
+  // 1인칭에서는 뒤의 적이 비쳐 보이게 옅게 그린다
+  const see = turns ? 0.5 : 0.85;
+  ctx.fillStyle = `rgba(12,9,6,${turns ? 0.2 : 0.5})`;
   ctx.beginPath();
   ctx.arc(p.cx, p.cy, k * 1.55, 0, Math.PI * 2);
   ctx.fill();
@@ -232,8 +234,8 @@ function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null, tu
   for (const a of arms) {
     const on = a.dir === active;
     const g = ctx.createLinearGradient(0, a.y, 0, a.y + k);
-    g.addColorStop(0, on ? '#8a6a2c' : 'rgba(58,47,35,0.85)');
-    g.addColorStop(1, on ? '#4a3612' : 'rgba(26,21,16,0.85)');
+    g.addColorStop(0, on ? '#8a6a2c' : `rgba(58,47,35,${see})`);
+    g.addColorStop(1, on ? '#4a3612' : `rgba(26,21,16,${see})`);
     ctx.fillStyle = g;
     roundRect(ctx, a.x + 3, a.y + 3 + (on ? 1 : 0), k - 6, k - 6, 10);
     ctx.fill();
