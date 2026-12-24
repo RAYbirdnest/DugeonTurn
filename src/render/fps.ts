@@ -960,8 +960,16 @@ function drawAct(ctx: CanvasRenderingContext2D): void {
     const img = hand ?? lookupItemImage('potion');
     const s = H * (hand !== null ? 0.86 : 0.46);
     const gulp = tilt > 0.9 ? Math.sin(act.t / 70) * H * 0.006 : 0;
-    ctx.translate(w * (0.42 + 0.05 * tilt), H * (1.25 - 0.62 * up + 0.02 * tilt) + gulp);
-    ctx.rotate(-0.15 + 2.45 * tilt);
+    if (hand !== null) {
+      // 손과 소매가 이어진 그림: 소매 끝이 화면 밖에 있도록 뒤집지 않고, 입가로 당겨 크게 기울인다
+      const near = 1 + 0.55 * tilt;
+      ctx.translate(w * (0.55 - 0.04 * tilt), H * (1.5 - 0.85 * up + 0.16 * tilt) + gulp * 2);
+      ctx.rotate(0.12 - 0.55 * tilt);
+      ctx.scale(near, near);
+    } else {
+      ctx.translate(w * (0.42 + 0.05 * tilt), H * (1.25 - 0.62 * up + 0.02 * tilt) + gulp);
+      ctx.rotate(-0.15 + 2.45 * tilt);
+    }
     if (img !== null) {
       const r = img.naturalWidth / img.naturalHeight;
       // 손 그림은 병이 위쪽에 있다
@@ -993,7 +1001,7 @@ function drawAct(ctx: CanvasRenderingContext2D): void {
       ctx.drawImage(done, x0, -H2 / 2, W2, H2);
       ctx.restore();
       const roll = propImage('hands/bandage_roll.webp');
-      if (roll !== null && at < 0.69) ctx.drawImage(roll, x0 + W2 * at - H2 * 0.18, Math.cos(((p - 0.18) / 0.62) * Math.PI * 10) * H2 * 0.3 - H2 * 0.18, H2 * 0.36, H2 * 0.36);
+      if (roll !== null && at < 0.6) ctx.drawImage(roll, x0 + W2 * at - H2 * 0.18, Math.cos(((p - 0.18) / 0.62) * Math.PI * 10) * H2 * 0.3 - H2 * 0.18, H2 * 0.36, H2 * 0.36);
       ctx.restore();
       healGlow(ctx, p, act);
       return;
