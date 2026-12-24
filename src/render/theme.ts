@@ -292,7 +292,9 @@ let floaters: Floater[] = [];
 const smoothVals = new Map<string, number>();
 
 /** 진동을 쓸지 (설정) */
-export const feedback: { vibrate: boolean; onHaptic: ((kind: 'tap' | 'ok' | 'err' | 'heavy') => void) | null } = { vibrate: true, onHaptic: null };
+/** 진동 종류: hit 때림 · crit 크게 때림 · guard 막음 · parry 완벽한 막기 */
+export type HapticKind = 'tap' | 'ok' | 'err' | 'heavy' | 'hit' | 'crit' | 'guard' | 'parry';
+export const feedback: { vibrate: boolean; onHaptic: ((kind: HapticKind) => void) | null } = { vibrate: true, onHaptic: null };
 
 const RIPPLE_MS = 420;
 const SHAKE_MS = 380;
@@ -374,12 +376,12 @@ export function hot(r: Rect): boolean {
   return over;
 }
 
-export function haptic(kind: 'tap' | 'ok' | 'err' | 'heavy'): void {
+export function haptic(kind: HapticKind): void {
   feedback.onHaptic?.(kind);
   if (!feedback.vibrate || !UI.touch) return;
   const nav = navigator as Navigator & { vibrate?: (p: number | number[]) => boolean };
   if (typeof nav.vibrate !== 'function') return;
-  const pattern: number | number[] = kind === 'tap' ? 7 : kind === 'ok' ? 18 : kind === 'err' ? [28, 45, 28] : 45;
+  const pattern: number | number[] = kind === 'tap' ? 7 : kind === 'ok' ? 18 : kind === 'err' ? [28, 45, 28] : kind === 'hit' ? 14 : kind === 'crit' ? [34, 26, 20] : kind === 'guard' ? 26 : kind === 'parry' ? [16, 22, 52] : 45;
   try {
     nav.vibrate(pattern);
   } catch {

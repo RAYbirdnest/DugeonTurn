@@ -9,7 +9,7 @@ import { DIR_VEC } from '../sim/turn';
 import { isVisible } from '../sim/vision';
 import type { Cmd, GameState, Monster, TurnAction } from '../sim/types';
 import { type Rect, type TurnButtons, UI } from './layout';
-import { fpsAct, noteFps } from './fps';
+import { fpsAct, fpsHp, noteFps } from './fps';
 import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
 import { drawSkillIcon } from './skillIcons';
@@ -121,28 +121,20 @@ function screenOf(x: number, y: number): { x: number; y: number } {
 const LOG_COLOR: Partial<Record<string, string>> = { heroHit: '#f2e6c8', monsterHit: '#ff9a86', warn: '#ffd24a', kill: '#8fd06a', perk: '#c9a8ff', item: '#8fe0b0', groggy: '#ffd24a', checkResolved: '#8fe8ff' };
 
 /** 이번 턴에 있었던 일을 소리로 */
-function turnSounds(state: GameState, hurt: boolean, cmd: Cmd): void {
+function turnSounds(state: GameState, cmd: Cmd): void {
   const t = state.turn;
   if (t === undefined) return;
   const cls = state.hero.classId;
-  const dealt = t.hits.filter((x) => !x.hero);
   const motion = fpsAct();
   const used = state.turn?.used;
   if (used !== undefined) sfx(used === 'light' ? 'ignite' : used === 'douse' ? 'douse' : used === 'lever' ? 'lever' : used === 'bell' ? 'bell' : 'item', 120);
   else if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : motion === 'kick' ? 'block' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : motion === 'kick' ? 120 : 0);
-  else if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
+  else if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : cls === 'barbarian' ? 'swingHeavy' : cls === 'rogue' ? 'swingLight' : 'swing');
   // fps.ts의 연출 시각에 맞춘다: 내 공격 170ms · 몬스터 공격 420ms
   const mine = t.acted ? 170 : 0;
   const foe = t.acted ? 420 : 110;
-  if (dealt.length > 0) sfx(dealt.some((x) => x.crit) ? 'crit' : dealt.every((x) => x.blocked) ? 'block' : 'hit', mine);
   const has = (type: string, word = ''): boolean => state.events.some((e) => e.type === type && e.text.includes(word));
-  if (has('kill')) sfx('kill', mine + 70);
-  if (has('checkResolved', '회피')) sfx('dodge', foe - 40);
-  if (has('checkResolved', '완벽한 막기')) {
-    sfx('block', foe - 20);
-    sfx('crit', foe + 240);
-  }
-  if (hurt) sfx(t.guard !== '' ? 'block' : 'hurt', foe);
+  // 때리고 맞는 소리는 fps.ts가 닿는 순간에 낸다 (재질마다 다르다)
   if (has('warn', '터졌다')) sfx('boom', foe);
   if (has('groggy')) sfx('groggy', mine + 60);
   if (has('perk', '한 번 더')) sfx('extra', 160);
@@ -150,14 +142,12 @@ function turnSounds(state: GameState, hurt: boolean, cmd: Cmd): void {
   if (has('warn', '준비한다') || has('warn', '부풀어') || has('warn', '페이즈!')) sfx('warn', foe + 60);
 }
 
-/** 한 턴이 끝난 뒤: 숫자 · 몸짓 · 기록을 띄운다. 내가 피해를 입었으면 true */
-export function noteTurn(state: GameState, now: number, cmd: Cmd): boolean {
+/** 한 턴이 끝난 뒤: 숫자 · 몸짓 · 기록을 띄운다. */
+export function noteTurn(state: GameState, now: number, cmd: Cmd): void {
   const t = state.turn;
-  if (t === undefined) return false;
+  if (t === undefined) return;
   own(state);
   noteFps(state, cmd);
-  let hurt = false;
-  for (const hit of t.hits) if (hit.hero) hurt = true;
   for (const ev of state.events) {
     const color = LOG_COLOR[ev.type];
     if (color === undefined && ev.type !== 'info') continue;
@@ -165,8 +155,7 @@ export function noteTurn(state: GameState, now: number, cmd: Cmd): boolean {
     logs.unshift({ text: ev.text, color: color ?? T.textSub, at: now });
   }
   if (logs.length > 8) logs.length = 8;
-  turnSounds(state, hurt, cmd);
-  return hurt;
+  turnSounds(state, cmd);
 }
 
 function tileRect(state: GameState, i: number): { x: number; y: number } {
@@ -567,8 +556,11 @@ export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: Ga
   txt(ctx, fit(ctx, tags.join(' · '), bw * 0.68, 11, true), x + bw, y + 8, 11, (b.regenTicks ?? 0) > 0 ? '#ff9a86' : '#e6d8b8', { align: 'right', bold: true, baseline: 'middle' });
   ctx.fillStyle = '#2a120e';
   ctx.fillRect(x, y + 19, bw, 12);
+  const bar = fpsHp(m);
+  ctx.fillStyle = '#ffe2b0';
+  ctx.fillRect(x, y + 19, (bw * bar.ghost) / m.maxHp, 12);
   ctx.fillStyle = (b.vulnTicks ?? 0) > 0 ? '#ff8a5a' : '#c8402c';
-  ctx.fillRect(x, y + 19, (bw * Math.max(0, m.hp)) / m.maxHp, 12);
+  ctx.fillRect(x, y + 19, (bw * bar.hp) / m.maxHp, 12);
   txt(ctx, `${m.hp} / ${m.maxHp}`, x + bw / 2, y + 26, 10, '#fff2e0', { align: 'center', bold: true, baseline: 'middle' });
 }
 

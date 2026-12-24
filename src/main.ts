@@ -101,8 +101,9 @@ import { frontTarget } from './sim/devices';
 import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, groundBlocked } from './sim/ground';
 import { CONTRACT_IDS, CONTRACTS, contractGold, MUTATOR_IDS, MUTATORS, newRun, type ContractId, type MutatorId } from './sim/run';
 import { isVisible } from './sim/vision';
-import { cancelPattern, drawPattern, type PatDir, patternActive, patternDown, patternInput, patternMove, patternPress, patternRelease, patternUp, startPattern, tickPattern } from './render/fpsPattern';
-import { finishTarget, fpsBanner, fpsBusy, fpsMonsterAt, fpsCueAt, fpsTileAt, setFpsSoft, relDir } from './render/fps';
+import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive, patternDown, patternInput, patternMove, patternPress, patternRelease, patternUp, startFinish, startGuard, tickPattern } from './render/fpsPattern';
+import { armOf } from './render/impact';
+import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsCueAt, fpsTileAt, setFpsSoft, relDir } from './render/fps';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
@@ -3139,11 +3140,18 @@ function beginGuard(wind: TurnWind): void {
     // 왕의 3연 참격은 갈수록 빨라진다
     limit = tag === 'tripleSlash' ? 980 - guardChain.i * 100 : 950;
   }
-  startPattern(
-    'guard',
+  // 공격의 종류가 막는 모양을 정한다: 내려찍기 · 휩쓸기 · 연속 공격 · 날아오는 공격
+  const far = foe !== undefined && Math.max(Math.abs(foe.x - state.hero.x), Math.abs(foe.y - state.hero.y)) > 1;
+  const form: GuardForm = tag === 'tripleSlash' ? (guardChain?.i === 2 ? 'sweep' : 'heavy') : tag === 'bloodWave' ? 'sweep' : tag !== undefined ? 'shot' : wind.check === 'swipe' ? 'sweep' : wind.check === 'multi' ? 'flurry' : far && wind.charge !== true ? 'shot' : 'heavy';
+  startGuard(
     {
       family: state.hero.classId,
+      form,
+      arm: wind.pull === true ? 'chain' : armOf(foe?.kind ?? 'goblin', far && wind.charge !== true),
       limitMs: limit,
+      foe: wind.monsterId,
+      label: wind.name,
+      beat: fpsGuardBeat,
       ...(tag === 'bloodWave' ? { mod: 'feint' as const } : tag === 'hellEruption' ? { mod: 'double' as const } : {}),
       ...(guardChain !== null && guardChain.total > 1 ? { chain: `${guardChain.i}/${guardChain.total}` } : {}),
     },
@@ -3190,9 +3198,9 @@ function turnAct(act: TurnAction | 'wait'): void {
   if (act === 'basic') {
     const foe = finishTarget(state);
     if (foe !== null) {
-      startPattern('finish', { family: h.classId, limitMs: 1500, big: defOf(state, foe).boss === true && state.training !== true }, now, (grade) => {
+      startFinish({ family: h.classId, big: defOf(state, foe).boss === true && state.training !== true, beat: (ang, at) => fpsFinishBeat(state, foe.id, ang, at) }, now, (grade) => {
         pending.push({ kind: 'tact', action: 'basic', target: foe.id, finish: grade });
-        if (grade === 'perfect') fpsBanner('마무리!', '#ffd24a');
+        if (grade !== 'good') fpsBanner(grade === 'perfect' ? '완벽한 마무리!' : '마무리!', '#ffd24a');
       });
       return;
     }
@@ -6360,9 +6368,7 @@ function tickOnce(): void {
   step(state, cmd);
   if (isAdminNow()) applyAdminGodMode(state, adminFlags);
   if (cmd !== null && state.turn !== undefined && cmd.kind === 'move' && !state.turn.acted) sfx('step');
-  if (cmd !== null && noteTurn(state, performance.now(), cmd)) {
-    haptic('err');
-  }
+  if (cmd !== null) noteTurn(state, performance.now(), cmd);
   if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
   if (cmd !== null) terrainTips();
   if (state.phase === 'dead' || state.phase === 'escaped') {
