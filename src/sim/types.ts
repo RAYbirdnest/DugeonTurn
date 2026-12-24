@@ -653,6 +653,9 @@ export interface BossRaidState {
 
 /** 보스 전용 전투 기믹 상태 */
 export interface BossState {
+  /** v5.0 새 보스: 기믹까지 센 턴 · 이졸데가 자리를 옮긴 횟수 */
+  step?: number;
+  blinks?: number;
   phase: 1 | 2;
   /** 파괴 가능 부위 (해골 왕: 왕의 대방패) */
   partName?: string;
@@ -757,6 +760,8 @@ export interface TurnWind {
   bossTag?: Check['bossTag'];
   /** 돌진: 떨어질 때 몬스터가 이 줄을 따라 달린다 */
   charge?: boolean;
+  /** 사슬: 맞으면 끌려간다 */
+  pull?: boolean;
   /** 떨어진 자리에 거미줄을 남긴다 */
   web?: boolean;
 }

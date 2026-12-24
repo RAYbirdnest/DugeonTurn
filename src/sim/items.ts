@@ -414,6 +414,14 @@ export const MONSTER_MATERIAL: Readonly<Partial<Record<MonsterKind, string>>> = 
   abyssDemon: 'infernoEmber',
   ashExecutioner: 'infernoEmber',
   lordMalok: 'malokHeart',
+  boltGuard: 'cursedPlate',
+  candleMaid: 'crimsonCrystal',
+  graveHound: 'crimsonCrystal',
+  duchessIsolde: 'vladChaliceShard',
+  ashShaman: 'infernoEmber',
+  chainWarden: 'infernoEmber',
+  emberWisp: 'infernoEmber',
+  warlordAskar: 'malokHeart',
 };
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');

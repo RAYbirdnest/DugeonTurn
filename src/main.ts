@@ -3890,7 +3890,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
   // 탐험 상호작용 (F · 적이 없을 때는 E와 Space도): 발밑 상자·시체·이벤트·미믹
-  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || (e.code === 'Space' && !inDanger(state)))) {
+  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || (e.code === 'Space' && !inDanger(state) && interactTarget(state)?.kind !== 'torch'))) {
     if (interactTarget(state) !== null) {
       e.preventDefault();
       if (!e.repeat) interactNow();

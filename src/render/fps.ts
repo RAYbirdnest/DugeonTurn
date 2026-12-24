@@ -22,7 +22,7 @@ import { patternActive, patternDir, patternKind } from './fpsPattern';
 import { getInfernoImage, type InfernoAssetKey } from './infernoImages';
 import { lookupItemImage } from './itemImages';
 import { exploreLayout, type Rect, UI } from './layout';
-import { monsterImage } from './monsterImages';
+import { monsterImage, standInTint } from './monsterImages';
 import { roundRect, txt } from './theme';
 
 export const DIR_ORDER: readonly Dir[] = ['up', 'right', 'down', 'left'];
@@ -685,7 +685,7 @@ function occluded(ctx: CanvasRenderingContext2D, c: Cam, x0: number, x1: number,
 const lightAt = (z: number): number => cl(1.3 / (1 + z * z * 0.085));
 
 /** 작은 몬스터 · 큰 몬스터 */
-const SIZE: Partial<Record<string, number>> = { rat: 0.56, slime: 0.66, spider: 0.66, goblin: 0.78, hellImp: 0.78, mimic: 0.7, skeletonArcher: 0.88, orc: 0.96, magmaGolem: 1.0, stalker: 1.04 };
+const SIZE: Partial<Record<string, number>> = { rat: 0.56, slime: 0.66, spider: 0.66, goblin: 0.78, hellImp: 0.78, mimic: 0.7, graveHound: 0.7, emberWisp: 0.66, chainWarden: 1.02, skeletonArcher: 0.88, orc: 0.96, magmaGolem: 1.0, stalker: 1.04 };
 function sizeOf(state: GameState, m: Monster): number {
   const def = defOf(state, m);
   return SIZE[m.kind] ?? (def.boss === true ? 1.12 : def.named !== undefined ? 1.04 : 0.88);
@@ -727,6 +727,11 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
       return;
     }
     ctx.drawImage(img, -hh / 2, -tall, hh, tall);
+    const tone = standInTint(m.kind);
+    if (tone !== null) {
+      ctx.globalAlpha = (1 - die * die) * 0.42;
+      ctx.drawImage(silhouette(m.kind, img, tone), -hh / 2, -tall, hh, tall);
+    }
     const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, e.x, e.y) * 0.7);
     if (l < 0.97) {
       ctx.globalAlpha = (1 - die * die) * (1 - l);

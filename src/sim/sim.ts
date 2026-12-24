@@ -293,7 +293,7 @@ export function interactTarget(state: GameState): InteractTarget | null {
   const c = accessibleContainer(state);
   if (c !== undefined && (c.kind === 'chest' || c.items.length > 0)) return { kind: 'container', label: c.label };
   const k = state.turn !== undefined && state.training !== true && state.ground !== undefined ? torchAhead(state) : -1;
-  if (k >= 0 && !torchOut(state, k)) return { kind: 'torch', label: '횃불 끄기' };
+  if (k >= 0 && state.run?.mutator !== 'dark') return { kind: 'torch', label: torchOut(state, k) ? '횃불 붙이기' : '횃불 끄기' };
   return null;
 }
 
@@ -314,7 +314,13 @@ function interactHere(state: GameState): void {
     return;
   }
   if (what?.kind === 'torch') {
-    (state.doused ??= []).push(torchAhead(state));
+    const k = torchAhead(state);
+    if (torchOut(state, k)) {
+      state.doused = (state.doused ?? []).filter((x) => x !== k);
+      state.events.push({ type: 'item', text: '횃불에 다시 불을 붙였다' });
+      return;
+    }
+    (state.doused ??= []).push(k);
     state.events.push({ type: 'item', text: '횃불을 껐다. 어두운 곳에서는 적이 나를 잘 못 본다' });
     return;
   }

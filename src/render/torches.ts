@@ -45,7 +45,7 @@ function build(state: GameState): Cache {
   return { key: keyOf(state), light: out };
 }
 
-const keyOf = (state: GameState): string => `${state.doused?.length ?? 0}:${state.run?.mutator === 'dark' ? 1 : 0}`;
+const keyOf = (state: GameState): string => `${(state.doused ?? []).join(',')}:${state.run?.mutator === 'dark' ? 1 : 0}`;
 
 export function torchLight(state: GameState): Float32Array {
   let c = cache.get(state.tiles);

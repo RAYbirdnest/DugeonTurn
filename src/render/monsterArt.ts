@@ -1,5 +1,6 @@
 // 전투 화면 몬스터 전용 24×24 픽셀 아트 (19종: 일반 10 · 미믹 · 보스 2 · 네임드 4 · 추격자 · 고스트).
 // 오프스크린 캔버스에 한 번 그려 캐시해서 매 프레임 drawImage 한 번으로 빠르게 그린다 (shadowBlur 미사용).
+import { STAND_IN } from '../sim/data';
 import type { MonsterKind } from '../sim/data';
 import { drawMonsterImage, type MonsterPose } from './monsterImages';
 
@@ -40,7 +41,7 @@ const PALETTE: Record<string, string> = {
   V: '#644aa8',
 };
 
-const SPRITES: Record<MonsterKind, readonly string[]> = {
+const SPRITES: Partial<Record<MonsterKind, readonly string[]>> = {
   goblin: [
     '........................',
     '........................',
@@ -856,6 +857,9 @@ function cellAt(rows: readonly string[], x: number, y: number): string {
   return rows[y][x] ?? '.';
 }
 
+/** 도트가 없는 새 몬스터는 닮은 몬스터의 도트를 빌린다 */
+const spriteOf = (kind: MonsterKind): readonly string[] => SPRITES[kind] ?? SPRITES[STAND_IN[kind]?.kind ?? 'goblin'] ?? [];
+
 function renderGrid(ctx: CanvasRenderingContext2D, rows: readonly string[], mode: 'normal' | 'silhouette' | 'flash', rim: string, ox: number, oy: number, cell: number): void {
   const at = (i: number, o: number): number => Math.round(o + i * cell);
   for (let y = 0; y < N; y++) {
@@ -892,7 +896,7 @@ function spriteCanvas(kind: MonsterKind, mode: 'normal' | 'silhouette' | 'flash'
   c.height = N;
   const g = c.getContext('2d');
   if (g === null) return null;
-  renderGrid(g, SPRITES[kind], mode, rim, 0, 0, 1);
+  renderGrid(g, spriteOf(kind), mode, rim, 0, 0, 1);
   cache.set(key, c);
   return c;
 }
@@ -927,7 +931,7 @@ export function drawMonsterArt(
   if (img !== null) {
     ctx.drawImage(img, x, y, w, h);
   } else {
-    renderGrid(ctx, SPRITES[kind], mode, rimColor, x, y, w / N);
+    renderGrid(ctx, spriteOf(kind), mode, rimColor, x, y, w / N);
   }
   if (flashAlpha > 0.01 && !silhouette) {
     const flash = spriteCanvas(kind, 'flash', rimColor);
@@ -935,7 +939,7 @@ export function drawMonsterArt(
     if (flash !== null) {
       ctx.drawImage(flash, x, y, w, h);
     } else {
-      renderGrid(ctx, SPRITES[kind], 'flash', rimColor, x, y, w / N);
+      renderGrid(ctx, spriteOf(kind), 'flash', rimColor, x, y, w / N);
     }
   }
   ctx.restore();

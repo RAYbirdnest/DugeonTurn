@@ -2,6 +2,7 @@
 import { hurtHero, turnBlast, turnFall } from './combat';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
 import { isRealBoss } from './boss';
+import { askarBlasted } from './boss2';
 import { burning, G_BARREL, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, SPIKE_EVERY } from './ground';
 import { addChest } from './inventory';
 import { defOf } from './monsters';
@@ -263,7 +264,10 @@ export function stepBombs(state: GameState): void {
       if (over(state)) return;
     }
     for (const m of [...state.monsters]) {
-      if (m.alive && b.tiles.includes(m.y * W + m.x)) trapHurt(state, m, keg ? 50 : 35, keg ? 9 : 8, '폭발');
+      if (m.alive && b.tiles.includes(m.y * W + m.x)) {
+        trapHurt(state, m, keg ? 50 : 35, keg ? 9 : 8, '폭발');
+        if (keg) askarBlasted(state, m);
+      }
       if (over(state)) return;
     }
     for (const i of b.tiles) {

@@ -7,6 +7,7 @@ import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
 import { SKILLS, type SkillId } from './data';
 import { G_BARREL, G_PIT, groundAt, groundBlocked } from './ground';
 import { contractStep } from './run';
+import { newBossTurn } from './boss2';
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
@@ -15,7 +16,7 @@ import { stepPhases, updateExtraction } from './phases';
 import { rngPercent } from './rng';
 import type { Dir, GameState, Monster, PatternGrade, TurnAction, TurnWind } from './types';
 import { manhattan, pct } from './util';
-import { hasLineOfSight, isVisible } from './vision';
+import { hasLineOfSight, isVisible, revealAround } from './vision';
 import { distanceField, monsterAt, stepToward } from './world';
 
 export const DIR_VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -426,6 +427,21 @@ function resolveWind(state: GameState, w: TurnWind): void {
   const guarded = t.guard !== '';
   if (w.bossTag !== undefined) t.worst = Math.max(t.worst, guarded ? 1 : 2);
   const hit = strike(state, m, pct(w.damage, isRealBoss(m) ? BOSS_HEAVY_DMG_PCT : HEAVY_DMG_PCT), w.name, w);
+  if (hit && w.pull === true && !guarded && !over(state)) {
+    // 사슬에 끌려간다 (구덩이 앞에서는 멈춘다)
+    const dx = Math.sign(m.x - h.x);
+    const dy = Math.sign(m.y - h.y);
+    let n = 0;
+    while (n < 3 && manhattan(m.x, m.y, h.x, h.y) > 1 && freeTile(state, h.x + dx, h.y + dy)) {
+      h.x += dx;
+      h.y += dy;
+      n++;
+    }
+    if (n > 0) {
+      revealAround(state);
+      state.events.push({ type: 'warn', text: `사슬에 걸려 ${n}칸 끌려갔다` });
+    }
+  }
   if (hit && w.debuff !== undefined && !over(state)) debuffHeroTurn(state, guarded ? { ...w.debuff, ticks: Math.floor(w.debuff.ticks / 2) } : w.debuff);
 }
 
@@ -551,6 +567,21 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
       if (stepBest(state, m, (x, y) => (manhattan(x, y, h.x, h.y) > now ? 1 + Number(hasLineOfSight(state, x, y, h.x, h.y)) : 0))) return true;
     }
   }
+  if (role === 'hook' && sight && (m.roleCd ?? 0) <= 0 && d >= 2 && d <= 4 && (m.x === h.x || m.y === h.y) && t.winds.length < MAX_WINDS) {
+    const [fx, fy] = DIR_VEC[toDir(h.x - m.x, h.y - m.y)];
+    const tiles: number[] = [];
+    for (let i = 1; i <= 4; i++) {
+      const x = m.x + fx * i;
+      const y = m.y + fy * i;
+      if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) break;
+      tiles.push(y * state.width + x);
+    }
+    m.roleCd = 5;
+    m.castingCheckId = 1;
+    t.winds.push({ monsterId: m.id, tiles, name: '사슬 던지기', damage: pct(defOf(state, m).atk, 130), check: 'parry', delay: 0, aimed: true, pull: true });
+    state.events.push({ type: 'warn', text: `${josa(name, '이', '가')} 사슬을 돌린다` });
+    return true;
+  }
   if (role === 'charger' && sight && (m.roleCd ?? 0) <= 0 && d >= 2 && d <= 5 && (m.x === h.x || m.y === h.y) && t.winds.length < MAX_WINDS) {
     const [fx, fy] = DIR_VEC[toDir(h.x - m.x, h.y - m.y)];
     const tiles: number[] = [];
@@ -622,6 +653,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       if (d <= 1) return;
     }
   }
+  if (boss && newBossTurn(state, m)) return;
   if (loseTrack(state, m)) return;
   if (roleTurn(state, m, d, sight)) return;
   if (sight) {
@@ -657,6 +689,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
     }
   }
   // 이동 속도: 내 이동 속도와 견준다 (느린 몬스터는 가끔 쉬고, 빠른 몬스터는 가끔 두 칸)
+  const from = m.y * state.width + m.x;
   m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)));
   while (m.moveGauge >= 1000 && !over(state)) {
     m.moveGauge -= 1000;
@@ -673,6 +706,11 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
     }
     stepToward(state, m, field());
     if (role === 'shield') m.face = toDir(h.x - m.x, h.y - m.y);
+  }
+  if (role === 'ember' && m.y * state.width + m.x !== from) {
+    // 지나간 자리에 불이 남는다
+    ignite(state, from);
+    t.zones.push({ tiles: [from], left: 3, lava: true, fire: true });
   }
 }
 
