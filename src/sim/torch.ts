@@ -1,5 +1,6 @@
 // 던전 벽 횃불의 자리와 밝은 곳 (v5.0에서 render에서 옮김). 불을 끄면 그 둘레가 어두워져 적이 나를 잘 못 본다.
 import { isBlockingTile, TILE_WALL } from './constants';
+import { G_BRAZIER_LIT } from './ground';
 import type { Dir, GameState } from './types';
 import { hasLineOfSight } from './vision';
 
@@ -48,10 +49,21 @@ export function torchesOf(state: GameState): readonly Torch[] {
   return list;
 }
 
-export const torchOut = (state: GameState, k: number): boolean => state.run?.mutator === 'dark' || state.doused?.includes(k) === true;
+export const torchOut = (state: GameState, k: number): boolean => state.doused?.includes(k) === true;
 
-/** 횃불 빛이 닿는 칸 */
+/** 불 켜진 화로의 칸들 */
+export function litBraziers(state: GameState): number[] {
+  const out: number[] = [];
+  state.ground?.forEach((g, i) => {
+    if (g === G_BRAZIER_LIT) out.push(i);
+  });
+  return out;
+}
+
+/** 횃불이나 화로의 빛이 닿는 칸 */
 export function isLit(state: GameState, x: number, y: number): boolean {
+  const W = state.width;
+  if (litBraziers(state).some((i) => Math.max(Math.abs((i % W) - x), Math.abs(Math.floor(i / W) - y)) <= LIT + 1 && hasLineOfSight(state, i % W, Math.floor(i / W), x, y))) return true;
   return torchesOf(state).some((t, k) => Math.max(Math.abs(t.fx - x), Math.abs(t.fy - y)) <= LIT && !torchOut(state, k) && hasLineOfSight(state, t.fx, t.fy, x, y));
 }
 

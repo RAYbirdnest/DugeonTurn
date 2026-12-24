@@ -209,3 +209,182 @@ export function drawBoot(ctx: Ctx, w: number, h: number, k: number): void {
   }
   ctx.restore();
 }
+
+// ---- 손으로 다루는 것 (v5.1) --------------------------------------------------
+
+/** 어두운 곳에서는 색을 낮춘다 (l 0~1) */
+function lit(c: readonly [number, number, number], l: number): string {
+  const k = 0.18 + 0.82 * l;
+  return `rgb(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)})`;
+}
+
+/** 화로. (x, y)는 바닥 가운데, s는 높이 */
+export function drawBrazier(ctx: Ctx, x: number, y: number, s: number, now: number, on: boolean, seed: number, l: number): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.beginPath();
+  ctx.ellipse(x, y, s * 0.42, s * 0.09, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const top = y - s * 0.62;
+  if (on) {
+    const g = ctx.createRadialGradient(x, top - s * 0.2, 1, x, top - s * 0.2, s * 1.1);
+    g.addColorStop(0, 'rgba(255,170,80,0.36)');
+    g.addColorStop(1, 'rgba(255,120,30,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - s * 1.1, top - s * 1.3, s * 2.2, s * 2.2);
+    for (const [dx, k] of [[-0.17, 0.42], [0.18, 0.46], [0, 0.66]]) drawFlame(ctx, x + dx * s, top + s * 0.03, s * k, now, seed + dx * 9);
+  }
+  const img = propImage('props/brazier.webp');
+  if (img !== null) {
+    ctx.drawImage(img, x - s / 2, y - s, s, s);
+    return;
+  }
+  const b = on ? 1 : l;
+  // 세 다리
+  ctx.strokeStyle = lit([58, 50, 44], b);
+  ctx.lineWidth = s * 0.055;
+  ctx.lineCap = 'round';
+  for (const k of [-0.3, 0, 0.3]) {
+    ctx.beginPath();
+    ctx.moveTo(x + k * s * 0.55, y - s * 0.42);
+    ctx.lineTo(x + k * s, y - (k === 0 ? -s * 0.02 : s * 0.02));
+    ctx.stroke();
+  }
+  // 그릇
+  const g = ctx.createLinearGradient(x - s * 0.4, 0, x + s * 0.4, 0);
+  g.addColorStop(0, lit([44, 38, 34], b));
+  g.addColorStop(0.4, lit([112, 96, 80], b));
+  g.addColorStop(1, lit([34, 29, 26], b));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.4, top);
+  ctx.quadraticCurveTo(x - s * 0.32, y - s * 0.32, x, y - s * 0.31);
+  ctx.quadraticCurveTo(x + s * 0.32, y - s * 0.32, x + s * 0.4, top);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = on ? '#ff9a3a' : lit([30, 25, 22], l);
+  ctx.beginPath();
+  ctx.ellipse(x, top, s * 0.36, s * 0.05, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = lit([140, 120, 98], b);
+  ctx.lineWidth = s * 0.035;
+  ctx.beginPath();
+  ctx.ellipse(x, top, s * 0.4, s * 0.065, 0, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+/** 벽 지렛대. down 0~1: 내려간 정도 */
+export function drawLever(ctx: Ctx, x: number, y: number, u: number, down: number, l: number): void {
+  const s = u * 0.15;
+  const img = propImage(down > 0.5 ? 'props/lever_down.webp' : 'props/lever_up.webp');
+  if (img !== null) {
+    ctx.drawImage(img, x - s * 1.8, y - s * 1.8, s * 3.6, s * 3.6);
+    return;
+  }
+  ctx.fillStyle = lit([46, 40, 36], l);
+  ctx.fillRect(x - s * 0.62, y - s * 1.15, s * 1.24, s * 2.3);
+  ctx.strokeStyle = lit([104, 92, 78], l);
+  ctx.lineWidth = Math.max(1, s * 0.1);
+  ctx.strokeRect(x - s * 0.62, y - s * 1.15, s * 1.24, s * 2.3);
+  ctx.fillStyle = lit([12, 10, 9], l);
+  ctx.fillRect(x - s * 0.16, y - s * 0.85, s * 0.32, s * 1.7);
+  const ey = y + (down * 2 - 1) * s * 1.05;
+  ctx.strokeStyle = lit([150, 136, 116], l);
+  ctx.lineWidth = s * 0.24;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, ey);
+  ctx.stroke();
+  ctx.fillStyle = lit([190, 58, 40], l);
+  ctx.beginPath();
+  ctx.arc(x, ey, s * 0.34, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** 벽에 걸린 종. sway: 흔들린 각도 */
+export function drawBell(ctx: Ctx, x: number, y: number, u: number, sway: number, l: number): void {
+  const s = u * 0.17;
+  ctx.fillStyle = lit([60, 44, 30], l);
+  ctx.fillRect(x - s * 0.95, y - s * 1.25, s * 1.9, s * 0.26);
+  ctx.save();
+  ctx.translate(x, y - s * 1.02);
+  ctx.rotate(sway);
+  const img = propImage('props/bell.webp');
+  if (img !== null) {
+    ctx.drawImage(img, -s * 1.7, -s * 0.25, s * 3.4, s * 3.4);
+    ctx.restore();
+    return;
+  }
+  const g = ctx.createLinearGradient(-s * 0.8, 0, s * 0.8, 0);
+  g.addColorStop(0, lit([96, 66, 28], l));
+  g.addColorStop(0.35, lit([226, 178, 92], l));
+  g.addColorStop(1, lit([78, 50, 20], l));
+  ctx.fillStyle = lit([50, 36, 20], l);
+  ctx.beginPath();
+  ctx.arc(0, s * 1.72, s * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.16, 0);
+  ctx.bezierCurveTo(-s * 0.72, s * 0.14, -s * 0.42, s * 1.05, -s * 0.86, s * 1.55);
+  ctx.quadraticCurveTo(0, s * 1.78, s * 0.86, s * 1.55);
+  ctx.bezierCurveTo(s * 0.42, s * 1.05, s * 0.72, s * 0.14, s * 0.16, 0);
+  ctx.fill();
+  // 당기는 줄
+  ctx.strokeStyle = lit([170, 146, 104], l);
+  ctx.lineWidth = Math.max(1, s * 0.09);
+  ctx.beginPath();
+  ctx.moveTo(0, s * 1.8);
+  ctx.lineTo(0, s * 3);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 벽에 새긴 지도 */
+export function drawTablet(ctx: Ctx, x: number, y: number, u: number, l: number, read: boolean): void {
+  const s = u * 0.19;
+  const img = propImage('props/tablet.webp');
+  if (img !== null) {
+    ctx.drawImage(img, x - s * 1.2, y - s * 1.2, s * 2.4, s * 2.4);
+    return;
+  }
+  ctx.fillStyle = lit([92, 82, 70], l);
+  ctx.fillRect(x - s, y - s * 1.1, s * 2, s * 2.1);
+  ctx.strokeStyle = lit([40, 34, 28], l);
+  ctx.lineWidth = Math.max(1, s * 0.09);
+  ctx.strokeRect(x - s, y - s * 1.1, s * 2, s * 2.1);
+  ctx.strokeStyle = read ? lit([52, 46, 40], l) : lit([150, 214, 255], Math.max(0.55, l));
+  ctx.lineWidth = Math.max(1, s * 0.1);
+  ctx.strokeRect(x - s * 0.75, y - s * 0.85, s * 0.55, s * 0.5);
+  ctx.strokeRect(x + s * 0.2, y - s * 0.6, s * 0.5, s * 0.6);
+  ctx.strokeRect(x - s * 0.5, y + s * 0.25, s * 0.75, s * 0.45);
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.2, y - s * 0.6);
+  ctx.lineTo(x + s * 0.2, y - s * 0.4);
+  ctx.moveTo(x + s * 0.42, y);
+  ctx.lineTo(x + s * 0.42, y + s * 0.45);
+  ctx.lineTo(x + s * 0.25, y + s * 0.45);
+  ctx.stroke();
+}
+
+/** 불을 붙이는 불쏘시개. k 0~1: 앞으로 내민 정도 */
+export function drawTaper(ctx: Ctx, w: number, h: number, k: number, now: number): void {
+  const x0 = w * 0.68;
+  const y0 = h * 1.08;
+  const x1 = w * (0.62 - 0.1 * k);
+  const y1 = h * (1.02 - 0.5 * k);
+  ctx.strokeStyle = '#6b4728';
+  ctx.lineWidth = h * 0.03;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+  ctx.strokeStyle = '#2a1a10';
+  ctx.lineWidth = h * 0.034;
+  ctx.beginPath();
+  ctx.moveTo(x1 + (x0 - x1) * 0.12, y1 + (y0 - y1) * 0.12);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+  drawFlame(ctx, x1, y1 + h * 0.01, h * 0.12, now, 3);
+}

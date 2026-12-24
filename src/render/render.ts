@@ -1602,7 +1602,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
   const target = openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
   if (target !== null) {
-    const label = UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (F)`;
+    const front = target.kind === 'torch' || target.kind === 'brazier' || target.kind === 'oil' || target.kind === 'device';
+    const label = front ? `${target.label}${UI.touch ? '' : ' (F)'}` : UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (F)`;
     button(ctx, L.interact, label, { kind: 'primary', size: UI.touch ? 15 : 13, title: true });
   }
   if (info.spectating !== true) {

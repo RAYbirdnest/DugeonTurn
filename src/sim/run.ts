@@ -7,7 +7,7 @@ export type ContractId = 'named' | 'relic' | 'sneak' | 'trap' | 'deep' | 'swift'
 
 export const MUTATORS: Readonly<Record<MutatorId, { name: string; desc: string; good: string }>> = {
   none: { name: '고요한 던전', desc: '특별한 일이 없다', good: '' },
-  dark: { name: '꺼진 횃불', desc: '모든 횃불이 꺼져 있다', good: '적이 나를 훨씬 늦게 알아챈다' },
+  dark: { name: '꺼진 횃불', desc: '모든 횃불이 꺼져 있다 (직접 켤 수 있다)', good: '적이 나를 훨씬 늦게 알아챈다' },
   restless: { name: '잠들지 않는 밤', desc: '방에 들어서면 적이 모두 깨어난다', good: '처치 경험치 +30%' },
   rich: { name: '도굴꾼의 소문', desc: '보물상자 넷 중 하나가 미믹이다', good: '모든 방에 보물상자가 있다' },
   crumble: { name: '서두르는 안개', desc: '저주의 안개가 25% 빨리 조여 온다', good: '좋은 장비가 더 잘 나온다' },

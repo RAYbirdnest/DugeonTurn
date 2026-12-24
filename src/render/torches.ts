@@ -1,6 +1,6 @@
 // 던전 벽 횃불 (v4.2): 벽을 따라 일정한 간격으로 걸린다. 빛은 한 번만 계산해 두므로 화면이 깜빡이지 않는다.
 import { isBlockingTile } from '../sim/constants';
-import { torchesOf, torchOut } from '../sim/torch';
+import { litBraziers, torchesOf, torchOut } from '../sim/torch';
 import { propImage } from './props';
 import type { GameState } from '../sim/types';
 import { hasLineOfSight } from '../sim/vision';
@@ -19,7 +19,7 @@ function build(state: GameState): Cache {
   const light = new Float32Array(W * H);
   const open = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < W && y < H && !isBlockingTile(state.tiles[y * W + x]);
   // 꺼진 횃불은 비추지 않는다
-  const list = torchesOf(state).filter((_, k) => !torchOut(state, k));
+  const list = [...torchesOf(state).filter((_, k) => !torchOut(state, k)), ...litBraziers(state).map((i) => ({ x: (i % W) + 0.5, y: Math.floor(i / W) + 0.5, fx: i % W, fy: Math.floor(i / W) }))];
   for (const t of list) {
     for (let y = Math.max(0, t.fy - REACH); y <= Math.min(H - 1, t.fy + REACH); y++) {
       for (let x = Math.max(0, t.fx - REACH); x <= Math.min(W - 1, t.fx + REACH); x++) {
@@ -45,7 +45,7 @@ function build(state: GameState): Cache {
   return { key: keyOf(state), light: out };
 }
 
-const keyOf = (state: GameState): string => `${(state.doused ?? []).join(',')}:${state.run?.mutator === 'dark' ? 1 : 0}`;
+const keyOf = (state: GameState): string => `${(state.doused ?? []).join(',')}:${litBraziers(state).join(',')}`;
 
 export function torchLight(state: GameState): Float32Array {
   let c = cache.get(state.tiles);

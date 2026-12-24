@@ -97,7 +97,8 @@ import { drawFullscreenButton, drawMap } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { setSfxVolume, sfx, VOLUMES, wakeSfx } from './render/sfx';
 import { TILE_CRACK, TILE_WALL } from './sim/constants';
-import { G_BARREL, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, groundBlocked } from './sim/ground';
+import { frontTarget } from './sim/devices';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, groundBlocked } from './sim/ground';
 import { CONTRACT_IDS, CONTRACTS, contractGold, MUTATOR_IDS, MUTATORS, newRun, type ContractId, type MutatorId } from './sim/run';
 import { isVisible } from './sim/vision';
 import { cancelPattern, drawPattern, type PatDir, patternActive, patternDown, patternInput, patternMove, patternPress, patternRelease, patternUp, startPattern, tickPattern } from './render/fpsPattern';
@@ -3313,6 +3314,11 @@ const GROUND_TIP: Readonly<Record<string, string>> = {
   [G_OIL]: '기름: 불이 닿으면 여섯 턴 동안 타오른다. 적을 꾀어 들이세요',
   [G_BARREL]: '폭발통: 걸어서 밀고, 때리면 한 턴 뒤 터진다. 걷어차면 굴러가 부딪히면 터집니다',
   [G_STAIRS]: '계단: 아래층은 더 위험하고 전리품이 좋다. 탈출할지 내려갈지 고르세요',
+  [G_BRAZIER]: '화로: 앞에서 불을 피우면 둘레가 환해지고 처음 한 번 체력을 회복한다. 불 켜진 화로를 걷어차면 앞으로 불이 쏟아집니다',
+  spikes: '지렛대: 바라보고 당기면 이 층의 가시가 멈춘다. 다시 당기면 움직입니다',
+  gate: '지렛대: 바라보고 당겨 보세요. 어딘가의 숨은 방이 열립니다',
+  bell: '종: 울리면 나를 모르는 적이 종 앞으로 몰려온다. 함정 곁으로 꾀어 보세요',
+  tablet: '새긴 지도: 바라보고 읽으면 둘레와 계단이 지도에 표시됩니다',
   crack: '금 간 벽: 때리거나 걷어차면 무너진다. 뒤에 숨은 방이 있습니다',
   calm: '적이 아직 나를 모른다. 등 뒤에서 치면 피해가 두 배입니다. 어두운 곳에서는 눈에 잘 띄지 않아요',
 };
@@ -3333,9 +3339,10 @@ function terrainTips(): void {
       const i = y * state.width + x;
       if (state.explored[i] === 0) continue;
       const g = state.ground[i];
-      if ((g !== 0 && tell(String(g))) || (state.tiles[i] === TILE_CRACK && tell('crack'))) return;
+      if ((g !== 0 && g !== G_BRAZIER_LIT && tell(String(g))) || (state.tiles[i] === TILE_CRACK && tell('crack'))) return;
     }
   }
+  for (const d of state.devices ?? []) if (Math.max(Math.abs(d.fx - h.x), Math.abs(d.fy - h.y)) <= 3 && isVisible(state, d.fx, d.fy) && tell(d.kind)) return;
   if (!seen.includes('calm') && state.monsters.some((m) => m.alive && !m.active && m.mood !== undefined && isVisible(state, m.x, m.y))) tell('calm');
 }
 
@@ -3354,6 +3361,9 @@ function tapTile(sx: number, sy: number): void {
     else haptic('tap');
     return;
   }
+  // 바로 앞의 횃불 · 화로 · 지렛대를 눌렀다
+  const front = frontTarget(state);
+  if (front !== null && front.kind !== 'oil' && Math.abs(sx / cssW - 0.5) < 0.16 && sy > cssH * 0.2 && sy < cssH * 0.72) return interactNow();
   // 화면 밖 적 화살표: 그쪽으로 돈다
   const cue = fpsCueAt(sx, sy);
   if (cue !== null) return turnView(cue);
@@ -3890,7 +3900,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
   // 탐험 상호작용 (F · 적이 없을 때는 E와 Space도): 발밑 상자·시체·이벤트·미믹
-  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || (e.code === 'Space' && !inDanger(state) && interactTarget(state)?.kind !== 'torch'))) {
+  if (!mapOpen && !invOpen && openSite(state) === null && openGoblinShop(state) === null && (e.code === 'KeyF' || (e.code === 'Space' && !inDanger(state) && frontTarget(state) === null))) {
     if (interactTarget(state) !== null) {
       e.preventDefault();
       if (!e.repeat) interactNow();

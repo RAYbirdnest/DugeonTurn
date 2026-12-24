@@ -12,9 +12,9 @@ import { pct } from './util';
 import { hasLineOfSight } from './vision';
 import { monsterAt } from './world';
 
-/** 이졸데가 어둠 속에 있다 (모든 횃불이 꺼진 판에서는 늘 실체로 본다) */
+/** 이졸데가 어둠 속에 있다 */
 export function isoldeInDark(state: GameState, m: Monster): boolean {
-  return state.turn !== undefined && state.run?.mutator !== 'dark' && !isLit(state, m.x, m.y);
+  return state.turn !== undefined && !isLit(state, m.x, m.y);
 }
 
 const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));

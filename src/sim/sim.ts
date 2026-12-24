@@ -27,10 +27,11 @@ import {
 } from './inventory';
 import { cloneItem, CONSUMABLE_STACK, itemTitle, lootInt, makeItem, stackCount, THROW_STATS } from './items';
 import { FLOOR_SIZE, FLOOR_TIME_PCT } from './floors';
-import { G_BARREL, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround } from './ground';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround } from './ground';
 import { contractStep, MUTATORS, newRun } from './run';
 import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
-import { torchAhead, torchOut } from './torch';
+import { frontTarget, useFront, type FrontKind } from './devices';
+import { torchesOf } from './torch';
 import { emptyFog, firstExitTick, initPhases, isInFog, isLastPhase, openExitAt, stepPhases, updateExtraction } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
@@ -274,7 +275,7 @@ export function grantStarterSupplies(
 }
 
 export interface InteractTarget {
-  kind: 'site' | 'container' | 'goblin' | 'stairs' | 'relic' | 'torch';
+  kind: 'site' | 'container' | 'goblin' | 'stairs' | 'relic' | FrontKind;
   label: string;
 }
 
@@ -292,9 +293,7 @@ export function interactTarget(state: GameState): InteractTarget | null {
   if (s !== undefined) return { kind: 'site', label: SITE_INFO[s.kind].name };
   const c = accessibleContainer(state);
   if (c !== undefined && (c.kind === 'chest' || c.items.length > 0)) return { kind: 'container', label: c.label };
-  const k = state.turn !== undefined && state.training !== true && state.ground !== undefined ? torchAhead(state) : -1;
-  if (k >= 0 && state.run?.mutator !== 'dark') return { kind: 'torch', label: torchOut(state, k) ? '횃불 붙이기' : '횃불 끄기' };
-  return null;
+  return frontTarget(state);
 }
 
 function interactHere(state: GameState): void {
@@ -313,15 +312,9 @@ function interactHere(state: GameState): void {
     state.events.push({ type: 'warn', text: '저주받은 유물을 집었다. 어둠 속에서 눈들이 뜨인다…' });
     return;
   }
-  if (what?.kind === 'torch') {
-    const k = torchAhead(state);
-    if (torchOut(state, k)) {
-      state.doused = (state.doused ?? []).filter((x) => x !== k);
-      state.events.push({ type: 'item', text: '횃불에 다시 불을 붙였다' });
-      return;
-    }
-    (state.doused ??= []).push(k);
-    state.events.push({ type: 'item', text: '횃불을 껐다. 어두운 곳에서는 적이 나를 잘 못 본다' });
+  const front = what !== null && (what.kind === 'torch' || what.kind === 'brazier' || what.kind === 'oil' || what.kind === 'device') ? frontTarget(state) : null;
+  if (front !== null) {
+    useFront(state, front);
     return;
   }
   if (siteAt(state, h.x, h.y) !== undefined) {
@@ -608,6 +601,9 @@ function loadFloor(state: GameState, floor: number): void {
   state.exits = [];
   state.goblinMerchant = null;
   state.doused = [];
+  state.devices = [];
+  state.spikesOff = false;
+  state.warmed = [];
   state.ground = undefined;
   state.explored = new Uint8Array(n);
   state.collapsed = new Uint8Array(n);
@@ -627,6 +623,7 @@ function loadFloor(state: GameState, floor: number): void {
   populateDungeon(state);
   initPhases(state);
   placeTerrain(state);
+  if (state.run?.mutator === 'dark') state.doused = torchesOf(state).map((_, k) => k);
   revealByMapTable(state);
   revealAround(state);
   updateSeen(state);
@@ -924,7 +921,7 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   if (isBlockingTile(tile)) return false;
   if (monsterAt(state, nx, ny)) return false;
   const g = groundAt(state, nx, ny);
-  if (g === G_PIT) return false;
+  if (g === G_PIT || g === G_BRAZIER || g === G_BRAZIER_LIT) return false;
   if (g === G_BARREL && !moveBarrel(state, ny * state.width + nx, dx, dy)) {
     state.events.push({ type: 'info', text: '폭발통이 막혀서 더 밀리지 않는다' });
     return false;
@@ -1078,6 +1075,7 @@ function stepTurn(state: GameState, cmd: Cmd): void {
   t.struck = [];
   t.acted = false;
   t.guard = '';
+  t.used = undefined;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
   if (cmd.kind !== 'move') t.pit = undefined;
   const focusWas = t.focus;
