@@ -11,6 +11,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '5.0.1',
+    date: '2026-12-24',
+    title: '손과 횃불의 새 그림',
+    items: [
+      '회복 물약을 마시는 손과 응급 처치로 붕대를 감는 팔이 새 그림으로 바뀌었다',
+      '벽 횃불에 쇠 받침 그림이 들어갔다. 불꽃이 바구니 안에서 타오른다',
+    ],
+  },
+  {
     version: '5.0',
     date: '2026-12-24',
     title: '살아 있는 던전: 함정, 기습, 세 층, 임무',
