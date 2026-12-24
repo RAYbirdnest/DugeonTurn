@@ -1,3 +1,4 @@
+import type { ContractId, MutatorId } from './run';
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
 import type { PerkMods } from './perks';
 import type { ArtifactId } from './artifacts';
@@ -17,6 +18,8 @@ export type Cmd =
   /** 1인칭: 제자리에서 돌아본다 (턴을 쓰지 않는다) */
   | { kind: 'face'; dir: Dir }
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
+  /** 층계로 내려가기 (v5.0) */
+  | { kind: 'descend' }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 · runeScore: 마법사 룬 · meleeScore: 근거리 공격 기믹(0~100) */
@@ -54,7 +57,7 @@ export type Cmd =
   /** 마법사 스크롤북: 등록한 주문 중 index번째를 고른다 (탐험·전투 모두) */
   | { kind: 'selectSpell'; index: number }
   /** 턴제 던전: 공격·스킬 · 제자리에서 기다리기 */
-  | { kind: 'tact'; action: TurnAction; target?: number; /** 마무리 패턴 결과 */ finish?: PatternGrade }
+  | { kind: 'tact'; action: TurnAction; target?: number; /** 노리는 칸 (폭발통) */ tile?: number; /** 마무리 패턴 결과 */ finish?: PatternGrade }
   | { kind: 'wait'; /** 막기 패턴 결과 */ grade?: PatternGrade }
   | null;
 
@@ -576,6 +579,10 @@ export interface Monster {
   regroup: number;
   /** 턴제: 나를 알아챘다 (깨어난 첫 턴은 알아채기만 한다) */
   noticed?: boolean;
+  /** 아직 나를 모른다 (v5.0): 잠듦 · 지킴 · 순찰 / 보는 쪽 · 나를 못 본 턴 수 */
+  mood?: 'sleep' | 'watch' | 'patrol';
+  look?: Dir;
+  lost?: number;
   /** 역할(roles.ts): 방패 방향 · 역할 기술을 다시 쓸 때까지 남은 턴 */
   face?: Dir;
   roleCd?: number;
@@ -646,6 +653,9 @@ export interface BossRaidState {
 
 /** 보스 전용 전투 기믹 상태 */
 export interface BossState {
+  /** v5.0 새 보스: 기믹까지 센 턴 · 이졸데가 자리를 옮긴 횟수 */
+  step?: number;
+  blinks?: number;
   phase: 1 | 2;
   /** 파괴 가능 부위 (해골 왕: 왕의 대방패) */
   partName?: string;
@@ -731,7 +741,7 @@ export interface Encounter {
 /** 1인칭 패턴 결과: perfect 모두 맞음 · good 일부만 */
 export type PatternGrade = 'perfect' | 'good';
 
-export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill';
+export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'kick';
 
 /** 예고된 공격: 다음 내 행동 뒤에 이 칸들을 때린다 */
 export interface TurnWind {
@@ -750,6 +760,8 @@ export interface TurnWind {
   bossTag?: Check['bossTag'];
   /** 돌진: 떨어질 때 몬스터가 이 줄을 따라 달린다 */
   charge?: boolean;
+  /** 사슬: 맞으면 끌려간다 */
+  pull?: boolean;
   /** 떨어진 자리에 거미줄을 남긴다 */
   web?: boolean;
 }
@@ -759,6 +771,8 @@ export interface TurnBomb {
   tiles: number[];
   left: number;
   name: string;
+  /** 폭발통이 놓인 칸 */
+  at?: number;
 }
 
 /** 바닥에 남는 위험 지역 (지면 균열 · 용암) */
@@ -766,6 +780,8 @@ export interface TurnZone {
   tiles: number[];
   left: number;
   lava: boolean;
+  /** 불타는 바닥 (v5.0): 몬스터도 데인다 */
+  fire?: boolean;
   /** 거미줄: 피해 없이 발을 묶는다 */
   web?: boolean;
 }
@@ -791,6 +807,11 @@ export interface TurnState {
   actor?: number;
   zones: TurnZone[];
   bombs: TurnBomb[];
+  /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */
+  noise?: number;
+  kickCd?: number;
+  pit?: number;
+  sneak?: number;
   /** 추가 행동 게이지 0~1000: 가득 차면 이번 행동 뒤에 세상이 멈춰 있다 */
   bonus: number;
   /** 이번 턴 막기 자세 (대기) · 'swap'은 빈틈 바꿔치기 */
@@ -888,6 +909,17 @@ export interface GameEvent {
   fx?: CombatFx;
 }
 
+/** 이번 판의 던전 변수와 임무 (run.ts) */
+export interface RunInfo {
+  mutator: MutatorId;
+  contract: ContractId | null;
+  /** 임무 진행 */
+  count: number;
+  /** 저주받은 유물이 놓인 곳 (아직 안 주웠을 때) · 들고 있다 */
+  relic?: { x: number; y: number };
+  carry?: boolean;
+}
+
 export interface GameState {
   seed: number;
   /** 던전 난이도 (일반 · 나이트메어) */
@@ -906,6 +938,11 @@ export interface GameState {
   trainingPassive?: boolean;
   /** 턴제 던전 상태 (v3.0, 혼자 하는 던전) */
   turn?: TurnState;
+  /** 지금 층 1~3 (v5.0) · 바닥 지형(ground.ts) · 꺼진 횃불 번호 · 이번 판의 변수와 임무 */
+  floor?: number;
+  ground?: Uint8Array;
+  doused?: number[];
+  run?: RunInfo;
   tick: number;
   width: number;
   height: number;

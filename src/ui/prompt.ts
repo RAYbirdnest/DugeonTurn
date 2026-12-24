@@ -189,6 +189,16 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
       }
     };
     window.addEventListener('keydown', onKey, true);
+    // 가로로 눕힌 휴대폰: 두 줄로 나란히 놓아 한 화면에 담는다
+    const low = window.innerHeight < 430 && opts.choices.length > 2;
+    if (low) {
+      box.style.width = 'min(620px,94vw)';
+      box.style.padding = '10px 14px';
+      box.style.gap = '6px';
+    }
+    const list = document.createElement('div');
+    list.style.cssText = `display:grid;flex-shrink:0;gap:8px;grid-template-columns:${low ? '1fr 1fr' : '1fr'}`;
+    box.appendChild(list);
     opts.choices.forEach((c, i) => {
       const b = document.createElement('button');
       b.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:8px 12px;text-align:left;background:linear-gradient(#3b3125,#221b14);color:#fff1d8;border:1.2px solid #6b5337;border-radius:5px';
@@ -203,11 +213,11 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
         b.appendChild(sub);
       }
       b.onclick = () => done(i);
-      box.appendChild(b);
+      list.appendChild(b);
     });
     const cancel = document.createElement('button');
     cancel.textContent = opts.cancel;
-    cancel.style.cssText = 'align-self:flex-end;min-width:110px;min-height:44px;margin-top:4px;font-size:15px;font-weight:700;background:linear-gradient(#3b3125,#221b14);color:#ecdfbe;border:1.2px solid #6b5337;border-radius:5px';
+    cancel.style.cssText = 'align-self:flex-end;flex-shrink:0;min-width:110px;min-height:44px;margin-top:4px;font-size:15px;font-weight:700;background:linear-gradient(#3b3125,#221b14);color:#ecdfbe;border:1.2px solid #6b5337;border-radius:5px';
     cancel.onclick = () => done(null);
     box.appendChild(cancel);
     wrap.appendChild(box);

@@ -167,7 +167,16 @@ export type MonsterKind =
   | 'magmaGolem'
   | 'abyssDemon'
   | 'ashExecutioner'
-  | 'lordMalok';
+  | 'lordMalok'
+  // v5.0 새 몬스터 6종 · 보스 2종
+  | 'boltGuard'
+  | 'candleMaid'
+  | 'graveHound'
+  | 'duchessIsolde'
+  | 'ashShaman'
+  | 'chainWarden'
+  | 'emberWisp'
+  | 'warlordAskar';
 /** 던전 테마 (v0.31: 지하미궁 · 저주받은 성) */
 export type DungeonTheme = 'dungeon' | 'castle' | 'inferno';
 export const THEME_LABEL: Record<DungeonTheme, string> = { dungeon: '지하미궁', castle: '저주받은 성', inferno: '불타는 심연' };
@@ -852,16 +861,16 @@ export const BOSS_KINDS: readonly MonsterKind[] = ['boneKing', 'fleshGolem'];
 export const NAMED_KINDS: readonly MonsterKind[] = ['namedGoblin', 'namedGhoul', 'namedWraith', 'namedOrc'];
 
 /** 저주받은 성 무작위 배치 일반 몬스터 4종 (저주받은 기사·석상 가고일·흡혈귀 귀족·원혼 밴시) */
-export const CASTLE_MONSTER_KIND_LIST: readonly MonsterKind[] = ['cursedKnight', 'gargoyle', 'vampireNoble', 'banshee'];
+export const CASTLE_MONSTER_KIND_LIST: readonly MonsterKind[] = ['cursedKnight', 'gargoyle', 'vampireNoble', 'banshee', 'boltGuard', 'candleMaid', 'graveHound'];
 /** 저주받은 성 보스 (백작 블라드) */
-export const CASTLE_BOSS_KINDS: readonly MonsterKind[] = ['countVlad'];
+export const CASTLE_BOSS_KINDS: readonly MonsterKind[] = ['countVlad', 'duchessIsolde'];
 /** 저주받은 성 네임드 (영주 발레리안) */
 export const CASTLE_NAMED_KINDS: readonly MonsterKind[] = ['lordValerian'];
 
 /** 불타는 심연 무작위 배치 일반 몬스터 4종 (지옥 임프·지옥 사냥개·화염 골렘·심연 악마) */
-export const INFERNO_MONSTER_KIND_LIST: readonly MonsterKind[] = ['hellImp', 'hellhound', 'magmaGolem', 'abyssDemon'];
+export const INFERNO_MONSTER_KIND_LIST: readonly MonsterKind[] = ['hellImp', 'hellhound', 'magmaGolem', 'abyssDemon', 'ashShaman', 'chainWarden', 'emberWisp'];
 /** 불타는 심연 보스 (지옥군주 말로크) */
-export const INFERNO_BOSS_KINDS: readonly MonsterKind[] = ['lordMalok'];
+export const INFERNO_BOSS_KINDS: readonly MonsterKind[] = ['lordMalok', 'warlordAskar'];
 /** 불타는 심연 네임드 (잿빛 처형자) */
 export const INFERNO_NAMED_KINDS: readonly MonsterKind[] = ['ashExecutioner'];
 
@@ -1463,6 +1472,164 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     skills: [sk('지옥 철퇴 분쇄', 'parry', 22, 48, 110, 1, 2, 1, db('burn', 6, 5)), sk('용암 파동', 'swipe', 16, 36, 95, 1, 3, 1, db('weaken', 6)), sk('불길의 맹공', 'multi', 17, 34, 115, 1, 2, 4, db('burn', 5, 4)), sk('심연의 낙인', 'swap', 12, 30, 90, 1, 3, 1, db('slow', 5))],
     xp: 240,
   },
+  boltGuard: {
+    name: '쇠뇌 파수병',
+    glyph: '쇠',
+    color: '#8aa4c4',
+    hp: 74,
+    poise: 56,
+    atk: 11,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 38,
+    moveFill: 205,
+    guardPct: 20,
+    difficulty: 40,
+    supportDamage: 8,
+    traits: ['원거리 쇠뇌', '관통 화살'],
+    skills: [sk('꿰뚫는 볼트', 'swipe', 16, 26, 95, 1, 3), sk('연발 사격', 'multi', 14, 24, 110, 1, 3, 4), sk('조준 사격', 'parry', 20, 32, 125, 1, 3)],
+    xp: 18,
+  },
+  candleMaid: {
+    name: '촛불 시녀',
+    glyph: '촛',
+    color: '#f0d088',
+    hp: 58,
+    poise: 40,
+    atk: 8,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 42,
+    moveFill: 230,
+    guardPct: 16,
+    difficulty: 38,
+    supportDamage: 6,
+    traits: ['동료 치유', '촛농 화상'],
+    skills: [sk('뜨거운 촛농', 'parry', 13, 24, 95, 1, 2, 1, db('burn', 5, 3)), sk('흔들리는 불빛', 'swipe', 12, 22, 105, 1, 2, 1, db('weaken', 5))],
+    xp: 17,
+  },
+  graveHound: {
+    name: '무덤 사냥개',
+    glyph: '견',
+    color: '#8fa088',
+    hp: 60,
+    poise: 42,
+    atk: 10,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 48,
+    moveFill: 300,
+    guardPct: 12,
+    difficulty: 38,
+    supportDamage: 6,
+    traits: ['무리 사냥', '빠름', '출혈'],
+    skills: [sk('목덜미 물기', 'parry', 15, 24, 90, 1, 1, 1, db('bleed', 5, 3)), sk('할퀴기', 'multi', 13, 21, 100, 1, 1, 3)],
+    xp: 15,
+  },
+  duchessIsolde: {
+    name: '망령 공작부인 이졸데',
+    glyph: '졸',
+    color: '#c48af0',
+    hp: 440,
+    poise: 175,
+    atk: 17,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 42,
+    moveFill: 215,
+    guardPct: 28,
+    difficulty: 52,
+    supportDamage: 10,
+    boss: true,
+    traits: ['어둠 속에서 피해 -40%', '촛불을 끄고 자리를 옮김', '횃불 빛 안에서 약함'],
+    skills: [sk('서릿빛 손길', 'parry', 21, 44, 110, 1, 2, 1, db('slow', 5)), sk('원한의 춤', 'swipe', 16, 34, 100, 1, 3, 1, db('weaken', 6)), sk('진주 목걸이 끊기', 'multi', 16, 32, 115, 1, 3, 4), sk('싸늘한 입맞춤', 'swap', 12, 30, 95, 1, 2)],
+    xp: 230,
+  },
+  ashShaman: {
+    name: '재의 주술사',
+    glyph: '재',
+    color: '#b8b0a8',
+    hp: 72,
+    poise: 50,
+    atk: 10,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 40,
+    moveFill: 205,
+    guardPct: 18,
+    difficulty: 41,
+    supportDamage: 7,
+    traits: ['동료 치유', '재의 저주'],
+    skills: [sk('타는 재', 'parry', 16, 26, 100, 1, 3, 1, db('burn', 5, 3)), sk('숨 막히는 재구름', 'swipe', 13, 24, 110, 1, 3, 1, db('weaken', 5))],
+    xp: 20,
+  },
+  chainWarden: {
+    name: '사슬 간수',
+    glyph: '간',
+    color: '#c08858',
+    hp: 112,
+    poise: 84,
+    atk: 13,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 34,
+    moveFill: 185,
+    guardPct: 26,
+    difficulty: 41,
+    supportDamage: 8,
+    traits: ['사슬로 끌어당김', '무거운 철퇴'],
+    skills: [sk('철퇴 내려찍기', 'parry', 21, 32, 110, 1, 1), sk('사슬 휘두르기', 'swipe', 16, 26, 100, 1, 1, 1, db('bleed', 5, 3))],
+    xp: 22,
+  },
+  emberWisp: {
+    name: '불씨 도깨비',
+    glyph: '씨',
+    color: '#ffb648',
+    hp: 56,
+    poise: 38,
+    atk: 10,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 47,
+    moveFill: 285,
+    guardPct: 10,
+    difficulty: 40,
+    supportDamage: 6,
+    traits: ['지나간 자리가 불탐', '빠름'],
+    skills: [sk('불씨 흩뿌리기', 'swipe', 13, 22, 95, 1, 2, 1, db('burn', 5, 3)), sk('불꽃 연타', 'multi', 13, 21, 105, 1, 1, 4)],
+    xp: 17,
+  },
+  warlordAskar: {
+    name: '화염 군단장 아스카르',
+    glyph: '군',
+    color: '#ff7a3a',
+    hp: 520,
+    poise: 205,
+    atk: 18,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 40,
+    moveFill: 200,
+    guardPct: 30,
+    difficulty: 54,
+    supportDamage: 11,
+    boss: true,
+    traits: ['불붙은 화약통을 던짐', '되돌려 차면 크게 휘청임', '처치 시 레어 이상 3개'],
+    skills: [sk('군단장의 대검', 'parry', 23, 46, 110, 1, 2, 1, db('burn', 6, 4)), sk('불길 가르기', 'swipe', 17, 34, 95, 1, 2), sk('돌격 명령', 'multi', 17, 32, 115, 1, 2, 4), sk('어깨 치기', 'swap', 13, 28, 90, 1, 1)],
+    xp: 250,
+  },
+};
+
+/** 새 몬스터의 그림이 아직 없을 때 대신 쓰는 그림과 덧입히는 색 */
+export const STAND_IN: Readonly<Partial<Record<MonsterKind, { kind: MonsterKind; tint: string }>>> = {
+  boltGuard: { kind: 'cursedKnight', tint: '#6a86a8' },
+  candleMaid: { kind: 'banshee', tint: '#e8c070' },
+  graveHound: { kind: 'hellhound', tint: '#7a8a70' },
+  duchessIsolde: { kind: 'banshee', tint: '#b070d8' },
+  ashShaman: { kind: 'cultist', tint: '#a8a098' },
+  chainWarden: { kind: 'ashExecutioner', tint: '#8a5a3a' },
+  emberWisp: { kind: 'hellImp', tint: '#ffb040' },
+  warlordAskar: { kind: 'lordMalok', tint: '#c83028' },
 };
 
 /** 턴제: 스킬이 닿는 칸 수 */

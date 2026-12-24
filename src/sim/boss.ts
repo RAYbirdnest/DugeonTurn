@@ -3,6 +3,7 @@
 // · 2단계: 보스방 2인 협동 레이드 (체력·무력화·부위 공유 · 어그로 교대 · 2.B안 개인 보상 분리 지급)
 // · 3단계: 해골 왕 3연속 슬링 패링 · 백작 블라드 협동 「피의 낙인」 · 골렘 협동 재생 차단 · 레이드 스케일링/보상 밸런스
 // 순수 시뮬레이션 규칙(4.1)을 지키며 1인 플레이의 난수 호출 순서를 전혀 건드리지 않는다.
+import { isoldeInDark } from './boss2';
 import { CHECK_QUEUE_MAX, GAUGE_MAX } from './constants';
 import { createMonster } from './dungeon';
 import { addToBag, createRemains } from './inventory';
@@ -51,7 +52,7 @@ export const RAID_BONUS_GOLD = 25;
 /** 보스 기믹·협동 레이드 대상 여부 (추격자·결투장 고스트·네임드 제외) */
 export function isRealBoss(m: Monster | undefined): boolean {
   if (m === undefined) return false;
-  return m.kind === 'boneKing' || m.kind === 'fleshGolem' || m.kind === 'countVlad' || m.kind === 'lordMalok';
+  return m.kind === 'boneKing' || m.kind === 'fleshGolem' || m.kind === 'countVlad' || m.kind === 'lordMalok' || m.kind === 'duchessIsolde' || m.kind === 'warlordAskar';
 }
 
 function saveSlotLocal(state: GameState): void {
@@ -373,6 +374,8 @@ export function bossGuardBonus(m: Monster): number {
 
 /** 보스가 받는 피해 배율(%) — 해골 왕 근위병 보호(-40%) · 블라드 실체화 취약(+30%) */
 export function bossDamageTakenPct(state: GameState, enc: Encounter, m: Monster): number {
+  if (m.kind === 'duchessIsolde') return isoldeInDark(state, m) ? 60 : 125;
+  if (m.kind === 'warlordAskar') return (m.boss?.vulnTicks ?? 0) > 0 ? 145 : 100;
   if (!isRealBoss(m) || m.boss === undefined) return 100;
   let mult = 100;
   if (m.kind === 'boneKing') {

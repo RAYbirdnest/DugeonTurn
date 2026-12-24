@@ -1,6 +1,8 @@
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
+import { lootShift } from './run';
+import type { RunInfo } from './types';
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
 import { isWeaponId, PLAYABLE_CLASSES, WEAPONS, type ClassId, type Difficulty, type MonsterKind, type NamedLoot } from './data';
 import { defOf } from './monsters';
@@ -412,6 +414,14 @@ export const MONSTER_MATERIAL: Readonly<Partial<Record<MonsterKind, string>>> = 
   abyssDemon: 'infernoEmber',
   ashExecutioner: 'infernoEmber',
   lordMalok: 'malokHeart',
+  boltGuard: 'cursedPlate',
+  candleMaid: 'crimsonCrystal',
+  graveHound: 'crimsonCrystal',
+  duchessIsolde: 'vladChaliceShard',
+  ashShaman: 'infernoEmber',
+  chainWarden: 'infernoEmber',
+  emberWisp: 'infernoEmber',
+  warlordAskar: 'malokHeart',
 };
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
 const EQUIP_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot !== 'valuable');
@@ -881,6 +891,9 @@ export interface LootCtx {
   /** 행운 수치 (GameState 전달 시 hero.gear.luck 자동 반영) */
   luck?: number;
   hero?: { gear: { luck: number } };
+  /** 던전 층과 변수 (v5.0) */
+  floor?: number;
+  run?: RunInfo;
 }
 
 export function makeItem(state: LootCtx, baseId: string, rarity: Rarity = 'plain', count = 1): Item {
@@ -934,7 +947,7 @@ function capRarityForDifficulty(r: Rarity, diff?: Difficulty): Rarity {
 
 function rollRarity(state: LootCtx, floor: Rarity): Rarity {
   const r = lootInt(state, 0, 999);
-  const shift = state.phaseIdx;
+  const shift = state.phaseIdx + lootShift(state);
   const nm = state.difficulty === 'nightmare';
   // 행운 0~500 → 고등급(매우 희귀 이상) 드랍률 0.0% ~ +5.0% (0~50 permille)
   const luckPts = Math.floor((luckOf(state) * 50) / LUCK_MAX);

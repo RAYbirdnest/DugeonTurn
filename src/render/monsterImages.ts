@@ -3,8 +3,8 @@
 // drawMonsterArt가 처음 불릴 때 19종을 URL로 미리 불러오고, 준비된 종류만 이미지로 그린다.
 // 아직 불러오는 중이거나 파일이 없는 종류는 false를 돌려 기존 도트로 그리게 한다.
 // 후위 실루엣·피격 흰 번쩍임·등급 테두리는 오프스크린 캔버스('source-in')로 런타임에 만들어 캐시한다 (shadowBlur 미사용).
-import { assetUrl } from './assetUrl';
-import type { MonsterKind } from '../sim/data';
+import { assetUrl, hasAsset } from './assetUrl';
+import { STAND_IN, type MonsterKind } from '../sim/data';
 
 export type MonsterPose = 'idle' | 'attack' | 'hurt' | 'dead';
 
@@ -25,6 +25,15 @@ export function hasMonsterPose(kind: MonsterKind): boolean {
 }
 
 const ALL_KINDS: Record<MonsterKind, true> = {
+  boltGuard: true,
+  candleMaid: true,
+  graveHound: true,
+  duchessIsolde: true,
+  ashShaman: true,
+  chainWarden: true,
+  emberWisp: true,
+  warlordAskar: true,
+
   goblin: true,
   skeletonArcher: true,
   ghoul: true,
@@ -72,8 +81,14 @@ const headCache = new Map<MonsterKind, HTMLCanvasElement>();
 let preloaded = false;
 
 /** GitHub Pages 하위 경로와 캐시 무효화를 반영한 이미지 주소 */
+/** 전용 그림이 아직 없어 다른 몬스터 그림을 빌려 쓰는 종류면 덧입힐 색 */
+export function standInTint(kind: MonsterKind): string | null {
+  const s = STAND_IN[kind];
+  return s === undefined || hasAsset(`monsters/${kind}.webp`) ? null : s.tint;
+}
+
 export function monsterImageUrl(kind: MonsterKind): string {
-  return assetUrl(`monsters/${kind}.webp`);
+  return assetUrl(`monsters/${standInTint(kind) === null ? kind : (STAND_IN[kind]?.kind ?? kind)}.webp`);
 }
 
 function loadOne(kind: MonsterKind): void {
@@ -271,7 +286,7 @@ export function drawMonsterImage(
 }
 
 /** 탐험 맵 원형 토큰용 몬스터별 머리 크롭 비율 (실제 알파 바운딩 박스 기준 중심 rx·ry, 반지름 rr) */
-const HEAD_SPEC: Record<MonsterKind, { rx: number; ry: number; rr: number }> = {
+const HEAD_SPEC: Partial<Record<MonsterKind, { rx: number; ry: number; rr: number }>> = {
   goblin: { rx: 0.5, ry: 0.22, rr: 0.27 },
   skeletonArcher: { rx: 0.5, ry: 0.19, rr: 0.24 },
   ghoul: { rx: 0.5, ry: 0.22, rr: 0.27 },
@@ -353,7 +368,7 @@ function headTokenCanvas(kind: MonsterKind, img: HTMLImageElement): HTMLCanvasEl
   const by = box.y0 * nh;
   const bw = Math.max(1, (box.x1 - box.x0) * nw);
   const bh = Math.max(1, (box.y1 - box.y0) * nh);
-  const spec = HEAD_SPEC[kind];
+  const spec = HEAD_SPEC[kind] ?? { rx: 0.5, ry: 0.18, rr: 0.22 };
   const sr = Math.min(Math.min(nw, nh) * 0.48, Math.max(bw, bh) * spec.rr);
   const cx = Math.max(sr, Math.min(nw - sr, bx + bw * spec.rx));
   const cy = Math.max(sr, Math.min(nh - sr, by + bh * spec.ry));

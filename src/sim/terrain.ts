@@ -1,0 +1,421 @@
+// 지형과 함정 (v5.0): 던전을 만들 때 방마다 기둥 · 구덩이 · 가시 · 기름 · 폭발통을 놓고, 턴마다 작동시킨다.
+import { hurtHero, turnBlast, turnFall } from './combat';
+import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
+import { isRealBoss } from './boss';
+import { askarBlasted } from './boss2';
+import { burning, G_BARREL, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, SPIKE_EVERY } from './ground';
+import { addChest } from './inventory';
+import { defOf } from './monsters';
+import { createRng, type Rng } from './rng';
+import { contractStep } from './run';
+import type { GameState, Monster, Room } from './types';
+import { manhattan, pct } from './util';
+import { revealAround } from './vision';
+import { monsterAt } from './world';
+
+const over = (state: GameState): boolean => state.phase === 'dead' || state.phase === 'escaped';
+
+// ---- 만들기 ------------------------------------------------------------------
+
+interface Change {
+  i: number;
+  tile?: number;
+  ground?: number;
+}
+
+/** 층을 채운 뒤에 부른다: 이미 놓인 것(몬스터 · 상자 · 탈출구)은 건드리지 않고, 길이 끊기면 되돌린다 */
+export function placeTerrain(state: GameState): void {
+  const W = state.width;
+  const H = state.height;
+  const floor = state.floor ?? 1;
+  const rng = createRng((state.seed ^ 0x2545f491 ^ Math.imul(floor, 0x1b873593)) >>> 0);
+  const ground = new Uint8Array(W * H);
+  state.ground = ground;
+  const used = new Set<number>([state.hero.y * W + state.hero.x]);
+  for (const m of state.monsters) used.add(m.y * W + m.x);
+  for (const c of state.containers) used.add(c.y * W + c.x);
+  for (const s of state.sites) used.add(s.y * W + s.x);
+  for (const e of state.exits) used.add(e.y * W + e.x);
+  if (state.run?.relic !== undefined) used.add(state.run.relic.y * W + state.run.relic.x);
+  if (state.goblinMerchant) used.add(state.goblinMerchant.y * W + state.goblinMerchant.x);
+
+  const reach = (): number => {
+    const seen = new Uint8Array(W * H);
+    const q = [state.hero.y * W + state.hero.x];
+    seen[q[0]] = 1;
+    for (let k = 0; k < q.length; k++) {
+      for (const d of [1, -1, W, -W]) {
+        const n = q[k] + d;
+        if (n < 0 || n >= seen.length || seen[n] === 1 || isBlockingTile(state.tiles[n]) || ground[n] === G_PIT || ground[n] === G_BARREL) continue;
+        seen[n] = 1;
+        q.push(n);
+      }
+    }
+    return q.length;
+  };
+  let open = reach();
+  const apply = (list: Change[]): boolean => {
+    const todo = list.filter((c) => !used.has(c.i) && state.tiles[c.i] === TILE_FLOOR && ground[c.i] === G_NONE);
+    if (todo.length === 0) return false;
+    for (const c of todo) {
+      if (c.tile !== undefined) state.tiles[c.i] = c.tile;
+      if (c.ground !== undefined) ground[c.i] = c.ground;
+    }
+    const shut = todo.filter((c) => c.tile !== undefined || c.ground === G_PIT || c.ground === G_BARREL).length;
+    const now = reach();
+    if (now !== open - shut) {
+      for (const c of todo) {
+        state.tiles[c.i] = TILE_FLOOR;
+        ground[c.i] = G_NONE;
+      }
+      return false;
+    }
+    open = now;
+    return true;
+  };
+  const at = (x: number, y: number): number => y * W + x;
+  const inside = (r: Room): { x: number; y: number } => ({ x: rng.int(r.x + 1, r.x + r.w - 2), y: rng.int(r.y + 1, r.y + r.h - 2) });
+  const startId = state.roomOf[at(state.hero.x, state.hero.y)];
+  const bossId = state.monsters.find((m) => isRealBoss(m))?.roomId ?? -1;
+  const powder = state.run?.mutator === 'powder';
+
+  // 계단 먼저: 시작 방에서 먼 쪽
+  if (floor < LAST_FLOOR) {
+    const sc = state.hero;
+    const far = state.rooms.filter((r) => r.id !== startId && r.id !== bossId && !r.locked).sort((a, b) => manhattan(b.x, b.y, sc.x, sc.y) - manhattan(a.x, a.y, sc.x, sc.y) || a.id - b.id);
+    const pool = far.slice(0, Math.max(1, Math.ceil(far.length / 2)));
+    for (let k = 0; k < 40; k++) {
+      const p = inside(pool[rng.int(0, pool.length - 1)]);
+      if (used.has(at(p.x, p.y)) || state.tiles[at(p.x, p.y)] !== TILE_FLOOR) continue;
+      ground[at(p.x, p.y)] = G_STAIRS;
+      used.add(at(p.x, p.y));
+      break;
+    }
+  }
+
+  const barrels = (r: Room, n: number): void => {
+    for (let k = 0; k < n; k++) {
+      const p = inside(r);
+      apply([{ i: at(p.x, p.y), ground: G_BARREL }]);
+    }
+  };
+  const oil = (r: Room): void => {
+    const c = inside(r);
+    const list: Change[] = [];
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (Math.abs(x - c.x) + Math.abs(y - c.y) <= 2 || (Math.abs(x - c.x) + Math.abs(y - c.y) === 3 && rng.int(0, 1) === 0)) list.push({ i: at(x, y), ground: G_OIL });
+    apply(list);
+  };
+  for (const r of state.rooms) {
+    if (r.id === startId) continue;
+    if (r.id === bossId) {
+      // 보스 방: 네 귀퉁이 기둥과 폭발통
+      if (r.w >= 7 && r.h >= 6) apply([at(r.x + 1, r.y + 1), at(r.x + r.w - 2, r.y + 1), at(r.x + 1, r.y + r.h - 2), at(r.x + r.w - 2, r.y + r.h - 2)].map((i) => ({ i, tile: TILE_WALL })));
+      barrels(r, 2);
+      continue;
+    }
+    const big = r.w >= 7 && r.h >= 5;
+    const roll = rng.int(0, 99);
+    if (powder && roll < 75) {
+      oil(r);
+      barrels(r, rng.int(2, 4));
+    } else if (roll < 20 && big) {
+      // 기둥 방
+      const xs = r.w >= 10 ? [r.x + 2, r.x + (r.w >> 1), r.x + r.w - 3] : [r.x + 2, r.x + r.w - 3];
+      for (const x of xs) for (const y of [r.y + 1, r.y + r.h - 2]) apply([{ i: at(x, y), tile: TILE_WALL }]);
+    } else if (roll < 40 && r.w >= 6 && r.h >= 5) {
+      // 가운데 구덩이
+      const pw = rng.int(2, Math.max(2, r.w - 5));
+      const ph = r.h >= 7 ? 2 : 1;
+      const list: Change[] = [];
+      for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) list.push({ i: at(r.x + ((r.w - pw) >> 1) + x, r.y + (r.h >> 1) - (ph >> 1) + y), ground: G_PIT });
+      apply(list);
+    } else if (roll < 56) {
+      // 가시 띠
+      const list: Change[] = [];
+      if (r.w >= r.h) for (let y = r.y; y < r.y + r.h; y++) list.push({ i: at(r.x + (r.w >> 1), y), ground: G_SPIKE }, ...(r.w >= 8 ? [{ i: at(r.x + (r.w >> 1) + 1, y), ground: G_SPIKE }] : []));
+      else for (let x = r.x; x < r.x + r.w; x++) list.push({ i: at(x, r.y + (r.h >> 1)), ground: G_SPIKE });
+      apply(list);
+    } else if (roll < 72) {
+      oil(r);
+      barrels(r, 1);
+    } else if (roll < 88) barrels(r, rng.int(2, 3));
+  }
+  // 복도의 가시
+  let left = 4;
+  for (let k = 0; k < 400 && left > 0; k++) {
+    const i = rng.int(0, W * H - 1);
+    if (state.tiles[i] !== TILE_FLOOR || state.roomOf[i] >= 0 || used.has(i) || ground[i] !== G_NONE) continue;
+    ground[i] = G_SPIKE;
+    left--;
+  }
+  hideRooms(state, rng, state.run?.mutator === 'thin' ? 5 : rng.int(1, 2));
+}
+
+/** 금 간 벽 뒤 숨은 방 */
+function hideRooms(state: GameState, rng: Rng, want: number): void {
+  const W = state.width;
+  let made = 0;
+  for (let k = 0; k < 160 && made < want; k++) {
+    const r = state.rooms[rng.int(0, state.rooms.length - 1)];
+    if (r.locked) continue;
+    const [dx, dy] = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const)[rng.int(0, 3)];
+    const cx = dx > 0 ? r.x + r.w : dx < 0 ? r.x - 1 : rng.int(r.x, r.x + r.w - 1);
+    const cy = dy > 0 ? r.y + r.h : dy < 0 ? r.y - 1 : rng.int(r.y, r.y + r.h - 1);
+    const mx = cx + dx * 2;
+    const my = cy + dy * 2;
+    // 3×3 방과 둘레 한 겹이 모두 벽이어야 한다 (금 간 벽이 닿는 쪽은 방의 벽)
+    let ok = mx >= 3 && my >= 3 && mx < W - 3 && my < state.height - 3 && state.tiles[cy * W + cx] === TILE_WALL && state.tiles[(cy - dy) * W + cx - dx] === TILE_FLOOR && groundAt(state, cx - dx, cy - dy) !== G_PIT;
+    for (let y = -2; ok && y <= 2; y++) for (let x = -2; x <= 2; x++) if (state.tiles[(my + y) * W + mx + x] !== TILE_WALL) ok = false;
+    if (!ok) continue;
+    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) state.tiles[(my + y) * W + mx + x] = TILE_FLOOR;
+    state.tiles[cy * W + cx] = TILE_CRACK;
+    addChest(state, mx + dx, my + dy, rng.int(0, 99) < 30 + (state.floor ?? 1) * 10 ? { tier: 'vault' } : {});
+    made++;
+  }
+}
+
+// ---- 폭발 · 불 ----------------------------------------------------------------
+
+/** 가운데 둘레 3×3 (벽 제외) */
+function around(state: GameState, i: number): number[] {
+  const W = state.width;
+  const cx = i % W;
+  const cy = Math.floor(i / W);
+  const out: number[] = [];
+  for (let y = cy - 1; y <= cy + 1; y++) {
+    for (let x = cx - 1; x <= cx + 1; x++) {
+      if (x < 0 || y < 0 || x >= W || y >= state.height || isBlockingTile(state.tiles[y * W + x])) continue;
+      out.push(y * W + x);
+    }
+  }
+  return out;
+}
+
+/** 폭발통에 불을 붙인다 (left 1: 한 턴 뒤, 0: 바로 이번 턴) */
+export function lightBarrel(state: GameState, i: number, left: number): void {
+  const t = state.turn;
+  if (t === undefined || state.ground?.[i] !== G_BARREL) return;
+  const lit = t.bombs.find((b) => b.at === i);
+  if (lit !== undefined) {
+    lit.left = Math.min(lit.left, left);
+    return;
+  }
+  t.bombs.push({ tiles: around(state, i), left, name: '폭발통', at: i });
+  if (left > 0) state.events.push({ type: 'warn', text: '폭발통에 불이 붙었다! 한 턴 뒤 터진다' });
+}
+
+/** 이어진 기름에 불이 번진다 */
+export function ignite(state: GameState, i: number): void {
+  const g = state.ground;
+  const t = state.turn;
+  if (g === undefined || t === undefined || g[i] !== G_OIL) return;
+  const tiles = [i];
+  g[i] = G_NONE;
+  for (let k = 0; k < tiles.length; k++) {
+    for (const d of [1, -1, state.width, -state.width]) {
+      const n = tiles[k] + d;
+      if (g[n] !== G_OIL) continue;
+      g[n] = G_NONE;
+      tiles.push(n);
+    }
+  }
+  t.zones.push({ tiles, left: 6, lava: true, fire: true });
+  state.events.push({ type: 'warn', text: '기름에 불이 붙었다!' });
+}
+
+/** 금 간 벽을 부순다 */
+export function breakWall(state: GameState, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height || state.tiles[y * state.width + x] !== TILE_CRACK) return false;
+  state.tiles[y * state.width + x] = TILE_FLOOR;
+  revealAround(state);
+  state.events.push({ type: 'warn', text: '금 간 벽이 무너졌다! 숨은 방이다' });
+  return true;
+}
+
+/** 함정에 다쳤다. 이것으로 쓰러지면 임무 「덫꾼의 솜씨」가 오른다 */
+function trapHurt(state: GameState, m: Monster, normal: number, boss: number, label: string): void {
+  if (!m.alive) return;
+  m.active = true;
+  turnBlast(state, m, normal, boss, label);
+  if (!m.alive) contractStep(state, 'trap');
+}
+
+/** 다 타들어 간 폭발을 차례로 터뜨린다 (폭발통끼리 이어 터진다) */
+export function stepBombs(state: GameState): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const queue = t.bombs.filter((b) => b.left <= 0);
+  t.bombs = t.bombs.filter((b) => b.left > 0);
+  for (const b of t.bombs) b.left--;
+  const W = state.width;
+  const h = state.hero;
+  while (queue.length > 0) {
+    const b = queue.shift();
+    if (b === undefined) break;
+    const keg = b.at !== undefined;
+    if (keg && state.ground !== undefined) state.ground[b.at ?? 0] = G_NONE;
+    t.struck.push(...b.tiles);
+    t.noise = Math.max(t.noise ?? 0, 9);
+    state.events.push({ type: 'warn', text: keg ? '폭발통이 터졌다!' : `${b.name}의 잔해가 터졌다!` });
+    if (b.tiles.includes(h.y * W + h.x)) {
+      const dmg = Math.max(3, pct(pct(h.maxHp, keg ? 18 : 14), t.guard !== '' ? 50 : 100));
+      state.events.push({ type: 'monsterHit', text: `폭발에 휘말렸다 · 피해 ${dmg}` });
+      hurtHero(state, dmg, `${b.name}의 폭발에 휘말려 쓰러졌다`);
+      if (over(state)) return;
+    }
+    for (const m of [...state.monsters]) {
+      if (m.alive && b.tiles.includes(m.y * W + m.x)) {
+        trapHurt(state, m, keg ? 50 : 35, keg ? 9 : 8, '폭발');
+        if (keg) askarBlasted(state, m);
+      }
+      if (over(state)) return;
+    }
+    for (const i of b.tiles) {
+      if (state.ground?.[i] === G_BARREL) {
+        const lit = t.bombs.find((x) => x.at === i);
+        if (lit !== undefined) t.bombs = t.bombs.filter((x) => x !== lit);
+        state.ground[i] = G_NONE;
+        queue.push({ tiles: around(state, i), left: 0, name: '폭발통', at: i });
+      }
+      ignite(state, i);
+      const x = i % W;
+      const y = Math.floor(i / W);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) breakWall(state, x + dx, y + dy);
+    }
+  }
+}
+
+/** 턴 끝: 솟는 가시와 타는 바닥이 그 위에 선 모두를 다치게 한다 */
+export function stepHazards(state: GameState): void {
+  const t = state.turn;
+  if (t === undefined || state.ground === undefined) return;
+  const W = state.width;
+  const h = state.hero;
+  if (t.n % SPIKE_EVERY === 0) {
+    if (groundAt(state, h.x, h.y) === G_SPIKE) {
+      const dmg = Math.max(2, pct(h.maxHp, 6));
+      state.events.push({ type: 'monsterHit', text: `가시가 솟았다 · 피해 ${dmg}` });
+      hurtHero(state, dmg, '솟아오른 가시에 쓰러졌다');
+      if (over(state)) return;
+    }
+    for (const m of [...state.monsters]) if (m.alive && groundAt(state, m.x, m.y) === G_SPIKE) trapHurt(state, m, 22, 4, '가시');
+  }
+  for (const m of [...state.monsters]) if (m.alive && burning(state, m.y * W + m.x)) trapHurt(state, m, 14, 3, '불길');
+}
+
+// ---- 밀기 --------------------------------------------------------------------
+
+/** 몬스터가 구덩이로 떨어졌다 */
+export function fallIn(state: GameState, m: Monster): void {
+  state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) 구덩이로 떨어졌다! 짐은 가장자리에 걸렸다` });
+  turnFall(state, m);
+  if (!m.alive) contractStep(state, 'trap');
+}
+
+/** 몬스터를 한 칸 민다. 구덩이에 빠지고, 폭발통이나 벽에 부딪힌다 */
+export function pushMonster(state: GameState, m: Monster, dx: number, dy: number): 'moved' | 'stopped' {
+  const x = m.x + dx;
+  const y = m.y + dy;
+  const W = state.width;
+  if (isRealBoss(m) || x < 0 || y < 0 || x >= W || y >= state.height) return 'stopped';
+  if (isBlockingTile(state.tiles[y * W + x])) {
+    m.stun = Math.max(m.stun, TURN_TICKS);
+    state.events.push({ type: 'groggy', text: `${defOf(state, m).name}이(가) 벽에 부딪혀 비틀거린다` });
+    trapHurt(state, m, 8, 0, '충돌');
+    return 'stopped';
+  }
+  const g = groundAt(state, x, y);
+  if (g === G_PIT) {
+    fallIn(state, m);
+    return 'stopped';
+  }
+  if (g === G_BARREL) {
+    lightBarrel(state, y * W + x, 0);
+    return 'stopped';
+  }
+  const other = monsterAt(state, x, y);
+  if (other !== undefined) {
+    m.stun = Math.max(m.stun, TURN_TICKS);
+    if (!isRealBoss(other)) other.stun = Math.max(other.stun, TURN_TICKS);
+    trapHurt(state, m, 8, 0, '충돌');
+    trapHurt(state, other, 8, 3, '충돌');
+    return 'stopped';
+  }
+  if (state.hero.x === x && state.hero.y === y) return 'stopped';
+  m.x = x;
+  m.y = y;
+  return 'moved';
+}
+
+/** 폭발통을 한 칸 옮긴다. 막히면 false */
+export function moveBarrel(state: GameState, from: number, dx: number, dy: number): boolean {
+  const W = state.width;
+  const g = state.ground;
+  if (g === undefined) return false;
+  const x = (from % W) + dx;
+  const y = Math.floor(from / W) + dy;
+  const to = y * W + x;
+  if (x < 0 || y < 0 || x >= W || y >= state.height || isBlockingTile(state.tiles[to]) || monsterAt(state, x, y) !== undefined) return false;
+  if (g[to] === G_BARREL || g[to] === G_STAIRS || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y) || state.exits.some((e) => e.x === x && e.y === y)) return false;
+  const lit = state.turn?.bombs.find((b) => b.at === from);
+  g[from] = G_NONE;
+  if (g[to] === G_PIT) {
+    if (state.turn !== undefined) state.turn.bombs = state.turn.bombs.filter((b) => b !== lit);
+    state.events.push({ type: 'info', text: '폭발통이 구덩이로 떨어졌다' });
+    return true;
+  }
+  // 기름 · 가시 위로 굴리면 그 바닥은 덮인다
+  g[to] = G_BARREL;
+  if (lit !== undefined) {
+    lit.at = to;
+    lit.tiles = around(state, to);
+  }
+  return true;
+}
+
+/** 걷어차기: 적은 두 칸 밀리고, 폭발통은 부딪힐 때까지 굴러간다. 턴을 썼으면 true */
+export function kick(state: GameState, dx: number, dy: number): boolean {
+  const t = state.turn;
+  const h = state.hero;
+  if (t === undefined) return false;
+  if ((t.kickCd ?? 0) > 0) {
+    state.events.push({ type: 'info', text: `걷어차기: ${t.kickCd}턴 뒤에 다시 쓸 수 있다` });
+    return false;
+  }
+  const x = h.x + dx;
+  const y = h.y + dy;
+  const m = monsterAt(state, x, y);
+  if (m !== undefined) {
+    if (isRealBoss(m)) {
+      state.events.push({ type: 'info', text: `${defOf(state, m).name}은(는) 꿈쩍도 하지 않는다` });
+      return false;
+    }
+    m.active = true;
+    m.regroup = 0;
+    // 준비하던 공격이 끊긴다
+    m.castingCheckId = -1;
+    state.events.push({ type: 'heroAct', text: `${defOf(state, m).name}을(를) 걷어찼다!` });
+    for (let k = 0; k < 2 && m.alive; k++) if (pushMonster(state, m, dx, dy) === 'stopped') break;
+  } else if (groundAt(state, x, y) === G_BARREL) {
+    let i = y * state.width + x;
+    const step = dy * state.width + dx;
+    state.events.push({ type: 'heroAct', text: '폭발통을 걷어찼다!' });
+    for (let k = 0; k < 6; k++) {
+      const nx = (i % state.width) + dx;
+      const ny = Math.floor(i / state.width) + dy;
+      if (monsterAt(state, nx, ny) !== undefined) {
+        lightBarrel(state, i, 0);
+        break;
+      }
+      if (!moveBarrel(state, i, dx, dy)) break;
+      i += step;
+      if (state.ground?.[i] !== G_BARREL) break;
+    }
+  } else if (!breakWall(state, x, y)) {
+    state.events.push({ type: 'info', text: '앞에 걷어찰 것이 없다' });
+    return false;
+  }
+  t.kickCd = 4;
+  t.noise = Math.max(t.noise ?? 0, 4);
+  return true;
+}

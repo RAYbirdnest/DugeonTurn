@@ -1,4 +1,5 @@
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
+import { isoldeInDark } from '../sim/boss2';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
@@ -126,7 +127,7 @@ function turnSounds(state: GameState, hurt: boolean, cmd: Cmd): void {
   const cls = state.hero.classId;
   const dealt = t.hits.filter((x) => !x.hero);
   const motion = fpsAct();
-  if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : 0);
+  if (motion !== null) sfx(motion === 'drink' ? 'drink' : motion === 'bandage' ? 'wrap' : motion === 'roar' ? 'roar' : motion === 'kick' ? 'block' : 'magic', motion === 'drink' ? 330 : motion === 'bandage' ? 220 : motion === 'kick' ? 120 : 0);
   else if (t.acted) sfx(cls === 'ranger' ? 'shot' : cls === 'mage' ? 'magic' : 'swing');
   // fps.ts의 연출 시각에 맞춘다: 내 공격 170ms · 몬스터 공격 420ms
   const mine = t.acted ? 170 : 0;
@@ -451,7 +452,7 @@ function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined
   if (cd > 0) ctx.globalAlpha = 0.4;
   const drew = id !== undefined && drawSkillIcon(ctx, id, icon, 5);
   ctx.restore();
-  if (!drew) {
+  if (!drew && cd === 0) {
     // 이름이 길면 띄어쓰기에서 두 줄로 나눈다
     const cut = !empty && !main ? label.indexOf(' ') : -1;
     const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
@@ -488,6 +489,7 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
   }
   drawAct(ctx, B.weapon, w.skill, SKILLS[w.skill].name, '5', cdTurns(state, w.skill));
   drawAct(ctx, B.wait, undefined, '막기', 'C', 0);
+  if (state.training !== true) drawAct(ctx, B.kick, undefined, '차기', 'V', state.turn?.kickCd ?? 0);
   if (state.turn?.focus === true) {
     // 힘을 모았다: 다음 공격은 완벽 공격
     ctx.save();
@@ -506,6 +508,7 @@ export function hitTurnButton(B: TurnButtons, x: number, y: number): TurnAction 
   if (inR(B.skill2)) return 'classSkill2';
   if (inR(B.weapon)) return 'weaponSkill';
   if (inR(B.wait)) return 'wait';
+  if (inR(B.kick)) return 'kick';
   return null;
 }
 
@@ -553,6 +556,7 @@ export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: Ga
   if ((b.regenTicks ?? 0) > 0) tags.push(`심장 재생 중 ${turns(b.regenTicks)}턴`);
   if ((b.vulnTicks ?? 0) > 0) tags.push(`취약 ${turns(b.vulnTicks)}턴`);
   if ((b.enrageTicks ?? 0) > 0) tags.push(`폭주 ${turns(b.enrageTicks)}턴`);
+  if (m.kind === 'duchessIsolde') tags.push(isoldeInDark(state, m) ? '어둠 속: 피해 -40% (빛으로 끌어내세요)' : '빛 속: 피해 +25%');
   if ((b.guardsAlive ?? 0) > 0) tags.push(`근위병 ${b.guardsAlive}`);
   if (b.partName !== undefined && b.partBroken !== true && (b.partHp ?? 0) > 0) tags.push(`${b.partName} ${b.partHp}`);
   if ((b.bloodGauge ?? 0) > 0) tags.push(`선혈 ${b.bloodGauge}`);

@@ -44,14 +44,13 @@ export function createMonster(id: number, kind: MonsterKind, x: number, y: numbe
 }
 
 /** 시드 기반 절차 생성: 겹치지 않는 방 + 복도 + 시작 방. 몬스터·상자·이벤트·잠긴 방은 입장할 때 populateDungeon에서 */
-export function generateDungeon(rng: Rng): DungeonLayout {
-  const width = MAP_W;
-  const height = MAP_H;
+export function generateDungeon(rng: Rng, size: readonly [number, number, number] = [MAP_W, MAP_H, ROOM_TARGET]): DungeonLayout {
+  const [width, height, target] = size;
   const tiles = new Uint8Array(width * height);
   const roomOf = new Int16Array(width * height).fill(-1);
   const rooms: Room[] = [];
 
-  for (let attempt = 0; attempt < 3000 && rooms.length < ROOM_TARGET; attempt++) {
+  for (let attempt = 0; attempt < 3000 && rooms.length < target; attempt++) {
     const w = rng.int(5, 11);
     const h = rng.int(4, 8);
     const x = rng.int(1, width - w - 2);

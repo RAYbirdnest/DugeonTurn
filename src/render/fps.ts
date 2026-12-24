@@ -1,10 +1,14 @@
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { currentWeapon, shieldUp } from '../sim/combat';
-import { isBlockingTile, TILE_DOOR, TILE_WALL, TURN_TICKS } from '../sim/constants';
+import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '../sim/constants';
 import { SKILLS, WEAPONS } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
-import { drawTorch, lightAtPos, torchesOf, torchLight } from './torches';
+import { drawTorch, lightAtPos, torchLight } from './torches';
+import { torchesOf, torchOut } from '../sim/torch';
+import { burning, G_BARREL, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
+import { seesMe } from '../sim/stealth';
+import { drawBarrel, drawBoot, drawFlame, drawSpikes, drawStairs, propImage } from './props';
 import { defOf } from '../sim/monsters';
 import { isInFog } from '../sim/phases';
 import { isInfernoLavaTile } from '../sim/sim';
@@ -18,7 +22,7 @@ import { patternActive, patternDir, patternKind } from './fpsPattern';
 import { getInfernoImage, type InfernoAssetKey } from './infernoImages';
 import { lookupItemImage } from './itemImages';
 import { exploreLayout, type Rect, UI } from './layout';
-import { monsterImage } from './monsterImages';
+import { monsterImage, standInTint } from './monsterImages';
 import { roundRect, txt } from './theme';
 
 export const DIR_ORDER: readonly Dir[] = ['up', 'right', 'down', 'left'];
@@ -72,14 +76,15 @@ interface Shot {
 }
 /** 공격이 아닌 동작: 물약 마시기 · 붕대 감기 · 함성 · 기운 두르기 */
 interface Act {
-  kind: 'drink' | 'bandage' | 'roar' | 'aura';
+  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick';
   t: number;
   color: string;
 }
-const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800 };
+const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420 };
 type Swing = { kind: 'slash' | 'chop' | 'thrust' | 'shot' | 'cast'; t: number; big: boolean };
 
 let owner: GameState | null = null;
+let ownFloor = 0;
 let ft = 0;
 let last = 0;
 let stop = 0;
@@ -98,6 +103,7 @@ export function setFpsSoft(v: boolean): void {
 }
 let cues: { r: Rect; turn: -1 | 1 | 2 }[] = [];
 let shake = 0;
+let fade = 0;
 let hurt = 0;
 let kick = 0;
 let guardUp = 0;
@@ -108,8 +114,11 @@ let sw = 1;
 let sh = 1;
 
 function own(state: GameState): void {
-  if (owner === state) return;
+  if (owner === state && ownFloor === (state.floor ?? 0)) return;
   owner = state;
+  ownFloor = state.floor ?? 0;
+  // 층을 옮기면 눈앞이 서서히 밝아진다
+  fade = 1;
   const idx = dirIndex(state.turn?.facing ?? 'down');
   view = { x: state.hero.x + 0.5, y: state.hero.y + 0.5, a: (idx * Math.PI) / 2, idx, target: idx };
   ents = new Map();
@@ -164,6 +173,12 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   else if (cmd?.kind === 'item' && t.hits.some((x) => !x.hero)) {
     const foe = state.monsters.find((m) => t.hits.some((x) => !x.hero && x.x === m.x && x.y === m.y));
     if (foe !== undefined) shots.push({ t: 0, id: foe.id, magic: false, item: cmd.item });
+  } else if (cmd?.kind === 'tact' && cmd.action === 'kick') {
+    swing = null;
+    if ((t.kickCd ?? 0) > 0 && state.events.some((e) => e.text.includes('걷어찼다') || e.text.includes('무너졌다'))) {
+      act = { kind: 'kick', t: 0, color: '#ffd66e' };
+      queue.push({ at: ft + 130, run: () => ((shake = 5), (stop = 50)) });
+    }
   } else if (cmd?.kind === 'tact' && cmd.action !== 'basic' && t.acted) {
     const sid = turnSkillId(state, cmd.action);
     if (sid !== undefined && SKILLS[sid].noHit === true) {
@@ -446,6 +461,9 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
   const pulse = 0.32 + (soft ? 0 : 0.07) * Math.sin(now / 330);
   const LM = torchLight(state);
   const STEP = 8;
+  const G = state.ground;
+  const up = spikesUp(state);
+  const soon = spikesNext(state);
   // 성은 벽돌이 밝아서 불빛을 덜 받는다
   const near = state.dungeonTheme === 'castle' ? 0.6 : 1;
   for (let y = 0; y < rh; y++) {
@@ -481,6 +499,37 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
       let g = t[u + 1] * (k + L * 0.92);
       let b = t[u + 2] * (k * 0.88 + L * 0.5);
       if (floor && ix >= 0 && iy >= 0 && ix < W && iy < H) {
+        const gv = G === undefined ? 0 : G[iy * W + ix];
+        if (gv === G_PIT) {
+          // 구덩이: 이웃 칸이 구덩이가 아니면 무너진 가장자리가 보인다
+          const i = iy * W + ix;
+          const rim = Math.min(G![i - 1] === G_PIT ? 1 : fx, G![i + 1] === G_PIT ? 1 : 1 - fx, G![i - W] === G_PIT ? 1 : fy, G![i + W] === G_PIT ? 1 : 1 - fy) + 0.025 * Math.sin(fx * 31 + fy * 27);
+          const q = rim < 0.09 ? 0.75 : rim < 0.2 ? 0.28 * (1 - (rim - 0.09) / 0.11) : 0;
+          r = r * q + 3;
+          g = g * q + 2;
+          b = b * q + 4;
+        } else if (gv === G_OIL) {
+          const s = Math.sin(wx * 5.1 + Math.sin(wy * 3.7) * 1.6);
+          r = r * 0.36 + 10 + s * 7;
+          g = g * 0.32 + 7 + s * 5;
+          b = b * 0.3 + 6 + s * 3;
+        } else if (gv === G_SPIKE) {
+          // 구멍 뚫린 철판. 솟기 직전에는 구멍이 붉게 달아오른다
+          const hx = fx * 3 - Math.floor(fx * 3) - 0.5;
+          const hy = fy * 3 - Math.floor(fy * 3) - 0.5;
+          const q = hx * hx + hy * hy;
+          const line = fx < 0.04 || fx > 0.96 || fy < 0.04 || fy > 0.96;
+          const m = (r + g + b) * 0.24;
+          r = m;
+          g = m * 0.98;
+          b = m * 1.06;
+          if (q < 0.045 || line) {
+            r *= 0.2;
+            g *= 0.2;
+            b *= 0.2;
+            if ((soon || up) && !line) r += 150;
+          }
+        }
         const f = flags[iy * W + ix];
         if (f !== 0) {
           const edge = fx < 0.05 || fx > 0.95 || fy < 0.05 || fy > 0.95;
@@ -566,6 +615,7 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
     const n = TEX >> lv;
     const t = (tile === TILE_DOOR ? T.door : T.wall)[lv];
     const tu = (u * n) | 0;
+    const crack = tile === TILE_CRACK;
     // 벽면 바로 앞 칸의 횃불 빛
     const L = lightAtPos(LM, W, H, cx + (d - 0.12) * rx, cy + (d - 0.12) * ry) * near * Math.min(1, 0.35 + d * 0.22);
     const lr = l * 1.5 + L * 1.75;
@@ -574,9 +624,19 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
     for (let y = Math.max(0, Math.ceil(y0)); y < Math.min(rh, y0 + hh); y++) {
       const o = (y * rw + x) * 4;
       const v = (((((y - y0) / hh) * n) | 0) * n + tu) << 2;
-      D[o] = t[v] * lr;
-      D[o + 1] = t[v + 1] * lg;
-      D[o + 2] = t[v + 2] * lb;
+      let m = 1;
+      if (crack) {
+        // 벽을 가르는 금: 위에서 아래로 꺾이며 내려온다
+        const q = (y - y0) / hh;
+        const zig = 0.5 + 0.13 * Math.sin(q * 9.4) + 0.06 * Math.sin(q * 27 + 1);
+        const wide = 0.018 + 0.03 * Math.abs(Math.sin(q * 5));
+        const side = q > 0.35 && q < 0.8 ? Math.abs(u - (zig + (q - 0.35) * 0.55)) : 1;
+        const left = q > 0.2 && q < 0.6 ? Math.abs(u - (zig - (q - 0.2) * 0.6)) : 1;
+        m = Math.abs(u - zig) < wide || side < 0.012 || left < 0.01 ? 0.08 : Math.abs(u - zig) < wide + 0.03 ? 0.7 : 1;
+      }
+      D[o] = t[v] * lr * m;
+      D[o + 1] = t[v + 1] * lg * m;
+      D[o + 2] = t[v + 2] * lb * m;
     }
   }
   bctx.putImageData(image, 0, 0);
@@ -625,7 +685,7 @@ function occluded(ctx: CanvasRenderingContext2D, c: Cam, x0: number, x1: number,
 const lightAt = (z: number): number => cl(1.3 / (1 + z * z * 0.085));
 
 /** 작은 몬스터 · 큰 몬스터 */
-const SIZE: Partial<Record<string, number>> = { rat: 0.56, slime: 0.66, spider: 0.66, goblin: 0.78, hellImp: 0.78, mimic: 0.7, skeletonArcher: 0.88, orc: 0.96, magmaGolem: 1.0, stalker: 1.04 };
+const SIZE: Partial<Record<string, number>> = { rat: 0.56, slime: 0.66, spider: 0.66, goblin: 0.78, hellImp: 0.78, mimic: 0.7, graveHound: 0.7, emberWisp: 0.66, chainWarden: 1.02, skeletonArcher: 0.88, orc: 0.96, magmaGolem: 1.0, stalker: 1.04 };
 function sizeOf(state: GameState, m: Monster): number {
   const def = defOf(state, m);
   return SIZE[m.kind] ?? (def.boss === true ? 1.12 : def.named !== undefined ? 1.04 : 0.88);
@@ -667,6 +727,11 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
       return;
     }
     ctx.drawImage(img, -hh / 2, -tall, hh, tall);
+    const tone = standInTint(m.kind);
+    if (tone !== null) {
+      ctx.globalAlpha = (1 - die * die) * 0.42;
+      ctx.drawImage(silhouette(m.kind, img, tone), -hh / 2, -tall, hh, tall);
+    }
     const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, e.x, e.y) * 0.7);
     if (l < 0.97) {
       ctx.globalAlpha = (1 - die * die) * (1 - l);
@@ -681,12 +746,13 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   ctx.globalAlpha = 1;
   if (!seen || die > 0) return;
   rects.push({ id: m.id, r: { x: X - hh * 0.32, y: gy - hh, w: hh * 0.64, h: hh }, z });
-  if (!m.active && m.hp >= m.maxHp && !sel) return;
+  const calm = !m.active && m.mood !== undefined;
+  if (!m.active && m.hp >= m.maxHp && !sel && !calm) return;
   // 이름 · 체력 · 상태 (화면 위로 넘치면 안쪽으로 당긴다)
   const big = def.boss === true;
   const bw = Math.max(46, Math.min(150, hh * 0.44));
   const by = Math.max(UI.touch ? 74 : 104, gy - hh - 16);
-  if (!big) {
+  if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(X - bw / 2 - 1, by - 1, bw + 2, 9);
     ctx.fillStyle = '#e0503a';
@@ -704,6 +770,10 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   if (wind !== undefined) {
     label = `! ${wind.name}${wind.delay > 0 ? ` (${wind.delay + 1}턴)` : ''}`;
     color = '#ffb090';
+  } else if (calm) {
+    const see = m.mood !== 'sleep' && seesMe(state, m);
+    label = m.mood === 'sleep' ? '잠듦 · 기습할 수 있다' : see ? '이쪽을 보고 있다' : '등을 돌렸다 · 기습할 수 있다';
+    color = m.mood === 'sleep' ? '#a8c8ff' : see ? '#ffd24a' : '#8ff0a8';
   } else if (m.groggy > 0) {
     label = finishable(m) ? '무력화! 공격하면 마무리' : `무력화 ${Math.ceil(m.groggy / TURN_TICKS)}턴`;
     color = '#ffd24a';
@@ -783,7 +853,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
       ctx.restore();
     }
   }
-  drawAct(ctx, state);
+  drawAct(ctx);
   if (img === null || holdingShield) return;
   const ratio = img.naturalWidth / img.naturalHeight;
   const size = H * (ratio > 0.8 ? 0.5 : ratio > 0.42 ? 0.95 : 1.02) * (h.classId === 'rogue' ? 0.72 : 1);
@@ -815,6 +885,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
       x -= 0.06 * go;
     }
   }
+  if (act?.kind === 'kick') drawBoot(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.kick)) ** 0.7);
   // 물약을 마시거나 붕대를 감는 동안에는 무기를 내린다 · 기운을 두를 때는 들어 올린다
   if (act !== null) {
     const p = act.t / ACT_MS[act.kind];
@@ -874,26 +945,27 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
 }
 
 /** 물약 마시기 · 붕대 감기 · 함성 · 기운 */
-function drawAct(ctx: CanvasRenderingContext2D, state: GameState): void {
-  if (act === null) return;
+function drawAct(ctx: CanvasRenderingContext2D): void {
+  if (act === null || act.kind === 'kick') return;
   const w = sw;
   const H = sh;
   const p = cl(act.t / ACT_MS[act.kind]);
-  const io = Math.min(1, Math.min(p, 1 - p) * 6);
   const u = Math.min(w, H);
   ctx.save();
   if (act.kind === 'drink') {
     // 병을 들어 올려 입가로 기울인다
     const up = ease(cl(p / 0.28)) * (1 - ease(cl((p - 0.8) / 0.2)));
     const tilt = ease(cl((p - 0.22) / 0.2)) * (1 - cl((p - 0.78) / 0.12));
-    const img = lookupItemImage('potion');
-    const s = H * 0.46;
+    const hand = propImage('hands/hand_potion.webp');
+    const img = hand ?? lookupItemImage('potion');
+    const s = H * (hand !== null ? 0.86 : 0.46);
     const gulp = tilt > 0.9 ? Math.sin(act.t / 70) * H * 0.006 : 0;
     ctx.translate(w * (0.42 + 0.05 * tilt), H * (1.25 - 0.62 * up + 0.02 * tilt) + gulp);
     ctx.rotate(-0.15 + 2.45 * tilt);
     if (img !== null) {
       const r = img.naturalWidth / img.naturalHeight;
-      ctx.drawImage(img, (-s * r) / 2, -s / 2, s * r, s);
+      // 손 그림은 병이 위쪽에 있다
+      ctx.drawImage(img, (-s * r) / 2, hand !== null ? -s * 0.3 : -s / 2, s * r, s);
     } else {
       ctx.fillStyle = '#b8323a';
       ctx.fillRect(-s * 0.15, -s * 0.3, s * 0.3, s * 0.6);
@@ -905,6 +977,27 @@ function drawAct(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.rotate(-1.12);
     const L = u * 0.95;
     const T2 = u * 0.17;
+    const bare = propImage('hands/arm_wound.webp');
+    const done = propImage('hands/arm_bandaged.webp');
+    if (bare !== null && done !== null) {
+      // 두 그림을 겹쳐 놓고 붕대를 왼쪽부터 드러낸다
+      const W2 = L * 1.35;
+      const H2 = (W2 * bare.naturalHeight) / bare.naturalWidth;
+      const x0 = -W2 * 0.46;
+      ctx.drawImage(bare, x0, -H2 / 2, W2, H2);
+      const at = 0.3 + 0.4 * cl((p - 0.18) / 0.62);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, -H2, W2 * at, H2 * 2);
+      ctx.clip();
+      ctx.drawImage(done, x0, -H2 / 2, W2, H2);
+      ctx.restore();
+      const roll = propImage('hands/bandage_roll.webp');
+      if (roll !== null && at < 0.69) ctx.drawImage(roll, x0 + W2 * at - H2 * 0.18, Math.cos(((p - 0.18) / 0.62) * Math.PI * 10) * H2 * 0.3 - H2 * 0.18, H2 * 0.36, H2 * 0.36);
+      ctx.restore();
+      healGlow(ctx, p, act);
+      return;
+    }
     // 소매와 팔뚝, 주먹
     const g = ctx.createLinearGradient(0, -T2 / 2, 0, T2 / 2);
     g.addColorStop(0, '#c99772');
@@ -988,7 +1081,15 @@ function drawAct(ctx: CanvasRenderingContext2D, state: GameState): void {
     }
   }
   ctx.restore();
-  // 몸을 감싸는 빛: 가장자리에서 은은하게 (번쩍이지 않는다)
+  healGlow(ctx, p, act);
+}
+
+/** 몸을 감싸는 빛: 가장자리에서 은은하게 (번쩍이지 않는다) */
+function healGlow(ctx: CanvasRenderingContext2D, p: number, act: Act): void {
+  const w = sw;
+  const H = sh;
+  const u = Math.min(w, H);
+  const io = Math.min(1, Math.min(p, 1 - p) * 6);
   const glow = act.kind === 'drink' ? cl((p - 0.45) * 3) * (1 - cl((p - 0.85) / 0.15)) : act.kind === 'bandage' ? cl((p - 0.5) * 3) * (1 - cl((p - 0.88) / 0.12)) : io;
   if (glow <= 0) return;
   ctx.save();
@@ -1008,8 +1109,7 @@ function drawAct(ctx: CanvasRenderingContext2D, state: GameState): void {
     ctx.fillRect(x, H * (1 - q * 0.62), s, s);
   }
   ctx.restore();
-  void state;
-}
+  }
 
 // ---- 둘레 레이더 · 경고 -----------------------------------------------------------
 
@@ -1019,6 +1119,9 @@ export function radarRect(w: number, h: number, low = false): Rect {
   const s = UI.touch ? Math.min(112, Math.max(72, exploreLayout(w, h).turn.wait.y - top - 8)) : Math.min(168, h * 0.24);
   return { x: w - s - 10, y: top, w: s, h: s };
 }
+
+/** 바닥 지형 색 (작은 지도 · 큰 지도) */
+export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8a94', [G_PIT]: '#0c0a10', [G_OIL]: '#3a3448', [G_BARREL]: '#c0482a', [G_STAIRS]: '#ffd98a' };
 
 /** 보는 방향이 늘 위쪽인 작은 지도. 발밑과 등 뒤의 위험을 여기서 본다 */
 export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
@@ -1045,7 +1148,7 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       const i = y * state.width + x;
       if (state.explored[i] === 0 || state.tiles[i] === TILE_WALL) continue;
       const f = flags[i];
-      ctx.fillStyle = state.tiles[i] === TILE_DOOR ? '#a8742a' : f === 1 ? '#ff4a30' : f === 2 ? '#ff9a30' : f === 7 ? '#8a7434' : f === 4 ? '#a84a1c' : f === 5 ? '#7a5530' : f === 6 ? '#5a2450' : f === 3 ? '#8a94a0' : '#4e4335';
+      ctx.fillStyle = state.tiles[i] === TILE_CRACK ? '#8a7a5a' : state.tiles[i] === TILE_DOOR ? '#a8742a' : f === 1 ? '#ff4a30' : f === 2 ? '#ff9a30' : f === 7 ? '#8a7434' : f === 4 ? '#a84a1c' : f === 5 ? '#7a5530' : f === 6 ? '#5a2450' : f === 3 ? '#8a94a0' : GROUND_COLOR[state.ground?.[i] ?? 0] ?? '#4e4335';
       ctx.fillRect(dx * u - u / 2, dy * u - u / 2, u - 1, u - 1);
     }
   }
@@ -1058,7 +1161,19 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
   for (const c of state.containers) if (c.kind !== 'stash' && state.explored[c.y * state.width + c.x] !== 0 && (c.items.length > 0 || (c.kind === 'chest' && !c.generated))) dot(c.x, c.y, '#ffd66e', 0.22);
   for (const s of state.sites) if (!s.used && state.explored[s.y * state.width + s.x] !== 0) dot(s.x, s.y, '#8fe0b0', 0.22);
   for (const e of state.exits) if (e.open && isVisible(state, e.x, e.y)) dot(e.x, e.y, '#b98aff', 0.34);
-  for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) dot(m.x, m.y, m.active ? '#ff5a4a' : '#b8a080', 0.34);
+  for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) {
+    dot(m.x, m.y, m.active ? '#ff5a4a' : m.mood === 'sleep' ? '#8aa8e0' : '#e0c060', 0.34);
+    if (!m.active && m.mood !== undefined && m.mood !== 'sleep' && m.look !== undefined) {
+      // 보는 쪽
+      const [lx, ly] = DIR_VEC[m.look];
+      ctx.fillStyle = 'rgba(224,192,96,0.28)';
+      ctx.beginPath();
+      ctx.moveTo((m.x - hero.x) * u, (m.y - hero.y) * u);
+      ctx.lineTo((m.x - hero.x + lx * 2.6 - ly * 1.5) * u, (m.y - hero.y + ly * 2.6 - lx * 1.5) * u);
+      ctx.lineTo((m.x - hero.x + lx * 2.6 + ly * 1.5) * u, (m.y - hero.y + ly * 2.6 + lx * 1.5) * u);
+      ctx.fill();
+    }
+  }
   ctx.restore();
   ctx.save();
   ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
@@ -1263,8 +1378,41 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (Math.abs(t.x - view.x) > 9 || Math.abs(t.y - view.y) > 9) return;
     const p = project(c, t.x, t.y);
     if (p === null || p.z > 9.5 || p.x < -p.unit || p.x > w + p.unit) return;
-    items.push({ z: p.z, draw: () => void occluded(ctx, c, p.x - p.unit * 0.5, p.x + p.unit * 0.5, p.z, () => drawTorch(ctx, p.x, p.foot - p.unit * 0.56, p.unit, now, i * 1.7, hell)) });
+    items.push({ z: p.z, draw: () => void occluded(ctx, c, p.x - p.unit * 0.5, p.x + p.unit * 0.5, p.z, () => drawTorch(ctx, p.x, p.foot - p.unit * 0.56, p.unit, now, i * 1.7, hell, torchOut(state, i))) });
   });
+  if (state.ground !== undefined) {
+    const h0 = state.hero;
+    const upNow = spikesUp(state);
+    const upSoon = spikesNext(state);
+    for (let y = Math.max(0, h0.y - 7); y <= Math.min(state.height - 1, h0.y + 7); y++) {
+      for (let x = Math.max(0, h0.x - 7); x <= Math.min(state.width - 1, h0.x + 7); x++) {
+        const g = groundAt(state, x, y);
+        const hot = burning(state, y * state.width + x);
+        if ((g === 0 && !hot) || g === G_PIT || g === G_OIL || !lit(x, y)) continue;
+        if (x === h0.x && y === h0.y) continue;
+        if (g === G_SPIKE && !upNow && !upSoon && !hot) continue;
+        const p = project(c, x + 0.5, y + 0.5);
+        if (p === null || p.z > 9) continue;
+        const dim = cl(1 - lightAt(p.z) - lightAtPos(torchLight(state), state.width, state.height, x + 0.5, y + 0.5) * 0.7) * 0.8;
+        const near = p.z < 3.4;
+        items.push({
+          z: p.z,
+          draw: () => {
+            const seen = occluded(ctx, c, p.x - p.unit * 0.6, p.x + p.unit * 0.6, p.z, () => {
+              if (hot) for (const [dx, k] of [[-0.28, 0], [0.05, 1], [0.32, 2]] as const) drawFlame(ctx, p.x + dx * p.unit, p.foot + p.unit * 0.03, p.unit * (0.3 + 0.08 * ((x * 3 + y + k) % 3)), now, x * 7 + y * 3 + k);
+              if (g === G_BARREL) drawBarrel(ctx, p.x, p.foot, p.unit * 0.5, now, state.turn?.bombs.some((b) => b.at === y * state.width + x) === true, dim);
+              else if (g === G_SPIKE) drawSpikes(ctx, p.x, p.foot, p.unit, upNow ? 1 : 0.22, dim);
+              else if (g === G_STAIRS) drawStairs(ctx, p.x, p.foot, p.unit * 1.05);
+            });
+            const label = g === G_BARREL ? '폭발통' : g === G_STAIRS ? `${(state.floor ?? 1) + 1}층으로 내려가는 계단` : '';
+            if (seen && near && label !== '') txt(ctx, label, p.x, p.foot - p.unit * (g === G_BARREL ? 0.58 : 0.92), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+          },
+        });
+      }
+    }
+  }
+  const rel = state.run?.relic;
+  if (rel !== undefined && lit(rel.x, rel.y)) add(rel.x + 0.5, rel.y + 0.5, () => drawThing(ctx, c, rel.x, rel.y, 0.5, propImage('props/relic.webp') ?? getDungeonImage('chest_vault'), { now, glow: '#c04aff', label: '저주받은 유물', labelColor: '#e0b0ff' }));
   items.sort((a, b) => b.z - a.z);
   for (const i of items) i.draw();
   // 날아가는 화살과 마법
@@ -1378,6 +1526,11 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   if (isInFog(state, state.hero.x, state.hero.y)) {
     ctx.fillStyle = `rgba(110,20,100,${0.2 + 0.03 * Math.sin(now / 500)})`;
     ctx.fillRect(0, 0, w, h);
+  }
+  if (fade > 0) {
+    ctx.fillStyle = `rgba(0,0,0,${cl(fade)})`;
+    ctx.fillRect(0, 0, w, h);
+    fade -= raw / 700;
   }
   drawAlerts(ctx, state, now);
   if (banner !== null) {

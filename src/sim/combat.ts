@@ -1,5 +1,7 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
+import { contractStep, runXpPct } from './run';
+import { floorDmgPct } from './floors';
 import {
   addBossThreat,
   bossDamageDealtPct,
@@ -2306,6 +2308,7 @@ function damageMonster(
     poise = pct(poise, TURN_POISE_PCT);
     finalDmg = pct(finalDmg, def.boss === true ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT);
     if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
+    if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
     const shielded = poise > 0 && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
     state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
@@ -2363,9 +2366,13 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   const def = defOf(state, m);
   const h = state.hero;
   if (state.turn !== undefined && roleOf(m.kind) === 'bomber') leaveBomb(state, m, def.name);
-  h.runXp = (h.runXp ?? 0) + def.xp;
-  log(state, 'kill', `${def.name} 처치${def.xp > 0 ? ` · 경험치 +${def.xp}` : ''}`);
-  if (def.named !== undefined) log(state, 'warn', `네임드 처치! ${def.name}`);
+  const xp = pct(def.xp, runXpPct(state));
+  h.runXp = (h.runXp ?? 0) + xp;
+  log(state, 'kill', `${def.name} 처치${xp > 0 ? ` · 경험치 +${xp}` : ''}`);
+  if (def.named !== undefined) {
+    log(state, 'warn', `네임드 처치! ${def.name}`);
+    contractStep(state, 'named');
+  }
   else if (def.boss === true && m.kind !== 'stalker' && m.kind !== 'rival') log(state, 'warn', `보스 처치! ${def.name}`);
   perkOnKill(state);
   const heal = h.gear.killHealPct ?? 0;
@@ -3144,7 +3151,7 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
   t.actor = m.id;
   turnFight(state, m, [], 1, (enc) => {
     if (turnEvade(state, m, label)) return;
-    const raw = weakened(pct(raw0, bossDamageDealtPct(m)), m.debuffs);
+    const raw = weakened(pct(pct(raw0, bossDamageDealtPct(m)), floorDmgPct(state, m)), m.debuffs);
     const guard = t.guard !== '';
     const shield = currentWeapon(h).guardPct > 0;
     const cut = guard ? Math.min(85, (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
@@ -3362,9 +3369,15 @@ function leaveBomb(state: GameState, m: Monster, name: string): void {
   log(state, 'warn', `${name}이(가) 부풀어 오른다! 한 턴 뒤 터진다`);
 }
 
-/** 폭발에 휘말린 몬스터: 최대 체력의 35% (보스는 8%) */
-export function turnBlast(state: GameState, m: Monster): void {
+/** 구덩이로 떨어진 몬스터는 바로 쓰러진다 */
+export function turnFall(state: GameState, m: Monster): void {
+  turnFight(state, m, [], 1, (enc) => killMonster(state, enc, m));
+}
+
+/** 폭발 · 함정에 휘말린 몬스터: 최대 체력의 % (보스는 따로) */
+export function turnBlast(state: GameState, m: Monster, normal = 35, bossPct = 8, label = '폭발'): void {
   const boss = defOf(state, m).boss === true;
-  const want = pct(m.maxHp, boss ? 8 : 35);
-  turnFight(state, m, [], 1, (enc) => damageMonster(state, enc, m, Math.max(1, Math.floor((want * 100) / (boss ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT))), 0, '폭발'));
+  const want = pct(m.maxHp, boss ? bossPct : normal);
+  if (want <= 0) return;
+  turnFight(state, m, [], 1, (enc) => damageMonster(state, enc, m, Math.max(1, Math.floor((want * 100) / (boss ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT))), 0, label));
 }
