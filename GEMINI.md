@@ -372,6 +372,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v5.2.1 | **claude-033 (Claude, 손 그림 미리 받기 · neon-079 그림 17종 맞춤)**: `props.ts` `shaded`(밝기에 따라 그림을 어둡게) · `props.ts` `preloadPropImages`(hands·props 폴더 전부)·`propPending`·실패하면 다시 받기, `assetUrl.ts` `assetPaths` |
 | v5.2 | **claude-032 (Claude, 막기 · 타격감)**: `render/fpsGuard.ts`(막기: 공격 모양 heavy·sweep·flurry·shot, 닿는 때 판정, `guardPose` 몬스터 몸짓)·`patternDraw.ts`(공용 그리기)·`impact.ts`(재질·파편·칼자국·화면 상처·무기 무게), `fpsPattern.ts`는 마무리만 · `PatternGrade` 'great' · `TurnState.guard` 'great'·`parry` 연속 · 때리는 소리는 `fps.ts`가 닿는 순간에 낸다 |
 | v5.1 | **claude-031 (Claude, 상호작용)**: `sim/devices.ts`(횃불 켜기·화로·기름 점화·지렛대·종·새긴 지도, `frontTarget`/`useFront`) · 바닥 번호 6·7 화로 · `Monster.lure` 종소리 · `props.ts` 그림 자리 `props/brazier·lever_up·lever_down·bell·tablet.webp` · 효과음 ignite·douse·lever·bell |
 | v5.0.1 | **claude-030 (Claude, neon-078 그림 맞춤)**: `fps.ts` 물약 동작(소매가 화면 밖에 있도록 당겨 기울임)·붕대 뭉치 자리, `torches.ts` 불꽃을 받침 바구니 안으로 |

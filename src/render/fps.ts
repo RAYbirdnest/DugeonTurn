@@ -8,7 +8,7 @@ import { drawTorch, lightAtPos, torchLight } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
 import { seesMe } from '../sim/stealth';
-import { drawBarrel, drawBell, drawBoot, drawBrazier, drawFlame, drawLever, drawTablet, drawTaper, drawSpikes, drawStairs, propImage } from './props';
+import { drawBarrel, drawBell, drawBoot, drawBrazier, drawFlame, drawLever, drawTablet, drawTaper, drawSpikes, drawStairs, propImage, propPending } from './props';
 import { defOf } from '../sim/monsters';
 import { isInFog } from '../sim/phases';
 import { isInfernoLavaTile } from '../sim/sim';
@@ -1160,7 +1160,9 @@ function drawAct(ctx: CanvasRenderingContext2D): void {
   const p = cl(act.t / ACT_MS[act.kind]);
   const u = Math.min(w, H);
   ctx.save();
-  if (act.kind === 'drink') {
+  if (act.kind === 'drink' ? propPending('hands/hand_potion.webp') : act.kind === 'bandage' && ['arm_wound', 'arm_bandaged'].some((k) => propPending(`hands/${k}.webp`))) {
+    // 그림이 아직 오는 중이면 빛만 보여 준다 (예전 도형으로 바뀌어 보이지 않게)
+  } else if (act.kind === 'drink') {
     // 병을 들어 올려 입가로 기울인다
     const up = ease(cl(p / 0.28)) * (1 - ease(cl((p - 0.8) / 0.2)));
     const tilt = ease(cl((p - 0.22) / 0.2)) * (1 - cl((p - 0.78) / 0.12));
@@ -1649,18 +1651,19 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
         if (p === null || p.z > 9) continue;
         const dim = cl(1 - lightAt(p.z) - lightAtPos(torchLight(state), state.width, state.height, x + 0.5, y + 0.5) * 0.7) * 0.8;
         const near = p.z < 3.4;
+        const fused = state.turn?.bombs.some((b) => b.at === y * state.width + x) === true;
         items.push({
           z: p.z,
           draw: () => {
             const seen = occluded(ctx, c, p.x - p.unit * 0.6, p.x + p.unit * 0.6, p.z, () => {
               if (hot) for (const [dx, k] of [[-0.28, 0], [0.05, 1], [0.32, 2]] as const) drawFlame(ctx, p.x + dx * p.unit, p.foot + p.unit * 0.03, p.unit * (0.3 + 0.08 * ((x * 3 + y + k) % 3)), now, x * 7 + y * 3 + k);
-              if (g === G_BARREL) drawBarrel(ctx, p.x, p.foot, p.unit * 0.5, now, state.turn?.bombs.some((b) => b.at === y * state.width + x) === true, dim);
+              if (g === G_BARREL) drawBarrel(ctx, p.x, p.foot, p.unit * 0.5, now, fused, dim);
               else if (g === G_SPIKE) drawSpikes(ctx, p.x, p.foot, p.unit, upNow ? 1 : 0.22, dim);
               else if (g === G_STAIRS) drawStairs(ctx, p.x, p.foot, p.unit * 1.05);
               else if (g === G_BRAZIER || g === G_BRAZIER_LIT) drawBrazier(ctx, p.x, p.foot, p.unit * 0.46, now, g === G_BRAZIER_LIT, x * 3 + y, 1 - dim);
             });
-            const label = g === G_BARREL ? '폭발통' : g === G_BRAZIER ? '꺼진 화로' : g === G_STAIRS ? `${(state.floor ?? 1) + 1}층으로 내려가는 계단` : '';
-            if (seen && near && label !== '' && !(g === G_BRAZIER && p.z < 1.7)) txt(ctx, label, p.x, p.foot - p.unit * (g === G_BARREL ? 0.58 : 0.92), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+            const label = g === G_BARREL ? (fused ? '' : '폭발통') : g === G_BRAZIER ? '꺼진 화로' : g === G_STAIRS ? `${(state.floor ?? 1) + 1}층으로 내려가는 계단` : '';
+            if (seen && near && label !== '' && !(g === G_BRAZIER && p.z < 1.7)) txt(ctx, label, p.x, Math.max(h * 0.2, p.foot - p.unit * (g === G_BARREL ? 0.58 : g === G_BRAZIER ? 0.42 : 1.03)), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
           },
         });
       }

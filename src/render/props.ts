@@ -1,22 +1,66 @@
 // 1인칭 던전의 지형 그림 (v5.0): 폭발통 · 계단 · 솟은 가시 · 불길 · 유물.
 // public/assets에 그림이 있으면 그 그림을, 없으면 도형으로 그린다 (제미나이 그림이 들어오면 저절로 바뀐다).
-import { assetUrl, hasAsset } from './assetUrl';
+import { assetPaths, assetUrl, hasAsset } from './assetUrl';
 
 const cache = new Map<string, HTMLImageElement | null>();
+const tries = new Map<string, number>();
+const MAX_TRIES = 4;
+
+function load(path: string): void {
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    // 처음 그릴 때 끊기지 않게 미리 풀어 둔다
+    void img.decode?.().catch(() => undefined);
+  };
+  img.onerror = () => {
+    // 받다가 끊겼으면 잠시 뒤 다시 받는다
+    const n = (tries.get(path) ?? 0) + 1;
+    tries.set(path, n);
+    if (n >= MAX_TRIES) cache.set(path, null);
+    else setTimeout(() => load(path), 1500 * n);
+  };
+  img.src = assetUrl(path);
+  cache.set(path, img);
+}
 
 /** public/assets 아래 그림. 파일이 없거나 아직 안 왔으면 null */
 export function propImage(path: string): HTMLImageElement | null {
   const hit = cache.get(path);
   if (hit !== undefined) return hit !== null && hit.complete && hit.naturalWidth > 0 ? hit : null;
-  if (!hasAsset(path) || typeof Image === 'undefined') {
-    cache.set(path, null);
-    return null;
-  }
-  const img = new Image();
-  img.decoding = 'async';
-  img.src = assetUrl(path);
-  cache.set(path, img);
+  if (!hasAsset(path) || typeof Image === 'undefined') cache.set(path, null);
+  else load(path);
   return null;
+}
+/** 그림은 있는데 아직 받는 중이다: 이때는 도형을 대신 그리지 않는다 */
+export function propPending(path: string): boolean {
+  return propImage(path) === null && cache.get(path) !== null;
+}
+/** 던전에 들어가기 전에 손과 물건 그림을 모두 받아 둔다 (새로 들어온 그림도 저절로 포함) */
+export function preloadPropImages(): void {
+  for (const path of assetPaths('hands/')) propImage(path);
+  for (const path of assetPaths('props/')) propImage(path);
+}
+
+const shades = new Map<string, HTMLCanvasElement>();
+/** 어두운 곳의 그림: 그림 모양대로만 어둡게 한다 (l 0~1 밝기, 여섯 단계로 만들어 두고 다시 쓴다) */
+function shaded(path: string, img: HTMLImageElement, l: number): HTMLImageElement | HTMLCanvasElement {
+  const step = Math.round(Math.max(0, Math.min(1, l)) * 6);
+  if (step === 6) return img;
+  const key = `${path}|${step}`;
+  const hit = shades.get(key);
+  if (hit !== undefined) return hit;
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const g = c.getContext('2d');
+  if (g === null) return img;
+  g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = `rgba(8,5,3,${0.8 * (1 - step / 6)})`;
+  g.fillRect(0, 0, c.width, c.height);
+  shades.set(key, c);
+  return c;
 }
 
 type Ctx = CanvasRenderingContext2D;
@@ -28,7 +72,7 @@ export function drawBarrel(ctx: Ctx, x: number, y: number, s: number, now: numbe
   ctx.beginPath();
   ctx.ellipse(x, y, s * 0.4, s * 0.09, 0, 0, Math.PI * 2);
   ctx.fill();
-  if (img !== null) ctx.drawImage(img, x - s / 2, y - s, s, s);
+  if (img !== null) ctx.drawImage(shaded('props/barrel.webp', img, 1 - dim), x - s / 2, y - s, s, s);
   else {
     const w = s * 0.34;
     const g = ctx.createLinearGradient(x - w, 0, x + w, 0);
@@ -76,7 +120,7 @@ export function drawBarrel(ctx: Ctx, x: number, y: number, s: number, now: numbe
     ctx.fill();
     drawFlame(ctx, x, y - s * 0.36, s * 0.2, 0, 0, '#ffcf6a', '#ffe9b0');
   }
-  if (dim > 0) {
+  if (img === null && dim > 0) {
     ctx.fillStyle = `rgba(8,5,3,${dim})`;
     ctx.beginPath();
     ctx.ellipse(x, y - s * 0.47, s * 0.4, s * 0.52, 0, 0, Math.PI * 2);
@@ -169,6 +213,7 @@ export function drawStairs(ctx: Ctx, x: number, y: number, s: number): void {
 /** 걷어차는 장화. k 0~1: 다리를 뻗은 정도 */
 export function drawBoot(ctx: Ctx, w: number, h: number, k: number): void {
   const img = propImage('hands/kick.webp');
+  if (propPending('hands/kick.webp')) return;
   const x = w * (0.62 - 0.1 * k);
   const y = h * (1.35 - 0.62 * k);
   if (img !== null) {
@@ -235,7 +280,7 @@ export function drawBrazier(ctx: Ctx, x: number, y: number, s: number, now: numb
   }
   const img = propImage('props/brazier.webp');
   if (img !== null) {
-    ctx.drawImage(img, x - s / 2, y - s, s, s);
+    ctx.drawImage(shaded('props/brazier.webp', img, on ? 1 : l), x - s / 2, y - s, s, s);
     return;
   }
   const b = on ? 1 : l;
@@ -275,9 +320,10 @@ export function drawBrazier(ctx: Ctx, x: number, y: number, s: number, now: numb
 /** 벽 지렛대. down 0~1: 내려간 정도 */
 export function drawLever(ctx: Ctx, x: number, y: number, u: number, down: number, l: number): void {
   const s = u * 0.15;
-  const img = propImage(down > 0.5 ? 'props/lever_down.webp' : 'props/lever_up.webp');
+  const path = down > 0.5 ? 'props/lever_down.webp' : 'props/lever_up.webp';
+  const img = propImage(path);
   if (img !== null) {
-    ctx.drawImage(img, x - s * 1.8, y - s * 1.8, s * 3.6, s * 3.6);
+    ctx.drawImage(shaded(path, img, l), x - s * 1.8, y - s * 1.8, s * 3.6, s * 3.6);
     return;
   }
   ctx.fillStyle = lit([46, 40, 36], l);
@@ -311,7 +357,7 @@ export function drawBell(ctx: Ctx, x: number, y: number, u: number, sway: number
   ctx.rotate(sway);
   const img = propImage('props/bell.webp');
   if (img !== null) {
-    ctx.drawImage(img, -s * 1.7, -s * 0.25, s * 3.4, s * 3.4);
+    ctx.drawImage(shaded('props/bell.webp', img, l), -s * 1.7, -s * 0.25, s * 3.4, s * 3.4);
     ctx.restore();
     return;
   }
@@ -345,7 +391,7 @@ export function drawTablet(ctx: Ctx, x: number, y: number, u: number, l: number,
   const s = u * 0.19;
   const img = propImage('props/tablet.webp');
   if (img !== null) {
-    ctx.drawImage(img, x - s * 1.2, y - s * 1.2, s * 2.4, s * 2.4);
+    ctx.drawImage(shaded('props/tablet.webp', img, read ? l * 0.7 : Math.max(0.45, l)), x - s * 1.2, y - s * 1.2, s * 2.4, s * 2.4);
     return;
   }
   ctx.fillStyle = lit([92, 82, 70], l);

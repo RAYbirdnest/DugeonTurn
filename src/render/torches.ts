@@ -1,7 +1,7 @@
 // 던전 벽 횃불 (v4.2): 벽을 따라 일정한 간격으로 걸린다. 빛은 한 번만 계산해 두므로 화면이 깜빡이지 않는다.
 import { isBlockingTile } from '../sim/constants';
 import { litBraziers, torchesOf, torchOut } from '../sim/torch';
-import { propImage } from './props';
+import { propImage, propPending } from './props';
 import type { GameState } from '../sim/types';
 import { hasLineOfSight } from '../sim/vision';
 
@@ -74,7 +74,7 @@ export function drawTorch(ctx: CanvasRenderingContext2D, x: number, y: number, u
   const s = u * 0.12;
   if (!out) glow(ctx, x, y, u, s, hell);
   const img = propImage('hands/torch_bracket.webp');
-  if (img === null) bracket(ctx, x, y, s);
+  if (img === null && !propPending('hands/torch_bracket.webp')) bracket(ctx, x, y, s);
   if (!out) flames(ctx, x, y, img === null ? s : s * 1.35, now, seed, hell);
   if (img !== null) {
     // 불꽃은 쇠 바구니 안에서 올라온다: 바구니의 앞 살이 불꽃을 가린다

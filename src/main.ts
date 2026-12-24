@@ -117,6 +117,7 @@ import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpell
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadPortraitImages } from './render/portraitImages';
 import { preloadCastleImages } from './render/castleImages';
+import { preloadPropImages } from './render/props';
 import { preloadInfernoImages } from './render/infernoImages';
 import { preloadDungeonImages } from './render/dungeonImages';
 import { preloadLobbyBg } from './render/lobbyBg';
@@ -8827,6 +8828,7 @@ function preloadDungeonAssets(): void {
   preloadDungeonImages();
   preloadCastleImages();
   preloadInfernoImages();
+  preloadPropImages();
 }
 preloadLobbyBg();
 preloadUiIcons();
