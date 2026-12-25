@@ -7,7 +7,10 @@ import { SITE_INFO } from '../sim/sites';
 import { mateViews } from '../sim/party';
 import { isInFog, isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
-import { FONT, fontPx, formatTicks, type Rect } from './layout';
+import { knownPlace } from '../walk';
+import { DIR_VEC } from '../sim/shapes';
+import { isVisible } from '../sim/vision';
+import { FONT, fontPx, formatTicks, inRect, UI, type Rect } from './layout';
 import { button, fit, T } from './theme';
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, maxPx?: number): void {
@@ -107,16 +110,92 @@ function mapTilesCanvas(state: GameState, ts: number): HTMLCanvasElement | null 
   return c;
 }
 
-/** 현재 위치는 정확히, 지나간 길은 탐험 기록으로, 탈출구는 대략적인 원으로만 보여준다. 게임은 멈추지 않는다 */
-export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, realMs: number): void {
-  ctx.fillStyle = 'rgba(8,6,4,0.93)';
-  ctx.fillRect(0, 0, w, h);
-  const pad = 40;
-  const ts = Math.max(4, Math.floor(Math.min((w - pad * 2) / state.width, (h - pad * 2 - 60) / state.height)));
-  const ox = Math.floor((w - ts * state.width) / 2);
-  const oy = Math.floor((h - ts * state.height) / 2) + 20;
+// 지도 화면 배치 (v6.8): 밝혀진 곳만 크게 보여 주고, 오른쪽에 갈 곳 단추를 둔다
+export type MapBtnId = 'close' | 'zoom' | 'explore' | 'stairs' | 'exit' | 'loot';
+/** 크게 볼지(null이면 화면에 맞춰 알아서) · 밀어 옮긴 만큼 */
+export interface MapLook {
+  big: boolean | null;
+  dx: number;
+  dy: number;
+}
+export interface MapView {
+  big: boolean;
+  ts: number;
+  ox: number;
+  oy: number;
+  area: Rect;
+  btns: { id: MapBtnId; r: Rect; label: string; on: boolean }[];
+}
+export function mapView(w: number, h: number, state: GameState, look: MapLook): MapView {
+  const cw = UI.compact || UI.touch ? 118 : 168;
+  const area = { x: 10, y: 40, w: w - cw - 32, h: h - 40 - (UI.touch ? 24 : 30) };
+  const W = state.width;
+  let x0 = state.hero.x;
+  let x1 = x0;
+  let y0 = state.hero.y;
+  let y1 = y0;
+  const add = (x: number, y: number): void => {
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  };
+  for (let i = 0; i < state.explored.length; i++) if (state.explored[i] !== 0) add(i % W, Math.floor(i / W));
+  for (const e of state.exits) if (e.open && !e.fixed) add(e.hintX, e.hintY);
+  for (const m of mateViews(state)) if (!m.gone) add(m.x, m.y);
+  // 너무 확대되지 않게 적어도 이만큼은 보인다
+  const grow = (a: number, b: number, least: number, max: number): [number, number] => {
+    const more = Math.max(2, Math.ceil((least - (b - a + 1)) / 2));
+    return [Math.max(0, a - more), Math.min(max - 1, b + more)];
+  };
+  [x0, x1] = grow(x0, x1, 22, W);
+  [y0, y1] = grow(y0, y1, 14, state.height);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const whole = Math.max(4, Math.min(24, Math.floor(Math.min(area.w / bw, area.h / bh))));
+  // 칸이 너무 작으면 내 둘레를 크게 보여 준다
+  const big = look.big ?? whole < 9;
+  const ts = big ? Math.max(14, whole) : whole;
+  const at = (mid: number, size: number, start: number, a: number, n: number, off: number): number => {
+    if (size >= n * ts) return Math.floor(start + (size - n * ts) / 2 - a * ts); // 다 들어간다
+    const o = start + size / 2 - (mid + 0.5) * ts + off;
+    return Math.floor(Math.min(start + size * 0.5 - a * ts, Math.max(start + size * 0.5 - (a + n) * ts, o)));
+  };
+  const ox = at(state.hero.x, area.w, area.x, x0, bw, look.dx);
+  const oy = at(state.hero.y, area.h, area.y, y0, bh, look.dy);
+  const bx = w - cw - 12;
+  const bhh = UI.touch ? Math.min(52, Math.floor((h - 48) / 6) - 6) : 44;
+  const list: [MapBtnId, string, boolean][] = [
+    ['close', '닫기', true],
+    ['zoom', big ? '전체 보기' : '크게 보기', true],
+    ['explore', '안 가 본 곳', true],
+    ['loot', '남은 상자', knownPlace(state, 'loot') !== null],
+    ['stairs', '계단', knownPlace(state, 'stairs') !== null],
+    ['exit', '탈출구', knownPlace(state, 'exit') !== null],
+  ];
+  return { big, ts, ox, oy, area, btns: list.map(([id, label, on], k) => ({ id, label, on, r: { x: bx, y: 40 + k * (bhh + 6), w: cw, h: bhh } })) };
+}
+/** 누른 자리의 칸 (지도 밖이면 null) */
+export function mapTileAt(w: number, h: number, state: GameState, look: MapLook, x: number, y: number): { x: number; y: number } | null {
+  const V = mapView(w, h, state, look);
+  if (!inRect(V.area, x, y)) return null;
+  const tx = Math.floor((x - V.ox) / V.ts);
+  const ty = Math.floor((y - V.oy) / V.ts);
+  return tx < 0 || ty < 0 || tx >= state.width || ty >= state.height ? null : { x: tx, y: ty };
+}
 
-  text(ctx, fit(ctx, `지도 · ${state.floor !== undefined ? `${state.floor}층 · ` : ''}${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w - 24, 15, true, false, 18), w / 2, Math.max(8, oy - 46), 15, '#ece0c2', 'center', true, 18);
+/** 현재 위치는 정확히, 지나간 길은 탐험 기록으로, 탈출구는 대략적인 원으로만 보여준다. 게임은 멈추지 않는다 */
+export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, realMs: number, look: MapLook): void {
+  ctx.fillStyle = 'rgba(8,6,4,0.95)';
+  ctx.fillRect(0, 0, w, h);
+  const V = mapView(w, h, state, look);
+  const { ts, ox, oy } = V;
+  text(ctx, fit(ctx, `지도 · ${state.floor !== undefined ? `${state.floor}층 · ` : ''}${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전 · 누르면 걸어가고 밀면 옮긴다`, w - 40, 15, true, false, 18), 14, 12, 15, T.goldHi, 'left', true, 18);
+  for (const b of V.btns) button(ctx, b.r, b.label, { size: 14, kind: b.id === 'explore' ? 'primary' : 'normal', disabled: !b.on });
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(V.area.x, V.area.y, V.area.w, V.area.h);
+  ctx.clip();
 
   const tileLayer = mapTilesCanvas(state, ts);
   if (tileLayer !== null) {
@@ -333,19 +412,34 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       text(ctx, combat ? `[전투] ${m.name}` : m.name, mx, my - r - 11, 11, combat ? '#ffd6a8' : '#b9e0ff', 'center', true);
     }
   }
-  // 현재 위치 (정확)
+  // 눈에 보이는 적
+  for (const m of state.monsters) {
+    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    ctx.beginPath();
+    ctx.arc(ox + (m.x + 0.5) * ts, oy + (m.y + 0.5) * ts, Math.max(3, ts * 0.42), 0, Math.PI * 2);
+    ctx.fillStyle = m.active ? '#ff5a4a' : '#e0c060';
+    ctx.fill();
+  }
+  // 현재 위치와 보는 쪽
+  const [lx, ly] = DIR_VEC[state.turn?.facing ?? 'down'];
   const hx = ox + (state.hero.x + 0.5) * ts;
   const hy = oy + (state.hero.y + 0.5) * ts;
+  const hr = Math.max(6, ts * 0.8);
   ctx.beginPath();
-  ctx.arc(hx, hy, Math.max(4, ts * 0.7), 0, Math.PI * 2);
+  ctx.moveTo(hx + lx * hr, hy + ly * hr);
+  ctx.lineTo(hx - lx * hr * 0.7 - ly * hr * 0.75, hy - ly * hr * 0.7 + lx * hr * 0.75);
+  ctx.lineTo(hx - lx * hr * 0.7 + ly * hr * 0.75, hy - ly * hr * 0.7 - lx * hr * 0.75);
+  ctx.closePath();
   ctx.fillStyle = '#5aa0ff';
   ctx.fill();
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2;
   ctx.stroke();
-
-  const legendY = oy + ts * state.height + 14;
-  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ◈ 숨겨진 상자   ◯ 탈출구 근처   보라 영역: 저주의 안개   점선 원: 다음 안전 구역', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(168,131,76,0.45)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(V.area.x + 0.5, V.area.y + 0.5, V.area.w - 1, V.area.h - 1);
+  text(ctx, fit(ctx, '▲ 나 · 빨강: 적 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방)   ◆ 이벤트   보라 원: 탈출구 근처   보라 영역: 저주의 안개', V.area.w, 11, false, false, 13), V.area.x, V.area.y + V.area.h + 6, 11, T.textDim, 'left', false, 13);
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------

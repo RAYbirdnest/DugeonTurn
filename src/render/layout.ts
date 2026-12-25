@@ -17,6 +17,18 @@ export const FONT_SCALES: readonly { v: number; label: string }[] = [
   { v: 1.3, label: '아주 크게' },
 ];
 
+/** 옵션 '시야' · '밝기' 단계 (1인칭 화면, v6.8) */
+export const VIEW_WIDTHS: readonly { v: number; label: string }[] = [
+  { v: 0.72, label: '좁게' },
+  { v: 0.9, label: '보통' },
+  { v: 1.12, label: '넓게' },
+];
+export const VIEW_LIGHTS: readonly { v: number; label: string }[] = [
+  { v: 1, label: '보통' },
+  { v: 1.35, label: '밝게' },
+  { v: 1.75, label: '아주 밝게' },
+];
+
 /** 옵션 '던전 확대' 단계 (탐험 카메라 줌 배율, 기본 1.5×) */
 export const MAP_ZOOMS: readonly { v: number; label: string }[] = [
   { v: 1, label: '1.0×' },

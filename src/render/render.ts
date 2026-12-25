@@ -1672,7 +1672,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null && info.spectating !== true) {
-    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 또는 화면 밀기로 돌기 · G 자동 탐험 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 

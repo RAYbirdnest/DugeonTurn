@@ -20,6 +20,8 @@ import { mateViews } from '../sim/party';
 import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
 import { addCast, addSprung, castCam, castDone, castHitAt, castHoldsView, castImpacts, castItems, castMoving, clearCasts, drawCastFloor, drawCastFront, stepCasts, type CastView } from './fpsCast';
+import { knownPlace } from '../walk';
+import type { Forecast } from '../sim/forecast';
 import { TRAITS, type TraitId } from '../sim/squads';
 import { aimBasic, type Aim, shapeOf, WEAPON_SHAPES } from '../sim/shapes';
 import { ALLY_H, ALLY_W, allyImage, type AllyView } from './allyArt';
@@ -41,7 +43,15 @@ export const dirIndex = (d: Dir): number => DIR_ORDER.indexOf(d);
 export const relDir = (facing: Dir, rel: number): Dir => DIR_ORDER[(dirIndex(facing) + rel) % 4];
 
 const TEX = 256;
-const FOV = 0.72;
+/** 보는 폭 (넓을수록 옆이 더 보인다) · 밝기: 옵션에서 고른다 (v6.8) */
+let FOV = 0.9;
+let GAIN = 1;
+export function setFpsView(fov: number, gain: number): void {
+  FOV = fov;
+  GAIN = gain;
+}
+/** 화면 폭에 견준 벽 한 칸 높이 (폭이 넓어지면 함께 작아져 비례가 유지된다) */
+const tall = (): number => 0.3852 / FOV;
 /** 지평선 높이: 휴대폰은 아래쪽 버튼에 적이 가리지 않게 조금 올린다 */
 const horK = (): number => (UI.touch ? 0.42 : 0.47);
 const BACK = 0.45;
@@ -128,6 +138,11 @@ let act: Act | null = null;
 let soft = false;
 export function setFpsSoft(v: boolean): void {
   soft = v;
+}
+/** 지금 공격하면 닳을 체력 (몬스터 번호 → 피해, v6.8) */
+let foresee: Forecast = new Map();
+export function setForecast(v: Forecast): void {
+  foresee = v;
 }
 let cues: { r: Rect; turn: -1 | 1 | 2 }[] = [];
 let shake = 0;
@@ -944,7 +959,7 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
   const cx = view.x - ca * BACK;
   const cy = view.y - sa * BACK;
   const hor = rh * horK();
-  const ph = rw * 0.535;
+  const ph = rw * tall();
   // 밝기는 흔들지 않는다 (화면 전체가 깜빡여 보인다). 빨간 칸만 천천히 숨 쉰다
   const pulse = 0.32 + (soft ? 0 : 0.07) * Math.sin(now / 330);
   const LM = torchLight(state);
@@ -959,8 +974,8 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
     const floor = dy > 0;
     const d = (ph * 0.5) / Math.max(0.5, Math.abs(dy));
     const l = Math.min(1.25, 2.4 / (1 + d * d * 0.24));
-    const k = floor ? l * 1.3 : l * 0.62;
-    const lk = floor ? 1.05 : 0.6;
+    const k = (floor ? l * 1.3 : l * 0.62) * GAIN;
+    const lk = (floor ? 1.05 : 0.6) * GAIN;
     let wx = cx + (ca - px) * d;
     let wy = cy + (sa - py) * d;
     const sx = (px * 2 * d) / rw;
@@ -1129,14 +1144,14 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
     u -= Math.floor(u);
     const hh = ph / d;
     const y0 = hor - hh / 2;
-    const l = Math.min(1.3, 2.7 / (1 + d * d * 0.22)) * (side === 1 ? 1 : 0.72);
+    const l = Math.min(1.3, 2.7 / (1 + d * d * 0.22)) * (side === 1 ? 1 : 0.72) * GAIN;
     const lv = mipOf(TEX / hh);
     const n = TEX >> lv;
     const t = (tile === TILE_DOOR ? T.door : T.wall)[lv];
     const tu = (u * n) | 0;
     const crack = tile === TILE_CRACK;
     // 벽면 바로 앞 칸의 횃불 빛
-    const L = lightAtPos(LM, W, H, cx + (d - 0.12) * rx, cy + (d - 0.12) * ry) * near * Math.min(1, 0.35 + d * 0.22);
+    const L = lightAtPos(LM, W, H, cx + (d - 0.12) * rx, cy + (d - 0.12) * ry) * near * GAIN * Math.min(1, 0.35 + d * 0.22);
     // 두 벽이 만나는 안쪽 구석은 어둡다
     const ox = side === 0 ? mx - qx : mx;
     const oy = side === 1 ? my - qy : my;
@@ -1320,7 +1335,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const bw = Math.max(46, Math.min(150, hh * 0.44));
   // 휴대폰: 왼쪽 위 내 상태판과 오른쪽 위 지도에 가리지 않는 자리로 당긴다
   const map = radarRect(sw, sh, state.training === true);
-  const LX = UI.touch ? Math.max(bw / 2 + 8, Math.min(map.x - bw / 2 - 12, X)) : X;
+  const LX = UI.touch || (X > map.x - bw / 2 - 12 && X < sw + hh * 0.2 && gy - hh - 16 < map.y + map.h) ? Math.max(bw / 2 + 8, Math.min(map.x - bw / 2 - 12, X)) : X;
   const by = Math.max(UI.touch ? (LX - bw / 2 < 214 ? 104 : 74) : 104, gy - hh - 16);
   if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
@@ -1330,6 +1345,15 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
     if (e.ghost > e.hp) {
       ctx.fillStyle = '#ffe2b0';
       ctx.fillRect(LX - bw / 2 + (bw * Math.max(0, e.hp)) / m.maxHp, by, (bw * (e.ghost - Math.max(0, e.hp))) / m.maxHp, 7);
+    } else if (foresee.has(m.id) && e.hp > 0) {
+      // 지금 때리면 닳을 만큼. 쓰러뜨릴 수 있으면 막대 전체가 금빛이다
+      const [lo, hi] = foresee.get(m.id) ?? [0, 0];
+      const cut = Math.min(e.hp, hi);
+      const kill = lo >= e.hp;
+      ctx.fillStyle = kill ? '#ffd24a' : '#ffa07a';
+      ctx.fillRect(LX - bw / 2 + (bw * (e.hp - cut)) / m.maxHp, by, Math.max(2, (bw * cut) / m.maxHp), 7);
+const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
+      txt(ctx, kill ? '처치' : lo < hi ? `-${lo}~${hi}` : `-${hi}`, left ? LX - bw / 2 - 5 : LX + bw / 2 + 5, by + 4, Math.max(11, Math.min(14, hh * 0.05)), kill ? '#ffd24a' : '#ffc0a0', { bold: true, shadow: true, baseline: 'middle', align: left ? 'right' : 'left' });
     }
   }
   if (sel) {
@@ -1878,6 +1902,25 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       ctx.fill();
     }
   }
+  // 아는 계단과 열린 탈출구: 멀리 있으면 가장자리에 붙여 어느 쪽인지 알려 준다
+  for (const [p, c] of [[knownPlace(state, 'stairs'), '#ffd98a'], [knownPlace(state, 'exit'), '#b98aff']] as const) {
+    if (p === null) continue;
+    const dx = p.x - hero.x;
+    const dy = p.y - hero.y;
+    const far = Math.max(Math.abs(dx), Math.abs(dy));
+    if (far <= R) continue;
+    const k = (R - 0.1) / far;
+    ctx.save();
+    ctx.translate(dx * k * u, dy * k * u);
+    ctx.rotate(Math.atan2(dy, dx));
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.moveTo(u * 0.5, 0);
+    ctx.lineTo(-u * 0.35, -u * 0.42);
+    ctx.lineTo(-u * 0.35, u * 0.42);
+    ctx.fill();
+    ctx.restore();
+  }
   // 동료: 멀리 있으면 가장자리에 붙여 어느 쪽인지 알려 준다
   for (const m of mateViews(state)) {
     if (m.gone || m.phase === 'dead' || m.phase === 'escaped') continue;
@@ -1903,7 +1946,6 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
   ctx.stroke();
 }
 
-/** 화면 밖(옆 · 뒤)의 적과 발밑의 위험을 알린다 */
 /** 조준: 맞을 적을 꺾쇠로 감싼다 (주 대상은 금빛) */
 function drawAimMarks(ctx: CanvasRenderingContext2D, now: number): void {
   if (aiming === null || aiming.cancel || !aiming.aim.ok) return;
@@ -1941,6 +1983,7 @@ function drawAimText(ctx: CanvasRenderingContext2D): void {
   txt(ctx, sub, sw / 2, y + size * 1.2, size * 0.78, aiming.cancel || !A.ok ? '#ff9a80' : '#e8dcc0', { align: 'center', baseline: 'middle' });
 }
 
+/** 화면 밖(옆 · 뒤)의 적과 발밑의 위험을 알린다 */
 function drawAlerts(ctx: CanvasRenderingContext2D, state: GameState, now: number): void {
   const h = state.hero;
   const t = state.turn;
@@ -2389,7 +2432,7 @@ export function fpsTileAt(state: GameState, x: number, y: number): { x: number; 
   const S = sw / rw;
   const dy = y / S - (sh / S) * horK();
   if (dy < 4) return null;
-  const d = (rw * 0.535 * 0.5) / dy;
+  const d = (rw * tall() * 0.5) / dy;
   const q = (2 * x) / sw - 1;
   const ca = Math.sin(view.a);
   const sa = -Math.cos(view.a);

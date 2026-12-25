@@ -51,7 +51,7 @@ import { difficultyNote, merchCompanionArea, type AdvTabInfo } from './render/lo
 import { drawStatAlloc, hitStatAlloc, type StatAllocView } from './render/statAlloc';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
-import { beginUiFrame, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
+import { beginUiFrame, button, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askChoice, askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
@@ -72,7 +72,9 @@ import {
   updateReveal,
   type InvUi,
 } from './render/inventory';
-import { combatLayout, dpadDir, exploreLayout, FONT_SCALES, fullscreenButton, inRect, MAP_ZOOMS, UI } from './render/layout';
+import { combatLayout, dpadDir, exploreLayout, FONT_SCALES, fullscreenButton, inRect, MAP_ZOOMS, UI, VIEW_LIGHTS, VIEW_WIDTHS, type Rect } from './render/layout';
+import { finds, knownPlace, nearestTo, nextFrontier, spikeGate, walkable, walkPath, type Place } from './walk';
+import { forecastBasic } from './sim/forecast';
 import {
   contentRect,
   createMerchUi,
@@ -99,17 +101,18 @@ import {
 } from './render/lobby';
 import { affinityLevel, brokerValuableBonusPct, currentQuest, fetchHave, levelPerk, markRestock, MERCHANT_IDS, MERCHANTS, questDone, questText, rollStock, type MerchantId } from './merchants';
 import { drawQuestPopup, drawQuestTracker, hitQuestPopup, hitQuestTracker, type QuestRow } from './render/quests';
-import { drawFullscreenButton, drawMap } from './render/overlays';
+import { DIR_VEC } from './sim/shapes';
+import { drawFullscreenButton, drawMap, mapTileAt, mapView, type MapLook } from './render/overlays';
 import { chatInputRect } from './render/social';
 import { setSfxVolume, sfx, VOLUMES, wakeSfx } from './render/sfx';
-import { TILE_CRACK, TILE_WALL } from './sim/constants';
+import { TILE_CRACK } from './sim/constants';
 import { frontTarget } from './sim/devices';
-import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, groundBlocked } from './sim/ground';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt } from './sim/ground';
 import { CONTRACT_IDS, CONTRACTS, contractGold, MUTATOR_IDS, MUTATORS, newRun, type ContractId, type MutatorId } from './sim/run';
-import { isVisible } from './sim/vision';
+import { hasLineOfSight, isVisible } from './sim/vision';
 import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive, patternDown, patternKind, patternInput, patternMove, patternPress, patternRelease, patternUp, startFinish, startGuard, tickPattern } from './render/fpsPattern';
 import { armOf } from './render/impact';
-import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsCueAt, fpsTileAt, setAimView, setFpsSoft, relDir } from './render/fps';
+import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsCueAt, fpsTileAt, radarRect, setAimView, setForecast, setFpsSoft, setFpsView, relDir } from './render/fps';
 import { type Aim, aimBasic, aimSkill } from './sim/shapes';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger, turnSkillId } from './sim/turn';
@@ -211,14 +214,18 @@ interface Settings {
   seenClassTutorials: string[];
   /** 글자 크기 배율 (옵션) */
   fontScale: number;
-  /** 탐험 던전 확대 배율 (옵션, 기본 1.5) */
+  /** 관전 화면 확대 배율 */
   mapZoom: number;
+  /** 1인칭: 보는 폭 · 밝기 · 싸울 때 적 쪽으로 저절로 돌기 (v6.8) */
+  view: number;
+  light: number;
+  follow: boolean;
   /** 최초 시작 온보딩(훈련장 → 로비 가이드) 완료 여부 */
   onboardingDone: boolean;
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, soft: false, tips: [], sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, onboardingDone: false };
+  const out: Settings = { latencyMs: 0, vibrate: true, soft: false, tips: [], sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, view: 0.9, light: 1, follow: true, onboardingDone: false };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
@@ -241,6 +248,9 @@ function loadSettings(): Settings {
       if (v.dungeonTheme === 'castle' || v.dungeonTheme === 'inferno') out.dungeonTheme = v.dungeonTheme;
       if (FONT_SCALES.some((f) => f.v === v.fontScale)) out.fontScale = Number(v.fontScale);
       if (MAP_ZOOMS.some((z) => z.v === v.mapZoom)) out.mapZoom = Number(v.mapZoom);
+      if (VIEW_WIDTHS.some((z) => z.v === v.view)) out.view = Number(v.view);
+      if (VIEW_LIGHTS.some((z) => z.v === v.light)) out.light = Number(v.light);
+      if (typeof v.follow === 'boolean') out.follow = v.follow;
       if (typeof v.onboardingDone === 'boolean') out.onboardingDone = v.onboardingDone;
     }
   } catch {
@@ -256,6 +266,7 @@ UI.fontScale = settings.fontScale;
 UI.mapZoom = settings.mapZoom;
 feedback.vibrate = settings.vibrate;
 setFpsSoft(settings.soft);
+setFpsView(settings.view, settings.light);
 setSfxVolume(settings.sound);
 // 던전에서는 행동마다 따로 소리가 나므로 누르는 소리는 로비·창에서만 낸다
 feedback.onHaptic = (k) => {
@@ -3352,6 +3363,7 @@ function releaseAim(): void {
   const v = aimOf(a.act, want);
   if (v === null) return;
   if (a.act === 'basic' && !v.aim.ok && !a.moved && performance.now() - a.since >= AIM_MS) return; // 닿는 칸만 보고 놓았다
+  if (a.act === 'basic' && !v.aim.ok && !a.moved && pending.length === 0 && !fpsBusy() && !partyHold() && stepCloser(v.aim.tiles)) return;
   if (a.moved && !v.aim.ok) {
     // 빗나간 자리에 놓았다: 쓰지 않고 까닭만 알려 준다
     toast(v.aim.why, 'info');
@@ -3438,46 +3450,217 @@ function pressStep(dir: Dir, look = false): void {
 let endSounded = false;
 let travel: { x: number; y: number; at: number; stuck: number; px: number; py: number } | null = null;
 
+/** 자동 탐험 중: 이미 가 본 끝 칸들과 처음부터 알던 것들 */
+let roaming: { done: Set<number>; known: Set<string>; hp: number; floor: number | undefined } | null = null;
+
 function stopTravel(): void {
   travel = null;
+  roaming = null;
   setTravelPath([]);
 }
 
-/** 본 적 있는 칸만 밟아 목적지까지 가는 길 (문은 지나가고, 몬스터와 위험한 바닥은 피한다) */
-function findPath(tx: number, ty: number): number[] | null {
-  const W = state.width;
-  const h = state.hero;
-  const start = h.y * W + h.x;
-  const goal = ty * W + tx;
-  const avoid = new Set<number>();
-  for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) avoid.add(m.y * W + m.x);
-  for (const z of state.turn?.zones ?? []) for (const i of z.tiles) avoid.add(i);
-  for (const q of state.turn?.winds ?? []) for (const i of q.tiles) avoid.add(i);
-  // 구덩이와 폭발통은 돌아가고, 가시는 목적지가 아니면 피한다
-  if (state.ground !== undefined) for (let i = 0; i < state.ground.length; i++) if (groundBlocked(state, i) || state.ground[i] === G_SPIKE) avoid.add(i);
-  avoid.delete(goal);
-  const from = new Map<number, number>([[start, -1]]);
-  const queue = [start];
-  for (let k = 0; k < queue.length; k++) {
-    const cur = queue[k];
-    if (cur === goal) break;
-    const cx = cur % W;
-    const cy = Math.floor(cur / W);
-    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-      const x = cx + dx;
-      const y = cy + dy;
-      if (x < 0 || y < 0 || x >= W || y >= state.height) continue;
-      const i = y * W + x;
-      if (from.has(i) || state.tiles[i] === TILE_WALL || state.tiles[i] === TILE_CRACK || state.explored[i] !== 1 || state.collapsed[i] === 1 || avoid.has(i)) continue;
-      from.set(i, cur);
-      queue.push(i);
-    }
-  }
-  if (!from.has(goal)) return null;
-  const path: number[] = [];
-  for (let i = goal; i !== start; i = from.get(i) ?? start) path.unshift(i);
-  return path;
+/** 이 칸까지 걸어간다 (자동 탐험은 이어진다) */
+function walkTo(x: number, y: number): boolean {
+  const path = findPath(x, y);
+  if (path === null) return false;
+  travel = { x, y, at: 0, stuck: 0, px: state.hero.x, py: state.hero.y };
+  setTravelPath(path);
+  return true;
 }
+
+/** 저절로 걸을 수 있는 때인가. 아니면 까닭을 알려 준다 */
+function canWalk(): boolean {
+  if (state.turn === undefined || state.phase !== 'explore' || patternActive() || partyHold()) return false;
+  if (!inDanger(state)) return true;
+  toast('적이 가까이 있어 저절로 걸을 수 없다', 'err');
+  haptic('err');
+  return false;
+}
+
+/** 자동 탐험 (G): 안 가 본 가장 가까운 곳으로. 적이나 새로운 것이 보이면 멈춘다 */
+function toggleRoam(): void {
+  if (roaming !== null) return stopTravel();
+  if (!canWalk()) return;
+  stopTravel();
+  haptic('tap');
+  roaming = { done: new Set(), known: new Set(finds(state).keys()), hp: state.hero.hp, floor: state.floor };
+  roamOn();
+}
+function roamOn(): void {
+  const R = roaming;
+  if (R === null) return;
+  for (;;) {
+    const goal = nextFrontier(state, R.done);
+    if (goal === null) {
+      const gate = spikeGate(state, R.done);
+      if (gate !== null) {
+        const at = gate[gate.length - 1];
+        if (at !== undefined && walkTo(at % state.width, Math.floor(at / state.width))) return;
+        stopTravel();
+        toast('가시 바닥이 길을 막고 있다. 구멍이 붉지 않을 때 건너세요', 'info');
+        return;
+      }
+      const stairs = knownPlace(state, 'stairs') !== null;
+      const exit = knownPlace(state, 'exit') !== null;
+      stopTravel();
+      toast(`걸어갈 수 있는 곳은 다 둘러봤다${stairs || exit ? ` · 지도에서 ${stairs ? '계단' : ''}${stairs && exit ? '이나 ' : ''}${exit ? '탈출구' : ''}를 고르세요` : ''}`, 'info');
+      return;
+    }
+    R.done.add(goal);
+    if (walkTo(goal % state.width, Math.floor(goal / state.width))) return;
+  }
+}
+/** 새로 보인 것이 있거나 다쳤으면 자동 탐험을 멈춘다 */
+function roamStops(): boolean {
+  const R = roaming;
+  if (R === null) return false;
+  if (state.hero.hp < R.hp || state.floor !== R.floor) {
+    stopTravel();
+    return true;
+  }
+  for (const [key, text] of finds(state)) {
+    if (R.known.has(key)) continue;
+    stopTravel();
+    toast(text, 'gold');
+    haptic('ok');
+    return true;
+  }
+  return false;
+}
+
+/** 지도에서 아는 곳으로 걸어간다 */
+function goPlace(what: Place): void {
+  const p = knownPlace(state, what);
+  if (p === null || !canWalk()) return;
+  stopTravel();
+  mapOpen = false;
+  if (p.sure && walkTo(p.x, p.y)) return;
+  // 정확한 자리를 모르거나 길이 끊겨 있다: 갈 수 있는 데까지
+  const i = nearestTo(state, p.x, p.y);
+  const h = state.hero;
+  if (i === null || i === h.y * state.width + h.x) return void toast('여기서 이어지는 길을 아직 모른다. 둘레를 더 살펴보세요', 'info');
+  walkTo(i % state.width, Math.floor(i / state.width));
+  if (!p.sure) toast('탈출구 근처까지 걸어간다', 'info');
+}
+
+/** 지도: 크게 볼지와 밀어 옮긴 만큼 (열 때마다 내 자리로) */
+let mapLook: MapLook = { big: null, dx: 0, dy: 0 };
+let mapDrag: { id: number; x: number; y: number; moved: boolean } | null = null;
+function openMap(): void {
+  mapOpen = true;
+  mapLook = { big: null, dx: 0, dy: 0 };
+  mapDrag = null;
+}
+
+/** 지도 화면을 눌렀다 (밀지 않고 뗐을 때) */
+function onMapDown(x: number, y: number): void {
+  const b = mapView(cssW, cssH, state, mapLook).btns.find((q) => inRect(q.r, x, y));
+  if (b !== undefined) {
+    if (!b.on) return;
+    haptic('tap');
+    if (b.id === 'close') mapOpen = false;
+    else if (b.id === 'zoom') mapLook = { big: !mapView(cssW, cssH, state, mapLook).big, dx: 0, dy: 0 };
+    else if (b.id !== 'explore') goPlace(b.id);
+    else if (canWalk()) {
+      mapOpen = false;
+      if (roaming === null) toggleRoam();
+    }
+    return;
+  }
+  const at = mapTileAt(cssW, cssH, state, mapLook, x, y);
+  if (at === null) {
+    mapOpen = false;
+    return;
+  }
+  if (!canWalk()) return;
+  const direct = walkable(state, at.y * state.width + at.x) ? findPath(at.x, at.y) : null;
+  const near = direct !== null ? at.y * state.width + at.x : nearestTo(state, at.x, at.y, 3);
+  if (near === null) return void toast('아직 갈 수 없는 곳이다', 'info');
+  stopTravel();
+  mapOpen = false;
+  walkTo(near % state.width, Math.floor(near / state.width));
+}
+
+/** 탐험 중 작은 지도 왼쪽의 자동 탐험 단추 */
+function roamRect(): Rect {
+  const r = radarRect(cssW, cssH);
+  const w = UI.touch ? 74 : 96;
+  return { x: r.x - w - 8, y: r.y, w, h: UI.touch ? 44 : 36 };
+}
+const roamShown = (): boolean =>
+  trainingCtx === null && state.turn !== undefined && state.phase === 'explore' && !mapOpen && !invOpen && !patternActive() && openSite(state) === null && openGoblinShop(state) === null && (roaming !== null || !inDanger(state));
+
+// ---- 화면을 밀어 돌아보기 · 싸울 때 적 따라보기 · 예상 피해 (v6.8) -------------------------
+
+/** 화면을 누르고 있다: 옆으로 밀면 돌고, 그냥 떼면 그 자리를 누른 것이다 */
+let lookDrag: { id: number; x0: number; y0: number; used: boolean } | null = null;
+
+/** 이때가 지나면 앞이 비었는지 보고 적 쪽으로 돈다 (0이면 안 함) */
+let followAt = 0;
+let wasDanger = false;
+function stepFollow(now: number): void {
+  const danger = inDanger(state);
+  if (danger && !wasDanger && followAt === 0) followAt = now + 260; // 갑자기 나타났다
+  wasDanger = danger;
+  if (followAt === 0 || now < followAt) return;
+  if (!settings.follow || !danger || state.turn === undefined || state.phase !== 'explore') {
+    followAt = 0;
+    return;
+  }
+  if (fpsBusy() || patternActive() || partyHold() || pending.length > 0 || aimHold !== null || lookDrag !== null || mapOpen || invOpen) return;
+  followAt = 0;
+  const h = state.hero;
+  const [fx, fy] = DIR_VEC[state.turn.facing];
+  const foes = state.monsters
+    .filter((m) => m.alive && m.active && m.regroup <= 0 && Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 5 && hasLineOfSight(state, h.x, h.y, m.x, m.y))
+    .map((m) => ({ m, d: Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)), front: (m.x - h.x) * fx + (m.y - h.y) * fy >= Math.max(1, Math.abs((m.x - h.x) * fy - (m.y - h.y) * fx)) }))
+    .sort((a, b) => a.d - b.d || Number(b.front) - Number(a.front) || a.m.id - b.m.id);
+  // 앞에 가까운 적이 있으면 그대로 둔다
+  if (foes.length === 0 || foes.some((q) => q.front && q.d <= Math.max(2, foes[0].d))) return;
+  pending.push({ kind: 'face', dir: dirTo(foes[0].m.x, foes[0].m.y) });
+}
+
+/** 닿는 적이 없는데 공격을 짧게 눌렀다: 가장 가까운 적에게 한 칸 다가간다 */
+function stepCloser(tiles: readonly number[]): boolean {
+  if (tiles.some((i) => state.ground?.[i] === G_BARREL || state.tiles[i] === TILE_CRACK)) return false;
+  const h = state.hero;
+  const sel = selectedMonster(state);
+  const far = (m: { x: number; y: number }): number => Math.abs(m.x - h.x) + Math.abs(m.y - h.y);
+  const foes = state.monsters.filter((m) => m.alive && m.active && isVisible(state, m.x, m.y)).sort((a, b) => Number(b === sel) - Number(a === sel) || far(a) - far(b));
+  for (const m of foes) {
+    const path = findPath(m.x, m.y);
+    if (path === null || path.length < 2) continue;
+    pending.push({ kind: 'move', dir: dirTo(path[0] % state.width, Math.floor(path[0] / state.width)) });
+    guardChain = null;
+    if (!settings.tips.includes('closer')) {
+      settings.tips.push('closer');
+      saveSettings();
+      toast('닿는 적이 없으면 공격 버튼이 가까운 적에게 한 칸 다가갑니다', 'info');
+    }
+    return true;
+  }
+  return false;
+}
+
+/** 예상 피해: 판이 달라졌을 때만 다시 셈한다 */
+let foreseenFor = '';
+function stepForecast(): void {
+  const t = state.turn;
+  const live = t !== undefined && state.phase === 'explore' && !patternActive() && !fpsBusy() && !mapOpen && !invOpen && inDanger(state);
+  if (!live) {
+    if (foreseenFor !== '') setForecast(new Map());
+    foreseenFor = '';
+    return;
+  }
+  const h = state.hero;
+  const sel = selectedMonster(state)?.id;
+  const key = `${state.floor ?? 0}/${t.n}/${h.x},${h.y}/${t.facing}/${h.weaponIdx}/${h.hp}/${sel ?? -1}/${state.monsters.reduce((a, m) => (m.alive && m.active ? (a * 31 + m.hp * 7 + m.x * 131 + m.y) | 0 : a), 0)}`;
+  if (key === foreseenFor) return;
+  foreseenFor = key;
+  setForecast(forecastBasic(state, sel));
+}
+
+const findPath = (tx: number, ty: number): number[] | null => walkPath(state, tx, ty);
 
 const dirTo = (x: number, y: number): Dir => {
   const dx = x - state.hero.x;
@@ -3626,12 +3809,16 @@ function travelCmd(): Cmd {
     stopTravel();
     return null;
   }
+  if (roaming !== null && roamStops()) return null;
   travel.stuck = h.x === travel.px && h.y === travel.py ? travel.stuck + 1 : 0;
   travel.px = h.x;
   travel.py = h.y;
   const path = travel.stuck > 3 ? null : findPath(travel.x, travel.y);
   if (path === null || path.length === 0) {
-    stopTravel();
+    if (roaming !== null) {
+      travel = null;
+      roamOn();
+    } else stopTravel();
     return null;
   }
   setTravelPath(path);
@@ -3966,7 +4153,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (state.phase === 'downed') {
-    if (e.code === 'KeyM') mapOpen = !mapOpen;
+    if (e.code === 'KeyM') mapOpen ? (mapOpen = false) : openMap();
     else if (e.code === 'Escape') mapOpen = false;
     return;
   }
@@ -4151,8 +4338,15 @@ window.addEventListener('keydown', (e) => {
       return;
     }
   }
+  if (e.code === 'KeyG' && !e.repeat && state.turn !== undefined && trainingCtx === null && !invOpen && openSite(state) === null && openGoblinShop(state) === null) {
+    if (roaming !== null || canWalk()) {
+      mapOpen = false;
+      toggleRoam();
+    }
+    return;
+  }
   if (e.code === 'KeyM') {
-    mapOpen = !mapOpen;
+    mapOpen ? (mapOpen = false) : openMap();
     invOpen = false;
     return;
   }
@@ -5322,7 +5516,7 @@ function setGuestReady(on: boolean): void {
 
 function optionsInfo(): OptionsInfo {
   const nick = cleanNickname(profile.nickname) || (account?.hasNickname === true ? account.name : '');
-  return { latencyMs, vibrate: settings.vibrate, soft: settings.soft, soundLabel: VOLUMES.find((x) => x.v === settings.sound)?.label ?? '보통', fontScale: UI.fontScale, mapZoom: UI.mapZoom, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
+  return { latencyMs, vibrate: settings.vibrate, soft: settings.soft, soundLabel: VOLUMES.find((x) => x.v === settings.sound)?.label ?? '보통', fontScale: UI.fontScale, viewLabel: VIEW_WIDTHS.find((x) => x.v === settings.view)?.label ?? '보통', lightLabel: VIEW_LIGHTS.find((x) => x.v === settings.light)?.label ?? '보통', follow: settings.follow, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
 }
 
 /** 닉네임 설정·변경 창 (Google 본명·이메일 노출 금지) */
@@ -5373,16 +5567,24 @@ function onOptionsDown(x: number, y: number): void {
       toast(`글자 크기: ${FONT_SCALES[j].label}`, 'info');
       return;
     }
-    case 'zoomMinus':
-    case 'zoomPlus': {
-      const i = MAP_ZOOMS.findIndex((z) => z.v === UI.mapZoom);
-      const j = Math.max(0, Math.min(MAP_ZOOMS.length - 1, (i < 0 ? 2 : i) + (hit === 'zoomPlus' ? 1 : -1)));
-      UI.mapZoom = MAP_ZOOMS[j].v;
-      settings.mapZoom = UI.mapZoom;
+    case 'view': {
+      const i = VIEW_WIDTHS.findIndex((z) => z.v === settings.view);
+      settings.view = VIEW_WIDTHS[(i + 1) % VIEW_WIDTHS.length].v;
+      setFpsView(settings.view, settings.light);
       saveSettings();
-      toast(`던전 확대: ${MAP_ZOOMS[j].label}`, 'info');
       return;
     }
+    case 'light': {
+      const i = VIEW_LIGHTS.findIndex((z) => z.v === settings.light);
+      settings.light = VIEW_LIGHTS[(i + 1) % VIEW_LIGHTS.length].v;
+      setFpsView(settings.view, settings.light);
+      saveSettings();
+      return;
+    }
+    case 'follow':
+      settings.follow = !settings.follow;
+      saveSettings();
+      return;
     case 'sound': {
       const i = VOLUMES.findIndex((x) => x.v === settings.sound);
       settings.sound = VOLUMES[(i + 1) % VOLUMES.length].v;
@@ -5595,7 +5797,7 @@ canvas.addEventListener('pointerdown', (e) => {
     }
     if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
     const L = exploreLayout(cssW, cssH);
-    if (inRect(L.map, x, y)) mapOpen = true;
+    if (inRect(L.map, x, y)) openMap();
     return;
   }
   if (invOpen && state.phase === 'explore') {
@@ -5820,7 +6022,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   // 탐험: 지도가 열려 있으면 터치로 닫고, 버튼이면 누른 것을 한다
   if (mapOpen) {
-    mapOpen = false;
+    mapDrag = { id: e.pointerId, x, y, moved: false };
     return;
   }
   if (openGoblinShop(state) !== null) {
@@ -5854,13 +6056,19 @@ canvas.addEventListener('pointerdown', (e) => {
     questTrackOpen = !questTrackOpen;
     return;
   }
+  if (roamShown() && inRect(roamRect(), x, y)) return toggleRoam();
+  if (state.turn !== undefined && trainingCtx === null && inRect(radarRect(cssW, cssH), x, y)) {
+    openMap();
+    haptic('tap');
+    return;
+  }
   const L = exploreLayout(cssW, cssH);
   if (openSite(state) === null && openGoblinShop(state) === null && interactTarget(state) !== null && inRect(L.interact, x, y)) {
     interactNow();
     return;
   }
   if (inRect(L.map, x, y)) {
-    mapOpen = true;
+    openMap();
     return;
   }
   if (L.sprint !== null && inRect(L.sprint, x, y)) {
@@ -5910,7 +6118,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (state.turn !== undefined) {
     // 턴제: 칸을 누르면 걸어가고, 몬스터를 누르면 정보
     if (hitMonsterInfo(cssW, cssH, state, x, y)) selectMonster(-1);
-    else if (openSite(state) === null && openGoblinShop(state) === null) tapTile(x, y);
+    else if (openSite(state) === null && openGoblinShop(state) === null) lookDrag = { id: e.pointerId, x0: x, y0: y, used: false };
     return;
   }
   // 마우스(또는 패드가 없는 화면): 누른 방향으로 이동
@@ -5930,6 +6138,22 @@ canvas.addEventListener('pointermove', (e) => {
     aimHold.y = y;
     if (Math.hypot(x - aimHold.x0, y - aimHold.y0) > (aimHold.pointer === null ? 10 : 30)) aimHold.moved = true;
     if (aimHold.pointer !== null) return;
+  }
+  if (mapDrag !== null && mapDrag.id === e.pointerId) {
+    if (mapDrag.moved || Math.hypot(x - mapDrag.x, y - mapDrag.y) > 12) {
+      mapLook = { ...mapLook, dx: mapLook.dx + x - mapDrag.x, dy: mapLook.dy + y - mapDrag.y };
+      mapDrag = { id: e.pointerId, x, y, moved: true };
+    }
+    return;
+  }
+  if (lookDrag !== null && lookDrag.id === e.pointerId) {
+    // 옆으로 밀면 그쪽으로 돌아본다. 이어서 밀면 계속 돈다
+    const dx = x - lookDrag.x0;
+    if (Math.abs(dx) > (lookDrag.used ? 110 : 48) && Math.abs(dx) > Math.abs(y - lookDrag.y0) * 1.2) {
+      turnView(dx > 0 ? 1 : -1);
+      lookDrag = { id: e.pointerId, x0: x, y0: y, used: true };
+    }
+    return;
   }
   if (patternActive()) {
     patternMove(x, y, performance.now());
@@ -6158,6 +6382,19 @@ const releasePointer = (e: PointerEvent): void => {
       aimHold = null;
       setAimView(null);
     } else releaseAim();
+    return;
+  }
+  if (mapDrag !== null && mapDrag.id === e.pointerId) {
+    const q = mapDrag;
+    mapDrag = null;
+    if (mapOpen && !q.moved && e.type === 'pointerup') onMapDown(q.x, q.y);
+    return;
+  }
+  if (lookDrag !== null && lookDrag.id === e.pointerId) {
+    const q = lookDrag;
+    lookDrag = null;
+    const { x, y } = pointerPos(e);
+    if (e.type === 'pointerup' && !q.used && Math.hypot(x - q.x0, y - q.y0) < 30 && !mapOpen && !invOpen && state.phase === 'explore' && openSite(state) === null && openGoblinShop(state) === null) tapTile(q.x0, q.y0);
     return;
   }
   // 스크롤북 버튼을 누른 채 주문 쪽으로 끌어서 떼면 바로 고른다 (그 자리에서 떼면 휠은 열어 둔다)
@@ -6795,6 +7032,8 @@ function tickOnce(): void {
   if (cmd !== null && state.turn !== undefined && cmd.kind === 'move' && !state.turn.acted) sfx('step');
   if (cmd !== null) {
     noteTurn(state, performance.now(), cmd);
+    // 걷는 동안에는 돌리지 않는다 (물러나는 방향이 바뀌지 않게)
+    if (cmd.kind === 'tact' || cmd.kind === 'wait' || cmd.kind === 'guard') followAt = performance.now() + 420;
     tellRecords();
   }
   if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
@@ -7195,6 +7434,8 @@ function frameBody(now: number): void {
     if (patternActive() && (state.phase !== 'explore' || state.turn === undefined)) cancelPattern();
     tickPattern(now);
     stepAim(now);
+    stepFollow(now);
+    stepForecast();
     stepParty(now);
     stepGuardChain(now);
     drawPattern(ctx, cssW, cssH, now);
@@ -7204,13 +7445,14 @@ function frameBody(now: number): void {
       drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp, account !== null);
       if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
     }
-    else if (mapOpen) drawMap(ctx, cssW, cssH, state, now);
+    else if (mapOpen) drawMap(ctx, cssW, cssH, state, now, mapLook);
     else if (invOpen) {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
     } else {
       if (trainingCtx !== null) drawTurnTraining(ctx, cssW, state, turnTr);
       if (state.phase === 'explore' && trainingCtx === null) drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
+      if (roamShown()) button(ctx, roamRect(), roaming !== null ? '멈추기' : UI.touch ? '자동 탐험' : '자동 탐험 (G)', { size: 12, active: roaming !== null });
       drawSitePrompt(ctx, cssW, cssH, state, now);
       drawGoblinShop(ctx, cssW, cssH, state, now);
       drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
@@ -8763,6 +9005,7 @@ function showParty(fresh: boolean, cmd: Cmd): void {
   if (!fresh && state.events.length === 0) return;
   if (cmd !== null && cmd.kind === 'move' && state.turn?.acted !== true) sfx('step');
   noteTurn(state, performance.now(), fresh ? cmd : null);
+  if (fresh && cmd !== null && (cmd.kind === 'tact' || cmd.kind === 'wait' || cmd.kind === 'guard')) followAt = performance.now() + 420;
   if (fresh) tellRecords();
   if (fresh && cmd !== null) terrainTips();
 }

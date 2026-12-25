@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 758694e (v6.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 29개 · 8285줄
+# neon-context-04-rest.txt · 코드 기준 커밋 da21b45 (v6.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8447줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -5757,7 +5757,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1595줄) =====
+===== FILE: src/patchNotes.ts (1611줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5770,6 +5770,22 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '6.8',
+    date: '2026-12-26',
+    title: '넓은 시야와 똑똑한 지도',
+    items: [
+      '시야가 넓어졌다. 옵션에서 시야 폭(좁게 · 보통 · 넓게)과 밝기를 고를 수 있다',
+      '화면을 옆으로 밀면 그쪽으로 돌아본다. 돌기 버튼과 Q · E도 그대로 쓸 수 있다',
+      '싸우다 앞이 비면 가까운 적 쪽으로 저절로 돈다. 걷는 동안에는 돌지 않고, 옵션의 따라보기로 끌 수 있다',
+      '공격이 닿는 적의 체력 막대에 예상 피해가 보인다. 한 번에 쓰러뜨릴 수 있으면 「처치」라고 나온다',
+      '닿는 적이 없을 때 공격을 짧게 누르면 가까운 적에게 한 칸 다가간다',
+      '지도에서 갈 곳을 누르면 걸어간다. 남은 상자 · 계단 · 탈출구로 바로 가는 버튼이 생겼고, 크게 보고 밀어 옮길 수 있다',
+      '자동 탐험(G): 안 가 본 가까운 곳으로 저절로 걷는다. 적이 보이거나 다치거나 새로운 것을 찾으면 멈춘다',
+      '작은 지도를 누르면 큰 지도가 열리고, 아는 계단과 탈출구의 방향이 가장자리에 표시된다',
+      '저절로 걸을 때 불타는 심연의 용암 금을 되도록 돌아간다',
+    ],
+  },
   {
     version: '6.7',
     date: '2026-12-25',
@@ -8273,6 +8289,154 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     };
     document.body.appendChild(wrap);
   });
+}
+
+
+===== FILE: src/walk.ts (146줄) =====
+// 길 찾기와 자동 탐험 (v6.8): 본 적 있는 칸만 밟는다. 게임 규칙을 바꾸지 않고 갈 곳만 골라 준다.
+import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL } from './sim/constants';
+import { G_SPIKE, G_STAIRS, groundBlocked } from './sim/ground';
+import { isInfernoLavaTile } from './sim/sim';
+import { isVisible } from './sim/vision';
+import type { GameState } from './sim/types';
+
+interface Reach {
+  from: Int32Array;
+  /** 가까운 순서 */
+  order: number[];
+}
+
+const lockedDoor = (state: GameState, i: number): boolean => {
+  if (state.tiles[i] !== TILE_DOOR) return false;
+  const W = state.width;
+  return [i - 1, i + 1, i - W, i + W].some((j) => state.roomOf[j] >= 0 && state.rooms[state.roomOf[j]]?.locked === true);
+};
+
+/** 지금 자리에서 걸어갈 수 있는 칸들. goal은 위험해도 목적지로 허락한다. 용암 금은 되도록 돌아간다 */
+function reach(state: GameState, goal: number, lava: boolean, spikes = false): Reach {
+  const W = state.width;
+  const n = W * state.height;
+  const h = state.hero;
+  const avoid = new Uint8Array(n);
+  for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) avoid[m.y * W + m.x] = 1;
+  for (const z of state.turn?.zones ?? []) for (const i of z.tiles) avoid[i] = 1;
+  for (const q of state.turn?.winds ?? []) for (const i of q.tiles) avoid[i] = 1;
+  const from = new Int32Array(n).fill(-2);
+  const start = h.y * W + h.x;
+  from[start] = -1;
+  const order = [start];
+  for (let k = 0; k < order.length; k++) {
+    const cur = order[k];
+    if (cur === goal) break;
+    const cx = cur % W;
+    const cy = Math.floor(cur / W);
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const x = cx + dx;
+      const y = cy + dy;
+      if (x < 0 || y < 0 || x >= W || y >= state.height) continue;
+      const i = y * W + x;
+      if (from[i] !== -2 || state.tiles[i] === TILE_WALL || state.tiles[i] === TILE_CRACK || state.explored[i] !== 1 || state.collapsed[i] === 1) continue;
+      // 구덩이 · 폭발통 · 가시 · 잠긴 문은 목적지가 아니면 피한다
+      if (i !== goal && (avoid[i] === 1 || groundBlocked(state, i) || (!spikes && state.ground?.[i] === G_SPIKE) || lockedDoor(state, i) || (!lava && isInfernoLavaTile(state, x, y)))) continue;
+      from[i] = cur;
+      order.push(i);
+    }
+  }
+  return { from, order };
+}
+
+function trace(R: Reach, goal: number): number[] {
+  const path: number[] = [];
+  for (let i = goal; R.from[i] !== -1; i = R.from[i]) path.unshift(i);
+  return path;
+}
+
+/** 목적지까지 가는 길 (갈 수 없으면 null, 이미 거기면 []) */
+export function walkPath(state: GameState, tx: number, ty: number): number[] | null {
+  const goal = ty * state.width + tx;
+  for (const lava of [false, true]) {
+    const R = reach(state, goal, lava);
+    if (R.from[goal] !== -2) return trace(R, goal);
+  }
+  return null;
+}
+
+/** 아직 못 본 곳과 맞닿은 가장 가까운 칸 */
+export function nextFrontier(state: GameState, skip: ReadonlySet<number>, spikes = false): number | null {
+  const W = state.width;
+  for (const lava of [false, true]) {
+    for (const i of reach(state, -1, lava, spikes).order) {
+      if (skip.has(i)) continue;
+      const x = i % W;
+      const y = Math.floor(i / W);
+      if ((x > 0 && state.explored[i - 1] === 0) || (x < W - 1 && state.explored[i + 1] === 0) || (y > 0 && state.explored[i - W] === 0) || (y < state.height - 1 && state.explored[i + W] === 0)) return i;
+    }
+  }
+  return null;
+}
+
+/** 갈 수 있는 칸 가운데 (x, y)에 가장 가까운 곳 */
+export function nearestTo(state: GameState, x: number, y: number, within = 999): number | null {
+  const W = state.width;
+  let best: number | null = null;
+  let low = within + 0.5;
+  for (const i of reach(state, y * W + x, true).order) {
+    const d = Math.hypot((i % W) - x, Math.floor(i / W) - y);
+    if (d < low) {
+      low = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+export type Place = 'stairs' | 'exit' | 'loot';
+
+/** 지도에서 아는 곳: 계단 · 열린 탈출구(정확한 자리를 모르면 그 근처) · 남은 상자. 없으면 null */
+export function knownPlace(state: GameState, what: Place): { x: number; y: number; sure: boolean } | null {
+  const W = state.width;
+  const h = state.hero;
+  const near = <T extends { x: number; y: number }>(list: T[]): T | null => list.sort((a, b) => Math.abs(a.x - h.x) + Math.abs(a.y - h.y) - Math.abs(b.x - h.x) - Math.abs(b.y - h.y))[0] ?? null;
+  if (what === 'stairs') {
+    const i = state.ground?.findIndex((g, k) => g === G_STAIRS && state.explored[k] !== 0) ?? -1;
+    return i < 0 ? null : { x: i % W, y: Math.floor(i / W), sure: true };
+  }
+  if (what === 'exit') {
+    const open = state.exits.filter((e) => e.open);
+    const seen = near(open.filter((e) => state.explored[e.y * W + e.x] === 1));
+    if (seen !== null) return { x: seen.x, y: seen.y, sure: true };
+    const hint = near(open.filter((e) => !e.fixed).map((e) => ({ x: e.hintX, y: e.hintY })));
+    return hint === null ? null : { ...hint, sure: false };
+  }
+  const box = near(state.containers.filter((c) => c.kind !== 'stash' && state.explored[c.y * W + c.x] !== 0 && ((c.kind === 'chest' && !c.generated) || c.items.length > 0)).map((c) => ({ x: c.x, y: c.y })));
+  return box === null ? null : { ...box, sure: true };
+}
+
+/** 자동 탐험을 멈출 만한 발견들 (이름표 → 알림 글) */
+export function finds(state: GameState): Map<string, string> {
+  const W = state.width;
+  const out = new Map<string, string>();
+  const seen = (x: number, y: number): boolean => state.explored[y * W + x] !== 0;
+  for (const c of state.containers) if (c.kind !== 'stash' && seen(c.x, c.y) && ((c.kind === 'chest' && !c.generated) || c.items.length > 0)) out.set(`c${c.x},${c.y}`, c.kind === 'chest' ? '상자를 찾았다' : '떨어진 물건을 찾았다');
+  for (const s of state.sites) if (!s.used && seen(s.x, s.y)) out.set(`s${s.x},${s.y}`, '살펴볼 곳을 찾았다');
+  for (const d of state.devices ?? []) if (!d.used && seen(d.fx, d.fy)) out.set(`d${d.fx},${d.fy}`, '만져 볼 장치를 찾았다');
+  for (const e of state.exits) if (e.open && seen(e.x, e.y)) out.set(`e${e.x},${e.y}`, '탈출구를 찾았다');
+  const g = state.goblinMerchant ?? null;
+  if (g !== null && seen(g.x, g.y)) out.set('g', '고블린 상인을 찾았다');
+  if (knownPlace(state, 'stairs') !== null) out.set('stairs', '아래로 가는 계단을 찾았다');
+  return out;
+}
+
+/** 이 칸이 걸을 수 있는 바닥인가 (지도에서 누를 때) */
+export const walkable = (state: GameState, i: number): boolean => state.explored[i] === 1 && (state.tiles[i] === TILE_DOOR || !isBlockingTile(state.tiles[i]));
+
+/** 가시 바닥 너머에만 못 본 곳이 있다: 가시 바로 앞까지 가는 길 (없으면 null) */
+export function spikeGate(state: GameState, skip: ReadonlySet<number>): number[] | null {
+  const goal = nextFrontier(state, skip, true);
+  if (goal === null) return null;
+  const path = trace(reach(state, goal, true, true), goal);
+  const k = path.findIndex((i) => state.ground?.[i] === G_SPIKE);
+  return k < 0 ? null : path.slice(0, k);
 }
 
 
