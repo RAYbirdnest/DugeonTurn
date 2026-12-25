@@ -1,5 +1,6 @@
 // 보스 단계 전투 (v6.3). 보스마다 세 단계가 있고, 단계가 바뀔 때 방의 바닥과 공격이 달라진다.
 // 체력은 단계의 문턱에서 한 번 멈춘다: 한 번에 몰아쳐도 다음 단계를 건너뛰지 않는다.
+import { deed, deedAll } from './deeds';
 import { isRealBoss } from './boss';
 import { isBlockingTile, TURN_TICKS } from './constants';
 import type { MonsterKind } from './data';
@@ -329,6 +330,7 @@ export function bossCharge(state: GameState, m: Monster, w: TurnWind, crash: (pc
     if (!wall && g === G_PILLAR && state.ground !== undefined) state.ground[i] = G_NONE;
     m.stun = TURN_TICKS * 2;
     if (m.boss !== undefined) m.boss.vulnTicks = 40;
+    deedAll(state, 'whiff');
     state.events.push({ type: 'groggy', text: `${defOf(state, m).name}이(가) ${wall ? '벽에 부딪혀' : g === G_PIT ? '구덩이 앞에서 발을 헛디뎌' : '들이받고'} 휘청인다! 4턴 동안 피해가 늘어난다` });
     crash(6);
     return;
@@ -611,7 +613,10 @@ export function stageUpkeep(state: GameState): void {
       say(state, `블라드가 핏빛 웅덩이를 빨아들였다 (체력 +${heal})`);
     }
     if (s === 3 && list.length === 0) {
-      if ((b.vulnTicks ?? 0) <= 0) say(state, '웅덩이가 모두 말랐다! 굶주린 블라드가 약해졌다');
+      if ((b.vulnTicks ?? 0) <= 0) {
+        deedAll(state, 'starve');
+        say(state, '웅덩이가 모두 말랐다! 굶주린 블라드가 약해졌다');
+      }
       b.vulnTicks = Math.max(b.vulnTicks ?? 0, 15);
     }
   }
@@ -643,7 +648,12 @@ function relight(state: GameState, w: TurnWind): void {
 export function ultDone(state: GameState, m: Monster, w: TurnWind): void {
   const g = state.ground;
   if (g === undefined) return;
-  for (const i of arenaOf(state, m)) {
+  const arena = arenaOf(state, m);
+  eachHero(state, () => {
+    const i = state.hero.y * state.width + state.hero.x;
+    if (arena.includes(i) && !w.tiles.includes(i)) deed(state, w.dark === true ? 'dirge' : 'scream');
+  });
+  for (const i of arena) {
     if (w.dark === true && g[i] === G_BRAZIER_LIT) g[i] = G_BRAZIER;
     else if (w.dark !== true && g[i] === G_PILLAR) g[i] = G_NONE;
   }

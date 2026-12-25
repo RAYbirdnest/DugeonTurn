@@ -1,6 +1,7 @@
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { deed } from './deeds';
 import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
@@ -246,6 +247,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
   if (S.kind === 'dash' || S.kind === 'leap' || S.kind === 'behind' || S.kind === 'pass') if (aim.land !== undefined) moveHero(state, aim.land);
   const lead = list[0];
   const real = S.kind !== 'self';
+  if (real && list.length >= 3) deed(state, 'triple');
   if (real) for (const m of list) m.regroup = 0;
   const wasGroggy = real ? list.filter((m) => m.groggy > 0) : [];
   const gain = speedGain(state);
@@ -442,6 +444,7 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   if (S.kind !== 'one' && S.kind !== 'arc') t.cast = { id: wid, from: at, land: at, center: aim.center, tiles: aim.tiles, hits: list.map((m) => m.y * W + m.x), dir: aim.dir };
   // 화살 여러 발은 나눠 맞고, 연달아 찌르는 무기는 같은 적을 이어 때린다
   const blows = S.kind === 'spread' ? Array.from({ length: S.n ?? 1 }, (_, k) => list[k % list.length]) : list.flatMap((m) => Array.from({ length: S.hits ?? 1 }, () => m));
+  const ending = finish !== undefined && list.some(finishable);
   let acted = false;
   for (const want of blows) {
     if (over(state)) break;
@@ -463,6 +466,8 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
     acted = true;
   }
   if (S.load === true) t.empty = true;
+  if (ending && acted) deed(state, 'finish');
+  if (list.length >= 3) deed(state, 'triple');
   if (S.fire === true) for (const i of aim.tiles) ignite(state, i);
   if (aim.tiles.length > 1) for (const i of aim.tiles) lightBarrel(state, i, 1);
   if (acted) t.bonus += gain;
@@ -480,6 +485,7 @@ function sneakHit(state: GameState, m: Monster): void {
   m.stun = Math.max(m.stun, TURN_TICKS);
   state.events.push({ type: 'perk', text: `기습! 피해 ${t.sneak / 100}배` });
   contractStep(state, 'sneak');
+  deed(state, 'ambush');
 }
 
 // ---- 몬스터 차례 -------------------------------------------------------------
@@ -531,12 +537,15 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
   if (inside && t.guard !== 'perfect') {
     const by = covers.find((c) => cheb(c.x, c.y, h.x, h.y) <= 1);
     if (by !== undefined) {
+      const mate = state.squad?.find((p) => p.hero.x === by.x && p.hero.y === by.y);
+      if (mate !== undefined) (mate.hero.deeds ??= {}).cover = (mate.hero.deeds.cover ?? 0) + 1;
       state.events.push({ type: 'checkResolved', text: `${josa(by.name, '이', '가')} ${josa(w.name, '을', '를')} 대신 막아 줬다!` });
       return;
     }
   }
   if (t.guard === 'perfect' && inside) {
     covers.push({ x: h.x, y: h.y, name: state.squad?.[state.me]?.name ?? '' });
+    deed(state, 'perfect');
     // 완벽한 막기: 피해 없이 받아치고 크게 휘청이게 한다 (이어지는 공격은 마지막에 반격)
     if (w.more === true) state.events.push({ type: 'checkResolved', text: `${w.name}: 완벽한 막기!` });
     else {

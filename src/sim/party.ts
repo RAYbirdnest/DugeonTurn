@@ -263,6 +263,7 @@ function revive(state: GameState, i: number, by: number): void {
   loadSlot(state, back);
   p.hero.hp = Math.max(1, pct(p.hero.maxHp, REVIVE_HP_PCT));
   p.hero.encounterImmune = TURN_TICKS * 2;
+  if (P[by] !== undefined) (P[by].hero.deeds ??= {}).revive = (P[by].hero.deeds.revive ?? 0) + 1;
   p.events.push({ type: 'revived', text: `일어났다! 체력 ${REVIVE_HP_PCT}% · 이 던전에서 최대 체력 -${p.hero.hpCutPct}%` });
   tellAll(state, `${P[by]?.name ?? '동료'}님이 ${p.name}님을 일으켰다`, i);
 }

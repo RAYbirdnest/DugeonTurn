@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 687f585 (v6.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 39개 · 19621줄
+# neon-context-01-sim.txt · 코드 기준 커밋 497aa08 (v6.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 40개 · 19730줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -1544,8 +1544,9 @@ export function onBossRelease(m: Monster): void {
 }
 
 
-===== FILE: src/sim/boss2.ts (18줄) =====
+===== FILE: src/sim/boss2.ts (20줄) =====
 // 보스별 상태 확인: 이졸데는 빛과 어둠, 아스카르는 화약통에 약하다. 단계와 공격은 bossStage.ts
+import { deedAll } from './deeds';
 import { isLit } from './torch';
 import type { GameState, Monster } from './types';
 
@@ -1558,15 +1559,17 @@ export function isoldeInDark(state: GameState, m: Monster): boolean {
 export function askarBlasted(state: GameState, m: Monster): void {
   if (m.kind !== 'warlordAskar' || !m.alive || m.boss === undefined) return;
   m.boss.vulnTicks = 40;
+  deedAll(state, 'askar');
   m.stun = Math.max(m.stun, 10);
   m.castingCheckId = -1;
   state.events.push({ type: 'groggy', text: '아스카르가 제 화약에 당했다! 4턴 동안 피해 +45%' });
 }
 
 
-===== FILE: src/sim/bossStage.ts (659줄) =====
+===== FILE: src/sim/bossStage.ts (669줄) =====
 // 보스 단계 전투 (v6.3). 보스마다 세 단계가 있고, 단계가 바뀔 때 방의 바닥과 공격이 달라진다.
 // 체력은 단계의 문턱에서 한 번 멈춘다: 한 번에 몰아쳐도 다음 단계를 건너뛰지 않는다.
+import { deed, deedAll } from './deeds';
 import { isRealBoss } from './boss';
 import { isBlockingTile, TURN_TICKS } from './constants';
 import type { MonsterKind } from './data';
@@ -1896,6 +1899,7 @@ export function bossCharge(state: GameState, m: Monster, w: TurnWind, crash: (pc
     if (!wall && g === G_PILLAR && state.ground !== undefined) state.ground[i] = G_NONE;
     m.stun = TURN_TICKS * 2;
     if (m.boss !== undefined) m.boss.vulnTicks = 40;
+    deedAll(state, 'whiff');
     state.events.push({ type: 'groggy', text: `${defOf(state, m).name}이(가) ${wall ? '벽에 부딪혀' : g === G_PIT ? '구덩이 앞에서 발을 헛디뎌' : '들이받고'} 휘청인다! 4턴 동안 피해가 늘어난다` });
     crash(6);
     return;
@@ -2178,7 +2182,10 @@ export function stageUpkeep(state: GameState): void {
       say(state, `블라드가 핏빛 웅덩이를 빨아들였다 (체력 +${heal})`);
     }
     if (s === 3 && list.length === 0) {
-      if ((b.vulnTicks ?? 0) <= 0) say(state, '웅덩이가 모두 말랐다! 굶주린 블라드가 약해졌다');
+      if ((b.vulnTicks ?? 0) <= 0) {
+        deedAll(state, 'starve');
+        say(state, '웅덩이가 모두 말랐다! 굶주린 블라드가 약해졌다');
+      }
       b.vulnTicks = Math.max(b.vulnTicks ?? 0, 15);
     }
   }
@@ -2210,7 +2217,12 @@ function relight(state: GameState, w: TurnWind): void {
 export function ultDone(state: GameState, m: Monster, w: TurnWind): void {
   const g = state.ground;
   if (g === undefined) return;
-  for (const i of arenaOf(state, m)) {
+  const arena = arenaOf(state, m);
+  eachHero(state, () => {
+    const i = state.hero.y * state.width + state.hero.x;
+    if (arena.includes(i) && !w.tiles.includes(i)) deed(state, w.dark === true ? 'dirge' : 'scream');
+  });
+  for (const i of arena) {
     if (w.dark === true && g[i] === G_BRAZIER_LIT) g[i] = G_BRAZIER;
     else if (w.dark !== true && g[i] === G_PILLAR) g[i] = G_NONE;
   }
@@ -2394,9 +2406,10 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (3393줄) =====
+===== FILE: src/sim/combat.ts (3400줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
+import { bossFell, bossMark, deed, deedAll } from './deeds';
 import { contractStep, runXpPct } from './run';
 import { floorDmgPct } from './floors';
 import { stageFloor } from './bossStage';
@@ -4718,6 +4731,9 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.alive = false;
   m.engaged = -1;
   state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
+  deed(state, `by_${state.hero.classId}`);
+  if (isRealBoss(m)) bossFell(state);
+  if (m.kind === 'lordMalok' && (m.boss?.ring ?? 0) >= 2) deedAll(state, 'sink');
   cancelChecks(enc, m);
   const def = defOf(state, m);
   const h = state.hero;
@@ -5246,6 +5262,7 @@ export function useItem(state: GameState, item: ItemId): void {
     const dot = (k: string): boolean => k === 'bleed' || k === 'poison' || k === 'pain' || k === 'burn';
     if (h.hp >= h.maxHp && !(h.debuffs ?? []).some((d) => dot(d.kind))) return;
     consumeFromBag(state, 'potion');
+    deed(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
     const heal = zealHeal(h, pct(pct(h.maxHp, 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0)));
     addTrainXp(state, 'firstAid', 6);
@@ -5344,6 +5361,7 @@ function changeDistance(enc: Encounter, delta: number): void {
 
 export function hurtHero(state: GameState, dmg: number, reason = '전투에서 쓰러졌다'): void {
   const h = state.hero;
+  if (dmg > 0) deed(state, 'hurt');
   if (dmg > 0) state.turn?.hits.push({ x: h.x, y: h.y, amount: dmg, hero: true, crit: false, blocked: false, label: '', by: state.turn.actor });
   addTrainXp(state, 'vitality', Math.ceil(Math.min(dmg, h.hp) / 6));
   h.hp = Math.max(0, h.hp - dmg);
@@ -5644,6 +5662,7 @@ export function debuffHeroTurn(state: GameState, spec: DebuffSpec): void {
 export function bossSetup(state: GameState, m: Monster): void {
   if (m.boss !== undefined) return;
   turnFight(state, m, [], 1, (enc) => initBossEncounter(state, enc, m));
+  bossMark(state);
   log(state, 'warn', `${defOf(state, m).name}이(가) 모습을 드러냈다!`);
 }
 
@@ -7690,9 +7709,68 @@ export const STAND_IN: Readonly<Partial<Record<MonsterKind, { kind: MonsterKind;
 };
 
 
-===== FILE: src/sim/devices.ts (223줄) =====
+===== FILE: src/sim/deeds.ts (56줄) =====
+// 한 판에서 한 일 세기 (v6.4 도감과 업적). 영웅마다 hero.deeds에 쌓이고, 판이 끝나면 records.ts가 저장 데이터로 옮긴다.
+import { isActive } from './heroes';
+import type { GameState, Hero } from './types';
+
+export type DeedId =
+  // 싸움
+  | 'ambush' | 'perfect' | 'finish' | 'triple' | 'hurt' | 'clean' | 'bossAt'
+  // 함정으로 쓰러뜨림
+  | 'pit' | 'blast' | 'spike' | 'fire' | 'bump' | 'chain'
+  // 던전
+  | 'light' | 'dark' | 'bell' | 'lever' | 'tablet' | 'crack' | 'lock' | 'chest' | 'potion'
+  // 보스마다의 재주
+  | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar'
+  // 함께
+  | 'cover' | 'revive'
+  // 무기 계열로 쓰러뜨린 수
+  | 'by_warrior' | 'by_barbarian' | 'by_rogue' | 'by_ranger' | 'by_mage';
+
+const counts = (state: GameState): boolean => state.turn !== undefined && state.training !== true;
+function add(h: Hero, id: DeedId, n: number): void {
+  const d = (h.deeds ??= {});
+  d[id] = (d[id] ?? 0) + n;
+}
+
+/** 지금 불러온 영웅이 한 일 */
+export function deed(state: GameState, id: DeedId, n = 1): void {
+  if (counts(state)) add(state.hero, id, n);
+}
+
+/** 서 있는 모두가 함께 한 일 (함정 · 보스 · 숨은 방) */
+export function deedAll(state: GameState, id: DeedId, n = 1): void {
+  if (!counts(state)) return;
+  add(state.hero, id, n);
+  state.squad?.forEach((p, i) => {
+    if (i !== state.me && isActive(p)) add(p.hero, id, n);
+  });
+}
+
+/** 보스가 나타났다: 여기서부터 다치지 않으면 「상처 없는 승리」 */
+export function bossMark(state: GameState): void {
+  if (!counts(state)) return;
+  const mark = (h: Hero): void => void ((h.deeds ??= {}).bossAt = h.deeds.hurt ?? 0);
+  mark(state.hero);
+  state.squad?.forEach((p) => mark(p.hero));
+}
+export function bossFell(state: GameState): void {
+  if (!counts(state)) return;
+  const check = (h: Hero): void => {
+    if (h.deeds?.bossAt !== undefined && (h.deeds.hurt ?? 0) === h.deeds.bossAt) add(h, 'clean', 1);
+  };
+  check(state.hero);
+  state.squad?.forEach((p, i) => {
+    if (i !== state.me && isActive(p)) check(p.hero);
+  });
+}
+
+
+===== FILE: src/sim/devices.ts (226줄) =====
 // 손으로 다루는 것들 (v5.1): 벽 횃불 · 화로 · 기름에 불 붙이기 · 지렛대 · 종 · 벽에 새긴 지도.
 // 바로 앞에 두고 바라보면 상호작용할 수 있다. 자리는 층을 만들 때 정해진다.
+import { deed } from './deeds';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL } from './constants';
 import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt } from './ground';
 import { rngPercent, type Rng } from './rng';
@@ -7763,6 +7841,7 @@ export function useFront(state: GameState, what: Front): void {
   const g = state.ground;
   if (t === undefined || g === undefined) return;
   t.used = what.used;
+  if (what.kind === 'torch' || what.kind === 'brazier') deed(state, what.used === 'light' ? 'light' : 'dark');
   const say = (text: string, type: 'item' | 'warn' = 'item'): void => void state.events.push({ type, text });
   const [dx, dy] = VEC[t.facing];
   const i = (h.y + dy) * state.width + h.x + dx;
@@ -7798,6 +7877,7 @@ export function useFront(state: GameState, what: Front): void {
   const d = state.devices?.[deviceAhead(state)];
   if (d === undefined) return;
   d.used = true;
+  deed(state, d.kind === 'bell' ? 'bell' : d.kind === 'spikes' || d.kind === 'gate' ? 'lever' : 'tablet');
   if (d.kind === 'spikes') {
     state.spikesOff = state.spikesOff !== true;
     say(state.spikesOff ? '철컥! 이 층의 가시가 모두 멈췄다' : '철컥! 가시가 다시 움직인다', 'warn');
@@ -11416,7 +11496,7 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/party.ts (536줄) =====
+===== FILE: src/sim/party.ts (537줄) =====
 // 파티 던전 (v6.0, 방장 기기의 sim): 한 던전에 영웅 2명. 함께 움직이고 함께 싸운다.
 // 칸(PartySlot)마다 영웅 · 가방 · 장비 · 턴 상태를 따로 들고, 한 칸씩 불러와 혼자 하는 규칙을 그대로 돌린다 (heroes.ts).
 //
@@ -11682,6 +11762,7 @@ function revive(state: GameState, i: number, by: number): void {
   loadSlot(state, back);
   p.hero.hp = Math.max(1, pct(p.hero.maxHp, REVIVE_HP_PCT));
   p.hero.encounterImmune = TURN_TICKS * 2;
+  if (P[by] !== undefined) (P[by].hero.deeds ??= {}).revive = (P[by].hero.deeds.revive ?? 0) + 1;
   p.events.push({ type: 'revived', text: `일어났다! 체력 ${REVIVE_HP_PCT}% · 이 던전에서 최대 체력 -${p.hero.hpCutPct}%` });
   tellAll(state, `${P[by]?.name ?? '동료'}님이 ${p.name}님을 일으켰다`, i);
 }
@@ -14146,7 +14227,8 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
 }
 
 
-===== FILE: src/sim/sim.ts (1348줄) =====
+===== FILE: src/sim/sim.ts (1353줄) =====
+import { deed } from './deeds';
 import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
@@ -14498,7 +14580,10 @@ function interactHere(state: GameState): void {
     wakeMimic(state, c.id, c.x, c.y);
     return;
   }
-  if (c.kind === 'chest' && !c.generated) contractStep(state, 'hoard');
+  if (c.kind === 'chest' && !c.generated) {
+    contractStep(state, 'hoard');
+    deed(state, 'chest');
+  }
   if (c.kind === 'chest' || c.items.length > 0) openContainerHere(state);
 }
 
@@ -15190,6 +15275,7 @@ function tryOpenDoor(state: GameState, x: number, y: number): void {
     }
   }
   revealAround(state);
+  deed(state, 'lock');
   state.events.push({ type: 'warn', text: `${how}: 방 ${room.id + 1}의 잠긴 방이 열렸다` });
   notifyMates(state, 'warn', `${actorName(state)}님이 방 ${room.id + 1}의 잠긴 방을 열었다`);
 }
@@ -16601,8 +16687,9 @@ export function loseTrack(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/terrain.ts (454줄) =====
+===== FILE: src/sim/terrain.ts (467줄) =====
 // 지형과 함정 (v5.0): 던전을 만들 때 방마다 기둥 · 구덩이 · 가시 · 기름 · 폭발통을 놓고, 턴마다 작동시킨다.
+import { deed, deedAll, type DeedId } from './deeds';
 import { hurtHero, turnBlast, turnFall } from './combat';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
 import { isRealBoss } from './boss';
@@ -16841,6 +16928,7 @@ export function breakWall(state: GameState, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height || state.tiles[y * state.width + x] !== TILE_CRACK) return false;
   state.tiles[y * state.width + x] = TILE_FLOOR;
   revealAround(state);
+  deedAll(state, 'crack');
   state.events.push({ type: 'warn', text: '금 간 벽이 무너졌다! 숨은 방이다' });
   return true;
 }
@@ -16850,8 +16938,12 @@ function trapHurt(state: GameState, m: Monster, normal: number, boss: number, la
   if (!m.alive) return;
   m.active = true;
   turnBlast(state, m, normal, boss, label);
-  if (!m.alive) contractStep(state, 'trap');
+  if (m.alive) return;
+  contractStep(state, 'trap');
+  const by = TRAP_DEED[label];
+  if (by !== undefined) deedAll(state, by);
 }
+const TRAP_DEED: Readonly<Record<string, DeedId>> = { 폭발: 'blast', 가시: 'spike', 불길: 'fire', '화로 불': 'fire', 충돌: 'bump', '무너진 기둥': 'bump' };
 
 /** 다 타들어 간 폭발을 차례로 터뜨린다 (폭발통끼리 이어 터진다) */
 export function stepBombs(state: GameState): void {
@@ -16861,6 +16953,7 @@ export function stepBombs(state: GameState): void {
   first.bombs = first.bombs.filter((b) => b.left > 0);
   for (const b of first.bombs) b.left--;
   const W = state.width;
+  let fell = 0;
   while (queue.length > 0) {
     const b = queue.shift();
     if (b === undefined) break;
@@ -16886,6 +16979,7 @@ export function stepBombs(state: GameState): void {
     for (const m of [...state.monsters]) {
       if (m.alive && b.tiles.includes(m.y * W + m.x)) {
         trapHurt(state, m, keg ? 50 : 35, keg ? 9 : 8, '폭발');
+        if (keg && !m.alive && ++fell === 3) deedAll(state, 'chain');
         if (keg) askarBlasted(state, m);
       }
       if (allOver(state)) return;
@@ -16930,7 +17024,9 @@ export function stepHazards(state: GameState): void {
 export function fallIn(state: GameState, m: Monster): void {
   state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) 구덩이로 떨어졌다! 짐은 가장자리에 걸렸다` });
   turnFall(state, m);
-  if (!m.alive) contractStep(state, 'trap');
+  if (m.alive) return;
+  contractStep(state, 'trap');
+  deedAll(state, 'pit');
 }
 
 /** 몬스터를 한 칸 민다. 구덩이에 빠지고, 폭발통이나 벽에 부딪힌다 */
@@ -17045,7 +17141,10 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
       i += step;
       if (state.ground?.[i] !== G_BARREL) break;
     }
-  } else if (groundAt(state, x, y) === G_PILLAR) topple(state, x, y, dx, dy, (q) => trapHurt(state, q, 40, 7, '무너진 기둥'));
+  } else if (groundAt(state, x, y) === G_PILLAR) topple(state, x, y, dx, dy, (q) => {
+      if (q.kind === 'boneKing') deed(state, 'pillar');
+      trapHurt(state, q, 40, 7, '무너진 기둥');
+    });
   else if (groundAt(state, x, y) >= G_BRAZIER) kickBrazier(state, x, y, dx, dy);
   else if (!breakWall(state, x, y)) {
     state.events.push({ type: 'info', text: '앞에 걷어찰 것이 없다' });
@@ -17136,10 +17235,11 @@ export function torchAhead(state: GameState): number {
 }
 
 
-===== FILE: src/sim/turn.ts (1035줄) =====
+===== FILE: src/sim/turn.ts (1044줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { deed } from './deeds';
 import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
@@ -17385,6 +17485,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
   if (S.kind === 'dash' || S.kind === 'leap' || S.kind === 'behind' || S.kind === 'pass') if (aim.land !== undefined) moveHero(state, aim.land);
   const lead = list[0];
   const real = S.kind !== 'self';
+  if (real && list.length >= 3) deed(state, 'triple');
   if (real) for (const m of list) m.regroup = 0;
   const wasGroggy = real ? list.filter((m) => m.groggy > 0) : [];
   const gain = speedGain(state);
@@ -17581,6 +17682,7 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   if (S.kind !== 'one' && S.kind !== 'arc') t.cast = { id: wid, from: at, land: at, center: aim.center, tiles: aim.tiles, hits: list.map((m) => m.y * W + m.x), dir: aim.dir };
   // 화살 여러 발은 나눠 맞고, 연달아 찌르는 무기는 같은 적을 이어 때린다
   const blows = S.kind === 'spread' ? Array.from({ length: S.n ?? 1 }, (_, k) => list[k % list.length]) : list.flatMap((m) => Array.from({ length: S.hits ?? 1 }, () => m));
+  const ending = finish !== undefined && list.some(finishable);
   let acted = false;
   for (const want of blows) {
     if (over(state)) break;
@@ -17602,6 +17704,8 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
     acted = true;
   }
   if (S.load === true) t.empty = true;
+  if (ending && acted) deed(state, 'finish');
+  if (list.length >= 3) deed(state, 'triple');
   if (S.fire === true) for (const i of aim.tiles) ignite(state, i);
   if (aim.tiles.length > 1) for (const i of aim.tiles) lightBarrel(state, i, 1);
   if (acted) t.bonus += gain;
@@ -17619,6 +17723,7 @@ function sneakHit(state: GameState, m: Monster): void {
   m.stun = Math.max(m.stun, TURN_TICKS);
   state.events.push({ type: 'perk', text: `기습! 피해 ${t.sneak / 100}배` });
   contractStep(state, 'sneak');
+  deed(state, 'ambush');
 }
 
 // ---- 몬스터 차례 -------------------------------------------------------------
@@ -17670,12 +17775,15 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
   if (inside && t.guard !== 'perfect') {
     const by = covers.find((c) => cheb(c.x, c.y, h.x, h.y) <= 1);
     if (by !== undefined) {
+      const mate = state.squad?.find((p) => p.hero.x === by.x && p.hero.y === by.y);
+      if (mate !== undefined) (mate.hero.deeds ??= {}).cover = (mate.hero.deeds.cover ?? 0) + 1;
       state.events.push({ type: 'checkResolved', text: `${josa(by.name, '이', '가')} ${josa(w.name, '을', '를')} 대신 막아 줬다!` });
       return;
     }
   }
   if (t.guard === 'perfect' && inside) {
     covers.push({ x: h.x, y: h.y, name: state.squad?.[state.me]?.name ?? '' });
+    deed(state, 'perfect');
     // 완벽한 막기: 피해 없이 받아치고 크게 휘청이게 한다 (이어지는 공격은 마지막에 반격)
     if (w.more === true) state.events.push({ type: 'checkResolved', text: `${w.name}: 완벽한 막기!` });
     else {
@@ -18173,7 +18281,8 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1167줄) =====
+===== FILE: src/sim/types.ts (1170줄) =====
+import type { DeedId } from './deeds';
 import type { Device } from './devices';
 import type { ContractId, MutatorId } from './run';
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
@@ -18581,6 +18690,8 @@ export interface PerkRunFx {
 }
 
 export interface Hero {
+  /** 이번 판에서 한 일 (deeds.ts, 도감과 업적) */
+  deeds?: Partial<Record<DeedId, number>>;
   /** v1.3 퍽 전투 상태 */
   pk?: PerkFx;
   /** v1.3 퍽 판 상태 */

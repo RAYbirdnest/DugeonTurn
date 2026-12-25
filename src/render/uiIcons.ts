@@ -111,3 +111,30 @@ export function drawUiIcon(ctx: CanvasRenderingContext2D, key: UiIconKey, r: Rec
 export function drawUiIconAt(ctx: CanvasRenderingContext2D, key: UiIconKey, cx: number, cy: number, size: number): boolean {
   return drawUiIcon(ctx, key, { x: cx - size / 2, y: cy - size / 2, w: size, h: size }, 0);
 }
+
+/** 책 모양 (위쪽 띠의 도감 버튼) */
+export function bookIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = 'rgba(120,70,30,0.55)';
+  ctx.lineWidth = Math.max(1.4, r * 0.13);
+  ctx.lineJoin = 'round';
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.62);
+    ctx.quadraticCurveTo(cx + s * r * 0.55, cy - r * 0.98, cx + s * r * 1.05, cy - r * 0.7);
+    ctx.lineTo(cx + s * r * 1.05, cy + r * 0.66);
+    ctx.quadraticCurveTo(cx + s * r * 0.55, cy + r * 0.38, cx, cy + r * 0.78);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.lineWidth *= 0.6;
+  for (const s of [-1, 1]) for (const k of [-0.28, 0.02, 0.32]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + s * r * 0.25, cy + r * (k - 0.02));
+    ctx.lineTo(cx + s * r * 0.8, cy + r * (k - 0.12));
+    ctx.stroke();
+  }
+  ctx.restore();
+}

@@ -332,6 +332,7 @@ src/
     perks.ts         직업별 퍽 10개·레벨·경험치 / sites.ts 이벤트 선택지
     camp.ts          훈련 스킬 6종·은신처 보너스 타입 / party.ts 파티 판 (영웅 2명의 차례·쓰러짐·함께 내려가기) / heroes.ts 칸 불러오기·저장 (v6.0)
     shapes.ts        스킬과 무기의 모양 표, 맞는 칸 계산 (v6.1 · v6.2)
+    deeds.ts         한 판에서 한 일 세기 (`deed`·`deedAll`, 도감과 업적의 재료) (v6.4)
     bossStage.ts     보스 세 단계 규칙: 단계별 이름·도움말, 단계마다 바뀌는 바닥과 큰 기술 (v6.3)
     constants.ts     상수 / rng.ts 시드 난수 / types.ts 모든 타입 / util.ts
   render/            Canvas 렌더러 (theme.ts가 공통 위젯)
@@ -376,6 +377,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v6.4 | **claude-039 (Claude, 도감과 업적)**: `sim/deeds.ts`의 `deed(state, id)`가 `hero.deeds`에 한 일을 센다 · `src/codex.ts`(업적 표 `FEATS` · 도감 목록 · `Profile.records` 저장과 정리) · `render/codexUi.ts`(로비 화면, 탭 `codex`) · 판 끝에 `settleRecords`로 옮긴다. 새 몬스터 · 무기 · 유물은 표에 넣으면 도감에 저절로 나오고, 새 지형과 장치는 `SITES`에, 새 업적은 `FEATS`에 한 줄 넣는다. 책 버튼 그림은 `ui/codex.webp`가 있으면 쓴다 |
 | v6.3 | **claude-038 (Claude, 보스 단계 전투)**: `sim/bossStage.ts`의 `BOSS_STAGES`·`STAGE_AT`(체력 70% · 40%)와 `stepStage`(단계 바꾸기)·`stageTurn`(보스의 큰 기술)·`stageUpkeep`(웅덩이 · 용암 · 장송곡) · 체력은 `combat.ts` `damageMonster`에서 단계의 문턱에 한 번 멈춘다 · 방 전체를 치는 기술은 `TurnWind.ult`·`safe`(초록 칸) · 보스방은 `Room.arena`(11×9) · 뼈 기둥 `G_PILLAR` · 화면은 `render/bossArt.ts`(단계 장면 · 발밑 기운 · 기둥)와 `turnMap.ts` `drawTurnBoss`. 새 보스는 `BOSS_STAGES`에 세 단계를 함께 넣는다 |
 | v6.2 | **claude-037 (Claude, 무기마다 다른 기본 공격)**: `sim/shapes.ts`의 `WEAPON_SHAPES`(무기 31종의 모양 · 피해 % · 특징 `tag`)와 `aimBasic`·`basicPct` · `turn.ts` `basicAttack`(`TurnState.part`·`sunder`·`empty`) · 여러 칸에 닿는 공격은 `TurnCast.id`에 무기 id를 넣어 `fpsCast.ts` 연출을 함께 쓴다(`shapeOf`) · 활 스킬 피해 상향 · 퍽 붕괴 질주는 `sim.ts` `turnCmd`에서 세 걸음마다 턴을 쓰지 않는다. 새 무기는 `WEAPONS`와 `WEAPON_SHAPES`에 함께 넣는다 |
 | v6.1 | **claude-036 (Claude, 칸 위에서 쓰는 스킬)**: `sim/shapes.ts`의 `SHAPES`(스킬 89개의 모양)와 `aimSkill`(맞는 칸 · 옮길 자리 · 볼 쪽)을 규칙과 조준 화면이 함께 쓴다 · `turn.ts` `castSkill`·`stepOnSets`·`dropSets`(덫 · 지뢰 · 하늘 화살은 `TurnState.sets`) · `render/fpsCast.ts` 스킬별 1인칭 연출(`addCast`·`castHitAt` 맞는 때·`castCam`) · `render/shapeIcon.ts` 목록의 칸 그림 · `main.ts` `pressSkill`/`stepAim`/`releaseAim` 길게 눌러 조준 · `fxSprites.ts` `drawFxAt`. 새 스킬은 `SKILLS`와 `SHAPES`에 함께 넣는다 |
