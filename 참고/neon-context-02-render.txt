@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 4607d88 (v6.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 34867줄
+# neon-context-02-render.txt · 코드 기준 커밋 7b1c9ce (v6.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 34869줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -5171,7 +5171,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2359줄) =====
+===== FILE: src/render/fps.ts (2361줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { currentWeapon, shieldUp } from '../sim/combat';
@@ -5889,7 +5889,9 @@ interface Theme {
   top: Tex;
 }
 /** 1인칭 전용 면 그림 (assets/fps/<테마>_<면>.webp, 512px). 있으면 예전 타일 그림 대신 쓴다. 밝기는 예전 그림에 맞춘다 */
-const FACE_LUM = { wall: 46, door: 46, floor_a: 44, floor_b: 44, ceil: 26 } as const;
+const FACE_LUM = { wall: 42, door: 42, floor_a: 42, floor_b: 42, ceil: 26 } as const;
+/** 화염 던전은 붉은 돌이라 같은 밝기로 올리면 횃불 아래에서 분홍빛으로 뜬다 */
+const THEME_LUM = { dungeon: 1, castle: 1, inferno: 0.62 } as const;
 function face(theme: 'dungeon' | 'castle' | 'inferno', part: keyof typeof FACE_LUM, old: () => Tex): Tex {
   const path = `fps/${theme}_${part}.webp`;
   const hit = texData.get(path);
@@ -5900,7 +5902,7 @@ function face(theme: 'dungeon' | 'castle' | 'inferno', part: keyof typeof FACE_L
   let sum = 0;
   const d = out[0];
   for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.35 + d[i + 1] * 0.5 + d[i + 2] * 0.15;
-  const k = Math.max(0.35, Math.min(2.5, FACE_LUM[part] / Math.max(1, sum / (d.length / 4))));
+  const k = Math.max(0.35, Math.min(2.5, (FACE_LUM[part] * THEME_LUM[theme]) / Math.max(1, sum / (d.length / 4))));
   for (const lv of out) for (let i = 0; i < lv.length; i++) if (i % 4 !== 3) lv[i] = lv[i] * k;
   return out;
 }
