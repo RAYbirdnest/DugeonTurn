@@ -1,3 +1,4 @@
+import { deed } from './deeds';
 import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
@@ -349,7 +350,10 @@ function interactHere(state: GameState): void {
     wakeMimic(state, c.id, c.x, c.y);
     return;
   }
-  if (c.kind === 'chest' && !c.generated) contractStep(state, 'hoard');
+  if (c.kind === 'chest' && !c.generated) {
+    contractStep(state, 'hoard');
+    deed(state, 'chest');
+  }
   if (c.kind === 'chest' || c.items.length > 0) openContainerHere(state);
 }
 
@@ -1041,6 +1045,7 @@ function tryOpenDoor(state: GameState, x: number, y: number): void {
     }
   }
   revealAround(state);
+  deed(state, 'lock');
   state.events.push({ type: 'warn', text: `${how}: 방 ${room.id + 1}의 잠긴 방이 열렸다` });
   notifyMates(state, 'warn', `${actorName(state)}님이 방 ${room.id + 1}의 잠긴 방을 열었다`);
 }

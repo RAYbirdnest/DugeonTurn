@@ -30,7 +30,8 @@ import { drawMerchantService, hitMerchantService, merchantServiceOf, type Worksh
 import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
-import { drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
+import { propImage } from './props';
+import { bookIcon, drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
 import { drawShapeIcon, shapeText } from './shapeIcon';
 import { drawSkillIcon } from './skillIcons';
 import { drawPerkIcon } from './perkIcons';
@@ -44,10 +45,10 @@ import { NIGHTMARE_FEE } from '../profile';
 import { megaphoneIcon } from './news';
 import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, gradV, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
 
-export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options';
+export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options' | 'codex';
 /** 숫자 키로 바로 가는 화면 */
 export const LOBBY_TABS: readonly LobbyTab[] = ['class', 'gear', 'hideout', 'merchant', 'trade', 'social'];
-const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '모험가', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션' };
+const TAB_TITLE: Record<LobbyTab, string> = { home: '로비', class: '모험가', gear: '창고·장비', hideout: '은신처', merchant: '상인', trade: '거래', social: '소셜', options: '옵션', codex: '도감 · 업적' };
 
 function scaleOf(w: number, h: number): number {
   return Math.max(0.55, Math.min(1.08, Math.min(w / 1180, h / 700)));
@@ -75,6 +76,8 @@ export interface LobbyLayout {
   /** 확성기: 공지·패치노트 */
   news: Rect;
   /** 의뢰 빠른 보기 (예전 선물 상자 자리) */
+  /** 도감과 업적 */
+  codex: Rect;
   quest: Rect;
 }
 
@@ -85,7 +88,8 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
     const options = { x: fullscreen.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
     const news = { x: options.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
     const quest = { x: news.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
-    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen, news, quest };
+    const codex = { x: quest.x - 6 - MIN_TOUCH, y: 5, w: MIN_TOUCH, h: MIN_TOUCH };
+    return { s: 1, top: MIN_TOUCH + 10, back: { x: 8, y: 5, w: 92, h: MIN_TOUCH }, enter, options, fullscreen, news, quest, codex };
   }
   const s = scaleOf(w, h);
   const pad = 12 * s;
@@ -95,7 +99,7 @@ export function lobbyLayout(w: number, h: number): LobbyLayout {
   const options = { x: fullscreen.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
   const news = { x: options.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
   const quest = { x: news.x - 6 * s - bh, y: 9 * s, w: bh, h: bh };
-  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen, news, quest };
+  return { s, top: 58 * s, back: { x: pad, y: 9 * s, w: 110 * s, h: bh }, enter, options, fullscreen, news, quest, codex: { x: quest.x - 6 * s - bh, y: 9 * s, w: bh, h: bh } };
 }
 
 export interface ChromeInfo {
@@ -109,6 +113,8 @@ export interface ChromeInfo {
   now: number;
   /** 지금 완료할 수 있는 의뢰 수 (의뢰 버튼 숫자) */
   questReady: number;
+  /** 받을 수 있는 업적 보상 수 (도감 버튼 숫자) */
+  featReady: number;
   /** 현재 접속 중인 전체 인원 (로그인 전이면 null) */
   onlineCount?: number | null;
   /** 파티 상태 (하위 탭 오른쪽 위 입장 버튼 동기화용) */
@@ -389,7 +395,12 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   }
   if (info.questReady > 0) badge(ctx, L.quest.x + L.quest.w - 7, L.quest.y + 7, info.questReady);
   // 골드: 바뀌면 숫자가 굴러가고, 늘면 +N이 떠오른다
-  const right = L.quest.x - 12 * s;
+  button(ctx, L.codex, '', { s, kind: 'ghost', active: info.tab === 'codex' });
+  const book = propImage('ui/codex.webp');
+  if (book !== null) ctx.drawImage(book, L.codex.x + L.codex.w * 0.13, L.codex.y + L.codex.h * 0.13, L.codex.w * 0.74, L.codex.h * 0.74);
+  else bookIcon(ctx, L.codex.x + L.codex.w / 2, L.codex.y + L.codex.h / 2, L.codex.w * 0.27, info.tab === 'codex' ? T.goldHi : '#d8b478');
+  if (info.featReady > 0) badge(ctx, L.codex.x + L.codex.w - 7, L.codex.y + 7, info.featReady);
+  const right = L.codex.x - 12 * s;
   if (shownGold >= 0 && info.gold !== shownGold) {
     const d = info.gold - shownGold;
     floatText(right - 40 * s, L.top + 4, `${d > 0 ? '+' : ''}${d}`, d > 0 ? T.goldHi : '#ff9a7a');
@@ -440,7 +451,7 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   void CLASSES;
 }
 
-export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'login' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'quest' } | null;
+export type ChromeHit = { kind: 'back' } | { kind: 'enter' } | { kind: 'login' } | { kind: 'fullscreen' } | { kind: 'options' } | { kind: 'news' } | { kind: 'quest' } | { kind: 'codex' } | null;
 
 export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y: number, signedIn = true): ChromeHit {
   const L = lobbyLayout(w, h);
@@ -450,6 +461,7 @@ export function hitLobbyChrome(w: number, h: number, tab: LobbyTab, x: number, y
   if (inRect(L.options, x, y)) return { kind: 'options' };
   if (inRect(L.news, x, y)) return { kind: 'news' };
   if (inRect(L.quest, x, y)) return { kind: 'quest' };
+  if (inRect(L.codex, x, y)) return { kind: 'codex' };
   if (tab !== 'home' && inRect(L.back, x, y)) return { kind: 'back' };
   return null;
 }
@@ -476,6 +488,8 @@ export interface HomeInfo {
   classId: ClassId;
   /** 모험가 이름 (직업 캐릭터면 없음: 직업 이름을 쓴다) */
   charName?: string;
+  /** 업적으로 얻어 달고 있는 칭호 */
+  title?: string;
   /** 모험가 초상 번호 (직업 캐릭터면 없음) */
   advPortrait?: number;
   hp: number;
@@ -972,8 +986,24 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId, advPortrait: info.advPortrait });
 
+  if (info.title !== undefined && info.title !== '') {
+    // 초상 아래쪽에 걸친 칭호 띠
+    const ts = (UI.compact ? 12 : 14) * s;
+    const tMax = Math.max(12, Math.floor(fs * 0.13));
+    ctx.font = font(ts, true, true, tMax);
+    const tw = Math.min(C.w - 16, ctx.measureText(info.title).width + 26 * s);
+    const bh = fontPx(ts, tMax) * 1.6;
+    ctx.fillStyle = 'rgba(16,10,6,0.88)';
+    roundRect(ctx, C.x + (C.w - tw) / 2, fy + fs - bh * 0.72, tw, bh, bh / 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(224,183,90,0.75)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    txt(ctx, info.title, C.x + C.w / 2, fy + fs - bh * 0.72 + bh / 2 + 1, ts, '#f0cfff', { align: 'center', bold: true, title: true, baseline: 'middle', maxPx: tMax });
+  }
+
   const limitY = H.loadout.bar.y - 4;
-  let y = fy + fs + 8 * s;
+  let y = fy + fs + (info.title !== undefined && info.title !== '' ? 12 : 8) * s;
   const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
   const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
   const shown = info.charName ?? cls.name;

@@ -1,5 +1,6 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
+import { bossFell, bossMark, deed, deedAll } from './deeds';
 import { contractStep, runXpPct } from './run';
 import { floorDmgPct } from './floors';
 import { stageFloor } from './bossStage';
@@ -2321,6 +2322,9 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.alive = false;
   m.engaged = -1;
   state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
+  deed(state, `by_${state.hero.classId}`);
+  if (isRealBoss(m)) bossFell(state);
+  if (m.kind === 'lordMalok' && (m.boss?.ring ?? 0) >= 2) deedAll(state, 'sink');
   cancelChecks(enc, m);
   const def = defOf(state, m);
   const h = state.hero;
@@ -2849,6 +2853,7 @@ export function useItem(state: GameState, item: ItemId): void {
     const dot = (k: string): boolean => k === 'bleed' || k === 'poison' || k === 'pain' || k === 'burn';
     if (h.hp >= h.maxHp && !(h.debuffs ?? []).some((d) => dot(d.kind))) return;
     consumeFromBag(state, 'potion');
+    deed(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
     const heal = zealHeal(h, pct(pct(h.maxHp, 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0)));
     addTrainXp(state, 'firstAid', 6);
@@ -2947,6 +2952,7 @@ function changeDistance(enc: Encounter, delta: number): void {
 
 export function hurtHero(state: GameState, dmg: number, reason = '전투에서 쓰러졌다'): void {
   const h = state.hero;
+  if (dmg > 0) deed(state, 'hurt');
   if (dmg > 0) state.turn?.hits.push({ x: h.x, y: h.y, amount: dmg, hero: true, crit: false, blocked: false, label: '', by: state.turn.actor });
   addTrainXp(state, 'vitality', Math.ceil(Math.min(dmg, h.hp) / 6));
   h.hp = Math.max(0, h.hp - dmg);
@@ -3247,6 +3253,7 @@ export function debuffHeroTurn(state: GameState, spec: DebuffSpec): void {
 export function bossSetup(state: GameState, m: Monster): void {
   if (m.boss !== undefined) return;
   turnFight(state, m, [], 1, (enc) => initBossEncounter(state, enc, m));
+  bossMark(state);
   log(state, 'warn', `${defOf(state, m).name}이(가) 모습을 드러냈다!`);
 }
 

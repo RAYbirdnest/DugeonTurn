@@ -1,5 +1,6 @@
 // 손으로 다루는 것들 (v5.1): 벽 횃불 · 화로 · 기름에 불 붙이기 · 지렛대 · 종 · 벽에 새긴 지도.
 // 바로 앞에 두고 바라보면 상호작용할 수 있다. 자리는 층을 만들 때 정해진다.
+import { deed } from './deeds';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL } from './constants';
 import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt } from './ground';
 import { rngPercent, type Rng } from './rng';
@@ -70,6 +71,7 @@ export function useFront(state: GameState, what: Front): void {
   const g = state.ground;
   if (t === undefined || g === undefined) return;
   t.used = what.used;
+  if (what.kind === 'torch' || what.kind === 'brazier') deed(state, what.used === 'light' ? 'light' : 'dark');
   const say = (text: string, type: 'item' | 'warn' = 'item'): void => void state.events.push({ type, text });
   const [dx, dy] = VEC[t.facing];
   const i = (h.y + dy) * state.width + h.x + dx;
@@ -105,6 +107,7 @@ export function useFront(state: GameState, what: Front): void {
   const d = state.devices?.[deviceAhead(state)];
   if (d === undefined) return;
   d.used = true;
+  deed(state, d.kind === 'bell' ? 'bell' : d.kind === 'spikes' || d.kind === 'gate' ? 'lever' : 'tablet');
   if (d.kind === 'spikes') {
     state.spikesOff = state.spikesOff !== true;
     say(state.spikesOff ? '철컥! 이 층의 가시가 모두 멈췄다' : '철컥! 가시가 다시 움직인다', 'warn');

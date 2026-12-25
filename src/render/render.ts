@@ -1691,7 +1691,12 @@ export interface RunXpView {
   doubled: boolean;
   /** 게스트 레벨 상한(Lv 5) 도달 여부 */
   guestCapped?: boolean;
+  /** 이번 판에 이룬 업적과 도감 새 기록 (없으면 빈 글) */
+  news?: string;
 }
+
+/** 업적과 도감 소식 한 줄의 높이 */
+const newsH = (xp: RunXpView): number => (xp.news !== undefined && xp.news !== '' ? fontPx(13, 16) + 8 : 0);
 
 /** 결과 화면 패널 크기 (그리기와 누르기가 같은 계산을 쓴다) */
 function endPanel(
@@ -1707,7 +1712,7 @@ function endPanel(
   const bag = state.phase === 'dead' ? bagRaw.filter((it) => !hasSealedItem(it)).length : bagRaw.length;
   const itemLh = fontPx(13, 16) + 7;
   const hasXpSub = xp !== undefined && xp !== null && (xp.unlocked.length > 0 || xp.guestCapped === true);
-  const xpH = xp !== undefined && xp !== null ? (hasXpSub ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) : 0;
+  const xpH = xp !== undefined && xp !== null ? (hasXpSub ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) + newsH(xp) : 0;
   const guestH = signedIn ? 0 : UI.compact ? 64 : 68;
   const maxPh = Math.max(240, h - 24);
   const pw = Math.min(500, w - 20);
@@ -1784,7 +1789,9 @@ export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: numb
   if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, listTop + shown.length * P.itemLh, 12, T.textDim, 'center', false, 14);
   const footY = r.y + ph - fontPx(13, 16) - 12;
   if (xp !== undefined && xp !== null) {
-    const xy = footY - P.guestH - xpH - 6;
+    const nh = newsH(xp);
+    if (nh > 0) text(ctx, fit(ctx, xp.news ?? '', maxW, 13, true, false, 16), w / 2, footY - P.guestH - xpH - 6, 13, '#e8c0ff', 'center', true, 16);
+    const xy = footY - P.guestH - xpH - 6 + nh;
     const tags = [dead ? '사망: 절반' : '탈출 +20%'];
     if (xp.boosted) tags.push('일일 보너스 +50%');
     const total = xp.gained;

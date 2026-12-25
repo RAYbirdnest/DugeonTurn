@@ -1,3 +1,4 @@
+import type { DeedId } from './deeds';
 import type { Device } from './devices';
 import type { ContractId, MutatorId } from './run';
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
@@ -405,6 +406,8 @@ export interface PerkRunFx {
 }
 
 export interface Hero {
+  /** 이번 판에서 한 일 (deeds.ts, 도감과 업적) */
+  deeds?: Partial<Record<DeedId, number>>;
   /** v1.3 퍽 전투 상태 */
   pk?: PerkFx;
   /** v1.3 퍽 판 상태 */

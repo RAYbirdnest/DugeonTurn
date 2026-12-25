@@ -1,6 +1,7 @@
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
+import { cleanRecords, type Records } from './codex';
 import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
@@ -58,6 +59,8 @@ export interface Profile {
   adventurers?: AdventurerSlots;
   /** 마지막으로 고른 모험가 칸 (null이면 직업 캐릭터 lastClass) */
   lastAdv?: number | null;
+  /** 도감과 업적 (v6.4, codex.ts) */
+  records?: Records;
 }
 
 /** 닉네임 정리: 앞뒤 공백 제거, '@' 포함(이메일) 차단, 2~12자. 조건에 안 맞으면 빈 문자열 */
@@ -242,6 +245,7 @@ function migrate(raw: unknown): Profile | null {
   p.gold = num(raw.gold, p.gold);
   // 임시로 뺀 직업(레인저)으로 마지막에 놀았으면 전사로
   p.lastClass = PLAYABLE_CLASSES.includes(raw.lastClass as ClassId) ? (raw.lastClass as ClassId) : p.lastClass;
+  if (raw.records !== undefined) p.records = cleanRecords(raw.records);
   p.runs = num(raw.runs, 0);
   p.escapes = num(raw.escapes, 0);
   if (raw.version === 1 && isObj(raw.supplies)) {

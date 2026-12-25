@@ -1,4 +1,5 @@
 // 지형과 함정 (v5.0): 던전을 만들 때 방마다 기둥 · 구덩이 · 가시 · 기름 · 폭발통을 놓고, 턴마다 작동시킨다.
+import { deed, deedAll, type DeedId } from './deeds';
 import { hurtHero, turnBlast, turnFall } from './combat';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
 import { isRealBoss } from './boss';
@@ -237,6 +238,7 @@ export function breakWall(state: GameState, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height || state.tiles[y * state.width + x] !== TILE_CRACK) return false;
   state.tiles[y * state.width + x] = TILE_FLOOR;
   revealAround(state);
+  deedAll(state, 'crack');
   state.events.push({ type: 'warn', text: '금 간 벽이 무너졌다! 숨은 방이다' });
   return true;
 }
@@ -246,8 +248,12 @@ function trapHurt(state: GameState, m: Monster, normal: number, boss: number, la
   if (!m.alive) return;
   m.active = true;
   turnBlast(state, m, normal, boss, label);
-  if (!m.alive) contractStep(state, 'trap');
+  if (m.alive) return;
+  contractStep(state, 'trap');
+  const by = TRAP_DEED[label];
+  if (by !== undefined) deedAll(state, by);
 }
+const TRAP_DEED: Readonly<Record<string, DeedId>> = { 폭발: 'blast', 가시: 'spike', 불길: 'fire', '화로 불': 'fire', 충돌: 'bump', '무너진 기둥': 'bump' };
 
 /** 다 타들어 간 폭발을 차례로 터뜨린다 (폭발통끼리 이어 터진다) */
 export function stepBombs(state: GameState): void {
@@ -257,6 +263,7 @@ export function stepBombs(state: GameState): void {
   first.bombs = first.bombs.filter((b) => b.left > 0);
   for (const b of first.bombs) b.left--;
   const W = state.width;
+  let fell = 0;
   while (queue.length > 0) {
     const b = queue.shift();
     if (b === undefined) break;
@@ -282,6 +289,7 @@ export function stepBombs(state: GameState): void {
     for (const m of [...state.monsters]) {
       if (m.alive && b.tiles.includes(m.y * W + m.x)) {
         trapHurt(state, m, keg ? 50 : 35, keg ? 9 : 8, '폭발');
+        if (keg && !m.alive && ++fell === 3) deedAll(state, 'chain');
         if (keg) askarBlasted(state, m);
       }
       if (allOver(state)) return;
@@ -326,7 +334,9 @@ export function stepHazards(state: GameState): void {
 export function fallIn(state: GameState, m: Monster): void {
   state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) 구덩이로 떨어졌다! 짐은 가장자리에 걸렸다` });
   turnFall(state, m);
-  if (!m.alive) contractStep(state, 'trap');
+  if (m.alive) return;
+  contractStep(state, 'trap');
+  deedAll(state, 'pit');
 }
 
 /** 몬스터를 한 칸 민다. 구덩이에 빠지고, 폭발통이나 벽에 부딪힌다 */
@@ -441,7 +451,10 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
       i += step;
       if (state.ground?.[i] !== G_BARREL) break;
     }
-  } else if (groundAt(state, x, y) === G_PILLAR) topple(state, x, y, dx, dy, (q) => trapHurt(state, q, 40, 7, '무너진 기둥'));
+  } else if (groundAt(state, x, y) === G_PILLAR) topple(state, x, y, dx, dy, (q) => {
+      if (q.kind === 'boneKing') deed(state, 'pillar');
+      trapHurt(state, q, 40, 7, '무너진 기둥');
+    });
   else if (groundAt(state, x, y) >= G_BRAZIER) kickBrazier(state, x, y, dx, dy);
   else if (!breakWall(state, x, y)) {
     state.events.push({ type: 'info', text: '앞에 걷어찰 것이 없다' });

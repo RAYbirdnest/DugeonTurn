@@ -1,3 +1,6 @@
+import { MONSTERS } from './sim/data';
+import { beginRecords, claimFeats, emptyRecords, featReady, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
+import { drawCodex, hitCodex, openCodex, turnCodex } from './render/codexUi';
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -1989,6 +1992,7 @@ function startRun(paid = false, supplyAsked = false, deal?: RunInfo): void {
   if (usedBless !== null) toast(`출정 축복 「${BLESSINGS[usedBless].name}」 발동!`, 'gold');
   runXp = null;
   profile = onEnter(profile, state);
+  beginRecords(myRecords());
   if (fee > 0) {
     profile = { ...profile, gold: profile.gold - fee };
     toast(`길잡이에게 ${fee}골드를 냈다 · 나이트메어 던전으로 들어간다`, 'gold');
@@ -2016,6 +2020,8 @@ function finalizeRun(): void {
   const bagRawForVoid = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
   const voidSettled = settleVoidPouchesOnEnd(bagRawForVoid, state.phase === 'escaped');
   profile = onEnd(profile, state, blessXpPct, signedInNow);
+  const book = settleRecords(myRecords(), state);
+  profile = { ...profile, records: book.next };
   const bounty = contractGold(state);
   if (bounty > 0 && state.run?.contract != null) {
     profile = { ...profile, gold: profile.gold + bounty };
@@ -2063,7 +2069,7 @@ function finalizeRun(): void {
   } else if (after > before) unlocked.push(`스탯 포인트 +${advPoints(after) - advPoints(before)} (직업 탭 「스탯 분배」에서 나누기)`);
   const slotsUp = perkSlots(after) - perkSlots(before);
   if (slotsUp > 0) unlocked.push(`퍽 칸 +${slotsUp}`);
-  runXp = { gained: xpAdj.gained, level: after, leveledUp: after > before, unlocked, boosted: rawXp.boosted && xpAdj.gained > 0, doubled: false, guestCapped: xpAdj.capped };
+  runXp = { gained: xpAdj.gained, level: after, leveledUp: after > before, unlocked, boosted: rawXp.boosted && xpAdj.gained > 0, doubled: false, guestCapped: xpAdj.capped, news: bookNews(book.news) };
   if (after > before) {
     spawnFx('fx_levelup', cssW / 2, cssH * 0.45, Math.min(cssW, cssH) * 0.6, { durMs: 1300 });
     toast(`${advRun?.name ?? CLASSES[cls].name} 레벨 업! Lv ${after}${unlocked.length > 0 ? ` · ${unlocked.join(' · ')}` : ''}`, 'gold');
@@ -3892,6 +3898,14 @@ window.addEventListener('keydown', (e) => {
     }
     if (e.code === 'Enter' && !e.repeat) triggerLobbyEnter();
     // 1~6: 홈 카드 순서 (직업 · 창고 · 은신처 | 상인 · 거래 · 소셜), 0: 옵션
+    if (lobbyTab === 'codex' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
+      turnCodex(e.code === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+    if (e.code === 'Digit7' && !e.repeat) {
+      toggleCodex();
+      return;
+    }
     const keys: Record<string, LobbyTab> = { Digit0: 'options' };
     LOBBY_TABS.forEach((t, i) => (keys[`Digit${i + 1}`] = t));
     const t = keys[e.code];
@@ -4312,6 +4326,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     else if (chrome.kind === 'fullscreen') toggleFullscreen();
     else if (chrome.kind === 'options') setLobbyTab(lobbyTab === 'options' ? 'home' : 'options');
     else if (chrome.kind === 'news') openNews();
+    else if (chrome.kind === 'codex') toggleCodex();
     else if (chrome.kind === 'quest') {
       closeGoldWorkshop();
       questPopupOpen = true;
@@ -4549,6 +4564,9 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       return;
     case 'social':
       onSocialDown(x, y);
+      return;
+    case 'codex':
+      onCodexDown(x, y);
       return;
   }
 }
@@ -4801,6 +4819,72 @@ function runAdminAction(id: AdminActionId): void {
   }
 }
 
+// ---- 도감과 업적 (v6.4) --------------------------------------------------------
+
+const NO_RECORDS = emptyRecords();
+const myRecords = (): Records => profile.records ?? NO_RECORDS;
+let readyMemo: { of: Records; n: number } | null = null;
+/** 받을 수 있는 업적 보상 수 (기록이 바뀔 때만 다시 센다) */
+function featsReady(): number {
+  const of = myRecords();
+  if (readyMemo?.of !== of) readyMemo = { of, n: featReady(of).length };
+  return readyMemo.n;
+}
+/** 창고와 입고 있는 장비를 도감에 적는다 (사거나 바꿔 온 것도 들어가게) */
+function noteOwned(): void {
+  const now = myRecords();
+  const next = noteItems(now, [...lobbyInventoryItems(), ...Object.values(state.equipment), ...adventurersOf(profile).flatMap((a) => (a === null ? [] : Object.values(a.loadout)))]);
+  if (next === now) return;
+  profile = { ...profile, records: next };
+  saveProfile(profile);
+}
+function toggleCodex(): void {
+  if (lobbyTab === 'codex') {
+    setLobbyTab('home');
+    return;
+  }
+  noteOwned();
+  openCodex(myRecords());
+  setLobbyTab('codex');
+}
+function onCodexDown(x: number, y: number): void {
+  const act = hitCodex(cssW, cssH, myRecords(), x, y);
+  haptic('tap');
+  if (act === null) return;
+  if (act.kind === 'wear') {
+    profile = { ...profile, records: wearTitle(myRecords(), act.id) };
+    const t = titleOf(profile.records);
+    toast(t === '' ? '칭호를 뗐다' : `칭호 「${t}」을(를) 달았다. 로비 초상 아래에 보인다`, 'ok');
+    saveProfile(profile);
+    return;
+  }
+  const got = claimFeats(myRecords(), act.ids);
+  if (got.gold <= 0) return;
+  profile = { ...profile, gold: profile.gold + got.gold, records: got.next };
+  saveProfile(profile);
+  sfx('item');
+  haptic('ok');
+  toast(`업적 보상 +${got.gold}G`, 'gold');
+}
+/** 던전 안: 방금 이룬 업적과 연구를 알린다 */
+function tellRecords(): void {
+  if (trainingCtx !== null) return;
+  const n = noteRecords(myRecords(), state);
+  for (const f of n.feats) toast(`업적 달성! 「${f.name}」 · 돌아가서 도감에서 +${f.gold}G`, 'gold');
+  if (n.feats.length > 0) {
+    sfx('extra');
+    haptic('ok');
+  }
+  for (const k of n.studied) toast(`도감 연구 완료: ${MONSTERS[k].name}`, 'ok');
+}
+function bookNews(n: ReturnType<typeof settleRecords>['news']): string {
+  const out: string[] = [];
+  if (n.feats.length > 0) out.push(`업적 달성: ${n.feats.map((f) => f.name).join(', ')}`);
+  if (n.studied > 0) out.push(`연구 완료 ${n.studied}종`);
+  if (n.fresh > 0) out.push(`도감 새 기록 ${n.fresh}개`);
+  return out.join(' · ');
+}
+
 // ---- 로비 홈 · 옵션 -----------------------------------------------------------
 
 function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
@@ -4834,6 +4918,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     news: homeNews(),
     level: levelOf(charXpNow()),
     charName: state.hero.adv !== undefined ? state.hero.adv.name : '모험가 없음 (만들어 주세요)',
+    title: titleOf(profile.records),
     advPortrait: state.hero.adv?.portrait,
     difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
@@ -6084,6 +6169,14 @@ canvas.addEventListener(
       newsUi.scroll = Math.max(0, newsUi.scroll + e.deltaY * 0.8);
       return;
     }
+    if (isLobby() && lobbyTab === 'codex' && Math.abs(e.deltaY) >= 4) {
+      const now = performance.now();
+      if (now - lastWheelMoveAt >= 220) {
+        lastWheelMoveAt = now;
+        turnCodex(e.deltaY > 0 ? 1 : -1);
+      }
+      return;
+    }
     if (!(isLobby() && lobbyTab === 'social' && socialUi.view === 'chat')) return;
     socialUi.scroll = Math.max(0, socialUi.scroll + (e.deltaY < 0 ? 2 : -2));
   },
@@ -6583,7 +6676,10 @@ function tickOnce(): void {
   step(state, cmd);
   if (isAdminNow()) applyAdminGodMode(state, adminFlags);
   if (cmd !== null && state.turn !== undefined && cmd.kind === 'move' && !state.turn.acted) sfx('step');
-  if (cmd !== null) noteTurn(state, performance.now(), cmd);
+  if (cmd !== null) {
+    noteTurn(state, performance.now(), cmd);
+    tellRecords();
+  }
   if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
   if (cmd !== null) terrainTips();
   if (state.phase === 'dead' || state.phase === 'escaped') {
@@ -6818,6 +6914,7 @@ function frameBody(now: number): void {
       newsBadge: newsBadge(),
       now,
       questReady: questRows().filter((q) => q.ready).length,
+      featReady: featsReady(),
       onlineCount: account === null ? null : social.onlineCount,
       party: partyView(),
       signedIn: account !== null,
@@ -6834,6 +6931,8 @@ function frameBody(now: number): void {
         chatPh = hInfo.chat.ch === 'party' ? '파티원에게 (Enter)' : '모두에게 (Enter)';
         chatSend = sendHomeChat;
       }
+    } else if (lobbyTab === 'codex') {
+      drawCodex(ctx, cssW, cssH, myRecords());
     } else if (lobbyTab === 'options') {
       drawOptions(ctx, cssW, cssH, optionsInfo());
     } else if (lobbyTab === 'class') {
@@ -8543,6 +8642,7 @@ function showParty(fresh: boolean, cmd: Cmd): void {
   if (!fresh && state.events.length === 0) return;
   if (cmd !== null && cmd.kind === 'move' && state.turn?.acted !== true) sfx('step');
   noteTurn(state, performance.now(), fresh ? cmd : null);
+  if (fresh) tellRecords();
   if (fresh && cmd !== null) terrainTips();
 }
 
@@ -8924,6 +9024,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   };
   guest = { run, stage: 'joining', leader: p.leader, preRun, preGoldSinks, stashLeft: state.stashLeft, deadline: performance.now() + 20000, lastMsgAt: performance.now() };
   profile = onEnter(profile, state);
+  beginRecords(myRecords());
   if (fee > 0) {
     profile = { ...profile, gold: profile.gold - fee };
     toast(`길잡이에게 ${fee}골드를 냈다 · 방장과 나이트메어 던전으로`, 'gold');
