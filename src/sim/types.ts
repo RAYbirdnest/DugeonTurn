@@ -351,19 +351,14 @@ export interface SkillFx {
   whirl?: number;
   whirlAt?: number;
   berserk?: number;
-  boomer?: { t: number; m: number; pct: number };
   weak?: number;
   clone?: number;
   stole?: boolean;
   used?: number;
   focus?: number;
-  trap?: boolean;
-  mine?: number;
-  lastDist?: number;
   arrows?: number;
   mark?: number;
   hawk?: number;
-  sky?: { t: number; pct: number };
   /** 몬스터 번호 → 새겨진 원소 낙인 */
   brands?: Record<number, string[]>;
   lastElem?: string;
@@ -371,6 +366,8 @@ export interface SkillFx {
   frenzy?: number;
   /** 10틱마다 체력 (최근 4개, 시간 되감기) */
   hpLog?: number[];
+  /** 10틱마다 서 있던 칸 (hpLog와 짝) */
+  posLog?: number[];
   /** 직전 행동 전까지 기다린 틱 (일섬) */
   ready?: number;
 }
@@ -728,6 +725,8 @@ export interface Check {
 export type CheckAffix = 'memory' | 'haste' | 'decoy' | 'drift' | 'blink' | 'reverse' | 'chain';
 
 export interface Encounter {
+  /** 여러 발이 나뉘는 스킬: 한 발마다 맞을 몬스터 */
+  spread?: number[];
   leaderId: number;
   followerIds: number[];
   /** 1 근접 · 2 중거리 · 3 원거리 */
@@ -786,6 +785,31 @@ export interface TurnBomb {
   at?: number;
 }
 
+/** 영웅이 바닥에 놓은 것 (v6.1): 덫 · 지뢰 · 곧 떨어질 화살비 · 되돌아올 도끼 */
+export interface TurnSet {
+  kind: 'trap' | 'mine' | 'sky' | 'axe';
+  /** 놓인 칸 · 휘말리는 칸 */
+  at: number;
+  tiles: number[];
+  /** 남은 턴 (덫 · 지뢰는 사라질 때까지, 나머지는 떨어질 때까지) */
+  left: number;
+  /** 놓은 영웅의 칸 */
+  who: number;
+}
+
+/** 방금 쓴 스킬 (화면용): 어디서 어디로 */
+export interface TurnCast {
+  id: SkillId;
+  from: number;
+  /** 쓰고 난 뒤 선 칸 */
+  land: number;
+  center: number;
+  tiles: number[];
+  /** 맞은 적의 칸 (연쇄 · 여러 발은 이 순서대로) */
+  hits: number[];
+  dir: Dir;
+}
+
 /** 바닥에 남는 위험 지역 (지면 균열 · 용암) */
 export interface TurnZone {
   tiles: number[];
@@ -820,6 +844,11 @@ export interface TurnState {
   actor?: number;
   zones: TurnZone[];
   bombs: TurnBomb[];
+  /** 영웅들이 놓은 것 */
+  sets?: TurnSet[];
+  /** 이번에 쓴 스킬 · 이번 턴에 터진 설치물 (화면용) */
+  cast?: TurnCast;
+  sprung?: { kind: TurnSet['kind']; at: number; tiles: number[] }[];
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */
   noise?: number;
   /** 이번 턴에 손으로 다룬 것 (화면 · 소리) */
