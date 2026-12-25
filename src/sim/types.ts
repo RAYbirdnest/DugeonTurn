@@ -1,3 +1,4 @@
+import type { TraitId } from './squads';
 import type { DeedId } from './deeds';
 import type { Device } from './devices';
 import type { ContractId, MutatorId } from './run';
@@ -599,6 +600,14 @@ export interface Monster {
   /** 역할(roles.ts): 방패 방향 · 역할 기술을 다시 쓸 때까지 남은 턴 */
   face?: Dir;
   roleCd?: number;
+  /** 짜인 무리 이름표 (처음 깨어날 때 한 번 알리고 지운다) · 정예 특성 (squads.ts, v6.6) */
+  band?: string;
+  trait?: TraitId;
+  /** 순찰대: 돌아다니는 방 번호들과 지금 차례 */
+  tour?: { rooms: number[]; at: number };
+  /** 도망쳐 동료를 부르러 가는 곳 (한 번만) */
+  flee?: { x: number; y: number; left: number };
+  fled?: boolean;
   /** 스킬별 남은 쿨타임 (MONSTERS[kind].skills 순서) */
   skillCds: number[];
   /** 시전 중인 대응 창 id, 없으면 -1 */
@@ -983,6 +992,8 @@ export interface GameEvent {
   text: string;
   grade?: Grade;
   fx?: CombatFx;
+  /** 짜인 무리가 깨어났다 (처음 만나는 편성은 화면 위에 한 번 알린다, v6.6) */
+  squad?: string;
 }
 
 /** 이번 판의 던전 변수와 임무 (run.ts) */

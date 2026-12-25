@@ -6,6 +6,7 @@ import { isBlockingTile, TURN_TICKS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
 import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
+import { TRAITS } from '../sim/squads';
 import { DIR_VEC } from '../sim/turn';
 import { isVisible } from '../sim/vision';
 import type { Cmd, GameState, Monster, TurnAction } from '../sim/types';
@@ -346,7 +347,8 @@ export function drawMonsterInfo(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.strokeStyle = 'rgba(255,150,110,0.6)';
   ctx.lineWidth = 1;
   ctx.stroke();
-  const tier = m.tier === 'nightmare' ? '나이트메어 ' : m.tier === 'elite' ? '엘리트 ' : '';
+  const trait = m.trait !== undefined ? TRAITS[m.trait] : undefined;
+  const tier = trait !== undefined ? `${trait.name} ` : m.tier === 'nightmare' ? '나이트메어 ' : m.tier === 'elite' ? '엘리트 ' : '';
   const px = r.x + 10;
   const iw = r.w - 20;
   const small = UI.touch ? 11 : 12.5;
@@ -355,7 +357,7 @@ export function drawMonsterInfo(ctx: CanvasRenderingContext2D, w: number, h: num
   const lines: [string, string][] = [];
   if (info !== undefined) {
     lines.push([`${info.name}: ${info.desc}`, '#f2e6c8']);
-    lines.push([info.tip, '#8fe8ff']);
+    lines.push(trait !== undefined ? [`${trait.name}: ${trait.desc}`, '#ffd24a'] : [info.tip, '#8fe8ff']);
   } else lines.push([def.traits.join(' · '), '#f2e6c8']);
   if (!UI.touch) lines.push([`기본 공격 ${def.maxRange <= 1 ? '바로 옆' : def.maxRange === 2 ? '3칸까지' : '5칸까지'} · 큰 기술: ${def.skills.map((x) => x.name).join(', ')}`, T.textSub]);
   const lh = UI.touch ? 15 : (r.h - 28) / 3;

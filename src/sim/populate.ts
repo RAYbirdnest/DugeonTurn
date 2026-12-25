@@ -1,14 +1,15 @@
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
-import { bossPoolFor, CLASSES, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
+import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
 import { toughen } from './floors';
 import { setMood } from './stealth';
 import { addChest } from './inventory';
 import { baseIdsWhere, isPlayableBase, itemValue, makeItem, rollItemOf, type LootCtx } from './items';
 import { createRng, type Rng } from './rng';
-import type { GameState, GoblinOffer, Room, SiteKind } from './types';
+import { elitePct, pickSquad, rollTrait, roomFoes, SQUADS } from './squads';
+import type { GameState, GoblinOffer, Monster, Room, SiteKind } from './types';
 import { manhattan } from './util';
 
 const SITE_POOL: readonly SiteKind[] = [
@@ -197,15 +198,25 @@ export function populateDungeon(state: GameState): void {
     }
     return null;
   };
-  const addMon = (kind: MonsterKind, r: Room, tier: MonsterTier, at?: { x: number; y: number }): void => {
+  const addMon = (kind: MonsterKind, r: Room, tier: MonsterTier, at?: { x: number; y: number }, mates = 1): Monster | null => {
     const p = at ?? spot(r, true);
-    if (p === null) return;
+    if (p === null) return null;
     taken.add(p.y * state.width + p.x);
     const m = createMonster(state.monsters.length, kind, p.x, p.y, r.id, tier, true);
     toughen(state, m);
     // 혼자 하는 던전: 처음에는 나를 모른다
     if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare');
+    if (floor !== undefined && diff !== 'nightmare' && tier !== 'normal' && MONSTERS[kind].named === undefined && MONSTERS[kind].boss !== true) {
+      const t = rollTrait(kind, mates, rng);
+      if (t !== undefined) m.trait = t;
+    }
     state.monsters.push(m);
+    return m;
+  };
+  /** 일반 던전은 깊을수록 정예가 잦다 */
+  const tierNow = (min: MonsterTier = 'normal'): MonsterTier => {
+    if (floor === undefined || diff === 'nightmare') return rollTier(rng, diff, min);
+    return min === 'elite' || rng.int(0, 99) < elitePct(floor) ? 'elite' : 'normal';
   };
 
   const plain = others.filter((r) => r !== bossRoom && !r.locked);
@@ -215,21 +226,32 @@ export function populateDungeon(state: GameState): void {
   for (const room of others) {
     if (room === bossRoom && floor === 1) {
       // 1층에는 보스가 없다: 가장 먼 방을 정예가 지킨다
-      for (let k = 0; k < 2; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
+      for (let k = 0; k < 2; k++) addMon(rng.pick(monPool), room, tierNow('elite'));
     } else if (room === bossRoom) {
       const c = center(room);
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
       addMon(floor === undefined ? rng.pick(bossPool) : bossPool[(state.seed + floor) % bossPool.length], room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
       const guards = diff === 'nightmare' ? 2 : 1;
-      for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
+      for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, tierNow());
     } else if (room.locked) {
       const n = rng.int(2, 3);
-      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
+      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, tierNow('elite'));
     } else {
       const strong = mut === 'champions';
-      const n = Math.max(1, (diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 3)) - (strong ? 1 : 0));
-      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, strong && rng.int(0, 99) < 60 ? 'elite' : 'normal'));
+      const [lo, hi] = floor === undefined || diff === 'nightmare' ? [diff === 'nightmare' ? 2 : 1, 3] : roomFoes(state.dungeonTheme ?? 'dungeon', floor);
+      const base = Math.max(1, rng.int(lo, hi) - (strong ? 1 : 0));
+      // 짜인 무리: 서로 돕는 종류끼리, 함께 자거나 함께 깨어 있다
+      const squad = floor === undefined || diff === 'nightmare' ? null : pickSquad(state.dungeonTheme ?? 'dungeon', floor, base, rng);
+      const n = base + (strong ? 0 : squad?.more ?? 0);
+      let lead: Monster | null = null;
+      for (let k = 0; k < n; k++) {
+        const m = addMon(squad?.kinds[k % squad.kinds.length] ?? rng.pick(monPool), room, tierNow(strong && rng.int(0, 99) < 60 ? 'elite' : 'normal'), undefined, n);
+        if (squad === null || m === null) continue;
+        m.band = squad.id;
+        if (lead === null) lead = m;
+        else m.mood = lead.mood === 'sleep' ? 'sleep' : m.mood === 'sleep' ? 'watch' : m.mood;
+      }
       if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }
     if (room.locked) {
@@ -251,6 +273,21 @@ export function populateDungeon(state: GameState): void {
     if (p === null) continue;
     const kind = pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
     state.sites.push({ id: state.sites.length + 1, kind, x: p.x, y: p.y, used: false });
+  }
+
+  // 순찰대: 2층부터 한 무리가 방과 방 사이를 돌아다닌다
+  if (floor !== undefined && floor >= 2 && diff !== 'nightmare' && mut !== 'restless' && plain.length >= 4) {
+    const from = plain[rng.int(0, plain.length - 1)];
+    const c = center(from);
+    const rooms = [...plain].sort((a, b) => manhattan(center(a).x, center(a).y, c.x, c.y) - manhattan(center(b).x, center(b).y, c.x, c.y) || a.id - b.id).slice(0, 5).map((q) => q.id);
+    const kinds = rng.pick(SQUADS[state.dungeonTheme ?? 'dungeon']).kinds;
+    for (let k = 0; k < 2; k++) {
+      const m = addMon(kinds[k], from, k === 0 ? tierNow() : 'normal', undefined, 2);
+      if (m === null) continue;
+      m.roomSpawn = false;
+      m.mood = 'patrol';
+      m.tour = { rooms, at: 1 };
+    }
   }
 
   if (floor === 2 && state.run !== undefined && state.run.contract === 'relic' && state.run.carry !== true) {

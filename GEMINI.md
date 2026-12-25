@@ -333,6 +333,7 @@ src/
     camp.ts          훈련 스킬 6종·은신처 보너스 타입 / party.ts 파티 판 (영웅 2명의 차례·쓰러짐·함께 내려가기) / heroes.ts 칸 불러오기·저장 (v6.0)
     shapes.ts        스킬과 무기의 모양 표, 맞는 칸 계산 (v6.1 · v6.2)
     deeds.ts         한 판에서 한 일 세기 (`deed`·`deedAll`, 도감과 업적의 재료) (v6.4)
+    squads.ts        일반 던전의 짜인 무리와 정예 특성 / tactics.ts 함께 싸우는 행동 (v6.6)
     bossStage.ts     보스 세 단계 규칙: 단계별 이름·도움말, 단계마다 바뀌는 바닥과 큰 기술 (v6.3)
     constants.ts     상수 / rng.ts 시드 난수 / types.ts 모든 타입 / util.ts
   render/            Canvas 렌더러 (theme.ts가 공통 위젯)
@@ -378,6 +379,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v6.6 | **claude-042 (Claude, 일반 난이도)**: 일반 던전 층 탐험에만 적용(나이트메어·결투·훈련장은 그대로) — `sim/squads.ts`(던전마다 짜인 무리 `SQUADS` · 층별 적 수 `ROOM_FOES` · 정예 확률 · 정예 특성 `TRAITS`) · `sim/tactics.ts`(둘러싸기·방패병 엄호·달아나 깨우기·몰아치기 확률) · `stealth.ts` `nextRound`(순찰대, `Monster.tour`) · 처음 만난 편성은 `GameEvent.squad`로 한 번 알림. 새 몬스터를 더하면 `SQUADS`에도 넣는다 |
 | v6.5 | **claude-041 (Claude, 초상화)**: `src/faces.ts`의 `FACES`(번호 · 그림 이름 · 여는 방법: 기본 / 광고 횟수 / 업적)와 `Profile.faces`(연 것 · 본 광고 수, 전체 초기화에도 남김) · 창은 `render/faceUi.ts` · 광고 자리 `face`(하루 10번, `src/ads.ts`) · 파티 로비는 `GuestMsg`·`HostMsg`의 `face`로 번호를 주고받는다. **번호는 바꾸거나 지우지 않고** 새 초상화는 맨 뒤에 더한다(그림 4장: `portraits/<이름>.webp`·`_attack`·`_hurt`·`_dead`, 512×512) |
 | v6.4.1 | **claude-040 (Claude)**: neon-081의 `props/bone_pillar.webp`를 확인하고 합침 (코드 변경 없음) |
 | v6.4 | **claude-039 (Claude, 도감과 업적)**: `sim/deeds.ts`의 `deed(state, id)`가 `hero.deeds`에 한 일을 센다 · `src/codex.ts`(업적 표 `FEATS` · 도감 목록 · `Profile.records` 저장과 정리) · `render/codexUi.ts`(로비 화면, 탭 `codex`) · 판 끝에 `settleRecords`로 옮긴다. 새 몬스터 · 무기 · 유물은 표에 넣으면 도감에 저절로 나오고, 새 지형과 장치는 `SITES`에, 새 업적은 `FEATS`에 한 줄 넣는다. 책 버튼 그림은 `ui/codex.webp`가 있으면 쓴다 |

@@ -6,6 +6,7 @@ import { asSlot, eachHero, heroAt } from './heroes';
 import { isBlockingTile } from './constants';
 import { rngPercent } from './rng';
 import { isLit } from './torch';
+import { announceSquad } from './squads';
 import type { Dir, GameState, Monster } from './types';
 import { hasLineOfSight } from './vision';
 import { distanceField, monsterAt } from './world';
@@ -48,6 +49,7 @@ export function wake(state: GameState, m: Monster, why: string): void {
   m.noticed = false;
   m.lost = 0;
   state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) ${why}` });
+  announceSquad(state, m);
   // 가까운 동료를 부른다 (깊이 잠든 녀석은 안 깰 수도 있다)
   let n = 0;
   for (const o of state.monsters) {
@@ -99,6 +101,8 @@ export function senseTurn(state: GameState): void {
   };
   for (const m of state.monsters) {
     if (!m.alive || m.active || m.mood === undefined) continue;
+    // 순찰대는 12턴마다 함께 자리를 옮긴다
+    if (m.tour !== undefined && m.lure === undefined && m.mood !== 'sleep' && t.n % 12 === 0) nextRound(state, m);
     if (m.lure !== undefined && m.stun <= 0) follow(state, m);
     const near = heroes.filter((i) => {
       const h = i === state.me || state.squad === null ? state.hero : state.squad[i].hero;
@@ -115,6 +119,20 @@ export function senseTurn(state: GameState): void {
     if (m.mood === 'patrol' && (t.n + m.id) % 2 === 0) patrol(state, m);
     else if (m.mood === 'watch' && (t.n + m.id * 3) % 9 === 0) m.look = DIRS[(DIRS.indexOf(m.look ?? 'down') + 1) % 4];
   }
+}
+
+/** 순찰대: 다음 방으로 걸어간다. 벽 너머 가까이 있으면 발소리가 들린다 */
+function nextRound(state: GameState, m: Monster): void {
+  const t = m.tour;
+  if (t === undefined) return;
+  const r = state.rooms[t.rooms[t.at % t.rooms.length]];
+  t.at = (t.at + 1) % t.rooms.length;
+  if (r === undefined) return;
+  m.mood = 'patrol';
+  m.lure = { x: r.x + (r.w >> 1), y: r.y + (r.h >> 1), left: 120 };
+  const h = state.hero;
+  const text = '멀지 않은 곳에서 여럿의 발소리가 들린다';
+  if (Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 12 && !hasLineOfSight(state, h.x, h.y, m.x, m.y) && !state.events.some((e) => 'text' in e && e.text === text)) state.events.push({ type: 'info', text });
 }
 
 /** 종소리를 따라간다. 닿거나 지치면 그 자리에서 두리번거린다 */
@@ -167,7 +185,7 @@ function patrol(state: GameState, m: Monster): void {
 export function loseTrack(state: GameState, m: Monster): boolean {
   const h = state.hero;
   const def = defOf(state, m);
-  if (def.boss === true || def.named !== undefined || !m.roomSpawn || state.run?.carry === true) return false;
+  if (def.boss === true || def.named !== undefined || (!m.roomSpawn && m.tour === undefined) || state.run?.carry === true) return false;
   const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
   if (d <= 4 || hasLineOfSight(state, m.x, m.y, h.x, h.y)) {
     m.lost = 0;
