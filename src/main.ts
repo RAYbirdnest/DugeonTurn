@@ -6995,7 +6995,7 @@ function frameBody(now: number): void {
     if (scrollbookUsable()) drawSpellWheel(ctx, cssW, cssH, state, spellWheel.hover);
     else spellWheel = null;
   }
-  drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : 50);
+  drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : aimHold !== null ? 98 : 50);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
 }
 

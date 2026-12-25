@@ -28,7 +28,7 @@ import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './inf
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 import { drawSpellStrip } from './scrollbook';
-import { drawFps, drawRadar, fpsAngle } from './fps';
+import { drawFps, drawRadar, fpsAngle, radarRect } from './fps';
 import { patternActive } from './fpsPattern';
 import { currentTravelPath, selectedMonster, drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
@@ -1641,7 +1641,10 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
   if (hero.classId === 'mage' && info.spectating !== true) {
-    if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');
+    const far = radarRect(w, h, state.training === true);
+    if (state.turn !== undefined && L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.box.x + L.hotbar.box.w, L.hotbar.box.y - 30, 32, 'right');
+    else if (state.turn !== undefined) drawSpellStrip(ctx, state, far.x - 8, Math.min(L.turn.wait.y, L.turn.kick.y) - 8, 26, 'right');
+    else if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');
     else if (L.swap !== null) drawSpellStrip(ctx, state, L.swap.x + L.swap.w, L.interact.y - 8, 30, 'right');
   }
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)

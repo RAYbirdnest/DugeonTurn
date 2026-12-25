@@ -687,7 +687,8 @@ export interface BtnOpts {
 export function ripplesIn(ctx: CanvasRenderingContext2D, r: Rect, rad: number): void {
   for (const rp of ripples) {
     if (!inRect(r, rp.x, rp.y)) continue;
-    const p = (now - rp.t) / RIPPLE_MS;
+    // 누른 순간이 화면 시각보다 앞설 수 있다 (음수면 반지름이 깨진다)
+    const p = Math.max(0, Math.min(1, (now - rp.t) / RIPPLE_MS));
     ctx.save();
     roundRect(ctx, r.x, r.y, r.w, r.h, rad);
     ctx.clip();

@@ -70,7 +70,7 @@ function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: R
     const ratio = Math.max(0, Math.min(1, left / max));
     ctx.fillStyle = 'rgba(0,0,0,0.62)';
     ctx.fillRect(r.x, r.y + r.h * (1 - ratio), r.w, r.h * ratio);
-    txt(ctx, left >= 10 ? `${Math.ceil(left)}` : left.toFixed(1), r.x + r.w / 2, r.y + r.h / 2 + 1, fs, '#ffffff', { align: 'center', baseline: 'middle', bold: true, shadow: true });
+    txt(ctx, `${Math.ceil(left)}`, r.x + r.w / 2, r.y + r.h / 2 + 1, fs, '#ffffff', { align: 'center', baseline: 'middle', bold: true, shadow: true });
   }
   ctx.strokeStyle = hover ? T.goldHi : selected ? T.gold : 'rgba(185,160,255,0.45)';
   ctx.lineWidth = hover ? 3 : selected ? 2.2 : 1.2;
