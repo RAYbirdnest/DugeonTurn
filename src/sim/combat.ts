@@ -2263,7 +2263,7 @@ function damageMonster(
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
     const shielded = poise > 0 && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
-    state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
   }
   m.hp -= finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {

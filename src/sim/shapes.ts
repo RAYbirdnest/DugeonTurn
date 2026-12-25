@@ -196,7 +196,7 @@ export function nearestInReach(state: GameState, reach: number, target?: number)
     const [fx, fy] = DIR_VEC[state.turn?.facing ?? 'down'];
     const fwd = (m.x - h.x) * fx + (m.y - h.y) * fy;
     const side = Math.abs((m.x - h.x) * fy) + Math.abs((m.y - h.y) * fx);
-    const d = far + (fwd > 0 && side <= fwd ? 0 : 10);
+    const d = far + (fwd > 0 && side <= fwd ? side * 0.6 : 10);
     if (far <= reach && (d < bd || (d === bd && best !== null && m.hp < best.hp))) {
       best = m;
       bd = d;
@@ -208,6 +208,8 @@ export function nearestInReach(state: GameState, reach: number, target?: number)
 /** (dx, dy) 쪽을 네 방향으로 */
 export function dirTo(dx: number, dy: number, keep: Dir): Dir {
   if (dx === 0 && dy === 0) return keep;
+  // 딱 비스듬하면 보던 쪽을 그대로 본다
+  if (Math.abs(dx) === Math.abs(dy) && dx * DIR_VEC[keep][0] + dy * DIR_VEC[keep][1] > 0) return keep;
   return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
 }
 
@@ -439,7 +441,24 @@ export function aimSkill(state: GameState, id: SkillId, want: { target?: number;
           }
         }
       }
-      const p = { dir: toward(to), tiles: r.path, hits: r.hit !== undefined ? [r.hit] : [], center: r.hit !== undefined ? at(r.hit.x, r.hit.y) : (r.land ?? at(h.x, h.y)), ...(r.land !== undefined ? { land: r.land } : {}) };
+      // 비스듬히 달려들면 적의 정면으로 돌아 들어가 마주 본다
+      let look = toward(to);
+      if (r.hit !== undefined && r.land !== undefined) {
+        const m = r.hit;
+        const was = r.land;
+        const lx = was % W;
+        const ly = Math.floor(was / W);
+        if (lx !== m.x && ly !== m.y) {
+          const side = [[m.x, ly], [lx, m.y]].filter(([x, y]) => free(x, y) && los(x, y) && cheb(x, y, h.x, h.y) <= S.r);
+          const c = side.find(([x, y]) => dirTo(m.x - x, m.y - y, facing) === facing) ?? side[0];
+          if (c !== undefined) {
+            const land = at(c[0], c[1]);
+            r = { ...r, land, path: r.path.map((i) => (i === was ? land : i)) };
+          }
+        }
+        look = dirTo(m.x - (r.land! % W), m.y - Math.floor(r.land! / W), facing);
+      }
+      const p = { dir: look, tiles: r.path, hits: r.hit !== undefined ? [r.hit] : [], center: r.hit !== undefined ? at(r.hit.x, r.hit.y) : (r.land ?? at(h.x, h.y)), ...(r.land !== undefined ? { land: r.land } : {}) };
       return r.hit === undefined && r.land === undefined ? no('달려갈 자리가 없다', p) : res(p);
     }
     case 'pass': {
@@ -466,7 +485,10 @@ export function aimSkill(state: GameState, id: SkillId, want: { target?: number;
         }
       }
       const end = land ?? before;
-      const p = { dir: toward(to), tiles, hits, center: hits[0] !== undefined ? at(hits[0].x, hits[0].y) : (end ?? at(h.x, h.y)), ...(end !== undefined ? { land: end } : {}) };
+      // 지나친 뒤에는 벤 적을 돌아본다
+      const last = hits[hits.length - 1];
+      const back = land !== undefined && last !== undefined ? dirTo(last.x - (land % W), last.y - Math.floor(land / W), facing) : toward(to);
+      const p = { dir: back, tiles, hits, center: hits[0] !== undefined ? at(hits[0].x, hits[0].y) : (end ?? at(h.x, h.y)), ...(end !== undefined ? { land: end } : {}) };
       return hits.length === 0 && end === undefined ? no('지나갈 자리가 없다', p) : res(p);
     }
     case 'leap': {
@@ -478,7 +500,7 @@ export function aimSkill(state: GameState, id: SkillId, want: { target?: number;
         else
           for (const [x, y] of ring(lead.x, lead.y, 1)) {
             if (!free(x, y) || !isVisible(state, x, y) || cheb(x, y, h.x, h.y) > S.r) continue;
-            const s = cheb(x, y, h.x, h.y) + (x !== lead.x && y !== lead.y ? 0.5 : 0);
+            const s = cheb(x, y, h.x, h.y) + (x !== lead.x && y !== lead.y ? 1.5 : 0);
             if (s < best) {
               best = s;
               land = at(x, y);
@@ -507,7 +529,7 @@ export function aimSkill(state: GameState, id: SkillId, want: { target?: number;
       let best = -99;
       for (const [x, y] of ring(m.x, m.y, 1)) {
         if (!free(x, y) || !hasLineOfSight(state, m.x, m.y, x, y)) continue;
-        const s = (x - m.x) * bx + (y - m.y) * by - (x !== m.x && y !== m.y ? 0.6 : 0);
+        const s = (x - m.x) * bx + (y - m.y) * by - (x !== m.x && y !== m.y ? 1.5 : 0);
         if (s > best) {
           best = s;
           land = at(x, y);

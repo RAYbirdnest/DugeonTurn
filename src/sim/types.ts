@@ -823,6 +823,8 @@ export interface TurnZone {
 
 /** 지도 위에 띄울 피해 숫자 (한 턴만 유지) */
 export interface TurnHit {
+  /** 맞은 몬스터 (밀려나도 누구인지 안다) */
+  id?: number;
   x: number;
   y: number;
   amount: number;
@@ -1094,6 +1096,8 @@ export interface MateView {
   wantDown: boolean;
   /** 모험가 초상화 번호 */
   portrait?: number;
+  /** 방금 쓴 스킬 (화면용) */
+  cast?: TurnCast;
 }
 
 /** 파티 플레이에서 영웅 한 명의 몫 (방장 기기의 sim이 모두 들고 돌린다) */
