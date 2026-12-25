@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 758694e (v6.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 59개 · 36227줄
+# neon-context-02-render.txt · 코드 기준 커밋 da21b45 (v6.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 59개 · 36377줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -6303,7 +6303,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2415줄) =====
+===== FILE: src/render/fps.ts (2458줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { shieldUp } from '../sim/combat';
@@ -6326,6 +6326,8 @@ import { mateViews } from '../sim/party';
 import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
 import { addCast, addSprung, castCam, castDone, castHitAt, castHoldsView, castImpacts, castItems, castMoving, clearCasts, drawCastFloor, drawCastFront, stepCasts, type CastView } from './fpsCast';
+import { knownPlace } from '../walk';
+import type { Forecast } from '../sim/forecast';
 import { TRAITS, type TraitId } from '../sim/squads';
 import { aimBasic, type Aim, shapeOf, WEAPON_SHAPES } from '../sim/shapes';
 import { ALLY_H, ALLY_W, allyImage, type AllyView } from './allyArt';
@@ -6347,7 +6349,15 @@ export const dirIndex = (d: Dir): number => DIR_ORDER.indexOf(d);
 export const relDir = (facing: Dir, rel: number): Dir => DIR_ORDER[(dirIndex(facing) + rel) % 4];
 
 const TEX = 256;
-const FOV = 0.72;
+/** 보는 폭 (넓을수록 옆이 더 보인다) · 밝기: 옵션에서 고른다 (v6.8) */
+let FOV = 0.9;
+let GAIN = 1;
+export function setFpsView(fov: number, gain: number): void {
+  FOV = fov;
+  GAIN = gain;
+}
+/** 화면 폭에 견준 벽 한 칸 높이 (폭이 넓어지면 함께 작아져 비례가 유지된다) */
+const tall = (): number => 0.3852 / FOV;
 /** 지평선 높이: 휴대폰은 아래쪽 버튼에 적이 가리지 않게 조금 올린다 */
 const horK = (): number => (UI.touch ? 0.42 : 0.47);
 const BACK = 0.45;
@@ -6434,6 +6444,11 @@ let act: Act | null = null;
 let soft = false;
 export function setFpsSoft(v: boolean): void {
   soft = v;
+}
+/** 지금 공격하면 닳을 체력 (몬스터 번호 → 피해, v6.8) */
+let foresee: Forecast = new Map();
+export function setForecast(v: Forecast): void {
+  foresee = v;
 }
 let cues: { r: Rect; turn: -1 | 1 | 2 }[] = [];
 let shake = 0;
@@ -7250,7 +7265,7 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
   const cx = view.x - ca * BACK;
   const cy = view.y - sa * BACK;
   const hor = rh * horK();
-  const ph = rw * 0.535;
+  const ph = rw * tall();
   // 밝기는 흔들지 않는다 (화면 전체가 깜빡여 보인다). 빨간 칸만 천천히 숨 쉰다
   const pulse = 0.32 + (soft ? 0 : 0.07) * Math.sin(now / 330);
   const LM = torchLight(state);
@@ -7265,8 +7280,8 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
     const floor = dy > 0;
     const d = (ph * 0.5) / Math.max(0.5, Math.abs(dy));
     const l = Math.min(1.25, 2.4 / (1 + d * d * 0.24));
-    const k = floor ? l * 1.3 : l * 0.62;
-    const lk = floor ? 1.05 : 0.6;
+    const k = (floor ? l * 1.3 : l * 0.62) * GAIN;
+    const lk = (floor ? 1.05 : 0.6) * GAIN;
     let wx = cx + (ca - px) * d;
     let wy = cy + (sa - py) * d;
     const sx = (px * 2 * d) / rw;
@@ -7435,14 +7450,14 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
     u -= Math.floor(u);
     const hh = ph / d;
     const y0 = hor - hh / 2;
-    const l = Math.min(1.3, 2.7 / (1 + d * d * 0.22)) * (side === 1 ? 1 : 0.72);
+    const l = Math.min(1.3, 2.7 / (1 + d * d * 0.22)) * (side === 1 ? 1 : 0.72) * GAIN;
     const lv = mipOf(TEX / hh);
     const n = TEX >> lv;
     const t = (tile === TILE_DOOR ? T.door : T.wall)[lv];
     const tu = (u * n) | 0;
     const crack = tile === TILE_CRACK;
     // 벽면 바로 앞 칸의 횃불 빛
-    const L = lightAtPos(LM, W, H, cx + (d - 0.12) * rx, cy + (d - 0.12) * ry) * near * Math.min(1, 0.35 + d * 0.22);
+    const L = lightAtPos(LM, W, H, cx + (d - 0.12) * rx, cy + (d - 0.12) * ry) * near * GAIN * Math.min(1, 0.35 + d * 0.22);
     // 두 벽이 만나는 안쪽 구석은 어둡다
     const ox = side === 0 ? mx - qx : mx;
     const oy = side === 1 ? my - qy : my;
@@ -7626,7 +7641,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const bw = Math.max(46, Math.min(150, hh * 0.44));
   // 휴대폰: 왼쪽 위 내 상태판과 오른쪽 위 지도에 가리지 않는 자리로 당긴다
   const map = radarRect(sw, sh, state.training === true);
-  const LX = UI.touch ? Math.max(bw / 2 + 8, Math.min(map.x - bw / 2 - 12, X)) : X;
+  const LX = UI.touch || (X > map.x - bw / 2 - 12 && X < sw + hh * 0.2 && gy - hh - 16 < map.y + map.h) ? Math.max(bw / 2 + 8, Math.min(map.x - bw / 2 - 12, X)) : X;
   const by = Math.max(UI.touch ? (LX - bw / 2 < 214 ? 104 : 74) : 104, gy - hh - 16);
   if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
@@ -7636,6 +7651,15 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
     if (e.ghost > e.hp) {
       ctx.fillStyle = '#ffe2b0';
       ctx.fillRect(LX - bw / 2 + (bw * Math.max(0, e.hp)) / m.maxHp, by, (bw * (e.ghost - Math.max(0, e.hp))) / m.maxHp, 7);
+    } else if (foresee.has(m.id) && e.hp > 0) {
+      // 지금 때리면 닳을 만큼. 쓰러뜨릴 수 있으면 막대 전체가 금빛이다
+      const [lo, hi] = foresee.get(m.id) ?? [0, 0];
+      const cut = Math.min(e.hp, hi);
+      const kill = lo >= e.hp;
+      ctx.fillStyle = kill ? '#ffd24a' : '#ffa07a';
+      ctx.fillRect(LX - bw / 2 + (bw * (e.hp - cut)) / m.maxHp, by, Math.max(2, (bw * cut) / m.maxHp), 7);
+const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
+      txt(ctx, kill ? '처치' : lo < hi ? `-${lo}~${hi}` : `-${hi}`, left ? LX - bw / 2 - 5 : LX + bw / 2 + 5, by + 4, Math.max(11, Math.min(14, hh * 0.05)), kill ? '#ffd24a' : '#ffc0a0', { bold: true, shadow: true, baseline: 'middle', align: left ? 'right' : 'left' });
     }
   }
   if (sel) {
@@ -8184,6 +8208,25 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       ctx.fill();
     }
   }
+  // 아는 계단과 열린 탈출구: 멀리 있으면 가장자리에 붙여 어느 쪽인지 알려 준다
+  for (const [p, c] of [[knownPlace(state, 'stairs'), '#ffd98a'], [knownPlace(state, 'exit'), '#b98aff']] as const) {
+    if (p === null) continue;
+    const dx = p.x - hero.x;
+    const dy = p.y - hero.y;
+    const far = Math.max(Math.abs(dx), Math.abs(dy));
+    if (far <= R) continue;
+    const k = (R - 0.1) / far;
+    ctx.save();
+    ctx.translate(dx * k * u, dy * k * u);
+    ctx.rotate(Math.atan2(dy, dx));
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.moveTo(u * 0.5, 0);
+    ctx.lineTo(-u * 0.35, -u * 0.42);
+    ctx.lineTo(-u * 0.35, u * 0.42);
+    ctx.fill();
+    ctx.restore();
+  }
   // 동료: 멀리 있으면 가장자리에 붙여 어느 쪽인지 알려 준다
   for (const m of mateViews(state)) {
     if (m.gone || m.phase === 'dead' || m.phase === 'escaped') continue;
@@ -8209,7 +8252,6 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
   ctx.stroke();
 }
 
-/** 화면 밖(옆 · 뒤)의 적과 발밑의 위험을 알린다 */
 /** 조준: 맞을 적을 꺾쇠로 감싼다 (주 대상은 금빛) */
 function drawAimMarks(ctx: CanvasRenderingContext2D, now: number): void {
   if (aiming === null || aiming.cancel || !aiming.aim.ok) return;
@@ -8247,6 +8289,7 @@ function drawAimText(ctx: CanvasRenderingContext2D): void {
   txt(ctx, sub, sw / 2, y + size * 1.2, size * 0.78, aiming.cancel || !A.ok ? '#ff9a80' : '#e8dcc0', { align: 'center', baseline: 'middle' });
 }
 
+/** 화면 밖(옆 · 뒤)의 적과 발밑의 위험을 알린다 */
 function drawAlerts(ctx: CanvasRenderingContext2D, state: GameState, now: number): void {
   const h = state.hero;
   const t = state.turn;
@@ -8695,7 +8738,7 @@ export function fpsTileAt(state: GameState, x: number, y: number): { x: number; 
   const S = sw / rw;
   const dy = y / S - (sh / S) * horK();
   if (dy < 4) return null;
-  const d = (rw * 0.535 * 0.5) / dy;
+  const d = (rw * tall() * 0.5) / dy;
   const q = (2 * x) / sw - 1;
   const ca = Math.sin(view.a);
   const sa = -Math.cos(view.a);
@@ -15860,7 +15903,7 @@ export function drawItemIcon(ctx: CanvasRenderingContext2D, r: Rect, baseId: str
 }
 
 
-===== FILE: src/render/layout.ts (403줄) =====
+===== FILE: src/render/layout.ts (415줄) =====
 // 화면 배치. 렌더러와 입력(버튼 영역)이 같은 값을 쓴다.
 import type { Dir } from '../sim/types';
 
@@ -15878,6 +15921,18 @@ export const FONT_SCALES: readonly { v: number; label: string }[] = [
   { v: 1, label: '보통' },
   { v: 1.15, label: '크게' },
   { v: 1.3, label: '아주 크게' },
+];
+
+/** 옵션 '시야' · '밝기' 단계 (1인칭 화면, v6.8) */
+export const VIEW_WIDTHS: readonly { v: number; label: string }[] = [
+  { v: 0.72, label: '좁게' },
+  { v: 0.9, label: '보통' },
+  { v: 1.12, label: '넓게' },
+];
+export const VIEW_LIGHTS: readonly { v: number; label: string }[] = [
+  { v: 1, label: '보통' },
+  { v: 1.35, label: '밝게' },
+  { v: 1.75, label: '아주 밝게' },
 ];
 
 /** 옵션 '던전 확대' 단계 (탐험 카메라 줌 배율, 기본 1.5×) */
@@ -16265,7 +16320,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3118줄) =====
+===== FILE: src/render/lobby.ts (3119줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import { changeRect, drawChangeMark } from './faceUi';
@@ -16297,7 +16352,7 @@ import type { GameState, Hero, Item } from '../sim/types';
 import { isSlotInsured } from '../goldSinks';
 import { drawMerchantService, hitMerchantService, merchantServiceOf, type WorkshopHit, type WorkshopInfo, type WorkshopUi } from './goldSinksUi';
 import { drawFx, drawRarityFx, type InvUi } from './inventory';
-import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
+import { FONT_SCALES, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
 import { propImage } from './props';
 import { bookIcon, drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
@@ -17588,8 +17643,10 @@ export interface OptionsInfo {
   soundLabel: string;
   /** 글자 크기 배율 */
   fontScale: number;
-  /** 탐험 던전 확대 배율 */
-  mapZoom: number;
+  /** 1인칭 화면: 보는 폭 · 밝기 · 싸울 때 적 쪽으로 저절로 돌기 */
+  viewLabel: string;
+  lightLabel: string;
+  follow: boolean;
   touch: boolean;
   signedIn: boolean;
   account: string;
@@ -17598,7 +17655,7 @@ export interface OptionsInfo {
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'sound' | 'soft' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'view' | 'light' | 'follow' | 'vibrate' | 'sound' | 'soft' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -17619,7 +17676,7 @@ function optionsLayout(w: number, h: number): OL {
   const bh = UI.compact ? MIN_TOUCH : 40 * s;
   const y0 = (c: Rect, k: number): number => c.y + (UI.compact ? 46 : 54 * s) + k * (bh + (UI.compact ? 30 : 36 * s));
   const full = (c: Rect, k: number): Rect => ({ x: c.x + 14, y: y0(c, k), w: c.w - 28, h: bh });
-  // 왼쪽 '조작' 칸은 4개 항목(진동·지연·글자 크기·던전 확대)이 모두 들어가도록 동적 간격
+  // 왼쪽 '조작' 칸은 4개 항목(소리·지연·글자 크기·시야)이 모두 들어가도록 동적 간격
   const c0 = cols[0];
   const step0 = Math.min(bh + (UI.compact ? 24 : 30 * s), Math.max(46, (ch - headH - 8) / 4));
   const bh0 = Math.min(bh, Math.max(UI.compact ? 32 : 34 * s, step0 - (UI.compact ? 17 : 22 * s)));
@@ -17639,8 +17696,9 @@ function optionsLayout(w: number, h: number): OL {
       latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh0 },
       fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh0 },
       fontPlus: { x: c0.x + c0.w - 14 - small, y: fontY, w: small, h: bh0 },
-      zoomMinus: { x: c0.x + 14, y: zoomY, w: small, h: bh0 },
-      zoomPlus: { x: c0.x + c0.w - 14 - small, y: zoomY, w: small, h: bh0 },
+      view: { x: c0.x + 14, y: zoomY, w: (c0.w - 40) / 3, h: bh0 },
+      light: { x: c0.x + 20 + (c0.w - 40) / 3, y: zoomY, w: (c0.w - 40) / 3, h: bh0 },
+      follow: { x: c0.x + 26 + ((c0.w - 40) / 3) * 2, y: zoomY, w: (c0.w - 40) / 3, h: bh0 },
       login: full(cols[1], 0),
       nickname: full(cols[1], 1),
       copyId: full(cols[1], 2),
@@ -17677,13 +17735,11 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   txt(ctx, fit(ctx, fl, midW, 16 * s, true, false, valMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
   txt(ctx, fit(ctx, '글자 크기', midW, 10.5 * s, false, false, subMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
   note({ ...R.fontMinus, w: O.cols[0].w - 28 }, '모든 화면의 글자 크기 (칸에 맞춰 자동 조정)');
-  // 던전 확대 (탐험 카메라 줌 배율, PC·모바일 공통)
-  button(ctx, R.zoomMinus, '−', { s });
-  button(ctx, R.zoomPlus, '+', { s });
-  const zl = MAP_ZOOMS.find((z) => z.v === info.mapZoom)?.label ?? `${info.mapZoom}×`;
-  txt(ctx, fit(ctx, zl, midW, 16 * s, true, false, valMax), (R.zoomMinus.x + R.zoomMinus.w + R.zoomPlus.x) / 2, R.zoomMinus.y + R.zoomMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
-  txt(ctx, fit(ctx, '던전 확대', midW, 10.5 * s, false, false, subMax), (R.zoomMinus.x + R.zoomMinus.w + R.zoomPlus.x) / 2, R.zoomMinus.y + R.zoomMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
-  note({ ...R.zoomMinus, w: O.cols[0].w - 28 }, '탐험 화면 카메라 확대 배율 (기본 1.5×)');
+  // 1인칭 화면
+  button(ctx, R.view, `시야 ${info.viewLabel}`, { s });
+  button(ctx, R.light, `밝기 ${info.lightLabel}`, { s });
+  button(ctx, R.follow, info.follow ? '적 따라보기' : '따라보기 끔', { s, active: info.follow });
+  note({ ...R.view, w: O.cols[0].w - 28 }, '따라보기: 싸우다 앞이 비면 가까운 적 쪽으로 돈다');
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
@@ -23215,7 +23271,7 @@ export function hitMaintenance(w: number, h: number, x: number, y: number): 'new
 }
 
 
-===== FILE: src/render/overlays.ts (379줄) =====
+===== FILE: src/render/overlays.ts (473줄) =====
 // 지도, 페이즈 배지
 import { G_STAIRS } from '../sim/ground';
 import { GROUND_COLOR } from './fps';
@@ -23225,7 +23281,10 @@ import { SITE_INFO } from '../sim/sites';
 import { mateViews } from '../sim/party';
 import { isInFog, isLastPhase, phaseRemainingTicks } from '../sim/phases';
 import type { GameState } from '../sim/types';
-import { FONT, fontPx, formatTicks, type Rect } from './layout';
+import { knownPlace } from '../walk';
+import { DIR_VEC } from '../sim/shapes';
+import { isVisible } from '../sim/vision';
+import { FONT, fontPx, formatTicks, inRect, UI, type Rect } from './layout';
 import { button, fit, T } from './theme';
 
 function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', bold = false, maxPx?: number): void {
@@ -23325,16 +23384,92 @@ function mapTilesCanvas(state: GameState, ts: number): HTMLCanvasElement | null 
   return c;
 }
 
-/** 현재 위치는 정확히, 지나간 길은 탐험 기록으로, 탈출구는 대략적인 원으로만 보여준다. 게임은 멈추지 않는다 */
-export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, realMs: number): void {
-  ctx.fillStyle = 'rgba(8,6,4,0.93)';
-  ctx.fillRect(0, 0, w, h);
-  const pad = 40;
-  const ts = Math.max(4, Math.floor(Math.min((w - pad * 2) / state.width, (h - pad * 2 - 60) / state.height)));
-  const ox = Math.floor((w - ts * state.width) / 2);
-  const oy = Math.floor((h - ts * state.height) / 2) + 20;
+// 지도 화면 배치 (v6.8): 밝혀진 곳만 크게 보여 주고, 오른쪽에 갈 곳 단추를 둔다
+export type MapBtnId = 'close' | 'zoom' | 'explore' | 'stairs' | 'exit' | 'loot';
+/** 크게 볼지(null이면 화면에 맞춰 알아서) · 밀어 옮긴 만큼 */
+export interface MapLook {
+  big: boolean | null;
+  dx: number;
+  dy: number;
+}
+export interface MapView {
+  big: boolean;
+  ts: number;
+  ox: number;
+  oy: number;
+  area: Rect;
+  btns: { id: MapBtnId; r: Rect; label: string; on: boolean }[];
+}
+export function mapView(w: number, h: number, state: GameState, look: MapLook): MapView {
+  const cw = UI.compact || UI.touch ? 118 : 168;
+  const area = { x: 10, y: 40, w: w - cw - 32, h: h - 40 - (UI.touch ? 24 : 30) };
+  const W = state.width;
+  let x0 = state.hero.x;
+  let x1 = x0;
+  let y0 = state.hero.y;
+  let y1 = y0;
+  const add = (x: number, y: number): void => {
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  };
+  for (let i = 0; i < state.explored.length; i++) if (state.explored[i] !== 0) add(i % W, Math.floor(i / W));
+  for (const e of state.exits) if (e.open && !e.fixed) add(e.hintX, e.hintY);
+  for (const m of mateViews(state)) if (!m.gone) add(m.x, m.y);
+  // 너무 확대되지 않게 적어도 이만큼은 보인다
+  const grow = (a: number, b: number, least: number, max: number): [number, number] => {
+    const more = Math.max(2, Math.ceil((least - (b - a + 1)) / 2));
+    return [Math.max(0, a - more), Math.min(max - 1, b + more)];
+  };
+  [x0, x1] = grow(x0, x1, 22, W);
+  [y0, y1] = grow(y0, y1, 14, state.height);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const whole = Math.max(4, Math.min(24, Math.floor(Math.min(area.w / bw, area.h / bh))));
+  // 칸이 너무 작으면 내 둘레를 크게 보여 준다
+  const big = look.big ?? whole < 9;
+  const ts = big ? Math.max(14, whole) : whole;
+  const at = (mid: number, size: number, start: number, a: number, n: number, off: number): number => {
+    if (size >= n * ts) return Math.floor(start + (size - n * ts) / 2 - a * ts); // 다 들어간다
+    const o = start + size / 2 - (mid + 0.5) * ts + off;
+    return Math.floor(Math.min(start + size * 0.5 - a * ts, Math.max(start + size * 0.5 - (a + n) * ts, o)));
+  };
+  const ox = at(state.hero.x, area.w, area.x, x0, bw, look.dx);
+  const oy = at(state.hero.y, area.h, area.y, y0, bh, look.dy);
+  const bx = w - cw - 12;
+  const bhh = UI.touch ? Math.min(52, Math.floor((h - 48) / 6) - 6) : 44;
+  const list: [MapBtnId, string, boolean][] = [
+    ['close', '닫기', true],
+    ['zoom', big ? '전체 보기' : '크게 보기', true],
+    ['explore', '안 가 본 곳', true],
+    ['loot', '남은 상자', knownPlace(state, 'loot') !== null],
+    ['stairs', '계단', knownPlace(state, 'stairs') !== null],
+    ['exit', '탈출구', knownPlace(state, 'exit') !== null],
+  ];
+  return { big, ts, ox, oy, area, btns: list.map(([id, label, on], k) => ({ id, label, on, r: { x: bx, y: 40 + k * (bhh + 6), w: cw, h: bhh } })) };
+}
+/** 누른 자리의 칸 (지도 밖이면 null) */
+export function mapTileAt(w: number, h: number, state: GameState, look: MapLook, x: number, y: number): { x: number; y: number } | null {
+  const V = mapView(w, h, state, look);
+  if (!inRect(V.area, x, y)) return null;
+  const tx = Math.floor((x - V.ox) / V.ts);
+  const ty = Math.floor((y - V.oy) / V.ts);
+  return tx < 0 || ty < 0 || tx >= state.width || ty >= state.height ? null : { x: tx, y: ty };
+}
 
-  text(ctx, fit(ctx, `지도 · ${state.floor !== undefined ? `${state.floor}층 · ` : ''}${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전  (M 또는 화면 터치로 닫기 · 게임은 계속 진행됩니다)`, w - 24, 15, true, false, 18), w / 2, Math.max(8, oy - 46), 15, '#ece0c2', 'center', true, 18);
+/** 현재 위치는 정확히, 지나간 길은 탐험 기록으로, 탈출구는 대략적인 원으로만 보여준다. 게임은 멈추지 않는다 */
+export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, realMs: number, look: MapLook): void {
+  ctx.fillStyle = 'rgba(8,6,4,0.95)';
+  ctx.fillRect(0, 0, w, h);
+  const V = mapView(w, h, state, look);
+  const { ts, ox, oy } = V;
+  text(ctx, fit(ctx, `지도 · ${state.floor !== undefined ? `${state.floor}층 · ` : ''}${DIFFICULTY_LABEL[state.difficulty ?? 'normal']} 던전 · 누르면 걸어가고 밀면 옮긴다`, w - 40, 15, true, false, 18), 14, 12, 15, T.goldHi, 'left', true, 18);
+  for (const b of V.btns) button(ctx, b.r, b.label, { size: 14, kind: b.id === 'explore' ? 'primary' : 'normal', disabled: !b.on });
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(V.area.x, V.area.y, V.area.w, V.area.h);
+  ctx.clip();
 
   const tileLayer = mapTilesCanvas(state, ts);
   if (tileLayer !== null) {
@@ -23551,19 +23686,34 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       text(ctx, combat ? `[전투] ${m.name}` : m.name, mx, my - r - 11, 11, combat ? '#ffd6a8' : '#b9e0ff', 'center', true);
     }
   }
-  // 현재 위치 (정확)
+  // 눈에 보이는 적
+  for (const m of state.monsters) {
+    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    ctx.beginPath();
+    ctx.arc(ox + (m.x + 0.5) * ts, oy + (m.y + 0.5) * ts, Math.max(3, ts * 0.42), 0, Math.PI * 2);
+    ctx.fillStyle = m.active ? '#ff5a4a' : '#e0c060';
+    ctx.fill();
+  }
+  // 현재 위치와 보는 쪽
+  const [lx, ly] = DIR_VEC[state.turn?.facing ?? 'down'];
   const hx = ox + (state.hero.x + 0.5) * ts;
   const hy = oy + (state.hero.y + 0.5) * ts;
+  const hr = Math.max(6, ts * 0.8);
   ctx.beginPath();
-  ctx.arc(hx, hy, Math.max(4, ts * 0.7), 0, Math.PI * 2);
+  ctx.moveTo(hx + lx * hr, hy + ly * hr);
+  ctx.lineTo(hx - lx * hr * 0.7 - ly * hr * 0.75, hy - ly * hr * 0.7 + lx * hr * 0.75);
+  ctx.lineTo(hx - lx * hr * 0.7 + ly * hr * 0.75, hy - ly * hr * 0.7 - lx * hr * 0.75);
+  ctx.closePath();
   ctx.fillStyle = '#5aa0ff';
   ctx.fill();
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2;
   ctx.stroke();
-
-  const legendY = oy + ts * state.height + 14;
-  text(ctx, fit(ctx, '● 현재 위치 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방) · 회색: 시체   ◆ 이벤트   ◈ 숨겨진 상자   ◯ 탈출구 근처   보라 영역: 저주의 안개   점선 원: 다음 안전 구역', w - 24, 12, true, false, 14), w / 2, Math.min(h - 20, legendY), 12, '#c9bb98', 'center', true, 14);
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(168,131,76,0.45)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(V.area.x + 0.5, V.area.y + 0.5, V.area.w - 1, V.area.h - 1);
+  text(ctx, fit(ctx, '▲ 나 · 빨강: 적 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방)   ◆ 이벤트   보라 원: 탈출구 근처   보라 영역: 저주의 안개', V.area.w, 11, false, false, 13), V.area.x, V.area.y + V.area.h + 6, 11, T.textDim, 'left', false, 13);
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------
@@ -28533,7 +28683,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (!UI.touch && L.hotbar !== null && info.spectating !== true) {
-    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 또는 화면 밀기로 돌기 · G 자동 탐험 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }
 
