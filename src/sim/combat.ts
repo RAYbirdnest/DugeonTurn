@@ -2,6 +2,8 @@
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { contractStep, runXpPct } from './run';
 import { floorDmgPct } from './floors';
+import { stageFloor } from './bossStage';
+import { groundBlocked } from './ground';
 import {
   addBossThreat,
   bossDamageDealtPct,
@@ -28,8 +30,7 @@ import {
   raidActiveSlots,
   shouldUpgradeTripleSlash,
   tickBossCombat,
-  withPartySlot,
-} from './boss';
+  withPartySlot, spawnBoneKingGuards } from './boss';
 import { defOf, isStrong } from './monsters';
 import {
   isBlockingTile,
@@ -2270,7 +2271,8 @@ function damageMonster(
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
     state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
   }
-  m.hp -= finalDmg;
+  // 보스는 단계의 문턱에서 한 번 멈춘다
+  m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
     const hero = state.hero;
     const perHitCap = Math.max(1, pct(hero.maxHp, 12));
@@ -2997,7 +2999,7 @@ function heroDies(state: GameState, reason: string): void {
 
 function endEncounter(state: GameState): void {
   const enc = state.encounter;
-  state.phase = 'explore';
+  if (state.phase !== 'dead' && state.phase !== 'downed') state.phase = 'explore';
   state.encounter = null;
   if (state.turn !== undefined) return; // 턴제: 각인 · 보호막 등은 싸움이 끝날 때(turnFightEnd) 정리한다
   state.hero.combatGauge = 0;
@@ -3051,11 +3053,16 @@ const PARRY_CHAIN_PCT = 20;
 export function turnFight(state: GameState, leader: Monster, followers: readonly Monster[], distance: number, fn: (enc: Encounter) => void): void {
   const enc: Encounter = { leaderId: leader.id, followerIds: followers.map((m) => m.id), distance: clamp(distance, 1, MAX_DISTANCE), checks: [], nextCheckId: 1, lastImpactTick: -1000, pauseTicks: 0, heroReadyTicks: 0, turn: true };
   const h = state.hero;
+  // 이미 쓰러진 뒤의 피해 (돌진이 나를 쓰러뜨리고 벽에 부딪힌 몬스터 등): 승리 처리가 나를 일으키지 않게 한다
+  const fell = state.phase === 'dead' || state.phase === 'downed' ? state.phase : null;
   h.combatGauge = 0;
   state.phase = 'combat';
   state.encounter = enc;
   fn(enc);
-  if (inCombat(state)) state.phase = 'explore';
+  if (fell !== null) {
+    state.phase = fell;
+    h.hp = 0;
+  } else if (inCombat(state)) state.phase = 'explore';
   state.encounter = null;
   const t = state.turn;
   if (t === undefined) return;
@@ -3243,7 +3250,30 @@ export function bossSetup(state: GameState, m: Monster): void {
   log(state, 'warn', `${defOf(state, m).name}이(가) 모습을 드러냈다!`);
 }
 
-/** 보스 기믹 한 틱 (2페이즈 · 재생 · 폭주 · 용암) */
+/** 소환된 근위병을 보스 옆 빈칸에 세운다 */
+function seatSummons(state: GameState, m: Monster, before: number): void {
+  for (let k = before; k < state.monsters.length; k++) {
+    const g = state.monsters[k];
+    g.noticed = true;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      const x = m.x + dx;
+      const y = m.y + dy;
+      if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x]) || groundBlocked(state, y * state.width + x)) continue;
+      if (heroAt(state, x, y) || state.monsters.some((o) => o.alive && o !== g && o.x === x && o.y === y)) continue;
+      g.x = x;
+      g.y = y;
+      break;
+    }
+  }
+}
+/** 망자의 왕이 근위병 둘을 일으킨다 */
+export function summonGuards(state: GameState, m: Monster): void {
+  const before = state.monsters.length;
+  turnFight(state, m, [], 1, (enc) => spawnBoneKingGuards(state, enc, m));
+  seatSummons(state, m, before);
+}
+
+/** 보스 기믹 한 틱 (재생 · 폭주 · 게이지) */
 export function bossTick(state: GameState, m: Monster, pattern: (name: string, tag: NonNullable<TurnWind['bossTag']>, damage: number) => void): void {
   const guards = state.monsters.filter((x) => x.alive && x.bossSummon === true);
   const before = state.monsters.length;
@@ -3263,20 +3293,7 @@ export function bossTick(state: GameState, m: Monster, pattern: (name: string, t
       },
     }),
   );
-  // 소환된 근위병은 보스 옆 빈칸에 세운다
-  for (let k = before; k < state.monsters.length; k++) {
-    const g = state.monsters[k];
-    g.noticed = true;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
-      const x = m.x + dx;
-      const y = m.y + dy;
-      if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) continue;
-      if (heroAt(state, x, y) || state.monsters.some((o) => o.alive && o !== g && o.x === x && o.y === y)) continue;
-      g.x = x;
-      g.y = y;
-      break;
-    }
-  }
+  seatSummons(state, m, before);
 }
 
 /** 깨어 있는 몬스터의 쿨타임 · 디버프 · 그로기를 한 틱 흘린다 */

@@ -374,7 +374,7 @@ export function bossGuardBonus(m: Monster): number {
 
 /** 보스가 받는 피해 배율(%) — 해골 왕 근위병 보호(-40%) · 블라드 실체화 취약(+30%) */
 export function bossDamageTakenPct(state: GameState, enc: Encounter, m: Monster): number {
-  if (m.kind === 'duchessIsolde') return isoldeInDark(state, m) ? 60 : 125;
+  if (m.kind === 'duchessIsolde') return (m.boss?.vulnTicks ?? 0) > 0 ? 145 : isoldeInDark(state, m) ? 60 : 125;
   if (m.kind === 'warlordAskar') return (m.boss?.vulnTicks ?? 0) > 0 ? 145 : 100;
   if (!isRealBoss(m) || m.boss === undefined) return 100;
   let mult = 100;
@@ -484,7 +484,7 @@ export function onMalokDealDamage(state: GameState, enc: Encounter, m: Monster, 
   if (m.boss.hellfireGauge >= MALOK_HELLFIRE_MAX) triggerMalokInferno(state, enc, m);
 }
 
-function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): void {
+export function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): void {
   const tier = state.difficulty === 'nightmare' ? 'elite' : 'normal';
   const slots = raidActiveSlots(state, boss.id);
   const ownerSlot = boss.boss?.raid?.targetSlot ?? state.me;
@@ -510,7 +510,7 @@ function spawnBoneKingGuards(state: GameState, enc: Encounter, boss: Monster): v
     }
   }
   if (boss.boss !== undefined) boss.boss.guardsAlive = countBossGuards(state, enc);
-  broadcastRaidEvent(state, boss.id, 'warn', '해골 왕 2페이즈! 근위병 2기 소집 (생존 중 보스 피해 -40% · 먼저 쓰러뜨려라)');
+  broadcastRaidEvent(state, boss.id, 'warn', '근위병 둘이 일어섰다! 살아 있는 동안 왕이 받는 피해 -40%');
 }
 
 export interface BossTickHooks {
@@ -656,7 +656,7 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
         }
       }
     }
-    if (b.phase === 2) {
+    if (b.phase === 2 && state.turn === undefined) {
       if ((b.infernoEruptionCd ?? 0) > 0) {
         b.infernoEruptionCd = (b.infernoEruptionCd ?? 1) - 1;
       } else if (m.groggy === 0 && m.castingCheckId === -1) {
@@ -696,7 +696,8 @@ export function tickBossCombat(state: GameState, enc: Encounter, hooks: BossTick
   }
 
   // HP 50% 이하 2페이즈 진입 (진행 중인 스킬체크·그로기가 없을 때 깔끔하게 발동)
-  if (b.phase === 1 && m.hp * 100 <= m.maxHp * 50 && m.groggy === 0 && m.castingCheckId === -1) {
+  // (턴제 던전은 bossStage.ts의 세 단계를 쓴다)
+  if (state.turn === undefined && b.phase === 1 && m.hp * 100 <= m.maxHp * 50 && m.groggy === 0 && m.castingCheckId === -1) {
     if (m.kind === 'boneKing') {
       b.phase = 2;
       spawnBoneKingGuards(state, enc, m);

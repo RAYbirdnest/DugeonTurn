@@ -170,7 +170,7 @@ export function populateDungeon(state: GameState): void {
   const startId = state.roomOf[h.y * state.width + h.x];
   const sc = startId >= 0 ? center(state.rooms[startId]) : { x: h.x, y: h.y };
   const others = state.rooms.filter((r) => r.id !== startId);
-  const bossRoom = [...others].sort((a, b) => manhattan(center(b).x, center(b).y, sc.x, sc.y) - manhattan(center(a).x, center(a).y, sc.x, sc.y) || a.id - b.id)[0];
+  const bossRoom = others.find((r) => r.arena === true) ?? [...others].sort((a, b) => manhattan(center(b).x, center(b).y, sc.x, sc.y) - manhattan(center(a).x, center(a).y, sc.x, sc.y) || a.id - b.id)[0];
 
   const lockCands = others.filter((r) => r !== bossRoom);
   for (let i = lockCands.length - 1; i > 0; i--) {

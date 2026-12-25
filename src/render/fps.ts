@@ -7,7 +7,8 @@ import { RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawFire } from './fireArt';
 import { drawTorch, lightAtPos, torchLight } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
-import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
+import { clearBossCard, drawBossAura, drawBossCard, drawPillar, noteBoss } from './bossArt';
+import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
 import { seesMe } from '../sim/stealth';
 import { drawBarrel, drawBell, drawBoot, drawBrazier, drawLever, drawTablet, drawTaper, drawSpike, drawStairs, propImage, propPending } from './props';
 import { defOf } from '../sim/monsters';
@@ -167,6 +168,7 @@ function own(state: GameState): void {
   queue = [];
   clearImpact();
   clearCasts();
+  clearBossCard();
   nums = [];
   shots = [];
   swing = null;
@@ -472,6 +474,21 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     }
   }
   if (t.finish !== undefined) banner = null;
+  // 보스가 나타나거나 단계가 바뀌었다
+  const st = noteBoss(state);
+  if (st > 0)
+    queue.push({
+      at: ft + Math.max(420, foe),
+      run: () => {
+        sfx('roar');
+        if (st > 1) {
+          sfx('thump', 120);
+          shake = Math.max(shake, soft ? 3 : 9);
+          shove(0, 0.014, 0.7);
+          haptic('crit');
+        }
+      },
+    });
 }
 
 /** 동료가 때리거나 맞은 것: 내 화면은 흔들지 않고, 맞은 쪽만 또렷하게 보여 준다 */
@@ -785,7 +802,7 @@ let zbuf = new Float32Array(1);
 let flags = new Uint8Array(1);
 let marked: number[] = [];
 
-/** 바닥 표시: 1 곧 맞음 · 2 폭발 · 3 거미줄 · 4 용암 · 5 균열 · 6 안개 · 7 한 턴 뒤 · 8 걸어갈 길 */
+/** 바닥 표시: 1 곧 맞음 · 2 폭발 · 3 거미줄 · 4 용암 · 5 균열 · 6 안개 · 7 한 턴 뒤 · 8 걸어갈 길 · 9~11 조준 · 12 핏빛 웅덩이 · 13 안전한 칸 */
 function markFloor(state: GameState, path: readonly number[]): void {
   const n = state.width * state.height;
   if (flags.length !== n) {
@@ -814,10 +831,13 @@ function markFloor(state: GameState, path: readonly number[]): void {
     if (!aiming.cancel) for (const i of A.tiles) if (i !== h.y * state.width + h.x) put(i, A.ok ? 9 : 11);
     if (!aiming.cancel && A.ok && A.land !== undefined) put(A.land, 10);
   };
-  for (const z of t.zones) for (const i of z.tiles) put(i, z.web === true ? 3 : z.lava ? 4 : 5);
-  for (const w of t.winds) if (w.delay === 1) for (const i of w.tiles) put(i, 7);
+  for (const z of t.zones) for (const i of z.tiles) put(i, z.web === true ? 3 : z.blood === true ? 12 : (z.soon ?? 0) > 0 ? 7 : z.lava ? 4 : 5);
+  for (const w of t.winds) if (w.delay === 1 || (w.ult === true && w.delay > 1)) for (const i of w.tiles) put(i, 7);
   for (const b of t.bombs) for (const i of b.tiles) put(i, 2);
   for (const w of t.winds) if (w.delay <= 0) for (const i of w.tiles) put(i, 1);
+  // 방 전체를 치는 기술에서 살 수 있는 칸
+  const hot = new Set(t.winds.filter((w) => w.delay <= 0).flatMap((w) => w.tiles));
+  for (const w of t.winds) for (const i of w.safe ?? []) if (!hot.has(i)) put(i, 13);
   showAim();
 }
 
@@ -1047,6 +1067,18 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
           } else if (f === 11) {
             a = edge ? 0.55 : 0.08;
             cr = 150; cg = 170; cb = 190;
+          } else if (f === 12) {
+            // 가장자리가 울퉁불퉁한 웅덩이에 빛이 어린다
+            const ax = fx - 0.5;
+            const ay = fy - 0.5;
+            const q = Math.sqrt(ax * ax + ay * ay) + 0.045 * Math.sin(Math.atan2(ay, ax) * 5 + ix * 3 + iy) + 0.02 * Math.sin(Math.atan2(ay, ax) * 11);
+            const shine = Math.sin(wx * 9 + Math.sin(wy * 6 + now / 900) * 1.5) > 0.86 ? 60 : 0;
+            a = q < 0.4 ? 0.9 : q < 0.44 ? 0.6 : 0;
+            cr = 122 + shine; cg = 6 + shine * 0.4; cb = 16 + shine * 0.4;
+          } else if (f === 13) {
+            // 숨을 수 있는 칸
+            a = edge ? 0.85 : 0.2;
+            cr = 110; cg = 240; cb = 190;
           } else {
             const q = (fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5);
             a = q < 0.012 ? 0.85 : 0;
@@ -1211,6 +1243,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const slam = e.move === 'slam' ? lean : 0;
   const tall = hh * bob * (cutDie ? 1 : 1 - die * 0.8) * (m.groggy > 0 ? 0.93 : 1) * (1 - back * 0.05 + (po === null ? 0 : po.wind * 0.05 - po.strike * 0.07) - slam * 0.06);
   const wide = hh * (1 + back * 0.05 + slam * 0.05);
+  const big0 = m.boss !== undefined && die === 0;
   const tier = def.named !== undefined ? '#ff8ad8' : m.tier === 'nightmare' ? '#ff4a3a' : m.tier === 'elite' ? '#ffd24a' : null;
   const seen = occluded(ctx, c, X - hh * 0.62, X + hh * 0.62, z, () => {
     ctx.globalAlpha = 1 - die * die;
@@ -1223,6 +1256,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
       ctx.lineWidth = Math.max(1.5, hh * 0.012);
       ctx.stroke();
     }
+    if (big0) drawBossAura(ctx, m, X, gy, hh, now, soft);
     ctx.translate(X, gy);
     ctx.rotate(back * 0.13 * e.dir + (e.move === 'swipe' ? lean * 0.16 * e.dir : 0) + (po === null ? 0 : po.side * (po.wind * 0.1 - po.strike * 0.16)) + (cutDie ? 0 : die * 0.5 * e.dir) + (m.groggy > 0 ? Math.sin(now / 260) * 0.05 : 0));
     if (img === null) {
@@ -1783,7 +1817,7 @@ export function radarRect(w: number, h: number, low = false): Rect {
 }
 
 /** 바닥 지형 색 (작은 지도 · 큰 지도) */
-export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8a94', [G_PIT]: '#0c0a10', [G_OIL]: '#3a3448', [G_BARREL]: '#c0482a', [G_STAIRS]: '#ffd98a', [G_BRAZIER]: '#6a5a4a', [G_BRAZIER_LIT]: '#ff9a3a' };
+export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8a94', [G_PIT]: '#0c0a10', [G_OIL]: '#3a3448', [G_BARREL]: '#c0482a', [G_STAIRS]: '#ffd98a', [G_BRAZIER]: '#6a5a4a', [G_BRAZIER_LIT]: '#ff9a3a', [G_PILLAR]: '#d8ccaa' };
 
 /** 보는 방향이 늘 위쪽인 작은 지도. 발밑과 등 뒤의 위험을 여기서 본다 */
 export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
@@ -1810,7 +1844,7 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       const i = y * state.width + x;
       if (state.explored[i] === 0 || state.tiles[i] === TILE_WALL) continue;
       const f = flags[i];
-      ctx.fillStyle = state.tiles[i] === TILE_CRACK ? '#8a7a5a' : state.tiles[i] === TILE_DOOR ? '#a8742a' : f === 1 ? '#ff4a30' : f === 2 ? '#ff9a30' : f === 9 ? '#4ac8f0' : f === 10 ? '#7aea90' : f === 11 ? '#6a7682' : f === 7 ? '#8a7434' : f === 4 ? '#a84a1c' : f === 5 ? '#7a5530' : f === 6 ? '#5a2450' : f === 3 ? '#8a94a0' : GROUND_COLOR[state.ground?.[i] ?? 0] ?? '#4e4335';
+      ctx.fillStyle = state.tiles[i] === TILE_CRACK ? '#8a7a5a' : state.tiles[i] === TILE_DOOR ? '#a8742a' : f === 1 ? '#ff4a30' : f === 2 ? '#ff9a30' : f === 9 ? '#4ac8f0' : f === 10 ? '#7aea90' : f === 11 ? '#6a7682' : f === 12 ? '#a01828' : f === 13 ? '#58c89a' : f === 7 ? '#8a7434' : f === 4 ? '#a84a1c' : f === 5 ? '#7a5530' : f === 6 ? '#5a2450' : f === 3 ? '#8a94a0' : GROUND_COLOR[state.ground?.[i] ?? 0] ?? '#4e4335';
       ctx.fillRect(dx * u - u / 2, dy * u - u / 2, u - 1, u - 1);
     }
   }
@@ -2172,6 +2206,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
                 const holes = [1, 3, 5].flatMap((a) => [1, 3, 5].map((b) => project(c, x + a / 6, y + b / 6))).filter((q) => q !== null && q.z > 0.35) as { x: number; z: number; foot: number; unit: number }[];
                 for (const q of holes.sort((a, b) => b.z - a.z)) drawSpike(ctx, q.x, q.foot, q.unit, upNow ? 1 : 0.2, dim);
               }
+              else if (g === G_PILLAR) drawPillar(ctx, p.x, p.foot, p.unit * 0.92, dim);
               else if (g === G_STAIRS) drawStairs(ctx, p.x, p.foot, p.unit * 1.05);
               else if (g === G_BRAZIER || g === G_BRAZIER_LIT) drawBrazier(ctx, p.x, p.foot, p.unit * 0.46, now, g === G_BRAZIER_LIT, x * 3 + y, 1 - dim);
             });
@@ -2315,6 +2350,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   }
   drawAlerts(ctx, state, now);
   drawAimText(ctx);
+  drawBossCard(ctx, w, h, raw);
   if (banner !== null) {
     banner.t += raw;
     const u = banner.t / 900;

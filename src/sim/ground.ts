@@ -11,7 +11,9 @@ export const G_STAIRS = 5;
 /** 화로 (v5.1): 길을 막는다. 불을 피우거나 끄고, 걷어찰 수 있다 */
 export const G_BRAZIER = 6;
 export const G_BRAZIER_LIT = 7;
-export const solidGround = (g: number): boolean => g === G_PIT || g === G_BARREL || g === G_BRAZIER || g === G_BRAZIER_LIT;
+/** 뼈 기둥 (v6.3): 망자의 왕이 세운다. 함성을 막아 주고, 걷어차면 쓰러진다 */
+export const G_PILLAR = 8;
+export const solidGround = (g: number): boolean => g === G_PIT || g === G_BARREL || g === G_BRAZIER || g === G_BRAZIER_LIT || g === G_PILLAR;
 
 /** 가시는 네 턴마다 솟는다 */
 export const SPIKE_EVERY = 4;

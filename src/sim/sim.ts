@@ -27,7 +27,7 @@ import {
 } from './inventory';
 import { cloneItem, CONSUMABLE_STACK, itemTitle, lootInt, makeItem, stackCount, THROW_STATS } from './items';
 import { FLOOR_SIZE, FLOOR_TIME_PCT } from './floors';
-import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround, solidGround } from './ground';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PILLAR, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround, solidGround } from './ground';
 import { contractStep, MUTATORS, newRun } from './run';
 import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
 import { frontTarget, useFront, type FrontKind } from './devices';
@@ -602,7 +602,7 @@ const baseLengths = new WeakMap<GameState, number[]>();
 
 /** 층을 새로 만든다. 영웅 · 가방 · 처치 기록은 그대로 */
 function loadFloor(state: GameState, floor: number): void {
-  const layout = generateDungeon(createRng((state.seed ^ Math.imul(floor, 0x9e3779b1)) >>> 0), FLOOR_SIZE[floor - 1]);
+  const layout = generateDungeon(createRng((state.seed ^ Math.imul(floor, 0x9e3779b1)) >>> 0), FLOOR_SIZE[floor - 1], floor > 1);
   const n = layout.width * layout.height;
   const h = state.hero;
   state.floor = floor;
@@ -1000,7 +1000,7 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   if (isBlockingTile(tile)) return false;
   if (monsterAt(state, nx, ny)) return false;
   const g = groundAt(state, nx, ny);
-  if (g === G_PIT || g === G_BRAZIER || g === G_BRAZIER_LIT) return false;
+  if (g === G_PIT || g === G_BRAZIER || g === G_BRAZIER_LIT || g === G_PILLAR) return false;
   if (g === G_BARREL && !moveBarrel(state, ny * state.width + nx, dx, dy)) {
     state.events.push({ type: 'info', text: '폭발통이 막혀서 더 밀리지 않는다' });
     return false;

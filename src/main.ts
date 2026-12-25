@@ -98,7 +98,7 @@ import { chatInputRect } from './render/social';
 import { setSfxVolume, sfx, VOLUMES, wakeSfx } from './render/sfx';
 import { TILE_CRACK, TILE_WALL } from './sim/constants';
 import { frontTarget } from './sim/devices';
-import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, groundBlocked } from './sim/ground';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, groundBlocked } from './sim/ground';
 import { CONTRACT_IDS, CONTRACTS, contractGold, MUTATOR_IDS, MUTATORS, newRun, type ContractId, type MutatorId } from './sim/run';
 import { isVisible } from './sim/vision';
 import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive, patternDown, patternKind, patternInput, patternMove, patternPress, patternRelease, patternUp, startFinish, startGuard, tickPattern } from './render/fpsPattern';
@@ -3493,6 +3493,7 @@ const GROUND_TIP: Readonly<Record<string, string>> = {
   [G_OIL]: '기름: 불이 닿으면 여섯 턴 동안 타오른다. 적을 꾀어 들이세요',
   [G_BARREL]: '폭발통: 걸어서 밀고, 때리면 한 턴 뒤 터진다. 걷어차면 굴러가 부딪히면 터집니다',
   [G_STAIRS]: '계단: 아래층은 더 위험하고 전리품이 좋다. 탈출할지 내려갈지 고르세요',
+  [G_PILLAR]: '뼈 기둥: 왕의 함성을 막아 준다. 왕과 나 사이에 두고 숨거나, 걷어차서 왕 쪽으로 쓰러뜨리세요',
   [G_BRAZIER]: '화로: 앞에서 불을 피우면 둘레가 환해지고 처음 한 번 체력을 회복한다. 불 켜진 화로를 걷어차면 앞으로 불이 쏟아집니다',
   spikes: '지렛대: 바라보고 당기면 이 층의 가시가 멈춘다. 다시 당기면 움직입니다',
   gate: '지렛대: 바라보고 당겨 보세요. 어딘가의 숨은 방이 열립니다',

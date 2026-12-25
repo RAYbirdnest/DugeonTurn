@@ -44,7 +44,11 @@ export function createMonster(id: number, kind: MonsterKind, x: number, y: numbe
 }
 
 /** 시드 기반 절차 생성: 겹치지 않는 방 + 복도 + 시작 방. 몬스터·상자·이벤트·잠긴 방은 입장할 때 populateDungeon에서 */
-export function generateDungeon(rng: Rng, size: readonly [number, number, number] = [MAP_W, MAP_H, ROOM_TARGET]): DungeonLayout {
+/** 보스방은 이만큼까지 넓힌다 (단계마다 바닥이 달라져서 자리가 필요하다) */
+const ARENA_W = 11;
+const ARENA_H = 9;
+
+export function generateDungeon(rng: Rng, size: readonly [number, number, number] = [MAP_W, MAP_H, ROOM_TARGET], boss = false): DungeonLayout {
   const [width, height, target] = size;
   const tiles = new Uint8Array(width * height);
   const roomOf = new Int16Array(width * height).fill(-1);
@@ -60,6 +64,39 @@ export function generateDungeon(rng: Rng, size: readonly [number, number, number
     rooms.push({ id: rooms.length, x, y, w, h, entered: false, collapsed: false, collapseNext: false, locked: false });
   }
   if (rooms.length < 2) throw new Error('던전 생성 실패: 방이 부족합니다');
+
+  if (boss) {
+    // 처음 방에서 가장 먼 방을 보스방으로 정하고, 다른 방과 겹치지 않는 데까지 사방으로 넓힌다
+    const mid = (r: Room): [number, number] => [r.x + Math.floor(r.w / 2), r.y + Math.floor(r.h / 2)];
+    const [sx, sy] = mid(rooms[0]);
+    const away = (r: Room): number => Math.abs(mid(r)[0] - sx) + Math.abs(mid(r)[1] - sy);
+    const wide = (r: Room): number => {
+      const q = { ...r };
+      grow(q);
+      return Math.min(q.w, ARENA_W) * Math.min(q.h, ARENA_H);
+    };
+    const grow = (r: Room): void => {
+      const fits = (x: number, y: number, w: number, h: number): boolean => x >= 1 && y >= 1 && x + w <= width - 2 && y + h <= height - 2 && !rooms.some((o) => o.id !== r.id && x < o.x + o.w + 1 && x + w + 1 > o.x && y < o.y + o.h + 1 && y + h + 1 > o.y);
+      for (let k = 0; k < 40 && (r.w < ARENA_W || r.h < ARENA_H); k++) {
+        const old = r.w * r.h;
+        if (r.w < ARENA_W && fits(r.x, r.y, r.w + 1, r.h)) r.w++;
+        if (r.w < ARENA_W && fits(r.x - 1, r.y, r.w + 1, r.h)) {
+          r.x--;
+          r.w++;
+        }
+        if (r.h < ARENA_H && fits(r.x, r.y, r.w, r.h + 1)) r.h++;
+        if (r.h < ARENA_H && fits(r.x, r.y - 1, r.w, r.h + 1)) {
+          r.y--;
+          r.h++;
+        }
+        if (r.w * r.h === old) break;
+      }
+    };
+    // 먼 방 셋 가운데 가장 넓어질 수 있는 방
+    const lair = rooms.slice(1).sort((a, b) => away(b) - away(a) || a.id - b.id).slice(0, 3).sort((a, b) => wide(b) - wide(a) || away(b) - away(a) || a.id - b.id)[0];
+    grow(lair);
+    lair.arena = true;
+  }
 
   for (const r of rooms) {
     for (let yy = r.y; yy < r.y + r.h; yy++) {

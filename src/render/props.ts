@@ -47,7 +47,7 @@ export function preloadPropImages(): void {
 
 const shades = new Map<string, HTMLCanvasElement>();
 /** 어두운 곳의 그림: 그림 모양대로만 어둡게 한다 (l 0~1 밝기, 여섯 단계로 만들어 두고 다시 쓴다) */
-function shaded(path: string, img: HTMLImageElement, l: number): HTMLImageElement | HTMLCanvasElement {
+export function shaded(path: string, img: HTMLImageElement, l: number): HTMLImageElement | HTMLCanvasElement {
   const step = Math.round(Math.max(0, Math.min(1, l)) * 6);
   if (step === 6) return img;
   const key = `${path}|${step}`;

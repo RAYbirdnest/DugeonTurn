@@ -1,7 +1,7 @@
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
-import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
+import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
 import { SKILLS, type SkillId } from './data';
@@ -9,7 +9,7 @@ import { aimBasic, aimSkill, ALL_DIRS, basicPct, cheb, DIR_VEC, dirTo, nearestIn
 import { G_BARREL, G_PIT, groundAt, groundBlocked } from './ground';
 import { allOver, asSlot, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { contractStep } from './run';
-import { newBossTurn } from './boss2';
+import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDone } from './bossStage';
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
@@ -644,6 +644,7 @@ function strike(state: GameState, m: Monster, raw: number, label: string, w?: Tu
   const before = state.hero.hp;
   const tag = power > 100 && roleOf(m.kind) === 'assassin' ? ' (등 뒤)' : '';
   const hit = turnMonsterHit(state, m, pct(raw, power), `${label}${tag}`, w);
+  if (hit && m.alive && m.kind === 'countVlad' && stageOf(m) >= 2) addPool(state, m, state.hero.y * state.width + state.hero.x);
   if (hit && m.alive && roleOf(m.kind) === 'leech') {
     const got = Math.min(m.maxHp - m.hp, Math.max(0, before - state.hero.hp));
     if (got > 0) {
@@ -733,6 +734,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
 
 /** 돌진이 떨어진다: 줄을 따라 달리고, 빗나가 벽에 부딪히면 기절 */
 function runCharge(state: GameState, m: Monster, w: TurnWind): void {
+  if (isRealBoss(m)) return bossCharge(state, m, w, (p) => turnBlast(state, m, 0, p, '충돌'));
   const W = state.width;
   for (const i of w.tiles) {
     const x = i % W;
@@ -783,7 +785,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       if (d <= 1) return;
     }
   }
-  if (boss && newBossTurn(state, m)) return;
+  if (boss && stageTurn(state, m)) return;
   if (loseTrack(state, m)) return;
   if (roleTurn(state, m, d, sight)) return;
   if (sight) {
@@ -875,7 +877,16 @@ function burnFeet(state: GameState): void {
   if (t === undefined) return;
   const here = h.y * state.width + h.x;
   for (const z of t.zones) {
-    if (z.web === true || !z.tiles.includes(here)) continue;
+    if (z.web === true || (z.soon ?? 0) > 0 || !z.tiles.includes(here)) continue;
+    if (z.blood === true) {
+      // 밟으면 흩어진다: 조금 다치는 대신 백작이 쓰지 못한다
+      z.tiles = z.tiles.filter((i) => i !== here);
+      const cost = Math.max(1, pct(h.maxHp, 3));
+      state.events.push({ type: 'monsterHit', text: `핏빛 웅덩이를 흩뜨렸다 · 피해 ${cost}` });
+      hurtHero(state, cost, '핏빛 웅덩이에 쓰러졌다');
+      if (over(state)) return;
+      continue;
+    }
     const dmg = Math.max(2, pct(h.maxHp, 5));
     state.events.push({ type: 'monsterHit', text: `${z.fire === true ? '불길' : z.lava ? '용암 균열' : '지면 균열'}: 피해 ${dmg} · 이 칸을 벗어나세요` });
     hurtHero(state, dmg, z.fire === true ? '불길에 휩싸여 쓰러졌다' : z.lava ? '용암 균열의 불길에 쓰러졌다' : '지면 균열에 휩쓸려 쓰러졌다');
@@ -928,7 +939,11 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     if (state.squad === null) return cheb(m.x, m.y, state.hero.x, state.hero.y) <= 9;
     return state.squad.some((p) => isActive(p) && cheb(m.x, m.y, p.hero.x, p.hero.y) <= 9);
   });
-  if (boss !== undefined) onTarget(state, boss, () => bossSetup(state, boss));
+  if (boss !== undefined)
+    onTarget(state, boss, () => {
+      bossSetup(state, boss);
+      stepStage(state, boss, () => summonGuards(state, boss));
+    });
   for (let i = 0; i < TURN_TICKS; i++) {
     state.tick++;
     eachHero(state, () => {
@@ -950,6 +965,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     if (allOver(state)) return;
   }
   for (const z of state.turn.zones) z.left--;
+  stageUpkeep(state);
   eachHero(state, () => burnFeet(state));
   if (allOver(state)) return;
   // 영웅이 쓰러지면 불러온 칸이 바뀔 수 있어, 함께 쓰는 턴 상태는 여기서 다시 잡는다
@@ -975,6 +991,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     t = state.turn;
     if (w.charge === true && by.alive && by.groggy === 0 && !allOver(state)) runCharge(state, by, w);
     if (w.web === true && by.alive) t.zones.push({ tiles: w.tiles.filter((i) => i !== by.y * state.width + by.x), left: 8, lava: false, web: true });
+    if (w.ult === true) ultDone(state, by, w);
     if (w.more !== true) state.monsters[w.monsterId].castingCheckId = -1;
     if (allOver(state)) return;
   }

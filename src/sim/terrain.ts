@@ -4,7 +4,8 @@ import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from '.
 import { isRealBoss } from './boss';
 import { askarBlasted } from './boss2';
 import { kickBrazier, placeDevices } from './devices';
-import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
+import { topple } from './bossStage';
+import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { allOver, eachHero, heroAt } from './heroes';
 import { addChest } from './inventory';
 import { defOf } from './monsters';
@@ -363,6 +364,13 @@ export function pushMonster(state: GameState, m: Monster, dx: number, dy: number
     trapHurt(state, other, 8, 3, '충돌');
     return 'stopped';
   }
+  if (g === G_PILLAR) {
+    m.stun = Math.max(m.stun, TURN_TICKS);
+    if (state.ground !== undefined) state.ground[y * W + x] = G_NONE;
+    state.events.push({ type: 'groggy', text: `${defOf(state, m).name}이(가) 뼈 기둥을 들이받고 비틀거린다` });
+    trapHurt(state, m, 24, 0, '충돌');
+    return 'stopped';
+  }
   if (heroAt(state, x, y)) return 'stopped';
   m.x = x;
   m.y = y;
@@ -433,7 +441,8 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
       i += step;
       if (state.ground?.[i] !== G_BARREL) break;
     }
-  } else if (groundAt(state, x, y) >= G_BRAZIER) kickBrazier(state, x, y, dx, dy);
+  } else if (groundAt(state, x, y) === G_PILLAR) topple(state, x, y, dx, dy, (q) => trapHurt(state, q, 40, 7, '무너진 기둥'));
+  else if (groundAt(state, x, y) >= G_BRAZIER) kickBrazier(state, x, y, dx, dy);
   else if (!breakWall(state, x, y)) {
     state.events.push({ type: 'info', text: '앞에 걷어찰 것이 없다' });
     return false;

@@ -137,6 +137,8 @@ export interface Room {
   collapsed: boolean;
   /** (미사용: 저주의 안개로 대체됨) */
   collapseNext: boolean;
+  /** 보스와 싸울 만큼 넓힌 방 */
+  arena?: boolean;
   /** 잠긴 방: 문(TILE_DOOR)을 열쇠로 열기 전까지 들어갈 수 없다 */
   locked: boolean;
 }
@@ -661,9 +663,14 @@ export interface BossRaidState {
 
 /** 보스 전용 전투 기믹 상태 */
 export interface BossState {
-  /** v5.0 새 보스: 기믹까지 센 턴 · 이졸데가 자리를 옮긴 횟수 */
+  /** v6.3 단계 (1~3) · 바뀐 턴 · 쉬는 턴 · 다음 돌진을 할 차례 · 용암에 잠긴 테두리 수 */
+  stage?: 1 | 2 | 3;
+  stageTurn?: number;
+  rest?: number;
+  next?: number;
+  ring?: number;
+  /** 이 단계에서 보스가 움직인 횟수 */
   step?: number;
-  blinks?: number;
   phase: 1 | 2;
   /** 파괴 가능 부위 (해골 왕: 왕의 대방패) */
   partName?: string;
@@ -774,6 +781,10 @@ export interface TurnWind {
   pull?: boolean;
   /** 떨어진 자리에 거미줄을 남긴다 */
   web?: boolean;
+  /** 방 전체를 치는 보스의 큰 기술 · 피할 수 있는 칸 · 어둠만 친다 (빛을 켜면 다시 센다) */
+  ult?: boolean;
+  safe?: number[];
+  dark?: boolean;
   /** 파티: 노린 영웅의 칸 (이 사람이 벗어나야 회피로 친다) */
   who?: number;
 }
@@ -822,6 +833,12 @@ export interface TurnZone {
   fire?: boolean;
   /** 거미줄: 피해 없이 발을 묶는다 */
   web?: boolean;
+  /** 핏빛 웅덩이: 밟으면 흩어진다 */
+  blood?: boolean;
+  /** 만든 보스 (쓰러지면 사라진다) */
+  by?: number;
+  /** 이만큼 더 지나야 뜨거워진다 (미리 보여 준다) */
+  soon?: number;
 }
 
 /** 지도 위에 띄울 피해 숫자 (한 턴만 유지) */
