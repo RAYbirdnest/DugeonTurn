@@ -29,7 +29,7 @@ import type { GameState, Hero, Item } from '../sim/types';
 import { isSlotInsured } from '../goldSinks';
 import { drawMerchantService, hitMerchantService, merchantServiceOf, type WorkshopHit, type WorkshopInfo, type WorkshopUi } from './goldSinksUi';
 import { drawFx, drawRarityFx, type InvUi } from './inventory';
-import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
+import { FONT_SCALES, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
 import { propImage } from './props';
 import { bookIcon, drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
@@ -1320,8 +1320,10 @@ export interface OptionsInfo {
   soundLabel: string;
   /** 글자 크기 배율 */
   fontScale: number;
-  /** 탐험 던전 확대 배율 */
-  mapZoom: number;
+  /** 1인칭 화면: 보는 폭 · 밝기 · 싸울 때 적 쪽으로 저절로 돌기 */
+  viewLabel: string;
+  lightLabel: string;
+  follow: boolean;
   touch: boolean;
   signedIn: boolean;
   account: string;
@@ -1330,7 +1332,7 @@ export interface OptionsInfo {
   classId: ClassId;
 }
 
-export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'zoomMinus' | 'zoomPlus' | 'vibrate' | 'sound' | 'soft' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
+export type OptionsHit = 'latMinus' | 'latPlus' | 'fontMinus' | 'fontPlus' | 'view' | 'light' | 'follow' | 'vibrate' | 'sound' | 'soft' | 'login' | 'nickname' | 'copyId' | 'resetClass' | 'resetAll' | 'withdraw' | null;
 
 interface OL {
   s: number;
@@ -1351,7 +1353,7 @@ function optionsLayout(w: number, h: number): OL {
   const bh = UI.compact ? MIN_TOUCH : 40 * s;
   const y0 = (c: Rect, k: number): number => c.y + (UI.compact ? 46 : 54 * s) + k * (bh + (UI.compact ? 30 : 36 * s));
   const full = (c: Rect, k: number): Rect => ({ x: c.x + 14, y: y0(c, k), w: c.w - 28, h: bh });
-  // 왼쪽 '조작' 칸은 4개 항목(진동·지연·글자 크기·던전 확대)이 모두 들어가도록 동적 간격
+  // 왼쪽 '조작' 칸은 4개 항목(소리·지연·글자 크기·시야)이 모두 들어가도록 동적 간격
   const c0 = cols[0];
   const step0 = Math.min(bh + (UI.compact ? 24 : 30 * s), Math.max(46, (ch - headH - 8) / 4));
   const bh0 = Math.min(bh, Math.max(UI.compact ? 32 : 34 * s, step0 - (UI.compact ? 17 : 22 * s)));
@@ -1371,8 +1373,9 @@ function optionsLayout(w: number, h: number): OL {
       latPlus: { x: c0.x + c0.w - 14 - small, y: latY, w: small, h: bh0 },
       fontMinus: { x: c0.x + 14, y: fontY, w: small, h: bh0 },
       fontPlus: { x: c0.x + c0.w - 14 - small, y: fontY, w: small, h: bh0 },
-      zoomMinus: { x: c0.x + 14, y: zoomY, w: small, h: bh0 },
-      zoomPlus: { x: c0.x + c0.w - 14 - small, y: zoomY, w: small, h: bh0 },
+      view: { x: c0.x + 14, y: zoomY, w: (c0.w - 40) / 3, h: bh0 },
+      light: { x: c0.x + 20 + (c0.w - 40) / 3, y: zoomY, w: (c0.w - 40) / 3, h: bh0 },
+      follow: { x: c0.x + 26 + ((c0.w - 40) / 3) * 2, y: zoomY, w: (c0.w - 40) / 3, h: bh0 },
       login: full(cols[1], 0),
       nickname: full(cols[1], 1),
       copyId: full(cols[1], 2),
@@ -1409,13 +1412,11 @@ export function drawOptions(ctx: CanvasRenderingContext2D, w: number, h: number,
   txt(ctx, fit(ctx, fl, midW, 16 * s, true, false, valMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
   txt(ctx, fit(ctx, '글자 크기', midW, 10.5 * s, false, false, subMax), (R.fontMinus.x + R.fontMinus.w + R.fontPlus.x) / 2, R.fontMinus.y + R.fontMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
   note({ ...R.fontMinus, w: O.cols[0].w - 28 }, '모든 화면의 글자 크기 (칸에 맞춰 자동 조정)');
-  // 던전 확대 (탐험 카메라 줌 배율, PC·모바일 공통)
-  button(ctx, R.zoomMinus, '−', { s });
-  button(ctx, R.zoomPlus, '+', { s });
-  const zl = MAP_ZOOMS.find((z) => z.v === info.mapZoom)?.label ?? `${info.mapZoom}×`;
-  txt(ctx, fit(ctx, zl, midW, 16 * s, true, false, valMax), (R.zoomMinus.x + R.zoomMinus.w + R.zoomPlus.x) / 2, R.zoomMinus.y + R.zoomMinus.h * 0.34, 16 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
-  txt(ctx, fit(ctx, '던전 확대', midW, 10.5 * s, false, false, subMax), (R.zoomMinus.x + R.zoomMinus.w + R.zoomPlus.x) / 2, R.zoomMinus.y + R.zoomMinus.h * 0.78, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle', maxPx: subMax });
-  note({ ...R.zoomMinus, w: O.cols[0].w - 28 }, '탐험 화면 카메라 확대 배율 (기본 1.5×)');
+  // 1인칭 화면
+  button(ctx, R.view, `시야 ${info.viewLabel}`, { s });
+  button(ctx, R.light, `밝기 ${info.lightLabel}`, { s });
+  button(ctx, R.follow, info.follow ? '적 따라보기' : '따라보기 끔', { s, active: info.follow });
+  note({ ...R.view, w: O.cols[0].w - 28 }, '따라보기: 싸우다 앞이 비면 가까운 적 쪽으로 돈다');
 
   panel(ctx, O.cols[1], { title: '계정', s });
   button(ctx, R.login, info.signedIn ? '로그아웃' : 'Google 로그인', { s, kind: info.signedIn ? 'normal' : 'primary' });
