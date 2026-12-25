@@ -339,6 +339,7 @@ src/
     render.ts 탐험 화면·결과 화면 / combat.ts 전투 화면 / overlays.ts 지도 등
     inventory.ts 가방·루팅·끌어다 놓기 / lobby.ts 로비 홈·직업 탭·상인
     hideout.ts 은신처 탭 / social.ts·trade.ts·news.ts 소셜·거래·확성기 / portrait.ts 얼굴
+    codexUi.ts 도감·업적 화면 (v6.4) / faceUi.ts 초상화 창 (v6.5) / bossArt.ts 보스 단계 장면 (v6.3)
     layout.ts 화면 배치 공통(fontPx·글자 크기 배율) / sitePrompt.ts 이벤트 창 / spectate.ts 관전 / slash.ts 베기 연출
     quests.ts 의뢰 빠른 보기 (탐험 칩·로비 창, v0.24)
   online/            Firebase (로그인·저장·경매장·거래·친구·채팅·결투·파티 연결) + p2p.ts(WebRTC)
@@ -371,12 +372,13 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 - **아이템**: 무기·방어구·장신구·보물·재료, 등급 5단계(커먼~네임드), **장착 장비에만 랜덤 옵션 1~5개**, 칸 인벤토리(회전·끌어다 놓기·자동 합치기), 안전 주머니 3칸, 모험가 배낭, 소모품(물약·손도끼·표창·열쇠)과 재료(철 조각·질긴 가죽·마력 가루).
 - **로비**: 홈(가운데 영웅·양옆 카드·큰 입장 버튼·난이도 선택·채팅·공지), 직업·퍽·스킬 탭(스탯 칩 설명), 창고·장비, **은신처(v0.18)**, 상인(우호도·의뢰·광고 입고), 거래(경매장·1:1), 소셜(친구·채팅·결투장·파티), 옵션, 확성기(공지·패치노트), 점검 화면.
 - **온라인**: Google 로그인, 프로필 서버 저장, 경매장(수수료 10%·3일), 1:1 거래, 친구·채팅·차단·신고, 결투장 고스트와 엘로, **파티 플레이**(방장 서버·WebRTC·2명·쓰러짐·살리기·관전).
-- **수익 모델**: 보상형 광고 **테스트 모드**(상인 새로 들여오기·일일 보상, 둘 다 상인 탭 아래 버튼. 결과 화면 경험치 2배는 v0.24에 삭제). 실제 광고 SDK는 아직 연결 안 함(`src/ads.ts`의 공급자만 바꾸면 됨).
+- **수익 모델**: 보상형 광고 **테스트 모드**(상인 새로 들여오기·일일 보상·초상화 열기(v6.5), 둘 다 상인 탭 아래 버튼. 결과 화면 경험치 2배는 v0.24에 삭제). 실제 광고 SDK는 아직 연결 안 함(`src/ads.ts`의 공급자만 바꾸면 됨).
 
 ### 6.2 최근 버전 이력
 
 | 버전 | 내용 |
 | --- | --- |
+| v6.5 | **claude-041 (Claude, 초상화)**: `src/faces.ts`의 `FACES`(번호 · 그림 이름 · 여는 방법: 기본 / 광고 횟수 / 업적)와 `Profile.faces`(연 것 · 본 광고 수, 전체 초기화에도 남김) · 창은 `render/faceUi.ts` · 광고 자리 `face`(하루 10번, `src/ads.ts`) · 파티 로비는 `GuestMsg`·`HostMsg`의 `face`로 번호를 주고받는다. **번호는 바꾸거나 지우지 않고** 새 초상화는 맨 뒤에 더한다(그림 4장: `portraits/<이름>.webp`·`_attack`·`_hurt`·`_dead`, 512×512) |
 | v6.4.1 | **claude-040 (Claude)**: neon-081의 `props/bone_pillar.webp`를 확인하고 합침 (코드 변경 없음) |
 | v6.4 | **claude-039 (Claude, 도감과 업적)**: `sim/deeds.ts`의 `deed(state, id)`가 `hero.deeds`에 한 일을 센다 · `src/codex.ts`(업적 표 `FEATS` · 도감 목록 · `Profile.records` 저장과 정리) · `render/codexUi.ts`(로비 화면, 탭 `codex`) · 판 끝에 `settleRecords`로 옮긴다. 새 몬스터 · 무기 · 유물은 표에 넣으면 도감에 저절로 나오고, 새 지형과 장치는 `SITES`에, 새 업적은 `FEATS`에 한 줄 넣는다. 책 버튼 그림은 `ui/codex.webp`가 있으면 쓴다 |
 | v6.3 | **claude-038 (Claude, 보스 단계 전투)**: `sim/bossStage.ts`의 `BOSS_STAGES`·`STAGE_AT`(체력 70% · 40%)와 `stepStage`(단계 바꾸기)·`stageTurn`(보스의 큰 기술)·`stageUpkeep`(웅덩이 · 용암 · 장송곡) · 체력은 `combat.ts` `damageMonster`에서 단계의 문턱에 한 번 멈춘다 · 방 전체를 치는 기술은 `TurnWind.ult`·`safe`(초록 칸) · 보스방은 `Room.arena`(11×9) · 뼈 기둥 `G_PILLAR` · 화면은 `render/bossArt.ts`(단계 장면 · 발밑 기운 · 기둥)와 `turnMap.ts` `drawTurnBoss`. 새 보스는 `BOSS_STAGES`에 세 단계를 함께 넣는다 |

@@ -1,6 +1,7 @@
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
+import { cleanFaces, FREE_FACES, openFaces, ownsFace, type FaceSave } from './faces';
 import { cleanRecords, type Records } from './codex';
 import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
@@ -61,6 +62,8 @@ export interface Profile {
   lastAdv?: number | null;
   /** 도감과 업적 (v6.4, codex.ts) */
   records?: Records;
+  /** 열어 둔 초상화와 본 광고 수 (v6.5, faces.ts). 전체 초기화에도 남긴다 */
+  faces?: FaceSave;
 }
 
 /** 닉네임 정리: 앞뒤 공백 제거, '@' 포함(이메일) 차단, 2~12자. 조건에 안 맞으면 빈 문자열 */
@@ -76,6 +79,8 @@ export interface AdCounts {
   day: string;
   daily: number;
   restock: number;
+  /** 초상화를 여는 광고 (v6.5) */
+  face?: number;
 }
 
 /** 일일 보상 경험치 보너스 (다음 판 +%) */
@@ -222,6 +227,7 @@ function migrate(raw: unknown): Profile | null {
   if (raw.wipe !== WIPE_GEN) {
     const nick = cleanNickname(raw.nickname);
     if (nick !== '') p.nickname = nick;
+    if (raw.faces !== undefined) p.faces = cleanFaces(raw.faces);
     return p;
   }
   p.stash = cleanList(raw.stash);
@@ -254,7 +260,7 @@ function migrate(raw: unknown): Profile | null {
   p.stash = compactStacks(p.stash);
   p.merchants = cleanMerchants(raw.merchants, cleanItem);
   if (isObj(raw.duel)) p.duel = { rating: Math.min(5000, num(raw.duel.rating, 1000)), wins: num(raw.duel.wins, 0), losses: num(raw.duel.losses, 0) };
-  if (isObj(raw.ads) && typeof raw.ads.day === 'string') p.ads = { day: raw.ads.day.slice(0, 10), daily: Math.min(99, num(raw.ads.daily, 0)), restock: Math.min(99, num(raw.ads.restock, 0)) };
+  if (isObj(raw.ads) && typeof raw.ads.day === 'string') p.ads = { day: raw.ads.day.slice(0, 10), daily: Math.min(99, num(raw.ads.daily, 0)), restock: Math.min(99, num(raw.ads.restock, 0)), face: Math.min(99, num(raw.ads.face, 0)) };
   p.xpBoost = Math.min(XP_BOOST_MAX, num(raw.xpBoost, 0));
   if (isObj(raw.hideout)) {
     const lv = (v: unknown): number => Math.min(FACILITY_MAX, num(v, 0));
@@ -294,6 +300,9 @@ function migrate(raw: unknown): Profile | null {
     }
   }
   p.adventurers = cleanAdventurers(raw.adventurers, cleanLoadout);
+  // 초상화가 상품이 되기 전부터 쓰던 것은 그대로 가진다. 그 뒤로는 가진 것만 쓴다
+  p.faces = raw.faces !== undefined ? cleanFaces(raw.faces) : openFaces(undefined, p.adventurers.flatMap((a) => (a === null ? [] : [a.portrait])));
+  p.adventurers = p.adventurers.map((a) => (a === null || ownsFace(p.faces, a.portrait, p.records?.got ?? []) ? a : { ...a, portrait: a.portrait % FREE_FACES.length }));
   const la = raw.lastAdv;
   p.lastAdv = typeof la === 'number' && Number.isInteger(la) && la >= 0 && la < ADV_SLOTS && p.adventurers[la] !== null ? la : null;
   return p;
@@ -406,9 +415,9 @@ export function adsToday(p: Profile, today: string): AdCounts {
   return p.ads.day === today ? p.ads : { day: today, daily: 0, restock: 0 };
 }
 
-export function withAdUse(p: Profile, today: string, kind: 'daily' | 'restock'): Profile {
+export function withAdUse(p: Profile, today: string, kind: 'daily' | 'restock' | 'face'): Profile {
   const cur = adsToday(p, today);
-  return { ...p, ads: { ...cur, [kind]: cur[kind] + 1 } };
+  return { ...p, ads: { ...cur, [kind]: (cur[kind] ?? 0) + 1 } };
 }
 
 /** 이 브라우저에 기존 저장본이 있는지 확인 (완전 최초 접속 온보딩 판별용) */

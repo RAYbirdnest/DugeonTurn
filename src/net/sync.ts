@@ -163,6 +163,8 @@ export type GuestMsg =
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'leave' }
+  /** 로비: 내가 고른 초상화 (faces.ts 번호, v6.5) */
+  | { t: 'face'; n: number }
   /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
   | { t: 'watch'; on: boolean };
 
@@ -171,6 +173,8 @@ export type HostMsg =
   | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme; build?: string }
   /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
   | { t: 'diff'; d: Difficulty; theme?: DungeonTheme }
+  /** 로비: 방장이 고른 초상화 */
+  | { t: 'face'; n: number }
   | { t: 'start'; run: string; v: ViewDelta }
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }

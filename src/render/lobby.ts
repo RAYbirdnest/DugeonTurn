@@ -1,5 +1,6 @@
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
+import { changeRect, drawChangeMark } from './faceUi';
 import {
   affinityLevel,
   buyPrice,
@@ -481,6 +482,8 @@ export interface PartyMemberView {
   /** 방장과 연결됐는지 (방장 자신은 true) */
   linked: boolean;
   me: boolean;
+  /** 고른 초상화 (아직 모르면 없음) */
+  face?: number | undefined;
 }
 
 export interface HomeInfo {
@@ -986,6 +989,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   drawFaceFrame(ctx, fr, 1, 1, info.now);
   drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId, advPortrait: info.advPortrait });
 
+  if (info.advPortrait !== undefined) drawChangeMark(ctx, fr);
   if (info.title !== undefined && info.title !== '') {
     // 초상 아래쪽에 걸친 칭호 띠
     const ts = (UI.compact ? 12 : 14) * s;
@@ -1041,9 +1045,38 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     const pMax = Math.max(9, Math.floor((limitY - y) * 0.42));
     p.members.forEach((m, i) => {
       const px = C.x + (C.w - pw) / 2 + i * each + each / 2;
-      dot(ctx, px - each * 0.32, y + 7 * s, 3.5 * s, m.linked ? '#6fd05a' : '#8a7a5a');
+      const fz = Math.min(each * 0.3, limitY - y - 2, UI.compact ? 26 : 34 * s);
+      const fr2 = { x: px - each * 0.26 - fz, y, w: fz, h: fz };
+      ctx.save();
+      if (m.face === undefined) ctx.globalAlpha = 0.35;
+      drawHeroFace(ctx, fr2, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: 'warrior', advPortrait: m.face ?? 0 });
+      ctx.restore();
+      ctx.strokeStyle = m.me ? 'rgba(246,220,150,0.8)' : 'rgba(168,131,76,0.7)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(fr2.x + 0.5, fr2.y + 0.5, fz - 1, fz - 1);
+      dot(ctx, fr2.x + fz - 2, fr2.y + fz - 2, 3.5 * s, m.linked ? '#6fd05a' : '#8a7a5a');
       txt(ctx, fit(ctx, `${m.leader ? '[방장] ' : ''}${m.name}`, each * 0.62, 11 * s, true, false, pMax), px - each * 0.22, y + 1 * s, 11 * s, m.me ? T.goldHi : T.text, { bold: true, maxPx: pMax });
       txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', px - each * 0.22, y + fontPx(11 * s, pMax) + 3 * s, 9.5 * s, m.leader ? T.gold : m.ready ? T.ok : T.textFaint, { bold: true, maxPx: Math.max(8, pMax - 1) });
+    });
+  }
+  else if (p !== null) {
+    // 자리가 모자란 휴대폰: 동료 얼굴을 내 초상 오른쪽에 둔다
+    p.members.filter((m) => !m.me).forEach((m, i) => {
+      const x0 = fr.x + fr.w + 20;
+      const q = Math.min(44, C.x + C.w - x0 - 6);
+      if (q < 24) return;
+      const r = { x: x0, y: fr.y + i * (q + 18), w: q, h: q };
+      ctx.save();
+      if (m.face === undefined) ctx.globalAlpha = 0.35;
+      drawHeroFace(ctx, r, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + 900, classId: 'warrior', advPortrait: m.face ?? 0 });
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(168,131,76,0.8)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, q - 1, q - 1);
+      dot(ctx, r.x + q - 2, r.y + q - 2, 4, m.linked ? '#6fd05a' : '#8a7a5a');
+      const tw = C.x + C.w - r.x - 4;
+      txt(ctx, fit(ctx, m.name, tw, 11.5, true, false, 13), r.x, r.y + q + 3, 11.5, T.text, { bold: true, maxPx: 13 });
+      txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', r.x + q + 5, r.y + q / 2, 11, m.leader ? T.gold : m.ready ? T.ok : T.textFaint, { bold: true, baseline: 'middle', maxPx: 12 });
     });
   }
   // 입장 버튼
@@ -1238,6 +1271,8 @@ export type HomeHit =
   | { kind: 'training' }
   | { kind: 'solo' }
   | { kind: 'supply' }
+  /** 초상을 눌렀다: 초상화 창 */
+  | { kind: 'face' }
   | { kind: 'chatCh'; ch: 'all' | 'party' }
   | { kind: 'chatOpen' }
   | { kind: 'login' }
@@ -1259,6 +1294,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   if (H.solo !== null && inRect(H.solo, x, y)) return { kind: 'solo' };
   if (H.guestBanner !== null && inRect(H.guestBanner, x, y)) return { kind: 'login' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
+  if (inRect(H.face, x, y) || inRect(changeRect(H.face), x, y)) return { kind: 'face' };
   for (let i = 0; i < H.loadout.skills.length; i++) if (inRect(H.loadout.skills[i], x, y)) return { kind: 'loadoutSkill', index: i };
   for (let i = 0; i < H.loadout.perks.length; i++) if (inRect(H.loadout.perks[i], x, y)) return { kind: 'loadoutPerk', index: i };
   if (H.news.h >= 70 && inRect(H.news, x, y)) return { kind: 'news' };
@@ -1507,6 +1543,8 @@ interface ClassLayout {
   advDel: Rect;
   /** 모험가 스탯 분배 창 열기 (내보내기 왼쪽) */
   advAlloc: Rect;
+  /** 초상화 창 열기 */
+  advFace: Rect;
   /** 스탯 배분 확정 · 취소 (탭 줄 자리) */
   allocOk: Rect;
   allocCancel: Rect;
@@ -1563,10 +1601,12 @@ function classLayout(w: number, h: number): ClassLayout {
   const advDel = { x: head.x + head.w - dbw, y: chipY - dbh - (UI.compact ? 3 : 6 * s), w: dbw, h: dbh };
   const abw = UI.compact ? 104 : 138 * s;
   const advAlloc = { x: advDel.x - abw - (UI.compact ? 6 : 8 * s), y: advDel.y, w: abw, h: dbh };
+  const fbw = UI.compact ? 66 : 92 * s;
+  const advFace = { x: advAlloc.x - fbw - (UI.compact ? 6 : 8 * s), y: advDel.y, w: fbw, h: dbh };
   const half = (head.w - gap) / 2;
   const allocOk = { x: head.x, y: rowY, w: half, h: tabH };
   const allocCancel = { x: head.x + half + gap, y: rowY, w: half, h: tabH };
-  return { s, list, detail, head, chips, tabs, slots, rows, grid, modeTabs, advList, advDel, advAlloc, allocOk, allocCancel };
+  return { s, list, detail, head, chips, tabs, slots, rows, grid, modeTabs, advList, advDel, advAlloc, advFace, allocOk, allocCancel };
 }
 
 /** 스킬 칸: 마법사는 스크롤북 6칸(퍽 칸 자리를 나눠 쓴다), 나머지는 2칸 */
@@ -1858,6 +1898,7 @@ export type ClassHit =
   | { kind: 'mode'; mode: 'class' | 'adv' }
   | { kind: 'advPick'; slot: number }
   | { kind: 'advDelete' }
+  | { kind: 'faceOpen' }
   | { kind: 'allocOpen' }
   | { kind: 'spellSlot'; index: number }
   | { kind: 'readBooks'; book: 'perk' | 'skill' }
@@ -1912,7 +1953,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
     if (v === null) {
       panel(ctx, r, { tone: 'inset', accent: hov ? 'rgba(201,160,82,0.75)' : undefined, corners: false });
       txt(ctx, '+ 새 모험가', r.x + r.w / 2, r.y + r.h / 2 - 7 * s, 14 * s, hov ? T.goldHi : T.textSub, { align: 'center', bold: true, title: true, baseline: 'middle' });
-      txt(ctx, fit(ctx, '이름 · 처음 무기 고르기', r.w - 16 * s, 10 * s), r.x + r.w / 2, r.y + r.h / 2 + 11 * s, 10 * s, T.textFaint, { align: 'center', baseline: 'middle' });
+      txt(ctx, fit(ctx, '이름 · 모습 · 처음 무기', r.w - 16 * s, 10 * s), r.x + r.w / 2, r.y + r.h / 2 + 11 * s, 10 * s, T.textFaint, { align: 'center', baseline: 'middle' });
       return;
     }
     const color = CLASSES[v.style].color;
@@ -1974,8 +2015,9 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
   const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
   const pts = A.pointsLeft;
   const trait = `모험가 · 지금 ${FAMILY_NAME[style]} 전투 방식${pts > 0 ? ` · 스탯 포인트 ${pts} 남음` : ''}`;
-  txt(ctx, fit(ctx, trait, C.advAlloc.x - H.x - 10 * s, 11.5 * s, true, false, traitMax), H.x, ty, 11.5 * s, pts > 0 ? '#9fe08a' : T.text, { bold: true, maxPx: traitMax });
+  txt(ctx, fit(ctx, trait, C.advFace.x - H.x - 10 * s, 11.5 * s, true, false, traitMax), H.x, ty, 11.5 * s, pts > 0 ? '#9fe08a' : T.text, { bold: true, maxPx: traitMax });
   button(ctx, C.advDel, '내보내기', { s, kind: 'danger', size: 11 });
+  button(ctx, C.advFace, '초상화', { s, size: 11.5 });
   button(ctx, C.advAlloc, pts > 0 ? `스탯 분배 (${pts})` : '스탯 분배', { s, kind: pts > 0 ? 'ok' : 'normal', size: 11.5, active: pts > 0 });
   if (pts > 0) badge(ctx, C.advAlloc.x + C.advAlloc.w - 4, C.advAlloc.y + 2, pts);
   // 스탯 칩: 지금 값(장비 반영). 누르면 스탯 분배 창이 열린다
@@ -2134,6 +2176,7 @@ function hitAdvTab(C: ClassLayout, view: 'perk' | 'skill', x: number, y: number,
   for (let i = 0; i < C.advList.length; i++) if (inRect(C.advList[i], x, y)) return { kind: 'advPick', slot: i };
   const a = adv.save;
   if (a === null) return { kind: 'none' };
+  if (inRect(C.advFace, x, y)) return { kind: 'faceOpen' };
   if (inRect(C.advDel, x, y)) return { kind: 'advDelete' };
   if (inRect(C.advAlloc, x, y)) return { kind: 'allocOpen' };
   for (let i = 0; i < C.chips.length; i++) if (inRect(C.chips[i], x, y)) return { kind: 'stat', key: STAT_KEYS[i] };

@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 // 직업(5종)·상인/제작 NPC(6종) 초상화 일러스트 에셋 로더 (public/assets/portraits/<key>.webp).
+import { FACES } from '../faces';
 import { assetUrl, hasAsset } from './assetUrl';
 import type { MerchantId } from '../merchants';
 import type { ClassId } from '../sim/data';
@@ -10,8 +11,8 @@ type HeroStateSuffix = Exclude<HeroPortraitState, 'idle'>;
 type WebpNpcId = MerchantId | 'jeweler';
 type PortraitKey = ClassId | `${ClassId}_${HeroStateSuffix}` | `npc_${WebpNpcId}` | `adv${number}` | `adv${number}_${HeroStateSuffix}`;
 
-/** 모험가 초상 수 (adv0~adv3) */
-const ADV_PORTRAIT_COUNT = 4;
+/** adv0부터 이어지는 모험가 그림 수 (faces.ts의 나머지는 직업 그림을 쓴다) */
+const ADV_PORTRAIT_COUNT = FACES.filter((f) => f.art.startsWith('adv')).length;
 
 const HERO_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
 const HERO_STATE_SUFFIXES: readonly HeroStateSuffix[] = ['attack', 'hurt', 'dead'];
@@ -88,13 +89,13 @@ function lookup(key: PortraitKey): PortraitLookup {
 
 /** advPortrait: 모험가 초상 번호 (있으면 무기 계열이 아니라 그 모험가 얼굴. 상태별 그림 adv<n>_attack·hurt·dead가 있으면 그것을 쓴다) */
 export function lookupHeroPortrait(classId: ClassId, state: HeroPortraitState = 'idle', advPortrait?: number): PortraitLookup {
-  if (advPortrait !== undefined && advPortrait >= 0 && advPortrait < ADV_PORTRAIT_COUNT) {
-    const n = Math.floor(advPortrait);
-    if (state !== 'idle' && hasAsset(`portraits/adv${n}_${state}.webp`)) {
-      const v = lookup(`adv${n}_${state}`);
+  const art = advPortrait !== undefined ? FACES[Math.floor(advPortrait)]?.art : undefined;
+  if (art !== undefined) {
+    if (state !== 'idle' && hasAsset(`portraits/${art}_${state}.webp`)) {
+      const v = lookup(`${art}_${state}` as PortraitKey);
       if (v.state === 'ready') return v;
     }
-    const a = lookup(`adv${n}`);
+    const a = lookup(art);
     if (a.state !== 'error') return a;
   }
   if (state !== 'idle') {
