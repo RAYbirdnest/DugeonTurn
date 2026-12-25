@@ -104,7 +104,7 @@ import { isVisible } from './sim/vision';
 import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive, patternDown, patternKind, patternInput, patternMove, patternPress, patternRelease, patternUp, startFinish, startGuard, tickPattern } from './render/fpsPattern';
 import { armOf } from './render/impact';
 import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsCueAt, fpsTileAt, setAimView, setFpsSoft, relDir } from './render/fps';
-import { aimSkill } from './sim/shapes';
+import { type Aim, aimBasic, aimSkill } from './sim/shapes';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger, turnSkillId } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
@@ -3231,7 +3231,7 @@ function stepGuardChain(now: number): void {
 
 // ---- 스킬 조준 (v6.1): 짧게 누르면 바로, 길게 누르면 맞는 칸을 보고 고른다 --------------------
 
-type SkillAct = 'classSkill' | 'classSkill2' | 'weaponSkill';
+type SkillAct = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill';
 interface AimHold {
   act: SkillAct;
   /** 누르고 있는 키 또는 손가락 */
@@ -3256,8 +3256,23 @@ let mouseAt = { x: -1, y: -1 };
 function pressSkill(act: TurnAction | 'wait', code: string | null, pointerId: number | null, x: number, y: number): void {
   const id = act === 'classSkill' || act === 'classSkill2' || act === 'weaponSkill' ? turnSkillId(state, act) : undefined;
   const free = state.phase === 'explore' && state.turn !== undefined && !patternActive() && !partyHold();
+  if (act === 'basic' && free && state.turn?.empty !== true) {
+    // 공격은 닿는 적이 있으면 누르자마자 나간다. 없으면 누르고 있는 동안 이 무기가 닿는 칸을 보여 준다
+    const sel = selectedMonster(state);
+    if (!aimBasic(state, sel !== null ? { target: sel.id } : {}).ok) {
+      aimHold = { act, code, pointer: pointerId, since: performance.now(), x0: x, y0: y, x, y, moved: false };
+      return;
+    }
+  }
   if (id === undefined || !free || (act === 'classSkill2' && state.hero.classId === 'mage') || (state.hero.skillCds[id] ?? 0) > 0) return turnAct(act);
   aimHold = { act: act as SkillAct, code, pointer: pointerId, since: performance.now(), x0: x, y0: y, x, y, moved: false };
+}
+
+/** 지금 겨눈 행동이 닿는 곳과 이름 (빈 스킬 칸이면 null) */
+function aimOf(act: SkillAct, want: { target?: number; tile?: number }): { aim: Aim; name: string } | null {
+  if (act === 'basic') return { aim: aimBasic(state, want), name: `${currentWeapon(state.hero).name} 공격` };
+  const id = turnSkillId(state, act);
+  return id === undefined ? null : { aim: aimSkill(state, id, want), name: SKILLS[id].name };
 }
 
 /** 끌고 있는 자리가 가리키는 적이나 칸 */
@@ -3277,7 +3292,7 @@ function aimWant(a: AimHold): { target?: number; tile?: number } {
 function aimCancelled(a: AimHold): boolean {
   if (a.pointer === null || !a.moved) return false;
   const B = exploreLayout(cssW, cssH).turn;
-  const q = a.act === 'classSkill' ? B.skill1 : a.act === 'classSkill2' ? B.skill2 : B.weapon;
+  const q = a.act === 'basic' ? B.basic : a.act === 'classSkill' ? B.skill1 : a.act === 'classSkill2' ? B.skill2 : B.weapon;
   return inRect({ x: q.x - 10, y: q.y - 10, w: q.w + 20, h: q.h + 20 }, a.x, a.y);
 }
 
@@ -3292,19 +3307,19 @@ function stepAim(now: number): void {
   if (a === null) {
     const B = exploreLayout(cssW, cssH).turn;
     const over = UI.touch ? null : hitTurnButton(B, mouseAt.x, mouseAt.y);
-    const act = over === 'classSkill' || over === 'classSkill2' || over === 'weaponSkill' ? over : null;
-    const id = act === null || (act === 'classSkill2' && state.hero.classId === 'mage') ? undefined : turnSkillId(state, act);
+    const act = over === 'basic' || over === 'classSkill' || over === 'classSkill2' || over === 'weaponSkill' ? over : null;
     const sel = selectedMonster(state);
-    setAimView(id === undefined ? null : { aim: aimSkill(state, id, sel !== null ? { target: sel.id } : {}), name: SKILLS[id].name, cancel: false, hover: true });
+    const v = act === null || (act === 'classSkill2' && state.hero.classId === 'mage') ? null : aimOf(act, sel !== null ? { target: sel.id } : {});
+    setAimView(v === null ? null : { ...v, cancel: false, hover: true });
     return;
   }
-  const id = turnSkillId(state, a.act);
-  if (id === undefined) {
+  const v = aimOf(a.act, aimWant(a));
+  if (v === null) {
     aimHold = null;
     return;
   }
   if (now - a.since < AIM_MS && !a.moved) return;
-  setAimView({ aim: aimSkill(state, id, aimWant(a)), name: SKILLS[id].name, cancel: aimCancelled(a), hover: false });
+  setAimView({ ...v, cancel: aimCancelled(a), hover: false });
 }
 
 /** 손을 뗐다: 겨눈 곳에 쓴다 */
@@ -3313,16 +3328,17 @@ function releaseAim(): void {
   aimHold = null;
   setAimView(null);
   if (a === null || aimCancelled(a)) return;
-  const id = turnSkillId(state, a.act);
-  if (id === undefined) return;
   const want = aimWant(a);
-  if (a.moved && !aimSkill(state, id, want).ok) {
+  const v = aimOf(a.act, want);
+  if (v === null) return;
+  if (a.act === 'basic' && !v.aim.ok && !a.moved && performance.now() - a.since >= AIM_MS) return; // 닿는 칸만 보고 놓았다
+  if (a.moved && !v.aim.ok) {
     // 빗나간 자리에 놓았다: 쓰지 않고 까닭만 알려 준다
-    toast(aimSkill(state, id, want).why, 'info');
+    toast(v.aim.why, 'info');
     return;
   }
   turnAct(a.act, want);
-  if (!settings.tips.includes('aim') && !a.moved && performance.now() - a.since < AIM_MS) {
+  if (a.act !== 'basic' && !settings.tips.includes('aim') && !a.moved && performance.now() - a.since < AIM_MS) {
     settings.tips.push('aim');
     saveSettings();
     toast(UI.touch ? '스킬 버튼을 길게 누른 채 화면으로 끌면 맞는 칸을 보고 고를 수 있습니다' : '스킬 키를 누르고 있으면 맞는 칸이 보입니다. 마우스로 옮기고 떼면 그 자리에 씁니다', 'info');

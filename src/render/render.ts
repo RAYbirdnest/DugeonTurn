@@ -27,6 +27,7 @@ import { getCastleImage, getCastleImageDim, type CastleAssetKey } from './castle
 import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './infernoImages';
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
+import { shapeText } from './shapeIcon';
 import { drawSpellStrip } from './scrollbook';
 import { drawFps, drawRadar, fpsAngle, radarRect } from './fps';
 import { patternActive } from './fpsPattern';
@@ -155,7 +156,7 @@ function drawHotbar(ctx: CanvasRenderingContext2D, H: Hotbar, state: GameState, 
   [H.main, H.sub].forEach((r, i) => {
     const on = hero.weaponIdx === i;
     const wd = WEAPONS[hero.weapons[i]];
-    hotSlot(ctx, r, s, on ? `사용 중 · 피해 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
+    hotSlot(ctx, r, s, on ? `피해 ${wd.damage} · ${shapeText(hero.weapons[i])}` : `${i === 0 ? '주무기' : '보조'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
   });
   // 두 무기 사이 ⇄ (정중앙 정렬)
   txt(ctx, '⇄', (H.main.x + H.main.w + H.sub.x) / 2, H.main.y + H.main.h / 2 + 1, 13 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });

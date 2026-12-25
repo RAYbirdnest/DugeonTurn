@@ -1,8 +1,8 @@
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
-import { currentWeapon, shieldUp } from '../sim/combat';
+import { shieldUp } from '../sim/combat';
 import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '../sim/constants';
-import { SKILLS, WEAPONS } from '../sim/data';
+import { SKILLS, WEAPONS, type WeaponId } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawFire } from './fireArt';
 import { drawTorch, lightAtPos, torchLight } from './torches';
@@ -19,7 +19,7 @@ import { mateViews } from '../sim/party';
 import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
 import { addCast, addSprung, castCam, castDone, castHitAt, castHoldsView, castImpacts, castItems, castMoving, clearCasts, drawCastFloor, drawCastFront, stepCasts, type CastView } from './fpsCast';
-import { type Aim, SHAPES } from '../sim/shapes';
+import { aimBasic, type Aim, shapeOf, WEAPON_SHAPES } from '../sim/shapes';
 import { ALLY_H, ALLY_W, allyImage, type AllyView } from './allyArt';
 import { getCastleImage, type CastleAssetKey } from './castleImages';
 import { getDungeonImage, type DungeonAssetKey } from './dungeonImages';
@@ -101,11 +101,11 @@ interface Pal {
 }
 /** 공격이 아닌 동작: 물약 마시기 · 붕대 감기 · 함성 · 기운 두르기 */
 interface Act {
-  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick' | 'light' | 'use';
+  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick' | 'light' | 'use' | 'load';
   t: number;
   color: string;
 }
-const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460 };
+const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 560 };
 /** side: 검은 오른쪽에서, 다음엔 왼쪽에서 번갈아 벤다 */
 type Swing = { kind: SwingKind; t: number; big: boolean; side: 1 | -1 };
 
@@ -237,6 +237,9 @@ function sideFrom(state: GameState, m: Monster): { x: number; y: number } {
 const SWING: Record<string, SwingKind> = { warrior: 'slash', barbarian: 'chop', rogue: 'thrust', ranger: 'shot', mage: 'cast' };
 /** 내 공격이 닿는 때 · 몬스터의 공격이 닿는 때 (ms) */
 const MY_HIT = 170;
+/** 연달아 때리는 무기의 간격 */
+const BEAT_GAP = 160;
+const WEAPON_SWING: Partial<Record<WeaponId, SwingKind>> = { rapier: 'thrust', greataxe: 'slash', bossGolemAxe: 'slash' };
 const FOE_HIT = 330;
 
 /** 한 턴의 결과를 시간 순서로 푼다: 내 공격 → 맞음 → 몬스터 차례 */
@@ -262,14 +265,21 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   const wait = state.squadTurn !== undefined && !t.acted && lately < 300 ? FOE_HIT + 90 - lately : 0;
   const W = state.width;
   const cast = t.acted ? t.cast : undefined;
-  const done = cast === undefined ? 0 : castDone(cast, W);
+  const beatOf = (k: number): number => MY_HIT + k * BEAT_GAP;
+  const twice = t.acted && t.cast === undefined && cmd?.kind === 'tact' && cmd.action === 'basic' ? (WEAPON_SHAPES[state.hero.weapons[state.hero.weaponIdx]].hits ?? 1) : 1;
+  const done = cast === undefined ? (twice > 1 ? beatOf(twice - 1) : 0) : castDone(cast, W);
   if (cast !== undefined) addCast(cast, true);
   const foe = t.acted ? Math.max(FOE_HIT + 90, done + 150) : ft - clashAt < 700 ? 30 : Math.max(110, wait);
   // 덫 · 지뢰 · 화살비 · 돌아온 도끼
   const springAt = t.acted ? done + 230 : 90;
   for (const s of t.sprung ?? []) queue.push({ at: ft + springAt, run: () => addSprung(s.kind, s.at, s.tiles) });
-  const kind = SWING[state.hero.classId] ?? 'slash';
-  const w = WEIGHT[kind];
+  const basic = cmd?.kind === 'tact' && cmd.action === 'basic';
+  const wid = state.hero.weapons[state.hero.weaponIdx];
+  // 무기 모양대로 휘두른다: 레이피어는 찌르고, 큰 도끼는 옆으로 휩쓴다
+  const kind = (basic ? WEAPON_SWING[wid] : undefined) ?? SWING[state.hero.classId] ?? 'slash';
+  const w = WEIGHT[SWING[state.hero.classId] === 'chop' ? 'chop' : kind];
+  // 연달아 때리는 무기: 한 번에 한 동작씩
+  for (let k = 1; k < twice; k++) queue.push({ at: ft + beatOf(k) - MY_HIT + 40, run: () => (swing = { kind, t: 40, big: false, side: k % 2 ? -1 : 1 }) });
   const skill = cmd?.kind === 'tact' && cmd.action !== 'basic' && cmd.action !== 'kick';
   if (t.acted) {
     combo = ft - comboAt < 1500 ? combo + 1 : 0;
@@ -285,8 +295,8 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const foe = state.monsters.find((m) => t.hits.some((x) => !x.hero && x.x === m.x && x.y === m.y));
     if (foe !== undefined) shots.push({ t: 0, id: foe.id, magic: false, item: cmd.item });
   } else if (t.used !== undefined) {
-    act = { kind: t.used === 'light' ? 'light' : 'use', t: 0, color: '#ffb060' };
-    usedAt = ft;
+    act = { kind: t.used === 'light' || t.used === 'load' ? t.used : 'use', t: 0, color: '#ffb060' };
+    if (t.used !== 'load') usedAt = ft;
   } else if (cmd?.kind === 'tact' && cmd.action === 'kick') {
     swing = null;
     if ((t.kickCd ?? 0) > 0 && state.events.some((e) => e.text.includes('걷어찼다') || e.text.includes('무너졌다'))) {
@@ -369,7 +379,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const again = lands.get(id) ?? 0;
     lands.set(id, again + 1);
     const counter = hit.label === '반격' || hit.label === '방패 반사';
-    const at = ft + (counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + again * (SHAPES[cast.id].kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : base + (lane % 5) * 70);
+    const at = ft + (counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + again * (shapeOf(cast.id).kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : twice > 1 ? beatOf(Math.min(twice - 1, lane)) : base + (lane % 5) * 70);
     if (counter)
       queue.push({
         at: at - MY_HIT,
@@ -381,7 +391,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const lastOf = t.hits.filter((x) => !x.hero && (x.id ?? idAt(x.x, x.y)) === id).at(-1) === hit;
     const mine = lane++;
     // 제 연출이 있는 스킬은 따로 쏘는 것을 그리지 않는다
-    const own1 = cast !== undefined && !(SHAPES[cast.id].kind === 'one' && cast.id !== 'thunderbolt');
+    const own1 = cast !== undefined && !(shapeOf(cast.id).kind === 'one' && cast.id !== 'thunderbolt');
     if ((kind === 'shot' || kind === 'cast') && id >= 0 && !own1 && !sprung) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast' }) });
     queue.push({
       at,
@@ -495,7 +505,7 @@ function palHit(state: GameState, mates: readonly MateView[], hit: TurnHit, foe:
   const p = palOf(m);
   const nth = m.cast === undefined ? -1 : m.cast.hits.indexOf(hit.y * state.width + hit.x);
   const at = ft + (m.cast !== undefined && nth >= 0 && p.swing >= 0 && p.swing < 60 ? castHitAt(m.cast, nth, state.width) : (p.swing >= 0 && p.swing < 300 ? MY_HIT : 60) + (lane % 5) * 70);
-  if ((kind === 'shot' || kind === 'cast') && (m.cast === undefined || SHAPES[m.cast.id].kind === 'one')) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast', pal: m.uid }) });
+  if ((kind === 'shot' || kind === 'cast') && (m.cast === undefined || shapeOf(m.cast.id).kind === 'one')) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast', pal: m.uid }) });
   queue.push({
     at,
     run: () => {
@@ -1526,6 +1536,11 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
       y += 0.55 * k;
       x += 0.08 * k;
+    } else if (act.kind === 'load') {
+      // 석궁을 내려 시위를 당긴다: 두 번 덜컥인다
+      y += (0.17 + 0.03 * Math.abs(Math.sin(p * Math.PI * 4))) * k;
+      r += (0.34 + 0.07 * Math.sin(p * Math.PI * 4)) * k;
+      x -= 0.1 * k;
     } else {
       y -= 0.12 * k;
       r -= 0.28 * k;
@@ -1583,7 +1598,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
 
 /** 물약 마시기 · 붕대 감기 · 함성 · 기운 */
 function drawAct(ctx: CanvasRenderingContext2D): void {
-  if (act === null || act.kind === 'kick' || act.kind === 'light' || act.kind === 'use') return;
+  if (act === null || act.kind === 'kick' || act.kind === 'light' || act.kind === 'use' || act.kind === 'load') return;
   const w = sw;
   const H = sh;
   const p = cl(act.t / ACT_MS[act.kind]);
@@ -2344,17 +2359,13 @@ export function fpsTileAt(state: GameState, x: number, y: number): { x: number; 
 /** 기본 공격이 마무리가 되는 상대 (앞쪽, 무기가 닿는 거리) */
 export function finishTarget(state: GameState): Monster | null {
   const t = state.turn;
-  if (t === undefined) return null;
+  if (t === undefined || t.empty === true) return null;
   const h = state.hero;
-  const w = currentWeapon(h);
-  const far = w.ranged || w.dmgType === 'magic';
   const [fx, fy] = DIR_VEC[t.facing];
   for (const m of state.monsters) {
-    if (!finishable(m) || !isVisible(state, m.x, m.y)) continue;
-    const dx = m.x - h.x;
-    const dy = m.y - h.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) > (far ? 5 : 1)) continue;
-    if (dx * fx + dy * fy > 0) return m;
+    if (!finishable(m) || !isVisible(state, m.x, m.y) || (m.x - h.x) * fx + (m.y - h.y) * fy <= 0) continue;
+    // 지금 든 무기의 공격이 닿아야 한다
+    if (aimBasic(state, { target: m.id }).hits.includes(m)) return m;
   }
   return null;
 }

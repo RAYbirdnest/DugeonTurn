@@ -876,7 +876,8 @@ function removeFromSource(state: GameState, src: Source): void {
 
 /** 던전 안에서 레인저가 마지막으로 장착한 활을 잃게 되는지 (전투 중 재장착 불가 잠금 방지) */
 function wouldLoseLastBow(state: GameState, slot: EquipSlot, replacement: Item | null = null): boolean {
-  if (state.phase === 'lobby' || state.hero.classId !== 'ranger') return false;
+  // 모험가는 어떤 무기로든 싸울 수 있다
+  if (state.phase === 'lobby' || state.hero.classId !== 'ranger' || state.hero.adv !== undefined) return false;
   if (slot !== 'main' && slot !== 'sub') return false;
   const cur = state.equipment[slot];
   if (cur === null || !isBowWeapon(cur.baseId)) return false;

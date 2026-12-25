@@ -389,6 +389,8 @@ export interface PerkFx {
 
 /** v1.3 모험가 퍽 판 상태 (판마다 비운다) */
 export interface PerkRunFx {
+  /** 붕괴 질주: 마지막 페이즈에 걸은 걸음 */
+  dash?: number;
   /** 스킬을 쓴 계열 */
   fams?: string[];
   /** 들어 본 무기 계열 */
@@ -799,7 +801,8 @@ export interface TurnSet {
 
 /** 방금 쓴 스킬 (화면용): 어디서 어디로 */
 export interface TurnCast {
-  id: SkillId;
+  /** 스킬, 또는 기본 공격이면 무기 */
+  id: SkillId | WeaponId;
   from: number;
   /** 쓰고 난 뒤 선 칸 */
   land: number;
@@ -854,7 +857,7 @@ export interface TurnState {
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */
   noise?: number;
   /** 이번 턴에 손으로 다룬 것 (화면 · 소리) */
-  used?: 'light' | 'douse' | 'lever' | 'bell' | 'read';
+  used?: 'light' | 'douse' | 'lever' | 'bell' | 'read' | 'load';
   kickCd?: number;
   pit?: number;
   sneak?: number;
@@ -866,6 +869,11 @@ export interface TurnState {
   parry?: number;
   /** 무력화된 적 마무리 피해 % (이번 공격 동안만) */
   finish?: number;
+  /** 기본 공격의 무기별 피해 % · 방패 무시 (이번 타격 동안만) */
+  part?: number;
+  sunder?: boolean;
+  /** 석궁이 비어 있다: 다음 공격은 장전 */
+  empty?: boolean;
   /** 직전 턴에 힘을 모았다: 다음 공격은 완벽 공격 */
   focus: boolean;
   /** 이어지는 보스 공격의 가장 나쁜 결과 (0 피함 · 1 막음 · 2 맞음) */

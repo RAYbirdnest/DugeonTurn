@@ -1,8 +1,7 @@
 // 1인칭 스킬 연출 (v6.1): 스킬의 모양(sim/shapes.ts)대로 던전 바닥과 허공에 그린다.
 // 한 번 나타났다가 부드럽게 사라진다. 빠르게 깜빡이는 것은 쓰지 않는다.
 import { drawFxAt } from './fxSprites';
-import type { SkillId } from '../sim/data';
-import { SHAPES } from '../sim/shapes';
+import { type BlowId, isWeaponBlow, shapeOf } from '../sim/shapes';
 import type { TurnCast, TurnSet } from '../sim/types';
 import { drawFire } from './fireArt';
 import { spray } from './impact';
@@ -40,7 +39,10 @@ const TONE = {
   arrow: ['#ffffff', '#ece0b6', '#b49e64'],
   vine: ['#eaffd6', '#94cc64', '#4c7c36'],
 } satisfies Record<string, Tone>;
-const LOOK: Partial<Record<SkillId, keyof typeof TONE>> = {
+const LOOK: Partial<Record<BlowId, keyof typeof TONE>> = {
+  // 기본 공격 (무기)
+  shortbow: 'arrow', recurveBow: 'arrow', longbow: 'arrow', crossbow: 'arrow', bossVladBow: 'blood',
+  crystalStaff: 'arcane', runicStaff: 'arcane', archmageStaff: 'bolt', arcaneWand: 'arcane', grimoire: 'arcane', ancientTome: 'arcane', bossVladTome: 'fire', bossMalokStaff: 'fire', bossMalokBlade: 'fire',
   fireball: 'fire', meteor: 'fire', emberBolt: 'fire', mgDetonate: 'fire',
   frostNova: 'ice', frostLance: 'ice',
   chainLightning: 'bolt', thunderbolt: 'bolt',
@@ -51,7 +53,7 @@ const LOOK: Partial<Record<SkillId, keyof typeof TONE>> = {
   axRend: 'blood', bloodRoar: 'blood', whirlwind: 'steel', axWhirl: 'steel',
   snareArrow: 'vine', bwTrap: 'steel', bwScatter: 'arrow', bwSkyArrow: 'arrow', piercingShot: 'arrow', piercingSnipe: 'arrow', curvedShot: 'arrow', rapidFire: 'arrow',
 };
-const toneOf = (id: SkillId): Tone => TONE[LOOK[id] ?? 'steel'];
+const toneOf = (id: BlowId): Tone => TONE[LOOK[id] ?? 'steel'];
 const cl = (x: number): number => Math.max(0, Math.min(1, x));
 const ease = (x: number): number => 1 - (1 - x) * (1 - x);
 const rnd = (n: number): number => {
@@ -61,7 +63,7 @@ const rnd = (n: number): number => {
 
 /** 맞는 순간 (쓴 뒤 ms). k는 몇 번째로 맞는지 */
 export function castHitAt(c: TurnCast, k: number, width: number): number {
-  const S = SHAPES[c.id];
+  const S = shapeOf(c.id);
   switch (S.kind) {
     case 'blast':
       return c.id === 'meteor' ? 620 : c.id === 'curvedShot' ? 420 : 290;
@@ -82,7 +84,7 @@ export function castHitAt(c: TurnCast, k: number, width: number): number {
     case 'cone': {
       const i = c.hits[k] ?? c.center;
       const d = Math.max(Math.abs((i % width) - (c.from % width)), Math.abs(Math.floor(i / width) - Math.floor(c.from / width)));
-      return 170 + d * (S.kind === 'strip' ? 70 : 34);
+      return 170 + d * (S.kind === 'strip' && !isWeaponBlow(c.id) ? 70 : 34);
     }
     case 'around':
       return (S.a ?? 1) > 1 ? 250 : 190;
@@ -134,7 +136,7 @@ export function castCam(): { lift: number; rush: number; veil: number } {
   let veil = 0;
   for (const f of casts) {
     if (!f.mine || f.c.land === f.c.from) continue;
-    const k = SHAPES[f.c.id].kind;
+    const k = shapeOf(f.c.id).kind;
     if (k === 'leap') lift = Math.max(lift, Math.sin(Math.PI * cl(f.t / 320)));
     if (k === 'dash' || k === 'pass') rush = Math.max(rush, Math.sin(Math.PI * cl(f.t / 280)));
     if (k === 'behind') veil = Math.max(veil, 1 - cl(f.t / 340));
@@ -142,10 +144,10 @@ export function castCam(): { lift: number; rush: number; veil: number } {
   return { lift, rush, veil };
 }
 /** 나를 옮기는 연출이 도는 중 (눈이 멀리까지 미끄러진다) */
-export const castMoving = (): boolean => casts.some((f) => f.mine && f.t < 420 && f.c.land !== f.c.from && SHAPES[f.c.id].kind !== 'behind');
+export const castMoving = (): boolean => casts.some((f) => f.mine && f.t < 420 && f.c.land !== f.c.from && shapeOf(f.c.id).kind !== 'behind');
 
 /** 지나가며 베는 동안은 앞을 보고, 다 지나간 뒤에 돌아본다 */
-export const castHoldsView = (): boolean => casts.some((f) => f.mine && SHAPES[f.c.id].kind === 'pass' && f.c.land !== f.c.from && f.t < 210);
+export const castHoldsView = (): boolean => casts.some((f) => f.mine && shapeOf(f.c.id).kind === 'pass' && f.c.land !== f.c.from && f.t < 210);
 
 const xy = (i: number, W: number): [number, number] => [(i % W) + 0.5, Math.floor(i / W) + 0.5];
 const lift = (p: Spot, k: number): number => p.foot - p.unit * 0.94 * k;
@@ -591,7 +593,7 @@ function hand(v: CastView, f: Fx): { x: number; y: number } {
 export function drawCastFloor(ctx: Ctx, v: CastView, sets: readonly TurnSet[], now: number): void {
   for (const s of sets) drawSet(ctx, v, s, now);
   for (const f of casts) {
-    const S = SHAPES[f.c.id];
+    const S = shapeOf(f.c.id);
     const tone = toneOf(f.c.id);
     const [cx, cy] = xy(f.c.center, v.width);
     const [sx, sy] = xy(f.c.land, v.width);
@@ -602,8 +604,21 @@ export function drawCastFloor(ctx: Ctx, v: CastView, sets: readonly TurnSet[], n
         const d = Math.max(Math.abs(x - fx), Math.abs(y - fy));
         const u = (f.t - 110 - d * (S.kind === 'strip' ? 70 : 34)) / 420;
         if (u < 0 || u > 1) continue;
-        ctx.globalAlpha = (1 - u) * (S.kind === 'strip' ? 0.5 : 0.34);
-        tile(ctx, v, i, S.kind === 'strip' ? '#241a12' : tone[1], 0.47 * (0.7 + 0.3 * ease(u)));
+        const quake = S.kind === 'strip' && !isWeaponBlow(f.c.id);
+        ctx.globalAlpha = (1 - u) * (quake ? 0.5 : 0.34);
+        tile(ctx, v, i, quake ? '#241a12' : tone[1], 0.47 * (0.7 + 0.3 * ease(u)));
+        ctx.globalAlpha = 1;
+      }
+      if (S.kind === 'cone') {
+        // 앞으로 밀려 나가는 물결
+        const u = (f.t - 90) / 430;
+        if (u > 0 && u < 1)
+          for (let k = 0; k < 3; k++) {
+            const q = u - k * 0.13;
+            if (q <= 0) continue;
+            ctx.globalAlpha = (1 - u) * (0.85 - k * 0.24);
+            ringOn(ctx, v, fx, fy, 0.5 + (S.r + 0.2) * ease(q), tone[k === 0 ? 0 : 1], 0.05 + 0.03 * k, 0.1 + 0.22 * k);
+          }
         ctx.globalAlpha = 1;
       }
     } else if (S.kind === 'around') {
@@ -720,7 +735,7 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
     out.push({ z: p.z - near, draw: (ctx) => void v.clip(ctx, p.x - p.unit * wide, p.x + p.unit * wide, p.z, () => draw(ctx, p)) });
   };
   for (const f of casts) {
-    const S = SHAPES[f.c.id];
+    const S = shapeOf(f.c.id);
     const tone = toneOf(f.c.id);
     const id = f.c.id;
     const [cx, cy] = xy(f.c.center, v.width);
@@ -728,7 +743,7 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
     if (S.kind === 'blast') {
       const at = castHitAt(f.c, 0, v.width);
       const u = (f.t - at) / 560;
-      if (u >= 0 && u < 1 && id !== 'mgGravity' && id !== 'snareArrow') add(cx, cy, 2.4, (ctx, p) => blow(ctx, p, u, S.a ?? 1, tone, f.c.center, tone === TONE.fire), 0.4);
+      if (u >= 0 && u < 1 && id !== 'mgGravity' && id !== 'snareArrow') add(cx, cy, 2.4, (ctx, p) => blow(ctx, p, u, isWeaponBlow(id) ? 0.1 : (S.a ?? 1), tone, f.c.center, tone === TONE.fire), 0.4);
       if (id === 'snareArrow' && u >= 0 && u < 1) for (const i of f.c.tiles) for (let k = 0; k < 2; k++) {
         const [x, y] = xy(i, v.width);
         add(x + (rnd(i + k) - 0.5) * 0.7, y + (rnd(i * 3 + k) - 0.5) * 0.7, 0.5, (ctx, p) => shard(ctx, p, Math.sin(Math.PI * Math.min(1, u * 1.15)), 0.42 + 0.2 * rnd(i + k * 7), 'vine', rnd(i * 5 + k), 1 - cl((u - 0.6) / 0.4)));
@@ -762,7 +777,7 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
         ctx.drawImage(boulder(), -rr, -rr, rr * 2, rr * 2);
         ctx.restore();
       }, 9);
-    } else if (S.kind === 'strip') {
+    } else if (S.kind === 'strip' && !isWeaponBlow(id)) {
       for (const i of f.c.tiles) {
         const [x, y] = xy(i, v.width);
         const d = Math.max(Math.abs(x - fx), Math.abs(y - fy));
@@ -857,7 +872,7 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
 /** 모든 것 위에: 날아가는 것 · 번개 · 휩쓰는 호 · 달리는 느낌 */
 export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number): void {
   for (const f of casts) {
-    const S = SHAPES[f.c.id];
+    const S = shapeOf(f.c.id);
     const id = f.c.id;
     const tone = toneOf(id);
     const from = hand(v, f);
@@ -890,6 +905,18 @@ export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number)
       let last = from as { x: number; y: number } | null;
       f.c.hits.forEach((i, k) => {
         const p = mid(i, 0.5);
+        if (tone === TONE.arrow) {
+          // 맞고 튕겨 나가는 화살
+          const q = (f.t - 40 - k * 95) / 130;
+          if (p !== null && last !== null && q >= 0 && q <= 1) {
+            const x = last.x + (p.x - last.x) * ease(q);
+            const y = last.y + (p.y - last.y) * ease(q);
+            streak(ctx, last.x + (x - last.x) * 0.6, last.y + (y - last.y) * 0.6, x, y, v.h * 0.003, tone, 0.5);
+            arrow(ctx, x, y, Math.atan2(p.y - last.y, p.x - last.x), v.h * (k === 0 ? 0.4 * (1 - q * 0.68) : 0.14), 1);
+          }
+          last = p;
+          return;
+        }
         const a = 1 - cl((f.t - 120 - k * 95) / 420);
         if (p !== null && last !== null && f.t > 110 + k * 95) boltLine(ctx, last.x, last.y, p.x, p.y, v.h * 0.004, tone, a, i + k * 13);
         last = p;
@@ -915,7 +942,7 @@ export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number)
         const bow = (k % 2 ? 1 : -1) * (0.4 + 0.3 * k) * Math.sin(Math.PI * q) * v.h * 0.08;
         const x = from.x + (p.x - from.x) * q + bow;
         const y = from.y + (p.y - from.y) * q - Math.abs(bow) * 0.5;
-        if (id === 'arcaneBarrage') {
+        if (tone === TONE.arcane) {
           ctx.globalCompositeOperation = 'lighter';
           glow(ctx, x, y, v.h * 0.07 * (1.2 - q * 0.6), tone, 1);
           ctx.globalCompositeOperation = 'source-over';
@@ -938,7 +965,7 @@ export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number)
       }
     }
     if (!f.mine) continue;
-    if ((S.kind === 'around' && S.a === 1) || S.kind === 'half' || S.kind === 'arc' || S.kind === 'pass') {
+    if ((S.kind === 'around' && S.a === 1) || (S.kind === 'strip' && isWeaponBlow(id)) || S.kind === 'half' || S.kind === 'arc' || S.kind === 'pass') {
       // 화면을 가로지르는 넓은 베기
       const u = (f.t - 90) / 330;
       if (u > 0 && u < 1) {
@@ -1012,14 +1039,14 @@ function streak(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, w: num
 export function castImpacts(v: CastView): number {
   let shake = 0;
   for (const f of casts) {
-    const S = SHAPES[f.c.id];
+    const S = shapeOf(f.c.id);
     if (f.hit || f.t < castHitAt(f.c, 0, v.width)) continue;
     f.hit = true;
     const tone = toneOf(f.c.id);
     const [x, y] = xy(f.c.center, v.width);
     const p = v.at(x, y);
     if (p !== null && (S.kind === 'blast' || S.kind === 'leap' || S.kind === 'cross')) spray(p.x / v.w, lift(p, 0.3) / v.h, -Math.PI / 2, 1.7, S.a === 2 ? 34 : 20, tone[1], tone[2], 1.05);
-    const big = f.c.id === 'meteor' ? 11 : S.kind === 'strip' || S.kind === 'leap' ? 7 : S.kind === 'blast' || S.kind === 'dash' ? 4 : 0;
+    const big = f.c.id === 'meteor' ? 11 : isWeaponBlow(f.c.id) ? (S.kind === 'strip' || S.kind === 'blast' ? 2 : 0) : S.kind === 'strip' || S.kind === 'leap' ? 7 : S.kind === 'blast' || S.kind === 'dash' ? 4 : 0;
     shake = Math.max(shake, f.mine ? big : big * 0.5);
   }
   for (const b of bursts) {

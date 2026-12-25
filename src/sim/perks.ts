@@ -351,7 +351,7 @@ export const ADV_PERKS: readonly PerkDef[] = [
   advPerk('dungeon', 'ap_cartographer', '지도 제작자', 2, '이번 판에 들어선 방 10개마다 주는 피해 +3%', { cartographerPct: 3 }),
   advPerk('dungeon', 'ap_grave_robber', '도굴꾼', 4, '상자를 처음 열 때 15% 확률로 봉인된 서적이 하나 더 들어 있다', { graveRobPct: 15 }),
   advPerk('dungeon', 'ap_last_escape', '마지막 탈출', 6, '탈출 준비 중에 받는 피해 -50%', { lastEscapePct: 50 }),
-  advPerk('dungeon', 'ap_collapse_dash', '붕괴 질주', 8, '마지막 페이즈(붕괴)가 시작되면 이동 속도 +30%', { collapseDashPct: 30 }),
+  advPerk('dungeon', 'ap_collapse_dash', '붕괴 질주', 8, '마지막 페이즈(붕괴)가 시작되면 세 걸음마다 한 걸음은 시간이 흐르지 않는다 (적도 안개도 멈춰 있다)', { collapseDashPct: 30 }),
   advPerk('dungeon', 'ap_quiet_step', '조용한 발', 10, '깨어난 몬스터가 한 턴 늦게 나를 알아챈다', { quietStep: 1 }),
   advPerk('dungeon', 'ap_treasure_sense', '보물 감각', 12, '지도에 아직 안 연 보물 상자가 보인다 (안 가 본 방도)', { treasureSense: 1 }),
   advPerk('dungeon', 'ap_corpse_loot', '시체 뒤지기', 14, '몬스터 시체·쓰러진 모험가 짐을 처음 열 때 물건이 하나 더 나온다', { corpseLoot: 1 }),

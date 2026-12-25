@@ -1,12 +1,84 @@
 // 스킬의 모양 (v6.1): 어느 칸이 맞고, 내가 어디에 서게 되는지 정한다.
 // 규칙(turn.ts)과 조준 화면(fps.ts · turnMap.ts)이 이 계산 하나를 함께 쓰므로, 보이는 칸이 곧 맞는 칸이다. 상태를 바꾸지 않는다.
 import { isBlockingTile } from './constants';
-import type { SkillId } from './data';
+import type { DebuffKind, SkillId, WeaponId } from './data';
 import { groundBlocked, solidGround, groundAt } from './ground';
 import { heroAt } from './heroes';
 import type { Dir, GameState, Monster } from './types';
 import { hasLineOfSight, isVisible } from './vision';
 import { monsterAt } from './world';
+
+// ---- 무기마다 다른 기본 공격 (v6.2) -------------------------------------------------
+
+export interface WeaponShape extends Shape {
+  /** 설명 한 줄 */
+  tag: string;
+  /** 무기 피해에 곱하는 % (기본 100) · 주 대상이 아닌 적 % (기본 100) */
+  power?: number;
+  rest?: number;
+  /** 같은 적을 이만큼 이어 때린다 */
+  hits?: number;
+  /** [칸, %]: 이만큼 떨어져 있으면 피해 + · 바로 옆이면 피해 % */
+  far?: readonly [number, number];
+  near?: number;
+  /** 곁에 다른 적이 없으면 피해 + */
+  alone?: number;
+  /** 이 상태이상에 걸린 적에게 피해 + */
+  hurt?: readonly [DebuffKind, number];
+  /** 방패병의 방패를 무시한다 */
+  sunder?: boolean;
+  /** 막은 다음 공격은 이만큼 밀쳐 낸다 */
+  bash?: number;
+  /** 한 번 쏘면 장전해야 한다 (다른 행동을 하면 저절로) */
+  load?: boolean;
+  /** 맞은 칸의 기름에 불이 붙는다 */
+  fire?: boolean;
+}
+
+export const WEAPON_SHAPES: Readonly<Record<WeaponId, WeaponShape>> = {
+  // 검 · 방패
+  longsword: { kind: 'arc', r: 1, tag: '앞 3칸을 벤다' },
+  shortsword: { kind: 'one', r: 1, hits: 2, power: 72, tag: '앞의 적 하나를 두 번 벤다 (한 번에 72%)' },
+  broadsword: { kind: 'half', r: 1, rest: 80, tag: '앞과 옆 5칸을 휩쓴다 (주 대상 말고는 80%)' },
+  falchion: { kind: 'arc', r: 1, hurt: ['bleed', 35], tag: '앞 3칸을 벤다. 출혈 중인 적에게 피해 +35%' },
+  zweihander: { kind: 'strip', r: 2, rest: 80, tag: '앞으로 폭 3칸, 두 칸 깊이까지 벤다 (주 대상 말고는 80%)' },
+  rapier: { kind: 'line', r: 2, rest: 80, far: [2, 45], tag: '앞으로 2칸을 꿰뚫는다. 두 칸 떨어진 적에게 피해 +45%' },
+  roundShield: { kind: 'one', r: 1, bash: 2, power: 120, tag: '앞의 적을 후려친다. 막은 다음에 치면 두 칸 밀쳐 낸다' },
+  kiteShield: { kind: 'arc', r: 1, bash: 1, tag: '앞 3칸을 후려친다. 막은 다음에 치면 한 칸 밀쳐 낸다' },
+  bossKingSword: { kind: 'half', r: 1, tag: '앞과 옆 5칸을 모두 온전한 피해로 휩쓴다' },
+  bossMalokBlade: { kind: 'strip', r: 2, rest: 90, fire: true, tag: '앞으로 폭 3칸, 두 칸 깊이까지 불길로 벤다 (주 대상 말고는 90%)' },
+  // 도끼
+  greataxe: { kind: 'around', r: 1, a: 1, tag: '둘레 8칸을 한 번에 휩쓴다' },
+  handaxe: { kind: 'one', r: 1, power: 145, sunder: true, tag: '붙어 있는 적 하나를 내려찍는다 (145%). 방패를 무시한다' },
+  bossGolemAxe: { kind: 'around', r: 1, a: 1, bash: 1, tag: '둘레 8칸을 휩쓴다. 막은 다음에 치면 모두 한 칸 밀려난다' },
+  // 단검
+  dagger: { kind: 'one', r: 1, hits: 2, power: 65, tag: '앞의 적을 두 번 찌른다 (한 번에 65%)' },
+  stiletto: { kind: 'one', r: 1, alone: 55, tag: '앞의 적을 깊이 찌른다. 곁에 다른 적이 없으면 피해 +55%' },
+  bossVladDagger: { kind: 'one', r: 1, hits: 3, power: 52, tag: '앞의 적을 세 번 찌른다 (한 번에 52%)' },
+  // 활
+  shortbow: { kind: 'spread', r: 4, n: 2, power: 88, tag: '4칸 안에 화살 두 발 (한 발에 88%). 적이 하나면 두 발 다 맞는다' },
+  recurveBow: { kind: 'chain', r: 5, n: 2, rest: 75, tag: '5칸 안의 적을 맞히고, 튕겨서 곁의 적 하나를 더 맞힌다 (75%)' },
+  longbow: { kind: 'one', r: 7, far: [4, 45], near: 70, tag: '7칸 안의 적 하나. 4칸 넘게 떨어지면 피해 +45%, 바로 옆이면 -30%' },
+  crossbow: { kind: 'line', r: 5, power: 190, rest: 80, load: true, tag: '직선 5칸을 꿰뚫는다 (190%). 쏜 뒤에는 장전해야 한다 (걷거나 막으면 저절로)' },
+  bossVladBow: { kind: 'line', r: 6, rest: 85, tag: '직선 6칸을 꿰뚫는다 (뒤쪽 적은 85%)' },
+  // 마법
+  staff: { kind: 'one', r: 5, tag: '5칸 안의 적 하나에게 비전탄' },
+  crystalStaff: { kind: 'line', r: 5, rest: 65, tag: '직선 5칸을 꿰뚫는 빛줄기 (뒤쪽 적은 65%)' },
+  runicStaff: { kind: 'blast', r: 5, a: 1, rest: 50, tag: '5칸 안에서 3×3으로 터진다 (둘레는 50%)' },
+  archmageStaff: { kind: 'chain', r: 5, n: 3, rest: 60, tag: '5칸 안의 적에서 곁의 적 둘에게 번개가 옮겨간다 (60%)' },
+  arcaneWand: { kind: 'spread', r: 4, n: 2, power: 62, tag: '4칸 안에 비전탄 두 발 (한 발에 62%)' },
+  emberWand: { kind: 'one', r: 4, hurt: ['burn', 40], fire: true, tag: '4칸 안의 적 하나. 화상 입은 적에게 피해 +40%, 기름에 불이 붙는다' },
+  frostWand: { kind: 'one', r: 5, hurt: ['slow', 35], tag: '5칸 안의 적 하나. 둔화된 적에게 피해 +35%' },
+  grimoire: { kind: 'cone', r: 2, power: 120, tag: '앞으로 퍼지는 부채꼴 2칸을 모두 맞힌다 (120%)' },
+  ancientTome: { kind: 'cone', r: 3, rest: 80, power: 115, tag: '앞으로 퍼지는 부채꼴 3칸을 모두 맞힌다 (115%, 주 대상 말고는 80%)' },
+  bossVladTome: { kind: 'cone', r: 3, power: 115, fire: true, tag: '앞으로 퍼지는 부채꼴 3칸을 불태운다 (115%)' },
+  bossMalokStaff: { kind: 'blast', r: 5, a: 1, rest: 75, fire: true, tag: '5칸 안에서 3×3 불길로 터진다 (둘레는 75%)' },
+};
+
+/** 연출과 그림이 쓰는 이름표: 스킬이거나, 기본 공격이면 무기 */
+export type BlowId = SkillId | WeaponId;
+export const isWeaponBlow = (id: BlowId): id is WeaponId => id in WEAPON_SHAPES;
+export const shapeOf = (id: BlowId): Shape => (isWeaponBlow(id) ? WEAPON_SHAPES[id] : SHAPES[id]);
 
 export const DIR_VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 export const ALL_DIRS: readonly Dir[] = ['up', 'right', 'down', 'left'];
@@ -217,8 +289,34 @@ export function dirTo(dx: number, dy: number, keep: Dir): Dir {
  * 스킬이 어디에 맞는지. target은 고른 적, tile은 손으로 겨눈 칸이다.
  * 고르지 않으면 보는 쪽을 먼저, 없으면 가장 많이 맞는 쪽을 고른다.
  */
-export function aimSkill(state: GameState, id: SkillId, want: { target?: number; tile?: number } = {}): Aim {
-  const S = SHAPES[id];
+export const aimSkill = (state: GameState, id: SkillId, want: { target?: number; tile?: number } = {}): Aim => aimShape(state, SHAPES[id], want);
+
+/** 지금 든 무기의 기본 공격이 닿는 곳 */
+export function aimBasic(state: GameState, want: { target?: number; tile?: number } = {}): Aim {
+  const h = state.hero;
+  const a = aimShape(state, WEAPON_SHAPES[h.weapons[h.weaponIdx]], want, true);
+  // 사냥꾼 전사: 닿는 적이 없으면 도끼를 던진다
+  if (a.ok || (h.mods?.hunterWarrior ?? 0) <= 0 || h.classId !== 'barbarian') return a;
+  const far = aimShape(state, { kind: 'one', r: 5 }, want, true);
+  return far.ok ? far : a;
+}
+
+/** 기본 공격이 이 적에게 주는 피해 % */
+export function basicPct(state: GameState, m: Monster, lead: boolean): number {
+  const h = state.hero;
+  const S = WEAPON_SHAPES[h.weapons[h.weaponIdx]];
+  const d = cheb(m.x, m.y, h.x, h.y);
+  let more = 100;
+  if (S.far !== undefined && d >= S.far[0]) more += S.far[1];
+  if (S.hurt !== undefined && (m.debuffs ?? []).some((x) => x.kind === S.hurt?.[0] && x.ticks > 0)) more += S.hurt[1];
+  if (S.alone !== undefined && !state.monsters.some((o) => o !== m && o.alive && cheb(o.x, o.y, m.x, m.y) <= 1)) more += S.alone;
+  let p = Math.floor(((S.power ?? 100) * more) / 100);
+  if (S.near !== undefined && d <= 1) p = Math.floor((p * S.near) / 100);
+  return Math.max(1, lead ? p : Math.floor((p * (S.rest ?? 100)) / 100));
+}
+
+/** stay: 보는 쪽에 적이 있으면 돌아서지 않는다 (기본 공격) */
+export function aimShape(state: GameState, S: Shape, want: { target?: number; tile?: number } = {}, stay = false): Aim {
   const h = state.hero;
   const W = state.width;
   const facing = state.turn?.facing ?? 'down';
@@ -247,7 +345,7 @@ export function aimSkill(state: GameState, id: SkillId, want: { target?: number;
     for (const d of order) {
       const tiles = tilesOf(d).filter(([x, y]) => los(x, y)).map(([x, y]) => at(x, y));
       const hits = first(mobs(tiles));
-      const s = hits.length + (hits.some((m) => m.id === target) ? 100 : 0) + (d === facing && hits.length > 0 ? 0.5 : 0);
+      const s = hits.length + (hits.some((m) => m.id === target) ? 100 : 0) + (d === facing && hits.length > 0 ? (stay ? 50 : 0.5) : 0);
       if (s > score) {
         score = s;
         const [dx, dy] = DIR_VEC[d];
@@ -284,7 +382,7 @@ export function aimSkill(state: GameState, id: SkillId, want: { target?: number;
     let most = 0;
     for (const m of state.monsters) {
       if (!m.alive || !isVisible(state, m.x, m.y) || cheb(m.x, m.y, h.x, h.y) > len) continue;
-      const n = mobs(ray(m.x, m.y, len).map(([x, y]) => at(x, y))).length + (toward(m) === facing ? 0.5 : 0) + (m === lead ? 0.2 : 0);
+      const n = mobs(ray(m.x, m.y, len).map(([x, y]) => at(x, y))).length + (toward(m) === facing ? (stay ? 50 : 0.5) : 0) + (m === lead ? 0.2 : 0);
       if (n > most) {
         most = n;
         best = m;
