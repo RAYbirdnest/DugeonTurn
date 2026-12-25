@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 497aa08 (v6.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 8143줄
+# neon-context-04-rest.txt · 코드 기준 커밋 fe41edc (v6.4.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 8149줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -5678,7 +5678,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1551줄) =====
+===== FILE: src/patchNotes.ts (1557줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5691,6 +5691,12 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '6.4.1',
+    date: '2026-12-25',
+    title: '해골 왕의 뼈 기둥',
+    items: ['해골 왕의 방에 솟는 뼈 기둥에 새 그림이 들어갔다. 도감에도 새 그림으로 나온다'],
+  },
   {
     version: '6.4',
     date: '2026-12-25',
