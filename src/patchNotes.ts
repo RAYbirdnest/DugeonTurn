@@ -11,6 +11,12 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '6.4.1',
+    date: '2026-12-25',
+    title: '해골 왕의 뼈 기둥',
+    items: ['해골 왕의 방에 솟는 뼈 기둥에 새 그림이 들어갔다. 도감에도 새 그림으로 나온다'],
+  },
+  {
     version: '6.4',
     date: '2026-12-25',
     title: '도감과 업적',
