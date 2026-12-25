@@ -5,6 +5,7 @@ import { isRealBoss } from './boss';
 import { askarBlasted } from './boss2';
 import { kickBrazier, placeDevices } from './devices';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
+import { allOver, eachHero, heroAt } from './heroes';
 import { addChest } from './inventory';
 import { defOf } from './monsters';
 import { createRng, type Rng } from './rng';
@@ -13,8 +14,6 @@ import type { GameState, Monster, Room } from './types';
 import { manhattan, pct } from './util';
 import { revealAround } from './vision';
 import { monsterAt } from './world';
-
-const over = (state: GameState): boolean => state.phase === 'dead' || state.phase === 'escaped';
 
 // ---- 만들기 ------------------------------------------------------------------
 
@@ -251,33 +250,40 @@ function trapHurt(state: GameState, m: Monster, normal: number, boss: number, la
 
 /** 다 타들어 간 폭발을 차례로 터뜨린다 (폭발통끼리 이어 터진다) */
 export function stepBombs(state: GameState): void {
-  const t = state.turn;
-  if (t === undefined) return;
-  const queue = t.bombs.filter((b) => b.left <= 0);
-  t.bombs = t.bombs.filter((b) => b.left > 0);
-  for (const b of t.bombs) b.left--;
+  const first = state.turn;
+  if (first === undefined) return;
+  const queue = first.bombs.filter((b) => b.left <= 0);
+  first.bombs = first.bombs.filter((b) => b.left > 0);
+  for (const b of first.bombs) b.left--;
   const W = state.width;
-  const h = state.hero;
   while (queue.length > 0) {
     const b = queue.shift();
     if (b === undefined) break;
     const keg = b.at !== undefined;
     if (keg && state.ground !== undefined) state.ground[b.at ?? 0] = G_NONE;
-    t.struck.push(...b.tiles);
-    t.noise = Math.max(t.noise ?? 0, 9);
+    eachHero(state, () => {
+      const t = state.turn;
+      if (t === undefined) return;
+      t.struck.push(...b.tiles);
+      t.noise = Math.max(t.noise ?? 0, 9);
+    });
     state.events.push({ type: 'warn', text: keg ? '폭발통이 터졌다!' : `${b.name}의 잔해가 터졌다!` });
-    if (b.tiles.includes(h.y * W + h.x)) {
-      const dmg = Math.max(3, pct(pct(h.maxHp, keg ? 18 : 14), t.guard !== '' ? 50 : 100));
+    eachHero(state, () => {
+      const h = state.hero;
+      if (!b.tiles.includes(h.y * W + h.x)) return;
+      const dmg = Math.max(3, pct(pct(h.maxHp, keg ? 18 : 14), (state.turn?.guard ?? '') !== '' ? 50 : 100));
       state.events.push({ type: 'monsterHit', text: `폭발에 휘말렸다 · 피해 ${dmg}` });
       hurtHero(state, dmg, `${b.name}의 폭발에 휘말려 쓰러졌다`);
-      if (over(state)) return;
-    }
+    });
+    // 영웅이 쓰러지면 불러온 칸이 바뀔 수 있어 턴 상태를 다시 잡는다
+    const t = state.turn;
+    if (allOver(state) || t === undefined) return;
     for (const m of [...state.monsters]) {
       if (m.alive && b.tiles.includes(m.y * W + m.x)) {
         trapHurt(state, m, keg ? 50 : 35, keg ? 9 : 8, '폭발');
         if (keg) askarBlasted(state, m);
       }
-      if (over(state)) return;
+      if (allOver(state)) return;
     }
     for (const i of b.tiles) {
       if (state.ground?.[i] === G_BARREL) {
@@ -299,14 +305,15 @@ export function stepHazards(state: GameState): void {
   const t = state.turn;
   if (t === undefined || state.ground === undefined) return;
   const W = state.width;
-  const h = state.hero;
   if (spikesUp(state)) {
-    if (groundAt(state, h.x, h.y) === G_SPIKE) {
+    eachHero(state, () => {
+      const h = state.hero;
+      if (groundAt(state, h.x, h.y) !== G_SPIKE) return;
       const dmg = Math.max(2, pct(h.maxHp, 6));
       state.events.push({ type: 'monsterHit', text: `가시가 솟았다 · 피해 ${dmg}` });
       hurtHero(state, dmg, '솟아오른 가시에 쓰러졌다');
-      if (over(state)) return;
-    }
+    });
+    if (allOver(state)) return;
     for (const m of [...state.monsters]) if (m.alive && groundAt(state, m.x, m.y) === G_SPIKE) trapHurt(state, m, 22, 4, '가시');
   }
   for (const m of [...state.monsters]) if (m.alive && burning(state, m.y * W + m.x)) trapHurt(state, m, 14, 3, '불길');
@@ -356,7 +363,7 @@ export function pushMonster(state: GameState, m: Monster, dx: number, dy: number
     trapHurt(state, other, 8, 3, '충돌');
     return 'stopped';
   }
-  if (state.hero.x === x && state.hero.y === y) return 'stopped';
+  if (heroAt(state, x, y)) return 'stopped';
   m.x = x;
   m.y = y;
   return 'moved';
@@ -370,7 +377,7 @@ export function moveBarrel(state: GameState, from: number, dx: number, dy: numbe
   const x = (from % W) + dx;
   const y = Math.floor(from / W) + dy;
   const to = y * W + x;
-  if (x < 0 || y < 0 || x >= W || y >= state.height || isBlockingTile(state.tiles[to]) || monsterAt(state, x, y) !== undefined) return false;
+  if (x < 0 || y < 0 || x >= W || y >= state.height || isBlockingTile(state.tiles[to]) || monsterAt(state, x, y) !== undefined || heroAt(state, x, y)) return false;
   if (g[to] === G_BARREL || g[to] >= G_STAIRS || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((s) => s.x === x && s.y === y) || state.exits.some((e) => e.x === x && e.y === y)) return false;
   const lit = state.turn?.bombs.find((b) => b.at === from);
   g[from] = G_NONE;

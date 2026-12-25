@@ -2,6 +2,7 @@
 import { defOf } from './monsters';
 import { GAUGE_MAX, isBlockingTile } from './constants';
 import { groundBlocked } from './ground';
+import { standing } from './heroes';
 import type { GameState, Monster } from './types';
 import { manhattan } from './util';
 
@@ -57,7 +58,7 @@ export function distanceField(state: GameState, sources: readonly { x: number; y
 
 /** 턴제: 영웅 쪽으로 한 칸 */
 export function stepToward(state: GameState, m: Monster, field: Int16Array): void {
-  moveToward(state, m, field, [state.hero]);
+  moveToward(state, m, field, standing(state));
 }
 
 function moveToward(state: GameState, m: Monster, field: Int16Array, targets: readonly { x: number; y: number }[]): void {

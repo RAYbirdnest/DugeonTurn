@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 4092ce4 (v5.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7642줄
+# neon-context-04-rest.txt · 코드 기준 커밋 bea9c70 (v6.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 27개 · 7700줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -2890,17 +2890,19 @@ export function cleanMerchants(raw: unknown, cleanItem: (v: unknown) => Item | n
 }
 
 
-===== FILE: src/net/guestCmd.ts (147줄) =====
+===== FILE: src/net/guestCmd.ts (170줄) =====
 // 파티원 입력 검사: 방장은 파티원이 보낸 입력을 그대로 sim에 넣지 않는다.
 // 모양이 틀리거나 모르는 값이면 버린다 (예전 버전 화면·조작된 기기가 방장 판을 깨지 않게).
 // 아래 표는 Record<타입, true>라서 sim에 방향·행동·아이템·등급이 늘면 여기서 타입 오류가 난다 (같이 고칠 것).
 import type { Grade, ItemId } from '../sim/data';
-import type { Cmd, Dir, EquipSlot, HeroAction } from '../sim/types';
+import type { Cmd, Dir, EquipSlot, HeroAction, PatternGrade, TurnAction } from '../sim/types';
 
 const DIR_SET: Record<Dir, true> = { up: true, down: true, left: true, right: true };
 const GRADE_SET: Record<Grade, true> = { perfect: true, great: true, good: true, bad: true, miss: true };
 const ITEM_SET: Record<ItemId, true> = { potion: true, axe: true, star: true, key: true };
 const ACTION_SET: Record<HeroAction, true> = { basic: true, classSkill: true, classSkill2: true, weaponSkill: true, approach: true, retreatStep: true, move: true };
+const TURN_SET: Record<TurnAction, true> = { basic: true, classSkill: true, classSkill2: true, weaponSkill: true, kick: true };
+const PATTERN_SET: Record<PatternGrade, true> = { perfect: true, great: true, good: true };
 const SLOT_SET: Record<EquipSlot, true> = { main: true, sub: true, head: true, chest: true, legs: true, feet: true, hands: true, cloak: true, ring1: true, ring2: true, neck: true, bag: true, pouch: true };
 
 /** 아이템·상자·판정 번호의 상한 (음수는 없다) */
@@ -2932,8 +2934,29 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
   switch (c.kind) {
     case 'move': {
       const dir = cleanDir(c.dir);
-      return dir === null ? null : { kind: 'move', dir };
+      return dir === null ? null : { kind: 'move', dir, ...(c.keep === true ? { keep: true } : {}) };
     }
+    case 'face': {
+      const dir = cleanDir(c.dir);
+      return dir === null ? null : { kind: 'face', dir };
+    }
+    case 'tact': {
+      const action = oneOf(TURN_SET, c.action);
+      if (action === null) return null;
+      const target = id('target');
+      const tile = id('tile');
+      const finish = oneOf(PATTERN_SET, c.finish);
+      return { kind: 'tact', action, ...(target !== null ? { target } : {}), ...(tile !== null ? { tile } : {}), ...(finish !== null ? { finish } : {}) };
+    }
+    case 'wait':
+      // 막기 패턴 결과는 공격이 떨어질 때 guard로 따로 온다
+      return { kind: 'wait' };
+    case 'guard': {
+      const grade = oneOf(PATTERN_SET, c.grade);
+      return grade === null ? null : { kind: 'guard', grade };
+    }
+    case 'descend':
+      return c.no === true ? { kind: 'descend', no: true } : { kind: 'descend' };
     case 'check': {
       const i = id('id');
       const grade = oneOf(GRADE_SET, c.grade);
@@ -3039,18 +3062,18 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
 }
 
 
-===== FILE: src/net/sync.ts (177줄) =====
+===== FILE: src/net/sync.ts (195줄) =====
 // 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
 // 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
 import { mateViews } from '../sim/party';
 import type { GameEvent, GameState } from '../sim/types';
 
 /** 보내지 않는 칸: 파티 정보(방장만), 내 창고(파티원 것), 이번 틱 이벤트(따로 보냄), 난수 */
-const SKIP = new Set(['party', 'stashLeft', 'events', 'rng', 'lootRng', 'rival', 'mates']);
+const SKIP = new Set(['party', 'squad', 'stashLeft', 'events', 'rng', 'lootRng', 'rival', 'mates']);
 /** 원소마다 따로 비교하는 목록 */
 const LISTS = new Set(['monsters', 'containers', 'rooms']);
 /** 칸마다 비교하는 숫자 배열 */
-const ARRS = new Set(['tiles', 'roomOf', 'explored', 'collapsed']);
+const ARRS = new Set(['tiles', 'roomOf', 'explored', 'collapsed', 'ground']);
 
 type Typed = Uint8Array | Int16Array;
 
@@ -3078,6 +3101,8 @@ export interface ViewDelta {
   f?: Record<string, unknown>;
   l?: Record<string, ListDelta>;
   a?: Record<string, ArrDelta>;
+  /** 값이 없어진 칸 (null과 구별한다) */
+  u?: string[];
 }
 
 export function newCache(): ViewCache {
@@ -3112,14 +3137,22 @@ export function diffView(state: GameState, cache: ViewCache, extra: Record<strin
     fields[k] = rec[k];
   }
   for (const [k, v] of Object.entries(fields)) {
-    const s = JSON.stringify(v ?? null);
+    if (v === undefined) {
+      if (!cache.fields.delete(k)) continue;
+      (d.u ??= []).push(k);
+      any = true;
+      continue;
+    }
+    const s = JSON.stringify(v);
     if (cache.fields.get(k) === s) continue;
     cache.fields.set(k, s);
-    (d.f ??= {})[k] = v ?? null;
+    (d.f ??= {})[k] = v;
     any = true;
   }
   for (const k of LISTS) {
     const list = rec[k] as unknown[];
+    // 처음에는 빈 목록도 보낸다 (받는 쪽에 목록이 있어야 한다)
+    const first = !cache.lists.has(k);
     const prev = cache.lists.get(k) ?? [];
     const next: string[] = new Array<string>(list.length);
     const c: [number, unknown][] = [];
@@ -3128,7 +3161,7 @@ export function diffView(state: GameState, cache: ViewCache, extra: Record<strin
       next[i] = s;
       if (prev[i] !== s) c.push([i, list[i]]);
     }
-    if (c.length > 0 || prev.length !== list.length) {
+    if (first || c.length > 0 || prev.length !== list.length) {
       (d.l ??= {})[k] = { n: list.length, c };
       any = true;
     }
@@ -3162,6 +3195,7 @@ export function diffView(state: GameState, cache: ViewCache, extra: Record<strin
 /** 받은 조각을 state에 덮어쓴다 (처음에는 빈 객체에 판 전체) */
 export function applyView(state: GameState, d: ViewDelta): void {
   const rec = state as unknown as Record<string, unknown>;
+  for (const k of d.u ?? []) delete rec[k];
   if (d.f !== undefined) for (const [k, v] of Object.entries(d.f)) rec[k] = v;
   if (d.l !== undefined) {
     for (const [k, ld] of Object.entries(d.l)) {
@@ -3184,7 +3218,7 @@ export function applyView(state: GameState, d: ViewDelta): void {
 // ---- 주고받는 말 ----------------------------------------------------------------
 
 import type { ClassId, Difficulty, DungeonTheme } from '../sim/data';
-import type { Cmd, Dir, EquipSlot, Item } from '../sim/types';
+import type { Cmd, EquipSlot, Item } from '../sim/types';
 
 /** 파티원 → 방장 */
 export type GuestMsg =
@@ -3193,7 +3227,6 @@ export type GuestMsg =
   | { t: 'join'; run: string; build?: string; name: string; classId: ClassId; perks: string[]; skills?: string[]; camp?: unknown; loadout: Partial<Record<EquipSlot, Item>>; bag: Item[]; pocket: Item[]; adv?: unknown }
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
-  | { t: 'dir'; d: Dir | null }
   | { t: 'leave' }
   /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
   | { t: 'watch'; on: boolean };
@@ -3211,10 +3244,18 @@ export type HostMsg =
   | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
   | { t: 'unwatch' };
 
-/** 파티원 칸의 쓰러짐 정보 (보는 판에 덧붙여 보낸다) */
+/** 파티원 칸의 정보 (보는 판에 덧붙여 보낸다) */
 export interface SlotExtra {
+  /** 쓰러진 뒤 남은 턴 · 일으키는 손길 */
   downTicks: number;
   revive: number;
+  /** 이번 턴에 행동했다 · 행동한 뒤 동료를 기다려야 한다 · 막기 패턴을 할 차례다 · 내려가자고 했다 */
+  acted: boolean;
+  hold: boolean;
+  guarding: boolean;
+  wantDown: boolean;
+  /** 이번에 남은 시간 (key가 바뀌면 새로 센다). 없으면 기다리는 사람이 없다 */
+  due: { key: number; ms: number } | null;
 }
 
 
@@ -5264,7 +5305,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1466줄) =====
+===== FILE: src/patchNotes.ts (1483줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5277,6 +5318,23 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '6.0',
+    date: '2026-12-25',
+    title: '함께 내려가는 던전: 파티 2명',
+    items: [
+      '파티 던전이 다시 열렸다. 친구와 둘이 1인칭 턴제 던전에 들어간다',
+      '내 행동은 고르는 즉시 나가고, 둘 다 행동하면 적이 움직인다. 한 명이 밀고 한 명이 치는 식으로 손발을 맞출 수 있다',
+      '서로 기다리는 건 위험할 때뿐이다. 한 명이 행동하면 다른 한 명은 10초 안에 고르고, 시간이 지나면 막기로 넘어간다. 적이 없으면 각자 자유롭게 걷는다',
+      '같은 공격을 둘이 동시에 막는다. 완벽하게 막으면 바로 옆 동료도 함께 지켜 준다',
+      '눈앞에 동료가 보인다. 휘두르고 맞고 쓰러지는 모습, 때린 피해(하늘색)까지 보이고, 작은 지도와 왼쪽 판이 동료가 있는 쪽을 알려 준다',
+      '적이 준비한 공격이 동료를 노리면 이름 옆에 「→ 동료」가 붙는다',
+      '쓰러지면 30턴 안에 옆 동료가 「일으키기」를 세 번 하면 일어난다. 시간이 지나면 사망하고 장비는 그 자리에 남는다',
+      '아래층은 둘이 뜻이 맞을 때 함께 내려간다. 탈출은 각자 하고, 먼저 나온 사람은 남은 동료를 관전할 수 있다',
+      '둘이 들어가면 적의 체력이 60% 늘고, 보스와 네임드가 떨어뜨리는 물건은 두 배가 된다',
+      '한 턴 안에서 동료와 자리를 바꿀 수 있다. 동료가 있는 칸으로 걸어가면 된다',
+    ],
+  },
   {
     version: '5.3',
     date: '2026-12-25',

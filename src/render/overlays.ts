@@ -323,8 +323,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       ctx.lineTo(mx - r, my + r);
       ctx.stroke();
       ctx.restore();
-      const sec = Math.ceil((m.downTicks * TICK_MS) / 1000);
-      text(ctx, `${m.name} · 구조 ${sec}초`, mx, my - r - 12, 11, '#ff9a8a', 'center', true);
+      text(ctx, `${m.name} · 구조 ${m.downTicks}턴`, mx, my - r - 12, 11, '#ff9a8a', 'center', true);
     } else {
       const combat = m.phase === 'combat';
       ctx.beginPath();

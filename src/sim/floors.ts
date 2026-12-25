@@ -1,5 +1,6 @@
 // 층 (v5.0): 깊을수록 적이 강하고 전리품이 좋다. 탈출구는 층마다 새로 열린다.
 import { isRealBoss } from './boss';
+import { squadHpPct } from './heroes';
 import { pct } from './util';
 import type { GameState, Monster } from './types';
 
@@ -27,5 +28,5 @@ export function floorDmgPct(state: GameState, m: Monster): number {
 export function toughen(state: GameState, m: Monster): void {
   if (state.floor === undefined) return;
   const p = at(isRealBoss(m) ? BOSS_HP : FLOOR_HP, state.floor);
-  m.hp = m.maxHp = pct(m.maxHp, p);
+  m.hp = m.maxHp = pct(pct(m.maxHp, p), squadHpPct(state));
 }

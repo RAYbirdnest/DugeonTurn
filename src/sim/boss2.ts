@@ -3,6 +3,7 @@ import { bossPattern } from './turn';
 import { defOf } from './monsters';
 import { G_BARREL, G_NONE, groundAt, groundBlocked, solidAt } from './ground';
 import { lightBarrel } from './terrain';
+import { heroAt } from './heroes';
 import { isLit, torchesOf, torchOut } from './torch';
 import { rngPercent } from './rng';
 import { createMonster } from './dungeon';
@@ -20,7 +21,7 @@ export function isoldeInDark(state: GameState, m: Monster): boolean {
 const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
 function empty(state: GameState, x: number, y: number): boolean {
-  return !solidAt(state, x, y) && !groundBlocked(state, y * state.width + x) && monsterAt(state, x, y) === undefined && !(state.hero.x === x && state.hero.y === y);
+  return !solidAt(state, x, y) && !groundBlocked(state, y * state.width + x) && monsterAt(state, x, y) === undefined && !heroAt(state, x, y);
 }
 
 /** 나에게서 lo~hi칸 떨어진 빈칸 (보이는 곳) */

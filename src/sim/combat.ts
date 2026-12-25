@@ -132,6 +132,7 @@ import { addTrainXp } from './camp';
 import { ITEM_BASES, THROW_STATS, itemTitle, makeItem, monsterLoot, rollItem } from './items';
 import { rngNext, rngPercent } from './rng';
 import type { TurnWind, Check, CheckAffix, Cmd, CombatFx, Debuff, Encounter, EventType, GameEvent, GameState, Hero, HeroAction, Monster, PerkFx, PerkRunFx, SkillFx } from './types';
+import { allOver, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { hasLineOfSight } from './vision';
 import { roleOf } from './roles';
 import { clamp, manhattan, pct } from './util';
@@ -2368,6 +2369,12 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   if (state.turn !== undefined && roleOf(m.kind) === 'bomber') leaveBomb(state, m, def.name);
   const xp = pct(def.xp, runXpPct(state));
   h.runXp = (h.runXp ?? 0) + xp;
+  // 파티: 처치 기록과 경험치는 함께 있는 모두가 받는다
+  state.squad?.forEach((p, i) => {
+    if (i === state.me || !isActive(p)) return;
+    p.kills[m.kind] = (p.kills[m.kind] ?? 0) + 1;
+    p.hero.runXp = (p.hero.runXp ?? 0) + xp;
+  });
   log(state, 'kill', `${def.name} 처치${xp > 0 ? ` · 경험치 +${xp}` : ''}`);
   if (def.named !== undefined) {
     log(state, 'warn', `네임드 처치! ${def.name}`);
@@ -2415,7 +2422,9 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
             log(state, 'info', `선두 교체: ${defOf(state, state.monsters[nxt]).name} (거리 ${aEnc.distance})`);
           }
         });
-  if (!personalDone) createCorpse(state, m, monsterLoot(state, m));
+  // 파티: 보스와 네임드는 두 사람 몫을 떨어뜨린다
+  const twice = state.squad !== null && state.squad.filter((p) => p.phase !== 'dead').length > 1 && (def.boss === true || def.named !== undefined);
+  if (!personalDone) createCorpse(state, m, twice ? [...monsterLoot(state, m), ...monsterLoot(state, m)] : monsterLoot(state, m));
   onBossGuardKilled(state, m);
   onBossKilled(state, enc, m);
   enc.followerIds = enc.followerIds.filter((id) => id !== m.id && state.monsters[id].alive);
@@ -3290,7 +3299,7 @@ export function bossTick(state: GameState, m: Monster, pattern: (name: string, t
       const x = m.x + dx;
       const y = m.y + dy;
       if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) continue;
-      if ((state.hero.x === x && state.hero.y === y) || state.monsters.some((o) => o.alive && o !== g && o.x === x && o.y === y)) continue;
+      if (heroAt(state, x, y) || state.monsters.some((o) => o.alive && o !== g && o.x === x && o.y === y)) continue;
       g.x = x;
       g.y = y;
       break;
@@ -3300,12 +3309,18 @@ export function bossTick(state: GameState, m: Monster, pattern: (name: string, t
 
 /** 깨어 있는 몬스터의 쿨타임 · 디버프 · 그로기를 한 틱 흘린다 */
 export function turnTickMonsters(state: GameState): void {
-  const h = state.hero;
-  const awake = state.monsters.filter((m) => m.alive && m.active).sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
+  const awake = state.monsters.filter((m) => m.alive && m.active).sort((a, b) => nearHero(state, a.x, a.y) - nearHero(state, b.x, b.y) || a.id - b.id);
   for (const m of awake) {
     turnFight(state, m, [], 1, (enc) => tickMonsterCds(state, enc));
-    if (state.phase === 'dead') return;
+    if (allOver(state)) return;
   }
+  eachHero(state, () => skillTick(state, awake));
+}
+
+/** 내 기술이 남긴 효과 한 틱 (가까운 적부터) */
+function skillTick(state: GameState, list: readonly Monster[]): void {
+  const h = state.hero;
+  const awake = state.squad === null ? list : [...list].sort((a, b) => manhattan(a.x, a.y, h.x, h.y) - manhattan(b.x, b.y, h.x, h.y) || a.id - b.id);
   const lead = awake.find((m) => m.alive);
   if (lead === undefined) return;
   const d = Math.max(Math.abs(lead.x - h.x), Math.abs(lead.y - h.y));
