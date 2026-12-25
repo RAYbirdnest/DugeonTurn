@@ -1,4 +1,4 @@
-// 함께 싸우는 몬스터 (v6.6): 둘러싸기 · 사수 곁 지키기 · 몰아치기 · 도망쳐 알리기. 일반 던전의 층 탐험에서만 쓴다.
+// 함께 싸우는 몬스터 (v6.6): 둘러싸기 · 사수 곁 지키기 · 몰아치기 · 도망쳐 알리기. 층 탐험에서만 쓴다.
 import { isBlockingTile } from './constants';
 import { groundBlocked } from './ground';
 import { heroAt } from './heroes';
@@ -18,8 +18,8 @@ export const WARD_CUT_PCT = 60;
 
 const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
-/** 일반 던전의 층 탐험 */
-export const teamwork = (state: GameState): boolean => state.floor !== undefined && state.difficulty === 'normal' && state.training !== true;
+/** 층 탐험 (일반 · 나이트메어) */
+export const teamwork = (state: GameState): boolean => state.floor !== undefined && state.training !== true;
 
 const open = (state: GameState, x: number, y: number): boolean => {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
@@ -88,7 +88,7 @@ export function flee(state: GameState, m: Monster): boolean {
   const t = state.turn;
   if (t === undefined) return false;
   if (m.flee === undefined) {
-    if (!teamwork(state) || (state.floor ?? 1) < 2 || m.fled === true || m.tier !== 'normal' || m.kind === 'mimic' || m.kind === 'stalker' || m.hp * 100 >= m.maxHp * FLEE_HP_PCT) return false;
+    if (!teamwork(state) || (state.floor ?? 1) < 2 || m.fled === true || m.tier === 'nightmare' || (m.tier === 'elite' && state.difficulty !== 'nightmare') || m.trait !== undefined || m.kind === 'mimic' || m.kind === 'stalker' || m.hp * 100 >= m.maxHp * FLEE_HP_PCT) return false;
     const def = defOf(state, m);
     if (def.boss === true || def.named !== undefined || m.bossSummon === true) return false;
     if (state.monsters.some((o) => o !== m && o.alive && o.active && cheb(o.x, o.y, m.x, m.y) <= 7)) return false;
