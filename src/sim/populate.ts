@@ -206,8 +206,8 @@ export function populateDungeon(state: GameState): void {
     toughen(state, m);
     // 혼자 하는 던전: 처음에는 나를 모른다
     if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare');
-    if (floor !== undefined && diff !== 'nightmare' && tier !== 'normal' && MONSTERS[kind].named === undefined && MONSTERS[kind].boss !== true) {
-      const t = rollTrait(kind, mates, rng);
+    if (floor !== undefined && tier !== 'normal' && MONSTERS[kind].named === undefined && MONSTERS[kind].boss !== true) {
+      const t = rollTrait(kind, mates, rng, diff === 'nightmare');
       if (t !== undefined) m.trait = t;
     }
     state.monsters.push(m);
@@ -239,10 +239,10 @@ export function populateDungeon(state: GameState): void {
       for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, tierNow('elite'));
     } else {
       const strong = mut === 'champions';
-      const [lo, hi] = floor === undefined || diff === 'nightmare' ? [diff === 'nightmare' ? 2 : 1, 3] : roomFoes(state.dungeonTheme ?? 'dungeon', floor);
+      const [lo, hi] = floor === undefined ? [diff === 'nightmare' ? 2 : 1, 3] : roomFoes(state.dungeonTheme ?? 'dungeon', floor, diff === 'nightmare');
       const base = Math.max(1, rng.int(lo, hi) - (strong ? 1 : 0));
       // 짜인 무리: 서로 돕는 종류끼리, 함께 자거나 함께 깨어 있다
-      const squad = floor === undefined || diff === 'nightmare' ? null : pickSquad(state.dungeonTheme ?? 'dungeon', floor, base, rng);
+      const squad = floor === undefined ? null : pickSquad(state.dungeonTheme ?? 'dungeon', floor, base, rng);
       const n = base + (strong ? 0 : squad?.more ?? 0);
       let lead: Monster | null = null;
       for (let k = 0; k < n; k++) {
@@ -276,7 +276,7 @@ export function populateDungeon(state: GameState): void {
   }
 
   // 순찰대: 2층부터 한 무리가 방과 방 사이를 돌아다닌다
-  if (floor !== undefined && floor >= 2 && diff !== 'nightmare' && mut !== 'restless' && plain.length >= 4) {
+  if (floor !== undefined && floor >= 2 && mut !== 'restless' && plain.length >= 4) {
     const from = plain[rng.int(0, plain.length - 1)];
     const c = center(from);
     const rooms = [...plain].sort((a, b) => manhattan(center(a).x, center(a).y, c.x, c.y) - manhattan(center(b).x, center(b).y, c.x, c.y) || a.id - b.id).slice(0, 5).map((q) => q.id);

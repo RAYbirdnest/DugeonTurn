@@ -44,11 +44,20 @@ const ROOM_FOES: Readonly<Record<DungeonTheme, readonly (readonly [number, numbe
   castle: [[1, 3], [1, 3], [2, 3]],
   inferno: [[1, 3], [1, 3], [1, 3]],
 };
+/** 나이트메어: 거의 모두 정예라 한 마리가 무겁다. 쉬운 지하미궁만 수를 늘린다 (v6.7) */
+const ROOM_FOES_NM: Readonly<Record<DungeonTheme, readonly (readonly [number, number])[]>> = {
+  dungeon: [[2, 3], [3, 3], [3, 4]],
+  castle: [[2, 3], [2, 3], [2, 3]],
+  inferno: [[2, 3], [2, 3], [2, 3]],
+};
+/** 정예가 특성을 가질 확률 % (나이트메어는 정예가 흔해서 낮다) */
+const TRAIT_PCT = 80;
+const TRAIT_PCT_NM = 40;
 /** 일반 던전: 층마다 정예가 나올 확률 % */
 const ELITE_PCT: readonly number[] = [14, 24, 34];
 
 const at = <T>(list: readonly T[], floor: number): T => list[Math.max(0, Math.min(list.length - 1, floor - 1))];
-export const roomFoes = (theme: DungeonTheme, floor: number): readonly [number, number] => at(ROOM_FOES[theme], floor);
+export const roomFoes = (theme: DungeonTheme, floor: number, nightmare = false): readonly [number, number] => at((nightmare ? ROOM_FOES_NM : ROOM_FOES)[theme], floor);
 export const elitePct = (floor: number): number => at(ELITE_PCT, floor);
 
 /** 이 방의 편성. 한 마리뿐이거나 이번에는 아니면 null */
@@ -79,11 +88,11 @@ export const TRAITS: Readonly<Record<TraitId, { name: string; desc: string }>> =
 export const CHIEF_RANGE = 4;
 export const CHIEF_CUT_PCT = 75;
 
-/** 정예에게 특성을 준다 (열에 여덟). 이미 비슷한 역할이면 다른 특성으로 */
-export function rollTrait(kind: MonsterKind, mates: number, rng: Rng): TraitId | undefined {
+/** 정예에게 특성을 준다 (일반은 열에 여덟, 나이트메어는 열에 넷). 이미 비슷한 역할이면 다른 특성으로 */
+export function rollTrait(kind: MonsterKind, mates: number, rng: Rng, nightmare = false): TraitId | undefined {
   const roll = rng.int(0, 99);
   const k = rng.int(0, 99);
-  if (roll >= 80) return undefined;
+  if (roll >= (nightmare ? TRAIT_PCT_NM : TRAIT_PCT)) return undefined;
   const role = roleOf(kind);
   const list = (['chief', 'swift', 'spite', 'blood'] as const).filter((t) => (t !== 'chief' || mates > 1) && (t !== 'spite' || role !== 'bomber') && (t !== 'blood' || role !== 'leech') && (t !== 'swift' || (role !== 'archer' && role !== 'healer')));
   return list[k % list.length];

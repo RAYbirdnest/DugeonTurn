@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 548d49e (v6.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 42개 · 20053줄
+# neon-context-01-sim.txt · 코드 기준 커밋 758694e (v6.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 42개 · 20062줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -13171,8 +13171,8 @@ export function populateDungeon(state: GameState): void {
     toughen(state, m);
     // 혼자 하는 던전: 처음에는 나를 모른다
     if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare');
-    if (floor !== undefined && diff !== 'nightmare' && tier !== 'normal' && MONSTERS[kind].named === undefined && MONSTERS[kind].boss !== true) {
-      const t = rollTrait(kind, mates, rng);
+    if (floor !== undefined && tier !== 'normal' && MONSTERS[kind].named === undefined && MONSTERS[kind].boss !== true) {
+      const t = rollTrait(kind, mates, rng, diff === 'nightmare');
       if (t !== undefined) m.trait = t;
     }
     state.monsters.push(m);
@@ -13204,10 +13204,10 @@ export function populateDungeon(state: GameState): void {
       for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, tierNow('elite'));
     } else {
       const strong = mut === 'champions';
-      const [lo, hi] = floor === undefined || diff === 'nightmare' ? [diff === 'nightmare' ? 2 : 1, 3] : roomFoes(state.dungeonTheme ?? 'dungeon', floor);
+      const [lo, hi] = floor === undefined ? [diff === 'nightmare' ? 2 : 1, 3] : roomFoes(state.dungeonTheme ?? 'dungeon', floor, diff === 'nightmare');
       const base = Math.max(1, rng.int(lo, hi) - (strong ? 1 : 0));
       // 짜인 무리: 서로 돕는 종류끼리, 함께 자거나 함께 깨어 있다
-      const squad = floor === undefined || diff === 'nightmare' ? null : pickSquad(state.dungeonTheme ?? 'dungeon', floor, base, rng);
+      const squad = floor === undefined ? null : pickSquad(state.dungeonTheme ?? 'dungeon', floor, base, rng);
       const n = base + (strong ? 0 : squad?.more ?? 0);
       let lead: Monster | null = null;
       for (let k = 0; k < n; k++) {
@@ -13241,7 +13241,7 @@ export function populateDungeon(state: GameState): void {
   }
 
   // 순찰대: 2층부터 한 무리가 방과 방 사이를 돌아다닌다
-  if (floor !== undefined && floor >= 2 && diff !== 'nightmare' && mut !== 'restless' && plain.length >= 4) {
+  if (floor !== undefined && floor >= 2 && mut !== 'restless' && plain.length >= 4) {
     const from = plain[rng.int(0, plain.length - 1)];
     const c = center(from);
     const rooms = [...plain].sort((a, b) => manhattan(center(a).x, center(a).y, c.x, c.y) - manhattan(center(b).x, center(b).y, c.x, c.y) || a.id - b.id).slice(0, 5).map((q) => q.id);
@@ -16271,7 +16271,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/squads.ts (96줄) =====
+===== FILE: src/sim/squads.ts (105줄) =====
 // 짜인 무리와 정예 특성 (v6.6). 깊은 층일수록 방의 적이 서로 돕는 편성으로 나온다. 행동은 turn.ts, 피해 규칙은 combat.ts.
 import type { DungeonTheme, MonsterKind } from './data';
 import { roleOf } from './roles';
@@ -16318,11 +16318,20 @@ const ROOM_FOES: Readonly<Record<DungeonTheme, readonly (readonly [number, numbe
   castle: [[1, 3], [1, 3], [2, 3]],
   inferno: [[1, 3], [1, 3], [1, 3]],
 };
+/** 나이트메어: 거의 모두 정예라 한 마리가 무겁다. 쉬운 지하미궁만 수를 늘린다 (v6.7) */
+const ROOM_FOES_NM: Readonly<Record<DungeonTheme, readonly (readonly [number, number])[]>> = {
+  dungeon: [[2, 3], [3, 3], [3, 4]],
+  castle: [[2, 3], [2, 3], [2, 3]],
+  inferno: [[2, 3], [2, 3], [2, 3]],
+};
+/** 정예가 특성을 가질 확률 % (나이트메어는 정예가 흔해서 낮다) */
+const TRAIT_PCT = 80;
+const TRAIT_PCT_NM = 40;
 /** 일반 던전: 층마다 정예가 나올 확률 % */
 const ELITE_PCT: readonly number[] = [14, 24, 34];
 
 const at = <T>(list: readonly T[], floor: number): T => list[Math.max(0, Math.min(list.length - 1, floor - 1))];
-export const roomFoes = (theme: DungeonTheme, floor: number): readonly [number, number] => at(ROOM_FOES[theme], floor);
+export const roomFoes = (theme: DungeonTheme, floor: number, nightmare = false): readonly [number, number] => at((nightmare ? ROOM_FOES_NM : ROOM_FOES)[theme], floor);
 export const elitePct = (floor: number): number => at(ELITE_PCT, floor);
 
 /** 이 방의 편성. 한 마리뿐이거나 이번에는 아니면 null */
@@ -16353,11 +16362,11 @@ export const TRAITS: Readonly<Record<TraitId, { name: string; desc: string }>> =
 export const CHIEF_RANGE = 4;
 export const CHIEF_CUT_PCT = 75;
 
-/** 정예에게 특성을 준다 (열에 여덟). 이미 비슷한 역할이면 다른 특성으로 */
-export function rollTrait(kind: MonsterKind, mates: number, rng: Rng): TraitId | undefined {
+/** 정예에게 특성을 준다 (일반은 열에 여덟, 나이트메어는 열에 넷). 이미 비슷한 역할이면 다른 특성으로 */
+export function rollTrait(kind: MonsterKind, mates: number, rng: Rng, nightmare = false): TraitId | undefined {
   const roll = rng.int(0, 99);
   const k = rng.int(0, 99);
-  if (roll >= 80) return undefined;
+  if (roll >= (nightmare ? TRAIT_PCT_NM : TRAIT_PCT)) return undefined;
   const role = roleOf(kind);
   const list = (['chief', 'swift', 'spite', 'blood'] as const).filter((t) => (t !== 'chief' || mates > 1) && (t !== 'spite' || role !== 'bomber') && (t !== 'blood' || role !== 'leech') && (t !== 'swift' || (role !== 'archer' && role !== 'healer')));
   return list[k % list.length];
@@ -16854,7 +16863,7 @@ export function loseTrack(state: GameState, m: Monster): boolean {
 
 
 ===== FILE: src/sim/tactics.ts (144줄) =====
-// 함께 싸우는 몬스터 (v6.6): 둘러싸기 · 사수 곁 지키기 · 몰아치기 · 도망쳐 알리기. 일반 던전의 층 탐험에서만 쓴다.
+// 함께 싸우는 몬스터 (v6.6): 둘러싸기 · 사수 곁 지키기 · 몰아치기 · 도망쳐 알리기. 층 탐험에서만 쓴다.
 import { isBlockingTile } from './constants';
 import { groundBlocked } from './ground';
 import { heroAt } from './heroes';
@@ -16874,8 +16883,8 @@ export const WARD_CUT_PCT = 60;
 
 const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
-/** 일반 던전의 층 탐험 */
-export const teamwork = (state: GameState): boolean => state.floor !== undefined && state.difficulty === 'normal' && state.training !== true;
+/** 층 탐험 (일반 · 나이트메어) */
+export const teamwork = (state: GameState): boolean => state.floor !== undefined && state.training !== true;
 
 const open = (state: GameState, x: number, y: number): boolean => {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
@@ -16944,7 +16953,7 @@ export function flee(state: GameState, m: Monster): boolean {
   const t = state.turn;
   if (t === undefined) return false;
   if (m.flee === undefined) {
-    if (!teamwork(state) || (state.floor ?? 1) < 2 || m.fled === true || m.tier !== 'normal' || m.kind === 'mimic' || m.kind === 'stalker' || m.hp * 100 >= m.maxHp * FLEE_HP_PCT) return false;
+    if (!teamwork(state) || (state.floor ?? 1) < 2 || m.fled === true || m.tier === 'nightmare' || (m.tier === 'elite' && state.difficulty !== 'nightmare') || m.trait !== undefined || m.kind === 'mimic' || m.kind === 'stalker' || m.hp * 100 >= m.maxHp * FLEE_HP_PCT) return false;
     const def = defOf(state, m);
     if (def.boss === true || def.named !== undefined || m.bossSummon === true) return false;
     if (state.monsters.some((o) => o !== m && o.alive && o.active && cheb(o.x, o.y, m.x, m.y) <= 7)) return false;
