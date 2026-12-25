@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 7b1c9ce (v6.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 34869줄
+# neon-context-02-render.txt · 코드 기준 커밋 1a128b1 (v6.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 34918줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -5171,12 +5171,12 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2361줄) =====
+===== FILE: src/render/fps.ts (2372줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
-import { currentWeapon, shieldUp } from '../sim/combat';
+import { shieldUp } from '../sim/combat';
 import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '../sim/constants';
-import { SKILLS, WEAPONS } from '../sim/data';
+import { SKILLS, WEAPONS, type WeaponId } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawFire } from './fireArt';
 import { drawTorch, lightAtPos, torchLight } from './torches';
@@ -5193,7 +5193,7 @@ import { mateViews } from '../sim/party';
 import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
 import { addCast, addSprung, castCam, castDone, castHitAt, castHoldsView, castImpacts, castItems, castMoving, clearCasts, drawCastFloor, drawCastFront, stepCasts, type CastView } from './fpsCast';
-import { type Aim, SHAPES } from '../sim/shapes';
+import { aimBasic, type Aim, shapeOf, WEAPON_SHAPES } from '../sim/shapes';
 import { ALLY_H, ALLY_W, allyImage, type AllyView } from './allyArt';
 import { getCastleImage, type CastleAssetKey } from './castleImages';
 import { getDungeonImage, type DungeonAssetKey } from './dungeonImages';
@@ -5275,11 +5275,11 @@ interface Pal {
 }
 /** 공격이 아닌 동작: 물약 마시기 · 붕대 감기 · 함성 · 기운 두르기 */
 interface Act {
-  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick' | 'light' | 'use';
+  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick' | 'light' | 'use' | 'load';
   t: number;
   color: string;
 }
-const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460 };
+const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 560 };
 /** side: 검은 오른쪽에서, 다음엔 왼쪽에서 번갈아 벤다 */
 type Swing = { kind: SwingKind; t: number; big: boolean; side: 1 | -1 };
 
@@ -5411,6 +5411,9 @@ function sideFrom(state: GameState, m: Monster): { x: number; y: number } {
 const SWING: Record<string, SwingKind> = { warrior: 'slash', barbarian: 'chop', rogue: 'thrust', ranger: 'shot', mage: 'cast' };
 /** 내 공격이 닿는 때 · 몬스터의 공격이 닿는 때 (ms) */
 const MY_HIT = 170;
+/** 연달아 때리는 무기의 간격 */
+const BEAT_GAP = 160;
+const WEAPON_SWING: Partial<Record<WeaponId, SwingKind>> = { rapier: 'thrust', greataxe: 'slash', bossGolemAxe: 'slash' };
 const FOE_HIT = 330;
 
 /** 한 턴의 결과를 시간 순서로 푼다: 내 공격 → 맞음 → 몬스터 차례 */
@@ -5436,14 +5439,21 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   const wait = state.squadTurn !== undefined && !t.acted && lately < 300 ? FOE_HIT + 90 - lately : 0;
   const W = state.width;
   const cast = t.acted ? t.cast : undefined;
-  const done = cast === undefined ? 0 : castDone(cast, W);
+  const beatOf = (k: number): number => MY_HIT + k * BEAT_GAP;
+  const twice = t.acted && t.cast === undefined && cmd?.kind === 'tact' && cmd.action === 'basic' ? (WEAPON_SHAPES[state.hero.weapons[state.hero.weaponIdx]].hits ?? 1) : 1;
+  const done = cast === undefined ? (twice > 1 ? beatOf(twice - 1) : 0) : castDone(cast, W);
   if (cast !== undefined) addCast(cast, true);
   const foe = t.acted ? Math.max(FOE_HIT + 90, done + 150) : ft - clashAt < 700 ? 30 : Math.max(110, wait);
   // 덫 · 지뢰 · 화살비 · 돌아온 도끼
   const springAt = t.acted ? done + 230 : 90;
   for (const s of t.sprung ?? []) queue.push({ at: ft + springAt, run: () => addSprung(s.kind, s.at, s.tiles) });
-  const kind = SWING[state.hero.classId] ?? 'slash';
-  const w = WEIGHT[kind];
+  const basic = cmd?.kind === 'tact' && cmd.action === 'basic';
+  const wid = state.hero.weapons[state.hero.weaponIdx];
+  // 무기 모양대로 휘두른다: 레이피어는 찌르고, 큰 도끼는 옆으로 휩쓴다
+  const kind = (basic ? WEAPON_SWING[wid] : undefined) ?? SWING[state.hero.classId] ?? 'slash';
+  const w = WEIGHT[SWING[state.hero.classId] === 'chop' ? 'chop' : kind];
+  // 연달아 때리는 무기: 한 번에 한 동작씩
+  for (let k = 1; k < twice; k++) queue.push({ at: ft + beatOf(k) - MY_HIT + 40, run: () => (swing = { kind, t: 40, big: false, side: k % 2 ? -1 : 1 }) });
   const skill = cmd?.kind === 'tact' && cmd.action !== 'basic' && cmd.action !== 'kick';
   if (t.acted) {
     combo = ft - comboAt < 1500 ? combo + 1 : 0;
@@ -5459,8 +5469,8 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const foe = state.monsters.find((m) => t.hits.some((x) => !x.hero && x.x === m.x && x.y === m.y));
     if (foe !== undefined) shots.push({ t: 0, id: foe.id, magic: false, item: cmd.item });
   } else if (t.used !== undefined) {
-    act = { kind: t.used === 'light' ? 'light' : 'use', t: 0, color: '#ffb060' };
-    usedAt = ft;
+    act = { kind: t.used === 'light' || t.used === 'load' ? t.used : 'use', t: 0, color: '#ffb060' };
+    if (t.used !== 'load') usedAt = ft;
   } else if (cmd?.kind === 'tact' && cmd.action === 'kick') {
     swing = null;
     if ((t.kickCd ?? 0) > 0 && state.events.some((e) => e.text.includes('걷어찼다') || e.text.includes('무너졌다'))) {
@@ -5543,7 +5553,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const again = lands.get(id) ?? 0;
     lands.set(id, again + 1);
     const counter = hit.label === '반격' || hit.label === '방패 반사';
-    const at = ft + (counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + again * (SHAPES[cast.id].kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : base + (lane % 5) * 70);
+    const at = ft + (counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + again * (shapeOf(cast.id).kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : twice > 1 ? beatOf(Math.min(twice - 1, lane)) : base + (lane % 5) * 70);
     if (counter)
       queue.push({
         at: at - MY_HIT,
@@ -5555,7 +5565,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const lastOf = t.hits.filter((x) => !x.hero && (x.id ?? idAt(x.x, x.y)) === id).at(-1) === hit;
     const mine = lane++;
     // 제 연출이 있는 스킬은 따로 쏘는 것을 그리지 않는다
-    const own1 = cast !== undefined && !(SHAPES[cast.id].kind === 'one' && cast.id !== 'thunderbolt');
+    const own1 = cast !== undefined && !(shapeOf(cast.id).kind === 'one' && cast.id !== 'thunderbolt');
     if ((kind === 'shot' || kind === 'cast') && id >= 0 && !own1 && !sprung) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast' }) });
     queue.push({
       at,
@@ -5669,7 +5679,7 @@ function palHit(state: GameState, mates: readonly MateView[], hit: TurnHit, foe:
   const p = palOf(m);
   const nth = m.cast === undefined ? -1 : m.cast.hits.indexOf(hit.y * state.width + hit.x);
   const at = ft + (m.cast !== undefined && nth >= 0 && p.swing >= 0 && p.swing < 60 ? castHitAt(m.cast, nth, state.width) : (p.swing >= 0 && p.swing < 300 ? MY_HIT : 60) + (lane % 5) * 70);
-  if ((kind === 'shot' || kind === 'cast') && (m.cast === undefined || SHAPES[m.cast.id].kind === 'one')) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast', pal: m.uid }) });
+  if ((kind === 'shot' || kind === 'cast') && (m.cast === undefined || shapeOf(m.cast.id).kind === 'one')) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast', pal: m.uid }) });
   queue.push({
     at,
     run: () => {
@@ -6700,6 +6710,11 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
       y += 0.55 * k;
       x += 0.08 * k;
+    } else if (act.kind === 'load') {
+      // 석궁을 내려 시위를 당긴다: 두 번 덜컥인다
+      y += (0.17 + 0.03 * Math.abs(Math.sin(p * Math.PI * 4))) * k;
+      r += (0.34 + 0.07 * Math.sin(p * Math.PI * 4)) * k;
+      x -= 0.1 * k;
     } else {
       y -= 0.12 * k;
       r -= 0.28 * k;
@@ -6757,7 +6772,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
 
 /** 물약 마시기 · 붕대 감기 · 함성 · 기운 */
 function drawAct(ctx: CanvasRenderingContext2D): void {
-  if (act === null || act.kind === 'kick' || act.kind === 'light' || act.kind === 'use') return;
+  if (act === null || act.kind === 'kick' || act.kind === 'light' || act.kind === 'use' || act.kind === 'load') return;
   const w = sw;
   const H = sh;
   const p = cl(act.t / ACT_MS[act.kind]);
@@ -7518,28 +7533,23 @@ export function fpsTileAt(state: GameState, x: number, y: number): { x: number; 
 /** 기본 공격이 마무리가 되는 상대 (앞쪽, 무기가 닿는 거리) */
 export function finishTarget(state: GameState): Monster | null {
   const t = state.turn;
-  if (t === undefined) return null;
+  if (t === undefined || t.empty === true) return null;
   const h = state.hero;
-  const w = currentWeapon(h);
-  const far = w.ranged || w.dmgType === 'magic';
   const [fx, fy] = DIR_VEC[t.facing];
   for (const m of state.monsters) {
-    if (!finishable(m) || !isVisible(state, m.x, m.y)) continue;
-    const dx = m.x - h.x;
-    const dy = m.y - h.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) > (far ? 5 : 1)) continue;
-    if (dx * fx + dy * fy > 0) return m;
+    if (!finishable(m) || !isVisible(state, m.x, m.y) || (m.x - h.x) * fx + (m.y - h.y) * fy <= 0) continue;
+    // 지금 든 무기의 공격이 닿아야 한다
+    if (aimBasic(state, { target: m.id }).hits.includes(m)) return m;
   }
   return null;
 }
 
 
-===== FILE: src/render/fpsCast.ts (1037줄) =====
+===== FILE: src/render/fpsCast.ts (1064줄) =====
 // 1인칭 스킬 연출 (v6.1): 스킬의 모양(sim/shapes.ts)대로 던전 바닥과 허공에 그린다.
 // 한 번 나타났다가 부드럽게 사라진다. 빠르게 깜빡이는 것은 쓰지 않는다.
 import { drawFxAt } from './fxSprites';
-import type { SkillId } from '../sim/data';
-import { SHAPES } from '../sim/shapes';
+import { type BlowId, isWeaponBlow, shapeOf } from '../sim/shapes';
 import type { TurnCast, TurnSet } from '../sim/types';
 import { drawFire } from './fireArt';
 import { spray } from './impact';
@@ -7577,7 +7587,10 @@ const TONE = {
   arrow: ['#ffffff', '#ece0b6', '#b49e64'],
   vine: ['#eaffd6', '#94cc64', '#4c7c36'],
 } satisfies Record<string, Tone>;
-const LOOK: Partial<Record<SkillId, keyof typeof TONE>> = {
+const LOOK: Partial<Record<BlowId, keyof typeof TONE>> = {
+  // 기본 공격 (무기)
+  shortbow: 'arrow', recurveBow: 'arrow', longbow: 'arrow', crossbow: 'arrow', bossVladBow: 'blood',
+  crystalStaff: 'arcane', runicStaff: 'arcane', archmageStaff: 'bolt', arcaneWand: 'arcane', grimoire: 'arcane', ancientTome: 'arcane', bossVladTome: 'fire', bossMalokStaff: 'fire', bossMalokBlade: 'fire',
   fireball: 'fire', meteor: 'fire', emberBolt: 'fire', mgDetonate: 'fire',
   frostNova: 'ice', frostLance: 'ice',
   chainLightning: 'bolt', thunderbolt: 'bolt',
@@ -7588,7 +7601,7 @@ const LOOK: Partial<Record<SkillId, keyof typeof TONE>> = {
   axRend: 'blood', bloodRoar: 'blood', whirlwind: 'steel', axWhirl: 'steel',
   snareArrow: 'vine', bwTrap: 'steel', bwScatter: 'arrow', bwSkyArrow: 'arrow', piercingShot: 'arrow', piercingSnipe: 'arrow', curvedShot: 'arrow', rapidFire: 'arrow',
 };
-const toneOf = (id: SkillId): Tone => TONE[LOOK[id] ?? 'steel'];
+const toneOf = (id: BlowId): Tone => TONE[LOOK[id] ?? 'steel'];
 const cl = (x: number): number => Math.max(0, Math.min(1, x));
 const ease = (x: number): number => 1 - (1 - x) * (1 - x);
 const rnd = (n: number): number => {
@@ -7598,7 +7611,7 @@ const rnd = (n: number): number => {
 
 /** 맞는 순간 (쓴 뒤 ms). k는 몇 번째로 맞는지 */
 export function castHitAt(c: TurnCast, k: number, width: number): number {
-  const S = SHAPES[c.id];
+  const S = shapeOf(c.id);
   switch (S.kind) {
     case 'blast':
       return c.id === 'meteor' ? 620 : c.id === 'curvedShot' ? 420 : 290;
@@ -7619,7 +7632,7 @@ export function castHitAt(c: TurnCast, k: number, width: number): number {
     case 'cone': {
       const i = c.hits[k] ?? c.center;
       const d = Math.max(Math.abs((i % width) - (c.from % width)), Math.abs(Math.floor(i / width) - Math.floor(c.from / width)));
-      return 170 + d * (S.kind === 'strip' ? 70 : 34);
+      return 170 + d * (S.kind === 'strip' && !isWeaponBlow(c.id) ? 70 : 34);
     }
     case 'around':
       return (S.a ?? 1) > 1 ? 250 : 190;
@@ -7671,7 +7684,7 @@ export function castCam(): { lift: number; rush: number; veil: number } {
   let veil = 0;
   for (const f of casts) {
     if (!f.mine || f.c.land === f.c.from) continue;
-    const k = SHAPES[f.c.id].kind;
+    const k = shapeOf(f.c.id).kind;
     if (k === 'leap') lift = Math.max(lift, Math.sin(Math.PI * cl(f.t / 320)));
     if (k === 'dash' || k === 'pass') rush = Math.max(rush, Math.sin(Math.PI * cl(f.t / 280)));
     if (k === 'behind') veil = Math.max(veil, 1 - cl(f.t / 340));
@@ -7679,10 +7692,10 @@ export function castCam(): { lift: number; rush: number; veil: number } {
   return { lift, rush, veil };
 }
 /** 나를 옮기는 연출이 도는 중 (눈이 멀리까지 미끄러진다) */
-export const castMoving = (): boolean => casts.some((f) => f.mine && f.t < 420 && f.c.land !== f.c.from && SHAPES[f.c.id].kind !== 'behind');
+export const castMoving = (): boolean => casts.some((f) => f.mine && f.t < 420 && f.c.land !== f.c.from && shapeOf(f.c.id).kind !== 'behind');
 
 /** 지나가며 베는 동안은 앞을 보고, 다 지나간 뒤에 돌아본다 */
-export const castHoldsView = (): boolean => casts.some((f) => f.mine && SHAPES[f.c.id].kind === 'pass' && f.c.land !== f.c.from && f.t < 210);
+export const castHoldsView = (): boolean => casts.some((f) => f.mine && shapeOf(f.c.id).kind === 'pass' && f.c.land !== f.c.from && f.t < 210);
 
 const xy = (i: number, W: number): [number, number] => [(i % W) + 0.5, Math.floor(i / W) + 0.5];
 const lift = (p: Spot, k: number): number => p.foot - p.unit * 0.94 * k;
@@ -8128,7 +8141,7 @@ function hand(v: CastView, f: Fx): { x: number; y: number } {
 export function drawCastFloor(ctx: Ctx, v: CastView, sets: readonly TurnSet[], now: number): void {
   for (const s of sets) drawSet(ctx, v, s, now);
   for (const f of casts) {
-    const S = SHAPES[f.c.id];
+    const S = shapeOf(f.c.id);
     const tone = toneOf(f.c.id);
     const [cx, cy] = xy(f.c.center, v.width);
     const [sx, sy] = xy(f.c.land, v.width);
@@ -8139,8 +8152,21 @@ export function drawCastFloor(ctx: Ctx, v: CastView, sets: readonly TurnSet[], n
         const d = Math.max(Math.abs(x - fx), Math.abs(y - fy));
         const u = (f.t - 110 - d * (S.kind === 'strip' ? 70 : 34)) / 420;
         if (u < 0 || u > 1) continue;
-        ctx.globalAlpha = (1 - u) * (S.kind === 'strip' ? 0.5 : 0.34);
-        tile(ctx, v, i, S.kind === 'strip' ? '#241a12' : tone[1], 0.47 * (0.7 + 0.3 * ease(u)));
+        const quake = S.kind === 'strip' && !isWeaponBlow(f.c.id);
+        ctx.globalAlpha = (1 - u) * (quake ? 0.5 : 0.34);
+        tile(ctx, v, i, quake ? '#241a12' : tone[1], 0.47 * (0.7 + 0.3 * ease(u)));
+        ctx.globalAlpha = 1;
+      }
+      if (S.kind === 'cone') {
+        // 앞으로 밀려 나가는 물결
+        const u = (f.t - 90) / 430;
+        if (u > 0 && u < 1)
+          for (let k = 0; k < 3; k++) {
+            const q = u - k * 0.13;
+            if (q <= 0) continue;
+            ctx.globalAlpha = (1 - u) * (0.85 - k * 0.24);
+            ringOn(ctx, v, fx, fy, 0.5 + (S.r + 0.2) * ease(q), tone[k === 0 ? 0 : 1], 0.05 + 0.03 * k, 0.1 + 0.22 * k);
+          }
         ctx.globalAlpha = 1;
       }
     } else if (S.kind === 'around') {
@@ -8257,7 +8283,7 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
     out.push({ z: p.z - near, draw: (ctx) => void v.clip(ctx, p.x - p.unit * wide, p.x + p.unit * wide, p.z, () => draw(ctx, p)) });
   };
   for (const f of casts) {
-    const S = SHAPES[f.c.id];
+    const S = shapeOf(f.c.id);
     const tone = toneOf(f.c.id);
     const id = f.c.id;
     const [cx, cy] = xy(f.c.center, v.width);
@@ -8265,7 +8291,7 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
     if (S.kind === 'blast') {
       const at = castHitAt(f.c, 0, v.width);
       const u = (f.t - at) / 560;
-      if (u >= 0 && u < 1 && id !== 'mgGravity' && id !== 'snareArrow') add(cx, cy, 2.4, (ctx, p) => blow(ctx, p, u, S.a ?? 1, tone, f.c.center, tone === TONE.fire), 0.4);
+      if (u >= 0 && u < 1 && id !== 'mgGravity' && id !== 'snareArrow') add(cx, cy, 2.4, (ctx, p) => blow(ctx, p, u, isWeaponBlow(id) ? 0.1 : (S.a ?? 1), tone, f.c.center, tone === TONE.fire), 0.4);
       if (id === 'snareArrow' && u >= 0 && u < 1) for (const i of f.c.tiles) for (let k = 0; k < 2; k++) {
         const [x, y] = xy(i, v.width);
         add(x + (rnd(i + k) - 0.5) * 0.7, y + (rnd(i * 3 + k) - 0.5) * 0.7, 0.5, (ctx, p) => shard(ctx, p, Math.sin(Math.PI * Math.min(1, u * 1.15)), 0.42 + 0.2 * rnd(i + k * 7), 'vine', rnd(i * 5 + k), 1 - cl((u - 0.6) / 0.4)));
@@ -8299,7 +8325,7 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
         ctx.drawImage(boulder(), -rr, -rr, rr * 2, rr * 2);
         ctx.restore();
       }, 9);
-    } else if (S.kind === 'strip') {
+    } else if (S.kind === 'strip' && !isWeaponBlow(id)) {
       for (const i of f.c.tiles) {
         const [x, y] = xy(i, v.width);
         const d = Math.max(Math.abs(x - fx), Math.abs(y - fy));
@@ -8394,7 +8420,7 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
 /** 모든 것 위에: 날아가는 것 · 번개 · 휩쓰는 호 · 달리는 느낌 */
 export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number): void {
   for (const f of casts) {
-    const S = SHAPES[f.c.id];
+    const S = shapeOf(f.c.id);
     const id = f.c.id;
     const tone = toneOf(id);
     const from = hand(v, f);
@@ -8427,6 +8453,18 @@ export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number)
       let last = from as { x: number; y: number } | null;
       f.c.hits.forEach((i, k) => {
         const p = mid(i, 0.5);
+        if (tone === TONE.arrow) {
+          // 맞고 튕겨 나가는 화살
+          const q = (f.t - 40 - k * 95) / 130;
+          if (p !== null && last !== null && q >= 0 && q <= 1) {
+            const x = last.x + (p.x - last.x) * ease(q);
+            const y = last.y + (p.y - last.y) * ease(q);
+            streak(ctx, last.x + (x - last.x) * 0.6, last.y + (y - last.y) * 0.6, x, y, v.h * 0.003, tone, 0.5);
+            arrow(ctx, x, y, Math.atan2(p.y - last.y, p.x - last.x), v.h * (k === 0 ? 0.4 * (1 - q * 0.68) : 0.14), 1);
+          }
+          last = p;
+          return;
+        }
         const a = 1 - cl((f.t - 120 - k * 95) / 420);
         if (p !== null && last !== null && f.t > 110 + k * 95) boltLine(ctx, last.x, last.y, p.x, p.y, v.h * 0.004, tone, a, i + k * 13);
         last = p;
@@ -8452,7 +8490,7 @@ export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number)
         const bow = (k % 2 ? 1 : -1) * (0.4 + 0.3 * k) * Math.sin(Math.PI * q) * v.h * 0.08;
         const x = from.x + (p.x - from.x) * q + bow;
         const y = from.y + (p.y - from.y) * q - Math.abs(bow) * 0.5;
-        if (id === 'arcaneBarrage') {
+        if (tone === TONE.arcane) {
           ctx.globalCompositeOperation = 'lighter';
           glow(ctx, x, y, v.h * 0.07 * (1.2 - q * 0.6), tone, 1);
           ctx.globalCompositeOperation = 'source-over';
@@ -8475,7 +8513,7 @@ export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number)
       }
     }
     if (!f.mine) continue;
-    if ((S.kind === 'around' && S.a === 1) || S.kind === 'half' || S.kind === 'arc' || S.kind === 'pass') {
+    if ((S.kind === 'around' && S.a === 1) || (S.kind === 'strip' && isWeaponBlow(id)) || S.kind === 'half' || S.kind === 'arc' || S.kind === 'pass') {
       // 화면을 가로지르는 넓은 베기
       const u = (f.t - 90) / 330;
       if (u > 0 && u < 1) {
@@ -8549,14 +8587,14 @@ function streak(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, w: num
 export function castImpacts(v: CastView): number {
   let shake = 0;
   for (const f of casts) {
-    const S = SHAPES[f.c.id];
+    const S = shapeOf(f.c.id);
     if (f.hit || f.t < castHitAt(f.c, 0, v.width)) continue;
     f.hit = true;
     const tone = toneOf(f.c.id);
     const [x, y] = xy(f.c.center, v.width);
     const p = v.at(x, y);
     if (p !== null && (S.kind === 'blast' || S.kind === 'leap' || S.kind === 'cross')) spray(p.x / v.w, lift(p, 0.3) / v.h, -Math.PI / 2, 1.7, S.a === 2 ? 34 : 20, tone[1], tone[2], 1.05);
-    const big = f.c.id === 'meteor' ? 11 : S.kind === 'strip' || S.kind === 'leap' ? 7 : S.kind === 'blast' || S.kind === 'dash' ? 4 : 0;
+    const big = f.c.id === 'meteor' ? 11 : isWeaponBlow(f.c.id) ? (S.kind === 'strip' || S.kind === 'blast' ? 2 : 0) : S.kind === 'strip' || S.kind === 'leap' ? 7 : S.kind === 'blast' || S.kind === 'dash' ? 4 : 0;
     shake = Math.max(shake, f.mine ? big : big * 0.5);
   }
   for (const b of bursts) {
@@ -25571,7 +25609,7 @@ export function drawRangerInterceptOverlay(
 }
 
 
-===== FILE: src/render/render.ts (1806줄) =====
+===== FILE: src/render/render.ts (1807줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { contractMet, contractText } from '../sim/run';
 import { isRealBoss } from '../sim/boss';
@@ -25601,6 +25639,7 @@ import { getCastleImage, getCastleImageDim, type CastleAssetKey } from './castle
 import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './infernoImages';
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
+import { shapeText } from './shapeIcon';
 import { drawSpellStrip } from './scrollbook';
 import { drawFps, drawRadar, fpsAngle, radarRect } from './fps';
 import { patternActive } from './fpsPattern';
@@ -25729,7 +25768,7 @@ function drawHotbar(ctx: CanvasRenderingContext2D, H: Hotbar, state: GameState, 
   [H.main, H.sub].forEach((r, i) => {
     const on = hero.weaponIdx === i;
     const wd = WEAPONS[hero.weapons[i]];
-    hotSlot(ctx, r, s, on ? `사용 중 · 피해 ${wd.damage} · 사거리 ${wd.minRange}~${wd.maxRange}` : `${i === 0 ? '주무기' : '보조'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
+    hotSlot(ctx, r, s, on ? `피해 ${wd.damage} · ${shapeText(hero.weapons[i])}` : `${i === 0 ? '주무기' : '보조'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
   });
   // 두 무기 사이 ⇄ (정중앙 정렬)
   txt(ctx, '⇄', (H.main.x + H.main.w + H.sub.x) / 2, H.main.y + H.main.h / 2 + 1, 13 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
@@ -27754,8 +27793,7 @@ export function sfx(name: Sfx, delayMs = 0): void {
 
 ===== FILE: src/render/shapeIcon.ts (141줄) =====
 // 스킬이 닿는 칸을 작은 그림과 짧은 말로 보여 준다. 모양은 규칙(sim/shapes)의 표에서 그대로 가져온다.
-import type { SkillId } from '../sim/data';
-import { SHAPES } from '../sim/shapes';
+import { type BlowId, isWeaponBlow, shapeOf } from '../sim/shapes';
 import type { Rect } from './layout';
 
 type Cell = readonly [number, number];
@@ -27766,8 +27804,8 @@ interface Plan {
 }
 
 /** 나(0, 0)가 위쪽을 볼 때의 칸들. 먼 거리는 그림에 맞게 줄인다 */
-function plan(id: SkillId): Plan {
-  const S = SHAPES[id];
+function plan(id: BlowId): Plan {
+  const S = shapeOf(id);
   const a = S.a ?? 0;
   const box = (cx: number, cy: number, r: number): Cell[] => {
     const out: Cell[] = [];
@@ -27800,8 +27838,9 @@ function plan(id: SkillId): Plan {
     case 'cross':
       return { hit: [[0, -2], [-1, -2], [1, -2], [0, -3], [0, -1]], land: null };
     case 'chain':
-      return { hit: [[0, -2], [1, -3], [-1, -4], [2, -4]], land: null };
+      return { hit: ([[0, -2], [1, -3], [-1, -4], [2, -4]] as Cell[]).slice(0, S.n ?? 4), land: null };
     case 'spread':
+      if (isWeaponBlow(id)) return { hit: ([[-1, -3], [1, -3]] as Cell[]), land: null };
       return { hit: (S.r === 1 ? [[-1, -1], [0, -1], [1, -1], [1, 0], [-1, 0]] : [[-2, -3], [0, -3], [2, -3], [1, -2]] as Cell[]).slice(0, Math.max(3, S.n ?? 3)) as Cell[], land: null };
     case 'dash':
       return { hit: [[0, -S.r - 1]], land: [0, -S.r] };
@@ -27817,7 +27856,7 @@ function plan(id: SkillId): Plan {
 }
 
 /** 닿는 칸 그림 (하늘색: 맞는 칸, 초록: 내가 옮겨 갈 칸, 흰 세모: 나) */
-export function drawShapeIcon(ctx: CanvasRenderingContext2D, id: SkillId, r: Rect, alpha = 1): void {
+export function drawShapeIcon(ctx: CanvasRenderingContext2D, id: BlowId, r: Rect, alpha = 1): void {
   const P = plan(id);
   const all: Cell[] = [[0, 0], ...P.hit, ...(P.land !== null ? [P.land] : [])];
   let x0 = Math.min(-1, ...all.map((c) => c[0]));
@@ -27838,12 +27877,12 @@ export function drawShapeIcon(ctx: CanvasRenderingContext2D, id: SkillId, r: Rec
   ctx.save();
   ctx.globalAlpha *= alpha;
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) cell(x, y, 'rgba(214,196,160,0.1)');
-  const placed = SHAPES[id].kind === 'place';
+  const placed = shapeOf(id).kind === 'place';
   for (const [x, y] of P.hit) cell(x, y, placed ? '#d9a441' : '#4fc3f0');
   if (P.land !== null) cell(P.land[0], P.land[1], '#6fd36a');
   const hx = ox + (0.5 - x0) * c;
   const hy = oy + (0.5 - y0) * c;
-  ctx.fillStyle = SHAPES[id].kind === 'self' ? '#ffe39a' : '#f4ead2';
+  ctx.fillStyle = shapeOf(id).kind === 'self' ? '#ffe39a' : '#f4ead2';
   ctx.beginPath();
   ctx.moveTo(hx, hy - c * 0.38);
   ctx.lineTo(hx + c * 0.34, hy + c * 0.34);
@@ -27853,8 +27892,8 @@ export function drawShapeIcon(ctx: CanvasRenderingContext2D, id: SkillId, r: Rec
 }
 
 /** 닿는 곳을 한마디로 */
-export function shapeText(id: SkillId): string {
-  const S = SHAPES[id];
+export function shapeText(id: BlowId): string {
+  const S = shapeOf(id);
   const r = S.r;
   switch (S.kind) {
     case 'self':
@@ -27878,7 +27917,7 @@ export function shapeText(id: SkillId): string {
     case 'cross':
       return '앞 칸과 십자 둘레';
     case 'chain':
-      return `${r}칸 안 · ${S.n}마리까지 옮겨감`;
+      return `${r}칸 안 · ${S.n}마리까지`;
     case 'spread':
       return r === 1 ? `둘레에 ${S.n}번` : `${r}칸 안 · ${S.n}발`;
     case 'dash':
@@ -33305,7 +33344,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (639줄) =====
+===== FILE: src/render/turnMap.ts (649줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { isoldeInDark } from '../sim/boss2';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
@@ -33320,6 +33359,8 @@ import { type Rect, type TurnButtons, UI } from './layout';
 import { fpsAct, fpsHp, noteFps } from './fps';
 import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
+import { WEAPON_SHAPES } from '../sim/shapes';
+import { drawShapeIcon } from './shapeIcon';
 import { drawSkillIcon } from './skillIcons';
 import { button, fit, roundRect, T, txt } from './theme';
 
@@ -33756,7 +33797,7 @@ function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined
     const cut = !empty && !main ? label.indexOf(' ') : -1;
     const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
     const size = main ? 17 : 13;
-    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 8, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
+    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 8, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (main ? Math.min(13, r.h * 0.22) : 0) + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
   }
   if (drew && cd === 0) {
     ctx.fillStyle = 'rgba(8,6,4,0.78)';
@@ -33778,7 +33819,15 @@ const cdTurns = (state: GameState, id: SkillId | undefined): number => (id === u
 export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, state: GameState): void {
   const h = state.hero;
   const w = currentWeapon(h);
-  drawAct(ctx, B.basic, undefined, '공격', 'Space', 0, true);
+  const load = state.turn?.empty === true && WEAPON_SHAPES[h.weapons[h.weaponIdx]].load === true;
+  drawAct(ctx, B.basic, undefined, load ? '장전' : '공격', 'Space', 0, true);
+  // 이 무기가 닿는 칸
+  const q = Math.min(26, B.basic.h * 0.42);
+  const ic = { x: UI.touch ? B.basic.x + (B.basic.w - q) / 2 : B.basic.x + B.basic.w - q - 3, y: B.basic.y + 3, w: q, h: q };
+  ctx.fillStyle = 'rgba(14,10,6,0.72)';
+  roundRect(ctx, ic.x - 1, ic.y - 1, q + 2, q + 2, 3);
+  ctx.fill();
+  drawShapeIcon(ctx, h.weapons[h.weaponIdx], ic, load ? 0.35 : 1);
   const s0 = equippedClassSkill(h, 0);
   drawAct(ctx, B.skill1, s0, s0 === undefined ? '' : SKILLS[s0].name, '3', cdTurns(state, s0));
   if (h.classId === 'mage') drawAct(ctx, B.skill2, undefined, (h.classSkills?.length ?? 0) > 1 ? '주문 바꿈' : '', '4', 0);
