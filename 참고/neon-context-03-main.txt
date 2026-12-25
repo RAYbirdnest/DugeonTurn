@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 bea9c70 (v6.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 9067줄
+# neon-context-03-main.txt · 코드 기준 커밋 4607d88 (v6.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 9207줄
 
 
-===== FILE: src/main.ts (9067줄) =====
+===== FILE: src/main.ts (9207줄) =====
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -107,9 +107,10 @@ import { CONTRACT_IDS, CONTRACTS, contractGold, MUTATOR_IDS, MUTATORS, newRun, t
 import { isVisible } from './sim/vision';
 import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive, patternDown, patternKind, patternInput, patternMove, patternPress, patternRelease, patternUp, startFinish, startGuard, tickPattern } from './render/fpsPattern';
 import { armOf } from './render/impact';
-import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsCueAt, fpsTileAt, setFpsSoft, relDir } from './render/fps';
+import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsCueAt, fpsTileAt, setAimView, setFpsSoft, relDir } from './render/fps';
+import { aimSkill } from './sim/shapes';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
-import { inDanger } from './sim/turn';
+import { inDanger, turnSkillId } from './sim/turn';
 import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
 import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
 import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
@@ -1764,7 +1765,7 @@ function advToggleSkill(id: SkillId): void {
     }
     if (a.spells.length >= SCROLLBOOK_SLOTS) return void toast(`스크롤북이 가득 찼다 (${SCROLLBOOK_SLOTS}칸)`, 'err');
     updateAdv({ ...a, spells: [...a.spells, id] });
-    return void toast(`스크롤북 ${a.spells.length + 1}번에 등록: ${sk.name} · 마법 무기를 들었을 때 쓴다`, 'ok');
+    return void toast(`스크롤북 ${a.spells.length + 1}번에 등록: ${sk.name} · ${sk.desc ?? '마법 무기를 들었을 때 쓴다'}`, 'ok');
   }
   if (a.skills.includes(id)) {
     updateAdv({ ...a, skills: a.skills.filter((x) => x !== id) });
@@ -1772,7 +1773,7 @@ function advToggleSkill(id: SkillId): void {
   }
   if (a.skills.length >= ADV_SKILL_SLOTS) return void toast('스킬 칸이 가득 찼다 · 낀 스킬을 눌러 빼고 다시 끼우세요', 'err');
   updateAdv({ ...a, skills: [...a.skills, id] });
-  toast(`스킬 장착: ${sk.name} · ${fam !== null ? `${FAMILY_NAME[fam]} 계열 무기를 들었을 때 쓴다` : '어떤 무기로도 쓴다 (마법 무기는 스크롤북이 비었을 때)'}`, 'ok');
+  toast(`스킬 장착: ${sk.name} · ${sk.desc ?? ''}${fam !== null ? ` (${FAMILY_NAME[fam]} 계열 무기)` : ''}`, 'ok');
 }
 
 /** 지금 모험가의 남은 스탯 포인트 (홈 카드 알림) */
@@ -3232,7 +3233,107 @@ function stepGuardChain(now: number): void {
   else beginGuard(wind);
 }
 
-function turnAct(act: TurnAction | 'wait'): void {
+// ---- 스킬 조준 (v6.1): 짧게 누르면 바로, 길게 누르면 맞는 칸을 보고 고른다 --------------------
+
+type SkillAct = 'classSkill' | 'classSkill2' | 'weaponSkill';
+interface AimHold {
+  act: SkillAct;
+  /** 누르고 있는 키 또는 손가락 */
+  code: string | null;
+  pointer: number | null;
+  since: number;
+  /** 누르기 시작한 자리 · 지금 자리 */
+  x0: number;
+  y0: number;
+  x: number;
+  y: number;
+  /** 화면 쪽으로 끌었다 */
+  moved: boolean;
+}
+let aimHold: AimHold | null = null;
+/** 이만큼 누르고 있으면 조준이 보인다 (ms) */
+const AIM_MS = 170;
+/** 마우스의 지금 자리 (키로 조준할 때) */
+let mouseAt = { x: -1, y: -1 };
+
+/** 스킬 버튼을 눌렀다: 조준할 수 있으면 붙잡고, 아니면 바로 처리한다 */
+function pressSkill(act: TurnAction | 'wait', code: string | null, pointerId: number | null, x: number, y: number): void {
+  const id = act === 'classSkill' || act === 'classSkill2' || act === 'weaponSkill' ? turnSkillId(state, act) : undefined;
+  const free = state.phase === 'explore' && state.turn !== undefined && !patternActive() && !partyHold();
+  if (id === undefined || !free || (act === 'classSkill2' && state.hero.classId === 'mage') || (state.hero.skillCds[id] ?? 0) > 0) return turnAct(act);
+  aimHold = { act: act as SkillAct, code, pointer: pointerId, since: performance.now(), x0: x, y0: y, x, y, moved: false };
+}
+
+/** 끌고 있는 자리가 가리키는 적이나 칸 */
+function aimWant(a: AimHold): { target?: number; tile?: number } {
+  if (a.moved) {
+    // 손가락에 가리지 않게 조금 위를 겨눈다
+    const y = a.pointer !== null && UI.touch ? a.y - 44 : a.y;
+    const id = fpsMonsterAt(a.x, y);
+    if (id !== null && state.monsters[id]?.alive === true) return { target: id, tile: state.monsters[id].y * state.width + state.monsters[id].x };
+    const at = fpsTileAt(state, a.x, y);
+    if (at !== null) return { tile: at.y * state.width + at.x };
+  }
+  const sel = selectedMonster(state);
+  return sel !== null ? { target: sel.id } : {};
+}
+/** 버튼으로 되돌렸다: 놓으면 취소 */
+function aimCancelled(a: AimHold): boolean {
+  if (a.pointer === null || !a.moved) return false;
+  const B = exploreLayout(cssW, cssH).turn;
+  const q = a.act === 'classSkill' ? B.skill1 : a.act === 'classSkill2' ? B.skill2 : B.weapon;
+  return inRect({ x: q.x - 10, y: q.y - 10, w: q.w + 20, h: q.h + 20 }, a.x, a.y);
+}
+
+/** 매 프레임: 조준 화면을 갱신한다. PC에서는 스킬 버튼에 올려만 두어도 맞는 칸이 보인다 */
+function stepAim(now: number): void {
+  const a = aimHold;
+  if (state.phase !== 'explore' || state.turn === undefined || patternActive() || partyHold() || mapOpen || invOpen || isAsking()) {
+    aimHold = null;
+    setAimView(null);
+    return;
+  }
+  if (a === null) {
+    const B = exploreLayout(cssW, cssH).turn;
+    const over = UI.touch ? null : hitTurnButton(B, mouseAt.x, mouseAt.y);
+    const act = over === 'classSkill' || over === 'classSkill2' || over === 'weaponSkill' ? over : null;
+    const id = act === null || (act === 'classSkill2' && state.hero.classId === 'mage') ? undefined : turnSkillId(state, act);
+    const sel = selectedMonster(state);
+    setAimView(id === undefined ? null : { aim: aimSkill(state, id, sel !== null ? { target: sel.id } : {}), name: SKILLS[id].name, cancel: false, hover: true });
+    return;
+  }
+  const id = turnSkillId(state, a.act);
+  if (id === undefined) {
+    aimHold = null;
+    return;
+  }
+  if (now - a.since < AIM_MS && !a.moved) return;
+  setAimView({ aim: aimSkill(state, id, aimWant(a)), name: SKILLS[id].name, cancel: aimCancelled(a), hover: false });
+}
+
+/** 손을 뗐다: 겨눈 곳에 쓴다 */
+function releaseAim(): void {
+  const a = aimHold;
+  aimHold = null;
+  setAimView(null);
+  if (a === null || aimCancelled(a)) return;
+  const id = turnSkillId(state, a.act);
+  if (id === undefined) return;
+  const want = aimWant(a);
+  if (a.moved && !aimSkill(state, id, want).ok) {
+    // 빗나간 자리에 놓았다: 쓰지 않고 까닭만 알려 준다
+    toast(aimSkill(state, id, want).why, 'info');
+    return;
+  }
+  turnAct(a.act, want);
+  if (!settings.tips.includes('aim') && !a.moved && performance.now() - a.since < AIM_MS) {
+    settings.tips.push('aim');
+    saveSettings();
+    toast(UI.touch ? '스킬 버튼을 길게 누른 채 화면으로 끌면 맞는 칸을 보고 고를 수 있습니다' : '스킬 키를 누르고 있으면 맞는 칸이 보입니다. 마우스로 옮기고 떼면 그 자리에 씁니다', 'info');
+  }
+}
+
+function turnAct(act: TurnAction | 'wait', want?: { target?: number; tile?: number }): void {
   if (state.phase !== 'explore' || state.turn === undefined || pending.length > 0 || patternActive() || fpsBusy() || partyHold()) return;
   stopTravel();
   haptic('tap');
@@ -3267,7 +3368,7 @@ function turnAct(act: TurnAction | 'wait'): void {
     if (n > 1) pending.push({ kind: 'selectSpell', index: ((h.spellSel ?? 0) + 1) % n });
   } else {
     const sel = selectedMonster(state);
-    pending.push({ kind: 'tact', action: act, ...(sel !== null ? { target: sel.id } : {}) });
+    pending.push({ kind: 'tact', action: act, ...(want ?? (sel !== null ? { target: sel.id } : {})) });
   }
 }
 
@@ -3991,7 +4092,8 @@ window.addEventListener('keydown', (e) => {
     const act = TURN_KEYS[e.code];
     if (act !== undefined) {
       e.preventDefault();
-      if (!e.repeat || act === 'wait') turnAct(act);
+      if (act === 'wait') turnAct(act);
+      else if (!e.repeat) pressSkill(act, e.code, null, mouseAt.x, mouseAt.y);
       return;
     }
   }
@@ -4007,6 +4109,11 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyB' || e.code === 'KeyI') {
     invOpen = !invOpen;
     mapOpen = false;
+    return;
+  }
+  if (e.code === 'Escape' && aimHold !== null) {
+    aimHold = null;
+    setAimView(null);
     return;
   }
   if (e.code === 'Escape') {
@@ -4038,6 +4145,10 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => {
   if (patternActive()) patternRelease(performance.now());
+  if (aimHold !== null && aimHold.code === e.code) {
+    releaseAim();
+    return;
+  }
   if (wheelHold !== null && e.code === wheelHold.code) {
     // 짧게 눌렀다: 예전처럼 Q 비전탄 · E 무기 스킬
     window.clearTimeout(wheelHold.timer);
@@ -5186,6 +5297,14 @@ canvas.addEventListener('pointerdown', (e) => {
     patternDown(x, y, performance.now());
     return;
   }
+  // 키로 조준하는 중에 누르면 그 자리에 쓴다
+  if (aimHold !== null && aimHold.pointer === null && e.button !== 2) {
+    aimHold.x = x;
+    aimHold.y = y;
+    aimHold.moved = true;
+    releaseAim();
+    return;
+  }
   pointerDown(x, y, !touch);
   // 스크롤북 휠이 열려 있으면: 주문을 누르면 고르고, 다른 곳을 누르면 닫는다
   if (spellWheel !== null) {
@@ -5546,7 +5665,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (state.turn !== undefined) {
     const act = hitTurnButton(L.turn, x, y);
     if (act !== null) {
-      turnAct(act);
+      pressSkill(act, null, e.pointerId, x, y);
       return;
     }
   }
@@ -5563,6 +5682,11 @@ canvas.addEventListener('pointerdown', (e) => {
   // PC 단축 막대의 나머지 칸(투척·열쇠)은 눌러도 이동하지 않는다
   if (L.hotbar !== null && inRect(L.hotbar.box, x, y)) {
     if (inRect(L.hotbar.throwable, x, y)) useThrowable();
+    return;
+  }
+  if (aimHold !== null && e.button === 2) {
+    aimHold = null;
+    setAimView(null);
     return;
   }
   if (state.turn !== undefined && e.button === 2) {
@@ -5586,6 +5710,13 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   const { x, y } = pointerPos(e);
   setPointer(x, y, e.pointerType === 'mouse');
+  if (e.pointerType === 'mouse') mouseAt = { x, y };
+  if (aimHold !== null && (aimHold.pointer === e.pointerId || (aimHold.pointer === null && e.pointerType === 'mouse'))) {
+    aimHold.x = x;
+    aimHold.y = y;
+    if (Math.hypot(x - aimHold.x0, y - aimHold.y0) > (aimHold.pointer === null ? 10 : 30)) aimHold.moved = true;
+    if (aimHold.pointer !== null) return;
+  }
   if (patternActive()) {
     patternMove(x, y, performance.now());
     return;
@@ -5808,6 +5939,13 @@ canvas.addEventListener('pointermove', (e) => {
 
 const releasePointer = (e: PointerEvent): void => {
   pointerUp(e.pointerType === 'mouse');
+  if (aimHold !== null && aimHold.pointer === e.pointerId) {
+    if (e.type === 'pointercancel') {
+      aimHold = null;
+      setAimView(null);
+    } else releaseAim();
+    return;
+  }
   // 스크롤북 버튼을 누른 채 주문 쪽으로 끌어서 떼면 바로 고른다 (그 자리에서 떼면 휠은 열어 둔다)
   if (spellWheel !== null && spellWheel.via === 'click' && e.type === 'pointerup') {
     const { x, y } = pointerPos(e);
@@ -6826,6 +6964,7 @@ function frameBody(now: number): void {
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null, party: mySlot() });
     if (patternActive() && (state.phase !== 'explore' || state.turn === undefined)) cancelPattern();
     tickPattern(now);
+    stepAim(now);
     stepParty(now);
     stepGuardChain(now);
     drawPattern(ctx, cssW, cssH, now);
@@ -6860,7 +6999,7 @@ function frameBody(now: number): void {
     if (scrollbookUsable()) drawSpellWheel(ctx, cssW, cssH, state, spellWheel.hover);
     else spellWheel = null;
   }
-  drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : 50);
+  drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : aimHold !== null ? 98 : 50);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
 }
 
@@ -8987,6 +9126,7 @@ function leaveNow(): void {
 
 // 창 포커스 이탈(확인창·알림·탭 전환 등) 시 포인터·키·전투/인벤토리 드래그 고착을 방지한다
 window.addEventListener('blur', () => {
+  aimHold = null;
   primaryId = null;
   pointer = null;
   pad = null;

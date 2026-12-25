@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 bea9c70 (v6.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 37개 · 18127줄
+# neon-context-01-sim.txt · 코드 기준 커밋 4607d88 (v6.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 38개 · 18854줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -1832,7 +1832,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (3404줄) =====
+===== FILE: src/sim/combat.ts (3371줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { contractStep, runXpPct } from './run';
@@ -3343,7 +3343,8 @@ function useHeroSkill(
   const vampCap = hits > 1 ? { left: Math.max(1, pct(h.maxHp, 18)) } : undefined;
   const drainFrom = first.hp;
   for (let i = 0; i < hits; i++) {
-    const target = state.monsters[enc.leaderId];
+    const split = enc.spread !== undefined ? state.monsters[enc.spread[i % enc.spread.length]] : undefined;
+    const target = split !== undefined && split.alive ? split : state.monsters[enc.leaderId];
     const hitPoise = i === hits - 1 && s.lastHitPoise !== undefined ? s.lastHitPoise : s.poise;
     heroStrike(state, enc, target, w.damage, effPowerPct, hitPoise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
       extraPct: extra,
@@ -3385,14 +3386,14 @@ function useHeroSkill(
   }
   if (s.debuff !== undefined && first.alive) debuffMonster(state, first, s.debuff, s.debuff.stacks ?? 1);
   if (s.pierceFollowersPct > 0) {
-    const list = s.pierceAll === true ? targets : targets.slice(0, 1);
+    const list = targets;
     const pBonus = powerBonusOf(h, dmgType);
     for (const t of list) {
       if (!t.alive || !enc.followerIds.includes(t.id)) continue;
-      const dmg = Math.max(1, pct(pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), castMult), 100 + pBonus + extra));
-      damageMonster(state, enc, t, dmg, 0, `${s.name} ${s.pierceAll === true ? '휩쓸기' : '관통'}`, 'hit', undefined, dmgType === 'magic');
+      const dmg = Math.max(1, pct(pct(pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), castMult), spPre.mult), 100 + pBonus + extra));
+      damageMonster(state, enc, t, dmg, 0, s.name, 'hit', undefined, dmgType === 'magic');
       if (!inCombat(state)) return;
-      if (s.pierceAll === true && s.debuff !== undefined && t.alive) debuffMonster(state, t, s.debuff, s.debuff.stacks ?? 1);
+      if (s.debuff !== undefined && t.alive) debuffMonster(state, t, s.debuff, s.debuff.stacks ?? 1);
     }
   }
   skillSpecialPost(state, enc, id, first);
@@ -3415,7 +3416,7 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
     });
     if (!inCombat(state)) return;
   }
-  if (s.noHit === true && s.debuff !== undefined && target.alive) debuffMonster(state, target, s.debuff, s.debuff.stacks ?? 1);
+  if (s.noHit === true && s.debuff !== undefined) for (const m of [target, ...enc.followerIds.map((i) => state.monsters[i])]) if (m.alive) debuffMonster(state, m, s.debuff, s.debuff.stacks ?? 1);
   if ((s.healPct ?? 0) > 0 && h.hp < h.maxHp) {
     const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, s.healPct ?? 0)));
     h.hp += amt;
@@ -3430,7 +3431,7 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
   if ((s.cdCutTicks ?? 0) > 0) {
     const cut = s.cdCutTicks ?? 0;
     for (const id of h.classSkills ?? []) if (SKILLS[id] !== s && h.skillCds[id] > 0) h.skillCds[id] = Math.max(0, h.skillCds[id] - cut);
-    log(state, 'perk', `${s.name}: 다른 주문 쿨타임 -${(cut * TICK_MS) / 1000}초`);
+    log(state, 'perk', `${s.name}: 다른 주문 쿨타임 -${Math.round(cut / TURN_TICKS)}턴`);
   }
   if ((s.gaugeRefundPct ?? 0) > 0) h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, s.gaugeRefundPct ?? 0)));
   if (perfectRune && (h.mods?.castRefundPct ?? 0) > 0) {
@@ -3439,7 +3440,7 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
   }
   if (s.distanceDelta !== 0) {
     changeDistance(enc, s.distanceDelta);
-    log(state, 'distance', `거리 ${enc.distance}`);
+    if (enc.turn !== true) log(state, 'distance', `거리 ${enc.distance}`);
     if (s.distanceDelta > 0 && (h.mods?.backstepRefundPct ?? 0) > 0) {
       h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, h.mods.backstepRefundPct)));
       log(state, 'perk', `가벼운 발걸음! 추가 행동 +${h.mods.backstepRefundPct}%`);
@@ -3476,7 +3477,7 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       return true;
     case 'duel':
       k.duel = 80;
-      log(state, 'perk', `${s.name}! 8초 동안 서로 받는 피해 +30% · 다른 적은 물러선다`);
+      log(state, 'perk', `${s.name}! 8턴 동안 서로 받는 피해 +30% · 다른 적은 물러선다`);
       return true;
     case 'bloodOath': {
       const cost = Math.min(h.hp - 1, Math.max(1, pct(h.maxHp, 15)));
@@ -3487,7 +3488,7 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
     }
     case 'berserk':
       k.berserk = 100;
-      log(state, 'perk', `${s.name}! 10초 동안 주는 피해 +40% · 받는 피해 +20%`);
+      log(state, 'perk', `${s.name}! 10턴 동안 주는 피해 +40% · 받는 피해 +20%`);
       return true;
     case 'weakSpot':
       k.weak = 3;
@@ -3508,18 +3509,9 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       h.retreatCd = 0;
       tryRetreat(state, enc, true);
       return true;
-    case 'trap':
-      k.trap = true;
-      k.lastDist = 2;
-      log(state, 'perk', `${s.name}: 상대가 다가오면 발동`);
-      return true;
     case 'hawk':
       k.hawk = 100;
-      log(state, 'perk', `${s.name}: 10초 동안 공격을 30% 확률로 피한다`);
-      return true;
-    case 'sky':
-      k.sky = { t: 30, pct: 300 };
-      log(state, 'perk', `${s.name}: 3초 뒤 떨어진다`);
+      log(state, 'perk', `${s.name}: 10턴 동안 공격을 30% 확률로 피한다`);
       return true;
     case 'mirror':
       k.mirror = true;
@@ -3527,7 +3519,7 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       return true;
     case 'frenzy':
       k.frenzy = 100;
-      log(state, 'perk', `${s.name}! 10초 동안 주문 쿨타임 없음 · 쓸 때마다 체력 5%`);
+      log(state, 'perk', `${s.name}! 10턴 동안 주문 쿨타임 없음 · 쓸 때마다 체력 5%`);
       return true;
     case 'curseShift': {
       const list = h.debuffs ?? [];
@@ -3540,18 +3532,13 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       log(state, 'perk', `${s.name}: 디버프 ${list.length}개를 옮겼다`);
       return true;
     }
-    case 'mine':
-      k.mine = 220;
-      k.lastDist = 2;
-      log(state, 'perk', `${s.name}: 상대가 다가오면 폭발`);
-      return true;
     case 'rewind': {
       const past = (k.hpLog ?? [])[0];
       if (past !== undefined && past > h.hp) {
         const amt = Math.min(h.maxHp, past) - h.hp;
         h.hp += amt;
         log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name, magic: true } });
-      } else log(state, 'info', `${s.name}: 3초 전보다 체력이 많다`);
+      } else log(state, 'info', `${s.name}: 3턴 전보다 체력이 많다`);
       return true;
     }
     default:
@@ -3646,22 +3633,19 @@ function skillSpecialPost(state: GameState, enc: Encounter, id: SkillId, first: 
       if (echo > 0 && first.alive) damageMonster(state, enc, first, echo, 10, `${s.name} +${echo}`, 'crit');
       return;
     }
-    case 'rend': {
-      const b = (first.debuffs ?? []).find((d) => d.kind === 'bleed');
-      if (b !== undefined && first.alive) {
+    case 'rend':
+      for (const m of [first, ...enc.followerIds.map((i) => state.monsters[i])]) {
+        const b = (m.debuffs ?? []).find((d) => d.kind === 'bleed');
+        if (b === undefined || !m.alive || !inCombat(state)) continue;
         const left = Math.max(1, b.power * Math.ceil(b.ticks / 10)) * 2;
-        first.debuffs = (first.debuffs ?? []).filter((d) => d !== b);
-        damageMonster(state, enc, first, left, 10, `${s.name} ${left}`, 'crit');
+        m.debuffs = (m.debuffs ?? []).filter((d) => d !== b);
+        damageMonster(state, enc, m, left, 10, `${s.name} ${left}`, 'crit');
       }
-      return;
-    }
-    case 'boomerang':
-      if (first.alive) k.boomer = { t: 20, m: first.id, pct: 110 };
       return;
     case 'stomp':
       if (first.alive && first.groggy > 0) {
         first.groggy += 30;
-        log(state, 'perk', `${s.name}: 그로기 +3초`);
+        log(state, 'perk', `${s.name}: 그로기 +3턴`);
       }
       return;
     case 'quake':
@@ -3680,6 +3664,7 @@ function skillSpecialPost(state: GameState, enc: Encounter, id: SkillId, first: 
         const left = Math.max(1, p.power * (p.stacks ?? 1) * Math.ceil(p.ticks / 10));
         first.debuffs = (first.debuffs ?? []).filter((d) => d !== p);
         damageMonster(state, enc, first, left, 10, `${s.name} ${left}`, 'crit');
+        for (const i of [...enc.followerIds]) if (inCombat(state) && state.monsters[i].alive) debuffMonster(state, state.monsters[i], { kind: 'poison', ticks: 60, power: 2 }, 3);
       }
       return;
     }
@@ -3788,6 +3773,7 @@ function skillFxTick(state: GameState, enc: Encounter): void {
   if (k.oath !== undefined && k.oath.t > 0) k.oath.t--;
   if (state.tick % 10 === 0) {
     k.hpLog = [...(k.hpLog ?? []), h.hp].slice(-4);
+    k.posLog = [...(k.posLog ?? []), h.y * state.width + h.x].slice(-4);
   }
   if (k.thrown !== undefined && k.thrown > 0) {
     k.thrown--;
@@ -3797,41 +3783,6 @@ function skillFxTick(state: GameState, enc: Encounter): void {
       log(state, 'perk', '던진 검을 다시 쥐었다');
     }
   }
-  const lead = state.monsters[enc.leaderId];
-  if (k.boomer !== undefined) {
-    k.boomer.t--;
-    if (k.boomer.t <= 0) {
-      const tm = state.monsters[k.boomer.m];
-      const p0 = k.boomer.pct;
-      k.boomer = undefined;
-      if (tm !== undefined && tm.alive && (tm.id === enc.leaderId || enc.followerIds.includes(tm.id))) heroStrike(state, enc, tm, currentWeapon(h).damage, p0, 10, '도끼 부메랑 귀환');
-      if (!inCombat(state)) return;
-    }
-  }
-  if (k.sky !== undefined) {
-    k.sky.t--;
-    if (k.sky.t <= 0) {
-      const p0 = k.sky.pct;
-      k.sky = undefined;
-      if (lead !== undefined && lead.alive) heroStrike(state, enc, lead, currentWeapon(h).damage, p0, 30, '하늘 화살', { pierceGuard: true });
-      if (!inCombat(state)) return;
-    }
-  }
-  if ((k.trap === true || (k.mine ?? 0) > 0) && k.lastDist !== undefined && enc.distance < k.lastDist && lead !== undefined && lead.alive) {
-    if (k.trap === true) {
-      k.trap = false;
-      debuffMonster(state, lead, { kind: 'slow', ticks: 40, power: 0 });
-      debuffMonster(state, lead, { kind: 'bleed', ticks: 40, power: 4 });
-      log(state, 'perk', '덫이 발동했다!');
-    }
-    if ((k.mine ?? 0) > 0) {
-      const p0 = k.mine ?? 0;
-      k.mine = 0;
-      heroStrike(state, enc, lead, currentWeapon(h).damage, p0, 20, '비전 지뢰', { dmgType: 'magic', pierceGuard: true });
-      if (!inCombat(state)) return;
-    }
-  }
-  k.lastDist = enc.distance;
   if (k.mark !== undefined) {
     const mm = state.monsters[k.mark];
     if (mm === undefined || !mm.alive) {
@@ -4147,7 +4098,7 @@ function damageMonster(
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
     const shielded = poise > 0 && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
-    state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
   }
   m.hp -= finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
@@ -4678,6 +4629,22 @@ function forceSwap(state: GameState): void {
     }
   }
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
+}
+
+/** 때리지 않고 쓴 스킬(빈 돌진 · 바닥에 놓기)의 쿨타임을 매긴다 */
+export function payCooldown(state: GameState, id: SkillId): void {
+  const h = state.hero;
+  h.skillCds[id] = effectiveCd(h, id);
+  const k = skOf(h);
+  k.used = (k.used ?? 0) + 1;
+}
+
+/** 바닥에 놓은 것이 터져 몬스터를 친다 */
+export function turnSetHit(state: GameState, m: Monster, power: number, poise: number, label: string, magic: boolean, debuffs: readonly DebuffSpec[] = []): void {
+  turnFight(state, m, [], 1, (enc) => {
+    if (power > 0) heroStrike(state, enc, m, currentWeapon(state.hero).damage, power, poise, label, { dmgType: magic ? 'magic' : 'phys', pierceGuard: true });
+    for (const d of debuffs) if (inCombat(state) && m.alive) debuffMonster(state, m, d, 1);
+  });
 }
 
 /** 응급 처치: 적이 없어도 쓸 수 있다. 썼으면 true (턴을 쓴다) */
@@ -5503,7 +5470,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1639줄) =====
+===== FILE: src/sim/data.ts (1634줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -5801,9 +5768,9 @@ export interface HeroSkillDef {
   poise: number;
   /** 사용 후 거리 변화 (+1 벌림) */
   distanceDelta: number;
-  /** 첫 번째 후위에게 주는 관통 피해 % */
+  /** 주 대상이 아닌 적이 받는 피해 % (모양은 shapes.ts) */
   pierceFollowersPct: number;
-  /** 관통 피해를 후위 모두에게 (휩쓸기) */
+  /** 모양(shapes.ts)에 들어온 나머지 적 모두에게 */
   pierceAll?: boolean;
   /** 상대의 방어(막기)를 무시한다 */
   pierceGuard?: boolean;
@@ -5946,93 +5913,93 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   // ---- v1.2 모험가 고유 규칙 스킬 (special: combat.ts 「고유 규칙 스킬」) ----
   swParryStance: { name: '칼막이 자세', cd: 60, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'parryStance', noHit: true, desc: '다음 예고 공격을 피하면 받을 피해의 3배로 되받아친다 (10턴 안)' },
   swOathMark: { name: '맹세의 표식', cd: 80, minRange: 1, maxRange: 1, powerPct: 80, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'oathMark', desc: '표식을 새긴다. 8턴 동안 그 상대가 공격할 때마다 체력 2% 회복' },
-  swSwordThrow: { name: '검 던지기', cd: 70, minRange: 1, maxRange: 3, powerPct: 220, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, special: 'swordThrow', desc: '검을 던진다. 5턴 동안 보조 무기로 싸우다가 검을 다시 쥔다' },
+  swSwordThrow: { name: '검 던지기', cd: 70, minRange: 1, maxRange: 3, powerPct: 220, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, special: 'swordThrow', desc: '검을 던져 앞 5칸을 일직선으로 꿰뚫는다 (뒤쪽 적은 60%). 5턴 동안 보조 무기로 싸우다가 검을 다시 쥔다' },
   swDuel: { name: '결투 선언', cd: 100, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'duel', noHit: true, desc: '8턴 동안 다른 적은 물러선다. 서로 받는 피해 +30%' },
   swBlockEcho: { name: '막기 메아리', cd: 70, minRange: 1, maxRange: 1, powerPct: 100, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, special: 'blockEcho', desc: '이번 싸움에서 피하거나 막은 피해를 모았다가 이 일격에 더한다' },
-  swIssen: { name: '일섬', cd: 90, minRange: 1, maxRange: 1, powerPct: 120, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'issen', pierceGuard: true, desc: '대기한 1턴마다 +60% (최대 350%). 막을 수 없음' },
+  swIssen: { name: '일섬', cd: 90, minRange: 1, maxRange: 1, powerPct: 120, poise: 30, distanceDelta: 0, pierceFollowersPct: 100, pierceAll: true, special: 'issen', pierceGuard: true, desc: '앞 3칸을 지나가며 베고 적의 등 뒤에 선다. 막을 수 없음. 대기한 1턴마다 +60% (최대 350%)' },
   swVerdict: { name: '단죄', cd: 100, minRange: 1, maxRange: 1, powerPct: 150, poise: 25, distanceDelta: 0, pierceFollowersPct: 0, special: 'verdict', desc: '상대에게 걸린 디버프 하나당 피해 +50%' },
-  swKingReturn: { name: '왕의 귀환', cd: 130, minRange: 1, maxRange: 1, powerPct: 100, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, special: 'kingReturn', desc: '이번 싸움에서 예고 공격을 피하거나 막은 횟수 × 40% 피해, 기록을 쓴다' },
+  swKingReturn: { name: '왕의 귀환', cd: 130, minRange: 1, maxRange: 1, powerPct: 100, poise: 50, distanceDelta: 0, pierceFollowersPct: 70, pierceAll: true, special: 'kingReturn', desc: '앞 3칸을 벤다. 이번 싸움에서 예고 공격을 피하거나 막은 횟수 × 40% 피해, 기록을 쓴다' },
   axBloodOath: { name: '피의 맹세', cd: 70, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'bloodOath', noHit: true, desc: '체력 15%를 바치고 다음 공격 3번 피해 +60%' },
-  axWhirl: { name: '휘몰아치기', cd: 40, minRange: 1, maxRange: 1, powerPct: 90, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, special: 'whirl', desc: '3턴 안에 다시 쓰면 쿨타임 절반 · 피해 +25%씩 (최대 5번), 끊기면 처음부터' },
-  axRend: { name: '상처 벌리기', cd: 70, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'rend', desc: '상대의 출혈을 즉시 터뜨려 남은 출혈 피해의 2배를 준다' },
+  axWhirl: { name: '휘몰아치기', cd: 40, minRange: 1, maxRange: 1, powerPct: 90, poise: 10, distanceDelta: 0, pierceFollowersPct: 70, pierceAll: true, special: 'whirl', desc: '둘레 한 칸을 모두 벤다 (주 대상 말고는 70%). 3턴 안에 다시 쓰면 쿨타임 절반 · 피해 +25%씩 (최대 5번)' },
+  axRend: { name: '상처 벌리기', cd: 70, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 50, pierceAll: true, special: 'rend', desc: '둘레 한 칸 모든 적의 출혈을 터뜨려 남은 출혈 피해의 2배를 준다' },
   axRoar: { name: '광전사의 포효', cd: 110, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'berserk', noHit: true, desc: '10턴 동안 주는 피해 +40%, 받는 피해 +20%' },
-  axBoomerang: { name: '도끼 부메랑', cd: 60, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, special: 'boomerang', desc: '던진 도끼가 2턴 뒤 돌아오며 한 번 더 때린다' },
+  axBoomerang: { name: '도끼 부메랑', cd: 60, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, special: 'boomerang', desc: '도끼가 앞 4칸을 일직선으로 날아가며 친다. 2턴 뒤 같은 길로 돌아오며 한 번 더 때린다' },
   axStomp: { name: '짓밟기', cd: 80, minRange: 1, maxRange: 1, powerPct: 100, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'stomp', desc: '그로기 상대에게만. 그로기 시간 +3턴' },
   axLastStand: { name: '마지막 일격', cd: 100, minRange: 1, maxRange: 1, powerPct: 120, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'lastStand', desc: '내가 잃은 체력 1%마다 피해 +4%' },
-  axQuake: { name: '대지 분쇄', cd: 140, minRange: 1, maxRange: 2, powerPct: 120, poise: 40, distanceDelta: 0, special: 'quake', pierceFollowersPct: 100, pierceAll: true, desc: '둘레의 적 모두를 치고, 준비하던 기술을 끊어 1턴 기절시킨다' },
+  axQuake: { name: '대지 분쇄', cd: 140, minRange: 1, maxRange: 1, powerPct: 120, poise: 40, distanceDelta: 0, special: 'quake', pierceFollowersPct: 80, pierceAll: true, desc: '땅을 갈라 앞으로 폭 3칸, 길이 4칸을 친다. 준비하던 기술을 끊고 1턴 기절시킨다. 금 간 벽도 무너진다' },
   dgWeakSpot: { name: '약점 간파', cd: 60, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'weakSpot', noHit: true, desc: '약점 3개를 찾는다. 다음 공격들이 하나씩 쓰며 각 +40%' },
-  dgVenomBurst: { name: '맹독 조합', cd: 70, minRange: 1, maxRange: 1, powerPct: 60, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, special: 'venomBurst', desc: '독이 5번 이상 쌓였으면 남은 독 피해를 즉시 전부 준다' },
+  dgVenomBurst: { name: '맹독 조합', cd: 70, minRange: 1, maxRange: 1, powerPct: 60, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, pierceAll: true, special: 'venomBurst', desc: '독이 5번 이상 쌓였으면 남은 독 피해를 즉시 전부 준다. 터진 독이 상하좌우 한 칸의 적에게 3번 쌓인다' },
   dgClone: { name: '그림자 분신', cd: 100, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'clone', noHit: true, desc: '4턴 동안 상대 공격 1번을 분신이 대신 맞는다' },
   dgSwitch: { name: '바꿔치기', cd: 70, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'switch', noHit: true, desc: '쿨타임 없이 즉시 무기를 바꾸고, 다음 공격은 확정 치명타' },
   dgPickStrike: { name: '소매치기 일격', cd: 80, minRange: 1, maxRange: 1, powerPct: 100, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'pickStrike', desc: '맞히면서 상대가 가진 보물 하나를 훔친다 (전투당 1번)' },
-  dgThroat: { name: '목 긋기', cd: 80, minRange: 1, maxRange: 1, powerPct: 300, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'throat', interrupt: true, desc: '상대가 공격을 예고했을 때만. 끊고 300%' },
+  dgThroat: { name: '목 긋기', cd: 80, minRange: 1, maxRange: 1, powerPct: 300, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'throat', interrupt: true, desc: '공격을 예고한 적에게만. 3칸 안에서 등 뒤로 파고들어 끊고 300%' },
   dgSmoke: { name: '연막탄', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'smoke', noHit: true, desc: '눈앞의 적 모두가 5턴 동안 나를 놓친다 (때리면 다시 알아챈다)' },
   dgDanse: { name: '죽음의 무도', cd: 120, minRange: 1, maxRange: 1, powerPct: 100, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, special: 'danse', desc: '이번 전투에서 쓴 스킬 하나마다 피해 +30%' },
   bwFocus: { name: '숨 고르기 조준', cd: 40, minRange: 1, maxRange: 3, powerPct: 80, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, special: 'focus', desc: '집중 1 (최대 5). 집중 5가 되면 다음 공격 확정 치명타' },
-  bwTrap: { name: '덫 놓기', cd: 70, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'trap', noHit: true, desc: '덫을 깐다. 상대가 다가오면 둔화 4턴 · 출혈' },
+  bwTrap: { name: '덫 놓기', cd: 70, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'trap', noHit: true, desc: '4칸 안의 바닥에 덫을 놓는다 (20턴). 밟은 적은 1턴 묶이고 둔화 4턴 · 출혈. 밀쳐서 밟게 할 수도 있다' },
   bwRecover: { name: '화살 회수', cd: 70, minRange: 1, maxRange: 3, powerPct: 70, poise: 5, distanceDelta: 0, pierceFollowersPct: 0, special: 'arrows', desc: '다음 기본 공격 3번이 각각 다른 스킬 쿨타임을 1턴 줄인다' },
-  bwLongShot: { name: '거리 사격', cd: 50, minRange: 1, maxRange: 3, powerPct: 90, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'longShot', desc: '멀수록 세다. 2~3칸 +40%, 4칸부터 +80%' },
+  bwLongShot: { name: '거리 사격', cd: 50, minRange: 1, maxRange: 3, powerPct: 90, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'longShot', desc: '7칸까지 닿는다. 멀수록 세다: 2~3칸 +40%, 4칸부터 +80%' },
   bwMarkPrey: { name: '표적 지정', cd: 70, minRange: 1, maxRange: 3, powerPct: 100, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'markPrey', desc: '표적이 쓰러지면 다음 상대로 넘어가고 이 스킬 쿨타임이 초기화된다' },
-  bwScatter: { name: '산탄 사격', cd: 70, minRange: 1, maxRange: 1, powerPct: 100, poise: 10, distanceDelta: 0, special: 'scatter', pierceFollowersPct: 100, pierceAll: true, desc: '바로 옆에서만. 맞은 적과 그 둘레 전부 100%' },
+  bwScatter: { name: '산탄 사격', cd: 70, minRange: 1, maxRange: 1, powerPct: 100, poise: 10, distanceDelta: 0, special: 'scatter', pierceFollowersPct: 80, pierceAll: true, desc: '앞으로 퍼지는 2칸을 산탄으로 휩쓸고 모두 한 칸씩 밀어낸다 (주 대상 말고는 80%)' },
   bwHawkEye: { name: '매의 눈', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'hawk', noHit: true, desc: '10턴 동안 상대 공격을 30% 확률로 피한다' },
-  bwSkyArrow: { name: '하늘 화살', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'sky', noHit: true, desc: '3턴 뒤 하늘에서 떨어지는 300%. 그 사이 무기를 바꿔도 터진다' },
+  bwSkyArrow: { name: '하늘 화살', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'sky', noHit: true, desc: '고른 자리에 화살비가 쏟아진다. 다음 턴 뒤 그 둘레 한 칸에 300% (가운데 말고는 60%)' },
   mgBrand: { name: '원소 낙인', cd: 50, minRange: 1, maxRange: 3, powerPct: 100, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, special: 'brand', dmgType: 'magic', desc: '직전 주문의 원소(불 · 얼음 · 번개)를 새긴다. 다른 원소 주문이 맞으면 원소 반응' },
   mgMirror: { name: '거울 장막', cd: 80, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'mirror', noHit: true, dmgType: 'magic', desc: '다음 상대 공격 1번을 상대에게 되돌린다' },
   mgFrenzy: { name: '마나 폭주', cd: 140, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'frenzy', noHit: true, dmgType: 'magic', desc: '10턴 동안 주문 쿨타임 없음, 대신 쓸 때마다 체력 5%' },
   mgCurseShift: { name: '저주 전이', cd: 80, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'curseShift', noHit: true, dmgType: 'magic', desc: '내게 걸린 디버프를 전부 상대에게 옮긴다' },
-  mgGravity: { name: '중력 우물', cd: 80, minRange: 1, maxRange: 3, powerPct: 90, poise: 15, distanceDelta: 0, special: 'gravity', pierceFollowersPct: 100, pierceAll: true, dmgType: 'magic', desc: '대상과 둘레의 적을 내 쪽으로 끌어당기고 각 90%' },
-  mgMine: { name: '비전 지뢰', cd: 70, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'mine', noHit: true, dmgType: 'magic', desc: '지뢰를 깐다. 상대가 다가오면 폭발 220%' },
-  mgRewind: { name: '시간 되감기', cd: 180, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'rewind', noHit: true, dmgType: 'magic', desc: '3턴 전 체력으로 되돌린다 (지금보다 많을 때)' },
-  mgDetonate: { name: '원소 대폭발', cd: 160, minRange: 1, maxRange: 3, powerPct: 150, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'detonate', dmgType: 'magic', desc: '상대에게 새겨진 원소 낙인 하나마다 +100%, 낙인을 모두 쓴다' },
-  crushingBlow: { name: '분쇄 강타', cd: 60, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, desc: '묵직하게 내리쳐 상대를 5턴 동안 약화시킨다 (약화: 상대가 주는 피해 -25%)', debuff: db('weaken', 5) },
-  backstepShot: { name: '백스텝 사격', cd: 50, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 1, pierceFollowersPct: 0, desc: '쏘면서 상대를 두 칸 밀어낸다' },
-  cleave: { name: '베어 가르기', cd: 40, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3) , desc: '크게 베어 4턴 동안 출혈을 남긴다' },
-  shieldBash: { name: '방패 밀치기', cd: 50, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) , desc: '방패로 두 칸 밀쳐 내고, 4턴 동안 둔화시킨다 (둔화: 두 턴에 한 번만 움직임)' },
-  piercingShot: { name: '관통 사격', cd: 40, minRange: 1, maxRange: 3, powerPct: 155, poise: 12, distanceDelta: 0, pierceFollowersPct: 50, desc: '대상을 꿰뚫어 바로 옆의 적에게도 50% 피해를 준다' },
-  doubleSlash: { name: '연속 베기', cd: 40, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 , desc: '재빠른 일격. 쿨타임이 짧다' },
-  savageStrike: { name: '야만의 일격', cd: 60, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '온 힘으로 내려쳐 무력화 피해가 크고, 출혈을 남긴다', debuff: db('bleed', 5, 4) },
-  whirlwind: { name: '회전 베기', cd: 50, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '몸을 돌려 베어 닿는 적 모두에게 피해를 주고, 출혈을 남긴다', debuff: db('bleed', 4, 3) },
+  mgGravity: { name: '중력 우물', cd: 80, minRange: 1, maxRange: 3, powerPct: 90, poise: 15, distanceDelta: 0, special: 'gravity', pierceFollowersPct: 100, pierceAll: true, dmgType: 'magic', desc: '고른 자리로 둘레 두 칸의 적을 끌어모으고 각 90%. 모아 놓고 폭발시키기 좋다' },
+  mgMine: { name: '비전 지뢰', cd: 70, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'mine', noHit: true, dmgType: 'magic', desc: '4칸 안의 바닥에 지뢰를 놓는다 (20턴). 밟으면 둘레 한 칸이 터져 220% (밟은 적 말고는 60%)' },
+  mgRewind: { name: '시간 되감기', cd: 180, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'rewind', noHit: true, dmgType: 'magic', desc: '3턴 전의 체력과 자리로 되돌아간다 (체력은 지금보다 많을 때)' },
+  mgDetonate: { name: '원소 대폭발', cd: 160, minRange: 1, maxRange: 3, powerPct: 150, poise: 30, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, special: 'detonate', dmgType: 'magic', desc: '대상과 둘레 한 칸이 터진다 (60%). 대상에게 새겨진 원소 낙인 하나마다 +100%, 낙인을 모두 쓴다' },
+  crushingBlow: { name: '분쇄 강타', cd: 60, minRange: 1, maxRange: 1, powerPct: 200, poise: 30, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '땅까지 내리쳐 앞 2칸을 친다 (뒤쪽 적은 60%). 맞은 상대를 5턴 동안 약화시킨다 (약화: 주는 피해 -25%)', debuff: db('weaken', 5) },
+  backstepShot: { name: '백스텝 사격', cd: 50, minRange: 1, maxRange: 3, powerPct: 110, poise: 10, distanceDelta: 1, pierceFollowersPct: 0, desc: '쏘면서 내가 뒤로 두 칸 물러난다' },
+  cleave: { name: '베어 가르기', cd: 40, minRange: 1, maxRange: 1, powerPct: 150, poise: 15, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, debuff: db('bleed', 4, 3) , desc: '앞 3칸을 크게 벤다 (주 대상 말고는 60%). 4턴 동안 출혈을 남긴다' },
+  shieldBash: { name: '방패 밀치기', cd: 50, minRange: 1, maxRange: 1, powerPct: 70, poise: 25, distanceDelta: 1, pierceFollowersPct: 0, debuff: db('slow', 4) , desc: '방패로 두 칸 밀쳐 내고 4턴 동안 둔화시킨다. 벽 · 구덩이 · 폭발통 쪽으로 밀면 더 아프다' },
+  piercingShot: { name: '관통 사격', cd: 40, minRange: 1, maxRange: 3, powerPct: 155, poise: 12, distanceDelta: 0, pierceFollowersPct: 70, pierceAll: true, desc: '화살이 6칸을 일직선으로 꿰뚫는다 (뒤쪽 적은 70%)' },
+  doubleSlash: { name: '연속 베기', cd: 40, minRange: 1, maxRange: 1, powerPct: 140, poise: 12, distanceDelta: 0, pierceFollowersPct: 0 , desc: '바로 앞의 적을 재빠르게 벤다. 쿨타임이 짧다' },
+  savageStrike: { name: '야만의 일격', cd: 60, minRange: 1, maxRange: 1, powerPct: 240, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, desc: '바로 앞의 적을 온 힘으로 내려쳐 무력화 피해가 크고, 출혈을 남긴다', debuff: db('bleed', 5, 4) },
+  whirlwind: { name: '회전 베기', cd: 50, minRange: 1, maxRange: 1, powerPct: 130, poise: 20, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '몸을 돌려 둘레 한 칸을 모두 벤다 (주 대상 말고는 60%). 출혈을 남긴다', debuff: db('bleed', 4, 3) },
   skullCrack: { name: '두개골 깨기', cd: 40, minRange: 1, maxRange: 1, powerPct: 110, poise: 60, distanceDelta: 0, pierceFollowersPct: 0, desc: '머리를 노려 무력화 피해가 매우 크고, 4턴 동안 둔화시킨다', debuff: db('slow', 4) },
-  shadowStab: { name: '그림자 찌르기', cd: 40, minRange: 1, maxRange: 1, powerPct: 180, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 찌르기. 독을 2번 쌓는다', debuff: { ...db('poison', 6, 2), stacks: 2 } },
+  shadowStab: { name: '그림자 찌르기', cd: 40, minRange: 1, maxRange: 1, powerPct: 180, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '4칸 안의 적 등 뒤로 순식간에 옮겨 가 찌른다. 막을 수 없고 독을 2번 쌓는다', debuff: { ...db('poison', 6, 2), stacks: 2 } },
   flurry: { name: '연속 찌르기', cd: 40, minRange: 1, maxRange: 1, powerPct: 70, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '3번 연속으로 찌른다' },
-  overhead: { name: '내려찍기', cd: 70, minRange: 1, maxRange: 1, powerPct: 210, poise: 70, distanceDelta: 0, pierceFollowersPct: 0, desc: '크게 내려찍어 무력화 피해가 매우 크다' },
-  lunge: { name: '찌르고 빠지기', cd: 40, minRange: 1, maxRange: 1, powerPct: 150, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 찌르기. 출혈을 남긴다', debuff: db('bleed', 4, 3) },
+  overhead: { name: '내려찍기', cd: 70, minRange: 1, maxRange: 1, powerPct: 210, poise: 70, distanceDelta: 0, pierceFollowersPct: 70, pierceAll: true, desc: '긴 검으로 앞 2칸을 내려찍는다 (뒤쪽 적은 70%). 무력화 피해가 매우 크다' },
+  lunge: { name: '찌르고 빠지기', cd: 40, minRange: 1, maxRange: 1, powerPct: 150, poise: 10, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, pierceGuard: true, desc: '앞 2칸을 꿰뚫는 막을 수 없는 찌르기 (뒤쪽 적은 80%). 출혈을 남긴다', debuff: db('bleed', 4, 3) },
   venomStab: { name: '독 찌르기', cd: 40, minRange: 1, maxRange: 1, powerPct: 110, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, desc: '찔러서 독을 3번 쌓는다', debuff: { ...db('poison', 6, 2), stacks: 3 } },
   // ---- 0.18 직업 스킬 ----
-  shieldCharge: { name: '방패 돌진', cd: 50, minRange: 1, maxRange: 2, powerPct: 120, poise: 25, distanceDelta: -1, pierceFollowersPct: 0, interrupt: true, desc: '3칸 밖에서도 돌진해 붙고, 상대가 준비하던 기술을 끊는다' },
-  rally: { name: '전투 의지', cd: 100, minRange: 1, maxRange: 3, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, healPct: 6, desc: '치면서 최대 체력의 6%를 회복한다' },
-  sweep: { name: '휩쓸기', cd: 70, minRange: 1, maxRange: 1, powerPct: 110, poise: 15, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, desc: '앞의 적을 치고 닿는 나머지에게도 80% 피해를 준다' },
-  judgment: { name: '심판의 일격', cd: 110, minRange: 1, maxRange: 1, powerPct: 300, poise: 50, distanceDelta: 0, pierceFollowersPct: 0, pierceGuard: true, desc: '막을 수 없는 강력한 일격. 무력화 피해가 크다' },
-  leapSmash: { name: '도약 내려찍기', cd: 60, minRange: 1, maxRange: 3, powerPct: 160, poise: 30, distanceDelta: -2, pierceFollowersPct: 0, desc: '5칸 밖에서도 뛰어들어 내려찍는다' },
-  bloodRoar: { name: '피의 포효', cd: 100, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, healPct: 8, debuff: db('weaken', 6), desc: '공격하지 않고 포효한다. 최대 체력의 8%를 회복하고 대상을 6턴 동안 약화시킨다' },
-  frenzyBlows: { name: '광란의 연타', cd: 70, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, desc: '4번 연달아 휘두른다' },
+  shieldCharge: { name: '방패 돌진', cd: 50, minRange: 1, maxRange: 1, powerPct: 120, poise: 25, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, desc: '3칸을 달려가 들이받고 한 칸 밀쳐 낸다. 상대가 준비하던 기술을 끊는다. 적이 없어도 달릴 수 있다' },
+  rally: { name: '전투 의지', cd: 100, minRange: 1, maxRange: 1, powerPct: 80, poise: 10, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, healPct: 6, desc: '둘레 한 칸의 적을 모두 치고(60%) 최대 체력의 6%를 회복한다. 3칸 안의 동료도 함께 회복한다' },
+  sweep: { name: '휩쓸기', cd: 70, minRange: 1, maxRange: 1, powerPct: 110, poise: 15, distanceDelta: 0, pierceFollowersPct: 80, pierceAll: true, desc: '앞 3칸과 양옆, 다섯 칸을 휩쓴다 (주 대상 말고는 80%)' },
+  judgment: { name: '심판의 일격', cd: 110, minRange: 1, maxRange: 1, powerPct: 300, poise: 50, distanceDelta: 0, pierceFollowersPct: 20, pierceAll: true, pierceGuard: true, desc: '막을 수 없는 강력한 일격. 맞은 자리에서 십자로 빛이 퍼져 60% 피해를 준다' },
+  leapSmash: { name: '도약 내려찍기', cd: 60, minRange: 1, maxRange: 1, powerPct: 160, poise: 30, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, desc: '5칸 안의 적에게 뛰어들어 내려찍는다. 내린 자리 둘레 한 칸은 60%. 구덩이와 적을 뛰어넘는다' },
+  bloodRoar: { name: '피의 포효', cd: 100, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, pierceAll: true, noHit: true, healPct: 8, debuff: db('weaken', 6), desc: '포효해 둘레 3칸 모든 적을 6턴 동안 약화시키고, 최대 체력의 8%를 회복한다' },
+  frenzyBlows: { name: '광란의 연타', cd: 70, minRange: 1, maxRange: 1, powerPct: 60, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, desc: '4번 연달아 휘두르고 마지막에 한 칸 밀쳐 낸다' },
   decapitate: { name: '처단', cd: 110, minRange: 1, maxRange: 1, powerPct: 280, poise: 40, distanceDelta: 0, pierceFollowersPct: 0, executeBonusPct: 50, desc: '상대 체력이 절반 이하면 피해가 50% 더 들어간다' },
-  poisonDart: { name: '독침 투척', cd: 50, minRange: 1, maxRange: 3, powerPct: 90, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, debuff: { ...db('poison', 7, 2), stacks: 3 }, desc: '5칸까지 닿는 독침. 독을 3번 쌓는다' },
-  vanish: { name: '그림자 숨기', cd: 80, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '공격하지 않고 그림자에 숨는다. 다음 공격이 치명타가 되고 추가 행동이 60% 찬다' },
+  poisonDart: { name: '독침 투척', cd: 50, minRange: 1, maxRange: 1, powerPct: 90, poise: 6, distanceDelta: 0, pierceFollowersPct: 70, pierceAll: true, debuff: { ...db('poison', 7, 2), stacks: 3 }, desc: '부채꼴로 독침을 뿌린다. 앞으로 퍼지는 3칸 안의 적 모두에게 독을 3번 쌓는다 (주 대상 말고는 70%)' },
+  vanish: { name: '그림자 숨기', cd: 80, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 60, desc: '뒤로 두 칸 물러나며 그림자에 숨는다. 다음 공격이 치명타가 되고 추가 행동이 60% 찬다' },
   throatCut: { name: '목 긋기', cd: 60, minRange: 1, maxRange: 1, powerPct: 130, poise: 12, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, debuff: db('bleed', 6, 4), desc: '목을 그어 상대가 준비하던 기술을 끊고 출혈을 남긴다' },
-  deathDance: { name: '죽음의 춤', cd: 100, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '막을 수 없는 찌르기를 5번 퍼붓는다' },
+  deathDance: { name: '죽음의 춤', cd: 100, minRange: 1, maxRange: 1, powerPct: 55, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 5, pierceGuard: true, desc: '둘레의 적 사이를 춤추며 막을 수 없는 찌르기를 5번 퍼붓는다 (적이 여럿이면 나뉜다)' },
   // ---- 0.34 레인저 무기·직업 스킬 ----
-  curvedShot: { name: '곡사 화살', cd: 40, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 35, desc: '포물선으로 쏘아 대상과 바로 옆의 적(35%)에게 피해를 준다' },
-  heavyDraw: { name: '강사격', cd: 50, minRange: 1, maxRange: 3, powerPct: 180, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3), desc: '활시위를 끝까지 당겨 쏘아 큰 무력화 피해와 4턴 출혈을 남긴다' },
+  curvedShot: { name: '곡사 화살', cd: 40, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 50, pierceAll: true, desc: '포물선으로 떨어져 대상과 그 둘레 한 칸의 적(50%)을 친다' },
+  heavyDraw: { name: '강사격', cd: 50, minRange: 1, maxRange: 3, powerPct: 180, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('bleed', 4, 3), desc: '활시위를 끝까지 당겨 쏘아 한 칸 밀어내고, 큰 무력화 피해와 4턴 출혈을 남긴다' },
   boltVolley: { name: '볼트 연사', cd: 50, minRange: 1, maxRange: 3, powerPct: 85, poise: 10, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, pierceGuard: true, desc: '막을 수 없는 석궁 볼트를 2연발로 쏜다' },
-  snareArrow: { name: '속박 화살', cd: 50, minRange: 1, maxRange: 3, powerPct: 125, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, debuff: db('slow', 5), desc: '발을 묶는 화살을 쏘아 5턴 동안 둔화시킨다 (둔화: 두 턴에 한 번만 움직임)' },
-  rapidFire: { name: '속사', cd: 60, minRange: 1, maxRange: 3, powerPct: 65, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '빠르게 화살을 3연발로 쏜다' },
+  snareArrow: { name: '속박 화살', cd: 50, minRange: 1, maxRange: 3, powerPct: 125, poise: 20, distanceDelta: 0, pierceFollowersPct: 50, pierceAll: true, debuff: db('slow', 5), desc: '덩굴이 터져 대상과 둘레 한 칸의 적(50%)을 5턴 동안 둔화시킨다 (둔화: 두 턴에 한 번만 움직임)' },
+  rapidFire: { name: '속사', cd: 60, minRange: 1, maxRange: 3, powerPct: 65, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, hits: 3, desc: '화살 3발이 보이는 적들에게 나뉘어 꽂힌다 (적이 하나면 모두 그 적에게)' },
   hunterMark: { name: '사냥꾼의 표식', cd: 80, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, nextCrit: true, gaugeRefundPct: 50, desc: '공격하지 않고 약점을 포착한다. 다음 공격이 치명타가 되고 추가 행동이 50% 찬다' },
-  piercingSnipe: { name: '관통 저격', cd: 100, minRange: 1, maxRange: 3, powerPct: 245, poise: 35, distanceDelta: 0, pierceFollowersPct: 70, pierceGuard: true, desc: '막을 수 없는 정밀 저격. 바로 옆의 적에게도 70% 피해를 준다' },
+  piercingSnipe: { name: '관통 저격', cd: 100, minRange: 1, maxRange: 3, powerPct: 245, poise: 35, distanceDelta: 0, pierceFollowersPct: 70, pierceAll: true, pierceGuard: true, desc: '막을 수 없는 저격이 8칸을 일직선으로 꿰뚫는다 (뒤쪽 적은 70%)' },
   // ---- 0.35 마법사 무기·직업 스킬 ----
-  arcaneBlast: { name: '비전 폭발', cd: 40, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 45, dmgType: 'magic', desc: '응축된 마력을 터뜨려 대상과 바로 옆의 적(45%)에게 마법 피해를 준다' },
-  manaPulse: { name: '마력 파동', cd: 50, minRange: 1, maxRange: 3, powerPct: 95, poise: 24, distanceDelta: 1, pierceFollowersPct: 0, dmgType: 'magic', debuff: db('slow', 4), desc: '마력 충격파로 두 칸 밀어내고 4턴 동안 둔화시킨다' },
-  chainLightning: { name: '연쇄 번개', cd: 50, minRange: 1, maxRange: 3, powerPct: 135, poise: 14, distanceDelta: 0, pierceFollowersPct: 65, pierceAll: true, dmgType: 'magic', desc: '번개가 대상을 치고 둘레의 적에게 65% 마법 피해를 연쇄한다' },
-  emberBolt: { name: '화염 탄환', cd: 40, minRange: 1, maxRange: 3, powerPct: 75, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '빠른 화염 탄환 2발을 쏘아 마법 피해와 4턴 화상을 입힌다' },
-  frostLance: { name: '서리 창', cd: 40, minRange: 1, maxRange: 3, powerPct: 155, poise: 22, distanceDelta: 0, pierceFollowersPct: 45, pierceGuard: true, dmgType: 'magic', debuff: db('slow', 5), desc: '방어를 꿰뚫는 얼음 창. 바로 옆의 적(45%)까지 관통하고 5턴 둔화시킨다' },
-  fireball: { name: '화염구', cd: 70, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 40, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '폭발하는 화염구. 대상과 둘레의 적(40%)에 마법 피해와 4턴 화상을 입힌다' },
-  frostNova: { name: '서리 고리', cd: 80, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '서리 파동으로 대상을 두 칸 밀어내고 둘레까지 5턴 동안 둔화시킨다' },
-  arcaneShield: { name: '마력 보호막', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '공격하지 않고 최대 체력의 25% 마력 보호막을 두르고 추가 행동이 50% 찬다' },
-  thunderbolt: { name: '낙뢰', cd: 100, minRange: 1, maxRange: 3, powerPct: 165, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, pierceGuard: true, dmgType: 'magic', desc: '막을 수 없는 벼락을 내려쳐 상대의 시전을 끊고 큰 마법·무력화 피해를 준다' },
-  arcaneBarrage: { name: '비전 화살비', cd: 110, minRange: 1, maxRange: 3, powerPct: 60, poise: 6, lastHitPoise: 30, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, dmgType: 'magic', desc: '비전 화살 4발을 연달아 쏜다 (발마다 마법 피해 60%, 마지막 발은 무력화가 크다)' },
+  arcaneBlast: { name: '비전 폭발', cd: 40, minRange: 1, maxRange: 3, powerPct: 165, poise: 18, distanceDelta: 0, pierceFollowersPct: 50, pierceAll: true, dmgType: 'magic', desc: '마력이 터져 대상과 둘레 한 칸의 적(50%)에게 마법 피해를 준다' },
+  manaPulse: { name: '마력 파동', cd: 50, minRange: 1, maxRange: 3, powerPct: 95, poise: 24, distanceDelta: 1, pierceFollowersPct: 80, pierceAll: true, dmgType: 'magic', debuff: db('slow', 4), desc: '앞으로 퍼지는 3칸의 적을 모두 두 칸 밀어내고 4턴 동안 둔화시킨다 (주 대상 말고는 80%)' },
+  chainLightning: { name: '연쇄 번개', cd: 50, minRange: 1, maxRange: 3, powerPct: 135, poise: 14, distanceDelta: 0, pierceFollowersPct: 65, pierceAll: true, dmgType: 'magic', desc: '번개가 가까운 적으로 네 번까지 이어진다 (3칸씩, 옮겨 간 적은 65%)' },
+  emberBolt: { name: '화염 탄환', cd: 40, minRange: 1, maxRange: 3, powerPct: 75, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, hits: 2, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '빠른 화염 탄환 2발. 4턴 화상을 입히고, 기름 위의 적이면 불길이 번진다' },
+  frostLance: { name: '서리 창', cd: 40, minRange: 1, maxRange: 3, powerPct: 155, poise: 22, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('slow', 5), desc: '방어를 꿰뚫는 얼음 창이 5칸을 일직선으로 지난다 (뒤쪽 적은 60%). 5턴 둔화시킨다' },
+  fireball: { name: '화염구', cd: 70, minRange: 1, maxRange: 3, powerPct: 185, poise: 22, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, dmgType: 'magic', debuff: db('burn', 4, 3), desc: '고른 자리에서 터져 둘레 한 칸까지 불태운다 (대상 말고는 60%, 화상 4턴). 기름과 폭발통에 불이 붙는다' },
+  frostNova: { name: '서리 고리', cd: 80, minRange: 1, maxRange: 3, powerPct: 120, poise: 26, distanceDelta: 1, pierceFollowersPct: 80, pierceAll: true, dmgType: 'magic', debuff: db('slow', 5), desc: '둘레 두 칸을 얼려 모두 한 칸 밀어내고 5턴 동안 둔화시킨다 (주 대상 말고는 80%)' },
+  arcaneShield: { name: '마력 보호막', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, shieldPct: 25, gaugeRefundPct: 50, dmgType: 'magic', desc: '최대 체력의 25% 마력 보호막을 두르고 추가 행동이 50% 찬다. 2칸 안의 동료에게도 절반을 둘러 준다' },
+  thunderbolt: { name: '낙뢰', cd: 100, minRange: 1, maxRange: 3, powerPct: 165, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, interrupt: true, pierceGuard: true, dmgType: 'magic', desc: '7칸까지 닿는 막을 수 없는 벼락. 상대의 시전을 끊고 큰 마법 · 무력화 피해를 준다' },
+  arcaneBarrage: { name: '비전 화살비', cd: 110, minRange: 1, maxRange: 3, powerPct: 60, poise: 6, lastHitPoise: 30, distanceDelta: 0, pierceFollowersPct: 0, hits: 4, dmgType: 'magic', desc: '비전 화살 4발이 보이는 적들에게 나뉘어 꽂힌다 (적이 하나면 모두 그 적에게, 마지막 발은 무력화가 크다)' },
   manaDrain: { name: '마력 흡수', cd: 130, minRange: 1, maxRange: 3, powerPct: 140, poise: 16, distanceDelta: 0, pierceFollowersPct: 0, drainPct: 30, dmgType: 'magic', desc: '상대의 마력을 빨아들여 마법 피해를 주고, 준 피해의 30%만큼 체력을 되찾는다' },
   timeWarp: { name: '시간 왜곡', cd: 210, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, noHit: true, gaugeRefundPct: 100, cdCutTicks: 40, dmgType: 'magic', desc: '시간을 비틀어 바로 한 번 더 행동하고, 다른 주문의 쿨타임을 4턴 줄인다' },
-  meteor: { name: '운석 낙하', cd: 180, minRange: 1, maxRange: 3, powerPct: 270, poise: 48, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('burn', 5, 4), desc: '막을 수 없는 거대 운석. 대상과 둘레의 적(60%)에 막대한 마법 피해와 화상을 입힌다' },
+  meteor: { name: '운석 낙하', cd: 180, minRange: 1, maxRange: 3, powerPct: 270, poise: 48, distanceDelta: 0, pierceFollowersPct: 60, pierceAll: true, pierceGuard: true, dmgType: 'magic', debuff: db('burn', 5, 4), desc: '막을 수 없는 거대 운석. 고른 자리 둘레 두 칸을 뒤덮는다 (대상 말고는 60%, 화상 5턴)' },
 };
 
 /** 직업 스킬 (레벨 순서). 전투에는 2개를 골라 들고 간다 */
@@ -7138,11 +7105,6 @@ export const STAND_IN: Readonly<Partial<Record<MonsterKind, { kind: MonsterKind;
   warlordAskar: { kind: 'lordMalok', tint: '#c83028' },
 };
 
-/** 턴제: 스킬이 닿는 칸 수 */
-export function reachText(maxRange: number): string {
-  return maxRange <= 1 ? '바로 옆' : maxRange === 2 ? '3칸까지' : '5칸까지';
-}
-
 
 ===== FILE: src/sim/devices.ts (223줄) =====
 // 손으로 다루는 것들 (v5.1): 벽 횃불 · 화로 · 기름에 불 붙이기 · 지렛대 · 종 · 벽에 새긴 지도.
@@ -8040,7 +8002,7 @@ export const spikesUp = (state: GameState): boolean => state.turn !== undefined 
 export const solidAt = (state: GameState, x: number, y: number): boolean => x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x]);
 
 
-===== FILE: src/sim/heroes.ts (148줄) =====
+===== FILE: src/sim/heroes.ts (149줄) =====
 // 영웅이 하나든 둘이든 같은 규칙으로 돌리기 위한 도우미 (v6.0 파티 던전).
 // 파티 판은 영웅마다 칸(PartySlot)이 있고, 한 번에 한 칸을 state에 불러와(loadSlot) 혼자 하는 규칙을 그대로 돌린다.
 // 턴 상태 가운데 턴 번호 · 예고 공격 · 바닥 불 · 폭발은 모두가 함께 쓰므로 되돌려 놓을 때(saveSlot) 다른 칸에도 옮긴다.
@@ -8093,6 +8055,7 @@ export function saveSlot(state: GameState): void {
     q.turn.winds = t.winds;
     q.turn.zones = t.zones;
     q.turn.bombs = t.bombs;
+    q.turn.sets = t.sets;
   }
 }
 
@@ -10827,7 +10790,7 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/party.ts (535줄) =====
+===== FILE: src/sim/party.ts (536줄) =====
 // 파티 던전 (v6.0, 방장 기기의 sim): 한 던전에 영웅 2명. 함께 움직이고 함께 싸운다.
 // 칸(PartySlot)마다 영웅 · 가방 · 장비 · 턴 상태를 따로 들고, 한 칸씩 불러와 혼자 하는 규칙을 그대로 돌린다 (heroes.ts).
 //
@@ -11359,6 +11322,7 @@ export function mateViews(state: GameState): MateView[] {
       guard: p.turn.guard !== '',
       wantDown: p.wantDown,
       ...(p.hero.adv !== undefined ? { portrait: p.hero.adv.portrait } : {}),
+      ...(p.turn.cast !== undefined ? { cast: p.turn.cast } : {}),
     }));
 }
 
@@ -12889,8 +12853,577 @@ export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<s
 }
 
 
-===== FILE: src/sim/sim.ts (1306줄) =====
-import { awakeInSight, heroTurnAct, worldTurn } from './turn';
+===== FILE: src/sim/shapes.ts (567줄) =====
+// 스킬의 모양 (v6.1): 어느 칸이 맞고, 내가 어디에 서게 되는지 정한다.
+// 규칙(turn.ts)과 조준 화면(fps.ts · turnMap.ts)이 이 계산 하나를 함께 쓰므로, 보이는 칸이 곧 맞는 칸이다. 상태를 바꾸지 않는다.
+import { isBlockingTile } from './constants';
+import type { SkillId } from './data';
+import { groundBlocked, solidGround, groundAt } from './ground';
+import { heroAt } from './heroes';
+import type { Dir, GameState, Monster } from './types';
+import { hasLineOfSight, isVisible } from './vision';
+import { monsterAt } from './world';
+
+export const DIR_VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+export const ALL_DIRS: readonly Dir[] = ['up', 'right', 'down', 'left'];
+export const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+
+export type ShapeKind =
+  | 'self' // 나에게
+  | 'one' // 고른 적 하나
+  | 'arc' // 앞 3칸
+  | 'half' // 앞 3칸과 양옆
+  | 'around' // 내 둘레 (a칸)
+  | 'line' // 일직선으로 꿰뚫는다
+  | 'strip' // 앞으로 폭 3칸
+  | 'cone' // 앞으로 퍼지는 부채꼴
+  | 'blast' // 고른 칸에서 터진다 (a칸)
+  | 'cross' // 맞은 자리에서 십자로
+  | 'chain' // 가까운 적으로 이어진다 (n번)
+  | 'spread' // 여러 발이 보이는 적들에게 나뉜다 (n발)
+  | 'dash' // 달려가 부딪힌다
+  | 'leap' // 뛰어들어 둘레를 친다
+  | 'behind' // 등 뒤로 파고든다
+  | 'pass' // 지나가며 벤다
+  | 'place'; // 바닥에 놓는다
+
+export interface Shape {
+  kind: ShapeKind;
+  /** 닿는 칸 수 */
+  r: number;
+  /** 터지는 반지름 · 둘레 반지름 */
+  a?: number;
+  n?: number;
+  /** 맞은 적을 밀어내는 칸 (음수: 가운데로 모은다) */
+  push?: number;
+  /** 쓰고 나서 물러서는 칸 */
+  hop?: number;
+  set?: 'trap' | 'mine' | 'sky';
+}
+
+const one = (r: number, push?: number): Shape => ({ kind: 'one', r, ...(push !== undefined ? { push } : {}) });
+const SELF: Shape = { kind: 'self', r: 0 };
+const ARC: Shape = { kind: 'arc', r: 1 };
+
+export const SHAPES: Readonly<Record<SkillId, Shape>> = {
+  // 어떤 무기로도
+  advStrike: one(1),
+  advFirstAid: SELF,
+  advPebble: one(5),
+  // 검 · 방패
+  swParryStance: SELF,
+  swOathMark: one(1),
+  swSwordThrow: { kind: 'line', r: 5 },
+  swDuel: one(5),
+  swBlockEcho: one(1),
+  swIssen: { kind: 'pass', r: 3 },
+  swVerdict: one(1),
+  swKingReturn: ARC,
+  crushingBlow: { kind: 'line', r: 2 },
+  cleave: ARC,
+  shieldBash: one(1, 2),
+  doubleSlash: one(1),
+  overhead: { kind: 'line', r: 2 },
+  lunge: { kind: 'line', r: 2 },
+  shieldCharge: { kind: 'dash', r: 3, push: 1 },
+  rally: { kind: 'around', r: 1, a: 1 },
+  sweep: { kind: 'half', r: 1 },
+  judgment: { kind: 'cross', r: 1, a: 1 },
+  // 도끼
+  axBloodOath: SELF,
+  axWhirl: { kind: 'around', r: 1, a: 1 },
+  axRend: { kind: 'around', r: 1, a: 1 },
+  axRoar: SELF,
+  axBoomerang: { kind: 'line', r: 4 },
+  axStomp: one(1),
+  axLastStand: one(1),
+  axQuake: { kind: 'strip', r: 4 },
+  savageStrike: one(1),
+  whirlwind: { kind: 'around', r: 1, a: 1 },
+  skullCrack: one(1),
+  leapSmash: { kind: 'leap', r: 5, a: 1 },
+  bloodRoar: { kind: 'around', r: 3, a: 3 },
+  frenzyBlows: one(1, 1),
+  decapitate: one(1),
+  // 단검
+  dgWeakSpot: SELF,
+  dgVenomBurst: { kind: 'cross', r: 1, a: 1 },
+  dgClone: SELF,
+  dgSwitch: SELF,
+  dgPickStrike: one(1),
+  dgThroat: { kind: 'behind', r: 3 },
+  dgSmoke: SELF,
+  dgDanse: one(1),
+  shadowStab: { kind: 'behind', r: 4 },
+  flurry: one(1),
+  venomStab: one(1),
+  poisonDart: { kind: 'cone', r: 3 },
+  vanish: { kind: 'self', r: 0, hop: 2 },
+  throatCut: one(1),
+  deathDance: { kind: 'spread', r: 1, n: 5 },
+  // 활
+  bwFocus: one(5),
+  bwTrap: { kind: 'place', r: 4, set: 'trap' },
+  bwRecover: one(5),
+  bwLongShot: one(7),
+  bwMarkPrey: one(5),
+  bwScatter: { kind: 'cone', r: 2, push: 1 },
+  bwHawkEye: SELF,
+  bwSkyArrow: { kind: 'place', r: 6, a: 1, set: 'sky' },
+  backstepShot: { kind: 'one', r: 5, hop: 2 },
+  piercingShot: { kind: 'line', r: 6 },
+  curvedShot: { kind: 'blast', r: 5, a: 1 },
+  heavyDraw: one(5, 1),
+  boltVolley: one(5),
+  snareArrow: { kind: 'blast', r: 5, a: 1 },
+  rapidFire: { kind: 'spread', r: 5, n: 3 },
+  hunterMark: SELF,
+  piercingSnipe: { kind: 'line', r: 8 },
+  // 마법
+  mgBrand: one(5),
+  mgMirror: SELF,
+  mgFrenzy: SELF,
+  mgCurseShift: one(5),
+  mgGravity: { kind: 'blast', r: 5, a: 2, push: -2 },
+  mgMine: { kind: 'place', r: 4, a: 1, set: 'mine' },
+  mgRewind: SELF,
+  mgDetonate: { kind: 'blast', r: 5, a: 1 },
+  arcaneBlast: { kind: 'blast', r: 5, a: 1 },
+  manaPulse: { kind: 'cone', r: 3, push: 2 },
+  chainLightning: { kind: 'chain', r: 5, n: 4 },
+  emberBolt: one(5),
+  frostLance: { kind: 'line', r: 5 },
+  fireball: { kind: 'blast', r: 5, a: 1 },
+  frostNova: { kind: 'around', r: 2, a: 2, push: 1 },
+  arcaneShield: SELF,
+  thunderbolt: one(7),
+  arcaneBarrage: { kind: 'spread', r: 5, n: 4 },
+  manaDrain: one(5),
+  timeWarp: SELF,
+  meteor: { kind: 'blast', r: 6, a: 2 },
+};
+
+/** 조준 결과 */
+export interface Aim {
+  ok: boolean;
+  /** 못 쓰는 까닭 */
+  why: string;
+  dir: Dir;
+  /** 맞는 칸 */
+  tiles: number[];
+  /** 맞는 적 (첫 번째가 주 대상) */
+  hits: Monster[];
+  /** 연출의 가운데 칸 */
+  center: number;
+  /** 쓰고 나서 내가 서 있을 칸 (움직이지 않으면 없음) */
+  land?: number;
+}
+
+/** 근접 무기 범위: 검은 앞 3칸 · 도끼는 둘레 8칸 · 단검(그 밖)은 앞 1칸 */
+export function meleeTiles(state: GameState, dir: Dir): [number, number][] {
+  const h = state.hero;
+  const [dx, dy] = DIR_VEC[dir];
+  if (h.classId === 'barbarian') return ring(h.x, h.y, 1);
+  if (h.classId !== 'warrior') return [[h.x + dx, h.y + dy]];
+  return arcTiles(h.x, h.y, dir);
+}
+function ring(cx: number, cy: number, r: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x !== 0 || y !== 0) out.push([cx + x, cy + y]);
+  return out;
+}
+function arcTiles(x: number, y: number, dir: Dir): [number, number][] {
+  const [dx, dy] = DIR_VEC[dir];
+  const front: [number, number] = [x + dx, y + dy];
+  return [front, [front[0] + dy, front[1] + dx], [front[0] - dy, front[1] - dx]];
+}
+
+/** 사거리 안의 적: 고른 적 → 보는 쪽 → 가까운 순서 */
+export function nearestInReach(state: GameState, reach: number, target?: number): Monster | null {
+  const h = state.hero;
+  const want = target !== undefined ? state.monsters[target] : undefined;
+  if (want !== undefined && want.alive && isVisible(state, want.x, want.y) && cheb(want.x, want.y, h.x, h.y) <= reach) return want;
+  let best: Monster | null = null;
+  let bd = 99;
+  for (const m of state.monsters) {
+    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    const far = cheb(m.x, m.y, h.x, h.y);
+    // 보는 쪽에 있는 적을 먼저 노린다
+    const [fx, fy] = DIR_VEC[state.turn?.facing ?? 'down'];
+    const fwd = (m.x - h.x) * fx + (m.y - h.y) * fy;
+    const side = Math.abs((m.x - h.x) * fy) + Math.abs((m.y - h.y) * fx);
+    const d = far + (fwd > 0 && side <= fwd ? side * 0.6 : 10);
+    if (far <= reach && (d < bd || (d === bd && best !== null && m.hp < best.hp))) {
+      best = m;
+      bd = d;
+    }
+  }
+  return best;
+}
+
+/** (dx, dy) 쪽을 네 방향으로 */
+export function dirTo(dx: number, dy: number, keep: Dir): Dir {
+  if (dx === 0 && dy === 0) return keep;
+  // 딱 비스듬하면 보던 쪽을 그대로 본다
+  if (Math.abs(dx) === Math.abs(dy) && dx * DIR_VEC[keep][0] + dy * DIR_VEC[keep][1] > 0) return keep;
+  return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
+}
+
+/**
+ * 스킬이 어디에 맞는지. target은 고른 적, tile은 손으로 겨눈 칸이다.
+ * 고르지 않으면 보는 쪽을 먼저, 없으면 가장 많이 맞는 쪽을 고른다.
+ */
+export function aimSkill(state: GameState, id: SkillId, want: { target?: number; tile?: number } = {}): Aim {
+  const S = SHAPES[id];
+  const h = state.hero;
+  const W = state.width;
+  const facing = state.turn?.facing ?? 'down';
+  const at = (x: number, y: number): number => y * W + x;
+  const open = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < W && y < state.height && !isBlockingTile(state.tiles[at(x, y)]);
+  const free = (x: number, y: number): boolean => open(x, y) && state.collapsed[at(x, y)] !== 1 && !groundBlocked(state, at(x, y)) && monsterAt(state, x, y) === undefined && !heroAt(state, x, y);
+  const los = (x: number, y: number): boolean => open(x, y) && hasLineOfSight(state, h.x, h.y, x, y);
+  const mobs = (tiles: readonly number[]): Monster[] => {
+    const set = new Set(tiles);
+    return state.monsters.filter((m) => m.alive && set.has(at(m.x, m.y)));
+  };
+  const near = (a: Monster, b: Monster): number => cheb(a.x, a.y, h.x, h.y) - cheb(b.x, b.y, h.x, h.y) || a.id - b.id;
+  const aimed = want.tile !== undefined ? monsterAt(state, want.tile % W, Math.floor(want.tile / W)) : undefined;
+  const target = aimed?.id ?? want.target;
+  const spot = want.tile !== undefined && aimed === undefined ? { x: want.tile % W, y: Math.floor(want.tile / W) } : null;
+  const first = (list: Monster[]): Monster[] => list.sort((a, b) => Number(b.id === target) - Number(a.id === target) || near(a, b));
+  const res = (p: Partial<Aim>): Aim => ({ ok: true, why: '', dir: facing, tiles: [], hits: [], center: at(h.x, h.y), ...p });
+  const no = (why: string, p: Partial<Aim> = {}): Aim => res({ ...p, ok: false, why });
+  const toward = (m: { x: number; y: number }): Dir => dirTo(m.x - h.x, m.y - h.y, facing);
+
+  /** 네 방향 가운데 가장 많이 맞는 쪽 */
+  const sweepDir = (tilesOf: (d: Dir) => [number, number][]): Aim => {
+    let best: Aim | null = null;
+    let score = -1;
+    const order: readonly Dir[] = spot !== null ? [toward(spot)] : [facing, ...ALL_DIRS.filter((d) => d !== facing)];
+    for (const d of order) {
+      const tiles = tilesOf(d).filter(([x, y]) => los(x, y)).map(([x, y]) => at(x, y));
+      const hits = first(mobs(tiles));
+      const s = hits.length + (hits.some((m) => m.id === target) ? 100 : 0) + (d === facing && hits.length > 0 ? 0.5 : 0);
+      if (s > score) {
+        score = s;
+        const [dx, dy] = DIR_VEC[d];
+        best = res({ dir: d, tiles, hits, center: hits[0] !== undefined ? at(hits[0].x, hits[0].y) : open(h.x + dx, h.y + dy) ? at(h.x + dx, h.y + dy) : at(h.x, h.y) });
+      }
+    }
+    const a = best ?? res({});
+    return a.hits.length > 0 ? a : { ...a, ok: false, why: '닿는 곳에 적이 없다' };
+  };
+  /** (tx, ty) 쪽으로 곧게 뻗는 칸들. 벽에서 멈춘다 */
+  const ray = (tx: number, ty: number, len: number): [number, number][] => {
+    const dx = tx - h.x;
+    const dy = ty - h.y;
+    const m = Math.max(Math.abs(dx), Math.abs(dy));
+    const out: [number, number][] = [];
+    if (m === 0) return out;
+    for (let k = 1; k <= len; k++) {
+      const x = h.x + Math.round((dx * k) / m);
+      const y = h.y + Math.round((dy * k) / m);
+      if (!los(x, y)) break;
+      out.push([x, y]);
+    }
+    return out;
+  };
+  const ahead = { x: h.x + DIR_VEC[facing][0], y: h.y + DIR_VEC[facing][1] };
+  /** 곧게 뻗는 스킬이 겨눌 쪽: 고른 적 · 칸이 없으면 가장 많이 꿰뚫는 쪽 */
+  const rayAim = (len: number): { x: number; y: number } => {
+    if (spot !== null) return spot;
+    const picked = target !== undefined ? state.monsters[target] : undefined;
+    if (picked !== undefined && picked.alive && cheb(picked.x, picked.y, h.x, h.y) <= len && isVisible(state, picked.x, picked.y)) return picked;
+    const lead = nearestInReach(state, len);
+    if (lead === null) return ahead;
+    let best: { x: number; y: number } = lead;
+    let most = 0;
+    for (const m of state.monsters) {
+      if (!m.alive || !isVisible(state, m.x, m.y) || cheb(m.x, m.y, h.x, h.y) > len) continue;
+      const n = mobs(ray(m.x, m.y, len).map(([x, y]) => at(x, y))).length + (toward(m) === facing ? 0.5 : 0) + (m === lead ? 0.2 : 0);
+      if (n > most) {
+        most = n;
+        best = m;
+      }
+    }
+    return best;
+  };
+  const disc = (cx: number, cy: number, a: number): number[] => {
+    const out: number[] = [];
+    for (let y = cy - a; y <= cy + a; y++) for (let x = cx - a; x <= cx + a; x++) if (open(x, y) && (a < 2 || Math.abs(x - cx) + Math.abs(y - cy) < a * 2) && hasLineOfSight(state, cx, cy, x, y)) out.push(at(x, y));
+    return out;
+  };
+  /** 물러설 자리: (from)의 반대쪽으로 */
+  const hop = (a: Aim): Aim => {
+    if (S.hop === undefined || !a.ok) return a;
+    const c = { x: a.center % W, y: Math.floor(a.center / W) };
+    const d = c.x === h.x && c.y === h.y ? facing : dirTo(c.x - h.x, c.y - h.y, facing);
+    const [dx, dy] = DIR_VEC[d];
+    let land: number | undefined;
+    for (let k = 1; k <= S.hop && free(h.x - dx * k, h.y - dy * k); k++) land = at(h.x - dx * k, h.y - dy * k);
+    return land === undefined ? a : { ...a, land };
+  };
+
+  switch (S.kind) {
+    case 'self':
+      return hop(res({ tiles: [at(h.x, h.y)] }));
+    case 'one': {
+      if (S.r === 1) {
+        const a = sweepDir((d) => meleeTiles(state, d));
+        if (!a.ok) return a;
+        const m = a.hits[0];
+        return res({ dir: a.dir, tiles: [at(m.x, m.y)], hits: [m], center: at(m.x, m.y) });
+      }
+      const m = nearestInReach(state, S.r, target);
+      if (m === null) return no('닿는 곳에 적이 없다');
+      return hop(res({ dir: toward(m), tiles: [at(m.x, m.y)], hits: [m], center: at(m.x, m.y) }));
+    }
+    case 'arc':
+      return sweepDir((d) => arcTiles(h.x, h.y, d));
+    case 'half':
+      return sweepDir((d) => {
+        const [dx, dy] = DIR_VEC[d];
+        return [...arcTiles(h.x, h.y, d), [h.x + dy, h.y + dx], [h.x - dy, h.y - dx]];
+      });
+    case 'cone':
+      return sweepDir((d) => {
+        const [dx, dy] = DIR_VEC[d];
+        const out: [number, number][] = [];
+        for (let k = 1; k <= S.r; k++) for (let q = -k; q <= k; q++) out.push([h.x + dx * k + dy * q, h.y + dy * k + dx * q]);
+        return out;
+      });
+    case 'strip':
+      return sweepDir((d) => {
+        const [dx, dy] = DIR_VEC[d];
+        const out: [number, number][] = [];
+        for (let k = 1; k <= S.r; k++) for (let q = -1; q <= 1; q++) out.push([h.x + dx * k + dy * q, h.y + dy * k + dx * q]);
+        return out;
+      });
+    case 'around': {
+      const a = S.a ?? 1;
+      const tiles = disc(h.x, h.y, a).filter((i) => i !== at(h.x, h.y));
+      const hits = first(mobs(tiles));
+      return hits.length > 0 ? res({ tiles, hits, dir: a === 1 && !hits.some((m) => toward(m) === facing) ? toward(hits[0]) : facing }) : no('둘레에 적이 없다', { tiles });
+    }
+    case 'line': {
+      const to = rayAim(S.r);
+      const tiles = ray(to.x, to.y, S.r).map(([x, y]) => at(x, y));
+      const order = new Map(tiles.map((i, k) => [i, k]));
+      const hits = mobs(tiles).sort((a, b) => (order.get(at(a.x, a.y)) ?? 0) - (order.get(at(b.x, b.y)) ?? 0));
+      const p = { dir: toward(to), tiles, hits, center: tiles[tiles.length - 1] ?? at(h.x, h.y) };
+      return hits.length > 0 ? res(p) : no('닿는 곳에 적이 없다', p);
+    }
+    case 'blast': {
+      const a = S.a ?? 1;
+      let c = spot !== null && cheb(spot.x, spot.y, h.x, h.y) <= S.r && open(spot.x, spot.y) && isVisible(state, spot.x, spot.y) ? spot : null;
+      let lead: Monster | null = null;
+      if (c === null) {
+        lead = nearestInReach(state, S.r, target);
+        if (lead === null) return no('닿는 곳에 적이 없다');
+        // 더 많이 휘말리는 자리로 조금 옮겨 터뜨린다 (주 대상은 늘 들어간다)
+        let most = -1;
+        for (let y = lead.y - a; y <= lead.y + a; y++) {
+          for (let x = lead.x - a; x <= lead.x + a; x++) {
+            if (!open(x, y) || cheb(x, y, h.x, h.y) > S.r || !isVisible(state, x, y)) continue;
+            const list = mobs(disc(x, y, a));
+            if (!list.includes(lead)) continue;
+            const n = list.length * 10 - cheb(x, y, lead.x, lead.y);
+            if (n > most) {
+              most = n;
+              c = { x, y };
+            }
+          }
+        }
+        c ??= lead;
+      }
+      const tiles = disc(c.x, c.y, a);
+      const q = c;
+      const hits = mobs(tiles).sort((m, o) => Number(o === lead) - Number(m === lead) || Number(o.id === target) - Number(m.id === target) || cheb(m.x, m.y, q.x, q.y) - cheb(o.x, o.y, q.x, q.y) || m.id - o.id);
+      const p = { dir: toward(c), tiles, hits, center: at(c.x, c.y) };
+      return hits.length > 0 ? res(p) : no('맞는 적이 없다', p);
+    }
+    case 'cross': {
+      const m = sweepDir((d) => meleeTiles(state, d));
+      if (!m.ok) return m;
+      const lead = m.hits[0];
+      const tiles = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => [lead.x + x, lead.y + y] as const).filter(([x, y]) => open(x, y) && !(x === h.x && y === h.y)).map(([x, y]) => at(x, y));
+      return res({ dir: m.dir, tiles, hits: [lead, ...mobs(tiles).filter((x) => x !== lead)], center: at(lead.x, lead.y) });
+    }
+    case 'chain': {
+      const lead = nearestInReach(state, S.r, target);
+      if (lead === null) return no('닿는 곳에 적이 없다');
+      const hits = [lead];
+      while (hits.length < (S.n ?? 3)) {
+        const from = hits[hits.length - 1];
+        const next = state.monsters
+          .filter((m) => m.alive && !hits.includes(m) && cheb(m.x, m.y, from.x, from.y) <= 3 && isVisible(state, m.x, m.y) && hasLineOfSight(state, from.x, from.y, m.x, m.y))
+          .sort((a, b) => cheb(a.x, a.y, from.x, from.y) - cheb(b.x, b.y, from.x, from.y) || a.id - b.id)[0];
+        if (next === undefined) break;
+        hits.push(next);
+      }
+      return res({ dir: toward(lead), tiles: hits.map((m) => at(m.x, m.y)), hits, center: at(lead.x, lead.y) });
+    }
+    case 'spread': {
+      const all = S.r === 1 ? mobs(disc(h.x, h.y, 1)) : state.monsters.filter((m) => m.alive && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r);
+      const lead = nearestInReach(state, S.r, target);
+      if (lead === null || all.length === 0) return no('닿는 곳에 적이 없다');
+      const hits = [lead, ...all.filter((m) => m !== lead).sort(near)].slice(0, S.n ?? 3);
+      return res({ dir: toward(lead), tiles: hits.map((m) => at(m.x, m.y)), hits, center: at(lead.x, lead.y) });
+    }
+    case 'dash': {
+      const run = (to: { x: number; y: number }): { land?: number; hit?: Monster; path: number[]; stop?: number } => {
+        const path: number[] = [];
+        let land: number | undefined;
+        for (const [x, y] of ray(to.x, to.y, S.r + 1)) {
+          const m = monsterAt(state, x, y);
+          if (m !== undefined) return { land, hit: m, path: [...path, at(x, y)] };
+          if (path.length >= S.r || !free(x, y)) return { land, path, stop: at(x, y) };
+          land = at(x, y);
+          path.push(land);
+          if (spot !== null && x === spot.x && y === spot.y) break;
+        }
+        return { land, path };
+      };
+      let to: { x: number; y: number } = spot ?? ahead;
+      let r = run(to);
+      if (spot === null) {
+        const list = first(state.monsters.filter((m) => m.alive && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r + 1)).sort((a, b) => Number(b.id === target) - Number(a.id === target) || Number(toward(b) === facing) - Number(toward(a) === facing) || near(a, b));
+        for (const m of list) {
+          const q = run(m);
+          if (q.hit === m) {
+            r = q;
+            to = m;
+            break;
+          }
+        }
+      }
+      // 비스듬히 달려들면 적의 정면으로 돌아 들어가 마주 본다
+      let look = toward(to);
+      if (r.hit !== undefined && r.land !== undefined) {
+        const m = r.hit;
+        const was = r.land;
+        const lx = was % W;
+        const ly = Math.floor(was / W);
+        if (lx !== m.x && ly !== m.y) {
+          const side = [[m.x, ly], [lx, m.y]].filter(([x, y]) => free(x, y) && los(x, y) && cheb(x, y, h.x, h.y) <= S.r);
+          const c = side.find(([x, y]) => dirTo(m.x - x, m.y - y, facing) === facing) ?? side[0];
+          if (c !== undefined) {
+            const land = at(c[0], c[1]);
+            r = { ...r, land, path: r.path.map((i) => (i === was ? land : i)) };
+          }
+        }
+        look = dirTo(m.x - (r.land! % W), m.y - Math.floor(r.land! / W), facing);
+      }
+      const p = { dir: look, tiles: r.path, hits: r.hit !== undefined ? [r.hit] : [], center: r.hit !== undefined ? at(r.hit.x, r.hit.y) : (r.land ?? at(h.x, h.y)), ...(r.land !== undefined ? { land: r.land } : {}) };
+      return r.hit === undefined && r.land === undefined ? no('달려갈 자리가 없다', p) : res(p);
+    }
+    case 'pass': {
+      const to = rayAim(S.r);
+      const cells = ray(to.x, to.y, S.r + 1);
+      const tiles: number[] = [];
+      const hits: Monster[] = [];
+      let land: number | undefined;
+      let before: number | undefined;
+      for (let k = 0; k < cells.length; k++) {
+        const [x, y] = cells[k];
+        const m = monsterAt(state, x, y);
+        if (m === undefined && !free(x, y)) break;
+        if (m !== undefined && k < S.r) hits.push(m);
+        if (k < S.r) tiles.push(at(x, y));
+        if (m === undefined) {
+          if (hits.length > 0 || k < S.r) {
+            if (hits.length === 0) before = at(x, y);
+            else {
+              land = at(x, y);
+              if (k + 1 >= cells.length || k + 1 >= S.r) break;
+            }
+          }
+        }
+      }
+      const end = land ?? before;
+      // 지나친 뒤에는 벤 적을 돌아본다
+      const last = hits[hits.length - 1];
+      const back = land !== undefined && last !== undefined ? dirTo(last.x - (land % W), last.y - Math.floor(land / W), facing) : toward(to);
+      const p = { dir: back, tiles, hits, center: hits[0] !== undefined ? at(hits[0].x, hits[0].y) : (end ?? at(h.x, h.y)), ...(end !== undefined ? { land: end } : {}) };
+      return hits.length === 0 && end === undefined ? no('지나갈 자리가 없다', p) : res(p);
+    }
+    case 'leap': {
+      const lead = spot === null ? nearestInReach(state, S.r, target) : null;
+      let land: number | undefined;
+      if (lead !== null) {
+        let best = 99;
+        if (cheb(lead.x, lead.y, h.x, h.y) <= 1) land = at(h.x, h.y);
+        else
+          for (const [x, y] of ring(lead.x, lead.y, 1)) {
+            if (!free(x, y) || !isVisible(state, x, y) || cheb(x, y, h.x, h.y) > S.r) continue;
+            const s = cheb(x, y, h.x, h.y) + (x !== lead.x && y !== lead.y ? 1.5 : 0);
+            if (s < best) {
+              best = s;
+              land = at(x, y);
+            }
+          }
+      } else if (spot !== null) {
+        if (cheb(spot.x, spot.y, h.x, h.y) <= S.r && free(spot.x, spot.y) && isVisible(state, spot.x, spot.y)) land = at(spot.x, spot.y);
+      } else {
+        const [dx, dy] = DIR_VEC[facing];
+        for (let k = 1; k <= 3; k++) if (free(h.x + dx * k, h.y + dy * k) && isVisible(state, h.x + dx * k, h.y + dy * k)) land = at(h.x + dx * k, h.y + dy * k);
+      }
+      if (land === undefined) return no('뛰어내릴 자리가 없다');
+      const lx = land % W;
+      const ly = Math.floor(land / W);
+      const tiles = disc(lx, ly, S.a ?? 1);
+      const hits = mobs(tiles).sort((a, b) => Number(b === lead) - Number(a === lead) || a.id - b.id);
+      const look = lead ?? hits[0];
+      return res({ dir: look !== undefined ? dirTo(look.x - lx, look.y - ly, facing) : dirTo(lx - h.x, ly - h.y, facing), tiles, hits, center: land, ...(land !== at(h.x, h.y) ? { land } : {}) });
+    }
+    case 'behind': {
+      const m = nearestInReach(state, S.r, target);
+      if (m === null) return no('닿는 곳에 적이 없다');
+      const bx = m.face !== undefined ? -DIR_VEC[m.face][0] : Math.sign(m.x - h.x);
+      const by = m.face !== undefined ? -DIR_VEC[m.face][1] : Math.sign(m.y - h.y);
+      let land: number | undefined;
+      let best = -99;
+      for (const [x, y] of ring(m.x, m.y, 1)) {
+        if (!free(x, y) || !hasLineOfSight(state, m.x, m.y, x, y)) continue;
+        const s = (x - m.x) * bx + (y - m.y) * by - (x !== m.x && y !== m.y ? 1.5 : 0);
+        if (s > best) {
+          best = s;
+          land = at(x, y);
+        }
+      }
+      if (land === undefined && cheb(m.x, m.y, h.x, h.y) > 1) return no('파고들 자리가 없다', { tiles: [at(m.x, m.y)] });
+      const lx = land !== undefined ? land % W : h.x;
+      const ly = land !== undefined ? Math.floor(land / W) : h.y;
+      return res({ dir: dirTo(m.x - lx, m.y - ly, facing), tiles: [at(m.x, m.y)], hits: [m], center: at(m.x, m.y), ...(land !== undefined ? { land } : {}) });
+    }
+    default: {
+      // 바닥에 놓는다: 덫 · 지뢰는 빈칸에, 하늘 화살은 적이 선 칸에도
+      const sky = S.set === 'sky';
+      const can = (x: number, y: number): boolean => cheb(x, y, h.x, h.y) <= S.r && isVisible(state, x, y) && (sky ? open(x, y) : free(x, y) && !solidGround(groundAt(state, x, y)));
+      let c: { x: number; y: number } | null = null;
+      if (want.tile !== undefined) {
+        const p = { x: want.tile % W, y: Math.floor(want.tile / W) };
+        if (!can(p.x, p.y)) return no(cheb(p.x, p.y, h.x, h.y) > S.r ? `${S.r}칸 안에만 놓을 수 있다` : '그 자리에는 놓을 수 없다', { center: want.tile });
+        c = p;
+      } else {
+        const m = nearestInReach(state, sky ? S.r : 9, target);
+        if (sky) c = m;
+        else if (m !== null) {
+          // 적이 다가올 길목: 나와 적 사이
+          for (const [x, y] of ray(m.x, m.y, 2)) if (can(x, y)) c = { x, y };
+        }
+        if (c === null && can(ahead.x, ahead.y)) c = ahead;
+      }
+      if (c === null) return no('놓을 자리가 없다');
+      const tiles = S.a !== undefined ? disc(c.x, c.y, S.a) : [at(c.x, c.y)];
+      return res({ dir: toward(c), tiles, hits: [], center: at(c.x, c.y) });
+    }
+  }
+}
+
+
+===== FILE: src/sim/sim.ts (1336줄) =====
+import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
@@ -12919,7 +13452,7 @@ import {
 } from './inventory';
 import { cloneItem, CONSUMABLE_STACK, itemTitle, lootInt, makeItem, stackCount, THROW_STATS } from './items';
 import { FLOOR_SIZE, FLOOR_TIME_PCT } from './floors';
-import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround } from './ground';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround, solidGround } from './ground';
 import { contractStep, MUTATORS, newRun } from './run';
 import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
 import { frontTarget, useFront, type FrontKind } from './devices';
@@ -13539,15 +14072,19 @@ function loadFloor(state: GameState, floor: number): void {
 
 /** (cx, cy) 가까이의 빈 바닥 (다른 영웅 · 몬스터 · 물건과 겹치지 않게) */
 export function spotBeside(state: GameState, cx: number, cy: number): { x: number; y: number } {
-  for (let r = 1; r < 8; r++) {
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (Math.abs(dx) + Math.abs(dy) !== r) continue;
-        const x = cx + dx;
-        const y = cy + dy;
-        if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x]) || !plainGround(state, x, y)) continue;
-        if (heroAt(state, x, y) || monsterAt(state, x, y) !== undefined || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((q) => q.x === x && q.y === y) || !hasLineOfSight(state, cx, cy, x, y)) continue;
-        return { x, y };
+  // 마땅한 자리가 없으면 물건 옆이나 시야 밖이라도 빈칸을 찾는다
+  for (const strict of [true, false]) {
+    for (let r = 1; r < 8; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const x = cx + dx;
+          const y = cy + dy;
+          if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) continue;
+          if (heroAt(state, x, y) || monsterAt(state, x, y) !== undefined || (strict ? !plainGround(state, x, y) : solidGround(groundAt(state, x, y)))) continue;
+          if (strict && (state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((q) => q.x === x && q.y === y) || !hasLineOfSight(state, cx, cy, x, y))) continue;
+          return { x, y };
+        }
       }
     }
   }
@@ -13584,6 +14121,7 @@ export function descend(state: GameState, fell: boolean): void {
   t.winds = [];
   t.zones = [];
   t.bombs = [];
+  t.sets = undefined;
   gatherHeroes(state);
   eachHero(state, () => {
     const q = state.turn;
@@ -13858,6 +14396,21 @@ function moveStep(state: GameState, dir: Dir): void {
   }
 }
 
+/** 돌진 · 도약 · 물러서기로 자리를 옮긴 뒤 */
+function arrive(state: GameState): void {
+  const h = state.hero;
+  h.siteId = -1;
+  h.goblinOpen = false;
+  if (state.turn !== undefined) {
+    // 뛰어나오면 거미줄이 끊긴다
+    const here = h.y * state.width + h.x;
+    for (const z of state.turn.zones) if (z.web === true) z.tiles = z.tiles.filter((i) => i !== here);
+  }
+  revealAround(state);
+  enterRoomIfNeeded(state);
+  applyInfernoLavaHazard(state);
+}
+
 function movePlayer(state: GameState, dir: Dir): boolean {
   const h = state.hero;
   const [dx, dy] = DIRS[dir];
@@ -13930,6 +14483,8 @@ function doorRoom(state: GameState, x: number, y: number): Room | null {
 
 function wakeMimic(state: GameState, containerId: number, x: number, y: number): void {
   state.containers = state.containers.filter((c) => c.id !== containerId);
+  // 상자 위에 누가 서 있으면 그 옆에서 덤벼든다
+  if (heroAt(state, x, y)) ({ x, y } = spotBeside(state, x, y));
   const m = createMonster(state.monsters.length, 'mimic', x, y, state.roomOf[y * state.width + x], state.difficulty === 'nightmare' ? 'elite' : 'normal');
   m.active = true;
   state.monsters.push(m);
@@ -14047,6 +14602,8 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
   t.acted = false;
   t.guard = '';
   t.used = undefined;
+  t.cast = undefined;
+  t.sprung = undefined;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
   if (cmd.kind !== 'move') t.pit = undefined;
   const focusWas = t.focus;
@@ -14112,9 +14669,15 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
       if (spent && t.n % 3 === 0) addTrainXp(state, 'endurance', 1);
       break;
     }
-    case 'tact':
+    case 'tact': {
+      const x = h.x;
+      const y = h.y;
       spent = heroTurnAct(state, cmd.action, cmd.target, cmd.finish, cmd.tile);
+      // 밀려서 덫을 밟은 적 · 돌진과 도약으로 옮겨 간 자리
+      if (spent && !isOver(state)) stepOnSets(state);
+      if (h.x !== x || h.y !== y) arrive(state);
       break;
+    }
     case 'wait':
       // 막기 자세: 이번 턴에 받는 피해가 줄고, 다음 공격은 완벽 공격
       t.guard = cmd.grade === 'perfect' || cmd.grade === 'great' ? cmd.grade : 'guard';
@@ -15828,14 +16391,15 @@ export function torchAhead(state: GameState): number {
 }
 
 
-===== FILE: src/sim/turn.ts (903줄) =====
+===== FILE: src/sim/turn.ts (1036줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
-import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnTickMonsters } from './combat';
+import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
 import { SKILLS, type SkillId } from './data';
+import { aimSkill, ALL_DIRS, cheb, DIR_VEC, dirTo, meleeTiles, nearestInReach, SHAPES } from './shapes';
 import { G_BARREL, G_PIT, groundAt, groundBlocked } from './ground';
 import { allOver, asSlot, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { contractStep } from './run';
@@ -15846,13 +16410,12 @@ import { defOf } from './monsters';
 import { roleOf } from './roles';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
 import { rngPercent } from './rng';
-import type { Dir, GameState, Monster, PatternGrade, TurnAction, TurnWind } from './types';
+import type { Dir, GameState, Monster, PatternGrade, TurnAction, TurnSet, TurnState, TurnWind } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight, isVisible, revealAround } from './vision';
 import { distanceField, monsterAt, stepToward } from './world';
 
-export const DIR_VEC: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
-const ALL_DIRS: readonly Dir[] = ['up', 'right', 'down', 'left'];
+export { DIR_VEC, meleeTiles } from './shapes';
 /** 예전 거리(1~3)를 칸으로: 근접 1 · 중거리 3 · 원거리 5 */
 const REACH: readonly number[] = [0, 1, 3, 5];
 /** 몬스터 기본 공격 피해 % · 예고 공격 피해 % */
@@ -15879,8 +16442,6 @@ function josa(word: string, yes: string, no: string): string {
   return word + (c >= 0 && c < 11172 && c % 28 !== 0 ? yes : no);
 }
 
-const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
-
 function over(state: GameState): boolean {
   return state.phase === 'dead' || state.phase === 'escaped';
 }
@@ -15897,20 +16458,6 @@ export function inDanger(state: GameState): boolean {
   const h = state.hero;
   // 아직 나를 모르는 적도 눈에 들어오면 멈춘다 (몰래 다가갈지 고를 수 있게)
   return state.turn.winds.length > 0 || state.turn.bombs.length > 0 || awakeInSight(state).length > 0 || state.monsters.some((m) => m.alive && !m.active && cheb(m.x, m.y, h.x, h.y) <= 6 && isVisible(state, m.x, m.y));
-}
-
-/** 근접 무기 범위: 검은 앞 3칸 · 도끼는 둘레 8칸 · 단검(그 밖)은 앞 1칸 */
-export function meleeTiles(state: GameState, dir: Dir): [number, number][] {
-  const h = state.hero;
-  const [dx, dy] = DIR_VEC[dir];
-  if (h.classId === 'barbarian') {
-    const out: [number, number][] = [];
-    for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (x !== 0 || y !== 0) out.push([h.x + x, h.y + y]);
-    return out;
-  }
-  const front: [number, number] = [h.x + dx, h.y + dy];
-  if (h.classId !== 'warrior') return [front];
-  return [front, [front[0] + dy, front[1] + dx], [front[0] - dy, front[1] - dx]];
 }
 
 function meleeTargets(state: GameState, dir: Dir): Monster[] {
@@ -15948,28 +16495,6 @@ function aimMelee(state: GameState, target?: number): Monster[] {
   return best;
 }
 
-function nearestInReach(state: GameState, reach: number, target?: number): Monster | null {
-  const h = state.hero;
-  const want = target !== undefined ? state.monsters[target] : undefined;
-  if (want !== undefined && want.alive && isVisible(state, want.x, want.y) && cheb(want.x, want.y, h.x, h.y) <= reach) return want;
-  let best: Monster | null = null;
-  let bd = 99;
-  for (const m of state.monsters) {
-    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
-    const far = cheb(m.x, m.y, h.x, h.y);
-    // 보는 쪽에 있는 적을 먼저 노린다
-    const [fx, fy] = DIR_VEC[state.turn?.facing ?? 'down'];
-    const fwd = (m.x - h.x) * fx + (m.y - h.y) * fy;
-    const side = Math.abs((m.x - h.x) * fy) + Math.abs((m.y - h.y) * fx);
-    const d = far + (fwd > 0 && side <= fwd ? 0 : 10);
-    if (far <= reach && (d < bd || (d === bd && best !== null && m.hp < best.hp))) {
-      best = m;
-      bd = d;
-    }
-  }
-  return best;
-}
-
 function faceTo(state: GameState, x: number, y: number): void {
   const h = state.hero;
   const t = state.turn;
@@ -15987,28 +16512,19 @@ export function turnSkillId(state: GameState, action: TurnAction): SkillId | und
   return undefined;
 }
 
-/** 이 행동이 닿는 적들 (첫 번째가 주 대상) */
-function pickTargets(state: GameState, action: TurnAction, target?: number): Monster[] {
+/** 기본 공격이 닿는 적들 (첫 번째가 주 대상) */
+function pickTargets(state: GameState, target?: number): Monster[] {
   const h = state.hero;
   const w = currentWeapon(h);
-  const id = turnSkillId(state, action);
-  if (action !== 'basic' && id === undefined) return [];
-  const range = id === undefined ? (w.ranged || w.dmgType === 'magic' ? 3 : 1) : Math.max(1, Math.min(3, SKILLS[id].maxRange));
-  if (range === 1) {
+  if (!w.ranged && w.dmgType !== 'magic') {
     const near = aimMelee(state, target);
     // 사냥꾼 전사: 닿는 적이 없으면 도끼를 던진다
-    if (near.length > 0 || id !== undefined || (h.mods?.hunterWarrior ?? 0) <= 0 || h.classId !== 'barbarian') return near;
-    const far = nearestInReach(state, REACH[3], target);
-    if (far === null) return [];
-    faceTo(state, far.x, far.y);
-    return [far];
+    if (near.length > 0 || (h.mods?.hunterWarrior ?? 0) <= 0 || h.classId !== 'barbarian') return near;
   }
-  const lead = nearestInReach(state, REACH[range], target);
+  const lead = nearestInReach(state, REACH[3], target);
   if (lead === null) return [];
   faceTo(state, lead.x, lead.y);
-  if (id === undefined) return [lead];
-  // 원거리 스킬은 대상 바로 옆의 적에게도 번진다 (관통 · 폭발 스킬만 실제로 피해를 준다)
-  return [lead, ...state.monsters.filter((m) => m.alive && m.id !== lead.id && cheb(m.x, m.y, lead.x, lead.y) <= 1 && isVisible(state, m.x, m.y))];
+  return [lead];
 }
 
 function oldDistance(state: GameState, m: Monster): number {
@@ -16022,23 +16538,232 @@ function freeTile(state: GameState, x: number, y: number): boolean {
   return !isBlockingTile(state.tiles[i]) && state.collapsed[i] !== 1 && !groundBlocked(state, i) && monsterAt(state, x, y) === undefined && !heroAt(state, x, y);
 }
 
-/** 밀치기(+) · 끌어당기기/돌진(-)을 칸으로 옮긴다 */
-function shove(state: GameState, m: Monster, delta: number): void {
-  const h = state.hero;
-  for (let i = 0; i < Math.abs(delta) * 2; i++) {
-    const sx = Math.sign(m.x - h.x);
-    const sy = Math.sign(m.y - h.y);
-    const horiz = Math.abs(m.x - h.x) >= Math.abs(m.y - h.y);
-    const dx = horiz ? sx : 0;
-    const dy = horiz ? 0 : sy;
-    if (delta > 0) {
-      if (!m.alive || pushMonster(state, m, dx, dy) === 'stopped') return;
-    } else {
-      if (manhattan(m.x, m.y, h.x, h.y) <= 1 || !freeTile(state, m.x - dx, m.y - dy)) return;
-      m.x -= dx;
-      m.y -= dy;
+/** 맞은 적을 민다 (n칸, 음수면 가운데로 모은다). along이 있으면 그쪽으로 */
+function pushAll(state: GameState, list: readonly Monster[], n: number, cx: number, cy: number, along?: readonly [number, number]): void {
+  const order = [...list].sort((a, b) => (cheb(b.x, b.y, cx, cy) - cheb(a.x, a.y, cx, cy)) * Math.sign(n));
+  for (const m of order) {
+    for (let k = 0; k < Math.abs(n) && m.alive && !over(state); k++) {
+      const dx = m.x - cx;
+      const dy = m.y - cy;
+      if (n > 0) {
+        const v = along ?? DIR_VEC[dirTo(dx, dy, state.turn?.facing ?? 'down')];
+        if (pushMonster(state, m, v[0], v[1]) === 'stopped') break;
+      } else {
+        if (isRealBoss(m) || (dx === 0 && dy === 0)) break;
+        // 한 칸씩 가운데로 (막히면 다른 축으로)
+        const tries: [number, number][] = [[-Math.sign(dx), -Math.sign(dy)], [-Math.sign(dx), 0], [0, -Math.sign(dy)]];
+        const to = tries.find(([x, y]) => (x !== 0 || y !== 0) && freeTile(state, m.x + x, m.y + y));
+        if (to === undefined) break;
+        m.x += to[0];
+        m.y += to[1];
+      }
     }
   }
+}
+
+/** 영웅을 그 칸으로 옮긴다 (돌진 · 도약 · 파고들기). 방에 들어선 처리는 sim.ts가 한다 */
+function moveHero(state: GameState, tile: number): void {
+  const h = state.hero;
+  h.x = tile % state.width;
+  h.y = Math.floor(tile / state.width);
+  revealAround(state);
+}
+
+const SET_TURNS = 20;
+/** 설치물: 피해 % · 무력화 · 이름 */
+const SET_BLOW: Record<TurnSet['kind'], { pct: number; rest: number; poise: number; id: SkillId; magic: boolean }> = {
+  trap: { pct: 60, rest: 0, poise: 10, id: 'bwTrap', magic: false },
+  mine: { pct: 220, rest: 60, poise: 20, id: 'mgMine', magic: true },
+  sky: { pct: 300, rest: 60, poise: 30, id: 'bwSkyArrow', magic: false },
+  axe: { pct: 110, rest: 100, poise: 10, id: 'axBoomerang', magic: false },
+};
+
+/** 놓은 사람의 피해로 터뜨린다 */
+function spring(state: GameState, s: TurnSet): void {
+  const run = (): void => {
+    const t = state.turn;
+    if (t === undefined || over(state)) return;
+    const B = SET_BLOW[s.kind];
+    const cx = s.at % state.width;
+    const cy = Math.floor(s.at / state.width);
+    const list = state.monsters.filter((m) => m.alive && s.tiles.includes(m.y * state.width + m.x)).sort((a, b) => cheb(a.x, a.y, cx, cy) - cheb(b.x, b.y, cx, cy) || a.id - b.id);
+    if (s.kind === 'trap') state.events.push({ type: 'warn', text: '덫이 발동했다!' });
+    else if (s.kind === 'mine') state.events.push({ type: 'warn', text: '비전 지뢰가 폭발했다!' });
+    list.forEach((m, k) => {
+      if (over(state)) return;
+      m.active = true;
+      m.mood = undefined;
+      turnSetHit(state, m, k === 0 ? B.pct : pct(B.pct, B.rest), B.poise, SKILLS[B.id].name, B.magic, s.kind === 'trap' ? [{ kind: 'slow', ticks: 40, power: 0 }, { kind: 'bleed', ticks: 40, power: 4 }] : []);
+      if (s.kind === 'trap' && m.alive && !isRealBoss(m)) m.stun = Math.max(m.stun, TURN_TICKS);
+    });
+    if (s.kind === 'mine') for (const i of s.tiles) lightBarrel(state, i, 1);
+  };
+  if (state.squad === null || s.who === state.me) run();
+  else if (state.squad[s.who] !== undefined && !state.squad[s.who].gone && state.squad[s.who].phase !== 'dead' && state.squad[s.who].phase !== 'escaped') asSlot(state, s.who, run);
+  (state.turn as TurnState).sprung = [...(state.turn?.sprung ?? []), { kind: s.kind, at: s.at, tiles: s.tiles }];
+}
+
+/** 밟힌 덫과 지뢰를 터뜨린다 (걸어와서든 밀려서든) */
+export function stepOnSets(state: GameState): void {
+  for (let guard = 0; guard < 8; guard++) {
+    const list = state.turn?.sets;
+    if (list === undefined || over(state)) return;
+    const hit = list.find((s) => (s.kind === 'trap' || s.kind === 'mine') && state.monsters.some((m) => m.alive && m.y * state.width + m.x === s.at));
+    if (hit === undefined) return;
+    shareSets(state, list.filter((s) => s !== hit));
+    spring(state, hit);
+  }
+}
+/** 떨어질 때가 된 화살비 · 도끼 */
+function dropSets(state: GameState): void {
+  const list = state.turn?.sets;
+  if (list === undefined) return;
+  for (const s of list) s.left--;
+  const due = list.filter((s) => s.left <= 0 && (s.kind === 'sky' || s.kind === 'axe'));
+  shareSets(state, list.filter((s) => s.left > 0));
+  for (const s of due) if (!allOver(state)) spring(state, s);
+}
+function shareSets(state: GameState, sets: TurnSet[]): void {
+  const next = sets.length > 0 ? sets : undefined;
+  if (state.turn !== undefined) state.turn.sets = next;
+  for (const p of state.squad ?? []) p.turn.sets = next;
+}
+
+/** 스킬을 쓴다. 모양(shapes.ts)이 정한 칸과 적에게 */
+function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'weaponSkill', id: SkillId, target?: number, tile?: number): boolean {
+  const t = state.turn;
+  const h = state.hero;
+  if (t === undefined) return false;
+  const S = SHAPES[id];
+  const sk = SKILLS[id];
+  const W = state.width;
+  const say = (text: string): boolean => {
+    state.events.push({ type: 'info', text });
+    return false;
+  };
+  // 쿨타임 · 무기 계열 · 조건 (사거리는 모양이 정한다)
+  const probe = (lead: number): string | null => {
+    const info = heroActionInfo(state, { leaderId: lead, followerIds: [], distance: 1, checks: [], nextCheckId: 1, lastImpactTick: -1000, pauseTicks: 0, heroReadyTicks: 0, turn: true })[action];
+    return info.ok ? null : `${info.label}: ${info.note}`;
+  };
+  if (h.skillCds[id] > 0 && (action === 'weaponSkill' || (h.mods?.bloodPricePct ?? 0) <= 0)) return say(`${sk.name}: 재사용까지 ${Math.ceil(h.skillCds[id] / TURN_TICKS)}턴`);
+  const aim = aimSkill(state, id, { target, tile });
+  if (!aim.ok) return say(aim.why);
+  const from = h.y * W + h.x;
+  let list = aim.hits;
+  if (S.kind === 'self') {
+    const foe = nearestInReach(state, 9) ?? state.monsters.filter((m) => m.alive && m.active && cheb(m.x, m.y, h.x, h.y) <= 9).sort((a, b) => cheb(a.x, a.y, h.x, h.y) - cheb(b.x, b.y, h.x, h.y) || a.id - b.id)[0];
+    if (foe === undefined) return say('적이 가까이 있을 때 쓸 수 있다');
+    list = [foe];
+  }
+  const cast = (): void => {
+    t.cast = { id, from, land: h.y * W + h.x, center: aim.center, tiles: aim.tiles, hits: S.kind === 'self' ? [] : aim.hits.map((m) => m.y * W + m.x), dir: aim.dir };
+    t.swung = aim.tiles;
+  };
+  // 때릴 적이 없는 돌진 · 도약 · 설치
+  if (list.length === 0) {
+    if (h.skillCds[id] > 0) return say(`${sk.name}: 재사용까지 ${Math.ceil(h.skillCds[id] / TURN_TICKS)}턴`);
+    const why = probe(-1);
+    if (why !== null) return say(why);
+    payCooldown(state, id);
+    t.acted = true;
+    t.facing = aim.dir;
+    t.noise = Math.max(t.noise ?? 0, S.kind === 'place' ? 1 : 4);
+    if (S.kind === 'place' && S.set !== undefined) {
+      const mine = (t.sets ?? []).filter((s) => s.who === state.me && s.kind === S.set);
+      // 덫과 지뢰는 셋까지
+      const drop = S.set !== 'sky' && mine.length >= 3 ? mine[0] : undefined;
+      shareSets(state, [...(t.sets ?? []).filter((s) => s !== drop && !(s.at === aim.center && s.kind === S.set)), { kind: S.set, at: aim.center, tiles: aim.tiles, left: S.set === 'sky' ? 2 : SET_TURNS, who: state.me }]);
+      state.events.push({ type: 'heroAct', text: S.set === 'sky' ? `${sk.name}: 다음 턴 뒤에 쏟아진다` : `${sk.name}: 바닥에 놓았다` });
+    } else {
+      if (aim.land !== undefined) moveHero(state, aim.land);
+      state.events.push({ type: 'heroAct', text: `${sk.name}: 단숨에 자리를 옮겼다` });
+    }
+    cast();
+    return true;
+  }
+  const bad = probe(list[0].id);
+  if (bad !== null) return say(bad);
+  h.encounterImmune = 0;
+  t.facing = aim.dir;
+  t.noise = Math.max(t.noise ?? 0, 4);
+  if (S.kind === 'dash' || S.kind === 'leap' || S.kind === 'behind' || S.kind === 'pass') if (aim.land !== undefined) moveHero(state, aim.land);
+  const lead = list[0];
+  const real = S.kind !== 'self';
+  if (real) for (const m of list) m.regroup = 0;
+  const wasGroggy = real ? list.filter((m) => m.groggy > 0) : [];
+  const gain = speedGain(state);
+  // 기습: 아직 나를 모르는 적은 두 배로 아프다
+  const unaware = real && !lead.active && lead.mood !== undefined;
+  const focus = t.focus === true;
+  let acted = false;
+  const dist = Math.max(sk.minRange, Math.min(sk.maxRange, oldDistance(state, lead)));
+  turnFight(state, lead, real ? list.slice(1) : [], dist, (enc) => {
+    if (S.kind === 'spread') enc.spread = list.map((m) => m.id);
+    acted = true;
+    if (unaware) sneakHit(state, lead);
+    turnHeroAct(state, action, focus);
+    t.sneak = undefined;
+  });
+  if (!acted) return false;
+  t.acted = true;
+  cast();
+  if (real)
+    for (const m of list) {
+      m.active = true;
+      m.mood = undefined;
+    }
+  // 불 붙는 기술은 기름과 폭발통에도 옮는다. 터지고 가르는 기술은 폭발통을 건드리고 금 간 벽을 무너뜨린다
+  const fire = sk.debuff?.kind === 'burn';
+  const force = S.kind === 'blast' || S.kind === 'strip' || S.kind === 'line' || S.kind === 'cone' || S.kind === 'leap' || S.kind === 'dash';
+  if (real && (fire || force))
+    for (const i of aim.tiles) {
+      if (fire) ignite(state, i);
+      lightBarrel(state, i, cheb(i % W, Math.floor(i / W), h.x, h.y) <= 1 ? 1 : 0);
+    }
+  if (S.kind === 'strip' || S.kind === 'dash') {
+    const [dx, dy] = DIR_VEC[aim.dir];
+    for (let k = 1; k <= S.r + 1; k++) if (breakWall(state, (from % W) + dx * k, Math.floor(from / W) + dy * k)) break;
+  }
+  t.bonus += gain;
+  for (const m of wasGroggy) turnFinisher(state, m);
+  if (id === 'swDuel') for (const m of awakeInSight(state)) if (m !== lead) m.regroup = TURN_TICKS * 8;
+  if (id === 'dgSmoke') smokeEscape(state, '연막탄');
+  if (id === 'axBoomerang') shareSets(state, [...(t.sets ?? []), { kind: 'axe', at: aim.center, tiles: aim.tiles, left: 2, who: state.me }]);
+  if (S.push !== undefined && !over(state)) {
+    const c = S.push < 0 ? aim.center : h.y * W + h.x;
+    pushAll(state, list.filter((m) => m.alive), S.push, c % W, Math.floor(c / W), S.kind === 'dash' || S.kind === 'cone' ? DIR_VEC[aim.dir] : undefined);
+  }
+  // 쓰고 나서 물러선다 · 되감기는 3턴 전 자리로
+  if (S.hop !== undefined && aim.land !== undefined && freeTile(state, aim.land % W, Math.floor(aim.land / W))) moveHero(state, aim.land);
+  if (id === 'mgRewind') {
+    const past = h.sk?.posLog?.[0];
+    if (past !== undefined && freeTile(state, past % W, Math.floor(past / W))) moveHero(state, past);
+  }
+  if (t.cast !== undefined) t.cast.land = h.y * W + h.x;
+  shareWithMates(state, id);
+  return true;
+}
+
+/** 곁의 동료에게도 닿는 기술: 전투 의지(회복) · 마력 보호막 */
+function shareWithMates(state: GameState, id: SkillId): void {
+  if (state.squad === null || (id !== 'rally' && id !== 'arcaneShield')) return;
+  const { x, y } = state.hero;
+  const reach = id === 'rally' ? 3 : 2;
+  const shield = pct(state.hero.maxHp, 12);
+  state.squad.forEach((p, i) => {
+    if (i === state.me || !isActive(p) || cheb(p.hero.x, p.hero.y, x, y) > reach) return;
+    const q = p.hero;
+    if (id === 'rally') {
+      const amt = Math.min(q.maxHp - q.hp, Math.max(1, pct(q.maxHp, SKILLS.rally.healPct ?? 0)));
+      if (amt <= 0) return;
+      q.hp += amt;
+      p.events.push({ type: 'item', text: `동료의 ${SKILLS.rally.name}: 체력 +${amt}` });
+    } else {
+      q.shield = Math.min(q.maxHp, (q.shield ?? 0) + shield);
+      p.events.push({ type: 'item', text: `동료의 ${SKILLS.arcaneShield.name}: 보호막 +${shield}` });
+    }
+  });
 }
 
 /** 민첩 · 무기 속도: 공격할 때마다 추가 행동이 조금씩 찬다 (빠르면 몇 턴에 한 번 더 행동) */
@@ -16103,23 +16828,30 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
     if (done) state.hero.encounterImmune = 0;
     return done;
   }
-  if (action === 'basic' && tile !== undefined && hitScenery(state, tile)) return true;
-  const targets = pickTargets(state, action, target);
-  const shields = targets.filter((m) => shieldUp(state, m));
-  if (targets.length === 0) {
-    if (action !== 'basic' && turnSkillId(state, action) === 'advFirstAid') {
+  if (tile !== undefined && action === 'basic' && hitScenery(state, tile)) return true;
+  if (action !== 'basic') {
+    const id = turnSkillId(state, action);
+    if (id === undefined) {
+      state.events.push({ type: 'info', text: '빈 스킬 칸이다' });
+      return false;
+    }
+    if (id === 'advFirstAid' && awakeInSight(state).length === 0) {
       if (!soloFirstAid(state)) return false;
       if (state.turn !== undefined) state.turn.acted = true;
       return true;
     }
-    if (action === 'basic' && hitScenery(state)) return true;
-    state.events.push({ type: 'info', text: action !== 'basic' && turnSkillId(state, action) === undefined ? '빈 스킬 칸이다' : '닿는 곳에 적이 없다' });
+    return castSkill(state, action, id, target, tile);
+  }
+  const targets = pickTargets(state, target);
+  const shields = targets.filter((m) => shieldUp(state, m));
+  if (targets.length === 0) {
+    if (hitScenery(state)) return true;
+    state.events.push({ type: 'info', text: '닿는 곳에 적이 없다' });
     return false;
   }
   state.hero.encounterImmune = 0;
   for (const m of targets) m.regroup = 0;
   const lead = targets[0];
-  const id = turnSkillId(state, action);
   const winding = new Set(state.turn?.winds.map((w) => w.monsterId));
   let acted = false;
   const t = state.turn;
@@ -16129,68 +16861,27 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
   // 기습: 아직 나를 모르는 적은 두 배로 아프다
   const unaware = new Set(targets.filter((m) => !m.active && m.mood !== undefined));
   if (t !== undefined) t.noise = Math.max(t.noise ?? 0, 4);
-  if (action === 'basic') {
-    if (t !== undefined) {
-      t.acted = true;
-      const near = oldDistance(state, lead) === 1 && !currentWeapon(state.hero).ranged && currentWeapon(state.hero).dmgType !== 'magic';
-      t.swung = (near ? meleeTiles(state, t.facing) : [[lead.x, lead.y] as [number, number]]).map(([x, y]) => y * state.width + x);
-    }
-    for (const m of targets) {
-      if (!m.alive || over(state)) continue;
-      m.active = true;
-      if (t !== undefined && unaware.has(m)) sneakHit(state, m);
-      // 단검: 힘을 모으느라 무방비인 적은 급소를 찌른다
-      if (state.hero.classId === 'rogue' && winding.has(m.id)) state.hero.nextCrit = true;
-      if (t !== undefined && finish !== undefined && finishable(m)) t.finish = finish === 'perfect' ? 300 : finish === 'great' ? 220 : 150;
-      turnFight(state, m, targets.filter((x) => x !== m && x.alive), oldDistance(state, m), () => turnHeroAct(state, 'basic', focus));
-      if (t !== undefined) t.finish = t.sneak = undefined;
-      acted = true;
-    }
-    if (t !== undefined && t.swung.length > 1) for (const i of t.swung) lightBarrel(state, i, 1);
-    if (t !== undefined && acted) t.bonus += gain;
-    for (const m of wasGroggy) turnFinisher(state, m);
-    if (shields.length > 0) state.events.push({ type: 'info', text: '방패에 막혔다! 대각선이나 옆에서 치세요' });
-    return acted;
-  }
-  const dist = oldDistance(state, lead);
-  let note = '';
-  let delta = 0;
-  turnFight(state, lead, targets.slice(1), dist, (enc) => {
-    const info = heroActionInfo(state, enc)[action];
-    if (!info.ok) {
-      note = `${info.label}: ${info.note}`;
-      return;
-    }
-    acted = true;
-    if (unaware.has(lead)) sneakHit(state, lead);
-    turnHeroAct(state, action, focus);
-    if (t !== undefined) t.sneak = undefined;
-    delta = enc.distance - dist;
-  });
-  if (!acted) {
-    state.events.push({ type: 'info', text: note });
-    return false;
-  }
   if (t !== undefined) {
     t.acted = true;
-    t.swung = targets.map((m) => m.y * state.width + m.x);
+    const near = oldDistance(state, lead) === 1 && !currentWeapon(state.hero).ranged && currentWeapon(state.hero).dmgType !== 'magic';
+    t.swung = (near ? meleeTiles(state, t.facing) : [[lead.x, lead.y] as [number, number]]).map(([x, y]) => y * state.width + x);
   }
   for (const m of targets) {
+    if (!m.alive || over(state)) continue;
     m.active = true;
-    m.mood = undefined;
-    // 불 붙는 기술은 기름과 폭발통에도 옮는다
-    if (id !== undefined && SKILLS[id].debuff?.kind === 'burn') {
-      ignite(state, m.y * state.width + m.x);
-      for (const k of [1, -1, state.width, -state.width]) lightBarrel(state, m.y * state.width + m.x + k, 1);
-    }
+    if (t !== undefined && unaware.has(m)) sneakHit(state, m);
+    // 단검: 힘을 모으느라 무방비인 적은 급소를 찌른다
+    if (state.hero.classId === 'rogue' && winding.has(m.id)) state.hero.nextCrit = true;
+    if (t !== undefined && finish !== undefined && finishable(m)) t.finish = finish === 'perfect' ? 300 : finish === 'great' ? 220 : 150;
+    turnFight(state, m, targets.filter((x) => x !== m && x.alive), oldDistance(state, m), () => turnHeroAct(state, 'basic', focus));
+    if (t !== undefined) t.finish = t.sneak = undefined;
+    acted = true;
   }
-  if (t !== undefined) t.bonus += gain;
+  if (t !== undefined && t.swung.length > 1) for (const i of t.swung) lightBarrel(state, i, 1);
+  if (t !== undefined && acted) t.bonus += gain;
   for (const m of wasGroggy) turnFinisher(state, m);
-  if (id === 'swDuel') for (const m of awakeInSight(state)) if (m !== lead) m.regroup = TURN_TICKS * 8;
-  if (id === 'dgSmoke') smokeEscape(state, '연막탄');
-  if (id === 'mgGravity') for (const m of targets) if (m.alive) shove(state, m, -1);
-  if (lead.alive && delta !== 0 && !over(state)) shove(state, lead, delta);
-  return true;
+  if (shields.length > 0) state.events.push({ type: 'info', text: '방패에 막혔다! 대각선이나 옆에서 치세요' });
+  return acted;
 }
 
 function sneakHit(state: GameState, m: Monster): void {
@@ -16684,6 +17375,9 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   const winds = all.filter((w) => w.delay <= 0);
   t.winds = all.filter((w) => w.delay > 0);
   for (const w of t.winds) w.delay--;
+  dropSets(state);
+  if (allOver(state)) return;
+  t = state.turn;
   const busy = new Set<number>(t.winds.map((w) => w.monsterId));
   for (const w of winds) {
     busy.add(w.monsterId);
@@ -16726,6 +17420,8 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     onTarget(state, m, () => monsterTurn(state, m, field));
     if (allOver(state)) return;
   }
+  stepOnSets(state);
+  if (allOver(state)) return;
   stepHazards(state);
   if (allOver(state)) return;
   senseTurn(state);
@@ -16733,7 +17429,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1109줄) =====
+===== FILE: src/sim/types.ts (1142줄) =====
 import type { Device } from './devices';
 import type { ContractId, MutatorId } from './run';
 import type { CheckType, ClassId, DebuffKind, DebuffSpec, Difficulty, DungeonTheme, Grade, ItemId, MonsterDef, MonsterKind, MonsterTier, SkillId, WeaponId } from './data';
@@ -17087,19 +17783,14 @@ export interface SkillFx {
   whirl?: number;
   whirlAt?: number;
   berserk?: number;
-  boomer?: { t: number; m: number; pct: number };
   weak?: number;
   clone?: number;
   stole?: boolean;
   used?: number;
   focus?: number;
-  trap?: boolean;
-  mine?: number;
-  lastDist?: number;
   arrows?: number;
   mark?: number;
   hawk?: number;
-  sky?: { t: number; pct: number };
   /** 몬스터 번호 → 새겨진 원소 낙인 */
   brands?: Record<number, string[]>;
   lastElem?: string;
@@ -17107,6 +17798,8 @@ export interface SkillFx {
   frenzy?: number;
   /** 10틱마다 체력 (최근 4개, 시간 되감기) */
   hpLog?: number[];
+  /** 10틱마다 서 있던 칸 (hpLog와 짝) */
+  posLog?: number[];
   /** 직전 행동 전까지 기다린 틱 (일섬) */
   ready?: number;
 }
@@ -17464,6 +18157,8 @@ export interface Check {
 export type CheckAffix = 'memory' | 'haste' | 'decoy' | 'drift' | 'blink' | 'reverse' | 'chain';
 
 export interface Encounter {
+  /** 여러 발이 나뉘는 스킬: 한 발마다 맞을 몬스터 */
+  spread?: number[];
   leaderId: number;
   followerIds: number[];
   /** 1 근접 · 2 중거리 · 3 원거리 */
@@ -17522,6 +18217,31 @@ export interface TurnBomb {
   at?: number;
 }
 
+/** 영웅이 바닥에 놓은 것 (v6.1): 덫 · 지뢰 · 곧 떨어질 화살비 · 되돌아올 도끼 */
+export interface TurnSet {
+  kind: 'trap' | 'mine' | 'sky' | 'axe';
+  /** 놓인 칸 · 휘말리는 칸 */
+  at: number;
+  tiles: number[];
+  /** 남은 턴 (덫 · 지뢰는 사라질 때까지, 나머지는 떨어질 때까지) */
+  left: number;
+  /** 놓은 영웅의 칸 */
+  who: number;
+}
+
+/** 방금 쓴 스킬 (화면용): 어디서 어디로 */
+export interface TurnCast {
+  id: SkillId;
+  from: number;
+  /** 쓰고 난 뒤 선 칸 */
+  land: number;
+  center: number;
+  tiles: number[];
+  /** 맞은 적의 칸 (연쇄 · 여러 발은 이 순서대로) */
+  hits: number[];
+  dir: Dir;
+}
+
 /** 바닥에 남는 위험 지역 (지면 균열 · 용암) */
 export interface TurnZone {
   tiles: number[];
@@ -17535,6 +18255,8 @@ export interface TurnZone {
 
 /** 지도 위에 띄울 피해 숫자 (한 턴만 유지) */
 export interface TurnHit {
+  /** 맞은 몬스터 (밀려나도 누구인지 안다) */
+  id?: number;
   x: number;
   y: number;
   amount: number;
@@ -17556,6 +18278,11 @@ export interface TurnState {
   actor?: number;
   zones: TurnZone[];
   bombs: TurnBomb[];
+  /** 영웅들이 놓은 것 */
+  sets?: TurnSet[];
+  /** 이번에 쓴 스킬 · 이번 턴에 터진 설치물 (화면용) */
+  cast?: TurnCast;
+  sprung?: { kind: TurnSet['kind']; at: number; tiles: number[] }[];
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */
   noise?: number;
   /** 이번 턴에 손으로 다룬 것 (화면 · 소리) */
@@ -17801,6 +18528,8 @@ export interface MateView {
   wantDown: boolean;
   /** 모험가 초상화 번호 */
   portrait?: number;
+  /** 방금 쓴 스킬 (화면용) */
+  cast?: TurnCast;
 }
 
 /** 파티 플레이에서 영웅 한 명의 몫 (방장 기기의 sim이 모두 들고 돌린다) */
