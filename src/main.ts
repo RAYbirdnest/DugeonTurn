@@ -1,3 +1,4 @@
+import { BOONS } from './sim/goals';
 import { MONSTERS } from './sim/data';
 import { beginRecords, claimFeats, emptyRecords, featReady, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
 import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
@@ -2052,6 +2053,7 @@ function finalizeRun(): void {
     profile = { ...profile, gold: profile.gold + bounty };
     state.endReason += ` · 임무 「${CONTRACTS[state.run.contract].name}」 완료 +${bounty}G`;
   } else if (state.phase === 'escaped' && state.run?.contract != null) state.endReason += ' · 임무는 실패했다';
+  if ((state.run?.goals ?? 0) > 0) state.endReason += ` · 층 목표 ${state.run?.goals}개 달성`;
   if (state.phase !== 'escaped' && voidSettled.preserved.length > 0) {
     const vNames = voidSettled.preserved.map((it) => itemTitle(it)).join(', ');
     toast(`공허 주머니 ${voidSettled.consumedPouches}개 소멸 · 봉인된 ${voidSettled.preserved.length}개 창고 보존 (${vNames})`, 'gold');
@@ -3640,6 +3642,37 @@ function stepCloser(tiles: readonly number[]): boolean {
     return true;
   }
   return false;
+}
+
+/** 층 목표를 이뤘다: 위험하지 않을 때 보상을 고르게 한다. 미루면 스무 턴 뒤에 다시 묻는다 */
+let boonLater = -1;
+let boonBusy = false;
+function stepBoon(): void {
+  const t = state.turn;
+  if (t === undefined || (state.hero.boons ?? 0) <= 0) {
+    boonLater = -1;
+    return;
+  }
+  if (boonBusy || state.phase !== 'explore' || inDanger(state) || isAsking() || invOpen || mapOpen || patternActive() || partyHold() || fpsBusy() || pending.length > 0 || openSite(state) !== null || openGoblinShop(state) !== null || t.n < boonLater) return;
+  stopTravel();
+  held.length = 0;
+  pad = null;
+  boonBusy = true;
+  const mine = state;
+  void askChoice({
+    title: '층 목표 달성! 보상을 고르세요',
+    lines: [],
+    choices: BOONS.map((b) => ({ label: b.name, sub: b.desc })),
+    cancel: '나중에 고른다',
+  }).then((pick) => {
+    boonBusy = false;
+    if (state !== mine) return;
+    boonLater = (state.turn?.n ?? 0) + (pick === null ? 20 : 1);
+    if (pick !== null) {
+      pending.push({ kind: 'boon', pick: BOONS[pick].id });
+      haptic('ok');
+    }
+  });
 }
 
 /** 예상 피해: 판이 달라졌을 때만 다시 셈한다 */
@@ -7436,6 +7469,7 @@ function frameBody(now: number): void {
     stepAim(now);
     stepFollow(now);
     stepForecast();
+    stepBoon();
     stepParty(now);
     stepGuardChain(now);
     drawPattern(ctx, cssW, cssH, now);

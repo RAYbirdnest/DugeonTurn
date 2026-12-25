@@ -1,9 +1,11 @@
 // 파티원 입력 검사: 방장은 파티원이 보낸 입력을 그대로 sim에 넣지 않는다.
 // 모양이 틀리거나 모르는 값이면 버린다 (예전 버전 화면·조작된 기기가 방장 판을 깨지 않게).
 // 아래 표는 Record<타입, true>라서 sim에 방향·행동·아이템·등급이 늘면 여기서 타입 오류가 난다 (같이 고칠 것).
+import type { BoonId } from '../sim/goals';
 import type { Grade, ItemId } from '../sim/data';
 import type { Cmd, Dir, EquipSlot, HeroAction, PatternGrade, TurnAction } from '../sim/types';
 
+const BOON_SET: Record<BoonId, true> = { loot: true, power: true, heal: true, exit: true };
 const DIR_SET: Record<Dir, true> = { up: true, down: true, left: true, right: true };
 const GRADE_SET: Record<Grade, true> = { perfect: true, great: true, good: true, bad: true, miss: true };
 const ITEM_SET: Record<ItemId, true> = { potion: true, axe: true, star: true, key: true };
@@ -61,6 +63,10 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
     case 'guard': {
       const grade = oneOf(PATTERN_SET, c.grade);
       return grade === null ? null : { kind: 'guard', grade };
+    }
+    case 'boon': {
+      const pick = oneOf(BOON_SET, c.pick);
+      return pick === null ? null : { kind: 'boon', pick };
     }
     case 'descend':
       return c.no === true ? { kind: 'descend', no: true } : { kind: 'descend' };

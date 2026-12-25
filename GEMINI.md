@@ -379,6 +379,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 
 | 버전 | 내용 |
 | --- | --- |
+| v6.9 | **claude-045 (Claude, 층 목표)**: `sim/goals.ts`(목표 다섯 `GOALS` · 놓기 `placeGoal` · 진행 `stepGoal` · 보상 `BOONS`/`takeBoon`, `GameState.goal` · `Hero.boons`/`blessPct` · `Monster.mark`) · `render/goalArt.ts`(모습: `props/seal_stone · seal_broken · cage · goal_altar.webp`가 있으면 그것을 쓴다) |
 | v6.8 | **claude-044 (Claude, 시야·지도·편의)**: `src/walk.ts`(길 찾기·자동 탐험·아는 곳) · `sim/forecast.ts`(예상 피해: 판을 베껴 셈, 진짜 난수는 안 씀) · `overlays.ts` `mapView`(지도 배치·확대·단추) · `fps.ts` `setFpsView`(시야 폭·밝기) · `main.ts` `stepFollow`(적 따라보기)·`stepCloser`(다가가기)·`lookDrag`(밀어 돌기). 전투 규칙은 그대로 |
 | v6.7 | **claude-043 (Claude, 나이트메어 무리)**: v6.6의 무리·협동 행동·순찰대·정예 특성을 나이트메어에도 적용 — `squads.ts` `ROOM_FOES_NM`(층별 적 수)·`TRAIT_PCT_NM`(특성 확률), `tactics.ts` `teamwork`가 난이도를 가리지 않는다 |
 | v6.6 | **claude-042 (Claude, 일반 난이도)**: 일반 던전 층 탐험에만 적용(나이트메어·결투·훈련장은 그대로) — `sim/squads.ts`(던전마다 짜인 무리 `SQUADS` · 층별 적 수 `ROOM_FOES` · 정예 확률 · 정예 특성 `TRAITS`) · `sim/tactics.ts`(둘러싸기·방패병 엄호·달아나 깨우기·몰아치기 확률) · `stealth.ts` `nextRound`(순찰대, `Monster.tour`) · 처음 만난 편성은 `GameEvent.squad`로 한 번 알림. 새 몬스터를 더하면 `SQUADS`에도 넣는다 |
