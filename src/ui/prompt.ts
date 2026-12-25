@@ -151,7 +151,8 @@ export function showNotice(title: string, lines: string[], button = '확인'): P
 export interface ChoiceOptions {
   title: string;
   lines?: string[];
-  choices: readonly { label: string; sub?: string }[];
+  /** img: 왼쪽에 보일 그림 주소 */
+  choices: readonly { label: string; sub?: string; img?: string }[];
   cancel: string;
 }
 
@@ -202,6 +203,17 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     opts.choices.forEach((c, i) => {
       const b = document.createElement('button');
       b.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:8px 12px;text-align:left;background:linear-gradient(#3b3125,#221b14);color:#fff1d8;border:1.2px solid #6b5337;border-radius:5px';
+      if (c.img !== undefined) {
+        b.style.position = 'relative';
+        b.style.paddingLeft = '76px';
+        b.style.minHeight = '72px';
+        b.style.justifyContent = 'center';
+        const pic = document.createElement('img');
+        pic.src = c.img;
+        pic.alt = '';
+        pic.style.cssText = 'position:absolute;left:8px;top:50%;margin-top:-28px;width:56px;height:56px;border-radius:4px;border:1px solid #a8834c;object-fit:cover';
+        b.appendChild(pic);
+      }
       const l = document.createElement('span');
       l.textContent = c.label;
       l.style.cssText = 'font-size:16px;font-weight:700;color:#f6dc96';

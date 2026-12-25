@@ -2,7 +2,7 @@
 // 실제 광고로 바꿀 때는 아래 provider만 갈아 끼운다 (구글 H5 Games Ads의 adBreak({type:'reward'}) 또는 포털 SDK).
 // 규칙: 전투 중·판 도중에는 띄우지 않는다 (로비·결과 화면에서만). 광고가 떠 있어도 방장 판은 멈추지 않는다.
 
-export type AdPlacement = 'xpDouble' | 'restock' | 'daily';
+export type AdPlacement = 'xpDouble' | 'restock' | 'daily' | 'face';
 
 export interface AdProvider {
   name: string;
@@ -114,7 +114,7 @@ export async function showRewarded(placement: AdPlacement, label: string): Promi
 // ---- 하루 횟수 ------------------------------------------------------------------
 
 /** 하루에 볼 수 있는 횟수 */
-export const AD_DAILY_LIMIT: Readonly<Record<AdPlacement, number>> = { xpDouble: 99, restock: 3, daily: 3 };
+export const AD_DAILY_LIMIT: Readonly<Record<AdPlacement, number>> = { xpDouble: 99, restock: 3, daily: 3, face: 10 };
 
 /** 오늘 날짜 (기기 시간대) */
 export function todayKey(now = new Date()): string {

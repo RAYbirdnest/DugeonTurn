@@ -46,6 +46,8 @@ export interface SocialInfo {
   /** 귓속말을 마지막으로 읽은 시각 */
   dmSeen: number;
   myClass: ClassId;
+  /** 파티원이 고른 초상화 (아직 모르면 없음) */
+  faceOf: (uid: string) => number | undefined;
   now: number;
 }
 
@@ -635,7 +637,11 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
     const fs = Math.min(r.w - 30, r.h * 0.45, UI.compact ? 56 : 96 * s);
     const face = { x: r.x + (r.w - fs) / 2, y: r.y + 14 * s, w: fs, h: fs };
     drawFaceFrame(ctx, face, 1, 1, info.now);
-    drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: uid === myUid ? info.myClass : undefined });
+    const pick = info.faceOf(uid);
+    ctx.save();
+    if (pick === undefined) ctx.globalAlpha = 0.35;
+    drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: uid === myUid ? info.myClass : undefined, advPortrait: pick ?? 0 });
+    ctx.restore();
     let y = face.y + fs + 10 * s;
     txt(ctx, fit(ctx, `${uid === p.leader ? '[방장] ' : ''}${p.names[uid] ?? '?'}`, r.w - 16, 14 * s, true), r.x + r.w / 2, y, 14 * s, uid === myUid ? T.goldHi : T.text, { align: 'center', bold: true });
     y += 22 * s;

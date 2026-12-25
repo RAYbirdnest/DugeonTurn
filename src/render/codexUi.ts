@@ -1,4 +1,6 @@
 // 로비의 도감과 업적 화면 (v6.4). 자료와 조건은 codex.ts, 여기는 배치 · 그리기 · 누른 곳만 다룬다.
+import { faceOfFeat } from '../faces';
+import { lookupHeroPortrait } from './portraitImages';
 import {
   codexCount,
   FEAT_CATS,
@@ -41,7 +43,7 @@ const CHIPS: Readonly<Record<View, readonly string[]>> = {
   site: ['지형과 장치', '던전 변수'],
 };
 /** 고른 탭 · 칩 · 쪽 · 칸 (화면을 나갔다 와도 그대로) */
-const ui = { view: 'feat' as View, chip: { feat: 0, mon: 0, gear: 0, site: 0 } as Record<View, number>, page: 0, sel: {} as Record<string, string>, skip: 0, over: 0 };
+const ui = { view: 'feat' as View, chip: { feat: 0, mon: 0, gear: 0, site: 0 } as Record<View, number>, page: 0, sel: {} as Record<string, string>, skip: 0, over: 0, find: '' };
 
 export type CodexAct = { kind: 'claim'; ids: string[] } | { kind: 'wear'; id: string } | null;
 
@@ -142,6 +144,8 @@ function layout(w: number, h: number, r: Records): Layout {
   const rows = Math.max(1, Math.floor((list.h + g) / (rowH + g)));
   const per = rows * cols;
   const pages = Math.max(1, Math.ceil(n / per));
+  if (ui.find !== '' && ui.view === 'feat') ui.page = Math.max(0, Math.floor(featList(r).findIndex((f) => f.id === ui.find) / per));
+  ui.find = '';
   ui.page = Math.max(0, Math.min(ui.page, pages - 1));
   const from = ui.page * per;
   const cell = (list.w - g * (cols - 1)) / cols;
@@ -470,6 +474,16 @@ function drawFeat(ctx: Ctx, r: Rect, s: number, rec: Records, f: Feat): void {
     const gx = r.x + r.w - pad;
     txt(ctx, `${f.gold}`, gx, r.y + r.h * (f.title !== undefined ? 0.34 : 0.5), big, T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: big });
     coin(ctx, gx - ctx.measureText(`${f.gold}`).width - big * 0.8, r.y + r.h * (f.title !== undefined ? 0.34 : 0.5), big * 0.42);
+    const face = faceOfFeat(f.id);
+    if (face !== undefined) {
+      const q = r.h * 0.44;
+      const p = lookupHeroPortrait('warrior', 'idle', face.id);
+      const px = gx - ctx.measureText(`${f.gold}`).width - big * 1.6 - q;
+      if (p.state === 'ready') ctx.drawImage(p.img, px, r.y + r.h * 0.1, q, q);
+      ctx.strokeStyle = 'rgba(224,183,90,0.8)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px + 0.5, r.y + r.h * 0.1 + 0.5, q - 1, q - 1);
+    }
     if (f.title !== undefined) txt(ctx, fit(ctx, `칭호 「${f.title}」`, bw + 10, small, false, false, small), gx, r.y + r.h * 0.7, small, '#d8b0ee', { align: 'right', baseline: 'middle', maxPx: small });
   }
 }
@@ -603,6 +617,15 @@ export function hitCodex(w: number, h: number, rec: Records, x: number, y: numbe
 export function turnCodex(n: number): null {
   ui.page = Math.max(0, ui.page + n);
   return null;
+}
+/** 이 업적이 있는 쪽을 연다 */
+export function showFeat(id: string): void {
+  const f = FEATS.find((q) => q.id === id);
+  if (f === undefined) return;
+  ui.view = 'feat';
+  ui.chip.feat = FEAT_CATS.findIndex((c) => c.id === f.cat);
+  ui.page = ui.skip = 0;
+  ui.find = id;
 }
 /** 받을 보상이 있으면 업적부터 연다 */
 export function openCodex(rec: Records): void {

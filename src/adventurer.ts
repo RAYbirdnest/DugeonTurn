@@ -3,6 +3,7 @@
 // 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
 // 스탯은 모두 8에서 시작하고, 레벨마다 받는 포인트로 나눈다 (스탯 하나 최대 25: 모든 스탯을 높일 수는 없다).
 // 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
+import { cleanFace } from './faces';
 import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, CLASSES, PLAYABLE_CLASSES, SCROLLBOOK_SLOTS, SKILLS, type ClassId, type SkillId } from './sim/data';
 import { bookOf } from './sim/books';
 import { cleanDispatch, type DispatchInfo } from './dispatch';
@@ -32,9 +33,6 @@ export function advStarterKit(family: ClassId): { equip: Partial<Record<EquipSlo
   const main = CLASSES[family].starter.main ?? ADV_STARTER.equip.main;
   return { equip: { ...ADV_STARTER.equip, main }, supplies: ADV_STARTER.supplies };
 }
-
-/** 모험가 초상화 종류 (그림이 오기 전에는 무기 계열 직업 초상화로 그린다) */
-export const ADV_PORTRAITS = 4;
 
 export interface AdventurerSave {
   /** 칸이 바뀌어도 같은 모험가임을 알아보는 표시 */
@@ -140,7 +138,7 @@ export function newAdventurer(id: string, name: string, portrait: number, loadou
   return {
     id,
     name: cleanAdvName(name) || '이름 없는 모험가',
-    portrait: Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(portrait))),
+    portrait: cleanFace(portrait),
     xp: 0,
     alloc: zeroStats(),
     perksOpen: [],
@@ -191,7 +189,7 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
     let a: AdventurerSave = {
       id: typeof v.id === 'string' && v.id.length > 0 ? v.id.slice(0, 24) : `adv${i}`,
       name: cleanAdvName(v.name) || '이름 없는 모험가',
-      portrait: typeof v.portrait === 'number' && Number.isFinite(v.portrait) ? Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(v.portrait))) : 0,
+      portrait: cleanFace(v.portrait),
       xp,
       alloc,
       perksOpen: uniq(strList(v.perksOpen).filter((id) => perkDef(id) !== undefined)),
@@ -235,7 +233,7 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
   const skills = uniq(list(v.skills).filter((id) => !isSpell(id))).slice(0, ADV_SKILL_SLOTS);
   const spells = uniq(list(v.spells).filter((id) => isSpell(id))).slice(0, SCROLLBOOK_SLOTS);
   const slot = typeof v.slot === 'number' && Number.isInteger(v.slot) && v.slot >= 0 && v.slot < ADV_SLOTS ? v.slot : 0;
-  const portrait = typeof v.portrait === 'number' && Number.isFinite(v.portrait) ? Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(v.portrait))) : 0;
+  const portrait = cleanFace(v.portrait);
   return { slot, portrait, name: cleanAdvName(v.name) || '모험가', base, skills, spells };
 }
 

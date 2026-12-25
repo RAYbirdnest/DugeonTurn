@@ -1,6 +1,9 @@
 import { MONSTERS } from './sim/data';
 import { beginRecords, claimFeats, emptyRecords, featReady, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
-import { drawCodex, hitCodex, openCodex, turnCodex } from './render/codexUi';
+import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
+import { createFaceUi, drawFaces, hitFaces, type FaceInfo } from './render/faceUi';
+import { addFaceView, cleanFace, faceOfFeat, FACES, openFaces, ownsFace } from './faces';
+import { portraitImageUrl } from './render/portraitImages';
 import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
@@ -39,8 +42,8 @@ import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo
 import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminSetEnemyHp1, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
 import { drawAdminButton, drawAdminModal, hitAdminButton, hitAdminModal, type AdminUiContext } from './render/adminUi';
 import { STAT_KEYS, STAT_NAMES, type StatKey, type Stats } from './sim/stats';
-import { ADV_FAMILY_CHOICES, ADV_PORTRAITS, advStarterKit, cleanAdvHero, advHeroOf, advLevel, advPointsLeft, advPointsUsed, advStatRoom, allocate, cleanAdvName, isSpell, newAdventurer, readBook, zeroStats, type AdventurerSave } from './adventurer';
-import { AD_DAILY_LIMIT, isAdOpen, showRewarded, todayKey } from './ads';
+import { ADV_FAMILY_CHOICES, advStarterKit, cleanAdvHero, advHeroOf, advLevel, advPointsLeft, advPointsUsed, advStatRoom, allocate, cleanAdvName, isSpell, newAdventurer, readBook, zeroStats, type AdventurerSave } from './adventurer';
+import { AD_DAILY_LIMIT, adProviderName, isAdOpen, showRewarded, todayKey } from './ads';
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
 import { siteOptions } from './sim/sites';
@@ -355,6 +358,8 @@ let invOpen = false;
 /** 의뢰 빠른 보기: 탐험 중 펼침 · 로비 창 [2026-12-13 QA] */
 let questTrackOpen = false;
 let questPopupOpen = false;
+/** 초상화 창 (v6.5) */
+let faceUi = createFaceUi();
 /** 출정 테마·난이도 선택 별도 창 */
 let sortieModal: { open: boolean; soloOverride: boolean } = { open: false, soloOverride: false };
 
@@ -773,6 +778,7 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   forgeUi.page = 0;
   restockIfNeeded();
   finalized = false;
+  tellFace();
   // 창고 물건은 이미 아는 것이라 바로 보인다
   const stash = accessibleContainer(state);
   if (stash !== undefined) for (const it of stash.items) inv.revealed.add(it.id);
@@ -1512,6 +1518,14 @@ function createAdventurer(slot: number): void {
       const name = cleanAdvName(v);
       if (v === null) return;
       if (name.length < 2) return void toast('이름은 2자 이상이어야 한다', 'err');
+      const looks = [...FACES].sort((a, b) => (a.id === 1 ? -1 : b.id === 1 ? 1 : a.id - b.id)).filter((f) => ownsFace(profile.faces, f.id, myRecords().got));
+      const look = await askChoice({
+        title: `「${name}」의 모습`,
+        lines: ['초상화는 나중에 언제든 바꿀 수 있다.'],
+        choices: looks.map((f) => ({ label: f.name, sub: f.desc, img: portraitImageUrl(f.art) })),
+        cancel: '그만두기',
+      });
+      if (look === null) return;
       const pick = await askChoice({
         title: `「${name}」의 처음 무기`,
         lines: ['고른 무기를 들고 시작한다. 전투 방식은 지금 든 무기 계열로 정해지고, 다른 무기를 구해 언제든 바꿀 수 있다.'],
@@ -1526,7 +1540,7 @@ function createAdventurer(slot: number): void {
       for (const [sl, base] of Object.entries(advStarterKit(family).equip) as [EquipSlot, string][]) loadout[sl] = { id: 0, baseId: base, rarity: 'plain', options: [], unique: null };
       const id = `a${Date.now().toString(36)}${slot}`;
       saveLobby();
-      profile = withAdventurer(profile, slot, { ...newAdventurer(id, name, slot % ADV_PORTRAITS, loadout, family), supplyReady: true });
+      profile = withAdventurer(profile, slot, { ...newAdventurer(id, name, looks[look]?.id ?? 0, loadout, family), supplyReady: true });
       saveProfile(profile);
       advSel = slot;
       advDraft = null;
@@ -3860,6 +3874,10 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (isLobby() && faceUi.open) {
+    if (e.code === 'Escape' || e.code === 'Backspace') faceUi.open = false;
+    return;
+  }
   if (isLobby() && questPopupOpen) {
     if (e.code === 'Escape' || e.code === 'Backspace' || e.code === 'KeyJ') questPopupOpen = false;
     return;
@@ -4283,6 +4301,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
     return;
   }
   if (newsUi.open) return onNewsDown(x, y);
+  if (faceUi.open) return onFacesDown(x, y);
   if (questPopupOpen) {
     const rows = questRows();
     const qh = hitQuestPopup(cssW, cssH, rows, x, y);
@@ -4352,6 +4371,9 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           return;
         case 'advPick':
           pickAdventurer(hit.slot);
+          return;
+        case 'faceOpen':
+          openFaceWindow();
           return;
         case 'advDelete':
           deleteAdventurer();
@@ -4860,8 +4882,11 @@ function onCodexDown(x: number, y: number): void {
   }
   const got = claimFeats(myRecords(), act.ids);
   if (got.gold <= 0) return;
-  profile = { ...profile, gold: profile.gold + got.gold, records: got.next };
+  // 업적에 딸린 초상화도 함께 열린다
+  const faces = got.next.got.slice(myRecords().got.length).flatMap((id) => faceOfFeat(id) ?? []);
+  profile = { ...profile, gold: profile.gold + got.gold, records: got.next, ...(faces.length > 0 ? { faces: openFaces(profile.faces, faces.map((f) => f.id)) } : {}) };
   saveProfile(profile);
+  for (const f of faces) toast(`초상화 「${f.name}」이(가) 열렸다 · 로비의 초상을 눌러 바꿀 수 있다`, 'gold');
   sfx('item');
   haptic('ok');
   toast(`업적 보상 +${got.gold}G`, 'gold');
@@ -4883,6 +4908,82 @@ function bookNews(n: ReturnType<typeof settleRecords>['news']): string {
   if (n.studied > 0) out.push(`연구 완료 ${n.studied}종`);
   if (n.fresh > 0) out.push(`도감 새 기록 ${n.fresh}개`);
   return out.join(' · ');
+}
+
+// ---- 초상화 (v6.5) -------------------------------------------------------------
+
+/** 파티원이 고른 초상화 (uid별, 연결이 새로 이어지면 다시 받는다) */
+const mateFaces = new Map<string, number>();
+const faceOfMember = (uid: string): number | undefined => (account !== null && uid === account.uid ? ((trainingCtx?.lobby ?? state).hero.adv?.portrait ?? 0) : mateFaces.get(uid));
+
+/** 내가 고른 초상화를 연결된 파티원에게 알린다 */
+function tellFace(): void {
+  const p = social.party;
+  if (p === null || account === null || link === null) return;
+  const n = (trainingCtx?.lobby ?? state).hero.adv?.portrait ?? 0;
+  for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'face', n });
+}
+function faceInfo(now: number): FaceInfo {
+  return {
+    now,
+    cur: state.hero.adv?.portrait ?? 0,
+    faces: profile.faces,
+    records: myRecords(),
+    adsLeft: Math.max(0, AD_DAILY_LIMIT.face - (adsToday(profile, todayKey()).face ?? 0)),
+    adTest: adProviderName() === 'test',
+    signedIn: account !== null,
+  };
+}
+function openFaceWindow(): void {
+  if (needAdventurer() || state.hero.adv === undefined) return;
+  faceUi = { open: true, sel: state.hero.adv.portrait ?? 0, pose: 0 };
+  haptic('tap');
+}
+function onFacesDown(x: number, y: number): void {
+  const hit = hitFaces(cssW, cssH, x, y);
+  if (hit === null) return;
+  haptic('tap');
+  if (hit.kind === 'close') faceUi.open = false;
+  else if (hit.kind === 'pick') faceUi = { ...faceUi, sel: hit.id, pose: 0 };
+  else if (hit.kind === 'pose') faceUi.pose = hit.pose < 0 ? (faceUi.pose + 1) % 4 : hit.pose;
+  else faceAct(faceUi.sel);
+}
+/** 큰 버튼: 가진 것은 쓰고, 광고로 여는 것은 광고를, 업적으로 여는 것은 업적 화면을 연다 */
+function faceAct(id: number): void {
+  const f = FACES[id];
+  const adv = state.hero.adv;
+  if (f === undefined || adv === undefined) return;
+  if (ownsFace(profile.faces, id, myRecords().got)) {
+    const a = adventurerAt(profile, adv.slot);
+    if (a === null || adv.portrait === id) return;
+    adv.portrait = id;
+    profile = withAdventurer(profile, adv.slot, { ...a, portrait: id });
+    saveProfile(profile);
+    tellFace();
+    toast(`초상화를 「${f.name}」(으)로 바꿨다`, 'ok');
+    haptic('ok');
+    return;
+  }
+  if (f.get.kind === 'feat') {
+    faceUi.open = false;
+    noteOwned();
+    setLobbyTab('codex');
+    showFeat(f.get.feat);
+    return;
+  }
+  if (f.get.kind !== 'ad') return;
+  const today = todayKey();
+  if ((adsToday(profile, today).face ?? 0) >= AD_DAILY_LIMIT.face) return void toast('오늘은 더 볼 수 없다 (내일 다시)', 'err');
+  void showRewarded('face', `초상화 「${f.name}」`).then((ok) => {
+    if (!ok) return;
+    const v = addFaceView(profile.faces, id);
+    profile = { ...withAdUse(profile, today, 'face'), faces: v.next };
+    saveProfile(profile);
+    if (!v.opened) return;
+    sfx('item');
+    haptic('ok');
+    toast(`초상화 「${f.name}」이(가) 열렸다!`, 'gold');
+  });
 }
 
 // ---- 로비 홈 · 옵션 -----------------------------------------------------------
@@ -4964,6 +5065,7 @@ function partyView(): HomeInfo['party'] {
       // 방장은 파티원마다 연결을 안다. 파티원은 방장과의 연결만 안다 (다른 파티원은 방장 쪽에서 확인)
       linked: p.leader === me ? uid === me || linkOpen(uid) : uid === me || uid === p.leader ? linkOpen(p.leader) : true,
       me: uid === me,
+      face: faceOfMember(uid),
     })),
     trouble: linkTrouble(),
   };
@@ -4999,6 +5101,10 @@ function onHomeDown(x: number, y: number): void {
   const hit = hitHome(cssW, cssH, { party: partyView(), canClaimSupply: charCanClaimSupply(), signedIn: account !== null }, x, y);
   if (hit === null) {
     homeLoadoutSel = null;
+    return;
+  }
+  if (hit.kind === 'face') {
+    openFaceWindow();
     return;
   }
   if (hit.kind === 'loadoutSkill') {
@@ -5378,6 +5484,7 @@ function setLobbyTab(tab: LobbyTab): void {
   homeLoadoutSel = null;
   sortieModal = { open: false, soloOverride: false };
   primaryId = null;
+  faceUi.open = false;
   closeGoldWorkshop();
   closePopup(inv);
   if (tab === 'trade' && account !== null) void refreshListings();
@@ -6987,6 +7094,7 @@ function frameBody(now: number): void {
       chatRect = null;
       drawSortieModal(ctx, cssW, cssH, sortieModalInfo(now));
     } else if (newsUi.open) drawNews(ctx, cssW, cssH, newsUi, newsInfo(now));
+    else if (faceUi.open) drawFaces(ctx, cssW, cssH, faceUi, faceInfo(now));
     else if (questPopupOpen) drawQuestPopup(ctx, cssW, cssH, questRows());
     drawFxSprites(ctx, now); // 레벨업 같은 로비 이펙트
   } else if (guest !== null && guest.stage === 'joining') {
@@ -7536,6 +7644,7 @@ function socialInfo(now: number): SocialInfo {
     blocked,
     dmSeen: settings.dmSeen,
     myClass: classId,
+    faceOf: faceOfMember,
     now,
   };
 }
@@ -8320,6 +8429,7 @@ function syncLink(): void {
   link?.close();
   link = null;
   linkKey = key;
+  mateFaces.clear();
   if (key === '' || api === null) {
     partyDiff = 'normal';
     partyTheme = 'dungeon';
@@ -8331,6 +8441,7 @@ function syncLink(): void {
     link = api.social.link({
       onOpen: (uid) => {
         linkFails = { count: 0, why: '' };
+        tellFace();
         if (amLeader) link?.send(uid, { t: 'diff', d: settings.difficulty, theme: settings.dungeonTheme } satisfies HostMsg);
       },
       onFail: (_uid, why) => {
@@ -8702,6 +8813,10 @@ function broadcast(): void {
 
 function onGuestMsg(uid: string, m: GuestMsg): void {
   if (typeof m !== 'object' || m === null) return;
+  if (m.t === 'face') {
+    mateFaces.set(uid, cleanFace(m.n));
+    return;
+  }
   if (host === null) {
     if (m.t === 'join') link?.send(uid, { t: 'cancel', why: '방장이 아직 입장하지 않았다' } satisfies HostMsg);
     return;
@@ -8794,6 +8909,9 @@ function onHostMsg(m: HostMsg): void {
       guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', pt, typeof m.build === 'string' ? m.build : '');
       return;
     }
+    case 'face':
+      if (social.party !== null) mateFaces.set(social.party.leader, cleanFace(m.n));
+      return;
     case 'diff': {
       const nextDiff: Difficulty = m.d === 'nightmare' ? 'nightmare' : 'normal';
       const nextTheme: DungeonTheme = m.theme === 'castle' || m.theme === 'inferno' ? m.theme : 'dungeon';
