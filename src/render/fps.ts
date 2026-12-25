@@ -715,7 +715,9 @@ interface Theme {
   top: Tex;
 }
 /** 1인칭 전용 면 그림 (assets/fps/<테마>_<면>.webp, 512px). 있으면 예전 타일 그림 대신 쓴다. 밝기는 예전 그림에 맞춘다 */
-const FACE_LUM = { wall: 46, door: 46, floor_a: 44, floor_b: 44, ceil: 26 } as const;
+const FACE_LUM = { wall: 42, door: 42, floor_a: 42, floor_b: 42, ceil: 26 } as const;
+/** 화염 던전은 붉은 돌이라 같은 밝기로 올리면 횃불 아래에서 분홍빛으로 뜬다 */
+const THEME_LUM = { dungeon: 1, castle: 1, inferno: 0.62 } as const;
 function face(theme: 'dungeon' | 'castle' | 'inferno', part: keyof typeof FACE_LUM, old: () => Tex): Tex {
   const path = `fps/${theme}_${part}.webp`;
   const hit = texData.get(path);
@@ -726,7 +728,7 @@ function face(theme: 'dungeon' | 'castle' | 'inferno', part: keyof typeof FACE_L
   let sum = 0;
   const d = out[0];
   for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.35 + d[i + 1] * 0.5 + d[i + 2] * 0.15;
-  const k = Math.max(0.35, Math.min(2.5, FACE_LUM[part] / Math.max(1, sum / (d.length / 4))));
+  const k = Math.max(0.35, Math.min(2.5, (FACE_LUM[part] * THEME_LUM[theme]) / Math.max(1, sum / (d.length / 4))));
   for (const lv of out) for (let i = 0; i < lv.length; i++) if (i % 4 !== 3) lv[i] = lv[i] * k;
   return out;
 }
