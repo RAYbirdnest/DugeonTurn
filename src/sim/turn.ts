@@ -15,6 +15,7 @@ import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
 import { roleOf } from './roles';
+import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
 import { rngPercent } from './rng';
 import type { Dir, GameState, Monster, PatternGrade, TurnAction, TurnSet, TurnState, TurnWind } from './types';
@@ -654,8 +655,9 @@ function strike(state: GameState, m: Monster, raw: number, label: string, w?: Tu
   const tag = power > 100 && roleOf(m.kind) === 'assassin' ? ' (등 뒤)' : '';
   const hit = turnMonsterHit(state, m, pct(raw, power), `${label}${tag}`, w);
   if (hit && m.alive && m.kind === 'countVlad' && stageOf(m) >= 2) addPool(state, m, state.hero.y * state.width + state.hero.x);
-  if (hit && m.alive && roleOf(m.kind) === 'leech') {
-    const got = Math.min(m.maxHp - m.hp, Math.max(0, before - state.hero.hp));
+  if (hit && m.alive && (roleOf(m.kind) === 'leech' || m.trait === 'blood')) {
+    const took = Math.max(0, before - state.hero.hp);
+    const got = Math.min(m.maxHp - m.hp, m.trait === 'blood' ? took >> 1 : took);
     if (got > 0) {
       m.hp += got;
       state.events.push({ type: 'warn', text: `${josa(defOf(state, m).name, '이', '가')} 체력을 ${got} 빨아들였다` });
@@ -796,13 +798,14 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   }
   if (boss && stageTurn(state, m)) return;
   if (loseTrack(state, m)) return;
+  if (flee(state, m)) return;
   if (roleTurn(state, m, d, sight)) return;
   if (sight) {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
       const reach = REACH[Math.max(1, Math.min(3, s.maxRange))];
       if (m.skillCds[i] > 0 || d > reach || (reach === 1 && !near && s.check !== 'swipe')) continue;
-      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= HEAVY_CHANCE)) continue;
+      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= (boss ? HEAVY_CHANCE : heavyChance(state, HEAVY_CHANCE)))) continue;
       m.skillCds[i] = Math.max(TURN_TICKS * 3, pct(s.cd, HEAVY_CD_PCT));
       if (boss && s.name === '왕의 일격' && shouldUpgradeTripleSlash(m)) {
         consumeTripleSlash(m);
@@ -831,7 +834,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   }
   // 이동 속도: 내 이동 속도와 견준다 (느린 몬스터는 가끔 쉬고, 빠른 몬스터는 가끔 두 칸)
   const from = m.y * state.width + m.x;
-  m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)));
+  m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)) + (m.trait === 'swift' ? 1000 : 0));
   while (m.moveGauge >= 1000 && !over(state)) {
     m.moveGauge -= 1000;
     if (manhattan(m.x, m.y, h.x, h.y) <= 1) break;
@@ -845,7 +848,8 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       const by = h.y - DIR_VEC[t.facing][1];
       if (freeTile(state, bx, by) && stepBest(state, m, (x, y) => (manhattan(x, y, bx, by) < manhattan(m.x, m.y, bx, by) ? 1 : 0))) continue;
     }
-    stepToward(state, m, field());
+    if (holdLine(state, m)) break;
+    if (!surround(state, m)) stepToward(state, m, field());
     if (role === 'shield') m.face = toDir(h.x - m.x, h.y - m.y);
   }
   if (role === 'ember' && m.y * state.width + m.x !== from) {

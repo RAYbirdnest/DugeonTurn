@@ -3532,6 +3532,15 @@ function partyTip(): void {
   toast('적이 보일 때만 서로 10초까지 기다립니다. 시간이 지나면 막기로 넘어가요', 'info');
 }
 
+/** 처음 만나는 편성은 대처법을 한 번 알려 준다 (그 뒤로는 기록에만 남는다) */
+function squadTip(id: string, text: string): void {
+  const key = `sq_${id}`;
+  if (settings.tips.includes(key)) return;
+  settings.tips.push(key);
+  saveSettings();
+  toast(text, 'info');
+}
+
 function terrainTips(): void {
   if (state.turn === undefined || state.ground === undefined || state.phase !== 'explore') return;
   const seen = settings.tips;
@@ -6479,6 +6488,7 @@ function spawnSpriteFxFor(ev: GameEvent): void {
 
 function handleEvent(ev: GameEvent): void {
   spawnSpriteFxFor(ev);
+  if (ev.squad !== undefined) squadTip(ev.squad, ev.text);
   if (ev.fx !== undefined) {
     combatFx.push({ ...ev.fx, born: performance.now() });
     if (combatFx.length > 24) combatFx.shift();

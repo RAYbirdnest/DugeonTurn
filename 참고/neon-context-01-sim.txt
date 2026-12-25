@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 ecf5d7a (v6.5). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 40개 · 19730줄
+# neon-context-01-sim.txt · 코드 기준 커밋 548d49e (v6.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 42개 · 20053줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -2406,7 +2406,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (3400줄) =====
+===== FILE: src/sim/combat.ts (3413줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { bossFell, bossMark, deed, deedAll } from './deeds';
@@ -2546,6 +2546,8 @@ import type { TurnWind, Check, CheckAffix, Cmd, CombatFx, Debuff, Encounter, Eve
 import { allOver, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { hasLineOfSight } from './vision';
 import { roleOf } from './roles';
+import { FLEE_HIT_PCT, WARD_CUT_PCT, wardOf } from './tactics';
+import { CHIEF_CUT_PCT, CHIEF_RANGE, underChief } from './squads';
 import { clamp, manhattan, pct } from './util';
 import { stepWorldMonsters } from './world';
 
@@ -4679,7 +4681,12 @@ function damageMonster(
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
     const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
+    // 방패병이 곁의 사수 · 치유사를 가려 준다
+    const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
+    if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
+    if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
+    if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || ward, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -4737,7 +4744,13 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   cancelChecks(enc, m);
   const def = defOf(state, m);
   const h = state.hero;
-  if (state.turn !== undefined && roleOf(m.kind) === 'bomber') leaveBomb(state, m, def.name);
+  if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name);
+  if (state.turn !== undefined && m.trait === 'chief') {
+    // 대장이 쓰러지면 곁의 무리가 한 턴 얼어붙는다 (준비하던 공격도 끊긴다)
+    const held = state.monsters.filter((o) => o !== m && o.alive && o.active && !isRealBoss(o) && Math.max(Math.abs(o.x - m.x), Math.abs(o.y - m.y)) <= CHIEF_RANGE + 1);
+    for (const o of held) o.stun = Math.max(o.stun, TURN_TICKS);
+    if (held.length > 0) log(state, 'groggy', `대장이 쓰러졌다! ${held.length}마리가 얼어붙었다`);
+  }
   const xp = pct(def.xp, runXpPct(state));
   h.runXp = (h.runXp ?? 0) + xp;
   // 파티: 처치 기록과 경험치는 함께 있는 모두가 받는다
@@ -12949,18 +12962,19 @@ function log(state: GameState, type: EventType, text: string, fx?: CombatFx): vo
 }
 
 
-===== FILE: src/sim/populate.ts (278줄) =====
+===== FILE: src/sim/populate.ts (315줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
-import { bossPoolFor, CLASSES, monsterPoolFor, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
+import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
 import { toughen } from './floors';
 import { setMood } from './stealth';
 import { addChest } from './inventory';
 import { baseIdsWhere, isPlayableBase, itemValue, makeItem, rollItemOf, type LootCtx } from './items';
 import { createRng, type Rng } from './rng';
-import type { GameState, GoblinOffer, Room, SiteKind } from './types';
+import { elitePct, pickSquad, rollTrait, roomFoes, SQUADS } from './squads';
+import type { GameState, GoblinOffer, Monster, Room, SiteKind } from './types';
 import { manhattan } from './util';
 
 const SITE_POOL: readonly SiteKind[] = [
@@ -13149,15 +13163,25 @@ export function populateDungeon(state: GameState): void {
     }
     return null;
   };
-  const addMon = (kind: MonsterKind, r: Room, tier: MonsterTier, at?: { x: number; y: number }): void => {
+  const addMon = (kind: MonsterKind, r: Room, tier: MonsterTier, at?: { x: number; y: number }, mates = 1): Monster | null => {
     const p = at ?? spot(r, true);
-    if (p === null) return;
+    if (p === null) return null;
     taken.add(p.y * state.width + p.x);
     const m = createMonster(state.monsters.length, kind, p.x, p.y, r.id, tier, true);
     toughen(state, m);
     // 혼자 하는 던전: 처음에는 나를 모른다
     if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare');
+    if (floor !== undefined && diff !== 'nightmare' && tier !== 'normal' && MONSTERS[kind].named === undefined && MONSTERS[kind].boss !== true) {
+      const t = rollTrait(kind, mates, rng);
+      if (t !== undefined) m.trait = t;
+    }
     state.monsters.push(m);
+    return m;
+  };
+  /** 일반 던전은 깊을수록 정예가 잦다 */
+  const tierNow = (min: MonsterTier = 'normal'): MonsterTier => {
+    if (floor === undefined || diff === 'nightmare') return rollTier(rng, diff, min);
+    return min === 'elite' || rng.int(0, 99) < elitePct(floor) ? 'elite' : 'normal';
   };
 
   const plain = others.filter((r) => r !== bossRoom && !r.locked);
@@ -13167,21 +13191,32 @@ export function populateDungeon(state: GameState): void {
   for (const room of others) {
     if (room === bossRoom && floor === 1) {
       // 1층에는 보스가 없다: 가장 먼 방을 정예가 지킨다
-      for (let k = 0; k < 2; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
+      for (let k = 0; k < 2; k++) addMon(rng.pick(monPool), room, tierNow('elite'));
     } else if (room === bossRoom) {
       const c = center(room);
       const i = c.y * state.width + c.x;
       const at = state.tiles[i] === TILE_FLOOR && !taken.has(i) ? c : undefined;
       addMon(floor === undefined ? rng.pick(bossPool) : bossPool[(state.seed + floor) % bossPool.length], room, diff === 'nightmare' ? 'nightmare' : 'normal', at);
       const guards = diff === 'nightmare' ? 2 : 1;
-      for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, rollTier(rng, diff));
+      for (let n = 0; n < guards; n++) addMon(rng.pick(monPool), room, tierNow());
     } else if (room.locked) {
       const n = rng.int(2, 3);
-      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, 'elite'));
+      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, tierNow('elite'));
     } else {
       const strong = mut === 'champions';
-      const n = Math.max(1, (diff === 'nightmare' ? rng.int(2, 3) : rng.int(1, 3)) - (strong ? 1 : 0));
-      for (let k = 0; k < n; k++) addMon(rng.pick(monPool), room, rollTier(rng, diff, strong && rng.int(0, 99) < 60 ? 'elite' : 'normal'));
+      const [lo, hi] = floor === undefined || diff === 'nightmare' ? [diff === 'nightmare' ? 2 : 1, 3] : roomFoes(state.dungeonTheme ?? 'dungeon', floor);
+      const base = Math.max(1, rng.int(lo, hi) - (strong ? 1 : 0));
+      // 짜인 무리: 서로 돕는 종류끼리, 함께 자거나 함께 깨어 있다
+      const squad = floor === undefined || diff === 'nightmare' ? null : pickSquad(state.dungeonTheme ?? 'dungeon', floor, base, rng);
+      const n = base + (strong ? 0 : squad?.more ?? 0);
+      let lead: Monster | null = null;
+      for (let k = 0; k < n; k++) {
+        const m = addMon(squad?.kinds[k % squad.kinds.length] ?? rng.pick(monPool), room, tierNow(strong && rng.int(0, 99) < 60 ? 'elite' : 'normal'), undefined, n);
+        if (squad === null || m === null) continue;
+        m.band = squad.id;
+        if (lead === null) lead = m;
+        else m.mood = lead.mood === 'sleep' ? 'sleep' : m.mood === 'sleep' ? 'watch' : m.mood;
+      }
       if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
     }
     if (room.locked) {
@@ -13203,6 +13238,21 @@ export function populateDungeon(state: GameState): void {
     if (p === null) continue;
     const kind = pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
     state.sites.push({ id: state.sites.length + 1, kind, x: p.x, y: p.y, used: false });
+  }
+
+  // 순찰대: 2층부터 한 무리가 방과 방 사이를 돌아다닌다
+  if (floor !== undefined && floor >= 2 && diff !== 'nightmare' && mut !== 'restless' && plain.length >= 4) {
+    const from = plain[rng.int(0, plain.length - 1)];
+    const c = center(from);
+    const rooms = [...plain].sort((a, b) => manhattan(center(a).x, center(a).y, c.x, c.y) - manhattan(center(b).x, center(b).y, c.x, c.y) || a.id - b.id).slice(0, 5).map((q) => q.id);
+    const kinds = rng.pick(SQUADS[state.dungeonTheme ?? 'dungeon']).kinds;
+    for (let k = 0; k < 2; k++) {
+      const m = addMon(kinds[k], from, k === 0 ? tierNow() : 'normal', undefined, 2);
+      if (m === null) continue;
+      m.roomSpawn = false;
+      m.mood = 'patrol';
+      m.tour = { rooms, at: 1 };
+    }
   }
 
   if (floor === 2 && state.run !== undefined && state.run.contract === 'relic' && state.run.carry !== true) {
@@ -16221,6 +16271,104 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
+===== FILE: src/sim/squads.ts (96줄) =====
+// 짜인 무리와 정예 특성 (v6.6). 깊은 층일수록 방의 적이 서로 돕는 편성으로 나온다. 행동은 turn.ts, 피해 규칙은 combat.ts.
+import type { DungeonTheme, MonsterKind } from './data';
+import { roleOf } from './roles';
+import type { Rng } from './rng';
+import type { GameState, Monster } from './types';
+
+export interface SquadDef {
+  id: string;
+  name: string;
+  /** 깨어날 때 한 번 보여 주는 대처법 */
+  hint: string;
+  /** 앞에서부터 필요한 수만큼 쓴다 (둘 이상) */
+  kinds: readonly MonsterKind[];
+  /** 약한 종류로만 짜인 무리는 이만큼 더 나온다 */
+  more?: number;
+}
+export const SQUADS: Readonly<Record<DungeonTheme, readonly SquadDef[]>> = {
+  dungeon: [
+    { id: 'wall', name: '방패벽', hint: '방패병이 궁수 앞을 지킨다. 옆으로 돌아 궁수부터 노리자', kinds: ['skeletonWarrior', 'skeletonArcher', 'skeletonArcher', 'cultist'] },
+    { id: 'hunt', name: '사냥 무리', hint: '둘러싸이면 아프다. 벽이나 길목을 등지자', kinds: ['goblin', 'goblin', 'rat', 'goblin'], more: 1 },
+    { id: 'swarm', name: '쥐 떼', hint: '약하지만 빠르게 둘러싼다. 여럿을 맞히는 공격이 좋다', kinds: ['rat', 'rat', 'rat', 'rat'], more: 2 },
+    { id: 'rite', name: '피의 의식', hint: '광신도가 오크를 치유한다. 광신도를 먼저 끊자', kinds: ['orc', 'cultist', 'orc', 'goblin'] },
+    { id: 'nest', name: '거미굴', hint: '거미줄에 묶이면 망령이 등 뒤로 온다. 거미줄을 밟지 말자', kinds: ['spider', 'wraith', 'spider', 'wraith'] },
+    { id: 'rot', name: '썩은 웅덩이', hint: '슬라임은 죽으면 터진다. 구울 옆에서 터뜨리자', kinds: ['ghoul', 'slime', 'slime', 'ghoul'] },
+  ],
+  castle: [
+    { id: 'guard', name: '성문 수비대', hint: '기사가 쇠뇌수 앞을 지킨다. 옆으로 돌아 쇠뇌수부터 노리자', kinds: ['cursedKnight', 'boltGuard', 'graveHound', 'boltGuard'] },
+    { id: 'kennel', name: '무덤 사냥개', hint: '둘러싸이면 아프다. 벽이나 길목을 등지자', kinds: ['graveHound', 'graveHound', 'graveHound', 'graveHound'], more: 1 },
+    { id: 'candle', name: '촛불 시중', hint: '시녀가 흡혈귀를 치유한다. 시녀를 먼저 끊자', kinds: ['vampireNoble', 'candleMaid', 'graveHound', 'candleMaid'] },
+    { id: 'roof', name: '지붕 위의 눈', hint: '가고일의 돌진을 벽으로 흘리고, 밴시를 구석으로 몰자', kinds: ['gargoyle', 'banshee', 'gargoyle', 'banshee'] },
+  ],
+  inferno: [
+    { id: 'chain', name: '쇠사슬 처형대', hint: '사슬에 끌려가면 악마의 품이다. 같은 줄에 서지 말자', kinds: ['chainWarden', 'abyssDemon', 'emberWisp', 'chainWarden'] },
+    { id: 'ash', name: '재의 제단', hint: '주술사가 골렘을 치유한다. 주술사를 먼저 끊자', kinds: ['magmaGolem', 'ashShaman', 'emberWisp', 'ashShaman'] },
+    { id: 'blaze', name: '불꽃 추격대', hint: '불길을 등지면 갇힌다. 돌진을 벽으로 흘리자', kinds: ['hellhound', 'emberWisp', 'hellhound', 'emberWisp'] },
+    { id: 'volley', name: '화염 사격대', hint: '골렘 뒤에서 임프가 쏜다. 벽 뒤로 끌어들여 임프부터 잡자', kinds: ['hellImp', 'magmaGolem', 'emberWisp', 'hellImp'] },
+  ],
+};
+/** 층마다 방이 짜인 무리일 확률 % */
+const SQUAD_PCT: readonly number[] = [35, 75, 100];
+/** 일반 던전: 층마다 방 하나의 적 수 [최소, 최대]. 심연은 한 마리 한 마리가 강해서 늘리지 않는다 */
+const ROOM_FOES: Readonly<Record<DungeonTheme, readonly (readonly [number, number])[]>> = {
+  dungeon: [[2, 3], [2, 3], [3, 4]],
+  castle: [[1, 3], [1, 3], [2, 3]],
+  inferno: [[1, 3], [1, 3], [1, 3]],
+};
+/** 일반 던전: 층마다 정예가 나올 확률 % */
+const ELITE_PCT: readonly number[] = [14, 24, 34];
+
+const at = <T>(list: readonly T[], floor: number): T => list[Math.max(0, Math.min(list.length - 1, floor - 1))];
+export const roomFoes = (theme: DungeonTheme, floor: number): readonly [number, number] => at(ROOM_FOES[theme], floor);
+export const elitePct = (floor: number): number => at(ELITE_PCT, floor);
+
+/** 이 방의 편성. 한 마리뿐이거나 이번에는 아니면 null */
+export function pickSquad(theme: DungeonTheme, floor: number, n: number, rng: Rng): SquadDef | null {
+  if (rng.int(0, 99) >= at(SQUAD_PCT, floor) || n < 2) return null;
+  return rng.pick(SQUADS[theme]);
+}
+const BY_ID = new Map(Object.values(SQUADS).flatMap((l) => l.map((s) => [s.id, s] as const)));
+
+/** 무리가 처음 깨어날 때 이름과 대처법을 한 번 알린다 */
+export function announceSquad(state: GameState, m: Monster): void {
+  const s = m.band === undefined ? undefined : BY_ID.get(m.band);
+  if (s === undefined) return;
+  for (const o of state.monsters) if (o.band === m.band && o.roomId === m.roomId) o.band = undefined;
+  state.events.push({ type: 'warn', text: `「${s.name}」 ${s.hint}`, squad: s.id });
+}
+
+// ---- 정예 특성 ------------------------------------------------------------------
+
+export type TraitId = 'chief' | 'swift' | 'spite' | 'blood';
+export const TRAITS: Readonly<Record<TraitId, { name: string; desc: string }>> = {
+  chief: { name: '대장', desc: '곁의 동료가 받는 피해 -25%. 먼저 쓰러뜨리면 무리가 한 턴 얼어붙는다' },
+  swift: { name: '재빠른', desc: '한 턴에 두 칸을 움직인다. 물러서기보다 맞받아치자' },
+  spite: { name: '앙갚음', desc: '쓰러지면 한 턴 뒤 둘레가 터진다. 다른 적도 함께 맞는다' },
+  blood: { name: '피를 탐하는', desc: '때리면 입힌 피해의 절반을 회복한다. 막거나 피하자' },
+};
+/** 대장의 호령이 닿는 거리 · 곁의 동료가 받는 피해 % */
+export const CHIEF_RANGE = 4;
+export const CHIEF_CUT_PCT = 75;
+
+/** 정예에게 특성을 준다 (열에 여덟). 이미 비슷한 역할이면 다른 특성으로 */
+export function rollTrait(kind: MonsterKind, mates: number, rng: Rng): TraitId | undefined {
+  const roll = rng.int(0, 99);
+  const k = rng.int(0, 99);
+  if (roll >= 80) return undefined;
+  const role = roleOf(kind);
+  const list = (['chief', 'swift', 'spite', 'blood'] as const).filter((t) => (t !== 'chief' || mates > 1) && (t !== 'spite' || role !== 'bomber') && (t !== 'blood' || role !== 'leech') && (t !== 'swift' || (role !== 'archer' && role !== 'healer')));
+  return list[k % list.length];
+}
+
+/** 곁에 살아 있는 대장이 있다 */
+export function underChief(state: GameState, m: Monster): boolean {
+  return state.monsters.some((o) => o !== m && o.alive && o.active && o.trait === 'chief' && o.groggy === 0 && o.stun === 0 && Math.max(Math.abs(o.x - m.x), Math.abs(o.y - m.y)) <= CHIEF_RANGE);
+}
+
+
 ===== FILE: src/sim/stats.ts (278줄) =====
 import { HERO_COMBAT_BASE_FILL, HERO_MOVE_BASE_FILL } from './constants';
 
@@ -16501,7 +16649,7 @@ export function statHeadline(key: StatKey, v: number): string {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/stealth.ts (184줄) =====
+===== FILE: src/sim/stealth.ts (202줄) =====
 // 기습과 어둠 (v5.0): 방의 몬스터는 자거나, 서서 지키거나, 돌아다닌다. 소리 · 눈길 · 횃불 빛으로 나를 알아챈다.
 import { MONSTERS } from './data';
 import { defOf } from './monsters';
@@ -16510,6 +16658,7 @@ import { asSlot, eachHero, heroAt } from './heroes';
 import { isBlockingTile } from './constants';
 import { rngPercent } from './rng';
 import { isLit } from './torch';
+import { announceSquad } from './squads';
 import type { Dir, GameState, Monster } from './types';
 import { hasLineOfSight } from './vision';
 import { distanceField, monsterAt } from './world';
@@ -16552,6 +16701,7 @@ export function wake(state: GameState, m: Monster, why: string): void {
   m.noticed = false;
   m.lost = 0;
   state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) ${why}` });
+  announceSquad(state, m);
   // 가까운 동료를 부른다 (깊이 잠든 녀석은 안 깰 수도 있다)
   let n = 0;
   for (const o of state.monsters) {
@@ -16603,6 +16753,8 @@ export function senseTurn(state: GameState): void {
   };
   for (const m of state.monsters) {
     if (!m.alive || m.active || m.mood === undefined) continue;
+    // 순찰대는 12턴마다 함께 자리를 옮긴다
+    if (m.tour !== undefined && m.lure === undefined && m.mood !== 'sleep' && t.n % 12 === 0) nextRound(state, m);
     if (m.lure !== undefined && m.stun <= 0) follow(state, m);
     const near = heroes.filter((i) => {
       const h = i === state.me || state.squad === null ? state.hero : state.squad[i].hero;
@@ -16619,6 +16771,20 @@ export function senseTurn(state: GameState): void {
     if (m.mood === 'patrol' && (t.n + m.id) % 2 === 0) patrol(state, m);
     else if (m.mood === 'watch' && (t.n + m.id * 3) % 9 === 0) m.look = DIRS[(DIRS.indexOf(m.look ?? 'down') + 1) % 4];
   }
+}
+
+/** 순찰대: 다음 방으로 걸어간다. 벽 너머 가까이 있으면 발소리가 들린다 */
+function nextRound(state: GameState, m: Monster): void {
+  const t = m.tour;
+  if (t === undefined) return;
+  const r = state.rooms[t.rooms[t.at % t.rooms.length]];
+  t.at = (t.at + 1) % t.rooms.length;
+  if (r === undefined) return;
+  m.mood = 'patrol';
+  m.lure = { x: r.x + (r.w >> 1), y: r.y + (r.h >> 1), left: 120 };
+  const h = state.hero;
+  const text = '멀지 않은 곳에서 여럿의 발소리가 들린다';
+  if (Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 12 && !hasLineOfSight(state, h.x, h.y, m.x, m.y) && !state.events.some((e) => 'text' in e && e.text === text)) state.events.push({ type: 'info', text });
 }
 
 /** 종소리를 따라간다. 닿거나 지치면 그 자리에서 두리번거린다 */
@@ -16671,7 +16837,7 @@ function patrol(state: GameState, m: Monster): void {
 export function loseTrack(state: GameState, m: Monster): boolean {
   const h = state.hero;
   const def = defOf(state, m);
-  if (def.boss === true || def.named !== undefined || !m.roomSpawn || state.run?.carry === true) return false;
+  if (def.boss === true || def.named !== undefined || (!m.roomSpawn && m.tour === undefined) || state.run?.carry === true) return false;
   const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
   if (d <= 4 || hasLineOfSight(state, m.x, m.y, h.x, h.y)) {
     m.lost = 0;
@@ -16683,6 +16849,152 @@ export function loseTrack(state: GameState, m: Monster): boolean {
   m.mood = 'watch';
   m.look = DIRS[m.id % 4];
   m.lost = 0;
+  return true;
+}
+
+
+===== FILE: src/sim/tactics.ts (144줄) =====
+// 함께 싸우는 몬스터 (v6.6): 둘러싸기 · 사수 곁 지키기 · 몰아치기 · 도망쳐 알리기. 일반 던전의 층 탐험에서만 쓴다.
+import { isBlockingTile } from './constants';
+import { groundBlocked } from './ground';
+import { heroAt } from './heroes';
+import { defOf } from './monsters';
+import { roleOf } from './roles';
+import { wake } from './stealth';
+import type { GameState, Monster } from './types';
+import { hasLineOfSight } from './vision';
+import { distanceField, monsterAt } from './world';
+
+const STEPS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+/** 이만큼 다치면 마지막 남은 하나가 달아난다 % · 달아나는 적을 칠 때 피해 % */
+const FLEE_HP_PCT = 40;
+export const FLEE_HIT_PCT = 150;
+/** 방패병이 곁의 사수 · 치유사를 가려 줄 때 들어가는 피해 % */
+export const WARD_CUT_PCT = 60;
+
+const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+
+/** 일반 던전의 층 탐험 */
+export const teamwork = (state: GameState): boolean => state.floor !== undefined && state.difficulty === 'normal' && state.training !== true;
+
+const open = (state: GameState, x: number, y: number): boolean => {
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
+  const i = y * state.width + x;
+  return !isBlockingTile(state.tiles[i]) && state.collapsed[i] !== 1 && !groundBlocked(state, i) && monsterAt(state, x, y) === undefined && !heroAt(state, x, y);
+};
+
+/** 큰 기술을 준비할 확률 %: 깊을수록, 동료가 먼저 준비했을수록 잦다 */
+export function heavyChance(state: GameState, base: number): number {
+  if (!teamwork(state)) return base;
+  const f = state.floor ?? 1;
+  return base + (f - 1) * 5 + (f >= 2 && (state.turn?.winds.length ?? 0) > 0 ? 15 : 0);
+}
+
+/** 앞이 막히면 줄 서지 않고 옆으로 돌아 빈 칸을 찾는다 */
+export function surround(state: GameState, m: Monster): boolean {
+  const h = state.hero;
+  if (!teamwork(state) || cheb(m.x, m.y, h.x, h.y) > 5) return false;
+  if (!state.monsters.some((o) => o !== m && o.alive && o.active && Math.abs(o.x - h.x) + Math.abs(o.y - h.y) === 1)) return false;
+  const W = state.width;
+  const goals = new Set(STEPS.map(([dx, dy]) => [h.x + dx, h.y + dy] as const).filter(([x, y]) => open(state, x, y)).map(([x, y]) => y * W + x));
+  if (goals.size === 0) return false;
+  const first = new Map<number, number>([[m.y * W + m.x, -1]]);
+  let front = [m.y * W + m.x];
+  for (let n = 0; n < 9 && front.length > 0; n++) {
+    const next: number[] = [];
+    for (const i of front) {
+      for (const [dx, dy] of STEPS) {
+        const x = (i % W) + dx;
+        const y = Math.floor(i / W) + dy;
+        const j = y * W + x;
+        if (first.has(j) || !open(state, x, y)) continue;
+        const f = first.get(i) ?? -1;
+        first.set(j, f < 0 ? j : f);
+        if (goals.has(j)) {
+          const go = first.get(j) ?? j;
+          m.x = go % W;
+          m.y = Math.floor(go / W);
+          return true;
+        }
+        next.push(j);
+      }
+    }
+    front = next;
+  }
+  return false;
+}
+
+/** 방패병: 쏘고 있는 사수 곁에서 두 칸 넘게 떨어지지 않는다 */
+export function holdLine(state: GameState, m: Monster): boolean {
+  const h = state.hero;
+  if (!teamwork(state) || roleOf(m.kind) !== 'shield' || cheb(m.x, m.y, h.x, h.y) <= 2) return false;
+  return state.monsters.some((o) => o.alive && o.active && o.stun === 0 && o.groggy === 0 && roleOf(o.kind) === 'archer' && cheb(o.x, o.y, m.x, m.y) === 2 && cheb(o.x, o.y, h.x, h.y) > cheb(m.x, m.y, h.x, h.y) && hasLineOfSight(state, o.x, o.y, h.x, h.y));
+}
+
+/** 이 몬스터를 가려 주는 방패병 (바로 곁에 있고 나와 더 가깝다) */
+export function wardOf(state: GameState, m: Monster, up: (o: Monster) => boolean): Monster | undefined {
+  const role = roleOf(m.kind);
+  if (!teamwork(state) || (role !== 'archer' && role !== 'healer')) return undefined;
+  const h = state.hero;
+  return state.monsters.find((o) => o !== m && o.alive && o.active && roleOf(o.kind) === 'shield' && cheb(o.x, o.y, m.x, m.y) <= 1 && Math.abs(o.x - h.x) + Math.abs(o.y - h.y) < Math.abs(m.x - h.x) + Math.abs(m.y - h.y) && up(o));
+}
+
+/** 혼자 남아 크게 다치면 다른 방의 동료를 깨우러 달아난다 (한 번만) */
+export function flee(state: GameState, m: Monster): boolean {
+  const t = state.turn;
+  if (t === undefined) return false;
+  if (m.flee === undefined) {
+    if (!teamwork(state) || (state.floor ?? 1) < 2 || m.fled === true || m.tier !== 'normal' || m.kind === 'mimic' || m.kind === 'stalker' || m.hp * 100 >= m.maxHp * FLEE_HP_PCT) return false;
+    const def = defOf(state, m);
+    if (def.boss === true || def.named !== undefined || m.bossSummon === true) return false;
+    if (state.monsters.some((o) => o !== m && o.alive && o.active && cheb(o.x, o.y, m.x, m.y) <= 7)) return false;
+    let to: Monster | undefined;
+    let low = 19;
+    for (const o of state.monsters) {
+      if (!o.alive || o.active || o.mood === undefined || o.roomId === m.roomId || defOf(state, o).boss === true) continue;
+      const d = Math.abs(o.x - m.x) + Math.abs(o.y - m.y);
+      if (d < low) {
+        low = d;
+        to = o;
+      }
+    }
+    m.fled = true;
+    if (to === undefined) return false;
+    m.flee = { x: to.x, y: to.y, left: 16 };
+    state.events.push({ type: 'warn', text: `${def.name}이(가) 동료를 부르러 달아난다! 쫓아가 치면 피해 1.5배` });
+    return true;
+  }
+  const f = m.flee;
+  f.left--;
+  const near = state.monsters.find((o) => o !== m && o.alive && !o.active && o.mood !== undefined && cheb(o.x, o.y, m.x, m.y) <= 2);
+  if (near !== undefined) {
+    m.flee = undefined;
+    wake(state, near, '달려온 동료의 외침에 깨어났다');
+    return true;
+  }
+  if (f.left <= 0) {
+    m.flee = undefined;
+    return false;
+  }
+  // 세 턴에 한 번은 숨을 고른다 (쫓아가면 잡을 수 있다)
+  if (f.left % 3 === 0) return true;
+  const dist = distanceField(state, [f]);
+  let best = dist[m.y * state.width + m.x];
+  let go: readonly [number, number] | null = null;
+  for (const [dx, dy] of STEPS) {
+    const x = m.x + dx;
+    const y = m.y + dy;
+    if (!open(state, x, y) || dist[y * state.width + x] >= best) continue;
+    best = dist[y * state.width + x];
+    go = [x, y];
+  }
+  if (go === null) {
+    // 길이 막히면 돌아서서 싸운다
+    m.flee = undefined;
+    return false;
+  }
+  m.x = go[0];
+  m.y = go[1];
   return true;
 }
 
@@ -17235,7 +17547,7 @@ export function torchAhead(state: GameState): number {
 }
 
 
-===== FILE: src/sim/turn.ts (1044줄) =====
+===== FILE: src/sim/turn.ts (1048줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
@@ -17253,6 +17565,7 @@ import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
 import { roleOf } from './roles';
+import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
 import { rngPercent } from './rng';
 import type { Dir, GameState, Monster, PatternGrade, TurnAction, TurnSet, TurnState, TurnWind } from './types';
@@ -17892,8 +18205,9 @@ function strike(state: GameState, m: Monster, raw: number, label: string, w?: Tu
   const tag = power > 100 && roleOf(m.kind) === 'assassin' ? ' (등 뒤)' : '';
   const hit = turnMonsterHit(state, m, pct(raw, power), `${label}${tag}`, w);
   if (hit && m.alive && m.kind === 'countVlad' && stageOf(m) >= 2) addPool(state, m, state.hero.y * state.width + state.hero.x);
-  if (hit && m.alive && roleOf(m.kind) === 'leech') {
-    const got = Math.min(m.maxHp - m.hp, Math.max(0, before - state.hero.hp));
+  if (hit && m.alive && (roleOf(m.kind) === 'leech' || m.trait === 'blood')) {
+    const took = Math.max(0, before - state.hero.hp);
+    const got = Math.min(m.maxHp - m.hp, m.trait === 'blood' ? took >> 1 : took);
     if (got > 0) {
       m.hp += got;
       state.events.push({ type: 'warn', text: `${josa(defOf(state, m).name, '이', '가')} 체력을 ${got} 빨아들였다` });
@@ -18034,13 +18348,14 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   }
   if (boss && stageTurn(state, m)) return;
   if (loseTrack(state, m)) return;
+  if (flee(state, m)) return;
   if (roleTurn(state, m, d, sight)) return;
   if (sight) {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
       const reach = REACH[Math.max(1, Math.min(3, s.maxRange))];
       if (m.skillCds[i] > 0 || d > reach || (reach === 1 && !near && s.check !== 'swipe')) continue;
-      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= HEAVY_CHANCE)) continue;
+      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= (boss ? HEAVY_CHANCE : heavyChance(state, HEAVY_CHANCE)))) continue;
       m.skillCds[i] = Math.max(TURN_TICKS * 3, pct(s.cd, HEAVY_CD_PCT));
       if (boss && s.name === '왕의 일격' && shouldUpgradeTripleSlash(m)) {
         consumeTripleSlash(m);
@@ -18069,7 +18384,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   }
   // 이동 속도: 내 이동 속도와 견준다 (느린 몬스터는 가끔 쉬고, 빠른 몬스터는 가끔 두 칸)
   const from = m.y * state.width + m.x;
-  m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)));
+  m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)) + (m.trait === 'swift' ? 1000 : 0));
   while (m.moveGauge >= 1000 && !over(state)) {
     m.moveGauge -= 1000;
     if (manhattan(m.x, m.y, h.x, h.y) <= 1) break;
@@ -18083,7 +18398,8 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       const by = h.y - DIR_VEC[t.facing][1];
       if (freeTile(state, bx, by) && stepBest(state, m, (x, y) => (manhattan(x, y, bx, by) < manhattan(m.x, m.y, bx, by) ? 1 : 0))) continue;
     }
-    stepToward(state, m, field());
+    if (holdLine(state, m)) break;
+    if (!surround(state, m)) stepToward(state, m, field());
     if (role === 'shield') m.face = toDir(h.x - m.x, h.y - m.y);
   }
   if (role === 'ember' && m.y * state.width + m.x !== from) {
@@ -18281,7 +18597,8 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1170줄) =====
+===== FILE: src/sim/types.ts (1181줄) =====
+import type { TraitId } from './squads';
 import type { DeedId } from './deeds';
 import type { Device } from './devices';
 import type { ContractId, MutatorId } from './run';
@@ -18883,6 +19200,14 @@ export interface Monster {
   /** 역할(roles.ts): 방패 방향 · 역할 기술을 다시 쓸 때까지 남은 턴 */
   face?: Dir;
   roleCd?: number;
+  /** 짜인 무리 이름표 (처음 깨어날 때 한 번 알리고 지운다) · 정예 특성 (squads.ts, v6.6) */
+  band?: string;
+  trait?: TraitId;
+  /** 순찰대: 돌아다니는 방 번호들과 지금 차례 */
+  tour?: { rooms: number[]; at: number };
+  /** 도망쳐 동료를 부르러 가는 곳 (한 번만) */
+  flee?: { x: number; y: number; left: number };
+  fled?: boolean;
   /** 스킬별 남은 쿨타임 (MONSTERS[kind].skills 순서) */
   skillCds: number[];
   /** 시전 중인 대응 창 id, 없으면 -1 */
@@ -19267,6 +19592,8 @@ export interface GameEvent {
   text: string;
   grade?: Grade;
   fx?: CombatFx;
+  /** 짜인 무리가 깨어났다 (처음 만나는 편성은 화면 위에 한 번 알린다, v6.6) */
+  squad?: string;
 }
 
 /** 이번 판의 던전 변수와 임무 (run.ts) */

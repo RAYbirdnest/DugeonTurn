@@ -137,6 +137,8 @@ import type { TurnWind, Check, CheckAffix, Cmd, CombatFx, Debuff, Encounter, Eve
 import { allOver, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { hasLineOfSight } from './vision';
 import { roleOf } from './roles';
+import { FLEE_HIT_PCT, WARD_CUT_PCT, wardOf } from './tactics';
+import { CHIEF_CUT_PCT, CHIEF_RANGE, underChief } from './squads';
 import { clamp, manhattan, pct } from './util';
 import { stepWorldMonsters } from './world';
 
@@ -2270,7 +2272,12 @@ function damageMonster(
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
     const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
+    // 방패병이 곁의 사수 · 치유사를 가려 준다
+    const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
+    if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
+    if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
+    if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || ward, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -2328,7 +2335,13 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   cancelChecks(enc, m);
   const def = defOf(state, m);
   const h = state.hero;
-  if (state.turn !== undefined && roleOf(m.kind) === 'bomber') leaveBomb(state, m, def.name);
+  if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name);
+  if (state.turn !== undefined && m.trait === 'chief') {
+    // 대장이 쓰러지면 곁의 무리가 한 턴 얼어붙는다 (준비하던 공격도 끊긴다)
+    const held = state.monsters.filter((o) => o !== m && o.alive && o.active && !isRealBoss(o) && Math.max(Math.abs(o.x - m.x), Math.abs(o.y - m.y)) <= CHIEF_RANGE + 1);
+    for (const o of held) o.stun = Math.max(o.stun, TURN_TICKS);
+    if (held.length > 0) log(state, 'groggy', `대장이 쓰러졌다! ${held.length}마리가 얼어붙었다`);
+  }
   const xp = pct(def.xp, runXpPct(state));
   h.runXp = (h.runXp ?? 0) + xp;
   // 파티: 처치 기록과 경험치는 함께 있는 모두가 받는다

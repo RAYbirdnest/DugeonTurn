@@ -20,6 +20,7 @@ import { mateViews } from '../sim/party';
 import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
 import { addCast, addSprung, castCam, castDone, castHitAt, castHoldsView, castImpacts, castItems, castMoving, clearCasts, drawCastFloor, drawCastFront, stepCasts, type CastView } from './fpsCast';
+import { TRAITS, type TraitId } from '../sim/squads';
 import { aimBasic, type Aim, shapeOf, WEAPON_SHAPES } from '../sim/shapes';
 import { ALLY_H, ALLY_W, allyImage, type AllyView } from './allyArt';
 import { getCastleImage, type CastleAssetKey } from './castleImages';
@@ -1214,6 +1215,9 @@ const lightAt = (z: number): number => cl(1.3 / (1 + z * z * 0.085));
 
 /** 작은 몬스터 · 큰 몬스터 */
 const SIZE: Partial<Record<string, number>> = { rat: 0.56, slime: 0.66, spider: 0.66, goblin: 0.78, hellImp: 0.78, mimic: 0.7, graveHound: 0.7, emberWisp: 0.66, chainWarden: 1.02, skeletonArcher: 0.88, orc: 0.96, magmaGolem: 1.0, stalker: 1.04 };
+/** 정예 특성마다 발밑 고리와 이름 색 */
+const TRAIT_COLOR: Readonly<Record<TraitId, string>> = { chief: '#ffd24a', swift: '#7fe0ff', spite: '#ff9a4a', blood: '#ff6a80' };
+
 function sizeOf(state: GameState, m: Monster): number {
   const def = defOf(state, m);
   return SIZE[m.kind] ?? (def.boss === true ? 1.12 : def.named !== undefined ? 1.04 : 0.88);
@@ -1244,7 +1248,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const tall = hh * bob * (cutDie ? 1 : 1 - die * 0.8) * (m.groggy > 0 ? 0.93 : 1) * (1 - back * 0.05 + (po === null ? 0 : po.wind * 0.05 - po.strike * 0.07) - slam * 0.06);
   const wide = hh * (1 + back * 0.05 + slam * 0.05);
   const big0 = m.boss !== undefined && die === 0;
-  const tier = def.named !== undefined ? '#ff8ad8' : m.tier === 'nightmare' ? '#ff4a3a' : m.tier === 'elite' ? '#ffd24a' : null;
+  const tier = def.named !== undefined ? '#ff8ad8' : m.trait !== undefined ? TRAIT_COLOR[m.trait] : m.tier === 'nightmare' ? '#ff4a3a' : m.tier === 'elite' ? '#ffd24a' : null;
   const seen = occluded(ctx, c, X - hh * 0.62, X + hh * 0.62, z, () => {
     ctx.globalAlpha = 1 - die * die;
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -1355,11 +1359,14 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   } else if (m.regroup > 0) {
     label = '나를 놓침';
     color = '#7fd8ff';
+  } else if (m.flee !== undefined) {
+    label = '달아난다!';
+    color = '#8ff0a8';
   } else if (shieldUp(state, m)) {
     label = '방패 (정면 막음)';
     color = '#9fd0ff';
-  } else if (z < 2.6) {
-    label = def.name;
+  } else if (z < (m.trait !== undefined ? 6.5 : 2.6)) {
+    label = m.trait !== undefined ? `${TRAITS[m.trait].name} ${def.name}` : def.name;
     color = tier ?? '#e6d8b8';
   }
   if (label !== '') txt(ctx, label, LX, by - size * 0.75 - 2, size, color, { align: 'center', bold: true, shadow: true, baseline: 'middle' });
