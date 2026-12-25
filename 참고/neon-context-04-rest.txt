@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 fe41edc (v6.4.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 28개 · 8149줄
+# neon-context-04-rest.txt · 코드 기준 커밋 ecf5d7a (v6.5). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 29개 · 8260줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -789,7 +789,7 @@ export function adminFillGoldPouch(state: GameState): number {
 // 실제 광고로 바꿀 때는 아래 provider만 갈아 끼운다 (구글 H5 Games Ads의 adBreak({type:'reward'}) 또는 포털 SDK).
 // 규칙: 전투 중·판 도중에는 띄우지 않는다 (로비·결과 화면에서만). 광고가 떠 있어도 방장 판은 멈추지 않는다.
 
-export type AdPlacement = 'xpDouble' | 'restock' | 'daily';
+export type AdPlacement = 'xpDouble' | 'restock' | 'daily' | 'face';
 
 export interface AdProvider {
   name: string;
@@ -901,7 +901,7 @@ export async function showRewarded(placement: AdPlacement, label: string): Promi
 // ---- 하루 횟수 ------------------------------------------------------------------
 
 /** 하루에 볼 수 있는 횟수 */
-export const AD_DAILY_LIMIT: Readonly<Record<AdPlacement, number>> = { xpDouble: 99, restock: 3, daily: 3 };
+export const AD_DAILY_LIMIT: Readonly<Record<AdPlacement, number>> = { xpDouble: 99, restock: 3, daily: 3, face: 10 };
 
 /** 오늘 날짜 (기기 시간대) */
 export function todayKey(now = new Date()): string {
@@ -912,12 +912,13 @@ export function todayKey(now = new Date()): string {
 }
 
 
-===== FILE: src/adventurer.ts (244줄) =====
+===== FILE: src/adventurer.ts (242줄) =====
 // 모험가 저장 데이터 (v0.96, v1.0부터 유일한 캐릭터).
 // 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 모험가 모두가 같이 쓰고,
 // 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
 // 스탯은 모두 8에서 시작하고, 레벨마다 받는 포인트로 나눈다 (스탯 하나 최대 25: 모든 스탯을 높일 수는 없다).
 // 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
+import { cleanFace } from './faces';
 import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, CLASSES, PLAYABLE_CLASSES, SCROLLBOOK_SLOTS, SKILLS, type ClassId, type SkillId } from './sim/data';
 import { bookOf } from './sim/books';
 import { cleanDispatch, type DispatchInfo } from './dispatch';
@@ -947,9 +948,6 @@ export function advStarterKit(family: ClassId): { equip: Partial<Record<EquipSlo
   const main = CLASSES[family].starter.main ?? ADV_STARTER.equip.main;
   return { equip: { ...ADV_STARTER.equip, main }, supplies: ADV_STARTER.supplies };
 }
-
-/** 모험가 초상화 종류 (그림이 오기 전에는 무기 계열 직업 초상화로 그린다) */
-export const ADV_PORTRAITS = 4;
 
 export interface AdventurerSave {
   /** 칸이 바뀌어도 같은 모험가임을 알아보는 표시 */
@@ -1055,7 +1053,7 @@ export function newAdventurer(id: string, name: string, portrait: number, loadou
   return {
     id,
     name: cleanAdvName(name) || '이름 없는 모험가',
-    portrait: Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(portrait))),
+    portrait: cleanFace(portrait),
     xp: 0,
     alloc: zeroStats(),
     perksOpen: [],
@@ -1106,7 +1104,7 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
     let a: AdventurerSave = {
       id: typeof v.id === 'string' && v.id.length > 0 ? v.id.slice(0, 24) : `adv${i}`,
       name: cleanAdvName(v.name) || '이름 없는 모험가',
-      portrait: typeof v.portrait === 'number' && Number.isFinite(v.portrait) ? Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(v.portrait))) : 0,
+      portrait: cleanFace(v.portrait),
       xp,
       alloc,
       perksOpen: uniq(strList(v.perksOpen).filter((id) => perkDef(id) !== undefined)),
@@ -1150,7 +1148,7 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
   const skills = uniq(list(v.skills).filter((id) => !isSpell(id))).slice(0, ADV_SKILL_SLOTS);
   const spells = uniq(list(v.spells).filter((id) => isSpell(id))).slice(0, SCROLLBOOK_SLOTS);
   const slot = typeof v.slot === 'number' && Number.isInteger(v.slot) && v.slot >= 0 && v.slot < ADV_SLOTS ? v.slot : 0;
-  const portrait = typeof v.portrait === 'number' && Number.isFinite(v.portrait) ? Math.max(0, Math.min(ADV_PORTRAITS - 1, Math.floor(v.portrait))) : 0;
+  const portrait = cleanFace(v.portrait);
   return { slot, portrait, name: cleanAdvName(v.name) || '모험가', base, skills, spells };
 }
 
@@ -1860,6 +1858,83 @@ declare const __BUILD_ID__: string;
 declare const __ASSET_HASH__: Record<string, string>;
 /** 패치노트 맨 위 항목 (vite.config.ts가 빌드할 때 src/patchNotes.ts에서 꺼낸다). 전체 목록은 소식 창을 열 때 따로 불러온다 */
 declare const __PATCH_LATEST__: { version: string; date: string; title: string; items: string[] };
+
+
+===== FILE: src/faces.ts (75줄) =====
+// 모험가 초상화 (v6.5): 기본 2종은 누구나, 나머지는 보상형 광고를 모아 보거나 업적으로 연다. 능력치에는 영향이 없다.
+// 번호(id)는 저장 데이터와 파티 통신에 쓰이므로 바꾸거나 지우지 않는다. 새 초상화는 맨 뒤에 더한다.
+import type { ClassId } from './sim/data';
+
+export type FaceGet = { kind: 'free' } | { kind: 'ad'; views: number } | { kind: 'feat'; feat: string };
+export interface FaceDef {
+  id: number;
+  name: string;
+  desc: string;
+  get: FaceGet;
+  /** 그림 파일 이름 (portraits/<art>.webp · <art>_attack · _hurt · _dead) */
+  art: `adv${number}` | ClassId;
+}
+export const FACES: readonly FaceDef[] = [
+  { id: 0, name: '남자 모험가', desc: '활과 검을 메고 길을 나선 젊은이', get: { kind: 'free' }, art: 'adv0' },
+  { id: 1, name: '여자 모험가', desc: '단검 한 자루로 어둠을 헤쳐 온 사람', get: { kind: 'free' }, art: 'adv1' },
+  { id: 2, name: '노련한 용병', desc: '은퇴했지만 도끼는 내려놓지 못했다', get: { kind: 'ad', views: 5 }, art: 'adv2' },
+  { id: 3, name: '은발의 술사', desc: '금지된 책을 들고 탑을 떠났다', get: { kind: 'ad', views: 5 }, art: 'adv3' },
+  { id: 4, name: '철갑의 기사', desc: '여섯 왕좌를 비운 자의 투구', get: { kind: 'feat', feat: 'six' }, art: 'warrior' },
+  { id: 5, name: '붉은 바바리안', desc: '피할 줄 모르는 북쪽의 전사', get: { kind: 'ad', views: 8 }, art: 'barbarian' },
+  { id: 6, name: '보랏빛 그림자', desc: '아무도 그 얼굴을 본 적이 없다', get: { kind: 'feat', feat: 'ambush' }, art: 'rogue' },
+  { id: 7, name: '숲의 사수', desc: '나뭇잎 한 장 흔들지 않고 다가온다', get: { kind: 'ad', views: 8 }, art: 'ranger' },
+  { id: 8, name: '푸른 눈의 마법사', desc: '번개가 그의 손끝을 따른다', get: { kind: 'ad', views: 10 }, art: 'mage' },
+];
+export const FREE_FACES: readonly number[] = FACES.filter((f) => f.get.kind === 'free').map((f) => f.id);
+
+export interface FaceSave {
+  /** 열어 둔 초상화 (기본 2종은 적지 않는다). 한 번 열면 모든 모험가가 쓴다 */
+  own: number[];
+  /** 초상화마다 본 광고 수 */
+  ads: Record<string, number>;
+}
+
+/** 모르는 번호는 기본 초상화로 */
+export function cleanFace(v: unknown): number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < FACES.length ? v : 0;
+}
+export function cleanFaces(raw: unknown): FaceSave {
+  const out: FaceSave = { own: [], ads: {} };
+  if (typeof raw !== 'object' || raw === null) return out;
+  const r = raw as Record<string, unknown>;
+  if (Array.isArray(r.own)) out.own = [...new Set(r.own.filter((n): n is number => typeof n === 'number' && FACES[n] !== undefined && !FREE_FACES.includes(n)))];
+  if (typeof r.ads === 'object' && r.ads !== null) {
+    for (const f of FACES) {
+      const n = (r.ads as Record<string, unknown>)[f.id];
+      if (f.get.kind === 'ad' && typeof n === 'number' && Number.isFinite(n) && n > 0) out.ads[f.id] = Math.min(f.get.views, Math.floor(n));
+    }
+  }
+  return out;
+}
+
+/** got: 보상까지 받은 업적 */
+export function ownsFace(s: FaceSave | undefined, id: number, got: readonly string[]): boolean {
+  const f = FACES[id];
+  if (f === undefined) return false;
+  return f.get.kind === 'free' || s?.own.includes(id) === true || (f.get.kind === 'feat' && got.includes(f.get.feat));
+}
+/** 업적에 딸린 초상화 */
+export const faceOfFeat = (feat: string): FaceDef | undefined => FACES.find((f) => f.get.kind === 'feat' && f.get.feat === feat);
+export const faceViews = (s: FaceSave | undefined, id: number): number => s?.ads[id] ?? 0;
+
+/** 광고 한 번을 다 봤다. 다 모으면 열린다 */
+export function addFaceView(s: FaceSave | undefined, id: number): { next: FaceSave; opened: boolean } {
+  const cur = s ?? { own: [], ads: {} };
+  const g = FACES[id]?.get;
+  if (g?.kind !== 'ad' || cur.own.includes(id)) return { next: cur, opened: false };
+  const n = Math.min(g.views, faceViews(cur, id) + 1);
+  const opened = n >= g.views;
+  return { next: { own: opened ? [...cur.own, id] : cur.own, ads: { ...cur.ads, [id]: n } }, opened };
+}
+export function openFaces(s: FaceSave | undefined, ids: readonly number[]): FaceSave {
+  const cur = s ?? { own: [], ads: {} };
+  return { ...cur, own: [...new Set([...cur.own, ...ids.filter((n) => FACES[n] !== undefined && !FREE_FACES.includes(n))])] };
+}
 
 
 ===== FILE: src/goldSinks.ts (539줄) =====
@@ -3435,7 +3510,7 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
 }
 
 
-===== FILE: src/net/sync.ts (195줄) =====
+===== FILE: src/net/sync.ts (199줄) =====
 // 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
 // 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
 import { mateViews } from '../sim/party';
@@ -3601,6 +3676,8 @@ export type GuestMsg =
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'leave' }
+  /** 로비: 내가 고른 초상화 (faces.ts 번호, v6.5) */
+  | { t: 'face'; n: number }
   /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
   | { t: 'watch'; on: boolean };
 
@@ -3609,6 +3686,8 @@ export type HostMsg =
   | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme; build?: string }
   /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
   | { t: 'diff'; d: Difficulty; theme?: DungeonTheme }
+  /** 로비: 방장이 고른 초상화 */
+  | { t: 'face'; n: number }
   | { t: 'start'; run: string; v: ViewDelta }
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
@@ -5678,7 +5757,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1557줄) =====
+===== FILE: src/patchNotes.ts (1570줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5691,6 +5770,19 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '6.5',
+    date: '2026-12-25',
+    title: '내 모험가의 초상화',
+    items: [
+      '모험가의 초상화를 고를 수 있다. 로비의 초상을 누르거나, 모험가 화면의 「초상화」 버튼을 누르면 된다',
+      '여자 모험가와 남자 모험가는 누구나 쓸 수 있다. 새 모험가를 만들 때도 모습을 고른다',
+      '노련한 용병 · 은발의 술사 · 붉은 바바리안 · 숲의 사수 · 푸른 눈의 마법사는 광고를 정해진 횟수만큼 끝까지 보면 열린다 (하루 10번까지)',
+      '보랏빛 그림자는 업적 「그림자 속에서」, 철갑의 기사는 업적 「여섯 개의 빈 왕좌」의 보상을 받으면 열린다',
+      '한 번 연 초상화는 모든 모험가가 쓸 수 있고, 능력치에는 영향이 없다. 쓰던 초상화는 그대로 가진다',
+      '파티원의 초상화가 그 파티원이 고른 모습으로 보인다. 로비와 소셜의 파티, 던전 안에 모두 적용된다',
+    ],
+  },
   {
     version: '6.4.1',
     date: '2026-12-25',
@@ -7237,10 +7329,11 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (577줄) =====
+===== FILE: src/profile.ts (586줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
+import { cleanFaces, FREE_FACES, openFaces, ownsFace, type FaceSave } from './faces';
 import { cleanRecords, type Records } from './codex';
 import { applyKills, cleanMerchants, emptyMerchants, markRestock, type MerchantsState } from './merchants';
 import { CLASS_IDS, PLAYABLE_CLASSES, type ClassId } from './sim/data';
@@ -7301,6 +7394,8 @@ export interface Profile {
   lastAdv?: number | null;
   /** 도감과 업적 (v6.4, codex.ts) */
   records?: Records;
+  /** 열어 둔 초상화와 본 광고 수 (v6.5, faces.ts). 전체 초기화에도 남긴다 */
+  faces?: FaceSave;
 }
 
 /** 닉네임 정리: 앞뒤 공백 제거, '@' 포함(이메일) 차단, 2~12자. 조건에 안 맞으면 빈 문자열 */
@@ -7316,6 +7411,8 @@ export interface AdCounts {
   day: string;
   daily: number;
   restock: number;
+  /** 초상화를 여는 광고 (v6.5) */
+  face?: number;
 }
 
 /** 일일 보상 경험치 보너스 (다음 판 +%) */
@@ -7462,6 +7559,7 @@ function migrate(raw: unknown): Profile | null {
   if (raw.wipe !== WIPE_GEN) {
     const nick = cleanNickname(raw.nickname);
     if (nick !== '') p.nickname = nick;
+    if (raw.faces !== undefined) p.faces = cleanFaces(raw.faces);
     return p;
   }
   p.stash = cleanList(raw.stash);
@@ -7494,7 +7592,7 @@ function migrate(raw: unknown): Profile | null {
   p.stash = compactStacks(p.stash);
   p.merchants = cleanMerchants(raw.merchants, cleanItem);
   if (isObj(raw.duel)) p.duel = { rating: Math.min(5000, num(raw.duel.rating, 1000)), wins: num(raw.duel.wins, 0), losses: num(raw.duel.losses, 0) };
-  if (isObj(raw.ads) && typeof raw.ads.day === 'string') p.ads = { day: raw.ads.day.slice(0, 10), daily: Math.min(99, num(raw.ads.daily, 0)), restock: Math.min(99, num(raw.ads.restock, 0)) };
+  if (isObj(raw.ads) && typeof raw.ads.day === 'string') p.ads = { day: raw.ads.day.slice(0, 10), daily: Math.min(99, num(raw.ads.daily, 0)), restock: Math.min(99, num(raw.ads.restock, 0)), face: Math.min(99, num(raw.ads.face, 0)) };
   p.xpBoost = Math.min(XP_BOOST_MAX, num(raw.xpBoost, 0));
   if (isObj(raw.hideout)) {
     const lv = (v: unknown): number => Math.min(FACILITY_MAX, num(v, 0));
@@ -7534,6 +7632,9 @@ function migrate(raw: unknown): Profile | null {
     }
   }
   p.adventurers = cleanAdventurers(raw.adventurers, cleanLoadout);
+  // 초상화가 상품이 되기 전부터 쓰던 것은 그대로 가진다. 그 뒤로는 가진 것만 쓴다
+  p.faces = raw.faces !== undefined ? cleanFaces(raw.faces) : openFaces(undefined, p.adventurers.flatMap((a) => (a === null ? [] : [a.portrait])));
+  p.adventurers = p.adventurers.map((a) => (a === null || ownsFace(p.faces, a.portrait, p.records?.got ?? []) ? a : { ...a, portrait: a.portrait % FREE_FACES.length }));
   const la = raw.lastAdv;
   p.lastAdv = typeof la === 'number' && Number.isInteger(la) && la >= 0 && la < ADV_SLOTS && p.adventurers[la] !== null ? la : null;
   return p;
@@ -7646,9 +7747,9 @@ export function adsToday(p: Profile, today: string): AdCounts {
   return p.ads.day === today ? p.ads : { day: today, daily: 0, restock: 0 };
 }
 
-export function withAdUse(p: Profile, today: string, kind: 'daily' | 'restock'): Profile {
+export function withAdUse(p: Profile, today: string, kind: 'daily' | 'restock' | 'face'): Profile {
   const cur = adsToday(p, today);
-  return { ...p, ads: { ...cur, [kind]: cur[kind] + 1 } };
+  return { ...p, ads: { ...cur, [kind]: (cur[kind] ?? 0) + 1 } };
 }
 
 /** 이 브라우저에 기존 저장본이 있는지 확인 (완전 최초 접속 온보딩 판별용) */
@@ -7905,7 +8006,7 @@ export function isTyping(): boolean {
 }
 
 
-===== FILE: src/ui/prompt.ts (231줄) =====
+===== FILE: src/ui/prompt.ts (243줄) =====
 // 캔버스에는 글자 입력칸이 없어서, 코드·가격처럼 직접 쳐야 하는 값은 작은 HTML 창으로 받는다 (모바일 키보드도 뜬다).
 
 export interface AskOptions {
@@ -8059,7 +8160,8 @@ export function showNotice(title: string, lines: string[], button = '확인'): P
 export interface ChoiceOptions {
   title: string;
   lines?: string[];
-  choices: readonly { label: string; sub?: string }[];
+  /** img: 왼쪽에 보일 그림 주소 */
+  choices: readonly { label: string; sub?: string; img?: string }[];
   cancel: string;
 }
 
@@ -8110,6 +8212,17 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     opts.choices.forEach((c, i) => {
       const b = document.createElement('button');
       b.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:8px 12px;text-align:left;background:linear-gradient(#3b3125,#221b14);color:#fff1d8;border:1.2px solid #6b5337;border-radius:5px';
+      if (c.img !== undefined) {
+        b.style.position = 'relative';
+        b.style.paddingLeft = '76px';
+        b.style.minHeight = '72px';
+        b.style.justifyContent = 'center';
+        const pic = document.createElement('img');
+        pic.src = c.img;
+        pic.alt = '';
+        pic.style.cssText = 'position:absolute;left:8px;top:50%;margin-top:-28px;width:56px;height:56px;border-radius:4px;border:1px solid #a8834c;object-fit:cover';
+        b.appendChild(pic);
+      }
       const l = document.createElement('span');
       l.textContent = c.label;
       l.style.cssText = 'font-size:16px;font-weight:700;color:#f6dc96';
