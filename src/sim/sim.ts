@@ -1,4 +1,4 @@
-import { awakeInSight, heroTurnAct, worldTurn } from './turn';
+import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { isRealBoss } from './boss';
@@ -27,7 +27,7 @@ import {
 } from './inventory';
 import { cloneItem, CONSUMABLE_STACK, itemTitle, lootInt, makeItem, stackCount, THROW_STATS } from './items';
 import { FLOOR_SIZE, FLOOR_TIME_PCT } from './floors';
-import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround } from './ground';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PIT, G_STAIRS, groundAt, LAST_FLOOR, plainGround, solidGround } from './ground';
 import { contractStep, MUTATORS, newRun } from './run';
 import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
 import { frontTarget, useFront, type FrontKind } from './devices';
@@ -647,15 +647,19 @@ function loadFloor(state: GameState, floor: number): void {
 
 /** (cx, cy) 가까이의 빈 바닥 (다른 영웅 · 몬스터 · 물건과 겹치지 않게) */
 export function spotBeside(state: GameState, cx: number, cy: number): { x: number; y: number } {
-  for (let r = 1; r < 8; r++) {
-    for (let dy = -r; dy <= r; dy++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (Math.abs(dx) + Math.abs(dy) !== r) continue;
-        const x = cx + dx;
-        const y = cy + dy;
-        if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x]) || !plainGround(state, x, y)) continue;
-        if (heroAt(state, x, y) || monsterAt(state, x, y) !== undefined || state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((q) => q.x === x && q.y === y) || !hasLineOfSight(state, cx, cy, x, y)) continue;
-        return { x, y };
+  // 마땅한 자리가 없으면 물건 옆이나 시야 밖이라도 빈칸을 찾는다
+  for (const strict of [true, false]) {
+    for (let r = 1; r < 8; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
+          const x = cx + dx;
+          const y = cy + dy;
+          if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) continue;
+          if (heroAt(state, x, y) || monsterAt(state, x, y) !== undefined || (strict ? !plainGround(state, x, y) : solidGround(groundAt(state, x, y)))) continue;
+          if (strict && (state.containers.some((c) => c.x === x && c.y === y) || state.sites.some((q) => q.x === x && q.y === y) || !hasLineOfSight(state, cx, cy, x, y))) continue;
+          return { x, y };
+        }
       }
     }
   }
@@ -692,6 +696,7 @@ export function descend(state: GameState, fell: boolean): void {
   t.winds = [];
   t.zones = [];
   t.bombs = [];
+  t.sets = undefined;
   gatherHeroes(state);
   eachHero(state, () => {
     const q = state.turn;
@@ -966,6 +971,21 @@ function moveStep(state: GameState, dir: Dir): void {
   }
 }
 
+/** 돌진 · 도약 · 물러서기로 자리를 옮긴 뒤 */
+function arrive(state: GameState): void {
+  const h = state.hero;
+  h.siteId = -1;
+  h.goblinOpen = false;
+  if (state.turn !== undefined) {
+    // 뛰어나오면 거미줄이 끊긴다
+    const here = h.y * state.width + h.x;
+    for (const z of state.turn.zones) if (z.web === true) z.tiles = z.tiles.filter((i) => i !== here);
+  }
+  revealAround(state);
+  enterRoomIfNeeded(state);
+  applyInfernoLavaHazard(state);
+}
+
 function movePlayer(state: GameState, dir: Dir): boolean {
   const h = state.hero;
   const [dx, dy] = DIRS[dir];
@@ -1038,6 +1058,8 @@ function doorRoom(state: GameState, x: number, y: number): Room | null {
 
 function wakeMimic(state: GameState, containerId: number, x: number, y: number): void {
   state.containers = state.containers.filter((c) => c.id !== containerId);
+  // 상자 위에 누가 서 있으면 그 옆에서 덤벼든다
+  if (heroAt(state, x, y)) ({ x, y } = spotBeside(state, x, y));
   const m = createMonster(state.monsters.length, 'mimic', x, y, state.roomOf[y * state.width + x], state.difficulty === 'nightmare' ? 'elite' : 'normal');
   m.active = true;
   state.monsters.push(m);
@@ -1155,6 +1177,8 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
   t.acted = false;
   t.guard = '';
   t.used = undefined;
+  t.cast = undefined;
+  t.sprung = undefined;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
   if (cmd.kind !== 'move') t.pit = undefined;
   const focusWas = t.focus;
@@ -1220,9 +1244,15 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
       if (spent && t.n % 3 === 0) addTrainXp(state, 'endurance', 1);
       break;
     }
-    case 'tact':
+    case 'tact': {
+      const x = h.x;
+      const y = h.y;
       spent = heroTurnAct(state, cmd.action, cmd.target, cmd.finish, cmd.tile);
+      // 밀려서 덫을 밟은 적 · 돌진과 도약으로 옮겨 간 자리
+      if (spent && !isOver(state)) stepOnSets(state);
+      if (h.x !== x || h.y !== y) arrive(state);
       break;
+    }
     case 'wait':
       // 막기 자세: 이번 턴에 받는 피해가 줄고, 다음 공격은 완벽 공격
       t.guard = cmd.grade === 'perfect' || cmd.grade === 'great' ? cmd.grade : 'guard';

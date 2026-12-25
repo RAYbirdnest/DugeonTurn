@@ -50,6 +50,7 @@ export function saveSlot(state: GameState): void {
     q.turn.winds = t.winds;
     q.turn.zones = t.zones;
     q.turn.bombs = t.bombs;
+    q.turn.sets = t.sets;
   }
 }
 

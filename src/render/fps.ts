@@ -18,6 +18,8 @@ import { DIR_VEC, finishable, turnSkillId } from '../sim/turn';
 import { mateViews } from '../sim/party';
 import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
+import { addCast, addSprung, castCam, castDone, castHitAt, castHoldsView, castImpacts, castItems, castMoving, clearCasts, drawCastFloor, drawCastFront, stepCasts, type CastView } from './fpsCast';
+import { type Aim, SHAPES } from '../sim/shapes';
 import { ALLY_H, ALLY_W, allyImage, type AllyView } from './allyArt';
 import { getCastleImage, type CastleAssetKey } from './castleImages';
 import { getDungeonImage, type DungeonAssetKey } from './dungeonImages';
@@ -164,6 +166,7 @@ function own(state: GameState): void {
   pals = new Map();
   queue = [];
   clearImpact();
+  clearCasts();
   nums = [];
   shots = [];
   swing = null;
@@ -183,6 +186,23 @@ function entOf(m: Monster): Ent {
   }
   return e;
 }
+
+/** 조준 중인 스킬 (main.ts가 매 프레임 알려 준다) */
+export interface AimView {
+  aim: Aim;
+  name: string;
+  /** 놓으면 취소된다 */
+  cancel: boolean;
+  /** 버튼 위에 올려만 두었다 */
+  hover: boolean;
+}
+let aiming: AimView | null = null;
+export function setAimView(v: AimView | null): void {
+  aiming = v;
+}
+
+/** 바닥에 놓은 것이 준 피해의 이름 → 종류 */
+const SPRUNG: Record<string, true> = { [SKILLS.bwTrap.name]: true, [SKILLS.mgMine.name]: true, [SKILLS.bwSkyArrow.name]: true };
 
 function palOf(m: MateView): Pal {
   let p = pals.get(m.uid);
@@ -232,6 +252,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     if (m.acts > p.acts) {
       p.swing = 0;
       p.side = p.side === 1 ? -1 : 1;
+      if (m.cast !== undefined) addCast(m.cast, false);
       if (m.phase !== 'downed' && !t.hits.some((x) => x.ally === true && !x.hero)) sfx(WEIGHT[SWING[m.classId] ?? 'slash'].sound, 0);
     }
     p.acts = m.acts;
@@ -239,7 +260,14 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   // 파티에서는 행동과 적의 차례가 따로 온다: 방금 시작한 공격이 닿은 뒤에 적이 때린다
   const lately = Math.min(swing === null ? 999 : swing.t, ...[...pals.values()].map((p) => (p.swing < 0 ? 999 : p.swing)));
   const wait = state.squadTurn !== undefined && !t.acted && lately < 300 ? FOE_HIT + 90 - lately : 0;
-  const foe = t.acted ? FOE_HIT + 90 : ft - clashAt < 700 ? 30 : Math.max(110, wait);
+  const W = state.width;
+  const cast = t.acted ? t.cast : undefined;
+  const done = cast === undefined ? 0 : castDone(cast, W);
+  if (cast !== undefined) addCast(cast, true);
+  const foe = t.acted ? Math.max(FOE_HIT + 90, done + 150) : ft - clashAt < 700 ? 30 : Math.max(110, wait);
+  // 덫 · 지뢰 · 화살비 · 돌아온 도끼
+  const springAt = t.acted ? done + 230 : 90;
+  for (const s of t.sprung ?? []) queue.push({ at: ft + springAt, run: () => addSprung(s.kind, s.at, s.tiles) });
   const kind = SWING[state.hero.classId] ?? 'slash';
   const w = WEIGHT[kind];
   const skill = cmd?.kind === 'tact' && cmd.action !== 'basic' && cmd.action !== 'kick';
@@ -274,7 +302,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   }
   if (act !== null && act.t === 0 && healed !== undefined && cmd !== null) queue.push({ at: ft + (act.kind === 'bandage' ? 700 : 560), run: () => nums.push({ id: -2, text: `+${healed}`, color: '#7ff09a', size: 1.15, t: 0, lane: 1 }) });
   if (t.guard !== '') guardUntil = ft + 620;
-  for (const m of state.monsters) if (ents.has(m.id) || m.active) entOf(m).hold = Math.max(entOf(m).hold, ft + (t.acted ? 260 : Math.max(40, wait - 160)));
+  for (const m of state.monsters) if (ents.has(m.id) || m.active) entOf(m).hold = Math.max(entOf(m).hold, ft + (t.acted ? Math.max(260, done + 40) : Math.max(40, wait - 160)));
   let lane = 0;
   let mineLane = 0;
   // 지난 턴에 받은 피해 숫자는 치운다 (겹쳐 보이지 않게)
@@ -285,9 +313,10 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     return best;
   };
   let palLane = 0;
+  const lands = new Map<number, number>();
   for (const hit of t.hits) {
     if (hit.ally === true) {
-      palHit(state, mates, hit, foe, palLane++, idAt(hit.x, hit.y));
+      palHit(state, mates, hit, foe, palLane++, hit.id ?? idAt(hit.x, hit.y));
       continue;
     }
     if (hit.hero) {
@@ -333,9 +362,14 @@ export function noteFps(state: GameState, cmd: Cmd): void {
       });
       continue;
     }
-    const id = idAt(hit.x, hit.y);
+    const id = hit.id ?? idAt(hit.x, hit.y);
+    const sprung = SPRUNG[hit.label] === true || (hit.label === SKILLS.axBoomerang.name && cast?.id !== 'axBoomerang');
+    // 스킬은 모양마다 닿는 때가 다르다 (연쇄는 차례로, 폭발은 한꺼번에)
+    const nth = cast === undefined ? -1 : cast.hits.indexOf(hit.y * W + hit.x);
+    const again = lands.get(id) ?? 0;
+    lands.set(id, again + 1);
     const counter = hit.label === '반격' || hit.label === '방패 반사';
-    const at = ft + (counter ? foe + (clash ? 210 : 260) : base + (lane % 5) * 70);
+    const at = ft + (counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + again * (SHAPES[cast.id].kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : base + (lane % 5) * 70);
     if (counter)
       queue.push({
         at: at - MY_HIT,
@@ -344,9 +378,11 @@ export function noteFps(state: GameState, cmd: Cmd): void {
           sfx(w.sound);
         },
       });
-    const lastOf = t.hits.filter((x) => !x.hero && idAt(x.x, x.y) === id).at(-1) === hit;
+    const lastOf = t.hits.filter((x) => !x.hero && (x.id ?? idAt(x.x, x.y)) === id).at(-1) === hit;
     const mine = lane++;
-    if ((kind === 'shot' || kind === 'cast') && id >= 0) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast' }) });
+    // 제 연출이 있는 스킬은 따로 쏘는 것을 그리지 않는다
+    const own1 = cast !== undefined && !(SHAPES[cast.id].kind === 'one' && cast.id !== 'thunderbolt');
+    if ((kind === 'shot' || kind === 'cast') && id >= 0 && !own1 && !sprung) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast' }) });
     queue.push({
       at,
       run: () => {
@@ -392,7 +428,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const e = ents.get(m.id);
     if (e !== undefined && e.dead === 0) {
       e.dead = -1;
-      const struck = t.hits.some((x) => !x.hero && x.x === m.x && x.y === m.y);
+      const struck = t.hits.some((x) => !x.hero && (x.id === m.id || (x.x === m.x && x.y === m.y)));
       queue.push({
         at: Math.max(tail, ft + base) + 30,
         run: () => {
@@ -457,8 +493,9 @@ function palHit(state: GameState, mates: readonly MateView[], hit: TurnHit, foe:
   if (m === undefined || id < 0) return;
   const kind = SWING[m.classId] ?? 'slash';
   const p = palOf(m);
-  const at = ft + (p.swing >= 0 && p.swing < 300 ? MY_HIT : 60) + (lane % 5) * 70;
-  if (kind === 'shot' || kind === 'cast') queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast', pal: m.uid }) });
+  const nth = m.cast === undefined ? -1 : m.cast.hits.indexOf(hit.y * state.width + hit.x);
+  const at = ft + (m.cast !== undefined && nth >= 0 && p.swing >= 0 && p.swing < 60 ? castHitAt(m.cast, nth, state.width) : (p.swing >= 0 && p.swing < 300 ? MY_HIT : 60) + (lane % 5) * 70);
+  if ((kind === 'shot' || kind === 'cast') && (m.cast === undefined || SHAPES[m.cast.id].kind === 'one')) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast', pal: m.uid }) });
   queue.push({
     at,
     run: () => {
@@ -678,7 +715,9 @@ interface Theme {
   top: Tex;
 }
 /** 1인칭 전용 면 그림 (assets/fps/<테마>_<면>.webp, 512px). 있으면 예전 타일 그림 대신 쓴다. 밝기는 예전 그림에 맞춘다 */
-const FACE_LUM = { wall: 46, door: 46, floor_a: 44, floor_b: 44, ceil: 26 } as const;
+const FACE_LUM = { wall: 42, door: 42, floor_a: 42, floor_b: 42, ceil: 26 } as const;
+/** 화염 던전은 붉은 돌이라 같은 밝기로 올리면 횃불 아래에서 분홍빛으로 뜬다 */
+const THEME_LUM = { dungeon: 1, castle: 1, inferno: 0.62 } as const;
 function face(theme: 'dungeon' | 'castle' | 'inferno', part: keyof typeof FACE_LUM, old: () => Tex): Tex {
   const path = `fps/${theme}_${part}.webp`;
   const hit = texData.get(path);
@@ -689,7 +728,7 @@ function face(theme: 'dungeon' | 'castle' | 'inferno', part: keyof typeof FACE_L
   let sum = 0;
   const d = out[0];
   for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.35 + d[i + 1] * 0.5 + d[i + 2] * 0.15;
-  const k = Math.max(0.35, Math.min(2.5, FACE_LUM[part] / Math.max(1, sum / (d.length / 4))));
+  const k = Math.max(0.35, Math.min(2.5, (FACE_LUM[part] * THEME_LUM[theme]) / Math.max(1, sum / (d.length / 4))));
   for (const lv of out) for (let i = 0; i < lv.length; i++) if (i % 4 !== 3) lv[i] = lv[i] * k;
   return out;
 }
@@ -759,10 +798,17 @@ function markFloor(state: GameState, path: readonly number[]): void {
   for (const i of path) put(i, 8);
   const t = state.turn;
   if (t === undefined) return;
+  const showAim = (): void => {
+    if (aiming === null) return;
+    const A = aiming.aim;
+    if (!aiming.cancel) for (const i of A.tiles) if (i !== h.y * state.width + h.x) put(i, A.ok ? 9 : 11);
+    if (!aiming.cancel && A.ok && A.land !== undefined) put(A.land, 10);
+  };
   for (const z of t.zones) for (const i of z.tiles) put(i, z.web === true ? 3 : z.lava ? 4 : 5);
   for (const w of t.winds) if (w.delay === 1) for (const i of w.tiles) put(i, 7);
   for (const b of t.bombs) for (const i of b.tiles) put(i, 2);
   for (const w of t.winds) if (w.delay <= 0) for (const i of w.tiles) put(i, 1);
+  showAim();
 }
 
 /** 벽과 맞닿은 바닥 칸: 비트 1 위 · 2 오른쪽 · 4 아래 · 8 왼쪽 · 16~128 모서리 (구석의 그늘) */
@@ -979,6 +1025,18 @@ function drawRays(state: GameState, now: number, w: number, h: number): Cam | nu
           } else if (f === 7) {
             a = edge ? 0.75 : 0.12;
             cr = 255; cg = 214; cb = 90;
+          } else if (f === 9) {
+            // 내 스킬이 맞는 칸
+            a = edge ? 0.95 : 0.34;
+            cr = 90; cg = 214; cb = 255;
+          } else if (f === 10) {
+            // 내가 내려설 칸
+            const q = (fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5);
+            a = edge ? 0.95 : q > 0.07 && q < 0.11 ? 0.95 : 0.3;
+            cr = 130; cg = 255; cb = 150;
+          } else if (f === 11) {
+            a = edge ? 0.55 : 0.08;
+            cr = 150; cg = 170; cb = 190;
           } else {
             const q = (fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5);
             a = q < 0.012 ? 0.85 : 0;
@@ -1737,7 +1795,7 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       const i = y * state.width + x;
       if (state.explored[i] === 0 || state.tiles[i] === TILE_WALL) continue;
       const f = flags[i];
-      ctx.fillStyle = state.tiles[i] === TILE_CRACK ? '#8a7a5a' : state.tiles[i] === TILE_DOOR ? '#a8742a' : f === 1 ? '#ff4a30' : f === 2 ? '#ff9a30' : f === 7 ? '#8a7434' : f === 4 ? '#a84a1c' : f === 5 ? '#7a5530' : f === 6 ? '#5a2450' : f === 3 ? '#8a94a0' : GROUND_COLOR[state.ground?.[i] ?? 0] ?? '#4e4335';
+      ctx.fillStyle = state.tiles[i] === TILE_CRACK ? '#8a7a5a' : state.tiles[i] === TILE_DOOR ? '#a8742a' : f === 1 ? '#ff4a30' : f === 2 ? '#ff9a30' : f === 9 ? '#4ac8f0' : f === 10 ? '#7aea90' : f === 11 ? '#6a7682' : f === 7 ? '#8a7434' : f === 4 ? '#a84a1c' : f === 5 ? '#7a5530' : f === 6 ? '#5a2450' : f === 3 ? '#8a94a0' : GROUND_COLOR[state.ground?.[i] ?? 0] ?? '#4e4335';
       ctx.fillRect(dx * u - u / 2, dy * u - u / 2, u - 1, u - 1);
     }
   }
@@ -1790,6 +1848,43 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
 }
 
 /** 화면 밖(옆 · 뒤)의 적과 발밑의 위험을 알린다 */
+/** 조준: 맞을 적을 꺾쇠로 감싼다 (주 대상은 금빛) */
+function drawAimMarks(ctx: CanvasRenderingContext2D, now: number): void {
+  if (aiming === null || aiming.cancel || !aiming.aim.ok) return;
+  aiming.aim.hits.forEach((m, k) => {
+    const r = rects.find((q) => q.id === m.id)?.r;
+    if (r === undefined) return;
+    const x = Math.max(6, r.x);
+    const y = Math.max(6, r.y);
+    const x1 = Math.min(sw - 6, r.x + r.w);
+    const y1 = Math.min(sh * 0.86, r.y + r.h);
+    const L = Math.max(8, Math.min(26, (x1 - x) * 0.2));
+    const o = 2 + 2 * Math.sin(now / 260);
+    ctx.strokeStyle = k === 0 ? '#ffd24a' : '#7ae0ff';
+    ctx.lineWidth = k === 0 ? 3 : 2;
+    ctx.beginPath();
+    for (const [cx, cy, sx, sy] of [[x - o, y - o, 1, 1], [x1 + o, y - o, -1, 1], [x - o, y1 + o, 1, -1], [x1 + o, y1 + o, -1, -1]] as const) {
+      ctx.moveTo(cx + sx * L, cy);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx, cy + sy * L);
+    }
+    ctx.stroke();
+  });
+}
+/** 조준 중인 스킬의 이름과 안내 */
+function drawAimText(ctx: CanvasRenderingContext2D): void {
+  if (aiming === null || aiming.hover) return;
+  const A = aiming.aim;
+  const sub = aiming.cancel ? '놓으면 취소' : !A.ok ? A.why : `${A.hits.length > 0 ? `적 ${A.hits.length}마리` : A.land !== undefined ? '자리 옮기기' : '바닥에 놓기'} · 놓으면 사용${UI.touch ? ' · 버튼으로 되돌리면 취소' : ' · Esc 취소'}`;
+  const y = UI.touch ? 58 : 92;
+  const size = UI.touch ? 15 : 18;
+  ctx.fillStyle = 'rgba(8,12,18,0.78)';
+  const bw = Math.min(sw * 0.56, Math.max(aiming.name.length * size, sub.length * size * 0.62) + 36);
+  ctx.fillRect(sw / 2 - bw / 2, y - size, bw, size * 2.9);
+  txt(ctx, aiming.name, sw / 2, y, size, aiming.cancel || !A.ok ? '#b8b0a4' : '#bdeeff', { align: 'center', bold: true, baseline: 'middle' });
+  txt(ctx, sub, sw / 2, y + size * 1.2, size * 0.78, aiming.cancel || !A.ok ? '#ff9a80' : '#e8dcc0', { align: 'center', baseline: 'middle' });
+}
+
 function drawAlerts(ctx: CanvasRenderingContext2D, state: GameState, now: number): void {
   const h = state.hero;
   const t = state.turn;
@@ -1855,7 +1950,7 @@ function drawAlerts(ctx: CanvasRenderingContext2D, state: GameState, now: number
       if (flags[i] === 1 || flags[i] === 2 || state.monsters.some((m) => m.alive && m.x === x && m.y === y)) continue;
       safe.push(names[k]);
     }
-    if (!patternActive()) txt(ctx, safe.length > 0 ? `맞는 자리! 피할 곳: ${safe.join(' · ')}` : '맞는 자리! 막으세요', sw / 2, sh * (UI.touch ? 0.54 : 0.7), UI.touch ? 14 : 18, '#ffd0c0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+    if (!patternActive() && aiming === null) txt(ctx, safe.length > 0 ? `맞는 자리! 피할 곳: ${safe.join(' · ')}` : '맞는 자리! 막으세요', sw / 2, sh * (UI.touch ? 0.54 : 0.7), UI.touch ? 14 : 18, '#ffd0c0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
   }
 }
 
@@ -1880,7 +1975,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   queue = queue.filter((x) => x.at > ft);
   // 눈의 자리와 방향
   const idx = dirIndex(state.turn?.facing ?? 'down');
-  if (idx !== view.idx) {
+  if (idx !== view.idx && !castHoldsView()) {
     let d = (idx - view.idx + 4) % 4;
     if (d === 3) d = -1;
     view.target += d;
@@ -1891,7 +1986,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   view.y += (state.hero.y + 0.5 - view.y) * k;
   view.a += ((view.target * Math.PI) / 2 - view.a) * k;
   const walk = Math.min(1, Math.hypot(state.hero.x + 0.5 - view.x, state.hero.y + 0.5 - view.y));
-  if (Math.hypot(state.hero.x + 0.5 - view.x, state.hero.y + 0.5 - view.y) > 3) {
+  if (Math.hypot(state.hero.x + 0.5 - view.x, state.hero.y + 0.5 - view.y) > (castMoving() ? 9 : 3)) {
     view.x = state.hero.x + 0.5;
     view.y = state.hero.y + 0.5;
   }
@@ -1917,8 +2012,11 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   camX *= cam;
   camY *= cam;
   punch *= cam;
-  const z = 1.025 + punch * 0.022 + (Math.abs(camX) + Math.abs(camY)) * 2;
-  ctx.translate(w / 2 + camX * h, h / 2 + camY * h);
+  // 도약하면 눈높이가 떴다가 내려앉고, 달리면 앞이 확 다가온다
+  const cc = castCam();
+  const up = cc.lift * (soft ? 0.02 : 0.05);
+  const z = 1.025 + punch * 0.022 + (Math.abs(camX) + Math.abs(camY) + up) * 2 + cc.rush * (soft ? 0.02 : 0.07);
+  ctx.translate(w / 2 + camX * h, h / 2 + (camY + up) * h);
   ctx.scale(z, z);
   ctx.translate(-w / 2, -h / 2);
   ctx.imageSmoothingEnabled = true;
@@ -2071,8 +2169,19 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   }
   const rel = state.run?.relic;
   if (rel !== undefined && lit(rel.x, rel.y)) add(rel.x + 0.5, rel.y + 0.5, () => drawThing(ctx, c, rel.x, rel.y, 0.5, propImage('props/relic.webp') ?? getDungeonImage('chest_vault'), { now, glow: '#c04aff', label: '저주받은 유물', labelColor: '#e0b0ff' }));
+  const cv: CastView = { w, h, at: (x, y) => project(c, x, y), clip: (q, x0, x1, z0, draw) => occluded(q, c, x0, x1, z0, draw), eye: { x: view.x, y: view.y }, width: state.width };
+  stepCasts(dt);
+  drawCastFloor(ctx, cv, (state.turn?.sets ?? []).filter((s) => lit(s.at % state.width, Math.floor(s.at / state.width))), now);
+  for (const q of castItems(cv, now)) items.push({ z: q.z, draw: () => q.draw(ctx) });
+  const jolt = castImpacts(cv);
+  if (jolt > 0) {
+    shake = Math.max(shake, jolt);
+    sfx(jolt >= 4 ? 'boom' : 'thump');
+  }
   items.sort((a, b) => b.z - a.z);
   for (const i of items) i.draw();
+  drawAimMarks(ctx, now);
+  drawCastFront(ctx, cv, soft, now);
   // 날아가는 화살과 마법
   shots = shots.filter((s) => s.t < (s.foe === true ? 195 : 150));
   for (const s of shots) {
@@ -2190,6 +2299,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     fade -= raw / 700;
   }
   drawAlerts(ctx, state, now);
+  drawAimText(ctx);
   if (banner !== null) {
     banner.t += raw;
     const u = banner.t / 900;

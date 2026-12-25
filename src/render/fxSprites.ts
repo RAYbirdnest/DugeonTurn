@@ -169,6 +169,14 @@ export function drawFxLoop(ctx: CanvasRenderingContext2D, name: FxName, x: numbe
   return true;
 }
 
+/** 진행된 만큼(u 0~1)의 한 장면을 그 자리에 그린다. foot이면 (x, y)가 바닥에 닿는 곳. 그림이 없으면 false */
+export function drawFxAt(ctx: CanvasRenderingContext2D, name: FxName, u: number, x: number, y: number, size: number, alpha = 1, foot = false, rot = 0): boolean {
+  const img = sheet(name);
+  if (img === null) return false;
+  if (u >= 0 && u < 1 && alpha > 0) drawFrame(ctx, img, name, Math.min(FRAMES - 1, Math.floor(u * FRAMES)), x, foot ? y - size * 0.46 : y, size, rot, false, alpha);
+  return true;
+}
+
 /** 전투가 끝나거나 화면이 바뀌면 비운다 */
 export function clearFxSprites(): void {
   live.length = 0;

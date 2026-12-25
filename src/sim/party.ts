@@ -529,6 +529,7 @@ export function mateViews(state: GameState): MateView[] {
       guard: p.turn.guard !== '',
       wantDown: p.wantDown,
       ...(p.hero.adv !== undefined ? { portrait: p.hero.adv.portrait } : {}),
+      ...(p.turn.cast !== undefined ? { cast: p.turn.cast } : {}),
     }));
 }
 

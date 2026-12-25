@@ -15,7 +15,7 @@ import {
   type MerchantId,
   type MerchantsState,
 } from '../merchants';
-import { reachText, ADV_BASE_STAT, ADV_SLOTS, ADV_STAT_MAX, FAMILY_NAME, skillFamily, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
+import { ADV_BASE_STAT, ADV_SLOTS, ADV_STAT_MAX, FAMILY_NAME, skillFamily, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
 import { skillDamage } from '../sim/combat';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey, type Stats } from '../sim/stats';
 import type { AdventurerSave } from '../adventurer';
@@ -31,6 +31,7 @@ import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MAP_ZOOMS, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
 import { drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
+import { drawShapeIcon, shapeText } from './shapeIcon';
 import { drawSkillIcon } from './skillIcons';
 import { drawPerkIcon } from './perkIcons';
 import { drawFullscreenButton } from './overlays';
@@ -1165,7 +1166,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
       const sk = SKILLS[tip.id];
       const coef = skillCoefParts(tip.id).map((p) => p.text).join(' · ');
       titleStr = `직업 스킬 ${tip.slot} · ${sk.name}`;
-      subStr = `${coef !== '' ? `${coef} · ` : ''}쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${reachText(sk.maxRange)}`;
+      subStr = `${coef !== '' ? `${coef} · ` : ''}쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${shapeText(tip.id)}`;
       descStr = sk.desc ?? '';
     } else {
       const pd = perkDef(tip.id);
@@ -1798,7 +1799,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     const segs: Seg[] = [{ t: `${sk.name}  `, c: on ? T.goldHi : T.text, bold: true }];
     skillCoefParts(sid).forEach((p, k) => segs.push({ t: `${k > 0 ? ' · ' : ''}${p.text}`, c: p.color, bold: true }));
     if (dmg !== '') segs.push({ t: `  ${dmg}`, c: T.text, bold: true });
-    segs.push({ t: ` · 쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${reachText(sk.maxRange)}`, c: T.textSub });
+    segs.push({ t: ` · 쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${shapeText(sid)}`, c: T.textSub });
     const isz = Math.max(20, Math.min(r.h - 8, (UI.compact ? 34 : 44) * s));
     const ic: Rect = { x: r.x + 8 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
     let textX = r.x + 10 * s;
@@ -1981,7 +1982,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
 
 
 /** 목록 칸 하나 (아이콘 · 이름 · 설명 · 오른쪽 위 꼬리표) */
-function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string): void {
+function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string, shape?: SkillId): void {
   rowPlate(ctx, r, { selected: on, accent: on ? color : undefined });
   const fs1 = (UI.compact ? 12 : 13) * s;
   const fs2 = (UI.compact ? 10 : 11) * s;
@@ -1999,10 +2000,14 @@ function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (i
   const drew = icon(ic);
   ctx.restore();
   const textX = drew ? ic.x + ic.w + 8 * s : r.x + 10 * s;
-  const rightReserve = 54 * s;
+  const rightReserve = 54 * s + (shape !== undefined ? isz : 0);
   txt(ctx, fit(ctx, name, Math.max(30, r.x + r.w - rightReserve - textX), fs1, true, false, m1), textX, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, on ? T.goldHi : T.text, { bold: true, maxPx: m1 });
-  if (two) txt(ctx, fit(ctx, desc, Math.max(30, r.x + r.w - 10 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
-  if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, tagColor, { align: 'right', bold: true, maxPx: m2 });
+  // 스킬은 오른쪽 끝에 닿는 칸 그림을 둔다
+  const sz = shape !== undefined ? isz : 0;
+  if (shape !== undefined) drawShapeIcon(ctx, shape, { x: r.x + r.w - sz - 6 * s, y: r.y + (r.h - sz) / 2, w: sz, h: sz });
+  const right = r.x + r.w - (sz > 0 ? sz + 14 * s : 8 * s);
+  if (two) txt(ctx, fit(ctx, desc, Math.max(30, right - 2 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
+  if (tag !== '') txt(ctx, tag, right, r.y + 4 * s, 10 * s, tagColor, { align: 'right', bold: true, maxPx: m2 });
 }
 
 /** 마지막 줄: 서적 읽기 · 쪽 넘기기 */
@@ -2090,7 +2095,7 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
     const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${fam !== null ? FAMILY_NAME[fam] : '모든 무기'} · 쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub);
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${on && fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub, sid);
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }

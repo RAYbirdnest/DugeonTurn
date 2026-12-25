@@ -1508,7 +1508,8 @@ function useHeroSkill(
   const vampCap = hits > 1 ? { left: Math.max(1, pct(h.maxHp, 18)) } : undefined;
   const drainFrom = first.hp;
   for (let i = 0; i < hits; i++) {
-    const target = state.monsters[enc.leaderId];
+    const split = enc.spread !== undefined ? state.monsters[enc.spread[i % enc.spread.length]] : undefined;
+    const target = split !== undefined && split.alive ? split : state.monsters[enc.leaderId];
     const hitPoise = i === hits - 1 && s.lastHitPoise !== undefined ? s.lastHitPoise : s.poise;
     heroStrike(state, enc, target, w.damage, effPowerPct, hitPoise, hits > 1 ? `${s.name} ${i + 1}` : s.name, {
       extraPct: extra,
@@ -1550,14 +1551,14 @@ function useHeroSkill(
   }
   if (s.debuff !== undefined && first.alive) debuffMonster(state, first, s.debuff, s.debuff.stacks ?? 1);
   if (s.pierceFollowersPct > 0) {
-    const list = s.pierceAll === true ? targets : targets.slice(0, 1);
+    const list = targets;
     const pBonus = powerBonusOf(h, dmgType);
     for (const t of list) {
       if (!t.alive || !enc.followerIds.includes(t.id)) continue;
-      const dmg = Math.max(1, pct(pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), castMult), 100 + pBonus + extra));
-      damageMonster(state, enc, t, dmg, 0, `${s.name} ${s.pierceAll === true ? '휩쓸기' : '관통'}`, 'hit', undefined, dmgType === 'magic');
+      const dmg = Math.max(1, pct(pct(pct(pct(pct(pct(w.damage, s.powerPct), s.pierceFollowersPct), distMult), castMult), spPre.mult), 100 + pBonus + extra));
+      damageMonster(state, enc, t, dmg, 0, s.name, 'hit', undefined, dmgType === 'magic');
       if (!inCombat(state)) return;
-      if (s.pierceAll === true && s.debuff !== undefined && t.alive) debuffMonster(state, t, s.debuff, s.debuff.stacks ?? 1);
+      if (s.debuff !== undefined && t.alive) debuffMonster(state, t, s.debuff, s.debuff.stacks ?? 1);
     }
   }
   skillSpecialPost(state, enc, id, first);
@@ -1580,7 +1581,7 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
     });
     if (!inCombat(state)) return;
   }
-  if (s.noHit === true && s.debuff !== undefined && target.alive) debuffMonster(state, target, s.debuff, s.debuff.stacks ?? 1);
+  if (s.noHit === true && s.debuff !== undefined) for (const m of [target, ...enc.followerIds.map((i) => state.monsters[i])]) if (m.alive) debuffMonster(state, m, s.debuff, s.debuff.stacks ?? 1);
   if ((s.healPct ?? 0) > 0 && h.hp < h.maxHp) {
     const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, s.healPct ?? 0)));
     h.hp += amt;
@@ -1595,7 +1596,7 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
   if ((s.cdCutTicks ?? 0) > 0) {
     const cut = s.cdCutTicks ?? 0;
     for (const id of h.classSkills ?? []) if (SKILLS[id] !== s && h.skillCds[id] > 0) h.skillCds[id] = Math.max(0, h.skillCds[id] - cut);
-    log(state, 'perk', `${s.name}: 다른 주문 쿨타임 -${(cut * TICK_MS) / 1000}초`);
+    log(state, 'perk', `${s.name}: 다른 주문 쿨타임 -${Math.round(cut / TURN_TICKS)}턴`);
   }
   if ((s.gaugeRefundPct ?? 0) > 0) h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, s.gaugeRefundPct ?? 0)));
   if (perfectRune && (h.mods?.castRefundPct ?? 0) > 0) {
@@ -1604,7 +1605,7 @@ function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId
   }
   if (s.distanceDelta !== 0) {
     changeDistance(enc, s.distanceDelta);
-    log(state, 'distance', `거리 ${enc.distance}`);
+    if (enc.turn !== true) log(state, 'distance', `거리 ${enc.distance}`);
     if (s.distanceDelta > 0 && (h.mods?.backstepRefundPct ?? 0) > 0) {
       h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, pct(GAUGE_MAX, h.mods.backstepRefundPct)));
       log(state, 'perk', `가벼운 발걸음! 추가 행동 +${h.mods.backstepRefundPct}%`);
@@ -1641,7 +1642,7 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       return true;
     case 'duel':
       k.duel = 80;
-      log(state, 'perk', `${s.name}! 8초 동안 서로 받는 피해 +30% · 다른 적은 물러선다`);
+      log(state, 'perk', `${s.name}! 8턴 동안 서로 받는 피해 +30% · 다른 적은 물러선다`);
       return true;
     case 'bloodOath': {
       const cost = Math.min(h.hp - 1, Math.max(1, pct(h.maxHp, 15)));
@@ -1652,7 +1653,7 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
     }
     case 'berserk':
       k.berserk = 100;
-      log(state, 'perk', `${s.name}! 10초 동안 주는 피해 +40% · 받는 피해 +20%`);
+      log(state, 'perk', `${s.name}! 10턴 동안 주는 피해 +40% · 받는 피해 +20%`);
       return true;
     case 'weakSpot':
       k.weak = 3;
@@ -1673,18 +1674,9 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       h.retreatCd = 0;
       tryRetreat(state, enc, true);
       return true;
-    case 'trap':
-      k.trap = true;
-      k.lastDist = 2;
-      log(state, 'perk', `${s.name}: 상대가 다가오면 발동`);
-      return true;
     case 'hawk':
       k.hawk = 100;
-      log(state, 'perk', `${s.name}: 10초 동안 공격을 30% 확률로 피한다`);
-      return true;
-    case 'sky':
-      k.sky = { t: 30, pct: 300 };
-      log(state, 'perk', `${s.name}: 3초 뒤 떨어진다`);
+      log(state, 'perk', `${s.name}: 10턴 동안 공격을 30% 확률로 피한다`);
       return true;
     case 'mirror':
       k.mirror = true;
@@ -1692,7 +1684,7 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       return true;
     case 'frenzy':
       k.frenzy = 100;
-      log(state, 'perk', `${s.name}! 10초 동안 주문 쿨타임 없음 · 쓸 때마다 체력 5%`);
+      log(state, 'perk', `${s.name}! 10턴 동안 주문 쿨타임 없음 · 쓸 때마다 체력 5%`);
       return true;
     case 'curseShift': {
       const list = h.debuffs ?? [];
@@ -1705,18 +1697,13 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       log(state, 'perk', `${s.name}: 디버프 ${list.length}개를 옮겼다`);
       return true;
     }
-    case 'mine':
-      k.mine = 220;
-      k.lastDist = 2;
-      log(state, 'perk', `${s.name}: 상대가 다가오면 폭발`);
-      return true;
     case 'rewind': {
       const past = (k.hpLog ?? [])[0];
       if (past !== undefined && past > h.hp) {
         const amt = Math.min(h.maxHp, past) - h.hp;
         h.hp += amt;
         log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name, magic: true } });
-      } else log(state, 'info', `${s.name}: 3초 전보다 체력이 많다`);
+      } else log(state, 'info', `${s.name}: 3턴 전보다 체력이 많다`);
       return true;
     }
     default:
@@ -1811,22 +1798,19 @@ function skillSpecialPost(state: GameState, enc: Encounter, id: SkillId, first: 
       if (echo > 0 && first.alive) damageMonster(state, enc, first, echo, 10, `${s.name} +${echo}`, 'crit');
       return;
     }
-    case 'rend': {
-      const b = (first.debuffs ?? []).find((d) => d.kind === 'bleed');
-      if (b !== undefined && first.alive) {
+    case 'rend':
+      for (const m of [first, ...enc.followerIds.map((i) => state.monsters[i])]) {
+        const b = (m.debuffs ?? []).find((d) => d.kind === 'bleed');
+        if (b === undefined || !m.alive || !inCombat(state)) continue;
         const left = Math.max(1, b.power * Math.ceil(b.ticks / 10)) * 2;
-        first.debuffs = (first.debuffs ?? []).filter((d) => d !== b);
-        damageMonster(state, enc, first, left, 10, `${s.name} ${left}`, 'crit');
+        m.debuffs = (m.debuffs ?? []).filter((d) => d !== b);
+        damageMonster(state, enc, m, left, 10, `${s.name} ${left}`, 'crit');
       }
-      return;
-    }
-    case 'boomerang':
-      if (first.alive) k.boomer = { t: 20, m: first.id, pct: 110 };
       return;
     case 'stomp':
       if (first.alive && first.groggy > 0) {
         first.groggy += 30;
-        log(state, 'perk', `${s.name}: 그로기 +3초`);
+        log(state, 'perk', `${s.name}: 그로기 +3턴`);
       }
       return;
     case 'quake':
@@ -1845,6 +1829,7 @@ function skillSpecialPost(state: GameState, enc: Encounter, id: SkillId, first: 
         const left = Math.max(1, p.power * (p.stacks ?? 1) * Math.ceil(p.ticks / 10));
         first.debuffs = (first.debuffs ?? []).filter((d) => d !== p);
         damageMonster(state, enc, first, left, 10, `${s.name} ${left}`, 'crit');
+        for (const i of [...enc.followerIds]) if (inCombat(state) && state.monsters[i].alive) debuffMonster(state, state.monsters[i], { kind: 'poison', ticks: 60, power: 2 }, 3);
       }
       return;
     }
@@ -1953,6 +1938,7 @@ function skillFxTick(state: GameState, enc: Encounter): void {
   if (k.oath !== undefined && k.oath.t > 0) k.oath.t--;
   if (state.tick % 10 === 0) {
     k.hpLog = [...(k.hpLog ?? []), h.hp].slice(-4);
+    k.posLog = [...(k.posLog ?? []), h.y * state.width + h.x].slice(-4);
   }
   if (k.thrown !== undefined && k.thrown > 0) {
     k.thrown--;
@@ -1962,41 +1948,6 @@ function skillFxTick(state: GameState, enc: Encounter): void {
       log(state, 'perk', '던진 검을 다시 쥐었다');
     }
   }
-  const lead = state.monsters[enc.leaderId];
-  if (k.boomer !== undefined) {
-    k.boomer.t--;
-    if (k.boomer.t <= 0) {
-      const tm = state.monsters[k.boomer.m];
-      const p0 = k.boomer.pct;
-      k.boomer = undefined;
-      if (tm !== undefined && tm.alive && (tm.id === enc.leaderId || enc.followerIds.includes(tm.id))) heroStrike(state, enc, tm, currentWeapon(h).damage, p0, 10, '도끼 부메랑 귀환');
-      if (!inCombat(state)) return;
-    }
-  }
-  if (k.sky !== undefined) {
-    k.sky.t--;
-    if (k.sky.t <= 0) {
-      const p0 = k.sky.pct;
-      k.sky = undefined;
-      if (lead !== undefined && lead.alive) heroStrike(state, enc, lead, currentWeapon(h).damage, p0, 30, '하늘 화살', { pierceGuard: true });
-      if (!inCombat(state)) return;
-    }
-  }
-  if ((k.trap === true || (k.mine ?? 0) > 0) && k.lastDist !== undefined && enc.distance < k.lastDist && lead !== undefined && lead.alive) {
-    if (k.trap === true) {
-      k.trap = false;
-      debuffMonster(state, lead, { kind: 'slow', ticks: 40, power: 0 });
-      debuffMonster(state, lead, { kind: 'bleed', ticks: 40, power: 4 });
-      log(state, 'perk', '덫이 발동했다!');
-    }
-    if ((k.mine ?? 0) > 0) {
-      const p0 = k.mine ?? 0;
-      k.mine = 0;
-      heroStrike(state, enc, lead, currentWeapon(h).damage, p0, 20, '비전 지뢰', { dmgType: 'magic', pierceGuard: true });
-      if (!inCombat(state)) return;
-    }
-  }
-  k.lastDist = enc.distance;
   if (k.mark !== undefined) {
     const mm = state.monsters[k.mark];
     if (mm === undefined || !mm.alive) {
@@ -2312,7 +2263,7 @@ function damageMonster(
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
     const shielded = poise > 0 && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
-    state.turn.hits.push({ x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
   }
   m.hp -= finalDmg;
   if (!rawBossDmg && state.hero.gear.activeSet === 'vampiric' && (kind === 'crit' || fromCounter) && finalDmg > 0 && state.hero.hp > 0 && state.hero.hp < state.hero.maxHp) {
@@ -2843,6 +2794,22 @@ function forceSwap(state: GameState): void {
     }
   }
   log(state, 'swap', `무기 교체: ${currentWeapon(h).name}`);
+}
+
+/** 때리지 않고 쓴 스킬(빈 돌진 · 바닥에 놓기)의 쿨타임을 매긴다 */
+export function payCooldown(state: GameState, id: SkillId): void {
+  const h = state.hero;
+  h.skillCds[id] = effectiveCd(h, id);
+  const k = skOf(h);
+  k.used = (k.used ?? 0) + 1;
+}
+
+/** 바닥에 놓은 것이 터져 몬스터를 친다 */
+export function turnSetHit(state: GameState, m: Monster, power: number, poise: number, label: string, magic: boolean, debuffs: readonly DebuffSpec[] = []): void {
+  turnFight(state, m, [], 1, (enc) => {
+    if (power > 0) heroStrike(state, enc, m, currentWeapon(state.hero).damage, power, poise, label, { dmgType: magic ? 'magic' : 'phys', pierceGuard: true });
+    for (const d of debuffs) if (inCombat(state) && m.alive) debuffMonster(state, m, d, 1);
+  });
 }
 
 /** 응급 처치: 적이 없어도 쓸 수 있다. 썼으면 true (턴을 쓴다) */
