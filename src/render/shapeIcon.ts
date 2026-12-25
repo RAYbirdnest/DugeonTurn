@@ -1,6 +1,5 @@
 // 스킬이 닿는 칸을 작은 그림과 짧은 말로 보여 준다. 모양은 규칙(sim/shapes)의 표에서 그대로 가져온다.
-import type { SkillId } from '../sim/data';
-import { SHAPES } from '../sim/shapes';
+import { type BlowId, isWeaponBlow, shapeOf } from '../sim/shapes';
 import type { Rect } from './layout';
 
 type Cell = readonly [number, number];
@@ -11,8 +10,8 @@ interface Plan {
 }
 
 /** 나(0, 0)가 위쪽을 볼 때의 칸들. 먼 거리는 그림에 맞게 줄인다 */
-function plan(id: SkillId): Plan {
-  const S = SHAPES[id];
+function plan(id: BlowId): Plan {
+  const S = shapeOf(id);
   const a = S.a ?? 0;
   const box = (cx: number, cy: number, r: number): Cell[] => {
     const out: Cell[] = [];
@@ -45,8 +44,9 @@ function plan(id: SkillId): Plan {
     case 'cross':
       return { hit: [[0, -2], [-1, -2], [1, -2], [0, -3], [0, -1]], land: null };
     case 'chain':
-      return { hit: [[0, -2], [1, -3], [-1, -4], [2, -4]], land: null };
+      return { hit: ([[0, -2], [1, -3], [-1, -4], [2, -4]] as Cell[]).slice(0, S.n ?? 4), land: null };
     case 'spread':
+      if (isWeaponBlow(id)) return { hit: ([[-1, -3], [1, -3]] as Cell[]), land: null };
       return { hit: (S.r === 1 ? [[-1, -1], [0, -1], [1, -1], [1, 0], [-1, 0]] : [[-2, -3], [0, -3], [2, -3], [1, -2]] as Cell[]).slice(0, Math.max(3, S.n ?? 3)) as Cell[], land: null };
     case 'dash':
       return { hit: [[0, -S.r - 1]], land: [0, -S.r] };
@@ -62,7 +62,7 @@ function plan(id: SkillId): Plan {
 }
 
 /** 닿는 칸 그림 (하늘색: 맞는 칸, 초록: 내가 옮겨 갈 칸, 흰 세모: 나) */
-export function drawShapeIcon(ctx: CanvasRenderingContext2D, id: SkillId, r: Rect, alpha = 1): void {
+export function drawShapeIcon(ctx: CanvasRenderingContext2D, id: BlowId, r: Rect, alpha = 1): void {
   const P = plan(id);
   const all: Cell[] = [[0, 0], ...P.hit, ...(P.land !== null ? [P.land] : [])];
   let x0 = Math.min(-1, ...all.map((c) => c[0]));
@@ -83,12 +83,12 @@ export function drawShapeIcon(ctx: CanvasRenderingContext2D, id: SkillId, r: Rec
   ctx.save();
   ctx.globalAlpha *= alpha;
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) cell(x, y, 'rgba(214,196,160,0.1)');
-  const placed = SHAPES[id].kind === 'place';
+  const placed = shapeOf(id).kind === 'place';
   for (const [x, y] of P.hit) cell(x, y, placed ? '#d9a441' : '#4fc3f0');
   if (P.land !== null) cell(P.land[0], P.land[1], '#6fd36a');
   const hx = ox + (0.5 - x0) * c;
   const hy = oy + (0.5 - y0) * c;
-  ctx.fillStyle = SHAPES[id].kind === 'self' ? '#ffe39a' : '#f4ead2';
+  ctx.fillStyle = shapeOf(id).kind === 'self' ? '#ffe39a' : '#f4ead2';
   ctx.beginPath();
   ctx.moveTo(hx, hy - c * 0.38);
   ctx.lineTo(hx + c * 0.34, hy + c * 0.34);
@@ -98,8 +98,8 @@ export function drawShapeIcon(ctx: CanvasRenderingContext2D, id: SkillId, r: Rec
 }
 
 /** 닿는 곳을 한마디로 */
-export function shapeText(id: SkillId): string {
-  const S = SHAPES[id];
+export function shapeText(id: BlowId): string {
+  const S = shapeOf(id);
   const r = S.r;
   switch (S.kind) {
     case 'self':
@@ -123,7 +123,7 @@ export function shapeText(id: SkillId): string {
     case 'cross':
       return '앞 칸과 십자 둘레';
     case 'chain':
-      return `${r}칸 안 · ${S.n}마리까지 옮겨감`;
+      return `${r}칸 안 · ${S.n}마리까지`;
     case 'spread':
       return r === 1 ? `둘레에 ${S.n}번` : `${r}칸 안 · ${S.n}발`;
     case 'dash':

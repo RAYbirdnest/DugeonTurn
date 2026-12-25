@@ -1177,6 +1177,7 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
   t.acted = false;
   t.guard = '';
   t.used = undefined;
+  const wasEmpty = t.empty === true;
   t.cast = undefined;
   t.sprung = undefined;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
@@ -1290,11 +1291,22 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
     default:
       exploreCmd(state, cmd);
   }
+  // 석궁: 쏘는 것 말고 다른 행동을 하면 그사이 장전된다
+  if (spent && wasEmpty) t.empty = undefined;
   if (spent) {
     t.focus = cmd.kind === 'wait';
     // 일섬: 기다린 턴이 쌓인다 (다른 행동을 하면 사라진다)
     (h.sk ??= {}).ready = cmd.kind === 'wait' ? (h.sk.ready ?? 0) + TURN_TICKS : 0;
   } else t.focus = focusWas;
+  // 붕괴 질주: 마지막 페이즈에는 세 걸음마다 한 걸음이 공짜다
+  if (spent && cmd.kind === 'move' && !t.acted && (h.mods?.collapseDashPct ?? 0) > 0 && isLastPhase(state) && !isOver(state)) {
+    const run = (h.pkRun ??= {});
+    run.dash = (run.dash ?? 0) + 1;
+    if (run.dash % 3 === 0) {
+      state.events.push({ type: 'perk', text: '붕괴 질주! 이 걸음에는 시간이 흐르지 않았다' });
+      return 'bonus';
+    }
+  }
   if (spent && t.bonus >= GAUGE_MAX && t.fighting && !isOver(state)) {
     // 추가 행동: 세상은 멈춰 있고 한 번 더 움직인다
     t.bonus -= GAUGE_MAX;

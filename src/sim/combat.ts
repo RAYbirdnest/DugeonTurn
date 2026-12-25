@@ -2259,9 +2259,14 @@ function damageMonster(
     // 턴제: 몇 번 만에 끝나도록 주는 피해를 키운다 (보스는 덜)
     poise = pct(poise, TURN_POISE_PCT);
     finalDmg = pct(finalDmg, def.boss === true ? TURN_BOSS_DMG_PCT : TURN_HERO_DMG_PCT);
+    // 무기마다 다른 기본 공격: 여러 번 때리거나 여럿을 맞히면 한 번의 피해가 다르다
+    if (state.turn.part !== undefined && poise > 0) {
+      finalDmg = Math.max(1, pct(finalDmg, state.turn.part));
+      poise = Math.max(1, pct(poise, state.turn.part));
+    }
     if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
-    const shielded = poise > 0 && shieldUp(state, m);
+    const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
     state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded, label });
   }

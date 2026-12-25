@@ -12,6 +12,8 @@ import { type Rect, type TurnButtons, UI } from './layout';
 import { fpsAct, fpsHp, noteFps } from './fps';
 import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
+import { WEAPON_SHAPES } from '../sim/shapes';
+import { drawShapeIcon } from './shapeIcon';
 import { drawSkillIcon } from './skillIcons';
 import { button, fit, roundRect, T, txt } from './theme';
 
@@ -448,7 +450,7 @@ function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined
     const cut = !empty && !main ? label.indexOf(' ') : -1;
     const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
     const size = main ? 17 : 13;
-    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 8, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
+    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 8, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (main ? Math.min(13, r.h * 0.22) : 0) + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
   }
   if (drew && cd === 0) {
     ctx.fillStyle = 'rgba(8,6,4,0.78)';
@@ -470,7 +472,15 @@ const cdTurns = (state: GameState, id: SkillId | undefined): number => (id === u
 export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, state: GameState): void {
   const h = state.hero;
   const w = currentWeapon(h);
-  drawAct(ctx, B.basic, undefined, '공격', 'Space', 0, true);
+  const load = state.turn?.empty === true && WEAPON_SHAPES[h.weapons[h.weaponIdx]].load === true;
+  drawAct(ctx, B.basic, undefined, load ? '장전' : '공격', 'Space', 0, true);
+  // 이 무기가 닿는 칸
+  const q = Math.min(26, B.basic.h * 0.42);
+  const ic = { x: UI.touch ? B.basic.x + (B.basic.w - q) / 2 : B.basic.x + B.basic.w - q - 3, y: B.basic.y + 3, w: q, h: q };
+  ctx.fillStyle = 'rgba(14,10,6,0.72)';
+  roundRect(ctx, ic.x - 1, ic.y - 1, q + 2, q + 2, 3);
+  ctx.fill();
+  drawShapeIcon(ctx, h.weapons[h.weaponIdx], ic, load ? 0.35 : 1);
   const s0 = equippedClassSkill(h, 0);
   drawAct(ctx, B.skill1, s0, s0 === undefined ? '' : SKILLS[s0].name, '3', cdTurns(state, s0));
   if (h.classId === 'mage') drawAct(ctx, B.skill2, undefined, (h.classSkills?.length ?? 0) > 1 ? '주문 바꿈' : '', '4', 0);

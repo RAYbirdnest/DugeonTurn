@@ -10,6 +10,7 @@ import { ARTIFACT_IDS, ARTIFACTS, artifactOf, type ArtifactId } from './artifact
 import { enhanceLevelOf, forgeCategoryOfSlot, forgeCraftOfBase, infusionOf, isForgeCraftBase } from './forge';
 import { isVoidPouch, isVoidPouchBase, voidPouchOf } from './voidPouch';
 import { ITEM_SET_BY_BASE, jewelSetOfBase } from './sets';
+import { WEAPON_SHAPES } from './shapes';
 import { STAT_NAMES, type StatKey } from './stats';
 import { rngNext } from './rng';
 import { bookLines, bookRarity, bookTargetAt, bookWeightTotal, isBookBase, SEALED_BOOK } from './books';
@@ -856,6 +857,7 @@ export function itemLines(item: Item): string[] {
   }
   head.push(`${itemValue(item)}골드`);
   const lines = [head.join(' · ')];
+  if (isWeaponId(item.baseId)) lines.push(`기본 공격 · ${WEAPON_SHAPES[item.baseId].tag}`);
   const innate = itemInnateStat(item);
   if (innate !== null) lines.push(`고유 스탯 · ${STAT_NAMES[innate.key]} +${innate.value}`);
   if (b.material === 'plate') lines.push(`판금: 민첩 -${PLATE_AGI_PENALTY} · 행동 속도 -${PLATE_SPEED_PENALTY_PCT}%`);

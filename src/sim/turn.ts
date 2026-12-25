@@ -5,7 +5,7 @@ import { bossSetup, bossTick, currentWeapon, debuffHeroTurn, equippedClassSkill,
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
 import { SKILLS, type SkillId } from './data';
-import { aimSkill, ALL_DIRS, cheb, DIR_VEC, dirTo, meleeTiles, nearestInReach, SHAPES } from './shapes';
+import { aimBasic, aimSkill, ALL_DIRS, basicPct, cheb, DIR_VEC, dirTo, nearestInReach, SHAPES, WEAPON_SHAPES } from './shapes';
 import { G_BARREL, G_PIT, groundAt, groundBlocked } from './ground';
 import { allOver, asSlot, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { contractStep } from './run';
@@ -66,41 +66,6 @@ export function inDanger(state: GameState): boolean {
   return state.turn.winds.length > 0 || state.turn.bombs.length > 0 || awakeInSight(state).length > 0 || state.monsters.some((m) => m.alive && !m.active && cheb(m.x, m.y, h.x, h.y) <= 6 && isVisible(state, m.x, m.y));
 }
 
-function meleeTargets(state: GameState, dir: Dir): Monster[] {
-  const h = state.hero;
-  return meleeTiles(state, dir)
-    .map(([x, y]) => monsterAt(state, x, y))
-    .filter((m): m is Monster => m !== undefined && hasLineOfSight(state, h.x, h.y, m.x, m.y));
-}
-
-/** 보는 쪽에 적이 없으면 가장 많이 맞는 쪽으로 돌아선다 */
-function aimMelee(state: GameState, target?: number): Monster[] {
-  const t = state.turn;
-  if (t === undefined) return [];
-  // 고른 적이 닿으면 그 적이 맞는 쪽으로 돌아선다
-  if (target !== undefined) {
-    let pick: Monster[] = [];
-    for (const d of [t.facing, ...ALL_DIRS]) {
-      const list = meleeTargets(state, d);
-      if (list.length > pick.length && list.some((m) => m.id === target)) {
-        pick = list;
-        t.facing = d;
-      }
-    }
-    if (pick.length > 0) return pick.sort((a, b) => Number(b.id === target) - Number(a.id === target));
-  }
-  let best = meleeTargets(state, t.facing);
-  if (best.length > 0) return best;
-  for (const d of ALL_DIRS) {
-    const list = meleeTargets(state, d);
-    if (list.length > best.length) {
-      best = list;
-      t.facing = d;
-    }
-  }
-  return best;
-}
-
 function faceTo(state: GameState, x: number, y: number): void {
   const h = state.hero;
   const t = state.turn;
@@ -116,21 +81,6 @@ export function turnSkillId(state: GameState, action: TurnAction): SkillId | und
   if (action === 'classSkill2') return equippedClassSkill(h, 1);
   if (action === 'weaponSkill') return currentWeapon(h).skill;
   return undefined;
-}
-
-/** 기본 공격이 닿는 적들 (첫 번째가 주 대상) */
-function pickTargets(state: GameState, target?: number): Monster[] {
-  const h = state.hero;
-  const w = currentWeapon(h);
-  if (!w.ranged && w.dmgType !== 'magic') {
-    const near = aimMelee(state, target);
-    // 사냥꾼 전사: 닿는 적이 없으면 도끼를 던진다
-    if (near.length > 0 || (h.mods?.hunterWarrior ?? 0) <= 0 || h.classId !== 'barbarian') return near;
-  }
-  const lead = nearestInReach(state, REACH[3], target);
-  if (lead === null) return [];
-  faceTo(state, lead.x, lead.y);
-  return [lead];
 }
 
 function oldDistance(state: GameState, m: Monster): number {
@@ -178,9 +128,9 @@ function moveHero(state: GameState, tile: number): void {
 const SET_TURNS = 20;
 /** 설치물: 피해 % · 무력화 · 이름 */
 const SET_BLOW: Record<TurnSet['kind'], { pct: number; rest: number; poise: number; id: SkillId; magic: boolean }> = {
-  trap: { pct: 60, rest: 0, poise: 10, id: 'bwTrap', magic: false },
+  trap: { pct: 110, rest: 0, poise: 10, id: 'bwTrap', magic: false },
   mine: { pct: 220, rest: 60, poise: 20, id: 'mgMine', magic: true },
-  sky: { pct: 300, rest: 60, poise: 30, id: 'bwSkyArrow', magic: false },
+  sky: { pct: 360, rest: 60, poise: 30, id: 'bwSkyArrow', magic: false },
   axe: { pct: 110, rest: 100, poise: 10, id: 'axBoomerang', magic: false },
 };
 
@@ -385,7 +335,7 @@ export function finishable(m: Monster): boolean {
 }
 
 /** 적이 닿지 않을 때 공격 버튼: 폭발통에 불을 붙이거나 금 간 벽을 부순다. 원거리 무기는 멀리 있는 폭발통도 쏜다 */
-function hitScenery(state: GameState, tile?: number): boolean {
+function hitScenery(state: GameState, tile: number | undefined, reach: readonly number[]): boolean {
   const t = state.turn;
   if (t === undefined || state.ground === undefined) return false;
   const h = state.hero;
@@ -409,9 +359,9 @@ function hitScenery(state: GameState, tile?: number): boolean {
       return true;
     }
   } else {
-    for (const [x, y] of meleeTiles(state, t.facing)) {
-      if (groundAt(state, x, y) !== G_BARREL) continue;
-      lightBarrel(state, y * W + x, 1);
+    for (const i of reach) {
+      if (state.ground[i] !== G_BARREL) continue;
+      lightBarrel(state, i, 1);
       t.acted = true;
       return true;
     }
@@ -434,7 +384,7 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
     if (done) state.hero.encounterImmune = 0;
     return done;
   }
-  if (tile !== undefined && action === 'basic' && hitScenery(state, tile)) return true;
+  if (tile !== undefined && action === 'basic' && state.ground?.[tile] === G_BARREL && hitScenery(state, tile, [tile])) return true;
   if (action !== 'basic') {
     const id = turnSkillId(state, action);
     if (id === undefined) {
@@ -448,44 +398,76 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
     }
     return castSkill(state, action, id, target, tile);
   }
-  const targets = pickTargets(state, target);
-  const shields = targets.filter((m) => shieldUp(state, m));
-  if (targets.length === 0) {
-    if (hitScenery(state)) return true;
-    state.events.push({ type: 'info', text: '닿는 곳에 적이 없다' });
+  return basicAttack(state, target, finish, tile);
+}
+
+/** 기본 공격: 닿는 칸과 피해는 무기마다 다르다 (shapes.ts WEAPON_SHAPES) */
+function basicAttack(state: GameState, target?: number, finish?: PatternGrade, tile?: number): boolean {
+  const t = state.turn;
+  if (t === undefined) return false;
+  const h = state.hero;
+  const wid = h.weapons[h.weaponIdx];
+  const S = WEAPON_SHAPES[wid];
+  if (S.load === true && t.empty === true) {
+    t.empty = undefined;
+    t.used = 'load';
+    state.events.push({ type: 'info', text: '석궁을 장전했다' });
+    return true;
+  }
+  const aim = aimBasic(state, { target, tile });
+  if (!aim.ok) {
+    if (hitScenery(state, undefined, aim.tiles)) return true;
+    state.events.push({ type: 'info', text: aim.why });
     return false;
   }
-  state.hero.encounterImmune = 0;
-  for (const m of targets) m.regroup = 0;
-  const lead = targets[0];
-  const winding = new Set(state.turn?.winds.map((w) => w.monsterId));
-  let acted = false;
-  const t = state.turn;
-  const focus = t?.focus === true;
-  const wasGroggy = targets.filter((m) => m.groggy > 0);
+  const W = state.width;
+  const list = aim.hits;
+  const lead = list[0];
+  t.facing = aim.dir;
+  h.encounterImmune = 0;
+  for (const m of list) m.regroup = 0;
+  const shields = S.sunder === true ? [] : list.filter((m) => shieldUp(state, m));
+  const winding = new Set(t.winds.map((w) => w.monsterId));
+  const focus = t.focus === true;
+  const wasGroggy = list.filter((m) => m.groggy > 0);
   const gain = speedGain(state);
+  const at = h.y * W + h.x;
   // 기습: 아직 나를 모르는 적은 두 배로 아프다
-  const unaware = new Set(targets.filter((m) => !m.active && m.mood !== undefined));
-  if (t !== undefined) t.noise = Math.max(t.noise ?? 0, 4);
-  if (t !== undefined) {
-    t.acted = true;
-    const near = oldDistance(state, lead) === 1 && !currentWeapon(state.hero).ranged && currentWeapon(state.hero).dmgType !== 'magic';
-    t.swung = (near ? meleeTiles(state, t.facing) : [[lead.x, lead.y] as [number, number]]).map(([x, y]) => y * state.width + x);
-  }
-  for (const m of targets) {
-    if (!m.alive || over(state)) continue;
+  const unaware = new Set(list.filter((m) => !m.active && m.mood !== undefined));
+  const sneaks = new Map<number, number | undefined>();
+  t.noise = Math.max(t.noise ?? 0, 4);
+  t.acted = true;
+  t.swung = aim.tiles;
+  // 여러 칸에 닿는 공격은 스킬처럼 모양대로 보여 준다
+  if (S.kind !== 'one' && S.kind !== 'arc') t.cast = { id: wid, from: at, land: at, center: aim.center, tiles: aim.tiles, hits: list.map((m) => m.y * W + m.x), dir: aim.dir };
+  // 화살 여러 발은 나눠 맞고, 연달아 찌르는 무기는 같은 적을 이어 때린다
+  const blows = S.kind === 'spread' ? Array.from({ length: S.n ?? 1 }, (_, k) => list[k % list.length]) : list.flatMap((m) => Array.from({ length: S.hits ?? 1 }, () => m));
+  let acted = false;
+  for (const want of blows) {
+    if (over(state)) break;
+    const m = want.alive ? want : S.kind === 'spread' ? list.find((x) => x.alive) : undefined;
+    if (m === undefined) continue;
     m.active = true;
-    if (t !== undefined && unaware.has(m)) sneakHit(state, m);
+    if (unaware.delete(m)) {
+      sneakHit(state, m);
+      sneaks.set(m.id, t.sneak);
+    }
+    t.sneak = sneaks.get(m.id);
     // 단검: 힘을 모으느라 무방비인 적은 급소를 찌른다
-    if (state.hero.classId === 'rogue' && winding.has(m.id)) state.hero.nextCrit = true;
-    if (t !== undefined && finish !== undefined && finishable(m)) t.finish = finish === 'perfect' ? 300 : finish === 'great' ? 220 : 150;
-    turnFight(state, m, targets.filter((x) => x !== m && x.alive), oldDistance(state, m), () => turnHeroAct(state, 'basic', focus));
-    if (t !== undefined) t.finish = t.sneak = undefined;
+    if (h.classId === 'rogue' && winding.has(m.id)) h.nextCrit = true;
+    if (finish !== undefined && finishable(m)) t.finish = finish === 'perfect' ? 300 : finish === 'great' ? 220 : 150;
+    t.part = basicPct(state, m, m === lead || S.kind === 'spread');
+    t.sunder = S.sunder;
+    turnFight(state, m, list.filter((x) => x !== m && x.alive), S.kind === 'cone' ? 2 : cheb(m.x, m.y, h.x, h.y) <= S.r && !currentWeapon(h).ranged ? 1 : oldDistance(state, m), () => turnHeroAct(state, 'basic', focus));
+    t.finish = t.sneak = t.part = t.sunder = undefined;
     acted = true;
   }
-  if (t !== undefined && t.swung.length > 1) for (const i of t.swung) lightBarrel(state, i, 1);
-  if (t !== undefined && acted) t.bonus += gain;
+  if (S.load === true) t.empty = true;
+  if (S.fire === true) for (const i of aim.tiles) ignite(state, i);
+  if (aim.tiles.length > 1) for (const i of aim.tiles) lightBarrel(state, i, 1);
+  if (acted) t.bonus += gain;
   for (const m of wasGroggy) turnFinisher(state, m);
+  if (S.bash !== undefined && focus && !over(state)) pushAll(state, list.filter((m) => m.alive), S.bash, h.x, h.y);
   if (shields.length > 0) state.events.push({ type: 'info', text: '방패에 막혔다! 대각선이나 옆에서 치세요' });
   return acted;
 }
