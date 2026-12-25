@@ -1631,8 +1631,3 @@ export const STAND_IN: Readonly<Partial<Record<MonsterKind, { kind: MonsterKind;
   emberWisp: { kind: 'hellImp', tint: '#ffb040' },
   warlordAskar: { kind: 'lordMalok', tint: '#c83028' },
 };
-
-/** 턴제: 스킬이 닿는 칸 수 */
-export function reachText(maxRange: number): string {
-  return maxRange <= 1 ? '바로 옆' : maxRange === 2 ? '3칸까지' : '5칸까지';
-}

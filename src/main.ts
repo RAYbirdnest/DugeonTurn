@@ -1761,7 +1761,7 @@ function advToggleSkill(id: SkillId): void {
     }
     if (a.spells.length >= SCROLLBOOK_SLOTS) return void toast(`스크롤북이 가득 찼다 (${SCROLLBOOK_SLOTS}칸)`, 'err');
     updateAdv({ ...a, spells: [...a.spells, id] });
-    return void toast(`스크롤북 ${a.spells.length + 1}번에 등록: ${sk.name} · 마법 무기를 들었을 때 쓴다`, 'ok');
+    return void toast(`스크롤북 ${a.spells.length + 1}번에 등록: ${sk.name} · ${sk.desc ?? '마법 무기를 들었을 때 쓴다'}`, 'ok');
   }
   if (a.skills.includes(id)) {
     updateAdv({ ...a, skills: a.skills.filter((x) => x !== id) });
@@ -1769,7 +1769,7 @@ function advToggleSkill(id: SkillId): void {
   }
   if (a.skills.length >= ADV_SKILL_SLOTS) return void toast('스킬 칸이 가득 찼다 · 낀 스킬을 눌러 빼고 다시 끼우세요', 'err');
   updateAdv({ ...a, skills: [...a.skills, id] });
-  toast(`스킬 장착: ${sk.name} · ${fam !== null ? `${FAMILY_NAME[fam]} 계열 무기를 들었을 때 쓴다` : '어떤 무기로도 쓴다 (마법 무기는 스크롤북이 비었을 때)'}`, 'ok');
+  toast(`스킬 장착: ${sk.name} · ${sk.desc ?? ''}${fam !== null ? ` (${FAMILY_NAME[fam]} 계열 무기)` : ''}`, 'ok');
 }
 
 /** 지금 모험가의 남은 스탯 포인트 (홈 카드 알림) */
