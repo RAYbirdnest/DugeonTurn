@@ -2999,7 +2999,7 @@ function heroDies(state: GameState, reason: string): void {
 
 function endEncounter(state: GameState): void {
   const enc = state.encounter;
-  state.phase = 'explore';
+  if (state.phase !== 'dead' && state.phase !== 'downed') state.phase = 'explore';
   state.encounter = null;
   if (state.turn !== undefined) return; // 턴제: 각인 · 보호막 등은 싸움이 끝날 때(turnFightEnd) 정리한다
   state.hero.combatGauge = 0;
@@ -3053,11 +3053,16 @@ const PARRY_CHAIN_PCT = 20;
 export function turnFight(state: GameState, leader: Monster, followers: readonly Monster[], distance: number, fn: (enc: Encounter) => void): void {
   const enc: Encounter = { leaderId: leader.id, followerIds: followers.map((m) => m.id), distance: clamp(distance, 1, MAX_DISTANCE), checks: [], nextCheckId: 1, lastImpactTick: -1000, pauseTicks: 0, heroReadyTicks: 0, turn: true };
   const h = state.hero;
+  // 이미 쓰러진 뒤의 피해 (돌진이 나를 쓰러뜨리고 벽에 부딪힌 몬스터 등): 승리 처리가 나를 일으키지 않게 한다
+  const fell = state.phase === 'dead' || state.phase === 'downed' ? state.phase : null;
   h.combatGauge = 0;
   state.phase = 'combat';
   state.encounter = enc;
   fn(enc);
-  if (inCombat(state)) state.phase = 'explore';
+  if (fell !== null) {
+    state.phase = fell;
+    h.hp = 0;
+  } else if (inCombat(state)) state.phase = 'explore';
   state.encounter = null;
   const t = state.turn;
   if (t === undefined) return;

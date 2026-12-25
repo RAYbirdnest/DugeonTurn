@@ -1,5 +1,6 @@
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { isoldeInDark } from '../sim/boss2';
+import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
@@ -557,21 +558,44 @@ export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: Ga
   if ((b.regenTicks ?? 0) > 0) tags.push(`심장 재생 중 ${turns(b.regenTicks)}턴`);
   if ((b.vulnTicks ?? 0) > 0) tags.push(`취약 ${turns(b.vulnTicks)}턴`);
   if ((b.enrageTicks ?? 0) > 0) tags.push(`폭주 ${turns(b.enrageTicks)}턴`);
-  if (m.kind === 'duchessIsolde') tags.push(isoldeInDark(state, m) ? '어둠 속: 피해 -40% (빛으로 끌어내세요)' : '빛 속: 피해 +25%');
+  if (m.kind === 'duchessIsolde') tags.push(isoldeInDark(state, m) ? (UI.touch ? '어둠 속 피해 -40%' : '어둠 속: 피해 -40% (빛으로 끌어내세요)') : '빛 속 피해 +25%');
   if ((b.guardsAlive ?? 0) > 0) tags.push(`근위병 ${b.guardsAlive}`);
   if (b.partName !== undefined && b.partBroken !== true && (b.partHp ?? 0) > 0) tags.push(`${b.partName} ${b.partHp}`);
   if ((b.bloodGauge ?? 0) > 0) tags.push(`선혈 ${b.bloodGauge}`);
   if ((b.hellfireGauge ?? 0) > 0) tags.push(`업화 ${b.hellfireGauge}`);
-  txt(ctx, defOf(state, m).name, x, y + 8, 13, '#ffd24a', { bold: true, baseline: 'middle' });
-  txt(ctx, fit(ctx, tags.join(' · '), bw * 0.68, 11, true), x + bw, y + 8, 11, (b.regenTicks ?? 0) > 0 ? '#ff9a86' : '#e6d8b8', { align: 'right', bold: true, baseline: 'middle' });
+  const ult = state.turn.winds.find((q) => q.monsterId === m.id && q.ult === true);
+  const zone = state.turn.zones.find((z) => z.by === m.id && z.blood === true);
+  if (zone !== undefined && zone.tiles.length > 0) tags.push(`웅덩이 ${zone.tiles.length}`);
+  const label = `${defOf(state, m).name} ${['I', 'II', 'III'][stageOf(m) - 1]}`;
+  txt(ctx, label, x, y + 8, 13, '#ffd24a', { bold: true, baseline: 'middle' });
+  const room = bw - ctx.measureText(label).width - 12;
+  txt(ctx, fit(ctx, tags.join(' · '), room, 11, true), x + bw, y + 8, 11, (b.regenTicks ?? 0) > 0 ? '#ff9a86' : '#e6d8b8', { align: 'right', bold: true, baseline: 'middle' });
   ctx.fillStyle = '#2a120e';
   ctx.fillRect(x, y + 19, bw, 12);
   const bar = fpsHp(m);
   ctx.fillStyle = '#ffe2b0';
   ctx.fillRect(x, y + 19, (bw * bar.ghost) / m.maxHp, 12);
-  ctx.fillStyle = (b.vulnTicks ?? 0) > 0 ? '#ff8a5a' : '#c8402c';
+  const s = stageOf(m);
+  ctx.fillStyle = (b.vulnTicks ?? 0) > 0 ? '#ff8a5a' : s === 3 ? '#e0541c' : s === 2 ? '#d0482a' : '#c8402c';
   ctx.fillRect(x, y + 19, (bw * bar.hp) / m.maxHp, 12);
+  // 단계의 문턱과 지금 단계
+  for (const [k, at] of STAGE_AT.entries()) {
+    const nx = x + (bw * at) / 100;
+    ctx.fillStyle = s > k + 1 ? 'rgba(255,226,170,0.35)' : '#ffe2aa';
+    ctx.fillRect(nx - 1, y + 17, 2, 16);
+  }
   txt(ctx, `${m.hp} / ${m.maxHp}`, x + bw / 2, y + 26, 10, '#fff2e0', { align: 'center', bold: true, baseline: 'middle' });
+  // 방 전체를 치는 기술: 남은 턴과 할 일을 한 줄로
+  if (ult === undefined) return;
+  const last = ult.delay <= 0;
+  const here = (ult.safe ?? []).includes(h.y * state.width + h.x);
+  const todo = here ? '이 칸은 안전합니다' : (ult.safe ?? []).length > 0 ? '초록 칸으로 피하세요' : ult.dark === true ? '화로에 불을 피우세요' : '막으세요';
+  const uy = y + 41;
+  ctx.fillStyle = last && !here ? 'rgba(110,20,12,0.9)' : 'rgba(8,6,4,0.82)';
+  ctx.fillRect(x - 6, uy, bw + 12, 22);
+  ctx.fillStyle = here ? '#6ef0be' : last ? '#ff6a4a' : '#ffd24a';
+  ctx.fillRect(x - 6, uy, 3, 22);
+  txt(ctx, fit(ctx, `${ult.name} ${last ? '이번 턴' : `${ult.delay + 1}턴 뒤`} · ${todo}`, bw, 12.5, true), x + bw / 2, uy + 11.5, 12.5, here ? '#a8f8d8' : last ? '#ffe0d0' : '#ffe9b8', { align: 'center', bold: true, baseline: 'middle' });
 }
 
 // ---- 훈련장 · 튜토리얼 ---------------------------------------------------------
