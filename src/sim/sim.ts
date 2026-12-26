@@ -1,3 +1,4 @@
+import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
 import { deed } from './deeds';
 import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
@@ -278,7 +279,7 @@ export function grantStarterSupplies(
 }
 
 export interface InteractTarget {
-  kind: 'revive' | 'site' | 'container' | 'goblin' | 'stairs' | 'relic' | FrontKind;
+  kind: 'revive' | 'site' | 'container' | 'goblin' | 'stairs' | 'relic' | 'goal' | FrontKind;
   label: string;
 }
 
@@ -294,6 +295,8 @@ export function interactTarget(state: GameState): InteractTarget | null {
   if (groundAt(state, h.x, h.y) === G_STAIRS) return { kind: 'stairs', label: `${(state.floor ?? 1) + 1}층으로 내려가는 계단` };
   const rel = state.run?.relic;
   if (rel !== undefined && rel.x === h.x && rel.y === h.y) return { kind: 'relic', label: '저주받은 유물 줍기' };
+  const goal = goalHere(state);
+  if (goal !== null) return { kind: 'goal', label: goal };
   const s = siteAt(state, h.x, h.y);
   if (s !== undefined) return { kind: 'site', label: SITE_INFO[s.kind].name };
   const c = accessibleContainer(state);
@@ -329,6 +332,7 @@ function interactHere(state: GameState): void {
     state.events.push({ type: 'warn', text: '저주받은 유물을 집었다. 어둠 속에서 눈들이 뜨인다…' });
     return;
   }
+  if (what?.kind === 'goal') return useGoal(state);
   const front = what !== null && (what.kind === 'torch' || what.kind === 'brazier' || what.kind === 'oil' || what.kind === 'device') ? frontTarget(state) : null;
   if (front !== null) {
     useFront(state, front);
@@ -599,6 +603,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
     const mu = MUTATORS[state.run.mutator];
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
   }
+  announceGoal(state);
 }
 
 /** 원래 페이즈 길이 (층마다 줄여 쓴다) */
@@ -643,6 +648,7 @@ function loadFloor(state: GameState, floor: number): void {
   populateDungeon(state);
   initPhases(state);
   placeTerrain(state);
+  placeGoal(state);
   if (state.run?.mutator === 'dark') state.doused = torchesOf(state).map((_, k) => k);
   revealByMapTable(state);
   revealAround(state);
@@ -725,6 +731,7 @@ export function descend(state: GameState, fell: boolean): void {
         state.events.push({ type: 'item', text: `계단참에서 숨을 골랐다: 체력 +${heal}` });
       }
     });
+  eachHero(state, () => announceGoal(state));
   const r = state.run;
   if (r?.relic !== undefined) state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 저주받은 유물이 있다 (지도에 표시)' });
   if (next === 2 && r?.contract === 'named') state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 현상 수배된 네임드가 있다' });
@@ -1157,7 +1164,10 @@ function stepTurn(state: GameState, cmd: Cmd): void {
   const did = turnCmd(state, cmd);
   if (did === 'none') return;
   if (did !== 'moved') {
-    if (did === 'spent' && !isOver(state)) worldTurn(state, () => applyInfernoLavaHazard(state));
+    if (did === 'spent' && !isOver(state)) {
+      worldTurn(state, () => applyInfernoLavaHazard(state));
+      if (!isOver(state)) stepGoal(state);
+    }
     finishEvents(state);
     if (isOver(state)) return;
     updateSeen(state);
@@ -1168,6 +1178,7 @@ function stepTurn(state: GameState, cmd: Cmd): void {
 /** 파티 판: 모두 행동한 뒤의 세상 한 턴 */
 export function squadWorldTurn(state: GameState): void {
   worldTurn(state, () => applyInfernoLavaHazard(state));
+  stepGoal(state);
 }
 
 /**
@@ -1287,6 +1298,9 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
       if (interactTarget(state)?.kind === 'stairs') break;
       interactHere(state);
       spent = true;
+      break;
+    case 'boon':
+      takeBoon(state, cmd.pick);
       break;
     case 'descend':
       // 파티는 party.ts가 모두의 뜻을 모아 함께 내려보낸다

@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 da21b45 (v6.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8447줄
+# neon-context-04-rest.txt · 코드 기준 커밋 534e93e (v6.9). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8475줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -3338,13 +3338,15 @@ export function cleanMerchants(raw: unknown, cleanItem: (v: unknown) => Item | n
 }
 
 
-===== FILE: src/net/guestCmd.ts (170줄) =====
+===== FILE: src/net/guestCmd.ts (176줄) =====
 // 파티원 입력 검사: 방장은 파티원이 보낸 입력을 그대로 sim에 넣지 않는다.
 // 모양이 틀리거나 모르는 값이면 버린다 (예전 버전 화면·조작된 기기가 방장 판을 깨지 않게).
 // 아래 표는 Record<타입, true>라서 sim에 방향·행동·아이템·등급이 늘면 여기서 타입 오류가 난다 (같이 고칠 것).
+import type { BoonId } from '../sim/goals';
 import type { Grade, ItemId } from '../sim/data';
 import type { Cmd, Dir, EquipSlot, HeroAction, PatternGrade, TurnAction } from '../sim/types';
 
+const BOON_SET: Record<BoonId, true> = { loot: true, power: true, heal: true, exit: true };
 const DIR_SET: Record<Dir, true> = { up: true, down: true, left: true, right: true };
 const GRADE_SET: Record<Grade, true> = { perfect: true, great: true, good: true, bad: true, miss: true };
 const ITEM_SET: Record<ItemId, true> = { potion: true, axe: true, star: true, key: true };
@@ -3402,6 +3404,10 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
     case 'guard': {
       const grade = oneOf(PATTERN_SET, c.grade);
       return grade === null ? null : { kind: 'guard', grade };
+    }
+    case 'boon': {
+      const pick = oneOf(BOON_SET, c.pick);
+      return pick === null ? null : { kind: 'boon', pick };
     }
     case 'descend':
       return c.no === true ? { kind: 'descend', no: true } : { kind: 'descend' };
@@ -5757,7 +5763,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1611줄) =====
+===== FILE: src/patchNotes.ts (1627줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5770,6 +5776,22 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '6.9',
+    date: '2026-12-26',
+    title: '층마다 다른 목표',
+    items: [
+      '던전의 층마다 목표가 하나씩 생겼다. 한 판의 세 층에는 서로 다른 목표가 나온다. 하지 않고 지나가도 된다',
+      '봉인석 깨기: 봉인석 셋을 찾아 깨뜨린다. 깨지는 소리에 그 방의 적이 깨어난다',
+      '갇힌 모험가: 간수를 쓰러뜨려 열쇠를 얻고 풀어 준다. 풀려난 모험가가 계단과 상자의 자리를 알려 준다',
+      '표적 사냥: 방 사이를 떠도는 강한 표적을 흔적을 쫓아 쓰러뜨린다',
+      '제단 지키기: 불을 붙이고 열두 턴 동안 곁을 지킨다. 적이 몰려온다',
+      '봉화 잇기: 하나를 켜면 시간이 흐른다. 꺼지기 전에 셋을 모두 켠다',
+      '목표를 이루면 보상을 고른다: 금고의 상자 · 이 판 동안 피해 +10% · 체력 회복과 물약 · 곁에 열리는 탈출구',
+      '파티에서는 함께 이루고 보상은 각자 고른다',
+      '목표의 자리는 지도에 초록 별로 보이고, 지도의 층 목표 버튼으로 바로 걸어갈 수 있다',
+    ],
+  },
   {
     version: '6.8',
     date: '2026-12-26',
@@ -8292,8 +8314,9 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
 }
 
 
-===== FILE: src/walk.ts (146줄) =====
+===== FILE: src/walk.ts (152줄) =====
 // 길 찾기와 자동 탐험 (v6.8): 본 적 있는 칸만 밟는다. 게임 규칙을 바꾸지 않고 갈 곳만 골라 준다.
+import { goalMarks } from './sim/goals';
 import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL } from './sim/constants';
 import { G_SPIKE, G_STAIRS, groundBlocked } from './sim/ground';
 import { isInfernoLavaTile } from './sim/sim';
@@ -8390,13 +8413,17 @@ export function nearestTo(state: GameState, x: number, y: number, within = 999):
   return best;
 }
 
-export type Place = 'stairs' | 'exit' | 'loot';
+export type Place = 'stairs' | 'exit' | 'loot' | 'goal';
 
 /** 지도에서 아는 곳: 계단 · 열린 탈출구(정확한 자리를 모르면 그 근처) · 남은 상자. 없으면 null */
 export function knownPlace(state: GameState, what: Place): { x: number; y: number; sure: boolean } | null {
   const W = state.width;
   const h = state.hero;
   const near = <T extends { x: number; y: number }>(list: T[]): T | null => list.sort((a, b) => Math.abs(a.x - h.x) + Math.abs(a.y - h.y) - Math.abs(b.x - h.x) - Math.abs(b.y - h.y))[0] ?? null;
+  if (what === 'goal') {
+    const g = near(goalMarks(state).map((q) => ({ x: q.x, y: q.y })));
+    return g === null ? null : { ...g, sure: true };
+  }
   if (what === 'stairs') {
     const i = state.ground?.findIndex((g, k) => g === G_STAIRS && state.explored[k] !== 0) ?? -1;
     return i < 0 ? null : { x: i % W, y: Math.floor(i / W), sure: true };
@@ -8421,6 +8448,7 @@ export function finds(state: GameState): Map<string, string> {
   for (const s of state.sites) if (!s.used && seen(s.x, s.y)) out.set(`s${s.x},${s.y}`, '살펴볼 곳을 찾았다');
   for (const d of state.devices ?? []) if (!d.used && seen(d.fx, d.fy)) out.set(`d${d.fx},${d.fy}`, '만져 볼 장치를 찾았다');
   for (const e of state.exits) if (e.open && seen(e.x, e.y)) out.set(`e${e.x},${e.y}`, '탈출구를 찾았다');
+  for (const q of goalMarks(state)) if (state.goal?.foe === undefined && seen(q.x, q.y)) out.set(`q${q.x},${q.y}`, `층 목표: ${q.label}을(를) 찾았다`);
   const g = state.goblinMerchant ?? null;
   if (g !== null && seen(g.x, g.y)) out.set('g', '고블린 상인을 찾았다');
   if (knownPlace(state, 'stairs') !== null) out.set('stairs', '아래로 가는 계단을 찾았다');

@@ -1,4 +1,5 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
+import { goalText } from '../sim/goals';
 import { contractMet, contractText } from '../sim/run';
 import { isRealBoss } from '../sim/boss';
 import { isLit } from '../sim/torch';
@@ -1606,6 +1607,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const job = contractText(state);
   const bossNear = state.monsters.some((m) => m.alive && m.active && isRealBoss(m) && isVisible(state, m.x, m.y));
   if (job !== '' && !bossNear) txt(ctx, fit(ctx, job, badge.w + 60, 12, true), badge.x + badge.w / 2, badge.y + badge.h + 11, 12, contractMet(state) && state.run?.contract !== 'swift' ? '#a8f0b0' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+  const aim = goalText(state);
+  if (aim !== '' && !bossNear) txt(ctx, fit(ctx, aim, badge.w + 60, 12, true), badge.x + badge.w / 2, badge.y + badge.h + (job !== '' ? 26 : 11), 12, state.goal?.done === true ? '#a8f0b0' : '#8ff0c8', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
   drawTurnBoss(ctx, w, state);
   // 열린 탈출구가 있으면 배지 옆에 초록 표시 (위치는 지도에서 대략)
   // 숨은 고정 탈출구는 세지 않는다 (직접 찾아야 한다)

@@ -1,5 +1,6 @@
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
+import { drawGoal } from './goalArt';
 import { shieldUp } from '../sim/combat';
 import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '../sim/constants';
 import { SKILLS, WEAPONS, type WeaponId } from '../sim/data';
@@ -1336,7 +1337,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   // 휴대폰: 왼쪽 위 내 상태판과 오른쪽 위 지도에 가리지 않는 자리로 당긴다
   const map = radarRect(sw, sh, state.training === true);
   const LX = UI.touch || (X > map.x - bw / 2 - 12 && X < sw + hh * 0.2 && gy - hh - 16 < map.y + map.h) ? Math.max(bw / 2 + 8, Math.min(map.x - bw / 2 - 12, X)) : X;
-  const by = Math.max(UI.touch ? (LX - bw / 2 < 214 ? 104 : 74) : 104, gy - hh - 16);
+  const by = Math.max(UI.touch ? (LX - bw / 2 < 214 ? 104 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
   if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(LX - bw / 2 - 1, by - 1, bw + 2, 9);
@@ -1389,6 +1390,9 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
   } else if (shieldUp(state, m)) {
     label = '방패 (정면 막음)';
     color = '#9fd0ff';
+  } else if (m.mark !== undefined) {
+    label = `${m.mark} · ${m.trait !== undefined ? `${TRAITS[m.trait].name} ` : ''}${def.name}`;
+    color = '#7af0c0';
   } else if (z < (m.trait !== undefined ? 6.5 : 2.6)) {
     label = m.trait !== undefined ? `${TRAITS[m.trait].name} ${def.name}` : def.name;
     color = tier ?? '#e6d8b8';
@@ -1903,7 +1907,7 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
     }
   }
   // 아는 계단과 열린 탈출구: 멀리 있으면 가장자리에 붙여 어느 쪽인지 알려 준다
-  for (const [p, c] of [[knownPlace(state, 'stairs'), '#ffd98a'], [knownPlace(state, 'exit'), '#b98aff']] as const) {
+  for (const [p, c] of [[knownPlace(state, 'stairs'), '#ffd98a'], [knownPlace(state, 'exit'), '#b98aff'], [knownPlace(state, 'goal'), '#7af0c0']] as const) {
     if (p === null) continue;
     const dx = p.x - hero.x;
     const dy = p.y - hero.y;
@@ -2265,6 +2269,20 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
           },
         });
       }
+    }
+  }
+  if (state.goal !== undefined) {
+    const G = state.goal;
+    const [fx, fy] = DIR_VEC[state.turn?.facing ?? 'down'];
+    for (const s of G.spots) {
+      if (!lit(s.x, s.y) || (s.x === state.hero.x && s.y === state.hero.y) || (G.id === 'captive' && s.done)) continue;
+      add(s.x + 0.5, s.y + 0.5, () => {
+        const p = project(c, s.x + 0.5, s.y + 0.5);
+        if (p === null) return;
+        const near = occluded(ctx, c, p.x - p.unit, p.x + p.unit, p.z, () => drawGoal(ctx, G, s.done, p.x, p.foot, p.unit, now, 0.4 + 0.6 * lightAt(p.z), fx * 3 + fy));
+        const name = { seals: s.done ? '' : '봉인석', captive: '갇힌 모험가', altar: s.done ? '' : '제단', beacons: s.done ? '' : '꺼진 봉화', hunt: '' }[G.id];
+        if (near && p.z < 6 && name !== '') txt(ctx, name, p.x, Math.max(h * 0.2, p.foot - p.unit * 0.8), Math.max(12, Math.min(16, p.unit * 0.06)), '#a8ffdc', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+      });
     }
   }
   const rel = state.run?.relic;

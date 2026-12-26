@@ -348,7 +348,7 @@ export function drawMonsterInfo(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.lineWidth = 1;
   ctx.stroke();
   const trait = m.trait !== undefined ? TRAITS[m.trait] : undefined;
-  const tier = trait !== undefined ? `${trait.name} ` : m.tier === 'nightmare' ? '나이트메어 ' : m.tier === 'elite' ? '엘리트 ' : '';
+  const tier = (m.mark !== undefined ? `${m.mark} · ` : '') + (trait !== undefined ? `${trait.name} ` : m.tier === 'nightmare' ? '나이트메어 ' : m.tier === 'elite' ? '엘리트 ' : '');
   const px = r.x + 10;
   const iw = r.w - 20;
   const small = UI.touch ? 11 : 12.5;

@@ -88,7 +88,7 @@ export function flee(state: GameState, m: Monster): boolean {
   const t = state.turn;
   if (t === undefined) return false;
   if (m.flee === undefined) {
-    if (!teamwork(state) || (state.floor ?? 1) < 2 || m.fled === true || m.tier === 'nightmare' || (m.tier === 'elite' && state.difficulty !== 'nightmare') || m.trait !== undefined || m.kind === 'mimic' || m.kind === 'stalker' || m.hp * 100 >= m.maxHp * FLEE_HP_PCT) return false;
+    if (!teamwork(state) || (state.floor ?? 1) < 2 || m.fled === true || m.mark !== undefined || m.tier === 'nightmare' || (m.tier === 'elite' && state.difficulty !== 'nightmare') || m.trait !== undefined || m.kind === 'mimic' || m.kind === 'stalker' || m.hp * 100 >= m.maxHp * FLEE_HP_PCT) return false;
     const def = defOf(state, m);
     if (def.boss === true || def.named !== undefined || m.bossSummon === true) return false;
     if (state.monsters.some((o) => o !== m && o.alive && o.active && cheb(o.x, o.y, m.x, m.y) <= 7)) return false;

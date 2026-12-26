@@ -1,4 +1,5 @@
 // 지도, 페이즈 배지
+import { goalMarks } from '../sim/goals';
 import { G_STAIRS } from '../sim/ground';
 import { GROUND_COLOR } from './fps';
 import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TURN_TICKS, TILE_CRACK, TILE_DOOR, TILE_WALL } from '../sim/constants';
@@ -111,7 +112,7 @@ function mapTilesCanvas(state: GameState, ts: number): HTMLCanvasElement | null 
 }
 
 // 지도 화면 배치 (v6.8): 밝혀진 곳만 크게 보여 주고, 오른쪽에 갈 곳 단추를 둔다
-export type MapBtnId = 'close' | 'zoom' | 'explore' | 'stairs' | 'exit' | 'loot';
+export type MapBtnId = 'close' | 'zoom' | 'explore' | 'stairs' | 'exit' | 'loot' | 'goal';
 /** 크게 볼지(null이면 화면에 맞춰 알아서) · 밀어 옮긴 만큼 */
 export interface MapLook {
   big: boolean | null;
@@ -143,6 +144,7 @@ export function mapView(w: number, h: number, state: GameState, look: MapLook): 
   for (let i = 0; i < state.explored.length; i++) if (state.explored[i] !== 0) add(i % W, Math.floor(i / W));
   for (const e of state.exits) if (e.open && !e.fixed) add(e.hintX, e.hintY);
   for (const m of mateViews(state)) if (!m.gone) add(m.x, m.y);
+  for (const q of goalMarks(state)) add(q.x, q.y);
   // 너무 확대되지 않게 적어도 이만큼은 보인다
   const grow = (a: number, b: number, least: number, max: number): [number, number] => {
     const more = Math.max(2, Math.ceil((least - (b - a + 1)) / 2));
@@ -167,13 +169,14 @@ export function mapView(w: number, h: number, state: GameState, look: MapLook): 
   const bhh = UI.touch ? Math.min(52, Math.floor((h - 48) / 6) - 6) : 44;
   const list: [MapBtnId, string, boolean][] = [
     ['close', '닫기', true],
-    ['zoom', big ? '전체 보기' : '크게 보기', true],
+    ['zoom', big ? '전체' : '크게', true],
     ['explore', '안 가 본 곳', true],
+    ['goal', '층 목표', knownPlace(state, 'goal') !== null],
     ['loot', '남은 상자', knownPlace(state, 'loot') !== null],
     ['stairs', '계단', knownPlace(state, 'stairs') !== null],
     ['exit', '탈출구', knownPlace(state, 'exit') !== null],
   ];
-  return { big, ts, ox, oy, area, btns: list.map(([id, label, on], k) => ({ id, label, on, r: { x: bx, y: 40 + k * (bhh + 6), w: cw, h: bhh } })) };
+  return { big, ts, ox, oy, area, btns: list.map(([id, label, on], k) => ({ id, label, on, r: k < 2 ? { x: bx + k * ((cw + 6) / 2), y: 40, w: (cw - 6) / 2, h: bhh } : { x: bx, y: 40 + (k - 1) * (bhh + 6), w: cw, h: bhh } })) };
 }
 /** 누른 자리의 칸 (지도 밖이면 null) */
 export function mapTileAt(w: number, h: number, state: GameState, look: MapLook, x: number, y: number): { x: number; y: number } | null {
@@ -412,6 +415,26 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       text(ctx, combat ? `[전투] ${m.name}` : m.name, mx, my - r - 11, 11, combat ? '#ffd6a8' : '#b9e0ff', 'center', true);
     }
   }
+  // 층 목표 (안 가 본 곳이라도 자리는 안다)
+  for (const q of goalMarks(state)) {
+    const gx = ox + (q.x + 0.5) * ts;
+    const gy = oy + (q.y + 0.5) * ts;
+    const r = Math.max(5, ts * 0.6);
+    ctx.fillStyle = '#7af0c0';
+    ctx.strokeStyle = '#0a1a14';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) {
+      const a = -Math.PI / 2 + (k * Math.PI) / 5;
+      const d = k % 2 === 0 ? r : r * 0.45;
+      if (k === 0) ctx.moveTo(gx + Math.cos(a) * d, gy + Math.sin(a) * d);
+      else ctx.lineTo(gx + Math.cos(a) * d, gy + Math.sin(a) * d);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    text(ctx, q.label, gx, gy - r - 14, 11, '#b8ffe0', 'center', true);
+  }
   // 눈에 보이는 적
   for (const m of state.monsters) {
     if (!m.alive || !isVisible(state, m.x, m.y)) continue;
@@ -439,7 +462,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.strokeStyle = 'rgba(168,131,76,0.45)';
   ctx.lineWidth = 1;
   ctx.strokeRect(V.area.x + 0.5, V.area.y + 0.5, V.area.w - 1, V.area.h - 1);
-  text(ctx, fit(ctx, '▲ 나 · 빨강: 적 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방)   ◆ 이벤트   보라 원: 탈출구 근처   보라 영역: 저주의 안개', V.area.w, 11, false, false, 13), V.area.x, V.area.y + V.area.h + 6, 11, T.textDim, 'left', false, 13);
+  text(ctx, fit(ctx, '▲ 나 · 초록 별: 층 목표 · 빨강: 적 · 하늘색: 파티원   ■ 상자(파랑: 잠긴 방)   ◆ 이벤트   보라 원: 탈출구 근처   보라 영역: 저주의 안개', V.area.w, 11, false, false, 13), V.area.x, V.area.y + V.area.h + 6, 11, T.textDim, 'left', false, 13);
 }
 
 // ---- 전체화면 버튼·안내 ----------------------------------------------------------

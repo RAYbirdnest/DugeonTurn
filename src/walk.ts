@@ -1,4 +1,5 @@
 // 길 찾기와 자동 탐험 (v6.8): 본 적 있는 칸만 밟는다. 게임 규칙을 바꾸지 않고 갈 곳만 골라 준다.
+import { goalMarks } from './sim/goals';
 import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL } from './sim/constants';
 import { G_SPIKE, G_STAIRS, groundBlocked } from './sim/ground';
 import { isInfernoLavaTile } from './sim/sim';
@@ -95,13 +96,17 @@ export function nearestTo(state: GameState, x: number, y: number, within = 999):
   return best;
 }
 
-export type Place = 'stairs' | 'exit' | 'loot';
+export type Place = 'stairs' | 'exit' | 'loot' | 'goal';
 
 /** 지도에서 아는 곳: 계단 · 열린 탈출구(정확한 자리를 모르면 그 근처) · 남은 상자. 없으면 null */
 export function knownPlace(state: GameState, what: Place): { x: number; y: number; sure: boolean } | null {
   const W = state.width;
   const h = state.hero;
   const near = <T extends { x: number; y: number }>(list: T[]): T | null => list.sort((a, b) => Math.abs(a.x - h.x) + Math.abs(a.y - h.y) - Math.abs(b.x - h.x) - Math.abs(b.y - h.y))[0] ?? null;
+  if (what === 'goal') {
+    const g = near(goalMarks(state).map((q) => ({ x: q.x, y: q.y })));
+    return g === null ? null : { ...g, sure: true };
+  }
   if (what === 'stairs') {
     const i = state.ground?.findIndex((g, k) => g === G_STAIRS && state.explored[k] !== 0) ?? -1;
     return i < 0 ? null : { x: i % W, y: Math.floor(i / W), sure: true };
@@ -126,6 +131,7 @@ export function finds(state: GameState): Map<string, string> {
   for (const s of state.sites) if (!s.used && seen(s.x, s.y)) out.set(`s${s.x},${s.y}`, '살펴볼 곳을 찾았다');
   for (const d of state.devices ?? []) if (!d.used && seen(d.fx, d.fy)) out.set(`d${d.fx},${d.fy}`, '만져 볼 장치를 찾았다');
   for (const e of state.exits) if (e.open && seen(e.x, e.y)) out.set(`e${e.x},${e.y}`, '탈출구를 찾았다');
+  for (const q of goalMarks(state)) if (state.goal?.foe === undefined && seen(q.x, q.y)) out.set(`q${q.x},${q.y}`, `층 목표: ${q.label}을(를) 찾았다`);
   const g = state.goblinMerchant ?? null;
   if (g !== null && seen(g.x, g.y)) out.set('g', '고블린 상인을 찾았다');
   if (knownPlace(state, 'stairs') !== null) out.set('stairs', '아래로 가는 계단을 찾았다');

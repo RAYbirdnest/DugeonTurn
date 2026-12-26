@@ -160,7 +160,7 @@ export function rangedDistPct(h: Hero, dist: number): number {
 }
 
 function powerBonusOf(h: Hero, dmgType: DmgType): number {
-  return (dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct) + (h.camp?.powerPct ?? 0);
+  return (dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct) + (h.camp?.powerPct ?? 0) + (h.blessPct ?? 0);
 }
 
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */

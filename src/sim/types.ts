@@ -1,3 +1,4 @@
+import type { BoonId, FloorGoal } from './goals';
 import type { TraitId } from './squads';
 import type { DeedId } from './deeds';
 import type { Device } from './devices';
@@ -23,6 +24,8 @@ export type Cmd =
   | { kind: 'check'; id: number; grade: Grade; offsetMs: number }
   /** 층계로 내려가기 (v5.0) */
   | { kind: 'descend'; /** 파티: 동료의 제안을 미룬다 */ no?: boolean }
+  /** 층 목표 보상 고르기 (v6.9) */
+  | { kind: 'boon'; pick: BoonId }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 · runeScore: 마법사 룬 · meleeScore: 근거리 공격 기믹(0~100) */
@@ -407,6 +410,9 @@ export interface PerkRunFx {
 }
 
 export interface Hero {
+  /** 아직 고르지 않은 층 목표 보상 수 · 이 판의 피해 축복 % (goals.ts, v6.9) */
+  boons?: number;
+  blessPct?: number;
   /** 이번 판에서 한 일 (deeds.ts, 도감과 업적) */
   deeds?: Partial<Record<DeedId, number>>;
   /** v1.3 퍽 전투 상태 */
@@ -603,6 +609,8 @@ export interface Monster {
   /** 짜인 무리 이름표 (처음 깨어날 때 한 번 알리고 지운다) · 정예 특성 (squads.ts, v6.6) */
   band?: string;
   trait?: TraitId;
+  /** 층 목표의 적: 간수 · 표적 (goals.ts) */
+  mark?: string;
   /** 순찰대: 돌아다니는 방 번호들과 지금 차례 */
   tour?: { rooms: number[]; at: number };
   /** 도망쳐 동료를 부르러 가는 곳 (한 번만) */
@@ -1005,6 +1013,8 @@ export interface RunInfo {
   /** 저주받은 유물이 놓인 곳 (아직 안 주웠을 때) · 들고 있다 */
   relic?: { x: number; y: number };
   carry?: boolean;
+  /** 이룬 층 목표 수 (v6.9) */
+  goals?: number;
 }
 
 export interface GameState {
@@ -1034,6 +1044,8 @@ export interface GameState {
   spikesOff?: boolean;
   warmed?: number[];
   run?: RunInfo;
+  /** 이 층의 목표 (goals.ts, v6.9) */
+  goal?: FloorGoal;
   tick: number;
   width: number;
   height: number;
