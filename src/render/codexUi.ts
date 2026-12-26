@@ -13,6 +13,7 @@ import {
   researchLevel,
   researchNeed,
   SITES,
+  HALLS,
   WEAPON_LIST,
   type Feat,
   type Records,
@@ -40,7 +41,7 @@ const CHIPS: Readonly<Record<View, readonly string[]>> = {
   feat: FEAT_CATS.map((c) => c.name),
   mon: THEMES.map((t) => THEME_LABEL[t]),
   gear: ['무기', '유물', '이름난 장비'],
-  site: ['지형과 장치', '던전 변수'],
+  site: ['지형과 장치', '목표와 방', '던전 변수'],
 };
 /** 고른 탭 · 칩 · 쪽 · 칸 (화면을 나갔다 와도 그대로) */
 const ui = { view: 'feat' as View, chip: { feat: 0, mon: 0, gear: 0, site: 0 } as Record<View, number>, page: 0, sel: {} as Record<string, string>, skip: 0, over: 0, find: '' };
@@ -52,7 +53,7 @@ function entries(): string[] {
   const c = ui.chip[ui.view];
   if (ui.view === 'mon') return MON_PAGES[THEMES[c]].map((k) => `m:${k}`);
   if (ui.view === 'gear') return c === 0 ? WEAPON_LIST.map((w) => `w:${w}`) : c === 1 ? ARTIFACT_IDS.map((a) => `a:${a}`) : NAMED_LIST.map((n) => `n:${n}`);
-  return c === 0 ? SITES.map((s) => `s:${s.id}`) : MUTATOR_LIST.map((m) => `u:${m}`);
+  return c === 0 ? SITES.map((s) => `s:${s.id}`) : c === 1 ? HALLS.map((s) => `h:${s.id}`) : MUTATOR_LIST.map((m) => `u:${m}`);
 }
 /** 받을 것이 먼저, 그다음 진행 중, 끝난 것은 뒤로 */
 function featList(r: Records): Feat[] {
@@ -186,8 +187,9 @@ function put(ctx: Ctx, img: HTMLImageElement | HTMLCanvasElement, r: Rect): void
 }
 
 /** 장치와 변수의 작은 그림 */
-function siteIcon(ctx: Ctx, id: string, r: Rect): void {
-  const art = SITES.find((s) => s.id === id)?.art;
+function siteIcon(ctx: Ctx, id: string, r: Rect, have = true): void {
+  const hall = HALLS.find((s) => s.id === id);
+  const art = hall?.art ?? SITES.find((s) => s.id === id)?.art;
   const img = art === undefined ? null : propImage(art);
   if (img !== null) {
     if (id === 'spike') for (const k of [-1, 0, 1]) put(ctx, img, { x: r.x + r.w * (0.32 + k * 0.26), y: r.y, w: r.w * 0.36, h: r.h });
@@ -200,6 +202,18 @@ function siteIcon(ctx: Ctx, id: string, r: Rect): void {
   ctx.save();
   ctx.lineWidth = Math.max(1.5, u * 0.12);
   ctx.lineCap = ctx.lineJoin = 'round';
+  if (hall !== undefined) {
+    // 그림이 오기 전: 이름의 첫 글자를 새긴 둥근 문장
+    ctx.fillStyle = '#1c1611';
+    ctx.strokeStyle = hall.color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.82, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    txt(ctx, have ? hall.glyph : '?', cx, cy + u * 0.04, u * 0.9, hall.color, { align: 'center', bold: true, title: true, baseline: 'middle' });
+    ctx.restore();
+    return;
+  }
   const blob = (fill: string, stroke: string, ry: number): void => {
     ctx.fillStyle = fill;
     ctx.strokeStyle = stroke;
@@ -427,7 +441,7 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
     const have = rec.seen.includes(id);
     ctx.save();
     if (!have) ctx.globalAlpha = 0.16;
-    siteIcon(ctx, key, { x: inner.x + inner.w * 0.1, y: inner.y + inner.h * 0.18, w: inner.w * 0.8, h: inner.h * 0.64 });
+    siteIcon(ctx, key, { x: inner.x + inner.w * 0.1, y: inner.y + inner.h * 0.18, w: inner.w * 0.8, h: inner.h * 0.64 }, have);
     ctx.restore();
     if (kind === 'u') {
       const m = MUTATORS[key as keyof typeof MUTATORS];
@@ -436,10 +450,11 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
       if (have) f.line(m.good, T.ok, { gap: 3 });
       return;
     }
-    const q = SITES.find((x) => x.id === key);
+    const hall = kind === 'h' ? HALLS.find((x) => x.id === key) : undefined;
+    const q = hall ?? SITES.find((x) => x.id === key);
     if (q === undefined) return;
-    const f = title(have ? q.name : '알 수 없음', '지형과 장치', have ? T.goldHi : T.textDim);
-    f.line(have ? q.desc : '던전에서 가까이 가면 적힌다', have ? T.text : T.textDim, { gap: 4 });
+    const f = title(have ? q.name : '알 수 없음', hall === undefined ? '지형과 장치' : hall.goal ? '층 목표' : '판단하는 방', have ? T.goldHi : T.textDim);
+    f.line(have ? q.desc : hall?.goal === true ? '던전에서 이 목표를 만나면 적힌다' : '던전에서 가까이 가면 적힌다', have ? T.text : T.textDim, { gap: 4 });
     if (have) f.line(q.tip, T.info, { gap: 4 });
   }
 }
@@ -498,13 +513,13 @@ function drawCell(ctx: Ctx, r: Rect, s: number, rec: Records, id: string, on: bo
   const key = id.slice(2);
   const have = kind === 'm' ? researchLevel(rec, key as MonsterKind) > 0 : rec.seen.includes(id);
   rowPlate(ctx, r, { selected: on, dim: !have });
-  if (kind === 's' || kind === 'u') {
+  if (kind === 's' || kind === 'u' || kind === 'h') {
     const q = r.h - 10;
     ctx.save();
     if (!have) ctx.globalAlpha = 0.16;
-    siteIcon(ctx, key, { x: r.x + 8, y: r.y + 5, w: q, h: q });
+    siteIcon(ctx, key, { x: r.x + 8, y: r.y + 5, w: q, h: q }, have);
     ctx.restore();
-    const name = !have ? '???' : kind === 'u' ? MUTATORS[key as keyof typeof MUTATORS].name : (SITES.find((x) => x.id === key)?.name ?? '');
+    const name = !have ? '???' : kind === 'u' ? MUTATORS[key as keyof typeof MUTATORS].name : ((kind === 'h' ? HALLS : SITES).find((x) => x.id === key)?.name ?? '');
     const size = UI.compact ? 13.5 : 14.5 * s;
     txt(ctx, fit(ctx, name, r.w - q - 24, size, true, false, size + 2), r.x + q + 16, r.y + r.h / 2 + 1, size, have ? T.text : T.textFaint, { bold: true, baseline: 'middle', maxPx: size + 2 });
     return;

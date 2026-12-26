@@ -9,6 +9,8 @@ export type DeedId =
   | 'pit' | 'blast' | 'spike' | 'fire' | 'bump' | 'chain'
   // 던전
   | 'light' | 'dark' | 'bell' | 'lever' | 'tablet' | 'crack' | 'lock' | 'chest' | 'potion'
+  // 층 목표와 판단하는 방 (v7.1)
+  | 'goal' | 'goal_seals' | 'goal_captive' | 'goal_hunt' | 'goal_altar' | 'goal_beacons' | 'goal3' | 'riddle' | 'arena5' | 'greed' | 'melt' | 'undoom'
   // 보스마다의 재주
   | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar'
   // 함께

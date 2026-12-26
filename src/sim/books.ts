@@ -124,12 +124,12 @@ export function bookLines(item: Pick<Item, 'baseId' | 'book'>, value: number): s
   if (b === null) return null;
   if (b.kind === 'perk') {
     const p = perkDef(b.id);
-    return [`퍽 서적 · ${value}골드`, `${p?.name ?? b.id}: ${p?.desc ?? ''}`, '모험가가 로비 직업 탭(모험가)에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
+    return [`퍽 서적 · ${value}골드`, `${p?.name ?? b.id}: ${p?.desc ?? ''}`, '모험가가 로비 모험가 탭에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
   }
   const sid = b.id as SkillId;
   const fam = CLASS_IDS.find((c) => CLASS_SKILLS[c].includes(sid));
   const where = fam === 'mage' ? '마법 무기를 들었을 때 스크롤북 주문으로' : fam !== undefined ? `${WEAPON_FAMILY_LABEL[fam]} 계열 무기를 들었을 때` : '';
-  return [`스킬 서적 · ${value}골드`, `${SKILLS[sid].name}: ${where} 쓴다`, '모험가가 로비 직업 탭(모험가)에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
+  return [`스킬 서적 · ${value}골드`, `${SKILLS[sid].name}: ${where} 쓴다`, '모험가가 로비 모험가 탭에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
 }
 
 export function bookOf(item: Pick<Item, 'baseId' | 'book'>): { kind: BookKind; id: string } | null {

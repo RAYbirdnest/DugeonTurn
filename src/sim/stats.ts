@@ -258,7 +258,7 @@ export function statHeadline(key: StatKey, v: number): string {
   const sign = (n: number): string => `${n >= 0 ? '+' : ''}${n}`;
   switch (key) {
     case 'agi':
-      return `행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% · 스테미너 ${Math.floor(curve(CURVES.staminaMax, v) / 10)}`;
+      return `행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% (추가 행동이 차는 속도)`;
     case 'det':
       return `이동 속도 ${sign(curve(CURVES.moveSpeed, v))}%`;
     case 'dex':

@@ -79,7 +79,7 @@ export function trainCurrentText(key: TrainKey, level: number): string {
   const lv = Math.max(0, Math.min(TRAIN_MAX_LEVEL, Math.floor(level)));
   switch (key) {
     case 'endurance':
-      return `싸움이 없을 때 체력 회복 +${trainValue(30, lv) * 2}%`;
+      return `쉴 때 체력 회복 +${trainValue(30, lv) * 2}%`;
     case 'strength':
       return `주는 피해 +${trainValue(10, lv)}%`;
     case 'vitality':

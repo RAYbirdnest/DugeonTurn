@@ -1845,7 +1845,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
   });
   if (!mage) {
     const note = { x: C.slots[2].x, y: C.slots[2].y, w: C.slots[3].x + C.slots[3].w - C.slots[2].x, h: C.slots[2].h };
-    txt(ctx, fit(ctx, '전투 버튼: 직업 1 · 직업 2', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
+    txt(ctx, fit(ctx, UI.touch ? '던전에서 스킬 버튼으로 쓴다' : '던전에서 스킬 버튼이나 숫자 키로 쓴다', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
   }
   const pool = CLASS_SKILLS[info.selected];
   const rows = skillListRects(C, info.selected);
@@ -1890,7 +1890,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     richText(ctx, segs, textX, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, { maxW: Math.max(40, r.x + r.w - rightReserve - textX), maxPx: m1 });
     if (two) txt(ctx, fit(ctx, sk.desc ?? '', Math.max(40, r.x + r.w - 12 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
     ctx.restore();
-    const tag = !unlocked ? `Lv ${need}` : on ? (mage ? `${slot + 1}번` : `직업 ${slot + 1}`) : '';
+    const tag = !unlocked ? `Lv ${need}` : on ? (mage ? `${slot + 1}번` : `스킬 ${slot + 1}`) : '';
     if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true, maxPx: m2 });
   });
 }
