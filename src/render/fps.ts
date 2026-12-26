@@ -1,5 +1,8 @@
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
+import { isRoomKind } from '../sim/rooms';
+import { roleOf } from '../sim/roles';
+import { inStance, isUnder } from '../sim/tricks';
 import { drawGoal } from './goalArt';
 import { shieldUp } from '../sim/combat';
 import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '../sim/constants';
@@ -1230,13 +1233,48 @@ function occluded(ctx: CanvasRenderingContext2D, c: Cam, x0: number, x1: number,
 const lightAt = (z: number): number => cl(1.3 / (1 + z * z * 0.085));
 
 /** 작은 몬스터 · 큰 몬스터 */
-const SIZE: Partial<Record<string, number>> = { rat: 0.56, slime: 0.66, spider: 0.66, goblin: 0.78, hellImp: 0.78, mimic: 0.7, graveHound: 0.7, emberWisp: 0.66, chainWarden: 1.02, skeletonArcher: 0.88, orc: 0.96, magmaGolem: 1.0, stalker: 1.04 };
+const SIZE: Partial<Record<string, number>> = { rat: 0.56, slime: 0.66, spider: 0.66, goblin: 0.78, hellImp: 0.78, mimic: 0.7, graveHound: 0.7, emberWisp: 0.66, boneCaller: 0.9, tunnelWorm: 0.72, hollowArmor: 1, bloodBat: 0.6, ashHusk: 0.9, doomRinger: 0.96, chainWarden: 1.02, skeletonArcher: 0.88, orc: 0.96, magmaGolem: 1.0, stalker: 1.04 };
 /** 정예 특성마다 발밑 고리와 이름 색 */
 const TRAIT_COLOR: Readonly<Record<TraitId, string>> = { chief: '#ffd24a', swift: '#7fe0ff', spite: '#ff9a4a', blood: '#ff6a80' };
 
 function sizeOf(state: GameState, m: Monster): number {
   const def = defOf(state, m);
-  return SIZE[m.kind] ?? (def.boss === true ? 1.12 : def.named !== undefined ? 1.04 : 0.88);
+  return (SIZE[m.kind] ?? (def.boss === true ? 1.12 : def.named !== undefined ? 1.04 : 0.88)) * (m.echo === true && roleOf(m.kind) === 'split' ? 0.68 : 1);
+}
+
+/** 땅속으로 들어간 자리의 흙더미 */
+function drawMound(ctx: CanvasRenderingContext2D, x: number, y: number, h: number, now: number): void {
+  const g = ctx.createLinearGradient(0, y - h * 0.2, 0, y);
+  g.addColorStop(0, '#7a5a3a');
+  g.addColorStop(1, '#2e2014');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(x - h * 0.36, y);
+  ctx.quadraticCurveTo(x - h * 0.24, y - h * 0.16, x - h * 0.08, y - h * 0.18);
+  ctx.quadraticCurveTo(x + h * 0.02, y - h * (0.24 + 0.012 * Math.sin(now / 160)), x + h * 0.12, y - h * 0.16);
+  ctx.quadraticCurveTo(x + h * 0.28, y - h * 0.12, x + h * 0.36, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#8f6e4a';
+  for (const [dx, dy, r] of [[-0.2, 0.05, 0.03], [0.06, 0.13, 0.035], [0.22, 0.04, 0.026], [-0.06, 0.07, 0.022]]) {
+    ctx.beginPath();
+    ctx.ellipse(x + h * dx, y - h * dy, h * r, h * r * 0.75, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** 반격 자세: 발밑에서 몸을 감싸는 금빛 고리 */
+function drawStance(ctx: CanvasRenderingContext2D, x: number, y: number, h: number, now: number): void {
+  ctx.save();
+  ctx.strokeStyle = '#ffd24a';
+  for (const k of [0, 1]) {
+    ctx.globalAlpha = 0.75 - k * 0.35;
+    ctx.lineWidth = Math.max(2, h * (0.014 - k * 0.004));
+    ctx.beginPath();
+    ctx.ellipse(x, y - h * (0.02 + k * 0.42), h * (0.36 + 0.01 * Math.sin(now / 420 + k)), h * 0.075, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m: Monster, e: Ent, now: number, sel: boolean): void {
@@ -1277,6 +1315,8 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
       ctx.stroke();
     }
     if (big0) drawBossAura(ctx, m, X, gy, hh, now, soft);
+    if (die === 0 && isUnder(m)) return drawMound(ctx, X, gy, hh, now);
+    if (die === 0 && inStance(m)) drawStance(ctx, X, gy, hh, now);
     ctx.translate(X, gy);
     ctx.rotate(back * 0.13 * e.dir + (e.move === 'swipe' ? lean * 0.16 * e.dir : 0) + (po === null ? 0 : po.side * (po.wind * 0.1 - po.strike * 0.16)) + (cutDie ? 0 : die * 0.5 * e.dir) + (m.groggy > 0 ? Math.sin(now / 260) * 0.05 : 0));
     if (img === null) {
@@ -1371,6 +1411,15 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
     const toPal = wind.who !== undefined && wind.who !== state.me;
     label = `! ${wind.name}${toPal ? ' → 동료' : ''}${wind.delay > 0 ? ` (${wind.delay + 1}턴)` : ''}`;
     color = toPal ? '#a8dcff' : '#ffb090';
+  } else if ((m.doom ?? 0) > 0) {
+    label = `종말까지 ${m.doom}턴 · 때려서 끊기`;
+    color = '#ff9a7a';
+  } else if (inStance(m)) {
+    label = '반격 자세 · 치면 되받아친다';
+    color = '#ffd24a';
+  } else if (m.raise !== undefined) {
+    label = '쓰러진 자를 부르는 중';
+    color = '#d8c8ff';
   } else if (calm) {
     const see = m.mood !== 'sleep' && seesMe(state, m);
     label = m.mood === 'sleep' ? '잠듦 · 기습할 수 있다' : see ? '이쪽을 보고 있다' : '등을 돌렸다 · 기습할 수 있다';
@@ -2150,7 +2199,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   for (const s of state.sites) {
     if (!lit(s.x, s.y)) continue;
     const si = SITE_INFO[s.kind];
-    add(s.x + 0.5, s.y + 0.5, () => drawThing(ctx, c, s.x, s.y, 0.62, getDungeonImage('site'), { now, alpha: s.used ? 0.35 : 1, ...(s.used ? {} : { glow: si.color, label: si.name, labelColor: si.color }) }));
+    add(s.x + 0.5, s.y + 0.5, () => drawThing(ctx, c, s.x, s.y, 0.62, (isRoomKind(s.kind) ? propImage(`props/room_${s.kind}.webp`) : null) ?? getDungeonImage('site'), { now, alpha: s.used ? 0.35 : 1, ...(s.used ? {} : { glow: si.color, label: si.name, labelColor: si.color }) }));
   }
   for (const e of state.exits) {
     if ((!e.open && !e.fixed) || !isVisible(state, e.x, e.y)) continue;

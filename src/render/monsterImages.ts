@@ -32,6 +32,12 @@ const ALL_KINDS: Record<MonsterKind, true> = {
   ashShaman: true,
   chainWarden: true,
   emberWisp: true,
+  boneCaller: true,
+  tunnelWorm: true,
+  hollowArmor: true,
+  bloodBat: true,
+  ashHusk: true,
+  doomRinger: true,
   warlordAskar: true,
 
   goblin: true,

@@ -1,6 +1,6 @@
 // 던전 이벤트 선택지 창: 이벤트 자리를 밟으면 화면 가운데에 뜬다 (게임은 멈추지 않는다).
 // 선택지마다 스탯 조건(문턱·확률)과 결과 미리보기. 마지막은 '그냥 지나간다'.
-import { SITE_INFO, siteOptions } from '../sim/sites';
+import { SITE_INFO, siteDesc, siteOptions } from '../sim/sites';
 import type { GameState, Site } from '../sim/types';
 import { fontPx, inRect, UI, type Rect } from './layout';
 import { fit, hot, panel, pressFx, ripplesIn, rowPlate, T, txt, wrap } from './theme';
@@ -42,7 +42,7 @@ export function drawSitePrompt(ctx: CanvasRenderingContext2D, w: number, h: numb
   const bwGuess = Math.min(UI.compact ? 470 : 540, w - 40);
   const descMax = 16;
   const descLh = fontPx(UI.compact ? 12 : 13, descMax) + 4;
-  const descLines = wrap(ctx, info.desc, bwGuess - 28, UI.compact ? 12 : 13, false, descMax).slice(0, 2);
+  const descLines = wrap(ctx, siteDesc(state, site), bwGuess - 28, UI.compact ? 12 : 13, false, descMax).slice(0, 2);
   const L = layout(w, h, opts.length, descLines.length);
   panel(ctx, L.box, { tone: 'raised', accent: info.color, glow: true });
   const titleMax = UI.compact ? 19 : 23;
@@ -84,7 +84,7 @@ export function hitSitePrompt(ctx: CanvasRenderingContext2D, w: number, h: numbe
   if (site === null) return null;
   const opts = siteOptions(state, site);
   const bwGuess = Math.min(UI.compact ? 470 : 540, w - 40);
-  const descLines = wrap(ctx, SITE_INFO[site.kind].desc, bwGuess - 28, UI.compact ? 12 : 13, false, 16).slice(0, 2);
+  const descLines = wrap(ctx, siteDesc(state, site), bwGuess - 28, UI.compact ? 12 : 13, false, 16).slice(0, 2);
   const L = layout(w, h, opts.length, descLines.length);
   for (let i = 0; i < L.rows.length; i++) if (inRect(L.rows[i], x, y)) return i === opts.length - 1 ? -1 : i;
   return inRect(L.box, x, y) ? -2 : null;

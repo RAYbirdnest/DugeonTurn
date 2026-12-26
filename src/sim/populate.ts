@@ -1,5 +1,6 @@
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
+import { ROOM_KINDS } from './rooms';
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
 import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
@@ -271,7 +272,8 @@ export function populateDungeon(state: GameState): void {
     const room = siteRooms.splice(rng.int(0, siteRooms.length - 1), 1)[0];
     const p = spot(room, true);
     if (p === null) continue;
-    const kind = pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
+    // 층마다 하나는 판단하는 방 (v7.0)
+    const kind = k === 0 && floor !== undefined ? rng.pick(ROOM_KINDS) : pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
     state.sites.push({ id: state.sites.length + 1, kind, x: p.x, y: p.y, used: false });
   }
 

@@ -176,6 +176,13 @@ export type MonsterKind =
   | 'ashShaman'
   | 'chainWarden'
   | 'emberWisp'
+  // v7.0
+  | 'boneCaller'
+  | 'tunnelWorm'
+  | 'hollowArmor'
+  | 'bloodBat'
+  | 'ashHusk'
+  | 'doomRinger'
   | 'warlordAskar';
 /** 던전 테마 (v0.31: 지하미궁 · 저주받은 성) */
 export type DungeonTheme = 'dungeon' | 'castle' | 'inferno';
@@ -854,21 +861,21 @@ export interface NamedLoot {
 }
 
 /** 던전에 무작위로 배치되는 일반 몬스터 10종 (추격자는 탈출을 시작하면, 미믹은 상자에서, 보스·네임드는 따로) */
-export const MONSTER_KIND_LIST: readonly MonsterKind[] = ['goblin', 'skeletonArcher', 'ghoul', 'rat', 'spider', 'skeletonWarrior', 'orc', 'cultist', 'wraith', 'slime'];
+export const MONSTER_KIND_LIST: readonly MonsterKind[] = ['goblin', 'skeletonArcher', 'ghoul', 'rat', 'spider', 'skeletonWarrior', 'orc', 'cultist', 'wraith', 'slime', 'boneCaller', 'tunnelWorm'];
 /** 보스방에 나오는 보스 */
 export const BOSS_KINDS: readonly MonsterKind[] = ['boneKing', 'fleshGolem'];
 /** 낮은 확률로 나오는 네임드 */
 export const NAMED_KINDS: readonly MonsterKind[] = ['namedGoblin', 'namedGhoul', 'namedWraith', 'namedOrc'];
 
 /** 저주받은 성 무작위 배치 일반 몬스터 4종 (저주받은 기사·석상 가고일·흡혈귀 귀족·원혼 밴시) */
-export const CASTLE_MONSTER_KIND_LIST: readonly MonsterKind[] = ['cursedKnight', 'gargoyle', 'vampireNoble', 'banshee', 'boltGuard', 'candleMaid', 'graveHound'];
+export const CASTLE_MONSTER_KIND_LIST: readonly MonsterKind[] = ['cursedKnight', 'gargoyle', 'vampireNoble', 'banshee', 'boltGuard', 'candleMaid', 'graveHound', 'hollowArmor', 'bloodBat'];
 /** 저주받은 성 보스 (백작 블라드) */
 export const CASTLE_BOSS_KINDS: readonly MonsterKind[] = ['countVlad', 'duchessIsolde'];
 /** 저주받은 성 네임드 (영주 발레리안) */
 export const CASTLE_NAMED_KINDS: readonly MonsterKind[] = ['lordValerian'];
 
 /** 불타는 심연 무작위 배치 일반 몬스터 4종 (지옥 임프·지옥 사냥개·화염 골렘·심연 악마) */
-export const INFERNO_MONSTER_KIND_LIST: readonly MonsterKind[] = ['hellImp', 'hellhound', 'magmaGolem', 'abyssDemon', 'ashShaman', 'chainWarden', 'emberWisp'];
+export const INFERNO_MONSTER_KIND_LIST: readonly MonsterKind[] = ['hellImp', 'hellhound', 'magmaGolem', 'abyssDemon', 'ashShaman', 'chainWarden', 'emberWisp', 'ashHusk', 'doomRinger'];
 /** 불타는 심연 보스 (지옥군주 말로크) */
 export const INFERNO_BOSS_KINDS: readonly MonsterKind[] = ['lordMalok', 'warlordAskar'];
 /** 불타는 심연 네임드 (잿빛 처형자) */
@@ -1599,6 +1606,115 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     skills: [sk('불씨 흩뿌리기', 'swipe', 13, 22, 95, 1, 2, 1, db('burn', 5, 3)), sk('불꽃 연타', 'multi', 13, 21, 105, 1, 1, 4)],
     xp: 17,
   },
+  // ---- v7.0: 새 행동을 하는 여섯 (tricks.ts) ----
+  boneCaller: {
+    name: '뼈 부름꾼',
+    glyph: '뼈',
+    color: '#d8d0b8',
+    hp: 60,
+    poise: 42,
+    atk: 9,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 38,
+    moveFill: 195,
+    guardPct: 14,
+    difficulty: 36,
+    supportDamage: 6,
+    traits: ['쓰러진 동료를 되살림', '뼛조각 던지기'],
+    skills: [sk('뼛조각 비', 'parry', 15, 22, 105, 1, 3), sk('무덤의 손', 'swipe', 13, 20, 115, 1, 2, 1, db('slow', 4))],
+    xp: 14,
+  },
+  tunnelWorm: {
+    name: '굴파기 벌레',
+    glyph: '굴',
+    color: '#a8845a',
+    hp: 84,
+    poise: 60,
+    atk: 12,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 36,
+    moveFill: 190,
+    guardPct: 14,
+    difficulty: 36,
+    supportDamage: 6,
+    traits: ['땅속으로 이동', '빗나가면 휘청임'],
+    skills: [sk('씹어 부수기', 'parry', 17, 26, 105, 1, 1, 1, db('bleed', 4, 3)), sk('꼬리 후리기', 'swipe', 14, 22, 110, 1, 1)],
+    xp: 15,
+  },
+  hollowArmor: {
+    name: '빈 갑옷',
+    glyph: '갑',
+    color: '#8a98b0',
+    hp: 96,
+    poise: 82,
+    atk: 12,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 35,
+    moveFill: 185,
+    guardPct: 20,
+    difficulty: 40,
+    supportDamage: 6,
+    traits: ['반격 자세', '한 턴 기다리면 틈'],
+    skills: [sk('무게 실은 내려치기', 'parry', 19, 30, 110, 1, 1), sk('어깨로 밀기', 'multi', 15, 25, 105, 1, 1, 3)],
+    xp: 19,
+  },
+  bloodBat: {
+    name: '핏빛 박쥐',
+    glyph: '박',
+    color: '#c04858',
+    hp: 40,
+    poise: 30,
+    atk: 9,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 50,
+    moveFill: 330,
+    guardPct: 6,
+    difficulty: 37,
+    supportDamage: 6,
+    traits: ['치고 빠짐', '매우 빠름'],
+    skills: [sk('피의 회오리', 'swipe', 12, 20, 120, 1, 1, 1, db('bleed', 4, 2))],
+    xp: 12,
+  },
+  ashHusk: {
+    name: '재의 껍데기',
+    glyph: '껍',
+    color: '#a89a90',
+    hp: 76,
+    poise: 58,
+    atk: 12,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 37,
+    moveFill: 195,
+    guardPct: 16,
+    difficulty: 40,
+    supportDamage: 6,
+    traits: ['쓰러지면 둘로 갈라짐', '화상'],
+    skills: [sk('재 움켜쥐기', 'parry', 16, 27, 105, 1, 1, 1, db('burn', 4, 3)), sk('잿더미 휘두르기', 'swipe', 14, 24, 110, 1, 1)],
+    xp: 18,
+  },
+  doomRinger: {
+    name: '종말의 종지기',
+    glyph: '종',
+    color: '#b08ae0',
+    hp: 86,
+    poise: 58,
+    atk: 11,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 34,
+    moveFill: 175,
+    guardPct: 18,
+    difficulty: 42,
+    supportDamage: 6,
+    traits: ['종말을 셈', '때리면 끊김'],
+    skills: [sk('종추 휘두르기', 'swipe', 16, 26, 110, 1, 1), sk('낮은 울림', 'parry', 16, 24, 115, 1, 2, 1, db('weaken', 5))],
+    xp: 23,
+  },
   warlordAskar: {
     name: '화염 군단장 아스카르',
     glyph: '군',
@@ -1630,4 +1746,10 @@ export const STAND_IN: Readonly<Partial<Record<MonsterKind, { kind: MonsterKind;
   chainWarden: { kind: 'ashExecutioner', tint: '#8a5a3a' },
   emberWisp: { kind: 'hellImp', tint: '#ffb040' },
   warlordAskar: { kind: 'lordMalok', tint: '#c83028' },
+  boneCaller: { kind: 'cultist', tint: '#d8d0b0' },
+  tunnelWorm: { kind: 'slime', tint: '#8a6038' },
+  hollowArmor: { kind: 'cursedKnight', tint: '#7088b8' },
+  bloodBat: { kind: 'hellImp', tint: '#a01830' },
+  ashHusk: { kind: 'magmaGolem', tint: '#8a8078' },
+  doomRinger: { kind: 'ashShaman', tint: '#7a50c0' },
 };

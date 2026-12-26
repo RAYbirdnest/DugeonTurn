@@ -1,3 +1,4 @@
+import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { TraitId } from './squads';
 import type { DeedId } from './deeds';
@@ -295,7 +296,8 @@ export type SiteKind =
   | 'ghostChess'
   | 'frozenReliquary'
   | 'smugglerStash'
-  | 'knightGrave';
+  | 'knightGrave'
+  | RoomKind;
 
 /** 던전 이벤트 자리: 위에서 상호작용하면 선택지 창이 뜬다. 한 번 고르면 끝 (그냥 지나가면 다시 올 수 있다) */
 export interface Site {
@@ -304,6 +306,8 @@ export interface Site {
   x: number;
   y: number;
   used: boolean;
+  /** 판단하는 방의 진행 (rooms.ts, v7.0) */
+  room?: RoomData;
 }
 
 /** 던전 내 고블린 상인 판매 품목 */
@@ -609,6 +613,15 @@ export interface Monster {
   /** 짜인 무리 이름표 (처음 깨어날 때 한 번 알리고 지운다) · 정예 특성 (squads.ts, v6.6) */
   band?: string;
   trait?: TraitId;
+  /** 새 역할 (tricks.ts, v7.0): 되살리는 중인 번호 · 이미 되살아난 몸 · 되살아났거나 갈라진 것 · 땅속 · 반격 자세와 건드림 · 종말까지 남은 턴과 그동안 받은 피해 */
+  raise?: number;
+  risen?: boolean;
+  echo?: boolean;
+  under?: boolean;
+  stance?: boolean;
+  provoked?: boolean;
+  doom?: number;
+  doomHit?: number;
   /** 층 목표의 적: 간수 · 표적 (goals.ts) */
   mark?: string;
   /** 순찰대: 돌아다니는 방 번호들과 지금 차례 */
@@ -797,6 +810,8 @@ export interface TurnWind {
   bossTag?: Check['bossTag'];
   /** 돌진: 떨어질 때 몬스터가 이 줄을 따라 달린다 */
   charge?: boolean;
+  /** 땅속에서 솟구친다 (v7.0) */
+  burst?: boolean;
   /** 사슬: 맞으면 끌려간다 */
   pull?: boolean;
   /** 떨어진 자리에 거미줄을 남긴다 */

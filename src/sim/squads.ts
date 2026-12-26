@@ -22,18 +22,24 @@ export const SQUADS: Readonly<Record<DungeonTheme, readonly SquadDef[]>> = {
     { id: 'rite', name: '피의 의식', hint: '광신도가 오크를 치유한다. 광신도를 먼저 끊자', kinds: ['orc', 'cultist', 'orc', 'goblin'] },
     { id: 'nest', name: '거미굴', hint: '거미줄에 묶이면 망령이 등 뒤로 온다. 거미줄을 밟지 말자', kinds: ['spider', 'wraith', 'spider', 'wraith'] },
     { id: 'rot', name: '썩은 웅덩이', hint: '슬라임은 죽으면 터진다. 구울 옆에서 터뜨리자', kinds: ['ghoul', 'slime', 'slime', 'ghoul'] },
+    { id: 'crypt', name: '깨어나는 납골당', hint: '부름꾼이 쓰러진 해골을 다시 세운다. 부름꾼부터 끊자', kinds: ['skeletonWarrior', 'boneCaller', 'skeletonArcher', 'goblin'] },
+    { id: 'burrow', name: '벌레 굴', hint: '발밑이 붉어지면 앞이나 뒤로 벗어나자. 빗나간 벌레는 휘청인다', kinds: ['tunnelWorm', 'rat', 'tunnelWorm', 'rat'] },
   ],
   castle: [
     { id: 'guard', name: '성문 수비대', hint: '기사가 쇠뇌수 앞을 지킨다. 옆으로 돌아 쇠뇌수부터 노리자', kinds: ['cursedKnight', 'boltGuard', 'graveHound', 'boltGuard'] },
     { id: 'kennel', name: '무덤 사냥개', hint: '둘러싸이면 아프다. 벽이나 길목을 등지자', kinds: ['graveHound', 'graveHound', 'graveHound', 'graveHound'], more: 1 },
     { id: 'candle', name: '촛불 시중', hint: '시녀가 흡혈귀를 치유한다. 시녀를 먼저 끊자', kinds: ['vampireNoble', 'candleMaid', 'graveHound', 'candleMaid'] },
     { id: 'roof', name: '지붕 위의 눈', hint: '가고일의 돌진을 벽으로 흘리고, 밴시를 구석으로 몰자', kinds: ['gargoyle', 'banshee', 'gargoyle', 'banshee'] },
+    { id: 'hall', name: '갑옷 회랑', hint: '반격 자세를 잡은 갑옷은 치지 말고 다른 적을 치자', kinds: ['hollowArmor', 'boltGuard', 'hollowArmor', 'graveHound'] },
+    { id: 'swoop', name: '박쥐 떼', hint: '물고 빠진다. 곁에 붙은 순간을 노리자', kinds: ['bloodBat', 'bloodBat', 'bloodBat', 'bloodBat'], more: 1 },
   ],
   inferno: [
     { id: 'chain', name: '쇠사슬 처형대', hint: '사슬에 끌려가면 악마의 품이다. 같은 줄에 서지 말자', kinds: ['chainWarden', 'abyssDemon', 'emberWisp', 'chainWarden'] },
     { id: 'ash', name: '재의 제단', hint: '주술사가 골렘을 치유한다. 주술사를 먼저 끊자', kinds: ['magmaGolem', 'ashShaman', 'emberWisp', 'ashShaman'] },
     { id: 'blaze', name: '불꽃 추격대', hint: '불길을 등지면 갇힌다. 돌진을 벽으로 흘리자', kinds: ['hellhound', 'emberWisp', 'hellhound', 'emberWisp'] },
     { id: 'volley', name: '화염 사격대', hint: '골렘 뒤에서 임프가 쏜다. 벽 뒤로 끌어들여 임프부터 잡자', kinds: ['hellImp', 'magmaGolem', 'emberWisp', 'hellImp'] },
+    { id: 'knell', name: '종말의 행렬', hint: '종지기가 넷을 세기 전에 세게 때려 끊자', kinds: ['doomRinger', 'hellhound', 'emberWisp', 'hellImp'] },
+    { id: 'husks', name: '잿더미 무덤', hint: '쓰러지면 둘로 갈라진다. 여럿을 맞히는 공격을 아끼자', kinds: ['ashHusk', 'emberWisp', 'hellImp', 'ashHusk'] },
   ],
 };
 /** 층마다 방이 짜인 무리일 확률 % */

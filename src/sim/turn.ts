@@ -15,6 +15,7 @@ import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
 import { roleOf } from './roles';
+import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
 import { rngPercent } from './rng';
@@ -37,15 +38,15 @@ const HEAVY_CD_PCT = 80;
 const HEAVY_CHANCE = 40;
 const MAX_WINDS = 2;
 /** 동시에 예고할 수 있는 공격 수 (파티는 하나 더) */
-const maxWinds = (state: GameState): number => MAX_WINDS + (state.squad === null ? 0 : 1);
+export const maxWinds = (state: GameState): number => MAX_WINDS + (state.squad === null ? 0 : 1);
 /** 파티: 누구를 노린 공격인지 */
-const aimAt = (state: GameState): { who?: number } => (state.squad === null ? {} : { who: state.me });
+export const aimAt = (state: GameState): { who?: number } => (state.squad === null ? {} : { who: state.me });
 
 /** 싸움이 끝난 뒤 한 턴에 회복하는 체력 % */
 const REST_PCT = 1;
 
 /** 받침에 맞는 조사 */
-function josa(word: string, yes: string, no: string): string {
+export function josa(word: string, yes: string, no: string): string {
   const c = word.charCodeAt(word.length - 1) - 0xac00;
   return word + (c >= 0 && c < 11172 && c % 28 !== 0 ? yes : no);
 }
@@ -90,7 +91,7 @@ function oldDistance(state: GameState, m: Monster): number {
   return d <= 1 ? 1 : d <= 3 ? 2 : 3;
 }
 
-function freeTile(state: GameState, x: number, y: number): boolean {
+export function freeTile(state: GameState, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
   const i = y * state.width + x;
   return !isBlockingTile(state.tiles[i]) && state.collapsed[i] !== 1 && !groundBlocked(state, i) && monsterAt(state, x, y) === undefined && !heroAt(state, x, y);
@@ -649,7 +650,7 @@ function rolePower(state: GameState, m: Monster): number {
 }
 
 /** 몬스터의 한 대 (역할 배율 · 흡혈 포함) */
-function strike(state: GameState, m: Monster, raw: number, label: string, w?: TurnWind): boolean {
+export function strike(state: GameState, m: Monster, raw: number, label: string, w?: TurnWind): boolean {
   const power = rolePower(state, m);
   const before = state.hero.hp;
   const tag = power > 100 && roleOf(m.kind) === 'assassin' ? ' (등 뒤)' : '';
@@ -667,7 +668,7 @@ function strike(state: GameState, m: Monster, raw: number, label: string, w?: Tu
 }
 
 /** 조건에 맞는 옆 칸 중 점수가 가장 높은 곳으로 한 칸 */
-function stepBest(state: GameState, m: Monster, score: (x: number, y: number) => number): boolean {
+export function stepBest(state: GameState, m: Monster, score: (x: number, y: number) => number): boolean {
   let best = 0;
   let to: readonly [number, number] | null = null;
   for (const d of ALL_DIRS) {
@@ -692,6 +693,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
   const t = state.turn;
   const role = roleOf(m.kind);
   if (t === undefined || role === undefined) return false;
+  if (trickTurn(state, m, d, sight)) return true;
   const name = defOf(state, m).name;
   if (role === 'healer' && (m.roleCd ?? 0) <= 0) {
     const hurt = state.monsters.filter((o) => o !== m && o.alive && o.active && o.hp * 100 < o.maxHp * 70 && !isRealBoss(o) && cheb(o.x, o.y, m.x, m.y) <= 5 && hasLineOfSight(state, m.x, m.y, o.x, o.y)).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
@@ -703,7 +705,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
       return true;
     }
   }
-  if ((role === 'archer' || role === 'healer') && sight) {
+  if ((role === 'archer' || role === 'healer' || role === 'raiser') && sight) {
     // 붙으면 두 턴에 한 번 물러난다 (구석이면 못 물러난다)
     if (d <= 2 && (t.n + m.id) % 2 === 0) {
       const now = manhattan(m.x, m.y, h.x, h.y);
@@ -838,7 +840,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   while (m.moveGauge >= 1000 && !over(state)) {
     m.moveGauge -= 1000;
     if (manhattan(m.x, m.y, h.x, h.y) <= 1) break;
-    if (sight && (role === 'archer' || role === 'healer') && d <= 5) {
+    if (sight && (role === 'archer' || role === 'healer' || role === 'raiser') && d <= 5) {
       // 사수는 다가오지 않고 쏠 줄을 맞춘다
       stepBest(state, m, (x, y) => ((x === h.x || y === h.y) && manhattan(x, y, h.x, h.y) >= 2 && hasLineOfSight(state, x, y, h.x, h.y) ? 1 : 0));
       break;
@@ -1003,6 +1005,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     landWind(state, w);
     t = state.turn;
     if (w.charge === true && by.alive && by.groggy === 0 && !allOver(state)) runCharge(state, by, w);
+    if (w.burst === true && by.alive && !allOver(state)) burstOut(state, by, w);
     if (w.web === true && by.alive) t.zones.push({ tiles: w.tiles.filter((i) => i !== by.y * state.width + by.x), left: 8, lava: false, web: true });
     if (w.ult === true) ultDone(state, by, w);
     if (w.more !== true) state.monsters[w.monsterId].castingCheckId = -1;

@@ -137,6 +137,7 @@ import type { TurnWind, Check, CheckAffix, Cmd, CombatFx, Debuff, Encounter, Eve
 import { allOver, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { hasLineOfSight } from './vision';
 import { roleOf } from './roles';
+import { breakDoom, inStance, isUnder, splitOnDeath, STANCE_PCT, UNDER_PCT } from './tricks';
 import { FLEE_HIT_PCT, WARD_CUT_PCT, wardOf } from './tactics';
 import { CHIEF_CUT_PCT, CHIEF_RANGE, underChief } from './squads';
 import { clamp, manhattan, pct } from './util';
@@ -2275,9 +2276,17 @@ function damageMonster(
     // 방패병이 곁의 사수 · 치유사를 가려 준다
     const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
     if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
+    const under = isUnder(m);
+    if (under) finalDmg = Math.max(1, pct(finalDmg, UNDER_PCT));
+    // 반격 자세: 곁에서 때리면 받아 내고 곧바로 되받아친다
+    const parried = poise > 0 && inStance(m) && Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) <= 1;
+    if (parried) {
+      finalDmg = Math.max(1, pct(finalDmg, STANCE_PCT));
+      m.provoked = true;
+    }
     if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
     if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || ward, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || ward || under || parried, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -2292,6 +2301,7 @@ function damageMonster(
       log(state, 'perk', `진홍의 송곳니 3세트! 흡혈 +${leech}`, { fx: { target: 'hero', kind: 'heal', amount: leech, label: '선혈 갈증' } });
     }
   }
+  breakDoom(state, m, finalDmg);
   if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
   if (!rawBossDmg && kind === 'crit') addTrainXp(state, 'precision', 4);
@@ -2328,7 +2338,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.hp = 0;
   m.alive = false;
   m.engaged = -1;
-  state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
+  if (m.echo !== true) state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
   deed(state, `by_${state.hero.classId}`);
   if (isRealBoss(m)) bossFell(state);
   if (m.kind === 'lordMalok' && (m.boss?.ring ?? 0) >= 2) deedAll(state, 'sink');
@@ -2336,18 +2346,19 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   const def = defOf(state, m);
   const h = state.hero;
   if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name);
+  if (state.turn !== undefined) splitOnDeath(state, m);
   if (state.turn !== undefined && m.trait === 'chief') {
     // 대장이 쓰러지면 곁의 무리가 한 턴 얼어붙는다 (준비하던 공격도 끊긴다)
     const held = state.monsters.filter((o) => o !== m && o.alive && o.active && !isRealBoss(o) && Math.max(Math.abs(o.x - m.x), Math.abs(o.y - m.y)) <= CHIEF_RANGE + 1);
     for (const o of held) o.stun = Math.max(o.stun, TURN_TICKS);
     if (held.length > 0) log(state, 'groggy', `대장이 쓰러졌다! ${held.length}마리가 얼어붙었다`);
   }
-  const xp = pct(def.xp, runXpPct(state));
+  const xp = m.echo === true ? 0 : pct(def.xp, runXpPct(state));
   h.runXp = (h.runXp ?? 0) + xp;
   // 파티: 처치 기록과 경험치는 함께 있는 모두가 받는다
   state.squad?.forEach((p, i) => {
     if (i === state.me || !isActive(p)) return;
-    p.kills[m.kind] = (p.kills[m.kind] ?? 0) + 1;
+    if (m.echo !== true) p.kills[m.kind] = (p.kills[m.kind] ?? 0) + 1;
     p.hero.runXp = (p.hero.runXp ?? 0) + xp;
   });
   log(state, 'kill', `${def.name} 처치${xp > 0 ? ` · 경험치 +${xp}` : ''}`);
@@ -2375,7 +2386,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   if (frenzy > 0) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, frenzy));
   const poison = (m.debuffs ?? []).find((d) => d.kind === 'poison' && d.ticks > 0);
   const personalDone =
-    m.bossSummon === true
+    m.bossSummon === true || m.echo === true
       ? true
       : distributeRaidBossRewards(state, m, state.me, (bossId) => {
           const aEnc = state.encounter;
