@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 55f047f (v7.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 8721줄
+# neon-context-04-rest.txt · 코드 기준 커밋 fbbf310 (v7.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 8740줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -1161,7 +1161,7 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
 const MAX_ADV_LEVEL = 30;
 
 
-===== FILE: src/codex.ts (426줄) =====
+===== FILE: src/codex.ts (428줄) =====
 // 도감과 업적 (v6.4). 판에서 한 일(sim/deeds.ts)과 만난 것을 저장 데이터에 모은다. 화면은 render/codexUi.ts.
 import { GOALS, type GoalId } from './sim/goals';
 import { isRoomKind, ROOM_KINDS, type RoomKind } from './sim/rooms';
@@ -1364,6 +1364,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'glad3', cat: 'fight', name: '이름을 알리다', desc: '투기장에서 검투사 3명을 차례로 이기기', need: 3, count: d('glad'), gold: 200 },
   { id: 'glad6', cat: 'fight', name: '모래 위의 별', desc: '투기장에서 검투사 6명을 차례로 이기기', need: 6, count: d('glad'), gold: 400, title: '검투사' },
   { id: 'glad8', cat: 'fight', name: '빈 왕좌', desc: '이름 없는 챔피언까지 모두 이기기', need: 8, count: d('glad'), gold: 800, title: '투기장의 주인' },
+  { id: 'dpit', cat: 'fight', name: '발밑을 조심해', desc: '투기장에서 상대를 구덩이나 화로로 5번 밀어 넣기', need: 5, count: d('dpit'), gold: 200, title: '벼랑 끝 싸움꾼' },
   { id: 'dwin', cat: 'fight', name: '주먹으로 맺은 사이', desc: '파티원과의 결투에서 이기기', need: 1, count: d('dwin'), gold: 100 },
   { id: 'undoom', cat: 'fight', name: '아직은 때가 아니다', desc: '종말의 종지기가 세는 종말을 5번 끊기', need: 5, count: d('undoom'), gold: 180 },
   { id: 'cover', cat: 'fight', name: '등을 맡긴 사이', desc: '동료에게 떨어지는 공격을 완벽한 막기로 대신 막기 10번', need: 10, count: d('cover'), gold: 200, title: '수호자' },
@@ -1581,10 +1582,11 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
 export const titleText = (id: unknown): string => (typeof id === 'string' ? (FEAT_OF.get(id)?.title ?? '') : '');
 
 /** 투기장 결과를 적는다. rank: 이긴 검투사의 순서(1부터), pvp: 다른 사람에게 이겼다 */
-export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean }): Records {
+export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean; shoved?: number }): Records {
   const nd = { ...r.d };
   if (o.rank !== undefined) nd.glad = Math.max(nd.glad ?? 0, o.rank);
   if (o.pvp === true) nd.dwin = (nd.dwin ?? 0) + 1;
+  if ((o.shoved ?? 0) > 0) nd.dpit = (nd.dpit ?? 0) + (o.shoved ?? 0);
   return { ...r, d: nd };
 }
 
@@ -1912,8 +1914,9 @@ export function cleanDispatch(raw: unknown): DispatchInfo | undefined {
 }
 
 
-===== FILE: src/duelists.ts (84줄) =====
+===== FILE: src/duelists.ts (87줄) =====
 // 투기장 검투사와 빌린 장비 (v7.2). 검투사는 낮은 순위부터 차례로 겨룬다. 사람마다 버릇(되풀이하는 순서)이 있다.
+import type { ArenaId } from './sim/arenas';
 import { ADV_BASE_STAT, ADV_STAT_MAX, advPoints, CLASS_SKILLS, type ClassId, type SkillId } from './sim/data';
 import { advStarterKit } from './adventurer';
 import type { Fighter } from './sim/duel';
@@ -1936,17 +1939,19 @@ export interface Duelist {
   habit: Habit;
   /** 주는 피해 % */
   power: number;
+  /** 이 검투사와 싸우는 경기장 */
+  arena: ArenaId;
 }
 
 export const DUELISTS: readonly Duelist[] = [
-  { name: '덴', title: '견습 검투사', family: 'warrior', portrait: 0, level: 1, rarity: 'plain', hint: '두 번 치고 나면 꼭 막는다', line: '이, 이번에는 정말 이길 겁니다!', habit: { loop: ['attack', 'attack', 'guard'], keepPct: 90, readPct: 0, perfect: 0, great: 15 }, power: 70 },
-  { name: '모라', title: '뒷골목의 칼', family: 'rogue', portrait: 1, level: 4, rarity: 'plain', hint: '먼저 막고 나서 두 번 찌른다', line: '천천히 해. 네가 지치는 걸 보고 싶거든.', habit: { loop: ['guard', 'attack', 'attack'], keepPct: 85, readPct: 5, perfect: 5, great: 30 }, power: 85 },
-  { name: '하겐', title: '술통 부수는 자', family: 'barbarian', portrait: 2, level: 7, rarity: 'plain', hint: '좀처럼 막지 않고 몰아친다', line: '막는 건 겁쟁이나 하는 짓이다!', habit: { loop: ['attack', 'skill', 'attack', 'attack', 'kick'], keepPct: 85, readPct: 5, perfect: 0, great: 10 }, power: 88 },
-  { name: '시르', title: '바람 읽는 사수', family: 'ranger', portrait: 7, level: 7, rarity: 'common', hint: '쏘고 나면 자리를 옮긴다', line: '한 걸음만 더 와 봐.', habit: { loop: ['attack', 'move', 'skill', 'move'], keepPct: 80, readPct: 15, perfect: 10, great: 35 }, power: 100 },
-  { name: '오벨', title: '재가 된 학자', family: 'mage', portrait: 3, level: 7, rarity: 'common', hint: '주문을 쓴 다음에는 몸을 사린다', line: '자네의 움직임은 이미 책에 적혀 있네.', habit: { loop: ['skill', 'guard', 'skill', 'attack'], keepPct: 85, readPct: 10, perfect: 5, great: 30 }, power: 92 },
-  { name: '카르단', title: '무너지지 않는 벽', family: 'warrior', portrait: 4, level: 20, rarity: 'rare', hint: '두 번 막고 나서 걷어찬다', line: '칠 테면 쳐 보아라.', habit: { loop: ['guard', 'guard', 'kick', 'skill'], keepPct: 65, readPct: 40, perfect: 30, great: 45 }, power: 98 },
-  { name: '베사', title: '북쪽의 늑대', family: 'barbarian', portrait: 5, level: 25, rarity: 'rare', hint: '같은 것을 거듭하면 바로 읽는다', line: '네 숨소리만 들어도 다음 수를 안다.', habit: { loop: ['attack', 'kick', 'skill', 'guard'], keepPct: 45, readPct: 60, perfect: 25, great: 50 }, power: 108 },
-  { name: '이름 없는 챔피언', title: '투기장의 주인', family: 'rogue', portrait: 6, level: 30, rarity: 'legendary', hint: '버릇이 거의 없다. 나를 읽는 쪽은 상대다', line: '…', habit: { loop: ['attack', 'guard', 'skill', 'move', 'kick'], keepPct: 30, readPct: 65, perfect: 45, great: 45 }, power: 104 },
+  { name: '덴', title: '견습 검투사', family: 'warrior', portrait: 0, level: 1, rarity: 'plain', hint: '두 번 치고 나면 꼭 막는다', line: '이, 이번에는 정말 이길 겁니다!', habit: { loop: ['attack', 'attack', 'guard'], keepPct: 90, readPct: 0, perfect: 0, great: 15 }, power: 70, arena: 'pillars' },
+  { name: '모라', title: '뒷골목의 칼', family: 'rogue', portrait: 1, level: 4, rarity: 'plain', hint: '먼저 막고 나서 두 번 찌른다', line: '천천히 해. 네가 지치는 걸 보고 싶거든.', habit: { loop: ['guard', 'attack', 'attack'], keepPct: 85, readPct: 5, perfect: 5, great: 30 }, power: 85, arena: 'stones' },
+  { name: '하겐', title: '술통 부수는 자', family: 'barbarian', portrait: 2, level: 7, rarity: 'plain', hint: '좀처럼 막지 않고 몰아친다', line: '막는 건 겁쟁이나 하는 짓이다!', habit: { loop: ['attack', 'skill', 'attack', 'attack', 'kick'], keepPct: 85, readPct: 5, perfect: 0, great: 10 }, power: 88, arena: 'spikes' },
+  { name: '시르', title: '바람 읽는 사수', family: 'ranger', portrait: 7, level: 7, rarity: 'common', hint: '쏘고 나면 자리를 옮긴다', line: '한 걸음만 더 와 봐.', habit: { loop: ['attack', 'move', 'skill', 'move'], keepPct: 80, readPct: 15, perfect: 10, great: 35 }, power: 100, arena: 'pillars' },
+  { name: '오벨', title: '재가 된 학자', family: 'mage', portrait: 3, level: 7, rarity: 'common', hint: '주문을 쓴 다음에는 몸을 사린다', line: '자네의 움직임은 이미 책에 적혀 있네.', habit: { loop: ['skill', 'guard', 'skill', 'attack'], keepPct: 85, readPct: 10, perfect: 5, great: 30 }, power: 92, arena: 'fires' },
+  { name: '카르단', title: '무너지지 않는 벽', family: 'warrior', portrait: 4, level: 20, rarity: 'rare', hint: '두 번 막고 나서 걷어찬다', line: '칠 테면 쳐 보아라.', habit: { loop: ['guard', 'guard', 'kick', 'skill'], keepPct: 65, readPct: 40, perfect: 30, great: 45 }, power: 98, arena: 'pits' },
+  { name: '베사', title: '북쪽의 늑대', family: 'barbarian', portrait: 5, level: 25, rarity: 'rare', hint: '같은 것을 거듭하면 바로 읽는다', line: '네 숨소리만 들어도 다음 수를 안다.', habit: { loop: ['attack', 'kick', 'skill', 'guard'], keepPct: 45, readPct: 60, perfect: 25, great: 50 }, power: 108, arena: 'spikes' },
+  { name: '이름 없는 챔피언', title: '투기장의 주인', family: 'rogue', portrait: 6, level: 30, rarity: 'legendary', hint: '버릇이 거의 없다. 나를 읽는 쪽은 상대다', line: '…', habit: { loop: ['attack', 'guard', 'skill', 'move', 'kick'], keepPct: 30, readPct: 65, perfect: 45, great: 45 }, power: 104, arena: 'fires' },
 ];
 
 const MAIN: Readonly<Record<string, readonly [string, string | null]>> = { warrior: ['longsword', 'kiteShield'], barbarian: ['greataxe', null], rogue: ['dagger', 'dagger'], ranger: ['shortbow', null], mage: ['staff', null] };
@@ -5955,7 +5960,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1683줄) =====
+===== FILE: src/patchNotes.ts (1697줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5968,6 +5973,20 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '7.4',
+    date: '2026-12-27',
+    title: '다섯 개의 경기장',
+    items: [
+      '투기장에 경기장이 다섯 곳으로 늘었다: 네 기둥 마당 · 가시 마당 · 구덩이 마당 · 화로 마당 · 돌기둥 숲',
+      '구덩이를 등진 상대를 걷어차면 떨어져 다치고 다음 차례를 쉰다. 화로로 밀면 다치고 불이 붙는다. 밀어내는 스킬로도 된다',
+      '차기로 밀린 사람이 벽이나 기둥에 부딪히면 조금 더 다친다',
+      '가시는 네 차례마다 솟는다. 솟기 직전에는 바닥이 붉어지고 위쪽에 알려 준다',
+      '검투사마다 싸우는 경기장이 다르다. 파티원과의 결투는 경기장이 무작위로 정해지고, 「한 번 더」는 다른 경기장에서 열린다',
+      '검투사들도 지형을 안다. 가시를 피하고, 등 뒤가 위험하면 차기를 노린다',
+      '새 업적 「발밑을 조심해」와 칭호 「벼랑 끝 싸움꾼」',
+    ],
+  },
   {
     version: '7.3',
     date: '2026-12-26',

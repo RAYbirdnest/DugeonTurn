@@ -1,9 +1,9 @@
-# neon-context-03-main.txt · 코드 기준 커밋 55f047f (v7.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 10363줄
+# neon-context-03-main.txt · 코드 기준 커밋 fbbf310 (v7.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 10367줄
 
 
-===== FILE: src/main.ts (10363줄) =====
+===== FILE: src/main.ts (10367줄) =====
 import { josa } from './sim/turn';
-import { createDuelMatch, duelAuto, duelForfeit, duelIdle, duelOpenGuards, duelPick, duelReady, duelResolve, duelRivalDef, guardsReady, type Duel, type Fighter } from './sim/duel';
+import { createDuelMatch, duelAuto, duelForfeit, duelIdle, duelOpenGuards, duelPick, duelReady, duelResolve, duelRivalDef, guardsReady, pickArena, type Duel, type Fighter } from './sim/duel';
 import { mindGuard, mindPick, newMind, type Mind } from './sim/duelAi';
 import { DUELISTS, duelistFighter, evenFighter } from './duelists';
 import { drawDuelEnd, drawDuelHud, duelRects, type DuelHud } from './render/duelUi';
@@ -8732,6 +8732,7 @@ const DUEL_RULES = [
   '차기: 막는 상대의 자세를 무너뜨려 다음 차례를 쉬게 한다. 공격하는 상대를 차면 먼저 맞는다.',
   '이동: 공격을 피한다. 넓은 공격이나 아직 닿는 거리면 조금 맞는다. 멀리서 다가갈 때는 두 칸을 달린다.',
   '상대의 지난 선택과 스킬 재사용이 위에 보인다. 버릇을 읽고 다음 수를 맞혀 보자.',
+  '경기장: 다섯 곳이 있고 지형이 다르다. 구덩이나 화로를 등진 상대를 걷어차면 떨어지거나 불이 붙는다. 가시는 네 차례마다 솟는다.',
   '18차례부터는 바닥이 달아올라 둘 다 체력이 닳는다.',
 ];
 
@@ -8753,7 +8754,7 @@ function startDuelist(rank: number): void {
   const me = myFighter();
   if (me === null) return;
   const seedNow = Date.now() >>> 0 || 1;
-  enterDuel({ mode: 'solo', d: createDuelMatch(seedNow, me, duelistFighter(rank)), rank, mind: newMind(DUELISTS[rank].habit, seedNow), uid: '' });
+  enterDuel({ mode: 'solo', d: createDuelMatch(seedNow, me, duelistFighter(rank), DUELISTS[rank].arena), rank, mind: newMind(DUELISTS[rank].habit, seedNow), uid: '' });
 }
 
 function enterDuel(o: Pick<DuelRun, 'mode' | 'd' | 'rank' | 'mind' | 'uid'>, view?: GameState): void {
@@ -8783,7 +8784,7 @@ function enterDuel(o: Pick<DuelRun, 'mode' | 'd' | 'rank' | 'mind' | 'uid'>, vie
   guardTurn = -1;
   guardChain = null;
   const foe = state.duel?.foe.name ?? '상대';
-  addPopup(`${foe}`, '투기장 1:1 대결', '#ffd98a', 1500);
+  addPopup(`${foe}`, state.duel?.arena ?? '투기장', '#ffd98a', 1700);
   if (o.mode === 'host') sendDuel(null, [], true, true);
 }
 
@@ -8900,9 +8901,9 @@ function endDuel(): void {
   else if (!win) run.tail = `${v.foe.name}의 버릇을 떠올려 보세요: ${v.foe.hint}`;
   else if (run.rank + 1 >= DUELISTS.length) run.tail = '투기장에 남은 상대가 없다. 이제 이 모래는 당신의 것이다.';
   else run.tail = `다음 상대: ${DUELISTS[run.rank + 1].name} · ${DUELISTS[run.rank + 1].title}`;
-  if (!win) return;
+  if (!win && v.shoved === 0) return;
   const before = featReady(myRecords()).length;
-  profile = { ...profile, records: noteDuel(myRecords(), run.mode === 'solo' ? { rank: run.rank + 1 } : { pvp: true }) };
+  profile = { ...profile, records: noteDuel(myRecords(), { shoved: v.shoved, ...(!win ? {} : run.mode === 'solo' ? { rank: run.rank + 1 } : { pvp: true }) }) };
   saveProfile(profile);
   if (featReady(myRecords()).length > before) toast('업적을 이뤘다! 도감에서 보상을 받으세요', 'gold');
 }
@@ -8977,7 +8978,9 @@ function closeDuel(run: DuelRun | undefined): void {
 function tryRematch(): void {
   const run = trainingCtx?.duel;
   if (run === undefined || run.mode !== 'host' || run.d === null || !run.again || !run.foeAgain || run.gone) return;
-  run.d = createDuelMatch(Date.now() >>> 0 || 1, run.d.f[0], run.d.f[1]);
+  // 한 번 더 겨룰 때는 다른 경기장에서
+  const again = Date.now() >>> 0 || 1;
+  run.d = createDuelMatch(again, run.d.f[0], run.d.f[1], pickArena(again, run.d.arena));
   state = run.d.st[0];
   run.cache = newCache();
   resetDuelRun(run);
@@ -8996,7 +8999,8 @@ function resetDuelRun(run: DuelRun): void {
   guardTurn = -1;
   guardChain = null;
   followAt = 0;
-  addPopup('한 번 더!', '투기장 1:1 대결', '#ffd98a', 1500);
+  // 방장은 새 판이, 파티원은 받은 판이 이미 들어와 있다
+  addPopup('한 번 더!', state.duel?.arena ?? '투기장', '#ffd98a', 1700);
 }
 
 function duelAgainAsked(uid: string): void {
