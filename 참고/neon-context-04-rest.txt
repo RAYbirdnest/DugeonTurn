@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 cb0d11f (v7.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8544줄
+# neon-context-04-rest.txt · 코드 기준 커밋 90da259 (v7.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 8675줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1156,7 +1156,7 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
 const MAX_ADV_LEVEL = 30;
 
 
-===== FILE: src/codex.ts (411줄) =====
+===== FILE: src/codex.ts (423줄) =====
 // 도감과 업적 (v6.4). 판에서 한 일(sim/deeds.ts)과 만난 것을 저장 데이터에 모은다. 화면은 render/codexUi.ts.
 import { GOALS, type GoalId } from './sim/goals';
 import { isRoomKind, ROOM_KINDS, type RoomKind } from './sim/rooms';
@@ -1356,6 +1356,10 @@ export const FEATS: readonly Feat[] = [
   { id: 'finish', cat: 'fight', name: '숨통 끊기', desc: '무력화된 적을 마무리 40번', need: 40, count: d('finish'), gold: 150 },
   { id: 'triple', cat: 'fight', name: '한 번에 셋', desc: '공격 한 번으로 셋 이상 맞히기 20번', need: 20, count: d('triple'), gold: 150 },
   { id: 'arms', cat: 'fight', name: '무기를 가리지 않는다', desc: '검·방패, 도끼, 단검, 활, 마법으로 각각 20마리 처치', need: 5, count: ofMin(['by_warrior', 'by_barbarian', 'by_rogue', 'by_ranger', 'by_mage'], 20), gold: 400, title: '만능 무인' },
+  { id: 'glad3', cat: 'fight', name: '이름을 알리다', desc: '투기장에서 검투사 3명을 차례로 이기기', need: 3, count: d('glad'), gold: 200 },
+  { id: 'glad6', cat: 'fight', name: '모래 위의 별', desc: '투기장에서 검투사 6명을 차례로 이기기', need: 6, count: d('glad'), gold: 400, title: '검투사' },
+  { id: 'glad8', cat: 'fight', name: '빈 왕좌', desc: '이름 없는 챔피언까지 모두 이기기', need: 8, count: d('glad'), gold: 800, title: '투기장의 주인' },
+  { id: 'dwin', cat: 'fight', name: '주먹으로 맺은 사이', desc: '파티원과의 결투에서 이기기', need: 1, count: d('dwin'), gold: 100 },
   { id: 'undoom', cat: 'fight', name: '아직은 때가 아니다', desc: '종말의 종지기가 세는 종말을 5번 끊기', need: 5, count: d('undoom'), gold: 180 },
   { id: 'cover', cat: 'fight', name: '등을 맡긴 사이', desc: '동료에게 떨어지는 공격을 완벽한 막기로 대신 막기 10번', need: 10, count: d('cover'), gold: 200, title: '수호자' },
   { id: 'revive', cat: 'fight', name: '아직 끝나지 않았다', desc: '쓰러진 동료 일으키기 5번', need: 5, count: d('revive'), gold: 150 },
@@ -1566,6 +1570,14 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
       studied: ALL_MON.filter((k) => researchLevel(next, k) === 3 && researchLevel(r, k) < 3).length,
     },
   };
+}
+
+/** 투기장 결과를 적는다. rank: 이긴 검투사의 순서(1부터), pvp: 다른 사람에게 이겼다 */
+export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean }): Records {
+  const nd = { ...r.d };
+  if (o.rank !== undefined) nd.glad = Math.max(nd.glad ?? 0, o.rank);
+  if (o.pvp === true) nd.dwin = (nd.dwin ?? 0) + 1;
+  return { ...r, d: nd };
 }
 
 
@@ -1890,6 +1902,90 @@ export function cleanDispatch(raw: unknown): DispatchInfo | undefined {
   const seed = typeof v.seed === 'number' && Number.isFinite(v.seed) ? Math.floor(v.seed) >>> 0 : 1;
   return { until, diff, grade, seed };
 }
+
+
+===== FILE: src/duelists.ts (82줄) =====
+// 투기장 검투사와 빌린 장비 (v7.2). 검투사는 낮은 순위부터 차례로 겨룬다. 사람마다 버릇(되풀이하는 순서)이 있다.
+import { ADV_BASE_STAT, ADV_STAT_MAX, advPoints, CLASS_SKILLS, type ClassId, type SkillId } from './sim/data';
+import { advStarterKit } from './adventurer';
+import type { Fighter } from './sim/duel';
+import type { Habit } from './sim/duelAi';
+import { isPlayableBase, ITEM_BASES, makeItem, rollItemOf } from './sim/items';
+import type { StatKey, Stats } from './sim/stats';
+import type { AdvHero, EquipSlot, Item, Rarity } from './sim/types';
+
+export interface Duelist {
+  name: string;
+  title: string;
+  family: ClassId;
+  portrait: number;
+  level: number;
+  rarity: Rarity;
+  /** 지켜보면 알 수 있는 버릇 */
+  hint: string;
+  /** 싸우기 전 한마디 */
+  line: string;
+  habit: Habit;
+}
+
+export const DUELISTS: readonly Duelist[] = [
+  { name: '덴', title: '견습 검투사', family: 'warrior', portrait: 0, level: 2, rarity: 'plain', hint: '두 번 치고 나면 꼭 막는다', line: '이, 이번에는 정말 이길 겁니다!', habit: { loop: ['attack', 'attack', 'guard'], keepPct: 90, readPct: 0, perfect: 0, great: 15 } },
+  { name: '모라', title: '뒷골목의 칼', family: 'rogue', portrait: 1, level: 4, rarity: 'plain', hint: '먼저 막고 나서 두 번 찌른다', line: '천천히 해. 네가 지치는 걸 보고 싶거든.', habit: { loop: ['guard', 'attack', 'attack'], keepPct: 85, readPct: 5, perfect: 5, great: 30 } },
+  { name: '하겐', title: '술통 부수는 자', family: 'barbarian', portrait: 2, level: 7, rarity: 'plain', hint: '좀처럼 막지 않고 몰아친다', line: '막는 건 겁쟁이나 하는 짓이다!', habit: { loop: ['attack', 'skill', 'attack', 'attack', 'kick'], keepPct: 85, readPct: 5, perfect: 0, great: 10 } },
+  { name: '시르', title: '바람 읽는 사수', family: 'ranger', portrait: 7, level: 7, rarity: 'common', hint: '쏘고 나면 자리를 옮긴다', line: '한 걸음만 더 와 봐.', habit: { loop: ['attack', 'move', 'skill', 'move'], keepPct: 80, readPct: 15, perfect: 10, great: 35 } },
+  { name: '오벨', title: '재가 된 학자', family: 'mage', portrait: 3, level: 9, rarity: 'common', hint: '주문을 쓴 다음에는 몸을 사린다', line: '자네의 움직임은 이미 책에 적혀 있네.', habit: { loop: ['skill', 'guard', 'skill', 'attack'], keepPct: 80, readPct: 20, perfect: 15, great: 40 } },
+  { name: '카르단', title: '무너지지 않는 벽', family: 'warrior', portrait: 4, level: 20, rarity: 'rare', hint: '두 번 막고 나서 걷어찬다', line: '칠 테면 쳐 보아라.', habit: { loop: ['guard', 'guard', 'kick', 'skill'], keepPct: 65, readPct: 40, perfect: 30, great: 45 } },
+  { name: '베사', title: '북쪽의 늑대', family: 'barbarian', portrait: 5, level: 22, rarity: 'rare', hint: '같은 것을 거듭하면 바로 읽는다', line: '네 숨소리만 들어도 다음 수를 안다.', habit: { loop: ['attack', 'kick', 'skill', 'guard'], keepPct: 45, readPct: 60, perfect: 25, great: 50 } },
+  { name: '이름 없는 챔피언', title: '투기장의 주인', family: 'rogue', portrait: 6, level: 30, rarity: 'legendary', hint: '버릇이 거의 없다. 나를 읽는 쪽은 상대다', line: '…', habit: { loop: ['attack', 'guard', 'skill', 'move', 'kick'], keepPct: 30, readPct: 65, perfect: 45, great: 45 } },
+];
+
+const MAIN: Readonly<Record<string, readonly [string, string | null]>> = { warrior: ['longsword', 'kiteShield'], barbarian: ['greataxe', null], rogue: ['dagger', 'dagger'], ranger: ['shortbow', null], mage: ['staff', null] };
+const GROW: Readonly<Record<string, readonly [StatKey, StatKey]>> = { warrior: ['str', 'vit'], barbarian: ['str', 'vit'], rogue: ['dex', 'agi'], ranger: ['dex', 'agi'], mage: ['int', 'wil'] };
+const PICKS: Readonly<Record<string, readonly SkillId[]>> = { warrior: ['crushingBlow', 'shieldCharge'], barbarian: ['savageStrike', 'leapSmash'], rogue: ['shadowStab', 'poisonDart'], ranger: ['rapidFire', 'snareArrow'], mage: ['fireball', 'frostNova'] };
+
+/** 정해진 레벨과 등급의 싸움꾼. 씨앗이 같으면 늘 같은 장비다 */
+export function makeFighter(o: { name: string; family: ClassId; portrait: number; level: number; rarity: Rarity; seed: number; hint?: string }): Fighter {
+  const ctx = { lootRng: (o.seed * 77 + 5) >>> 0, nextItemId: 1, phaseIdx: 1, difficulty: 'normal' as const };
+  const loadout: Partial<Record<EquipSlot, Item>> = {};
+  if (o.rarity === 'plain') for (const [slot, base] of Object.entries(advStarterKit(o.family).equip)) loadout[slot as EquipSlot] = makeItem(ctx, base, 'plain');
+  const [main, sub] = MAIN[o.family];
+  const roll = (ids: readonly string[]): Item => (o.rarity === 'plain' ? makeItem(ctx, ids[0], 'plain') : rollItemOf(ctx, ids, o.rarity));
+  loadout.main = roll([main]);
+  if (sub !== null) loadout.sub = roll([sub]);
+  if (o.rarity !== 'plain') {
+    for (const slot of ['head', 'chest', 'legs', 'feet', 'hands', 'cloak'] as const) {
+      const ids = Object.keys(ITEM_BASES).filter((id) => {
+        const b = ITEM_BASES[id];
+        return b.slot === slot && isPlayableBase(b) && (b.classes === null || b.classes.includes(o.family)) && !/plate/i.test(id);
+      });
+      if (ids.length > 0) loadout[slot] = rollItemOf(ctx, ids, o.rarity);
+    }
+  }
+  const base = { agi: ADV_BASE_STAT, det: ADV_BASE_STAT, dex: ADV_BASE_STAT, str: ADV_BASE_STAT, int: ADV_BASE_STAT, vit: ADV_BASE_STAT, wil: ADV_BASE_STAT } as Stats;
+  const [a, b] = GROW[o.family];
+  for (let k = 0; k < advPoints(o.level); k++) {
+    const key = k % 2 === 0 ? a : b;
+    if (base[key] < ADV_STAT_MAX) base[key]++;
+  }
+  const mine = PICKS[o.family].slice(0, o.level >= 8 ? 2 : 1);
+  const adv: AdvHero = {
+    slot: 0,
+    portrait: o.portrait,
+    name: o.name,
+    base,
+    skills: o.family === 'mage' ? ['advFirstAid'] : o.level < 5 ? ['advStrike'] : [...mine],
+    spells: o.family === 'mage' ? (o.level >= 8 ? [...mine] : CLASS_SKILLS.mage.slice(0, 1)) : [],
+  };
+  return { name: o.name, classId: o.family, portrait: o.portrait, adv, perks: [], loadout, ...(o.hint !== undefined ? { hint: o.hint } : {}) };
+}
+
+export const duelistFighter = (i: number): Fighter => {
+  const q = DUELISTS[i];
+  return makeFighter({ name: q.name, family: q.family, portrait: q.portrait, level: q.level, rarity: q.rarity, seed: 900 + i, hint: q.hint });
+};
+
+/** 같은 조건 겨루기: 모두 Lv 12 · 같은 등급의 장비 */
+export const evenFighter = (name: string, family: ClassId, portrait: number): Fighter => makeFighter({ name, family, portrait, level: 12, rarity: 'uncommon', seed: 41 });
 
 
 ===== FILE: src/env.d.ts (6줄) =====
@@ -3556,7 +3652,7 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
 }
 
 
-===== FILE: src/net/sync.ts (199줄) =====
+===== FILE: src/net/sync.ts (222줄) =====
 // 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
 // 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
 import { mateViews } from '../sim/party';
@@ -3714,6 +3810,17 @@ export function applyView(state: GameState, d: ViewDelta): void {
 import type { ClassId, Difficulty, DungeonTheme } from '../sim/data';
 import type { Cmd, EquipSlot, Item } from '../sim/types';
 
+/** 투기장에 나설 싸움꾼: 같은 조건이면 무기 계열만, 아니면 내 모험가와 장비 (방장이 검사한다) */
+export interface DuelGear {
+  even: boolean;
+  name: string;
+  face: number;
+  family: ClassId;
+  perks?: string[];
+  adv?: unknown;
+  loadout?: Partial<Record<EquipSlot, Item>>;
+}
+
 /** 파티원 → 방장 */
 export type GuestMsg =
   /** build: 게임 빌드 번호 (방장과 다르면 함께 들어갈 수 없다) */
@@ -3722,6 +3829,12 @@ export type GuestMsg =
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'leave' }
+  /** 투기장 (v7.2): 겨루자고 한다 · 받아들인다(내 싸움꾼) · 거절 · 고른 것 · 나감 */
+  | { t: 'dwish'; build: string; f: DuelGear }
+  | { t: 'dyes'; build: string; f: DuelGear }
+  | { t: 'dno'; why: string }
+  | { t: 'dcmd'; c: Exclude<Cmd, null> }
+  | { t: 'dbye' }
   /** 로비: 내가 고른 초상화 (faces.ts 번호, v6.5) */
   | { t: 'face'; n: number }
   /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
@@ -3738,6 +3851,12 @@ export type HostMsg =
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
   | { t: 'end'; why: string }
+  /** 투기장: 겨루자고 한다 · 거절 · 시작 · 한 차례 · 상대가 나감 */
+  | { t: 'dask'; build: string; even: boolean }
+  | { t: 'dno'; why: string }
+  | { t: 'dstart'; v: ViewDelta; name: string }
+  | { t: 'dsnap'; v: ViewDelta | null; ev: GameEvent[]; c: Cmd; fresh: boolean }
+  | { t: 'dbye' }
   /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체, ev는 이번 틱 전투 연출) */
   | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
   | { t: 'unwatch' };
@@ -5803,7 +5922,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1656줄) =====
+===== FILE: src/patchNotes.ts (1670줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5816,6 +5935,20 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '7.2',
+    date: '2026-12-26',
+    title: '투기장',
+    items: [
+      '투기장이 열렸다. 로비의 「훈련 · 투기장」에서 1인칭으로 1:1 대결을 벌인다. 장비와 골드는 걸지 않고, 져도 잃는 것이 없다',
+      '둘이 동시에 고르고 한꺼번에 부딪힌다. 공격은 차기를, 차기는 막기를, 막기는 공격을 이긴다. 움직이면 공격을 피한다',
+      '막기는 던전처럼 패턴으로 막는다. 잘 막으면 되받아치고, 막다가 차이면 비틀거려 다음 차례를 쉰다',
+      '검투사 8명을 차례로 이겨 보자. 사람마다 버릇이 있어 지켜보면 다음 수를 읽을 수 있다',
+      '파티원과 결투: 파티를 맺고 연결되면 신청할 수 있다. 같은 조건(Lv 12, 빌린 장비)과 내 장비 그대로 가운데 고른다',
+      '상대의 지난 선택과 스킬 재사용이 위에 보인다. 18차례부터는 바닥이 달아올라 승부가 난다',
+      '새 업적 4가지와 칭호 「검투사」 「투기장의 주인」',
+    ],
+  },
   {
     version: '7.1',
     date: '2026-12-26',
