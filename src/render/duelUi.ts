@@ -5,7 +5,7 @@ import type { DuelMove, DuelView } from '../sim/types';
 import { SKILLS } from '../sim/data';
 import { drawSkillIcon } from './skillIcons';
 import { UI, type Rect } from './layout';
-import { button, fit, roundRect, T, txt, wrap } from './theme';
+import { button, fit, font, roundRect, T, txt, wrap } from './theme';
 
 type Ctx = CanvasRenderingContext2D;
 export interface DuelHud {
@@ -20,6 +20,8 @@ export interface DuelHud {
   tail: string;
   again: string | null;
   exit: string;
+  /** 사람과의 결투가 끝난 뒤: 「한 번 더」의 상태 */
+  rematch?: 'open' | 'sent' | 'asked' | 'gone';
 }
 
 const MARK: Readonly<Record<DuelMove, readonly [string, string]>> = {
@@ -77,7 +79,14 @@ export function drawDuelHud(ctx: Ctx, w: number, h: number, v: DuelView, q: Duel
   ctx.stroke();
   // 상대 이름과 체력
   const px = b.x + 10;
-  txt(ctx, fit(ctx, v.foe.name, b.w * 0.5, small + 3, true, true), px, b.y + 13, small + 3, v.foeReel ? '#ffd24a' : T.goldHi, { bold: true, title: true, baseline: 'middle' });
+  const nm = fit(ctx, v.foe.name, b.w * 0.34, small + 3, true, true);
+  txt(ctx, nm, px, b.y + 13, small + 3, v.foeReel ? '#ffd24a' : T.goldHi, { bold: true, title: true, baseline: 'middle' });
+  if (v.foe.title !== '') {
+    ctx.font = font(small + 3, true, true);
+    const nw = ctx.measureText(nm).width + 8;
+    const room = b.w * 0.56 - nw;
+    if (room > 40) txt(ctx, fit(ctx, `「${v.foe.title}」`, room, small), px + nw, b.y + 13.5, small, '#d8b0ee', { baseline: 'middle' });
+  }
   const state =
     v.stage === 'over' ? '승부가 났다' : v.guarding ? '막아 내세요!' : v.stage === 'guard' ? '상대가 막는 중' : v.reel ? '비틀거린다' : v.picked ? '상대를 기다리는 중' : v.foeReel ? '지금이 기회!' : '무엇을 할까요?';
   txt(ctx, `${v.round}차례 · ${state}`, b.x + b.w - 10, b.y + 13, small, v.picked ? T.textDim : '#f2e6c8', { align: 'right', bold: true, baseline: 'middle' });
@@ -156,7 +165,7 @@ export function drawDuelEnd(ctx: Ctx, w: number, h: number, v: DuelView, q: Duel
     txt(ctx, line, mid, y, size, win ? '#ffe2a0' : T.textSub, { align: 'center', baseline: 'middle' });
     y += size * 1.45;
   }
-  button(ctx, q.again === null ? { ...R.leave, w: c.w - 32 } : R.leave, '로비로', { size: 14 });
-  if (q.again !== null) button(ctx, R.again, q.again, { size: 14, kind: 'primary' });
+  button(ctx, R.leave, '로비로', { size: 14 });
+  if (q.again !== null) button(ctx, R.again, q.again, { size: 14, kind: q.rematch === 'asked' ? 'ok' : 'primary', disabled: q.rematch === 'sent' || q.rematch === 'gone' });
   ctx.restore();
 }

@@ -1,3 +1,4 @@
+import { josa } from './sim/turn';
 import { createDuelMatch, duelAuto, duelForfeit, duelIdle, duelOpenGuards, duelPick, duelReady, duelResolve, duelRivalDef, guardsReady, type Duel, type Fighter } from './sim/duel';
 import { mindGuard, mindPick, newMind, type Mind } from './sim/duelAi';
 import { DUELISTS, duelistFighter, evenFighter } from './duelists';
@@ -7,7 +8,7 @@ import { isRoomKind } from './sim/rooms';
 import { TRAITS } from './sim/squads';
 import { BOONS } from './sim/goals';
 import { MONSTERS } from './sim/data';
-import { beginRecords, claimFeats, emptyRecords, featReady, noteDuel, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
+import { beginRecords, claimFeats, emptyRecords, featReady, noteDuel, titleText, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
 import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
 import { createFaceUi, drawFaces, hitFaces, type FaceInfo } from './render/faceUi';
 import { addFaceView, cleanFace, faceOfFeat, FACES, openFaces, ownsFace } from './faces';
@@ -5132,8 +5133,9 @@ function onCodexDown(x: number, y: number): void {
   if (act.kind === 'wear') {
     profile = { ...profile, records: wearTitle(myRecords(), act.id) };
     const t = titleOf(profile.records);
-    toast(t === '' ? '칭호를 뗐다' : `칭호 「${t}」을(를) 달았다. 로비 초상 아래에 보인다`, 'ok');
+    toast(t === '' ? '칭호를 뗐다' : `칭호 「${t}」${josa(t, '을', '를').slice(t.length)} 달았다. 채팅과 파티, 결투에서도 보인다`, 'ok');
     saveProfile(profile);
+    tellFace();
     return;
   }
   const got = claimFeats(myRecords(), act.ids);
@@ -5170,6 +5172,13 @@ function bookNews(n: ReturnType<typeof settleRecords>['news']): string {
 
 /** 파티원이 고른 초상화 (uid별, 연결이 새로 이어지면 다시 받는다) */
 const mateFaces = new Map<string, number>();
+/** 파티원이 단 칭호 (업적 id) */
+const mateTitles = new Map<string, string>();
+const titleOfMember = (uid: string): string => (account !== null && uid === account.uid ? titleOf(profile.records) : titleText(mateTitles.get(uid)));
+function noteMate(uid: string, m: { n: number; w?: string }): void {
+  mateFaces.set(uid, cleanFace(m.n));
+  mateTitles.set(uid, typeof m.w === 'string' ? m.w.slice(0, 16) : '');
+}
 const faceOfMember = (uid: string): number | undefined => (account !== null && uid === account.uid ? ((trainingCtx?.lobby ?? state).hero.adv?.portrait ?? 0) : mateFaces.get(uid));
 
 /** 내가 고른 초상화를 연결된 파티원에게 알린다 */
@@ -5177,7 +5186,7 @@ function tellFace(): void {
   const p = social.party;
   if (p === null || account === null || link === null) return;
   const n = (trainingCtx?.lobby ?? state).hero.adv?.portrait ?? 0;
-  for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'face', n });
+  for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'face', n, w: profile.records?.title ?? '' });
 }
 function faceInfo(now: number): FaceInfo {
   return {
@@ -7958,6 +7967,7 @@ function socialInfo(now: number): SocialInfo {
     dmSeen: settings.dmSeen,
     myClass: classId,
     faceOf: faceOfMember,
+    titleOf: titleOfMember,
     now,
   };
 }
@@ -8081,7 +8091,7 @@ function sendChatTo(ch: ChatChannel, text: string): void {
   const body = cleanWords(text);
   clearChatInput();
   void api.social
-    .sendChat(ch, body, ch === 'dm' ? (socialUi.dmTo ?? undefined) : undefined)
+    .sendChat(ch, body, ch === 'dm' ? (socialUi.dmTo ?? undefined) : undefined, profile.records?.title ?? '')
     .then(() => {
       socialUi.scroll = 0;
     })
@@ -8241,7 +8251,7 @@ function homeChat(): HomeInfo['chat'] {
       .filter((m) => !blocked.has(m.uid))
       .sort((a, b) => a.at - b.at)
       .slice(-14)
-      .map((m) => ({ name: m.name, text: m.text, mine: m.uid === me })),
+      .map((m) => ({ name: m.name, title: titleText(m.w), text: m.text, mine: m.uid === me })),
     unreadParty: social.partyChat.some((m) => m.at > partyChatSeen && m.uid !== me),
   };
 }
@@ -8648,6 +8658,10 @@ interface DuelRun {
   lastFoe: Exclude<Cmd, null> | null;
   /** 끝난 창의 글 */
   tail: string;
+  /** 한 번 더: 내가 · 상대가 바란다 · 상대가 나갔다 */
+  again: boolean;
+  foeAgain: boolean;
+  gone: boolean;
 }
 const DUEL_PICK_MS = 15000;
 const DUEL_GUARD_MS = 6500;
@@ -8747,7 +8761,7 @@ function enterDuel(o: Pick<DuelRun, 'mode' | 'd' | 'rank' | 'mind' | 'uid'>, vie
   trainingCtx = {
     lobby,
     stats: createTrainingStats(now),
-    duel: { ...o, queue: [], cache: newCache(), turnAt: now + 600, guardAt: 0, noteAt: -9999, overAt: 0, heardAt: now, beatAt: now, sentAt: 0, last: null, lastFoe: null, tail: '' },
+    duel: { ...o, queue: [], cache: newCache(), turnAt: now + 600, guardAt: 0, noteAt: -9999, overAt: 0, heardAt: now, beatAt: now, sentAt: 0, last: null, lastFoe: null, tail: '', again: false, foeAgain: false, gone: false },
   };
   duelAsk = null;
   placeChatInput(null, '', sendChat);
@@ -8878,7 +8892,7 @@ function endDuel(): void {
   if (patternActive()) cancelPattern();
   const win = v.result === 'win';
   sfx(win ? 'win' : 'dead', 500);
-  if (run.mode !== 'solo') run.tail = win ? '다시 겨루려면 투기장에서 한 번 더 신청하세요.' : '한 번 더 신청해서 갚아 주세요.';
+  if (run.mode !== 'solo') run.tail = win ? '좋은 승부였다. 한 번 더 겨룰 수 있다.' : '한 번 더 겨뤄서 갚아 줄 수 있다.';
   else if (!win) run.tail = `${v.foe.name}의 버릇을 떠올려 보세요: ${v.foe.hint}`;
   else if (run.rank + 1 >= DUELISTS.length) run.tail = '투기장에 남은 상대가 없다. 이제 이 모래는 당신의 것이다.';
   else run.tail = `다음 상대: ${DUELISTS[run.rank + 1].name} · ${DUELISTS[run.rank + 1].title}`;
@@ -8902,7 +8916,8 @@ function duelHud(now: number): DuelHud {
     noteAt: run?.noteAt ?? -9999,
     overAt: run?.overAt ?? 0,
     tail: run?.tail ?? '',
-    again: run?.mode !== 'solo' ? null : win && run.rank + 1 < DUELISTS.length ? '다음 상대' : '다시 겨루기',
+    rematch: run === undefined || run.mode === 'solo' ? undefined : run.gone ? 'gone' : run.again ? 'sent' : run.foeAgain ? 'asked' : 'open',
+    again: run === undefined ? null : run.mode !== 'solo' ? (run.gone ? '상대가 나갔다' : run.again ? '상대를 기다리는 중' : run.foeAgain ? '한 번 더 (상대가 원한다)' : '한 번 더') : win && run.rank + 1 < DUELISTS.length ? '다음 상대' : '다시 겨루기',
     exit: run?.mode === 'solo' ? '나가기' : '항복',
   };
 }
@@ -8919,9 +8934,15 @@ function onDuelDown(x: number, y: number): boolean {
     return true;
   }
   if (run.overAt === 0 || performance.now() - run.overAt < 1500) return true;
-  if (inRect(R.leave, x, y) || (run.mode !== 'solo' && inRect(R.again, x, y))) {
+  if (inRect(R.leave, x, y)) {
     haptic('tap');
     finishTraining();
+  } else if (run.mode !== 'solo' && inRect(R.again, x, y)) {
+    if (run.gone || run.again) return true;
+    haptic('tap');
+    run.again = true;
+    link?.send(run.uid, { t: 'dagain' });
+    tryRematch();
   } else if (run.mode === 'solo' && inRect(R.again, x, y)) {
     haptic('tap');
     const next = state.duel?.result === 'win' ? Math.min(DUELISTS.length - 1, run.rank + 1) : run.rank;
@@ -8945,14 +8966,49 @@ function leaveDuel(): void {
 function closeDuel(run: DuelRun | undefined): void {
   if (run === undefined) return;
   if (patternActive()) cancelPattern();
-  if (run.mode !== 'solo' && state.duel?.stage !== 'over') link?.send(run.uid, { t: 'dbye' });
+  if (run.mode !== 'solo' && !run.gone) link?.send(run.uid, { t: 'dbye' });
+}
+
+/** 둘 다 「한 번 더」를 눌렀다: 방장 기기가 같은 싸움꾼으로 새 판을 연다 */
+function tryRematch(): void {
+  const run = trainingCtx?.duel;
+  if (run === undefined || run.mode !== 'host' || run.d === null || !run.again || !run.foeAgain || run.gone) return;
+  run.d = createDuelMatch(Date.now() >>> 0 || 1, run.d.f[0], run.d.f[1]);
+  state = run.d.st[0];
+  run.cache = newCache();
+  resetDuelRun(run);
+  sendDuel(null, [], true, true);
+}
+
+/** 새 판을 위해 기록과 화면을 비운다 */
+function resetDuelRun(run: DuelRun): void {
+  const now = performance.now();
+  Object.assign(run, { queue: [], turnAt: now + 600, guardAt: 0, noteAt: -9999, overAt: 0, heardAt: now, beatAt: now, sentAt: 0, last: null, lastFoe: null, tail: '', again: false, foeAgain: false });
+  resetCombatUiState();
+  inputLog = [];
+  pending.length = 0;
+  held.length = 0;
+  lastHp = -1;
+  guardTurn = -1;
+  guardChain = null;
+  followAt = 0;
+  addPopup('한 번 더!', '투기장 1:1 대결', '#ffd98a', 1500);
+}
+
+function duelAgainAsked(uid: string): void {
+  const run = trainingCtx?.duel;
+  if (run === undefined || run.mode === 'solo' || run.uid !== uid || state.duel?.stage !== 'over') return;
+  run.foeAgain = true;
+  tryRematch();
 }
 
 /** 상대가 나갔거나 연결이 끊겼다: 남은 사람이 이긴 것으로 친다 */
 function duelPeerLost(why = '상대와 연결이 끊겼다'): void {
   duelAsk = null;
   const run = trainingCtx?.duel;
-  if (run === undefined || run.mode === 'solo' || state.duel === undefined || state.duel.stage === 'over') return;
+  if (run === undefined || run.mode === 'solo' || state.duel === undefined) return;
+  run.gone = true;
+  if (state.duel.stage === 'over') return;
   if (run.d !== null) duelForfeit(run.d, 1, why);
   else state.duel = { ...state.duel, stage: 'over', result: 'win', why, guarding: false };
   endDuel();
@@ -8980,9 +9036,10 @@ async function chooseGear(even: boolean | null, title: string, lines: string[]):
   }
   const name = account?.name ?? '모험가';
   const face = currentAdv()?.portrait ?? 0;
+  const badge = profile.records?.title ?? '';
   if (fair) {
     const w = await askChoice({ title: even === null ? '어떤 무기로 싸울까요?' : title, lines: even === null ? [] : lines, choices: ADV_FAMILY_CHOICES.map((q) => ({ label: q.label, sub: q.sub })), cancel: even === null ? '그만두기' : '거절한다' });
-    return w === null ? null : { even: true, name, face, family: ADV_FAMILY_CHOICES[w].family };
+    return w === null ? null : { even: true, name, title: badge, face, family: ADV_FAMILY_CHOICES[w].family };
   }
   if (even !== null) {
     const k = await askChoice({ title, lines, choices: [{ label: '받아들인다', sub: '지금 모험가와 장비로' }], cancel: '거절한다' });
@@ -8994,7 +9051,7 @@ async function chooseGear(even: boolean | null, title: string, lines: string[]):
     toast('내 장비로 싸우려면 먼저 모험가를 만들어 주세요', 'err');
     return null;
   }
-  return { even: false, name, face: f.portrait, family: f.classId, perks: [...f.perks], adv: f.adv, loadout: f.loadout };
+  return { even: false, name, title: badge, face: f.portrait, family: f.classId, perks: [...f.perks], adv: f.adv, loadout: f.loadout };
 }
 
 /** 받은 싸움꾼을 검사해서 만든다 (파티 입장과 같은 검사) */
@@ -9004,11 +9061,12 @@ function cleanGear(raw: unknown, even: boolean): Fighter | null {
   const family = PLAYABLE_CLASSES.includes(g.family as ClassId) ? (g.family as ClassId) : 'warrior';
   const name = String(g.name ?? '상대').slice(0, 24);
   const face = cleanFace(g.face);
-  if (even) return evenFighter(name, family, face);
+  const title = titleText(g.title);
+  if (even) return { ...evenFighter(name, family, face), title };
   const adv = cleanAdvHero(g.adv);
   if (adv === null) return null;
   const rawPerks = Array.isArray(g.perks) ? g.perks.slice(0, 4) : [];
-  return { name, classId: family, portrait: face, adv, perks: rawPerks.filter((id, i) => typeof id === 'string' && perkDef(id) !== undefined && rawPerks.indexOf(id) === i), loadout: cleanLoadout(g.loadout) };
+  return { name, title, classId: family, portrait: face, adv, perks: rawPerks.filter((id, i) => typeof id === 'string' && perkDef(id) !== undefined && rawPerks.indexOf(id) === i), loadout: cleanLoadout(g.loadout) };
 }
 
 function challengeMate(): void {
@@ -9019,7 +9077,13 @@ function challengeMate(): void {
   }
   void chooseGear(null, `${partyName(uid)}님과 결투`, ['장비와 골드는 걸지 않습니다.']).then((gear) => {
     if (gear === null || !isLobby() || link === null || !linkOpen(uid)) return;
-    duelAsk = { uid, gear, until: performance.now() + 45000 };
+    const ask = { uid, gear, until: performance.now() + 60000 };
+    duelAsk = ask;
+    window.setTimeout(() => {
+      if (duelAsk !== ask) return;
+      duelAsk = null;
+      toast('답이 없어 결투 신청을 거뒀다', 'info');
+    }, 60000);
     if (social.party?.leader === account?.uid) link.send(uid, { t: 'dask', build: __BUILD_ID__, even: gear.even } satisfies HostMsg);
     else link.send(uid, { t: 'dwish', build: __BUILD_ID__, f: gear } satisfies GuestMsg);
     toast(`${partyName(uid)}님의 답을 기다리는 중…`, 'info');
@@ -9059,7 +9123,7 @@ function onDuelGuestMsg(uid: string, m: GuestMsg): boolean {
       return true;
     }
     case 'dyes':
-      if (duelAsk?.uid === uid && isLobby()) startHostDuel(uid, duelAsk.gear, m.f);
+      if (duelAsk?.uid === uid && duelAsk.until > performance.now() && isLobby()) startHostDuel(uid, duelAsk.gear, m.f);
       else link?.send(uid, { t: 'dno', why: '신청이 이미 끝났다' } satisfies HostMsg);
       return true;
     case 'dno':
@@ -9071,6 +9135,9 @@ function onDuelGuestMsg(uid: string, m: GuestMsg): boolean {
       if (run?.mode === 'host' && run.uid === uid && c !== null && run.queue.length < 12) run.queue.push(c);
       return true;
     }
+    case 'dagain':
+      duelAgainAsked(uid);
+      return true;
     case 'dbye':
       if (run?.uid === uid) duelPeerLost('상대가 항복했다');
       return true;
@@ -9102,15 +9169,25 @@ function onDuelHostMsg(m: HostMsg): boolean {
       duelAsk = null;
       return true;
     case 'dstart': {
-      if (duelAsk === null || !isLobby() || trainingCtx !== null) {
+      const view = {} as GameState;
+      const open = (): void => {
+        applyView(view, m.v);
+        Object.assign(view, { party: null, squad: null, stashLeft: [], events: [], rng: 0, lootRng: 0, mates: [] });
+        view.rival = duelRivalDef(String(m.name).slice(0, 24));
+      };
+      // 한 번 더: 서 있던 자리에서 새 판을 받는다
+      if (run?.mode === 'guest' && run.again && state.duel?.stage === 'over') {
+        open();
+        state = view;
+        resetDuelRun(run);
+        return true;
+      }
+      if (duelAsk === null || duelAsk.until < performance.now() || !isLobby() || trainingCtx !== null) {
         link?.send(uid, { t: 'dbye' } satisfies GuestMsg);
         return true;
       }
       saveLobby();
-      const view = {} as GameState;
-      applyView(view, m.v);
-      Object.assign(view, { party: null, squad: null, stashLeft: [], events: [], rng: 0, lootRng: 0, mates: [] });
-      view.rival = duelRivalDef(String(m.name).slice(0, 24));
+      open();
       enterDuel({ mode: 'guest', d: null, rank: -1, mind: null, uid }, view);
       return true;
     }
@@ -9128,6 +9205,9 @@ function onDuelHostMsg(m: HostMsg): boolean {
       if (state.duel?.stage === 'over') endDuel();
       return true;
     }
+    case 'dagain':
+      duelAgainAsked(uid);
+      return true;
     case 'dbye':
       duelPeerLost('상대가 항복했다');
       return true;
@@ -9261,6 +9341,7 @@ function syncLink(): void {
   link = null;
   linkKey = key;
   mateFaces.clear();
+  mateTitles.clear();
   if (key === '' || api === null) {
     partyDiff = 'normal';
     partyTheme = 'dungeon';
@@ -9650,7 +9731,7 @@ function broadcast(): void {
 function onGuestMsg(uid: string, m: GuestMsg): void {
   if (typeof m !== 'object' || m === null) return;
   if (m.t === 'face') {
-    mateFaces.set(uid, cleanFace(m.n));
+    noteMate(uid, m);
     return;
   }
   if (onDuelGuestMsg(uid, m)) return;
@@ -9748,7 +9829,7 @@ function onHostMsg(m: HostMsg): void {
       return;
     }
     case 'face':
-      if (social.party !== null) mateFaces.set(social.party.leader, cleanFace(m.n));
+      if (social.party !== null) noteMate(social.party.leader, m);
       return;
     case 'diff': {
       const nextDiff: Difficulty = m.d === 'nightmare' ? 'nightmare' : 'normal';

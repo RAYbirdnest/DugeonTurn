@@ -50,7 +50,8 @@ export interface SocialApi {
   addFriendUid(uid: string, name: string): Promise<string>;
   respondFriend(id: string, accept: boolean): Promise<void>;
   removeFriend(id: string): Promise<void>;
-  sendChat(ch: ChatChannel, text: string, to?: { uid: string; name: string }): Promise<void>;
+  /** badge: 단 칭호의 업적 id (전체 · 파티 채팅에만 붙는다) */
+  sendChat(ch: ChatChannel, text: string, to?: { uid: string; name: string }, badge?: string): Promise<void>;
   report(target: { uid: string; name: string }, text: string): Promise<void>;
   createParty(): Promise<void>;
   inviteParty(uid: string): Promise<void>;
@@ -119,7 +120,8 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let onlineTimer: ReturnType<typeof setInterval> | null = null;
   let lastSent = 0;
-
+  /** 칭호를 빼야만 받아 준 횟수: 두 번이면 옛 규칙의 서버로 보고 이번 접속에는 붙이지 않는다 */
+  let badgeFails = 0;
   const st: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [], onlineCount: null };
   // 접속 시점에 이미 쌓여 있던 이전 채팅(전체·파티·귓속말)을 숨기고, 접속 이후 새 대화만 보여 준다
   let sessionAt = 0;
@@ -215,7 +217,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
             .filter((d) => !oldPartyIds.has(d.id))
             .map((d) => {
               const x = dataOf(d);
-              return { id: d.id, ch: 'party' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at) };
+              return { id: d.id, ch: 'party' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at), w: str(x.w, 16) };
             })
             .filter((m) => m.at === 0 || m.at >= sessionAt - 5000)
             .reverse();
@@ -293,7 +295,7 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
             .filter((d) => !oldAllIds.has(d.id))
             .map((d) => {
               const x = dataOf(d);
-              return { id: d.id, ch: 'all' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at) };
+              return { id: d.id, ch: 'all' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at), w: str(x.w, 16) };
             })
             .filter((m) => m.at === 0 || m.at >= sessionAt - 5000)
             .reverse();
@@ -435,31 +437,44 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
       }
     },
 
-    async sendChat(ch, text, to) {
+    async sendChat(ch, text, to, badge = '') {
       const u = user();
       const body = text.trim().slice(0, CHAT_MAX);
       if (body === '') return;
       if (Date.now() - lastSent < CHAT_GAP_MS) throw new Error('조금 천천히 보내 주세요 (2초에 한 번)');
-      const b = writeBatch(db);
-      b.update(doc(db, 'players', u.uid), { chatAt: serverTimestamp() });
-      if (ch === 'all') {
-        b.set(doc(collection(db, 'chat')), { uid: u.uid, name: u.name, text: body, at: serverTimestamp() });
-      } else if (ch === 'party') {
-        if (st.party === null) throw new Error('파티에 들어가 있지 않다');
-        b.set(doc(collection(db, 'parties', st.party.id, 'msgs')), { uid: u.uid, name: u.name, text: body, at: serverTimestamp() });
-      } else {
-        if (to === undefined) throw new Error('귓속말 상대를 고르세요');
-        if (to.uid === u.uid) throw new Error('나에게는 보낼 수 없다');
-        const msg = { from: u.uid, fromName: u.name, to: to.uid, toName: to.name, text: body, at: serverTimestamp() };
-        b.set(doc(collection(db, 'users', to.uid, 'inbox')), { ...msg, out: false });
-        b.set(doc(collection(db, 'users', u.uid, 'inbox')), { ...msg, out: true });
-      }
-      lastSent = Date.now();
-      try {
+      const send = async (w: string): Promise<void> => {
+        const b = writeBatch(db);
+        b.update(doc(db, 'players', u.uid), { chatAt: serverTimestamp() });
+        const line = { uid: u.uid, name: u.name, text: body, at: serverTimestamp(), ...(w !== '' ? { w } : {}) };
+        if (ch === 'all') {
+          b.set(doc(collection(db, 'chat')), line);
+        } else if (ch === 'party') {
+          if (st.party === null) throw new Error('파티에 들어가 있지 않다');
+          b.set(doc(collection(db, 'parties', st.party.id, 'msgs')), line);
+        } else {
+          if (to === undefined) throw new Error('귓속말 상대를 고르세요');
+          if (to.uid === u.uid) throw new Error('나에게는 보낼 수 없다');
+          const msg = { from: u.uid, fromName: u.name, to: to.uid, toName: to.name, text: body, at: serverTimestamp() };
+          b.set(doc(collection(db, 'users', to.uid, 'inbox')), { ...msg, out: false });
+          b.set(doc(collection(db, 'users', u.uid, 'inbox')), { ...msg, out: true });
+        }
+        lastSent = Date.now();
         await b.commit();
+      };
+      const denied = (e: unknown): boolean => typeof e === 'object' && e !== null && 'code' in e && String((e as { code: unknown }).code) === 'permission-denied';
+      const w = ch !== 'dm' && badgeFails < 2 && /^[A-Za-z0-9]{1,16}$/.test(badge) ? badge : '';
+      try {
+        try {
+          await send(w);
+        } catch (e) {
+          if (w === '' || !denied(e)) throw e;
+          // 새 규칙이 아직 게시되지 않은 서버: 칭호를 빼고 보낸다 (거절된 묶음은 아무것도 남기지 않는다)
+          await send('');
+          badgeFails++;
+        }
       } catch (e) {
-        const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
-        if (code === 'permission-denied') throw new Error('보내지 못했다 (너무 빠르거나 규칙이 아직 게시되지 않았다)');
+        if (denied(e)) throw new Error('보내지 못했다 (너무 빠르거나 규칙이 아직 게시되지 않았다)');
+        if (e instanceof Error && !('code' in e)) throw e;
         fail(e);
       }
     },

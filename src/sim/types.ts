@@ -944,7 +944,7 @@ export interface DuelView {
   round: number;
   /** 고르는 중 · 막기 패턴 · 끝 */
   stage: 'pick' | 'guard' | 'over';
-  foe: { name: string; cls: ClassId; portrait: number; hp: number; maxHp: number; skills: { id: SkillId; cd: number }[]; hint: string };
+  foe: { name: string; title: string; cls: ClassId; portrait: number; hp: number; maxHp: number; skills: { id: SkillId; cd: number }[]; hint: string };
   /** 지난 차례에 고른 것 (새것이 뒤) */
   mine: DuelMove[];
   theirs: DuelMove[];

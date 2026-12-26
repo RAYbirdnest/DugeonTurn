@@ -159,6 +159,8 @@ import type { Cmd, EquipSlot, Item } from '../sim/types';
 export interface DuelGear {
   even: boolean;
   name: string;
+  /** 단 칭호 (업적 id) */
+  title?: string;
   face: number;
   family: ClassId;
   perks?: string[];
@@ -180,8 +182,10 @@ export type GuestMsg =
   | { t: 'dno'; why: string }
   | { t: 'dcmd'; c: Exclude<Cmd, null> }
   | { t: 'dbye' }
+  /** 끝난 뒤: 한 번 더 겨루고 싶다 */
+  | { t: 'dagain' }
   /** 로비: 내가 고른 초상화 (faces.ts 번호, v6.5) */
-  | { t: 'face'; n: number }
+  | { t: 'face'; n: number; w?: string }
   /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
   | { t: 'watch'; on: boolean };
 
@@ -191,7 +195,7 @@ export type HostMsg =
   /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
   | { t: 'diff'; d: Difficulty; theme?: DungeonTheme }
   /** 로비: 방장이 고른 초상화 */
-  | { t: 'face'; n: number }
+  | { t: 'face'; n: number; w?: string }
   | { t: 'start'; run: string; v: ViewDelta }
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
@@ -202,6 +206,8 @@ export type HostMsg =
   | { t: 'dstart'; v: ViewDelta; name: string }
   | { t: 'dsnap'; v: ViewDelta | null; ev: GameEvent[]; c: Cmd; fresh: boolean }
   | { t: 'dbye' }
+  /** 끝난 뒤: 한 번 더 겨루고 싶다 */
+  | { t: 'dagain' }
   /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체, ev는 이번 틱 전투 연출) */
   | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
   | { t: 'unwatch' };

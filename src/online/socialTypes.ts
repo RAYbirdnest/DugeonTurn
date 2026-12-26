@@ -29,6 +29,8 @@ export interface ChatMsg {
   name: string;
   text: string;
   at: number;
+  /** 보낸 사람이 단 칭호 (업적 id) */
+  w?: string;
   /** 귓속말: 상대 */
   peerUid?: string;
   peerName?: string;
