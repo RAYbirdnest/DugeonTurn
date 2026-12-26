@@ -1,3 +1,4 @@
+import { stepRooms } from './rooms';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
 import { deed } from './deeds';
 import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
@@ -1166,7 +1167,10 @@ function stepTurn(state: GameState, cmd: Cmd): void {
   if (did !== 'moved') {
     if (did === 'spent' && !isOver(state)) {
       worldTurn(state, () => applyInfernoLavaHazard(state));
-      if (!isOver(state)) stepGoal(state);
+      if (!isOver(state)) {
+        stepGoal(state);
+        stepRooms(state);
+      }
     }
     finishEvents(state);
     if (isOver(state)) return;
@@ -1179,6 +1183,7 @@ function stepTurn(state: GameState, cmd: Cmd): void {
 export function squadWorldTurn(state: GameState): void {
   worldTurn(state, () => applyInfernoLavaHazard(state));
   stepGoal(state);
+  stepRooms(state);
 }
 
 /**

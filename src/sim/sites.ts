@@ -3,6 +3,7 @@
 // 확률형: 스탯이 높을수록 성공률이 오른다 (나이트메어는 -15%p)
 // 결과는 체력 회복·피해 · 아이템(발밑 더미) · 열쇠 · 이 판 버프·저주 · 소음 · 기습 · 지도 공개.
 // 한 번 고르면 그 자리는 끝난다. '그냥 지나간다'는 창만 닫는다 (다시 와서 고를 수 있다).
+import { chooseRoom, isRoomKind, openRoom, roomDesc, roomOptions, type RoomKind } from './rooms';
 import { applyDebuff, hurtHero, startEncounter } from './combat';
 import { CLASSES, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import { defOf } from './monsters';
@@ -48,6 +49,13 @@ export const SITE_INFO: Record<SiteKind, SiteInfo> = {
   frozenReliquary: { name: '얼어붙은 성유물함', desc: '성에가 두껍게 낀 성유물함에서 차가운 기운이 뿜어져 나온다.', glyph: '함', color: '#8ad8ff' },
   smugglerStash: { name: '밀수꾼의 비밀 창고', desc: '벽돌 틈새 뒤로 자물쇠가 걸린 밀수꾼의 은닉처가 보인다.', glyph: '밀', color: '#e6be5a' },
   knightGrave: { name: '전몰 기사의 묘비', desc: '부러진 검이 꽂힌 낡은 무덤. 아직 온전한 장비가 곁에 놓여 있다.', glyph: '묘', color: '#b8b0a0' },
+  // ---- v7.0 판단하는 방 (rooms.ts) ----
+  hoard: { name: '무너지는 보물 더미', desc: '흔들리는 기둥 아래 보물이 쌓여 있다.', glyph: '더', color: '#ffd24a' },
+  liars: { name: '거짓말하는 세 상자', desc: '세 상자에 저마다 글이 적혀 있다.', glyph: '셋', color: '#8fd8a8' },
+  arena: { name: '영혼 투기장', desc: '바닥의 문양이 푸르게 빛난다.', glyph: '투', color: '#6ac8ff' },
+  furnace: { name: '영혼의 용광로', desc: '영혼을 먹고 타는 용광로.', glyph: '용', color: '#ff8a3a' },
+  twins: { name: '두 갈래 유산', desc: '두 유산이 나란히 놓여 있다.', glyph: '유', color: '#d8b0ff' },
+  hourglass: { name: '거꾸로 흐르는 모래시계', desc: '모래가 위로 흐른다.', glyph: '시', color: '#e8c890' },
 };
 
 type StatKey = keyof Stats;
@@ -72,7 +80,7 @@ interface OptDef {
 }
 
 // QA 7차: 장비 없이 기본 스탯만으로 쉽게 통과하던 문턱(14~18)을 18~23으로 상향하고 확률형 기본치도 소폭 낮췄다
-const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
+const OPTIONS: Record<Exclude<SiteKind, RoomKind>, readonly OptDef[]> = {
   altar: [
     { label: '피를 바친다', hpCost: 25, hint: '현재 체력 25% → 레어 이상 1개 (유니크 확률 높음)' },
     { label: '속삭임을 버틴다', gate: { stat: 'wil', min: 21 }, hint: '이 판 동안 주는 피해 +10%' },
@@ -179,6 +187,8 @@ function gateMin(state: GameState, baseMin: number): number {
 /** 지금 이 영웅이 보는 선택지 (마지막은 늘 '그냥 지나간다') */
 export function siteOptions(state: GameState, site: Site): SiteOptionView[] {
   const h = state.hero;
+  const leave = { label: '그냥 지나간다', cond: '', hint: '나중에 다시 올 수 있다', ok: true };
+  if (isRoomKind(site.kind)) return [...roomOptions(state, site), leave];
   const out = OPTIONS[site.kind].map((o) => {
     let ok = true;
     let cond = '';
@@ -198,7 +208,7 @@ export function siteOptions(state: GameState, site: Site): SiteOptionView[] {
     }
     return { label: o.label, cond, hint: o.hint, ok };
   });
-  out.push({ label: '그냥 지나간다', cond: '', hint: '나중에 다시 올 수 있다', ok: true });
+  out.push(leave);
   return out;
 }
 
@@ -213,6 +223,9 @@ export function siteAt(state: GameState, x: number, y: number): Site | undefined
   return state.sites.find((s) => s.x === x && s.y === y && !s.used);
 }
 
+/** 선택지 창의 설명 글 */
+export const siteDesc = (state: GameState, site: Site): string => (isRoomKind(site.kind) ? roomDesc(state, site) : SITE_INFO[site.kind].desc);
+
 /** 이벤트 자리와 상호작용했다: 선택지 창을 연다 */
 export function openSiteHere(state: GameState): void {
   const h = state.hero;
@@ -222,6 +235,7 @@ export function openSiteHere(state: GameState): void {
     return;
   }
   h.siteId = s.id;
+  if (isRoomKind(s.kind)) openRoom(state, s);
   log(state, 'site', `${SITE_INFO[s.kind].name}: ${SITE_INFO[s.kind].desc}`);
 }
 
@@ -230,6 +244,20 @@ export function chooseSite(state: GameState, id: number, opt: number): void {
   const h = state.hero;
   const site = state.sites.find((s) => s.id === id);
   if (site === undefined || site.used || h.siteId !== id || site.x !== h.x || site.y !== h.y) return;
+  if (isRoomKind(site.kind)) {
+    const list = roomOptions(state, site);
+    if (opt < 0 || opt >= list.length) {
+      h.siteId = -1;
+      return;
+    }
+    if (!list[opt].ok) return;
+    if (chooseRoom(state, site, opt)) {
+      site.used = true;
+      h.siteId = -1;
+      addTrainXp(state, 'survival', 8);
+    }
+    return;
+  }
   const opts = OPTIONS[site.kind];
   if (opt < 0 || opt >= opts.length) {
     h.siteId = -1;
@@ -248,7 +276,7 @@ export function chooseSite(state: GameState, id: number, opt: number): void {
   resolve(state, site.kind, opt, success);
 }
 
-function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): void {
+function resolve(state: GameState, kind: Exclude<SiteKind, RoomKind>, opt: number, ok: boolean): void {
   const h = state.hero;
   const name = SITE_INFO[kind].name;
   switch (kind) {

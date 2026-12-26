@@ -1,7 +1,7 @@
 // 몬스터 역할 (v3.1): 종류마다 싸우는 방식이 다르다. 실제 움직임은 turn.ts, 방패 · 폭발 피해는 combat.ts가 쓴다.
 import type { MonsterKind } from './data';
 
-export type MonsterRole = 'archer' | 'shield' | 'healer' | 'assassin' | 'bomber' | 'charger' | 'pack' | 'brute' | 'leech' | 'web' | 'hook' | 'ember';
+export type MonsterRole = 'archer' | 'shield' | 'healer' | 'assassin' | 'bomber' | 'charger' | 'pack' | 'brute' | 'leech' | 'web' | 'hook' | 'ember' | 'raiser' | 'burrow' | 'riposte' | 'flit' | 'split' | 'doom';
 
 export const ROLE_INFO: Readonly<Record<MonsterRole, { name: string; desc: string; tip: string }>> = {
   archer: { name: '사수', desc: '가까이 가면 물러나며 쏜다', tip: '구석으로 몰거나 같은 줄에서 벗어나세요' },
@@ -15,6 +15,12 @@ export const ROLE_INFO: Readonly<Record<MonsterRole, { name: string; desc: strin
   leech: { name: '포식자', desc: '물면 입힌 피해만큼 회복한다', tip: '막기와 피하기로 회복을 줄이세요' },
   hook: { name: '사슬꾼', desc: '멀리서 사슬로 끌어당긴다', tip: '줄에서 벗어나거나 막으세요. 끌려가는 길의 함정을 조심하세요' },
   ember: { name: '불씨', desc: '지나간 자리에 불이 남는다', tip: '불길을 등지지 마세요. 기름 근처라면 크게 번집니다' },
+  raiser: { name: '되살리는 자', desc: '쓰러진 동료를 다시 일으킨다', tip: '가장 먼저 쓰러뜨리세요. 부르는 한 턴 사이에 기절시키면 끊깁니다' },
+  burrow: { name: '굴파기', desc: '땅속으로 들어가 발밑에서 솟구친다', tip: '앞이나 뒤로 한 칸 벗어나세요. 빗나가면 두 턴 동안 휘청입니다' },
+  riposte: { name: '받아치기', desc: '반격 자세일 때 때리면 되받아친다', tip: '자세를 잡으면 한 턴 막거나 다른 적을 치세요. 멀리서 쏘는 것은 괜찮습니다' },
+  flit: { name: '치고 빠지기', desc: '물고 바로 물러난다', tip: '곁에 붙은 순간이 때릴 기회입니다' },
+  split: { name: '분열', desc: '쓰러지면 작은 둘로 갈라진다', tip: '여럿을 맞히는 공격을 남겨 두세요' },
+  doom: { name: '종말 세기', desc: '넷을 세면 보이는 곳 전체가 울린다', tip: '세게 때리면 끊깁니다. 못 끊겠으면 벽 뒤로 숨으세요' },
   web: { name: '거미줄', desc: '바닥에 거미줄을 남긴다', tip: '거미줄 위에서는 빠져나오는 데 한 턴이 걸립니다' },
 };
 
@@ -49,6 +55,12 @@ const ROLES: Readonly<Partial<Record<MonsterKind, MonsterRole>>> = {
   ashShaman: 'healer',
   chainWarden: 'hook',
   emberWisp: 'ember',
+  boneCaller: 'raiser',
+  tunnelWorm: 'burrow',
+  hollowArmor: 'riposte',
+  bloodBat: 'flit',
+  ashHusk: 'split',
+  doomRinger: 'doom',
 };
 
 export const roleOf = (kind: MonsterKind): MonsterRole | undefined => ROLES[kind];

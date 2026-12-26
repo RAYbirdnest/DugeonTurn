@@ -6,9 +6,9 @@ import type { Sfx } from './sfx';
 
 export type Material = 'flesh' | 'bone' | 'metal' | 'stone' | 'slime' | 'spirit';
 const MATERIAL: Partial<Record<MonsterKind, Material>> = {
-  skeletonArcher: 'bone', skeletonWarrior: 'bone', boneKing: 'bone', graveHound: 'bone',
-  cursedKnight: 'metal', lordValerian: 'metal', boltGuard: 'metal', chainWarden: 'metal', warlordAskar: 'metal', ashExecutioner: 'metal', rival: 'metal',
-  gargoyle: 'stone', magmaGolem: 'stone', mimic: 'stone',
+  skeletonArcher: 'bone', skeletonWarrior: 'bone', boneKing: 'bone', graveHound: 'bone', boneCaller: 'bone',
+  cursedKnight: 'metal', lordValerian: 'metal', boltGuard: 'metal', chainWarden: 'metal', warlordAskar: 'metal', hollowArmor: 'metal', ashExecutioner: 'metal', rival: 'metal',
+  gargoyle: 'stone', magmaGolem: 'stone', mimic: 'stone', ashHusk: 'stone',
   slime: 'slime',
   wraith: 'spirit', namedWraith: 'spirit', banshee: 'spirit', emberWisp: 'spirit', stalker: 'spirit',
 };
@@ -26,8 +26,8 @@ export const HIT_SOUND: Record<Material, Sfx> = { flesh: 'hit', bone: 'hitBone',
 /** 몬스터가 무엇으로 때리는가 (막기 패턴과 화면의 상처 모양) */
 export type FoeArm = 'blade' | 'claw' | 'magic' | 'arrow' | 'chain';
 const ARM: Partial<Record<MonsterKind, FoeArm>> = {
-  rat: 'claw', spider: 'claw', ghoul: 'claw', namedGhoul: 'claw', slime: 'claw', mimic: 'claw', gargoyle: 'claw', hellhound: 'claw', graveHound: 'claw', stalker: 'claw', fleshGolem: 'claw', magmaGolem: 'claw', vampireNoble: 'claw', abyssDemon: 'claw',
-  cultist: 'magic', banshee: 'magic', wraith: 'magic', namedWraith: 'magic', hellImp: 'magic', candleMaid: 'magic', ashShaman: 'magic', emberWisp: 'magic', countVlad: 'magic', lordMalok: 'magic', duchessIsolde: 'magic',
+  rat: 'claw', spider: 'claw', ghoul: 'claw', namedGhoul: 'claw', slime: 'claw', mimic: 'claw', gargoyle: 'claw', hellhound: 'claw', graveHound: 'claw', stalker: 'claw', fleshGolem: 'claw', magmaGolem: 'claw', vampireNoble: 'claw', tunnelWorm: 'claw', bloodBat: 'claw', ashHusk: 'claw', abyssDemon: 'claw',
+  cultist: 'magic', boneCaller: 'magic', doomRinger: 'magic', banshee: 'magic', wraith: 'magic', namedWraith: 'magic', hellImp: 'magic', candleMaid: 'magic', ashShaman: 'magic', emberWisp: 'magic', countVlad: 'magic', lordMalok: 'magic', duchessIsolde: 'magic',
   skeletonArcher: 'arrow', boltGuard: 'arrow',
   chainWarden: 'chain',
 };
