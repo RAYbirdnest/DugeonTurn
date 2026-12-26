@@ -51,6 +51,11 @@ service cloud.firestore {
       return d.text is string && d.text.size() > 0 && d.text.size() <= 120 && d.at == request.time;
     }
 
+    // 채팅에 붙이는 칭호 (v7.3): 업적 이름표 id만. 글자는 받는 기기가 자기 목록에서 찾는다
+    function chatBadge(d) {
+      return !('w' in d) || (d.w is string && d.w.matches('^[A-Za-z0-9]{1,16}$'));
+    }
+
     // 친구: 문서 id는 두 uid를 정렬해서 이은 것. a가 신청, b만 수락, 둘 다 끊을 수 있다
     match /friends/{id} {
       allow read: if signedIn() && (resource == null || me() == resource.data.a || me() == resource.data.b);
@@ -69,7 +74,7 @@ service cloud.firestore {
     match /chat/{id} {
       allow read: if signedIn();
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at'])
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at', 'w']) && chatBadge(request.resource.data)
         && request.resource.data.uid == me()
         && request.resource.data.name is string && request.resource.data.name.size() <= 24
         && chatText(request.resource.data) && chatAllowed();
@@ -151,7 +156,7 @@ service cloud.firestore {
         allow read: if signedIn() && me() in get(/databases/$(database)/documents/parties/$(id)).data.members;
         allow create: if signedIn()
           && me() in get(/databases/$(database)/documents/parties/$(id)).data.members
-          && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at'])
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at', 'w']) && chatBadge(request.resource.data)
           && request.resource.data.uid == me()
           && request.resource.data.name is string && request.resource.data.name.size() <= 24
           && chatText(request.resource.data) && chatAllowed();

@@ -10,7 +10,7 @@
 // · 오래 끌면 바닥이 달아올라 둘 다 체력을 잃는다
 import { TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
 import { currentWeapon, debuffHero, equippedClassSkill, mitigate, takeHit, turnFight } from './combat';
-import { SKILLS, type ClassId, type SkillId } from './data';
+import { ADV_BASE_STAT, SKILLS, type ClassId, type SkillId } from './data';
 import { emptyFog } from './phases';
 import { createGame, newTurn, turnCmd } from './sim';
 import { aimBasic, aimSkill, cheb } from './shapes';
@@ -27,6 +27,10 @@ export interface Fighter {
   loadout: Partial<Record<EquipSlot, Item>>;
   /** 화면에 보일 상대의 버릇 (검투사만) */
   hint?: string;
+  /** 주는 피해 % (검투사의 순서를 고르게 맞춘다. 사람은 100) */
+  power?: number;
+  /** 달고 있는 칭호 */
+  title?: string;
 }
 
 type Side = 0 | 1;
@@ -55,9 +59,20 @@ const H = 13;
 /** 그림자의 체력 배율: 한 번에 쓰러지지 않으면서 체력 %를 보는 퍽이 맞게 돈다 */
 const HP_X = 1000;
 /** 서로 주는 피해 % (던전의 적보다 사람의 체력이 적다) */
-const DMG_PCT = 62;
+const DMG_PCT = 57;
 /** 무기 계열마다 주는 피해 %: 던전에서는 몰이와 기습으로 갚던 차이를 1:1에 맞춘다 */
 const FAMILY_PCT: Readonly<Record<string, number>> = { warrior: 97, barbarian: 65, rogue: 182, ranger: 160, mage: 168 };
+/** 갓 시작한 모험가끼리의 값: 달려드는 스킬이 없어 활과 마법이 앞서던 것을 맞춘다 (v7.3) */
+const EARLY_PCT: Readonly<Record<string, number>> = { warrior: 154, barbarian: 128, rogue: 220, ranger: 84, mage: 98 };
+/** 올린 능력치가 이만큼이면 평소 값 (Lv 8 무렵) */
+const GROWN_POINTS = 17;
+function familyPct(h: { classId: ClassId; adv?: AdvHero }): number {
+  const late = FAMILY_PCT[h.classId] ?? 100;
+  if (h.adv === undefined) return late;
+  const got = Object.values(h.adv.base).reduce((a, v) => a + v - ADV_BASE_STAT, 0);
+  const t = Math.max(0, Math.min(GROWN_POINTS, got));
+  return Math.floor(((EARLY_PCT[h.classId] ?? 100) * (GROWN_POINTS - t) + late * t) / GROWN_POINTS);
+}
 /** 이 차례부터 바닥이 달아오른다 · 차례마다 최대 체력의 % */
 export const HEAT_AT = 18;
 const HEAT_PCT = 3;
@@ -75,7 +90,7 @@ const FAR_PCT = 82;
 /** 단숨에 거리를 좁히며 때리면 힘이 덜 실린다 % */
 const DASH_PCT = 50;
 /** 한 번에 줄 수 있는 피해: 상대 최대 체력의 % (한 방에 끝나지 않게) */
-const MAX_HIT_PCT = 42;
+const MAX_HIT_PCT = 34;
 const TRAP_PCT = 25;
 
 const DIRS: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -202,7 +217,7 @@ function viewFor(d: Duel, i: Side): DuelView {
   return {
     round: d.round,
     stage: d.stage,
-    foe: { name: d.f[j].name, cls: foe.classId, portrait: d.f[j].portrait, hp: Math.max(0, foe.hp), maxHp: foe.maxHp, skills: skillsOf(d.st[j]), hint: d.f[j].hint ?? '' },
+    foe: { name: d.f[j].name, title: d.f[j].title ?? '', cls: foe.classId, portrait: d.f[j].portrait, hp: Math.max(0, foe.hp), maxHp: foe.maxHp, skills: skillsOf(d.st[j]), hint: d.f[j].hint ?? '' },
     mine: d.past[i].slice(-4),
     theirs: d.past[j].slice(-4),
     picked: d.picks[i] !== null,
@@ -564,7 +579,7 @@ export function duelResolve(d: Duel): void {
     }
     const far = cheb(old[i].x, old[i].y, old[j].x, old[j].y) > 2 ? (moved[i] || !same(me.hero, old[i]) ? DASH_PCT : FAR_PCT) : 100;
     const cut = Math.min(20, Math.floor((foe.hero.gear.evadePct ?? 0) / 2));
-    const dmg = b.raw <= 0 || rate === 0 ? 0 : Math.max(1, Math.min(pct(foe.hero.maxHp, MAX_HIT_PCT), pct(mitigate(foe.hero, pct(pct(b.raw, pct(DMG_PCT, FAMILY_PCT[me.hero.classId] ?? 100)), pct(rate, far))), 100 - cut)));
+    const dmg = b.raw <= 0 || rate === 0 ? 0 : Math.max(1, Math.min(pct(foe.hero.maxHp, MAX_HIT_PCT), pct(mitigate(foe.hero, pct(pct(b.raw, pct(DMG_PCT, pct(familyPct(me.hero), d.f[i].power ?? 100))), pct(rate, far))), 100 - cut)));
     // 내 화면의 피해 숫자도 실제로 들어간 만큼으로
     const hits = me.turn?.hits ?? [];
     for (const x of hits) if (!x.hero) x.amount = b.raw <= 0 ? 0 : Math.max(dmg > 0 ? 1 : 0, Math.floor((x.amount * dmg) / b.raw));
@@ -624,7 +639,7 @@ export function duelResolve(d: Duel): void {
     // 덫 · 지뢰 · 화살비에 걸렸다
     const trap = m.maxHp - m.hp;
     if (trap > 0 && foe.hp > 0) {
-      const dmg = Math.max(1, Math.min(pct(foe.maxHp, TRAP_PCT), mitigate(foe, pct(trap, pct(DMG_PCT, FAMILY_PCT[st.hero.classId] ?? 100)))));
+      const dmg = Math.max(1, Math.min(pct(foe.maxHp, TRAP_PCT), mitigate(foe, pct(trap, pct(DMG_PCT, pct(familyPct(st.hero), d.f[i].power ?? 100))))));
       hurt(d, other(i), dmg, '설치한 덫');
       for (const x of st.turn?.hits ?? []) if (!x.hero && x.amount > dmg) x.amount = dmg;
       if (m.stun > 0) reel(d, other(i));

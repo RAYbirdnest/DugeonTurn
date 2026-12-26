@@ -2,6 +2,7 @@
 // 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·파티 초대 바로 가기
 // 채팅: 전체 · 파티 · 귓속말. 이름을 누르면 귓속말·친구 추가·차단·신고. 글은 아래 입력칸(HTML)에 쓴다
 // 파티: 최대 PARTY_MAX명 · 초대 · 준비. 방장이 입장하면 준비한 파티원이 함께 들어간다
+import { titleText } from '../codex';
 import type { Account } from '../online/online';
 import { ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type Party, type SocialState } from '../online/socialTypes';
 import type { ClassId } from '../sim/data';
@@ -48,6 +49,8 @@ export interface SocialInfo {
   myClass: ClassId;
   /** 파티원이 고른 초상화 (아직 모르면 없음) */
   faceOf: (uid: string) => number | undefined;
+  /** 파티원이 단 칭호 (없으면 빈 글) */
+  titleOf: (uid: string) => string;
   now: number;
 }
 
@@ -401,6 +404,12 @@ function messagesOf(ui: SocialUi, info: SocialInfo): ChatMsg[] {
   return list.filter((m) => !info.blocked.has(m.uid) || m.uid === info.account?.uid);
 }
 
+/** 채팅 이름 앞의 칭호 */
+const badgeOf = (m: ChatMsg): string => {
+  const t = titleText(m.w);
+  return t === '' ? '' : `「${t}」 `;
+};
+
 function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: SocialInfo): void {
   const s = S.s;
   const C = chatLayout(S);
@@ -417,7 +426,7 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   const lines: Line[] = [];
   const myUid = info.account?.uid ?? '';
   for (const m of msgs) {
-    const head = ui.chatCh === 'dm' ? (m.out ? `→ ${m.peerName ?? '?'}` : `${m.name} →`) : m.name;
+    const head = ui.chatCh === 'dm' ? (m.out ? `→ ${m.peerName ?? '?'}` : `${m.name} →`) : `${badgeOf(m)}${m.name}`;
     const body = wrap(ctx, `${head}: ${m.text}`, maxW - 44 * s, size);
     body.forEach((t, k) => lines.push({ msg: m, first: k === 0, text: t }));
   }
@@ -443,9 +452,13 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
     if (ln.first) {
       const colon = ln.text.indexOf(': ');
       const head = colon >= 0 ? ln.text.slice(0, colon + 1) : ln.text;
-      txt(ctx, head, x, y, size, nameColor, { bold: true });
+      const badge = ui.chatCh === 'dm' ? '' : badgeOf(m);
+      const cut = badge !== '' && head.startsWith(badge) ? badge : '';
+      const bw = cut === '' ? 0 : measure(ctx, cut, size, true);
+      if (cut !== '') txt(ctx, cut, x, y, size, '#d8b0ee', { bold: true });
+      txt(ctx, head.slice(cut.length), x + bw, y, size, nameColor, { bold: true });
       ctx.font = font(size, true);
-      const hw = measure(ctx, head, size, true);
+      const hw = bw + measure(ctx, head.slice(cut.length), size, true);
       txt(ctx, colon >= 0 ? ln.text.slice(colon + 1) : '', x + hw, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub);
     } else txt(ctx, ln.text, x, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub);
     const g = groups.get(m.id);
@@ -643,6 +656,11 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
     drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: uid === myUid ? info.myClass : undefined, advPortrait: pick ?? 0 });
     ctx.restore();
     let y = face.y + fs + 10 * s;
+    const worn = info.titleOf(uid);
+    if (worn !== '' && y + 50 * s < r.y + r.h) {
+      txt(ctx, fit(ctx, `「${worn}」`, r.w - 16, 12 * s), r.x + r.w / 2, y, 12 * s, '#d8b0ee', { align: 'center' });
+      y += 17 * s;
+    }
     txt(ctx, fit(ctx, `${uid === p.leader ? '[방장] ' : ''}${p.names[uid] ?? '?'}`, r.w - 16, 14 * s, true), r.x + r.w / 2, y, 14 * s, uid === myUid ? T.goldHi : T.text, { align: 'center', bold: true });
     y += 22 * s;
     if (y + 14 < r.y + r.h) {

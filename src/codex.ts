@@ -413,6 +413,9 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
   };
 }
 
+/** 다른 사람이 보낸 칭호 id → 글자 (모르는 것은 빈 글). 글자를 직접 받지 않아 아무 말이나 달 수 없다 */
+export const titleText = (id: unknown): string => (typeof id === 'string' ? (FEAT_OF.get(id)?.title ?? '') : '');
+
 /** 투기장 결과를 적는다. rank: 이긴 검투사의 순서(1부터), pvp: 다른 사람에게 이겼다 */
 export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean }): Records {
   const nd = { ...r.d };

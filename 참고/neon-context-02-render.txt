@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 90da259 (v7.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 61개 · 36793줄
+# neon-context-02-render.txt · 코드 기준 커밋 55f047f (v7.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 61개 · 36834줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -5801,7 +5801,7 @@ export function companionRects(area: Rect, s0: number, info: CompanionsInfo, wit
 }
 
 
-===== FILE: src/render/duelUi.ts (163줄) =====
+===== FILE: src/render/duelUi.ts (172줄) =====
 // 투기장 화면 (v7.2): 위쪽의 상대 판 · 남은 시간 · 지난 차례의 선택과 결과 · 끝난 뒤의 창. 전투 화면 자체는 던전과 같은 1인칭이다
 import { duelMoveName } from '../sim/duel';
 import { josa } from '../sim/turn';
@@ -5809,7 +5809,7 @@ import type { DuelMove, DuelView } from '../sim/types';
 import { SKILLS } from '../sim/data';
 import { drawSkillIcon } from './skillIcons';
 import { UI, type Rect } from './layout';
-import { button, fit, roundRect, T, txt, wrap } from './theme';
+import { button, fit, font, roundRect, T, txt, wrap } from './theme';
 
 type Ctx = CanvasRenderingContext2D;
 export interface DuelHud {
@@ -5824,6 +5824,8 @@ export interface DuelHud {
   tail: string;
   again: string | null;
   exit: string;
+  /** 사람과의 결투가 끝난 뒤: 「한 번 더」의 상태 */
+  rematch?: 'open' | 'sent' | 'asked' | 'gone';
 }
 
 const MARK: Readonly<Record<DuelMove, readonly [string, string]>> = {
@@ -5881,7 +5883,14 @@ export function drawDuelHud(ctx: Ctx, w: number, h: number, v: DuelView, q: Duel
   ctx.stroke();
   // 상대 이름과 체력
   const px = b.x + 10;
-  txt(ctx, fit(ctx, v.foe.name, b.w * 0.5, small + 3, true, true), px, b.y + 13, small + 3, v.foeReel ? '#ffd24a' : T.goldHi, { bold: true, title: true, baseline: 'middle' });
+  const nm = fit(ctx, v.foe.name, b.w * 0.34, small + 3, true, true);
+  txt(ctx, nm, px, b.y + 13, small + 3, v.foeReel ? '#ffd24a' : T.goldHi, { bold: true, title: true, baseline: 'middle' });
+  if (v.foe.title !== '') {
+    ctx.font = font(small + 3, true, true);
+    const nw = ctx.measureText(nm).width + 8;
+    const room = b.w * 0.56 - nw;
+    if (room > 40) txt(ctx, fit(ctx, `「${v.foe.title}」`, room, small), px + nw, b.y + 13.5, small, '#d8b0ee', { baseline: 'middle' });
+  }
   const state =
     v.stage === 'over' ? '승부가 났다' : v.guarding ? '막아 내세요!' : v.stage === 'guard' ? '상대가 막는 중' : v.reel ? '비틀거린다' : v.picked ? '상대를 기다리는 중' : v.foeReel ? '지금이 기회!' : '무엇을 할까요?';
   txt(ctx, `${v.round}차례 · ${state}`, b.x + b.w - 10, b.y + 13, small, v.picked ? T.textDim : '#f2e6c8', { align: 'right', bold: true, baseline: 'middle' });
@@ -5960,8 +5969,8 @@ export function drawDuelEnd(ctx: Ctx, w: number, h: number, v: DuelView, q: Duel
     txt(ctx, line, mid, y, size, win ? '#ffe2a0' : T.textSub, { align: 'center', baseline: 'middle' });
     y += size * 1.45;
   }
-  button(ctx, q.again === null ? { ...R.leave, w: c.w - 32 } : R.leave, '로비로', { size: 14 });
-  if (q.again !== null) button(ctx, R.again, q.again, { size: 14, kind: 'primary' });
+  button(ctx, R.leave, '로비로', { size: 14 });
+  if (q.again !== null) button(ctx, R.again, q.again, { size: 14, kind: q.rematch === 'asked' ? 'ok' : 'primary', disabled: q.rematch === 'sent' || q.rematch === 'gone' });
   ctx.restore();
 }
 
@@ -16703,7 +16712,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3119줄) =====
+===== FILE: src/render/lobby.ts (3133줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import { changeRect, drawChangeMark } from './faceUi';
@@ -17248,6 +17257,8 @@ export interface HomeInfo {
 
 export interface HomeChatLine {
   name: string;
+  /** 칭호 (없으면 빈 글) */
+  title: string;
   text: string;
   mine: boolean;
 }
@@ -17449,8 +17460,20 @@ function drawHomeChat(ctx: CanvasRenderingContext2D, r: Rect, c: HomeChat): void
   for (const l of show) {
     ctx.font = font(size, true, false, maxPx);
     const name = `${fit(ctx, l.name, P.list.w * 0.38, size, true, false, maxPx)}:`;
-    const nw = ctx.measureText(name).width;
-    txt(ctx, name, P.list.x, y, size, l.mine ? T.goldHi : '#b9c8e0', { bold: true, maxPx });
+    let bw = 0;
+    if (l.title !== '') {
+      // 좁은 상자에서는 잘린 칭호보다 말이 먼저다: 통째로 들어갈 때만 붙인다
+      const badge = `「${l.title}」`;
+      ctx.font = font(size - 1, false, false, maxPx);
+      const need = ctx.measureText(badge).width + 2;
+      if (need <= P.list.w * 0.32) {
+        bw = need;
+        txt(ctx, badge, P.list.x, y + 0.5, size - 1, '#d8b0ee', { maxPx });
+      }
+      ctx.font = font(size, true, false, maxPx);
+    }
+    const nw = bw + ctx.measureText(name).width;
+    txt(ctx, name, P.list.x + bw, y, size, l.mine ? T.goldHi : '#b9c8e0', { bold: true, maxPx });
     txt(ctx, fit(ctx, l.text, Math.max(16, P.list.w - nw - 6), size, false, false, maxPx), P.list.x + nw + 5, y, size, T.text, { maxPx });
     y += lh;
   }
@@ -31315,11 +31338,12 @@ function drawSlashCutFx(ctx: CanvasRenderingContext2D, now: number): void {
 }
 
 
-===== FILE: src/render/social.ts (740줄) =====
+===== FILE: src/render/social.ts (758줄) =====
 // 로비 소셜 탭: [친구 | 채팅 | 파티]. Google 로그인이 필요하다.
 // 친구: 코드로 요청 · 수락 · 접속 표시 · 귓속말·거래·파티 초대 바로 가기
 // 채팅: 전체 · 파티 · 귓속말. 이름을 누르면 귓속말·친구 추가·차단·신고. 글은 아래 입력칸(HTML)에 쓴다
 // 파티: 최대 PARTY_MAX명 · 초대 · 준비. 방장이 입장하면 준비한 파티원이 함께 들어간다
+import { titleText } from '../codex';
 import type { Account } from '../online/online';
 import { ONLINE_MS, PARTY_MAX, type ChatChannel, type ChatMsg, type Friend, type Party, type SocialState } from '../online/socialTypes';
 import type { ClassId } from '../sim/data';
@@ -31366,6 +31390,8 @@ export interface SocialInfo {
   myClass: ClassId;
   /** 파티원이 고른 초상화 (아직 모르면 없음) */
   faceOf: (uid: string) => number | undefined;
+  /** 파티원이 단 칭호 (없으면 빈 글) */
+  titleOf: (uid: string) => string;
   now: number;
 }
 
@@ -31719,6 +31745,12 @@ function messagesOf(ui: SocialUi, info: SocialInfo): ChatMsg[] {
   return list.filter((m) => !info.blocked.has(m.uid) || m.uid === info.account?.uid);
 }
 
+/** 채팅 이름 앞의 칭호 */
+const badgeOf = (m: ChatMsg): string => {
+  const t = titleText(m.w);
+  return t === '' ? '' : `「${t}」 `;
+};
+
 function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: SocialInfo): void {
   const s = S.s;
   const C = chatLayout(S);
@@ -31735,7 +31767,7 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
   const lines: Line[] = [];
   const myUid = info.account?.uid ?? '';
   for (const m of msgs) {
-    const head = ui.chatCh === 'dm' ? (m.out ? `→ ${m.peerName ?? '?'}` : `${m.name} →`) : m.name;
+    const head = ui.chatCh === 'dm' ? (m.out ? `→ ${m.peerName ?? '?'}` : `${m.name} →`) : `${badgeOf(m)}${m.name}`;
     const body = wrap(ctx, `${head}: ${m.text}`, maxW - 44 * s, size);
     body.forEach((t, k) => lines.push({ msg: m, first: k === 0, text: t }));
   }
@@ -31761,9 +31793,13 @@ function drawChat(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soci
     if (ln.first) {
       const colon = ln.text.indexOf(': ');
       const head = colon >= 0 ? ln.text.slice(0, colon + 1) : ln.text;
-      txt(ctx, head, x, y, size, nameColor, { bold: true });
+      const badge = ui.chatCh === 'dm' ? '' : badgeOf(m);
+      const cut = badge !== '' && head.startsWith(badge) ? badge : '';
+      const bw = cut === '' ? 0 : measure(ctx, cut, size, true);
+      if (cut !== '') txt(ctx, cut, x, y, size, '#d8b0ee', { bold: true });
+      txt(ctx, head.slice(cut.length), x + bw, y, size, nameColor, { bold: true });
       ctx.font = font(size, true);
-      const hw = measure(ctx, head, size, true);
+      const hw = bw + measure(ctx, head.slice(cut.length), size, true);
       txt(ctx, colon >= 0 ? ln.text.slice(colon + 1) : '', x + hw, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub);
     } else txt(ctx, ln.text, x, y, size, ui.chatCh === 'dm' ? '#e6dcff' : T.textSub);
     const g = groups.get(m.id);
@@ -31961,6 +31997,11 @@ function drawParty(ctx: CanvasRenderingContext2D, S: SL, ui: SocialUi, info: Soc
     drawHeroFace(ctx, face, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: uid === myUid ? info.myClass : undefined, advPortrait: pick ?? 0 });
     ctx.restore();
     let y = face.y + fs + 10 * s;
+    const worn = info.titleOf(uid);
+    if (worn !== '' && y + 50 * s < r.y + r.h) {
+      txt(ctx, fit(ctx, `「${worn}」`, r.w - 16, 12 * s), r.x + r.w / 2, y, 12 * s, '#d8b0ee', { align: 'center' });
+      y += 17 * s;
+    }
     txt(ctx, fit(ctx, `${uid === p.leader ? '[방장] ' : ''}${p.names[uid] ?? '?'}`, r.w - 16, 14 * s, true), r.x + r.w / 2, y, 14 * s, uid === myUid ? T.goldHi : T.text, { align: 'center', bold: true });
     y += 22 * s;
     if (y + 14 < r.y + r.h) {

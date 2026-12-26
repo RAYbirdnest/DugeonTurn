@@ -542,6 +542,8 @@ export interface HomeInfo {
 
 export interface HomeChatLine {
   name: string;
+  /** 칭호 (없으면 빈 글) */
+  title: string;
   text: string;
   mine: boolean;
 }
@@ -743,8 +745,20 @@ function drawHomeChat(ctx: CanvasRenderingContext2D, r: Rect, c: HomeChat): void
   for (const l of show) {
     ctx.font = font(size, true, false, maxPx);
     const name = `${fit(ctx, l.name, P.list.w * 0.38, size, true, false, maxPx)}:`;
-    const nw = ctx.measureText(name).width;
-    txt(ctx, name, P.list.x, y, size, l.mine ? T.goldHi : '#b9c8e0', { bold: true, maxPx });
+    let bw = 0;
+    if (l.title !== '') {
+      // 좁은 상자에서는 잘린 칭호보다 말이 먼저다: 통째로 들어갈 때만 붙인다
+      const badge = `「${l.title}」`;
+      ctx.font = font(size - 1, false, false, maxPx);
+      const need = ctx.measureText(badge).width + 2;
+      if (need <= P.list.w * 0.32) {
+        bw = need;
+        txt(ctx, badge, P.list.x, y + 0.5, size - 1, '#d8b0ee', { maxPx });
+      }
+      ctx.font = font(size, true, false, maxPx);
+    }
+    const nw = bw + ctx.measureText(name).width;
+    txt(ctx, name, P.list.x + bw, y, size, l.mine ? T.goldHi : '#b9c8e0', { bold: true, maxPx });
     txt(ctx, fit(ctx, l.text, Math.max(16, P.list.w - nw - 6), size, false, false, maxPx), P.list.x + nw + 5, y, size, T.text, { maxPx });
     y += lh;
   }
