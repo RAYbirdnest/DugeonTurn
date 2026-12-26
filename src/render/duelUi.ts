@@ -120,8 +120,16 @@ export function drawDuelHud(ctx: Ctx, w: number, h: number, v: DuelView, q: Duel
   // 규칙과 버릇
   const ly = b.y + b.h + 12;
   const heat = v.heatAt - v.round;
-  const tip = v.round <= 3 && v.foe.hint !== '' ? `${v.foe.name}의 버릇: ${v.foe.hint}` : heat <= 0 ? '바닥이 달아올라 차례마다 체력이 닳는다' : heat <= 4 ? `${heat}차례 뒤 바닥이 달아오른다` : '공격 > 차기 > 막기 > 공격';
-  txt(ctx, fit(ctx, tip, b.w + 40, small, true), b.x + b.w / 2, ly, small, heat <= 0 ? '#ff9a7a' : '#d8c8a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+  const spike = v.spikes === 'next' && v.stage !== 'over';
+  const tip = spike ? '이번 차례가 끝나면 가시가 솟는다!' : v.round === 1 || (v.round === 2 && v.foe.hint === '') ? `${v.arena}: ${v.arenaTip}` : v.round <= 4 && v.foe.hint !== '' ? `${v.foe.name}의 버릇: ${v.foe.hint}` : heat <= 0 ? '바닥이 달아올라 차례마다 체력이 닳는다' : heat <= 4 ? `${heat}차례 뒤 바닥이 달아오른다` : '공격 > 차기 > 막기 > 공격';
+  const line = fit(ctx, tip, b.w + 40, small, true);
+  ctx.font = font(small, true);
+  const tw = ctx.measureText(line).width + 18;
+  // 밝은 벽과 횃불 앞에서도 읽히게
+  ctx.fillStyle = 'rgba(10,7,5,0.72)';
+  roundRect(ctx, b.x + b.w / 2 - tw / 2, ly - small * 0.85, tw, small * 1.7, 5);
+  ctx.fill();
+  txt(ctx, line, b.x + b.w / 2, ly, small, heat <= 0 || spike ? '#ff9a7a' : '#d8c8a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
   // 지난 차례의 결과
   const age = q.now - q.noteAt;
   if (v.note !== '' && age >= 0 && age < 2200 && v.stage !== 'over') {
@@ -131,7 +139,13 @@ export function drawDuelHud(ctx: Ctx, w: number, h: number, v: DuelView, q: Duel
     const theirs = v.theirs[v.theirs.length - 1];
     const y = ly + (UI.compact ? 24 : 30);
     const size = UI.compact ? 14 : 17;
-    txt(ctx, fit(ctx, v.note, w * 0.5, size, true, true), b.x + b.w / 2, y, size, c, { align: 'center', bold: true, title: true, shadow: true, baseline: 'middle' });
+    const said = fit(ctx, v.note, w * 0.5, size, true, true);
+    ctx.font = font(size, true, true);
+    const sw = Math.max(ctx.measureText(said).width, small * 11) + 22;
+    ctx.fillStyle = 'rgba(10,7,5,0.62)';
+    roundRect(ctx, b.x + b.w / 2 - sw / 2, y - size * 0.85, sw, size * 1.75 + small + 3, 6);
+    ctx.fill();
+    txt(ctx, said, b.x + b.w / 2, y, size, c, { align: 'center', bold: true, title: true, shadow: true, baseline: 'middle' });
     if (mine !== undefined && theirs !== undefined) txt(ctx, `나 ${duelMoveName(mine)} · 상대 ${duelMoveName(theirs)}`, b.x + b.w / 2, y + size + 4, small, '#cfc4ac', { align: 'center', shadow: true, baseline: 'middle' });
   }
   ctx.restore();

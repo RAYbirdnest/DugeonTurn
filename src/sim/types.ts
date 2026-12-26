@@ -960,6 +960,11 @@ export interface DuelView {
   good: -1 | 0 | 1;
   /** 이 차례부터 바닥이 달아오른다 */
   heatAt: number;
+  /** 경기장 이름과 한마디 · 가시 · 내가 밀어 넣은 수 (v7.4) */
+  arena: string;
+  arenaTip: string;
+  spikes: 'none' | 'wait' | 'next';
+  shoved: number;
   result?: 'win' | 'lose' | 'draw';
   why?: string;
   due?: { key: number; ms: number };

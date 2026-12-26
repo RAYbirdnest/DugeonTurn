@@ -1,4 +1,58 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 55f047f (v7.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 48개 · 22053줄
+# neon-context-01-sim.txt · 코드 기준 커밋 fbbf310 (v7.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 49개 · 22233줄
+
+
+===== FILE: src/sim/arenas.ts (52줄) =====
+// 투기장의 경기장들 (v7.4). 안쪽 7×7의 모양을 글자로 적는다. 두 사람에게 똑같도록 모두 180도 돌려도 같은 모양이다.
+//   # 기둥   ^ 가시   O 구덩이   f 불 붙은 화로   A · B 두 사람이 서는 자리   . 바닥
+import { G_BRAZIER_LIT, G_NONE, G_PIT, G_SPIKE } from './ground';
+import type { DungeonTheme } from './data';
+
+export type ArenaId = 'pillars' | 'spikes' | 'pits' | 'fires' | 'stones';
+export interface Arena {
+  id: ArenaId;
+  name: string;
+  /** 처음 세 차례에 보여 주는 한마디 */
+  tip: string;
+  /** 벽과 바닥의 모습 */
+  theme: DungeonTheme;
+  map: readonly string[];
+}
+
+export const ARENAS: Readonly<Record<ArenaId, Arena>> = {
+  pillars: {
+    id: 'pillars', name: '네 기둥 마당', theme: 'dungeon', tip: '기둥 뒤에서는 활과 마법이 닿지 않는다',
+    map: ['.......', '.#.B.#.', '.......', '.......', '.......', '.#.A.#.', '.......'],
+  },
+  spikes: {
+    id: 'spikes', name: '가시 마당', theme: 'dungeon', tip: '가시는 네 차례마다 솟는다. 때를 세고 밟자',
+    map: ['.......', '...B...', '.^^.^^.', '.^.#.^.', '.^^.^^.', '...A...', '.......'],
+  },
+  pits: {
+    id: 'pits', name: '구덩이 마당', theme: 'castle', tip: '구덩이를 등진 상대를 걷어차면 떨어진다',
+    map: ['.......', 'O..B..O', 'O.....O', '..O#O..', 'O.....O', 'O..A..O', '.......'],
+  },
+  fires: {
+    id: 'fires', name: '화로 마당', theme: 'inferno', tip: '화로를 등진 상대를 걷어차면 불이 붙는다',
+    map: ['.......', '.f.B.f.', '.......', 'f..f..f', '.......', '.f.A.f.', '.......'],
+  },
+  stones: {
+    id: 'stones', name: '돌기둥 숲', theme: 'castle', tip: '기둥이 빽빽하다. 돌아 나오는 길목을 노리자',
+    map: ['.......', '#..B..#', '..#.#..', '...#...', '..#.#..', '#..A..#', '.......'],
+  },
+};
+export const ARENA_IDS = Object.keys(ARENAS) as ArenaId[];
+/** 판에서 안쪽 7×7이 시작하는 칸 */
+export const ARENA_AT = 3;
+export const ARENA_SIZE = 7;
+const GROUND: Readonly<Record<string, number>> = { '^': G_SPIKE, O: G_PIT, f: G_BRAZIER_LIT };
+
+export function arenaCells(id: ArenaId): { x: number; y: number; wall: boolean; ground: number }[] {
+  return ARENAS[id].map.flatMap((row, y) => [...row].map((c, x) => ({ x: x + ARENA_AT, y: y + ARENA_AT, wall: c === '#', ground: GROUND[c] ?? G_NONE })));
+}
+export function arenaStart(id: ArenaId, who: 'A' | 'B'): { x: number; y: number } {
+  const y = ARENAS[id].map.findIndex((r) => r.includes(who));
+  return { x: ARENAS[id].map[y].indexOf(who) + ARENA_AT, y: y + ARENA_AT };
+}
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -7875,7 +7929,7 @@ export type DeedId =
   // 보스마다의 재주
   | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar'
   // 투기장 (v7.2): 이긴 검투사 수 · 다른 사람에게 이긴 수
-  | 'glad' | 'dwin'
+  | 'glad' | 'dwin' | 'dpit'
   // 함께
   | 'cover' | 'revive'
   // 무기 계열로 쓰러뜨린 수
@@ -8148,7 +8202,7 @@ export function placeDevices(state: GameState, rng: Rng): void {
 }
 
 
-===== FILE: src/sim/duel.ts (699줄) =====
+===== FILE: src/sim/duel.ts (807줄) =====
 // 투기장 1:1 (v7.2). 두 사람이 동시에 고르고 한꺼번에 부딪힌다.
 //
 // 판 두 개를 나란히 둔다: 판마다 영웅은 자기 자신이고, 맞은편에는 상대의 그림자(몬스터 0번, kind 'rival')가 선다.
@@ -8158,7 +8212,10 @@ export function placeDevices(state: GameState, rng: Rng): void {
 // · 공격 > 차기 > 막기 > 공격. 막기는 패턴을 잘 할수록 덜 맞고, 제대로 막으면 되받아친다
 // · 막는 사람을 차면 자세가 무너져 다음 차례를 쉰다. 공격하는 사람을 차면 차기는 실패하고 더 아프게 맞는다
 // · 움직이면 공격을 피한다. 넓은 공격이나 아직 닿는 거리면 다 피하지 못한다
+// · 경기장마다 지형이 다르다 (arenas.ts): 구덩이나 화로를 등지고 밀리면 크게 다치고, 가시는 네 차례마다 솟는다
 // · 오래 끌면 바닥이 달아올라 둘 다 체력을 잃는다
+import { ARENA_AT, ARENA_IDS, ARENA_SIZE, ARENAS, arenaCells, arenaStart, type ArenaId } from './arenas';
+import { G_BRAZIER_LIT, G_PIT, G_SPIKE, solidGround, spikesNext, spikesUp } from './ground';
 import { TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
 import { currentWeapon, debuffHero, equippedClassSkill, mitigate, takeHit, turnFight } from './combat';
 import { ADV_BASE_STAT, SKILLS, type ClassId, type SkillId } from './data';
@@ -8188,6 +8245,9 @@ type Side = 0 | 1;
 type Pick = { move: DuelMove; cmd: Exclude<Cmd, null> | null };
 
 export interface Duel {
+  arena: ArenaId;
+  /** 상대를 구덩이나 화로로 밀어 넣은 수 */
+  shoved: [number, number];
   st: [GameState, GameState];
   f: [Fighter, Fighter];
   round: number;
@@ -8243,6 +8303,11 @@ const DASH_PCT = 50;
 /** 한 번에 줄 수 있는 피해: 상대 최대 체력의 % (한 방에 끝나지 않게) */
 const MAX_HIT_PCT = 34;
 const TRAP_PCT = 25;
+/** 지형에 다치는 양: 최대 체력의 % */
+const PIT_PCT = 15;
+const FIRE_PCT = 7;
+const SPIKE_PCT = 11;
+const SLAM_PCT = 4;
 
 const DIRS: Readonly<Record<Dir, readonly [number, number]>> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const KO = '상대를 쓰러뜨렸다';
@@ -8265,7 +8330,7 @@ export const duelRivalDef = (name: string): NonNullable<GameState['rival']> => (
   supportDamage: 0, traits: [], xp: 0, skills: [],
 });
 
-function build(seed: number, me: Fighter, foe: Fighter, side: Side): GameState {
+function build(seed: number, me: Fighter, foe: Fighter, side: Side, arena: ArenaId): GameState {
   const st = createGame({ seed, classId: me.classId, lobby: true, loadout: me.loadout, perks: me.perks, classSkills: [], adventurer: me.adv });
   st.phase = 'explore';
   st.width = W;
@@ -8275,15 +8340,14 @@ function build(seed: number, me: Fighter, foe: Fighter, side: Side): GameState {
   st.explored = new Uint8Array(W * H).fill(1);
   st.collapsed = new Uint8Array(W * H);
   st.ground = new Uint8Array(W * H);
-  for (let y = 3; y <= 9; y++) {
-    for (let x = 3; x <= 9; x++) {
-      // 네 귀퉁이 안쪽의 기둥: 활과 마법을 가리고 숨을 수 있다
-      if ((x === 4 || x === 8) && (y === 4 || y === 8)) continue;
-      st.tiles[y * W + x] = TILE_FLOOR;
-      st.roomOf[y * W + x] = 0;
-    }
+  for (const c of arenaCells(arena)) {
+    const k = c.y * W + c.x;
+    if (c.wall) continue;
+    st.tiles[k] = TILE_FLOOR;
+    st.roomOf[k] = 0;
+    st.ground[k] = c.ground;
   }
-  st.rooms = [{ ...st.rooms[0], id: 0, x: 3, y: 3, w: 7, h: 7, entered: true, locked: false }];
+  st.rooms = [{ ...st.rooms[0], id: 0, x: ARENA_AT, y: ARENA_AT, w: ARENA_SIZE, h: ARENA_SIZE, entered: true, locked: false }];
   st.fog = emptyFog(W, H);
   st.containers = [];
   st.sites = [];
@@ -8297,23 +8361,34 @@ function build(seed: number, me: Fighter, foe: Fighter, side: Side): GameState {
   st.pocket = [];
   st.currentRoom = 0;
   st.floor = undefined;
+  st.dungeonTheme = ARENAS[arena].theme;
   st.run = undefined;
   st.turn = newTurn();
   st.turn.facing = side === 0 ? 'up' : 'down';
-  st.hero.x = 6;
-  st.hero.y = side === 0 ? 8 : 4;
+  const mine = arenaStart(arena, side === 0 ? 'A' : 'B');
+  const theirs = arenaStart(arena, side === 0 ? 'B' : 'A');
+  st.hero.x = mine.x;
+  st.hero.y = mine.y;
   st.hero.hp = st.hero.maxHp;
   st.hero.pkRun = { held: [st.hero.classId] };
   st.hero.pk = {};
-  st.monsters = [shadowOf(6, side === 0 ? 4 : 8)];
+  st.monsters = [shadowOf(theirs.x, theirs.y)];
   st.rival = duelRivalDef(foe.name);
   st.events.length = 0;
   return st;
 }
 
-export function createDuelMatch(seed: number, a: Fighter, b: Fighter): Duel {
+/** 경기장을 정하지 않으면 씨앗으로 고른다. not: 방금 싸운 곳은 빼고 */
+export const pickArena = (seed: number, not?: ArenaId): ArenaId => {
+  const pool = ARENA_IDS.filter((q) => q !== not);
+  return pool[(Math.imul(seed ^ 0x5bd1e995, 0x1b873593) >>> 8) % pool.length];
+};
+
+export function createDuelMatch(seed: number, a: Fighter, b: Fighter, arena: ArenaId = pickArena(seed)): Duel {
   const d: Duel = {
-    st: [build(seed, a, b, 0), build(seed, b, a, 1)],
+    arena,
+    shoved: [0, 0],
+    st: [build(seed, a, b, 0, arena), build(seed, b, a, 1, arena)],
     f: [a, b],
     round: 1,
     stage: 'pick',
@@ -8379,6 +8454,10 @@ function viewFor(d: Duel, i: Side): DuelView {
     note: d.note[i],
     good: d.good[i],
     heatAt: HEAT_AT,
+    arena: ARENAS[d.arena].name,
+    arenaTip: ARENAS[d.arena].tip,
+    spikes: d.arena !== 'spikes' ? 'none' : spikesNext(d.st[i]) ? 'next' : 'wait',
+    shoved: d.shoved[i],
     ...(d.winner !== null ? { result: d.winner === -1 ? 'draw' : d.winner === i ? 'win' : 'lose', why: d.winner >= 0 && d.winner !== i && d.why === KO ? '쓰러졌다' : d.why } : {}),
   };
 }
@@ -8394,12 +8473,23 @@ const bigShadow = (st: GameState): void => {
   m.maxHp *= HP_X;
 };
 
+/** 던전의 전투 규칙을 쓰는 동안 지형을 감춘다: 지형은 아래의 투기장 규칙만 다룬다 */
+function bare<T>(st: GameState, run: () => T): T {
+  const ground = st.ground;
+  st.ground = new Uint8Array(W * H);
+  const out = run();
+  st.ground = ground;
+  return out;
+}
+/** 걸어 들어갈 수 있는 칸 */
+export const openTile = (st: GameState, x: number, y: number): boolean => x >= 0 && y >= 0 && x < W && y < H && st.tiles[y * W + x] === TILE_FLOOR && !solidGround(st.ground?.[y * W + x] ?? 0);
+
 /** 이 공격을 지금 쓸 수 있는지 (판을 베껴서 써 본다). 못 쓰면 까닭 */
 function tryAct(st: GameState, cmd: Exclude<Cmd, null>): string | null {
   const copy = structuredClone(st);
   copy.events = [];
   bigShadow(copy);
-  const did = turnCmd(copy, cmd);
+  const did = bare(copy, () => turnCmd(copy, cmd));
   if (did === 'spent' || did === 'bonus') return null;
   return copy.events.find((e) => e.type === 'info')?.text ?? '지금은 쓸 수 없다';
 }
@@ -8448,6 +8538,7 @@ function pickOf(d: Duel, i: Side, cmd: Exclude<Cmd, null>): Pick | string {
         return pickOf(d, i, { kind: 'tact', action: 'basic', target: 0 });
       }
       if (st.tiles[y * W + x] !== TILE_FLOOR) return '그쪽은 벽이다';
+      if (!openTile(st, x, y)) return st.ground?.[y * W + x] === G_PIT ? '구덩이다. 돌아가자' : '화로가 막고 있다';
       return { move: 'move', cmd };
     }
     case 'tact': {
@@ -8543,7 +8634,10 @@ function strike(d: Duel, i: Side, p: Pick, at: { x: number; y: number }): Blow |
   const had = new Map((m.debuffs ?? []).map((x) => [x.kind, x.ticks]));
   const hp0 = m.hp;
   t.fighting = true;
-  const did = turnCmd(st, p.cmd);
+  const home = { x: st.hero.x, y: st.hero.y };
+  const did = bare(st, () => turnCmd(st, p.cmd as Exclude<Cmd, null>));
+  // 구덩이나 화로 위에 내려서는 돌진은 없다
+  if (!openTile(st, st.hero.x, st.hero.y)) Object.assign(st.hero, home);
   if (did !== 'spent' && did !== 'bonus') return null;
   const action = p.cmd.kind === 'tact' ? p.cmd.action : 'basic';
   const id = action === 'basic' ? undefined : turnSkillId(st, action as 'classSkill');
@@ -8558,7 +8652,7 @@ function strike(d: Duel, i: Side, p: Pick, at: { x: number; y: number }): Blow |
   };
 }
 
-const free = (d: Duel, x: number, y: number): boolean => x >= 0 && y >= 0 && x < W && y < H && d.st[0].tiles[y * W + x] === TILE_FLOOR && !d.st.some((s) => s.hero.x === x && s.hero.y === y);
+const free = (d: Duel, x: number, y: number): boolean => openTile(d.st[0], x, y) && !d.st.some((s) => s.hero.x === x && s.hero.y === y);
 
 /** j가 i에게 맞는다. 실제로 준 피해 */
 function hurt(d: Duel, j: Side, dmg: number, label: string): number {
@@ -8624,7 +8718,7 @@ export function duelResolve(d: Duel): void {
     const foe = old[i === 0 ? 1 : 0];
     const two = { x: one.x + dx, y: one.y + dy };
     const gap = (q: { x: number; y: number }): number => manhattan(q.x, q.y, foe.x, foe.y);
-    return gap(old[i]) >= 4 && gap(two) === gap(old[i]) - 2 && d.st[0].tiles[two.y * W + two.x] === TILE_FLOOR ? two : one;
+    return gap(old[i]) >= 4 && gap(two) === gap(old[i]) - 2 && openTile(d.st[0], two.x, two.y) ? two : one;
   });
   const same = (a: { x: number; y: number }, b: { x: number; y: number }): boolean => a.x === b.x && a.y === b.y;
   const bump = same(want[0], want[1]) || (same(want[0], old[1]) && same(want[1], old[0]));
@@ -8677,12 +8771,14 @@ export function duelResolve(d: Duel): void {
         const n = Math.max(1, pct(foe.hero.maxHp, 5));
         plans.push(() => (dealt[i] += hurt(d, j, n, '차기')));
         reel(d, j);
+        // 막다가 차이면 제자리에서 무너지지만, 등 뒤가 구덩이나 화로면 그리로 넘어간다
+        if (hazardBehind(d, i, j)) plans.push(() => shove(d, i, j));
         me.events.push({ type: 'heroAct', text: `막고 있던 ${josa(d.f[j].name, '을', '를')} 걷어찼다! 자세가 무너졌다` });
         tell('차기로 막기를 무너뜨렸다! 이번에 몰아치자', '막다가 걷어차였다! 자세가 무너졌다', 1);
       } else if (k === 'hit') {
         const n = Math.max(1, pct(foe.hero.maxHp, 4));
         plans.push(() => (dealt[i] += hurt(d, j, n, '차기')));
-        shove(d, i, j);
+        plans.push(() => shove(d, i, j));
         me.events.push({ type: 'heroAct', text: `${josa(d.f[j].name, '을', '를')} 걷어찼다! 뒤로 밀려났다` });
         tell('걷어차서 밀어냈다', '걷어차여 밀려났다', 1);
       } else if (k === 'clash') {
@@ -8762,9 +8858,9 @@ export function duelResolve(d: Duel): void {
       });
       const push = b.push;
       if (push !== null && !moved[j]) {
-        const nx = foe.hero.x + push[0];
-        const ny = foe.hero.y + push[1];
-        if (free(d, nx, ny)) Object.assign(foe.hero, { x: nx, y: ny });
+        plans.push(() => {
+          for (let k = 0; k < Math.max(Math.abs(push[0]), Math.abs(push[1])); k++) if (!pushTo(d, i, j, Math.sign(push[0]), Math.sign(push[1]), false)) break;
+        });
       }
     }
   }
@@ -8785,7 +8881,7 @@ export function duelResolve(d: Duel): void {
     m.stun = 0;
     if (st.hero.hp <= 0) continue;
     const at = { x: m.x, y: m.y };
-    worldTurn(st, () => undefined);
+    bare(st, () => worldTurn(st, () => undefined));
     revive(st);
     // 덫 · 지뢰 · 화살비에 걸렸다
     const trap = m.maxHp - m.hp;
@@ -8798,7 +8894,15 @@ export function duelResolve(d: Duel): void {
     m.x = at.x;
     m.y = at.y;
   }
-  // 5) 달아오르는 바닥
+  // 5) 가시
+  if (d.arena === 'spikes' && spikesUp(d.st[0])) {
+    for (const j of [0, 1] as const) {
+      const h = d.st[j].hero;
+      if (h.hp <= 0 || d.st[0].ground?.[h.y * W + h.x] !== G_SPIKE) continue;
+      harm(d, j, Math.max(1, pct(h.maxHp, SPIKE_PCT)), '가시', '솟아오른 가시에 찔렸다');
+    }
+  }
+  // 6) 달아오르는 바닥
   if (d.round >= HEAT_AT) {
     for (const st of d.st) {
       const n = Math.max(1, pct(st.hero.maxHp, HEAT_PCT * (d.round - HEAT_AT + 1)));
@@ -8808,7 +8912,7 @@ export function duelResolve(d: Duel): void {
       st.events.push({ type: 'warn', text: `바닥이 달아오른다! 체력 -${n}` });
     }
   } else if (d.round === HEAT_AT - 3) for (const st of d.st) st.events.push({ type: 'warn', text: '곧 투기장 바닥이 달아오른다. 승부를 서두르자' });
-  // 6) 정리
+  // 7) 정리
   for (const i of [0, 1] as const) {
     d.past[i].push(picks[i].move);
     d.picks[i] = null;
@@ -8826,12 +8930,70 @@ export function duelResolve(d: Duel): void {
   align(d);
 }
 
+/** 지형에 다친다: 막기와 방어구가 줄여 주지 않는다 */
+function harm(d: Duel, j: Side, dmg: number, label: string, text: string): void {
+  const st = d.st[j];
+  if (st.hero.hp <= 0) return;
+  st.hero.hp = Math.max(0, st.hero.hp - dmg);
+  st.turn?.hits.push({ x: st.hero.x, y: st.hero.y, amount: dmg, hero: true, crit: false, blocked: false, label });
+  st.events.push({ type: 'monsterHit', text: `${text} · 피해 ${dmg}` });
+  const me = d.st[other(j)];
+  me.turn?.hits.push({ id: 0, x: st.hero.x, y: st.hero.y, amount: dmg, hero: false, crit: false, blocked: false, label });
+}
+
+/** i가 j를 미는 쪽 (바로 옆일 때) */
+const awayFrom = (d: Duel, i: Side, j: Side): [number, number] => [Math.sign(d.st[j].hero.x - d.st[i].hero.x), Math.sign(d.st[j].hero.y - d.st[i].hero.y)];
+const groundOf = (st: GameState, x: number, y: number): number => st.ground?.[y * W + x] ?? 0;
+/** j의 등 뒤가 구덩이나 화로다 */
+export function hazardBehind(d: Duel, i: Side, j: Side): boolean {
+  const [dx, dy] = awayFrom(d, i, j);
+  const g = groundOf(d.st[j], d.st[j].hero.x + dx, d.st[j].hero.y + dy);
+  return g === G_PIT || g === G_BRAZIER_LIT;
+}
+
+/** j를 한 칸 민다. 계속 밀릴 수 있으면 true. slam: 벽에 부딪혀도 다친다 */
+function pushTo(d: Duel, i: Side, j: Side, dx: number, dy: number, slam: boolean): boolean {
+  const st = d.st[j];
+  const h = st.hero;
+  if (h.hp <= 0) return false;
+  const x = h.x + dx;
+  const y = h.y + dy;
+  const g = groundOf(st, x, y);
+  const tell = (a: string, z: string): void => {
+    d.note[i] = a;
+    d.note[j] = z;
+    d.good[i] = 1;
+    d.good[j] = -1;
+  };
+  if (g === G_PIT) {
+    d.shoved[i]++;
+    harm(d, j, Math.max(1, pct(h.maxHp, PIT_PCT)), '추락', '구덩이에 떨어졌다가 기어올랐다');
+    reel(d, j);
+    tell('구덩이로 떨어뜨렸다!', '구덩이에 떨어졌다!');
+    return false;
+  }
+  if (g === G_BRAZIER_LIT) {
+    d.shoved[i]++;
+    harm(d, j, Math.max(1, pct(h.maxHp, FIRE_PCT)), '화로', '불붙은 화로에 부딪혔다');
+    debuffHero(st, { kind: 'burn', ticks: TURN_TICKS * 3, power: 3 });
+    tell('화로로 밀어 넣었다!', '화로에 부딪혀 불이 붙었다!');
+    return false;
+  }
+  if (!openTile(st, x, y)) {
+    if (slam) {
+      harm(d, j, Math.max(1, pct(h.maxHp, SLAM_PCT)), '벽', '벽에 세게 부딪혔다');
+      tell('걷어차서 벽에 처박았다', '걷어차여 벽에 부딪혔다');
+    }
+    return false;
+  }
+  if (!free(d, x, y)) return false;
+  Object.assign(h, { x, y });
+  return true;
+}
+
 function shove(d: Duel, i: Side, j: Side): void {
-  const me = d.st[i].hero;
-  const foe = d.st[j].hero;
-  const nx = foe.x + Math.sign(foe.x - me.x);
-  const ny = foe.y + Math.sign(foe.y - me.y);
-  if (free(d, nx, ny)) Object.assign(foe, { x: nx, y: ny });
+  const [dx, dy] = awayFrom(d, i, j);
+  pushTo(d, i, j, dx, dy, true);
 }
 
 function end(d: Duel, winner: Side | -1, why: string): void {
@@ -8849,10 +9011,11 @@ export function duelForfeit(d: Duel, i: Side, why: string): void {
 }
 
 
-===== FILE: src/sim/duelAi.ts (124줄) =====
+===== FILE: src/sim/duelAi.ts (139줄) =====
 // 투기장 검투사의 머리 (v7.2). 사람마다 버릇이 있어, 몇 번 지켜보면 읽을 수 있다.
 // 사람과 같은 것만 본다: 자리 · 체력 · 쿨타임 · 지난 차례에 고른 것. 이번에 상대가 무엇을 골랐는지는 보지 않는다.
-import { foeOf, HEAT_AT, type Duel, duelPick } from './duel';
+import { foeOf, hazardBehind, HEAT_AT, openTile, type Duel, duelPick } from './duel';
+import { G_BRAZIER_LIT, G_PIT, G_SPIKE, groundAt, spikesNext } from './ground';
 import { equippedClassSkill } from './combat';
 import { turnSkillId } from './turn';
 import { createRng, type Rng } from './rng';
@@ -8916,16 +9079,30 @@ export function mindPick(d: Duel, mind: Mind, i: 0 | 1 = 1): void {
     if (want === 'guard') return hit({ kind: 'wait' });
     return walk(true);
   };
+  function spiky(x: number, y: number): boolean {
+    return spikesNext(st) && groundAt(st, x, y) === G_SPIKE;
+  }
+  /** 상대와 나란히 섰을 때 등 뒤가 구덩이나 화로인 칸 */
+  function risky(x: number, y: number): boolean {
+    if (manhattan(x, y, foe.x, foe.y) !== 1) return false;
+    const g = groundAt(st, x * 2 - foe.x, y * 2 - foe.y);
+    return g === G_PIT || g === G_BRAZIER_LIT;
+  }
   /** 다가가거나(true: 옆으로 비키기) 자리를 옮긴다 */
   function walk(aside: boolean): boolean {
-    const spots = ALL_DIRS.map((dir) => ({ dir, x: me.x + DIR_VEC[dir][0], y: me.y + DIR_VEC[dir][1] })).filter((q) => st.tiles[q.y * st.width + q.x] === 1 && !(q.x === foe.x && q.y === foe.y));
+    const spots = ALL_DIRS.map((dir) => ({ dir, x: me.x + DIR_VEC[dir][0], y: me.y + DIR_VEC[dir][1] })).filter((q) => openTile(st, q.x, q.y) && !(q.x === foe.x && q.y === foe.y));
     if (spots.length === 0) return false;
     const far = pathFrom(d, i, foe.x, foe.y);
-    const score = (q: { x: number; y: number }): number => far[q.y * st.width + q.x] * (aside ? -1 : 1);
-    const best = [...spots].sort((a, b) => score(a) - score(b) || a.dir.localeCompare(b.dir));
+    // 곧 가시가 솟을 칸과, 상대에게 밀리면 위험한 칸은 피한다
+    const score = (q: { x: number; y: number }): number => far[q.y * st.width + q.x] * (aside ? -1 : 1) + (spiky(q.x, q.y) ? 6 : 0) + (roll(habit.readPct + 20) && risky(q.x, q.y) ? 2 : 0);
+    const best = spots.map((q) => ({ ...q, s: score(q) })).sort((a, b) => a.s - b.s || a.dir.localeCompare(b.dir));
     const pick = roll(75) ? best[0] : rng.pick(best);
     return hit({ kind: 'move', dir: pick.dir, keep: true });
   }
+  // 가시 위에 서 있고 이번에 솟는다: 비킨다
+  if (spiky(me.x, me.y) && roll(70) && walk(true)) return;
+  // 등 뒤가 구덩이나 화로면 걷어찬다
+  if (close && hazardBehind(d, i, j) && roll(d.reel[j] ? 80 : 25 + habit.readPct) && go('kick')) return;
   // 상대가 비틀거리면 가장 센 것으로
   if (d.reel[j] && (skill() || basic())) return;
   // 닿지 않으면 다가간다. 가끔은 막으며 기다린다
@@ -8964,7 +9141,7 @@ function pathFrom(d: Duel, side: 0 | 1, x: number, y: number): Int16Array {
     const next: number[] = [];
     for (const i of edge) {
       for (const j of [i - 1, i + 1, i - st.width, i + st.width]) {
-        if (st.tiles[j] !== 1 || f[j] !== 999) continue;
+        if (f[j] !== 999 || !openTile(st, j % st.width, Math.floor(j / st.width))) continue;
         f[j] = f[i] + 1;
         next.push(j);
       }
@@ -20553,7 +20730,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1237줄) =====
+===== FILE: src/sim/types.ts (1242줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { TraitId } from './squads';
@@ -21516,6 +21693,11 @@ export interface DuelView {
   good: -1 | 0 | 1;
   /** 이 차례부터 바닥이 달아오른다 */
   heatAt: number;
+  /** 경기장 이름과 한마디 · 가시 · 내가 밀어 넣은 수 (v7.4) */
+  arena: string;
+  arenaTip: string;
+  spikes: 'none' | 'wait' | 'next';
+  shoved: number;
   result?: 'win' | 'lose' | 'draw';
   why?: string;
   due?: { key: number; ms: number };
