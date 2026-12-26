@@ -1,3 +1,5 @@
+import { isRoomKind } from './sim/rooms';
+import { TRAITS } from './sim/squads';
 import { BOONS } from './sim/goals';
 import { MONSTERS } from './sim/data';
 import { beginRecords, claimFeats, emptyRecords, featReady, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
@@ -858,10 +860,10 @@ function toggleSkill(id: SkillId): void {
   } else if (cur.length >= 2) {
     // 둘 다 차 있으면 두 번째 칸을 바꾼다
     next = [cur[0], id];
-    toast(`직업 2 교체: ${SKILLS[cur[1]].name} → ${sk.name}`, 'ok');
+    toast(`스킬 2 교체: ${SKILLS[cur[1]].name} → ${sk.name}`, 'ok');
   } else {
     next = [...cur, id];
-    toast(`직업 ${next.length} 장착: ${sk.name} · ${skillCoef(id)}`, 'ok');
+    toast(`스킬 ${next.length} 장착: ${sk.name} · ${skillCoef(id)}`, 'ok');
   }
   profile = withSkills(profile, cls, next);
   setClassSkills(state, classSkillsOf(profile, cls));
@@ -2093,7 +2095,7 @@ function finalizeRun(): void {
   // 모험가는 레벨로 퍽이 열리지 않는다 (서적). 대신 스탯 포인트를 받는다
   if (advRun === undefined) {
     for (const p of CLASS_PERKS[cls]) if (p.level > before && p.level <= after) unlocked.push(`퍽 ${p.name}`);
-  } else if (after > before) unlocked.push(`스탯 포인트 +${advPoints(after) - advPoints(before)} (직업 탭 「스탯 분배」에서 나누기)`);
+  } else if (after > before) unlocked.push(`스탯 포인트 +${advPoints(after) - advPoints(before)} (모험가 탭 「스탯 분배」에서 나누기)`);
   const slotsUp = perkSlots(after) - perkSlots(before);
   if (slotsUp > 0) unlocked.push(`퍽 칸 +${slotsUp}`);
   runXp = { gained: xpAdj.gained, level: after, leveledUp: after > before, unlocked, boosted: rawXp.boosted && xpAdj.gained > 0, doubled: false, guestCapped: xpAdj.capped, news: bookNews(book.news) };
@@ -3737,6 +3739,9 @@ const GROUND_TIP: Readonly<Record<string, string>> = {
   tablet: '새긴 지도: 바라보고 읽으면 둘레와 계단이 지도에 표시됩니다',
   crack: '금 간 벽: 때리거나 걷어차면 무너진다. 뒤에 숨은 방이 있습니다',
   calm: '적이 아직 나를 모른다. 등 뒤에서 치면 피해가 두 배입니다. 어두운 곳에서는 눈에 잘 띄지 않아요',
+  tour: '순찰: 방과 방 사이를 도는 적이다. 숨어서 지나 보내거나 길목에서 기습하세요',
+  goal: '층 목표: 이루면 보상 하나를 고릅니다. 꼭 해야 하는 것은 아니니 체력을 보고 정하세요',
+  hall: '판단하는 방: 앞에서 상호작용하면 규칙을 읽을 수 있다. 읽기만 하면 아무 일도 없습니다',
 };
 
 /** 파티 던전에 처음 들어왔을 때 한 번만 */
@@ -3777,6 +3782,13 @@ function terrainTips(): void {
     }
   }
   for (const d of state.devices ?? []) if (Math.max(Math.abs(d.fx - h.x), Math.abs(d.fy - h.y)) <= 3 && isVisible(state, d.fx, d.fy) && tell(d.kind)) return;
+  for (const m of state.monsters) {
+    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    if (m.trait !== undefined && !seen.includes(`sq_t_${m.trait}`)) return squadTip(`t_${m.trait}`, `정예 「${TRAITS[m.trait].name}」: ${TRAITS[m.trait].desc}`);
+    if (!m.active && m.tour !== undefined && tell('tour')) return;
+  }
+  for (const q of state.sites) if (isRoomKind(q.kind) && Math.max(Math.abs(q.x - h.x), Math.abs(q.y - h.y)) <= 3 && isVisible(state, q.x, q.y) && tell('hall')) return;
+  if (state.goal !== undefined && state.goal.done !== true && state.goal.spots.some((q) => isVisible(state, q.x, q.y)) && tell('goal')) return;
   if (!seen.includes('calm') && state.monsters.some((m) => m.alive && !m.active && m.mood !== undefined && isVisible(state, m.x, m.y))) tell('calm');
 }
 
@@ -5421,10 +5433,10 @@ function selectDungeonTheme(t: DungeonTheme): void {
     tellPartyDifficulty();
     const desc =
       t === 'inferno'
-        ? `${THEME_LABEL[t]} 테마: 지옥 임프·지옥 사냥개·화염 골렘·심연 악마 · 지옥군주 말로크`
+        ? `${THEME_LABEL[t]} · 어려움 (Lv 12 이상 권장): 불과 용암이 가득하고 적 하나하나가 강하다`
         : t === 'castle'
-          ? `${THEME_LABEL[t]} 테마: 저주받은 기사·가고일·흡혈귀 귀족·밴시 · 백작 블라드`
-          : `${THEME_LABEL[t]} 테마: 고블린·해골·구울·오크 등 고전 던전`;
+          ? `${THEME_LABEL[t]} · 보통 (Lv 6 이상 권장): 돌진하고 반격하는 적이 많다`
+          : `${THEME_LABEL[t]} · 쉬움: 처음이라면 여기부터`;
     toast(desc, t === 'dungeon' ? 'info' : 'gold');
   }
 }

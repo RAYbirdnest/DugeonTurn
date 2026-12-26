@@ -1,4 +1,5 @@
 // 새 몬스터의 행동 (v7.0): 되살리기 · 땅속 이동 · 반격 자세 · 치고 빠지기 · 분열 · 종말 세기. turn.ts와 combat.ts가 부른다.
+import { deed } from './deeds';
 import { isBlockingTile, TURN_TICKS } from './constants';
 import { createMonster } from './dungeon';
 import { toughen } from './floors';
@@ -55,6 +56,7 @@ export function breakDoom(state: GameState, m: Monster, dmg: number): void {
   if (m.doomHit * 100 < m.maxHp * DOOM_BREAK_PCT || m.hp <= 0) return;
   m.doom = undefined;
   m.roleCd = 5;
+  deed(state, 'undoom');
   m.stun = Math.max(m.stun, TURN_TICKS);
   state.events.push({ type: 'groggy', text: `종소리가 끊겼다! ${josa(defOf(state, m).name, '이', '가')} 휘청인다` });
 }

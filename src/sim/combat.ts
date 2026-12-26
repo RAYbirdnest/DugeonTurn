@@ -455,9 +455,12 @@ export function tickHeroDebuffs(state: GameState): void {
     if (state.phase !== 'explore' && state.phase !== 'combat') return;
     addTrainXp(state, 'fortitude', 2);
     log(state, 'heroHit', `${DEBUFF_LABEL[kind]}: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: DEBUFF_LABEL[kind] } });
-    hurtHero(state, dmg, `${DEBUFF_LABEL[kind]}으로 쓰러졌다`);
+    hurtHero(state, dmg, `${DEBUFF_LABEL[kind]}${kind === 'bleed' ? '로' : '으로'} 쓰러졌다`);
   });
 }
+
+/** 지속 시간 글: 턴제에서는 턴으로 */
+const spanText = (state: GameState, ticks: number): string => (state.turn !== undefined ? `${Math.max(1, Math.ceil(ticks / TURN_TICKS))}턴` : `${((ticks * TICK_MS) / 1000).toFixed(1)}초`);
 
 function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 1): void {
   if (!m.alive) return;
@@ -465,7 +468,7 @@ function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 
   const maxStacks = (state.hero.mods?.venomMaster ?? 0) > 0 ? 5 : POISON_MAX_STACKS;
   const d = applyDebuff(m.debuffs, spec, state.hero.gear.debuffDurPct ?? 0, stacks, maxStacks);
   const tail = d.kind === 'poison' ? ` ${d.stacks}중첩` : '';
-  log(state, 'info', `${defOf(state, m).name}: ${DEBUFF_LABEL[d.kind]}${tail} ${((d.ticks * TICK_MS) / 1000).toFixed(1)}초`);
+  log(state, 'info', `${defOf(state, m).name}: ${DEBUFF_LABEL[d.kind]}${tail} ${spanText(state, d.ticks)}`);
 }
 
 export function debuffHero(state: GameState, spec: DebuffSpec): void {
@@ -477,7 +480,7 @@ export function debuffHero(state: GameState, spec: DebuffSpec): void {
   h.debuffs ??= [];
   const dd = applyDebuff(h.debuffs, spec, -(h.gear.debuffResPct ?? 0));
   addTrainXp(state, 'fortitude', 3);
-  log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
+  log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${spanText(state, dd.ticks)})`);
 }
 
 /** 전용 유물 패시브 활성 여부 (무기 유물은 현재 손에 든 활성 무기일 때만 적용) */

@@ -44,11 +44,11 @@ export const SQUADS: Readonly<Record<DungeonTheme, readonly SquadDef[]>> = {
 };
 /** 층마다 방이 짜인 무리일 확률 % */
 const SQUAD_PCT: readonly number[] = [35, 75, 100];
-/** 일반 던전: 층마다 방 하나의 적 수 [최소, 최대]. 심연은 한 마리 한 마리가 강해서 늘리지 않는다 */
+/** 일반 던전: 층마다 방 하나의 적 수 [최소, 최대]. 심연은 한 마리 한 마리가 강해서 늘리지 않고, 1층은 둘까지만 (v7.1) */
 const ROOM_FOES: Readonly<Record<DungeonTheme, readonly (readonly [number, number])[]>> = {
   dungeon: [[2, 3], [2, 3], [3, 4]],
   castle: [[1, 3], [1, 3], [2, 3]],
-  inferno: [[1, 3], [1, 3], [1, 3]],
+  inferno: [[1, 2], [1, 3], [1, 3]],
 };
 /** 나이트메어: 거의 모두 정예라 한 마리가 무겁다. 쉬운 지하미궁만 수를 늘린다 (v6.7) */
 const ROOM_FOES_NM: Readonly<Record<DungeonTheme, readonly (readonly [number, number])[]>> = {

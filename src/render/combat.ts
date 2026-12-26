@@ -114,8 +114,8 @@ export function actionOrder(_h?: Hero): readonly HeroAction[] {
 const ACTION_KEY = ['Q', 'W', 'E', 'F'];
 const TAG: Record<HeroAction, string> = {
   basic: '공격',
-  classSkill: '직업 1',
-  classSkill2: '직업 2',
+  classSkill: '스킬 1',
+  classSkill2: '스킬 2',
   weaponSkill: '무기',
   approach: '이동',
   retreatStep: '이동',

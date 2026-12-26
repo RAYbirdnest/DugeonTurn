@@ -1,4 +1,5 @@
 // 판단하는 방 (v7.0): 스탯을 견주는 대신 스스로 정하는 이벤트 여섯. 여러 번 고르거나, 추리하거나, 걸고 싸운다.
+import { deed, deedAll } from './deeds';
 import { hurtHero } from './combat';
 import { monsterPoolFor, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
@@ -176,6 +177,7 @@ export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
       const pot = (d.pot ??= []);
       if (opt === 1) {
         say(state, `보물 더미: ${pot.length}개를 챙겨 물러났다`);
+        if (pot.length >= 5) deed(state, 'greed');
         giveHere(state, '보물 더미', pot);
         return true;
       }
@@ -194,6 +196,7 @@ export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
     case 'liars':
       if (opt === d.truth) {
         say(state, `${BOX[opt]}: 추리가 맞았다! 보물이 들어 있다`);
+        deed(state, 'riddle');
         giveHere(state, BOX[opt], [...rewardItems(state, 1, 'rare', 'equip'), ...rewardItems(state, 1, 'uncommon', 'valuable')]);
       } else {
         say(state, `${BOX[opt]}: 거짓말이었다! 보물은 ${BOX[d.truth ?? 0]}에 있었다. 문지기가 튀어나온다`);
@@ -214,6 +217,7 @@ export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
       if (rngPercent(state) < (MELT_PCT[it.rarity] ?? 0)) {
         const made = rollItemOf(state, [it.baseId], nextRarity(it.rarity));
         say(state, `영혼의 용광로: ${itemTitle(it)} → ${itemTitle(made)}`);
+        if (made.rarity === 'legendary') deed(state, 'melt');
         if (addToBag(state, made) === 'none') giveHere(state, '영혼의 용광로', [made]);
       } else {
         const mats = [0, 1].map(() => makeItem(state, COMMON_MATERIAL_IDS[Math.floor(rngNext(state) * COMMON_MATERIAL_IDS.length)], 'common', 1));
@@ -263,6 +267,7 @@ export function stepRooms(state: GameState): void {
     if (s.kind !== 'arena' || ids === undefined || ids.some((id) => state.monsters[id]?.alive === true)) continue;
     const tier = s.room?.tier ?? 0;
     s.room = undefined;
+    if (tier === 2) deedAll(state, 'arena5');
     const prize = tier === 0 ? rewardItems(state, 1, 'uncommon', 'equip') : tier === 1 ? rewardItems(state, 3, 'uncommon') : [...rewardItems(state, 1, 'rare', 'equip'), ...rewardItems(state, 2, 'uncommon')];
     let given = false;
     eachHero(state, () => {

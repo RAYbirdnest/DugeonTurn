@@ -1,4 +1,5 @@
 // 층마다 다른 목표 (v6.9): 한 판의 세 층에 서로 다른 목표가 하나씩. 안 해도 되지만, 이루면 보상 넷 중 하나를 고른다.
+import { deedAll } from './deeds';
 import { isRealBoss } from './boss';
 import { isBlockingTile, TILE_FLOOR, TURN_TICKS } from './constants';
 import { monsterPoolFor } from './data';
@@ -275,6 +276,9 @@ function finish(state: GameState): void {
   g.done = true;
   g.left = undefined;
   if (state.run !== undefined) state.run.goals = (state.run.goals ?? 0) + 1;
+  deedAll(state, 'goal');
+  deedAll(state, `goal_${g.id}`);
+  if ((state.run?.goals ?? 0) >= 3) deedAll(state, 'goal3');
   eachHero(state, () => {
     state.hero.boons = (state.hero.boons ?? 0) + 1;
     state.events.push({ type: 'warn', text: `층 목표 「${GOALS[g.id].name}」 달성! 보상을 고르세요` });

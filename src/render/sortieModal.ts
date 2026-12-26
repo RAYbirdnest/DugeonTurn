@@ -25,7 +25,7 @@ const THEME_META: Record<DungeonTheme, ThemeMeta> = {
     accent: '#c9a052',
     boss: '해골 왕 · 살덩이 골렘',
     monsters: '고블린 · 해골 전사 · 구울 · 오크 · 거미',
-    feature: '고전 던전 · 입문과 안정적인 파밍에 적합',
+    feature: '쉬움 · 입문과 안정적인 파밍에 적합',
   },
   castle: {
     title: '저주받은 성',
@@ -33,7 +33,7 @@ const THEME_META: Record<DungeonTheme, ThemeMeta> = {
     accent: '#d47a96',
     boss: '백작 블라드 (선혈 폭주)',
     monsters: '저주받은 기사 · 가고일 · 흡혈귀 귀족 · 밴시',
-    feature: '출혈·저주 위협 · 성채 특색 재료와 전용 제작 재료',
+    feature: '보통 (Lv 6 이상 권장) · 출혈과 저주 · 성채 재료',
   },
   inferno: {
     title: '불타는 심연',
@@ -41,7 +41,7 @@ const THEME_META: Record<DungeonTheme, ThemeMeta> = {
     accent: '#ff7a45',
     boss: '지옥군주 말로크 (흑요석 화염 갑각)',
     monsters: '지옥 임프 · 지옥 사냥개 · 화염 골렘 · 심연 악마',
-    feature: '활화산 용암 균열 지형 · 지옥 재료와 업화 각인·제작',
+    feature: '어려움 (Lv 12 이상 권장) · 용암과 화상 · 지옥 재료',
   },
 };
 
@@ -83,6 +83,9 @@ function loadBanner(theme: DungeonTheme): BannerEntry | null {
 }
 
 /** 앱 시작 시 3종 던전 테마 출정 일러스트를 백그라운드로 미리 불러온다 */
+/** 던전마다 얼마나 험한지 한마디 */
+const THEME_HARD: Readonly<Record<DungeonTheme, string>> = { dungeon: '쉬움', castle: '보통', inferno: '어려움' };
+
 export function preloadThemeBanners(): void {
   if (preloaded || typeof Image === 'undefined') return;
   preloaded = true;
@@ -315,7 +318,7 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
     const maxPx = L.compact ? 13 : 16;
     txt(ctx, fit(ctx, label, r.w - 10, fs, true, true, maxPx), r.x + r.w / 2, r.y + r.h / 2 + (L.compact ? 0.5 : -6 * s), fs, locked ? T.textDim : on ? m.accent : T.text, { align: 'center', bold: true, title: true, baseline: 'middle', maxPx });
     if (!L.compact) {
-      const sub = locked ? 'Google 로그인 해금' : `보스: ${m.boss.split('(')[0].trim()}`;
+      const sub = locked ? 'Google 로그인 해금' : `${THEME_HARD[th]} · 보스 ${m.boss.split('(')[0].trim()}`;
       txt(ctx, fit(ctx, sub, r.w - 12, 10 * s, false, false, 12), r.x + r.w / 2, r.y + r.h - 10 * s, 10 * s, locked ? '#ffd27a' : T.textDim, { align: 'center', baseline: 'middle', maxPx: 12 });
     }
     ctx.restore();

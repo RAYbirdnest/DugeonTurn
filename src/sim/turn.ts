@@ -937,7 +937,13 @@ function settleFight(state: GameState): void {
     turnFightEnd(state);
   }
   // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
-  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + Math.max(1, pct(h.maxHp, REST_PCT)) + (t.n % 100 < (h.camp?.staminaRegenPct ?? 0) * 2 ? 1 : 0));
+  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n));
+}
+
+/** 조용할 때 한 턴에 차는 체력. 침상 · 인내 훈련의 보너스는 소수점까지 여러 턴에 나눠 모두 들어간다 */
+export function restHeal(h: { maxHp: number; camp?: { staminaRegenPct: number } }, n: number): number {
+  const rate = Math.max(1, pct(h.maxHp, REST_PCT)) * (100 + (h.camp?.staminaRegenPct ?? 0) * 2);
+  return Math.floor((rate * n) / 100) - Math.floor((rate * (n - 1)) / 100);
 }
 
 /** 세상 한 턴: 시간이 흐르고, 예고된 공격이 떨어지고, 몬스터가 움직인다. 파티 판이면 영웅마다 할 일은 eachHero로 돈다 */

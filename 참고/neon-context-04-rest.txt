@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 f4f94f5 (v7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8489줄
+# neon-context-04-rest.txt · 코드 기준 커밋 cb0d11f (v7.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8544줄
 
 
 ===== FILE: firestore.rules (231줄) =====
@@ -1156,8 +1156,11 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
 const MAX_ADV_LEVEL = 30;
 
 
-===== FILE: src/codex.ts (371줄) =====
+===== FILE: src/codex.ts (411줄) =====
 // 도감과 업적 (v6.4). 판에서 한 일(sim/deeds.ts)과 만난 것을 저장 데이터에 모은다. 화면은 render/codexUi.ts.
+import { GOALS, type GoalId } from './sim/goals';
+import { isRoomKind, ROOM_KINDS, type RoomKind } from './sim/rooms';
+import { SITE_INFO } from './sim/sites';
 import {
   CASTLE_BOSS_KINDS,
   CASTLE_MONSTER_KIND_LIST,
@@ -1180,7 +1183,7 @@ import { contractMet, MUTATORS, type MutatorId } from './sim/run';
 import { WEAPON_SHAPES } from './sim/shapes';
 import { torchAhead } from './sim/torch';
 import type { GameState, Item } from './sim/types';
-import { hasLineOfSight } from './sim/vision';
+import { hasLineOfSight, isVisible } from './sim/vision';
 
 /** 판 끝에 한 번 세는 것 */
 type EndId = 'esc' | 'esc3' | 'esc3dungeon' | 'esc3castle' | 'esc3inferno' | 'night' | 'edge' | 'sober' | 'bare' | 'task' | 'duo';
@@ -1271,6 +1274,31 @@ export const SITES: readonly SiteInfo[] = [
   { id: 'pillar', name: '뼈 기둥', art: 'props/bone_pillar.webp', desc: '해골 왕의 방에 솟는다. 망자의 함성을 막아 준다', tip: '왕과 나 사이에 두고 숨거나, 걷어차서 왕 쪽으로 쓰러뜨리자' },
   { id: 'stairs', name: '계단', art: 'props/stairs.webp', desc: '더 깊은 층으로 내려간다. 올라올 수는 없다', tip: '깊을수록 경험치와 전리품이 좋아진다. 물약이 남았을 때 내려가자' },
 ];
+/** 층 목표와 판단하는 방 (v7.1). 그림이 없으면 화면이 글자 문양을 그린다 */
+export interface HallInfo extends SiteInfo {
+  glyph: string;
+  color: string;
+  goal: boolean;
+}
+const GOAL_TIP: Readonly<Record<GoalId, [string, string]>> = {
+  seals: ['깨기 전에 그 방의 적부터 살피자. 자고 있으면 기습하고 나서 깨뜨리는 편이 낫다', 'props/seal_stone.webp'],
+  captive: ['풀어 준 모험가가 계단과 상자의 자리를 알려 준다. 층에 내려가자마자 하면 이득이 크다', 'props/cage.webp'],
+  hunt: ['표적은 방 사이를 떠돈다. 길목에서 기다렸다가 기습하면 크게 앞선다', ''],
+  altar: ['불을 붙이기 전에 체력을 채우고, 벽을 등질 자리를 정해 두자', 'props/goal_altar.webp'],
+  beacons: ['첫 봉화는 셋 가운데 가장 먼 곳부터. 가는 길의 적을 먼저 치워 두자', 'props/brazier.webp'],
+};
+const ROOM_TIP: Readonly<Record<RoomKind, [string, string]>> = {
+  hoard: ['집을 때마다 보물이 늘고 무너질 위험도 커진다. 무너지면 모은 것을 모두 잃는다', '첫 하나는 언제나 안전하다. 넷째부터는 등급이 오르지만 절반 가까이 무너진다'],
+  liars: ['세 상자의 글 가운데 하나만 참말이다. 틀리면 엘리트 문지기가 나온다', '보물이 금 · 은 · 동에 있다고 하나씩 가정해 보자. 참말이 딱 하나가 되는 상자가 답이다'],
+  arena: ['불러낼 영혼을 하나 · 셋 · 다섯 가운데 고른다. 모두 쓰러뜨려야 상을 준다', '고른 뒤에는 무를 수 없다. 체력과 스킬이 찼을 때 부르자'],
+  furnace: ['가방의 장비를 한 등급 높게 다시 만들거나 재로 만든다', '등급이 낮을수록 잘된다. 쓰지 않을 흔한 장비를 가져가자'],
+  twins: ['두 유산 가운데 하나를 든다. 둘 다 들면 문지기가 셋 나온다', '가방에 넣기 전에 등급을 보자. 문지기는 엘리트다'],
+  hourglass: ['안개가 다가오는 시간을 보물이나 체력과 바꾼다', '곧 탈출할 생각이면 시간을 팔고, 더 둘러볼 생각이면 사자'],
+};
+export const HALLS: readonly HallInfo[] = [
+  ...(Object.keys(GOALS) as GoalId[]).map((g) => ({ id: g, name: GOALS[g].name, desc: GOALS[g].how, tip: GOAL_TIP[g][0], art: GOAL_TIP[g][1] === '' ? undefined : GOAL_TIP[g][1], glyph: GOALS[g].name.slice(0, 1), color: '#7af0c0', goal: true })),
+  ...ROOM_KINDS.map((k) => ({ id: k, name: SITE_INFO[k].name, desc: ROOM_TIP[k][0], tip: ROOM_TIP[k][1], art: `props/room_${k}.webp`, glyph: SITE_INFO[k].glyph, color: SITE_INFO[k].color, goal: false })),
+];
 export const MUTATOR_LIST: readonly MutatorId[] = (Object.keys(MUTATORS) as MutatorId[]).filter((m) => m !== 'none');
 
 const GROUND_SITE: Readonly<Record<number, string>> = { [G_BARREL]: 'barrel', [G_OIL]: 'oil', [G_PIT]: 'pit', [G_SPIKE]: 'spike', [G_BRAZIER]: 'brazier', [G_BRAZIER_LIT]: 'brazier', [G_PILLAR]: 'pillar', [G_STAIRS]: 'stairs' };
@@ -1284,8 +1312,9 @@ export function codexCount(r: Records): { have: number; all: number } {
     ARTIFACT_IDS.filter((a) => seen.has(`a:${a}`)).length +
     NAMEDS.filter((n) => seen.has(`n:${n}`)).length +
     SITES.filter((s) => seen.has(`s:${s.id}`)).length +
+    HALLS.filter((s) => seen.has(`h:${s.id}`)).length +
     MUTATOR_LIST.filter((m) => seen.has(`u:${m}`)).length;
-  return { have, all: ALL_MON.length + WEAPON_LIST.length + ARTIFACT_IDS.length + NAMEDS.length + SITES.length + MUTATOR_LIST.length };
+  return { have, all: ALL_MON.length + WEAPON_LIST.length + ARTIFACT_IDS.length + NAMEDS.length + SITES.length + HALLS.length + MUTATOR_LIST.length };
 }
 
 // ---- 업적 --------------------------------------------------------------------
@@ -1327,6 +1356,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'finish', cat: 'fight', name: '숨통 끊기', desc: '무력화된 적을 마무리 40번', need: 40, count: d('finish'), gold: 150 },
   { id: 'triple', cat: 'fight', name: '한 번에 셋', desc: '공격 한 번으로 셋 이상 맞히기 20번', need: 20, count: d('triple'), gold: 150 },
   { id: 'arms', cat: 'fight', name: '무기를 가리지 않는다', desc: '검·방패, 도끼, 단검, 활, 마법으로 각각 20마리 처치', need: 5, count: ofMin(['by_warrior', 'by_barbarian', 'by_rogue', 'by_ranger', 'by_mage'], 20), gold: 400, title: '만능 무인' },
+  { id: 'undoom', cat: 'fight', name: '아직은 때가 아니다', desc: '종말의 종지기가 세는 종말을 5번 끊기', need: 5, count: d('undoom'), gold: 180 },
   { id: 'cover', cat: 'fight', name: '등을 맡긴 사이', desc: '동료에게 떨어지는 공격을 완벽한 막기로 대신 막기 10번', need: 10, count: d('cover'), gold: 200, title: '수호자' },
   { id: 'revive', cat: 'fight', name: '아직 끝나지 않았다', desc: '쓰러진 동료 일으키기 5번', need: 5, count: d('revive'), gold: 150 },
   // 함정
@@ -1354,6 +1384,12 @@ export const FEATS: readonly Feat[] = [
   { id: 'mimic', cat: 'delve', name: '물지 마세요', desc: '미믹 5마리 처치', need: 5, count: (r) => r.k.mimic ?? 0, gold: 180 },
   { id: 'task', cat: 'delve', name: '맡은 일은 끝낸다', desc: '던전 임무 10번 완료', need: 10, count: d('task'), gold: 300 },
   { id: 'moods', cat: 'delve', name: '던전의 변덕', desc: `던전 변수 ${MUTATOR_LIST.length}가지를 모두 겪기`, need: MUTATOR_LIST.length, count: seenN('u:'), gold: 250 },
+  { id: 'goal10', cat: 'delve', name: '시키지 않은 일까지', desc: '층 목표 10번 이루기', need: 10, count: d('goal'), gold: 200 },
+  { id: 'goal5', cat: 'delve', name: '무엇이든 해내는 사람', desc: '다섯 가지 층 목표를 모두 이루기', need: 5, count: ofMin(['goal_seals', 'goal_captive', 'goal_hunt', 'goal_altar', 'goal_beacons'], 1), gold: 250, title: '해결사' },
+  { id: 'goal3', cat: 'delve', name: '빈틈없는 탐험', desc: '한 판에서 세 층의 목표를 모두 이루기', need: 1, count: d('goal3'), gold: 400 },
+  { id: 'riddle', cat: 'delve', name: '참말을 고르는 귀', desc: '거짓말하는 세 상자를 3번 맞히기', need: 3, count: d('riddle'), gold: 180, title: '수수께끼꾼' },
+  { id: 'arena5', cat: 'delve', name: '다섯 영혼의 노래', desc: '영혼 투기장에서 다섯 영혼을 모두 쓰러뜨리기', need: 1, count: d('arena5'), gold: 250 },
+  { id: 'greed', cat: 'delve', name: '하나만 더', desc: '보물 더미에서 5개 이상 챙겨 나오기', need: 1, count: d('greed'), gold: 250, hint: '욕심이 늘 벌을 받는 것은 아니다' },
   { id: 'duo', cat: 'delve', name: '함께 돌아오다', desc: '파티로 탈출 3번', need: 3, count: d('duo'), gold: 200 },
   // 보스
   { id: 'pillar', cat: 'boss', name: '왕의 기둥', desc: '뼈 기둥을 걷어차 해골 왕을 맞히기', need: 1, count: d('pillar'), gold: 180 },
@@ -1403,6 +1439,7 @@ const known = new Set<string>([
   ...ARTIFACT_IDS.map((a) => `a:${a}`),
   ...NAMEDS.map((n) => `n:${n}`),
   ...SITES.map((s) => `s:${s.id}`),
+  ...HALLS.map((s) => `h:${s.id}`),
   ...MUTATOR_LIST.map((m) => `u:${m}`),
 ]);
 /** 모르는 이름과 이상한 숫자는 버린다 */
@@ -1465,6 +1502,9 @@ function look(state: GameState): void {
   for (const v of state.devices ?? []) if (near(v.fx, v.fy, 1)) live.add(v.kind === 'bell' ? 's:bell' : v.kind === 'tablet' ? 's:tablet' : 's:lever');
   if ((h.deeds?.crack ?? 0) > 0) live.add('s:crack');
   if ((h.deeds?.lock ?? 0) > 0) live.add('s:lock');
+  for (const q of state.sites) if (isRoomKind(q.kind) && near(q.x, q.y, 1)) live.add(`h:${q.kind}`);
+  const g = state.goal;
+  if (g !== undefined && (g.count > 0 || g.done === true || g.spots.some((q) => near(q.x, q.y, 2)) || (g.foe !== undefined && state.monsters[g.foe]?.alive === true && isVisible(state, state.monsters[g.foe].x, state.monsters[g.foe].y)))) live.add(`h:${g.id}`);
   const mu = state.run?.mutator;
   if (mu !== undefined && mu !== 'none') live.add(`u:${mu}`);
 }
@@ -2643,11 +2683,11 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
     desc: '푹 쉬고 나가면 몸이 가볍다',
     effect: [
       '없음',
-      '최대 체력 +1% · 스테미너 회복 +2%',
-      '최대 체력 +2% · 스테미너 회복 +4%',
-      '최대 체력 +3% · 스테미너 회복 +6%',
-      '최대 체력 +4% · 스테미너 회복 +8%',
-      '최대 체력 +5% · 스테미너 회복 +10%',
+      '최대 체력 +1% · 쉴 때 체력 회복 +4%',
+      '최대 체력 +2% · 쉴 때 체력 회복 +8%',
+      '최대 체력 +3% · 쉴 때 체력 회복 +12%',
+      '최대 체력 +4% · 쉴 때 체력 회복 +16%',
+      '최대 체력 +5% · 쉴 때 체력 회복 +20%',
     ],
     cost: [
       { gold: 200, mats: { toughLeather: 2 } },
@@ -2697,7 +2737,7 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
   },
   training: {
     name: '훈련장',
-    desc: '훈련 스킬(모든 직업 공통)이 더 빨리 오른다',
+    desc: '훈련 스킬(모든 모험가 공통)이 더 빨리 오른다',
     effect: [
       '없음',
       '훈련 스킬 경험치 +4%',
@@ -2830,14 +2870,14 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
   },
   study: {
     name: '전술 서재',
-    desc: '전투 기록을 정리해 직업 경험치 획득량을 늘린다',
+    desc: '전투 기록을 정리해 모험가 경험치 획득량을 늘린다',
     effect: [
       '없음',
-      '직업 경험치 +3%',
-      '직업 경험치 +6%',
-      '직업 경험치 +9%',
-      '직업 경험치 +12%',
-      '직업 경험치 +15%',
+      '모험가 경험치 +3%',
+      '모험가 경험치 +6%',
+      '모험가 경험치 +9%',
+      '모험가 경험치 +12%',
+      '모험가 경험치 +15%',
     ],
     cost: [
       { gold: 250, mats: { arcaneDust: 3, rottenBone: 2 } },
@@ -2849,14 +2889,14 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
   },
   watchtower: {
     name: '정찰 망루',
-    desc: '퇴로와 탈출 신호를 미리 파악해 탈출과 후퇴를 돕는다',
+    desc: '탈출 신호와 적의 움직임을 미리 읽어 탈출과 회피를 돕는다',
     effect: [
       '없음',
-      '탈출 충전 -2% · 후퇴 +1%p',
-      '탈출 충전 -4% · 후퇴 +2%p',
-      '탈출 충전 -6% · 후퇴 +3%p',
-      '탈출 충전 -8% · 후퇴 +4%p',
-      '탈출 충전 -10% · 후퇴 +5%p',
+      '탈출 충전 -2% · 회피 +1%p',
+      '탈출 충전 -4% · 회피 +2%p',
+      '탈출 충전 -6% · 회피 +3%p',
+      '탈출 충전 -8% · 회피 +4%p',
+      '탈출 충전 -10% · 회피 +5%p',
     ],
     cost: [
       { gold: 240, mats: { toughLeather: 3, goblinGear: 2 } },
@@ -5763,7 +5803,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1641줄) =====
+===== FILE: src/patchNotes.ts (1656줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5776,6 +5816,21 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '7.1',
+    date: '2026-12-26',
+    title: '다듬기',
+    items: [
+      '불타는 심연 1층: 방 하나에 나오는 적을 셋까지에서 둘까지로 줄였다. 2층부터는 그대로다',
+      '출정 선택에 던전마다 난이도와 권장 레벨이 보인다. 처음이라면 지하미궁부터',
+      '도감의 던전 쪽에 「목표와 방」 11가지가 생겼다. 층 목표와 판단하는 방의 규칙과 요령을 읽을 수 있다',
+      '새 업적 7가지: 층 목표, 거짓말하는 상자, 보물 더미, 영혼 투기장, 종말의 종지기에 도전하자. 새 칭호 「해결사」 「수수께끼꾼」',
+      '정예의 특성, 순찰하는 적, 층 목표, 판단하는 방을 처음 만나면 무엇인지 한 번 알려 준다',
+      '침상과 인내 훈련의 쉴 때 체력 회복 보너스가 이제 표시된 만큼 모두 들어간다. 체력이 많을수록 전보다 많이 찬다',
+      '이제 쓰지 않는 스테미너 · 직업 · 후퇴라는 말을 실제 효과에 맞게 고쳤다',
+      '던전에서 화상과 출혈 같은 상태이상의 남은 시간을 초가 아니라 턴으로 알려 준다',
+    ],
+  },
   {
     version: '7.0',
     date: '2026-12-26',
