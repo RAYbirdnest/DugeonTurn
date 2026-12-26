@@ -200,6 +200,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'glad3', cat: 'fight', name: '이름을 알리다', desc: '투기장에서 검투사 3명을 차례로 이기기', need: 3, count: d('glad'), gold: 200 },
   { id: 'glad6', cat: 'fight', name: '모래 위의 별', desc: '투기장에서 검투사 6명을 차례로 이기기', need: 6, count: d('glad'), gold: 400, title: '검투사' },
   { id: 'glad8', cat: 'fight', name: '빈 왕좌', desc: '이름 없는 챔피언까지 모두 이기기', need: 8, count: d('glad'), gold: 800, title: '투기장의 주인' },
+  { id: 'dpit', cat: 'fight', name: '발밑을 조심해', desc: '투기장에서 상대를 구덩이나 화로로 5번 밀어 넣기', need: 5, count: d('dpit'), gold: 200, title: '벼랑 끝 싸움꾼' },
   { id: 'dwin', cat: 'fight', name: '주먹으로 맺은 사이', desc: '파티원과의 결투에서 이기기', need: 1, count: d('dwin'), gold: 100 },
   { id: 'undoom', cat: 'fight', name: '아직은 때가 아니다', desc: '종말의 종지기가 세는 종말을 5번 끊기', need: 5, count: d('undoom'), gold: 180 },
   { id: 'cover', cat: 'fight', name: '등을 맡긴 사이', desc: '동료에게 떨어지는 공격을 완벽한 막기로 대신 막기 10번', need: 10, count: d('cover'), gold: 200, title: '수호자' },
@@ -417,9 +418,10 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
 export const titleText = (id: unknown): string => (typeof id === 'string' ? (FEAT_OF.get(id)?.title ?? '') : '');
 
 /** 투기장 결과를 적는다. rank: 이긴 검투사의 순서(1부터), pvp: 다른 사람에게 이겼다 */
-export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean }): Records {
+export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean; shoved?: number }): Records {
   const nd = { ...r.d };
   if (o.rank !== undefined) nd.glad = Math.max(nd.glad ?? 0, o.rank);
   if (o.pvp === true) nd.dwin = (nd.dwin ?? 0) + 1;
+  if ((o.shoved ?? 0) > 0) nd.dpit = (nd.dpit ?? 0) + (o.shoved ?? 0);
   return { ...r, d: nd };
 }

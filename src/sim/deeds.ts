@@ -14,7 +14,7 @@ export type DeedId =
   // 보스마다의 재주
   | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar'
   // 투기장 (v7.2): 이긴 검투사 수 · 다른 사람에게 이긴 수
-  | 'glad' | 'dwin'
+  | 'glad' | 'dwin' | 'dpit'
   // 함께
   | 'cover' | 'revive'
   // 무기 계열로 쓰러뜨린 수
