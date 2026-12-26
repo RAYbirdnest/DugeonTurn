@@ -1,8 +1,13 @@
+import { createDuelMatch, duelAuto, duelForfeit, duelIdle, duelOpenGuards, duelPick, duelReady, duelResolve, duelRivalDef, guardsReady, type Duel, type Fighter } from './sim/duel';
+import { mindGuard, mindPick, newMind, type Mind } from './sim/duelAi';
+import { DUELISTS, duelistFighter, evenFighter } from './duelists';
+import { drawDuelEnd, drawDuelHud, duelRects, type DuelHud } from './render/duelUi';
+import type { DuelGear } from './net/sync';
 import { isRoomKind } from './sim/rooms';
 import { TRAITS } from './sim/squads';
 import { BOONS } from './sim/goals';
 import { MONSTERS } from './sim/data';
-import { beginRecords, claimFeats, emptyRecords, featReady, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
+import { beginRecords, claimFeats, emptyRecords, featReady, noteDuel, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
 import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
 import { createFaceUi, drawFaces, hitFaces, type FaceInfo } from './render/faceUi';
 import { addFaceView, cleanFace, faceOfFeat, FACES, openFaces, ownsFace } from './faces';
@@ -723,6 +728,8 @@ interface TrainingCtx {
   stats: TrainingStats;
   /** 완전 최초 접속 온보딩 훈련장 여부 (완료 시 로비 홈 + 로비 고스트 튜토리얼 자동 연결) */
   onboarding?: boolean;
+  /** 투기장 (v7.2) */
+  duel?: DuelRun;
 }
 let trainingCtx: TrainingCtx | null = null;
 /** 직업별 첫 전투 상세 튜토리얼(4단계) 상태 */
@@ -1499,7 +1506,7 @@ function onCompanionHit(hit: Exclude<CompanionHit, null>): void {
       return;
     }
     case 'training':
-      startTraining();
+      openPractice();
       return;
   }
 }
@@ -3184,7 +3191,7 @@ function beginGuard(wind: TurnWind): void {
     {
       family: state.hero.classId,
       form,
-      arm: wind.pull === true ? 'chain' : armOf(foe?.kind ?? 'goblin', far && wind.charge !== true),
+      arm: wind.pull === true ? 'chain' : state.duel !== undefined ? (!far ? 'blade' : state.duel.foe.cls === 'ranger' ? 'arrow' : 'magic') : armOf(foe?.kind ?? 'goblin', far && wind.charge !== true),
       limitMs: limit,
       foe: wind.monsterId,
       label: wind.name,
@@ -3681,7 +3688,7 @@ function stepBoon(): void {
 let foreseenFor = '';
 function stepForecast(): void {
   const t = state.turn;
-  const live = t !== undefined && state.phase === 'explore' && !patternActive() && !fpsBusy() && !mapOpen && !invOpen && inDanger(state);
+  const live = t !== undefined && state.phase === 'explore' && !patternActive() && !fpsBusy() && !mapOpen && !invOpen && inDanger(state) && state.duel === undefined;
   if (!live) {
     if (foreseenFor !== '') setForecast(new Map());
     foreseenFor = '';
@@ -4390,6 +4397,7 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (state.duel !== undefined && (e.code === 'KeyM' || e.code === 'KeyJ' || e.code === 'KeyB' || e.code === 'KeyI')) return;
   if (e.code === 'KeyM') {
     mapOpen ? (mapOpen = false) : openMap();
     invOpen = false;
@@ -5395,7 +5403,7 @@ function onHomeDown(x: number, y: number): void {
     return;
   }
   if (hit.kind === 'training') {
-    startTraining();
+    openPractice();
     return;
   }
   if (hit.kind === 'solo') {
@@ -6084,7 +6092,8 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
-  if (trainingCtx !== null) {
+  if (state.duel !== undefined && onDuelDown(x, y)) return;
+  if (trainingCtx !== null && state.duel === undefined) {
     const th = hitTurnTraining(cssW, turnTr, x, y);
     if (th !== null) {
       haptic('tap');
@@ -6112,7 +6121,7 @@ canvas.addEventListener('pointerdown', (e) => {
     interactNow();
     return;
   }
-  if (inRect(L.map, x, y)) {
+  if (state.duel === undefined && inRect(L.map, x, y)) {
     openMap();
     return;
   }
@@ -6120,11 +6129,11 @@ canvas.addEventListener('pointerdown', (e) => {
     toggleSprint();
     return;
   }
-  if (inRect(L.bag, x, y)) {
+  if (state.duel === undefined && inRect(L.bag, x, y)) {
     invOpen = true;
     return;
   }
-  if (L.potion !== null && inRect(L.potion, x, y)) return useItem('potion');
+  if (state.duel === undefined && L.potion !== null && inRect(L.potion, x, y)) return useItem('potion');
   if (L.swap !== null && inRect(L.swap, x, y)) {
     pending.push({ kind: 'swap' });
     return;
@@ -6147,7 +6156,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   // PC 단축 막대의 나머지 칸(투척·열쇠)은 눌러도 이동하지 않는다
-  if (L.hotbar !== null && inRect(L.hotbar.box, x, y)) {
+  if (state.duel === undefined && L.hotbar !== null && inRect(L.hotbar.box, x, y)) {
     if (inRect(L.hotbar.throwable, x, y)) useThrowable();
     return;
   }
@@ -7268,6 +7277,10 @@ function frameBody(now: number): void {
         trainingCtx.stats.lastHitAt += rawDt;
       }
     }
+    if (state.duel !== undefined) {
+      acc = 0;
+      duelFrame(now);
+    }
     if (state.squad !== null && host !== null) hostFrame(now);
     while (acc >= TICK_MS) {
       acc -= TICK_MS;
@@ -7475,7 +7488,7 @@ function frameBody(now: number): void {
     } else drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
     if (defeatFx !== null) defeatFx = null;
-    drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null, party: mySlot() });
+    drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null, party: state.duel !== undefined ? undefined : mySlot() });
     if (patternActive() && (state.phase !== 'explore' || state.turn === undefined)) cancelPattern();
     tickPattern(now);
     stepAim(now);
@@ -7496,12 +7509,14 @@ function frameBody(now: number): void {
       updateReveal(state, inv, dt, cssW, cssH, 0, now);
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
     } else {
-      if (trainingCtx !== null) drawTurnTraining(ctx, cssW, state, turnTr);
+      if (state.duel !== undefined) drawDuelHud(ctx, cssW, cssH, state.duel, duelHud(now));
+      else if (trainingCtx !== null) drawTurnTraining(ctx, cssW, state, turnTr);
       if (state.phase === 'explore' && trainingCtx === null) drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
       if (roamShown()) button(ctx, roamRect(), roaming !== null ? '멈추기' : UI.touch ? '자동 탐험' : '자동 탐험 (G)', { size: 12, active: roaming !== null });
       drawSitePrompt(ctx, cssW, cssH, state, now);
       drawGoblinShop(ctx, cssW, cssH, state, now);
       drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
+      if (state.duel !== undefined) drawDuelEnd(ctx, cssW, cssH, state.duel, duelHud(now));
     }
   }
   // [ADMIN_HOOK] 운영자 모달이 열려 있으면 HTML 채팅 입력창이 모달 위에 겹치지 않게 숨긴다
@@ -7517,7 +7532,7 @@ function frameBody(now: number): void {
     if (scrollbookUsable()) drawSpellWheel(ctx, cssW, cssH, state, spellWheel.hover);
     else spellWheel = null;
   }
-  drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : aimHold !== null ? 98 : 50);
+  drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : state.duel !== undefined ? (UI.compact ? 112 : 128) : aimHold !== null ? 98 : 50);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
 }
 
@@ -8529,6 +8544,7 @@ function enterTraining(onboarding: boolean, borrow: ClassId | null): void {
 let turnTr: TurnTraining = newTurnTraining(false);
 
 function leaveTraining(): void {
+  if (trainingCtx?.duel !== undefined) return leaveDuel();
   const ob = trainingCtx?.onboarding === true;
   finishTraining(ob);
   if (ob) toast('로비로 이동했습니다 · 가이드를 따라 출정 준비를 해보세요!', 'info');
@@ -8585,6 +8601,7 @@ function watchTraining(cmd: Exclude<Cmd, null>): void {
 function finishTraining(startLobbyGuide = false): void {
   if (trainingCtx === null) return;
   const wasOnboarding = trainingCtx.onboarding === true;
+  closeDuel(trainingCtx.duel);
   state = trainingCtx.lobby;
   trainingCtx = null;
   resetCombatUiState();
@@ -8600,6 +8617,522 @@ function finishTraining(startLobbyGuide = false): void {
     settings.onboardingDone = true;
     saveSettings();
     if (startLobbyGuide) openLobbyTutorial();
+  }
+}
+
+// ---- 투기장 1:1 (v7.2) ---------------------------------------------------------
+// 훈련장처럼 로비를 맡겨 두고 들어간다. 장비 · 골드는 걸지 않고, 잃는 것도 없다.
+// 파티원과의 결투는 파티 연결을 그대로 쓴다: 방장 기기가 두 판을 돌리고, 파티원은 고른 것만 보낸다.
+
+interface DuelRun {
+  mode: 'solo' | 'host' | 'guest';
+  /** 두 사람의 판 (파티원 기기에는 없다) */
+  d: Duel | null;
+  /** 검투사의 순서 (0부터, 사람이면 -1) */
+  rank: number;
+  mind: Mind | null;
+  uid: string;
+  queue: Exclude<Cmd, null>[];
+  cache: ViewCache;
+  /** 이번 차례가 시작된 시각 · 막기 차례가 열린 시각 */
+  turnAt: number;
+  guardAt: number;
+  noteAt: number;
+  overAt: number;
+  /** 마지막으로 받은 소식 · 보낸 신호 · 보낸 행동의 시각 */
+  heardAt: number;
+  beatAt: number;
+  sentAt: number;
+  /** 이번에 고른 것 (연출에 쓴다): 나 · 상대 */
+  last: Exclude<Cmd, null> | null;
+  lastFoe: Exclude<Cmd, null> | null;
+  /** 끝난 창의 글 */
+  tail: string;
+}
+const DUEL_PICK_MS = 15000;
+const DUEL_GUARD_MS = 6500;
+const DUEL_SILENT_MS = 20000;
+/** 겨루자고 묻고 기다리는 중 */
+let duelAsk: { uid: string; gear: DuelGear; until: number } | null = null;
+
+/** 로비의 「훈련 · 투기장」 */
+function openPractice(): void {
+  if (lobbyTutorial !== null) return startTraining();
+  if (!isLobby() || trainingCtx !== null) return;
+  void askChoice({
+    title: '훈련 · 투기장',
+    lines: ['어느 쪽도 장비와 골드를 잃지 않습니다.'],
+    choices: [
+      { label: '투기장', sub: `1:1 대결 · 이긴 검투사 ${gladCount()}/${DUELISTS.length}` },
+      { label: '훈련장', sub: '허수아비를 상대로 연습' },
+    ],
+    cancel: '닫기',
+  }).then((pick) => {
+    if (pick === 0) openArena();
+    else if (pick === 1) startTraining();
+  });
+}
+
+const gladCount = (): number => Math.min(DUELISTS.length, myRecords().d.glad ?? 0);
+/** 연결된 파티원 (없으면 null) */
+function duelMate(): string | null {
+  const p = social.party;
+  if (p === null || account === null) return null;
+  return p.members.find((u) => u !== account?.uid && linkOpen(u)) ?? null;
+}
+
+const duelistChoice = (i: number): { label: string; sub: string; img: string } => {
+  const q = DUELISTS[i];
+  return { label: `${i + 1}. ${q.name} · ${q.title}`, sub: `Lv ${q.level} · 「${q.line}」`, img: portraitImageUrl(FACES[q.portrait].art) };
+};
+
+function openArena(): void {
+  if (!isLobby() || trainingCtx !== null) return;
+  const n = gladCount();
+  const next = Math.min(n, DUELISTS.length - 1);
+  const mate = duelMate();
+  void askChoice({
+    title: '투기장',
+    lines: ['둘이 동시에 고르고 한꺼번에 부딪힙니다. 공격은 차기를, 차기는 막기를, 막기는 공격을 이깁니다.'],
+    choices: [
+      { ...duelistChoice(next), label: n >= DUELISTS.length ? `챔피언과 다시: ${DUELISTS[next].name}` : `다음 상대: ${DUELISTS[next].name} · ${DUELISTS[next].title}` },
+      { label: '이긴 검투사와 다시', sub: n > 0 ? `${n}명 가운데 고르기` : '아직 이긴 검투사가 없다' },
+      { label: '파티원과 결투', sub: mate !== null ? `${partyName(mate)}님에게 신청` : '소셜 탭에서 파티를 맺고 연결되면 할 수 있다' },
+      { label: '규칙 보기', sub: '이동 · 비틀거림 · 달아오르는 바닥' },
+    ],
+    cancel: '돌아가기',
+  }).then((pick) => {
+    if (pick === 0) return startDuelist(next);
+    if (pick === 1) return n > 0 ? pickBeaten(n) : toast('아직 이긴 검투사가 없다', 'info');
+    if (pick === 2) return challengeMate();
+    if (pick === 3) void showNotice('투기장의 규칙', DUEL_RULES, '알겠다').then(openArena);
+  });
+}
+const DUEL_RULES = [
+  '둘이 동시에 고르고 한꺼번에 부딪힌다. 공격 > 차기 > 막기 > 공격.',
+  '막기: 패턴을 잘 맞출수록 덜 맞고, 가까이에서 잘 막으면 되받아친다.',
+  '차기: 막는 상대의 자세를 무너뜨려 다음 차례를 쉬게 한다. 공격하는 상대를 차면 먼저 맞는다.',
+  '이동: 공격을 피한다. 넓은 공격이나 아직 닿는 거리면 조금 맞는다. 멀리서 다가갈 때는 두 칸을 달린다.',
+  '상대의 지난 선택과 스킬 재사용이 위에 보인다. 버릇을 읽고 다음 수를 맞혀 보자.',
+  '18차례부터는 바닥이 달아올라 둘 다 체력이 닳는다.',
+];
+
+function pickBeaten(n: number): void {
+  void askChoice({ title: '이긴 검투사와 다시', choices: Array.from({ length: n }, (_, i) => duelistChoice(i)), cancel: '돌아가기' }).then((i) => (i === null ? openArena() : startDuelist(i)));
+}
+
+/** 내 모험가 그대로 */
+function myFighter(name = ''): Fighter | null {
+  const a = currentAdv();
+  const slot = state.hero.adv?.slot;
+  if (a === null || slot === undefined) return null;
+  return { name: name || a.name, classId: state.hero.classId, portrait: a.portrait, adv: advHeroOf(a, slot), perks: [...state.hero.perks], loadout: a.loadout };
+}
+
+function startDuelist(rank: number): void {
+  if (!isLobby() || trainingCtx !== null || needAdventurer()) return;
+  saveLobby();
+  const me = myFighter();
+  if (me === null) return;
+  const seedNow = Date.now() >>> 0 || 1;
+  enterDuel({ mode: 'solo', d: createDuelMatch(seedNow, me, duelistFighter(rank)), rank, mind: newMind(DUELISTS[rank].habit, seedNow), uid: '' });
+}
+
+function enterDuel(o: Pick<DuelRun, 'mode' | 'd' | 'rank' | 'mind' | 'uid'>, view?: GameState): void {
+  preloadDungeonAssets();
+  closeGoldWorkshop();
+  const lobby = state;
+  const now = performance.now();
+  state = o.d !== null ? o.d.st[0] : (view ?? state);
+  trainingCtx = {
+    lobby,
+    stats: createTrainingStats(now),
+    duel: { ...o, queue: [], cache: newCache(), turnAt: now + 600, guardAt: 0, noteAt: -9999, overAt: 0, heardAt: now, beatAt: now, sentAt: 0, last: null, lastFoe: null, tail: '' },
+  };
+  duelAsk = null;
+  placeChatInput(null, '', sendChat);
+  inputLog = [];
+  pending.length = 0;
+  resetCombatUiState();
+  held.length = 0;
+  pointer = null;
+  pad = null;
+  hurtAt = -99999;
+  healAt = -99999;
+  lastHp = -1;
+  mapOpen = false;
+  invOpen = false;
+  guardTurn = -1;
+  guardChain = null;
+  const foe = state.duel?.foe.name ?? '상대';
+  addPopup(`${foe}`, '투기장 1:1 대결', '#ffd98a', 1500);
+  if (o.mode === 'host') sendDuel(null, [], true, true);
+}
+
+function duelSlot(): SlotExtra {
+  const v = state.duel;
+  const run = trainingCtx?.duel;
+  const wait = run?.mode === 'guest' && run.sentAt > 0 && performance.now() - run.sentAt < 900;
+  return { downTicks: 0, revive: 0, acted: v?.picked === true, hold: v === undefined || v.picked || v.reel || v.stage === 'over' || wait === true, guarding: v?.guarding === true, wantDown: false, due: null };
+}
+
+const duelTurnKind = (c: Exclude<Cmd, null>): boolean => c.kind === 'move' || c.kind === 'tact' || c.kind === 'wait' || c.kind === 'swap';
+
+/** 매 프레임: 고른 것을 모으고, 둘 다 골랐으면 부딪힌다 */
+function duelFrame(now: number): void {
+  const run = trainingCtx?.duel;
+  if (run === undefined) return;
+  if (state.duel?.stage === 'over') {
+    pending.length = 0;
+    return;
+  }
+  if (run.mode === 'guest') {
+    if (now - run.heardAt > DUEL_SILENT_MS) return duelPeerLost();
+    for (let k = 0; k < 4; k++) {
+      const c = nextCmd();
+      if (c === null) return;
+      if (duelTurnKind(c)) {
+        run.last = c;
+        run.sentAt = now;
+      }
+      link?.send(run.uid, { t: 'dcmd', c } satisfies GuestMsg);
+    }
+    return;
+  }
+  const d = run.d;
+  if (d === null) return;
+  if (run.mode === 'host' && now - run.beatAt > BEAT_MS) sendDuel(null, [], false);
+  // 내가 고른 것
+  for (let k = 0; k < 4; k++) {
+    const c = nextCmd();
+    if (c === null) break;
+    const ok = duelPick(d, 0, c);
+    if (c.kind === 'face') noteTurn(state, performance.now(), c);
+    else if (!ok) for (const e of state.events) if (e.type === 'info') toast(e.text, 'info');
+    if (ok && duelTurnKind(c)) {
+      run.last = c;
+      haptic('ok');
+      if (run.mode === 'host') sendDuel(null, [], false);
+    }
+  }
+  // 상대가 고른 것
+  if (run.mode === 'host') {
+    while (run.queue.length > 0) {
+      const c = run.queue.shift();
+      if (c === undefined) break;
+      if (duelPick(d, 1, c) && duelTurnKind(c)) run.lastFoe = c;
+      sendDuel(null, d.st[1].events, false);
+    }
+  } else if (run.mind !== null) {
+    if (d.stage === 'pick' && !d.reel[1] && d.picks[1] === null && (d.picks[0] !== null || d.reel[0])) mindPick(d, run.mind);
+    if (d.stage === 'guard' && d.guarding[1] && now - run.guardAt > 420) duelPick(d, 1, { kind: 'guard', grade: mindGuard(run.mind) });
+  }
+  if (now < run.turnAt || fpsBusy()) return;
+  if (d.stage === 'pick') {
+    if (now - run.turnAt > 650) duelAuto(d);
+    if (run.mode === 'host' && now - run.turnAt > DUEL_PICK_MS) for (const i of [0, 1] as const) duelIdle(d, i);
+    if (!duelReady(d) || (d.picks[1]?.move === 'stun' && now - run.turnAt < 650)) return;
+    if (duelOpenGuards(d)) {
+      run.guardAt = now;
+      sendDuel(null, [], false);
+      return;
+    }
+    clashDuel(now);
+  } else if (d.stage === 'guard') {
+    if (now - run.guardAt > DUEL_GUARD_MS) for (const i of [0, 1] as const) duelIdle(d, i);
+    if (guardsReady(d)) clashDuel(now);
+  }
+}
+
+function clashDuel(now: number): void {
+  const run = trainingCtx?.duel;
+  const d = run?.d;
+  if (run === undefined || d === undefined || d === null) return;
+  duelResolve(d);
+  sendDuel(run.lastFoe, d.st[1].events, true);
+  showDuel(run.last);
+  run.last = null;
+  run.lastFoe = null;
+  run.turnAt = now + 520;
+}
+
+/** 부딪힌 결과를 화면에 */
+function showDuel(cmd: Cmd): void {
+  const run = trainingCtx?.duel;
+  if (run === undefined) return;
+  const now = performance.now();
+  if (cmd !== null && cmd.kind === 'move' && state.turn?.acted !== true) sfx('step');
+  noteTurn(state, now, cmd);
+  followAt = now + 420;
+  run.noteAt = now + 330;
+  for (const ev of [...state.events]) handleEvent(ev);
+  if (state.duel?.stage === 'over') endDuel();
+}
+
+/** 승부가 났다: 이긴 기록을 남긴다 */
+function endDuel(): void {
+  const run = trainingCtx?.duel;
+  const v = state.duel;
+  if (run === undefined || v === undefined || run.overAt > 0) return;
+  run.overAt = performance.now();
+  if (patternActive()) cancelPattern();
+  const win = v.result === 'win';
+  sfx(win ? 'win' : 'dead', 500);
+  if (run.mode !== 'solo') run.tail = win ? '다시 겨루려면 투기장에서 한 번 더 신청하세요.' : '한 번 더 신청해서 갚아 주세요.';
+  else if (!win) run.tail = `${v.foe.name}의 버릇을 떠올려 보세요: ${v.foe.hint}`;
+  else if (run.rank + 1 >= DUELISTS.length) run.tail = '투기장에 남은 상대가 없다. 이제 이 모래는 당신의 것이다.';
+  else run.tail = `다음 상대: ${DUELISTS[run.rank + 1].name} · ${DUELISTS[run.rank + 1].title}`;
+  if (!win) return;
+  const before = featReady(myRecords()).length;
+  profile = { ...profile, records: noteDuel(myRecords(), run.mode === 'solo' ? { rank: run.rank + 1 } : { pvp: true }) };
+  saveProfile(profile);
+  if (featReady(myRecords()).length > before) toast('업적을 이뤘다! 도감에서 보상을 받으세요', 'gold');
+}
+
+function duelHud(now: number): DuelHud {
+  const run = trainingCtx?.duel;
+  const v = state.duel;
+  const live = run !== undefined && run.mode !== 'solo' && v !== undefined && v.stage !== 'over';
+  const from = v?.stage === 'guard' ? run?.guardAt : run?.turnAt;
+  const span = v?.stage === 'guard' ? DUEL_GUARD_MS : DUEL_PICK_MS;
+  const win = v?.result === 'win';
+  return {
+    now,
+    left: live && from !== undefined ? Math.max(0, Math.min(1, 1 - (now - from) / span)) : null,
+    noteAt: run?.noteAt ?? -9999,
+    overAt: run?.overAt ?? 0,
+    tail: run?.tail ?? '',
+    again: run?.mode !== 'solo' ? null : win && run.rank + 1 < DUELISTS.length ? '다음 상대' : '다시 겨루기',
+    exit: run?.mode === 'solo' ? '나가기' : '항복',
+  };
+}
+
+/** 투기장 버튼을 눌렀으면 true */
+function onDuelDown(x: number, y: number): boolean {
+  const run = trainingCtx?.duel;
+  if (run === undefined) return false;
+  const R = duelRects(cssW, cssH);
+  if (state.duel?.stage !== 'over') {
+    if (!inRect(R.exit, x, y)) return false;
+    haptic('tap');
+    leaveDuel();
+    return true;
+  }
+  if (run.overAt === 0 || performance.now() - run.overAt < 1500) return true;
+  if (inRect(R.leave, x, y) || (run.mode !== 'solo' && inRect(R.again, x, y))) {
+    haptic('tap');
+    finishTraining();
+  } else if (run.mode === 'solo' && inRect(R.again, x, y)) {
+    haptic('tap');
+    const next = state.duel?.result === 'win' ? Math.min(DUELISTS.length - 1, run.rank + 1) : run.rank;
+    finishTraining();
+    startDuelist(next);
+  }
+  return true;
+}
+
+function leaveDuel(): void {
+  const run = trainingCtx?.duel;
+  if (run === undefined) return;
+  if (run.mode === 'solo' || state.duel?.stage === 'over') return finishTraining();
+  if (isAsking()) return;
+  void askConfirm({ title: '항복할까요?', lines: ['지금 나가면 이 결투는 패배로 끝납니다. 잃는 것은 없습니다.'], ok: '항복한다', cancel: '계속 싸운다' }).then((yes) => {
+    if (yes && trainingCtx?.duel === run) finishTraining();
+  });
+}
+
+/** 결투를 닫을 때: 아직 싸우는 중이면 상대에게 알린다 */
+function closeDuel(run: DuelRun | undefined): void {
+  if (run === undefined) return;
+  if (patternActive()) cancelPattern();
+  if (run.mode !== 'solo' && state.duel?.stage !== 'over') link?.send(run.uid, { t: 'dbye' });
+}
+
+/** 상대가 나갔거나 연결이 끊겼다: 남은 사람이 이긴 것으로 친다 */
+function duelPeerLost(why = '상대와 연결이 끊겼다'): void {
+  duelAsk = null;
+  const run = trainingCtx?.duel;
+  if (run === undefined || run.mode === 'solo' || state.duel === undefined || state.duel.stage === 'over') return;
+  if (run.d !== null) duelForfeit(run.d, 1, why);
+  else state.duel = { ...state.duel, stage: 'over', result: 'win', why, guarding: false };
+  endDuel();
+}
+
+// -- 파티원과의 결투 --
+
+function sendDuel(c: Cmd, ev: readonly GameEvent[], fresh: boolean, first = false): void {
+  const run = trainingCtx?.duel;
+  if (run === undefined || run.mode !== 'host' || run.d === null || link === null) return;
+  run.beatAt = performance.now();
+  const st = run.d.st[1];
+  const v = diffView(st, run.cache, {});
+  if (first) link.send(run.uid, { t: 'dstart', v: v ?? {}, name: account?.name ?? '방장' } satisfies HostMsg);
+  else link.send(run.uid, { t: 'dsnap', v, ev: ev.map((e) => ({ ...e })), c, fresh } satisfies HostMsg);
+}
+
+/** 싸우러 나갈 준비: 조건과 무기를 고른다. 그만두면 null */
+async function chooseGear(even: boolean | null, title: string, lines: string[]): Promise<DuelGear | null> {
+  let fair = even;
+  if (fair === null) {
+    const k = await askChoice({ title, lines, choices: [{ label: '같은 조건 (추천)', sub: '둘 다 Lv 12와 빌린 장비 · 무기만 고른다' }, { label: '내 장비 그대로', sub: '각자의 모험가와 장비로 싸운다' }], cancel: '그만두기' });
+    if (k === null) return null;
+    fair = k === 0;
+  }
+  const name = account?.name ?? '모험가';
+  const face = currentAdv()?.portrait ?? 0;
+  if (fair) {
+    const w = await askChoice({ title: even === null ? '어떤 무기로 싸울까요?' : title, lines: even === null ? [] : lines, choices: ADV_FAMILY_CHOICES.map((q) => ({ label: q.label, sub: q.sub })), cancel: even === null ? '그만두기' : '거절한다' });
+    return w === null ? null : { even: true, name, face, family: ADV_FAMILY_CHOICES[w].family };
+  }
+  if (even !== null) {
+    const k = await askChoice({ title, lines, choices: [{ label: '받아들인다', sub: '지금 모험가와 장비로' }], cancel: '거절한다' });
+    if (k === null) return null;
+  }
+  if (!isLobby()) return null;
+  const f = myFighter(name);
+  if (f === null) {
+    toast('내 장비로 싸우려면 먼저 모험가를 만들어 주세요', 'err');
+    return null;
+  }
+  return { even: false, name, face: f.portrait, family: f.classId, perks: [...f.perks], adv: f.adv, loadout: f.loadout };
+}
+
+/** 받은 싸움꾼을 검사해서 만든다 (파티 입장과 같은 검사) */
+function cleanGear(raw: unknown, even: boolean): Fighter | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const g = raw as Partial<DuelGear>;
+  const family = PLAYABLE_CLASSES.includes(g.family as ClassId) ? (g.family as ClassId) : 'warrior';
+  const name = String(g.name ?? '상대').slice(0, 24);
+  const face = cleanFace(g.face);
+  if (even) return evenFighter(name, family, face);
+  const adv = cleanAdvHero(g.adv);
+  if (adv === null) return null;
+  const rawPerks = Array.isArray(g.perks) ? g.perks.slice(0, 4) : [];
+  return { name, classId: family, portrait: face, adv, perks: rawPerks.filter((id, i) => typeof id === 'string' && perkDef(id) !== undefined && rawPerks.indexOf(id) === i), loadout: cleanLoadout(g.loadout) };
+}
+
+function challengeMate(): void {
+  const uid = duelMate();
+  if (uid === null || account === null) {
+    toast('파티를 맺고 연결된 파티원이 있어야 한다 (소셜 탭)', 'info');
+    return;
+  }
+  void chooseGear(null, `${partyName(uid)}님과 결투`, ['장비와 골드는 걸지 않습니다.']).then((gear) => {
+    if (gear === null || !isLobby() || link === null || !linkOpen(uid)) return;
+    duelAsk = { uid, gear, until: performance.now() + 45000 };
+    if (social.party?.leader === account?.uid) link.send(uid, { t: 'dask', build: __BUILD_ID__, even: gear.even } satisfies HostMsg);
+    else link.send(uid, { t: 'dwish', build: __BUILD_ID__, f: gear } satisfies GuestMsg);
+    toast(`${partyName(uid)}님의 답을 기다리는 중…`, 'info');
+  });
+}
+
+/** 지금 결투 신청을 받을 수 없는 까닭 (받을 수 있으면 빈 글) */
+function duelBusy(build: string): string {
+  if (build !== __BUILD_ID__) return '게임 버전이 다르다 (둘 다 새로고침 필요)';
+  if (!isLobby() || trainingCtx !== null || host !== null || guest !== null || isAsking()) return '다른 걸 하는 중이다';
+  return '';
+}
+
+function startHostDuel(uid: string, mine: DuelGear, theirs: unknown): void {
+  const a = cleanGear(mine, mine.even);
+  const b = cleanGear(theirs, mine.even);
+  if (a === null || b === null || !isLobby() || trainingCtx !== null || host !== null) {
+    link?.send(uid, { t: 'dno', why: '결투를 시작하지 못했다' } satisfies HostMsg);
+    return;
+  }
+  saveLobby();
+  enterDuel({ mode: 'host', d: createDuelMatch(Date.now() >>> 0 || 1, a, b), rank: -1, mind: null, uid });
+}
+
+/** 방장이 받은 결투 소식. 결투 소식이면 true */
+function onDuelGuestMsg(uid: string, m: GuestMsg): boolean {
+  const run = trainingCtx?.duel;
+  switch (m.t) {
+    case 'dwish': {
+      const why = duelBusy(String(m.build));
+      const no = (text: string): void => link?.send(uid, { t: 'dno', why: text } satisfies HostMsg);
+      if (why !== '') no(why);
+      else {
+        const even = m.f?.even === true;
+        void chooseGear(even, `${partyName(uid)}님이 결투를 신청했다`, [even ? '같은 조건 · 무기를 고르면 시작합니다.' : '각자의 장비로 싸웁니다. 잃는 것은 없습니다.']).then((g) => (g === null ? no('결투를 거절했다') : startHostDuel(uid, g, m.f)));
+      }
+      return true;
+    }
+    case 'dyes':
+      if (duelAsk?.uid === uid && isLobby()) startHostDuel(uid, duelAsk.gear, m.f);
+      else link?.send(uid, { t: 'dno', why: '신청이 이미 끝났다' } satisfies HostMsg);
+      return true;
+    case 'dno':
+      if (duelAsk !== null) toast(`${partyName(uid)}: ${String(m.why).slice(0, 40)}`, 'info');
+      duelAsk = null;
+      return true;
+    case 'dcmd': {
+      const c = cleanGuestCmd(m.c);
+      if (run?.mode === 'host' && run.uid === uid && c !== null && run.queue.length < 12) run.queue.push(c);
+      return true;
+    }
+    case 'dbye':
+      if (run?.uid === uid) duelPeerLost('상대가 항복했다');
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** 파티원이 받은 결투 소식. 결투 소식이면 true */
+function onDuelHostMsg(m: HostMsg): boolean {
+  const run = trainingCtx?.duel;
+  const uid = social.party?.leader ?? '';
+  if (run !== undefined) run.heardAt = performance.now();
+  switch (m.t) {
+    case 'dask': {
+      const why = duelBusy(String(m.build));
+      const no = (text: string): void => link?.send(uid, { t: 'dno', why: text } satisfies GuestMsg);
+      if (why !== '') no(why);
+      else
+        void chooseGear(m.even === true, `${partyName(uid)}님이 결투를 신청했다`, [m.even === true ? '같은 조건 · 무기를 고르면 시작합니다.' : '각자의 장비로 싸웁니다. 잃는 것은 없습니다.']).then((g) => {
+          if (g === null) return no('결투를 거절했다');
+          duelAsk = { uid, gear: g, until: performance.now() + 15000 };
+          link?.send(uid, { t: 'dyes', build: __BUILD_ID__, f: g } satisfies GuestMsg);
+        });
+      return true;
+    }
+    case 'dno':
+      if (duelAsk !== null) toast(`${partyName(uid)}: ${String(m.why).slice(0, 40)}`, 'info');
+      duelAsk = null;
+      return true;
+    case 'dstart': {
+      if (duelAsk === null || !isLobby() || trainingCtx !== null) {
+        link?.send(uid, { t: 'dbye' } satisfies GuestMsg);
+        return true;
+      }
+      saveLobby();
+      const view = {} as GameState;
+      applyView(view, m.v);
+      Object.assign(view, { party: null, squad: null, stashLeft: [], events: [], rng: 0, lootRng: 0, mates: [] });
+      view.rival = duelRivalDef(String(m.name).slice(0, 24));
+      enterDuel({ mode: 'guest', d: null, rank: -1, mind: null, uid }, view);
+      return true;
+    }
+    case 'dsnap': {
+      if (run?.mode !== 'guest') return true;
+      if (m.v !== null) applyView(state, m.v);
+      state.events = Array.isArray(m.ev) ? m.ev : [];
+      if (m.fresh || state.events.length > 0 || state.duel?.picked === true) run.sentAt = 0;
+      if (state.duel?.stage === 'guard') run.guardAt = run.guardAt < run.turnAt ? performance.now() : run.guardAt;
+      if (m.fresh) {
+        showDuel(m.c);
+        run.last = null;
+        run.turnAt = performance.now() + 520;
+      } else for (const e of state.events) if (e.type === 'info') toast(e.text, 'info');
+      if (state.duel?.stage === 'over') endDuel();
+      return true;
+    }
+    case 'dbye':
+      duelPeerLost('상대가 항복했다');
+      return true;
+    default:
+      return false;
   }
 }
 
@@ -8745,7 +9278,11 @@ function syncLink(): void {
       onFail: (_uid, why) => {
         linkFails = { count: linkFails.count + 1, why };
       },
-      onClose: (uid) => (amLeader ? onGuestGone(uid) : guestLinkLost()),
+      onClose: (uid) => {
+        duelPeerLost();
+        if (amLeader) onGuestGone(uid);
+        else guestLinkLost();
+      },
       onMessage: (uid, m) => (amLeader ? onGuestMsg(uid, m as GuestMsg) : onHostMsg(m as HostMsg)),
     });
   } catch {
@@ -9116,6 +9653,7 @@ function onGuestMsg(uid: string, m: GuestMsg): void {
     mateFaces.set(uid, cleanFace(m.n));
     return;
   }
+  if (onDuelGuestMsg(uid, m)) return;
   if (host === null) {
     if (m.t === 'join') link?.send(uid, { t: 'cancel', why: '방장이 아직 입장하지 않았다' } satisfies HostMsg);
     return;
@@ -9202,6 +9740,7 @@ function matesStillIn(): number {
 function onHostMsg(m: HostMsg): void {
   if (typeof m !== 'object' || m === null) return;
   if (guest !== null) guest.lastMsgAt = performance.now();
+  if (onDuelHostMsg(m)) return;
   switch (m.t) {
     case 'prep': {
       const pt: DungeonTheme = m.dungeonTheme === 'castle' || m.dungeonTheme === 'inferno' ? m.dungeonTheme : 'dungeon';
@@ -9515,6 +10054,7 @@ function applySlotExtra(): void {
 
 /** 내 칸의 정보 (방장은 판에서, 파티원은 받은 것에서). 혼자면 undefined */
 function mySlot(): SlotExtra | undefined {
+  if (state.duel !== undefined) return duelSlot();
   if (state.squad !== null && host !== null) return slotExtra(state.me, state.squad[state.me]);
   return guest === null ? undefined : (state as unknown as { _slot?: SlotExtra })._slot;
 }

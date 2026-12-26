@@ -315,7 +315,7 @@ src/
   profile.ts         저장 데이터(창고·장비·골드·직업 진행·광고·은신처) 로드/저장
   hideout.ts         은신처 시설 정의·비용·약초밭·훈련 보너스 계산 (v0.18)
   merchants.ts       상인 3명·우호도·의뢰
-  duel.ts            결투장: 결투 카드 → 고스트, 엘로 점수
+  duel.ts            투기장 1:1 (v7.2): 동시에 고르고 한꺼번에 부딪힌다 · duelAi.ts 검투사의 버릇
   ads.ts             보상형 광고 (지금은 5초 테스트 창)
   judge.ts           스킬체크 판정 (클라이언트 시계)
   patchNotes.ts      패치노트 (맨 위 항목 = 게임 버전). 순수 데이터만(import 금지): vite.config.ts가 맨 위 항목만 첫 화면에 넣고(__PATCH_LATEST__), 전문은 소식 창을 열 때 import()로 불러온다. 개발 서버에서는 맨 위 항목을 바꾸면 서버를 다시 켜야 반영된다
@@ -381,6 +381,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 | --- | --- |
 | v7.0 | **claude-046 (Claude, 새 몬스터 · 방)**: 새 몬스터 `boneCaller · tunnelWorm · hollowArmor · bloodBat · ashHusk · doomRinger`(역할 `raiser · burrow · riposte · flit · split · doom`, 행동은 `sim/tricks.ts`, 그림이 없으면 `STAND_IN` 색 입힌 그림) · 판단하는 방 `sim/rooms.ts`(`ROOM_KINDS` 여섯, 그림은 `props/room_<이름>.webp`가 있으면 쓴다) |
 | v7.1 | **claude-047 (Claude, 다듬기)**: 도감 `HALLS`(층 목표 5 · 판단하는 방 6, 본 기록은 `h:<이름>`, 그림은 `props/`에 있으면 쓴다) · 업적 7 · 첫 안내(`tour · goal · hall · 정예 특성`) · 쉴 때 회복은 `restHeal`(`sim/turn.ts`) · 심연 1층 방의 적 최대 2 |
+| v7.2 | **claude-048 (Claude, 투기장)**: 1:1 대결 `sim/duel.ts`(판 두 개를 나란히 두고 상대는 그림자 몬스터 `rival`, 한 차례마다 맞춘다) · 검투사 머리 `sim/duelAi.ts` · 명단과 빌린 장비 `duelists.ts` · 화면 `render/duelUi.ts` · 파티 연결로 겨루기(`dask · dwish · dyes · dstart · dsnap · dcmd · dbye`, `net/sync.ts`) · 상대 모습은 `allies/<직업>_front.webp`를 쓴다 |
 | v6.9 | **claude-045 (Claude, 층 목표)**: `sim/goals.ts`(목표 다섯 `GOALS` · 놓기 `placeGoal` · 진행 `stepGoal` · 보상 `BOONS`/`takeBoon`, `GameState.goal` · `Hero.boons`/`blessPct` · `Monster.mark`) · `render/goalArt.ts`(모습: `props/seal_stone · seal_broken · cage · goal_altar.webp`가 있으면 그것을 쓴다) |
 | v6.8 | **claude-044 (Claude, 시야·지도·편의)**: `src/walk.ts`(길 찾기·자동 탐험·아는 곳) · `sim/forecast.ts`(예상 피해: 판을 베껴 셈, 진짜 난수는 안 씀) · `overlays.ts` `mapView`(지도 배치·확대·단추) · `fps.ts` `setFpsView`(시야 폭·밝기) · `main.ts` `stepFollow`(적 따라보기)·`stepCloser`(다가가기)·`lookDrag`(밀어 돌기). 전투 규칙은 그대로 |
 | v6.7 | **claude-043 (Claude, 나이트메어 무리)**: v6.6의 무리·협동 행동·순찰대·정예 특성을 나이트메어에도 적용 — `squads.ts` `ROOM_FOES_NM`(층별 적 수)·`TRAIT_PCT_NM`(특성 확률), `tactics.ts` `teamwork`가 난이도를 가리지 않는다 |

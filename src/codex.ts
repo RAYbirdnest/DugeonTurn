@@ -197,6 +197,10 @@ export const FEATS: readonly Feat[] = [
   { id: 'finish', cat: 'fight', name: '숨통 끊기', desc: '무력화된 적을 마무리 40번', need: 40, count: d('finish'), gold: 150 },
   { id: 'triple', cat: 'fight', name: '한 번에 셋', desc: '공격 한 번으로 셋 이상 맞히기 20번', need: 20, count: d('triple'), gold: 150 },
   { id: 'arms', cat: 'fight', name: '무기를 가리지 않는다', desc: '검·방패, 도끼, 단검, 활, 마법으로 각각 20마리 처치', need: 5, count: ofMin(['by_warrior', 'by_barbarian', 'by_rogue', 'by_ranger', 'by_mage'], 20), gold: 400, title: '만능 무인' },
+  { id: 'glad3', cat: 'fight', name: '이름을 알리다', desc: '투기장에서 검투사 3명을 차례로 이기기', need: 3, count: d('glad'), gold: 200 },
+  { id: 'glad6', cat: 'fight', name: '모래 위의 별', desc: '투기장에서 검투사 6명을 차례로 이기기', need: 6, count: d('glad'), gold: 400, title: '검투사' },
+  { id: 'glad8', cat: 'fight', name: '빈 왕좌', desc: '이름 없는 챔피언까지 모두 이기기', need: 8, count: d('glad'), gold: 800, title: '투기장의 주인' },
+  { id: 'dwin', cat: 'fight', name: '주먹으로 맺은 사이', desc: '파티원과의 결투에서 이기기', need: 1, count: d('dwin'), gold: 100 },
   { id: 'undoom', cat: 'fight', name: '아직은 때가 아니다', desc: '종말의 종지기가 세는 종말을 5번 끊기', need: 5, count: d('undoom'), gold: 180 },
   { id: 'cover', cat: 'fight', name: '등을 맡긴 사이', desc: '동료에게 떨어지는 공격을 완벽한 막기로 대신 막기 10번', need: 10, count: d('cover'), gold: 200, title: '수호자' },
   { id: 'revive', cat: 'fight', name: '아직 끝나지 않았다', desc: '쓰러진 동료 일으키기 5번', need: 5, count: d('revive'), gold: 150 },
@@ -407,4 +411,12 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
       studied: ALL_MON.filter((k) => researchLevel(next, k) === 3 && researchLevel(r, k) < 3).length,
     },
   };
+}
+
+/** 투기장 결과를 적는다. rank: 이긴 검투사의 순서(1부터), pvp: 다른 사람에게 이겼다 */
+export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean }): Records {
+  const nd = { ...r.d };
+  if (o.rank !== undefined) nd.glad = Math.max(nd.glad ?? 0, o.rank);
+  if (o.pvp === true) nd.dwin = (nd.dwin ?? 0) + 1;
+  return { ...r, d: nd };
 }

@@ -336,7 +336,7 @@ function infoRect(w: number, h: number): Rect {
 /** 고른 몬스터 정보. 누르면 닫힌다 */
 export function drawMonsterInfo(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
   const m = selectedMonster(state);
-  if (m === null) return;
+  if (m === null || state.duel !== undefined) return;
   const def = defOf(state, m);
   const r = infoRect(w, h);
   const role = roleOf(m.kind);

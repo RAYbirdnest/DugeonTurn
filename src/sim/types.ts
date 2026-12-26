@@ -938,6 +938,33 @@ export interface TurnState {
   calm: number;
 }
 
+/** 투기장에서 한 차례에 고르는 것 */
+export type DuelMove = 'attack' | 'skill' | 'guard' | 'kick' | 'move' | 'swap' | 'rest' | 'stun';
+export interface DuelView {
+  round: number;
+  /** 고르는 중 · 막기 패턴 · 끝 */
+  stage: 'pick' | 'guard' | 'over';
+  foe: { name: string; cls: ClassId; portrait: number; hp: number; maxHp: number; skills: { id: SkillId; cd: number }[]; hint: string };
+  /** 지난 차례에 고른 것 (새것이 뒤) */
+  mine: DuelMove[];
+  theirs: DuelMove[];
+  picked: boolean;
+  foePicked: boolean;
+  /** 내가 막기 패턴을 할 차례다 */
+  guarding: boolean;
+  /** 이번에 비틀거린다 (고를 수 없다) */
+  reel: boolean;
+  foeReel: boolean;
+  /** 지난 차례의 결과 한 줄 · 유리했는지 */
+  note: string;
+  good: -1 | 0 | 1;
+  /** 이 차례부터 바닥이 달아오른다 */
+  heatAt: number;
+  result?: 'win' | 'lose' | 'draw';
+  why?: string;
+  due?: { key: number; ms: number };
+}
+
 /** lobby: 입장 전 준비 (창고·장비 정리, 시간이 흐르지 않음) */
 export type Phase = 'lobby' | 'explore' | 'combat' | 'escaped' | 'dead' | 'downed';
 
@@ -1044,6 +1071,8 @@ export interface GameState {
   stashMax?: number;
   /** 결투장·훈련장: 상대 정의 (일반 던전은 null) */
   rival: MonsterDef | null;
+  /** 투기장: 지금 화면에 보일 대결의 모습 (duel.ts) */
+  duel?: DuelView;
   /** 로비 훈련장(허수아비) 모드 여부 (피해 0 · 무한 체력 · 딜 체킹/패턴 연습) */
   training?: boolean;
   /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */

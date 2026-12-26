@@ -777,6 +777,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
     if ((h.mods?.ambushImmune ?? 0) > 0 || (h.mods?.quietStep ?? 0) > 0) m.stun = TURN_TICKS;
     return;
   }
+  if (state.duel !== undefined) return; // 투기장: 상대는 duel.ts가 움직인다
   if (h.encounterImmune > 0 && !isRealBoss(m)) return;
   if (bossIsChanneling(m) || m.castingCheckId !== -1) return;
   const def = defOf(state, m);
