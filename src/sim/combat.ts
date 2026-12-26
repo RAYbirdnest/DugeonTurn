@@ -494,7 +494,7 @@ function hasActiveArtifact(state: GameState, id: ArtifactId): boolean {
 }
 
 /** 피격 처리: 「왕의 수호」 3세트 첫 피격 무효 발동 시 false(상태이상·흡혈도 함께 차단) */
-function takeHit(state: GameState, dmg: number, attacker?: Monster): boolean {
+export function takeHit(state: GameState, dmg: number, attacker?: Monster): boolean {
   const h = state.hero;
   const esc = h.mods?.lastEscapePct ?? 0;
   if (esc > 0 && dmg > 0 && state.extract !== null) dmg = Math.max(1, pct(dmg, 100 - esc));
@@ -2966,7 +2966,7 @@ function inCombat(state: GameState): boolean {
   return state.phase === 'combat' && state.encounter !== null;
 }
 
-function mitigate(h: Hero, dmg: number): number {
+export function mitigate(h: Hero, dmg: number): number {
   const oath = (h.once ?? []).includes('oath') ? (h.mods?.oathPct ?? 0) : 0;
   const shieldRed = h.classId === 'warrior' ? (h.shieldMarks ?? 0) * 4 : 0;
   const low = ((h.mods?.lowHpArmorPct ?? 0) > 0 && h.hp * 100 <= h.maxHp * 35 ? h.mods.lowHpArmorPct : 0) + oath + shieldRed;

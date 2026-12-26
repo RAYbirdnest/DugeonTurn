@@ -155,6 +155,17 @@ export function applyView(state: GameState, d: ViewDelta): void {
 import type { ClassId, Difficulty, DungeonTheme } from '../sim/data';
 import type { Cmd, EquipSlot, Item } from '../sim/types';
 
+/** 투기장에 나설 싸움꾼: 같은 조건이면 무기 계열만, 아니면 내 모험가와 장비 (방장이 검사한다) */
+export interface DuelGear {
+  even: boolean;
+  name: string;
+  face: number;
+  family: ClassId;
+  perks?: string[];
+  adv?: unknown;
+  loadout?: Partial<Record<EquipSlot, Item>>;
+}
+
 /** 파티원 → 방장 */
 export type GuestMsg =
   /** build: 게임 빌드 번호 (방장과 다르면 함께 들어갈 수 없다) */
@@ -163,6 +174,12 @@ export type GuestMsg =
   | { t: 'nojoin'; run: string; why: string }
   | { t: 'cmd'; c: Exclude<Cmd, null> }
   | { t: 'leave' }
+  /** 투기장 (v7.2): 겨루자고 한다 · 받아들인다(내 싸움꾼) · 거절 · 고른 것 · 나감 */
+  | { t: 'dwish'; build: string; f: DuelGear }
+  | { t: 'dyes'; build: string; f: DuelGear }
+  | { t: 'dno'; why: string }
+  | { t: 'dcmd'; c: Exclude<Cmd, null> }
+  | { t: 'dbye' }
   /** 로비: 내가 고른 초상화 (faces.ts 번호, v6.5) */
   | { t: 'face'; n: number }
   /** 내 판이 끝났다: 남은 파티원을 관전한다 (on=false면 그만) */
@@ -179,6 +196,12 @@ export type HostMsg =
   | { t: 'snap'; v: ViewDelta | null; ev: GameEvent[] }
   | { t: 'cancel'; why: string }
   | { t: 'end'; why: string }
+  /** 투기장: 겨루자고 한다 · 거절 · 시작 · 한 차례 · 상대가 나감 */
+  | { t: 'dask'; build: string; even: boolean }
+  | { t: 'dno'; why: string }
+  | { t: 'dstart'; v: ViewDelta; name: string }
+  | { t: 'dsnap'; v: ViewDelta | null; ev: GameEvent[]; c: Cmd; fresh: boolean }
+  | { t: 'dbye' }
   /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체, ev는 이번 틱 전투 연출) */
   | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
   | { t: 'unwatch' };

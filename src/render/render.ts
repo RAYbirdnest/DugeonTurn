@@ -1603,7 +1603,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
   const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
   const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };
-  if (state.training !== true) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  const duel = state.duel !== undefined;
+  if (state.training !== true && !duel) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
   const job = contractText(state);
   const bossNear = state.monsters.some((m) => m.alive && m.active && isRealBoss(m) && isVisible(state, m.x, m.y));
   if (job !== '' && !bossNear) txt(ctx, fit(ctx, job, badge.w + 60, 12, true), badge.x + badge.w / 2, badge.y + badge.h + 11, 12, contractMet(state) && state.run?.contract !== 'swift' ? '#a8f0b0' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
@@ -1630,12 +1631,12 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     // 관전 중에는 조작 버튼이 없다
   } else if (L.dpad !== null && L.potion !== null && L.swap !== null) {
     drawDPad(ctx, L.dpad, info.padDir, fps);
-    thumbButton(ctx, L.map, '지도', '');
-    thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${bagCapacity(state)}`);
-    thumbButton(ctx, L.potion, '물약', `${bagCount(state, 'potion')}개`, bagCount(state, 'potion') > 0 ? 'ok' : 'normal', bagCount(state, 'potion') === 0);
+    if (!duel) thumbButton(ctx, L.map, '지도', '');
+    if (!duel) thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${bagCapacity(state)}`);
+    if (!duel) thumbButton(ctx, L.potion, '물약', `${bagCount(state, 'potion')}개`, bagCount(state, 'potion') > 0 ? 'ok' : 'normal', bagCount(state, 'potion') === 0);
     thumbButton(ctx, L.swap, '⇄ 교체', WEAPONS[hero.weapons[hero.weaponIdx === 0 ? 1 : 0]].name);
     if (L.sprint !== null) drawSprintToggle(ctx, L.sprint, hero.sprint, hero.winded, hero.stamina / hero.derived.staminaMax);
-  } else if (L.hotbar !== null) {
+  } else if (L.hotbar !== null && !duel) {
     drawHotbar(ctx, L.hotbar, state, info.realMs);
   }
   if (state.turn !== undefined && info.spectating !== true) {
@@ -1652,7 +1653,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     else if (L.swap !== null) drawSpellStrip(ctx, state, L.swap.x + L.swap.w, L.interact.y - 8, 30, 'right');
   }
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
-  const target = info.spectating !== true && openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
+  const target = !duel && info.spectating !== true && openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
   if (target !== null) {
     const front = target.kind === 'revive' || target.kind === 'torch' || target.kind === 'brazier' || target.kind === 'oil' || target.kind === 'device';
     const label = front ? `${target.label}${UI.touch ? '' : ' (F)'}` : UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (F)`;
@@ -1674,7 +1675,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     meter(ctx, w / 2 - bw / 2, by, bw, 12, state.extract.progress / need, '#9a7aff');
   }
 
-  if (!UI.touch && L.hotbar !== null && info.spectating !== true) {
+  if (duel && !UI.touch) text(ctx, 'W A S D 걷기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · R 무기 교체 · 스킬 키를 누르고 있으면 맞는 칸이 보인다', w / 2, h - 26, 12, T.textDim, 'center');
+  else if (!UI.touch && L.hotbar !== null && info.spectating !== true) {
     text(ctx, fit(ctx, 'W A S D 걷기 · Q E 또는 화면 밀기로 돌기 · G 자동 탐험 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
   }
 }

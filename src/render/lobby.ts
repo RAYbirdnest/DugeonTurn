@@ -1114,7 +1114,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   const enterIconKey: UiIconKey = p !== null ? 'swords' : 'dungeon';
   drawIconButton(ctx, H.enter, enterIconKey, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 16 : 19, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
-  drawIconButton(ctx, H.training, 'training', '훈련장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '허수아비 연습' }, '훈련장');
+  drawIconButton(ctx, H.training, 'training', '훈련 · 투기장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '연습과 1:1 대결' }, '훈련 · 투기장');
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
   if (H.partyPlan !== null && p !== null) {
     const me = p.members.find((m) => m.me);

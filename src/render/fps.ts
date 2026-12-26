@@ -358,7 +358,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
       if (by !== undefined) {
         const m = state.monsters[by];
         // 멀리서 맞았으면 날아오는 것을 보여 준다
-        if (Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) > 1) queue.push({ at: ft + foe - 190, run: () => shots.push({ t: 0, id: by, magic: m.kind !== 'skeletonArcher', foe: true, color: defOf(state, m).color }) });
+        if (Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) > 1) queue.push({ at: ft + foe - 190, run: () => shots.push({ t: 0, id: by, magic: m.kind === 'rival' ? state.duel?.foe.cls !== 'ranger' : m.kind !== 'skeletonArcher', foe: true, color: defOf(state, m).color }) });
         else if (!clash) queue.push({ at: ft + foe - 110, run: () => foeSwing(entOf(m), m) });
       }
       queue.push({
@@ -1281,7 +1281,11 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const p = project(c, e.x, e.y);
   if (p === null) return;
   const def = defOf(state, m);
-  const img = monsterImage(m.kind);
+  // 투기장의 상대는 모험가의 모습으로 (전용 그림이 없으면 임시 모습)
+  const rival = m.kind === 'rival' && state.duel !== undefined ? allyImage(state.duel.foe.cls, 'front') : null;
+  const img = rival ?? monsterImage(m.kind);
+  const tag = rival !== null ? `duel_${'naturalWidth' in rival ? 'f' : 'd'}_${state.duel?.foe.cls ?? ''}` : m.kind;
+  const slim = rival !== null ? ('naturalWidth' in rival ? rival.naturalWidth / rival.naturalHeight : ALLY_W / ALLY_H) : 1;
   const die = e.dead > 0 ? cl(e.dead / 520) : 0;
   const winding = state.turn?.winds.some((w) => w.monsterId === m.id) === true;
   // 막기 패턴 중에는 공격과 함께 몸을 젖혔다가 덮친다
@@ -1300,7 +1304,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const cutDie = die > 0 && e.cut !== null;
   const slam = e.move === 'slam' ? lean : 0;
   const tall = hh * bob * (cutDie ? 1 : 1 - die * 0.8) * (m.groggy > 0 ? 0.93 : 1) * (1 - back * 0.05 + (po === null ? 0 : po.wind * 0.05 - po.strike * 0.07) - slam * 0.06);
-  const wide = hh * (1 + back * 0.05 + slam * 0.05);
+  const wide = hh * slim * (1 + back * 0.05 + slam * 0.05);
   const big0 = m.boss !== undefined && die === 0;
   const tier = def.named !== undefined ? '#ff8ad8' : m.trait !== undefined ? TRAIT_COLOR[m.trait] : m.tier === 'nightmare' ? '#ff4a3a' : m.tier === 'elite' ? '#ffd24a' : null;
   const seen = occluded(ctx, c, X - hh * 0.62, X + hh * 0.62, z, () => {
@@ -1329,17 +1333,17 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
       const tone = standInTint(m.kind);
       if (tone !== null) {
         ctx.globalAlpha = (1 - die * die) * 0.42;
-        ctx.drawImage(silhouette(m.kind, img, tone), -wide / 2, -tall, wide, tall);
+        ctx.drawImage(silhouette(tag, img, tone), -wide / 2, -tall, wide, tall);
       }
       const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, e.x, e.y) * 0.7);
       if (l < 0.97) {
         ctx.globalAlpha = (1 - die * die) * (1 - l);
-        ctx.drawImage(silhouette(m.kind, img, '#0a0705'), -wide / 2, -tall, wide, tall);
+        ctx.drawImage(silhouette(tag, img, '#0a0705'), -wide / 2, -tall, wide, tall);
       }
       const glow = e.flash > 0 ? e.flash * (soft ? 0.25 : 0.6) : winding ? 0.24 + (soft ? 0 : 0.06) * Math.sin(now / 260) : down ? 0.16 : 0;
       if (glow > 0) {
         ctx.globalAlpha = glow;
-        ctx.drawImage(silhouette(m.kind, img, e.flash > 0 ? '#fff4e0' : winding ? '#ff3018' : '#ffd24a'), -wide / 2, -tall, wide, tall);
+        ctx.drawImage(silhouette(tag, img, e.flash > 0 ? '#fff4e0' : winding ? '#ff3018' : '#ffd24a'), -wide / 2, -tall, wide, tall);
       }
       ctx.globalAlpha = 1 - die * die;
     };
@@ -1370,6 +1374,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   // 막는 동안에는 공격만 보이게 이름표를 치운다
   if (po !== null && po.res === -1) return;
   const calm = !m.active && m.mood !== undefined;
+  if (state.duel !== undefined) return; // 투기장은 위쪽 판이 이름과 체력을 보여 준다
   if (!m.active && m.hp >= m.maxHp && !sel && !calm) return;
   // 이름 · 체력 · 상태 (화면 위로 넘치면 안쪽으로 당긴다)
   const big = def.boss === true;
