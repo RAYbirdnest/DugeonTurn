@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 f4f94f5 (v7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 46개 · 21176줄
+# neon-context-01-sim.txt · 코드 기준 커밋 cb0d11f (v7.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 46개 · 21198줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -307,12 +307,12 @@ export function bookLines(item: Pick<Item, 'baseId' | 'book'>, value: number): s
   if (b === null) return null;
   if (b.kind === 'perk') {
     const p = perkDef(b.id);
-    return [`퍽 서적 · ${value}골드`, `${p?.name ?? b.id}: ${p?.desc ?? ''}`, '모험가가 로비 직업 탭(모험가)에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
+    return [`퍽 서적 · ${value}골드`, `${p?.name ?? b.id}: ${p?.desc ?? ''}`, '모험가가 로비 모험가 탭에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
   }
   const sid = b.id as SkillId;
   const fam = CLASS_IDS.find((c) => CLASS_SKILLS[c].includes(sid));
   const where = fam === 'mage' ? '마법 무기를 들었을 때 스크롤북 주문으로' : fam !== undefined ? `${WEAPON_FAMILY_LABEL[fam]} 계열 무기를 들었을 때` : '';
-  return [`스킬 서적 · ${value}골드`, `${SKILLS[sid].name}: ${where} 쓴다`, '모험가가 로비 직업 탭(모험가)에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
+  return [`스킬 서적 · ${value}골드`, `${SKILLS[sid].name}: ${where} 쓴다`, '모험가가 로비 모험가 탭에서 읽으면 영구히 열린다 · 읽으면 사라진다'];
 }
 
 export function bookOf(item: Pick<Item, 'baseId' | 'book'>): { kind: BookKind; id: string } | null {
@@ -2319,7 +2319,7 @@ export function trainCurrentText(key: TrainKey, level: number): string {
   const lv = Math.max(0, Math.min(TRAIN_MAX_LEVEL, Math.floor(level)));
   switch (key) {
     case 'endurance':
-      return `싸움이 없을 때 체력 회복 +${trainValue(30, lv) * 2}%`;
+      return `쉴 때 체력 회복 +${trainValue(30, lv) * 2}%`;
     case 'strength':
       return `주는 피해 +${trainValue(10, lv)}%`;
     case 'vitality':
@@ -2406,7 +2406,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (3424줄) =====
+===== FILE: src/sim/combat.ts (3427줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { bossFell, bossMark, deed, deedAll } from './deeds';
@@ -2864,9 +2864,12 @@ export function tickHeroDebuffs(state: GameState): void {
     if (state.phase !== 'explore' && state.phase !== 'combat') return;
     addTrainXp(state, 'fortitude', 2);
     log(state, 'heroHit', `${DEBUFF_LABEL[kind]}: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: DEBUFF_LABEL[kind] } });
-    hurtHero(state, dmg, `${DEBUFF_LABEL[kind]}으로 쓰러졌다`);
+    hurtHero(state, dmg, `${DEBUFF_LABEL[kind]}${kind === 'bleed' ? '로' : '으로'} 쓰러졌다`);
   });
 }
+
+/** 지속 시간 글: 턴제에서는 턴으로 */
+const spanText = (state: GameState, ticks: number): string => (state.turn !== undefined ? `${Math.max(1, Math.ceil(ticks / TURN_TICKS))}턴` : `${((ticks * TICK_MS) / 1000).toFixed(1)}초`);
 
 function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 1): void {
   if (!m.alive) return;
@@ -2874,7 +2877,7 @@ function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 
   const maxStacks = (state.hero.mods?.venomMaster ?? 0) > 0 ? 5 : POISON_MAX_STACKS;
   const d = applyDebuff(m.debuffs, spec, state.hero.gear.debuffDurPct ?? 0, stacks, maxStacks);
   const tail = d.kind === 'poison' ? ` ${d.stacks}중첩` : '';
-  log(state, 'info', `${defOf(state, m).name}: ${DEBUFF_LABEL[d.kind]}${tail} ${((d.ticks * TICK_MS) / 1000).toFixed(1)}초`);
+  log(state, 'info', `${defOf(state, m).name}: ${DEBUFF_LABEL[d.kind]}${tail} ${spanText(state, d.ticks)}`);
 }
 
 export function debuffHero(state: GameState, spec: DebuffSpec): void {
@@ -2886,7 +2889,7 @@ export function debuffHero(state: GameState, spec: DebuffSpec): void {
   h.debuffs ??= [];
   const dd = applyDebuff(h.debuffs, spec, -(h.gear.debuffResPct ?? 0));
   addTrainXp(state, 'fortitude', 3);
-  log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${((dd.ticks * TICK_MS) / 1000).toFixed(1)}초)`);
+  log(state, 'info', `${DEBUFF_LABEL[dd.kind]}에 걸렸다 (${spanText(state, dd.ticks)})`);
 }
 
 /** 전용 유물 패시브 활성 여부 (무기 유물은 현재 손에 든 활성 무기일 때만 적용) */
@@ -7855,7 +7858,7 @@ export const STAND_IN: Readonly<Partial<Record<MonsterKind, { kind: MonsterKind;
 };
 
 
-===== FILE: src/sim/deeds.ts (56줄) =====
+===== FILE: src/sim/deeds.ts (58줄) =====
 // 한 판에서 한 일 세기 (v6.4 도감과 업적). 영웅마다 hero.deeds에 쌓이고, 판이 끝나면 records.ts가 저장 데이터로 옮긴다.
 import { isActive } from './heroes';
 import type { GameState, Hero } from './types';
@@ -7867,6 +7870,8 @@ export type DeedId =
   | 'pit' | 'blast' | 'spike' | 'fire' | 'bump' | 'chain'
   // 던전
   | 'light' | 'dark' | 'bell' | 'lever' | 'tablet' | 'crack' | 'lock' | 'chest' | 'potion'
+  // 층 목표와 판단하는 방 (v7.1)
+  | 'goal' | 'goal_seals' | 'goal_captive' | 'goal_hunt' | 'goal_altar' | 'goal_beacons' | 'goal3' | 'riddle' | 'arena5' | 'greed' | 'melt' | 'undoom'
   // 보스마다의 재주
   | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar'
   // 함께
@@ -8833,8 +8838,9 @@ export function canCraftForgeRecipe(
 }
 
 
-===== FILE: src/sim/goals.ts (385줄) =====
+===== FILE: src/sim/goals.ts (389줄) =====
 // 층마다 다른 목표 (v6.9): 한 판의 세 층에 서로 다른 목표가 하나씩. 안 해도 되지만, 이루면 보상 넷 중 하나를 고른다.
+import { deedAll } from './deeds';
 import { isRealBoss } from './boss';
 import { isBlockingTile, TILE_FLOOR, TURN_TICKS } from './constants';
 import { monsterPoolFor } from './data';
@@ -9111,6 +9117,9 @@ function finish(state: GameState): void {
   g.done = true;
   g.left = undefined;
   if (state.run !== undefined) state.run.goals = (state.run.goals ?? 0) + 1;
+  deedAll(state, 'goal');
+  deedAll(state, `goal_${g.id}`);
+  if ((state.run?.goals ?? 0) >= 3) deedAll(state, 'goal3');
   eachHero(state, () => {
     state.hero.boons = (state.hero.boons ?? 0) + 1;
     state.events.push({ type: 'warn', text: `층 목표 「${GOALS[g.id].name}」 달성! 보상을 고르세요` });
@@ -13955,8 +13964,9 @@ const ROLES: Readonly<Partial<Record<MonsterKind, MonsterRole>>> = {
 export const roleOf = (kind: MonsterKind): MonsterRole | undefined => ROLES[kind];
 
 
-===== FILE: src/sim/rooms.ts (276줄) =====
+===== FILE: src/sim/rooms.ts (281줄) =====
 // 판단하는 방 (v7.0): 스탯을 견주는 대신 스스로 정하는 이벤트 여섯. 여러 번 고르거나, 추리하거나, 걸고 싸운다.
+import { deed, deedAll } from './deeds';
 import { hurtHero } from './combat';
 import { monsterPoolFor, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
@@ -14134,6 +14144,7 @@ export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
       const pot = (d.pot ??= []);
       if (opt === 1) {
         say(state, `보물 더미: ${pot.length}개를 챙겨 물러났다`);
+        if (pot.length >= 5) deed(state, 'greed');
         giveHere(state, '보물 더미', pot);
         return true;
       }
@@ -14152,6 +14163,7 @@ export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
     case 'liars':
       if (opt === d.truth) {
         say(state, `${BOX[opt]}: 추리가 맞았다! 보물이 들어 있다`);
+        deed(state, 'riddle');
         giveHere(state, BOX[opt], [...rewardItems(state, 1, 'rare', 'equip'), ...rewardItems(state, 1, 'uncommon', 'valuable')]);
       } else {
         say(state, `${BOX[opt]}: 거짓말이었다! 보물은 ${BOX[d.truth ?? 0]}에 있었다. 문지기가 튀어나온다`);
@@ -14172,6 +14184,7 @@ export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
       if (rngPercent(state) < (MELT_PCT[it.rarity] ?? 0)) {
         const made = rollItemOf(state, [it.baseId], nextRarity(it.rarity));
         say(state, `영혼의 용광로: ${itemTitle(it)} → ${itemTitle(made)}`);
+        if (made.rarity === 'legendary') deed(state, 'melt');
         if (addToBag(state, made) === 'none') giveHere(state, '영혼의 용광로', [made]);
       } else {
         const mats = [0, 1].map(() => makeItem(state, COMMON_MATERIAL_IDS[Math.floor(rngNext(state) * COMMON_MATERIAL_IDS.length)], 'common', 1));
@@ -14221,6 +14234,7 @@ export function stepRooms(state: GameState): void {
     if (s.kind !== 'arena' || ids === undefined || ids.some((id) => state.monsters[id]?.alive === true)) continue;
     const tier = s.room?.tier ?? 0;
     s.room = undefined;
+    if (tier === 2) deedAll(state, 'arena5');
     const prize = tier === 0 ? rewardItems(state, 1, 'uncommon', 'equip') : tier === 1 ? rewardItems(state, 3, 'uncommon') : [...rewardItems(state, 1, 'rare', 'equip'), ...rewardItems(state, 2, 'uncommon')];
     let given = false;
     eachHero(state, () => {
@@ -17211,11 +17225,11 @@ export const SQUADS: Readonly<Record<DungeonTheme, readonly SquadDef[]>> = {
 };
 /** 층마다 방이 짜인 무리일 확률 % */
 const SQUAD_PCT: readonly number[] = [35, 75, 100];
-/** 일반 던전: 층마다 방 하나의 적 수 [최소, 최대]. 심연은 한 마리 한 마리가 강해서 늘리지 않는다 */
+/** 일반 던전: 층마다 방 하나의 적 수 [최소, 최대]. 심연은 한 마리 한 마리가 강해서 늘리지 않고, 1층은 둘까지만 (v7.1) */
 const ROOM_FOES: Readonly<Record<DungeonTheme, readonly (readonly [number, number])[]>> = {
   dungeon: [[2, 3], [2, 3], [3, 4]],
   castle: [[1, 3], [1, 3], [2, 3]],
-  inferno: [[1, 3], [1, 3], [1, 3]],
+  inferno: [[1, 2], [1, 3], [1, 3]],
 };
 /** 나이트메어: 거의 모두 정예라 한 마리가 무겁다. 쉬운 지하미궁만 수를 늘린다 (v6.7) */
 const ROOM_FOES_NM: Readonly<Record<DungeonTheme, readonly (readonly [number, number])[]>> = {
@@ -17538,7 +17552,7 @@ export function statHeadline(key: StatKey, v: number): string {
   const sign = (n: number): string => `${n >= 0 ? '+' : ''}${n}`;
   switch (key) {
     case 'agi':
-      return `행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% · 스테미너 ${Math.floor(curve(CURVES.staminaMax, v) / 10)}`;
+      return `행동 속도 ${sign(curve(CURVES.combatSpeed, v))}% (추가 행동이 차는 속도)`;
     case 'det':
       return `이동 속도 ${sign(curve(CURVES.moveSpeed, v))}%`;
     case 'dex':
@@ -18455,8 +18469,9 @@ export function torchAhead(state: GameState): number {
 }
 
 
-===== FILE: src/sim/tricks.ts (191줄) =====
+===== FILE: src/sim/tricks.ts (193줄) =====
 // 새 몬스터의 행동 (v7.0): 되살리기 · 땅속 이동 · 반격 자세 · 치고 빠지기 · 분열 · 종말 세기. turn.ts와 combat.ts가 부른다.
+import { deed } from './deeds';
 import { isBlockingTile, TURN_TICKS } from './constants';
 import { createMonster } from './dungeon';
 import { toughen } from './floors';
@@ -18513,6 +18528,7 @@ export function breakDoom(state: GameState, m: Monster, dmg: number): void {
   if (m.doomHit * 100 < m.maxHp * DOOM_BREAK_PCT || m.hp <= 0) return;
   m.doom = undefined;
   m.roleCd = 5;
+  deed(state, 'undoom');
   m.stun = Math.max(m.stun, TURN_TICKS);
   state.events.push({ type: 'groggy', text: `종소리가 끊겼다! ${josa(defOf(state, m).name, '이', '가')} 휘청인다` });
 }
@@ -18648,7 +18664,7 @@ export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
 }
 
 
-===== FILE: src/sim/turn.ts (1051줄) =====
+===== FILE: src/sim/turn.ts (1057줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
@@ -19588,7 +19604,13 @@ function settleFight(state: GameState): void {
     turnFightEnd(state);
   }
   // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
-  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + Math.max(1, pct(h.maxHp, REST_PCT)) + (t.n % 100 < (h.camp?.staminaRegenPct ?? 0) * 2 ? 1 : 0));
+  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n));
+}
+
+/** 조용할 때 한 턴에 차는 체력. 침상 · 인내 훈련의 보너스는 소수점까지 여러 턴에 나눠 모두 들어간다 */
+export function restHeal(h: { maxHp: number; camp?: { staminaRegenPct: number } }, n: number): number {
+  const rate = Math.max(1, pct(h.maxHp, REST_PCT)) * (100 + (h.camp?.staminaRegenPct ?? 0) * 2);
+  return Math.floor((rate * n) / 100) - Math.floor((rate * (n - 1)) / 100);
 }
 
 /** 세상 한 턴: 시간이 흐르고, 예고된 공격이 떨어지고, 몬스터가 움직인다. 파티 판이면 영웅마다 할 일은 eachHero로 돈다 */

@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 f4f94f5 (v7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 60개 · 36605줄
+# neon-context-02-render.txt · 코드 기준 커밋 cb0d11f (v7.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 60개 · 36623줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -980,7 +980,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/codexUi.ts (638줄) =====
+===== FILE: src/render/codexUi.ts (653줄) =====
 // 로비의 도감과 업적 화면 (v6.4). 자료와 조건은 codex.ts, 여기는 배치 · 그리기 · 누른 곳만 다룬다.
 import { faceOfFeat } from '../faces';
 import { lookupHeroPortrait } from './portraitImages';
@@ -996,6 +996,7 @@ import {
   researchLevel,
   researchNeed,
   SITES,
+  HALLS,
   WEAPON_LIST,
   type Feat,
   type Records,
@@ -1023,7 +1024,7 @@ const CHIPS: Readonly<Record<View, readonly string[]>> = {
   feat: FEAT_CATS.map((c) => c.name),
   mon: THEMES.map((t) => THEME_LABEL[t]),
   gear: ['무기', '유물', '이름난 장비'],
-  site: ['지형과 장치', '던전 변수'],
+  site: ['지형과 장치', '목표와 방', '던전 변수'],
 };
 /** 고른 탭 · 칩 · 쪽 · 칸 (화면을 나갔다 와도 그대로) */
 const ui = { view: 'feat' as View, chip: { feat: 0, mon: 0, gear: 0, site: 0 } as Record<View, number>, page: 0, sel: {} as Record<string, string>, skip: 0, over: 0, find: '' };
@@ -1035,7 +1036,7 @@ function entries(): string[] {
   const c = ui.chip[ui.view];
   if (ui.view === 'mon') return MON_PAGES[THEMES[c]].map((k) => `m:${k}`);
   if (ui.view === 'gear') return c === 0 ? WEAPON_LIST.map((w) => `w:${w}`) : c === 1 ? ARTIFACT_IDS.map((a) => `a:${a}`) : NAMED_LIST.map((n) => `n:${n}`);
-  return c === 0 ? SITES.map((s) => `s:${s.id}`) : MUTATOR_LIST.map((m) => `u:${m}`);
+  return c === 0 ? SITES.map((s) => `s:${s.id}`) : c === 1 ? HALLS.map((s) => `h:${s.id}`) : MUTATOR_LIST.map((m) => `u:${m}`);
 }
 /** 받을 것이 먼저, 그다음 진행 중, 끝난 것은 뒤로 */
 function featList(r: Records): Feat[] {
@@ -1169,8 +1170,9 @@ function put(ctx: Ctx, img: HTMLImageElement | HTMLCanvasElement, r: Rect): void
 }
 
 /** 장치와 변수의 작은 그림 */
-function siteIcon(ctx: Ctx, id: string, r: Rect): void {
-  const art = SITES.find((s) => s.id === id)?.art;
+function siteIcon(ctx: Ctx, id: string, r: Rect, have = true): void {
+  const hall = HALLS.find((s) => s.id === id);
+  const art = hall?.art ?? SITES.find((s) => s.id === id)?.art;
   const img = art === undefined ? null : propImage(art);
   if (img !== null) {
     if (id === 'spike') for (const k of [-1, 0, 1]) put(ctx, img, { x: r.x + r.w * (0.32 + k * 0.26), y: r.y, w: r.w * 0.36, h: r.h });
@@ -1183,6 +1185,18 @@ function siteIcon(ctx: Ctx, id: string, r: Rect): void {
   ctx.save();
   ctx.lineWidth = Math.max(1.5, u * 0.12);
   ctx.lineCap = ctx.lineJoin = 'round';
+  if (hall !== undefined) {
+    // 그림이 오기 전: 이름의 첫 글자를 새긴 둥근 문장
+    ctx.fillStyle = '#1c1611';
+    ctx.strokeStyle = hall.color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 0.82, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    txt(ctx, have ? hall.glyph : '?', cx, cy + u * 0.04, u * 0.9, hall.color, { align: 'center', bold: true, title: true, baseline: 'middle' });
+    ctx.restore();
+    return;
+  }
   const blob = (fill: string, stroke: string, ry: number): void => {
     ctx.fillStyle = fill;
     ctx.strokeStyle = stroke;
@@ -1410,7 +1424,7 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
     const have = rec.seen.includes(id);
     ctx.save();
     if (!have) ctx.globalAlpha = 0.16;
-    siteIcon(ctx, key, { x: inner.x + inner.w * 0.1, y: inner.y + inner.h * 0.18, w: inner.w * 0.8, h: inner.h * 0.64 });
+    siteIcon(ctx, key, { x: inner.x + inner.w * 0.1, y: inner.y + inner.h * 0.18, w: inner.w * 0.8, h: inner.h * 0.64 }, have);
     ctx.restore();
     if (kind === 'u') {
       const m = MUTATORS[key as keyof typeof MUTATORS];
@@ -1419,10 +1433,11 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
       if (have) f.line(m.good, T.ok, { gap: 3 });
       return;
     }
-    const q = SITES.find((x) => x.id === key);
+    const hall = kind === 'h' ? HALLS.find((x) => x.id === key) : undefined;
+    const q = hall ?? SITES.find((x) => x.id === key);
     if (q === undefined) return;
-    const f = title(have ? q.name : '알 수 없음', '지형과 장치', have ? T.goldHi : T.textDim);
-    f.line(have ? q.desc : '던전에서 가까이 가면 적힌다', have ? T.text : T.textDim, { gap: 4 });
+    const f = title(have ? q.name : '알 수 없음', hall === undefined ? '지형과 장치' : hall.goal ? '층 목표' : '판단하는 방', have ? T.goldHi : T.textDim);
+    f.line(have ? q.desc : hall?.goal === true ? '던전에서 이 목표를 만나면 적힌다' : '던전에서 가까이 가면 적힌다', have ? T.text : T.textDim, { gap: 4 });
     if (have) f.line(q.tip, T.info, { gap: 4 });
   }
 }
@@ -1481,13 +1496,13 @@ function drawCell(ctx: Ctx, r: Rect, s: number, rec: Records, id: string, on: bo
   const key = id.slice(2);
   const have = kind === 'm' ? researchLevel(rec, key as MonsterKind) > 0 : rec.seen.includes(id);
   rowPlate(ctx, r, { selected: on, dim: !have });
-  if (kind === 's' || kind === 'u') {
+  if (kind === 's' || kind === 'u' || kind === 'h') {
     const q = r.h - 10;
     ctx.save();
     if (!have) ctx.globalAlpha = 0.16;
-    siteIcon(ctx, key, { x: r.x + 8, y: r.y + 5, w: q, h: q });
+    siteIcon(ctx, key, { x: r.x + 8, y: r.y + 5, w: q, h: q }, have);
     ctx.restore();
-    const name = !have ? '???' : kind === 'u' ? MUTATORS[key as keyof typeof MUTATORS].name : (SITES.find((x) => x.id === key)?.name ?? '');
+    const name = !have ? '???' : kind === 'u' ? MUTATORS[key as keyof typeof MUTATORS].name : ((kind === 'h' ? HALLS : SITES).find((x) => x.id === key)?.name ?? '');
     const size = UI.compact ? 13.5 : 14.5 * s;
     txt(ctx, fit(ctx, name, r.w - q - 24, size, true, false, size + 2), r.x + q + 16, r.y + r.h / 2 + 1, size, have ? T.text : T.textFaint, { bold: true, baseline: 'middle', maxPx: size + 2 });
     return;
@@ -1737,8 +1752,8 @@ export function actionOrder(_h?: Hero): readonly HeroAction[] {
 const ACTION_KEY = ['Q', 'W', 'E', 'F'];
 const TAG: Record<HeroAction, string> = {
   basic: '공격',
-  classSkill: '직업 1',
-  classSkill2: '직업 2',
+  classSkill: '스킬 1',
+  classSkill2: '스킬 2',
   weaponSkill: '무기',
   approach: '이동',
   retreatStep: '이동',
@@ -18366,7 +18381,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
   });
   if (!mage) {
     const note = { x: C.slots[2].x, y: C.slots[2].y, w: C.slots[3].x + C.slots[3].w - C.slots[2].x, h: C.slots[2].h };
-    txt(ctx, fit(ctx, '전투 버튼: 직업 1 · 직업 2', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
+    txt(ctx, fit(ctx, UI.touch ? '던전에서 스킬 버튼으로 쓴다' : '던전에서 스킬 버튼이나 숫자 키로 쓴다', note.w, 10.5 * s), note.x + note.w / 2, note.y + note.h / 2 + 1, 10.5 * s, T.textDim, { align: 'center', baseline: 'middle' });
   }
   const pool = CLASS_SKILLS[info.selected];
   const rows = skillListRects(C, info.selected);
@@ -18411,7 +18426,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     richText(ctx, segs, textX, two ? r.y + 4 * s : r.y + (r.h - px1) / 2, fs1, { maxW: Math.max(40, r.x + r.w - rightReserve - textX), maxPx: m1 });
     if (two) txt(ctx, fit(ctx, sk.desc ?? '', Math.max(40, r.x + r.w - 12 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
     ctx.restore();
-    const tag = !unlocked ? `Lv ${need}` : on ? (mage ? `${slot + 1}번` : `직업 ${slot + 1}`) : '';
+    const tag = !unlocked ? `Lv ${need}` : on ? (mage ? `${slot + 1}번` : `스킬 ${slot + 1}`) : '';
     if (tag !== '') txt(ctx, tag, r.x + r.w - 8 * s, r.y + 4 * s, 10 * s, unlocked ? T.ok : '#d0a060', { align: 'right', bold: true, maxPx: m2 });
   });
 }
@@ -31870,7 +31885,7 @@ export type { Party };
 void badge;
 
 
-===== FILE: src/render/sortieModal.ts (421줄) =====
+===== FILE: src/render/sortieModal.ts (424줄) =====
 /// <reference types="vite/client" />
 // 출정 선택 모달: 던전 테마(일러스트 포함) · 난이도 선택 및 출정 확인 (PC · 모바일 가로 공통).
 import { assetUrl } from './assetUrl';
@@ -31898,7 +31913,7 @@ const THEME_META: Record<DungeonTheme, ThemeMeta> = {
     accent: '#c9a052',
     boss: '해골 왕 · 살덩이 골렘',
     monsters: '고블린 · 해골 전사 · 구울 · 오크 · 거미',
-    feature: '고전 던전 · 입문과 안정적인 파밍에 적합',
+    feature: '쉬움 · 입문과 안정적인 파밍에 적합',
   },
   castle: {
     title: '저주받은 성',
@@ -31906,7 +31921,7 @@ const THEME_META: Record<DungeonTheme, ThemeMeta> = {
     accent: '#d47a96',
     boss: '백작 블라드 (선혈 폭주)',
     monsters: '저주받은 기사 · 가고일 · 흡혈귀 귀족 · 밴시',
-    feature: '출혈·저주 위협 · 성채 특색 재료와 전용 제작 재료',
+    feature: '보통 (Lv 6 이상 권장) · 출혈과 저주 · 성채 재료',
   },
   inferno: {
     title: '불타는 심연',
@@ -31914,7 +31929,7 @@ const THEME_META: Record<DungeonTheme, ThemeMeta> = {
     accent: '#ff7a45',
     boss: '지옥군주 말로크 (흑요석 화염 갑각)',
     monsters: '지옥 임프 · 지옥 사냥개 · 화염 골렘 · 심연 악마',
-    feature: '활화산 용암 균열 지형 · 지옥 재료와 업화 각인·제작',
+    feature: '어려움 (Lv 12 이상 권장) · 용암과 화상 · 지옥 재료',
   },
 };
 
@@ -31956,6 +31971,9 @@ function loadBanner(theme: DungeonTheme): BannerEntry | null {
 }
 
 /** 앱 시작 시 3종 던전 테마 출정 일러스트를 백그라운드로 미리 불러온다 */
+/** 던전마다 얼마나 험한지 한마디 */
+const THEME_HARD: Readonly<Record<DungeonTheme, string>> = { dungeon: '쉬움', castle: '보통', inferno: '어려움' };
+
 export function preloadThemeBanners(): void {
   if (preloaded || typeof Image === 'undefined') return;
   preloaded = true;
@@ -32188,7 +32206,7 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
     const maxPx = L.compact ? 13 : 16;
     txt(ctx, fit(ctx, label, r.w - 10, fs, true, true, maxPx), r.x + r.w / 2, r.y + r.h / 2 + (L.compact ? 0.5 : -6 * s), fs, locked ? T.textDim : on ? m.accent : T.text, { align: 'center', bold: true, title: true, baseline: 'middle', maxPx });
     if (!L.compact) {
-      const sub = locked ? 'Google 로그인 해금' : `보스: ${m.boss.split('(')[0].trim()}`;
+      const sub = locked ? 'Google 로그인 해금' : `${THEME_HARD[th]} · 보스 ${m.boss.split('(')[0].trim()}`;
       txt(ctx, fit(ctx, sub, r.w - 12, 10 * s, false, false, 12), r.x + r.w / 2, r.y + r.h - 10 * s, 10 * s, locked ? '#ffd27a' : T.textDim, { align: 'center', baseline: 'middle', maxPx: 12 });
     }
     ctx.restore();
