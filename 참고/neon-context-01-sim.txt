@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 534e93e (v6.9). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 44개 · 20499줄
+# neon-context-01-sim.txt · 코드 기준 커밋 f4f94f5 (v7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 46개 · 21176줄
 
 
 ===== FILE: src/sim/artifacts.ts (177줄) =====
@@ -2406,7 +2406,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (3413줄) =====
+===== FILE: src/sim/combat.ts (3424줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { bossFell, bossMark, deed, deedAll } from './deeds';
@@ -2546,6 +2546,7 @@ import type { TurnWind, Check, CheckAffix, Cmd, CombatFx, Debuff, Encounter, Eve
 import { allOver, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { hasLineOfSight } from './vision';
 import { roleOf } from './roles';
+import { breakDoom, inStance, isUnder, splitOnDeath, STANCE_PCT, UNDER_PCT } from './tricks';
 import { FLEE_HIT_PCT, WARD_CUT_PCT, wardOf } from './tactics';
 import { CHIEF_CUT_PCT, CHIEF_RANGE, underChief } from './squads';
 import { clamp, manhattan, pct } from './util';
@@ -4684,9 +4685,17 @@ function damageMonster(
     // 방패병이 곁의 사수 · 치유사를 가려 준다
     const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
     if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
+    const under = isUnder(m);
+    if (under) finalDmg = Math.max(1, pct(finalDmg, UNDER_PCT));
+    // 반격 자세: 곁에서 때리면 받아 내고 곧바로 되받아친다
+    const parried = poise > 0 && inStance(m) && Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) <= 1;
+    if (parried) {
+      finalDmg = Math.max(1, pct(finalDmg, STANCE_PCT));
+      m.provoked = true;
+    }
     if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
     if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || ward, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || ward || under || parried, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -4701,6 +4710,7 @@ function damageMonster(
       log(state, 'perk', `진홍의 송곳니 3세트! 흡혈 +${leech}`, { fx: { target: 'hero', kind: 'heal', amount: leech, label: '선혈 갈증' } });
     }
   }
+  breakDoom(state, m, finalDmg);
   if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
   if (!rawBossDmg && kind === 'crit') addTrainXp(state, 'precision', 4);
@@ -4737,7 +4747,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   m.hp = 0;
   m.alive = false;
   m.engaged = -1;
-  state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
+  if (m.echo !== true) state.kills[m.kind] = (state.kills[m.kind] ?? 0) + 1;
   deed(state, `by_${state.hero.classId}`);
   if (isRealBoss(m)) bossFell(state);
   if (m.kind === 'lordMalok' && (m.boss?.ring ?? 0) >= 2) deedAll(state, 'sink');
@@ -4745,18 +4755,19 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   const def = defOf(state, m);
   const h = state.hero;
   if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name);
+  if (state.turn !== undefined) splitOnDeath(state, m);
   if (state.turn !== undefined && m.trait === 'chief') {
     // 대장이 쓰러지면 곁의 무리가 한 턴 얼어붙는다 (준비하던 공격도 끊긴다)
     const held = state.monsters.filter((o) => o !== m && o.alive && o.active && !isRealBoss(o) && Math.max(Math.abs(o.x - m.x), Math.abs(o.y - m.y)) <= CHIEF_RANGE + 1);
     for (const o of held) o.stun = Math.max(o.stun, TURN_TICKS);
     if (held.length > 0) log(state, 'groggy', `대장이 쓰러졌다! ${held.length}마리가 얼어붙었다`);
   }
-  const xp = pct(def.xp, runXpPct(state));
+  const xp = m.echo === true ? 0 : pct(def.xp, runXpPct(state));
   h.runXp = (h.runXp ?? 0) + xp;
   // 파티: 처치 기록과 경험치는 함께 있는 모두가 받는다
   state.squad?.forEach((p, i) => {
     if (i === state.me || !isActive(p)) return;
-    p.kills[m.kind] = (p.kills[m.kind] ?? 0) + 1;
+    if (m.echo !== true) p.kills[m.kind] = (p.kills[m.kind] ?? 0) + 1;
     p.hero.runXp = (p.hero.runXp ?? 0) + xp;
   });
   log(state, 'kill', `${def.name} 처치${xp > 0 ? ` · 경험치 +${xp}` : ''}`);
@@ -4784,7 +4795,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   if (frenzy > 0) h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, frenzy));
   const poison = (m.debuffs ?? []).find((d) => d.kind === 'poison' && d.ticks > 0);
   const personalDone =
-    m.bossSummon === true
+    m.bossSummon === true || m.echo === true
       ? true
       : distributeRaidBossRewards(state, m, state.me, (bossId) => {
           const aEnc = state.encounter;
@@ -6086,7 +6097,7 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1634줄) =====
+===== FILE: src/sim/data.ts (1756줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
@@ -6265,6 +6276,13 @@ export type MonsterKind =
   | 'ashShaman'
   | 'chainWarden'
   | 'emberWisp'
+  // v7.0
+  | 'boneCaller'
+  | 'tunnelWorm'
+  | 'hollowArmor'
+  | 'bloodBat'
+  | 'ashHusk'
+  | 'doomRinger'
   | 'warlordAskar';
 /** 던전 테마 (v0.31: 지하미궁 · 저주받은 성) */
 export type DungeonTheme = 'dungeon' | 'castle' | 'inferno';
@@ -6943,21 +6961,21 @@ export interface NamedLoot {
 }
 
 /** 던전에 무작위로 배치되는 일반 몬스터 10종 (추격자는 탈출을 시작하면, 미믹은 상자에서, 보스·네임드는 따로) */
-export const MONSTER_KIND_LIST: readonly MonsterKind[] = ['goblin', 'skeletonArcher', 'ghoul', 'rat', 'spider', 'skeletonWarrior', 'orc', 'cultist', 'wraith', 'slime'];
+export const MONSTER_KIND_LIST: readonly MonsterKind[] = ['goblin', 'skeletonArcher', 'ghoul', 'rat', 'spider', 'skeletonWarrior', 'orc', 'cultist', 'wraith', 'slime', 'boneCaller', 'tunnelWorm'];
 /** 보스방에 나오는 보스 */
 export const BOSS_KINDS: readonly MonsterKind[] = ['boneKing', 'fleshGolem'];
 /** 낮은 확률로 나오는 네임드 */
 export const NAMED_KINDS: readonly MonsterKind[] = ['namedGoblin', 'namedGhoul', 'namedWraith', 'namedOrc'];
 
 /** 저주받은 성 무작위 배치 일반 몬스터 4종 (저주받은 기사·석상 가고일·흡혈귀 귀족·원혼 밴시) */
-export const CASTLE_MONSTER_KIND_LIST: readonly MonsterKind[] = ['cursedKnight', 'gargoyle', 'vampireNoble', 'banshee', 'boltGuard', 'candleMaid', 'graveHound'];
+export const CASTLE_MONSTER_KIND_LIST: readonly MonsterKind[] = ['cursedKnight', 'gargoyle', 'vampireNoble', 'banshee', 'boltGuard', 'candleMaid', 'graveHound', 'hollowArmor', 'bloodBat'];
 /** 저주받은 성 보스 (백작 블라드) */
 export const CASTLE_BOSS_KINDS: readonly MonsterKind[] = ['countVlad', 'duchessIsolde'];
 /** 저주받은 성 네임드 (영주 발레리안) */
 export const CASTLE_NAMED_KINDS: readonly MonsterKind[] = ['lordValerian'];
 
 /** 불타는 심연 무작위 배치 일반 몬스터 4종 (지옥 임프·지옥 사냥개·화염 골렘·심연 악마) */
-export const INFERNO_MONSTER_KIND_LIST: readonly MonsterKind[] = ['hellImp', 'hellhound', 'magmaGolem', 'abyssDemon', 'ashShaman', 'chainWarden', 'emberWisp'];
+export const INFERNO_MONSTER_KIND_LIST: readonly MonsterKind[] = ['hellImp', 'hellhound', 'magmaGolem', 'abyssDemon', 'ashShaman', 'chainWarden', 'emberWisp', 'ashHusk', 'doomRinger'];
 /** 불타는 심연 보스 (지옥군주 말로크) */
 export const INFERNO_BOSS_KINDS: readonly MonsterKind[] = ['lordMalok', 'warlordAskar'];
 /** 불타는 심연 네임드 (잿빛 처형자) */
@@ -7688,6 +7706,115 @@ export const MONSTERS: Record<MonsterKind, MonsterDef> = {
     skills: [sk('불씨 흩뿌리기', 'swipe', 13, 22, 95, 1, 2, 1, db('burn', 5, 3)), sk('불꽃 연타', 'multi', 13, 21, 105, 1, 1, 4)],
     xp: 17,
   },
+  // ---- v7.0: 새 행동을 하는 여섯 (tricks.ts) ----
+  boneCaller: {
+    name: '뼈 부름꾼',
+    glyph: '뼈',
+    color: '#d8d0b8',
+    hp: 60,
+    poise: 42,
+    atk: 9,
+    minRange: 1,
+    maxRange: 3,
+    combatFill: 38,
+    moveFill: 195,
+    guardPct: 14,
+    difficulty: 36,
+    supportDamage: 6,
+    traits: ['쓰러진 동료를 되살림', '뼛조각 던지기'],
+    skills: [sk('뼛조각 비', 'parry', 15, 22, 105, 1, 3), sk('무덤의 손', 'swipe', 13, 20, 115, 1, 2, 1, db('slow', 4))],
+    xp: 14,
+  },
+  tunnelWorm: {
+    name: '굴파기 벌레',
+    glyph: '굴',
+    color: '#a8845a',
+    hp: 84,
+    poise: 60,
+    atk: 12,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 36,
+    moveFill: 190,
+    guardPct: 14,
+    difficulty: 36,
+    supportDamage: 6,
+    traits: ['땅속으로 이동', '빗나가면 휘청임'],
+    skills: [sk('씹어 부수기', 'parry', 17, 26, 105, 1, 1, 1, db('bleed', 4, 3)), sk('꼬리 후리기', 'swipe', 14, 22, 110, 1, 1)],
+    xp: 15,
+  },
+  hollowArmor: {
+    name: '빈 갑옷',
+    glyph: '갑',
+    color: '#8a98b0',
+    hp: 96,
+    poise: 82,
+    atk: 12,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 35,
+    moveFill: 185,
+    guardPct: 20,
+    difficulty: 40,
+    supportDamage: 6,
+    traits: ['반격 자세', '한 턴 기다리면 틈'],
+    skills: [sk('무게 실은 내려치기', 'parry', 19, 30, 110, 1, 1), sk('어깨로 밀기', 'multi', 15, 25, 105, 1, 1, 3)],
+    xp: 19,
+  },
+  bloodBat: {
+    name: '핏빛 박쥐',
+    glyph: '박',
+    color: '#c04858',
+    hp: 40,
+    poise: 30,
+    atk: 9,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 50,
+    moveFill: 330,
+    guardPct: 6,
+    difficulty: 37,
+    supportDamage: 6,
+    traits: ['치고 빠짐', '매우 빠름'],
+    skills: [sk('피의 회오리', 'swipe', 12, 20, 120, 1, 1, 1, db('bleed', 4, 2))],
+    xp: 12,
+  },
+  ashHusk: {
+    name: '재의 껍데기',
+    glyph: '껍',
+    color: '#a89a90',
+    hp: 76,
+    poise: 58,
+    atk: 12,
+    minRange: 1,
+    maxRange: 1,
+    combatFill: 37,
+    moveFill: 195,
+    guardPct: 16,
+    difficulty: 40,
+    supportDamage: 6,
+    traits: ['쓰러지면 둘로 갈라짐', '화상'],
+    skills: [sk('재 움켜쥐기', 'parry', 16, 27, 105, 1, 1, 1, db('burn', 4, 3)), sk('잿더미 휘두르기', 'swipe', 14, 24, 110, 1, 1)],
+    xp: 18,
+  },
+  doomRinger: {
+    name: '종말의 종지기',
+    glyph: '종',
+    color: '#b08ae0',
+    hp: 86,
+    poise: 58,
+    atk: 11,
+    minRange: 1,
+    maxRange: 2,
+    combatFill: 34,
+    moveFill: 175,
+    guardPct: 18,
+    difficulty: 42,
+    supportDamage: 6,
+    traits: ['종말을 셈', '때리면 끊김'],
+    skills: [sk('종추 휘두르기', 'swipe', 16, 26, 110, 1, 1), sk('낮은 울림', 'parry', 16, 24, 115, 1, 2, 1, db('weaken', 5))],
+    xp: 23,
+  },
   warlordAskar: {
     name: '화염 군단장 아스카르',
     glyph: '군',
@@ -7719,6 +7846,12 @@ export const STAND_IN: Readonly<Partial<Record<MonsterKind, { kind: MonsterKind;
   chainWarden: { kind: 'ashExecutioner', tint: '#8a5a3a' },
   emberWisp: { kind: 'hellImp', tint: '#ffb040' },
   warlordAskar: { kind: 'lordMalok', tint: '#c83028' },
+  boneCaller: { kind: 'cultist', tint: '#d8d0b0' },
+  tunnelWorm: { kind: 'slime', tint: '#8a6038' },
+  hollowArmor: { kind: 'cursedKnight', tint: '#7088b8' },
+  bloodBat: { kind: 'hellImp', tint: '#a01830' },
+  ashHusk: { kind: 'magmaGolem', tint: '#8a8078' },
+  doomRinger: { kind: 'ashShaman', tint: '#7a50c0' },
 };
 
 
@@ -10511,7 +10644,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1352줄) =====
+===== FILE: src/sim/items.ts (1358줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -10936,6 +11069,12 @@ export const MONSTER_MATERIAL: Readonly<Partial<Record<MonsterKind, string>>> = 
   ashShaman: 'infernoEmber',
   chainWarden: 'infernoEmber',
   emberWisp: 'infernoEmber',
+  boneCaller: 'wraithEssence',
+  tunnelWorm: 'venomGland',
+  hollowArmor: 'cursedPlate',
+  bloodBat: 'crimsonCrystal',
+  ashHusk: 'infernoEmber',
+  doomRinger: 'infernoEmber',
   warlordAskar: 'malokHeart',
 };
 const VALUABLE_IDS: readonly string[] = DROP_IDS.filter((id) => ITEM_BASES[id].slot === 'valuable');
@@ -13377,9 +13516,10 @@ function log(state: GameState, type: EventType, text: string, fx?: CombatFx): vo
 }
 
 
-===== FILE: src/sim/populate.ts (315줄) =====
+===== FILE: src/sim/populate.ts (317줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
+import { ROOM_KINDS } from './rooms';
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
 import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
@@ -13651,7 +13791,8 @@ export function populateDungeon(state: GameState): void {
     const room = siteRooms.splice(rng.int(0, siteRooms.length - 1), 1)[0];
     const p = spot(room, true);
     if (p === null) continue;
-    const kind = pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
+    // 층마다 하나는 판단하는 방 (v7.0)
+    const kind = k === 0 && floor !== undefined ? rng.pick(ROOM_KINDS) : pool.length > 0 ? pool.splice(rng.int(0, pool.length - 1), 1)[0] : rng.pick(SITE_POOL);
     state.sites.push({ id: state.sites.length + 1, kind, x: p.x, y: p.y, used: false });
   }
 
@@ -13745,11 +13886,11 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/roles.ts (55줄) =====
+===== FILE: src/sim/roles.ts (67줄) =====
 // 몬스터 역할 (v3.1): 종류마다 싸우는 방식이 다르다. 실제 움직임은 turn.ts, 방패 · 폭발 피해는 combat.ts가 쓴다.
 import type { MonsterKind } from './data';
 
-export type MonsterRole = 'archer' | 'shield' | 'healer' | 'assassin' | 'bomber' | 'charger' | 'pack' | 'brute' | 'leech' | 'web' | 'hook' | 'ember';
+export type MonsterRole = 'archer' | 'shield' | 'healer' | 'assassin' | 'bomber' | 'charger' | 'pack' | 'brute' | 'leech' | 'web' | 'hook' | 'ember' | 'raiser' | 'burrow' | 'riposte' | 'flit' | 'split' | 'doom';
 
 export const ROLE_INFO: Readonly<Record<MonsterRole, { name: string; desc: string; tip: string }>> = {
   archer: { name: '사수', desc: '가까이 가면 물러나며 쏜다', tip: '구석으로 몰거나 같은 줄에서 벗어나세요' },
@@ -13763,6 +13904,12 @@ export const ROLE_INFO: Readonly<Record<MonsterRole, { name: string; desc: strin
   leech: { name: '포식자', desc: '물면 입힌 피해만큼 회복한다', tip: '막기와 피하기로 회복을 줄이세요' },
   hook: { name: '사슬꾼', desc: '멀리서 사슬로 끌어당긴다', tip: '줄에서 벗어나거나 막으세요. 끌려가는 길의 함정을 조심하세요' },
   ember: { name: '불씨', desc: '지나간 자리에 불이 남는다', tip: '불길을 등지지 마세요. 기름 근처라면 크게 번집니다' },
+  raiser: { name: '되살리는 자', desc: '쓰러진 동료를 다시 일으킨다', tip: '가장 먼저 쓰러뜨리세요. 부르는 한 턴 사이에 기절시키면 끊깁니다' },
+  burrow: { name: '굴파기', desc: '땅속으로 들어가 발밑에서 솟구친다', tip: '앞이나 뒤로 한 칸 벗어나세요. 빗나가면 두 턴 동안 휘청입니다' },
+  riposte: { name: '받아치기', desc: '반격 자세일 때 때리면 되받아친다', tip: '자세를 잡으면 한 턴 막거나 다른 적을 치세요. 멀리서 쏘는 것은 괜찮습니다' },
+  flit: { name: '치고 빠지기', desc: '물고 바로 물러난다', tip: '곁에 붙은 순간이 때릴 기회입니다' },
+  split: { name: '분열', desc: '쓰러지면 작은 둘로 갈라진다', tip: '여럿을 맞히는 공격을 남겨 두세요' },
+  doom: { name: '종말 세기', desc: '넷을 세면 보이는 곳 전체가 울린다', tip: '세게 때리면 끊깁니다. 못 끊겠으면 벽 뒤로 숨으세요' },
   web: { name: '거미줄', desc: '바닥에 거미줄을 남긴다', tip: '거미줄 위에서는 빠져나오는 데 한 턴이 걸립니다' },
 };
 
@@ -13797,9 +13944,293 @@ const ROLES: Readonly<Partial<Record<MonsterKind, MonsterRole>>> = {
   ashShaman: 'healer',
   chainWarden: 'hook',
   emberWisp: 'ember',
+  boneCaller: 'raiser',
+  tunnelWorm: 'burrow',
+  hollowArmor: 'riposte',
+  bloodBat: 'flit',
+  ashHusk: 'split',
+  doomRinger: 'doom',
 };
 
 export const roleOf = (kind: MonsterKind): MonsterRole | undefined => ROLES[kind];
+
+
+===== FILE: src/sim/rooms.ts (276줄) =====
+// 판단하는 방 (v7.0): 스탯을 견주는 대신 스스로 정하는 이벤트 여섯. 여러 번 고르거나, 추리하거나, 걸고 싸운다.
+import { hurtHero } from './combat';
+import { monsterPoolFor, type MonsterTier } from './data';
+import { createMonster } from './dungeon';
+import { toughen } from './floors';
+import { eachHero } from './heroes';
+import { addToBag, giveHere, recomputeHero } from './inventory';
+import { COMMON_MATERIAL_IDS, ITEM_BASES, itemTitle, makeItem, RARITIES, RARITY_LABEL, rewardItems, rollItemOf } from './items';
+import { createRng, rngNext, rngPercent } from './rng';
+import { spotBeside } from './sim';
+import { TURN_TICKS } from './constants';
+import type { GameState, Item, Rarity, Site, SiteKind } from './types';
+import { manhattan, pct } from './util';
+
+export type RoomKind = 'hoard' | 'liars' | 'arena' | 'furnace' | 'twins' | 'hourglass';
+export const ROOM_KINDS: readonly RoomKind[] = ['hoard', 'liars', 'arena', 'furnace', 'twins', 'hourglass'];
+export const isRoomKind = (k: SiteKind): k is RoomKind => (ROOM_KINDS as readonly SiteKind[]).includes(k);
+
+export interface RoomData {
+  /** 보물 더미: 지금까지 모은 것 */
+  pot?: Item[];
+  /** 세 상자: 보물이 든 상자 · 적힌 글 */
+  truth?: number;
+  notes?: string[];
+  /** 투기장: 고른 단계와 싸우는 적 */
+  tier?: number;
+  foes?: number[];
+  /** 두 유산 */
+  offer?: Item[];
+}
+interface Opt {
+  label: string;
+  cond: string;
+  hint: string;
+  ok: boolean;
+}
+
+const say = (state: GameState, text: string): void => void state.events.push({ type: 'site', text });
+
+// ---- 무너지는 보물 더미 ----
+const FALL_PCT: readonly number[] = [0, 12, 22, 34, 48, 62, 75];
+const fallPct = (n: number, nightmare: boolean): number => (n === 0 ? 0 : (FALL_PCT[Math.min(FALL_PCT.length - 1, n)] ?? 75) + (nightmare ? 8 : 0));
+const potFloor = (n: number): Rarity => (n < 2 ? 'common' : n < 4 ? 'uncommon' : 'rare');
+
+// ---- 거짓말하는 세 상자 ----
+const BOX = ['금 상자', '은 상자', '동 상자'] as const;
+interface Note {
+  text: (me: number) => string;
+  /** 보물이 t에 있을 때 이 글이 참인가 */
+  ok: (me: number, t: number) => boolean;
+}
+const NOTES: readonly Note[] = [
+  { text: () => '보물은 이 안에 있다', ok: (me, t) => t === me },
+  { text: () => '보물은 이 안에 없다', ok: (me, t) => t !== me },
+  { text: (me) => `보물은 ${BOX[(me + 1) % 3]}에 있다`, ok: (me, t) => t === (me + 1) % 3 },
+  { text: (me) => `보물은 ${BOX[(me + 2) % 3]}에 있다`, ok: (me, t) => t === (me + 2) % 3 },
+  { text: (me) => `${BOX[(me + 1) % 3]}에는 보물이 없다`, ok: (me, t) => t !== (me + 1) % 3 },
+  { text: (me) => `${BOX[(me + 2) % 3]}에는 보물이 없다`, ok: (me, t) => t !== (me + 2) % 3 },
+];
+/** 셋 중 하나만 참일 때 답이 하나로 정해지는 글 세 개 */
+export function puzzle(seed: number): { truth: number; notes: string[] } {
+  const rng = createRng(seed >>> 0);
+  for (let k = 0; k < 500; k++) {
+    const pick = [0, 1, 2].map(() => rng.int(0, NOTES.length - 1));
+    const fits = [0, 1, 2].filter((t) => pick.filter((n, me) => NOTES[n].ok(me, t)).length === 1);
+    if (fits.length === 1 && new Set(pick).size > 1) return { truth: fits[0], notes: pick.map((n, me) => NOTES[n].text(me)) };
+  }
+  return { truth: 1, notes: ['보물은 이 안에 있다', '보물은 이 안에 있다', '은 상자에는 보물이 없다'] };
+}
+
+// ---- 영혼 투기장 ----
+const ARENA: readonly { label: string; n: number; elite: number; prize: string }[] = [
+  { label: '한 영혼에게 도전한다', n: 1, elite: 1, prize: '희귀 이상 장비 1개' },
+  { label: '세 영혼에게 도전한다', n: 3, elite: 0, prize: '희귀 이상 물건 3개' },
+  { label: '다섯 영혼에게 도전한다', n: 5, elite: 1, prize: '매우 희귀 이상 장비 1개와 희귀 이상 2개' },
+];
+
+// ---- 영혼의 용광로 ----
+const MELT_PCT: Readonly<Partial<Record<Rarity, number>>> = { plain: 90, common: 80, uncommon: 60, rare: 35 };
+const NOT_GEAR = new Set(['valuable', 'bag', 'consumable', 'material', 'pouch', 'gold']);
+function meltable(state: GameState): Item[] {
+  return state.bag
+    .map((e) => e.item)
+    .filter((it) => MELT_PCT[it.rarity] !== undefined && !NOT_GEAR.has(ITEM_BASES[it.baseId]?.slot ?? 'valuable'))
+    .sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity) || a.id - b.id)
+    .slice(0, 3);
+}
+const nextRarity = (r: Rarity): Rarity => RARITIES[Math.min(RARITIES.length - 1, RARITIES.indexOf(r) + 1)];
+
+/** 자리를 처음 들여다볼 때 내용을 정한다 */
+export function openRoom(state: GameState, site: Site): void {
+  site.room ??= {};
+  const d = site.room;
+  if (site.kind === 'hoard') d.pot ??= [];
+  if (site.kind === 'liars' && d.notes === undefined) Object.assign(d, puzzle(state.seed ^ Math.imul(site.id + (state.floor ?? 1) * 31, 0x9e3779b1)));
+  if (site.kind === 'twins' && d.offer === undefined) d.offer = [...rewardItems(state, 1, 'uncommon', 'equip'), ...rewardItems(state, 1, 'uncommon', 'equip')];
+}
+
+export function roomDesc(state: GameState, site: Site): string {
+  const d = site.room ?? {};
+  switch (site.kind) {
+    case 'hoard': {
+      const pot = d.pot ?? [];
+      return pot.length === 0 ? '흔들리는 기둥 아래 보물이 쌓여 있다. 집을 때마다 무너질 위험이 커지고, 무너지면 모은 것을 모두 잃는다.' : `모은 것 ${pot.length}개: ${pot.map((it) => itemTitle(it)).join(', ')}`;
+    }
+    case 'liars':
+      return '세 상자의 글 가운데 하나만 참말이다. 보물은 한 상자에만 있고, 나머지에는 문지기가 숨어 있다.';
+    case 'arena':
+      return '바닥의 문양이 푸르게 빛난다. 불러낼 영혼의 수를 고르면 싸움이 시작되고, 모두 쓰러뜨려야 상을 준다.';
+    case 'furnace':
+      return meltable(state).length === 0 ? '영혼을 먹고 타는 용광로. 가방에 넣을 만한 장비가 없다 (전설적 미만의 장비만).' : '가방의 장비를 넣으면 한 등급 높게 다시 태어나거나, 재가 된다.';
+    case 'twins':
+      return '두 유산이 나란히 놓여 있다. 하나를 들면 다른 하나는 부서지고, 문지기가 깨어난다.';
+    default:
+      return '거꾸로 흐르는 모래시계. 안개가 다가오는 시간을 사고팔 수 있다.';
+  }
+}
+
+export function roomOptions(state: GameState, site: Site): Opt[] {
+  const d = site.room ?? {};
+  const h = state.hero;
+  switch (site.kind) {
+    case 'hoard': {
+      const n = d.pot?.length ?? 0;
+      const risk = fallPct(n, state.difficulty === 'nightmare');
+      return [
+        { label: n === 0 ? '하나 집는다' : '하나 더 집는다', cond: `무너질 위험 ${risk}%`, hint: `${RARITY_LABEL[potFloor(n)]} 이상 1개 · 무너지면 모두 잃고 체력 15% 피해`, ok: true },
+        { label: '챙겨서 나간다', cond: n === 0 ? '아직 없다' : `${n}개`, hint: '모은 것을 모두 가진다', ok: n > 0 },
+      ];
+    }
+    case 'liars':
+      return BOX.map((b, i) => ({ label: `${b}를 연다`, cond: '', hint: `적힌 글: "${d.notes?.[i] ?? ''}"`, ok: true }));
+    case 'arena':
+      return ARENA.map((a) => ({ label: a.label, cond: a.n === 1 ? '엘리트' : a.elite > 0 ? '엘리트 포함' : '', hint: `이기면 ${a.prize}`, ok: true }));
+    case 'furnace':
+      return meltable(state).map((it) => ({ label: itemTitle(it), cond: `성공 ${MELT_PCT[it.rarity] ?? 0}%`, hint: `성공: ${RARITY_LABEL[nextRarity(it.rarity)]} 등급으로 다시 태어난다 · 실패: 재료 2개`, ok: true }));
+    case 'twins':
+      return [
+        ...(d.offer ?? []).map((it) => ({ label: itemTitle(it), cond: RARITY_LABEL[it.rarity], hint: '이것을 든다 · 엘리트 문지기 하나가 깨어난다', ok: true })),
+        { label: '둘 다 움켜쥔다', cond: '위험', hint: '둘 다 가진다 · 엘리트 문지기 셋이 깨어난다', ok: true },
+      ];
+    default: {
+      const cost = Math.max(1, pct(h.hp, 25));
+      return [
+        { label: '시간을 판다', cond: '남은 시간 -30%', hint: '매우 희귀 이상 1개', ok: true },
+        { label: '시간을 산다', cond: `체력 -${cost}`, hint: '안개가 다가오는 시간 +25%', ok: h.hp > 1 },
+        { label: '모래를 들이마신다', cond: '최대 체력 -10%', hint: '이 판 동안 주는 피해 +15%', ok: true },
+      ];
+    }
+  }
+}
+
+/** 곁에 적을 불러낸다 (나타난 턴에는 움직이지 않는다) */
+function call(state: GameState, n: number, elites: number): number[] {
+  const ids: number[] = [];
+  const pool = monsterPoolFor(state.dungeonTheme);
+  for (let k = 0; k < n; k++) {
+    const p = spotBeside(state, state.hero.x, state.hero.y);
+    const tier: MonsterTier = k < elites ? (state.difficulty === 'nightmare' ? 'nightmare' : 'elite') : state.difficulty === 'nightmare' ? 'elite' : 'normal';
+    const m = createMonster(state.monsters.length, pool[Math.floor(rngNext(state) * pool.length)], p.x, p.y, state.roomOf[p.y * state.width + p.x], tier, false);
+    toughen(state, m);
+    m.active = m.noticed = true;
+    m.stun = TURN_TICKS;
+    state.monsters.push(m);
+    ids.push(m.id);
+  }
+  return ids;
+}
+
+/** 선택지를 고른다. 자리를 다 썼으면 true */
+export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
+  const h = state.hero;
+  const d = (site.room ??= {});
+  switch (site.kind) {
+    case 'hoard': {
+      const pot = (d.pot ??= []);
+      if (opt === 1) {
+        say(state, `보물 더미: ${pot.length}개를 챙겨 물러났다`);
+        giveHere(state, '보물 더미', pot);
+        return true;
+      }
+      if (rngPercent(state) < fallPct(pot.length, state.difficulty === 'nightmare')) {
+        const dmg = Math.max(1, pct(h.maxHp, 15));
+        say(state, `보물 더미: 기둥이 무너졌다! 모은 ${pot.length}개를 잃었다 · 피해 ${dmg}`);
+        for (const m of state.monsters) if (m.alive && !m.active && manhattan(m.x, m.y, h.x, h.y) <= 10) m.active = true;
+        hurtHero(state, dmg, '무너진 보물 더미에 깔렸다');
+        return true;
+      }
+      const it = rewardItems(state, 1, potFloor(pot.length), pot.length % 2 === 0 ? 'valuable' : 'equip')[0];
+      pot.push(it);
+      say(state, `보물 더미: ${itemTitle(it)}을(를) 집었다. 기둥이 삐걱거린다`);
+      return false;
+    }
+    case 'liars':
+      if (opt === d.truth) {
+        say(state, `${BOX[opt]}: 추리가 맞았다! 보물이 들어 있다`);
+        giveHere(state, BOX[opt], [...rewardItems(state, 1, 'rare', 'equip'), ...rewardItems(state, 1, 'uncommon', 'valuable')]);
+      } else {
+        say(state, `${BOX[opt]}: 거짓말이었다! 보물은 ${BOX[d.truth ?? 0]}에 있었다. 문지기가 튀어나온다`);
+        call(state, 1, 1);
+      }
+      return true;
+    case 'arena': {
+      const a = ARENA[opt];
+      d.tier = opt;
+      d.foes = call(state, a.n, a.elite);
+      say(state, `영혼 투기장: ${a.n === 1 ? '강한 영혼 하나' : `영혼 ${a.n}`}이(가) 나타났다. 모두 쓰러뜨리세요`);
+      return true;
+    }
+    case 'furnace': {
+      const it = meltable(state)[opt];
+      if (it === undefined) return false;
+      state.bag = state.bag.filter((e) => e.item.id !== it.id);
+      if (rngPercent(state) < (MELT_PCT[it.rarity] ?? 0)) {
+        const made = rollItemOf(state, [it.baseId], nextRarity(it.rarity));
+        say(state, `영혼의 용광로: ${itemTitle(it)} → ${itemTitle(made)}`);
+        if (addToBag(state, made) === 'none') giveHere(state, '영혼의 용광로', [made]);
+      } else {
+        const mats = [0, 1].map(() => makeItem(state, COMMON_MATERIAL_IDS[Math.floor(rngNext(state) * COMMON_MATERIAL_IDS.length)], 'common', 1));
+        say(state, `영혼의 용광로: ${itemTitle(it)}이(가) 재가 되었다 · 재료 2개`);
+        giveHere(state, '영혼의 용광로', mats);
+      }
+      return true;
+    }
+    case 'twins': {
+      const offer = d.offer ?? [];
+      const both = opt >= offer.length;
+      say(state, both ? '두 유산: 둘 다 움켜쥐었다! 문지기 셋이 깨어난다' : `두 유산: ${itemTitle(offer[opt])}을(를) 들었다. 다른 하나는 부서졌다`);
+      giveHere(state, '두 유산', both ? offer : [offer[opt]]);
+      const n = both ? 3 : 1;
+      call(state, n, n);
+      return true;
+    }
+    default: {
+      const left = Math.max(0, state.phaseEndTick - state.tick);
+      const move = (ticks: number): void => {
+        state.phaseEndTick += ticks;
+        if (state.nextExitTick > state.tick) state.nextExitTick = Math.max(state.tick + 1, state.nextExitTick + ticks);
+      };
+      if (opt === 0) {
+        move(-pct(left, 30));
+        say(state, '모래시계: 시간을 팔았다. 안개가 한결 빨리 다가온다');
+        giveHere(state, '모래시계', rewardItems(state, 1, 'rare'));
+      } else if (opt === 1) {
+        h.hp = Math.max(1, h.hp - Math.max(1, pct(h.hp, 25)));
+        move(pct(state.phaseLengths[state.phaseIdx] ?? left, 25));
+        say(state, '모래시계: 피를 바쳐 시간을 샀다. 안개가 늦춰졌다');
+      } else {
+        h.hpCutPct = Math.min(40, h.hpCutPct + 10);
+        h.buffPower = (h.buffPower ?? 0) + 15;
+        recomputeHero(state);
+        say(state, '모래시계: 모래가 핏속을 달린다 · 주는 피해 +15% · 최대 체력 -10%');
+      }
+      return true;
+    }
+  }
+}
+
+/** 세상의 한 턴이 지난 뒤: 투기장의 싸움이 끝났는지 본다 */
+export function stepRooms(state: GameState): void {
+  for (const s of state.sites) {
+    const ids = s.room?.foes;
+    if (s.kind !== 'arena' || ids === undefined || ids.some((id) => state.monsters[id]?.alive === true)) continue;
+    const tier = s.room?.tier ?? 0;
+    s.room = undefined;
+    const prize = tier === 0 ? rewardItems(state, 1, 'uncommon', 'equip') : tier === 1 ? rewardItems(state, 3, 'uncommon') : [...rewardItems(state, 1, 'rare', 'equip'), ...rewardItems(state, 2, 'uncommon')];
+    let given = false;
+    eachHero(state, () => {
+      if (given || state.phase === 'dead' || state.phase === 'escaped' || state.phase === 'downed') return;
+      given = true;
+      giveHere(state, '투기장의 상', prize);
+      say(state, '영혼 투기장: 모두 쓰러뜨렸다! 발밑에 상이 놓였다');
+    });
+  }
+}
 
 
 ===== FILE: src/sim/run.ts (79줄) =====
@@ -14692,7 +15123,8 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
 }
 
 
-===== FILE: src/sim/sim.ts (1367줄) =====
+===== FILE: src/sim/sim.ts (1372줄) =====
+import { stepRooms } from './rooms';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
 import { deed } from './deeds';
 import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
@@ -15861,7 +16293,10 @@ function stepTurn(state: GameState, cmd: Cmd): void {
   if (did !== 'moved') {
     if (did === 'spent' && !isOver(state)) {
       worldTurn(state, () => applyInfernoLavaHazard(state));
-      if (!isOver(state)) stepGoal(state);
+      if (!isOver(state)) {
+        stepGoal(state);
+        stepRooms(state);
+      }
     }
     finishEvents(state);
     if (isOver(state)) return;
@@ -15874,6 +16309,7 @@ function stepTurn(state: GameState, cmd: Cmd): void {
 export function squadWorldTurn(state: GameState): void {
   worldTurn(state, () => applyInfernoLavaHazard(state));
   stepGoal(state);
+  stepRooms(state);
 }
 
 /**
@@ -16061,12 +16497,13 @@ export function updateSeen(state: GameState): void {
 }
 
 
-===== FILE: src/sim/sites.ts (637줄) =====
+===== FILE: src/sim/sites.ts (665줄) =====
 // 던전 이벤트: 위에서 상호작용하면 선택지 창이 뜬다. 선택지마다 스탯 조건이 붙는다.
 // 문턱형: 스탯이 기준 이상이어야 고를 수 있다 (예: 힘 23+, 나이트메어는 +5)
 // 확률형: 스탯이 높을수록 성공률이 오른다 (나이트메어는 -15%p)
 // 결과는 체력 회복·피해 · 아이템(발밑 더미) · 열쇠 · 이 판 버프·저주 · 소음 · 기습 · 지도 공개.
 // 한 번 고르면 그 자리는 끝난다. '그냥 지나간다'는 창만 닫는다 (다시 와서 고를 수 있다).
+import { chooseRoom, isRoomKind, openRoom, roomDesc, roomOptions, type RoomKind } from './rooms';
 import { applyDebuff, hurtHero, startEncounter } from './combat';
 import { CLASSES, MONSTER_KIND_LIST, type MonsterKind } from './data';
 import { defOf } from './monsters';
@@ -16112,6 +16549,13 @@ export const SITE_INFO: Record<SiteKind, SiteInfo> = {
   frozenReliquary: { name: '얼어붙은 성유물함', desc: '성에가 두껍게 낀 성유물함에서 차가운 기운이 뿜어져 나온다.', glyph: '함', color: '#8ad8ff' },
   smugglerStash: { name: '밀수꾼의 비밀 창고', desc: '벽돌 틈새 뒤로 자물쇠가 걸린 밀수꾼의 은닉처가 보인다.', glyph: '밀', color: '#e6be5a' },
   knightGrave: { name: '전몰 기사의 묘비', desc: '부러진 검이 꽂힌 낡은 무덤. 아직 온전한 장비가 곁에 놓여 있다.', glyph: '묘', color: '#b8b0a0' },
+  // ---- v7.0 판단하는 방 (rooms.ts) ----
+  hoard: { name: '무너지는 보물 더미', desc: '흔들리는 기둥 아래 보물이 쌓여 있다.', glyph: '더', color: '#ffd24a' },
+  liars: { name: '거짓말하는 세 상자', desc: '세 상자에 저마다 글이 적혀 있다.', glyph: '셋', color: '#8fd8a8' },
+  arena: { name: '영혼 투기장', desc: '바닥의 문양이 푸르게 빛난다.', glyph: '투', color: '#6ac8ff' },
+  furnace: { name: '영혼의 용광로', desc: '영혼을 먹고 타는 용광로.', glyph: '용', color: '#ff8a3a' },
+  twins: { name: '두 갈래 유산', desc: '두 유산이 나란히 놓여 있다.', glyph: '유', color: '#d8b0ff' },
+  hourglass: { name: '거꾸로 흐르는 모래시계', desc: '모래가 위로 흐른다.', glyph: '시', color: '#e8c890' },
 };
 
 type StatKey = keyof Stats;
@@ -16136,7 +16580,7 @@ interface OptDef {
 }
 
 // QA 7차: 장비 없이 기본 스탯만으로 쉽게 통과하던 문턱(14~18)을 18~23으로 상향하고 확률형 기본치도 소폭 낮췄다
-const OPTIONS: Record<SiteKind, readonly OptDef[]> = {
+const OPTIONS: Record<Exclude<SiteKind, RoomKind>, readonly OptDef[]> = {
   altar: [
     { label: '피를 바친다', hpCost: 25, hint: '현재 체력 25% → 레어 이상 1개 (유니크 확률 높음)' },
     { label: '속삭임을 버틴다', gate: { stat: 'wil', min: 21 }, hint: '이 판 동안 주는 피해 +10%' },
@@ -16243,6 +16687,8 @@ function gateMin(state: GameState, baseMin: number): number {
 /** 지금 이 영웅이 보는 선택지 (마지막은 늘 '그냥 지나간다') */
 export function siteOptions(state: GameState, site: Site): SiteOptionView[] {
   const h = state.hero;
+  const leave = { label: '그냥 지나간다', cond: '', hint: '나중에 다시 올 수 있다', ok: true };
+  if (isRoomKind(site.kind)) return [...roomOptions(state, site), leave];
   const out = OPTIONS[site.kind].map((o) => {
     let ok = true;
     let cond = '';
@@ -16262,7 +16708,7 @@ export function siteOptions(state: GameState, site: Site): SiteOptionView[] {
     }
     return { label: o.label, cond, hint: o.hint, ok };
   });
-  out.push({ label: '그냥 지나간다', cond: '', hint: '나중에 다시 올 수 있다', ok: true });
+  out.push(leave);
   return out;
 }
 
@@ -16277,6 +16723,9 @@ export function siteAt(state: GameState, x: number, y: number): Site | undefined
   return state.sites.find((s) => s.x === x && s.y === y && !s.used);
 }
 
+/** 선택지 창의 설명 글 */
+export const siteDesc = (state: GameState, site: Site): string => (isRoomKind(site.kind) ? roomDesc(state, site) : SITE_INFO[site.kind].desc);
+
 /** 이벤트 자리와 상호작용했다: 선택지 창을 연다 */
 export function openSiteHere(state: GameState): void {
   const h = state.hero;
@@ -16286,6 +16735,7 @@ export function openSiteHere(state: GameState): void {
     return;
   }
   h.siteId = s.id;
+  if (isRoomKind(s.kind)) openRoom(state, s);
   log(state, 'site', `${SITE_INFO[s.kind].name}: ${SITE_INFO[s.kind].desc}`);
 }
 
@@ -16294,6 +16744,20 @@ export function chooseSite(state: GameState, id: number, opt: number): void {
   const h = state.hero;
   const site = state.sites.find((s) => s.id === id);
   if (site === undefined || site.used || h.siteId !== id || site.x !== h.x || site.y !== h.y) return;
+  if (isRoomKind(site.kind)) {
+    const list = roomOptions(state, site);
+    if (opt < 0 || opt >= list.length) {
+      h.siteId = -1;
+      return;
+    }
+    if (!list[opt].ok) return;
+    if (chooseRoom(state, site, opt)) {
+      site.used = true;
+      h.siteId = -1;
+      addTrainXp(state, 'survival', 8);
+    }
+    return;
+  }
   const opts = OPTIONS[site.kind];
   if (opt < 0 || opt >= opts.length) {
     h.siteId = -1;
@@ -16312,7 +16776,7 @@ export function chooseSite(state: GameState, id: number, opt: number): void {
   resolve(state, site.kind, opt, success);
 }
 
-function resolve(state: GameState, kind: SiteKind, opt: number, ok: boolean): void {
+function resolve(state: GameState, kind: Exclude<SiteKind, RoomKind>, opt: number, ok: boolean): void {
   const h = state.hero;
   const name = SITE_INFO[kind].name;
   switch (kind) {
@@ -16700,7 +17164,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/squads.ts (105줄) =====
+===== FILE: src/sim/squads.ts (111줄) =====
 // 짜인 무리와 정예 특성 (v6.6). 깊은 층일수록 방의 적이 서로 돕는 편성으로 나온다. 행동은 turn.ts, 피해 규칙은 combat.ts.
 import type { DungeonTheme, MonsterKind } from './data';
 import { roleOf } from './roles';
@@ -16725,18 +17189,24 @@ export const SQUADS: Readonly<Record<DungeonTheme, readonly SquadDef[]>> = {
     { id: 'rite', name: '피의 의식', hint: '광신도가 오크를 치유한다. 광신도를 먼저 끊자', kinds: ['orc', 'cultist', 'orc', 'goblin'] },
     { id: 'nest', name: '거미굴', hint: '거미줄에 묶이면 망령이 등 뒤로 온다. 거미줄을 밟지 말자', kinds: ['spider', 'wraith', 'spider', 'wraith'] },
     { id: 'rot', name: '썩은 웅덩이', hint: '슬라임은 죽으면 터진다. 구울 옆에서 터뜨리자', kinds: ['ghoul', 'slime', 'slime', 'ghoul'] },
+    { id: 'crypt', name: '깨어나는 납골당', hint: '부름꾼이 쓰러진 해골을 다시 세운다. 부름꾼부터 끊자', kinds: ['skeletonWarrior', 'boneCaller', 'skeletonArcher', 'goblin'] },
+    { id: 'burrow', name: '벌레 굴', hint: '발밑이 붉어지면 앞이나 뒤로 벗어나자. 빗나간 벌레는 휘청인다', kinds: ['tunnelWorm', 'rat', 'tunnelWorm', 'rat'] },
   ],
   castle: [
     { id: 'guard', name: '성문 수비대', hint: '기사가 쇠뇌수 앞을 지킨다. 옆으로 돌아 쇠뇌수부터 노리자', kinds: ['cursedKnight', 'boltGuard', 'graveHound', 'boltGuard'] },
     { id: 'kennel', name: '무덤 사냥개', hint: '둘러싸이면 아프다. 벽이나 길목을 등지자', kinds: ['graveHound', 'graveHound', 'graveHound', 'graveHound'], more: 1 },
     { id: 'candle', name: '촛불 시중', hint: '시녀가 흡혈귀를 치유한다. 시녀를 먼저 끊자', kinds: ['vampireNoble', 'candleMaid', 'graveHound', 'candleMaid'] },
     { id: 'roof', name: '지붕 위의 눈', hint: '가고일의 돌진을 벽으로 흘리고, 밴시를 구석으로 몰자', kinds: ['gargoyle', 'banshee', 'gargoyle', 'banshee'] },
+    { id: 'hall', name: '갑옷 회랑', hint: '반격 자세를 잡은 갑옷은 치지 말고 다른 적을 치자', kinds: ['hollowArmor', 'boltGuard', 'hollowArmor', 'graveHound'] },
+    { id: 'swoop', name: '박쥐 떼', hint: '물고 빠진다. 곁에 붙은 순간을 노리자', kinds: ['bloodBat', 'bloodBat', 'bloodBat', 'bloodBat'], more: 1 },
   ],
   inferno: [
     { id: 'chain', name: '쇠사슬 처형대', hint: '사슬에 끌려가면 악마의 품이다. 같은 줄에 서지 말자', kinds: ['chainWarden', 'abyssDemon', 'emberWisp', 'chainWarden'] },
     { id: 'ash', name: '재의 제단', hint: '주술사가 골렘을 치유한다. 주술사를 먼저 끊자', kinds: ['magmaGolem', 'ashShaman', 'emberWisp', 'ashShaman'] },
     { id: 'blaze', name: '불꽃 추격대', hint: '불길을 등지면 갇힌다. 돌진을 벽으로 흘리자', kinds: ['hellhound', 'emberWisp', 'hellhound', 'emberWisp'] },
     { id: 'volley', name: '화염 사격대', hint: '골렘 뒤에서 임프가 쏜다. 벽 뒤로 끌어들여 임프부터 잡자', kinds: ['hellImp', 'magmaGolem', 'emberWisp', 'hellImp'] },
+    { id: 'knell', name: '종말의 행렬', hint: '종지기가 넷을 세기 전에 세게 때려 끊자', kinds: ['doomRinger', 'hellhound', 'emberWisp', 'hellImp'] },
+    { id: 'husks', name: '잿더미 무덤', hint: '쓰러지면 둘로 갈라진다. 여럿을 맞히는 공격을 아끼자', kinds: ['ashHusk', 'emberWisp', 'hellImp', 'ashHusk'] },
   ],
 };
 /** 층마다 방이 짜인 무리일 확률 % */
@@ -17985,7 +18455,200 @@ export function torchAhead(state: GameState): number {
 }
 
 
-===== FILE: src/sim/turn.ts (1048줄) =====
+===== FILE: src/sim/tricks.ts (191줄) =====
+// 새 몬스터의 행동 (v7.0): 되살리기 · 땅속 이동 · 반격 자세 · 치고 빠지기 · 분열 · 종말 세기. turn.ts와 combat.ts가 부른다.
+import { isBlockingTile, TURN_TICKS } from './constants';
+import { createMonster } from './dungeon';
+import { toughen } from './floors';
+import { heroAt } from './heroes';
+import { defOf } from './monsters';
+import { roleOf } from './roles';
+import { aimAt, freeTile, josa, maxWinds, stepBest, strike } from './turn';
+import type { GameState, Monster, TurnWind } from './types';
+import { manhattan, pct } from './util';
+import { hasLineOfSight } from './vision';
+
+/** 땅속에 있을 때 · 반격 자세일 때 받는 피해 % */
+export const UNDER_PCT = 30;
+export const STANCE_PCT = 20;
+/** 종말을 끊는 데 필요한 피해 (최대 체력 %) */
+const DOOM_BREAK_PCT = 25;
+const DOOM_COUNT = 4;
+const DOOM_REACH = 5;
+
+const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+const warn = (state: GameState, text: string): void => void state.events.push({ type: 'warn', text });
+
+export const isUnder = (m: Monster): boolean => m.under === true && m.castingCheckId !== -1 && m.stun <= 0 && m.groggy <= 0;
+export const inStance = (m: Monster): boolean => m.stance === true && m.stun <= 0 && m.groggy <= 0;
+
+/** 쓰러진 자리에 같은 종류를 약하게 다시 세운다 (경험치 · 전리품 없음) */
+function echo(state: GameState, from: Monster, x: number, y: number, hpPct: number): void {
+  const m = createMonster(state.monsters.length, from.kind, x, y, from.roomId, 'normal', false);
+  toughen(state, m);
+  m.maxHp = Math.max(1, pct(m.maxHp, hpPct));
+  m.hp = m.maxHp;
+  m.echo = true;
+  m.active = m.noticed = true;
+  m.stun = TURN_TICKS;
+  state.monsters.push(m);
+}
+
+/** 분열: 쓰러지면 작은 둘로 갈라진다 (갈라진 것은 다시 갈라지지 않는다) */
+export function splitOnDeath(state: GameState, m: Monster): void {
+  if (m.echo === true || roleOf(m.kind) !== 'split') return;
+  let n = 0;
+  for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    if (n >= 2 || !freeTile(state, m.x + dx, m.y + dy)) continue;
+    echo(state, m, m.x + dx, m.y + dy, 30);
+    n++;
+  }
+  if (n > 0) warn(state, `${josa(defOf(state, m).name, '이', '가')} 둘로 갈라졌다!`);
+}
+
+/** 종말을 세는 동안 충분히 때리면 끊긴다 */
+export function breakDoom(state: GameState, m: Monster, dmg: number): void {
+  if ((m.doom ?? 0) <= 0) return;
+  m.doomHit = (m.doomHit ?? 0) + dmg;
+  if (m.doomHit * 100 < m.maxHp * DOOM_BREAK_PCT || m.hp <= 0) return;
+  m.doom = undefined;
+  m.roleCd = 5;
+  m.stun = Math.max(m.stun, TURN_TICKS);
+  state.events.push({ type: 'groggy', text: `종소리가 끊겼다! ${josa(defOf(state, m).name, '이', '가')} 휘청인다` });
+}
+
+/** 새 역할의 행동을 했으면 true (이번 턴 끝) */
+export function trickTurn(state: GameState, m: Monster, d: number, sight: boolean): boolean {
+  const h = state.hero;
+  const t = state.turn;
+  const role = roleOf(m.kind);
+  if (t === undefined) return false;
+  const name = defOf(state, m).name;
+  const ready = (m.roleCd ?? 0) <= 0;
+  m.under = undefined;
+
+  if (role === 'raiser') {
+    if (m.raise !== undefined) {
+      const body = state.monsters[m.raise];
+      m.raise = undefined;
+      m.roleCd = 4;
+      if (body !== undefined && !body.alive && freeTile(state, body.x, body.y)) {
+        body.risen = true;
+        echo(state, body, body.x, body.y, 45);
+        warn(state, `${josa(defOf(state, body).name, '이', '가')} 다시 일어섰다!`);
+      }
+      return true;
+    }
+    if (!ready) return false;
+    const body = state.monsters.find((o) => !o.alive && o.risen !== true && o.echo !== true && o.bossSummon !== true && o.hp <= 0 && defOf(state, o).boss !== true && defOf(state, o).named === undefined && o.kind !== 'mimic' && o.kind !== m.kind && cheb(o.x, o.y, m.x, m.y) <= 6 && freeTile(state, o.x, o.y) && hasLineOfSight(state, m.x, m.y, o.x, o.y));
+    if (body === undefined) return false;
+    m.raise = body.id;
+    warn(state, `${josa(name, '이', '가')} ${josa(defOf(state, body).name, '을', '를')} 다시 부르고 있다. 다음 턴에 일어선다`);
+    return true;
+  }
+
+  if (role === 'burrow') {
+    if (!ready || d < 2 || d > 6 || t.winds.length >= maxWinds(state)) return false;
+    const tiles: number[] = [];
+    // 벌레가 오는 쪽의 옆으로 세 칸: 앞이나 뒤로 한 걸음이면 피한다
+    const wide = Math.abs(h.x - m.x) >= Math.abs(h.y - m.y);
+    for (const [dx, dy] of wide ? [[0, 0], [0, 1], [0, -1]] : [[0, 0], [1, 0], [-1, 0]]) {
+      const x = h.x + dx;
+      const y = h.y + dy;
+      if (x >= 0 && y >= 0 && x < state.width && y < state.height && !isBlockingTile(state.tiles[y * state.width + x])) tiles.push(y * state.width + x);
+    }
+    m.under = true;
+    m.roleCd = 5;
+    m.castingCheckId = 1;
+    t.winds.push({ monsterId: m.id, tiles, name: '땅속에서 솟구치기', damage: pct(defOf(state, m).atk, 320), check: 'parry', delay: 0, aimed: true, burst: true, ...aimAt(state) });
+    warn(state, `${josa(name, '이', '가')} 땅속으로 파고들었다! 붉은 칸을 벗어나세요`);
+    return true;
+  }
+
+  if (role === 'riposte') {
+    if (m.stance === true) {
+      m.stance = undefined;
+      if (m.provoked === true) {
+        m.provoked = undefined;
+        if (manhattan(m.x, m.y, h.x, h.y) <= 2) {
+          strike(state, m, pct(defOf(state, m).atk, 60), '되받아치기');
+          return true;
+        }
+      }
+      return false;
+    }
+    if (!ready || !sight || d > 2) return false;
+    m.stance = true;
+    m.provoked = undefined;
+    m.roleCd = 4;
+    warn(state, `${josa(name, '이', '가')} 반격 자세를 잡았다. 이번 턴에는 때리지 마세요`);
+    return true;
+  }
+
+  if (role === 'flit') {
+    const away = (): boolean => {
+      const now = manhattan(m.x, m.y, h.x, h.y);
+      return stepBest(state, m, (x, y) => (manhattan(x, y, h.x, h.y) > now ? 1 + ((x * 7 + y * 3 + t.n) % 3) : 0));
+    };
+    if (!ready) {
+      if (d <= 2) away();
+      return true;
+    }
+    if (!sight || manhattan(m.x, m.y, h.x, h.y) !== 1) return false;
+    m.roleCd = 2;
+    strike(state, m, pct(defOf(state, m).atk, 62), '스치는 송곳니');
+    if (m.alive && away()) away();
+    return true;
+  }
+
+  if (role === 'doom') {
+    if ((m.doom ?? 0) > 0) {
+      m.doom = (m.doom ?? 1) - 1;
+      if (m.doom > 0) {
+        warn(state, `종말까지 ${m.doom}턴. ${josa(name, '을', '를')} 세게 때려 끊거나 벽 뒤로 숨으세요`);
+        return true;
+      }
+      m.doom = undefined;
+      m.roleCd = 7;
+      const tiles: number[] = [];
+      for (let y = Math.max(0, m.y - DOOM_REACH); y <= Math.min(state.height - 1, m.y + DOOM_REACH); y++) {
+        for (let x = Math.max(0, m.x - DOOM_REACH); x <= Math.min(state.width - 1, m.x + DOOM_REACH); x++) {
+          const i = y * state.width + x;
+          if (!isBlockingTile(state.tiles[i]) && (x !== m.x || y !== m.y) && hasLineOfSight(state, m.x, m.y, x, y)) tiles.push(i);
+        }
+      }
+      m.castingCheckId = 1;
+      t.winds.push({ monsterId: m.id, tiles, name: '종말의 종소리', damage: pct(defOf(state, m).atk, 850), check: 'parry', delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...aimAt(state) });
+      warn(state, '마지막 종이 울린다! 벽 뒤로 숨거나 막으세요');
+      return true;
+    }
+    if (!ready || !sight || d > 6) return false;
+    m.doom = DOOM_COUNT;
+    m.doomHit = 0;
+    warn(state, `${josa(name, '이', '가')} 종말을 세기 시작했다! ${DOOM_COUNT}턴 뒤 방 전체가 울린다`);
+    return true;
+  }
+  return false;
+}
+
+/** 땅속에서 솟구친다: 빗나가면 휘청인다 */
+export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
+  m.under = undefined;
+  if (m.stun > 0 || m.groggy > 0) return;
+  const W = state.width;
+  const hit = w.tiles.some((i) => heroAt(state, i % W, Math.floor(i / W)));
+  const at = w.tiles.find((i) => freeTile(state, i % W, Math.floor(i / W)));
+  if (at !== undefined) {
+    m.x = at % W;
+    m.y = Math.floor(at / W);
+  }
+  if (hit) return;
+  m.stun = TURN_TICKS * 2;
+  state.events.push({ type: 'groggy', text: `${josa(defOf(state, m).name, '이', '가')} 빈 땅을 뚫고 나와 휘청인다!` });
+}
+
+
+===== FILE: src/sim/turn.ts (1051줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
@@ -18003,6 +18666,7 @@ import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
 import { roleOf } from './roles';
+import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
 import { rngPercent } from './rng';
@@ -18025,15 +18689,15 @@ const HEAVY_CD_PCT = 80;
 const HEAVY_CHANCE = 40;
 const MAX_WINDS = 2;
 /** 동시에 예고할 수 있는 공격 수 (파티는 하나 더) */
-const maxWinds = (state: GameState): number => MAX_WINDS + (state.squad === null ? 0 : 1);
+export const maxWinds = (state: GameState): number => MAX_WINDS + (state.squad === null ? 0 : 1);
 /** 파티: 누구를 노린 공격인지 */
-const aimAt = (state: GameState): { who?: number } => (state.squad === null ? {} : { who: state.me });
+export const aimAt = (state: GameState): { who?: number } => (state.squad === null ? {} : { who: state.me });
 
 /** 싸움이 끝난 뒤 한 턴에 회복하는 체력 % */
 const REST_PCT = 1;
 
 /** 받침에 맞는 조사 */
-function josa(word: string, yes: string, no: string): string {
+export function josa(word: string, yes: string, no: string): string {
   const c = word.charCodeAt(word.length - 1) - 0xac00;
   return word + (c >= 0 && c < 11172 && c % 28 !== 0 ? yes : no);
 }
@@ -18078,7 +18742,7 @@ function oldDistance(state: GameState, m: Monster): number {
   return d <= 1 ? 1 : d <= 3 ? 2 : 3;
 }
 
-function freeTile(state: GameState, x: number, y: number): boolean {
+export function freeTile(state: GameState, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
   const i = y * state.width + x;
   return !isBlockingTile(state.tiles[i]) && state.collapsed[i] !== 1 && !groundBlocked(state, i) && monsterAt(state, x, y) === undefined && !heroAt(state, x, y);
@@ -18637,7 +19301,7 @@ function rolePower(state: GameState, m: Monster): number {
 }
 
 /** 몬스터의 한 대 (역할 배율 · 흡혈 포함) */
-function strike(state: GameState, m: Monster, raw: number, label: string, w?: TurnWind): boolean {
+export function strike(state: GameState, m: Monster, raw: number, label: string, w?: TurnWind): boolean {
   const power = rolePower(state, m);
   const before = state.hero.hp;
   const tag = power > 100 && roleOf(m.kind) === 'assassin' ? ' (등 뒤)' : '';
@@ -18655,7 +19319,7 @@ function strike(state: GameState, m: Monster, raw: number, label: string, w?: Tu
 }
 
 /** 조건에 맞는 옆 칸 중 점수가 가장 높은 곳으로 한 칸 */
-function stepBest(state: GameState, m: Monster, score: (x: number, y: number) => number): boolean {
+export function stepBest(state: GameState, m: Monster, score: (x: number, y: number) => number): boolean {
   let best = 0;
   let to: readonly [number, number] | null = null;
   for (const d of ALL_DIRS) {
@@ -18680,6 +19344,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
   const t = state.turn;
   const role = roleOf(m.kind);
   if (t === undefined || role === undefined) return false;
+  if (trickTurn(state, m, d, sight)) return true;
   const name = defOf(state, m).name;
   if (role === 'healer' && (m.roleCd ?? 0) <= 0) {
     const hurt = state.monsters.filter((o) => o !== m && o.alive && o.active && o.hp * 100 < o.maxHp * 70 && !isRealBoss(o) && cheb(o.x, o.y, m.x, m.y) <= 5 && hasLineOfSight(state, m.x, m.y, o.x, o.y)).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
@@ -18691,7 +19356,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
       return true;
     }
   }
-  if ((role === 'archer' || role === 'healer') && sight) {
+  if ((role === 'archer' || role === 'healer' || role === 'raiser') && sight) {
     // 붙으면 두 턴에 한 번 물러난다 (구석이면 못 물러난다)
     if (d <= 2 && (t.n + m.id) % 2 === 0) {
       const now = manhattan(m.x, m.y, h.x, h.y);
@@ -18826,7 +19491,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   while (m.moveGauge >= 1000 && !over(state)) {
     m.moveGauge -= 1000;
     if (manhattan(m.x, m.y, h.x, h.y) <= 1) break;
-    if (sight && (role === 'archer' || role === 'healer') && d <= 5) {
+    if (sight && (role === 'archer' || role === 'healer' || role === 'raiser') && d <= 5) {
       // 사수는 다가오지 않고 쏠 줄을 맞춘다
       stepBest(state, m, (x, y) => ((x === h.x || y === h.y) && manhattan(x, y, h.x, h.y) >= 2 && hasLineOfSight(state, x, y, h.x, h.y) ? 1 : 0));
       break;
@@ -18991,6 +19656,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     landWind(state, w);
     t = state.turn;
     if (w.charge === true && by.alive && by.groggy === 0 && !allOver(state)) runCharge(state, by, w);
+    if (w.burst === true && by.alive && !allOver(state)) burstOut(state, by, w);
     if (w.web === true && by.alive) t.zones.push({ tiles: w.tiles.filter((i) => i !== by.y * state.width + by.x), left: 8, lava: false, web: true });
     if (w.ult === true) ultDone(state, by, w);
     if (w.more !== true) state.monsters[w.monsterId].castingCheckId = -1;
@@ -19035,7 +19701,8 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1193줄) =====
+===== FILE: src/sim/types.ts (1208줄) =====
+import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { TraitId } from './squads';
 import type { DeedId } from './deeds';
@@ -19333,7 +20000,8 @@ export type SiteKind =
   | 'ghostChess'
   | 'frozenReliquary'
   | 'smugglerStash'
-  | 'knightGrave';
+  | 'knightGrave'
+  | RoomKind;
 
 /** 던전 이벤트 자리: 위에서 상호작용하면 선택지 창이 뜬다. 한 번 고르면 끝 (그냥 지나가면 다시 올 수 있다) */
 export interface Site {
@@ -19342,6 +20010,8 @@ export interface Site {
   x: number;
   y: number;
   used: boolean;
+  /** 판단하는 방의 진행 (rooms.ts, v7.0) */
+  room?: RoomData;
 }
 
 /** 던전 내 고블린 상인 판매 품목 */
@@ -19647,6 +20317,15 @@ export interface Monster {
   /** 짜인 무리 이름표 (처음 깨어날 때 한 번 알리고 지운다) · 정예 특성 (squads.ts, v6.6) */
   band?: string;
   trait?: TraitId;
+  /** 새 역할 (tricks.ts, v7.0): 되살리는 중인 번호 · 이미 되살아난 몸 · 되살아났거나 갈라진 것 · 땅속 · 반격 자세와 건드림 · 종말까지 남은 턴과 그동안 받은 피해 */
+  raise?: number;
+  risen?: boolean;
+  echo?: boolean;
+  under?: boolean;
+  stance?: boolean;
+  provoked?: boolean;
+  doom?: number;
+  doomHit?: number;
   /** 층 목표의 적: 간수 · 표적 (goals.ts) */
   mark?: string;
   /** 순찰대: 돌아다니는 방 번호들과 지금 차례 */
@@ -19835,6 +20514,8 @@ export interface TurnWind {
   bossTag?: Check['bossTag'];
   /** 돌진: 떨어질 때 몬스터가 이 줄을 따라 달린다 */
   charge?: boolean;
+  /** 땅속에서 솟구친다 (v7.0) */
+  burst?: boolean;
   /** 사슬: 맞으면 끌려간다 */
   pull?: boolean;
   /** 떨어진 자리에 거미줄을 남긴다 */
