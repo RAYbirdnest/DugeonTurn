@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 301ebfe (v7.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 8807줄
+# neon-context-04-rest.txt · 코드 기준 커밋 66ca7cb (v7.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8705줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -433,10 +433,11 @@ service cloud.firestore {
 }
 
 
-===== FILE: src/admin.ts (354줄) =====
+===== FILE: src/admin.ts (327줄) =====
 // 운영자 전용 슈퍼계정 테스트 모듈 (Firestore meta/status.allow UID 연동).
 // 나중에 운영자 기능을 제거할 때는 src/admin.ts · src/render/adminUi.ts를 삭제하고
 // src/main.ts에서 'ADMIN_HOOK'으로 표시된 블록만 제거하면 깔끔하게 분리된다.
+import { awakeInSight } from './sim/turn';
 import type { Account } from './online/online';
 import type { ServerStatus } from './online/socialTypes';
 import { emptyHideout, FACILITY_IDS, FACILITY_MAX } from './hideout';
@@ -452,7 +453,7 @@ import { addGoldToPouch, EQUIP_SLOTS } from './sim/inventory';
 import { ITEM_BASES, MATERIAL_IDS, makeArtifactItem, makeItem, rollItemOf, type LootCtx } from './sim/items';
 import { defOf } from './sim/monsters';
 import { JEWEL_RECIPES } from './sim/sets';
-import type { Cmd, GameState, Item, Rarity } from './sim/types';
+import type { GameState, Item, Monster, Rarity } from './sim/types';
 import { revealAround } from './sim/vision';
 
 export type AdminTab = 'growth' | 'gear' | 'combat';
@@ -521,26 +522,41 @@ export function isAdminAccount(account: Account | null, status: ServerStatus | n
 export function applyAdminGodMode(state: GameState, flags: AdminFlags): void {
   if (!flags.godMode) return;
   const h = state.hero;
-  if (state.phase === 'explore' || state.phase === 'combat') {
+  if (state.phase === 'explore') {
     h.hp = h.maxHp;
     h.stamina = h.derived.staminaMax;
     if (h.debuffs.length > 0) h.debuffs = [];
   }
 }
 
-/** 원킬 모드: 공격 명령 직전 선두 적 HP를 1로 낮춰 정상 시뮬레이션 처치 루트(드랍·XP·의뢰)를 탄다 */
-export function applyAdminOneHitPrep(state: GameState, cmd: Cmd, flags: AdminFlags): void {
-  if (!flags.oneHitKill || state.training === true) return;
-  if (state.phase !== 'combat' || state.encounter === null || cmd === null) return;
-  const isAttackCmd =
-    cmd.kind === 'act' &&
-    (cmd.action === 'basic' || cmd.action === 'classSkill' || cmd.action === 'classSkill2' || cmd.action === 'weaponSkill');
-  const isGroggyOrThrow = cmd.kind === 'groggyHit' || (cmd.kind === 'item' && (cmd.item === 'axe' || cmd.item === 'star'));
-  if (!isAttackCmd && !isGroggyOrThrow) return;
-  const leader = state.monsters[state.encounter.leaderId];
-  if (leader !== undefined && leader.alive && leader.hp > 1) {
-    leader.hp = 1;
-  }
+/** 원킬 모드: 행동 직전 보이는 적 HP를 1로 낮춰 정상 시뮬레이션 처치 루트(드랍·XP·의뢰)를 탄다 */
+export function applyAdminOneHitPrep(state: GameState, flags: AdminFlags): void {
+  if (!flags.oneHitKill || state.training === true || state.turn === undefined) return;
+  for (const m of awakeInSight(state)) m.hp = Math.min(m.hp, 1);
+}
+
+/** 깨어 있는 적 가운데 가장 가까운 하나 */
+function nearestFoe(state: GameState): Monster | null {
+  const h = state.hero;
+  const d = (m: Monster): number => Math.abs(m.x - h.x) + Math.abs(m.y - h.y);
+  if (state.turn === undefined) return null;
+  return awakeInSight(state).sort((a, b) => d(a) - d(b))[0] ?? null;
+}
+
+export function adminForceGroggy(state: GameState): boolean {
+  const m = nearestFoe(state);
+  if (m === null) return false;
+  m.poise = 0;
+  m.groggy = m.groggyTotal = GROGGY_TICKS + 20;
+  m.groggyHitsMax = m.groggyHitsLeft = 1;
+  return true;
+}
+
+export function adminSetEnemyHp1(state: GameState): boolean {
+  const m = nearestFoe(state);
+  if (m === null) return false;
+  m.hp = 1;
+  return true;
 }
 
 /** 현재 직업 XP를 Lv 30 또는 Lv 1로 맞춘 프로필 반환 */
@@ -717,49 +733,6 @@ export function adminResetHeroCombat(state: GameState): void {
   for (const k of Object.keys(h.skillCds) as (keyof typeof h.skillCds)[]) {
     h.skillCds[k] = 0;
   }
-}
-
-function buildAdminRogueSpots(seed: number, monsterId: number, tick: number, count: number): { x: number; y: number; hit: boolean }[] {
-  let h = (seed ^ Math.imul(monsterId + 1, 2654435761) ^ Math.imul(tick + 17, 1597334677)) >>> 0;
-  const next = (): number => {
-    h = (Math.imul(h ^ (h >>> 15), 2246822519) + 3266489917) >>> 0;
-    return h % 1000;
-  };
-  const out: { x: number; y: number; hit: boolean }[] = [];
-  for (let i = 0; i < count; i++) {
-    const cx = -56 + Math.floor((next() * 112) / 1000);
-    const cy = -62 + Math.floor((next() * 112) / 1000);
-    out.push({ x: cx, y: cy, hit: false });
-  }
-  return out;
-}
-
-export function adminForceGroggy(state: GameState): boolean {
-  if (state.phase !== 'combat' || state.encounter === null) return false;
-  const enc = state.encounter;
-  const m = state.monsters[enc.leaderId];
-  if (m === undefined || !m.alive) return false;
-  const cls = state.hero.classId;
-  const dur = Math.max(GROGGY_TICKS + 20, 50);
-  const hits = cls === 'warrior' || cls === 'mage' ? 1 : cls === 'ranger' ? 2 : cls === 'barbarian' ? 2 : 3;
-  m.poise = 0;
-  m.groggy = dur;
-  m.groggyTotal = dur;
-  m.groggyHitsMax = hits;
-  m.groggyHitsLeft = hits;
-  m.groggySpots = cls === 'rogue' ? buildAdminRogueSpots(state.seed, m.id, state.tick, hits) : undefined;
-  m.combatGauge = 0;
-  m.castingCheckId = -1;
-  enc.checks = enc.checks.filter((c) => c.monsterId !== m.id);
-  return true;
-}
-
-export function adminSetEnemyHp1(state: GameState): boolean {
-  if (state.phase !== 'combat' || state.encounter === null) return false;
-  const m = state.monsters[state.encounter.leaderId];
-  if (m === undefined || !m.alive) return false;
-  m.hp = 1;
-  return true;
 }
 
 export function adminTeleportToBoss(state: GameState): string | null {
@@ -1545,7 +1518,7 @@ function withRun(r: Records, state: GameState, ended: boolean): Records {
 
 /** 한 턴이 지난 뒤: 새로 이룬 업적과 막 끝난 연구를 돌려준다 */
 export function noteRecords(r: Records, state: GameState): { feats: Feat[]; studied: MonsterKind[] } {
-  if (!open || state.training === true || state.turn === undefined || (state.phase !== 'explore' && state.phase !== 'combat')) return { feats: [], studied: [] };
+  if (!open || state.training === true || state.turn === undefined || state.phase !== 'explore') return { feats: [], studied: [] };
   look(state);
   const now = withRun(r, state, false);
   const feats = FEATS.filter((f) => !told.has(f.id) && featDone(now, f));
@@ -3088,92 +3061,6 @@ export function addTrainXpTo(total: Partial<Record<TrainKey, number>>, run: Part
 }
 
 
-===== FILE: src/judge.ts (84줄) =====
-// 스킬체크 판정 (클라이언트 전용). 로컬 시계로 오차를 재고 등급만 sim에 보낸다.
-import { MULTI_BEAT_GAP_TICKS, TICK_MS } from './sim/constants';
-import type { Grade } from './sim/data';
-import type { Check, GameState } from './sim/types';
-
-/** 등급별 판정 창(±ms). 이 안이면 그 등급, bad 밖이면 Miss */
-export interface Windows {
-  perfect: number;
-  great: number;
-  good: number;
-  bad: number;
-}
-
-/** 이보다 이른 입력은 무시한다 (연타 방지를 위해 이 안의 첫 입력이 판정된다) */
-export const EARLY_IGNORE_MS = 450;
-export const BEAT_EARLY_IGNORE_MS = 240;
-
-/**
- * 판정 창(±ms) [2026-12-13 QA 6차: 전체적으로 더 타이트하게 조정].
- * 대응 난이도가 높을수록 좁아지지만 하한은 보장한다.
- * bonusMs: 장비의 유니크 옵션 "판정 여유 +ms" (Perfect에는 절반만)
- */
-export function windowsFor(c: Check, bonusMs = 0, perfectX2 = false): Windows {
-  const w: Windows =
-    c.type === 'support'
-      ? { perfect: 45 + (bonusMs >> 1), great: 90 + bonusMs, good: 140 + bonusMs, bad: 195 + bonusMs }
-      : {
-          perfect: Math.max(30, 44 - Math.floor((c.difficulty * 14) / 100)) + (bonusMs >> 1),
-          great: Math.max(66, 90 - Math.floor((c.difficulty * 24) / 100)) + bonusMs,
-          good: Math.max(104, 138 - Math.floor((c.difficulty * 34) / 100)) + bonusMs,
-          bad: Math.max(145, 188 - Math.floor((c.difficulty * 43) / 100)) + bonusMs,
-        };
-  // 빈틈 바꿔치기(v1.3): Perfect 범위 2배 (Great 범위까지만)
-  if (perfectX2) w.perfect = Math.min(w.great, w.perfect * 2);
-  return w;
-}
-
-export function gradeOf(offsetMs: number, w: Windows): Grade {
-  const a = Math.abs(offsetMs);
-  if (a <= w.perfect) return 'perfect';
-  if (a <= w.great) return 'great';
-  if (a <= w.good) return 'good';
-  if (a <= w.bad) return 'bad';
-  return 'miss';
-}
-
-/** 연속 터치의 박자 시각(ms). 마지막 박자가 충돌 시점이다 */
-export function beatTimesMs(c: Check): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < c.beats; i++) out.push((c.impactTick - (c.beats - 1 - i) * MULTI_BEAT_GAP_TICKS) * TICK_MS);
-  return out;
-}
-
-const GRADE_SCORE: Record<Grade, number> = { perfect: 4, great: 3, good: 2, bad: 1, miss: 0 };
-
-/** 박자별 결과를 하나의 등급으로: Miss 없이 3분의 2 이상 Perfect면 Perfect, 아니면 평균 점수(내림) 등급. Miss가 절반 이상이면 Miss */
-export function combineBeats(grades: readonly Grade[]): Grade {
-  if (grades.length === 0) return 'miss';
-  let p = 0;
-  let m = 0;
-  let sum = 0;
-  for (const x of grades) {
-    if (x === 'perfect') p++;
-    if (x === 'miss') m++;
-    sum += GRADE_SCORE[x];
-  }
-  if (m === 0 && p >= Math.ceil((grades.length * 2) / 3)) return 'perfect';
-  if (m * 2 >= grades.length) return 'miss';
-  const avg = Math.floor(sum / grades.length);
-  return avg >= 3 ? 'great' : avg === 2 ? 'good' : avg === 1 ? 'bad' : 'miss';
-}
-
-/** 지금 판정 대상인 대응 창: 결과가 없는 것 중 충돌 시점이 가장 빠른 것 */
-export function activeCheck(state: GameState): Check | null {
-  const enc = state.encounter;
-  if (enc === null) return null;
-  let best: Check | null = null;
-  for (const c of enc.checks) {
-    if (c.grade !== null) continue;
-    if (best === null || c.impactTick < best.impactTick || (c.impactTick === best.impactTick && c.id < best.id)) best = c;
-  }
-  return best;
-}
-
-
 ===== FILE: src/merchants.ts (313줄) =====
 // 로비 상인 5명: 포션 상인 · 무기 상인 · 방어구 상인 · 마법 서적상 · 암시장 중개인 (+ 제작 NPC 보석 세공사 오린).
 // 장비는 레어까지만 팔고, 우호도가 오를수록 더 높은 등급(커먼 → 언커먼 → 레어)을 들여놓는다.
@@ -3923,7 +3810,7 @@ export type HostMsg =
   /** 끝난 뒤: 한 번 더 겨루고 싶다 */
   | { t: 'dagain' }
   /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체, ev는 이번 틱 전투 연출) */
-  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
+  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string }
   | { t: 'unwatch' };
 
 /** 파티원 칸의 정보 (보는 판에 덧붙여 보낸다) */
@@ -5995,7 +5882,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1729줄) =====
+===== FILE: src/patchNotes.ts (1738줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -6008,6 +5895,15 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '7.7',
+    date: '2026-12-28',
+    title: '짐 덜기',
+    items: [
+      '턴제로 바꾸기 전에 쓰던 옛 전투 코드를 모두 걷어 냈다. 처음 받는 양이 3분의 1쯤 줄었다. 던전 규칙과 난이도는 그대로다',
+      '초상화는 화면에 나올 때 받고, 쓰지 않는 그림은 더 이상 받지 않는다',
+    ],
+  },
   {
     version: '7.6',
     date: '2026-12-28',

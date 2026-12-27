@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 301ebfe (v7.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 10367줄
+# neon-context-03-main.txt · 코드 기준 커밋 66ca7cb (v7.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8396줄
 
 
-===== FILE: src/main.ts (10367줄) =====
+===== FILE: src/main.ts (8396줄) =====
 import { josa } from './sim/turn';
 import { createDuelMatch, duelAuto, duelForfeit, duelIdle, duelOpenGuards, duelPick, duelReady, duelResolve, duelRivalDef, guardsReady, pickArena, type Duel, type Fighter } from './sim/duel';
 import { mindGuard, mindPick, newMind, type Mind } from './sim/duelAi';
@@ -17,7 +17,6 @@ import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/co
 import { createFaceUi, drawFaces, hitFaces, type FaceInfo } from './render/faceUi';
 import { addFaceView, cleanFace, faceOfFeat, FACES, openFaces, ownsFace } from './faces';
 import { portraitImageUrl } from './render/portraitImages';
-import { activeCheck, beatTimesMs, BEAT_EARLY_IGNORE_MS, combineBeats, EARLY_IGNORE_MS, gradeOf, windowsFor } from './judge';
 import type { Account, Listing, OnlineApi, Trade } from './online/online';
 import type { ChatChannel, NetLink, Notice, ServerStatus, SocialState } from './online/socialTypes';
 import { createNewsUi, drawMaintenance, drawNews, hitMaintenance, hitNews, type NewsInfo, type NewsTab, type NewsUi } from './render/news';
@@ -25,7 +24,6 @@ import type { PatchNote } from './patchNotes';
 import { drawCrash, frameFailed, frameOk, installCrashGuard, isCrashStuck, resetContext } from './crashGuard';
 import { applyView, diffView, newCache, type GuestMsg, type HostMsg, type SlotExtra, type ViewCache, type ViewDelta } from './net/sync';
 import { cleanGuestCmd } from './net/guestCmd';
-import { drawSpellWheel, spellWheelPick } from './render/scrollbook';
 import { BOOK_BASE, bookOf, bookRarity, bookTitle, DECIPHER_FEE, EXCHANGE_COUNT, EXCHANGE_FEE, isBookBase, MERGE_FEE, pickBookOfKind, pickBookOfRarity, SEALED_BOOK, type BookRarity } from './sim/books';
 import { advGrade, DISPATCH_DEATH, DISPATCH_MS, DISPATCH_NIGHTMARE_FEE, dispatchResult } from './dispatch';
 import { drawCompanions, hitCompanions, type CompanionHit, type CompanionId, type CompanionsInfo } from './render/companions';
@@ -52,7 +50,7 @@ import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, en
 import { canCraftVoidPouch, hasSealedItem, settleVoidPouchesOnEnd, VOID_POUCH_IDS, voidPouchOf, type VoidPouchId } from './sim/voidPouch';
 import { canAfford, drawHideout, hitHideout, type ForgeUiState, type HideoutInfo, type HideoutTab } from './render/hideout';
 // [ADMIN_HOOK] 운영자 전용 슈퍼계정 모듈 (제거 시 src/admin.ts · src/render/adminUi.ts 삭제 후 ADMIN_HOOK 블록만 제거)
-import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminSetEnemyHp1, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
+import { adminEnhanceWornMax, adminFillGoldPouch, adminForceGroggy, adminSetEnemyHp1, adminRefillCratesAndBlessing, adminResetHeroCombat, adminRestockMerchants, adminRevealEntireMap, adminTeleportToBoss, adminWithAllClassesMax, adminWithClassLevel, adminWithHideoutLevel, adminWithMerchantsMax, adminWithTrainMax, applyAdminGodMode, applyAdminOneHitPrep, buildAdminAllArtifacts, buildAdminAllBossCraft, buildAdminAllJewelSets, buildAdminClassKit, buildAdminConsumables, buildAdminMaterials, createAdminUi, emptyAdminFlags, isAdminAccount, type AdminActionId } from './admin';
 import { drawAdminButton, drawAdminModal, hitAdminButton, hitAdminModal, type AdminUiContext } from './render/adminUi';
 import { STAT_KEYS, STAT_NAMES, type StatKey, type Stats } from './sim/stats';
 import { ADV_FAMILY_CHOICES, advStarterKit, cleanAdvHero, advHeroOf, advLevel, advPointsLeft, advPointsUsed, advStatRoom, allocate, cleanAdvName, isSpell, newAdventurer, readBook, zeroStats, type AdventurerSave } from './adventurer';
@@ -68,7 +66,6 @@ import { beginUiFrame, button, drawBackdrop, drawToasts, endUiFrame, fadeIn, fee
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askChoice, askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
-import { actionOrder, barbarianCrushZone, drawCheckIntro, drawCombat, drawDefeatFx, FX_LIFE_MS, GRADE_COLOR, groggyTargetRect, parryWidgetGeom, enemyWindup, rangerAimTarget, rangerSnipeRing, rogueGroggySpots, warriorChargeCircle, type CombatBanner, type CombatFeedEntry, type DefeatFx, type FxView, type Popup } from './render/combat';
 import { drawGoblinShop, hitGoblinShop, openGoblinShop } from './render/goblinShop';
 import {
   actionsFor,
@@ -85,7 +82,7 @@ import {
   updateReveal,
   type InvUi,
 } from './render/inventory';
-import { combatLayout, dpadDir, exploreLayout, FONT_SCALES, fullscreenButton, inRect, MAP_ZOOMS, UI, VIEW_LIGHTS, VIEW_WIDTHS, type Rect } from './render/layout';
+import { dpadDir, exploreLayout, FONT_SCALES, fullscreenButton, inRect, MAP_ZOOMS, UI, VIEW_LIGHTS, VIEW_WIDTHS, type Rect } from './render/layout';
 import { finds, knownPlace, nearestTo, nextFrontier, spikeGate, walkable, walkPath, type Place } from './walk';
 import { forecastBasic } from './sim/forecast';
 import {
@@ -129,16 +126,9 @@ import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonst
 import { type Aim, aimBasic, aimSkill } from './sim/shapes';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger, turnSkillId } from './sim/turn';
-import { drawFxSprites, hasFx, preloadFxSprites, spawnFx, type FxName } from './render/fxSprites';
-import { drawSlash, slashClear, slashEnd, slashMove, slashStart, spawnBarbarianCrush, spawnHitImpact, spawnMageSpell, spawnRangerSnipe, spawnRogueStab, spawnSlashCutFx, spawnSpellVfx, spawnWarriorStrike, triggerHitZoom, triggerScreenShake, type SlashStyle } from './render/slash';
-import { createRangedDodge, dashToSwapSafe, evaluateRangedStep, finishRangedDodgeTap, isRangedDefense, moveRangedDodgeTo, rangedArenaRect, stepRangedDodge, stepRangedDodgeKey, type RangedDodgeState } from './render/rangedDefense';
-import { completeRangerSwap, createRangerIntercept, evaluateRangerIntercept, gradeRangerComplete, isRangerPatternDefense, rangerInterceptArena, shootRangerTarget, type RangerInterceptState } from './render/rangerDefense';
-import { isMeleeAttackAction, meleeAttackDown, meleeAttackMove, meleeAttackUp, resolveMeleeAttackAction, syncMeleeAttackState, type MeleeAttackState } from './render/meleeAttack';
-import { completeMeleeSwap, createMeleeDefense, evaluateMeleeDefense, gradeMeleeComplete, isMeleePatternDefense, meleeDefenseArena, meleeLastHitPoint, meleeDefenseDown, meleeDefenseKey, meleeDefenseMove, meleeDefenseUp, type MeleeActionResult, type MeleeDefenseState } from './render/meleeDefense';
-import { createTrainingStats, drawClassTutorial, drawLobbyTutorial, drawTrainingHud, hitClassTutorial, hitLobbyTutorial, hitTrainingHud, LOBBY_TUTORIAL_STEPS, TUTORIAL_STEPS, type ClassTutorialState, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
-import { activeConstellation, advanceConstellation, mageCircleMode, resolveSpellAction, spellCircleGeom, type ConstellationSpec, type Pt } from './render/spellCircle';
+import { drawFxSprites, preloadFxSprites, spawnFx } from './render/fxSprites';
+import { createTrainingStats, drawLobbyTutorial, hitLobbyTutorial, LOBBY_TUTORIAL_STEPS, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
 import { preloadMonsterImages } from './render/monsterImages';
-import { preloadPortraitImages } from './render/portraitImages';
 import { preloadCastleImages } from './render/castleImages';
 import { preloadPropImages } from './render/props';
 import { preloadInfernoImages } from './render/infernoImages';
@@ -149,15 +139,15 @@ import { preloadSkillIcons } from './render/skillIcons';
 import { preloadPerkIcons } from './render/perkIcons';
 import { drawSortieModal, hitSortieModal, preloadThemeBanners, type SortieModalInfo } from './render/sortieModal';
 import { defOf } from './sim/monsters';
-import { currentWeapon, forceTrainingGroggy, heroActionInfo } from './sim/combat';
+import { currentWeapon } from './sim/combat';
 import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
-import { GAUGE_MAX, MAX_LEVEL, TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DEBUFF_COLOR, DEBUFF_LABEL, DIFFICULTY_LABEL, GRADE_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type Grade, type ItemId, type MonsterKind, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, type CheckType, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
+import { MAX_LEVEL, TICK_MS } from './sim/constants';
+import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { TurnWind, TurnAction, AdvHero, CampBonus, Check, Rarity, Cmd, CombatFx, Dir, EquipSlot, GameEvent, GameState, HeroAction, InputLogEntry, Item, RunInfo, SwipeDir } from './sim/types';
+import type { TurnWind, TurnAction, AdvHero, CampBonus, Rarity, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, RunInfo } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -356,23 +346,7 @@ let finalized = false;
 // 서버 검증에 쓸 입력 로그 (지금은 쌓기만 한다)
 let inputLog: InputLogEntry[] = [];
 const pending: Exclude<Cmd, null>[] = [];
-let popups: Popup[] = [];
 /** 전투 연출 (피해 숫자·번쩍임·기술 이름) */
-let combatFx: FxView[] = [];
-/** 미니 전투 행동 피드 (C안 · 왼쪽 3~4줄) */
-let combatFeed: CombatFeedEntry[] = [];
-let nextFeedId = 1;
-/** 중앙 레인 위 "방금 결과" 1.2초 배너 (D안) */
-let combatBanner: CombatBanner | null = null;
-/** 몬스터·보스 처치 직후 쓰러짐·붕괴 비차단 시각 연출 */
-let defeatFx: DefeatFx | null = null;
-let lastLeaderSnap: { kind: MonsterKind; name: string; color: string; boss: boolean } | null = null;
-/** 타격 정지(히트스톱 70ms · D안 · 리듬 판정 시계에는 영향 없음) */
-let hitstopUntil = 0;
-let hitstopFrozenMs = 0;
-let lastHeroHitAt = 0;
-/** 방금 누른 행동 버튼 */
-let pressedAction: { index: number; at: number } | null = null;
 /** 얼굴 표정용: 마지막으로 체력이 줄었을/늘었을 때 */
 let hurtAt = -99999;
 let healAt = -99999;
@@ -645,77 +619,9 @@ function handleServiceHit(hit: WorkshopHit): void {
 }
 let inv: InvUi = createInvUi();
 let merch: MerchUi = createMerchUi();
-/** 지금 판정 중인 대응 창 */
-let judge: { id: number; startTick: number; beats: Grade[]; sent: boolean } | null = null;
-/** 그로기 피니시 연타·드래그 간격 제어 (ms) */
-let lastGroggyHitAt = 0;
-/** 전사 그로기 '승리의 일격' 차징 상태 (pointerId -1: SPACE 홀드 · 포인터는 원 밖 이탈 시 발동) */
-let warriorCharge: { pointerId: number; startedAt: number; cx: number; cy: number; r: number; exitR: number; x: number; y: number } | null = null;
-const WARRIOR_CHARGE_MS = 1000;
-/** 도적 그로기 약점 찌르기 · 레인저 조준 사격 마지막 타격 좌표 (이펙트 위치용) */
-let lastRogueHitPos: { x: number; y: number } | null = null;
-let lastRangerAimPos: { x: number; y: number } | null = null;
-/** v2.0 활: 과녁을 누르고 아래로 당겼다가 놓는 중 */
-/** 적 공격 예고 진동을 이번 예고에 이미 울렸는지 */
-let windupBuzzed = false;
-let rangerPull: { id: number; at: number; x0: number; y0: number; x: number; y: number } | null = null;
-/** 마법사 별자리 노드 결속 시전 상태 (한 붓 잇기 · 버튼 전환 · 재클릭 즉시) */
-let spellSelectedAction: HeroAction | null = null;
-let spellDraw: { pointerId: number; startedAt: number; litCount: number; spec: ConstellationSpec; pts: Pt[] } | null = null;
-let spellFeedback: { text: string; color: string; until: number } | null = null;
 /** 전투 마우스 휠 거리 조절 쓰로틀(ms) */
 let lastWheelMoveAt = 0;
-/** 중앙 원 → 목표 원 슬링 패링 드래그 상태 (inSocket: 조기 투입 후 타이밍 해제 대기) */
-let parryDrag: { pointerId: number; checkId: number; x: number; y: number; inSocket: boolean } | null = null;
-/** 연속 공격(multi) 진자 왕복 흘려내기 상태 */
-let pendulum: { pointerId: number; checkId: number; beatIdx: number; pivotX: number; minX: number; maxX: number; offsetX: number } | null = null;
-/** 원거리 무기 전용 위험 구역 회피 상태 (마법사 고속 회피) */
-let rangedDodge: RangedDodgeState | null = null;
-/** 레인저 전용 순수 패턴 수행 요격 상태 (리듬게임 삭제) */
-let rangerIntercept: RangerInterceptState | null = null;
-/** 근거리 3직업 전용 공격 기믹 상태 (전사 검기 링 · 바바리안 차지 스위트스팟 · 도적 급소 2탭) */
-let meleeAttackAction: HeroAction | null = null;
-let meleeAttack: MeleeAttackState | null = null;
-/** 근거리 3직업 전용 수행형 방어 상태 (전사 방패 박스 · 바바리안 가로베기 · 도적 그림자 스텝) */
-let meleeDefense: MeleeDefenseState | null = null;
 
-/** 전투 UI·판정·드래그·잔상 상태를 한곳에서 초기화한다 */
-function resetCombatUiState(clearPopups = true): void {
-  if (clearPopups) popups = [];
-  rangerPull = null;
-  combatFx = [];
-  combatFeed = [];
-  combatBanner = null;
-  defeatFx = null;
-  hitstopUntil = 0;
-  hitstopFrozenMs = 0;
-  lastHeroHitAt = 0;
-  lastGroggyHitAt = 0;
-  warriorCharge = null;
-  lastRogueHitPos = null;
-  lastRangerAimPos = null;
-  spellSelectedAction = null;
-  spellDraw = null;
-  spellFeedback = null;
-  parryDrag = null;
-  pendulum = null;
-  rangedDodge = null;
-  rangerIntercept = null;
-  meleeAttackAction = null;
-  meleeAttack = null;
-  meleeDefense = null;
-  pressedAction = null;
-  swipe = null;
-  judge = null;
-  lastCheckId = -1;
-  checkCard = null;
-  classTutorial = null;
-  slashClear();
-}
-
-function slashStyleOf(classId: ClassId): SlashStyle {
-  return classId === 'ranger' ? 'ranger' : classId === 'mage' ? 'mage' : 'melee';
-}
 /** 로그인 후 닉네임 미설정 안내를 한 번만 띄우기 위한 플래그 */
 let nickPromptedUid = '';
 
@@ -737,8 +643,6 @@ interface TrainingCtx {
   duel?: DuelRun;
 }
 let trainingCtx: TrainingCtx | null = null;
-/** 직업별 첫 전투 상세 튜토리얼(4단계) 상태 */
-let classTutorial: ClassTutorialState | null = null;
 /** 로비 상세 고스트 튜토리얼(6단계) 상태 */
 let lobbyTutorial: LobbyTutorialState | null = null;
 /** 방금 끝난 판의 경험치 (결과 화면) */
@@ -785,7 +689,6 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   homeLoadoutSel = null;
   inputLog = [];
   pending.length = 0;
-  resetCombatUiState();
   held.length = 0;
   pointer = null;
   pad = null;
@@ -2022,7 +1925,6 @@ function startRun(paid = false, supplyAsked = false, deal?: RunInfo): void {
   workshopUi.reveal = null;
   placeChatInput(null, '', sendChat);
   (document.activeElement as HTMLElement | null)?.blur();
-  resetCombatUiState();
   setCamp(state, effectiveCampOf(profile));
   const usedBless = goldSinks.activeBlessing;
   goldSinks = commitRunGoldSinks(goldSinks, insureKey(), state.equipment);
@@ -2313,7 +2215,6 @@ function merchBuy(): void {
   saveLobby();
 }
 
-
 /** 보석 세공사 오린: 골드와 창고 재료를 소모해 특수 장신구 세트 부위를 제작한다 (QA 6) */
 function craftJewel(): void {
   const recipe = selectedRecipe(merch);
@@ -2447,124 +2348,7 @@ function completeQuest(id: MerchantId): void {
 let lastFrame = performance.now();
 let acc = 0;
 
-/** sim 기준 현재 시각(ms). 틱 사이도 보간한다 */
-function simNowMs(): number {
-  return state.tick * TICK_MS + acc + (performance.now() - lastFrame);
-}
-
-/** 판정용 입력 시각 (지연 보정 적용) */
-function inputMs(): number {
-  return simNowMs() - latencyMs;
-}
-
 // ---- 스킬체크 판정 -----------------------------------------------------------
-
-function currentCheck(): Check | null {
-  if (state.phase !== 'combat') return null;
-  return activeCheck(state);
-}
-
-/** 처음 보는 판정 종류 설명 카드. 혼자 하는 판이면 시간을 멈춘다 (파티·관전은 멈추지 않고 잠깐 띄운다) */
-let checkCard: { type: CheckType; paused: boolean; until: number } | null = null;
-let lastCheckId = -1;
-
-function watchNewCheck(now: number): void {
-  const c = currentCheck();
-  if (classTutorial !== null) {
-    if (c !== null && TUTORIAL_STEPS[classTutorial.stepIdx] === 'defense' && classTutorial.shownDefenseId !== c.id) {
-      const solo = guest === null && host === null && state.squad === null;
-      if (solo || trainingCtx !== null) {
-        classTutorial.shownDefenseId = c.id;
-        classTutorial.defensePaused = true;
-      }
-    }
-    return;
-  }
-  if (c === null) {
-    lastCheckId = -1;
-    return;
-  }
-  if (c.id === lastCheckId) return;
-  lastCheckId = c.id;
-  haptic(c.type === 'parry' || c.type === 'swap' ? 'heavy' : 'tap');
-  if (settings.seenChecks.includes(c.type)) return;
-  settings.seenChecks = [...settings.seenChecks, c.type];
-  saveSettings();
-  const solo = guest === null && host === null && state.squad === null;
-  checkCard = { type: c.type, paused: solo, until: solo ? Infinity : now + 4500 };
-}
-
-/** 설명 카드를 닫는다 (닫았으면 true: 그 입력은 게임에 쓰지 않는다) */
-function closeCheckCard(): boolean {
-  if (checkCard === null || !checkCard.paused) return false;
-  checkCard = null;
-  // 일시정지를 풀 때 프레임 시간 누적(acc)과 기준 시각을 정리해 첫 패턴 타이밍이 튀지 않게 한다
-  acc = 0;
-  lastFrame = performance.now();
-  return true;
-}
-
-/** 직업별 실전 상황형 인터랙티브 튜토리얼을 시작한다 (force=false면 해당 직업 최초 1회만 자동 시작) */
-function openClassTutorial(classId: ClassId, force = false): void {
-  if (!force && settings.seenClassTutorials.includes(classId)) return;
-  if (!settings.seenClassTutorials.includes(classId)) {
-    settings.seenClassTutorials = [...settings.seenClassTutorials, classId];
-    saveSettings();
-  }
-  const solo = guest === null && host === null && state.squad === null;
-  if (!solo && !force) {
-    toast(`${CLASSES[classId].name} 조작 가이드: 로비 훈련장에서 실전 튜토리얼을 언제든 연습할 수 있다`, 'info');
-    return;
-  }
-  classTutorial = { classId, stepIdx: 0, training: trainingCtx !== null, defensePaused: false, shownDefenseId: -1, startedAt: performance.now() };
-  if (trainingCtx !== null) {
-    state.hero.combatGauge = GAUGE_MAX;
-    toast(`${CLASSES[classId].name} 실전 튜토리얼 시작! (1/4 공격부터 따라 해보세요)`, 'ok');
-  }
-}
-
-function advanceTutorialStep(expected: (typeof TUTORIAL_STEPS)[number]): void {
-  if (classTutorial === null) return;
-  if (TUTORIAL_STEPS[classTutorial.stepIdx] !== expected) return;
-  classTutorial.defensePaused = false;
-  if (classTutorial.stepIdx + 1 >= TUTORIAL_STEPS.length) {
-    const wasOnboarding = trainingCtx?.onboarding === true;
-    closeClassTutorial();
-    if (wasOnboarding) {
-      finishTraining(true);
-      toast('전투 훈련 완료! 이제 로비에서 출정 준비를 안내합니다', 'gold');
-    } else {
-      toast('실전 전투 튜토리얼 완료!', 'ok');
-    }
-    return;
-  }
-  classTutorial.stepIdx++;
-  const next = TUTORIAL_STEPS[classTutorial.stepIdx];
-  if (trainingCtx !== null) {
-    if (next === 'skill') {
-      state.hero.combatGauge = GAUGE_MAX;
-    } else if (next === 'defense') {
-      state.trainingPassive = false;
-      trainingCtx.stats.passive = false;
-      const enc = state.encounter;
-      if (enc !== null) {
-        const leader = state.monsters[enc.leaderId];
-        if (leader !== undefined && leader.alive) leader.combatGauge = Math.max(leader.combatGauge, 880);
-      }
-    } else if (next === 'groggy') {
-      forceTrainingGroggy(state);
-      for (const ev of state.events) handleEvent(ev);
-      state.events.length = 0;
-    }
-  }
-}
-
-function unpauseTutorialDefense(): void {
-  if (classTutorial === null || !classTutorial.defensePaused) return;
-  classTutorial.defensePaused = false;
-  acc = 0;
-  lastFrame = performance.now();
-}
 
 function openLobbyTutorial(): void {
   if (!isLobby() || lobbyTab !== 'home') return;
@@ -2577,456 +2361,6 @@ function closeLobbyTutorial(markDone = true): void {
     settings.onboardingDone = true;
     saveSettings();
   }
-}
-
-function closeClassTutorial(): void {
-  if (classTutorial === null) return;
-  classTutorial = null;
-  acc = 0;
-  lastFrame = performance.now();
-}
-
-/** 근거리 수행형 방어(전사·바바리안·도적) 판정 결과 + 절단 잔상 이펙트 공통 처리 */
-function applyMeleeDefenseResult(res: MeleeActionResult, c: Check): void {
-  if (!res.hit || meleeDefense === null) return;
-  if (res.cutFx !== undefined) {
-    const cf = res.cutFx;
-    spawnSlashCutFx(cf.lx1, cf.ly1, cf.lx2, cf.ly2, cf.sx1, cf.sy1, cf.sx2, cf.sy2, cf.ix, cf.iy, cf.precise);
-    triggerScreenShake(cf.precise ? 6 : 4, 130);
-  }
-  // v1.8 이펙트: 전사 막기 → 방패, 도적 도약 → 그림자 도약, 바바리안 베기 → 작은 불똥
-  const hp = meleeLastHitPoint(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()));
-  if (hp !== null) {
-    if (meleeDefense.classId === 'warrior') spawnFx(hasFx('fx_shield_raise') ? 'fx_shield_raise' : 'fx_block', hp.x, hp.y, hp.size, { durMs: 420 });
-    else if (meleeDefense.classId === 'rogue') spawnFx('fx_shadow_leap', hp.x, hp.y, hp.size, { durMs: 420 });
-    else spawnFx('fx_hit_phys', hp.x, hp.y, hp.size * 0.6, { durMs: 300 });
-  }
-  if (res.fx !== undefined) {
-    slashStart(res.fx.x1, res.fx.y1, 'melee');
-    slashMove(res.fx.x2, res.fx.y2);
-    slashEnd();
-  }
-  if (res.allDone) {
-    const g = gradeMeleeComplete(meleeDefense, c, simNowMs());
-    haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-    sendGrade(c, g, 0);
-  } else {
-    haptic('tap');
-  }
-}
-
-function judgeFor(c: Check): { id: number; startTick: number; beats: Grade[]; sent: boolean } {
-  if (judge === null || judge.id !== c.id || judge.startTick !== c.startTick) judge = { id: c.id, startTick: c.startTick, beats: [], sent: false };
-  return judge;
-}
-
-/** 실전 던전 노-윈도우 방어 여부 (튜토리얼·훈련장은 기존 창 유지, 실전 던전은 배경 창 없이 넓은 영역 전개) */
-function isDefenseWindowless(): boolean {
-  return state.training !== true && classTutorial === null;
-}
-
-/** 아직 판정 결과가 전송되지 않은 활성 방어 체크가 있는지 */
-function hasUnsentCheck(): boolean {
-  const c = currentCheck();
-  return c !== null && !judgeFor(c).sent;
-}
-
-/** 현재 그로기 피니시 입력이 가능한 상태인지 (미완료 방어 판정 창이 열려 있으면 방어 우선) */
-function groggyReady(): boolean {
-  if (state.phase !== 'combat' || state.encounter === null) return false;
-  if (hasUnsentCheck()) return false;
-  const leader = state.monsters[state.encounter.leaderId];
-  return leader !== undefined && leader.alive && leader.groggy > 0 && (leader.groggyHitsLeft ?? 0) > 0;
-}
-
-/** 전사 '승리의 일격' 차징 진행률 (0~1) */
-function warriorChargeProgress(now: number): number {
-  if (warriorCharge === null || !groggyReady() || state.hero.classId !== 'warrior') return 0;
-  return Math.min(1, Math.max(0.15, (now - warriorCharge.startedAt) / WARRIOR_CHARGE_MS));
-}
-
-/** 그로기 피니시 1타 입력 (직업별 정확도/차징 score 0~100, 도적 약점 번호 spot) */
-function triggerGroggyHit(score = 65, spot?: number): boolean {
-  if (!groggyReady()) return false;
-  const now = performance.now();
-  if (now - lastGroggyHitAt < 90) return false;
-  lastGroggyHitAt = now;
-  const cmd: Exclude<Cmd, null> = spot !== undefined ? { kind: 'groggyHit', score, spot } : { kind: 'groggyHit', score };
-  pending.push(cmd);
-  haptic(score >= 85 ? 'ok' : 'tap');
-  return true;
-}
-
-function gapOn(): boolean {
-  return (state.hero.pk?.gap ?? 0) > 0;
-}
-
-function bonusMs(): number {
-  // 매의 눈(v1.2): 켜져 있는 동안 판정 여유 +40ms
-  return state.hero.gear.judgeMs + ((state.hero.sk?.hawk ?? 0) > 0 ? 40 : 0);
-}
-
-function sendGrade(c: Check, grade: Grade, offsetMs: number): void {
-  judgeFor(c).sent = true;
-  pending.unshift({ kind: 'check', id: c.id, grade, offsetMs: Math.round(offsetMs) });
-}
-
-/** 매 프레임: 연속 터치에서 놓친 박자를 Miss로 채우고, 전사 차징은 그로기 종료 직전 자동 발동한다 */
-function isTripleSlash(c: Check | null): boolean {
-  return c !== null && c.type === 'multi' && c.bossTag === 'tripleSlash';
-}
-
-function syncJudge(dtMs = 16): void {
-  const curCk = currentCheck();
-  const meleePat = state.phase === 'combat' && isMeleePatternDefense(state);
-  const rangerPat = !meleePat && state.phase === 'combat' && isRangerPatternDefense(state);
-  const ranged = !meleePat && !rangerPat && state.phase === 'combat' && isRangedDefense(state);
-  if (meleePat) {
-    parryDrag = null;
-    pendulum = null;
-    rangedDodge = null;
-    rangerIntercept = null;
-  } else if (rangerPat) {
-    parryDrag = null;
-    pendulum = null;
-    rangedDodge = null;
-    meleeDefense = null;
-  } else if (ranged) {
-    parryDrag = null;
-    pendulum = null;
-    rangerIntercept = null;
-    meleeDefense = null;
-  } else {
-    rangedDodge = null;
-    rangerIntercept = null;
-    meleeDefense = null;
-  }
-  if (parryDrag !== null && (curCk === null || curCk.id !== parryDrag.checkId || (curCk.type === 'multi' && !isTripleSlash(curCk)))) parryDrag = null;
-  if (pendulum !== null && (curCk === null || curCk.id !== pendulum.checkId || curCk.type !== 'multi' || isTripleSlash(curCk))) pendulum = null;
-  if (mageCircleMode(state) === null) {
-    if (spellSelectedAction !== null) spellSelectedAction = null;
-    if (spellDraw !== null) spellDraw = null;
-  }
-  const mAct = resolveMeleeAttackAction(state, meleeAttackAction);
-  if (mAct === null) {
-    if (meleeAttackAction !== null) meleeAttackAction = null;
-    if (meleeAttack !== null) meleeAttack = null;
-  } else {
-    meleeAttack = syncMeleeAttackState(meleeAttack, state, mAct, performance.now());
-  }
-  if (warriorCharge !== null) {
-    if (!groggyReady() || state.hero.classId !== 'warrior') {
-      warriorCharge = null;
-    } else if (warriorCharge.pointerId === -1 && state.encounter !== null) {
-      // 키보드 SPACE 홀드 시에만 그로기 종료 직전 자동 발동 (포인터는 차징 원 밖 이탈로 발동)
-      const leader = state.monsters[state.encounter.leaderId];
-      if (leader !== undefined && leader.groggy <= 2) {
-        const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
-        warriorCharge = null;
-        triggerGroggyHit(sc);
-      }
-    }
-  }
-  const c = currentCheck();
-  if (meleePat) {
-    if (c === null) {
-      meleeDefense = null;
-      return;
-    }
-    if (meleeDefense === null || meleeDefense.checkId !== c.id || meleeDefense.startTick !== c.startTick || meleeDefense.classId !== state.hero.classId) {
-      meleeDefense = createMeleeDefense(state, c);
-    }
-    if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused)) return;
-    const j = judgeFor(c);
-    if (j.sent) return;
-    const leadMs = guest !== null || host !== null || state.squad !== null ? 140 : 80;
-    const impactMs = c.impactTick * TICK_MS;
-    if (inputMs() >= impactMs - leadMs) {
-      const g = evaluateMeleeDefense(meleeDefense);
-      haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
-      sendGrade(c, g, 0);
-    }
-    return;
-  }
-  if (rangerPat) {
-    if (c === null) {
-      rangerIntercept = null;
-      return;
-    }
-    if (rangerIntercept === null || rangerIntercept.checkId !== c.id || rangerIntercept.startTick !== c.startTick) {
-      rangerIntercept = createRangerIntercept(state, c);
-    }
-    if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused)) return;
-    const j = judgeFor(c);
-    if (j.sent) return;
-    const leadMs = guest !== null || host !== null || state.squad !== null ? 140 : 80;
-    const impactMs = c.impactTick * TICK_MS;
-    if (inputMs() >= impactMs - leadMs) {
-      const g = evaluateRangerIntercept(rangerIntercept);
-      haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
-      sendGrade(c, g, 0);
-    }
-    return;
-  }
-  if (ranged) {
-    if (c === null) {
-      rangedDodge = null;
-      return;
-    }
-    if (rangedDodge === null || rangedDodge.checkId !== c.id || rangedDodge.startTick !== c.startTick) {
-      rangedDodge = createRangedDodge(c);
-    }
-    const arena = rangedArenaRect(cssW, cssH, isDefenseWindowless());
-    const sNow = simNowMs();
-    stepRangedDodge(rangedDodge, arena, state, c, sNow, dtMs);
-    if ((checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused)) return;
-    const j = judgeFor(c);
-    if (j.sent) return;
-    const leadMs = guest !== null || host !== null || state.squad !== null ? 140 : 80;
-    const nowIn = inputMs();
-    if (c.type === 'multi') {
-      const beats = beatTimesMs(c);
-      while (!j.sent && j.beats.length < beats.length && nowIn >= beats[j.beats.length] - leadMs) {
-        const idx = j.beats.length;
-        const g = evaluateRangedStep(rangedDodge, arena, state, c, idx, beats[idx], bonusMs());
-        j.beats.push(g);
-        rangedDodge.lastFlash = { at: performance.now(), grade: g, nx: rangedDodge.px, ny: rangedDodge.py };
-        rangedDodge.stepIdx = j.beats.length;
-        rangedDodge.enteredSafeMs = -1;
-        rangedDodge.moved = false;
-        rangedDodge.wasInSafe = false;
-        rangedDodge.mistakes = 0;
-        haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
-        if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), 0);
-      }
-    } else {
-      const impactMs = c.impactTick * TICK_MS;
-      if (nowIn >= impactMs - leadMs) {
-        const g = evaluateRangedStep(rangedDodge, arena, state, c, 0, impactMs, bonusMs());
-        rangedDodge.lastFlash = { at: performance.now(), grade: g, nx: rangedDodge.px, ny: rangedDodge.py };
-        haptic(g === 'perfect' || g === 'great' ? 'ok' : g === 'miss' ? 'err' : 'tap');
-        sendGrade(c, g, 0);
-      }
-    }
-    return;
-  }
-  if (c !== null && c.type === 'multi') flushExpiredMultiBeats(c);
-}
-
-/** 연속 공격(multi)에서 판정 창을 지난 박자를 Miss로 정리한다. 모두 끝나 전송했으면 true */
-function flushExpiredMultiBeats(c: Check): boolean {
-  if (c.type !== 'multi') return false;
-  const j = judgeFor(c);
-  if (j.sent) return true;
-  const beats = beatTimesMs(c);
-  const win = windowsFor(c, bonusMs(), gapOn());
-  const now = inputMs();
-  while (j.beats.length < beats.length && now > beats[j.beats.length] + win.bad) j.beats.push('miss');
-  if (j.beats.length >= beats.length) {
-    sendGrade(c, combineBeats(j.beats), 0);
-    return true;
-  }
-  return false;
-}
-
-function onTap(fromKey = false): void {
-  const c = currentCheck();
-  if (c === null) {
-    if (!groggyReady()) return;
-    const cls = state.hero.classId;
-    if (cls === 'rogue') {
-      // 키보드 SPACE나 중앙 과녁 탭 시 남은 약점 중 첫 번째를 찌른다
-      const sp = rogueGroggySpots(cssW, cssH, state).find((s) => !s.hit);
-      if (sp !== undefined) {
-        lastRogueHitPos = { x: sp.x, y: sp.y };
-        triggerGroggyHit(fromKey ? 72 : 68, sp.index);
-      }
-      return;
-    }
-    if (cls === 'warrior') {
-      if (fromKey && warriorCharge === null) {
-        const wc = warriorChargeCircle(cssW, cssH, state);
-        warriorCharge = {
-          pointerId: -1,
-          startedAt: performance.now(),
-          cx: wc?.cx ?? 0,
-          cy: wc?.cy ?? 0,
-          r: wc?.r ?? 40,
-          exitR: wc?.exitR ?? 45,
-          x: wc?.cx ?? 0,
-          y: wc?.cy ?? 0,
-        };
-      }
-      return;
-    }
-    if (cls === 'barbarian') {
-      if (fromKey) triggerGroggyHit(78);
-      return;
-    }
-    if (cls === 'ranger') {
-      const sn = rangerSnipeRing(cssW, cssH, state, performance.now());
-      if (sn !== null) {
-        lastRangerAimPos = { x: sn.cx, y: sn.cy };
-        triggerGroggyHit(sn.timingScore);
-      }
-      return;
-    }
-    if (cls === 'mage') {
-      triggerGroggyHit(fromKey ? 76 : 72);
-      return;
-    }
-    triggerGroggyHit();
-    return;
-  }
-  // 근거리 3직업 전용 수행형 방어: Space 키로 다음 방패 박스/궤적/발판 수행
-  if (isMeleePatternDefense(state)) {
-    const j = judgeFor(c);
-    if (j.sent) return;
-    if (meleeDefense === null || meleeDefense.checkId !== c.id || meleeDefense.startTick !== c.startTick) {
-      meleeDefense = createMeleeDefense(state, c);
-    }
-    const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'space', performance.now());
-    applyMeleeDefenseResult(res, c);
-    return;
-  }
-  // 레인저(표적 요격) 및 원거리 무기(위험 구역 회피)에서는 스페이스바 리듬 탭을 비활성화한다
-  if (isRangerPatternDefense(state) || isRangedDefense(state)) return;
-  const j = judgeFor(c);
-  if (j.sent) return;
-  const now = inputMs();
-  const win = windowsFor(c, bonusMs(), gapOn());
-  if (c.type === 'multi') {
-    if (flushExpiredMultiBeats(c)) return;
-    const beats = beatTimesMs(c);
-    const i = j.beats.length;
-    if (i >= beats.length) return;
-    const off = now - beats[i];
-    if (off < -Math.min(BEAT_EARLY_IGNORE_MS, win.bad + 60)) return;
-    j.beats.push(gradeOf(off, win));
-    if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), off);
-    return;
-  }
-  if (c.type !== 'parry' && c.type !== 'support') return;
-  const off = now - c.impactTick * TICK_MS;
-  // 판정 구간(bad+90ms)에 들어오기 전 너무 이른 입력은 무시해 첫 패턴이 조용히 Miss로 잠기는 현상을 막는다
-  if (off < -Math.min(EARLY_IGNORE_MS, win.bad + 90)) return;
-  sendGrade(c, gradeOf(off, win), off);
-}
-
-function onSwap(): void {
-  const c = currentCheck();
-  if (c !== null && c.type === 'swap') {
-    if (isMeleePatternDefense(state)) {
-      const j = judgeFor(c);
-      if (j.sent) return;
-      if (meleeDefense === null || meleeDefense.checkId !== c.id || meleeDefense.startTick !== c.startTick) {
-        meleeDefense = createMeleeDefense(state, c);
-      }
-      completeMeleeSwap(meleeDefense, performance.now());
-      const g = gradeMeleeComplete(meleeDefense, c, simNowMs());
-      haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-      sendGrade(c, g, 0);
-      return;
-    }
-    if (isRangerPatternDefense(state)) {
-      const j = judgeFor(c);
-      if (j.sent) return;
-      if (rangerIntercept === null || rangerIntercept.checkId !== c.id || rangerIntercept.startTick !== c.startTick) {
-        rangerIntercept = createRangerIntercept(state, c);
-      }
-      completeRangerSwap(rangerIntercept, performance.now());
-      const g = gradeRangerComplete(rangerIntercept, c, simNowMs());
-      haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-      sendGrade(c, g, 0);
-      return;
-    }
-    if (isRangedDefense(state)) {
-      if (rangedDodge === null || rangedDodge.checkId !== c.id || rangedDodge.startTick !== c.startTick) {
-        rangedDodge = createRangedDodge(c);
-      }
-      dashToSwapSafe(rangedDodge, rangedArenaRect(cssW, cssH, isDefenseWindowless()), state, c, simNowMs());
-      haptic('ok');
-      return;
-    }
-    const j = judgeFor(c);
-    if (j.sent) return;
-    const off = inputMs() - c.impactTick * TICK_MS;
-    if (off < -EARLY_IGNORE_MS) return;
-    sendGrade(c, gradeOf(off, windowsFor(c, bonusMs(), gapOn())), off);
-    return;
-  }
-  pending.push({ kind: 'swap' });
-}
-
-/** 범위 공격 대응 긋기. 판정을 보냈으면 true */
-function onSwipe(dir: SwipeDir): boolean {
-  const c = currentCheck();
-  if (c === null || c.type !== 'swipe') return false;
-  const j = judgeFor(c);
-  if (j.sent) return false;
-  const off = inputMs() - c.impactTick * TICK_MS;
-  if (off < -EARLY_IGNORE_MS) return false;
-  sendGrade(c, dir === c.dir ? gradeOf(off, windowsFor(c, bonusMs(), gapOn())) : 'miss', off);
-  return true;
-}
-
-/** 중앙 원을 목표 원(소켓)에 꽂아 넣었을 때 판정 전송 (parry · swipe · swap · support) */
-function triggerSocketParry(c: Check, forceMiss = false, allowEarlyMiss = false): boolean {
-  if (c.type === 'multi') return false;
-  const j = judgeFor(c);
-  if (j.sent) return false;
-  const off = inputMs() - c.impactTick * TICK_MS;
-  const win = windowsFor(c, bonusMs(), gapOn());
-  if (!forceMiss) {
-    const minOff = allowEarlyMiss ? -Math.min(EARLY_IGNORE_MS, win.bad + 120) : -win.bad;
-    if (off < minOff) return false;
-  }
-  const grade: Grade = forceMiss ? 'miss' : gradeOf(off, win);
-  sendGrade(c, grade, off);
-  return true;
-}
-
-/** 해골 왕 「왕의 3연 참격」 3연속 슬링 패링 1박자 판정 */
-function triggerTripleSlashBeat(c: Check, allowEarlyMiss = false): boolean {
-  if (!isTripleSlash(c)) return false;
-  if (flushExpiredMultiBeats(c)) return false;
-  const j = judgeFor(c);
-  if (j.sent) return false;
-  const beats = beatTimesMs(c);
-  const i = j.beats.length;
-  if (i >= beats.length) return false;
-  const win = windowsFor(c, bonusMs(), gapOn());
-  const off = inputMs() - beats[i];
-  const minOff = allowEarlyMiss ? -Math.min(BEAT_EARLY_IGNORE_MS, win.bad + 90) : -win.bad;
-  if (off < minOff) return false;
-  j.beats.push(gradeOf(off, win));
-  if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), off);
-  return true;
-}
-
-/** 연속 공격(multi) 진자 왕복 흘려내기 1박자 판정 */
-function triggerPendulumBeat(c: Check, dir: SwipeDir, x: number, y: number): boolean {
-  if (c.type !== 'multi') return false;
-  if (flushExpiredMultiBeats(c)) return false;
-  const j = judgeFor(c);
-  if (j.sent) return false;
-  const beats = beatTimesMs(c);
-  const i = j.beats.length;
-  if (i >= beats.length) return false;
-  const expectedDir: SwipeDir = i % 2 === 0 ? 'left' : 'right';
-  if (dir !== expectedDir) return false;
-  const win = windowsFor(c, bonusMs(), gapOn());
-  const off = inputMs() - beats[i];
-  // 왕복 준비 동작이 다음 박자의 조기 Miss로 소비되어 좌↔우 위상이 꼬이지 않도록 실제 판정 창 안만 받는다
-  if (off < -win.bad) return false;
-  j.beats.push(gradeOf(off, win));
-  const style = slashStyleOf(state.hero.classId);
-  slashStart(x + (dir === 'left' ? 18 : -18), y, style);
-  slashMove(x + (dir === 'left' ? -24 : 24), y - 10);
-  slashEnd();
-  haptic('tap');
-  if (j.beats.length >= beats.length) sendGrade(c, combineBeats(j.beats), off);
-  return true;
 }
 
 function useItem(item: ItemId): void {
@@ -3044,126 +2378,6 @@ function chooseSite(opt: number): void {
   const site = openSite(state);
   if (site === null) return;
   pending.push({ kind: 'site', id: site.id, opt });
-}
-
-/** 전투 행동 버튼 (0 기본 공격 · 1 직업 스킬 1 · 2 무기 스킬 · 3 직업 스킬 2). 마법사 마법진 활성 시 1클릭=별자리 전환 · 재클릭/단축키=즉시(85%) */
-// ---- 마법사 스크롤북 휠 ----------------------------------------------------------
-// PC: Q·E를 누르고 있으면 휠이 열리고, 주문 쪽으로 마우스를 옮겨 키를 떼면 고른다 (짧게 누르면 예전처럼 비전탄·무기 스킬).
-// 휴대폰·마우스: '스크롤북' 버튼을 누르면 휠이 열리고, 손가락을 주문 쪽으로 밀어 떼거나 주문을 누르면 고른다.
-/** 열린 휠 (via key: 그 키를 떼면 고른다 · click: 주문을 누르거나 끌어서 떼면 고른다) */
-let spellWheel: { via: 'key' | 'click'; code: string; hover: number | null } | null = null;
-/** Q·E를 누르고 휠이 열리기 전 (이 안에 떼면 원래 행동) */
-let wheelHold: { code: string; timer: number } | null = null;
-const WHEEL_HOLD_MS = 200;
-
-/** 지금 스크롤북 휠을 쓸 수 있나 */
-function scrollbookUsable(): boolean {
-  const h = state.hero;
-  return h.classId === 'mage' && (h.classSkills?.length ?? 0) > 0 && (state.phase === 'combat' || state.phase === 'explore') && !mapOpen && !invOpen;
-}
-
-function openSpellWheel(via: 'key' | 'click', code: string): void {
-  if (!scrollbookUsable()) return;
-  spellWheel = { via, code, hover: null };
-  haptic('tap');
-}
-
-/** 휠을 닫는다 (pick이 있으면 그 주문을 고른다) */
-function closeSpellWheel(pick: number | null): void {
-  spellWheel = null;
-  if (pick === null || !scrollbookUsable()) return;
-  const id = state.hero.classSkills[pick];
-  if (id === undefined) return;
-  pending.push({ kind: 'selectSpell', index: pick });
-  if (state.phase === 'combat') {
-    // 고른 주문으로 별자리 마법진을 펼친다 (쿨타임이면 기본 비전탄이 대신 뜬다)
-    spellSelectedAction = 'classSkill';
-    spellDraw = null;
-    spellFeedback = null;
-  }
-  haptic('tap');
-}
-
-function spellWheelHoverAt(x: number, y: number): number | null {
-  return spellWheelPick(cssW, cssH, state.hero.classSkills?.length ?? 0, x, y);
-}
-
-/** Q·E 누름: 잠깐 기다렸다가 휠을 연다 */
-function startWheelHold(code: string): void {
-  if (wheelHold !== null || spellWheel !== null) return;
-  const timer = window.setTimeout(() => {
-    if (wheelHold?.code !== code) return;
-    wheelHold = null;
-    openSpellWheel('key', code);
-  }, WHEEL_HOLD_MS);
-  wheelHold = { code, timer };
-}
-
-function heroAction(index: number, fromKey = false): void {
-  const action = actionOrder(state.hero)[index];
-  if (action === undefined || state.phase !== 'combat') return;
-  // v2.0: 적 공격 패턴이 떠 있는 동안은 막기 차례 (공격 버튼 잠금)
-  if (activeCheck(state) !== null && !(state.hero.classId === 'mage' && action === 'classSkill2')) {
-    haptic('err');
-    setBanner('지금은 막기 차례! 패턴을 먼저 막으세요', '#ff8a7a', 900);
-    return;
-  }
-  // 마법사의 '직업 2' 칸은 스크롤북 휠 버튼
-  if (state.hero.classId === 'mage' && action === 'classSkill2') {
-    if (spellWheel === null) openSpellWheel('click', '');
-    else closeSpellWheel(null);
-    return;
-  }
-  const now = performance.now();
-  pressedAction = { index, at: now };
-  if (!fromKey && mageCircleMode(state) === 'cast' && state.encounter !== null) {
-    const info = heroActionInfo(state, state.encounter)[action];
-    if (!info.ok) return;
-    const curAct = resolveSpellAction(state, spellSelectedAction);
-    if (curAct === action) {
-      spellSelectedAction = null;
-      spellDraw = null;
-      pending.push({ kind: 'act', action });
-      haptic('tap');
-    } else {
-      spellSelectedAction = action;
-      spellDraw = null;
-      spellFeedback = null;
-      haptic('tap');
-    }
-    return;
-  }
-  if (!fromKey && isMeleeAttackAction(state, action) && state.encounter !== null) {
-    const curAct = resolveMeleeAttackAction(state, meleeAttackAction);
-    if (curAct === action) {
-      meleeAttackAction = null;
-      meleeAttack = null;
-      pending.push({ kind: 'act', action });
-      haptic('tap');
-    } else if (curAct !== null) {
-      meleeAttackAction = action;
-      meleeAttack = syncMeleeAttackState(null, state, action, now);
-      haptic('tap');
-    } else {
-      pending.push({ kind: 'act', action });
-    }
-    return;
-  }
-  spellSelectedAction = null;
-  spellDraw = null;
-  meleeAttackAction = null;
-  meleeAttack = null;
-  pending.push({ kind: 'act', action });
-}
-
-/** 전 직업 공통 전투 거리 조절 (approach: 다가가기 · retreatStep: 물러나기/긴급 회피) */
-function heroStepMove(action: 'approach' | 'retreatStep'): void {
-  if (state.phase !== 'combat') return;
-  spellSelectedAction = null;
-  spellDraw = null;
-  meleeAttackAction = null;
-  meleeAttack = null;
-  pending.push({ kind: 'act', action });
 }
 
 /** 턴제 던전 키: 공격 · 스킬 · 대기 */
@@ -3883,11 +3097,6 @@ function travelCmd(): Cmd {
   return { kind: 'move', dir: dirTo(path[0] % state.width, Math.floor(path[0] / state.width)) };
 }
 
-function toggleSprint(): void {
-  if (state.phase !== 'explore' || state.turn !== undefined) return;
-  pending.push({ kind: 'sprint', on: !state.hero.sprint });
-}
-
 // ---- 인벤토리 ----------------------------------------------------------------
 
 /** 인벤토리 화면 위쪽 여백 (로비에서는 탭 줄) */
@@ -4049,7 +3258,6 @@ const held: Dir[] = [];
 let pointer: { id: number; x: number; y: number } | null = null;
 /** 가상 방향 패드를 누르고 있는 손가락 (터치) */
 let pad: { id: number; dir: Dir | null } | null = null;
-let swipe: { id: number; x0: number; y0: number; used: boolean } | null = null;
 /** 로비·인벤토리를 다루는 손가락 하나 (다른 손가락은 무시) */
 let primaryId: number | null = null;
 /** 포인터 이벤트를 현재 캔버스 실제 표시 영역(전체화면·소수점 DPR 포함)에 1:1 정확히 변환한다 */
@@ -4088,18 +3296,6 @@ window.addEventListener('keydown', (e) => {
       }
       return;
     }
-  }
-  if (classTutorial !== null && !e.repeat) {
-    if (e.code === 'Escape') {
-      e.preventDefault();
-      closeClassTutorial();
-      return;
-    }
-    if (classTutorial.defensePaused) unpauseTutorialDefense();
-  }
-  if (!e.repeat && closeCheckCard()) {
-    e.preventDefault();
-    return;
   }
   if (isLobby() && workshopUi.reveal !== null) {
     if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') {
@@ -4214,118 +3410,6 @@ window.addEventListener('keydown', (e) => {
     else if (e.code === 'Escape') mapOpen = false;
     return;
   }
-  if (state.phase === 'combat') {
-    const isSpace = e.code === 'Space' || e.key === ' ';
-    if (isSpace) e.preventDefault();
-    if (e.repeat) return;
-    if (isSpace) {
-      onTap(true);
-      return;
-    }
-    switch (e.code) {
-      // 스왑 R · 행동 Q W E F [2026-12-13 QA: Q W E R 순서로 맞춤]
-      case 'KeyR':
-        onSwap();
-        break;
-      case 'ArrowLeft':
-      case 'KeyA': {
-        e.preventDefault();
-        const mck = isMeleePatternDefense(state) ? currentCheck() : null;
-        if (mck !== null && !judgeFor(mck).sent) {
-          if (meleeDefense === null || meleeDefense.checkId !== mck.id || meleeDefense.startTick !== mck.startTick) meleeDefense = createMeleeDefense(state, mck);
-          const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'left', performance.now());
-          applyMeleeDefenseResult(res, mck);
-          break;
-        }
-        const ck = isRangedDefense(state) ? currentCheck() : null;
-        if (ck !== null) {
-          if (rangedDodge === null || rangedDodge.checkId !== ck.id || rangedDodge.startTick !== ck.startTick) rangedDodge = createRangedDodge(ck);
-          stepRangedDodgeKey(rangedDodge, -0.34, 0);
-        } else {
-          onSwipe('left');
-        }
-        break;
-      }
-      case 'ArrowRight':
-      case 'KeyD': {
-        e.preventDefault();
-        const mck = isMeleePatternDefense(state) ? currentCheck() : null;
-        if (mck !== null && !judgeFor(mck).sent) {
-          if (meleeDefense === null || meleeDefense.checkId !== mck.id || meleeDefense.startTick !== mck.startTick) meleeDefense = createMeleeDefense(state, mck);
-          const res = meleeDefenseKey(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), 'right', performance.now());
-          applyMeleeDefenseResult(res, mck);
-          break;
-        }
-        const ck = isRangedDefense(state) ? currentCheck() : null;
-        if (ck !== null) {
-          if (rangedDodge === null || rangedDodge.checkId !== ck.id || rangedDodge.startTick !== ck.startTick) rangedDodge = createRangedDodge(ck);
-          stepRangedDodgeKey(rangedDodge, 0.34, 0);
-        } else {
-          onSwipe('right');
-        }
-        break;
-      }
-      case 'ArrowUp':
-      case 'KeyZ': {
-        e.preventDefault();
-        const ck = e.code === 'ArrowUp' && isRangedDefense(state) ? currentCheck() : null;
-        if (ck !== null) {
-          if (rangedDodge === null || rangedDodge.checkId !== ck.id || rangedDodge.startTick !== ck.startTick) rangedDodge = createRangedDodge(ck);
-          stepRangedDodgeKey(rangedDodge, 0, -0.34);
-        } else {
-          heroStepMove('approach');
-        }
-        break;
-      }
-      case 'ArrowDown':
-      case 'KeyS': {
-        const ck = isRangedDefense(state) ? currentCheck() : null;
-        if (ck !== null) {
-          e.preventDefault();
-          if (rangedDodge === null || rangedDodge.checkId !== ck.id || rangedDodge.startTick !== ck.startTick) rangedDodge = createRangedDodge(ck);
-          stepRangedDodgeKey(rangedDodge, 0, 0.34);
-        } else if (groggyReady() && state.hero.classId === 'barbarian') {
-          e.preventDefault();
-          triggerGroggyHit(85);
-        } else if (e.code === 'ArrowDown') {
-          e.preventDefault();
-          heroStepMove('retreatStep');
-        }
-        break;
-      }
-      case 'KeyC':
-        heroStepMove('retreatStep');
-        break;
-      case 'Digit1':
-        useItem('potion');
-        break;
-      case 'Digit2':
-        useThrowable();
-        break;
-      case 'KeyQ':
-        if (scrollbookUsable()) startWheelHold('KeyQ');
-        else heroAction(0, true);
-        break;
-      case 'KeyW':
-        heroAction(1, true);
-        break;
-      case 'KeyE':
-        if (scrollbookUsable()) startWheelHold('KeyE');
-        else heroAction(2, true);
-        break;
-      case 'KeyF':
-        heroAction(3, true);
-        break;
-      case 'KeyX':
-        retreatOrForfeit();
-        break;
-      case 'Escape':
-        if (spellWheel !== null) closeSpellWheel(null);
-        else if (trainingCtx !== null) finishTraining(trainingCtx.onboarding === true);
-        break;
-    }
-    return;
-  }
   // 던전 인벤토리: E 또는 Esc로 닫는다 (v1.1.1, E가 발밑 상호작용보다 먼저)
   if (invOpen && (e.code === 'KeyE' || e.code === 'Escape')) {
     e.preventDefault();
@@ -4333,15 +3417,6 @@ window.addEventListener('keydown', (e) => {
       invOpen = false;
       inv.drag = null;
     }
-    return;
-  }
-  // 탐험: 마법사는 Q를 누르고 있으면 스크롤북 휠 (탐험 중에도 다음 주문을 미리 고른다)
-  if (e.code === 'KeyQ' && !e.repeat && state.turn === undefined && scrollbookUsable() && openSite(state) === null && openGoblinShop(state) === null) {
-    openSpellWheel('key', 'KeyQ');
-    return;
-  }
-  if (e.code === 'Escape' && spellWheel !== null) {
-    closeSpellWheel(null);
     return;
   }
   // 고블린 상인 창: 숫자 키(1~5)로 구매하고 Esc로 닫는다
@@ -4441,7 +3516,6 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-    if (!e.repeat) toggleSprint();
     return;
   }
   if (e.code === 'Digit1') useItem('potion');
@@ -4453,24 +3527,6 @@ window.addEventListener('keyup', (e) => {
   if (patternActive()) patternRelease(performance.now());
   if (aimHold !== null && aimHold.code === e.code) {
     releaseAim();
-    return;
-  }
-  if (wheelHold !== null && e.code === wheelHold.code) {
-    // 짧게 눌렀다: 예전처럼 Q 비전탄 · E 무기 스킬
-    window.clearTimeout(wheelHold.timer);
-    const code = wheelHold.code;
-    wheelHold = null;
-    heroAction(code === 'KeyQ' ? 0 : 2, true);
-    return;
-  }
-  if (spellWheel !== null && spellWheel.via === 'key' && e.code === spellWheel.code) {
-    closeSpellWheel(spellWheel.hover);
-    return;
-  }
-  if ((e.code === 'Space' || e.key === ' ') && warriorCharge !== null && warriorCharge.pointerId === -1) {
-    const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
-    warriorCharge = null;
-    triggerGroggyHit(sc);
     return;
   }
   const dir = KEY_DIRS[e.code];
@@ -4861,10 +3917,10 @@ function isAdminNow(): boolean {
 
 function adminContext(): AdminUiContext {
   const inLobby = isLobby();
-  const inCombat = !inLobby && guest === null && state.encounter !== null && state.phase === 'combat';
+  const inCombat = !inLobby && guest === null && inDanger(state);
   const inRealRun = !inLobby && trainingCtx === null && guest === null && state.phase !== 'dead' && state.phase !== 'escaped';
   return {
-    where: inLobby ? 'lobby' : inCombat ? 'combat' : 'explore',
+    where: inLobby ? 'lobby' : 'explore',
     lobbyTab,
     inRun: inRealRun,
     inCombat,
@@ -5061,13 +4117,13 @@ function runAdminAction(id: AdminActionId): void {
     case 'forceGroggy':
       if (adminForceGroggy(state)) {
         haptic('ok');
-        toast('[GM] 선두 적 즉시 그로기 발동!', 'gold');
+        toast('[GM] 가장 가까운 적 즉시 그로기 발동!', 'gold');
       } else toast('전투 중인 적이 없다', 'err');
       return;
     case 'enemyHp1':
       if (adminSetEnemyHp1(state)) {
         haptic('ok');
-        toast('[GM] 선두 적 HP를 1로 만들었다', 'gold');
+        toast('[GM] 가장 가까운 적 HP를 1로 만들었다', 'gold');
       } else toast('전투 중인 적이 없다', 'err');
       return;
     case 'teleportBoss': {
@@ -5788,11 +4844,6 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   pointerDown(x, y, !touch);
-  // 스크롤북 휠이 열려 있으면: 주문을 누르면 고르고, 다른 곳을 누르면 닫는다
-  if (spellWheel !== null) {
-    closeSpellWheel(spellWheelHoverAt(x, y));
-    return;
-  }
   // [ADMIN_HOOK] 운영자 콘솔 모달 / 플로팅 GM 버튼 최우선 처리
   if (isAdminNow()) {
     const aCtx = adminContext();
@@ -5811,21 +4862,6 @@ canvas.addEventListener('pointerdown', (e) => {
       return;
     }
   }
-  if (classTutorial !== null) {
-    const th = hitClassTutorial(cssW, cssH, classTutorial, x, y);
-    if (th === 'skip') {
-      const wasOnboarding = trainingCtx?.onboarding === true;
-      closeClassTutorial();
-      if (wasOnboarding) finishTraining(true);
-      return;
-    }
-    if (th === 'next') {
-      advanceTutorialStep(TUTORIAL_STEPS[classTutorial.stepIdx]);
-      return;
-    }
-    if (classTutorial.defensePaused) unpauseTutorialDefense();
-  }
-  if (closeCheckCard()) return;
   // 채팅칸 밖을 누르면 키보드를 닫는다 (채팅 화면 안에서는 그대로 둔다)
   if (isTyping() && !(isLobby() && lobbyTab === 'social' && socialUi.view === 'chat')) (document.activeElement as HTMLElement | null)?.blur();
   if (isLobby()) {
@@ -5870,220 +4906,6 @@ canvas.addEventListener('pointerdown', (e) => {
     if (primaryId !== null) return;
     primaryId = e.pointerId;
     onInventoryDown(x, y, touch);
-    return;
-  }
-  if (state.phase === 'combat') {
-    if (inRect(fullscreenButton(cssW, 'combat'), x, y)) return toggleFullscreen();
-    if (trainingCtx !== null) {
-      const th = hitTrainingHud(cssW, cssH, x, y);
-      if (th !== null) {
-        if (th === 'togglePassive') {
-          const next = !(state.trainingPassive === true);
-          state.trainingPassive = next;
-          trainingCtx.stats.passive = next;
-          toast(next ? '딜 체크 모드: 허수아비가 공격하지 않는다' : '패턴 연습 모드: 허수아비가 4종 패턴을 시전한다', 'info');
-        } else if (th === 'groggy') {
-          forceTrainingGroggy(state);
-          for (const ev of state.events) handleEvent(ev);
-          state.events.length = 0;
-        } else if (th === 'reset') {
-          trainingCtx.stats = { ...createTrainingStats(performance.now()), passive: state.trainingPassive === true, nightmare: state.difficulty === 'nightmare' };
-          toast('딜 미터기를 초기화했다', 'info');
-        } else if (th === 'difficulty') {
-          const nm = state.difficulty !== 'nightmare';
-          state.difficulty = nm ? 'nightmare' : 'normal';
-          trainingCtx.stats.nightmare = nm;
-          toast(nm ? '하이롤러 패턴: 나이트메어 패턴과 변형(기억·급습·가짜 표적 등)으로 연습한다' : '일반 패턴으로 연습한다', nm ? 'gold' : 'info');
-        } else if (th === 'guide') {
-          if (classTutorial !== null) closeClassTutorial();
-          else openClassTutorial(state.hero.classId, true);
-        }
-        haptic('tap');
-        return;
-      }
-    }
-    const L = combatLayout(cssW, cssH);
-    if (inRect(L.approach, x, y)) return heroStepMove('approach');
-    if (inRect(L.retreatStep, x, y)) return heroStepMove('retreatStep');
-    for (let i = 0; i < L.actions.length; i++) if (inRect(L.actions[i], x, y)) return heroAction(i, false);
-    if (inRect(L.swap, x, y)) return onSwap();
-    if (inRect(L.potion, x, y)) return useItem('potion');
-    if (inRect(L.axe, x, y)) return useThrowable();
-    if (inRect(L.retreat, x, y)) {
-      retreatOrForfeit();
-      return;
-    }
-    // 적 공격 방어: 아직 판정이 완료되지 않은 활성 패턴만 방어 입력을 받는다 (이미 전송된 잔여 틱은 그로기 클릭을 막지 않음)
-    const ac = currentCheck();
-    if (ac !== null && !judgeFor(ac).sent) {
-      if (isMeleePatternDefense(state)) {
-        const j = judgeFor(ac);
-        if (j.sent) return;
-        if (meleeDefense === null || meleeDefense.checkId !== ac.id || meleeDefense.startTick !== ac.startTick) {
-          meleeDefense = createMeleeDefense(state, ac);
-        }
-        const res = meleeDefenseDown(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), x, y, e.pointerId, performance.now());
-        applyMeleeDefenseResult(res, ac);
-        return;
-      }
-      if (isRangerPatternDefense(state)) {
-        const j = judgeFor(ac);
-        if (j.sent) return;
-        if (rangerIntercept === null || rangerIntercept.checkId !== ac.id || rangerIntercept.startTick !== ac.startTick) {
-          rangerIntercept = createRangerIntercept(state, ac);
-        }
-        const arena = rangerInterceptArena(cssW, cssH, isDefenseWindowless());
-        const now = performance.now();
-        const res = shootRangerTarget(rangerIntercept, arena, state, ac, x, y, simNowMs(), now);
-        slashStart(cssW / 2, cssH - 28, 'ranger');
-        slashMove(res.tx, res.ty);
-        slashEnd();
-        if (res.hit) spawnFx(hasFx('fx_target_lock') ? 'fx_target_lock' : 'fx_hit_phys', res.tx, res.ty, 70 * combatLayout(cssW, cssH).s, { durMs: 380 });
-        if (res.hit) {
-          if (res.allDone) {
-            const g = gradeRangerComplete(rangerIntercept, ac, simNowMs());
-            haptic(g === 'perfect' || g === 'great' ? 'ok' : 'tap');
-            sendGrade(ac, g, 0);
-          } else {
-            haptic('tap');
-          }
-        }
-        return;
-      }
-      if (isRangedDefense(state)) {
-        const arena = rangedArenaRect(cssW, cssH, isDefenseWindowless());
-        const pad = UI.touch ? 24 : 16;
-        if (x >= arena.x - pad && x <= arena.x + arena.w + pad && y >= arena.y - pad && y <= arena.y + arena.h + pad) {
-          if (rangedDodge === null || rangedDodge.checkId !== ac.id || rangedDodge.startTick !== ac.startTick) {
-            rangedDodge = createRangedDodge(ac);
-          }
-          const prevX = arena.x + 6 + rangedDodge.px * (arena.w - 12);
-          const prevY = arena.y + 22 + rangedDodge.py * (arena.h - 28);
-          const nextPos = moveRangedDodgeTo(rangedDodge, arena, x, y);
-          rangedDodge.pointerId = e.pointerId;
-          const style = slashStyleOf(state.hero.classId);
-          slashStart(prevX, prevY, style);
-          slashMove(nextPos.x, nextPos.y);
-          slashEnd();
-          haptic('tap');
-        }
-        return;
-      }
-      const triple = isTripleSlash(ac);
-      if (triple) flushExpiredMultiBeats(ac);
-      const pw = parryWidgetGeom(cssW, cssH, state, triple ? judgeFor(ac).beats.length : 0);
-      if (pw !== null) {
-        if (ac.type === 'multi' && !triple) {
-          flushExpiredMultiBeats(ac);
-          pendulum = { pointerId: e.pointerId, checkId: ac.id, beatIdx: judgeFor(ac).beats.length, pivotX: x, minX: x, maxX: x, offsetX: 0 };
-          return;
-        }
-        // 반드시 중앙 원(코어) 근처를 잡아야 슬링 패링 시작 (목표 원 직접 클릭 우회 차단)
-        const grabR = Math.min(pw.coreR * 1.65, pw.dist * 0.55);
-        if (Math.hypot(x - pw.cx, y - pw.cy) <= grabR && Math.hypot(x - pw.sockX, y - pw.sockY) > pw.sockR * 1.15) {
-          parryDrag = { pointerId: e.pointerId, checkId: ac.id, x, y, inSocket: false };
-          haptic('tap');
-          return;
-        }
-      }
-      return;
-    }
-    // 그로기 상태: 직업별 피니시 기믹 (도적 약점 원 · 전사 꾹 눌러 차징 후 긋기 · 바바리안 위→아래 내려긋기)
-    if (groggyReady()) {
-      const cls = state.hero.classId;
-      if (cls === 'rogue') {
-        const spots = rogueGroggySpots(cssW, cssH, state).filter((s) => !s.hit);
-        let best: { sp: (typeof spots)[number]; d: number } | null = null;
-        for (const sp of spots) {
-          const d = Math.hypot(x - sp.x, y - sp.y);
-          if (d <= sp.r * 1.45 && (best === null || d < best.d)) best = { sp, d };
-        }
-        if (best !== null) {
-          const score = Math.round(Math.max(10, Math.min(100, (1 - best.d / (best.sp.r * 1.15)) * 100)));
-          lastRogueHitPos = { x, y };
-          slashStart(x, y);
-          slashEnd();
-          triggerGroggyHit(score, best.sp.index);
-          return;
-        }
-      } else if (cls === 'warrior') {
-        const wc = warriorChargeCircle(cssW, cssH, state);
-        if (wc !== null && Math.hypot(x - wc.cx, y - wc.cy) <= wc.r * 1.45) {
-          warriorCharge = { pointerId: e.pointerId, startedAt: performance.now(), cx: wc.cx, cy: wc.cy, r: wc.r, exitR: wc.exitR, x, y };
-          swipe = { id: e.pointerId, x0: x, y0: y, used: false };
-          slashStart(x, y);
-          haptic('tap');
-          return;
-        }
-      } else if (cls === 'barbarian') {
-        swipe = { id: e.pointerId, x0: x, y0: y, used: false };
-        slashStart(x, y);
-        return;
-      } else if (cls === 'ranger') {
-        const sn = rangerSnipeRing(cssW, cssH, state, performance.now());
-        if (sn !== null) {
-          const posDist = Math.hypot(x - sn.cx, y - sn.cy);
-          if (posDist <= sn.outerR * 1.45) {
-            const posScore = Math.max(25, Math.min(100, (1 - posDist / (sn.outerR * 1.2)) * 100));
-            const finalScore = Math.round(sn.timingScore * 0.72 + posScore * 0.28);
-            lastRangerAimPos = { x, y };
-            triggerGroggyHit(finalScore);
-            return;
-          }
-        }
-      } else if (cls === 'mage') {
-        const spec = activeConstellation(cssW, cssH, state, spellSelectedAction);
-        const geom = spellCircleGeom(cssW, cssH);
-        if (spec !== null && Math.hypot(x - geom.cx, y - geom.cy) <= geom.r * 1.55) {
-          const now = performance.now();
-          const pts: Pt[] = [{ x, y }];
-          const adv = advanceConstellation(x, y, spec, 0, now, now, pts);
-          if (adv.litNew) haptic('tap');
-          spellDraw = { pointerId: e.pointerId, startedAt: now, litCount: adv.litCount, spec, pts };
-          return;
-        }
-      }
-    }
-    if (mageCircleMode(state) === 'cast') {
-      const spec = activeConstellation(cssW, cssH, state, spellSelectedAction);
-      const geom = spellCircleGeom(cssW, cssH);
-      if (spec !== null && Math.hypot(x - geom.cx, y - geom.cy) <= geom.r * 1.5) {
-        const now = performance.now();
-        const pts: Pt[] = [{ x, y }];
-        const adv = advanceConstellation(x, y, spec, 0, now, now, pts);
-        if (adv.litNew) haptic('tap');
-        spellDraw = { pointerId: e.pointerId, startedAt: now, litCount: adv.litCount, spec, pts };
-        return;
-      }
-    }
-    const mAct = resolveMeleeAttackAction(state, meleeAttackAction);
-    if (mAct !== null) {
-      const now = performance.now();
-      meleeAttack = syncMeleeAttackState(meleeAttack, state, mAct, now);
-      const res = meleeAttackDown(meleeAttack, cssW, cssH, x, y, e.pointerId, now);
-      if (res.handled) {
-        if (res.haptic !== undefined) haptic(res.haptic);
-        if (res.completed === true && res.action !== undefined) {
-          meleeAttackAction = null;
-          meleeAttack = null;
-          pending.push({ kind: 'act', action: res.action, meleeScore: res.score });
-        }
-        return;
-      }
-    }
-    const aim = rangerAimTarget(cssW, cssH, state, performance.now());
-    if (aim !== null) {
-      const dist = Math.hypot(x - aim.cx, y - aim.cy);
-      if (dist <= aim.r * 1.3) {
-        // v2.0: 바로 쏘지 않고 시위를 당긴다 (손을 뗄 때 발사)
-        rangerPull = { id: e.pointerId, at: performance.now(), x0: x, y0: y, x, y };
-        lastRangerAimPos = { x: aim.cx, y: aim.cy };
-        haptic('tap');
-        return;
-      }
-    }
-    swipe = { id: e.pointerId, x0: x, y0: y, used: false };
-    slashStart(x, y, slashStyleOf(state.hero.classId));
     return;
   }
   // 탐험: 지도가 열려 있으면 터치로 닫고, 버튼이면 누른 것을 한다
@@ -6139,7 +4961,6 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (L.sprint !== null && inRect(L.sprint, x, y)) {
-    toggleSprint();
     return;
   }
   if (state.duel === undefined && inRect(L.bag, x, y)) {
@@ -6226,12 +5047,6 @@ canvas.addEventListener('pointermove', (e) => {
     patternMove(x, y, performance.now());
     return;
   }
-  if (meleeAttack !== null) meleeAttackMove(meleeAttack, e.pointerId, x, y);
-  if (rangerPull !== null && rangerPull.id === e.pointerId) {
-    rangerPull.x = x;
-    rangerPull.y = y;
-  }
-  if (spellWheel !== null) spellWheel.hover = spellWheelHoverAt(x, y);
   if (newsUi.drag !== null) {
     newsUi.scroll = Math.max(0, newsUi.drag.s0 - (y - newsUi.drag.y0));
     return;
@@ -6243,201 +5058,6 @@ canvas.addEventListener('pointermove', (e) => {
   if (pad !== null && e.pointerId === pad.id) {
     const L = exploreLayout(cssW, cssH);
     if (L.dpad !== null) pad.dir = dpadDir(L.dpad, x, y);
-  }
-  if (meleeDefense !== null && e.pointerId === meleeDefense.pointerId) {
-    const c = currentCheck();
-    if (c === null || !isMeleePatternDefense(state) || c.id !== meleeDefense.checkId) {
-      meleeDefense = null;
-      return;
-    }
-    if (judgeFor(c).sent) return;
-    const res = meleeDefenseMove(meleeDefense, meleeDefenseArena(cssW, cssH, isDefenseWindowless()), x, y, e.pointerId, performance.now());
-    applyMeleeDefenseResult(res, c);
-    return;
-  }
-  if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) {
-    const c = currentCheck();
-    if (c === null || !isRangedDefense(state) || c.id !== rangedDodge.checkId) {
-      rangedDodge = null;
-      return;
-    }
-    moveRangedDodgeTo(rangedDodge, rangedArenaRect(cssW, cssH, isDefenseWindowless()), x, y);
-    return;
-  }
-  if (parryDrag !== null && e.pointerId === parryDrag.pointerId) {
-    const c = currentCheck();
-    const triple = isTripleSlash(c);
-    if (c !== null && triple && flushExpiredMultiBeats(c)) {
-      parryDrag = null;
-      return;
-    }
-    const pw = parryWidgetGeom(cssW, cssH, state, c !== null && triple ? judgeFor(c).beats.length : 0);
-    if (c === null || pw === null || c.id !== parryDrag.checkId) {
-      parryDrag = null;
-      return;
-    }
-    parryDrag.x = x;
-    parryDrag.y = y;
-    const distToSock = Math.hypot(x - pw.sockX, y - pw.sockY);
-    // 목표 원(소켓)에 판정 창 안으로 도달하면 즉시 발동, 판정 창 이전 조기 투입이면 해제 대기 상태로 유지
-    if (distToSock <= pw.sockR * 1.28) {
-      if (!parryDrag.inSocket) {
-        const hit = triple ? triggerTripleSlashBeat(c, false) : triggerSocketParry(c, false, false);
-        if (hit) {
-          const style = slashStyleOf(state.hero.classId);
-          slashStart(pw.cx, pw.cy, style);
-          slashMove(pw.sockX, pw.sockY);
-          slashEnd();
-          haptic('ok');
-          if (!triple || judgeFor(c).sent) parryDrag = null;
-          else parryDrag.inSocket = false;
-        } else {
-          parryDrag.inSocket = true;
-          haptic('tap');
-        }
-      }
-      return;
-    }
-    if (parryDrag.inSocket && distToSock > pw.sockR * 1.45) {
-      parryDrag.inSocket = false;
-    }
-    // 휩쓸기(swipe)에서 정반대 방향으로 크게 튕기면 즉시 오답 판정
-    if (c.type === 'swipe' && !parryDrag.inSocket) {
-      const oppDot = (x - pw.cx) * Math.cos(pw.angle) + (y - pw.cy) * Math.sin(pw.angle);
-      if (oppDot < -pw.dist * 0.9 && triggerSocketParry(c, true, true)) {
-        haptic('err');
-        parryDrag = null;
-      }
-    }
-    return;
-  }
-  if (pendulum !== null && e.pointerId === pendulum.pointerId) {
-    const c = currentCheck();
-    const pw = parryWidgetGeom(cssW, cssH, state);
-    if (c === null || pw === null || c.id !== pendulum.checkId || c.type !== 'multi') {
-      pendulum = null;
-      return;
-    }
-    if (flushExpiredMultiBeats(c)) {
-      pendulum = null;
-      return;
-    }
-    const curBeatIdx = judgeFor(c).beats.length;
-    if (curBeatIdx !== pendulum.beatIdx) {
-      pendulum.beatIdx = curBeatIdx;
-      pendulum.pivotX = x;
-      pendulum.minX = x;
-      pendulum.maxX = x;
-    }
-    if (x < pendulum.minX) pendulum.minX = x;
-    if (x > pendulum.maxX) pendulum.maxX = x;
-    // 방향 전환 감지: 왼쪽 끝에서 오른쪽으로 돌아서거나 오른쪽 끝에서 왼쪽으로 돌아서면 피벗 자동 갱신
-    if (x - pendulum.minX >= 8 && pendulum.pivotX > pendulum.minX) {
-      pendulum.pivotX = pendulum.minX;
-      pendulum.maxX = x;
-    } else if (pendulum.maxX - x >= 8 && pendulum.pivotX < pendulum.maxX) {
-      pendulum.pivotX = pendulum.maxX;
-      pendulum.minX = x;
-    }
-    pendulum.offsetX = Math.max(-1, Math.min(1, (x - pw.cx) / 72));
-    const dx = x - pendulum.pivotX;
-    const swingPx = UI.touch ? 16 : 20;
-    if (Math.abs(dx) >= swingPx) {
-      const swingDir: SwipeDir = dx < 0 ? 'left' : 'right';
-      if (triggerPendulumBeat(c, swingDir, x, y)) {
-        const j = judgeFor(c);
-        if (j.sent) {
-          pendulum = null;
-        } else {
-          pendulum.beatIdx = j.beats.length;
-          pendulum.pivotX = x;
-          pendulum.minX = x;
-          pendulum.maxX = x;
-        }
-      }
-    }
-    return;
-  }
-  if (swipe !== null && e.pointerId === swipe.id) slashMove(x, y);
-  if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
-    const last = spellDraw.pts[spellDraw.pts.length - 1];
-    if (last === undefined || Math.hypot(x - last.x, y - last.y) >= 4) {
-      if (spellDraw.pts.length < 180) spellDraw.pts.push({ x, y });
-    }
-    const now = performance.now();
-    const adv = advanceConstellation(x, y, spellDraw.spec, spellDraw.litCount, spellDraw.startedAt, now, spellDraw.pts);
-    spellDraw.litCount = adv.litCount;
-    if (adv.completed) {
-      const doneSpec = spellDraw.spec;
-      spellDraw = null;
-      spellFeedback = null;
-      if (doneSpec.action === 'groggy') {
-        triggerGroggyHit(adv.score);
-      } else {
-        spellSelectedAction = null;
-        pending.push({ kind: 'act', action: doneSpec.action, runeScore: adv.score });
-      }
-      haptic('ok');
-      return;
-    }
-    if (adv.litNew) haptic('tap');
-    return;
-  }
-  if (swipe !== null && e.pointerId === swipe.id) {
-    const dx = x - swipe.x0;
-    const dy = y - swipe.y0;
-    const dist = Math.hypot(dx, dy);
-    if (groggyReady()) {
-      const cls = state.hero.classId;
-      if (cls === 'warrior') {
-        // 전사: 차징 원 안에서 눌러 모은 뒤 차징 원 바깥(exitR)을 벗어나면 '승리의 일격' 즉시 발동
-        if (warriorCharge !== null && warriorCharge.pointerId === e.pointerId) {
-          warriorCharge.x = x;
-          warriorCharge.y = y;
-          if (Math.hypot(x - warriorCharge.cx, y - warriorCharge.cy) > warriorCharge.exitR) {
-            const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
-            warriorCharge = null;
-            swipe.used = true;
-            triggerGroggyHit(sc);
-          }
-        }
-      } else if (cls === 'barbarian') {
-        // 바바리안: 위에서 아래로 수직 내려긋기마다 '두개골 분쇄' 1타 (다시 위로 올리면 이어서 내려찍기 가능)
-        if (y < swipe.y0 - 8) {
-          swipe.x0 = x;
-          swipe.y0 = y;
-          swipe.used = false;
-        } else if (!swipe.used) {
-          const minDown = UI.touch ? 48 : 54;
-          if (dy >= minDown && dy >= Math.abs(dx) * 1.05) {
-            const sc = Math.round(Math.min(100, Math.max(35, (dy / 140) * 100)));
-            swipe.used = true;
-            swipe.x0 = x;
-            swipe.y0 = y;
-            triggerGroggyHit(sc);
-          }
-        }
-      } else if (cls !== 'rogue') {
-        // 예외 직업: 몬스터 주변 연속 드래그 난도질
-        const gr = groggyTargetRect(cssW, cssH, state);
-        const stepPx = UI.touch ? 36 : 42;
-        if (dist >= stepPx && (gr === null || inRect(gr, x, y) || inRect(gr, swipe.x0, swipe.y0))) {
-          swipe.x0 = x;
-          swipe.y0 = y;
-          triggerGroggyHit();
-        }
-      }
-    } else if (!swipe.used) {
-      // 마우스·터치 모두 짧게(20px) 그어 경쾌하게 방향 회피한다
-      if (dist > 20) {
-        if (Math.abs(dx) >= Math.abs(dy) * 0.7 && onSwipe(dx > 0 ? 'right' : 'left')) swipe.used = true;
-        else {
-          // 대응할 게 아직 없거나 너무 일렀으면 이 자리부터 다시 잰다 (같은 획으로 계속 그을 수 있게)
-          swipe.x0 = x;
-          swipe.y0 = y;
-        }
-      }
-    }
   }
   if (pointer !== null && e.pointerId === pointer.id) pointer = { id: pointer.id, x, y };
 });
@@ -6464,12 +5084,6 @@ const releasePointer = (e: PointerEvent): void => {
     if (e.type === 'pointerup' && !q.used && Math.hypot(x - q.x0, y - q.y0) < 30 && !mapOpen && !invOpen && state.phase === 'explore' && openSite(state) === null && openGoblinShop(state) === null) tapTile(q.x0, q.y0);
     return;
   }
-  // 스크롤북 버튼을 누른 채 주문 쪽으로 끌어서 떼면 바로 고른다 (그 자리에서 떼면 휠은 열어 둔다)
-  if (spellWheel !== null && spellWheel.via === 'click' && e.type === 'pointerup') {
-    const { x, y } = pointerPos(e);
-    const pick = spellWheelHoverAt(x, y);
-    if (pick !== null) closeSpellWheel(pick);
-  }
   newsUi.drag = null;
   if (e.pointerId === primaryId) {
     if (inventoryActive()) onInventoryUp();
@@ -6480,90 +5094,6 @@ const releasePointer = (e: PointerEvent): void => {
   if (!inventoryActive()) inv.drag = null;
   if (pointer !== null && e.pointerId === pointer.id) pointer = null;
   if (pad !== null && e.pointerId === pad.id) pad = null;
-  if (parryDrag !== null && e.pointerId === parryDrag.pointerId) {
-    const drag = parryDrag;
-    parryDrag = null;
-    if (e.type === 'pointerup') {
-      const c = currentCheck();
-      const triple = isTripleSlash(c);
-      const pw = parryWidgetGeom(cssW, cssH, state, c !== null && triple ? judgeFor(c).beats.length : 0);
-      if (c !== null && pw !== null && c.id === drag.checkId && (c.type !== 'multi' || triple)) {
-        const { x: rx, y: ry } = pointerPos(e);
-        const inSock = drag.inSocket || Math.hypot(rx - pw.sockX, ry - pw.sockY) <= pw.sockR * 1.28;
-        const hit = inSock && (triple ? triggerTripleSlashBeat(c, true) : triggerSocketParry(c, false, true));
-        if (hit) {
-          const style = slashStyleOf(state.hero.classId);
-          slashStart(pw.cx, pw.cy, style);
-          slashMove(pw.sockX, pw.sockY);
-          slashEnd();
-          haptic('ok');
-        }
-      }
-    }
-  }
-  if (pendulum !== null && e.pointerId === pendulum.pointerId) pendulum = null;
-  if (meleeDefense !== null && e.pointerId === meleeDefense.pointerId) meleeDefenseUp(meleeDefense, e.pointerId, performance.now());
-  if (rangedDodge !== null && e.pointerId === rangedDodge.pointerId) {
-    const rc = currentCheck();
-    if (rc !== null && isRangedDefense(state) && rc.id === rangedDodge.checkId) {
-      finishRangedDodgeTap(rangedDodge, rangedArenaRect(cssW, cssH, isDefenseWindowless()), state, rc, simNowMs());
-    }
-    rangedDodge.pointerId = null;
-  }
-  if (spellDraw !== null && e.pointerId === spellDraw.pointerId) {
-    const cur = spellDraw;
-    spellDraw = null;
-    if (cur.spec.action === 'groggy') {
-      const frac = cur.spec.nodes.length > 0 ? cur.litCount / cur.spec.nodes.length : 0;
-      const sc = cur.litCount >= 2 ? Math.max(58, Math.round(52 + frac * 42)) : 65;
-      triggerGroggyHit(sc);
-    } else if (cur.litCount > 0 && cur.litCount < cur.spec.nodes.length) {
-      spellFeedback = { text: `1→${cur.spec.nodes.length}번 별을 끝까지 한 붓으로 이어주세요!`, color: '#ffb08a', until: performance.now() + 950 };
-      haptic('tap');
-    }
-  }
-  if (rangerPull !== null && rangerPull.id === e.pointerId) {
-    const rp = rangerPull;
-    rangerPull = null;
-    const now = performance.now();
-    const aim = rangerAimTarget(cssW, cssH, state, now, rp.at);
-    if (aim !== null && state.phase === 'combat') {
-      const sweetR = aim.r * aim.sweetRatio;
-      const err = aim.ringR <= sweetR ? 0 : aim.ringR - sweetR;
-      let aimScore = Math.max(25, Math.round(100 - (err / (aim.r * 0.85)) * 75));
-      const drawn = rp.y - rp.y0;
-      // 아래로 충분히 당기지 않으면 약한 화살
-      if (drawn < 24 * combatLayout(cssW, cssH).s) aimScore = Math.min(aimScore, 40);
-      pending.push({ kind: 'act', action: 'basic', aimScore });
-      haptic(aimScore >= 80 ? 'ok' : 'tap');
-    }
-  }
-  if (meleeAttack !== null && meleeAttack.chargePointerId === e.pointerId) {
-    const up = pointerPos(e);
-    const res = meleeAttackUp(meleeAttack, e.pointerId, performance.now(), cssW, cssH, up.x, up.y);
-    if (res.handled) {
-      if (res.haptic !== undefined) haptic(res.haptic);
-      if (res.completed === true && res.action !== undefined) {
-        meleeAttackAction = null;
-        meleeAttack = null;
-        pending.push({ kind: 'act', action: res.action, meleeScore: res.score });
-      }
-    }
-  }
-  if (warriorCharge !== null && e.pointerId === warriorCharge.pointerId) {
-    const wcCur = warriorCharge;
-    const { x: rx, y: ry } = pointerPos(e);
-    const sc = Math.round(warriorChargeProgress(performance.now()) * 100);
-    warriorCharge = null;
-    // 차징 원 바깥으로 벗어난 상태에서 손을 뗀 경우에만 발동 (원 안에서 손을 떼면 취소)
-    if (Math.hypot(rx - wcCur.cx, ry - wcCur.cy) > wcCur.exitR && groggyReady() && state.hero.classId === 'warrior') {
-      triggerGroggyHit(sc);
-    }
-  }
-  if (swipe !== null && e.pointerId === swipe.id) {
-    swipe = null;
-    slashEnd();
-  }
 };
 canvas.addEventListener('pointerup', () => patternUp(performance.now()));
 canvas.addEventListener('pointerup', releasePointer);
@@ -6577,14 +5107,6 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     if (guest !== null && guest.stage === 'joining') return;
-    if (!isLobby() && state.phase === 'combat' && Math.abs(e.deltaY) >= 4) {
-      const now = performance.now();
-      if (now - lastWheelMoveAt >= 180) {
-        lastWheelMoveAt = now;
-        heroStepMove(e.deltaY < 0 ? 'approach' : 'retreatStep');
-      }
-      return;
-    }
     if (isLobby() && newsUi.open) {
       newsUi.scroll = Math.max(0, newsUi.scroll + e.deltaY * 0.8);
       return;
@@ -6633,152 +5155,7 @@ function nextCmd(): Cmd {
 
 // ---- 이벤트 → 기록·연출 -------------------------------------------------------
 
-function addPopup(text: string, sub: string, color: string, ms: number): void {
-  const now = performance.now();
-  popups.push({ text, sub, color, born: now, until: now + ms });
-}
-
-function pushFeed(icon: string, actor: string, text: string, color: string): void {
-  combatFeed.unshift({ id: nextFeedId++, icon, actor, text, color, born: performance.now() });
-  if (combatFeed.length > 4) combatFeed.length = 4;
-}
-
-function setBanner(text: string, color: string, ms = 1200): void {
-  const now = performance.now();
-  combatBanner = { text, color, born: now, until: now + ms };
-}
-
-function triggerHitstop(ms = 70): void {
-  const now = performance.now();
-  hitstopFrozenMs = now;
-  hitstopUntil = now + ms;
-}
-
-function spawnCombatVfx(st: GameState, fx: CombatFx, withPopup: boolean): void {
-  if (st.encounter === null) return;
-  const L = combatLayout(cssW, cssH);
-  const dist = st.encounter.distance;
-  const f = 1.06 - (dist - 1) * 0.26;
-  const egSize = L.enemySize * f;
-  if (fx.finisher !== undefined) {
-    const sc = fx.score ?? 70;
-    const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.48;
-    if (fx.finisher === 'rogueStab') {
-      const pos = withPopup && lastRogueHitPos !== null ? lastRogueHitPos : { x: L.enemyX, y: egY };
-      if (withPopup) lastRogueHitPos = null;
-      spawnRogueStab(pos.x, pos.y, sc);
-      if (withPopup && sc >= 85) addPopup('약점 급소!', '정중앙 치명타!', '#ffd24a', 750);
-    } else if (fx.finisher === 'warriorStrike') {
-      const wc = warriorChargeCircle(cssW, cssH, st);
-      spawnWarriorStrike(wc?.cx ?? L.enemyX, wc?.cy ?? egY, wc?.size ?? egSize, sc);
-      if (withPopup) addPopup(sc >= 90 ? '승리의 일격 MAX!' : '승리의 일격!', `차징 ${sc}%`, '#ffd24a', 900);
-    } else if (fx.finisher === 'barbarianCrush') {
-      const bz = barbarianCrushZone(cssW, cssH, st);
-      spawnBarbarianCrush(bz?.cx ?? L.enemyX, bz !== null ? (bz.topY + bz.botY) / 2 : egY, bz?.size ?? egSize, sc);
-    } else if (fx.finisher === 'rangerSnipe') {
-      const sn = rangerSnipeRing(cssW, cssH, st, performance.now());
-      const pos = withPopup && lastRangerAimPos !== null ? lastRangerAimPos : sn !== null ? { x: sn.cx, y: sn.cy } : { x: L.enemyX, y: egY };
-      if (withPopup) lastRangerAimPos = null;
-      spawnRangerSnipe(pos.x, pos.y, sn?.size ?? egSize, sc, true);
-      if (withPopup && sc >= 88) addPopup('심장 관통 급소!', `정밀도 ${sc}%`, '#ffd24a', 850);
-    } else if (fx.finisher === 'mageCollapse') {
-      const gCircle = spellCircleGeom(cssW, cssH);
-      spawnMageSpell(L.enemyX, egY, egSize, sc, true);
-      spawnSpellVfx('arcane', L.enemyX, egY, egSize * 1.15, sc, gCircle.cx, gCircle.cy);
-      if (withPopup && sc >= 85) addPopup('비전 붕괴 완벽!', `오망성 결속 ${sc}%`, '#ffd24a', 900);
-    }
-  } else if (fx.aimGrade !== undefined && fx.aimGrade !== 'quick') {
-    const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
-    const pos = withPopup && lastRangerAimPos !== null ? lastRangerAimPos : { x: L.enemyX, y: egY };
-    if (withPopup) lastRangerAimPos = null;
-    spawnRangerSnipe(pos.x, pos.y, egSize, fx.score ?? 70, false);
-    if (withPopup && fx.aimGrade === 'bullseye') addPopup('급소 조준!', '정중앙 사격!', '#ffd24a', 700);
-  } else if (fx.spellVfx !== undefined) {
-    const gCircle = spellCircleGeom(cssW, cssH);
-    const egY = L.enemyGround - (dist - 1) * cssH * 0.068 - egSize * 0.5;
-    const sc = fx.score ?? (fx.runeGrade === 'quick' ? 70 : 80);
-    if (fx.spellVfx === 'shield') {
-      spawnSpellVfx('shield', L.portrait.x + L.portrait.w * 0.5, L.portrait.y + L.portrait.h * 0.4, Math.max(L.portrait.w * 0.6, 110 * L.s), sc, gCircle.cx, gCircle.cy);
-    } else {
-      spawnSpellVfx(fx.spellVfx, L.enemyX, egY, egSize, sc, gCircle.cx, gCircle.cy);
-    }
-    if (withPopup && fx.runeGrade === 'perfect') addPopup('과충전 시전!', `별자리 결속 ${sc}%`, '#72d8ff', 800);
-  }
-}
-
-/** v1.7 이펙트 스프라이트: 사건마다 알맞은 그림을 띄운다 (그림이 없으면 아무것도 안 함) */
-const DOT_LABELS: ReadonlySet<string> = new Set(Object.values(DEBUFF_LABEL));
-/** 무기별 타격 이펙트 (v1.8: 검은 깔끔한 검기, 도끼는 두개골 부수기, 활은 옆에서 날아오는 꼬리 대신 꽂히는 이펙트) */
-const TRAIL_FX: Record<ClassId, FxName | null> = {
-  warrior: 'fx_sword_qi',
-  barbarian: 'fx_skull_crush',
-  rogue: 'fx_trail_dagger',
-  ranger: 'fx_arrow_pierce',
-  mage: 'fx_trail_magic',
-};
-const SPELL_FX: Record<string, FxName> = { fireball: 'fx_fire', meteor: 'fx_explode', frost: 'fx_ice', lightning: 'fx_bolt', arcane: 'fx_hit_magic' };
-
 function spawnSpriteFxFor(ev: GameEvent): void {
-  const fx = ev.fx;
-  const enc = state.encounter;
-  if (enc !== null && state.phase === 'combat' && fx !== undefined) {
-    const L = combatLayout(cssW, cssH);
-    const d = enc.distance;
-    const egSize = L.enemySize * (1.06 - (d - 1) * 0.26);
-    const ex = L.enemyX;
-    const ey = L.enemyGround - (d - 1) * cssH * 0.068 - egSize * 0.5;
-    const hx = L.portrait.x + L.portrait.w * 0.5;
-    const hy = L.portrait.y + L.portrait.h * 0.45;
-    const hs = Math.max(L.portrait.w * 0.9, 90 * L.s);
-    const jit = (Math.random() - 0.5) * egSize * 0.18;
-    if (fx.target === 'enemy' && (fx.kind === 'hit' || fx.kind === 'crit' || fx.kind === 'blocked')) {
-      const dot = DOT_LABELS.has(fx.label);
-      const cls = state.hero.classId;
-      if (fx.finisher === 'rogueStab') {
-        // 단검 그로기: 약점을 찌른 그 자리에 작게
-        const pos = lastRogueHitPos ?? { x: ex, y: ey };
-        spawnFx(hasFx('fx_stab_point') ? 'fx_stab_point' : 'fx_hit_phys', pos.x, pos.y, egSize * 0.42, { durMs: 300, rot: Math.random() * Math.PI * 2 });
-        return;
-      }
-      if (fx.kind === 'blocked') spawnFx('fx_block', ex, ey, egSize * 0.9);
-      else if (cls === 'warrior' || cls === 'barbarian') {
-        // 검·도끼: 둥근 폭발 불꽃은 빼고 작은 불똥만 (검기·두개골 이펙트가 주인공)
-        if (dot) spawnFx('fx_hit_phys', ex + jit, ey + jit, egSize * 0.4);
-        if (fx.kind === 'crit' || fx.finisher !== undefined) spawnFx('fx_crit', ex, ey, egSize * 0.95, { durMs: 420 });
-      } else {
-        spawnFx(fx.magic === true ? 'fx_hit_magic' : 'fx_hit_phys', ex + jit, ey + jit, egSize * (dot ? 0.45 : 0.75), { rot: Math.random() * Math.PI * 2 });
-        if (fx.kind === 'crit' || fx.finisher !== undefined) spawnFx('fx_crit', ex, ey, egSize * 1.1, { durMs: 480 });
-      }
-      if (!dot && ev.type === 'heroHit' && fx.spellVfx === undefined) {
-        const tr = TRAIL_FX[cls];
-        if (tr === 'fx_trail_magic') spawnFx(tr, ex - egSize * 0.35, ey, egSize * 1.1, { durMs: 320 });
-        else if (tr === 'fx_arrow_pierce') spawnFx(tr, ex + jit, ey + jit, egSize * 0.8, { durMs: 360 });
-        else if (tr === 'fx_skull_crush') spawnFx(tr, ex, ey - egSize * 0.15, egSize * 1.05, { durMs: 480 });
-        else if (tr === 'fx_sword_qi') spawnFx(tr, ex, ey, egSize * 1.2, { durMs: 300, flip: Math.random() < 0.5, rot: (Math.random() - 0.5) * 0.5 });
-        else if (tr !== null) spawnFx(tr, ex, ey, egSize * 1.1, { durMs: 300, flip: Math.random() < 0.5 });
-      }
-    }
-    if (fx.spellVfx !== undefined) {
-      if (fx.spellVfx === 'shield') spawnFx('fx_shield', hx, hy, hs, { durMs: 600 });
-      else {
-        const sp = SPELL_FX[fx.spellVfx];
-        if (sp !== undefined) spawnFx(sp, ex, ey, egSize * (fx.spellVfx === 'meteor' ? 1.5 : 1.25), { durMs: 560 });
-      }
-    }
-    if (fx.target === 'hero') {
-      if (fx.kind === 'heal') spawnFx(fx.magic === true ? 'fx_shield' : 'fx_heal', hx, hy, hs, { durMs: 600 });
-      else if (fx.kind === 'blocked') spawnFx('fx_block', hx, hy, hs * 0.9);
-      else if ((fx.kind === 'hit' || fx.kind === 'crit') && fx.amount > 0) spawnFx('fx_hit_phys', hx + jit * 0.5, hy, hs * 0.8, { rot: Math.random() * Math.PI * 2 });
-    }
-  }
-  if (enc !== null && state.phase === 'combat') {
-    const L = combatLayout(cssW, cssH);
-    const hx = L.portrait.x + L.portrait.w * 0.5;
-    const hy = L.portrait.y + L.portrait.h * 0.45;
-    const hs = Math.max(L.portrait.w * 0.9, 90 * L.s);
-    if (ev.type === 'checkResolved' && ev.grade === 'perfect') spawnFx('fx_perfect', hx, hy, hs * 1.1, { durMs: 480 });
-    if (ev.type === 'perk') spawnFx('fx_buff', hx, hy, hs, { durMs: 600 });
-  }
   const cx = cssW / 2;
   const cy = cssH / 2;
   const big = Math.min(cssW, cssH) * 0.42;
@@ -6793,17 +5170,11 @@ function spawnSpriteFxFor(ev: GameEvent): void {
 function handleEvent(ev: GameEvent): void {
   spawnSpriteFxFor(ev);
   if (ev.squad !== undefined) squadTip(ev.squad, ev.text);
-  if (ev.fx !== undefined) {
-    combatFx.push({ ...ev.fx, born: performance.now() });
-    if (combatFx.length > 24) combatFx.shift();
-    spawnCombatVfx(state, ev.fx, true);
-  }
   switch (ev.type) {
     case 'heroHit': {
       const fx = ev.fx;
       if (fx !== undefined && fx.target === 'enemy') {
         const hitNow = performance.now();
-        lastHeroHitAt = hitNow;
         const crit = fx.kind === 'crit';
         if (trainingCtx !== null && fx.kind !== 'heal') {
           const ts = trainingCtx.stats;
@@ -6814,188 +5185,44 @@ function handleEvent(ev: GameEvent): void {
           if (crit) ts.crits++;
           if (fx.amount > ts.maxHit) ts.maxHit = fx.amount;
         }
-        const blocked = fx.kind === 'blocked';
-        const cleanLabel = fx.label.replace(/ \(치명타\)| \(급소 · 치명타\)| \(막힘\)/g, '');
-        const tag = crit ? '!' : blocked ? ' (막힘)' : '';
-        const dbTag = fx.debuff !== undefined ? ` · ${DEBUFF_LABEL[fx.debuff]}` : '';
-        const col = crit ? '#ffd24a' : fx.debuff !== undefined ? DEBUFF_COLOR[fx.debuff] : blocked ? '#b0a283' : fx.magic === true ? '#9ce8ff' : '#f2e6c8';
-        pushFeed(crit ? '!' : fx.magic === true ? '◈' : '▸', '나', `${cleanLabel} → ${fx.amount}${tag}${dbTag}`, col);
-        setBanner(`${cleanLabel} ${fx.amount}${tag}${dbTag}`, col, 1200);
-        const isCounter = cleanLabel.includes('반격');
-        const isFinisher = fx.finisher !== undefined;
-        const isBasic = cleanLabel.includes('기본 공격') || cleanLabel.includes('조준 사격') || cleanLabel.includes('속사') || cleanLabel.includes('비전탄');
-        if (state.encounter !== null && fx.kind !== 'heal') {
-          const Lh = combatLayout(cssW, cssH);
-          const d = state.encounter.distance;
-          const egSize = Lh.enemySize * (1.06 - (d - 1) * 0.26);
-          const egY = Lh.enemyGround - (d - 1) * cssH * 0.068 - egSize * 0.5;
-          const impKind = blocked ? 'blocked' : crit || isFinisher ? 'crit' : isCounter ? 'counter' : !isBasic ? 'skill' : 'hit';
-          spawnHitImpact(Lh.enemyX, egY, egSize, impKind, col);
-          if (blocked) {
-            triggerHitstop(28);
-            triggerScreenShake(3.2, 100, 0, -2);
-          } else if (crit || isFinisher || isCounter) {
-            triggerHitstop(95);
-            triggerScreenShake(12, 230, 0, -6);
-            triggerHitZoom(1.048, 220);
-          } else if (!isBasic || fx.debuff !== undefined) {
-            triggerHitstop(65);
-            triggerScreenShake(7.5, 180, 0, -4);
-            triggerHitZoom(1.03, 180);
-          } else {
-            triggerHitstop(38);
-            triggerScreenShake(4.8, 130, 0, -2.5);
-            triggerHitZoom(1.016, 130);
-          }
-        }
-        if (classTutorial !== null) {
-          if (isFinisher) advanceTutorialStep('groggy');
-          else if (isBasic) advanceTutorialStep('attack');
-          else if (!isCounter) advanceTutorialStep('skill');
-        }
       }
       break;
     }
     case 'heroAct': {
-      if (classTutorial !== null && state.phase === 'combat' && ev.fx?.kind === 'cast' && !ev.text.includes('다가가기') && !ev.text.includes('물러나기') && !ev.text.includes('기본 공격')) {
-        advanceTutorialStep('skill');
-      }
-      if (state.phase === 'combat' && ev.text.includes('물러나기')) {
-        const isEvade = ev.fx?.kind === 'evade';
-        const col = isEvade ? '#7fe8ff' : '#ffb08a';
-        pushFeed(isEvade ? '◁' : '▼', '나', ev.text, col);
-        setBanner(ev.text, col, 1150);
-      }
       break;
     }
     case 'monsterHit': {
-      const fx = ev.fx;
-      if (fx !== undefined && fx.target === 'hero') {
-        if (fx.kind === 'evade') {
-          pushFeed('◁', '적', '평타 → 회피!', '#7fd8ff');
-          setBanner('적 평타 회피!', '#7fd8ff', 1000);
-        } else {
-          pushFeed('!', '적', `평타 → -${fx.amount}`, '#ff7a6a');
-          setBanner(`적 평타 -${fx.amount}`, '#ff7a6a', 1100);
-          triggerScreenShake(Math.min(13, 5 + fx.amount * 0.16), 190, 0, 5);
-          triggerHitZoom(1.022, 160);
-        }
-      }
       break;
     }
     case 'checkResolved':
       if (ev.fx?.kind === 'evade') {
-        const name = ev.fx.label;
-        addPopup('긴급 회피!', '물러나기 성공', '#7fe8ff', 950);
-        pushFeed('◁', '적', `${name} → 긴급 회피!`, '#7fe8ff');
-        setBanner(`${name} 긴급 회피!`, '#7fe8ff', 1200);
         haptic('ok');
       } else if (ev.grade !== undefined) {
         if (trainingCtx !== null) {
           trainingCtx.stats.defTotal++;
           if (ev.grade === 'perfect') trainingCtx.stats.defPerfect++;
         }
-        const gLab = GRADE_LABEL[ev.grade].toUpperCase();
-        const counter = ev.text.includes('반격');
-        const dmg = ev.fx?.amount ?? 0;
-        const name = ev.fx?.label ?? '적 공격';
-        const col = GRADE_COLOR[ev.grade];
-        const counterTag = state.hero.classId === 'ranger' ? '요격 반격!' : state.hero.classId === 'mage' ? '역장 반격!' : '반격!';
-        addPopup(gLab, counter ? counterTag : '', col, 900);
-        pushFeed(counter ? '!' : '◎', '적', `${name} → ${gLab}${counter ? ` · ${counterTag}` : dmg > 0 ? ` (-${dmg})` : ' · 무효'}`, col);
-        setBanner(counter ? `${gLab}! ${counterTag}` : `${gLab} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}`, col, 1200);
-        if (counter) {
-          triggerHitstop(85);
-          triggerScreenShake(9.5, 195, 0, -4);
-          triggerHitZoom(1.036, 190);
-        } else if (ev.grade === 'miss' && dmg > 0) {
-          triggerScreenShake(Math.min(14, 7 + dmg * 0.15), 220, 0, 6);
-        }
-        advanceTutorialStep('defense');
       }
       break;
     case 'groggy': {
-      const cls = state.hero.classId;
-      const sub =
-        cls === 'rogue'
-          ? '약점 원을 찔러라! (중앙일수록 추가 피해)'
-          : cls === 'warrior'
-            ? '원을 꾹 눌러 차징 후 그어 승리의 일격!'
-            : cls === 'barbarian'
-              ? '위에서 아래로 내려 그어 두개골 분쇄!'
-              : cls === 'ranger'
-                ? '수축 링이 심장에 겹칠 때 클릭 · SPACE로 심장 관통!'
-                : cls === 'mage'
-                  ? '1→5번 별을 한 붓으로 이어 비전 붕괴!'
-                  : '연속 드래그 · 연타로 난도질!';
-      const col = cls === 'rogue' ? '#d8a6ff' : cls === 'barbarian' ? '#ff725e' : cls === 'ranger' ? '#6fe08a' : cls === 'mage' ? '#72d8ff' : '#ffd24a';
-      addPopup('그로기!', sub, col, 1300);
-      pushFeed('◆', '적', '그로기! 피니시 기회', col);
-      setBanner('그로기! 피니시 기회!', col, 1300);
-      triggerHitstop(70);
       break;
     }
     case 'item':
-      if (state.phase === 'combat' && ev.fx?.kind === 'heal') {
-        const isShield = ev.fx.magic === true;
-        const col = isShield ? '#72d8ff' : '#6fe08a';
-        pushFeed(isShield ? '◎' : '+', '나', `${ev.fx.label} → +${ev.fx.amount}`, col);
-        setBanner(`${ev.fx.label} +${ev.fx.amount}`, col, 1100);
-      }
       break;
     case 'swap':
-      if (state.phase === 'combat') {
-        pushFeed('⇄', '나', `${ev.text.replace('무기 교체: ', '')} 교체`, '#8fd0ff');
-      }
       break;
     case 'info':
-      if (state.phase === 'combat' && ev.fx?.target === 'enemy' && ev.fx.kind === 'heal') {
-        pushFeed('+', '적', `${ev.fx.label} +${ev.fx.amount}`, '#6fe08a');
-        setBanner(`${ev.fx.label} +${ev.fx.amount}`, '#6fe08a', 1100);
-      }
-      if (state.phase === 'combat' && performance.now() - lastHeroHitAt < 180) {
-        for (const k of ['bleed', 'poison', 'slow', 'weaken', 'burn'] as const) {
-          const lb = DEBUFF_LABEL[k];
-          if (ev.text.includes(`: ${lb}`)) {
-            const add = ` · ${lb}!`;
-            if (combatBanner !== null && !combatBanner.text.includes(lb)) {
-              combatBanner = { ...combatBanner, text: `${combatBanner.text}${add}` };
-            }
-            if (combatFeed[0] !== undefined && combatFeed[0].actor === '나' && !combatFeed[0].text.includes(lb)) {
-              combatFeed[0] = { ...combatFeed[0], text: `${combatFeed[0].text} (${lb})` };
-            }
-            break;
-          }
-        }
-      }
       break;
     case 'kill': {
-      if (lastLeaderSnap !== null && trainingCtx === null) {
-        const snap = lastLeaderSnap;
-        // 다수 전투에서 후위가 이어지는 경우에만 전투 화면 안에 쓰러짐 연출을 재생 (전투 종료 → 탐험 복귀 시 잔상 방지)
-        if (state.encounter !== null && state.phase === 'combat') {
-          defeatFx = { ...snap, born: performance.now(), life: snap.boss ? 1150 : 620 };
-        } else {
-          defeatFx = null;
-        }
-        if (snap.boss) {
-          triggerScreenShake(14, 280, 0, 5);
-          triggerHitZoom(1.045, 240);
-        }
-      }
       break;
     }
     case 'encounter': {
-      resetCombatUiState();
-      const enc = state.encounter;
-      if (enc !== null && trainingCtx === null) addPopup('조우!', defOf(state, state.monsters[enc.leaderId]).name, '#ffb08a', 1100);
       held.length = 0;
       pointer = null;
       pad = null;
       mapOpen = false;
       invOpen = false;
       inv.drag = null;
-      openClassTutorial(state.hero.classId, false);
       break;
     }
     case 'container':
@@ -7027,15 +5254,9 @@ function handleEvent(ev: GameEvent): void {
       break;
     case 'party':
       toast(ev.text, ev.text.includes('어그로') || ev.text.includes('레이드') ? 'gold' : 'info');
-      if (state.phase === 'combat' && (ev.text.includes('어그로') || ev.text.includes('레이드'))) {
-        pushFeed('◆', '레이드', ev.text, '#ffd27a');
-        setBanner(ev.text, '#ffd27a', 1400);
-      }
       break;
     case 'downed':
-      resetCombatUiState();
       pending.length = 0;
-      addPopup('쓰러졌다', '파티원이 살려 줄 수 있다', '#ff8a72', 1600);
       haptic('heavy');
       held.length = 0;
       pointer = null;
@@ -7044,31 +5265,15 @@ function handleEvent(ev: GameEvent): void {
       mapOpen = false;
       break;
     case 'revived':
-      addPopup('살아났다!', '체력 30%', '#8fe06a', 1400);
       haptic('ok');
       break;
     case 'warn':
       // 네임드·보스·미믹·숨겨진 상자·잠긴 문·보스 기믹: 크게 알린다
-      if ((state.turn === undefined || (!state.turn.fighting && !inDanger(state)))) toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
+      if (state.turn === undefined || (!state.turn.fighting && !inDanger(state))) toast(ev.text, ev.text.startsWith('잠긴 문') ? 'info' : 'gold');
       if (!ev.text.startsWith('잠긴 문')) haptic('heavy');
-      if (ev.text.includes('미믹')) addPopup('미믹!', '보물상자가 덤벼든다', '#ffb08a', 1300);
-      else if (state.phase === 'combat') {
-        const k = ev.text.indexOf('!');
-        const head = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
-        const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
-        const col = ev.text.includes('파괴') || ev.text.includes('차단') || ev.text.includes('파훼') || ev.text.includes('격파') ? '#8fe06a' : '#ff8a72';
-        addPopup(head, sub, col, 1300);
-        pushFeed('!', '보스', ev.text, col);
-        setBanner(ev.text, col, 1400);
-      }
       break;
     case 'perk': {
-      // 퍽 발동: "이름! 설명" → 큰 글씨 + 작은 설명
-      const k = ev.text.indexOf('!');
-      const title = k >= 0 ? ev.text.slice(0, k + 1) : ev.text;
-      const sub = k >= 0 ? ev.text.slice(k + 1).trim() : '';
-      addPopup(title, sub, '#ffd27a', 1100);
-      if (state.phase !== 'combat' && (state.turn === undefined || (!state.turn.fighting && !inDanger(state)))) toast(ev.text, 'gold');
+      if (state.turn === undefined || (!state.turn.fighting && !inDanger(state))) toast(ev.text, 'gold');
       haptic('ok');
       break;
     }
@@ -7082,18 +5287,11 @@ function handleEvent(ev: GameEvent): void {
 }
 
 function tickOnce(): void {
-  if (state.encounter !== null) {
-    const lm = state.monsters[state.encounter.leaderId];
-    if (lm !== undefined && lm.alive) {
-      const ld = defOf(state, lm);
-      lastLeaderSnap = { kind: lm.kind, name: ld.name, color: ld.color, boss: ld.boss === true && lm.kind !== 'stalker' && lm.kind !== 'rival' };
-    }
-  }
   if (state.squad !== null && host !== null) return; // 파티 판은 hostFrame이 돌린다
   const cmd = nextCmd();
   if (cmd !== null) inputLog.push({ tick: state.tick + 1, cmd });
   // [ADMIN_HOOK] 운영자 원킬 준비(정상 시뮬레이션 처치 루트 유지) · 무적 유지
-  if (isAdminNow()) applyAdminOneHitPrep(state, cmd, adminFlags);
+  if (isAdminNow()) applyAdminOneHitPrep(state, adminFlags);
   step(state, cmd);
   if (isAdminNow()) applyAdminGodMode(state, adminFlags);
   if (cmd !== null && state.turn !== undefined && cmd.kind === 'move' && !state.turn.acted) sfx('step');
@@ -7277,19 +5475,7 @@ function frameBody(now: number): void {
   pumpHostPrep(now);
   if (guest !== null) {
     guestFrame(now);
-    if (guest?.stage === 'run') {
-      syncJudge(dt);
-      watchNewCheck(now);
-    }
   } else if (!isLobby()) {
-    const combatPaused = (checkCard !== null && checkCard.paused) || (classTutorial !== null && classTutorial.defensePaused);
-    if (combatPaused) {
-      acc = 0;
-      if (trainingCtx !== null && trainingCtx.stats.firstHitAt > 0) {
-        trainingCtx.stats.firstHitAt += rawDt;
-        trainingCtx.stats.lastHitAt += rawDt;
-      }
-    }
     if (state.duel !== undefined) {
       acc = 0;
       duelFrame(now);
@@ -7299,14 +5485,9 @@ function frameBody(now: number): void {
       acc -= TICK_MS;
       tickOnce();
     }
-    syncJudge(dt);
-    watchNewCheck(now);
   } else {
     acc = 0;
   }
-  popups = popups.filter((p) => p.until > now);
-  combatFx = combatFx.filter((f) => now - f.born < FX_LIFE_MS);
-  if (watchFx.length > 0) watchFx = watchFx.filter((f) => now - f.born < FX_LIFE_MS).slice(-24);
   // 체력 변화로 얼굴 표정을 바꾼다 (전투·붕괴 피해, 물약 모두)
   if (lastHp >= 0 && state.hero.hp < lastHp) hurtAt = now;
   if (lastHp >= 0 && state.hero.hp > lastHp) healAt = now;
@@ -7424,83 +5605,7 @@ function frameBody(now: number): void {
     txt(ctx, `${partyName(guest.leader)}님 기기에서 판이 열린다`, cssW / 2, cssH / 2 + 22, 13, TH.textDim, { align: 'center' });
   } else if (watching()) {
     drawWatch(now);
-  } else if (state.encounter !== null && (state.phase === 'combat' || state.phase === 'dead')) {
-    // v2.0 적 공격 예고가 시작되면 한 번 진동
-    const wu = enemyWindup(state);
-    if (wu !== null && !windupBuzzed) {
-      windupBuzzed = true;
-      haptic('tap');
-    } else if (wu === null) windupBuzzed = false;
-    drawCombat(ctx, cssW, cssH, state, {
-      simMs: simNowMs(),
-      realMs: now,
-      popups,
-      beatGrades: judge !== null ? judge.beats : [],
-      fx: combatFx,
-      pressed: pressedAction,
-      warriorCharge: warriorChargeProgress(now),
-      warriorChargePos: warriorCharge !== null && warriorCharge.pointerId !== -1 ? { x: warriorCharge.x, y: warriorCharge.y } : null,
-      rangerPull: rangerPull !== null ? { at: rangerPull.at, x0: rangerPull.x0, y0: rangerPull.y0, x: rangerPull.x, y: rangerPull.y } : null,
-      feed: combatFeed,
-      banner: combatBanner,
-      fxMs: now < hitstopUntil ? hitstopFrozenMs : now,
-      spellGuide:
-        mageCircleMode(state) !== null
-          ? { selectedAction: spellSelectedAction, litCount: spellDraw?.litCount ?? 0, trail: spellDraw?.pts ?? [], feedback: spellFeedback }
-          : null,
-      parryDrag: parryDrag !== null ? { x: parryDrag.x, y: parryDrag.y, armed: parryDrag.inSocket } : null,
-      pendulumOffset: pendulum !== null ? pendulum.offsetX : 0,
-      rangedDodge,
-      rangerIntercept,
-      meleeAttack,
-      meleeAttackAction,
-      meleeDefense,
-      defenseWindowless: isDefenseWindowless(),
-    });
-    if (state.encounter !== null) {
-      const lm = state.monsters[state.encounter.leaderId];
-      if (lm !== undefined && lm.alive) {
-        const ld = defOf(state, lm);
-        lastLeaderSnap = { kind: lm.kind, name: ld.name, color: ld.color, boss: ld.boss === true && lm.kind !== 'stalker' && lm.kind !== 'rival' };
-      }
-    }
-    if (defeatFx !== null) {
-      if (now - defeatFx.born >= defeatFx.life) defeatFx = null;
-      else drawDefeatFx(ctx, cssW, cssH, defeatFx, now);
-    }
-    drawSlash(ctx, now);
-    drawFxSprites(ctx, now);
-    if (trainingCtx !== null) {
-      drawTrainingHud(ctx, cssW, cssH, trainingCtx.stats, now, classTutorial !== null);
-    }
-    if (classTutorial !== null) {
-      drawClassTutorial(ctx, cssW, cssH, classTutorial, {
-        state,
-        simMs: simNowMs(),
-        realMs: now,
-        meleeDefense,
-        rangerIntercept,
-        rangedDodge,
-        spellSelectedAction,
-      });
-    } else if (checkCard !== null) {
-      if (now > checkCard.until) checkCard = null;
-      else {
-        const introMode = isMeleePatternDefense(state)
-          ? (state.hero.classId as 'warrior' | 'barbarian' | 'rogue')
-          : isRangerPatternDefense(state)
-            ? 'ranger'
-            : isRangedDefense(state);
-        drawCheckIntro(ctx, cssW, cssH, checkCard.type, checkCard.paused, now, introMode);
-      }
-    }
-    if (state.phase === 'dead') {
-      const n = watchableMates();
-      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp, account !== null);
-      if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
-    } else drawFullscreenButton(ctx, fullscreenButton(cssW, 'combat'), isFullscreen());
   } else {
-    if (defeatFx !== null) defeatFx = null;
     drawExplore(ctx, cssW, cssH, state, { seed, realMs: now, hurtAt, healAt, padDir: pad?.dir ?? null, party: state.duel !== undefined ? undefined : mySlot() });
     if (patternActive() && (state.phase !== 'explore' || state.turn === undefined)) cancelPattern();
     tickPattern(now);
@@ -7540,10 +5645,6 @@ function frameBody(now: number): void {
     const aCtx = adminContext();
     drawAdminButton(ctx, cssW, cssH, aCtx);
     if (adminUi.open) drawAdminModal(ctx, cssW, cssH, adminUi, aCtx);
-  }
-  if (spellWheel !== null) {
-    if (scrollbookUsable()) drawSpellWheel(ctx, cssW, cssH, state, spellWheel.hover);
-    else spellWheel = null;
   }
   drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : state.duel !== undefined ? (UI.compact ? 112 : 128) : aimHold !== null ? 98 : 50);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
@@ -7719,7 +5820,6 @@ function startOnline(): void {
           if (p !== null && trainingCtx?.onboarding === true) {
             settings.onboardingDone = true;
             saveSettings();
-            closeClassTutorial();
             finishTraining(false);
           }
           if (p !== null && behind && !isLobby()) {
@@ -7948,7 +6048,6 @@ function onTradeDown(x: number, y: number): void {
     }
   }
 }
-
 
 // ---- 소셜 ------------------------------------------------------------------
 
@@ -8539,7 +6638,6 @@ function enterTraining(onboarding: boolean, borrow: ClassId | null): void {
   placeChatInput(null, '', sendChat);
   inputLog = [];
   pending.length = 0;
-  resetCombatUiState();
   held.length = 0;
   pointer = null;
   pad = null;
@@ -8548,7 +6646,6 @@ function enterTraining(onboarding: boolean, borrow: ClassId | null): void {
   lastHp = -1;
   mapOpen = false;
   invOpen = false;
-  addPopup(onboarding ? '어비스 본 첫 훈련' : '훈련장 입장', onboarding ? '전투 조작을 익힌 뒤 로비로 이동합니다' : '피해를 받지 않는 연습장', '#6fe08a', 1400);
   turnTr = newTurnTraining(onboarding);
   state.trainingPassive = onboarding;
 }
@@ -8608,7 +6705,6 @@ function watchTraining(cmd: Exclude<Cmd, null>): void {
     t.winds = [];
   }
   if (turnTr.step >= TURN_TUT.length) endTurnTutorial(false);
-  else setBanner(`잘했어요! 다음: ${TURN_TUT[turnTr.step].title}`, '#8fd06a', 1200);
 }
 
 /** 훈련장 종료: 아이템·골드·기록 변동 없이 로비 홈으로 즉시 복귀 */
@@ -8618,7 +6714,6 @@ function finishTraining(startLobbyGuide = false): void {
   closeDuel(trainingCtx.duel);
   state = trainingCtx.lobby;
   trainingCtx = null;
-  resetCombatUiState();
   pending.length = 0;
   held.length = 0;
   pointer = null;
@@ -8772,7 +6867,6 @@ function enterDuel(o: Pick<DuelRun, 'mode' | 'd' | 'rank' | 'mind' | 'uid'>, vie
   placeChatInput(null, '', sendChat);
   inputLog = [];
   pending.length = 0;
-  resetCombatUiState();
   held.length = 0;
   pointer = null;
   pad = null;
@@ -8783,8 +6877,6 @@ function enterDuel(o: Pick<DuelRun, 'mode' | 'd' | 'rank' | 'mind' | 'uid'>, vie
   invOpen = false;
   guardTurn = -1;
   guardChain = null;
-  const foe = state.duel?.foe.name ?? '상대';
-  addPopup(`${foe}`, state.duel?.arena ?? '투기장', '#ffd98a', 1700);
   if (o.mode === 'host') sendDuel(null, [], true, true);
 }
 
@@ -8991,7 +7083,6 @@ function tryRematch(): void {
 function resetDuelRun(run: DuelRun): void {
   const now = performance.now();
   Object.assign(run, { queue: [], turnAt: now + 600, guardAt: 0, noteAt: -9999, overAt: 0, heardAt: now, beatAt: now, sentAt: 0, last: null, lastFoe: null, tail: '', again: false, foeAgain: false });
-  resetCombatUiState();
   inputLog = [];
   pending.length = 0;
   held.length = 0;
@@ -8999,8 +7090,6 @@ function resetDuelRun(run: DuelRun): void {
   guardTurn = -1;
   guardChain = null;
   followAt = 0;
-  // 방장은 새 판이, 파티원은 받은 판이 이미 들어와 있다
-  addPopup('한 번 더!', state.duel?.arena ?? '투기장', '#ffd98a', 1700);
 }
 
 function duelAgainAsked(uid: string): void {
@@ -9224,17 +7313,6 @@ function onDuelHostMsg(m: HostMsg): boolean {
   }
 }
 
-/** 후퇴 (훈련장에서는 즉시 로비로) */
-function retreatOrForfeit(): void {
-  if (trainingCtx !== null) {
-    const ob = trainingCtx.onboarding === true;
-    finishTraining(ob);
-    if (ob) toast('로비로 이동했습니다 · 가이드를 따라 출정 준비를 해보세요!', 'info');
-    return;
-  }
-  pending.push({ kind: 'retreat' });
-}
-
 // ---- 파티 플레이 (임시: 아래 partyplay 연결 전) ----------------------------------
 // ---- 파티 플레이 (방장 기기가 서버, WebRTC로 파티원과 직접 연결) ----------------------------
 // 방장: 판 전체를 돌리고 파티원마다 보이는 모습을 매 틱 보낸다. 파티원: 입력만 보내고 받은 모습을 그린다.
@@ -9278,7 +7356,6 @@ let host: HostRun | null = null;
 let watchSlot: number | null = null;
 /** 파티원: 방장이 보내 주는 다른 파티원 모습 */
 let gWatch: { on: boolean; state: GameState | null; name: string } = { on: false, state: null, name: '' };
-let watchFx: FxView[] = [];
 /** 내 판이 끝난 시각 (사망 직후 키 연타로 바로 나가지 않게) */
 let endedAt = -99999;
 
@@ -9692,20 +7769,9 @@ function broadcast(): void {
     if (isDone(P[watchSlot]) || P[watchSlot].gone) {
       const n = nextWatchable(state.me, watchSlot);
       watchSlot = n < 0 ? null : n;
-      watchFx = [];
-      slashClear();
       if (n < 0) toast('남은 파티원이 없다 · 관전을 마쳤다', 'info');
     }
-    if (watchSlot !== null && state.squad !== null) {
-      const back = state.me;
-      saveSlot(state);
-      loadSlot(state, watchSlot);
-      try {
-        for (const ev of P[watchSlot].events) if (ev.fx !== undefined) watchFx.push({ ...ev.fx, born: performance.now() });
-      } finally {
-        loadSlot(state, back);
-      }
-    }
+    if (watchSlot !== null && state.squad !== null) saveSlot(state);
   }
   for (const [uid, slot] of h.slots) {
     if (P[slot].gone || !linkOpen(uid)) continue;
@@ -9714,7 +7780,7 @@ function broadcast(): void {
       sendView(uid, slot, false);
       continue;
     }
-    // 관전 중인 파티원에게는 보고 있는 파티원의 모습과 전투 연출 이벤트를 함께 보낸다
+    // 관전 중인 파티원에게는 보고 있는 파티원의 모습을 보낸다
     let reset = false;
     if (w.slot < 0 || isDone(P[w.slot]) || P[w.slot].gone) {
       const t = nextWatchable(slot, w.slot);
@@ -9728,10 +7794,9 @@ function broadcast(): void {
       w.cache = newCache();
       reset = true;
     }
-    const { v, ev } = viewOf(w.slot, w.cache);
-    const fxEv = ev.filter((e) => e.fx !== undefined);
-    if (reset || v !== null || fxEv.length > 0) {
-      link?.send(uid, { t: 'watch', v: v ?? {}, reset, name: P[w.slot].name, ...(fxEv.length > 0 ? { ev: fxEv } : {}) } satisfies HostMsg);
+    const { v } = viewOf(w.slot, w.cache);
+    if (reset || v !== null) {
+      link?.send(uid, { t: 'watch', v: v ?? {}, reset, name: P[w.slot].name } satisfies HostMsg);
     }
   }
 }
@@ -9869,13 +7934,11 @@ function onHostMsg(m: HostMsg): void {
       guestAbort('방장이 던전을 나갔다');
       return;
     case 'watch':
-      guestWatchView(m.v, m.reset === true, String(m.name).slice(0, 24), Array.isArray(m.ev) ? m.ev : []);
+      guestWatchView(m.v, m.reset === true, String(m.name).slice(0, 24));
       return;
     case 'unwatch':
       if (gWatch.on) toast('남은 파티원이 없다 · 관전을 마쳤다', 'info');
       gWatch = { on: false, state: null, name: '' };
-      watchFx = [];
-      slashClear();
       return;
     default:
       return;
@@ -9883,7 +7946,7 @@ function onHostMsg(m: HostMsg): void {
 }
 
 /** 파티원: 관전 화면 받기 */
-function guestWatchView(v: ViewDelta, reset: boolean, name: string, ev: readonly GameEvent[] = []): void {
+function guestWatchView(v: ViewDelta, reset: boolean, name: string): void {
   if (guest === null || !gWatch.on) return;
   let ws = gWatch.state;
   const before = ws?.tick ?? 0;
@@ -9898,19 +7961,11 @@ function guestWatchView(v: ViewDelta, reset: boolean, name: string, ev: readonly
     ws.rng = 0;
     ws.lootRng = 0;
     ws.mates ??= [];
-    watchFx = [];
-    slashClear();
     acc = 0;
   } else {
     applyView(ws, v);
     const dtTicks = ws.tick - before;
     if (dtTicks > 0) acc = Math.max(0, Math.min(TICK_MS, acc - dtTicks * TICK_MS));
-  }
-  for (const e of ev) {
-    if (e.fx !== undefined) {
-      watchFx.push({ ...e.fx, born: performance.now() });
-      spawnCombatVfx(ws, e.fx, false);
-    }
   }
   gWatch = { on: true, state: ws, name };
 }
@@ -9932,14 +7987,10 @@ function startWatch(): void {
     const n = nextWatchable(state.me);
     if (n < 0) return toast('관전할 파티원이 없다', 'info');
     watchSlot = n;
-    watchFx = [];
-    slashClear();
     return;
   }
   if (guest !== null && link !== null) {
     gWatch = { on: true, state: null, name: '' };
-    watchFx = [];
-    slashClear();
     link.send(guest.leader, { t: 'watch', on: true } satisfies GuestMsg);
   }
 }
@@ -9952,8 +8003,6 @@ function cycleWatch(dir: 1 | -1): void {
     const i = (((watchSlot + dir * k) % P.length) + P.length) % P.length;
     if (i !== state.me && !isDone(P[i]) && !P[i].gone) {
       watchSlot = i;
-      watchFx = [];
-      slashClear();
       return;
     }
   }
@@ -9979,19 +8028,13 @@ function drawWatch(now: number): void {
       drawBackdrop(ctx, cssW, cssH);
       txt(ctx, '파티원 화면을 받는 중…', cssW / 2, cssH / 2, 18, TH.gold, { align: 'center', bold: true, title: true, shadow: true });
     } else {
-      const simMs = ws.tick * TICK_MS + acc + (performance.now() - lastFrame);
-      if (ws.encounter !== null && ws.phase === 'combat') {
-        drawCombat(ctx, cssW, cssH, ws, { simMs, realMs: now, popups: [], beatGrades: [], fx: watchFx, pressed: null });
-        drawSlash(ctx, now);
-      } else {
-        drawExplore(ctx, cssW, cssH, ws, { seed: ws.seed, realMs: now, hurtAt: -99999, healAt: -99999, padDir: null, spectating: true });
-      }
+      drawExplore(ctx, cssW, cssH, ws, { seed: ws.seed, realMs: now, hurtAt: -99999, healAt: -99999, padDir: null, spectating: true });
       const h = ws.hero;
       drawWatchBar(ctx, cssW, cssH, {
         name,
         hp: h.hp,
         maxHp: h.maxHp,
-        status: ws.phase === 'downed' ? '쓰러짐' : ws.phase === 'combat' ? '전투 중' : ws.extract !== null ? '탈출 중' : '',
+        status: ws.phase === 'downed' ? '쓰러짐' : (ws.extract !== null ? '탈출 중' : ''),
         many: hostView && matesStillIn() > 1,
         host: host !== null,
         now,
@@ -10111,7 +8154,6 @@ function guestStart(run: string, v: ViewDelta): void {
   guest.stage = 'run';
   inputLog = [];
   pending.length = 0;
-  resetCombatUiState();
   held.length = 0;
   pointer = null;
   pad = null;
@@ -10215,14 +8257,12 @@ function guestDropDead(): void {
   const g = guest;
   if (g === null || g.stage !== 'run') return;
   gWatch = { on: false, state: null, name: '' };
-  watchFx = [];
   state.encounter = null;
   state.extract = null;
   state.hero.hp = 0;
   state.phase = 'dead';
   state.endReason = '연결 끊김';
   setGuestDown(0, 0);
-  resetCombatUiState();
   finalizeRun();
   guest = null;
   toast('내 쪽 연결이 끊겨 사망으로 처리됐다 · 들고 간 것을 잃었다', 'err');
@@ -10279,7 +8319,6 @@ function leaveNow(): void {
   const wasDead = state.phase === 'dead';
   watchSlot = null;
   gWatch = { on: false, state: null, name: '' };
-  watchFx = [];
   openLobby(state.hero.classId, wasDead ? 'home' : 'gear');
   syncLink();
 }
@@ -10293,15 +8332,6 @@ window.addEventListener('blur', () => {
   held.length = 0;
   newsUi.drag = null;
   inv.drag = null;
-  swipe = null;
-  parryDrag = null;
-  pendulum = null;
-  spellDraw = null;
-  warriorCharge = null;
-  if (meleeAttack !== null) meleeAttack.chargePointerId = null;
-  if (meleeDefense !== null && meleeDefense.pointerId !== null) meleeDefenseUp(meleeDefense, meleeDefense.pointerId);
-  if (rangedDodge !== null) rangedDodge.pointerId = null;
-  slashEnd();
   pointerUp(true);
 });
 
@@ -10346,7 +8376,6 @@ function preloadDungeonAssets(): void {
 }
 preloadLobbyBg();
 preloadUiIcons();
-preloadPortraitImages();
 preloadSkillIcons();
 preloadPerkIcons();
 preloadThemeBanners();
