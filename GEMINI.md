@@ -167,7 +167,6 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 - 난수는 `state.rng`(전투·페이즈), `state.lootRng`(드랍), 던전 채우기 전용 rng를 **용도별로** 쓴다. **기존 난수 호출의 순서와 횟수를 바꾸지 않는다**(바꾸면 같은 시드의 던전·드랍이 달라진다). 새 난수가 필요하면 기존 흐름 끝에 더하거나 별도 rng를 만든다.
 - 시간은 **고정 틱**이다: `TICK_MS = 100`, 쿨타임·지속시간은 **정수 틱**으로 센다. 행동 게이지는 `GAUGE_MAX = 1000`.
 - sim은 화면을 모른다. 화면에 보일 일은 `state.events`에 이벤트로 남기고(`log(...)`), `main.ts`가 소비해서 토스트·진동·효과로 보여 준다.
-- 판정(`src/judge.ts`)은 클라이언트 로컬 시계로 하고 sim에는 **등급만** 넘긴다.
 
 ### 4.2 `GameState`와 파티 동기화
 
@@ -200,7 +199,6 @@ muse는 git·npm 명령을 못 쓴다. 그래서 **점검은 GitHub Actions("점
 - **글자 크기는 `fontPx()`가 정한다**(layout.ts): 옵션 '글자 크기' 배율(`UI.fontScale`)과 PC 작은 글씨 보정이 여기서 들어간다. `ctx.font`를 직접 쓸 때도 `fontPx()`/`font()`를 거친다(그래야 옵션이 먹는다). 글자가 커져도 넘치지 않게 `fit`·`drawLineBlock`을 쓴다.
 - **회색 글씨는 `T.textDim`·`T.textFaint`만** 쓴다(QA 3차에 밝게 바꿈). 새 회색을 만들지 않는다. 숫자·값은 밝은 `T.text`, 이름표는 `T.textDim`.
 - **줄을 늘리기보다 옆으로 나열한다** (QA 3차 9-2: "줄바꿈 말고 UI 안에서 옆쪽에도"). 능력치 창(`render/inventory.ts drawStats`)처럼 칸으로 나눈다.
-- **판정 UI는 리듬 노트 방식**(둥근 노트 → 둥근 과녁, `render/combat.ts drawCheckOverlay`). 네모 키 그림·좁혀 오는 네모 테두리로 되돌리지 않는다(사용자: "사각형이라 이상하다").
 - `shadowBlur`는 쓰지 않는다(모바일 성능).
 - 판정 시각 신호는 소리 없이도 보이게 한다(접근성 원칙).
 - **이모지·장식 기호 전면 금지 (v0.85~, 2026-12-18부터 문서·보고서·커밋 메시지까지, 4.10):** `src/` 코드(UI 문구·토스트·피드·버튼·패치노트·주석 포함)에 유니코드 이모지 및 딩뱃 장식 기호(`U+1F000~U+1FAFF`, `U+2600~U+27BF`)를 넣지 않는다. 아이콘이 필요하면 `public/assets/ui/*.webp` 손그림 아이콘을 사용하고, 텍스트 구분에는 한국어 라벨 또는 단색 기호(`◆`·`◈`·`◎`·`×`·`⇄`·`·`)만 쓴다. `scripts/check-diff.mjs`가 자동 차단한다.
@@ -317,12 +315,11 @@ src/
   merchants.ts       상인 3명·우호도·의뢰
   duel.ts            투기장 1:1 (v7.2): 동시에 고르고 한꺼번에 부딪힌다 · duelAi.ts 검투사의 버릇
   ads.ts             보상형 광고 (지금은 5초 테스트 창)
-  judge.ts           스킬체크 판정 (클라이언트 시계)
   patchNotes.ts      패치노트 (맨 위 항목 = 게임 버전). 순수 데이터만(import 금지): vite.config.ts가 맨 위 항목만 첫 화면에 넣고(__PATCH_LATEST__), 전문은 소식 창을 열 때 import()로 불러온다. 개발 서버에서는 맨 위 항목을 바꾸면 서버를 다시 켜야 반영된다
   crashGuard.ts      전역 오류 보호: 프레임 오류를 잡아 루프를 이어 가고, 계속되면 오류 화면 (v0.91). 시작 전 실패는 index.html의 #bootfail
   sim/               (핵심) 순수 시뮬레이션 (4.1 규칙)
     sim.ts           탐험 진행·조우·로비 명령·createGame/enterDungeon·방/문
-    combat.ts        전투 전체 (행동·스킬·스킬체크·디버프·퍽 발동·사망)
+    combat.ts        피해 계산 (스킬·디버프·퍽 발동·사망) · turn.ts 턴 진행
     phases.ts        4페이즈 붕괴·탈출구·탈출 충전·추격자
     populate.ts      입장 시 던전 채우기 (몬스터 등급·보스·네임드·상자·미믹·잠긴 방·이벤트)
     dungeon.ts       맵 생성 (방·복도) / world.ts 몬스터 이동 / vision.ts 안개 시야
@@ -337,11 +334,11 @@ src/
     bossStage.ts     보스 세 단계 규칙: 단계별 이름·도움말, 단계마다 바뀌는 바닥과 큰 기술 (v6.3)
     constants.ts     상수 / rng.ts 시드 난수 / types.ts 모든 타입 / util.ts
   render/            Canvas 렌더러 (theme.ts가 공통 위젯)
-    render.ts 탐험 화면·결과 화면 / combat.ts 전투 화면 / overlays.ts 지도 등
+    render.ts 위에서 본 화면·결과 화면 / fps.ts · fpsGl.ts · fpsCast.ts 1인칭 화면 / overlays.ts 지도 등
     inventory.ts 가방·루팅·끌어다 놓기 / lobby.ts 로비 홈·직업 탭·상인
     hideout.ts 은신처 탭 / social.ts·trade.ts·news.ts 소셜·거래·확성기 / portrait.ts 얼굴
     codexUi.ts 도감·업적 화면 (v6.4) / faceUi.ts 초상화 창 (v6.5) / bossArt.ts 보스 단계 장면 (v6.3)
-    layout.ts 화면 배치 공통(fontPx·글자 크기 배율) / sitePrompt.ts 이벤트 창 / spectate.ts 관전 / slash.ts 베기 연출
+    layout.ts 화면 배치 공통(fontPx·글자 크기 배율) / sitePrompt.ts 이벤트 창 / spectate.ts 관전
     quests.ts 의뢰 빠른 보기 (탐험 칩·로비 창, v0.24)
   online/            Firebase (로그인·저장·경매장·거래·친구·채팅·결투·파티 연결) + p2p.ts(WebRTC)
   net/sync.ts        파티 동기화 (바뀐 부분만 전송)
@@ -387,6 +384,7 @@ firestore.rules      Firestore 보안 규칙 (콘솔에 직접 게시)
 | v7.5 | **claude-051 (Claude, 최적화)**: 확성기 창은 보는 곳까지만 줄을 나눈다(`render/news.ts` `linesFor`) · 파티 통신은 `hero`와 `turn`을 안쪽 칸마다 비교한다(`net/sync.ts` `SUBS`, `ViewDelta.o`) · 서 있을 때 벽·바닥은 지난 그림을 다시 쓴다(`render/fps.ts` `drawRays` · `sceneSum`: **바닥 표시나 벽 그림에 새로 움직이는 것을 넣으면 `LIVE_FLAG`에도 넣는다**) · 채팅은 접속 뒤의 말만 듣는다(`online/social.ts` `listenNew`). 규칙 파일과 그림은 그대로 |
 | v7.5.1 | **claude-052 (Claude, 그림 반영)**: neon-082(몬스터 6 · 동료 front/back 10)와 neon-083(방 6 · 층 목표 4 · 동료 side/down 10)을 그대로 넣었다. 코드는 바뀌지 않았다. 밀린 그림 요청은 없다 |
 | v7.6 | **claude-053 (Claude, 벽과 바닥 해상도)**: 벽 · 바닥 · 천장을 WebGL2로 그린다(`render/fpsGl.ts`: 점마다의 색, `render/fps.ts` `castGl` · `castColumn`: 세로줄마다의 벽 거리). 쓸 수 없는 기기는 예전 `castRays`로 그린다. **바닥 표시나 벽 모습을 바꿀 때는 `castRays`와 `fpsGl.ts`의 그림 규칙을 함께 고친다.** `assets/fps` 그림은 1024px까지 그대로 쓴다 · 시험용 주소 `?gl=0`(예전 방식) `?gl=1`(느린 흉내라도 새 방식) |
+| v7.7 | **claude-054 (Claude, 옛 전투 코드 정리)**: 실시간 전투의 화면과 입력을 모두 지웠다(`judge.ts` · `render/`의 `combat · slash · meleeDefense · meleeAttack · rangedDefense · rangerDefense · spellCircle · monsterArt · affix`). 피해 · 퍽 계산은 `sim/combat.ts`에 남아 턴제가 쓴다(`turnFight`) · `state.party`(옛 파티)는 늘 null이고 파티는 `state.squad`다 · 초상화는 처음 보일 때 받는다 · 효과 그림은 `fxSprites.ts`의 `ALL_FX`에 적은 것만 받는다. **안 받는 그림 파일(효과 26장, 보스 자세 12장)은 저장소에 남아 있다** |
 | v6.9 | **claude-045 (Claude, 층 목표)**: `sim/goals.ts`(목표 다섯 `GOALS` · 놓기 `placeGoal` · 진행 `stepGoal` · 보상 `BOONS`/`takeBoon`, `GameState.goal` · `Hero.boons`/`blessPct` · `Monster.mark`) · `render/goalArt.ts`(모습: `props/seal_stone · seal_broken · cage · goal_altar.webp`가 있으면 그것을 쓴다) |
 | v6.8 | **claude-044 (Claude, 시야·지도·편의)**: `src/walk.ts`(길 찾기·자동 탐험·아는 곳) · `sim/forecast.ts`(예상 피해: 판을 베껴 셈, 진짜 난수는 안 씀) · `overlays.ts` `mapView`(지도 배치·확대·단추) · `fps.ts` `setFpsView`(시야 폭·밝기) · `main.ts` `stepFollow`(적 따라보기)·`stepCloser`(다가가기)·`lookDrag`(밀어 돌기). 전투 규칙은 그대로 |
 | v6.7 | **claude-043 (Claude, 나이트메어 무리)**: v6.6의 무리·협동 행동·순찰대·정예 특성을 나이트메어에도 적용 — `squads.ts` `ROOM_FOES_NM`(층별 적 수)·`TRAIT_PCT_NM`(특성 확률), `tactics.ts` `teamwork`가 난이도를 가리지 않는다 |

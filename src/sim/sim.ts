@@ -2,10 +2,9 @@ import { stepRooms } from './rooms';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
 import { deed } from './deeds';
 import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
-import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, RANGED_ENCOUNTER_RANGE, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+import { GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
-import { isRealBoss } from './boss';
-import { currentWeapon, debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, stepCombat, tickHeroCooldowns, tickHeroDebuffs, trySwap, turnFight, turnFightEnd, useItem } from './combat';
+import { debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, trySwap, turnFight, turnFightEnd, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
 import {
   accessibleContainer,
@@ -36,7 +35,7 @@ import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
 import { frontTarget, useFront, type FrontKind } from './devices';
 import { torchesOf } from './torch';
 import { downedMate, eachHero, heroAt, mateAt } from './heroes';
-import { emptyFog, firstExitTick, initPhases, isInFog, isLastPhase, openExitAt, stepPhases, updateExtraction } from './phases';
+import { emptyFog, firstExitTick, initPhases, isInFog, isLastPhase, openExitAt } from './phases';
 import { emptyMods } from './perks';
 import { addTrainXp, emptyCamp } from './camp';
 import { populateDungeon } from './populate';
@@ -46,7 +45,7 @@ import { deriveStats } from './stats';
 import type { TurnState, AdvHero, CampBonus, Cmd, Dir, EquipSlot, GameState, Hero, InputLogEntry, Item, Monster, Phase, Room, RunInfo } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight, isVisible, revealAround } from './vision';
-import { monsterAt, stepWorldMonsters } from './world';
+import { monsterAt } from './world';
 import { defOf } from './monsters';
 
 export interface GameOptions {
@@ -413,7 +412,6 @@ export function createDuel(opts: { seed: number; classId: ClassId; loadout: Part
     debuffs: [],
   };
   state.monsters = [m];
-  startEncounter(state, m, 1, false);
   state.events.length = 0;
   return state;
 }
@@ -582,19 +580,13 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.hero.pkRun = { held: [state.hero.classId] };
   state.hero.pk = {};
   ensureGoldPouch(state);
-  if (state.party === null) {
-    // v5.0: 혼자 하는 던전은 세 층
-    state.run = run ?? newRun('none', null);
-    baseLengths.set(state, state.phaseLengths);
-    loadFloor(state, 1);
-  } else {
-    populateDungeon(state);
-    initPhases(state);
-    revealByMapTable(state);
-  }
+  // v5.0: 혼자 하는 던전은 세 층
+  state.run = run ?? newRun('none', null);
+  baseLengths.set(state, state.phaseLengths);
+  loadFloor(state, 1);
   state.phase = 'explore';
   // v3.0: 혼자 하는 던전은 턴제
-  state.turn = state.party === null ? newTurn() : undefined;
+  state.turn = newTurn();
   if (state.turn !== undefined) state.turn.facing = openView(state);
   state.events.length = 0;
   const first = firstExitTick(state);
@@ -741,20 +733,7 @@ export function descend(state: GameState, fell: boolean): void {
 export function step(state: GameState, cmd: Cmd): void {
   if (phaseOf(state) === 'lobby') return;
   state.events.length = 0;
-  if (state.turn !== undefined) {
-    stepTurn(state, cmd);
-    return;
-  }
-  state.tick++;
-  if (isOver(state)) return;
-  tickHeroCooldowns(state.hero);
-  tickHeroDebuffs(state);
-  if (isOver(state)) return;
-  stepPhases(state);
-  if (isOver(state)) return;
-  if (phaseOf(state) === 'combat') stepCombat(state, cmd);
-  else stepExplore(state, cmd);
-  checkCleared(state);
+  if (state.turn !== undefined) stepTurn(state, cmd);
 }
 
 export function checkCleared(state: GameState): void {
@@ -870,12 +849,6 @@ function isOver(state: GameState): boolean {
 
 export { isOver as isRunOver };
 
-function stepExplore(state: GameState, cmd: Cmd): void {
-  exploreCmd(state, cmd);
-  stepWorldMonsters(state, null);
-  exploreAfter(state);
-}
-
 export function exploreCmd(state: GameState, cmd: Cmd): void {
   const h = state.hero;
   if (h.encounterImmune > 0) h.encounterImmune--;
@@ -959,21 +932,12 @@ function applyInfernoLavaHazard(state: GameState): void {
   }
 }
 
-export function exploreAfter(state: GameState): void {
-  if (phaseOf(state) === 'explore' && state.tick % 20 === 0) applyInfernoLavaHazard(state);
-  if (phaseOf(state) === 'explore') detectEncounter(state);
-  if (state.party === null) updateSeen(state);
-  if (phaseOf(state) === 'explore') updateExtraction(state);
-}
-
 function moveStep(state: GameState, dir: Dir): void {
   const h = state.hero;
   if (!movePlayer(state, dir)) return;
   h.moveGauge -= GAUGE_MAX;
   if (!h.sprint || h.winded || h.stamina < SPRINT_COST) return;
   if (openExitAt(state, h.x, h.y) !== undefined) return;
-  detectEncounter(state);
-  if (phaseOf(state) !== 'explore') return;
   if (!movePlayer(state, dir)) return;
   h.stamina -= SPRINT_COST;
   addTrainXp(state, 'endurance', 1);
@@ -1077,7 +1041,7 @@ function wakeMimic(state: GameState, containerId: number, x: number, y: number):
   m.active = true;
   state.monsters.push(m);
   state.events.push({ type: 'warn', text: '보물상자가 입을 벌렸다! 미믹이다' });
-  startEncounter(state, m, 1, true);
+  startEncounter(state, m);
 }
 
 function enterRoomIfNeeded(state: GameState): void {
@@ -1338,30 +1302,6 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
     return 'bonus';
   }
   return spent ? 'spent' : 'free';
-}
-
-function detectEncounter(state: GameState): void {
-  if (state.turn !== undefined) return;
-  const h = state.hero;
-  if (h.encounterImmune > 0) return;
-  let leader: Monster | null = null;
-  let best = 99;
-  const range = currentWeapon(h).ranged ? RANGED_ENCOUNTER_RANGE : ENCOUNTER_RANGE;
-  for (const m of state.monsters) {
-    if (!m.alive || !m.active || m.regroup > 0) continue;
-    const canRaidJoin = state.party !== null && isRealBoss(m) && m.engaged >= 0 && m.engaged !== state.me;
-    if (m.engaged >= 0 && m.engaged !== state.me && !canRaidJoin) continue;
-    const d = manhattan(m.x, m.y, h.x, h.y);
-    const effRange = canRaidJoin ? Math.max(range, RANGED_ENCOUNTER_RANGE) : range;
-    if (d > effRange || !isVisible(state, m.x, m.y)) continue;
-    if (d < best || (d === best && leader !== null && m.id < leader.id)) {
-      best = d;
-      leader = m;
-    }
-  }
-  if (leader === null) return;
-  const raidJoin = state.party !== null && isRealBoss(leader) && leader.engaged >= 0 && leader.engaged !== state.me;
-  startEncounter(state, leader, best, raidJoin ? false : !leader.seen && best === 1);
 }
 
 export function updateSeen(state: GameState): void {

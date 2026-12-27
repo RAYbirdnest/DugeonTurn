@@ -398,8 +398,7 @@ function drawMate(ctx: CanvasRenderingContext2D, m: MateView, x: number, y: numb
       ctx.strokeStyle = '#b9e0ff';
       ctx.stroke();
     }
-    drawBar(ctx, x - ts * 0.35, y + ts * 0.42, ts * 0.7, m.hp / Math.max(1, m.maxHp), m.phase === 'combat' ? '#e0602a' : '#5fbf5a', 3);
-    if (m.phase === 'combat') txt(ctx, '전투', x + ts * 0.38, y - ts * 0.55, 9.5, '#ffb08a', { bold: true });
+    drawBar(ctx, x - ts * 0.35, y + ts * 0.42, ts * 0.7, m.hp / Math.max(1, m.maxHp), '#5fbf5a', 3);
   }
   txt(ctx, m.name, x, y - ts * 0.85, 10, '#b9e0ff', { align: 'center', bold: true, shadow: true });
   ctx.restore();
@@ -435,10 +434,9 @@ function drawOffscreenMatePointers(ctx: CanvasRenderingContext2D, w: number, h: 
     const angle = Math.atan2(dy, dx);
     const dist = Math.abs(m.x - state.hero.x) + Math.abs(m.y - state.hero.y);
     const downed = m.phase === 'downed';
-    const combat = m.phase === 'combat';
     const urgent = downed && m.downTicks < DOWN_TURNS * 0.3;
     const pulse = downed ? 0.65 + 0.35 * Math.sin(now / (urgent ? 110 : 180)) : 1;
-    const col = downed ? '#ff5a4a' : combat ? '#ffb066' : '#8fd8ff';
+    const col = downed ? '#ff5a4a' : '#8fd8ff';
     const r = downed ? (UI.compact ? 19 : 21) : UI.compact ? 15 : 17;
 
     ctx.save();
@@ -496,7 +494,6 @@ function drawOffscreenMatePointers(ctx: CanvasRenderingContext2D, w: number, h: 
         ctx.fill();
         txt(ctx, cls.short, px, py + 1, 10, '#ffffff', { align: 'center', bold: true, baseline: 'middle', maxPx: 12 });
       }
-      if (combat) txt(ctx, '!', px + r * 0.72, py - r * 0.72, 11, '#ffb066', { align: 'center', bold: true, baseline: 'middle', shadow: true, maxPx: 13 });
     }
 
     // 이름·거리(쓰러짐은 남은 구조 시간) 라벨
@@ -514,7 +511,7 @@ function drawOffscreenMatePointers(ctx: CanvasRenderingContext2D, w: number, h: 
     ctx.strokeStyle = downed ? 'rgba(255,90,74,0.85)' : 'rgba(143,216,255,0.45)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    txt(ctx, fit(ctx, labelStr, lw - 8, 10, true, false, 12), lx, ly + lh / 2 + 0.5, 10, downed ? '#ffd6c8' : combat ? '#ffd8a8' : '#d8eeff', { align: 'center', bold: true, baseline: 'middle', maxPx: 12 });
+    txt(ctx, fit(ctx, labelStr, lw - 8, 10, true, false, 12), lx, ly + lh / 2 + 0.5, 10, downed ? '#ffd6c8' : '#d8eeff', { align: 'center', bold: true, baseline: 'middle', maxPx: 12 });
     ctx.restore();
   }
 }
@@ -682,7 +679,7 @@ function drawMatesHud(ctx: CanvasRenderingContext2D, state: GameState, info: Exp
     }
     txt(ctx, fit(ctx, m.name, Math.max(16, w - fs - 16 - stW), 11, true, false, mateMax), tx, y + 3, 11, '#b9e0ff', { bold: true, maxPx: mateMax });
     if (status !== '') txt(ctx, fit(ctx, status, stW, 10, true, false, stMax), 4 + w - 6, y + 3, 10, m.phase === 'downed' ? '#ff9a7a' : m.phase === 'escaped' ? T.arcane : m.wantDown || (busy && !m.acted) ? '#ffd98a' : T.textDim, { align: 'right', bold: true, maxPx: stMax });
-    if (m.phase === 'explore' || m.phase === 'combat') meter(ctx, tx, y + fs - 8, w - fs - 16, 6, m.hp / Math.max(1, m.maxHp), m.hp / Math.max(1, m.maxHp) > 0.3 ? '#5fbf5a' : '#e04a3a', `mate.${m.uid}`);
+    if (m.phase === 'explore') meter(ctx, tx, y + fs - 8, w - fs - 16, 6, m.hp / Math.max(1, m.maxHp), m.hp / Math.max(1, m.maxHp) > 0.3 ? '#5fbf5a' : '#e04a3a', `mate.${m.uid}`);
     if (state.turn !== undefined && info.spectating !== true && dist > 1 && !m.gone && m.phase !== 'escaped' && m.phase !== 'dead') {
       // 내가 보는 쪽을 위로 두었을 때 동료가 있는 쪽
       const a = Math.atan2(m.y - state.hero.y, m.x - state.hero.x) - fpsAngle();

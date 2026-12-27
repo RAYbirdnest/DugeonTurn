@@ -198,7 +198,6 @@ export const DIFFICULTY_LABEL: Record<Difficulty, string> = { normal: '일반', 
 export const TIER_LABEL: Record<MonsterTier, string> = { normal: '일반', elite: '엘리트', nightmare: '나이트메어' };
 export const TIER_COLOR: Record<MonsterTier, string> = { normal: '#c8c8c8', elite: '#ffcf4a', nightmare: '#ff3a6a' };
 
-export const GRADE_LABEL: Record<Grade, string> = { perfect: 'Perfect', great: 'Great', good: 'Good', bad: 'Bad', miss: 'Miss' };
 /** 좋은 순서 (판정 계산·UI 공통) */
 export const GRADE_ORDER: readonly Grade[] = ['perfect', 'great', 'good', 'bad', 'miss'];
 
@@ -224,14 +223,6 @@ export const POISON_MAX_STACKS = 3;
 function db(kind: DebuffKind, sec: number, power = 0): DebuffSpec {
   return { kind, ticks: sec * 10, power };
 }
-
-export const CHECK_LABEL: Record<CheckType, string> = {
-  swap: '스왑',
-  swipe: '드래그',
-  multi: '연속 터치',
-  parry: '타이밍 받아치기',
-  support: '터치',
-};
 
 // ---- 무기 ------------------------------------------------------------------
 

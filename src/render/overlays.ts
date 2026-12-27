@@ -407,12 +407,11 @@ export function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       ctx.restore();
       text(ctx, `${m.name} · 구조 ${m.downTicks}턴`, mx, my - r - 12, 11, '#ff9a8a', 'center', true);
     } else {
-      const combat = m.phase === 'combat';
       ctx.beginPath();
       ctx.arc(mx, my, r, 0, Math.PI * 2);
-      ctx.fillStyle = combat ? '#ffb066' : '#8fd8ff';
+      ctx.fillStyle = '#8fd8ff';
       ctx.fill();
-      text(ctx, combat ? `[전투] ${m.name}` : m.name, mx, my - r - 11, 11, combat ? '#ffd6a8' : '#b9e0ff', 'center', true);
+      text(ctx, m.name, mx, my - r - 11, 11, '#b9e0ff', 'center', true);
     }
   }
   // 층 목표 (안 가 본 곳이라도 자리는 안다)

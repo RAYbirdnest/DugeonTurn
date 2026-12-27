@@ -640,7 +640,7 @@ function ambush(state: GameState, forcedKind?: MonsterKind): void {
     const m = createMonster(state.monsters.length, kind, x, y, state.roomOf[y * state.width + x], state.difficulty === 'nightmare' ? 'nightmare' : 'elite');
     m.active = true;
     state.monsters.push(m);
-    startEncounter(state, m, 1, true);
+    startEncounter(state, m);
     return;
   }
 }

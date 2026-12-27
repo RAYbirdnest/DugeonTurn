@@ -381,7 +381,7 @@ function withRun(r: Records, state: GameState, ended: boolean): Records {
 
 /** 한 턴이 지난 뒤: 새로 이룬 업적과 막 끝난 연구를 돌려준다 */
 export function noteRecords(r: Records, state: GameState): { feats: Feat[]; studied: MonsterKind[] } {
-  if (!open || state.training === true || state.turn === undefined || (state.phase !== 'explore' && state.phase !== 'combat')) return { feats: [], studied: [] };
+  if (!open || state.training === true || state.turn === undefined || state.phase !== 'explore') return { feats: [], studied: [] };
   look(state);
   const now = withRun(r, state, false);
   const feats = FEATS.filter((f) => !told.has(f.id) && featDone(now, f));
