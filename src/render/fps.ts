@@ -936,7 +936,48 @@ function tuneRes(ms: number): void {
   } else if (avg < 3.6 && now < best) res = Math.min(best, now + 60);
 }
 
+/** 지난번에 그린 벽·바닥: 서 있으면 다시 쓴다 (휴대폰 발열과 배터리, v7.5) */
+let shot: { cam: Cam; at: number; a: number; sum: number; tiles: Uint8Array; light: Float32Array; live: boolean } | null = null;
+/** 붉은 칸이 숨 쉬는 동안은 초당 20번, 움직이는 것이 없으면 초당 5번 */
+const LIVE_MS = 48;
+const STILL_MS = 200;
+/** 빛이 일렁이는 바닥 표시 (빨간 칸 · 주황 칸 · 불 · 웅덩이) */
+const LIVE_FLAG = new Set([1, 2, 4, 12]);
+
+/** 화면에 나올 만한 둘레의 벽 · 바닥 · 표시가 그대로인지 보는 합 */
+function sceneSum(state: GameState): { sum: number; live: boolean } {
+  const W = state.width;
+  const H = state.height;
+  const hx = Math.floor(view.x);
+  const hy = Math.floor(view.y);
+  const G = state.ground;
+  let sum = (spikesUp(state) ? 1 : 0) + (spikesNext(state) ? 2 : 0) + (soft ? 4 : 0);
+  let live = false;
+  for (let y = Math.max(0, hy - 12); y <= Math.min(H - 1, hy + 12); y++) {
+    for (let x = Math.max(0, hx - 12); x <= Math.min(W - 1, hx + 12); x++) {
+      const i = y * W + x;
+      const f = flags[i] ?? 0;
+      if (f !== 0 && LIVE_FLAG.has(f)) live = true;
+      sum = (Math.imul(sum, 31) + state.tiles[i] + (G === undefined ? 0 : G[i]) * 17 + f * 257) | 0;
+    }
+  }
+  return { sum, live };
+}
+
 function drawRays(state: GameState, now: number, w: number, h: number): Cam | null {
+  const { sum, live } = sceneSum(state);
+  const light = torchLight(state);
+  if (
+    shot !== null && buf !== null && shot.sum === sum && shot.tiles === state.tiles && shot.light === light && now >= shot.at && now - shot.at < (live ? LIVE_MS : STILL_MS)
+    && buf.width === bufWidth() && shot.cam.rh === Math.max(120, Math.round((buf.width * h) / w)) && Math.abs(shot.a - view.a) < 0.0008
+    && Math.hypot(shot.cam.x + shot.cam.ca * BACK - view.x, shot.cam.y + shot.cam.sa * BACK - view.y) < 0.0008
+  ) return shot.cam;
+  const cam = castRays(state, now, w, h);
+  shot = cam === null ? null : { cam, at: now, a: view.a, sum, tiles: state.tiles, light, live };
+  return cam;
+}
+
+function castRays(state: GameState, now: number, w: number, h: number): Cam | null {
   const began = performance.now();
   const rw = bufWidth();
   const rh = Math.max(120, Math.round((rw * h) / w));

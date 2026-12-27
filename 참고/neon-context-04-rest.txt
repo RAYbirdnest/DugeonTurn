@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 fbbf310 (v7.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 8740줄
+# neon-context-04-rest.txt · 코드 기준 커밋 d75a0ba (v7.5). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 8786줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -3667,7 +3667,7 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
 }
 
 
-===== FILE: src/net/sync.ts (228줄) =====
+===== FILE: src/net/sync.ts (272줄) =====
 // 파티 플레이 동기화: 방장 기기의 판(GameState)을 파티원 한 명이 보는 모습으로 잘라 바뀐 부분만 보낸다.
 // 파티원 기기는 받은 조각을 자기 state에 덮어써서 그대로 그린다 (파티원 기기에서는 sim을 돌리지 않는다).
 import { mateViews } from '../sim/party';
@@ -3680,10 +3680,14 @@ const LISTS = new Set(['monsters', 'containers', 'rooms']);
 /** 칸마다 비교하는 숫자 배열 */
 const ARRS = new Set(['tiles', 'roomOf', 'explored', 'collapsed', 'ground']);
 
+/** 자주 바뀌고 큰 물건: 처음에는 통째로, 다음부터는 안쪽 칸마다 비교해 바뀐 칸만 보낸다 (v7.5, 통신량의 80%가 영웅이었다) */
+const SUBS = new Set(['hero', 'turn']);
+
 type Typed = Uint8Array | Int16Array;
 
 export interface ViewCache {
   fields: Map<string, string>;
+  subs: Map<string, Map<string, string>>;
   lists: Map<string, string[]>;
   arrs: Map<string, Typed>;
 }
@@ -3702,8 +3706,17 @@ export interface ArrDelta {
   p?: number[];
 }
 
+export interface SubDelta {
+  /** 바뀐 칸 */
+  s?: Record<string, unknown>;
+  /** 없어진 칸 */
+  u?: string[];
+}
+
 export interface ViewDelta {
   f?: Record<string, unknown>;
+  /** 안쪽 칸만 바뀐 물건 (SUBS) */
+  o?: Record<string, SubDelta>;
   l?: Record<string, ListDelta>;
   a?: Record<string, ArrDelta>;
   /** 값이 없어진 칸 (null과 구별한다) */
@@ -3711,7 +3724,7 @@ export interface ViewDelta {
 }
 
 export function newCache(): ViewCache {
-  return { fields: new Map(), lists: new Map(), arrs: new Map() };
+  return { fields: new Map(), subs: new Map(), lists: new Map(), arrs: new Map() };
 }
 
 function b64(a: Typed): string {
@@ -3742,6 +3755,29 @@ export function diffView(state: GameState, cache: ViewCache, extra: Record<strin
     fields[k] = rec[k];
   }
   for (const [k, v] of Object.entries(fields)) {
+    if (SUBS.has(k) && v !== undefined && v !== null) {
+      const now = new Map<string, string>();
+      for (const [q, x] of Object.entries(v)) {
+        const s = JSON.stringify(x);
+        if (s !== undefined) now.set(q, s);
+      }
+      const old = cache.subs.get(k);
+      cache.subs.set(k, now);
+      if (old === undefined) {
+        cache.fields.set(k, '');
+        (d.f ??= {})[k] = v;
+        any = true;
+        continue;
+      }
+      const sub: SubDelta = {};
+      for (const [q, s] of now) if (old.get(q) !== s) (sub.s ??= {})[q] = (v as Record<string, unknown>)[q];
+      for (const q of old.keys()) if (!now.has(q)) (sub.u ??= []).push(q);
+      if (sub.s === undefined && sub.u === undefined) continue;
+      (d.o ??= {})[k] = sub;
+      any = true;
+      continue;
+    }
+    cache.subs.delete(k);
     if (v === undefined) {
       if (!cache.fields.delete(k)) continue;
       (d.u ??= []).push(k);
@@ -3802,6 +3838,14 @@ export function applyView(state: GameState, d: ViewDelta): void {
   const rec = state as unknown as Record<string, unknown>;
   for (const k of d.u ?? []) delete rec[k];
   if (d.f !== undefined) for (const [k, v] of Object.entries(d.f)) rec[k] = v;
+  if (d.o !== undefined) {
+    for (const [k, sub] of Object.entries(d.o)) {
+      // 새 물건으로 바꾼다 (예전 물건을 들고 있는 화면 코드가 섞이지 않게)
+      const next = { ...(rec[k] as Record<string, unknown>), ...sub.s };
+      for (const q of sub.u ?? []) delete next[q];
+      rec[k] = next;
+    }
+  }
   if (d.l !== undefined) {
     for (const [k, ld] of Object.entries(d.l)) {
       const list = ((rec[k] as unknown[] | undefined) ?? []).slice(0, ld.n);
@@ -5235,7 +5279,7 @@ export function guestLink(db: Firestore, partyId: string, myUid: string, hostUid
 }
 
 
-===== FILE: src/online/social.ts (618줄) =====
+===== FILE: src/online/social.ts (609줄) =====
 // 소셜 (Firestore): 친구 · 접속 표시 · 전체 채팅 · 귓속말 · 파티(대기실) · 신고.
 // 무료 요금제라 서버 함수 없이 클라이언트가 쓰고, 보안 규칙(firestore.rules)이 남의 것을 고치지 못하게 막는다.
 // 도배 제한: 채팅·귓속말은 players/{uid}.chatAt을 같은 묶음 쓰기로 갱신하고, 규칙이 2초 안에 다시 쓰는 것을 거절한다.
@@ -5267,6 +5311,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type CollectionReference,
   type DocumentData,
   type Firestore,
   type QueryDocumentSnapshot,
@@ -5339,6 +5384,33 @@ function pairId(a: string, b: string): string {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
 
+/**
+ * 지금부터 새로 올라오는 말만 듣는다 (접속하기 전에 쌓인 말은 보여 주지 않으므로 읽지도 않는다, v7.5).
+ * 먼저 맨 끝 말 하나로 어디까지 쌓였는지 알아내고, 그 뒤만 이어서 듣는다. 기기 시계에 기대지 않는다.
+ */
+function listenNew(col: CollectionReference<DocumentData>, max: number, cb: (docs: QueryDocumentSnapshot<DocumentData>[]) => void, onErr: (e: Error) => void): () => void {
+  let stopped = false;
+  let tail: (() => void) | null = null;
+  const head = onSnapshot(
+    query(col, orderBy('at', 'desc'), limit(1)),
+    { includeMetadataChanges: true },
+    (snap) => {
+      // 서버가 확인해 준 답만 믿는다 (연결이 끊겼을 때의 빈 답을 '아무 말도 없음'으로 보면 옛말이 한꺼번에 뜬다)
+      if (stopped || tail !== null || snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+      const last: unknown = snap.docs[0]?.get('at');
+      const after = last instanceof Timestamp ? [where('at', '>', last)] : [];
+      tail = onSnapshot(query(col, ...after, orderBy('at', 'desc'), limit(max)), (s) => cb(s.docs), onErr);
+      head();
+    },
+    onErr,
+  );
+  return () => {
+    stopped = true;
+    head();
+    tail?.();
+  };
+}
+
 export interface SocialHandle {
   api: SocialApi;
   start(uid: string, name: string, code: string): void;
@@ -5361,12 +5433,6 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
   /** 칭호를 빼야만 받아 준 횟수: 두 번이면 옛 규칙의 서버로 보고 이번 접속에는 붙이지 않는다 */
   let badgeFails = 0;
   const st: SocialState = { friends: [], all: [], dms: [], party: null, partyChat: [], invites: [], onlineCount: null };
-  // 접속 시점에 이미 쌓여 있던 이전 채팅(전체·파티·귓속말)을 숨기고, 접속 이후 새 대화만 보여 준다
-  let sessionAt = 0;
-  let allReady = false;
-  let dmReady = false;
-  const oldAllIds = new Set<string>();
-  const oldDmIds = new Set<string>();
   const friendsA = new Map<string, DocumentData>();
   const friendsB = new Map<string, DocumentData>();
 
@@ -5439,25 +5505,15 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
     partyUnsub = null;
     st.partyChat = [];
     if (p !== null) {
-      let partyReady = false;
-      const oldPartyIds = new Set<string>();
-      partyUnsub = onSnapshot(
-        query(collection(db, 'parties', p.id, 'msgs'), orderBy('at', 'desc'), limit(40)),
-        (snap) => {
-          if (!partyReady) {
-            partyReady = true;
-            for (const d of snap.docs) oldPartyIds.add(d.id);
-            st.partyChat = [];
-            emit();
-            return;
-          }
-          st.partyChat = snap.docs
-            .filter((d) => !oldPartyIds.has(d.id))
+      partyUnsub = listenNew(
+        collection(db, 'parties', p.id, 'msgs'),
+        40,
+        (docs) => {
+          st.partyChat = docs
             .map((d) => {
               const x = dataOf(d);
               return { id: d.id, ch: 'party' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at), w: str(x.w, 16) };
             })
-            .filter((m) => m.at === 0 || m.at >= sessionAt - 5000)
             .reverse();
           emit();
         },
@@ -5483,11 +5539,6 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
   function start(uid: string, name: string, code: string): void {
     stop();
     me = { uid, name, code };
-    sessionAt = Date.now();
-    allReady = false;
-    dmReady = false;
-    oldAllIds.clear();
-    oldDmIds.clear();
     const ping = async (): Promise<void> => {
       if (me === null || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
       await updateDoc(doc(db, 'players', me.uid), { seen: serverTimestamp() }).catch(() => undefined);
@@ -5519,40 +5570,25 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
         },
         onErr,
       ),
-      onSnapshot(
-        query(collection(db, 'chat'), orderBy('at', 'desc'), limit(50)),
-        (snap) => {
-          if (!allReady) {
-            allReady = true;
-            for (const d of snap.docs) oldAllIds.add(d.id);
-            st.all = [];
-            emit();
-            return;
-          }
-          st.all = snap.docs
-            .filter((d) => !oldAllIds.has(d.id))
+      listenNew(
+        collection(db, 'chat'),
+        50,
+        (docs) => {
+          st.all = docs
             .map((d) => {
               const x = dataOf(d);
               return { id: d.id, ch: 'all' as const, uid: str(x.uid, 64), name: str(x.name, 24, '?'), text: str(x.text, CHAT_MAX), at: millis(x.at), w: str(x.w, 16) };
             })
-            .filter((m) => m.at === 0 || m.at >= sessionAt - 5000)
             .reverse();
           emit();
         },
         onErr,
       ),
-      onSnapshot(
-        query(collection(db, 'users', uid, 'inbox'), orderBy('at', 'desc'), limit(60)),
-        (snap) => {
-          if (!dmReady) {
-            dmReady = true;
-            for (const d of snap.docs) oldDmIds.add(d.id);
-            st.dms = [];
-            emit();
-            return;
-          }
-          st.dms = snap.docs
-            .filter((d) => !oldDmIds.has(d.id))
+      listenNew(
+        collection(db, 'users', uid, 'inbox'),
+        60,
+        (docs) => {
+          st.dms = docs
             .map((d) => {
               const x = dataOf(d);
               const out = x.out === true;
@@ -5568,7 +5604,6 @@ export function createSocial(db: Firestore, onChange: (s: SocialState) => void, 
                 out,
               };
             })
-            .filter((m) => m.at === 0 || m.at >= sessionAt - 5000)
             .reverse();
           emit();
         },
@@ -5960,7 +5995,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1697줄) =====
+===== FILE: src/patchNotes.ts (1708줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5973,6 +6008,17 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '7.5',
+    date: '2026-12-28',
+    title: '더 가볍게',
+    items: [
+      '업데이트 뒤 처음 들어올 때 화면이 몇 초 멈추던 문제를 고쳤다. 패치노트를 보는 곳까지만 그때그때 펼친다',
+      '던전에서 가만히 서 있을 때 벽과 바닥을 덜 자주 그린다. 휴대폰 발열과 배터리 부담이 줄어든다. 움직이거나 돌 때는 그대로 부드럽다',
+      '파티와 결투에서 주고받는 양을 크게 줄였다. 휴대폰 데이터를 덜 쓴다',
+      '채팅은 접속한 뒤에 올라온 말만 받아 온다. 보이는 내용은 예전과 같다',
+    ],
+  },
   {
     version: '7.4',
     date: '2026-12-27',
