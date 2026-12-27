@@ -124,7 +124,6 @@ export interface ChromeInfo {
   signedIn?: boolean;
 }
 
-
 let shownGold = -1;
 
 let homeHeroGlowCache: HTMLCanvasElement | null = null;
@@ -2042,10 +2041,9 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
     const label = `${STAT_NAMES[k].slice(0, UI.compact ? 2 : 3)} ${st[k]}`;
     chip(ctx, r, label, false, { s, bold: true, textColor: st[k] < STAT_BASE ? '#ff8a7a' : st[k] > STAT_BASE ? '#9fe08a' : T.text });
   });
-  const drafting = false;
   tabs(ctx, C.tabs, ['퍽', '스킬'], info.view === 'perk' ? 0 : 1, 'class.view', { s });
-  if (info.view === 'perk') drawAdvPerkView(ctx, C, a, lvView.level, color, A, drafting);
-  else drawAdvSkillView(ctx, C, a, color, A, drafting);
+  if (info.view === 'perk') drawAdvPerkView(ctx, C, a, lvView.level, color, A, false);
+  else drawAdvSkillView(ctx, C, a, color, A, false);
   // 스탯 설명
   if (info.statSel !== null) {
     const k = info.statSel;
@@ -2066,7 +2064,6 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
   }
   void w;
 }
-
 
 /** 목록 칸 하나 (아이콘 · 이름 · 설명 · 오른쪽 위 꼬리표) */
 function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string, shape?: SkillId): void {
@@ -2448,8 +2445,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
   MERCHANT_TAB_IDS.forEach((tabId) => {
     if (ui.merchant !== tabId) return;
     const r = M.focus;
-    const on = true;
-    const hov = hot(r);
+    hot(r);
     const padIn = UI.compact ? 4 : 6 * s;
     const fs = Math.max(30, Math.min(r.w * 0.34, r.h - padIn * 2));
     const tx = r.x + padIn + fs + (UI.compact ? 6 : 8 * s);
@@ -2460,9 +2456,9 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
     if (tabId === 'jeweler') {
       const accent = '#d98cff';
       const craftReady = JEWEL_RECIPES.filter((rec) => canCraftRecipe(rec, info.gold, info.mats)).length;
-      panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? accent : hov ? 'rgba(217,140,255,0.75)' : undefined, glow: on, corners: on });
+      panel(ctx, r, { tone: 'raised', accent: accent, glow: true, corners: true });
       drawJewelerFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, now);
-      txt(ctx, fit(ctx, '보석 세공사 오린', tw, 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, on ? accent : T.text, { bold: true, title: true, maxPx: nmMax });
+      txt(ctx, fit(ctx, '보석 세공사 오린', tw, 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, accent, { bold: true, title: true, maxPx: nmMax });
       const titleY = r.y + padIn + fontPx(12.5 * s, nmMax) + 2 * s;
       txt(ctx, fit(ctx, '세트 장신구 제작', tw, 10.5 * s, false, false, subMax), tx, titleY, 10.5 * s, T.textDim, { maxPx: subMax });
       const statusY = r.y + r.h - padIn - fontPx(10 * s, subMax);
@@ -2482,7 +2478,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
 
     const def = MERCHANTS[tabId];
     const st = info.merchants[tabId];
-    panel(ctx, r, { tone: on ? 'raised' : 'base', accent: on ? def.color : hov ? 'rgba(201,160,82,0.75)' : undefined, glow: on, corners: on });
+    panel(ctx, r, { tone: 'raised', accent: def.color, glow: true, corners: true });
     const q = currentQuest(tabId, st);
     const ready = q !== null && questDone(st, q, qItems);
     drawNpcFace(ctx, { x: r.x + padIn, y: r.y + (r.h - fs) / 2, w: fs, h: fs }, tabId, now);
@@ -2522,7 +2518,7 @@ export function drawMerchantTab(ctx: CanvasRenderingContext2D, w: number, h: num
       ctx.restore();
       badgeReserve = bw + 4 * s;
     }
-    txt(ctx, fit(ctx, def.name, Math.max(32, tw - badgeReserve), 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, on ? def.color : T.text, { bold: true, title: true, maxPx: nmMax });
+    txt(ctx, fit(ctx, def.name, Math.max(32, tw - badgeReserve), 12.5 * s, true, true, nmMax), tx, r.y + padIn, 12.5 * s, def.color, { bold: true, title: true, maxPx: nmMax });
     const titleY = r.y + padIn + fontPx(12.5 * s, nmMax) + 2 * s;
     txt(ctx, fit(ctx, ready ? '! 의뢰 완료' : def.title, tw, 10.5 * s, ready, false, subMax), tx, titleY, 10.5 * s, ready ? T.ok : T.textDim, { bold: ready, maxPx: subMax });
     const lv = affinityLevel(st.affinity);

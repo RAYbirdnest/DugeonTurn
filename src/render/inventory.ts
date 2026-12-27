@@ -4,28 +4,7 @@
 // 작은 터치 화면: [창고·상자 | 가방·장비 전환] 2패널, 상세는 팝업, 더블탭으로 빠른 이동, 끌 때 미리보기를 손가락 위로 띄운다.
 import { BAG_COLS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
 import {
-  accessibleContainer,
-  bagCapacity,
-  bagCount,
-  bagDims,
-  bagDimsOf,
-  SORT_KEYS,
-  SORT_LABEL,
-  SORT_STATS,
-  sortActive,
-  sortStatLabel,
-  sortSummary,
-  stashMaxOfState,
-  type ItemCategory,
-  type SortSpec,
-  EQUIP_SLOT_LABEL,
-  EQUIP_SLOTS,
-  entryDims,
-  autoPlace,
-  gridSize,
-  pocketAllowed,
-  slotsForItem,
-  usedCells,
+  accessibleContainer, bagCapacity, bagCount, bagDims, bagDimsOf, SORT_KEYS, SORT_LABEL, SORT_STATS, sortActive, sortStatLabel, sortSummary, stashMaxOfState, type ItemCategory, type SortSpec, EQUIP_SLOT_LABEL, EQUIP_SLOTS, entryDims, autoPlace, gridSize, slotsForItem, usedCells,
 } from '../sim/inventory';
 import { canStack, isConsumable, itemBase, itemLines, itemTitle, itemValue, ITEM_BASES, luckDropBonusPct, RARITY_COLOR, stackCount, stackRoom } from '../sim/items';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey } from '../sim/stats';
@@ -509,7 +488,6 @@ export function actionsFor(state: GameState, ui: InvUi): InvAction[] {
       const vpB = findBestEmptyVoidPouch(state, item);
       if (vpB !== null) out.push({ label: '공허 봉인', cmd: { kind: 'sealVoid', itemId: item.id, pouchId: vpB.id } });
       if (isConsumable(item) && item.baseId !== 'dungeonGold' && stackCount(item) > 1) out.push({ label: '나누기', cmd: { kind: 'split', itemId: item.id, count: Math.floor(stackCount(item) / 2) } });
-      if (pocketAllowed(item)) out.push({ label: '주머니에 넣기', cmd: { kind: 'pocket', itemId: item.id } });
       out.push({ label: dropLabel, cmd: { kind: 'drop', itemId: item.id }, danger: !lobby });
       return out.slice(0, 4);
     }
@@ -1670,7 +1648,7 @@ function dropTarget(state: GameState, L: InvLayout, d: DragState, item: Item): D
     const fy = Math.floor((d.py - grid.y) / L.cell);
     const entries = target === 'bag' ? state.bag : state.pocket;
     const [cols, rows] = gridSize(state, target);
-    const allowed = target === 'bag' || pocketAllowed(item);
+    const allowed = target === 'bag';
     const spot = allowed ? autoPlace(entries, cols, rows, item, fx, fy, d.grabDx, d.grabDy, d.rot, d.from === target ? item.id : -1) : null;
     if (spot !== null) return { kind: 'grid', target, x: spot.x, y: spot.y, rot: spot.rot, ok: true };
     return { kind: 'grid', target, x: fx - d.grabDx, y: fy - d.grabDy, rot: d.rot, ok: false };

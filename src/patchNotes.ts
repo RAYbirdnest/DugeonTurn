@@ -11,6 +11,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '7.7',
+    date: '2026-12-28',
+    title: '짐 덜기',
+    items: [
+      '턴제로 바꾸기 전에 쓰던 옛 전투 코드를 모두 걷어 냈다. 처음 받는 양이 3분의 1쯤 줄었다. 던전 규칙과 난이도는 그대로다',
+      '초상화는 화면에 나올 때 받고, 쓰지 않는 그림은 더 이상 받지 않는다',
+    ],
+  },
+  {
     version: '7.6',
     date: '2026-12-28',
     title: '또렷한 벽과 바닥',

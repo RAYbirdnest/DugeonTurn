@@ -1,6 +1,7 @@
 // 운영자 전용 슈퍼계정 테스트 모듈 (Firestore meta/status.allow UID 연동).
 // 나중에 운영자 기능을 제거할 때는 src/admin.ts · src/render/adminUi.ts를 삭제하고
 // src/main.ts에서 'ADMIN_HOOK'으로 표시된 블록만 제거하면 깔끔하게 분리된다.
+import { awakeInSight } from './sim/turn';
 import type { Account } from './online/online';
 import type { ServerStatus } from './online/socialTypes';
 import { emptyHideout, FACILITY_IDS, FACILITY_MAX } from './hideout';
@@ -16,7 +17,7 @@ import { addGoldToPouch, EQUIP_SLOTS } from './sim/inventory';
 import { ITEM_BASES, MATERIAL_IDS, makeArtifactItem, makeItem, rollItemOf, type LootCtx } from './sim/items';
 import { defOf } from './sim/monsters';
 import { JEWEL_RECIPES } from './sim/sets';
-import type { Cmd, GameState, Item, Rarity } from './sim/types';
+import type { GameState, Item, Monster, Rarity } from './sim/types';
 import { revealAround } from './sim/vision';
 
 export type AdminTab = 'growth' | 'gear' | 'combat';
@@ -85,26 +86,41 @@ export function isAdminAccount(account: Account | null, status: ServerStatus | n
 export function applyAdminGodMode(state: GameState, flags: AdminFlags): void {
   if (!flags.godMode) return;
   const h = state.hero;
-  if (state.phase === 'explore' || state.phase === 'combat') {
+  if (state.phase === 'explore') {
     h.hp = h.maxHp;
     h.stamina = h.derived.staminaMax;
     if (h.debuffs.length > 0) h.debuffs = [];
   }
 }
 
-/** 원킬 모드: 공격 명령 직전 선두 적 HP를 1로 낮춰 정상 시뮬레이션 처치 루트(드랍·XP·의뢰)를 탄다 */
-export function applyAdminOneHitPrep(state: GameState, cmd: Cmd, flags: AdminFlags): void {
-  if (!flags.oneHitKill || state.training === true) return;
-  if (state.phase !== 'combat' || state.encounter === null || cmd === null) return;
-  const isAttackCmd =
-    cmd.kind === 'act' &&
-    (cmd.action === 'basic' || cmd.action === 'classSkill' || cmd.action === 'classSkill2' || cmd.action === 'weaponSkill');
-  const isGroggyOrThrow = cmd.kind === 'groggyHit' || (cmd.kind === 'item' && (cmd.item === 'axe' || cmd.item === 'star'));
-  if (!isAttackCmd && !isGroggyOrThrow) return;
-  const leader = state.monsters[state.encounter.leaderId];
-  if (leader !== undefined && leader.alive && leader.hp > 1) {
-    leader.hp = 1;
-  }
+/** 원킬 모드: 행동 직전 보이는 적 HP를 1로 낮춰 정상 시뮬레이션 처치 루트(드랍·XP·의뢰)를 탄다 */
+export function applyAdminOneHitPrep(state: GameState, flags: AdminFlags): void {
+  if (!flags.oneHitKill || state.training === true || state.turn === undefined) return;
+  for (const m of awakeInSight(state)) m.hp = Math.min(m.hp, 1);
+}
+
+/** 깨어 있는 적 가운데 가장 가까운 하나 */
+function nearestFoe(state: GameState): Monster | null {
+  const h = state.hero;
+  const d = (m: Monster): number => Math.abs(m.x - h.x) + Math.abs(m.y - h.y);
+  if (state.turn === undefined) return null;
+  return awakeInSight(state).sort((a, b) => d(a) - d(b))[0] ?? null;
+}
+
+export function adminForceGroggy(state: GameState): boolean {
+  const m = nearestFoe(state);
+  if (m === null) return false;
+  m.poise = 0;
+  m.groggy = m.groggyTotal = GROGGY_TICKS + 20;
+  m.groggyHitsMax = m.groggyHitsLeft = 1;
+  return true;
+}
+
+export function adminSetEnemyHp1(state: GameState): boolean {
+  const m = nearestFoe(state);
+  if (m === null) return false;
+  m.hp = 1;
+  return true;
 }
 
 /** 현재 직업 XP를 Lv 30 또는 Lv 1로 맞춘 프로필 반환 */
@@ -281,49 +297,6 @@ export function adminResetHeroCombat(state: GameState): void {
   for (const k of Object.keys(h.skillCds) as (keyof typeof h.skillCds)[]) {
     h.skillCds[k] = 0;
   }
-}
-
-function buildAdminRogueSpots(seed: number, monsterId: number, tick: number, count: number): { x: number; y: number; hit: boolean }[] {
-  let h = (seed ^ Math.imul(monsterId + 1, 2654435761) ^ Math.imul(tick + 17, 1597334677)) >>> 0;
-  const next = (): number => {
-    h = (Math.imul(h ^ (h >>> 15), 2246822519) + 3266489917) >>> 0;
-    return h % 1000;
-  };
-  const out: { x: number; y: number; hit: boolean }[] = [];
-  for (let i = 0; i < count; i++) {
-    const cx = -56 + Math.floor((next() * 112) / 1000);
-    const cy = -62 + Math.floor((next() * 112) / 1000);
-    out.push({ x: cx, y: cy, hit: false });
-  }
-  return out;
-}
-
-export function adminForceGroggy(state: GameState): boolean {
-  if (state.phase !== 'combat' || state.encounter === null) return false;
-  const enc = state.encounter;
-  const m = state.monsters[enc.leaderId];
-  if (m === undefined || !m.alive) return false;
-  const cls = state.hero.classId;
-  const dur = Math.max(GROGGY_TICKS + 20, 50);
-  const hits = cls === 'warrior' || cls === 'mage' ? 1 : cls === 'ranger' ? 2 : cls === 'barbarian' ? 2 : 3;
-  m.poise = 0;
-  m.groggy = dur;
-  m.groggyTotal = dur;
-  m.groggyHitsMax = hits;
-  m.groggyHitsLeft = hits;
-  m.groggySpots = cls === 'rogue' ? buildAdminRogueSpots(state.seed, m.id, state.tick, hits) : undefined;
-  m.combatGauge = 0;
-  m.castingCheckId = -1;
-  enc.checks = enc.checks.filter((c) => c.monsterId !== m.id);
-  return true;
-}
-
-export function adminSetEnemyHp1(state: GameState): boolean {
-  if (state.phase !== 'combat' || state.encounter === null) return false;
-  const m = state.monsters[state.encounter.leaderId];
-  if (m === undefined || !m.alive) return false;
-  m.hp = 1;
-  return true;
 }
 
 export function adminTeleportToBoss(state: GameState): string | null {

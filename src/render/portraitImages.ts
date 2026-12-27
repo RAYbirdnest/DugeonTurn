@@ -11,35 +11,12 @@ type HeroStateSuffix = Exclude<HeroPortraitState, 'idle'>;
 type WebpNpcId = MerchantId | 'jeweler';
 type PortraitKey = ClassId | `${ClassId}_${HeroStateSuffix}` | `npc_${WebpNpcId}` | `adv${number}` | `adv${number}_${HeroStateSuffix}`;
 
-/** adv0부터 이어지는 모험가 그림 수 (faces.ts의 나머지는 직업 그림을 쓴다) */
-const ADV_PORTRAIT_COUNT = FACES.filter((f) => f.art.startsWith('adv')).length;
-
-const HERO_CLASSES: readonly ClassId[] = ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'];
-const HERO_STATE_SUFFIXES: readonly HeroStateSuffix[] = ['attack', 'hurt', 'dead'];
-
-const ALL_KEYS: readonly PortraitKey[] = [
-  ...HERO_CLASSES,
-  ...HERO_CLASSES.flatMap((c) => HERO_STATE_SUFFIXES.map((s) => `${c}_${s}` as PortraitKey)),
-  'npc_potion',
-  'npc_weapon',
-  'npc_armor',
-  'npc_arcane',
-  'npc_broker',
-  'npc_jeweler',
-  ...Array.from({ length: ADV_PORTRAIT_COUNT }, (_, i) => `adv${i}` as PortraitKey),
-  // 모험가 상태별 그림은 빌드에 파일이 있을 때만 받는다 (없으면 기본 초상)
-  ...Array.from({ length: ADV_PORTRAIT_COUNT }, (_, i) => HERO_STATE_SUFFIXES.map((st) => `adv${i}_${st}` as PortraitKey))
-    .flat()
-    .filter((k) => hasAsset(`portraits/${k}.webp`)),
-];
-
 interface Entry {
   status: 'loading' | 'ready' | 'error';
   img: HTMLImageElement;
 }
 
 const entries = new Map<PortraitKey, Entry>();
-let preloaded = false;
 
 export function portraitImageUrl(key: PortraitKey): string {
   return assetUrl(`portraits/${key}.webp`);
@@ -67,20 +44,14 @@ function loadOne(key: PortraitKey): void {
   img.src = portraitImageUrl(key);
 }
 
-/** 직업(5종×4상태)·상인/세공사(6종) 초상화 26종을 미리 불러온다 (한 번만 실행) */
-export function preloadPortraitImages(): void {
-  if (preloaded || typeof Image === 'undefined') return;
-  preloaded = true;
-  for (const key of ALL_KEYS) loadOne(key);
-}
-
 export type PortraitLookup =
   | { state: 'ready'; img: HTMLImageElement }
   | { state: 'loading' }
   | { state: 'error' };
 
 function lookup(key: PortraitKey): PortraitLookup {
-  if (!preloaded) preloadPortraitImages();
+  // 화면에 처음 나올 때 받는다 (마흔 장이 넘는 얼굴을 로비에서 한꺼번에 받지 않게, v7.7)
+  loadOne(key);
   const entry = entries.get(key);
   if (entry === undefined || entry.status === 'loading') return { state: 'loading' };
   if (entry.status === 'ready') return { state: 'ready', img: entry.img };

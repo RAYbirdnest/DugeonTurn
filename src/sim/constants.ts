@@ -47,10 +47,6 @@ export const MAGE_CAST_MIN_PCT = 70;
 export const MAGE_CAST_MID_PCT = 100;
 export const MAGE_CAST_MAX_PCT = 135;
 export const MAGE_QUICK_CAST_PCT = 85;
-/** 전투 시작 시 후위로 합류하는 거리 */
-export const FOLLOWER_RANGE = 4;
-/** 전투 중 맵에서 다가온 몬스터가 증원으로 합류하는 거리 */
-export const REINFORCE_RANGE = 2;
 
 /** 행동 게이지 최대치. 틱마다 충전량(fill)만큼 차고, 가득 차면 행동한다. */
 export const GAUGE_MAX = 1000;
@@ -71,43 +67,11 @@ export const SPRINT_RESUME = 300;
 /** 전투 거리: 1 근접 · 2 중거리 · 3 원거리 */
 export const MAX_DISTANCE = 3;
 
-/** 판정 결과를 기다리는 여유 (충돌 시점 이후 0.4초) */
-export const CHECK_GRACE_TICKS = 4;
-/** 대응 창 사이 최소 간격 */
-export const CHECK_GAP_TICKS = 20;
-/** 동시에 쌓일 수 있는 대응 창 수 */
-export const CHECK_QUEUE_MAX = 3;
-/** 연속 터치의 박자 간격 */
-export const MULTI_BEAT_GAP_TICKS = 4;
-/** 후위 지원 공격의 시전 시간 */
-export const SUPPORT_CAST_TICKS = 10;
-/** 후위의 행동 게이지 충전 비율(%) — QA 5차: 후방 몬스터 공격 빈도는 그대로 유지 */
-export const FOLLOWER_FILL_PCT = 50;
-/** 선두 몬스터 공격·패턴 빈도 배율(%) [확정, 2026-12-13 QA 5차: 1.3배] */
-export const LEADER_PATTERN_FREQ_PCT = 130;
-/** QA 8차(전투 가독성 A안): 스킬체크 종료 후 게이지 충전을 잠시 멈추는 짧은 여운(0.4초) */
-export const CHECK_AFTER_PAUSE_TICKS = 4;
-/** QA 8차(전투 가독성 A안): 내 행동 게이지 100% 도달 시 스킬 선택 중 적 게이지 충전 비율(%) */
-export const HERO_READY_ENEMY_SLOW_PCT = 30;
-/** 플레이어 행동 게이지 100% 도달 후 공격 패턴 수행 중 적 방어 패턴 발동을 보류하는 최대 유예 (2.8초) */
-export const HERO_ATTACK_HOLD_TICKS = 28;
 /** 플레이어 공격 직후 적 방어 패턴이 바로 겹치지 않게 두는 짧은 전환 호흡 (0.6초) */
 export const HERO_ACT_PAUSE_TICKS = 6;
 
-/**
- * 판정 등급별 받는 피해 감소(%) [확정, 2026-12-13 QA]: Perfect 피해 0 · Great 70 · Good 40 · Bad 20 · Miss 0.
- * 스왑 대응은 Miss만 아니면 피해 0 (SWAP_SUCCESS_PCT).
- */
-export const REDUCTION_PCT = { perfect: 100, great: 70, good: 40, bad: 20, miss: 0 } as const;
-/** 스왑 대응을 Miss 없이 해내면 받는 피해 감소(%) */
-export const SWAP_SUCCESS_PCT = 100;
-/** 후위 몬스터가 영웅에게 주는 피해 (%) [확정, 2026-12-13 QA: 50% 감소] */
-export const FOLLOWER_DMG_PCT = 50;
-
 export const GROGGY_TICKS = 30;
 export const GROGGY_CRIT_PCT = 150;
-/** 그로기 피니시 공통 기본값 (예외 직업 대체용) */
-export const GROGGY_SLASH_POWER_PCT = 70;
 export const GROGGY_SLASH_MIN_HITS = 2;
 export const GROGGY_SLASH_MAX_HITS = 6;
 export const GROGGY_SLASH_TICKS_PER_HIT = 8;
@@ -115,22 +79,9 @@ export const GROGGY_SLASH_TICKS_PER_HIT = 8;
 /** 도적: 약점 찌르기 (기본 3초 5개, 3~7개 · 외곽 60% ~ 정중앙 125% + 그로기 시간 보너스) */
 export const GROGGY_ROGUE_MIN_SPOTS = 3;
 export const GROGGY_ROGUE_MAX_SPOTS = 7;
-export const GROGGY_ROGUE_BASE_PCT = 60;
-export const GROGGY_ROGUE_CENTER_BONUS_PCT = 65;
-/** 전사: 승리의 일격 (기본 3초 1회, 4.8초+ 2회 · 차징 0~100%로 140%~340% + 그로기 시간 비례 추가 피해) */
-export const GROGGY_WARRIOR_BASE_PCT = 140;
-export const GROGGY_WARRIOR_CHARGE_BONUS_PCT = 200;
 /** 바바리안: 두개골 분쇄 (QA 7차 너프: 기본 3초 2타, 1~3타 · 수직 내려찍기 타당 45%~65% + 그로기 시간 보너스) */
 export const GROGGY_BARB_MIN_HITS = 1;
 export const GROGGY_BARB_MAX_HITS = 3;
-export const GROGGY_BARB_BASE_PCT = 45;
-export const GROGGY_BARB_FORCE_BONUS_PCT = 20;
-/** 레인저: 심장 관통 (기본 3초 1발, 4.4초+ 2발 · 수축 저격 링 정확도 0~100%로 155%~320% + 그로기 시간 보너스) */
-export const GROGGY_RANGER_BASE_PCT = 155;
-export const GROGGY_RANGER_BULLSEYE_BONUS_PCT = 165;
-/** 마법사: 비전 붕괴 (기본 3초 1회, 4.4초+ 2회 · 오망성 룬 정확도 0~100%로 160%~335% + 그로기 시간 보너스) */
-export const GROGGY_MAGE_BASE_PCT = 160;
-export const GROGGY_MAGE_RUNE_BONUS_PCT = 175;
 
 export const SWAP_CD_TICKS = 20;
 export const ITEM_CD_TICKS = 10;

@@ -193,13 +193,6 @@ export function firstExitTick(state: GameState): number {
   return -1;
 }
 
-/** 매 틱 (탐험·전투 공통): 판 전체(페이즈·안개·탈출구) + 지금 영웅(안개 피해) */
-export function stepPhases(state: GameState): void {
-  stepPhasesWorld(state);
-  if (phaseOf(state) === 'dead') return;
-  stepPhasesHero(state);
-}
-
 /** 판 전체: 안개 축소, 경고, 페이즈 넘김, 탈출구 열기. 파티 플레이에서는 한 틱에 한 번 */
 export function stepPhasesWorld(state: GameState): void {
   const remaining = state.phaseEndTick - state.tick;
@@ -231,7 +224,7 @@ export function stepPhasesWorld(state: GameState): void {
   if (remaining <= 0 && !state.collapsedAll) advancePhase(state);
   if (state.collapsedAll) {
     // 혼자 하는 판은 바로 사망 처리 (파티는 영웅마다 stepPhasesHero에서)
-    if (state.party === null && state.squad === null) stepPhasesHero(state);
+    if (state.squad === null) stepPhasesHero(state);
     return;
   }
   if (state.nextExitTick >= 0 && state.tick >= state.nextExitTick) {
@@ -338,7 +331,7 @@ function spawnExits(state: GameState): void {
   const h = state.hero;
   const [lo, hi] = EXIT_COUNT[state.phaseIdx] ?? [1, 2];
   // 파티 판은 열릴 때마다 1~2개 더
-  const count = randInt(state, lo, hi) + (state.party !== null || state.squad !== null ? randInt(state, PARTY_EXTRA_EXITS[0], PARTY_EXTRA_EXITS[1]) : 0);
+  const count = randInt(state, lo, hi) + (state.squad !== null ? randInt(state, PARTY_EXTRA_EXITS[0], PARTY_EXTRA_EXITS[1]) : 0);
   if (count <= 0) return;
   const openRooms = state.rooms.filter((r) => !r.locked);
   const nextSafe = openRooms.filter((r) => roomHasSafeTile(state, r, true));

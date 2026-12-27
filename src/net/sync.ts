@@ -253,7 +253,7 @@ export type HostMsg =
   /** 끝난 뒤: 한 번 더 겨루고 싶다 */
   | { t: 'dagain' }
   /** 관전: 보고 있는 파티원의 판 (reset이면 처음부터 전체, ev는 이번 틱 전투 연출) */
-  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string; ev?: GameEvent[] }
+  | { t: 'watch'; v: ViewDelta; reset: boolean; name: string }
   | { t: 'unwatch' };
 
 /** 파티원 칸의 정보 (보는 판에 덧붙여 보낸다) */
