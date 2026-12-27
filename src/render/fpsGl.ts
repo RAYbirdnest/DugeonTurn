@@ -305,20 +305,26 @@ function loadTheme(k: Kit, theme: GlTheme, lum: (part: (typeof PARTS)[number]) =
   const n = Math.min(1024, Math.max(...imgs.map((q) => q!.naturalWidth)), gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
   const c = document.createElement('canvas');
   c.width = c.height = n;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  if (g === null) return false;
-  g.imageSmoothingQuality = 'high';
+  const g = c.getContext('2d');
+  // 평균 밝기는 작게 줄인 그림에서 잰다 (큰 그림의 점을 다 읽으면 들어갈 때 화면이 잠깐 멈춘다)
+  const S = 64;
+  const small = document.createElement('canvas');
+  small.width = small.height = S;
+  const q = small.getContext('2d', { willReadFrequently: true });
+  if (g === null || q === null) return false;
+  g.imageSmoothingQuality = q.imageSmoothingQuality = 'high';
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, k.tex);
   gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, n, n, PARTS.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   imgs.forEach((img, i) => {
     g.drawImage(img!, 0, 0, n, n);
-    const d = g.getImageData(0, 0, n, n).data;
+    q.drawImage(c, 0, 0, S, S);
+    const d = q.getImageData(0, 0, S, S).data;
     let sum = 0;
     for (let o = 0; o < d.length; o += 4) sum += d[o] * 0.35 + d[o + 1] * 0.5 + d[o + 2] * 0.15;
     // 밝기는 예전 타일 그림에 맞춘다 (fps.ts face와 같다)
-    k.lum[i] = Math.max(0.35, Math.min(2.5, lum(PARTS[i]) / Math.max(1, sum / (n * n))));
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, d);
+    k.lum[i] = Math.max(0.35, Math.min(2.5, lum(PARTS[i]) / Math.max(1, sum / (S * S))));
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
   });
   gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
