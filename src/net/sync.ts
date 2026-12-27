@@ -10,10 +10,14 @@ const LISTS = new Set(['monsters', 'containers', 'rooms']);
 /** 칸마다 비교하는 숫자 배열 */
 const ARRS = new Set(['tiles', 'roomOf', 'explored', 'collapsed', 'ground']);
 
+/** 자주 바뀌고 큰 물건: 처음에는 통째로, 다음부터는 안쪽 칸마다 비교해 바뀐 칸만 보낸다 (v7.5, 통신량의 80%가 영웅이었다) */
+const SUBS = new Set(['hero', 'turn']);
+
 type Typed = Uint8Array | Int16Array;
 
 export interface ViewCache {
   fields: Map<string, string>;
+  subs: Map<string, Map<string, string>>;
   lists: Map<string, string[]>;
   arrs: Map<string, Typed>;
 }
@@ -32,8 +36,17 @@ export interface ArrDelta {
   p?: number[];
 }
 
+export interface SubDelta {
+  /** 바뀐 칸 */
+  s?: Record<string, unknown>;
+  /** 없어진 칸 */
+  u?: string[];
+}
+
 export interface ViewDelta {
   f?: Record<string, unknown>;
+  /** 안쪽 칸만 바뀐 물건 (SUBS) */
+  o?: Record<string, SubDelta>;
   l?: Record<string, ListDelta>;
   a?: Record<string, ArrDelta>;
   /** 값이 없어진 칸 (null과 구별한다) */
@@ -41,7 +54,7 @@ export interface ViewDelta {
 }
 
 export function newCache(): ViewCache {
-  return { fields: new Map(), lists: new Map(), arrs: new Map() };
+  return { fields: new Map(), subs: new Map(), lists: new Map(), arrs: new Map() };
 }
 
 function b64(a: Typed): string {
@@ -72,6 +85,29 @@ export function diffView(state: GameState, cache: ViewCache, extra: Record<strin
     fields[k] = rec[k];
   }
   for (const [k, v] of Object.entries(fields)) {
+    if (SUBS.has(k) && v !== undefined && v !== null) {
+      const now = new Map<string, string>();
+      for (const [q, x] of Object.entries(v)) {
+        const s = JSON.stringify(x);
+        if (s !== undefined) now.set(q, s);
+      }
+      const old = cache.subs.get(k);
+      cache.subs.set(k, now);
+      if (old === undefined) {
+        cache.fields.set(k, '');
+        (d.f ??= {})[k] = v;
+        any = true;
+        continue;
+      }
+      const sub: SubDelta = {};
+      for (const [q, s] of now) if (old.get(q) !== s) (sub.s ??= {})[q] = (v as Record<string, unknown>)[q];
+      for (const q of old.keys()) if (!now.has(q)) (sub.u ??= []).push(q);
+      if (sub.s === undefined && sub.u === undefined) continue;
+      (d.o ??= {})[k] = sub;
+      any = true;
+      continue;
+    }
+    cache.subs.delete(k);
     if (v === undefined) {
       if (!cache.fields.delete(k)) continue;
       (d.u ??= []).push(k);
@@ -132,6 +168,14 @@ export function applyView(state: GameState, d: ViewDelta): void {
   const rec = state as unknown as Record<string, unknown>;
   for (const k of d.u ?? []) delete rec[k];
   if (d.f !== undefined) for (const [k, v] of Object.entries(d.f)) rec[k] = v;
+  if (d.o !== undefined) {
+    for (const [k, sub] of Object.entries(d.o)) {
+      // 새 물건으로 바꾼다 (예전 물건을 들고 있는 화면 코드가 섞이지 않게)
+      const next = { ...(rec[k] as Record<string, unknown>), ...sub.s };
+      for (const q of sub.u ?? []) delete next[q];
+      rec[k] = next;
+    }
+  }
   if (d.l !== undefined) {
     for (const [k, ld] of Object.entries(d.l)) {
       const list = ((rec[k] as unknown[] | undefined) ?? []).slice(0, ld.n);
