@@ -1,5 +1,6 @@
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
+import { glDraw, glReady } from './fpsGl';
 import { isRoomKind } from '../sim/rooms';
 import { roleOf } from '../sim/roles';
 import { inStance, isUnder } from '../sim/tricks';
@@ -920,6 +921,39 @@ const bufWidth = (): number => (res === 0 ? (UI.touch ? 440 : 560) : res);
 /** 넉넉한 기기에서는 스스로 더 또렷하게 올린다. 한 번이라도 버거웠으면 다시 올리지 않는다 */
 let roof = 9999;
 
+/** 그래픽 칩으로 그릴 때의 가로 점 수: 화면 그대로 (최대 1920). 버거우면 몇 단계 낮춘다 */
+const GL_MAX = 1920;
+let glScale = 1;
+let glLast = 0;
+let glSum = 0;
+let glN = 0;
+/** 낮추기 전의 한 장 간격 (낮춰도 빨라지지 않으면 벽 탓이 아니므로 되돌리고 그만둔다) */
+let glWas = 0;
+let glDone = false;
+const glWidth = (canvasW: number): number => Math.max(480, Math.round(Math.min(GL_MAX, canvasW) * glScale));
+function tuneGl(now: number): void {
+  const gap = now - glLast;
+  glLast = now;
+  // 서 있다가 다시 그린 것은 빼고, 잇달아 그린 장들의 간격만 잰다
+  if (glDone || gap > 120 || gap <= 0) return;
+  glSum += gap;
+  if (++glN < 60) return;
+  const avg = glSum / glN;
+  glSum = glN = 0;
+  if (glWas > 0) {
+    if (avg > glWas * 0.92) {
+      glScale = Math.min(1, glScale / 0.75);
+      glDone = true;
+      return;
+    }
+    glWas = 0;
+  }
+  if (avg > 24 && glScale > 0.45) {
+    glWas = avg;
+    glScale *= 0.75;
+  }
+}
+
 let warm = 0;
 function tuneRes(ms: number): void {
   // 처음 몇 프레임은 그림을 만드느라 느리므로 재지 않는다
@@ -937,7 +971,7 @@ function tuneRes(ms: number): void {
 }
 
 /** 지난번에 그린 벽·바닥: 서 있으면 다시 쓴다 (휴대폰 발열과 배터리, v7.5) */
-let shot: { cam: Cam; at: number; a: number; sum: number; tiles: Uint8Array; light: Float32Array; live: boolean } | null = null;
+let shot: { cam: Cam; at: number; a: number; sum: number; tiles: Uint8Array; light: Float32Array; live: boolean; gl: boolean } | null = null;
 /** 붉은 칸이 숨 쉬는 동안은 초당 20번, 움직이는 것이 없으면 초당 5번 */
 const LIVE_MS = 48;
 const STILL_MS = 200;
@@ -964,17 +998,115 @@ function sceneSum(state: GameState): { sum: number; live: boolean } {
   return { sum, live };
 }
 
-function drawRays(state: GameState, now: number, w: number, h: number): Cam | null {
+/** 지금 화면에 붙일 벽 · 바닥 그림 */
+let surf: HTMLCanvasElement | null = null;
+const lumOf = (theme: 'dungeon' | 'castle' | 'inferno') => (part: keyof typeof FACE_LUM): number => FACE_LUM[part] * THEME_LUM[theme];
+
+function drawRays(state: GameState, now: number, w: number, h: number, canvasW: number): Cam | null {
   const { sum, live } = sceneSum(state);
+  const theme = state.dungeonTheme ?? 'dungeon';
+  const gl = glReady(theme, lumOf(theme));
+  const rw = gl ? glWidth(canvasW) : bufWidth();
   const light = torchLight(state);
   if (
-    shot !== null && buf !== null && shot.sum === sum && shot.tiles === state.tiles && shot.light === light && now >= shot.at && now - shot.at < (live ? LIVE_MS : STILL_MS)
-    && buf.width === bufWidth() && shot.cam.rh === Math.max(120, Math.round((buf.width * h) / w)) && Math.abs(shot.a - view.a) < 0.0008
+    shot !== null && surf !== null && shot.sum === sum && shot.tiles === state.tiles && shot.light === light && now >= shot.at && now - shot.at < (live ? LIVE_MS : STILL_MS)
+    && shot.gl === gl && shot.cam.rw === rw && shot.cam.rh === Math.max(120, Math.round((rw * h) / w)) && Math.abs(shot.a - view.a) < 0.0008
     && Math.hypot(shot.cam.x + shot.cam.ca * BACK - view.x, shot.cam.y + shot.cam.sa * BACK - view.y) < 0.0008
   ) return shot.cam;
-  const cam = castRays(state, now, w, h);
-  shot = cam === null ? null : { cam, at: now, a: view.a, sum, tiles: state.tiles, light, live };
+  if (gl) tuneGl(now);
+  const cam = (gl ? castGl(state, now, rw, w, h) : null) ?? castRays(state, now, w, h);
+  shot = cam === null ? null : { cam, at: now, a: view.a, sum, tiles: state.tiles, light, live, gl };
   return cam;
+}
+
+function camOf(rw: number, rh: number): Cam {
+  const ca = Math.sin(view.a);
+  const sa = -Math.cos(view.a);
+  return { ca, sa, px: -sa * FOV, py: ca * FOV, x: view.x - ca * BACK, y: view.y - sa * BACK, rw, rh, hor: rh * horK(), ph: rw * tall() };
+}
+
+/** 세로줄 하나가 만난 벽: 거리 · 벽 안의 가로 자리 · 벽 종류 · 밝기 · 횃불 빛 · 구석 그늘 · 가로 자리가 한 줄에 변하는 만큼 */
+const col = { d: 0, u: 0, tile: TILE_WALL as number, l: 0, L: 0, cs: 1, du: 0 };
+function castColumn(state: GameState, c: Cam, LM: Float32Array, near: number, x: number): void {
+  const W = state.width;
+  const H = state.height;
+  const { x: cx, y: cy } = c;
+  const q = (2 * x) / c.rw - 1;
+  const rx = c.ca + c.px * q || 1e-6;
+  const ry = c.sa + c.py * q || 1e-6;
+  let mx = Math.floor(cx);
+  let my = Math.floor(cy);
+  const ax = Math.abs(1 / rx);
+  const ay = Math.abs(1 / ry);
+  const qx = rx < 0 ? -1 : 1;
+  const qy = ry < 0 ? -1 : 1;
+  let sx = (rx < 0 ? cx - mx : mx + 1 - cx) * ax;
+  let sy = (ry < 0 ? cy - my : my + 1 - cy) * ay;
+  let side = 0;
+  let tile = TILE_WALL;
+  for (let i = 0; i < 40; i++) {
+    if (sx < sy) {
+      sx += ax;
+      mx += qx;
+      side = 0;
+    } else {
+      sy += ay;
+      my += qy;
+      side = 1;
+    }
+    tile = mx < 0 || my < 0 || mx >= W || my >= H ? TILE_WALL : state.tiles[my * W + mx];
+    if (isBlockingTile(tile)) break;
+  }
+  const d = Math.max(0.05, side === 1 ? sy - ay : sx - ax);
+  let u = side === 1 ? cx + d * rx : cy + d * ry;
+  u -= Math.floor(u);
+  col.d = d;
+  col.u = u;
+  col.tile = tile;
+  // 벽면 바로 앞 칸의 횃불 빛
+  col.L = lightAtPos(LM, W, H, cx + (d - 0.12) * rx, cy + (d - 0.12) * ry) * near * GAIN * Math.min(1, 0.35 + d * 0.22);
+  col.l = Math.min(1.3, 2.7 / (1 + d * d * 0.22)) * (side === 1 ? 1 : 0.72) * GAIN;
+  // 두 벽이 만나는 안쪽 구석은 어둡다
+  const ox = side === 0 ? mx - qx : mx;
+  const oy = side === 1 ? my - qy : my;
+  const e0 = side === 1 ? isBlockingTile(state.tiles[oy * W + ox - 1]) : isBlockingTile(state.tiles[(oy - 1) * W + ox]);
+  const e1 = side === 1 ? isBlockingTile(state.tiles[oy * W + ox + 1]) : isBlockingTile(state.tiles[(oy + 1) * W + ox]);
+  const cq = Math.max(e0 ? 1 - u / 0.26 : 0, e1 ? 1 - (1 - u) / 0.26 : 0, 0);
+  col.cs = 1 - 0.42 * cq * cq;
+  const w = 2 / c.rw;
+  col.du = side === 1 ? (d * w * (c.px * ry - rx * c.py)) / ry : (d * w * (c.py * rx - ry * c.px)) / rx;
+}
+
+let cols = new Float32Array(8);
+/** 그래픽 칩으로 그린다: 세로줄 셈만 여기서 하고 나머지는 fpsGl.ts */
+function castGl(state: GameState, now: number, rw: number, w: number, h: number): Cam | null {
+  const rh = Math.max(120, Math.round((rw * h) / w));
+  if (zbuf.length !== rw) zbuf = new Float32Array(rw);
+  if (cols.length !== rw * 8) cols = new Float32Array(rw * 8);
+  markWalls(state);
+  const c = camOf(rw, rh);
+  const LM = torchLight(state);
+  const near = state.dungeonTheme === 'castle' ? 0.6 : 1;
+  for (let x = 0; x < rw; x++) {
+    castColumn(state, c, LM, near, x + 0.5);
+    zbuf[x] = col.d;
+    const i = x * 4;
+    const j = (rw + x) * 4;
+    cols[i] = col.d;
+    cols[i + 1] = col.u;
+    cols[i + 2] = col.tile === TILE_DOOR ? 1 : col.tile === TILE_CRACK ? 2 : 0;
+    cols[i + 3] = col.l;
+    cols[j] = col.L;
+    cols[j + 1] = col.cs;
+    cols[j + 2] = col.du;
+  }
+  const out = glDraw({
+    ...c, W: state.width, H: state.height, gain: GAIN, pulse: 0.32 + (soft ? 0 : 0.07) * Math.sin(now / 330), now, hot: spikesUp(state) || spikesNext(state),
+    flags, ground: state.ground, walls, light: LM, cols,
+  });
+  if (out === null) return null;
+  surf = out;
+  return c;
 }
 
 function castRays(state: GameState, now: number, w: number, h: number): Cam | null {
@@ -990,21 +1122,15 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
     buf.width = rw;
     buf.height = rh;
     image = bctx.createImageData(rw, rh);
-    zbuf = new Float32Array(rw);
   }
+  if (zbuf.length !== rw) zbuf = new Float32Array(rw);
   markWalls(state);
   const D = image.data;
   const T = themeOf(state);
   const W = state.width;
   const H = state.height;
-  const ca = Math.sin(view.a);
-  const sa = -Math.cos(view.a);
-  const px = -sa * FOV;
-  const py = ca * FOV;
-  const cx = view.x - ca * BACK;
-  const cy = view.y - sa * BACK;
-  const hor = rh * horK();
-  const ph = rw * tall();
+  const cam = camOf(rw, rh);
+  const { ca, sa, px, py, x: cx, y: cy, hor, ph } = cam;
   // 밝기는 흔들지 않는다 (화면 전체가 깜빡여 보인다). 빨간 칸만 천천히 숨 쉰다
   const pulse = 0.32 + (soft ? 0 : 0.07) * Math.sin(now / 330);
   const LM = torchLight(state);
@@ -1157,53 +1283,16 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
     }
   }
   for (let x = 0; x < rw; x++) {
-    const q = (2 * x) / rw - 1;
-    const rx = ca + px * q || 1e-6;
-    const ry = sa + py * q || 1e-6;
-    let mx = Math.floor(cx);
-    let my = Math.floor(cy);
-    const ax = Math.abs(1 / rx);
-    const ay = Math.abs(1 / ry);
-    const qx = rx < 0 ? -1 : 1;
-    const qy = ry < 0 ? -1 : 1;
-    let sx = (rx < 0 ? cx - mx : mx + 1 - cx) * ax;
-    let sy = (ry < 0 ? cy - my : my + 1 - cy) * ay;
-    let side = 0;
-    let tile = TILE_WALL;
-    for (let i = 0; i < 40; i++) {
-      if (sx < sy) {
-        sx += ax;
-        mx += qx;
-        side = 0;
-      } else {
-        sy += ay;
-        my += qy;
-        side = 1;
-      }
-      tile = mx < 0 || my < 0 || mx >= W || my >= H ? TILE_WALL : state.tiles[my * W + mx];
-      if (isBlockingTile(tile)) break;
-    }
-    const d = Math.max(0.05, side === 1 ? sy - ay : sx - ax);
+    castColumn(state, cam, LM, near, x);
+    const { d, u, tile, l, L, cs } = col;
     zbuf[x] = d;
-    let u = side === 1 ? cx + d * rx : cy + d * ry;
-    u -= Math.floor(u);
     const hh = ph / d;
     const y0 = hor - hh / 2;
-    const l = Math.min(1.3, 2.7 / (1 + d * d * 0.22)) * (side === 1 ? 1 : 0.72) * GAIN;
     const lv = mipOf(TEX / hh);
     const n = TEX >> lv;
     const t = (tile === TILE_DOOR ? T.door : T.wall)[lv];
     const tu = (u * n) | 0;
     const crack = tile === TILE_CRACK;
-    // 벽면 바로 앞 칸의 횃불 빛
-    const L = lightAtPos(LM, W, H, cx + (d - 0.12) * rx, cy + (d - 0.12) * ry) * near * GAIN * Math.min(1, 0.35 + d * 0.22);
-    // 두 벽이 만나는 안쪽 구석은 어둡다
-    const ox = side === 0 ? mx - qx : mx;
-    const oy = side === 1 ? my - qy : my;
-    const e0 = side === 1 ? isBlockingTile(state.tiles[oy * W + ox - 1]) : isBlockingTile(state.tiles[(oy - 1) * W + ox]);
-    const e1 = side === 1 ? isBlockingTile(state.tiles[oy * W + ox + 1]) : isBlockingTile(state.tiles[(oy + 1) * W + ox]);
-    const cq = Math.max(e0 ? 1 - u / 0.26 : 0, e1 ? 1 - (1 - u) / 0.26 : 0, 0);
-    const cs = 1 - 0.42 * cq * cq;
     const lr = (l * 1.5 + L * 1.75) * cs;
     const lg = (l * 1.4 + L * 1.1) * cs;
     const lb = (l * 1.28 + L * 0.62) * cs;
@@ -1230,7 +1319,8 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
   }
   bctx.putImageData(image, 0, 0);
   tuneRes(performance.now() - began);
-  return { ca, sa, px, py, x: cx, y: cy, rw, rh, hor, ph };
+  surf = buf;
+  return cam;
 }
 
 // ---- 세워 그리기 ---------------------------------------------------------------
@@ -2199,8 +2289,8 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (swing.t > 500) swing = null;
   }
   markFloor(state, path);
-  const c = drawRays(state, now, w, h);
-  if (c === null || buf === null) return;
+  const c = drawRays(state, now, w, h, ctx.canvas.width);
+  if (c === null || surf === null) return;
   ctx.save();
   // 흔들림은 부드럽게 출렁인다 (프레임마다 튀지 않게)
   if (shake > 0.4 && !soft) ctx.translate(Math.sin(now / 23) * shake * 0.5, Math.cos(now / 29) * shake * 0.5);
@@ -2218,7 +2308,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.scale(z, z);
   ctx.translate(-w / 2, -h / 2);
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(buf, 0, 0, w, h);
+  ctx.drawImage(surf, 0, 0, w, h);
   rects = [];
   // 먼 것부터 그린다
   const items: { z: number; draw: () => void }[] = [];
@@ -2541,7 +2631,7 @@ export function fpsMonsterAt(x: number, y: number): number | null {
 
 /** 화면을 누른 곳의 바닥 칸 (하늘이나 벽 뒤면 null) */
 export function fpsTileAt(state: GameState, x: number, y: number): { x: number; y: number } | null {
-  const rw = bufWidth();
+  const rw = shot?.cam.rw ?? bufWidth();
   const S = sw / rw;
   const dy = y / S - (sh / S) * horK();
   if (dy < 4) return null;
