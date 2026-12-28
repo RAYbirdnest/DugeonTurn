@@ -1,6 +1,7 @@
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { flankShove, hazardBehindHero, shoveHero, shoveOf } from './shove';
 import { deed } from './deeds';
 import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
@@ -14,7 +15,7 @@ import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDon
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
-import { roleOf } from './roles';
+import { roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
@@ -582,6 +583,10 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
       state.events.push({ type: 'warn', text: `사슬에 걸려 ${n}칸 끌려갔다` });
     }
   }
+  // 큰 몬스터의 큰 기술: 막지 못하면 밀려난다 (막으면 버틴다)
+  const shove = hit && !over(state) && state.training !== true ? shoveOf(w) : 0;
+  if (shove > 0 && !guarded) shoveHero(state, m, shove);
+  else if (shove > 0) state.events.push({ type: 'info', text: '막아 내어 밀려나지 않았다' });
   // 제대로 막으면 상태 이상은 걸리지 않는다
   if (hit && w.debuff !== undefined && t.guard !== 'great' && !over(state)) debuffHeroTurn(state, guarded ? { ...w.debuff, ticks: Math.floor(w.debuff.ticks / 2) } : w.debuff);
 }
@@ -803,12 +808,13 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   if (loseTrack(state, m)) return;
   if (flee(state, m)) return;
   if (roleTurn(state, m, d, sight)) return;
+  if (sight && flankShove(state, m, (x, y) => freeTile(state, x, y))) return;
   if (sight) {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
       const reach = REACH[Math.max(1, Math.min(3, s.maxRange))];
       if (m.skillCds[i] > 0 || d > reach || (reach === 1 && !near && s.check !== 'swipe')) continue;
-      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= (boss ? HEAVY_CHANCE : heavyChance(state, HEAVY_CHANCE)))) continue;
+      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= (boss ? HEAVY_CHANCE : heavyChance(state, HEAVY_CHANCE) + (hazardBehindHero(state, m) ? 25 : 0)))) continue;
       m.skillCds[i] = Math.max(TURN_TICKS * 3, pct(s.cd, HEAVY_CD_PCT));
       if (boss && s.name === '왕의 일격' && shouldUpgradeTripleSlash(m)) {
         consumeTripleSlash(m);
@@ -823,7 +829,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       }
       const tiles = windTiles(state, m, s.check === 'swap' ? 'parry' : s.check, reach, boss);
       if (tiles.length === 0) continue;
-      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
+      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(SHOVERS.has(m.kind) && (reach === 1 || d <= 1) ? { shove: def.named !== undefined ? 2 : 1 } : {}), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
       m.castingCheckId = 1;
       state.events.push({ type: 'warn', text: `${josa(def.name, '이', '가')} ${josa(s.name, '을', '를')} 준비한다` });
       return;

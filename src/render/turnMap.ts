@@ -1,4 +1,5 @@
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
+import { kickPath, PUSH_TO } from '../sim/shove';
 import { isoldeInDark } from '../sim/boss2';
 import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
@@ -452,7 +453,9 @@ function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined
     // 이름이 길면 띄어쓰기에서 두 줄로 나눈다
     const cut = !empty && !main ? label.indexOf(' ') : -1;
     const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
-    const size = main ? 17 : 13;
+    // 좁은 단추에서는 잘리지 않게 줄인다
+    const long = Math.max(...lines.map((l) => l.length));
+    const size = main ? 17 : long >= 4 && r.w < 60 ? 10.5 : 13;
     lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 8, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (main ? Math.min(13, r.h * 0.22) : 0) + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
   }
   if (drew && cd === 0) {
@@ -493,7 +496,20 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
   }
   drawAct(ctx, B.weapon, w.skill, SKILLS[w.skill].name, '5', cdTurns(state, w.skill));
   drawAct(ctx, B.wait, undefined, '막기', 'C', 0);
-  if (state.training !== true) drawAct(ctx, B.kick, undefined, '차기', 'V', state.turn?.kickCd ?? 0);
+  if (state.training !== true) {
+    // 차면 어디에 부딪히는지 미리 알려 준다 (v7.8)
+    const cd = state.turn?.kickCd ?? 0;
+    const end = cd > 0 ? undefined : kickPath(state)?.path.end;
+    drawAct(ctx, B.kick, undefined, end === undefined ? '차기' : `${PUSH_TO[end]} 차기`, 'V', cd);
+    if (end === 'pit' || end === 'fire' || end === 'barrel') {
+      ctx.save();
+      ctx.strokeStyle = '#ffd24a';
+      ctx.lineWidth = 2.5;
+      roundRect(ctx, B.kick.x + 1.5, B.kick.y + 1.5, B.kick.w - 3, B.kick.h - 3, 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
   if (state.turn?.focus === true) {
     // 힘을 모았다: 다음 공격은 완벽 공격
     ctx.save();

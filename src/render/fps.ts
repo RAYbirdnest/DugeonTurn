@@ -1,5 +1,6 @@
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
+import { PUSH_TO, shovePath } from '../sim/shove';
 import { glDraw, glReady } from './fpsGl';
 import { isRoomKind } from '../sim/rooms';
 import { roleOf } from '../sim/roles';
@@ -856,6 +857,12 @@ function markFloor(state: GameState, path: readonly number[]): void {
   for (const w of t.winds) if (w.delay === 1 || (w.ult === true && w.delay > 1)) for (const i of w.tiles) put(i, 7);
   for (const b of t.bombs) for (const i of b.tiles) put(i, 2);
   for (const w of t.winds) if (w.delay <= 0) for (const i of w.tiles) put(i, 1);
+  // 그대로 맞으면 밀려날 칸 (v7.8). 빨간 칸은 덮지 않는다
+  for (const w of t.winds) {
+    const P = shovePath(state, w);
+    if (P === null) continue;
+    for (const i of [...P.tiles, ...(P.end === 'pit' ? [P.at] : [])]) if (flags[i] !== 1) put(i, 14);
+  }
   // 방 전체를 치는 기술에서 살 수 있는 칸
   const hot = new Set(t.winds.filter((w) => w.delay <= 0).flatMap((w) => w.tiles));
   for (const w of t.winds) for (const i of w.safe ?? []) if (!hot.has(i)) put(i, 13);
@@ -1266,6 +1273,11 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
             // 숨을 수 있는 칸
             a = edge ? 0.85 : 0.2;
             cr = 110; cg = 240; cb = 190;
+          } else if (f === 14) {
+            // 밀려날 칸
+            const q = (fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5);
+            a = edge ? 0.9 : q > 0.05 && q < 0.085 ? 0.9 : 0.16;
+            cr = 255; cg = 176; cb = 60;
           } else {
             const q = (fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5);
             a = q < 0.012 ? 0.85 : 0;
@@ -1547,6 +1559,12 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
     const toPal = wind.who !== undefined && wind.who !== state.me;
     label = `! ${wind.name}${toPal ? ' → 동료' : ''}${wind.delay > 0 ? ` (${wind.delay + 1}턴)` : ''}`;
     color = toPal ? '#a8dcff' : '#ffb090';
+    const P = toPal ? null : shovePath(state, wind);
+    if (P !== null) {
+      const bad = P.end === 'pit' || P.end === 'fire' || P.end === 'barrel';
+      label += ` · ${P.end === undefined ? '' : `${PUSH_TO[P.end]} `}밀려난다`;
+      if (bad) color = '#ffd24a';
+    }
   } else if ((m.doom ?? 0) > 0) {
     label = `종말까지 ${m.doom}턴 · 때려서 끊기`;
     color = '#ff9a7a';
@@ -2091,6 +2109,29 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       ctx.fill();
     }
   }
+  // 그대로 맞으면 밀려날 쪽 (v7.8)
+  for (const w of state.turn?.winds ?? []) {
+    const P = shovePath(state, w);
+    if (P === null) continue;
+    const end = P.end === undefined ? P.tiles[P.tiles.length - 1] : P.at;
+    const ex = ((end % state.width) - hero.x) * u;
+    const ey = (Math.floor(end / state.width) - hero.y) * u;
+    ctx.save();
+    ctx.rotate(Math.atan2(ey, ex));
+    const len = Math.hypot(ex, ey);
+    ctx.strokeStyle = ctx.fillStyle = '#ffd24a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(u * 0.35, 0);
+    ctx.lineTo(len - u * 0.1, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(len + u * 0.4, 0);
+    ctx.lineTo(len - u * 0.2, -u * 0.42);
+    ctx.lineTo(len - u * 0.2, u * 0.42);
+    ctx.fill();
+    ctx.restore();
+  }
   // 아는 계단과 열린 탈출구: 멀리 있으면 가장자리에 붙여 어느 쪽인지 알려 준다
   for (const [p, c] of [[knownPlace(state, 'stairs'), '#ffd98a'], [knownPlace(state, 'exit'), '#b98aff'], [knownPlace(state, 'goal'), '#7af0c0']] as const) {
     if (p === null) continue;
@@ -2235,10 +2276,19 @@ function drawAlerts(ctx: CanvasRenderingContext2D, state: GameState, now: number
       const y: number = h.y + v[1];
       const i = y * state.width + x;
       if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[i])) continue;
-      if (flags[i] === 1 || flags[i] === 2 || state.monsters.some((m) => m.alive && m.x === x && m.y === y)) continue;
+      if (flags[i] === 1 || flags[i] === 2 || flags[i] === 4 || state.monsters.some((m) => m.alive && m.x === x && m.y === y)) continue;
+      // 구덩이로 피하면 아래층으로 떨어진다 · 화로와 기둥은 막혀 있다
+      const g = groundAt(state, x, y);
+      if (g === G_PIT || g === G_BRAZIER || g === G_BRAZIER_LIT || g === G_PILLAR) continue;
       safe.push(names[k]);
     }
     if (!patternActive() && aiming === null) txt(ctx, safe.length > 0 ? `맞는 자리! 피할 곳: ${safe.join(' · ')}` : '맞는 자리! 막으세요', sw / 2, sh * (UI.touch ? 0.54 : 0.7), UI.touch ? 14 : 18, '#ffd0c0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+    // 밀려날 자리는 내 등 뒤라 보이지 않으므로 글로 알려 준다 (v7.8)
+    const P = patternActive() || aiming !== null ? null : (t.winds.map((q) => shovePath(state, q)).find((q) => q !== null) ?? null);
+    if (P !== null) {
+      const bad = P.end === 'pit' || P.end === 'fire' || P.end === 'barrel';
+      txt(ctx, `맞으면 ${P.end === undefined ? '' : `${PUSH_TO[P.end]} `}밀려난다 · 막으면 버틴다`, sw / 2, sh * (UI.touch ? 0.54 : 0.7) + (UI.touch ? 20 : 25), UI.touch ? 13 : 16, bad ? '#ffd24a' : '#e6d8b8', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+    }
   }
 }
 

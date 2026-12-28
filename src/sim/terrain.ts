@@ -1,4 +1,5 @@
 // 지형과 함정 (v5.0): 던전을 만들 때 방마다 기둥 · 구덩이 · 가시 · 기름 · 폭발통을 놓고, 턴마다 작동시킨다.
+import { SHOVERS } from './roles';
 import { deed, deedAll, type DeedId } from './deeds';
 import { hurtHero, turnBlast, turnFall } from './combat';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
@@ -141,6 +142,22 @@ export function placeTerrain(state: GameState): void {
       oil(r);
       barrels(r, 1);
     } else if (roll < 88) barrels(r, rng.int(2, 3));
+  }
+  // 밀쳐 내는 몬스터가 있는 방: 서로 밀어 넣을 구덩이나 불붙은 화로를 둔다 (v7.8)
+  const rng2 = createRng((state.seed ^ 0x51ed270b ^ Math.imul(floor, 0x27d4eb2f)) >>> 0);
+  for (const r of state.rooms) {
+    if (r.id === startId || r.id === bossId || r.w < 5 || r.h < 4 || !state.monsters.some((m) => m.roomId === r.id && SHOVERS.has(m.kind))) continue;
+    let have = 0;
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (ground[at(x, y)] === G_PIT) have++;
+    const want = r.w * r.h >= 48 ? 3 : 2;
+    for (let k = 0; k < 24 && have < want; k++) {
+      const x = rng2.int(r.x + 1, r.x + r.w - 2);
+      const y = rng2.int(r.y + 1, r.y + r.h - 2);
+      // 문 앞을 막지 않게 방 안쪽에만, 서로 떨어뜨려 놓는다
+      let near = false;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (solidGround(ground[at(x + a, y + b)])) near = true;
+      if (!near && apply([{ i: at(x, y), ground: rng2.int(0, 99) < 60 ? G_PIT : G_BRAZIER_LIT }])) have++;
+    }
   }
   // 복도의 가시
   let left = 4;

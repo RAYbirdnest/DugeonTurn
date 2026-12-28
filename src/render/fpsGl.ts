@@ -127,6 +127,7 @@ vec4 mark(int f, vec2 w, vec2 i, vec2 p) {
     return vec4(122.0 + shine, 6.0 + shine * 0.4, 16.0 + shine * 0.4, r < 0.4 ? 0.9 : r < 0.44 ? 0.6 : 0.0);
   }
   if (f == 13) return vec4(110, 240, 190, edge ? 0.85 : 0.2);
+  if (f == 14) return vec4(255, 176, 60, edge || (q > 0.05 && q < 0.085) ? 0.9 : 0.16);
   return vec4(255, 226, 150, q < 0.012 ? 0.85 : 0.0);
 }
 

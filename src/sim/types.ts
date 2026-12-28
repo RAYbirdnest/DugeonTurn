@@ -814,6 +814,8 @@ export interface TurnWind {
   burst?: boolean;
   /** 사슬: 맞으면 끌려간다 */
   pull?: boolean;
+  /** 맞으면 이만큼 밀려난다 (v7.8) */
+  shove?: number;
   /** 떨어진 자리에 거미줄을 남긴다 */
   web?: boolean;
   /** 방 전체를 치는 보스의 큰 기술 · 피할 수 있는 칸 · 어둠만 친다 (빛을 켜면 다시 센다) */
