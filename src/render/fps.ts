@@ -1878,6 +1878,12 @@ function drawThing(ctx: CanvasRenderingContext2D, c: Cam, x: number, y: number, 
 
 let holdX = 0;
 let holdY = 0;
+/** 손에 든 큰 그림이 있으면 그것을, 없거나 아직 받는 중이면 아이템 그림을 쓴다 (비율과 놓인 자리는 같다) */
+function heldImage(id: WeaponId): HTMLImageElement | null {
+  const icon = itemIconKey(id);
+  return (icon === null ? null : propImage(`held/${icon}.webp`)) ?? lookupItemImage(id);
+}
+
 function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number, walk: number): void {
   const h = state.hero;
   const w = sw;
@@ -1891,12 +1897,12 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   holdY += ((pd === 1 ? -0.13 : pd === 3 ? 0.05 : 0) - holdY) * 0.35;
   const pushX = holdX;
   const pushY = holdY;
-  // 손에 든 큰 그림이 있으면 그것을, 없으면 아이템 그림을 쓴다 (비율과 놓인 자리는 같다)
-  const icon = itemIconKey(id);
-  const img = (icon === null ? null : propImage(`held/${icon}.webp`)) ?? lookupItemImage(id);
+  // 바꿔 들 무기까지 미리 받아 둔다
+  for (const x of h.weapons) if (x !== id) heldImage(x);
+  const img = heldImage(id);
   const holdingShield = id === shieldId;
   if (shieldId !== undefined) {
-    const si = lookupItemImage(shieldId);
+    const si = heldImage(shieldId);
     if (si !== null) {
       // 방패로 밀 때: 몸 쪽으로 당겼다가 앞으로 내지른다
       const bt = swing?.mv === 'bash' ? (swing.t <= swing.hit ? (swing.t / swing.hit) * 170 : swing.t - swing.hit + 170) : -1;

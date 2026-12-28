@@ -11,6 +11,16 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '8.0.1',
+    date: '2026-12-28',
+    title: '또렷해진 무기',
+    items: [
+      '손에 든 무기 18종 · 마도서 · 방패 2종을 크게 새로 그렸다. 가까이에서도 날의 흠집과 가죽끈, 나뭇결이 또렷하다',
+      '왼손에 든 방패도 큰 그림으로 보인다',
+      '바꿔 들 무기의 그림을 미리 받아 둔다',
+    ],
+  },
+  {
     version: '8.0',
     date: '2026-12-28',
     title: '보스 밀어붙이기',
