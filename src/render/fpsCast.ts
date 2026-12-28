@@ -1,6 +1,7 @@
 // 1인칭 스킬 연출 (v6.1): 스킬의 모양(sim/shapes.ts)대로 던전 바닥과 허공에 그린다.
 // 한 번 나타났다가 부드럽게 사라진다. 빠르게 깜빡이는 것은 쓰지 않는다.
 import { drawFxAt } from './fxSprites';
+import { muzzleAt } from './fpsArms';
 import { type BlowId, isWeaponBlow, shapeOf } from '../sim/shapes';
 import type { TurnCast, TurnSet } from '../sim/types';
 import { drawFire } from './fireArt';
@@ -100,6 +101,8 @@ interface Fx {
   t: number;
   mine: boolean;
   hit: boolean;
+  /** 손을 떠난 자리 (화면 비율) */
+  o?: { x: number; y: number };
 }
 interface Burst {
   kind: TurnSet['kind'];
@@ -583,7 +586,10 @@ function spinner(ctx: Ctx, x: number, y: number, r: number, a: number, axe: bool
 
 /** 화면 아래 내 손에서 나가는 자리 (동료면 그 몸에서) */
 function hand(v: CastView, f: Fx): { x: number; y: number } {
-  if (f.mine) return { x: v.w * 0.62, y: v.h * 0.72 };
+  if (f.mine) {
+    f.o ??= muzzleAt();
+    return { x: v.w * f.o.x, y: v.h * f.o.y };
+  }
   const [x, y] = xy(f.c.from, v.width);
   const p = v.at(x, y);
   return p === null ? { x: v.w * 0.5, y: v.h * 0.9 } : { x: p.x, y: lift(p, 0.5) };
@@ -626,7 +632,7 @@ export function drawCastFloor(ctx: Ctx, v: CastView, sets: readonly TurnSet[], n
       const u = (f.t - at) / 460;
       if (u > 0 && u < 1) {
         const r = ((S.a ?? 1) + 0.55) * ease(u);
-        ctx.globalAlpha = 1 - u;
+        ctx.globalAlpha = (1 - u) * (isWeaponBlow(f.c.id) ? 0.4 : 1);
         ringOn(ctx, v, sx, sy, Math.max(0.4, r), tone[1], 0.05);
         ringOn(ctx, v, sx, sy, Math.max(0.35, r * 0.8), tone[2], 0.09);
         ctx.globalAlpha = 1;
@@ -965,13 +971,13 @@ export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number)
       }
     }
     if (!f.mine) continue;
-    if ((S.kind === 'around' && S.a === 1) || (S.kind === 'strip' && isWeaponBlow(id)) || S.kind === 'half' || S.kind === 'arc' || S.kind === 'pass') {
-      // 화면을 가로지르는 넓은 베기
+    if (S.kind === 'pass') {
+      // 지나치며 화면을 가로지르는 한 줄기 (다른 베기는 무기가 지나간 자리로 보인다)
       const u = (f.t - 90) / 330;
       if (u > 0 && u < 1) {
-        const y = v.h * (S.kind === 'pass' ? 0.47 : 0.56);
+        const y = v.h * 0.47;
         const sweep = ease(cl(u * 1.5));
-        const wide = v.w * (S.kind === 'arc' ? 0.38 : 0.56);
+        const wide = v.w * 0.56;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         for (const [c, th, q] of [[tone[2], 0.05, 0.4], [tone[1], 0.026, 0.7], [tone[0], 0.01, 0.9]] as const) {
@@ -980,7 +986,7 @@ export function drawCastFront(ctx: Ctx, v: CastView, soft: boolean, now: number)
           ctx.beginPath();
           const x0 = v.w / 2 - wide;
           const x1 = v.w / 2 - wide + wide * 2 * sweep;
-          const dip = S.kind === 'pass' ? 0.01 : 0.12;
+          const dip = 0.01;
           ctx.moveTo(x0, y);
           ctx.quadraticCurveTo((x0 + x1) / 2, y + v.h * (dip + th * 1.6), x1, y - v.h * 0.02);
           ctx.quadraticCurveTo((x0 + x1) / 2, y + v.h * (dip - th), x0, y);

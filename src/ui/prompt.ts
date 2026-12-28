@@ -11,6 +11,18 @@ export interface AskOptions {
 
 let open = false;
 
+/**
+ * 화면을 누른 손가락을 떼는 순간의 클릭이 방금 뜬 창의 단추에 닿아 저절로 눌리지 않게 한다:
+ * 창이 뜬 뒤에 창 안을 새로 누른 것만 받는다 (키보드로 누른 것은 detail이 0이다).
+ */
+function onTap(wrap: HTMLElement, b: HTMLButtonElement, run: () => void): void {
+  let armed = false;
+  wrap.addEventListener('pointerdown', () => (armed = true), true);
+  b.onclick = (e) => {
+    if (armed || e.detail === 0) run();
+  };
+}
+
 /** 입력 창을 띄우고 확인하면 글자를, 취소하면 null을 돌려준다 */
 export function askText(opts: AskOptions): Promise<string | null> {
   if (open) return Promise.resolve(null);
@@ -49,8 +61,8 @@ export function askText(opts: AskOptions): Promise<string | null> {
       wrap.remove();
       resolve(v);
     };
-    ok.onclick = () => done(input.value.trim());
-    cancel.onclick = () => done(null);
+    onTap(wrap, ok, () => done(input.value.trim()));
+    onTap(wrap, cancel, () => done(null));
     input.onkeydown = (e) => {
       e.stopPropagation();
       if (e.key === 'Enter') done(input.value.trim());
@@ -128,8 +140,8 @@ export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
       if (e.key === 'Escape' || e.key === 'Enter') done(false);
     };
     window.addEventListener('keydown', onKey, true);
-    ok.onclick = () => done(true);
-    cancel.onclick = () => done(false);
+    onTap(wrap, ok, () => done(true));
+    onTap(wrap, cancel, () => done(false));
     wrap.onpointerdown = (e) => {
       e.stopPropagation();
       if (e.target === wrap) done(false);

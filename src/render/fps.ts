@@ -35,9 +35,10 @@ import { getCastleImage, type CastleAssetKey } from './castleImages';
 import { getDungeonImage, type DungeonAssetKey } from './dungeonImages';
 import { guardPose } from './fpsGuard';
 import { type GuardRes, patternActive, type PatDir, patternDir, patternKind } from './fpsPattern';
+import { type Blow, blowDone, cutAngle, cutKind, cutPush, drawHeld, moveAlong, moveOf, type Move, muzzleAt, poseOf } from './fpsArms';
 import { addCut, addMark, armOf, burst, chips, clearImpact, drawCuts, drawMarks, drawSparks, HIT_SOUND, materialOf, spray, stepMarks, type SwingKind, WEIGHT } from './impact';
 import { getInfernoImage, type InfernoAssetKey } from './infernoImages';
-import { lookupItemImage } from './itemImages';
+import { itemIconKey, lookupItemImage } from './itemImages';
 import { exploreLayout, type Rect, UI } from './layout';
 import { monsterImage, standInTint } from './monsterImages';
 import { sfx } from './sfx';
@@ -102,6 +103,8 @@ interface Shot {
   item?: string;
   /** 동료가 쏜 것 (동료의 uid) */
   pal?: string;
+  /** 떠난 자리 (화면 비율): 내 무기 끝 */
+  from?: { x: number; y: number };
 }
 /** 함께 있는 동료의 몸 */
 interface Pal {
@@ -124,8 +127,7 @@ interface Act {
   color: string;
 }
 const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 560 };
-/** side: 검은 오른쪽에서, 다음엔 왼쪽에서 번갈아 벤다 */
-type Swing = { kind: SwingKind; t: number; big: boolean; side: 1 | -1 };
+type Swing = Blow & { kind: SwingKind };
 
 let owner: GameState | null = null;
 let ownFloor = 0;
@@ -139,6 +141,12 @@ let queue: { at: number; run: () => void }[] = [];
 let nums: Num[] = [];
 let shots: Shot[] = [];
 let swing: Swing | null = null;
+/** 손에 든 무기 (몸짓이 이어질 때 앞 자세를 알아야 한다) */
+let heldId: WeaponId = 'longsword';
+/** 새 몸짓을 시작한다: 앞 몸짓이 덜 끝났으면 그 자리에서 이어 간다 */
+function strike(kind: SwingKind, mv: Move, hit: number, big: boolean): void {
+  swing = { kind, mv, t: 0, hit: Math.max(70, hit), big, from: swing === null ? null : poseOf(heldId, swing) };
+}
 let act: Act | null = null;
 /** 화면 효과 약하게 (옵션): 흔들림과 번쩍임을 끈다 */
 let soft = false;
@@ -164,8 +172,7 @@ let punch = 0;
 /** 느려지는 시간 (쓰러뜨린 순간) */
 let slow = 0;
 /** 이어서 벤 횟수와 마지막으로 벤 때 */
-let combo = 0;
-let comboAt = -9999;
+let combo = -1;
 /** 막기 패턴에서 이미 부딪혔다: 결과 연출을 되풀이하지 않는다 */
 let clashAt = -9999;
 let hurtX = 0;
@@ -196,7 +203,7 @@ function own(state: GameState): void {
   swing = null;
   act = null;
   camX = camY = punch = slow = combo = 0;
-  comboAt = clashAt = -9999;
+  clashAt = -9999;
   shake = hurt = kick = guardUp = guardUntil = stop = 0;
   banner = null;
   rects = [];
@@ -261,6 +268,9 @@ function sideFrom(state: GameState, m: Monster): { x: number; y: number } {
 const SWING: Record<string, SwingKind> = { warrior: 'slash', barbarian: 'chop', rogue: 'thrust', ranger: 'shot', mage: 'cast' };
 /** 내 공격이 닿는 때 · 몬스터의 공격이 닿는 때 (ms) */
 const MY_HIT = 170;
+/** 쏘는 무기는 당기거나 모으는 만큼 늦게 닿는다 · 날아가는 시간 */
+const DRAW_LAG = 100;
+const FLY = 120;
 /** 연달아 때리는 무기의 간격 */
 const BEAT_GAP = 160;
 const WEAPON_SWING: Partial<Record<WeaponId, SwingKind>> = { rapier: 'thrust', greataxe: 'slash', bossGolemAxe: 'slash' };
@@ -290,9 +300,15 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   const W = state.width;
   const cast = t.acted ? t.cast : undefined;
   const beatOf = (k: number): number => MY_HIT + k * BEAT_GAP;
+  // 활과 마법은 당기고 모으는 만큼 늦게 닿는다 (뛰거나 달리는 스킬은 그대로)
+  const far = SWING[state.hero.classId] === 'shot' || SWING[state.hero.classId] === 'cast';
+  const lag = t.acted && far && (cast === undefined || cast.land === cast.from) ? DRAW_LAG : 0;
   const twice = t.acted && t.cast === undefined && cmd?.kind === 'tact' && cmd.action === 'basic' ? (WEAPON_SHAPES[state.hero.weapons[state.hero.weaponIdx]].hits ?? 1) : 1;
-  const done = cast === undefined ? (twice > 1 ? beatOf(twice - 1) : 0) : castDone(cast, W);
-  if (cast !== undefined) addCast(cast, true);
+  const done = cast === undefined ? (twice > 1 ? beatOf(twice - 1) : lag > 0 ? MY_HIT + lag : 0) : castDone(cast, W) + lag;
+  if (cast !== undefined) {
+    if (lag > 0) queue.push({ at: ft + lag, run: () => addCast(cast, true) });
+    else addCast(cast, true);
+  }
   const foe = t.acted ? Math.max(FOE_HIT + 90, done + 150) : ft - clashAt < 700 ? 30 : Math.max(110, wait);
   // 덫 · 지뢰 · 화살비 · 돌아온 도끼
   const springAt = t.acted ? done + 230 : 90;
@@ -302,13 +318,19 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   // 무기 모양대로 휘두른다: 레이피어는 찌르고, 큰 도끼는 옆으로 휩쓴다
   const kind = (basic ? WEAPON_SWING[wid] : undefined) ?? SWING[state.hero.classId] ?? 'slash';
   const w = WEIGHT[SWING[state.hero.classId] === 'chop' ? 'chop' : kind];
-  // 연달아 때리는 무기: 한 번에 한 동작씩
-  for (let k = 1; k < twice; k++) queue.push({ at: ft + beatOf(k) - MY_HIT + 40, run: () => (swing = { kind, t: 40, big: false, side: k % 2 ? -1 : 1 }) });
   const skill = cmd?.kind === 'tact' && cmd.action !== 'basic' && cmd.action !== 'kick';
+  // 몸짓: 스킬마다 제 동작, 기본 공격은 무기마다 정해진 차례로 바뀐다
+  heldId = wid;
+  const shielded = WEAPONS[wid].guardPct > 0 && WEAPONS[wid].dmgType !== 'magic';
+  const hasShield = shielded || state.hero.weapons.some((x) => WEAPONS[x].guardPct > 0 && WEAPONS[x].dmgType !== 'magic');
+  const sid0 = skill && cmd?.kind === 'tact' ? turnSkillId(state, cmd.action) : undefined;
+  const mover = (k: number): Move => {
+    const m = shielded ? 'bash' : moveOf(wid, sid0, combo, k);
+    return m === 'bash' && !hasShield ? 'slashL' : m;
+  };
   if (t.acted) {
-    combo = ft - comboAt < 1500 ? combo + 1 : 0;
-    comboAt = ft;
-    swing = { kind, t: 0, big: skill || t.hits.some((x) => x.crit), side: combo % 2 === 1 ? -1 : 1 };
+    combo++;
+    strike(kind, mover(0), MY_HIT + lag, skill || t.hits.some((x) => x.crit));
   }
   // 막기 패턴에서 이미 부딪혔으면 결과만 이어서 보여 준다
   const clash = ft - clashAt < 700;
@@ -348,6 +370,8 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   };
   let palLane = 0;
   const lands = new Map<number, number>();
+  /** 내 무기가 닿는 때 (여러 번 때리면 그때마다 한 동작) */
+  const beats: { id: number; at: number }[] = [];
   for (const hit of t.hits) {
     if (hit.ally === true) {
       palHit(state, mates, hit, foe, palLane++, hit.id ?? idAt(hit.x, hit.y));
@@ -403,12 +427,14 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const again = lands.get(id) ?? 0;
     lands.set(id, again + 1);
     const counter = hit.label === '반격' || hit.label === '방패 반사';
-    const at = ft + (counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + again * (shapeOf(cast.id).kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : twice > 1 ? beatOf(Math.min(twice - 1, lane)) : base + (lane % 5) * 70);
+    const at = ft + (counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + lag + again * (shapeOf(cast.id).kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : twice > 1 ? beatOf(Math.min(twice - 1, lane)) : base + lag + (lane % 5) * 70);
+    if (!counter && !sprung && t.acted) beats.push({ id, at: at - ft });
     if (counter)
       queue.push({
         at: at - MY_HIT,
         run: () => {
-          swing = { kind, t: 0, big: true, side: -1 };
+          combo++;
+          strike(kind, shielded ? 'bash' : moveOf(wid, undefined, combo, 0), MY_HIT, true);
           sfx(w.sound);
         },
       });
@@ -416,16 +442,19 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const mine = lane++;
     // 제 연출이 있는 스킬은 따로 쏘는 것을 그리지 않는다
     const own1 = cast !== undefined && !(shapeOf(cast.id).kind === 'one' && cast.id !== 'thunderbolt');
-    if ((kind === 'shot' || kind === 'cast') && id >= 0 && !own1 && !sprung) queue.push({ at: at - 120, run: () => shots.push({ t: 0, id, magic: kind === 'cast' }) });
+    if ((kind === 'shot' || kind === 'cast') && id >= 0 && !own1 && !sprung) queue.push({ at: at - FLY, run: () => shots.push({ t: 0, id, magic: kind === 'cast', from: muzzleAt() }) });
     queue.push({
       at,
       run: () => {
         const m = state.monsters[id];
         const heavy = (hit.crit ? 1.45 : 1) * (skill || counter ? 1.2 : 1);
-        const side = swing?.side ?? 1;
-        // 베는 방향: 검은 비스듬히 번갈아, 도끼는 위에서 아래로
-        const ang = kind === 'slash' ? (side > 0 ? 2.5 : 0.45) + (mine % 2) * 0.7 : kind === 'chop' ? 1.75 : -0.5;
-        const push = kind === 'slash' ? (side > 0 ? -1 : 1) : mine % 2 ? 1 : -1;
+        // 상처와 밀리는 쪽은 방금 휘두른 몸짓을 따른다
+        const mv = swing?.mv ?? mover(0);
+        const wound = cutKind(mv, SWING[state.hero.classId] ?? 'slash');
+        const cut = wound === 'slash' || wound === 'chop';
+        const ang = cut ? cutAngle(mv) + (mine % 3) * 0.24 : -0.5;
+        const push = cutPush(mv) || (mine % 2 ? 1 : -1);
+        const down = cut && Math.abs(Math.sin(ang)) > 0.85;
         const dead = m !== undefined && !m.alive && lastOf;
         if (m !== undefined) {
           const e = entOf(m);
@@ -436,24 +465,44 @@ export function noteFps(state: GameState, cmd: Cmd): void {
           if (e.ghost < e.hp || ft > e.ghostAt) e.ghost = e.hp;
           e.ghostAt = ft + 340;
           e.hp = Math.max(0, e.hp - hit.amount);
-          if (dead) e.cut = kind === 'slash' || kind === 'chop' ? ang : null;
-          addMark(id, kind, ang, hit.crit || skill || dead, hit.blocked ? '#9fd0ff' : kind === 'cast' ? '#8fb8ff' : hit.crit ? '#ffc23a' : '#ffb070');
+          if (dead) e.cut = cut ? ang : null;
+          addMark(id, wound, ang, hit.crit || skill || dead, hit.blocked ? '#9fd0ff' : kind === 'cast' ? '#8fb8ff' : hit.crit ? '#ffc23a' : '#ffb070');
           const q = rects.find((x) => x.id === id)?.r;
-          if (q !== undefined) chips(mat, (q.x + q.w / 2) / sw, (q.y + q.h * 0.45) / sh, kind === 'slash' ? (push < 0 ? Math.PI : 0) : kind === 'chop' ? Math.PI / 2 : -Math.PI / 2, Math.round((hit.crit ? 22 : 12) * (0.7 + w.push * 0.5)));
+          if (q !== undefined) chips(mat, (q.x + q.w / 2) / sw, (q.y + q.h * 0.45) / sh, cut ? ang : -Math.PI / 2, Math.round((hit.crit ? 22 : 12) * (0.7 + w.push * 0.5)));
           sfx(HIT_SOUND[mat]);
           if (dead) sfx(mat === 'bone' || mat === 'stone' ? 'shatter' : 'kill', 60);
         }
         if (hit.crit) sfx('crit');
-        if (hit.crit || kind === 'chop' || skill) sfx('thump');
+        if (hit.crit || w === WEIGHT.chop || skill) sfx('thump');
         haptic(hit.crit || dead ? 'crit' : 'hit');
         stop = Math.max(stop, Math.min(190, w.stop * heavy * (dead ? 1.3 : 1)) * (mine > 0 && !hit.crit ? 0.5 : 1));
-        shove(push * 0.01 * w.push * heavy * (kind === 'chop' ? 0.2 : 1), kind === 'chop' ? 0.018 * heavy : kind === 'shot' || kind === 'cast' ? -0.006 : 0.004, w.push * heavy);
+        shove(push * 0.01 * w.push * heavy * (down ? 0.2 : 1), down ? 0.016 * heavy * w.push : kind === 'shot' || kind === 'cast' ? -0.006 : 0.004, w.push * heavy);
         if (hit.crit) shake = Math.max(shake, 4);
         // 쓰러뜨린 순간만 잠깐 느려진다 (마지막 적이면 조금 더)
         if (dead && !soft) slow = Math.max(slow, state.monsters.some((x) => x.alive && x.active) ? 170 : 330);
         nums.push({ id, text: hit.crit ? `${hit.amount}!` : `${hit.amount}`, color: hit.crit ? '#ffd24a' : hit.blocked ? '#b8c4d4' : '#ffffff', size: hit.crit ? 1.35 : 1, t: 0, lane: mine % 3 });
       },
     });
+  }
+  // 몸짓의 닿는 때를 맞추고, 여러 번 때리면 이어지는 동작을 건다
+  if (swing !== null && swing.t === 0 && t.acted) {
+    const multi = cast === undefined || shapeOf(cast.id).kind === 'spread' ? beats : beats.filter((b) => b.id === beats[0].id);
+    const chain = cast !== undefined && shapeOf(cast.id).kind === 'chain' ? [] : multi;
+    const at = [...new Set(chain.map((b) => b.at))].sort((p, q) => p - q);
+    for (let k = at.length; k < twice; k++) at.push(beatOf(k));
+    const lands1 = (k: number): number => at[k] ?? (beats.length > 0 ? Math.min(...beats.map((b) => b.at)) : MY_HIT + lag);
+    // 화살은 손을 떠난 뒤에 날아가 닿고, 제 연출이 있는 마법은 연출이 시작될 때 손을 떠난다
+    const own1 = cast !== undefined && !(shapeOf(cast.id).kind === 'one' && cast.id !== 'thunderbolt');
+    const leave = (k: number): number => (lag === 0 ? lands1(k) : own1 && k === 0 ? lag + 30 : lands1(k) - FLY) * (kind === 'shot' ? 170 / 150 : 1);
+    swing.hit = Math.max(90, leave(0));
+    let prev = swing.hit;
+    for (let k = 1; k < at.length; k++) {
+      const hitAt = leave(k);
+      if (hitAt - prev < 58) continue;
+      const start = Math.max(prev + 16, hitAt - 130);
+      prev = hitAt;
+      queue.push({ at: ft + start, run: () => strike(kind, mover(k), hitAt - start, false) });
+    }
   }
   // 동료의 마지막 한 방에 쓰러지는 것도 아래에서 함께 챙긴다
   const tail = queue.reduce((a, q) => Math.max(a, q.at), ft);
@@ -615,6 +664,11 @@ export function fpsFinishBeat(state: GameState, id: number, ang: number, at: { x
   e.kb = 0.4;
   e.dir = Math.cos(ang) < 0 ? -1 : 1;
   addMark(id, kind, ang, false, '#ffc23a');
+  // 그은 방향대로 무기가 따라간다
+  if (kind !== 'shot' && kind !== 'cast') {
+    strike(kind, moveAlong(ang), 60, false);
+    if (swing !== null) swing.t = 44;
+  }
   const q = rects.find((x) => x.id === id)?.r;
   const x = at !== null ? at.x / sw : q !== undefined ? (q.x + q.w / 2) / sw : 0.5;
   const y = at !== null ? at.y / sh : q !== undefined ? (q.y + q.h * 0.45) / sh : 0.45;
@@ -642,7 +696,7 @@ export const fpsAct = (): Act['kind'] | null => (act !== null && act.t === 0 ? a
 
 /** 지금 보는 방향 (라디안, 북쪽 0) */
 export const fpsAngle = (): number => view.a;
-export const fpsBusy = (): boolean => (swing !== null && swing.t < 240) || (act !== null && act.t < 450);
+export const fpsBusy = (): boolean => (swing !== null && swing.t < (swing.kind === 'shot' || swing.kind === 'cast' ? 300 : 240)) || (act !== null && act.t < 450);
 
 // ---- 텍스처 -----------------------------------------------------------------
 
@@ -1663,8 +1717,8 @@ function drawAlly(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m: Ma
       ctx.globalAlpha = (1 - cl((s - 0.35) / 0.4)) * 0.85;
       ctx.strokeStyle = '#e8f4ff';
       ctx.lineCap = 'round';
-      const from = kind === 'chop' ? -2.4 : a.side > 0 ? -2.2 : 0.9;
-      const span = kind === 'chop' ? 2.6 : a.side > 0 ? 2.8 : -2.8;
+      // 동료도 칠 때마다 다르게 벤다: 오른쪽 · 왼쪽 · 올려 베기 · 내려찍기
+      const [from, span] = (kind === 'chop' ? [[-2.4, 2.6], [-0.7, -2.6], [-2.4, 2.6], [-2.9, 3.4]] : [[-2.2, 2.8], [0.9, -2.8], [1.3, -2.4], [-2.6, 3.1]])[a.acts % 4];
       for (const [w, o] of [[0.05, 0.35], [0.018, 1]] as const) {
         ctx.globalAlpha *= o;
         ctx.lineWidth = Math.max(1.5, hh * w);
@@ -1740,20 +1794,25 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   holdY += ((pd === 1 ? -0.13 : pd === 3 ? 0.05 : 0) - holdY) * 0.35;
   const pushX = holdX;
   const pushY = holdY;
-  const img = lookupItemImage(id);
+  // 손에 든 큰 그림이 있으면 그것을, 없으면 아이템 그림을 쓴다 (비율과 놓인 자리는 같다)
+  const icon = itemIconKey(id);
+  const img = (icon === null ? null : propImage(`held/${icon}.webp`)) ?? lookupItemImage(id);
   const holdingShield = id === shieldId;
   if (shieldId !== undefined) {
     const si = lookupItemImage(shieldId);
     if (si !== null) {
-      const g = Math.max(guardUp, holdingShield ? 0.35 : 0);
+      // 방패로 밀 때: 몸 쪽으로 당겼다가 앞으로 내지른다
+      const bt = swing?.mv === 'bash' ? (swing.t <= swing.hit ? (swing.t / swing.hit) * 170 : swing.t - swing.hit + 170) : -1;
+      const jab = bt < 0 ? 0 : bt < 100 ? -0.4 * ease(bt / 100) : bt < 170 ? -0.4 + 1.4 * ((bt - 100) / 70) ** 2 : 1 - ease(cl((bt - 215) / 290));
+      const g = Math.max(guardUp, holdingShield ? 0.35 : 0) + jab * 0.75;
       const s = H * (0.5 + 0.3 * g);
       const sx = w * (0.1 + 0.3 * g + pushX * guardUp);
       const sy = H * (0.95 - 0.33 * g + pushY * guardUp) + sway + kick * H * 0.07;
       const r = si.naturalWidth / si.naturalHeight;
       ctx.save();
       ctx.translate(sx, sy);
-      ctx.rotate(-0.3 + 0.28 * g + kick * 0.08);
-      ctx.scale(1 + kick * 0.12, 1 + kick * 0.12);
+      ctx.rotate(-0.3 + 0.28 * g + kick * 0.08 + jab * 0.12);
+      ctx.scale(1 + kick * 0.12 + jab * 0.16, 1 + kick * 0.12 + jab * 0.16);
       ctx.drawImage(si, (-s * r) / 2, -s / 2, s * r, s);
       if (kick > 0) {
         ctx.globalAlpha = kick * 0.7;
@@ -1763,109 +1822,46 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     }
   }
   drawAct(ctx);
-  if (img === null || holdingShield) return;
-  const ratio = img.naturalWidth / img.naturalHeight;
-  const size = H * (ratio > 0.8 ? 0.5 : ratio > 0.42 ? 0.95 : 1.02) * (h.classId === 'rogue' ? 0.72 : 1);
-  let r = 0.42;
-  let x = 0.76;
-  let y = 1.1;
-  const t = swing?.t ?? 9999;
-  const a = cl(t / 130);
-  const b = cl((t - 120) / 110);
-  const e = ease(cl((t - 260) / 240));
-  if (swing !== null) {
-    const go = ease(b) * (1 - e);
-    const wind = ease(a) * (1 - b);
-    if (swing.kind === 'slash' && swing.side < 0) {
-      // 되베기: 왼쪽 아래에서 오른쪽 위로
-      r += -1.75 * wind + 0.55 * go;
-      x += -0.5 * wind + 0.06 * go;
-      y += -0.1 * wind - 0.2 * go;
-    } else if (swing.kind === 'slash') {
-      r += 0.75 * wind - 1.75 * go;
-      x += 0.1 * wind - 0.42 * go;
-      y -= 0.1 * a * (1 - e) + 0.14 * go;
-    } else if (swing.kind === 'chop') {
-      r += -0.5 * wind - 0.62 * go;
-      x -= 0.14 * wind + 0.24 * go;
-      y += -0.32 * wind + 0.12 * go;
-    } else if (swing.kind === 'thrust') {
-      r += -0.1 * wind - 0.55 * go;
-      x += 0.05 * wind - 0.2 * go;
-      y += 0.1 * wind - 0.34 * go;
-    } else {
-      r += 0.12 * wind - 0.3 * go;
-      y += 0.06 * wind - 0.12 * go;
-      x -= 0.06 * go;
-    }
-  }
   if (act?.kind === 'light') drawTaper(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.light)), act.t);
   if (act?.kind === 'kick') drawBoot(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.kick)) ** 0.7);
+  if (img === null || holdingShield) return;
+  heldId = id;
+  let dx = Math.sin(walk * Math.PI * 2) * 0.006;
+  let dy = sway / H;
+  let da = Math.sin(now / 900) * 1.1;
   // 물약을 마시거나 붕대를 감는 동안에는 무기를 내린다 · 기운을 두를 때는 들어 올린다
   if (act !== null) {
     const p = act.t / ACT_MS[act.kind];
     const k = Math.min(1, Math.min(p, 1 - p) * 6);
     if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
-      y += 0.55 * k;
-      x += 0.08 * k;
+      dy += 0.62 * k;
+      dx += 0.08 * k;
     } else if (act.kind === 'load') {
       // 석궁을 내려 시위를 당긴다: 두 번 덜컥인다
-      y += (0.17 + 0.03 * Math.abs(Math.sin(p * Math.PI * 4))) * k;
-      r += (0.34 + 0.07 * Math.sin(p * Math.PI * 4)) * k;
-      x -= 0.1 * k;
+      dy += (0.08 + 0.03 * Math.abs(Math.sin(p * Math.PI * 4))) * k;
+      da += (14 + 4 * Math.sin(p * Math.PI * 4)) * k;
+      dx -= 0.1 * k;
     } else {
-      y -= 0.12 * k;
-      r -= 0.28 * k;
-      x -= 0.05 * k;
+      dy -= 0.16 * k;
+      da -= 14 * k;
+      dx -= 0.05 * k;
     }
   }
   // 방패가 없으면 무기를 가로로 들어 막는다
-  const bar = shieldId === undefined ? guardUp : 0;
-  r += (-1.25 - r) * bar;
-  x += (0.8 + pushX - x) * bar + (shieldId !== undefined ? guardUp * 0.08 : 0);
-  y += (0.8 + pushY + kick * 0.05 - y) * bar + (shieldId !== undefined ? guardUp * 0.12 : 0);
-  ctx.save();
-  ctx.translate(w * x, H * y + sway);
-  ctx.rotate(r);
-  ctx.drawImage(img, (-size * ratio) / 2, -size * 0.92, size * ratio, size);
-  if (bar > 0 && kick > 0) {
-    ctx.globalAlpha = kick * 0.8;
-    ctx.drawImage(silhouette(id, img, '#c8f4ff'), (-size * ratio) / 2, -size * 0.92, size * ratio, size);
-  }
-  if (state.turn?.focus === true) {
-    // 힘을 모았다: 날이 푸르게 빛난다
-    ctx.globalAlpha = 0.26 + 0.05 * Math.sin(now / 380);
-    ctx.drawImage(silhouette(id, img, '#8fe8ff'), (-size * ratio) / 2, -size * 0.92, size * ratio, size);
-  }
-  ctx.restore();
-  if (swing !== null && (swing.kind === 'slash' || swing.kind === 'chop') && t > 130 && t < 370) {
-    const k = (t - 130) / 240;
-    const p = cl(k * 2.4);
-    const g = ctx.createLinearGradient(w * 0.85, H * 0.1, w * 0.2, H * 0.75);
-    g.addColorStop(0, 'rgba(255,246,224,0)');
-    g.addColorStop(0.6, '#fff6e0');
-    g.addColorStop(1, swing.big ? '#ffd24a' : '#ffc46a');
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = (1 - k) * 0.85;
-    ctx.fillStyle = g;
-    if (swing.kind === 'slash' && swing.side < 0) {
-      ctx.translate(w * 1.04, 0);
-      ctx.scale(-1, 1);
-    }
-    ctx.beginPath();
-    if (swing.kind === 'slash') {
-      ctx.moveTo(w * 0.86, H * 0.12);
-      ctx.quadraticCurveTo(w * 0.62, H * (0.28 + 0.1 * k), w * (0.8 - 0.6 * p), H * (0.2 + 0.56 * p));
-      ctx.quadraticCurveTo(w * 0.6, H * (0.56 + 0.08 * k), w * 0.86, H * 0.12);
-    } else {
-      ctx.moveTo(w * 0.56, H * 0.02);
-      ctx.quadraticCurveTo(w * 0.44, H * 0.3, w * 0.5, H * (0.1 + 0.72 * p));
-      ctx.quadraticCurveTo(w * 0.64, H * 0.4, w * 0.56, H * 0.02);
-    }
-    ctx.fill();
-    ctx.restore();
-  }
+  const own = shieldId === undefined;
+  drawHeld(ctx, w, H, {
+    id,
+    img,
+    blow: swing,
+    dx: dx + (own ? 0 : guardUp * 0.08),
+    dy: dy + (own ? 0 : guardUp * 0.12),
+    da,
+    bar: own ? guardUp : 0,
+    barX: pushX,
+    barY: pushY + kick * 0.05,
+    soft,
+    tint: own && guardUp > 0.4 && kick > 0 ? { img: silhouette(id, img, '#c8f4ff'), alpha: kick * 0.8 } : state.turn?.focus === true ? { img: silhouette(id, img, '#8fe8ff'), alpha: 0.26 + 0.05 * Math.sin(now / 380) } : null,
+  });
 }
 
 /** 물약 마시기 · 붕대 감기 · 함성 · 기운 */
@@ -2336,7 +2332,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   }
   if (swing !== null) {
     swing.t += dt;
-    if (swing.t > 500) swing = null;
+    if (blowDone(swing)) swing = null;
   }
   markFloor(state, path);
   const c = drawRays(state, now, w, h, ctx.canvas.width);
@@ -2546,8 +2542,8 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     const pp = pal === undefined ? null : project(c, pal.x, pal.y);
     if (s.pal !== undefined && pp === null) continue; // 화면 밖의 동료가 쏜 것
     const q = s.foe === true ? cl(s.t / 185) ** 1.6 : ease(cl(s.t / 130));
-    const hx = pp !== null ? pp.x : s.foe === true ? w * 0.5 : w * 0.66;
-    const hy = pp !== null ? pp.foot - pp.unit * 0.5 : s.foe === true ? h * 0.7 : h * 0.72;
+    const hx = pp !== null ? pp.x : s.foe === true ? w * 0.5 : w * (s.from?.x ?? 0.66);
+    const hy = pp !== null ? pp.foot - pp.unit * 0.5 : s.foe === true ? h * 0.7 : h * (s.from?.y ?? 0.72);
     const mx = p?.x ?? w / 2;
     const my = p === null ? h * 0.45 : p.foot - p.unit * 0.45;
     const x0 = s.foe === true ? mx : hx;

@@ -2161,6 +2161,13 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
   heroDies(state, reason);
 }
 
+/** 스스로 포기하고 나간다: 사망과 같다 (귀환의 부적과 보험도 사망 때와 똑같이 쓰인다) */
+export function giveUpRun(state: GameState): void {
+  if (state.phase === 'dead' || state.phase === 'escaped') return;
+  state.encounter = null;
+  heroDies(state, '던전을 포기했다');
+}
+
 function heroDies(state: GameState, reason: string): void {
   const h = state.hero;
   h.hp = 0;
