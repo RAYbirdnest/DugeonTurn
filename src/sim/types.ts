@@ -728,6 +728,8 @@ export interface BossState {
   enrageTicks?: number;
   /** 실체화 취약 남은 틱 (받는 피해 +30%) */
   vulnTicks?: number;
+  /** 밀어붙여 부딪힌 피해가 단계의 문턱에 막힌 만큼: 다음 단계로 이어진다 */
+  carry?: number;
   /** 해골 왕 2페이즈 소환 근위병 생존 수 */
   guardsAlive?: number;
   /** 협동 레이드: 보스 기믹 틱 중복 처리 방지용 마지막 틱 */
@@ -908,6 +910,8 @@ export interface TurnState {
   /** 이번에 쓴 스킬 · 이번 턴에 터진 설치물 (화면용) */
   cast?: TurnCast;
   sprung?: { kind: TurnSet['kind']; at: number; tiles: number[] }[];
+  /** 이번 턴에 휘청이는 보스를 밀어붙였다 (화면용): 함께 나아간 칸 수 · 부딪힌 칸 (없으면 -1) */
+  rush?: { id: number; n: number; at: number };
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */
   noise?: number;
   /** 이번 턴에 손으로 다룬 것 (화면 · 소리) */

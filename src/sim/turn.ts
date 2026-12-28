@@ -15,7 +15,7 @@ import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDon
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
-import { roleOf, SHOVERS } from './roles';
+import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
@@ -829,7 +829,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       }
       const tiles = windTiles(state, m, s.check === 'swap' ? 'parry' : s.check, reach, boss);
       if (tiles.length === 0) continue;
-      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(SHOVERS.has(m.kind) && (reach === 1 || d <= 1) ? { shove: def.named !== undefined ? 2 : 1 } : {}), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
+      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(boss && BOSS_SHOVES[s.name] !== undefined ? { shove: BOSS_SHOVES[s.name] } : SHOVERS.has(m.kind) && (reach === 1 || d <= 1) ? { shove: def.named !== undefined ? 2 : 1 } : {}), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
       m.castingCheckId = 1;
       state.events.push({ type: 'warn', text: `${josa(def.name, '이', '가')} ${josa(s.name, '을', '를')} 준비한다` });
       return;

@@ -67,3 +67,5 @@ export const roleOf = (kind: MonsterKind): MonsterRole | undefined => ROLES[kind
 
 /** 큰 기술로 나를 밀쳐 내는 몬스터 (v7.8) */
 export const SHOVERS: ReadonlySet<MonsterKind> = new Set<MonsterKind>(['orc', 'abyssDemon', 'namedOrc', 'ashExecutioner', 'skeletonWarrior', 'cursedKnight', 'magmaGolem', 'hollowArmor', 'hellhound', 'gargoyle', 'lordValerian']);
+/** 나를 밀쳐 내는 보스의 기술과 밀리는 칸 수 (v8.0). 말로크의 방은 용암에 잠기니 한 칸만 */
+export const BOSS_SHOVES: Readonly<Record<string, number>> = { '방패 밀치기': 2, '대지 강타': 2, '어깨 치기': 2, '지옥 철퇴 분쇄': 1 };

@@ -244,8 +244,8 @@ function boneScream(state: GameState, m: Monster): boolean {
 function dirge(state: GameState, m: Monster): boolean {
   const W = state.width;
   const all = wholeRoom(state, m);
-  // 화로가 없으면 새로 놓는다: 가장 먼 영웅도 걸어가 켤 수 있는 거리에
-  const lamps = arenaOf(state, m).filter((i) => groundAt(state, i % W, Math.floor(i / W)) === G_BRAZIER);
+  // 가까운 화로가 모자라면 새로 놓는다: 가장 먼 영웅도 걸어가 켤 수 있는 거리에
+  const lamps = arenaOf(state, m).filter((i) => groundAt(state, i % W, Math.floor(i / W)) === G_BRAZIER && far(state, i) <= 4);
   if (lamps.length < 2) {
     const spots = shuffle(state, arenaOf(state, m)).sort((a, b) => far(state, a) - far(state, b));
     put(state, m, spots, G_BRAZIER, 3 - lamps.length, 2, 3);
@@ -415,6 +415,10 @@ export function stepStage(state: GameState, m: Monster, summon: () => void): voi
   m.poise = Math.max(m.poise, m.maxPoise);
   m.castingCheckId = -1;
   t.winds = t.winds.filter((w) => w.monsterId !== m.id);
+  if ((b.carry ?? 0) > 0) {
+    m.hp = Math.max(stageFloor(m) + 1, m.hp - (b.carry ?? 0));
+    b.carry = undefined;
+  }
   const info = BOSS_STAGES[m.kind]?.[next - 1];
   say(state, `${defOf(state, m).name} ${next}단계: ${info?.title ?? ''}`);
   if (info !== undefined) state.events.push({ type: 'info', text: info.tip });

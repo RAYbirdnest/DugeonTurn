@@ -1,4 +1,5 @@
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
+import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO } from '../sim/shove';
 import { isoldeInDark } from '../sim/boss2';
 import { STAGE_AT, stageOf } from '../sim/bossStage';
@@ -499,9 +500,11 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
   if (state.training !== true) {
     // 차면 어디에 부딪히는지 미리 알려 준다 (v7.8)
     const cd = state.turn?.kickCd ?? 0;
-    const end = cd > 0 ? undefined : kickPath(state)?.path.end;
-    drawAct(ctx, B.kick, undefined, end === undefined ? '차기' : `${PUSH_TO[end]} 차기`, 'V', cd);
-    if (end === 'pit' || end === 'fire' || end === 'barrel') {
+    const K = cd > 0 ? null : kickPath(state);
+    const end = K?.path.end;
+    const boss = K !== null && isRealBoss(K.foe);
+    drawAct(ctx, B.kick, undefined, end === undefined || end === 'mate' ? (boss ? '밀어 붙이기' : '차기') : `${PUSH_TO[end]} ${boss ? '밀기' : '차기'}`, 'V', cd);
+    if (boss || end === 'pit' || end === 'fire' || end === 'barrel') {
       ctx.save();
       ctx.strokeStyle = '#ffd24a';
       ctx.lineWidth = 2.5;

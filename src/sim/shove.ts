@@ -7,7 +7,7 @@ import { heroAt } from './heroes';
 import { isRealBoss } from './boss';
 import { defOf } from './monsters';
 import { SHOVERS } from './roles';
-import { breakWall, lightBarrel, pushMonster } from './terrain';
+import { breakWall, kickFar, lightBarrel, pushable, pushMonster } from './terrain';
 import type { GameState, Monster, TurnWind } from './types';
 import { pct } from './util';
 import { revealAround } from './vision';
@@ -56,9 +56,11 @@ export function pushPath(state: GameState, x: number, y: number, dx: number, dy:
 
 /** 이 예고 공격에 맞으면 몇 칸 밀려나나 (0이면 밀지 않는다) */
 export function shoveOf(w: TurnWind): number {
-  if (w.pull === true || w.more === true || w.bossTag !== undefined || w.ult === true) return 0;
+  if (w.pull === true || w.more === true || w.ult === true) return 0;
+  if (w.shove !== undefined) return w.shove;
+  if (w.bossTag !== undefined) return 0;
   if (w.charge === true) return 2;
-  return w.shove ?? 0;
+  return 0;
 }
 
 /** 몬스터가 나를 미는 쪽 */
@@ -161,6 +163,6 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
   const dx = t.facing === 'left' ? -1 : t.facing === 'right' ? 1 : 0;
   const dy = t.facing === 'up' ? -1 : t.facing === 'down' ? 1 : 0;
   const foe = monsterAt(state, state.hero.x + dx, state.hero.y + dy);
-  if (foe === undefined || isRealBoss(foe)) return null;
-  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, 2) };
+  if (foe === undefined || !pushable(foe)) return null;
+  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, kickFar(foe)) };
 }
