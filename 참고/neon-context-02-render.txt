@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 041351e (v7.9.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 27129줄
+# neon-context-02-render.txt · 코드 기준 커밋 f2d9e19 (v8.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 27196줄
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -2689,10 +2689,12 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2756줄) =====
+===== FILE: src/render/fps.ts (2820줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
-import { PUSH_TO, shovePath } from '../sim/shove';
+import { isRealBoss } from '../sim/boss';
+import { kickPath, PUSH_TO, shovePath } from '../sim/shove';
+import { pushable } from '../sim/terrain';
 import { glDraw, glReady } from './fpsGl';
 import { isRoomKind } from '../sim/rooms';
 import { roleOf } from '../sim/roles';
@@ -2860,6 +2862,8 @@ let fade = 0;
 let usedAt = -9999;
 let hurt = 0;
 let kick = 0;
+/** 보스를 밀어붙이는 중: 보스와 내가 함께 미끄러져 가서 부딪힌다 */
+let rush: { id: number; t0: number; t1: number; bx: number; by: number; hx: number; hy: number } | null = null;
 /** 눈의 밀림: 때리고 맞는 방향으로 한 번 밀렸다가 돌아온다 (떨림이 아니다) */
 let camX = 0;
 let camY = 0;
@@ -2900,6 +2904,7 @@ function own(state: GameState): void {
   camX = camY = punch = slow = combo = 0;
   clashAt = -9999;
   shake = hurt = kick = guardUp = guardUntil = stop = 0;
+  rush = null;
   banner = null;
   rects = [];
 }
@@ -3000,11 +3005,13 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   const lag = t.acted && far && (cast === undefined || cast.land === cast.from) ? DRAW_LAG : 0;
   const twice = t.acted && t.cast === undefined && cmd?.kind === 'tact' && cmd.action === 'basic' ? (WEAPON_SHAPES[state.hero.weapons[state.hero.weaponIdx]].hits ?? 1) : 1;
   const done = cast === undefined ? (twice > 1 ? beatOf(twice - 1) : lag > 0 ? MY_HIT + lag : 0) : castDone(cast, W) + lag;
+  // 보스를 밀어붙이면 부딪히는 때까지 걸린다
+  const slamAt = t.rush === undefined ? 0 : 190 + 72 * t.rush.n;
   if (cast !== undefined) {
     if (lag > 0) queue.push({ at: ft + lag, run: () => addCast(cast, true) });
     else addCast(cast, true);
   }
-  const foe = t.acted ? Math.max(FOE_HIT + 90, done + 150) : ft - clashAt < 700 ? 30 : Math.max(110, wait);
+  const foe = slamAt > 0 ? slamAt + 330 : t.acted ? Math.max(FOE_HIT + 90, done + 150) : ft - clashAt < 700 ? 30 : Math.max(110, wait);
   // 덫 · 지뢰 · 화살비 · 돌아온 도끼
   const springAt = t.acted ? done + 230 : 90;
   for (const s of t.sprung ?? []) queue.push({ at: ft + springAt, run: () => addSprung(s.kind, s.at, s.tiles) });
@@ -3040,9 +3047,35 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     if (t.used !== 'load') usedAt = ft;
   } else if (cmd?.kind === 'tact' && cmd.action === 'kick') {
     swing = null;
-    if ((t.kickCd ?? 0) > 0 && state.events.some((e) => e.text.includes('걷어찼다') || e.text.includes('무너졌다'))) {
+    if ((t.kickCd ?? 0) > 0 && state.events.some((e) => e.text.includes('걷어찼다') || e.text.includes('걷어차') || e.text.includes('무너졌다'))) {
       act = { kind: 'kick', t: 0, color: '#ffd66e' };
       queue.push({ at: ft + 130, run: () => ((shake = 5), (stop = 50)) });
+      const boss = t.rush === undefined ? undefined : state.monsters[t.rush.id];
+      if (t.rush !== undefined && boss !== undefined) {
+        const e = entOf(boss);
+        const end = t.rush.at;
+        rush = { id: boss.id, t0: ft + 130, t1: ft + slamAt, bx: e.x, by: e.y, hx: view.x, hy: view.y };
+        if (t.rush.n > 0) queue.push({ at: ft + 150, run: () => sfx('thump', 40) });
+        if (end >= 0)
+          queue.push({
+            at: ft + slamAt,
+            run: () => {
+              // 쿵: 한 번 크게 멈췄다가 먼지와 불티가 튄다
+              e.flash = soft ? 0.5 : 1;
+              e.kb = 1.2;
+              e.dir = boss.id % 2 ? 1 : -1;
+              stop = Math.max(stop, 150);
+              if (!soft) shake = Math.max(shake, 12);
+              shove(0, 0.022, 1.5);
+              const hot = state.events.some((q) => q.text.includes('불길에 휩싸였다'));
+              spray(0.5, 0.52, -Math.PI / 2, 1.5, 30, hot ? '#ffb04a' : '#cdb89a', hot ? '#ff5a1a' : '#7a6650', 1.35);
+              chips('stone', 0.5, 0.62, -Math.PI / 2, 22);
+              sfx('thump');
+              sfx('shatter', 40);
+              haptic('crit');
+            },
+          });
+      }
     }
   } else if (cmd?.kind === 'tact' && cmd.action !== 'basic' && t.acted) {
     const sid = turnSkillId(state, cmd.action);
@@ -3122,7 +3155,9 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const again = lands.get(id) ?? 0;
     lands.set(id, again + 1);
     const counter = hit.label === '반격' || hit.label === '방패 반사';
-    const at = ft + (counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + lag + again * (shapeOf(cast.id).kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : twice > 1 ? beatOf(Math.min(twice - 1, lane)) : base + lag + (lane % 5) * 70);
+    // 걷어차여 부딪힌 피해: 무기가 닿은 것이 아니다
+    const bump = !t.acted && !counter;
+    const at = ft + (bump && slamAt > 0 ? slamAt : counter ? foe + (clash ? 210 : 260) : sprung ? springAt + 130 : cast !== undefined && nth >= 0 ? castHitAt(cast, nth, W) + lag + again * (shapeOf(cast.id).kind === 'spread' ? 95 * Math.max(1, cast.hits.length) : 80) : twice > 1 ? beatOf(Math.min(twice - 1, lane)) : base + lag + (lane % 5) * 70);
     if (!counter && !sprung && t.acted) beats.push({ id, at: at - ft });
     if (counter)
       queue.push({
@@ -3137,7 +3172,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
     const mine = lane++;
     // 제 연출이 있는 스킬은 따로 쏘는 것을 그리지 않는다
     const own1 = cast !== undefined && !(shapeOf(cast.id).kind === 'one' && cast.id !== 'thunderbolt');
-    if ((kind === 'shot' || kind === 'cast') && id >= 0 && !own1 && !sprung) queue.push({ at: at - FLY, run: () => shots.push({ t: 0, id, magic: kind === 'cast', from: muzzleAt() }) });
+    if ((kind === 'shot' || kind === 'cast') && id >= 0 && !own1 && !sprung && !bump) queue.push({ at: at - FLY, run: () => shots.push({ t: 0, id, magic: kind === 'cast', from: muzzleAt() }) });
     queue.push({
       at,
       run: () => {
@@ -3145,7 +3180,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
         const heavy = (hit.crit ? 1.45 : 1) * (skill || counter ? 1.2 : 1);
         // 상처와 밀리는 쪽은 방금 휘두른 몸짓을 따른다
         const mv = swing?.mv ?? mover(0);
-        const wound = cutKind(mv, SWING[state.hero.classId] ?? 'slash');
+        const wound = bump ? 'thrust' : cutKind(mv, SWING[state.hero.classId] ?? 'slash');
         const cut = wound === 'slash' || wound === 'chop';
         const ang = cut ? cutAngle(mv) + (mine % 3) * 0.24 : -0.5;
         const push = cutPush(mv) || (mine % 2 ? 1 : -1);
@@ -3391,7 +3426,7 @@ export const fpsAct = (): Act['kind'] | null => (act !== null && act.t === 0 ? a
 
 /** 지금 보는 방향 (라디안, 북쪽 0) */
 export const fpsAngle = (): number => view.a;
-export const fpsBusy = (): boolean => (swing !== null && swing.t < (swing.kind === 'shot' || swing.kind === 'cast' ? 300 : 240)) || (act !== null && act.t < 450);
+export const fpsBusy = (): boolean => (swing !== null && swing.t < (swing.kind === 'shot' || swing.kind === 'cast' ? 300 : 240)) || (act !== null && act.t < 450) || rush !== null;
 
 // ---- 텍스처 -----------------------------------------------------------------
 
@@ -3618,6 +3653,9 @@ function markFloor(state: GameState, path: readonly number[]): void {
     if (P === null) continue;
     for (const i of [...P.tiles, ...(P.end === 'pit' ? [P.at] : [])]) if (flags[i] !== 1) put(i, 14);
   }
+  // 휘청이는 보스를 차면 밀려갈 칸 (v8.0)
+  const K = kickPath(state);
+  if (K !== null && isRealBoss(K.foe) && (t.kickCd ?? 0) === 0) for (const i of [...K.path.tiles, ...(K.path.end === 'pit' ? [K.path.at] : [])]) if (flags[i] !== 1) put(i, 14);
   // 방 전체를 치는 기술에서 살 수 있는 칸
   const hot = new Set(t.winds.filter((w) => w.delay <= 0).flatMap((w) => w.tiles));
   for (const w of t.winds) for (const i of w.safe ?? []) if (!hot.has(i)) put(i, 13);
@@ -4175,6 +4213,16 @@ function drawStance(ctx: CanvasRenderingContext2D, x: number, y: number, h: numb
   ctx.restore();
 }
 
+/** 밀어붙이는 동안 얼마나 나아갔나 (0~1) */
+const rushAt = (r: { t0: number; t1: number }): number => cl((ft - r.t0) / (r.t1 - r.t0)) ** 1.5;
+/** 코앞의 휘청이는 보스를 지금 걷어차면 어디로 밀어붙이나 */
+function rushHint(state: GameState, m: Monster): string {
+  if (!isRealBoss(m) || (state.turn?.kickCd ?? 0) > 0) return '';
+  const K = kickPath(state);
+  if (K === null || K.foe !== m) return '';
+  return K.path.end === undefined || K.path.end === 'mate' ? ' · 차면 밀어붙이기' : ` · 차면 ${PUSH_TO[K.path.end]} 밀어붙이기`;
+}
+
 /** 쓰러지는 데 걸리는 시간 (쓰러진 그림이 있으면 잠시 누워 있다) */
 const lifeOf = (m: Monster): number => (m.kind !== 'rival' && hasView(m.kind, 'dead') ? 1500 : 520);
 const norm = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
@@ -4371,11 +4419,14 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
     label = m.mood === 'sleep' ? '잠듦 · 기습할 수 있다' : see ? '이쪽을 보고 있다' : '등을 돌렸다 · 기습할 수 있다';
     color = m.mood === 'sleep' ? '#a8c8ff' : see ? '#ffd24a' : '#8ff0a8';
   } else if (m.groggy > 0) {
-    label = finishable(m) ? '무력화! 공격하면 마무리' : `무력화 ${Math.ceil(m.groggy / TURN_TICKS)}턴`;
+    label = (finishable(m) ? '무력화! 공격하면 마무리' : `무력화 ${Math.ceil(m.groggy / TURN_TICKS)}턴`) + rushHint(state, m);
     color = '#ffd24a';
   } else if (m.stun > 0) {
-    label = '기절';
+    label = isRealBoss(m) ? `휘청임 ${Math.ceil(m.stun / TURN_TICKS)}턴${rushHint(state, m)}` : '기절';
     color = '#d0d0d0';
+  } else if (isRealBoss(m) && pushable(m)) {
+    label = `빈틈!${rushHint(state, m)}`;
+    color = '#ffd24a';
   } else if (m.regroup > 0) {
     label = '나를 놓침';
     color = '#7fd8ff';
@@ -4843,10 +4894,11 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       ctx.fill();
     }
   }
-  // 그대로 맞으면 밀려날 쪽 (v7.8)
-  for (const w of state.turn?.winds ?? []) {
-    const P = shovePath(state, w);
-    if (P === null) continue;
+  // 그대로 맞으면 밀려날 쪽 (v7.8) · 휘청이는 보스를 차면 밀려갈 쪽 (v8.0)
+  const K = (state.turn?.kickCd ?? 0) > 0 ? null : kickPath(state);
+  const ways = [...(state.turn?.winds ?? []).map((w) => shovePath(state, w)), K !== null && isRealBoss(K.foe) ? K.path : null];
+  for (const P of ways) {
+    if (P === null || (P.end === undefined && P.tiles.length === 0)) continue;
     const end = P.end === undefined ? P.tiles[P.tiles.length - 1] : P.at;
     const ex = ((end % state.width) - hero.x) * u;
     const ey = (Math.floor(end / state.width) - hero.y) * u;
@@ -5054,11 +5106,19 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     view.idx = idx;
   }
   const k = 1 - Math.pow(0.0009, raw / 160);
-  view.x += (state.hero.x + 0.5 - view.x) * k;
-  view.y += (state.hero.y + 0.5 - view.y) * k;
+  if (rush !== null && ft >= rush.t1) rush = null;
+  if (rush === null) {
+    view.x += (state.hero.x + 0.5 - view.x) * k;
+    view.y += (state.hero.y + 0.5 - view.y) * k;
+  } else {
+    // 점점 빨라지다가 부딪히는 순간 멈춘다
+    const u = rushAt(rush);
+    view.x = rush.hx + (state.hero.x + 0.5 - rush.hx) * u;
+    view.y = rush.hy + (state.hero.y + 0.5 - rush.hy) * u;
+  }
   view.a += ((view.target * Math.PI) / 2 - view.a) * k;
   const walk = Math.min(1, Math.hypot(state.hero.x + 0.5 - view.x, state.hero.y + 0.5 - view.y));
-  if (Math.hypot(state.hero.x + 0.5 - view.x, state.hero.y + 0.5 - view.y) > (castMoving() ? 9 : 3)) {
+  if (Math.hypot(state.hero.x + 0.5 - view.x, state.hero.y + 0.5 - view.y) > (castMoving() || rush !== null ? 9 : 3)) {
     view.x = state.hero.x + 0.5;
     view.y = state.hero.y + 0.5;
   }
@@ -5141,7 +5201,11 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     }
     const e = entOf(m);
     if (e.dead > 0) e.dead += dt;
-    if (ft >= e.hold) {
+    if (rush !== null && rush.id === m.id) {
+      const u = rushAt(rush);
+      e.x = rush.bx + (m.x + 0.5 - rush.bx) * u;
+      e.y = rush.by + (m.y + 0.5 - rush.by) * u;
+    } else if (ft >= e.hold) {
       e.x += (m.x + 0.5 - e.x) * k;
       e.y += (m.y + 0.5 - e.y) * k;
     }
@@ -26126,8 +26190,9 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (691줄) =====
+===== FILE: src/render/turnMap.ts (694줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
+import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO } from '../sim/shove';
 import { isoldeInDark } from '../sim/boss2';
 import { STAGE_AT, stageOf } from '../sim/bossStage';
@@ -26628,9 +26693,11 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
   if (state.training !== true) {
     // 차면 어디에 부딪히는지 미리 알려 준다 (v7.8)
     const cd = state.turn?.kickCd ?? 0;
-    const end = cd > 0 ? undefined : kickPath(state)?.path.end;
-    drawAct(ctx, B.kick, undefined, end === undefined ? '차기' : `${PUSH_TO[end]} 차기`, 'V', cd);
-    if (end === 'pit' || end === 'fire' || end === 'barrel') {
+    const K = cd > 0 ? null : kickPath(state);
+    const end = K?.path.end;
+    const boss = K !== null && isRealBoss(K.foe);
+    drawAct(ctx, B.kick, undefined, end === undefined || end === 'mate' ? (boss ? '밀어 붙이기' : '차기') : `${PUSH_TO[end]} ${boss ? '밀기' : '차기'}`, 'V', cd);
+    if (boss || end === 'pit' || end === 'fire' || end === 'barrel') {
       ctx.save();
       ctx.strokeStyle = '#ffd24a';
       ctx.lineWidth = 2.5;

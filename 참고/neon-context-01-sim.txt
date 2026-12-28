@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 041351e (v7.9.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 50개 · 20756줄
+# neon-context-01-sim.txt · 코드 기준 커밋 f2d9e19 (v8.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 50개 · 20874줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -983,7 +983,7 @@ export function askarBlasted(state: GameState, m: Monster): void {
 }
 
 
-===== FILE: src/sim/bossStage.ts (669줄) =====
+===== FILE: src/sim/bossStage.ts (673줄) =====
 // 보스 단계 전투 (v6.3). 보스마다 세 단계가 있고, 단계가 바뀔 때 방의 바닥과 공격이 달라진다.
 // 체력은 단계의 문턱에서 한 번 멈춘다: 한 번에 몰아쳐도 다음 단계를 건너뛰지 않는다.
 import { deed, deedAll } from './deeds';
@@ -1230,8 +1230,8 @@ function boneScream(state: GameState, m: Monster): boolean {
 function dirge(state: GameState, m: Monster): boolean {
   const W = state.width;
   const all = wholeRoom(state, m);
-  // 화로가 없으면 새로 놓는다: 가장 먼 영웅도 걸어가 켤 수 있는 거리에
-  const lamps = arenaOf(state, m).filter((i) => groundAt(state, i % W, Math.floor(i / W)) === G_BRAZIER);
+  // 가까운 화로가 모자라면 새로 놓는다: 가장 먼 영웅도 걸어가 켤 수 있는 거리에
+  const lamps = arenaOf(state, m).filter((i) => groundAt(state, i % W, Math.floor(i / W)) === G_BRAZIER && far(state, i) <= 4);
   if (lamps.length < 2) {
     const spots = shuffle(state, arenaOf(state, m)).sort((a, b) => far(state, a) - far(state, b));
     put(state, m, spots, G_BRAZIER, 3 - lamps.length, 2, 3);
@@ -1401,6 +1401,10 @@ export function stepStage(state: GameState, m: Monster, summon: () => void): voi
   m.poise = Math.max(m.poise, m.maxPoise);
   m.castingCheckId = -1;
   t.winds = t.winds.filter((w) => w.monsterId !== m.id);
+  if ((b.carry ?? 0) > 0) {
+    m.hp = Math.max(stageFloor(m) + 1, m.hp - (b.carry ?? 0));
+    b.carry = undefined;
+  }
   const info = BOSS_STAGES[m.kind]?.[next - 1];
   say(state, `${defOf(state, m).name} ${next}단계: ${info?.title ?? ''}`);
   if (info !== undefined) state.events.push({ type: 'info', text: info.tip });
@@ -6364,7 +6368,7 @@ export type DeedId =
   // 층 목표와 판단하는 방 (v7.1)
   | 'goal' | 'goal_seals' | 'goal_captive' | 'goal_hunt' | 'goal_altar' | 'goal_beacons' | 'goal3' | 'riddle' | 'arena5' | 'greed' | 'melt' | 'undoom'
   // 보스마다의 재주
-  | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar'
+  | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar' | 'slam'
   // 투기장 (v7.2): 이긴 검투사 수 · 다른 사람에게 이긴 수
   | 'glad' | 'dwin' | 'dpit'
   // 함께
@@ -13327,7 +13331,7 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/roles.ts (70줄) =====
+===== FILE: src/sim/roles.ts (72줄) =====
 // 몬스터 역할 (v3.1): 종류마다 싸우는 방식이 다르다. 실제 움직임은 turn.ts, 방패 · 폭발 피해는 combat.ts가 쓴다.
 import type { MonsterKind } from './data';
 
@@ -13397,6 +13401,8 @@ export const roleOf = (kind: MonsterKind): MonsterRole | undefined => ROLES[kind
 
 /** 큰 기술로 나를 밀쳐 내는 몬스터 (v7.8) */
 export const SHOVERS: ReadonlySet<MonsterKind> = new Set<MonsterKind>(['orc', 'abyssDemon', 'namedOrc', 'ashExecutioner', 'skeletonWarrior', 'cursedKnight', 'magmaGolem', 'hollowArmor', 'hellhound', 'gargoyle', 'lordValerian']);
+/** 나를 밀쳐 내는 보스의 기술과 밀리는 칸 수 (v8.0). 말로크의 방은 용암에 잠기니 한 칸만 */
+export const BOSS_SHOVES: Readonly<Record<string, number>> = { '방패 밀치기': 2, '대지 강타': 2, '어깨 치기': 2, '지옥 철퇴 분쇄': 1 };
 
 
 ===== FILE: src/sim/rooms.ts (281줄) =====
@@ -14572,7 +14578,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
 }
 
 
-===== FILE: src/sim/shove.ts (167줄) =====
+===== FILE: src/sim/shove.ts (169줄) =====
 // 자리싸움 (v7.8): 큰 몬스터의 큰 기술에 맞으면 밀려난다. 벽 · 화로 · 구덩이 · 폭발통으로 밀리면 더 다친다. 막으면 버틴다.
 // 어디로 밀리는지 미리 보여 주는 계산(pushPath)과 실제로 미는 일(shoveHero)이 같은 규칙을 쓴다.
 import { debuffHeroTurn, hurtHero } from './combat';
@@ -14582,7 +14588,7 @@ import { heroAt } from './heroes';
 import { isRealBoss } from './boss';
 import { defOf } from './monsters';
 import { SHOVERS } from './roles';
-import { breakWall, lightBarrel, pushMonster } from './terrain';
+import { breakWall, kickFar, lightBarrel, pushable, pushMonster } from './terrain';
 import type { GameState, Monster, TurnWind } from './types';
 import { pct } from './util';
 import { revealAround } from './vision';
@@ -14631,9 +14637,11 @@ export function pushPath(state: GameState, x: number, y: number, dx: number, dy:
 
 /** 이 예고 공격에 맞으면 몇 칸 밀려나나 (0이면 밀지 않는다) */
 export function shoveOf(w: TurnWind): number {
-  if (w.pull === true || w.more === true || w.bossTag !== undefined || w.ult === true) return 0;
+  if (w.pull === true || w.more === true || w.ult === true) return 0;
+  if (w.shove !== undefined) return w.shove;
+  if (w.bossTag !== undefined) return 0;
   if (w.charge === true) return 2;
-  return w.shove ?? 0;
+  return 0;
 }
 
 /** 몬스터가 나를 미는 쪽 */
@@ -14736,12 +14744,12 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
   const dx = t.facing === 'left' ? -1 : t.facing === 'right' ? 1 : 0;
   const dy = t.facing === 'up' ? -1 : t.facing === 'down' ? 1 : 0;
   const foe = monsterAt(state, state.hero.x + dx, state.hero.y + dy);
-  if (foe === undefined || isRealBoss(foe)) return null;
-  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, 2) };
+  if (foe === undefined || !pushable(foe)) return null;
+  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, kickFar(foe)) };
 }
 
 
-===== FILE: src/sim/sim.ts (1312줄) =====
+===== FILE: src/sim/sim.ts (1313줄) =====
 import { stepRooms } from './rooms';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
 import { deed } from './deeds';
@@ -15909,6 +15917,7 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
   const wasEmpty = t.empty === true;
   t.cast = undefined;
   t.sprung = undefined;
+  t.rush = undefined;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
   if (cmd.kind !== 'move') t.pit = undefined;
   const focusWas = t.focus;
@@ -17465,7 +17474,7 @@ export function flee(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/terrain.ts (484줄) =====
+===== FILE: src/sim/terrain.ts (589줄) =====
 // 지형과 함정 (v5.0): 던전을 만들 때 방마다 기둥 · 구덩이 · 가시 · 기름 · 폭발통을 놓고, 턴마다 작동시킨다.
 import { SHOVERS } from './roles';
 import { deed, deedAll, type DeedId } from './deeds';
@@ -17474,14 +17483,16 @@ import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from '.
 import { isRealBoss } from './boss';
 import { askarBlasted } from './boss2';
 import { kickBrazier, placeDevices } from './devices';
-import { topple } from './bossStage';
+import { stageFloor, topple } from './bossStage';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { allOver, eachHero, heroAt } from './heroes';
 import { addChest } from './inventory';
 import { defOf } from './monsters';
 import { createRng, type Rng } from './rng';
 import { contractStep } from './run';
+import type { MonsterKind } from './data';
 import type { GameState, Monster, Room } from './types';
+import { josa } from './turn';
 import { manhattan, pct } from './util';
 import { revealAround } from './vision';
 import { monsterAt } from './world';
@@ -17493,6 +17504,16 @@ interface Change {
   tile?: number;
   ground?: number;
 }
+
+/** 보스마다 방에 놓이는 것 (이졸데는 빛을 싫어해 꺼진 화로를 둔다) */
+const BOSS_PROPS: Readonly<Partial<Record<MonsterKind, readonly number[]>>> = {
+  boneKing: [G_BRAZIER_LIT],
+  fleshGolem: [G_PIT, G_BRAZIER_LIT],
+  countVlad: [G_BRAZIER_LIT],
+  duchessIsolde: [G_BRAZIER],
+  lordMalok: [G_BRAZIER_LIT],
+  warlordAskar: [G_BRAZIER_LIT, G_PIT],
+};
 
 /** 층을 채운 뒤에 부른다: 이미 놓인 것(몬스터 · 상자 · 탈출구)은 건드리지 않고, 길이 끊기면 되돌린다 */
 export function placeTerrain(state: GameState): void {
@@ -17610,6 +17631,24 @@ export function placeTerrain(state: GameState): void {
       oil(r);
       barrels(r, 1);
     } else if (roll < 88) barrels(r, rng.int(2, 3));
+  }
+  // 보스 방: 휘청이는 보스를 밀어 넣을 것 (v8.0). 벽에서 떨어진 안쪽에, 보스와도 서로와도 떨어뜨려 놓는다
+  const lair = state.rooms.find((r) => r.id === bossId);
+  const boss = state.monsters.find((m) => isRealBoss(m));
+  if (lair !== undefined && boss !== undefined) {
+    const rng3 = createRng((state.seed ^ 0x6c8e9cf5 ^ Math.imul(floor, 0x1b873593)) >>> 0);
+    const props = BOSS_PROPS[boss.kind] ?? [G_BRAZIER_LIT, G_PIT];
+    const spots: number[] = [];
+    // 말로크의 방은 가장자리부터 가라앉으니 바깥쪽에 두어 발 디딜 곳을 남긴다
+    const edge = boss.kind === 'lordMalok' ? 1 : 2;
+    for (let y = lair.y + edge; y < lair.y + lair.h - edge; y++) for (let x = lair.x + edge; x < lair.x + lair.w - edge; x++) if (Math.max(Math.abs(x - boss.x), Math.abs(y - boss.y)) >= 2 && (edge > 1 || Math.min(x - lair.x, lair.x + lair.w - 1 - x, y - lair.y, lair.y + lair.h - 1 - y) === 1)) spots.push(at(x, y));
+    let k = 0;
+    while (spots.length > 0 && k < (lair.w * lair.h >= 63 && edge > 1 ? 3 : 2)) {
+      const i = spots.splice(rng3.int(0, spots.length - 1), 1)[0];
+      let near = false;
+      for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (solidGround(ground[i + b * W + a]) || (edge > 1 && Math.abs(a) <= 1 && Math.abs(b) <= 1 && isBlockingTile(state.tiles[i + b * W + a]))) near = true;
+      if (!near && apply([{ i, ground: props[k % props.length] }])) k++;
+    }
   }
   // 밀쳐 내는 몬스터가 있는 방: 서로 밀어 넣을 구덩이나 불붙은 화로를 둔다 (v7.8)
   const rng2 = createRng((state.seed ^ 0x51ed270b ^ Math.imul(floor, 0x27d4eb2f)) >>> 0);
@@ -17738,7 +17777,7 @@ function trapHurt(state: GameState, m: Monster, normal: number, boss: number, la
   const by = TRAP_DEED[label];
   if (by !== undefined) deedAll(state, by);
 }
-const TRAP_DEED: Readonly<Record<string, DeedId>> = { 폭발: 'blast', 가시: 'spike', 불길: 'fire', '화로 불': 'fire', 충돌: 'bump', '무너진 기둥': 'bump' };
+const TRAP_DEED: Readonly<Record<string, DeedId>> = { 폭발: 'blast', 가시: 'spike', 불길: 'fire', '화로 불': 'fire', 충돌: 'bump', '벽 충돌': 'bump', '화로 충돌': 'bump', 구덩이: 'pit', '무너진 기둥': 'bump' };
 
 /** 다 타들어 간 폭발을 차례로 터뜨린다 (폭발통끼리 이어 터진다) */
 export function stepBombs(state: GameState): void {
@@ -17824,12 +17863,70 @@ export function fallIn(state: GameState, m: Monster): void {
   deedAll(state, 'pit');
 }
 
+/** 걷어차면 밀려나는 칸 수: 휘청이는 보스는 내가 함께 달려들어 부딪힐 때까지 밀어붙인다 */
+export const kickFar = (m: Monster): number => (isRealBoss(m) ? 5 : 2);
+/** 밀 수 있는 상대: 보스는 무력화되거나, 기절하거나, 큰 기술을 헛쳐 빈틈이 난 동안에만 밀린다 (v8.0) */
+export const pushable = (m: Monster): boolean => !isRealBoss(m) || m.groggy > 0 || m.stun > 0 || (m.boss?.vulnTicks ?? 0) > 0;
+
+/** 휘청이는 보스를 한 칸 민다. 부딪히면 크게 다치고 한 턴 더 휘청인다. 부딪힌 화로와 기둥은 부서진다 */
+function pushBoss(state: GameState, m: Monster, dx: number, dy: number): 'moved' | 'stopped' {
+  const x = m.x + dx;
+  const y = m.y + dy;
+  const at = y * state.width + x;
+  const name = defOf(state, m).name;
+  const slam = (what: string, hurt: number, label: string): 'stopped' => {
+    if (m.groggy > 0) {
+      m.groggy += TURN_TICKS;
+      m.groggyTotal = Math.max(m.groggyTotal ?? 0, m.groggy);
+    } else m.stun += TURN_TICKS;
+    state.events.push({ type: 'groggy', text: `${josa(name, '이', '가')} ${what}! 한 턴 더 휘청인다` });
+    deedAll(state, 'slam');
+    const want = m.hp - pct(m.maxHp, hurt);
+    trapHurt(state, m, 0, hurt, label);
+    // 단계의 문턱에 막힌 만큼은 다음 단계로 이어진다: 언제 밀어붙여도 헛되지 않다
+    if (m.alive && m.boss !== undefined && m.hp > want && m.hp <= stageFloor(m)) m.boss.carry = m.hp - want;
+    return 'stopped';
+  };
+  const crush = (): void => {
+    if (state.ground !== undefined) state.ground[at] = G_NONE;
+  };
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[at])) return slam('벽에 처박혔다', 8, '벽 충돌');
+  switch (groundAt(state, x, y)) {
+    case G_PIT:
+      return slam('구덩이에 한 발이 빠졌다', 16, '구덩이');
+    case G_BARREL:
+      lightBarrel(state, at, 0);
+      return 'stopped';
+    case G_BRAZIER_LIT:
+      crush();
+      return slam('불붙은 화로를 들이받아 불길에 휩싸였다', 16, '화로 불');
+    case G_BRAZIER:
+      crush();
+      return slam('화로를 들이받았다', 12, '화로 충돌');
+    case G_PILLAR:
+      crush();
+      return slam('뼈 기둥을 들이받아 무너뜨렸다', 16, '무너진 기둥');
+    default:
+  }
+  const other = monsterAt(state, x, y);
+  if (other !== undefined) {
+    if (!isRealBoss(other)) other.stun = Math.max(other.stun, TURN_TICKS);
+    trapHurt(state, other, 30, 0, '충돌');
+    return slam(`${defOf(state, other).name}을(를) 깔아뭉갰다`, 6, '충돌');
+  }
+  if (heroAt(state, x, y)) return 'stopped';
+  m.x = x;
+  m.y = y;
+  return 'moved';
+}
+
 /** 몬스터를 한 칸 민다. 구덩이에 빠지고, 폭발통이나 벽에 부딪힌다 */
 export function pushMonster(state: GameState, m: Monster, dx: number, dy: number): 'moved' | 'stopped' {
+  if (isRealBoss(m)) return pushable(m) ? pushBoss(state, m, dx, dy) : 'stopped';
   const x = m.x + dx;
   const y = m.y + dy;
   const W = state.width;
-  if (isRealBoss(m) || x < 0 || y < 0 || x >= W || y >= state.height) return 'stopped';
+  if (x < 0 || y < 0 || x >= W || y >= state.height) return 'stopped';
   if (isBlockingTile(state.tiles[y * W + x])) {
     m.stun = Math.max(m.stun, TURN_TICKS);
     state.events.push({ type: 'groggy', text: `${defOf(state, m).name}이(가) 벽에 부딪혀 비틀거린다` });
@@ -17898,7 +17995,7 @@ export function moveBarrel(state: GameState, from: number, dx: number, dy: numbe
   return true;
 }
 
-/** 걷어차기: 적은 두 칸 밀리고, 폭발통은 부딪힐 때까지 굴러간다. 턴을 썼으면 true */
+/** 걷어차기: 적은 두 칸 (휘청이는 보스는 다섯 칸) 밀리고, 폭발통은 부딪힐 때까지 굴러간다. 턴을 썼으면 true */
 export function kick(state: GameState, dx: number, dy: number): boolean {
   const t = state.turn;
   const h = state.hero;
@@ -17911,16 +18008,33 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
   const y = h.y + dy;
   const m = monsterAt(state, x, y);
   if (m !== undefined) {
-    if (isRealBoss(m)) {
-      state.events.push({ type: 'info', text: `${defOf(state, m).name}은(는) 꿈쩍도 하지 않는다` });
+    if (!pushable(m)) {
+      state.events.push({ type: 'info', text: `${josa(defOf(state, m).name, '은', '는')} 꿈쩍도 하지 않는다. 무력화되어 휘청일 때 걷어차자` });
       return false;
     }
     m.active = true;
     m.regroup = 0;
     // 준비하던 공격이 끊긴다
     m.castingCheckId = -1;
-    state.events.push({ type: 'heroAct', text: `${defOf(state, m).name}을(를) 걷어찼다!` });
-    for (let k = 0; k < 2 && m.alive; k++) if (pushMonster(state, m, dx, dy) === 'stopped') break;
+    const rush = isRealBoss(m);
+    state.events.push({ type: 'heroAct', text: rush ? `${josa(defOf(state, m).name, '을', '를')} 걷어차 밀어붙인다!` : `${defOf(state, m).name}을(를) 걷어찼다!` });
+    if (rush) t.rush = { id: m.id, n: 0, at: -1 };
+    let follow = true;
+    const hot = (i: number): boolean => burning(state, i) || t.zones.some((z) => z.lava === true && (z.soon ?? 0) <= 1 && z.tiles.includes(i));
+    for (let k = 0, n = kickFar(m); k < n && m.alive; k++) {
+      if (pushMonster(state, m, dx, dy) === 'stopped') {
+        if (t.rush !== undefined) t.rush.at = (m.y + dy) * state.width + m.x + dx;
+        break;
+      }
+      if (!rush) continue;
+      if (t.rush !== undefined) t.rush.n++;
+      // 비운 자리로 따라 들어간다: 끝나도 보스는 코앞에 있다. 불길과 용암 앞에서는 멈춘다
+      if (follow && hot((h.y + dy) * state.width + h.x + dx)) follow = false;
+      if (!follow) continue;
+      h.x += dx;
+      h.y += dy;
+      revealAround(state);
+    }
   } else if (groundAt(state, x, y) === G_BARREL) {
     let i = y * state.width + x;
     const step = dy * state.width + dx;
@@ -18243,7 +18357,7 @@ import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDon
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
-import { roleOf, SHOVERS } from './roles';
+import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
@@ -19057,7 +19171,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       }
       const tiles = windTiles(state, m, s.check === 'swap' ? 'parry' : s.check, reach, boss);
       if (tiles.length === 0) continue;
-      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(SHOVERS.has(m.kind) && (reach === 1 || d <= 1) ? { shove: def.named !== undefined ? 2 : 1 } : {}), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
+      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(boss && BOSS_SHOVES[s.name] !== undefined ? { shove: BOSS_SHOVES[s.name] } : SHOVERS.has(m.kind) && (reach === 1 || d <= 1) ? { shove: def.named !== undefined ? 2 : 1 } : {}), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
       m.castingCheckId = 1;
       state.events.push({ type: 'warn', text: `${josa(def.name, '이', '가')} ${josa(s.name, '을', '를')} 준비한다` });
       return;
@@ -19291,7 +19405,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1244줄) =====
+===== FILE: src/sim/types.ts (1248줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { TraitId } from './squads';
@@ -20022,6 +20136,8 @@ export interface BossState {
   enrageTicks?: number;
   /** 실체화 취약 남은 틱 (받는 피해 +30%) */
   vulnTicks?: number;
+  /** 밀어붙여 부딪힌 피해가 단계의 문턱에 막힌 만큼: 다음 단계로 이어진다 */
+  carry?: number;
   /** 해골 왕 2페이즈 소환 근위병 생존 수 */
   guardsAlive?: number;
   /** 협동 레이드: 보스 기믹 틱 중복 처리 방지용 마지막 틱 */
@@ -20202,6 +20318,8 @@ export interface TurnState {
   /** 이번에 쓴 스킬 · 이번 턴에 터진 설치물 (화면용) */
   cast?: TurnCast;
   sprung?: { kind: TurnSet['kind']; at: number; tiles: number[] }[];
+  /** 이번 턴에 휘청이는 보스를 밀어붙였다 (화면용): 함께 나아간 칸 수 · 부딪힌 칸 (없으면 -1) */
+  rush?: { id: number; n: number; at: number };
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */
   noise?: number;
   /** 이번 턴에 손으로 다룬 것 (화면 · 소리) */
