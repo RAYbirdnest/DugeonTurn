@@ -12,7 +12,7 @@ export type DeedId =
   // 층 목표와 판단하는 방 (v7.1)
   | 'goal' | 'goal_seals' | 'goal_captive' | 'goal_hunt' | 'goal_altar' | 'goal_beacons' | 'goal3' | 'riddle' | 'arena5' | 'greed' | 'melt' | 'undoom'
   // 보스마다의 재주
-  | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar'
+  | 'scream' | 'pillar' | 'whiff' | 'starve' | 'dirge' | 'sink' | 'askar' | 'slam'
   // 투기장 (v7.2): 이긴 검투사 수 · 다른 사람에게 이긴 수
   | 'glad' | 'dwin' | 'dpit'
   // 함께

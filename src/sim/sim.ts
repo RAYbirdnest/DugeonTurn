@@ -1165,6 +1165,7 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
   const wasEmpty = t.empty === true;
   t.cast = undefined;
   t.sprung = undefined;
+  t.rush = undefined;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
   if (cmd.kind !== 'move') t.pit = undefined;
   const focusWas = t.focus;

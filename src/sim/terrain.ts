@@ -6,14 +6,16 @@ import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from '.
 import { isRealBoss } from './boss';
 import { askarBlasted } from './boss2';
 import { kickBrazier, placeDevices } from './devices';
-import { topple } from './bossStage';
+import { stageFloor, topple } from './bossStage';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { allOver, eachHero, heroAt } from './heroes';
 import { addChest } from './inventory';
 import { defOf } from './monsters';
 import { createRng, type Rng } from './rng';
 import { contractStep } from './run';
+import type { MonsterKind } from './data';
 import type { GameState, Monster, Room } from './types';
+import { josa } from './turn';
 import { manhattan, pct } from './util';
 import { revealAround } from './vision';
 import { monsterAt } from './world';
@@ -25,6 +27,16 @@ interface Change {
   tile?: number;
   ground?: number;
 }
+
+/** 보스마다 방에 놓이는 것 (이졸데는 빛을 싫어해 꺼진 화로를 둔다) */
+const BOSS_PROPS: Readonly<Partial<Record<MonsterKind, readonly number[]>>> = {
+  boneKing: [G_BRAZIER_LIT],
+  fleshGolem: [G_PIT, G_BRAZIER_LIT],
+  countVlad: [G_BRAZIER_LIT],
+  duchessIsolde: [G_BRAZIER],
+  lordMalok: [G_BRAZIER_LIT],
+  warlordAskar: [G_BRAZIER_LIT, G_PIT],
+};
 
 /** 층을 채운 뒤에 부른다: 이미 놓인 것(몬스터 · 상자 · 탈출구)은 건드리지 않고, 길이 끊기면 되돌린다 */
 export function placeTerrain(state: GameState): void {
@@ -142,6 +154,24 @@ export function placeTerrain(state: GameState): void {
       oil(r);
       barrels(r, 1);
     } else if (roll < 88) barrels(r, rng.int(2, 3));
+  }
+  // 보스 방: 휘청이는 보스를 밀어 넣을 것 (v8.0). 벽에서 떨어진 안쪽에, 보스와도 서로와도 떨어뜨려 놓는다
+  const lair = state.rooms.find((r) => r.id === bossId);
+  const boss = state.monsters.find((m) => isRealBoss(m));
+  if (lair !== undefined && boss !== undefined) {
+    const rng3 = createRng((state.seed ^ 0x6c8e9cf5 ^ Math.imul(floor, 0x1b873593)) >>> 0);
+    const props = BOSS_PROPS[boss.kind] ?? [G_BRAZIER_LIT, G_PIT];
+    const spots: number[] = [];
+    // 말로크의 방은 가장자리부터 가라앉으니 바깥쪽에 두어 발 디딜 곳을 남긴다
+    const edge = boss.kind === 'lordMalok' ? 1 : 2;
+    for (let y = lair.y + edge; y < lair.y + lair.h - edge; y++) for (let x = lair.x + edge; x < lair.x + lair.w - edge; x++) if (Math.max(Math.abs(x - boss.x), Math.abs(y - boss.y)) >= 2 && (edge > 1 || Math.min(x - lair.x, lair.x + lair.w - 1 - x, y - lair.y, lair.y + lair.h - 1 - y) === 1)) spots.push(at(x, y));
+    let k = 0;
+    while (spots.length > 0 && k < (lair.w * lair.h >= 63 && edge > 1 ? 3 : 2)) {
+      const i = spots.splice(rng3.int(0, spots.length - 1), 1)[0];
+      let near = false;
+      for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (solidGround(ground[i + b * W + a]) || (edge > 1 && Math.abs(a) <= 1 && Math.abs(b) <= 1 && isBlockingTile(state.tiles[i + b * W + a]))) near = true;
+      if (!near && apply([{ i, ground: props[k % props.length] }])) k++;
+    }
   }
   // 밀쳐 내는 몬스터가 있는 방: 서로 밀어 넣을 구덩이나 불붙은 화로를 둔다 (v7.8)
   const rng2 = createRng((state.seed ^ 0x51ed270b ^ Math.imul(floor, 0x27d4eb2f)) >>> 0);
@@ -270,7 +300,7 @@ function trapHurt(state: GameState, m: Monster, normal: number, boss: number, la
   const by = TRAP_DEED[label];
   if (by !== undefined) deedAll(state, by);
 }
-const TRAP_DEED: Readonly<Record<string, DeedId>> = { 폭발: 'blast', 가시: 'spike', 불길: 'fire', '화로 불': 'fire', 충돌: 'bump', '무너진 기둥': 'bump' };
+const TRAP_DEED: Readonly<Record<string, DeedId>> = { 폭발: 'blast', 가시: 'spike', 불길: 'fire', '화로 불': 'fire', 충돌: 'bump', '벽 충돌': 'bump', '화로 충돌': 'bump', 구덩이: 'pit', '무너진 기둥': 'bump' };
 
 /** 다 타들어 간 폭발을 차례로 터뜨린다 (폭발통끼리 이어 터진다) */
 export function stepBombs(state: GameState): void {
@@ -356,12 +386,70 @@ export function fallIn(state: GameState, m: Monster): void {
   deedAll(state, 'pit');
 }
 
+/** 걷어차면 밀려나는 칸 수: 휘청이는 보스는 내가 함께 달려들어 부딪힐 때까지 밀어붙인다 */
+export const kickFar = (m: Monster): number => (isRealBoss(m) ? 5 : 2);
+/** 밀 수 있는 상대: 보스는 무력화되거나, 기절하거나, 큰 기술을 헛쳐 빈틈이 난 동안에만 밀린다 (v8.0) */
+export const pushable = (m: Monster): boolean => !isRealBoss(m) || m.groggy > 0 || m.stun > 0 || (m.boss?.vulnTicks ?? 0) > 0;
+
+/** 휘청이는 보스를 한 칸 민다. 부딪히면 크게 다치고 한 턴 더 휘청인다. 부딪힌 화로와 기둥은 부서진다 */
+function pushBoss(state: GameState, m: Monster, dx: number, dy: number): 'moved' | 'stopped' {
+  const x = m.x + dx;
+  const y = m.y + dy;
+  const at = y * state.width + x;
+  const name = defOf(state, m).name;
+  const slam = (what: string, hurt: number, label: string): 'stopped' => {
+    if (m.groggy > 0) {
+      m.groggy += TURN_TICKS;
+      m.groggyTotal = Math.max(m.groggyTotal ?? 0, m.groggy);
+    } else m.stun += TURN_TICKS;
+    state.events.push({ type: 'groggy', text: `${josa(name, '이', '가')} ${what}! 한 턴 더 휘청인다` });
+    deedAll(state, 'slam');
+    const want = m.hp - pct(m.maxHp, hurt);
+    trapHurt(state, m, 0, hurt, label);
+    // 단계의 문턱에 막힌 만큼은 다음 단계로 이어진다: 언제 밀어붙여도 헛되지 않다
+    if (m.alive && m.boss !== undefined && m.hp > want && m.hp <= stageFloor(m)) m.boss.carry = m.hp - want;
+    return 'stopped';
+  };
+  const crush = (): void => {
+    if (state.ground !== undefined) state.ground[at] = G_NONE;
+  };
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[at])) return slam('벽에 처박혔다', 8, '벽 충돌');
+  switch (groundAt(state, x, y)) {
+    case G_PIT:
+      return slam('구덩이에 한 발이 빠졌다', 16, '구덩이');
+    case G_BARREL:
+      lightBarrel(state, at, 0);
+      return 'stopped';
+    case G_BRAZIER_LIT:
+      crush();
+      return slam('불붙은 화로를 들이받아 불길에 휩싸였다', 16, '화로 불');
+    case G_BRAZIER:
+      crush();
+      return slam('화로를 들이받았다', 12, '화로 충돌');
+    case G_PILLAR:
+      crush();
+      return slam('뼈 기둥을 들이받아 무너뜨렸다', 16, '무너진 기둥');
+    default:
+  }
+  const other = monsterAt(state, x, y);
+  if (other !== undefined) {
+    if (!isRealBoss(other)) other.stun = Math.max(other.stun, TURN_TICKS);
+    trapHurt(state, other, 30, 0, '충돌');
+    return slam(`${defOf(state, other).name}을(를) 깔아뭉갰다`, 6, '충돌');
+  }
+  if (heroAt(state, x, y)) return 'stopped';
+  m.x = x;
+  m.y = y;
+  return 'moved';
+}
+
 /** 몬스터를 한 칸 민다. 구덩이에 빠지고, 폭발통이나 벽에 부딪힌다 */
 export function pushMonster(state: GameState, m: Monster, dx: number, dy: number): 'moved' | 'stopped' {
+  if (isRealBoss(m)) return pushable(m) ? pushBoss(state, m, dx, dy) : 'stopped';
   const x = m.x + dx;
   const y = m.y + dy;
   const W = state.width;
-  if (isRealBoss(m) || x < 0 || y < 0 || x >= W || y >= state.height) return 'stopped';
+  if (x < 0 || y < 0 || x >= W || y >= state.height) return 'stopped';
   if (isBlockingTile(state.tiles[y * W + x])) {
     m.stun = Math.max(m.stun, TURN_TICKS);
     state.events.push({ type: 'groggy', text: `${defOf(state, m).name}이(가) 벽에 부딪혀 비틀거린다` });
@@ -430,7 +518,7 @@ export function moveBarrel(state: GameState, from: number, dx: number, dy: numbe
   return true;
 }
 
-/** 걷어차기: 적은 두 칸 밀리고, 폭발통은 부딪힐 때까지 굴러간다. 턴을 썼으면 true */
+/** 걷어차기: 적은 두 칸 (휘청이는 보스는 다섯 칸) 밀리고, 폭발통은 부딪힐 때까지 굴러간다. 턴을 썼으면 true */
 export function kick(state: GameState, dx: number, dy: number): boolean {
   const t = state.turn;
   const h = state.hero;
@@ -443,16 +531,33 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
   const y = h.y + dy;
   const m = monsterAt(state, x, y);
   if (m !== undefined) {
-    if (isRealBoss(m)) {
-      state.events.push({ type: 'info', text: `${defOf(state, m).name}은(는) 꿈쩍도 하지 않는다` });
+    if (!pushable(m)) {
+      state.events.push({ type: 'info', text: `${josa(defOf(state, m).name, '은', '는')} 꿈쩍도 하지 않는다. 무력화되어 휘청일 때 걷어차자` });
       return false;
     }
     m.active = true;
     m.regroup = 0;
     // 준비하던 공격이 끊긴다
     m.castingCheckId = -1;
-    state.events.push({ type: 'heroAct', text: `${defOf(state, m).name}을(를) 걷어찼다!` });
-    for (let k = 0; k < 2 && m.alive; k++) if (pushMonster(state, m, dx, dy) === 'stopped') break;
+    const rush = isRealBoss(m);
+    state.events.push({ type: 'heroAct', text: rush ? `${josa(defOf(state, m).name, '을', '를')} 걷어차 밀어붙인다!` : `${defOf(state, m).name}을(를) 걷어찼다!` });
+    if (rush) t.rush = { id: m.id, n: 0, at: -1 };
+    let follow = true;
+    const hot = (i: number): boolean => burning(state, i) || t.zones.some((z) => z.lava === true && (z.soon ?? 0) <= 1 && z.tiles.includes(i));
+    for (let k = 0, n = kickFar(m); k < n && m.alive; k++) {
+      if (pushMonster(state, m, dx, dy) === 'stopped') {
+        if (t.rush !== undefined) t.rush.at = (m.y + dy) * state.width + m.x + dx;
+        break;
+      }
+      if (!rush) continue;
+      if (t.rush !== undefined) t.rush.n++;
+      // 비운 자리로 따라 들어간다: 끝나도 보스는 코앞에 있다. 불길과 용암 앞에서는 멈춘다
+      if (follow && hot((h.y + dy) * state.width + h.x + dx)) follow = false;
+      if (!follow) continue;
+      h.x += dx;
+      h.y += dy;
+      revealAround(state);
+    }
   } else if (groundAt(state, x, y) === G_BARREL) {
     let i = y * state.width + x;
     const step = dy * state.width + dx;

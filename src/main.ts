@@ -1,4 +1,6 @@
 import { shovePath } from './sim/shove';
+import { isRealBoss } from './sim/boss';
+import { pushable } from './sim/terrain';
 import { josa } from './sim/turn';
 import { createDuelMatch, duelAuto, duelForfeit, duelIdle, duelOpenGuards, duelPick, duelReady, duelResolve, duelRivalDef, guardsReady, pickArena, type Duel, type Fighter } from './sim/duel';
 import { mindGuard, mindPick, newMind, type Mind } from './sim/duelAi';
@@ -2952,6 +2954,7 @@ const GROUND_TIP: Readonly<Record<string, string>> = {
   crack: '금 간 벽: 때리거나 걷어차면 무너진다. 뒤에 숨은 방이 있습니다',
   calm: '적이 아직 나를 모른다. 등 뒤에서 치면 피해가 두 배입니다. 어두운 곳에서는 눈에 잘 띄지 않아요',
   shove: '밀쳐 내기: 큰 몬스터의 큰 기술에 맞으면 뒤로 밀려난다. 피하거나 막으면 버팁니다. 나도 적을 구덩이나 화로로 걷어찰 수 있어요',
+  bossKick: '휘청이는 보스: 바로 앞에서 걷어차면 함께 달려들어 부딪힐 때까지 밀어붙입니다. 벽보다 화로 · 구덩이 · 기둥이 훨씬 아파요',
   tour: '순찰: 방과 방 사이를 도는 적이다. 숨어서 지나 보내거나 길목에서 기습하세요',
   goal: '층 목표: 이루면 보상 하나를 고릅니다. 꼭 해야 하는 것은 아니니 체력을 보고 정하세요',
   hall: '판단하는 방: 앞에서 상호작용하면 규칙을 읽을 수 있다. 읽기만 하면 아무 일도 없습니다',
@@ -3000,6 +3003,8 @@ function terrainTips(): void {
     if (m.trait !== undefined && !seen.includes(`sq_t_${m.trait}`)) return squadTip(`t_${m.trait}`, `정예 「${TRAITS[m.trait].name}」: ${TRAITS[m.trait].desc}`);
     if (!m.active && m.tour !== undefined && tell('tour')) return;
   }
+  // 보스가 처음 휘청일 때 한 번
+  if (!seen.includes('bossKick') && state.monsters.some((m) => m.alive && m.active && isRealBoss(m) && pushable(m) && isVisible(state, m.x, m.y)) && tell('bossKick')) return;
   // 처음으로 밀려날 뻔할 때 한 번
   if (!seen.includes('shove') && state.turn.winds.some((w) => shovePath(state, w) !== null) && tell('shove')) return;
   for (const q of state.sites) if (isRoomKind(q.kind) && Math.max(Math.abs(q.x - h.x), Math.abs(q.y - h.y)) <= 3 && isVisible(state, q.x, q.y) && tell('hall')) return;

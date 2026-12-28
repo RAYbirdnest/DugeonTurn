@@ -244,6 +244,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'dirge', cat: 'boss', name: '끝까지 들은 노래', desc: '빛 안에서 이졸데의 장송곡을 넘기기', need: 1, count: d('dirge'), gold: 180 },
   { id: 'sink', cat: 'boss', name: '가라앉는 방', desc: '방이 두 번 가라앉은 뒤 말로크 처치', need: 1, count: d('sink'), gold: 250 },
   { id: 'askar', cat: 'boss', name: '선물은 돌려드립니다', desc: '화약통으로 아스카르를 맞히기', need: 1, count: d('askar'), gold: 180 },
+  { id: 'slam', cat: 'boss', name: '덩치가 크면 크게 넘어진다', desc: '휘청이는 보스를 걷어차 벽이나 물건에 처박기 10번', need: 10, count: d('slam'), gold: 250, title: '거인 사냥꾼' },
   { id: 'six', cat: 'boss', name: '여섯 개의 빈 왕좌', desc: '보스 여섯을 모두 처치', need: BOSSES.length, count: (r) => BOSSES.filter((k) => (r.k[k] ?? 0) > 0).length, gold: 600, title: '왕을 끌어내린 자' },
   { id: 'clean', cat: 'boss', name: '상처 없는 승리', desc: '보스가 나타난 뒤 한 번도 다치지 않고 처치', need: 1, count: d('clean'), gold: 600, title: '흠 없는 검' },
   { id: 'named', cat: 'boss', name: '이름난 사냥감', desc: `네임드 ${NAMEDS.length}마리를 모두 처치`, need: NAMEDS.length, count: (r) => NAMEDS.filter((k) => (r.k[k] ?? 0) > 0).length, gold: 500, title: '현상금 사냥꾼' },
