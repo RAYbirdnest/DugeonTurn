@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 b5153fe (v7.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 50개 · 20738줄
+# neon-context-01-sim.txt · 코드 기준 커밋 d56f558 (v7.9). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 50개 · 20756줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -1823,7 +1823,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2552줄) =====
+===== FILE: src/sim/combat.ts (2559줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { bossFell, bossMark, deed, deedAll } from './deeds';
@@ -3985,6 +3985,13 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
     }
   }
   heroDies(state, reason);
+}
+
+/** 스스로 포기하고 나간다: 사망과 같다 (귀환의 부적과 보험도 사망 때와 똑같이 쓰인다) */
+export function giveUpRun(state: GameState): void {
+  if (state.phase === 'dead' || state.phase === 'escaped') return;
+  state.encounter = null;
+  heroDies(state, '던전을 포기했다');
 }
 
 function heroDies(state: GameState, reason: string): void {
@@ -11493,7 +11500,7 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/party.ts (537줄) =====
+===== FILE: src/sim/party.ts (548줄) =====
 // 파티 던전 (v6.0, 방장 기기의 sim): 한 던전에 영웅 2명. 함께 움직이고 함께 싸운다.
 // 칸(PartySlot)마다 영웅 · 가방 · 장비 · 턴 상태를 따로 들고, 한 칸씩 불러와 혼자 하는 규칙을 그대로 돌린다 (heroes.ts).
 //
@@ -11976,6 +11983,17 @@ function voteDown(state: GameState, i: number, no: boolean): void {
   if (state.squadTurn !== undefined) state.squadTurn.stage = 'act';
   bump(state, -1);
   loadSlot(state, back);
+}
+
+/** 스스로 포기하고 나간다: 사망과 같다 (가방과 장비는 그 자리에 유해로 남아 동료가 주울 수 있다) */
+export function giveUpMember(state: GameState, i: number): void {
+  const p = slots(state)[i];
+  if (p === undefined || p.gone || isDone(p)) return;
+  saveSlot(state);
+  p.encounter = null;
+  p.guarding = false;
+  finalDeath(state, i, '던전을 포기했다');
+  loadSlot(state, state.me);
 }
 
 // ---- 떠남 · 화면 ----------------------------------------------------------------

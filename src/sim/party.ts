@@ -482,6 +482,17 @@ function voteDown(state: GameState, i: number, no: boolean): void {
   loadSlot(state, back);
 }
 
+/** 스스로 포기하고 나간다: 사망과 같다 (가방과 장비는 그 자리에 유해로 남아 동료가 주울 수 있다) */
+export function giveUpMember(state: GameState, i: number): void {
+  const p = slots(state)[i];
+  if (p === undefined || p.gone || isDone(p)) return;
+  saveSlot(state);
+  p.encounter = null;
+  p.guarding = false;
+  finalDeath(state, i, '던전을 포기했다');
+  loadSlot(state, state.me);
+}
+
 // ---- 떠남 · 화면 ----------------------------------------------------------------
 
 /**

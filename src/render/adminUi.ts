@@ -85,7 +85,8 @@ export function adminButtonRect(w: number, h: number, where: 'lobby' | 'explore'
   }
   const fs = fullscreenButton(w, where);
   const bw = UI.compact ? 68 : 84;
-  return { x: Math.max(8, fs.x - bw - 8), y: fs.y, w: bw, h: fs.h };
+  // 던전에서는 전체화면 단추 왼쪽에 메뉴 단추가 있다
+  return { x: Math.max(8, fs.x - bw - 14 - fs.w), y: fs.y, w: bw, h: fs.h };
 }
 
 export function drawAdminButton(ctx: CanvasRenderingContext2D, w: number, h: number, ctxInfo: AdminUiContext): void {
