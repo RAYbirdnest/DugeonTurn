@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 f2d9e19 (v8.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 27196줄
+# neon-context-02-render.txt · 코드 기준 커밋 4434497 (v8.0.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 27202줄
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -2689,7 +2689,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2820줄) =====
+===== FILE: src/render/fps.ts (2826줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { isRealBoss } from '../sim/boss';
@@ -4570,6 +4570,12 @@ function drawThing(ctx: CanvasRenderingContext2D, c: Cam, x: number, y: number, 
 
 let holdX = 0;
 let holdY = 0;
+/** 손에 든 큰 그림이 있으면 그것을, 없거나 아직 받는 중이면 아이템 그림을 쓴다 (비율과 놓인 자리는 같다) */
+function heldImage(id: WeaponId): HTMLImageElement | null {
+  const icon = itemIconKey(id);
+  return (icon === null ? null : propImage(`held/${icon}.webp`)) ?? lookupItemImage(id);
+}
+
 function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number, walk: number): void {
   const h = state.hero;
   const w = sw;
@@ -4583,12 +4589,12 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   holdY += ((pd === 1 ? -0.13 : pd === 3 ? 0.05 : 0) - holdY) * 0.35;
   const pushX = holdX;
   const pushY = holdY;
-  // 손에 든 큰 그림이 있으면 그것을, 없으면 아이템 그림을 쓴다 (비율과 놓인 자리는 같다)
-  const icon = itemIconKey(id);
-  const img = (icon === null ? null : propImage(`held/${icon}.webp`)) ?? lookupItemImage(id);
+  // 바꿔 들 무기까지 미리 받아 둔다
+  for (const x of h.weapons) if (x !== id) heldImage(x);
+  const img = heldImage(id);
   const holdingShield = id === shieldId;
   if (shieldId !== undefined) {
-    const si = lookupItemImage(shieldId);
+    const si = heldImage(shieldId);
     if (si !== null) {
       // 방패로 밀 때: 몸 쪽으로 당겼다가 앞으로 내지른다
       const bt = swing?.mv === 'bash' ? (swing.t <= swing.hit ? (swing.t / swing.hit) * 170 : swing.t - swing.hit + 170) : -1;
