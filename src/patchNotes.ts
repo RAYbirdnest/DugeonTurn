@@ -11,6 +11,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '8.0.3',
+    date: '2026-12-29',
+    title: '움직이는 던전 몬스터',
+    items: [
+      '던전 몬스터 12종에 공격하는 모습을 새로 그려 넣었다. 오크는 도끼를 머리 위로 들고, 구울은 뛰어올라 덮친다',
+      '옆으로 서거나 등을 돌린 몬스터는 옆모습과 뒷모습이 따로 보인다. 기습할 때를 한눈에 알아볼 수 있다',
+    ],
+  },
+  {
     version: '8.0.2',
     date: '2026-12-28',
     title: '가리지 않는 안내',
