@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 b5153fe (v7.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8727줄
+# neon-context-04-rest.txt · 코드 기준 커밋 d56f558 (v7.9). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8754줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -5882,7 +5882,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1760줄) =====
+===== FILE: src/patchNotes.ts (1775줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5895,6 +5895,21 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '7.9',
+    date: '2026-12-28',
+    title: '제대로 휘두르는 무기',
+    items: [
+      '무기를 손에 쥐고 휘두른다. 날이 앞으로 뻗고 되돌아오는 거리감이 생겼고, 날이 지나간 자리를 따라 궤적이 남는다',
+      '칠 때마다 동작이 바뀐다. 한손검은 비껴 베기 · 되베기 · 내려치기 · 올려 베기, 대형 도끼는 한 바퀴 휩쓸기, 레이피어는 찌르기, 단검은 짧게 긋고 찌르고 내리꽂는다',
+      '활은 시위를 당겨 화살을 놓고, 석궁은 반동으로 튀고, 지팡이와 마법봉은 끝에 마력이 맺혔다가 뻗어 나간다. 방패로 공격하면 방패를 내지른다',
+      '일섬 · 분쇄 강타 · 광란의 연타 · 죽음의 춤 같은 스킬도 저마다 다른 동작으로 친다. 여러 번 때리는 스킬은 때리는 수만큼 휘두른다',
+      '적의 몸에 남는 상처와 밀리는 쪽이 휘두른 방향과 맞는다. 함께 있는 동료도 칠 때마다 다르게 벤다',
+      '던전 안에 메뉴 단추가 생겼다 (오른쪽 위, PC는 Esc). 소리 · 진동 · 효과 · 글자 크기 · 시야 · 밝기를 그 자리에서 바꾼다',
+      '메뉴에서 「로비로 나가기」를 고를 수 있다. 살아서 탈출한 것이 아니므로 사망한 것과 똑같이 처리되고, 누르면 먼저 물어본다. 훈련장과 경기장에서는 잃는 것이 없다',
+      '휴대폰에서 확인 창이 뜨는 순간 손가락 밑의 단추가 저절로 눌리던 문제를 고쳤다',
+    ],
+  },
   {
     version: '7.8',
     date: '2026-12-28',
@@ -8321,7 +8336,7 @@ export function isTyping(): boolean {
 }
 
 
-===== FILE: src/ui/prompt.ts (243줄) =====
+===== FILE: src/ui/prompt.ts (255줄) =====
 // 캔버스에는 글자 입력칸이 없어서, 코드·가격처럼 직접 쳐야 하는 값은 작은 HTML 창으로 받는다 (모바일 키보드도 뜬다).
 
 export interface AskOptions {
@@ -8334,6 +8349,18 @@ export interface AskOptions {
 }
 
 let open = false;
+
+/**
+ * 화면을 누른 손가락을 떼는 순간의 클릭이 방금 뜬 창의 단추에 닿아 저절로 눌리지 않게 한다:
+ * 창이 뜬 뒤에 창 안을 새로 누른 것만 받는다 (키보드로 누른 것은 detail이 0이다).
+ */
+function onTap(wrap: HTMLElement, b: HTMLButtonElement, run: () => void): void {
+  let armed = false;
+  wrap.addEventListener('pointerdown', () => (armed = true), true);
+  b.onclick = (e) => {
+    if (armed || e.detail === 0) run();
+  };
+}
 
 /** 입력 창을 띄우고 확인하면 글자를, 취소하면 null을 돌려준다 */
 export function askText(opts: AskOptions): Promise<string | null> {
@@ -8373,8 +8400,8 @@ export function askText(opts: AskOptions): Promise<string | null> {
       wrap.remove();
       resolve(v);
     };
-    ok.onclick = () => done(input.value.trim());
-    cancel.onclick = () => done(null);
+    onTap(wrap, ok, () => done(input.value.trim()));
+    onTap(wrap, cancel, () => done(null));
     input.onkeydown = (e) => {
       e.stopPropagation();
       if (e.key === 'Enter') done(input.value.trim());
@@ -8452,8 +8479,8 @@ export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
       if (e.key === 'Escape' || e.key === 'Enter') done(false);
     };
     window.addEventListener('keydown', onKey, true);
-    ok.onclick = () => done(true);
-    cancel.onclick = () => done(false);
+    onTap(wrap, ok, () => done(true));
+    onTap(wrap, cancel, () => done(false));
     wrap.onpointerdown = (e) => {
       e.stopPropagation();
       if (e.target === wrap) done(false);
