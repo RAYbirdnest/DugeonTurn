@@ -429,6 +429,10 @@ interface Toast {
   text: string;
   kind: ToastKind;
   t: number;
+  /** 처음 만난 것을 알려 주는 글: 던전에서만 보이고, 다른 알림이 끝나면 이어서 보인다 */
+  tip: boolean;
+  /** 던전 안내 칸에 보인 시간 */
+  shown: number;
 }
 let toasts: Toast[] = [];
 const TOAST_MS = 2800;
@@ -436,17 +440,31 @@ const TOAST_MS = 2800;
 /** 결과 알림. 실패는 흔들림·진동을 같이 낸다 */
 export function toast(text: string, kind: ToastKind = 'info'): void {
   const t = performance.now();
-  const last = toasts[toasts.length - 1];
-  if (last !== undefined && last.text === text && t - last.t < 600) {
-    last.t = t;
-    return;
+  const last = toasts.find((x) => x.text === text && t - x.t < (kind === 'err' ? TOAST_MS : 600));
+  if (last !== undefined) {
+    // 같은 글은 새로 쌓지 않고 보이는 시간만 늘린다 (다시 나타나는 움직임은 건너뛴다)
+    last.t = Math.max(last.t, t - 220);
+    last.shown = Math.min(last.shown, 220);
+    if (kind !== 'err') return;
+  } else {
+    toasts.push({ text, kind, t, tip: false, shown: 0 });
+    if (toasts.filter((x) => !x.tip).length > 3) toasts.splice(toasts.findIndex((x) => !x.tip), 1);
   }
-  toasts.push({ text, kind, t });
-  if (toasts.length > 3) toasts.shift();
   if (kind === 'err') {
     shakeLast();
     haptic('err');
   } else if (kind === 'ok' || kind === 'gold') haptic('ok');
+}
+
+/** 처음 만난 것 알림: 한 번만 나오는 글이라 다 읽을 때까지 기다린다 */
+export function tipToast(text: string): void {
+  if (toasts.some((x) => x.text === text)) return;
+  toasts.push({ text, kind: 'info', t: performance.now(), tip: true, shown: 0 });
+}
+
+/** 로비로 나오면 남은 안내는 버린다 */
+export function dropTips(): void {
+  if (toasts.some((x) => x.tip)) toasts = toasts.filter((x) => !x.tip);
 }
 
 const TOAST_STYLE: Record<ToastKind, { bar: string; icon: string; color: string }> = {
@@ -457,11 +475,12 @@ const TOAST_STYLE: Record<ToastKind, { bar: string; icon: string; color: string 
 };
 
 export function drawToasts(ctx: CanvasRenderingContext2D, w: number, top: number): void {
-  toasts = toasts.filter((x) => now - x.t < TOAST_MS);
+  toasts = toasts.filter((x) => x.tip || now - x.t < TOAST_MS);
   const size = 14;
   const h = Math.max(UI.compact ? 38 : 36, fontPx(size) + 18);
-  toasts.forEach((x, i) => {
+  toasts.filter((x) => !x.tip).forEach((x, i) => {
     const age = now - x.t;
+    x.shown = Math.max(x.shown, age);
     const a = Math.max(0, Math.min(1, age / 140, (TOAST_MS - age) / 360));
     const slide = (1 - easeOut(Math.min(1, age / 220))) * -14;
     const st = TOAST_STYLE[x.kind];
@@ -487,6 +506,131 @@ export function drawToasts(ctx: CanvasRenderingContext2D, w: number, top: number
     txt(ctx, msg, r.x + 34, r.y + r.h / 2 + 1, size, st.color, { bold: true, baseline: 'middle' });
     ctx.restore();
   });
+}
+
+// 던전 안내 칸: 맨 위 층 · 안개 표시 자리에 한 장씩, 두 줄까지. 적 이름과 체력, 보스 막대를 가리지 않는다
+const NOTICE_H = 40;
+let noticeNow: Toast | null = null;
+let noticePage = 0;
+let noticeText = 0;
+let noticeA = 0;
+let noticeR: Rect | null = null;
+/** 넘길 때 바뀐 폭으로 부드럽게 */
+let noticeW = 0;
+
+/** 안내 칸이 층 · 안개 표시를 덮은 정도 (0~1) */
+export function noticeCover(): number {
+  return noticeA;
+}
+
+/** 글 길이에 맞춘 보이는 시간 */
+function noticeLife(x: Toast): number {
+  if (x.tip) return Math.max(2800, Math.min(7500, 1500 + x.text.length * 80));
+  // 뒤에 기다리는 결과가 있으면 짧게 넘긴다
+  if (toasts.some((o) => o !== x && !o.tip)) return 1500;
+  return Math.max(2200, Math.min(5000, 1200 + x.text.length * 65));
+}
+
+/** 낱말 사이에서 줄을 나눈다 */
+function wrapWords(ctx: CanvasRenderingContext2D, s: string, w: number, size: number, maxPx: number): string[] {
+  ctx.font = font(size, true, false, maxPx);
+  const lines: string[] = [];
+  let cur = '';
+  for (const q of s.split(' ')) {
+    const next = cur === '' ? q : `${cur} ${q}`;
+    if (cur !== '' && ctx.measureText(next).width > w) {
+      lines.push(cur);
+      cur = q;
+    } else cur = next;
+  }
+  lines.push(cur);
+  return lines.map((l) => fit(ctx, l, w, size, true, false, maxPx));
+}
+
+/** hold: 막기 판정이나 묻는 창이 떠 있어 잠시 감춘다 (시간도 멈춘다) */
+export function drawNotice(ctx: CanvasRenderingContext2D, area: { cx: number; y: number; w: number }, hold: boolean): void {
+  noticeR = null;
+  if (hold) {
+    noticeA = 0;
+    return;
+  }
+  // 누른 것의 결과가 먼저, 처음 만난 것 알림은 그 뒤에
+  const next = toasts.find((x) => x.kind === 'err') ?? toasts.find((x) => !x.tip) ?? toasts[0] ?? null;
+  if (next !== null) {
+    if (next !== noticeNow) {
+      noticeNow = next;
+      noticePage = -1;
+    }
+    next.shown += dt;
+    if (next.shown >= noticeLife(next)) toasts.splice(toasts.indexOf(next), 1);
+  }
+  noticeA = Math.max(0, Math.min(1, noticeA + (next !== null ? dt : -dt) / 160));
+  const x = noticeNow;
+  if (x === null || noticeA <= 0) {
+    noticeNow = null;
+    return;
+  }
+  const st = TOAST_STYLE[x.kind];
+  // 한 줄에 들어가면 크게, 아니면 두 줄씩 나눠 넘긴다
+  let size = UI.compact ? 13 : 14;
+  let maxPx = 16;
+  ctx.font = font(size, true, false, maxPx);
+  let pages: string[][] = [[x.text]];
+  if (ctx.measureText(x.text).width > area.w - 46) {
+    size = UI.compact ? 12 : 13;
+    maxPx = 14;
+    const lines = wrapWords(ctx, x.text, area.w - 46, size, maxPx);
+    pages = [];
+    for (let i = 0; i < lines.length; i += 2) pages.push(lines.slice(i, i + 2));
+  }
+  let page = 0;
+  if (pages.length > 1) {
+    const total = pages.reduce((n, p) => n + p.join('').length, 0);
+    let end = 0;
+    while (page < pages.length - 1 && x.shown > (end += (noticeLife(x) * pages[page].join('').length) / total)) page++;
+  }
+  if (page !== noticePage) {
+    noticePage = page;
+    noticeText = 0;
+  }
+  noticeText += dt;
+  const lines = pages[page];
+  ctx.font = font(size, true, false, maxPx);
+  const want = Math.min(area.w, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 46);
+  noticeW = noticeA < 0.3 ? want : noticeW + (want - noticeW) * (1 - Math.exp(-dt / 50));
+  const r = { x: area.cx - noticeW / 2, y: area.y, w: noticeW, h: NOTICE_H };
+  noticeR = r;
+  ctx.save();
+  ctx.globalAlpha = noticeA;
+  ctx.fillStyle = gradV(ctx, r.y, r.h, '#2a2219', '#17120d');
+  roundRect(ctx, r.x, r.y, r.w, r.h, 6);
+  ctx.fill();
+  ctx.strokeStyle = st.bar;
+  ctx.lineWidth = 1.2;
+  roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 6);
+  ctx.stroke();
+  ctx.fillStyle = st.bar;
+  ctx.fillRect(r.x + 1, r.y + 6, 3, r.h - 12);
+  roundRect(ctx, r.x, r.y, r.w, r.h, 6);
+  ctx.clip();
+  txt(ctx, st.icon, r.x + 18, r.y + r.h / 2, 13, st.bar, { align: 'center', bold: true, baseline: 'middle', maxPx: 16 });
+  ctx.globalAlpha = noticeA * Math.min(1, noticeText / 140);
+  const lh = fontPx(size, maxPx) + 3;
+  lines.forEach((l, i) => txt(ctx, l, r.x + 32, r.y + r.h / 2 + 1 + (i - (lines.length - 1) / 2) * lh, size, st.color, { bold: true, baseline: 'middle', maxPx }));
+  if (pages.length > 1) for (let i = 0; i < pages.length; i++) {
+    ctx.globalAlpha = noticeA * (i === page ? 1 : 0.35);
+    ctx.fillStyle = st.bar;
+    ctx.fillRect(r.x + r.w - 9, r.y + r.h / 2 - pages.length * 4 + i * 8 + 1, 4, 6);
+  }
+  ctx.restore();
+}
+
+/** 안내 칸을 누르면 다음 장으로 넘기거나 닫는다 */
+export function tapNotice(x: number, y: number): boolean {
+  if (noticeR === null || noticeA < 0.5 || noticeNow === null || !toasts.includes(noticeNow)) return false;
+  if (x < noticeR.x || x > noticeR.x + noticeR.w || y < noticeR.y || y > noticeR.y + noticeR.h) return false;
+  toasts.splice(toasts.indexOf(noticeNow), 1);
+  return true;
 }
 
 // ---- 도형 ------------------------------------------------------------------

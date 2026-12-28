@@ -1673,7 +1673,11 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   // 휴대폰: 왼쪽 위 내 상태판과 오른쪽 위 지도에 가리지 않는 자리로 당긴다
   const map = radarRect(sw, sh, state.training === true);
   const LX = UI.touch || (X > map.x - bw / 2 - 12 && X < sw + hh * 0.2 && gy - hh - 16 < map.y + map.h) ? Math.max(bw / 2 + 8, Math.min(map.x - bw / 2 - 12, X)) : X;
-  const by = Math.max(UI.touch ? (LX - bw / 2 < 214 ? 104 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
+  const size = Math.max(12, Math.min(19, hh * 0.06));
+  // 위쪽 가운데에 체력 막대가 있는 보스는 글을 그 막대(방 전체 기술을 알릴 때는 그 줄까지) 아래로 내린다
+  const barred = m.boss !== undefined && m.active && state.training !== true;
+  const under = barred ? (state.turn?.winds.some((q) => q.monsterId === m.id && q.ult === true) === true ? 112 : 88) + size * 1.25 + 4 : 0;
+  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || state.training === true ? 104 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
   if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(LX - bw / 2 - 1, by - 1, bw + 2, 9);
@@ -1699,7 +1703,6 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
     ctx.strokeRect(LX - bw / 2 - 3, by - 3, bw + 6, 13);
   }
   const wind = state.turn?.winds.find((w) => w.monsterId === m.id);
-  const size = Math.max(12, Math.min(19, hh * 0.06));
   let label = '';
   let color = '#ffffff';
   if (wind !== undefined) {
@@ -1731,7 +1734,7 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
     color = '#ffd24a';
   } else if (m.stun > 0) {
     label = isRealBoss(m) ? `휘청임 ${Math.ceil(m.stun / TURN_TICKS)}턴${rushHint(state, m)}` : '기절';
-    color = '#d0d0d0';
+    color = isRealBoss(m) ? '#fff2c8' : '#d0d0d0';
   } else if (isRealBoss(m) && pushable(m)) {
     label = `빈틈!${rushHint(state, m)}`;
     color = '#ffd24a';
@@ -1747,7 +1750,7 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
   } else if (m.mark !== undefined) {
     label = `${m.mark} · ${m.trait !== undefined ? `${TRAITS[m.trait].name} ` : ''}${def.name}`;
     color = '#7af0c0';
-  } else if (z < (m.trait !== undefined ? 6.5 : 2.6)) {
+  } else if (!barred && z < (m.trait !== undefined ? 6.5 : 2.6)) {
     label = m.trait !== undefined ? `${TRAITS[m.trait].name} ${def.name}` : def.name;
     color = tier ?? '#e6d8b8';
   }
