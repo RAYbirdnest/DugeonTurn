@@ -1,3 +1,4 @@
+import { shovePath } from './sim/shove';
 import { josa } from './sim/turn';
 import { createDuelMatch, duelAuto, duelForfeit, duelIdle, duelOpenGuards, duelPick, duelReady, duelResolve, duelRivalDef, guardsReady, pickArena, type Duel, type Fighter } from './sim/duel';
 import { mindGuard, mindPick, newMind, type Mind } from './sim/duelAi';
@@ -170,20 +171,17 @@ function loadPatchNotes(): void {
 // 전역 오류 보호 (crashGuard.ts): 오류 기록 · 오류 화면일 때 입력 가로채기
 installCrashGuard(pointerPos, () => ({ w: cssW, h: cssH }));
 
-// ?seed=123 같은 던전 · ?class=warrior|ranger 직업 지정 · ?latency=40 입력 지연 보정(ms) · ?fast=1 페이즈 시간 1/4
+// ?seed=123 같은 던전 · ?class=warrior|ranger 직업 지정 · ?fast=1 페이즈 시간 1/4
 // ?ui=mobile|pc 화면 모드 강제 (기본은 기기에 맞춰 자동)
 const params = new URLSearchParams(window.location.search);
 const fixedSeed = Number(params.get('seed')) || 0;
 const timeScalePct = params.get('fast') === '1' ? 25 : 100;
 const forcedUi = params.get('ui');
 
-// ---- 설정 (입력 지연 보정 · 진동 · 창고 정렬 · 귓속말 읽음 · 차단) ------------------------------
+// ---- 설정 (진동 · 창고 정렬 · 귓속말 읽음 · 차단) ------------------------------
 const SETTINGS_KEY = 'dungeonturn.settings';
-const LATENCY_MIN = -100;
-const LATENCY_MAX = 250;
 
 interface Settings {
-  latencyMs: number;
   vibrate: boolean;
   /** 화면 흔들림·번쩍임 약하게 */
   soft: boolean;
@@ -224,13 +222,11 @@ interface Settings {
 }
 
 function loadSettings(): Settings {
-  const out: Settings = { latencyMs: 0, vibrate: true, soft: false, tips: [], sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, view: 0.9, light: 1, follow: true, onboardingDone: false };
+  const out: Settings = { vibrate: true, soft: false, tips: [], sound: 0.7, stashSort: '', dmSeen: 0, blocked: [], seenVersion: '', seenNoticeAt: 0, homeChat: 'all', difficulty: 'normal', dungeonTheme: 'dungeon', seenChecks: [], seenClassTutorials: [], fontScale: 1, mapZoom: 1.5, view: 0.9, light: 1, follow: true, onboardingDone: false };
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw !== null) {
       const v = JSON.parse(raw) as Partial<Record<keyof Settings, unknown>>;
-      const lat = Number(v.latencyMs);
-      if (Number.isFinite(lat)) out.latencyMs = Math.max(LATENCY_MIN, Math.min(LATENCY_MAX, lat));
       if (typeof v.vibrate === 'boolean') out.vibrate = v.vibrate;
       if (typeof v.soft === 'boolean') out.soft = v.soft;
       if (Array.isArray(v.tips)) out.tips = v.tips.filter((x: unknown): x is string => typeof x === 'string');
@@ -255,8 +251,6 @@ function loadSettings(): Settings {
   } catch {
     // 못 읽으면 기본값
   }
-  const fromUrl = params.get('latency');
-  if (fromUrl !== null && Number.isFinite(Number(fromUrl))) out.latencyMs = Number(fromUrl);
   return out;
 }
 
@@ -283,15 +277,6 @@ function saveSettings(): void {
     // 저장 실패는 무시
   }
 }
-
-function setLatency(v: number): void {
-  latencyMs = Math.max(LATENCY_MIN, Math.min(LATENCY_MAX, Math.round(v)));
-  settings.latencyMs = latencyMs;
-  saveSettings();
-}
-
-/** 스킬체크 판정에서 빼 주는 입력 지연 (로비 직업 탭에서 조절) */
-let latencyMs = settings.latencyMs;
 
 const isFreshStart = !hasSavedProfile();
 let profile: Profile = loadProfile();
@@ -2961,6 +2946,7 @@ const GROUND_TIP: Readonly<Record<string, string>> = {
   tablet: '새긴 지도: 바라보고 읽으면 둘레와 계단이 지도에 표시됩니다',
   crack: '금 간 벽: 때리거나 걷어차면 무너진다. 뒤에 숨은 방이 있습니다',
   calm: '적이 아직 나를 모른다. 등 뒤에서 치면 피해가 두 배입니다. 어두운 곳에서는 눈에 잘 띄지 않아요',
+  shove: '밀쳐 내기: 큰 몬스터의 큰 기술에 맞으면 뒤로 밀려난다. 피하거나 막으면 버팁니다. 나도 적을 구덩이나 화로로 걷어찰 수 있어요',
   tour: '순찰: 방과 방 사이를 도는 적이다. 숨어서 지나 보내거나 길목에서 기습하세요',
   goal: '층 목표: 이루면 보상 하나를 고릅니다. 꼭 해야 하는 것은 아니니 체력을 보고 정하세요',
   hall: '판단하는 방: 앞에서 상호작용하면 규칙을 읽을 수 있다. 읽기만 하면 아무 일도 없습니다',
@@ -3009,6 +2995,8 @@ function terrainTips(): void {
     if (m.trait !== undefined && !seen.includes(`sq_t_${m.trait}`)) return squadTip(`t_${m.trait}`, `정예 「${TRAITS[m.trait].name}」: ${TRAITS[m.trait].desc}`);
     if (!m.active && m.tour !== undefined && tell('tour')) return;
   }
+  // 처음으로 밀려날 뻔할 때 한 번
+  if (!seen.includes('shove') && state.turn.winds.some((w) => shovePath(state, w) !== null) && tell('shove')) return;
   for (const q of state.sites) if (isRoomKind(q.kind) && Math.max(Math.abs(q.x - h.x), Math.abs(q.y - h.y)) <= 3 && isVisible(state, q.x, q.y) && tell('hall')) return;
   if (state.goal !== undefined && state.goal.done !== true && state.goal.spots.some((q) => isVisible(state, q.x, q.y)) && tell('goal')) return;
   if (!seen.includes('calm') && state.monsters.some((m) => m.alive && !m.active && m.mood !== undefined && isVisible(state, m.x, m.y))) tell('calm');
@@ -4634,7 +4622,7 @@ function setGuestReady(on: boolean): void {
 
 function optionsInfo(): OptionsInfo {
   const nick = cleanNickname(profile.nickname) || (account?.hasNickname === true ? account.name : '');
-  return { latencyMs, vibrate: settings.vibrate, soft: settings.soft, soundLabel: VOLUMES.find((x) => x.v === settings.sound)?.label ?? '보통', fontScale: UI.fontScale, viewLabel: VIEW_WIDTHS.find((x) => x.v === settings.view)?.label ?? '보통', lightLabel: VIEW_LIGHTS.find((x) => x.v === settings.light)?.label ?? '보통', follow: settings.follow, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
+  return { vibrate: settings.vibrate, soft: settings.soft, soundLabel: VOLUMES.find((x) => x.v === settings.sound)?.label ?? '보통', fontScale: UI.fontScale, viewLabel: VIEW_WIDTHS.find((x) => x.v === settings.view)?.label ?? '보통', lightLabel: VIEW_LIGHTS.find((x) => x.v === settings.light)?.label ?? '보통', follow: settings.follow, touch: UI.touch, signedIn: account !== null, account: account?.name ?? nick, nickname: nick, classId: state.hero.classId, charName: state.hero.adv?.name };
 }
 
 /** 닉네임 설정·변경 창 (Google 본명·이메일 노출 금지) */
@@ -4668,12 +4656,6 @@ function onOptionsDown(x: number, y: number): void {
   const hit = hitOptions(cssW, cssH, { touch: UI.touch, signedIn: account !== null }, x, y);
   switch (hit) {
     case null:
-      return;
-    case 'latMinus':
-      setLatency(latencyMs - 10);
-      return;
-    case 'latPlus':
-      setLatency(latencyMs + 10);
       return;
     case 'fontMinus':
     case 'fontPlus': {

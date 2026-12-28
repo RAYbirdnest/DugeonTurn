@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 8064a85 (v7.7.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 49개 · 20543줄
+# neon-context-01-sim.txt · 코드 기준 커밋 b5153fe (v7.8). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 50개 · 20738줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -13309,7 +13309,7 @@ export function rngPercent(holder: { rng: number }): number {
 }
 
 
-===== FILE: src/sim/roles.ts (67줄) =====
+===== FILE: src/sim/roles.ts (70줄) =====
 // 몬스터 역할 (v3.1): 종류마다 싸우는 방식이 다르다. 실제 움직임은 turn.ts, 방패 · 폭발 피해는 combat.ts가 쓴다.
 import type { MonsterKind } from './data';
 
@@ -13317,13 +13317,13 @@ export type MonsterRole = 'archer' | 'shield' | 'healer' | 'assassin' | 'bomber'
 
 export const ROLE_INFO: Readonly<Record<MonsterRole, { name: string; desc: string; tip: string }>> = {
   archer: { name: '사수', desc: '가까이 가면 물러나며 쏜다', tip: '구석으로 몰거나 같은 줄에서 벗어나세요' },
-  shield: { name: '방패병', desc: '정면에서 받는 피해 -60%', tip: '대각선이나 옆에서 치세요. 공격을 준비할 때는 방패를 내립니다' },
+  shield: { name: '방패병', desc: '정면에서 받는 피해 -60%. 큰 기술로 나를 밀쳐 낸다', tip: '대각선이나 옆에서 치세요. 공격을 준비할 때는 방패를 내립니다' },
   healer: { name: '치유사', desc: '다친 동료를 회복시킨다', tip: '가장 먼저 쓰러뜨리세요' },
   assassin: { name: '암살자', desc: '등 뒤로 돌아와 피해 +50%', tip: '벽을 등지거나 그쪽을 바라보세요' },
   bomber: { name: '폭발형', desc: '죽으면 한 턴 뒤 둘레가 터진다', tip: '쓰러뜨리고 바로 떨어지세요. 적도 함께 맞습니다' },
-  charger: { name: '돌격형', desc: '멀리서 줄을 맞춰 돌진한다', tip: '옆으로 피해 벽에 부딪히게 하면 기절합니다' },
+  charger: { name: '돌격형', desc: '멀리서 줄을 맞춰 돌진하고, 맞으면 두 칸 밀려난다', tip: '옆으로 피해 벽에 부딪히게 하면 기절합니다. 등 뒤의 구덩이를 조심하세요' },
   pack: { name: '무리', desc: '둘 이상 붙으면 피해 +30%', tip: '좁은 길목에서 한 마리씩 상대하세요' },
-  brute: { name: '광폭형', desc: '체력이 40% 아래면 피해 +40%', tip: '큰 기술을 아껴 두었다가 한 번에 끝내세요' },
+  brute: { name: '광폭형', desc: '큰 기술로 나를 밀쳐 낸다. 체력이 40% 아래면 피해 +40%', tip: '큰 기술은 막으면 밀려나지 않습니다. 끝낼 기술을 아껴 두세요' },
   leech: { name: '포식자', desc: '물면 입힌 피해만큼 회복한다', tip: '막기와 피하기로 회복을 줄이세요' },
   hook: { name: '사슬꾼', desc: '멀리서 사슬로 끌어당긴다', tip: '줄에서 벗어나거나 막으세요. 끌려가는 길의 함정을 조심하세요' },
   ember: { name: '불씨', desc: '지나간 자리에 불이 남는다', tip: '불길을 등지지 마세요. 기름 근처라면 크게 번집니다' },
@@ -13376,6 +13376,9 @@ const ROLES: Readonly<Partial<Record<MonsterKind, MonsterRole>>> = {
 };
 
 export const roleOf = (kind: MonsterKind): MonsterRole | undefined => ROLES[kind];
+
+/** 큰 기술로 나를 밀쳐 내는 몬스터 (v7.8) */
+export const SHOVERS: ReadonlySet<MonsterKind> = new Set<MonsterKind>(['orc', 'abyssDemon', 'namedOrc', 'ashExecutioner', 'skeletonWarrior', 'cursedKnight', 'magmaGolem', 'hollowArmor', 'hellhound', 'gargoyle', 'lordValerian']);
 
 
 ===== FILE: src/sim/rooms.ts (281줄) =====
@@ -14548,6 +14551,175 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return res({ dir: toward(c), tiles, hits: [], center: at(c.x, c.y) });
     }
   }
+}
+
+
+===== FILE: src/sim/shove.ts (167줄) =====
+// 자리싸움 (v7.8): 큰 몬스터의 큰 기술에 맞으면 밀려난다. 벽 · 화로 · 구덩이 · 폭발통으로 밀리면 더 다친다. 막으면 버틴다.
+// 어디로 밀리는지 미리 보여 주는 계산(pushPath)과 실제로 미는 일(shoveHero)이 같은 규칙을 쓴다.
+import { debuffHeroTurn, hurtHero } from './combat';
+import { isBlockingTile, TILE_CRACK, TURN_TICKS } from './constants';
+import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_PILLAR, G_PIT, groundAt } from './ground';
+import { heroAt } from './heroes';
+import { isRealBoss } from './boss';
+import { defOf } from './monsters';
+import { SHOVERS } from './roles';
+import { breakWall, lightBarrel, pushMonster } from './terrain';
+import type { GameState, Monster, TurnWind } from './types';
+import { pct } from './util';
+import { revealAround } from './vision';
+import { monsterAt } from './world';
+
+export type PushEnd = 'pit' | 'fire' | 'brazier' | 'wall' | 'crack' | 'barrel' | 'foe' | 'mate' | 'pillar';
+export interface PushPath {
+  /** 지나가는 빈 칸들 */
+  tiles: number[];
+  /** 무엇에 부딪혀 멈추나 (끝까지 빈 칸이면 없음) */
+  end?: PushEnd;
+  /** 부딪히는 칸 */
+  at: number;
+}
+
+/** 부딪히면 더 아픈 것들과 그 이름 */
+const END_NAME: Readonly<Record<PushEnd, string>> = { pit: '구덩이', fire: '화로', brazier: '화로', wall: '벽', crack: '벽', barrel: '폭발통', foe: '적', mate: '동료', pillar: '기둥' };
+/** 「○○ 밀려난다 · ○○ 차기」에 붙이는 말 */
+export const PUSH_TO: Readonly<Record<PushEnd, string>> = { pit: '구덩이로', fire: '화로로', brazier: '화로로', wall: '벽으로', crack: '벽으로', barrel: '폭발통에', foe: '적에게', mate: '동료 쪽으로', pillar: '기둥에' };
+/** 영웅이 부딪혔을 때 잃는 최대 체력 % */
+const HURT: Readonly<Record<PushEnd, number>> = { pit: 12, fire: 7, brazier: 4, wall: 4, crack: 4, barrel: 3, foe: 3, mate: 0, pillar: 4 };
+
+/** (x,y)에서 (dx,dy) 쪽으로 n칸 밀면 어떻게 되나 */
+export function pushPath(state: GameState, x: number, y: number, dx: number, dy: number, n: number): PushPath {
+  const W = state.width;
+  const tiles: number[] = [];
+  let at = y * W + x;
+  for (let k = 0; k < n; k++) {
+    x += dx;
+    y += dy;
+    if (x < 0 || y < 0 || x >= W || y >= state.height) return { tiles, end: 'wall', at };
+    at = y * W + x;
+    if (isBlockingTile(state.tiles[at])) return { tiles, end: state.tiles[at] === TILE_CRACK ? 'crack' : 'wall', at };
+    const g = groundAt(state, x, y);
+    if (g === G_PIT) return { tiles, end: 'pit', at };
+    if (g === G_BARREL) return { tiles, end: 'barrel', at };
+    if (g === G_BRAZIER_LIT) return { tiles, end: 'fire', at };
+    if (g === G_BRAZIER) return { tiles, end: 'brazier', at };
+    if (monsterAt(state, x, y) !== undefined) return { tiles, end: 'foe', at };
+    if (g === G_PILLAR) return { tiles, end: 'pillar', at };
+    if (heroAt(state, x, y)) return { tiles, end: 'mate', at };
+    tiles.push(at);
+  }
+  return { tiles, at };
+}
+
+/** 이 예고 공격에 맞으면 몇 칸 밀려나나 (0이면 밀지 않는다) */
+export function shoveOf(w: TurnWind): number {
+  if (w.pull === true || w.more === true || w.bossTag !== undefined || w.ult === true) return 0;
+  if (w.charge === true) return 2;
+  return w.shove ?? 0;
+}
+
+/** 몬스터가 나를 미는 쪽 */
+function awayFrom(state: GameState, m: Monster): [number, number] {
+  const dx = state.hero.x - m.x;
+  const dy = state.hero.y - m.y;
+  return Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)];
+}
+
+/** 이 자리에서 그대로 맞으면 어디로 밀리나 (화면의 미리 보기) */
+export function shovePath(state: GameState, w: TurnWind): PushPath | null {
+  const m = state.monsters[w.monsterId];
+  const h = state.hero;
+  if (m === undefined || w.delay > 0 || !w.tiles.includes(h.y * state.width + h.x)) return null;
+  const n = shoveOf(w);
+  if (n === 0) return null;
+  const [dx, dy] = awayFrom(state, m);
+  return dx === 0 && dy === 0 ? null : pushPath(state, h.x, h.y, dx, dy, n);
+}
+
+/** 내 등 뒤가 위험하다 (큰 몬스터가 이때 큰 기술을 더 자주 쓴다) */
+export function hazardBehindHero(state: GameState, m: Monster): boolean {
+  if (!SHOVERS.has(m.kind)) return false;
+  const [dx, dy] = awayFrom(state, m);
+  return BAD.has(pushPath(state, state.hero.x, state.hero.y, dx, dy, 1).end);
+}
+const BAD: ReadonlySet<PushEnd | undefined> = new Set<PushEnd | undefined>(['pit', 'fire', 'barrel']);
+
+/** 나를 위험한 곳으로 밀 수 있는 자리로 돌아온다. 옮겨 왔으면 true (이번 턴은 그것으로 끝) */
+export function flankShove(state: GameState, m: Monster, free: (x: number, y: number) => boolean): boolean {
+  const h = state.hero;
+  if (!SHOVERS.has(m.kind) || isRealBoss(m) || state.training === true || far(m.x, m.y, h.x, h.y) > 2 || hazardBehindHero(state, m)) return false;
+  // 두 턴에 한 번만 생각한다 (계속 맴돌지 않게)
+  if (((state.turn?.n ?? 0) + m.id) % 2 !== 0) return false;
+  for (const [dx, dy] of STEPS) {
+    if (!BAD.has(pushPath(state, h.x, h.y, dx, dy, 1).end)) continue;
+    const x = h.x - dx;
+    const y = h.y - dy;
+    // 한 걸음(대각선 포함)에 닿는 자리만
+    if (far(m.x, m.y, x, y) !== 1 || !free(x, y)) continue;
+    m.x = x;
+    m.y = y;
+    state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) 나를 ${END_NAME[pushPath(state, h.x, h.y, dx, dy, 1).end ?? 'wall']} 쪽으로 몰아세운다` });
+    return true;
+  }
+  return false;
+}
+const far = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+const STEPS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+/** 영웅을 n칸 민다 */
+export function shoveHero(state: GameState, m: Monster, n: number): void {
+  const h = state.hero;
+  const [dx, dy] = awayFrom(state, m);
+  if (n <= 0 || (dx === 0 && dy === 0)) return;
+  const P = pushPath(state, h.x, h.y, dx, dy, n);
+  const last = P.tiles[P.tiles.length - 1];
+  if (last !== undefined) {
+    h.x = last % state.width;
+    h.y = Math.floor(last / state.width);
+    revealAround(state);
+  }
+  const who = defOf(state, m).name;
+  if (P.end === undefined || P.end === 'mate') {
+    if (last !== undefined) state.events.push({ type: 'warn', text: `${who}에게 ${P.tiles.length}칸 밀려났다` });
+    return;
+  }
+  const dmg = Math.max(1, pct(h.maxHp, HURT[P.end]));
+  const x = P.at % state.width;
+  const y = Math.floor(P.at / state.width);
+  const text: Record<Exclude<PushEnd, 'mate'>, string> = {
+    pit: '구덩이로 밀려 가장자리를 붙잡고 기어올랐다',
+    fire: '불붙은 화로에 부딪혀 불이 옮겨붙었다',
+    brazier: '화로에 부딪혔다',
+    wall: '벽에 부딪혔다',
+    crack: '금 간 벽에 부딪혔다',
+    barrel: '폭발통에 부딪혔다',
+    foe: '다른 적과 부딪혔다',
+    pillar: '기둥에 부딪혔다',
+  };
+  state.events.push({ type: 'monsterHit', text: `${text[P.end]} · 피해 ${dmg}` });
+  hurtHero(state, dmg, P.end === 'pit' ? '구덩이로 밀려 떨어졌다' : `${who}에게 밀려 부딪혀 쓰러졌다`);
+  if (h.hp <= 0) return;
+  if (P.end === 'fire') debuffHeroTurn(state, { kind: 'burn', ticks: TURN_TICKS * 3, power: 3 });
+  // 폭발통은 바로 터지지 않는다: 한 턴 안에 벗어나면 된다
+  else if (P.end === 'barrel') lightBarrel(state, P.at, 1);
+  else if (P.end === 'crack') breakWall(state, x, y);
+  else if (P.end === 'pillar' && state.ground !== undefined) state.ground[P.at] = G_NONE;
+  else if (P.end === 'foe') {
+    const o = monsterAt(state, x, y);
+    // 부딪힌 적도 한 칸 밀린다
+    if (o !== undefined && !isRealBoss(o)) pushMonster(state, o, dx, dy);
+  }
+}
+
+/** 지금 걷어차면 바로 앞의 적이 어디에 부딪히나 (차기 단추의 표시) */
+export function kickPath(state: GameState): { foe: Monster; path: PushPath } | null {
+  const t = state.turn;
+  if (t === undefined) return null;
+  const dx = t.facing === 'left' ? -1 : t.facing === 'right' ? 1 : 0;
+  const dy = t.facing === 'up' ? -1 : t.facing === 'down' ? 1 : 0;
+  const foe = monsterAt(state, state.hero.x + dx, state.hero.y + dy);
+  if (foe === undefined || isRealBoss(foe)) return null;
+  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, 2) };
 }
 
 
@@ -17275,8 +17447,9 @@ export function flee(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/terrain.ts (467줄) =====
+===== FILE: src/sim/terrain.ts (484줄) =====
 // 지형과 함정 (v5.0): 던전을 만들 때 방마다 기둥 · 구덩이 · 가시 · 기름 · 폭발통을 놓고, 턴마다 작동시킨다.
+import { SHOVERS } from './roles';
 import { deed, deedAll, type DeedId } from './deeds';
 import { hurtHero, turnBlast, turnFall } from './combat';
 import { isBlockingTile, TILE_CRACK, TILE_FLOOR, TILE_WALL, TURN_TICKS } from './constants';
@@ -17419,6 +17592,22 @@ export function placeTerrain(state: GameState): void {
       oil(r);
       barrels(r, 1);
     } else if (roll < 88) barrels(r, rng.int(2, 3));
+  }
+  // 밀쳐 내는 몬스터가 있는 방: 서로 밀어 넣을 구덩이나 불붙은 화로를 둔다 (v7.8)
+  const rng2 = createRng((state.seed ^ 0x51ed270b ^ Math.imul(floor, 0x27d4eb2f)) >>> 0);
+  for (const r of state.rooms) {
+    if (r.id === startId || r.id === bossId || r.w < 5 || r.h < 4 || !state.monsters.some((m) => m.roomId === r.id && SHOVERS.has(m.kind))) continue;
+    let have = 0;
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (ground[at(x, y)] === G_PIT) have++;
+    const want = r.w * r.h >= 48 ? 3 : 2;
+    for (let k = 0; k < 24 && have < want; k++) {
+      const x = rng2.int(r.x + 1, r.x + r.w - 2);
+      const y = rng2.int(r.y + 1, r.y + r.h - 2);
+      // 문 앞을 막지 않게 방 안쪽에만, 서로 떨어뜨려 놓는다
+      let near = false;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (solidGround(ground[at(x + a, y + b)])) near = true;
+      if (!near && apply([{ i: at(x, y), ground: rng2.int(0, 99) < 60 ? G_PIT : G_BRAZIER_LIT }])) have++;
+    }
   }
   // 복도의 가시
   let left = 4;
@@ -18018,10 +18207,11 @@ export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
 }
 
 
-===== FILE: src/sim/turn.ts (1058줄) =====
+===== FILE: src/sim/turn.ts (1064줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { flankShove, hazardBehindHero, shoveHero, shoveOf } from './shove';
 import { deed } from './deeds';
 import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
@@ -18035,7 +18225,7 @@ import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDon
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { defOf } from './monsters';
-import { roleOf } from './roles';
+import { roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
@@ -18603,6 +18793,10 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
       state.events.push({ type: 'warn', text: `사슬에 걸려 ${n}칸 끌려갔다` });
     }
   }
+  // 큰 몬스터의 큰 기술: 막지 못하면 밀려난다 (막으면 버틴다)
+  const shove = hit && !over(state) && state.training !== true ? shoveOf(w) : 0;
+  if (shove > 0 && !guarded) shoveHero(state, m, shove);
+  else if (shove > 0) state.events.push({ type: 'info', text: '막아 내어 밀려나지 않았다' });
   // 제대로 막으면 상태 이상은 걸리지 않는다
   if (hit && w.debuff !== undefined && t.guard !== 'great' && !over(state)) debuffHeroTurn(state, guarded ? { ...w.debuff, ticks: Math.floor(w.debuff.ticks / 2) } : w.debuff);
 }
@@ -18824,12 +19018,13 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   if (loseTrack(state, m)) return;
   if (flee(state, m)) return;
   if (roleTurn(state, m, d, sight)) return;
+  if (sight && flankShove(state, m, (x, y) => freeTile(state, x, y))) return;
   if (sight) {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
       const reach = REACH[Math.max(1, Math.min(3, s.maxRange))];
       if (m.skillCds[i] > 0 || d > reach || (reach === 1 && !near && s.check !== 'swipe')) continue;
-      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= (boss ? HEAVY_CHANCE : heavyChance(state, HEAVY_CHANCE)))) continue;
+      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= (boss ? HEAVY_CHANCE : heavyChance(state, HEAVY_CHANCE) + (hazardBehindHero(state, m) ? 25 : 0)))) continue;
       m.skillCds[i] = Math.max(TURN_TICKS * 3, pct(s.cd, HEAVY_CD_PCT));
       if (boss && s.name === '왕의 일격' && shouldUpgradeTripleSlash(m)) {
         consumeTripleSlash(m);
@@ -18844,7 +19039,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       }
       const tiles = windTiles(state, m, s.check === 'swap' ? 'parry' : s.check, reach, boss);
       if (tiles.length === 0) continue;
-      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
+      t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(SHOVERS.has(m.kind) && (reach === 1 || d <= 1) ? { shove: def.named !== undefined ? 2 : 1 } : {}), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
       m.castingCheckId = 1;
       state.events.push({ type: 'warn', text: `${josa(def.name, '이', '가')} ${josa(s.name, '을', '를')} 준비한다` });
       return;
@@ -19078,7 +19273,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1242줄) =====
+===== FILE: src/sim/types.ts (1244줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { TraitId } from './squads';
@@ -19895,6 +20090,8 @@ export interface TurnWind {
   burst?: boolean;
   /** 사슬: 맞으면 끌려간다 */
   pull?: boolean;
+  /** 맞으면 이만큼 밀려난다 (v7.8) */
+  shove?: number;
   /** 떨어진 자리에 거미줄을 남긴다 */
   web?: boolean;
   /** 방 전체를 치는 보스의 큰 기술 · 피할 수 있는 칸 · 어둠만 친다 (빛을 켜면 다시 센다) */
