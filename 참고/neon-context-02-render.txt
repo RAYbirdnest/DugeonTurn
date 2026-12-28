@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 d56f558 (v7.9). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 55개 · 26890줄
+# neon-context-02-render.txt · 코드 기준 커밋 041351e (v7.9.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 56개 · 27129줄
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -2689,7 +2689,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2707줄) =====
+===== FILE: src/render/fps.ts (2756줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { PUSH_TO, shovePath } from '../sim/shove';
@@ -2733,6 +2733,7 @@ import { getInfernoImage, type InfernoAssetKey } from './infernoImages';
 import { itemIconKey, lookupItemImage } from './itemImages';
 import { exploreLayout, type Rect, UI } from './layout';
 import { monsterImage, standInTint } from './monsterImages';
+import { hasView, monsterLook, warmViews } from './monsterViews';
 import { sfx } from './sfx';
 import { haptic, roundRect, txt } from './theme';
 
@@ -2775,6 +2776,8 @@ interface Ent {
   move: 'bite' | 'swipe' | 'slam';
   /** 베여 쓰러진 각도 (없으면 그냥 무너진다) */
   cut: number | null;
+  /** 몸이 향한 쪽 (라디안, 세상 기준). 아직 정하지 않았으면 NaN */
+  yaw: number;
 }
 interface Num {
   id: number;
@@ -2904,7 +2907,7 @@ function own(state: GameState): void {
 function entOf(m: Monster): Ent {
   let e = ents.get(m.id);
   if (e === undefined) {
-    e = { x: m.x + 0.5, y: m.y + 0.5, hp: m.hp, flash: 0, kb: 0, lunge: 0, dead: 0, hold: 0, dir: 1, ghost: m.hp, ghostAt: 0, move: 'bite', cut: null };
+    e = { x: m.x + 0.5, y: m.y + 0.5, hp: m.hp, flash: 0, kb: 0, lunge: 0, dead: 0, hold: 0, dir: 1, ghost: m.hp, ghostAt: 0, move: 'bite', cut: null, yaw: NaN };
     ents.set(m.id, e);
   }
   return e;
@@ -3544,7 +3547,11 @@ const tint = new Map<string, HTMLCanvasElement>();
 function silhouette(key: string, img: HTMLImageElement | HTMLCanvasElement, color: string): HTMLCanvasElement {
   const k = `${key}:${color}`;
   const hit = tint.get(k);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    tint.delete(k);
+    tint.set(k, hit);
+    return hit;
+  }
   const c = document.createElement('canvas');
   const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
   const ih = 'naturalWidth' in img ? img.naturalHeight : img.height;
@@ -3558,6 +3565,8 @@ function silhouette(key: string, img: HTMLImageElement | HTMLCanvasElement, colo
     g.fillRect(0, 0, c.width, c.height);
   }
   tint.set(k, c);
+  // 몬스터의 여러 모습까지 더하면 많아진다: 오래된 것부터 버린다
+  if (tint.size > 110) tint.delete(tint.keys().next().value as string);
   return c;
 }
 
@@ -4166,16 +4175,42 @@ function drawStance(ctx: CanvasRenderingContext2D, x: number, y: number, h: numb
   ctx.restore();
 }
 
+/** 쓰러지는 데 걸리는 시간 (쓰러진 그림이 있으면 잠시 누워 있다) */
+const lifeOf = (m: Monster): number => (m.kind !== 'rival' && hasView(m.kind, 'dead') ? 1500 : 520);
+const norm = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** 이 몬스터의 몸이 향할 쪽: 모르는 동안은 보던 쪽, 달아나거나 옮겨 갈 때는 가는 쪽, 싸울 때는 노리는 상대 쪽 */
+function aimYaw(state: GameState, m: Monster, e: Ent): number {
+  const me = Math.atan2(view.y - e.y, view.x - e.x);
+  if (state.duel !== undefined || e.dead > 0) return me;
+  const along = (d: Dir): number => Math.atan2(DIR_VEC[d][1], DIR_VEC[d][0]);
+  if (!m.active && m.mood !== undefined) return along(m.look ?? 'down');
+  const mx = m.x + 0.5 - e.x;
+  const my = m.y + 0.5 - e.y;
+  const going = Math.hypot(mx, my) > 0.12;
+  if (m.flee !== undefined) return going ? Math.atan2(my, mx) : Math.atan2(m.flee.y - m.y, m.flee.x - m.x);
+  const who = state.turn?.winds.find((w) => w.monsterId === m.id)?.who;
+  if (who !== undefined && who !== state.me) {
+    const p = (state.squad?.[who] ?? null) !== null ? state.squad![who].hero : null;
+    const pal = p ?? mateViews(state)[0];
+    if (pal !== undefined) return Math.atan2(pal.y + 0.5 - e.y, pal.x + 0.5 - e.x);
+  }
+  if (shieldUp(state, m) && m.face !== undefined) return along(m.face);
+  if (going && (m.regroup > 0 || Math.hypot(view.x - e.x, view.y - e.y) > 1.7)) return Math.atan2(my, mx);
+  return m.regroup > 0 && !Number.isNaN(e.yaw) ? e.yaw : me;
+}
+
 function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m: Monster, e: Ent, now: number, sel: boolean): void {
   const p = project(c, e.x, e.y);
   if (p === null) return;
   const def = defOf(state, m);
   // 투기장의 상대는 모험가의 모습으로 (전용 그림이 없으면 임시 모습)
   const rival = m.kind === 'rival' && state.duel !== undefined ? allyImage(state.duel.foe.cls, 'front') : null;
-  const img = rival ?? monsterImage(m.kind);
-  const tag = rival !== null ? `duel_${'naturalWidth' in rival ? 'f' : 'd'}_${state.duel?.foe.cls ?? ''}` : m.kind;
+  const front = rival ?? monsterImage(m.kind);
+  const name = rival !== null ? `duel_${'naturalWidth' in rival ? 'f' : 'd'}_${state.duel?.foe.cls ?? ''}` : m.kind;
   const slim = rival !== null ? ('naturalWidth' in rival ? rival.naturalWidth / rival.naturalHeight : ALLY_W / ALLY_H) : 1;
-  const die = e.dead > 0 ? cl(e.dead / 520) : 0;
+  const lying = e.dead > 0 && lifeOf(m) > 600;
+  const die = e.dead > 0 ? cl(e.dead / lifeOf(m)) : 0;
   const winding = state.turn?.winds.some((w) => w.monsterId === m.id) === true;
   // 막기 패턴 중에는 공격과 함께 몸을 젖혔다가 덮친다
   const pose = guardPose(now);
@@ -4190,10 +4225,19 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const X = sw / 2 + ((p.x - sw / 2) * p.z) / z + hh * (e.dir * back * 0.05 + (e.move === 'swipe' ? e.dir * Math.cos(Math.PI * e.lunge) * lean * 0.12 : 0) + (po === null ? 0 : po.side * (po.wind * 0.1 - po.strike * 0.06)));
   const down = m.groggy > 0 || m.stun > 0;
   const bob = 1 + 0.012 * Math.sin(now / 380 + m.id * 2) + (winding ? 0.02 * Math.sin(now / 150) : 0);
-  const cutDie = die > 0 && e.cut !== null;
+  const cutDie = die > 0 && (e.cut !== null || lying);
+  // 몸이 향한 쪽 (화면 기준, 오른쪽이 양수)과 때리고 맞으며 비트는 정도
+  const rel = norm(e.yaw - Math.atan2(c.y - e.y, c.x - e.x));
+  const right = Math.cos(e.yaw) * Math.cos(view.a) + Math.sin(e.yaw) * Math.sin(view.a);
+  const deg = Number.isNaN(rel) ? 0 : (Math.abs(rel) * 180 * (right < 0 ? -1 : 1)) / Math.PI;
+  const strike = po !== null ? po.strike : e.lunge > 0.12 && e.lunge < 0.82 ? lean : 0;
+  const twist = (po === null ? 0 : (po.side || 1) * (po.wind * 40 - po.strike * 34)) + (po === null && e.lunge > 0 ? e.dir * (e.lunge > 0.6 ? 34 : -30) * lean : 0) + e.dir * back * 26;
+  const look = front === null ? null : monsterLook(rival === null ? m.kind : null, front, name, deg, twist, lying ? (e.dead < 170 ? 'hurt' : 'dead') : strike > 0.3 ? 'attack' : back > 0.35 ? 'hurt' : null);
+  const img = look?.img ?? null;
+  const tag = look?.tag ?? name;
   const slam = e.move === 'slam' ? lean : 0;
-  const tall = hh * bob * (cutDie ? 1 : 1 - die * 0.8) * (m.groggy > 0 ? 0.93 : 1) * (1 - back * 0.05 + (po === null ? 0 : po.wind * 0.05 - po.strike * 0.07) - slam * 0.06);
-  const wide = hh * slim * (1 + back * 0.05 + slam * 0.05);
+  const tall = hh * (look?.scale ?? 1) * bob * (cutDie ? 1 : 1 - die * 0.8) * (m.groggy > 0 ? 0.93 : 1) * (1 - back * 0.05 + (po === null ? 0 : po.wind * 0.05 - po.strike * 0.07) - slam * 0.06);
+  const wide = hh * (look?.scale ?? 1) * (look?.squash ?? 1) * slim * (1 + back * 0.05 + slam * 0.05);
   const big0 = m.boss !== undefined && die === 0;
   const tier = def.named !== undefined ? '#ff8ad8' : m.trait !== undefined ? TRAIT_COLOR[m.trait] : m.tier === 'nightmare' ? '#ff4a3a' : m.tier === 'elite' ? '#ffd24a' : null;
   const seen = occluded(ctx, c, X - hh * 0.62, X + hh * 0.62, z, () => {
@@ -4218,6 +4262,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
       return;
     }
     const body = (): void => {
+      if (look?.flip === -1) ctx.scale(-1, 1);
       ctx.drawImage(img, -wide / 2, -tall, wide, tall);
       const tone = standInTint(m.kind);
       if (tone !== null) {
@@ -4235,8 +4280,9 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
         ctx.drawImage(silhouette(tag, img, e.flash > 0 ? '#fff4e0' : winding ? '#ff3018' : '#ffd24a'), -wide / 2, -tall, wide, tall);
       }
       ctx.globalAlpha = 1 - die * die;
+      if (look?.flip === -1) ctx.scale(-1, 1);
     };
-    if (e.cut !== null && die > 0) {
+    if (e.cut !== null && die > 0 && !lying) {
       // 베인 선을 따라 두 쪽이 미끄러진다
       const go = ease(die);
       for (const k of [-1, 1]) {
@@ -4545,8 +4591,8 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     id,
     img,
     blow: swing,
-    dx: dx + (own ? 0 : guardUp * 0.08),
-    dy: dy + (own ? 0 : guardUp * 0.12),
+    dx: dx + (own ? 0 : guardUp * 0.06),
+    dy: dy + (own ? 0 : guardUp * 0.05),
     da,
     bar: own ? guardUp : 0,
     barX: pushX,
@@ -5083,7 +5129,8 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   if (gm !== null && lit(gm.x, gm.y)) add(gm.x + 0.5, gm.y + 0.5, () => drawThing(ctx, c, gm.x, gm.y, 0.8, monsterImage('namedGoblin'), { now, label: '고블린 상인' }));
   for (const m of state.monsters) {
     const known = ents.get(m.id);
-    if (!m.alive && (known === undefined || known.dead > 520)) continue;
+    if (m.alive && m.kind !== 'rival') warmViews(m.kind);
+    if (!m.alive && (known === undefined || known.dead > lifeOf(m))) continue;
     if (m.alive && !isVisible(state, m.x, m.y)) {
       if (known !== undefined) {
         known.x = m.x + 0.5;
@@ -5098,6 +5145,8 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       e.x += (m.x + 0.5 - e.x) * k;
       e.y += (m.y + 0.5 - e.y) * k;
     }
+    const want = aimYaw(state, m, e);
+    e.yaw = Number.isNaN(e.yaw) ? want : e.yaw + norm(want - e.yaw) * (1 - Math.exp(-dt / 95));
     e.flash = Math.max(0, e.flash - dt / 150);
     e.kb = Math.max(0, e.kb - dt / 300);
     e.lunge = Math.max(0, e.lunge - dt / 300);
@@ -5398,11 +5447,12 @@ export function finishTarget(state: GameState): Monster | null {
 }
 
 
-===== FILE: src/render/fpsArms.ts (538줄) =====
+===== FILE: src/render/fpsArms.ts (554줄) =====
 // 손에 든 무기의 몸짓 (v7.9): 무기를 납작한 그림으로 돌리지 않고, 눈앞의 공간에서 휘두른다.
 // 손 자리와 날이 향하는 곳을 시간표(몸짓)로 정하고, 날을 잘게 나눠 원근대로 그린다. 맞는 때는 HIT.
 import type { SkillId, WeaponId } from '../sim/data';
 import type { SwingKind } from './impact';
+import { UI } from './layout';
 import { propImage } from './props';
 
 type Ctx = CanvasRenderingContext2D;
@@ -5504,12 +5554,12 @@ interface Hold {
 }
 const P = (x: number, y: number, z: number, a: number, d: number, f: number): Pose => ({ x, y, z, a, d, f });
 const SWORD = P(0.76, 0.93, 1, 8, 34, 26);
-const GREAT = P(0.71, 0.97, 1, 17, 26, 22);
+const GREAT = P(0.7, 0.89, 1, 15, 26, 22);
 const KNIFE = P(0.74, 0.88, 1, -8, 46, 30);
-const STAFF = P(0.8, 0.92, 1, 9, 12, 0);
+const STAFF = P(0.76, 0.93, 1, 3, 18, 0);
 const WAND = P(0.76, 0.9, 1, 2, 36, 0);
-const BOW = P(0.76, 0.86, 1.02, 14, 0, -24);
-const BOOK = P(0.78, 0.96, 1, 10, 6, 0);
+const BOW = P(0.75, 0.86, 1.02, 7, 6, -24);
+const BOOK = P(0.71, 0.95, 1.06, 8, 6, 0);
 const ONE: Pick<Hold, 'at' | 'grip' | 'edge' | 'glow'> = { at: 0.21, grip: 'one', edge: [0.42, 0.98], glow: '#ffe9c4' };
 const HOLDS: Partial<Record<WeaponId, Hold>> = {
   longsword: { ...ONE, len: 0.92, rest: SWORD, combo: ['slashR', 'slashL', 'over', 'rise'] },
@@ -5544,7 +5594,21 @@ const HOLDS: Partial<Record<WeaponId, Hold>> = {
   bossVladTome: { len: 0.56, at: 0.4, grip: 'book', rest: BOOK, combo: ['page'], edge: [0, 0], glow: '#ff8a7a', tip: '#ff8a7a' },
 };
 const holdOf = (id: WeaponId): Hold => HOLDS[id] ?? (HOLDS.longsword as Hold);
-const lenOf = (g: Hold): number => g.len * SIZE;
+const lenOf = (g: Hold): number => g.len * SIZE * stance().size;
+
+/**
+ * 화면마다 손을 두는 자리 (v7.9.1): 손과 손목이 단추와 아래 막대에 가리지 않아야 한다.
+ * 휴대폰은 오른쪽 아래 단추 두 줄의 위로 들고, PC는 아래 막대의 오른쪽 틈으로 팔이 내려가게 한다.
+ * x · y: 쉬는 자리를 옮기는 정도 · d: 앞으로 더 기울이기 · size: 무기와 손의 크기 · my: 휘두르는 높이 · bar: 가로로 막는 자리
+ */
+interface Stance { x: number; y: number; d: number; size: number; my: number; barX: number; barY: number }
+const ON_PHONE: Stance = { x: -0.05, y: -0.39, d: 16, size: 0.84, my: -0.15, barX: 0.7, barY: 0.53 };
+const ON_PC: Stance = { x: 0.045, y: -0.14, d: 4, size: 1, my: -0.05, barX: 0.72, barY: 0.7 };
+const stance = (): Stance => (UI.touch ? ON_PHONE : ON_PC);
+const restOf = (H: Hold): Pose => {
+  const k = stance();
+  return { ...H.rest, x: H.rest.x + k.x, y: H.rest.y + k.y, d: H.rest.d + (H.grip === 'bow' ? 0 : H.rest.d > 40 ? k.d * 0.2 : k.d) };
+};
 
 /** 제 몸짓이 있는 스킬 (여러 번 맞으면 차례로). 없으면 무기의 몸짓을 쓴다 */
 const SKILL_MOVES: Partial<Record<SkillId, readonly Move[]>> = {
@@ -5623,17 +5687,18 @@ const key = (t: number, p: Pose, y = 0, cut?: true): Key => [t, p.x, p.y + y, p.
 
 /** 지금 손과 날의 자세 */
 export function poseOf(id: WeaponId, b: Blow | null, t = b?.t ?? 0): Pose {
-  const rest = holdOf(id).rest;
+  const rest = restOf(holdOf(id));
   if (b === null) return rest;
+  const lift = stance().my;
   const m = def(b.mv);
   const at = beatOf(b, t);
   const last = m.keys[m.keys.length - 1];
-  const keys: Key[] = [key(0, b.from ?? rest), ...m.keys];
+  const keys: Key[] = [key(0, b.from ?? rest), ...m.keys.map((q) => key(q[0], pick(q), lift, q[7]))];
   if (m.dip === true) {
     // 아래로 내렸다가 제자리에서 다시 든다
     const mid = last[0] + (m.end - last[0]) * 0.3;
     const low = pick(last);
-    keys.push(key(mid, { ...low, y: 1.62 }), key(mid + 1, rest, 0.62, true));
+    keys.push(key(mid, { ...low, y: 1.62 }), key(mid + 1, rest, 1.5 - rest.y, true));
   }
   keys.push(key(m.end, rest));
   return sample(keys, at);
@@ -5714,7 +5779,7 @@ const ARM = { path: 'hands/arm_bandaged.webp', fx: 640, fy: 168, fist: 232, slee
 function drawArm(ctx: Ctx, w: number, h: number, x: number, y: number, z: number, left: boolean): void {
   const img = propImage(ARM.path);
   if (img === null) return;
-  const s = (h * 0.165 * SIZE) / ARM.fist / Math.max(0.6, z);
+  const s = (h * 0.165 * SIZE * stance().size) / ARM.fist / Math.max(0.6, z);
   const ex = left ? x + (w * 0.2 - x) * 0.5 - h * 0.1 : x + (w * 1.02 - x) * 0.45 + h * 0.06;
   const ey = h * 1.5 + (y - h * 0.9) * 0.3;
   ctx.save();
@@ -5843,8 +5908,8 @@ export function drawHeld(ctx: Ctx, w: number, h: number, o: HandView): void {
     p.a += o.da;
     if (o.bar > 0) {
       const k = o.bar;
-      p.x += (0.74 + o.barX - p.x) * k;
-      p.y += (0.76 + o.barY - p.y) * k;
+      p.x += (stance().barX + o.barX - p.x) * k;
+      p.y += (stance().barY + o.barY - p.y) * k;
       p.z += (1 - p.z) * k;
       p.a += (-74 - p.a) * k;
       p.d += (8 - p.d) * k;
@@ -17262,6 +17327,182 @@ export function monsterImage(kind: MonsterKind): HTMLImageElement | null {
     return null;
   }
   return e.status === 'ready' ? e.img : null;
+}
+
+
+===== FILE: src/render/monsterViews.ts (174줄) =====
+// 1인칭 화면의 몬스터 모습 (v7.9.1): 보는 쪽에 따라 앞 · 옆 · 뒤, 하는 일에 따라 공격 · 피격 · 쓰러짐.
+// public/assets/monsters/<종류>_side · _back · _attack · _hurt · _dead.webp가 있으면 그 그림을 쓴다 (옆모습은 오른쪽을 본다).
+// 없으면 앞모습 그림을 둥근 몸처럼 돌려서 비스듬한 모습과 등 돌린 그림자를 만든다.
+import type { MonsterKind } from '../sim/data';
+import { hasAsset } from './assetUrl';
+import { propImage } from './props';
+
+export type MonView = 'side' | 'back' | 'attack' | 'hurt' | 'dead';
+type Pic = HTMLImageElement | HTMLCanvasElement;
+export interface Look {
+  img: Pic;
+  /** 어둡게 칠한 그림을 다시 쓰는 이름 */
+  tag: string;
+  /** 좌우를 뒤집어 그린다 */
+  flip: 1 | -1;
+  /** 그림마다 몸 크기가 다른 만큼 키운다 · 돌아선 만큼 좁아진다 */
+  scale: number;
+  squash: number;
+}
+
+const pathOf = (kind: MonsterKind, v: MonView): string => `monsters/${kind}_${v}.webp`;
+export const hasView = (kind: MonsterKind, v: MonView): boolean => hasAsset(pathOf(kind, v));
+/** 같은 512 칸 안에서 몸이 작게 그려진 그림 */
+const GROW: Record<string, number> = { countVlad_attack: 1.14, countVlad_hurt: 1.06, lordMalok_attack: 1.2, lordMalok_hurt: 1.2, boneKing_attack: 1.08 };
+
+const warmed = new Set<MonsterKind>();
+/** 이 층에 있는 몬스터의 다른 모습을 미리 받아 둔다 */
+export function warmViews(kind: MonsterKind): void {
+  if (warmed.has(kind)) return;
+  warmed.add(kind);
+  for (const v of ['side', 'back', 'attack', 'hurt', 'dead'] as const) if (hasView(kind, v)) propImage(pathOf(kind, v));
+}
+
+// ---- 앞모습 한 장으로 몸 돌리기 --------------------------------------------------------
+
+const STEP = 8;
+const MOST = 56;
+const SIZE = 400;
+const KEEP = 28;
+const made = new Map<string, HTMLCanvasElement>();
+function remember(key: string, build: () => HTMLCanvasElement | null): HTMLCanvasElement | null {
+  const hit = made.get(key);
+  if (hit !== undefined) {
+    // 최근에 쓴 것을 뒤로 옮겨 오래된 것부터 버린다
+    made.delete(key);
+    made.set(key, hit);
+    return hit;
+  }
+  const c = build();
+  if (c === null) return null;
+  made.set(key, c);
+  if (made.size > KEEP) made.delete(made.keys().next().value as string);
+  return c;
+}
+
+/** 몸통이 앞으로 불룩하다고 보고 deg만큼 돌린다 (양수면 화면 오른쪽을 본다): 돌아선 쪽은 좁아지고 그늘진다 */
+function turned(img: Pic, deg: number): HTMLCanvasElement | null {
+  const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
+  const ih = 'naturalWidth' in img ? img.naturalHeight : img.height;
+  const c = document.createElement('canvas');
+  c.height = SIZE;
+  c.width = Math.round((SIZE * iw) / ih);
+  const g = c.getContext('2d');
+  if (g === null) return null;
+  const th = (deg * Math.PI) / 180;
+  const cos = 1 - (1 - Math.cos(th)) * 0.72;
+  const sin = Math.sin(th);
+  const W = c.width;
+  const at = (s: number): number => W / 2 + (W / 2) * (s * cos + 0.3 * sin * (1 - s * s));
+  // 화면의 한 칸마다 그림의 어디가 오는지 거꾸로 푼다
+  const back = (x: number): number => {
+    const u = (x - W / 2) / (W / 2);
+    const a = -0.3 * sin;
+    const k = u + a;
+    if (Math.abs(a) < 1e-4) return k / cos;
+    return (-cos + Math.sqrt(Math.max(0, cos * cos + 4 * a * k))) / (2 * a);
+  };
+  const x0 = Math.max(0, Math.ceil(at(-1)));
+  const x1 = Math.min(W, Math.floor(at(1)));
+  g.imageSmoothingQuality = 'high';
+  for (let x = x0; x < x1; x++) {
+    const s0 = back(x);
+    const s1 = back(x + 1);
+    const sx = ((s0 + 1) / 2) * iw;
+    const sw = Math.max(0.5, ((s1 - s0) / 2) * iw);
+    if (!Number.isFinite(sx) || sx < 0 || sx + sw > iw) continue;
+    // 가까운 쪽은 조금 크게
+    const grow = 1 - 0.05 * sin * s0;
+    const foot = SIZE * 0.96;
+    g.drawImage(img, sx, 0, sw, ih, x, foot - foot * grow, 1, SIZE * grow);
+  }
+  g.globalCompositeOperation = 'source-atop';
+  // 돌아선 쪽의 그늘
+  const lg = g.createLinearGradient(at(-1), 0, at(1), 0);
+  const far = Math.min(0.6, Math.abs(sin) * 0.62);
+  lg.addColorStop(0, `rgba(8,5,3,${sin < 0 ? far : 0})`);
+  lg.addColorStop(0.5, `rgba(8,5,3,${far * 0.12})`);
+  lg.addColorStop(1, `rgba(8,5,3,${sin > 0 ? far : 0})`);
+  g.fillStyle = lg;
+  g.fillRect(0, 0, W, SIZE);
+  return c;
+}
+
+/** 등 돌린 모습: 뒤에서 본 윤곽은 앞모습의 거울이다. 얼굴이 보이지 않게 그늘로 덮고 한쪽 가장자리에만 빛을 준다 */
+function backed(img: Pic): HTMLCanvasElement | null {
+  const iw = 'naturalWidth' in img ? img.naturalWidth : img.width;
+  const ih = 'naturalWidth' in img ? img.naturalHeight : img.height;
+  const c = document.createElement('canvas');
+  c.height = SIZE;
+  c.width = Math.round((SIZE * iw) / ih);
+  const rim = document.createElement('canvas');
+  rim.width = c.width;
+  rim.height = c.height;
+  const g = c.getContext('2d');
+  const q = rim.getContext('2d');
+  if (g === null || q === null) return null;
+  g.translate(c.width, 0);
+  g.scale(-1, 1);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = 'rgba(20,14,10,0.84)';
+  g.fillRect(0, 0, c.width, c.height);
+  q.drawImage(c, 0, 0);
+  q.globalCompositeOperation = 'source-in';
+  q.fillStyle = '#d8a468';
+  q.fillRect(0, 0, c.width, c.height);
+  q.globalCompositeOperation = 'destination-out';
+  q.drawImage(c, 3, 3);
+  g.globalAlpha = 0.55;
+  g.drawImage(rim, 0, 0);
+  g.globalAlpha = 1;
+  return c;
+}
+
+/**
+ * 지금 보여 줄 모습. deg0은 몸이 향한 쪽 (0은 나를 봄 · 양수는 화면 오른쪽 · 180은 등을 돌림),
+ * twist는 때리고 맞을 때 몸을 비트는 정도, name은 그림의 이름(어둡게 칠한 그림을 나눠 쓰는 열쇠)이다.
+ */
+export function monsterLook(kind: MonsterKind | null, front: Pic, name: string, deg0: number, twist: number, pose: 'attack' | 'hurt' | 'dead' | null): Look {
+  // 점액은 앞뒤가 없다
+  const deg = kind === 'slime' ? 0 : deg0;
+  const away = Math.abs(deg);
+  const plain: Look = { img: front, tag: name, flip: 1, scale: 1, squash: 1 };
+  const file = (v: MonView): Look | null => {
+    if (kind === null || !hasView(kind, v)) return null;
+    const img = propImage(pathOf(kind, v));
+    return img === null ? null : { img, tag: `${kind}_${v}`, flip: 1, scale: GROW[`${kind}_${v}`] ?? 1, squash: 1 };
+  };
+  if (pose === 'dead') {
+    const d = file('dead');
+    if (d !== null) return d;
+  }
+  if (pose !== null && pose !== 'dead' && away < 60) {
+    const p = file(pose);
+    if (p !== null) return p;
+  }
+  if (away >= 50) {
+    const v = away > 130 ? 'back' : 'side';
+    const p = file(v);
+    if (p !== null) return { ...p, flip: v === 'side' && deg < 0 ? -1 : 1 };
+  }
+  if (typeof document === 'undefined') return plain;
+  if (away > 105) {
+    const c = remember(`${name}|back`, () => backed(front));
+    return c === null ? plain : { img: c, tag: `${name}|back`, flip: 1, scale: 1, squash: away > 150 ? 1 : 0.84 };
+  }
+  const n = Math.round(Math.max(-MOST, Math.min(MOST, deg + twist)) / STEP) * STEP;
+  if (n === 0) return plain;
+  const key = `${name}|${n}`;
+  const c = remember(key, () => turned(front, n));
+  return c === null ? plain : { img: c, tag: key, flip: 1, scale: 1, squash: away > 78 ? 0.9 : 1 };
 }
 
 
