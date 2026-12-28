@@ -2,6 +2,7 @@
 // 손 자리와 날이 향하는 곳을 시간표(몸짓)로 정하고, 날을 잘게 나눠 원근대로 그린다. 맞는 때는 HIT.
 import type { SkillId, WeaponId } from '../sim/data';
 import type { SwingKind } from './impact';
+import { UI } from './layout';
 import { propImage } from './props';
 
 type Ctx = CanvasRenderingContext2D;
@@ -103,12 +104,12 @@ interface Hold {
 }
 const P = (x: number, y: number, z: number, a: number, d: number, f: number): Pose => ({ x, y, z, a, d, f });
 const SWORD = P(0.76, 0.93, 1, 8, 34, 26);
-const GREAT = P(0.71, 0.97, 1, 17, 26, 22);
+const GREAT = P(0.7, 0.89, 1, 15, 26, 22);
 const KNIFE = P(0.74, 0.88, 1, -8, 46, 30);
-const STAFF = P(0.8, 0.92, 1, 9, 12, 0);
+const STAFF = P(0.76, 0.93, 1, 3, 18, 0);
 const WAND = P(0.76, 0.9, 1, 2, 36, 0);
-const BOW = P(0.76, 0.86, 1.02, 14, 0, -24);
-const BOOK = P(0.78, 0.96, 1, 10, 6, 0);
+const BOW = P(0.75, 0.86, 1.02, 7, 6, -24);
+const BOOK = P(0.71, 0.95, 1.06, 8, 6, 0);
 const ONE: Pick<Hold, 'at' | 'grip' | 'edge' | 'glow'> = { at: 0.21, grip: 'one', edge: [0.42, 0.98], glow: '#ffe9c4' };
 const HOLDS: Partial<Record<WeaponId, Hold>> = {
   longsword: { ...ONE, len: 0.92, rest: SWORD, combo: ['slashR', 'slashL', 'over', 'rise'] },
@@ -143,7 +144,21 @@ const HOLDS: Partial<Record<WeaponId, Hold>> = {
   bossVladTome: { len: 0.56, at: 0.4, grip: 'book', rest: BOOK, combo: ['page'], edge: [0, 0], glow: '#ff8a7a', tip: '#ff8a7a' },
 };
 const holdOf = (id: WeaponId): Hold => HOLDS[id] ?? (HOLDS.longsword as Hold);
-const lenOf = (g: Hold): number => g.len * SIZE;
+const lenOf = (g: Hold): number => g.len * SIZE * stance().size;
+
+/**
+ * 화면마다 손을 두는 자리 (v7.9.1): 손과 손목이 단추와 아래 막대에 가리지 않아야 한다.
+ * 휴대폰은 오른쪽 아래 단추 두 줄의 위로 들고, PC는 아래 막대의 오른쪽 틈으로 팔이 내려가게 한다.
+ * x · y: 쉬는 자리를 옮기는 정도 · d: 앞으로 더 기울이기 · size: 무기와 손의 크기 · my: 휘두르는 높이 · bar: 가로로 막는 자리
+ */
+interface Stance { x: number; y: number; d: number; size: number; my: number; barX: number; barY: number }
+const ON_PHONE: Stance = { x: -0.05, y: -0.39, d: 16, size: 0.84, my: -0.15, barX: 0.7, barY: 0.53 };
+const ON_PC: Stance = { x: 0.045, y: -0.14, d: 4, size: 1, my: -0.05, barX: 0.72, barY: 0.7 };
+const stance = (): Stance => (UI.touch ? ON_PHONE : ON_PC);
+const restOf = (H: Hold): Pose => {
+  const k = stance();
+  return { ...H.rest, x: H.rest.x + k.x, y: H.rest.y + k.y, d: H.rest.d + (H.grip === 'bow' ? 0 : H.rest.d > 40 ? k.d * 0.2 : k.d) };
+};
 
 /** 제 몸짓이 있는 스킬 (여러 번 맞으면 차례로). 없으면 무기의 몸짓을 쓴다 */
 const SKILL_MOVES: Partial<Record<SkillId, readonly Move[]>> = {
@@ -222,17 +237,18 @@ const key = (t: number, p: Pose, y = 0, cut?: true): Key => [t, p.x, p.y + y, p.
 
 /** 지금 손과 날의 자세 */
 export function poseOf(id: WeaponId, b: Blow | null, t = b?.t ?? 0): Pose {
-  const rest = holdOf(id).rest;
+  const rest = restOf(holdOf(id));
   if (b === null) return rest;
+  const lift = stance().my;
   const m = def(b.mv);
   const at = beatOf(b, t);
   const last = m.keys[m.keys.length - 1];
-  const keys: Key[] = [key(0, b.from ?? rest), ...m.keys];
+  const keys: Key[] = [key(0, b.from ?? rest), ...m.keys.map((q) => key(q[0], pick(q), lift, q[7]))];
   if (m.dip === true) {
     // 아래로 내렸다가 제자리에서 다시 든다
     const mid = last[0] + (m.end - last[0]) * 0.3;
     const low = pick(last);
-    keys.push(key(mid, { ...low, y: 1.62 }), key(mid + 1, rest, 0.62, true));
+    keys.push(key(mid, { ...low, y: 1.62 }), key(mid + 1, rest, 1.5 - rest.y, true));
   }
   keys.push(key(m.end, rest));
   return sample(keys, at);
@@ -313,7 +329,7 @@ const ARM = { path: 'hands/arm_bandaged.webp', fx: 640, fy: 168, fist: 232, slee
 function drawArm(ctx: Ctx, w: number, h: number, x: number, y: number, z: number, left: boolean): void {
   const img = propImage(ARM.path);
   if (img === null) return;
-  const s = (h * 0.165 * SIZE) / ARM.fist / Math.max(0.6, z);
+  const s = (h * 0.165 * SIZE * stance().size) / ARM.fist / Math.max(0.6, z);
   const ex = left ? x + (w * 0.2 - x) * 0.5 - h * 0.1 : x + (w * 1.02 - x) * 0.45 + h * 0.06;
   const ey = h * 1.5 + (y - h * 0.9) * 0.3;
   ctx.save();
@@ -442,8 +458,8 @@ export function drawHeld(ctx: Ctx, w: number, h: number, o: HandView): void {
     p.a += o.da;
     if (o.bar > 0) {
       const k = o.bar;
-      p.x += (0.74 + o.barX - p.x) * k;
-      p.y += (0.76 + o.barY - p.y) * k;
+      p.x += (stance().barX + o.barX - p.x) * k;
+      p.y += (stance().barY + o.barY - p.y) * k;
       p.z += (1 - p.z) * k;
       p.a += (-74 - p.a) * k;
       p.d += (8 - p.d) * k;
