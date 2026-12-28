@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 66ca7cb (v7.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8705줄
+# neon-context-04-rest.txt · 코드 기준 커밋 8064a85 (v7.7.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 8713줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -5882,7 +5882,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (1738줄) =====
+===== FILE: src/patchNotes.ts (1746줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5895,6 +5895,14 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '7.7.1',
+    date: '2026-12-28',
+    title: '돌결까지 보이는 벽과 바닥',
+    items: [
+      '던전 · 성 · 화염의 벽 세 장과 바닥 여섯 장을 두 배 크기로 새로 그렸다. 벽 바로 앞에 서도 금과 정 자국이 또렷하다',
+    ],
+  },
   {
     version: '7.7',
     date: '2026-12-28',

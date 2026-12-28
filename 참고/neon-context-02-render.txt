@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 66ca7cb (v7.7). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 53개 · 26190줄
+# neon-context-02-render.txt · 코드 기준 커밋 8064a85 (v7.7.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 53개 · 26196줄
 
 
 ===== FILE: src/render/adminUi.ts (233줄) =====
@@ -6320,7 +6320,7 @@ export function castImpacts(v: CastView): number {
 }
 
 
-===== FILE: src/render/fpsGl.ts (377줄) =====
+===== FILE: src/render/fpsGl.ts (383줄) =====
 // 1인칭 벽 · 바닥 · 천장을 그래픽 칩(WebGL2)으로 그린다 (v7.6): 화면 해상도 그대로 또렷하게.
 // 세로줄마다의 벽 거리는 fps.ts가 셈해 넘겨주고(cols), 여기서는 점마다 색만 정한다. 색과 빛의 규칙은 fps.ts의 castRays와 같게 유지한다.
 // WebGL2가 없거나 느린 흉내(소프트웨어)뿐이면 false를 돌려주고, fps.ts가 예전 방식으로 그린다.
@@ -6628,20 +6628,26 @@ function loadTheme(k: Kit, theme: GlTheme, lum: (part: (typeof PARTS)[number]) =
   const n = Math.min(1024, Math.max(...imgs.map((q) => q!.naturalWidth)), gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
   const c = document.createElement('canvas');
   c.width = c.height = n;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  if (g === null) return false;
-  g.imageSmoothingQuality = 'high';
+  const g = c.getContext('2d');
+  // 평균 밝기는 작게 줄인 그림에서 잰다 (큰 그림의 점을 다 읽으면 들어갈 때 화면이 잠깐 멈춘다)
+  const S = 64;
+  const small = document.createElement('canvas');
+  small.width = small.height = S;
+  const q = small.getContext('2d', { willReadFrequently: true });
+  if (g === null || q === null) return false;
+  g.imageSmoothingQuality = q.imageSmoothingQuality = 'high';
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, k.tex);
   gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, n, n, PARTS.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   imgs.forEach((img, i) => {
     g.drawImage(img!, 0, 0, n, n);
-    const d = g.getImageData(0, 0, n, n).data;
+    q.drawImage(c, 0, 0, S, S);
+    const d = q.getImageData(0, 0, S, S).data;
     let sum = 0;
     for (let o = 0; o < d.length; o += 4) sum += d[o] * 0.35 + d[o + 1] * 0.5 + d[o + 2] * 0.15;
     // 밝기는 예전 타일 그림에 맞춘다 (fps.ts face와 같다)
-    k.lum[i] = Math.max(0.35, Math.min(2.5, lum(PARTS[i]) / Math.max(1, sum / (n * n))));
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, d);
+    k.lum[i] = Math.max(0.35, Math.min(2.5, lum(PARTS[i]) / Math.max(1, sum / (S * S))));
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
   });
   gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);

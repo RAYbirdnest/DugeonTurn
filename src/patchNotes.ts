@@ -11,6 +11,14 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '7.7.1',
+    date: '2026-12-28',
+    title: '돌결까지 보이는 벽과 바닥',
+    items: [
+      '던전 · 성 · 화염의 벽 세 장과 바닥 여섯 장을 두 배 크기로 새로 그렸다. 벽 바로 앞에 서도 금과 정 자국이 또렷하다',
+    ],
+  },
+  {
     version: '7.7',
     date: '2026-12-28',
     title: '짐 덜기',
