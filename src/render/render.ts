@@ -30,7 +30,7 @@ import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKe
 import { drawMonsterHeadToken } from './monsterImages';
 import { shapeText } from './shapeIcon';
 import { drawSpellStrip } from './scrollbook';
-import { drawFps, drawRadar, fpsAngle, radarRect } from './fps';
+import { drawFps, drawRadar, fpsAngle, fpsOpening, radarRect } from './fps';
 import { patternActive } from './fpsPattern';
 import { currentTravelPath, selectedMonster, drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
@@ -1661,7 +1661,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     else if (L.swap !== null) drawSpellStrip(ctx, state, L.swap.x + L.swap.w, L.interact.y - 8, 30, 'right');
   }
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
-  const target = !duel && info.spectating !== true && openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
+  const target = !duel && info.spectating !== true && !fpsOpening() && openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
   if (target !== null) {
     const front = target.kind === 'revive' || target.kind === 'torch' || target.kind === 'brazier' || target.kind === 'oil' || target.kind === 'device';
     const label = front ? `${target.label}${UI.touch ? '' : ' (F)'}` : UI.touch ? `상호작용 · ${target.label}` : `상호작용: ${target.label} (F)`;

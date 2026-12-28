@@ -201,7 +201,10 @@ export interface Blow {
   from: Pose | null;
 }
 /** 닿는 때를 맞춘 시간표의 시각 */
-const beatOf = (b: Blow, t: number): number => (t <= b.hit ? (t * HIT) / b.hit : t - b.hit + HIT);
+export const beatOf = (b: Blow, t: number): number => (t <= b.hit ? (t * HIT) / b.hit : t - b.hit + HIT);
+/** 제자리로 돌아오는 때 */
+export const endOf = (m: Move): number => def(m).end;
+export const glowOf = (id: WeaponId): string => holdOf(id).glow;
 export const blowDone = (b: Blow): boolean => beatOf(b, b.t) >= def(b.mv).end;
 
 const CH = ['x', 'y', 'z', 'a', 'd', 'f'] as const;

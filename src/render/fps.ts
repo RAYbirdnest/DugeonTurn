@@ -37,7 +37,8 @@ import { getCastleImage, type CastleAssetKey } from './castleImages';
 import { getDungeonImage, type DungeonAssetKey } from './dungeonImages';
 import { guardPose } from './fpsGuard';
 import { type GuardRes, patternActive, type PatDir, patternDir, patternKind } from './fpsPattern';
-import { type Blow, blowDone, cutAngle, cutKind, cutPush, drawHeld, moveAlong, moveOf, type Move, muzzleAt, poseOf } from './fpsArms';
+import { type Blow, blowDone, cutAngle, cutKind, cutPush, drawHeld, glowOf, moveAlong, moveOf, type Move, muzzleAt, poseOf } from './fpsArms';
+import { clipsOf, clipsPending, drawClip, drawScene, drawShieldClip, keepClips, sceneMs } from './fpsClips';
 import { addCut, addMark, armOf, burst, chips, clearImpact, drawCuts, drawMarks, drawSparks, HIT_SOUND, materialOf, spray, stepMarks, type SwingKind, WEIGHT } from './impact';
 import { getInfernoImage, type InfernoAssetKey } from './infernoImages';
 import { itemIconKey, lookupItemImage } from './itemImages';
@@ -127,11 +128,11 @@ interface Pal {
 }
 /** 공격이 아닌 동작: 물약 마시기 · 붕대 감기 · 함성 · 기운 두르기 */
 interface Act {
-  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick' | 'light' | 'use' | 'load';
+  kind: 'drink' | 'bandage' | 'roar' | 'aura' | 'kick' | 'light' | 'use' | 'load' | 'chest';
   t: number;
   color: string;
 }
-const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 560 };
+const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 560, chest: sceneMs('chest') };
 type Swing = Blow & { kind: SwingKind };
 
 let owner: GameState | null = null;
@@ -726,6 +727,22 @@ export function fpsHp(m: Monster): { hp: number; ghost: number } {
 /** 마무리 성공을 크게 알린다 */
 export function fpsBanner(text: string, color: string): void {
   banner = { text, color, t: 0 };
+}
+
+/** 상자를 여는 장면을 시작한다. 걸리는 때(ms)를 돌려주고, 그림이 없으면 0 */
+export function fpsOpenChest(): number {
+  if (clipsOf('chest') === null) return 0;
+  swing = null;
+  act = { kind: 'chest', t: 0, color: '#ffd66e' };
+  return ACT_MS.chest;
+}
+/** 상자를 여는 그림이 준비됐다 */
+export const fpsChestReady = (): boolean => clipsOf('chest') !== null;
+/** 상자를 여는 중이다 */
+export const fpsOpening = (): boolean => act?.kind === 'chest';
+/** 상자를 여는 장면을 그만둔다 */
+export function fpsStopChest(): void {
+  if (act?.kind === 'chest') act = null;
 }
 
 /** 공격 연출이 끝나지 않았다 (다음 공격을 잠깐 늦춘다) */
@@ -1900,20 +1917,26 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   holdY += ((pd === 1 ? -0.13 : pd === 3 ? 0.05 : 0) - holdY) * 0.35;
   const pushX = holdX;
   const pushY = holdY;
-  // 바꿔 들 무기까지 미리 받아 둔다
-  for (const x of h.weapons) if (x !== id) heldImage(x);
-  const img = heldImage(id);
   const holdingShield = id === shieldId;
-  if (shieldId !== undefined) {
+  // 손과 무기를 한 장에 그린 그림: 든 것과 바꿔 들 것만 받아 둔다
+  const names = [...new Set(['chest', ...h.weapons.map((x) => itemIconKey(x)).filter((x) => x !== null)])] as string[];
+  keepClips(names);
+  for (const n of names) clipsOf(n);
+  // 상자를 여는 동안에는 두 손을 쓴다: 든 것을 내린다
+  const free = act?.kind === 'chest' ? ease(cl(Math.min(act.t / 130, (ACT_MS.chest - act.t) / 60))) : 0;
+  const shieldKey = shieldId === undefined ? null : itemIconKey(shieldId);
+  const jabT = swing?.mv === 'bash' ? (swing.t <= swing.hit ? (swing.t / swing.hit) * 170 : swing.t - swing.hit + 170) : -1;
+  const jab0 = jabT < 0 ? 0 : jabT < 100 ? -0.4 * ease(jabT / 100) : jabT < 170 ? -0.4 + 1.4 * ((jabT - 100) / 70) ** 2 : 1 - ease(cl((jabT - 215) / 290));
+  const drawn = shieldKey !== null && drawShieldClip(ctx, w, H, shieldKey, { guard: Math.max(guardUp, holdingShield ? 0.35 : 0), gx: pushX * guardUp * 1.4, gy: pushY * guardUp, dy: sway / H + free * 0.9, jab: jab0, kick }, silhouette);
+  if (shieldId !== undefined && !drawn && (shieldKey === null || !clipsPending(shieldKey))) {
     const si = heldImage(shieldId);
     if (si !== null) {
       // 방패로 밀 때: 몸 쪽으로 당겼다가 앞으로 내지른다
-      const bt = swing?.mv === 'bash' ? (swing.t <= swing.hit ? (swing.t / swing.hit) * 170 : swing.t - swing.hit + 170) : -1;
-      const jab = bt < 0 ? 0 : bt < 100 ? -0.4 * ease(bt / 100) : bt < 170 ? -0.4 + 1.4 * ((bt - 100) / 70) ** 2 : 1 - ease(cl((bt - 215) / 290));
+      const jab = jab0;
       const g = Math.max(guardUp, holdingShield ? 0.35 : 0) + jab * 0.75;
       const s = H * (0.5 + 0.3 * g);
       const sx = w * (0.1 + 0.3 * g + pushX * guardUp);
-      const sy = H * (0.95 - 0.33 * g + pushY * guardUp) + sway + kick * H * 0.07;
+      const sy = H * (0.95 - 0.33 * g + pushY * guardUp + free * 0.9) + sway + kick * H * 0.07;
       const r = si.naturalWidth / si.naturalHeight;
       ctx.save();
       ctx.translate(sx, sy);
@@ -1930,13 +1953,15 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   drawAct(ctx);
   if (act?.kind === 'light') drawTaper(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.light)), act.t);
   if (act?.kind === 'kick') drawBoot(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.kick)) ** 0.7);
-  if (img === null || holdingShield) return;
+  if (holdingShield) return;
   heldId = id;
   let dx = Math.sin(walk * Math.PI * 2) * 0.006;
   let dy = sway / H;
   let da = Math.sin(now / 900) * 1.1;
   // 물약을 마시거나 붕대를 감는 동안에는 무기를 내린다 · 기운을 두를 때는 들어 올린다
-  if (act !== null) {
+  if (act?.kind === 'chest') {
+    dy += 0.9 * free;
+  } else if (act !== null) {
     const p = act.t / ACT_MS[act.kind];
     const k = Math.min(1, Math.min(p, 1 - p) * 6);
     if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
@@ -1955,6 +1980,35 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   }
   // 방패가 없으면 무기를 가로로 들어 막는다
   const own = shieldId === undefined;
+  const key = itemIconKey(id);
+  const focus = state.turn?.focus === true;
+  if (
+    key !== null &&
+    drawClip(
+      ctx,
+      w,
+      H,
+      key,
+      {
+        blow: swing,
+        dx: (dx * w) / H + (own ? 0 : guardUp * 0.12),
+        dy: dy + (own ? 0 : guardUp * 0.1),
+        rot: da * (Math.PI / 180) * 0.6,
+        guard: own ? guardUp : 0,
+        gx: pushX * 1.4,
+        gy: pushY + kick * 0.05,
+        glow: glowOf(id),
+        soft,
+        tint: own && guardUp > 0.4 && kick > 0 ? { color: '#c8f4ff', alpha: kick * 0.7 } : focus ? { color: '#8fe8ff', alpha: 0.24 + 0.05 * Math.sin(now / 380) } : null,
+      },
+      silhouette,
+    )
+  )
+    return;
+  // 동작 그림이 아직 없는 무기: 무기 그림을 공간에서 돌려 그린다. 바꿔 들 무기까지 미리 받아 둔다
+  for (const x of h.weapons) if (x !== id && clipsOf(itemIconKey(x) ?? '') === null) heldImage(x);
+  const img = heldImage(id);
+  if (img === null || (key !== null && clipsPending(key))) return;
   drawHeld(ctx, w, H, {
     id,
     img,
@@ -1972,7 +2026,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
 
 /** 물약 마시기 · 붕대 감기 · 함성 · 기운 */
 function drawAct(ctx: CanvasRenderingContext2D): void {
-  if (act === null || act.kind === 'kick' || act.kind === 'light' || act.kind === 'use' || act.kind === 'load') return;
+  if (act === null || act.kind === 'kick' || act.kind === 'light' || act.kind === 'use' || act.kind === 'load' || act.kind === 'chest') return;
   const w = sw;
   const H = sh;
   const p = cl(act.t / ACT_MS[act.kind]);
@@ -2479,6 +2533,8 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   };
   const lit = (x: number, y: number): boolean => Math.abs(x - state.hero.x) <= 7 && Math.abs(y - state.hero.y) <= 7 && state.explored[y * state.width + x] !== 0;
   for (const b of state.containers) {
+    // 두 손으로 여는 동안에는 눈앞의 큰 상자만 보인다
+    if (act?.kind === 'chest' && b.x === state.hero.x && b.y === state.hero.y) continue;
     if (b.kind === 'stash' || !lit(b.x, b.y)) continue;
     const full = (b.kind === 'chest' && !b.generated) || b.items.length > 0;
     add(b.x + 0.5, b.y + 0.5, () => {
@@ -2721,6 +2777,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     ctx.restore();
   }
   drawHands(ctx, state, now, walk);
+  if (act?.kind === 'chest') drawScene(ctx, w, h, 'chest', act.t, 0);
   stepMarks(dt);
   drawSparks(ctx, w, h, dt);
   for (const n of nums) {
