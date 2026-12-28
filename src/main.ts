@@ -61,7 +61,7 @@ import { difficultyNote, merchCompanionArea, type AdvTabInfo } from './render/lo
 import { drawStatAlloc, hitStatAlloc, type StatAllocView } from './render/statAlloc';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
-import { beginUiFrame, button, drawBackdrop, drawToasts, endUiFrame, fadeIn, feedback, haptic, pointerDown, pointerUp, setPointer, T as TH, toast, txt, type ToastKind } from './render/theme';
+import { beginUiFrame, button, drawBackdrop, drawNotice, drawToasts, dropTips, endUiFrame, fadeIn, feedback, haptic, pointerDown, pointerUp, setPointer, T as TH, tapNotice, tipToast, toast, txt, type ToastKind } from './render/theme';
 import { activeTrade, createTradeUi, drawTradeTab, hitTrade, type OnlineStatus, type TradeInfo, type TradeUi } from './render/trade';
 import { askChoice, askConfirm, askText, isAsking, showNotice } from './ui/prompt';
 import { drawEndBar, drawWatchBar, hitEndBar, hitWatchBar } from './render/spectate';
@@ -141,7 +141,7 @@ import { preloadPerkIcons } from './render/perkIcons';
 import { drawSortieModal, hitSortieModal, preloadThemeBanners, type SortieModalInfo } from './render/sortieModal';
 import { defOf } from './sim/monsters';
 import { currentWeapon, giveUpRun } from './sim/combat';
-import { drawEndOverlay, drawExplore, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
+import { drawEndOverlay, drawExplore, heroHudRight, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
 import { MAX_LEVEL, TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
@@ -2591,7 +2591,7 @@ function releaseAim(): void {
   if (a.act !== 'basic' && !settings.tips.includes('aim') && !a.moved && performance.now() - a.since < AIM_MS) {
     settings.tips.push('aim');
     saveSettings();
-    toast(UI.touch ? '스킬 버튼을 길게 누른 채 화면으로 끌면 맞는 칸을 보고 고를 수 있습니다' : '스킬 키를 누르고 있으면 맞는 칸이 보입니다. 마우스로 옮기고 떼면 그 자리에 씁니다', 'info');
+    tipToast(UI.touch ? '스킬 버튼을 길게 누른 채 화면으로 끌면 맞는 칸을 보고 고를 수 있습니다' : '스킬 키를 누르고 있으면 맞는 칸이 보입니다. 마우스로 옮기고 떼면 그 자리에 씁니다');
   }
 }
 
@@ -2853,7 +2853,7 @@ function stepCloser(tiles: readonly number[]): boolean {
     if (!settings.tips.includes('closer')) {
       settings.tips.push('closer');
       saveSettings();
-      toast('닿는 적이 없으면 공격 버튼이 가까운 적에게 한 칸 다가갑니다', 'info');
+      tipToast('닿는 적이 없으면 공격 버튼이 가까운 적에게 한 칸 다가갑니다');
     }
     return true;
   }
@@ -2965,8 +2965,8 @@ function partyTip(): void {
   if (settings.tips.includes('party')) return;
   settings.tips.push('party');
   saveSettings();
-  toast('함께하는 던전: 내 행동은 바로 나가고, 둘 다 행동하면 적이 움직입니다', 'info');
-  toast('적이 보일 때만 서로 10초까지 기다립니다. 시간이 지나면 막기로 넘어가요', 'info');
+  tipToast('함께하는 던전: 내 행동은 바로 나가고, 둘 다 행동하면 적이 움직입니다');
+  tipToast('적이 보일 때만 서로 10초까지 기다립니다. 시간이 지나면 막기로 넘어가요');
 }
 
 /** 처음 만나는 편성은 대처법을 한 번 알려 준다 (그 뒤로는 기록에만 남는다) */
@@ -2975,7 +2975,7 @@ function squadTip(id: string, text: string): void {
   if (settings.tips.includes(key)) return;
   settings.tips.push(key);
   saveSettings();
-  toast(text, 'info');
+  tipToast(text);
 }
 
 function terrainTips(): void {
@@ -2986,7 +2986,7 @@ function terrainTips(): void {
     if (seen.includes(key)) return false;
     seen.push(key);
     saveSettings();
-    toast(GROUND_TIP[key], 'info');
+    tipToast(GROUND_TIP[key]);
     return true;
   };
   for (let y = Math.max(0, h.y - 3); y <= Math.min(state.height - 1, h.y + 3); y++) {
@@ -4988,6 +4988,7 @@ canvas.addEventListener('pointerdown', (e) => {
     }
   }
   if (inRect(fullscreenButton(cssW, 'explore'), x, y)) return toggleFullscreen();
+  if (tapNotice(x, y)) return haptic('tap');
   if (state.duel !== undefined && onDuelDown(x, y)) return;
   if (trainingCtx !== null && state.duel === undefined) {
     const th = hitTurnTraining(cssW, turnTr, x, y);
@@ -5711,8 +5712,29 @@ function frameBody(now: number): void {
     drawAdminButton(ctx, cssW, cssH, aCtx);
     if (adminUi.open) drawAdminModal(ctx, cssW, cssH, adminUi, aCtx);
   }
-  drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : state.duel !== undefined ? (UI.compact ? 112 : 128) : aimHold !== null ? 98 : 50);
+  if (isLobby()) dropTips();
+  if (inDungeonView()) drawNotice(ctx, noticeArea(), patternActive() || isAsking());
+  else {
+    drawNotice(ctx, noticeArea(), true);
+    drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : state.duel !== undefined ? (UI.compact ? 112 : 128) : 50);
+  }
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
+}
+
+/** 가방 · 지도 · 메뉴 같은 창 없이 던전을 보고 있다 */
+function inDungeonView(): boolean {
+  return state.turn !== undefined && (state.phase === 'explore' || state.phase === 'downed') && !watching() && guest?.stage !== 'joining' && !mapOpen && !invOpen && !menuOpen && openSite(state) === null && openGoblinShop(state) === null;
+}
+
+/** 안내 칸 자리: 내 상태판과 메뉴 단추 사이. 훈련장과 결투는 위쪽 판 아래 */
+function noticeArea(): { cx: number; y: number; w: number } {
+  const left = heroHudRight() + 8;
+  const right = menuButton(cssW).x - 8;
+  if (state.duel !== undefined) return { cx: cssW / 2, y: UI.compact ? 112 : 128, w: Math.min(520, cssW * 0.6) };
+  const y = state.training === true ? 76 : 3;
+  // 휴대폰은 빈자리 한가운데, PC는 화면 한가운데
+  if (UI.compact) return { cx: (left + right) / 2, y, w: Math.min(620, right - left) };
+  return { cx: cssW / 2, y, w: Math.min(640, 2 * Math.min(cssW / 2 - left, right - cssW / 2)) };
 }
 
 // ---- 온라인 (Firebase: Google 로그인 · 서버 저장 · 경매장 · 1:1 거래) ---------------------------

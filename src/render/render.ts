@@ -17,7 +17,7 @@ import type { Dir, GameState, Item, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
 import { GUEST_END_BANNER, GUEST_MAX_LEVEL } from '../guestPolicy';
 import { exploreLayout, fontPx, inRect, MIN_TOUCH, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
-import { button, fit, font, meter, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
+import { button, fit, font, meter, noticeCover, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TURNS, mateViews, REVIVE_STEPS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
@@ -253,12 +253,17 @@ function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null, tu
 }
 
 /** 왼쪽 위: 얼굴 + 체력(숫자·막대) + 스테미너 막대 */
+/** 왼쪽 위 내 상태판의 오른쪽 끝 */
+export function heroHudRight(): number {
+  return UI.compact ? 214 : 264;
+}
+
 function drawHeroHud(ctx: CanvasRenderingContext2D, state: GameState, info: ExploreInfo): void {
   const hero = state.hero;
   const size = UI.compact ? 64 : 84;
   const face = { x: 10, y: 10, w: size, h: size };
   const barW = UI.compact ? 120 : 150;
-  panel(ctx, { x: 4, y: 4, w: size + barW + 26, h: size + 12 }, { corners: false });
+  panel(ctx, { x: 4, y: 4, w: heroHudRight() - 4, h: size + 12 }, { corners: false });
   drawFaceFrame(ctx, face, hero.hp, hero.maxHp, info.realMs);
   drawHeroFace(ctx, face, { hp: hero.hp, maxHp: hero.maxHp, hurtAge: info.realMs - info.hurtAt, healAge: info.realMs - info.healAt, now: info.realMs, classId: hero.classId, advPortrait: hero.adv?.portrait });
   const x = face.x + size + 10;
@@ -1601,7 +1606,12 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
   const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };
   const duel = state.duel !== undefined;
-  if (state.training !== true && !duel) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  // 안내 칸이 뜨는 동안에는 이 자리를 내준다
+  const cover = fps ? noticeCover() : 0;
+  ctx.save();
+  ctx.globalAlpha = 1 - cover;
+  if (state.training !== true && !duel && cover < 1) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  ctx.restore();
   const job = contractText(state);
   const bossNear = state.monsters.some((m) => m.alive && m.active && isRealBoss(m) && isVisible(state, m.x, m.y));
   if (job !== '' && !bossNear) txt(ctx, fit(ctx, job, badge.w + 60, 12, true), badge.x + badge.w / 2, badge.y + badge.h + 11, 12, contractMet(state) && state.run?.contract !== 'swift' ? '#a8f0b0' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
@@ -1611,17 +1621,18 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   // 열린 탈출구가 있으면 배지 옆에 초록 표시 (위치는 지도에서 대략)
   // 숨은 고정 탈출구는 세지 않는다 (직접 찾아야 한다)
   const open = state.exits.filter((e) => e.open && !e.fixed).length;
-  if (open > 0) {
+  if (open > 0 && cover < 1) {
     const pill = { x: badge.x + badge.w + 6, y: badge.y, w: 92, h: badge.h };
     ctx.save();
+    ctx.globalAlpha = 1 - cover;
     ctx.fillStyle = `rgba(36,92,48,${0.78 + 0.18 * Math.sin(info.realMs / 300)})`;
     roundRect(ctx, pill.x, pill.y, pill.w, pill.h, 6);
     ctx.fill();
     ctx.strokeStyle = '#8fd06a';
     ctx.lineWidth = 1.2;
     ctx.stroke();
-    ctx.restore();
     txt(ctx, fit(ctx, `탈출구 ${open}`, pill.w - 10, 13, true, false, pill.h - 10), pill.x + pill.w / 2, pill.y + pill.h / 2 + 1, 13, '#e0ffd0', { align: 'center', bold: true, baseline: 'middle', maxPx: pill.h - 10 });
+    ctx.restore();
   }
   const L = exploreLayout(w, h);
   if (info.spectating === true) {
