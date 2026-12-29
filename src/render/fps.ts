@@ -1970,7 +1970,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     const p = act.t / ACT_MS[act.kind];
     const k = Math.min(1, Math.min(p, 1 - p) * 6);
     if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
-      dy += 0.62 * k;
+      dy += (act.kind === 'use' ? 1.3 : 0.62) * k;
       dx += 0.08 * k;
     } else if (act.kind === 'load') {
       // 석궁을 내려 시위를 당긴다: 두 번 덜컥인다

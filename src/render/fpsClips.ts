@@ -391,7 +391,7 @@ export function drawReach(ctx: Ctx, w: number, h: number, p: number): void {
   const go = ease(cl(p / 0.34));
   const pull = ease(cl((p - 0.4) / 0.28));
   const off = cl((p - 0.72) / 0.28) ** 2;
-  put(ctx, w, h, f, { cx: armX() - 0.04 * go, dx: 0.16 * (1 - go), dy: 0.7 * (1 - go) + 0.13 * pull + 0.6 * off, rot: 0.1 * (1 - go), grow: 0.92 + 0.08 * pull });
+  put(ctx, w, h, f, { cx: armX() - (UI.touch ? 0.04 : 0.13) * go, dx: 0.16 * (1 - go), dy: 0.7 * (1 - go) - (UI.touch ? 0 : 0.13) * go + 0.13 * pull + 0.7 * off, rot: 0.1 * (1 - go), grow: 0.92 + 0.08 * pull });
 }
 /** 두 손으로 물건을 다루는 장면. 아래에서 올라왔다가 장을 넘긴다 */
 export function drawScene(ctx: Ctx, w: number, h: number, s: Scene, t: number, dy: number): void {
