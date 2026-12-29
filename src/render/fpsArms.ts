@@ -448,6 +448,11 @@ export interface HandView {
 }
 /** 무기 끝 (활과 석궁은 손)이 화면의 어디인가 (비율): 쏘는 것이 여기서 나간다 */
 let muzzle = { x: 0.66, y: 0.72 };
+/** 동작 그림을 쓸 때 화살이나 주문이 나가는 자리 */
+export function setMuzzle(x: number, y: number): void {
+  muzzle.x = x;
+  muzzle.y = y;
+}
 export const muzzleAt = (): { x: number; y: number } => ({ ...muzzle });
 
 export function drawHeld(ctx: Ctx, w: number, h: number, o: HandView): void {
