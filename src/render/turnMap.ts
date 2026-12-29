@@ -456,8 +456,10 @@ function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined
     const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
     // 좁은 단추에서는 잘리지 않게 줄인다
     const long = Math.max(...lines.map((l) => l.length));
-    const size = main ? 17 : long >= 4 && r.w < 60 ? 10.5 : 13;
-    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 8, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (main ? Math.min(13, r.h * 0.22) : 0) + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
+    let size = main ? 17 : long >= 4 && r.w < 60 ? 10.5 : 13;
+    // 글자를 크게 키운 작은 화면에서도 끝이 잘리지 않게 한다
+    while (size > 7 && lines.some((l) => fit(ctx, l, r.w - 6, size, true) !== l)) size -= 0.5;
+    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 6, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (main ? Math.min(13, r.h * 0.22) : 0) + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
   }
   if (drew && cd === 0) {
     ctx.fillStyle = 'rgba(8,6,4,0.78)';

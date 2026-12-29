@@ -3,12 +3,14 @@
 // 무기: idle · guard · 베기 r1~3(오른쪽에서 왼쪽) · l1~3(왼쪽에서 오른쪽) · o1~3(내려치기) · s1~2(찌르기). 2번이 맞는 순간이다.
 // 방패: idle · guard · bash. 물건 다루기: chest/1~3. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
 import { assetPaths, assetUrl } from './assetUrl';
-import { type Blow, beatOf, endOf, type Move } from './fpsArms';
+import { type Blow, beatOf, endOf, type Move, setMuzzle } from './fpsArms';
 import { UI } from './layout';
 
 type Ctx = CanvasRenderingContext2D;
 /** 빈 곳을 잘라 낸 그림과 그림판에서의 자리 */
-export interface Clip { img: HTMLCanvasElement; x: number; y: number }
+export interface Clip { img: HTMLCanvasElement; x: number; y: number; by?: Turn }
+/** 다른 장을 돌리고 옮겨 쓰는 값: 옮김 (화면 높이의 몇 배) · 기울기 (라디안) · 크기. 그림판 아래 끝 가운데가 중심이다 */
+interface Turn { dx: number; dy: number; rot: number; grow: number }
 type Clips = ReadonlyMap<string, Clip>;
 
 const BW = 1280;
@@ -46,7 +48,8 @@ function trim(img: HTMLImageElement): Clip | null {
   c.width = Math.min(img.naturalWidth, (x1 + 2) * k) - X;
   c.height = Math.min(img.naturalHeight, (y1 + 2) * k) - Y;
   c.getContext('2d')?.drawImage(img, -X, -Y);
-  return { img: c, x: X, y: Y };
+  // 칼끝이 화면 밖으로 나가는 장은 위와 양옆에 여백을 더 두고 그렸다
+  return { img: c, x: X - (img.naturalWidth - BW) / 2, y: Y - (img.naturalHeight - BH) };
 }
 
 /** 그 무기(물건)의 동작 그림. 하나라도 없거나 아직 덜 왔으면 null */
@@ -74,6 +77,8 @@ export function clipsOf(name: string): Clips | null {
   }
   return null;
 }
+/** 두 손으로 드는 무기인가 (활 · 석궁 · 책) */
+export const twoHands = (name: string): boolean => clipsOf(name)?.has('b1') === true;
 /** 그림이 있는데 아직 받는 중이다: 이때는 예전 방식으로 그리지 않는다 (모습이 바뀌어 보이지 않게) */
 export function clipsPending(name: string): boolean {
   const set = sets.get(name);
@@ -95,7 +100,8 @@ interface Put { cx: number; dx?: number; dy?: number; rot?: number; grow?: numbe
 function put(ctx: Ctx, w: number, h: number, c: Clip, o: Put): void {
   const s = (h * TALL * size()) / BH;
   // 팔이 잘린 아래 끝이 화면 안으로 올라오지 않게 한다
-  const dy = Math.max(o.dy ?? 0, 1.01 + lift() - TALL * size());
+  const own = (c.by?.dy ?? 0) * size();
+  const dy = Math.max((o.dy ?? 0) + own, 1.01 + lift() - TALL * size()) - own;
   const bx = w / 2 + (o.cx + (o.dx ?? 0)) * h;
   const by = (TALL * size() - lift() + dy) * h;
   ctx.save();
@@ -104,6 +110,11 @@ function put(ctx: Ctx, w: number, h: number, c: Clip, o: Put): void {
   if (o.rot !== undefined) ctx.rotate(o.rot);
   if (o.grow !== undefined) ctx.scale(o.grow, o.grow);
   if (o.alpha !== undefined) ctx.globalAlpha *= o.alpha;
+  if (c.by !== undefined) {
+    ctx.translate(c.by.dx * size() * h, c.by.dy * size() * h);
+    ctx.rotate(c.by.rot);
+    ctx.scale(c.by.grow, c.by.grow);
+  }
   ctx.drawImage(c.img, (c.x - BW / 2) * s, (c.y - BH) * s, c.img.width * s, c.img.height * s);
   ctx.restore();
 }
@@ -113,7 +124,8 @@ const mix = (a: number, b: number, u: number): number => a + (b - a) * u;
 
 // ---- 휘두르기 ------------------------------------------------------------------
 
-type Cut = 'r' | 'l' | 'o' | 's';
+/** b: 두 손으로 쏘거나 외운다 (활 · 석궁 · 책) */
+type Cut = 'r' | 'l' | 'o' | 's' | 'b';
 const CUT: Record<Move, Cut> = {
   slashR: 'r', wideR: 'r', hewR: 'r', cutR: 'r', wave: 'r', spin: 'r',
   slashL: 'l', wideL: 'l', hewL: 'l', cutL: 'l', waveL: 'l', draw: 'l', rise: 'l', gut: 'l',
@@ -131,21 +143,57 @@ interface Path {
   arc?: { tip: readonly [P2, P2, P2]; base: readonly [P2, P2, P2]; at: readonly [number, number, number] };
 }
 const PATHS: Record<Cut, Path> = {
-  r: { go: [[0, 0, 0.04, -0.03, 0, 0.05], [0.2, -0.05, -0.12, 0.03, 0.16, -0.1], [0.08, -0.02, -0.05, 0.05, 0.05, -0.05]], back: 'dip', arc: { tip: [[0.72, -0.52], [-0.02, -0.46], [-0.68, 0.14]], base: [[0.46, -0.12], [0.06, -0.06], [-0.32, 0.24]], at: [0.55, 0.74, 0.95] } },
-  l: { go: [[0.02, 0, -0.03, -0.02, 0, -0.05], [-0.2, 0.02, 0.12, -0.03, -0.16, 0.1], [-0.08, 0.02, 0.05, -0.02, -0.05, 0.04]], back: 'ease', arc: { tip: [[-0.6, -0.5], [0.08, -0.28], [0.84, -0.2]], base: [[-0.24, -0.04], [0.08, 0], [0.5, 0.08]], at: [0.5, 0.7, 0.95] } },
-  o: { go: [[0, 0.06, 0.02, -0.03, 0, 0.04], [0.03, -0.2, -0.02, 0.1, 0.06, -0.04], [0.02, -0.1, 0, 0.05, 0, -0.03]], back: 'dip', arc: { tip: [[0.2, -0.62], [-0.06, -0.42], [-0.12, 0.2]], base: [[0.3, -0.24], [0.14, -0.06], [0.06, 0.32]], at: [0.25, 0.58, 0.93] } },
+  r: { go: [[0, 0, 0.04, -0.03, 0, 0.05], [0.2, -0.05, -0.12, 0.03, 0.16, -0.1], [0.08, -0.08, -0.05, -0.02, 0.05, -0.05]], back: 'dip', arc: { tip: [[0.72, -0.6], [-0.88, -0.52], [-0.6, 0.16]], base: [[0.46, -0.12], [0.05, 0.02], [-0.16, 0.24]], at: [0.5, 0.64, 0.95] } },
+  l: { go: [[0.02, 0, -0.03, -0.02, 0, -0.05], [-0.2, 0.02, 0.12, -0.03, -0.16, 0.1], [-0.08, 0.02, 0.05, -0.02, -0.05, 0.04]], back: 'ease', arc: { tip: [[-0.6, -0.5], [0.68, -0.4], [0.86, -0.42]], base: [[-0.24, -0.04], [0.15, 0.16], [0.5, 0.1]], at: [0.6, 0.84, 0.94] } },
+  o: { go: [[0, 0.06, 0.02, -0.03, 0, 0.04], [0.03, -0.2, -0.02, 0.1, 0.06, -0.04], [0.02, -0.17, 0, -0.07, 0, -0.03]], back: 'dip', arc: { tip: [[0.15, -0.7], [-0.55, -0.5], [-0.25, 0.12]], base: [[0.3, -0.24], [0.06, -0.02], [0.04, 0.24]], at: [0.3, 0.55, 0.93] } },
   s: { go: [[0, 0, 0.05, 0.06, 0, 0.05], [0.06, 0.08, -0.01, -0.02, 0.04, 0]], back: 'ease' },
+  b: { go: [[0, 0.07, 0, 0, 0, 0], [0, 0, 0.012, 0.014, 0, 0.012], [0, -0.03, 0, 0.03, -0.03, 0.02]], back: 'dip' },
 };
 /** 장이 바뀌는 때 (ms, 맞는 때는 170) */
 const CUTS3 = [100, 222, 335];
 const CUTS2 = [112, 300];
+/** 시위를 놓는(주문이 나가는) 때는 150이다 */
+const CUTSB = [56, 150, 330];
+
+/** 따로 그리지 않은 장은 손 모양이 같은 다른 장을 돌리고 옮겨 쓴다 */
+const TURNED: Readonly<Record<string, { from: string; by: Turn }>> = {
+  l1: { from: 's2', by: { dx: -0.368, dy: -0.077, rot: 0, grow: 1.1 } },
+  l2: { from: 'r1', by: { dx: -0.48, dy: 0.022, rot: 0.209, grow: 0.87 } },
+  l3: { from: 'r1', by: { dx: 0.108, dy: 0.163, rot: -0.14, grow: 0.93 } },
+  o1: { from: 's2', by: { dx: 0.005, dy: -0.226, rot: 0.105, grow: 1.3 } },
+  o2: { from: 's2', by: { dx: -0.005, dy: -0.119, rot: -0.07, grow: 1.05 } },
+  o3: { from: 'r3', by: { dx: 0.035, dy: 0.096, rot: 0.262, grow: 0.95 } },
+};
+/** 쥔 곳에서 끝까지의 길이 (미터, 한손검 0.85). 궤적의 크기와 주문이 나가는 자리에 쓴다 */
+const REACH: Readonly<Record<string, number>> = { longsword: 0.85, shortsword: 0.64, zweihander: 0.88, rapier: 0.88, greataxe: 0.61, handaxe: 0.53, dagger: 0.47, stiletto: 0.47, staff: 0.51, crystalStaff: 0.51, runicStaff: 0.51, archmageStaff: 0.53, arcaneWand: 0.51, emberWand: 0.46, frostWand: 0.51, recurveBow: 0.06, longbow: 0.06, crossbow: 0.54 };
+/** 맞는 순간 쥔 곳과 무기가 뻗은 쪽 (눈에서 본 공간) */
+const AIM: Record<Cut, readonly [number, number, number, number, number, number]> = {
+  r: [0.14, 0.14, 0.7, -0.85, -0.45, 0.28],
+  l: [0.03, 0.13, 0.6, 0.75, -0.55, 0.36],
+  o: [0.09, 0.08, 0.62, -0.4, -0.88, 0.25],
+  s: [0.11, 0.17, 0.62, -0.22, -0.68, 0.7],
+  b: [0.03, 0.09, 1, 0, 0, 0],
+};
+const turned = new WeakMap<Clip, Map<string, Clip>>();
+function frameOf(c: Clips, key: string): Clip | undefined {
+  const own = c.get(key);
+  if (own !== undefined) return own;
+  const t = TURNED[key];
+  const src = t === undefined ? undefined : c.get(t.from);
+  if (src === undefined) return undefined;
+  let m = turned.get(src);
+  if (m === undefined) turned.set(src, (m = new Map()));
+  let f = m.get(key);
+  if (f === undefined) m.set(key, (f = { ...src, by: t.by }));
+  return f;
+}
 
 /** 이 동작에 쓸 그림들. 없으면 가까운 다른 동작 */
 function framesOf(c: Clips, want: Cut): { cut: Cut; list: Clip[] } | null {
-  for (const k of [want, 'r', 'l', 'o', 's'] as const) {
+  for (const k of [c.has('b1') ? 'b' : want, 'r', 'l', 'o', 's'] as const) {
     const list: Clip[] = [];
     for (let i = 1; i <= PATHS[k].go.length; i++) {
-      const f = c.get(`${k}${i}`);
+      const f = frameOf(c, `${k}${i}`);
       if (f !== undefined) list.push(f);
     }
     if (list.length === PATHS[k].go.length) return { cut: k, list };
@@ -155,16 +203,19 @@ function framesOf(c: Clips, want: Cut): { cut: Cut; list: Clip[] } | null {
 
 const bez = (q: readonly [P2, P2, P2], u: number): [number, number] => [(1 - u) ** 2 * q[0][0] + 2 * u * (1 - u) * q[1][0] + u * u * q[2][0], (1 - u) ** 2 * q[0][1] + 2 * u * (1 - u) * q[1][1] + u * u * q[2][1]];
 /** 날이 지나간 자리에 남는 빛 */
-function drawArc(ctx: Ctx, w: number, h: number, p: Path, at: number, color: string, big: boolean, soft: boolean): void {
-  if (p.arc === undefined || at < 100 || at > 330) return;
+function drawArc(ctx: Ctx, w: number, h: number, p: Path, at: number, color: string, big: boolean, soft: boolean, reach: number): void {
+  if (p.arc === undefined || at < 100 || at > 330 || reach < 0.2) return;
+  // 짧은 무기는 끝이 지나는 길도 손 가까이에 있다
+  const far = Math.min(1.1, reach / 0.85);
+  const { base } = p.arc;
+  const tipPath = p.arc.tip.map((q, i) => [mix(base[i][0], q[0], far), mix(base[i][1], q[1], far)]) as unknown as readonly [P2, P2, P2];
   // 맞는 장이 나오는 순간 날이 이미 지나온 만큼 한 번에 그어지고, 꼬리가 뒤따라 사라진다
   const [h0, h1, h2] = p.arc.at;
   const head = at < 222 ? mix(h0, h1, (at - 100) / 122) : mix(h2, 1, ease(cl((at - 222) / 60)));
   const tail = Math.min(head, at < 222 ? mix(0, h1 * 0.7, ((at - 100) / 122) ** 1.5) : mix(h1 * 0.7, 1, cl((at - 222) / 100)));
-  const n = 16;
+  const n = 40;
   // 그림판과 같은 자리 · 크기로 옮긴다
-  const s = size();
-  const X = (q: P2): [number, number] => [w / 2 + (armX() + (q[0] - ARM_X) * s) * h, (TALL * s - lift() + (q[1] + 0.5 - TALL) * s) * h];
+  const X = (q: P2): [number, number] => spotOf(w, h, q);
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   ctx.fillStyle = color;
@@ -177,8 +228,8 @@ function drawArc(ctx: Ctx, w: number, h: number, p: Path, at: number, color: str
       // 뒤로 갈수록 가늘고 옅다
       const k0 = i / n;
       const k1 = (i + 1) / n;
-      const A = bez(p.arc.tip, u0);
-      const B = bez(p.arc.tip, u1);
+      const A = bez(tipPath, u0);
+      const B = bez(tipPath, u1);
       const a = bez(p.arc.base, u0);
       const b = bez(p.arc.base, u1);
       const q0 = X(A);
@@ -200,6 +251,11 @@ function drawArc(ctx: Ctx, w: number, h: number, p: Path, at: number, color: str
 /** 무기 그림판은 가운데보다 조금 오른쪽, 방패 그림판은 왼쪽에 놓는다 */
 const ARM_X = 0.1;
 const armX = (): number => ARM_X - (UI.touch ? 0.09 : 0);
+/** 화면 가운데에서 잰 자리(화면 높이의 몇 배)를 무기 그림판과 같은 자리 · 크기로 옮긴다 */
+function spotOf(w: number, h: number, q: P2): [number, number] {
+  const s = size();
+  return [w / 2 + (armX() + (q[0] - ARM_X) * s) * h, (TALL * s - lift() + (q[1] + 0.5 - TALL) * s) * h];
+}
 const SHIELD_X = -0.35;
 
 export interface ClipView {
@@ -226,7 +282,9 @@ export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipVi
   if (c === null || idle === undefined) return false;
   const cx = armX();
   const rest = (dx: number, dy: number, rot: number, key: string, f: Clip): void => {
-    const at: Put = { cx, dx: o.dx + dx, dy: o.dy + dy, rot: o.rot + rot };
+    // 휴대폰에서 두 손으로 든 무기는 몬스터를 가리지 않게 낮춰 든다
+    const low = UI.touch && key === 'idle' && c.has('b1') ? 0.13 : 0;
+    const at: Put = { cx: cx + low * 0.6, dx: o.dx + dx, dy: o.dy + dy + low, rot: o.rot + rot };
     put(ctx, w, h, f, at);
     if (o.tint !== null) put(ctx, w, h, { ...f, img: stretch(shade(`fp:${name}:${key}`, f.img, o.tint.color), f) }, { ...at, alpha: o.tint.alpha });
   };
@@ -250,7 +308,11 @@ export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipVi
     return true;
   }
   const P = PATHS[got.cut];
-  const cuts = got.list.length === 3 ? CUTS3 : CUTS2;
+  const reach = REACH[name] ?? 0.85;
+  const m = AIM[got.cut];
+  const z = m[2] + m[5] * reach;
+  setMuzzle(...spotOf(w, h, [(m[0] + m[3] * reach) / z, (m[1] + m[4] * reach) / z]));
+  const cuts = got.cut === 'b' ? CUTSB : got.list.length === 3 ? CUTS3 : CUTS2;
   const last = cuts[cuts.length - 1];
   const i = cuts.findIndex((t) => at < t);
   if (i >= 0) {
@@ -260,15 +322,15 @@ export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipVi
     const k = i === 0 ? ease(u) : i === got.list.length - 1 ? ease(u) : u;
     const [x0, y0, x1, y1, r0, r1] = P.go[i];
     const spot = (q: number): Put => ({ cx, dx: o.dx + mix(x0, x1, q), dy: o.dy + mix(y0, y1, q), rot: o.rot + mix(r0, r1, q) });
-    if (i > 0) drawArc(ctx, w, h, P, at, o.glow, b.big, o.soft);
+    if (i > 0) drawArc(ctx, w, h, P, at, o.glow, b.big, o.soft, reach);
     // 빠르게 지나는 장에는 방금 지나온 모습이 옅게 남는다
-    if (i === 1 && !o.soft) for (const [ago, alpha] of [[0.3, 0.14], [0.15, 0.26]] as const) if (k - ago > -0.1) put(ctx, w, h, got.list[i], { ...spot(k - ago), alpha });
+    if (i === 1 && got.cut !== 'b' && !o.soft) for (const [ago, alpha] of [[0.3, 0.14], [0.15, 0.26]] as const) if (k - ago > -0.1) put(ctx, w, h, got.list[i], { ...spot(k - ago), alpha });
     put(ctx, w, h, got.list[i], spot(k));
     return true;
   }
   const end = endOf(b.mv);
   const u = cl((at - last) / Math.max(1, end - last));
-  drawArc(ctx, w, h, P, at, o.glow, b.big, o.soft);
+  drawArc(ctx, w, h, P, at, o.glow, b.big, o.soft, reach);
   if (P.back === 'dip' && u < 0.34) {
     const [, , x1, y1, , r1] = P.go[P.go.length - 1];
     put(ctx, w, h, got.list[got.list.length - 1], { cx, dx: o.dx + x1, dy: o.dy + y1 + 0.75 * (u / 0.34) ** 2, rot: o.rot + r1 });
@@ -305,7 +367,7 @@ export function drawShieldClip(ctx: Ctx, w: number, h: number, name: string, o: 
   }
   if (o.guard > 0.3) {
     const k = ease(cl((o.guard - 0.3) / 0.7));
-    const at: Put = { cx: SHIELD_X + (UI.touch ? 0.02 : 0) + o.gx - 0.14 * (1 - k), dy: o.dy + o.gy + 0.3 * (1 - k) + o.kick * 0.05, rot: -0.1 * (1 - k) + o.kick * 0.05, grow: 1 + o.kick * 0.08 };
+    const at: Put = { cx: SHIELD_X - (UI.touch ? 0.12 : 0.07) + o.gx - 0.14 * (1 - k), dy: o.dy + o.gy + (UI.touch ? 0.12 : 0.05) + 0.3 * (1 - k) + o.kick * 0.05, rot: -0.1 * (1 - k) + o.kick * 0.05, grow: (UI.touch ? 0.86 : 1) + o.kick * 0.08 };
     put(ctx, w, h, guard, at);
     if (o.kick > 0) put(ctx, w, h, { ...guard, img: stretch(shade(`fp:${name}:guard`, guard.img, '#c8f4ff'), guard) }, { ...at, alpha: o.kick * 0.55 });
     return true;
@@ -322,6 +384,15 @@ export function drawShieldClip(ctx: Ctx, w: number, h: number, name: string, o: 
 export const SCENES = { chest: [300, 520, 980] } as const satisfies Record<string, readonly number[]>;
 export type Scene = keyof typeof SCENES;
 export const sceneMs = (s: Scene): number => SCENES[s][SCENES[s].length - 1];
+/** 맨손을 뻗어 지렛대나 종을 잡아당긴다. p: 0 시작 ~ 1 끝 */
+export function drawReach(ctx: Ctx, w: number, h: number, p: number): void {
+  const f = clipsOf('hand')?.get('reach');
+  if (f === undefined) return;
+  const go = ease(cl(p / 0.34));
+  const pull = ease(cl((p - 0.4) / 0.28));
+  const off = cl((p - 0.72) / 0.28) ** 2;
+  put(ctx, w, h, f, { cx: armX() - (UI.touch ? 0.04 : 0.13) * go, dx: 0.16 * (1 - go), dy: 0.7 * (1 - go) - (UI.touch ? 0 : 0.13) * go + 0.13 * pull + 0.7 * off, rot: 0.1 * (1 - go), grow: 0.92 + 0.08 * pull });
+}
 /** 두 손으로 물건을 다루는 장면. 아래에서 올라왔다가 장을 넘긴다 */
 export function drawScene(ctx: Ctx, w: number, h: number, s: Scene, t: number, dy: number): void {
   const c = clipsOf(s);
