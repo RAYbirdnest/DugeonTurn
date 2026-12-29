@@ -36,7 +36,8 @@ def big(im):
     """1280x1024 그림을 넓은 그림판에. 잘린 아래 끝과 오른쪽 끝은 소매와 섞이게 옅어진다"""
     im=im.copy(); im[:,:,3]*=np.clip((H-2-np.arange(H))/30,0,1)[:,None]*np.clip((W-2-np.arange(W))/30,0,1)[None,:]; return np.pad(im,((T,B),(L,R),(0,0)))
 def make(n,k):
-    import bows
+    global R
+    import bows; R=1500 if k=='s1' else 520   # 옆으로 뻗는 팔은 화면 오른쪽 끝까지 닿게 더 길다
     out=sleeve(k)
     keep=(bows.PX,bows.PY,bows.W,bows.H,bows.CX); bows.PX,bows.PY,bows.W,bows.H,bows.CX=L,T,W+L+R,H+T+B,.1
     p=bows.P['longsword/'+k]; q=WEAP[n]; w,_=bows.sheet(bows.tex(n),bows.S3(*p['g']),p['d'],p.get('e',[1,0,0]),q['at'],q['len']*1.18,q.get('ox',0)); bows.PX,bows.PY,bows.W,bows.H,bows.CX=keep
