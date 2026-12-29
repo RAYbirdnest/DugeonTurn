@@ -154,6 +154,23 @@ function strike(kind: SwingKind, mv: Move, hit: number, big: boolean): void {
   swing = { kind, mv, t: 0, hit: Math.max(70, hit), big, from: swing === null ? null : poseOf(heldId, swing) };
 }
 let act: Act | null = null;
+/** 몬스터 몸통 가운데의 화면 자리 (상처와 불꽃이 뜨는 곳) · 이번에 때리는 몬스터들 · 날이 지나갈 타격 지점 */
+const torso = new Map<number, readonly [number, number]>();
+let prey: readonly number[] = [];
+let aim: readonly [number, number] = [0, -0.04];
+/** 맞기 전까지는 몬스터를 따라가고, 맞은 뒤에는 그 자리를 지나간다 */
+function aimNow(): readonly [number, number] {
+  if (swing !== null && swing.t > swing.hit) return aim;
+  // 여럿을 때리면 화면 가운데에 가장 가까운 몬스터를 겨눈다
+  let best: readonly [number, number] | null = null;
+  for (const id of prey) {
+    const q = torso.get(id);
+    if (q !== undefined && (best === null || Math.abs(q[0] - sw / 2) < Math.abs(best[0] - sw / 2))) best = q;
+  }
+  const lim = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
+  aim = best === null ? [0, UI.touch ? -0.08 : -0.03] : [lim((best[0] - sw / 2) / sh, -0.34, 0.3), lim(best[1] / sh - 0.5, -0.2, 0.12)];
+  return aim;
+}
 /** 화면 효과 약하게 (옵션): 흔들림과 번쩍임을 끈다 */
 let soft = false;
 export function setFpsSoft(v: boolean): void {
@@ -341,6 +358,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   };
   if (t.acted) {
     combo++;
+    prey = t.hits.filter((x) => !x.hero && x.ally !== true).map((x) => x.id ?? state.monsters.findIndex((m) => m.x === x.x && m.y === x.y)).filter((x) => x >= 0);
     strike(kind, mover(0), MY_HIT + lag, skill || t.hits.some((x) => x.crit));
   }
   // 막기 패턴에서 이미 부딪혔으면 결과만 이어서 보여 준다
@@ -1675,6 +1693,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
     } else body();
     ctx.translate(0, -tall * 0.5);
     drawMarks(ctx, m.id, hh, 1 - die * die);
+    torso.set(m.id, [X, gy - tall * 0.5]);
   });
   ctx.globalAlpha = 1;
   if (!seen || die > 0) return;
@@ -1996,6 +2015,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
       key,
       {
         blow: swing,
+        aim: swing !== null && (swing.kind === 'cast' || swing.kind === 'shot') ? null : aimNow(),
         dx: (dx * w) / H + (own ? 0 : guardUp * 0.12),
         dy: dy + (own ? 0 : guardUp * 0.1),
         rot: da * (Math.PI / 180) * 0.6,
