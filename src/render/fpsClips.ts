@@ -1,9 +1,10 @@
 // 손과 무기를 한 장에 그린 동작 그림 (v8.1): public/assets/fp/<이름>/<동작>.webp 을 차례로 넘긴다.
 // 그림판은 늘 1280×1024이고, 위 끝이 화면 위 끝, 화면 높이가 그림판 높이의 1/1.3이다. 빈 곳은 미리 잘라 두었고 그 자리는 fpsSpots.ts에 있다.
-// 한 손 무기 (v8.1.1): idle · guard · r1~3 · s1~2 일곱 장을 "쥔 곳 · 날의 기울기 · 크기"로 놓는다. 맞는 순간 날의 가운데가 타격 지점을 지나도록 손의 자리를 거꾸로 셈한다.
-// 두 손 무기 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
+// 한 손 무기 (v8.1.1): idle · guard · r1~3 · s1 여섯 장을 "쥔 곳 · 날의 기울기 · 크기"로 놓는다. 맞는 순간 날의 가운데가 타격 지점을 지나도록 손의 자리를 거꾸로 셈한다.
+// 활은 조각을 맞춰 그린다 (fpsBow.ts). 석궁과 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
 import { assetPaths, assetUrl } from './assetUrl';
 import { type Blow, beatOf, cutAngle, endOf, type Move, setMuzzle } from './fpsArms';
+import { bowArt, drawBow } from './fpsBow';
 import { SPOTS } from './fpsSpots';
 import { UI } from './layout';
 
@@ -57,7 +58,10 @@ export function clipsOf(name: string): Clips | null {
   return null;
 }
 /** 두 손으로 드는 무기인가 (활 · 석궁 · 책) */
-export const twoHands = (name: string): boolean => clipsOf(name)?.has('b1') === true;
+export const twoHands = (name: string): boolean => {
+  const c = clipsOf(name);
+  return c !== null && (c.has('b1') || c.has('bow'));
+};
 /** 그림이 있는데 아직 받는 중이다: 이때는 예전 방식으로 그리지 않는다 (모습이 바뀌어 보이지 않게) */
 export function clipsPending(name: string): boolean {
   const set = sets.get(name);
@@ -107,7 +111,7 @@ const CUT: Record<Move, Cut> = {
   stab: 's', stabLow: 's', bash: 's',
   jut: 'm', stamp: 'm', lift: 'm', page: 'm', shoot: 'm', shootFlat: 'm', shootHigh: 'm', bolt: 'm',
 };
-type Frame = 'idle' | 'guard' | 'r1' | 'r2' | 'r3' | 's1' | 's2';
+type Frame = 'idle' | 'guard' | 'r1' | 'r2' | 'r3' | 's1';
 /** 장마다 쥔 곳 [오른쪽 · 아래 (화면 높이의 몇 배), 눈에서 먼 정도 (미터)]과 날이 뻗은 쪽. scripts/fp/poses.json과 같아야 한다 */
 const HOLD: Record<Frame, readonly [number, number, number, number, number, number]> = {
   idle: [0.53, 0.26, 0.62, -0.24, 0.95, -0.17],
@@ -116,7 +120,6 @@ const HOLD: Record<Frame, readonly [number, number, number, number, number, numb
   r2: [0.2, 0.2, 0.7, -0.85, 0.45, -0.28],
   r3: [-0.05, 0.3, 0.48, -0.75, -0.08, -0.66],
   s1: [0.5, 0.38, 0.46, -0.3, 0.55, -0.78],
-  s2: [0.18, 0.27, 0.62, -0.22, 0.68, -0.7],
 };
 /** 쥔 곳에서 끝까지의 길이 (미터) */
 const REACH: Readonly<Record<string, number>> = { longsword: 0.76, shortsword: 0.64, zweihander: 0.88, rapier: 0.88, greataxe: 0.61, handaxe: 0.53, dagger: 0.47, stiletto: 0.47, staff: 0.51, crystalStaff: 0.51, runicStaff: 0.51, archmageStaff: 0.53, arcaneWand: 0.51, emberWand: 0.46, frostWand: 0.51 };
@@ -304,7 +307,7 @@ const SHIELD_X = -0.35;
 
 export interface ClipView {
   blow: Blow | null;
-  /** 타격 지점: 화면 가운데에서 (화면 높이의 몇 배). 쏘거나 외우는 무기는 null */
+  /** 타격 지점: 화면 가운데에서 (화면 높이의 몇 배). 지팡이로 외울 때는 null */
   aim: P2 | null;
   /** 걷기와 숨쉬기의 흔들림 (화면 높이의 몇 배) · 기울기 (라디안) */
   dx: number;
@@ -324,6 +327,14 @@ type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasE
 /** 무기를 든 손. 그렸으면 true */
 export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipView, shade: Shade): boolean {
   const c = clipsOf(name);
+  if (c !== null && c.has('bow')) {
+    const art = bowArt(name, c, clipsOf('hand'));
+    if (art === null) return false;
+    const guard = c.get('guard');
+    if (o.guard > 0.04 && guard !== undefined) return drawBoth(ctx, w, h, name, c, guard, o, shade);
+    drawBow(ctx, w, h, name, art, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
+    return true;
+  }
   const idle = c?.get('idle');
   if (c === null || idle === undefined) return false;
   return c.has('b1') ? drawBoth(ctx, w, h, name, c, idle, o, shade) : drawOne(ctx, w, h, name, c, o, shade);
@@ -361,7 +372,7 @@ function drawOne(ctx: Ctx, w: number, h: number, name: string, c: Clips, o: Clip
   const k = o.aim === null ? TIP : UI.touch ? EDGE - 0.13 : EDGE;
   const pose = (t: number): Stand => swinging(b.mv, cut, reach, T, k, t) ?? rest;
   const [mx, my] = spot(pose(HIT), reach, TIP);
-  setMuzzle(w / 2 + mx * h, (0.5 + my) * h);
+  setMuzzle(0.5 + (mx * h) / w, 0.5 + my);
   const p = swinging(b.mv, cut, reach, T, k, at);
   if (p !== null) {
     const swing = cut !== 's' && cut !== 'm';
@@ -413,7 +424,8 @@ function drawBoth(ctx: Ctx, w: number, h: number, name: string, c: Clips, idle: 
     return true;
   }
   const at = beatOf(b, b.t);
-  setMuzzle(...spotOf(w, h, [0.03, 0.09]));
+  const [ox, oy] = spotOf(w, h, [0.03, 0.09]);
+  setMuzzle(ox / w, oy / h);
   const i = BOTH_CUTS.findIndex((t) => at < t);
   const last = BOTH_CUTS[BOTH_CUTS.length - 1];
   const f = c.get(`b${(i < 0 ? BOTH_CUTS.length : i + 1)}`) ?? idle;

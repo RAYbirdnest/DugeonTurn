@@ -296,6 +296,8 @@ const SWING: Record<string, SwingKind> = { warrior: 'slash', barbarian: 'chop', 
 const MY_HIT = 170;
 /** 쏘는 무기는 당기거나 모으는 만큼 늦게 닿는다 · 날아가는 시간 */
 const DRAW_LAG = 100;
+/** 활은 시위를 당기는 모습이 보이게 조금 더 걸린다 */
+const BOW_LAG = 190;
 const FLY = 120;
 /** 연달아 때리는 무기의 간격 */
 const BEAT_GAP = 160;
@@ -328,7 +330,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   const beatOf = (k: number): number => MY_HIT + k * BEAT_GAP;
   // 활과 마법은 당기고 모으는 만큼 늦게 닿는다 (뛰거나 달리는 스킬은 그대로)
   const far = SWING[state.hero.classId] === 'shot' || SWING[state.hero.classId] === 'cast';
-  const lag = t.acted && far && (cast === undefined || cast.land === cast.from) ? DRAW_LAG : 0;
+  const lag = t.acted && far && (cast === undefined || cast.land === cast.from) ? (SWING[state.hero.classId] === 'shot' && WEAPON_SHAPES[state.hero.weapons[state.hero.weaponIdx]].load !== true ? BOW_LAG : DRAW_LAG) : 0;
   const twice = t.acted && t.cast === undefined && cmd?.kind === 'tact' && cmd.action === 'basic' ? (WEAPON_SHAPES[state.hero.weapons[state.hero.weaponIdx]].hits ?? 1) : 1;
   const done = cast === undefined ? (twice > 1 ? beatOf(twice - 1) : lag > 0 ? MY_HIT + lag : 0) : castDone(cast, W) + lag;
   // 보스를 밀어붙이면 부딪히는 때까지 걸린다
@@ -2015,7 +2017,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
       key,
       {
         blow: swing,
-        aim: swing !== null && (swing.kind === 'cast' || swing.kind === 'shot') ? null : aimNow(),
+        aim: swing !== null && swing.kind === 'cast' ? null : aimNow(),
         dx: (dx * w) / H + (own ? 0 : guardUp * 0.12),
         dy: dy + (own ? 0 : guardUp * 0.1),
         rot: da * (Math.PI / 180) * 0.6,

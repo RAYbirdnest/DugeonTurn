@@ -36,7 +36,7 @@ def make(n,k):
     B.CX=-.35; F=FR[k]; at,ln,ox=SZ[n]; C=S3(*F['c']); w,f=sheet(back(n),C,F['d'],F['e'],at,ln,ox); d=nz(F['d']); e=nz(np.array(F['e'])-d*np.dot(F['e'],d))
     G=C+e*.035+d*(.03 if n=='kiteShield' else .0); g=grip(); gw,_=sheet(g,G+np.array([0,0,.03]),d,e,.5,.15,0); p=B.pj(G+np.array([0,0,.03])); q=B.pj(G+d*.02)-B.pj(G); want=np.degrees(np.arctan2(q[1],q[0])); b=None
     # 자세 자료는 무기 그림판(0.1) 기준이다
-    B.CX=.1; bd=bardir('s2')*np.array([-1,1]); left=None; have=np.degrees(np.arctan2(bd[1],bd[0])); left,lf=place('s2',p,F['hold'],want-have+F['ha'],True,True); B.CX=-.35
+    B.CX=.1; bd=bardir('s1')*np.array([-1,1]); have=np.degrees(np.arctan2(bd[1],bd[0])); import archer; h,fl,o=archer.arm('s1'); left,lf=(archer.warp(x,o,F['hold']*.46/.62,want-have+F['ha'],True,p,(W,H)) for x in (h,fl)); B.CX=-.35
     out=np.zeros((H,W,4),np.float32); out=over(out,w); m=left[:,:,3]; gm=gw[:,:,3]
     sh=cv2.GaussianBlur(np.roll(np.maximum(m,gm),(22,14),(0,1)),(0,0),16); out[:,:,:3]*=(1-.6*np.clip(sh,0,1))[:,:,None]
     # 손잡이 양 끝의 쇠

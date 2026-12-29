@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 9f3959d (v8.1.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 58개 · 28096줄
+# neon-context-02-render.txt · 코드 기준 커밋 4d70146 (v8.1.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 59개 · 28333줄
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -2689,7 +2689,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2911줄) =====
+===== FILE: src/render/fps.ts (2913줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { isRealBoss } from '../sim/boss';
@@ -2988,6 +2988,8 @@ const SWING: Record<string, SwingKind> = { warrior: 'slash', barbarian: 'chop', 
 const MY_HIT = 170;
 /** 쏘는 무기는 당기거나 모으는 만큼 늦게 닿는다 · 날아가는 시간 */
 const DRAW_LAG = 100;
+/** 활은 시위를 당기는 모습이 보이게 조금 더 걸린다 */
+const BOW_LAG = 190;
 const FLY = 120;
 /** 연달아 때리는 무기의 간격 */
 const BEAT_GAP = 160;
@@ -3020,7 +3022,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   const beatOf = (k: number): number => MY_HIT + k * BEAT_GAP;
   // 활과 마법은 당기고 모으는 만큼 늦게 닿는다 (뛰거나 달리는 스킬은 그대로)
   const far = SWING[state.hero.classId] === 'shot' || SWING[state.hero.classId] === 'cast';
-  const lag = t.acted && far && (cast === undefined || cast.land === cast.from) ? DRAW_LAG : 0;
+  const lag = t.acted && far && (cast === undefined || cast.land === cast.from) ? (SWING[state.hero.classId] === 'shot' && WEAPON_SHAPES[state.hero.weapons[state.hero.weaponIdx]].load !== true ? BOW_LAG : DRAW_LAG) : 0;
   const twice = t.acted && t.cast === undefined && cmd?.kind === 'tact' && cmd.action === 'basic' ? (WEAPON_SHAPES[state.hero.weapons[state.hero.weaponIdx]].hits ?? 1) : 1;
   const done = cast === undefined ? (twice > 1 ? beatOf(twice - 1) : lag > 0 ? MY_HIT + lag : 0) : castDone(cast, W) + lag;
   // 보스를 밀어붙이면 부딪히는 때까지 걸린다
@@ -4707,7 +4709,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
       key,
       {
         blow: swing,
-        aim: swing !== null && (swing.kind === 'cast' || swing.kind === 'shot') ? null : aimNow(),
+        aim: swing !== null && swing.kind === 'cast' ? null : aimNow(),
         dx: (dx * w) / H + (own ? 0 : guardUp * 0.12),
         dy: dy + (own ? 0 : guardUp * 0.1),
         rot: da * (Math.PI / 180) * 0.6,
@@ -6166,6 +6168,244 @@ function drawBowHands(ctx: Ctx, w: number, h: number, S: Set3, H: Hold, o: HandV
 }
 
 
+===== FILE: src/render/fpsBow.ts (236줄) =====
+// 활쏘기 (v8.1.2): 왼손이 쥔 활 · 시위 · 화살 · 시위를 건 오른손을 매 순간 맞춰 그린다.
+// 조각 그림은 scripts/fp/archer.py가 만든다. 화살은 시위에서 활의 손 위를 지나 타격 지점을 향하고, 시위는 손가락 사이를 지난다.
+import { type Blow, beatOf, endOf, setMuzzle } from './fpsArms';
+import type { Clip } from './fpsClips';
+import { SPOTS } from './fpsSpots';
+import { UI } from './layout';
+
+type Ctx = CanvasRenderingContext2D;
+/** 화면 가운데에서 잰 자리 (화면 높이의 몇 배, 아래가 양수) */
+type P2 = readonly [number, number];
+
+/** 조각 그림에서 화면 높이에 해당하는 픽셀 · 그림을 그린 거리 (미터) */
+const UNIT = 1024 / 1.3;
+const DRAWN = 0.68;
+const HAND_Z = 0.62;
+/** 화살 길이 · 화살 그림의 높이 · 손 위에서 화살이 얹히는 높이 · 활에서 쉬는 시위까지 (미터) */
+const LONG = 0.74;
+const THICK = 0.0447;
+const REST_UP = 0.084;
+const BRACE = 0.1;
+/** 겨누는 곳까지의 거리 (미터) */
+const FAR = 2.6;
+
+export interface BowArt { bow: Clip; hold: Clip; pull: Clip; palm: Clip; arrow: Clip; top: P2; low: P2 }
+export function bowArt(name: string, c: ReadonlyMap<string, Clip>, hand: ReadonlyMap<string, Clip> | null): BowArt | null {
+  const [bow, hold, pull, palm, arrow] = [c.get('bow'), hand?.get('hold'), hand?.get('pull'), hand?.get('palm'), hand?.get('arrow')];
+  const top = SPOTS[`${name}/top`];
+  const low = SPOTS[`${name}/low`];
+  return bow === undefined || hold === undefined || pull === undefined || palm === undefined || arrow === undefined || top === undefined || low === undefined ? null : { bow, hold, pull, palm, arrow, top, low };
+}
+
+const cl = (u: number): number => Math.max(0, Math.min(1, u));
+const ease = (u: number): number => 1 - (1 - cl(u)) ** 3;
+const soft2 = (u: number): number => cl(u) ** 2 * (3 - 2 * cl(u));
+const mix = (a: number, b: number, u: number): number => a + (b - a) * u;
+const mix2 = (a: P2, b: P2, u: number): P2 => [mix(a[0], b[0], u), mix(a[1], b[1], u)];
+const add = (a: P2, x: number, y: number): P2 => [a[0] + x, a[1] + y];
+const turn = (x: number, y: number, a: number): P2 => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+
+/** 휴대폰은 조금 멀리 들어 작게 그린다 */
+const far = (): number => (UI.touch ? 1.3 : 1);
+/** 활을 쥔 손까지의 거리: 쏠 때는 팔을 쭉 뻗는다 */
+const bowZ = (raise: number): number => mix(0.8, 0.96, raise) * far();
+
+/** 쥔 곳에서 화살이 얹히는 곳까지 · 쉬는 시위에서 화살을 거는 곳까지 */
+const toRest = (cant: number, zb: number): P2 => turn(-0.012 / zb, -REST_UP / zb, cant);
+const toString = (A: BowArt, cant: number, zb: number): P2 => turn((A.top[0] / UNIT) * (DRAWN / zb), -REST_UP / zb, cant);
+
+/** 겨누는 곳 P를 화살이 가리키도록, 화살을 거는 곳 N에서 활의 자리를 셈한다 */
+function gripFor(N: P2, zn: number, P: P2, cant: number, zb: number): P2 {
+  const u = (zb - zn) / (FAR - zn);
+  const R: P2 = [(N[0] * zn * (1 - u) + P[0] * FAR * u) / zb, (N[1] * zn * (1 - u) + P[1] * FAR * u) / zb];
+  const [x, y] = toRest(cant, zb);
+  return [R[0] - x, R[1] - y];
+}
+
+export interface BowView {
+  blow: Blow | null;
+  /** 타격 지점 */
+  aim: P2;
+  dx: number;
+  dy: number;
+  rot: number;
+  soft: boolean;
+  tint: { color: string; alpha: number } | null;
+}
+type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasElement;
+
+export function drawBow(ctx: Ctx, w: number, h: number, name: string, A: BowArt, o: BowView, shade: Shade): void {
+  const DEG = Math.PI / 180;
+  const b = o.blow !== null && o.blow.mv !== 'bash' ? o.blow : null;
+  const at = b === null ? -1 : beatOf(b, b.t);
+
+  // 쉬는 자세: 오른쪽 아래에 낮춰 들고 화살은 앞을 본다
+  const cant0 = 15 * DEG;
+  const G0: P2 = UI.touch ? [0.33, 0.05] : [0.36, 0.31];
+  // 다 당긴 자세: 화살이 타격 지점을 똑바로 겨눈다
+  const high = b?.mv === 'shootHigh';
+  const T: P2 = high ? [o.aim[0], o.aim[1] - 0.16] : o.aim;
+  const cant1 = (b?.mv === 'shootFlat' ? 30 : high ? 5 : 11) * DEG;
+  const zf = 0.35 * far();
+  const NF: P2 = UI.touch ? [T[0] + 0.33, T[1] + 0.19] : [T[0] + 0.42, T[1] + 0.31];
+  const GF = gripFor(NF, zf, T, cant1, bowZ(1));
+
+  /** 활을 든 정도 · 시위를 당긴 정도 · 화살이 있나 */
+  let raise = 0;
+  let pulled = 0;
+  let nocked = true;
+  /** 시위를 떠난 손의 자리 (null이면 시위에 걸려 있다) · 시위의 떨림 · 활의 되튐 */
+  let loose: P2 | null = null;
+  /** 새 화살을 거는 정도 (0 ~ 1) */
+  let back = 0;
+  let hum = 0;
+  let jolt = 0;
+  if (b !== null) {
+    const end = endOf(b.mv);
+    if (at < 150) {
+      raise = ease(at / 88);
+      pulled = soft2((at - 14) / 104);
+    } else if (at < end) {
+      const q = at - 150;
+      raise = 1 - soft2((at - 320) / (end - 320));
+      pulled = Math.max(0, 1 - q / 12);
+      hum = pulled > 0 ? 0 : Math.exp(-q / 55) * Math.sin(q / 6) * (o.soft ? 0.3 : 1);
+      jolt = Math.exp(-q / 90) * Math.sin(Math.min(Math.PI, q / 45));
+      nocked = at > 372;
+      // 손은 뒤로 튕겨 나갔다가 새 화살을 집으러 내려가고, 아래에서 올라와 다시 건다
+      const away: P2 = add(NF, 0.09, 0.035);
+      const down: P2 = add(NF, 0.26, 0.72);
+      const u1 = ease(q / 60);
+      const u2 = soft2((at - 225) / 140);
+      loose = mix2(mix2(NF, away, u1), down, u2);
+      back = soft2((at - 372) / (end - 372));
+    }
+  }
+  const zb = bowZ(raise);
+  const zr = zb - BRACE * far();
+  const cant = mix(cant0, cant1, raise) + o.rot + jolt * 0.07;
+  const G = add(mix2(G0, GF, raise), o.dx * (1 - pulled), o.dy * (1 - pulled) - jolt * 0.012);
+  const S = toString(A, cant, zb);
+  const still: P2 = [G[0] + S[0], G[1] + S[1]];
+  // 시위에 건 손: 쉬는 시위에서 다 당긴 자리까지
+  let N = mix2(still, add(NF, 0, pulled > 0.98 && at < 150 && !o.soft ? Math.sin(at / 5) * 0.0012 : 0), pulled);
+  let zn = mix(zr, zf, pulled);
+  let hold = N;
+  let zh = zn;
+  if (loose !== null) {
+    hold = mix2(loose, still, back);
+    zh = mix(zf, zr, back);
+    // 새 화살은 손에 들려 올라온다
+    N = hold;
+    zn = zh;
+  }
+  const px = (p: P2): [number, number] => [w / 2 + p[0] * h, (0.5 + p[1]) * h];
+
+  /** 조각을 쥔 곳에 맞춰 놓는다 */
+  const lay = (c: Clip, p: P2, s: number, a: number, key: string, sx = 1, sy = 1, ox = 0, oy = 0): void => {
+    const k = (h / UNIT) * s;
+    ctx.save();
+    ctx.translate(...px(p));
+    ctx.rotate(a);
+    ctx.scale(sx, sy);
+    ctx.drawImage(c.img, (c.x - ox) * k, (c.y - oy) * k, c.img.width * k, c.img.height * k);
+    if (o.tint !== null) {
+      ctx.globalAlpha *= o.tint.alpha;
+      ctx.drawImage(shade(`fp:${key}`, c.img, o.tint.color), (c.x - ox) * k, (c.y - oy) * k, c.img.width * k, c.img.height * k);
+    }
+    ctx.restore();
+  };
+  // 당길수록 활채가 몸 쪽으로 휜다
+  const bend = 1 + 0.5 * pulled + hum * 0.05;
+  const flat = 1 - 0.045 * pulled;
+  const sb = DRAWN / zb;
+  lay(A.bow, G, sb, cant, `${name}:bow`, bend, flat);
+  lay(A.hold, G, sb, cant, 'hand:hold');
+
+  // 시위
+  const tip = (q: P2): P2 => {
+    const [x, y] = turn((q[0] / UNIT) * sb * bend, (q[1] / UNIT) * sb * flat, cant);
+    return [G[0] + x, G[1] + y];
+  };
+  const onString = loose === null;
+  const palm = onString ? N : hold;
+  // 손의 크기: 가까이 당길수록 커지지만 화면을 다 가리지는 않게 한다
+  const zs = mix(0.6, 0.5, cl((zr - (onString ? zn : zh)) / (zr - zf))) * far();
+  const twist = mix(4, 10, pulled) * DEG;
+  // 검지와 중지 사이가 화살을 거는 곳이다
+  const hand = (c: Clip, key: string): void => lay(c, palm, HAND_Z / zs, twist, key, 1, 1, -31, -36);
+  hand(A.palm, 'hand:palm');
+  const a = px(tip(A.top));
+  const c = px(tip(A.low));
+  const m = px(onString ? N : pulled > 0 ? mix2(still, NF, pulled) : add(still, ...turn(hum * 0.03, 0, cant)));
+  const cord = (color: string, k: number): void => {
+    ctx.strokeStyle = color;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1, (0.0026 / zb) * h) * k;
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    if (onString || pulled > 0) ctx.lineTo(m[0], m[1]);
+    else ctx.quadraticCurveTo(2 * m[0] - (a[0] + c[0]) / 2, 2 * m[1] - (a[1] + c[1]) / 2, c[0], c[1]);
+    ctx.lineTo(c[0], c[1]);
+    ctx.stroke();
+  };
+  ctx.save();
+  cord('rgba(20,13,9,0.85)', 2);
+  cord('#e2d3ab', 1);
+  ctx.restore();
+
+  if (nocked) {
+    const [rx, ry] = toRest(cant, zb);
+    drawArrow(ctx, w, h, A.arrow, N, zn, [G[0] + rx, G[1] + ry], zb);
+  }
+  hand(A.pull, 'hand:pull');
+
+  // 화살이 떠나는 자리: 다 당겼을 때의 촉
+  const [tx, ty] = toRest(cant1, bowZ(1));
+  const end = along(NF, zf, [GF[0] + tx, GF[1] + ty], bowZ(1), LONG);
+  setMuzzle(0.5 + (end[0] * h) / w, 0.5 + end[1]);
+}
+
+/** 화살을 거는 곳에서 활 위로 뻗은 선에서 d미터 떨어진 점 [오른쪽, 아래, 거리] */
+function along(N: P2, zn: number, R: P2, zr: number, d: number): [number, number, number] {
+  const [x, y, z] = [N[0] * zn, N[1] * zn, zn];
+  const [a, b, c] = [R[0] * zr - x, R[1] * zr - y, zr - z];
+  const q = d / Math.hypot(a, b, c);
+  const f = z + c * q;
+  return [(x + a * q) / f, (y + b * q) / f, f];
+}
+/** 화살을 잘게 나눠 원근대로 그린다 (가까운 깃은 크고 먼 촉은 작다) */
+function drawArrow(ctx: Ctx, w: number, h: number, c: Clip, N: P2, zn: number, R: P2, zr: number): void {
+  const n = 30;
+  const p0 = along(N, zn, R, zr, 0);
+  const p1 = along(N, zn, R, zr, LONG);
+  const X = (p: readonly number[]): number => w / 2 + p[0] * h;
+  const Y = (p: readonly number[]): number => (0.5 + p[1]) * h;
+  const dx = X(p1) - X(p0);
+  const dy = Y(p1) - Y(p0);
+  const full = Math.hypot(dx, dy);
+  if (full < 2) return;
+  ctx.save();
+  ctx.translate(X(p0), Y(p0));
+  ctx.rotate(Math.atan2(dy, dx));
+  // 왼쪽을 겨눠도 밝은 깃이 위로 온다
+  if (dx < 0) ctx.scale(1, -1);
+  let from = 0;
+  for (let i = 0; i < n; i++) {
+    const q = along(N, zn, R, zr, (LONG * (i + 1)) / n);
+    const to = Math.hypot(X(q) - X(p0), Y(q) - Y(p0));
+    const mid = along(N, zn, R, zr, (LONG * (i + 0.5)) / n);
+    const th = (THICK / mid[2]) * h;
+    ctx.drawImage(c.img, (c.img.width * i) / n, 0, c.img.width / n, c.img.height, from, -th / 2, to - from + 0.6, th);
+    from = to;
+  }
+  ctx.restore();
+}
+
+
 ===== FILE: src/render/fpsCast.ts (1070줄) =====
 // 1인칭 스킬 연출 (v6.1): 스킬의 모양(sim/shapes.ts)대로 던전 바닥과 허공에 그린다.
 // 한 번 나타났다가 부드럽게 사라진다. 빠르게 깜빡이는 것은 쓰지 않는다.
@@ -7238,13 +7478,14 @@ export function castImpacts(v: CastView): number {
 }
 
 
-===== FILE: src/render/fpsClips.ts (505줄) =====
+===== FILE: src/render/fpsClips.ts (517줄) =====
 // 손과 무기를 한 장에 그린 동작 그림 (v8.1): public/assets/fp/<이름>/<동작>.webp 을 차례로 넘긴다.
 // 그림판은 늘 1280×1024이고, 위 끝이 화면 위 끝, 화면 높이가 그림판 높이의 1/1.3이다. 빈 곳은 미리 잘라 두었고 그 자리는 fpsSpots.ts에 있다.
-// 한 손 무기 (v8.1.1): idle · guard · r1~3 · s1~2 일곱 장을 "쥔 곳 · 날의 기울기 · 크기"로 놓는다. 맞는 순간 날의 가운데가 타격 지점을 지나도록 손의 자리를 거꾸로 셈한다.
-// 두 손 무기 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
+// 한 손 무기 (v8.1.1): idle · guard · r1~3 · s1 여섯 장을 "쥔 곳 · 날의 기울기 · 크기"로 놓는다. 맞는 순간 날의 가운데가 타격 지점을 지나도록 손의 자리를 거꾸로 셈한다.
+// 활은 조각을 맞춰 그린다 (fpsBow.ts). 석궁과 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
 import { assetPaths, assetUrl } from './assetUrl';
 import { type Blow, beatOf, cutAngle, endOf, type Move, setMuzzle } from './fpsArms';
+import { bowArt, drawBow } from './fpsBow';
 import { SPOTS } from './fpsSpots';
 import { UI } from './layout';
 
@@ -7298,7 +7539,10 @@ export function clipsOf(name: string): Clips | null {
   return null;
 }
 /** 두 손으로 드는 무기인가 (활 · 석궁 · 책) */
-export const twoHands = (name: string): boolean => clipsOf(name)?.has('b1') === true;
+export const twoHands = (name: string): boolean => {
+  const c = clipsOf(name);
+  return c !== null && (c.has('b1') || c.has('bow'));
+};
 /** 그림이 있는데 아직 받는 중이다: 이때는 예전 방식으로 그리지 않는다 (모습이 바뀌어 보이지 않게) */
 export function clipsPending(name: string): boolean {
   const set = sets.get(name);
@@ -7348,7 +7592,7 @@ const CUT: Record<Move, Cut> = {
   stab: 's', stabLow: 's', bash: 's',
   jut: 'm', stamp: 'm', lift: 'm', page: 'm', shoot: 'm', shootFlat: 'm', shootHigh: 'm', bolt: 'm',
 };
-type Frame = 'idle' | 'guard' | 'r1' | 'r2' | 'r3' | 's1' | 's2';
+type Frame = 'idle' | 'guard' | 'r1' | 'r2' | 'r3' | 's1';
 /** 장마다 쥔 곳 [오른쪽 · 아래 (화면 높이의 몇 배), 눈에서 먼 정도 (미터)]과 날이 뻗은 쪽. scripts/fp/poses.json과 같아야 한다 */
 const HOLD: Record<Frame, readonly [number, number, number, number, number, number]> = {
   idle: [0.53, 0.26, 0.62, -0.24, 0.95, -0.17],
@@ -7357,7 +7601,6 @@ const HOLD: Record<Frame, readonly [number, number, number, number, number, numb
   r2: [0.2, 0.2, 0.7, -0.85, 0.45, -0.28],
   r3: [-0.05, 0.3, 0.48, -0.75, -0.08, -0.66],
   s1: [0.5, 0.38, 0.46, -0.3, 0.55, -0.78],
-  s2: [0.18, 0.27, 0.62, -0.22, 0.68, -0.7],
 };
 /** 쥔 곳에서 끝까지의 길이 (미터) */
 const REACH: Readonly<Record<string, number>> = { longsword: 0.76, shortsword: 0.64, zweihander: 0.88, rapier: 0.88, greataxe: 0.61, handaxe: 0.53, dagger: 0.47, stiletto: 0.47, staff: 0.51, crystalStaff: 0.51, runicStaff: 0.51, archmageStaff: 0.53, arcaneWand: 0.51, emberWand: 0.46, frostWand: 0.51 };
@@ -7545,7 +7788,7 @@ const SHIELD_X = -0.35;
 
 export interface ClipView {
   blow: Blow | null;
-  /** 타격 지점: 화면 가운데에서 (화면 높이의 몇 배). 쏘거나 외우는 무기는 null */
+  /** 타격 지점: 화면 가운데에서 (화면 높이의 몇 배). 지팡이로 외울 때는 null */
   aim: P2 | null;
   /** 걷기와 숨쉬기의 흔들림 (화면 높이의 몇 배) · 기울기 (라디안) */
   dx: number;
@@ -7565,6 +7808,14 @@ type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasE
 /** 무기를 든 손. 그렸으면 true */
 export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipView, shade: Shade): boolean {
   const c = clipsOf(name);
+  if (c !== null && c.has('bow')) {
+    const art = bowArt(name, c, clipsOf('hand'));
+    if (art === null) return false;
+    const guard = c.get('guard');
+    if (o.guard > 0.04 && guard !== undefined) return drawBoth(ctx, w, h, name, c, guard, o, shade);
+    drawBow(ctx, w, h, name, art, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
+    return true;
+  }
   const idle = c?.get('idle');
   if (c === null || idle === undefined) return false;
   return c.has('b1') ? drawBoth(ctx, w, h, name, c, idle, o, shade) : drawOne(ctx, w, h, name, c, o, shade);
@@ -7602,7 +7853,7 @@ function drawOne(ctx: Ctx, w: number, h: number, name: string, c: Clips, o: Clip
   const k = o.aim === null ? TIP : UI.touch ? EDGE - 0.13 : EDGE;
   const pose = (t: number): Stand => swinging(b.mv, cut, reach, T, k, t) ?? rest;
   const [mx, my] = spot(pose(HIT), reach, TIP);
-  setMuzzle(w / 2 + mx * h, (0.5 + my) * h);
+  setMuzzle(0.5 + (mx * h) / w, 0.5 + my);
   const p = swinging(b.mv, cut, reach, T, k, at);
   if (p !== null) {
     const swing = cut !== 's' && cut !== 'm';
@@ -7654,7 +7905,8 @@ function drawBoth(ctx: Ctx, w: number, h: number, name: string, c: Clips, idle: 
     return true;
   }
   const at = beatOf(b, b.t);
-  setMuzzle(...spotOf(w, h, [0.03, 0.09]));
+  const [ox, oy] = spotOf(w, h, [0.03, 0.09]);
+  setMuzzle(ox / w, oy / h);
   const i = BOTH_CUTS.findIndex((t) => at < t);
   const last = BOTH_CUTS[BOTH_CUTS.length - 1];
   const f = c.get(`b${(i < 0 ? BOTH_CUTS.length : i + 1)}`) ?? idle;
@@ -9118,7 +9370,7 @@ export function patternHelp(family: ClassId): { guard: string; finish: string } 
 }
 
 
-===== FILE: src/render/fpsSpots.ts (139줄) =====
+===== FILE: src/render/fpsSpots.ts (126줄) =====
 // 동작 그림이 1280x1024 그림판에서 차지하는 자리 (왼쪽 위 끝, 픽셀). scripts/fp/build.py가 만든다: 손으로 고치지 않는다
 export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'arcaneWand/guard': [333, 227],
@@ -9127,14 +9379,12 @@ export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'arcaneWand/r2': [300, 316],
   'arcaneWand/r3': [177, 544],
   'arcaneWand/s1': [630, 305],
-  'arcaneWand/s2': [553, 258],
   'archmageStaff/guard': [311, 146],
   'archmageStaff/idle': [712, 27],
   'archmageStaff/r1': [600, -155],
   'archmageStaff/r2': [268, 283],
   'archmageStaff/r3': [161, 483],
   'archmageStaff/s1': [574, 295],
-  'archmageStaff/s2': [494, 247],
   'chest/1': [214, 247],
   'chest/2': [165, 123],
   'chest/3': [145, -43],
@@ -9149,40 +9399,39 @@ export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'crystalStaff/r2': [293, 306],
   'crystalStaff/r3': [172, 524],
   'crystalStaff/s1': [613, 300],
-  'crystalStaff/s2': [530, 253],
   'dagger/guard': [355, 252],
   'dagger/idle': [769, 88],
   'dagger/r1': [782, -118],
   'dagger/r2': [299, 340],
   'dagger/r3': [199, 522],
   'dagger/s1': [619, 321],
-  'dagger/s2': [543, 273],
   'emberWand/guard': [394, 253],
   'emberWand/idle': [800, 107],
   'emberWand/r1': [822, -61],
   'emberWand/r2': [343, 339],
   'emberWand/r3': [202, 544],
   'emberWand/s1': [651, 331],
-  'emberWand/s2': [561, 285],
   'frostWand/guard': [330, 230],
   'frostWand/idle': [791, 44],
   'frostWand/r1': [822, -121],
   'frostWand/r2': [299, 314],
   'frostWand/r3': [175, 541],
   'frostWand/s1': [638, 303],
-  'frostWand/s2': [555, 255],
   'greataxe/guard': [229, 4],
   'greataxe/idle': [612, -86],
   'greataxe/r1': [620, -295],
   'greataxe/r2': [152, 211],
   'greataxe/r3': [102, 405],
   'greataxe/s1': [480, 258],
-  'greataxe/s2': [420, 212],
   'grimoire/b1': [507, 474],
   'grimoire/b2': [422, 414],
   'grimoire/b3': [393, 397],
   'grimoire/guard': [416, 290],
   'grimoire/idle': [721, 432],
+  'hand/arrow': [0, 2],
+  'hand/hold': [-695, -90],
+  'hand/palm': [-48, -95],
+  'hand/pull': [-66, -96],
   'hand/reach': [560, 434],
   'handaxe/guard': [302, 38],
   'handaxe/idle': [732, -51],
@@ -9190,35 +9439,30 @@ export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'handaxe/r2': [258, 224],
   'handaxe/r3': [115, 434],
   'handaxe/s1': [586, 271],
-  'handaxe/s2': [517, 227],
-  'kiteShield/bash': [311, 96],
-  'kiteShield/guard': [266, 4],
-  'kiteShield/idle': [7, 319],
-  'longbow/b1': [114, 68],
-  'longbow/b2': [135, 34],
-  'longbow/b3': [181, 60],
+  'kiteShield/bash': [331, 96],
+  'kiteShield/guard': [280, 4],
+  'kiteShield/idle': [58, 319],
+  'longbow/bow': [-65, -595],
   'longbow/guard': [-320, 362],
-  'longbow/idle': [121, 137],
+  'longbow/low': [86, 545],
+  'longbow/top': [86, -546],
   'longsword/guard': [85, 120],
   'longsword/idle': [710, -202],
   'longsword/r1': [741, -373],
   'longsword/r2': [123, 219],
   'longsword/r3': [84, 464],
   'longsword/s1': [561, 211],
-  'longsword/s2': [518, 154],
   'rapier/guard': [-14, 77],
   'rapier/idle': [675, -307],
   'rapier/r1': [792, -484],
   'rapier/r2': [50, 179],
   'rapier/r3': [52, 436],
   'rapier/s1': [535, 180],
-  'rapier/s2': [506, 117],
-  'recurveBow/b1': [114, 129],
-  'recurveBow/b2': [135, 93],
-  'recurveBow/b3': [181, 112],
+  'recurveBow/bow': [-65, -540],
   'recurveBow/guard': [-228, 410],
-  'recurveBow/idle': [121, 201],
-  'roundShield/bash': [340, 166],
+  'recurveBow/low': [109, 498],
+  'recurveBow/top': [109, -500],
+  'roundShield/bash': [348, 166],
   'roundShield/guard': [261, 97],
   'roundShield/idle': [-77, 397],
   'runicStaff/guard': [349, 200],
@@ -9227,35 +9471,30 @@ export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'runicStaff/r2': [315, 304],
   'runicStaff/r3': [172, 523],
   'runicStaff/s1': [622, 305],
-  'runicStaff/s2': [534, 259],
   'shortsword/guard': [190, 169],
   'shortsword/idle': [741, -92],
   'shortsword/r1': [764, -264],
   'shortsword/r2': [198, 262],
   'shortsword/r3': [122, 458],
   'shortsword/s1': [588, 248],
-  'shortsword/s2': [529, 196],
   'staff/guard': [323, 187],
   'staff/idle': [738, 41],
   'staff/r1': [589, -142],
   'staff/r2': [280, 303],
   'staff/r3': [174, 515],
   'staff/s1': [595, 301],
-  'staff/s2': [516, 254],
   'stiletto/guard': [362, 248],
   'stiletto/idle': [804, 76],
   'stiletto/r1': [797, -92],
   'stiletto/r2': [320, 329],
   'stiletto/r3': [189, 497],
   'stiletto/s1': [648, 317],
-  'stiletto/s2': [568, 271],
   'zweihander/guard': [4, 82],
   'zweihander/idle': [681, -288],
   'zweihander/r1': [700, -462],
   'zweihander/r2': [64, 186],
   'zweihander/r3': [57, 425],
   'zweihander/s1': [539, 185],
-  'zweihander/s2': [504, 124],
 };
 
 
