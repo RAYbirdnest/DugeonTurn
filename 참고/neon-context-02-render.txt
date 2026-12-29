@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 a9058ab (v8.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 57개 · 27842줄
+# neon-context-02-render.txt · 코드 기준 커밋 f81659f (v8.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 57개 · 27842줄
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -4662,7 +4662,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     const p = act.t / ACT_MS[act.kind];
     const k = Math.min(1, Math.min(p, 1 - p) * 6);
     if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
-      dy += 0.62 * k;
+      dy += (act.kind === 'use' ? 1.3 : 0.62) * k;
       dx += 0.08 * k;
     } else if (act.kind === 'load') {
       // 석궁을 내려 시위를 당긴다: 두 번 덜컥인다
@@ -7612,7 +7612,7 @@ export function drawReach(ctx: Ctx, w: number, h: number, p: number): void {
   const go = ease(cl(p / 0.34));
   const pull = ease(cl((p - 0.4) / 0.28));
   const off = cl((p - 0.72) / 0.28) ** 2;
-  put(ctx, w, h, f, { cx: armX() - 0.04 * go, dx: 0.16 * (1 - go), dy: 0.7 * (1 - go) + 0.13 * pull + 0.6 * off, rot: 0.1 * (1 - go), grow: 0.92 + 0.08 * pull });
+  put(ctx, w, h, f, { cx: armX() - (UI.touch ? 0.04 : 0.13) * go, dx: 0.16 * (1 - go), dy: 0.7 * (1 - go) - (UI.touch ? 0 : 0.13) * go + 0.13 * pull + 0.7 * off, rot: 0.1 * (1 - go), grow: 0.92 + 0.08 * pull });
 }
 /** 두 손으로 물건을 다루는 장면. 아래에서 올라왔다가 장을 넘긴다 */
 export function drawScene(ctx: Ctx, w: number, h: number, s: Scene, t: number, dy: number): void {
