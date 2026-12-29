@@ -367,7 +367,7 @@ export function drawShieldClip(ctx: Ctx, w: number, h: number, name: string, o: 
   }
   if (o.guard > 0.3) {
     const k = ease(cl((o.guard - 0.3) / 0.7));
-    const at: Put = { cx: SHIELD_X - (UI.touch ? 0.12 : 0.03) + o.gx - 0.14 * (1 - k), dy: o.dy + o.gy + (UI.touch ? 0.12 : 0.05) + 0.3 * (1 - k) + o.kick * 0.05, rot: -0.1 * (1 - k) + o.kick * 0.05, grow: (UI.touch ? 0.86 : 1) + o.kick * 0.08 };
+    const at: Put = { cx: SHIELD_X - (UI.touch ? 0.12 : 0.07) + o.gx - 0.14 * (1 - k), dy: o.dy + o.gy + (UI.touch ? 0.12 : 0.05) + 0.3 * (1 - k) + o.kick * 0.05, rot: -0.1 * (1 - k) + o.kick * 0.05, grow: (UI.touch ? 0.86 : 1) + o.kick * 0.08 };
     put(ctx, w, h, guard, at);
     if (o.kick > 0) put(ctx, w, h, { ...guard, img: stretch(shade(`fp:${name}:guard`, guard.img, '#c8f4ff'), guard) }, { ...at, alpha: o.kick * 0.55 });
     return true;
