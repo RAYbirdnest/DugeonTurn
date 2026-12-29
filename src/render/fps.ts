@@ -38,7 +38,7 @@ import { getDungeonImage, type DungeonAssetKey } from './dungeonImages';
 import { guardPose } from './fpsGuard';
 import { type GuardRes, patternActive, type PatDir, patternDir, patternKind } from './fpsPattern';
 import { type Blow, blowDone, cutAngle, cutKind, cutPush, drawHeld, glowOf, moveAlong, moveOf, type Move, muzzleAt, poseOf } from './fpsArms';
-import { clipsOf, clipsPending, drawClip, drawScene, drawShieldClip, keepClips, sceneMs } from './fpsClips';
+import { clipsOf, clipsPending, drawClip, drawReach, drawScene, drawShieldClip, keepClips, sceneMs, twoHands } from './fpsClips';
 import { addCut, addMark, armOf, burst, chips, clearImpact, drawCuts, drawMarks, drawSparks, HIT_SOUND, materialOf, spray, stepMarks, type SwingKind, WEIGHT } from './impact';
 import { getInfernoImage, type InfernoAssetKey } from './infernoImages';
 import { itemIconKey, lookupItemImage } from './itemImages';
@@ -1919,7 +1919,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   const pushY = holdY;
   const holdingShield = id === shieldId;
   // 손과 무기를 한 장에 그린 그림: 든 것과 바꿔 들 것만 받아 둔다
-  const names = [...new Set(['chest', ...h.weapons.map((x) => itemIconKey(x)).filter((x) => x !== null)])] as string[];
+  const names = [...new Set(['chest', 'hand', ...h.weapons.map((x) => itemIconKey(x)).filter((x) => x !== null)])] as string[];
   keepClips(names);
   for (const n of names) clipsOf(n);
   // 상자를 여는 동안에는 두 손을 쓴다: 든 것을 내린다
@@ -1927,7 +1927,11 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   const shieldKey = shieldId === undefined ? null : itemIconKey(shieldId);
   const jabT = swing?.mv === 'bash' ? (swing.t <= swing.hit ? (swing.t / swing.hit) * 170 : swing.t - swing.hit + 170) : -1;
   const jab0 = jabT < 0 ? 0 : jabT < 100 ? -0.4 * ease(jabT / 100) : jabT < 170 ? -0.4 + 1.4 * ((jabT - 100) / 70) ** 2 : 1 - ease(cl((jabT - 215) / 290));
-  const drawn = shieldKey !== null && drawShieldClip(ctx, w, H, shieldKey, { guard: Math.max(guardUp, holdingShield ? 0.35 : 0), gx: pushX * guardUp * 1.4, gy: pushY * guardUp, dy: sway / H + free * 0.9, jab: jab0, kick }, silhouette);
+  // 활 · 석궁 · 책은 두 손으로 든다: 방패는 등에 메고 있다가 막거나 밀 때만 나온다
+  const idKey = itemIconKey(id);
+  const both = !holdingShield && shieldId !== undefined && idKey !== null && twoHands(idKey);
+  const shieldUp = both ? ease(cl(Math.max(guardUp * 1.4, jabT < 0 ? 0 : Math.min(jabT / 90, (520 - jabT) / 130)))) : 1;
+  const drawn = shieldKey !== null && drawShieldClip(ctx, w, H, shieldKey, { guard: Math.max(guardUp, holdingShield ? 0.35 : 0), gx: pushX * guardUp * 1.4, gy: pushY * guardUp, dy: sway / H + free * 1.5 + (1 - shieldUp), jab: jab0, kick }, silhouette);
   if (shieldId !== undefined && !drawn && (shieldKey === null || !clipsPending(shieldKey))) {
     const si = heldImage(shieldId);
     if (si !== null) {
@@ -1951,16 +1955,17 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     }
   }
   drawAct(ctx);
+  if (act?.kind === 'use') drawReach(ctx, w, H, cl(act.t / ACT_MS.use));
   if (act?.kind === 'light') drawTaper(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.light)), act.t);
   if (act?.kind === 'kick') drawBoot(ctx, w, H, Math.sin(Math.PI * cl(act.t / ACT_MS.kick)) ** 0.7);
   if (holdingShield) return;
   heldId = id;
   let dx = Math.sin(walk * Math.PI * 2) * 0.006;
-  let dy = sway / H;
+  let dy = sway / H + (both ? shieldUp * 0.55 : 0);
   let da = Math.sin(now / 900) * 1.1;
   // 물약을 마시거나 붕대를 감는 동안에는 무기를 내린다 · 기운을 두를 때는 들어 올린다
   if (act?.kind === 'chest') {
-    dy += 0.9 * free;
+    dy += 1.6 * free;
   } else if (act !== null) {
     const p = act.t / ACT_MS[act.kind];
     const k = Math.min(1, Math.min(p, 1 - p) * 6);
@@ -1980,7 +1985,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   }
   // 방패가 없으면 무기를 가로로 들어 막는다
   const own = shieldId === undefined;
-  const key = itemIconKey(id);
+  const key = idKey;
   const focus = state.turn?.focus === true;
   if (
     key !== null &&
