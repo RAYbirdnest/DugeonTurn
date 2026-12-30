@@ -267,9 +267,9 @@ export function drawBowSheet(ctx: Ctx, w: number, h: number, name: string, c: Re
     }
     ctx.restore();
   };
-  const small = UI.touch ? 0.84 : 1;
+  const small = UI.touch ? 0.95 : 1;
   // 쉬는 자리: 휴대폰은 단추 위로 올린다
-  const home: P2 = UI.touch ? [0, -0.13] : [0, 0];
+  const home: P2 = UI.touch ? [0, -0.17] : [0, 0];
   const rest = (key: string, x: number, y: number, rot: number): void => lie(key, home[0] + x + o.dx, home[1] + y + o.dy, rot + o.rot, small);
   if (o.guard > 0.04) {
     const k = ease(o.guard);

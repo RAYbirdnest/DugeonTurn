@@ -3,7 +3,7 @@
 import os,sys
 ROOT=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,ROOT); ASSETS=os.path.join(ROOT,'../../public/assets/')
 import json,re,shutil
-import numpy as np; from PIL import Image; import compose,bows,shields,xbow,book,chest,archer
+import numpy as np; from PIL import Image; import compose,bows,shields,xbow,book,chest,archer,bowsheet
 R=ASSETS+'fp/'; want=sys.argv[1].split(',') if len(sys.argv)>1 and sys.argv[1]!='all' else None; only=sys.argv[2].split(',') if len(sys.argv)>2 else None
 TS=os.path.join(ROOT,'../../src/render/fpsSpots.ts')
 SPOT=dict(re.findall(r"'([\w/]+)': (\[-?\d+, -?\d+\])",open(TS).read())) if os.path.exists(TS) else {}
@@ -18,6 +18,11 @@ for n in [x for x in J if x not in two and x not in BOWS]+list(two)+BOWS+['kiteS
     if n in two:
         bows.CX=.1
         for k in B5: save(n,k,two[n](n,k))
+    elif n in BOWS and os.path.exists(bowsheet.path(n)):
+        # 손과 활을 함께 그린 여섯 장 (자리는 겨누는 곳에서 잰다)
+        for k in [k for k in SPOT if k.startswith(n+'/')]: del SPOT[k]
+        o,u=bowsheet.make(n); SPOT[f'{n}/unit']=f'[{round(u)}, 0]'
+        for k,(p,(x,y)) in o.items(): save(n,k,p,-x,-y)
     elif n in BOWS:
         # 활: 막는 그림 한 장 + 게임이 맞춰 그리는 조각 (자리는 쥔 곳에서 잰다)
         bows.CX=.1; save(n,'guard',bows.make(n,'guard')); b,_,t=archer.bow(n); save(n,'bow',b,archer.CX,archer.CY)

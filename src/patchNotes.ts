@@ -11,6 +11,16 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '8.1.3',
+    date: '2026-12-30',
+    title: '새로 그린 장궁',
+    items: [
+      '장궁의 손과 활을 모두 새로 그렸다. 들고 있기 · 화살 걸기 · 반쯤 당기기 · 끝까지 당기기 · 쏜 직후 · 막기가 저마다 다른 그림이다',
+      '활을 미는 왼손과 시위를 건 세 손가락, 시위를 놓고 편 손이 보인다',
+      '막을 때는 활을 가로로 들고 두 손으로 버틴다',
+    ],
+  },
+  {
     version: '8.1.2',
     date: '2026-12-29',
     title: '활시위를 당기는 손',
