@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 4fa6569 (v8.1.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 59개 · 28416줄
+# neon-context-02-render.txt · 코드 기준 커밋 0462c4e (v8.1.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 59개 · 28419줄
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -6438,9 +6438,9 @@ export function drawBowSheet(ctx: Ctx, w: number, h: number, name: string, c: Re
     }
     ctx.restore();
   };
-  const small = UI.touch ? 0.84 : 1;
+  const small = UI.touch ? 0.95 : 1;
   // 쉬는 자리: 휴대폰은 단추 위로 올린다
-  const home: P2 = UI.touch ? [0, -0.13] : [0, 0];
+  const home: P2 = UI.touch ? [0, -0.17] : [0, 0];
   const rest = (key: string, x: number, y: number, rot: number): void => lie(key, home[0] + x + o.dx, home[1] + y + o.dy, rot + o.rot, small);
   if (o.guard > 0.04) {
     const k = ease(o.guard);
@@ -9453,7 +9453,7 @@ export function patternHelp(family: ClassId): { guard: string; finish: string } 
 }
 
 
-===== FILE: src/render/fpsSpots.ts (126줄) =====
+===== FILE: src/render/fpsSpots.ts (129줄) =====
 // 동작 그림이 1280x1024 그림판에서 차지하는 자리 (왼쪽 위 끝, 픽셀). scripts/fp/build.py가 만든다: 손으로 고치지 않는다
 export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'arcaneWand/guard': [333, 227],
@@ -9525,10 +9525,13 @@ export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'kiteShield/bash': [331, 96],
   'kiteShield/guard': [280, 4],
   'kiteShield/idle': [58, 319],
-  'longbow/bow': [-65, -595],
-  'longbow/guard': [-320, 362],
-  'longbow/low': [86, 545],
-  'longbow/top': [86, -546],
+  'longbow/a1': [-30, -246],
+  'longbow/a2': [6, -435],
+  'longbow/a3': [-7, -418],
+  'longbow/a4': [-46, -416],
+  'longbow/a5': [-70, -351],
+  'longbow/a6': [-422, -260],
+  'longbow/unit': [906, 0],
   'longsword/guard': [85, 120],
   'longsword/idle': [710, -202],
   'longsword/r1': [741, -373],
