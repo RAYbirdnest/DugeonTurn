@@ -4,7 +4,7 @@
 // 활은 조각을 맞춰 그린다 (fpsBow.ts). 석궁과 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
 import { assetPaths, assetUrl } from './assetUrl';
 import { type Blow, beatOf, cutAngle, endOf, type Move, setMuzzle } from './fpsArms';
-import { bowArt, drawBow } from './fpsBow';
+import { bowArt, drawBow, drawBowSheet, hasBowSheet } from './fpsBow';
 import { SPOTS } from './fpsSpots';
 import { UI } from './layout';
 
@@ -60,7 +60,7 @@ export function clipsOf(name: string): Clips | null {
 /** 두 손으로 드는 무기인가 (활 · 석궁 · 책) */
 export const twoHands = (name: string): boolean => {
   const c = clipsOf(name);
-  return c !== null && (c.has('b1') || c.has('bow'));
+  return c !== null && (c.has('b1') || c.has('bow') || c.has('a1'));
 };
 /** 그림이 있는데 아직 받는 중이다: 이때는 예전 방식으로 그리지 않는다 (모습이 바뀌어 보이지 않게) */
 export function clipsPending(name: string): boolean {
@@ -327,6 +327,10 @@ type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasE
 /** 무기를 든 손. 그렸으면 true */
 export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipView, shade: Shade): boolean {
   const c = clipsOf(name);
+  if (c !== null && hasBowSheet(c)) {
+    drawBowSheet(ctx, w, h, name, c, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
+    return true;
+  }
   if (c !== null && c.has('bow')) {
     const art = bowArt(name, c, clipsOf('hand'));
     if (art === null) return false;
