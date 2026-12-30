@@ -1,10 +1,10 @@
 // 손과 무기를 한 장에 그린 동작 그림 (v8.1): public/assets/fp/<이름>/<동작>.webp 을 차례로 넘긴다.
 // 그림판은 늘 1280×1024이고, 위 끝이 화면 위 끝, 화면 높이가 그림판 높이의 1/1.3이다. 빈 곳은 미리 잘라 두었고 그 자리는 fpsSpots.ts에 있다.
 // 한 손 무기 (v8.1.1): idle · guard · r1~3 · s1 여섯 장을 "쥔 곳 · 날의 기울기 · 크기"로 놓는다. 맞는 순간 날의 가운데가 타격 지점을 지나도록 손의 자리를 거꾸로 셈한다.
-// 활은 조각을 맞춰 그린다 (fpsBow.ts). 석궁과 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
+// 활 a1~6 (fpsBow.ts) · 석궁과 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
 import { assetPaths, assetUrl } from './assetUrl';
 import { type Blow, beatOf, cutAngle, endOf, type Move, setMuzzle } from './fpsArms';
-import { bowArt, drawBow, drawBowSheet, hasBowSheet } from './fpsBow';
+import { drawBowSheet, hasBowSheet } from './fpsBow';
 import { SPOTS } from './fpsSpots';
 import { UI } from './layout';
 
@@ -60,7 +60,7 @@ export function clipsOf(name: string): Clips | null {
 /** 두 손으로 드는 무기인가 (활 · 석궁 · 책) */
 export const twoHands = (name: string): boolean => {
   const c = clipsOf(name);
-  return c !== null && (c.has('b1') || c.has('bow') || c.has('a1'));
+  return c !== null && (c.has('b1') || c.has('a1'));
 };
 /** 그림이 있는데 아직 받는 중이다: 이때는 예전 방식으로 그리지 않는다 (모습이 바뀌어 보이지 않게) */
 export function clipsPending(name: string): boolean {
@@ -329,14 +329,6 @@ export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipVi
   const c = clipsOf(name);
   if (c !== null && hasBowSheet(c)) {
     drawBowSheet(ctx, w, h, name, c, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
-    return true;
-  }
-  if (c !== null && c.has('bow')) {
-    const art = bowArt(name, c, clipsOf('hand'));
-    if (art === null) return false;
-    const guard = c.get('guard');
-    if (o.guard > 0.04 && guard !== undefined) return drawBoth(ctx, w, h, name, c, guard, o, shade);
-    drawBow(ctx, w, h, name, art, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
     return true;
   }
   const idle = c?.get('idle');

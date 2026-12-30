@@ -18,15 +18,11 @@ for n in [x for x in J if x not in two and x not in BOWS]+list(two)+BOWS+['kiteS
     if n in two:
         bows.CX=.1
         for k in B5: save(n,k,two[n](n,k))
-    elif n in BOWS and os.path.exists(bowsheet.path(n)):
+    elif n in BOWS:
         # 손과 활을 함께 그린 여섯 장 (자리는 겨누는 곳에서 잰다)
         for k in [k for k in SPOT if k.startswith(n+'/')]: del SPOT[k]
         o,u=bowsheet.make(n); SPOT[f'{n}/unit']=f'[{round(u)}, 0]'
         for k,(p,(x,y)) in o.items(): save(n,k,p,-x,-y)
-    elif n in BOWS:
-        # 활: 막는 그림 한 장 + 게임이 맞춰 그리는 조각 (자리는 쥔 곳에서 잰다)
-        bows.CX=.1; save(n,'guard',bows.make(n,'guard')); b,_,t=archer.bow(n); save(n,'bow',b,archer.CX,archer.CY)
-        for k,q in zip(('top','low'),t): SPOT[f'{n}/{k}']=f'[{round(q[0])}, {round(q[1])}]'
     elif 'Shield' in n:
         for k in S3: save(n,k,shields.make(n,k))
     else:
@@ -37,7 +33,6 @@ if not only and (not want or 'chest' in want):
 if not only and (not want or 'hand' in want):
     # 맨손: 지렛대 · 종 · 제단에 손을 뻗는다
     shutil.rmtree(R+'hand',ignore_errors=True); bows.CX=.1; save('hand','reach',bows.place('r2',bows.px(.12,.16),1.25,2,False,True)[0])
-    p,q=archer.pull(); save('hand','pull',p,archer.CX,archer.CY); save('hand','palm',q,archer.CX,archer.CY); save('hand','hold',archer.bow('longbow')[1],archer.CX,archer.CY); save('hand','arrow',archer.arrow(),0,0)
 head='// 동작 그림이 1280x1024 그림판에서 차지하는 자리 (왼쪽 위 끝, 픽셀). scripts/fp/build.py가 만든다: 손으로 고치지 않는다\n'
 open(TS,'w').write(head+'export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {\n'+''.join(f"  '{k}': {v},\n" for k,v in sorted(SPOT.items()))+'};\n')
 print('끝')
