@@ -6,6 +6,7 @@
 //   · 누르는 동안 버튼이 눌려 들어가고, 누른 자리에서 물결이 퍼진다
 //   · 실패하면 마지막으로 누른 버튼이 흔들리고, 결과 알림(토스트)이 위에 잠깐 뜬다
 //   · 휴대폰(안드로이드)은 버튼을 누를 때·성공·실패에 짧게 진동한다
+import { fixJosa } from '../sim/josa';
 import { FONT, fontPx, inRect, UI, type Rect } from './layout';
 
 export const T = {
@@ -438,7 +439,8 @@ let toasts: Toast[] = [];
 const TOAST_MS = 2800;
 
 /** 결과 알림. 실패는 흔들림·진동을 같이 낸다 */
-export function toast(text: string, kind: ToastKind = 'info'): void {
+export function toast(raw: string, kind: ToastKind = 'info'): void {
+  const text = fixJosa(raw);
   const t = performance.now();
   const last = toasts.find((x) => x.text === text && t - x.t < (kind === 'err' ? TOAST_MS : 600));
   if (last !== undefined) {

@@ -15,7 +15,7 @@ import { createRng, type Rng } from './rng';
 import { contractStep } from './run';
 import type { MonsterKind } from './data';
 import type { GameState, Monster, Room } from './types';
-import { josa } from './turn';
+import { josa } from './josa';
 import { manhattan, pct } from './util';
 import { revealAround } from './vision';
 import { monsterAt } from './world';

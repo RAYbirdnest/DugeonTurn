@@ -11,6 +11,16 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '8.1.6',
+    date: '2027-01-01',
+    title: '자연스러워진 안내 글',
+    items: [
+      '무기 교체 안내와 알림, 확인 창의 말이 자연스러워졌다. 이제 괄호 없이 「석궁으로 교체」, 「비전 마도서로 교체」라고 나온다',
+      '모험가 이름과 닉네임, 아이템 이름 뒤에도 알맞은 말이 붙는다',
+      '걸어갈 곳을 다 둘러봤을 때 나오는 계단 안내 글을 바로잡았다',
+    ],
+  },
+  {
     version: '8.1.5',
     date: '2027-01-01',
     title: '펼쳐 든 마법책',
