@@ -1,6 +1,7 @@
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { josa } from './josa';
 import { flankShove, hazardBehindHero, shoveHero, shoveOf } from './shove';
 import { deed } from './deeds';
 import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
@@ -45,12 +46,6 @@ export const aimAt = (state: GameState): { who?: number } => (state.squad === nu
 
 /** 싸움이 끝난 뒤 한 턴에 회복하는 체력 % */
 const REST_PCT = 1;
-
-/** 받침에 맞는 조사 */
-export function josa(word: string, yes: string, no: string): string {
-  const c = word.charCodeAt(word.length - 1) - 0xac00;
-  return word + (c >= 0 && c < 11172 && c % 28 !== 0 ? yes : no);
-}
 
 function over(state: GameState): boolean {
   return state.phase === 'dead' || state.phase === 'escaped';

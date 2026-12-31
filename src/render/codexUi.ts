@@ -22,6 +22,7 @@ import { ARTIFACT_IDS, ARTIFACTS } from '../sim/artifacts';
 import { BOSS_STAGES } from '../sim/bossStage';
 import { DEBUFF_LABEL, FAMILY_NAME, MONSTERS, SKILLS, THEME_LABEL, WEAPONS, type DungeonTheme, type MonsterKind, type MonsterSkillDef, type WeaponId } from '../sim/data';
 import { ITEM_BASES, optionText } from '../sim/items';
+import { josa } from '../sim/josa';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { MUTATORS } from '../sim/run';
 import { WEAPON_SHAPES } from '../sim/shapes';
@@ -405,7 +406,7 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
       ctx.globalAlpha = 1;
       const f = title('알 수 없음', kind === 'w' ? '무기' : kind === 'a' ? '유물' : '이름난 장비', T.textDim);
       f.line(
-        kind === 'w' ? '손에 넣으면 이름과 닿는 칸이 적힌다' : kind === 'a' ? '깊은 곳에서 아주 드물게 나온다. 유물마다 하나뿐인 힘이 있다' : `${rec.seen.includes(`m:${key}`) || (rec.k[key as MonsterKind] ?? 0) > 0 ? MONSTERS[key as MonsterKind].name : '어떤 네임드'}이(가) 지니고 있다`,
+        kind === 'w' ? '손에 넣으면 이름과 닿는 칸이 적힌다' : kind === 'a' ? '깊은 곳에서 아주 드물게 나온다. 유물마다 하나뿐인 힘이 있다' : `${rec.seen.includes(`m:${key}`) || (rec.k[key as MonsterKind] ?? 0) > 0 ? josa(MONSTERS[key as MonsterKind].name, '이', '가') : '어떤 네임드가'} 지니고 있다`,
         T.textDim,
         { gap: 4 },
       );
@@ -433,7 +434,7 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
       drawItemIcon(ctx, inner, L.baseId);
       const f = title(L.title, `이름난 장비 · ${ITEM_BASES[L.baseId].name}`, '#ff8ad8');
       f.line(`고유 효과: ${optionText(L.unique)}`, T.text, { gap: 3 });
-      f.line(`${m.name}이(가) 떨어뜨린다`, T.textSub, { gap: 3 });
+      f.line(`${josa(m.name, '이', '가')} 떨어뜨린다`, T.textSub, { gap: 3 });
     }
   }
 

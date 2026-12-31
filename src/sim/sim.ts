@@ -1,4 +1,5 @@
 import { stepRooms } from './rooms';
+import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
 import { deed } from './deeds';
 import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
@@ -1087,11 +1088,6 @@ function notifyMates(state: GameState, type: 'warn' | 'party', text: string): vo
   state.squad.forEach((p, i) => {
     if (i !== state.me && !p.gone) p.events.push({ type, text });
   });
-}
-
-/** 「블라드이(가)」 → 「블라드가」 */
-function fixJosa(s: string): string {
-  return s.replace(/([가-힣])(이\(가\)|을\(를\)|은\(는\))/g, (_, c: string, j: string) => c + ((c.charCodeAt(0) - 0xac00) % 28 !== 0 ? j[0] : j[2]));
 }
 
 /** 「4.8초」 → 「5턴」 (한 턴 = 1초 분량) */

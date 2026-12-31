@@ -1,7 +1,7 @@
 import { shovePath } from './sim/shove';
 import { isRealBoss } from './sim/boss';
 import { pushable } from './sim/terrain';
-import { josa } from './sim/turn';
+import { josa } from './sim/josa';
 import { createDuelMatch, duelAuto, duelForfeit, duelIdle, duelOpenGuards, duelPick, duelReady, duelResolve, duelRivalDef, guardsReady, pickArena, type Duel, type Fighter } from './sim/duel';
 import { mindGuard, mindPick, newMind, type Mind } from './sim/duelAi';
 import { DUELISTS, duelistFighter, evenFighter } from './duelists';
@@ -901,7 +901,7 @@ function doForgeInfuse(itemId: number, infId: InfusionId): void {
     return;
   }
   const def = INFUSIONS[infId];
-  if (it.infusion === infId) return void toast(`이미 「${def.name}」이 적용돼 있다`, 'info');
+  if (it.infusion === infId) return void toast(`이미 「${def.name}」이(가) 적용돼 있다`, 'info');
   if (profile.gold < def.gold) {
     toast(`골드가 부족하다 (${def.gold}G 필요)`, 'err');
     haptic('err');
@@ -2721,7 +2721,7 @@ function roamOn(): void {
       const stairs = knownPlace(state, 'stairs') !== null;
       const exit = knownPlace(state, 'exit') !== null;
       stopTravel();
-      toast(`걸어갈 수 있는 곳은 다 둘러봤다${stairs || exit ? ` · 지도에서 ${stairs ? '계단' : ''}${stairs && exit ? '이나 ' : ''}${exit ? '탈출구' : ''}를 고르세요` : ''}`, 'info');
+      toast(`걸어갈 수 있는 곳은 다 둘러봤다${stairs || exit ? ` · 지도에서 ${stairs ? '계단' : ''}${stairs && exit ? '이나 ' : ''}${exit ? '탈출구를' : '을'} 고르세요` : ''}`, 'info');
       return;
     }
     R.done.add(goal);

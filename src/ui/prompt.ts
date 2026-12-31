@@ -1,4 +1,5 @@
 // 캔버스에는 글자 입력칸이 없어서, 코드·가격처럼 직접 쳐야 하는 값은 작은 HTML 창으로 받는다 (모바일 키보드도 뜬다).
+import { fixJosa } from '../sim/josa';
 
 export interface AskOptions {
   title: string;
@@ -34,7 +35,7 @@ export function askText(opts: AskOptions): Promise<string | null> {
     const box = document.createElement('div');
     box.style.cssText = 'background:linear-gradient(#2a2219,#15110d);border:1.5px solid #c9a052;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:18px;min-width:min(340px,88vw);color:#ece0c2;display:flex;flex-direction:column;gap:12px';
     const title = document.createElement('div');
-    title.textContent = opts.title;
+    title.textContent = fixJosa(opts.title);
     title.style.cssText = 'font-weight:700;font-size:17px;color:#f6dc96;font-family:"Gowun Batang","Batang",serif';
     const input = document.createElement('input');
     input.type = 'text';
@@ -107,12 +108,12 @@ export function askConfirm(opts: ConfirmOptions): Promise<boolean> {
     const box = document.createElement('div');
     box.style.cssText = `background:linear-gradient(#2a2219,#15110d);border:1.5px solid ${opts.danger === true ? '#c0503a' : '#c9a052'};border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:18px 20px;width:min(420px,90vw);color:#ece0c2;display:flex;flex-direction:column;gap:10px`;
     const title = document.createElement('div');
-    title.textContent = opts.title;
+    title.textContent = fixJosa(opts.title);
     title.style.cssText = `font-weight:700;font-size:18px;color:${opts.danger === true ? '#ff9a7a' : '#f6dc96'};font-family:"Gowun Batang","Batang",serif`;
     box.appendChild(title);
     for (const line of opts.lines) {
       const p = document.createElement('div');
-      p.textContent = line;
+      p.textContent = fixJosa(line);
       p.style.cssText = 'font-size:14px;line-height:1.5;color:#d8ccb0';
       box.appendChild(p);
     }
@@ -179,12 +180,12 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     const box = document.createElement('div');
     box.style.cssText = 'background:linear-gradient(#2a2219,#15110d);border:1.5px solid #c9a052;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:16px 18px;width:min(460px,92vw);max-height:92vh;overflow:auto;color:#ece0c2;display:flex;flex-direction:column;gap:8px';
     const title = document.createElement('div');
-    title.textContent = opts.title;
+    title.textContent = fixJosa(opts.title);
     title.style.cssText = 'font-weight:700;font-size:18px;color:#f6dc96;font-family:"Gowun Batang","Batang",serif';
     box.appendChild(title);
     for (const line of opts.lines ?? []) {
       const p = document.createElement('div');
-      p.textContent = line;
+      p.textContent = fixJosa(line);
       p.style.cssText = 'font-size:13.5px;line-height:1.45;color:#d8ccb0';
       box.appendChild(p);
     }

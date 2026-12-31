@@ -1,6 +1,6 @@
 // 투기장 화면 (v7.2): 위쪽의 상대 판 · 남은 시간 · 지난 차례의 선택과 결과 · 끝난 뒤의 창. 전투 화면 자체는 던전과 같은 1인칭이다
 import { duelMoveName } from '../sim/duel';
-import { josa } from '../sim/turn';
+import { josa } from '../sim/josa';
 import type { DuelMove, DuelView } from '../sim/types';
 import { SKILLS } from '../sim/data';
 import { drawSkillIcon } from './skillIcons';

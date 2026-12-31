@@ -17,7 +17,8 @@ import { ADV_BASE_STAT, SKILLS, type ClassId, type SkillId } from './data';
 import { emptyFog } from './phases';
 import { createGame, newTurn, turnCmd } from './sim';
 import { aimBasic, aimSkill, cheb } from './shapes';
-import { josa, turnSkillId, worldTurn } from './turn';
+import { josa } from './josa';
+import { turnSkillId, worldTurn } from './turn';
 import type { AdvHero, Cmd, Dir, DuelMove, DuelView, EquipSlot, GameState, Item, Monster, PatternGrade } from './types';
 import { manhattan, pct } from './util';
 

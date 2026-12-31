@@ -1,5 +1,6 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { goalText } from '../sim/goals';
+import { fixJosa } from '../sim/josa';
 import { contractMet, contractText } from '../sim/run';
 import { isRealBoss } from '../sim/boss';
 import { isLit } from '../sim/torch';
@@ -86,7 +87,7 @@ function drawSwapFlash(ctx: CanvasRenderingContext2D, w: number, y: number, stat
   const a = age < 120 ? age / 120 : 1 - Math.max(0, age - 700) / 400;
   ctx.save();
   ctx.globalAlpha = Math.max(0, a);
-  const label = `⇄ ${WEAPONS[h.weapons[h.weaponIdx]].name}(으)로 교체`;
+  const label = fixJosa(`⇄ ${WEAPONS[h.weapons[h.weaponIdx]].name}(으)로 교체`);
   const fs = UI.compact ? 18 : 22;
   const maxPx = 28;
   const px = fontPx(fs, maxPx);

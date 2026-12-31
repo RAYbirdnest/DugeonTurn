@@ -207,7 +207,7 @@ export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
       const a = ARENA[opt];
       d.tier = opt;
       d.foes = call(state, a.n, a.elite);
-      say(state, `영혼 투기장: ${a.n === 1 ? '강한 영혼 하나' : `영혼 ${a.n}`}이(가) 나타났다. 모두 쓰러뜨리세요`);
+      say(state, `영혼 투기장: ${a.n === 1 ? '강한 영혼 하나' : `영혼 ${a.n}마리`}이(가) 나타났다. 모두 쓰러뜨리세요`);
       return true;
     }
     case 'furnace': {
