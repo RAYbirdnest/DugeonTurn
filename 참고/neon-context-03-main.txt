@@ -1,4 +1,4 @@
-# neon-context-03-main.txt · 코드 기준 커밋 2c96230 (v8.1.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8520줄
+# neon-context-03-main.txt · 코드 기준 커밋 19a47b3 (v8.1.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8520줄
 
 
 ===== FILE: src/main.ts (8520줄) =====
@@ -4374,7 +4374,7 @@ function hideoutLine(): string {
   if (n > 0) return `약초밭 수확 ${n}개 · 시설 Lv ${tot}/${maxTot}`;
   return tot === 0
     ? account === null
-      ? `시설 12종 · 대장간 정련(+${GUEST_ENHANCE_MAX} 상한)`
+      ? `시설 12종 · 정련 +${GUEST_ENHANCE_MAX}까지`
       : '시설 12종 · 대장간 정련·각인·제작'
     : `시설 총 Lv ${tot}/${maxTot} · 창고 ${currentStashMax()}칸`;
 }
