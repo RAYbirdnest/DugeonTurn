@@ -4370,7 +4370,7 @@ function hideoutLine(): string {
   if (n > 0) return `약초밭 수확 ${n}개 · 시설 Lv ${tot}/${maxTot}`;
   return tot === 0
     ? account === null
-      ? `시설 12종 · 대장간 정련(+${GUEST_ENHANCE_MAX} 상한)`
+      ? `시설 12종 · 정련 +${GUEST_ENHANCE_MAX}까지`
       : '시설 12종 · 대장간 정련·각인·제작'
     : `시설 총 Lv ${tot}/${maxTot} · 창고 ${currentStashMax()}칸`;
 }

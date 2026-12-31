@@ -964,10 +964,12 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
   const subSize = 11.5 * s;
   const subLines = r.h >= 66 * s ? wrap(ctx, c.sub, maxW, subSize, true, subMax).slice(0, 2) : [fit(ctx, c.sub, maxW, subSize, true, false, subMax)];
   const subPx = fontPx(subSize, subMax);
-  const titleY = subLines.length > 1 ? iy - titlePx * 0.62 : iy - titlePx * 0.42;
+  // 두 줄이면 제목과 두 줄이 서로 닿지 않게 한 덩어리로 가운데에 놓는다
+  const step = titlePx * 0.6 + subPx * 0.6 + 2;
+  const titleY = subLines.length > 1 ? iy - (step + subPx + 2) / 2 : iy - titlePx * 0.42;
   txt(ctx, fit(ctx, c.title, maxW, ts, true, true, titleMax), tx, titleY, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: titleMax });
   if (subLines.length > 1) {
-    const subTop = titleY + titlePx * 0.72;
+    const subTop = titleY + step;
     subLines.forEach((ln, idx) => {
       txt(ctx, fit(ctx, ln, maxW, subSize, true, false, subMax), tx, subTop + idx * (subPx + 2), subSize, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
     });

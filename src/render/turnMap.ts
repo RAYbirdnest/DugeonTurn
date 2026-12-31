@@ -549,7 +549,8 @@ export function drawTurnLog(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (UI.touch && selectedMonster(state) !== null) return;
   const mw = UI.touch ? Math.min(230, w * 0.31) : Math.min(380, w * 0.32);
   const x = UI.touch ? 8 : 16;
-  const bottom = h - 110;
+  // PC: 처음 몇 턴은 조작 안내 띠가 있으니 그 위에 쌓는다
+  const bottom = h - 122;
   for (let i = 0; i < n; i++) {
     const l = logs[i];
     ctx.save();

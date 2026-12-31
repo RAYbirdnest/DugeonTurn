@@ -1715,7 +1715,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   // 위쪽 가운데에 체력 막대가 있는 보스는 글을 그 막대(방 전체 기술을 알릴 때는 그 줄까지) 아래로 내린다
   const barred = m.boss !== undefined && m.active && state.training !== true;
   const under = barred ? (state.turn?.winds.some((q) => q.monsterId === m.id && q.ult === true) === true ? 112 : 88) + size * 1.25 + 4 : 0;
-  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || state.training === true ? 104 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
+  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || state.training === true ? 132 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
   if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(LX - bw / 2 - 1, by - 1, bw + 2, 9);
@@ -2417,6 +2417,9 @@ function drawAlerts(ctx: CanvasRenderingContext2D, state: GameState, now: number
     const fwd = dx * fx + dy * fy;
     const side = dx * -fy + dy * fx;
     if (fwd > 0 && Math.abs(side) <= fwd * 0.8 + 0.2) continue;
+    // 몸이 화면에 보이면 이름표가 따로 있으니 화살표를 겹쳐 띄우지 않는다
+    const body = rects.find((q) => q.id === m.id)?.r;
+    if (body !== undefined && body.x + body.w * 0.5 > sw * 0.03 && body.x + body.w * 0.5 < sw * 0.97) continue;
     if (fwd < 0 && Math.abs(side) <= -fwd) near.back.push(m);
     else if (side > 0) near.right.push(m);
     else near.left.push(m);
