@@ -1,4 +1,4 @@
-// 활(v8.1.3)과 석궁(v8.1.4): 손과 무기를 함께 그린 여섯 장을 차례로 넘긴다.
+// 활(v8.1.3)과 석궁(v8.1.4)과 책(v8.1.5, fpsBook.ts): 손과 무기를 함께 그린 여섯 장을 차례로 넘긴다.
 // 그림은 scripts/fp/bowsheet.py가 초록 배경 한 장에서 잘라 만든다. 당긴 그림은 화살이 타격 지점을 가리키도록 놓는다.
 import { type Blow, beatOf, endOf, setMuzzle } from './fpsArms';
 import type { Clip } from './fpsClips';
@@ -7,13 +7,13 @@ import { UI } from './layout';
 
 type Ctx = CanvasRenderingContext2D;
 /** 화면 가운데에서 잰 자리 (화면 높이의 몇 배, 아래가 양수) */
-type P2 = readonly [number, number];
-type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasElement;
+export type P2 = readonly [number, number];
+export type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasElement;
 
-const cl = (u: number): number => Math.max(0, Math.min(1, u));
-const ease = (u: number): number => 1 - (1 - cl(u)) ** 3;
+export const cl = (u: number): number => Math.max(0, Math.min(1, u));
+export const ease = (u: number): number => 1 - (1 - cl(u)) ** 3;
 const soft2 = (u: number): number => cl(u) ** 2 * (3 - 2 * cl(u));
-const mix = (a: number, b: number, u: number): number => a + (b - a) * u;
+export const mix = (a: number, b: number, u: number): number => a + (b - a) * u;
 
 export interface BowView {
   blow: Blow | null;
@@ -36,11 +36,11 @@ const MID = (key: string): P2 => (key === 'a6' ? [0.14, 0.06] : [0.3, 0.06]);
 const AIMED: P2 = [0, -0.025];
 const TIP_AT: P2 = [0.075, 0.03];
 export const hasBowSheet = (c: ReadonlyMap<string, Clip>): boolean => c.has('a1') && c.has('a4') && c.has('a5');
-type Sheet = ReadonlyMap<string, Clip>;
+export type Sheet = ReadonlyMap<string, Clip>;
 type Lie = (key: string, x: number, y: number, rot: number, k: number) => void;
 
 /** 여섯 장 가운데 하나를 겨누는 곳에서 잰 자리에 놓는 함수 */
-function layer(ctx: Ctx, w: number, h: number, name: string, c: Sheet, o: BowView, shade: Shade): Lie {
+export function layer(ctx: Ctx, w: number, h: number, name: string, c: Sheet, o: BowView, shade: Shade): Lie {
   return (key, x, y, rot, k) => {
     const f = c.get(key) ?? c.get('a1');
     if (f === undefined) return;
