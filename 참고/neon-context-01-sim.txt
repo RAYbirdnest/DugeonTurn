@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 566a837 (v8.1.5). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 50개 · 20874줄
+# neon-context-01-sim.txt · 코드 기준 커밋 2c96230 (v8.1.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 51개 · 20903줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -6643,7 +6643,7 @@ export function placeDevices(state: GameState, rng: Rng): void {
 }
 
 
-===== FILE: src/sim/duel.ts (807줄) =====
+===== FILE: src/sim/duel.ts (808줄) =====
 // 투기장 1:1 (v7.2). 두 사람이 동시에 고르고 한꺼번에 부딪힌다.
 //
 // 판 두 개를 나란히 둔다: 판마다 영웅은 자기 자신이고, 맞은편에는 상대의 그림자(몬스터 0번, kind 'rival')가 선다.
@@ -6663,7 +6663,8 @@ import { ADV_BASE_STAT, SKILLS, type ClassId, type SkillId } from './data';
 import { emptyFog } from './phases';
 import { createGame, newTurn, turnCmd } from './sim';
 import { aimBasic, aimSkill, cheb } from './shapes';
-import { josa, turnSkillId, worldTurn } from './turn';
+import { josa } from './josa';
+import { turnSkillId, worldTurn } from './turn';
 import type { AdvHero, Cmd, Dir, DuelMove, DuelView, EquipSlot, GameState, Item, Monster, PatternGrade } from './types';
 import { manhattan, pct } from './util';
 
@@ -11445,6 +11446,44 @@ export function rewardItems(state: GameState, n: number, floor: Rarity, pool: 'a
 }
 
 
+===== FILE: src/sim/josa.ts (36줄) =====
+// 받침에 맞는 조사 고르기 (v8.1.6). 「석궁(으)로」 → 「석궁으로」, 「단검을(를)」 → 「단검을」
+// 글을 쓸 때는 을(를) · 이(가) · 은(는) · 과(와) · (으)로 라고만 적으면 된다. 알림과 창과 던전 기록이 모두 fixJosa를 거친다.
+
+/** 소리의 끝: 0 받침 없음 · 1 받침 있음 · 2 ㄹ 받침 · null 읽는 법을 모른다 */
+function ending(c: string): 0 | 1 | 2 | null {
+  const n = c.charCodeAt(0) - 0xac00;
+  if (n >= 0 && n < 11172) return n % 28 === 0 ? 0 : n % 28 === 8 ? 2 : 1;
+  // 숫자: 영 일 이 삼 사 오 육 칠 팔 구
+  if (c >= '0' && c <= '9') return ([1, 2, 0, 1, 0, 0, 1, 2, 2, 0] as const)[Number(c)];
+  // 영문 이름: 엘 엠 엔으로 끝나는 말만 받침으로 읽는다
+  if (/[a-z]/i.test(c)) return /l/i.test(c) ? 2 : /[mn]/i.test(c) ? 1 : 0;
+  return null;
+}
+/** 닫는 따옴표와 괄호는 건너뛰고 앞 글자를 본다 */
+const CLOSERS = '」』"”\'’)\\]';
+const TAIL = new RegExp(`(\\S)[${CLOSERS}]*$`);
+const MARK = new RegExp(`([^\\s${CLOSERS}])([${CLOSERS}]*)(이\\(가\\)|을\\(를\\)|은\\(는\\)|과\\(와\\)|\\(으\\)로)`, 'g');
+
+/** 낱말에 조사를 붙인다. yes 받침이 있을 때 · no 없을 때 */
+export function josa(word: string, yes: string, no: string): string {
+  const c = TAIL.exec(word)?.[1];
+  const e = c === undefined ? null : ending(c);
+  return word + (e === null || e === 0 || (e === 2 && yes === '으로') ? no : yes);
+}
+
+/** 다 쓴 글에서 을(를) 같은 표기를 하나로 고른다. 읽는 법을 모르는 글자 뒤는 그대로 둔다 */
+export function fixJosa(s: string): string {
+  if (!s.includes('(')) return s;
+  return s.replace(MARK, (all: string, c: string, close: string, j: string) => {
+    const e = ending(c);
+    if (e === null) return all;
+    if (j === '(으)로') return `${c}${close}${e === 1 ? '으로' : '로'}`;
+    return c + close + (e === 0 ? j[2] : j[0]);
+  });
+}
+
+
 ===== FILE: src/sim/monsters.ts (57줄) =====
 // 몬스터 정의 찾기. 결투장 고스트(rival)는 판마다 상대 장비로 만든 정의를 GameState에 들고 있다.
 // 등급(일반·엘리트·나이트메어)은 기본 정의에 배율을 곱한 정의로 바꿔서 돌려준다 (엘리트·나이트메어는 이름 앞에 등급이 붙는다).
@@ -13615,7 +13654,7 @@ export function chooseRoom(state: GameState, site: Site, opt: number): boolean {
       const a = ARENA[opt];
       d.tier = opt;
       d.foes = call(state, a.n, a.elite);
-      say(state, `영혼 투기장: ${a.n === 1 ? '강한 영혼 하나' : `영혼 ${a.n}`}이(가) 나타났다. 모두 쓰러뜨리세요`);
+      say(state, `영혼 투기장: ${a.n === 1 ? '강한 영혼 하나' : `영혼 ${a.n}마리`}이(가) 나타났다. 모두 쓰러뜨리세요`);
       return true;
     }
     case 'furnace': {
@@ -14749,8 +14788,9 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
 }
 
 
-===== FILE: src/sim/sim.ts (1313줄) =====
+===== FILE: src/sim/sim.ts (1309줄) =====
 import { stepRooms } from './rooms';
+import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
 import { deed } from './deeds';
 import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
@@ -15839,11 +15879,6 @@ function notifyMates(state: GameState, type: 'warn' | 'party', text: string): vo
   state.squad.forEach((p, i) => {
     if (i !== state.me && !p.gone) p.events.push({ type, text });
   });
-}
-
-/** 「블라드이(가)」 → 「블라드가」 */
-function fixJosa(s: string): string {
-  return s.replace(/([가-힣])(이\(가\)|을\(를\)|은\(는\))/g, (_, c: string, j: string) => c + ((c.charCodeAt(0) - 0xac00) % 28 !== 0 ? j[0] : j[2]));
 }
 
 /** 「4.8초」 → 「5턴」 (한 턴 = 1초 분량) */
@@ -17492,7 +17527,7 @@ import { createRng, type Rng } from './rng';
 import { contractStep } from './run';
 import type { MonsterKind } from './data';
 import type { GameState, Monster, Room } from './types';
-import { josa } from './turn';
+import { josa } from './josa';
 import { manhattan, pct } from './util';
 import { revealAround } from './vision';
 import { monsterAt } from './world';
@@ -18144,7 +18179,7 @@ export function torchAhead(state: GameState): number {
 }
 
 
-===== FILE: src/sim/tricks.ts (193줄) =====
+===== FILE: src/sim/tricks.ts (194줄) =====
 // 새 몬스터의 행동 (v7.0): 되살리기 · 땅속 이동 · 반격 자세 · 치고 빠지기 · 분열 · 종말 세기. turn.ts와 combat.ts가 부른다.
 import { deed } from './deeds';
 import { isBlockingTile, TURN_TICKS } from './constants';
@@ -18153,7 +18188,8 @@ import { toughen } from './floors';
 import { heroAt } from './heroes';
 import { defOf } from './monsters';
 import { roleOf } from './roles';
-import { aimAt, freeTile, josa, maxWinds, stepBest, strike } from './turn';
+import { josa } from './josa';
+import { aimAt, freeTile, maxWinds, stepBest, strike } from './turn';
 import type { GameState, Monster, TurnWind } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight } from './vision';
@@ -18339,10 +18375,11 @@ export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
 }
 
 
-===== FILE: src/sim/turn.ts (1064줄) =====
+===== FILE: src/sim/turn.ts (1059줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { josa } from './josa';
 import { flankShove, hazardBehindHero, shoveHero, shoveOf } from './shove';
 import { deed } from './deeds';
 import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
@@ -18387,12 +18424,6 @@ export const aimAt = (state: GameState): { who?: number } => (state.squad === nu
 
 /** 싸움이 끝난 뒤 한 턴에 회복하는 체력 % */
 const REST_PCT = 1;
-
-/** 받침에 맞는 조사 */
-export function josa(word: string, yes: string, no: string): string {
-  const c = word.charCodeAt(word.length - 1) - 0xac00;
-  return word + (c >= 0 && c < 11172 && c % 28 !== 0 ? yes : no);
-}
 
 function over(state: GameState): boolean {
   return state.phase === 'dead' || state.phase === 'escaped';
