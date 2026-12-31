@@ -132,7 +132,7 @@ interface Act {
   t: number;
   color: string;
 }
-const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 560, chest: sceneMs('chest') };
+const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 900, chest: sceneMs('chest') };
 type Swing = Blow & { kind: SwingKind };
 
 let owner: GameState | null = null;
@@ -1993,6 +1993,8 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
       dy += (act.kind === 'use' ? 1.3 : 0.62) * k;
       dx += 0.08 * k;
+    } else if (act.kind === 'load' && idKey !== null && twoHands(idKey)) {
+      // 크랭크를 감고 볼트를 얹는 그림이 따로 있다 (fpsBow.ts)
     } else if (act.kind === 'load') {
       // 석궁을 내려 시위를 당긴다: 두 번 덜컥인다
       dy += (0.08 + 0.03 * Math.abs(Math.sin(p * Math.PI * 4))) * k;
@@ -2026,6 +2028,9 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
         gy: pushY + kick * 0.05,
         glow: glowOf(id),
         soft,
+        empty: state.turn?.empty === true,
+        load: act?.kind === 'load' ? cl(act.t / ACT_MS.load) : -1,
+        now,
         tint: own && guardUp > 0.4 && kick > 0 ? { color: '#c8f4ff', alpha: kick * 0.7 } : focus ? { color: '#8fe8ff', alpha: 0.24 + 0.05 * Math.sin(now / 380) } : null,
       },
       silhouette,
