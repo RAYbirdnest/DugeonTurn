@@ -1,10 +1,10 @@
 // 손과 무기를 한 장에 그린 동작 그림 (v8.1): public/assets/fp/<이름>/<동작>.webp 을 차례로 넘긴다.
 // 그림판은 늘 1280×1024이고, 위 끝이 화면 위 끝, 화면 높이가 그림판 높이의 1/1.3이다. 빈 곳은 미리 잘라 두었고 그 자리는 fpsSpots.ts에 있다.
 // 한 손 무기 (v8.1.1): idle · guard · r1~3 · s1 여섯 장을 "쥔 곳 · 날의 기울기 · 크기"로 놓는다. 맞는 순간 날의 가운데가 타격 지점을 지나도록 손의 자리를 거꾸로 셈한다.
-// 활 a1~6 (fpsBow.ts) · 석궁과 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
+// 활과 석궁 a1~6 (fpsBow.ts) · 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
 import { assetPaths, assetUrl } from './assetUrl';
 import { type Blow, beatOf, cutAngle, endOf, type Move, setMuzzle } from './fpsArms';
-import { drawBowSheet, hasBowSheet } from './fpsBow';
+import { drawBowSheet, drawXbowSheet, hasBowSheet } from './fpsBow';
 import { SPOTS } from './fpsSpots';
 import { UI } from './layout';
 
@@ -287,7 +287,7 @@ function drawArc(ctx: Ctx, w: number, h: number, pose: (t: number) => Stand, rea
   ctx.restore();
 }
 
-// ---- 두 손으로 쏘거나 외우기 (활 · 석궁 · 책) ----------------------------------------
+// ---- 두 손으로 외우기 (책) ----------------------------------------
 
 type P2 = readonly [number, number];
 /** 장마다 움직이는 쪽 [시작 x, 시작 y, 끝 x, 끝 y, 시작 기울기, 끝 기울기] (화면 높이 · 라디안) */
@@ -321,6 +321,10 @@ export interface ClipView {
   soft: boolean;
   /** 막아 낸 순간 번쩍이거나, 기운이 어린 빛 */
   tint: { color: string; alpha: number } | null;
+  /** 석궁: 볼트가 없다 · 장전하는 중 (0~1, 아니면 -1) */
+  empty: boolean;
+  load: number;
+  now: number;
 }
 type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasElement;
 
@@ -328,7 +332,7 @@ type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasE
 export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipView, shade: Shade): boolean {
   const c = clipsOf(name);
   if (c !== null && hasBowSheet(c)) {
-    drawBowSheet(ctx, w, h, name, c, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
+    (name === 'crossbow' ? drawXbowSheet : drawBowSheet)(ctx, w, h, name, c, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
     return true;
   }
   const idle = c?.get('idle');
