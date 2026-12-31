@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 2c540e0 (v8.1.3). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 59개 · 28201줄
+# neon-context-02-render.txt · 코드 기준 커밋 51988d2 (v8.1.4). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 59개 · 28314줄
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -2689,7 +2689,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2913줄) =====
+===== FILE: src/render/fps.ts (2918줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { isRealBoss } from '../sim/boss';
@@ -2824,7 +2824,7 @@ interface Act {
   t: number;
   color: string;
 }
-const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 560, chest: sceneMs('chest') };
+const ACT_MS: Record<Act['kind'], number> = { drink: 1050, bandage: 1250, roar: 700, aura: 800, kick: 420, light: 640, use: 460, load: 900, chest: sceneMs('chest') };
 type Swing = Blow & { kind: SwingKind };
 
 let owner: GameState | null = null;
@@ -4685,6 +4685,8 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
     if (act.kind === 'drink' || act.kind === 'bandage' || act.kind === 'light' || act.kind === 'use') {
       dy += (act.kind === 'use' ? 1.3 : 0.62) * k;
       dx += 0.08 * k;
+    } else if (act.kind === 'load' && idKey !== null && twoHands(idKey)) {
+      // 크랭크를 감고 볼트를 얹는 그림이 따로 있다 (fpsBow.ts)
     } else if (act.kind === 'load') {
       // 석궁을 내려 시위를 당긴다: 두 번 덜컥인다
       dy += (0.08 + 0.03 * Math.abs(Math.sin(p * Math.PI * 4))) * k;
@@ -4718,6 +4720,9 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
         gy: pushY + kick * 0.05,
         glow: glowOf(id),
         soft,
+        empty: state.turn?.empty === true,
+        load: act?.kind === 'load' ? cl(act.t / ACT_MS.load) : -1,
+        now,
         tint: own && guardUp > 0.4 && kick > 0 ? { color: '#c8f4ff', alpha: kick * 0.7 } : focus ? { color: '#8fe8ff', alpha: 0.24 + 0.05 * Math.sin(now / 380) } : null,
       },
       silhouette,
@@ -6168,8 +6173,8 @@ function drawBowHands(ctx: Ctx, w: number, h: number, S: Set3, H: Hold, o: HandV
 }
 
 
-===== FILE: src/render/fpsBow.ts (106줄) =====
-// 활쏘기 (v8.1.3): 손과 활을 함께 그린 여섯 장을 차례로 넘긴다.
+===== FILE: src/render/fpsBow.ts (208줄) =====
+// 활(v8.1.3)과 석궁(v8.1.4): 손과 무기를 함께 그린 여섯 장을 차례로 넘긴다.
 // 그림은 scripts/fp/bowsheet.py가 초록 배경 한 장에서 잘라 만든다. 당긴 그림은 화살이 타격 지점을 가리키도록 놓는다.
 import { type Blow, beatOf, endOf, setMuzzle } from './fpsArms';
 import type { Clip } from './fpsClips';
@@ -6207,9 +6212,12 @@ const MID = (key: string): P2 => (key === 'a6' ? [0.14, 0.06] : [0.3, 0.06]);
 const AIMED: P2 = [0, -0.025];
 const TIP_AT: P2 = [0.075, 0.03];
 export const hasBowSheet = (c: ReadonlyMap<string, Clip>): boolean => c.has('a1') && c.has('a4') && c.has('a5');
+type Sheet = ReadonlyMap<string, Clip>;
+type Lie = (key: string, x: number, y: number, rot: number, k: number) => void;
 
-export function drawBowSheet(ctx: Ctx, w: number, h: number, name: string, c: ReadonlyMap<string, Clip>, o: BowView & { guard: number; gx: number; gy: number }, shade: Shade): void {
-  const lie = (key: string, x: number, y: number, rot: number, k: number): void => {
+/** 여섯 장 가운데 하나를 겨누는 곳에서 잰 자리에 놓는 함수 */
+function layer(ctx: Ctx, w: number, h: number, name: string, c: Sheet, o: BowView, shade: Shade): Lie {
+  return (key, x, y, rot, k) => {
     const f = c.get(key) ?? c.get('a1');
     if (f === undefined) return;
     // 빈 곳을 잘라 둔 그림은 자리와 배율을 fpsSpots.ts에서 읽는다
@@ -6229,6 +6237,19 @@ export function drawBowSheet(ctx: Ctx, w: number, h: number, name: string, c: Re
     }
     ctx.restore();
   };
+}
+
+export interface SheetView extends BowView {
+  guard: number;
+  gx: number;
+  gy: number;
+  /** 석궁: 볼트가 없다 · 장전하는 중 (0~1, 아니면 -1) */
+  empty: boolean;
+  load: number;
+}
+
+export function drawBowSheet(ctx: Ctx, w: number, h: number, name: string, c: Sheet, o: SheetView, shade: Shade): void {
+  const lie = layer(ctx, w, h, name, c, o, shade);
   const small = UI.touch ? 0.95 : 1;
   // 쉬는 자리: 휴대폰은 단추 위로 올린다
   const home: P2 = UI.touch ? [0, -0.17] : [0, 0];
@@ -6272,6 +6293,92 @@ export function drawBowSheet(ctx: Ctx, w: number, h: number, name: string, c: Re
   } else {
     const u = ease((at - 460) / (end - 460));
     rest('a1', mix(-0.03, 0, u), mix(-0.05, 0, u), mix(-0.06, 0, u));
+  }
+}
+
+// ---- 석궁 (v8.1.4) ---------------------------------------------------------------
+// a1 들고 있기 · a2 겨누기 · a3 쏜 직후 · a4 크랭크 감기 · a5 볼트 얹기 · a6 막기
+
+/** 겨눈 그림에서 볼트 촉의 자리 */
+const BOLT_AT: P2 = [0.074, 0.137];
+/** 빈 석궁이던 때가 지난 뒤 흐른 시간: 걷거나 막는 사이 저절로 장전되면 잠깐 내렸다 올린다 */
+let bare = false;
+let filled = -1e9;
+
+export function drawXbowSheet(ctx: Ctx, w: number, h: number, name: string, c: Sheet, o: SheetView & { now: number }, shade: Shade): void {
+  const lie = layer(ctx, w, h, name, c, o, shade);
+  const small = UI.touch ? 0.95 : 1;
+  // 휴대폰은 단추 위로, 왼쪽으로 조금 옮긴다. PC는 방아쇠를 쥔 손이 아래 막대에 가리지 않게 살짝 올린다
+  const home: P2 = UI.touch ? [-0.1, -0.17] : [0.02, -0.03];
+  const rest = (key: string, x: number, y: number, rot: number): void => lie(key, home[0] + x + o.dx, home[1] + y + o.dy, rot + o.rot, small);
+  /** 빈 석궁은 조금 내려 든다 */
+  const low = UI.touch ? 0.09 : 0.03;
+  const idle = (x: number, y: number, rot: number): void => (o.empty ? rest('a3', x + 0.02, y + low, rot + 0.04) : rest('a1', x, y, rot));
+  if (o.guard > 0.04) {
+    bare = false;
+    const k = ease(o.guard);
+    if (o.guard > 0.25) lie('a6', o.gx * 0.9 + o.dx, (UI.touch ? -0.1 : 0) + o.gy + o.dy + 0.36 * (1 - k), -0.12 * (1 - k) + o.rot, small);
+    else idle(0, 0.5 * (o.guard / 0.25), 0);
+    return;
+  }
+  const b = o.blow !== null && o.blow.mv !== 'bash' ? o.blow : null;
+  const at = b === null ? -1 : beatOf(b, b.t);
+  const end = b === null ? 0 : endOf(b.mv);
+  if (b === null || at >= end) {
+    if (o.load >= 0) {
+      bare = false;
+      loading(o.load, low, rest, o.soft);
+      return;
+    }
+    if (bare && !o.empty) filled = o.now;
+    bare = o.empty;
+    const p = cl((o.now - filled) / 420);
+    const dip = Math.sin(Math.PI * p);
+    if (p < 0.5) rest('a5', 0, 0.42 * dip, 0.06 * dip);
+    else idle(0, 0.42 * dip, 0.06 * dip);
+    return;
+  }
+  bare = false;
+  const up: P2 = UI.touch ? [-0.1, -0.1] : [0, -0.045];
+  const base: P2 = [o.aim[0] - AIMED[0] * small + up[0], o.aim[1] - AIMED[1] * small + up[1]];
+  setMuzzle(0.5 + ((base[0] + BOLT_AT[0] * small) * h) / w, 0.5 + base[1] + BOLT_AT[1] * small);
+  const shoot = (key: string, x: number, y: number, rot: number, k = 1): void => lie(key, base[0] + x, base[1] + y, rot, small * k);
+  if (at < 150) {
+    // 낮춰 든 석궁을 눈높이로 올려 겨누고, 숨을 멈춘다
+    const u = ease(at / 84);
+    const shake = at > 90 && !o.soft ? Math.sin(at / 6) * 0.0009 : 0;
+    shoot('a2', mix(0.06, 0, u), mix(0.12, 0, u) + shake, mix(0.09, 0, u), mix(0.97, 1, u));
+  } else if (at < 340) {
+    // 시위가 풀리며 뒤로 밀리고 앞이 들렸다가 가라앉는다
+    const q = at - 150;
+    const kick = Math.exp(-q / 70) * Math.sin(Math.min(Math.PI, (q + 10) / 30));
+    shoot('a3', 0.012 * kick, 0.034 * kick, 0.035 * kick, 1 + 0.045 * kick);
+  } else {
+    const u = ease((at - 340) / Math.max(1, end - 340));
+    // 빈 석궁은 그대로 내리고, 이어서 쏠 수 있으면 새 볼트를 얹는다
+    if (o.empty) rest('a3', mix(base[0] - home[0], 0.02, u), mix(base[1] - home[1], low, u), mix(0, 0.04, u));
+    else if (at < 340 + (end - 340) * 0.72) rest('a5', 0.03 * (1 - u), 0.24 * (1 - u), 0.05 * (1 - u));
+    else rest('a1', 0, -0.02 * (1 - u), 0);
+  }
+}
+
+/** 장전: 크랭크를 두 바퀴 감고 볼트를 얹는다 */
+function loading(p: number, low: number, rest: (key: string, x: number, y: number, rot: number) => void, soft: boolean): void {
+  if (p < 0.12) {
+    const u = ease(p / 0.12);
+    rest('a3', 0.02 * (1 - u), mix(low, 0.14, u), mix(0.04, 0.02, u));
+  } else if (p < 0.6) {
+    const v = (p - 0.12) / 0.48;
+    const turn = v * Math.PI * 4;
+    const k = (soft ? 0.5 : 1) * Math.min(1, v * 6, (1 - v) * 6);
+    rest('a4', 0.007 * Math.cos(turn) * k, 0.1 * (1 - ease(v * 5)) + 0.011 * Math.sin(turn) * k, 0.012 * Math.sin(turn) * k);
+  } else if (p < 0.9) {
+    const v = (p - 0.6) / 0.3;
+    const press = v > 0.55 ? Math.sin(Math.PI * cl((v - 0.55) / 0.3)) : 0;
+    rest('a5', 0.02 * (1 - ease(v * 3)), 0.05 * (1 - ease(v * 3)) + 0.012 * press, 0);
+  } else {
+    const u = ease((p - 0.9) / 0.1);
+    rest('a1', 0, 0.04 * (1 - u), 0.02 * (1 - u));
   }
 }
 
@@ -7348,14 +7455,14 @@ export function castImpacts(v: CastView): number {
 }
 
 
-===== FILE: src/render/fpsClips.ts (513줄) =====
+===== FILE: src/render/fpsClips.ts (517줄) =====
 // 손과 무기를 한 장에 그린 동작 그림 (v8.1): public/assets/fp/<이름>/<동작>.webp 을 차례로 넘긴다.
 // 그림판은 늘 1280×1024이고, 위 끝이 화면 위 끝, 화면 높이가 그림판 높이의 1/1.3이다. 빈 곳은 미리 잘라 두었고 그 자리는 fpsSpots.ts에 있다.
 // 한 손 무기 (v8.1.1): idle · guard · r1~3 · s1 여섯 장을 "쥔 곳 · 날의 기울기 · 크기"로 놓는다. 맞는 순간 날의 가운데가 타격 지점을 지나도록 손의 자리를 거꾸로 셈한다.
-// 활 a1~6 (fpsBow.ts) · 석궁과 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
+// 활과 석궁 a1~6 (fpsBow.ts) · 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
 import { assetPaths, assetUrl } from './assetUrl';
 import { type Blow, beatOf, cutAngle, endOf, type Move, setMuzzle } from './fpsArms';
-import { drawBowSheet, hasBowSheet } from './fpsBow';
+import { drawBowSheet, drawXbowSheet, hasBowSheet } from './fpsBow';
 import { SPOTS } from './fpsSpots';
 import { UI } from './layout';
 
@@ -7638,7 +7745,7 @@ function drawArc(ctx: Ctx, w: number, h: number, pose: (t: number) => Stand, rea
   ctx.restore();
 }
 
-// ---- 두 손으로 쏘거나 외우기 (활 · 석궁 · 책) ----------------------------------------
+// ---- 두 손으로 외우기 (책) ----------------------------------------
 
 type P2 = readonly [number, number];
 /** 장마다 움직이는 쪽 [시작 x, 시작 y, 끝 x, 끝 y, 시작 기울기, 끝 기울기] (화면 높이 · 라디안) */
@@ -7672,6 +7779,10 @@ export interface ClipView {
   soft: boolean;
   /** 막아 낸 순간 번쩍이거나, 기운이 어린 빛 */
   tint: { color: string; alpha: number } | null;
+  /** 석궁: 볼트가 없다 · 장전하는 중 (0~1, 아니면 -1) */
+  empty: boolean;
+  load: number;
+  now: number;
 }
 type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasElement;
 
@@ -7679,7 +7790,7 @@ type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasE
 export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipView, shade: Shade): boolean {
   const c = clipsOf(name);
   if (c !== null && hasBowSheet(c)) {
-    drawBowSheet(ctx, w, h, name, c, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
+    (name === 'crossbow' ? drawXbowSheet : drawBowSheet)(ctx, w, h, name, c, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
     return true;
   }
   const idle = c?.get('idle');
@@ -9236,7 +9347,7 @@ export function patternHelp(family: ClassId): { guard: string; finish: string } 
 }
 
 
-===== FILE: src/render/fpsSpots.ts (128줄) =====
+===== FILE: src/render/fpsSpots.ts (130줄) =====
 // 동작 그림이 1280x1024 그림판에서 차지하는 자리 (왼쪽 위 끝, 픽셀). scripts/fp/build.py가 만든다: 손으로 고치지 않는다
 export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'arcaneWand/guard': [333, 227],
@@ -9254,11 +9365,13 @@ export const SPOTS: Readonly<Record<string, readonly [number, number]>> = {
   'chest/1': [214, 247],
   'chest/2': [165, 123],
   'chest/3': [145, -43],
-  'crossbow/b1': [342, 351],
-  'crossbow/b2': [333, 359],
-  'crossbow/b3': [286, 236],
-  'crossbow/guard': [-320, -5],
-  'crossbow/idle': [557, 417],
+  'crossbow/a1': [-86, 96],
+  'crossbow/a2': [-167, 122],
+  'crossbow/a3': [-186, 22],
+  'crossbow/a4': [-225, -3],
+  'crossbow/a5': [-198, 37],
+  'crossbow/a6': [-375, -185],
+  'crossbow/unit': [906, 0],
   'crystalStaff/guard': [323, 202],
   'crystalStaff/idle': [758, 38],
   'crystalStaff/r1': [600, -129],
