@@ -3,23 +3,20 @@
 import os,sys
 ROOT=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,ROOT); ASSETS=os.path.join(ROOT,'../../public/assets/')
 import json,re,shutil
-import numpy as np; from PIL import Image; import compose,bows,shields,book,chest,archer,bowsheet
+import numpy as np; from PIL import Image; import compose,bows,shields,chest,archer,bowsheet
 R=ASSETS+'fp/'; want=sys.argv[1].split(',') if len(sys.argv)>1 and sys.argv[1]!='all' else None; only=sys.argv[2].split(',') if len(sys.argv)>2 else None
 TS=os.path.join(ROOT,'../../src/render/fpsSpots.ts')
 SPOT=dict(re.findall(r"'([\w/]+)': (\[-?\d+, -?\d+\])",open(TS).read())) if os.path.exists(TS) else {}
 def save(n,k,a,x=320,y=420):
     """빈 곳을 잘라 저장하고, 잘라 낸 자리(1280x1024 그림판에서의 왼쪽 위)를 적어 둔다. x · y: 그림판 왼쪽과 위에 더 둔 자리"""
     os.makedirs(R+n,exist_ok=True); im=Image.fromarray((np.clip(a,0,1)*255).astype(np.uint8)); b=im.getchannel('A').point(lambda v:255 if v>6 else 0).getbbox(); im.crop(b).save(f'{R}{n}/{k}.webp',quality=82,method=4); SPOT[f'{n}/{k}']=f'[{b[0]-x}, {b[1]-y}]'
-B5=['idle','b1','b2','b3','guard']; S3=['idle','guard','bash']; J=json.load(open(ROOT+'/weap.json')); two={'grimoire':book.make}; BOWS=['longbow','recurveBow','crossbow']
-for n in [x for x in J if x not in two and x not in BOWS]+list(two)+BOWS+['kiteShield','roundShield']:
+S3=['idle','guard','bash']; J=json.load(open(ROOT+'/weap.json')); SHEETS=['longbow','recurveBow','crossbow','grimoire']
+for n in [x for x in J if x not in SHEETS]+SHEETS+['kiteShield','roundShield']:
     if want and n not in want: continue
-    if only and (n in two or n in BOWS or 'Shield' in n): continue
+    if only and (n in SHEETS or 'Shield' in n): continue
     if not only: shutil.rmtree(R+n,ignore_errors=True)
-    if n in two:
-        bows.CX=.1
-        for k in B5: save(n,k,two[n](n,k))
-    elif n in BOWS:
-        # 손과 활(석궁)을 함께 그린 여섯 장 (자리는 겨누는 곳에서 잰다)
+    if n in SHEETS:
+        # 손과 활(석궁 · 책)을 함께 그린 여섯 장 (자리는 겨누는 곳에서 잰다)
         for k in [k for k in SPOT if k.startswith(n+'/')]: del SPOT[k]
         o,u=bowsheet.make(n); SPOT[f'{n}/unit']=f'[{round(u)}, 0]'
         for k,(p,(x,y)) in o.items(): save(n,k,p,-x,-y)

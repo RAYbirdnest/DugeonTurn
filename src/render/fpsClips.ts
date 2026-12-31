@@ -1,9 +1,10 @@
 // 손과 무기를 한 장에 그린 동작 그림 (v8.1): public/assets/fp/<이름>/<동작>.webp 을 차례로 넘긴다.
 // 그림판은 늘 1280×1024이고, 위 끝이 화면 위 끝, 화면 높이가 그림판 높이의 1/1.3이다. 빈 곳은 미리 잘라 두었고 그 자리는 fpsSpots.ts에 있다.
 // 한 손 무기 (v8.1.1): idle · guard · r1~3 · s1 여섯 장을 "쥔 곳 · 날의 기울기 · 크기"로 놓는다. 맞는 순간 날의 가운데가 타격 지점을 지나도록 손의 자리를 거꾸로 셈한다.
-// 활과 석궁 a1~6 (fpsBow.ts) · 책 b1~3 · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
+// 활과 석궁 a1~6 (fpsBow.ts) · 책 a1~6 (fpsBook.ts) · 방패 idle/guard/bash · 물건 chest/1~3 · 맨손 hand/reach. 그림이 없는 무기는 fpsArms.ts가 예전처럼 그린다.
 import { assetPaths, assetUrl } from './assetUrl';
 import { type Blow, beatOf, cutAngle, endOf, type Move, setMuzzle } from './fpsArms';
+import { drawBookSheet } from './fpsBook';
 import { drawBowSheet, drawXbowSheet, hasBowSheet } from './fpsBow';
 import { SPOTS } from './fpsSpots';
 import { UI } from './layout';
@@ -60,7 +61,7 @@ export function clipsOf(name: string): Clips | null {
 /** 두 손으로 드는 무기인가 (활 · 석궁 · 책) */
 export const twoHands = (name: string): boolean => {
   const c = clipsOf(name);
-  return c !== null && (c.has('b1') || c.has('a1'));
+  return c !== null && c.has('a1');
 };
 /** 그림이 있는데 아직 받는 중이다: 이때는 예전 방식으로 그리지 않는다 (모습이 바뀌어 보이지 않게) */
 export function clipsPending(name: string): boolean {
@@ -287,22 +288,12 @@ function drawArc(ctx: Ctx, w: number, h: number, pose: (t: number) => Stand, rea
   ctx.restore();
 }
 
-// ---- 두 손으로 외우기 (책) ----------------------------------------
+// ---- 무기를 든 손 ----------------------------------------
 
 type P2 = readonly [number, number];
-/** 장마다 움직이는 쪽 [시작 x, 시작 y, 끝 x, 끝 y, 시작 기울기, 끝 기울기] (화면 높이 · 라디안) */
-const BOTH_GO = [[0, 0.07, 0, 0, 0, 0], [0, 0, 0.012, 0.014, 0, 0.012], [0, -0.03, 0, 0.03, -0.03, 0.02]] as const;
-/** 장이 바뀌는 때. 시위를 놓는(주문이 나가는) 때는 150이다 */
-const BOTH_CUTS = [56, 150, 330];
-
 /** 무기 그림판은 가운데보다 조금 오른쪽, 방패 그림판은 왼쪽에 놓는다 */
 const ARM_X = 0.1;
 const armX = (): number => ARM_X - (UI.touch ? 0.09 : 0);
-/** 화면 가운데에서 잰 자리(화면 높이의 몇 배)를 무기 그림판과 같은 자리 · 크기로 옮긴다 */
-function spotOf(w: number, h: number, q: P2): [number, number] {
-  const s = size();
-  return [w / 2 + (armX() + (q[0] - ARM_X) * s) * h, (TALL * s - lift() + (q[1] + 0.5 - TALL) * s) * h];
-}
 const SHIELD_X = -0.35;
 
 export interface ClipView {
@@ -332,12 +323,12 @@ type Shade = (key: string, img: HTMLCanvasElement, color: string) => HTMLCanvasE
 export function drawClip(ctx: Ctx, w: number, h: number, name: string, o: ClipView, shade: Shade): boolean {
   const c = clipsOf(name);
   if (c !== null && hasBowSheet(c)) {
-    (name === 'crossbow' ? drawXbowSheet : drawBowSheet)(ctx, w, h, name, c, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
+    (name === 'crossbow' ? drawXbowSheet : name === 'grimoire' ? drawBookSheet : drawBowSheet)(ctx, w, h, name, c, { ...o, aim: o.aim ?? [0, -0.04] }, shade);
     return true;
   }
   const idle = c?.get('idle');
   if (c === null || idle === undefined) return false;
-  return c.has('b1') ? drawBoth(ctx, w, h, name, c, idle, o, shade) : drawOne(ctx, w, h, name, c, o, shade);
+  return drawOne(ctx, w, h, name, c, o, shade);
 }
 
 /** 한 손 무기 */
@@ -401,52 +392,6 @@ function drawOne(ctx: Ctx, w: number, h: number, name: string, c: Clips, o: Clip
 }
 const swing3 = (cut: Cut): 'dip' | 'ease' => (cut === 's' || cut === 'm' ? 'ease' : SWINGS[cut].back);
 
-/** 두 손 무기 */
-function drawBoth(ctx: Ctx, w: number, h: number, name: string, c: Clips, idle: Clip, o: ClipView, shade: Shade): boolean {
-  const cx = armX();
-  const rest = (dx: number, dy: number, rot: number, key: string, f: Clip): void => {
-    // 휴대폰에서는 몬스터를 가리지 않게 낮춰 든다
-    const low = UI.touch && key === 'idle' ? 0.13 : 0;
-    const at: Put = { cx: cx + low * 0.6, dx: o.dx + dx, dy: o.dy + dy + low, rot: o.rot + rot };
-    put(ctx, w, h, f, at);
-    if (o.tint !== null) put(ctx, w, h, { ...f, img: stretch(shade(`fp:${name}:${key}`, f.img, o.tint.color), f) }, { ...at, alpha: o.tint.alpha });
-  };
-  const guard = c.get('guard');
-  if (o.guard > 0.04 && guard !== undefined) {
-    const k = ease(o.guard);
-    if (o.guard > 0.3) rest(o.gx * 0.9, o.gy + 0.34 * (1 - k), -0.1 * (1 - k), 'guard', guard);
-    else rest(0, 0.5 * (o.guard / 0.3), 0, 'idle', idle);
-    return true;
-  }
-  const b = o.blow;
-  if (b === null || b.mv === 'bash') {
-    rest(b === null ? 0 : 0.05, b === null ? 0 : 0.1, 0, 'idle', idle);
-    return true;
-  }
-  const at = beatOf(b, b.t);
-  const [ox, oy] = spotOf(w, h, [0.03, 0.09]);
-  setMuzzle(ox / w, oy / h);
-  const i = BOTH_CUTS.findIndex((t) => at < t);
-  const last = BOTH_CUTS[BOTH_CUTS.length - 1];
-  const f = c.get(`b${(i < 0 ? BOTH_CUTS.length : i + 1)}`) ?? idle;
-  if (i >= 0) {
-    const from = i === 0 ? 0 : BOTH_CUTS[i - 1];
-    const u = cl((at - from) / (BOTH_CUTS[i] - from));
-    const k = i === 1 ? u : ease(u);
-    const [x0, y0, x1, y1, r0, r1] = BOTH_GO[i];
-    put(ctx, w, h, f, { cx, dx: o.dx + mix(x0, x1, k), dy: o.dy + mix(y0, y1, k), rot: o.rot + mix(r0, r1, k) });
-    return true;
-  }
-  const u = cl((at - last) / Math.max(1, endOf(b.mv) - last));
-  if (u < 0.34) {
-    const [, , x1, y1, , r1] = BOTH_GO[2];
-    put(ctx, w, h, f, { cx, dx: o.dx + x1, dy: o.dy + y1 + 0.75 * (u / 0.34) ** 2, rot: o.rot + r1 });
-    return true;
-  }
-  const v = ease((u - 0.34) / 0.66);
-  rest(0, 0.7 * (1 - v), 0.12 * (1 - v), 'idle', idle);
-  return true;
-}
 /** 물들인 그림은 작게 만들어 두므로 원래 크기로 늘린 자리에 놓는다 */
 const stretched = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 function stretch(img: HTMLCanvasElement, f: Clip): HTMLCanvasElement {
