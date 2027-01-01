@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 9316b26 (v8.8.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8552줄
+# neon-context-03-main.txt · 코드 기준 커밋 2d8bf9b (v9.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8561줄
 
 
-===== FILE: src/main.ts (8552줄) =====
+===== FILE: src/main.ts (8561줄) =====
 import { shovePath } from './sim/shove';
 import { isRealBoss } from './sim/boss';
 import { pushable } from './sim/terrain';
@@ -16,6 +16,8 @@ import { TRAITS } from './sim/squads';
 import { type BoonId, BOONS } from './sim/goals';
 import { assetUrl } from './render/assetUrl';
 import { MONSTERS } from './sim/data';
+import { costNow, costText, hasMomentum, momentumOf } from './sim/momentum';
+import { momentumHelp } from './render/momentumUi';
 import { beginRecords, claimFeats, emptyRecords, featReady, noteDuel, titleText, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
 import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
 import { createFaceUi, drawFaces, hitFaces, type FaceInfo } from './render/faceUi';
@@ -765,7 +767,7 @@ function toggleSkill(id: SkillId): void {
   } else if (mage) {
     if (cur.length >= SCROLLBOOK_SLOTS) return void toast(`스크롤북이 가득 찼다 (${SCROLLBOOK_SLOTS}칸) · 등록한 주문을 눌러 먼저 빼세요`, 'err');
     next = [...cur, id];
-    toast(`스크롤북 ${next.length}번에 등록: ${sk.name} · 쿨 ${(sk.cd / 10).toFixed(0)}턴`, 'ok');
+    toast(`스크롤북 ${next.length}번에 등록: ${sk.name} · ${costText(id)}`, 'ok');
   } else if (cur.length >= 2) {
     // 둘 다 차 있으면 두 번째 칸을 바꾼다
     next = [cur[0], id];
@@ -2516,7 +2518,7 @@ function pressSkill(act: TurnAction | 'wait', code: string | null, pointerId: nu
       return;
     }
   }
-  if (id === undefined || !free || (act === 'classSkill2' && state.hero.classId === 'mage') || (state.hero.skillCds[id] ?? 0) > 0) return turnAct(act);
+  if (id === undefined || !free || (act === 'classSkill2' && state.hero.classId === 'mage') || (state.hero.skillCds[id] ?? 0) > 0 || ((state.hero.mods?.bloodPricePct ?? 0) <= 0 && costNow(state, id, CLASS_SKILLS.mage.includes(id)) > momentumOf(state.hero))) return turnAct(act);
   aimHold = { act: act as SkillAct, code, pointer: pointerId, since: performance.now(), x0: x, y0: y, x, y, moved: false };
 }
 
@@ -2969,6 +2971,7 @@ const GROUND_TIP: Readonly<Record<string, string>> = {
   bell: '종: 울리면 나를 모르는 적이 종 앞으로 몰려온다. 함정 곁으로 꾀어 보세요',
   tablet: '새긴 지도: 바라보고 읽으면 둘레와 계단이 지도에 표시됩니다',
   crack: '금 간 벽: 때리거나 걷어차면 무너진다. 뒤에 숨은 방이 있습니다',
+  momentum: '기세: 기본 공격과 막기로 마름모를 모아 스킬에 씁니다. 다섯 칸이 가득 차면 다음 스킬이 폭발합니다. 마름모를 누르면 자세한 설명이 나와요',
   calm: '적이 아직 나를 모른다. 등 뒤에서 치면 피해가 두 배입니다. 어두운 곳에서는 눈에 잘 띄지 않아요',
   shove: '밀쳐 내기: 큰 몬스터의 큰 기술에 맞으면 뒤로 밀려난다. 피하거나 막으면 버팁니다. 나도 적을 구덩이나 화로로 걷어찰 수 있어요',
   bossKick: '휘청이는 보스: 바로 앞에서 걷어차면 함께 달려들어 부딪힐 때까지 밀어붙입니다. 벽보다 화로 · 구덩이 · 기둥이 훨씬 아파요',
@@ -3026,6 +3029,7 @@ function terrainTips(): void {
   if (!seen.includes('shove') && state.turn.winds.some((w) => shovePath(state, w) !== null) && tell('shove')) return;
   for (const q of state.sites) if (isRoomKind(q.kind) && Math.max(Math.abs(q.x - h.x), Math.abs(q.y - h.y)) <= 3 && isVisible(state, q.x, q.y) && tell('hall')) return;
   if (state.goal !== undefined && state.goal.done !== true && state.goal.spots.some((q) => isVisible(state, q.x, q.y)) && tell('goal')) return;
+  if (!seen.includes('momentum') && state.turn.fighting && hasMomentum(state) && tell('momentum')) return;
   if (!seen.includes('calm') && state.monsters.some((m) => m.alive && !m.active && m.mood !== undefined && isVisible(state, m.x, m.y))) tell('calm');
 }
 
@@ -5058,6 +5062,11 @@ canvas.addEventListener('pointerdown', (e) => {
   if (state.duel === undefined && L.potion !== null && inRect(L.potion, x, y)) return useItem('potion');
   if (L.swap !== null && inRect(L.swap, x, y)) {
     pending.push({ kind: 'swap' });
+    return;
+  }
+  if (hasMomentum(state) && inRect(L.momentum, x, y)) {
+    haptic('tap');
+    for (const line of momentumHelp(state)) tipToast(line);
     return;
   }
   if (state.turn !== undefined) {

@@ -10,6 +10,7 @@ import { stageFloor, topple } from './bossStage';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { allOver, eachHero, heroAt } from './heroes';
 import { addChest } from './inventory';
+import { gainMomentum } from './momentum';
 import { defOf } from './monsters';
 import { createRng, type Rng } from './rng';
 import { contractStep } from './run';
@@ -547,6 +548,7 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
     for (let k = 0, n = kickFar(m); k < n && m.alive; k++) {
       if (pushMonster(state, m, dx, dy) === 'stopped') {
         if (t.rush !== undefined) t.rush.at = (m.y + dy) * state.width + m.x + dx;
+        gainMomentum(state, 1);
         break;
       }
       if (!rush) continue;

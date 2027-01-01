@@ -14,6 +14,7 @@ import {
 import {
   CLASS_SKILL_LEVELS, CLASS_SKILLS, isBowWeapon, CLASSES, DEBUFF_LABEL, DMG_COLOR, FAMILY_NAME, POISON_MAX_STACKS, SKILL_IDS, SKILLS, SPELL_ELEMENT, SLOW_PCT, WEAKEN_PCT, WEAPONS, skillCoef, skillCoefParts, skillDmgType, skillFamily, type ClassId, type DebuffKind, type DebuffSpec, type DmgType, type Grade, type ItemId, type SkillId, type WeaponDef,
 } from './data';
+import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, MOMENTUM_CD_PCT, MOMENTUM_START, MOMENTUM_WAYS, momentumOf } from './momentum';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
 import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow, recomputeHero } from './inventory';
 import { addTrainXp } from './camp';
@@ -49,11 +50,11 @@ function powerBonusOf(h: Hero, dmgType: DmgType): number {
   return (dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct) + (h.camp?.powerPct ?? 0) + (h.blessPct ?? 0);
 }
 
-/** 재주의 쿨타임 감소를 적용한 실제 쿨타임 */
-export function effectiveCd(h: Hero, id: SkillId): number {
+/** 재주의 쿨타임 감소를 적용한 실제 쿨타임. full: 기세를 쓰지 않는 곳(투기장 · 싸움 밖의 응급 처치)은 줄이지 않는다 */
+export function effectiveCd(h: Hero, id: SkillId, full = false): number {
   const spell = h.classId === 'mage' && CLASS_SKILLS.mage.includes(id) ? (h.mods?.spellCdrPct ?? 0) : 0;
   const cycle = (h.pkRun?.fams?.length ?? 0) >= 5 ? (h.mods?.familyCyclePct ?? 0) : 0;
-  return Math.max(1, pct(SKILLS[id].cd, Math.max(10, 100 - h.derived.cdrPct - spell - cycle)));
+  return Math.max(1, pct(pct(SKILLS[id].cd, full ? 100 : MOMENTUM_CD_PCT), Math.max(10, 100 - h.derived.cdrPct - spell - cycle)));
 }
 
 /**
@@ -174,9 +175,12 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       if (fam !== null && fam !== h.classId && !spellbladeSkill(h, id)) return { label: s.name, ok: false, note: `${FAMILY_NAME[fam]} 필요` };
     }
     const outOfRange = d < s.minRange || d > s.maxRange;
-    if (h.skillCds[id] > 0) {
+    const need = costNow(state, id, CLASS_SKILLS.mage.includes(id));
+    const short = need > momentumOf(h);
+    if (h.skillCds[id] > 0 || short) {
       const price = cls ? (h.mods?.bloodPricePct ?? 0) : 0;
       if (price > 0 && !outOfRange) return { label: s.name, ok: true, note: `체력 -${Math.max(1, pct(h.maxHp, price))}` };
+      if (h.skillCds[id] <= 0) return { label: s.name, ok: false, note: `기세가 모자란다 (${momentumOf(h)}/${need}). 기본 공격과 막기로 모으자` };
       return { label: s.name, ok: false, note: `${((h.skillCds[id] * TICK_MS) / 1000).toFixed(1)}초` };
     }
     if (outOfRange) return { label: s.name, ok: false, note: `거리 ${s.minRange}~${s.maxRange}만` };
@@ -383,7 +387,7 @@ export function takeHit(state: GameState, dmg: number, attacker?: Monster): bool
     hurtHero(state, now);
     if (now > 0) perkOnHurt(state);
   }
-  if (rawHit > 0 && h.hp > 0 && inCombat(state) && h.classId === 'barbarian') {
+  if (rawHit > 0 && h.hp > 0 && inCombat(state) && h.classId === 'barbarian' && !hasMomentum(state)) {
     const prev = h.rage ?? 0;
     h.rage = Math.min(100, prev + 20);
     if (prev < 100 && h.rage >= 100) log(state, 'perk', '분노 100! 다음 스킬이 광전사 폭주로 발동한다');
@@ -771,7 +775,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
     case 'weaponSkill': {
       const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? equippedClassSkill(h, 0) : equippedClassSkill(h, 1);
       if (id === undefined) return;
-      if (h.skillCds[id] > 0) {
+      if (h.skillCds[id] > 0 || costNow(state, id, CLASS_SKILLS.mage.includes(id)) > momentumOf(h)) {
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
         h.hp = Math.max(1, h.hp - cost);
         perkPaidHp(state, cost);
@@ -913,7 +917,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       const melee = isMeleeBasic ? evalMeleeAttack(meleeScore, h.classId) : null;
       if (melee?.grade === 'perfect' && h.classId === 'rogue') h.nextCrit = true;
       const meleeMult = melee !== null ? melee.mult : 100;
-      const effBasicPct = pct(distMult, meleeMult);
+      const effBasicPct = pct(pct(distMult, meleeMult), hasMomentum(state) ? BASIC_PCT[h.classId] : 100);
       const basicPoise = melee?.grade === 'perfect' ? (h.classId === 'warrior' ? 11 : 8) : melee?.grade === 'whiff' ? 2 : 5;
       const basicLabel =
         melee === null
@@ -951,7 +955,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
         }
         heroStrike(state, enc, target, w.damage, pct(200, effBasicPct), basicPoise, `${w.name} 처형 일격`, { extraPct: artFx.extraPct, pierceGuard: artFx.pierceGuard, opener, dmgType });
       } else heroStrike(state, enc, target, w.damage, effBasicPct, basicPoise, melee?.grade === 'perfect' ? basicLabel : `${w.name} 공격`, { extraPct: artFx.extraPct, pierceGuard: artFx.pierceGuard, opener, dmgType });
-      if (inCombat(state)) {
+      if (inCombat(state) && !hasMomentum(state)) {
         const bonus = melee?.bonusRes === true ? 1 : 0;
         if (h.classId === 'warrior') h.shieldMarks = Math.min(3, (h.shieldMarks ?? 0) + 1 + bonus);
         else if (h.classId === 'barbarian') h.rage = Math.min(100, (h.rage ?? 0) + 15 + bonus * 15);
@@ -979,7 +983,10 @@ function useHeroSkill(
   const dmgType = skillDmgType(id);
   const runeMult = rune !== null ? rune.mult : 100;
   const castMult = rune !== null ? rune.mult : melee !== null ? melee.mult : 100;
-  h.skillCds[id] = effectiveCd(h, id);
+  const mo = hasMomentum(state);
+  const burst = bursts(state, id);
+  payMomentum(state, id, burst);
+  h.skillCds[id] = effectiveCd(h, id, !mo);
   if (hasActiveArtifact(state, 'chronosHourglass')) {
     const used = h.artCounters?.chronosHourglass ?? 0;
     if (used < 2) {
@@ -1012,7 +1019,22 @@ function useHeroSkill(
   let meleePierce = false;
   let barbFrenzyBurst = false;
   let rogueBurst = false;
-  if (h.classId === 'warrior' && (h.shieldMarks ?? 0) > 0) {
+  if (burst) {
+    // 기세 폭발: 무기 계열마다 다르게 터진다
+    extra += h.classId === 'rogue' ? 35 : h.classId === 'mage' ? 60 : 45;
+    if (h.classId === 'warrior') meleePoiseMult += 60;
+    if (h.classId === 'warrior' || h.classId === 'ranger') meleePierce = true;
+    if (h.classId === 'barbarian') barbFrenzyBurst = true;
+    if (h.classId === 'rogue') {
+      h.nextCrit = true;
+      h.rogueEvade = true;
+      rogueBurst = true;
+    }
+    if (h.classId === 'mage') h.skillCds[id] = Math.floor(h.skillCds[id] / 2);
+    log(state, 'perk', `기세 폭발! ${MOMENTUM_WAYS[h.classId].full}`);
+  } else if (mo) {
+    // 기세가 가득 차지 않았으면 그냥 쓴다
+  } else if (h.classId === 'warrior' && (h.shieldMarks ?? 0) > 0) {
     const marks = h.shieldMarks ?? 0;
     h.shieldMarks = 0;
     extra += marks * 15;
@@ -1083,15 +1105,15 @@ function useHeroSkill(
   if (barbFrenzyBurst) {
     if (first.alive) debuffMonster(state, first, { kind: 'bleed', ticks: 40, power: 4 });
     h.combatGauge = Math.min(GAUGE_MAX, Math.max(h.combatGauge, Math.floor(GAUGE_MAX / 2)));
-  } else if (h.classId === 'barbarian') {
+  } else if (h.classId === 'barbarian' && !mo) {
     h.rage = Math.min(100, (h.rage ?? 0) + 15);
   }
   if (rogueBurst && first.alive) {
     debuffMonster(state, first, { kind: 'poison', ticks: 40, power: 3 }, 2);
-  } else if (!classSkill && h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) {
+  } else if (!mo && !classSkill && h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) {
     h.comboMarks = (h.comboMarks ?? 0) + 1;
   }
-  if (melee?.bonusRes === true && inCombat(state)) {
+  if (!mo && melee?.bonusRes === true && inCombat(state)) {
     if (h.classId === 'warrior' && (h.shieldMarks ?? 0) < 3) h.shieldMarks = (h.shieldMarks ?? 0) + 1;
     else if (h.classId === 'barbarian') h.rage = Math.min(100, (h.rage ?? 0) + 15);
     else if (h.classId === 'rogue' && (h.comboMarks ?? 0) < 3) h.comboMarks = (h.comboMarks ?? 0) + 1;
@@ -1111,6 +1133,13 @@ function useHeroSkill(
   skillSpecialPost(state, enc, id, first);
   if (!inCombat(state)) return;
   skillAfter(state, enc, s, first, runeMult, rune?.grade === 'perfect');
+}
+
+/** 스킬 값을 치른다: 가득 찼으면 모두, 모자라면(피의 대가) 있는 만큼 */
+function payMomentum(state: GameState, id: SkillId, burst: boolean): void {
+  const h = state.hero;
+  if (!hasMomentum(state)) return;
+  h.momentum = burst ? 0 : Math.max(0, momentumOf(h) - costNow(state, id, CLASS_SKILLS.mage.includes(id)));
 }
 
 function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId], target: Monster, runeMult = 100, perfectRune = false): void {
@@ -1642,6 +1671,7 @@ function perkOnDefense(state: GameState, grade: Grade): void {
 /** 처치할 때 (광신 · 사냥의 열기 · 연쇄 처치) */
 function perkOnKill(state: GameState): void {
   const h = state.hero;
+  if (h.classId === 'barbarian' && h.hp > 0) gainMomentum(state, 2);
   const m = h.mods;
   if (m === undefined || h.hp <= 0) return;
   const run = runOf(h);
@@ -1990,7 +2020,8 @@ function forceSwap(state: GameState): void {
 /** 때리지 않고 쓴 스킬(빈 돌진 · 바닥에 놓기)의 쿨타임을 매긴다 */
 export function payCooldown(state: GameState, id: SkillId): void {
   const h = state.hero;
-  h.skillCds[id] = effectiveCd(h, id);
+  payMomentum(state, id, false);
+  h.skillCds[id] = effectiveCd(h, id, !hasMomentum(state));
   const k = skOf(h);
   k.used = (k.used ?? 0) + 1;
 }
@@ -2017,7 +2048,7 @@ export function soloFirstAid(state: GameState): boolean {
   }
   const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, s.healPct ?? 0)));
   h.hp += amt;
-  h.skillCds.advFirstAid = effectiveCd(h, 'advFirstAid');
+  h.skillCds.advFirstAid = effectiveCd(h, 'advFirstAid', true);
   log(state, 'item', `${s.name}: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: s.name } });
   return true;
 }
@@ -2289,9 +2320,10 @@ function bossHooks(state: GameState, enc: Encounter, m: Monster): Parameters<typ
   };
 }
 
-/** 피하거나 막았을 때 무기 자원 +1 */
-function defenseResource(state: GameState): void {
+/** 피하거나 막았을 때 기세 +1 (완벽한 막기 +2 · 검으로 막으면 하나 더) */
+function defenseResource(state: GameState, n: number, blocked: boolean): void {
   const h = state.hero;
+  if (hasMomentum(state)) return gainMomentum(state, n + (blocked && h.classId === 'warrior' ? 1 : 0));
   if (h.classId === 'warrior') h.shieldMarks = Math.min(3, (h.shieldMarks ?? 0) + 1);
   else if (h.classId === 'barbarian') h.rage = Math.min(100, (h.rage ?? 0) + 20);
   else if (h.classId === 'rogue') h.comboMarks = Math.min(3, (h.comboMarks ?? 0) + 1);
@@ -2321,7 +2353,7 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
     if (w !== undefined) {
       perkOnDefense(state, grade);
       if (guard) {
-        defenseResource(state);
+        defenseResource(state, 1, true);
         addTrainXp(state, 'reflex', 2);
       }
     }
@@ -2362,7 +2394,7 @@ export function turnDodge(state: GameState, m: Monster, w: TurnWind, blocked = f
     if (!inCombat(state)) return;
     perkOnDefense(state, 'perfect');
     addTrainXp(state, 'reflex', 4);
-    defenseResource(state);
+    defenseResource(state, blocked ? 2 : 1, blocked);
     if ((h.mods?.shadowDodge ?? 0) > 0) h.nextCrit = true;
     onBossCheckResolved(state, enc, m, c, 'perfect', 0, false, bossHooks(state, enc, m));
     if (!inCombat(state) || !m.alive) return;
@@ -2491,6 +2523,7 @@ export function turnFightStart(state: GameState, leader: Monster): void {
   h.openerReady = true;
   h.once = [];
   h.artCounters = {};
+  h.momentum = Math.max(MOMENTUM_START, h.momentum ?? 0);
   const run = (h.pkRun ??= {});
   if (t !== undefined) {
     if ((h.mods?.firstStrike ?? 0) > 0) t.bonus += GAUGE_MAX;
@@ -2512,6 +2545,7 @@ export function turnFightEnd(state: GameState): void {
   h.shieldMarks = 0;
   h.rage = 0;
   h.comboMarks = 0;
+  h.momentum = MOMENTUM_START;
   h.rogueEvade = false;
   if (state.turn !== undefined) state.turn.bonus = 0;
 }

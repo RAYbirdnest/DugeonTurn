@@ -8,6 +8,8 @@ import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, type WeaponId, WEAPONS } from '../sim/data';
+import { hasMomentum } from '../sim/momentum';
+import { drawMomentum } from './momentumUi';
 import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, pouchGold, usedCells } from '../sim/inventory';
@@ -29,7 +31,7 @@ import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKe
 import { drawMonsterHeadToken } from './monsterImages';
 import { shapeText } from './shapeIcon';
 import { drawSpellStrip } from './scrollbook';
-import { drawFps, drawRadar, fpsAngle, fpsOpening, radarRect } from './fps';
+import { fpsSoft, drawFps, drawRadar, fpsAngle, fpsOpening, radarRect } from './fps';
 import { patternActive } from './fpsPattern';
 import { actButton } from './actButton';
 import { currentTravelPath, selectedMonster, drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
@@ -1628,6 +1630,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   if (state.turn !== undefined && info.spectating !== true) {
     drawTurnButtons(ctx, L.turn, state, info.realMs);
+    if (hasMomentum(state)) drawMomentum(ctx, L.momentum, hero, info.realMs, fpsSoft());
     drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
     drawMonsterInfo(ctx, w, h, state);
   }
@@ -1635,7 +1638,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (hero.classId === 'mage' && info.spectating !== true) {
     const far = radarRect(w, h, state.training === true);
     if (state.turn !== undefined && L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.box.x + L.hotbar.box.w, L.hotbar.box.y - 30, 32, 'right');
-    else if (state.turn !== undefined) drawSpellStrip(ctx, state, far.x - 8, Math.min(L.turn.wait.y, L.turn.kick.y) - 8, 26, 'right');
+    else if (state.turn !== undefined) drawSpellStrip(ctx, state, hasMomentum(state) ? Math.min(far.x - 8, L.momentum.x - 6) : far.x - 8, Math.min(L.turn.wait.y, L.turn.kick.y) - 8, 26, 'right');
     else if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');
     else if (L.swap !== null) drawSpellStrip(ctx, state, L.swap.x + L.swap.w, L.interact.y - 8, 30, 'right');
   }

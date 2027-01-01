@@ -503,6 +503,8 @@ export interface Hero {
   artCounters?: Partial<Record<ArtifactId, number>>;
   /** 다음 공격이 치명타 (그림자 회피·도전자) */
   nextCrit: boolean;
+  /** 기세 0~5 (v9.0, momentum.ts). 아래 세 가지 자원은 투기장에서만 쓴다 */
+  momentum?: number;
   /** 전사 고유 자원: 방패 각인 (0~3중첩 · 중첩당 피해감소 4% · 스킬 사용 시 소모해 피해/무력화 증폭, 3중첩 방어무시) */
   shieldMarks?: number;
   /** 바바리안 고유 자원: 분노 (0~100 · 50+ 광폭화 피해+18%/무력화+15% · 100 스킬 사용 시 폭주 +35%/출혈/게이지 50% 환급) */

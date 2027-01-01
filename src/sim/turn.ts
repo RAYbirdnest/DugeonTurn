@@ -15,6 +15,7 @@ import { contractStep } from './run';
 import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDone } from './bossStage';
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
+import { BOW_FAR, BOW_NEAR, gainMomentum, MOMENTUM_START } from './momentum';
 import { defOf } from './monsters';
 import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
@@ -262,6 +263,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
     t.sneak = undefined;
   });
   if (!acted) return false;
+  if (unaware) gainMomentum(state, 1);
   t.acted = true;
   cast();
   if (real)
@@ -443,6 +445,7 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   // 화살 여러 발은 나눠 맞고, 연달아 찌르는 무기는 같은 적을 이어 때린다
   const blows = S.kind === 'spread' ? Array.from({ length: S.n ?? 1 }, (_, k) => list[k % list.length]) : list.flatMap((m) => Array.from({ length: S.hits ?? 1 }, () => m));
   const ending = finish !== undefined && list.some(finishable);
+  const sore = (lead.debuffs ?? []).some((d) => d.ticks > 0 && (d.kind === 'poison' || d.kind === 'bleed'));
   let acted = false;
   for (const want of blows) {
     if (over(state)) break;
@@ -469,10 +472,18 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   if (S.fire === true) for (const i of aim.tiles) ignite(state, i);
   if (aim.tiles.length > 1) for (const i of aim.tiles) lightBarrel(state, i, 1);
   if (acted) t.bonus += gain;
+  if (acted) gainMomentum(state, basicGain(state, cheb(lead.x, lead.y, h.x, h.y), list.length, sore) + (sneaks.size > 0 ? 1 : 0));
   for (const m of wasGroggy) turnFinisher(state, m);
   if (S.bash !== undefined && focus && !over(state)) pushAll(state, list.filter((m) => m.alive), S.bash, h.x, h.y);
   if (shields.length > 0) state.events.push({ type: 'info', text: '방패에 막혔다! 대각선이나 옆에서 치세요' });
   return acted;
+}
+
+/** 기본 공격이 맞았을 때 쌓이는 기세: 무기 계열마다 빨리 쌓는 법이 다르다 */
+function basicGain(state: GameState, d: number, n: number, sore: boolean): number {
+  const cls = state.hero.classId;
+  if (cls === 'ranger') return d >= BOW_FAR ? 0 : d <= BOW_NEAR ? 2 : 1;
+  return (cls === 'mage' && n >= 2) || (cls === 'rogue' && sore) ? 2 : 1;
 }
 
 function sneakHit(state: GameState, m: Monster): void {
@@ -938,6 +949,7 @@ function settleFight(state: GameState): void {
     t.fighting = false;
     turnFightEnd(state);
   }
+  if (!t.fighting) h.momentum = MOMENTUM_START;
   // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
   if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n));
 }
