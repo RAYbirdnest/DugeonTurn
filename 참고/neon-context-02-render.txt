@@ -1,11 +1,12 @@
-# neon-context-02-render.txt · 코드 기준 커밋 9316b26 (v8.8.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 66개 · 30163줄
+# neon-context-02-render.txt · 코드 기준 커밋 2d8bf9b (v9.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 67개 · 30305줄
 
 
-===== FILE: src/render/actButton.ts (221줄) =====
+===== FILE: src/render/actButton.ts (231줄) =====
 // 전투 단추 한 벌 (v8.5): 공격 · 스킬 · 막기 · 차기 · 교체 · 물약 · 지도 · 가방이 모두 같은 틀을 쓴다.
 // 그림이 칸을 채우고, 아래 띠에 이름, 왼쪽 위에 키, 오른쪽 위에 개수, 쓴 뒤에는 남은 턴만큼 어둠이 걷힌다.
 import { lookupIconKey, lookupItemImage, type ItemIconKey } from './itemImages';
 import { fontPx, type Rect, UI } from './layout';
+import { drawCost } from './momentumUi';
 import { drawSkillIcon, type SkillIconId } from './skillIcons';
 import { fit, font, gradV, pressFx, roundRect, T, txt } from './theme';
 
@@ -27,6 +28,8 @@ export interface ActOpts {
   main?: boolean;
   /** 지금 쓸 수 없다 (물약 0개, 빈 칸) */
   off?: boolean;
+  /** 스킬에 드는 기세 · 지금 가진 기세 · 가득 차서 폭발한다 (v9.0) */
+  cost?: { need: number; have: number; burst: boolean };
   /** 둘레를 밝히는 빛깔 */
   ring?: string;
   /** 방금 다시 쓸 수 있게 됐다 1 → 0 */
@@ -112,6 +115,7 @@ function nameLines(ctx: Ctx, label: string, w: number, size: number, max: number
 export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
   const cd = o.cd ?? 0;
   const off = o.off === true;
+  const short = o.cost !== undefined && o.cost.need > o.cost.have;
   const inner = { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
   const main = o.main === true;
   ctx.save();
@@ -129,6 +133,11 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
   if (off) ctx.globalAlpha = 0.34;
   const drew = o.pic !== undefined && paintPic(ctx, inner, o.pic, main);
   ctx.globalAlpha = 1;
+  if (short && cd <= 0) {
+    // 기세가 모자란다: 그림을 가라앉힌다
+    ctx.fillStyle = 'rgba(10,8,6,0.56)';
+    ctx.fillRect(inner.x, inner.y, inner.w, inner.h);
+  }
   if (cd > 0) {
     // 남은 만큼 어둡게: 위에서부터 시계 방향으로 걷힌다
     ctx.fillStyle = 'rgba(8,6,4,0.3)';
@@ -155,7 +164,7 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
       ctx.fillRect(inner.x, top - band * 0.7, inner.w, band * 0.7 + 0.5);
       ctx.fillStyle = 'rgba(8,6,4,0.76)';
       ctx.fillRect(inner.x, top, inner.w, band);
-      const color = off || cd > 0 ? '#a99b80' : main ? '#ffe6a4' : '#f4e9cf';
+      const color = off || cd > 0 || short ? '#a99b80' : main ? '#ffe6a4' : '#f4e9cf';
       lines.forEach((l, i) => txt(ctx, l, r.x + r.w / 2, top + band / 2 + 0.5 + (i - (lines.length - 1) / 2) * (px + 1), size, color, { align: 'center', bold: true, baseline: 'middle', maxPx: max }));
     } else {
       const big = main ? 17 : 13;
@@ -177,7 +186,7 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
   ctx.lineWidth = main ? 2.4 : 1.6;
   roundRect(ctx, r.x + 1, r.y + 1, r.w - 2, r.h - 2, RAD - 1);
   ctx.stroke();
-  const glow = (o.ready ?? 0) > 0 ? '#ffe6a0' : o.ring;
+  const glow = (o.ready ?? 0) > 0 && !short ? '#ffe6a0' : o.ring;
   if (glow !== undefined) {
     const a = o.ring !== undefined ? 1 : (o.ready ?? 0);
     ctx.strokeStyle = glow;
@@ -191,6 +200,7 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
+  if (o.cost !== undefined) drawCost(ctx, r.x + r.w - 4, r.y + 4, o.cost.need, o.cost.have, Math.max(3.4, Math.min(5, r.h * 0.07)), o.cost.burst);
   if (o.count !== undefined) chip(ctx, o.count, r.x + r.w - 4, r.y + 4, 'right', off ? '#b0a080' : '#fff0c4', r.h);
   if (!UI.touch && o.key !== undefined && o.key !== '') chip(ctx, o.key, r.x + 4, r.y + 4, 'left', T.goldHi, r.h);
   ctx.restore();
@@ -3467,7 +3477,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (3019줄) =====
+===== FILE: src/render/fps.ts (3021줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { isRealBoss } from '../sim/boss';
@@ -3648,6 +3658,8 @@ let soft = false;
 export function setFpsSoft(v: boolean): void {
   soft = v;
 }
+/** 옵션의 「효과 약하게」 */
+export const fpsSoft = (): boolean => soft;
 /** 지금 공격하면 닳을 체력 (몬스터 번호 → 피해, v6.8) */
 let foresee: Forecast = new Map();
 export function setForecast(v: Forecast): void {
@@ -5766,7 +5778,7 @@ function healGlow(ctx: CanvasRenderingContext2D, p: number, act: Act): void {
 export function radarRect(w: number, h: number, low = false): Rect {
   const top = (UI.touch ? 100 : 96) + (low ? 82 : 0);
   // 터치: 오른쪽 아래 버튼 줄에 닿지 않을 만큼만
-  const s = UI.touch ? Math.min(112, Math.max(72, exploreLayout(w, h).turn.wait.y - top - 8)) : Math.min(168, h * 0.24);
+  const s = UI.touch ? Math.min(112, Math.max(72, exploreLayout(w, h).turn.wait.y - top - 32)) : Math.min(168, h * 0.24);
   return { x: w - s - 10, y: top, w: s, h: s };
 }
 
@@ -15966,7 +15978,7 @@ export function drawItemIcon(ctx: CanvasRenderingContext2D, r: Rect, baseId: str
 }
 
 
-===== FILE: src/render/layout.ts (230줄) =====
+===== FILE: src/render/layout.ts (237줄) =====
 // 화면 배치. 렌더러와 입력(버튼 영역)이 같은 값을 쓴다.
 import type { Dir } from '../sim/types';
 
@@ -16060,6 +16072,8 @@ export interface ExploreLayout {
   hotbar: Hotbar | null;
   /** 턴제 던전: 공격 · 스킬 · 기다리기 */
   turn: TurnButtons;
+  /** 기세 칸 (v9.0) */
+  momentum: Rect;
 }
 
 export interface TurnButtons {
@@ -16138,6 +16152,8 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
       dpad: null,
       hotbar: hb,
       turn: { basic: at(0), skill1: at(1), skill2: at(2), weapon: at(3), wait: at(4), kick: at(5) },
+      // 공격 단추의 왼쪽 곁. 자리가 없으면 아래 막대 위로
+      momentum: ax - 10 - (hb.box.x + hb.box.w) >= 146 ? { x: ax - 10 - 134, y: ay + ab - 30, w: 134, h: 26 } : { x: ax - 10 - 134, y: hb.box.y - 34, w: 134, h: 26 },
     };
   }
   const pad = 12;
@@ -16160,12 +16176,15 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const map = small(4);
   // 상호작용: 오른쪽 위 작은 지도의 왼쪽 옆 (지도를 덮지 않게)
   const interact = { x: w - 130 - (b * 2 + gap), y: swap.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
+  // 기세: 윗줄 바로 위 오른쪽 끝 (작은 지도 아래)
+  const mr = w >= 620 ? w - pad : turn.kick.x - gap;
+  const momentum = { x: mr - 118, y: small(0).y - 27, w: 118, h: 22 };
   const th = Math.round(key * 1.7);
   const area = { x: pad + tw + 8, y: h - pad - size, w: size, h: size };
   const ty = area.y + (size - th) / 2;
   const turnL = { x: pad, y: ty, w: tw, h: th };
   const turnR = { x: area.x + size + 8, y: ty, w: tw, h: th };
-  return { map, bag, potion, swap, sprint: null, interact, turn, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key, turnL, turnR }, hotbar: null };
+  return { map, bag, potion, swap, sprint: null, interact, turn, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key, turnL, turnR }, hotbar: null, momentum };
 }
 
 /** 탐험 화면 왼쪽 위 얼굴 판 아래 상태 줄의 y */
@@ -16198,7 +16217,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3160줄) =====
+===== FILE: src/render/lobby.ts (3161줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import { changeRect, drawChangeMark } from './faceUi';
@@ -16218,6 +16237,7 @@ import {
   type MerchantsState,
 } from '../merchants';
 import { ADV_BASE_STAT, ADV_SLOTS, ADV_STAT_MAX, FAMILY_NAME, skillFamily, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
+import { costText } from '../sim/momentum';
 import { skillDamage } from '../sim/combat';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey, type Stats } from '../sim/stats';
 import type { AdventurerSave } from '../adventurer';
@@ -17482,7 +17502,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
       const sk = SKILLS[tip.id];
       const coef = skillCoefParts(tip.id).map((p) => p.text).join(' · ');
       titleStr = `직업 스킬 ${tip.slot} · ${sk.name}`;
-      subStr = `${coef !== '' ? `${coef} · ` : ''}쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${shapeText(tip.id)}`;
+      subStr = `${coef !== '' ? `${coef} · ` : ''}${costText(tip.id)} · ${shapeText(tip.id)}`;
       descStr = sk.desc ?? '';
     } else {
       const pd = perkDef(tip.id);
@@ -18115,7 +18135,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     const segs: Seg[] = [{ t: `${sk.name}  `, c: on ? T.goldHi : T.text, bold: true }];
     skillCoefParts(sid).forEach((p, k) => segs.push({ t: `${k > 0 ? ' · ' : ''}${p.text}`, c: p.color, bold: true }));
     if (dmg !== '') segs.push({ t: `  ${dmg}`, c: T.text, bold: true });
-    segs.push({ t: ` · 쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${shapeText(sid)}`, c: T.textSub });
+    segs.push({ t: ` · ${costText(sid)} · ${shapeText(sid)}`, c: T.textSub });
     const isz = Math.max(20, Math.min(r.h - 8, (UI.compact ? 34 : 44) * s));
     const ic: Rect = { x: r.x + 8 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
     let textX = r.x + 10 * s;
@@ -18411,7 +18431,7 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
     const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${on && fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub, sid);
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${on && fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}${costText(sid)} · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub, sid);
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }
@@ -19467,6 +19487,118 @@ export function drawLobbyBg(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.restore();
   }
   return true;
+}
+
+
+===== FILE: src/render/momentumUi.ts (110줄) =====
+// 기세 칸 (v9.0): 전투 단추 곁의 마름모 다섯 개. 쌓이면 톡 튀어 오르고, 가득 차면 붉게 달아오른다.
+import { MOMENTUM_MAX, MOMENTUM_WAYS, momentumOf } from '../sim/momentum';
+import type { GameState, Hero } from '../sim/types';
+import type { Rect } from './layout';
+import { roundRect, txt } from './theme';
+
+type Ctx = CanvasRenderingContext2D;
+
+const POP_MS = 320;
+const GOLD = '#ffc04a';
+const HOT = '#ff8a3c';
+/** 지난번에 그린 값과 바뀐 때 */
+let shown = { n: -1, from: 0, at: -9999 };
+
+function gem(ctx: Ctx, cx: number, cy: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx + r * 0.82, cy);
+  ctx.lineTo(cx, cy + r);
+  ctx.lineTo(cx - r * 0.82, cy);
+  ctx.closePath();
+}
+
+/** 기세 판: 글 · 마름모 다섯 */
+export function drawMomentum(ctx: Ctx, r: Rect, h: Hero, now: number, soft: boolean): void {
+  const n = momentumOf(h);
+  if (n !== shown.n) shown = { n, from: shown.n < 0 ? n : shown.n, at: shown.n < 0 ? -9999 : now };
+  const k = soft ? 1 : Math.min(1, (now - shown.at) / POP_MS);
+  const full = n >= MOMENTUM_MAX;
+  ctx.save();
+  ctx.fillStyle = full ? 'rgba(58,22,8,0.86)' : 'rgba(12,9,6,0.76)';
+  roundRect(ctx, r.x, r.y, r.w, r.h, r.h / 2);
+  ctx.fill();
+  ctx.strokeStyle = full ? HOT : 'rgba(170,132,74,0.7)';
+  ctx.lineWidth = full ? 2 : 1.2;
+  ctx.stroke();
+  const label = full ? '폭발' : '기세';
+  txt(ctx, label, r.x + 10, r.y + r.h / 2 + 0.5, 11.5, full ? '#ffd0a0' : '#e6d2a4', { bold: true, baseline: 'middle', maxPx: r.h - 8 });
+  const x0 = r.x + 40;
+  const step = (r.w - 40 - 7) / MOMENTUM_MAX;
+  const size = Math.min(step * 0.56, r.h * 0.36);
+  const cy = r.y + r.h / 2;
+  for (let i = 0; i < MOMENTUM_MAX; i++) {
+    const cx = x0 + step * (i + 0.5);
+    gem(ctx, cx, cy, size);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(190,150,86,0.6)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    const gained = i < n && i >= shown.from;
+    const lost = i >= n && i < shown.from && k < 1;
+    if (i >= n && !lost) continue;
+    const pop = gained ? 1 + 0.9 * (1 - k) * (1 - k) : 1;
+    ctx.save();
+    if (lost) ctx.globalAlpha = (1 - k) * 0.8;
+    if (full || gained) {
+      // 번지는 빛은 두 겹 마름모로 (흐림 효과는 쓰지 않는다)
+      ctx.save();
+      ctx.globalAlpha *= full ? 0.26 : 0.34 * (1 - k);
+      gem(ctx, cx, cy, size * 1.7 * pop);
+      ctx.fillStyle = full ? HOT : GOLD;
+      ctx.fill();
+      ctx.restore();
+    }
+    gem(ctx, cx, cy, size * pop);
+    const g = ctx.createLinearGradient(cx, cy - size, cx, cy + size);
+    g.addColorStop(0, full ? '#ffe0b0' : '#fff0bc');
+    g.addColorStop(0.5, full ? HOT : GOLD);
+    g.addColorStop(1, full ? '#b83a12' : '#a8641a');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** 단추 모서리에 붙는 값: 모자라는 칸은 비어 있다. 오른쪽 위 끝 (x, y) */
+export function drawCost(ctx: Ctx, x: number, y: number, cost: number, have: number, size: number, hot: boolean): void {
+  if (cost <= 0) return;
+  const step = size * 1.5;
+  const w = step * cost + 5;
+  ctx.save();
+  ctx.fillStyle = 'rgba(8,6,4,0.8)';
+  roundRect(ctx, x - w, y, w, size * 2 + 4, 4);
+  ctx.fill();
+  for (let i = 0; i < cost; i++) {
+    gem(ctx, x - w + 2.5 + step * (i + 0.5), y + size + 2, size);
+    if (i < have) {
+      ctx.fillStyle = hot ? HOT : GOLD;
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = '#e0604a';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/** 기세 판을 눌렀을 때의 설명: 모으는 법 · 쓰는 법 · 지금 무기의 특징 */
+export function momentumHelp(state: GameState): string[] {
+  const way = MOMENTUM_WAYS[state.hero.classId];
+  return [
+    '기세: 기본 공격을 맞히거나, 예고 공격을 막거나 피하거나, 적을 걷어차 부딪히게 하면 쌓입니다. 스킬마다 정해진 만큼 씁니다',
+    `${way.name} · 빨리 모으기: ${way.fast}`,
+    `${way.name} · 다섯 칸이 가득 차면 다음 공격 스킬이 모두 쓰면서 폭발합니다: ${way.full}`,
+  ];
 }
 
 
@@ -22633,7 +22765,7 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
 }
 
 
-===== FILE: src/render/render.ts (1681줄) =====
+===== FILE: src/render/render.ts (1684줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { goalText } from '../sim/goals';
 import { fixJosa } from '../sim/josa';
@@ -22644,6 +22776,8 @@ import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, type WeaponId, WEAPONS } from '../sim/data';
+import { hasMomentum } from '../sim/momentum';
+import { drawMomentum } from './momentumUi';
 import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, pouchGold, usedCells } from '../sim/inventory';
@@ -22665,7 +22799,7 @@ import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKe
 import { drawMonsterHeadToken } from './monsterImages';
 import { shapeText } from './shapeIcon';
 import { drawSpellStrip } from './scrollbook';
-import { drawFps, drawRadar, fpsAngle, fpsOpening, radarRect } from './fps';
+import { fpsSoft, drawFps, drawRadar, fpsAngle, fpsOpening, radarRect } from './fps';
 import { patternActive } from './fpsPattern';
 import { actButton } from './actButton';
 import { currentTravelPath, selectedMonster, drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
@@ -24264,6 +24398,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   if (state.turn !== undefined && info.spectating !== true) {
     drawTurnButtons(ctx, L.turn, state, info.realMs);
+    if (hasMomentum(state)) drawMomentum(ctx, L.momentum, hero, info.realMs, fpsSoft());
     drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
     drawMonsterInfo(ctx, w, h, state);
   }
@@ -24271,7 +24406,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (hero.classId === 'mage' && info.spectating !== true) {
     const far = radarRect(w, h, state.training === true);
     if (state.turn !== undefined && L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.box.x + L.hotbar.box.w, L.hotbar.box.y - 30, 32, 'right');
-    else if (state.turn !== undefined) drawSpellStrip(ctx, state, far.x - 8, Math.min(L.turn.wait.y, L.turn.kick.y) - 8, 26, 'right');
+    else if (state.turn !== undefined) drawSpellStrip(ctx, state, hasMomentum(state) ? Math.min(far.x - 8, L.momentum.x - 6) : far.x - 8, Math.min(L.turn.wait.y, L.turn.kick.y) - 8, 26, 'right');
     else if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');
     else if (L.swap !== null) drawSpellStrip(ctx, state, L.swap.x + L.swap.w, L.interact.y - 8, 30, 'right');
   }
@@ -24864,14 +24999,16 @@ function sounds(v: RunEndView, P: Plan, t: number): void {
 }
 
 
-===== FILE: src/render/scrollbook.ts (56줄) =====
+===== FILE: src/render/scrollbook.ts (59줄) =====
 // 마법사 스크롤북: 주문 고르기 휠과 장비칸 위 쿨타임 줄.
 // 휠은 화면 가운데에 펼치고, 가운데에서 주문 쪽으로 포인터를 옮기면 그 주문이 골라진다 (그리기·판정이 같은 배치를 쓴다).
 import { effectiveCd } from '../sim/combat';
 import { TICK_MS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
+import { hasMomentum, momentumOf, skillCost } from '../sim/momentum';
 import type { GameState, Hero } from '../sim/types';
 import type { Rect } from './layout';
+import { drawCost } from './momentumUi';
 import { drawSkillIcon } from './skillIcons';
 import { roundRect, T, txt } from './theme';
 
@@ -24881,7 +25018,7 @@ function cdSec(h: Hero, id: SkillId): number {
 }
 
 /** 주문 칸 하나: 아이콘(없으면 이름 두 글자) · 쿨타임 가림막 · 고른 주문 테두리 */
-function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: Rect, selected: boolean, hover: boolean, fs: number): void {
+function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: Rect, selected: boolean, hover: boolean, fs: number, full = false): void {
   ctx.save();
   ctx.fillStyle = 'rgba(14,11,20,0.92)';
   roundRect(ctx, r.x, r.y, r.w, r.h, Math.max(3, r.w * 0.12));
@@ -24891,12 +25028,13 @@ function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: R
   }
   const left = cdSec(h, id);
   if (left > 0) {
-    const max = Math.max(1, (effectiveCd(h, id) * TICK_MS) / 1000);
+    const max = Math.max(1, (effectiveCd(h, id, full) * TICK_MS) / 1000);
     const ratio = Math.max(0, Math.min(1, left / max));
     ctx.fillStyle = 'rgba(0,0,0,0.62)';
     ctx.fillRect(r.x, r.y + r.h * (1 - ratio), r.w, r.h * ratio);
     txt(ctx, `${Math.ceil(left)}`, r.x + r.w / 2, r.y + r.h / 2 + 1, fs, '#ffffff', { align: 'center', baseline: 'middle', bold: true, shadow: true });
   }
+  if (!full) drawCost(ctx, r.x + r.w - 1, r.y + 1, skillCost(id), momentumOf(h), Math.max(2.4, r.w * 0.075), false);
   ctx.strokeStyle = hover ? T.goldHi : selected ? T.gold : 'rgba(185,160,255,0.45)';
   ctx.lineWidth = hover ? 3 : selected ? 2.2 : 1.2;
   roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, Math.max(3, r.w * 0.12));
@@ -24918,7 +25056,7 @@ export function drawSpellStrip(ctx: CanvasRenderingContext2D, state: GameState, 
   const x0 = align === 'left' ? anchorX : anchorX - total;
   const sel = hero.spellSel ?? 0;
   const fs = Math.max(9, size * 0.36);
-  list.forEach((id, i) => drawSpellCell(ctx, hero, id, { x: x0 + i * (size + gap), y: bottom - size, w: size, h: size }, i === sel, false, fs));
+  list.forEach((id, i) => drawSpellCell(ctx, hero, id, { x: x0 + i * (size + gap), y: bottom - size, w: size, h: size }, i === sel, false, fs, !hasMomentum(state)));
 }
 
 
@@ -29208,7 +29346,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (663줄) =====
+===== FILE: src/render/turnMap.ts (669줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO } from '../sim/shove';
@@ -29216,7 +29354,8 @@ import { isoldeInDark } from '../sim/boss2';
 import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
-import { SKILLS, type SkillId, WEAPONS } from '../sim/data';
+import { CLASS_SKILLS, SKILLS, type SkillId, WEAPONS } from '../sim/data';
+import { bursts, costNow, momentumOf } from '../sim/momentum';
 import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { TRAITS } from '../sim/squads';
@@ -29679,7 +29818,12 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
   drawShapeIcon(ctx, held, ic, load ? 0.35 : 1);
   const skill = (r: Rect, id: SkillId | undefined, key: string): void => {
     if (id === undefined) actButton(ctx, r, { label: '빈 칸', key, off: true });
-    else actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cdTurns(state, id), now) });
+    else {
+      const cd = cdTurns(state, id);
+      const need = costNow(state, id, CLASS_SKILLS.mage.includes(id));
+      const hot = bursts(state, id);
+      actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cd, now), ...(need > 0 ? { cost: { need, have: momentumOf(h), burst: hot } } : {}), ...(hot && cd <= 0 ? { ring: '#ff9a48' } : {}) });
+    }
   };
   skill(B.skill1, equippedClassSkill(h, 0), '3');
   if (h.classId !== 'mage') skill(B.skill2, equippedClassSkill(h, 1), '4');
@@ -29805,7 +29949,7 @@ export type TurnTutStep = 'move' | 'attack' | 'skill' | 'dodge' | 'guard' | 'fin
 export const TURN_TUT: readonly { step: TurnTutStep; title: string; pc: string; touch: string }[] = [
   { step: 'move', title: '한 칸씩 움직이기', pc: 'W A S D로 걷고 Q E로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다', touch: '방향 패드로 걷고, 패드 양옆 버튼으로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다' },
   { step: 'attack', title: '공격', pc: '허수아비에게 다가가 Space로 공격하세요. 활과 마법은 멀리서도 닿습니다', touch: '허수아비에게 다가가 「공격」을 누르세요. 활과 마법은 멀리서도 닿습니다' },
-  { step: 'skill', title: '스킬', pc: '3 · 4 · 5로 스킬을 써 보세요. 버튼의 숫자는 다시 쓸 때까지 남은 턴입니다', touch: '스킬 버튼을 눌러 보세요. 버튼의 숫자는 다시 쓸 때까지 남은 턴입니다' },
+  { step: 'skill', title: '스킬', pc: '3 · 4 · 5로 스킬을 써 보세요. 단추의 마름모만큼 「기세」를 씁니다. 기세는 공격과 막기로 모읍니다', touch: '스킬 단추를 눌러 보세요. 단추의 마름모만큼 「기세」를 씁니다. 기세는 공격과 막기로 모읍니다' },
   { step: 'dodge', title: '피하기', pc: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요', touch: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요' },
   { step: 'guard', title: '막기', pc: '빨간 칸에서 C로 막으세요. 이 무기는: ', touch: '빨간 칸에서 「막기」. 이 무기는: ' },
   { step: 'finish', title: '마무리', pc: '무력화된 적에게 다가가 Space로 공격하세요. 이 무기는: ', touch: '무력화된 적을 「공격」하세요. 이 무기는: ' },
