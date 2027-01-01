@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 109d580 (v9.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 54개 · 21560줄
+# neon-context-01-sim.txt · 코드 기준 커밋 c0efbb2 (v9.3.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 54개 · 21656줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -3052,7 +3052,7 @@ function skOf(h: Hero): SkillFx {
   return (h.sk ??= {});
 }
 
-/** 쓰기 전에 막아야 하는 조건 (짓밟기: 그로기 · 목 긋기: 시전 중) */
+/** 쓰기 전에 막아야 하는 조건 (짓밟기: 그로기 · 배후 습격: 시전 중) */
 function skillSpecialBlock(state: GameState, enc: Encounter, id: SkillId): string | null {
   const sp = SKILLS[id].special;
   const lead = state.monsters[enc.leaderId];
@@ -5199,7 +5199,7 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   dgClone: { name: '그림자 분신', cd: 100, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'clone', noHit: true, desc: '4턴 동안 상대 공격 1번을 분신이 대신 맞는다' },
   dgSwitch: { name: '바꿔치기', cd: 70, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'switch', noHit: true, desc: '쿨타임 없이 즉시 무기를 바꾸고, 다음 공격은 확정 치명타' },
   dgPickStrike: { name: '소매치기 일격', cd: 80, minRange: 1, maxRange: 1, powerPct: 100, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'pickStrike', desc: '맞히면서 상대가 가진 보물 하나를 훔친다 (전투당 1번)' },
-  dgThroat: { name: '목 긋기', cd: 80, minRange: 1, maxRange: 1, powerPct: 300, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'throat', interrupt: true, desc: '공격을 예고한 적에게만. 3칸 안에서 등 뒤로 파고들어 끊고 300%' },
+  dgThroat: { name: '배후 습격', cd: 80, minRange: 1, maxRange: 1, powerPct: 300, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'throat', interrupt: true, desc: '공격을 예고한 적에게만. 3칸 안에서 등 뒤로 파고들어 끊고 300%' },
   dgSmoke: { name: '연막탄', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'smoke', noHit: true, desc: '눈앞의 적 모두가 5턴 동안 나를 놓친다 (때리면 다시 알아챈다)' },
   dgDanse: { name: '죽음의 무도', cd: 120, minRange: 1, maxRange: 1, powerPct: 100, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, special: 'danse', desc: '이번 전투에서 쓴 스킬 하나마다 피해 +30%' },
   bwFocus: { name: '숨 고르기 조준', cd: 40, minRange: 1, maxRange: 3, powerPct: 130, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, special: 'focus', desc: '집중 1 (최대 5). 집중 5가 되면 다음 공격 확정 치명타' },
@@ -14446,7 +14446,7 @@ export function canCraftRecipe(recipe: JewelRecipe, gold: number, mats: Record<s
 }
 
 
-===== FILE: src/sim/shapes.ts (665줄) =====
+===== FILE: src/sim/shapes.ts (702줄) =====
 // 스킬의 모양 (v6.1): 어느 칸이 맞고, 내가 어디에 서게 되는지 정한다.
 // 규칙(turn.ts)과 조준 화면(fps.ts · turnMap.ts)이 이 계산 하나를 함께 쓰므로, 보이는 칸이 곧 맞는 칸이다. 상태를 바꾸지 않는다.
 import { isBlockingTile } from './constants';
@@ -14682,6 +14682,8 @@ export interface Aim {
   center: number;
   /** 쓰고 나서 내가 서 있을 칸 (움직이지 않으면 없음) */
   land?: number;
+  /** 앞에는 적이 없지만 이쪽으로 돌아서면 닿는다 */
+  turn?: Dir;
 }
 
 /** 근접 무기 범위: 검은 앞 3칸 · 도끼는 둘레 8칸 · 단검(그 밖)은 앞 1칸 */
@@ -14703,15 +14705,26 @@ function arcTiles(x: number, y: number, dir: Dir): [number, number][] {
   return [front, [front[0] + dy, front[1] + dx], [front[0] - dy, front[1] - dx]];
 }
 
-/** 사거리 안의 적: 고른 적 → 보는 쪽 → 가까운 순서 */
-export function nearestInReach(state: GameState, reach: number, target?: number): Monster | null {
+/** 바라보는 쪽에 있다: 앞으로 퍼지는 90도 (화면에 보이는 너비와 같다). 투기장은 늘 마주 본다 */
+export function inFrontOf(state: GameState, x: number, y: number, face: Dir = state.turn?.facing ?? 'down'): boolean {
+  if (state.duel !== undefined) return true;
+  const [fx, fy] = DIR_VEC[face];
+  const dx = x - state.hero.x;
+  const dy = y - state.hero.y;
+  const fwd = dx * fx + dy * fy;
+  return fwd > 0 && Math.abs(dx * fy) + Math.abs(dy * fx) <= fwd;
+}
+
+/** 사거리 안의 적: 고른 적 → 보는 쪽 → 가까운 순서. face를 주면 그쪽에 있는 적만 */
+export function nearestInReach(state: GameState, reach: number, target?: number, face?: Dir): Monster | null {
   const h = state.hero;
+  const seen = (m: Monster): boolean => face === undefined || inFrontOf(state, m.x, m.y, face);
   const want = target !== undefined ? state.monsters[target] : undefined;
-  if (want !== undefined && want.alive && isVisible(state, want.x, want.y) && cheb(want.x, want.y, h.x, h.y) <= reach) return want;
+  if (want !== undefined && seen(want) && want.alive && isVisible(state, want.x, want.y) && cheb(want.x, want.y, h.x, h.y) <= reach) return want;
   let best: Monster | null = null;
   let bd = 99;
   for (const m of state.monsters) {
-    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    if (!m.alive || !isVisible(state, m.x, m.y) || !seen(m)) continue;
     const far = cheb(m.x, m.y, h.x, h.y);
     // 보는 쪽에 있는 적을 먼저 노린다
     const [fx, fy] = DIR_VEC[state.turn?.facing ?? 'down'];
@@ -14736,7 +14749,7 @@ export function dirTo(dx: number, dy: number, keep: Dir): Dir {
 
 /**
  * 스킬이 어디에 맞는지. target은 고른 적, tile은 손으로 겨눈 칸이다.
- * 고르지 않으면 보는 쪽을 먼저, 없으면 가장 많이 맞는 쪽을 고른다.
+ * 바라보는 쪽만 맞힌다 (v9.3). 앞에 적이 없고 돌아서면 닿을 때는 turn에 그쪽을 적는다.
  */
 export const aimSkill = (state: GameState, id: SkillId, want: { target?: number; tile?: number } = {}): Aim => aimShape(state, SHAPES[id], want);
 
@@ -14764,11 +14777,33 @@ export function basicPct(state: GameState, m: Monster, lead: boolean): number {
   return Math.max(1, lead ? p : Math.floor((p * (S.rest ?? 100)) / 100));
 }
 
-/** stay: 보는 쪽에 적이 있으면 돌아서지 않는다 (기본 공격) */
+/** 바라보는 쪽에서 맞는 곳. 앞에서 못 맞히면 어느 쪽으로 돌아서야 하는지 함께 알려 준다 */
 export function aimShape(state: GameState, S: Shape, want: { target?: number; tile?: number } = {}, stay = false): Aim {
+  const facing = state.turn?.facing ?? 'down';
+  const a = aimFacing(state, S, want, stay, facing);
+  if (a.ok || state.duel !== undefined || state.turn === undefined || want.tile !== undefined || S.kind === 'self' || S.kind === 'place') return a;
+  const h = state.hero;
+  let best = 99;
+  for (const d of ALL_DIRS) {
+    if (d === facing) continue;
+    const b = aimFacing(state, S, want, stay, d);
+    const lead = b.hits[0];
+    if (!b.ok || lead === undefined) continue;
+    const far = lead.id === want.target ? -1 : cheb(lead.x, lead.y, h.x, h.y);
+    if (far < best) {
+      best = far;
+      a.turn = d;
+    }
+  }
+  return a.turn === undefined ? a : { ...a, why: '그쪽을 보고 있지 않다' };
+}
+
+/** stay: 보는 쪽에 적이 있으면 돌아서지 않는다 (기본 공격) */
+function aimFacing(state: GameState, S: Shape, want: { target?: number; tile?: number }, stay: boolean, facing: Dir): Aim {
   const h = state.hero;
   const W = state.width;
-  const facing = state.turn?.facing ?? 'down';
+  const any = state.duel !== undefined;
+  const front = (m: { x: number; y: number }): boolean => inFrontOf(state, m.x, m.y, facing);
   const at = (x: number, y: number): number => y * W + x;
   const open = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < W && y < state.height && !isBlockingTile(state.tiles[at(x, y)]);
   const free = (x: number, y: number): boolean => open(x, y) && state.collapsed[at(x, y)] !== 1 && !groundBlocked(state, at(x, y)) && monsterAt(state, x, y) === undefined && !heroAt(state, x, y);
@@ -14779,18 +14814,20 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
   };
   const near = (a: Monster, b: Monster): number => cheb(a.x, a.y, h.x, h.y) - cheb(b.x, b.y, h.x, h.y) || a.id - b.id;
   const aimed = want.tile !== undefined ? monsterAt(state, want.tile % W, Math.floor(want.tile / W)) : undefined;
-  const target = aimed?.id ?? want.target;
+  // 고른 적이 등 뒤에 있으면 앞의 적부터 친다
+  const chosen = aimed?.id ?? want.target;
+  const target = chosen !== undefined && state.monsters[chosen] !== undefined && front(state.monsters[chosen]) ? chosen : undefined;
   const spot = want.tile !== undefined && aimed === undefined ? { x: want.tile % W, y: Math.floor(want.tile / W) } : null;
-  const first = (list: Monster[]): Monster[] => list.sort((a, b) => Number(b.id === target) - Number(a.id === target) || near(a, b));
+  const first = (list: Monster[]): Monster[] => list.sort((a, b) => Number(b.id === target) - Number(a.id === target) || Number(front(b)) - Number(front(a)) || near(a, b));
   const res = (p: Partial<Aim>): Aim => ({ ok: true, why: '', dir: facing, tiles: [], hits: [], center: at(h.x, h.y), ...p });
   const no = (why: string, p: Partial<Aim> = {}): Aim => res({ ...p, ok: false, why });
   const toward = (m: { x: number; y: number }): Dir => dirTo(m.x - h.x, m.y - h.y, facing);
 
-  /** 네 방향 가운데 가장 많이 맞는 쪽 */
+  /** 바라보는 쪽을 휩쓴다 (투기장은 네 방향 가운데 가장 많이 맞는 쪽). 앞에 적이 하나는 있어야 한다 */
   const sweepDir = (tilesOf: (d: Dir) => [number, number][]): Aim => {
     let best: Aim | null = null;
     let score = -1;
-    const order: readonly Dir[] = spot !== null ? [toward(spot)] : [facing, ...ALL_DIRS.filter((d) => d !== facing)];
+    const order: readonly Dir[] = !any ? [facing] : spot !== null ? [toward(spot)] : [facing, ...ALL_DIRS.filter((d) => d !== facing)];
     for (const d of order) {
       const tiles = tilesOf(d).filter(([x, y]) => los(x, y)).map(([x, y]) => at(x, y));
       const hits = first(mobs(tiles));
@@ -14802,7 +14839,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       }
     }
     const a = best ?? res({});
-    return a.hits.length > 0 ? a : { ...a, ok: false, why: '닿는 곳에 적이 없다' };
+    return a.hits.some(front) ? a : { ...a, ok: false, why: '닿는 곳에 적이 없다' };
   };
   /** (tx, ty) 쪽으로 곧게 뻗는 칸들. 벽에서 멈춘다 */
   const ray = (tx: number, ty: number, len: number): [number, number][] => {
@@ -14822,15 +14859,15 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
   const ahead = { x: h.x + DIR_VEC[facing][0], y: h.y + DIR_VEC[facing][1] };
   /** 곧게 뻗는 스킬이 겨눌 쪽: 고른 적 · 칸이 없으면 가장 많이 꿰뚫는 쪽 */
   const rayAim = (len: number): { x: number; y: number } => {
-    if (spot !== null) return spot;
+    if (spot !== null) return front(spot) ? spot : ahead;
     const picked = target !== undefined ? state.monsters[target] : undefined;
     if (picked !== undefined && picked.alive && cheb(picked.x, picked.y, h.x, h.y) <= len && isVisible(state, picked.x, picked.y)) return picked;
-    const lead = nearestInReach(state, len);
+    const lead = nearestInReach(state, len, undefined, facing);
     if (lead === null) return ahead;
     let best: { x: number; y: number } = lead;
     let most = 0;
     for (const m of state.monsters) {
-      if (!m.alive || !isVisible(state, m.x, m.y) || cheb(m.x, m.y, h.x, h.y) > len) continue;
+      if (!m.alive || !front(m) || !isVisible(state, m.x, m.y) || cheb(m.x, m.y, h.x, h.y) > len) continue;
       const n = mobs(ray(m.x, m.y, len).map(([x, y]) => at(x, y))).length + (toward(m) === facing ? (stay ? 50 : 0.5) : 0) + (m === lead ? 0.2 : 0);
       if (n > most) {
         most = n;
@@ -14865,7 +14902,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
         const m = a.hits[0];
         return res({ dir: a.dir, tiles: [at(m.x, m.y)], hits: [m], center: at(m.x, m.y) });
       }
-      const m = nearestInReach(state, S.r, target);
+      const m = nearestInReach(state, S.r, target, facing);
       if (m === null) return no('닿는 곳에 적이 없다');
       return hop(res({ dir: toward(m), tiles: [at(m.x, m.y)], hits: [m], center: at(m.x, m.y) }));
     }
@@ -14894,7 +14931,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       const a = S.a ?? 1;
       const tiles = disc(h.x, h.y, a).filter((i) => i !== at(h.x, h.y));
       const hits = first(mobs(tiles));
-      return hits.length > 0 ? res({ tiles, hits, dir: a === 1 && !hits.some((m) => toward(m) === facing) ? toward(hits[0]) : facing }) : no('둘레에 적이 없다', { tiles });
+      return hits.some(front) ? res({ tiles, hits, dir: a === 1 && !hits.some((m) => toward(m) === facing) ? toward(hits[0]) : facing }) : no('앞에 적이 없다', { tiles });
     }
     case 'line': {
       const to = rayAim(S.r);
@@ -14906,10 +14943,10 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
     }
     case 'blast': {
       const a = S.a ?? 1;
-      let c = spot !== null && cheb(spot.x, spot.y, h.x, h.y) <= S.r && open(spot.x, spot.y) && isVisible(state, spot.x, spot.y) ? spot : null;
+      let c = spot !== null && front(spot) && cheb(spot.x, spot.y, h.x, h.y) <= S.r && open(spot.x, spot.y) && isVisible(state, spot.x, spot.y) ? spot : null;
       let lead: Monster | null = null;
       if (c === null) {
-        lead = nearestInReach(state, S.r, target);
+        lead = nearestInReach(state, S.r, target, facing);
         if (lead === null) return no('닿는 곳에 적이 없다');
         // 더 많이 휘말리는 자리로 조금 옮겨 터뜨린다 (주 대상은 늘 들어간다)
         let most = -1;
@@ -14941,7 +14978,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return res({ dir: m.dir, tiles, hits: [lead, ...mobs(tiles).filter((x) => x !== lead)], center: at(lead.x, lead.y) });
     }
     case 'chain': {
-      const lead = nearestInReach(state, S.r, target);
+      const lead = nearestInReach(state, S.r, target, facing);
       if (lead === null) return no('닿는 곳에 적이 없다');
       const hits = [lead];
       while (hits.length < (S.n ?? 3)) {
@@ -14955,8 +14992,8 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return res({ dir: toward(lead), tiles: hits.map((m) => at(m.x, m.y)), hits, center: at(lead.x, lead.y) });
     }
     case 'spread': {
-      const all = S.r === 1 ? mobs(disc(h.x, h.y, 1)) : state.monsters.filter((m) => m.alive && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r);
-      const lead = nearestInReach(state, S.r, target);
+      const all = S.r === 1 ? mobs(disc(h.x, h.y, 1)) : state.monsters.filter((m) => m.alive && front(m) && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r);
+      const lead = nearestInReach(state, S.r, target, facing);
       if (lead === null || all.length === 0) return no('닿는 곳에 적이 없다');
       const hits = [lead, ...all.filter((m) => m !== lead).sort(near)].slice(0, S.n ?? 3);
       return res({ dir: toward(lead), tiles: hits.map((m) => at(m.x, m.y)), hits, center: at(lead.x, lead.y) });
@@ -14975,10 +15012,10 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
         }
         return { land, path };
       };
-      let to: { x: number; y: number } = spot ?? ahead;
+      let to: { x: number; y: number } = spot !== null && front(spot) ? spot : ahead;
       let r = run(to);
       if (spot === null) {
-        const list = first(state.monsters.filter((m) => m.alive && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r + 1)).sort((a, b) => Number(b.id === target) - Number(a.id === target) || Number(toward(b) === facing) - Number(toward(a) === facing) || near(a, b));
+        const list = first(state.monsters.filter((m) => m.alive && front(m) && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r + 1)).sort((a, b) => Number(b.id === target) - Number(a.id === target) || Number(toward(b) === facing) - Number(toward(a) === facing) || near(a, b));
         for (const m of list) {
           const q = run(m);
           if (q.hit === m) {
@@ -15039,7 +15076,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return hits.length === 0 && end === undefined ? no('지나갈 자리가 없다', p) : res(p);
     }
     case 'leap': {
-      const lead = spot === null ? nearestInReach(state, S.r, target) : null;
+      const lead = spot === null ? nearestInReach(state, S.r, target, facing) : null;
       let land: number | undefined;
       if (lead !== null) {
         let best = 99;
@@ -15068,7 +15105,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return res({ dir: look !== undefined ? dirTo(look.x - lx, look.y - ly, facing) : dirTo(lx - h.x, ly - h.y, facing), tiles, hits, center: land, ...(land !== at(h.x, h.y) ? { land } : {}) });
     }
     case 'behind': {
-      const m = nearestInReach(state, S.r, target);
+      const m = nearestInReach(state, S.r, target, facing);
       if (m === null) return no('닿는 곳에 적이 없다');
       const bx = m.face !== undefined ? -DIR_VEC[m.face][0] : Math.sign(m.x - h.x);
       const by = m.face !== undefined ? -DIR_VEC[m.face][1] : Math.sign(m.y - h.y);
@@ -15284,7 +15321,7 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
 }
 
 
-===== FILE: src/sim/sim.ts (1329줄) =====
+===== FILE: src/sim/sim.ts (1376줄) =====
 import { stepRooms } from './rooms';
 import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
@@ -15933,10 +15970,48 @@ function loadFloor(state: GameState, floor: number): void {
   initPhases(state);
   placeTerrain(state);
   placeGoal(state);
+  coolPaths(state);
   if (state.run?.mutator === 'dark') state.doused = torchesOf(state).map((_, k) => k);
   revealByMapTable(state);
   revealAround(state);
   updateSeen(state);
+}
+
+/** 심연: 구덩이 · 폭발통과 함께 길을 막는 용암은 식혀 둔다. 어느 자리든 용암을 밟지 않고 갈 수 있다 (v9.3) */
+function coolPaths(state: GameState): void {
+  state.cooled = undefined;
+  if (state.dungeonTheme !== 'inferno') return;
+  const W = state.width;
+  const n = W * state.height;
+  const lava = (i: number): boolean => isInfernoLavaTile(state, i % W, Math.floor(i / W));
+  const from = new Int32Array(n).fill(-2);
+  const hot = new Uint8Array(n);
+  const start = state.hero.y * W + state.hero.x;
+  from[start] = -1;
+  // 용암을 가장 적게 밟는 길을 안쪽부터 넓혀 간다
+  let now = [start];
+  const cooled = new Set<number>();
+  while (now.length > 0) {
+    const later: number[] = [];
+    for (let k = 0; k < now.length; k++) {
+      const i = now[k];
+      for (const j of [i - 1, i + 1, i - W, i + W]) {
+        if (j < 0 || j >= n || from[j] !== -2 || isBlockingTile(state.tiles[j]) || solidGround(state.ground?.[j] ?? 0)) continue;
+        from[j] = i;
+        hot[j] = hot[i];
+        if (lava(j)) {
+          hot[j]++;
+          later.push(j);
+        } else {
+          now.push(j);
+          // 여기까지 오는 길의 용암을 식힌다
+          if (hot[j] > 0) for (let q = i; q >= 0; q = from[q]) if (lava(q)) cooled.add(q);
+        }
+      }
+    }
+    now = later;
+  }
+  if (cooled.size > 0) state.cooled = [...cooled];
 }
 
 /** (cx, cy) 가까이의 빈 바닥 (다른 영웅 · 몬스터 · 물건과 겹치지 않게) */
@@ -16201,6 +16276,12 @@ export function isInfernoLavaTile(state: GameState, x: number, y: number): boole
   const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
   const mod = hash % 20;
   if (mod !== 12 && mod !== 14) return false;
+  if (state.cooled?.includes(idx) === true || state.goal?.spots.some((s) => s.x === x && s.y === y) === true) return false;
+  // 좁은 길과 문 앞은 비워 둔다: 용암은 언제나 돌아서 갈 수 있다 (v9.3)
+  const room = state.roomOf[idx];
+  if (room < 0) return false;
+  const W = state.width;
+  for (const j of [idx - 1, idx + 1, idx - W, idx + W]) if (state.tiles[j] !== TILE_WALL && state.roomOf[j] !== room) return false;
   if (state.exits.some((e) => e.x === x && e.y === y)) return false;
   if (state.containers.some((c) => c.x === x && c.y === y)) return false;
   if (state.sites.some((s) => s.x === x && s.y === y)) return false;
@@ -16465,9 +16546,12 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
       t.facing = cmd.dir;
       break;
     case 'move': {
+      const faced = t.facing === cmd.dir;
       if (cmd.keep !== true) t.facing = cmd.dir;
       const [dx, dy] = DIRS[cmd.dir];
       if (monsterAt(state, h.x + dx, h.y + dy) !== undefined) {
+        // 다른 쪽을 보고 있었다: 먼저 돌아서기만 한다 (시간은 흐르지 않는다)
+        if (!faced && state.duel === undefined) break;
         // 옆걸음 · 뒷걸음으로는 공격하지 않는다
         if (cmd.keep === true && cmd.dir !== t.facing) break;
         // 몬스터 쪽으로 걸으면 공격
@@ -18919,7 +19003,7 @@ export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
 }
 
 
-===== FILE: src/sim/turn.ts (1150줄) =====
+===== FILE: src/sim/turn.ts (1160줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
@@ -18930,8 +19014,8 @@ import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHero
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
 import { SKILLS, type SkillId } from './data';
-import { aimBasic, aimSkill, ALL_DIRS, basicPct, cheb, DIR_VEC, dirTo, nearestInReach, SHAPES, WEAPON_SHAPES } from './shapes';
-import { G_BARREL, G_PIT, groundAt, groundBlocked } from './ground';
+import { aimBasic, aimSkill, ALL_DIRS, basicPct, cheb, DIR_VEC, dirTo, inFrontOf, nearestInReach, SHAPES, WEAPON_SHAPES } from './shapes';
+import { G_BARREL, G_NONE, G_PIT, groundAt, groundBlocked } from './ground';
 import { allOver, asSlot, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { contractStep } from './run';
 import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDone } from './bossStage';
@@ -19110,6 +19194,13 @@ function shareSets(state: GameState, sets: TurnSet[]): void {
 }
 
 /** 스킬을 쓴다. 모양(shapes.ts)이 정한 칸과 적에게 */
+/** 앞에는 적이 없고 다른 쪽에 있다: 때리지 않고 그쪽을 바라본다 (시간은 흐르지 않는다) */
+function lookAround(state: GameState, dir: Dir): false {
+  if (state.turn !== undefined) state.turn.facing = dir;
+  state.events.push({ type: 'info', text: '앞에 적이 없다. 적이 있는 쪽을 바라봤다' });
+  return false;
+}
+
 function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'weaponSkill', id: SkillId, target?: number, tile?: number): boolean {
   const t = state.turn;
   const h = state.hero;
@@ -19128,6 +19219,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
   };
   if (h.skillCds[id] > 0 && (action === 'weaponSkill' || (h.mods?.bloodPricePct ?? 0) <= 0)) return say(`${sk.name}: 재사용까지 ${Math.ceil(h.skillCds[id] / TURN_TICKS)}턴`);
   const aim = aimSkill(state, id, { target, tile });
+  if (!aim.ok && aim.turn !== undefined) return lookAround(state, aim.turn);
   if (!aim.ok) return say(aim.why);
   const from = h.y * W + h.x;
   let list = aim.hits;
@@ -19307,8 +19399,9 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
   if (action === 'kick') {
     const sel = target !== undefined ? state.monsters[target] : undefined;
     if (state.turn === undefined) return false;
-    if (sel !== undefined && sel.alive && manhattan(sel.x, sel.y, state.hero.x, state.hero.y) === 1) faceTo(state, sel.x, sel.y);
     const [dx, dy] = DIR_VEC[state.turn.facing];
+    // 차기도 바라보는 쪽만: 앞이 비었고 고른 적이 옆이나 뒤에 있으면 먼저 돌아선다
+    if (sel !== undefined && sel.alive && manhattan(sel.x, sel.y, state.hero.x, state.hero.y) === 1 && !inFrontOf(state, sel.x, sel.y) && monsterAt(state, state.hero.x + dx, state.hero.y + dy) === undefined && groundAt(state, state.hero.x + dx, state.hero.y + dy) === G_NONE) return lookAround(state, dirTo(sel.x - state.hero.x, sel.y - state.hero.y, state.turn.facing));
     const done = kick(state, dx, dy);
     if (done) state.hero.encounterImmune = 0;
     return done;
@@ -19346,6 +19439,7 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   const aim = aimBasic(state, { target, tile });
   if (!aim.ok) {
     if (hitScenery(state, undefined, aim.tiles)) return true;
+    if (aim.turn !== undefined) return lookAround(state, aim.turn);
     state.events.push({ type: 'info', text: aim.why });
     return false;
   }
@@ -20071,7 +20165,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1276줄) =====
+===== FILE: src/sim/types.ts (1278줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { PactHue, PactId } from './pacts';
@@ -21196,6 +21290,8 @@ export interface GameState {
   floor?: number;
   ground?: Uint8Array;
   doused?: number[];
+  /** 심연: 길을 막아서 식혀 둔 용암 칸 (v9.3) */
+  cooled?: number[];
   /** 벽 장치(devices.ts) · 가시를 멈췄다 · 몸을 녹인 화로 */
   devices?: Device[];
   spikesOff?: boolean;

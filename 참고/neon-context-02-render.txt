@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 109d580 (v9.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 68개 · 30454줄
+# neon-context-02-render.txt · 코드 기준 커밋 c0efbb2 (v9.3.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 69개 · 30638줄
 
 
 ===== FILE: src/render/actButton.ts (231줄) =====
@@ -816,7 +816,7 @@ function handGear(g: CanvasRenderingContext2D, cls: ClassId, k: Look, view: 'fro
 }
 
 
-===== FILE: src/render/assetUrl.ts (22줄) =====
+===== FILE: src/render/assetUrl.ts (33줄) =====
 /// <reference types="vite/client" />
 // 그림 주소 만들기: 파일 내용이 바뀔 때만 바뀌는 번호(?v=)를 붙인다.
 // 예전에는 배포할 때마다 번호(__BUILD_ID__)가 바뀌어, 그림이 그대로여도 배포 뒤 처음 켤 때 그림 전체(약 4MB)를 다시 받았다.
@@ -833,11 +833,22 @@ export function hasAsset(path: string): boolean {
 /** 그 폴더에 들어 있는 그림 전부 (예: 'hands/') */
 export const assetPaths = (dir: string): string[] => Object.keys(HASH).filter((p) => p.startsWith(dir));
 
-/** path: assets/ 아래 경로 (예: 'monsters/goblin.webp') */
-export function assetUrl(path: string): string {
+/** public/assets의 모든 그림 */
+export const allAssetPaths = (): string[] => Object.keys(HASH);
+
+/** 미리 받아 둔 그림: 경로 → 기기 안의 주소 (preload.ts가 채운다) */
+const local = new Map<string, string>();
+export const keepLocal = (path: string, url: string): void => void local.set(path, url);
+export const isLocal = (path: string): boolean => local.has(path);
+
+/** 인터넷의 그림 주소 */
+export function remoteUrl(path: string): string {
   const v = Object.prototype.hasOwnProperty.call(HASH, path) ? HASH[path] : __BUILD_ID__;
   return `${import.meta.env.BASE_URL}assets/${path}?v=${v}`;
 }
+
+/** path: assets/ 아래 경로 (예: 'monsters/goblin.webp'). 미리 받아 두었으면 기기 안의 것을 쓴다 */
+export const assetUrl = (path: string): string => local.get(path) ?? remoteUrl(path);
 
 
 ===== FILE: src/render/bossArt.ts (262줄) =====
@@ -3477,7 +3488,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (3028줄) =====
+===== FILE: src/render/fps.ts (3035줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { isRealBoss } from '../sim/boss';
@@ -3508,7 +3519,7 @@ import { isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { DIR_VEC, finishable, turnSkillId } from '../sim/turn';
 import { mateViews } from '../sim/party';
-import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
+import type { Cmd, Dir, GameState, MateView, Monster, TurnHit, Hero } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
 import { addCast, addSprung, castCam, castDone, castHitAt, castHoldsView, castImpacts, castItems, castMoving, clearCasts, drawCastFloor, drawCastFront, stepCasts, type CastView } from './fpsCast';
 import { knownPlace } from '../walk';
@@ -5487,9 +5498,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   const pushY = holdY;
   const holdingShield = id === shieldId;
   // 손과 무기를 한 장에 그린 그림: 든 것과 바꿔 들 것만 받아 둔다
-  const names = [...new Set(['chest', 'hand', ...h.weapons.map((x) => itemIconKey(x)).filter((x) => x !== null)])] as string[];
-  keepClips(names);
-  for (const n of names) clipsOf(n);
+  warmArms(h);
   // 상자를 여는 동안에는 두 손을 쓴다: 든 것을 내린다
   const free = act?.kind === 'chest' ? ease(cl(Math.min(act.t / 130, (ACT_MS.chest - act.t) / 60))) : 0;
   const shieldKey = shieldId === undefined ? null : itemIconKey(shieldId);
@@ -6490,6 +6499,15 @@ export function fpsTileAt(state: GameState, x: number, y: number): { x: number; 
   const tx = Math.floor(view.x - ca * BACK + (ca - sa * FOV * q) * d);
   const ty = Math.floor(view.y - sa * BACK + (sa + ca * FOV * q) * d);
   return tx < 0 || ty < 0 || tx >= state.width || ty >= state.height ? null : { x: tx, y: ty };
+}
+
+/** 든 무기마다 쓰는 손 그림의 이름 (상자 · 맨손 포함) */
+export const armsNames = (h: Hero): string[] => [...new Set(['chest', 'hand', ...h.weapons.map((x) => itemIconKey(x)).filter((x) => x !== null)])] as string[];
+/** 손 그림을 미리 펼쳐 둔다 (로비에서 다 받은 뒤) */
+export function warmArms(h: Hero): void {
+  const names = armsNames(h);
+  keepClips(names);
+  for (const n of names) clipsOf(n);
 }
 
 /** 기본 공격이 마무리가 되는 상대 (앞쪽, 무기가 닿는 거리) */
@@ -16245,7 +16263,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3161줄) =====
+===== FILE: src/render/lobby.ts (3175줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import { changeRect, drawChangeMark } from './faceUi';
@@ -16368,6 +16386,8 @@ export interface ChromeInfo {
   featReady: number;
   /** 현재 접속 중인 전체 인원 (로그인 전이면 null) */
   onlineCount?: number | null;
+  /** 던전 그림을 미리 받은 비율 0~1 (1이면 보이지 않는다) */
+  preload?: number;
   /** 파티 상태 (하위 탭 오른쪽 위 입장 버튼 동기화용) */
   party?: HomeInfo['party'];
   /** Google 로그인 여부 (false면 홈·옵션·직업 탭 우상단에 원클릭 로그인 버튼 표시) */
@@ -16535,6 +16555,12 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.fillRect(0, L.top, w, 4);
   divider(ctx, 0, L.top - 1, w, 'rgba(168,131,76,0.7)', false);
   const home = info.tab === 'home';
+  const got = info.preload ?? 1;
+  // 미리 받는 만큼 윗줄이 차오른다
+  if (got < 1) {
+    ctx.fillStyle = 'rgba(232,186,96,0.9)';
+    ctx.fillRect(0, L.top - 1.5, w * got, 2.5);
+  }
   let leftEnd: number;
   if (home) {
     leftEnd = drawBrandHeader(ctx, L, s);
@@ -16648,6 +16674,12 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.font = font(16 * s, true, false, goldMax);
   const gw = ctx.measureText(goldStr).width;
   coin(ctx, right - gw - 12 * s, cy, 7 * s);
+  if (home && got < 1) {
+    const label = `던전 그림 받는 중 ${Math.floor(got * 100)}%`;
+    const size = (UI.compact ? 11 : 12) * s;
+    ctx.font = font(size, false, false);
+    if (room - gw - 40 * s > ctx.measureText(label).width) txt(ctx, label, leftEnd + 18 * s, L.top / 2 + 1, size, T.textDim, { baseline: 'middle' });
+  }
   let accW = 0;
   if (info.account !== '' && room > 60) {
     const accStr = fit(ctx, info.account, room, 11 * s, false, false, accMax);
@@ -22300,6 +22332,160 @@ export function lookupNpcPortrait(id: MerchantId): PortraitLookup {
 export function lookupJewelerPortrait(): PortraitLookup {
   return lookup('npc_jeweler');
 }
+
+
+===== FILE: src/render/preload.ts (152줄) =====
+// 미리 내려받기 (v9.3): 로비에서 다른 일을 하는 동안 던전에서 쓸 그림을 뒤에서 조금씩 받아 둔다.
+// 지금 든 무기 · 고른 던전 것부터 받고, 나머지는 그 뒤에 받는다. 받은 것은 기기에 저장해서 다음에 켤 때는 다시 받지 않는다.
+// 그림을 쓰는 쪽은 바뀌지 않는다: assetUrl이 받아 둔 것이 있으면 기기 안의 주소를 준다. 받지 못해도 예전처럼 쓸 때 인터넷에서 받는다.
+import { bossPoolFor, monsterPoolFor, MONSTERS, type DungeonTheme, type MonsterKind } from '../sim/data';
+import { allAssetPaths, isLocal, keepLocal, remoteUrl } from './assetUrl';
+
+export interface PreloadPlan {
+  /** 지금 든 무기의 그림 이름 */
+  weapons: readonly string[];
+  theme: DungeonTheme;
+  /** 던전 안: 게임이 끊기지 않게 천천히 받는다 */
+  busy: boolean;
+  /** 든 무기 · 늘 쓰는 것 · 고른 던전의 그림을 모두 받았다 (한 번) */
+  onBasics: () => void;
+}
+
+const STORE = 'abyss-assets';
+/** 한꺼번에 받는 수: 로비 · 던전 안 */
+const LANES = 4;
+const LANES_BUSY = 1;
+const TRIES = 3;
+/** 어느 던전에서나 쓰는 것 */
+const BASE = ['hands/', 'fps/', 'fx/', 'props/', 'decor/', 'fp/hand/', 'fp/chest/'];
+/** 로비에서 필요할 때 바로 받는 것: 맨 뒤에 */
+const LAST = ['bg/', 'portraits/', 'heroes/', 'hideout/', 'items/', 'perks/', 'skills/', 'ui/'];
+
+let planOf: (() => PreloadPlan) | null = null;
+let left: string[] = [];
+let total = 0;
+let lanes = 0;
+let done = 0;
+let store: Cache | null = null;
+const fails = new Map<string, number>();
+/** 데이터를 아끼는 기기: 이번 판에 꼭 필요한 것까지만 */
+let lean = false;
+/** 받고 있는 것 · 기본을 다 받았다고 알렸다 */
+const flying = new Set<string>();
+let told = false;
+
+/** 어느 던전에나 나오는 몬스터: 이름난 적 · 미믹 · 추격자 */
+const ANYWHERE = (Object.keys(MONSTERS) as MonsterKind[]).filter((k) => MONSTERS[k].named !== undefined || k === 'mimic' || k === 'stalker');
+const kindsIn = (theme: DungeonTheme): ReadonlySet<string> => new Set<string>([...monsterPoolFor(theme), ...bossPoolFor(theme), ...ANYWHERE]);
+const kindOf = (path: string): string => path.slice('monsters/'.length).replace(/(_\w+)?\.\w+$/, '');
+
+/** 낮을수록 먼저: 0 든 무기 · 1 늘 쓰는 것 · 2 고른 던전 · 3 다른 무기 · 4 다른 던전 · 5 나머지 */
+function rank(path: string, p: PreloadPlan, here: ReadonlySet<string>): number {
+  if (p.weapons.some((w) => path.startsWith(`fp/${w}/`))) return 0;
+  if (BASE.some((d) => path.startsWith(d))) return 1;
+  if (path.startsWith(`${p.theme}/`)) return 1;
+  if (path.startsWith('monsters/')) return here.has(kindOf(path)) ? 2 : 4;
+  if (path.startsWith('fp/') || path.startsWith('held/')) return 3;
+  if (LAST.some((d) => path.startsWith(d))) return 5;
+  return 4;
+}
+
+function next(): string | null {
+  if (planOf === null || left.length === 0) return null;
+  const p = planOf();
+  const here = kindsIn(p.theme);
+  let best = -1;
+  let low = 99;
+  for (let i = 0; i < left.length; i++) {
+    const r = rank(left[i], p, here);
+    if (r < low) {
+      low = r;
+      best = i;
+      if (r === 0) break;
+    }
+  }
+  if (best < 0 || (lean && low > 2)) return null;
+  return left.splice(best, 1)[0];
+}
+
+async function fetchOne(path: string): Promise<void> {
+  const url = remoteUrl(path);
+  let res = (await store?.match(url).catch(() => undefined)) ?? null;
+  if (res === null) {
+    res = await fetch(url, { priority: 'low' } as RequestInit);
+    if (!res.ok) throw new Error(`${res.status}`);
+    // 저장 공간이 모자라면 이번에만 쓴다
+    await store?.put(url, res.clone()).catch(() => undefined);
+  }
+  const blob = await res.blob();
+  if (blob.size === 0) throw new Error('empty');
+  keepLocal(path, URL.createObjectURL(blob));
+}
+
+/** 기본이 다 모였는지 */
+function tell(): void {
+  if (told || planOf === null) return;
+  const p = planOf();
+  const here = kindsIn(p.theme);
+  if (left.some((q) => rank(q, p, here) <= 2) || [...flying].some((q) => rank(q, p, here) <= 2)) return;
+  told = true;
+  p.onBasics();
+}
+
+function pump(): void {
+  const cap = planOf?.().busy === true ? LANES_BUSY : LANES;
+  while (lanes < cap) {
+    const path = next();
+    if (path === null) return;
+    lanes++;
+    flying.add(path);
+    fetchOne(path)
+      .then(
+        () => void done++,
+        () => {
+          const n = (fails.get(path) ?? 0) + 1;
+          fails.set(path, n);
+          // 끊겼으면 잠시 뒤 다시 줄을 선다
+          if (n < TRIES) setTimeout(() => (left.push(path), pump()), 4000 * n);
+          else done++;
+        },
+      )
+      .finally(() => {
+        lanes--;
+        flying.delete(path);
+        tell();
+        pump();
+      });
+  }
+}
+
+/** 로비가 뜬 뒤 한 번 부른다 */
+export function startPreload(plan: () => PreloadPlan): void {
+  if (planOf !== null || typeof fetch === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+  planOf = plan;
+  lean = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+  left = allAssetPaths().filter((p) => !isLocal(p));
+  total = left.length;
+  const begin = (): void => {
+    // 차선이 비어 있게 되는 때(던전에서 나왔을 때 등)를 놓치지 않게 가끔 살핀다
+    setInterval(pump, 2000);
+    pump();
+  };
+  if (typeof caches === 'undefined') return begin();
+  void caches
+    .open(STORE)
+    .then(async (c) => {
+      store = c;
+      // 바뀌거나 없어진 그림은 지운다
+      const now = new Set(allAssetPaths().map((p) => new URL(remoteUrl(p), location.href).href));
+      for (const q of await c.keys()) if (!now.has(q.url)) void c.delete(q);
+    })
+    .catch(() => undefined)
+    .finally(begin);
+}
+
+/** 받은 비율 0~1 (다 받았거나 시작하지 않았으면 1) */
+export const preloadShare = (): number => (total === 0 || left.length + lanes === 0 || (lean && lanes === 0) ? 1 : done / total);
 
 
 ===== FILE: src/render/props.ts (449줄) =====
