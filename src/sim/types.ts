@@ -273,6 +273,10 @@ export interface Container {
   tier?: 'vault' | 'hidden';
   /** 시체 뒤지기(v1.3)로 이미 하나 더 꺼냈다 */
   robbed?: boolean;
+  /** 한자리에 쓰러진 시체 수 (없으면 1, v9.6.1) */
+  bodies?: number;
+  /** 그중 시체 뒤지기로 이미 살펴본 수 */
+  searched?: number;
 }
 
 /** 던전 이벤트 종류 (22종 · 스탯 조건·확률·비용 선택지) */
