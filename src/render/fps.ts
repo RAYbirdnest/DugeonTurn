@@ -16,6 +16,7 @@ import { drawFire } from './fireArt';
 import { clearAt, drawMotes, drawRim, type Mood, MOODS, softShadow } from './fpsMood';
 import { drawTorch, fineAt, type FineLight, lightAtPos, torchGlow, torchLight, torchLightFine } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
+import { decorItem, decorOf, type DecorView } from './decor';
 import { clearBossCard, drawBossAura, drawBossCard, drawPillar, noteBoss } from './bossArt';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
 import { seesMe } from '../sim/stealth';
@@ -1520,13 +1521,13 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
 // ---- 세워 그리기 ---------------------------------------------------------------
 
 /** 지도 좌표 → 화면 (z: 앞쪽 거리, x: 가운데 기준 픽셀) */
-function project(c: Cam, x: number, y: number): { x: number; z: number; foot: number; unit: number } | null {
+function project(c: Cam, x: number, y: number, near = 0.22): { x: number; z: number; foot: number; unit: number } | null {
   const dx = x - c.x;
   const dy = y - c.y;
   const det = c.px * c.sa - c.ca * c.py;
   const tx = (c.sa * dx - c.ca * dy) / det;
   const z = (-c.py * dx + c.px * dy) / det;
-  if (z < 0.22) return null;
+  if (z < near) return null;
   const S = sw / c.rw;
   return { x: (sw / 2) * (1 + tx / z), z, foot: (c.hor + (c.ph / z) * 0.47) * S, unit: (c.ph / z) * S };
 }
@@ -2641,7 +2642,12 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       } else {
         let best = -1;
         for (const it of b.items) best = Math.max(best, RARITIES.indexOf(it.rarity));
-        drawThing(ctx, c, b.x, b.y, 0.4, getDungeonImage(b.kind === 'corpse' ? 'corpse' : 'pile'), { now, alpha: full ? 1 : 0.4, ...(best >= RARITIES.indexOf('rare') ? { glow: RARITY_COLOR[RARITIES[best]] } : {}) });
+        drawThing(ctx, c, b.x, b.y, 0.4, getDungeonImage(b.kind === 'corpse' ? 'corpse' : 'pile'), {
+          now, alpha: full ? 1 : 0.4,
+          // 장식으로 놓인 뼈 더미와 헷갈리지 않게: 뒤질 것이 남았으면 은은히 빛나고 이름이 보인다
+          ...(best >= RARITIES.indexOf('rare') ? { glow: RARITY_COLOR[RARITIES[best]] } : full ? { glow: '#b89a5e' } : {}),
+          ...(full && b.kind === 'corpse' ? { label: '시체', labelColor: '#f0dfb4' } : {}),
+        });
       }
     });
   }
@@ -2704,6 +2710,17 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (Math.hypot(a.x - view.x, a.y - view.y) < 0.3) return;
     add(a.x, a.y, () => drawAlly(ctx, c, state, m, a, i, now));
   });
+  // 구석에 놓인 것과 벽에 걸린 것 (보이기만 한다)
+  const dv: DecorView = {
+    project: (x, y, near) => project(c, x, y, near),
+    z: zbuf, step: sw / c.rw, now, soft, shade: sceneLight.mood.shade,
+    lit: (x, y, z) => cl(0.26 + 0.68 * lightAt(z) + lightAtPos(sceneLight.map, sceneLight.w, sceneLight.h, x, y) * 0.48) * (0.36 + 0.64 * clearAt(sceneLight.mood, z)),
+  };
+  for (const d of decorOf(state)) {
+    if (Math.abs(d.tx - view.x) > 9 || Math.abs(d.ty - view.y) > 9) continue;
+    const it = decorItem(ctx, d, dv, w);
+    if (it !== null) items.push(it);
+  }
   const hell = state.dungeonTheme === 'inferno';
   torchesOf(state).forEach((t, i) => {
     if (Math.abs(t.x - view.x) > 9 || Math.abs(t.y - view.y) > 9) return;
