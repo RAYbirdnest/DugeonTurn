@@ -275,7 +275,7 @@ export function drawBrazier(ctx: Ctx, x: number, y: number, s: number, now: numb
     g.addColorStop(1, 'rgba(255,120,30,0)');
     ctx.fillStyle = g;
     ctx.fillRect(x - s * 1.1, top - s * 1.3, s * 2.2, s * 2.2);
-    for (const [dx, k] of [[-0.17, 0.42], [0.18, 0.46], [0, 0.66]]) drawFire(ctx, x + dx * s, top + s * 0.05, s * k * 1.15, now, seed + dx * 9, false);
+    for (const [dx, k] of [[-0.17, 0.42], [0.18, 0.46], [0, 0.66]]) drawFire(ctx, x + dx * s, top + s * 0.05, s * k * 0.86, now, seed + dx * 9, false);
   }
   const img = propImage('props/brazier.webp');
   if (img !== null) {

@@ -1,6 +1,6 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
-import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
+import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS, TILE_FLOOR } from './constants';
 import { advStyleSkills, CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
 import { canStack, cursedLuckBump, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, lootInt, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, rollItem, rollSealedBook, stackCount, stackRoom } from './items';
 import { advPerkMods, perkMods } from './perks';
@@ -11,6 +11,7 @@ import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster, OptionKey } from './types';
+import { G_STAIRS, groundAt, plainGround } from './ground';
 import { fullPact, has } from './pacts';
 import { wake } from './stealth';
 import { clamp } from './util';
@@ -459,7 +460,14 @@ export function slotsForItem(state: GameState, item: Item): EquipSlot[] {
 export function accessibleContainer(state: GameState): Container | undefined {
   if (state.phase === 'lobby') return state.containers.find((c) => c.kind === 'stash');
   const h = state.hero;
-  return state.containers.find((c) => c.kind !== 'stash' && c.x === h.x && c.y === h.y);
+  // 한 칸에 여럿이면 아직 꺼낼 것이 있는 것부터 (v9.6.1: 빈 시체가 다음 시체를 가리던 버그)
+  let first: Container | undefined;
+  for (const c of state.containers) {
+    if (c.kind === 'stash' || c.x !== h.x || c.y !== h.y) continue;
+    if (c.items.length > 0 || (c.kind === 'chest' && !c.generated)) return c;
+    first ??= c;
+  }
+  return first;
 }
 
 // ---- 장비 스탯 --------------------------------------------------------------
@@ -779,8 +787,76 @@ export function addStash(state: GameState, items: Item[]): void {
 
 export function createCorpse(state: GameState, m: Monster, items: Item[]): void {
   if (items.length === 0) return;
-  newContainer(state, 'corpse', m.x, m.y, `${defOf(state, m).name}의 시체`, items, true);
+  const def = defOf(state, m);
+  layBody(state, m.x, m.y, `${def.name}의 시체`, items, def.boss === true || def.named !== undefined);
   log(state, 'loot', `${defOf(state, m).name}의 시체에 무언가 남아 있다`);
+}
+
+/** 뒤질 것이 남은 시체 위에 또 쓰러지면 한 무더기로 모은다 (v9.6.1). lead: 무더기에 이 이름을 내건다 (보스 · 동료) */
+function layBody(state: GameState, x0: number, y0: number, label: string, items: Item[], lead = false): void {
+  const { x, y } = bodySpot(state, x0, y0);
+  const under = state.containers.find((c) => (c.kind === 'corpse' || c.kind === 'pile') && c.x === x && c.y === y && c.items.length > 0);
+  if (under === undefined) {
+    newContainer(state, 'corpse', x, y, label, items, true);
+    return;
+  }
+  for (const it of items) pushStacked(under.items, it);
+  if (under.kind === 'pile') {
+    under.kind = 'corpse';
+    under.label = label;
+    return;
+  }
+  under.searched = searchedOf(under);
+  under.bodies = (under.bodies ?? 1) + 1;
+  under.label = bodyLabel(lead ? label : under.label, under.bodies);
+}
+
+/** 「고블린의 시체 외 2구」 */
+function bodyLabel(label: string, bodies: number): string {
+  const base = label.replace(/ 외 \d+구$/, '');
+  return bodies > 1 ? `${base} 외 ${bodies - 1}구` : base;
+}
+
+/** 계단·유적·목표처럼 먼저 손이 가는 것 위에 쓰러지면 바로 옆 빈칸에 눕는다 (그 자리에서는 시체를 뒤질 수 없다) */
+function bodySpot(state: GameState, x: number, y: number): { x: number; y: number } {
+  const site = (a: number, b: number): boolean => state.sites.some((s) => s.x === a && s.y === b && !s.used);
+  const goal = (a: number, b: number): boolean => state.goal !== undefined && state.goal.done !== true && state.goal.spots.some((s) => s.x === a && s.y === b && s.done !== true);
+  const relic = (a: number, b: number): boolean => state.run?.relic?.x === a && state.run.relic.y === b;
+  const busy = (a: number, b: number): boolean => groundAt(state, a, b) === G_STAIRS || site(a, b) || goal(a, b) || relic(a, b);
+  if (!busy(x, y)) return { x, y };
+  for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const a = x + dx;
+    const b = y + dy;
+    if (a < 0 || b < 0 || a >= state.width || b >= state.height || state.tiles[b * state.width + a] !== TILE_FLOOR) continue;
+    if (!plainGround(state, a, b) || busy(a, b) || state.exits.some((e) => e.x === a && e.y === b) || state.containers.some((c) => c.kind !== 'stash' && c.x === a && c.y === b)) continue;
+    return { x: a, y: b };
+  }
+  return { x, y };
+}
+
+/** 시체 뒤지기(v1.3)로 이미 살펴본 시체 수 */
+const searchedOf = (c: Container): number => c.searched ?? (c.robbed === true ? (c.bodies ?? 1) : 0);
+
+/** 시체 뒤지기(v1.3): 시체·짐을 처음 열 때 한 구에 하나씩 더 */
+function searchBodies(state: GameState, c: Container): void {
+  if (c.kind !== 'corpse' || (state.hero.mods?.corpseLoot ?? 0) <= 0) return;
+  const bodies = c.bodies ?? 1;
+  const left = bodies - searchedOf(c);
+  if (left <= 0) return;
+  c.searched = bodies;
+  c.robbed = true;
+  for (let i = 0; i < left; i++) c.items.push(rollItem(state));
+  log(state, 'perk', `시체 뒤지기: ${left === 1 ? '하나' : `${left}개`} 더 찾았다`);
+}
+
+/** 같은 칸에 따로 놓인 것(상자 위의 시체, 떨어뜨린 짐)을 지금 여는 곳으로 모은다 (v9.6.1) */
+function gatherHere(state: GameState, c: Container): void {
+  for (const o of state.containers) {
+    if (o === c || o.kind === 'stash' || o.x !== c.x || o.y !== c.y || o.items.length === 0 || (o.kind === 'chest' && !o.generated)) continue;
+    searchBodies(state, o);
+    for (const it of o.items) pushStacked(c.items, it);
+    o.items = [];
+  }
 }
 
 export function openContainerHere(state: GameState): void {
@@ -809,19 +885,15 @@ export function openContainerHere(state: GameState): void {
       log(state, 'perk', '도굴꾼: 봉인된 서적이 하나 더 있다');
     }
   }
-  // 시체 뒤지기(v1.3): 시체·짐을 처음 열 때 하나 더
-  if (c.kind === 'corpse' && c.robbed !== true && (state.hero.mods?.corpseLoot ?? 0) > 0) {
-    c.robbed = true;
-    c.items.push(rollItem(state));
-    log(state, 'perk', '시체 뒤지기: 하나 더 찾았다');
-  }
+  searchBodies(state, c);
+  gatherHere(state, c);
   if (c.items.length > 0 || c.kind === 'chest') log(state, 'container', `${c.label}${c.items.length === 0 ? ' (비어 있다)' : ''}`);
 }
 
 export function createRemains(state: GameState, x: number, y: number, label: string, items: Item[]): void {
   const filtered = items.filter((it) => it.baseId !== 'goldPouch' && !hasSealedItem(it));
   if (filtered.length === 0) return;
-  newContainer(state, 'corpse', x, y, label, filtered, true);
+  layBody(state, x, y, label, filtered, true);
 }
 
 export function dropItemHere(state: GameState, item: Item): void {

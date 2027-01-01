@@ -2312,6 +2312,9 @@ export function radarRect(w: number, h: number, low = false): Rect {
 }
 
 /** 바닥 지형 색 (작은 지도 · 큰 지도) */
+/** 화로의 크기 (한 층 높이의 몇 배). 그림 위쪽 1/3은 비어 있다: 폭발통과 키가 비슷해야 같은 거리로 보인다 (v9.6.1) */
+const BRAZIER_SIZE = 0.72;
+
 export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8a94', [G_PIT]: '#0c0a10', [G_OIL]: '#3a3448', [G_BARREL]: '#c0482a', [G_STAIRS]: '#ffd98a', [G_BRAZIER]: '#6a5a4a', [G_BRAZIER_LIT]: '#ff9a3a', [G_PILLAR]: '#d8ccaa' };
 
 /** 보는 방향이 늘 위쪽인 작은 지도. 발밑과 등 뒤의 위험을 여기서 본다 */
@@ -2653,11 +2656,17 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       } else {
         let best = -1;
         for (const it of b.items) best = Math.max(best, RARITIES.indexOf(it.rarity));
-        drawThing(ctx, c, b.x, b.y, 0.4, getDungeonImage(b.kind === 'corpse' ? 'corpse' : 'pile'), {
+        const body = getDungeonImage(b.kind === 'corpse' ? 'corpse' : 'pile');
+        // 한자리에 여럿이 쓰러졌으면 뒤에 비켜 누운 시체도 보인다 (v9.6.1)
+        const n = full && b.kind === 'corpse' ? (b.bodies ?? 1) : 1;
+        const [fx, fy] = DIR_VEC[state.turn?.facing ?? 'down'];
+        if (n > 2) drawThing(ctx, c, b.x - fy * 0.24 + fx * 0.16, b.y + fx * 0.24 + fy * 0.16, 0.37, body, { now });
+        if (n > 1) drawThing(ctx, c, b.x + fy * 0.24 + fx * 0.12, b.y - fx * 0.24 + fy * 0.12, 0.37, body, { now });
+        drawThing(ctx, c, b.x, b.y, 0.4, body, {
           now, alpha: full ? 1 : 0.4,
           // 장식으로 놓인 뼈 더미와 헷갈리지 않게: 뒤질 것이 남았으면 은은히 빛나고 이름이 보인다
           ...(best >= RARITIES.indexOf('rare') ? { glow: RARITY_COLOR[RARITIES[best]] } : full ? { glow: '#b89a5e' } : {}),
-          ...(full && b.kind === 'corpse' ? { label: '시체', labelColor: '#f0dfb4' } : {}),
+          ...(full && b.kind === 'corpse' ? { label: n > 1 ? `시체 ${n}구` : '시체', labelColor: '#f0dfb4' } : {}),
         });
       }
     });
@@ -2793,7 +2802,9 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
         items.push({
           z: p.z,
           draw: () => {
-            const seen = occluded(ctx, c, p.x - p.unit * 0.6, p.x + p.unit * 0.6, p.z, () => {
+            // 불 켜진 화로는 불빛이 옆으로 더 번진다
+            const half = p.unit * (g === G_BRAZIER_LIT ? BRAZIER_SIZE * 1.15 : 0.6);
+            const seen = occluded(ctx, c, p.x - half, p.x + half, p.z, () => {
               if (hot) for (const [dx, k] of [[-0.28, 0], [0.05, 1], [0.32, 2]] as const) drawFire(ctx, p.x + dx * p.unit, p.foot + p.unit * 0.03, p.unit * (0.3 + 0.08 * ((x * 3 + y + k) % 3)), now, x * 7 + y * 3 + k);
               if (g === G_BARREL) drawBarrel(ctx, p.x, p.foot, p.unit * 0.5, now, fused, dim);
               else if (g === G_SPIKE) {
@@ -2803,10 +2814,10 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
               }
               else if (g === G_PILLAR) drawPillar(ctx, p.x, p.foot, p.unit * 0.92, dim);
               else if (g === G_STAIRS) drawStairs(ctx, p.x, p.foot, p.unit * 1.05);
-              else if (g === G_BRAZIER || g === G_BRAZIER_LIT) drawBrazier(ctx, p.x, p.foot, p.unit * 0.46, now, g === G_BRAZIER_LIT, x * 3 + y, 1 - dim);
+              else if (g === G_BRAZIER || g === G_BRAZIER_LIT) drawBrazier(ctx, p.x, p.foot, p.unit * BRAZIER_SIZE, now, g === G_BRAZIER_LIT, x * 3 + y, 1 - dim);
             });
             const label = g === G_BARREL ? (fused ? '' : '폭발통') : g === G_BRAZIER ? '꺼진 화로' : g === G_STAIRS ? `${(state.floor ?? 1) + 1}층으로 내려가는 계단` : '';
-            if (seen && near && label !== '' && !(g === G_BRAZIER && p.z < 1.7)) txt(ctx, label, p.x, Math.max(h * 0.2, p.foot - p.unit * (g === G_BARREL ? 0.58 : g === G_BRAZIER ? 0.42 : 1.03)), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
+            if (seen && near && label !== '' && !(g === G_BRAZIER && p.z < 1.7)) txt(ctx, label, p.x, Math.max(h * 0.2, p.foot - p.unit * (g === G_BARREL ? 0.58 : g === G_BRAZIER ? BRAZIER_SIZE * 0.9 : 1.03)), Math.max(11, Math.min(15, p.unit * 0.05)), g === G_BARREL ? '#ffb08a' : '#ffe2a0', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
           },
         });
       }
