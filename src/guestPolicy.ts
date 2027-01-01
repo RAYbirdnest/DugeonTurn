@@ -65,7 +65,7 @@ export function guestAllowsCrateTier(tier: CrateTier): boolean {
 }
 
 export const GUEST_HOME_BANNER =
-  '[주의] 게스트 기록은 브라우저 삭제 시 소실 · Google 로그인 시 장비·골드 영구 저장 + 창고 100칸·나이트메어·Lv 30 해금';
+  '로그인하지 않으면 이 기기에만 저장됩니다';
 
 export const GUEST_END_BANNER =
   '[주의] 게스트 기록은 브라우저 삭제 시 사라집니다 · Google 로그인하면 지금 장비·골드가 그대로 영구 백업됩니다';

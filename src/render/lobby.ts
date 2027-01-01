@@ -487,6 +487,8 @@ export interface HomeInfo {
   now: number;
   classId: ClassId;
   /** 모험가 이름 (직업 캐릭터면 없음: 직업 이름을 쓴다) */
+  /** 모험가를 아직 만들지 않았다 */
+  noAdv?: boolean;
   charName?: string;
   /** 업적으로 얻어 달고 있는 칭호 */
   title?: string;
@@ -824,7 +826,9 @@ function homeCards(info: HomeInfo): { left: HomeCard[]; right: HomeCard[] } {
       {
         key: 'class',
         title: '모험가',
-        sub: !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
+        sub: info.noAdv === true
+          ? '아직 없음 · 눌러서 만들기'
+          : !info.signedIn && info.level.level >= GUEST_MAX_LEVEL
           ? `${info.charName ?? cls.name} Lv ${info.level.level} (게스트 상한)`
           : `${info.charName ?? cls.name} Lv ${info.level.level} · 퍽 ${info.perkCount}/${info.perkSlots}`,
         icon: 'helm',
@@ -1027,7 +1031,7 @@ function drawHomeSheet(ctx: CanvasRenderingContext2D, H: HomeLayout, info: HomeI
   // 이름과 레벨
   const ns = c ? 17 : 25 * s;
   const nMax = c ? 21 : 38;
-  const lv = `Lv ${info.level.level}${!info.signedIn && info.level.level >= GUEST_MAX_LEVEL ? ' (상한)' : ''}`;
+  const lv = info.noAdv === true ? '' : `Lv ${info.level.level}${!info.signedIn && info.level.level >= GUEST_MAX_LEVEL ? ' (상한)' : ''}`;
   const ls = c ? 13 : 16 * s;
   const lMax = c ? 16 : 24;
   ctx.font = font(ls, true, false, lMax);
@@ -1036,6 +1040,13 @@ function drawHomeSheet(ctx: CanvasRenderingContext2D, H: HomeLayout, info: HomeI
   txt(ctx, fit(ctx, info.charName ?? cls.name, X.w - lw - 10, ns, true, true, nMax), X.x, y + np / 2, ns, T.goldHi, { bold: true, title: true, shadow: true, baseline: 'middle', maxPx: nMax });
   txt(ctx, lv, X.x + X.w, y + np / 2 + 1, ls, '#ffe7b0', { align: 'right', bold: true, baseline: 'middle', maxPx: lMax });
   y += np + (c ? 4 : 8 * s);
+  if (info.noAdv === true) {
+    // 모험가를 만들기 전에는 보일 능력치가 없다 (v9.7)
+    const fs = c ? 12 : 14 * s;
+    const fm = c ? 15 : 20;
+    wrap(ctx, '이름과 처음 들 무기를 고르면 바로 출정할 수 있습니다', X.w, fs, false, fm).slice(0, 3).forEach((l, i) => txt(ctx, l, X.x, y + i * (fontPx(fs, fm) + 5), fs, T.textDim, { maxPx: fm }));
+    return;
+  }
   meter(ctx, X.x, y, X.w, c ? 5 : 7 * s, info.level.need > 0 ? info.level.into / info.level.need : 1, T.gold, 'home.xp');
   y += (c ? 5 : 7 * s) + (c ? 5 : 10 * s);
   // 능력치: 두 칸씩
@@ -1183,7 +1194,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   const enterIconKey: UiIconKey = p !== null ? 'swords' : 'dungeon';
   drawIconButton(ctx, H.enter, enterIconKey, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 16 : 19, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
-  drawIconButton(ctx, H.training, 'training', '훈련 · 투기장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: info.drills !== undefined ? `수련 ${info.drills}${UI.compact ? '' : ' · 1:1 대결'}` : '연습과 1:1 대결' }, '훈련 · 투기장');
+  drawIconButton(ctx, H.training, 'training', UI.compact ? '훈련장' : '훈련 · 투기장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: info.drills !== undefined ? `수련 ${info.drills}${UI.compact ? '' : ' · 1:1 대결'}` : '연습과 1:1 대결' }, '훈련 · 투기장');
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
   if (H.partyPlan !== null && p !== null) {
     const me = p.members.find((m) => m.me);

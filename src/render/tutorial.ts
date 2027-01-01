@@ -2,7 +2,7 @@
 import { type ClassId } from '../sim/data';
 import { fontPx, inRect, UI, type Rect } from './layout';
 import { homeGuideRects, type HomeInfo } from './lobby';
-import { button, fit, panel, roundRect, T, txt, wrap } from './theme';
+import { button, fit, panel, roundRect, txt, wrap } from './theme';
 
 export type TutorialStep = 'attack' | 'skill' | 'defense' | 'groggy';
 
@@ -93,9 +93,10 @@ export function createTrainingStats(now: number): TrainingStats {
 
 // ---- 로비 상세 고스트 튜토리얼 (훈련장 온보딩 완료 직후 로비 흐름 안내) ---------------
 
-export type LobbyTutorialStep = 'supply' | 'gear' | 'class' | 'merchant' | 'difficulty' | 'enter';
+export type LobbyTutorialStep = 'make' | 'supply' | 'look' | 'enter';
 
-export const LOBBY_TUTORIAL_STEPS: readonly LobbyTutorialStep[] = ['supply', 'gear', 'class', 'merchant', 'difficulty', 'enter'];
+/** v9.7: 글만 넘기던 여섯 쪽을, 실제로 해야 넘어가는 네 단계로 줄였다 */
+export const LOBBY_TUTORIAL_STEPS: readonly LobbyTutorialStep[] = ['make', 'supply', 'look', 'enter'];
 
 export interface LobbyTutorialState {
   stepIdx: number;
@@ -103,50 +104,43 @@ export interface LobbyTutorialState {
 }
 
 interface LobbyStepCopy {
-  short: string;
   title: string;
   body: string;
-  demoLabel: string;
+  touch?: string;
+  /** 앞으로 가는 단추: 그 단계에서 할 일을 바로 한다 */
+  next: string;
 }
 
 const LOBBY_STEP_COPY: Record<LobbyTutorialStep, LobbyStepCopy> = {
+  make: {
+    title: '모험가 만들기',
+    body: '이름과 모습, 처음 들 무기를 고릅니다. 무기는 던전에서 얻은 것으로 언제든 바꿀 수 있습니다.',
+    next: '모험가 만들기',
+  },
   supply: {
-    short: '보급',
-    title: '1/6 · 모험가 만들기 · 무료 기본 보급품',
-    body: '먼저 모험가를 만드세요 (이름과 처음 무기). 첫 출정이나 던전 사망 직후에는 여기서 무료 기본 장비·물약을 받을 수 있습니다!',
-    demoLabel: '무료 보급품 수령!',
+    title: '회복 물약 받기',
+    body: '첫 출정 전에, 그리고 던전에서 쓰러진 뒤에 한 번씩 무료로 받습니다. 던전에서 1번 키로 마십니다.',
+    touch: '첫 출정 전에, 그리고 쓰러진 뒤에 한 번씩 무료로 받습니다. 던전에서 「물약」 단추로 마십니다.',
+    next: '물약 받기',
   },
-  gear: {
-    short: '장비',
-    title: '2/6 · 창고 · 장비 · 공허 주머니',
-    body: '장비 착용·가방 정리는 [창고·장비]에서 합니다. 은신처 연금술 작업대에서 만든 공허 주머니에 아이템을 봉인하면 던전에서 사망해도 잃지 않습니다!',
-    demoLabel: '장비·가방 정비',
-  },
-  class: {
-    short: '캐릭터',
-    title: '3/6 · 모험가 · 스탯 분배 · 퍽 · 스킬',
-    body: '모험가는 들고 있는 무기 계열(검·도끼·단검·활·마법 무기)로 싸웁니다. 레벨업 포인트는 [스탯 분배]에서 직접 나누고, 퍽·스킬은 던전에서 얻은 서적을 읽어 엽니다.',
-    demoLabel: '스탯 분배·퍽·스킬',
-  },
-  merchant: {
-    short: '상인',
-    title: '4/6 · 상인 거래·의뢰 · 은신처 시설',
-    body: '[상인]에서 물약 구매·전리품 판매·의뢰를 진행하고, 던전에서 얻은 재료로 [은신처] 시설을 올려 영구 버프를 확보하세요.',
-    demoLabel: '상인·은신처 활용',
-  },
-  difficulty: {
-    short: '출정',
-    title: '5/6 · 출정 선택 (테마 & 난이도)',
-    body: '던전 입장을 누르면 출정 창에서 테마(지하미궁·저주받은 성·불타는 심연)와 난이도를 고를 수 있습니다. Google 로그인 시 모든 테마와 나이트메어·창고 100칸이 해금됩니다!',
-    demoLabel: '출정 창 열기',
+  look: {
+    title: '로비 둘러보기',
+    body: '왼쪽은 모험가의 능력치와 스킬, 창고와 장비, 은신처입니다. 오른쪽 위의 상인에게 전리품을 팔고 물약을 삽니다. 지금은 그냥 지나가도 됩니다.',
+    next: '다음',
   },
   enter: {
-    short: '입장',
-    title: '6/6 · 준비 완료 — 던전 입장!',
-    body: '던전에 들어가 전리품을 모으고, 2페이즈에 열리는 탈출구에서 10초 버텨 살아 돌아오세요! 연습이 필요하면 옆 [훈련장]을 이용하세요.',
-    demoLabel: '던전으로 출발!',
+    title: '첫 출정',
+    body: '전리품을 모으다가 화면 위쪽의 「탈출구까지」 시간이 다 되면, 지도에 표시된 탈출구 위에서 10턴을 버티세요. 쓰러지면 들고 간 것을 잃습니다.',
+    next: '던전 입장',
   },
 };
+
+/** 지금 보여 줄 단계: 이미 한 일은 건너뛴다 */
+export function lobbyGuideStep(tut: LobbyTutorialState, hasAdv: boolean, canClaimSupply: boolean): number {
+  if (!hasAdv) return 0;
+  if (tut.stepIdx <= 1 && canClaimSupply) return 1;
+  return Math.max(2, Math.min(LOBBY_TUTORIAL_STEPS.length - 1, tut.stepIdx));
+}
 
 interface LobbyTutBarLayout {
   bar: Rect;
@@ -159,18 +153,24 @@ interface LobbyTutBarLayout {
 function lobbyTutorialBarLayout(w: number, h: number, topY: number): LobbyTutBarLayout {
   const s = UI.compact ? 1 : Math.max(0.75, Math.min(1.12, Math.min(w / 1180, h / 700)));
   const bw = Math.min(w - 16, UI.compact ? Math.min(540, w - 16) : 640 * s);
-  const bh = UI.compact ? 92 : Math.max(94, 102 * s);
+  const bh = UI.compact ? 76 : Math.max(78, 86 * s);
   const bx = (w - bw) / 2;
-  const by = topY + (UI.compact ? 6 : 10 * s);
-  const btnH = UI.compact ? 26 : Math.max(26, 28 * s);
-  const skipW = Math.max(58, 66 * s);
-  const nextW = Math.max(66, 74 * s);
+  const by = topY + (UI.compact ? 4 : 10 * s);
+  const btnH = UI.compact ? 30 : Math.max(28, 30 * s);
+  const skipW = Math.max(60, 66 * s);
+  const nextW = Math.max(104, 116 * s);
   const prevW = Math.max(54, 62 * s);
   const btnY = by + 7 * s;
   const skip: Rect = { x: bx + bw - 8 * s - skipW, y: btnY, w: skipW, h: btnH };
   const next: Rect = { x: skip.x - 5 * s - nextW, y: btnY, w: nextW, h: btnH };
   const prev: Rect = { x: next.x - 5 * s - prevW, y: btnY, w: prevW, h: btnH };
   return { bar: { x: bx, y: by, w: bw, h: bh }, prev, next, skip, s };
+}
+
+/** 가이드 판 아래쪽 (알림이 글을 가리지 않게 이 아래에 뜬다) */
+export function lobbyGuideBottom(w: number, h: number, topY: number): number {
+  const { bar } = lobbyTutorialBarLayout(w, h, topY);
+  return bar.y + bar.h;
 }
 
 export type LobbyTutorialHit = 'prev' | 'next' | 'skip' | 'bar' | null;
@@ -197,79 +197,42 @@ export function drawLobbyTutorial(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  tut: LobbyTutorialState,
+  idx: number,
   info: Pick<HomeInfo, 'party' | 'canClaimSupply' | 'signedIn'>,
   now: number,
 ): void {
-  const idx = Math.max(0, Math.min(LOBBY_TUTORIAL_STEPS.length - 1, tut.stepIdx));
   const step = LOBBY_TUTORIAL_STEPS[idx];
   const copy = LOBBY_STEP_COPY[step];
   const G = homeGuideRects(w, h, info.party, info.canClaimSupply === true, info.signedIn);
   const B = lobbyTutorialBarLayout(w, h, G.top);
   const s = B.s;
 
-  const targets: Rect[] = [];
-  if (step === 'supply') {
-    targets.push(G.supply ?? G.gearCard);
-  } else if (step === 'gear') {
-    targets.push(G.gearCard);
-  } else if (step === 'class') {
-    targets.push(G.classCard);
-  } else if (step === 'merchant') {
-    targets.push(G.merchantCard, G.hideoutCard);
-  } else if (step === 'difficulty') {
-    if (G.themeGroup !== null) targets.push(G.themeGroup);
-    if (G.diffGroup !== null) targets.push(G.diffGroup);
-    if (targets.length === 0) targets.push(G.enter);
-  } else {
-    targets.push(G.enter);
-  }
-
-  targets.forEach((tr, ti) => {
-    drawSpotlightRect(ctx, tr, ti === 0 ? '#ffd24a' : '#72d8ff', now, ti === 0 ? copy.demoLabel : undefined);
-  });
-  const primary = targets[0];
-  if (primary !== undefined) {
-    drawGhostTap(ctx, primary.x + primary.w / 2, primary.y + primary.h / 2, '#ffd24a', now, '');
+  const targets: Rect[] =
+    step === 'make' ? [G.classCard] : step === 'supply' ? [G.supply ?? G.enter] : step === 'look' ? [G.classCard, G.gearCard, G.hideoutCard, G.merchantCard] : [G.enter];
+  for (const tr of targets) drawSpotlightRect(ctx, tr, '#ffd24a', now);
+  // 누르는 시늉은 글자를 가리지 않게 단추 오른쪽 끝에
+  if (step !== 'look') {
+    const tr = targets[0];
+    drawGhostTap(ctx, tr.x + tr.w - Math.min(26 * s, tr.w * 0.1), tr.y + tr.h / 2, '#ffd24a', now, '');
   }
 
   panel(ctx, B.bar, { tone: 'raised', accent: '#ffd24a', glow: true, s });
-  const padX = 10 * s;
-  const titleW = Math.max(80, B.prev.x - B.bar.x - padX - 8 * s);
-  const titleMax = UI.compact ? 14 : 16;
-  txt(ctx, fit(ctx, copy.title, titleW, (UI.compact ? 12.5 : 13.5) * s, true, true, titleMax), B.bar.x + padX, B.prev.y + B.prev.h / 2, (UI.compact ? 12.5 : 13.5) * s, '#ffe48a', { bold: true, title: true, baseline: 'middle', maxPx: titleMax });
-
-  button(ctx, B.prev, '◀ 이전', { s, kind: 'ghost', size: 10, disabled: idx <= 0 });
-  button(ctx, B.next, idx + 1 >= LOBBY_TUTORIAL_STEPS.length ? '완료' : '다음 ▸', { s, kind: 'primary', size: 10.5 });
+  const padX = 12 * s;
+  const back = idx === LOBBY_TUTORIAL_STEPS.length - 1;
+  const titleW = Math.max(80, (back ? B.prev.x : B.next.x) - B.bar.x - padX - 8 * s);
+  const titleMax = UI.compact ? 15 : 18;
+  const tSize = (UI.compact ? 13.5 : 14.5) * s;
+  txt(ctx, fit(ctx, `${idx + 1}/${LOBBY_TUTORIAL_STEPS.length} · ${copy.title}`, titleW, tSize, true, true, titleMax), B.bar.x + padX, B.prev.y + B.prev.h / 2, tSize, '#ffe48a', { bold: true, title: true, baseline: 'middle', maxPx: titleMax });
+  if (back) button(ctx, B.prev, '이전', { s, kind: 'ghost', size: 10 });
+  button(ctx, B.next, copy.next, { s, kind: 'primary', size: 11.5 });
   button(ctx, B.skip, '건너뛰기', { s, kind: 'ghost', size: 10 });
 
-  const chipY = B.prev.y + B.prev.h + 4 * s;
-  const chipH = 14 * s;
-  const fullW = B.bar.w - padX * 2;
-  const cw = (fullW - 5 * 4 * s) / LOBBY_TUTORIAL_STEPS.length;
-  LOBBY_TUTORIAL_STEPS.forEach((st, i) => {
-    const cx = B.bar.x + padX + i * (cw + 4 * s);
-    const done = i < idx;
-    const cur = i === idx;
-    ctx.save();
-    ctx.fillStyle = cur ? 'rgba(255,210,74,0.28)' : done ? 'rgba(95,209,106,0.22)' : 'rgba(255,255,255,0.06)';
-    roundRect(ctx, cx, chipY, cw, chipH, 3);
-    ctx.fill();
-    if (cur) {
-      ctx.strokeStyle = '#ffd24a';
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-    }
-    txt(ctx, `${done ? '●' : i + 1}.${LOBBY_STEP_COPY[st].short}`, cx + cw / 2, chipY + chipH / 2 + 0.5, 9 * s, cur ? '#fff4c8' : done ? '#8fe08a' : T.textDim, { align: 'center', bold: true, baseline: 'middle', maxPx: 11 });
-    ctx.restore();
-  });
-
-  const bodyTop = chipY + chipH + 4 * s;
+  const bodyTop = B.next.y + B.next.h + 3 * s;
   const bodyAvailH = Math.max(24, B.bar.y + B.bar.h - 5 * s - bodyTop);
-  const bSize = (UI.compact ? 10.5 : 11.5) * s;
-  const bMax = UI.compact ? 12 : 13.5;
-  const lines = wrap(ctx, copy.body, fullW, bSize, true, bMax).slice(0, 3);
-  const lh = Math.min(fontPx(bSize, bMax) + 2.5 * s, bodyAvailH / Math.max(1, lines.length));
+  const bSize = (UI.compact ? 11 : 12) * s;
+  const bMax = UI.compact ? 12.5 : 14;
+  const lines = wrap(ctx, UI.touch ? (copy.touch ?? copy.body) : copy.body, B.bar.w - padX * 2, bSize, true, bMax).slice(0, 2);
+  const lh = Math.min(fontPx(bSize, bMax) + 3.5 * s, bodyAvailH / Math.max(1, lines.length));
   const sy = bodyTop + (bodyAvailH - lh * lines.length) / 2 + lh / 2;
   lines.forEach((ln, i) => {
     txt(ctx, ln, B.bar.x + padX, sy + i * lh, bSize, '#f4ebd4', { bold: true, baseline: 'middle', maxPx: bMax });

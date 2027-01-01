@@ -255,9 +255,10 @@ export function grantStarterSupplies(
   };
   for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag' && x !== 'pouch')]) {
     const base = cls.starter[slot];
-    if (base === undefined) continue;
+    // 이미 입은 자리는 건너뛴다: 똑같은 옷과 무기가 첫 출정 가방을 2/3나 채웠다 (v9.7)
+    if (base === undefined || state.equipment[slot] !== null) continue;
     const it = makeItem(state, base);
-    if (state.equipment[slot] === null && slotsForItem(state, it).includes(slot)) {
+    if (slotsForItem(state, it).includes(slot)) {
       state.equipment[slot] = it;
       equipped++;
     } else if (placeInBag(state, it)) {
@@ -494,6 +495,7 @@ export function createTraining(opts: {
   });
   state.training = true;
   state.trainingPassive = false;
+  state.trainingDodge = false;
   // v3.0: 훈련장도 턴제. 가장 넓은 방 하나만 남기고 가운데에 허수아비를 세운다
   state.phase = 'explore';
   state.encounter = null;
@@ -595,7 +597,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
-  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
+  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
   if (state.run !== undefined && state.run.mutator !== 'none') {
     const mu = MUTATORS[state.run.mutator];
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
