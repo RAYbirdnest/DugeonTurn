@@ -117,12 +117,12 @@ export interface Hotbar {
 
 /** PC 탐험 단축 막대: 늘 보는 정보(지금 무기·물약 수)를 화면 아래 가운데에 모은다 */
 function hotbarLayout(w: number, h: number): Hotbar {
-  const s = Math.max(0.7, Math.min(1.0, (w - 40) / 860));
+  const s = Math.max(0.7, Math.min(1.0, (w - 40) / 920));
   const bh = Math.round(58 * s);
   const gap = Math.round(6 * s);
   const swapGap = Math.round(20 * s);
   const secGap = Math.round(14 * s);
-  const ww = Math.round(148 * s);
+  const ww = Math.round(178 * s);
   const sw = Math.round(74 * s);
   const total = ww * 2 + swapGap + secGap + sw * 3 + gap * 2 + secGap + sw * 2 + gap;
   let x = Math.round((w - total) / 2);
@@ -175,7 +175,13 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   // 아래 줄(엄지): 공격 · 스킬 1 · 스킬 2 · 무기 스킬 / 윗줄: 대기 · 교체 · 물약 · 가방 · 지도
   const gap = 8;
   const b = Math.max(54, Math.min(76, Math.round(h * 0.18)));
-  const u = Math.max(46, Math.min(58, Math.round(h * 0.135)));
+  // 돌기 버튼은 패드 양옆에 따로 둔다 (패드·기록 글에 가리지 않게)
+  const key = Math.max(48, Math.min(64, Math.round(h * 0.15)));
+  const size = key * 3;
+  const tw = Math.max(48, Math.min(66, Math.round(key * 1.02)));
+  // 윗줄 여섯 칸이 오른쪽 돌기 버튼에 닿지 않을 만큼만 (좁은 휴대폰)
+  const room = Math.floor((w - pad * 2 - (tw + 8) * 2 - size - 6 - gap * 5) / 6);
+  const u = Math.max(w >= 620 ? 44 : 46, Math.min(58, Math.round(h * 0.135), w >= 620 ? room : 58));
   const big = (i: number): Rect => ({ x: w - pad - b - i * (b + gap), y: h - pad - b, w: b, h: b });
   const small = (i: number): Rect => ({ x: w - pad - u - i * (u + gap), y: h - pad - b - 10 - u, w: u, h: u });
   const turn: TurnButtons = { basic: big(0), skill1: big(1), skill2: big(2), weapon: big(3), wait: small(0), kick: w >= 620 ? small(5) : { x: w - pad - u, y: small(0).y - gap - u, w: u, h: u } };
@@ -185,10 +191,6 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const map = small(4);
   // 상호작용: 오른쪽 위 작은 지도의 왼쪽 옆 (지도를 덮지 않게)
   const interact = { x: w - 130 - (b * 2 + gap), y: swap.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
-  // 돌기 버튼은 패드 양옆에 따로 둔다 (패드·기록 글에 가리지 않게)
-  const key = Math.max(48, Math.min(64, Math.round(h * 0.15)));
-  const size = key * 3;
-  const tw = Math.max(48, Math.min(66, Math.round(key * 1.02)));
   const th = Math.round(key * 1.7);
   const area = { x: pad + tw + 8, y: h - pad - size, w: size, h: size };
   const ty = area.y + (size - th) / 2;

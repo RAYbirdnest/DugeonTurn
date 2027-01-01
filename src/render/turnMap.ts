@@ -5,7 +5,7 @@ import { isoldeInDark } from '../sim/boss2';
 import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
-import { SKILLS, type SkillId } from '../sim/data';
+import { SKILLS, type SkillId, WEAPONS } from '../sim/data';
 import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { TRAITS } from '../sim/squads';
@@ -18,7 +18,7 @@ import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
 import { WEAPON_SHAPES } from '../sim/shapes';
 import { drawShapeIcon } from './shapeIcon';
-import { drawSkillIcon } from './skillIcons';
+import { actButton, coolView } from './actButton';
 import { button, fit, roundRect, T, txt } from './theme';
 
 const MOVE_MS = 130;
@@ -441,88 +441,54 @@ export function drawTurnFloats(ctx: CanvasRenderingContext2D, state: GameState, 
   }
 }
 
-function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined, label: string, key: string, cd: number, main = false): void {
-  const empty = id === undefined && label === '';
-  button(ctx, r, '', { kind: main ? 'primary' : 'normal', disabled: empty || cd > 0 });
-  const s = Math.min(r.w, r.h);
-  const icon = { x: r.x + 4, y: r.y + 4, w: r.w - 8, h: r.h - 8 };
-  ctx.save();
-  if (cd > 0) ctx.globalAlpha = 0.4;
-  const drew = id !== undefined && drawSkillIcon(ctx, id, icon, 5);
-  ctx.restore();
-  if (!drew && cd === 0) {
-    // 이름이 길면 띄어쓰기에서 두 줄로 나눈다
-    const cut = !empty && !main ? label.indexOf(' ') : -1;
-    const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
-    // 좁은 단추에서는 잘리지 않게 줄인다
-    const long = Math.max(...lines.map((l) => l.length));
-    let size = main ? 17 : long >= 4 && r.w < 60 ? 10.5 : 13;
-    // 글자를 크게 키운 작은 화면에서도 끝이 잘리지 않게 한다
-    while (size > 7 && lines.some((l) => fit(ctx, l, r.w - 6, size, true) !== l)) size -= 0.5;
-    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 6, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (main ? Math.min(13, r.h * 0.22) : 0) + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
-  }
-  if (drew && cd === 0) {
-    ctx.fillStyle = 'rgba(8,6,4,0.78)';
-    ctx.fillRect(icon.x, icon.y + icon.h - 15, icon.w, 15);
-    txt(ctx, fit(ctx, label, icon.w - 2, 10, true), r.x + r.w / 2, icon.y + icon.h - 7, 10, '#f2e6c8', { align: 'center', bold: true, baseline: 'middle' });
-  }
-  if (cd > 0) txt(ctx, `${cd}`, r.x + r.w / 2, r.y + r.h / 2 + 1, Math.round(s * 0.4), '#ffffff', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
-  if (!UI.touch) {
-    ctx.fillStyle = 'rgba(8,6,4,0.82)';
-    roundRect(ctx, r.x - 3, r.y - 3, key.length > 1 ? 34 : 17, 16, 3);
-    ctx.fill();
-    txt(ctx, key, r.x - 3 + (key.length > 1 ? 17 : 8.5), r.y + 5.5, 10, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
-  }
-}
-
 const cdTurns = (state: GameState, id: SkillId | undefined): number => (id === undefined ? 0 : Math.ceil(Math.max(0, state.hero.skillCds[id] ?? 0) / TURN_TICKS));
 
-/** 공격 · 스킬 · 기다리기 버튼 */
-export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, state: GameState): void {
+/** 막기 그림: 칼 · 도끼처럼 맞부딪치는 무기는 받아치는 모습, 나머지는 방패 */
+function guardIcon(state: GameState): 'actGuard' | 'actParry' {
   const h = state.hero;
   const w = currentWeapon(h);
-  const load = state.turn?.empty === true && WEAPON_SHAPES[h.weapons[h.weaponIdx]].load === true;
-  drawAct(ctx, B.basic, undefined, load ? '장전' : '공격', 'Space', 0, true);
+  const shield = h.weapons.some((x) => WEAPONS[x].guardPct > 0 && WEAPONS[x].dmgType !== 'magic');
+  return shield || w.ranged || w.dmgType === 'magic' ? 'actGuard' : 'actParry';
+}
+
+/** 공격 · 스킬 · 막기 · 차기 단추 */
+export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, state: GameState, now: number): void {
+  const h = state.hero;
+  const w = currentWeapon(h);
+  const held = h.weapons[h.weaponIdx];
+  const load = state.turn?.empty === true && WEAPON_SHAPES[held].load === true;
+  // 힘을 모았으면(다음 공격은 완벽 공격) 푸르게 두른다
+  actButton(ctx, B.basic, { pic: load ? { skill: 'actLoad' } : { weapon: held }, label: load ? '장전' : '공격', key: 'Space', main: true, ...(state.turn?.focus === true ? { ring: '#8fe8ff' } : {}) });
   // 이 무기가 닿는 칸
-  const q = Math.min(26, B.basic.h * 0.42);
-  const ic = { x: UI.touch ? B.basic.x + (B.basic.w - q) / 2 : B.basic.x + B.basic.w - q - 3, y: B.basic.y + 3, w: q, h: q };
-  ctx.fillStyle = 'rgba(14,10,6,0.72)';
+  const q = UI.touch ? Math.min(22, B.basic.h * 0.32) : Math.min(19, B.basic.h * 0.29);
+  const ic = { x: B.basic.x + B.basic.w - q - 4, y: B.basic.y + 4, w: q, h: q };
+  ctx.fillStyle = 'rgba(14,10,6,0.78)';
   roundRect(ctx, ic.x - 1, ic.y - 1, q + 2, q + 2, 3);
   ctx.fill();
-  drawShapeIcon(ctx, h.weapons[h.weaponIdx], ic, load ? 0.35 : 1);
-  const s0 = equippedClassSkill(h, 0);
-  drawAct(ctx, B.skill1, s0, s0 === undefined ? '' : SKILLS[s0].name, '3', cdTurns(state, s0));
-  if (h.classId === 'mage') drawAct(ctx, B.skill2, undefined, (h.classSkills?.length ?? 0) > 1 ? '주문 바꿈' : '', '4', 0);
-  else {
-    const s1 = equippedClassSkill(h, 1);
-    drawAct(ctx, B.skill2, s1, s1 === undefined ? '' : SKILLS[s1].name, '4', cdTurns(state, s1));
-  }
-  drawAct(ctx, B.weapon, w.skill, SKILLS[w.skill].name, '5', cdTurns(state, w.skill));
-  drawAct(ctx, B.wait, undefined, '막기', 'C', 0);
+  drawShapeIcon(ctx, held, ic, load ? 0.35 : 1);
+  const skill = (r: Rect, id: SkillId | undefined, key: string): void => {
+    if (id === undefined) actButton(ctx, r, { label: '빈 칸', key, off: true });
+    else actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cdTurns(state, id), now) });
+  };
+  skill(B.skill1, equippedClassSkill(h, 0), '3');
+  if (h.classId !== 'mage') skill(B.skill2, equippedClassSkill(h, 1), '4');
+  else if ((h.classSkills?.length ?? 0) > 1) actButton(ctx, B.skill2, { pic: { skill: 'actSwapSpell' }, label: '주문 바꿈', key: '4' });
+  else actButton(ctx, B.skill2, { label: '빈 칸', key: '4', off: true });
+  skill(B.weapon, w.skill, '5');
+  actButton(ctx, B.wait, { pic: { skill: guardIcon(state) }, label: '막기', key: 'C' });
   if (state.training !== true) {
     // 차면 어디에 부딪히는지 미리 알려 준다 (v7.8)
     const cd = state.turn?.kickCd ?? 0;
     const K = cd > 0 ? null : kickPath(state);
     const end = K?.path.end;
     const boss = K !== null && isRealBoss(K.foe);
-    drawAct(ctx, B.kick, undefined, end === undefined || end === 'mate' ? (boss ? '밀어 붙이기' : '차기') : `${PUSH_TO[end]} ${boss ? '밀기' : '차기'}`, 'V', cd);
-    if (boss || end === 'pit' || end === 'fire' || end === 'barrel') {
-      ctx.save();
-      ctx.strokeStyle = '#ffd24a';
-      ctx.lineWidth = 2.5;
-      roundRect(ctx, B.kick.x + 1.5, B.kick.y + 1.5, B.kick.w - 3, B.kick.h - 3, 6);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-  if (state.turn?.focus === true) {
-    // 힘을 모았다: 다음 공격은 완벽 공격
-    ctx.save();
-    ctx.strokeStyle = '#8fe8ff';
-    ctx.lineWidth = 2.5;
-    roundRect(ctx, B.basic.x - 3, B.basic.y - 3, B.basic.w + 6, B.basic.h + 6, 8);
-    ctx.stroke();
-    ctx.restore();
+    actButton(ctx, B.kick, {
+      pic: { skill: boss ? 'actShove' : 'actKick' },
+      label: end === undefined || end === 'mate' ? (boss ? '밀어 붙이기' : '차기') : `${PUSH_TO[end]} ${boss ? '밀기' : '차기'}`,
+      key: 'V',
+      ...coolView('kick', cd, now),
+      ...(boss || end === 'pit' || end === 'fire' || end === 'barrel' ? { ring: '#ffd24a' } : {}),
+    });
   }
 }
 

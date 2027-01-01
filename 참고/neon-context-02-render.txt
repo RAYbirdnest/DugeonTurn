@@ -1,4 +1,227 @@
-# neon-context-02-render.txt · 코드 기준 커밋 b8816ba (v8.4.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 63개 · 29658줄
+# neon-context-02-render.txt · 코드 기준 커밋 1ae046c (v8.5.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 64개 · 29845줄
+
+
+===== FILE: src/render/actButton.ts (221줄) =====
+// 전투 단추 한 벌 (v8.5): 공격 · 스킬 · 막기 · 차기 · 교체 · 물약 · 지도 · 가방이 모두 같은 틀을 쓴다.
+// 그림이 칸을 채우고, 아래 띠에 이름, 왼쪽 위에 키, 오른쪽 위에 개수, 쓴 뒤에는 남은 턴만큼 어둠이 걷힌다.
+import { lookupIconKey, lookupItemImage, type ItemIconKey } from './itemImages';
+import { fontPx, type Rect, UI } from './layout';
+import { drawSkillIcon, type SkillIconId } from './skillIcons';
+import { fit, font, gradV, pressFx, roundRect, T, txt } from './theme';
+
+type Ctx = CanvasRenderingContext2D;
+
+/** 칸을 채울 그림: 스킬 그림 · 무기(비스듬히) · 물건 */
+export type ActPic = { skill: SkillIconId } | { weapon: string } | { item: ItemIconKey };
+export interface ActOpts {
+  pic?: ActPic;
+  label: string;
+  /** PC에서만 보이는 키 */
+  key?: string;
+  /** 오른쪽 위 작은 글 (개수) */
+  count?: string;
+  /** 남은 턴과 처음 턴 */
+  cd?: number;
+  cdMax?: number;
+  /** 가장 자주 누르는 단추 (금테) */
+  main?: boolean;
+  /** 지금 쓸 수 없다 (물약 0개, 빈 칸) */
+  off?: boolean;
+  /** 둘레를 밝히는 빛깔 */
+  ring?: string;
+  /** 방금 다시 쓸 수 있게 됐다 1 → 0 */
+  ready?: number;
+}
+
+const RAD = 8;
+
+/** 그림 둘레의 빈 곳을 뺀 자리 (한 번만 잰다) */
+const boxes = new WeakMap<HTMLImageElement, { x: number; y: number; w: number; h: number }>();
+function bounds(img: HTMLImageElement): { x: number; y: number; w: number; h: number } {
+  const hit = boxes.get(img);
+  if (hit !== undefined) return hit;
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  const box = { x: 0, y: 0, w: W, h: H };
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  if (g !== null) {
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, W, H).data;
+    let x0 = W;
+    let y0 = H;
+    let x1 = -1;
+    let y1 = -1;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (d[(y * W + x) * 4 + 3] < 40) continue;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+    if (x1 >= x0) Object.assign(box, { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
+  }
+  boxes.set(img, box);
+  return box;
+}
+
+function paintPic(ctx: Ctx, r: Rect, pic: ActPic, warm: boolean): boolean {
+  if ('skill' in pic) return drawSkillIcon(ctx, pic.skill, r, 0);
+  const img = 'weapon' in pic ? lookupItemImage(pic.weapon) : lookupIconKey(pic.item);
+  if (img === null) return false;
+  const cx = r.x + r.w / 2;
+  const cy = r.y + r.h * 0.45;
+  const back = ctx.createRadialGradient(cx, cy, 1, cx, cy, Math.max(r.w, r.h) * 0.72);
+  back.addColorStop(0, warm ? '#b07a2c' : '#62543f');
+  back.addColorStop(0.55, warm ? '#5a3812' : '#332a20');
+  back.addColorStop(1, '#120d08');
+  ctx.fillStyle = back;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  const B = bounds(img);
+  const nw = B.w;
+  const nh = B.h;
+  // 긴 무기는 비스듬히 뉘어 칸을 채운다
+  // (터치의 공격 단추는 오른쪽 위에 범위 표시가 있으니 왼쪽 위를 향한다)
+  const tilt = 'weapon' in pic && nh > nw * 2.1 ? (warm && UI.touch ? -1 : 1) * (Math.PI / 4) : 0;
+  const k = tilt !== 0 ? (Math.min(r.w, r.h) * 1.32) / Math.max(nw, nh) : Math.min((r.w * 0.82) / nw, (r.h * 0.76) / nh);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, B.x, B.y, nw, nh, (-nw * k) / 2, (-nh * k) / 2, nw * k, nh * k);
+  // 작은 칸에서도 쇠가 보이게 한 번 더 밝힌다
+  ctx.globalCompositeOperation = 'screen';
+  ctx.globalAlpha *= 0.4;
+  ctx.drawImage(img, B.x, B.y, nw, nh, (-nw * k) / 2, (-nh * k) / 2, nw * k, nh * k);
+  ctx.restore();
+  return true;
+}
+
+/** 이름이 한 줄에 안 들어가면 띄어쓰기에서 두 줄로 */
+function nameLines(ctx: Ctx, label: string, w: number, size: number, max: number): string[] {
+  const one = fit(ctx, label, w, size, true, false, max);
+  const cut = label.indexOf(' ');
+  if (one === label || cut < 0) return [one];
+  return [label.slice(0, cut), label.slice(cut + 1)].map((l) => fit(ctx, l, w, size, true, false, max));
+}
+
+export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
+  const cd = o.cd ?? 0;
+  const off = o.off === true;
+  const inner = { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
+  const main = o.main === true;
+  ctx.save();
+  // 그림자와 바탕
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  roundRect(ctx, r.x, r.y + 2, r.w, r.h, RAD);
+  ctx.fill();
+  ctx.fillStyle = gradV(ctx, r.y, r.h, '#2e2519', '#14100b');
+  roundRect(ctx, r.x, r.y, r.w, r.h, RAD);
+  ctx.fill();
+
+  ctx.save();
+  roundRect(ctx, inner.x, inner.y, inner.w, inner.h, RAD - 2);
+  ctx.clip();
+  if (off) ctx.globalAlpha = 0.34;
+  const drew = o.pic !== undefined && paintPic(ctx, inner, o.pic, main);
+  ctx.globalAlpha = 1;
+  if (cd > 0) {
+    // 남은 만큼 어둡게: 위에서부터 시계 방향으로 걷힌다
+    ctx.fillStyle = 'rgba(8,6,4,0.3)';
+    ctx.fillRect(inner.x, inner.y, inner.w, inner.h);
+    const left = Math.min(1, cd / Math.max(1, o.cdMax ?? cd));
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    ctx.fillStyle = 'rgba(8,6,4,0.46)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r.w + r.h, -Math.PI / 2 + Math.PI * 2 * (1 - left), Math.PI * 1.5);
+    ctx.fill();
+  }
+  const size = main ? 13 : 10.5;
+  const max = Math.max(9, Math.floor(r.h * (main ? 0.25 : 0.2)));
+  const px = fontPx(size, max);
+  if (o.label !== '') {
+    if (drew) {
+      const lines = nameLines(ctx, o.label, inner.w - 4, size, max);
+      const band = px * lines.length + (lines.length > 1 ? 7 : 6);
+      const top = inner.y + inner.h - band;
+      // 띠 위로 그림이 자연스럽게 어두워진다
+      ctx.fillStyle = gradV(ctx, top - band * 0.7, band * 0.7, 'rgba(8,6,4,0)', 'rgba(8,6,4,0.72)');
+      ctx.fillRect(inner.x, top - band * 0.7, inner.w, band * 0.7 + 0.5);
+      ctx.fillStyle = 'rgba(8,6,4,0.76)';
+      ctx.fillRect(inner.x, top, inner.w, band);
+      const color = off || cd > 0 ? '#a99b80' : main ? '#ffe6a4' : '#f4e9cf';
+      lines.forEach((l, i) => txt(ctx, l, r.x + r.w / 2, top + band / 2 + 0.5 + (i - (lines.length - 1) / 2) * (px + 1), size, color, { align: 'center', bold: true, baseline: 'middle', maxPx: max }));
+    } else {
+      const big = main ? 17 : 13;
+      const m2 = Math.floor(r.h * 0.34);
+      const lines = nameLines(ctx, o.label, inner.w - 4, big, m2);
+      lines.forEach((l, i) => txt(ctx, l, r.x + r.w / 2, r.y + r.h / 2 + 1 + (i - (lines.length - 1) / 2) * (fontPx(big, m2) + 3), big, off ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: m2 }));
+    }
+  }
+  ctx.restore();
+
+  if (cd > 0) txt(ctx, `${cd}`, r.x + r.w / 2, r.y + r.h * 0.42, Math.round(Math.min(r.w, r.h) * 0.42), '#ffffff', { align: 'center', bold: true, shadow: true, baseline: 'middle', maxPx: Math.round(Math.min(r.w, r.h) * 0.46) });
+
+  // 테: 바깥의 어두운 줄 안에 청동 줄, 위쪽에 얇은 빛
+  ctx.strokeStyle = 'rgba(6,4,2,0.85)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1, RAD + 0.5);
+  ctx.stroke();
+  ctx.strokeStyle = main ? gradV(ctx, r.y, r.h, '#ffe08a', '#a8742a') : off ? 'rgba(112,92,62,0.55)' : gradV(ctx, r.y, r.h, '#b7935a', '#6a4f2c');
+  ctx.lineWidth = main ? 2.4 : 1.6;
+  roundRect(ctx, r.x + 1, r.y + 1, r.w - 2, r.h - 2, RAD - 1);
+  ctx.stroke();
+  const glow = (o.ready ?? 0) > 0 ? '#ffe6a0' : o.ring;
+  if (glow !== undefined) {
+    const a = o.ring !== undefined ? 1 : (o.ready ?? 0);
+    ctx.strokeStyle = glow;
+    ctx.globalAlpha = a * 0.3;
+    ctx.lineWidth = 6;
+    roundRect(ctx, r.x - 1, r.y - 1, r.w + 2, r.h + 2, RAD + 1);
+    ctx.stroke();
+    ctx.globalAlpha = a;
+    ctx.lineWidth = 2.4;
+    roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, RAD);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  if (o.count !== undefined) chip(ctx, o.count, r.x + r.w - 4, r.y + 4, 'right', off ? '#b0a080' : '#fff0c4', r.h);
+  if (!UI.touch && o.key !== undefined && o.key !== '') chip(ctx, o.key, r.x + 4, r.y + 4, 'left', T.goldHi, r.h);
+  ctx.restore();
+  if (!off) pressFx(ctx, r, RAD);
+}
+
+/** 모서리에 붙는 작은 글 (키 · 개수) */
+function chip(ctx: Ctx, s: string, x: number, y: number, side: 'left' | 'right', color: string, h: number): void {
+  const max = Math.max(8, Math.floor(h * 0.2));
+  ctx.font = font(10, true, false, max);
+  const px = fontPx(10, max);
+  const w = Math.max(px + 5, ctx.measureText(s).width + 7);
+  const bx = side === 'left' ? x : x - w;
+  ctx.fillStyle = 'rgba(8,6,4,0.82)';
+  roundRect(ctx, bx, y, w, px + 4, 3);
+  ctx.fill();
+  txt(ctx, s, bx + w / 2, y + px / 2 + 2.5, 10, color, { align: 'center', bold: true, baseline: 'middle', maxPx: max });
+}
+
+// ---- 남은 턴의 처음 값 · 다시 쓸 수 있게 된 순간 ---------------------------------------
+
+const seen = new Map<string, { left: number; max: number; readyAt: number }>();
+/** 단추마다 남은 턴을 지켜본다: 줄어드는 몫과, 막 돌아온 순간의 빛 */
+export function coolView(id: string, left: number, now: number): { cd: number; cdMax: number; ready: number } {
+  const s = seen.get(id) ?? { left: 0, max: 0, readyAt: -99999 };
+  if (left > s.left) s.max = left;
+  if (left === 0 && s.left > 0) s.readyAt = now;
+  s.left = left;
+  seen.set(id, s);
+  return { cd: left, cdMax: s.max, ready: left > 0 ? 0 : Math.max(0, 1 - (now - s.readyAt) / 700) };
+}
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -15107,7 +15330,7 @@ export function invPointerUp(state: GameState, ui: InvUi, w: number, h: number, 
 }
 
 
-===== FILE: src/render/itemImages.ts (349줄) =====
+===== FILE: src/render/itemImages.ts (355줄) =====
 /// <reference types="vite/client" />
 // 무기·방어구·장신구·소모품·보물·재료 손그림 아이템 일러스트 로더 (public/assets/items/<key>.webp).
 // 각 이미지는 인게임 칸 수(1×1 · 1×2 · 2×1 · 1×3 · 1×4 · 2×2 · 2×3 · 2×4)에 맞춘 해상도(칸당 128px)로 제작되어
@@ -15425,6 +15648,12 @@ export function lookupItemImage(baseId: string, artifactId?: ArtifactId): HTMLIm
   return entry !== null && entry.status === 'ready' ? entry.img : null;
 }
 
+/** 물건 이름이 아니라 그림 이름으로 찾는다 (단추에 쓰는 지도 · 가방) */
+export function lookupIconKey(key: ItemIconKey): HTMLImageElement | null {
+  const entry = loadOne(key);
+  return entry !== null && entry.status === 'ready' ? entry.img : null;
+}
+
 /**
  * 아이템 일러스트를 원본 비율(contain)을 유지해 사각형 r 안에 선명하게 그린다.
  * rot=true(가방에서 90° 회전 배치된 아이템)이면 중심을 기준으로 90° 회전해 강제 찌그러짐 없이 그린다.
@@ -15458,7 +15687,7 @@ export function drawItemIcon(ctx: CanvasRenderingContext2D, r: Rect, baseId: str
 }
 
 
-===== FILE: src/render/layout.ts (228줄) =====
+===== FILE: src/render/layout.ts (230줄) =====
 // 화면 배치. 렌더러와 입력(버튼 영역)이 같은 값을 쓴다.
 import type { Dir } from '../sim/types';
 
@@ -15578,12 +15807,12 @@ export interface Hotbar {
 
 /** PC 탐험 단축 막대: 늘 보는 정보(지금 무기·물약 수)를 화면 아래 가운데에 모은다 */
 function hotbarLayout(w: number, h: number): Hotbar {
-  const s = Math.max(0.7, Math.min(1.0, (w - 40) / 860));
+  const s = Math.max(0.7, Math.min(1.0, (w - 40) / 920));
   const bh = Math.round(58 * s);
   const gap = Math.round(6 * s);
   const swapGap = Math.round(20 * s);
   const secGap = Math.round(14 * s);
-  const ww = Math.round(148 * s);
+  const ww = Math.round(178 * s);
   const sw = Math.round(74 * s);
   const total = ww * 2 + swapGap + secGap + sw * 3 + gap * 2 + secGap + sw * 2 + gap;
   let x = Math.round((w - total) / 2);
@@ -15636,7 +15865,13 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   // 아래 줄(엄지): 공격 · 스킬 1 · 스킬 2 · 무기 스킬 / 윗줄: 대기 · 교체 · 물약 · 가방 · 지도
   const gap = 8;
   const b = Math.max(54, Math.min(76, Math.round(h * 0.18)));
-  const u = Math.max(46, Math.min(58, Math.round(h * 0.135)));
+  // 돌기 버튼은 패드 양옆에 따로 둔다 (패드·기록 글에 가리지 않게)
+  const key = Math.max(48, Math.min(64, Math.round(h * 0.15)));
+  const size = key * 3;
+  const tw = Math.max(48, Math.min(66, Math.round(key * 1.02)));
+  // 윗줄 여섯 칸이 오른쪽 돌기 버튼에 닿지 않을 만큼만 (좁은 휴대폰)
+  const room = Math.floor((w - pad * 2 - (tw + 8) * 2 - size - 6 - gap * 5) / 6);
+  const u = Math.max(w >= 620 ? 44 : 46, Math.min(58, Math.round(h * 0.135), w >= 620 ? room : 58));
   const big = (i: number): Rect => ({ x: w - pad - b - i * (b + gap), y: h - pad - b, w: b, h: b });
   const small = (i: number): Rect => ({ x: w - pad - u - i * (u + gap), y: h - pad - b - 10 - u, w: u, h: u });
   const turn: TurnButtons = { basic: big(0), skill1: big(1), skill2: big(2), weapon: big(3), wait: small(0), kick: w >= 620 ? small(5) : { x: w - pad - u, y: small(0).y - gap - u, w: u, h: u } };
@@ -15646,10 +15881,6 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const map = small(4);
   // 상호작용: 오른쪽 위 작은 지도의 왼쪽 옆 (지도를 덮지 않게)
   const interact = { x: w - 130 - (b * 2 + gap), y: swap.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
-  // 돌기 버튼은 패드 양옆에 따로 둔다 (패드·기록 글에 가리지 않게)
-  const key = Math.max(48, Math.min(64, Math.round(h * 0.15)));
-  const size = key * 3;
-  const tw = Math.max(48, Math.min(66, Math.round(key * 1.02)));
   const th = Math.round(key * 1.7);
   const area = { x: pad + tw + 8, y: h - pad - size, w: size, h: size };
   const ty = area.y + (size - th) / 2;
@@ -22080,7 +22311,7 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
 }
 
 
-===== FILE: src/render/render.ts (1697줄) =====
+===== FILE: src/render/render.ts (1681줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { goalText } from '../sim/goals';
 import { fixJosa } from '../sim/josa';
@@ -22090,7 +22321,7 @@ import { isLit } from '../sim/torch';
 import { defOf } from '../sim/monsters';
 import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
-import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
+import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, type WeaponId, WEAPONS } from '../sim/data';
 import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, pouchGold, usedCells } from '../sim/inventory';
@@ -22099,7 +22330,7 @@ import { drawFxLoop } from './fxSprites';
 import type { Dir, GameState, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
 import { exploreLayout, fontPx, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
-import { button, fit, font, meter, noticeCover, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
+import { button, fit, font, gradV, meter, noticeCover, panel, pressFx, roundRect, T, txt } from './theme';
 import { DOWN_TURNS, mateViews, REVIVE_STEPS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
 import { drawPhaseBadge } from './overlays';
@@ -22114,6 +22345,7 @@ import { shapeText } from './shapeIcon';
 import { drawSpellStrip } from './scrollbook';
 import { drawFps, drawRadar, fpsAngle, fpsOpening, radarRect } from './fps';
 import { patternActive } from './fpsPattern';
+import { actButton } from './actButton';
 import { currentTravelPath, selectedMonster, drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
 
 const BASE_TS = 32; // 기본 타일 크기(px)
@@ -22186,48 +22418,34 @@ function drawSwapFlash(ctx: CanvasRenderingContext2D, w: number, y: number, stat
   ctx.restore();
 }
 
-/** 단축 막대 한 칸: 위에 이름, 가운데 값, 아래에 키 */
-function hotSlot(ctx: CanvasRenderingContext2D, r: Rect, s: number, name: string, value: string, key: string, o: { on?: boolean; dim?: boolean; color?: string; flash?: number } = {}): void {
+/** 무기 카드: 왼쪽에 무기 그림, 오른쪽에 이름과 닿는 칸 */
+function weaponCard(ctx: CanvasRenderingContext2D, r: Rect, s: number, id: WeaponId, on: boolean, notes: readonly string[], key: string, flash: number): void {
+  const pw = Math.round(r.h * 1.02);
   ctx.save();
-  if (o.dim === true) ctx.globalAlpha = 0.55;
-  pressFx(ctx, r, 6 * s);
-  ctx.fillStyle = o.on === true ? 'rgba(70,52,24,0.92)' : 'rgba(18,14,10,0.88)';
-  roundRect(ctx, r.x, r.y, r.w, r.h, 6 * s);
+  ctx.globalAlpha = on ? 1 : 0.72;
+  ctx.fillStyle = gradV(ctx, r.y, r.h, on ? '#4a3618' : '#2a2219', on ? '#241808' : '#14100b');
+  roundRect(ctx, r.x, r.y, r.w, r.h, 8);
   ctx.fill();
-  ctx.strokeStyle = o.on === true ? T.goldHi : 'rgba(150,118,72,0.6)';
-  ctx.lineWidth = o.on === true ? 2 : 1;
-  ctx.stroke();
-  if ((o.flash ?? 0) > 0) {
-    ctx.globalAlpha = o.flash ?? 0;
-    ctx.fillStyle = '#ffe6a0';
-    roundRect(ctx, r.x, r.y, r.w, r.h, 6 * s);
-    ctx.fill();
-    ctx.globalAlpha = o.dim === true ? 0.55 : 1;
-  }
+  ctx.restore();
+  actButton(ctx, { x: r.x, y: r.y, w: pw, h: r.h }, { pic: { weapon: id }, label: '', key, main: on });
+  const x = r.x + pw + 8 * s;
+  const room = r.x + r.w - x - 6 * s;
+  txt(ctx, fit(ctx, WEAPONS[id].name, room, 14 * s, true, false, Math.floor(r.h * 0.3)), x, r.y + r.h * 0.34, 14 * s, on ? '#fff1c8' : T.textSub, { bold: true, baseline: 'middle', maxPx: Math.floor(r.h * 0.3) });
+  // 다 들어가는 가장 긴 설명을 고른다 (잘린 글은 보이지 않게)
+  const note = notes.find((n) => fit(ctx, n, room, 10 * s, false, false, Math.floor(r.h * 0.2)) === n) ?? notes[notes.length - 1];
+  txt(ctx, fit(ctx, note, room, 10 * s, false, false, Math.floor(r.h * 0.2)), x, r.y + r.h * 0.69, 10 * s, on ? T.goldHi : T.textDim, { baseline: 'middle', maxPx: Math.floor(r.h * 0.2) });
   ctx.save();
-  roundRect(ctx, r.x + 1, r.y + 1, Math.max(0, r.w - 2), Math.max(0, r.h - 2), 6 * s);
-  ctx.clip();
-  const nameMax = Math.max(8, Math.floor(r.h * 0.2));
-  const valMax = Math.max(10, Math.floor(r.h * 0.3));
-  const keyMax = Math.max(8, Math.floor(r.h * 0.19));
-  txt(ctx, fit(ctx, name, Math.max(8, r.w - 8 * s), 10 * s, o.on === true, false, nameMax), r.x + r.w / 2, r.y + 3 * s, 10 * s, o.on === true ? T.goldHi : T.textDim, { align: 'center', bold: o.on === true, maxPx: nameMax });
-  txt(ctx, fit(ctx, value, Math.max(8, r.w - 8 * s), 14 * s, true, false, valMax), r.x + r.w / 2, r.y + r.h * 0.5, 14 * s, o.color ?? (o.on === true ? '#fff1c8' : T.text), { align: 'center', bold: true, baseline: 'middle', maxPx: valMax });
-  if (key !== '') {
-    ctx.font = font(10 * s, true, false, keyMax);
-    const kh = Math.min(r.h * 0.26, fontPx(10 * s, keyMax) + 3 * s);
-    const kw = ctx.measureText(key).width + 10 * s;
-    const kx = r.x + r.w / 2 - kw / 2;
-    const ky = r.y + r.h - kh - 2 * s;
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, kx, ky, kw, kh, 3 * s);
+  ctx.strokeStyle = on ? T.goldHi : 'rgba(150,118,72,0.5)';
+  ctx.lineWidth = on ? 2 : 1;
+  roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 8);
+  ctx.stroke();
+  if (flash > 0) {
+    ctx.globalAlpha = flash;
+    ctx.fillStyle = '#ffe6a0';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(200,170,110,0.6)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    txt(ctx, key, r.x + r.w / 2, ky + kh / 2 + 0.5, 10 * s, '#e8d8b0', { align: 'center', bold: true, baseline: 'middle', maxPx: keyMax });
   }
   ctx.restore();
-  ctx.restore();
+  pressFx(ctx, r, 8);
 }
 
 /** PC 탐험 단축 막대: 지금 무기(금테)·보조 무기 · 물약 · 투척 · 열쇠 · 지도 · 가방 */
@@ -22238,25 +22456,21 @@ function drawHotbar(ctx: CanvasRenderingContext2D, H: Hotbar, state: GameState, 
   const flash = Math.max(0, 1 - (now - swapFlashAt) / 500) * 0.55;
   [H.main, H.sub].forEach((r, i) => {
     const on = hero.weaponIdx === i;
-    const wd = WEAPONS[hero.weapons[i]];
-    hotSlot(ctx, r, s, on ? `피해 ${wd.damage} · ${shapeText(hero.weapons[i])}` : `${i === 0 ? '주무기' : '보조'} · 눌러서 교체`, wd.name, on ? '' : 'R', { on, dim: !on, flash: on ? flash : 0 });
+    const id = hero.weapons[i];
+    weaponCard(ctx, r, s, id, on, on ? [`피해 ${WEAPONS[id].damage} · ${shapeText(id)}`, shapeText(id), `피해 ${WEAPONS[id].damage}`] : ['눌러서 교체'], on ? '' : 'R', on ? flash : 0);
   });
   // 두 무기 사이 ⇄ (정중앙 정렬)
   txt(ctx, '⇄', (H.main.x + H.main.w + H.sub.x) / 2, H.main.y + H.main.h / 2 + 1, 13 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
   const pot = bagCount(state, 'potion');
-  hotSlot(ctx, H.potion, s, '회복 물약', `×${pot}`, '1', { dim: pot === 0, color: pot > 0 ? '#9fe08a' : T.textFaint });
+  actButton(ctx, H.potion, { pic: { item: 'potion' }, label: '회복 물약', key: '1', count: `${pot}`, off: pot === 0 });
   const tid = CLASSES[hero.classId].throwable;
   const tn = tid === null ? 0 : bagCount(state, tid);
-  hotSlot(ctx, H.throwable, s, tid === null ? '투척' : `${ITEM_BASES[tid].short} (전투)`, tid === null ? '-' : `×${tn}`, '2', { dim: tn === 0 });
+  if (tid === null) actButton(ctx, H.throwable, { label: '투척 없음', key: '2', off: true });
+  else actButton(ctx, H.throwable, { pic: { weapon: tid }, label: ITEM_BASES[tid].short, key: '2', count: `${tn}`, off: tn === 0 });
   const keys = bagCount(state, 'key');
-  hotSlot(ctx, H.key, s, '녹슨 열쇠', `×${keys}`, '', { dim: keys === 0, color: keys > 0 ? '#ffd27a' : T.textFaint });
-  hotSlot(ctx, H.map, s, '지도', '보기', 'M');
-  hotSlot(ctx, H.bag, s, '가방', `${usedCells(state.bag)}/${bagCapacity(state)}`, 'B');
-}
-
-/** 터치용 큰 버튼: 위에 이름, 아래에 작은 보조 글자 */
-function thumbButton(ctx: CanvasRenderingContext2D, r: Rect, label: string, sub: string, kind: BtnKind = 'normal', disabled = false): void {
-  button(ctx, r, label, { sub: sub === '' ? undefined : sub, size: 16, kind, disabled });
+  actButton(ctx, H.key, { pic: { item: 'key' }, label: '녹슨 열쇠', count: `${keys}`, off: keys === 0 });
+  actButton(ctx, H.map, { pic: { item: 'oldMap' }, label: '지도', key: 'M' });
+  actButton(ctx, H.bag, { pic: { item: 'backpack' }, label: '가방', key: 'B', count: `${usedCells(state.bag)}/${bagCapacity(state)}` });
 }
 
 /** 터치: 달리기 켜기/끄기 + 스테미너 막대 */
@@ -22277,13 +22491,13 @@ function drawDPad(ctx: CanvasRenderingContext2D, p: DPad, active: Dir | null, tu
       const y = r.y + r.h * 0.42;
       const q = r.w * 0.24;
       ctx.save();
-      ctx.fillStyle = 'rgba(24,50,64,0.62)';
-      roundRect(ctx, r.x, r.y, r.w, r.h, 14);
+      ctx.fillStyle = gradV(ctx, r.y, r.h, 'rgba(46,37,25,0.66)', 'rgba(20,16,11,0.66)');
+      roundRect(ctx, r.x, r.y, r.w, r.h, 10);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(143,232,255,0.75)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = gradV(ctx, r.y, r.h, '#b7935a', '#6a4f2c');
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-      pressFx(ctx, r, 14);
+      pressFx(ctx, r, 10);
       // 휘어진 화살표
       ctx.strokeStyle = '#d8f6ff';
       ctx.lineWidth = 4;
@@ -23717,16 +23931,17 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     // 관전 중에는 조작 버튼이 없다
   } else if (L.dpad !== null && L.potion !== null && L.swap !== null) {
     drawDPad(ctx, L.dpad, info.padDir, fps);
-    if (!duel) thumbButton(ctx, L.map, '지도', '');
-    if (!duel) thumbButton(ctx, L.bag, '가방', `${usedCells(state.bag)}/${bagCapacity(state)}`);
-    if (!duel) thumbButton(ctx, L.potion, '물약', `${bagCount(state, 'potion')}개`, bagCount(state, 'potion') > 0 ? 'ok' : 'normal', bagCount(state, 'potion') === 0);
-    thumbButton(ctx, L.swap, '⇄ 교체', WEAPONS[hero.weapons[hero.weaponIdx === 0 ? 1 : 0]].name);
+    const pot = bagCount(state, 'potion');
+    if (!duel) actButton(ctx, L.map, { pic: { item: 'oldMap' }, label: '지도' });
+    if (!duel) actButton(ctx, L.bag, { pic: { item: 'backpack' }, label: '가방', count: `${usedCells(state.bag)}/${bagCapacity(state)}` });
+    if (!duel) actButton(ctx, L.potion, { pic: { item: 'potion' }, label: '물약', count: `${pot}`, off: pot === 0 });
+    actButton(ctx, L.swap, { pic: { weapon: hero.weapons[hero.weaponIdx === 0 ? 1 : 0] }, label: '교체', count: '⇄' });
     if (L.sprint !== null) drawSprintToggle(ctx, L.sprint, hero.sprint, hero.winded, hero.stamina / hero.derived.staminaMax);
   } else if (L.hotbar !== null && !duel) {
     drawHotbar(ctx, L.hotbar, state, info.realMs);
   }
   if (state.turn !== undefined && info.spectating !== true) {
-    drawTurnButtons(ctx, L.turn, state);
+    drawTurnButtons(ctx, L.turn, state, info.realMs);
     drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
     drawMonsterInfo(ctx, w, h, state);
   }
@@ -24846,7 +25061,7 @@ export function hitSitePrompt(ctx: CanvasRenderingContext2D, w: number, h: numbe
 }
 
 
-===== FILE: src/render/skillIcons.ts (161줄) =====
+===== FILE: src/render/skillIcons.ts (169줄) =====
 /// <reference types="vite/client" />
 // 스킬 다크 판타지 손그림 아이콘 로더 (public/assets/skills/<SkillId>.webp).
 import { assetUrl, hasAsset } from './assetUrl';
@@ -24854,7 +25069,15 @@ import type { SkillId } from '../sim/data';
 import type { Rect } from './layout';
 import { roundRect } from './theme';
 
-export const CLASS_SKILL_ICON_IDS: readonly SkillId[] = [
+/** 스킬은 아니지만 단추에 쓰는 그림: 차기 · 밀어 붙이기 · 방패로 막기 · 무기로 받아치기 · 장전 · 주문 바꿈 */
+export type ActIconId = 'actKick' | 'actShove' | 'actGuard' | 'actParry' | 'actLoad' | 'actSwapSpell';
+export type SkillIconId = SkillId | ActIconId;
+
+export const CLASS_SKILL_ICON_IDS: readonly SkillIconId[] = [
+  // v8.5 무기 스킬 18종과 단추 그림 (scripts/icons/cut.py)
+  'cleave', 'doubleSlash', 'whirlwind', 'overhead', 'skullCrack', 'shieldBash', 'flurry', 'lunge', 'venomStab',
+  'piercingShot', 'curvedShot', 'heavyDraw', 'boltVolley', 'arcaneBlast', 'manaPulse', 'chainLightning', 'emberBolt', 'frostLance',
+  'actKick', 'actShove', 'actGuard', 'actParry', 'actLoad', 'actSwapSpell',
   'crushingBlow',
   'shieldCharge',
   'rally',
@@ -24937,14 +25160,14 @@ interface Entry {
   img: HTMLImageElement;
 }
 
-const entries = new Map<SkillId, Entry>();
+const entries = new Map<SkillIconId, Entry>();
 let preloaded = false;
 
-export function skillIconUrl(id: SkillId): string {
+export function skillIconUrl(id: SkillIconId): string {
   return assetUrl(`skills/${id}.webp`);
 }
 
-function loadOne(id: SkillId): Entry | null {
+function loadOne(id: SkillIconId): Entry | null {
   if (!SKILL_ICON_SET.has(id) || !hasAsset(`skills/${id}.webp`)) return null;
   const existing = entries.get(id);
   if (existing !== undefined) return existing;
@@ -24978,7 +25201,7 @@ export function preloadSkillIcons(): void {
 }
 
 /** 로드 완료된 스킬 아이콘 이미지를 반환한다 (전용 아이콘이 없거나 미완료 시 null) */
-export function lookupSkillIcon(id: SkillId): HTMLImageElement | null {
+export function lookupSkillIcon(id: SkillIconId): HTMLImageElement | null {
   const entry = loadOne(id);
   return entry !== null && entry.status === 'ready' ? entry.img : null;
 }
@@ -24987,7 +25210,7 @@ export function lookupSkillIcon(id: SkillId): HTMLImageElement | null {
  * 스킬 아이콘을 사각형 r 안에 둥근 모서리 클리핑과 비율 유지(cover)로 선명하게 그린다.
  * 로딩 전이거나 전용 아이콘이 없으면 false를 반환해 호출부가 기존 스타일 폴백을 유지하게 한다.
  */
-export function drawSkillIcon(ctx: CanvasRenderingContext2D, id: SkillId, r: Rect, radius = 4): boolean {
+export function drawSkillIcon(ctx: CanvasRenderingContext2D, id: SkillIconId, r: Rect, radius = 4): boolean {
   const img = lookupSkillIcon(id);
   if (img === null) return false;
   const nw = img.naturalWidth;
@@ -28663,7 +28886,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (697줄) =====
+===== FILE: src/render/turnMap.ts (663줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO } from '../sim/shove';
@@ -28671,7 +28894,7 @@ import { isoldeInDark } from '../sim/boss2';
 import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
-import { SKILLS, type SkillId } from '../sim/data';
+import { SKILLS, type SkillId, WEAPONS } from '../sim/data';
 import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { TRAITS } from '../sim/squads';
@@ -28684,7 +28907,7 @@ import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
 import { WEAPON_SHAPES } from '../sim/shapes';
 import { drawShapeIcon } from './shapeIcon';
-import { drawSkillIcon } from './skillIcons';
+import { actButton, coolView } from './actButton';
 import { button, fit, roundRect, T, txt } from './theme';
 
 const MOVE_MS = 130;
@@ -29107,88 +29330,54 @@ export function drawTurnFloats(ctx: CanvasRenderingContext2D, state: GameState, 
   }
 }
 
-function drawAct(ctx: CanvasRenderingContext2D, r: Rect, id: SkillId | undefined, label: string, key: string, cd: number, main = false): void {
-  const empty = id === undefined && label === '';
-  button(ctx, r, '', { kind: main ? 'primary' : 'normal', disabled: empty || cd > 0 });
-  const s = Math.min(r.w, r.h);
-  const icon = { x: r.x + 4, y: r.y + 4, w: r.w - 8, h: r.h - 8 };
-  ctx.save();
-  if (cd > 0) ctx.globalAlpha = 0.4;
-  const drew = id !== undefined && drawSkillIcon(ctx, id, icon, 5);
-  ctx.restore();
-  if (!drew && cd === 0) {
-    // 이름이 길면 띄어쓰기에서 두 줄로 나눈다
-    const cut = !empty && !main ? label.indexOf(' ') : -1;
-    const lines = cut > 0 ? [label.slice(0, cut), label.slice(cut + 1)] : [empty ? '빈 칸' : label];
-    // 좁은 단추에서는 잘리지 않게 줄인다
-    const long = Math.max(...lines.map((l) => l.length));
-    let size = main ? 17 : long >= 4 && r.w < 60 ? 10.5 : 13;
-    // 글자를 크게 키운 작은 화면에서도 끝이 잘리지 않게 한다
-    while (size > 7 && lines.some((l) => fit(ctx, l, r.w - 6, size, true) !== l)) size -= 0.5;
-    lines.forEach((l, i) => txt(ctx, fit(ctx, l, r.w - 6, size, true), r.x + r.w / 2, r.y + r.h / 2 + 1 + (main ? Math.min(13, r.h * 0.22) : 0) + (i - (lines.length - 1) / 2) * 17, size, empty ? T.textFaint : T.goldHi, { align: 'center', bold: true, baseline: 'middle' }));
-  }
-  if (drew && cd === 0) {
-    ctx.fillStyle = 'rgba(8,6,4,0.78)';
-    ctx.fillRect(icon.x, icon.y + icon.h - 15, icon.w, 15);
-    txt(ctx, fit(ctx, label, icon.w - 2, 10, true), r.x + r.w / 2, icon.y + icon.h - 7, 10, '#f2e6c8', { align: 'center', bold: true, baseline: 'middle' });
-  }
-  if (cd > 0) txt(ctx, `${cd}`, r.x + r.w / 2, r.y + r.h / 2 + 1, Math.round(s * 0.4), '#ffffff', { align: 'center', bold: true, shadow: true, baseline: 'middle' });
-  if (!UI.touch) {
-    ctx.fillStyle = 'rgba(8,6,4,0.82)';
-    roundRect(ctx, r.x - 3, r.y - 3, key.length > 1 ? 34 : 17, 16, 3);
-    ctx.fill();
-    txt(ctx, key, r.x - 3 + (key.length > 1 ? 17 : 8.5), r.y + 5.5, 10, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
-  }
-}
-
 const cdTurns = (state: GameState, id: SkillId | undefined): number => (id === undefined ? 0 : Math.ceil(Math.max(0, state.hero.skillCds[id] ?? 0) / TURN_TICKS));
 
-/** 공격 · 스킬 · 기다리기 버튼 */
-export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, state: GameState): void {
+/** 막기 그림: 칼 · 도끼처럼 맞부딪치는 무기는 받아치는 모습, 나머지는 방패 */
+function guardIcon(state: GameState): 'actGuard' | 'actParry' {
   const h = state.hero;
   const w = currentWeapon(h);
-  const load = state.turn?.empty === true && WEAPON_SHAPES[h.weapons[h.weaponIdx]].load === true;
-  drawAct(ctx, B.basic, undefined, load ? '장전' : '공격', 'Space', 0, true);
+  const shield = h.weapons.some((x) => WEAPONS[x].guardPct > 0 && WEAPONS[x].dmgType !== 'magic');
+  return shield || w.ranged || w.dmgType === 'magic' ? 'actGuard' : 'actParry';
+}
+
+/** 공격 · 스킬 · 막기 · 차기 단추 */
+export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, state: GameState, now: number): void {
+  const h = state.hero;
+  const w = currentWeapon(h);
+  const held = h.weapons[h.weaponIdx];
+  const load = state.turn?.empty === true && WEAPON_SHAPES[held].load === true;
+  // 힘을 모았으면(다음 공격은 완벽 공격) 푸르게 두른다
+  actButton(ctx, B.basic, { pic: load ? { skill: 'actLoad' } : { weapon: held }, label: load ? '장전' : '공격', key: 'Space', main: true, ...(state.turn?.focus === true ? { ring: '#8fe8ff' } : {}) });
   // 이 무기가 닿는 칸
-  const q = Math.min(26, B.basic.h * 0.42);
-  const ic = { x: UI.touch ? B.basic.x + (B.basic.w - q) / 2 : B.basic.x + B.basic.w - q - 3, y: B.basic.y + 3, w: q, h: q };
-  ctx.fillStyle = 'rgba(14,10,6,0.72)';
+  const q = UI.touch ? Math.min(22, B.basic.h * 0.32) : Math.min(19, B.basic.h * 0.29);
+  const ic = { x: B.basic.x + B.basic.w - q - 4, y: B.basic.y + 4, w: q, h: q };
+  ctx.fillStyle = 'rgba(14,10,6,0.78)';
   roundRect(ctx, ic.x - 1, ic.y - 1, q + 2, q + 2, 3);
   ctx.fill();
-  drawShapeIcon(ctx, h.weapons[h.weaponIdx], ic, load ? 0.35 : 1);
-  const s0 = equippedClassSkill(h, 0);
-  drawAct(ctx, B.skill1, s0, s0 === undefined ? '' : SKILLS[s0].name, '3', cdTurns(state, s0));
-  if (h.classId === 'mage') drawAct(ctx, B.skill2, undefined, (h.classSkills?.length ?? 0) > 1 ? '주문 바꿈' : '', '4', 0);
-  else {
-    const s1 = equippedClassSkill(h, 1);
-    drawAct(ctx, B.skill2, s1, s1 === undefined ? '' : SKILLS[s1].name, '4', cdTurns(state, s1));
-  }
-  drawAct(ctx, B.weapon, w.skill, SKILLS[w.skill].name, '5', cdTurns(state, w.skill));
-  drawAct(ctx, B.wait, undefined, '막기', 'C', 0);
+  drawShapeIcon(ctx, held, ic, load ? 0.35 : 1);
+  const skill = (r: Rect, id: SkillId | undefined, key: string): void => {
+    if (id === undefined) actButton(ctx, r, { label: '빈 칸', key, off: true });
+    else actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cdTurns(state, id), now) });
+  };
+  skill(B.skill1, equippedClassSkill(h, 0), '3');
+  if (h.classId !== 'mage') skill(B.skill2, equippedClassSkill(h, 1), '4');
+  else if ((h.classSkills?.length ?? 0) > 1) actButton(ctx, B.skill2, { pic: { skill: 'actSwapSpell' }, label: '주문 바꿈', key: '4' });
+  else actButton(ctx, B.skill2, { label: '빈 칸', key: '4', off: true });
+  skill(B.weapon, w.skill, '5');
+  actButton(ctx, B.wait, { pic: { skill: guardIcon(state) }, label: '막기', key: 'C' });
   if (state.training !== true) {
     // 차면 어디에 부딪히는지 미리 알려 준다 (v7.8)
     const cd = state.turn?.kickCd ?? 0;
     const K = cd > 0 ? null : kickPath(state);
     const end = K?.path.end;
     const boss = K !== null && isRealBoss(K.foe);
-    drawAct(ctx, B.kick, undefined, end === undefined || end === 'mate' ? (boss ? '밀어 붙이기' : '차기') : `${PUSH_TO[end]} ${boss ? '밀기' : '차기'}`, 'V', cd);
-    if (boss || end === 'pit' || end === 'fire' || end === 'barrel') {
-      ctx.save();
-      ctx.strokeStyle = '#ffd24a';
-      ctx.lineWidth = 2.5;
-      roundRect(ctx, B.kick.x + 1.5, B.kick.y + 1.5, B.kick.w - 3, B.kick.h - 3, 6);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-  if (state.turn?.focus === true) {
-    // 힘을 모았다: 다음 공격은 완벽 공격
-    ctx.save();
-    ctx.strokeStyle = '#8fe8ff';
-    ctx.lineWidth = 2.5;
-    roundRect(ctx, B.basic.x - 3, B.basic.y - 3, B.basic.w + 6, B.basic.h + 6, 8);
-    ctx.stroke();
-    ctx.restore();
+    actButton(ctx, B.kick, {
+      pic: { skill: boss ? 'actShove' : 'actKick' },
+      label: end === undefined || end === 'mate' ? (boss ? '밀어 붙이기' : '차기') : `${PUSH_TO[end]} ${boss ? '밀기' : '차기'}`,
+      key: 'V',
+      ...coolView('kick', cd, now),
+      ...(boss || end === 'pit' || end === 'fire' || end === 'barrel' ? { ring: '#ffd24a' } : {}),
+    });
   }
 }
 

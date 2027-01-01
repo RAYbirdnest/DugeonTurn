@@ -315,6 +315,12 @@ export function lookupItemImage(baseId: string, artifactId?: ArtifactId): HTMLIm
   return entry !== null && entry.status === 'ready' ? entry.img : null;
 }
 
+/** 물건 이름이 아니라 그림 이름으로 찾는다 (단추에 쓰는 지도 · 가방) */
+export function lookupIconKey(key: ItemIconKey): HTMLImageElement | null {
+  const entry = loadOne(key);
+  return entry !== null && entry.status === 'ready' ? entry.img : null;
+}
+
 /**
  * 아이템 일러스트를 원본 비율(contain)을 유지해 사각형 r 안에 선명하게 그린다.
  * rot=true(가방에서 90° 회전 배치된 아이템)이면 중심을 기준으로 90° 회전해 강제 찌그러짐 없이 그린다.
