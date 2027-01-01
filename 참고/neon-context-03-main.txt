@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 c0efbb2 (v9.3.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8641줄
+# neon-context-03-main.txt · 코드 기준 커밋 960d245 (v9.4.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8940줄
 
 
-===== FILE: src/main.ts (8641줄) =====
+===== FILE: src/main.ts (8940줄) =====
 import { shovePath } from './sim/shove';
 import { isRealBoss } from './sim/boss';
 import { pushable } from './sim/terrain';
@@ -21,7 +21,7 @@ import { momentumHelp } from './render/momentumUi';
 import { hitPacts, pactArtUrl, pactStep } from './render/pactUi';
 import { PACT_FULL, PACT_KINDS, pactCount, PACTS } from './sim/pacts';
 import { showPacts } from './ui/pactBook';
-import { beginRecords, claimFeats, emptyRecords, featReady, noteDuel, titleText, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
+import { beginRecords, liveRecords, claimFeats, emptyRecords, featReady, noteDuel, titleText, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
 import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
 import { createFaceUi, drawFaces, hitFaces, type FaceInfo } from './render/faceUi';
 import { addFaceView, cleanFace, faceOfFeat, FACES, openFaces, ownsFace } from './faces';
@@ -38,7 +38,7 @@ import { advGrade, DISPATCH_DEATH, DISPATCH_MS, DISPATCH_NIGHTMARE_FEE, dispatch
 import { drawCompanions, hitCompanions, type CompanionHit, type CompanionId, type CompanionsInfo } from './render/companions';
 import { accepts, addMember, dropMember, everyoneActed, giveUpMember, guardsDone, initParty, isActive, isDone, isTurnCmd, loadSlot, mateViews, openGuards, PARTY_SIZE, partyCmd, partyEndTurn, partyIdle, saveSlot, tense } from './sim/party';
 import { listingExpired } from './online/config';
-import { adventurerAt, adventurersOf, charXp, withAdventurer, adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, runXpGain, saveProfile, setProfileSaveHook, setSaveFailHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
+import { adventurerAt, adventurersOf, charXp, withAdventurer, adsToday, canClaimSupply, classLevel, classPerks, classSkillsOf, classXp, cleanItemList, cleanLoadout, cleanNickname, emptyProfile, hasSavedProfile, NIGHTMARE_FEE, loadProfile, lobbySnapshot, onEnd, onEnter, onResume, kitOf, refundRun, runXpGain, saveProfile, setProfileSaveHook, setSaveFailHook, withAdUse, withPerks, withSkills, withSupplyReady, XP_BOOST_MAX, XP_BOOST_PCT, type Profile } from './profile';
 import { campBonusOf, FACILITIES, FACILITY_IDS, FACILITY_MAX, herbStored, hideoutTotalLevel, sellBonusPct, type FacilityId } from './hideout';
 import {
   capGuestXpGain,
@@ -52,7 +52,7 @@ import {
   guestAllowsDifficulty,
   guestAllowsTheme,
 } from './guestPolicy';
-import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, emptyGoldSinks, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, hasPendingInRunGoldSinks, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, type BlessingId, type CrateTier, type GoldSinksState } from './goldSinks';
+import { applyBlessingToCamp, BLESSINGS, canRerollItem, commitRunGoldSinks, consumeCrateStock, CRATES, emptyGoldSinks, FORTUNE_XP_BONUS_PCT, goldWorkshopSummary, hasPendingInRunGoldSinks, INSURANCE_RECOVERY_PCT, insuranceCostOf, isInsurableSlot, isSlotInsured, itemFingerprint, loadGoldSinks, nextRerollCost, refreshInsuredAfterReroll, REROLL_MAX, rerollCountOf, rollCrateItem, saveGoldSinks, settleRunGoldSinks, undoRunGoldSinks, type BlessingId, type CrateTier, type GoldSinksState } from './goldSinks';
 import { buildRevealStages, createWorkshopUi, drawCrateRevealOverlay, isRevealDone, merchantServiceOf, type RerollEntry, type WorkshopHit, type WorkshopInfo } from './render/goldSinksUi';
 import { cleanCamp, TRAIN_INFO, TRAIN_KEYS, trainCurrentText, trainLevel } from './sim/camp';
 import { canCraftForgeRecipe, ENHANCE_MAX, enhanceEffectText, enhanceLevelOf, enhanceStepCost, FORGE_CRAFT_RECIPES, forgeCategoryOfSlot, forgeCraftOfBase, INFUSIONS, type InfusionId } from './sim/forge';
@@ -135,6 +135,7 @@ import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive,
 import { armOf } from './render/impact';
 import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsChestReady, fpsOpenChest, fpsStopChest, fpsCueAt, fpsTileAt, radarRect, setAimView, setForecast, setFpsSoft, setFpsView, relDir , armsNames, warmArms } from './render/fps';
 import { preloadShare, startPreload } from './render/preload';
+import { dropRun, freeRun, holdRun, keepKit, keepRun, readRun, spoilRun, type RunMeta, type SavedRun } from './runSave';
 import { type Aim, aimBasic, aimSkill } from './sim/shapes';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger, turnSkillId } from './sim/turn';
@@ -1514,6 +1515,10 @@ function deleteAdventurer(): void {
   const a = currentAdv();
   const slot = state.hero.adv?.slot;
   if (a === null || slot === undefined) return;
+  if (profile.openRun?.who === `adv:${a.id}`) {
+    toast('끝나지 않은 던전에 나가 있는 모험가는 내보낼 수 없다', 'err');
+    return;
+  }
   const gear = Object.keys(a.loadout).length;
   void askConfirm({
     title: `모험가 「${a.name}」을(를) 내보낼까요?`,
@@ -1857,10 +1862,282 @@ function pickContract(go: (deal: RunInfo) => void): void {
   });
 }
 
+// ---- 이어하기 (v9.4, runSave.ts) -------------------------------------------------
+// 혼자 하는 판은 한 턴마다 기기에 적어 둔다. 창이 닫혔다 켜지면 로비에서 묻고 그 턴부터 잇는다.
+// 프로필의 openRun 번호와 같은 판만 잇는다: 끝난 판, 다른 기기에서 포기한 판은 저절로 쓸모없어진다.
+
+/** 계정 기록을 기다리는 시간 (인터넷이 느려도 이만큼 지나면 이 기기 기록으로 묻는다) */
+const RESUME_WAIT_MS = 8000;
+/** 지금 하는 혼자 판 (로비 · 파티 · 훈련장 · 결투장이면 null) */
+let runMeta: RunMeta | null = null;
+/** 이 창이 저장 자리를 잡았다 (다른 창이 판을 하고 있으면 적지 않는다) */
+let runHeld = false;
+/** 마지막 턴이 기기에 적혔다 */
+let runKept = false;
+let runSpoiled = false;
+let savedRun: SavedRun | null = readRun(VERSION);
+/** 로비에 있는데 아직 정하지 않은 판이 있다 */
+const runPending = (): boolean => savedRun !== null || (profile.openRun ?? null) !== null;
+/** 묻는 중이거나, 나중에 정하기로 했다 (출정을 누르면 다시 묻는다) */
+let resumeLater = false;
+/** 계정 기록이 이 화면에 들어왔다 */
+let serverSeen = false;
+
+/** 판에 번호를 붙이고 저장을 시작한다 (프로필 저장 바로 앞에서 부른다) */
+function beginKeep(): void {
+  const id = `${Date.now().toString(36)}-${Math.floor(Math.random() * 2 ** 32).toString(36)}`;
+  profile = { ...profile, openRun: { id, at: Date.now(), who: insureKey() } };
+  const m: RunMeta = { id, uid: account?.uid ?? null };
+  runMeta = m;
+  runKept = false;
+  runSpoiled = false;
+  const kit = kitOf(state);
+  void holdRun().then((ok) => {
+    runHeld = ok;
+    if (!ok || runMeta !== m) return;
+    dropRun();
+    keepKit(m, kit);
+    keepNow();
+  });
+}
+
+/** 지금 턴을 적는다 (끝난 판은 finalizeRun이 지운다) */
+function keepNow(): void {
+  if (runMeta === null || !runHeld || finalized || state.phase !== 'explore' || trainingCtx !== null) return;
+  // 판 도중에 로그인됐으면 그 계정의 판이 된다
+  if (account !== null) runMeta = { ...runMeta, uid: account.uid };
+  runKept = keepRun(runMeta, state, VERSION, liveRecords());
+}
+
+/** 판이 끝났다: 저장을 지우고 자리를 내준다 */
+function endKeep(): void {
+  if (runMeta === null) return;
+  runMeta = null;
+  runKept = false;
+  if (runHeld) dropRun();
+  runHeld = false;
+  freeRun();
+  void api?.flush();
+}
+
+/** 로그인하고 하던 판은 계정 기록이 들어온 다음에 정한다 (다른 기기에서 포기했을 수 있다) */
+function resumeReady(now: number): boolean {
+  if (savedRun !== null && savedRun.uid === null) return true;
+  return onlineStatus === 'signedOut' || onlineStatus === 'offline' || serverSeen || now > RESUME_WAIT_MS;
+}
+
+/** 남아 있는 판을 정해야 새로 들어갈 수 있다 */
+function runLeft(): boolean {
+  if (!runPending()) return false;
+  resumeLater = false;
+  if (!resumeReady(performance.now())) toast('하던 던전이 남아 있는지 확인하는 중이다', 'info');
+  return true;
+}
+
+/** 남아 있던 저장을 치운다. 쓰러진 것으로 치지 않으므로 보험은 쓰지 않고 축복은 되돌린다 */
+function forgetRun(text: string, kind: ToastKind): void {
+  if (hasPendingInRunGoldSinks(goldSinks)) {
+    goldSinks = undoRunGoldSinks(goldSinks);
+    saveGoldSinks(goldSinks);
+  }
+  dropRun();
+  freeRun();
+  savedRun = null;
+  toast(text, kind);
+}
+
+/** 로비에서 프레임마다: 남아 있는 판을 어떻게 할지 묻는다 */
+function stepResume(now: number): void {
+  if (resumeLater || isAsking() || trainingCtx !== null || maintenanceOn() || accountStale) return;
+  const s = savedRun;
+  const uid = account?.uid ?? null;
+  if (!resumeReady(now)) return;
+  const open = profile.openRun ?? null;
+  if (s !== null && s.uid !== null && uid === null && onlineStatus === 'signedOut') return askResumeLogin();
+  if (s !== null && s.uid !== null && uid !== null && s.uid !== uid) {
+    // 다른 계정이 하던 판: 그대로 두고, 새로 들어가려 할 때만 알린다
+    if (open !== null) return askElsewhere();
+    return askOtherAccount();
+  }
+  if (s !== null && s.id !== open?.id) {
+    forgetRun('기록이 바뀌어 하던 던전을 이을 수 없다', 'info');
+    return;
+  }
+  if (s !== null) return void askResume(s);
+  if (uid !== null) return askElsewhere();
+  // 로그인하지 않았는데 저장이 없다: 기기에 적지 못한 판이다
+  profile = { ...profile, openRun: null };
+  saveProfile(profile);
+  toast('지난 던전은 기기에 저장되지 않아 잇지 못했다', 'err');
+}
+
+/** 이 기기에 남은 내 판 */
+async function askResume(seen: SavedRun): Promise<void> {
+  resumeLater = true;
+  if (!(await holdRun())) {
+    void showNotice('다른 창에서 던전을 하고 있다', ['같은 기기의 다른 창이나 탭에서 이 던전을 하는 중이다.', '그 창에서 이어서 하거나, 그 창을 닫고 여기서 「던전 입장」을 누르면 이어서 할 수 있다.']);
+    return;
+  }
+  // 자리를 잡은 다음 다시 읽는다 (다른 창이 그사이 더 진행했을 수 있다)
+  const s = readRun(VERSION);
+  savedRun = s;
+  if (s === null || s.id !== seen.id) {
+    freeRun();
+    if (s === null && account === null) {
+      // 다른 창에서 그 판을 끝냈다: 이 창의 기록은 옛것이다
+      void showNotice('다른 창에서 던전을 끝냈다', ['이 창에는 그 결과가 들어 있지 않다. 다시 불러오면 최신 기록이 보인다.'], '다시 불러오기').then(() => window.location.reload());
+    } else resumeLater = false;
+    return;
+  }
+  const st = s.state;
+  const lost = st?.hero.adv !== undefined && profile.openRun?.who !== `adv:${adventurerAt(profile, st.hero.adv.slot)?.id ?? ''}`;
+  if (st === null || lost) {
+    profile = refundRun(profile, s.kit);
+    saveProfile(profile);
+    openLobby(state.hero.classId, lobbyTab);
+    forgetRun(`하던 던전을 이을 수 없게 되어 들고 간 물건 ${s.kit.length}개를 창고로 돌려받았다`, 'gold');
+    void api?.flush();
+    return;
+  }
+  const where = `${THEME_LABEL[st.dungeonTheme ?? 'dungeon']} ${st.floor ?? 1}층 · ${st.turn?.n ?? 0}턴`;
+  const body = [`체력 ${Math.max(0, Math.ceil(st.hero.hp))}/${st.hero.maxHp}`, ...((st.hero.pacts?.length ?? 0) > 0 ? [`맹약 ${st.hero.pacts?.length}개`] : [])].join(' · ');
+  for (;;) {
+    const pick = await askChoice({
+      title: '하던 던전이 있습니다',
+      lines: [`${st.hero.adv?.name ?? CLASSES[st.hero.classId].name} · ${where} · ${body}`],
+      choices: [{ label: '이어서 하기', sub: '창이 닫힌 그 턴부터 그대로 이어진다' }],
+      cancel: '포기하기',
+    });
+    if (!isLobby() || savedRun !== s) return;
+    // 묻는 사이 계정 기록이 바뀌었으면 처음부터 다시 본다
+    if (profile.openRun?.id !== s.id) break;
+    if (pick === 0) return resumeRun(s, st);
+    const sure = await askConfirm({
+      title: '하던 던전을 포기할까요?',
+      lines: ['쓰러진 것과 똑같이 처리된다. 들고 간 장비와 가방 속 물건, 금화를 잃는다.', '장비 보험, 귀환의 부적, 공허 주머니는 쓰러졌을 때와 똑같이 쓰인다.'],
+      ok: '포기하기',
+      cancel: '돌아가기',
+      danger: true,
+    });
+    if (!isLobby() || savedRun !== s) return;
+    if (profile.openRun?.id !== s.id) break;
+    if (!sure) continue;
+    resumeRun(s, st, true);
+    giveUpRun(state);
+    finalizeRun();
+    return;
+  }
+  freeRun();
+  resumeLater = false;
+}
+
+/** 저장해 둔 턴으로 돌아간다 */
+function resumeRun(s: SavedRun, st: GameState, quiet = false): void {
+  preloadDungeonAssets();
+  if (lobbyTutorial !== null) closeLobbyTutorial(true);
+  saveLobby();
+  newsUi.open = false;
+  questPopupOpen = false;
+  closeGoldWorkshop();
+  sortieModal = { open: false, soloOverride: false };
+  placeChatInput(null, '', sendChat);
+  (document.activeElement as HTMLElement | null)?.blur();
+  inputLog = [];
+  pending.length = 0;
+  held.length = 0;
+  pointer = null;
+  pad = null;
+  primaryId = null;
+  hurtAt = -99999;
+  healAt = -99999;
+  lastHp = -1;
+  mapOpen = false;
+  invOpen = false;
+  menuOpen = false;
+  inv = createInvUi();
+  inv.sort = sortFromString(settings.stashSort);
+  for (const e of st.bag) inv.revealed.add(e.item.id);
+  state = st;
+  seed = st.seed;
+  finalized = false;
+  runXp = null;
+  // 그사이 게임이 바뀌었으면 장비와 퍽의 값을 새 규칙으로 다시 센다
+  if (s.version !== VERSION) recomputeHero(state);
+  profile = onResume(profile, state);
+  runMeta = { id: s.id, uid: account?.uid ?? s.uid };
+  runHeld = true;
+  runKept = true;
+  runSpoiled = false;
+  savedRun = null;
+  resumeLater = false;
+  beginRecords(myRecords(), s.live);
+  saveProfile(profile);
+  keepNow();
+  tellFace();
+  if (!quiet) toast('하던 던전을 이어서 한다', 'ok');
+}
+
+/** 로그인하고 하던 판인데 지금은 로그인하지 않았다 */
+function askResumeLogin(): void {
+  resumeLater = true;
+  void askChoice({
+    title: '하던 던전이 있습니다',
+    lines: ['Google 계정으로 하던 던전이다. 로그인하면 그 턴부터 이어서 할 수 있다.'],
+    choices: [{ label: '로그인하고 이어서 하기' }],
+    cancel: '나중에',
+  }).then((pick) => {
+    if (pick === 0 && account === null) void runOnline((a) => a.signIn());
+  });
+}
+
+/** 이 기기에 남은 판이 다른 계정의 것이다: 새로 들어가면 자리를 덮어쓴다 */
+function askOtherAccount(): void {
+  resumeLater = true;
+  void askConfirm({
+    title: '다른 계정이 하던 던전이 이 기기에 남아 있다',
+    lines: ['한 기기에는 한 판만 남는다. 이 계정으로 새로 들어가면 그 판은 더 이상 이어서 할 수 없다.'],
+    ok: '지우고 새로 하기',
+    cancel: '그대로 두기',
+    danger: true,
+  }).then((ok) => {
+    if (!ok || !isLobby()) return;
+    forgetRun('다른 계정이 하던 던전을 지웠다', 'info');
+    resumeLater = false;
+  });
+}
+
+/** 계정에는 하던 판이 적혀 있는데 이 기기에는 없다 */
+function askElsewhere(): void {
+  resumeLater = true;
+  const id = profile.openRun?.id;
+  void askChoice({
+    title: '끝나지 않은 던전이 있습니다',
+    lines: ['이 기기에는 그 판이 남아 있지 않다. 다른 기기에서 하던 판이면 그 기기에서 이어서 할 수 있다.', '그대로 두면 이 기기에서는 던전에 들어갈 수 없다.'],
+    choices: [{ label: '그 던전을 포기하기', sub: '들고 간 장비와 가방을 모두 잃고, 여기서 새로 들어갈 수 있다' }],
+    cancel: '그대로 두기',
+  }).then((pick) => {
+    if (pick !== 0) return undefined;
+    return askConfirm({
+      title: '그 던전을 포기할까요?',
+      lines: ['들고 간 장비와 가방을 모두 잃는다. 장비 보험도 쓰이지 않는다.', '하던 기기에서도 더는 이어서 할 수 없다.'],
+      ok: '포기하기',
+      cancel: '돌아가기',
+      danger: true,
+    }).then((ok) => {
+      if (!ok || !isLobby() || profile.openRun?.id !== id) return;
+      profile = { ...profile, openRun: null };
+      saveProfile(profile);
+      void api?.flush();
+      resumeLater = false;
+      toast('그 던전을 포기했다', 'info');
+    });
+  });
+}
+
 function startRun(paid = false, supplyAsked = false, deal?: RunInfo): void {
   if (isLobby() && currentAdv() === null) return void needAdventurer();
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
-  if (!isLobby()) return;
+  if (!isLobby() || runLeft()) return;
   if (maintenanceOn()) {
     toast('점검 중에는 던전에 들어갈 수 없다', 'err');
     return;
@@ -1939,7 +2216,9 @@ function startRun(paid = false, supplyAsked = false, deal?: RunInfo): void {
     profile = { ...profile, gold: profile.gold - fee };
     toast(`길잡이에게 ${fee}골드를 냈다 · 나이트메어 던전으로 들어간다`, 'gold');
   }
+  beginKeep();
   saveProfile(profile);
+  void api?.flush();
   invOpen = false;
   inv.sel = null;
   for (const ev of state.events) handleEvent(ev);
@@ -2002,8 +2281,10 @@ function finalizeRun(): void {
   if (trainUps.length > 0) toast(`훈련 스킬 레벨 업: ${trainUps.join(' · ')}`, 'ok');
   if (profile.hideout.herbHalves > herbBefore && herbStored(profile.hideout) > Math.floor(herbBefore / 2)) toast(`약초밭: 물약이 자랐다 (수확 가능 ${herbStored(profile.hideout)}개)`, 'info');
   const capNow = currentStashMax();
+  profile = { ...profile, openRun: null };
   if (profile.stash.length > capNow) toast(`창고가 넘쳤다 (${profile.stash.length}/${capNow}) · 전리품은 모두 넣어 두었다. ${capNow}개 이하로 정리할 때까지 구매·보상을 받을 수 없다${signedInNow ? '' : ' (Google 로그인 시 100칸으로 확장)'}`, 'err');
   saveProfile(profile);
+  endKeep();
   const after = levelOf(charXp(profile, state)).level;
   const unlocked: string[] = [];
   // 모험가는 레벨로 퍽이 열리지 않는다 (서적). 대신 스탯 포인트를 받는다
@@ -4478,6 +4759,7 @@ function partyView(): HomeInfo['party'] {
 
 /** 로비 무료 기본 보급품 수령 (최초 시작 · 던전 사망 후 1회) */
 function claimStarterSupply(): void {
+  if (runLeft()) return;
   if (!isLobby()) return;
   if (needAdventurer()) return;
   const cls = state.hero.classId;
@@ -4612,7 +4894,7 @@ function selectDifficulty(d: Difficulty): void {
 }
 
 function openSortieModal(soloOverride = false): void {
-  if (!isLobby()) return;
+  if (!isLobby() || runLeft()) return;
   if (needAdventurer()) return;
   if (maintenanceOn()) {
     toast('점검 중에는 던전에 들어갈 수 없다', 'err');
@@ -4787,6 +5069,7 @@ function quitDungeon(): void {
     lines: [
       `지금 나가면 사망한 것과 똑같이 처리된다. 착용한 장비와 가방 속 물건 ${n}개, 금화를 잃는다.`,
       '물건을 지키려면 탈출구로 나가야 한다. 장비 보험, 귀환의 부적, 공허 주머니는 사망했을 때와 똑같이 쓰인다.',
+      ...(runMeta !== null && runKept ? ['잠시 쉬려는 것이면 나가지 말고 창을 닫으면 된다. 다시 켜면 이 턴부터 이어서 할 수 있다.'] : []),
       ...(host !== null && mates > 0 ? ['파티원은 이어서 할 수 있다. 결과 화면에서 관전하며 기다리면 되고, 그 화면에서도 나가면 미궁이 닫힌다.'] : guest !== null ? ['남은 파티원은 이어서 할 수 있다.'] : []),
     ],
     ok: '포기하고 나가기',
@@ -5498,6 +5781,7 @@ function tickOnce(): void {
     stopTravel();
   } else endSounded = false;
   for (const ev of state.events) handleEvent(ev);
+  if (cmd !== null) keepNow();
 }
 
 // ---- 루프 ------------------------------------------------------------------
@@ -5566,7 +5850,8 @@ resize();
 
 // 이전 던전이 창 닫기·새로고침으로 중단됐다면 잔류 보험(50% 회수)·축복을 사망 종료로 정산한다
 let startupSettleMsg: { text: string; kind: ToastKind } | null = null;
-if (hasPendingInRunGoldSinks(goldSinks)) {
+// 이어서 할 판이 있으면 정산하지 않고 로비에서 묻는다 (v9.4)
+if (hasPendingInRunGoldSinks(goldSinks) && (savedRun === null || profile.openRun?.id !== savedRun.id)) {
   const settled = settleRunGoldSinks(goldSinks, false);
   goldSinks = settled.next;
   saveGoldSinks(goldSinks);
@@ -5617,6 +5902,10 @@ function frame(now: number): void {
     }
     // 오래 멈췄다 돌아오면(탭 전환 등) 밀린 만큼 몰아 그리지 않게 기준을 다시 잡는다
     nextDrawAt = now - nextDrawAt > FRAME_GAP_MS * 3 ? now + FRAME_GAP_MS : nextDrawAt + FRAME_GAP_MS;
+  }
+  if (isCrashStuck() && runMeta !== null && !runSpoiled) {
+    runSpoiled = true;
+    spoilRun(runMeta.id);
   }
   if (!isCrashStuck()) {
     try {
@@ -5677,6 +5966,7 @@ function frameBody(now: number): void {
   } else {
     acc = 0;
   }
+  if (isLobby() && runPending()) stepResume(now);
   // 체력 변화로 얼굴 표정을 바꾼다 (전투·붕괴 피해, 물약 모두)
   if (lastHp >= 0 && state.hero.hp < lastHp) hurtAt = now;
   if (lastHp >= 0 && state.hero.hp > lastHp) healAt = now;
@@ -5835,7 +6125,7 @@ function frameBody(now: number): void {
       drawFullscreenButton(ctx, fullscreenButton(cssW, 'explore'), isFullscreen());
       if (state.duel?.stage !== 'over') drawMenuButton(ctx, cssW);
       if (state.duel !== undefined) drawDuelEnd(ctx, cssW, cssH, state.duel, duelHud(now));
-      if (menuOpen) drawDungeonMenu(ctx, cssW, cssH, optionsInfo(), quitLabel());
+      if (menuOpen) drawDungeonMenu(ctx, cssW, cssH, optionsInfo(), quitLabel(), runMeta !== null && runKept);
     }
   }
   // [ADMIN_HOOK] 운영자 모달이 열려 있으면 HTML 채팅 입력창이 모달 위에 겹치지 않게 숨긴다
@@ -5933,6 +6223,8 @@ function adoptStash(p: Profile): void {
   profile = { ...profile, gold: p.gold };
   if (!isLobby() || stash === undefined) {
     profile = { ...profile, stash: p.stash };
+    // 판이 끝나면 창고를 판이 들고 있던 것으로 덮어쓰므로 그것도 같이 바꾼다
+    if (runMeta !== null) state.stashLeft = p.stash.map((it) => cloneItem(state, it));
     saveProfile(profile);
     return;
   }
@@ -6019,10 +6311,13 @@ function startOnline(): void {
     .then((m) =>
       m.initOnline({
         onAccount(acc) {
+          const wasUid = account?.uid;
           account = acc;
           onlineStatus = acc === null ? 'signedOut' : 'signedIn';
           socialSince = performance.now();
+          if (acc?.uid !== wasUid) resumeLater = false;
           if (acc === null) {
+            serverSeen = false;
             trades = [];
             myListings = [];
             listings = [];
@@ -6038,6 +6333,8 @@ function startOnline(): void {
           }
         },
         onServerProfile(p, behind) {
+          serverSeen = true;
+          resumeLater = false;
           const localNick = cleanNickname(profile.nickname);
           if (p !== null && trainingCtx?.onboarding === true) {
             settings.onboardingDone = true;
@@ -7713,7 +8010,7 @@ function partyName(uid: string): string {
 function startPartyRun(paid = false, deal?: RunInfo): void {
   const p = social.party;
   if (!isLobby() || p === null || account === null || link === null) return startRun();
-  if (needAdventurer()) return;
+  if (runLeft() || needAdventurer()) return;
   if (host !== null) {
     toast('파티원을 기다리는 중…', 'info');
     return;
@@ -8287,6 +8584,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   if (!isLobby() || guest !== null) return no('다른 걸 하는 중이다');
   if (p.ready[account.uid] !== true) return no('준비하지 않았다');
   if (maintenanceOn()) return no('점검 중이다');
+  if (runPending()) return no('하던 던전이 남아 있다');
   if (isAsking()) return no('다른 창을 보고 있다');
   if (build !== __BUILD_ID__) {
     toast('방장과 게임 버전이 달라 함께 들어가지 못했다 · 둘 다 새로고침해 주세요', 'err');
@@ -8577,10 +8875,11 @@ window.addEventListener('pagehide', () => {
   for (const uid of host.slots.keys()) link.send(uid, { t: 'end', why: '방장이 창을 닫았다' } satisfies HostMsg);
 });
 
-// 판 도중에 창을 닫으려 하면 브라우저가 한 번 더 묻는다 (혼자: 사망과 같음 / 방장: 미궁이 닫힘 · 훈련장·결투장 제외)
+// 판 도중에 창을 닫으려 하면 브라우저가 한 번 더 묻는다 (파티: 사망과 같음 / 방장: 미궁이 닫힘 · 훈련장·결투장 제외).
+// 혼자 하는 판은 다시 켜면 이어서 할 수 있으므로, 저장하지 못했을 때만 묻는다
 window.addEventListener('beforeunload', (e) => {
   if (accountStale) return; // 이미 저장하지 않는 화면: 다시 불러오기를 막지 않는다
-  const inRun = !isLobby() && !finalized && trainingCtx === null;
+  const inRun = !isLobby() && !finalized && trainingCtx === null && !(runMeta !== null && runKept);
   if (inRun || (host !== null && matesStillIn() > 0)) {
     e.preventDefault();
     e.returnValue = '';

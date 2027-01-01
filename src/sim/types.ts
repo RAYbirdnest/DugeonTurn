@@ -1159,6 +1159,8 @@ export interface GameState {
   /** 현재 페이즈가 끝나는 틱 */
   phaseEndTick: number;
   phaseLengths: number[];
+  /** 층마다 줄이기 전의 페이즈 길이 (v9.4부터 판에 함께 저장한다) */
+  baseLengths?: number[];
   /** 저주의 안개 (원형 자기장) */
   fog: FogState;
   /** (미사용: 저주의 안개로 대체되어 0 유지) */

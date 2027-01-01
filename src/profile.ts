@@ -9,7 +9,7 @@ import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
 import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
-import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
+import { clampOption, cloneItem, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
 import { bookOf, bookTitle, isReadableBookBase } from './sim/books';
 import { cleanAdventurers, emptyAdventurerSlots, fixLoadoutRules, type AdventurerSave, type AdventurerSlots } from './adventurer';
 import { ADV_SLOTS } from './sim/data';
@@ -62,6 +62,8 @@ export interface Profile {
   lastAdv?: number | null;
   /** 도감과 업적 (v6.4, codex.ts) */
   records?: Records;
+  /** 혼자 하던 판이 아직 끝나지 않았다 (v9.4, runSave.ts). 없으면 null: 서버 기록은 합쳐 쓰기라 지우는 대신 null을 넣는다 */
+  openRun?: { id: string; at: number; who: string } | null;
   /** 열어 둔 초상화와 본 광고 수 (v6.5, faces.ts). 전체 초기화에도 남긴다 */
   faces?: FaceSave;
 }
@@ -303,6 +305,7 @@ function migrate(raw: unknown): Profile | null {
   // 초상화가 상품이 되기 전부터 쓰던 것은 그대로 가진다. 그 뒤로는 가진 것만 쓴다
   p.faces = raw.faces !== undefined ? cleanFaces(raw.faces) : openFaces(undefined, p.adventurers.flatMap((a) => (a === null ? [] : [a.portrait])));
   p.adventurers = p.adventurers.map((a) => (a === null || ownsFace(p.faces, a.portrait, p.records?.got ?? []) ? a : { ...a, portrait: a.portrait % FREE_FACES.length }));
+  p.openRun = isObj(raw.openRun) && typeof raw.openRun.id === 'string' && raw.openRun.id.length <= 40 ? { id: raw.openRun.id, at: num(raw.openRun.at, 0), who: typeof raw.openRun.who === 'string' ? raw.openRun.who : '' } : null;
   const la = raw.lastAdv;
   p.lastAdv = typeof la === 'number' && Number.isInteger(la) && la >= 0 && la < ADV_SLOTS && p.adventurers[la] !== null ? la : null;
   return p;
@@ -529,7 +532,7 @@ function withCharLoadout(p: Profile, state: GameState, loadout: Partial<Record<E
 }
 
 /**
- * 입장 순간: 착용 장비와 가방(소모품 포함)은 위험에 노출된다. 도중에 창을 닫으면 사망과 같다.
+ * 입장 순간: 착용 장비와 가방(소모품 포함)은 위험에 노출된다. 혼자 하는 판은 창을 닫아도 이어서 할 수 있고(runSave.ts), 파티는 사망과 같다.
  * 창고에 남긴 것과 안전 주머니만 저장해 둔다.
  */
 /** 나이트메어 던전 입장비 (길잡이 고용). 파티원도 각자 낸다 */
@@ -544,6 +547,24 @@ export function onEnter(p: Profile, state: GameState): Profile {
     runs: p.runs + 1,
   };
 }
+
+/**
+ * 하던 판으로 돌아간다: 판이 끝나면 창고를 판이 들고 있던 것으로 덮어쓰므로, 지금 창고로 갈아 둔다.
+ * 그사이 로비에서 갈아입은 것도 창고로 옮겨 잃지 않게 한다.
+ */
+export function onResume(p: Profile, state: GameState): Profile {
+  const adv = state.hero.adv;
+  const worn = Object.values((adv !== undefined ? adventurerAt(p, adv.slot)?.loadout : p.loadouts[state.hero.classId]) ?? {});
+  const stash = compactStacks([...p.stash, ...worn]);
+  state.stashLeft = stash.map((it) => cloneItem(state, it));
+  return { ...p, stash, ...withCharLoadout(p, state, {}) };
+}
+
+/** 이을 수 없게 된 판: 들고 간 것을 창고로 돌려준다 */
+export const refundRun = (p: Profile, kit: readonly Item[]): Profile => ({ ...p, stash: compactStacks([...p.stash, ...kit]), openRun: null });
+
+/** 들고 들어간 장비와 가방 */
+export const kitOf = (state: GameState): Item[] => [...Object.values(equipmentOf(state)), ...state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold')];
 
 /**
  * 판이 끝났을 때: 탈출하면 장비 유지 + 가방(남은 소모품 포함)은 창고로 + 처치 수가 상인 의뢰에 반영된다.

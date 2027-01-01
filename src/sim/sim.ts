@@ -585,7 +585,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   ensureGoldPouch(state);
   // v5.0: 혼자 하는 던전은 세 층
   state.run = run ?? newRun('none', null);
-  baseLengths.set(state, state.phaseLengths);
+  state.baseLengths = state.phaseLengths;
   loadFloor(state, 1);
   state.phase = 'explore';
   // v3.0: 혼자 하는 던전은 턴제
@@ -602,9 +602,6 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   announceGoal(state);
   offerPact(state);
 }
-
-/** 원래 페이즈 길이 (층마다 줄여 쓴다) */
-const baseLengths = new WeakMap<GameState, number[]>();
 
 /** 층을 새로 만든다. 영웅 · 가방 · 처치 기록은 그대로 */
 function loadFloor(state: GameState, floor: number): void {
@@ -641,7 +638,7 @@ function loadFloor(state: GameState, floor: number): void {
   state.currentRoom = layout.roomOf[h.y * layout.width + h.x];
   if (state.currentRoom >= 0) state.rooms[state.currentRoom].entered = true;
   const speed = pct(TURN_PHASE_PCT, state.run?.mutator === 'crumble' ? 75 : 100);
-  state.phaseLengths = (baseLengths.get(state) ?? state.phaseLengths).map((v) => Math.max(TURN_TICKS * 10, pct(pct(v, speed), FLOOR_TIME_PCT[floor - 1])));
+  state.phaseLengths = (state.baseLengths ?? state.phaseLengths).map((v) => Math.max(TURN_TICKS * 10, pct(pct(v, speed), FLOOR_TIME_PCT[floor - 1])));
   populateDungeon(state);
   initPhases(state);
   placeTerrain(state);

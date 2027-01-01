@@ -320,8 +320,11 @@ let told = new Set<string>();
 let open = false;
 
 /** 던전에 들어갈 때 */
-export function beginRecords(r: Records): void {
-  live = new Set();
+/** 이번 판에 처음 본 것 (이어하기에 함께 저장한다) */
+export const liveRecords = (): string[] => [...live];
+
+export function beginRecords(r: Records, seen: readonly string[] = []): void {
+  live = new Set(seen);
   told = new Set(FEATS.filter((f) => r.got.includes(f.id) || featDone(r, f)).map((f) => f.id));
   open = true;
 }

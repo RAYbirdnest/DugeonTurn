@@ -62,7 +62,7 @@ function layout(w: number, h: number): ML {
   };
 }
 
-export function drawDungeonMenu(ctx: Ctx, w: number, h: number, info: OptionsInfo, quit: string): void {
+export function drawDungeonMenu(ctx: Ctx, w: number, h: number, info: OptionsInfo, quit: string, kept: boolean): void {
   // 밝기와 시야가 바뀌는 것이 뒤로 보이게 옅게만 어둡게 한다
   ctx.fillStyle = 'rgba(0,0,0,0.38)';
   ctx.fillRect(0, 0, w, h);
@@ -80,7 +80,7 @@ export function drawDungeonMenu(ctx: Ctx, w: number, h: number, info: OptionsInf
   button(ctx, R.light, `밝기 ${info.lightLabel}`, { s });
   button(ctx, R.follow, info.follow ? '적 따라보기' : '따라보기 끔', { s, active: info.follow });
   const cx = L.box.x + L.box.w / 2;
-  const notes = UI.touch ? ['효과: 흔들림과 번쩍임 · 따라보기: 가까운 적 쪽으로 돌기'] : ['이동 WASD · 돌기 Q E · 공격 Space · 스킬 3 4 5 · 차기 V · 막기 C', '지도 M · 가방 B · 무기 교체 R · 물약 1 · 던지기 2 · 자동 탐험 G · 줍기 F'];
+  const notes = UI.touch ? [kept ? '창을 닫아도 다음에 이어서 할 수 있다 · 효과: 흔들림과 번쩍임' : '효과: 흔들림과 번쩍임 · 따라보기: 가까운 적 쪽으로 돌기'] : ['이동 WASD · 돌기 Q E · 공격 Space · 스킬 3 4 5 · 차기 V · 막기 C', '지도 M · 가방 B · 무기 교체 R · 물약 1 · 던지기 2 · 자동 탐험 G · 줍기 F', ...(kept ? ['한 턴마다 저장된다. 창을 닫아도 다음에 이어서 할 수 있다'] : [])];
   notes.forEach((n, i) => txt(ctx, fit(ctx, n, L.box.w - 28, 12 * s, false, false, 13), cx, L.noteY + i * 20 * s, 12 * s, T.textDim, { align: 'center', maxPx: 13 }));
   button(ctx, R.resume, UI.touch ? '계속하기' : '계속하기 (Esc)', { s, kind: 'primary' });
   button(ctx, R.quit, quit, { s, kind: 'danger' });
