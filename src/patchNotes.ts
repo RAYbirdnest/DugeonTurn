@@ -11,6 +11,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '8.8.2',
+    date: '2027-01-01',
+    title: '왕들의 뒷모습',
+    items: [
+      '이름난 적 넷(고블린 두목 그루크 · 식인귀 모르그 · 울부짖는 에델 · 도살자 크랄)에게 옆모습 · 뒷모습 · 공격 모습이 생겼다',
+      '영주 발레리안 · 잿빛 처형자 · 추격자 · 미믹도 옆과 뒤, 덤비는 모습을 새로 그렸다',
+    ],
+  },
+  {
     version: '8.8.1',
     date: '2027-01-01',
     title: '돌아선 종지기',
