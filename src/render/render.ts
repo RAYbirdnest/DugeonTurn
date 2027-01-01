@@ -1,4 +1,5 @@
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
+import { isDrill } from '../sim/lessons';
 import { goalText } from '../sim/goals';
 import { fixJosa } from '../sim/josa';
 import { contractMet, contractText } from '../sim/run';
@@ -1451,7 +1452,7 @@ function drawMapWorld(ctx: CanvasRenderingContext2D, w: number, h: number, state
       ctx.stroke();
       text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
     }
-    if (state.training !== true && !(state.turn?.winds.some((x) => x.monsterId === m.id) === true) && (def.named !== undefined || (def.boss === true && m.kind !== 'stalker'))) {
+    if (!isDrill(state) && !(state.turn?.winds.some((x) => x.monsterId === m.id) === true) && (def.named !== undefined || (def.boss === true && m.kind !== 'stalker'))) {
       text(ctx, def.named !== undefined ? '네임드' : '보스', cx, cy - ts * 1.02, 10, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
     }
     if (state.turn !== undefined) drawTurnMonsterInfo(ctx, state, m, cx, cy, mr, info.realMs);
@@ -1577,7 +1578,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   else cam = drawMapWorld(ctx, w, h, state, info);
   // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대 + 상태 줄 + 파티원
   if (!fps) drawOffscreenMatePointers(ctx, w, h, state, cam.camX, cam.camY, cam.ts, info.realMs);
-  else if (state.training !== true || !UI.touch) drawRadar(ctx, w, h, state);
+  else if (!isDrill(state) || !UI.touch) drawRadar(ctx, w, h, state);
   drawHeroHud(ctx, state, info);
   const rowEnd = drawStatusRow(ctx, w, state);
   const pactH = state.turn !== undefined && info.spectating !== true && state.phase === 'explore' ? drawPacts(ctx, hero, 8, rowEnd + 8, UI.compact ? 210 : 250) : 0;
@@ -1592,7 +1593,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const cover = fps ? noticeCover() : 0;
   ctx.save();
   ctx.globalAlpha = 1 - cover;
-  if (state.training !== true && !duel && cover < 1) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  if (!isDrill(state) && !duel && cover < 1) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
   ctx.restore();
   const job = contractText(state);
   const bossNear = state.monsters.some((m) => m.alive && m.active && isRealBoss(m) && isVisible(state, m.x, m.y));
@@ -1638,7 +1639,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
   if (hero.classId === 'mage' && info.spectating !== true) {
-    const far = radarRect(w, h, state.training === true);
+    const far = radarRect(w, h, isDrill(state));
     if (state.turn !== undefined && L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.box.x + L.hotbar.box.w, L.hotbar.box.y - 30, 32, 'right');
     else if (state.turn !== undefined) drawSpellStrip(ctx, state, hasMomentum(state) ? Math.min(far.x - 8, L.momentum.x - 6) : far.x - 8, Math.min(L.turn.wait.y, L.turn.kick.y) - 8, 26, 'right');
     else if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');

@@ -196,6 +196,7 @@ export function firstExitTick(state: GameState): number {
 
 /** 판 전체: 안개 축소, 경고, 페이즈 넘김, 탈출구 열기. 파티 플레이에서는 한 틱에 한 번 */
 export function stepPhasesWorld(state: GameState): void {
+  if (state.lesson === true) return;
   // 맹약 「빠른 심장」: 안개의 시계가 30% 빨리 간다 (탈출구도 그만큼 일찍 열린다)
   const rush = state.tick % 10 < 3 && !state.collapsedAll && anyHero(state, (h) => has(h, 'haste'));
   if (rush) {

@@ -9,6 +9,7 @@ import {
   FEATS,
   MON_PAGES,
   MUTATOR_LIST,
+  PACT_LIST,
   NAMED_LIST,
   researchLevel,
   researchNeed,
@@ -32,6 +33,8 @@ import { contentRect, lobbyLayout } from './lobby';
 import { monsterImage } from './monsterImages';
 import { propImage } from './props';
 import { drawShapeIcon } from './shapeIcon';
+import { PACT_KINDS, PACTS, type PactId } from '../sim/pacts';
+import { drawPactIcon } from './pactUi';
 import { button, chip, coin, dot, fit, meter, panel, rowPlate, T, tabs, toast, txt, wrap } from './theme';
 
 type Ctx = CanvasRenderingContext2D;
@@ -42,7 +45,7 @@ const CHIPS: Readonly<Record<View, readonly string[]>> = {
   feat: FEAT_CATS.map((c) => c.name),
   mon: THEMES.map((t) => THEME_LABEL[t]),
   gear: ['무기', '유물', '이름난 장비'],
-  site: ['지형과 장치', '목표와 방', '던전 변수'],
+  site: ['지형과 장치', '목표와 방', '던전 변수', '맹약'],
 };
 /** 고른 탭 · 칩 · 쪽 · 칸 (화면을 나갔다 와도 그대로) */
 const ui = { view: 'feat' as View, chip: { feat: 0, mon: 0, gear: 0, site: 0 } as Record<View, number>, page: 0, sel: {} as Record<string, string>, skip: 0, over: 0, find: '' };
@@ -54,7 +57,7 @@ function entries(): string[] {
   const c = ui.chip[ui.view];
   if (ui.view === 'mon') return MON_PAGES[THEMES[c]].map((k) => `m:${k}`);
   if (ui.view === 'gear') return c === 0 ? WEAPON_LIST.map((w) => `w:${w}`) : c === 1 ? ARTIFACT_IDS.map((a) => `a:${a}`) : NAMED_LIST.map((n) => `n:${n}`);
-  return c === 0 ? SITES.map((s) => `s:${s.id}`) : c === 1 ? HALLS.map((s) => `h:${s.id}`) : MUTATOR_LIST.map((m) => `u:${m}`);
+  return c === 0 ? SITES.map((s) => `s:${s.id}`) : c === 1 ? HALLS.map((s) => `h:${s.id}`) : c === 2 ? MUTATOR_LIST.map((m) => `u:${m}`) : PACT_LIST.map((m) => `p:${m}`);
 }
 /** 받을 것이 먼저, 그다음 진행 중, 끝난 것은 뒤로 */
 function featList(r: Records): Feat[] {
@@ -350,6 +353,7 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
   };
   if (kind === 'm') monster(key as MonsterKind);
   else if (kind === 'w' || kind === 'a' || kind === 'n') gear();
+  else if (kind === 'p') pact(key as PactId);
   else site();
   if (ui.over > 0 || ui.skip > 0) txt(ctx, ui.over > 0 ? '누르면 이어서 ▼' : '누르면 처음으로 ▲', r.x + r.w - pad, r.y + r.h - pad, size * 0.92, T.gold, { align: 'right', bold: true, baseline: 'bottom', maxPx: size });
   ctx.restore();
@@ -436,6 +440,26 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
       f.line(`고유 효과: ${optionText(L.unique)}`, T.text, { gap: 3 });
       f.line(`${josa(m.name, '이', '가')} 떨어뜨린다`, T.textSub, { gap: 3 });
     }
+  }
+
+  /** 맹약: 아직 맺지 않았어도 효과는 읽을 수 있다 (미리 알아야 고를 수 있다) */
+  function pact(p: PactId): void {
+    const P = PACTS[p];
+    const K = PACT_KINDS[P.kind];
+    const have = rec.seen.includes(id);
+    const q = Math.min(inner.w, inner.h);
+    ctx.save();
+    if (!have) ctx.globalAlpha = 0.28;
+    drawPactIcon(ctx, p, { x: inner.x + (inner.w - q) / 2, y: inner.y + (inner.h - q) / 2, w: q, h: q }, 6);
+    ctx.restore();
+    const f = title(P.name, P.kind === 'peril' ? '위험한 맹약' : `맹약 · ${K.name}`, have ? T.goldHi : T.textSub);
+    f.line(P.desc, T.text, { gap: 4 });
+    if (P.kind === 'peril') f.line('강한 대신 대가가 따른다. 셋을 모아도 완성 효과는 없다', '#ffb07a', { gap: 4 });
+    else {
+      f.line(`같은 갈래를 셋 모으면: ${K.full}`, K.color, { bold: true, gap: 5 });
+      f.line(`같은 갈래: ${PACT_LIST.filter((o) => o !== p && PACTS[o].kind === P.kind).map((o) => PACTS[o].name).join(' · ')}`, T.textSub, { gap: 4 });
+    }
+    f.line(have ? (rec.seen.includes(`q:${P.kind}`) ? '맺어 보았다 · 이 갈래를 완성한 적이 있다' : '맺어 보았다') : '아직 맺지 않았다', have ? T.ok : T.textDim, { gap: 6 });
   }
 
   function site(): void {
@@ -525,6 +549,20 @@ function drawCell(ctx: Ctx, r: Rect, s: number, rec: Records, id: string, on: bo
     txt(ctx, fit(ctx, name, r.w - q - 24, size, true, false, size + 2), r.x + q + 16, r.y + r.h / 2 + 1, size, have ? T.text : T.textFaint, { bold: true, baseline: 'middle', maxPx: size + 2 });
     return;
   }
+  if (kind === 'p') {
+    const P = PACTS[key as PactId];
+    const color = PACT_KINDS[P.kind].color;
+    const q = r.h - 10;
+    ctx.save();
+    if (!have) ctx.globalAlpha = 0.3;
+    drawPactIcon(ctx, key as PactId, { x: r.x + 7, y: r.y + 5, w: q, h: q }, 5);
+    ctx.restore();
+    const size = UI.compact ? 13 : 14 * s;
+    const tx = r.x + q + 15;
+    txt(ctx, fit(ctx, P.name, r.w - q - 22, size, true, false, size + 2), tx, r.y + r.h * 0.36, size, have ? T.text : T.textSub, { bold: true, baseline: 'middle', maxPx: size + 2 });
+    txt(ctx, PACT_KINDS[P.kind].name, tx, r.y + r.h * 0.72, size * 0.8, color, { bold: true, baseline: 'middle', maxPx: size });
+    return;
+  }
   const named = r.h > 78;
   const inner: Rect = { x: r.x + 4, y: r.y + 4, w: r.w - 8, h: r.h - (named ? 24 * (UI.compact ? 1 : s) : 10) };
   if (kind === 'm') {
@@ -566,7 +604,7 @@ export function drawCodex(ctx: Ctx, w: number, h: number, rec: Records): void {
   const wide = L.tabs[0].w >= 84;
   const part = (prefix: string): number => rec.seen.filter((x) => x.startsWith(prefix)).length;
   const met = THEMES.flatMap((t) => MON_PAGES[t]).filter((k) => researchLevel(rec, k) > 0).length;
-  const labels = ['업적', '몬스터', '장비', '던전'].map((name, i) => (wide ? `${name} ${[rec.got.length + ready.length, met, part('w:') + part('a:') + part('n:'), part('s:') + part('u:')][i]}` : name));
+  const labels = ['업적', '몬스터', '장비', '던전'].map((name, i) => (wide ? `${name} ${[rec.got.length + ready.length, met, part('w:') + part('a:') + part('n:'), part('s:') + part('h:') + part('u:') + part('p:')][i]}` : name));
   tabs(ctx, L.tabs, labels, VIEWS.indexOf(ui.view), 'codex.tab', { s, badges: [ready.length, 0, 0, 0] });
   if (!UI.compact) txt(ctx, `도감 ${c.have}/${c.all} · 업적 ${rec.got.length + ready.length}/${FEATS.length}`, L.body.x + L.body.w, L.tabs[0].y + L.tabs[0].h / 2, 14 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle' });
   CHIPS[ui.view].forEach((name, i) => {

@@ -361,6 +361,8 @@ export interface SkillFx {
   echo?: number;
   blocks?: number;
   bloodOath?: number;
+  /** 피의 맹세로 바친 체력: 이 싸움에서 적을 쓰러뜨리면 돌려받는다 (v9.6) */
+  bloodOwed?: number;
   whirl?: number;
   whirlAt?: number;
   berserk?: number;
@@ -1120,6 +1122,8 @@ export interface GameState {
   training?: boolean;
   /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */
   trainingPassive?: boolean;
+  /** 수련 (lessons.ts, v9.6): 진짜 던전 규칙으로 도는 연습 방 */
+  lesson?: boolean;
   /** 턴제 던전 상태 (v3.0, 혼자 하는 던전) */
   turn?: TurnState;
   /** 지금 층 1~3 (v5.0) · 바닥 지형(ground.ts) · 꺼진 횃불 번호 · 이번 판의 변수와 임무 */

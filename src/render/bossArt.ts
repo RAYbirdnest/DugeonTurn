@@ -43,7 +43,7 @@ export function noteBoss(state: GameState): number {
     card = null;
   }
   for (const m of state.monsters) {
-    if (!m.alive || m.boss === undefined || BOSS_STAGES[m.kind] === undefined) continue;
+    if (!m.alive || m.boss === undefined || BOSS_STAGES[m.kind] === undefined || state.lesson === true) continue;
     const s = stageOf(m);
     if (seen.get(m.id) === s) continue;
     const first = !seen.has(m.id);

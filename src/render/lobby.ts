@@ -490,6 +490,8 @@ export interface HomeInfo {
   charName?: string;
   /** 업적으로 얻어 달고 있는 칭호 */
   title?: string;
+  /** 마친 수련 (「2/6」) */
+  drills?: string;
   /** 모험가 초상 번호 (직업 캐릭터면 없음) */
   advPortrait?: number;
   hp: number;
@@ -1181,7 +1183,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   const enterIconKey: UiIconKey = p !== null ? 'swords' : 'dungeon';
   drawIconButton(ctx, H.enter, enterIconKey, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 16 : 19, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
-  drawIconButton(ctx, H.training, 'training', '훈련 · 투기장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '연습과 1:1 대결' }, '훈련 · 투기장');
+  drawIconButton(ctx, H.training, 'training', '훈련 · 투기장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: info.drills !== undefined ? `수련 ${info.drills}${UI.compact ? '' : ' · 1:1 대결'}` : '연습과 1:1 대결' }, '훈련 · 투기장');
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
   if (H.partyPlan !== null && p !== null) {
     const me = p.members.find((m) => m.me);
@@ -1571,18 +1573,19 @@ export interface AdvTabInfo {
 }
 
 /** 모험가 퍽·스킬 목록 한 쪽 (8칸 + 서적 읽기 + 쪽 넘기기) */
-export const ADV_PAGE = 8;
+/** 한 쪽에 보이는 수: 휴대폰은 여섯 (설명이 두 줄로 들어가게, v9.6) */
+const advPageSize = (): number => (UI.compact ? 6 : 8);
 
 /** 이 쪽에 보이는 해금한 퍽·스킬 id (그리기·판정이 같이 쓴다) */
 export function advPageIds(save: AdventurerSave, view: 'perk' | 'skill', page: number): string[] {
   const all: string[] = view === 'perk' ? save.perksOpen : save.skillsOpen;
-  const pages = Math.max(1, Math.ceil(all.length / ADV_PAGE));
+  const pages = Math.max(1, Math.ceil(all.length / advPageSize()));
   const pg = ((page % pages) + pages) % pages;
-  return all.slice(pg * ADV_PAGE, pg * ADV_PAGE + ADV_PAGE);
+  return all.slice(pg * advPageSize(), (pg + 1) * advPageSize());
 }
 
 export function advPageCount(save: AdventurerSave, view: 'perk' | 'skill'): number {
-  return Math.max(1, Math.ceil((view === 'perk' ? save.perksOpen : save.skillsOpen).length / ADV_PAGE));
+  return Math.max(1, Math.ceil((view === 'perk' ? save.perksOpen : save.skillsOpen).length / advPageSize()));
 }
 
 interface ClassLayout {
@@ -1595,6 +1598,9 @@ interface ClassLayout {
   slots: Rect[];
   rows: Rect[];
   grid: Rect[];
+  /** 모험가의 퍽 · 스킬 칸과 아래 두 단추 (서적 읽기 · 쪽) */
+  advGrid: Rect[];
+  advFoot: Rect[];
   /** [직업 | 모험가] 전환 */
   modeTabs: Rect[];
   /** 모험가 3칸 */
@@ -1656,6 +1662,14 @@ function classLayout(w: number, h: number): ClassLayout {
   const grid: Rect[] = [];
   for (let i = 0; i < 10; i++) grid.push({ x: head.x + (i % 2) * (pw + gap), y: gy + Math.floor(i / 2) * (ph + gap), w: pw, h: ph });
   const rows = [0, 1, 2, 3, 4].map((i) => ({ x: head.x, y: gy + i * (ph + gap), w: head.w, h: ph }));
+  let advGrid = grid.slice(0, 8);
+  let advFoot = grid.slice(8, 10);
+  if (UI.compact) {
+    const fh = 32;
+    const ah = Math.max(30, Math.min(58, (bottom - gy - fh - gap * 3) / 3));
+    advGrid = Array.from({ length: 6 }, (_, i) => ({ x: head.x + (i % 2) * (pw + gap), y: gy + Math.floor(i / 2) * (ah + gap), w: pw, h: ah }));
+    advFoot = [0, 1].map((i) => ({ x: head.x + i * (pw + gap), y: gy + 3 * (ah + gap), w: pw, h: fh }));
+  }
   const dbw = UI.compact ? 74 : 96 * s;
   const dbh = UI.compact ? 22 : 26 * s;
   const advDel = { x: head.x + head.w - dbw, y: chipY - dbh - (UI.compact ? 3 : 6 * s), w: dbw, h: dbh };
@@ -1666,7 +1680,7 @@ function classLayout(w: number, h: number): ClassLayout {
   const half = (head.w - gap) / 2;
   const allocOk = { x: head.x, y: rowY, w: half, h: tabH };
   const allocCancel = { x: head.x + half + gap, y: rowY, w: half, h: tabH };
-  return { s, list, detail, head, chips, tabs, slots, rows, grid, modeTabs, advList, advDel, advAlloc, advFace, allocOk, allocCancel };
+  return { s, list, detail, head, chips, tabs, slots, rows, grid, advGrid, advFoot, modeTabs, advList, advDel, advAlloc, advFace, allocOk, allocCancel };
 }
 
 /** 스킬 칸: 마법사는 스크롤북 6칸(퍽 칸 자리를 나눠 쓴다), 나머지는 2칸 */
@@ -2139,11 +2153,11 @@ function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (i
   if (two) {
     // 설명은 칸에 들어가는 만큼 여러 줄로 (v9.5)
     const dw = Math.max(30, right - 2 * s - textX);
-    const lh = px2 + 2.5;
-    const n = Math.max(1, Math.floor((r.h - px1 - 9 * s) / lh));
+    const lh = px2 + (UI.compact ? 1.5 : 2.5);
+    const n = Math.max(1, Math.floor((r.h - px1 - (UI.compact ? 6 : 9 * s)) / lh));
     const all = n > 1 ? wrap(ctx, desc, dw, fs2, false, m2) : [desc];
     const lines = all.length > n ? [...all.slice(0, n - 1), all.slice(n - 1).join(' ')] : all;
-    lines.forEach((l, i) => txt(ctx, fit(ctx, l, dw, fs2, false, false, m2), textX, r.y + r.h - 5 * s - lh * (lines.length - i) + 2, fs2, T.textDim, { maxPx: m2 }));
+    lines.forEach((l, i) => txt(ctx, fit(ctx, l, dw, fs2, false, false, m2), textX, r.y + r.h - (UI.compact ? 3 : 5 * s) - lh * (lines.length - i) + 2, fs2, T.textDim, { maxPx: m2 }));
   }
   if (tag !== '') txt(ctx, tag, right, r.y + 4 * s, 10 * s, tagColor, { align: 'right', bold: true, maxPx: m2 });
   if (note !== '' && two) {
@@ -2159,8 +2173,8 @@ function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (i
 /** 마지막 줄: 서적 읽기 · 쪽 넘기기 */
 function drawAdvFooter(ctx: CanvasRenderingContext2D, C: ClassLayout, label: string, count: number, page: number, pages: number): void {
   const s = C.s;
-  const rb = C.grid[ADV_PAGE];
-  const rp = C.grid[ADV_PAGE + 1];
+  const rb = C.advFoot[0];
+  const rp = C.advFoot[1];
   if (rb !== undefined) button(ctx, rb, `${label} 읽기 (${count}권)`, { s, kind: count > 0 ? 'primary' : 'normal', disabled: count <= 0, size: 12, sub: count > 0 ? '창고의 새 서적을 읽는다' : '창고에 새 서적이 없다' });
   if (rp !== undefined) button(ctx, rp, pages > 1 ? `쪽 ${((page % pages) + pages) % pages + 1} / ${pages}  ▶` : '쪽 1 / 1', { s, disabled: pages <= 1, size: 12 });
 }
@@ -2183,11 +2197,11 @@ function drawAdvPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adven
   }
   const ids = advPageIds(a, 'perk', A.page);
   if (a.perksOpen.length === 0) {
-    const r = C.grid[0];
+    const r = C.advGrid[0];
     txt(ctx, fit(ctx, '아직 연 퍽이 없다 · 던전에서 퍽 서적을 찾아 읽으면 여기에 열린다', C.head.w, 12 * s), C.head.x, r.y + 8 * s, 12 * s, T.textSub, {});
   }
   ids.forEach((id, i) => {
-    const r = C.grid[i];
+    const r = C.advGrid[i];
     const p = perkDef(id);
     if (r === undefined || p === undefined) return;
     const on = a.perks.includes(id);
@@ -2229,19 +2243,19 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
   }
   const ids = advPageIds(a, 'skill', A.page) as SkillId[];
   if (a.skillsOpen.length === 0) {
-    const r = C.grid[0];
+    const r = C.advGrid[0];
     txt(ctx, fit(ctx, '아직 연 스킬이 없다 · 스킬 서적을 읽으면 열린다 (주문은 오른쪽 스크롤북 칸에 들어간다)', C.head.w, 12 * s), C.head.x, r.y + 8 * s, 12 * s, T.textSub, {});
   }
   ids.forEach((sid, i) => {
-    const r = C.grid[i];
+    const r = C.advGrid[i];
     if (r === undefined) return;
     const sk = SKILLS[sid];
     const fam = skillFamily(sid);
     const spell = fam === 'mage';
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
-    const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, sk.desc ?? '', tag, on, color, on ? T.ok : T.textSub, sid, costText(sid));
+    const tag = on ? (spell ? `${UI.compact ? '주문' : '스크롤북'} ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? (UI.compact ? FAMILY_NAME[fam].replace(' 무기', '') : FAMILY_NAME[fam]) : '기초';
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, sk.desc ?? '', tag, on, color, on ? T.ok : T.textSub, sid, UI.compact ? costText(sid).replaceAll(' · ', '·') : costText(sid));
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }
@@ -2262,13 +2276,13 @@ function hitAdvTab(C: ClassLayout, view: 'perk' | 'skill', x: number, y: number,
     for (let i = 0; i < R.skills.length; i++) if (inRect(R.skills[i], x, y)) return { kind: 'skillSlot', index: i };
     for (let i = 0; i < R.spells.length; i++) if (inRect(R.spells[i], x, y)) return { kind: 'spellSlot', index: i };
   }
-  const rb = C.grid[ADV_PAGE];
-  const rp = C.grid[ADV_PAGE + 1];
+  const rb = C.advFoot[0];
+  const rp = C.advFoot[1];
   if (rb !== undefined && inRect(rb, x, y)) return { kind: 'readBooks', book: view };
   if (rp !== undefined && inRect(rp, x, y)) return { kind: 'page' };
   const ids = advPageIds(a, view, adv.page);
   for (let i = 0; i < ids.length; i++) {
-    const r = C.grid[i];
+    const r = C.advGrid[i];
     if (r !== undefined && inRect(r, x, y)) return view === 'perk' ? { kind: 'perk', id: ids[i] } : { kind: 'skill', id: ids[i] as SkillId };
   }
   return { kind: 'none' };

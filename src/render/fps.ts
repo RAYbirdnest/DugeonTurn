@@ -1,5 +1,6 @@
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
+import { isDrill } from '../sim/lessons';
 import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO, shovePath } from '../sim/shove';
 import { pushable } from '../sim/terrain';
@@ -1757,13 +1758,13 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const big = def.boss === true;
   const bw = Math.max(46, Math.min(150, hh * 0.44));
   // 휴대폰: 왼쪽 위 내 상태판과 오른쪽 위 지도에 가리지 않는 자리로 당긴다
-  const map = radarRect(sw, sh, state.training === true);
+  const map = radarRect(sw, sh, isDrill(state));
   const LX = UI.touch || (X > map.x - bw / 2 - 12 && X < sw + hh * 0.2 && gy - hh - 16 < map.y + map.h) ? Math.max(bw / 2 + 8, Math.min(map.x - bw / 2 - 12, X)) : X;
   const size = Math.max(12, Math.min(19, hh * 0.06));
   // 위쪽 가운데에 체력 막대가 있는 보스는 글을 그 막대(방 전체 기술을 알릴 때는 그 줄까지) 아래로 내린다
-  const barred = m.boss !== undefined && m.active && state.training !== true;
+  const barred = m.boss !== undefined && m.active && !isDrill(state);
   const under = barred ? (state.turn?.winds.some((q) => q.monsterId === m.id && q.ult === true) === true ? 112 : 88) + size * 1.25 + 4 : 0;
-  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || state.training === true ? 132 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
+  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || isDrill(state) ? 132 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
   if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(LX - bw / 2 - 1, by - 1, bw + 2, 9);
@@ -2316,7 +2317,7 @@ export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8
 /** 보는 방향이 늘 위쪽인 작은 지도. 발밑과 등 뒤의 위험을 여기서 본다 */
 export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
   // 훈련장에서는 오른쪽 위 버튼 아래로 내린다
-  const r = radarRect(w, h, state.training === true);
+  const r = radarRect(w, h, isDrill(state));
   const R = 4;
   const u = r.w / (R * 2 + 1);
   const hero = state.hero;
