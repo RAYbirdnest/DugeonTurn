@@ -233,6 +233,8 @@ export interface Aim {
   center: number;
   /** 쓰고 나서 내가 서 있을 칸 (움직이지 않으면 없음) */
   land?: number;
+  /** 앞에는 적이 없지만 이쪽으로 돌아서면 닿는다 */
+  turn?: Dir;
 }
 
 /** 근접 무기 범위: 검은 앞 3칸 · 도끼는 둘레 8칸 · 단검(그 밖)은 앞 1칸 */
@@ -254,15 +256,26 @@ function arcTiles(x: number, y: number, dir: Dir): [number, number][] {
   return [front, [front[0] + dy, front[1] + dx], [front[0] - dy, front[1] - dx]];
 }
 
-/** 사거리 안의 적: 고른 적 → 보는 쪽 → 가까운 순서 */
-export function nearestInReach(state: GameState, reach: number, target?: number): Monster | null {
+/** 바라보는 쪽에 있다: 앞으로 퍼지는 90도 (화면에 보이는 너비와 같다). 투기장은 늘 마주 본다 */
+export function inFrontOf(state: GameState, x: number, y: number, face: Dir = state.turn?.facing ?? 'down'): boolean {
+  if (state.duel !== undefined) return true;
+  const [fx, fy] = DIR_VEC[face];
+  const dx = x - state.hero.x;
+  const dy = y - state.hero.y;
+  const fwd = dx * fx + dy * fy;
+  return fwd > 0 && Math.abs(dx * fy) + Math.abs(dy * fx) <= fwd;
+}
+
+/** 사거리 안의 적: 고른 적 → 보는 쪽 → 가까운 순서. face를 주면 그쪽에 있는 적만 */
+export function nearestInReach(state: GameState, reach: number, target?: number, face?: Dir): Monster | null {
   const h = state.hero;
+  const seen = (m: Monster): boolean => face === undefined || inFrontOf(state, m.x, m.y, face);
   const want = target !== undefined ? state.monsters[target] : undefined;
-  if (want !== undefined && want.alive && isVisible(state, want.x, want.y) && cheb(want.x, want.y, h.x, h.y) <= reach) return want;
+  if (want !== undefined && seen(want) && want.alive && isVisible(state, want.x, want.y) && cheb(want.x, want.y, h.x, h.y) <= reach) return want;
   let best: Monster | null = null;
   let bd = 99;
   for (const m of state.monsters) {
-    if (!m.alive || !isVisible(state, m.x, m.y)) continue;
+    if (!m.alive || !isVisible(state, m.x, m.y) || !seen(m)) continue;
     const far = cheb(m.x, m.y, h.x, h.y);
     // 보는 쪽에 있는 적을 먼저 노린다
     const [fx, fy] = DIR_VEC[state.turn?.facing ?? 'down'];
@@ -287,7 +300,7 @@ export function dirTo(dx: number, dy: number, keep: Dir): Dir {
 
 /**
  * 스킬이 어디에 맞는지. target은 고른 적, tile은 손으로 겨눈 칸이다.
- * 고르지 않으면 보는 쪽을 먼저, 없으면 가장 많이 맞는 쪽을 고른다.
+ * 바라보는 쪽만 맞힌다 (v9.3). 앞에 적이 없고 돌아서면 닿을 때는 turn에 그쪽을 적는다.
  */
 export const aimSkill = (state: GameState, id: SkillId, want: { target?: number; tile?: number } = {}): Aim => aimShape(state, SHAPES[id], want);
 
@@ -315,11 +328,33 @@ export function basicPct(state: GameState, m: Monster, lead: boolean): number {
   return Math.max(1, lead ? p : Math.floor((p * (S.rest ?? 100)) / 100));
 }
 
-/** stay: 보는 쪽에 적이 있으면 돌아서지 않는다 (기본 공격) */
+/** 바라보는 쪽에서 맞는 곳. 앞에서 못 맞히면 어느 쪽으로 돌아서야 하는지 함께 알려 준다 */
 export function aimShape(state: GameState, S: Shape, want: { target?: number; tile?: number } = {}, stay = false): Aim {
+  const facing = state.turn?.facing ?? 'down';
+  const a = aimFacing(state, S, want, stay, facing);
+  if (a.ok || state.duel !== undefined || state.turn === undefined || want.tile !== undefined || S.kind === 'self' || S.kind === 'place') return a;
+  const h = state.hero;
+  let best = 99;
+  for (const d of ALL_DIRS) {
+    if (d === facing) continue;
+    const b = aimFacing(state, S, want, stay, d);
+    const lead = b.hits[0];
+    if (!b.ok || lead === undefined) continue;
+    const far = lead.id === want.target ? -1 : cheb(lead.x, lead.y, h.x, h.y);
+    if (far < best) {
+      best = far;
+      a.turn = d;
+    }
+  }
+  return a.turn === undefined ? a : { ...a, why: '그쪽을 보고 있지 않다' };
+}
+
+/** stay: 보는 쪽에 적이 있으면 돌아서지 않는다 (기본 공격) */
+function aimFacing(state: GameState, S: Shape, want: { target?: number; tile?: number }, stay: boolean, facing: Dir): Aim {
   const h = state.hero;
   const W = state.width;
-  const facing = state.turn?.facing ?? 'down';
+  const any = state.duel !== undefined;
+  const front = (m: { x: number; y: number }): boolean => inFrontOf(state, m.x, m.y, facing);
   const at = (x: number, y: number): number => y * W + x;
   const open = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < W && y < state.height && !isBlockingTile(state.tiles[at(x, y)]);
   const free = (x: number, y: number): boolean => open(x, y) && state.collapsed[at(x, y)] !== 1 && !groundBlocked(state, at(x, y)) && monsterAt(state, x, y) === undefined && !heroAt(state, x, y);
@@ -330,18 +365,20 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
   };
   const near = (a: Monster, b: Monster): number => cheb(a.x, a.y, h.x, h.y) - cheb(b.x, b.y, h.x, h.y) || a.id - b.id;
   const aimed = want.tile !== undefined ? monsterAt(state, want.tile % W, Math.floor(want.tile / W)) : undefined;
-  const target = aimed?.id ?? want.target;
+  // 고른 적이 등 뒤에 있으면 앞의 적부터 친다
+  const chosen = aimed?.id ?? want.target;
+  const target = chosen !== undefined && state.monsters[chosen] !== undefined && front(state.monsters[chosen]) ? chosen : undefined;
   const spot = want.tile !== undefined && aimed === undefined ? { x: want.tile % W, y: Math.floor(want.tile / W) } : null;
-  const first = (list: Monster[]): Monster[] => list.sort((a, b) => Number(b.id === target) - Number(a.id === target) || near(a, b));
+  const first = (list: Monster[]): Monster[] => list.sort((a, b) => Number(b.id === target) - Number(a.id === target) || Number(front(b)) - Number(front(a)) || near(a, b));
   const res = (p: Partial<Aim>): Aim => ({ ok: true, why: '', dir: facing, tiles: [], hits: [], center: at(h.x, h.y), ...p });
   const no = (why: string, p: Partial<Aim> = {}): Aim => res({ ...p, ok: false, why });
   const toward = (m: { x: number; y: number }): Dir => dirTo(m.x - h.x, m.y - h.y, facing);
 
-  /** 네 방향 가운데 가장 많이 맞는 쪽 */
+  /** 바라보는 쪽을 휩쓴다 (투기장은 네 방향 가운데 가장 많이 맞는 쪽). 앞에 적이 하나는 있어야 한다 */
   const sweepDir = (tilesOf: (d: Dir) => [number, number][]): Aim => {
     let best: Aim | null = null;
     let score = -1;
-    const order: readonly Dir[] = spot !== null ? [toward(spot)] : [facing, ...ALL_DIRS.filter((d) => d !== facing)];
+    const order: readonly Dir[] = !any ? [facing] : spot !== null ? [toward(spot)] : [facing, ...ALL_DIRS.filter((d) => d !== facing)];
     for (const d of order) {
       const tiles = tilesOf(d).filter(([x, y]) => los(x, y)).map(([x, y]) => at(x, y));
       const hits = first(mobs(tiles));
@@ -353,7 +390,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       }
     }
     const a = best ?? res({});
-    return a.hits.length > 0 ? a : { ...a, ok: false, why: '닿는 곳에 적이 없다' };
+    return a.hits.some(front) ? a : { ...a, ok: false, why: '닿는 곳에 적이 없다' };
   };
   /** (tx, ty) 쪽으로 곧게 뻗는 칸들. 벽에서 멈춘다 */
   const ray = (tx: number, ty: number, len: number): [number, number][] => {
@@ -373,15 +410,15 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
   const ahead = { x: h.x + DIR_VEC[facing][0], y: h.y + DIR_VEC[facing][1] };
   /** 곧게 뻗는 스킬이 겨눌 쪽: 고른 적 · 칸이 없으면 가장 많이 꿰뚫는 쪽 */
   const rayAim = (len: number): { x: number; y: number } => {
-    if (spot !== null) return spot;
+    if (spot !== null) return front(spot) ? spot : ahead;
     const picked = target !== undefined ? state.monsters[target] : undefined;
     if (picked !== undefined && picked.alive && cheb(picked.x, picked.y, h.x, h.y) <= len && isVisible(state, picked.x, picked.y)) return picked;
-    const lead = nearestInReach(state, len);
+    const lead = nearestInReach(state, len, undefined, facing);
     if (lead === null) return ahead;
     let best: { x: number; y: number } = lead;
     let most = 0;
     for (const m of state.monsters) {
-      if (!m.alive || !isVisible(state, m.x, m.y) || cheb(m.x, m.y, h.x, h.y) > len) continue;
+      if (!m.alive || !front(m) || !isVisible(state, m.x, m.y) || cheb(m.x, m.y, h.x, h.y) > len) continue;
       const n = mobs(ray(m.x, m.y, len).map(([x, y]) => at(x, y))).length + (toward(m) === facing ? (stay ? 50 : 0.5) : 0) + (m === lead ? 0.2 : 0);
       if (n > most) {
         most = n;
@@ -416,7 +453,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
         const m = a.hits[0];
         return res({ dir: a.dir, tiles: [at(m.x, m.y)], hits: [m], center: at(m.x, m.y) });
       }
-      const m = nearestInReach(state, S.r, target);
+      const m = nearestInReach(state, S.r, target, facing);
       if (m === null) return no('닿는 곳에 적이 없다');
       return hop(res({ dir: toward(m), tiles: [at(m.x, m.y)], hits: [m], center: at(m.x, m.y) }));
     }
@@ -445,7 +482,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       const a = S.a ?? 1;
       const tiles = disc(h.x, h.y, a).filter((i) => i !== at(h.x, h.y));
       const hits = first(mobs(tiles));
-      return hits.length > 0 ? res({ tiles, hits, dir: a === 1 && !hits.some((m) => toward(m) === facing) ? toward(hits[0]) : facing }) : no('둘레에 적이 없다', { tiles });
+      return hits.some(front) ? res({ tiles, hits, dir: a === 1 && !hits.some((m) => toward(m) === facing) ? toward(hits[0]) : facing }) : no('앞에 적이 없다', { tiles });
     }
     case 'line': {
       const to = rayAim(S.r);
@@ -457,10 +494,10 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
     }
     case 'blast': {
       const a = S.a ?? 1;
-      let c = spot !== null && cheb(spot.x, spot.y, h.x, h.y) <= S.r && open(spot.x, spot.y) && isVisible(state, spot.x, spot.y) ? spot : null;
+      let c = spot !== null && front(spot) && cheb(spot.x, spot.y, h.x, h.y) <= S.r && open(spot.x, spot.y) && isVisible(state, spot.x, spot.y) ? spot : null;
       let lead: Monster | null = null;
       if (c === null) {
-        lead = nearestInReach(state, S.r, target);
+        lead = nearestInReach(state, S.r, target, facing);
         if (lead === null) return no('닿는 곳에 적이 없다');
         // 더 많이 휘말리는 자리로 조금 옮겨 터뜨린다 (주 대상은 늘 들어간다)
         let most = -1;
@@ -492,7 +529,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return res({ dir: m.dir, tiles, hits: [lead, ...mobs(tiles).filter((x) => x !== lead)], center: at(lead.x, lead.y) });
     }
     case 'chain': {
-      const lead = nearestInReach(state, S.r, target);
+      const lead = nearestInReach(state, S.r, target, facing);
       if (lead === null) return no('닿는 곳에 적이 없다');
       const hits = [lead];
       while (hits.length < (S.n ?? 3)) {
@@ -506,8 +543,8 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return res({ dir: toward(lead), tiles: hits.map((m) => at(m.x, m.y)), hits, center: at(lead.x, lead.y) });
     }
     case 'spread': {
-      const all = S.r === 1 ? mobs(disc(h.x, h.y, 1)) : state.monsters.filter((m) => m.alive && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r);
-      const lead = nearestInReach(state, S.r, target);
+      const all = S.r === 1 ? mobs(disc(h.x, h.y, 1)) : state.monsters.filter((m) => m.alive && front(m) && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r);
+      const lead = nearestInReach(state, S.r, target, facing);
       if (lead === null || all.length === 0) return no('닿는 곳에 적이 없다');
       const hits = [lead, ...all.filter((m) => m !== lead).sort(near)].slice(0, S.n ?? 3);
       return res({ dir: toward(lead), tiles: hits.map((m) => at(m.x, m.y)), hits, center: at(lead.x, lead.y) });
@@ -526,10 +563,10 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
         }
         return { land, path };
       };
-      let to: { x: number; y: number } = spot ?? ahead;
+      let to: { x: number; y: number } = spot !== null && front(spot) ? spot : ahead;
       let r = run(to);
       if (spot === null) {
-        const list = first(state.monsters.filter((m) => m.alive && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r + 1)).sort((a, b) => Number(b.id === target) - Number(a.id === target) || Number(toward(b) === facing) - Number(toward(a) === facing) || near(a, b));
+        const list = first(state.monsters.filter((m) => m.alive && front(m) && isVisible(state, m.x, m.y) && cheb(m.x, m.y, h.x, h.y) <= S.r + 1)).sort((a, b) => Number(b.id === target) - Number(a.id === target) || Number(toward(b) === facing) - Number(toward(a) === facing) || near(a, b));
         for (const m of list) {
           const q = run(m);
           if (q.hit === m) {
@@ -590,7 +627,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return hits.length === 0 && end === undefined ? no('지나갈 자리가 없다', p) : res(p);
     }
     case 'leap': {
-      const lead = spot === null ? nearestInReach(state, S.r, target) : null;
+      const lead = spot === null ? nearestInReach(state, S.r, target, facing) : null;
       let land: number | undefined;
       if (lead !== null) {
         let best = 99;
@@ -619,7 +656,7 @@ export function aimShape(state: GameState, S: Shape, want: { target?: number; ti
       return res({ dir: look !== undefined ? dirTo(look.x - lx, look.y - ly, facing) : dirTo(lx - h.x, ly - h.y, facing), tiles, hits, center: land, ...(land !== at(h.x, h.y) ? { land } : {}) });
     }
     case 'behind': {
-      const m = nearestInReach(state, S.r, target);
+      const m = nearestInReach(state, S.r, target, facing);
       if (m === null) return no('닿는 곳에 적이 없다');
       const bx = m.face !== undefined ? -DIR_VEC[m.face][0] : Math.sign(m.x - h.x);
       const by = m.face !== undefined ? -DIR_VEC[m.face][1] : Math.sign(m.y - h.y);
