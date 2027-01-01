@@ -9,6 +9,7 @@ import { G_STAIRS, groundBlocked, plainGround } from './ground';
 import { eachHero, heroAt } from './heroes';
 import { addChest, addToBag } from './inventory';
 import { makeItem } from './items';
+import { offerPact } from './pacts';
 import { isInNextFog } from './phases';
 import { createRng, type Rng } from './rng';
 import { spotBeside } from './sim';
@@ -62,7 +63,7 @@ const ALTAR_WAVES: readonly number[] = [1, 5, 9];
 export type BoonId = 'loot' | 'power' | 'heal' | 'exit';
 export const BOONS: readonly { id: BoonId; name: string; desc: string }[] = [
   { id: 'loot', name: '금고의 상자', desc: '좋은 장비가 든 상자가 곁에 나타난다' },
-  { id: 'power', name: '칼날의 축복', desc: '이 판이 끝날 때까지 주는 피해 +10% (겹친다)' },
+  { id: 'power', name: '새로운 맹약', desc: '맹약 셋 가운데 하나를 더 맺는다' },
   { id: 'heal', name: '생명의 샘', desc: '체력을 60% 회복하고 회복 물약 2개를 얻는다' },
   { id: 'exit', name: '지름길', desc: '곁에 탈출구가 열린다. 이번 페이즈가 끝나면 닫힌다' },
 ];
@@ -365,11 +366,7 @@ export function takeBoon(state: GameState, id: BoonId): void {
   const h = state.hero;
   if ((h.boons ?? 0) <= 0) return;
   h.boons = (h.boons ?? 1) - 1;
-  if (id === 'power') {
-    h.blessPct = (h.blessPct ?? 0) + 10;
-    state.events.push({ type: 'item', text: `칼날의 축복: 이 판 동안 주는 피해 +${h.blessPct}%` });
-    return;
-  }
+  if (id === 'power') return offerPact(state);
   if (id === 'heal') {
     const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 60));
     h.hp += heal;

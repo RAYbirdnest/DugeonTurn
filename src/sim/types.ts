@@ -1,5 +1,6 @@
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
+import type { PactHue, PactId } from './pacts';
 import type { TraitId } from './squads';
 import type { DeedId } from './deeds';
 import type { Device } from './devices';
@@ -27,6 +28,7 @@ export type Cmd =
   | { kind: 'descend'; /** 파티: 동료의 제안을 미룬다 */ no?: boolean }
   /** 층 목표 보상 고르기 (v6.9) */
   | { kind: 'boon'; pick: BoonId }
+  | { kind: 'pact'; pick: PactId }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 · runeScore: 마법사 룬 · meleeScore: 근거리 공격 기믹(0~100) */
@@ -381,6 +383,10 @@ export interface SkillFx {
   posLog?: number[];
   /** 직전 행동 전까지 기다린 틱 (일섬) */
   ready?: number;
+  /** 맹약: 기세 폭발로 치는 중 · 첫 공격을 막았다 · 한 번 사라졌다 */
+  bursting?: boolean;
+  warded?: boolean;
+  vanished?: boolean;
 }
 
 /** v1.3 모험가 퍽 전투 상태 (조우마다 비운다) */
@@ -416,7 +422,6 @@ export interface PerkRunFx {
 export interface Hero {
   /** 아직 고르지 않은 층 목표 보상 수 · 이 판의 피해 축복 % (goals.ts, v6.9) */
   boons?: number;
-  blessPct?: number;
   /** 이번 판에서 한 일 (deeds.ts, 도감과 업적) */
   deeds?: Partial<Record<DeedId, number>>;
   /** v1.3 퍽 전투 상태 */
@@ -503,6 +508,12 @@ export interface Hero {
   artCounters?: Partial<Record<ArtifactId, number>>;
   /** 다음 공격이 치명타 (그림자 회피·도전자) */
   nextCrit: boolean;
+  /** 맹약 (v9.1, pacts.ts): 맺은 것 · 고를 기회 · 지금 놓인 카드 · 뽑은 횟수 · 이 판 동안 쌓인 것 */
+  pacts?: PactId[];
+  pactDue?: number;
+  pactDeal?: PactId[];
+  pactSeen?: number;
+  pactFx?: { revived?: boolean; shade?: number; rage?: number; beat?: number };
   /** 기세 0~5 (v9.0, momentum.ts). 아래 세 가지 자원은 투기장에서만 쓴다 */
   momentum?: number;
   /** 전사 고유 자원: 방패 각인 (0~3중첩 · 중첩당 피해감소 4% · 스킬 사용 시 소모해 피해/무력화 증폭, 3중첩 방어무시) */
@@ -582,6 +593,8 @@ export interface Monster {
   alive: boolean;
   /** 직전 틱에 플레이어에게 보였는지 (기습 판정용) */
   seen: boolean;
+  /** 걷어차여 더 아프게 맞는 마지막 턴 (맹약 「발자국」) */
+  soft?: number;
   hp: number;
   maxHp: number;
   poise: number;
@@ -904,6 +917,11 @@ export interface TurnState {
   swung: number[];
   struck: number[];
   acted: boolean;
+  /** 맹약 (v9.1): 이 행동 전에 서 있던 칸 · 이 턴에는 아무도 듣지 못한다 · 행동이 끝난 뒤 터질 것 · 이번 턴에 밀쳐 냈다 */
+  was?: number;
+  hush?: boolean;
+  blasts?: { x: number; y: number; power: number; label: string; hue: PactHue; burn?: boolean }[];
+  braced?: boolean;
   actor?: number;
   zones: TurnZone[];
   bombs: TurnBomb[];
@@ -911,7 +929,7 @@ export interface TurnState {
   sets?: TurnSet[];
   /** 이번에 쓴 스킬 · 이번 턴에 터진 설치물 (화면용) */
   cast?: TurnCast;
-  sprung?: { kind: TurnSet['kind']; at: number; tiles: number[] }[];
+  sprung?: { kind: TurnSet['kind'] | 'pact'; at: number; tiles: number[]; hue?: PactHue }[];
   /** 이번 턴에 휘청이는 보스를 밀어붙였다 (화면용): 함께 나아간 칸 수 · 부딪힌 칸 (없으면 -1) */
   rush?: { id: number; n: number; at: number };
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */

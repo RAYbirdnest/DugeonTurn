@@ -3,7 +3,8 @@
 import { drawFxAt } from './fxSprites';
 import { muzzleAt } from './fpsArms';
 import { type BlowId, isWeaponBlow, shapeOf } from '../sim/shapes';
-import type { TurnCast, TurnSet } from '../sim/types';
+import type { PactHue } from '../sim/pacts';
+import type { TurnCast, TurnSet, TurnState } from '../sim/types';
 import { drawFire } from './fireArt';
 import { spray } from './impact';
 
@@ -40,6 +41,9 @@ const TONE = {
   arrow: ['#ffffff', '#ece0b6', '#b49e64'],
   vine: ['#eaffd6', '#94cc64', '#4c7c36'],
 } satisfies Record<string, Tone>;
+/** 맹약이 터지는 빛깔 */
+const HUE: Readonly<Record<PactHue, Tone>> = { fire: TONE.fire, venom: TONE.poison, ghost: TONE.shadow, force: TONE.holy };
+type Sprung = NonNullable<TurnState['sprung']>[number];
 const LOOK: Partial<Record<BlowId, keyof typeof TONE>> = {
   // 기본 공격 (무기)
   shortbow: 'arrow', recurveBow: 'arrow', longbow: 'arrow', crossbow: 'arrow', bossVladBow: 'blood',
@@ -104,10 +108,7 @@ interface Fx {
   /** 손을 떠난 자리 (화면 비율) */
   o?: { x: number; y: number };
 }
-interface Burst {
-  kind: TurnSet['kind'];
-  at: number;
-  tiles: number[];
+interface Burst extends Sprung {
   t: number;
   hit: boolean;
 }
@@ -118,8 +119,8 @@ export function addCast(c: TurnCast, mine: boolean): void {
   casts.push({ c, t: 0, mine, hit: false });
   if (casts.length > 6) casts.shift();
 }
-export function addSprung(kind: TurnSet['kind'], at: number, tiles: number[]): void {
-  bursts.push({ kind, at, tiles, t: 0, hit: false });
+export function addSprung(s: Sprung): void {
+  bursts.push({ ...s, t: 0, hit: false });
 }
 export function clearCasts(): void {
   casts = [];
@@ -835,7 +836,8 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
   for (const b of bursts) {
     const [x, y] = xy(b.at, v.width);
     const u = b.t / 620;
-    if (b.kind === 'mine' && u < 1) add(x, y, 2.2, (ctx, p) => blow(ctx, p, u, 1, TONE.arcane, b.at, false), 0.4);
+    if (b.kind === 'pact' && u < 1) add(x, y, 1.5, (ctx, p) => blow(ctx, p, u, b.hue === 'force' ? 0.1 : 0.45, HUE[b.hue ?? 'force'], b.at, b.hue === 'fire'), 0.4);
+    else if (b.kind === 'mine' && u < 1) add(x, y, 2.2, (ctx, p) => blow(ctx, p, u, 1, TONE.arcane, b.at, false), 0.4);
     else if (b.kind === 'trap' && b.t < 700) add(x, y, 0.7, (ctx, p) => {
       // 이빨이 다물린다
       const k = ease(cl(b.t / 110));
@@ -1061,9 +1063,9 @@ export function castImpacts(v: CastView): number {
     const [x, y] = xy(b.at, v.width);
     const p = v.at(x, y);
     if (p === null || b.kind === 'axe') continue;
-    const tone = b.kind === 'mine' ? TONE.arcane : b.kind === 'sky' ? TONE.arrow : TONE.steel;
+    const tone = b.kind === 'pact' ? HUE[b.hue ?? 'force'] : b.kind === 'mine' ? TONE.arcane : b.kind === 'sky' ? TONE.arrow : TONE.steel;
     spray(p.x / v.w, lift(p, 0.2) / v.h, -Math.PI / 2, 1.5, b.kind === 'trap' ? 10 : 22, tone[1], tone[2], 0.95);
-    shake = Math.max(shake, b.kind === 'mine' ? 5 : 2);
+    shake = Math.max(shake, b.kind === 'mine' ? 5 : b.kind === 'pact' ? 3 : 2);
   }
   return shake;
 }

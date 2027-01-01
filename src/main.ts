@@ -14,6 +14,9 @@ import { assetUrl } from './render/assetUrl';
 import { MONSTERS } from './sim/data';
 import { costNow, costText, hasMomentum, momentumOf } from './sim/momentum';
 import { momentumHelp } from './render/momentumUi';
+import { hitPacts, pactArtUrl, pactStep } from './render/pactUi';
+import { PACT_FULL, PACT_KINDS, pactCount, PACTS } from './sim/pacts';
+import { showPacts } from './ui/pactBook';
 import { beginRecords, claimFeats, emptyRecords, featReady, noteDuel, titleText, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
 import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
 import { createFaceUi, drawFaces, hitFaces, type FaceInfo } from './render/faceUi';
@@ -2863,14 +2866,13 @@ function stepCloser(tiles: readonly number[]): boolean {
 
 const BOON_LOOK: Readonly<Record<BoonId, { img: string; tone: string }>> = {
   loot: { img: 'dungeon/chest_vault.webp', tone: '#6fb6ff' },
-  power: { img: 'ui/swords.webp', tone: '#ffb04a' },
+  power: { img: 'perks/ap_blood_pact.webp', tone: '#ffb04a' },
   heal: { img: 'items/potion.webp', tone: '#ff6a5a' },
   exit: { img: 'dungeon/portal.webp', tone: '#5fe0b8' },
 };
 /** 지금 고르면 무엇이 얼마나 달라지는지 */
 function boonNote(id: BoonId): string | null {
   const h = state.hero;
-  if (id === 'power' && (h.blessPct ?? 0) > 0) return `이 판 동안 주는 피해가 오른다 (+${h.blessPct}%\u00a0→\u00a0+${(h.blessPct ?? 0) + 10}%)`;
   if (id === 'heal') return `체력을 ${Math.min(h.maxHp, h.hp + Math.floor((h.maxHp * 60) / 100))}까지 채우고 (지금 ${h.hp}) 회복 물약 2개를 얻는다`;
   return null;
 }
@@ -2901,6 +2903,50 @@ function stepBoon(): void {
     boonLater = (state.turn?.n ?? 0) + (pick === null ? 20 : 1);
     if (pick !== null) {
       pending.push({ kind: 'boon', pick: BOONS[pick].id });
+      haptic('ok');
+    }
+  });
+}
+
+/** 맹약 고르기: 위험하지 않을 때 카드 세 장을 놓는다. 미루면 스무 턴 뒤에 다시 묻고, 왼쪽 위의 + 를 눌러도 열린다 */
+let pactLater = -1;
+/** 방금 보낸 답: 파티원은 방장의 답이 올 때까지 같은 카드를 다시 열지 않는다 */
+let pactSent = { key: '', at: 0 };
+function stepPact(): void {
+  const t = state.turn;
+  const h = state.hero;
+  const deal = h.pactDeal;
+  if (t === undefined || (h.pactDue ?? 0) <= 0 || deal === undefined) {
+    pactLater = -1;
+    return;
+  }
+  if (boonBusy || state.phase !== 'explore' || inDanger(state) || isAsking() || invOpen || mapOpen || menuOpen || patternActive() || partyHold() || fpsBusy() || pending.length > 0 || openSite(state) !== null || openGoblinShop(state) !== null || t.n < pactLater) return;
+  const key = `${h.pactSeen ?? 0}:${deal.join()}`;
+  if (key === pactSent.key && performance.now() - pactSent.at < 3000) return;
+  stopTravel();
+  held.length = 0;
+  pad = null;
+  boonBusy = true;
+  const mine = state;
+  const first = (h.pacts ?? []).length === 0;
+  void askChoice({
+    title: '던전과 맹약을 하나 맺으세요',
+    lines: first ? ['이 판이 끝날 때까지 이어집니다. 같은 갈래를 셋 모으면 완성 효과가 더해집니다'] : [],
+    cards: true,
+    choices: deal.map((id) => {
+      const p = PACTS[id];
+      const k = PACT_KINDS[p.kind];
+      const full = p.kind !== 'peril' && pactCount(h, p.kind) + 1 >= PACT_FULL;
+      return { label: p.name, sub: p.desc, img: pactArtUrl(id), tone: k.color, tag: pactStep(h, p.kind, 1), foot: p.kind === 'peril' ? '강한 대신 대가가 따른다' : `${full ? '완성' : '셋 모으면'}: ${k.full}` };
+    }),
+    cancel: '나중에 고른다',
+  }).then((pick) => {
+    boonBusy = false;
+    if (state !== mine) return;
+    pactLater = (state.turn?.n ?? 0) + (pick === null ? 20 : 0);
+    if (pick !== null) {
+      pending.push({ kind: 'pact', pick: deal[pick] });
+      pactSent = { key, at: performance.now() };
       haptic('ok');
     }
   });
@@ -5060,6 +5106,13 @@ canvas.addEventListener('pointerdown', (e) => {
     pending.push({ kind: 'swap' });
     return;
   }
+  if (hitPacts(x, y) && !isAsking()) {
+    haptic('tap');
+    // 미뤄 둔 것이 있으면 바로 고르게 하고, 없으면 목록을 보여 준다
+    if ((state.hero.pactDue ?? 0) > 0 && !inDanger(state)) pactLater = -1;
+    else if ((state.hero.pacts ?? []).length > 0) void showPacts(state.hero);
+    return;
+  }
   if (hasMomentum(state) && inRect(L.momentum, x, y)) {
     haptic('tap');
     for (const line of momentumHelp(state)) tipToast(line);
@@ -5736,6 +5789,7 @@ function frameBody(now: number): void {
     stepForecast();
     stepBag(now);
     stepBoon();
+    stepPact();
     stepParty(now);
     stepGuardChain(now);
     drawPattern(ctx, cssW, cssH, now);

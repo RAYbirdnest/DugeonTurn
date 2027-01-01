@@ -26,6 +26,7 @@ import { createMonster } from './dungeon';
 import { toughen } from './floors';
 import { plainGround } from './ground';
 import { heroAt } from './heroes';
+import { anyHero, has } from './pacts';
 import { rngNext } from './rng';
 import type { CombatFx, EventType, Exit, FogState, GameState, Hero, Phase, Room } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -195,6 +196,12 @@ export function firstExitTick(state: GameState): number {
 
 /** 판 전체: 안개 축소, 경고, 페이즈 넘김, 탈출구 열기. 파티 플레이에서는 한 틱에 한 번 */
 export function stepPhasesWorld(state: GameState): void {
+  // 맹약 「빠른 심장」: 안개의 시계가 30% 빨리 간다 (탈출구도 그만큼 일찍 열린다)
+  const rush = state.tick % 10 < 3 && !state.collapsedAll && anyHero(state, (h) => has(h, 'haste'));
+  if (rush) {
+    state.phaseEndTick--;
+    if (state.nextExitTick > 0) state.nextExitTick--;
+  }
   const remaining = state.phaseEndTick - state.tick;
   const phaseLen = state.phaseLengths[state.phaseIdx] ?? 1;
   const elapsed = phaseLen - remaining;
@@ -214,7 +221,7 @@ export function stepPhasesWorld(state: GameState): void {
     }
   }
 
-  if (remaining === COLLAPSE_WARN_TICKS) {
+  if (remaining === COLLAPSE_WARN_TICKS || (rush && remaining === COLLAPSE_WARN_TICKS - 1)) {
     if (isLastPhase(state)) {
       log(state, 'collapse', '30초 뒤 저주의 안개가 던전을 완전히 삼킨다! 탈출구로 가라');
     } else {

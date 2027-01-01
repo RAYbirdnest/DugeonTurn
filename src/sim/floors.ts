@@ -12,10 +12,11 @@ export const FLOOR_SIZE: readonly (readonly [number, number, number])[] = [
 ];
 export const FLOOR_TIME_PCT: readonly number[] = [75, 68, 62];
 /** 일반 적의 체력 · 피해 % (보스는 3층에서만 조금) */
-const FLOOR_HP: readonly number[] = [100, 125, 155];
-const FLOOR_DMG: readonly number[] = [100, 114, 128];
-const BOSS_HP: readonly number[] = [100, 100, 125];
-const BOSS_DMG: readonly number[] = [100, 100, 112];
+// 맹약이 쌓이는 만큼 2층과 3층을 올렸다 (v9.1)
+const FLOOR_HP: readonly number[] = [100, 140, 185];
+const FLOOR_DMG: readonly number[] = [100, 119, 137];
+const BOSS_HP: readonly number[] = [100, 108, 145];
+const BOSS_DMG: readonly number[] = [100, 103, 119];
 
 const at = (list: readonly number[], floor: number): number => list[Math.max(0, Math.min(list.length - 1, floor - 1))];
 

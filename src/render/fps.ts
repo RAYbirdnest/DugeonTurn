@@ -263,7 +263,7 @@ export function setAimView(v: AimView | null): void {
 }
 
 /** 바닥에 놓은 것이 준 피해의 이름 → 종류 */
-const SPRUNG: Record<string, true> = { [SKILLS.bwTrap.name]: true, [SKILLS.mgMine.name]: true, [SKILLS.bwSkyArrow.name]: true };
+const SPRUNG: Record<string, true> = { 잔상: true, 뇌관: true, '넘치는 힘': true, '번지는 불길': true, '터지는 상처': true, [SKILLS.bwTrap.name]: true, [SKILLS.mgMine.name]: true, [SKILLS.bwSkyArrow.name]: true };
 
 function palOf(m: MateView): Pal {
   let p = pals.get(m.uid);
@@ -346,7 +346,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   const foe = slamAt > 0 ? slamAt + 330 : t.acted ? Math.max(FOE_HIT + 90, done + 150) : ft - clashAt < 700 ? 30 : Math.max(110, wait);
   // 덫 · 지뢰 · 화살비 · 돌아온 도끼
   const springAt = t.acted ? done + 230 : 90;
-  for (const s of t.sprung ?? []) queue.push({ at: ft + springAt, run: () => addSprung(s.kind, s.at, s.tiles) });
+  for (const s of t.sprung ?? []) queue.push({ at: ft + springAt, run: () => addSprung(s) });
   const basic = cmd?.kind === 'tact' && cmd.action === 'basic';
   const wid = state.hero.weapons[state.hero.weaponIdx];
   // 무기 모양대로 휘두른다: 레이피어는 찌르고, 큰 도끼는 옆으로 휩쓴다

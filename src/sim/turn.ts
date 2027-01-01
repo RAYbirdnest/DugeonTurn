@@ -15,7 +15,8 @@ import { contractStep } from './run';
 import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDone } from './bossStage';
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
-import { BOW_FAR, BOW_NEAR, gainMomentum, MOMENTUM_START } from './momentum';
+import { BOW_FAR, BOW_NEAR, fillMomentum, gainMomentum, momentumStart } from './momentum';
+import { fullPact, has, pactBlast } from './pacts';
 import { defOf } from './monsters';
 import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
@@ -262,6 +263,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
     turnHeroAct(state, action, focus);
     t.sneak = undefined;
   });
+  if (h.sk !== undefined) h.sk.bursting = undefined;
   if (!acted) return false;
   if (unaware) gainMomentum(state, 1);
   t.acted = true;
@@ -493,6 +495,11 @@ function sneakHit(state: GameState, m: Monster): void {
   m.mood = undefined;
   m.stun = Math.max(m.stun, TURN_TICKS);
   state.events.push({ type: 'perk', text: `기습! 피해 ${t.sneak / 100}배` });
+  if (fullPact(state.hero, 'shade')) {
+    const fx = (state.hero.pactFx ??= {});
+    fx.shade = Math.min(50, (fx.shade ?? 0) + 5);
+    state.events.push({ type: 'perk', text: `그림자의 맹약: 이 판 동안 주는 피해 +${fx.shade}%` });
+  }
   contractStep(state, 'sneak');
   deed(state, 'ambush');
 }
@@ -561,19 +568,24 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
       t.parry = Math.min(4, (t.parry ?? 0) + 1);
       turnDodge(state, m, w, true);
     }
+    if (!over(state)) pactGuard(state, true);
     return;
   }
   if (!inside) {
     // 동료를 노린 공격이면 내 회피로 치지 않는다
     if (w.more === true || (w.who !== undefined && w.who !== state.me)) return;
     // 벗어났다: 회피 성공 (이어지는 공격은 모두 피했을 때만)
-    if (w.aimed && t.worst === 0) turnDodge(state, m, w);
+    if (w.aimed && t.worst === 0) {
+      turnDodge(state, m, w);
+      if (has(h, 'ghost') && t.was !== undefined) pactBlast(state, t.was % state.width, Math.floor(t.was / state.width), 80, '잔상', 'ghost');
+    }
     else state.events.push({ type: 'info', text: `${defOf(state, m).name}: ${josa(w.name, '이', '가')} 빗나갔다` });
     return;
   }
   const guarded = t.guard !== '';
   if (w.bossTag !== undefined) t.worst = Math.max(t.worst, guarded ? 1 : 2);
   const hit = strike(state, m, pct(w.damage, isRealBoss(m) ? BOSS_HEAVY_DMG_PCT : HEAVY_DMG_PCT), w.name, w);
+  if (guarded && !over(state)) pactGuard(state, false);
   if (hit && w.pull === true && !guarded && !over(state)) {
     // 사슬에 끌려간다 (구덩이 앞에서는 멈춘다)
     const dx = Math.sign(m.x - h.x);
@@ -595,6 +607,52 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
   else if (shove > 0) state.events.push({ type: 'info', text: '막아 내어 밀려나지 않았다' });
   // 제대로 막으면 상태 이상은 걸리지 않는다
   if (hit && w.debuff !== undefined && t.guard !== 'great' && !over(state)) debuffHeroTurn(state, guarded ? { ...w.debuff, ticks: Math.floor(w.debuff.ticks / 2) } : w.debuff);
+}
+
+/** 맹약: 예고 공격을 막았다 */
+function pactGuard(state: GameState, perfect: boolean): void {
+  const h = state.hero;
+  const t = state.turn;
+  if (t === undefined || h.pacts === undefined) return;
+  if (perfect && has(h, 'peak')) fillMomentum(state);
+  if (has(h, 'breath') && h.hp < h.maxHp) {
+    const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, 3)));
+    h.hp += amt;
+    state.events.push({ type: 'item', text: `숨 고르기: 체력 +${amt}`, fx: { target: 'hero', kind: 'heal', amount: amt, label: '숨 고르기' } });
+  }
+  if (has(h, 'brace')) t.braced = true;
+  if (fullPact(h, 'parry')) h.nextCrit = true;
+}
+
+/** 맹약: 이 행동이나 이 턴에 터질 것을 차례로 터뜨린다 (터져서 쓰러진 적이 또 터질 수 있다) */
+export function flushPacts(state: GameState): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const h = state.hero;
+  if (t.braced === true) {
+    t.braced = undefined;
+    pushAll(state, state.monsters.filter((m) => m.alive && cheb(m.x, m.y, h.x, h.y) <= 1), 1, h.x, h.y);
+  }
+  for (let n = 0; n < 40 && !over(state); n++) {
+    const b = t.blasts?.shift();
+    if (b === undefined) break;
+    const list = state.monsters.filter((m) => m.alive && cheb(m.x, m.y, b.x, b.y) <= 1);
+    if (list.length === 0) continue;
+    state.events.push({ type: 'perk', text: `${b.label}! 둘레의 적 ${list.length}마리` });
+    const tiles: number[] = [];
+    for (let y = b.y - 1; y <= b.y + 1; y++) for (let x = b.x - 1; x <= b.x + 1; x++) if (x >= 0 && y >= 0 && x < state.width && y < state.height && !isBlockingTile(state.tiles[y * state.width + x])) tiles.push(y * state.width + x);
+    // 내 발밑에서 퍼지는 힘은 맞은 적마다 터지는 모습으로 보인다
+    const mine = b.x === h.x && b.y === h.y;
+    (t.sprung ??= []).push(...(mine ? list.map((m) => m.y * state.width + m.x) : [b.y * state.width + b.x]).map((at) => ({ kind: 'pact' as const, at, tiles, hue: b.hue })));
+    if (!mine) for (const i of tiles) lightBarrel(state, i, 1);
+    for (const m of list) {
+      if (!m.alive || over(state)) continue;
+      m.active = true;
+      m.mood = undefined;
+      turnSetHit(state, m, b.power, 10, b.label, false, b.burn === true ? [{ kind: 'burn', ticks: 40, power: 4 }] : []);
+    }
+  }
+  t.blasts = undefined;
 }
 
 /** 보스의 이어지는 공격 (2페이즈 큰 기술 · 왕의 3연 참격). 칸 무늬가 턴마다 바뀐다 */
@@ -915,6 +973,7 @@ function burnFeet(state: GameState): void {
       if (over(state)) return;
       continue;
     }
+    if (has(h, 'ash') && (z.fire === true || z.lava)) continue;
     const dmg = Math.max(2, pct(h.maxHp, 5));
     state.events.push({ type: 'monsterHit', text: `${z.fire === true ? '불길' : z.lava ? '용암 균열' : '지면 균열'}: 피해 ${dmg} · 이 칸을 벗어나세요` });
     hurtHero(state, dmg, z.fire === true ? '불길에 휩싸여 쓰러졌다' : z.lava ? '용암 균열의 불길에 쓰러졌다' : '지면 균열에 휩쓸려 쓰러졌다');
@@ -949,7 +1008,7 @@ function settleFight(state: GameState): void {
     t.fighting = false;
     turnFightEnd(state);
   }
-  if (!t.fighting) h.momentum = MOMENTUM_START;
+  if (!t.fighting) h.momentum = momentumStart(h);
   // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
   if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n));
 }
@@ -1033,6 +1092,8 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   }
   // 예고 공격이 폭발통을 때리면 바로 터진다
   for (const i of t.struck) lightBarrel(state, i, 0);
+  eachHero(state, () => flushPacts(state));
+  if (allOver(state)) return;
   stepBombs(state);
   if (allOver(state)) return;
   const cache = new Map<number, Int16Array>();
@@ -1064,6 +1125,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   stepOnSets(state);
   if (allOver(state)) return;
   stepHazards(state);
+  eachHero(state, () => flushPacts(state));
   if (allOver(state)) return;
   senseTurn(state);
   eachHero(state, () => settleFight(state));

@@ -10,6 +10,7 @@ import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, type WeaponId, WEAPONS } from '../sim/data';
 import { hasMomentum } from '../sim/momentum';
 import { drawMomentum } from './momentumUi';
+import { drawPacts } from './pactUi';
 import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, pouchGold, usedCells } from '../sim/inventory';
@@ -1579,7 +1580,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   else if (state.training !== true || !UI.touch) drawRadar(ctx, w, h, state);
   drawHeroHud(ctx, state, info);
   const rowEnd = drawStatusRow(ctx, w, state);
-  drawMatesHud(ctx, state, info, rowEnd);
+  const pactH = state.turn !== undefined && info.spectating !== true && state.phase === 'explore' ? drawPacts(ctx, hero, 8, rowEnd + 8, UI.compact ? 210 : 250) : 0;
+  drawMatesHud(ctx, state, info, rowEnd + pactH);
   drawDownedMateAlert(ctx, w, state, info.realMs);
   if (state.phase === 'downed') drawDownedOverlay(ctx, w, h, state, info);
 
@@ -1631,7 +1633,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (state.turn !== undefined && info.spectating !== true) {
     drawTurnButtons(ctx, L.turn, state, info.realMs);
     if (hasMomentum(state)) drawMomentum(ctx, L.momentum, hero, info.realMs, fpsSoft());
-    drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
+    drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + pactH + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
     drawMonsterInfo(ctx, w, h, state);
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
