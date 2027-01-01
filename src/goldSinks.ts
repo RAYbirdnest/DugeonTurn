@@ -212,6 +212,11 @@ export function hasPendingInRunGoldSinks(gs: GoldSinksState): boolean {
   return gs.inRunInsurance.length > 0 || gs.inRunBlessing !== null;
 }
 
+/** 이을 수 없게 된 판: 보험과 축복을 정산하지 않고 되돌린다 (들고 간 것을 그대로 돌려받으므로) */
+export function undoRunGoldSinks(gs: GoldSinksState): GoldSinksState {
+  return { ...gs, inRunInsurance: [], inRunBlessing: null, ...(gs.inRunBlessing !== null ? { activeBlessing: gs.inRunBlessing, blessingCooldown: 0 } : {}) };
+}
+
 /** 던전 종료 시 정산: 사망 시 보험 장비 각 50% 회수 + 일반(비축복) 던전 완료 시 축복 재충전 -1 */
 export function settleRunGoldSinks(gs: GoldSinksState, escaped: boolean): { next: GoldSinksState; recovered: Item[]; lostCount: number; blessingReadyNow: boolean } {
   const recovered: Item[] = [];

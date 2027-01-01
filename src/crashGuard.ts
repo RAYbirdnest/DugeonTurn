@@ -3,7 +3,7 @@
 // - 오류가 1.5초 넘게 거의 매 프레임 이어지면(스스로 못 고치는 상태): 오류 화면(새로고침 · 다시 시도 · 오류 복사)을 띄우고 게임 진행을 멈춘다.
 // - 입력 처리 중 오류(window error)는 기록하고 알림 띠만 띄운다. 비동기 오류(unhandledrejection)는 네트워크 실패처럼 흔한 일이 많아 기록만 한다.
 // 저장은 여기서 하지 않는다: 오류가 난 상태를 저장하면 깨진 데이터가 남을 수 있다. 로비 데이터는 평소처럼 이미 저장돼 있고,
-// 던전 도중에 새로고침하면 시작할 때 '중단된 판' 정산이 평소대로 처리한다.
+// 혼자 하던 판이 여기서 멈추면 다시 켰을 때 들고 간 것을 돌려받고(runSave.ts의 spoilRun), 파티 판은 '중단된 판' 정산이 처리한다.
 import { FONT } from './render/layout';
 
 export interface CrashEntry {
@@ -142,7 +142,7 @@ export function drawCrash(ctx: CanvasRenderingContext2D, w: number, h: number, n
   ctx.fillText('문제가 생겨 게임을 잠시 멈췄습니다', w / 2, h / 2 - 70);
   ctx.fillStyle = '#c9bca4';
   ctx.font = `14px ${FONT}`;
-  ctx.fillText('로비에서 바꾼 것은 이미 저장돼 있습니다. 던전 도중이었다면 새로고침 후 평소처럼 정산됩니다.', w / 2, h / 2 - 36, w - 40);
+  ctx.fillText('로비에서 바꾼 것은 이미 저장돼 있습니다. 혼자 하던 던전이면 새로고침 후 들고 간 물건을 돌려받습니다.', w / 2, h / 2 - 36, w - 40);
   const last = log[log.length - 1];
   if (last !== undefined) {
     ctx.fillStyle = '#9c8f78';
