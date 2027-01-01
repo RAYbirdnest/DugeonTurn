@@ -26,12 +26,16 @@ def calm(f, kind):
     f = f.copy(); f[..., 1] = np.minimum(g, top); return f
 
 
-def piece(im, i, j, kind, rows=3):
+def piece(im, i, j, kind, rows=3, blue=False):
     """통그림에서 한 칸을 떼어 배경을 걷는다"""
-    H, W = im.shape[:2]; c = im[H * j // rows + MARGIN:H * (j + 1) // rows - MARGIN, W * i // 4 + MARGIN:W * (i + 1) // 4 - MARGIN]; f, a = lobby.key(c)
-    f = calm(f, kind)
+    H, W = im.shape[:2]; c = im[H * j // rows + MARGIN:H * (j + 1) // rows - MARGIN, W * i // 4 + MARGIN:W * (i + 1) // 4 - MARGIN]; f, a = lobby.key(c[..., [0, 2, 1]] if blue else c)
+    # 파란 배경은 초록과 파랑을 바꿔서 같은 길로 걷는다
+    f = f[..., [0, 2, 1]].copy() if blue else calm(f, kind)
+    if blue: f[..., 2] = np.minimum(f[..., 2], np.minimum((f[..., 0] + f[..., 1]) / 2, f[..., 1] + .03) + .01)
     # 가장자리에서 초록을 걷고 남은 보랏빛
     edge = cv2.dilate((a < .97).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0; over = np.maximum(np.minimum(f[..., 0], f[..., 2]) - f[..., 1], 0) * edge; f[..., 0] -= over; f[..., 2] -= over
+    # 윤곽 바로 바깥의 반투명한 점은 안쪽 윤곽선의 색을 쓴다 (밝은 테가 남지 않게)
+    s = (a > .96).astype(np.float32); near = cv2.GaussianBlur(s, (0, 0), 1.1); ink = cv2.GaussianBlur(f * s[..., None], (0, 0), 1.1) / np.maximum(near, 1e-3)[..., None]; t = (np.clip((.96 - a) / .1, 0, 1) * np.clip(near / .12, 0, 1))[..., None]; f = f * (1 - t) + np.minimum(f, ink) * t
     if kind in C.GLOW:
         # 촛불 둘레의 번진 빛은 은은하게 사라지게 한다
         flame = ((f[..., 0] > .8) & (f[..., 0] - f[..., 2] > .35) & (a > .8)).astype(np.float32); near = np.clip(cv2.GaussianBlur(flame, (0, 0), 11) * 5, 0, 1); soft = a < .8
@@ -52,10 +56,10 @@ def sabre(p, back):
     a = p[..., 3:]; c = p[..., :3] * a + q[..., :3] * (1 - a); oa = a + qa * (1 - a); return np.dstack([np.clip(c / np.maximum(oa, 1e-3), 0, 1), oa[..., 0]]).astype(np.float32)
 
 
-def place(p, k, cx=None, foot=None):
-    """k배로 줄여 512 칸에 놓는다: cx는 조각에서 몸의 가운데, foot은 발바닥의 높이 (없으면 잰다)"""
+def place(p, k, cx=None, foot=None, base=FOOT):
+    """k배로 줄여 512 칸에 놓는다: cx는 조각에서 몸의 가운데, foot은 발바닥의 높이 (없으면 잰다), base는 발이 놓일 높이"""
     a = p[..., 3]; ys, xs = np.where(a > .35); cx = float(np.clip((a.sum(0) * np.arange(a.shape[1])).sum() / a.sum(), xs.max() - SIZE / 2 / k + 5, xs.min() + SIZE / 2 / k - 5)) if cx is None else cx; foot = ys.max() if foot is None else foot
-    q = np.dstack([p[..., :3] * a[..., None], a]); m = np.float32([[k, 0, SIZE / 2 - cx * k], [0, k, FOOT + .5 - (foot + .5) * k]])
+    q = np.dstack([p[..., :3] * a[..., None], a]); m = np.float32([[k, 0, SIZE / 2 - cx * k], [0, k, base + .5 - (foot + .5) * k]])
     q = cv2.GaussianBlur(q, (0, 0), .35) if k < .97 else q; q = cv2.warpAffine(q, m, (SIZE, SIZE), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT); al = np.clip(q[..., 3:4], 0, 1)
     return np.dstack([np.clip(q[..., :3] / np.maximum(al, 1e-3), 0, 1), al[..., 0]])
 
@@ -69,12 +73,42 @@ def dusk(q, parts):
     q = q.copy(); q[..., :3] = c * (1 - k) + c * np.float32([.56, .5, .52]) * k; return q
 
 
+def onehand(q):
+    """재의 주술사의 공격: 소매 아래에 하나 더 그려진 손을 지우고 소매 끝을 잇는다. 지팡이의 연기는 잿빛으로 옅게 흩는다"""
+    q = q.copy(); m = np.zeros(q.shape[:2], np.uint8); cv2.fillPoly(m, [np.int32([(371, 242), (377, 241), (385, 253), (396, 262), (413, 270), (427, 327), (385, 327), (387, 288), (381, 273), (375, 256)])], 1); q[..., 3] *= 1 - cv2.GaussianBlur(m.astype(np.float32), (0, 0), .5)
+    line = np.zeros(q.shape[:2], np.uint8); cv2.polylines(line, [np.int32([(371, 242), (374, 255), (379, 271), (381, 283)]) * 8], False, 255, 2, cv2.LINE_AA, 3); k = line.astype(np.float32)[..., None] / 255; q[..., :3] = q[..., :3] * (1 - k) + .04 * k; q[..., 3] = np.maximum(q[..., 3], k[..., 0])
+    yy, xx = np.mgrid[0:q.shape[0], 0:q.shape[1]]; solid = cv2.dilate((q[..., 3] > .85).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; thin = ~solid
+    q[..., 3] = np.where(thin, q[..., 3] * np.clip((q[..., 3] - .22) / .45, 0, 1), q[..., 3]); l = q[..., :3].mean(2); smoke = ((yy < 105) & (xx < 275) & (thin | (l > .5)))[..., None]; q[..., :3] = np.where(smoke, l[..., None] * np.float32([1.02, 1, .97]), q[..., :3]); return q
+
+
+def behind(p, src, poly, move, k, top=0, dim=1., fire=False):
+    """다른 칸(src)의 poly 안쪽을 k배로 옮겨(move: poly 첫 점이 갈 자리) 몸 뒤에 붙인다. top만큼 위를 넓힌다. fire면 불꽃만 옮긴다"""
+    H, W = src.shape[:2]; m = np.zeros((H, W), np.uint8); cv2.fillPoly(m, [np.int32(poly)], 1); q = src.copy(); q[..., 3] *= cv2.GaussianBlur(m.astype(np.float32), (0, 0), .6)
+    if fire: q[..., 3] *= cv2.GaussianBlur(np.clip((q[..., 0] - q[..., 2] - .3) / .15, 0, 1) * np.clip((q[..., 0] - .55) / .15, 0, 1), (0, 0), .7)
+    q = np.dstack([q[..., :3] * q[..., 3:] * dim, q[..., 3]]); p = cv2.copyMakeBorder(p, top, 0, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0, 0))
+    q = np.clip(cv2.warpAffine(q, np.float32([[k, 0, move[0] - poly[0][0] * k], [0, k, move[1] + top - poly[0][1] * k]]), (W, H + top), flags=cv2.INTER_CUBIC), 0, 1); a = p[..., 3:]; c = p[..., :3] * a + q[..., :3] * (1 - a); oa = a + q[..., 3:] * (1 - a)
+    return np.dstack([np.clip(c / np.maximum(oa, 1e-3), 0, 1), oa[..., 0]]).astype(np.float32)
+
+
+# 통그림에서 빠진 것을 같은 몬스터의 뒷모습에서 가져온다: 불씨 도깨비의 머리 불꽃 · 대장군의 등짐
+PATCH = {
+    'emberWisp_attack': dict(poly=[(180, 186), (172, 60), (240, 25), (330, 60), (322, 186)], move=(192, 104), k=.98, top=90, fire=True),
+    'warlordAskar_attack': dict(poly=[(164, 80), (204, 53), (257, 69), (273, 48), (352, 53), (386, 117), (378, 159), (347, 170), (343, 239), (309, 262), (246, 262), (209, 239), (204, 143), (170, 127)], move=(170, 148), k=1, dim=.8),
+}
+
+
+def tone(q, t):
+    """앞모습보다 밝고 붉게 그려진 살갗과 날개를 가라앉히고, 갑옷은 조금 누렇게 한다"""
+    c = q[..., :3]; l = c.mean(2, keepdims=True); r = np.clip((c[..., 0] - c[..., 1] - .05) / .08, 0, 1)[..., None]; a = (c * (1 - t['gray']) + l * t['gray']) * t['dark']; return np.dstack([np.clip(a * r + c * np.float32(t['warm']) * (1 - r), 0, 1), q[..., 3]])
+
+
 def cut(sheet, out=OUT):
     im = icons.unstar(np.asarray(Image.open(os.path.join(HERE, 'sheets', sheet + '.webp')).convert('RGB')).astype(np.float32))
     four = int(sheet in C.FOUR)    # 맨 윗줄이 앞모습인 장
     for i, (kind, _, _) in enumerate(C.SHEETS[sheet]):
         for j, v in enumerate(C.VIEWS):
-            fit = C.FIT.get(f'{kind}_{v}', {}); p = piece(im, i, j + four, kind, 3 + four); p = sabre(p, piece(im, i, 1, kind)) if f'{kind}_{v}' == 'vampireNoble_attack' else p; q = dusk(place(p, **{'k': .966, **fit}), C.DUSK.get(f'{kind}_{v}', [])); f = os.path.join(out, f'{kind}_{v}.webp')
+            if v == 'attack' and sheet in C.DONE: continue    # 이미 있는 그림
+            fit = C.FIT.get(f'{kind}_{v}', {}); p = piece(im, i, j + four, kind, 3 + four, sheet in C.BLUE_BG); p = sabre(p, piece(im, i, 1, kind)) if f'{kind}_{v}' == 'vampireNoble_attack' else p; p = behind(p, piece(im, i, 1 + four, kind, 3 + four, sheet in C.BLUE_BG), **PATCH[f'{kind}_{v}']) if f'{kind}_{v}' in PATCH else p; q = dusk(place(p, **{'k': 1.087 if four else .966, **fit}), C.DUSK.get(f'{kind}_{v}', [])); q = onehand(q) if f'{kind}_{v}' == 'ashShaman_attack' else q; t = C.TONE.get(f'{kind}_{v}', C.TONE.get(kind)); q = tone(q, t) if t else q; f = os.path.join(out, f'{kind}_{v}.webp')
             Image.fromarray((q * 255 + .5).astype(np.uint8), 'RGBA').save(f, quality=84, method=6, alpha_quality=90)
 
 

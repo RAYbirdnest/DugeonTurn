@@ -21,7 +21,7 @@ export interface Look {
 const pathOf = (kind: MonsterKind, v: MonView): string => `monsters/${kind}_${v}.webp`;
 export const hasView = (kind: MonsterKind, v: MonView): boolean => hasAsset(pathOf(kind, v));
 /** 같은 512 칸 안에서 몸이 작게 그려진 그림 */
-const GROW: Record<string, number> = { countVlad_attack: 1.14, countVlad_hurt: 1.06, lordMalok_attack: 1.2, lordMalok_hurt: 1.2, boneKing_attack: 1.08, orc_attack: 1.17, skeletonWarrior_attack: 1.2 };
+const GROW: Record<string, number> = { countVlad_attack: 1.14, countVlad_hurt: 1.06, lordMalok_attack: 1.2, lordMalok_hurt: 1.2, boneKing_attack: 1.08, orc_attack: 1.17, skeletonWarrior_attack: 1.2, abyssDemon_attack: 1.1, warlordAskar_attack: 1.14 };
 
 const warmed = new Set<MonsterKind>();
 /** 이 층에 있는 몬스터의 다른 모습을 미리 받아 둔다 */
