@@ -97,9 +97,17 @@ PATCH = {
 }
 
 
+def dye(q, poly, rgb):
+    """poly 안쪽(512 칸)의 초록 도는 천을 rgb 빛깔로 물들인다 (살갗과 같은 색으로 그려진 치마)"""
+    m = np.zeros(q.shape[:2], np.uint8); cv2.fillPoly(m, [np.int32(poly)], 1); c = q[..., :3]; k = cv2.GaussianBlur(m * np.clip((c[..., 1] - c[..., 2] - .01) / .04, 0, 1).astype(np.float32), (0, 0), .7)[..., None]
+    return np.dstack([np.clip(c * (1 - k) + c.mean(2, keepdims=True) * np.float32(rgb) * k, 0, 1), q[..., 3]])
+
+
 def tone(q, t):
     """앞모습보다 밝고 붉게 그려진 살갗과 날개를 가라앉히고, 갑옷은 조금 누렇게 한다"""
-    c = q[..., :3]; l = c.mean(2, keepdims=True); r = np.clip((c[..., 0] - c[..., 1] - .05) / .08, 0, 1)[..., None]; a = (c * (1 - t['gray']) + l * t['gray']) * t['dark']; return np.dstack([np.clip(a * r + c * np.float32(t['warm']) * (1 - r), 0, 1), q[..., 3]])
+    c = q[..., :3]; l = c.mean(2, keepdims=True)
+    if 'all' in t: return np.dstack([np.clip((c * (1 - t['all'][0]) + l * t['all'][0]) * t['all'][1], 0, 1), q[..., 3]])
+    r = np.clip((c[..., 0] - c[..., 1] - .05) / .08, 0, 1)[..., None]; a = (c * (1 - t['gray']) + l * t['gray']) * t['dark']; return np.dstack([np.clip(a * r + c * np.float32(t['warm']) * (1 - r), 0, 1), q[..., 3]])
 
 
 def cut(sheet, out=OUT):
@@ -108,7 +116,7 @@ def cut(sheet, out=OUT):
     for i, (kind, _, _) in enumerate(C.SHEETS[sheet]):
         for j, v in enumerate(C.VIEWS):
             if v == 'attack' and sheet in C.DONE: continue    # 이미 있는 그림
-            fit = C.FIT.get(f'{kind}_{v}', {}); p = piece(im, i, j + four, kind, 3 + four, sheet in C.BLUE_BG); p = sabre(p, piece(im, i, 1, kind)) if f'{kind}_{v}' == 'vampireNoble_attack' else p; p = behind(p, piece(im, i, 1 + four, kind, 3 + four, sheet in C.BLUE_BG), **PATCH[f'{kind}_{v}']) if f'{kind}_{v}' in PATCH else p; q = dusk(place(p, **{'k': 1.087 if four else .966, **fit}), C.DUSK.get(f'{kind}_{v}', [])); q = onehand(q) if f'{kind}_{v}' == 'ashShaman_attack' else q; t = C.TONE.get(f'{kind}_{v}', C.TONE.get(kind)); q = tone(q, t) if t else q; f = os.path.join(out, f'{kind}_{v}.webp')
+            fit = C.FIT.get(f'{kind}_{v}', {}); p = piece(im, i, j + four, kind, 3 + four, sheet in C.BLUE_BG); p = sabre(p, piece(im, i, 1, kind)) if f'{kind}_{v}' == 'vampireNoble_attack' else p; p = behind(p, piece(im, i, 1 + four, kind, 3 + four, sheet in C.BLUE_BG), **PATCH[f'{kind}_{v}']) if f'{kind}_{v}' in PATCH else p; q = dusk(place(p, **{'k': 1.087 if four else .966, **fit}), C.DUSK.get(f'{kind}_{v}', [])); q = dye(q, *C.DYE[f'{kind}_{v}']) if f'{kind}_{v}' in C.DYE else q; q = onehand(q) if f'{kind}_{v}' == 'ashShaman_attack' else q; t = C.TONE.get(f'{kind}_{v}', C.TONE.get(kind)); q = tone(q, t) if t else q; f = os.path.join(out, f'{kind}_{v}.webp')
             Image.fromarray((q * 255 + .5).astype(np.uint8), 'RGBA').save(f, quality=84, method=6, alpha_quality=90)
 
 

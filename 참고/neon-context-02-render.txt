@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 c5081bd (v8.8.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 66개 · 30163줄
+# neon-context-02-render.txt · 코드 기준 커밋 9316b26 (v8.8.2). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 66개 · 30163줄
 
 
 ===== FILE: src/render/actButton.ts (221줄) =====
@@ -19772,7 +19772,7 @@ export interface Look {
 const pathOf = (kind: MonsterKind, v: MonView): string => `monsters/${kind}_${v}.webp`;
 export const hasView = (kind: MonsterKind, v: MonView): boolean => hasAsset(pathOf(kind, v));
 /** 같은 512 칸 안에서 몸이 작게 그려진 그림 */
-const GROW: Record<string, number> = { countVlad_attack: 1.14, countVlad_hurt: 1.06, lordMalok_attack: 1.2, lordMalok_hurt: 1.2, boneKing_attack: 1.08, orc_attack: 1.17, skeletonWarrior_attack: 1.2, abyssDemon_attack: 1.1, warlordAskar_attack: 1.14 };
+const GROW: Record<string, number> = { countVlad_attack: 1.14, countVlad_hurt: 1.06, lordMalok_attack: 1.2, lordMalok_hurt: 1.2, boneKing_attack: 1.08, orc_attack: 1.17, skeletonWarrior_attack: 1.2, abyssDemon_attack: 1.1, warlordAskar_attack: 1.14, lordValerian_attack: 1.16, ashExecutioner_attack: 1.15, namedOrc_attack: 1.14 };
 
 const warmed = new Set<MonsterKind>();
 /** 이 층에 있는 몬스터의 다른 모습을 미리 받아 둔다 */
