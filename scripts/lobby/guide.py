@@ -11,7 +11,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'); A =
 def bust(n, wide=0.0):
     im = cv2.imread(os.path.join(A, 'portraits', n + '.webp')); h, w = im.shape[:2]
     m = np.full((h, w), cv2.GC_PR_BGD, np.uint8); m[:, :] = cv2.GC_BGD; cv2.ellipse(m, (w // 2, int(h * .27)), (int(w * (.2 + wide)), int(h * (.24 + wide))), 0, 0, 360, cv2.GC_PR_FGD, -1)
-    cv2.ellipse(m, (w // 2, int(h * .86)), (int(w * .46), int(h * .46)), 0, 0, 360, cv2.GC_PR_FGD, -1); cv2.ellipse(m, (w // 2, int(h * .28)), (int(w * (.2 if wide else .1)), int(h * (.245 if wide else .14))), 0, 0, 360, cv2.GC_FGD, -1); m[int(h * .62):, int(w * .25):int(w * .75)] = cv2.GC_FGD
+    cv2.ellipse(m, (w // 2, int(h * .86)), (int(w * .46), int(h * .46)), 0, 0, 360, cv2.GC_PR_FGD, -1); cv2.ellipse(m, (w // 2, int(h * (.33 if wide else .28))), (int(w * (.165 if wide else .1)), int(h * (.18 if wide else .14))), 0, 0, 360, cv2.GC_FGD, -1)
+    if wide: m[:int(h * .045)] = cv2.GC_BGD; m[int(h * .62):, int(w * .25):int(w * .75)] = cv2.GC_FGD
     cv2.grabCut(im, m, None, np.zeros((1, 65)), np.zeros((1, 65)), 6, cv2.GC_INIT_WITH_MASK)
     a = cv2.GaussianBlur((((m == 1) | (m == 3)) * 255).astype(np.uint8), (0, 0), 1.2); return Image.fromarray(np.dstack([cv2.cvtColor(im, cv2.COLOR_BGR2RGB), a]), 'RGBA')
 
