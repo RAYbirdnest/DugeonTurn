@@ -20,6 +20,8 @@ import { ARTIFACT_IDS } from './sim/artifacts';
 import { TILE_CRACK } from './sim/constants';
 import type { DeedId } from './sim/deeds';
 import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, LAST_FLOOR } from './sim/ground';
+import { LESSONS, type LessonId } from './sim/lessons';
+import { fullPact, PACT_IDS, PACT_KINDS, PACTS, type PactId, type PactKind } from './sim/pacts';
 import { contractMet, MUTATORS, type MutatorId } from './sim/run';
 import { WEAPON_SHAPES } from './sim/shapes';
 import { torchAhead } from './sim/torch';
@@ -28,14 +30,14 @@ import { hasLineOfSight, isVisible } from './sim/vision';
 
 /** 판 끝에 한 번 세는 것 */
 type EndId = 'esc' | 'esc3' | 'esc3dungeon' | 'esc3castle' | 'esc3inferno' | 'night' | 'edge' | 'sober' | 'bare' | 'task' | 'duo';
-type CountId = DeedId | EndId;
+type CountId = DeedId | EndId | `les_${LessonId}`;
 
 export interface Records {
   /** 한 일의 횟수 (deeds.ts + 판 끝) */
   d: Partial<Record<CountId, number>>;
   /** 종류별 처치 수 */
   k: Partial<Record<MonsterKind, number>>;
-  /** 발견한 것: m:몬스터 · b:보스 단계 · w:무기 · a:유물 · n:이름난 장비 · s:장치 · u:겪은 변수 */
+  /** 발견한 것: m:몬스터 · b:보스 단계 · w:무기 · a:유물 · n:이름난 장비 · s:장치 · u:겪은 변수 · p:맺은 맹약 · q:완성한 갈래 */
   seen: string[];
   /** 보상을 받은 업적 */
   got: string[];
@@ -142,6 +144,11 @@ export const HALLS: readonly HallInfo[] = [
 ];
 export const MUTATOR_LIST: readonly MutatorId[] = (Object.keys(MUTATORS) as MutatorId[]).filter((m) => m !== 'none');
 
+/** 맹약 (v9.6): 갈래끼리 나란히 */
+export const PACT_LIST: readonly PactId[] = [...PACT_IDS].sort((a, b) => Object.keys(PACT_KINDS).indexOf(PACTS[a].kind) - Object.keys(PACT_KINDS).indexOf(PACTS[b].kind));
+/** 셋을 모아 완성할 수 있는 갈래 */
+export const PACT_PATHS = (Object.keys(PACT_KINDS) as PactKind[]).filter((k) => k !== 'peril');
+
 const GROUND_SITE: Readonly<Record<number, string>> = { [G_BARREL]: 'barrel', [G_OIL]: 'oil', [G_PIT]: 'pit', [G_SPIKE]: 'spike', [G_BRAZIER]: 'brazier', [G_BRAZIER_LIT]: 'brazier', [G_PILLAR]: 'pillar', [G_STAIRS]: 'stairs' };
 
 /** 도감 전체에서 찾은 수 */
@@ -154,8 +161,9 @@ export function codexCount(r: Records): { have: number; all: number } {
     NAMEDS.filter((n) => seen.has(`n:${n}`)).length +
     SITES.filter((s) => seen.has(`s:${s.id}`)).length +
     HALLS.filter((s) => seen.has(`h:${s.id}`)).length +
-    MUTATOR_LIST.filter((m) => seen.has(`u:${m}`)).length;
-  return { have, all: ALL_MON.length + WEAPON_LIST.length + ARTIFACT_IDS.length + NAMEDS.length + SITES.length + HALLS.length + MUTATOR_LIST.length };
+    MUTATOR_LIST.filter((m) => seen.has(`u:${m}`)).length +
+    PACT_LIST.filter((m) => seen.has(`p:${m}`)).length;
+  return { have, all: ALL_MON.length + WEAPON_LIST.length + ARTIFACT_IDS.length + NAMEDS.length + SITES.length + HALLS.length + MUTATOR_LIST.length + PACT_LIST.length };
 }
 
 // ---- 업적 --------------------------------------------------------------------
@@ -197,6 +205,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'finish', cat: 'fight', name: '숨통 끊기', desc: '무력화된 적을 마무리 40번', need: 40, count: d('finish'), gold: 150 },
   { id: 'triple', cat: 'fight', name: '한 번에 셋', desc: '공격 한 번으로 셋 이상 맞히기 20번', need: 20, count: d('triple'), gold: 150 },
   { id: 'arms', cat: 'fight', name: '무기를 가리지 않는다', desc: '검·방패, 도끼, 단검, 활, 마법으로 각각 20마리 처치', need: 5, count: ofMin(['by_warrior', 'by_barbarian', 'by_rogue', 'by_ranger', 'by_mage'], 20), gold: 400, title: '만능 무인' },
+  { id: 'drill', cat: 'fight', name: '기본기', desc: `훈련장의 수련 ${LESSONS.length}가지를 모두 마치기`, need: LESSONS.length, count: ofMin(LESSONS.map((l) => `les_${l.id}` as const), 1), gold: 60, title: '수련생' },
   { id: 'glad3', cat: 'fight', name: '이름을 알리다', desc: '투기장에서 검투사 3명을 차례로 이기기', need: 3, count: d('glad'), gold: 200 },
   { id: 'glad6', cat: 'fight', name: '모래 위의 별', desc: '투기장에서 검투사 6명을 차례로 이기기', need: 6, count: d('glad'), gold: 400, title: '검투사' },
   { id: 'glad8', cat: 'fight', name: '빈 왕좌', desc: '이름 없는 챔피언까지 모두 이기기', need: 8, count: d('glad'), gold: 800, title: '투기장의 주인' },
@@ -230,6 +239,8 @@ export const FEATS: readonly Feat[] = [
   { id: 'mimic', cat: 'delve', name: '물지 마세요', desc: '미믹 5마리 처치', need: 5, count: (r) => r.k.mimic ?? 0, gold: 180 },
   { id: 'task', cat: 'delve', name: '맡은 일은 끝낸다', desc: '던전 임무 10번 완료', need: 10, count: d('task'), gold: 300 },
   { id: 'moods', cat: 'delve', name: '던전의 변덕', desc: `던전 변수 ${MUTATOR_LIST.length}가지를 모두 겪기`, need: MUTATOR_LIST.length, count: seenN('u:'), gold: 250 },
+  { id: 'pact1', cat: 'delve', name: '첫 약속', desc: '맹약 한 갈래를 처음 완성', need: 1, count: seenN('q:'), gold: 100 },
+  { id: 'pact6', cat: 'delve', name: '여섯 갈래의 길', desc: '여섯 갈래의 맹약을 한 번씩 완성', need: PACT_PATHS.length, count: seenN('q:'), gold: 400, title: '맹약자' },
   { id: 'goal10', cat: 'delve', name: '시키지 않은 일까지', desc: '층 목표 10번 이루기', need: 10, count: d('goal'), gold: 200 },
   { id: 'goal5', cat: 'delve', name: '무엇이든 해내는 사람', desc: '다섯 가지 층 목표를 모두 이루기', need: 5, count: ofMin(['goal_seals', 'goal_captive', 'goal_hunt', 'goal_altar', 'goal_beacons'], 1), gold: 250, title: '해결사' },
   { id: 'goal3', cat: 'delve', name: '빈틈없는 탐험', desc: '한 판에서 세 층의 목표를 모두 이루기', need: 1, count: d('goal3'), gold: 400 },
@@ -255,6 +266,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'arms15', cat: 'codex', name: '무기 구경', desc: '서로 다른 무기 15종 손에 넣기', need: 15, count: seenN('w:'), gold: 200 },
   { id: 'armsAll', cat: 'codex', name: '무기고지기', desc: `무기 ${WEAPON_LIST.length}종을 모두 손에 넣기`, need: WEAPON_LIST.length, count: seenN('w:'), gold: 600, title: '무기고지기' },
   { id: 'relic3', cat: 'codex', name: '유물의 부름', desc: '서로 다른 유물 3점 손에 넣기', need: 3, count: seenN('a:'), gold: 500, title: '유물 탐구자' },
+  { id: 'pactAll', cat: 'codex', name: '모든 약속', desc: `맹약 ${PACT_LIST.length}가지를 모두 맺어 보기`, need: PACT_LIST.length, count: seenN('p:'), gold: 600, title: '약속의 수집가' },
   { id: 'sites', cat: 'codex', name: '던전 사용 설명서', desc: `던전의 장치와 지형 ${SITES.length}가지를 모두 보기`, need: SITES.length, count: seenN('s:'), gold: 200 },
 ];
 const FEAT_OF = new Map(FEATS.map((f) => [f.id, f]));
@@ -288,6 +300,8 @@ const known = new Set<string>([
   ...SITES.map((s) => `s:${s.id}`),
   ...HALLS.map((s) => `h:${s.id}`),
   ...MUTATOR_LIST.map((m) => `u:${m}`),
+  ...PACT_LIST.map((m) => `p:${m}`),
+  ...PACT_PATHS.map((k) => `q:${k}`),
 ]);
 /** 모르는 이름과 이상한 숫자는 버린다 */
 export function cleanRecords(raw: unknown): Records {
@@ -329,6 +343,12 @@ export function beginRecords(r: Records, seen: readonly string[] = []): void {
   open = true;
 }
 
+/** 맺은 맹약과 완성한 갈래 */
+function markPacts(state: GameState): void {
+  for (const id of state.hero.pacts ?? []) live.add(`p:${id}`);
+  for (const k of PACT_PATHS) if (fullPact(state.hero, k)) live.add(`q:${k}`);
+}
+
 /** 눈에 들어온 몬스터와 장치 */
 function look(state: GameState): void {
   const h = state.hero;
@@ -357,6 +377,7 @@ function look(state: GameState): void {
   if (g !== undefined && (g.count > 0 || g.done === true || g.spots.some((q) => near(q.x, q.y, 2)) || (g.foe !== undefined && state.monsters[g.foe]?.alive === true && isVisible(state, state.monsters[g.foe].x, state.monsters[g.foe].y)))) live.add(`h:${g.id}`);
   const mu = state.run?.mutator;
   if (mu !== undefined && mu !== 'none') live.add(`u:${mu}`);
+  markPacts(state);
 }
 
 function endMarks(state: GameState): EndId[] {
@@ -404,6 +425,7 @@ export interface RunNews {
 }
 /** 판이 끝났을 때 한 번: 저장할 기록과 결과 화면에 보일 소식 */
 export function settleRecords(r: Records, state: GameState): { next: Records; news: RunNews } {
+  if (open) markPacts(state);
   const gear = [...state.bag.map((e) => e.item), ...state.pocket.map((e) => e.item), ...Object.values(state.equipment)];
   const next = noteItems(withRun(r, state, true), gear);
   open = false;
@@ -412,7 +434,7 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
     next,
     news: {
       feats: FEATS.filter((f) => featDone(next, f) && !featDone(r, f)),
-      fresh: next.seen.filter((s) => !r.seen.includes(s) && !s.startsWith('b:')).length,
+      fresh: next.seen.filter((s) => !r.seen.includes(s) && !s.startsWith('b:') && !s.startsWith('q:')).length,
       studied: ALL_MON.filter((k) => researchLevel(next, k) === 3 && researchLevel(r, k) < 3).length,
     },
   };
@@ -420,6 +442,13 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
 
 /** 다른 사람이 보낸 칭호 id → 글자 (모르는 것은 빈 글). 글자를 직접 받지 않아 아무 말이나 달 수 없다 */
 export const titleText = (id: unknown): string => (typeof id === 'string' ? (FEAT_OF.get(id)?.title ?? '') : '');
+
+/** 마친 수련의 수 */
+export const lessonsDone = (r: Records): number => LESSONS.filter((l) => (r.d[`les_${l.id}`] ?? 0) > 0).length;
+/** 수련을 마쳤다. 처음이면 새 기록, 이미 마쳤으면 null */
+export function noteLesson(r: Records, id: LessonId): Records | null {
+  return (r.d[`les_${id}`] ?? 0) > 0 ? null : { ...r, d: { ...r.d, [`les_${id}`]: 1 } };
+}
 
 /** 투기장 결과를 적는다. rank: 이긴 검투사의 순서(1부터), pvp: 다른 사람에게 이겼다 */
 export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean; shoved?: number }): Records {

@@ -7,6 +7,8 @@ import { itemTitle, itemValue, RARITIES, RARITY_COLOR } from '../sim/items';
 import type { GameState, Item } from '../sim/types';
 import { hasSealedItem, settleVoidPouchesOnEnd } from '../sim/voidPouch';
 import { glowDot } from './fpsMood';
+import { fullPact, PACT_KINDS, PACTS, type PactKind } from '../sim/pacts';
+import { drawPactIcon, pactOrder } from './pactUi';
 import { drawRarityFx } from './inventory';
 import { drawItemIcon } from './itemImages';
 import { inRect, MIN_TOUCH, type Rect, UI } from './layout';
@@ -133,11 +135,13 @@ interface Spot {
   stats: number;
   label: number;
   cards: Rect;
+  /** 맹약 줄 (없으면 높이 0) */
+  pacts: Rect;
   xp: number;
   lobby: Rect;
   login: Rect | null;
 }
-function spots(w: number, h: number, signedIn: boolean): Spot {
+function spots(w: number, h: number, signedIn: boolean, pacts = 0): Spot {
   const small = h < 480;
   const cw = Math.min(w - (small ? 28 : 64), 980);
   const bh = small ? MIN_TOUCH - 4 : 46;
@@ -149,9 +153,12 @@ function spots(w: number, h: number, signedIn: boolean): Spot {
   const label = stats + (small ? 40 : 66);
   const y = label + (small ? 18 : 28);
   const bw = Math.min(signedIn ? 260 : 230, cw / 2 - 6);
+  const ph = pacts === 0 ? 0 : small ? 30 : 40;
+  const end = xp - (small ? 6 : 16) - (ph > 0 ? ph + (small ? 4 : 12) : 0);
   return {
     small, w: cw, title: top, reason, stats, label,
-    cards: { x: (w - cw) / 2, y, w: cw, h: Math.max(40, xp - y - (small ? 6 : 16)) },
+    cards: { x: (w - cw) / 2, y, w: cw, h: Math.max(40, end - y) },
+    pacts: { x: (w - cw) / 2, y: end + (small ? 4 : 12), w: cw, h: ph },
     xp,
     lobby: { x: signedIn ? w / 2 - bw / 2 : w / 2 + 6, y: by, w: bw, h: bh },
     login: signedIn ? null : { x: w / 2 - bw - 6, y: by, w: bw, h: bh },
@@ -188,7 +195,7 @@ const pop = (u: number): number => 1 + 2.3 * (cl(u) - 1) ** 3 + 1.3 * (cl(u) - 1
 
 export function drawRunEnd(ctx: Ctx, w: number, h: number, v: RunEndView): void {
   const P = planOf(v);
-  const S = spots(w, h, v.signedIn || v.party !== undefined);
+  const S = spots(w, h, v.signedIn || v.party !== undefined, (v.state.hero.pacts ?? []).length);
   const t = skipped === v.at ? 1e9 : v.now - v.at;
   const cx = w / 2;
   backdrop(ctx, w, h, P.dead, v, ease(t / 500));
@@ -231,6 +238,7 @@ export function drawRunEnd(ctx: Ctx, w: number, h: number, v: RunEndView): void 
     ctx.globalAlpha = 1;
   }
   drawCards(ctx, S, P, v, t);
+  drawPactRow(ctx, S, v, ease((t - 640) / 360));
   if (v.xp !== null) drawXp(ctx, cx, S, v, v.xp, P, t);
   // 단추 (제목이 자리 잡은 뒤에 스며든다)
   ctx.globalAlpha = cl((t - 260) / 320);
@@ -241,6 +249,56 @@ export function drawRunEnd(ctx: Ctx, w: number, h: number, v: RunEndView): void 
   } else txt(ctx, fit(ctx, v.party, S.w, S.small ? 11 : 13), cx, S.lobby.y - (S.small ? 17 : 23), S.small ? 11 : 13, T.textSub, { align: 'center' });
   ctx.restore();
   sounds(v, P, t);
+}
+
+/** 이 판에서 맺은 맹약 (v9.6): 그림 한 줄과 완성한 갈래의 이름. 누르면 목록이 열린다 */
+let pactBox: Rect | null = null;
+export const hitEndPacts = (x: number, y: number): boolean => pactBox !== null && inRect(pactBox, x, y);
+function drawPactRow(ctx: Ctx, S: Spot, v: RunEndView, a: number): void {
+  pactBox = null;
+  const h = v.state.hero;
+  const list = pactOrder(h);
+  if (list.length === 0 || S.pacts.h === 0 || a <= 0) return;
+  const d = S.small ? 24 : 34;
+  const gap = S.small ? 5 : 7;
+  const size = S.small ? 11.5 : 14;
+  const done = (Object.keys(PACT_KINDS) as PactKind[]).filter((k) => fullPact(h, k));
+  const head = `맹약 ${list.length}`;
+  const tail = done.length > 0 ? `${done.map((k) => PACT_KINDS[k].name).join(' · ')} 완성` : '';
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.font = font(size, true, false, size);
+  const hw = ctx.measureText(head).width + 10;
+  const tw = tail === '' ? 0 : ctx.measureText(tail).width + 12;
+  // 자리가 모자라면 그림을 줄인다
+  const n = Math.max(1, Math.min(list.length, Math.floor((S.pacts.w - hw - tw - 24) / (d + gap))));
+  const wide = hw + n * (d + gap) + tw;
+  let x = S.pacts.x + (S.pacts.w - wide) / 2;
+  const y = S.pacts.y;
+  const my = y + d / 2;
+  pactBox = { x: x - 10, y: y - 5, w: wide + 20, h: d + 10 };
+  ctx.fillStyle = 'rgba(14,11,8,0.62)';
+  roundRect(ctx, pactBox.x, pactBox.y, pactBox.w, pactBox.h, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(168,131,76,0.45)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  txt(ctx, head, x, my + 0.5, size, T.textSub, { bold: true, baseline: 'middle', maxPx: size });
+  x += hw;
+  for (const id of list.slice(0, n)) {
+    const kind = PACTS[id].kind;
+    const full = fullPact(h, kind);
+    const r = { x, y, w: d, h: d };
+    drawPactIcon(ctx, id, r, d / 2);
+    ctx.beginPath();
+    ctx.arc(x + d / 2, my, d / 2, 0, Math.PI * 2);
+    ctx.strokeStyle = full ? '#ffe9a8' : PACT_KINDS[kind].color;
+    ctx.lineWidth = full ? 2.4 : 1.3;
+    ctx.stroke();
+    x += d + gap;
+  }
+  if (tail !== '') txt(ctx, tail, x + 5, my + 0.5, size, '#ffe9a8', { bold: true, baseline: 'middle', maxPx: size });
+  ctx.restore();
 }
 
 /** 끝난 순간의 화면을 한 번 떠서 흐리게 깐다 (단추와 손이 비쳐 어수선하지 않게) */

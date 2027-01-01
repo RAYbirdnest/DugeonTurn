@@ -12,12 +12,13 @@ import { TRAITS } from './sim/squads';
 import { type BoonId, BOONS } from './sim/goals';
 import { assetUrl } from './render/assetUrl';
 import { MONSTERS } from './sim/data';
+import { afterLesson, beforeLesson, isDrill, LESSONS, lessonSkills, lessonOf, type LessonId, type LessonRun, newLesson, setLesson } from './sim/lessons';
 import { costNow, costText, hasMomentum, isQuick, momentumOf } from './sim/momentum';
 import { momentumHelp } from './render/momentumUi';
 import { hitPacts, pactArtUrl, pactStep } from './render/pactUi';
 import { PACT_FULL, PACT_KINDS, pactCount, PACTS } from './sim/pacts';
 import { showPacts } from './ui/pactBook';
-import { beginRecords, liveRecords, claimFeats, emptyRecords, featReady, noteDuel, titleText, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
+import { beginRecords, lessonsDone, liveRecords, noteLesson, claimFeats, emptyRecords, featReady, noteDuel, titleText, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
 import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
 import { createFaceUi, drawFaces, hitFaces, type FaceInfo } from './render/faceUi';
 import { addFaceView, cleanFace, faceOfFeat, FACES, openFaces, ownsFace } from './faces';
@@ -133,7 +134,7 @@ import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonst
 import { preloadShare, startPreload } from './render/preload';
 import { dropRun, freeRun, holdRun, keepKit, keepRun, readRun, spoilRun, type RunMeta, type SavedRun } from './runSave';
 import { type Aim, aimBasic, aimSkill } from './sim/shapes';
-import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
+import { own as freshTurnView, hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawLesson, drawTurnTraining, hitLesson, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger, turnSkillId } from './sim/turn';
 import { drawFxSprites, preloadFxSprites, spawnFx } from './render/fxSprites';
 import { createTrainingStats, drawLobbyTutorial, hitLobbyTutorial, LOBBY_TUTORIAL_STEPS, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
@@ -150,7 +151,7 @@ import { drawSortieModal, hitSortieModal, preloadThemeBanners, type SortieModalI
 import { defOf } from './sim/monsters';
 import { currentWeapon, giveUpRun } from './sim/combat';
 import { drawExplore, heroHudRight, questTrackerTop, setGuestDown } from './render/render';
-import { drawRunEnd, endToastTop, hitEndLogin, runEndDone, type RunXpView, skipRunEnd } from './render/runEnd';
+import { drawRunEnd, endToastTop, hitEndLogin, hitEndPacts, runEndDone, type RunXpView, skipRunEnd } from './render/runEnd';
 import { MAX_LEVEL, TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
@@ -637,6 +638,8 @@ interface TrainingCtx {
   onboarding?: boolean;
   /** 투기장 (v7.2) */
   duel?: DuelRun;
+  /** 수련 (v9.6) */
+  lesson?: LessonRun;
 }
 let trainingCtx: TrainingCtx | null = null;
 /** 로비 상세 고스트 튜토리얼(6단계) 상태 */
@@ -1134,8 +1137,8 @@ let advDraft: Partial<Stats> | null = null;
 let advPage = 0;
 
 /** 지금 로비 모험가 (직업 캐릭터면 null) */
-function currentAdv(): AdventurerSave | null {
-  const a = state.hero.adv;
+function currentAdv(of: GameState = state): AdventurerSave | null {
+  const a = of.hero.adv;
   return a === undefined ? null : adventurerAt(profile, a.slot);
 }
 
@@ -3955,6 +3958,47 @@ function toggleFullscreen(): void {
   showHint('아이폰은 공유 → 홈 화면에 추가로 열면 전체화면이 됩니다');
 }
 
+// 휴대폰의 퍽 · 스킬 목록 (v9.6): 짧게 누르면 장착하고, 길게 누르면 전체 설명을 본다
+const HOLD_MS = 430;
+let advHold: { view: 'perk' | 'skill'; id: string; at: number; x: number; y: number } | null = null;
+function stepAdvHold(now: number): void {
+  const q = advHold;
+  if (q === null) {
+    if (UI.touch && lobbyTab === 'class' && !isAsking() && !settings.tips.includes('hold')) {
+      settings.tips.push('hold');
+      saveSettings();
+      tipToast('퍽과 스킬은 짧게 누르면 장착하고, 길게 누르면 전체 설명이 나옵니다');
+    }
+    return;
+  }
+  if (!isLobby() || lobbyTab !== 'class' || isAsking()) {
+    advHold = null;
+    return;
+  }
+  if (now - q.at < HOLD_MS) return;
+  advHold = null;
+  haptic('tap');
+  if (q.view === 'perk') {
+    const p = perkDef(q.id);
+    if (p !== undefined) void showNotice(p.name, [p.desc]);
+    return;
+  }
+  const id = q.id as SkillId;
+  const fam = skillFamily(id);
+  void showNotice(SKILLS[id].name, [`${fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}${costText(id)}${skillCoef(id) !== '' ? ` · ${skillCoef(id)}` : ''}`, SKILLS[id].desc ?? '']);
+}
+canvas.addEventListener('pointerup', () => {
+  const q = advHold;
+  advHold = null;
+  if (q === null || !isLobby() || lobbyTab !== 'class' || isAsking()) return;
+  if (q.view === 'perk') advTogglePerk(q.id);
+  else advToggleSkill(q.id as SkillId);
+});
+canvas.addEventListener('pointercancel', () => (advHold = null));
+canvas.addEventListener('pointermove', (e) => {
+  if (advHold !== null && Math.hypot(e.offsetX - advHold.x, e.offsetY - advHold.y) > 14) advHold = null;
+});
+
 function onLobbyDown(x: number, y: number, touch: boolean): void {
   if (workshopUi.reveal !== null) {
     if (!isRevealDone(workshopUi.reveal, performance.now())) workshopUi.reveal.skipped = true;
@@ -4075,11 +4119,13 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           switchClass(hit.id);
           return;
         case 'perk':
-          if (advNow !== null) advTogglePerk(hit.id);
+          if (advNow !== null && touch) advHold = { view: 'perk', id: hit.id, at: performance.now(), x, y };
+          else if (advNow !== null) advTogglePerk(hit.id);
           else togglePerk(hit.id);
           return;
         case 'skill':
-          if (advNow !== null) advToggleSkill(hit.id);
+          if (advNow !== null && touch) advHold = { view: 'skill', id: hit.id, at: performance.now(), x, y };
+          else if (advNow !== null) advToggleSkill(hit.id);
           else toggleSkill(hit.id);
           return;
         case 'view':
@@ -4686,6 +4732,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
   }).length;
   return {
     now,
+    drills: `${lessonsDone(myRecords())}/${LESSONS.length}`,
     classId: h.classId,
     hp: h.maxHp,
     armorPct: h.gear.armorPct,
@@ -5044,7 +5091,7 @@ function openMenu(): void {
   haptic('tap');
 }
 /** 나가기 단추의 이름 (훈련장과 경기장은 잃는 것이 없다) */
-const quitLabel = (): string => (trainingCtx?.duel !== undefined ? '경기장 나가기' : trainingCtx !== null ? '훈련장 나가기' : '로비로 나가기');
+const quitLabel = (): string => (trainingCtx?.duel !== undefined ? '경기장 나가기' : trainingCtx?.lesson !== undefined ? '수련 그만하기' : trainingCtx !== null ? '훈련장 나가기' : '로비로 나가기');
 
 function onMenuDown(x: number, y: number): void {
   const hit = hitDungeonMenu(cssW, cssH, x, y);
@@ -5311,6 +5358,7 @@ canvas.addEventListener('pointerdown', (e) => {
       void runOnline((a) => a.signIn());
       return;
     }
+    if (hitEndPacts(x, y)) return void showPacts(state.hero, true);
     if (skipEnding()) return;
     leaveEndedRun();
     return;
@@ -5362,7 +5410,16 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (state.duel !== undefined && onDuelDown(x, y)) return;
-  if (trainingCtx !== null && state.duel === undefined) {
+  if (trainingCtx?.lesson !== undefined) {
+    const th = hitLesson(cssW, x, y);
+    if (th !== null) {
+      haptic('tap');
+      if (th === 'exit') leaveTraining();
+      else if (trainingCtx.lesson.done) openLessons();
+      else enterLesson(trainingCtx.lesson.id);
+      return;
+    }
+  } else if (trainingCtx !== null && state.duel === undefined) {
     const th = hitTurnTraining(cssW, turnTr, x, y);
     if (th !== null) {
       haptic('tap');
@@ -5765,6 +5822,7 @@ function tickOnce(): void {
   if (cmd !== null) inputLog.push({ tick: state.tick + 1, cmd });
   // [ADMIN_HOOK] 운영자 원킬 준비(정상 시뮬레이션 처치 루트 유지) · 무적 유지
   if (isAdminNow()) applyAdminOneHitPrep(state, adminFlags);
+  if (cmd !== null && trainingCtx?.lesson !== undefined) beforeLesson(state, trainingCtx.lesson);
   step(state, cmd);
   if (isAdminNow()) applyAdminGodMode(state, adminFlags);
   if (cmd !== null && state.turn !== undefined && cmd.kind === 'move' && !state.turn.acted) sfx('step');
@@ -5774,6 +5832,7 @@ function tickOnce(): void {
     if (cmd.kind === 'tact' || cmd.kind === 'wait' || cmd.kind === 'guard') followAt = performance.now() + 420;
     tellRecords();
   }
+  if (cmd !== null && trainingCtx?.lesson !== undefined) return watchLesson(cmd);
   if (cmd !== null && trainingCtx !== null) watchTraining(cmd);
   if (cmd !== null) terrainTips();
   if (state.phase === 'dead' || state.phase === 'escaped') {
@@ -5967,6 +6026,10 @@ function frameBody(now: number): void {
   } else {
     acc = 0;
   }
+  if (isLobby()) {
+    stepAdvHold(now);
+    stepDrillTip();
+  }
   if (isLobby() && runPending()) stepResume(now);
   // 체력 변화로 얼굴 표정을 바꾼다 (전투·붕괴 피해, 물약 모두)
   if (lastHp >= 0 && state.hero.hp < lastHp) hurtAt = now;
@@ -6118,6 +6181,7 @@ function frameBody(now: number): void {
       drawInventory(ctx, cssW, cssH, state, inv, now, 0);
     } else {
       if (state.duel !== undefined) drawDuelHud(ctx, cssW, cssH, state.duel, duelHud(now));
+      else if (trainingCtx?.lesson !== undefined) drawLesson(ctx, cssW, state, trainingCtx.lesson);
       else if (trainingCtx !== null) drawTurnTraining(ctx, cssW, state, turnTr);
       if (state.phase === 'explore' && trainingCtx === null) drawQuestTracker(ctx, cssW, cssH, questTrackerTop(state), questRows(), questTrackOpen);
       if (roamShown()) button(ctx, roamRect(), roaming !== null ? '멈추기' : UI.touch ? '자동 탐험' : '자동 탐험 (G)', { size: 12, active: roaming !== null });
@@ -6157,7 +6221,7 @@ function noticeArea(): { cx: number; y: number; w: number } {
   const left = heroHudRight() + 8;
   const right = menuButton(cssW).x - 8;
   if (state.duel !== undefined) return { cx: cssW / 2, y: UI.compact ? 112 : 128, w: Math.min(520, cssW * 0.6) };
-  const y = state.training === true ? 76 : 3;
+  const y = isDrill(state) ? 76 : 3;
   // 휴대폰은 빈자리 한가운데, PC는 화면 한가운데
   if (UI.compact) return { cx: (left + right) / 2, y, w: Math.min(620, right - left) };
   return { cx: cssW / 2, y, w: Math.min(640, 2 * Math.min(cssW / 2 - left, right - cssW / 2)) };
@@ -7249,6 +7313,109 @@ function finishTraining(startLobbyGuide = false): void {
   }
 }
 
+// ---- 수련 (v9.6, sim/lessons.ts) -------------------------------------------------
+
+/** 수련 하나를 처음 마치면 받는 골드 */
+const LESSON_GOLD = 40;
+
+/** 첫 판을 마치고 로비에 돌아왔을 때 한 번 */
+function stepDrillTip(): void {
+  if (lobbyTab !== 'home' || settings.tips.includes('drill') || profile.runs < 1 || isAsking() || lobbyTutorial !== null || runPending()) return;
+  settings.tips.push('drill');
+  saveSettings();
+  if (lessonsDone(myRecords()) === 0) tipToast(`「훈련 · 투기장」의 수련에서 차기 · 기습 · 맹약을 짧게 배울 수 있습니다. 처음 마칠 때마다 ${LESSON_GOLD}골드를 받습니다`);
+}
+
+/** 어느 수련을 할지 고른다 (로비에서도, 수련을 마친 자리에서도 연다) */
+function openLessons(): void {
+  if (!isLobby() && trainingCtx?.lesson === undefined) return;
+  const r = myRecords();
+  const was = trainingCtx;
+  void askChoice({
+    title: `수련 · ${lessonsDone(r)}/${LESSONS.length}`,
+    lines: ['한 가지에 1~4턴이면 됩니다. 들고 있는 무기로 하고, 필요한 스킬은 빌려줍니다. 수련하는 동안에는 쓰러지지 않습니다.'],
+    choices: LESSONS.map((l, i) => ({ label: `${i + 1}. ${l.name}`, sub: `${l.sub} · ${(r.d[`les_${l.id}`] ?? 0) > 0 ? '마쳤다' : `처음 마치면 ${LESSON_GOLD}골드`}` })),
+    cancel: '닫기',
+  }).then((pick) => {
+    if (pick === null || trainingCtx !== was) return;
+    enterLesson(LESSONS[pick].id);
+  });
+}
+
+/** 수련 방에 들어간다. 이미 수련 중이면 그 자리에서 새로 차린다 */
+function enterLesson(id: LessonId): void {
+  if (trainingCtx === null) {
+    if (!isLobby()) return;
+    preloadDungeonAssets();
+    closeGoldWorkshop();
+    saveLobby();
+  } else if (trainingCtx.lesson === undefined) return;
+  const lobby = trainingCtx?.lobby ?? state;
+  const adv = currentAdv(lobby);
+  const slot = lobby.hero.adv?.slot;
+  const base = adv !== null && slot !== undefined ? advHeroOf(adv, slot) : TRAINEE;
+  // 들고 있는 무기로. 무기가 없거나 활을 제대로 들지 않았으면 그 계열의 기본 무기를 빌려준다
+  const family = adv === null ? 'warrior' : lobby.hero.classId;
+  const own = adv?.loadout ?? TRAINEE_LOADOUT;
+  const lent: Item = { id: 0, baseId: CLASSES[family].starter.main ?? 'longsword', rarity: 'plain', options: [], unique: null };
+  const loadout: Partial<Record<EquipSlot, Item>> = own.main !== undefined ? { ...own } : { main: lent };
+  if (family === 'ranger' && (loadout.main === undefined || !isWeaponId(loadout.main.baseId) || WEAPON_FAMILY[loadout.main.baseId] !== 'ranger')) loadout.main = lent;
+  delete loadout.pouch;
+  const lentSkills = lessonSkills(id, family);
+  const next = createGame({
+    seed: 5,
+    classId: family,
+    lobby: true,
+    adventurer: { ...base, skills: family === 'mage' ? base.skills : lentSkills, spells: family === 'mage' ? lentSkills : base.spells },
+    loadout,
+    perks: [],
+  });
+  enterDungeon(next, 'normal', 'dungeon', newRun('none', null));
+  setLesson(next, id);
+  state = next;
+  trainingCtx = { lobby, stats: createTrainingStats(performance.now()), onboarding: false, lesson: newLesson(id) };
+  freshTurnView(state);
+  placeChatInput(null, '', sendChat);
+  inputLog = [];
+  pending.length = 0;
+  held.length = 0;
+  pointer = null;
+  pad = null;
+  hurtAt = -99999;
+  healAt = -99999;
+  lastHp = -1;
+  mapOpen = false;
+  invOpen = false;
+  menuOpen = false;
+}
+
+/** 수련 중의 한 턴: 마쳤는지, 어긋나서 다시 차려야 하는지 본다 */
+function watchLesson(cmd: Exclude<Cmd, null>): void {
+  const run = trainingCtx?.lesson;
+  if (run === undefined) return;
+  const step = run.step;
+  const res = afterLesson(state, run, cmd);
+  for (const ev of state.events) handleEvent(ev);
+  if (res === 'reset') {
+    toast(run.id === 'ambush' ? '들켰다! 등 뒤로 돌아가 다시 해 보세요' : '다시 차렸습니다. 한 번 더 해 보세요', 'info');
+    enterLesson(run.id);
+    return;
+  }
+  if (run.step !== step) haptic('ok');
+  if (res !== 'done') return;
+  const l = lessonOf(run.id);
+  const next = noteLesson(myRecords(), run.id);
+  haptic('ok');
+  sfx('win', 120);
+  if (next !== null) {
+    profile = { ...profile, records: next, gold: profile.gold + LESSON_GOLD };
+    saveProfile(profile);
+    toast(`수련 「${l.name}」을 마쳤다 · 골드 +${LESSON_GOLD} · ${lessonsDone(next)}/${LESSONS.length}`, 'gold');
+    if (lessonsDone(next) >= LESSONS.length) toast('수련을 모두 마쳤다! 도감의 업적에서 칭호 「수련생」을 받으세요', 'gold');
+  } else toast(`수련 「${l.name}」을 마쳤다`, 'ok');
+  tipToast(l.tip);
+}
+
 // ---- 투기장 1:1 (v7.2) ---------------------------------------------------------
 // 훈련장처럼 로비를 맡겨 두고 들어간다. 장비 · 골드는 걸지 않고, 잃는 것도 없다.
 // 파티원과의 결투는 파티 연결을 그대로 쓴다: 방장 기기가 두 판을 돌리고, 파티원은 고른 것만 보낸다.
@@ -7298,11 +7465,13 @@ function openPractice(): void {
     choices: [
       { label: '투기장', sub: `1:1 대결 · 이긴 검투사 ${gladCount()}/${DUELISTS.length}` },
       { label: '훈련장', sub: '허수아비를 상대로 연습' },
+      { label: '수련', sub: `차기 · 기습 · 맹약처럼 꼭 알아 둘 것 ${LESSONS.length}가지 · 마친 수련 ${lessonsDone(myRecords())}/${LESSONS.length}` },
     ],
     cancel: '닫기',
   }).then((pick) => {
     if (pick === 0) openArena();
     else if (pick === 1) startTraining();
+    else if (pick === 2) openLessons();
   });
 }
 

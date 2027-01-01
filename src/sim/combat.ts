@@ -1258,6 +1258,7 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       const cost = Math.min(h.hp - 1, Math.max(1, pct(h.maxHp, 15)));
       h.hp -= cost;
       k.bloodOath = 3;
+      k.bloodOwed = (k.bloodOwed ?? 0) + cost;
       log(state, 'perk', `${s.name}! 체력 -${cost} · 다음 공격 3번 +60%`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: s.name } });
       return true;
     }
@@ -2007,6 +2008,13 @@ function killMonster(state: GameState, enc: Encounter, m: Monster, close = false
   cancelChecks(enc, m);
   const def = defOf(state, m);
   const h = state.hero;
+  const owed = h.sk?.bloodOwed ?? 0;
+  if (owed > 0 && h.sk !== undefined) {
+    // 피의 맹세: 적의 피로 갚는다
+    h.sk.bloodOwed = 0;
+    h.hp = Math.min(h.maxHp, h.hp + owed);
+    log(state, 'item', `맹세를 지켰다: 체력 +${owed}`, { fx: { target: 'hero', kind: 'heal', amount: owed, label: '맹세를 지켰다' } });
+  }
   if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name, close);
   if (state.turn !== undefined) splitOnDeath(state, m);
   if (state.turn !== undefined && m.trait === 'chief') {

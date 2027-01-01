@@ -1,4 +1,5 @@
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
+import { isDrill, LESSONS, lessonOf, type LessonRun, lessonText } from '../sim/lessons';
 import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO } from '../sim/shove';
 import { isoldeInDark } from '../sim/boss2';
@@ -13,7 +14,7 @@ import { TRAITS } from '../sim/squads';
 import { DIR_VEC } from '../sim/turn';
 import { isVisible } from '../sim/vision';
 import type { Cmd, GameState, Monster, TurnAction } from '../sim/types';
-import { type Rect, type TurnButtons, UI } from './layout';
+import { inRect, type Rect, type TurnButtons, UI } from './layout';
 import { fpsAct, fpsHp, noteFps } from './fps';
 import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
@@ -55,7 +56,7 @@ let cam = { x: 0, y: 0, ts: 32 };
 /** 영웅은 -1번 */
 const HERO = -1;
 
-function own(state: GameState): void {
+export function own(state: GameState): void {
   if (owner === state) return;
   owner = state;
   selected = -1;
@@ -539,7 +540,7 @@ export function drawTurnLog(ctx: CanvasRenderingContext2D, w: number, h: number,
 
 /** 보스 체력 막대와 지금 상태 (위쪽 가운데) */
 export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: GameState): void {
-  if (state.turn === undefined || state.training === true) return;
+  if (state.turn === undefined || isDrill(state)) return;
   const h = state.hero;
   const m = state.monsters.find((x) => x.alive && x.active && x.boss !== undefined && Math.max(Math.abs(x.x - h.x), Math.abs(x.y - h.y)) <= 10);
   if (m === undefined || m.boss === undefined) return;
@@ -630,6 +631,29 @@ function trainingRects(w: number): { exit: Rect; mode: Rect; reset: Rect; skip: 
   const boxW = Math.min(UI.touch ? 360 : 560, w - (UI.touch ? 340 : 580));
   const box = { x: w / 2 - boxW / 2 + (UI.touch ? 20 : 0), y: 8, w: boxW, h: UI.touch ? 64 : 62 };
   return { exit: { x, y: top, w: bw, h: bh }, mode: { x, y: top + bh + 6, w: bw, h: bh }, reset: { x, y: top + (bh + 6) * 2, w: bw, h: UI.touch ? 0 : bh }, skip: { x: box.x + box.w - 62, y: box.y + 6, w: 56, h: 24 }, box };
+}
+
+/** 수련 (v9.6): 위쪽 판에 몇 번째 수련인지와 지금 할 일 */
+export function drawLesson(ctx: CanvasRenderingContext2D, w: number, state: GameState, run: LessonRun): void {
+  const R = trainingRects(w);
+  button(ctx, R.exit, '나가기', { size: 13, kind: 'normal' });
+  button(ctx, R.mode, run.done ? '다른 수련' : '처음부터', { size: 13, kind: run.done ? 'primary' : 'normal' });
+  ctx.fillStyle = 'rgba(8,6,4,0.84)';
+  roundRect(ctx, R.box.x, R.box.y, R.box.w, R.box.h, 6);
+  ctx.fill();
+  ctx.strokeStyle = run.done ? '#7ac98a' : 'rgba(201,160,82,0.7)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  const L = lessonOf(run.id);
+  txt(ctx, `수련 ${LESSONS.indexOf(L) + 1}/${LESSONS.length} · ${L.name}`, R.box.x + 12, R.box.y + 15, UI.touch ? 13 : 14, run.done ? '#9fe0a8' : T.goldHi, { bold: true, baseline: 'middle' });
+  const size = UI.touch ? 11.5 : 13;
+  const text = lessonText(state, run, UI.touch);
+  const lines = wrapTwo(ctx, text, R.box.w - 24, size);
+  lines.slice(0, 2).forEach((l, i) => txt(ctx, fit(ctx, l, R.box.w - 24, size, false), R.box.x + 12, R.box.y + (lines.length > 1 ? 33 : 40) + i * 16, size, '#f2e6c8', { baseline: 'middle' }));
+}
+export function hitLesson(w: number, x: number, y: number): 'exit' | 'again' | null {
+  const R = trainingRects(w);
+  return inRect(R.exit, x, y) ? 'exit' : inRect(R.mode, x, y) ? 'again' : null;
 }
 
 export function drawTurnTraining(ctx: CanvasRenderingContext2D, w: number, state: GameState, tr: TurnTraining): void {

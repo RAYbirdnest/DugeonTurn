@@ -43,6 +43,13 @@ export const pactArtUrl = (id: PactId): string => {
   return 'skill' in a ? skillIconUrl(a.skill) : perkIconUrl(a.perk);
 };
 
+/** 도감과 결과 화면의 그림 한 칸 */
+export function drawPactIcon(ctx: CanvasRenderingContext2D, id: PactId, r: Rect, radius: number): void {
+  const a = ART[id];
+  if ('skill' in a) drawSkillIcon(ctx, a.skill, r, radius);
+  else drawPerkIcon(ctx, a.perk, r, radius);
+}
+
 const ORDER = Object.keys(PACT_KINDS) as PactKind[];
 /** 같은 갈래끼리 나란히 */
 export const pactOrder = (h: Hero): PactId[] => [...(h.pacts ?? [])].sort((a, b) => ORDER.indexOf(PACTS[a].kind) - ORDER.indexOf(PACTS[b].kind));

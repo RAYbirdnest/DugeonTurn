@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 c3d560a (v9.5.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 69개 · 30674줄
+# neon-context-02-render.txt · 코드 기준 커밋 9c127d1 (v9.6.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 69개 · 30817줄
 
 
 ===== FILE: src/render/actButton.ts (236줄) =====
@@ -902,7 +902,7 @@ export function noteBoss(state: GameState): number {
     card = null;
   }
   for (const m of state.monsters) {
-    if (!m.alive || m.boss === undefined || BOSS_STAGES[m.kind] === undefined) continue;
+    if (!m.alive || m.boss === undefined || BOSS_STAGES[m.kind] === undefined || state.lesson === true) continue;
     const s = stageOf(m);
     if (seen.get(m.id) === s) continue;
     const first = !seen.has(m.id);
@@ -1214,7 +1214,7 @@ export function getCastleImageDim(key: CastleAssetKey): HTMLCanvasElement | null
 }
 
 
-===== FILE: src/render/codexUi.ts (654줄) =====
+===== FILE: src/render/codexUi.ts (692줄) =====
 // 로비의 도감과 업적 화면 (v6.4). 자료와 조건은 codex.ts, 여기는 배치 · 그리기 · 누른 곳만 다룬다.
 import { faceOfFeat } from '../faces';
 import { lookupHeroPortrait } from './portraitImages';
@@ -1226,6 +1226,7 @@ import {
   FEATS,
   MON_PAGES,
   MUTATOR_LIST,
+  PACT_LIST,
   NAMED_LIST,
   researchLevel,
   researchNeed,
@@ -1249,6 +1250,8 @@ import { contentRect, lobbyLayout } from './lobby';
 import { monsterImage } from './monsterImages';
 import { propImage } from './props';
 import { drawShapeIcon } from './shapeIcon';
+import { PACT_KINDS, PACTS, type PactId } from '../sim/pacts';
+import { drawPactIcon } from './pactUi';
 import { button, chip, coin, dot, fit, meter, panel, rowPlate, T, tabs, toast, txt, wrap } from './theme';
 
 type Ctx = CanvasRenderingContext2D;
@@ -1259,7 +1262,7 @@ const CHIPS: Readonly<Record<View, readonly string[]>> = {
   feat: FEAT_CATS.map((c) => c.name),
   mon: THEMES.map((t) => THEME_LABEL[t]),
   gear: ['무기', '유물', '이름난 장비'],
-  site: ['지형과 장치', '목표와 방', '던전 변수'],
+  site: ['지형과 장치', '목표와 방', '던전 변수', '맹약'],
 };
 /** 고른 탭 · 칩 · 쪽 · 칸 (화면을 나갔다 와도 그대로) */
 const ui = { view: 'feat' as View, chip: { feat: 0, mon: 0, gear: 0, site: 0 } as Record<View, number>, page: 0, sel: {} as Record<string, string>, skip: 0, over: 0, find: '' };
@@ -1271,7 +1274,7 @@ function entries(): string[] {
   const c = ui.chip[ui.view];
   if (ui.view === 'mon') return MON_PAGES[THEMES[c]].map((k) => `m:${k}`);
   if (ui.view === 'gear') return c === 0 ? WEAPON_LIST.map((w) => `w:${w}`) : c === 1 ? ARTIFACT_IDS.map((a) => `a:${a}`) : NAMED_LIST.map((n) => `n:${n}`);
-  return c === 0 ? SITES.map((s) => `s:${s.id}`) : c === 1 ? HALLS.map((s) => `h:${s.id}`) : MUTATOR_LIST.map((m) => `u:${m}`);
+  return c === 0 ? SITES.map((s) => `s:${s.id}`) : c === 1 ? HALLS.map((s) => `h:${s.id}`) : c === 2 ? MUTATOR_LIST.map((m) => `u:${m}`) : PACT_LIST.map((m) => `p:${m}`);
 }
 /** 받을 것이 먼저, 그다음 진행 중, 끝난 것은 뒤로 */
 function featList(r: Records): Feat[] {
@@ -1567,6 +1570,7 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
   };
   if (kind === 'm') monster(key as MonsterKind);
   else if (kind === 'w' || kind === 'a' || kind === 'n') gear();
+  else if (kind === 'p') pact(key as PactId);
   else site();
   if (ui.over > 0 || ui.skip > 0) txt(ctx, ui.over > 0 ? '누르면 이어서 ▼' : '누르면 처음으로 ▲', r.x + r.w - pad, r.y + r.h - pad, size * 0.92, T.gold, { align: 'right', bold: true, baseline: 'bottom', maxPx: size });
   ctx.restore();
@@ -1653,6 +1657,26 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
       f.line(`고유 효과: ${optionText(L.unique)}`, T.text, { gap: 3 });
       f.line(`${josa(m.name, '이', '가')} 떨어뜨린다`, T.textSub, { gap: 3 });
     }
+  }
+
+  /** 맹약: 아직 맺지 않았어도 효과는 읽을 수 있다 (미리 알아야 고를 수 있다) */
+  function pact(p: PactId): void {
+    const P = PACTS[p];
+    const K = PACT_KINDS[P.kind];
+    const have = rec.seen.includes(id);
+    const q = Math.min(inner.w, inner.h);
+    ctx.save();
+    if (!have) ctx.globalAlpha = 0.28;
+    drawPactIcon(ctx, p, { x: inner.x + (inner.w - q) / 2, y: inner.y + (inner.h - q) / 2, w: q, h: q }, 6);
+    ctx.restore();
+    const f = title(P.name, P.kind === 'peril' ? '위험한 맹약' : `맹약 · ${K.name}`, have ? T.goldHi : T.textSub);
+    f.line(P.desc, T.text, { gap: 4 });
+    if (P.kind === 'peril') f.line('강한 대신 대가가 따른다. 셋을 모아도 완성 효과는 없다', '#ffb07a', { gap: 4 });
+    else {
+      f.line(`같은 갈래를 셋 모으면: ${K.full}`, K.color, { bold: true, gap: 5 });
+      f.line(`같은 갈래: ${PACT_LIST.filter((o) => o !== p && PACTS[o].kind === P.kind).map((o) => PACTS[o].name).join(' · ')}`, T.textSub, { gap: 4 });
+    }
+    f.line(have ? (rec.seen.includes(`q:${P.kind}`) ? '맺어 보았다 · 이 갈래를 완성한 적이 있다' : '맺어 보았다') : '아직 맺지 않았다', have ? T.ok : T.textDim, { gap: 6 });
   }
 
   function site(): void {
@@ -1742,6 +1766,20 @@ function drawCell(ctx: Ctx, r: Rect, s: number, rec: Records, id: string, on: bo
     txt(ctx, fit(ctx, name, r.w - q - 24, size, true, false, size + 2), r.x + q + 16, r.y + r.h / 2 + 1, size, have ? T.text : T.textFaint, { bold: true, baseline: 'middle', maxPx: size + 2 });
     return;
   }
+  if (kind === 'p') {
+    const P = PACTS[key as PactId];
+    const color = PACT_KINDS[P.kind].color;
+    const q = r.h - 10;
+    ctx.save();
+    if (!have) ctx.globalAlpha = 0.3;
+    drawPactIcon(ctx, key as PactId, { x: r.x + 7, y: r.y + 5, w: q, h: q }, 5);
+    ctx.restore();
+    const size = UI.compact ? 13 : 14 * s;
+    const tx = r.x + q + 15;
+    txt(ctx, fit(ctx, P.name, r.w - q - 22, size, true, false, size + 2), tx, r.y + r.h * 0.36, size, have ? T.text : T.textSub, { bold: true, baseline: 'middle', maxPx: size + 2 });
+    txt(ctx, PACT_KINDS[P.kind].name, tx, r.y + r.h * 0.72, size * 0.8, color, { bold: true, baseline: 'middle', maxPx: size });
+    return;
+  }
   const named = r.h > 78;
   const inner: Rect = { x: r.x + 4, y: r.y + 4, w: r.w - 8, h: r.h - (named ? 24 * (UI.compact ? 1 : s) : 10) };
   if (kind === 'm') {
@@ -1783,7 +1821,7 @@ export function drawCodex(ctx: Ctx, w: number, h: number, rec: Records): void {
   const wide = L.tabs[0].w >= 84;
   const part = (prefix: string): number => rec.seen.filter((x) => x.startsWith(prefix)).length;
   const met = THEMES.flatMap((t) => MON_PAGES[t]).filter((k) => researchLevel(rec, k) > 0).length;
-  const labels = ['업적', '몬스터', '장비', '던전'].map((name, i) => (wide ? `${name} ${[rec.got.length + ready.length, met, part('w:') + part('a:') + part('n:'), part('s:') + part('u:')][i]}` : name));
+  const labels = ['업적', '몬스터', '장비', '던전'].map((name, i) => (wide ? `${name} ${[rec.got.length + ready.length, met, part('w:') + part('a:') + part('n:'), part('s:') + part('h:') + part('u:') + part('p:')][i]}` : name));
   tabs(ctx, L.tabs, labels, VIEWS.indexOf(ui.view), 'codex.tab', { s, badges: [ready.length, 0, 0, 0] });
   if (!UI.compact) txt(ctx, `도감 ${c.have}/${c.all} · 업적 ${rec.got.length + ready.length}/${FEATS.length}`, L.body.x + L.body.w, L.tabs[0].y + L.tabs[0].h / 2, 14 * s, T.goldHi, { align: 'right', bold: true, baseline: 'middle' });
   CHIPS[ui.view].forEach((name, i) => {
@@ -3493,9 +3531,10 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (3038줄) =====
+===== FILE: src/render/fps.ts (3039줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
+import { isDrill } from '../sim/lessons';
 import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO, shovePath } from '../sim/shove';
 import { pushable } from '../sim/terrain';
@@ -5253,13 +5292,13 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const big = def.boss === true;
   const bw = Math.max(46, Math.min(150, hh * 0.44));
   // 휴대폰: 왼쪽 위 내 상태판과 오른쪽 위 지도에 가리지 않는 자리로 당긴다
-  const map = radarRect(sw, sh, state.training === true);
+  const map = radarRect(sw, sh, isDrill(state));
   const LX = UI.touch || (X > map.x - bw / 2 - 12 && X < sw + hh * 0.2 && gy - hh - 16 < map.y + map.h) ? Math.max(bw / 2 + 8, Math.min(map.x - bw / 2 - 12, X)) : X;
   const size = Math.max(12, Math.min(19, hh * 0.06));
   // 위쪽 가운데에 체력 막대가 있는 보스는 글을 그 막대(방 전체 기술을 알릴 때는 그 줄까지) 아래로 내린다
-  const barred = m.boss !== undefined && m.active && state.training !== true;
+  const barred = m.boss !== undefined && m.active && !isDrill(state);
   const under = barred ? (state.turn?.winds.some((q) => q.monsterId === m.id && q.ult === true) === true ? 112 : 88) + size * 1.25 + 4 : 0;
-  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || state.training === true ? 132 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
+  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || isDrill(state) ? 132 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
   if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(LX - bw / 2 - 1, by - 1, bw + 2, 9);
@@ -5812,7 +5851,7 @@ export const GROUND_COLOR: Readonly<Record<number, string>> = { [G_SPIKE]: '#8a8
 /** 보는 방향이 늘 위쪽인 작은 지도. 발밑과 등 뒤의 위험을 여기서 본다 */
 export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState): void {
   // 훈련장에서는 오른쪽 위 버튼 아래로 내린다
-  const r = radarRect(w, h, state.training === true);
+  const r = radarRect(w, h, isDrill(state));
   const R = 4;
   const u = r.w / (R * 2 + 1);
   const hero = state.hero;
@@ -16271,7 +16310,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3191줄) =====
+===== FILE: src/render/lobby.ts (3205줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import { changeRect, drawChangeMark } from './faceUi';
@@ -16764,6 +16803,8 @@ export interface HomeInfo {
   charName?: string;
   /** 업적으로 얻어 달고 있는 칭호 */
   title?: string;
+  /** 마친 수련 (「2/6」) */
+  drills?: string;
   /** 모험가 초상 번호 (직업 캐릭터면 없음) */
   advPortrait?: number;
   hp: number;
@@ -17455,7 +17496,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   const enterIconKey: UiIconKey = p !== null ? 'swords' : 'dungeon';
   drawIconButton(ctx, H.enter, enterIconKey, label, { kind: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true ? 'ok' : 'primary', s, size: UI.compact ? 16 : 19, title: true, sub, active: p !== null && !p.amLeader && p.members.find((m) => m.me)?.ready === true });
-  drawIconButton(ctx, H.training, 'training', '훈련 · 투기장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: '연습과 1:1 대결' }, '훈련 · 투기장');
+  drawIconButton(ctx, H.training, 'training', '훈련 · 투기장', { kind: 'ok', s, size: UI.compact ? 13 : 14.5, title: true, sub: info.drills !== undefined ? `수련 ${info.drills}${UI.compact ? '' : ' · 1:1 대결'}` : '연습과 1:1 대결' }, '훈련 · 투기장');
   if (H.solo !== null) button(ctx, H.solo, '혼자 입장', { kind: 'ghost', s, size: 12 });
   if (H.partyPlan !== null && p !== null) {
     const me = p.members.find((m) => m.me);
@@ -17845,18 +17886,19 @@ export interface AdvTabInfo {
 }
 
 /** 모험가 퍽·스킬 목록 한 쪽 (8칸 + 서적 읽기 + 쪽 넘기기) */
-export const ADV_PAGE = 8;
+/** 한 쪽에 보이는 수: 휴대폰은 여섯 (설명이 두 줄로 들어가게, v9.6) */
+const advPageSize = (): number => (UI.compact ? 6 : 8);
 
 /** 이 쪽에 보이는 해금한 퍽·스킬 id (그리기·판정이 같이 쓴다) */
 export function advPageIds(save: AdventurerSave, view: 'perk' | 'skill', page: number): string[] {
   const all: string[] = view === 'perk' ? save.perksOpen : save.skillsOpen;
-  const pages = Math.max(1, Math.ceil(all.length / ADV_PAGE));
+  const pages = Math.max(1, Math.ceil(all.length / advPageSize()));
   const pg = ((page % pages) + pages) % pages;
-  return all.slice(pg * ADV_PAGE, pg * ADV_PAGE + ADV_PAGE);
+  return all.slice(pg * advPageSize(), (pg + 1) * advPageSize());
 }
 
 export function advPageCount(save: AdventurerSave, view: 'perk' | 'skill'): number {
-  return Math.max(1, Math.ceil((view === 'perk' ? save.perksOpen : save.skillsOpen).length / ADV_PAGE));
+  return Math.max(1, Math.ceil((view === 'perk' ? save.perksOpen : save.skillsOpen).length / advPageSize()));
 }
 
 interface ClassLayout {
@@ -17869,6 +17911,9 @@ interface ClassLayout {
   slots: Rect[];
   rows: Rect[];
   grid: Rect[];
+  /** 모험가의 퍽 · 스킬 칸과 아래 두 단추 (서적 읽기 · 쪽) */
+  advGrid: Rect[];
+  advFoot: Rect[];
   /** [직업 | 모험가] 전환 */
   modeTabs: Rect[];
   /** 모험가 3칸 */
@@ -17930,6 +17975,14 @@ function classLayout(w: number, h: number): ClassLayout {
   const grid: Rect[] = [];
   for (let i = 0; i < 10; i++) grid.push({ x: head.x + (i % 2) * (pw + gap), y: gy + Math.floor(i / 2) * (ph + gap), w: pw, h: ph });
   const rows = [0, 1, 2, 3, 4].map((i) => ({ x: head.x, y: gy + i * (ph + gap), w: head.w, h: ph }));
+  let advGrid = grid.slice(0, 8);
+  let advFoot = grid.slice(8, 10);
+  if (UI.compact) {
+    const fh = 32;
+    const ah = Math.max(30, Math.min(58, (bottom - gy - fh - gap * 3) / 3));
+    advGrid = Array.from({ length: 6 }, (_, i) => ({ x: head.x + (i % 2) * (pw + gap), y: gy + Math.floor(i / 2) * (ah + gap), w: pw, h: ah }));
+    advFoot = [0, 1].map((i) => ({ x: head.x + i * (pw + gap), y: gy + 3 * (ah + gap), w: pw, h: fh }));
+  }
   const dbw = UI.compact ? 74 : 96 * s;
   const dbh = UI.compact ? 22 : 26 * s;
   const advDel = { x: head.x + head.w - dbw, y: chipY - dbh - (UI.compact ? 3 : 6 * s), w: dbw, h: dbh };
@@ -17940,7 +17993,7 @@ function classLayout(w: number, h: number): ClassLayout {
   const half = (head.w - gap) / 2;
   const allocOk = { x: head.x, y: rowY, w: half, h: tabH };
   const allocCancel = { x: head.x + half + gap, y: rowY, w: half, h: tabH };
-  return { s, list, detail, head, chips, tabs, slots, rows, grid, modeTabs, advList, advDel, advAlloc, advFace, allocOk, allocCancel };
+  return { s, list, detail, head, chips, tabs, slots, rows, grid, advGrid, advFoot, modeTabs, advList, advDel, advAlloc, advFace, allocOk, allocCancel };
 }
 
 /** 스킬 칸: 마법사는 스크롤북 6칸(퍽 칸 자리를 나눠 쓴다), 나머지는 2칸 */
@@ -18413,11 +18466,11 @@ function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (i
   if (two) {
     // 설명은 칸에 들어가는 만큼 여러 줄로 (v9.5)
     const dw = Math.max(30, right - 2 * s - textX);
-    const lh = px2 + 2.5;
-    const n = Math.max(1, Math.floor((r.h - px1 - 9 * s) / lh));
+    const lh = px2 + (UI.compact ? 1.5 : 2.5);
+    const n = Math.max(1, Math.floor((r.h - px1 - (UI.compact ? 6 : 9 * s)) / lh));
     const all = n > 1 ? wrap(ctx, desc, dw, fs2, false, m2) : [desc];
     const lines = all.length > n ? [...all.slice(0, n - 1), all.slice(n - 1).join(' ')] : all;
-    lines.forEach((l, i) => txt(ctx, fit(ctx, l, dw, fs2, false, false, m2), textX, r.y + r.h - 5 * s - lh * (lines.length - i) + 2, fs2, T.textDim, { maxPx: m2 }));
+    lines.forEach((l, i) => txt(ctx, fit(ctx, l, dw, fs2, false, false, m2), textX, r.y + r.h - (UI.compact ? 3 : 5 * s) - lh * (lines.length - i) + 2, fs2, T.textDim, { maxPx: m2 }));
   }
   if (tag !== '') txt(ctx, tag, right, r.y + 4 * s, 10 * s, tagColor, { align: 'right', bold: true, maxPx: m2 });
   if (note !== '' && two) {
@@ -18433,8 +18486,8 @@ function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (i
 /** 마지막 줄: 서적 읽기 · 쪽 넘기기 */
 function drawAdvFooter(ctx: CanvasRenderingContext2D, C: ClassLayout, label: string, count: number, page: number, pages: number): void {
   const s = C.s;
-  const rb = C.grid[ADV_PAGE];
-  const rp = C.grid[ADV_PAGE + 1];
+  const rb = C.advFoot[0];
+  const rp = C.advFoot[1];
   if (rb !== undefined) button(ctx, rb, `${label} 읽기 (${count}권)`, { s, kind: count > 0 ? 'primary' : 'normal', disabled: count <= 0, size: 12, sub: count > 0 ? '창고의 새 서적을 읽는다' : '창고에 새 서적이 없다' });
   if (rp !== undefined) button(ctx, rp, pages > 1 ? `쪽 ${((page % pages) + pages) % pages + 1} / ${pages}  ▶` : '쪽 1 / 1', { s, disabled: pages <= 1, size: 12 });
 }
@@ -18457,11 +18510,11 @@ function drawAdvPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adven
   }
   const ids = advPageIds(a, 'perk', A.page);
   if (a.perksOpen.length === 0) {
-    const r = C.grid[0];
+    const r = C.advGrid[0];
     txt(ctx, fit(ctx, '아직 연 퍽이 없다 · 던전에서 퍽 서적을 찾아 읽으면 여기에 열린다', C.head.w, 12 * s), C.head.x, r.y + 8 * s, 12 * s, T.textSub, {});
   }
   ids.forEach((id, i) => {
-    const r = C.grid[i];
+    const r = C.advGrid[i];
     const p = perkDef(id);
     if (r === undefined || p === undefined) return;
     const on = a.perks.includes(id);
@@ -18503,19 +18556,19 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
   }
   const ids = advPageIds(a, 'skill', A.page) as SkillId[];
   if (a.skillsOpen.length === 0) {
-    const r = C.grid[0];
+    const r = C.advGrid[0];
     txt(ctx, fit(ctx, '아직 연 스킬이 없다 · 스킬 서적을 읽으면 열린다 (주문은 오른쪽 스크롤북 칸에 들어간다)', C.head.w, 12 * s), C.head.x, r.y + 8 * s, 12 * s, T.textSub, {});
   }
   ids.forEach((sid, i) => {
-    const r = C.grid[i];
+    const r = C.advGrid[i];
     if (r === undefined) return;
     const sk = SKILLS[sid];
     const fam = skillFamily(sid);
     const spell = fam === 'mage';
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
-    const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, sk.desc ?? '', tag, on, color, on ? T.ok : T.textSub, sid, costText(sid));
+    const tag = on ? (spell ? `${UI.compact ? '주문' : '스크롤북'} ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? (UI.compact ? FAMILY_NAME[fam].replace(' 무기', '') : FAMILY_NAME[fam]) : '기초';
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, sk.desc ?? '', tag, on, color, on ? T.ok : T.textSub, sid, UI.compact ? costText(sid).replaceAll(' · ', '·') : costText(sid));
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }
@@ -18536,13 +18589,13 @@ function hitAdvTab(C: ClassLayout, view: 'perk' | 'skill', x: number, y: number,
     for (let i = 0; i < R.skills.length; i++) if (inRect(R.skills[i], x, y)) return { kind: 'skillSlot', index: i };
     for (let i = 0; i < R.spells.length; i++) if (inRect(R.spells[i], x, y)) return { kind: 'spellSlot', index: i };
   }
-  const rb = C.grid[ADV_PAGE];
-  const rp = C.grid[ADV_PAGE + 1];
+  const rb = C.advFoot[0];
+  const rp = C.advFoot[1];
   if (rb !== undefined && inRect(rb, x, y)) return { kind: 'readBooks', book: view };
   if (rp !== undefined && inRect(rp, x, y)) return { kind: 'page' };
   const ids = advPageIds(a, view, adv.page);
   for (let i = 0; i < ids.length; i++) {
-    const r = C.grid[i];
+    const r = C.advGrid[i];
     if (r !== undefined && inRect(r, x, y)) return view === 'perk' ? { kind: 'perk', id: ids[i] } : { kind: 'skill', id: ids[i] as SkillId };
   }
   return { kind: 'none' };
@@ -20967,7 +21020,7 @@ export function drawFullscreenButton(ctx: CanvasRenderingContext2D, r: Rect, isF
 }
 
 
-===== FILE: src/render/pactUi.ts (119줄) =====
+===== FILE: src/render/pactUi.ts (126줄) =====
 // 맹약 그림 (v9.1): 모은 맹약의 작은 동그라미 줄과 고르는 카드 · 목록 창에 쓰는 그림. 그림은 이미 있는 퍽과 스킬 것을 쓴다.
 import type { SkillIconId } from './skillIcons';
 import { drawSkillIcon, skillIconUrl } from './skillIcons';
@@ -21012,6 +21065,13 @@ export const pactArtUrl = (id: PactId): string => {
   const a = ART[id];
   return 'skill' in a ? skillIconUrl(a.skill) : perkIconUrl(a.perk);
 };
+
+/** 도감과 결과 화면의 그림 한 칸 */
+export function drawPactIcon(ctx: CanvasRenderingContext2D, id: PactId, r: Rect, radius: number): void {
+  const a = ART[id];
+  if ('skill' in a) drawSkillIcon(ctx, a.skill, r, radius);
+  else drawPerkIcon(ctx, a.perk, r, radius);
+}
 
 const ORDER = Object.keys(PACT_KINDS) as PactKind[];
 /** 같은 갈래끼리 나란히 */
@@ -23124,8 +23184,9 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
 }
 
 
-===== FILE: src/render/render.ts (1686줄) =====
+===== FILE: src/render/render.ts (1687줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
+import { isDrill } from '../sim/lessons';
 import { goalText } from '../sim/goals';
 import { fixJosa } from '../sim/josa';
 import { contractMet, contractText } from '../sim/run';
@@ -24578,7 +24639,7 @@ function drawMapWorld(ctx: CanvasRenderingContext2D, w: number, h: number, state
       ctx.stroke();
       text(ctx, def.glyph, cx, cy - 8, 14, '#101018', 'center', true);
     }
-    if (state.training !== true && !(state.turn?.winds.some((x) => x.monsterId === m.id) === true) && (def.named !== undefined || (def.boss === true && m.kind !== 'stalker'))) {
+    if (!isDrill(state) && !(state.turn?.winds.some((x) => x.monsterId === m.id) === true) && (def.named !== undefined || (def.boss === true && m.kind !== 'stalker'))) {
       text(ctx, def.named !== undefined ? '네임드' : '보스', cx, cy - ts * 1.02, 10, def.named !== undefined ? '#ffb0e8' : '#ffd24a', 'center', true);
     }
     if (state.turn !== undefined) drawTurnMonsterInfo(ctx, state, m, cx, cy, mr, info.realMs);
@@ -24704,7 +24765,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   else cam = drawMapWorld(ctx, w, h, state, info);
   // 상태는 글 대신 얼굴로: 체력이 줄수록 피범벅이 되는 얼굴 + 체력·스테미너 막대 + 상태 줄 + 파티원
   if (!fps) drawOffscreenMatePointers(ctx, w, h, state, cam.camX, cam.camY, cam.ts, info.realMs);
-  else if (state.training !== true || !UI.touch) drawRadar(ctx, w, h, state);
+  else if (!isDrill(state) || !UI.touch) drawRadar(ctx, w, h, state);
   drawHeroHud(ctx, state, info);
   const rowEnd = drawStatusRow(ctx, w, state);
   const pactH = state.turn !== undefined && info.spectating !== true && state.phase === 'explore' ? drawPacts(ctx, hero, 8, rowEnd + 8, UI.compact ? 210 : 250) : 0;
@@ -24719,7 +24780,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   const cover = fps ? noticeCover() : 0;
   ctx.save();
   ctx.globalAlpha = 1 - cover;
-  if (state.training !== true && !duel && cover < 1) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
+  if (!isDrill(state) && !duel && cover < 1) drawPhaseBadge(ctx, badge, 14, state, info.realMs);
   ctx.restore();
   const job = contractText(state);
   const bossNear = state.monsters.some((m) => m.alive && m.active && isRealBoss(m) && isVisible(state, m.x, m.y));
@@ -24765,7 +24826,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
   if (hero.classId === 'mage' && info.spectating !== true) {
-    const far = radarRect(w, h, state.training === true);
+    const far = radarRect(w, h, isDrill(state));
     if (state.turn !== undefined && L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.box.x + L.hotbar.box.w, L.hotbar.box.y - 30, 32, 'right');
     else if (state.turn !== undefined) drawSpellStrip(ctx, state, hasMomentum(state) ? Math.min(far.x - 8, L.momentum.x - 6) : far.x - 8, Math.min(L.turn.wait.y, L.turn.kick.y) - 8, 26, 'right');
     else if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');
@@ -24812,7 +24873,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 const showsKeys = (state: GameState): boolean => (state.turn?.n ?? 99) < 12;
 
 
-===== FILE: src/render/runEnd.ts (546줄) =====
+===== FILE: src/render/runEnd.ts (604줄) =====
 // 판이 끝난 화면 (v8.3): 기록이 올라가고, 가져온 것이 낮은 등급부터 하나씩 나타나고, 경험치 막대가 찬다.
 // 시간은 끝난 때(at)부터 잰다. 누르면 나머지가 한꺼번에 나타나고, 다 나온 뒤에 누르면 로비로 간다.
 import { GUEST_END_BANNER, GUEST_MAX_LEVEL } from '../guestPolicy';
@@ -24822,6 +24883,8 @@ import { itemTitle, itemValue, RARITIES, RARITY_COLOR } from '../sim/items';
 import type { GameState, Item } from '../sim/types';
 import { hasSealedItem, settleVoidPouchesOnEnd } from '../sim/voidPouch';
 import { glowDot } from './fpsMood';
+import { fullPact, PACT_KINDS, PACTS, type PactKind } from '../sim/pacts';
+import { drawPactIcon, pactOrder } from './pactUi';
 import { drawRarityFx } from './inventory';
 import { drawItemIcon } from './itemImages';
 import { inRect, MIN_TOUCH, type Rect, UI } from './layout';
@@ -24948,11 +25011,13 @@ interface Spot {
   stats: number;
   label: number;
   cards: Rect;
+  /** 맹약 줄 (없으면 높이 0) */
+  pacts: Rect;
   xp: number;
   lobby: Rect;
   login: Rect | null;
 }
-function spots(w: number, h: number, signedIn: boolean): Spot {
+function spots(w: number, h: number, signedIn: boolean, pacts = 0): Spot {
   const small = h < 480;
   const cw = Math.min(w - (small ? 28 : 64), 980);
   const bh = small ? MIN_TOUCH - 4 : 46;
@@ -24964,9 +25029,12 @@ function spots(w: number, h: number, signedIn: boolean): Spot {
   const label = stats + (small ? 40 : 66);
   const y = label + (small ? 18 : 28);
   const bw = Math.min(signedIn ? 260 : 230, cw / 2 - 6);
+  const ph = pacts === 0 ? 0 : small ? 30 : 40;
+  const end = xp - (small ? 6 : 16) - (ph > 0 ? ph + (small ? 4 : 12) : 0);
   return {
     small, w: cw, title: top, reason, stats, label,
-    cards: { x: (w - cw) / 2, y, w: cw, h: Math.max(40, xp - y - (small ? 6 : 16)) },
+    cards: { x: (w - cw) / 2, y, w: cw, h: Math.max(40, end - y) },
+    pacts: { x: (w - cw) / 2, y: end + (small ? 4 : 12), w: cw, h: ph },
     xp,
     lobby: { x: signedIn ? w / 2 - bw / 2 : w / 2 + 6, y: by, w: bw, h: bh },
     login: signedIn ? null : { x: w / 2 - bw - 6, y: by, w: bw, h: bh },
@@ -25003,7 +25071,7 @@ const pop = (u: number): number => 1 + 2.3 * (cl(u) - 1) ** 3 + 1.3 * (cl(u) - 1
 
 export function drawRunEnd(ctx: Ctx, w: number, h: number, v: RunEndView): void {
   const P = planOf(v);
-  const S = spots(w, h, v.signedIn || v.party !== undefined);
+  const S = spots(w, h, v.signedIn || v.party !== undefined, (v.state.hero.pacts ?? []).length);
   const t = skipped === v.at ? 1e9 : v.now - v.at;
   const cx = w / 2;
   backdrop(ctx, w, h, P.dead, v, ease(t / 500));
@@ -25046,6 +25114,7 @@ export function drawRunEnd(ctx: Ctx, w: number, h: number, v: RunEndView): void 
     ctx.globalAlpha = 1;
   }
   drawCards(ctx, S, P, v, t);
+  drawPactRow(ctx, S, v, ease((t - 640) / 360));
   if (v.xp !== null) drawXp(ctx, cx, S, v, v.xp, P, t);
   // 단추 (제목이 자리 잡은 뒤에 스며든다)
   ctx.globalAlpha = cl((t - 260) / 320);
@@ -25056,6 +25125,56 @@ export function drawRunEnd(ctx: Ctx, w: number, h: number, v: RunEndView): void 
   } else txt(ctx, fit(ctx, v.party, S.w, S.small ? 11 : 13), cx, S.lobby.y - (S.small ? 17 : 23), S.small ? 11 : 13, T.textSub, { align: 'center' });
   ctx.restore();
   sounds(v, P, t);
+}
+
+/** 이 판에서 맺은 맹약 (v9.6): 그림 한 줄과 완성한 갈래의 이름. 누르면 목록이 열린다 */
+let pactBox: Rect | null = null;
+export const hitEndPacts = (x: number, y: number): boolean => pactBox !== null && inRect(pactBox, x, y);
+function drawPactRow(ctx: Ctx, S: Spot, v: RunEndView, a: number): void {
+  pactBox = null;
+  const h = v.state.hero;
+  const list = pactOrder(h);
+  if (list.length === 0 || S.pacts.h === 0 || a <= 0) return;
+  const d = S.small ? 24 : 34;
+  const gap = S.small ? 5 : 7;
+  const size = S.small ? 11.5 : 14;
+  const done = (Object.keys(PACT_KINDS) as PactKind[]).filter((k) => fullPact(h, k));
+  const head = `맹약 ${list.length}`;
+  const tail = done.length > 0 ? `${done.map((k) => PACT_KINDS[k].name).join(' · ')} 완성` : '';
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.font = font(size, true, false, size);
+  const hw = ctx.measureText(head).width + 10;
+  const tw = tail === '' ? 0 : ctx.measureText(tail).width + 12;
+  // 자리가 모자라면 그림을 줄인다
+  const n = Math.max(1, Math.min(list.length, Math.floor((S.pacts.w - hw - tw - 24) / (d + gap))));
+  const wide = hw + n * (d + gap) + tw;
+  let x = S.pacts.x + (S.pacts.w - wide) / 2;
+  const y = S.pacts.y;
+  const my = y + d / 2;
+  pactBox = { x: x - 10, y: y - 5, w: wide + 20, h: d + 10 };
+  ctx.fillStyle = 'rgba(14,11,8,0.62)';
+  roundRect(ctx, pactBox.x, pactBox.y, pactBox.w, pactBox.h, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(168,131,76,0.45)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  txt(ctx, head, x, my + 0.5, size, T.textSub, { bold: true, baseline: 'middle', maxPx: size });
+  x += hw;
+  for (const id of list.slice(0, n)) {
+    const kind = PACTS[id].kind;
+    const full = fullPact(h, kind);
+    const r = { x, y, w: d, h: d };
+    drawPactIcon(ctx, id, r, d / 2);
+    ctx.beginPath();
+    ctx.arc(x + d / 2, my, d / 2, 0, Math.PI * 2);
+    ctx.strokeStyle = full ? '#ffe9a8' : PACT_KINDS[kind].color;
+    ctx.lineWidth = full ? 2.4 : 1.3;
+    ctx.stroke();
+    x += d + gap;
+  }
+  if (tail !== '') txt(ctx, tail, x + 5, my + 0.5, size, '#ffe9a8', { bold: true, baseline: 'middle', maxPx: size });
+  ctx.restore();
 }
 
 /** 끝난 순간의 화면을 한 번 떠서 흐리게 깐다 (단추와 손이 비쳐 어수선하지 않게) */
@@ -29717,8 +29836,9 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (671줄) =====
+===== FILE: src/render/turnMap.ts (695줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
+import { isDrill, LESSONS, lessonOf, type LessonRun, lessonText } from '../sim/lessons';
 import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO } from '../sim/shove';
 import { isoldeInDark } from '../sim/boss2';
@@ -29733,7 +29853,7 @@ import { TRAITS } from '../sim/squads';
 import { DIR_VEC } from '../sim/turn';
 import { isVisible } from '../sim/vision';
 import type { Cmd, GameState, Monster, TurnAction } from '../sim/types';
-import { type Rect, type TurnButtons, UI } from './layout';
+import { inRect, type Rect, type TurnButtons, UI } from './layout';
 import { fpsAct, fpsHp, noteFps } from './fps';
 import { patternHelp } from './fpsPattern';
 import { sfx } from './sfx';
@@ -29775,7 +29895,7 @@ let cam = { x: 0, y: 0, ts: 32 };
 /** 영웅은 -1번 */
 const HERO = -1;
 
-function own(state: GameState): void {
+export function own(state: GameState): void {
   if (owner === state) return;
   owner = state;
   selected = -1;
@@ -30259,7 +30379,7 @@ export function drawTurnLog(ctx: CanvasRenderingContext2D, w: number, h: number,
 
 /** 보스 체력 막대와 지금 상태 (위쪽 가운데) */
 export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: GameState): void {
-  if (state.turn === undefined || state.training === true) return;
+  if (state.turn === undefined || isDrill(state)) return;
   const h = state.hero;
   const m = state.monsters.find((x) => x.alive && x.active && x.boss !== undefined && Math.max(Math.abs(x.x - h.x), Math.abs(x.y - h.y)) <= 10);
   if (m === undefined || m.boss === undefined) return;
@@ -30350,6 +30470,29 @@ function trainingRects(w: number): { exit: Rect; mode: Rect; reset: Rect; skip: 
   const boxW = Math.min(UI.touch ? 360 : 560, w - (UI.touch ? 340 : 580));
   const box = { x: w / 2 - boxW / 2 + (UI.touch ? 20 : 0), y: 8, w: boxW, h: UI.touch ? 64 : 62 };
   return { exit: { x, y: top, w: bw, h: bh }, mode: { x, y: top + bh + 6, w: bw, h: bh }, reset: { x, y: top + (bh + 6) * 2, w: bw, h: UI.touch ? 0 : bh }, skip: { x: box.x + box.w - 62, y: box.y + 6, w: 56, h: 24 }, box };
+}
+
+/** 수련 (v9.6): 위쪽 판에 몇 번째 수련인지와 지금 할 일 */
+export function drawLesson(ctx: CanvasRenderingContext2D, w: number, state: GameState, run: LessonRun): void {
+  const R = trainingRects(w);
+  button(ctx, R.exit, '나가기', { size: 13, kind: 'normal' });
+  button(ctx, R.mode, run.done ? '다른 수련' : '처음부터', { size: 13, kind: run.done ? 'primary' : 'normal' });
+  ctx.fillStyle = 'rgba(8,6,4,0.84)';
+  roundRect(ctx, R.box.x, R.box.y, R.box.w, R.box.h, 6);
+  ctx.fill();
+  ctx.strokeStyle = run.done ? '#7ac98a' : 'rgba(201,160,82,0.7)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  const L = lessonOf(run.id);
+  txt(ctx, `수련 ${LESSONS.indexOf(L) + 1}/${LESSONS.length} · ${L.name}`, R.box.x + 12, R.box.y + 15, UI.touch ? 13 : 14, run.done ? '#9fe0a8' : T.goldHi, { bold: true, baseline: 'middle' });
+  const size = UI.touch ? 11.5 : 13;
+  const text = lessonText(state, run, UI.touch);
+  const lines = wrapTwo(ctx, text, R.box.w - 24, size);
+  lines.slice(0, 2).forEach((l, i) => txt(ctx, fit(ctx, l, R.box.w - 24, size, false), R.box.x + 12, R.box.y + (lines.length > 1 ? 33 : 40) + i * 16, size, '#f2e6c8', { baseline: 'middle' }));
+}
+export function hitLesson(w: number, x: number, y: number): 'exit' | 'again' | null {
+  const R = trainingRects(w);
+  return inRect(R.exit, x, y) ? 'exit' : inRect(R.mode, x, y) ? 'again' : null;
 }
 
 export function drawTurnTraining(ctx: CanvasRenderingContext2D, w: number, state: GameState, tr: TurnTraining): void {
