@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 31d54aa (v9.6.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 9114줄
+# neon-context-03-main.txt · 코드 기준 커밋 6b5ed66 (v9.7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 9141줄
 
 
-===== FILE: src/main.ts (9114줄) =====
+===== FILE: src/main.ts (9141줄) =====
 import { shovePath } from './sim/shove';
 import { isRealBoss } from './sim/boss';
 import { pushable } from './sim/terrain';
@@ -138,10 +138,10 @@ import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonst
 import { preloadShare, startPreload } from './render/preload';
 import { dropRun, freeRun, holdRun, keepKit, keepRun, readRun, spoilRun, type RunMeta, type SavedRun } from './runSave';
 import { type Aim, aimBasic, aimSkill } from './sim/shapes';
-import { own as freshTurnView, hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawLesson, drawTurnTraining, hitLesson, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
+import { own as freshTurnView, hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawLesson, drawTurnTraining, hitLesson, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, TUT_MOVES, type TurnTraining } from './render/turnMap';
 import { inDanger, turnSkillId } from './sim/turn';
 import { drawFxSprites, preloadFxSprites, spawnFx } from './render/fxSprites';
-import { createTrainingStats, drawLobbyTutorial, hitLobbyTutorial, LOBBY_TUTORIAL_STEPS, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
+import { createTrainingStats, drawLobbyTutorial, hitLobbyTutorial, lobbyGuideBottom, lobbyGuideStep, LOBBY_TUTORIAL_STEPS, type LobbyTutorialState, type TrainingStats } from './render/tutorial';
 import { preloadMonsterImages } from './render/monsterImages';
 import { preloadCastleImages } from './render/castleImages';
 import { preloadPropImages } from './render/props';
@@ -1479,7 +1479,7 @@ function createAdventurer(slot: number): void {
       advDraft = null;
       advPage = 0;
       openLobby(profile.lastClass, lobbyTab === 'home' ? 'home' : 'class');
-      toast(`모험가 「${name}」이(가) 합류했다 · 홈에서 기본 보급(회복 물약)을 받을 수 있다`, 'ok');
+      toast(`모험가 「${name}」이(가) 합류했다${lobbyTutorial === null ? ' · 홈에서 기본 보급(회복 물약)을 받을 수 있다' : ''}`, 'ok');
       haptic('ok');
     } finally {
       creatingAdv = false;
@@ -1839,8 +1839,19 @@ function normalDungeonGearError(): string | null {
 /** 이번에 들어갈 던전의 변수와 임무 후보 (들어가기 전까지는 다시 열어도 그대로) */
 let dealt: { mutator: MutatorId; offers: ContractId[] } | null = null;
 
+/** 처음 두 판 (v9.7): 적이 모두 깨어나거나 화약이 널린 던전은 새로 시작한 사람의 사망이 두 배가 넘었다 */
+const GENTLE_RUNS = 2;
+const GENTLE_MUTATORS: readonly MutatorId[] = ['none', 'thin'];
+function gentleRun(): boolean {
+  return profile.runs < GENTLE_RUNS && settings.difficulty === 'normal';
+}
+
 function dealRun(): { mutator: MutatorId; offers: ContractId[] } {
   if (dealt !== null) return dealt;
+  if (gentleRun()) {
+    dealt = { mutator: GENTLE_MUTATORS[Math.floor(Math.random() * GENTLE_MUTATORS.length)], offers: ['swift', 'hoard'] };
+    return dealt;
+  }
   const pool = [...CONTRACT_IDS];
   const offers: ContractId[] = [];
   while (offers.length < 3) offers.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
@@ -1855,7 +1866,7 @@ function pickContract(go: (deal: RunInfo) => void): void {
   const x = settings.difficulty === 'nightmare' ? 2 : 1;
   void askChoice({
     title: `이번 던전: ${m.name}`,
-    lines: [`${m.desc}${m.good !== '' ? ` · ${m.good}` : ''}`, '임무를 하나 고르세요. 목표를 채우고 탈출하면 보상을 받습니다.'],
+    lines: [`${m.desc}${m.good !== '' ? ` · ${m.good}` : ''}`, '임무를 하나 고르세요. 목표를 채우고 탈출하면 보상을 받습니다.', ...(gentleRun() ? ['처음 두 번은 순한 던전과 쉬운 임무만 나옵니다.'] : [])],
     choices: [...d.offers.map((id) => ({ label: `${CONTRACTS[id].name} · ${CONTRACTS[id].gold * x}G`, sub: CONTRACTS[id].desc })), { label: '임무 없이 출정', sub: '보상도 부담도 없다' }],
     cancel: '그만두기',
   }).then((pick) => {
@@ -2636,6 +2647,26 @@ function openLobbyTutorial(): void {
   lobbyTutorial = { stepIdx: 0, startedAt: performance.now() };
 }
 
+/** 가이드가 지금 보여 줄 단계 (모험가를 만들고 물약을 받으면 저절로 넘어간다) */
+function guideStep(): number {
+  return lobbyTutorial === null ? 0 : lobbyGuideStep(lobbyTutorial, state.hero.adv !== undefined, charCanClaimSupply());
+}
+
+/** 가이드의 앞으로 단추: 그 단계에서 할 일을 바로 한다 (v9.7) */
+function guideNext(): void {
+  if (lobbyTutorial === null) return;
+  const i = guideStep();
+  const step = LOBBY_TUTORIAL_STEPS[i];
+  if (step === 'make') needAdventurer();
+  else if (step === 'supply') claimStarterSupply();
+  else if (step === 'look') lobbyTutorial.stepIdx = i + 1;
+  else triggerLobbyEnter();
+}
+
+function guideBack(): void {
+  if (lobbyTutorial !== null) lobbyTutorial.stepIdx = Math.max(2, guideStep() - 1);
+}
+
 function closeLobbyTutorial(markDone = true): void {
   lobbyTutorial = null;
   if (markDone && !settings.onboardingDone) {
@@ -2892,7 +2923,7 @@ function releaseAim(): void {
     return;
   }
   turnAct(a.act, want);
-  if (a.act !== 'basic' && !settings.tips.includes('aim') && !a.moved && performance.now() - a.since < AIM_MS) {
+  if (a.act !== 'basic' && !settings.tips.includes('aim') && !inTutorial() && !a.moved && performance.now() - a.since < AIM_MS) {
     settings.tips.push('aim');
     saveSettings();
     tipToast(UI.touch ? '스킬 버튼을 길게 누른 채 화면으로 끌면 맞는 칸을 보고 고를 수 있습니다' : '스킬 키를 누르고 있으면 맞는 칸이 보입니다. 마우스로 옮기고 떼면 그 자리에 씁니다');
@@ -3154,7 +3185,7 @@ function stepCloser(tiles: readonly number[]): boolean {
     if (path === null || path.length < 2) continue;
     pending.push({ kind: 'move', dir: dirTo(path[0] % state.width, Math.floor(path[0] / state.width)) });
     guardChain = null;
-    if (!settings.tips.includes('closer')) {
+    if (!settings.tips.includes('closer') && !inTutorial()) {
       settings.tips.push('closer');
       saveSettings();
       tipToast('닿는 적이 없으면 공격 버튼이 가까운 적에게 한 칸 다가갑니다');
@@ -3711,17 +3742,12 @@ window.addEventListener('keydown', (e) => {
         closeLobbyTutorial(true);
         return;
       }
-      if (e.code === 'ArrowRight') {
-        if (lobbyTutorial.stepIdx + 1 >= LOBBY_TUTORIAL_STEPS.length) {
-          closeLobbyTutorial(true);
-          toast('로비 가이드 완료! 이제 던전으로 출정해 보세요', 'gold');
-        } else {
-          lobbyTutorial.stepIdx++;
-        }
+      if (e.code === 'ArrowRight' || (e.code === 'Enter' && !isAsking())) {
+        guideNext();
         return;
       }
       if (e.code === 'ArrowLeft') {
-        lobbyTutorial.stepIdx = Math.max(0, lobbyTutorial.stepIdx - 1);
+        guideBack();
         return;
       }
     }
@@ -4046,17 +4072,12 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
       return;
     }
     if (lh === 'prev') {
-      lobbyTutorial.stepIdx = Math.max(0, lobbyTutorial.stepIdx - 1);
+      guideBack();
       haptic('tap');
       return;
     }
     if (lh === 'next') {
-      if (lobbyTutorial.stepIdx + 1 >= LOBBY_TUTORIAL_STEPS.length) {
-        closeLobbyTutorial(true);
-        toast('로비 가이드 완료! 이제 던전으로 출정해 보세요', 'gold');
-      } else {
-        lobbyTutorial.stepIdx++;
-      }
+      guideNext();
       haptic('tap');
       return;
     }
@@ -4755,7 +4776,8 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     chat: homeChat(),
     news: homeNews(),
     level: levelOf(charXpNow()),
-    charName: state.hero.adv !== undefined ? state.hero.adv.name : '모험가 없음 (만들어 주세요)',
+    charName: state.hero.adv !== undefined ? state.hero.adv.name : '모험가를 만드세요',
+    noAdv: state.hero.adv === undefined,
     title: titleOf(profile.records),
     advPortrait: state.hero.adv?.portrait,
     difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
@@ -4830,8 +4852,9 @@ function claimStarterSupply(): void {
   saveLobby();
   const parts: string[] = [];
   if (res.equipped > 0) parts.push(`장비 ${res.equipped}개 장착`);
-  if (res.toBag > 0) parts.push(`가방 ${res.toBag}개`);
-  if (res.toStash > 0) parts.push(`창고 ${res.toStash}개`);
+  const pots = (kit ?? CLASSES[cls]).supplies.potion ?? 0;
+  if (pots > 0) parts.push(`회복 물약 ${pots}병`);
+  if (res.toStash > 0) parts.push(`가방이 좁아 ${res.toStash}개는 창고로`);
   toast(`${charName()} 기본 보급품 수령: ${parts.join(' · ')}`, 'ok');
   haptic('ok');
 }
@@ -4880,9 +4903,6 @@ function onHomeDown(x: number, y: number): void {
   }
   if (hit.kind === 'supply') {
     claimStarterSupply();
-    if (lobbyTutorial !== null && LOBBY_TUTORIAL_STEPS[lobbyTutorial.stepIdx] === 'supply') {
-      lobbyTutorial.stepIdx++;
-    }
     return;
   }
   if (hit.kind === 'training') {
@@ -6079,7 +6099,7 @@ function frameBody(now: number): void {
       const hInfo = homeInfo(now, sb);
       drawHome(ctx, cssW, cssH, hInfo);
       if (lobbyTutorial !== null && workshopUi.reveal === null && !newsUi.open && !questPopupOpen && !sortieModal.open) {
-        drawLobbyTutorial(ctx, cssW, cssH, lobbyTutorial, hInfo, now);
+        drawLobbyTutorial(ctx, cssW, cssH, guideStep(), hInfo, now);
       }
       if (hInfo.chat.ch === 'party') partyChatSeen = Date.now();
       if (account !== null && onlineStatus === 'signedIn' && !isAsking() && !newsUi.open && !sortieModal.open && workshopUi.reveal === null) {
@@ -6210,7 +6230,7 @@ function frameBody(now: number): void {
   if (inDungeonView()) drawNotice(ctx, noticeArea(), patternActive() || isAsking());
   else {
     drawNotice(ctx, noticeArea(), true);
-    drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : endShownAt >= 0 ? endToastTop(cssW, cssH, account !== null) : state.duel !== undefined ? (UI.compact ? 112 : 128) : 50);
+    drawToasts(ctx, cssW, isLobby() ? (lobbyTab === 'home' && lobbyTutorial !== null ? lobbyGuideBottom(cssW, cssH, lobbyLayout(cssW, cssH).top) : lobbyLayout(cssW, cssH).top) : endShownAt >= 0 ? endToastTop(cssW, cssH, account !== null) : state.duel !== undefined ? (UI.compact ? 112 : 128) : 50);
   }
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
 }
@@ -7242,11 +7262,16 @@ function enterTraining(onboarding: boolean, borrow: ClassId | null): void {
 
 let turnTr: TurnTraining = newTurnTraining(false);
 
+/** 기본 조작을 배우는 중: 다른 안내는 미룬다 (허수아비의 공격 이름을 가린다) */
+function inTutorial(): boolean {
+  return trainingCtx !== null && turnTr.step >= 0;
+}
+
 function leaveTraining(): void {
   if (trainingCtx?.duel !== undefined) return leaveDuel();
   const ob = trainingCtx?.onboarding === true;
   finishTraining(ob);
-  if (ob) toast('로비로 이동했습니다 · 가이드를 따라 출정 준비를 해보세요!', 'info');
+  if (ob) toast('이제 모험가를 만들어 첫 출정을 준비하세요', 'ok');
 }
 
 function endTurnTutorial(skipped: boolean): void {
@@ -7274,7 +7299,8 @@ function watchTraining(cmd: Exclude<Cmd, null>): void {
   let ok = false;
   if (st.step === 'move') {
     if (cmd.kind === 'move') turnTr.moves++;
-    ok = turnTr.moves >= 3;
+    // 걷지 않고 바로 때려도 다음으로 넘어간다
+    ok = turnTr.moves >= TUT_MOVES || dealt.length > 0;
   } else if (st.step === 'attack') ok = dealt.length > 0;
   else if (st.step === 'skill') ok = cmd.kind === 'tact' && cmd.action !== 'basic' && t.acted;
   else if (st.step === 'dodge') ok = state.events.some((e) => e.text.includes('회피 성공'));
@@ -7285,6 +7311,7 @@ function watchTraining(cmd: Exclude<Cmd, null>): void {
   turnTr.step++;
   // 피하기 단계부터 허수아비가 공격한다
   state.trainingPassive = TURN_TUT[turnTr.step]?.step !== 'dodge' && TURN_TUT[turnTr.step]?.step !== 'guard';
+  state.trainingDodge = TURN_TUT[turnTr.step]?.step === 'dodge';
   if (TURN_TUT[turnTr.step]?.step === 'finish') {
     // 마무리 단계: 허수아비를 무력화해 둔다
     const m = state.monsters[0];

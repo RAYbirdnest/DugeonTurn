@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 31d54aa (v9.6.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9525줄
+# neon-context-04-rest.txt · 코드 기준 커밋 6b5ed66 (v9.7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9546줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -890,7 +890,7 @@ export function todayKey(now = new Date()): string {
 }
 
 
-===== FILE: src/adventurer.ts (242줄) =====
+===== FILE: src/adventurer.ts (249줄) =====
 // 모험가 저장 데이터 (v0.96, v1.0부터 유일한 캐릭터).
 // 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 모험가 모두가 같이 쓰고,
 // 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
@@ -914,17 +914,24 @@ export const ADV_STARTER: { equip: Partial<Record<EquipSlot, string>>; supplies:
 
 /** 처음 무기 계열 고르기 순서와 이름 (v1.0) */
 export const ADV_FAMILY_CHOICES: readonly { family: ClassId; label: string; sub: string }[] = [
-  { family: 'warrior', label: '검', sub: '롱소드 · 막고 버티는 방식 (전사)' },
-  { family: 'barbarian', label: '도끼', sub: '그레이트액스 · 묵직한 일격 (바바리안)' },
-  { family: 'rogue', label: '단검', sub: '단검 · 빠른 연타와 독 (도적)' },
-  { family: 'ranger', label: '활', sub: '숏보우 · 거리를 두고 쏘기 (레인저)' },
-  { family: 'mage', label: '마법 무기', sub: '지팡이 · 별자리 주문 (마법사)' },
+  { family: 'warrior', label: '검', sub: '롱소드와 원형 방패 · 막고 버티기' },
+  { family: 'barbarian', label: '도끼', sub: '양손 전투도끼 · 묵직하게 둘레를 휩쓸기' },
+  { family: 'rogue', label: '단검', sub: '단검과 가죽옷 · 빠른 연타와 독, 기습에 강함' },
+  { family: 'ranger', label: '활', sub: '단궁 · 거리를 두고 쏘기' },
+  { family: 'mage', label: '마법 무기', sub: '지팡이 · 멀리서 주문 쓰기' },
 ];
 
-/** 처음 무기 계열에 맞춘 기본 장비 (무기 하나 + 천 옷) */
+/** 계열마다 더 주는 것 (v9.7): 붙어서 싸우는 검과 단검은 시작이 다른 무기보다 두 배쯤 위험했다 */
+const ADV_STARTER_EXTRA: Partial<Record<ClassId, { equip: Partial<Record<EquipSlot, string>>; potion: number }>> = {
+  warrior: { equip: { sub: 'roundShield' }, potion: 3 },
+  rogue: { equip: { chest: 'leatherArmor', legs: 'leatherPants' }, potion: 4 },
+};
+
+/** 처음 무기 계열에 맞춘 기본 장비 (무기 + 옷) */
 export function advStarterKit(family: ClassId): { equip: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> } {
   const main = CLASSES[family].starter.main ?? ADV_STARTER.equip.main;
-  return { equip: { ...ADV_STARTER.equip, main }, supplies: ADV_STARTER.supplies };
+  const extra = ADV_STARTER_EXTRA[family];
+  return { equip: { ...ADV_STARTER.equip, main, ...extra?.equip }, supplies: extra === undefined ? ADV_STARTER.supplies : { ...ADV_STARTER.supplies, potion: extra.potion } };
 }
 
 export interface AdventurerSave {
@@ -2708,7 +2715,7 @@ export function guestAllowsCrateTier(tier: CrateTier): boolean {
 }
 
 export const GUEST_HOME_BANNER =
-  '[주의] 게스트 기록은 브라우저 삭제 시 소실 · Google 로그인 시 장비·골드 영구 저장 + 창고 100칸·나이트메어·Lv 30 해금';
+  '로그인하지 않으면 이 기기에만 저장됩니다';
 
 export const GUEST_END_BANNER =
   '[주의] 게스트 기록은 브라우저 삭제 시 사라집니다 · Google 로그인하면 지금 장비·골드가 그대로 영구 백업됩니다';
@@ -5925,7 +5932,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (2123줄) =====
+===== FILE: src/patchNotes.ts (2137줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5938,6 +5945,20 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '9.7.0',
+    date: '2027-01-02',
+    title: '첫 출정',
+    items: [
+      '던전 화면 위쪽에 「탈출구까지 N턴」이 나온다. 탈출구가 열려 있으면 「탈출구 열림」으로 바뀐다',
+      '튜토리얼의 「피하기」에서 피할 수 없는 공격이 나와 넘어가지 못하던 것을 고쳤다. 「움직이기」는 두 칸만 걸으면 되고 남은 칸 수가 보인다',
+      '처음 두 번의 출정에는 순한 던전과 쉬운 임무만 나온다',
+      '처음 받는 장비: 검은 원형 방패와 물약 3병, 단검은 가죽 갑옷과 바지, 물약 4병을 함께 받는다. 쓰러진 뒤에 받는 보급도 같다',
+      '무료 보급이 이미 입은 장비까지 한 벌 더 주어 첫 출정 가방을 채우던 것을 고쳤다',
+      '로비 가이드가 네 단계로 짧아졌다. 단추를 누르면 모험가 만들기, 물약 받기, 출정까지 바로 이어진다',
+      '초로 적혀 있던 옛 설명을 턴으로 고쳤다',
+    ],
+  },
   {
     version: '9.6.1',
     date: '2027-01-02',
