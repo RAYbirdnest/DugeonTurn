@@ -11,6 +11,15 @@ export interface PatchNote {
 
 export const PATCH_NOTES: readonly PatchNote[] = [
   {
+    version: '8.8.1',
+    date: '2027-01-01',
+    title: '돌아선 종지기',
+    items: [
+      '재의 주술사 · 사슬 간수 · 종말의 종지기 · 심연 악마에게도 옆모습 · 뒷모습 · 공격 모습이 생겼다',
+      '새 모습이 붙은 성과 심연 몬스터의 윤곽을 다듬어, 어두운 방에서 가장자리에 밝은 테가 남지 않는다',
+    ],
+  },
+  {
     version: '8.8.0',
     date: '2027-01-01',
     title: '등 돌린 기사',

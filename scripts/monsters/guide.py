@@ -7,9 +7,9 @@ import os, sys
 import cv2, numpy as np
 from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-from cells import FOUR, SHEETS, VIEWS
+from cells import BLUE_BG, DONE, FOUR, SHEETS, VIEWS
 M = os.path.join(HERE, '..', '..', 'public', 'assets', 'monsters'); S = 600; GREEN = (0, 255, 0)
-NAMES = {'castle1': '몬스터_성1', 'castle2': '몬스터_성2', 'inferno1': '몬스터_심연1', 'inferno2': '몬스터_심연2', 'boss1': '몬스터_보스1', 'boss2': '몬스터_보스2'}
+NAMES = {'castle1': '몬스터_성1', 'castle2': '몬스터_성2', 'inferno1': '몬스터_심연1', 'inferno2': '몬스터_심연2', 'boss1': '몬스터_보스1', 'boss2': '몬스터_보스2', 'named': '몬스터_이름난적', 'boss3': '몬스터_보스3'}
 
 
 def load(n): return np.asarray(Image.open(os.path.join(M, n + '.webp')).convert('RGBA')).astype(np.float32) / 255
@@ -51,10 +51,10 @@ def put(o, p, x, y, size):
 
 def four(name, out):
     """맨 윗줄에 완성된 앞모습, 아래로 옆 · 뒤 · 공격의 자세"""
-    o = Image.new('RGB', (S * 4, S * 4), GREEN); d = ImageDraw.Draw(o)
+    o = Image.new('RGB', (S * 4, S * 4), (0, 0, 255) if name in BLUE_BG else GREEN); d = ImageDraw.Draw(o)
     for i, (kind, side, atk) in enumerate(SHEETS[name]):
         put(o, load(kind), i * S + 24, 24, S - 48)
-        for j, b in enumerate((side, '', atk)): put(o, pose(kind, VIEWS[j], b), i * S + 24, (j + 1) * S + 24, S - 48)
+        for j, b in enumerate((side, '', atk)): put(o, load(f'{kind}_attack') if j == 2 and name in DONE else pose(kind, VIEWS[j], b), i * S + 24, (j + 1) * S + 24, S - 48)
     for i in range(1, 4): d.rectangle((i * S - 6, 0, i * S + 5, S * 4), fill='#000'); d.rectangle((0, i * S - 6, S * 4, i * S + 5), fill='#000')
     o.save(os.path.join(out, NAMES[name] + '_밑그림.png'))
 

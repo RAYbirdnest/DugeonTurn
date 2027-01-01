@@ -32,6 +32,8 @@ def piece(im, i, j, kind, rows=3):
     f = calm(f, kind)
     # 가장자리에서 초록을 걷고 남은 보랏빛
     edge = cv2.dilate((a < .97).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0; over = np.maximum(np.minimum(f[..., 0], f[..., 2]) - f[..., 1], 0) * edge; f[..., 0] -= over; f[..., 2] -= over
+    # 윤곽 바로 바깥의 반투명한 점은 안쪽 윤곽선의 색을 쓴다 (밝은 테가 남지 않게)
+    s = (a > .96).astype(np.float32); near = cv2.GaussianBlur(s, (0, 0), 1.1); ink = cv2.GaussianBlur(f * s[..., None], (0, 0), 1.1) / np.maximum(near, 1e-3)[..., None]; t = (np.clip((.96 - a) / .1, 0, 1) * np.clip(near / .12, 0, 1))[..., None]; f = f * (1 - t) + np.minimum(f, ink) * t
     if kind in C.GLOW:
         # 촛불 둘레의 번진 빛은 은은하게 사라지게 한다
         flame = ((f[..., 0] > .8) & (f[..., 0] - f[..., 2] > .35) & (a > .8)).astype(np.float32); near = np.clip(cv2.GaussianBlur(flame, (0, 0), 11) * 5, 0, 1); soft = a < .8
@@ -69,12 +71,25 @@ def dusk(q, parts):
     q = q.copy(); q[..., :3] = c * (1 - k) + c * np.float32([.56, .5, .52]) * k; return q
 
 
+def onehand(q):
+    """재의 주술사의 공격: 소매 아래에 하나 더 그려진 손을 지우고 소매 끝을 잇는다. 지팡이의 연기는 잿빛으로 옅게 흩는다"""
+    q = q.copy(); m = np.zeros(q.shape[:2], np.uint8); cv2.fillPoly(m, [np.int32([(371, 242), (377, 241), (385, 253), (396, 262), (413, 270), (427, 327), (385, 327), (387, 288), (381, 273), (375, 256)])], 1); q[..., 3] *= 1 - cv2.GaussianBlur(m.astype(np.float32), (0, 0), .5)
+    line = np.zeros(q.shape[:2], np.uint8); cv2.polylines(line, [np.int32([(371, 242), (374, 255), (379, 271), (381, 283)]) * 8], False, 255, 2, cv2.LINE_AA, 3); k = line.astype(np.float32)[..., None] / 255; q[..., :3] = q[..., :3] * (1 - k) + .04 * k; q[..., 3] = np.maximum(q[..., 3], k[..., 0])
+    yy, xx = np.mgrid[0:q.shape[0], 0:q.shape[1]]; solid = cv2.dilate((q[..., 3] > .85).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0; thin = ~solid
+    q[..., 3] = np.where(thin, q[..., 3] * np.clip((q[..., 3] - .22) / .45, 0, 1), q[..., 3]); l = q[..., :3].mean(2); smoke = ((yy < 105) & (xx < 275) & (thin | (l > .5)))[..., None]; q[..., :3] = np.where(smoke, l[..., None] * np.float32([1.02, 1, .97]), q[..., :3]); return q
+
+
+def tone(q, t):
+    """앞모습보다 밝고 붉게 그려진 살갗과 날개를 가라앉히고, 갑옷은 조금 누렇게 한다"""
+    c = q[..., :3]; l = c.mean(2, keepdims=True); r = np.clip((c[..., 0] - c[..., 1] - .05) / .08, 0, 1)[..., None]; a = (c * (1 - t['gray']) + l * t['gray']) * t['dark']; return np.dstack([np.clip(a * r + c * np.float32(t['warm']) * (1 - r), 0, 1), q[..., 3]])
+
+
 def cut(sheet, out=OUT):
     im = icons.unstar(np.asarray(Image.open(os.path.join(HERE, 'sheets', sheet + '.webp')).convert('RGB')).astype(np.float32))
     four = int(sheet in C.FOUR)    # 맨 윗줄이 앞모습인 장
     for i, (kind, _, _) in enumerate(C.SHEETS[sheet]):
         for j, v in enumerate(C.VIEWS):
-            fit = C.FIT.get(f'{kind}_{v}', {}); p = piece(im, i, j + four, kind, 3 + four); p = sabre(p, piece(im, i, 1, kind)) if f'{kind}_{v}' == 'vampireNoble_attack' else p; q = dusk(place(p, **{'k': .966, **fit}), C.DUSK.get(f'{kind}_{v}', [])); f = os.path.join(out, f'{kind}_{v}.webp')
+            fit = C.FIT.get(f'{kind}_{v}', {}); p = piece(im, i, j + four, kind, 3 + four); p = sabre(p, piece(im, i, 1, kind)) if f'{kind}_{v}' == 'vampireNoble_attack' else p; q = dusk(place(p, **{'k': .966, **fit}), C.DUSK.get(f'{kind}_{v}', [])); q = onehand(q) if f'{kind}_{v}' == 'ashShaman_attack' else q; q = tone(q, C.TONE[kind]) if kind in C.TONE else q; f = os.path.join(out, f'{kind}_{v}.webp')
             Image.fromarray((q * 255 + .5).astype(np.uint8), 'RGBA').save(f, quality=84, method=6, alpha_quality=90)
 
 
