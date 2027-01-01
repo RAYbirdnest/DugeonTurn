@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 1ae046c (v8.5.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8551줄
+# neon-context-03-main.txt · 코드 기준 커밋 f8dd451 (v8.6.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8552줄
 
 
-===== FILE: src/main.ts (8551줄) =====
+===== FILE: src/main.ts (8552줄) =====
 import { shovePath } from './sim/shove';
 import { isRealBoss } from './sim/boss';
 import { pushable } from './sim/terrain';
@@ -4287,7 +4287,7 @@ function onFacesDown(x: number, y: number): void {
   haptic('tap');
   if (hit.kind === 'close') faceUi.open = false;
   else if (hit.kind === 'pick') faceUi = { ...faceUi, sel: hit.id, pose: 0 };
-  else if (hit.kind === 'pose') faceUi.pose = hit.pose < 0 ? (faceUi.pose + 1) % 4 : hit.pose;
+  else if (hit.kind === 'pose') faceUi.pose = hit.pose < 0 ? (faceUi.pose + 1) % 5 : hit.pose;
   else faceAct(faceUi.sel);
 }
 /** 큰 버튼: 가진 것은 쓰고, 광고로 여는 것은 광고를, 업적으로 여는 것은 업적 화면을 연다 */
@@ -4367,6 +4367,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
     perkCount: charPerksNow().length,
     perkSlots: perkSlots(levelOf(charXpNow()).level),
+    gear: EQUIP_SLOTS.map((q) => state.equipment[q]),
     skills: charSkillsNow(),
     perks: charPerksNow(),
     loadoutSel: homeLoadoutSel,

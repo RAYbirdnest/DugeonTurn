@@ -22,7 +22,12 @@ function buildLobbyBgCache(source: HTMLImageElement, w: number, h: number, k: nu
   const dw = iw * scale;
   const dh = ih * scale;
   g.imageSmoothingEnabled = true;
+  // 좌우로 뒤집는다: 벽난로가 모험가의 오른쪽에 와서 옷에 진 불빛과 맞는다
+  g.save();
+  g.translate(w, 0);
+  g.scale(-1, 1);
   g.drawImage(source, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  g.restore();
   const vig = g.createRadialGradient(w * 0.45, h * 0.48, Math.min(w, h) * 0.22, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
   vig.addColorStop(0, 'rgba(10,7,4,0.10)');
   vig.addColorStop(1, 'rgba(6,4,3,0.48)');
