@@ -550,7 +550,7 @@ export interface CampBonus {
   trainXpPct: number;
   /** 은신처 보물 감정대 행운 보너스 (최대 50) */
   luck?: number;
-  /** 은신처 방구 수리대 받는 피해 감소 +% (최대 5) */
+  /** 은신처 방어구 수리대 받는 피해 감소 +% (최대 5) */
   armorPct?: number;
   /** 훈련 스킬 약점 간파 치명타 피해 +% (최대 11) */
   critPct?: number;

@@ -1082,7 +1082,7 @@ function upgradeFacility(id: FacilityId): void {
   void askConfirm({
     title: `${def.name} Lv ${lv + 1}`,
     lines: [def.effect[lv + 1], `비용: ${cost.gold}골드 · ${Object.entries(cost.mats).map(([m, n]) => `${ITEM_BASES[m].name} ${n}`).join(' · ')}`],
-    ok: '업그레이드',
+    ok: lv === 0 ? '짓기' : '업그레이드',
     cancel: '취소',
   }).then((go) => {
     if (!go || !isLobby() || !canAfford(hideoutInfo(), id) || profile.hideout[id] !== lv) return;

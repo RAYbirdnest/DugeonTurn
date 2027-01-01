@@ -1,4 +1,4 @@
-# neon-context-03-main.txt · 코드 기준 커밋 f8dd451 (v8.6.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8552줄
+# neon-context-03-main.txt · 코드 기준 커밋 ab6b154 (v8.7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8552줄
 
 
 ===== FILE: src/main.ts (8552줄) =====
@@ -1086,7 +1086,7 @@ function upgradeFacility(id: FacilityId): void {
   void askConfirm({
     title: `${def.name} Lv ${lv + 1}`,
     lines: [def.effect[lv + 1], `비용: ${cost.gold}골드 · ${Object.entries(cost.mats).map(([m, n]) => `${ITEM_BASES[m].name} ${n}`).join(' · ')}`],
-    ok: '업그레이드',
+    ok: lv === 0 ? '짓기' : '업그레이드',
     cancel: '취소',
   }).then((go) => {
     if (!go || !isLobby() || !canAfford(hideoutInfo(), id) || profile.hideout[id] !== lv) return;

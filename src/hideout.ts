@@ -1,6 +1,6 @@
 // 은신처: 골드와 재료(기본 3종 + 몬스터 특색 10종)로 시설 12종을 Lv 5까지 올리면 던전·로비에서 상시 이점이 붙는다.
 //   기본 시설 4종: 침상 · 약초밭 · 지도 탁자 · 훈련장
-//   전투 시설 4종: 대장간 모루 · 연금술 작업대 · 방구 수리대 · 정화의 화로
+//   전투 시설 4종: 대장간 모루 · 연금술 작업대 · 방어구 수리대 · 정화의 화로
 //   탐험·창고 4종: 보물 감정대 · 대형 금고 · 전술 서재 · 정찰 망루
 import { emptyCamp, TRAIN_KEYS, trainBonus, trainLevel } from './sim/camp';
 import type { CampBonus, TrainKey } from './sim/types';
@@ -192,7 +192,7 @@ export const FACILITIES: Record<FacilityId, FacilityDef> = {
     ],
   },
   workbench: {
-    name: '방구 수리대',
+    name: '방어구 수리대',
     desc: '방어구 이음새를 보강해 받는 피해를 줄인다',
     effect: [
       '없음',
