@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 2c96230 (v8.1.6). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 60개 · 28362줄
+# neon-context-02-render.txt · 코드 기준 커밋 197579f (v8.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 61개 · 28851줄
 
 
 ===== FILE: src/render/adminUi.ts (234줄) =====
@@ -2690,7 +2690,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (2918줄) =====
+===== FILE: src/render/fps.ts (3002줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { isRealBoss } from '../sim/boss';
@@ -2706,7 +2706,8 @@ import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '..
 import { SKILLS, WEAPONS, type WeaponId } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawFire } from './fireArt';
-import { drawTorch, lightAtPos, torchLight } from './torches';
+import { clearAt, drawMotes, drawRim, type Mood, MOODS, softShadow } from './fpsMood';
+import { drawTorch, fineAt, type FineLight, lightAtPos, torchGlow, torchLight, torchLightFine } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
 import { clearBossCard, drawBossAura, drawBossCard, drawPillar, noteBoss } from './bossArt';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, spikesNext, spikesUp } from '../sim/ground';
@@ -3617,6 +3618,33 @@ function themeOf(state: GameState): Theme {
 }
 
 const tint = new Map<string, HTMLCanvasElement>();
+/** 그림 아래쪽의 빈 여백 (그림 높이에 견준 값). 발이 바닥에 닿게 그만큼 내려 그린다 */
+const pads = new Map<string, number>();
+function footPad(img: HTMLImageElement | HTMLCanvasElement): number {
+  if (!(img instanceof HTMLImageElement) || img.src === '') return 0;
+  const hit = pads.get(img.src);
+  if (hit !== undefined) return hit;
+  let pad = 0;
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 96;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  if (g !== null) {
+    g.drawImage(img, 0, 0, 32, 96);
+    const d = g.getImageData(0, 0, 32, 96).data;
+    let y = 95;
+    for (; y > 60; y--) {
+      let n = 0;
+      for (let x = 0; x < 32; x++) if (d[(y * 32 + x) * 4 + 3] > 110) n++;
+      if (n >= 2) break;
+    }
+    pad = (95 - y) / 96;
+  }
+  pads.set(img.src, pad);
+  return pad;
+}
+/** 떠다니는 몬스터는 그림자와 떨어져 있는 것이 맞다 */
+const FLOATS: ReadonlySet<string> = new Set(['bloodBat', 'banshee', 'wraith', 'namedWraith', 'emberWisp']);
 function silhouette(key: string, img: HTMLImageElement | HTMLCanvasElement, color: string): HTMLCanvasElement {
   const k = `${key}:${color}`;
   const hit = tint.get(k);
@@ -3760,7 +3788,8 @@ const bufWidth = (): number => (res === 0 ? (UI.touch ? 440 : 560) : res);
 let roof = 9999;
 
 /** 그래픽 칩으로 그릴 때의 가로 점 수: 화면 그대로 (최대 1920). 버거우면 몇 단계 낮춘다 */
-const GL_MAX = 1920;
+// 작은 휴대폰 화면은 1440점이면 충분히 또렷하다 (빛과 요철을 셈하느라 점마다 드는 품이 늘었다)
+const glMax = (): number => (UI.touch ? 1440 : 1920);
 let glScale = 1;
 let glLast = 0;
 let glSum = 0;
@@ -3768,7 +3797,7 @@ let glN = 0;
 /** 낮추기 전의 한 장 간격 (낮춰도 빨라지지 않으면 벽 탓이 아니므로 되돌리고 그만둔다) */
 let glWas = 0;
 let glDone = false;
-const glWidth = (canvasW: number): number => Math.max(480, Math.round(Math.min(GL_MAX, canvasW) * glScale));
+const glWidth = (canvasW: number): number => Math.max(480, Math.round(Math.min(glMax(), canvasW) * glScale));
 function tuneGl(now: number): void {
   const gap = now - glLast;
   glLast = now;
@@ -3864,8 +3893,8 @@ function camOf(rw: number, rh: number): Cam {
 }
 
 /** 세로줄 하나가 만난 벽: 거리 · 벽 안의 가로 자리 · 벽 종류 · 밝기 · 횃불 빛 · 구석 그늘 · 가로 자리가 한 줄에 변하는 만큼 */
-const col = { d: 0, u: 0, tile: TILE_WALL as number, l: 0, L: 0, cs: 1, du: 0 };
-function castColumn(state: GameState, c: Cam, LM: Float32Array, near: number, x: number): void {
+const col = { d: 0, u: 0, tile: TILE_WALL as number, l: 0, L: 0, cs: 1, du: 0, s: 0 };
+function castColumn(state: GameState, c: Cam, LM: FineLight, near: number, x: number): void {
   const W = state.width;
   const H = state.height;
   const { x: cx, y: cy } = c;
@@ -3897,12 +3926,14 @@ function castColumn(state: GameState, c: Cam, LM: Float32Array, near: number, x:
   }
   const d = Math.max(0.05, side === 1 ? sy - ay : sx - ax);
   let u = side === 1 ? cx + d * rx : cy + d * ry;
+  // 벽을 따라 잰 자리: 마주 보는 벽끼리 얼룩이 같지 않게 벽마다 어긋난다
+  col.s = u + (side === 1 ? my * 7.31 + (ry < 0 ? 3.7 : 0) : mx * 5.17 + 53 + (rx < 0 ? 2.9 : 0));
   u -= Math.floor(u);
   col.d = d;
   col.u = u;
   col.tile = tile;
   // 벽면 바로 앞 칸의 횃불 빛
-  col.L = lightAtPos(LM, W, H, cx + (d - 0.12) * rx, cy + (d - 0.12) * ry) * near * GAIN * Math.min(1, 0.35 + d * 0.22);
+  col.L = fineAt(LM, cx + (d - 0.1) * rx, cy + (d - 0.1) * ry) * near * GAIN * Math.min(1, 0.5 + d * 0.18);
   col.l = Math.min(1.3, 2.7 / (1 + d * d * 0.22)) * (side === 1 ? 1 : 0.72) * GAIN;
   // 두 벽이 만나는 안쪽 구석은 어둡다
   const ox = side === 0 ? mx - qx : mx;
@@ -3923,8 +3954,8 @@ function castGl(state: GameState, now: number, rw: number, w: number, h: number)
   if (cols.length !== rw * 8) cols = new Float32Array(rw * 8);
   markWalls(state);
   const c = camOf(rw, rh);
-  const LM = torchLight(state);
-  const near = state.dungeonTheme === 'castle' ? 0.6 : 1;
+  const LM = torchLightFine(state);
+  const near = state.dungeonTheme === 'castle' ? 0.75 : 1;
   for (let x = 0; x < rw; x++) {
     castColumn(state, c, LM, near, x + 0.5);
     zbuf[x] = col.d;
@@ -3937,10 +3968,11 @@ function castGl(state: GameState, now: number, rw: number, w: number, h: number)
     cols[j] = col.L;
     cols[j + 1] = col.cs;
     cols[j + 2] = col.du;
+    cols[j + 3] = col.s;
   }
   const out = glDraw({
     ...c, W: state.width, H: state.height, gain: GAIN, pulse: 0.32 + (soft ? 0 : 0.07) * Math.sin(now / 330), now, hot: spikesUp(state) || spikesNext(state),
-    flags, ground: state.ground, walls, light: LM, cols,
+    flags, ground: state.ground, walls, light: LM, cols, fine: glScale > 0.6,
   });
   if (out === null) return null;
   surf = out;
@@ -3972,12 +4004,15 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
   // 밝기는 흔들지 않는다 (화면 전체가 깜빡여 보인다). 빨간 칸만 천천히 숨 쉰다
   const pulse = 0.32 + (soft ? 0 : 0.07) * Math.sin(now / 330);
   const LM = torchLight(state);
+  const LF = torchLightFine(state);
   const STEP = 8;
   const G = state.ground;
   const up = spikesUp(state);
   const soon = spikesNext(state);
   // 성은 벽돌이 밝아서 불빛을 덜 받는다
-  const near = state.dungeonTheme === 'castle' ? 0.6 : 1;
+  const near = state.dungeonTheme === 'castle' ? 0.75 : 1;
+  const mood = MOODS[state.dungeonTheme ?? 'dungeon'];
+  const { amb, fire, fog } = mood;
   for (let y = 0; y < rh; y++) {
     const dy = y - hor;
     const floor = dy > 0;
@@ -3985,6 +4020,7 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
     const l = Math.min(1.25, 2.4 / (1 + d * d * 0.24));
     const k = (floor ? l * 1.3 : l * 0.62) * GAIN;
     const lk = (floor ? 1.05 : 0.6) * GAIN;
+    const see = clearAt(mood, d);
     let wx = cx + (ca - px) * d;
     let wy = cy + (sa - py) * d;
     const sx = (px * 2 * d) / rw;
@@ -4007,9 +4043,9 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
       const mod = (((ix * 73856093) ^ (iy * 19349663)) >>> 0) % 20;
       const t = floor ? (mod < 12 ? fl0 : mod < 17 ? fl1 : fl2) : top;
       const u = (((fy * n) | 0) * n + ((fx * n) | 0)) << 2;
-      let r = t[u] * (k * 1.12 + L * 1.5);
-      let g = t[u + 1] * (k + L * 0.92);
-      let b = t[u + 2] * (k * 0.88 + L * 0.5);
+      let r = t[u] * (k * 0.97 * amb[0] + L * 1.15 * fire[0]);
+      let g = t[u + 1] * (k * 0.97 * amb[1] + L * 1.15 * fire[1]);
+      let b = t[u + 2] * (k * 0.97 * amb[2] + L * 1.15 * fire[2]);
       const near8 = ix >= 0 && iy >= 0 && ix < W && iy < H ? walls[iy * W + ix] : 0;
       if (near8 !== 0 && d < 7) {
         const q = cornerShade(near8, fx, fy);
@@ -4017,6 +4053,9 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
         g *= q;
         b *= q;
       }
+      r = r * see + (fog[0] + fire[0] * L * 15) * (1 - see);
+      g = g * see + (fog[1] + fire[1] * L * 15) * (1 - see);
+      b = b * see + (fog[2] + fire[2] * L * 15) * (1 - see);
       if (floor && ix >= 0 && iy >= 0 && ix < W && iy < H) {
         const gv = G === undefined ? 0 : G[iy * W + ix];
         if (gv === G_PIT) {
@@ -4126,7 +4165,7 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
     }
   }
   for (let x = 0; x < rw; x++) {
-    castColumn(state, cam, LM, near, x);
+    castColumn(state, cam, LF, near, x);
     const { d, u, tile, l, L, cs } = col;
     zbuf[x] = d;
     const hh = ph / d;
@@ -4136,9 +4175,10 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
     const t = (tile === TILE_DOOR ? T.door : T.wall)[lv];
     const tu = (u * n) | 0;
     const crack = tile === TILE_CRACK;
-    const lr = (l * 1.5 + L * 1.75) * cs;
-    const lg = (l * 1.4 + L * 1.1) * cs;
-    const lb = (l * 1.28 + L * 0.62) * cs;
+    const see = clearAt(mood, d);
+    const dim = l * 1.22 * cs * see;
+    const warm = 1.45 * cs * see;
+    const inv = L > 0.001 ? 1 / L : 0;
     for (let y = Math.max(0, Math.ceil(y0)); y < Math.min(rh, y0 + hh); y++) {
       const o = (y * rw + x) * 4;
       const vq = (y - y0) / hh;
@@ -4146,6 +4186,9 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
       // 천장과 바닥에 닿는 곳의 그늘
       const af = vq > 0.8 ? (vq - 0.8) / 0.2 : vq < 0.16 ? (0.16 - vq) / 0.2 : 0;
       let m = 1 - 0.46 * af * af;
+      // 불꽃 높이에서 위아래로 둥글게 번진다 (fpsGl.ts와 같다)
+      const up = vq - 0.42;
+      const Lq = inv === 0 ? 0 : 1 / (inv + 2.9 * up * up);
       if (crack) {
         // 벽을 가르는 금: 위에서 아래로 꺾이며 내려온다
         const q = (y - y0) / hh;
@@ -4155,9 +4198,10 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
         const left = q > 0.2 && q < 0.6 ? Math.abs(u - (zig - (q - 0.2) * 0.6)) : 1;
         m *= Math.abs(u - zig) < wide || side < 0.012 || left < 0.01 ? 0.08 : Math.abs(u - zig) < wide + 0.03 ? 0.7 : 1;
       }
-      D[o] = t[v] * lr * m;
-      D[o + 1] = t[v + 1] * lg * m;
-      D[o + 2] = t[v + 2] * lb * m;
+      const haze = (1 - see) * (1 + Lq * 0.5);
+      D[o] = t[v] * m * (amb[0] * dim + fire[0] * Lq * warm) + fog[0] * haze;
+      D[o + 1] = t[v + 1] * m * (amb[1] * dim + fire[1] * Lq * warm) + fog[1] * haze;
+      D[o + 2] = t[v + 2] * m * (amb[2] * dim + fire[2] * Lq * warm) + fog[2] * haze;
     }
   }
   bctx.putImageData(image, 0, 0);
@@ -4328,11 +4372,10 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   const tier = def.named !== undefined ? '#ff8ad8' : m.trait !== undefined ? TRAIT_COLOR[m.trait] : m.tier === 'nightmare' ? '#ff4a3a' : m.tier === 'elite' ? '#ffd24a' : null;
   const seen = occluded(ctx, c, X - hh * 0.62, X + hh * 0.62, z, () => {
     ctx.globalAlpha = 1 - die * die;
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.beginPath();
-    ctx.ellipse(X, gy, hh * 0.26, hh * 0.055, 0, 0, Math.PI * 2);
-    ctx.fill();
+    softShadow(ctx, X, gy, hh * 0.3, hh * 0.062, 0.78);
     if (tier !== null) {
+      ctx.beginPath();
+      ctx.ellipse(X, gy, hh * 0.26, hh * 0.055, 0, 0, Math.PI * 2);
       ctx.strokeStyle = tier;
       ctx.lineWidth = Math.max(1.5, hh * 0.012);
       ctx.stroke();
@@ -4340,7 +4383,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
     if (big0) drawBossAura(ctx, m, X, gy, hh, now, soft);
     if (die === 0 && isUnder(m)) return drawMound(ctx, X, gy, hh, now);
     if (die === 0 && inStance(m)) drawStance(ctx, X, gy, hh, now);
-    ctx.translate(X, gy);
+    ctx.translate(X, gy + (img === null || FLOATS.has(m.kind) ? 0 : tall * footPad(img)));
     ctx.rotate(back * 0.13 * e.dir + (e.move === 'swipe' ? lean * 0.16 * e.dir : 0) + (po === null ? 0 : po.side * (po.wind * 0.1 - po.strike * 0.16)) + (cutDie ? 0 : die * 0.5 * e.dir) + (m.groggy > 0 ? Math.sin(now / 260) * 0.05 : 0));
     if (img === null) {
       ctx.fillStyle = def.color;
@@ -4355,10 +4398,11 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
         ctx.globalAlpha = (1 - die * die) * 0.42;
         ctx.drawImage(silhouette(tag, img, tone), -wide / 2, -tall, wide, tall);
       }
-      const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, e.x, e.y) * 0.7);
+      const mood = MOODS[state.dungeonTheme ?? 'dungeon'];
+      const l = Math.min(1, lightAt(z) + lightAtPos(torchLight(state), state.width, state.height, e.x, e.y) * 0.7) * (0.35 + 0.65 * clearAt(mood, z));
       if (l < 0.97) {
         ctx.globalAlpha = (1 - die * die) * (1 - l);
-        ctx.drawImage(silhouette(tag, img, '#0a0705'), -wide / 2, -tall, wide, tall);
+        ctx.drawImage(silhouette(tag, img, mood.shade), -wide / 2, -tall, wide, tall);
       }
       const glow = e.flash > 0 ? e.flash * (soft ? 0.25 : 0.6) : winding ? 0.24 + (soft ? 0 : 0.06) * Math.sin(now / 260) : down ? 0.16 : 0;
       if (glow > 0) {
@@ -4408,7 +4452,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   // 위쪽 가운데에 체력 막대가 있는 보스는 글을 그 막대(방 전체 기술을 알릴 때는 그 줄까지) 아래로 내린다
   const barred = m.boss !== undefined && m.active && state.training !== true;
   const under = barred ? (state.turn?.winds.some((q) => q.monsterId === m.id && q.ult === true) === true ? 112 : 88) + size * 1.25 + 4 : 0;
-  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || state.training === true ? 104 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
+  const by = Math.max(under, UI.touch ? (LX - bw / 2 < 214 || state.training === true ? 132 : state.goal !== undefined ? 92 : 74) : 104, gy - hh - 16);
   if (!big && !calm) {
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(LX - bw / 2 - 1, by - 1, bw + 2, 9);
@@ -4583,6 +4627,8 @@ function drawAlly(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m: Ma
 }
 
 /** 물건 · 상자 · 탈출구처럼 바닥에 서 있는 그림 */
+/** 이번 장면의 횃불 빛과 분위기 (물건을 그릴 때 본다) */
+const sceneLight: { map: Float32Array; w: number; h: number; mood: Mood } = { map: new Float32Array(1), w: 1, h: 1, mood: MOODS.dungeon };
 function drawThing(ctx: CanvasRenderingContext2D, c: Cam, x: number, y: number, size: number, img: CanvasImageSource | null, o: { alpha?: number; glow?: string; label?: string; labelColor?: string; spin?: number; lift?: number; now: number }): void {
   const p = project(c, x + 0.5, y + 0.5);
   if (p === null) return;
@@ -4597,11 +4643,22 @@ function drawThing(ctx: CanvasRenderingContext2D, c: Cam, x: number, y: number, 
       ctx.fillStyle = g;
       ctx.fillRect(p.x - s, gy - s * 1.3, s * 2, s * 1.8);
     }
-    ctx.globalAlpha = (o.alpha ?? 1) * (0.35 + 0.65 * lightAt(p.z));
+    const a = o.alpha ?? 1;
+    // 물건은 비치지 않고, 어두운 곳에서는 어둡게 보인다
+    const lit = cl(0.3 + 0.7 * lightAt(p.z) + lightAtPos(sceneLight.map, sceneLight.w, sceneLight.h, x + 0.5, y + 0.5) * 0.5) * (0.4 + 0.6 * clearAt(sceneLight.mood, p.z));
+    if (o.spin === undefined) {
+      ctx.globalAlpha = a;
+      softShadow(ctx, p.x, gy - s * 0.03, s * 0.42, s * 0.085, 0.7);
+    }
+    ctx.globalAlpha = a;
     if (img !== null) {
-      ctx.translate(p.x, gy - s / 2);
+      ctx.translate(p.x, gy - s / 2 + (o.spin === undefined && img instanceof HTMLImageElement ? s * footPad(img) : 0));
       if (o.spin !== undefined) ctx.rotate(o.spin);
       ctx.drawImage(img, -s / 2, -s / 2, s, s);
+      if (lit < 0.97 && img instanceof HTMLImageElement) {
+        ctx.globalAlpha = a * (1 - lit);
+        ctx.drawImage(silhouette(img.src, img, sceneLight.mood.shade), -s / 2, -s / 2, s, s);
+      }
     }
   });
   ctx.globalAlpha = 1;
@@ -5110,6 +5167,9 @@ function drawAlerts(ctx: CanvasRenderingContext2D, state: GameState, now: number
     const fwd = dx * fx + dy * fy;
     const side = dx * -fy + dy * fx;
     if (fwd > 0 && Math.abs(side) <= fwd * 0.8 + 0.2) continue;
+    // 몸이 화면에 보이면 이름표가 따로 있으니 화살표를 겹쳐 띄우지 않는다
+    const body = rects.find((q) => q.id === m.id)?.r;
+    if (body !== undefined && body.x + body.w * 0.5 > sw * 0.03 && body.x + body.w * 0.5 < sw * 0.97) continue;
     if (fwd < 0 && Math.abs(side) <= -fwd) near.back.push(m);
     else if (side > 0) near.right.push(m);
     else near.left.push(m);
@@ -5250,6 +5310,10 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(surf, 0, 0, w, h);
   rects = [];
+  sceneLight.map = torchLight(state);
+  sceneLight.w = state.width;
+  sceneLight.h = state.height;
+  sceneLight.mood = MOODS[state.dungeonTheme ?? 'dungeon'];
   // 먼 것부터 그린다
   const items: { z: number; draw: () => void }[] = [];
   const add = (x: number, y: number, draw: () => void): void => {
@@ -5338,7 +5402,15 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
     if (Math.abs(t.x - view.x) > 9 || Math.abs(t.y - view.y) > 9) return;
     const p = project(c, t.x, t.y);
     if (p === null || p.z > 9.5 || p.x < -p.unit || p.x > w + p.unit) return;
-    items.push({ z: p.z, draw: () => void occluded(ctx, c, p.x - p.unit * 0.5, p.x + p.unit * 0.5, p.z, () => drawTorch(ctx, p.x, p.foot - p.unit * 0.56, p.unit, now, i * 1.7, hell, torchOut(state, i))) });
+    const out = torchOut(state, i);
+    items.push({
+      z: p.z,
+      draw: () => {
+        const k = Math.max(0, Math.min(zbuf.length - 1, Math.floor((p.x / w) * zbuf.length)));
+        if (!out && zbuf[k] > p.z - 0.35) torchGlow(ctx, p.x, p.foot - p.unit * 0.56, p.unit, hell);
+        occluded(ctx, c, p.x - p.unit * 0.5, p.x + p.unit * 0.5, p.z, () => drawTorch(ctx, p.x, p.foot - p.unit * 0.56, p.unit, now, i * 1.7, hell, out));
+      },
+    });
   });
   for (const d of state.devices ?? []) {
     if (Math.abs(d.fx - view.x) > 8 || Math.abs(d.fy - view.y) > 8 || !lit(d.fx, d.fy)) continue;
@@ -5432,6 +5504,18 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   }
   items.sort((a, b) => b.z - a.z);
   for (const i of items) i.draw();
+  const air = torchLightFine(state);
+  drawMotes(ctx, {
+    theme: state.dungeonTheme ?? 'dungeon', x: view.x, y: view.y, now, soft, w, h,
+    at: (x, y) => {
+      const p = project(c, x, y);
+      if (p === null) return null;
+      const i = Math.floor((p.x / w) * zbuf.length);
+      return i >= 0 && i < zbuf.length && zbuf[i] < p.z ? null : p;
+    },
+    light: (x, y) => fineAt(air, x, y),
+  });
+  drawRim(ctx, w, h);
   drawAimMarks(ctx, now);
   drawCastFront(ctx, cv, soft, now);
   // 날아가는 화살과 마법
@@ -8019,11 +8103,13 @@ export function drawScene(ctx: Ctx, w: number, h: number, s: Scene, t: number, d
 }
 
 
-===== FILE: src/render/fpsGl.ts (384줄) =====
+===== FILE: src/render/fpsGl.ts (531줄) =====
 // 1인칭 벽 · 바닥 · 천장을 그래픽 칩(WebGL2)으로 그린다 (v7.6): 화면 해상도 그대로 또렷하게.
 // 세로줄마다의 벽 거리는 fps.ts가 셈해 넘겨주고(cols), 여기서는 점마다 색만 정한다. 색과 빛의 규칙은 fps.ts의 castRays와 같게 유지한다.
 // WebGL2가 없거나 느린 흉내(소프트웨어)뿐이면 false를 돌려주고, fps.ts가 예전 방식으로 그린다.
+import { MOODS } from './fpsMood';
 import { propImage } from './props';
+import { FINE_TOP, type FineLight } from './torches';
 
 export type GlTheme = 'dungeon' | 'castle' | 'inferno';
 
@@ -8048,8 +8134,10 @@ export interface GlView {
   flags: Uint8Array;
   ground: Uint8Array | undefined;
   walls: Uint8Array;
-  light: Float32Array;
-  /** 세로줄마다 8칸: 거리 · u · 종류(0 벽 1 문 2 금 간 벽) · 밝기 | 횃불 빛 · 구석 그늘 · u의 가로 변화 · 빈칸 */
+  light: FineLight;
+  /** 잔 요철과 얼룩까지 그린다 (느린 기기에서는 끈다) */
+  fine: boolean;
+  /** 세로줄마다 8칸: 거리 · u · 종류(0 벽 1 문 2 금 간 벽) · 밝기 | 횃불 빛 · 구석 그늘 · u의 가로 변화 · 벽을 따라 잰 자리 */
   cols: Float32Array;
 }
 
@@ -8072,8 +8160,14 @@ uniform vec4 uSize;   // rw rh hor ph
 uniform vec4 uEye;    // x y ca sa
 uniform vec4 uSide;   // px py gain pulse
 uniform vec4 uMisc;   // now(ms) hot W H
+uniform vec4 uMood;   // 던전 종류(0 지하 1 성 2 심연) · 안개 짙기 · 잔 요철 · 빛 지도 배율
+uniform vec3 uAmb;
+uniform vec3 uFire;
+uniform vec3 uFog;
 uniform float uLum[5];
+uniform float uMean[5];
 uniform float uTexN;
+uniform sampler2D uNoise;
 out vec4 frag;
 
 float hash(vec2 p) {
@@ -8082,10 +8176,10 @@ float hash(vec2 p) {
   h = (h ^ (h >> 13)) * 1274126177u;
   return float(h ^ (h >> 16)) / 4294967296.0;
 }
+// 미리 만들어 둔 잡티 그림(256칸)을 읽는다: 점마다 셈하면 휴대폰에 무겁다
 float noise(vec2 p) {
   vec2 i = floor(p), f = p - i;
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+  return textureLod(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 256.0, 0.0).r;
 }
 // 그림의 점보다 화면의 점이 더 촘촘할 만큼 가까우면 잔 돌결을 얹는다 (멀면 0)
 float grit(vec2 p, float texel) {
@@ -8094,17 +8188,26 @@ float grit(vec2 p, float texel) {
   float n = noise(p * 190.0) * 0.6 + noise(p * 410.0) * 0.4 - 0.5;
   return 1.0 + n * 0.26 * near;
 }
-vec3 tex(float layer, vec2 p, vec2 gx, vec2 gy) {
-  float texel = max(length(gx), length(gy)) * uTexN;
-  return textureGrad(uTex, vec3(p, layer), gx, gy).rgb * 255.0 * uLum[int(layer)] * grit(p, texel);
+// 돌 그림의 한 점 (0~1). 요철과 돌 틈도 이 값에서 잰다
+vec3 raw(float layer, vec2 p, vec2 gx, vec2 gy) { return textureGrad(uTex, vec3(p, layer), gx, gy).rgb; }
+vec3 stone(vec3 r, float layer, vec2 p, float texel) { return r * 255.0 * uLum[int(layer)] * (uMood.z > 0.5 ? grit(p, texel) : 1.0); }
+// 횃불 빛 (torches.ts의 촘촘한 빛 지도)
+float lightAt(vec2 p) { return textureLod(uLight, p / uMisc.zw, 0.0).r * uMood.w; }
+// 돌의 높낮이: 밝은 곳을 높은 곳으로 본다. 가까울 때만 셈한다
+const vec3 GRAY = vec3(0.35, 0.5, 0.15);
+vec2 slope(float layer, vec2 p, float o, float e, float texel) {
+  float lod = log2(max(1.0, texel));
+  return vec2(dot(textureLod(uTex, vec3(p + vec2(e, 0), layer), lod).rgb, GRAY), dot(textureLod(uTex, vec3(p + vec2(0, e), layer), lod).rgb, GRAY)) - o;
 }
-float lightAt(vec2 p) {
-  vec2 g = floor(p - 0.5);
-  if (g.x < 0.0 || g.y < 0.0 || g.x >= uMisc.z - 1.0 || g.y >= uMisc.w - 1.0) return 0.0;
-  vec2 f = p - 0.5 - g;
-  ivec2 i = ivec2(g);
-  return mix(mix(texelFetch(uLight, i, 0).r, texelFetch(uLight, i + ivec2(1, 0), 0).r, f.x), mix(texelFetch(uLight, i + ivec2(0, 1), 0).r, texelFetch(uLight, i + ivec2(1, 1), 0).r, f.x), f.y);
+// 빛이 오는 쪽을 보는 면은 밝고 등진 면은 어둡다
+float relief(vec2 s, vec2 toward, float power) { return clamp(1.0 - dot(s, toward) * power, 0.5, 1.6); }
+// 거리만큼 섞이는 안개. 횃불 곁의 안개는 불빛을 머금는다
+vec3 mist(vec3 c, float d, float L) {
+  float k = exp(-pow(d * uMood.y, 1.5));
+  return mix(uFog + uFire * L * 15.0, c, k);
 }
+// 돌 틈 (그림에서 어두운 줄): 심연에서는 이 사이로 불씨가 비친다
+float seam(float layer, float o) { return smoothstep(0.62, 0.3, o / uMean[int(layer)]); }
 ivec4 cell(ivec2 c) { return ivec4(texelFetch(uMap, c, 0) * 255.0 + 0.5); }
 bool inside(ivec2 c) { return c.x >= 0 && c.y >= 0 && c.x < int(uMisc.z) && c.y < int(uMisc.w); }
 
@@ -8121,6 +8224,7 @@ float corner(int m, vec2 f) {
   float q = 1.0 - e / 0.3;
   return 1.0 - 0.5 * q * q;
 }
+float oilAt(ivec2 c) { return inside(c) && cell(c).g == 3 ? 1.0 : 0.0; }
 float pitAt(ivec2 c) { return inside(c) && cell(c).g == 2 ? 1.0 : 0.0; }
 
 vec4 mark(int f, vec2 w, vec2 i, vec2 p) {
@@ -8165,17 +8269,59 @@ vec3 flat_(float x, float dy) {
   ivec2 c = ivec2(i);
   float l = min(1.25, 2.4 / (1.0 + d * d * 0.24));
   float k = (isFloor ? l * 1.3 : l * 0.62) * uSide.z;
-  float L = lightAt(w) * (isFloor ? 1.05 : 0.6) * uSide.z;
+  float L0 = lightAt(w);
+  float L = L0 * (isFloor ? 1.05 : 0.55) * uSide.z;
   float layer = 2.0;
   if (isFloor) {
     uint h = (uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u);
     layer = h % 20u < 12u ? 0.0 : 1.0;
   }
-  vec3 col = tex(layer, w, gx, gy) * vec3(k * 1.12 + L * 1.5, k + L * 0.92, k * 0.88 + L * 0.5);
-  if (!inside(c)) return col;
-  ivec4 m = cell(c);
-  if (m.b != 0) col *= mix(corner(m.b, p), 1.0, smoothstep(6.0, 7.0, d));
-  if (!isFloor) return col;
+  float ka = 1.0, kf = 1.0;
+  vec3 base = raw(layer, w, gx, gy);
+  float o = dot(base, GRAY);
+  float foot = max(length(gx), length(gy));
+  float texel = foot * uTexN;
+  if (uMood.z > 0.5 && isFloor && d < 4.6) {
+    vec2 s = slope(layer, w, o, max(1.6 / uTexN, foot), texel);
+    float near = 1.0 - smoothstep(3.0, 4.6, d);
+    // 내 등불은 눈 쪽에서 비스듬히, 횃불은 밝아지는 쪽에서 온다
+    vec2 eye = (uEye.xy - w) / max(0.4, d);
+    ka = mix(1.0, relief(s, eye, 2.3), near);
+    vec2 g = vec2(lightAt(w + vec2(0.34, 0)) - L0, lightAt(w + vec2(0, 0.34)) - L0);
+    kf = mix(1.0, relief(s, g / (length(g) + 0.05), 3.4), near);
+  }
+  vec3 col = stone(base, layer, w, texel) * (uAmb * k * 0.97 * ka + uFire * L * 1.15 * kf);
+  float shut = 1.0;
+  ivec4 m = inside(c) ? cell(c) : ivec4(0);
+  if (m.b != 0) {
+    shut = mix(corner(m.b, p), 1.0, smoothstep(6.0, 7.0, d));
+    col *= shut;
+  }
+  if (uMood.z > 0.5) {
+    // 넓은 얼룩: 같은 돌이 되풀이되는 티를 지운다
+    float big = noise(w * 0.62 + 3.0);
+    col *= 0.84 + 0.32 * big;
+    if (isFloor && uMood.x < 0.5) {
+      // 지하: 젖은 자리는 어둡고, 너머의 불빛이 어린다. 구석에는 이끼
+      float wet = smoothstep(0.56, 0.74, noise(w * 0.55 + 20.0));
+      float glint = lightAt(w + normalize(dir) * 1.1);
+      col = col * (1.0 - 0.32 * wet) + uFire * wet * glint * 20.0 * smoothstep(0.6, 2.4, d);
+      float moss = smoothstep(0.93, 0.68, shut) * smoothstep(0.35, 0.7, noise(w * 2.7));
+      col = mix(col, dot(col, vec3(0.36, 0.5, 0.14)) * vec3(0.78, 1.06, 0.52), 0.6 * moss);
+    } else if (isFloor && uMood.x < 1.5) {
+      // 성: 닳아 윤이 나는 돌
+      float glint = lightAt(w + normalize(dir) * 1.3);
+      col += uFire * glint * 11.0 * smoothstep(0.8, 3.0, d) * (0.5 + big);
+    } else if (isFloor) {
+      // 심연: 재가 쌓인 자리. 불씨 금은 벽 가까이에만 (붉은 칸과 헷갈리지 않게)
+      float ash = smoothstep(0.5, 0.8, noise(w * 0.8 + 40.0));
+      col = mix(col, vec3(dot(col, vec3(0.4, 0.45, 0.15))) * vec3(0.86, 0.8, 0.78), 0.42 * ash);
+      float hot = smoothstep(0.97, 0.7, shut) * seam(layer, o) * smoothstep(0.42, 0.7, noise(w * 1.1 + 70.0));
+      col += vec3(225, 74, 14) * hot * 0.7;
+    }
+  }
+  if (!inside(c)) return mist(col, d, L0);
+  if (!isFloor) return mist(col, d, L0);
   if (m.g == 2) {
     vec4 n = vec4(pitAt(c + ivec2(-1, 0)), pitAt(c + ivec2(1, 0)), pitAt(c + ivec2(0, -1)), pitAt(c + ivec2(0, 1)));
     vec4 e = mix(vec4(p.x, 1.0 - p.x, p.y, 1.0 - p.y), vec4(1), n);
@@ -8183,8 +8329,18 @@ vec3 flat_(float x, float dy) {
     float q = rim < 0.09 ? 0.75 : rim < 0.2 ? 0.28 * (1.0 - (rim - 0.09) / 0.11) : 0.0;
     col = col * q + vec3(3, 2, 4);
   } else if (m.g == 3) {
+    // 기름: 가장자리가 둥글고 들쭉날쭉한 웅덩이. 번들거리며 너머의 불빛이 어린다
+    vec4 n = vec4(oilAt(c + ivec2(-1, 0)), oilAt(c + ivec2(1, 0)), oilAt(c + ivec2(0, -1)), oilAt(c + ivec2(0, 1)));
+    vec4 e = mix(vec4(p.x, 1.0 - p.x, p.y, 1.0 - p.y), vec4(1), n);
+    vec2 r = max(vec2(0.42) - vec2(min(e.x, e.y), min(e.z, e.w)), 0.0);
+    float rim = 0.42 - length(r) + 0.17 * (noise(w * 3.1) - 0.5) + 0.05 * (noise(w * 9.0) - 0.5);
+    float on = smoothstep(0.05, 0.12, rim);
     float s = sin(w.x * 5.1 + sin(w.y * 3.7) * 1.6);
-    col = col * vec3(0.36, 0.32, 0.3) + vec3(10, 7, 6) + s * vec3(7, 5, 3);
+    float far = lightAt(w + normalize(dir) * 1.2);
+    vec3 oil = col * vec3(0.3, 0.27, 0.26) + vec3(8, 6, 6) + s * vec3(5, 4, 5) + uFire * far * (16.0 + 9.0 * s) * smoothstep(0.5, 3.0, d);
+    // 얇은 가장자리는 빛을 받아 테가 진다
+    oil += (uFire * L * 26.0 + uAmb * k * 9.0) * smoothstep(0.05, 0.1, rim) * (1.0 - smoothstep(0.1, 0.17, rim));
+    col = mix(col * mix(1.0, 0.72, smoothstep(-0.06, 0.05, rim)), oil, on);
   } else if (m.g == 1) {
     vec2 h = fract(p * 3.0) - 0.5;
     bool line = p.x < 0.04 || p.x > 0.96 || p.y < 0.04 || p.y > 0.96;
@@ -8194,7 +8350,9 @@ vec3 flat_(float x, float dy) {
       if (uMisc.y > 0.5 && !line) col.r += 150.0;
     }
   }
+  col = mist(col, d, L0);
   if (m.r != 0) {
+    // 위험한 칸과 스킬 칸은 안개에 묻히지 않는다
     vec4 a = mark(m.r, w, i, p);
     col = mix(col, a.rgb, a.a);
   }
@@ -8204,8 +8362,9 @@ vec3 flat_(float x, float dy) {
 vec3 wall(vec4 a, vec4 b, float dy, float hh) {
   float q = clamp(dy / hh + 0.5, 0.0, 1.0);
   float pad = 0.5 / uTexN;
-  float L = b.x;
-  vec3 lit = (a.w * vec3(1.5, 1.4, 1.28) + L * vec3(1.75, 1.1, 0.62)) * b.y;
+  // 불꽃은 벽 한가운데보다 조금 위에 걸린다: 위아래로도 둥글게 번진다
+  float up = q - 0.42;
+  float L = b.x <= 0.001 ? 0.0 : 1.0 / (1.0 / b.x + 2.9 * up * up);
   float af = q > 0.8 ? (q - 0.8) / 0.2 : q < 0.16 ? (0.16 - q) / 0.2 : 0.0;
   float m = 1.0 - 0.46 * af * af;
   float u = a.y;
@@ -8217,7 +8376,51 @@ vec3 wall(vec4 a, vec4 b, float dy, float hh) {
     float o = abs(u - zig);
     m *= o < wide || side < 0.012 || left < 0.01 ? 0.08 : o < wide + 0.03 ? 0.7 : 1.0;
   }
-  return tex(a.z > 0.5 && a.z < 1.5 ? 4.0 : 3.0, vec2(u, clamp(q, pad, 1.0 - pad)), vec2(b.z, 0), vec2(0, 1.0 / hh)) * lit * m;
+  float layer = a.z > 0.5 && a.z < 1.5 ? 4.0 : 3.0;
+  vec2 at = vec2(u, clamp(q, pad, 1.0 - pad));
+  vec2 gx = vec2(b.z, 0), gy = vec2(0, 1.0 / hh);
+  float ka = 1.0, kf = 1.0;
+  vec3 base = raw(layer, at, gx, gy);
+  float o = dot(base, GRAY);
+  float foot = max(abs(b.z), 1.0 / hh);
+  float texel = foot * uTexN;
+  if (uMood.z > 0.5 && a.x < 4.6) {
+    vec2 s = slope(layer, at, o, max(1.6 / uTexN, foot), texel);
+    float near = 1.0 - smoothstep(3.0, 4.6, a.x);
+    // 내 등불은 위에서, 횃불은 옆 줄이 밝아지는 쪽과 불꽃 높이에서 온다
+    ka = mix(1.0, relief(s, vec2(0, -0.8), 1.9), near);
+    int x = int(gl_FragCoord.x);
+    int step_ = max(2, int(uSize.x) / 90);
+    float r = texelFetch(uCols, ivec2(min(int(uSize.x) - 1, x + step_), 1), 0).x - texelFetch(uCols, ivec2(max(0, x - step_), 1), 0).x;
+    vec2 g = vec2(r * sign(b.z) * 5.0, -up * b.x * 2.4);
+    kf = mix(1.0, relief(s, g / (length(g) + 0.12), 3.0), near);
+  }
+  vec3 col = stone(base, layer, at, texel) * (uAmb * a.w * 1.22 * ka + uFire * L * 1.45 * kf) * b.y * m;
+  if (uMood.z > 0.5 && layer < 3.5) {
+    float s = b.w;
+    float big = noise(vec2(s * 0.8, q * 0.9 + 5.0));
+    col *= 0.84 + 0.32 * big;
+    if (uMood.x < 0.5) {
+      // 지하: 물이 흘러내린 자국과 아래쪽 이끼
+      float damp = smoothstep(0.45, 0.8, noise(vec2(s * 1.4 + 9.0, q * 0.7))) * (0.45 + 0.55 * noise(vec2(s * 11.0, q * 1.3)));
+      col *= 1.0 - 0.42 * damp * (1.0 - 0.5 * q);
+      float moss = smoothstep(0.52, 0.86, noise(vec2(s * 2.1, q * 2.4 + 30.0)) * 0.62 + (q - 0.5) * 0.72);
+      col = mix(col, dot(col, vec3(0.36, 0.5, 0.14)) * vec3(0.72, 1.06, 0.48), 0.62 * moss);
+    } else if (uMood.x < 1.5) {
+      // 성: 천장에서 내려온 검은 때와 바랜 돌
+      float drip = noise(vec2(s * 2.3, 14.0)) * 0.62 + noise(vec2(s * 9.0, q * 0.6 + 3.0)) * 0.38;
+      float soot = smoothstep(0.3, 0.95, drip + 0.42 - q * 0.8);
+      col *= 1.0 - 0.44 * soot;
+      col = mix(col, vec3(dot(col, vec3(0.34, 0.5, 0.16))) * vec3(0.92, 0.98, 1.1), 0.34 * smoothstep(0.5, 0.8, big));
+    } else {
+      // 심연: 돌 틈으로 비치는 불씨. 아래로 갈수록 많다
+      float place = smoothstep(0.46, 0.82, noise(vec2(s * 1.1 + 60.0, q * 1.3)) * 0.74 + q * 0.36);
+      float hot = seam(layer, o) * place;
+      col *= 1.0 - 0.34 * smoothstep(0.45, 0.85, noise(vec2(s * 2.6, q * 1.7 + 80.0)));
+      col += vec3(255, 108, 24) * hot * 1.15 + vec3(96, 24, 5) * place * 0.34;
+    }
+  }
+  return mist(col, a.x, L);
 }
 
 void main() {
@@ -8244,8 +8447,9 @@ interface Kit {
   light: WebGLTexture;
   theme: GlTheme | null;
   lum: Float32Array;
+  mean: Float32Array;
   texN: number;
-  lit: Float32Array | null;
+  lit: FineLight | null;
 }
 
 let canvas: HTMLCanvasElement | null = null;
@@ -8295,7 +8499,7 @@ function build(c: HTMLCanvasElement): Kit | null {
   gl.useProgram(prog);
   gl.bindVertexArray(gl.createVertexArray());
   const loc: Kit['loc'] = {};
-  for (const k of ['uTex', 'uCols', 'uMap', 'uLight', 'uSize', 'uEye', 'uSide', 'uMisc', 'uLum', 'uTexN']) loc[k] = gl.getUniformLocation(prog, k);
+  for (const k of ['uTex', 'uCols', 'uMap', 'uLight', 'uSize', 'uEye', 'uSide', 'uMisc', 'uMood', 'uAmb', 'uFire', 'uFog', 'uLum', 'uMean', 'uNoise', 'uTexN']) loc[k] = gl.getUniformLocation(prog, k);
   const make = (unit: number, kind: number): WebGLTexture => {
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -8308,7 +8512,26 @@ function build(c: HTMLCanvasElement): Kit | null {
     }
     return t;
   };
-  const k: Kit = { gl, loc, tex: make(0, gl.TEXTURE_2D_ARRAY), cols: make(1, gl.TEXTURE_2D), map: make(2, gl.TEXTURE_2D), light: make(3, gl.TEXTURE_2D), theme: null, lum: new Float32Array(5), texN: 512, lit: null };
+  const k: Kit = { gl, loc, tex: make(0, gl.TEXTURE_2D_ARRAY), cols: make(1, gl.TEXTURE_2D), map: make(2, gl.TEXTURE_2D), light: make(3, gl.TEXTURE_2D), theme: null, lum: new Float32Array(5), mean: new Float32Array(5), texN: 512, lit: null };
+  // 빛 지도는 점 사이를 부드럽게 잇는다
+  gl.activeTexture(gl.TEXTURE3);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  // 잡티 그림: 늘 같은 무늬가 나오게 정해진 수열로 채운다
+  const spots = new Uint8Array(256 * 256);
+  let seed = 20270101;
+  for (let i = 0; i < spots.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    spots[i] = seed >>> 24;
+  }
+  make(4, gl.TEXTURE_2D);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 256, 0, gl.RED, gl.UNSIGNED_BYTE, spots);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.uniform1i(loc.uNoise, 4);
   gl.uniform1i(loc.uTex, 0);
   gl.uniform1i(loc.uCols, 1);
   gl.uniform1i(loc.uMap, 2);
@@ -8344,9 +8567,11 @@ function loadTheme(k: Kit, theme: GlTheme, lum: (part: (typeof PARTS)[number]) =
     q.drawImage(c, 0, 0, S, S);
     const d = q.getImageData(0, 0, S, S).data;
     let sum = 0;
+    // 셰이더에서 돌 틈(평균보다 어두운 곳)을 가릴 때 쓴다
     for (let o = 0; o < d.length; o += 4) sum += d[o] * 0.35 + d[o + 1] * 0.5 + d[o + 2] * 0.15;
     // 밝기는 예전 타일 그림에 맞춘다 (fps.ts face와 같다)
     k.lum[i] = Math.max(0.35, Math.min(2.5, lum(PARTS[i]) / Math.max(1, sum / (S * S))));
+    k.mean[i] = Math.max(0.02, sum / (S * S) / 255);
     gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
   });
   gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
@@ -8360,6 +8585,7 @@ function loadTheme(k: Kit, theme: GlTheme, lum: (part: (typeof PARTS)[number]) =
   k.theme = theme;
   k.texN = n;
   gl.uniform1fv(k.loc.uLum, k.lum);
+  gl.uniform1fv(k.loc.uMean, k.mean);
   gl.uniform1f(k.loc.uTexN, n);
   return true;
 }
@@ -8394,12 +8620,17 @@ export function glDraw(v: GlView): HTMLCanvasElement | null {
   if (k.lit !== v.light) {
     k.lit = v.light;
     gl.activeTexture(gl.TEXTURE3);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, v.W, v.H, 0, gl.RED, gl.FLOAT, v.light);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, v.light.w, v.light.h, 0, gl.RED, gl.UNSIGNED_BYTE, v.light.data);
   }
   gl.uniform4f(k.loc.uSize, v.rw, v.rh, v.hor, v.ph);
   gl.uniform4f(k.loc.uEye, v.x, v.y, v.ca, v.sa);
   gl.uniform4f(k.loc.uSide, v.px, v.py, v.gain, v.pulse);
   gl.uniform4f(k.loc.uMisc, v.now % 5654867, v.hot ? 1 : 0, v.W, v.H);
+  const mood = MOODS[k.theme ?? 'dungeon'];
+  gl.uniform4f(k.loc.uMood, k.theme === 'castle' ? 1 : k.theme === 'inferno' ? 2 : 0, mood.thick, v.fine ? 1 : 0, FINE_TOP);
+  gl.uniform3f(k.loc.uAmb, ...mood.amb);
+  gl.uniform3f(k.loc.uFire, ...mood.fire);
+  gl.uniform3f(k.loc.uFog, ...mood.fog);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   return gl.isContextLost() ? null : canvas;
 }
@@ -8972,6 +9203,155 @@ function drawMarks(ctx: CanvasRenderingContext2D, now: number): void {
   }
   ctx.restore();
   marks = marks.filter((m) => now - m.at < 620);
+}
+
+
+===== FILE: src/render/fpsMood.ts (147줄) =====
+// 던전의 분위기 (v8.2): 던전마다 다른 빛깔과 안개, 떠다니는 먼지와 재, 부드러운 그림자, 화면 가장자리의 어둠.
+// 화면 전체의 밝기는 흔들지 않는다 (깜빡여 보인다).
+import { UI } from './layout';
+
+type Ctx = CanvasRenderingContext2D;
+export type MoodTheme = 'dungeon' | 'castle' | 'inferno';
+
+export interface Mood {
+  /** 내 둘레의 빛 (벽 · 바닥에 곱하는 빛깔) */
+  amb: readonly [number, number, number];
+  /** 횃불의 빛깔 */
+  fire: readonly [number, number, number];
+  /** 멀리 갈수록 섞이는 안개 (0~255) · 짙기 */
+  fog: readonly [number, number, number];
+  thick: number;
+  /** 어두운 곳에 선 몬스터에 덮는 빛깔 */
+  shade: string;
+  /** 떠다니는 것 */
+  mote: string;
+}
+
+export const MOODS: Readonly<Record<MoodTheme, Mood>> = {
+  // 눅눅한 지하: 따뜻한 횃불, 흙빛 안개
+  dungeon: { amb: [1.05, 1, 0.9], fire: [1.5, 0.96, 0.52], fog: [23, 20, 17], thick: 0.078, shade: '#0d0a08', mote: '#ffdfae' },
+  // 차가운 성: 달빛 같은 푸른 기운과 노란 촛불
+  castle: { amb: [0.95, 1.04, 1.22], fire: [1.4, 1.0, 0.6], fog: [24, 29, 42], thick: 0.079, shade: '#0c0f17', mote: '#cfdcff' },
+  // 불타는 심연: 붉은 열기
+  inferno: { amb: [1.14, 0.94, 0.86], fire: [1.62, 0.78, 0.36], fog: [46, 18, 11], thick: 0.082, shade: '#170a07', mote: '#ff8a3a' },
+};
+/** 거리 d의 것이 안개를 뚫고 보이는 정도 (fpsGl.ts의 clear와 같은 식) */
+export const clearAt = (m: Mood, d: number): number => Math.exp(-((d * m.thick) ** 1.5));
+
+// ---- 부드러운 점 하나 (먼지 · 재 · 그림자에 같이 쓴다) ---------------------------------
+
+const dots = new Map<string, HTMLCanvasElement>();
+function dot(color: string, hard: number): HTMLCanvasElement {
+  const key = `${color}:${hard}`;
+  const hit = dots.get(key);
+  if (hit !== undefined) return hit;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  if (g !== null) {
+    const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, color);
+    r.addColorStop(hard, `${color}b0`);
+    r.addColorStop(1, `${color}00`);
+    g.fillStyle = r;
+    g.fillRect(0, 0, 64, 64);
+  }
+  dots.set(key, c);
+  return c;
+}
+
+/** 발밑 그림자: 발이 닿는 곳은 짙고 가장자리는 흐리다 */
+export function softShadow(ctx: Ctx, x: number, y: number, rx: number, ry: number, a: number): void {
+  const d = dot('#000000', 0.45);
+  const was = ctx.globalAlpha;
+  ctx.globalAlpha = was * a;
+  ctx.drawImage(d, x - rx * 1.35, y - ry * 1.5, rx * 2.7, ry * 3);
+  ctx.globalAlpha = was * a * 0.8;
+  ctx.drawImage(d, x - rx * 0.7, y - ry * 0.8, rx * 1.4, ry * 1.6);
+  ctx.globalAlpha = was;
+}
+
+// ---- 떠다니는 먼지와 재 ------------------------------------------------------------
+
+/** 내 둘레 이만큼의 상자 안을 돈다 (칸) */
+const BOX = 9;
+const rnd = (n: number): number => {
+  const s = Math.sin(n * 91.7 + 47.3) * 43758.5453;
+  return s - Math.floor(s);
+};
+const wrap = (v: number): number => ((v % BOX) + BOX) % BOX;
+
+export interface MoteView {
+  theme: MoodTheme;
+  x: number;
+  y: number;
+  now: number;
+  soft: boolean;
+  w: number;
+  h: number;
+  /** 지도 위 한 점 → 화면. 벽 뒤나 화면 밖이면 null */
+  at: (x: number, y: number) => { x: number; z: number; foot: number; unit: number } | null;
+  /** 그 자리의 횃불 빛 (0~1.3) */
+  light: (x: number, y: number) => number;
+}
+
+/** 자리는 던전에 붙어 있어서, 걸으면 옆으로 흘러간다. 빛이 닿는 곳에서만 보인다 */
+export function drawMotes(ctx: Ctx, v: MoteView): void {
+  const hell = v.theme === 'inferno';
+  const n = (UI.touch ? 26 : 46) * (v.soft ? 0.5 : 1);
+  const img = dot(MOODS[v.theme].mote, 0.25);
+  const t = v.now / 1000;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < n; i++) {
+    const a = rnd(i);
+    const b = rnd(i + 100);
+    const c = rnd(i + 200);
+    const drift = v.soft ? 0.4 : 1;
+    const px = a * BOX + t * (0.05 + 0.06 * c) * drift + 0.16 * Math.sin(t * 0.5 + i);
+    const py = b * BOX + 0.16 * Math.cos(t * 0.43 + i * 2.1);
+    const wx = v.x + wrap(px - v.x) - BOX / 2;
+    const wy = v.y + wrap(py - v.y) - BOX / 2;
+    const p = v.at(wx, wy);
+    if (p === null || p.z < 0.7 || p.z > 6.5) continue;
+    // 재는 피어오르고 먼지는 천천히 가라앉는다
+    const life = (c + t * (hell ? 0.13 : 0.035) * drift) % 1;
+    const up = hell ? life : 1 - life;
+    const y = p.foot - p.unit * (0.06 + 0.86 * up);
+    if (p.x < -8 || p.x > v.w + 8 || y < 0 || y > v.h) continue;
+    const edge = Math.min(1, life * 6, (1 - life) * 6);
+    const lit = hell ? 0.55 + 0.45 * Math.min(1, v.light(wx, wy)) : Math.min(1, 0.1 + v.light(wx, wy) * 1.1);
+    const s = Math.max(1.6, p.unit * (hell ? 0.012 : 0.0085) * (0.6 + 0.8 * a));
+    ctx.globalAlpha = Math.min(1, edge * lit * (hell ? 0.85 : 0.5) * Math.min(1, (6.5 - p.z) / 2.5) * Math.min(1, (p.z - 0.7) * 1.6));
+    ctx.drawImage(img, p.x - s, y - s, s * 2, s * 2);
+  }
+  ctx.restore();
+}
+
+// ---- 화면 가장자리 ------------------------------------------------------------------
+
+let rim: HTMLCanvasElement | null = null;
+/** 가장자리를 살짝 어둡게 눌러 눈이 가운데로 모이게 한다. 휴대폰은 단추가 있어 더 옅다 */
+export function drawRim(ctx: Ctx, w: number, h: number): void {
+  if (rim === null) {
+    rim = document.createElement('canvas');
+    rim.width = 160;
+    rim.height = 90;
+    const g = rim.getContext('2d');
+    if (g === null) return;
+    g.scale(160 / 90, 1);
+    const r = g.createRadialGradient(45, 43, 24, 45, 43, 66);
+    r.addColorStop(0, 'rgba(4,3,5,0)');
+    r.addColorStop(0.55, 'rgba(4,3,5,0.22)');
+    r.addColorStop(1, 'rgba(4,3,5,0.85)');
+    g.fillStyle = r;
+    g.fillRect(0, 0, 90, 90);
+  }
+  const was = ctx.globalAlpha;
+  ctx.globalAlpha = UI.touch ? 0.5 : 0.72;
+  ctx.drawImage(rim, 0, 0, w, h);
+  ctx.globalAlpha = was;
 }
 
 
@@ -14903,7 +15283,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3120줄) =====
+===== FILE: src/render/lobby.ts (3122줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import { changeRect, drawChangeMark } from './faceUi';
@@ -15870,10 +16250,12 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
   const subSize = 11.5 * s;
   const subLines = r.h >= 66 * s ? wrap(ctx, c.sub, maxW, subSize, true, subMax).slice(0, 2) : [fit(ctx, c.sub, maxW, subSize, true, false, subMax)];
   const subPx = fontPx(subSize, subMax);
-  const titleY = subLines.length > 1 ? iy - titlePx * 0.62 : iy - titlePx * 0.42;
+  // 두 줄이면 제목과 두 줄이 서로 닿지 않게 한 덩어리로 가운데에 놓는다
+  const step = titlePx * 0.6 + subPx * 0.6 + 2;
+  const titleY = subLines.length > 1 ? iy - (step + subPx + 2) / 2 : iy - titlePx * 0.42;
   txt(ctx, fit(ctx, c.title, maxW, ts, true, true, titleMax), tx, titleY, ts, hov ? '#fff3d6' : T.goldHi, { bold: true, title: true, shadow: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: titleMax });
   if (subLines.length > 1) {
-    const subTop = titleY + titlePx * 0.72;
+    const subTop = titleY + step;
     subLines.forEach((ln, idx) => {
       txt(ctx, fit(ctx, ln, maxW, subSize, true, false, subMax), tx, subTop + idx * (subPx + 2), subSize, T.textSub, { bold: true, align: alignRight ? 'right' : 'left', baseline: 'middle', maxPx: subMax });
     });
@@ -21293,7 +21675,7 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
 }
 
 
-===== FILE: src/render/render.ts (1828줄) =====
+===== FILE: src/render/render.ts (1839줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { goalText } from '../sim/goals';
 import { fixJosa } from '../sim/josa';
@@ -22981,10 +23363,21 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (duel && !UI.touch) text(ctx, 'W A S D 걷기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · R 무기 교체 · 스킬 키를 누르고 있으면 맞는 칸이 보인다', w / 2, h - 26, 12, T.textDim, 'center');
-  else if (!UI.touch && L.hotbar !== null && info.spectating !== true) {
-    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 또는 화면 밀기로 돌기 · G 자동 탐험 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+  else if (!UI.touch && L.hotbar !== null && info.spectating !== true && showsKeys(state)) {
+    // 처음 몇 턴만: 뒤의 손과 바닥 위에서도 읽히게 어두운 띠를 깐다
+    const line = fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · G 자동 탐험', w - 60, 12, false, false, 13);
+    ctx.font = font(12, false, false, 13);
+    const tw = ctx.measureText(line).width + 28;
+    const y = L.hotbar.box.y - 27;
+    ctx.fillStyle = 'rgba(8,6,4,0.66)';
+    roundRect(ctx, w / 2 - tw / 2, y, tw, 22, 11);
+    ctx.fill();
+    txt(ctx, line, w / 2, y + 11.5, 12, 'rgba(240,228,198,0.86)', { align: 'center', baseline: 'middle', maxPx: 13 });
   }
 }
+
+/** PC 조작 안내 한 줄은 들어온 뒤 처음 몇 턴만 보인다 (그 뒤로는 단추에 적힌 키로 충분하다) */
+const showsKeys = (state: GameState): boolean => (state.turn?.n ?? 99) < 12;
 
 // ---- 종료 ------------------------------------------------------------------
 
@@ -26660,7 +27053,7 @@ export function fadeIn(ctx: CanvasRenderingContext2D, r: Rect, startedAt: number
 }
 
 
-===== FILE: src/render/torches.ts (120줄) =====
+===== FILE: src/render/torches.ts (217줄) =====
 // 던전 벽 횃불 (v4.2): 벽을 따라 일정한 간격으로 걸린다. 빛은 한 번만 계산해 두므로 화면이 깜빡이지 않는다.
 import { isBlockingTile } from '../sim/constants';
 import { litBraziers, torchesOf, torchOut } from '../sim/torch';
@@ -26673,6 +27066,17 @@ interface Cache {
   key: string;
   light: Float32Array;
 }
+
+/** 촘촘한 빛 지도: 한 칸을 FINE×FINE으로 나눈다. 값은 0~255 (255 = FINE_TOP) */
+export interface FineLight {
+  key: string;
+  data: Uint8Array;
+  w: number;
+  h: number;
+}
+export const FINE = 3;
+export const FINE_TOP = 1.5;
+const fines = new WeakMap<Uint8Array, FineLight>();
 
 const cache = new WeakMap<Uint8Array, Cache>();
 const REACH = 5;
@@ -26709,6 +27113,87 @@ function build(state: GameState): Cache {
   return { key: keyOf(state), light: out };
 }
 
+/** 횃불에서 나와 벽에 막히는 빛. 불꽃의 폭만큼 두 점에서 쏘아 그림자 끝이 부드럽다 */
+function buildFine(state: GameState): FineLight {
+  const W = state.width;
+  const H = state.height;
+  const w = W * FINE;
+  const h = H * FINE;
+  const shut = (x: number, y: number): boolean => x < 0 || y < 0 || x >= W || y >= H || isBlockingTile(state.tiles[y * W + x]);
+  const clear = (x0: number, y0: number, x1: number, y1: number): boolean => {
+    const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.24);
+    for (let i = 1; i < n; i++) if (shut(Math.floor(x0 + ((x1 - x0) * i) / n), Math.floor(y0 + ((y1 - y0) * i) / n))) return false;
+    return true;
+  };
+  const sum = new Float32Array(w * h);
+  const R = 6;
+  const list = [
+    ...torchesOf(state).filter((_, k) => !torchOut(state, k)).map((t) => ({ x: t.x, y: t.y, fx: t.fx, fy: t.fy, wall: true })),
+    ...litBraziers(state).map((i) => ({ x: (i % W) + 0.5, y: Math.floor(i / W) + 0.5, fx: i % W, fy: Math.floor(i / W), wall: false })),
+  ];
+  for (const t of list) {
+    // 벽에 걸린 불은 벽에서 조금 띄우고, 벽을 따라 두 점에서 비춘다
+    const nx = t.fx + 0.5 - t.x;
+    const ny = t.fy + 0.5 - t.y;
+    const nl = Math.hypot(nx, ny) || 1;
+    const lx = t.wall ? t.x + (nx / nl) * 0.16 : t.x;
+    const ly = t.wall ? t.y + (ny / nl) * 0.16 : t.y;
+    const ox = t.wall ? (-ny / nl) * 0.2 : 0.2;
+    const oy = t.wall ? (nx / nl) * 0.2 : 0;
+    for (let y = Math.max(0, (t.fy - R) * FINE); y < Math.min(h, (t.fy + R + 1) * FINE); y++) {
+      for (let x = Math.max(0, (t.fx - R) * FINE); x < Math.min(w, (t.fx + R + 1) * FINE); x++) {
+        const px = (x + 0.5) / FINE;
+        const py = (y + 0.5) / FINE;
+        const d = (px - lx) * (px - lx) + (py - ly) * (py - ly);
+        if (d > R * R || shut(Math.floor(px), Math.floor(py))) continue;
+        const seen = (clear(lx + ox, ly + oy, px, py) ? 0.5 : 0) + (clear(lx - ox, ly - oy, px, py) ? 0.5 : 0);
+        if (seen === 0) continue;
+        const end = 1 - d / (R * R);
+        sum[y * w + x] += seen * end * (1.12 / (1 + d * 0.95) + 0.3 / (1 + d * 0.16));
+      }
+    }
+  }
+  // 벽 속은 맞닿은 바닥의 빛으로 채운다 (벽 가까이가 어둡게 번지지 않게)
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = sum[y * w + x];
+      if (shut(Math.floor(x / FINE), Math.floor(y / FINE))) {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const X = x + dx;
+            const Y = y + dy;
+            if (X >= 0 && Y >= 0 && X < w && Y < h) v = Math.max(v, sum[Y * w + X] * (Math.max(Math.abs(dx), Math.abs(dy)) === 2 ? 0.9 : 1));
+          }
+        }
+      }
+      // 여러 불빛이 겹쳐도 하얗게 타지 않게 누른다
+      out[y * w + x] = Math.round((255 / FINE_TOP) * 1.4 * (1 - Math.exp(-v / 1.4)));
+    }
+  }
+  return { key: keyOf(state), data: out, w, h };
+}
+export function torchLightFine(state: GameState): FineLight {
+  let c = fines.get(state.tiles);
+  if (c === undefined || c.key !== keyOf(state)) {
+    c = buildFine(state);
+    fines.set(state.tiles, c);
+  }
+  return c;
+}
+/** 촘촘한 빛 지도의 한 점 */
+export function fineAt(f: FineLight, x: number, y: number): number {
+  const gx = Math.max(0, Math.min(f.w - 1.001, x * FINE - 0.5));
+  const gy = Math.max(0, Math.min(f.h - 1.001, y * FINE - 0.5));
+  const x0 = Math.floor(gx);
+  const y0 = Math.floor(gy);
+  const u = gx - x0;
+  const v = gy - y0;
+  const i = y0 * f.w + x0;
+  const d = f.data;
+  return (((d[i] * (1 - u) + d[i + 1] * u) * (1 - v) + (d[i + f.w] * (1 - u) + d[i + f.w + 1] * u) * v) * FINE_TOP) / 255;
+}
+
 const keyOf = (state: GameState): string => `${(state.doused ?? []).join(',')}:${litBraziers(state).join(',')}`;
 
 export function torchLight(state: GameState): Float32Array {
@@ -26736,7 +27221,6 @@ export function lightAtPos(light: Float32Array, W: number, H: number, x: number,
 /** 벽 받침과 불꽃. (x, y)는 불꽃 밑동, u는 한 칸의 화면 크기 */
 export function drawTorch(ctx: CanvasRenderingContext2D, x: number, y: number, u: number, now: number, seed: number, hell: boolean, out = false): void {
   const s = u * 0.12;
-  if (!out) glow(ctx, x, y, u, s, hell);
   const img = propImage('hands/torch_bracket.webp');
   if (img === null && !propPending('hands/torch_bracket.webp')) bracket(ctx, x, y, s);
   if (!out) drawFire(ctx, x, y, (img === null ? s : s * 1.35) * 2.5, now, seed, hell);
@@ -26748,15 +27232,21 @@ export function drawTorch(ctx: CanvasRenderingContext2D, x: number, y: number, u
   }
 }
 
-function glow(ctx: CanvasRenderingContext2D, x: number, y: number, u: number, s: number, hell: boolean): void {
+/** 불꽃 둘레의 번짐. 옆벽에 걸려도 반으로 잘리지 않게 횃불과 따로 그린다 */
+export function torchGlow(ctx: CanvasRenderingContext2D, x: number, y: number, u: number, hell: boolean): void {
+  const s = u * 0.12;
   // 불빛 번짐 (밝기는 늘 같다)
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const g = ctx.createRadialGradient(x, y - s * 0.8, 1, x, y - s * 0.8, u * 0.55);
-  g.addColorStop(0, hell ? 'rgba(255,96,40,0.42)' : 'rgba(255,170,80,0.4)');
-  g.addColorStop(1, 'rgba(255,120,30,0)');
+  const cy = y - s * 0.8;
+  const r = u * 0.95;
+  const g = ctx.createRadialGradient(x, cy, 1, x, cy, r);
+  g.addColorStop(0, hell ? 'rgba(255,110,46,0.5)' : 'rgba(255,186,96,0.46)');
+  g.addColorStop(0.18, hell ? 'rgba(255,84,30,0.24)' : 'rgba(255,150,62,0.22)');
+  g.addColorStop(0.5, hell ? 'rgba(255,70,20,0.07)' : 'rgba(255,128,44,0.065)');
+  g.addColorStop(1, 'rgba(255,110,30,0)');
   ctx.fillStyle = g;
-  ctx.fillRect(x - u * 0.6, y - u * 0.7, u * 1.2, u * 1.2);
+  ctx.fillRect(x - r, cy - r, r * 2, r * 2);
   ctx.restore();
 }
 
@@ -27362,7 +27852,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (696줄) =====
+===== FILE: src/render/turnMap.ts (697줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO } from '../sim/shove';
@@ -27914,7 +28404,8 @@ export function drawTurnLog(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (UI.touch && selectedMonster(state) !== null) return;
   const mw = UI.touch ? Math.min(230, w * 0.31) : Math.min(380, w * 0.32);
   const x = UI.touch ? 8 : 16;
-  const bottom = h - 110;
+  // PC: 처음 몇 턴은 조작 안내 띠가 있으니 그 위에 쌓는다
+  const bottom = h - 122;
   for (let i = 0; i < n; i++) {
     const l = logs[i];
     ctx.save();

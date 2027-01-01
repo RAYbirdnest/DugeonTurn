@@ -1685,10 +1685,21 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   }
 
   if (duel && !UI.touch) text(ctx, 'W A S D 걷기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · R 무기 교체 · 스킬 키를 누르고 있으면 맞는 칸이 보인다', w / 2, h - 26, 12, T.textDim, 'center');
-  else if (!UI.touch && L.hotbar !== null && info.spectating !== true) {
-    text(ctx, fit(ctx, 'W A S D 걷기 · Q E 또는 화면 밀기로 돌기 · G 자동 탐험 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · 몬스터를 누르면 고르고 바닥을 누르면 걸어간다', w - 40, 11, false, false, 12), w / 2, L.hotbar.box.y - 18, 11, 'rgba(236,224,194,0.52)', 'center', false, 12);
+  else if (!UI.touch && L.hotbar !== null && info.spectating !== true && showsKeys(state)) {
+    // 처음 몇 턴만: 뒤의 손과 바닥 위에서도 읽히게 어두운 띠를 깐다
+    const line = fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · G 자동 탐험', w - 60, 12, false, false, 13);
+    ctx.font = font(12, false, false, 13);
+    const tw = ctx.measureText(line).width + 28;
+    const y = L.hotbar.box.y - 27;
+    ctx.fillStyle = 'rgba(8,6,4,0.66)';
+    roundRect(ctx, w / 2 - tw / 2, y, tw, 22, 11);
+    ctx.fill();
+    txt(ctx, line, w / 2, y + 11.5, 12, 'rgba(240,228,198,0.86)', { align: 'center', baseline: 'middle', maxPx: 13 });
   }
 }
+
+/** PC 조작 안내 한 줄은 들어온 뒤 처음 몇 턴만 보인다 (그 뒤로는 단추에 적힌 키로 충분하다) */
+const showsKeys = (state: GameState): boolean => (state.turn?.n ?? 99) < 12;
 
 // ---- 종료 ------------------------------------------------------------------
 
