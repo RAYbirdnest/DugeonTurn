@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 c0efbb2 (v9.3.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 54개 · 21656줄
+# neon-context-01-sim.txt · 코드 기준 커밋 960d245 (v9.4.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 54개 · 21655줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -15321,7 +15321,7 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
 }
 
 
-===== FILE: src/sim/sim.ts (1376줄) =====
+===== FILE: src/sim/sim.ts (1373줄) =====
 import { stepRooms } from './rooms';
 import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
@@ -15909,7 +15909,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   ensureGoldPouch(state);
   // v5.0: 혼자 하는 던전은 세 층
   state.run = run ?? newRun('none', null);
-  baseLengths.set(state, state.phaseLengths);
+  state.baseLengths = state.phaseLengths;
   loadFloor(state, 1);
   state.phase = 'explore';
   // v3.0: 혼자 하는 던전은 턴제
@@ -15926,9 +15926,6 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   announceGoal(state);
   offerPact(state);
 }
-
-/** 원래 페이즈 길이 (층마다 줄여 쓴다) */
-const baseLengths = new WeakMap<GameState, number[]>();
 
 /** 층을 새로 만든다. 영웅 · 가방 · 처치 기록은 그대로 */
 function loadFloor(state: GameState, floor: number): void {
@@ -15965,7 +15962,7 @@ function loadFloor(state: GameState, floor: number): void {
   state.currentRoom = layout.roomOf[h.y * layout.width + h.x];
   if (state.currentRoom >= 0) state.rooms[state.currentRoom].entered = true;
   const speed = pct(TURN_PHASE_PCT, state.run?.mutator === 'crumble' ? 75 : 100);
-  state.phaseLengths = (baseLengths.get(state) ?? state.phaseLengths).map((v) => Math.max(TURN_TICKS * 10, pct(pct(v, speed), FLOOR_TIME_PCT[floor - 1])));
+  state.phaseLengths = (state.baseLengths ?? state.phaseLengths).map((v) => Math.max(TURN_TICKS * 10, pct(pct(v, speed), FLOOR_TIME_PCT[floor - 1])));
   populateDungeon(state);
   initPhases(state);
   placeTerrain(state);
@@ -20165,7 +20162,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1278줄) =====
+===== FILE: src/sim/types.ts (1280줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { PactHue, PactId } from './pacts';
@@ -21327,6 +21324,8 @@ export interface GameState {
   /** 현재 페이즈가 끝나는 틱 */
   phaseEndTick: number;
   phaseLengths: number[];
+  /** 층마다 줄이기 전의 페이즈 길이 (v9.4부터 판에 함께 저장한다) */
+  baseLengths?: number[];
   /** 저주의 안개 (원형 자기장) */
   fog: FogState;
   /** (미사용: 저주의 안개로 대체되어 0 유지) */

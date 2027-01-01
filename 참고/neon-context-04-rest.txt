@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 c0efbb2 (v9.3.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 9222줄
+# neon-context-04-rest.txt · 코드 기준 커밋 960d245 (v9.4.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9456줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -1134,7 +1134,7 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
 const MAX_ADV_LEVEL = 30;
 
 
-===== FILE: src/codex.ts (429줄) =====
+===== FILE: src/codex.ts (432줄) =====
 // 도감과 업적 (v6.4). 판에서 한 일(sim/deeds.ts)과 만난 것을 저장 데이터에 모은다. 화면은 render/codexUi.ts.
 import { GOALS, type GoalId } from './sim/goals';
 import { isRoomKind, ROOM_KINDS, type RoomKind } from './sim/rooms';
@@ -1457,8 +1457,11 @@ let told = new Set<string>();
 let open = false;
 
 /** 던전에 들어갈 때 */
-export function beginRecords(r: Records): void {
-  live = new Set();
+/** 이번 판에 처음 본 것 (이어하기에 함께 저장한다) */
+export const liveRecords = (): string[] => [...live];
+
+export function beginRecords(r: Records, seen: readonly string[] = []): void {
+  live = new Set(seen);
   told = new Set(FEATS.filter((f) => r.got.includes(f.id) || featDone(r, f)).map((f) => f.id));
   open = true;
 }
@@ -1571,7 +1574,7 @@ export function noteDuel(r: Records, o: { rank?: number; pvp?: boolean; shoved?:
 // - 오류가 1.5초 넘게 거의 매 프레임 이어지면(스스로 못 고치는 상태): 오류 화면(새로고침 · 다시 시도 · 오류 복사)을 띄우고 게임 진행을 멈춘다.
 // - 입력 처리 중 오류(window error)는 기록하고 알림 띠만 띄운다. 비동기 오류(unhandledrejection)는 네트워크 실패처럼 흔한 일이 많아 기록만 한다.
 // 저장은 여기서 하지 않는다: 오류가 난 상태를 저장하면 깨진 데이터가 남을 수 있다. 로비 데이터는 평소처럼 이미 저장돼 있고,
-// 던전 도중에 새로고침하면 시작할 때 '중단된 판' 정산이 평소대로 처리한다.
+// 혼자 하던 판이 여기서 멈추면 다시 켰을 때 들고 간 것을 돌려받고(runSave.ts의 spoilRun), 파티 판은 '중단된 판' 정산이 처리한다.
 import { FONT } from './render/layout';
 
 export interface CrashEntry {
@@ -1710,7 +1713,7 @@ export function drawCrash(ctx: CanvasRenderingContext2D, w: number, h: number, n
   ctx.fillText('문제가 생겨 게임을 잠시 멈췄습니다', w / 2, h / 2 - 70);
   ctx.fillStyle = '#c9bca4';
   ctx.font = `14px ${FONT}`;
-  ctx.fillText('로비에서 바꾼 것은 이미 저장돼 있습니다. 던전 도중이었다면 새로고침 후 평소처럼 정산됩니다.', w / 2, h / 2 - 36, w - 40);
+  ctx.fillText('로비에서 바꾼 것은 이미 저장돼 있습니다. 혼자 하던 던전이면 새로고침 후 들고 간 물건을 돌려받습니다.', w / 2, h / 2 - 36, w - 40);
   const last = log[log.length - 1];
   if (last !== undefined) {
     ctx.fillStyle = '#9c8f78';
@@ -2062,7 +2065,7 @@ export function openFaces(s: FaceSave | undefined, ids: readonly number[]): Face
 }
 
 
-===== FILE: src/goldSinks.ts (539줄) =====
+===== FILE: src/goldSinks.ts (544줄) =====
 // 골드 공방 (v0.64 완전체 — 4대 골드 소모처):
 // ① 장비 옵션 재감정: 최대 3회 (500G → 1,000G → 2,000G), 고유 스탯·유물 패시브·세트 유지
 // ② 출정 장비 보험: 부위별·일괄 가입(1판 유효), 던전 사망 시 가입 장비 각각 50% 확률로 창고 귀환
@@ -2275,6 +2278,11 @@ export function commitRunGoldSinks(gs: GoldSinksState, classId: InsureKey | null
 /** 이전 던전이 비정상 종료(창 닫기·새로고침)되어 정산되지 않은 보험·축복이 남아 있는지 */
 export function hasPendingInRunGoldSinks(gs: GoldSinksState): boolean {
   return gs.inRunInsurance.length > 0 || gs.inRunBlessing !== null;
+}
+
+/** 이을 수 없게 된 판: 보험과 축복을 정산하지 않고 되돌린다 (들고 간 것을 그대로 돌려받으므로) */
+export function undoRunGoldSinks(gs: GoldSinksState): GoldSinksState {
+  return { ...gs, inRunInsurance: [], inRunBlessing: null, ...(gs.inRunBlessing !== null ? { activeBlessing: gs.inRunBlessing, blessingCooldown: 0 } : {}) };
 }
 
 /** 던전 종료 시 정산: 사망 시 보험 장비 각 50% 회수 + 일반(비축복) 던전 완료 시 축복 재충전 -1 */
@@ -5888,7 +5896,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (2070줄) =====
+===== FILE: src/patchNotes.ts (2083줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5901,6 +5909,19 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '9.4.0',
+    date: '2027-01-01',
+    title: '이어하기',
+    items: [
+      '혼자 하는 던전은 한 턴마다 기기에 저절로 저장된다. 창이 닫히거나 휴대폰이 꺼져도 다시 켜면 그 턴부터 이어서 할 수 있다',
+      '다시 켜면 로비에서 하던 던전을 이어서 할지 묻는다. 포기하면 예전처럼 쓰러진 것으로 친다',
+      '늘 마지막 한 턴만 남는다. 앞으로 되돌릴 수 없고, 쓰러지거나 탈출하면 저장은 바로 지워진다',
+      '업데이트로 이어서 할 수 없게 된 판은 들고 간 장비와 가방을 창고로 돌려준다',
+      '하던 던전은 시작한 기기에서만 이어서 할 수 있다. 로그인하고 하던 던전은 같은 계정으로 로그인해야 한다',
+      '파티 던전은 예전과 같다. 도중에 창을 닫으면 쓰러진 것으로 친다',
+    ],
+  },
   {
     version: '9.3.0',
     date: '2027-01-01',
@@ -7960,7 +7981,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (586줄) =====
+===== FILE: src/profile.ts (607줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -7972,7 +7993,7 @@ import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
 import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
-import { clampOption, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
+import { clampOption, cloneItem, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
 import { bookOf, bookTitle, isReadableBookBase } from './sim/books';
 import { cleanAdventurers, emptyAdventurerSlots, fixLoadoutRules, type AdventurerSave, type AdventurerSlots } from './adventurer';
 import { ADV_SLOTS } from './sim/data';
@@ -8025,6 +8046,8 @@ export interface Profile {
   lastAdv?: number | null;
   /** 도감과 업적 (v6.4, codex.ts) */
   records?: Records;
+  /** 혼자 하던 판이 아직 끝나지 않았다 (v9.4, runSave.ts). 없으면 null: 서버 기록은 합쳐 쓰기라 지우는 대신 null을 넣는다 */
+  openRun?: { id: string; at: number; who: string } | null;
   /** 열어 둔 초상화와 본 광고 수 (v6.5, faces.ts). 전체 초기화에도 남긴다 */
   faces?: FaceSave;
 }
@@ -8266,6 +8289,7 @@ function migrate(raw: unknown): Profile | null {
   // 초상화가 상품이 되기 전부터 쓰던 것은 그대로 가진다. 그 뒤로는 가진 것만 쓴다
   p.faces = raw.faces !== undefined ? cleanFaces(raw.faces) : openFaces(undefined, p.adventurers.flatMap((a) => (a === null ? [] : [a.portrait])));
   p.adventurers = p.adventurers.map((a) => (a === null || ownsFace(p.faces, a.portrait, p.records?.got ?? []) ? a : { ...a, portrait: a.portrait % FREE_FACES.length }));
+  p.openRun = isObj(raw.openRun) && typeof raw.openRun.id === 'string' && raw.openRun.id.length <= 40 ? { id: raw.openRun.id, at: num(raw.openRun.at, 0), who: typeof raw.openRun.who === 'string' ? raw.openRun.who : '' } : null;
   const la = raw.lastAdv;
   p.lastAdv = typeof la === 'number' && Number.isInteger(la) && la >= 0 && la < ADV_SLOTS && p.adventurers[la] !== null ? la : null;
   return p;
@@ -8492,7 +8516,7 @@ function withCharLoadout(p: Profile, state: GameState, loadout: Partial<Record<E
 }
 
 /**
- * 입장 순간: 착용 장비와 가방(소모품 포함)은 위험에 노출된다. 도중에 창을 닫으면 사망과 같다.
+ * 입장 순간: 착용 장비와 가방(소모품 포함)은 위험에 노출된다. 혼자 하는 판은 창을 닫아도 이어서 할 수 있고(runSave.ts), 파티는 사망과 같다.
  * 창고에 남긴 것과 안전 주머니만 저장해 둔다.
  */
 /** 나이트메어 던전 입장비 (길잡이 고용). 파티원도 각자 낸다 */
@@ -8507,6 +8531,24 @@ export function onEnter(p: Profile, state: GameState): Profile {
     runs: p.runs + 1,
   };
 }
+
+/**
+ * 하던 판으로 돌아간다: 판이 끝나면 창고를 판이 들고 있던 것으로 덮어쓰므로, 지금 창고로 갈아 둔다.
+ * 그사이 로비에서 갈아입은 것도 창고로 옮겨 잃지 않게 한다.
+ */
+export function onResume(p: Profile, state: GameState): Profile {
+  const adv = state.hero.adv;
+  const worn = Object.values((adv !== undefined ? adventurerAt(p, adv.slot)?.loadout : p.loadouts[state.hero.classId]) ?? {});
+  const stash = compactStacks([...p.stash, ...worn]);
+  state.stashLeft = stash.map((it) => cloneItem(state, it));
+  return { ...p, stash, ...withCharLoadout(p, state, {}) };
+}
+
+/** 이을 수 없게 된 판: 들고 간 것을 창고로 돌려준다 */
+export const refundRun = (p: Profile, kit: readonly Item[]): Profile => ({ ...p, stash: compactStacks([...p.stash, ...kit]), openRun: null });
+
+/** 들고 들어간 장비와 가방 */
+export const kitOf = (state: GameState): Item[] => [...Object.values(equipmentOf(state)), ...state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold')];
 
 /**
  * 판이 끝났을 때: 탈출하면 장비 유지 + 가방(남은 소모품 포함)은 창고로 + 처치 수가 상인 의뢰에 반영된다.
@@ -8545,6 +8587,200 @@ export function onEnd(p0: Profile, state: GameState, extraXpPct = 0, signedIn = 
     escapes: p.escapes + 1,
     merchants: applyKills(merchants, state.kills),
   };
+}
+
+
+===== FILE: src/runSave.ts (192줄) =====
+// 이어하기 (v9.4): 혼자 하는 판을 턴마다 기기에 저장해 두었다가, 창이 닫혀도 그 턴부터 이어서 한다.
+// 저장은 늘 마지막 한 턴만 남기고, 판이 끝나면 바로 지운다. 난수도 함께 저장되므로 껐다 켜도 결과는 바뀌지 않는다.
+// 같은 판을 두 번 끝내지 못하게: 프로필의 openRun 번호와 같은 판만 잇고(서버 기록에도 남는다), 한 기기에서는 한 창만 잡는다.
+import { cleanItemList } from './profile';
+import { step } from './sim/sim';
+import type { GameState, Item } from './sim/types';
+
+/** 판의 모양이 크게 바뀌어 예전 저장을 이을 수 없게 되면 하나 올린다 (들고 간 것을 창고로 돌려준다) */
+const RUN_FORM = 1;
+const KEY = 'abyss.run';
+const KIT_KEY = 'abyss.run.kit';
+const BAD_KEY = 'abyss.run.bad';
+const LOCK = 'abyss-run';
+
+export interface RunMeta {
+  id: string;
+  /** 시작한 계정 (로그인 전이면 null) */
+  uid: string | null;
+}
+export interface SavedRun extends RunMeta {
+  /** 저장한 게임 버전 */
+  version: string;
+  /** 이번 판에 처음 본 것 (도감) */
+  live: string[];
+  /** 읽지 못했거나 이을 수 없으면 null */
+  state: GameState | null;
+  /** 들어갈 때 들고 간 것 */
+  kit: Item[];
+}
+
+// ---- 판을 글로 --------------------------------------------------------------------
+
+const TYPES = { Uint8Array, Int16Array, Int32Array } as const;
+type TypeName = keyof typeof TYPES;
+
+function pack(a: ArrayBufferView): { $: string; d: string } {
+  const u8 = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return { $: a.constructor.name, d: btoa(s) };
+}
+
+/** 지도처럼 큰 칸 배열은 짧은 글로 바꾼다 (모두 판의 맨 위 칸에 있다) */
+export function packState(state: GameState): string {
+  const out: Record<string, unknown> = { ...state, events: [] };
+  for (const [k, v] of Object.entries(out)) if (ArrayBuffer.isView(v)) out[k] = pack(v);
+  return JSON.stringify(out);
+}
+
+export function unpackState(raw: string): GameState | null {
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(o)) {
+      if (typeof v !== 'object' || v === null || !('$' in v) || !('d' in v)) continue;
+      const T = TYPES[(v as { $: string }).$ as TypeName];
+      if (T === undefined) return null;
+      const bin = atob((v as { d: string }).d);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      o[k] = new T(u8.buffer);
+    }
+    const s = o as unknown as GameState;
+    return s.hero !== undefined && s.turn !== undefined && Array.isArray(s.monsters) && s.tiles.length === s.width * s.height && s.phase === 'explore' ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---- 기기에 쓰고 읽기 ----------------------------------------------------------------
+
+/** 들어간 순간 한 번: 들고 간 것을 적어 둔다 (이을 수 없게 됐을 때 돌려준다) */
+export function keepKit(m: RunMeta, kit: readonly Item[]): void {
+  try {
+    window.localStorage.setItem(KIT_KEY, JSON.stringify({ ...m, kit }));
+  } catch {
+    // 자리가 없으면 keepRun도 실패하고, 그때 부른 쪽이 안다
+  }
+}
+
+/** 마지막 한 턴만 남긴다. 저장하지 못했으면 false */
+export function keepRun(m: RunMeta, state: GameState, version: string, live: readonly string[]): boolean {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify({ ...m, form: RUN_FORM, version, live, state: packState(state) }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function dropRun(): void {
+  try {
+    window.localStorage.removeItem(KEY);
+    window.localStorage.removeItem(KIT_KEY);
+    window.localStorage.removeItem(BAD_KEY);
+  } catch {
+    // 지울 것이 없다
+  }
+}
+
+/** 이 판을 그리거나 굴리다 오류로 멈췄다: 다시 켰을 때 잇지 않고 들고 간 것을 돌려준다 */
+export function spoilRun(id: string): void {
+  try {
+    window.localStorage.setItem(BAD_KEY, id);
+  } catch {
+    // 적지 못하면 평소처럼 잇는다
+  }
+}
+
+const obj = (raw: string | null): Record<string, unknown> | null => {
+  if (raw === null) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** 저장해 둔 판 (없으면 null) */
+export function readRun(version: string): SavedRun | null {
+  let run: Record<string, unknown> | null = null;
+  let kit: Record<string, unknown> | null = null;
+  let bad: string | null = null;
+  try {
+    run = obj(window.localStorage.getItem(KEY));
+    kit = obj(window.localStorage.getItem(KIT_KEY));
+    bad = window.localStorage.getItem(BAD_KEY);
+  } catch {
+    return null;
+  }
+  const head = run ?? kit;
+  if (head === null || typeof head.id !== 'string') return null;
+  const sameKit = kit !== null && kit.id === head.id;
+  const from = typeof run?.version === 'string' ? run.version : '';
+  let state = run !== null && run.form === RUN_FORM && typeof run.state === 'string' ? unpackState(run.state) : null;
+  // 그사이 게임이 바뀌었으면 몇 턴 굴려 보고 멀쩡할 때만 잇는다
+  if (state !== null && (bad === head.id || (from !== version && !runsFine(state)))) state = null;
+  return {
+    id: head.id,
+    uid: typeof head.uid === 'string' ? head.uid : null,
+    version: from,
+    live: Array.isArray(run?.live) ? run.live.filter((x): x is string => typeof x === 'string') : [],
+    state,
+    kit: sameKit ? cleanItemList(kit?.kit, 120) : [],
+  };
+}
+
+/** 베껴서 몇 턴 굴려 본다 */
+function runsFine(state: GameState): boolean {
+  try {
+    const s = structuredClone(state);
+    for (const cmd of [{ kind: 'wait' }, { kind: 'tact', action: 'basic' }, { kind: 'move', dir: 'left' }, { kind: 'move', dir: 'right' }, { kind: 'wait' }] as const) {
+      if (s.phase !== 'explore') break;
+      step(s, cmd);
+      if (!Number.isFinite(s.hero.hp) || !Number.isFinite(s.hero.maxHp)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---- 한 기기에서는 한 창만 --------------------------------------------------------------
+
+let letGo: (() => void) | null = null;
+
+/** 이 창이 판을 잡는다. 다른 창이 하고 있으면 false. 창이 닫히면 저절로 풀린다 */
+export function holdRun(): Promise<boolean> {
+  if (letGo !== null) return Promise.resolve(true);
+  const locks = (navigator as { locks?: LockManager }).locks;
+  if (locks === undefined) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    void locks
+      .request(LOCK, { ifAvailable: true }, (lock) => {
+        if (lock === null) {
+          resolve(false);
+          return undefined;
+        }
+        return new Promise<void>((free) => {
+          letGo = free;
+          resolve(true);
+        });
+      })
+      .catch(() => resolve(true));
+  });
+}
+
+export function freeRun(): void {
+  letGo?.();
+  letGo = null;
 }
 
 
