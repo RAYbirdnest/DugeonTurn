@@ -620,6 +620,8 @@ export interface Monster {
   stun: number;
   /** 재정비 남은 틱: 플레이어가 후퇴로 떼어 낸 상대. 쫓아오지 않고 다시 싸울 수 없다 */
   regroup: number;
+  /** 보스: 내 막기나 피하기에 큰 기술이 막혔다. 다음 한 턴은 숨을 고른다 */
+  winded?: boolean;
   /** 턴제: 나를 알아챘다 (깨어난 첫 턴은 알아채기만 한다) */
   noticed?: boolean;
   /** 아직 나를 모른다 (v5.0): 잠듦 · 지킴 · 순찰 / 보는 쪽 · 나를 못 본 턴 수 */
@@ -965,6 +967,8 @@ export interface TurnState {
   /** 이어지는 보스 공격의 가장 나쁜 결과 (0 피함 · 1 막음 · 2 맞음) */
   worst: number;
   n: number;
+  /** 준비 스킬을 쓴 턴 (한 턴에 한 번만 시간이 멈춘다) */
+  quickAt?: number;
   facing: Dir;
   winds: TurnWind[];
   hits: TurnHit[];

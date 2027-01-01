@@ -845,8 +845,13 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
       const kfa = h.sk;
       if (kfa !== undefined && (kfa.arrows ?? 0) > 0) {
         kfa.arrows = (kfa.arrows ?? 1) - 1;
-        for (const sid of h.classSkills ?? []) if (h.skillCds[sid] > 0 && sid !== 'bwRecover') h.skillCds[sid] = Math.max(0, h.skillCds[sid] - 10);
-        log(state, 'perk', `화살 회수: 스킬 쿨타임 -1초 (${kfa.arrows}번 남음)`);
+        if (hasMomentum(state)) {
+          gainMomentum(state, 1);
+          log(state, 'perk', `화살 회수: 기세 +1 (${kfa.arrows}번 남음)`);
+        } else {
+          for (const sid of h.classSkills ?? []) if (h.skillCds[sid] > 0 && sid !== 'bwRecover') h.skillCds[sid] = Math.max(0, h.skillCds[sid] - 10);
+          log(state, 'perk', `화살 회수: 스킬 쿨타임 -1턴 (${kfa.arrows}번 남음)`);
+        }
       }
       const opener = takeOpener(state, target);
       const artFx = beginArtifactAction(state);
@@ -1010,7 +1015,7 @@ function useHeroSkill(
   kfx.used = (kfx.used ?? 0) + 1;
   if ((kfx.frenzy ?? 0) > 0 && CLASS_SKILLS.mage.includes(id)) {
     h.skillCds[id] = 0;
-    const cost = Math.min(h.hp - 1, Math.max(1, pct(h.maxHp, 5)));
+    const cost = Math.min(h.hp - 1, Math.max(1, pct(h.maxHp, mo ? 3 : 5)));
     h.hp -= cost;
     perkPaidHp(state, cost);
     log(state, 'perk', `마나 폭주: 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '마나 폭주' } });
@@ -1232,6 +1237,9 @@ function skillSpecialBlock(state: GameState, enc: Encounter, id: SkillId): strin
   return null;
 }
 
+/** 저주 전이: 옮긴 디버프 하나마다 주는 피해 % */
+const CURSE_PCT = 90;
+
 /** 때리지 않는 고유 규칙. 처리했으면 true (전투가 끝났을 수도 있다) */
 function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first: Monster): boolean {
   const h = state.hero;
@@ -1297,6 +1305,8 @@ function skillSpecialNoHit(state: GameState, enc: Encounter, id: SkillId, first:
       for (const d of list) if (first.alive) debuffMonster(state, first, { kind: d.kind, ticks: d.ticks, power: d.power }, d.stacks ?? 1);
       h.debuffs = [];
       log(state, 'perk', `${s.name}: 디버프 ${list.length}개를 옮겼다`);
+      // 옮긴 저주가 터진다 (v9.5)
+      if (hasMomentum(state) && first.alive) heroStrike(state, enc, first, currentWeapon(h).damage, CURSE_PCT * list.length, 10, s.name, { dmgType: 'magic', pierceGuard: true });
       return true;
     }
     case 'rewind': {
@@ -1355,7 +1365,7 @@ function skillSpecialPre(state: GameState, enc: Encounter, id: SkillId, first: M
       const marks = (k.brands ?? {})[first.id] ?? [];
       if (k.brands !== undefined) delete k.brands[first.id];
       if (marks.length > 0) log(state, 'perk', `${s.name}: 낙인 ${marks.length}개 폭발`);
-      return { extra: marks.length * 100, mult: 100 };
+      return { extra: marks.length * 150, mult: 100 };
     }
     default:
       return { extra: 0, mult: 100 };
@@ -1375,7 +1385,7 @@ function skillSpecialPost(state: GameState, enc: Encounter, id: SkillId, first: 
     const other = marks.find((m) => m !== el);
     if (other !== undefined && first.alive && inCombat(state)) {
       (k.brands ??= {})[first.id] = marks.filter((m) => m !== other);
-      heroStrike(state, enc, first, w.damage, 80, 15, '원소 반응', { dmgType: 'magic', pierceGuard: true });
+      heroStrike(state, enc, first, w.damage, 120, 15, '원소 반응', { dmgType: 'magic', pierceGuard: true });
       if (inCombat(state) && first.alive) {
         cancelChecks(enc, first);
         first.combatGauge = 0;
@@ -1445,12 +1455,12 @@ function skillSpecialPost(state: GameState, enc: Encounter, id: SkillId, first: 
       }
       return;
     case 'focus':
-      k.focus = Math.min(5, (k.focus ?? 0) + 1);
-      if ((k.focus ?? 0) >= 5) {
+      k.focus = Math.min(3, (k.focus ?? 0) + 1);
+      if ((k.focus ?? 0) >= 3) {
         k.focus = 0;
         h.nextCrit = true;
-        log(state, 'perk', `${s.name}: 집중 5! 다음 공격 확정 치명타`);
-      } else log(state, 'perk', `${s.name}: 집중 ${k.focus}/5`);
+        log(state, 'perk', `${s.name}: 집중 3! 다음 공격 확정 치명타`);
+      } else log(state, 'perk', `${s.name}: 집중 ${k.focus}/3`);
       return;
     case 'arrows':
       k.arrows = 3;
@@ -1556,7 +1566,8 @@ function skillFxTick(state: GameState, enc: Encounter): void {
       const next = state.monsters[enc.leaderId];
       k.mark = next !== undefined && next.alive ? next.id : undefined;
       if (h.skillCds.bwMarkPrey > 0) h.skillCds.bwMarkPrey = 0;
-      log(state, 'perk', '표적 지정: 다음 표적으로 · 쿨타임 초기화');
+      gainMomentum(state, 2);
+      log(state, 'perk', `표적 지정: 다음 표적으로 · 쿨타임 초기화${hasMomentum(state) ? ' · 기세 +2' : ''}`);
     }
   }
 }
@@ -2399,6 +2410,7 @@ function turnEvade(state: GameState, m: Monster, label: string): boolean {
     h.combatGauge = Math.min(GAUGE_MAX, h.combatGauge + pct(GAUGE_MAX, 30));
   }
   log(state, 'monsterHit', `${defOf(state, m).name}: ${label} 회피!`);
+  if ((h.sk?.hawk ?? 0) > 0) gainMomentum(state, 1);
   if ((h.mods?.shadowDodge ?? 0) > 0) h.nextCrit = true;
   return true;
 }

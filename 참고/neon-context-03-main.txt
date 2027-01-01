@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 960d245 (v9.4.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8940줄
+# neon-context-03-main.txt · 코드 기준 커밋 c3d560a (v9.5.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 8945줄
 
 
-===== FILE: src/main.ts (8940줄) =====
+===== FILE: src/main.ts (8945줄) =====
 import { shovePath } from './sim/shove';
 import { isRealBoss } from './sim/boss';
 import { pushable } from './sim/terrain';
@@ -16,7 +16,7 @@ import { TRAITS } from './sim/squads';
 import { type BoonId, BOONS } from './sim/goals';
 import { assetUrl } from './render/assetUrl';
 import { MONSTERS } from './sim/data';
-import { costNow, costText, hasMomentum, momentumOf } from './sim/momentum';
+import { costNow, costText, hasMomentum, isQuick, momentumOf } from './sim/momentum';
 import { momentumHelp } from './render/momentumUi';
 import { hitPacts, pactArtUrl, pactStep } from './render/pactUi';
 import { PACT_FULL, PACT_KINDS, pactCount, PACTS } from './sim/pacts';
@@ -3311,6 +3311,8 @@ const GROUND_TIP: Readonly<Record<string, string>> = {
   tablet: '새긴 지도: 바라보고 읽으면 둘레와 계단이 지도에 표시됩니다',
   crack: '금 간 벽: 때리거나 걷어차면 무너진다. 뒤에 숨은 방이 있습니다',
   momentum: '기세: 기본 공격과 막기로 마름모를 모아 스킬에 씁니다. 다섯 칸이 가득 차면 다음 스킬이 폭발합니다. 마름모를 누르면 자세한 설명이 나와요',
+  quick: '「즉시」가 붙은 준비 스킬: 써도 시간이 흐르지 않습니다. 쓰고 나서 바로 공격하세요 (한 턴에 한 번)',
+  rest: '보스의 숨 고르기: 큰 기술을 막거나 피하면 보스가 한 턴 쉽니다. 이때 다가가 때리세요',
   calm: '적이 아직 나를 모른다. 등 뒤에서 치면 피해가 두 배입니다. 어두운 곳에서는 눈에 잘 띄지 않아요',
   shove: '밀쳐 내기: 큰 몬스터의 큰 기술에 맞으면 뒤로 밀려난다. 피하거나 막으면 버팁니다. 나도 적을 구덩이나 화로로 걷어찰 수 있어요',
   bossKick: '휘청이는 보스: 바로 앞에서 걷어차면 함께 달려들어 부딪힐 때까지 밀어붙입니다. 벽보다 화로 · 구덩이 · 기둥이 훨씬 아파요',
@@ -3364,6 +3366,9 @@ function terrainTips(): void {
   }
   // 보스가 처음 휘청일 때 한 번
   if (!seen.includes('bossKick') && state.monsters.some((m) => m.alive && m.active && isRealBoss(m) && pushable(m) && isVisible(state, m.x, m.y)) && tell('bossKick')) return;
+  // 보스의 큰 기술을 처음 받아 냈을 때 · 준비 스킬을 처음 쓸 수 있을 때 한 번
+  if (!seen.includes('rest') && state.monsters.some((m) => m.alive && m.winded === true && isVisible(state, m.x, m.y)) && tell('rest')) return;
+  if (!seen.includes('quick') && seen.includes('momentum') && state.turn.fighting && (h.classSkills ?? []).some((id) => isQuick(state, id)) && tell('quick')) return;
   // 처음으로 밀려날 뻔할 때 한 번
   if (!seen.includes('shove') && state.turn.winds.some((w) => shovePath(state, w) !== null) && tell('shove')) return;
   for (const q of state.sites) if (isRoomKind(q.kind) && Math.max(Math.abs(q.x - h.x), Math.abs(q.y - h.y)) <= 3 && isVisible(state, q.x, q.y) && tell('hall')) return;

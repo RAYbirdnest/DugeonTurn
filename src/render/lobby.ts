@@ -2112,7 +2112,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
 }
 
 /** 목록 칸 하나 (아이콘 · 이름 · 설명 · 오른쪽 위 꼬리표) */
-function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string, shape?: SkillId): void {
+function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string, shape?: SkillId, note = ''): void {
   rowPlate(ctx, r, { selected: on, accent: on ? color : undefined });
   const fs1 = (UI.compact ? 12 : 13) * s;
   const fs2 = (UI.compact ? 10 : 11) * s;
@@ -2136,8 +2136,24 @@ function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (i
   const sz = shape !== undefined ? isz : 0;
   if (shape !== undefined) drawShapeIcon(ctx, shape, { x: r.x + r.w - sz - 6 * s, y: r.y + (r.h - sz) / 2, w: sz, h: sz });
   const right = r.x + r.w - (sz > 0 ? sz + 14 * s : 8 * s);
-  if (two) txt(ctx, fit(ctx, desc, Math.max(30, right - 2 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
+  if (two) {
+    // 설명은 칸에 들어가는 만큼 여러 줄로 (v9.5)
+    const dw = Math.max(30, right - 2 * s - textX);
+    const lh = px2 + 2.5;
+    const n = Math.max(1, Math.floor((r.h - px1 - 9 * s) / lh));
+    const all = n > 1 ? wrap(ctx, desc, dw, fs2, false, m2) : [desc];
+    const lines = all.length > n ? [...all.slice(0, n - 1), all.slice(n - 1).join(' ')] : all;
+    lines.forEach((l, i) => txt(ctx, fit(ctx, l, dw, fs2, false, false, m2), textX, r.y + r.h - 5 * s - lh * (lines.length - i) + 2, fs2, T.textDim, { maxPx: m2 }));
+  }
   if (tag !== '') txt(ctx, tag, right, r.y + 4 * s, 10 * s, tagColor, { align: 'right', bold: true, maxPx: m2 });
+  if (note !== '' && two) {
+    // 이름 옆: 기세와 쿨타임
+    ctx.font = font(fs1, true, false, m1);
+    const nx = textX + ctx.measureText(name).width + 9 * s;
+    ctx.font = font(10 * s, true, false, m2);
+    const room = right - (tag !== '' ? ctx.measureText(tag).width + 8 * s : 0) - nx;
+    if (room > 40) txt(ctx, fit(ctx, note, room, fs2, false, false, m2), nx, r.y + 4 * s + (px1 - px2) / 2, fs2, '#e8c98a', { maxPx: m2 });
+  }
 }
 
 /** 마지막 줄: 서적 읽기 · 쪽 넘기기 */
@@ -2225,7 +2241,7 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
     const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${on && fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}${costText(sid)} · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub, sid);
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, sk.desc ?? '', tag, on, color, on ? T.ok : T.textSub, sid, costText(sid));
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }

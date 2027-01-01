@@ -36,7 +36,7 @@ const REACH: readonly number[] = [0, 1, 3, 5];
 const BASIC_DMG_PCT = 26;
 const HEAVY_DMG_PCT = 37;
 const BOSS_BASIC_DMG_PCT = 26;
-const BOSS_HEAVY_DMG_PCT = 36;
+const BOSS_HEAVY_DMG_PCT = 43;
 /** 예고 공격 재사용 대기 (예전 쿨타임의 %) */
 const HEAVY_CD_PCT = 80;
 /** 예고 공격을 고를 확률 % · 동시에 예고할 수 있는 수 */
@@ -131,7 +131,7 @@ const SET_TURNS = 20;
 /** 설치물: 피해 % · 무력화 · 이름 */
 const SET_BLOW: Record<TurnSet['kind'], { pct: number; rest: number; poise: number; id: SkillId; magic: boolean }> = {
   trap: { pct: 110, rest: 0, poise: 10, id: 'bwTrap', magic: false },
-  mine: { pct: 220, rest: 60, poise: 20, id: 'mgMine', magic: true },
+  mine: { pct: 260, rest: 70, poise: 20, id: 'mgMine', magic: true },
   sky: { pct: 360, rest: 60, poise: 30, id: 'bwSkyArrow', magic: false },
   axe: { pct: 110, rest: 100, poise: 10, id: 'axBoomerang', magic: false },
 };
@@ -1018,6 +1018,13 @@ function landWind(state: GameState, w: TurnWind): void {
   for (const { p, i } of order) if (isActive(p)) asSlot(state, i, () => resolveWind(state, w, covers));
 }
 
+/** 보스의 큰 기술에 그대로 맞은 영웅이 없다 (모두 벗어났거나 막았다): 보스가 한 턴 숨을 고른다 (v9.5) */
+function everyoneAnswered(state: GameState, w: TurnWind): boolean {
+  const safe = (x: number, y: number, guard: string): boolean => guard !== '' || !w.tiles.includes(y * state.width + x);
+  if (state.squad === null) return safe(state.hero.x, state.hero.y, state.turn?.guard ?? '');
+  return state.squad.every((p) => !isActive(p) || safe(p.hero.x, p.hero.y, p.turn.guard));
+}
+
 /** 싸움 시작 · 끝과 쉬는 회복 (영웅마다) */
 function settleFight(state: GameState): void {
   const t = state.turn;
@@ -1108,7 +1115,12 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     busy.add(w.monsterId);
     if (state.monsters[w.monsterId]?.alive === true) t.struck.push(...w.tiles);
     const by = state.monsters[w.monsterId];
+    const answered = isRealBoss(by) && w.more !== true && everyoneAnswered(state, w);
     landWind(state, w);
+    if (answered && by.alive && by.groggy <= 0) {
+      by.winded = true;
+      state.events.push({ type: 'perk', text: `${josa(defOf(state, by).name, '이', '가')} 숨을 고른다. 지금이 때릴 틈이다!` });
+    }
     t = state.turn;
     if (w.charge === true && by.alive && by.groggy === 0 && !allOver(state)) runCharge(state, by, w);
     if (w.burst === true && by.alive && !allOver(state)) burstOut(state, by, w);
@@ -1133,6 +1145,11 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   for (const m of order) {
     if (!m.alive) continue;
     if ((m.roleCd ?? 0) > 0) m.roleCd = (m.roleCd ?? 0) - 1;
+    if (m.winded === true) {
+      // 보스의 기술을 피하거나 막아 냈다: 한 턴 숨을 고른다
+      m.winded = undefined;
+      if (m.stun <= 0 && m.groggy <= 0) continue;
+    }
     if (m.regroup > 0) {
       // 연막 등으로 나를 놓쳤다: 길어야 8턴
       m.regroup = Math.max(0, Math.min(m.regroup, TURN_TICKS * 8) - TURN_TICKS);

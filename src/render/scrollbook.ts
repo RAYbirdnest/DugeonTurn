@@ -3,7 +3,7 @@
 import { effectiveCd } from '../sim/combat';
 import { TICK_MS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
-import { hasMomentum, momentumOf, skillCost } from '../sim/momentum';
+import { hasMomentum, momentumOf, quickSkill, skillCost } from '../sim/momentum';
 import type { GameState, Hero } from '../sim/types';
 import type { Rect } from './layout';
 import { drawCost } from './momentumUi';
@@ -31,6 +31,16 @@ function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: R
     ctx.fillStyle = 'rgba(0,0,0,0.62)';
     ctx.fillRect(r.x, r.y + r.h * (1 - ratio), r.w, r.h * ratio);
     txt(ctx, `${Math.ceil(left)}`, r.x + r.w / 2, r.y + r.h / 2 + 1, fs, '#ffffff', { align: 'center', baseline: 'middle', bold: true, shadow: true });
+  }
+  // 준비 주문: 왼쪽 위 모서리가 푸르다
+  if (!full && quickSkill(id)) {
+    const q = Math.max(6, r.w * 0.26);
+    ctx.fillStyle = '#9fe8ff';
+    ctx.beginPath();
+    ctx.moveTo(r.x + 1, r.y + 1);
+    ctx.lineTo(r.x + 1 + q, r.y + 1);
+    ctx.lineTo(r.x + 1, r.y + 1 + q);
+    ctx.fill();
   }
   if (!full) drawCost(ctx, r.x + r.w - 1, r.y + 1, skillCost(id), momentumOf(h), Math.max(2.4, r.w * 0.075), false);
   ctx.strokeStyle = hover ? T.goldHi : selected ? T.gold : 'rgba(185,160,255,0.45)';

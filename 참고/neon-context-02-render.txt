@@ -1,7 +1,7 @@
-# neon-context-02-render.txt · 코드 기준 커밋 960d245 (v9.4.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 69개 · 30638줄
+# neon-context-02-render.txt · 코드 기준 커밋 c3d560a (v9.5.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 69개 · 30674줄
 
 
-===== FILE: src/render/actButton.ts (231줄) =====
+===== FILE: src/render/actButton.ts (236줄) =====
 // 전투 단추 한 벌 (v8.5): 공격 · 스킬 · 막기 · 차기 · 교체 · 물약 · 지도 · 가방이 모두 같은 틀을 쓴다.
 // 그림이 칸을 채우고, 아래 띠에 이름, 왼쪽 위에 키, 오른쪽 위에 개수, 쓴 뒤에는 남은 턴만큼 어둠이 걷힌다.
 import { lookupIconKey, lookupItemImage, type ItemIconKey } from './itemImages';
@@ -30,6 +30,8 @@ export interface ActOpts {
   off?: boolean;
   /** 스킬에 드는 기세 · 지금 가진 기세 · 가득 차서 폭발한다 (v9.0) */
   cost?: { need: number; have: number; burst: boolean };
+  /** 준비 스킬: 쓰고도 시간이 흐르지 않는다 (v9.5) */
+  fast?: boolean;
   /** 둘레를 밝히는 빛깔 */
   ring?: string;
   /** 방금 다시 쓸 수 있게 됐다 1 → 0 */
@@ -202,7 +204,10 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
   }
   if (o.cost !== undefined) drawCost(ctx, r.x + r.w - 4, r.y + 4, o.cost.need, o.cost.have, Math.max(3.4, Math.min(5, r.h * 0.07)), o.cost.burst);
   if (o.count !== undefined) chip(ctx, o.count, r.x + r.w - 4, r.y + 4, 'right', off ? '#b0a080' : '#fff0c4', r.h);
-  if (!UI.touch && o.key !== undefined && o.key !== '') chip(ctx, o.key, r.x + 4, r.y + 4, 'left', T.goldHi, r.h);
+  const keyed = !UI.touch && o.key !== undefined && o.key !== '';
+  if (keyed) chip(ctx, o.key ?? '', r.x + 4, r.y + 4, 'left', T.goldHi, r.h);
+  // 준비 스킬: 시간이 흐르지 않는다
+  if (o.fast === true && cd <= 0) chip(ctx, '즉시', r.x + 4, r.y + 4 + (keyed ? fontPx(10, Math.max(8, Math.floor(r.h * 0.2))) + 6 : 0), 'left', short ? '#7d98a0' : '#9fe8ff', r.h);
   ctx.restore();
   if (!off) pressFx(ctx, r, RAD);
 }
@@ -3488,7 +3493,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (3035줄) =====
+===== FILE: src/render/fps.ts (3038줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { isRealBoss } from '../sim/boss';
@@ -5315,6 +5320,9 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
   } else if (isRealBoss(m) && pushable(m)) {
     label = `빈틈!${rushHint(state, m)}`;
     color = '#ffd24a';
+  } else if (m.winded === true) {
+    label = '숨 고르는 중 · 지금 때리자';
+    color = '#8ff0a8';
   } else if (m.regroup > 0) {
     label = '나를 놓침';
     color = '#7fd8ff';
@@ -16263,7 +16271,7 @@ export function fullscreenButton(w: number, where: 'lobby' | 'explore' | 'combat
 }
 
 
-===== FILE: src/render/lobby.ts (3175줄) =====
+===== FILE: src/render/lobby.ts (3191줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
 import { changeRect, drawChangeMark } from './faceUi';
@@ -18378,7 +18386,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
 }
 
 /** 목록 칸 하나 (아이콘 · 이름 · 설명 · 오른쪽 위 꼬리표) */
-function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string, shape?: SkillId): void {
+function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (ic: Rect) => boolean, name: string, desc: string, tag: string, on: boolean, color: string, tagColor: string, shape?: SkillId, note = ''): void {
   rowPlate(ctx, r, { selected: on, accent: on ? color : undefined });
   const fs1 = (UI.compact ? 12 : 13) * s;
   const fs2 = (UI.compact ? 10 : 11) * s;
@@ -18402,8 +18410,24 @@ function advListCell(ctx: CanvasRenderingContext2D, r: Rect, s: number, icon: (i
   const sz = shape !== undefined ? isz : 0;
   if (shape !== undefined) drawShapeIcon(ctx, shape, { x: r.x + r.w - sz - 6 * s, y: r.y + (r.h - sz) / 2, w: sz, h: sz });
   const right = r.x + r.w - (sz > 0 ? sz + 14 * s : 8 * s);
-  if (two) txt(ctx, fit(ctx, desc, Math.max(30, right - 2 * s - textX), fs2, false, false, m2), textX, r.y + r.h - px2 - 5 * s, fs2, T.textDim, { maxPx: m2 });
+  if (two) {
+    // 설명은 칸에 들어가는 만큼 여러 줄로 (v9.5)
+    const dw = Math.max(30, right - 2 * s - textX);
+    const lh = px2 + 2.5;
+    const n = Math.max(1, Math.floor((r.h - px1 - 9 * s) / lh));
+    const all = n > 1 ? wrap(ctx, desc, dw, fs2, false, m2) : [desc];
+    const lines = all.length > n ? [...all.slice(0, n - 1), all.slice(n - 1).join(' ')] : all;
+    lines.forEach((l, i) => txt(ctx, fit(ctx, l, dw, fs2, false, false, m2), textX, r.y + r.h - 5 * s - lh * (lines.length - i) + 2, fs2, T.textDim, { maxPx: m2 }));
+  }
   if (tag !== '') txt(ctx, tag, right, r.y + 4 * s, 10 * s, tagColor, { align: 'right', bold: true, maxPx: m2 });
+  if (note !== '' && two) {
+    // 이름 옆: 기세와 쿨타임
+    ctx.font = font(fs1, true, false, m1);
+    const nx = textX + ctx.measureText(name).width + 9 * s;
+    ctx.font = font(10 * s, true, false, m2);
+    const room = right - (tag !== '' ? ctx.measureText(tag).width + 8 * s : 0) - nx;
+    if (room > 40) txt(ctx, fit(ctx, note, room, fs2, false, false, m2), nx, r.y + 4 * s + (px1 - px2) / 2, fs2, '#e8c98a', { maxPx: m2 });
+  }
 }
 
 /** 마지막 줄: 서적 읽기 · 쪽 넘기기 */
@@ -18491,7 +18515,7 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
     const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${on && fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}${costText(sid)} · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub, sid);
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, sk.desc ?? '', tag, on, color, on ? T.ok : T.textSub, sid, costText(sid));
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }
@@ -25336,13 +25360,13 @@ function sounds(v: RunEndView, P: Plan, t: number): void {
 }
 
 
-===== FILE: src/render/scrollbook.ts (59줄) =====
+===== FILE: src/render/scrollbook.ts (69줄) =====
 // 마법사 스크롤북: 주문 고르기 휠과 장비칸 위 쿨타임 줄.
 // 휠은 화면 가운데에 펼치고, 가운데에서 주문 쪽으로 포인터를 옮기면 그 주문이 골라진다 (그리기·판정이 같은 배치를 쓴다).
 import { effectiveCd } from '../sim/combat';
 import { TICK_MS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
-import { hasMomentum, momentumOf, skillCost } from '../sim/momentum';
+import { hasMomentum, momentumOf, quickSkill, skillCost } from '../sim/momentum';
 import type { GameState, Hero } from '../sim/types';
 import type { Rect } from './layout';
 import { drawCost } from './momentumUi';
@@ -25370,6 +25394,16 @@ function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: R
     ctx.fillStyle = 'rgba(0,0,0,0.62)';
     ctx.fillRect(r.x, r.y + r.h * (1 - ratio), r.w, r.h * ratio);
     txt(ctx, `${Math.ceil(left)}`, r.x + r.w / 2, r.y + r.h / 2 + 1, fs, '#ffffff', { align: 'center', baseline: 'middle', bold: true, shadow: true });
+  }
+  // 준비 주문: 왼쪽 위 모서리가 푸르다
+  if (!full && quickSkill(id)) {
+    const q = Math.max(6, r.w * 0.26);
+    ctx.fillStyle = '#9fe8ff';
+    ctx.beginPath();
+    ctx.moveTo(r.x + 1, r.y + 1);
+    ctx.lineTo(r.x + 1 + q, r.y + 1);
+    ctx.lineTo(r.x + 1, r.y + 1 + q);
+    ctx.fill();
   }
   if (!full) drawCost(ctx, r.x + r.w - 1, r.y + 1, skillCost(id), momentumOf(h), Math.max(2.4, r.w * 0.075), false);
   ctx.strokeStyle = hover ? T.goldHi : selected ? T.gold : 'rgba(185,160,255,0.45)';
@@ -29683,7 +29717,7 @@ export function hitTrade(ui: TradeUi, info: TradeInfo, w: number, h: number, x: 
 }
 
 
-===== FILE: src/render/turnMap.ts (669줄) =====
+===== FILE: src/render/turnMap.ts (671줄) =====
 // 턴제 던전 화면 (v3.0): 칸 사이를 미끄러지는 움직임 · 예고 칸 · 피해 숫자 · 행동 버튼 · 전투 기록
 import { isRealBoss } from '../sim/boss';
 import { kickPath, PUSH_TO } from '../sim/shove';
@@ -29692,7 +29726,7 @@ import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
 import { CLASS_SKILLS, SKILLS, type SkillId, WEAPONS } from '../sim/data';
-import { bursts, costNow, momentumOf } from '../sim/momentum';
+import { bursts, costNow, isQuick, momentumOf } from '../sim/momentum';
 import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { TRAITS } from '../sim/squads';
@@ -30109,6 +30143,7 @@ export function drawTurnMonsterInfo(ctx: CanvasRenderingContext2D, state: GameSt
   const top = cy - r - 14;
   if (wind !== undefined) txt(ctx, `! ${wind.name}`, cx, top, 12, '#ffb090', { align: 'center', bold: true, shadow: true });
   else if (m.groggy > 0) txt(ctx, '그로기', cx, top, 12, '#ffd24a', { align: 'center', bold: true, shadow: true });
+  else if (m.winded === true) txt(ctx, '숨 고르는 중', cx, top, 12, '#8ff0a8', { align: 'center', bold: true, shadow: true });
   else if (m.stun > 0) txt(ctx, '기절', cx, top, 12, '#c9c9c9', { align: 'center', bold: true, shadow: true });
   else if (m.regroup > 0) txt(ctx, '놓침', cx, top, 12, '#7fd8ff', { align: 'center', bold: true, shadow: true });
 }
@@ -30159,7 +30194,7 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
       const cd = cdTurns(state, id);
       const need = costNow(state, id, CLASS_SKILLS.mage.includes(id));
       const hot = bursts(state, id);
-      actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cd, now), ...(need > 0 ? { cost: { need, have: momentumOf(h), burst: hot } } : {}), ...(hot && cd <= 0 ? { ring: '#ff9a48' } : {}) });
+      actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cd, now), ...(need > 0 ? { cost: { need, have: momentumOf(h), burst: hot } } : {}), ...(isQuick(state, id) && state.turn?.quickAt !== state.turn?.n ? { fast: true } : {}), ...(hot && cd <= 0 ? { ring: '#ff9a48' } : {}) });
     }
   };
   skill(B.skill1, equippedClassSkill(h, 0), '3');
@@ -30237,6 +30272,7 @@ export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: Ga
   const turns = (t: number | undefined): number => Math.ceil((t ?? 0) / TURN_TICKS);
   const tags: string[] = [];
   if (m.groggy > 0) tags.push(`그로기 ${turns(m.groggy)}턴`);
+  else if (m.winded === true) tags.push('숨 고르는 중');
   if ((b.regenTicks ?? 0) > 0) tags.push(`심장 재생 중 ${turns(b.regenTicks)}턴`);
   if ((b.vulnTicks ?? 0) > 0) tags.push(`취약 ${turns(b.vulnTicks)}턴`);
   if ((b.enrageTicks ?? 0) > 0) tags.push(`폭주 ${turns(b.enrageTicks)}턴`);

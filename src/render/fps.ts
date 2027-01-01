@@ -1824,6 +1824,9 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
   } else if (isRealBoss(m) && pushable(m)) {
     label = `빈틈!${rushHint(state, m)}`;
     color = '#ffd24a';
+  } else if (m.winded === true) {
+    label = '숨 고르는 중 · 지금 때리자';
+    color = '#8ff0a8';
   } else if (m.regroup > 0) {
     label = '나를 놓침';
     color = '#7fd8ff';

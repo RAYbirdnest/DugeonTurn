@@ -6,7 +6,7 @@ import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
 import { CLASS_SKILLS, SKILLS, type SkillId, WEAPONS } from '../sim/data';
-import { bursts, costNow, momentumOf } from '../sim/momentum';
+import { bursts, costNow, isQuick, momentumOf } from '../sim/momentum';
 import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { TRAITS } from '../sim/squads';
@@ -423,6 +423,7 @@ export function drawTurnMonsterInfo(ctx: CanvasRenderingContext2D, state: GameSt
   const top = cy - r - 14;
   if (wind !== undefined) txt(ctx, `! ${wind.name}`, cx, top, 12, '#ffb090', { align: 'center', bold: true, shadow: true });
   else if (m.groggy > 0) txt(ctx, '그로기', cx, top, 12, '#ffd24a', { align: 'center', bold: true, shadow: true });
+  else if (m.winded === true) txt(ctx, '숨 고르는 중', cx, top, 12, '#8ff0a8', { align: 'center', bold: true, shadow: true });
   else if (m.stun > 0) txt(ctx, '기절', cx, top, 12, '#c9c9c9', { align: 'center', bold: true, shadow: true });
   else if (m.regroup > 0) txt(ctx, '놓침', cx, top, 12, '#7fd8ff', { align: 'center', bold: true, shadow: true });
 }
@@ -473,7 +474,7 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
       const cd = cdTurns(state, id);
       const need = costNow(state, id, CLASS_SKILLS.mage.includes(id));
       const hot = bursts(state, id);
-      actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cd, now), ...(need > 0 ? { cost: { need, have: momentumOf(h), burst: hot } } : {}), ...(hot && cd <= 0 ? { ring: '#ff9a48' } : {}) });
+      actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cd, now), ...(need > 0 ? { cost: { need, have: momentumOf(h), burst: hot } } : {}), ...(isQuick(state, id) && state.turn?.quickAt !== state.turn?.n ? { fast: true } : {}), ...(hot && cd <= 0 ? { ring: '#ff9a48' } : {}) });
     }
   };
   skill(B.skill1, equippedClassSkill(h, 0), '3');
@@ -551,6 +552,7 @@ export function drawTurnBoss(ctx: CanvasRenderingContext2D, w: number, state: Ga
   const turns = (t: number | undefined): number => Math.ceil((t ?? 0) / TURN_TICKS);
   const tags: string[] = [];
   if (m.groggy > 0) tags.push(`그로기 ${turns(m.groggy)}턴`);
+  else if (m.winded === true) tags.push('숨 고르는 중');
   if ((b.regenTicks ?? 0) > 0) tags.push(`심장 재생 중 ${turns(b.regenTicks)}턴`);
   if ((b.vulnTicks ?? 0) > 0) tags.push(`취약 ${turns(b.vulnTicks)}턴`);
   if ((b.enrageTicks ?? 0) > 0) tags.push(`폭주 ${turns(b.enrageTicks)}턴`);
