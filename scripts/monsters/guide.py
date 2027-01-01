@@ -1,11 +1,13 @@
 """몬스터 옆 · 뒤 · 공격 그림의 밑그림 (제미나이에게 함께 보낸다).
 python3 scripts/monsters/guide.py <내보낼 폴더> [장 이름 …]
-<번호>_자세: 초록 칸에 자세만 보이는 단순한 몸 · <번호>_모습: 윗줄은 네 마리의 앞모습, 아랫줄은 이미 만든 고블린의 앞 · 옆 · 뒤 · 공격"""
+cells.py의 FOUR에 적힌 장은 한 장(<번호>_밑그림)으로 낸다: 맨 윗줄은 완성된 앞모습, 아래 세 줄은 자세만 보이는 몸.
+자세 본은 scripts/monsters/poses/<몬스터>_<모습>.webp가 있으면 그것을 쓴다.
+그 밖의 장은 <번호>_자세: 초록 칸에 자세만 보이는 단순한 몸 · <번호>_모습: 윗줄은 네 마리의 앞모습, 아랫줄은 이미 만든 고블린의 앞 · 옆 · 뒤 · 공격"""
 import os, sys
 import cv2, numpy as np
 from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-from cells import SHEETS
+from cells import FOUR, SHEETS, VIEWS
 M = os.path.join(HERE, '..', '..', 'public', 'assets', 'monsters'); S = 600; GREEN = (0, 255, 0)
 NAMES = {'castle1': '몬스터_성1', 'castle2': '몬스터_성2', 'inferno1': '몬스터_심연1', 'inferno2': '몬스터_심연2', 'boss1': '몬스터_보스1', 'boss2': '몬스터_보스2'}
 
@@ -33,6 +35,8 @@ def flat(p, color):
 
 def pose(kind, view, base):
     c = tint(kind); own = load(kind)
+    own_pose = os.path.join(HERE, 'poses', f'{kind}_{view}.webp')
+    if os.path.exists(own_pose): return body(np.asarray(Image.open(own_pose).convert('RGBA')).astype(np.float32) / 255, c, lo=.74, hi=1.06, steps=3)
     if view == 'back': return flat(own, c)
     if base == '@':
         p = own
@@ -45,7 +49,18 @@ def put(o, p, x, y, size):
     im = Image.fromarray((np.clip(p, 0, 1) * 255).astype(np.uint8), 'RGBA').resize((size, size), Image.LANCZOS); o.paste(im, (round(x), round(y)), im)
 
 
+def four(name, out):
+    """맨 윗줄에 완성된 앞모습, 아래로 옆 · 뒤 · 공격의 자세"""
+    o = Image.new('RGB', (S * 4, S * 4), GREEN); d = ImageDraw.Draw(o)
+    for i, (kind, side, atk) in enumerate(SHEETS[name]):
+        put(o, load(kind), i * S + 24, 24, S - 48)
+        for j, b in enumerate((side, '', atk)): put(o, pose(kind, VIEWS[j], b), i * S + 24, (j + 1) * S + 24, S - 48)
+    for i in range(1, 4): d.rectangle((i * S - 6, 0, i * S + 5, S * 4), fill='#000'); d.rectangle((0, i * S - 6, S * 4, i * S + 5), fill='#000')
+    o.save(os.path.join(out, NAMES[name] + '_밑그림.png'))
+
+
 def sheet(name, out):
+    if name in FOUR: return four(name, out)
     cells = SHEETS[name]; o = Image.new('RGB', (S * 4, S * 3), GREEN)
     for i, (kind, side, atk) in enumerate(cells):
         for j, (v, b) in enumerate((('side', side), ('back', ''), ('attack', atk))): put(o, pose(kind, v, b), i * S + 24, j * S + 24, S - 48)
