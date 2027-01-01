@@ -8,10 +8,10 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'); A =
 
 
 # ---- 모험가 전신: 초록 배경, 얼굴과 가슴은 지금 초상화 그대로, 아래는 자세만 보이는 사람 꼴 ----
-def bust(i):
-    im = cv2.imread(os.path.join(A, 'portraits', f'adv{i}.webp')); h, w = im.shape[:2]
-    m = np.full((h, w), cv2.GC_PR_BGD, np.uint8); m[:, :] = cv2.GC_BGD; cv2.ellipse(m, (w // 2, int(h * .27)), (int(w * .2), int(h * .24)), 0, 0, 360, cv2.GC_PR_FGD, -1)
-    cv2.ellipse(m, (w // 2, int(h * .86)), (int(w * .46), int(h * .46)), 0, 0, 360, cv2.GC_PR_FGD, -1); cv2.ellipse(m, (w // 2, int(h * .28)), (int(w * .1), int(h * .14)), 0, 0, 360, cv2.GC_FGD, -1); m[int(h * .62):, int(w * .25):int(w * .75)] = cv2.GC_FGD
+def bust(n, wide=0.0):
+    im = cv2.imread(os.path.join(A, 'portraits', n + '.webp')); h, w = im.shape[:2]
+    m = np.full((h, w), cv2.GC_PR_BGD, np.uint8); m[:, :] = cv2.GC_BGD; cv2.ellipse(m, (w // 2, int(h * .27)), (int(w * (.2 + wide)), int(h * (.24 + wide))), 0, 0, 360, cv2.GC_PR_FGD, -1)
+    cv2.ellipse(m, (w // 2, int(h * .86)), (int(w * .46), int(h * .46)), 0, 0, 360, cv2.GC_PR_FGD, -1); cv2.ellipse(m, (w // 2, int(h * .28)), (int(w * (.2 if wide else .1)), int(h * (.245 if wide else .14))), 0, 0, 360, cv2.GC_FGD, -1); m[int(h * .62):, int(w * .25):int(w * .75)] = cv2.GC_FGD
     cv2.grabCut(im, m, None, np.zeros((1, 65)), np.zeros((1, 65)), 6, cv2.GC_INIT_WITH_MASK)
     a = cv2.GaussianBlur((((m == 1) | (m == 3)) * 255).astype(np.uint8), (0, 0), 1.2); return Image.fromarray(np.dstack([cv2.cvtColor(im, cv2.COLOR_BGR2RGB), a]), 'RGBA')
 
@@ -34,15 +34,43 @@ def hero(i):
     limb(d, [(242, 1030), (238, 1210)], 96, BOOT); limb(d, [(384, 1030), (398, 1200)], 94, BOOT); d.ellipse((168, 1190, 292, 1270), fill=BOOT); d.ellipse((346, 1180, 480, 1260), fill=BOOT)
     # 몸통: 허리띠 아래로 내려오는 웃옷
     d.polygon([(190, 470), (410, 470), (430, 800), (372, 830), (300, 800), (232, 835), (170, 800)], fill=CLOTH); d.rectangle((186, 640, 416, 676), fill='#2e2016')
-    b = bust(i).resize((size, size), Image.LANCZOS)
+    b = bust(f'adv{i}').resize((size, size), Image.LANCZOS)
     arms = {0: [[(150, 420), (118, 560), (168, 660)], [(452, 420), (486, 570), (470, 720)]], 1: [[(158, 420), (116, 570), (176, 664)], [(440, 420), (480, 560), (424, 660)]], 2: [[(150, 420), (112, 560), (122, 720)], [(452, 420), (500, 540), (492, 650)]], 3: [[(158, 420), (120, 570), (136, 720)], [(442, 420), (480, 560), (396, 610)]]}[i]
     for P in arms: limb(d, P, 74, CLOTH); x, y = P[-1]; d.ellipse((x - 36, y - 32, x + 36, y + 40), fill=SKIN)
     im.paste(b, (cx - size // 2, top), b)
-    if i == 2: limb(ImageDraw.Draw(im), [(500, 470), (494, 700), (502, 1000), (498, 1240)], 30, '#8a6238'); ImageDraw.Draw(im).ellipse((474, 440, 528, 510), fill='#9a7044'); ImageDraw.Draw(im).ellipse((456, 622, 528, 694), fill=SKIN)
+    if i == 2: item(im, 'handaxe', 496, 800, 400, 180); ImageDraw.Draw(im).ellipse((456, 622, 528, 694), fill=SKIN)
     if i == 3: item(im, 'grimoire', 372, 612, 150, -8)
     if i == 0: item(im, 'longsword', 128, 820, 470, 186)
     if i == 1: item(im, 'dagger', 192, 742, 210, 192)
     return im
+
+
+def hero2(n):
+    W, H = 480, 1350; im = Image.new('RGB', (W, H), '#00ff00'); d = ImageDraw.Draw(im); cx = 240
+    CLOTH, LEG, BOOT, SKIN = {'warrior': ('#7d8187', '#6c7076', '#5a5e64', '#80848a'), 'barbarian': ('#6a4a30', '#4a3626', '#3a281a', '#c08a68'), 'rogue': ('#3e3344', '#2e2732', '#241e28', '#2a2230'), 'ranger': ('#4a5636', '#4a4030', '#3a2c1e', '#8a6a48'), 'mage': ('#28305a', '#222848', '#1c203a', '#d0a888')}[n]
+    limb(d, [(206, 720), (192, 930), (188, 1130)], 84, LEG); limb(d, [(276, 720), (300, 930), (316, 1120)], 82, LEG); limb(d, [(188, 1030), (186, 1210)], 90, BOOT); limb(d, [(310, 1030), (322, 1200)], 88, BOOT); d.ellipse((122, 1190, 238, 1270), fill=BOOT); d.ellipse((274, 1180, 398, 1260), fill=BOOT)
+    if n == 'mage': d.polygon([(150, 440), (330, 440), (392, 1230), (92, 1230)], fill=CLOTH)
+    else: d.polygon([(142, 440), (338, 440), (352, 800), (300, 830), (240, 800), (182, 835), (126, 800)], fill=CLOTH)
+    d.rectangle((140, 640, 344, 674), fill='#2e2016')
+    arms = {'warrior': [[(112, 400), (82, 550), (104, 700)], [(368, 400), (398, 550), (392, 690)]], 'barbarian': [[(108, 400), (72, 550), (88, 710)], [(372, 400), (412, 530), (370, 650)]], 'rogue': [[(122, 400), (86, 550), (92, 690)], [(358, 400), (394, 550), (388, 690)]], 'ranger': [[(122, 400), (86, 550), (88, 700)], [(358, 400), (398, 530), (396, 620)]], 'mage': [[(122, 400), (84, 530), (72, 620)]]}[n]
+    for P in arms: limb(d, P, 78 if n in ('warrior', 'barbarian') else 66, CLOTH); x, y = P[-1]; d.ellipse((x - 33, y - 30, x + 33, y + 38), fill=SKIN)
+    if n == 'warrior': item(im, 'longsword', 400, 950, 540, 180); item(im, 'kiteShield', 96, 800, 330)
+    if n == 'barbarian': item(im, 'greataxe', 366, 900, 560, 180)
+    if n == 'rogue': item(im, 'dagger', 84, 800, 230, 186); item(im, 'dagger', 398, 800, 230, 174)
+    if n == 'ranger': item(im, 'longbow', 404, 760, 860)
+    if n == 'mage': item(im, 'staff', 66, 830, 840)
+    d = ImageDraw.Draw(im)
+    if n in ('barbarian', 'ranger', 'mage'): x, y = arms[0 if n == 'mage' else 1][-1]; d.ellipse((x - 33, y - 30, x + 33, y + 38), fill=SKIN)
+    size = {'warrior': 330, 'barbarian': 330, 'rogue': 330, 'ranger': 340, 'mage': 410}[n]; b = bust(n, .08).resize((size, size), Image.LANCZOS); im.paste(b, (cx - size // 2, 110 if n != 'mage' else 90), b)
+    return im
+
+
+def heroes2(path):
+    o = Image.new('RGB', (2400, 1350))
+    for i, n in enumerate(('warrior', 'barbarian', 'rogue', 'ranger', 'mage')): o.paste(hero2(n), (i * 480, 0))
+    d = ImageDraw.Draw(o)
+    for i in range(1, 5): d.rectangle((i * 480 - 6, 0, i * 480 + 5, 1350), fill='#000')
+    o.save(path)
 
 
 def heroes(path):
@@ -99,9 +127,9 @@ def facilities(path):
     o.save(path)
 
 
-def faces(path):
-    o = Image.new('RGB', (2 * 620, 2 * 620))
-    for i in range(4): o.paste(Image.open(os.path.join(A, 'portraits', f'adv{i}.webp')).convert('RGB').resize((612, 612), Image.LANCZOS), ((i % 2) * 620 + 4, (i // 2) * 620 + 4))
+def faces(path, names, cols):
+    rows = math.ceil(len(names) / cols); o = Image.new('RGB', (cols * 520, rows * 520))
+    for i, n in enumerate(names): o.paste(Image.open(os.path.join(A, 'portraits', n + '.webp')).convert('RGB'), ((i % cols) * 520 + 4, (i // cols) * 520 + 4))
     o.save(path)
 
 
@@ -113,4 +141,7 @@ def style(path):
 
 
 if __name__ == '__main__':
-    out = sys.argv[1]; heroes(os.path.join(out, '로비_1_자세.png')); faces(os.path.join(out, '로비_2_얼굴.png')); facilities(os.path.join(out, '은신처_1_칸.png')); style(os.path.join(out, '은신처_2_그림체.png'))
+    out = sys.argv[1]; P = lambda n: os.path.join(out, n + '.png')
+    heroes(P('로비_1_자세')); faces(P('로비_2_얼굴'), ['adv0', 'adv1', 'adv2', 'adv3'], 2)
+    heroes2(P('로비_3_자세')); faces(P('로비_4_얼굴'), ['warrior', 'barbarian', 'rogue', 'ranger', 'mage'], 3)
+    facilities(P('은신처_1_칸')); style(P('은신처_2_그림체'))
