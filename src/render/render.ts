@@ -10,14 +10,12 @@ import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, WEAPONS } from '../sim/data';
 import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
-import { bagCapacity, bagCount, EQUIP_SLOTS, pouchGold, usedCells } from '../sim/inventory';
-import { hasSealedItem, settleVoidPouchesOnEnd } from '../sim/voidPouch';
-import { ITEM_BASES, itemTitle, itemValue, RARITIES, RARITY_COLOR } from '../sim/items';
+import { bagCapacity, bagCount, pouchGold, usedCells } from '../sim/inventory';
+import { ITEM_BASES, RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawFxLoop } from './fxSprites';
-import type { Dir, GameState, Item, MateView } from '../sim/types';
+import type { Dir, GameState, MateView } from '../sim/types';
 import { isVisible } from '../sim/vision';
-import { GUEST_END_BANNER, GUEST_MAX_LEVEL } from '../guestPolicy';
-import { exploreLayout, fontPx, inRect, MIN_TOUCH, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
+import { exploreLayout, fontPx, statusRowY, UI, type DPad, type Hotbar, type Rect } from './layout';
 import { button, fit, font, meter, noticeCover, panel, pressFx, roundRect, T, txt, type BtnKind } from './theme';
 import { DOWN_TURNS, mateViews, REVIVE_STEPS } from '../sim/party';
 import { extractTicks, isInFog, isInNextFog } from '../sim/phases';
@@ -811,10 +809,6 @@ function drawPartyTurn(ctx: CanvasRenderingContext2D, w: number, h: number, stat
   }
   txt(ctx, fit(ctx, `${label}${sec}`, bw - 16, 13, true), x + bw / 2, y + 13, 13, mine ? '#ffe9b0' : '#cfeaff', { align: 'center', bold: true, baseline: 'middle' });
   ctx.restore();
-}
-
-function valueOf(items: readonly Item[]): number {
-  return items.reduce((a, it) => a + itemValue(it), 0);
 }
 
 interface CarpetBounds {
@@ -1700,139 +1694,3 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
 
 /** PC 조작 안내 한 줄은 들어온 뒤 처음 몇 턴만 보인다 (그 뒤로는 단추에 적힌 키로 충분하다) */
 const showsKeys = (state: GameState): boolean => (state.turn?.n ?? 99) < 12;
-
-// ---- 종료 ------------------------------------------------------------------
-
-/** 판이 끝나고 받은 경험치 (결과 화면에 한 줄) */
-export interface RunXpView {
-  gained: number;
-  level: number;
-  leveledUp: boolean;
-  /** 새로 열린 퍽·칸 */
-  unlocked: string[];
-  /** 일일 보상 경험치 보너스(+50%)를 썼다 */
-  boosted: boolean;
-  /** 광고로 2배를 받았다 */
-  doubled: boolean;
-  /** 게스트 레벨 상한(Lv 5) 도달 여부 */
-  guestCapped?: boolean;
-  /** 이번 판에 이룬 업적과 도감 새 기록 (없으면 빈 글) */
-  news?: string;
-}
-
-/** 업적과 도감 소식 한 줄의 높이 */
-const newsH = (xp: RunXpView): number => (xp.news !== undefined && xp.news !== '' ? fontPx(13, 16) + 8 : 0);
-
-/** 결과 화면 패널 크기 (그리기와 누르기가 같은 계산을 쓴다) */
-function endPanel(
-  w: number,
-  h: number,
-  state: GameState,
-  xp: RunXpView | null | undefined,
-  signedIn = true,
-): { r: Rect; ph: number; xpH: number; guestH: number; loginBtn: Rect | null; shown: number; itemLh: number } {
-  const bagRaw = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
-  const vp = settleVoidPouchesOnEnd(bagRaw, state.phase !== 'dead');
-  const hasVoidLine = vp.preserved.length > 0 || (state.phase !== 'dead' && vp.keptPouches > 0);
-  const bag = state.phase === 'dead' ? bagRaw.filter((it) => !hasSealedItem(it)).length : bagRaw.length;
-  const itemLh = fontPx(13, 16) + 7;
-  const hasXpSub = xp !== undefined && xp !== null && (xp.unlocked.length > 0 || xp.guestCapped === true);
-  const xpH = xp !== undefined && xp !== null ? (hasXpSub ? fontPx(14, 17) + fontPx(12, 15) + 16 : fontPx(14, 17) + 10) + newsH(xp) : 0;
-  const guestH = signedIn ? 0 : UI.compact ? 64 : 68;
-  const maxPh = Math.max(240, h - 24);
-  const pw = Math.min(500, w - 20);
-  const headH = hasVoidLine ? 158 : 136;
-  const footH = 42;
-  const cap = Math.max(0, Math.floor((maxPh - headH - footH - xpH - guestH - 20) / itemLh));
-  const shown = Math.min(bag, Math.min(h < 480 ? 3 : 7, cap));
-  const ph = Math.min(maxPh, headH + shown * itemLh + (bag > shown ? 20 : 0) + xpH + guestH + footH);
-  const r: Rect = { x: (w - pw) / 2, y: Math.max(10, (h - ph) / 2), w: pw, h: ph };
-  let loginBtn: Rect | null = null;
-  if (!signedIn) {
-    const footY = r.y + ph - fontPx(13, 16) - 12;
-    const bh = UI.compact ? Math.max(32, MIN_TOUCH - 8) : 34;
-    const bw = Math.min(pw - 40, 270);
-    loginBtn = { x: r.x + (pw - bw) / 2, y: footY - bh - 8, w: bw, h: bh };
-  }
-  return { r, ph, xpH, guestH, loginBtn, shown, itemLh };
-}
-
-/** 비로그인 게스트 결과 화면의 'Google 로그인으로 기록 백업' 버튼 클릭 판정 */
-export function hitEndLogin(w: number, h: number, state: GameState, xp: RunXpView | null | undefined, signedIn: boolean, x: number, y: number): boolean {
-  if (signedIn) return false;
-  const P = endPanel(w, h, state, xp, false);
-  return P.loginBtn !== null && inRect(P.loginBtn, x, y);
-}
-
-/** 결과 화면: 탈출·사망 요약과 이번 판 경험치 */
-export function drawEndOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, footer?: string, xp?: RunXpView | null, signedIn = true): void {
-  const dead = state.phase === 'dead';
-  const farmedGold = pouchGold(state);
-  const bagRaw = state.bag.map((e) => e.item).filter((it) => it.baseId !== 'goldPouch' && it.baseId !== 'dungeonGold');
-  const vp = settleVoidPouchesOnEnd(bagRaw, !dead);
-  const bag = dead ? bagRaw.filter((it) => !hasSealedItem(it)) : bagRaw;
-  const pocket = state.pocket.map((e) => e.item);
-  const equipped = EQUIP_SLOTS.filter((s) => s !== 'pouch').map((s) => state.equipment[s]).filter((it): it is Item => it !== null);
-  const P = endPanel(w, h, state, xp, signedIn);
-  const shown = bag.slice(0, P.shown);
-  const xpH = P.xpH;
-  const ph = P.ph;
-  const r = P.r;
-  ctx.fillStyle = dead ? 'rgba(40,4,2,0.55)' : 'rgba(8,4,20,0.5)';
-  ctx.fillRect(0, 0, w, h);
-  panel(ctx, r, { accent: dead ? '#d0402a' : '#9a7aff', glow: true, tone: 'raised' });
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
-  ctx.clip();
-  const maxW = r.w - 24;
-  txt(ctx, dead ? '사망' : '탈출 성공', w / 2, r.y + 12, 28, dead ? '#ff7a6a' : '#c4b0ff', { align: 'center', bold: true, title: true, shadow: true, maxPx: 32 });
-  text(ctx, fit(ctx, state.endReason, maxW, 13, false, false, 16), w / 2, r.y + 52, 13, T.textSub, 'center', false, 16);
-  const goldNote = farmedGold > 0 ? (dead ? ` · 금화 ${farmedGold}G 소실` : ` · 획득 금화 +${farmedGold}G`) : '';
-  const head = dead
-    ? `잃은 것: 착용 장비 ${state.hero.lost?.gear ?? equipped.length}개 + 가방 ${state.hero.lost?.bag ?? bag.length}개 (가치 ${state.hero.lost?.value ?? valueOf(bag) + valueOf(equipped)})${goldNote}`
-    : `창고로: 가방 ${bag.length}개 (가치 ${valueOf(bag)})${goldNote} · 착용 장비 유지`;
-  text(ctx, fit(ctx, head, maxW, 14, true, false, 16), w / 2, r.y + 76, 14, dead ? '#ffb6a2' : '#e8dcff', 'center', true, 16);
-  if (pocket.length > 0) text(ctx, fit(ctx, `지킨 것: ${pocket.length}개 (가치 ${valueOf(pocket)})`, maxW, 13, true, false, 15), w / 2, r.y + 100, 13, T.arcane, 'center', true, 15);
-  const hasVoidLine = vp.preserved.length > 0 || (!dead && vp.keptPouches > 0);
-  if (hasVoidLine) {
-    const vNames = vp.preserved.map((it) => itemTitle(it)).join(', ');
-    const vLine = dead
-      ? `공허 주머니 소멸 · 창고 보존 ${vp.preserved.length}개 (${vNames})`
-      : vp.preserved.length > 0
-        ? `공허 주머니: 봉인 ${vp.preserved.length}개 창고 보관 · 주머니 ${vp.keptPouches}개 유지`
-        : `공허 주머니 ${vp.keptPouches}개 유지 (창고 보관)`;
-    text(ctx, fit(ctx, vLine, maxW, 12.5, true, false, 15), w / 2, r.y + 122, 12.5, '#dfb8ff', 'center', true, 15);
-  }
-  const listTop = r.y + (hasVoidLine ? 148 : 126);
-  shown.forEach((it, i) => {
-    ctx.save();
-    if (dead) ctx.globalAlpha = 0.45;
-    text(ctx, fit(ctx, itemTitle(it), maxW, 13, true, false, 16), w / 2, listTop + i * P.itemLh, 13, RARITY_COLOR[it.rarity], 'center', true, 16);
-    ctx.restore();
-  });
-  if (bag.length > shown.length) text(ctx, `외 ${bag.length - shown.length}개`, w / 2, listTop + shown.length * P.itemLh, 12, T.textDim, 'center', false, 14);
-  const footY = r.y + ph - fontPx(13, 16) - 12;
-  if (xp !== undefined && xp !== null) {
-    const nh = newsH(xp);
-    if (nh > 0) text(ctx, fit(ctx, xp.news ?? '', maxW, 13, true, false, 16), w / 2, footY - P.guestH - xpH - 6, 13, '#e8c0ff', 'center', true, 16);
-    const xy = footY - P.guestH - xpH - 6 + nh;
-    const tags = [dead ? '사망: 절반' : '탈출 +20%'];
-    if (xp.boosted) tags.push('일일 보너스 +50%');
-    const total = xp.gained;
-    const line = `경험치 +${total} (${tags.join(' · ')}) · ${state.hero.adv?.name ?? CLASSES[state.hero.classId].name} Lv ${xp.level}${xp.leveledUp ? ' 레벨 업!' : ''}`;
-    text(ctx, fit(ctx, line, maxW, 14, true, false, 17), w / 2, xy, 14, xp.leveledUp ? '#ffe27a' : T.goldHi, 'center', true, 17);
-    if (xp.guestCapped === true) {
-      text(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 30 해제`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#ffd27a', 'center', true, 15);
-    } else if (xp.unlocked.length > 0) {
-      text(ctx, fit(ctx, `새로 열림: ${xp.unlocked.join(' · ')}`, maxW, 12, true, false, 15), w / 2, xy + fontPx(14, 17) + 5, 12, '#bdf0a0', 'center', true, 15);
-    }
-  }
-  if (!signedIn && P.loginBtn !== null) {
-    const warnY = P.loginBtn.y - fontPx(11.5, 14) - 6;
-    text(ctx, fit(ctx, GUEST_END_BANNER, maxW, 11.5, true, false, 14), w / 2, warnY, 11.5, '#ffb8a0', 'center', true, 14);
-    button(ctx, P.loginBtn, 'G Google 로그인으로 기록 영구 백업', { kind: 'primary', size: 12.5, title: true });
-  }
-  text(ctx, fit(ctx, footer ?? (UI.touch ? '화면을 누르면 로비로' : 'R 또는 클릭: 로비로'), maxW, 13, true, false, 16), w / 2, footY, 13, T.goldHi, 'center', true, 16);
-  ctx.restore();
-}

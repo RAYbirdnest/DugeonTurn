@@ -165,8 +165,63 @@ export interface ChoiceOptions {
   title: string;
   lines?: string[];
   /** img: 왼쪽에 보일 그림 주소 */
-  choices: readonly { label: string; sub?: string; img?: string }[];
+  /** tone: 카드로 보일 때 그림 뒤의 빛깔 */
+  choices: readonly { label: string; sub?: string; img?: string; tone?: string }[];
   cancel: string;
+  /** 목록 대신 그림 카드를 나란히 놓는다 (서너 개일 때). 숫자 키로도 고른다 */
+  cards?: boolean;
+}
+
+/** 그림 카드를 나란히: 차례로 떠오르고, 가리키면 살짝 들린다 */
+function cardRow(box: HTMLElement, list: HTMLElement, choices: ChoiceOptions['choices'], low: boolean, done: (v: number | null) => void): void {
+  box.style.width = `min(${low ? 720 : 860}px,94vw)`;
+  box.style.alignItems = 'stretch';
+  (box.firstElementChild as HTMLElement).style.cssText += `;text-align:center;font-size:${low ? 18 : 24}px;padding:${low ? 0 : 4}px 0`;
+  list.style.gridTemplateColumns = `repeat(${window.innerWidth < 560 ? 2 : choices.length},1fr)`;
+  list.style.gap = low ? '8px' : '14px';
+  const px = low ? 64 : 104;
+  const keys = window.matchMedia('(hover: hover)').matches;
+  choices.forEach((c, i) => {
+    const tone = c.tone ?? '#e0b75a';
+    const b = document.createElement('button');
+    const plain = `radial-gradient(circle at 50% ${low ? 30 : 34}%, ${tone}38, ${tone}00 62%), linear-gradient(#332a1f,#14100b)`;
+    b.style.cssText = `position:relative;display:flex;flex-direction:column;align-items:center;gap:${low ? 3 : 8}px;padding:${low ? '8px 8px 10px' : '20px 14px 18px'};text-align:center;background:${plain};color:#fff1d8;border:1.5px solid ${tone}88;border-radius:8px;cursor:pointer;transition:transform .14s ease-out,border-color .14s;touch-action:manipulation`;
+    if (c.img !== undefined) {
+      const pic = document.createElement('img');
+      pic.src = c.img;
+      pic.alt = '';
+      pic.draggable = false;
+      pic.style.cssText = `width:${px}px;height:${px}px;object-fit:contain;pointer-events:none`;
+      b.appendChild(pic);
+    }
+    const l = document.createElement('span');
+    l.textContent = c.label;
+    l.style.cssText = `font-size:${low ? 15.5 : 19}px;font-weight:700;color:#f6dc96;font-family:"Gowun Batang","Batang",serif`;
+    b.appendChild(l);
+    if (c.sub !== undefined) {
+      const sub = document.createElement('span');
+      sub.textContent = fixJosa(c.sub);
+      sub.style.cssText = `font-size:${low ? 11.5 : 13.5}px;line-height:1.45;color:#d6c8a8;word-break:keep-all`;
+      b.appendChild(sub);
+    }
+    if (keys) {
+      const k = document.createElement('span');
+      k.textContent = String(i + 1);
+      k.style.cssText = 'position:absolute;left:8px;top:7px;min-width:20px;height:20px;line-height:20px;font-size:12px;font-weight:700;color:#cbb98e;background:#00000066;border:1px solid #6b5337;border-radius:4px';
+      b.appendChild(k);
+    }
+    const lift = (on: boolean): void => {
+      b.style.transform = on ? 'translateY(-5px)' : '';
+      b.style.borderColor = on ? tone : `${tone}88`;
+    };
+    b.onpointerenter = (e) => e.pointerType === 'mouse' && lift(true);
+    b.onpointerleave = () => lift(false);
+    b.onfocus = () => lift(true);
+    b.onblur = () => lift(false);
+    b.onclick = () => done(i);
+    list.appendChild(b);
+    b.animate([{ opacity: 0, translate: '0 22px' }, { opacity: 1, translate: '0 0' }], { duration: 260, delay: 60 + i * 70, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' });
+  });
 }
 
 /** 여러 개 중 하나 고르기 (v1.0 모험가 처음 무기). 고른 번호, 취소·Esc·바깥 누르기면 null */
@@ -201,6 +256,11 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
         e.preventDefault();
         done(null);
       }
+      const n = Number(e.key);
+      if (opts.cards === true && !e.repeat && n >= 1 && n <= opts.choices.length) {
+        e.preventDefault();
+        done(n - 1);
+      }
     };
     window.addEventListener('keydown', onKey, true);
     // 가로로 눕힌 휴대폰: 두 줄로 나란히 놓아 한 화면에 담는다
@@ -213,7 +273,8 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     const list = document.createElement('div');
     list.style.cssText = `display:grid;flex-shrink:0;gap:8px;grid-template-columns:${low ? '1fr 1fr' : '1fr'}`;
     box.appendChild(list);
-    opts.choices.forEach((c, i) => {
+    if (opts.cards === true) cardRow(box, list, opts.choices, low, done);
+    else opts.choices.forEach((c, i) => {
       const b = document.createElement('button');
       b.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:8px 12px;text-align:left;background:linear-gradient(#3b3125,#221b14);color:#fff1d8;border:1.2px solid #6b5337;border-radius:5px';
       if (c.img !== undefined) {
@@ -243,6 +304,7 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     const cancel = document.createElement('button');
     cancel.textContent = opts.cancel;
     cancel.style.cssText = 'align-self:flex-end;flex-shrink:0;min-width:110px;min-height:44px;margin-top:4px;font-size:15px;font-weight:700;background:linear-gradient(#3b3125,#221b14);color:#ecdfbe;border:1.2px solid #6b5337;border-radius:5px';
+    if (opts.cards === true) cancel.style.alignSelf = 'center';
     cancel.onclick = () => done(null);
     box.appendChild(cancel);
     wrap.appendChild(box);
