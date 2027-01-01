@@ -386,6 +386,8 @@ export interface SkillFx {
   /** 맹약: 기세 폭발로 치는 중 · 첫 공격을 막았다 · 한 번 사라졌다 */
   bursting?: boolean;
   warded?: boolean;
+  /** 이 싸움에서 적이 뛰어온다고 알렸다 (v9.2) */
+  chased?: boolean;
   vanished?: boolean;
 }
 
@@ -593,6 +595,10 @@ export interface Monster {
   alive: boolean;
   /** 직전 틱에 플레이어에게 보였는지 (기습 판정용) */
   seen: boolean;
+  /** 멀리서 화살을 맞았다 (v9.2, reach.ts): 다음 차례에 숨는다 · 마지막으로 숨은 턴 · 웅크린 마지막 턴 */
+  shy?: boolean;
+  hid?: number;
+  duck?: number;
   /** 걷어차여 더 아프게 맞는 마지막 턴 (맹약 「발자국」) */
   soft?: number;
   hp: number;
@@ -920,6 +926,8 @@ export interface TurnState {
   /** 맹약 (v9.1): 이 행동 전에 서 있던 칸 · 이 턴에는 아무도 듣지 못한다 · 행동이 끝난 뒤 터질 것 · 이번 턴에 밀쳐 냈다 */
   was?: number;
   hush?: boolean;
+  /** 활이나 석궁으로 쏘는 중 (v9.2) */
+  shot?: boolean;
   blasts?: { x: number; y: number; power: number; label: string; hue: PactHue; burn?: boolean }[];
   braced?: boolean;
   actor?: number;
@@ -929,7 +937,7 @@ export interface TurnState {
   sets?: TurnSet[];
   /** 이번에 쓴 스킬 · 이번 턴에 터진 설치물 (화면용) */
   cast?: TurnCast;
-  sprung?: { kind: TurnSet['kind'] | 'pact'; at: number; tiles: number[]; hue?: PactHue }[];
+  sprung?: { kind: TurnSet['kind'] | 'pact' | 'toss'; at: number; tiles: number[]; hue?: PactHue; from?: number }[];
   /** 이번 턴에 휘청이는 보스를 밀어붙였다 (화면용): 함께 나아간 칸 수 · 부딪힌 칸 (없으면 -1) */
   rush?: { id: number; n: number; at: number };
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */

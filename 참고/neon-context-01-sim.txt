@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 4d15c86 (v9.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 53개 · 21409줄
+# neon-context-01-sim.txt · 코드 기준 커밋 109d580 (v9.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 54개 · 21560줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -1827,7 +1827,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2674줄) =====
+===== FILE: src/sim/combat.ts (2694줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { bossFell, bossMark, deed, deedAll } from './deeds';
@@ -1846,6 +1846,7 @@ import {
 } from './data';
 import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, fillMomentum, MOMENTUM_CD_PCT, MOMENTUM_WAYS, momentumOf, momentumStart, skillCost } from './momentum';
 import { josa } from './josa';
+import { CLOSE_HEAL_PCT, closeKill, farShot, MELEE_PCT, tossSpot } from './reach';
 import { snuff } from './torch';
 import { anyHero, fullPact, has, offerAll, pactBlast, pactPower } from './pacts';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
@@ -2908,7 +2909,7 @@ function useHeroSkill(
     const td = defOf(state, first);
     if (td.boss !== true && td.named === undefined) {
       log(state, 'perk', `암살! ${td.name}`);
-      damageMonster(state, enc, first, first.hp, 0, '암살', 'crit');
+      damageMonster(state, enc, first, first.hp, 1, '암살', 'crit');
       return;
     }
     mult = 200;
@@ -3736,10 +3737,13 @@ function damageMonster(
     }
     if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
+    if (poise > 0 && hasMomentum(state)) finalDmg = pct(finalDmg, MELEE_PCT[state.hero.classId]);
     const pact = pactPower(state, m, state.turn.sneak !== undefined);
     if (pact > 0) finalDmg = pct(finalDmg, 100 + pact);
     const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
+    const far = poise > 0 && !fromCounter ? farShot(state, m, shielded) : undefined;
+    if (far !== undefined && far.pct < 100) finalDmg = Math.max(1, pct(finalDmg, far.pct));
     // 방패병이 곁의 사수 · 치유사를 가려 준다
     const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
     if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
@@ -3753,7 +3757,7 @@ function damageMonster(
     }
     if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
     if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || ward || under || parried, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || ward || under || parried, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -3776,7 +3780,9 @@ function damageMonster(
     fx: { target: 'enemy', kind, amount: finalDmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
   if (m.hp <= 0 && state.training !== true) {
-    killMonster(state, enc, m);
+    const close = poise > 0 && closeKill(state, m);
+    killMonster(state, enc, m, close);
+    if (close && m.echo !== true) closeHeal(state);
     return;
   }
   if (!rawBossDmg && magic && m.alive && inCombat(state) && hasActiveArtifact(state, 'starlightTome') && rngPercent(state) < 25) {
@@ -3800,7 +3806,16 @@ function damageMonster(
   }
 }
 
-function killMonster(state: GameState, enc: Encounter, m: Monster): void {
+/** 맞붙은 승리 (v9.2): 근접 무기로 곁의 적을 쓰러뜨리면 숨을 돌린다 */
+function closeHeal(state: GameState): void {
+  const h = state.hero;
+  if (h.hp <= 0 || h.hp >= h.maxHp) return;
+  const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, CLOSE_HEAL_PCT)));
+  h.hp += amt;
+  log(state, 'item', `맞붙은 승리: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '맞붙은 승리' } });
+}
+
+function killMonster(state: GameState, enc: Encounter, m: Monster, close = false): void {
   m.hp = 0;
   m.alive = false;
   m.engaged = -1;
@@ -3811,7 +3826,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   cancelChecks(enc, m);
   const def = defOf(state, m);
   const h = state.hero;
-  if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name);
+  if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name, close);
   if (state.turn !== undefined) splitOnDeath(state, m);
   if (state.turn !== undefined && m.trait === 'chief') {
     // 대장이 쓰러지면 곁의 무리가 한 턴 얼어붙는다 (준비하던 공격도 끊긴다)
@@ -4476,17 +4491,22 @@ export function shieldUp(state: GameState, m: Monster): boolean {
   return side === m.face;
 }
 
-function leaveBomb(state: GameState, m: Monster, name: string): void {
+function leaveBomb(state: GameState, m: Monster, name: string, toss = false): void {
   const tiles: number[] = [];
-  for (let y = m.y - 1; y <= m.y + 1; y++) {
-    for (let x = m.x - 1; x <= m.x + 1; x++) {
+  const at = toss ? tossSpot(state, m) : m;
+  const far = Math.max(Math.abs(at.x - m.x), Math.abs(at.y - m.y));
+  for (let y = at.y - 1; y <= at.y + 1; y++) {
+    for (let x = at.x - 1; x <= at.x + 1; x++) {
       if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
       const i = y * state.width + x;
       if (!isBlockingTile(state.tiles[i])) tiles.push(i);
     }
   }
   state.turn?.bombs.push({ tiles, left: 1, name });
-  log(state, 'warn', `${name}이(가) 부풀어 오른다! 한 턴 뒤 터진다`);
+  if (far > 0) {
+    if (state.turn !== undefined) (state.turn.sprung ??= []).push({ kind: 'toss', at: at.y * state.width + at.x, tiles, from: m.y * state.width + m.x });
+    log(state, 'warn', `부풀어 오르는 ${josa(name, '을', '를')} 걷어 냈다! ${far}칸 뒤에서 한 턴 뒤 터진다`);
+  } else log(state, 'warn', `${name}이(가) 부풀어 오른다! 한 턴 뒤 터진다`);
 }
 
 /** 구덩이로 떨어진 몬스터는 바로 쓰러진다 */
@@ -11641,7 +11661,7 @@ export const momentumStart = (h: Hero): number => (has(h, 'boil') ? 4 : MOMENTUM
 export const momentumOf = (h: Hero): number => h.momentum ?? momentumStart(h);
 
 /** 쉬는 시간에 견줘 쓸모가 큰 기술은 따로 매긴다 (자리를 옮기며 치거나 오래 묶는 것) */
-const COST: Partial<Record<SkillId, number>> = { shadowStab: 2, backstepShot: 2, snareArrow: 2, advFirstAid: 1, advPebble: 1 };
+const COST: Partial<Record<SkillId, number>> = { shadowStab: 2, backstepShot: 3, snareArrow: 2, advFirstAid: 1, advPebble: 1 };
 
 /** 스킬이 쓰는 기세: 오래 쉬어야 하는 큰 기술일수록 많이 든다. 때리지 않는 가벼운 기술과 상대의 기술을 끊는 기술은 싸다 */
 export function skillCost(id: SkillId): number {
@@ -13687,6 +13707,114 @@ export function populateDungeon(state: GameState): void {
 }
 
 
+===== FILE: src/sim/reach.ts (106줄) =====
+// 활과 근접의 균형 (v9.2): 적은 멀리서 쏘는 나를 가만히 두지 않고, 붙어 싸우는 위험에는 보상이 따른다. 투기장은 예전 그대로.
+import { isRealBoss } from './boss';
+import { isBlockingTile } from './constants';
+import type { ClassId } from './data';
+import { G_BARREL, G_PILLAR, groundAt } from './ground';
+import { defOf } from './monsters';
+import { roleOf } from './roles';
+import type { GameState, Hero, Monster } from './types';
+import { hasLineOfSight } from './vision';
+import { monsterAt } from './world';
+
+const cheb = (m: { x: number; y: number }, h: { x: number; y: number }): number => Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
+
+/** 이만큼 떨어지면 「멀리」: 달려들기 · 숨기 · 큰 방패 */
+export const FAR_SHOT = 3;
+/** 큰 방패에 막힌 화살 · 웅크린 적이 맞은 화살의 피해 % */
+export const FAR_CUT_PCT = 50;
+/** 붙어 싸우는 무기의 피해 % */
+export const MELEE_PCT: Readonly<Record<ClassId, number>> = { warrior: 115, barbarian: 100, rogue: 115, ranger: 100, mage: 100 };
+/** 맞붙은 승리: 곁의 적을 쓰러뜨리면 회복하는 체력 % */
+export const CLOSE_HEAL_PCT = 2;
+/** 숨은 뒤 다시 숨기까지의 턴 */
+const HIDE_WAIT = 3;
+
+const onFloor = (state: GameState): boolean => state.turn !== undefined && state.duel === undefined && state.training !== true;
+export const isMelee = (h: Hero): boolean => h.classId === 'warrior' || h.classId === 'barbarian' || h.classId === 'rogue';
+const isBow = (h: Hero): boolean => h.classId === 'ranger';
+/** 몸을 사리는 적: 다가오지 않고 멀리서 일한다 */
+const isShy = (m: Monster): boolean => ['archer', 'healer', 'raiser'].includes(roleOf(m.kind) ?? '');
+
+/** 활을 든 나를 보고 뛰어오는 근접 몬스터 */
+export function rushesBow(state: GameState, m: Monster, sight: boolean): boolean {
+  return sight && onFloor(state) && isBow(state.hero) && cheb(m, state.hero) >= FAR_SHOT && !isShy(m) && !isRealBoss(m);
+}
+
+/** 멀리서 쏜 화살이 맞았다: 덜 들어가는 피해 %, 막혔는지. 몸을 사리는 적은 다음 차례에 숨는다 */
+export function farShot(state: GameState, m: Monster, front: boolean): { pct: number; blocked: boolean } {
+  const t = state.turn;
+  const h = state.hero;
+  const none = { pct: 100, blocked: false };
+  if (t === undefined || t.shot !== true || !onFloor(state) || cheb(m, h) < FAR_SHOT) return none;
+  if (isShy(m)) {
+    const ducked = m.duck !== undefined && m.duck >= t.n;
+    if (t.n - (m.hid ?? -99) >= HIDE_WAIT) m.shy = true;
+    return ducked ? { pct: FAR_CUT_PCT, blocked: true } : none;
+  }
+  return !front && wideShield(m, h) ? { pct: FAR_CUT_PCT, blocked: true } : none;
+}
+
+/** 방패병이 이쪽을 보고 있다 (정면이 아니어도 등만 아니면). 공격 준비 · 기절 · 무력화면 내린다 */
+export function wideShield(m: Monster, h: { x: number; y: number }): boolean {
+  if (roleOf(m.kind) !== 'shield' || m.face === undefined || m.castingCheckId !== -1 || m.stun > 0 || m.groggy > 0) return false;
+  const dx = h.x - m.x;
+  const dy = h.y - m.y;
+  return (m.face === 'right' ? dx : m.face === 'left' ? -dx : m.face === 'down' ? dy : -dy) >= 0;
+}
+
+/** 숨을 차례다: 보이지 않는 옆 칸으로 가거나, 없으면 웅크린다. 이번 차례를 썼으면 true */
+export function hideTurn(state: GameState, m: Monster, sight: boolean, step: (score: (x: number, y: number) => number) => boolean): boolean {
+  const t = state.turn;
+  const h = state.hero;
+  if (t === undefined || m.shy !== true) return false;
+  m.shy = undefined;
+  if (!sight) return false;
+  m.hid = t.n;
+  const name = defOf(state, m).name;
+  if (step((x, y) => (hasLineOfSight(state, x, y, h.x, h.y) ? 0 : 1))) {
+    state.events.push({ type: 'warn', text: `${name}이(가) 화살을 피해 벽 뒤로 숨었다` });
+    return true;
+  }
+  m.duck = t.n + 1;
+  state.events.push({ type: 'warn', text: `${name}이(가) 웅크렸다 · 다음 화살 피해 절반` });
+  return true;
+}
+
+/** 걷어 내기: 터지는 적을 곁에서 쓰러뜨리면 날아가 떨어지는 칸 (못 날리면 제자리) */
+export function tossSpot(state: GameState, m: Monster): { x: number; y: number } {
+  const h = state.hero;
+  const at = { x: m.x, y: m.y };
+  const dx = Math.sign(m.x - h.x);
+  const dy = Math.sign(m.y - h.y);
+  for (let k = 0; k < 2; k++) {
+    const x = at.x + dx;
+    const y = at.y + dy;
+    if (x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x])) break;
+    const g = groundAt(state, x, y);
+    if (g === G_BARREL || g === G_PILLAR || monsterAt(state, x, y) !== undefined) break;
+    // 동료 곁에는 떨어뜨리지 않는다
+    if (state.squad?.some((p, i) => i !== state.me && (p.phase === 'explore' || p.phase === 'combat') && cheb(p.hero, { x, y }) <= 1) === true) break;
+    at.x = x;
+    at.y = y;
+  }
+  return at;
+}
+
+/** 이 공격으로 곁의 적을 쓰러뜨렸다 */
+export const closeKill = (state: GameState, m: Monster): boolean => onFloor(state) && isMelee(state.hero) && cheb(m, state.hero) <= 1;
+
+/** 웅크린 것은 화살 한 번까지 */
+export function endShot(state: GameState, list: readonly Monster[]): void {
+  const t = state.turn;
+  if (t?.shot !== true) return;
+  t.shot = undefined;
+  for (const m of list) if (m.duck !== undefined) m.duck = undefined;
+}
+
+
 ===== FILE: src/sim/rng.ts (49줄) =====
 // 시드 기반 난수 (mulberry32). 같은 시드는 항상 같은 수열을 만든다.
 
@@ -13745,11 +13873,11 @@ import type { MonsterKind } from './data';
 export type MonsterRole = 'archer' | 'shield' | 'healer' | 'assassin' | 'bomber' | 'charger' | 'pack' | 'brute' | 'leech' | 'web' | 'hook' | 'ember' | 'raiser' | 'burrow' | 'riposte' | 'flit' | 'split' | 'doom';
 
 export const ROLE_INFO: Readonly<Record<MonsterRole, { name: string; desc: string; tip: string }>> = {
-  archer: { name: '사수', desc: '가까이 가면 물러나며 쏜다', tip: '구석으로 몰거나 같은 줄에서 벗어나세요' },
-  shield: { name: '방패병', desc: '정면에서 받는 피해 -60%. 큰 기술로 나를 밀쳐 낸다', tip: '대각선이나 옆에서 치세요. 공격을 준비할 때는 방패를 내립니다' },
+  archer: { name: '사수', desc: '가까이 가면 물러나며 쏜다. 멀리서 화살을 맞으면 숨는다', tip: '구석으로 몰거나 같은 줄에서 벗어나세요' },
+  shield: { name: '방패병', desc: '정면에서 받는 피해 -60%. 세 칸 밖의 화살은 대각선에서도 절반만 맞는다. 큰 기술로 나를 밀쳐 낸다', tip: '대각선이나 옆에서 치세요. 공격을 준비할 때는 방패를 내립니다' },
   healer: { name: '치유사', desc: '다친 동료를 회복시킨다', tip: '가장 먼저 쓰러뜨리세요' },
   assassin: { name: '암살자', desc: '등 뒤로 돌아와 피해 +50%', tip: '벽을 등지거나 그쪽을 바라보세요' },
-  bomber: { name: '폭발형', desc: '죽으면 한 턴 뒤 둘레가 터진다', tip: '쓰러뜨리고 바로 떨어지세요. 적도 함께 맞습니다' },
+  bomber: { name: '폭발형', desc: '죽으면 한 턴 뒤 둘레가 터진다', tip: '근접 무기로 곁에서 쓰러뜨리면 두 칸 뒤로 날아가 터집니다. 적도 함께 맞습니다' },
   charger: { name: '돌격형', desc: '멀리서 줄을 맞춰 돌진하고, 맞으면 두 칸 밀려난다', tip: '옆으로 피해 벽에 부딪히게 하면 기절합니다. 등 뒤의 구덩이를 조심하세요' },
   pack: { name: '무리', desc: '둘 이상 붙으면 피해 +30%', tip: '좁은 길목에서 한 마리씩 상대하세요' },
   brute: { name: '광폭형', desc: '큰 기술로 나를 밀쳐 낸다. 체력이 40% 아래면 피해 +40%', tip: '큰 기술은 막으면 밀려나지 않습니다. 끝낼 기술을 아껴 두세요' },
@@ -14379,7 +14507,7 @@ export const WEAPON_SHAPES: Readonly<Record<WeaponId, WeaponShape>> = {
   // 활
   shortbow: { kind: 'spread', r: 4, n: 2, power: 88, tag: '4칸 안에 화살 두 발 (한 발에 88%). 적이 하나면 두 발 다 맞는다' },
   recurveBow: { kind: 'chain', r: 5, n: 2, rest: 75, tag: '5칸 안의 적을 맞히고, 튕겨서 곁의 적 하나를 더 맞힌다 (75%)' },
-  longbow: { kind: 'one', r: 7, far: [4, 45], near: 70, tag: '7칸 안의 적 하나. 4칸 넘게 떨어지면 피해 +45%, 바로 옆이면 -30%' },
+  longbow: { kind: 'one', r: 7, far: [4, 15], near: 70, tag: '7칸 안의 적 하나. 4칸 넘게 떨어지면 피해 +15%, 바로 옆이면 -30%' },
   crossbow: { kind: 'line', r: 5, power: 190, rest: 80, load: true, tag: '직선 5칸을 꿰뚫는다 (190%). 쏜 뒤에는 장전해야 한다 (걷거나 막으면 저절로)' },
   bossVladBow: { kind: 'line', r: 6, rest: 85, tag: '직선 6칸을 꿰뚫는다 (뒤쪽 적은 85%)' },
   // 마법
@@ -18791,7 +18919,7 @@ export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
 }
 
 
-===== FILE: src/sim/turn.ts (1133줄) =====
+===== FILE: src/sim/turn.ts (1150줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
@@ -18811,6 +18939,7 @@ import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { BOW_FAR, BOW_NEAR, fillMomentum, gainMomentum, momentumStart } from './momentum';
 import { fullPact, has, pactBlast } from './pacts';
+import { endShot, FAR_SHOT, hideTurn, rushesBow, wideShield } from './reach';
 import { defOf } from './monsters';
 import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
@@ -19050,6 +19179,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
   const focus = t.focus === true;
   let acted = false;
   const dist = Math.max(sk.minRange, Math.min(sk.maxRange, oldDistance(state, lead)));
+  if (h.classId === 'ranger') t.shot = true;
   turnFight(state, lead, real ? list.slice(1) : [], dist, (enc) => {
     if (S.kind === 'spread') enc.spread = list.map((m) => m.id);
     acted = true;
@@ -19058,6 +19188,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
     t.sneak = undefined;
   });
   if (h.sk !== undefined) h.sk.bursting = undefined;
+  endShot(state, list);
   if (!acted) return false;
   if (unaware) gainMomentum(state, 1);
   t.acted = true;
@@ -19243,6 +19374,8 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   const ending = finish !== undefined && list.some(finishable);
   const sore = (lead.debuffs ?? []).some((d) => d.ticks > 0 && (d.kind === 'poison' || d.kind === 'bleed'));
   let acted = false;
+  const wide = h.classId === 'ranger' ? list.filter((m) => cheb(m.x, m.y, h.x, h.y) >= FAR_SHOT && wideShield(m, h)) : [];
+  if (h.classId === 'ranger') t.shot = true;
   for (const want of blows) {
     if (over(state)) break;
     const m = want.alive ? want : S.kind === 'spread' ? list.find((x) => x.alive) : undefined;
@@ -19262,6 +19395,7 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
     t.finish = t.sneak = t.part = t.sunder = undefined;
     acted = true;
   }
+  endShot(state, list);
   if (S.load === true) t.empty = true;
   if (ending && acted) deed(state, 'finish');
   if (list.length >= 3) deed(state, 'triple');
@@ -19271,7 +19405,8 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   if (acted) gainMomentum(state, basicGain(state, cheb(lead.x, lead.y, h.x, h.y), list.length, sore) + (sneaks.size > 0 ? 1 : 0));
   for (const m of wasGroggy) turnFinisher(state, m);
   if (S.bash !== undefined && focus && !over(state)) pushAll(state, list.filter((m) => m.alive), S.bash, h.x, h.y);
-  if (shields.length > 0) state.events.push({ type: 'info', text: '방패에 막혔다! 대각선이나 옆에서 치세요' });
+  if (wide.length > 0) state.events.push({ type: 'info', text: '큰 방패에 막혔다! 두 칸 안으로 다가가 대각선에서 쏘거나, 방패를 내리고 기술을 준비할 때 쏘세요' });
+  else if (shields.length > 0) state.events.push({ type: 'info', text: '방패에 막혔다! 대각선이나 옆에서 치세요' });
   return acted;
 }
 
@@ -19568,6 +19703,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
       return true;
     }
   }
+  if (hideTurn(state, m, sight, (score) => stepBest(state, m, score))) return true;
   if ((role === 'archer' || role === 'healer' || role === 'raiser') && sight) {
     // 붙으면 두 턴에 한 번 물러난다 (구석이면 못 물러난다)
     if (d <= 2 && (t.n + m.id) % 2 === 0) {
@@ -19702,6 +19838,15 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   // 이동 속도: 내 이동 속도와 견준다 (느린 몬스터는 가끔 쉬고, 빠른 몬스터는 가끔 두 칸)
   const from = m.y * state.width + m.x;
   m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)) + (m.trait === 'swift' ? 1000 : 0));
+  if (rushesBow(state, m, sight)) {
+    // 활을 든 나를 보면 한 칸 더 뛰어온다
+    m.moveGauge = Math.min(2000, m.moveGauge + 1000);
+    const sk = (h.sk ??= {});
+    if (sk.chased !== true) {
+      sk.chased = true;
+      state.events.push({ type: 'warn', text: '활을 본 적이 뛰어온다! 세 칸 안에서는 걸음이 느려진다' });
+    }
+  }
   while (m.moveGauge >= 1000 && !over(state)) {
     m.moveGauge -= 1000;
     if (manhattan(m.x, m.y, h.x, h.y) <= 1) break;
@@ -19926,7 +20071,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1268줄) =====
+===== FILE: src/sim/types.ts (1276줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { PactHue, PactId } from './pacts';
@@ -20315,6 +20460,8 @@ export interface SkillFx {
   /** 맹약: 기세 폭발로 치는 중 · 첫 공격을 막았다 · 한 번 사라졌다 */
   bursting?: boolean;
   warded?: boolean;
+  /** 이 싸움에서 적이 뛰어온다고 알렸다 (v9.2) */
+  chased?: boolean;
   vanished?: boolean;
 }
 
@@ -20522,6 +20669,10 @@ export interface Monster {
   alive: boolean;
   /** 직전 틱에 플레이어에게 보였는지 (기습 판정용) */
   seen: boolean;
+  /** 멀리서 화살을 맞았다 (v9.2, reach.ts): 다음 차례에 숨는다 · 마지막으로 숨은 턴 · 웅크린 마지막 턴 */
+  shy?: boolean;
+  hid?: number;
+  duck?: number;
   /** 걷어차여 더 아프게 맞는 마지막 턴 (맹약 「발자국」) */
   soft?: number;
   hp: number;
@@ -20849,6 +21000,8 @@ export interface TurnState {
   /** 맹약 (v9.1): 이 행동 전에 서 있던 칸 · 이 턴에는 아무도 듣지 못한다 · 행동이 끝난 뒤 터질 것 · 이번 턴에 밀쳐 냈다 */
   was?: number;
   hush?: boolean;
+  /** 활이나 석궁으로 쏘는 중 (v9.2) */
+  shot?: boolean;
   blasts?: { x: number; y: number; power: number; label: string; hue: PactHue; burn?: boolean }[];
   braced?: boolean;
   actor?: number;
@@ -20858,7 +21011,7 @@ export interface TurnState {
   sets?: TurnSet[];
   /** 이번에 쓴 스킬 · 이번 턴에 터진 설치물 (화면용) */
   cast?: TurnCast;
-  sprung?: { kind: TurnSet['kind'] | 'pact'; at: number; tiles: number[]; hue?: PactHue }[];
+  sprung?: { kind: TurnSet['kind'] | 'pact' | 'toss'; at: number; tiles: number[]; hue?: PactHue; from?: number }[];
   /** 이번 턴에 휘청이는 보스를 밀어붙였다 (화면용): 함께 나아간 칸 수 · 부딪힌 칸 (없으면 -1) */
   rush?: { id: number; n: number; at: number };
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */

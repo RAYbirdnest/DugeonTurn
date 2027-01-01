@@ -17,6 +17,7 @@ import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
 import { BOW_FAR, BOW_NEAR, fillMomentum, gainMomentum, momentumStart } from './momentum';
 import { fullPact, has, pactBlast } from './pacts';
+import { endShot, FAR_SHOT, hideTurn, rushesBow, wideShield } from './reach';
 import { defOf } from './monsters';
 import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
@@ -256,6 +257,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
   const focus = t.focus === true;
   let acted = false;
   const dist = Math.max(sk.minRange, Math.min(sk.maxRange, oldDistance(state, lead)));
+  if (h.classId === 'ranger') t.shot = true;
   turnFight(state, lead, real ? list.slice(1) : [], dist, (enc) => {
     if (S.kind === 'spread') enc.spread = list.map((m) => m.id);
     acted = true;
@@ -264,6 +266,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
     t.sneak = undefined;
   });
   if (h.sk !== undefined) h.sk.bursting = undefined;
+  endShot(state, list);
   if (!acted) return false;
   if (unaware) gainMomentum(state, 1);
   t.acted = true;
@@ -449,6 +452,8 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   const ending = finish !== undefined && list.some(finishable);
   const sore = (lead.debuffs ?? []).some((d) => d.ticks > 0 && (d.kind === 'poison' || d.kind === 'bleed'));
   let acted = false;
+  const wide = h.classId === 'ranger' ? list.filter((m) => cheb(m.x, m.y, h.x, h.y) >= FAR_SHOT && wideShield(m, h)) : [];
+  if (h.classId === 'ranger') t.shot = true;
   for (const want of blows) {
     if (over(state)) break;
     const m = want.alive ? want : S.kind === 'spread' ? list.find((x) => x.alive) : undefined;
@@ -468,6 +473,7 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
     t.finish = t.sneak = t.part = t.sunder = undefined;
     acted = true;
   }
+  endShot(state, list);
   if (S.load === true) t.empty = true;
   if (ending && acted) deed(state, 'finish');
   if (list.length >= 3) deed(state, 'triple');
@@ -477,7 +483,8 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   if (acted) gainMomentum(state, basicGain(state, cheb(lead.x, lead.y, h.x, h.y), list.length, sore) + (sneaks.size > 0 ? 1 : 0));
   for (const m of wasGroggy) turnFinisher(state, m);
   if (S.bash !== undefined && focus && !over(state)) pushAll(state, list.filter((m) => m.alive), S.bash, h.x, h.y);
-  if (shields.length > 0) state.events.push({ type: 'info', text: '방패에 막혔다! 대각선이나 옆에서 치세요' });
+  if (wide.length > 0) state.events.push({ type: 'info', text: '큰 방패에 막혔다! 두 칸 안으로 다가가 대각선에서 쏘거나, 방패를 내리고 기술을 준비할 때 쏘세요' });
+  else if (shields.length > 0) state.events.push({ type: 'info', text: '방패에 막혔다! 대각선이나 옆에서 치세요' });
   return acted;
 }
 
@@ -774,6 +781,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
       return true;
     }
   }
+  if (hideTurn(state, m, sight, (score) => stepBest(state, m, score))) return true;
   if ((role === 'archer' || role === 'healer' || role === 'raiser') && sight) {
     // 붙으면 두 턴에 한 번 물러난다 (구석이면 못 물러난다)
     if (d <= 2 && (t.n + m.id) % 2 === 0) {
@@ -908,6 +916,15 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   // 이동 속도: 내 이동 속도와 견준다 (느린 몬스터는 가끔 쉬고, 빠른 몬스터는 가끔 두 칸)
   const from = m.y * state.width + m.x;
   m.moveGauge = Math.min(2000, m.moveGauge + Math.floor((def.moveFill * 1000) / Math.max(120, h.derived.moveFill)) + (m.trait === 'swift' ? 1000 : 0));
+  if (rushesBow(state, m, sight)) {
+    // 활을 든 나를 보면 한 칸 더 뛰어온다
+    m.moveGauge = Math.min(2000, m.moveGauge + 1000);
+    const sk = (h.sk ??= {});
+    if (sk.chased !== true) {
+      sk.chased = true;
+      state.events.push({ type: 'warn', text: '활을 본 적이 뛰어온다! 세 칸 안에서는 걸음이 느려진다' });
+    }
+  }
   while (m.moveGauge >= 1000 && !over(state)) {
     m.moveGauge -= 1000;
     if (manhattan(m.x, m.y, h.x, h.y) <= 1) break;

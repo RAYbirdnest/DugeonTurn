@@ -16,6 +16,7 @@ import {
 } from './data';
 import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, fillMomentum, MOMENTUM_CD_PCT, MOMENTUM_WAYS, momentumOf, momentumStart, skillCost } from './momentum';
 import { josa } from './josa';
+import { CLOSE_HEAL_PCT, closeKill, farShot, MELEE_PCT, tossSpot } from './reach';
 import { snuff } from './torch';
 import { anyHero, fullPact, has, offerAll, pactBlast, pactPower } from './pacts';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
@@ -1078,7 +1079,7 @@ function useHeroSkill(
     const td = defOf(state, first);
     if (td.boss !== true && td.named === undefined) {
       log(state, 'perk', `암살! ${td.name}`);
-      damageMonster(state, enc, first, first.hp, 0, '암살', 'crit');
+      damageMonster(state, enc, first, first.hp, 1, '암살', 'crit');
       return;
     }
     mult = 200;
@@ -1906,10 +1907,13 @@ function damageMonster(
     }
     if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
+    if (poise > 0 && hasMomentum(state)) finalDmg = pct(finalDmg, MELEE_PCT[state.hero.classId]);
     const pact = pactPower(state, m, state.turn.sneak !== undefined);
     if (pact > 0) finalDmg = pct(finalDmg, 100 + pact);
     const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
+    const far = poise > 0 && !fromCounter ? farShot(state, m, shielded) : undefined;
+    if (far !== undefined && far.pct < 100) finalDmg = Math.max(1, pct(finalDmg, far.pct));
     // 방패병이 곁의 사수 · 치유사를 가려 준다
     const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
     if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
@@ -1923,7 +1927,7 @@ function damageMonster(
     }
     if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
     if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || ward || under || parried, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || ward || under || parried, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -1946,7 +1950,9 @@ function damageMonster(
     fx: { target: 'enemy', kind, amount: finalDmg, label, ...(debuff !== undefined ? { debuff } : {}), ...(magic ? { magic: true } : {}) },
   });
   if (m.hp <= 0 && state.training !== true) {
-    killMonster(state, enc, m);
+    const close = poise > 0 && closeKill(state, m);
+    killMonster(state, enc, m, close);
+    if (close && m.echo !== true) closeHeal(state);
     return;
   }
   if (!rawBossDmg && magic && m.alive && inCombat(state) && hasActiveArtifact(state, 'starlightTome') && rngPercent(state) < 25) {
@@ -1970,7 +1976,16 @@ function damageMonster(
   }
 }
 
-function killMonster(state: GameState, enc: Encounter, m: Monster): void {
+/** 맞붙은 승리 (v9.2): 근접 무기로 곁의 적을 쓰러뜨리면 숨을 돌린다 */
+function closeHeal(state: GameState): void {
+  const h = state.hero;
+  if (h.hp <= 0 || h.hp >= h.maxHp) return;
+  const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, CLOSE_HEAL_PCT)));
+  h.hp += amt;
+  log(state, 'item', `맞붙은 승리: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '맞붙은 승리' } });
+}
+
+function killMonster(state: GameState, enc: Encounter, m: Monster, close = false): void {
   m.hp = 0;
   m.alive = false;
   m.engaged = -1;
@@ -1981,7 +1996,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   cancelChecks(enc, m);
   const def = defOf(state, m);
   const h = state.hero;
-  if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name);
+  if (state.turn !== undefined && (roleOf(m.kind) === 'bomber' || m.trait === 'spite')) leaveBomb(state, m, def.name, close);
   if (state.turn !== undefined) splitOnDeath(state, m);
   if (state.turn !== undefined && m.trait === 'chief') {
     // 대장이 쓰러지면 곁의 무리가 한 턴 얼어붙는다 (준비하던 공격도 끊긴다)
@@ -2646,17 +2661,22 @@ export function shieldUp(state: GameState, m: Monster): boolean {
   return side === m.face;
 }
 
-function leaveBomb(state: GameState, m: Monster, name: string): void {
+function leaveBomb(state: GameState, m: Monster, name: string, toss = false): void {
   const tiles: number[] = [];
-  for (let y = m.y - 1; y <= m.y + 1; y++) {
-    for (let x = m.x - 1; x <= m.x + 1; x++) {
+  const at = toss ? tossSpot(state, m) : m;
+  const far = Math.max(Math.abs(at.x - m.x), Math.abs(at.y - m.y));
+  for (let y = at.y - 1; y <= at.y + 1; y++) {
+    for (let x = at.x - 1; x <= at.x + 1; x++) {
       if (x < 0 || y < 0 || x >= state.width || y >= state.height) continue;
       const i = y * state.width + x;
       if (!isBlockingTile(state.tiles[i])) tiles.push(i);
     }
   }
   state.turn?.bombs.push({ tiles, left: 1, name });
-  log(state, 'warn', `${name}이(가) 부풀어 오른다! 한 턴 뒤 터진다`);
+  if (far > 0) {
+    if (state.turn !== undefined) (state.turn.sprung ??= []).push({ kind: 'toss', at: at.y * state.width + at.x, tiles, from: m.y * state.width + m.x });
+    log(state, 'warn', `부풀어 오르는 ${josa(name, '을', '를')} 걷어 냈다! ${far}칸 뒤에서 한 턴 뒤 터진다`);
+  } else log(state, 'warn', `${name}이(가) 부풀어 오른다! 한 턴 뒤 터진다`);
 }
 
 /** 구덩이로 떨어진 몬스터는 바로 쓰러진다 */
