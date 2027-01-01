@@ -9,7 +9,8 @@ import { drawDuelEnd, drawDuelHud, duelRects, type DuelHud } from './render/duel
 import type { DuelGear } from './net/sync';
 import { isRoomKind } from './sim/rooms';
 import { TRAITS } from './sim/squads';
-import { BOONS } from './sim/goals';
+import { type BoonId, BOONS } from './sim/goals';
+import { assetUrl } from './render/assetUrl';
 import { MONSTERS } from './sim/data';
 import { beginRecords, claimFeats, emptyRecords, featReady, noteDuel, titleText, noteItems, noteRecords, settleRecords, titleOf, wearTitle, type Records } from './codex';
 import { drawCodex, hitCodex, openCodex, showFeat, turnCodex } from './render/codexUi';
@@ -141,7 +142,8 @@ import { preloadPerkIcons } from './render/perkIcons';
 import { drawSortieModal, hitSortieModal, preloadThemeBanners, type SortieModalInfo } from './render/sortieModal';
 import { defOf } from './sim/monsters';
 import { currentWeapon, giveUpRun } from './sim/combat';
-import { drawEndOverlay, drawExplore, heroHudRight, hitEndLogin, questTrackerTop, setGuestDown, type RunXpView } from './render/render';
+import { drawExplore, heroHudRight, questTrackerTop, setGuestDown } from './render/render';
+import { drawRunEnd, endToastTop, hitEndLogin, runEndDone, type RunXpView, skipRunEnd } from './render/runEnd';
 import { MAX_LEVEL, TICK_MS } from './sim/constants';
 import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
@@ -2000,12 +2002,9 @@ function finalizeRun(): void {
   } else if (after > before) unlocked.push(`스탯 포인트 +${advPoints(after) - advPoints(before)} (모험가 탭 「스탯 분배」에서 나누기)`);
   const slotsUp = perkSlots(after) - perkSlots(before);
   if (slotsUp > 0) unlocked.push(`퍽 칸 +${slotsUp}`);
-  runXp = { gained: xpAdj.gained, level: after, leveledUp: after > before, unlocked, boosted: rawXp.boosted && xpAdj.gained > 0, doubled: false, guestCapped: xpAdj.capped, news: bookNews(book.news) };
-  if (after > before) {
-    spawnFx('fx_levelup', cssW / 2, cssH * 0.45, Math.min(cssW, cssH) * 0.6, { durMs: 1300 });
-    toast(`${advRun?.name ?? CLASSES[cls].name} 레벨 업! Lv ${after}${unlocked.length > 0 ? ` · ${unlocked.join(' · ')}` : ''}`, 'gold');
-    haptic('ok');
-  }
+  runXp = { gained: xpAdj.gained, level: after, leveledUp: after > before, unlocked, from: levelOf(xpBefore), to: levelOf(charXp(profile, state)), boosted: rawXp.boosted && xpAdj.gained > 0, guestCapped: xpAdj.capped, news: bookNews(book.news) };
+  // 레벨 업은 결과 화면의 경험치 막대가 알린다 (알림을 따로 띄우면 제목을 가린다)
+  if (after > before) haptic('ok');
   if (xpAdj.capped) {
     toast(`[잠금] 게스트 상한 Lv ${GUEST_MAX_LEVEL} 도달 · Google 로그인 시 Lv 30까지 성장하고 기록이 영구 백업됩니다`, 'info');
   }
@@ -2860,6 +2859,19 @@ function stepCloser(tiles: readonly number[]): boolean {
   return false;
 }
 
+const BOON_LOOK: Readonly<Record<BoonId, { img: string; tone: string }>> = {
+  loot: { img: 'dungeon/chest_vault.webp', tone: '#6fb6ff' },
+  power: { img: 'ui/swords.webp', tone: '#ffb04a' },
+  heal: { img: 'items/potion.webp', tone: '#ff6a5a' },
+  exit: { img: 'dungeon/portal.webp', tone: '#5fe0b8' },
+};
+/** 지금 고르면 무엇이 얼마나 달라지는지 */
+function boonNote(id: BoonId): string | null {
+  const h = state.hero;
+  if (id === 'power' && (h.blessPct ?? 0) > 0) return `이 판 동안 주는 피해가 오른다 (+${h.blessPct}%\u00a0→\u00a0+${(h.blessPct ?? 0) + 10}%)`;
+  if (id === 'heal') return `체력을 ${Math.min(h.maxHp, h.hp + Math.floor((h.maxHp * 60) / 100))}까지 채우고 (지금 ${h.hp}) 회복 물약 2개를 얻는다`;
+  return null;
+}
 /** 층 목표를 이뤘다: 위험하지 않을 때 보상을 고르게 한다. 미루면 스무 턴 뒤에 다시 묻는다 */
 let boonLater = -1;
 let boonBusy = false;
@@ -2878,7 +2890,8 @@ function stepBoon(): void {
   void askChoice({
     title: '층 목표 달성! 보상을 고르세요',
     lines: [],
-    choices: BOONS.map((b) => ({ label: b.name, sub: b.desc })),
+    cards: true,
+    choices: BOONS.map((b) => ({ label: b.name, sub: boonNote(b.id) ?? b.desc, img: assetUrl(BOON_LOOK[b.id].img), tone: BOON_LOOK[b.id].tone })),
     cancel: '나중에 고른다',
   }).then((pick) => {
     boonBusy = false;
@@ -3395,6 +3408,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (e.code === 'KeyR' || e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') {
       e.preventDefault();
+      if (e.repeat || skipEnding()) return;
       leaveEndedRun();
     }
     return;
@@ -4939,12 +4953,14 @@ canvas.addEventListener('pointerdown', (e) => {
       const hit = hitEndBar(cssW, cssH, x, y);
       if (hit === 'watch') startWatch();
       else if (hit === 'leave') leaveEndedRun();
+      else skipEnding();
       return;
     }
-    if (account === null && hitEndLogin(cssW, cssH, state, runXp, false, x, y)) {
+    if (account === null && hitEndLogin(cssW, cssH, x, y)) {
       void runOnline((a) => a.signIn());
       return;
     }
+    if (skipEnding()) return;
     leaveEndedRun();
     return;
   }
@@ -5714,9 +5730,14 @@ function frameBody(now: number): void {
     stepGuardChain(now);
     drawPattern(ctx, cssW, cssH, now);
     drawFxSprites(ctx, now);
+    if (state.phase !== 'dead' && state.phase !== 'escaped') endShownAt = -1;
     if (state.phase === 'dead' || state.phase === 'escaped') {
       const n = watchableMates();
-      drawEndOverlay(ctx, cssW, cssH, state, n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined, runXp, account !== null);
+      if (endShownAt < 0) endShownAt = now;
+      drawRunEnd(ctx, cssW, cssH, {
+        state, at: endShownAt, now, xp: runXp, signedIn: account !== null, soft: settings.soft,
+        party: n > 0 ? (host !== null ? '파티원이 남아 있다 · 관전하며 기다리거나 나가기 (나가면 미궁이 닫힌다)' : '파티원이 남아 있다 · 관전하거나 로비로') : undefined,
+      });
       if (n > 0) drawEndBar(ctx, cssW, cssH, n, host !== null);
     }
     else if (mapOpen) drawMap(ctx, cssW, cssH, state, now, mapLook);
@@ -5749,7 +5770,7 @@ function frameBody(now: number): void {
   if (inDungeonView()) drawNotice(ctx, noticeArea(), patternActive() || isAsking());
   else {
     drawNotice(ctx, noticeArea(), true);
-    drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : state.duel !== undefined ? (UI.compact ? 112 : 128) : 50);
+    drawToasts(ctx, cssW, isLobby() ? lobbyLayout(cssW, cssH).top : endShownAt >= 0 ? endToastTop(cssW, cssH, account !== null) : state.duel !== undefined ? (UI.compact ? 112 : 128) : 50);
   }
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
 }
@@ -7478,6 +7499,16 @@ let watchSlot: number | null = null;
 let gWatch: { on: boolean; state: GameState | null; name: string } = { on: false, state: null, name: '' };
 /** 내 판이 끝난 시각 (사망 직후 키 연타로 바로 나가지 않게) */
 let endedAt = -99999;
+/** 결과 화면이 처음 뜬 때 (차례로 나타나는 연출의 시작). 판이 끝나지 않았으면 -1 */
+let endShownAt = -1;
+/** 아직 나타나는 중이면 한꺼번에 보여 준다 (그때의 누르기는 나가기로 쓰지 않는다) */
+function skipEnding(): boolean {
+  const t = performance.now();
+  if (endShownAt < 0 || runEndDone(endShownAt, t)) return false;
+  // 쓰러지는 순간 누르던 키로 연출이 통째로 넘어가지 않게
+  if (t - endShownAt > 500) skipRunEnd(endShownAt);
+  return true;
+}
 
 interface GuestRun {
   run: string;

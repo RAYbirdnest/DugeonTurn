@@ -33,7 +33,7 @@ export const clearAt = (m: Mood, d: number): number => Math.exp(-((d * m.thick) 
 // ---- 부드러운 점 하나 (먼지 · 재 · 그림자에 같이 쓴다) ---------------------------------
 
 const dots = new Map<string, HTMLCanvasElement>();
-function dot(color: string, hard: number): HTMLCanvasElement {
+export function glowDot(color: string, hard: number): HTMLCanvasElement {
   const key = `${color}:${hard}`;
   const hit = dots.get(key);
   if (hit !== undefined) return hit;
@@ -54,7 +54,7 @@ function dot(color: string, hard: number): HTMLCanvasElement {
 
 /** 발밑 그림자: 발이 닿는 곳은 짙고 가장자리는 흐리다 */
 export function softShadow(ctx: Ctx, x: number, y: number, rx: number, ry: number, a: number): void {
-  const d = dot('#000000', 0.45);
+  const d = glowDot('#000000', 0.45);
   const was = ctx.globalAlpha;
   ctx.globalAlpha = was * a;
   ctx.drawImage(d, x - rx * 1.35, y - ry * 1.5, rx * 2.7, ry * 3);
@@ -91,7 +91,7 @@ export interface MoteView {
 export function drawMotes(ctx: Ctx, v: MoteView): void {
   const hell = v.theme === 'inferno';
   const n = (UI.touch ? 26 : 46) * (v.soft ? 0.5 : 1);
-  const img = dot(MOODS[v.theme].mote, 0.25);
+  const img = glowDot(MOODS[v.theme].mote, 0.25);
   const t = v.now / 1000;
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
