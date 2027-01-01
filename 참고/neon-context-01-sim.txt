@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 6b5ed66 (v9.7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 55개 · 22041줄
+# neon-context-01-sim.txt · 코드 기준 커밋 446952f (v9.8.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 55개 · 22132줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -1827,12 +1827,12 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2714줄) =====
+===== FILE: src/sim/combat.ts (2726줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { bossFell, bossMark, deed, deedAll } from './deeds';
 import { contractStep, runXpPct } from './run';
-import { floorDmgPct } from './floors';
+import { byGrowth, floorDmgPct, grownPct } from './floors';
 import { stageFloor } from './bossStage';
 import { groundBlocked } from './ground';
 import {
@@ -1841,12 +1841,12 @@ import { defOf, isStrong } from './monsters';
 import {
   isBlockingTile, BACKSTEP_BOSS_EVADE_PCT, BACKSTEP_CD_TICKS, BACKSTEP_PENALTY_MELEE_PCT, BACKSTEP_PENALTY_RANGED_PCT, BACKSTEP_PRE_EVADE_TICKS, GAUGE_MAX, TURN_TICKS, GROGGY_BARB_MAX_HITS, GROGGY_BARB_MIN_HITS, GROGGY_CRIT_PCT, GROGGY_ROGUE_MAX_SPOTS, GROGGY_ROGUE_MIN_SPOTS, GROGGY_SLASH_MAX_HITS, GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_TICKS_PER_HIT, GROGGY_TICKS, HERO_ACT_PAUSE_TICKS, ITEM_CD_TICKS, MAGE_CAST_MAX_PCT, MAGE_CAST_MID_PCT, MAGE_CAST_MIN_PCT, MAGE_QUICK_CAST_PCT, MAX_DISTANCE, RANGED_DIST_DMG_PCT, RANGER_AIM_MAX_PCT, RANGER_AIM_MID_PCT, RANGER_AIM_MIN_PCT, RANGER_QUICK_SHOT_PCT, REGROUP_TICKS, RETREAT_CD_TICKS, RETREAT_IMMUNE_TICKS, RETREAT_STUN_TICKS, SPRINT_RESUME, SWAP_CD_TICKS, TICK_MS,
 } from './constants';
-import {
+import { ADV_SKILL_SLOTS, SKILL_SLOTS,
   CLASS_SKILL_LEVELS, CLASS_SKILLS, isBowWeapon, CLASSES, DEBUFF_LABEL, DMG_COLOR, FAMILY_NAME, POISON_MAX_STACKS, SKILL_IDS, SKILLS, SPELL_ELEMENT, SLOW_PCT, WEAKEN_PCT, WEAPONS, skillCoef, skillCoefParts, skillDmgType, skillFamily, type ClassId, type DebuffKind, type DebuffSpec, type DmgType, type Grade, type ItemId, type SkillId, type WeaponDef,
 } from './data';
 import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, fillMomentum, MOMENTUM_CD_PCT, MOMENTUM_WAYS, momentumOf, momentumStart, skillCost } from './momentum';
 import { josa } from './josa';
-import { CLOSE_HEAL_PCT, closeKill, farShot, MELEE_PCT, tossSpot } from './reach';
+import { CLOSE_HEAL_PCT, closeKill, DARK_SHOT_PCT, darkShot, farShot, FRAIL_GUARD, FRAIL_PCT, isFrail, MELEE_PCT, tossSpot } from './reach';
 import { snuff } from './torch';
 import { anyHero, fullPact, has, offerAll, pactBlast, pactPower } from './pacts';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
@@ -1893,18 +1893,14 @@ export function effectiveCd(h: Hero, id: SkillId, full = false): number {
 
 /**
  * '직업'(which 0) · '직업 2'(which 1) 버튼에 나가는 스킬.
- * 마법사는 스크롤북에서 고른 주문 하나가 '직업' 버튼이고 '직업 2'는 없다.
+ * v9.8: 모두 네 칸. 마법사는 스크롤북의 주문이 차례로 들어간다 (예전에는 하나를 골라 썼다).
  */
-export function equippedClassSkill(h: Hero, which: 0 | 1): SkillId | undefined {
+export function equippedClassSkill(h: Hero, which: number): SkillId | undefined {
   const cs = h.classSkills ?? [];
   // 모험가는 해금해서 낀 것만 (직업 기본 스킬을 공짜로 주지 않는다)
   const adv = h.adv !== undefined;
-  if (h.classId === 'mage') {
-    if (which === 1) return undefined;
-    const sel = h.spellSel ?? 0;
-    return cs[sel >= 0 && sel < cs.length ? sel : 0] ?? (adv ? undefined : CLASSES.mage.classSkill);
-  }
-  return which === 0 ? (cs[0] ?? (adv ? undefined : CLASSES[h.classId].classSkill)) : cs[1];
+  if (which >= ADV_SKILL_SLOTS) return undefined;
+  return cs[which] ?? (which === 0 && !adv ? CLASSES[h.classId].classSkill : undefined);
 }
 
 /** 마법사 스크롤북에서 주문을 고른다 (등록한 칸만) */
@@ -2031,9 +2027,11 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const classSkill2: ActionInfo =
     cs1 !== undefined
       ? skill(cs1, true)
-      : h.classId === 'mage'
-        ? { label: '스크롤북', ok: false, note: '「주문 바꿈」으로 고르기' }
-        : { label: '빈 칸', ok: false, note: h.adv !== undefined ? emptyNote : `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+      : { label: '빈 칸', ok: false, note: h.adv !== undefined ? emptyNote : `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+  const extra = (i: number): ActionInfo => {
+    const id = equippedClassSkill(h, i);
+    return id !== undefined ? skill(id, true) : { label: '빈 칸', ok: false, note: emptyNote };
+  };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
   // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
@@ -2061,13 +2059,15 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       basic: locked(basic),
       classSkill: locked(classSkill1),
       classSkill2: locked(classSkill2),
+      classSkill3: locked(extra(2)),
+      classSkill4: locked(extra(3)),
       weaponSkill: locked(skill(w.skill, false)),
       approach,
       retreatStep,
       move,
     };
   }
-  return { basic, classSkill: classSkill1, classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
+  return { basic, classSkill: classSkill1, classSkill2, classSkill3: extra(2), classSkill4: extra(3), weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
 export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
@@ -2598,7 +2598,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
   }
 
   if (!heroReady(h)) return;
-  if (rangerMissingBow(state) && (action === 'basic' || action === 'classSkill' || action === 'classSkill2' || action === 'weaponSkill')) {
+  if (rangerMissingBow(state) && (action === 'basic' || action === 'weaponSkill' || (SKILL_SLOTS as readonly string[]).includes(action))) {
     log(state, 'warn', '활을 장착해야 공격·스킬을 사용할 수 있다 (가방에서 활 장착)');
     return;
   }
@@ -2612,8 +2612,10 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
   switch (action) {
     case 'classSkill':
     case 'classSkill2':
+    case 'classSkill3':
+    case 'classSkill4':
     case 'weaponSkill': {
-      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? equippedClassSkill(h, 0) : equippedClassSkill(h, 1);
+      const id = action === 'weaponSkill' ? w.skill : equippedClassSkill(h, SKILL_SLOTS.indexOf(action));
       if (id === undefined) return;
       if (h.skillCds[id] > 0 || costNow(state, id, CLASS_SKILLS.mage.includes(id)) > momentumOf(h)) {
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
@@ -3749,13 +3751,22 @@ function damageMonster(
     }
     if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
-    if (poise > 0 && hasMomentum(state)) finalDmg = pct(finalDmg, MELEE_PCT[state.hero.classId]);
+    if (poise > 0 && hasMomentum(state)) finalDmg = pct(finalDmg, MELEE_PCT[state.hero.classId] < 100 ? byGrowth(state, MELEE_PCT[state.hero.classId]) : MELEE_PCT[state.hero.classId]);
     const pact = pactPower(state, m, state.turn.sneak !== undefined);
     if (pact > 0) finalDmg = pct(finalDmg, 100 + pact);
     const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
     const far = poise > 0 && !fromCounter ? farShot(state, m, shielded) : undefined;
     if (far !== undefined && far.pct < 100) finalDmg = Math.max(1, pct(finalDmg, far.pct));
+    const dim = poise > 0 && !fromCounter && darkShot(state, m);
+    if (dim) {
+      finalDmg = Math.max(1, pct(finalDmg, byGrowth(state, DARK_SHOT_PCT)));
+      const sk = (state.hero.sk ??= {});
+      if (sk.dimmed !== true) {
+        sk.dimmed = true;
+        log(state, 'warn', '어둠 속의 먼 적이라 제대로 맞지 않았다 · 세 칸 안이나 불빛 안에 있는 적을 노리세요');
+      }
+    }
     // 방패병이 곁의 사수 · 치유사를 가려 준다
     const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
     if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
@@ -3769,7 +3780,7 @@ function damageMonster(
     }
     if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
     if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || ward || under || parried, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || dim || ward || under || parried, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -4184,7 +4195,7 @@ const GUARD_CUT = 50;
 const GUARD_SHIELD_CUT = 65;
 const GUARD_SWAP_CUT = 80;
 /** 제대로 막았을 때 더 줄어드는 피해 · 완벽한 막기가 이어질 때마다 커지는 반격 피해 */
-const GUARD_GREAT_CUT = 20;
+const GUARD_GREAT_CUT = 18;
 const PARRY_CHAIN_PCT = 20;
 
 /** 예전 전투 계산(퍽 · 치명타 · 전리품)을 그대로 쓰기 위해 이 행동 동안만 전투 상태를 연다 */
@@ -4282,11 +4293,12 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
   t.actor = m.id;
   turnFight(state, m, [], 1, (enc) => {
     if (turnEvade(state, m, label)) return;
-    const raw = weakened(pct(pct(raw0, bossDamageDealtPct(m)), floorDmgPct(state, m)), m.debuffs);
+    const raw = weakened(pct(pct(pct(raw0, bossDamageDealtPct(m)), floorDmgPct(state, m)), isFrail(state, m) ? byGrowth(state, FRAIL_PCT) : 100), m.debuffs);
     const guard = t.guard !== '';
     const shield = currentWeapon(h).guardPct > 0;
     const great = t.guard === 'great';
-    const cut = guard ? Math.min(great ? 92 : 85, (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + (great ? GUARD_GREAT_CUT : 0) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
+    const frail = isFrail(state, m) && grownPct(state) >= 50;
+    const cut = guard ? Math.min(great ? 86 : 78, (frail ? -FRAIL_GUARD : 0) + (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + (great ? GUARD_GREAT_CUT : 0) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
     const grade: Grade = guard ? 'great' : 'miss';
     const c = plainCheck(m, w, label, raw);
     let dmg = state.training === true ? 0 : Math.max(1, mitigate(h, pct(raw, 100 - cut)));
@@ -4710,8 +4722,8 @@ export const LUCK_MAX = 500;
 /** 안전 주머니 3칸. 죽어도 남는다. 보물(잡템)·반지·목걸이만 넣을 수 있다 */
 export const POCKET_COLS = 3;
 export const POCKET_ROWS = 1;
-/** 인게임 골드 주머니 최대 파밍 한도 */
-export const GOLD_POUCH_MAX = 500;
+/** 골드 주머니: 사실상 상한이 없다 (v9.8, 예전 500). 숫자가 깨지지 않게 막는 값일 뿐이다 */
+export const GOLD_POUCH_MAX = 9_999_999;
 /** 상자 하나에 든 아이템 수 */
 export const CHEST_ITEM_MIN = 2;
 export const CHEST_ITEM_MAX = 4;
@@ -4759,8 +4771,9 @@ export const PLATE_AGI_PENALTY = 1;
 export const PLATE_SPEED_PENALTY_PCT = 3;
 
 
-===== FILE: src/sim/data.ts (1747줄) =====
+===== FILE: src/sim/data.ts (1750줄) =====
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
+import { MAX_LEVEL } from './constants';
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
 
@@ -5395,8 +5408,8 @@ export const ADV_BASIC_SKILLS: readonly SkillId[] = ['advStrike', 'advFirstAid',
 
 /** 모험가 지금 무기 계열에서 쓰는 스킬 칸: 마법 무기면 스크롤북(비었으면 기초 스킬), 아니면 스킬 칸 */
 export function advStyleSkills(a: { skills: readonly SkillId[]; spells: readonly SkillId[] }, style: ClassId): SkillId[] {
-  if (style !== 'mage') return [...a.skills];
-  return a.spells.length > 0 ? [...a.spells] : a.skills.filter((id) => ADV_BASIC_SKILLS.includes(id));
+  if (style !== 'mage') return a.skills.slice(0, ADV_SKILL_SLOTS);
+  return a.spells.length > 0 ? a.spells.slice(0, SCROLLBOOK_SLOTS) : a.skills.filter((id) => ADV_BASIC_SKILLS.includes(id));
 }
 
 export function skillFamily(id: SkillId): ClassId | null {
@@ -5408,20 +5421,22 @@ export function skillFamily(id: SkillId): ClassId | null {
 export const ADV_SLOTS = 3;
 /** 모험가 스탯 시작값 (직업 캐릭터는 합계 105, 모험가는 7×8=56에서 시작) */
 export const ADV_BASE_STAT = 8;
-/** 모험가 스탯 하나의 최대값 (배분 포함) */
-export const ADV_STAT_MAX = 25;
-/** 모험가가 그 레벨까지 받은 스탯 포인트 (레벨마다 2 + 5레벨마다 3, Lv20에 50 · Lv30에 76) */
+/** 모험가 스탯 하나의 최대값 (배분 포함, v9.8: 25 → 20) */
+export const ADV_STAT_MAX = 20;
+/** 모험가가 그 레벨까지 받은 스탯 포인트 (v9.8 너프: 레벨마다 1, Lv20에 19 · Lv30에 29. 예전 50 · 76) */
 export function advPoints(level: number): number {
   const lv = Math.max(1, Math.floor(level));
-  return (lv - 1) * 2 + Math.floor(lv / 5) * 3;
+  return Math.min(MAX_LEVEL, lv) - 1;
 }
-/** 모험가 스킬 칸 수 (주문은 스크롤북에 따로) */
-export const ADV_SKILL_SLOTS = 2;
+/** 모험가 스킬 칸 수 (v9.8: 2 → 4. 주문은 스크롤북에 따로) */
+export const ADV_SKILL_SLOTS = 4;
+/** 스킬 칸을 쓰는 행동 이름 (앞에서부터) */
+export const SKILL_SLOTS = ['classSkill', 'classSkill2', 'classSkill3', 'classSkill4'] as const;
 
 /** 마법사 스크롤북 주문이 열리는 레벨 (CLASS_SKILLS.mage 순서) */
 export const MAGE_SPELL_LEVELS: readonly number[] = [1, 1, 3, 6, 9, 12, 15, 18];
 /** 마법사 스크롤북에 등록할 수 있는 주문 수 */
-export const SCROLLBOOK_SLOTS = 6;
+export const SCROLLBOOK_SLOTS = 4;
 
 /** 직업 스킬 i번째가 열리는 레벨 */
 export function classSkillLevel(cls: ClassId, i: number): number {
@@ -5430,7 +5445,7 @@ export function classSkillLevel(cls: ClassId, i: number): number {
 
 /** 직업 스킬을 몇 개까지 장착(등록)하나: 마법사는 스크롤북 칸 수, 나머지는 2칸 */
 export function classSkillSlots(cls: ClassId): number {
-  return cls === 'mage' ? SCROLLBOOK_SLOTS : 2;
+  return cls === 'mage' ? SCROLLBOOK_SLOTS : ADV_SKILL_SLOTS;
 }
 
 /** 피해 종류: 물리(붉은색) · 마법(파란색) */
@@ -7608,12 +7623,11 @@ export function duelForfeit(d: Duel, i: Side, why: string): void {
 }
 
 
-===== FILE: src/sim/duelAi.ts (139줄) =====
+===== FILE: src/sim/duelAi.ts (130줄) =====
 // 투기장 검투사의 머리 (v7.2). 사람마다 버릇이 있어, 몇 번 지켜보면 읽을 수 있다.
 // 사람과 같은 것만 본다: 자리 · 체력 · 쿨타임 · 지난 차례에 고른 것. 이번에 상대가 무엇을 골랐는지는 보지 않는다.
 import { foeOf, hazardBehind, HEAT_AT, openTile, type Duel, duelPick } from './duel';
 import { G_BRAZIER_LIT, G_PIT, G_SPIKE, groundAt, spikesNext } from './ground';
-import { equippedClassSkill } from './combat';
 import { turnSkillId } from './turn';
 import { createRng, type Rng } from './rng';
 import { ALL_DIRS, cheb, DIR_VEC } from './shapes';
@@ -7653,19 +7667,11 @@ export function mindPick(d: Duel, mind: Mind, i: 0 | 1 = 1): void {
   const close = manhattan(me.x, me.y, foe.x, foe.y) === 1;
   const hit = (c: Act): boolean => duelPick(d, i, c);
   const skill = (): boolean => {
-    const acts = (['classSkill', 'weaponSkill', 'classSkill2'] as const).filter((a) => {
+    const acts = (['classSkill', 'weaponSkill', 'classSkill2', 'classSkill3', 'classSkill4'] as const).filter((a) => {
       const id = turnSkillId(st, a);
-      return id !== undefined && (me.skillCds[id] ?? 0) <= 0 && !(a === 'classSkill2' && me.classId === 'mage') && (id !== 'advFirstAid' || me.hp * 100 < me.maxHp * 55);
+      return id !== undefined && (me.skillCds[id] ?? 0) <= 0 && (id !== 'advFirstAid' || me.hp * 100 < me.maxHp * 55);
     });
     for (const a of acts) if (hit({ kind: 'tact', action: a, target: 0 })) return true;
-    // 마법사는 다른 주문도 넘겨 본다
-    if (me.classId === 'mage' && (me.classSkills?.length ?? 0) > 1) {
-      for (let k = 0; k < me.classSkills.length; k++) {
-        duelPick(d, i, { kind: 'selectSpell', index: k });
-        const id = equippedClassSkill(me, 0);
-        if (id !== undefined && (me.skillCds[id] ?? 0) <= 0 && hit({ kind: 'tact', action: 'classSkill', target: 0 })) return true;
-      }
-    }
     return false;
   };
   const basic = (): boolean => hit({ kind: 'tact', action: 'basic', target: 0 });
@@ -7917,10 +7923,11 @@ export function generateDungeon(rng: Rng, size: readonly [number, number, number
 }
 
 
-===== FILE: src/sim/floors.ts (34줄) =====
+===== FILE: src/sim/floors.ts (59줄) =====
 // 층 (v5.0): 깊을수록 적이 강하고 전리품이 좋다. 탈출구는 층마다 새로 열린다.
 import { isRealBoss } from './boss';
 import { squadHpPct } from './heroes';
+import type { DungeonTheme } from './data';
 import { pct } from './util';
 import type { GameState, Monster } from './types';
 
@@ -7938,17 +7945,41 @@ const FLOOR_DMG: readonly number[] = [100, 119, 137];
 const BOSS_HP: readonly number[] = [100, 108, 145];
 const BOSS_DMG: readonly number[] = [100, 103, 119];
 
+/** 던전마다 적이 얼마나 센가 (피해 % · 체력 %, v9.8). 깊은 던전일수록 장비와 레벨이 좋아지는 만큼 크게 올린다 */
+const THEME_FOE: Readonly<Record<DungeonTheme, { dmg: number; hp: number; bossDmg: number; bossHp: number }>> = {
+  dungeon: { dmg: 255, hp: 115, bossDmg: 140, bossHp: 105 },
+  castle: { dmg: 285, hp: 122, bossDmg: 165, bossHp: 110 },
+  inferno: { dmg: 325, hp: 130, bossDmg: 190, bossHp: 115 },
+};
+/** 이 레벨이 되면 적이 제 힘을 다 쓴다. 그 전에는 레벨 1의 100%에서 조금씩 오른다 */
+const GROWN_LEVEL = 12;
+/** 얼마나 자랐나 (0 ~ 100). 처음 두 번의 출정(RunInfo.ease)은 0 */
+export function grownPct(state: GameState): number {
+  if (state.run?.ease === true) return 0;
+  const lv = state.hero.adv?.level ?? GROWN_LEVEL;
+  return Math.max(0, Math.min(100, Math.floor(((lv - 1) * 100) / (GROWN_LEVEL - 1))));
+}
+/** 나이트메어는 몬스터 등급이 이미 높아 이만큼만 */
+const NIGHTMARE_DMG_PCT = 88;
+/** 처음 두 번의 출정에서 적이 주는 피해 % */
+const EASE_DMG_PCT = 80;
+/** 100%에서 full%까지 자란 만큼 */
+export const byGrowth = (state: GameState, full: number): number => 100 + Math.trunc(((full - 100) * grownPct(state)) / 100);
+
 const at = (list: readonly number[], floor: number): number => list[Math.max(0, Math.min(list.length - 1, floor - 1))];
 
 export function floorDmgPct(state: GameState, m: Monster): number {
   if (state.floor === undefined) return 100;
-  return at(isRealBoss(m) ? BOSS_DMG : FLOOR_DMG, state.floor);
+  const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
+  const p = isRealBoss(m) ? pct(at(BOSS_DMG, state.floor), byGrowth(state, f.bossDmg)) : pct(at(FLOOR_DMG, state.floor), byGrowth(state, f.dmg));
+  return state.run?.ease === true ? pct(p, EASE_DMG_PCT) : state.difficulty === 'nightmare' ? pct(p, NIGHTMARE_DMG_PCT) : p;
 }
 
 /** 층에 맞춰 체력과 무력화 수치를 올린다 (몬스터를 놓을 때 한 번) */
 export function toughen(state: GameState, m: Monster): void {
   if (state.floor === undefined) return;
-  const p = at(isRealBoss(m) ? BOSS_HP : FLOOR_HP, state.floor);
+  const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
+  const p = isRealBoss(m) ? pct(at(BOSS_HP, state.floor), byGrowth(state, f.bossHp)) : pct(at(FLOOR_HP, state.floor), byGrowth(state, f.hp));
   m.hp = m.maxHp = pct(pct(m.maxHp, p), squadHpPct(state));
 }
 
@@ -8298,8 +8329,8 @@ export const FORGE_CRAFT_RECIPES: readonly ForgeCraftRecipe[] = [
     mats: { golemCore: 2, venomGland: 5, toughLeather: 8 },
     color: '#6fe08a',
     traitName: '생체 재생',
-    traitDesc: '물약 회복량 +15% · 받는 상태이상 지속 -15%',
-    potionPct: 15,
+    traitDesc: '최대 체력 +15 · 받는 상태이상 지속 -15%',
+    hp: 15,
     debuffResPct: 15,
   },
   // 백작 블라드 테마 (모루 Lv 3 해금 · 전설적)
@@ -9027,11 +9058,11 @@ export function mateAt(state: GameState, x: number, y: number): number {
 export const squadHpPct = (state: GameState): number => (state.squad === null ? 100 : 100 + 60 * Math.max(0, state.squad.filter((p) => !isDone(p)).length - 1));
 
 
-===== FILE: src/sim/inventory.ts (1292줄) =====
+===== FILE: src/sim/inventory.ts (1291줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS, TILE_FLOOR } from './constants';
-import { advStyleSkills, CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
+import { ADV_SKILL_SLOTS, advStyleSkills, CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
 import { canStack, cursedLuckBump, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, lootInt, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, rollItem, rollSealedBook, stackCount, stackRoom } from './items';
 import { advPerkMods, perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
@@ -9093,7 +9124,7 @@ export function pouchGold(state: GameState): number {
   return findGoldPouch(state)?.count ?? 0;
 }
 
-/** 골드 주머니에 금화를 합산한다 (최대 GOLD_POUCH_MAX). 실제 들어간 골드를 돌려준다 */
+/** 골드 주머니에 금화를 합산한다 (상한 없음, v9.8). 실제 들어간 골드를 돌려준다 */
 export function addGoldToPouch(state: GameState, amount: number): number {
   const add = Math.max(0, Math.floor(amount));
   if (add <= 0) return 0;
@@ -9552,7 +9583,8 @@ function applyAdventurerStyle(state: GameState): void {
   const sp = a.spells[0];
   if (style === 'warrior' && sp !== undefined && (h.perks ?? []).includes('ap_spellblade')) {
     const pair = [WEAPON_FAMILY[h.weapons[0]], WEAPON_FAMILY[h.weapons[1]]];
-    if (pair.includes('warrior') && pair.includes('mage')) want.splice(1, want.length, sp);
+    if (pair.includes('warrior') && pair.includes('mage')) want.splice(1, want.includes(sp) ? 0 : Math.max(0, want.length - ADV_SKILL_SLOTS + 1), sp);
+    want.splice(ADV_SKILL_SLOTS);
   }
   if (h.classId !== style) {
     const prev = h.classSkills?.[h.spellSel ?? 0];
@@ -9641,11 +9673,8 @@ export function recomputeHero(state: GameState): void {
         g.debuffResPct += o.value;
         return;
       case 'extract':
-        g.extractPct += o.value;
-        return;
       case 'potion':
-        g.potionPct += o.value;
-        return;
+        return; // 없앤 옵션 (v9.8)
       case 'judge':
         g.judgeMs += o.value;
         return;
@@ -9676,6 +9705,7 @@ export function recomputeHero(state: GameState): void {
     const fcat = forgeCategoryOfSlot(b.slot);
     g.armor += b.armor;
     if (fcat === 'armor' && enh > 0) reduce += enh;
+    if (fcat === 'accessory') hp += enh * 3;
     const innate = itemInnateStat(it);
     if (innate !== null) stats[innate.key] += innate.value;
     if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
@@ -10015,15 +10045,15 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         const before = stackCount(src.item);
         const res = addToBag(state, src.item);
         if (res === 'none') {
-          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          log(state, 'inventory', `골드 주머니가 없다`);
           return true;
         }
         if (res === 'some') {
-          log(state, 'loot', `골드 주머니에 ${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G · 주머니 가득 참)`);
+          log(state, 'loot', `골드 주머니에 ${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}G · 주머니 가득 참)`);
           return true;
         }
         removeFromSource(state, src);
-        log(state, 'loot', `골드 주머니에 +${before}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G)`);
+        log(state, 'loot', `골드 주머니에 +${before}골드 합산 (${pouchGold(state)}G)`);
         return true;
       }
       const before = stackCount(src.item);
@@ -10091,13 +10121,13 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         const before = stackCount(src.item);
         const moved = addGoldToPouch(state, before);
         if (moved <= 0) {
-          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          log(state, 'inventory', `골드 주머니가 없다`);
           return true;
         }
         src.item.count = before - moved;
         if (stackCount(src.item) <= 0) removeFromSource(state, src);
         const tail = stackCount(src.item) > 0 ? ' · 주머니 가득 참' : '';
-        log(state, src.from === 'container' ? 'loot' : 'inventory', `골드 주머니에 +${moved}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G${tail})`);
+        log(state, src.from === 'container' ? 'loot' : 'inventory', `골드 주머니에 +${moved}골드 합산 (${pouchGold(state)}G${tail})`);
         return true;
       }
       if (!canStack(src.item, target.item)) return true;
@@ -10118,11 +10148,11 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         const before = stackCount(src.item);
         const res = addToBag(state, src.item);
         if (res === 'none') {
-          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          log(state, 'inventory', `골드 주머니가 없다`);
           return true;
         }
         if (res === 'all') removeFromSource(state, src);
-        log(state, 'loot', `골드 주머니에 +${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G)`);
+        log(state, 'loot', `골드 주머니에 +${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}G)`);
         return true;
       }
       if (cmd.target === 'pocket') {
@@ -10321,7 +10351,7 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1358줄) =====
+===== FILE: src/sim/items.ts (1372줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
@@ -10614,7 +10644,7 @@ export const ITEM_BASES: Record<string, ItemBase> = {
     damage: 0,
     classes: null,
     stack: GOLD_POUCH_MAX,
-    desc: '장비창 골드 주머니 전용 칸(가방 칸 미차지 · 최대 500골드) · 탈출 시 보유 골드로 자동 합산',
+    desc: '장비창 골드 주머니 전용 칸(가방 칸 미차지 · 상한 없음) · 탈출 시 보유 골드로 자동 합산',
   },
   voidPouchS: {
     name: '소형 공허 주머니',
@@ -10811,8 +10841,8 @@ const STAT_OPTIONS: readonly OptionKey[] = ['agi', 'det', 'dex', 'str', 'int', '
 /** 부위별 옵션 풀: 모든 장비·장신구에 행운(luck) 추가 가능 */
 /** 무기에는 '모든 스탯'이 붙지 않고, 대신 '물리 공격력'(최대 3)이 붙는다 [2026-12-13 QA] */
 const WEAPON_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'atk', 'power', 'atkSpd', 'poise', 'crit', 'cdr', 'debuffDur', 'luck'];
-const ARMOR_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'reduce', 'evade', 'debuffRes', 'cdr', 'extract', 'potion', 'luck'];
-const JEWEL_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'power', 'reduce', 'atkSpd', 'crit', 'evade', 'cdr', 'debuffDur', 'debuffRes', 'extract', 'potion', 'luck'];
+const ARMOR_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'reduce', 'evade', 'debuffRes', 'cdr', 'luck'];
+const JEWEL_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'power', 'reduce', 'atkSpd', 'crit', 'evade', 'cdr', 'debuffDur', 'debuffRes', 'luck'];
 
 /** 행운 수치(0~500) → 고등급 장비 드랍률 보너스(0.00% ~ +5.00%) */
 export function luckDropBonusPct(luck: number): number {
@@ -10867,6 +10897,7 @@ export function optionText(o: ItemOption): string {
  * QA 3-1: 장비별 고유 스탯 (추가 랜덤 옵션과 별개, 등급이 오를수록 수치가 높아진다).
  * 예: 천 바지 → 민첩, 판금 흉갑 → 활력, 마법사 모자 → 지능, 반지·목걸이·무기 포함.
  */
+export const INNATE_MAX = 2;
 const RARITY_INNATE_STEP: Record<Rarity, number> = {
   plain: 0,
   common: 1,
@@ -11041,8 +11072,9 @@ export function itemInnateStat(item: Item): { key: StatKey; value: number } | nu
   if (b === undefined) return null;
   const spec = INNATE_STAT_BY_BASE[item.baseId] ?? defaultInnateStat(b);
   if (spec === null) return null;
-  const enhAcc = forgeCategoryOfSlot(b.slot) === 'accessory' ? enhanceLevelOf(item) : 0;
-  return { key: spec.key, value: spec.base + (RARITY_INNATE_STEP[item.rarity] ?? 0) + enhAcc };
+  // v9.8: 고유 스탯도 2까지. 평범~희귀는 1, 좋은 장비와 매우 희귀부터는 2 (장신구 정련은 체력을 올린다)
+  const step = RARITY_INNATE_STEP[item.rarity] ?? 0;
+  return { key: spec.key, value: step >= 3 || (step >= 1 && spec.base >= 2) ? INNATE_MAX : 1 };
 }
 
 export function itemBase(item: Item): ItemBase {
@@ -11097,7 +11129,7 @@ export function compactStacks(items: readonly Item[]): Item[] {
 }
 
 export function itemTitle(item: Item): string {
-  if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
+  if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}G)`;
   if (isVoidPouch(item)) {
     const baseName = itemBase(item).name;
     if (item.sealed !== null && item.sealed !== undefined) return `${baseName} [봉인: ${itemName(item.sealed)}]`;
@@ -11151,7 +11183,7 @@ export function itemLines(item: Item): string[] {
         '사망 시 주머니 소멸 · 봉인 아이템 창고 자동 보존 / 탈출 시 주머니 유지',
       ];
     }
-    return [`장비 전용 칸 · ${stackCount(item)} / ${GOLD_POUCH_MAX} 골드`, b.desc, '가방 칸을 차지하지 않는다 · 입장 전 충전 불가 · 탈출 시 합산 · 사망 시 소실'];
+    return [`장비 전용 칸 · ${stackCount(item)} 골드`, b.desc, '가방 칸을 차지하지 않는다 · 입장 전 충전 불가 · 탈출 시 합산 · 사망 시 소실'];
   }
   if (b.slot === 'gold') {
     return [`금화 · ${stackCount(item)} 골드`, b.desc];
@@ -11314,15 +11346,16 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
 }
 
 export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
-  agi: 3,
-  det: 3,
-  dex: 3,
-  str: 3,
-  int: 3,
-  vit: 3,
-  wil: 3,
-  all: 2,
-  atk: 3,
+  // v9.8: 장비 하나가 올리는 스탯은 2까지 (예전 3)
+  agi: 2,
+  det: 2,
+  dex: 2,
+  str: 2,
+  int: 2,
+  vit: 2,
+  wil: 2,
+  all: 1,
+  atk: 2,
   power: 15,
   reduce: 15,
   cdr: 15,
@@ -11331,8 +11364,6 @@ export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
   crit: 15,
   debuffDur: 15,
   debuffRes: 15,
-  extract: 15,
-  potion: 15,
   counter: 15,
   killHeal: 1,
   hp: 20,
@@ -11341,6 +11372,21 @@ export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
   retreat: 15,
   judge: 30,
 };
+
+/** 없앤 옵션(v9.8)은 비슷한 값의 다른 옵션으로 바꾼다: 물약 회복량 → 최대 체력 · 탈출 충전 시간 → 회피 */
+const GONE: Partial<Record<OptionKey, (v: number) => ItemOption>> = {
+  potion: (v) => ({ key: 'hp', value: 4 + Math.floor(v / 2) }),
+  extract: (v) => ({ key: 'evade', value: 1 + Math.floor(v / 6) }),
+};
+/** 저장된 옵션 목록에서 없앤 옵션을 바꾼다 (바꾼 옵션이 이미 있으면 버린다) */
+export function swapGone(list: readonly ItemOption[]): ItemOption[] {
+  const out = list.filter((o) => GONE[o.key] === undefined).map((o) => ({ ...o }));
+  for (const o of list) {
+    const to = GONE[o.key]?.(o.value);
+    if (to !== undefined && !out.some((x) => x.key === to.key)) out.push(to);
+  }
+  return out;
+}
 
 export function clampOption(o: ItemOption): ItemOption {
   const max = OPTION_MAX[o.key];
@@ -11355,9 +11401,9 @@ function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
 function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
   switch (key) {
     case 'all':
-      return lootInt(state, 1, tier >= 2 ? 2 : 1);
+      return 1;
     case 'atk':
-      return lootInt(state, 1, Math.min(3, 1 + tier));
+      return lootInt(state, 1, Math.min(2, 1 + tier));
     case 'hp':
       return lootInt(state, 3 + 2 * tier, 6 + 4 * tier);
     case 'power':
@@ -11372,8 +11418,6 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'crit':
     case 'debuffDur':
     case 'debuffRes':
-    case 'extract':
-    case 'potion':
       return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
     case 'evade':
       return lootInt(state, 1, Math.min(5, 1 + Math.floor(tier / 2)));
@@ -11390,7 +11434,7 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'killHeal':
       return 1;
     default:
-      return lootInt(state, tier >= 3 ? 2 : 1, Math.min(3, 1 + tier));
+      return lootInt(state, tier >= 3 ? 2 : 1, Math.min(2, 1 + tier));
   }
 }
 
@@ -12398,7 +12442,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
     if (!placeInPocket(state, copy) && addToBag(state, copy) === 'none') overflow.push(copy);
   }
   for (const it of overflow) dropItemHere(state, it);
-  // 던전 전용 빈 골드 주머니(0/500G) 지급 (넘친 물건은 방장 창고가 아닌 파티원 발밑으로)
+  // 던전 전용 빈 골드 주머니 지급 (넘친 물건은 방장 창고가 아닌 파티원 발밑으로)
   ensureGoldPouch(state, (it) => dropItemHere(state, it));
   recomputeHero(state);
   state.hero.pkRun = { held: [state.hero.classId] };
@@ -12795,7 +12839,7 @@ export function mateViews(state: GameState): MateView[] {
 
 
 
-===== FILE: src/sim/perks.ts (458줄) =====
+===== FILE: src/sim/perks.ts (464줄) =====
 // 직업별 퍽 10개와 레벨. 퍽과 퍽 칸은 직업 레벨이 오르면서 열린다.
 // 퍽 효과는 PerkMods 숫자로만 표현하고, sim 곳곳(recomputeHero·전투·탈출·이벤트)에서 그 값을 읽는다.
 import { DEATH_XP_PCT, ESCAPE_XP_BONUS_PCT, MAX_LEVEL, PERK_LEVELS, PERK_SLOT_LEVELS, RUN_XP_SCALE_PCT } from './constants';
@@ -13178,6 +13222,12 @@ export const ADV_COMBO_FAMILIES: Readonly<Record<string, readonly [ClassId, Clas
 const PERK_BY_ID = new Map<string, PerkDef>();
 for (const list of Object.values(CLASS_PERKS)) for (const p of list) PERK_BY_ID.set(p.id, p);
 for (const p of ADV_PERKS) PERK_BY_ID.set(p.id, p);
+
+/** 이 퍽이 켜지는 데 필요한 무기 계열 (없으면 무기를 가리지 않는다, 둘이면 둘 다 차야 한다) */
+export function perkNeeds(id: string): readonly ClassId[] {
+  const c = PERK_BY_ID.get(id)?.classId ?? null;
+  return c !== null ? [c] : (ADV_COMBO_FAMILIES[id] ?? []);
+}
 
 export function perkDef(id: string): PerkDef | undefined {
   return PERK_BY_ID.get(id);
@@ -14045,7 +14095,7 @@ export function populateDungeon(state: GameState): void {
 }
 
 
-===== FILE: src/sim/reach.ts (106줄) =====
+===== FILE: src/sim/reach.ts (122줄) =====
 // 활과 근접의 균형 (v9.2): 적은 멀리서 쏘는 나를 가만히 두지 않고, 붙어 싸우는 위험에는 보상이 따른다. 투기장은 예전 그대로.
 import { isRealBoss } from './boss';
 import { isBlockingTile } from './constants';
@@ -14053,6 +14103,7 @@ import type { ClassId } from './data';
 import { G_BARREL, G_PILLAR, groundAt } from './ground';
 import { defOf } from './monsters';
 import { roleOf } from './roles';
+import { isLit } from './torch';
 import type { GameState, Hero, Monster } from './types';
 import { hasLineOfSight } from './vision';
 import { monsterAt } from './world';
@@ -14063,8 +14114,15 @@ const cheb = (m: { x: number; y: number }, h: { x: number; y: number }): number 
 export const FAR_SHOT = 3;
 /** 큰 방패에 막힌 화살 · 웅크린 적이 맞은 화살의 피해 % */
 export const FAR_CUT_PCT = 50;
-/** 붙어 싸우는 무기의 피해 % */
-export const MELEE_PCT: Readonly<Record<ClassId, number>> = { warrior: 115, barbarian: 100, rogue: 115, ranger: 100, mage: 100 };
+/** 무기 계열마다의 피해 %: 붙어 싸우면 세고, 멀리서 싸우면 약하다 */
+export const MELEE_PCT: Readonly<Record<ClassId, number>> = { warrior: 118, barbarian: 98, rogue: 148, ranger: 78, mage: 80 };
+/** 불빛이 닿지 않는 먼 적을 쏘면 들어가는 피해 % (v9.8) */
+export const DARK_SHOT_PCT = 60;
+/** 이만큼 떨어져 어두우면 제대로 겨눌 수 없다 */
+const DARK_SHOT = 4;
+/** 활과 마법 무기는 붙은 적에게 약하다: 받는 피해 % · 막기로 줄이는 피해에서 빠지는 만큼 (v9.8) */
+export const FRAIL_PCT = 130;
+export const FRAIL_GUARD = 15;
 /** 맞붙은 승리: 곁의 적을 쓰러뜨리면 회복하는 체력 % */
 export const CLOSE_HEAL_PCT = 2;
 /** 숨은 뒤 다시 숨기까지의 턴 */
@@ -14072,13 +14130,13 @@ const HIDE_WAIT = 3;
 
 const onFloor = (state: GameState): boolean => state.turn !== undefined && state.duel === undefined && state.training !== true;
 export const isMelee = (h: Hero): boolean => h.classId === 'warrior' || h.classId === 'barbarian' || h.classId === 'rogue';
-const isBow = (h: Hero): boolean => h.classId === 'ranger';
+const isFar = (h: Hero): boolean => h.classId === 'ranger' || h.classId === 'mage';
 /** 몸을 사리는 적: 다가오지 않고 멀리서 일한다 */
 const isShy = (m: Monster): boolean => ['archer', 'healer', 'raiser'].includes(roleOf(m.kind) ?? '');
 
-/** 활을 든 나를 보고 뛰어오는 근접 몬스터 */
+/** 활이나 마법 무기를 든 나를 보고 뛰어오는 근접 몬스터 */
 export function rushesBow(state: GameState, m: Monster, sight: boolean): boolean {
-  return sight && onFloor(state) && isBow(state.hero) && cheb(m, state.hero) >= FAR_SHOT && !isShy(m) && !isRealBoss(m);
+  return sight && onFloor(state) && isFar(state.hero) && cheb(m, state.hero) >= FAR_SHOT && !isShy(m) && !isRealBoss(m);
 }
 
 /** 멀리서 쏜 화살이 맞았다: 덜 들어가는 피해 %, 막혔는지. 몸을 사리는 적은 다음 차례에 숨는다 */
@@ -14119,6 +14177,14 @@ export function hideTurn(state: GameState, m: Monster, sight: boolean, step: (sc
   m.duck = t.n + 1;
   state.events.push({ type: 'warn', text: `${name}이(가) 웅크렸다 · 다음 화살 피해 절반` });
   return true;
+}
+
+/** 활이나 마법 무기를 든 채 붙은 적에게 맞았다 */
+export const isFrail = (state: GameState, m: Monster): boolean => onFloor(state) && isFar(state.hero) && cheb(m, state.hero) <= 1;
+
+/** 불빛 없는 곳의 먼 적이라 제대로 겨눌 수 없다 (활과 마법) */
+export function darkShot(state: GameState, m: Monster): boolean {
+  return onFloor(state) && isFar(state.hero) && !isRealBoss(m) && cheb(m, state.hero) >= DARK_SHOT && !isLit(state, m.x, m.y);
 }
 
 /** 걷어 내기: 터지는 적을 곁에서 쓰러뜨리면 날아가 떨어지는 칸 (못 날리면 제자리) */
@@ -15659,7 +15725,7 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
 }
 
 
-===== FILE: src/sim/sim.ts (1382줄) =====
+===== FILE: src/sim/sim.ts (1383줄) =====
 import { stepRooms } from './rooms';
 import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
@@ -15667,7 +15733,7 @@ import { clearPacts, has, offerAll, offerPact, takePact } from './pacts';
 import { deed } from './deeds';
 import { flushPacts, awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { isQuick } from './momentum';
-import { GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+import { GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, trySwap, turnFight, turnFightEnd, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
@@ -15698,7 +15764,7 @@ import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PILLAR, G_PIT, G_STAIRS, groundAt
 import { contractStep, MUTATORS, newRun } from './run';
 import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
 import { frontTarget, useFront, type FrontKind } from './devices';
-import { torchesOf } from './torch';
+import { dimTorches, torchesOf } from './torch';
 import { downedMate, eachHero, heroAt, mateAt } from './heroes';
 import { emptyFog, firstExitTick, initPhases, isInFog, isLastPhase, openExitAt } from './phases';
 import { emptyMods } from './perks';
@@ -15793,7 +15859,7 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
   };
 }
 
-/** QA 9: 던전 입장 시 장비창 골드 주머니 전용 칸에 빈 골드 주머니(0/500G)를 지급한다 (가방 칸 미차지) */
+/** QA 9: 던전 입장 시 장비창 골드 주머니 전용 칸에 빈 골드 주머니를 지급한다 (가방 칸 미차지) */
 export function ensureGoldPouch(state: GameState, _onOverflow?: (item: Item) => void): void {
   void _onOverflow;
   state.bag = state.bag.filter((e) => e.item.baseId !== 'goldPouch' && e.item.baseId !== 'dungeonGold');
@@ -15859,7 +15925,7 @@ export function createGame(opts: GameOptions): GameState {
   if (opts.adventurer !== undefined) {
     // 모험가: 스킬은 recomputeHero가 무기 계열에 맞춰 채운다
     const a = opts.adventurer;
-    state.hero.adv = { slot: a.slot, portrait: a.portrait, name: a.name, base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
+    state.hero.adv = { slot: a.slot, portrait: a.portrait, name: a.name, ...(a.level !== undefined ? { level: a.level } : {}), base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
     state.hero.classSkills = [];
   } else state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
   state.hero.camp = { ...(opts.camp ?? emptyCamp()) };
@@ -16259,7 +16325,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
-  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
+  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다${at}` });
   if (state.run !== undefined && state.run.mutator !== 'none') {
     const mu = MUTATORS[state.run.mutator];
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
@@ -16310,6 +16376,7 @@ function loadFloor(state: GameState, floor: number): void {
   placeGoal(state);
   coolPaths(state);
   if (state.run?.mutator === 'dark') state.doused = torchesOf(state).map((_, k) => k);
+  else dimTorches(state);
   revealByMapTable(state);
   revealAround(state);
   updateSeen(state);
@@ -19060,9 +19127,10 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
 }
 
 
-===== FILE: src/sim/torch.ts (89줄) =====
+===== FILE: src/sim/torch.ts (105줄) =====
 // 던전 벽 횃불의 자리와 밝은 곳 (v5.0에서 render에서 옮김). 불을 끄면 그 둘레가 어두워져 적이 나를 잘 못 본다.
 import { isBlockingTile, TILE_WALL } from './constants';
+import { MONSTERS } from './data';
 import { G_BRAZIER_LIT } from './ground';
 import type { Dir, GameState } from './types';
 import { hasLineOfSight } from './vision';
@@ -19113,6 +19181,21 @@ export function torchesOf(state: GameState): readonly Torch[] {
 }
 
 export const torchOut = (state: GameState, k: number): boolean => state.doused?.includes(k) === true;
+
+/** 층에 들어설 때 걸린 횃불의 이만큼은 꺼져 있다 (v9.8, %). 앞에 서서 켤 수 있다 */
+const DEAD_TORCH_PCT = 62;
+/** 보스 방의 횃불은 모두 켜 둔다 (이졸데의 방은 빛이 규칙이다) */
+export function dimTorches(state: GameState): void {
+  const bossRooms = new Set(state.monsters.filter((m) => MONSTERS[m.kind].boss === true).map((m) => m.roomId));
+  const out: number[] = [];
+  torchesOf(state).forEach((t, k) => {
+    const room = state.roomOf[t.fy * state.width + t.fx];
+    if (bossRooms.has(room)) return;
+    const h = (Math.imul(t.fx * 73 + t.fy * 179 + (state.floor ?? 1) * 31, 2654435761) ^ Math.imul(state.seed | 0, 40503)) >>> 0;
+    if (h % 100 < DEAD_TORCH_PCT) out.push(k);
+  });
+  state.doused = out;
+}
 
 /** 불 켜진 화로의 칸들 */
 export function litBraziers(state: GameState): number[] {
@@ -19357,7 +19440,7 @@ import { deed } from './deeds';
 import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
-import { SKILLS, type SkillId } from './data';
+import { SKILL_SLOTS, SKILLS, type SkillId } from './data';
 import { aimBasic, aimSkill, ALL_DIRS, basicPct, cheb, DIR_VEC, dirTo, inFrontOf, nearestInReach, SHAPES, WEAPON_SHAPES } from './shapes';
 import { G_BARREL, G_NONE, G_PIT, groundAt, groundBlocked } from './ground';
 import { allOver, asSlot, eachHero, heroAt, isActive, nearHero } from './heroes';
@@ -19374,7 +19457,7 @@ import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
 import { rngPercent } from './rng';
-import type { Dir, GameState, Monster, PatternGrade, TurnAction, TurnSet, TurnState, TurnWind } from './types';
+import type { Dir, GameState, Monster, PatternGrade, SkillSlot, TurnAction, TurnSet, TurnState, TurnWind } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight, isVisible, revealAround } from './vision';
 import { distanceField, monsterAt, stepToward } from './world';
@@ -19429,8 +19512,8 @@ function faceTo(state: GameState, x: number, y: number): void {
 
 export function turnSkillId(state: GameState, action: TurnAction): SkillId | undefined {
   const h = state.hero;
-  if (action === 'classSkill') return equippedClassSkill(h, 0);
-  if (action === 'classSkill2') return equippedClassSkill(h, 1);
+  const slot = (SKILL_SLOTS as readonly string[]).indexOf(action);
+  if (slot >= 0) return equippedClassSkill(h, slot);
   if (action === 'weaponSkill') return currentWeapon(h).skill;
   return undefined;
 }
@@ -19551,7 +19634,7 @@ function lookAround(state: GameState, dir: Dir): false {
   return false;
 }
 
-function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'weaponSkill', id: SkillId, target?: number, tile?: number): boolean {
+function castSkill(state: GameState, action: SkillSlot | 'weaponSkill', id: SkillId, target?: number, tile?: number): boolean {
   const t = state.turn;
   const h = state.hero;
   if (t === undefined) return false;
@@ -20292,7 +20375,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
     const sk = (h.sk ??= {});
     if (sk.chased !== true) {
       sk.chased = true;
-      state.events.push({ type: 'warn', text: '활을 본 적이 뛰어온다! 세 칸 안에서는 걸음이 느려진다' });
+      state.events.push({ type: 'warn', text: '멀리서 싸우는 나를 보고 적이 뛰어온다! 세 칸 안에서는 걸음이 느려진다' });
     }
   }
   while (m.moveGauge >= 1000 && !over(state)) {
@@ -20536,7 +20619,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1294줄) =====
+===== FILE: src/sim/types.ts (1302줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { PactHue, PactId } from './pacts';
@@ -20878,7 +20961,9 @@ export interface Extraction {
 }
 
 /** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 1/2 · 무기 스킬 · 공통 다가가기/물러나기 (move는 하위 호환) */
-export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'approach' | 'retreatStep' | 'move';
+/** 끼워 쓰는 스킬 네 칸 (v9.8, 예전 두 칸) */
+export type SkillSlot = 'classSkill' | 'classSkill2' | 'classSkill3' | 'classSkill4';
+export type HeroAction = 'basic' | SkillSlot | 'weaponSkill' | 'approach' | 'retreatStep' | 'move';
 
 /** 모험가 영웅 정보 (직업 캐릭터면 Hero.adv가 없다) */
 export interface AdvHero {
@@ -20887,11 +20972,13 @@ export interface AdvHero {
   /** 초상 번호 (화면 전용, 전투에 영향 없음) */
   portrait?: number;
   name: string;
+  /** 레벨 (낮을 때는 적이 덜 세다, v9.8. 없으면 다 자란 것으로 본다) */
+  level?: number;
   /** 기본 스탯 (8 + 배분한 포인트) */
   base: Stats;
-  /** 스킬 칸 (주문이 아닌 직업 스킬, 최대 2) */
+  /** 스킬 칸 (주문이 아닌 직업 스킬, 최대 4) */
   skills: SkillId[];
-  /** 스크롤북 주문 (마법 무기를 들었을 때, 최대 6) */
+  /** 스크롤북 주문 (마법 무기를 들었을 때, 최대 4) */
   spells: SkillId[];
 }
 
@@ -20933,6 +21020,8 @@ export interface SkillFx {
   warded?: boolean;
   /** 이 싸움에서 적이 뛰어온다고 알렸다 (v9.2) */
   chased?: boolean;
+  /** 어둠 속 먼 적을 쏘아 빗맞았다고 알렸다 (한 판에 한 번) */
+  dimmed?: boolean;
   vanished?: boolean;
 }
 
@@ -21361,7 +21450,7 @@ export interface Encounter {
 /** 1인칭 패턴 결과: perfect 때를 정확히 맞춤 · great 제대로 해냄 · good 놓침 */
 export type PatternGrade = 'perfect' | 'great' | 'good';
 
-export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'kick';
+export type TurnAction = 'basic' | SkillSlot | 'weaponSkill' | 'kick';
 
 /** 예고된 공격: 다음 내 행동 뒤에 이 칸들을 때린다 */
 export interface TurnWind {
@@ -21637,6 +21726,8 @@ export interface GameEvent {
 /** 이번 판의 던전 변수와 임무 (run.ts) */
 export interface RunInfo {
   mutator: MutatorId;
+  /** 처음 두 번의 출정: 적이 덜 세다 (v9.8) */
+  ease?: true;
   contract: ContractId | null;
   /** 임무 진행 */
   count: number;
