@@ -17,6 +17,7 @@ import {
   type MerchantsState,
 } from '../merchants';
 import { ADV_BASE_STAT, ADV_SLOTS, ADV_STAT_MAX, FAMILY_NAME, skillFamily, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
+import { costText } from '../sim/momentum';
 import { skillDamage } from '../sim/combat';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey, type Stats } from '../sim/stats';
 import type { AdventurerSave } from '../adventurer';
@@ -1281,7 +1282,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
       const sk = SKILLS[tip.id];
       const coef = skillCoefParts(tip.id).map((p) => p.text).join(' · ');
       titleStr = `직업 스킬 ${tip.slot} · ${sk.name}`;
-      subStr = `${coef !== '' ? `${coef} · ` : ''}쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${shapeText(tip.id)}`;
+      subStr = `${coef !== '' ? `${coef} · ` : ''}${costText(tip.id)} · ${shapeText(tip.id)}`;
       descStr = sk.desc ?? '';
     } else {
       const pd = perkDef(tip.id);
@@ -1914,7 +1915,7 @@ function drawSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, info: Clas
     const segs: Seg[] = [{ t: `${sk.name}  `, c: on ? T.goldHi : T.text, bold: true }];
     skillCoefParts(sid).forEach((p, k) => segs.push({ t: `${k > 0 ? ' · ' : ''}${p.text}`, c: p.color, bold: true }));
     if (dmg !== '') segs.push({ t: `  ${dmg}`, c: T.text, bold: true });
-    segs.push({ t: ` · 쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${shapeText(sid)}`, c: T.textSub });
+    segs.push({ t: ` · ${costText(sid)} · ${shapeText(sid)}`, c: T.textSub });
     const isz = Math.max(20, Math.min(r.h - 8, (UI.compact ? 34 : 44) * s));
     const ic: Rect = { x: r.x + 8 * s, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
     let textX = r.x + 10 * s;
@@ -2210,7 +2211,7 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
     const slot = spell ? a.spells.indexOf(sid) : a.skills.indexOf(sid);
     const on = slot >= 0;
     const tag = on ? (spell ? `스크롤북 ${slot + 1}` : `스킬 ${slot + 1}`) : fam !== null ? FAMILY_NAME[fam] : '기초';
-    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${on && fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}쿨 ${(sk.cd / 10).toFixed(0)}턴 · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub, sid);
+    advListCell(ctx, r, s, (ic) => drawSkillIcon(ctx, sid, ic, 4), sk.name, `${on && fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}${costText(sid)} · ${sk.desc ?? ''}`, tag, on, color, on ? T.ok : T.textSub, sid);
   });
   drawAdvFooter(ctx, C, '스킬 서적', A.books.skill, A.page, advPageCount(a, 'skill'));
 }

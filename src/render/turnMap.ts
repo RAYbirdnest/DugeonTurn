@@ -5,7 +5,8 @@ import { isoldeInDark } from '../sim/boss2';
 import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
-import { SKILLS, type SkillId, WEAPONS } from '../sim/data';
+import { CLASS_SKILLS, SKILLS, type SkillId, WEAPONS } from '../sim/data';
+import { bursts, costNow, momentumOf } from '../sim/momentum';
 import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { TRAITS } from '../sim/squads';
@@ -468,7 +469,12 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
   drawShapeIcon(ctx, held, ic, load ? 0.35 : 1);
   const skill = (r: Rect, id: SkillId | undefined, key: string): void => {
     if (id === undefined) actButton(ctx, r, { label: '빈 칸', key, off: true });
-    else actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cdTurns(state, id), now) });
+    else {
+      const cd = cdTurns(state, id);
+      const need = costNow(state, id, CLASS_SKILLS.mage.includes(id));
+      const hot = bursts(state, id);
+      actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cd, now), ...(need > 0 ? { cost: { need, have: momentumOf(h), burst: hot } } : {}), ...(hot && cd <= 0 ? { ring: '#ff9a48' } : {}) });
+    }
   };
   skill(B.skill1, equippedClassSkill(h, 0), '3');
   if (h.classId !== 'mage') skill(B.skill2, equippedClassSkill(h, 1), '4');
@@ -594,7 +600,7 @@ export type TurnTutStep = 'move' | 'attack' | 'skill' | 'dodge' | 'guard' | 'fin
 export const TURN_TUT: readonly { step: TurnTutStep; title: string; pc: string; touch: string }[] = [
   { step: 'move', title: '한 칸씩 움직이기', pc: 'W A S D로 걷고 Q E로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다', touch: '방향 패드로 걷고, 패드 양옆 버튼으로 돌아보세요. 내가 움직일 때만 시간이 흐릅니다' },
   { step: 'attack', title: '공격', pc: '허수아비에게 다가가 Space로 공격하세요. 활과 마법은 멀리서도 닿습니다', touch: '허수아비에게 다가가 「공격」을 누르세요. 활과 마법은 멀리서도 닿습니다' },
-  { step: 'skill', title: '스킬', pc: '3 · 4 · 5로 스킬을 써 보세요. 버튼의 숫자는 다시 쓸 때까지 남은 턴입니다', touch: '스킬 버튼을 눌러 보세요. 버튼의 숫자는 다시 쓸 때까지 남은 턴입니다' },
+  { step: 'skill', title: '스킬', pc: '3 · 4 · 5로 스킬을 써 보세요. 단추의 마름모만큼 「기세」를 씁니다. 기세는 공격과 막기로 모읍니다', touch: '스킬 단추를 눌러 보세요. 단추의 마름모만큼 「기세」를 씁니다. 기세는 공격과 막기로 모읍니다' },
   { step: 'dodge', title: '피하기', pc: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요', touch: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요' },
   { step: 'guard', title: '막기', pc: '빨간 칸에서 C로 막으세요. 이 무기는: ', touch: '빨간 칸에서 「막기」. 이 무기는: ' },
   { step: 'finish', title: '마무리', pc: '무력화된 적에게 다가가 Space로 공격하세요. 이 무기는: ', touch: '무력화된 적을 「공격」하세요. 이 무기는: ' },

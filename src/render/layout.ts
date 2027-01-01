@@ -91,6 +91,8 @@ export interface ExploreLayout {
   hotbar: Hotbar | null;
   /** 턴제 던전: 공격 · 스킬 · 기다리기 */
   turn: TurnButtons;
+  /** 기세 칸 (v9.0) */
+  momentum: Rect;
 }
 
 export interface TurnButtons {
@@ -169,6 +171,8 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
       dpad: null,
       hotbar: hb,
       turn: { basic: at(0), skill1: at(1), skill2: at(2), weapon: at(3), wait: at(4), kick: at(5) },
+      // 공격 단추의 왼쪽 곁. 자리가 없으면 아래 막대 위로
+      momentum: ax - 10 - (hb.box.x + hb.box.w) >= 146 ? { x: ax - 10 - 134, y: ay + ab - 30, w: 134, h: 26 } : { x: ax - 10 - 134, y: hb.box.y - 34, w: 134, h: 26 },
     };
   }
   const pad = 12;
@@ -191,12 +195,15 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   const map = small(4);
   // 상호작용: 오른쪽 위 작은 지도의 왼쪽 옆 (지도를 덮지 않게)
   const interact = { x: w - 130 - (b * 2 + gap), y: swap.y - gap - MIN_TOUCH - 4, w: b * 2 + gap, h: MIN_TOUCH + 4 };
+  // 기세: 윗줄 바로 위 오른쪽 끝 (작은 지도 아래)
+  const mr = w >= 620 ? w - pad : turn.kick.x - gap;
+  const momentum = { x: mr - 118, y: small(0).y - 27, w: 118, h: 22 };
   const th = Math.round(key * 1.7);
   const area = { x: pad + tw + 8, y: h - pad - size, w: size, h: size };
   const ty = area.y + (size - th) / 2;
   const turnL = { x: pad, y: ty, w: tw, h: th };
   const turnR = { x: area.x + size + 8, y: ty, w: tw, h: th };
-  return { map, bag, potion, swap, sprint: null, interact, turn, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key, turnL, turnR }, hotbar: null };
+  return { map, bag, potion, swap, sprint: null, interact, turn, dpad: { area, cx: area.x + size / 2, cy: area.y + size / 2, key, turnL, turnR }, hotbar: null, momentum };
 }
 
 /** 탐험 화면 왼쪽 위 얼굴 판 아래 상태 줄의 y */

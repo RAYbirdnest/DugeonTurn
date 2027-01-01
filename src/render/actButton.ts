@@ -2,6 +2,7 @@
 // 그림이 칸을 채우고, 아래 띠에 이름, 왼쪽 위에 키, 오른쪽 위에 개수, 쓴 뒤에는 남은 턴만큼 어둠이 걷힌다.
 import { lookupIconKey, lookupItemImage, type ItemIconKey } from './itemImages';
 import { fontPx, type Rect, UI } from './layout';
+import { drawCost } from './momentumUi';
 import { drawSkillIcon, type SkillIconId } from './skillIcons';
 import { fit, font, gradV, pressFx, roundRect, T, txt } from './theme';
 
@@ -23,6 +24,8 @@ export interface ActOpts {
   main?: boolean;
   /** 지금 쓸 수 없다 (물약 0개, 빈 칸) */
   off?: boolean;
+  /** 스킬에 드는 기세 · 지금 가진 기세 · 가득 차서 폭발한다 (v9.0) */
+  cost?: { need: number; have: number; burst: boolean };
   /** 둘레를 밝히는 빛깔 */
   ring?: string;
   /** 방금 다시 쓸 수 있게 됐다 1 → 0 */
@@ -108,6 +111,7 @@ function nameLines(ctx: Ctx, label: string, w: number, size: number, max: number
 export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
   const cd = o.cd ?? 0;
   const off = o.off === true;
+  const short = o.cost !== undefined && o.cost.need > o.cost.have;
   const inner = { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
   const main = o.main === true;
   ctx.save();
@@ -125,6 +129,11 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
   if (off) ctx.globalAlpha = 0.34;
   const drew = o.pic !== undefined && paintPic(ctx, inner, o.pic, main);
   ctx.globalAlpha = 1;
+  if (short && cd <= 0) {
+    // 기세가 모자란다: 그림을 가라앉힌다
+    ctx.fillStyle = 'rgba(10,8,6,0.56)';
+    ctx.fillRect(inner.x, inner.y, inner.w, inner.h);
+  }
   if (cd > 0) {
     // 남은 만큼 어둡게: 위에서부터 시계 방향으로 걷힌다
     ctx.fillStyle = 'rgba(8,6,4,0.3)';
@@ -151,7 +160,7 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
       ctx.fillRect(inner.x, top - band * 0.7, inner.w, band * 0.7 + 0.5);
       ctx.fillStyle = 'rgba(8,6,4,0.76)';
       ctx.fillRect(inner.x, top, inner.w, band);
-      const color = off || cd > 0 ? '#a99b80' : main ? '#ffe6a4' : '#f4e9cf';
+      const color = off || cd > 0 || short ? '#a99b80' : main ? '#ffe6a4' : '#f4e9cf';
       lines.forEach((l, i) => txt(ctx, l, r.x + r.w / 2, top + band / 2 + 0.5 + (i - (lines.length - 1) / 2) * (px + 1), size, color, { align: 'center', bold: true, baseline: 'middle', maxPx: max }));
     } else {
       const big = main ? 17 : 13;
@@ -173,7 +182,7 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
   ctx.lineWidth = main ? 2.4 : 1.6;
   roundRect(ctx, r.x + 1, r.y + 1, r.w - 2, r.h - 2, RAD - 1);
   ctx.stroke();
-  const glow = (o.ready ?? 0) > 0 ? '#ffe6a0' : o.ring;
+  const glow = (o.ready ?? 0) > 0 && !short ? '#ffe6a0' : o.ring;
   if (glow !== undefined) {
     const a = o.ring !== undefined ? 1 : (o.ready ?? 0);
     ctx.strokeStyle = glow;
@@ -187,6 +196,7 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
+  if (o.cost !== undefined) drawCost(ctx, r.x + r.w - 4, r.y + 4, o.cost.need, o.cost.have, Math.max(3.4, Math.min(5, r.h * 0.07)), o.cost.burst);
   if (o.count !== undefined) chip(ctx, o.count, r.x + r.w - 4, r.y + 4, 'right', off ? '#b0a080' : '#fff0c4', r.h);
   if (!UI.touch && o.key !== undefined && o.key !== '') chip(ctx, o.key, r.x + 4, r.y + 4, 'left', T.goldHi, r.h);
   ctx.restore();

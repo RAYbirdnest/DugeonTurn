@@ -3,8 +3,10 @@
 import { effectiveCd } from '../sim/combat';
 import { TICK_MS } from '../sim/constants';
 import { SKILLS, type SkillId } from '../sim/data';
+import { hasMomentum, momentumOf, skillCost } from '../sim/momentum';
 import type { GameState, Hero } from '../sim/types';
 import type { Rect } from './layout';
+import { drawCost } from './momentumUi';
 import { drawSkillIcon } from './skillIcons';
 import { roundRect, T, txt } from './theme';
 
@@ -14,7 +16,7 @@ function cdSec(h: Hero, id: SkillId): number {
 }
 
 /** 주문 칸 하나: 아이콘(없으면 이름 두 글자) · 쿨타임 가림막 · 고른 주문 테두리 */
-function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: Rect, selected: boolean, hover: boolean, fs: number): void {
+function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: Rect, selected: boolean, hover: boolean, fs: number, full = false): void {
   ctx.save();
   ctx.fillStyle = 'rgba(14,11,20,0.92)';
   roundRect(ctx, r.x, r.y, r.w, r.h, Math.max(3, r.w * 0.12));
@@ -24,12 +26,13 @@ function drawSpellCell(ctx: CanvasRenderingContext2D, h: Hero, id: SkillId, r: R
   }
   const left = cdSec(h, id);
   if (left > 0) {
-    const max = Math.max(1, (effectiveCd(h, id) * TICK_MS) / 1000);
+    const max = Math.max(1, (effectiveCd(h, id, full) * TICK_MS) / 1000);
     const ratio = Math.max(0, Math.min(1, left / max));
     ctx.fillStyle = 'rgba(0,0,0,0.62)';
     ctx.fillRect(r.x, r.y + r.h * (1 - ratio), r.w, r.h * ratio);
     txt(ctx, `${Math.ceil(left)}`, r.x + r.w / 2, r.y + r.h / 2 + 1, fs, '#ffffff', { align: 'center', baseline: 'middle', bold: true, shadow: true });
   }
+  if (!full) drawCost(ctx, r.x + r.w - 1, r.y + 1, skillCost(id), momentumOf(h), Math.max(2.4, r.w * 0.075), false);
   ctx.strokeStyle = hover ? T.goldHi : selected ? T.gold : 'rgba(185,160,255,0.45)';
   ctx.lineWidth = hover ? 3 : selected ? 2.2 : 1.2;
   roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, Math.max(3, r.w * 0.12));
@@ -51,5 +54,5 @@ export function drawSpellStrip(ctx: CanvasRenderingContext2D, state: GameState, 
   const x0 = align === 'left' ? anchorX : anchorX - total;
   const sel = hero.spellSel ?? 0;
   const fs = Math.max(9, size * 0.36);
-  list.forEach((id, i) => drawSpellCell(ctx, hero, id, { x: x0 + i * (size + gap), y: bottom - size, w: size, h: size }, i === sel, false, fs));
+  list.forEach((id, i) => drawSpellCell(ctx, hero, id, { x: x0 + i * (size + gap), y: bottom - size, w: size, h: size }, i === sel, false, fs, !hasMomentum(state)));
 }

@@ -178,6 +178,8 @@ let soft = false;
 export function setFpsSoft(v: boolean): void {
   soft = v;
 }
+/** 옵션의 「효과 약하게」 */
+export const fpsSoft = (): boolean => soft;
 /** 지금 공격하면 닳을 체력 (몬스터 번호 → 피해, v6.8) */
 let foresee: Forecast = new Map();
 export function setForecast(v: Forecast): void {
@@ -2296,7 +2298,7 @@ function healGlow(ctx: CanvasRenderingContext2D, p: number, act: Act): void {
 export function radarRect(w: number, h: number, low = false): Rect {
   const top = (UI.touch ? 100 : 96) + (low ? 82 : 0);
   // 터치: 오른쪽 아래 버튼 줄에 닿지 않을 만큼만
-  const s = UI.touch ? Math.min(112, Math.max(72, exploreLayout(w, h).turn.wait.y - top - 8)) : Math.min(168, h * 0.24);
+  const s = UI.touch ? Math.min(112, Math.max(72, exploreLayout(w, h).turn.wait.y - top - 32)) : Math.min(168, h * 0.24);
   return { x: w - s - 10, y: top, w: s, h: s };
 }
 
