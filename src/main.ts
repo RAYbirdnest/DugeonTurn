@@ -4283,7 +4283,7 @@ function onFacesDown(x: number, y: number): void {
   haptic('tap');
   if (hit.kind === 'close') faceUi.open = false;
   else if (hit.kind === 'pick') faceUi = { ...faceUi, sel: hit.id, pose: 0 };
-  else if (hit.kind === 'pose') faceUi.pose = hit.pose < 0 ? (faceUi.pose + 1) % 4 : hit.pose;
+  else if (hit.kind === 'pose') faceUi.pose = hit.pose < 0 ? (faceUi.pose + 1) % 5 : hit.pose;
   else faceAct(faceUi.sel);
 }
 /** 큰 버튼: 가진 것은 쓰고, 광고로 여는 것은 광고를, 업적으로 여는 것은 업적 화면을 연다 */
@@ -4363,6 +4363,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
     perkCount: charPerksNow().length,
     perkSlots: perkSlots(levelOf(charXpNow()).level),
+    gear: EQUIP_SLOTS.map((q) => state.equipment[q]),
     skills: charSkillsNow(),
     perks: charPerksNow(),
     loadoutSel: homeLoadoutSel,

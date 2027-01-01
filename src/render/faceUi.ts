@@ -3,6 +3,7 @@ import { FEATS, type Records } from '../codex';
 import { FACES, faceViews, ownsFace, type FaceDef, type FaceSave } from '../faces';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawFaceFrame, drawHeroFace } from './portrait';
+import { drawHeroStand } from './heroStand';
 import { button, fit, meter, panel, rowPlate, T, txt, wrap } from './theme';
 
 type Ctx = CanvasRenderingContext2D;
@@ -21,12 +22,12 @@ export interface FaceInfo {
 export interface FaceUi {
   open: boolean;
   sel: number;
-  /** 미리 볼 표정: 보통 · 공격 · 다침 · 쓰러짐 */
+  /** 미리 볼 모습: 전신(로비에 선 모습) · 보통 · 공격 · 다침 · 쓰러짐 */
   pose: number;
 }
 export const createFaceUi = (): FaceUi => ({ open: false, sel: 0, pose: 0 });
 export type FaceHit = { kind: 'close' } | { kind: 'pick'; id: number } | { kind: 'pose'; pose: number } | { kind: 'act' } | null;
-const POSES = ['보통', '공격', '다침', '쓰러짐'] as const;
+const POSES = ['전신', '보통', '공격', '다침', '쓰러짐'] as const;
 
 interface Layout {
   s: number;
@@ -57,7 +58,7 @@ function layout(w: number, h: number): Layout {
   const textH = c ? 62 : 104 * s;
   const fs = Math.max(70, Math.min(lw, act.y - top - ph - textH - g * 2));
   const big = { x: act.x + (lw - fs) / 2, y: top, w: fs, h: fs };
-  const pw = (lw - g * 3) / 4;
+  const pw = (lw - g * (POSES.length - 1)) / POSES.length;
   const poses = POSES.map((_, i) => ({ x: act.x + i * (pw + g), y: big.y + big.h + g, w: pw, h: ph }));
   const ty = poses[0].y + ph + (c ? 4 : 10 * s);
   const gx = act.x + lw + pad;
@@ -72,6 +73,26 @@ function layout(w: number, h: number): Layout {
 function face(ctx: Ctx, r: Rect, id: number, now: number, pose = 0): void {
   drawFaceFrame(ctx, r, 1, 1, now);
   drawHeroFace(ctx, r, { hp: pose === 3 ? 0 : 1, maxHp: 1, hurtAge: pose === 2 ? 300 : 9999, healAge: 9999, attackAge: pose === 1 ? 400 : 9999, now, classId: 'warrior', advPortrait: id });
+}
+
+/** 로비에 선 모습. 받는 동안에는 얼굴 */
+function standing(ctx: Ctx, r: Rect, id: number, now: number): void {
+  drawFaceFrame(ctx, r, 1, 1, now);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+  const g = ctx.createRadialGradient(r.x + r.w * 0.62, r.y + r.h * 0.5, 4, r.x + r.w * 0.5, r.y + r.h * 0.5, r.w * 0.8);
+  g.addColorStop(0, '#4a3320');
+  g.addColorStop(0.55, '#241910');
+  g.addColorStop(1, '#0e0a07');
+  ctx.fillStyle = g;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = 'rgba(8,6,4,0.45)';
+  ctx.fillRect(r.x, r.y + r.h * 0.86, r.w, r.h * 0.14);
+  const q = { x: r.x + r.w * 0.28, y: r.y + r.h * 0.03, w: r.w * 0.44, h: r.h * 0.94 };
+  if (!drawHeroStand(ctx, q, id, now, 'faces')) drawHeroFace(ctx, r, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now, classId: 'warrior', advPortrait: id });
+  ctx.restore();
 }
 
 /** 여는 방법과 지금 상태 한 줄 */
@@ -103,7 +124,8 @@ export function drawFaces(ctx: Ctx, w: number, h: number, ui: FaceUi, info: Face
 
   const f = FACES[ui.sel] ?? FACES[0];
   const own = ownsFace(info.faces, f.id, info.records.got);
-  face(ctx, L.big, f.id, info.now, ui.pose);
+  if (ui.pose === 0) standing(ctx, L.big, f.id, info.now);
+  else face(ctx, L.big, f.id, info.now, ui.pose - 1);
   L.poses.forEach((r, i) => button(ctx, r, POSES[i], { s, kind: 'ghost', size: c ? 11.5 : 12, active: ui.pose === i }));
   const ns = c ? 15.5 : 20 * s;
   txt(ctx, fit(ctx, f.name, L.text.w, ns, true, true), L.text.x, L.text.y, ns, T.goldHi, { bold: true, title: true });

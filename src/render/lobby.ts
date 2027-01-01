@@ -31,6 +31,7 @@ import { drawMerchantService, hitMerchantService, merchantServiceOf, type Worksh
 import { drawFx, drawRarityFx, type InvUi } from './inventory';
 import { FONT_SCALES, fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { drawLobbyBg } from './lobbyBg';
+import { drawHeroStand, STAND_ASPECT } from './heroStand';
 import { propImage } from './props';
 import { bookIcon, drawUiIcon, drawUiIconAt, lookupUiIcon, type UiIconKey } from './uiIcons';
 import { drawShapeIcon, shapeText } from './shapeIcon';
@@ -125,24 +126,6 @@ export interface ChromeInfo {
 }
 
 let shownGold = -1;
-
-let homeHeroGlowCache: HTMLCanvasElement | null = null;
-function getHomeHeroGlowTex(): HTMLCanvasElement | null {
-  if (homeHeroGlowCache !== null) return homeHeroGlowCache;
-  if (typeof document === 'undefined') return null;
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const g = c.getContext('2d');
-  if (g === null) return null;
-  const rg = g.createRadialGradient(64, 64, 6, 64, 64, 64);
-  rg.addColorStop(0, 'rgba(224,160,80,0.22)');
-  rg.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = rg;
-  g.fillRect(0, 0, 128, 128);
-  homeHeroGlowCache = c;
-  return c;
-}
 
 let brandIconImg: HTMLImageElement | null = null;
 let brandIconLoaded = false;
@@ -522,6 +505,8 @@ export interface HomeInfo {
   /** 낀 퍽 수 / 칸 수 */
   perkCount: number;
   perkSlots: number;
+  /** 낀 장비 (무기 둘 · 방어구 · 장신구 차례) */
+  gear?: readonly (Item | null)[];
   /** 장착 중인 직업 스킬 2종 · 퍽 최대 4종 (로비 홈 미니 아이콘 스트립 표시용) */
   skills?: readonly SkillId[];
   perks?: readonly string[];
@@ -565,7 +550,12 @@ interface HomeLayout {
   enter: Rect;
   /** 로비 훈련장 (허수아비 연습) 버튼 */
   training: Rect;
+  /** 서 있는 모험가 (누르면 초상화 창) */
   face: Rect;
+  /** 이름 · 능력치 · 장비 판과 그 안의 글 자리, 장비 칸 */
+  sheet: Rect;
+  sheetText: Rect;
+  gear: Rect[];
   solo: Rect | null;
   /** 파티원(게스트): 방장이 고른 던전 테마·난이도 안내 배지 */
   partyPlan: Rect | null;
@@ -633,16 +623,29 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const loPerkX = loStartX + loSz * 2 + loGap + loSep;
   const loPerks: Rect[] = [0, 1, 2, 3].map((i) => ({ x: loPerkX + i * (loSz + loGap), y: loSlotY, w: loSz, h: loSz }));
   const loadout = { bar: loBar, skills: loSkills, perks: loPerks };
-  const below = UI.compact ? 84 : 148 * s;
-  const planExtra = partyPlan !== null ? partyPlan.h + (UI.compact ? 6 : 8 * s) : 0;
-  const supplyExtra = supply !== null ? supply.h + (UI.compact ? 6 : 8 * s) : 0;
-  const gbExtra = guestBanner !== null ? guestBanner.h + (UI.compact ? 5 : 7 * s) : 0;
-  const loExtra = loH + (UI.compact ? 8 : 12 * s);
-  const fs = Math.max(48, Math.min(UI.compact ? 124 : 190 * s, center.w * 0.5, enter.y - center.y - below - (solo !== null ? 46 : 0) - planExtra - supplyExtra - gbExtra - loExtra));
-  const fx = center.x + (center.w - fs) / 2;
-  const fy = center.y + (UI.compact ? 2 : 6 * s);
-  const face: Rect = { x: fx, y: fy, w: fs, h: fs };
-  return { s, left, right, center, enter, training, face, solo, partyPlan, supply, guestBanner, loadout, chat, news: newsBox };
+  // 가운데 왼쪽: 서 있는 모험가 · 오른쪽: 이름과 능력치, 그 아래 낀 장비
+  const stageTop = center.y + (UI.compact ? 0 : 4 * s);
+  const stageH = Math.max(90, loBar.y - (UI.compact ? 5 : 12 * s) - stageTop);
+  const standH = Math.min(stageH, center.w * 1.05);
+  const standW = standH * STAND_ASPECT;
+  const standX = center.x + Math.max(standW / 2 + 4, center.w * (UI.compact ? 0.22 : 0.27));
+  const face: Rect = { x: standX - standW / 2, y: stageTop + stageH - standH, w: standW, h: standH };
+  const sheetX = standX + standW * (UI.compact ? 0.72 : 0.58);
+  const sheetW = Math.min(center.x + center.w - sheetX - 2, UI.compact ? 300 : 340 * s);
+  // 장비: PC는 여섯 칸씩 두 줄, 휴대폰은 한 줄 (파티 중인 휴대폰은 동료 얼굴에 자리를 내준다)
+  const gearCols = UI.compact ? 8 : 6;
+  const gearRows = UI.compact ? (party !== null ? 0 : 1) : 2;
+  const gg = UI.compact ? 3 : 5 * s;
+  const inPad = UI.compact ? 8 : 16 * s;
+  const gz = Math.floor((sheetW - inPad * 2 - gg * (gearCols - 1)) / gearCols);
+  const gearH = gearRows * gz + Math.max(0, gearRows - 1) * gg;
+  const textH = UI.compact ? stageH - gearH - inPad * 2 - (gearRows > 0 ? 4 : 0) : Math.min(stageH - gearH - inPad * 2 - 12 * s, (party !== null ? 236 : 176) * s);
+  const sheetH = Math.min(stageH, textH + gearH + inPad * 2 + (gearRows > 0 ? (UI.compact ? 4 : 12 * s) : 0));
+  const sheet: Rect = { x: sheetX, y: stageTop + (stageH - sheetH) * (UI.compact ? 1 : 0.5), w: sheetW, h: sheetH };
+  const gear: Rect[] = [];
+  for (let k = 0; k < gearCols * gearRows; k++) gear.push({ x: sheet.x + inPad + (k % gearCols) * (gz + gg), y: sheet.y + sheet.h - inPad - gearH + Math.floor(k / gearCols) * (gz + gg), w: gz, h: gz });
+  const sheetText: Rect = { x: sheet.x + inPad, y: sheet.y + inPad, w: sheetW - inPad * 2, h: textH };
+  return { s, left, right, center, enter, training, face, sheet, sheetText, gear, solo, partyPlan, supply, guestBanner, loadout, chat, news: newsBox };
 }
 
 /** 채팅 상자 안: 채널 칩 2개 · 크게 보기 · 글 목록 · 입력칸 */
@@ -980,6 +983,134 @@ function drawCard(ctx: CanvasRenderingContext2D, r: Rect, c: HomeCard, badgeN: n
   if (badgeN > 0) badge(ctx, alignRight ? r.x + 16 : r.x + r.w - 16, r.y + 14, badgeN);
 }
 
+/** 빈 장비 칸에 적는 이름 (EQUIP_SLOTS 차례) */
+const GEAR_NAMES = ['주무기', '보조', '머리', '가슴', '다리', '신발', '손', '망토', '반지', '반지', '목걸이', '가방'];
+
+/** 이름 · 레벨 · 능력치 · (파티) · 낀 장비 */
+function drawHomeSheet(ctx: CanvasRenderingContext2D, H: HomeLayout, info: HomeInfo, s: number): void {
+  const B = H.sheet;
+  const X = H.sheetText;
+  const c = UI.compact;
+  const cls = CLASSES[info.classId];
+  ctx.fillStyle = 'rgba(14,10,6,0.62)';
+  roundRect(ctx, B.x, B.y, B.w, B.h, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(168,131,76,0.5)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 8);
+  ctx.stroke();
+  const end = X.y + X.h;
+  let y = X.y;
+  if (info.title !== undefined && info.title !== '') {
+    const ts = c ? 11 : 13 * s;
+    const max = c ? 13 : 20;
+    txt(ctx, fit(ctx, info.title, X.w, ts, true, true, max), X.x, y, ts, '#f0cfff', { bold: true, title: true, maxPx: max });
+    y += fontPx(ts, max) + (c ? 3 : 6 * s);
+  }
+  // 이름과 레벨
+  const ns = c ? 17 : 25 * s;
+  const nMax = c ? 21 : 38;
+  const lv = `Lv ${info.level.level}${!info.signedIn && info.level.level >= GUEST_MAX_LEVEL ? ' (상한)' : ''}`;
+  const ls = c ? 13 : 16 * s;
+  const lMax = c ? 16 : 24;
+  ctx.font = font(ls, true, false, lMax);
+  const lw = ctx.measureText(lv).width;
+  const np = fontPx(ns, nMax);
+  txt(ctx, fit(ctx, info.charName ?? cls.name, X.w - lw - 10, ns, true, true, nMax), X.x, y + np / 2, ns, T.goldHi, { bold: true, title: true, shadow: true, baseline: 'middle', maxPx: nMax });
+  txt(ctx, lv, X.x + X.w, y + np / 2 + 1, ls, '#ffe7b0', { align: 'right', bold: true, baseline: 'middle', maxPx: lMax });
+  y += np + (c ? 4 : 8 * s);
+  meter(ctx, X.x, y, X.w, c ? 5 : 7 * s, info.level.need > 0 ? info.level.into / info.level.need : 1, T.gold, 'home.xp');
+  y += (c ? 5 : 7 * s) + (c ? 5 : 10 * s);
+  // 능력치: 두 칸씩
+  const ss = c ? 11.5 : 13 * s;
+  const sMax = c ? 14 : 20;
+  const notes: [string, string][] = [];
+  if (info.workshopActive === true && info.workshopNote !== undefined) notes.push([`출정 적용: ${info.workshopNote}`, '#9ef0c0']);
+  if (info.xpBoost > 0) notes.push([`다음 판 경험치 +50% ×${info.xpBoost}`, '#bdf0a0']);
+  // 파티가 없으면 줄 사이를 넉넉히 벌려 자리를 채운다
+  const tight = fontPx(ss, sMax) + (c ? 3 : 7 * s);
+  const row = info.party !== null ? tight : Math.max(tight, Math.min(tight * 1.55, (end - y) / (3 + notes.length)));
+  // 좁으면 짧은 이름으로
+  const cells: [string, string, string?][] = [
+    ['체력', `${info.hp}`],
+    ['피해 감소', `${info.armorPct}%`, '방어'],
+    ['장비 코스트', `${info.equipCost}`, '코스트'],
+    ['퍽', `${info.perkCount}/${info.perkSlots}`],
+    ['탈출', `${info.escapes}/${info.runs}판`],
+  ];
+  const half = (X.w - (c ? 10 : 18 * s)) / 2;
+  cells.forEach(([name, value, short], i) => {
+    const yy = y + Math.floor(i / 2) * row;
+    if (yy + fontPx(ss, sMax) > end + 1) return;
+    const x = X.x + (i % 2) * (X.w - half);
+    ctx.font = font(ss, true, false, sMax);
+    const room = half - Math.min(half * 0.6, ctx.measureText(value).width) - 5;
+    const full = fit(ctx, name, room, ss, false, false, sMax);
+    txt(ctx, full === name ? full : fit(ctx, short ?? name, room, ss, false, false, sMax), x, yy, ss, T.textDim, { maxPx: sMax });
+    txt(ctx, fit(ctx, value, half * 0.6, ss, true, false, sMax), x + half, yy, ss, T.text, { align: 'right', bold: true, maxPx: sMax });
+  });
+  y += Math.ceil(cells.length / 2) * row;
+  for (const [line, color] of notes) {
+    if (y + row > end + 2) break;
+    txt(ctx, fit(ctx, line, X.w, ss, true, false, sMax), X.x, y, ss, color, { bold: true, maxPx: sMax });
+    y += row;
+  }
+  if (info.party !== null) drawHomeParty(ctx, { x: X.x, y: y + (c ? 2 : 4 * s), w: X.w, h: end - y - (c ? 2 : 4 * s) }, info.party.members, info.now, s);
+  // 낀 장비 (누르면 창고·장비)
+  if (H.gear.length === 0) return;
+  const list = info.gear ?? [];
+  const over = H.gear.some((r) => hot(r));
+  H.gear.forEach((r, i) => {
+    const it = list[i] ?? null;
+    ctx.fillStyle = it !== null ? 'rgba(36,28,19,0.92)' : 'rgba(10,8,6,0.5)';
+    roundRect(ctx, r.x, r.y, r.w, r.h, 4);
+    ctx.fill();
+    if (it !== null) {
+      ctx.save();
+      ctx.globalAlpha = it.rarity === 'plain' || it.rarity === 'common' ? 0.08 : 0.26;
+      ctx.fillStyle = RARITY_COLOR[it.rarity];
+      ctx.fill();
+      ctx.restore();
+      drawItemIcon(ctx, r, it.baseId, false, Math.max(2, r.w * 0.08), it.artifactId);
+    } else if (r.w >= 36) {
+      txt(ctx, fit(ctx, GEAR_NAMES[i] ?? '', r.w - 4, 9.5 * s, false, false, Math.floor(r.h * 0.28)), r.x + r.w / 2, r.y + r.h / 2 + 0.5, 9.5 * s, 'rgba(190,170,130,0.42)', { align: 'center', baseline: 'middle', maxPx: Math.floor(r.h * 0.28) });
+    }
+    ctx.strokeStyle = it !== null ? RARITY_COLOR[it.rarity] : over ? 'rgba(224,183,90,0.6)' : 'rgba(120,96,60,0.4)';
+    ctx.lineWidth = it !== null ? 1.4 : 1;
+    roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
+    ctx.stroke();
+  });
+}
+
+/** 파티원: 얼굴 · 이름 · 준비 (한 줄에 둘씩) */
+function drawHomeParty(ctx: CanvasRenderingContext2D, r: Rect, members: readonly PartyMemberView[], now: number, s: number): void {
+  const c = UI.compact;
+  const rows = Math.ceil(members.length / 2);
+  const gap = c ? 4 : 6 * s;
+  const fz = Math.min(c ? 32 : 40 * s, (r.h - gap * (rows - 1)) / rows);
+  if (fz < 16) return;
+  const each = r.w / 2;
+  members.forEach((m, i) => {
+    const x = r.x + (i % 2) * each;
+    const y = r.y + Math.floor(i / 2) * (fz + gap);
+    const q = { x, y, w: fz, h: fz };
+    ctx.save();
+    if (m.face === undefined) ctx.globalAlpha = 0.35;
+    drawHeroFace(ctx, q, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: now + i * 900, classId: 'warrior', advPortrait: m.face ?? 0 });
+    ctx.restore();
+    ctx.strokeStyle = m.me ? 'rgba(246,220,150,0.8)' : 'rgba(168,131,76,0.7)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(q.x + 0.5, q.y + 0.5, fz - 1, fz - 1);
+    dot(ctx, q.x + fz - 2, q.y + fz - 2, 3.5, m.linked ? '#6fd05a' : '#8a7a5a');
+    const tx = x + fz + 6;
+    const tw = each - fz - 10;
+    const a = c ? 11.5 : 12.5 * s;
+    const max = Math.max(10, Math.floor(fz * 0.44));
+    txt(ctx, fit(ctx, m.name, tw, a, true, false, max), tx, y + fz * 0.28, a, m.me ? T.goldHi : T.text, { bold: true, baseline: 'middle', maxPx: max });
+    txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', tx, y + fz * 0.74, a * 0.9, m.leader ? T.gold : m.ready ? T.ok : T.textFaint, { bold: true, baseline: 'middle', maxPx: max });
+  });
+}
+
 export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, info: HomeInfo): void {
   const H = homeLayout(w, h, info.party, info.canClaimSupply === true, info.signedIn);
   const s = H.s;
@@ -988,112 +1119,18 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   cards.right.forEach((c, i) => drawCard(ctx, H.right[i], c, info.badges[c.key] ?? 0, s, true));
   if (H.chat.h >= 70) drawHomeChat(ctx, H.chat, info.chat);
   if (H.news.h >= 70) drawHomeNews(ctx, H.news, info.news, s);
-  // 가운데: 내 영웅
-  const C = H.center;
+  // 가운데: 서 있는 내 모험가
   const cls = CLASSES[info.classId];
-  const nameS = (UI.compact ? 22 : 30) * s;
   const fr = H.face;
-  const fs = fr.w;
-  const fy = fr.y;
-  // 발밑 빛 (128×128 오프스크린 텍스처 캐시)
-  const gTex = getHomeHeroGlowTex();
-  if (gTex !== null) {
-    const gr = fs * 1.1;
-    ctx.drawImage(gTex, C.x + C.w / 2 - gr, fy + fs * 0.6 - gr, gr * 2, gr * 2);
+  if (!drawHeroStand(ctx, fr, info.advPortrait, info.now)) {
+    // 전신 그림을 받는 동안에는 얼굴을 보인다
+    const q = Math.min(fr.w, fr.h);
+    const r = { x: fr.x + (fr.w - q) / 2, y: fr.y + (fr.h - q) / 2, w: q, h: q };
+    drawHeroFace(ctx, r, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId, advPortrait: info.advPortrait });
   }
-  drawFaceFrame(ctx, fr, 1, 1, info.now);
-  drawHeroFace(ctx, fr, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now, classId: info.classId, advPortrait: info.advPortrait });
-
   if (info.advPortrait !== undefined) drawChangeMark(ctx, fr);
-  if (info.title !== undefined && info.title !== '') {
-    // 초상 아래쪽에 걸친 칭호 띠
-    const ts = (UI.compact ? 12 : 14) * s;
-    const tMax = Math.max(12, Math.floor(fs * 0.13));
-    ctx.font = font(ts, true, true, tMax);
-    const tw = Math.min(C.w - 16, ctx.measureText(info.title).width + 26 * s);
-    const bh = fontPx(ts, tMax) * 1.6;
-    ctx.fillStyle = 'rgba(16,10,6,0.88)';
-    roundRect(ctx, C.x + (C.w - tw) / 2, fy + fs - bh * 0.72, tw, bh, bh / 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(224,183,90,0.75)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    txt(ctx, info.title, C.x + C.w / 2, fy + fs - bh * 0.72 + bh / 2 + 1, ts, '#f0cfff', { align: 'center', bold: true, title: true, baseline: 'middle', maxPx: tMax });
-  }
-
-  const limitY = H.loadout.bar.y - 4;
-  let y = fy + fs + (info.title !== undefined && info.title !== '' ? 12 : 8) * s;
-  const nameMax = Math.max(16, Math.floor((limitY - y) * 0.28));
-  const statMax = Math.max(11, Math.floor((limitY - y) * 0.14));
-  const shown = info.charName ?? cls.name;
-  const nameStr = !info.signedIn && info.level.level >= GUEST_MAX_LEVEL ? `${shown} Lv ${info.level.level} (상한)` : `${shown} Lv ${info.level.level}`;
-  txt(ctx, fit(ctx, nameStr, C.w - 8, nameS, true, true, nameMax), C.x + C.w / 2, y, nameS, cls.color, { align: 'center', bold: true, title: true, shadow: true, maxPx: nameMax });
-  y += fontPx(nameS, nameMax) + 4 * s;
-  const xw = Math.min(C.w * 0.6, 200 * s);
-  meter(ctx, C.x + (C.w - xw) / 2, y, xw, 5 * s, info.level.need > 0 ? info.level.into / info.level.need : 1, T.gold, 'home.xp');
-  y += 9 * s;
-  const s1H = fontPx(12.5 * s, statMax) + 5 * s;
-  if (y + s1H <= limitY) {
-    txt(ctx, fit(ctx, `체력 ${info.hp} · 받는 피해 -${info.armorPct}% · 장비 코스트 ${info.equipCost}`, C.w - 10, 12.5 * s, true, false, statMax), C.x + C.w / 2, y, 12.5 * s, T.text, { align: 'center', bold: true, maxPx: statMax });
-    y += s1H;
-  }
-  const s2H = fontPx(11.5 * s, statMax) + 5 * s;
-  if (y + s2H <= limitY) {
-    txt(ctx, fit(ctx, `퍽 ${info.perkCount}/${info.perkSlots} · 탈출 ${info.escapes}/${info.runs}판`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, T.textSub, { align: 'center', bold: true, maxPx: statMax });
-    y += s2H;
-  }
-  if (info.workshopActive === true && info.workshopNote !== undefined && y + s2H <= limitY) {
-    txt(ctx, fit(ctx, `출정 적용: ${info.workshopNote}`, C.w - 10, 11.5 * s, true, false, statMax), C.x + C.w / 2, y, 11.5 * s, '#9ef0c0', { align: 'center', bold: true, maxPx: statMax });
-    y += s2H;
-  }
-  if (info.xpBoost > 0 && y + s2H <= limitY) {
-    txt(ctx, `다음 판 경험치 +50% ×${info.xpBoost}`, C.x + C.w / 2, y, 11.5 * s, '#bdf0a0', { align: 'center', bold: true, maxPx: statMax });
-    y += s2H;
-  }
-  y += 4 * s;
-  // 파티 줄
+  drawHomeSheet(ctx, H, info, s);
   const p = info.party;
-  if (p !== null && y + 26 * s <= limitY) {
-    const n = p.members.length;
-    const pw = Math.min(C.w - 10, n * (UI.compact ? 72 : 96 * s));
-    const each = pw / n;
-    const pMax = Math.max(9, Math.floor((limitY - y) * 0.42));
-    p.members.forEach((m, i) => {
-      const px = C.x + (C.w - pw) / 2 + i * each + each / 2;
-      const fz = Math.min(each * 0.3, limitY - y - 2, UI.compact ? 26 : 34 * s);
-      const fr2 = { x: px - each * 0.26 - fz, y, w: fz, h: fz };
-      ctx.save();
-      if (m.face === undefined) ctx.globalAlpha = 0.35;
-      drawHeroFace(ctx, fr2, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + i * 900, classId: 'warrior', advPortrait: m.face ?? 0 });
-      ctx.restore();
-      ctx.strokeStyle = m.me ? 'rgba(246,220,150,0.8)' : 'rgba(168,131,76,0.7)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(fr2.x + 0.5, fr2.y + 0.5, fz - 1, fz - 1);
-      dot(ctx, fr2.x + fz - 2, fr2.y + fz - 2, 3.5 * s, m.linked ? '#6fd05a' : '#8a7a5a');
-      txt(ctx, fit(ctx, `${m.leader ? '[방장] ' : ''}${m.name}`, each * 0.62, 11 * s, true, false, pMax), px - each * 0.22, y + 1 * s, 11 * s, m.me ? T.goldHi : T.text, { bold: true, maxPx: pMax });
-      txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', px - each * 0.22, y + fontPx(11 * s, pMax) + 3 * s, 9.5 * s, m.leader ? T.gold : m.ready ? T.ok : T.textFaint, { bold: true, maxPx: Math.max(8, pMax - 1) });
-    });
-  }
-  else if (p !== null) {
-    // 자리가 모자란 휴대폰: 동료 얼굴을 내 초상 오른쪽에 둔다
-    p.members.filter((m) => !m.me).forEach((m, i) => {
-      const x0 = fr.x + fr.w + 20;
-      const q = Math.min(44, C.x + C.w - x0 - 6);
-      if (q < 24) return;
-      const r = { x: x0, y: fr.y + i * (q + 18), w: q, h: q };
-      ctx.save();
-      if (m.face === undefined) ctx.globalAlpha = 0.35;
-      drawHeroFace(ctx, r, { hp: 1, maxHp: 1, hurtAge: 9999, healAge: 9999, now: info.now + 900, classId: 'warrior', advPortrait: m.face ?? 0 });
-      ctx.restore();
-      ctx.strokeStyle = 'rgba(168,131,76,0.8)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(r.x + 0.5, r.y + 0.5, q - 1, q - 1);
-      dot(ctx, r.x + q - 2, r.y + q - 2, 4, m.linked ? '#6fd05a' : '#8a7a5a');
-      const tw = C.x + C.w - r.x - 4;
-      txt(ctx, fit(ctx, m.name, tw, 11.5, true, false, 13), r.x, r.y + q + 3, 11.5, T.text, { bold: true, maxPx: 13 });
-      txt(ctx, m.leader ? '방장' : m.ready ? '준비' : '대기', r.x + q + 5, r.y + q / 2, 11, m.leader ? T.gold : m.ready ? T.ok : T.textFaint, { bold: true, baseline: 'middle', maxPx: 12 });
-    });
-  }
   // 입장 버튼
   const pulse = 0.5 + 0.5 * Math.sin(info.now / 520);
   ctx.save();
@@ -1310,6 +1347,7 @@ export function hitHome(w: number, h: number, info: Pick<HomeInfo, 'party' | 'ca
   if (H.guestBanner !== null && inRect(H.guestBanner, x, y)) return { kind: 'login' };
   if (H.supply !== null && inRect(H.supply, x, y)) return { kind: 'supply' };
   if (inRect(H.face, x, y) || inRect(changeRect(H.face), x, y)) return { kind: 'face' };
+  if (H.gear.some((r) => inRect(r, x, y))) return { kind: 'card', key: 'gear' };
   for (let i = 0; i < H.loadout.skills.length; i++) if (inRect(H.loadout.skills[i], x, y)) return { kind: 'loadoutSkill', index: i };
   for (let i = 0; i < H.loadout.perks.length; i++) if (inRect(H.loadout.perks[i], x, y)) return { kind: 'loadoutPerk', index: i };
   if (H.news.h >= 70 && inRect(H.news, x, y)) return { kind: 'news' };
