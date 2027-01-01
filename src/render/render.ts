@@ -6,7 +6,7 @@ import { contractMet, contractText } from '../sim/run';
 import { isRealBoss } from '../sim/boss';
 import { isLit } from '../sim/torch';
 import { defOf } from '../sim/monsters';
-import { ENCOUNTER_RANGE, GAUGE_MAX, GOLD_POUCH_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
+import { ENCOUNTER_RANGE, GAUGE_MAX, LIGHT_RADIUS, RANGED_ENCOUNTER_RANGE, TICK_MS, TURN_TICKS, TILE_DOOR, TILE_WALL } from '../sim/constants';
 import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, type WeaponId, WEAPONS } from '../sim/data';
 import { hasMomentum } from '../sim/momentum';
@@ -32,8 +32,7 @@ import { getInfernoImage, getInfernoImageDim, type InfernoAssetKey } from './inf
 import { drawHeroToken, getDungeonImage, getDungeonImageDim, type DungeonAssetKey } from './dungeonImages';
 import { drawMonsterHeadToken } from './monsterImages';
 import { shapeText } from './shapeIcon';
-import { drawSpellStrip } from './scrollbook';
-import { fpsSoft, drawFps, drawRadar, fpsAngle, fpsOpening, radarRect } from './fps';
+import { fpsSoft, drawFps, drawRadar, fpsAngle, fpsOpening } from './fps';
 import { patternActive } from './fpsPattern';
 import { actButton } from './actButton';
 import { currentTravelPath, selectedMonster, drawMonsterInfo, drawTurnBoss, drawTurnButtons, drawTurnFloats, drawTurnLog, drawTurnMonsterInfo, drawTurnTiles, heroLunge, heroVisual, monsterVisual, setTurnCamera } from './turnMap';
@@ -613,7 +612,7 @@ function drawStatusRow(ctx: CanvasRenderingContext2D, w: number, state: GameStat
   }
   if (h.encounterImmune > 0) pill(`안전 ${Math.ceil(h.encounterImmune / TURN_TICKS)}턴`, '#8fd0ff', true, dotIcon('#8fd0ff'));
   if (state.extract !== null) pill(`탈출 ${Math.ceil((extractTicks(h) - state.extract.progress) / TURN_TICKS)}턴`, T.arcane, true, dotIcon(T.arcane));
-  if (state.rival === null) pill(`금화 ${pouchGold(state)}/${GOLD_POUCH_MAX}G`, T.goldHi, pouchGold(state) > 0, dotIcon(T.goldHi));
+  if (state.rival === null) pill(`금화 ${pouchGold(state)}G`, T.goldHi, pouchGold(state) > 0, dotIcon(T.goldHi));
   if ((h.buffPower ?? 0) > 0) pill(`피해 +${h.buffPower}%`, '#ff9a5a', true, dotIcon('#ff9a5a'));
   for (const d of h.debuffs ?? []) {
     if (d.ticks <= 0) continue;
@@ -776,7 +775,7 @@ function drawPartyTurn(ctx: CanvasRenderingContext2D, w: number, h: number, stat
   const sec = p.due === null ? '' : ` ${Math.ceil(left / 1000)}초`;
   // 터치: 아래쪽 돌기 버튼과 공격 버튼 사이의 빈자리
   const L = exploreLayout(w, h);
-  const low = [L.turn.basic, L.turn.skill1, L.turn.skill2, L.turn.weapon].filter((q) => q.y + q.h > h - 60);
+  const low = [L.turn.basic, ...L.turn.skills, L.turn.weapon].filter((q) => q.y + q.h > h - 60);
   const x0 = L.dpad === null ? w / 2 - 150 : L.dpad.turnR.x + L.dpad.turnR.w + 8;
   const x1 = L.dpad === null ? w / 2 + 150 : Math.min(...low.map((q) => q.x)) - 8;
   const bw = Math.max(150, Math.min(300, x1 - x0));
@@ -1637,14 +1636,6 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + pactH + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
     drawMonsterInfo(ctx, w, h, state);
   }
-  // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄
-  if (hero.classId === 'mage' && info.spectating !== true) {
-    const far = radarRect(w, h, isDrill(state));
-    if (state.turn !== undefined && L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.box.x + L.hotbar.box.w, L.hotbar.box.y - 30, 32, 'right');
-    else if (state.turn !== undefined) drawSpellStrip(ctx, state, hasMomentum(state) ? Math.min(far.x - 8, L.momentum.x - 6) : far.x - 8, Math.min(L.turn.wait.y, L.turn.kick.y) - 8, 26, 'right');
-    else if (L.hotbar !== null) drawSpellStrip(ctx, state, L.hotbar.main.x, L.hotbar.box.y - 6, Math.round(30 * L.hotbar.s + 4), 'left');
-    else if (L.swap !== null) drawSpellStrip(ctx, state, L.swap.x + L.swap.w, L.interact.y - 8, 30, 'right');
-  }
   // 발밑 상자·시체·이벤트 상호작용 버튼 (QA 7차: 밟을 때 자동 열림 대신 직접 상호작용)
   const target = !duel && info.spectating !== true && !fpsOpening() && openSite(state) === null && openGoblinShop(state) === null ? interactTarget(state) : null;
   if (target !== null) {
@@ -1668,10 +1659,10 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
     meter(ctx, w / 2 - bw / 2, by, bw, 12, state.extract.progress / need, '#9a7aff');
   }
 
-  if (duel && !UI.touch) text(ctx, 'W A S D 걷기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · R 무기 교체 · 스킬 키를 누르고 있으면 맞는 칸이 보인다', w / 2, h - 26, 12, T.textDim, 'center');
+  if (duel && !UI.touch) text(ctx, 'W A S D 걷기 · Space 공격 · C 막기 · V 차기 · 3 4 5 6 스킬 · X 무기 스킬 · R 무기 교체 · 스킬 키를 누르고 있으면 맞는 칸이 보인다', w / 2, h - 26, 12, T.textDim, 'center');
   else if (!UI.touch && L.hotbar !== null && info.spectating !== true && showsKeys(state)) {
     // 처음 몇 턴만: 뒤의 손과 바닥 위에서도 읽히게 어두운 띠를 깐다
-    const line = fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · V 차기 · 3 4 5 스킬 · F 상호작용 · G 자동 탐험', w - 60, 12, false, false, 13);
+    const line = fit(ctx, 'W A S D 걷기 · Q E 돌기 · Space 공격 · C 막기 · V 차기 · 3 4 5 6 스킬 · X 무기 스킬 · F 상호작용 · G 자동 탐험', w - 60, 12, false, false, 13);
     ctx.font = font(12, false, false, 13);
     const tw = ctx.measureText(line).width + 28;
     const y = L.hotbar.box.y - 27;

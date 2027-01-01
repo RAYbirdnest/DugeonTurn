@@ -152,7 +152,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
     if (!placeInPocket(state, copy) && addToBag(state, copy) === 'none') overflow.push(copy);
   }
   for (const it of overflow) dropItemHere(state, it);
-  // 던전 전용 빈 골드 주머니(0/500G) 지급 (넘친 물건은 방장 창고가 아닌 파티원 발밑으로)
+  // 던전 전용 빈 골드 주머니 지급 (넘친 물건은 방장 창고가 아닌 파티원 발밑으로)
   ensureGoldPouch(state, (it) => dropItemHere(state, it));
   recomputeHero(state);
   state.hero.pkRun = { held: [state.hero.classId] };

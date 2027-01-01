@@ -164,8 +164,8 @@ export const LUCK_MAX = 500;
 /** 안전 주머니 3칸. 죽어도 남는다. 보물(잡템)·반지·목걸이만 넣을 수 있다 */
 export const POCKET_COLS = 3;
 export const POCKET_ROWS = 1;
-/** 인게임 골드 주머니 최대 파밍 한도 */
-export const GOLD_POUCH_MAX = 500;
+/** 골드 주머니: 사실상 상한이 없다 (v9.8, 예전 500). 숫자가 깨지지 않게 막는 값일 뿐이다 */
+export const GOLD_POUCH_MAX = 9_999_999;
 /** 상자 하나에 든 아이템 수 */
 export const CHEST_ITEM_MIN = 2;
 export const CHEST_ITEM_MAX = 4;

@@ -1,5 +1,6 @@
 // 던전 벽 횃불의 자리와 밝은 곳 (v5.0에서 render에서 옮김). 불을 끄면 그 둘레가 어두워져 적이 나를 잘 못 본다.
 import { isBlockingTile, TILE_WALL } from './constants';
+import { MONSTERS } from './data';
 import { G_BRAZIER_LIT } from './ground';
 import type { Dir, GameState } from './types';
 import { hasLineOfSight } from './vision';
@@ -50,6 +51,21 @@ export function torchesOf(state: GameState): readonly Torch[] {
 }
 
 export const torchOut = (state: GameState, k: number): boolean => state.doused?.includes(k) === true;
+
+/** 층에 들어설 때 걸린 횃불의 이만큼은 꺼져 있다 (v9.8, %). 앞에 서서 켤 수 있다 */
+const DEAD_TORCH_PCT = 62;
+/** 보스 방의 횃불은 모두 켜 둔다 (이졸데의 방은 빛이 규칙이다) */
+export function dimTorches(state: GameState): void {
+  const bossRooms = new Set(state.monsters.filter((m) => MONSTERS[m.kind].boss === true).map((m) => m.roomId));
+  const out: number[] = [];
+  torchesOf(state).forEach((t, k) => {
+    const room = state.roomOf[t.fy * state.width + t.fx];
+    if (bossRooms.has(room)) return;
+    const h = (Math.imul(t.fx * 73 + t.fy * 179 + (state.floor ?? 1) * 31, 2654435761) ^ Math.imul(state.seed | 0, 40503)) >>> 0;
+    if (h % 100 < DEAD_TORCH_PCT) out.push(k);
+  });
+  state.doused = out;
+}
 
 /** 불 켜진 화로의 칸들 */
 export function litBraziers(state: GameState): number[] {

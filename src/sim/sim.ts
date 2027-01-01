@@ -5,7 +5,7 @@ import { clearPacts, has, offerAll, offerPact, takePact } from './pacts';
 import { deed } from './deeds';
 import { flushPacts, awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { isQuick } from './momentum';
-import { GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
+import { GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, trySwap, turnFight, turnFightEnd, useItem } from './combat';
 import { createMonster, generateDungeon } from './dungeon';
@@ -36,7 +36,7 @@ import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_PILLAR, G_PIT, G_STAIRS, groundAt
 import { contractStep, MUTATORS, newRun } from './run';
 import { lightBarrel, moveBarrel, placeTerrain } from './terrain';
 import { frontTarget, useFront, type FrontKind } from './devices';
-import { torchesOf } from './torch';
+import { dimTorches, torchesOf } from './torch';
 import { downedMate, eachHero, heroAt, mateAt } from './heroes';
 import { emptyFog, firstExitTick, initPhases, isInFog, isLastPhase, openExitAt } from './phases';
 import { emptyMods } from './perks';
@@ -131,7 +131,7 @@ export function newHero(classId: ClassId, x: number, y: number): Hero {
   };
 }
 
-/** QA 9: 던전 입장 시 장비창 골드 주머니 전용 칸에 빈 골드 주머니(0/500G)를 지급한다 (가방 칸 미차지) */
+/** QA 9: 던전 입장 시 장비창 골드 주머니 전용 칸에 빈 골드 주머니를 지급한다 (가방 칸 미차지) */
 export function ensureGoldPouch(state: GameState, _onOverflow?: (item: Item) => void): void {
   void _onOverflow;
   state.bag = state.bag.filter((e) => e.item.baseId !== 'goldPouch' && e.item.baseId !== 'dungeonGold');
@@ -197,7 +197,7 @@ export function createGame(opts: GameOptions): GameState {
   if (opts.adventurer !== undefined) {
     // 모험가: 스킬은 recomputeHero가 무기 계열에 맞춰 채운다
     const a = opts.adventurer;
-    state.hero.adv = { slot: a.slot, portrait: a.portrait, name: a.name, base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
+    state.hero.adv = { slot: a.slot, portrait: a.portrait, name: a.name, ...(a.level !== undefined ? { level: a.level } : {}), base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
     state.hero.classSkills = [];
   } else state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
   state.hero.camp = { ...(opts.camp ?? emptyCamp()) };
@@ -597,7 +597,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
-  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
+  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다${at}` });
   if (state.run !== undefined && state.run.mutator !== 'none') {
     const mu = MUTATORS[state.run.mutator];
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
@@ -648,6 +648,7 @@ function loadFloor(state: GameState, floor: number): void {
   placeGoal(state);
   coolPaths(state);
   if (state.run?.mutator === 'dark') state.doused = torchesOf(state).map((_, k) => k);
+  else dimTorches(state);
   revealByMapTable(state);
   revealAround(state);
   updateSeen(state);

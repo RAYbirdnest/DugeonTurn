@@ -1,6 +1,5 @@
-// 던전 내 암시장 고블린 상인 창: 던전에서 모은 골드 주머니(최대 500G)의 금화로 즉시 거래한다.
+// 던전 내 암시장 고블린 상인 창: 던전에서 모은 골드 주머니의 금화로 즉시 거래한다.
 // 소모품(물약·열쇠/투척)과 최소 레어 이상 장비(희박한 확률로 유니크)를 판매한다.
-import { GOLD_POUCH_MAX } from '../sim/constants';
 import { pouchGold } from '../sim/inventory';
 import { itemLines, itemTitle, RARITY_COLOR } from '../sim/items';
 import type { GameState, GoblinMerchant } from '../sim/types';
@@ -74,7 +73,7 @@ export function drawGoblinShop(ctx: CanvasRenderingContext2D, w: number, h: numb
   txt(ctx, '암시장 고블린 그릭', tx, L.box.y + 10, UI.compact ? 16 : 18, T.goldHi, { bold: true, title: true, shadow: true, maxPx: titleMax });
   txt(ctx, fit(ctx, '“크크, 던전에서 긁어모은 금화면 귀한 물건을 내주지!”', L.box.w - L.face.w - 40, 11.5, false, false, 14), tx, L.box.y + 10 + fontPx(UI.compact ? 16 : 18, titleMax) + 4, 11.5, T.textSub, { maxPx: 14 });
 
-  const goldStr = `${gold} / ${GOLD_POUCH_MAX}G`;
+  const goldStr = `${gold}G`;
   ctx.font = font(13, true, false, 16);
   const gw = ctx.measureText(goldStr).width;
   const gx = L.box.x + L.box.w - 14;

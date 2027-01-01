@@ -2,7 +2,6 @@
 // 사람과 같은 것만 본다: 자리 · 체력 · 쿨타임 · 지난 차례에 고른 것. 이번에 상대가 무엇을 골랐는지는 보지 않는다.
 import { foeOf, hazardBehind, HEAT_AT, openTile, type Duel, duelPick } from './duel';
 import { G_BRAZIER_LIT, G_PIT, G_SPIKE, groundAt, spikesNext } from './ground';
-import { equippedClassSkill } from './combat';
 import { turnSkillId } from './turn';
 import { createRng, type Rng } from './rng';
 import { ALL_DIRS, cheb, DIR_VEC } from './shapes';
@@ -42,19 +41,11 @@ export function mindPick(d: Duel, mind: Mind, i: 0 | 1 = 1): void {
   const close = manhattan(me.x, me.y, foe.x, foe.y) === 1;
   const hit = (c: Act): boolean => duelPick(d, i, c);
   const skill = (): boolean => {
-    const acts = (['classSkill', 'weaponSkill', 'classSkill2'] as const).filter((a) => {
+    const acts = (['classSkill', 'weaponSkill', 'classSkill2', 'classSkill3', 'classSkill4'] as const).filter((a) => {
       const id = turnSkillId(st, a);
-      return id !== undefined && (me.skillCds[id] ?? 0) <= 0 && !(a === 'classSkill2' && me.classId === 'mage') && (id !== 'advFirstAid' || me.hp * 100 < me.maxHp * 55);
+      return id !== undefined && (me.skillCds[id] ?? 0) <= 0 && (id !== 'advFirstAid' || me.hp * 100 < me.maxHp * 55);
     });
     for (const a of acts) if (hit({ kind: 'tact', action: a, target: 0 })) return true;
-    // 마법사는 다른 주문도 넘겨 본다
-    if (me.classId === 'mage' && (me.classSkills?.length ?? 0) > 1) {
-      for (let k = 0; k < me.classSkills.length; k++) {
-        duelPick(d, i, { kind: 'selectSpell', index: k });
-        const id = equippedClassSkill(me, 0);
-        if (id !== undefined && (me.skillCds[id] ?? 0) <= 0 && hit({ kind: 'tact', action: 'classSkill', target: 0 })) return true;
-      }
-    }
     return false;
   };
   const basic = (): boolean => hit({ kind: 'tact', action: 'basic', target: 0 });

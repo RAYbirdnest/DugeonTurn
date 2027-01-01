@@ -16,12 +16,13 @@ import {
   type MerchantId,
   type MerchantsState,
 } from '../merchants';
-import { ADV_BASE_STAT, ADV_SLOTS, ADV_STAT_MAX, FAMILY_NAME, skillFamily, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
+import { ADV_BASE_STAT, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, FAMILY_NAME, skillFamily, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoefParts, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type SkillId } from '../sim/data';
 import { costText } from '../sim/momentum';
 import { skillDamage } from '../sim/combat';
 import { STAT_BASE, STAT_KEYS, STAT_NAMES, statEffects, type StatKey, type Stats } from '../sim/stats';
 import type { AdventurerSave } from '../adventurer';
 import { PERK_SLOT_LEVELS } from '../sim/constants';
+import { isWeaponId, WEAPON_FAMILY } from '../sim/data';
 import { ADV_PERK_GROUP_NAME, CLASS_PERKS, perkDef, perkSlots } from '../sim/perks';
 import { accessibleContainer } from '../sim/inventory';
 import { ITEM_BASES, itemBase, itemLines, itemTitle, itemValue, MATERIAL_IDS, RARITY_COLOR, RARITY_LABEL } from '../sim/items';
@@ -46,6 +47,7 @@ import { PARTY_MAX } from '../online/socialTypes';
 import { GUEST_HOME_BANNER, GUEST_MAX_LEVEL, GUEST_STASH_CAP } from '../guestPolicy';
 import { NIGHTMARE_FEE } from '../profile';
 import { megaphoneIcon } from './news';
+import { type LoadoutTip, drawLoadoutTip, drawNeedMark, needsMet, needText } from './loadoutTip';
 import { badge, button, chip, coin, divider, dot, drawBackdrop, drawLineBlock, fit, floatText, font, gradV, hot, meter, panel, richText, ripplesIn, roundRect, rowPlate, smooth, T, tabs, txt, wrap, type Seg } from './theme';
 
 export type LobbyTab = 'home' | 'class' | 'gear' | 'hideout' | 'merchant' | 'trade' | 'social' | 'options' | 'codex';
@@ -529,8 +531,6 @@ export interface HomeInfo {
   /** 장착 중인 직업 스킬 2종 · 퍽 최대 4종 (로비 홈 미니 아이콘 스트립 표시용) */
   skills?: readonly SkillId[];
   perks?: readonly string[];
-  /** 로비 홈에서 클릭·터치로 고정 선택된 스킬/퍽 상세 툴팁 */
-  loadoutSel?: { kind: 'skill'; id: SkillId } | { kind: 'perk'; id: string } | null;
   /** 다음 판 경험치 +50% 남은 횟수 */
   xpBoost: number;
   /** 은신처 한 줄 (시설 레벨) */
@@ -582,11 +582,16 @@ interface HomeLayout {
   supply: Rect | null;
   /** 비로그인 게스트: 기록 백업 & 혜택 해금 유도 배너 (클릭 시 Google 로그인) */
   guestBanner: Rect | null;
-  /** 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 */
+  /** 장착 스킬 4칸 + 퍽 4칸 미니 아이콘 스트립 */
   loadout: { bar: Rect; skills: Rect[]; perks: Rect[] };
   /** 왼쪽 아래 채팅 · 오른쪽 아래 소식 */
   chat: Rect;
   news: Rect;
+}
+
+/** 주무기와 보조 무기의 계열 */
+export function heldOf(gear: readonly (Item | null | undefined)[]): ClassId[] {
+  return [gear[0], gear[1]].flatMap((it) => (it !== null && it !== undefined && isWeaponId(it.baseId) ? [WEAPON_FAMILY[it.baseId]] : []));
 }
 
 function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupply = false, signedIn = true): HomeLayout {
@@ -628,18 +633,18 @@ function homeLayout(w: number, h: number, party: HomeInfo['party'], canClaimSupp
   const gbH = UI.compact ? 26 : Math.round(28 * s);
   const gbAnchorY = supply !== null ? supply.y : supAnchorY;
   const guestBanner = !signedIn && party === null ? { x: rowX, y: gbAnchorY - gbH - (UI.compact ? 4 : 6 * s), w: totalW, h: gbH } : null;
-  // 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 (하단 위젯 바로 위)
+  // 장착 스킬 4칸 + 퍽 4칸 미니 아이콘 스트립 (하단 위젯 바로 위)
   const loGap = UI.compact ? 4 : Math.round(6 * s);
   const loSep = UI.compact ? 8 : Math.round(12 * s);
-  const loSz = Math.max(UI.compact ? 26 : 30, Math.min(UI.compact ? 32 : Math.round(38 * s), Math.floor((totalW - loGap * 4 - loSep - 16) / 6)));
+  const loSz = Math.max(UI.compact ? 26 : 30, Math.min(UI.compact ? 32 : Math.round(38 * s), Math.floor((totalW - loGap * 6 - loSep - 16) / 8)));
   const loH = loSz + (UI.compact ? 6 : Math.round(8 * s));
-  const loW = loSz * 6 + loGap * 4 + loSep + (UI.compact ? 12 : Math.round(16 * s));
+  const loW = loSz * 8 + loGap * 6 + loSep + (UI.compact ? 12 : Math.round(16 * s));
   const loAnchorY = guestBanner !== null ? guestBanner.y : gbAnchorY;
   const loBar: Rect = { x: center.x + (center.w - loW) / 2, y: loAnchorY - loH - (UI.compact ? 6 : Math.round(10 * s)), w: loW, h: loH };
-  const loStartX = loBar.x + (loBar.w - (loSz * 6 + loGap * 4 + loSep)) / 2;
+  const loStartX = loBar.x + (loBar.w - (loSz * 8 + loGap * 6 + loSep)) / 2;
   const loSlotY = loBar.y + (loBar.h - loSz) / 2;
-  const loSkills: Rect[] = [0, 1].map((i) => ({ x: loStartX + i * (loSz + loGap), y: loSlotY, w: loSz, h: loSz }));
-  const loPerkX = loStartX + loSz * 2 + loGap + loSep;
+  const loSkills: Rect[] = [0, 1, 2, 3].map((i) => ({ x: loStartX + i * (loSz + loGap), y: loSlotY, w: loSz, h: loSz }));
+  const loPerkX = loStartX + loSz * 4 + loGap * 3 + loSep;
   const loPerks: Rect[] = [0, 1, 2, 3].map((i) => ({ x: loPerkX + i * (loSz + loGap), y: loSlotY, w: loSz, h: loSz }));
   const loadout = { bar: loBar, skills: loSkills, perks: loPerks };
   // 가운데 왼쪽: 서 있는 모험가 · 오른쪽: 이름과 능력치, 그 아래 낀 장비
@@ -1217,21 +1222,18 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   }
   if (H.supply !== null) button(ctx, H.supply, '기본 보급품 수령 (무료)', { kind: 'ok', s, size: UI.compact ? 13 : 13.5, title: true });
 
-  // 장착 스킬 2칸 + 퍽 4칸 미니 아이콘 스트립 (호버·클릭 상세 툴팁 지원)
+  // 장착 스킬 4칸 + 퍽 4칸 미니 아이콘 스트립 (호버·클릭 상세 툴팁 지원)
   const lo = H.loadout;
   panel(ctx, lo.bar, { tone: 'inset', corners: false, accent: 'rgba(168,131,76,0.45)' });
   const eqSkills = info.skills ?? [];
   const eqPerks = info.perks ?? [];
-  type LoadoutTip = { kind: 'skill'; id: SkillId; slot: number; r: Rect } | { kind: 'perk'; id: string; r: Rect };
-  let hoveredTip: LoadoutTip | null = null;
-  let selectedTip: LoadoutTip | null = null;
+  const heldFams = heldOf(info.gear ?? []);
+  let hovTip: { tip: LoadoutTip; r: Rect } | null = null;
 
   for (let i = 0; i < lo.skills.length; i++) {
     const r = lo.skills[i];
     const sid = eqSkills[i];
-    const open = info.level.level >= classSkillLevel(info.classId, i);
     const isHov = hot(r);
-    const isSel = sid !== undefined && info.loadoutSel?.kind === 'skill' && info.loadoutSel.id === sid;
     ctx.save();
     ctx.fillStyle = sid !== undefined ? 'rgba(14,11,8,0.92)' : 'rgba(10,8,6,0.65)';
     roundRect(ctx, r.x, r.y, r.w, r.h, 4);
@@ -1239,24 +1241,23 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     if (sid !== undefined) {
       const drew = drawSkillIcon(ctx, sid, r, 4);
       if (!drew) txt(ctx, `${i + 1}`, r.x + r.w / 2, r.y + r.h / 2 + 1, 11 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle' });
-      ctx.strokeStyle = isHov || isSel ? T.goldHi : cls.color;
-      ctx.lineWidth = isHov || isSel ? 1.8 : 1.3;
+      ctx.strokeStyle = isHov ? T.goldHi : cls.color;
+      ctx.lineWidth = isHov ? 1.8 : 1.3;
       roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
       ctx.stroke();
-      if (isHov) hoveredTip = { kind: 'skill', id: sid, slot: i + 1, r };
-      if (isSel) selectedTip = { kind: 'skill', id: sid, slot: i + 1, r };
+      if (isHov) hovTip = { tip: { kind: 'skill', id: sid }, r };
     } else {
-      ctx.strokeStyle = open ? 'rgba(168,131,76,0.4)' : 'rgba(90,78,62,0.35)';
+      ctx.strokeStyle = 'rgba(168,131,76,0.4)';
       ctx.lineWidth = 1;
       roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
       ctx.stroke();
-      txt(ctx, open ? '+' : `Lv${classSkillLevel(info.classId, i)}`, r.x + r.w / 2, r.y + r.h / 2 + 0.5, 9 * s, T.textFaint, { align: 'center', baseline: 'middle', maxPx: 10 });
+      txt(ctx, '+', r.x + r.w / 2, r.y + r.h / 2 + 0.5, 9 * s, T.textFaint, { align: 'center', baseline: 'middle', maxPx: 10 });
     }
     ctx.restore();
   }
 
   // 스킬 | 퍽 세로 구분선
-  const sepX = Math.round((lo.skills[1].x + lo.skills[1].w + lo.perks[0].x) / 2);
+  const sepX = Math.round((lo.skills[3].x + lo.skills[3].w + lo.perks[0].x) / 2);
   ctx.save();
   ctx.fillStyle = 'rgba(168,131,76,0.45)';
   ctx.fillRect(sepX, lo.bar.y + 6, 1, lo.bar.h - 12);
@@ -1268,20 +1269,19 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     const pid = eqPerks[i];
     const pdef = pid !== undefined ? perkDef(pid) : undefined;
     const isHov = hot(r);
-    const isSel = pid !== undefined && info.loadoutSel?.kind === 'perk' && info.loadoutSel.id === pid;
     ctx.save();
     ctx.fillStyle = pdef !== undefined ? 'rgba(14,11,8,0.92)' : 'rgba(10,8,6,0.65)';
     roundRect(ctx, r.x, r.y, r.w, r.h, 4);
     ctx.fill();
     if (pdef !== undefined) {
       const drew = drawPerkIcon(ctx, pdef.id, r, 4);
+      drawNeedMark(ctx, r, pdef.id, heldFams);
       if (!drew) txt(ctx, fit(ctx, pdef.name, r.w - 4, 8.5 * s, true), r.x + r.w / 2, r.y + r.h / 2 + 1, 8.5 * s, T.goldHi, { align: 'center', bold: true, baseline: 'middle', maxPx: 9 });
-      ctx.strokeStyle = isHov || isSel ? T.goldHi : 'rgba(201,160,82,0.78)';
-      ctx.lineWidth = isHov || isSel ? 1.8 : 1.2;
+      ctx.strokeStyle = isHov ? T.goldHi : 'rgba(201,160,82,0.78)';
+      ctx.lineWidth = isHov ? 1.8 : 1.2;
       roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
       ctx.stroke();
-      if (isHov) hoveredTip = { kind: 'perk', id: pdef.id, r };
-      if (isSel) selectedTip = { kind: 'perk', id: pdef.id, r };
+      if (isHov) hovTip = { tip: { kind: 'perk', id: pdef.id }, r };
     } else {
       ctx.strokeStyle = open ? 'rgba(168,131,76,0.4)' : 'rgba(90,78,62,0.32)';
       ctx.lineWidth = 1;
@@ -1292,52 +1292,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     ctx.restore();
   }
 
-  const tip = hoveredTip ?? selectedTip;
-  if (tip !== null) {
-    const tipW = Math.min(w - 20, Math.max(UI.compact ? 250 : 280 * s, lo.bar.w + 48 * s));
-    const padX = 11 * s;
-    const fsHead = (UI.compact ? 12 : 13) * s;
-    const fsSub = (UI.compact ? 10 : 11) * s;
-    const fsDesc = (UI.compact ? 10.5 : 11.5) * s;
-    const headMax = 16;
-    const descMax = 14;
-    let titleStr = '';
-    let subStr = '';
-    let descStr = '';
-    let accentCol = cls.color;
-    if (tip.kind === 'skill') {
-      const sk = SKILLS[tip.id];
-      const coef = skillCoefParts(tip.id).map((p) => p.text).join(' · ');
-      titleStr = `직업 스킬 ${tip.slot} · ${sk.name}`;
-      subStr = `${coef !== '' ? `${coef} · ` : ''}${costText(tip.id)} · ${shapeText(tip.id)}`;
-      descStr = sk.desc ?? '';
-    } else {
-      const pd = perkDef(tip.id);
-      if (pd !== undefined) {
-        titleStr = `장착 퍽 · ${pd.name}`;
-        subStr = `해금 Lv ${pd.level} · 다시 누르면 퍽 탭으로 이동`;
-        descStr = pd.desc;
-        accentCol = T.goldHi;
-      }
-    }
-    if (titleStr !== '') {
-      const dLines = wrap(ctx, descStr, tipW - padX * 2, fsDesc, false, descMax).slice(0, 3);
-      const h1 = fontPx(fsHead, headMax);
-      const h2 = fontPx(fsSub, 13);
-      const lh = fontPx(fsDesc, descMax) + 4 * s;
-      const tipH = 10 * s + h1 + 3 * s + h2 + 6 * s + dLines.length * lh + 8 * s;
-      const tipX = Math.max(8, Math.min(w - tipW - 8, tip.r.x + tip.r.w / 2 - tipW / 2));
-      const tipY = Math.max(lobbyLayout(w, h).top + 6, lo.bar.y - tipH - 6 * s);
-      panel(ctx, { x: tipX, y: tipY, w: tipW, h: tipH }, { tone: 'raised', accent: accentCol, glow: true });
-      txt(ctx, fit(ctx, titleStr, tipW - padX * 2, fsHead, true, false, headMax), tipX + padX, tipY + 8 * s, fsHead, accentCol, { bold: true, maxPx: headMax });
-      txt(ctx, fit(ctx, subStr, tipW - padX * 2, fsSub, true, false, 13), tipX + padX, tipY + 8 * s + h1 + 3 * s, fsSub, T.textSub, { bold: true, maxPx: 13 });
-      let ty0 = tipY + 8 * s + h1 + 3 * s + h2 + 6 * s;
-      for (const ln of dLines) {
-        txt(ctx, ln, tipX + padX, ty0, fsDesc, T.text, { maxPx: descMax });
-        ty0 += lh;
-      }
-    }
-  }
+  // 마우스를 올리면 바로, 휴대폰은 꾹 누르면(main의 drawHoldTip) 설명이 나온다
+  const over = hovTip as { tip: LoadoutTip; r: Rect } | null;
+  if (over !== null && !UI.touch) drawLoadoutTip(ctx, over.tip, over.r, w, h, heldFams, lobbyLayout(w, h).top + 6);
 }
 
 /** 던전 난이도 한 줄 설명 (홈 아래 알림용) */
@@ -1581,6 +1538,8 @@ export interface AdvTabInfo {
   page: number;
   /** 창고에서 이 모험가가 새로 읽을 수 있는 서적 수 */
   books: { perk: number; skill: number };
+  /** 주무기와 보조 무기의 계열 (무기를 가리는 퍽 표시, v9.8) */
+  held: readonly ClassId[];
 }
 
 /** 모험가 퍽·스킬 목록 한 쪽 (8칸 + 서적 읽기 + 쪽 넘기기) */
@@ -1696,7 +1655,7 @@ function classLayout(w: number, h: number): ClassLayout {
 
 /** 스킬 칸: 마법사는 스크롤북 6칸(퍽 칸 자리를 나눠 쓴다), 나머지는 2칸 */
 function skillSlotRects(C: ClassLayout, cls: ClassId): Rect[] {
-  if (cls !== 'mage') return C.slots.slice(0, 2);
+  if (cls !== 'mage') return C.slots.slice(0, 4);
   const n = SCROLLBOOK_SLOTS;
   const x0 = C.slots[0].x;
   const x1 = C.slots[3].x + C.slots[3].w;
@@ -2216,21 +2175,27 @@ function drawAdvPerkView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adven
     const p = perkDef(id);
     if (r === undefined || p === undefined) return;
     const on = a.perks.includes(id);
-    advListCell(ctx, r, s, (ic) => drawPerkIcon(ctx, id, ic, 4), p.name, p.desc, on ? '장착' : p.classId !== null ? `${FAMILY_NAME[p.classId]} 계열` : `공용 · ${ADV_PERK_GROUP_NAME[p.group ?? 'swap']}`, on, color, on ? T.ok : T.textSub);
+    const need = needText(id);
+    const met = needsMet(id, A.held);
+    advListCell(ctx, r, s, (ic) => {
+      const drew = drawPerkIcon(ctx, id, ic, 4);
+      drawNeedMark(ctx, ic, id, A.held);
+      return drew;
+    }, p.name, p.desc, on ? (met ? '장착' : `장착 · ${need}`) : need !== '' ? need : `공용 · ${ADV_PERK_GROUP_NAME[p.group ?? 'swap']}`, on, color, !met ? '#ff8a74' : on ? T.ok : T.textSub);
   });
   drawAdvFooter(ctx, C, '퍽 서적', A.books.perk, A.page, advPageCount(a, 'perk'));
 }
 
-/** 모험가 스킬 칸 2개 + 스크롤북 6칸 (칸 줄을 나눠 쓴다) */
+/** 모험가 스킬 네 칸 + 스크롤북 네 칸 (칸 줄을 반씩 나눠 쓴다, v9.8) */
 function advSkillSlotRects(C: ClassLayout): { skills: Rect[]; spells: Rect[] } {
-  const skills = C.slots.slice(0, 2);
-  const x0 = C.slots[2].x;
-  const x1 = C.slots[3].x + C.slots[3].w;
-  const g = 3;
-  const n = SCROLLBOOK_SLOTS;
-  const sw = (x1 - x0 - g * (n - 1)) / n;
-  const spells = Array.from({ length: n }, (_, i) => ({ x: x0 + i * (sw + g), y: C.slots[2].y, w: sw, h: C.slots[2].h }));
-  return { skills, spells };
+  const row = (from: number, n: number): Rect[] => {
+    const x0 = C.slots[from].x;
+    const x1 = C.slots[from + 1].x + C.slots[from + 1].w - (from === 0 ? 6 : 0);
+    const g = 3;
+    const sw = (x1 - x0 - g * (n - 1)) / n;
+    return Array.from({ length: n }, (_, i) => ({ x: x0 + i * (sw + g), y: C.slots[from].y, w: sw, h: C.slots[from].h }));
+  };
+  return { skills: row(0, ADV_SKILL_SLOTS), spells: row(2, SCROLLBOOK_SLOTS) };
 }
 
 function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: AdventurerSave, color: string, A: AdvTabInfo, drafting: boolean): void {
@@ -2240,7 +2205,9 @@ function drawAdvSkillView(ctx: CanvasRenderingContext2D, C: ClassLayout, a: Adve
     R.skills.forEach((r, i) => {
       const sid = a.skills[i];
       rowPlate(ctx, r, { selected: sid !== undefined, accent: sid !== undefined ? color : undefined });
-      txt(ctx, fit(ctx, sid !== undefined ? SKILLS[sid].name : `스킬 ${i + 1}`, r.w - 10 * s, 11.5 * s, sid !== undefined), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, sid !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: sid !== undefined, baseline: 'middle' });
+      const isz = Math.max(12, Math.min(r.h - 5, r.w - 5));
+      if (sid !== undefined && drawSkillIcon(ctx, sid, { x: r.x + (r.w - isz) / 2, y: r.y + (r.h - isz) / 2, w: isz, h: isz }, 3)) return;
+      txt(ctx, fit(ctx, sid !== undefined ? SKILLS[sid].name : UI.compact ? `${i + 1}` : `스킬 ${i + 1}`, r.w - 6 * s, 11.5 * s, sid !== undefined), r.x + r.w / 2, r.y + r.h / 2 + 1, 11.5 * s, sid !== undefined ? T.goldHi : T.textFaint, { align: 'center', bold: sid !== undefined, baseline: 'middle' });
     });
     R.spells.forEach((r, i) => {
       const sid = a.spells[i];

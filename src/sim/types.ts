@@ -339,7 +339,9 @@ export interface Extraction {
 }
 
 /** 전투에서 고르는 행동: 기본 공격 · 직업 스킬 1/2 · 무기 스킬 · 공통 다가가기/물러나기 (move는 하위 호환) */
-export type HeroAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'approach' | 'retreatStep' | 'move';
+/** 끼워 쓰는 스킬 네 칸 (v9.8, 예전 두 칸) */
+export type SkillSlot = 'classSkill' | 'classSkill2' | 'classSkill3' | 'classSkill4';
+export type HeroAction = 'basic' | SkillSlot | 'weaponSkill' | 'approach' | 'retreatStep' | 'move';
 
 /** 모험가 영웅 정보 (직업 캐릭터면 Hero.adv가 없다) */
 export interface AdvHero {
@@ -348,11 +350,13 @@ export interface AdvHero {
   /** 초상 번호 (화면 전용, 전투에 영향 없음) */
   portrait?: number;
   name: string;
+  /** 레벨 (낮을 때는 적이 덜 세다, v9.8. 없으면 다 자란 것으로 본다) */
+  level?: number;
   /** 기본 스탯 (8 + 배분한 포인트) */
   base: Stats;
-  /** 스킬 칸 (주문이 아닌 직업 스킬, 최대 2) */
+  /** 스킬 칸 (주문이 아닌 직업 스킬, 최대 4) */
   skills: SkillId[];
-  /** 스크롤북 주문 (마법 무기를 들었을 때, 최대 6) */
+  /** 스크롤북 주문 (마법 무기를 들었을 때, 최대 4) */
   spells: SkillId[];
 }
 
@@ -394,6 +398,8 @@ export interface SkillFx {
   warded?: boolean;
   /** 이 싸움에서 적이 뛰어온다고 알렸다 (v9.2) */
   chased?: boolean;
+  /** 어둠 속 먼 적을 쏘아 빗맞았다고 알렸다 (한 판에 한 번) */
+  dimmed?: boolean;
   vanished?: boolean;
 }
 
@@ -822,7 +828,7 @@ export interface Encounter {
 /** 1인칭 패턴 결과: perfect 때를 정확히 맞춤 · great 제대로 해냄 · good 놓침 */
 export type PatternGrade = 'perfect' | 'great' | 'good';
 
-export type TurnAction = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill' | 'kick';
+export type TurnAction = 'basic' | SkillSlot | 'weaponSkill' | 'kick';
 
 /** 예고된 공격: 다음 내 행동 뒤에 이 칸들을 때린다 */
 export interface TurnWind {
@@ -1098,6 +1104,8 @@ export interface GameEvent {
 /** 이번 판의 던전 변수와 임무 (run.ts) */
 export interface RunInfo {
   mutator: MutatorId;
+  /** 처음 두 번의 출정: 적이 덜 세다 (v9.8) */
+  ease?: true;
   contract: ContractId | null;
   /** 임무 진행 */
   count: number;

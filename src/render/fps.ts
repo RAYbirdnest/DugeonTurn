@@ -15,7 +15,8 @@ import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '..
 import { SKILLS, WEAPONS, type WeaponId } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawFire } from './fireArt';
-import { clearAt, drawMotes, drawRim, type Mood, MOODS, softShadow } from './fpsMood';
+import { drawEyes } from './eyes';
+import { clearAt, drawMotes, drawRim, lampBody, lampFloor, lampWall, type Mood, MOODS, softShadow } from './fpsMood';
 import { drawTorch, fineAt, type FineLight, lightAtPos, torchGlow, torchLight, torchLightFine } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
 import { decorItem, decorOf, type DecorView } from './decor';
@@ -1246,7 +1247,7 @@ function castColumn(state: GameState, c: Cam, LM: FineLight, near: number, x: nu
   col.tile = tile;
   // 벽면 바로 앞 칸의 횃불 빛
   col.L = fineAt(LM, cx + (d - 0.1) * rx, cy + (d - 0.1) * ry) * near * GAIN * Math.min(1, 0.5 + d * 0.18);
-  col.l = Math.min(1.3, 2.7 / (1 + d * d * 0.22)) * (side === 1 ? 1 : 0.72) * GAIN;
+  col.l = lampWall(d) * (side === 1 ? 1 : 0.72) * GAIN;
   // 두 벽이 만나는 안쪽 구석은 어둡다
   const ox = side === 0 ? mx - qx : mx;
   const oy = side === 1 ? my - qy : my;
@@ -1329,7 +1330,7 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
     const dy = y - hor;
     const floor = dy > 0;
     const d = (ph * 0.5) / Math.max(0.5, Math.abs(dy));
-    const l = Math.min(1.25, 2.4 / (1 + d * d * 0.24));
+    const l = lampFloor(d);
     const k = (floor ? l * 1.3 : l * 0.62) * GAIN;
     const lk = (floor ? 1.05 : 0.6) * GAIN;
     const see = clearAt(mood, d);
@@ -1560,7 +1561,13 @@ function occluded(ctx: CanvasRenderingContext2D, c: Cam, x0: number, x1: number,
   return any;
 }
 
-const lightAt = (z: number): number => cl(1.3 / (1 + z * z * 0.085));
+const lightAt = (z: number): number => cl(lampBody(z) * GAIN);
+/** 아직 나를 모르는(또는 다치지 않은) 적이 어둠 속 세 칸 밖에 있다: 이름표와 작은 지도에 나오지 않는다 (v9.8) */
+function hidden(state: GameState, m: Monster): boolean {
+  if (state.duel !== undefined || state.training === true || state.lesson === true || m.hp < m.maxHp || m.boss !== undefined) return false;
+  if (Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) <= 3) return false;
+  return lightAtPos(torchLight(state), state.width, state.height, m.x + 0.5, m.y + 0.5) < 0.3;
+}
 
 /** 작은 몬스터 · 큰 몬스터 */
 const SIZE: Partial<Record<string, number>> = { rat: 0.56, slime: 0.66, spider: 0.66, goblin: 0.78, hellImp: 0.78, mimic: 0.7, graveHound: 0.7, emberWisp: 0.66, boneCaller: 0.9, tunnelWorm: 0.72, hollowArmor: 1, bloodBat: 0.6, ashHusk: 0.9, doomRinger: 0.96, chainWarden: 1.02, skeletonArcher: 0.88, orc: 0.96, magmaGolem: 1.0, stalker: 1.04 };
@@ -1715,6 +1722,12 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
       if (l < 0.97) {
         ctx.globalAlpha = (1 - die * die) * (1 - l);
         ctx.drawImage(silhouette(tag, img, mood.shade), -wide / 2, -tall, wide, tall);
+        // 어둠 속에서는 나를 보는 눈만 빛난다 (앞모습일 때, 잠들지 않았을 때)
+        const spun = tag === m.kind ? 0 : tag.startsWith(`${m.kind}|`) ? Number(tag.slice(m.kind.length + 1)) : NaN;
+        if (Math.abs(spun) <= 45 && m.mood !== 'sleep' && m.groggy <= 0 && m.stun <= 0) {
+          ctx.globalAlpha = 1 - die * die;
+          drawEyes(ctx, m.kind, wide, tall, cl((0.82 - l) * 1.7), spun);
+        }
       }
       const glow = e.flash > 0 ? e.flash * (soft ? 0.25 : 0.6) : winding ? 0.24 + (soft ? 0 : 0.06) * Math.sin(now / 260) : down ? 0.16 : 0;
       if (glow > 0) {
@@ -1752,6 +1765,8 @@ function drawMonster(ctx: CanvasRenderingContext2D, c: Cam, state: GameState, m:
   // 막는 동안에는 공격만 보이게 이름표를 치운다
   if (po !== null && po.res === -1) return;
   const calm = !m.active && m.mood !== undefined;
+  // 어둠 속에 있으면 이름표가 자리를 일러 주지 않는다 (v9.8)
+  if (hidden(state, m) && !sel && state.turn?.winds.some((q) => q.monsterId === m.id) !== true) return;
   if (state.duel !== undefined) return; // 투기장은 위쪽 판이 이름과 체력을 보여 준다
   if (!m.active && m.hp >= m.maxHp && !sel && !calm) return;
   // 이름 · 체력 · 상태 (화면 위로 넘치면 안쪽으로 당긴다)
@@ -1966,7 +1981,7 @@ function drawThing(ctx: CanvasRenderingContext2D, c: Cam, x: number, y: number, 
     }
     const a = o.alpha ?? 1;
     // 물건은 비치지 않고, 어두운 곳에서는 어둡게 보인다
-    const lit = cl(0.3 + 0.7 * lightAt(p.z) + lightAtPos(sceneLight.map, sceneLight.w, sceneLight.h, x + 0.5, y + 0.5) * 0.5) * (0.4 + 0.6 * clearAt(sceneLight.mood, p.z));
+    const lit = cl(0.06 + 0.9 * lightAt(p.z) + lightAtPos(sceneLight.map, sceneLight.w, sceneLight.h, x + 0.5, y + 0.5) * 0.6) * (0.4 + 0.6 * clearAt(sceneLight.mood, p.z));
     if (o.spin === undefined) {
       ctx.globalAlpha = a;
       softShadow(ctx, p.x, gy - s * 0.03, s * 0.42, s * 0.085, 0.7);
@@ -2356,7 +2371,7 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
   for (const s of state.sites) if (!s.used && state.explored[s.y * state.width + s.x] !== 0) dot(s.x, s.y, '#8fe0b0', 0.22);
   for (const d of state.devices ?? []) if (!(d.used && (d.kind === 'gate' || d.kind === 'tablet')) && state.explored[d.fy * state.width + d.fx] !== 0) dot(d.fx, d.fy, '#8fe8ff', 0.18);
   for (const e of state.exits) if (e.open && isVisible(state, e.x, e.y)) dot(e.x, e.y, '#b98aff', 0.34);
-  for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y)) {
+  for (const m of state.monsters) if (m.alive && isVisible(state, m.x, m.y) && !hidden(state, m)) {
     dot(m.x, m.y, m.active ? '#ff5a4a' : m.mood === 'sleep' ? '#8aa8e0' : '#e0c060', 0.34);
     if (!m.active && m.mood !== undefined && m.mood !== 'sleep' && m.look !== undefined) {
       // 보는 쪽
@@ -2734,7 +2749,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   const dv: DecorView = {
     project: (x, y, near) => project(c, x, y, near),
     z: zbuf, step: sw / c.rw, now, soft, shade: sceneLight.mood.shade,
-    lit: (x, y, z) => cl(0.26 + 0.68 * lightAt(z) + lightAtPos(sceneLight.map, sceneLight.w, sceneLight.h, x, y) * 0.48) * (0.36 + 0.64 * clearAt(sceneLight.mood, z)),
+    lit: (x, y, z) => cl(0.03 + 0.8 * lightAt(z) + lightAtPos(sceneLight.map, sceneLight.w, sceneLight.h, x, y) * 0.55) * (0.36 + 0.64 * clearAt(sceneLight.mood, z)),
   };
   for (const d of decorOf(state)) {
     if (Math.abs(d.tx - view.x) > 9 || Math.abs(d.ty - view.y) > 9) continue;
@@ -2752,7 +2767,12 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
       draw: () => {
         const k = Math.max(0, Math.min(zbuf.length - 1, Math.floor((p.x / w) * zbuf.length)));
         if (!out && zbuf[k] > p.z - 0.35) torchGlow(ctx, p.x, p.foot - p.unit * 0.56, p.unit, hell);
-        occluded(ctx, c, p.x - p.unit * 0.5, p.x + p.unit * 0.5, p.z, () => drawTorch(ctx, p.x, p.foot - p.unit * 0.56, p.unit, now, i * 1.7, hell, out));
+        occluded(ctx, c, p.x - p.unit * 0.5, p.x + p.unit * 0.5, p.z, () => {
+          // 꺼진 횃불은 스스로 빛나지 않으니 둘레만큼 어둡다
+          if (out) ctx.globalAlpha = cl(0.04 + lightAt(p.z) * 0.95 + lightAtPos(sceneLight.map, sceneLight.w, sceneLight.h, t.fx + 0.5, t.fy + 0.5) * 0.6);
+          drawTorch(ctx, p.x, p.foot - p.unit * 0.56, p.unit, now, i * 1.7, hell, out);
+        });
+        ctx.globalAlpha = 1;
       },
     });
   });

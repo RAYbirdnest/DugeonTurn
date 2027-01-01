@@ -39,7 +39,13 @@ export const DUELISTS: readonly Duelist[] = [
 
 const MAIN: Readonly<Record<string, readonly [string, string | null]>> = { warrior: ['longsword', 'kiteShield'], barbarian: ['greataxe', null], rogue: ['dagger', 'dagger'], ranger: ['shortbow', null], mage: ['staff', null] };
 const GROW: Readonly<Record<string, readonly [StatKey, StatKey]>> = { warrior: ['str', 'vit'], barbarian: ['str', 'vit'], rogue: ['dex', 'agi'], ranger: ['dex', 'agi'], mage: ['int', 'wil'] };
-const PICKS: Readonly<Record<string, readonly SkillId[]>> = { warrior: ['crushingBlow', 'shieldCharge'], barbarian: ['savageStrike', 'leapSmash'], rogue: ['shadowStab', 'poisonDart'], ranger: ['rapidFire', 'snareArrow'], mage: ['fireball', 'frostNova'] };
+const PICKS: Readonly<Record<string, readonly SkillId[]>> = {
+  warrior: ['crushingBlow', 'shieldCharge', 'sweep', 'judgment'],
+  barbarian: ['savageStrike', 'leapSmash', 'axWhirl', 'decapitate'],
+  rogue: ['shadowStab', 'poisonDart', 'throatCut', 'deathDance'],
+  ranger: ['rapidFire', 'snareArrow', 'backstepShot', 'piercingSnipe'],
+  mage: ['fireball', 'frostNova', 'thunderbolt', 'arcaneShield'],
+};
 
 /** 정해진 레벨과 등급의 싸움꾼. 씨앗이 같으면 늘 같은 장비다 */
 export function makeFighter(o: { name: string; family: ClassId; portrait: number; level: number; rarity: Rarity; seed: number; hint?: string }): Fighter {
@@ -65,7 +71,7 @@ export function makeFighter(o: { name: string; family: ClassId; portrait: number
     const key = k % 2 === 0 ? a : b;
     if (base[key] < ADV_STAT_MAX) base[key]++;
   }
-  const mine = PICKS[o.family].slice(0, o.level >= 8 ? 2 : 1);
+  const mine = PICKS[o.family].slice(0, o.level >= 20 ? 4 : o.level >= 8 ? 3 : 1);
   const adv: AdvHero = {
     slot: 0,
     portrait: o.portrait,

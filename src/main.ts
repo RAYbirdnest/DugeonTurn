@@ -64,7 +64,8 @@ import { AD_DAILY_LIMIT, adProviderName, isAdOpen, showRewarded, todayKey } from
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
 import { siteOptions } from './sim/sites';
-import { difficultyNote, merchCompanionArea, type AdvTabInfo } from './render/lobby';
+import { difficultyNote, heldOf, merchCompanionArea, type AdvTabInfo } from './render/lobby';
+import { drawLoadoutTip, type LoadoutTip, TIP_MS } from './render/loadoutTip';
 import { drawStatAlloc, hitStatAlloc, type StatAllocView } from './render/statAlloc';
 import { chatInputText, clearChatInput, focusChatInput, isTyping, placeChatInput } from './ui/chatInput';
 import { createSocialUi, drawSocialTab, hitSocial, socialBadges, type SocialInfo, type SocialUi } from './render/social';
@@ -153,12 +154,12 @@ import { currentWeapon, giveUpRun } from './sim/combat';
 import { drawExplore, heroHudRight, questTrackerTop, setGuestDown } from './render/render';
 import { drawRunEnd, endToastTop, hitEndLogin, hitEndPacts, runEndDone, type RunXpView, skipRunEnd } from './render/runEnd';
 import { MAX_LEVEL, TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
+import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILL_SLOTS, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
 import { applyLobbyCmd, cleanClassSkills, createGame, createTraining, enterDungeon, grantStarterSupplies, interactTarget, setCamp, setClassSkills, setPerks, step } from './sim/sim';
-import type { TurnWind, TurnAction, AdvHero, CampBonus, Rarity, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, RunInfo } from './sim/types';
+import type { TurnWind, TurnAction, SkillSlot, AdvHero, CampBonus, Rarity, Cmd, Dir, EquipSlot, GameEvent, GameState, InputLogEntry, Item, RunInfo } from './sim/types';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const maybeCtx = canvas.getContext('2d');
@@ -329,7 +330,6 @@ let lobbyTab: LobbyTab = 'home';
 let classView: 'perk' | 'skill' = 'perk';
 let statSel: StatKey | null = null;
 /** 로비 홈 장착 스킬·퍽 아이콘 클릭 시 상세 툴팁 고정 선택 */
-let homeLoadoutSel: { kind: 'skill'; id: SkillId } | { kind: 'perk'; id: string } | null = null;
 /** 은신처 탭 보기: 0 기본 시설(4) · 1 확장 시설(5) */
 let hideoutTab: HideoutTab = 0;
 let hideoutTrainPage = 0;
@@ -686,7 +686,6 @@ function openLobby(classId: ClassId, tab: LobbyTab): void {
   state = createLobbyState(classId);
   menuOpen = false;
   lobbyTab = tab;
-  homeLoadoutSel = null;
   inputLog = [];
   pending.length = 0;
   held.length = 0;
@@ -1776,6 +1775,7 @@ function advTabInfo(): AdvTabInfo {
     draft: advDraft,
     page: advPage,
     books: save !== null ? { perk: newBooksFor(save, 'perk').length, skill: newBooksFor(save, 'skill').length } : { perk: 0, skill: 0 },
+    held: save !== null ? heldOf([save.loadout.main, save.loadout.sub]) : [],
   };
 }
 
@@ -1868,7 +1868,8 @@ function pickContract(go: (deal: RunInfo) => void): void {
   }).then((pick) => {
     if (pick === null) return;
     dealt = null;
-    go(newRun(d.mutator, d.offers[pick] ?? null));
+    const easy = gentleRun();
+    go({ ...newRun(d.mutator, d.offers[pick] ?? null), ...(easy ? { ease: true as const } : {}) });
   });
 }
 
@@ -2689,7 +2690,7 @@ function chooseSite(opt: number): void {
 }
 
 /** 턴제 던전 키: 공격 · 스킬 · 대기 */
-const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', Digit3: 'classSkill', Digit4: 'classSkill2', Digit5: 'weaponSkill', KeyX: 'weaponSkill', KeyC: 'wait', KeyZ: 'wait', KeyV: 'kick' };
+const TURN_KEYS: Record<string, TurnAction | 'wait'> = { Space: 'basic', Digit3: 'classSkill', Digit4: 'classSkill2', Digit5: 'classSkill3', Digit6: 'classSkill4', Digit7: 'weaponSkill', KeyX: 'weaponSkill', KeyC: 'wait', KeyZ: 'wait', KeyV: 'kick' };
 
 const PATTERN_KEYS: Record<string, PatDir> = { ArrowLeft: 0, KeyA: 0, ArrowUp: 1, KeyW: 1, ArrowRight: 2, KeyD: 2, ArrowDown: 3, KeyS: 3 };
 
@@ -2800,7 +2801,8 @@ function stepGuardChain(now: number): void {
 
 // ---- 스킬 조준 (v6.1): 짧게 누르면 바로, 길게 누르면 맞는 칸을 보고 고른다 --------------------
 
-type SkillAct = 'basic' | 'classSkill' | 'classSkill2' | 'weaponSkill';
+type SkillAct = 'basic' | SkillSlot | 'weaponSkill';
+const isSkillAct = (a: TurnAction | 'wait' | null): a is SkillSlot | 'weaponSkill' => a === 'weaponSkill' || (SKILL_SLOTS as readonly (string | null)[]).includes(a);
 interface AimHold {
   act: SkillAct;
   /** 누르고 있는 키 또는 손가락 */
@@ -2818,12 +2820,14 @@ interface AimHold {
 let aimHold: AimHold | null = null;
 /** 이만큼 누르고 있으면 조준이 보인다 (ms) */
 const AIM_MS = 170;
+/** 이보다 오래 가만히 누르고 있었으면 설명을 읽은 것으로 보고, 떼도 쓰지 않는다 (ms) */
+const READ_MS = 520;
 /** 마우스의 지금 자리 (키로 조준할 때) */
 let mouseAt = { x: -1, y: -1 };
 
 /** 스킬 버튼을 눌렀다: 조준할 수 있으면 붙잡고, 아니면 바로 처리한다 */
 function pressSkill(act: TurnAction | 'wait', code: string | null, pointerId: number | null, x: number, y: number): void {
-  const id = act === 'classSkill' || act === 'classSkill2' || act === 'weaponSkill' ? turnSkillId(state, act) : undefined;
+  const id = isSkillAct(act) ? turnSkillId(state, act) : undefined;
   const free = state.phase === 'explore' && state.turn !== undefined && !patternActive() && !partyHold();
   if (act === 'basic' && free && state.turn?.empty !== true) {
     // 공격은 닿는 적이 있으면 누르자마자 나간다. 없으면 누르고 있는 동안 이 무기가 닿는 칸을 보여 준다
@@ -2833,7 +2837,11 @@ function pressSkill(act: TurnAction | 'wait', code: string | null, pointerId: nu
       return;
     }
   }
-  if (id === undefined || !free || (act === 'classSkill2' && state.hero.classId === 'mage') || (state.hero.skillCds[id] ?? 0) > 0 || ((state.hero.mods?.bloodPricePct ?? 0) <= 0 && costNow(state, id, CLASS_SKILLS.mage.includes(id)) > momentumOf(state.hero))) return turnAct(act);
+  if (id === undefined || !free || (state.hero.skillCds[id] ?? 0) > 0 || ((state.hero.mods?.bloodPricePct ?? 0) <= 0 && costNow(state, id, CLASS_SKILLS.mage.includes(id)) > momentumOf(state.hero))) {
+    // 지금 못 쓰는 스킬도 꾹 누르면 설명을 볼 수 있다. 짧게 누르면 까닭을 알려 준다
+    if (id !== undefined && pointerId !== null) return holdTip({ kind: 'skill', id }, x, y, () => turnAct(act));
+    return turnAct(act);
+  }
   aimHold = { act: act as SkillAct, code, pointer: pointerId, since: performance.now(), x0: x, y0: y, x, y, moved: false };
 }
 
@@ -2861,7 +2869,7 @@ function aimWant(a: AimHold): { target?: number; tile?: number } {
 function aimCancelled(a: AimHold): boolean {
   if (a.pointer === null || !a.moved) return false;
   const B = exploreLayout(cssW, cssH).turn;
-  const q = a.act === 'basic' ? B.basic : a.act === 'classSkill' ? B.skill1 : a.act === 'classSkill2' ? B.skill2 : B.weapon;
+  const q = a.act === 'basic' ? B.basic : a.act === 'weaponSkill' ? B.weapon : B.skills[SKILL_SLOTS.indexOf(a.act)];
   return inRect({ x: q.x - 10, y: q.y - 10, w: q.w + 20, h: q.h + 20 }, a.x, a.y);
 }
 
@@ -2875,10 +2883,10 @@ function stepAim(now: number): void {
   }
   if (a === null) {
     const B = exploreLayout(cssW, cssH).turn;
-    const over = UI.touch ? null : hitTurnButton(B, mouseAt.x, mouseAt.y);
-    const act = over === 'basic' || over === 'classSkill' || over === 'classSkill2' || over === 'weaponSkill' ? over : null;
+    const over = UI.touch ? null : hitTurnButton(B, mouseAt.x, mouseAt.y, state);
+    const act = over === 'basic' || isSkillAct(over) ? over : null;
     const sel = selectedMonster(state);
-    const v = act === null || (act === 'classSkill2' && state.hero.classId === 'mage') ? null : aimOf(act, sel !== null ? { target: sel.id } : {});
+    const v = act === null ? null : aimOf(act, sel !== null ? { target: sel.id } : {});
     setAimView(v === null ? null : { ...v, cancel: false, hover: true });
     return;
   }
@@ -2888,7 +2896,9 @@ function stepAim(now: number): void {
     return;
   }
   if (now - a.since < AIM_MS && !a.moved) return;
-  setAimView({ ...v, cancel: aimCancelled(a), hover: false });
+  // 가만히 오래 누르면 설명이 뜬다: 떼도 쓰지 않으니 「놓으면 사용」 글을 감춘다
+  const reading = a.act !== 'basic' && !a.moved && now - a.since >= READ_MS;
+  setAimView({ ...v, cancel: aimCancelled(a), hover: reading });
 }
 
 /** 손을 뗐다: 겨눈 곳에 쓴다 */
@@ -2897,6 +2907,7 @@ function releaseAim(): void {
   aimHold = null;
   setAimView(null);
   if (a === null || aimCancelled(a)) return;
+  if (a.act !== 'basic' && !a.moved && performance.now() - a.since >= READ_MS) return; // 설명을 읽고 놓았다
   const want = aimWant(a);
   const v = aimOf(a.act, want);
   if (v === null) return;
@@ -2956,13 +2967,8 @@ function turnAct(act: TurnAction | 'wait', want?: { target?: number; tile?: numb
       return;
     }
   }
-  if (act === 'classSkill2' && h.classId === 'mage') {
-    const n = h.classSkills?.length ?? 0;
-    if (n > 1) pending.push({ kind: 'selectSpell', index: ((h.spellSel ?? 0) + 1) % n });
-  } else {
-    const sel = selectedMonster(state);
-    pending.push({ kind: 'tact', action: act, ...(want ?? (sel !== null ? { target: sel.id } : {})) });
-  }
+  const sel = selectedMonster(state);
+  pending.push({ kind: 'tact', action: act, ...(want ?? (sel !== null ? { target: sel.id } : {})) });
 }
 
 /** 눌러서 걷기: 처음 누를 때 바로 한 칸, 계속 누르면 이어서 걷는다. 적이 보이면 한 번에 한 칸만 */
@@ -3984,45 +3990,54 @@ function toggleFullscreen(): void {
   showHint('아이폰은 공유 → 홈 화면에 추가로 열면 전체화면이 됩니다');
 }
 
-// 휴대폰의 퍽 · 스킬 목록 (v9.6): 짧게 누르면 장착하고, 길게 누르면 전체 설명을 본다
-const HOLD_MS = 430;
-let advHold: { view: 'perk' | 'skill'; id: string; at: number; x: number; y: number } | null = null;
-function stepAdvHold(now: number): void {
-  const q = advHold;
-  if (q === null) {
-    if (UI.touch && lobbyTab === 'class' && !isAsking() && !settings.tips.includes('hold')) {
-      settings.tips.push('hold');
-      saveSettings();
-      tipToast('퍽과 스킬은 짧게 누르면 장착하고, 길게 누르면 전체 설명이 나옵니다');
-    }
-    return;
+// 꾹 눌러 설명 보기 (v9.8, 전에는 휴대폰의 모험가 화면에만 있었다): 스킬과 퍽은 누르고 있는 동안 설명이 뜨고,
+// 짧게 눌렀다 떼면 제 할 일(장착 · 빼기 · 옮겨 가기)을 한다
+interface TipHold {
+  tip: LoadoutTip;
+  at: number;
+  x: number;
+  y: number;
+  run: () => void;
+  shown: boolean;
+}
+let tipHold: TipHold | null = null;
+const holdTip = (tip: LoadoutTip, x: number, y: number, run: () => void): void => void (tipHold = { tip, at: performance.now(), x, y, run, shown: false });
+/** 손가락에 가리지 않게 누른 자리 둘레를 비운다 */
+const tipAnchor = (x: number, y: number): Rect => ({ x: x - 22, y: y - 26, w: 44, h: 52 });
+
+/** 누르고 있는 스킬 · 퍽의 설명 (매 프레임 맨 위에) */
+function drawHoldTip(now: number): void {
+  const fams = state.hero.weapons.map((id) => WEAPON_FAMILY[id]);
+  const q = tipHold;
+  if (q !== null && now - q.at >= TIP_MS) {
+    if (!q.shown) haptic('tap');
+    q.shown = true;
+    if (isLobby() && lobbyTab === 'home' && !UI.touch) return; // 홈은 마우스를 올리기만 해도 나온다
+    return drawLoadoutTip(ctx, q.tip, tipAnchor(q.x, q.y), cssW, cssH, fams, 6);
   }
-  if (!isLobby() || lobbyTab !== 'class' || isAsking()) {
-    advHold = null;
-    return;
-  }
-  if (now - q.at < HOLD_MS) return;
-  advHold = null;
-  haptic('tap');
-  if (q.view === 'perk') {
-    const p = perkDef(q.id);
-    if (p !== undefined) void showNotice(p.name, [p.desc]);
-    return;
-  }
-  const id = q.id as SkillId;
-  const fam = skillFamily(id);
-  void showNotice(SKILLS[id].name, [`${fam !== null ? `${FAMILY_NAME[fam]} · ` : ''}${costText(id)}${skillCoef(id) !== '' ? ` · ${skillCoef(id)}` : ''}`, SKILLS[id].desc ?? '']);
+  const a = aimHold;
+  if (a === null || a.moved || a.act === 'basic' || now - a.since < READ_MS || state.phase !== 'explore') return;
+  const id = turnSkillId(state, a.act);
+  if (id === undefined) return;
+  const B = exploreLayout(cssW, cssH).turn;
+  const r = a.act === 'weaponSkill' ? B.weapon : B.skills[SKILL_SLOTS.indexOf(a.act)];
+  drawLoadoutTip(ctx, { kind: 'skill', id }, r, cssW, cssH, fams, 6, a.pointer !== null ? '그대로 떼면 쓰지 않는다 · 화면으로 끌면 겨눠서 쓴다' : '그대로 떼면 쓰지 않는다 · 쓸 곳을 누르면 나간다');
+}
+function stepTipHint(): void {
+  if (lobbyTab !== 'class' || isAsking() || tipHold !== null || settings.tips.includes('hold2')) return;
+  settings.tips.push('hold2');
+  saveSettings();
+  tipToast('퍽과 스킬은 짧게 누르면 장착하고, 꾹 누르고 있으면 설명이 나옵니다');
 }
 canvas.addEventListener('pointerup', () => {
-  const q = advHold;
-  advHold = null;
-  if (q === null || !isLobby() || lobbyTab !== 'class' || isAsking()) return;
-  if (q.view === 'perk') advTogglePerk(q.id);
-  else advToggleSkill(q.id as SkillId);
+  const q = tipHold;
+  tipHold = null;
+  if (q !== null && !q.shown && !isAsking()) q.run();
 });
-canvas.addEventListener('pointercancel', () => (advHold = null));
+canvas.addEventListener('pointercancel', () => (tipHold = null));
 canvas.addEventListener('pointermove', (e) => {
-  if (advHold !== null && Math.hypot(e.offsetX - advHold.x, e.offsetY - advHold.y) > 14) advHold = null;
+  // 짧게 움직인 것은 손떨림으로 본다. 설명이 뜬 뒤에는 움직여도 그대로 둔다
+  if (tipHold !== null && !tipHold.shown && Math.hypot(e.offsetX - tipHold.x, e.offsetY - tipHold.y) > 14) tipHold = null;
 });
 
 function onLobbyDown(x: number, y: number, touch: boolean): void {
@@ -4132,7 +4147,7 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           return;
         case 'spellSlot': {
           const id = advNow?.spells[hit.index];
-          if (id !== undefined) advToggleSkill(id);
+          if (id !== undefined) holdTip({ kind: 'skill', id }, x, y, () => advToggleSkill(id));
           else toast('아래 목록에서 주문(마법사 계열 스킬)을 눌러 스크롤북에 등록하세요', 'info');
           return;
         }
@@ -4140,14 +4155,10 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
           switchClass(hit.id);
           return;
         case 'perk':
-          if (advNow !== null && touch) advHold = { view: 'perk', id: hit.id, at: performance.now(), x, y };
-          else if (advNow !== null) advTogglePerk(hit.id);
-          else togglePerk(hit.id);
+          holdTip({ kind: 'perk', id: hit.id }, x, y, () => (advNow !== null ? advTogglePerk(hit.id) : togglePerk(hit.id)));
           return;
         case 'skill':
-          if (advNow !== null && touch) advHold = { view: 'skill', id: hit.id, at: performance.now(), x, y };
-          else if (advNow !== null) advToggleSkill(hit.id);
-          else toggleSkill(hit.id);
+          holdTip({ kind: 'skill', id: hit.id }, x, y, () => (advNow !== null ? advToggleSkill(hit.id) : toggleSkill(hit.id)));
           return;
         case 'view':
           classView = hit.view;
@@ -4160,21 +4171,21 @@ function onLobbyDown(x: number, y: number, touch: boolean): void {
         case 'skillSlot': {
           if (advNow !== null) {
             const id = advNow.skills[hit.index];
-            if (id !== undefined) advToggleSkill(id);
+            if (id !== undefined) holdTip({ kind: 'skill', id }, x, y, () => advToggleSkill(id));
             else toast('아래 목록에서 스킬을 눌러 넣으세요 (스킬 서적을 읽으면 목록에 열린다)', 'info');
             return;
           }
           const cur = classSkillsOf(profile, state.hero.classId);
           const id = cur[hit.index];
           if (id !== undefined) toggleSkill(id);
-          else if (state.hero.classId === 'mage') toast('아래 목록에서 주문을 눌러 스크롤북에 등록하세요 · 던전에서 「주문 바꿈」(4번 키)으로 고를 수 있다', 'info');
+          else if (state.hero.classId === 'mage') toast('아래 목록에서 주문을 눌러 스크롤북에 등록하세요 · 던전에서 네 주문을 바로 쓸 수 있다', 'info');
           else toast(`아래 목록에서 스킬을 눌러 넣으세요 (2번째 칸은 Lv ${classSkillLevel(state.hero.classId, 1)}에 열리는 스킬부터)`, 'info');
           return;
         }
         case 'slot': {
           if (advNow !== null) {
             const id = advNow.perks[hit.index];
-            if (id !== undefined) advTogglePerk(id);
+            if (id !== undefined) holdTip({ kind: 'perk', id }, x, y, () => advTogglePerk(id));
             else if (hit.index >= perkSlots(advLevel(advNow))) toast('아직 잠긴 퍽 칸이다 · 레벨을 올리면 열린다', 'info');
             return;
           }
@@ -4783,7 +4794,6 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     gear: EQUIP_SLOTS.map((q) => state.equipment[q]),
     skills: charSkillsNow(),
     perks: charPerksNow(),
-    loadoutSel: homeLoadoutSel,
     xpBoost: profile.xpBoost,
     hideoutLine: hideoutLine(),
     canClaimSupply: charCanClaimSupply(),
@@ -4858,7 +4868,6 @@ function claimStarterSupply(): void {
 function onHomeDown(x: number, y: number): void {
   const hit = hitHome(cssW, cssH, { party: partyView(), canClaimSupply: charCanClaimSupply(), signedIn: account !== null }, x, y);
   if (hit === null) {
-    homeLoadoutSel = null;
     return;
   }
   if (hit.kind === 'face') {
@@ -4867,29 +4876,24 @@ function onHomeDown(x: number, y: number): void {
   }
   if (hit.kind === 'loadoutSkill') {
     const sid = charSkillsNow()[hit.index];
-    if (sid !== undefined && !(homeLoadoutSel?.kind === 'skill' && homeLoadoutSel.id === sid)) {
-      homeLoadoutSel = { kind: 'skill', id: sid };
-      haptic('tap');
-      return;
-    }
-    homeLoadoutSel = null;
-    classView = 'skill';
-    setLobbyTab('class');
+    const go = (): void => {
+      classView = 'skill';
+      setLobbyTab('class');
+    };
+    if (sid === undefined) go();
+    else holdTip({ kind: 'skill', id: sid }, x, y, go);
     return;
   }
   if (hit.kind === 'loadoutPerk') {
     const pid = charPerksNow()[hit.index];
-    if (pid !== undefined && !(homeLoadoutSel?.kind === 'perk' && homeLoadoutSel.id === pid)) {
-      homeLoadoutSel = { kind: 'perk', id: pid };
-      haptic('tap');
-      return;
-    }
-    homeLoadoutSel = null;
-    classView = 'perk';
-    setLobbyTab('class');
+    const go = (): void => {
+      classView = 'perk';
+      setLobbyTab('class');
+    };
+    if (pid === undefined) go();
+    else holdTip({ kind: 'perk', id: pid }, x, y, go);
     return;
   }
-  homeLoadoutSel = null;
   if (hit.kind === 'card') {
     if (hit.key === 'party' || (hit.key === 'social' && social.party !== null)) {
       socialUi = { ...socialUi, view: 'party', sel: null, page: 0 };
@@ -4940,10 +4944,10 @@ function selectDungeonTheme(t: DungeonTheme): void {
     tellPartyDifficulty();
     const desc =
       t === 'inferno'
-        ? `${THEME_LABEL[t]} · 어려움 (Lv 12 이상 권장): 불과 용암이 가득하고 적 하나하나가 강하다`
+        ? `${THEME_LABEL[t]} · 매우 어려움 (Lv 24 이상 권장): 불과 용암이 가득하고 적 하나하나가 강하다`
         : t === 'castle'
-          ? `${THEME_LABEL[t]} · 보통 (Lv 6 이상 권장): 돌진하고 반격하는 적이 많다`
-          : `${THEME_LABEL[t]} · 쉬움: 처음이라면 여기부터`;
+          ? `${THEME_LABEL[t]} · 어려움 (Lv 14 이상 권장): 돌진하고 반격하는 적이 많다`
+          : `${THEME_LABEL[t]} · 보통: 처음이라면 여기부터`;
     toast(desc, t === 'dungeon' ? 'info' : 'gold');
   }
 }
@@ -4971,7 +4975,6 @@ function openSortieModal(soloOverride = false): void {
   closeGoldWorkshop();
   newsUi.open = false;
   questPopupOpen = false;
-  homeLoadoutSel = null;
   primaryId = null;
   if (lobbyTutorial !== null) closeLobbyTutorial(true);
   sortieModal = { open: true, soloOverride };
@@ -5302,7 +5305,6 @@ function setLobbyTab(tab: LobbyTab): void {
   if (tab !== lobbyTab) tabChangedAt = performance.now();
   lobbyTab = tab;
   closeStatAlloc();
-  homeLoadoutSel = null;
   sortieModal = { open: false, soloOverride: false };
   primaryId = null;
   faceUi.open = false;
@@ -5496,7 +5498,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (state.turn !== undefined) {
-    const act = hitTurnButton(L.turn, x, y);
+    const act = hitTurnButton(L.turn, x, y, state);
     if (act !== null) {
       pressSkill(act, null, e.pointerId, x, y);
       return;
@@ -6047,7 +6049,7 @@ function frameBody(now: number): void {
     acc = 0;
   }
   if (isLobby()) {
-    stepAdvHold(now);
+    stepTipHint();
     stepDrillTip();
   }
   if (isLobby() && runPending()) stepResume(now);
@@ -6228,6 +6230,7 @@ function frameBody(now: number): void {
     drawNotice(ctx, noticeArea(), true);
     drawToasts(ctx, cssW, isLobby() ? (lobbyTab === 'home' && lobbyTutorial !== null ? lobbyGuideBottom(cssW, cssH, lobbyLayout(cssW, cssH).top) : lobbyLayout(cssW, cssH).top) : endShownAt >= 0 ? endToastTop(cssW, cssH, account !== null) : state.duel !== undefined ? (UI.compact ? 112 : 128) : 50);
   }
+  drawHoldTip(now);
   canvas.style.cursor = endUiFrame(ctx) ? 'pointer' : 'default';
 }
 

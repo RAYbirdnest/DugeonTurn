@@ -1,7 +1,7 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS, TILE_FLOOR } from './constants';
-import { advStyleSkills, CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
+import { ADV_SKILL_SLOTS, advStyleSkills, CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
 import { canStack, cursedLuckBump, isConsumable, itemBase, itemInnateStat, itemTitle, itemValue, lootInt, makeItem, MATERIAL_COST, moveStack, OPTION_NAME, RARITIES, rollChestItems, rollItem, rollSealedBook, stackCount, stackRoom } from './items';
 import { advPerkMods, perkMods } from './perks';
 import { equippedArtifacts } from './artifacts';
@@ -63,7 +63,7 @@ export function pouchGold(state: GameState): number {
   return findGoldPouch(state)?.count ?? 0;
 }
 
-/** 골드 주머니에 금화를 합산한다 (최대 GOLD_POUCH_MAX). 실제 들어간 골드를 돌려준다 */
+/** 골드 주머니에 금화를 합산한다 (상한 없음, v9.8). 실제 들어간 골드를 돌려준다 */
 export function addGoldToPouch(state: GameState, amount: number): number {
   const add = Math.max(0, Math.floor(amount));
   if (add <= 0) return 0;
@@ -522,7 +522,8 @@ function applyAdventurerStyle(state: GameState): void {
   const sp = a.spells[0];
   if (style === 'warrior' && sp !== undefined && (h.perks ?? []).includes('ap_spellblade')) {
     const pair = [WEAPON_FAMILY[h.weapons[0]], WEAPON_FAMILY[h.weapons[1]]];
-    if (pair.includes('warrior') && pair.includes('mage')) want.splice(1, want.length, sp);
+    if (pair.includes('warrior') && pair.includes('mage')) want.splice(1, want.includes(sp) ? 0 : Math.max(0, want.length - ADV_SKILL_SLOTS + 1), sp);
+    want.splice(ADV_SKILL_SLOTS);
   }
   if (h.classId !== style) {
     const prev = h.classSkills?.[h.spellSel ?? 0];
@@ -611,11 +612,8 @@ export function recomputeHero(state: GameState): void {
         g.debuffResPct += o.value;
         return;
       case 'extract':
-        g.extractPct += o.value;
-        return;
       case 'potion':
-        g.potionPct += o.value;
-        return;
+        return; // 없앤 옵션 (v9.8)
       case 'judge':
         g.judgeMs += o.value;
         return;
@@ -646,6 +644,7 @@ export function recomputeHero(state: GameState): void {
     const fcat = forgeCategoryOfSlot(b.slot);
     g.armor += b.armor;
     if (fcat === 'armor' && enh > 0) reduce += enh;
+    if (fcat === 'accessory') hp += enh * 3;
     const innate = itemInnateStat(it);
     if (innate !== null) stats[innate.key] += innate.value;
     if (b.material !== null) g.equipCost += MATERIAL_COST[b.material];
@@ -985,15 +984,15 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         const before = stackCount(src.item);
         const res = addToBag(state, src.item);
         if (res === 'none') {
-          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          log(state, 'inventory', `골드 주머니가 없다`);
           return true;
         }
         if (res === 'some') {
-          log(state, 'loot', `골드 주머니에 ${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G · 주머니 가득 참)`);
+          log(state, 'loot', `골드 주머니에 ${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}G · 주머니 가득 참)`);
           return true;
         }
         removeFromSource(state, src);
-        log(state, 'loot', `골드 주머니에 +${before}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G)`);
+        log(state, 'loot', `골드 주머니에 +${before}골드 합산 (${pouchGold(state)}G)`);
         return true;
       }
       const before = stackCount(src.item);
@@ -1061,13 +1060,13 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         const before = stackCount(src.item);
         const moved = addGoldToPouch(state, before);
         if (moved <= 0) {
-          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          log(state, 'inventory', `골드 주머니가 없다`);
           return true;
         }
         src.item.count = before - moved;
         if (stackCount(src.item) <= 0) removeFromSource(state, src);
         const tail = stackCount(src.item) > 0 ? ' · 주머니 가득 참' : '';
-        log(state, src.from === 'container' ? 'loot' : 'inventory', `골드 주머니에 +${moved}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G${tail})`);
+        log(state, src.from === 'container' ? 'loot' : 'inventory', `골드 주머니에 +${moved}골드 합산 (${pouchGold(state)}G${tail})`);
         return true;
       }
       if (!canStack(src.item, target.item)) return true;
@@ -1088,11 +1087,11 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
         const before = stackCount(src.item);
         const res = addToBag(state, src.item);
         if (res === 'none') {
-          log(state, 'inventory', `골드 주머니가 가득 찼다 (최대 ${GOLD_POUCH_MAX}골드)`);
+          log(state, 'inventory', `골드 주머니가 없다`);
           return true;
         }
         if (res === 'all') removeFromSource(state, src);
-        log(state, 'loot', `골드 주머니에 +${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}/${GOLD_POUCH_MAX}G)`);
+        log(state, 'loot', `골드 주머니에 +${before - stackCount(src.item)}골드 합산 (${pouchGold(state)}G)`);
         return true;
       }
       if (cmd.target === 'pocket') {

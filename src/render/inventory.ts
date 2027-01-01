@@ -2,7 +2,7 @@
 // 컨테이너 아이템은 하나씩 차례로 드러나고, 등급이 높을수록 오래 걸리며 연출이 화려하다.
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
 // 작은 터치 화면: [창고·상자 | 가방·장비 전환] 2패널, 상세는 팝업, 더블탭으로 빠른 이동, 끌 때 미리보기를 손가락 위로 띄운다.
-import { BAG_COLS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
+import { BAG_COLS, BAG_ROWS, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
 import { DOWN_TURNS } from '../sim/party';
 import {
   accessibleContainer, bagCapacity, bagCount, bagDims, bagDimsOf, SORT_KEYS, SORT_LABEL, SORT_STATS, sortActive, sortStatLabel, sortSummary, stashMaxOfState, type ItemCategory, type SortSpec, EQUIP_SLOT_LABEL, EQUIP_SLOTS, entryDims, autoPlace, gridSize, slotsForItem, usedCells,
@@ -736,7 +736,7 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
       ctx.fillRect(r.x + 1, r.y + 1, Math.min(r.w - 2, 28 * s), Math.max(11, 13 * s));
       text(ctx, '봉인', r.x + 3, r.y + 2, 9 * s, '#e8c4ff', 'left', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
     } else if (item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') {
-      const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}/${GOLD_POUCH_MAX}` : `${stackCount(item)}G`;
+      const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}G` : `${stackCount(item)}G`;
       ctx.fillStyle = 'rgba(10,8,6,0.72)';
       ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, Math.max(11, 13 * s));
       text(ctx, gLabel, r.x + r.w - 3, r.y + 2, 9 * s, T.goldHi, 'right', true, 'top', Math.max(8, Math.floor(r.h * 0.3)));
@@ -755,7 +755,7 @@ function drawItemTile(ctx: CanvasRenderingContext2D, r: Rect, item: Item, select
     const tileSz = Math.min(12 * s, (r.w / Math.max(2, name.length)) * 1.6);
     text(ctx, fit(ctx, name, Math.max(8, r.w - 4), tileSz, true, false, tileMax), r.x + r.w / 2, r.y + r.h / 2 + 1, tileSz, color, 'center', true, 'middle', tileMax);
     if (item.baseId === 'goldPouch' || item.baseId === 'dungeonGold') {
-      const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}/${GOLD_POUCH_MAX}` : `${stackCount(item)}G`;
+      const gLabel = item.baseId === 'goldPouch' ? `${stackCount(item)}G` : `${stackCount(item)}G`;
       text(ctx, gLabel, r.x + r.w - 3, r.y + r.h - 2, 9.5 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.32)));
     } else if (isConsumable(item)) {
       text(ctx, `×${stackCount(item)}`, r.x + r.w - 3, r.y + r.h - 2, 11 * s, T.goldHi, 'right', true, 'bottom', Math.max(8, Math.floor(r.h * 0.35)));
@@ -912,16 +912,16 @@ function drawEquipPanel(ctx: CanvasRenderingContext2D, L: InvLayout, state: Game
         ctx.restore();
       }
       const gCur = it !== null ? stackCount(it) : 0;
-      const gRatio = Math.min(1, gCur / GOLD_POUCH_MAX);
+      const gRatio = Math.min(1, gCur / 1000);
       if (it !== null && gRatio > 0) {
         ctx.fillStyle = 'rgba(255,210,74,0.16)';
         ctx.fillRect(r.x + 2, r.y + 2, (r.w - 4) * gRatio, r.h - 4);
       }
       const pMax = Math.max(10, Math.floor(r.h * 0.44));
       const leftStr = EQUIP_SLOT_LABEL.pouch;
-      const rightStr = it !== null ? `${gCur}/${GOLD_POUCH_MAX}G` : state.phase === 'lobby' ? '입장 시 지급' : '0/500G';
+      const rightStr = it !== null ? `${gCur}G` : state.phase === 'lobby' ? '입장 시 지급' : '0G';
       text(ctx, fit(ctx, leftStr, r.w * 0.52, 11.5 * s, true, false, pMax), r.x + 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, it !== null ? '#ffe082' : T.textDim, 'left', true, 'middle', pMax);
-      text(ctx, fit(ctx, rightStr, r.w * 0.46, 11.5 * s, true, false, pMax), r.x + r.w - 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, gCur >= GOLD_POUCH_MAX ? '#ff9a8a' : it !== null ? '#ffd24a' : T.textFaint, 'right', true, 'middle', pMax);
+      text(ctx, fit(ctx, rightStr, r.w * 0.46, 11.5 * s, true, false, pMax), r.x + r.w - 9 * s, r.y + r.h / 2 + 0.5, 11.5 * s, it !== null ? '#ffd24a' : T.textFaint, 'right', true, 'middle', pMax);
       continue;
     }
     const canDrop = dragItem !== null && ui.drag?.from !== 'equip' && slotsForItem(state, dragItem).includes(slot);

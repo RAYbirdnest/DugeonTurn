@@ -1,4 +1,5 @@
 // 게임 데이터 (시작값). 수치 조정은 이 파일에서 한다. 시간 단위는 틱(0.1초).
+import { MAX_LEVEL } from './constants';
 import type { Stats } from './stats';
 import type { EquipSlot } from './types';
 
@@ -633,8 +634,8 @@ export const ADV_BASIC_SKILLS: readonly SkillId[] = ['advStrike', 'advFirstAid',
 
 /** 모험가 지금 무기 계열에서 쓰는 스킬 칸: 마법 무기면 스크롤북(비었으면 기초 스킬), 아니면 스킬 칸 */
 export function advStyleSkills(a: { skills: readonly SkillId[]; spells: readonly SkillId[] }, style: ClassId): SkillId[] {
-  if (style !== 'mage') return [...a.skills];
-  return a.spells.length > 0 ? [...a.spells] : a.skills.filter((id) => ADV_BASIC_SKILLS.includes(id));
+  if (style !== 'mage') return a.skills.slice(0, ADV_SKILL_SLOTS);
+  return a.spells.length > 0 ? a.spells.slice(0, SCROLLBOOK_SLOTS) : a.skills.filter((id) => ADV_BASIC_SKILLS.includes(id));
 }
 
 export function skillFamily(id: SkillId): ClassId | null {
@@ -646,20 +647,22 @@ export function skillFamily(id: SkillId): ClassId | null {
 export const ADV_SLOTS = 3;
 /** 모험가 스탯 시작값 (직업 캐릭터는 합계 105, 모험가는 7×8=56에서 시작) */
 export const ADV_BASE_STAT = 8;
-/** 모험가 스탯 하나의 최대값 (배분 포함) */
-export const ADV_STAT_MAX = 25;
-/** 모험가가 그 레벨까지 받은 스탯 포인트 (레벨마다 2 + 5레벨마다 3, Lv20에 50 · Lv30에 76) */
+/** 모험가 스탯 하나의 최대값 (배분 포함, v9.8: 25 → 20) */
+export const ADV_STAT_MAX = 20;
+/** 모험가가 그 레벨까지 받은 스탯 포인트 (v9.8 너프: 레벨마다 1, Lv20에 19 · Lv30에 29. 예전 50 · 76) */
 export function advPoints(level: number): number {
   const lv = Math.max(1, Math.floor(level));
-  return (lv - 1) * 2 + Math.floor(lv / 5) * 3;
+  return Math.min(MAX_LEVEL, lv) - 1;
 }
-/** 모험가 스킬 칸 수 (주문은 스크롤북에 따로) */
-export const ADV_SKILL_SLOTS = 2;
+/** 모험가 스킬 칸 수 (v9.8: 2 → 4. 주문은 스크롤북에 따로) */
+export const ADV_SKILL_SLOTS = 4;
+/** 스킬 칸을 쓰는 행동 이름 (앞에서부터) */
+export const SKILL_SLOTS = ['classSkill', 'classSkill2', 'classSkill3', 'classSkill4'] as const;
 
 /** 마법사 스크롤북 주문이 열리는 레벨 (CLASS_SKILLS.mage 순서) */
 export const MAGE_SPELL_LEVELS: readonly number[] = [1, 1, 3, 6, 9, 12, 15, 18];
 /** 마법사 스크롤북에 등록할 수 있는 주문 수 */
-export const SCROLLBOOK_SLOTS = 6;
+export const SCROLLBOOK_SLOTS = 4;
 
 /** 직업 스킬 i번째가 열리는 레벨 */
 export function classSkillLevel(cls: ClassId, i: number): number {
@@ -668,7 +671,7 @@ export function classSkillLevel(cls: ClassId, i: number): number {
 
 /** 직업 스킬을 몇 개까지 장착(등록)하나: 마법사는 스크롤북 칸 수, 나머지는 2칸 */
 export function classSkillSlots(cls: ClassId): number {
-  return cls === 'mage' ? SCROLLBOOK_SLOTS : 2;
+  return cls === 'mage' ? SCROLLBOOK_SLOTS : ADV_SKILL_SLOTS;
 }
 
 /** 피해 종류: 물리(붉은색) · 마법(파란색) */

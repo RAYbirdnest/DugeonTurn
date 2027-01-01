@@ -314,8 +314,8 @@ export const FORGE_CRAFT_RECIPES: readonly ForgeCraftRecipe[] = [
     mats: { golemCore: 2, venomGland: 5, toughLeather: 8 },
     color: '#6fe08a',
     traitName: '생체 재생',
-    traitDesc: '물약 회복량 +15% · 받는 상태이상 지속 -15%',
-    potionPct: 15,
+    traitDesc: '최대 체력 +15 · 받는 상태이상 지속 -15%',
+    hp: 15,
     debuffResPct: 15,
   },
   // 백작 블라드 테마 (모루 Lv 3 해금 · 전설적)
