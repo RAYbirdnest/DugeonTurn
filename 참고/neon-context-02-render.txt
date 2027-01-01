@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 4d15c86 (v9.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 68개 · 30428줄
+# neon-context-02-render.txt · 코드 기준 커밋 109d580 (v9.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 68개 · 30454줄
 
 
 ===== FILE: src/render/actButton.ts (231줄) =====
@@ -3477,7 +3477,7 @@ export function drawFire(ctx: Ctx, x: number, y: number, s: number, now: number,
 }
 
 
-===== FILE: src/render/fps.ts (3021줄) =====
+===== FILE: src/render/fps.ts (3028줄) =====
 // 1인칭 던전 화면 (v4.0). 벽과 바닥은 낮은 해상도 버퍼에 광선으로 그리고, 몬스터와 물건은 원본 그림을 세워 그린다.
 // 게임 규칙은 모른다: state를 읽어 그리고, 한 턴의 결과(noteFps)를 시간 순서대로 풀어 보여 준다.
 import { isRealBoss } from '../sim/boss';
@@ -3489,6 +3489,7 @@ import { roleOf } from '../sim/roles';
 import { inStance, isUnder } from '../sim/tricks';
 import { drawGoal } from './goalArt';
 import { shieldUp } from '../sim/combat';
+import { FAR_SHOT, wideShield } from '../sim/reach';
 import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '../sim/constants';
 import { SKILLS, WEAPONS, type WeaponId } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
@@ -5309,6 +5310,12 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
   } else if (m.flee !== undefined) {
     label = '달아난다!';
     color = '#8ff0a8';
+  } else if (m.duck !== undefined && m.duck >= (state.turn?.n ?? 0) && state.hero.classId === 'ranger') {
+    label = '웅크림 · 화살 피해 절반';
+    color = '#9fd0ff';
+  } else if (state.hero.classId === 'ranger' && Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) >= FAR_SHOT && state.duel === undefined && wideShield(m, state.hero)) {
+    label = '큰 방패 · 화살 피해 절반';
+    color = '#9fd0ff';
   } else if (shieldUp(state, m)) {
     label = '방패 (정면 막음)';
     color = '#9fd0ff';
@@ -7373,7 +7380,7 @@ function loading(p: number, low: number, rest: (key: string, x: number, y: numbe
 }
 
 
-===== FILE: src/render/fpsCast.ts (1072줄) =====
+===== FILE: src/render/fpsCast.ts (1091줄) =====
 // 1인칭 스킬 연출 (v6.1): 스킬의 모양(sim/shapes.ts)대로 던전 바닥과 허공에 그린다.
 // 한 번 나타났다가 부드럽게 사라진다. 빠르게 깜빡이는 것은 쓰지 않는다.
 import { drawFxAt } from './fxSprites';
@@ -8212,7 +8219,26 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
   for (const b of bursts) {
     const [x, y] = xy(b.at, v.width);
     const u = b.t / 620;
-    if (b.kind === 'pact' && u < 1) add(x, y, 1.5, (ctx, p) => blow(ctx, p, u, b.hue === 'force' ? 0.1 : 0.45, HUE[b.hue ?? 'force'], b.at, b.hue === 'fire'), 0.4);
+    if (b.kind === 'toss') {
+      // 걷어 낸 몸이 포물선을 그리며 날아간다
+      const k = cl(b.t / 380);
+      if (b.t > 470 || b.from === undefined) continue;
+      const [sx, sy] = xy(b.from, v.width);
+      add(sx + (x - sx) * k, sy + (y - sy) * k, 0.6, (ctx, p) => {
+        const r = p.unit * (0.17 + 0.05 * Math.sin(b.t / 30));
+        const cy = lift(p, 0.3 + 0.75 * Math.sin(Math.PI * k));
+        const g = ctx.createRadialGradient(p.x - r * 0.3, cy - r * 0.35, r * 0.1, p.x, cy, r);
+        g.addColorStop(0, '#fff0b0');
+        g.addColorStop(0.45, '#f0a030');
+        g.addColorStop(1, '#6a3a10');
+        ctx.globalAlpha = 1 - cl((b.t - 380) / 90);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(p.x, cy, r * 1.08, r * 0.92, b.t / 90, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }, 0.3);
+    } else if (b.kind === 'pact' && u < 1) add(x, y, 1.5, (ctx, p) => blow(ctx, p, u, b.hue === 'force' ? 0.1 : 0.45, HUE[b.hue ?? 'force'], b.at, b.hue === 'fire'), 0.4);
     else if (b.kind === 'mine' && u < 1) add(x, y, 2.2, (ctx, p) => blow(ctx, p, u, 1, TONE.arcane, b.at, false), 0.4);
     else if (b.kind === 'trap' && b.t < 700) add(x, y, 0.7, (ctx, p) => {
       // 이빨이 다물린다
@@ -8438,7 +8464,7 @@ export function castImpacts(v: CastView): number {
     b.hit = true;
     const [x, y] = xy(b.at, v.width);
     const p = v.at(x, y);
-    if (p === null || b.kind === 'axe') continue;
+    if (p === null || b.kind === 'axe' || b.kind === 'toss') continue;
     const tone = b.kind === 'pact' ? HUE[b.hue ?? 'force'] : b.kind === 'mine' ? TONE.arcane : b.kind === 'sky' ? TONE.arrow : TONE.steel;
     spray(p.x / v.w, lift(p, 0.2) / v.h, -Math.PI / 2, 1.5, b.kind === 'trap' ? 10 : 22, tone[1], tone[2], 0.95);
     shake = Math.max(shake, b.kind === 'mine' ? 5 : b.kind === 'pact' ? 3 : 2);
