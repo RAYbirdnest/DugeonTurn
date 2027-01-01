@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 f8dd451 (v8.6.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 51개 · 20903줄
+# neon-context-01-sim.txt · 코드 기준 커밋 b135a34 (v8.7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 51개 · 20903줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -19989,7 +19989,7 @@ export interface CampBonus {
   trainXpPct: number;
   /** 은신처 보물 감정대 행운 보너스 (최대 50) */
   luck?: number;
-  /** 은신처 방구 수리대 받는 피해 감소 +% (최대 5) */
+  /** 은신처 방어구 수리대 받는 피해 감소 +% (최대 5) */
   armorPct?: number;
   /** 훈련 스킬 약점 간파 치명타 피해 +% (최대 11) */
   critPct?: number;
