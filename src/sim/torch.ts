@@ -67,6 +67,18 @@ export function isLit(state: GameState, x: number, y: number): boolean {
   return torchesOf(state).some((t, k) => Math.max(Math.abs(t.fx - x), Math.abs(t.fy - y)) <= LIT && !torchOut(state, k) && hasLineOfSight(state, t.fx, t.fy, x, y));
 }
 
+/** 내가 선 자리를 밝히는 횃불을 모두 끈다 (맹약 「밤눈」). 끈 수 */
+export function snuff(state: GameState): number {
+  const h = state.hero;
+  let n = 0;
+  torchesOf(state).forEach((t, k) => {
+    if (torchOut(state, k) || Math.max(Math.abs(t.fx - h.x), Math.abs(t.fy - h.y)) > LIT + 1) return;
+    (state.doused ??= []).push(k);
+    n++;
+  });
+  return n;
+}
+
 /** 내가 바라보는 벽에 걸린 횃불 번호 (없으면 -1) */
 export function torchAhead(state: GameState): number {
   const h = state.hero;

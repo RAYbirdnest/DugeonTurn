@@ -14,6 +14,7 @@ import { TURN_TICKS } from './constants';
 import { emptyCamp } from './camp';
 import type { ClassId, SkillId } from './data';
 import { G_STAIRS, groundAt } from './ground';
+import { offerPact } from './pacts';
 import { asSlot, isActive, isDone, loadLead, loadSlot, saveSlot, squadHpPct } from './heroes';
 import { addToBag, createRemains, dropItemHere, emptyEquipment, EQUIP_SLOTS, placeInPocket, recomputeHero } from './inventory';
 import { cloneItem, itemValue } from './items';
@@ -128,6 +129,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
   });
   saveSlot(state); // 턴 번호 · 예고 공격을 새 칸에도
   loadSlot(state, P.length - 1);
+  offerPact(state);
   state.hero.perks = [...m.perks];
   if (m.adv !== undefined) {
     state.hero.adv = { ...m.adv, base: { ...m.adv.base }, skills: [...m.adv.skills], spells: [...m.adv.spells] };

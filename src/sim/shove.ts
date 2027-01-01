@@ -164,5 +164,5 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
   const dy = t.facing === 'up' ? -1 : t.facing === 'down' ? 1 : 0;
   const foe = monsterAt(state, state.hero.x + dx, state.hero.y + dy);
   if (foe === undefined || !pushable(foe)) return null;
-  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, kickFar(foe)) };
+  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, kickFar(foe, state.hero)) };
 }

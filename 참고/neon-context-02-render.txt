@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 2d8bf9b (v9.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 67개 · 30305줄
+# neon-context-02-render.txt · 코드 기준 커밋 4d15c86 (v9.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 68개 · 30428줄
 
 
 ===== FILE: src/render/actButton.ts (231줄) =====
@@ -3743,7 +3743,7 @@ export function setAimView(v: AimView | null): void {
 }
 
 /** 바닥에 놓은 것이 준 피해의 이름 → 종류 */
-const SPRUNG: Record<string, true> = { [SKILLS.bwTrap.name]: true, [SKILLS.mgMine.name]: true, [SKILLS.bwSkyArrow.name]: true };
+const SPRUNG: Record<string, true> = { 잔상: true, 뇌관: true, '넘치는 힘': true, '번지는 불길': true, '터지는 상처': true, [SKILLS.bwTrap.name]: true, [SKILLS.mgMine.name]: true, [SKILLS.bwSkyArrow.name]: true };
 
 function palOf(m: MateView): Pal {
   let p = pals.get(m.uid);
@@ -3826,7 +3826,7 @@ export function noteFps(state: GameState, cmd: Cmd): void {
   const foe = slamAt > 0 ? slamAt + 330 : t.acted ? Math.max(FOE_HIT + 90, done + 150) : ft - clashAt < 700 ? 30 : Math.max(110, wait);
   // 덫 · 지뢰 · 화살비 · 돌아온 도끼
   const springAt = t.acted ? done + 230 : 90;
-  for (const s of t.sprung ?? []) queue.push({ at: ft + springAt, run: () => addSprung(s.kind, s.at, s.tiles) });
+  for (const s of t.sprung ?? []) queue.push({ at: ft + springAt, run: () => addSprung(s) });
   const basic = cmd?.kind === 'tact' && cmd.action === 'basic';
   const wid = state.hero.weapons[state.hero.weaponIdx];
   // 무기 모양대로 휘두른다: 레이피어는 찌르고, 큰 도끼는 옆으로 휩쓴다
@@ -7373,13 +7373,14 @@ function loading(p: number, low: number, rest: (key: string, x: number, y: numbe
 }
 
 
-===== FILE: src/render/fpsCast.ts (1070줄) =====
+===== FILE: src/render/fpsCast.ts (1072줄) =====
 // 1인칭 스킬 연출 (v6.1): 스킬의 모양(sim/shapes.ts)대로 던전 바닥과 허공에 그린다.
 // 한 번 나타났다가 부드럽게 사라진다. 빠르게 깜빡이는 것은 쓰지 않는다.
 import { drawFxAt } from './fxSprites';
 import { muzzleAt } from './fpsArms';
 import { type BlowId, isWeaponBlow, shapeOf } from '../sim/shapes';
-import type { TurnCast, TurnSet } from '../sim/types';
+import type { PactHue } from '../sim/pacts';
+import type { TurnCast, TurnSet, TurnState } from '../sim/types';
 import { drawFire } from './fireArt';
 import { spray } from './impact';
 
@@ -7416,6 +7417,9 @@ const TONE = {
   arrow: ['#ffffff', '#ece0b6', '#b49e64'],
   vine: ['#eaffd6', '#94cc64', '#4c7c36'],
 } satisfies Record<string, Tone>;
+/** 맹약이 터지는 빛깔 */
+const HUE: Readonly<Record<PactHue, Tone>> = { fire: TONE.fire, venom: TONE.poison, ghost: TONE.shadow, force: TONE.holy };
+type Sprung = NonNullable<TurnState['sprung']>[number];
 const LOOK: Partial<Record<BlowId, keyof typeof TONE>> = {
   // 기본 공격 (무기)
   shortbow: 'arrow', recurveBow: 'arrow', longbow: 'arrow', crossbow: 'arrow', bossVladBow: 'blood',
@@ -7480,10 +7484,7 @@ interface Fx {
   /** 손을 떠난 자리 (화면 비율) */
   o?: { x: number; y: number };
 }
-interface Burst {
-  kind: TurnSet['kind'];
-  at: number;
-  tiles: number[];
+interface Burst extends Sprung {
   t: number;
   hit: boolean;
 }
@@ -7494,8 +7495,8 @@ export function addCast(c: TurnCast, mine: boolean): void {
   casts.push({ c, t: 0, mine, hit: false });
   if (casts.length > 6) casts.shift();
 }
-export function addSprung(kind: TurnSet['kind'], at: number, tiles: number[]): void {
-  bursts.push({ kind, at, tiles, t: 0, hit: false });
+export function addSprung(s: Sprung): void {
+  bursts.push({ ...s, t: 0, hit: false });
 }
 export function clearCasts(): void {
   casts = [];
@@ -8211,7 +8212,8 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
   for (const b of bursts) {
     const [x, y] = xy(b.at, v.width);
     const u = b.t / 620;
-    if (b.kind === 'mine' && u < 1) add(x, y, 2.2, (ctx, p) => blow(ctx, p, u, 1, TONE.arcane, b.at, false), 0.4);
+    if (b.kind === 'pact' && u < 1) add(x, y, 1.5, (ctx, p) => blow(ctx, p, u, b.hue === 'force' ? 0.1 : 0.45, HUE[b.hue ?? 'force'], b.at, b.hue === 'fire'), 0.4);
+    else if (b.kind === 'mine' && u < 1) add(x, y, 2.2, (ctx, p) => blow(ctx, p, u, 1, TONE.arcane, b.at, false), 0.4);
     else if (b.kind === 'trap' && b.t < 700) add(x, y, 0.7, (ctx, p) => {
       // 이빨이 다물린다
       const k = ease(cl(b.t / 110));
@@ -8437,9 +8439,9 @@ export function castImpacts(v: CastView): number {
     const [x, y] = xy(b.at, v.width);
     const p = v.at(x, y);
     if (p === null || b.kind === 'axe') continue;
-    const tone = b.kind === 'mine' ? TONE.arcane : b.kind === 'sky' ? TONE.arrow : TONE.steel;
+    const tone = b.kind === 'pact' ? HUE[b.hue ?? 'force'] : b.kind === 'mine' ? TONE.arcane : b.kind === 'sky' ? TONE.arrow : TONE.steel;
     spray(p.x / v.w, lift(p, 0.2) / v.h, -Math.PI / 2, 1.5, b.kind === 'trap' ? 10 : 22, tone[1], tone[2], 0.95);
-    shake = Math.max(shake, b.kind === 'mine' ? 5 : 2);
+    shake = Math.max(shake, b.kind === 'mine' ? 5 : b.kind === 'pact' ? 3 : 2);
   }
   return shake;
 }
@@ -20883,6 +20885,127 @@ export function drawFullscreenButton(ctx: CanvasRenderingContext2D, r: Rect, isF
 }
 
 
+===== FILE: src/render/pactUi.ts (119줄) =====
+// 맹약 그림 (v9.1): 모은 맹약의 작은 동그라미 줄과 고르는 카드 · 목록 창에 쓰는 그림. 그림은 이미 있는 퍽과 스킬 것을 쓴다.
+import type { SkillIconId } from './skillIcons';
+import { drawSkillIcon, skillIconUrl } from './skillIcons';
+import { drawPerkIcon, perkIconUrl } from './perkIcons';
+import { fullPact, PACT_FULL, PACT_KINDS, pactCount, PACTS, type PactId, type PactKind } from '../sim/pacts';
+import type { Hero } from '../sim/types';
+import { inRect, UI, type Rect } from './layout';
+import { roundRect, txt } from './theme';
+
+type Art = { skill: SkillIconId } | { perk: string };
+const ART: Readonly<Record<PactId, Art>> = {
+  boil: { skill: 'bloodRoar' },
+  rekindle: { skill: 'emberBolt' },
+  spill: { perk: 'b2_frenzy' },
+  light: { perk: 'ap_hand_swap' },
+  peak: { skill: 'actParry' },
+  ghost: { skill: 'dgClone' },
+  brace: { skill: 'actShove' },
+  breath: { perk: 'w2_second_wind' },
+  boots: { skill: 'actKick' },
+  fuse: { skill: 'mgMine' },
+  target: { skill: 'hunterMark' },
+  ash: { perk: 'mg_mana_veil' },
+  quiet: { perk: 'ap_quiet_step' },
+  night: { perk: 'r2_shadow' },
+  seam: { skill: 'dgWeakSpot' },
+  vanish: { skill: 'vanish' },
+  fang: { perk: 'r2_venom' },
+  wildfire: { skill: 'fireball' },
+  freeze: { skill: 'frostLance' },
+  rupture: { skill: 'dgVenomBurst' },
+  heart: { perk: 'b_undying' },
+  cup: { perk: 'ap_blood_drink' },
+  feast: { perk: 'ap_hunt_heat' },
+  ward: { perk: 'w2_steadfast' },
+  glass: { perk: 'b_bloodlust' },
+  hunger: { perk: 'ap_blood_magic' },
+  greed: { perk: 'ap_greed' },
+  haste: { skill: 'timeWarp' },
+};
+export const pactArtUrl = (id: PactId): string => {
+  const a = ART[id];
+  return 'skill' in a ? skillIconUrl(a.skill) : perkIconUrl(a.perk);
+};
+
+const ORDER = Object.keys(PACT_KINDS) as PactKind[];
+/** 같은 갈래끼리 나란히 */
+export const pactOrder = (h: Hero): PactId[] => [...(h.pacts ?? [])].sort((a, b) => ORDER.indexOf(PACTS[a].kind) - ORDER.indexOf(PACTS[b].kind));
+
+/** 카드와 목록에 적는 갈래의 진행: 「기세 2/3」 */
+export const pactStep = (h: Hero, kind: PactKind, add = 0): string => (kind === 'peril' ? '위험한 맹약' : `${PACT_KINDS[kind].name} ${Math.min(PACT_FULL, pactCount(h, kind) + add)}/${PACT_FULL}`);
+
+/** 마지막으로 그린 자리 (누르면 목록이 열린다) */
+let box: Rect | null = null;
+export const hitPacts = (x: number, y: number): boolean => box !== null && inRect(box, x, y);
+
+/** 상태 줄 아래에 모은 맹약을 그린다. 쓴 높이를 돌려준다 */
+export function drawPacts(ctx: CanvasRenderingContext2D, h: Hero, x0: number, y: number, maxW: number): number {
+  const list = pactOrder(h);
+  const due = h.pactDue ?? 0;
+  box = null;
+  if (list.length === 0 && due === 0) return 0;
+  const d = UI.compact ? 24 : 28;
+  const gap = 4;
+  const per = Math.max(3, Math.floor((maxW + gap) / (d + gap)));
+  const n = list.length + (due > 0 ? 1 : 0);
+  let k = 0;
+  const spot = (): Rect => {
+    const r = { x: x0 + (k % per) * (d + gap), y: y + Math.floor(k / per) * (d + gap), w: d, h: d };
+    k++;
+    return r;
+  };
+  for (const id of list) {
+    const r = spot();
+    const kind = PACTS[id].kind;
+    const a = ART[id];
+    const color = PACT_KINDS[kind].color;
+    const full = fullPact(h, kind);
+    ctx.fillStyle = 'rgba(10,8,6,0.85)';
+    roundRect(ctx, r.x - 1, r.y - 1, d + 2, d + 2, d / 2 + 1);
+    ctx.fill();
+    // 한 번뿐인 것은 쓰고 나면 흐려진다
+    const spent = id === 'heart' && h.pactFx?.revived === true;
+    if (spent) ctx.globalAlpha = 0.35;
+    if ('skill' in a) drawSkillIcon(ctx, a.skill, r, d / 2);
+    else drawPerkIcon(ctx, a.perk, r, d / 2);
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(r.x + d / 2, r.y + d / 2, d / 2, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = full ? 2.4 : 1.4;
+    ctx.stroke();
+    if (full) {
+      // 완성한 갈래는 테가 두 겹
+      ctx.beginPath();
+      ctx.arc(r.x + d / 2, r.y + d / 2, d / 2 + 2.4, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+  if (due > 0) {
+    // 미뤄 둔 고르기
+    const r = spot();
+    ctx.beginPath();
+    ctx.arc(r.x + d / 2, r.y + d / 2, d / 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(64,42,14,0.92)';
+    ctx.fill();
+    ctx.strokeStyle = '#ffd27a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    txt(ctx, `+${due}`, r.x + d / 2, r.y + d / 2 + 0.5, 12, '#ffe2a0', { bold: true, align: 'center', baseline: 'middle', maxPx: d - 8 });
+  }
+  const rows = Math.ceil(n / per);
+  box = { x: x0 - 4, y: y - 4, w: Math.min(per, n) * (d + gap) + 8, h: rows * (d + gap) + 6 };
+  return rows * (d + gap) + 4;
+}
+
+
 ===== FILE: src/render/patternDraw.ts (66줄) =====
 // 1인칭 패턴이 함께 쓰는 자리 계산과 그리기 (막기 fpsGuard.ts · 마무리 fpsPattern.ts)
 
@@ -22765,7 +22888,7 @@ function drawRows(ctx: CanvasRenderingContext2D, r: Rect, rows: readonly QuestRo
 }
 
 
-===== FILE: src/render/render.ts (1684줄) =====
+===== FILE: src/render/render.ts (1686줄) =====
 // 탐험 화면(탑다운 타일, 임시 그림), 직업 선택, 종료 화면
 import { goalText } from '../sim/goals';
 import { fixJosa } from '../sim/josa';
@@ -22778,6 +22901,7 @@ import { currentWeapon } from '../sim/combat';
 import { CLASSES, DEBUFF_COLOR, DEBUFF_LABEL, TIER_COLOR, type WeaponId, WEAPONS } from '../sim/data';
 import { hasMomentum } from '../sim/momentum';
 import { drawMomentum } from './momentumUi';
+import { drawPacts } from './pactUi';
 import { interactTarget, isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { bagCapacity, bagCount, pouchGold, usedCells } from '../sim/inventory';
@@ -24347,7 +24471,8 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   else if (state.training !== true || !UI.touch) drawRadar(ctx, w, h, state);
   drawHeroHud(ctx, state, info);
   const rowEnd = drawStatusRow(ctx, w, state);
-  drawMatesHud(ctx, state, info, rowEnd);
+  const pactH = state.turn !== undefined && info.spectating !== true && state.phase === 'explore' ? drawPacts(ctx, hero, 8, rowEnd + 8, UI.compact ? 210 : 250) : 0;
+  drawMatesHud(ctx, state, info, rowEnd + pactH);
   drawDownedMateAlert(ctx, w, state, info.realMs);
   if (state.phase === 'downed') drawDownedOverlay(ctx, w, h, state, info);
 
@@ -24399,7 +24524,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   if (state.turn !== undefined && info.spectating !== true) {
     drawTurnButtons(ctx, L.turn, state, info.realMs);
     if (hasMomentum(state)) drawMomentum(ctx, L.momentum, hero, info.realMs, fpsSoft());
-    drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
+    drawTurnLog(ctx, w, h, state, info.realMs, rowEnd + pactH + 6 + mateViews(state).length * (UI.compact ? 40 : 44), L.dpad === null ? h : Math.min(L.dpad.area.y, L.dpad.turnL.y) - 4);
     drawMonsterInfo(ctx, w, h, state);
   }
   // 마법사 스크롤북: 장비칸 위에 주문 쿨타임 줄

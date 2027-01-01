@@ -65,6 +65,8 @@ export function wake(state: GameState, m: Monster, why: string): void {
 
 /** 이 몬스터가 지금 불러온 영웅을 알아챘으면 true */
 function sense(state: GameState, m: Monster, sight: () => number): boolean {
+  // 맹약 「소리 없는 칼」: 이 턴에는 아무도 알아채지 못한다
+  if (state.turn?.hush === true) return false;
   const h = state.hero;
   const noise = Math.max(0, (state.turn?.noise ?? 0) - ((h.mods?.quietStep ?? 0) > 0 ? 1 : 0));
   const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));

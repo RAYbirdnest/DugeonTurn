@@ -2,6 +2,7 @@
 // 모양이 틀리거나 모르는 값이면 버린다 (예전 버전 화면·조작된 기기가 방장 판을 깨지 않게).
 // 아래 표는 Record<타입, true>라서 sim에 방향·행동·아이템·등급이 늘면 여기서 타입 오류가 난다 (같이 고칠 것).
 import type { BoonId } from '../sim/goals';
+import { PACT_IDS } from '../sim/pacts';
 import type { Grade, ItemId } from '../sim/data';
 import type { Cmd, Dir, EquipSlot, HeroAction, PatternGrade, TurnAction } from '../sim/types';
 
@@ -67,6 +68,10 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
     case 'boon': {
       const pick = oneOf(BOON_SET, c.pick);
       return pick === null ? null : { kind: 'boon', pick };
+    }
+    case 'pact': {
+      const pick = typeof c.pick === 'string' ? PACT_IDS.find((p) => p === c.pick) : undefined;
+      return pick === undefined ? null : { kind: 'pact', pick };
     }
     case 'descend':
       return c.no === true ? { kind: 'descend', no: true } : { kind: 'descend' };

@@ -1,8 +1,9 @@
 import { stepRooms } from './rooms';
 import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
+import { clearPacts, has, offerAll, offerPact, takePact } from './pacts';
 import { deed } from './deeds';
-import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
+import { flushPacts, awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, trySwap, turnFight, turnFightEnd, useItem } from './combat';
@@ -578,6 +579,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.goblinMerchant = null;
   state.hero.goblinOpen = false;
   state.deathKept = undefined;
+  clearPacts(state.hero);
   state.hero.pkRun = { held: [state.hero.classId] };
   state.hero.pk = {};
   ensureGoldPouch(state);
@@ -598,6 +600,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
   }
   announceGoal(state);
+  offerPact(state);
 }
 
 /** 원래 페이즈 길이 (층마다 줄여 쓴다) */
@@ -726,6 +729,7 @@ export function descend(state: GameState, fell: boolean): void {
       }
     });
   eachHero(state, () => announceGoal(state));
+  offerAll(state);
   const r = state.run;
   if (r?.relic !== undefined) state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 저주받은 유물이 있다 (지도에 표시)' });
   if (next === 2 && r?.contract === 'named') state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 현상 수배된 네임드가 있다' });
@@ -920,7 +924,7 @@ export function isInfernoLavaTile(state: GameState, x: number, y: number): boole
 function applyInfernoLavaHazard(state: GameState): void {
   if (phaseOf(state) !== 'explore') return;
   const h = state.hero;
-  if (!isInfernoLavaTile(state, h.x, h.y)) return;
+  if (!isInfernoLavaTile(state, h.x, h.y) || has(h, 'ash')) return;
   const dmg = Math.max(2, pct(h.maxHp, 3));
   state.events.push({
     type: 'warn',
@@ -1162,6 +1166,8 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
   t.cast = undefined;
   t.sprung = undefined;
   t.rush = undefined;
+  t.hush = undefined;
+  t.was = state.hero.y * state.width + state.hero.x;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
   if (cmd.kind !== 'move') t.pit = undefined;
   const focusWas = t.focus;
@@ -1268,6 +1274,9 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
     case 'boon':
       takeBoon(state, cmd.pick);
       break;
+    case 'pact':
+      if (takePact(state, cmd.pick)) recomputeHero(state);
+      break;
     case 'descend':
       // 파티는 party.ts가 모두의 뜻을 모아 함께 내려보낸다
       if (state.squad !== null || groundAt(state, h.x, h.y) !== G_STAIRS) break;
@@ -1276,6 +1285,7 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
     default:
       exploreCmd(state, cmd);
   }
+  flushPacts(state);
   // 석궁: 쏘는 것 말고 다른 행동을 하면 그사이 장전된다
   if (spent && wasEmpty) t.empty = undefined;
   if (spent) {
@@ -1289,6 +1299,16 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
     run.dash = (run.dash ?? 0) + 1;
     if (run.dash % 3 === 0) {
       state.events.push({ type: 'perk', text: '붕괴 질주! 이 걸음에는 시간이 흐르지 않았다' });
+      return 'bonus';
+    }
+  }
+  // 맹약 「빠른 심장」: 막기를 뺀 세 번째 행동마다 시간이 멈춘다
+  if (spent && cmd.kind !== 'wait' && has(h, 'haste') && !isOver(state)) {
+    const fx = (h.pactFx ??= {});
+    fx.beat = (fx.beat ?? 0) + 1;
+    if (fx.beat >= 3) {
+      fx.beat = 0;
+      state.events.push({ type: 'perk', text: '빠른 심장! 시간이 흐르지 않았다' });
       return 'bonus';
     }
   }

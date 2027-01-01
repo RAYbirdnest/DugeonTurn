@@ -10,12 +10,13 @@ import { stageFloor, topple } from './bossStage';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { allOver, eachHero, heroAt } from './heroes';
 import { addChest } from './inventory';
-import { gainMomentum } from './momentum';
+import { gainMomentum, MOMENTUM_MAX } from './momentum';
+import { fullPact, has, pactBlast } from './pacts';
 import { defOf } from './monsters';
 import { createRng, type Rng } from './rng';
 import { contractStep } from './run';
 import type { MonsterKind } from './data';
-import type { GameState, Monster, Room } from './types';
+import type { GameState, Monster, Room, Hero } from './types';
 import { josa } from './josa';
 import { manhattan, pct } from './util';
 import { revealAround } from './vision';
@@ -292,11 +293,17 @@ export function breakWall(state: GameState, x: number, y: number): boolean {
 }
 
 /** 함정에 다쳤다. 이것으로 쓰러지면 임무 「덫꾼의 솜씨」가 오른다 */
+/** 맹약 「발길질」 완성: 함정과 지형으로 쓰러뜨리면 기세가 가득 찬다 */
+function terrainKill(state: GameState): void {
+  for (const h of state.squad === null ? [state.hero] : state.squad.map((p) => p.hero)) if (h.hp > 0 && fullPact(h, 'boot')) h.momentum = MOMENTUM_MAX;
+}
+
 function trapHurt(state: GameState, m: Monster, normal: number, boss: number, label: string): void {
   if (!m.alive) return;
   m.active = true;
   turnBlast(state, m, normal, boss, label);
   if (m.alive) return;
+  terrainKill(state);
   contractStep(state, 'trap');
   const by = TRAP_DEED[label];
   if (by !== undefined) deedAll(state, by);
@@ -326,7 +333,7 @@ export function stepBombs(state: GameState): void {
     state.events.push({ type: 'warn', text: keg ? '폭발통이 터졌다!' : `${b.name}의 잔해가 터졌다!` });
     eachHero(state, () => {
       const h = state.hero;
-      if (!b.tiles.includes(h.y * W + h.x)) return;
+      if (!b.tiles.includes(h.y * W + h.x) || has(h, 'ash')) return;
       const dmg = Math.max(3, pct(pct(h.maxHp, keg ? 18 : 14), (state.turn?.guard ?? '') !== '' ? 50 : 100));
       state.events.push({ type: 'monsterHit', text: `폭발에 휘말렸다 · 피해 ${dmg}` });
       hurtHero(state, dmg, `${b.name}의 폭발에 휘말려 쓰러졌다`);
@@ -383,12 +390,15 @@ export function fallIn(state: GameState, m: Monster): void {
   state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) 구덩이로 떨어졌다! 짐은 가장자리에 걸렸다` });
   turnFall(state, m);
   if (m.alive) return;
+  terrainKill(state);
   contractStep(state, 'trap');
   deedAll(state, 'pit');
 }
 
 /** 걷어차면 밀려나는 칸 수: 휘청이는 보스는 내가 함께 달려들어 부딪힐 때까지 밀어붙인다 */
-export const kickFar = (m: Monster): number => (isRealBoss(m) ? 5 : 2);
+export const kickFar = (m: Monster, h: Hero): number => (isRealBoss(m) ? 5 : 2) + (has(h, 'boots') ? 1 : 0);
+/** 걷어찬 뒤 다시 쓸 때까지의 턴 */
+export const kickWait = (h: Hero): number => (has(h, 'boots') ? 2 : 4);
 /** 밀 수 있는 상대: 보스는 무력화되거나, 기절하거나, 큰 기술을 헛쳐 빈틈이 난 동안에만 밀린다 (v8.0) */
 export const pushable = (m: Monster): boolean => !isRealBoss(m) || m.groggy > 0 || m.stun > 0 || (m.boss?.vulnTicks ?? 0) > 0;
 
@@ -540,15 +550,17 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
     m.regroup = 0;
     // 준비하던 공격이 끊긴다
     m.castingCheckId = -1;
+    if (has(h, 'target')) m.soft = t.n + 3;
     const rush = isRealBoss(m);
     state.events.push({ type: 'heroAct', text: rush ? `${josa(defOf(state, m).name, '을', '를')} 걷어차 밀어붙인다!` : `${defOf(state, m).name}을(를) 걷어찼다!` });
     if (rush) t.rush = { id: m.id, n: 0, at: -1 };
     let follow = true;
     const hot = (i: number): boolean => burning(state, i) || t.zones.some((z) => z.lava === true && (z.soon ?? 0) <= 1 && z.tiles.includes(i));
-    for (let k = 0, n = kickFar(m); k < n && m.alive; k++) {
+    for (let k = 0, n = kickFar(m, h); k < n && m.alive; k++) {
       if (pushMonster(state, m, dx, dy) === 'stopped') {
         if (t.rush !== undefined) t.rush.at = (m.y + dy) * state.width + m.x + dx;
         gainMomentum(state, 1);
+        if (has(h, 'fuse')) pactBlast(state, m.x, m.y, 90, '뇌관', 'fire');
         break;
       }
       if (!rush) continue;
@@ -584,7 +596,7 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
     state.events.push({ type: 'info', text: '앞에 걷어찰 것이 없다' });
     return false;
   }
-  t.kickCd = 4;
+  t.kickCd = kickWait(h);
   t.noise = Math.max(t.noise ?? 0, 4);
   return true;
 }

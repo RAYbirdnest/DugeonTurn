@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 2d8bf9b (v9.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 30개 · 9072줄
+# neon-context-04-rest.txt · 코드 기준 커밋 4d15c86 (v9.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 31개 · 9194줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -3377,11 +3377,12 @@ export function cleanMerchants(raw: unknown, cleanItem: (v: unknown) => Item | n
 }
 
 
-===== FILE: src/net/guestCmd.ts (176줄) =====
+===== FILE: src/net/guestCmd.ts (181줄) =====
 // 파티원 입력 검사: 방장은 파티원이 보낸 입력을 그대로 sim에 넣지 않는다.
 // 모양이 틀리거나 모르는 값이면 버린다 (예전 버전 화면·조작된 기기가 방장 판을 깨지 않게).
 // 아래 표는 Record<타입, true>라서 sim에 방향·행동·아이템·등급이 늘면 여기서 타입 오류가 난다 (같이 고칠 것).
 import type { BoonId } from '../sim/goals';
+import { PACT_IDS } from '../sim/pacts';
 import type { Grade, ItemId } from '../sim/data';
 import type { Cmd, Dir, EquipSlot, HeroAction, PatternGrade, TurnAction } from '../sim/types';
 
@@ -3447,6 +3448,10 @@ export function cleanGuestCmd(raw: unknown): Exclude<Cmd, null> | null {
     case 'boon': {
       const pick = oneOf(BOON_SET, c.pick);
       return pick === null ? null : { kind: 'boon', pick };
+    }
+    case 'pact': {
+      const pick = typeof c.pick === 'string' ? PACT_IDS.find((p) => p === c.pick) : undefined;
+      return pick === undefined ? null : { kind: 'pact', pick };
     }
     case 'descend':
       return c.no === true ? { kind: 'descend', no: true } : { kind: 'descend' };
@@ -5883,7 +5888,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (2028줄) =====
+===== FILE: src/patchNotes.ts (2042줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5896,6 +5901,20 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '9.1.0',
+    date: '2027-01-01',
+    title: '맹약',
+    items: [
+      '한 판 동안만 이어지는 약속 「맹약」이 생겼다. 던전에 들어설 때, 계단으로 내려갈 때, 이름난 적과 보스를 쓰러뜨릴 때마다 세 장 가운데 하나를 고른다',
+      '갈래는 여섯: 기세 · 응수 · 발길질 · 그림자 · 역병 · 생명. 같은 갈래를 셋 모으면 완성 효과가 더해진다. 이미 가진 갈래는 더 자주 나온다',
+      '가끔 「위험한 맹약」이 섞여 나온다. 강한 대신 대가가 따른다',
+      '모은 맹약은 왼쪽 위에 작은 그림으로 보인다. 누르면 설명과 모은 수가 나온다. 나중에 고르기로 미뤄 둔 것도 여기서 다시 연다',
+      '층 목표의 보상 「칼날의 축복」은 「새로운 맹약」으로 바뀌었다',
+      '파티에서는 저마다 자기 맹약을 고른다. 맹약은 탈출하거나 쓰러지면 사라진다',
+      '맹약으로 강해지는 만큼 2층과 3층의 적이 더 튼튼하고 아파졌다. 1층은 그대로다',
+    ],
+  },
   {
     version: '9.0.0',
     date: '2027-01-01',
@@ -8590,7 +8609,55 @@ export function isTyping(): boolean {
 }
 
 
-===== FILE: src/ui/prompt.ts (318줄) =====
+===== FILE: src/ui/pactBook.ts (46줄) =====
+// 맺은 맹약 목록 창 (v9.1): 갈래마다 모은 수와 완성 효과, 맹약마다 그림과 설명.
+import { PACT_KINDS, fullPact, PACTS, type PactKind } from '../sim/pacts';
+import type { Hero } from '../sim/types';
+import { pactArtUrl, pactOrder, pactStep } from '../render/pactUi';
+import { askPanel } from './prompt';
+
+export function showPacts(h: Hero): Promise<void> {
+  return askPanel('맺은 맹약', (body, low) => {
+    body.style.cssText += `;display:grid;gap:${low ? 6 : 9}px;grid-template-columns:${low ? '1fr 1fr' : '1fr'}`;
+    let last: PactKind | null = null;
+    for (const id of pactOrder(h)) {
+      const p = PACTS[id];
+      const k = PACT_KINDS[p.kind];
+      if (p.kind !== last) {
+        last = p.kind;
+        const head = document.createElement('div');
+        const done = fullPact(h, p.kind);
+        head.textContent = p.kind === 'peril' ? pactStep(h, p.kind) : `${pactStep(h, p.kind)} · ${done ? '완성' : '셋 모으면'}: ${k.full}${done && p.kind === 'shade' ? ` · 지금 +${h.pactFx?.shade ?? 0}%` : ''}`;
+        head.style.cssText = `grid-column:1/-1;font-size:13px;font-weight:700;color:${done ? '#fff0c8' : k.color};border-bottom:1px solid ${k.color}66;padding:4px 2px 3px${done ? `;background:linear-gradient(90deg,${k.color}55,transparent)` : ''}`;
+        body.appendChild(head);
+      }
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:10px;align-items:center;min-width:0';
+      const pic = document.createElement('img');
+      pic.src = pactArtUrl(id);
+      pic.alt = '';
+      pic.style.cssText = `width:42px;height:42px;border-radius:50%;border:1.5px solid ${k.color};flex-shrink:0;object-fit:cover`;
+      const t = document.createElement('div');
+      t.style.cssText = 'min-width:0';
+      const name = document.createElement('div');
+      name.textContent = p.name;
+      name.style.cssText = 'font-size:15px;font-weight:700;color:#f6dc96';
+      const desc = document.createElement('div');
+      desc.textContent = id === 'heart' && h.pactFx?.revived === true ? '이번 판에는 이미 썼다' : p.desc;
+      desc.style.cssText = 'font-size:12.5px;line-height:1.4;color:#d6c8a8;word-break:keep-all';
+      t.append(name, desc);
+      row.append(pic, t);
+      body.appendChild(row);
+    }
+    const foot = document.createElement('div');
+    foot.textContent = '맹약은 이 판이 끝나면 사라집니다';
+    foot.style.cssText = 'grid-column:1/-1;font-size:12px;color:#a89878;text-align:center;padding-top:4px';
+    body.appendChild(foot);
+  });
+}
+
+
+===== FILE: src/ui/prompt.ts (375줄) =====
 // 캔버스에는 글자 입력칸이 없어서, 코드·가격처럼 직접 쳐야 하는 값은 작은 HTML 창으로 받는다 (모바일 키보드도 뜬다).
 import { fixJosa } from '../sim/josa';
 
@@ -8758,8 +8825,8 @@ export interface ChoiceOptions {
   title: string;
   lines?: string[];
   /** img: 왼쪽에 보일 그림 주소 */
-  /** tone: 카드로 보일 때 그림 뒤의 빛깔 */
-  choices: readonly { label: string; sub?: string; img?: string; tone?: string }[];
+  /** tone: 카드로 보일 때 그림 뒤의 빛깔 · tag: 이름 위의 작은 글 · foot: 카드 맨 아래 글 */
+  choices: readonly { label: string; sub?: string; img?: string; tone?: string; tag?: string; foot?: string }[];
   cancel: string;
   /** 목록 대신 그림 카드를 나란히 놓는다 (서너 개일 때). 숫자 키로도 고른다 */
   cards?: boolean;
@@ -8787,6 +8854,12 @@ function cardRow(box: HTMLElement, list: HTMLElement, choices: ChoiceOptions['ch
       pic.style.cssText = `width:${px}px;height:${px}px;object-fit:contain;pointer-events:none`;
       b.appendChild(pic);
     }
+    if (c.tag !== undefined) {
+      const tag = document.createElement('span');
+      tag.textContent = c.tag;
+      tag.style.cssText = `font-size:${low ? 11 : 13}px;font-weight:700;color:${tone}`;
+      b.appendChild(tag);
+    }
     const l = document.createElement('span');
     l.textContent = c.label;
     l.style.cssText = `font-size:${low ? 15.5 : 19}px;font-weight:700;color:#f6dc96;font-family:"Gowun Batang","Batang",serif`;
@@ -8796,6 +8869,12 @@ function cardRow(box: HTMLElement, list: HTMLElement, choices: ChoiceOptions['ch
       sub.textContent = fixJosa(c.sub);
       sub.style.cssText = `font-size:${low ? 11.5 : 13.5}px;line-height:1.45;color:#d6c8a8;word-break:keep-all`;
       b.appendChild(sub);
+    }
+    if (c.foot !== undefined) {
+      const foot = document.createElement('span');
+      foot.textContent = c.foot;
+      foot.style.cssText = `margin-top:auto;padding-top:${low ? 4 : 8}px;font-size:${low ? 10.5 : 12}px;line-height:1.4;color:${tone};word-break:keep-all;border-top:1px solid ${tone}44;width:100%`;
+      b.appendChild(foot);
     }
     if (keys) {
       const k = document.createElement('span');
@@ -8834,7 +8913,7 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     for (const line of opts.lines ?? []) {
       const p = document.createElement('div');
       p.textContent = fixJosa(line);
-      p.style.cssText = 'font-size:13.5px;line-height:1.45;color:#d8ccb0';
+      p.style.cssText = `font-size:13.5px;line-height:1.45;color:#d8ccb0${opts.cards === true ? ';text-align:center' : ''}`;
       box.appendChild(p);
     }
     const done = (v: number | null): void => {
@@ -8904,6 +8983,51 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     wrap.onpointerdown = (e) => {
       e.stopPropagation();
       if (e.target === wrap) done(null);
+    };
+    document.body.appendChild(wrap);
+  });
+}
+
+/** 읽기만 하는 창: 내용은 부른 쪽이 채운다. 닫으면 끝난다 */
+export function askPanel(titleText: string, fill: (body: HTMLElement, low: boolean) => void): Promise<void> {
+  if (open) return Promise.resolve();
+  open = true;
+  return new Promise((resolve) => {
+    const low = window.innerHeight < 430;
+    const wrap = document.createElement('div');
+    wrap.style.cssText =
+      'position:fixed;inset:0;z-index:20;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;touch-action:auto';
+    const box = document.createElement('div');
+    box.style.cssText = `background:linear-gradient(#2a2219,#15110d);border:1.5px solid #c9a052;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:${low ? '10px 14px' : '16px 18px'};width:min(${low ? 640 : 480}px,94vw);max-height:92vh;color:#ece0c2;display:flex;flex-direction:column;gap:8px`;
+    const title = document.createElement('div');
+    title.textContent = titleText;
+    title.style.cssText = 'font-weight:700;font-size:18px;color:#f6dc96;font-family:"Gowun Batang","Batang",serif';
+    const body = document.createElement('div');
+    body.style.cssText = 'overflow:auto;min-height:0';
+    fill(body, low);
+    const done = (): void => {
+      open = false;
+      window.removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      resolve();
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        done();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    const close = document.createElement('button');
+    close.textContent = '닫기';
+    close.style.cssText = 'align-self:center;flex-shrink:0;min-width:120px;min-height:42px;font-size:15px;font-weight:700;background:linear-gradient(#3b3125,#221b14);color:#ecdfbe;border:1.2px solid #6b5337;border-radius:5px';
+    close.onclick = done;
+    box.append(title, body, close);
+    wrap.appendChild(box);
+    wrap.onpointerdown = (e) => {
+      e.stopPropagation();
+      if (e.target === wrap) done();
     };
     document.body.appendChild(wrap);
   });

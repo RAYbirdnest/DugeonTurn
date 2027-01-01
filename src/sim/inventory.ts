@@ -11,6 +11,8 @@ import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster, OptionKey } from './types';
+import { fullPact, has } from './pacts';
+import { wake } from './stealth';
 import { clamp } from './util';
 
 export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck', 'bag', 'pouch'];
@@ -690,7 +692,7 @@ export function recomputeHero(state: GameState): void {
     for (const e of state.bag) if (isWeaponId(e.item.baseId)) fams.add(WEAPON_FAMILY[e.item.baseId]);
     collect = fams.size * mods.collectorHpPct;
   }
-  const hpPct = mods.hpPct + collect + (camp?.hpPct ?? 0);
+  const hpPct = mods.hpPct + collect + (camp?.hpPct ?? 0) + (fullPact(h, 'life') ? 20 : 0);
   if (hpPct !== 0) d.maxHp = Math.max(1, d.maxHp + Math.floor((d.maxHp * hpPct) / 100));
   const regenPct = mods.staminaRegenPct + (camp?.staminaRegenPct ?? 0);
   if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
@@ -789,6 +791,14 @@ export function openContainerHere(state: GameState): void {
     c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0) + setLoot);
     c.generated = true;
     addTrainXp(state, 'search', 3);
+    if (has(state.hero, 'greed')) {
+      c.items.push(rollItem(state));
+      const h = state.hero;
+      const far = (m: Monster): number => Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
+      const near = state.monsters.filter((m) => m.alive && !m.active && m.mood !== undefined && far(m) <= 14).sort((a, b) => far(a) - far(b) || a.id - b.id)[0];
+      log(state, 'perk', '탐욕의 열쇠: 물건이 하나 더 있다');
+      if (near !== undefined) wake(state, near, '열쇠 소리를 듣고 깨어났다');
+    }
     const pm = state.hero.mods;
     if (pm !== undefined && c.tier === undefined && pm.cursedLuck > 0) {
       const up = cursedLuckBump(state, c.items);

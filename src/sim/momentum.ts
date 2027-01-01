@@ -1,6 +1,7 @@
 // 기세 (v9.0): 기본 공격 · 막기 · 피하기 · 걷어차기로 모으고 스킬로 쓴다. 가득 차면 다음 공격 스킬이 모두 쓰면서 강해진다.
 // 예전에 무기 계열마다 따로 쌓이던 방패 각인 · 분노 · 연계 표식을 하나로 합쳤다. 투기장은 예전 규칙(재사용 시간만)을 그대로 쓴다.
 import { SKILLS, type ClassId, type SkillId } from './data';
+import { has, pactBlast } from './pacts';
 import type { GameState, Hero } from './types';
 
 export const MOMENTUM_MAX = 5;
@@ -25,7 +26,9 @@ export const MOMENTUM_WAYS: Readonly<Record<ClassId, { name: string; fast: strin
 
 /** 투기장이 아닌 턴제 판에서만 쓴다 */
 export const hasMomentum = (state: GameState): boolean => state.turn !== undefined && state.duel === undefined;
-export const momentumOf = (h: Hero): number => h.momentum ?? MOMENTUM_START;
+/** 싸움을 시작할 때의 기세 (맹약 「끓는 피」) */
+export const momentumStart = (h: Hero): number => (has(h, 'boil') ? 4 : MOMENTUM_START);
+export const momentumOf = (h: Hero): number => h.momentum ?? momentumStart(h);
 
 /** 쉬는 시간에 견줘 쓸모가 큰 기술은 따로 매긴다 (자리를 옮기며 치거나 오래 묶는 것) */
 const COST: Partial<Record<SkillId, number>> = { shadowStab: 2, backstepShot: 2, snareArrow: 2, advFirstAid: 1, advPebble: 1 };
@@ -40,7 +43,7 @@ export function skillCost(id: SkillId): number {
 /** 지금 이 스킬에 드는 기세 (마나 폭주 중인 주문은 체력으로 낸다) */
 export function costNow(state: GameState, id: SkillId, spell: boolean): number {
   if (!hasMomentum(state)) return 0;
-  return spell && (state.hero.sk?.frenzy ?? 0) > 0 ? 0 : skillCost(id);
+  return (spell && (state.hero.sk?.frenzy ?? 0) > 0) || has(state.hero, 'hunger') ? 0 : skillCost(id);
 }
 
 /** 가득 찬 기세로 쓰면 강해지는 스킬 (때리는 것만) */
@@ -49,10 +52,18 @@ export const bursts = (state: GameState, id: SkillId): boolean => hasMomentum(st
 /** 목록에 적는 값: 「기세 2 · 쿨 3턴」 */
 export const costText = (id: SkillId): string => `기세 ${skillCost(id)} · 쿨 ${Math.ceil((SKILLS[id].cd * MOMENTUM_CD_PCT) / 1000)}턴`;
 
+/** 맹약 「넘치는 힘」: 넘친 한 칸마다 둘레에 주는 피해 (무기 피해의 %) */
+const SPILL_PCT = 45;
+
+/** 가득 채운다 (넘치지는 않는다) */
+export const fillMomentum = (state: GameState): void => gainMomentum(state, MOMENTUM_MAX - momentumOf(state.hero));
+
 export function gainMomentum(state: GameState, n: number): void {
   if (n <= 0 || !hasMomentum(state)) return;
   const h = state.hero;
   const was = momentumOf(h);
   h.momentum = Math.min(MOMENTUM_MAX, was + n);
+  const over = was + n - MOMENTUM_MAX;
+  if (over > 0 && has(h, 'spill')) pactBlast(state, h.x, h.y, SPILL_PCT * over, '넘치는 힘', 'force');
   if (was < MOMENTUM_MAX && h.momentum >= MOMENTUM_MAX) state.events.push({ type: 'perk', text: '기세가 가득 찼다! 다음 공격 스킬이 폭발한다' });
 }

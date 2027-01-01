@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 2d8bf9b (v9.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 52개 · 21012줄
+# neon-context-01-sim.txt · 코드 기준 커밋 4d15c86 (v9.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 53개 · 21409줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -1827,7 +1827,7 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2593줄) =====
+===== FILE: src/sim/combat.ts (2674줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { bossFell, bossMark, deed, deedAll } from './deeds';
@@ -1844,7 +1844,10 @@ import {
 import {
   CLASS_SKILL_LEVELS, CLASS_SKILLS, isBowWeapon, CLASSES, DEBUFF_LABEL, DMG_COLOR, FAMILY_NAME, POISON_MAX_STACKS, SKILL_IDS, SKILLS, SPELL_ELEMENT, SLOW_PCT, WEAKEN_PCT, WEAPONS, skillCoef, skillCoefParts, skillDmgType, skillFamily, type ClassId, type DebuffKind, type DebuffSpec, type DmgType, type Grade, type ItemId, type SkillId, type WeaponDef,
 } from './data';
-import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, MOMENTUM_CD_PCT, MOMENTUM_START, MOMENTUM_WAYS, momentumOf } from './momentum';
+import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, fillMomentum, MOMENTUM_CD_PCT, MOMENTUM_WAYS, momentumOf, momentumStart, skillCost } from './momentum';
+import { josa } from './josa';
+import { snuff } from './torch';
+import { anyHero, fullPact, has, offerAll, pactBlast, pactPower } from './pacts';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
 import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow, recomputeHero } from './inventory';
 import { addTrainXp } from './camp';
@@ -1877,7 +1880,7 @@ export function rangedDistPct(h: Hero, dist: number): number {
 }
 
 function powerBonusOf(h: Hero, dmgType: DmgType): number {
-  return (dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct) + (h.camp?.powerPct ?? 0) + (h.blessPct ?? 0);
+  return (dmgType === 'magic' ? h.derived.magicPowerPct : h.derived.powerPct) + (h.camp?.powerPct ?? 0);
 }
 
 /** 재주의 쿨타임 감소를 적용한 실제 쿨타임. full: 기세를 쓰지 않는 곳(투기장 · 싸움 밖의 응급 처치)은 줄이지 않는다 */
@@ -2154,6 +2157,7 @@ function debuffMonster(state: GameState, m: Monster, spec: DebuffSpec, stacks = 
 
 export function debuffHero(state: GameState, spec: DebuffSpec): void {
   const h = state.hero;
+  if (spec.kind === 'burn' && has(h, 'ash')) return;
   if ((spec.kind === 'slow' || spec.kind === 'weaken') && (h.mods?.steadfast ?? 0) > 0) {
     log(state, 'info', `굳건함: ${DEBUFF_LABEL[spec.kind]}에 걸리지 않았다`);
     return;
@@ -2177,6 +2181,11 @@ function hasActiveArtifact(state: GameState, id: ArtifactId): boolean {
 /** 피격 처리: 「왕의 수호」 3세트 첫 피격 무효 발동 시 false(상태이상·흡혈도 함께 차단) */
 export function takeHit(state: GameState, dmg: number, attacker?: Monster): boolean {
   const h = state.hero;
+  if (dmg > 0 && has(h, 'ward') && (state.turn?.guard ?? '') === '' && skOf(h).warded !== true) {
+    skOf(h).warded = true;
+    log(state, 'perk', '돌가죽! 첫 공격을 막아 냈다', { fx: { target: 'hero', kind: 'evade', amount: 0, label: '돌가죽' } });
+    return false;
+  }
   const esc = h.mods?.lastEscapePct ?? 0;
   if (esc > 0 && dmg > 0 && state.extract !== null) dmg = Math.max(1, pct(dmg, 100 - esc));
   if (dmg > 0 && inCombat(state) && h.gear.activeSet === 'guardian' && !(h.once ?? []).includes('setGuardian')) {
@@ -2397,7 +2406,7 @@ function tickMonsterCds(state: GameState, enc: Encounter): void {
     if (m.alive && (m.debuffs ?? []).length > 0) {
       m.debuffs = tickDebuffs(m.debuffs, (kind, dmg) => {
         if (m.alive && inCombat(state)) {
-          damageMonster(state, enc, m, dmg, 0, DEBUFF_LABEL[kind]);
+          damageMonster(state, enc, m, anyHero(state, (q) => fullPact(q, 'plague')) ? dmg * 2 : dmg, 0, DEBUFF_LABEL[kind]);
           perkOnDot(state, kind, dmg);
         }
       });
@@ -2851,7 +2860,8 @@ function useHeroSkill(
   let rogueBurst = false;
   if (burst) {
     // 기세 폭발: 무기 계열마다 다르게 터진다
-    extra += h.classId === 'rogue' ? 35 : h.classId === 'mage' ? 60 : 45;
+    extra += (h.classId === 'rogue' ? 35 : h.classId === 'mage' ? 60 : 45) + (fullPact(h, 'vigor') ? 30 : 0);
+    skOf(h).bursting = true;
     if (h.classId === 'warrior') meleePoiseMult += 60;
     if (h.classId === 'warrior' || h.classId === 'ranger') meleePierce = true;
     if (h.classId === 'barbarian') barbFrenzyBurst = true;
@@ -2886,6 +2896,7 @@ function useHeroSkill(
   }
   if ((s.executeBonusPct ?? 0) > 0 && first.hp * 2 <= first.maxHp) extra += s.executeBonusPct ?? 0;
   extra += perkSkillBonus(state, id);
+  if (mo && has(h, 'hunger')) extra += 40;
   const spPre = s.special !== undefined ? skillSpecialPre(state, enc, id, first) : { extra: 0, mult: 100 };
   extra += spPre.extra;
   const targets = enc.followerIds.map((fid) => state.monsters[fid]).filter((m) => m.alive);
@@ -2905,6 +2916,7 @@ function useHeroSkill(
   const distMult = w.ranged ? rangedDistPct(h, enc.distance) : 100;
   const effPowerPct = pct(pct(pct(pct(s.powerPct, mult), distMult), castMult), spPre.mult);
   const vampCap = hits > 1 ? { left: Math.max(1, pct(h.maxHp, 18)) } : undefined;
+  const slowed = mo && has(h, 'freeze') ? [first, ...targets].filter((m) => hasDebuff(m.debuffs, 'slow') && !isRealBoss(m)) : [];
   const drainFrom = first.hp;
   for (let i = 0; i < hits; i++) {
     const split = enc.spread !== undefined ? state.monsters[enc.spread[i % enc.spread.length]] : undefined;
@@ -2920,6 +2932,12 @@ function useHeroSkill(
       vampCap,
     });
     if (!inCombat(state)) break;
+  }
+  for (const m of slowed) {
+    if (!m.alive) continue;
+    m.stun = Math.max(m.stun, TURN_TICKS);
+    m.debuffs = (m.debuffs ?? []).filter((d) => d.kind !== 'slow');
+    log(state, 'groggy', `얼어붙은 칼! ${josa(defOf(state, m).name, '이', '가')} 얼어붙었다`);
   }
   // 마력 흡수: 선두에게 준 피해의 %만큼 체력 회복 (상대가 쓰러져 싸움이 끝나도 회복은 받는다)
   if ((s.drainPct ?? 0) > 0 && h.hp > 0 && h.hp < h.maxHp) {
@@ -2970,6 +2988,13 @@ function payMomentum(state: GameState, id: SkillId, burst: boolean): void {
   const h = state.hero;
   if (!hasMomentum(state)) return;
   h.momentum = burst ? 0 : Math.max(0, momentumOf(h) - costNow(state, id, CLASS_SKILLS.mage.includes(id)));
+  if (has(h, 'light') && skillCost(id) === 1 && state.turn !== undefined) state.turn.bonus = Math.min(GAUGE_MAX * 2, state.turn.bonus + (GAUGE_MAX >> 1));
+  if (has(h, 'hunger')) {
+    const cost = Math.min(h.hp - 1, Math.max(1, pct(h.maxHp, 2)));
+    h.hp -= cost;
+    perkPaidHp(state, cost);
+    log(state, 'perk', `굶주린 검: 체력 -${cost}`, { fx: { target: 'hero', kind: 'hit', amount: cost, label: '굶주린 검' } });
+  }
 }
 
 function skillAfter(state: GameState, enc: Encounter, s: (typeof SKILLS)[SkillId], target: Monster, runeMult = 100, perfectRune = false): void {
@@ -3519,6 +3544,42 @@ function perkOnKill(state: GameState): void {
   }
 }
 
+/** 맹약: 적을 쓰러뜨렸을 때 */
+function pactOnKill(state: GameState, m: Monster): void {
+  const t = state.turn;
+  const h = state.hero;
+  if (t === undefined) return;
+  const big = isRealBoss(m) || defOf(state, m).named !== undefined;
+  if (big && m.echo !== true && m.bossSummon !== true) offerAll(state);
+  if (h.pacts === undefined || h.hp <= 0) return;
+  const sk = skOf(h);
+  if (sk.bursting === true && has(h, 'rekindle')) {
+    sk.bursting = undefined;
+    gainMomentum(state, 3);
+    log(state, 'perk', '꺼지지 않는 불꽃! 기세 3칸을 돌려받았다');
+  }
+  if (t.sneak !== undefined && has(h, 'quiet')) t.hush = true;
+  const ill = (m.debuffs ?? []).filter((d) => d.ticks > 0);
+  if (has(h, 'wildfire') && ill.some((d) => d.kind === 'burn')) pactBlast(state, m.x, m.y, 30, '번지는 불길', 'fire', true);
+  if (has(h, 'rupture') && ill.length >= 2) pactBlast(state, m.x, m.y, 90, '터지는 상처', 'venom');
+  if (has(h, 'feast') && isStrong(state, m) && h.hp < h.maxHp) {
+    const amt = Math.min(h.maxHp - h.hp, pct(h.maxHp, 15));
+    h.hp += amt;
+    log(state, 'item', `사냥꾼의 식사: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '사냥꾼의 식사' } });
+  }
+  if (has(h, 'vanish') && sk.vanished !== true) {
+    const left = state.monsters.filter((o) => o !== m && o.alive && o.active && Math.max(Math.abs(o.x - h.x), Math.abs(o.y - h.y)) <= 7);
+    if (left.length > 0) {
+      sk.vanished = true;
+      for (const o of left) {
+        o.regroup = Math.max(o.regroup, TURN_TICKS * 2);
+        if (!isRealBoss(o)) o.castingCheckId = -1;
+      }
+      log(state, 'perk', `사라지기! 적 ${left.length}마리가 2턴 동안 나를 놓쳤다`);
+    }
+  }
+}
+
 /** 전투를 이겼을 때 (최후의 한 수 해제) */
 function perkOnVictory(state: GameState): void {
   const run = state.hero.pkRun;
@@ -3639,6 +3700,8 @@ function heroStrike(
   damageMonster(state, enc, target, Math.max(1, dmg), p, `${label}${note}`, kind, opts.debuff, dmgType === 'magic', false, opts.fromCounter === true, opts.vampCap);
   // 독 궁수(v1.3): 활 공격에 독 1중첩
   if ((mods?.venomArcher ?? 0) > 0 && isBowWeapon(h.weapons[h.weaponIdx]) && target.alive && inCombat(state)) debuffMonster(state, target, { kind: 'poison', ticks: 40, power: 2 });
+  // 맹약 「독니」: 기본 공격마다 독
+  if (has(h, 'fang') && state.turn?.part !== undefined && opts.fromCounter !== true && target.alive && inCombat(state)) debuffMonster(state, target, { kind: 'poison', ticks: 40, power: 2 });
   if (hasGuillotine && wasGroggy && inCombat(state) && target.alive) {
     const extraDmg = Math.max(1, pct(pct(base, 50), 100 + powerBonusOf(h, 'phys')));
     log(state, 'perk', `처형자의 단두대! 그로기 추가 참격 ${extraDmg}`);
@@ -3673,6 +3736,8 @@ function damageMonster(
     }
     if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
+    const pact = pactPower(state, m, state.turn.sneak !== undefined);
+    if (pact > 0) finalDmg = pct(finalDmg, 100 + pact);
     const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
     // 방패병이 곁의 사수 · 치유사를 가려 준다
@@ -3769,6 +3834,7 @@ function killMonster(state: GameState, enc: Encounter, m: Monster): void {
   }
   else if (def.boss === true && m.kind !== 'stalker' && m.kind !== 'rival') log(state, 'warn', `보스 처치! ${def.name}`);
   perkOnKill(state);
+  pactOnKill(state, m);
   const heal = h.gear.killHealPct ?? 0;
   if (heal > 0 && h.hp > 0 && h.hp < h.maxHp) {
     const amt = zealHeal(h, Math.max(1, pct(h.maxHp, heal)));
@@ -3892,7 +3958,8 @@ export function useItem(state: GameState, item: ItemId): void {
   }
   if (item === 'potion') {
     const dot = (k: string): boolean => k === 'bleed' || k === 'poison' || k === 'pain' || k === 'burn';
-    if (h.hp >= h.maxHp && !(h.debuffs ?? []).some((d) => dot(d.kind))) return;
+    const cup = has(h, 'cup') && state.turn?.fighting === true;
+    if (h.hp >= h.maxHp && !cup && !(h.debuffs ?? []).some((d) => dot(d.kind))) return;
     consumeFromBag(state, 'potion');
     deed(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
@@ -3901,6 +3968,11 @@ export function useItem(state: GameState, item: ItemId): void {
     h.hp = Math.min(h.maxHp, h.hp + heal);
     const cured = (h.debuffs ?? []).some((d) => dot(d.kind));
     h.debuffs = (h.debuffs ?? []).filter((d) => !dot(d.kind));
+    if (cup && state.turn !== undefined) {
+      fillMomentum(state);
+      (h.pactFx ??= {}).rage = state.turn.n + 3;
+      log(state, 'perk', '피의 잔! 3턴 동안 주는 피해 +40%');
+    }
     log(state, 'item', `회복 물약: 체력 +${heal}${cured ? ' · 출혈·독이 멎었다' : ''}`, { fx: { target: 'hero', kind: 'heal', amount: heal, label: '회복 물약' } });
     return;
   }
@@ -3995,6 +4067,12 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
   h.hp = Math.max(0, h.hp - dmg);
   if (h.hp > 0) {
     lowHpPerks(state);
+    return;
+  }
+  if (has(h, 'heart') && h.pactFx?.revived !== true) {
+    (h.pactFx ??= {}).revived = true;
+    h.hp = Math.max(1, pct(h.maxHp, 30));
+    log(state, 'perk', `두 번째 심장이 뛴다! 체력 ${h.hp}으로 일어났다`, { fx: { target: 'hero', kind: 'heal', amount: h.hp, label: '두 번째 심장' } });
     return;
   }
   if ((h.mods?.cheatDeath ?? 0) > 0 && !h.cheatDeathUsed) {
@@ -4179,6 +4257,7 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
     let dmg = state.training === true ? 0 : Math.max(1, mitigate(h, pct(raw, 100 - cut)));
     dmg = skillFxDefense(state, enc, c, m, grade, raw, dmg);
     if (!inCombat(state)) return;
+    if (dmg > 0 && has(h, 'glass')) dmg = pct(dmg, 130);
     log(state, 'monsterHit', `${def.name}: ${label} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${great ? ' (잘 막음)' : guard ? ' (막음)' : ''}`);
     if (w !== undefined) {
       perkOnDefense(state, grade);
@@ -4353,7 +4432,9 @@ export function turnFightStart(state: GameState, leader: Monster): void {
   h.openerReady = true;
   h.once = [];
   h.artCounters = {};
-  h.momentum = Math.max(MOMENTUM_START, h.momentum ?? 0);
+  h.momentum = Math.max(momentumStart(h), h.momentum ?? 0);
+  // 어둠 속에서 강해지는 이졸데 앞에서는 불을 끄지 않는다
+  if (has(h, 'night') && !state.monsters.some((m) => m.alive && m.active && m.kind === 'duchessIsolde') && snuff(state) > 0) log(state, 'perk', '밤눈: 가까운 횃불이 꺼졌다');
   const run = (h.pkRun ??= {});
   if (t !== undefined) {
     if ((h.mods?.firstStrike ?? 0) > 0) t.bonus += GAUGE_MAX;
@@ -4375,7 +4456,7 @@ export function turnFightEnd(state: GameState): void {
   h.shieldMarks = 0;
   h.rage = 0;
   h.comboMarks = 0;
-  h.momentum = MOMENTUM_START;
+  h.momentum = momentumStart(h);
   h.rogueEvade = false;
   if (state.turn !== undefined) state.turn.bonus = 0;
 }
@@ -7796,7 +7877,7 @@ export function generateDungeon(rng: Rng, size: readonly [number, number, number
 }
 
 
-===== FILE: src/sim/floors.ts (33줄) =====
+===== FILE: src/sim/floors.ts (34줄) =====
 // 층 (v5.0): 깊을수록 적이 강하고 전리품이 좋다. 탈출구는 층마다 새로 열린다.
 import { isRealBoss } from './boss';
 import { squadHpPct } from './heroes';
@@ -7811,10 +7892,11 @@ export const FLOOR_SIZE: readonly (readonly [number, number, number])[] = [
 ];
 export const FLOOR_TIME_PCT: readonly number[] = [75, 68, 62];
 /** 일반 적의 체력 · 피해 % (보스는 3층에서만 조금) */
-const FLOOR_HP: readonly number[] = [100, 125, 155];
-const FLOOR_DMG: readonly number[] = [100, 114, 128];
-const BOSS_HP: readonly number[] = [100, 100, 125];
-const BOSS_DMG: readonly number[] = [100, 100, 112];
+// 맹약이 쌓이는 만큼 2층과 3층을 올렸다 (v9.1)
+const FLOOR_HP: readonly number[] = [100, 140, 185];
+const FLOOR_DMG: readonly number[] = [100, 119, 137];
+const BOSS_HP: readonly number[] = [100, 108, 145];
+const BOSS_DMG: readonly number[] = [100, 103, 119];
 
 const at = (list: readonly number[], floor: number): number => list[Math.max(0, Math.min(list.length - 1, floor - 1))];
 
@@ -8320,7 +8402,7 @@ export function canCraftForgeRecipe(
 }
 
 
-===== FILE: src/sim/goals.ts (389줄) =====
+===== FILE: src/sim/goals.ts (386줄) =====
 // 층마다 다른 목표 (v6.9): 한 판의 세 층에 서로 다른 목표가 하나씩. 안 해도 되지만, 이루면 보상 넷 중 하나를 고른다.
 import { deedAll } from './deeds';
 import { isRealBoss } from './boss';
@@ -8332,6 +8414,7 @@ import { G_STAIRS, groundBlocked, plainGround } from './ground';
 import { eachHero, heroAt } from './heroes';
 import { addChest, addToBag } from './inventory';
 import { makeItem } from './items';
+import { offerPact } from './pacts';
 import { isInNextFog } from './phases';
 import { createRng, type Rng } from './rng';
 import { spotBeside } from './sim';
@@ -8385,7 +8468,7 @@ const ALTAR_WAVES: readonly number[] = [1, 5, 9];
 export type BoonId = 'loot' | 'power' | 'heal' | 'exit';
 export const BOONS: readonly { id: BoonId; name: string; desc: string }[] = [
   { id: 'loot', name: '금고의 상자', desc: '좋은 장비가 든 상자가 곁에 나타난다' },
-  { id: 'power', name: '칼날의 축복', desc: '이 판이 끝날 때까지 주는 피해 +10% (겹친다)' },
+  { id: 'power', name: '새로운 맹약', desc: '맹약 셋 가운데 하나를 더 맺는다' },
   { id: 'heal', name: '생명의 샘', desc: '체력을 60% 회복하고 회복 물약 2개를 얻는다' },
   { id: 'exit', name: '지름길', desc: '곁에 탈출구가 열린다. 이번 페이즈가 끝나면 닫힌다' },
 ];
@@ -8688,11 +8771,7 @@ export function takeBoon(state: GameState, id: BoonId): void {
   const h = state.hero;
   if ((h.boons ?? 0) <= 0) return;
   h.boons = (h.boons ?? 1) - 1;
-  if (id === 'power') {
-    h.blessPct = (h.blessPct ?? 0) + 10;
-    state.events.push({ type: 'item', text: `칼날의 축복: 이 판 동안 주는 피해 +${h.blessPct}%` });
-    return;
-  }
+  if (id === 'power') return offerPact(state);
   if (id === 'heal') {
     const heal = Math.min(h.maxHp - h.hp, pct(h.maxHp, 60));
     h.hp += heal;
@@ -8908,7 +8987,7 @@ export function mateAt(state: GameState, x: number, y: number): number {
 export const squadHpPct = (state: GameState): number => (state.squad === null ? 100 : 100 + 60 * Math.max(0, state.squad.filter((p) => !isDone(p)).length - 1));
 
 
-===== FILE: src/sim/inventory.ts (1210줄) =====
+===== FILE: src/sim/inventory.ts (1220줄) =====
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from './constants';
@@ -8922,6 +9001,8 @@ import { activeJewelSet } from './sets';
 import { addTrainXp } from './camp';
 import { CURVES, curve, deriveStats, type Stats } from './stats';
 import type { Cmd, Container, ContainerKind, EquipSlot, EventType, GameState, GearBonus, GridEntry, Item, ItemOption, Monster, OptionKey } from './types';
+import { fullPact, has } from './pacts';
+import { wake } from './stealth';
 import { clamp } from './util';
 
 export const EQUIP_SLOTS: readonly EquipSlot[] = ['main', 'sub', 'head', 'chest', 'legs', 'feet', 'hands', 'cloak', 'ring1', 'ring2', 'neck', 'bag', 'pouch'];
@@ -9601,7 +9682,7 @@ export function recomputeHero(state: GameState): void {
     for (const e of state.bag) if (isWeaponId(e.item.baseId)) fams.add(WEAPON_FAMILY[e.item.baseId]);
     collect = fams.size * mods.collectorHpPct;
   }
-  const hpPct = mods.hpPct + collect + (camp?.hpPct ?? 0);
+  const hpPct = mods.hpPct + collect + (camp?.hpPct ?? 0) + (fullPact(h, 'life') ? 20 : 0);
   if (hpPct !== 0) d.maxHp = Math.max(1, d.maxHp + Math.floor((d.maxHp * hpPct) / 100));
   const regenPct = mods.staminaRegenPct + (camp?.staminaRegenPct ?? 0);
   if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
@@ -9700,6 +9781,14 @@ export function openContainerHere(state: GameState): void {
     c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0) + setLoot);
     c.generated = true;
     addTrainXp(state, 'search', 3);
+    if (has(state.hero, 'greed')) {
+      c.items.push(rollItem(state));
+      const h = state.hero;
+      const far = (m: Monster): number => Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
+      const near = state.monsters.filter((m) => m.alive && !m.active && m.mood !== undefined && far(m) <= 14).sort((a, b) => far(a) - far(b) || a.id - b.id)[0];
+      log(state, 'perk', '탐욕의 열쇠: 물건이 하나 더 있다');
+      if (near !== undefined) wake(state, near, '열쇠 소리를 듣고 깨어났다');
+    }
     const pm = state.hero.mods;
     if (pm !== undefined && c.tier === undefined && pm.cursedLuck > 0) {
       const up = cursedLuckBump(state, c.items);
@@ -11518,10 +11607,11 @@ export function fixJosa(s: string): string {
 }
 
 
-===== FILE: src/sim/momentum.ts (59줄) =====
+===== FILE: src/sim/momentum.ts (70줄) =====
 // 기세 (v9.0): 기본 공격 · 막기 · 피하기 · 걷어차기로 모으고 스킬로 쓴다. 가득 차면 다음 공격 스킬이 모두 쓰면서 강해진다.
 // 예전에 무기 계열마다 따로 쌓이던 방패 각인 · 분노 · 연계 표식을 하나로 합쳤다. 투기장은 예전 규칙(재사용 시간만)을 그대로 쓴다.
 import { SKILLS, type ClassId, type SkillId } from './data';
+import { has, pactBlast } from './pacts';
 import type { GameState, Hero } from './types';
 
 export const MOMENTUM_MAX = 5;
@@ -11546,7 +11636,9 @@ export const MOMENTUM_WAYS: Readonly<Record<ClassId, { name: string; fast: strin
 
 /** 투기장이 아닌 턴제 판에서만 쓴다 */
 export const hasMomentum = (state: GameState): boolean => state.turn !== undefined && state.duel === undefined;
-export const momentumOf = (h: Hero): number => h.momentum ?? MOMENTUM_START;
+/** 싸움을 시작할 때의 기세 (맹약 「끓는 피」) */
+export const momentumStart = (h: Hero): number => (has(h, 'boil') ? 4 : MOMENTUM_START);
+export const momentumOf = (h: Hero): number => h.momentum ?? momentumStart(h);
 
 /** 쉬는 시간에 견줘 쓸모가 큰 기술은 따로 매긴다 (자리를 옮기며 치거나 오래 묶는 것) */
 const COST: Partial<Record<SkillId, number>> = { shadowStab: 2, backstepShot: 2, snareArrow: 2, advFirstAid: 1, advPebble: 1 };
@@ -11561,7 +11653,7 @@ export function skillCost(id: SkillId): number {
 /** 지금 이 스킬에 드는 기세 (마나 폭주 중인 주문은 체력으로 낸다) */
 export function costNow(state: GameState, id: SkillId, spell: boolean): number {
   if (!hasMomentum(state)) return 0;
-  return spell && (state.hero.sk?.frenzy ?? 0) > 0 ? 0 : skillCost(id);
+  return (spell && (state.hero.sk?.frenzy ?? 0) > 0) || has(state.hero, 'hunger') ? 0 : skillCost(id);
 }
 
 /** 가득 찬 기세로 쓰면 강해지는 스킬 (때리는 것만) */
@@ -11570,11 +11662,19 @@ export const bursts = (state: GameState, id: SkillId): boolean => hasMomentum(st
 /** 목록에 적는 값: 「기세 2 · 쿨 3턴」 */
 export const costText = (id: SkillId): string => `기세 ${skillCost(id)} · 쿨 ${Math.ceil((SKILLS[id].cd * MOMENTUM_CD_PCT) / 1000)}턴`;
 
+/** 맹약 「넘치는 힘」: 넘친 한 칸마다 둘레에 주는 피해 (무기 피해의 %) */
+const SPILL_PCT = 45;
+
+/** 가득 채운다 (넘치지는 않는다) */
+export const fillMomentum = (state: GameState): void => gainMomentum(state, MOMENTUM_MAX - momentumOf(state.hero));
+
 export function gainMomentum(state: GameState, n: number): void {
   if (n <= 0 || !hasMomentum(state)) return;
   const h = state.hero;
   const was = momentumOf(h);
   h.momentum = Math.min(MOMENTUM_MAX, was + n);
+  const over = was + n - MOMENTUM_MAX;
+  if (over > 0 && has(h, 'spill')) pactBlast(state, h.x, h.y, SPILL_PCT * over, '넘치는 힘', 'force');
   if (was < MOMENTUM_MAX && h.momentum >= MOMENTUM_MAX) state.events.push({ type: 'perk', text: '기세가 가득 찼다! 다음 공격 스킬이 폭발한다' });
 }
 
@@ -11638,7 +11738,171 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/party.ts (548줄) =====
+===== FILE: src/sim/pacts.ts (162줄) =====
+// 맹약 (v9.1): 한 판 동안만 이어지는 약속. 들어갈 때 · 층을 내려갈 때 · 이름난 적과 보스를 쓰러뜨릴 때 셋 중 하나를 고른다.
+// 같은 갈래를 셋 모으면 완성 효과가 더해진다. 여기에는 목록과 고르기만 두고, 효과는 저마다의 자리(combat · turn · terrain · sim)에서 has()로 본다.
+import { createRng } from './rng';
+import { isLit } from './torch';
+import type { GameState, Hero, Monster } from './types';
+
+export type PactKind = 'vigor' | 'parry' | 'boot' | 'shade' | 'plague' | 'life' | 'peril';
+export type PactId =
+  | 'boil' | 'rekindle' | 'spill' | 'light'
+  | 'peak' | 'ghost' | 'brace' | 'breath'
+  | 'boots' | 'fuse' | 'target' | 'ash'
+  | 'quiet' | 'night' | 'seam' | 'vanish'
+  | 'fang' | 'wildfire' | 'freeze' | 'rupture'
+  | 'heart' | 'cup' | 'feast' | 'ward'
+  | 'glass' | 'hunger' | 'greed' | 'haste';
+
+/** 터지는 빛깔 (화면용) */
+export type PactHue = 'fire' | 'venom' | 'ghost' | 'force';
+
+export interface PactDef {
+  name: string;
+  kind: PactKind;
+  desc: string;
+}
+
+/** 갈래의 이름과 셋을 모았을 때의 완성 효과 */
+export const PACT_KINDS: Readonly<Record<PactKind, { name: string; full: string; color: string }>> = {
+  vigor: { name: '기세', full: '폭발 피해 +30%', color: '#ffa23c' },
+  parry: { name: '응수', full: '예고 공격을 막으면 다음 공격은 반드시 치명타', color: '#8fd0ff' },
+  boot: { name: '발길질', full: '함정과 지형으로 쓰러뜨리면 기세가 가득 찬다', color: '#e08a5a' },
+  shade: { name: '그림자', full: '기습할 때마다 이 판 동안 주는 피해 +5% (최대 50%)', color: '#b49aff' },
+  plague: { name: '역병', full: '독 · 출혈 · 화상 피해가 두 배', color: '#9ad06a' },
+  life: { name: '생명', full: '최대 체력 +20%', color: '#ff8a8a' },
+  peril: { name: '위험', full: '', color: '#ff5a4a' },
+};
+
+export const PACTS: Readonly<Record<PactId, PactDef>> = {
+  boil: { name: '끓는 피', kind: 'vigor', desc: '싸움을 기세 4칸으로 시작한다' },
+  rekindle: { name: '꺼지지 않는 불꽃', kind: 'vigor', desc: '기세 폭발로 적을 쓰러뜨리면 기세 3칸을 돌려받는다' },
+  spill: { name: '넘치는 힘', kind: 'vigor', desc: '기세가 가득 찬 뒤 넘친 만큼 둘레 한 칸의 적을 모두 친다' },
+  light: { name: '가벼운 손', kind: 'vigor', desc: '기세 1칸짜리 스킬을 쓰면 추가 행동이 절반 찬다' },
+  peak: { name: '완벽한 순간', kind: 'parry', desc: '예고 공격을 완벽하게 막으면 기세가 가득 찬다' },
+  ghost: { name: '잔상', kind: 'parry', desc: '예고 공격을 피하면 있던 자리에 남은 잔상이 터져 둘레의 적을 친다' },
+  brace: { name: '굳센 팔', kind: 'parry', desc: '예고 공격을 막으면 둘레의 적을 모두 한 칸 밀쳐 낸다' },
+  breath: { name: '숨 고르기', kind: 'parry', desc: '예고 공격을 막을 때마다 체력 3% 회복' },
+  boots: { name: '무쇠 장화', kind: 'boot', desc: '차기를 2턴마다 쓰고, 한 칸 더 멀리 민다' },
+  fuse: { name: '뇌관', kind: 'boot', desc: '걷어찬 적이 어딘가에 부딪히면 폭발해 둘레의 적까지 다친다 (나는 다치지 않는다)' },
+  target: { name: '발자국', kind: 'boot', desc: '걷어찬 적은 3턴 동안 받는 피해 +40%' },
+  ash: { name: '재의 망토', kind: 'boot', desc: '불길 · 용암 · 폭발 · 화상이 나를 해치지 않는다' },
+  quiet: { name: '소리 없는 칼', kind: 'shade', desc: '기습으로 쓰러뜨리면 그 턴에는 아무도 알아채지 못한다' },
+  night: { name: '밤눈', kind: 'shade', desc: '싸움이 시작되면 가까운 횃불이 꺼진다. 어두운 칸에 서 있으면 주는 피해 +40%' },
+  seam: { name: '벌어진 틈', kind: 'shade', desc: '휘청이거나 기절한 적을 치면 기습처럼 두 배로 아프다' },
+  vanish: { name: '사라지기', kind: 'shade', desc: '싸움마다 한 번, 적을 쓰러뜨리면 남은 적이 나를 2턴 동안 놓친다' },
+  fang: { name: '독니', kind: 'plague', desc: '기본 공격이 맞을 때마다 독을 한 번 묻힌다' },
+  wildfire: { name: '번지는 불길', kind: 'plague', desc: '불붙은 적이 쓰러지면 둘레의 적에게 불이 옮는다' },
+  freeze: { name: '얼어붙은 칼', kind: 'plague', desc: '느려진 적을 스킬로 치면 1턴 얼어붙고 둔화가 풀린다 (보스 제외)' },
+  rupture: { name: '터지는 상처', kind: 'plague', desc: '상태이상이 둘 이상 걸린 적은 쓰러질 때 폭발해 둘레를 친다' },
+  heart: { name: '두 번째 심장', kind: 'life', desc: '한 번, 쓰러질 때 체력 30%로 일어난다' },
+  cup: { name: '피의 잔', kind: 'life', desc: '회복 물약을 마시면 기세가 가득 차고 3턴 동안 주는 피해 +40%' },
+  feast: { name: '사냥꾼의 식사', kind: 'life', desc: '정예나 이름난 적을 쓰러뜨리면 체력 15% 회복' },
+  ward: { name: '돌가죽', kind: 'life', desc: '싸움마다 처음 맞는 공격을 막아 낸다' },
+  glass: { name: '유리 심장', kind: 'peril', desc: '주는 피해 +50% · 대신 적의 공격에 받는 피해 +30%' },
+  hunger: { name: '굶주린 검', kind: 'peril', desc: '스킬에 기세가 들지 않고 스킬 피해 +40% · 대신 쓸 때마다 체력 2%' },
+  greed: { name: '탐욕의 열쇠', kind: 'peril', desc: '보물상자마다 물건이 하나 더 나온다 · 대신 열 때마다 가까운 적이 깨어난다' },
+  haste: { name: '빠른 심장', kind: 'peril', desc: '막기를 뺀 세 번째 행동마다 시간이 흐르지 않는다 · 대신 저주의 안개가 30% 빨리 조여 온다' },
+};
+export const PACT_IDS = Object.keys(PACTS) as PactId[];
+
+/** 같은 갈래를 이만큼 모으면 완성 */
+export const PACT_FULL = 3;
+/** 위험한 맹약이 한 장 섞일 확률 % */
+const PERIL_PCT = 22;
+
+export const has = (h: Hero, id: PactId): boolean => h.pacts !== undefined && h.pacts.includes(id);
+export const pactCount = (h: Hero, kind: PactKind): number => (h.pacts ?? []).reduce((n, id) => n + (PACTS[id].kind === kind ? 1 : 0), 0);
+export const fullPact = (h: Hero, kind: PactKind): boolean => h.pacts !== undefined && kind !== 'peril' && pactCount(h, kind) >= PACT_FULL;
+
+/** 맹약이 나오는 판 (훈련장과 투기장은 빼고) */
+const pactRun = (state: GameState): boolean => state.turn !== undefined && state.floor !== undefined && state.training !== true && state.duel === undefined;
+
+/** 카드 세 장을 뽑는다: 갈래가 서로 다르고, 가진 갈래일수록 잘 나온다 */
+function deal(state: GameState, h: Hero, me: number): PactId[] {
+  const own = h.pacts ?? [];
+  const n = (h.pactSeen = (h.pactSeen ?? 0) + 1);
+  const rng = createRng((state.seed ^ Math.imul(n * 31 + me * 7 + 5, 0x9e3779b1)) >>> 0);
+  const out: PactId[] = [];
+  if (n > 1 && rng.int(0, 99) < PERIL_PCT) {
+    const list = PACT_IDS.filter((id) => PACTS[id].kind === 'peril' && !own.includes(id));
+    if (list.length > 0) out.push(rng.pick(list));
+  }
+  while (out.length < 3) {
+    const list = PACT_IDS.filter((id) => PACTS[id].kind !== 'peril' && !own.includes(id) && !out.some((o) => PACTS[o].kind === PACTS[id].kind));
+    if (list.length === 0) break;
+    const weight = (id: PactId): number => 2 + Math.min(2, pactCount(h, PACTS[id].kind)) * 2;
+    let r = rng.int(0, list.reduce((a, id) => a + weight(id), 0) - 1);
+    const hit = list.find((id) => (r -= weight(id)) < 0);
+    out.push(hit ?? list[0]);
+  }
+  return out;
+}
+
+/** 영웅에게 맹약을 하나 고를 기회를 준다 */
+export function offerPact(state: GameState, h: Hero = state.hero, me: number = state.me): void {
+  if (!pactRun(state)) return;
+  h.pactDue = (h.pactDue ?? 0) + 1;
+  if (h.pactDeal === undefined) h.pactDeal = deal(state, h, me);
+  if (h.pactDeal.length === 0) h.pactDeal = h.pactDue = undefined;
+}
+
+/** 판에 있는 모두에게 (이름난 적과 보스 · 층을 내려갈 때) */
+export function offerAll(state: GameState): void {
+  if (state.squad === null) return offerPact(state);
+  state.squad.forEach((p, i) => {
+    if (p.phase !== 'dead' && p.phase !== 'escaped') offerPact(state, p.hero, i);
+  });
+}
+
+/** 누구든 갖고 있으면 (판 전체에 미치는 것) */
+export const anyHero = (state: GameState, ok: (h: Hero) => boolean): boolean => (state.squad === null ? ok(state.hero) : state.squad.some((p) => p.phase !== 'dead' && p.phase !== 'escaped' && ok(p.hero)));
+
+/** 새 판: 지난 판의 맹약을 지운다 */
+export function clearPacts(h: Hero): void {
+  h.pacts = h.pactDue = h.pactDeal = h.pactSeen = h.pactFx = undefined;
+}
+
+/** 고른 맹약을 맺는다. 최대 체력이 바뀌면 부른 쪽에서 다시 계산한다 */
+export function takePact(state: GameState, id: PactId): boolean {
+  const h = state.hero;
+  if ((h.pactDue ?? 0) <= 0 || h.pactDeal?.includes(id) !== true || has(h, id)) return false;
+  const kind = PACTS[id].kind;
+  const was = fullPact(h, kind);
+  h.pacts = [...(h.pacts ?? []), id];
+  h.pactDue = (h.pactDue ?? 1) - 1;
+  h.pactDeal = h.pactDue > 0 ? deal(state, h, state.me) : undefined;
+  if (h.pactDeal?.length === 0) h.pactDeal = h.pactDue = undefined;
+  state.events.push({ type: 'item', text: `맹약 「${PACTS[id].name}」: ${PACTS[id].desc}` });
+  if (!was && fullPact(h, kind)) state.events.push({ type: 'perk', text: `${PACT_KINDS[kind].name}의 맹약 완성! ${PACT_KINDS[kind].full}` });
+  return true;
+}
+
+/** 터뜨릴 것을 미뤄 둔다: 이 행동이 끝난 뒤 차례로 터진다 (turn.ts flushPacts) */
+export function pactBlast(state: GameState, x: number, y: number, power: number, label: string, hue: PactHue, burn = false): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  (t.blasts ??= []).push({ x, y, power, label, hue, ...(burn ? { burn: true } : {}) });
+}
+
+/** 맹약이 더하는 피해 %. sneak: 이미 기습으로 두 배가 된 공격 */
+export function pactPower(state: GameState, m: Monster, sneak: boolean): number {
+  const h = state.hero;
+  const n = state.turn?.n ?? 0;
+  let add = (m.soft ?? 0) >= n && m.soft !== undefined ? 40 : 0;
+  if (h.pacts === undefined) return add;
+  const fx = h.pactFx;
+  if (has(h, 'glass')) add += 50;
+  if (has(h, 'night') && !isLit(state, h.x, h.y)) add += 40;
+  if (has(h, 'seam') && !sneak && (m.groggy > 0 || m.stun > 0)) add += 100;
+  if (fx?.rage !== undefined && fx.rage >= n) add += 40;
+  if (fullPact(h, 'shade')) add += fx?.shade ?? 0;
+  return add;
+}
+
+
+===== FILE: src/sim/party.ts (550줄) =====
 // 파티 던전 (v6.0, 방장 기기의 sim): 한 던전에 영웅 2명. 함께 움직이고 함께 싸운다.
 // 칸(PartySlot)마다 영웅 · 가방 · 장비 · 턴 상태를 따로 들고, 한 칸씩 불러와 혼자 하는 규칙을 그대로 돌린다 (heroes.ts).
 //
@@ -11655,6 +11919,7 @@ import { TURN_TICKS } from './constants';
 import { emptyCamp } from './camp';
 import type { ClassId, SkillId } from './data';
 import { G_STAIRS, groundAt } from './ground';
+import { offerPact } from './pacts';
 import { asSlot, isActive, isDone, loadLead, loadSlot, saveSlot, squadHpPct } from './heroes';
 import { addToBag, createRemains, dropItemHere, emptyEquipment, EQUIP_SLOTS, placeInPocket, recomputeHero } from './inventory';
 import { cloneItem, itemValue } from './items';
@@ -11769,6 +12034,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
   });
   saveSlot(state); // 턴 번호 · 예고 공격을 새 칸에도
   loadSlot(state, P.length - 1);
+  offerPact(state);
   state.hero.perks = [...m.perks];
   if (m.adv !== undefined) {
     state.hero.adv = { ...m.adv, base: { ...m.adv.base }, skills: [...m.adv.skills], spells: [...m.adv.spells] };
@@ -12648,7 +12914,7 @@ export function runXpReward(runXp: number, escaped: boolean): number {
 }
 
 
-===== FILE: src/sim/phases.ts (445줄) =====
+===== FILE: src/sim/phases.ts (452줄) =====
 // 4페이즈 저주의 안개 (원형 자기장). 전투 중에도 시간은 흐른다.
 // 1페이즈는 탐험 시간(탈출구 없음), 2페이즈 초반에 첫 탈출구가 열리고, 페이즈가 진행될수록 원형 안개가 중심으로 좁혀 온다.
 // 고정 탈출구를 제외한 랜덤 탈출구는 항상 저주의 안개 안쪽(안전 구역)에서만 생성된다.
@@ -12677,6 +12943,7 @@ import { createMonster } from './dungeon';
 import { toughen } from './floors';
 import { plainGround } from './ground';
 import { heroAt } from './heroes';
+import { anyHero, has } from './pacts';
 import { rngNext } from './rng';
 import type { CombatFx, EventType, Exit, FogState, GameState, Hero, Phase, Room } from './types';
 import { clamp, manhattan, pct } from './util';
@@ -12846,6 +13113,12 @@ export function firstExitTick(state: GameState): number {
 
 /** 판 전체: 안개 축소, 경고, 페이즈 넘김, 탈출구 열기. 파티 플레이에서는 한 틱에 한 번 */
 export function stepPhasesWorld(state: GameState): void {
+  // 맹약 「빠른 심장」: 안개의 시계가 30% 빨리 간다 (탈출구도 그만큼 일찍 열린다)
+  const rush = state.tick % 10 < 3 && !state.collapsedAll && anyHero(state, (h) => has(h, 'haste'));
+  if (rush) {
+    state.phaseEndTick--;
+    if (state.nextExitTick > 0) state.nextExitTick--;
+  }
   const remaining = state.phaseEndTick - state.tick;
   const phaseLen = state.phaseLengths[state.phaseIdx] ?? 1;
   const elapsed = phaseLen - remaining;
@@ -12865,7 +13138,7 @@ export function stepPhasesWorld(state: GameState): void {
     }
   }
 
-  if (remaining === COLLAPSE_WARN_TICKS) {
+  if (remaining === COLLAPSE_WARN_TICKS || (rush && remaining === COLLAPSE_WARN_TICKS - 1)) {
     if (isLastPhase(state)) {
       log(state, 'collapse', '30초 뒤 저주의 안개가 던전을 완전히 삼킨다! 탈출구로 가라');
     } else {
@@ -14879,16 +15152,17 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
   const dy = t.facing === 'up' ? -1 : t.facing === 'down' ? 1 : 0;
   const foe = monsterAt(state, state.hero.x + dx, state.hero.y + dy);
   if (foe === undefined || !pushable(foe)) return null;
-  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, kickFar(foe)) };
+  return { foe, path: pushPath(state, foe.x, foe.y, dx, dy, kickFar(foe, state.hero)) };
 }
 
 
-===== FILE: src/sim/sim.ts (1309줄) =====
+===== FILE: src/sim/sim.ts (1329줄) =====
 import { stepRooms } from './rooms';
 import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
+import { clearPacts, has, offerAll, offerPact, takePact } from './pacts';
 import { deed } from './deeds';
-import { awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
+import { flushPacts, awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
 import { GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, trySwap, turnFight, turnFightEnd, useItem } from './combat';
@@ -15464,6 +15738,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.goblinMerchant = null;
   state.hero.goblinOpen = false;
   state.deathKept = undefined;
+  clearPacts(state.hero);
   state.hero.pkRun = { held: [state.hero.classId] };
   state.hero.pk = {};
   ensureGoldPouch(state);
@@ -15484,6 +15759,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
   }
   announceGoal(state);
+  offerPact(state);
 }
 
 /** 원래 페이즈 길이 (층마다 줄여 쓴다) */
@@ -15612,6 +15888,7 @@ export function descend(state: GameState, fell: boolean): void {
       }
     });
   eachHero(state, () => announceGoal(state));
+  offerAll(state);
   const r = state.run;
   if (r?.relic !== undefined) state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 저주받은 유물이 있다 (지도에 표시)' });
   if (next === 2 && r?.contract === 'named') state.events.push({ type: 'warn', text: '임무: 이 층 어딘가에 현상 수배된 네임드가 있다' });
@@ -15806,7 +16083,7 @@ export function isInfernoLavaTile(state: GameState, x: number, y: number): boole
 function applyInfernoLavaHazard(state: GameState): void {
   if (phaseOf(state) !== 'explore') return;
   const h = state.hero;
-  if (!isInfernoLavaTile(state, h.x, h.y)) return;
+  if (!isInfernoLavaTile(state, h.x, h.y) || has(h, 'ash')) return;
   const dmg = Math.max(2, pct(h.maxHp, 3));
   state.events.push({
     type: 'warn',
@@ -16048,6 +16325,8 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
   t.cast = undefined;
   t.sprung = undefined;
   t.rush = undefined;
+  t.hush = undefined;
+  t.was = state.hero.y * state.width + state.hero.x;
   t.noise = cmd.kind === 'move' ? 2 : cmd.kind === 'wait' ? 0 : 1;
   if (cmd.kind !== 'move') t.pit = undefined;
   const focusWas = t.focus;
@@ -16154,6 +16433,9 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
     case 'boon':
       takeBoon(state, cmd.pick);
       break;
+    case 'pact':
+      if (takePact(state, cmd.pick)) recomputeHero(state);
+      break;
     case 'descend':
       // 파티는 party.ts가 모두의 뜻을 모아 함께 내려보낸다
       if (state.squad !== null || groundAt(state, h.x, h.y) !== G_STAIRS) break;
@@ -16162,6 +16444,7 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
     default:
       exploreCmd(state, cmd);
   }
+  flushPacts(state);
   // 석궁: 쏘는 것 말고 다른 행동을 하면 그사이 장전된다
   if (spent && wasEmpty) t.empty = undefined;
   if (spent) {
@@ -16175,6 +16458,16 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
     run.dash = (run.dash ?? 0) + 1;
     if (run.dash % 3 === 0) {
       state.events.push({ type: 'perk', text: '붕괴 질주! 이 걸음에는 시간이 흐르지 않았다' });
+      return 'bonus';
+    }
+  }
+  // 맹약 「빠른 심장」: 막기를 뺀 세 번째 행동마다 시간이 멈춘다
+  if (spent && cmd.kind !== 'wait' && has(h, 'haste') && !isOver(state)) {
+    const fx = (h.pactFx ??= {});
+    fx.beat = (fx.beat ?? 0) + 1;
+    if (fx.beat >= 3) {
+      fx.beat = 0;
+      state.events.push({ type: 'perk', text: '빠른 심장! 시간이 흐르지 않았다' });
       return 'bonus';
     }
   }
@@ -17254,7 +17547,7 @@ export function statHeadline(key: StatKey, v: number): string {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/stealth.ts (202줄) =====
+===== FILE: src/sim/stealth.ts (204줄) =====
 // 기습과 어둠 (v5.0): 방의 몬스터는 자거나, 서서 지키거나, 돌아다닌다. 소리 · 눈길 · 횃불 빛으로 나를 알아챈다.
 import { MONSTERS } from './data';
 import { defOf } from './monsters';
@@ -17322,6 +17615,8 @@ export function wake(state: GameState, m: Monster, why: string): void {
 
 /** 이 몬스터가 지금 불러온 영웅을 알아챘으면 true */
 function sense(state: GameState, m: Monster, sight: () => number): boolean {
+  // 맹약 「소리 없는 칼」: 이 턴에는 아무도 알아채지 못한다
+  if (state.turn?.hush === true) return false;
   const h = state.hero;
   const noise = Math.max(0, (state.turn?.noise ?? 0) - ((h.mods?.quietStep ?? 0) > 0 ? 1 : 0));
   const d = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
@@ -17604,7 +17899,7 @@ export function flee(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/terrain.ts (591줄) =====
+===== FILE: src/sim/terrain.ts (603줄) =====
 // 지형과 함정 (v5.0): 던전을 만들 때 방마다 기둥 · 구덩이 · 가시 · 기름 · 폭발통을 놓고, 턴마다 작동시킨다.
 import { SHOVERS } from './roles';
 import { deed, deedAll, type DeedId } from './deeds';
@@ -17617,12 +17912,13 @@ import { stageFloor, topple } from './bossStage';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { allOver, eachHero, heroAt } from './heroes';
 import { addChest } from './inventory';
-import { gainMomentum } from './momentum';
+import { gainMomentum, MOMENTUM_MAX } from './momentum';
+import { fullPact, has, pactBlast } from './pacts';
 import { defOf } from './monsters';
 import { createRng, type Rng } from './rng';
 import { contractStep } from './run';
 import type { MonsterKind } from './data';
-import type { GameState, Monster, Room } from './types';
+import type { GameState, Monster, Room, Hero } from './types';
 import { josa } from './josa';
 import { manhattan, pct } from './util';
 import { revealAround } from './vision';
@@ -17899,11 +18195,17 @@ export function breakWall(state: GameState, x: number, y: number): boolean {
 }
 
 /** 함정에 다쳤다. 이것으로 쓰러지면 임무 「덫꾼의 솜씨」가 오른다 */
+/** 맹약 「발길질」 완성: 함정과 지형으로 쓰러뜨리면 기세가 가득 찬다 */
+function terrainKill(state: GameState): void {
+  for (const h of state.squad === null ? [state.hero] : state.squad.map((p) => p.hero)) if (h.hp > 0 && fullPact(h, 'boot')) h.momentum = MOMENTUM_MAX;
+}
+
 function trapHurt(state: GameState, m: Monster, normal: number, boss: number, label: string): void {
   if (!m.alive) return;
   m.active = true;
   turnBlast(state, m, normal, boss, label);
   if (m.alive) return;
+  terrainKill(state);
   contractStep(state, 'trap');
   const by = TRAP_DEED[label];
   if (by !== undefined) deedAll(state, by);
@@ -17933,7 +18235,7 @@ export function stepBombs(state: GameState): void {
     state.events.push({ type: 'warn', text: keg ? '폭발통이 터졌다!' : `${b.name}의 잔해가 터졌다!` });
     eachHero(state, () => {
       const h = state.hero;
-      if (!b.tiles.includes(h.y * W + h.x)) return;
+      if (!b.tiles.includes(h.y * W + h.x) || has(h, 'ash')) return;
       const dmg = Math.max(3, pct(pct(h.maxHp, keg ? 18 : 14), (state.turn?.guard ?? '') !== '' ? 50 : 100));
       state.events.push({ type: 'monsterHit', text: `폭발에 휘말렸다 · 피해 ${dmg}` });
       hurtHero(state, dmg, `${b.name}의 폭발에 휘말려 쓰러졌다`);
@@ -17990,12 +18292,15 @@ export function fallIn(state: GameState, m: Monster): void {
   state.events.push({ type: 'warn', text: `${defOf(state, m).name}이(가) 구덩이로 떨어졌다! 짐은 가장자리에 걸렸다` });
   turnFall(state, m);
   if (m.alive) return;
+  terrainKill(state);
   contractStep(state, 'trap');
   deedAll(state, 'pit');
 }
 
 /** 걷어차면 밀려나는 칸 수: 휘청이는 보스는 내가 함께 달려들어 부딪힐 때까지 밀어붙인다 */
-export const kickFar = (m: Monster): number => (isRealBoss(m) ? 5 : 2);
+export const kickFar = (m: Monster, h: Hero): number => (isRealBoss(m) ? 5 : 2) + (has(h, 'boots') ? 1 : 0);
+/** 걷어찬 뒤 다시 쓸 때까지의 턴 */
+export const kickWait = (h: Hero): number => (has(h, 'boots') ? 2 : 4);
 /** 밀 수 있는 상대: 보스는 무력화되거나, 기절하거나, 큰 기술을 헛쳐 빈틈이 난 동안에만 밀린다 (v8.0) */
 export const pushable = (m: Monster): boolean => !isRealBoss(m) || m.groggy > 0 || m.stun > 0 || (m.boss?.vulnTicks ?? 0) > 0;
 
@@ -18147,15 +18452,17 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
     m.regroup = 0;
     // 준비하던 공격이 끊긴다
     m.castingCheckId = -1;
+    if (has(h, 'target')) m.soft = t.n + 3;
     const rush = isRealBoss(m);
     state.events.push({ type: 'heroAct', text: rush ? `${josa(defOf(state, m).name, '을', '를')} 걷어차 밀어붙인다!` : `${defOf(state, m).name}을(를) 걷어찼다!` });
     if (rush) t.rush = { id: m.id, n: 0, at: -1 };
     let follow = true;
     const hot = (i: number): boolean => burning(state, i) || t.zones.some((z) => z.lava === true && (z.soon ?? 0) <= 1 && z.tiles.includes(i));
-    for (let k = 0, n = kickFar(m); k < n && m.alive; k++) {
+    for (let k = 0, n = kickFar(m, h); k < n && m.alive; k++) {
       if (pushMonster(state, m, dx, dy) === 'stopped') {
         if (t.rush !== undefined) t.rush.at = (m.y + dy) * state.width + m.x + dx;
         gainMomentum(state, 1);
+        if (has(h, 'fuse')) pactBlast(state, m.x, m.y, 90, '뇌관', 'fire');
         break;
       }
       if (!rush) continue;
@@ -18191,13 +18498,13 @@ export function kick(state: GameState, dx: number, dy: number): boolean {
     state.events.push({ type: 'info', text: '앞에 걷어찰 것이 없다' });
     return false;
   }
-  t.kickCd = 4;
+  t.kickCd = kickWait(h);
   t.noise = Math.max(t.noise ?? 0, 4);
   return true;
 }
 
 
-===== FILE: src/sim/torch.ts (77줄) =====
+===== FILE: src/sim/torch.ts (89줄) =====
 // 던전 벽 횃불의 자리와 밝은 곳 (v5.0에서 render에서 옮김). 불을 끄면 그 둘레가 어두워져 적이 나를 잘 못 본다.
 import { isBlockingTile, TILE_WALL } from './constants';
 import { G_BRAZIER_LIT } from './ground';
@@ -18265,6 +18572,18 @@ export function isLit(state: GameState, x: number, y: number): boolean {
   const W = state.width;
   if (litBraziers(state).some((i) => Math.max(Math.abs((i % W) - x), Math.abs(Math.floor(i / W) - y)) <= LIT + 1 && hasLineOfSight(state, i % W, Math.floor(i / W), x, y))) return true;
   return torchesOf(state).some((t, k) => Math.max(Math.abs(t.fx - x), Math.abs(t.fy - y)) <= LIT && !torchOut(state, k) && hasLineOfSight(state, t.fx, t.fy, x, y));
+}
+
+/** 내가 선 자리를 밝히는 횃불을 모두 끈다 (맹약 「밤눈」). 끈 수 */
+export function snuff(state: GameState): number {
+  const h = state.hero;
+  let n = 0;
+  torchesOf(state).forEach((t, k) => {
+    if (torchOut(state, k) || Math.max(Math.abs(t.fx - h.x), Math.abs(t.fy - h.y)) > LIT + 1) return;
+    (state.doused ??= []).push(k);
+    n++;
+  });
+  return n;
 }
 
 /** 내가 바라보는 벽에 걸린 횃불 번호 (없으면 -1) */
@@ -18472,7 +18791,7 @@ export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
 }
 
 
-===== FILE: src/sim/turn.ts (1071줄) =====
+===== FILE: src/sim/turn.ts (1133줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
@@ -18490,7 +18809,8 @@ import { contractStep } from './run';
 import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDone } from './bossStage';
 import { loseTrack, senseTurn } from './stealth';
 import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, stepHazards } from './terrain';
-import { BOW_FAR, BOW_NEAR, gainMomentum, MOMENTUM_START } from './momentum';
+import { BOW_FAR, BOW_NEAR, fillMomentum, gainMomentum, momentumStart } from './momentum';
+import { fullPact, has, pactBlast } from './pacts';
 import { defOf } from './monsters';
 import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
@@ -18737,6 +19057,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
     turnHeroAct(state, action, focus);
     t.sneak = undefined;
   });
+  if (h.sk !== undefined) h.sk.bursting = undefined;
   if (!acted) return false;
   if (unaware) gainMomentum(state, 1);
   t.acted = true;
@@ -18968,6 +19289,11 @@ function sneakHit(state: GameState, m: Monster): void {
   m.mood = undefined;
   m.stun = Math.max(m.stun, TURN_TICKS);
   state.events.push({ type: 'perk', text: `기습! 피해 ${t.sneak / 100}배` });
+  if (fullPact(state.hero, 'shade')) {
+    const fx = (state.hero.pactFx ??= {});
+    fx.shade = Math.min(50, (fx.shade ?? 0) + 5);
+    state.events.push({ type: 'perk', text: `그림자의 맹약: 이 판 동안 주는 피해 +${fx.shade}%` });
+  }
   contractStep(state, 'sneak');
   deed(state, 'ambush');
 }
@@ -19036,19 +19362,24 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
       t.parry = Math.min(4, (t.parry ?? 0) + 1);
       turnDodge(state, m, w, true);
     }
+    if (!over(state)) pactGuard(state, true);
     return;
   }
   if (!inside) {
     // 동료를 노린 공격이면 내 회피로 치지 않는다
     if (w.more === true || (w.who !== undefined && w.who !== state.me)) return;
     // 벗어났다: 회피 성공 (이어지는 공격은 모두 피했을 때만)
-    if (w.aimed && t.worst === 0) turnDodge(state, m, w);
+    if (w.aimed && t.worst === 0) {
+      turnDodge(state, m, w);
+      if (has(h, 'ghost') && t.was !== undefined) pactBlast(state, t.was % state.width, Math.floor(t.was / state.width), 80, '잔상', 'ghost');
+    }
     else state.events.push({ type: 'info', text: `${defOf(state, m).name}: ${josa(w.name, '이', '가')} 빗나갔다` });
     return;
   }
   const guarded = t.guard !== '';
   if (w.bossTag !== undefined) t.worst = Math.max(t.worst, guarded ? 1 : 2);
   const hit = strike(state, m, pct(w.damage, isRealBoss(m) ? BOSS_HEAVY_DMG_PCT : HEAVY_DMG_PCT), w.name, w);
+  if (guarded && !over(state)) pactGuard(state, false);
   if (hit && w.pull === true && !guarded && !over(state)) {
     // 사슬에 끌려간다 (구덩이 앞에서는 멈춘다)
     const dx = Math.sign(m.x - h.x);
@@ -19070,6 +19401,52 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
   else if (shove > 0) state.events.push({ type: 'info', text: '막아 내어 밀려나지 않았다' });
   // 제대로 막으면 상태 이상은 걸리지 않는다
   if (hit && w.debuff !== undefined && t.guard !== 'great' && !over(state)) debuffHeroTurn(state, guarded ? { ...w.debuff, ticks: Math.floor(w.debuff.ticks / 2) } : w.debuff);
+}
+
+/** 맹약: 예고 공격을 막았다 */
+function pactGuard(state: GameState, perfect: boolean): void {
+  const h = state.hero;
+  const t = state.turn;
+  if (t === undefined || h.pacts === undefined) return;
+  if (perfect && has(h, 'peak')) fillMomentum(state);
+  if (has(h, 'breath') && h.hp < h.maxHp) {
+    const amt = Math.min(h.maxHp - h.hp, Math.max(1, pct(h.maxHp, 3)));
+    h.hp += amt;
+    state.events.push({ type: 'item', text: `숨 고르기: 체력 +${amt}`, fx: { target: 'hero', kind: 'heal', amount: amt, label: '숨 고르기' } });
+  }
+  if (has(h, 'brace')) t.braced = true;
+  if (fullPact(h, 'parry')) h.nextCrit = true;
+}
+
+/** 맹약: 이 행동이나 이 턴에 터질 것을 차례로 터뜨린다 (터져서 쓰러진 적이 또 터질 수 있다) */
+export function flushPacts(state: GameState): void {
+  const t = state.turn;
+  if (t === undefined) return;
+  const h = state.hero;
+  if (t.braced === true) {
+    t.braced = undefined;
+    pushAll(state, state.monsters.filter((m) => m.alive && cheb(m.x, m.y, h.x, h.y) <= 1), 1, h.x, h.y);
+  }
+  for (let n = 0; n < 40 && !over(state); n++) {
+    const b = t.blasts?.shift();
+    if (b === undefined) break;
+    const list = state.monsters.filter((m) => m.alive && cheb(m.x, m.y, b.x, b.y) <= 1);
+    if (list.length === 0) continue;
+    state.events.push({ type: 'perk', text: `${b.label}! 둘레의 적 ${list.length}마리` });
+    const tiles: number[] = [];
+    for (let y = b.y - 1; y <= b.y + 1; y++) for (let x = b.x - 1; x <= b.x + 1; x++) if (x >= 0 && y >= 0 && x < state.width && y < state.height && !isBlockingTile(state.tiles[y * state.width + x])) tiles.push(y * state.width + x);
+    // 내 발밑에서 퍼지는 힘은 맞은 적마다 터지는 모습으로 보인다
+    const mine = b.x === h.x && b.y === h.y;
+    (t.sprung ??= []).push(...(mine ? list.map((m) => m.y * state.width + m.x) : [b.y * state.width + b.x]).map((at) => ({ kind: 'pact' as const, at, tiles, hue: b.hue })));
+    if (!mine) for (const i of tiles) lightBarrel(state, i, 1);
+    for (const m of list) {
+      if (!m.alive || over(state)) continue;
+      m.active = true;
+      m.mood = undefined;
+      turnSetHit(state, m, b.power, 10, b.label, false, b.burn === true ? [{ kind: 'burn', ticks: 40, power: 4 }] : []);
+    }
+  }
+  t.blasts = undefined;
 }
 
 /** 보스의 이어지는 공격 (2페이즈 큰 기술 · 왕의 3연 참격). 칸 무늬가 턴마다 바뀐다 */
@@ -19390,6 +19767,7 @@ function burnFeet(state: GameState): void {
       if (over(state)) return;
       continue;
     }
+    if (has(h, 'ash') && (z.fire === true || z.lava)) continue;
     const dmg = Math.max(2, pct(h.maxHp, 5));
     state.events.push({ type: 'monsterHit', text: `${z.fire === true ? '불길' : z.lava ? '용암 균열' : '지면 균열'}: 피해 ${dmg} · 이 칸을 벗어나세요` });
     hurtHero(state, dmg, z.fire === true ? '불길에 휩싸여 쓰러졌다' : z.lava ? '용암 균열의 불길에 쓰러졌다' : '지면 균열에 휩쓸려 쓰러졌다');
@@ -19424,7 +19802,7 @@ function settleFight(state: GameState): void {
     t.fighting = false;
     turnFightEnd(state);
   }
-  if (!t.fighting) h.momentum = MOMENTUM_START;
+  if (!t.fighting) h.momentum = momentumStart(h);
   // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
   if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n));
 }
@@ -19508,6 +19886,8 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   }
   // 예고 공격이 폭발통을 때리면 바로 터진다
   for (const i of t.struck) lightBarrel(state, i, 0);
+  eachHero(state, () => flushPacts(state));
+  if (allOver(state)) return;
   stepBombs(state);
   if (allOver(state)) return;
   const cache = new Map<number, Int16Array>();
@@ -19539,15 +19919,17 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   stepOnSets(state);
   if (allOver(state)) return;
   stepHazards(state);
+  eachHero(state, () => flushPacts(state));
   if (allOver(state)) return;
   senseTurn(state);
   eachHero(state, () => settleFight(state));
 }
 
 
-===== FILE: src/sim/types.ts (1250줄) =====
+===== FILE: src/sim/types.ts (1268줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
+import type { PactHue, PactId } from './pacts';
 import type { TraitId } from './squads';
 import type { DeedId } from './deeds';
 import type { Device } from './devices';
@@ -19575,6 +19957,7 @@ export type Cmd =
   | { kind: 'descend'; /** 파티: 동료의 제안을 미룬다 */ no?: boolean }
   /** 층 목표 보상 고르기 (v6.9) */
   | { kind: 'boon'; pick: BoonId }
+  | { kind: 'pact'; pick: PactId }
   | { kind: 'swap' }
   | { kind: 'item'; item: ItemId }
   /** 전투: 행동 게이지가 찼을 때 고른 행동 (미리 누르면 무시된다). aimScore: 레인저 조준 · runeScore: 마법사 룬 · meleeScore: 근거리 공격 기믹(0~100) */
@@ -19929,6 +20312,10 @@ export interface SkillFx {
   posLog?: number[];
   /** 직전 행동 전까지 기다린 틱 (일섬) */
   ready?: number;
+  /** 맹약: 기세 폭발로 치는 중 · 첫 공격을 막았다 · 한 번 사라졌다 */
+  bursting?: boolean;
+  warded?: boolean;
+  vanished?: boolean;
 }
 
 /** v1.3 모험가 퍽 전투 상태 (조우마다 비운다) */
@@ -19964,7 +20351,6 @@ export interface PerkRunFx {
 export interface Hero {
   /** 아직 고르지 않은 층 목표 보상 수 · 이 판의 피해 축복 % (goals.ts, v6.9) */
   boons?: number;
-  blessPct?: number;
   /** 이번 판에서 한 일 (deeds.ts, 도감과 업적) */
   deeds?: Partial<Record<DeedId, number>>;
   /** v1.3 퍽 전투 상태 */
@@ -20051,6 +20437,12 @@ export interface Hero {
   artCounters?: Partial<Record<ArtifactId, number>>;
   /** 다음 공격이 치명타 (그림자 회피·도전자) */
   nextCrit: boolean;
+  /** 맹약 (v9.1, pacts.ts): 맺은 것 · 고를 기회 · 지금 놓인 카드 · 뽑은 횟수 · 이 판 동안 쌓인 것 */
+  pacts?: PactId[];
+  pactDue?: number;
+  pactDeal?: PactId[];
+  pactSeen?: number;
+  pactFx?: { revived?: boolean; shade?: number; rage?: number; beat?: number };
   /** 기세 0~5 (v9.0, momentum.ts). 아래 세 가지 자원은 투기장에서만 쓴다 */
   momentum?: number;
   /** 전사 고유 자원: 방패 각인 (0~3중첩 · 중첩당 피해감소 4% · 스킬 사용 시 소모해 피해/무력화 증폭, 3중첩 방어무시) */
@@ -20130,6 +20522,8 @@ export interface Monster {
   alive: boolean;
   /** 직전 틱에 플레이어에게 보였는지 (기습 판정용) */
   seen: boolean;
+  /** 걷어차여 더 아프게 맞는 마지막 턴 (맹약 「발자국」) */
+  soft?: number;
   hp: number;
   maxHp: number;
   poise: number;
@@ -20452,6 +20846,11 @@ export interface TurnState {
   swung: number[];
   struck: number[];
   acted: boolean;
+  /** 맹약 (v9.1): 이 행동 전에 서 있던 칸 · 이 턴에는 아무도 듣지 못한다 · 행동이 끝난 뒤 터질 것 · 이번 턴에 밀쳐 냈다 */
+  was?: number;
+  hush?: boolean;
+  blasts?: { x: number; y: number; power: number; label: string; hue: PactHue; burn?: boolean }[];
+  braced?: boolean;
   actor?: number;
   zones: TurnZone[];
   bombs: TurnBomb[];
@@ -20459,7 +20858,7 @@ export interface TurnState {
   sets?: TurnSet[];
   /** 이번에 쓴 스킬 · 이번 턴에 터진 설치물 (화면용) */
   cast?: TurnCast;
-  sprung?: { kind: TurnSet['kind']; at: number; tiles: number[] }[];
+  sprung?: { kind: TurnSet['kind'] | 'pact'; at: number; tiles: number[]; hue?: PactHue }[];
   /** 이번 턴에 휘청이는 보스를 밀어붙였다 (화면용): 함께 나아간 칸 수 · 부딪힌 칸 (없으면 -1) */
   rush?: { id: number; n: number; at: number };
   /** 이번 행동이 낸 소리 (적이 듣는 거리) · 걷어차기 재사용 · 뛰어내릴지 물어본 구덩이 칸 · 기습 피해 % */

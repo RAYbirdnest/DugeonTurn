@@ -165,8 +165,8 @@ export interface ChoiceOptions {
   title: string;
   lines?: string[];
   /** img: 왼쪽에 보일 그림 주소 */
-  /** tone: 카드로 보일 때 그림 뒤의 빛깔 */
-  choices: readonly { label: string; sub?: string; img?: string; tone?: string }[];
+  /** tone: 카드로 보일 때 그림 뒤의 빛깔 · tag: 이름 위의 작은 글 · foot: 카드 맨 아래 글 */
+  choices: readonly { label: string; sub?: string; img?: string; tone?: string; tag?: string; foot?: string }[];
   cancel: string;
   /** 목록 대신 그림 카드를 나란히 놓는다 (서너 개일 때). 숫자 키로도 고른다 */
   cards?: boolean;
@@ -194,6 +194,12 @@ function cardRow(box: HTMLElement, list: HTMLElement, choices: ChoiceOptions['ch
       pic.style.cssText = `width:${px}px;height:${px}px;object-fit:contain;pointer-events:none`;
       b.appendChild(pic);
     }
+    if (c.tag !== undefined) {
+      const tag = document.createElement('span');
+      tag.textContent = c.tag;
+      tag.style.cssText = `font-size:${low ? 11 : 13}px;font-weight:700;color:${tone}`;
+      b.appendChild(tag);
+    }
     const l = document.createElement('span');
     l.textContent = c.label;
     l.style.cssText = `font-size:${low ? 15.5 : 19}px;font-weight:700;color:#f6dc96;font-family:"Gowun Batang","Batang",serif`;
@@ -203,6 +209,12 @@ function cardRow(box: HTMLElement, list: HTMLElement, choices: ChoiceOptions['ch
       sub.textContent = fixJosa(c.sub);
       sub.style.cssText = `font-size:${low ? 11.5 : 13.5}px;line-height:1.45;color:#d6c8a8;word-break:keep-all`;
       b.appendChild(sub);
+    }
+    if (c.foot !== undefined) {
+      const foot = document.createElement('span');
+      foot.textContent = c.foot;
+      foot.style.cssText = `margin-top:auto;padding-top:${low ? 4 : 8}px;font-size:${low ? 10.5 : 12}px;line-height:1.4;color:${tone};word-break:keep-all;border-top:1px solid ${tone}44;width:100%`;
+      b.appendChild(foot);
     }
     if (keys) {
       const k = document.createElement('span');
@@ -241,7 +253,7 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     for (const line of opts.lines ?? []) {
       const p = document.createElement('div');
       p.textContent = fixJosa(line);
-      p.style.cssText = 'font-size:13.5px;line-height:1.45;color:#d8ccb0';
+      p.style.cssText = `font-size:13.5px;line-height:1.45;color:#d8ccb0${opts.cards === true ? ';text-align:center' : ''}`;
       box.appendChild(p);
     }
     const done = (v: number | null): void => {
@@ -311,6 +323,51 @@ export function askChoice(opts: ChoiceOptions): Promise<number | null> {
     wrap.onpointerdown = (e) => {
       e.stopPropagation();
       if (e.target === wrap) done(null);
+    };
+    document.body.appendChild(wrap);
+  });
+}
+
+/** 읽기만 하는 창: 내용은 부른 쪽이 채운다. 닫으면 끝난다 */
+export function askPanel(titleText: string, fill: (body: HTMLElement, low: boolean) => void): Promise<void> {
+  if (open) return Promise.resolve();
+  open = true;
+  return new Promise((resolve) => {
+    const low = window.innerHeight < 430;
+    const wrap = document.createElement('div');
+    wrap.style.cssText =
+      'position:fixed;inset:0;z-index:20;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;font-family:"Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;touch-action:auto';
+    const box = document.createElement('div');
+    box.style.cssText = `background:linear-gradient(#2a2219,#15110d);border:1.5px solid #c9a052;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,0.6);padding:${low ? '10px 14px' : '16px 18px'};width:min(${low ? 640 : 480}px,94vw);max-height:92vh;color:#ece0c2;display:flex;flex-direction:column;gap:8px`;
+    const title = document.createElement('div');
+    title.textContent = titleText;
+    title.style.cssText = 'font-weight:700;font-size:18px;color:#f6dc96;font-family:"Gowun Batang","Batang",serif';
+    const body = document.createElement('div');
+    body.style.cssText = 'overflow:auto;min-height:0';
+    fill(body, low);
+    const done = (): void => {
+      open = false;
+      window.removeEventListener('keydown', onKey, true);
+      wrap.remove();
+      resolve();
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        done();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    const close = document.createElement('button');
+    close.textContent = '닫기';
+    close.style.cssText = 'align-self:center;flex-shrink:0;min-width:120px;min-height:42px;font-size:15px;font-weight:700;background:linear-gradient(#3b3125,#221b14);color:#ecdfbe;border:1.2px solid #6b5337;border-radius:5px';
+    close.onclick = done;
+    box.append(title, body, close);
+    wrap.appendChild(box);
+    wrap.onpointerdown = (e) => {
+      e.stopPropagation();
+      if (e.target === wrap) done();
     };
     document.body.appendChild(wrap);
   });
