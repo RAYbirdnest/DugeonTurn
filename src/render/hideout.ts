@@ -12,7 +12,9 @@ import type { EquipSlot, Item, TrainKey } from '../sim/types';
 import { drawItemIcon } from './itemImages';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
 import { lobbyLayout } from './lobby';
-import { button, chip, drawLineBlock, fit, font, meter, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
+import { facilityBack, facilityMood } from './facilityArt';
+import { propImage } from './props';
+import { button, chip, drawLineBlock, fit, font, hot, meter, panel, roundRect, rowPlate, T, tabs, txt } from './theme';
 
 export type HideoutTab = 0 | 1 | 2 | 3 | 4 | 5;
 
@@ -282,7 +284,7 @@ function drawMaterialBoard(ctx: CanvasRenderingContext2D, r: Rect, info: Hideout
     const cr = { x: r.x + inner + col * (cw + gap), y: y + row * (ch + gap), w: cw, h: ch };
     const cnt = info.mats[id] ?? 0;
     panel(ctx, cr, { tone: 'inset', accent: cnt > 0 ? 'rgba(201,160,82,0.45)' : undefined });
-    const isz = Math.max(18, Math.min(cr.h - 6, 26 * s));
+    const isz = Math.max(18, Math.min(cr.h - 6, (UI.compact ? 26 : 50) * s));
     const ic: Rect = { x: cr.x + 6 * s, y: cr.y + (cr.h - isz) / 2, w: isz, h: isz };
     ctx.save();
     ctx.globalAlpha = cnt > 0 ? 1 : 0.36;
@@ -308,6 +310,12 @@ interface ForgeCraftLayout {
   costBox: Rect;
   craftBtn: Rect;
 }
+
+/** 제목 줄 오른쪽의 그림 자리 (휴대폰에서는 글을 덜 덮게 좁게) */
+const moodStrip = (d: Rect, h: number): Rect => {
+  const k = UI.compact ? 0.64 : 0.42;
+  return { x: d.x + d.w * k, y: d.y + 3, w: d.w * (1 - k) - 3, h };
+};
 
 function forgeCraftLayout(area: Rect, s: number): ForgeCraftLayout {
   const pad = UI.compact ? 6 : 10 * s;
@@ -340,7 +348,8 @@ function forgeCraftLayout(area: Rect, s: number): ForgeCraftLayout {
   const craftBtn: Rect = { x: detailRect.x + dPad, y: detailRect.y + detailRect.h - dPad - btnH, w: detailRect.w - dPad * 2, h: btnH };
   const bodyH = Math.max(90, craftBtn.y - 8 - bodyTop);
   const boxGap = UI.compact ? 6 : 10 * s;
-  const traitH = Math.floor((bodyH - boxGap) * 0.48);
+  // 휴대폰: 특성 상자에 세 줄(특성 · 효과 · 해금 조건)이 다 들어가게
+  const traitH = Math.floor((bodyH - boxGap) * (UI.compact ? 0.56 : 0.48));
   const costH = bodyH - boxGap - traitH;
   const traitBox: Rect = { x: detailRect.x + dPad, y: bodyTop, w: detailRect.w - dPad * 2, h: traitH };
   const costBox: Rect = { x: detailRect.x + dPad, y: traitBox.y + traitH + boxGap, w: detailRect.w - dPad * 2, h: costH };
@@ -372,7 +381,7 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
     const unlocked = anvilLv >= rec.anvilReq;
     const craftable = canCraftForgeRecipe(rec, info.gold, info.mats, anvilLv);
     rowPlate(ctx, r, { selected: rec.baseId === sel.baseId, accent: rec.color, dim: !unlocked });
-    const isz = Math.max(20, Math.min(r.h - 6, 28 * s));
+    const isz = Math.max(20, Math.min(r.h - 8, 46 * s));
     const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
@@ -402,6 +411,7 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
   const dPad = UI.compact ? 8 : 12 * s;
   const isz = UI.compact ? 56 : Math.round(72 * s);
   const ic: Rect = { x: C.detailRect.x + dPad, y: C.detailRect.y + dPad, w: isz, h: isz };
+  facilityMood(ctx, moodStrip(C.detailRect, isz + dPad * 1.5), 'anvil', 'right', anvilLv > 0 ? 0.55 : 0.26);
   ctx.save();
   ctx.fillStyle = 'rgba(16,12,9,0.94)';
   roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
@@ -440,11 +450,12 @@ function drawForgeCraftPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hi
   // ① 보스 테마 전용 특성 카드
   panel(ctx, C.traitBox, { tone: 'inset', accent: sel.color, corners: false, s });
   const tPad = 9 * s;
-  let ty = C.traitBox.y + 7 * s;
+  const tGap = UI.compact ? 2 : 4 * s;
+  let ty = C.traitBox.y + (UI.compact ? 5 : 7 * s);
   txt(ctx, fit(ctx, `◆ 보스 제작 전용 특성 — ${sel.traitName}`, C.traitBox.w - tPad * 2, (UI.compact ? 11.5 : 13) * s, true, false, 15), C.traitBox.x + tPad, ty, (UI.compact ? 11.5 : 13) * s, sel.color, { bold: true, maxPx: 15 });
-  ty += fontPx((UI.compact ? 11.5 : 13) * s, 15) + 4 * s;
+  ty += fontPx((UI.compact ? 11.5 : 13) * s, 15) + tGap;
   txt(ctx, fit(ctx, sel.traitDesc, C.traitBox.w - tPad * 2, (UI.compact ? 10.5 : 12) * s, true, false, 14), C.traitBox.x + tPad, ty, (UI.compact ? 10.5 : 12) * s, T.text, { bold: true, maxPx: 14 });
-  ty += fontPx((UI.compact ? 10.5 : 12) * s, 14) + 4 * s;
+  ty += fontPx((UI.compact ? 10.5 : 12) * s, 14) + tGap;
   const reqMet = anvilLv >= sel.anvilReq;
   txt(
     ctx,
@@ -532,7 +543,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
       const r = F.rows[i];
       const col = RARITY_COLOR[ent.item.rarity];
       rowPlate(ctx, r, { selected: idx === selIdx, accent: col });
-      const isz = Math.max(20, Math.min(r.h - 6, 28 * s));
+      const isz = Math.max(20, Math.min(r.h - 8, 46 * s));
       const ic: Rect = { x: r.x + 6, y: r.y + (r.h - isz) / 2, w: isz, h: isz };
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 3);
@@ -547,6 +558,11 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
       txt(ctx, fit(ctx, `${srcTag}${itemTitle(ent.item)}`, maxW, 11.5 * s, true, false, 14), tx, r.y + r.h / 2 + 0.5, 11.5 * s, col, { bold: true, baseline: 'middle', maxPx: 14 });
       txt(ctx, rightTag, r.x + r.w - 8, r.y + r.h / 2 + 0.5, 10.5 * s, inf !== null ? inf.color : enh >= ENHANCE_MAX ? '#72f0a8' : T.goldHi, { align: 'right', bold: true, baseline: 'middle', maxPx: 13 });
     }
+  }
+  const shownRows = Math.min(per, list.length - page * per);
+  if (shownRows > 0 && shownRows < per) {
+    const y0 = F.rows[shownRows - 1].y + F.rows[shownRows - 1].h + 10 * s;
+    facilityMood(ctx, { x: F.listRect.x + 3, y: y0, w: F.listRect.w - 6, h: F.listRect.y + F.listRect.h - 3 - y0 }, 'anvil', 'bottom', anvilLv > 0 ? 0.62 : 0.28);
   }
   button(ctx, F.prevBtn, '◀ 이전', { s, kind: 'ghost', size: 10.5, disabled: page <= 0 });
   button(ctx, F.nextBtn, '다음 ▶', { s, kind: 'ghost', size: 10.5, disabled: page >= maxPage });
@@ -569,6 +585,7 @@ function drawForgePanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideout
   const dPad = UI.compact ? 8 : 12 * s;
   const isz = UI.compact ? 56 : Math.round(72 * s);
   const ic: Rect = { x: F.detailRect.x + dPad, y: F.detailRect.y + dPad, w: isz, h: isz };
+  facilityMood(ctx, moodStrip(F.detailRect, isz + dPad * 1.5), 'anvil', 'right', anvilLv > 0 ? 0.55 : 0.26);
   ctx.save();
   ctx.fillStyle = 'rgba(16,12,9,0.94)';
   roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
@@ -836,6 +853,7 @@ function drawAlchemyPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideo
   const dPad = UI.compact ? 8 : 12 * s;
   const isz = UI.compact ? 58 : Math.round(76 * s);
   const ic: Rect = { x: A.detailRect.x + dPad, y: A.detailRect.y + dPad, w: isz, h: isz };
+  facilityMood(ctx, moodStrip(A.detailRect, isz + dPad * 1.5), 'alchemy', 'right', alchLv > 0 ? 0.55 : 0.26);
   ctx.save();
   ctx.fillStyle = 'rgba(20,12,30,0.92)';
   roundRect(ctx, ic.x, ic.y, ic.w, ic.h, 6);
@@ -931,6 +949,20 @@ function drawAlchemyPanel(ctx: CanvasRenderingContext2D, area: Rect, info: Hideo
   button(ctx, A.craftBtn, btnLab, { s, kind: guestLocked ? 'ghost' : craftable ? 'primary' : 'normal', disabled: !guestLocked && !craftable, size: 12.5 });
 }
 
+/** 훈련 스킬마다의 그림 (스킬 · 퍽 그림을 함께 쓴다) */
+const TRAIN_ART: Readonly<Record<TrainKey, string>> = {
+  endurance: 'perks/rg_swift_retreat.webp',
+  strength: 'skills/rally.webp',
+  vitality: 'perks/b_bloodlust.webp',
+  reflex: 'skills/actGuard.webp',
+  search: 'perks/ap_corpse_loot.webp',
+  firstAid: 'skills/advFirstAid.webp',
+  fortitude: 'perks/w2_steadfast.webp',
+  precision: 'skills/dgWeakSpot.webp',
+  agilityTrain: 'perks/ap_hand_swap.webp',
+  survival: 'perks/ap_last_escape.webp',
+};
+
 export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number, info: HideoutInfo, tab: HideoutTab = 0, trainPage = 0): void {
   const H = hideoutLayout(w, h, tab, trainPage);
   const s = H.s;
@@ -960,72 +992,85 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     const cap = effectiveFacilityMax(info.signedIn !== false);
     const max = lv >= FACILITY_MAX;
     const guestLocked = !max && lv >= cap;
-    panel(ctx, r, { tone: 'raised', accent: lv > 0 ? T.gold : undefined });
-    const ts = (UI.compact ? 14.5 : 17) * s;
+    const ts = (UI.compact ? 14.5 : 18) * s;
     const tsMax = Math.max(11, Math.floor(r.h * 0.14));
     const fs = (UI.compact ? 10.5 : 11.8) * s;
     const fsMax = Math.max(8.5, Math.floor((H.ups[i].y - r.y - inner * 2 - fontPx(ts, tsMax)) / (UI.compact ? 4.6 : 5.4)));
     const lh = fontPx(fs, fsMax) + (UI.compact ? 2.5 : 4.5) * s;
-    let y = r.y + inner;
+    const room = r.w - inner * 2;
+
+    // 아래에 모을 글: 지금 · 다음 · 비용 (단추 바로 위)
+    type Line = { t: string; color: string }[];
+    const lines: Line[] = [];
+    const herbs = id === 'herb' && lv > 0 ? ` · 자란 물약 ${herbStored(info.hideout)}개${info.hideout.herbHalves % 2 === 1 ? ' (+반 개)' : ''}` : '';
+    // 자란 물약은 들어갈 때만 적는다 (좁으면 수확 단추의 개수로 안다)
+    const nowText = `지금: ${def.effect[lv]}`;
+    const withHerbs = fit(ctx, nowText + herbs, room, fs, true, false, fsMax) === nowText + herbs ? nowText + herbs : nowText;
+    lines.push([{ t: lv > 0 ? withHerbs : '아직 짓지 않았다', color: lv > 0 ? T.ok : T.textDim }]);
+    if (guestLocked) {
+      lines.push([{ t: `[잠금] 게스트 상한 Lv ${GUEST_FACILITY_MAX} · 로그인 시 Lv ${FACILITY_MAX} 해금`, color: '#ffd27a' }]);
+      lines.push([{ t: `다음: ${def.effect[lv + 1]}`, color: T.textDim }]);
+    } else if (!max) {
+      lines.push([{ t: `${lv > 0 ? '다음' : '지으면'}: ${def.effect[lv + 1]}`, color: '#fff4dc' }]);
+      const c = def.cost[lv];
+      // 비용: 모자란 것은 빨갛게, 넘치면 두 줄로
+      const parts = [{ t: `${c.gold}G`, color: info.gold >= c.gold ? T.goldHi : '#ff9a9a' }];
+      for (const [m, n] of Object.entries(c.mats)) parts.push({ t: `${shortName(m)} ${info.mats[m] ?? 0}/${n}`, color: (info.mats[m] ?? 0) >= (n ?? 0) ? T.goldHi : '#ff9a9a' });
+      ctx.font = font(fs, true, false, fsMax);
+      let row: Line = [];
+      let used = 0;
+      for (const p of parts) {
+        const tw = ctx.measureText(`${p.t}   `).width;
+        if (row.length > 0 && used + tw > room) {
+          lines.push(row);
+          row = [];
+          used = 0;
+        }
+        row.push(p);
+        used += tw;
+      }
+      lines.push(row);
+    } else lines.push([{ t: `최고 레벨 (Lv ${FACILITY_MAX})`, color: T.goldHi }]);
+    const gapUp = (UI.compact ? 4 : 7) * s;
+    const textTop = H.ups[i].y - gapUp - lines.length * lh;
+    if (!facilityBack(ctx, r, id, lv, textTop - r.y, hot(r))) panel(ctx, r, { tone: 'raised', accent: lv > 0 ? T.gold : undefined });
+
     ctx.save();
     ctx.beginPath();
-    ctx.rect(r.x + 2, r.y + 2, r.w - 4, Math.max(0, H.ups[i].y - r.y - 4));
+    ctx.rect(r.x + 2, r.y + 2, r.w - 4, Math.max(0, H.ups[i].y - r.y - 2));
     ctx.clip();
-    const d = (UI.compact ? 6.5 : 8) * s;
+    const d = (UI.compact ? 6.5 : 9) * s;
     const pipGap = 3 * s;
     const pipsW = FACILITY_MAX * (d + pipGap) + 4 * s;
-    txt(ctx, fit(ctx, def.name, r.w - inner * 2 - pipsW, ts, true, true, tsMax), r.x + inner, y, ts, T.goldHi, { bold: true, title: true, shadow: true, maxPx: tsMax });
+    let y = r.y + inner;
+    txt(ctx, fit(ctx, def.name, room - pipsW, ts, true, true, tsMax), r.x + inner, y, ts, T.goldHi, { bold: true, title: true, shadow: true, maxPx: tsMax });
     // 레벨 눈금 (Lv 1~5)
     for (let k = 0; k < FACILITY_MAX; k++) {
-      const x = r.x + r.w - inner - (FACILITY_MAX - k) * (d + pipGap);
-      ctx.fillStyle = k < lv ? T.goldHi : 'rgba(255,255,255,0.14)';
-      ctx.fillRect(x, y + fontPx(ts, tsMax) * 0.28, d, d);
+      const x = r.x + r.w - inner - (FACILITY_MAX - k) * (d + pipGap) + pipGap;
+      const yy = y + (fontPx(ts, tsMax) - d) / 2;
+      ctx.fillStyle = 'rgba(8,6,4,0.7)';
+      ctx.fillRect(x - 1, yy - 1, d + 2, d + 2);
+      ctx.fillStyle = k < lv ? T.goldHi : 'rgba(255,240,210,0.2)';
+      ctx.fillRect(x, yy, d, d);
     }
     y += fontPx(ts, tsMax) + (UI.compact ? 3 : 4.5) * s;
-    if (!UI.compact && y + lh * 3.8 <= H.ups[i].y) {
-      txt(ctx, fit(ctx, def.desc, r.w - inner * 2, fs, false, false, fsMax), r.x + inner, y, fs, T.textDim, { maxPx: fsMax });
-      y += lh;
-    }
-    txt(ctx, fit(ctx, `Lv ${lv}: ${def.effect[lv]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, lv > 0 ? T.ok : T.textFaint, { bold: true, maxPx: fsMax });
-    y += lh;
-    if (guestLocked) {
-      txt(ctx, fit(ctx, `[잠금] 게스트 상한 Lv ${GUEST_FACILITY_MAX} · 로그인 시 Lv ${FACILITY_MAX} 해금`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, '#ffd27a', { bold: true, maxPx: fsMax });
-      y += lh;
-      txt(ctx, fit(ctx, `다음: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, false, false, fsMax), r.x + inner, y, fs, T.textDim, { maxPx: fsMax });
-    } else if (!max) {
-      txt(ctx, fit(ctx, `다음: ${def.effect[lv + 1]}`, r.w - inner * 2, fs, true, false, fsMax), r.x + inner, y, fs, T.text, { bold: true, maxPx: fsMax });
-      y += lh;
-      const c = def.cost[lv];
-      // 비용: 모자란 것은 빨갛게 (2줄 자동 줄바꿈)
-      const parts: { t: string; ok: boolean }[] = [{ t: `${c.gold}G`, ok: info.gold >= c.gold }];
-      for (const [m, n] of Object.entries(c.mats)) parts.push({ t: `${shortName(m)} ${info.mats[m] ?? 0}/${n}`, ok: (info.mats[m] ?? 0) >= (n ?? 0) });
+    if (!UI.compact && y + lh * 1.6 <= textTop) txt(ctx, fit(ctx, def.desc, room, fs, false, false, fsMax), r.x + inner, y, fs, '#d8c9a8', { shadow: true, maxPx: fsMax });
+    lines.forEach((line, n) => {
+      const ly = textTop + n * lh;
+      if (ly < y - 2) return;
       let x = r.x + inner;
-      let cy = y;
-      ctx.font = font(fs, true, false, fsMax);
-      for (const p of parts) {
-        const t = `${p.t}  `;
-        const tw = ctx.measureText(t).width;
-        if (x > r.x + inner && x + tw > r.x + r.w - inner) {
-          x = r.x + inner;
-          cy += lh;
-        }
-        if (cy + fontPx(fs, fsMax) > H.ups[i].y - 2) break;
-        txt(ctx, t, x, cy, fs, p.ok ? T.goldHi : '#ff9a9a', { bold: true, maxPx: fsMax });
+      for (const p of line) {
+        txt(ctx, line.length > 1 ? p.t : fit(ctx, p.t, room, fs, true, false, fsMax), x, ly, fs, p.color, { bold: true, shadow: true, maxPx: fsMax });
         ctx.font = font(fs, true, false, fsMax);
-        x += tw;
+        x += ctx.measureText(`${p.t}   `).width;
       }
-    } else txt(ctx, `최고 레벨 (Lv ${FACILITY_MAX})`, r.x + inner, y, fs, T.goldHi, { bold: true, maxPx: fsMax });
-    if (id === 'herb' && H.harvest !== null) {
-      const n = herbStored(info.hideout);
-      const half = info.hideout.herbHalves % 2 === 1 ? ' (+반 개)' : '';
-      if (lv > 0 && H.harvest.y - y > lh * 1.4) txt(ctx, `자란 물약 ${n}개${half}`, r.x + inner, H.harvest.y - lh - 2 * s, fs, n > 0 ? T.ok : T.textDim, { bold: true, maxPx: fsMax });
-    }
+    });
     ctx.restore();
     if (id === 'herb' && H.harvest !== null) {
       const n = herbStored(info.hideout);
       button(ctx, H.harvest, n > 0 ? `수확 ${n}개` : '수확', { s, disabled: n <= 0, kind: n > 0 ? 'ok' : 'normal' });
     }
-    button(ctx, H.ups[i], max ? '최고 레벨' : guestLocked ? '로그인 해금' : '업그레이드', { s, disabled: max || (!guestLocked && !canAfford(info, id)), kind: guestLocked ? 'ghost' : 'primary', size: 12.5 });
+    button(ctx, H.ups[i], max ? '최고 레벨' : guestLocked ? '로그인 해금' : lv === 0 ? '짓기' : '업그레이드', { s, disabled: max || (!guestLocked && !canAfford(info, id)), kind: guestLocked ? 'ghost' : 'primary', size: 12.5 });
   });
 
   if (H.matPanel !== null) drawMaterialBoard(ctx, H.matPanel, info, s);
@@ -1068,19 +1113,41 @@ export function drawHideout(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.beginPath();
     ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
     ctx.clip();
-    txt(ctx, t.name, r.x + p, r.y + p, fs1, T.text, { bold: true, maxPx: m1 });
+    // 왼쪽에 그림
+    const iz = Math.min(r.h - p * 2, UI.compact ? 44 : 64 * s);
+    const pic = propImage(TRAIN_ART[k]);
+    const X = r.x + p + iz + (UI.compact ? 7 : 10 * s);
+    const W = r.x + r.w - p - X;
+    ctx.save();
+    roundRect(ctx, r.x + p, r.y + (r.h - iz) / 2, iz, iz, 5);
+    ctx.fillStyle = 'rgba(12,9,6,0.8)';
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    if (pic !== null) {
+      ctx.globalAlpha = lv.level > 0 ? 1 : 0.55;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(pic, r.x + p, r.y + (r.h - iz) / 2, iz, iz);
+    }
+    ctx.restore();
+    ctx.strokeStyle = lv.level > 0 ? 'rgba(212,170,92,0.85)' : 'rgba(122,100,68,0.6)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+    txt(ctx, t.name, X, r.y + p, fs1, T.text, { bold: true, maxPx: m1 });
     txt(ctx, `Lv ${lv.level}/${TRAIN_MAX_LEVEL}`, r.x + r.w - p, r.y + p, fs1, T.goldHi, { bold: true, align: 'right', maxPx: m1 });
     const my = r.y + p + px1 + 3 * s;
-    meter(ctx, r.x + p, my, r.w - p * 2, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `train.${k}`);
+    meter(ctx, X, my, W, 5 * s, lv.need > 0 ? lv.into / lv.need : 1, T.gold, `train.${k}`);
     const y1 = my + 8 * s;
     // 오르는 스탯은 한 번만: 지금 효과 (Lv30 최대치)
-    const eff = `지금 ${trainCurrentText(k, lv.level)}${lv.level < TRAIN_MAX_LEVEL ? ` · Lv${TRAIN_MAX_LEVEL}: ${trainCurrentText(k, TRAIN_MAX_LEVEL)}` : ''}`;
+    const most = /[-+][\d.]+%p?/.exec(trainCurrentText(k, TRAIN_MAX_LEVEL))?.[0];
+    const eff = `지금 ${trainCurrentText(k, lv.level)}${lv.level < TRAIN_MAX_LEVEL && most !== undefined ? ` · Lv${TRAIN_MAX_LEVEL} ${most}` : ''}`;
     const how = `오르는 법: ${t.how}${lv.need > 0 ? ` (${lv.into}/${lv.need})` : ' · 최고 레벨'}`;
     if (y1 + px2 * 2 + 4 * s <= r.y + r.h - 2) {
-      shrinkTxt(ctx, eff, r.x + p, y1, r.w - p * 2, fs2, m2, T.ok, true);
-      shrinkTxt(ctx, how, r.x + p, y1 + px2 + 3 * s, r.w - p * 2, fs2, m2, T.textDim, false);
+      shrinkTxt(ctx, eff, X, y1, W, fs2, m2, T.ok, true);
+      shrinkTxt(ctx, how, X, y1 + px2 + 3 * s, W, fs2, m2, T.textDim, false);
     } else if (y1 + px2 <= r.y + r.h - 2) {
-      shrinkTxt(ctx, eff, r.x + p, y1, r.w - p * 2, fs2, m2, T.ok, true);
+      shrinkTxt(ctx, eff, X, y1, W, fs2, m2, T.ok, true);
     }
     ctx.restore();
   });
