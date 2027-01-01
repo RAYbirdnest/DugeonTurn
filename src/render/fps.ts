@@ -28,7 +28,7 @@ import { isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { DIR_VEC, finishable, turnSkillId } from '../sim/turn';
 import { mateViews } from '../sim/party';
-import type { Cmd, Dir, GameState, MateView, Monster, TurnHit } from '../sim/types';
+import type { Cmd, Dir, GameState, MateView, Monster, TurnHit, Hero } from '../sim/types';
 import { hasLineOfSight, isVisible } from '../sim/vision';
 import { addCast, addSprung, castCam, castDone, castHitAt, castHoldsView, castImpacts, castItems, castMoving, clearCasts, drawCastFloor, drawCastFront, stepCasts, type CastView } from './fpsCast';
 import { knownPlace } from '../walk';
@@ -2007,9 +2007,7 @@ function drawHands(ctx: CanvasRenderingContext2D, state: GameState, now: number,
   const pushY = holdY;
   const holdingShield = id === shieldId;
   // 손과 무기를 한 장에 그린 그림: 든 것과 바꿔 들 것만 받아 둔다
-  const names = [...new Set(['chest', 'hand', ...h.weapons.map((x) => itemIconKey(x)).filter((x) => x !== null)])] as string[];
-  keepClips(names);
-  for (const n of names) clipsOf(n);
+  warmArms(h);
   // 상자를 여는 동안에는 두 손을 쓴다: 든 것을 내린다
   const free = act?.kind === 'chest' ? ease(cl(Math.min(act.t / 130, (ACT_MS.chest - act.t) / 60))) : 0;
   const shieldKey = shieldId === undefined ? null : itemIconKey(shieldId);
@@ -3010,6 +3008,15 @@ export function fpsTileAt(state: GameState, x: number, y: number): { x: number; 
   const tx = Math.floor(view.x - ca * BACK + (ca - sa * FOV * q) * d);
   const ty = Math.floor(view.y - sa * BACK + (sa + ca * FOV * q) * d);
   return tx < 0 || ty < 0 || tx >= state.width || ty >= state.height ? null : { x: tx, y: ty };
+}
+
+/** 든 무기마다 쓰는 손 그림의 이름 (상자 · 맨손 포함) */
+export const armsNames = (h: Hero): string[] => [...new Set(['chest', 'hand', ...h.weapons.map((x) => itemIconKey(x)).filter((x) => x !== null)])] as string[];
+/** 손 그림을 미리 펼쳐 둔다 (로비에서 다 받은 뒤) */
+export function warmArms(h: Hero): void {
+  const names = armsNames(h);
+  keepClips(names);
+  for (const n of names) clipsOf(n);
 }
 
 /** 기본 공격이 마무리가 되는 상대 (앞쪽, 무기가 닿는 거리) */

@@ -1222,7 +1222,7 @@ function skOf(h: Hero): SkillFx {
   return (h.sk ??= {});
 }
 
-/** 쓰기 전에 막아야 하는 조건 (짓밟기: 그로기 · 목 긋기: 시전 중) */
+/** 쓰기 전에 막아야 하는 조건 (짓밟기: 그로기 · 배후 습격: 시전 중) */
 function skillSpecialBlock(state: GameState, enc: Encounter, id: SkillId): string | null {
   const sp = SKILLS[id].special;
   const lead = state.monsters[enc.leaderId];

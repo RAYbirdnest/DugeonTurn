@@ -8,8 +8,8 @@ import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHero
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
 import { SKILLS, type SkillId } from './data';
-import { aimBasic, aimSkill, ALL_DIRS, basicPct, cheb, DIR_VEC, dirTo, nearestInReach, SHAPES, WEAPON_SHAPES } from './shapes';
-import { G_BARREL, G_PIT, groundAt, groundBlocked } from './ground';
+import { aimBasic, aimSkill, ALL_DIRS, basicPct, cheb, DIR_VEC, dirTo, inFrontOf, nearestInReach, SHAPES, WEAPON_SHAPES } from './shapes';
+import { G_BARREL, G_NONE, G_PIT, groundAt, groundBlocked } from './ground';
 import { allOver, asSlot, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { contractStep } from './run';
 import { addPool, bossCharge, stageOf, stageTurn, stageUpkeep, stepStage, ultDone } from './bossStage';
@@ -188,6 +188,13 @@ function shareSets(state: GameState, sets: TurnSet[]): void {
 }
 
 /** 스킬을 쓴다. 모양(shapes.ts)이 정한 칸과 적에게 */
+/** 앞에는 적이 없고 다른 쪽에 있다: 때리지 않고 그쪽을 바라본다 (시간은 흐르지 않는다) */
+function lookAround(state: GameState, dir: Dir): false {
+  if (state.turn !== undefined) state.turn.facing = dir;
+  state.events.push({ type: 'info', text: '앞에 적이 없다. 적이 있는 쪽을 바라봤다' });
+  return false;
+}
+
 function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'weaponSkill', id: SkillId, target?: number, tile?: number): boolean {
   const t = state.turn;
   const h = state.hero;
@@ -206,6 +213,7 @@ function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'wea
   };
   if (h.skillCds[id] > 0 && (action === 'weaponSkill' || (h.mods?.bloodPricePct ?? 0) <= 0)) return say(`${sk.name}: 재사용까지 ${Math.ceil(h.skillCds[id] / TURN_TICKS)}턴`);
   const aim = aimSkill(state, id, { target, tile });
+  if (!aim.ok && aim.turn !== undefined) return lookAround(state, aim.turn);
   if (!aim.ok) return say(aim.why);
   const from = h.y * W + h.x;
   let list = aim.hits;
@@ -385,8 +393,9 @@ export function heroTurnAct(state: GameState, action: TurnAction, target?: numbe
   if (action === 'kick') {
     const sel = target !== undefined ? state.monsters[target] : undefined;
     if (state.turn === undefined) return false;
-    if (sel !== undefined && sel.alive && manhattan(sel.x, sel.y, state.hero.x, state.hero.y) === 1) faceTo(state, sel.x, sel.y);
     const [dx, dy] = DIR_VEC[state.turn.facing];
+    // 차기도 바라보는 쪽만: 앞이 비었고 고른 적이 옆이나 뒤에 있으면 먼저 돌아선다
+    if (sel !== undefined && sel.alive && manhattan(sel.x, sel.y, state.hero.x, state.hero.y) === 1 && !inFrontOf(state, sel.x, sel.y) && monsterAt(state, state.hero.x + dx, state.hero.y + dy) === undefined && groundAt(state, state.hero.x + dx, state.hero.y + dy) === G_NONE) return lookAround(state, dirTo(sel.x - state.hero.x, sel.y - state.hero.y, state.turn.facing));
     const done = kick(state, dx, dy);
     if (done) state.hero.encounterImmune = 0;
     return done;
@@ -424,6 +433,7 @@ function basicAttack(state: GameState, target?: number, finish?: PatternGrade, t
   const aim = aimBasic(state, { target, tile });
   if (!aim.ok) {
     if (hitScenery(state, undefined, aim.tiles)) return true;
+    if (aim.turn !== undefined) return lookAround(state, aim.turn);
     state.events.push({ type: 'info', text: aim.why });
     return false;
   }

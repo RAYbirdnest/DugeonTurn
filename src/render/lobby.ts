@@ -120,6 +120,8 @@ export interface ChromeInfo {
   featReady: number;
   /** 현재 접속 중인 전체 인원 (로그인 전이면 null) */
   onlineCount?: number | null;
+  /** 던전 그림을 미리 받은 비율 0~1 (1이면 보이지 않는다) */
+  preload?: number;
   /** 파티 상태 (하위 탭 오른쪽 위 입장 버튼 동기화용) */
   party?: HomeInfo['party'];
   /** Google 로그인 여부 (false면 홈·옵션·직업 탭 우상단에 원클릭 로그인 버튼 표시) */
@@ -287,6 +289,12 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.fillRect(0, L.top, w, 4);
   divider(ctx, 0, L.top - 1, w, 'rgba(168,131,76,0.7)', false);
   const home = info.tab === 'home';
+  const got = info.preload ?? 1;
+  // 미리 받는 만큼 윗줄이 차오른다
+  if (got < 1) {
+    ctx.fillStyle = 'rgba(232,186,96,0.9)';
+    ctx.fillRect(0, L.top - 1.5, w * got, 2.5);
+  }
   let leftEnd: number;
   if (home) {
     leftEnd = drawBrandHeader(ctx, L, s);
@@ -400,6 +408,12 @@ export function drawLobbyChrome(ctx: CanvasRenderingContext2D, w: number, h: num
   ctx.font = font(16 * s, true, false, goldMax);
   const gw = ctx.measureText(goldStr).width;
   coin(ctx, right - gw - 12 * s, cy, 7 * s);
+  if (home && got < 1) {
+    const label = `던전 그림 받는 중 ${Math.floor(got * 100)}%`;
+    const size = (UI.compact ? 11 : 12) * s;
+    ctx.font = font(size, false, false);
+    if (room - gw - 40 * s > ctx.measureText(label).width) txt(ctx, label, leftEnd + 18 * s, L.top / 2 + 1, size, T.textDim, { baseline: 'middle' });
+  }
   let accW = 0;
   if (info.account !== '' && room > 60) {
     const accStr = fit(ctx, info.account, room, 11 * s, false, false, accMax);

@@ -1122,6 +1122,8 @@ export interface GameState {
   floor?: number;
   ground?: Uint8Array;
   doused?: number[];
+  /** 심연: 길을 막아서 식혀 둔 용암 칸 (v9.3) */
+  cooled?: number[];
   /** 벽 장치(devices.ts) · 가시를 멈췄다 · 몸을 녹인 화로 */
   devices?: Device[];
   spikesOff?: boolean;

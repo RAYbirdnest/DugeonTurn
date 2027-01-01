@@ -129,7 +129,8 @@ import { CONTRACT_IDS, CONTRACTS, contractGold, MUTATOR_IDS, MUTATORS, newRun, t
 import { hasLineOfSight, isVisible } from './sim/vision';
 import { cancelPattern, drawPattern, type GuardForm, type PatDir, patternActive, patternDown, patternKind, patternInput, patternMove, patternPress, patternRelease, patternUp, startFinish, startGuard, tickPattern } from './render/fpsPattern';
 import { armOf } from './render/impact';
-import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsChestReady, fpsOpenChest, fpsStopChest, fpsCueAt, fpsTileAt, radarRect, setAimView, setForecast, setFpsSoft, setFpsView, relDir } from './render/fps';
+import { finishTarget, fpsBanner, fpsBusy, fpsFinishBeat, fpsGuardBeat, fpsMonsterAt, fpsChestReady, fpsOpenChest, fpsStopChest, fpsCueAt, fpsTileAt, radarRect, setAimView, setForecast, setFpsSoft, setFpsView, relDir , armsNames, warmArms } from './render/fps';
+import { preloadShare, startPreload } from './render/preload';
 import { type Aim, aimBasic, aimSkill } from './sim/shapes';
 import { hitMonsterInfo, selectedMonster, selectMonster, setTravelPath, drawTurnTraining, hitTurnButton, hitTurnTraining, newTurnTraining, noteTurn, TURN_TUT, type TurnTraining } from './render/turnMap';
 import { inDanger, turnSkillId } from './sim/turn';
@@ -2585,6 +2586,17 @@ function releaseAim(): void {
   const v = aimOf(a.act, want);
   if (v === null) return;
   if (a.act === 'basic' && !v.aim.ok && !a.moved && performance.now() - a.since >= AIM_MS) return; // 닿는 칸만 보고 놓았다
+  if (!v.aim.ok && v.aim.turn !== undefined && !a.moved && pending.length === 0 && !fpsBusy() && !partyHold() && !v.aim.tiles.some((i) => state.ground?.[i] === G_BARREL || state.tiles[i] === TILE_CRACK)) {
+    // 앞에는 적이 없고 다른 쪽에 있다: 먼저 그쪽을 바라본다 (시간은 흐르지 않는다). 한 번 더 누르면 나간다
+    stopTravel();
+    pending.push({ kind: 'face', dir: v.aim.turn });
+    if (!settings.tips.includes('lookfirst')) {
+      settings.tips.push('lookfirst');
+      saveSettings();
+      tipToast('바라보는 쪽의 적만 때릴 수 있습니다. 적이 다른 쪽에 있으면 먼저 돌아보고, 한 번 더 누르면 공격합니다');
+    }
+    return;
+  }
   if (a.act === 'basic' && !v.aim.ok && !a.moved && pending.length === 0 && !fpsBusy() && !partyHold() && stepCloser(v.aim.tiles)) return;
   if (a.moved && !v.aim.ok) {
     // 빗나간 자리에 놓았다: 쓰지 않고 까닭만 알려 준다
@@ -5697,6 +5709,7 @@ function frameBody(now: number): void {
       questReady: questRows().filter((q) => q.ready).length,
       featReady: featsReady(),
       onlineCount: account === null ? null : social.onlineCount,
+      preload: preloadShare(),
       party: partyView(),
       signedIn: account !== null,
     });
@@ -8594,8 +8607,21 @@ preloadUiIcons();
 preloadSkillIcons();
 preloadPerkIcons();
 preloadThemeBanners();
-if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) preloadDungeonAssets();
-else setTimeout(preloadDungeonAssets, 2500);
+// 로비에서 다른 일을 하는 동안 뒤에서 받는다 (preload.ts): 지금 든 무기와 고른 던전 것부터
+const beginPreload = (): void =>
+  startPreload(() => ({
+    weapons: armsNames(state.hero),
+    theme: isLobby() ? settings.dungeonTheme : (state.dungeonTheme ?? settings.dungeonTheme),
+    busy: !isLobby(),
+    onBasics: () => {
+      preloadDungeonAssets();
+      warmArms(state.hero);
+    },
+  }));
+if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
+  preloadDungeonAssets();
+  beginPreload();
+} else setTimeout(beginPreload, 1200);
 // 완전 최초 접속(저장본 없음 · 기존 설정 없음): 바로 훈련장 전투 튜토리얼로 시작해 완료 후 로비 고스트 가이드로 이어진다
 if (isFreshStart && !settings.onboardingDone && profile.runs === 0 && params.get('class') === null) {
   showPatchOnLobby = false;

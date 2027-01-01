@@ -646,10 +646,48 @@ function loadFloor(state: GameState, floor: number): void {
   initPhases(state);
   placeTerrain(state);
   placeGoal(state);
+  coolPaths(state);
   if (state.run?.mutator === 'dark') state.doused = torchesOf(state).map((_, k) => k);
   revealByMapTable(state);
   revealAround(state);
   updateSeen(state);
+}
+
+/** 심연: 구덩이 · 폭발통과 함께 길을 막는 용암은 식혀 둔다. 어느 자리든 용암을 밟지 않고 갈 수 있다 (v9.3) */
+function coolPaths(state: GameState): void {
+  state.cooled = undefined;
+  if (state.dungeonTheme !== 'inferno') return;
+  const W = state.width;
+  const n = W * state.height;
+  const lava = (i: number): boolean => isInfernoLavaTile(state, i % W, Math.floor(i / W));
+  const from = new Int32Array(n).fill(-2);
+  const hot = new Uint8Array(n);
+  const start = state.hero.y * W + state.hero.x;
+  from[start] = -1;
+  // 용암을 가장 적게 밟는 길을 안쪽부터 넓혀 간다
+  let now = [start];
+  const cooled = new Set<number>();
+  while (now.length > 0) {
+    const later: number[] = [];
+    for (let k = 0; k < now.length; k++) {
+      const i = now[k];
+      for (const j of [i - 1, i + 1, i - W, i + W]) {
+        if (j < 0 || j >= n || from[j] !== -2 || isBlockingTile(state.tiles[j]) || solidGround(state.ground?.[j] ?? 0)) continue;
+        from[j] = i;
+        hot[j] = hot[i];
+        if (lava(j)) {
+          hot[j]++;
+          later.push(j);
+        } else {
+          now.push(j);
+          // 여기까지 오는 길의 용암을 식힌다
+          if (hot[j] > 0) for (let q = i; q >= 0; q = from[q]) if (lava(q)) cooled.add(q);
+        }
+      }
+    }
+    now = later;
+  }
+  if (cooled.size > 0) state.cooled = [...cooled];
 }
 
 /** (cx, cy) 가까이의 빈 바닥 (다른 영웅 · 몬스터 · 물건과 겹치지 않게) */
@@ -914,6 +952,12 @@ export function isInfernoLavaTile(state: GameState, x: number, y: number): boole
   const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
   const mod = hash % 20;
   if (mod !== 12 && mod !== 14) return false;
+  if (state.cooled?.includes(idx) === true || state.goal?.spots.some((s) => s.x === x && s.y === y) === true) return false;
+  // 좁은 길과 문 앞은 비워 둔다: 용암은 언제나 돌아서 갈 수 있다 (v9.3)
+  const room = state.roomOf[idx];
+  if (room < 0) return false;
+  const W = state.width;
+  for (const j of [idx - 1, idx + 1, idx - W, idx + W]) if (state.tiles[j] !== TILE_WALL && state.roomOf[j] !== room) return false;
   if (state.exits.some((e) => e.x === x && e.y === y)) return false;
   if (state.containers.some((c) => c.x === x && c.y === y)) return false;
   if (state.sites.some((s) => s.x === x && s.y === y)) return false;
@@ -1178,9 +1222,12 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
       t.facing = cmd.dir;
       break;
     case 'move': {
+      const faced = t.facing === cmd.dir;
       if (cmd.keep !== true) t.facing = cmd.dir;
       const [dx, dy] = DIRS[cmd.dir];
       if (monsterAt(state, h.x + dx, h.y + dy) !== undefined) {
+        // 다른 쪽을 보고 있었다: 먼저 돌아서기만 한다 (시간은 흐르지 않는다)
+        if (!faced && state.duel === undefined) break;
         // 옆걸음 · 뒷걸음으로는 공격하지 않는다
         if (cmd.keep === true && cmd.dir !== t.facing) break;
         // 몬스터 쪽으로 걸으면 공격

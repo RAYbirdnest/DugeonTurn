@@ -457,7 +457,7 @@ export const SKILLS: Record<SkillId, HeroSkillDef> = {
   dgClone: { name: '그림자 분신', cd: 100, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'clone', noHit: true, desc: '4턴 동안 상대 공격 1번을 분신이 대신 맞는다' },
   dgSwitch: { name: '바꿔치기', cd: 70, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'switch', noHit: true, desc: '쿨타임 없이 즉시 무기를 바꾸고, 다음 공격은 확정 치명타' },
   dgPickStrike: { name: '소매치기 일격', cd: 80, minRange: 1, maxRange: 1, powerPct: 100, poise: 8, distanceDelta: 0, pierceFollowersPct: 0, special: 'pickStrike', desc: '맞히면서 상대가 가진 보물 하나를 훔친다 (전투당 1번)' },
-  dgThroat: { name: '목 긋기', cd: 80, minRange: 1, maxRange: 1, powerPct: 300, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'throat', interrupt: true, desc: '공격을 예고한 적에게만. 3칸 안에서 등 뒤로 파고들어 끊고 300%' },
+  dgThroat: { name: '배후 습격', cd: 80, minRange: 1, maxRange: 1, powerPct: 300, poise: 30, distanceDelta: 0, pierceFollowersPct: 0, special: 'throat', interrupt: true, desc: '공격을 예고한 적에게만. 3칸 안에서 등 뒤로 파고들어 끊고 300%' },
   dgSmoke: { name: '연막탄', cd: 120, minRange: 1, maxRange: 3, powerPct: 0, poise: 0, distanceDelta: 0, pierceFollowersPct: 0, special: 'smoke', noHit: true, desc: '눈앞의 적 모두가 5턴 동안 나를 놓친다 (때리면 다시 알아챈다)' },
   dgDanse: { name: '죽음의 무도', cd: 120, minRange: 1, maxRange: 1, powerPct: 100, poise: 20, distanceDelta: 0, pierceFollowersPct: 0, special: 'danse', desc: '이번 전투에서 쓴 스킬 하나마다 피해 +30%' },
   bwFocus: { name: '숨 고르기 조준', cd: 40, minRange: 1, maxRange: 3, powerPct: 130, poise: 6, distanceDelta: 0, pierceFollowersPct: 0, special: 'focus', desc: '집중 1 (최대 5). 집중 5가 되면 다음 공격 확정 치명타' },
