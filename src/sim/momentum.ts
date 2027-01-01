@@ -31,7 +31,12 @@ export const momentumStart = (h: Hero): number => (has(h, 'boil') ? 4 : MOMENTUM
 export const momentumOf = (h: Hero): number => h.momentum ?? momentumStart(h);
 
 /** 쉬는 시간에 견줘 쓸모가 큰 기술은 따로 매긴다 (자리를 옮기며 치거나 오래 묶는 것) */
-const COST: Partial<Record<SkillId, number>> = { shadowStab: 2, backstepShot: 3, snareArrow: 2, advFirstAid: 1, advPebble: 1 };
+const COST: Partial<Record<SkillId, number>> = { shadowStab: 2, backstepShot: 3, snareArrow: 2, advFirstAid: 1, advPebble: 1, hunterMark: 1, bwHawkEye: 1, mgMirror: 1, mgFrenzy: 2, mgCurseShift: 1, mgRewind: 2, timeWarp: 1, mgDetonate: 3 };
+
+/** 준비 스킬 (v9.5): 때리지 않고 몸이나 바닥을 갖추는 기술은 시간이 흐르지 않는다 (한 턴에 한 번). 기세와 쿨타임은 그대로 든다 */
+const QUICK: ReadonlySet<SkillId> = new Set<SkillId>(['swParryStance', 'swDuel', 'axBloodOath', 'axRoar', 'dgWeakSpot', 'dgClone', 'dgSwitch', 'hunterMark', 'bwTrap', 'bwHawkEye', 'arcaneShield', 'timeWarp', 'mgMirror', 'mgFrenzy', 'mgCurseShift', 'mgMine', 'mgRewind']);
+export const isQuick = (state: GameState, id: SkillId): boolean => hasMomentum(state) && QUICK.has(id);
+export const quickSkill = (id: SkillId): boolean => QUICK.has(id);
 
 /** 스킬이 쓰는 기세: 오래 쉬어야 하는 큰 기술일수록 많이 든다. 때리지 않는 가벼운 기술과 상대의 기술을 끊는 기술은 싸다 */
 export function skillCost(id: SkillId): number {
@@ -49,8 +54,8 @@ export function costNow(state: GameState, id: SkillId, spell: boolean): number {
 /** 가득 찬 기세로 쓰면 강해지는 스킬 (때리는 것만) */
 export const bursts = (state: GameState, id: SkillId): boolean => hasMomentum(state) && SKILLS[id].noHit !== true && SKILLS[id].powerPct > 0 && momentumOf(state.hero) >= MOMENTUM_MAX;
 
-/** 목록에 적는 값: 「기세 2 · 쿨 3턴」 */
-export const costText = (id: SkillId): string => `기세 ${skillCost(id)} · 쿨 ${Math.ceil((SKILLS[id].cd * MOMENTUM_CD_PCT) / 1000)}턴`;
+/** 목록에 적는 값: 「기세 2 · 쿨 3턴」 · 준비 스킬은 「기세 1 · 즉시 · 쿨 5턴」 */
+export const costText = (id: SkillId): string => `기세 ${skillCost(id)}${QUICK.has(id) ? ' · 즉시' : ''} · 쿨 ${Math.ceil((SKILLS[id].cd * MOMENTUM_CD_PCT) / 1000)}턴`;
 
 /** 맹약 「넘치는 힘」: 넘친 한 칸마다 둘레에 주는 피해 (무기 피해의 %) */
 const SPILL_PCT = 45;

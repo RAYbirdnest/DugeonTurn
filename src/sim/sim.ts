@@ -4,6 +4,7 @@ import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from '
 import { clearPacts, has, offerAll, offerPact, takePact } from './pacts';
 import { deed } from './deeds';
 import { flushPacts, awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
+import { isQuick } from './momentum';
 import { GAUGE_MAX, GOLD_POUCH_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
 import { debuffHero, equippedClassSkill, hurtHero, selectSpell, slowedFill, startEncounter, trySwap, turnFight, turnFightEnd, useItem } from './combat';
@@ -1355,6 +1356,12 @@ export function turnCmd(state: GameState, cmd: Cmd): 'none' | 'free' | 'spent' |
       state.events.push({ type: 'perk', text: '빠른 심장! 시간이 흐르지 않았다' });
       return 'bonus';
     }
+  }
+  // 준비 스킬은 시간이 흐르지 않는다 (한 턴에 한 번)
+  const used = state.turn?.cast?.id;
+  if (spent && used !== undefined && isQuick(state, used as SkillId) && t.quickAt !== t.n && !isOver(state)) {
+    t.quickAt = t.n;
+    return 'bonus';
   }
   if (spent && t.bonus >= GAUGE_MAX && t.fighting && !isOver(state)) {
     // 추가 행동: 세상은 멈춰 있고 한 번 더 움직인다

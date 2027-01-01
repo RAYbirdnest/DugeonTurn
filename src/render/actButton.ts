@@ -26,6 +26,8 @@ export interface ActOpts {
   off?: boolean;
   /** 스킬에 드는 기세 · 지금 가진 기세 · 가득 차서 폭발한다 (v9.0) */
   cost?: { need: number; have: number; burst: boolean };
+  /** 준비 스킬: 쓰고도 시간이 흐르지 않는다 (v9.5) */
+  fast?: boolean;
   /** 둘레를 밝히는 빛깔 */
   ring?: string;
   /** 방금 다시 쓸 수 있게 됐다 1 → 0 */
@@ -198,7 +200,10 @@ export function actButton(ctx: Ctx, r: Rect, o: ActOpts): void {
   }
   if (o.cost !== undefined) drawCost(ctx, r.x + r.w - 4, r.y + 4, o.cost.need, o.cost.have, Math.max(3.4, Math.min(5, r.h * 0.07)), o.cost.burst);
   if (o.count !== undefined) chip(ctx, o.count, r.x + r.w - 4, r.y + 4, 'right', off ? '#b0a080' : '#fff0c4', r.h);
-  if (!UI.touch && o.key !== undefined && o.key !== '') chip(ctx, o.key, r.x + 4, r.y + 4, 'left', T.goldHi, r.h);
+  const keyed = !UI.touch && o.key !== undefined && o.key !== '';
+  if (keyed) chip(ctx, o.key ?? '', r.x + 4, r.y + 4, 'left', T.goldHi, r.h);
+  // 준비 스킬: 시간이 흐르지 않는다
+  if (o.fast === true && cd <= 0) chip(ctx, '즉시', r.x + 4, r.y + 4 + (keyed ? fontPx(10, Math.max(8, Math.floor(r.h * 0.2))) + 6 : 0), 'left', short ? '#7d98a0' : '#9fe8ff', r.h);
   ctx.restore();
   if (!off) pressFx(ctx, r, RAD);
 }
