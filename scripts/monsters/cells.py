@@ -20,7 +20,7 @@ VIEWS = ('side', 'back', 'attack')
 BLUE = {'boltGuard', 'banshee', 'hollowArmor', 'doomRinger'}
 # 촛불처럼 둘레로 번진 빛이 있는 몬스터
 GLOW = {'candleMaid'}
-# 칸마다 맞춘 값: k 크기 · cx 몸의 가운데 · foot 발바닥 (조각 안의 자리). 없으면 k=.966
+# 칸마다 맞춘 값: k 크기 · cx 몸의 가운데 · foot 발바닥 (조각 안의 자리) · base 발이 놓일 높이 (떠 있는 몬스터). 없으면 k=.966, 네 줄짜리는 1.087
 FIT = {
     'cursedKnight_side': {'k': .9}, 'cursedKnight_back': {'k': .91}, 'cursedKnight_attack': {'k': .9},
     'boltGuard_side': {'k': .912}, 'boltGuard_back': {'k': .912}, 'boltGuard_attack': {'k': .915},
@@ -32,9 +32,12 @@ FIT = {
     'magmaGolem_side': {'k': .95}, 'magmaGolem_back': {'k': .935}, 'magmaGolem_attack': {'k': .95},
     **{f'{k}_{v}': {'k': 1.087} for k in ('ashShaman', 'chainWarden', 'doomRinger', 'abyssDemon') for v in ('side', 'back', 'attack')},
     'abyssDemon_side': {'k': 1.05}, 'abyssDemon_attack': {'k': 1.16}, 'chainWarden_attack': {'k': 1.11},
+    'bloodBat_side': {'base': 418}, 'bloodBat_back': {'base': 419}, 'bloodBat_attack': {'k': 1.19, 'base': 446},
+    'emberWisp_side': {'k': 1.0}, 'emberWisp_back': {'k': 1.07}, 'emberWisp_attack': {'k': .96},
+    'duchessIsolde_side': {'k': 1.07}, 'boneKing_side': {'k': 1.09},
     'ashHusk_side': {'k': .92}, 'ashHusk_back': {'k': .915}, 'ashHusk_attack': {'k': .94},
 }
 # 옅은 잿빛으로 그려진 뒤쪽 다리와 꼬리의 자리 (512 칸 안)
 DUSK = {'chainWarden_attack': [(185, 370, 262, 465)], 'hellhound_attack': [(200, 300, 330, 495), (365, 150, 452, 262)]}
 # 앞모습과 색을 맞춘다: gray 붉은 살갗에 섞을 잿빛 · dark 어둡게 · warm 갑옷의 빛깔
-TONE = {'abyssDemon': {'gray': .22, 'dark': .8, 'warm': (1.05, .97, .86)}}
+TONE = {'warlordAskar_attack': {'gray': .05, 'dark': .92, 'warm': (.84, .82, .8)}, 'abyssDemon': {'gray': .22, 'dark': .8, 'warm': (1.05, .97, .86)}}
