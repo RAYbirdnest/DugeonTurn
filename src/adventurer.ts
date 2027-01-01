@@ -21,17 +21,24 @@ export const ADV_STARTER: { equip: Partial<Record<EquipSlot, string>>; supplies:
 
 /** 처음 무기 계열 고르기 순서와 이름 (v1.0) */
 export const ADV_FAMILY_CHOICES: readonly { family: ClassId; label: string; sub: string }[] = [
-  { family: 'warrior', label: '검', sub: '롱소드 · 막고 버티는 방식 (전사)' },
-  { family: 'barbarian', label: '도끼', sub: '그레이트액스 · 묵직한 일격 (바바리안)' },
-  { family: 'rogue', label: '단검', sub: '단검 · 빠른 연타와 독 (도적)' },
-  { family: 'ranger', label: '활', sub: '숏보우 · 거리를 두고 쏘기 (레인저)' },
-  { family: 'mage', label: '마법 무기', sub: '지팡이 · 별자리 주문 (마법사)' },
+  { family: 'warrior', label: '검', sub: '롱소드와 원형 방패 · 막고 버티기' },
+  { family: 'barbarian', label: '도끼', sub: '양손 전투도끼 · 묵직하게 둘레를 휩쓸기' },
+  { family: 'rogue', label: '단검', sub: '단검과 가죽옷 · 빠른 연타와 독, 기습에 강함' },
+  { family: 'ranger', label: '활', sub: '단궁 · 거리를 두고 쏘기' },
+  { family: 'mage', label: '마법 무기', sub: '지팡이 · 멀리서 주문 쓰기' },
 ];
 
-/** 처음 무기 계열에 맞춘 기본 장비 (무기 하나 + 천 옷) */
+/** 계열마다 더 주는 것 (v9.7): 붙어서 싸우는 검과 단검은 시작이 다른 무기보다 두 배쯤 위험했다 */
+const ADV_STARTER_EXTRA: Partial<Record<ClassId, { equip: Partial<Record<EquipSlot, string>>; potion: number }>> = {
+  warrior: { equip: { sub: 'roundShield' }, potion: 3 },
+  rogue: { equip: { chest: 'leatherArmor', legs: 'leatherPants' }, potion: 4 },
+};
+
+/** 처음 무기 계열에 맞춘 기본 장비 (무기 + 옷) */
 export function advStarterKit(family: ClassId): { equip: Partial<Record<EquipSlot, string>>; supplies: Readonly<Record<string, number>> } {
   const main = CLASSES[family].starter.main ?? ADV_STARTER.equip.main;
-  return { equip: { ...ADV_STARTER.equip, main }, supplies: ADV_STARTER.supplies };
+  const extra = ADV_STARTER_EXTRA[family];
+  return { equip: { ...ADV_STARTER.equip, main, ...extra?.equip }, supplies: extra === undefined ? ADV_STARTER.supplies : { ...ADV_STARTER.supplies, potion: extra.potion } };
 }
 
 export interface AdventurerSave {

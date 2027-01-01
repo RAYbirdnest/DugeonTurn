@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 31d54aa (v9.6.1). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 55개 · 22011줄
+# neon-context-01-sim.txt · 코드 기준 커밋 6b5ed66 (v9.7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 55개 · 22041줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -8510,7 +8510,7 @@ export const BOONS: readonly { id: BoonId; name: string; desc: string }[] = [
   { id: 'loot', name: '금고의 상자', desc: '좋은 장비가 든 상자가 곁에 나타난다' },
   { id: 'power', name: '새로운 맹약', desc: '맹약 셋 가운데 하나를 더 맺는다' },
   { id: 'heal', name: '생명의 샘', desc: '체력을 60% 회복하고 회복 물약 2개를 얻는다' },
-  { id: 'exit', name: '지름길', desc: '곁에 탈출구가 열린다. 이번 페이즈가 끝나면 닫힌다' },
+  { id: 'exit', name: '지름길', desc: '곁에 탈출구가 열린다. 위쪽의 안개 시간이 다 되면 닫힌다' },
 ];
 
 const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
@@ -8826,7 +8826,7 @@ export function takeBoon(state: GameState, id: BoonId): void {
     return;
   }
   state.exits.push({ id: state.nextExitId++, x: p.x, y: p.y, open: true, phaseIdx: state.phaseIdx, fixed: false, hintX: p.x, hintY: p.y });
-  state.events.push({ type: 'item', text: '곁에 탈출구가 열렸다. 이번 페이즈가 끝나면 닫힌다' });
+  state.events.push({ type: 'item', text: '곁에 탈출구가 열렸다. 위쪽의 안개 시간이 다 되면 닫힌다' });
 }
 
 
@@ -13149,7 +13149,7 @@ export const ADV_PERKS: readonly PerkDef[] = [
   advPerk('dungeon', 'ap_cartographer', '지도 제작자', 2, '이번 판에 들어선 방 10개마다 주는 피해 +3%', { cartographerPct: 3 }),
   advPerk('dungeon', 'ap_grave_robber', '도굴꾼', 4, '상자를 처음 열 때 15% 확률로 봉인된 서적이 하나 더 들어 있다', { graveRobPct: 15 }),
   advPerk('dungeon', 'ap_last_escape', '마지막 탈출', 6, '탈출 준비 중에 받는 피해 -50%', { lastEscapePct: 50 }),
-  advPerk('dungeon', 'ap_collapse_dash', '붕괴 질주', 8, '마지막 페이즈(붕괴)가 시작되면 세 걸음마다 한 걸음은 시간이 흐르지 않는다 (적도 안개도 멈춰 있다)', { collapseDashPct: 30 }),
+  advPerk('dungeon', 'ap_collapse_dash', '붕괴 질주', 8, '안개의 마지막 단계가 시작되면 세 걸음마다 한 걸음은 시간이 흐르지 않는다 (적도 안개도 멈춰 있다)', { collapseDashPct: 30 }),
   advPerk('dungeon', 'ap_quiet_step', '조용한 발', 10, '깨어난 몬스터가 한 턴 늦게 나를 알아챈다', { quietStep: 1 }),
   advPerk('dungeon', 'ap_treasure_sense', '보물 감각', 12, '지도에 아직 안 연 보물 상자가 보인다 (안 가 본 방도)', { treasureSense: 1 }),
   advPerk('dungeon', 'ap_corpse_loot', '시체 뒤지기', 14, '몬스터 시체·쓰러진 모험가 짐을 처음 열 때 물건이 하나 더 나온다', { corpseLoot: 1 }),
@@ -13255,7 +13255,7 @@ export function runXpReward(runXp: number, escaped: boolean): number {
 }
 
 
-===== FILE: src/sim/phases.ts (453줄) =====
+===== FILE: src/sim/phases.ts (469줄) =====
 // 4페이즈 저주의 안개 (원형 자기장). 전투 중에도 시간은 흐른다.
 // 1페이즈는 탐험 시간(탈출구 없음), 2페이즈 초반에 첫 탈출구가 열리고, 페이즈가 진행될수록 원형 안개가 중심으로 좁혀 온다.
 // 고정 탈출구를 제외한 랜덤 탈출구는 항상 저주의 안개 안쪽(안전 구역)에서만 생성된다.
@@ -13352,6 +13352,22 @@ export function openExitAt(state: GameState, x: number, y: number): Exit | undef
 
 export function phaseRemainingTicks(state: GameState): number {
   return Math.max(0, state.phaseEndTick - state.tick);
+}
+
+/** 다음 탈출구까지 남은 틱 (v9.7). 0: 아는 탈출구가 열려 있다, -1: 더는 열리지 않는다. 숨은 탈출구는 찾은 뒤에만 센다 */
+export function ticksToExit(state: GameState): number {
+  const known = state.exits.filter((e) => !e.fixed || state.explored[e.y * state.width + e.x] !== 0);
+  if (known.some((e) => e.open)) return 0;
+  if (state.collapsedAll) return -1;
+  if (state.nextExitTick >= 0) return Math.max(0, state.nextExitTick - state.tick);
+  if (known.length > 0 && state.phaseIdx < FIXED_EXIT_PHASE) return phaseRemainingTicks(state);
+  let at = state.phaseEndTick;
+  for (let i = state.phaseIdx + 1; i < state.phaseLengths.length; i++) {
+    const p = EXIT_OPEN_PCT[i] ?? 0;
+    if (p >= 0) return Math.max(0, at + Math.floor((state.phaseLengths[i] * p) / 100) - state.tick);
+    at += state.phaseLengths[i];
+  }
+  return -1;
 }
 
 export function isLastPhase(state: GameState): boolean {
@@ -13549,7 +13565,7 @@ function advancePhase(state: GameState): void {
   }
   const pctAt = EXIT_OPEN_PCT[state.phaseIdx] ?? 0;
   const note = pctAt > 0 ? ` · ${Math.round((state.phaseLengths[state.phaseIdx] * pctAt * TICK_MS) / 100 / 1000)}초 뒤 탈출구가 열린다` : '';
-  log(state, 'phase', `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} 시작${note}`);
+  log(state, 'phase', `안개 ${state.phaseIdx + 1}단계 (모두 ${state.phaseLengths.length}단계)${note}`);
   // 숨은 고정 탈출구가 열린다
   if (state.phaseIdx === FIXED_EXIT_PHASE) {
     for (const e of state.exits) if (e.fixed) e.open = true;
@@ -15643,7 +15659,7 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
 }
 
 
-===== FILE: src/sim/sim.ts (1380줄) =====
+===== FILE: src/sim/sim.ts (1382줄) =====
 import { stepRooms } from './rooms';
 import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
@@ -15901,9 +15917,10 @@ export function grantStarterSupplies(
   };
   for (const slot of ['bag' as const, ...EQUIP_SLOTS.filter((x) => x !== 'bag' && x !== 'pouch')]) {
     const base = cls.starter[slot];
-    if (base === undefined) continue;
+    // 이미 입은 자리는 건너뛴다: 똑같은 옷과 무기가 첫 출정 가방을 2/3나 채웠다 (v9.7)
+    if (base === undefined || state.equipment[slot] !== null) continue;
     const it = makeItem(state, base);
-    if (state.equipment[slot] === null && slotsForItem(state, it).includes(slot)) {
+    if (slotsForItem(state, it).includes(slot)) {
       state.equipment[slot] = it;
       equipped++;
     } else if (placeInBag(state, it)) {
@@ -16140,6 +16157,7 @@ export function createTraining(opts: {
   });
   state.training = true;
   state.trainingPassive = false;
+  state.trainingDodge = false;
   // v3.0: 훈련장도 턴제. 가장 넓은 방 하나만 남기고 가운데에 허수아비를 세운다
   state.phase = 'explore';
   state.encounter = null;
@@ -16241,7 +16259,7 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
   state.events.length = 0;
   const first = firstExitTick(state);
   const at = first < 0 ? '' : state.turn !== undefined ? ` · 첫 탈출구는 ${Math.ceil(first / TURN_TICKS)}턴에 열린다` : ` · 첫 탈출구는 ${Math.floor((first * TICK_MS) / 60000)}분 ${Math.floor(((first * TICK_MS) / 1000) % 60)}초에 열린다`;
-  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다. 페이즈 1/${state.phaseLengths.length}${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
+  state.events.push({ type: 'phase', text: `${THEME_LABEL[dungeonTheme]} · ${DIFFICULTY_LABEL[difficulty]} 던전에 들어섰다${at} · 골드 주머니 지급 (최대 ${GOLD_POUCH_MAX}G)` });
   if (state.run !== undefined && state.run.mutator !== 'none') {
     const mu = MUTATORS[state.run.mutator];
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
@@ -19329,7 +19347,7 @@ export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
 }
 
 
-===== FILE: src/sim/turn.ts (1177줄) =====
+===== FILE: src/sim/turn.ts (1187줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
@@ -19420,6 +19438,12 @@ export function turnSkillId(state: GameState, action: TurnAction): SkillId | und
 function oldDistance(state: GameState, m: Monster): number {
   const d = cheb(m.x, m.y, state.hero.x, state.hero.y);
   return d <= 1 ? 1 : d <= 3 ? 2 : 3;
+}
+
+/** 지금 자리에서 한 걸음이면 이 칸들을 벗어날 수 있나 */
+function canStepOut(state: GameState, tiles: readonly number[]): boolean {
+  const h = state.hero;
+  return [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([dx, dy]) => freeTile(state, h.x + dx, h.y + dy) && !tiles.includes((h.y + dy) * state.width + h.x + dx));
 }
 
 export function freeTile(state: GameState, x: number, y: number): boolean {
@@ -20243,6 +20267,10 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       }
       const tiles = windTiles(state, m, s.check === 'swap' ? 'parry' : s.check, reach, boss);
       if (tiles.length === 0) continue;
+      if (state.trainingDodge === true && !canStepOut(state, tiles)) {
+        m.skillCds[i] = 0;
+        continue;
+      }
       t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(boss && BOSS_SHOVES[s.name] !== undefined ? { shove: BOSS_SHOVES[s.name] } : SHOVERS.has(m.kind) && (reach === 1 || d <= 1) ? { shove: def.named !== undefined ? 2 : 1 } : {}), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
       m.castingCheckId = 1;
       state.events.push({ type: 'warn', text: `${josa(def.name, '이', '가')} ${josa(s.name, '을', '를')} 준비한다` });
@@ -20508,7 +20536,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1292줄) =====
+===== FILE: src/sim/types.ts (1294줄) =====
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { PactHue, PactId } from './pacts';
@@ -21637,6 +21665,8 @@ export interface GameState {
   training?: boolean;
   /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */
   trainingPassive?: boolean;
+  /** 튜토리얼 「피하기」(v9.7): 한 걸음으로 벗어날 수 있는 공격만 한다 */
+  trainingDodge?: boolean;
   /** 수련 (lessons.ts, v9.6): 진짜 던전 규칙으로 도는 연습 방 */
   lesson?: boolean;
   /** 턴제 던전 상태 (v3.0, 혼자 하는 던전) */

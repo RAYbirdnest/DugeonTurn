@@ -6,7 +6,7 @@ import { COLLAPSE_WARN_TICKS, EXIT_HINT_RADIUS, TICK_MS, TURN_TICKS, TILE_CRACK,
 import { DIFFICULTY_LABEL } from '../sim/data';
 import { SITE_INFO } from '../sim/sites';
 import { mateViews } from '../sim/party';
-import { isInFog, isLastPhase, phaseRemainingTicks } from '../sim/phases';
+import { isInFog, isLastPhase, phaseRemainingTicks, ticksToExit } from '../sim/phases';
 import type { GameState } from '../sim/types';
 import { knownPlace } from '../walk';
 import { DIR_VEC } from '../sim/shapes';
@@ -22,14 +22,16 @@ function text(ctx: CanvasRenderingContext2D, str: string, x: number, y: number, 
   ctx.fillText(str, x, y);
 }
 
-/** "페이즈 2/4 · 저주의 안개 3:12". 안개 속이거나 30초 이하로 남으면 깜빡인다. 이동·전투 화면 모두 항상 표시 */
+/** 「1층 · 탈출구까지 120턴 · 안개 300턴」(v9.7: 언제 나갈 수 있는지를 먼저 보인다). 안개 속이거나 30턴 이하로 남으면 깜빡인다 */
 export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize: number, state: GameState, realMs: number): void {
   const remain = phaseRemainingTicks(state);
   const inFog = isInFog(state, state.hero.x, state.hero.y);
   const shrinking = state.fog?.shrinking === true;
   const urgent = inFog || remain <= COLLAPSE_WARN_TICKS;
-  const label = isLastPhase(state) ? '완전 잠식까지' : shrinking ? '안개 축소 중' : '저주의 안개';
-  const str = `${state.floor !== undefined ? `${state.floor}층 · ` : ''}페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} · ${label} ${state.turn !== undefined ? `${Math.ceil(remain / TURN_TICKS)}턴` : formatTicks(remain, TICK_MS)}`;
+  const label = isLastPhase(state) ? '안개가 삼키기까지' : shrinking ? '안개 축소 중' : '안개';
+  const toExit = ticksToExit(state);
+  const left = (ticks: number): string => (state.turn !== undefined ? `${Math.ceil(ticks / TURN_TICKS)}턴` : formatTicks(ticks, TICK_MS));
+  const str = [state.floor !== undefined ? `${state.floor}층` : '', toExit === 0 ? '탈출구 열림' : toExit > 0 ? `탈출구까지 ${left(toExit)}` : '', `${label} ${left(remain)}`].filter((x) => x !== '').join(' · ');
   const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
   if (inFog) {
     const a = 0.72 + 0.22 * Math.sin(realMs / 130);

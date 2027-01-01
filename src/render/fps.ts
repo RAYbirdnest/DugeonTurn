@@ -24,7 +24,7 @@ import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_OIL, G_PILLAR, G_PIT, G_
 import { seesMe } from '../sim/stealth';
 import { drawBarrel, drawBell, drawBoot, drawBrazier, drawLever, drawTablet, drawTaper, drawSpike, drawStairs, propImage, propPending } from './props';
 import { defOf } from '../sim/monsters';
-import { isInFog } from '../sim/phases';
+import { isInFog, ticksToExit } from '../sim/phases';
 import { isInfernoLavaTile } from '../sim/sim';
 import { SITE_INFO } from '../sim/sites';
 import { DIR_VEC, finishable, turnSkillId } from '../sim/turn';
@@ -2678,7 +2678,7 @@ export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, sta
   }
   for (const e of state.exits) {
     if ((!e.open && !e.fixed) || !isVisible(state, e.x, e.y)) continue;
-    add(e.x + 0.5, e.y + 0.5, () => drawThing(ctx, c, e.x, e.y, 0.95, getDungeonImage('portal'), { now, lift: 0.02, alpha: e.open ? 1 : 0.35, ...(e.open ? { spin: now / 2400, glow: '#9a6aff' } : {}), label: e.open ? '탈출구' : '봉인된 탈출구 · 2페이즈에 열린다', labelColor: e.open ? '#d8c8ff' : '#c8c0d8' }));
+    add(e.x + 0.5, e.y + 0.5, () => drawThing(ctx, c, e.x, e.y, 0.95, getDungeonImage('portal'), { now, lift: 0.02, alpha: e.open ? 1 : 0.35, ...(e.open ? { spin: now / 2400, glow: '#9a6aff' } : {}), label: e.open ? '탈출구' : `봉인된 탈출구 · ${Math.ceil(ticksToExit(state) / TURN_TICKS)}턴 뒤에 열린다`, labelColor: e.open ? '#d8c8ff' : '#c8c0d8' }));
   }
   const gm = state.goblinMerchant ?? null;
   if (gm !== null && lit(gm.x, gm.y)) add(gm.x + 0.5, gm.y + 0.5, () => drawThing(ctx, c, gm.x, gm.y, 0.8, monsterImage('namedGoblin'), { now, label: '고블린 상인' }));

@@ -3,6 +3,7 @@
 // 아이템은 눌러서(상세·버튼) 다루거나 끌어서 옮긴다. 놓을 자리에 안 맞으면 자동으로 돌려서 맞춘다.
 // 작은 터치 화면: [창고·상자 | 가방·장비 전환] 2패널, 상세는 팝업, 더블탭으로 빠른 이동, 끌 때 미리보기를 손가락 위로 띄운다.
 import { BAG_COLS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS } from '../sim/constants';
+import { DOWN_TURNS } from '../sim/party';
 import {
   accessibleContainer, bagCapacity, bagCount, bagDims, bagDimsOf, SORT_KEYS, SORT_LABEL, SORT_STATS, sortActive, sortStatLabel, sortSummary, stashMaxOfState, type ItemCategory, type SortSpec, EQUIP_SLOT_LABEL, EQUIP_SLOTS, entryDims, autoPlace, gridSize, slotsForItem, usedCells,
 } from '../sim/inventory';
@@ -1290,7 +1291,7 @@ function statTooltipContent(state: GameState, id: StatTipId): { title: string; b
       accent: '#6fe08a',
       lines: [
         `활력 ${st.vit} + 착용 장비 체력 옵션${campHp > 0 ? ` + 은신처·훈련 +${campHp}%` : ''} 합산`,
-        `전투 중 0이 되면 사망(파티는 90초 쓰러짐 상태) · 회복 물약은 최대 체력의 35% 회복`,
+        `0이 되면 사망(파티에서는 쓰러진 채 ${DOWN_TURNS}턴 동안 동료를 기다린다) · 회복 물약은 최대 체력의 35% 회복`,
       ],
     };
   }

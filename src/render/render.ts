@@ -1393,7 +1393,7 @@ function drawMapWorld(ctx: CanvasRenderingContext2D, w: number, h: number, state
       ctx.stroke();
       ctx.restore();
       if (Math.abs(e.x - hero.x) + Math.abs(e.y - hero.y) <= 3) {
-        txt(ctx, '봉인된 탈출구 · 2페이즈에 열린다', cx, cy - ts * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
+        txt(ctx, '봉인된 탈출구 · 아직 열리지 않았다', cx, cy - ts * 0.75, 10, '#c8c0d8', { align: 'center', bold: true, shadow: true });
       }
       continue;
     }
@@ -1586,7 +1586,7 @@ export function drawExplore(ctx: CanvasRenderingContext2D, w: number, h: number,
   drawDownedMateAlert(ctx, w, state, info.realMs);
   if (state.phase === 'downed') drawDownedOverlay(ctx, w, h, state, info);
 
-  const badgeW = UI.compact ? Math.min(260, w * 0.34) : 300;
+  const badgeW = UI.compact ? Math.min(296, w * 0.36) : 340;
   const badge = { x: w / 2 - badgeW / 2 + (UI.compact ? 40 : 0), y: 10, w: badgeW, h: 30 };
   const duel = state.duel !== undefined;
   // 안내 칸이 뜨는 동안에는 이 자리를 내준다

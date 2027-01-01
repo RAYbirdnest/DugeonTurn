@@ -90,6 +90,12 @@ function oldDistance(state: GameState, m: Monster): number {
   return d <= 1 ? 1 : d <= 3 ? 2 : 3;
 }
 
+/** 지금 자리에서 한 걸음이면 이 칸들을 벗어날 수 있나 */
+function canStepOut(state: GameState, tiles: readonly number[]): boolean {
+  const h = state.hero;
+  return [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([dx, dy]) => freeTile(state, h.x + dx, h.y + dy) && !tiles.includes((h.y + dy) * state.width + h.x + dx));
+}
+
 export function freeTile(state: GameState, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return false;
   const i = y * state.width + x;
@@ -911,6 +917,10 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
       }
       const tiles = windTiles(state, m, s.check === 'swap' ? 'parry' : s.check, reach, boss);
       if (tiles.length === 0) continue;
+      if (state.trainingDodge === true && !canStepOut(state, tiles)) {
+        m.skillCds[i] = 0;
+        continue;
+      }
       t.winds.push({ monsterId: m.id, tiles, name: s.name, damage: s.damage, debuff: s.debuff, check: s.check, delay: 0, aimed: tiles.includes(h.y * state.width + h.x), ...(boss && BOSS_SHOVES[s.name] !== undefined ? { shove: BOSS_SHOVES[s.name] } : SHOVERS.has(m.kind) && (reach === 1 || d <= 1) ? { shove: def.named !== undefined ? 2 : 1 } : {}), ...(role === 'web' && s.check === 'swipe' ? { web: true } : {}), ...aimAt(state) });
       m.castingCheckId = 1;
       state.events.push({ type: 'warn', text: `${josa(def.name, '이', '가')} ${josa(s.name, '을', '를')} 준비한다` });

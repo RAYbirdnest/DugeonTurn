@@ -65,7 +65,7 @@ export const BOONS: readonly { id: BoonId; name: string; desc: string }[] = [
   { id: 'loot', name: '금고의 상자', desc: '좋은 장비가 든 상자가 곁에 나타난다' },
   { id: 'power', name: '새로운 맹약', desc: '맹약 셋 가운데 하나를 더 맺는다' },
   { id: 'heal', name: '생명의 샘', desc: '체력을 60% 회복하고 회복 물약 2개를 얻는다' },
-  { id: 'exit', name: '지름길', desc: '곁에 탈출구가 열린다. 이번 페이즈가 끝나면 닫힌다' },
+  { id: 'exit', name: '지름길', desc: '곁에 탈출구가 열린다. 위쪽의 안개 시간이 다 되면 닫힌다' },
 ];
 
 const cheb = (ax: number, ay: number, bx: number, by: number): number => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
@@ -381,5 +381,5 @@ export function takeBoon(state: GameState, id: BoonId): void {
     return;
   }
   state.exits.push({ id: state.nextExitId++, x: p.x, y: p.y, open: true, phaseIdx: state.phaseIdx, fixed: false, hintX: p.x, hintY: p.y });
-  state.events.push({ type: 'item', text: '곁에 탈출구가 열렸다. 이번 페이즈가 끝나면 닫힌다' });
+  state.events.push({ type: 'item', text: '곁에 탈출구가 열렸다. 위쪽의 안개 시간이 다 되면 닫힌다' });
 }

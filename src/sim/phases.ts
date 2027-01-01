@@ -96,6 +96,22 @@ export function phaseRemainingTicks(state: GameState): number {
   return Math.max(0, state.phaseEndTick - state.tick);
 }
 
+/** 다음 탈출구까지 남은 틱 (v9.7). 0: 아는 탈출구가 열려 있다, -1: 더는 열리지 않는다. 숨은 탈출구는 찾은 뒤에만 센다 */
+export function ticksToExit(state: GameState): number {
+  const known = state.exits.filter((e) => !e.fixed || state.explored[e.y * state.width + e.x] !== 0);
+  if (known.some((e) => e.open)) return 0;
+  if (state.collapsedAll) return -1;
+  if (state.nextExitTick >= 0) return Math.max(0, state.nextExitTick - state.tick);
+  if (known.length > 0 && state.phaseIdx < FIXED_EXIT_PHASE) return phaseRemainingTicks(state);
+  let at = state.phaseEndTick;
+  for (let i = state.phaseIdx + 1; i < state.phaseLengths.length; i++) {
+    const p = EXIT_OPEN_PCT[i] ?? 0;
+    if (p >= 0) return Math.max(0, at + Math.floor((state.phaseLengths[i] * p) / 100) - state.tick);
+    at += state.phaseLengths[i];
+  }
+  return -1;
+}
+
 export function isLastPhase(state: GameState): boolean {
   return state.phaseIdx >= state.phaseLengths.length - 1;
 }
@@ -291,7 +307,7 @@ function advancePhase(state: GameState): void {
   }
   const pctAt = EXIT_OPEN_PCT[state.phaseIdx] ?? 0;
   const note = pctAt > 0 ? ` · ${Math.round((state.phaseLengths[state.phaseIdx] * pctAt * TICK_MS) / 100 / 1000)}초 뒤 탈출구가 열린다` : '';
-  log(state, 'phase', `페이즈 ${state.phaseIdx + 1}/${state.phaseLengths.length} 시작${note}`);
+  log(state, 'phase', `안개 ${state.phaseIdx + 1}단계 (모두 ${state.phaseLengths.length}단계)${note}`);
   // 숨은 고정 탈출구가 열린다
   if (state.phaseIdx === FIXED_EXIT_PHASE) {
     for (const e of state.exits) if (e.fixed) e.open = true;

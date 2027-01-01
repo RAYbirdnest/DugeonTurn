@@ -1126,6 +1126,8 @@ export interface GameState {
   training?: boolean;
   /** 훈련장 딜 체크 모드: true면 허수아비가 공격 패턴을 쓰지 않고 가만히 서 있는다 */
   trainingPassive?: boolean;
+  /** 튜토리얼 「피하기」(v9.7): 한 걸음으로 벗어날 수 있는 공격만 한다 */
+  trainingDodge?: boolean;
   /** 수련 (lessons.ts, v9.6): 진짜 던전 규칙으로 도는 연습 방 */
   lesson?: boolean;
   /** 턴제 던전 상태 (v3.0, 혼자 하는 던전) */
