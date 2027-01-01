@@ -58,7 +58,7 @@ export const WEAPON_SHAPES: Readonly<Record<WeaponId, WeaponShape>> = {
   // 활
   shortbow: { kind: 'spread', r: 4, n: 2, power: 88, tag: '4칸 안에 화살 두 발 (한 발에 88%). 적이 하나면 두 발 다 맞는다' },
   recurveBow: { kind: 'chain', r: 5, n: 2, rest: 75, tag: '5칸 안의 적을 맞히고, 튕겨서 곁의 적 하나를 더 맞힌다 (75%)' },
-  longbow: { kind: 'one', r: 7, far: [4, 45], near: 70, tag: '7칸 안의 적 하나. 4칸 넘게 떨어지면 피해 +45%, 바로 옆이면 -30%' },
+  longbow: { kind: 'one', r: 7, far: [4, 15], near: 70, tag: '7칸 안의 적 하나. 4칸 넘게 떨어지면 피해 +15%, 바로 옆이면 -30%' },
   crossbow: { kind: 'line', r: 5, power: 190, rest: 80, load: true, tag: '직선 5칸을 꿰뚫는다 (190%). 쏜 뒤에는 장전해야 한다 (걷거나 막으면 저절로)' },
   bossVladBow: { kind: 'line', r: 6, rest: 85, tag: '직선 6칸을 꿰뚫는다 (뒤쪽 적은 85%)' },
   // 마법

@@ -9,6 +9,7 @@ import { roleOf } from '../sim/roles';
 import { inStance, isUnder } from '../sim/tricks';
 import { drawGoal } from './goalArt';
 import { shieldUp } from '../sim/combat';
+import { FAR_SHOT, wideShield } from '../sim/reach';
 import { isBlockingTile, TILE_CRACK, TILE_DOOR, TILE_WALL, TURN_TICKS } from '../sim/constants';
 import { SKILLS, WEAPONS, type WeaponId } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
@@ -1829,6 +1830,12 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
   } else if (m.flee !== undefined) {
     label = '달아난다!';
     color = '#8ff0a8';
+  } else if (m.duck !== undefined && m.duck >= (state.turn?.n ?? 0) && state.hero.classId === 'ranger') {
+    label = '웅크림 · 화살 피해 절반';
+    color = '#9fd0ff';
+  } else if (state.hero.classId === 'ranger' && Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) >= FAR_SHOT && state.duel === undefined && wideShield(m, state.hero)) {
+    label = '큰 방패 · 화살 피해 절반';
+    color = '#9fd0ff';
   } else if (shieldUp(state, m)) {
     label = '방패 (정면 막음)';
     color = '#9fd0ff';

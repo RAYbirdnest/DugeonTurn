@@ -836,7 +836,26 @@ export function castItems(v: CastView, now: number): { z: number; draw: (ctx: Ct
   for (const b of bursts) {
     const [x, y] = xy(b.at, v.width);
     const u = b.t / 620;
-    if (b.kind === 'pact' && u < 1) add(x, y, 1.5, (ctx, p) => blow(ctx, p, u, b.hue === 'force' ? 0.1 : 0.45, HUE[b.hue ?? 'force'], b.at, b.hue === 'fire'), 0.4);
+    if (b.kind === 'toss') {
+      // 걷어 낸 몸이 포물선을 그리며 날아간다
+      const k = cl(b.t / 380);
+      if (b.t > 470 || b.from === undefined) continue;
+      const [sx, sy] = xy(b.from, v.width);
+      add(sx + (x - sx) * k, sy + (y - sy) * k, 0.6, (ctx, p) => {
+        const r = p.unit * (0.17 + 0.05 * Math.sin(b.t / 30));
+        const cy = lift(p, 0.3 + 0.75 * Math.sin(Math.PI * k));
+        const g = ctx.createRadialGradient(p.x - r * 0.3, cy - r * 0.35, r * 0.1, p.x, cy, r);
+        g.addColorStop(0, '#fff0b0');
+        g.addColorStop(0.45, '#f0a030');
+        g.addColorStop(1, '#6a3a10');
+        ctx.globalAlpha = 1 - cl((b.t - 380) / 90);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.ellipse(p.x, cy, r * 1.08, r * 0.92, b.t / 90, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }, 0.3);
+    } else if (b.kind === 'pact' && u < 1) add(x, y, 1.5, (ctx, p) => blow(ctx, p, u, b.hue === 'force' ? 0.1 : 0.45, HUE[b.hue ?? 'force'], b.at, b.hue === 'fire'), 0.4);
     else if (b.kind === 'mine' && u < 1) add(x, y, 2.2, (ctx, p) => blow(ctx, p, u, 1, TONE.arcane, b.at, false), 0.4);
     else if (b.kind === 'trap' && b.t < 700) add(x, y, 0.7, (ctx, p) => {
       // 이빨이 다물린다
@@ -1062,7 +1081,7 @@ export function castImpacts(v: CastView): number {
     b.hit = true;
     const [x, y] = xy(b.at, v.width);
     const p = v.at(x, y);
-    if (p === null || b.kind === 'axe') continue;
+    if (p === null || b.kind === 'axe' || b.kind === 'toss') continue;
     const tone = b.kind === 'pact' ? HUE[b.hue ?? 'force'] : b.kind === 'mine' ? TONE.arcane : b.kind === 'sky' ? TONE.arrow : TONE.steel;
     spray(p.x / v.w, lift(p, 0.2) / v.h, -Math.PI / 2, 1.5, b.kind === 'trap' ? 10 : 22, tone[1], tone[2], 0.95);
     shake = Math.max(shake, b.kind === 'mine' ? 5 : b.kind === 'pact' ? 3 : 2);

@@ -31,7 +31,7 @@ export const momentumStart = (h: Hero): number => (has(h, 'boil') ? 4 : MOMENTUM
 export const momentumOf = (h: Hero): number => h.momentum ?? momentumStart(h);
 
 /** 쉬는 시간에 견줘 쓸모가 큰 기술은 따로 매긴다 (자리를 옮기며 치거나 오래 묶는 것) */
-const COST: Partial<Record<SkillId, number>> = { shadowStab: 2, backstepShot: 2, snareArrow: 2, advFirstAid: 1, advPebble: 1 };
+const COST: Partial<Record<SkillId, number>> = { shadowStab: 2, backstepShot: 3, snareArrow: 2, advFirstAid: 1, advPebble: 1 };
 
 /** 스킬이 쓰는 기세: 오래 쉬어야 하는 큰 기술일수록 많이 든다. 때리지 않는 가벼운 기술과 상대의 기술을 끊는 기술은 싸다 */
 export function skillCost(id: SkillId): number {
