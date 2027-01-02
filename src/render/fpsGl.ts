@@ -1,7 +1,7 @@
 // 1인칭 벽 · 바닥 · 천장을 그래픽 칩(WebGL2)으로 그린다 (v7.6): 화면 해상도 그대로 또렷하게.
 // 세로줄마다의 벽 거리는 fps.ts가 셈해 넘겨주고(cols), 여기서는 점마다 색만 정한다. 색과 빛의 규칙은 fps.ts의 castRays와 같게 유지한다.
 // WebGL2가 없거나 느린 흉내(소프트웨어)뿐이면 false를 돌려주고, fps.ts가 예전 방식으로 그린다.
-import { lampDim, MOODS } from './fpsMood';
+import { fogThin, lampDim, MOODS } from './fpsMood';
 import { propImage } from './props';
 import { FINE_TOP, type FineLight } from './torches';
 
@@ -530,7 +530,7 @@ export function glDraw(v: GlView): HTMLCanvasElement | null {
   gl.uniform4f(k.loc.uMisc, v.now % 5654867, v.hot ? 1 : 0, v.W, v.H);
   const mood = MOODS[k.theme ?? 'dungeon'];
   gl.uniform1f(k.loc.uLamp, lampDim());
-  gl.uniform4f(k.loc.uMood, k.theme === 'castle' ? 1 : k.theme === 'inferno' ? 2 : 0, mood.thick, v.fine ? 1 : 0, FINE_TOP);
+  gl.uniform4f(k.loc.uMood, k.theme === 'castle' ? 1 : k.theme === 'inferno' ? 2 : 0, mood.thick * fogThin(), v.fine ? 1 : 0, FINE_TOP);
   gl.uniform3f(k.loc.uAmb, ...mood.amb);
   gl.uniform3f(k.loc.uFire, ...mood.fire);
   gl.uniform3f(k.loc.uFog, ...mood.fog);

@@ -31,14 +31,16 @@ export const MOODS: Readonly<Record<MoodTheme, Mood>> = {
 /** 내 등불이 거리 d를 비추는 정도: 바닥 · 벽 · 서 있는 것 (fpsGl.ts의 바닥도 같은 식) */
 let dim = 1;
 /** 마스터리 「밝은 등불」: 어두워지는 정도를 줄여 한 칸쯤 더 멀리 비춘다 */
-export const setLamp = (bright: boolean): void => void (dim = bright ? 0.56 : 1);
+export const setLamp = (bright: boolean): void => void (dim = bright ? 0.3 : 1);
 export const lampDim = (): number => dim;
+/** 밝은 등불은 안개도 걷는다 */
+export const fogThin = (): number => (dim < 1 ? 0.58 : 1);
 export const lampFloor = (d: number): number => Math.min(1.08, 1.3 / (1 + d * d * 0.52 * dim));
 export const lampWall = (d: number): number => Math.min(1.12, 1.45 / (1 + d * d * 0.5 * dim));
 export const lampBody = (d: number): number => Math.min(1, 1.35 / (1 + d * d * 0.36 * dim));
 
 /** 거리 d의 것이 안개를 뚫고 보이는 정도 (fpsGl.ts의 clear와 같은 식) */
-export const clearAt = (m: Mood, d: number): number => Math.exp(-((d * m.thick) ** 1.5));
+export const clearAt = (m: Mood, d: number): number => Math.exp(-((d * m.thick * fogThin()) ** 1.5));
 
 // ---- 부드러운 점 하나 (먼지 · 재 · 그림자에 같이 쓴다) ---------------------------------
 
