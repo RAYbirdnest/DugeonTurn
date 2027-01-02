@@ -1,5 +1,5 @@
 // 기세 칸 (v9.0): 전투 단추 곁의 마름모 다섯 개. 쌓이면 톡 튀어 오르고, 가득 차면 붉게 달아오른다.
-import { MOMENTUM_MAX, MOMENTUM_WAYS, momentumOf } from '../sim/momentum';
+import { momentumCap, MOMENTUM_MAX, MOMENTUM_WAYS, momentumOf } from '../sim/momentum';
 import type { GameState, Hero } from '../sim/types';
 import type { Rect } from './layout';
 import { roundRect, txt } from './theme';
@@ -27,6 +27,7 @@ export function drawMomentum(ctx: Ctx, r: Rect, h: Hero, now: number, soft: bool
   if (n !== shown.n) shown = { n, from: shown.n < 0 ? n : shown.n, at: shown.n < 0 ? -9999 : now };
   const k = soft ? 1 : Math.min(1, (now - shown.at) / POP_MS);
   const full = n >= MOMENTUM_MAX;
+  const cap = momentumCap(h);
   ctx.save();
   ctx.fillStyle = full ? 'rgba(58,22,8,0.86)' : 'rgba(12,9,6,0.76)';
   roundRect(ctx, r.x, r.y, r.w, r.h, r.h / 2);
@@ -37,10 +38,10 @@ export function drawMomentum(ctx: Ctx, r: Rect, h: Hero, now: number, soft: bool
   const label = full ? '폭발' : '기세';
   txt(ctx, label, r.x + 10, r.y + r.h / 2 + 0.5, 11.5, full ? '#ffd0a0' : '#e6d2a4', { bold: true, baseline: 'middle', maxPx: r.h - 8 });
   const x0 = r.x + 40;
-  const step = (r.w - 40 - 7) / MOMENTUM_MAX;
+  const step = (r.w - 40 - 7) / cap;
   const size = Math.min(step * 0.56, r.h * 0.36);
   const cy = r.y + r.h / 2;
-  for (let i = 0; i < MOMENTUM_MAX; i++) {
+  for (let i = 0; i < cap; i++) {
     const cx = x0 + step * (i + 0.5);
     gem(ctx, cx, cy, size);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';

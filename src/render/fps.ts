@@ -7,6 +7,7 @@ import { pushable } from '../sim/terrain';
 import { glDraw, glReady } from './fpsGl';
 import { isRoomKind } from '../sim/rooms';
 import { roleOf } from '../sim/roles';
+import { mastKey } from '../sim/mastery';
 import { inStance, isUnder } from '../sim/tricks';
 import { drawGoal } from './goalArt';
 import { shieldUp } from '../sim/combat';
@@ -16,7 +17,7 @@ import { SKILLS, WEAPONS, type WeaponId } from '../sim/data';
 import { RARITIES, RARITY_COLOR } from '../sim/items';
 import { drawFire } from './fireArt';
 import { drawEyes } from './eyes';
-import { clearAt, drawMotes, drawRim, lampBody, lampFloor, lampWall, type Mood, MOODS, softShadow } from './fpsMood';
+import { clearAt, drawMotes, drawRim, lampBody, lampFloor, lampWall, setLamp, type Mood, MOODS, softShadow } from './fpsMood';
 import { drawTorch, fineAt, type FineLight, lightAtPos, torchGlow, torchLight, torchLightFine } from './torches';
 import { torchesOf, torchOut } from '../sim/torch';
 import { decorItem, decorOf, type DecorView } from './decor';
@@ -1579,7 +1580,7 @@ const lightAt = (z: number): number => cl(lampBody(z) * GAIN);
 /** 아직 나를 모르는(또는 다치지 않은) 적이 어둠 속 세 칸 밖에 있다: 이름표와 작은 지도에 나오지 않는다 (v9.8) */
 function hidden(state: GameState, m: Monster): boolean {
   if (state.duel !== undefined || state.training === true || state.lesson === true || m.hp < m.maxHp || m.boss !== undefined) return false;
-  if (Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) <= 3) return false;
+  if (Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) <= (mastKey(state.hero, 'exLamp') ? 4 : 3)) return false;
   return lightAtPos(torchLight(state), state.width, state.height, m.x + 0.5, m.y + 0.5) < 0.3;
 }
 
@@ -2598,6 +2599,7 @@ function drawAlerts(ctx: CanvasRenderingContext2D, state: GameState, now: number
 
 export function drawFps(ctx: CanvasRenderingContext2D, w: number, h: number, state: GameState, now: number, path: readonly number[], selected: number): void {
   own(state);
+  setLamp(mastKey(state.hero, 'exLamp'));
   sw = w;
   sh = h;
   const raw = Math.min(50, now - (last || now));

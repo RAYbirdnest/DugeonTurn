@@ -4,6 +4,7 @@ import { isBlockingTile } from './constants';
 import type { ClassId } from './data';
 import { G_BARREL, G_PILLAR, groundAt } from './ground';
 import { defOf } from './monsters';
+import { mastKey } from './mastery';
 import { roleOf } from './roles';
 import { isLit } from './torch';
 import type { GameState, Hero, Monster } from './types';
@@ -86,7 +87,7 @@ export const isFrail = (state: GameState, m: Monster): boolean => onFloor(state)
 
 /** 불빛 없는 곳의 먼 적이라 제대로 겨눌 수 없다 (활과 마법) */
 export function darkShot(state: GameState, m: Monster): boolean {
-  return onFloor(state) && isFar(state.hero) && !isRealBoss(m) && cheb(m, state.hero) >= DARK_SHOT && !isLit(state, m.x, m.y);
+  return onFloor(state) && isFar(state.hero) && !isRealBoss(m) && !mastKey(state.hero, 'bwDark') && cheb(m, state.hero) >= DARK_SHOT + (mastKey(state.hero, 'exLamp') ? 1 : 0) && !isLit(state, m.x, m.y);
 }
 
 /** 걷어 내기: 터지는 적을 곁에서 쓰러뜨리면 날아가 떨어지는 칸 (못 날리면 제자리) */

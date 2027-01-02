@@ -1,4 +1,5 @@
 // 칸 인벤토리 · 장비 · 안전 주머니 · 골드 주머니 · 컨테이너(상자·시체·더미·창고)
+import { mastGain, mastKey, masteryMods, mastPct } from './mastery';
 import { defOf } from './monsters';
 import { BAG_COLS, BAG_DIMS, BAG_ROWS, GOLD_POUCH_MAX, LUCK_MAX, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT, POCKET_COLS, POCKET_ROWS, TILE_FLOOR } from './constants';
 import { ADV_SKILL_SLOTS, advStyleSkills, CLASSES, isBowWeapon, isWeaponId, WEAPON_FAMILY, type ItemId, type WeaponId } from './data';
@@ -64,6 +65,14 @@ export function pouchGold(state: GameState): number {
 }
 
 /** 골드 주머니에 금화를 합산한다 (상한 없음, v9.8). 실제 들어간 골드를 돌려준다 */
+/** 던전에서 주운 금화 (마스터리 「동전 냄새」가 덤을 얹는다). 주운 만큼을 돌려준다 */
+function pickGold(state: GameState, n: number): number {
+  const added = addGoldToPouch(state, n);
+  const more = Math.floor((added * mastGain(state.hero, 'gold')) / 1000);
+  if (more > 0) addGoldToPouch(state, more);
+  return added;
+}
+
 export function addGoldToPouch(state: GameState, amount: number): number {
   const add = Math.max(0, Math.floor(amount));
   if (add <= 0) return 0;
@@ -101,7 +110,8 @@ export function bagDimsOf(bag: Item | null): [number, number] {
 }
 
 export function bagDims(state: GameState): [number, number] {
-  return bagDimsOf(state.equipment.bag);
+  const [c, r] = bagDimsOf(state.equipment.bag);
+  return mastKey(state.hero, 'ltBag') ? [c, r + 1] : [c, r];
 }
 
 export function bagCapacity(state: GameState): number {
@@ -217,7 +227,7 @@ export function canFitInBag(state: GameState, item: Item): boolean {
 export function addToBag(state: GameState, item: Item): 'all' | 'some' | 'none' {
   if (item.baseId === 'dungeonGold') {
     const cur = stackCount(item);
-    const added = addGoldToPouch(state, cur);
+    const added = pickGold(state, cur);
     item.count = cur - added;
     if (stackCount(item) <= 0) return 'all';
     return added > 0 ? 'some' : 'none';
@@ -545,6 +555,8 @@ export function recomputeHero(state: GameState): void {
       ? advPerkMods(h.classId, [WEAPON_FAMILY[h.weapons[0]], WEAPON_FAMILY[h.weapons[1]]], h.perks ?? [])
       : perkMods(h.classId, h.perks ?? []);
   h.mods = mods;
+  // 마스터리 (v10.0): 지금 든 무기의 길과 공통 길만 켜진다
+  h.mast = h.adv !== undefined ? masteryMods(h.adv.mastery, h.classId) : undefined;
   // 다섯 갈래 길: 이번 판에 들어 본 계열
   if (h.adv !== undefined && state.phase !== 'lobby') {
     const run = (h.pkRun ??= {});
@@ -701,6 +713,8 @@ export function recomputeHero(state: GameState): void {
   }
   const hpPct = mods.hpPct + collect + (camp?.hpPct ?? 0) + (fullPact(h, 'life') ? 20 : 0);
   if (hpPct !== 0) d.maxHp = Math.max(1, d.maxHp + Math.floor((d.maxHp * hpPct) / 100));
+  const hp10 = mastGain(h, 'hp') - (mastKey(h, 'mgGlass') ? 150 : 0);
+  if (hp10 !== 0) d.maxHp = Math.max(1, d.maxHp + Math.trunc((d.maxHp * hp10) / 1000));
   const regenPct = mods.staminaRegenPct + (camp?.staminaRegenPct ?? 0);
   if (regenPct > 0) d.staminaRegen += Math.floor((d.staminaRegen * regenPct) / 100);
   if ((camp?.staminaMaxPct ?? 0) > 0) d.staminaMax += Math.floor((d.staminaMax * (camp?.staminaMaxPct ?? 0)) / 100);
@@ -744,10 +758,16 @@ export function recomputeHero(state: GameState): void {
   g.critPct += mods.groggyCritPct + (camp?.critPct ?? 0) + (h.buffCritPct ?? 0);
   g.poisePct += mods.poisePct;
   g.evadePct = Math.min(45, g.evadePct + mods.evadePct);
+  g.judgeMs += mastPct(h, 'judge');
+  g.counterPct += mastPct(h, 'counter');
+  g.critPct += mastPct(h, 'crit');
+  g.poisePct += mastPct(h, 'poise');
+  g.potionPct += mastPct(h, 'potion');
+  g.debuffResPct = Math.min(80, g.debuffResPct + mastPct(h, 'resist'));
   g.activeSet = activeJewelSet(state.equipment);
   g.artifacts = equippedArtifacts(state.equipment);
   const setLuck = g.activeSet === 'fortune' ? 120 : 0;
-  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0) + setLuck + (h.buffLuck ?? 0)));
+  g.luck = Math.min(LUCK_MAX, Math.max(0, g.luck + (camp?.luck ?? 0) + mastPct(h, 'luck') + setLuck + (h.buffLuck ?? 0)));
   h.gear = g;
   h.weapons = equippedWeaponIds(state);
 }
@@ -863,7 +883,7 @@ export function openContainerHere(state: GameState): void {
   if (c === undefined) return;
   if (c.kind === 'chest' && !c.generated) {
     const setLoot = state.hero.gear.activeSet === 'fortune' ? 40 : 0;
-    c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0) + setLoot);
+    c.items = rollChestItems(state, c, (state.hero.mods?.lootPct ?? 0) + (state.hero.camp?.lootPct ?? 0) + mastPct(state.hero, 'loot') + setLoot);
     c.generated = true;
     addTrainXp(state, 'search', 3);
     if (has(state.hero, 'greed')) {
@@ -874,14 +894,20 @@ export function openContainerHere(state: GameState): void {
       log(state, 'perk', '탐욕의 열쇠: 물건이 하나 더 있다');
       if (near !== undefined) wake(state, near, '열쇠 소리를 듣고 깨어났다');
     }
+    if (mastKey(state.hero, 'ltMore') && state.hero.mk?.lootFloor !== (state.floor ?? 1)) {
+      (state.hero.mk ??= {}).lootFloor = state.floor ?? 1;
+      c.items.push(rollItem(state));
+      log(state, 'perk', '꼼꼼한 손: 물건이 하나 더 있다');
+    }
     const pm = state.hero.mods;
     if (pm !== undefined && c.tier === undefined && pm.cursedLuck > 0) {
       const up = cursedLuckBump(state, c.items);
       if (up > 0) log(state, 'perk', `저주받은 행운: ${up}개가 한 등급 위로`);
     }
-    if (pm !== undefined && pm.graveRobPct > 0 && lootInt(state, 0, 99) < pm.graveRobPct) {
+    const rob = (pm?.graveRobPct ?? 0) * 10 + mastGain(state.hero, 'book');
+    if (rob > 0 && lootInt(state, 0, 999) < rob) {
       c.items.push(rollSealedBook(state));
-      log(state, 'perk', '도굴꾼: 봉인된 서적이 하나 더 있다');
+      log(state, 'perk', '상자 밑바닥에 봉인된 서적이 하나 더 있다');
     }
   }
   searchBodies(state, c);
@@ -1058,7 +1084,7 @@ export function handleInventoryCmd(state: GameState, cmd: Cmd): boolean {
       if (src === null || target === undefined || src.from === 'equip') return true;
       if (src.item.baseId === 'dungeonGold' && target.item.baseId === 'goldPouch') {
         const before = stackCount(src.item);
-        const moved = addGoldToPouch(state, before);
+        const moved = pickGold(state, before);
         if (moved <= 0) {
           log(state, 'inventory', `골드 주머니가 없다`);
           return true;

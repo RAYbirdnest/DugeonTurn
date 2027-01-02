@@ -188,7 +188,7 @@ export function drawStatAlloc(ctx: CanvasRenderingContext2D, w: number, h: numbe
     button(ctx, R.plus, '+', { s, size: UI.compact ? 18 : 18, kind: canPlus ? 'ok' : 'normal', disabled: !canPlus });
   }
 
-  if (L.hintY !== null) fitText(ctx, '+로 나누고 확정 · 한 스탯 최대 25 · 확정 전엔 되돌릴 수 있다', P.x + pad, L.hintY + 5 * s, P.w - pad * 2, 10.5 * s, T.textSub, false);
+  if (L.hintY !== null) fitText(ctx, `+로 나누고 확정 · 한 스탯 최대 ${ADV_STAT_MAX} · 확정 전엔 되돌릴 수 있다`, P.x + pad, L.hintY + 5 * s, P.w - pad * 2, 10.5 * s, T.textSub, false);
   button(ctx, L.close, used > 0 ? '취소' : '닫기', { s, size: 13 });
   button(ctx, L.reset, '되돌리기', { s, size: 13, disabled: used === 0 });
   button(ctx, L.ok, used > 0 ? `확정 (${used}포인트)` : '확정', { s, size: 14, kind: 'primary', disabled: used === 0 });

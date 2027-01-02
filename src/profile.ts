@@ -14,6 +14,7 @@ import { bookOf, bookTitle, isReadableBookBase } from './sim/books';
 import { cleanAdventurers, emptyAdventurerSlots, fixLoadoutRules, type AdventurerSave, type AdventurerSlots } from './adventurer';
 import { ADV_SLOTS } from './sim/data';
 import { capGuestXpGain } from './guestPolicy';
+import { mastPct } from './sim/mastery';
 import { levelOf, runXpReward, validPerks } from './sim/perks';
 import { addTrainXpTo, emptyHideout, FACILITY_MAX, growHerbs, studyXpPct, trainingPct, type HideoutState } from './hideout';
 import { CLASS_SKILLS, CLASSES, classSkillLevel, classSkillSlots, type SkillId } from './sim/data';
@@ -403,7 +404,7 @@ export function withXp(p: Profile, cls: ClassId, gained: number): Profile {
 /** 판이 끝났을 때 받을 경험치 (탈출 +20%, 사망 절반) + 전술 서재(+10~30%) + 일일 보상 보너스(+50%) */
 export function runXpGain(p: Profile, state: GameState, extraXpPct = 0): { gained: number; boosted: boolean } {
   const rawBase = runXpReward(state.hero.runXp ?? 0, state.phase === 'escaped');
-  const studyPct = studyXpPct(p.hideout) + Math.max(0, Math.floor(extraXpPct));
+  const studyPct = studyXpPct(p.hideout) + Math.max(0, Math.floor(extraXpPct)) + mastPct(state.hero, 'xp');
   const base = rawBase > 0 && studyPct > 0 ? Math.floor((rawBase * (100 + studyPct)) / 100) : rawBase;
   if (base <= 0 || p.xpBoost <= 0) return { gained: base, boosted: false };
   return { gained: base + Math.floor((base * XP_BOOST_PCT) / 100), boosted: true };

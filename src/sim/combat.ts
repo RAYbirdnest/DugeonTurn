@@ -14,10 +14,9 @@ import {
 import { ADV_SKILL_SLOTS, SKILL_SLOTS,
   CLASS_SKILL_LEVELS, CLASS_SKILLS, isBowWeapon, CLASSES, DEBUFF_LABEL, DMG_COLOR, FAMILY_NAME, POISON_MAX_STACKS, SKILL_IDS, SKILLS, SPELL_ELEMENT, SLOW_PCT, WEAKEN_PCT, WEAPONS, skillCoef, skillCoefParts, skillDmgType, skillFamily, type ClassId, type DebuffKind, type DebuffSpec, type DmgType, type Grade, type ItemId, type SkillId, type WeaponDef,
 } from './data';
-import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, fillMomentum, MOMENTUM_CD_PCT, MOMENTUM_WAYS, momentumOf, momentumStart, skillCost } from './momentum';
+import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, fillMomentum, MOMENTUM_CD_PCT, MOMENTUM_MAX, MOMENTUM_WAYS, momentumOf, momentumStart, skillCost } from './momentum';
 import { josa } from './josa';
 import { CLOSE_HEAL_PCT, closeKill, DARK_SHOT_PCT, darkShot, farShot, FRAIL_GUARD, FRAIL_PCT, isFrail, MELEE_PCT, tossSpot } from './reach';
-import { snuff } from './torch';
 import { anyHero, fullPact, has, offerAll, pactBlast, pactPower } from './pacts';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
 import { addGoldToPouch, addToBag, bagCount, consumeFromBag, createCorpse, dropItemHere, rangerMissingBow, recomputeHero } from './inventory';
@@ -28,6 +27,8 @@ import type { TurnWind, Check, CombatFx, Debuff, Encounter, EventType, GameEvent
 import { allOver, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { hasLineOfSight } from './vision';
 import { roleOf } from './roles';
+import { type Gain, mastGain, mastKey, mastTrap } from './mastery';
+import { isLit, snuff } from './torch';
 import { breakChant, SHELL_PCT, VEIL_PCT } from './moves';
 import { breakDoom, inStance, isUnder, splitOnDeath, STANCE_PCT, UNDER_PCT } from './tricks';
 import { FLEE_HIT_PCT, WARD_CUT_PCT, wardOf } from './tactics';
@@ -307,7 +308,8 @@ export function tickHeroDebuffs(state: GameState): void {
   tickPerks(state);
   if (state.phase === 'dead') return;
   if ((h.debuffs ?? []).length === 0) return;
-  h.debuffs = tickDebuffs(h.debuffs, (kind, dmg) => {
+  h.debuffs = tickDebuffs(h.debuffs, (kind, raw) => {
+    const dmg = kind === 'bleed' ? raw : mastTrap(h, raw);
     if (state.phase !== 'explore' && state.phase !== 'combat') return;
     addTrainXp(state, 'fortitude', 2);
     log(state, 'heroHit', `${DEBUFF_LABEL[kind]}: 피해 ${dmg}`, { fx: { target: 'hero', kind: 'hit', amount: dmg, label: DEBUFF_LABEL[kind] } });
@@ -1166,7 +1168,14 @@ function useHeroSkill(
 function payMomentum(state: GameState, id: SkillId, burst: boolean): void {
   const h = state.hero;
   if (!hasMomentum(state)) return;
-  h.momentum = burst ? 0 : Math.max(0, momentumOf(h) - costNow(state, id, CLASS_SKILLS.mage.includes(id)));
+  h.momentum = Math.max(0, momentumOf(h) - (burst ? MOMENTUM_MAX : costNow(state, id, CLASS_SKILLS.mage.includes(id))));
+  if (h.mk?.flow === true) h.mk.flow = undefined;
+  // 마스터리 「되울림」: 마법 무기로 스킬을 두 번 쓸 때마다
+  if (mastKey(h, 'mgEcho')) {
+    const mk = (h.mk ??= {});
+    mk.echo = ((mk.echo ?? 0) + 1) % 2;
+    if (mk.echo === 0) gainMomentum(state, 1);
+  }
   if (has(h, 'light') && skillCost(id) === 1 && state.turn !== undefined) state.turn.bonus = Math.min(GAUGE_MAX * 2, state.turn.bonus + (GAUGE_MAX >> 1));
   if (has(h, 'hunger')) {
     const cost = Math.min(h.hp - 1, Math.max(1, pct(h.maxHp, 2)));
@@ -1869,7 +1878,8 @@ function heroStrike(
   let note = '';
   let kind: CombatFx['kind'] = 'hit';
   const vital = opts.opener === true && (mods?.vitalStrike ?? 0) > 0;
-  const forced = h.nextCrit || vital;
+  const venom = mastKey(h, 'dgVenom') && hasDebuff(target.debuffs, 'poison') && rngPercent(state) < 25;
+  const forced = h.nextCrit || vital || venom;
   if (h.nextCrit) h.nextCrit = false;
   const pierce = opts.pierceGuard === true || (dmgType === 'magic' && (mods?.magicPierce ?? 0) > 0);
   if (target.groggy > 0 || forced) {
@@ -1893,6 +1903,41 @@ function heroStrike(
     log(state, 'perk', `처형자의 단두대! 그로기 추가 참격 ${extraDmg}`);
     damageMonster(state, enc, target, extraDmg, 0, '단두대 추가 참격', 'crit');
   }
+}
+
+/** 마스터리가 더하는 피해 (0.1% 단위를 모두 더해 한 번에 곱한다) */
+function masteryDamage(state: GameState, m: Monster, dmg: number, strong: boolean): number {
+  const h = state.hero;
+  const t = state.turn;
+  if (h.mast === undefined || t === undefined) return dmg;
+  const g = (k: Gain): number => mastGain(h, k);
+  const basic = t.part !== undefined;
+  let p = g('dmg');
+  if (!basic) p += g('skill');
+  if ((m.debuffs ?? []).some((d) => d.ticks > 0 && (d.kind === 'poison' || d.kind === 'bleed' || d.kind === 'burn' || d.kind === 'slow'))) p += g('sore');
+  if (m.hp >= m.maxHp) p += g('full');
+  if (h.hp * 100 <= h.maxHp * 35) p += g('low');
+  if (t.sneak !== undefined) p += g('sneak');
+  if (strong) p += g('boss');
+  if (h.sk?.bursting === true && !basic) p += g('burst');
+  const near = Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 1;
+  if (basic && mastKey(h, 'swWall')) p -= 100;
+  if (mastKey(h, 'axBlood') && h.hp * 2 < h.maxHp) p += 200;
+  if (mastKey(h, 'bwDark') && near) p -= 200;
+  if (mastKey(h, 'bwStride') && t.n - (h.mk?.stepAt ?? -9) === 1) p += 200;
+  if (!basic && h.classId === 'mage' && mastKey(h, 'mgGlass')) p += 200;
+  return p === 0 ? dmg : Math.max(1, Math.floor((dmg * (1000 + p)) / 1000));
+}
+/** 마스터리가 바꾸는 받는 피해 */
+function masteryTaken(state: GameState, dmg: number): number {
+  const h = state.hero;
+  if (h.mast === undefined) return dmg;
+  let p = -mastGain(h, 'cut');
+  if (mastKey(h, 'axBlood') && h.hp * 2 < h.maxHp) p += 100;
+  if (mastKey(h, 'exShade') && !isLit(state, h.x, h.y)) p -= 100;
+  const out = Math.max(1, Math.floor((dmg * (1000 + p)) / 1000));
+  const line = pct(h.maxHp, 25);
+  return mastKey(h, 'lfThick') && out > line ? line + ((out - line) >> 1) : out;
 }
 
 function damageMonster(
@@ -1923,6 +1968,7 @@ function damageMonster(
     if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
     if (poise > 0 && hasMomentum(state)) finalDmg = pct(finalDmg, MELEE_PCT[state.hero.classId] < 100 ? byGrowth(state, MELEE_PCT[state.hero.classId]) : MELEE_PCT[state.hero.classId]);
+    if (poise > 0 && !rawBossDmg) finalDmg = masteryDamage(state, m, finalDmg, def.boss === true || def.named !== undefined);
     const pact = pactPower(state, m, state.turn.sneak !== undefined);
     if (pact > 0) finalDmg = pct(finalDmg, 100 + pact);
     const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
@@ -1956,6 +2002,11 @@ function damageMonster(
     if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
     if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
     state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || dim || ward || shell || veil || under || parried, label });
+  }
+  // 마스터리 「처형인」: 거의 쓰러진 일반 적은 그 자리에서 끝난다
+  if (state.turn !== undefined && state.training !== true && poise > 0 && def.boss !== true && def.named === undefined && mastKey(state.hero, 'axReap') && m.hp > finalDmg && (m.hp - finalDmg) * 100 <= m.maxHp * 20) {
+    finalDmg = m.hp;
+    log(state, 'perk', '처형인! 그 자리에서 쓰러뜨렸다');
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -2054,11 +2105,23 @@ function killMonster(state: GameState, enc: Encounter, m: Monster, close = false
     contractStep(state, 'named');
   }
   else if (def.boss === true && m.kind !== 'stalker' && m.kind !== 'rival') log(state, 'warn', `보스 처치! ${def.name}`);
+  // 마스터리 「그림자 잠수」: 둘레의 적이 두 턴 동안 나를 놓친다 (여덟 턴에 한 번)
+  if (state.turn !== undefined && state.duel === undefined && mastKey(h, 'dgFade') && state.turn.n - (h.mk?.fadeAt ?? -99) >= 8) {
+    (h.mk ??= {}).fadeAt = state.turn.n;
+    let n = 0;
+    for (const o of state.monsters) {
+      if (!o.alive || !o.active || isRealBoss(o) || Math.max(Math.abs(o.x - h.x), Math.abs(o.y - h.y)) > 7) continue;
+      o.regroup = Math.max(o.regroup, TURN_TICKS * 2);
+      o.castingCheckId = -1;
+      n++;
+    }
+    if (n > 0) log(state, 'perk', `그림자 잠수! 적 ${n}마리가 나를 놓쳤다`);
+  }
   perkOnKill(state);
   pactOnKill(state, m);
-  const heal = h.gear.killHealPct ?? 0;
+  const heal = (h.gear.killHealPct ?? 0) * 10 + (m.echo === true ? 0 : mastGain(h, 'kill'));
   if (heal > 0 && h.hp > 0 && h.hp < h.maxHp) {
-    const amt = zealHeal(h, Math.max(1, pct(h.maxHp, heal)));
+    const amt = zealHeal(h, Math.max(1, Math.floor((h.maxHp * heal) / 1000)));
     h.hp = Math.min(h.maxHp, h.hp + amt);
     log(state, 'item', `처치 회복: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '처치 회복' } });
   }
@@ -2296,7 +2359,7 @@ export function hurtHero(state: GameState, dmg: number, reason = '전투에서 �
     log(state, 'perk', `두 번째 심장이 뛴다! 체력 ${h.hp}으로 일어났다`, { fx: { target: 'hero', kind: 'heal', amount: h.hp, label: '두 번째 심장' } });
     return;
   }
-  if ((h.mods?.cheatDeath ?? 0) > 0 && !h.cheatDeathUsed) {
+  if (((h.mods?.cheatDeath ?? 0) > 0 || mastKey(h, 'lfLast')) && !h.cheatDeathUsed) {
     h.cheatDeathUsed = true;
     h.hp = 1;
     if (h.classId === 'mage') {
@@ -2428,7 +2491,7 @@ function turnEvade(state: GameState, m: Monster, label: string): boolean {
   const boots = hasActiveArtifact(state, 'shadowStriderBoots') && (h.artCounters?.shadowStriderBoots ?? 0) < 2;
   const chance = Math.min(60, (h.gear.evadePct ?? 0) + (h.gear.retreatPct ?? 0) + (boots ? 25 : 0) + ((h.sk?.hawk ?? 0) > 0 ? 30 : 0));
   const sure = h.rogueEvade === true;
-  if (!sure && rngPercent(state) >= chance) return false;
+  if (!sure && rngNext(state) * 1000 >= chance * 10 + mastGain(h, 'evade')) return false;
   h.rogueEvade = false;
   if (boots) {
     (h.artCounters ??= {}).shadowStriderBoots = (h.artCounters?.shadowStriderBoots ?? 0) + 1;
@@ -2474,13 +2537,16 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
     const shield = currentWeapon(h).guardPct > 0;
     const great = t.guard === 'great';
     const frail = isFrail(state, m) && grownPct(state) >= 50;
-    const cut = guard ? Math.min(great ? 86 : 78, (frail ? -FRAIL_GUARD : 0) + (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + (great ? GUARD_GREAT_CUT : 0) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
+    const block = guard ? mastGain(h, 'block') : 0;
+    const wall = guard && mastKey(h, 'swWall') ? 10 : 0;
+    const cut = guard ? Math.min((great ? 86 : 78) + (wall > 0 ? 6 : 0), wall + (frail ? -FRAIL_GUARD : 0) + (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + (great ? GUARD_GREAT_CUT : 0) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
     const grade: Grade = guard ? 'great' : 'miss';
     const c = plainCheck(m, w, label, raw);
-    let dmg = state.training === true ? 0 : Math.max(1, mitigate(h, pct(raw, 100 - cut)));
+    let dmg = state.training === true ? 0 : Math.max(1, mitigate(h, Math.floor((raw * (1000 - cut * 10 - block)) / 1000)));
     dmg = skillFxDefense(state, enc, c, m, grade, raw, dmg);
     if (!inCombat(state)) return;
     if (dmg > 0 && has(h, 'glass')) dmg = pct(dmg, 130);
+    if (dmg > 0) dmg = masteryTaken(state, dmg);
     log(state, 'monsterHit', `${def.name}: ${label} · ${dmg > 0 ? `피해 ${dmg}` : '피해 없음'}${great ? ' (잘 막음)' : guard ? ' (막음)' : ''}`);
     if (w !== undefined) {
       perkOnDefense(state, grade);
@@ -2526,7 +2592,8 @@ export function turnDodge(state: GameState, m: Monster, w: TurnWind, blocked = f
     if (!inCombat(state)) return;
     perkOnDefense(state, 'perfect');
     addTrainXp(state, 'reflex', 4);
-    defenseResource(state, blocked ? 2 : 1, blocked);
+    defenseResource(state, (blocked ? 2 : 1) + (!blocked && mastKey(h, 'moStep') ? 1 : 0), blocked);
+    if (blocked && mastKey(h, 'swFlow')) (h.mk ??= {}).flow = true;
     if ((h.mods?.shadowDodge ?? 0) > 0) h.nextCrit = true;
     onBossCheckResolved(state, enc, m, c, 'perfect', 0, false, bossHooks(state, enc, m));
     if (!inCombat(state) || !m.alive) return;

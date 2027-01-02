@@ -37,7 +37,7 @@ export interface DispatchInfo {
 
 /** 모험가 등급: 레벨 · 장비 등급 · 연 퍽·스킬 수 */
 export function advGrade(a: AdventurerSave): { grade: AdvGrade; score: number; next: { grade: AdvGrade; need: number } | null } {
-  const lv = advLevel(a);
+  const lv = Math.min(30, advLevel(a)); // 마스터리 레벨은 셈하지 않는다
   let gear = 0;
   for (const it of Object.values(a.loadout)) if (it !== undefined) gear += RARITY_PTS[it.rarity] ?? 0;
   const opened = a.perksOpen.length + a.skillsOpen.filter((s) => !ADV_BASIC_SKILLS.includes(s)).length;
