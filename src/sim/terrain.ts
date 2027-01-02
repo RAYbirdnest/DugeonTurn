@@ -10,6 +10,7 @@ import { stageFloor, topple } from './bossStage';
 import { burning, G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PILLAR, G_PIT, G_SPIKE, G_STAIRS, groundAt, LAST_FLOOR, solidGround, spikesUp } from './ground';
 import { allOver, eachHero, heroAt } from './heroes';
 import { addChest } from './inventory';
+import { mastTrap } from './mastery';
 import { gainMomentum, MOMENTUM_MAX } from './momentum';
 import { fullPact, has, pactBlast } from './pacts';
 import { defOf } from './monsters';
@@ -334,7 +335,7 @@ export function stepBombs(state: GameState): void {
     eachHero(state, () => {
       const h = state.hero;
       if (!b.tiles.includes(h.y * W + h.x) || has(h, 'ash')) return;
-      const dmg = Math.max(3, pct(pct(h.maxHp, keg ? 18 : 14), (state.turn?.guard ?? '') !== '' ? 50 : 100));
+      const dmg = mastTrap(h, Math.max(3, pct(pct(h.maxHp, keg ? 18 : 14), (state.turn?.guard ?? '') !== '' ? 50 : 100)));
       state.events.push({ type: 'monsterHit', text: `폭발에 휘말렸다 · 피해 ${dmg}` });
       hurtHero(state, dmg, `${b.name}의 폭발에 휘말려 쓰러졌다`);
     });
@@ -373,7 +374,7 @@ export function stepHazards(state: GameState): void {
     eachHero(state, () => {
       const h = state.hero;
       if (groundAt(state, h.x, h.y) !== G_SPIKE) return;
-      const dmg = Math.max(2, pct(h.maxHp, 6));
+      const dmg = mastTrap(h, Math.max(2, pct(h.maxHp, 6)));
       state.events.push({ type: 'monsterHit', text: `가시가 솟았다 · 피해 ${dmg}` });
       hurtHero(state, dmg, '솟아오른 가시에 쓰러졌다');
     });

@@ -18,6 +18,7 @@ import { breakWall, fallIn, ignite, kick, lightBarrel, pushMonster, stepBombs, s
 import { BOW_FAR, BOW_NEAR, fillMomentum, gainMomentum, momentumStart } from './momentum';
 import { fullPact, has, pactBlast } from './pacts';
 import { endShot, FAR_SHOT, hideTurn, rushesBow, wideShield } from './reach';
+import { type MasteryMods, mastPct, mastTrap } from './mastery';
 import { defOf } from './monsters';
 import { endChant, followWinds, moveLanded, moveTurn, RAGE_PCT } from './moves';
 import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
@@ -1025,7 +1026,7 @@ function burnFeet(state: GameState): void {
       continue;
     }
     if (has(h, 'ash') && (z.fire === true || z.lava)) continue;
-    const dmg = Math.max(2, pct(h.maxHp, 5));
+    const dmg = mastTrap(h, Math.max(2, pct(h.maxHp, 5)));
     state.events.push({ type: 'monsterHit', text: `${z.fire === true ? '불길' : z.lava ? '용암 균열' : '지면 균열'}: 피해 ${dmg} · 이 칸을 벗어나세요` });
     hurtHero(state, dmg, z.fire === true ? '불길에 휩싸여 쓰러졌다' : z.lava ? '용암 균열의 불길에 쓰러졌다' : '지면 균열에 휩쓸려 쓰러졌다');
     if (over(state)) return;
@@ -1072,8 +1073,8 @@ function settleFight(state: GameState): void {
 }
 
 /** 조용할 때 한 턴에 차는 체력. 침상 · 인내 훈련의 보너스는 소수점까지 여러 턴에 나눠 모두 들어간다 */
-export function restHeal(h: { maxHp: number; camp?: { staminaRegenPct: number } }, n: number): number {
-  const rate = Math.max(1, pct(h.maxHp, REST_PCT)) * (100 + (h.camp?.staminaRegenPct ?? 0) * 2);
+export function restHeal(h: { maxHp: number; camp?: { staminaRegenPct: number }; mast?: MasteryMods }, n: number): number {
+  const rate = Math.max(1, pct(h.maxHp, REST_PCT)) * (100 + (h.camp?.staminaRegenPct ?? 0) * 2 + mastPct(h, 'rest'));
   return Math.floor((rate * n) / 100) - Math.floor((rate * (n - 1)) / 100);
 }
 

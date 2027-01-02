@@ -71,7 +71,8 @@ export function contractText(state: GameState): string {
 
 /** 층 · 변수에 따른 처치 경험치 % */
 export function runXpPct(state: GameState): number {
-  return pct([100, 100, 125, 150][state.floor ?? 1] ?? 100, state.run?.mutator === 'restless' ? 130 : 100);
+  // 나이트메어는 훨씬 위험한 만큼 1.5배 (v10.0)
+  return pct(pct([100, 100, 125, 150][state.floor ?? 1] ?? 100, state.run?.mutator === 'restless' ? 130 : 100), state.difficulty === 'nightmare' ? 150 : 100);
 }
 
 /** 층 · 변수에 따른 드랍 등급 보정 (페이즈 한 단계 = 1) */

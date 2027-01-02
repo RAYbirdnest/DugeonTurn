@@ -4,6 +4,7 @@ import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from '
 import { clearPacts, has, offerAll, offerPact, takePact } from './pacts';
 import { deed } from './deeds';
 import { flushPacts, awakeInSight, heroTurnAct, stepOnSets, worldTurn } from './turn';
+import { mastKey, mastTrap } from './mastery';
 import { isQuick } from './momentum';
 import { GAUGE_MAX, isBlockingTile, PHASE_TICKS, SPRINT_COST, TICK_MS, TURN_PHASE_PCT, TURN_TICKS, TILE_DOOR, TILE_FLOOR, TILE_WALL } from './constants';
 import { CLASS_SKILLS, CLASSES, classSkillSlots, DIFFICULTY_LABEL, SKILL_IDS, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, type MonsterDef, type SkillId } from './data';
@@ -197,7 +198,7 @@ export function createGame(opts: GameOptions): GameState {
   if (opts.adventurer !== undefined) {
     // 모험가: 스킬은 recomputeHero가 무기 계열에 맞춰 채운다
     const a = opts.adventurer;
-    state.hero.adv = { slot: a.slot, portrait: a.portrait, name: a.name, ...(a.level !== undefined ? { level: a.level } : {}), base: { ...a.base }, skills: [...a.skills], spells: [...a.spells] };
+    state.hero.adv = { slot: a.slot, portrait: a.portrait, name: a.name, ...(a.level !== undefined ? { level: a.level } : {}), base: { ...a.base }, skills: [...a.skills], spells: [...a.spells], ...(a.mastery !== undefined ? { mastery: { r: { ...a.mastery.r }, k: [...a.mastery.k] } } : {}) };
     state.hero.classSkills = [];
   } else state.hero.classSkills = cleanClassSkills(opts.classId, opts.classSkills);
   state.hero.camp = { ...(opts.camp ?? emptyCamp()) };
@@ -970,7 +971,7 @@ function applyInfernoLavaHazard(state: GameState): void {
   if (phaseOf(state) !== 'explore') return;
   const h = state.hero;
   if (!isInfernoLavaTile(state, h.x, h.y) || has(h, 'ash')) return;
-  const dmg = Math.max(2, pct(h.maxHp, 3));
+  const dmg = mastTrap(h, Math.max(2, pct(h.maxHp, 3)));
   state.events.push({
     type: 'warn',
     text: `[용암 균열] 열기 피해 ${dmg} · 화상 (불타는 균열을 피해 이동하세요)`,
@@ -1033,6 +1034,7 @@ function movePlayer(state: GameState, dir: Dir): boolean {
   }
   h.x = nx;
   h.y = ny;
+  if (state.turn !== undefined && mastKey(h, 'bwStride')) (h.mk ??= {}).stepAt = state.turn.n;
   if (h.siteId >= 0) h.siteId = -1;
   if (h.goblinOpen === true) h.goblinOpen = false;
   revealAround(state);

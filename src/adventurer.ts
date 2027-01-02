@@ -4,6 +4,7 @@
 // 스탯은 모두 8에서 시작하고, 레벨마다 받는 포인트로 나눈다 (스탯 하나 최대 25: 모든 스탯을 높일 수는 없다).
 // 퍽·스킬은 던전에서 나오는 서적을 읽어서 연다. 무기 계열이 전투 방식을 정한다 (sim/data.ts WEAPON_FAMILY).
 import { cleanFace } from './faces';
+import { cleanMastery, MASTERY_MAX_LEVEL, masteryPoints, type MasterySave } from './sim/mastery';
 import { ADV_BASE_STAT, ADV_BASIC_SKILLS, ADV_SKILL_SLOTS, ADV_SLOTS, ADV_STAT_MAX, advPoints, CLASS_SKILLS, CLASSES, PLAYABLE_CLASSES, SCROLLBOOK_SLOTS, SKILLS, type ClassId, type SkillId } from './sim/data';
 import { bookOf } from './sim/books';
 import { cleanDispatch, type DispatchInfo } from './dispatch';
@@ -66,6 +67,9 @@ export interface AdventurerSave {
   family: ClassId;
   /** 대리 던전 파견 중 (v1.0 2-2) */
   dispatch?: DispatchInfo;
+  /** 마스터리 그물망 (v10.0) · 되돌린 횟수 (처음 한 번은 공짜) */
+  mastery?: MasterySave;
+  masteryResets?: number;
 }
 
 /** 모험가 칸 3개 (빈 칸은 null) */
@@ -137,7 +141,7 @@ function uniq<T>(xs: readonly T[]): T[] {
 /** sim에 넘길 모험가 영웅 정보 */
 export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
   const f = fixLoadoutRules(a);
-  return { slot, portrait: a.portrait, name: a.name, level: advLevel(a), base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
+  return { slot, portrait: a.portrait, name: a.name, level: advLevel(a), base: advBase(a), skills: [...f.skills], spells: [...f.spells], ...(a.mastery !== undefined ? { mastery: a.mastery } : {}) };
 }
 
 /** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
@@ -211,6 +215,9 @@ export function cleanAdventurers(raw: unknown, cleanLoadout: (v: unknown) => Par
       dispatch: cleanDispatch(v.dispatch),
     };
     if (a.dispatch === undefined) delete a.dispatch;
+    const mastery = cleanMastery(v.mastery, masteryPoints(levelOf(xp).level));
+    if (mastery !== undefined) a.mastery = mastery;
+    if (typeof v.masteryResets === 'number' && Number.isInteger(v.masteryResets) && v.masteryResets > 0) a.masteryResets = Math.min(9999, v.masteryResets);
     // 배분이 레벨 포인트를 넘으면(저장본 손상) 처음부터 다시 나누게 한다
     if (advPointsUsed(a) > advPoints(advLevel(a))) a = { ...a, alloc: zeroStats() };
     out[i] = fixLoadoutRules(a);
@@ -242,8 +249,9 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
   const slot = typeof v.slot === 'number' && Number.isInteger(v.slot) && v.slot >= 0 && v.slot < ADV_SLOTS ? v.slot : 0;
   const portrait = cleanFace(v.portrait);
   const level = typeof v.level === 'number' && Number.isInteger(v.level) ? Math.max(1, Math.min(MAX_ADV_LEVEL, v.level)) : undefined;
-  return { slot, portrait, name: cleanAdvName(v.name) || '모험가', ...(level !== undefined ? { level } : {}), base, skills, spells };
+  const mastery = cleanMastery(v.mastery, masteryPoints(level ?? 1));
+  return { slot, portrait, name: cleanAdvName(v.name) || '모험가', ...(level !== undefined ? { level } : {}), base, skills, spells, ...(mastery !== undefined ? { mastery } : {}) };
 }
 
 /** 모험가 최고 레벨 (배분 포인트 상한 계산용) */
-const MAX_ADV_LEVEL = 30;
+const MAX_ADV_LEVEL = MASTERY_MAX_LEVEL;

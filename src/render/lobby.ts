@@ -1540,6 +1540,8 @@ export interface AdvTabInfo {
   books: { perk: number; skill: number };
   /** 주무기와 보조 무기의 계열 (무기를 가리는 퍽 표시, v9.8) */
   held: readonly ClassId[];
+  /** 아직 찍지 않은 마스터리 점수 */
+  webLeft: number;
 }
 
 /** 모험가 퍽·스킬 목록 한 쪽 (8칸 + 서적 읽기 + 쪽 넘기기) */
@@ -1581,6 +1583,8 @@ interface ClassLayout {
   advAlloc: Rect;
   /** 초상화 창 열기 */
   advFace: Rect;
+  /** 마스터리 창 열기 (초상화 왼쪽) */
+  advWeb: Rect;
   /** 스탯 배분 확정 · 취소 (탭 줄 자리) */
   allocOk: Rect;
   allocCancel: Rect;
@@ -1647,10 +1651,12 @@ function classLayout(w: number, h: number): ClassLayout {
   const advAlloc = { x: advDel.x - abw - (UI.compact ? 6 : 8 * s), y: advDel.y, w: abw, h: dbh };
   const fbw = UI.compact ? 66 : 92 * s;
   const advFace = { x: advAlloc.x - fbw - (UI.compact ? 6 : 8 * s), y: advDel.y, w: fbw, h: dbh };
+  const wbw = UI.compact ? 96 : 130 * s;
+  const advWeb = { x: advFace.x - wbw - (UI.compact ? 6 : 8 * s), y: advDel.y, w: wbw, h: dbh };
   const half = (head.w - gap) / 2;
   const allocOk = { x: head.x, y: rowY, w: half, h: tabH };
   const allocCancel = { x: head.x + half + gap, y: rowY, w: half, h: tabH };
-  return { s, list, detail, head, chips, tabs, slots, rows, grid, advGrid, advFoot, modeTabs, advList, advDel, advAlloc, advFace, allocOk, allocCancel };
+  return { s, list, detail, head, chips, tabs, slots, rows, grid, advGrid, advFoot, modeTabs, advList, advDel, advAlloc, advFace, advWeb, allocOk, allocCancel };
 }
 
 /** 스킬 칸: 마법사는 스크롤북 6칸(퍽 칸 자리를 나눠 쓴다), 나머지는 2칸 */
@@ -1943,6 +1949,7 @@ export type ClassHit =
   | { kind: 'advPick'; slot: number }
   | { kind: 'advDelete' }
   | { kind: 'faceOpen' }
+  | { kind: 'webOpen' }
   | { kind: 'allocOpen' }
   | { kind: 'spellSlot'; index: number }
   | { kind: 'readBooks'; book: 'perk' | 'skill' }
@@ -2025,7 +2032,7 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
   if (a === null || A.sel === null) {
     const lines = [
       '모험가는 직업 없이 무기로 싸우는 캐릭터다. 3명까지 키울 수 있다.',
-      '스탯은 모두 8에서 시작하고, 레벨이 오를 때마다 받는 포인트를 「스탯 분배」에서 원하는 스탯에 나눈다 (스탯 하나 최대 25).',
+      '스탯은 모두 8에서 시작하고, 레벨이 오를 때마다 받는 포인트를 「스탯 분배」에서 원하는 스탯에 나눈다 (스탯 하나 최대 20). 레벨 30 뒤에는 마스터리 점수를 받는다.',
       '들고 있는 무기 계열이 전투 방식을 정한다: 검·방패 · 도끼 · 단검 · 활 · 마법 무기. 전투 중 무기를 바꾸면 방식도 바뀐다.',
       '퍽·스킬은 던전에서 나오는 서적을 읽어서만 연다. 스킬은 같은 계열 무기를 들었을 때 쓴다 (기초 스킬은 어떤 무기로도).',
       '창고·골드·은신처·상인은 모험가 모두가 같이 쓴다. 던전에서 죽으면 들고 간 것을 잃는다 (모험가는 남는다).',
@@ -2059,9 +2066,10 @@ function drawAdvTab(ctx: CanvasRenderingContext2D, w: number, h: number, C: Clas
   const traitMax = Math.max(10, Math.floor((C.chips[0].y - ty) * (UI.compact ? 0.7 : 0.42)));
   const pts = A.pointsLeft;
   const trait = `모험가 · 지금 ${FAMILY_NAME[style]} 전투 방식${pts > 0 ? ` · 스탯 포인트 ${pts} 남음` : ''}`;
-  txt(ctx, fit(ctx, trait, C.advFace.x - H.x - 10 * s, 11.5 * s, true, false, traitMax), H.x, ty, 11.5 * s, pts > 0 ? '#9fe08a' : T.text, { bold: true, maxPx: traitMax });
+  txt(ctx, fit(ctx, trait, C.advWeb.x - H.x - 10 * s, 11.5 * s, true, false, traitMax), H.x, ty, 11.5 * s, pts > 0 ? '#9fe08a' : T.text, { bold: true, maxPx: traitMax });
   button(ctx, C.advDel, '내보내기', { s, kind: 'danger', size: 11 });
   button(ctx, C.advFace, '초상화', { s, size: 11.5 });
+  button(ctx, C.advWeb, A.webLeft > 0 ? `마스터리 (${A.webLeft})` : '마스터리', { s, kind: A.webLeft > 0 ? 'ok' : 'normal', size: 11.5, active: A.webLeft > 0 });
   button(ctx, C.advAlloc, pts > 0 ? `스탯 분배 (${pts})` : '스탯 분배', { s, kind: pts > 0 ? 'ok' : 'normal', size: 11.5, active: pts > 0 });
   if (pts > 0) badge(ctx, C.advAlloc.x + C.advAlloc.w - 4, C.advAlloc.y + 2, pts);
   // 스탯 칩: 지금 값(장비 반영). 누르면 스탯 분배 창이 열린다
@@ -2243,6 +2251,7 @@ function hitAdvTab(C: ClassLayout, view: 'perk' | 'skill', x: number, y: number,
   const a = adv.save;
   if (a === null) return { kind: 'none' };
   if (inRect(C.advFace, x, y)) return { kind: 'faceOpen' };
+  if (inRect(C.advWeb, x, y)) return { kind: 'webOpen' };
   if (inRect(C.advDel, x, y)) return { kind: 'advDelete' };
   if (inRect(C.advAlloc, x, y)) return { kind: 'allocOpen' };
   for (let i = 0; i < C.chips.length; i++) if (inRect(C.chips[i], x, y)) return { kind: 'stat', key: STAT_KEYS[i] };

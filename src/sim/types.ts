@@ -1,3 +1,4 @@
+import type { MasteryMods, MasterySave } from './mastery';
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
 import type { PactHue, PactId } from './pacts';
@@ -352,6 +353,8 @@ export interface AdvHero {
   name: string;
   /** 레벨 (낮을 때는 적이 덜 세다, v9.8. 없으면 다 자란 것으로 본다) */
   level?: number;
+  /** 마스터리 그물망 (v10.0) */
+  mastery?: MasterySave;
   /** 기본 스탯 (8 + 배분한 포인트) */
   base: Stats;
   /** 스킬 칸 (주문이 아닌 직업 스킬, 최대 4) */
@@ -514,6 +517,9 @@ export interface Hero {
   /** 퍽 1회 효과를 이번 판에 썼다 (자물쇠 따기 · 불사) */
   lockpickUsed: boolean;
   cheatDeathUsed: boolean;
+  /** 마스터리 (v10.0): 지금 켜진 힘 · 이 판에서 기억할 것 (덜 쓸 기세, 스킬 횟수, 잠수한 턴, 움직인 턴, 덤을 받은 층) */
+  mast?: MasteryMods;
+  mk?: { flow?: boolean; echo?: number; fadeAt?: number; stepAt?: number; lootFloor?: number };
   /** 걸려 있는 디버프 (전투가 끝나도 남는다) */
   debuffs: Debuff[];
   /** 이번 전투에서 이미 쓴 퍽 효과 (두 번째 숨결·광전사·연막탄·소매치기·수호의 맹세 등). 조우할 때 비운다 */

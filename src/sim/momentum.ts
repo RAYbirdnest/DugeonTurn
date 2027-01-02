@@ -1,10 +1,13 @@
 // 기세 (v9.0): 기본 공격 · 막기 · 피하기 · 걷어차기로 모으고 스킬로 쓴다. 가득 차면 다음 공격 스킬이 모두 쓰면서 강해진다.
 // 예전에 무기 계열마다 따로 쌓이던 방패 각인 · 분노 · 연계 표식을 하나로 합쳤다. 투기장은 예전 규칙(재사용 시간만)을 그대로 쓴다.
 import { SKILLS, type ClassId, type SkillId } from './data';
+import { mastKey } from './mastery';
 import { has, pactBlast } from './pacts';
 import type { GameState, Hero } from './types';
 
 export const MOMENTUM_MAX = 5;
+/** 쌓을 수 있는 칸 (마스터리 「넘치는 그릇」이면 하나 더. 폭발은 늘 다섯 칸에서) */
+export const momentumCap = (h: Hero): number => MOMENTUM_MAX + (mastKey(h, 'moSix') ? 1 : 0);
 /** 싸움을 시작할 때 가진 기세 */
 export const MOMENTUM_START = 2;
 /** 기세를 쓰는 대신 짧아진 스킬 재사용 시간 % */
@@ -48,7 +51,7 @@ export function skillCost(id: SkillId): number {
 /** 지금 이 스킬에 드는 기세 (마나 폭주 중인 주문은 체력으로 낸다) */
 export function costNow(state: GameState, id: SkillId, spell: boolean): number {
   if (!hasMomentum(state)) return 0;
-  return (spell && (state.hero.sk?.frenzy ?? 0) > 0) || has(state.hero, 'hunger') ? 0 : skillCost(id);
+  return (spell && (state.hero.sk?.frenzy ?? 0) > 0) || has(state.hero, 'hunger') ? 0 : Math.max(0, skillCost(id) - (state.hero.mk?.flow === true && mastKey(state.hero, 'swFlow') ? 1 : 0));
 }
 
 /** 가득 찬 기세로 쓰면 강해지는 스킬 (때리는 것만) */
@@ -67,8 +70,9 @@ export function gainMomentum(state: GameState, n: number): void {
   if (n <= 0 || !hasMomentum(state)) return;
   const h = state.hero;
   const was = momentumOf(h);
-  h.momentum = Math.min(MOMENTUM_MAX, was + n);
-  const over = was + n - MOMENTUM_MAX;
+  const cap = momentumCap(h);
+  h.momentum = Math.min(cap, was + n);
+  const over = was + n - cap;
   if (over > 0 && has(h, 'spill')) pactBlast(state, h.x, h.y, SPILL_PCT * over, '넘치는 힘', 'force');
   if (was < MOMENTUM_MAX && h.momentum >= MOMENTUM_MAX) state.events.push({ type: 'perk', text: '기세가 가득 찼다! 다음 공격 스킬이 폭발한다' });
 }

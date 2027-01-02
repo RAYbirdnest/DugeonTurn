@@ -127,7 +127,7 @@ export const duelRivalDef = (name: string): NonNullable<GameState['rival']> => (
 });
 
 function build(seed: number, me: Fighter, foe: Fighter, side: Side, arena: ArenaId): GameState {
-  const st = createGame({ seed, classId: me.classId, lobby: true, loadout: me.loadout, perks: me.perks, classSkills: [], adventurer: me.adv });
+  const st = createGame({ seed, classId: me.classId, lobby: true, loadout: me.loadout, perks: me.perks, classSkills: [], adventurer: { ...me.adv, mastery: undefined } }); // 투기장에서는 마스터리를 끈다 (v10.0)
   st.phase = 'explore';
   st.width = W;
   st.height = H;

@@ -1,5 +1,6 @@
 // 직업별 퍽 10개와 레벨. 퍽과 퍽 칸은 직업 레벨이 오르면서 열린다.
 // 퍽 효과는 PerkMods 숫자로만 표현하고, sim 곳곳(recomputeHero·전투·탈출·이벤트)에서 그 값을 읽는다.
+import { MASTERY_MAX_LEVEL } from './mastery';
 import { DEATH_XP_PCT, ESCAPE_XP_BONUS_PCT, MAX_LEVEL, PERK_LEVELS, PERK_SLOT_LEVELS, RUN_XP_SCALE_PCT } from './constants';
 import type { ClassId } from './data';
 
@@ -422,18 +423,20 @@ export function advPerkMods(held: ClassId, pair: readonly [ClassId | undefined, 
   return m;
 }
 
+/** 만렙(30) 뒤에는 마스터리 레벨: 400에서 시작해 레벨마다 2씩 는다 (v10.0) */
 export function xpToNext(lv: number): number {
+  if (lv >= MAX_LEVEL) return 400 + (lv - MAX_LEVEL) * 2;
   return 100 + (lv - 1) * 50;
 }
 
 export function levelOf(totalXp: number): { level: number; into: number; need: number } {
   let lv = 1;
   let left = Math.max(0, Math.floor(totalXp));
-  while (lv < MAX_LEVEL && left >= xpToNext(lv)) {
+  while (lv < MASTERY_MAX_LEVEL && left >= xpToNext(lv)) {
     left -= xpToNext(lv);
     lv++;
   }
-  return { level: lv, into: lv >= MAX_LEVEL ? 0 : left, need: lv >= MAX_LEVEL ? 0 : xpToNext(lv) };
+  return { level: lv, into: lv >= MASTERY_MAX_LEVEL ? 0 : left, need: lv >= MASTERY_MAX_LEVEL ? 0 : xpToNext(lv) };
 }
 
 export function perkSlots(level: number): number {

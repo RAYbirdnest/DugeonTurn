@@ -1,7 +1,7 @@
 // 1인칭 벽 · 바닥 · 천장을 그래픽 칩(WebGL2)으로 그린다 (v7.6): 화면 해상도 그대로 또렷하게.
 // 세로줄마다의 벽 거리는 fps.ts가 셈해 넘겨주고(cols), 여기서는 점마다 색만 정한다. 색과 빛의 규칙은 fps.ts의 castRays와 같게 유지한다.
 // WebGL2가 없거나 느린 흉내(소프트웨어)뿐이면 false를 돌려주고, fps.ts가 예전 방식으로 그린다.
-import { MOODS } from './fpsMood';
+import { lampDim, MOODS } from './fpsMood';
 import { propImage } from './props';
 import { FINE_TOP, type FineLight } from './torches';
 
@@ -55,6 +55,7 @@ uniform vec4 uEye;    // x y ca sa
 uniform vec4 uSide;   // px py gain pulse
 uniform vec4 uMisc;   // now(ms) hot W H
 uniform vec4 uMood;   // 던전 종류(0 지하 1 성 2 심연) · 안개 짙기 · 잔 요철 · 빛 지도 배율
+uniform float uLamp;  // 등불이 어두워지는 정도 (1 보통)
 uniform vec3 uAmb;
 uniform vec3 uFire;
 uniform vec3 uFog;
@@ -168,7 +169,7 @@ vec3 flat_(float x, float dy) {
   vec2 gy = dir * d / ady;
   vec2 i = floor(w), p = w - i;
   ivec2 c = ivec2(i);
-  float l = min(1.08, 1.3 / (1.0 + d * d * 0.52));
+  float l = min(1.08, 1.3 / (1.0 + d * d * 0.52 * uLamp));
   float k = (isFloor ? l * 1.3 : l * 0.62) * uSide.z;
   float L0 = lightAt(w);
   float L = L0 * (isFloor ? 1.05 : 0.55) * uSide.z;
@@ -400,7 +401,7 @@ function build(c: HTMLCanvasElement): Kit | null {
   gl.useProgram(prog);
   gl.bindVertexArray(gl.createVertexArray());
   const loc: Kit['loc'] = {};
-  for (const k of ['uTex', 'uCols', 'uMap', 'uLight', 'uSize', 'uEye', 'uSide', 'uMisc', 'uMood', 'uAmb', 'uFire', 'uFog', 'uLum', 'uMean', 'uNoise', 'uTexN']) loc[k] = gl.getUniformLocation(prog, k);
+  for (const k of ['uTex', 'uCols', 'uMap', 'uLight', 'uSize', 'uEye', 'uSide', 'uMisc', 'uMood', 'uLamp', 'uAmb', 'uFire', 'uFog', 'uLum', 'uMean', 'uNoise', 'uTexN']) loc[k] = gl.getUniformLocation(prog, k);
   const make = (unit: number, kind: number): WebGLTexture => {
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -528,6 +529,7 @@ export function glDraw(v: GlView): HTMLCanvasElement | null {
   gl.uniform4f(k.loc.uSide, v.px, v.py, v.gain, v.pulse);
   gl.uniform4f(k.loc.uMisc, v.now % 5654867, v.hot ? 1 : 0, v.W, v.H);
   const mood = MOODS[k.theme ?? 'dungeon'];
+  gl.uniform1f(k.loc.uLamp, lampDim());
   gl.uniform4f(k.loc.uMood, k.theme === 'castle' ? 1 : k.theme === 'inferno' ? 2 : 0, mood.thick, v.fine ? 1 : 0, FINE_TOP);
   gl.uniform3f(k.loc.uAmb, ...mood.amb);
   gl.uniform3f(k.loc.uFire, ...mood.fire);
