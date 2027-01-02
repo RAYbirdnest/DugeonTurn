@@ -1,7 +1,7 @@
 // 층 (v5.0): 깊을수록 적이 강하고 전리품이 좋다. 탈출구는 층마다 새로 열린다.
 import { deepHpPct, deepHurt } from './deep';
 import { isRealBoss } from './boss';
-import { squadHpPct } from './heroes';
+import { matesOf, squadHpPct } from './heroes';
 import type { DungeonTheme } from './data';
 import { pct } from './util';
 import type { GameState, Monster } from './types';
@@ -43,10 +43,13 @@ export const byGrowth = (state: GameState, full: number): number => 100 + Math.t
 
 const at = (list: readonly number[], floor: number): number => list[Math.max(0, Math.min(list.length - 1, floor - 1))];
 
+/** 둘이 함께 싸울 때 보스의 피해 % (v10.3: 둘이면 보스가 싱거웠다) */
+const SQUAD_BOSS_DMG = 130;
+
 export function floorDmgPct(state: GameState, m: Monster): number {
   if (state.floor === undefined) return 100;
   const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
-  const p = isRealBoss(m) ? pct(at(BOSS_DMG, state.floor), byGrowth(state, f.bossDmg)) : pct(at(FLOOR_DMG, state.floor), byGrowth(state, f.dmg));
+  const p = isRealBoss(m) ? pct(pct(at(BOSS_DMG, state.floor), byGrowth(state, f.bossDmg)), matesOf(state) > 0 ? byGrowth(state, SQUAD_BOSS_DMG) : 100) : pct(at(FLOOR_DMG, state.floor), byGrowth(state, f.dmg));
   return state.run?.ease === true ? pct(p, EASE_DMG_PCT) : state.difficulty === 'nightmare' ? deepHurt(state, pct(p, NIGHTMARE_DMG_PCT)) : p;
 }
 
