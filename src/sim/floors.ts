@@ -33,10 +33,10 @@ export function grownPct(state: GameState): number {
   const lv = state.hero.adv?.level ?? GROWN_LEVEL;
   return Math.max(0, Math.min(100, Math.floor(((lv - 1) * 100) / (GROWN_LEVEL - 1))));
 }
-/** 나이트메어는 몬스터 등급이 이미 높아 이만큼만 */
-const NIGHTMARE_DMG_PCT = 88;
+/** 나이트메어에서 더 붙는 피해 % (몬스터 등급의 몫과 따로) */
+const NIGHTMARE_DMG_PCT = 103;
 /** 처음 두 번의 출정에서 적이 주는 피해 % */
-const EASE_DMG_PCT = 80;
+const EASE_DMG_PCT = 72;
 /** 100%에서 full%까지 자란 만큼 */
 export const byGrowth = (state: GameState, full: number): number => 100 + Math.trunc(((full - 100) * grownPct(state)) / 100);
 

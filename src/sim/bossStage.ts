@@ -9,6 +9,7 @@ import { toughen } from './floors';
 import { G_BARREL, G_BRAZIER, G_BRAZIER_LIT, G_NONE, G_OIL, G_PILLAR, G_PIT, groundAt, groundBlocked, solidGround } from './ground';
 import { eachHero, heroAt } from './heroes';
 import { defOf } from './monsters';
+import { bossMove } from './moves';
 import { rngNext } from './rng';
 import { lightBarrel } from './terrain';
 import { isLit, torchesOf, torchOut } from './torch';
@@ -495,6 +496,7 @@ export function stageTurn(state: GameState, m: Monster): boolean {
   const atk = defOf(state, m).atk;
   const step = (b.step = (b.step ?? 0) + 1);
   const W = state.width;
+  if (bossMove(state, m, s, step)) return true;
   switch (m.kind) {
     case 'boneKing':
       if (s === 3 && step >= (b.next ?? 0) && boneScream(state, m)) {

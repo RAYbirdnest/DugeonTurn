@@ -150,6 +150,7 @@ import { preloadSkillIcons } from './render/skillIcons';
 import { preloadPerkIcons } from './render/perkIcons';
 import { drawSortieModal, hitSortieModal, preloadThemeBanners, type SortieModalInfo } from './render/sortieModal';
 import { defOf } from './sim/monsters';
+import { movesOf } from './sim/moves';
 import { currentWeapon, giveUpRun } from './sim/combat';
 import { drawExplore, heroHudRight, questTrackerTop, setGuestDown } from './render/render';
 import { drawRunEnd, endToastTop, hitEndLogin, hitEndPacts, runEndDone, type RunXpView, skipRunEnd } from './render/runEnd';
@@ -3375,6 +3376,8 @@ function squadTip(id: string, text: string): void {
   tipToast(text);
 }
 
+/** 방금 답을 알려 준 기술 (이어지는 동안 두 번 말하지 않는다) */
+let moveTold = '';
 function terrainTips(): void {
   if (state.turn === undefined || state.ground === undefined || state.phase !== 'explore') return;
   const seen = settings.tips;
@@ -3386,6 +3389,18 @@ function terrainTips(): void {
     tipToast(GROUND_TIP[key]);
     return true;
   };
+  // 처음 보는 기술은 두 번까지 답을 알려 준다 (그 뒤로는 도감과 적 정보에서 본다)
+  for (const w of state.turn.winds) {
+    const m = state.monsters[w.monsterId];
+    const q = m === undefined ? undefined : movesOf(m.kind).find((x) => x.name === w.name);
+    if (q === undefined || moveTold === `${w.monsterId}${w.name}`) continue;
+    const n = ['mv_', 'mv2_'].find((k) => !seen.includes(`${k}${q.name}`));
+    if (n === undefined) continue;
+    seen.push(`${n}${q.name}`);
+    saveSettings();
+    moveTold = `${w.monsterId}${w.name}`;
+    return tipToast(`${q.name}: ${q.tip}`);
+  }
   for (let y = Math.max(0, h.y - 3); y <= Math.min(state.height - 1, h.y + 3); y++) {
     for (let x = Math.max(0, h.x - 3); x <= Math.min(state.width - 1, h.x + 3); x++) {
       const i = y * state.width + x;

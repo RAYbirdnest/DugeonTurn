@@ -19,6 +19,7 @@ import { BOW_FAR, BOW_NEAR, fillMomentum, gainMomentum, momentumStart } from './
 import { fullPact, has, pactBlast } from './pacts';
 import { endShot, FAR_SHOT, hideTurn, rushesBow, wideShield } from './reach';
 import { defOf } from './monsters';
+import { endChant, followWinds, moveLanded, moveTurn, RAGE_PCT } from './moves';
 import { BOSS_SHOVES, roleOf, SHOVERS } from './roles';
 import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
@@ -44,6 +45,8 @@ const HEAVY_CHANCE = 40;
 const MAX_WINDS = 2;
 /** 동시에 예고할 수 있는 공격 수 (파티는 하나 더) */
 export const maxWinds = (state: GameState): number => MAX_WINDS + (state.squad === null ? 0 : 1);
+/** 지금 예고하고 있는 몬스터 수 (이어지는 공격은 하나로 센다) */
+export const windCount = (state: GameState): number => new Set((state.turn?.winds ?? []).map((w) => w.monsterId)).size;
 /** 파티: 누구를 노린 공격인지 */
 export const aimAt = (state: GameState): { who?: number } => (state.squad === null ? {} : { who: state.me });
 
@@ -606,7 +609,7 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
     return;
   }
   const guarded = t.guard !== '';
-  if (w.bossTag !== undefined) t.worst = Math.max(t.worst, guarded ? 1 : 2);
+  if (w.bossTag !== undefined || w.combo === true) t.worst = Math.max(t.worst, guarded ? 1 : 2);
   const hit = strike(state, m, pct(w.damage, isRealBoss(m) ? BOSS_HEAVY_DMG_PCT : HEAVY_DMG_PCT), w.name, w);
   if (guarded && !over(state)) pactGuard(state, false);
   if (hit && w.pull === true && !guarded && !over(state)) {
@@ -623,6 +626,11 @@ function resolveWind(state: GameState, w: TurnWind, covers: { x: number; y: numb
       revealAround(state);
       state.events.push({ type: 'warn', text: `사슬에 걸려 ${n}칸 끌려갔다` });
     }
+  }
+  if (hit && (w.sap ?? 0) > 0 && !guarded && !over(state) && (h.momentum ?? 0) > 0) {
+    const lost = Math.min(h.momentum ?? 0, w.sap ?? 0);
+    h.momentum = (h.momentum ?? 0) - lost;
+    state.events.push({ type: 'warn', text: `기세 ${lost}을 빼앗겼다` });
   }
   // 큰 몬스터의 큰 기술: 막지 못하면 밀려난다 (막으면 버틴다)
   const shove = hit && !over(state) && state.training !== true ? shoveOf(w) : 0;
@@ -743,9 +751,9 @@ function rolePower(state: GameState, m: Monster): number {
 
 /** 몬스터의 한 대 (역할 배율 · 흡혈 포함) */
 export function strike(state: GameState, m: Monster, raw: number, label: string, w?: TurnWind): boolean {
-  const power = rolePower(state, m);
+  const power = (rolePower(state, m) * ((m.rage ?? 0) > 0 ? RAGE_PCT : 100)) / 100;
   const before = state.hero.hp;
-  const tag = power > 100 && roleOf(m.kind) === 'assassin' ? ' (등 뒤)' : '';
+  const tag = rolePower(state, m) > 100 && roleOf(m.kind) === 'assassin' ? ' (등 뒤)' : '';
   const hit = turnMonsterHit(state, m, pct(raw, power), `${label}${tag}`, w);
   if (hit && m.alive && m.kind === 'countVlad' && stageOf(m) >= 2) addPool(state, m, state.hero.y * state.width + state.hero.x);
   if (hit && m.alive && (roleOf(m.kind) === 'leech' || m.trait === 'blood')) {
@@ -805,7 +813,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
       if (stepBest(state, m, (x, y) => (manhattan(x, y, h.x, h.y) > now ? 1 + Number(hasLineOfSight(state, x, y, h.x, h.y)) : 0))) return true;
     }
   }
-  if (role === 'hook' && sight && (m.roleCd ?? 0) <= 0 && d >= 2 && d <= 4 && (m.x === h.x || m.y === h.y) && t.winds.length < maxWinds(state)) {
+  if (role === 'hook' && sight && (m.roleCd ?? 0) <= 0 && d >= 2 && d <= 4 && (m.x === h.x || m.y === h.y) && windCount(state) < maxWinds(state)) {
     const [fx, fy] = DIR_VEC[toDir(h.x - m.x, h.y - m.y)];
     const tiles: number[] = [];
     for (let i = 1; i <= 4; i++) {
@@ -820,7 +828,7 @@ function roleTurn(state: GameState, m: Monster, d: number, sight: boolean): bool
     state.events.push({ type: 'warn', text: `${josa(name, '이', '가')} 사슬을 돌린다` });
     return true;
   }
-  if (role === 'charger' && sight && (m.roleCd ?? 0) <= 0 && d >= 2 && d <= 5 && (m.x === h.x || m.y === h.y) && t.winds.length < maxWinds(state)) {
+  if (role === 'charger' && sight && (m.roleCd ?? 0) <= 0 && d >= 2 && d <= 5 && (m.x === h.x || m.y === h.y) && windCount(state) < maxWinds(state)) {
     const [fx, fy] = DIR_VEC[toDir(h.x - m.x, h.y - m.y)];
     const tiles: number[] = [];
     for (let i = 1; i <= 6; i++) {
@@ -896,13 +904,14 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
   if (loseTrack(state, m)) return;
   if (flee(state, m)) return;
   if (roleTurn(state, m, d, sight)) return;
+  if (!boss && moveTurn(state, m, d, sight)) return;
   if (sight && flankShove(state, m, (x, y) => freeTile(state, x, y))) return;
   if (sight) {
     for (let i = 0; i < def.skills.length; i++) {
       const s = def.skills[i];
       const reach = REACH[Math.max(1, Math.min(3, s.maxRange))];
       if (m.skillCds[i] > 0 || d > reach || (reach === 1 && !near && s.check !== 'swipe')) continue;
-      if (((s.check !== 'swap' || boss) && t.winds.length >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= (boss ? HEAVY_CHANCE : heavyChance(state, HEAVY_CHANCE) + (hazardBehindHero(state, m) ? 25 : 0)))) continue;
+      if (((s.check !== 'swap' || boss) && windCount(state) >= maxWinds(state)) || (state.training !== true && rngPercent(state) >= (boss ? HEAVY_CHANCE : heavyChance(state, HEAVY_CHANCE) + (hazardBehindHero(state, m) ? 25 : 0)))) continue;
       m.skillCds[i] = Math.max(TURN_TICKS * 3, pct(s.cd, HEAVY_CD_PCT));
       if (boss && s.name === '왕의 일격' && shouldUpgradeTripleSlash(m)) {
         consumeTripleSlash(m);
@@ -1001,6 +1010,11 @@ function burnFeet(state: GameState): void {
   const here = h.y * state.width + h.x;
   for (const z of t.zones) {
     if (z.web === true || (z.soon ?? 0) > 0 || !z.tiles.includes(here)) continue;
+    if (z.poison === true) {
+      state.events.push({ type: 'warn', text: '독 웅덩이를 밟았다 · 이 칸을 벗어나세요' });
+      debuffHeroTurn(state, { kind: 'poison', ticks: 30, power: 3 });
+      continue;
+    }
     if (z.blood === true) {
       // 밟으면 흩어진다: 조금 다치는 대신 백작이 쓰지 못한다
       z.tiles = z.tiles.filter((i) => i !== here);
@@ -1107,6 +1121,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   eachHero(state, () => burnFeet(state));
   if (allOver(state)) return;
   // 영웅이 쓰러지면 불러온 칸이 바뀔 수 있어, 함께 쓰는 턴 상태는 여기서 다시 잡는다
+  followWinds(state);
   let t = state.turn;
   t.zones = t.zones.filter((z) => z.left > 0);
   // 끊긴 기술(기절 · 그로기 · 시전 끊기)은 사라진다
@@ -1125,6 +1140,12 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     busy.add(w.monsterId);
     if (state.monsters[w.monsterId]?.alive === true) t.struck.push(...w.tiles);
     const by = state.monsters[w.monsterId];
+    if (w.chant !== undefined) {
+      by.castingCheckId = -1;
+      if (by.alive && by.stun <= 0 && by.groggy <= 0) endChant(state, by, w);
+      continue;
+    }
+    const inHit = w.tiles.some((i) => heroAt(state, i % state.width, Math.floor(i / state.width)));
     const answered = isRealBoss(by) && w.more !== true && everyoneAnswered(state, w);
     landWind(state, w);
     if (answered && by.alive && by.groggy <= 0) {
@@ -1136,7 +1157,9 @@ export function worldTurn(state: GameState, hazard: () => void): void {
     if (w.burst === true && by.alive && !allOver(state)) burstOut(state, by, w);
     if (w.web === true && by.alive) t.zones.push({ tiles: w.tiles.filter((i) => i !== by.y * state.width + by.x), left: 8, lava: false, web: true });
     if (w.ult === true) ultDone(state, by, w);
-    if (w.more !== true) state.monsters[w.monsterId].castingCheckId = -1;
+    if (w.more !== true || by.stun > 0 || by.groggy > 0) state.monsters[w.monsterId].castingCheckId = -1;
+    if (!allOver(state))
+      moveLanded(state, by, w, inHit, (o, label) => turnBlast(state, o, 30, 3, label), () => turnBlast(state, by, 1000, 0, w.name));
     if (allOver(state)) return;
   }
   // 예고 공격이 폭발통을 때리면 바로 터진다
@@ -1145,6 +1168,11 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   if (allOver(state)) return;
   stepBombs(state);
   if (allOver(state)) return;
+  for (const m of state.monsters) {
+    if ((m.rage ?? 0) > 0) m.rage = (m.rage ?? 0) - 1 || undefined;
+    if ((m.veil ?? 0) > 0) m.veil = (m.veil ?? 0) - 1 || undefined;
+    if (m.shell === true && m.castingCheckId === -1) m.shell = undefined;
+  }
   const cache = new Map<number, Int16Array>();
   const field = (): Int16Array => {
     let f = cache.get(state.me);
@@ -1155,6 +1183,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   for (const m of order) {
     if (!m.alive) continue;
     if ((m.roleCd ?? 0) > 0) m.roleCd = (m.roleCd ?? 0) - 1;
+    if ((m.moveCd ?? 0) > 0) m.moveCd = (m.moveCd ?? 0) - 1;
     if (m.winded === true) {
       // 보스의 기술을 피하거나 막아 냈다: 한 턴 숨을 고른다
       m.winded = undefined;
@@ -1181,6 +1210,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
   stepHazards(state);
   eachHero(state, () => flushPacts(state));
   if (allOver(state)) return;
+  followWinds(state);
   senseTurn(state);
   eachHero(state, () => settleFight(state));
 }

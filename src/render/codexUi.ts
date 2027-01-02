@@ -24,6 +24,7 @@ import { BOSS_STAGES } from '../sim/bossStage';
 import { DEBUFF_LABEL, FAMILY_NAME, MONSTERS, SKILLS, THEME_LABEL, WEAPONS, type DungeonTheme, type MonsterKind, type MonsterSkillDef, type WeaponId } from '../sim/data';
 import { ITEM_BASES, optionText } from '../sim/items';
 import { josa } from '../sim/josa';
+import { movesOf } from '../sim/moves';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { MUTATORS } from '../sim/run';
 import { WEAPON_SHAPES } from '../sim/shapes';
@@ -398,6 +399,7 @@ function drawDetail(ctx: Ctx, r: Rect, s: number, rec: Records, id: string): voi
     }
     if (role !== undefined) f.line(ROLE_INFO[role].tip, T.info, { gap: 2 });
     for (const q of def.skills) f.line(`${q.name}: ${reachText(q)}${q.debuff !== undefined ? ` · ${DEBUFF_LABEL[q.debuff.kind]}` : ''}`, T.textSub, { gap: 1, max: 2 });
+    for (const q of movesOf(k)) f.line(`${q.name}: ${q.tip}`, T.info, { gap: 1, max: 2 });
     if (lv < 3) f.line(`${b - n}마리 더 쓰러뜨리면 연구 완료`, T.textDim, { gap: 4 });
     else f.line(`체력 ${def.hp} · 공격 ${def.atk} · 경험치 ${def.xp} (일반 등급, 1층)`, T.ok, { gap: 4 });
   }

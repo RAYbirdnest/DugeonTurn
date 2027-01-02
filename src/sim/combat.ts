@@ -28,6 +28,7 @@ import type { TurnWind, Check, CombatFx, Debuff, Encounter, EventType, GameEvent
 import { allOver, eachHero, heroAt, isActive, nearHero } from './heroes';
 import { hasLineOfSight } from './vision';
 import { roleOf } from './roles';
+import { breakChant, SHELL_PCT, VEIL_PCT } from './moves';
 import { breakDoom, inStance, isUnder, splitOnDeath, STANCE_PCT, UNDER_PCT } from './tricks';
 import { FLEE_HIT_PCT, WARD_CUT_PCT, wardOf } from './tactics';
 import { CHIEF_CUT_PCT, CHIEF_RANGE, underChief } from './squads';
@@ -1940,6 +1941,10 @@ function damageMonster(
     // 방패병이 곁의 사수 · 치유사를 가려 준다
     const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
     if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
+    const shell = m.shell === true && m.groggy === 0;
+    if (shell) finalDmg = Math.max(1, pct(finalDmg, SHELL_PCT));
+    const veil = (m.veil ?? 0) > 0;
+    if (veil) finalDmg = Math.max(1, pct(finalDmg, VEIL_PCT));
     const under = isUnder(m);
     if (under) finalDmg = Math.max(1, pct(finalDmg, UNDER_PCT));
     // 반격 자세: 곁에서 때리면 받아 내고 곧바로 되받아친다
@@ -1950,7 +1955,7 @@ function damageMonster(
     }
     if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
     if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || dim || ward || under || parried, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || dim || ward || shell || veil || under || parried, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -1966,6 +1971,7 @@ function damageMonster(
     }
   }
   breakDoom(state, m, finalDmg);
+  breakChant(state, m, finalDmg, isRealBoss(m));
   if (state.training === true && m.hp < Math.floor(m.maxHp / 2)) m.hp = m.maxHp;
   addTrainXp(state, 'strength', Math.ceil(Math.min(finalDmg, m.maxHp) / 8));
   if (!rawBossDmg && kind === 'crit') addTrainXp(state, 'precision', 4);

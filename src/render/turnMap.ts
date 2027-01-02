@@ -9,6 +9,7 @@ import { isBlockingTile, TURN_TICKS } from '../sim/constants';
 import { CLASS_SKILLS, SKILL_SLOTS, SKILLS, type SkillId, WEAPONS } from '../sim/data';
 import { bursts, costNow, isQuick, momentumOf } from '../sim/momentum';
 import { defOf } from '../sim/monsters';
+import { movesOf } from '../sim/moves';
 import { ROLE_INFO, roleOf } from '../sim/roles';
 import { TRAITS } from '../sim/squads';
 import { DIR_VEC } from '../sim/turn';
@@ -205,7 +206,7 @@ export function drawTurnTiles(ctx: CanvasRenderingContext2D, state: GameState, n
         ctx.stroke();
         continue;
       }
-      ctx.fillStyle = z.lava ? `rgba(255,120,30,${0.28 + 0.1 * Math.sin(now / 200 + i)})` : 'rgba(150,110,70,0.42)';
+      ctx.fillStyle = z.poison === true ? 'rgba(74,132,28,0.5)' : z.lava ? `rgba(255,120,30,${0.28 + 0.1 * Math.sin(now / 200 + i)})` : 'rgba(150,110,70,0.42)';
       ctx.fillRect(p.x + 1, p.y + 1, ts - 2, ts - 2);
       txt(ctx, `${z.left}`, p.x + ts / 2, p.y + ts / 2 + 1, 10, 'rgba(255,230,190,0.75)', { align: 'center', baseline: 'middle' });
     }
@@ -363,7 +364,7 @@ export function drawMonsterInfo(ctx: CanvasRenderingContext2D, w: number, h: num
     lines.push([`${info.name}: ${info.desc}`, '#f2e6c8']);
     lines.push(trait !== undefined ? [`${trait.name}: ${trait.desc}`, '#ffd24a'] : [info.tip, '#8fe8ff']);
   } else lines.push([def.traits.join(' · '), '#f2e6c8']);
-  if (!UI.touch) lines.push([`기본 공격 ${def.maxRange <= 1 ? '바로 옆' : def.maxRange === 2 ? '3칸까지' : '5칸까지'} · 큰 기술: ${def.skills.map((x) => x.name).join(', ')}`, T.textSub]);
+  if (!UI.touch) lines.push([`기본 공격 ${def.maxRange <= 1 ? '바로 옆' : def.maxRange === 2 ? '3칸까지' : '5칸까지'} · 큰 기술: ${[...def.skills, ...movesOf(m.kind)].map((x) => x.name).join(', ')}`, T.textSub]);
   const lh = UI.touch ? 15 : (r.h - 28) / 3;
   lines.forEach(([s, c], i) => {
     // 긴 줄은 두 줄까지 나눈다
