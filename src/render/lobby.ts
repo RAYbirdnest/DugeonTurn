@@ -1299,7 +1299,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
 
 /** 던전 난이도 한 줄 설명 (홈 아래 알림용) */
 export function difficultyNote(d: Difficulty): string {
-  return d === 'nightmare' ? '나이트메어: 더 강한 몬스터가 나오고 좋은 장비가 더 잘 나온다 · 입장비 200골드 (길잡이)' : '일반: 처음이라면 여기서';
+  return d === 'nightmare' ? '나이트메어: 더 강한 몬스터가 나오고 좋은 장비가 더 잘 나온다 · 입장비 200골드부터 (길잡이)' : '일반: 처음이라면 여기서';
 }
 
 export type HomeHit =

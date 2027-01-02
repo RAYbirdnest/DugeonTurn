@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 // 출정 선택 모달: 던전 테마(일러스트 포함) · 난이도 선택 및 출정 확인 (PC · 모바일 가로 공통).
 import { assetUrl } from './assetUrl';
+import { DEEP_MAX, DEEP_RULES, deepFee, deepGainText } from '../sim/deep';
 import { DIFFICULTY_LABEL, THEME_LABEL, type Difficulty, type DungeonTheme } from '../sim/data';
 import { NIGHTMARE_FEE } from '../profile';
 import { fontPx, inRect, MIN_TOUCH, UI, type Rect } from './layout';
@@ -110,6 +111,8 @@ export interface SortieModalInfo {
   soloOverride: boolean;
   /** 출정 시 적용 중인 보험/축복 요약 (없으면 '') */
   activeBuffNote: string;
+  /** 깊은 악몽 (v10.1): 고를 수 없으면 null (일반 던전 · 게스트) · party: 파티라서 못 고른다 */
+  deep: { step: number; open: number; done: number; party: boolean } | null;
   /** 출정 차단 사유가 있으면 표시 (활 미장착 · 일반 등급 초과 등) */
   blockReason: string | null;
 }
@@ -118,6 +121,7 @@ export type SortieModalHit =
   | { kind: 'close' }
   | { kind: 'theme'; t: DungeonTheme }
   | { kind: 'difficulty'; d: Difficulty }
+  | { kind: 'deep'; n: number }
   | { kind: 'launch' }
   | { kind: 'noop' };
 
@@ -130,11 +134,24 @@ interface SortieLayout {
   themeBtns: Rect[];
   diffBtns: Rect[];
   noteRect: Rect;
+  /** 깊은 악몽의 단계 칸 (0 ~ 10). 고를 수 없으면 비어 있다 */
+  steps: Rect[];
   cancelBtn: Rect;
   launchBtn: Rect;
 }
 
-function sortieLayout(w: number, h: number): SortieLayout {
+/** 깊은 악몽의 단계 칸을 놓고, 아래 글자리를 줄인다 */
+function stepCells(note: Rect, h: number, top: number): { steps: Rect[]; noteRect: Rect } {
+  const n = DEEP_MAX + 1;
+  const gap = 3;
+  const cw = (note.w - gap * (n - 1)) / n;
+  const y = note.y + top;
+  const steps = Array.from({ length: n }, (_, i): Rect => ({ x: note.x + i * (cw + gap), y, w: cw, h }));
+  const used = top + h + (UI.compact ? 5 : 8);
+  return { steps, noteRect: { x: note.x, y: note.y + used, w: note.w, h: Math.max(16, note.h - used) } };
+}
+
+function sortieLayout(w: number, h: number, deep: boolean): SortieLayout {
   const compact = UI.compact || h < 500;
   if (compact) {
     const s = 1;
@@ -165,7 +182,7 @@ function sortieLayout(w: number, h: number): SortieLayout {
     const launchBtn: Rect = { x: rx + cancelW + gap, y: footY, w: rw - cancelW - gap, h: footH };
     const noteY = diffBtns[0].y + dBtnH + 6;
     const noteRect: Rect = { x: rx, y: noteY, w: rw, h: Math.max(16, footY - noteY - 6) };
-    return { s, compact: true, box, close, banner, themeBtns, diffBtns, noteRect, cancelBtn, launchBtn };
+    return { s, compact: true, box, close, banner, themeBtns, diffBtns, cancelBtn, launchBtn, ...(deep ? stepCells(noteRect, 32, 15) : { steps: [], noteRect }) };
   }
   const s = Math.max(0.75, Math.min(1.08, Math.min(w / 1180, h / 700)));
   const mw = Math.min(w - 36, Math.round(760 * s));
@@ -175,7 +192,7 @@ function sortieLayout(w: number, h: number): SortieLayout {
   const headH = Math.round(42 * s);
   const close: Rect = { x: box.x + box.w - pad - Math.round(32 * s), y: box.y + Math.round(8 * s), w: Math.round(32 * s), h: Math.round(28 * s) };
   const innerW = box.w - pad * 2;
-  const bannerH = Math.round(Math.min(224 * s, mh * 0.4));
+  const bannerH = Math.round(Math.min(224 * s, mh * 0.4)) - (deep ? Math.round(78 * s) : 0);
   const banner: Rect = { x: box.x + pad, y: box.y + headH + Math.round(4 * s), w: innerW, h: bannerH };
   const gap = Math.round(10 * s);
   const tY = banner.y + banner.h + Math.round(26 * s);
@@ -193,7 +210,7 @@ function sortieLayout(w: number, h: number): SortieLayout {
   const launchBtn: Rect = { x: cancelBtn.x + cancelW + gap, y: footY, w: innerW - cancelW - gap, h: footH };
   const noteY = dY + dH + Math.round(8 * s);
   const noteRect: Rect = { x: box.x + pad, y: noteY, w: innerW, h: Math.max(18, footY - noteY - Math.round(6 * s)) };
-  return { s, compact: false, box, close, banner, themeBtns, diffBtns, noteRect, cancelBtn, launchBtn };
+  return { s, compact: false, box, close, banner, themeBtns, diffBtns, cancelBtn, launchBtn, ...(deep ? stepCells(noteRect, Math.round(32 * s), Math.round(18 * s)) : { steps: [], noteRect }) };
 }
 
 function drawBannerArt(ctx: CanvasRenderingContext2D, r: Rect, theme: DungeonTheme, s: number, compact: boolean): void {
@@ -266,7 +283,7 @@ function drawBannerArt(ctx: CanvasRenderingContext2D, r: Rect, theme: DungeonThe
 }
 
 export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: number, info: SortieModalInfo): void {
-  const L = sortieLayout(w, h);
+  const L = sortieLayout(w, h, info.deep !== null);
   const s = L.s;
   const meta = THEME_META[info.theme];
 
@@ -325,6 +342,7 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
   });
 
   // 난이도 선택 2종
+  const fee = deepFee(NIGHTMARE_FEE, info.deep?.party === false ? info.deep.step : 0);
   txt(ctx, '난이도', L.diffBtns[0].x, L.diffBtns[0].y - (L.compact ? 15 : 18 * s), labSz, T.goldHi, { bold: true, maxPx: 14 });
   DIFFS.forEach((d, i) => {
     const r = L.diffBtns[i];
@@ -341,7 +359,7 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
     ctx.lineWidth = on ? 2 : 1.1;
     roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 5);
     ctx.stroke();
-    const title = locked ? `[잠금] ${DIFFICULTY_LABEL[d]}` : isNm ? `${DIFFICULTY_LABEL[d]} · ${NIGHTMARE_FEE}G` : `${DIFFICULTY_LABEL[d]} · 무료`;
+    const title = locked ? `[잠금] ${DIFFICULTY_LABEL[d]}` : isNm ? `${DIFFICULTY_LABEL[d]} · ${fee}G` : `${DIFFICULTY_LABEL[d]} · 무료`;
     const sub = locked
       ? 'Google 로그인 후 입장 가능'
       : isNm
@@ -350,7 +368,7 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
     const f1 = (L.compact ? 12 : 14) * s;
     const f2 = (L.compact ? 9.5 : 10.5) * s;
     txt(ctx, fit(ctx, title, r.w - 12, f1, true, true, 16), r.x + r.w / 2, r.y + r.h * 0.34, f1, locked ? T.textDim : on ? (isNm ? '#ff9ab0' : T.goldHi) : T.text, { align: 'center', bold: true, title: true, baseline: 'middle', maxPx: 16 });
-    txt(ctx, fit(ctx, sub, r.w - 12, f2, false, false, 12), r.x + r.w / 2, r.y + r.h * 0.74, f2, locked ? '#ffd27a' : isNm && info.gold < NIGHTMARE_FEE ? '#ff8a7a' : T.textDim, { align: 'center', baseline: 'middle', maxPx: 12 });
+    txt(ctx, fit(ctx, sub, r.w - 12, f2, false, false, 12), r.x + r.w / 2, r.y + r.h * 0.74, f2, locked ? '#ffd27a' : isNm && info.gold < fee ? '#ff8a7a' : T.textDim, { align: 'center', baseline: 'middle', maxPx: 12 });
     ctx.restore();
   });
 
@@ -359,6 +377,7 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
   if (nr.h >= 14) {
     let noteText = '';
     let noteColor: string = T.textSub;
+    let plain = false;
     if (info.blockReason !== null) {
       noteText = `입장 불가: ${info.blockReason}`;
       noteColor = '#ff8a7a';
@@ -376,9 +395,11 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
     } else {
       noteText = info.difficulty === 'nightmare' ? '나이트메어는 길잡이 비용 200G가 입장 시 차감됩니다' : '탈출구는 입장하고 400~500턴쯤 뒤에 열립니다. 그 위에서 10턴을 버티면 탈출합니다';
       noteColor = T.textDim;
+      plain = true;
     }
+    if (info.deep !== null) drawDeep(ctx, L, info.deep, plain ? null : { t: noteText, c: noteColor });
     const nFs = (L.compact ? 10 : 11.5) * s;
-    const lines = wrap(ctx, noteText, nr.w, nFs, info.blockReason !== null || info.activeBuffNote !== '', 13).slice(0, 2);
+    const lines = info.deep !== null ? [] : wrap(ctx, noteText, nr.w, nFs, info.blockReason !== null || info.activeBuffNote !== '', 13).slice(0, 2);
     const lh = fontPx(nFs, 13) + 3;
     const sy = nr.y + Math.max(0, (nr.h - lines.length * lh) / 2);
     lines.forEach((ln, idx) => {
@@ -408,11 +429,71 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
   button(ctx, L.launchBtn, launchLabel, { s, kind: info.blockReason !== null ? 'normal' : 'primary', size: L.compact ? 14.5 : 16.5, title: true, disabled: info.blockReason !== null });
 }
 
-export function hitSortieModal(w: number, h: number, x: number, y: number): SortieModalHit {
-  const L = sortieLayout(w, h);
+/** 깊은 악몽: 단계 칸과, 고른 단계의 규칙 · 보상 */
+function drawDeep(ctx: CanvasRenderingContext2D, L: SortieLayout, D: NonNullable<SortieModalInfo['deep']>, note: { t: string; c: string } | null): void {
+  const s = L.s;
+  const c = L.compact;
+  const small = (c ? 10 : 11) * s;
+  const RED = '#ff7a90';
+  const first = L.steps[0];
+  const head = '깊은 악몽';
+  txt(ctx, head, first.x, first.y - (c ? 14 : 16 * s), (c ? 11 : 12) * s, RED, { bold: true, maxPx: 14 });
+  const side = D.party ? '파티에서는 아직 고를 수 없다' : D.done > 0 ? `이 던전에서 ${D.done}단계까지 해냈다` : '';
+  if (side !== '') txt(ctx, side, first.x + L.noteRect.w, first.y - (c ? 14 : 16 * s), small, T.textDim, { align: 'right', maxPx: 12 });
+  L.steps.forEach((r, n) => {
+    const can = !D.party && n <= D.open;
+    const on = !D.party && n === D.step;
+    ctx.fillStyle = on ? 'rgba(112,26,44,0.95)' : n > 0 && n <= D.step && !D.party ? 'rgba(66,22,34,0.9)' : hot(r) && can ? 'rgba(44,30,28,0.92)' : 'rgba(18,14,10,0.86)';
+    roundRect(ctx, r.x, r.y, r.w, r.h, 4);
+    ctx.fill();
+    ctx.strokeStyle = on ? '#ff9ab0' : can ? 'rgba(255,90,122,0.6)' : 'rgba(120,96,64,0.3)';
+    ctx.lineWidth = on ? 2 : 1;
+    roundRect(ctx, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, 4);
+    ctx.stroke();
+    const fs = (c ? 12 : 13.5) * s;
+    txt(ctx, n === 0 ? '기본' : String(n), r.x + r.w / 2, r.y + r.h / 2, n === 0 ? small : fs, on ? '#ffe4ea' : can ? T.text : 'rgba(150,134,112,0.45)', { align: 'center', baseline: 'middle', bold: on, maxPx: 16 });
+    // 해낸 단계는 아래에 금빛 줄
+    if (n > 0 && n <= D.done) {
+      ctx.fillStyle = T.gold;
+      ctx.fillRect(r.x + 5, r.y + r.h - 4, r.w - 10, 2);
+    }
+  });
+  const nr = L.noteRect;
+  const rows: { t: string; c: string; b?: boolean }[] = [];
+  if (note !== null) rows.push({ ...note, b: true });
+  const rule = D.party ? undefined : DEEP_RULES[D.step - 1];
+  if (rule !== undefined) {
+    rows.push({ t: `${D.step}단계 「${rule.name}」 ${rule.desc}`, c: '#ffc4cf', b: true });
+    if (D.step > 1) rows.push({ t: `함께 걸린 규칙: ${DEEP_RULES.slice(0, D.step - 1).map((q) => q.name).join(' · ')}`, c: T.textSub });
+    rows.push({ t: deepGainText(D.step), c: '#9ef0c0' });
+  } else if (D.open === 0) rows.push({ t: '이 던전의 나이트메어에서 3층 보스를 쓰러뜨리고 탈출하면 깊은 악몽 1단계가 열린다', c: T.textSub });
+  else if (!D.party) rows.push({ t: `단계를 고르면 규칙이 하나씩 더 붙고 보상이 커진다. 3층 보스를 쓰러뜨리고 탈출하면 다음 단계가 열린다`, c: T.textSub });
+  const fs = (c ? 10.5 : 11.5) * s;
+  const lh = fontPx(fs, 13) + 3;
+  let left = Math.max(1, Math.floor(nr.h / lh));
+  let y = nr.y;
+  for (const [k, q] of rows.entries()) {
+    const room = Math.max(1, left - (rows.length - k - 1));
+    for (const ln of wrap(ctx, q.t, nr.w, fs, q.b === true, 13).slice(0, room)) {
+      if (left <= 0) return;
+      txt(ctx, ln, nr.x, y, fs, q.c, { bold: q.b === true, maxPx: 13 });
+      y += lh;
+      left--;
+    }
+  }
+}
+
+/** deep: 깊은 악몽의 칸이 보이면 지금 열린 단계 (파티라서 못 고르면 -1), 안 보이면 null */
+export function hitSortieModal(w: number, h: number, x: number, y: number, deep: number | null): SortieModalHit {
+  const L = sortieLayout(w, h, deep !== null);
   if (!inRect(L.box, x, y)) return { kind: 'close' };
   if (inRect(L.close, x, y) || inRect(L.cancelBtn, x, y)) return { kind: 'close' };
   if (inRect(L.launchBtn, x, y)) return { kind: 'launch' };
+  for (let n = 0; n < L.steps.length; n++) {
+    const r = L.steps[n];
+    // 칸이 좁아 위아래로 조금 넉넉하게 받는다
+    if (inRect({ x: r.x - 1.5, y: r.y - 4, w: r.w + 3, h: r.h + 8 }, x, y)) return { kind: 'deep', n };
+  }
   for (let i = 0; i < L.themeBtns.length; i++) {
     if (inRect(L.themeBtns[i], x, y)) return { kind: 'theme', t: THEMES[i] };
   }

@@ -1,6 +1,7 @@
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { DEEP_REST_PCT, deepRule } from './deep';
 import { josa } from './josa';
 import { flankShove, hazardBehindHero, shoveHero, shoveOf } from './shove';
 import { deed } from './deeds';
@@ -1069,13 +1070,13 @@ function settleFight(state: GameState): void {
   }
   if (!t.fighting) h.momentum = momentumStart(h);
   // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
-  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n));
+  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n, deepRule(state, 4) ? DEEP_REST_PCT : 100));
 }
 
 /** 조용할 때 한 턴에 차는 체력. 침상 · 인내 훈련의 보너스는 소수점까지 여러 턴에 나눠 모두 들어간다 */
-export function restHeal(h: { maxHp: number; camp?: { staminaRegenPct: number }; mast?: MasteryMods }, n: number): number {
-  const rate = Math.max(1, pct(h.maxHp, REST_PCT)) * (100 + (h.camp?.staminaRegenPct ?? 0) * 2 + mastPct(h, 'rest'));
-  return Math.floor((rate * n) / 100) - Math.floor((rate * (n - 1)) / 100);
+export function restHeal(h: { maxHp: number; camp?: { staminaRegenPct: number }; mast?: MasteryMods }, n: number, share = 100): number {
+  const rate = Math.max(1, pct(h.maxHp, REST_PCT)) * (100 + (h.camp?.staminaRegenPct ?? 0) * 2 + mastPct(h, 'rest')) * share;
+  return Math.floor((rate * n) / 10000) - Math.floor((rate * (n - 1)) / 10000);
 }
 
 /** 세상 한 턴: 시간이 흐르고, 예고된 공격이 떨어지고, 몬스터가 움직인다. 파티 판이면 영웅마다 할 일은 eachHero로 돈다 */

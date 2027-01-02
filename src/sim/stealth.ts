@@ -1,7 +1,8 @@
 // 기습과 어둠 (v5.0): 방의 몬스터는 자거나, 서서 지키거나, 돌아다닌다. 소리 · 눈길 · 횃불 빛으로 나를 알아챈다.
+import { DEEP_SIGHT, DEEP_SLEEP_PCT, deepRule, HUNT_EVERY } from './deep';
 import { MONSTERS } from './data';
 import { defOf } from './monsters';
-import { groundBlocked } from './ground';
+import { G_SPIKE, groundAt, groundBlocked, SPIKE_EVERY } from './ground';
 import { asSlot, eachHero, heroAt } from './heroes';
 import { isBlockingTile } from './constants';
 import { rngPercent } from './rng';
@@ -19,17 +20,17 @@ export const SIGHT_LIT = 6;
 export const SIGHT_DARK = 2;
 
 /** 처음 상태를 정한다 (보스와 네임드는 언제나 깨어 있다) */
-export function setMood(m: Monster, roll: number, nightmare: boolean): void {
+export function setMood(m: Monster, roll: number, nightmare: boolean, light = false): void {
   const def = MONSTERS[m.kind];
   if (def.boss === true || def.named !== undefined) return;
-  const sleep = nightmare ? 32 : 45;
+  const sleep = light ? DEEP_SLEEP_PCT : nightmare ? 32 : 45;
   m.mood = roll < sleep ? 'sleep' : roll < sleep + 30 ? 'watch' : 'patrol';
   m.look = DIRS[roll % 4];
 }
 
 /** 지금 적이 나를 알아보는 거리 */
 export function sightNow(state: GameState): number {
-  return isLit(state, state.hero.x, state.hero.y) ? SIGHT_LIT : SIGHT_DARK;
+  return (isLit(state, state.hero.x, state.hero.y) ? SIGHT_LIT : SIGHT_DARK) + (deepRule(state, 3) ? DEEP_SIGHT : 0);
 }
 
 /** 화면용: 이 몬스터가 내 쪽을 보고 있다 */
@@ -105,6 +106,7 @@ export function senseTurn(state: GameState): void {
     if (!m.alive || m.active || m.mood === undefined) continue;
     // 순찰대는 12턴마다 함께 자리를 옮긴다
     if (m.tour !== undefined && m.lure === undefined && m.mood !== 'sleep' && t.n % 12 === 0) nextRound(state, m);
+    if (m.huntAt !== undefined && t.n >= m.huntAt && (t.n - m.huntAt) % HUNT_EVERY === 0) hunt(state, m, t.n === m.huntAt);
     if (m.lure !== undefined && m.stun <= 0) follow(state, m);
     const near = heroes.filter((i) => {
       const h = i === state.me || state.squad === null ? state.hero : state.squad[i].hero;
@@ -121,6 +123,15 @@ export function senseTurn(state: GameState): void {
     if (m.mood === 'patrol' && (t.n + m.id) % 2 === 0) patrol(state, m);
     else if (m.mood === 'watch' && (t.n + m.id * 3) % 9 === 0) m.look = DIRS[(DIRS.indexOf(m.look ?? 'down') + 1) % 4];
   }
+}
+
+/** 깊은 악몽 「쫓는 자」: 내가 있는 쪽을 다시 짚고 걸어온다 */
+function hunt(state: GameState, m: Monster, first: boolean): void {
+  const h = state.hero;
+  m.mood = 'patrol';
+  m.lure = { x: h.x, y: h.y, left: HUNT_EVERY * 2 };
+  if (first) state.events.push({ type: 'warn', text: `쫓는 자: ${defOf(state, m).name}이(가) 내 냄새를 맡았다. 이제 나를 찾아다닌다` });
+  else if (Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 12 && !hasLineOfSight(state, h.x, h.y, m.x, m.y)) state.events.push({ type: 'info', text: '쫓는 자의 무거운 발소리가 가까워진다' });
 }
 
 /** 순찰대: 다음 방으로 걸어간다. 벽 너머 가까이 있으면 발소리가 들린다 */
@@ -160,6 +171,9 @@ function follow(state: GameState, m: Monster): void {
   }
   if (go === null) return;
   m.look = go;
+  // 쫓는 자는 가시가 막 들어간 때를 기다렸다 건넌다
+  const spike = (x: number, y: number): boolean => groundAt(state, x, y) === G_SPIKE;
+  if (m.huntAt !== undefined && state.spikesOff !== true && !spike(m.x, m.y) && spike(m.x + VEC[go][0], m.y + VEC[go][1]) && (state.turn?.n ?? 1) % SPIKE_EVERY !== 1) return;
   m.x += VEC[go][0];
   m.y += VEC[go][1];
 }

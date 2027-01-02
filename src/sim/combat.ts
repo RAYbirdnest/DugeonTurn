@@ -1,5 +1,6 @@
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
+import { DEEP_POTION_PCT, deepRule, RISE_HP_PCT } from './deep';
 import { bossFell, bossMark, deed, deedAll } from './deeds';
 import { contractStep, runXpPct } from './run';
 import { byGrowth, floorDmgPct, grownPct } from './floors';
@@ -2065,7 +2066,24 @@ function closeHeal(state: GameState): void {
   log(state, 'item', `맞붙은 승리: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '맞붙은 승리' } });
 }
 
+/** 깊은 악몽 9단계: 쓰러진 보스가 한 번 다시 일어난다 */
+function bossRises(state: GameState, m: Monster): boolean {
+  const b = m.boss;
+  if (b === undefined || b.rose === true || !isRealBoss(m) || !deepRule(state, 9)) return false;
+  b.rose = true;
+  b.rest = 2;
+  b.regenTicks = 0;
+  m.hp = Math.max(1, pct(m.maxHp, RISE_HP_PCT));
+  m.poise = m.maxPoise;
+  m.groggy = m.stun = 0;
+  m.castingCheckId = -1;
+  if (state.turn !== undefined) state.turn.winds = state.turn.winds.filter((w) => w.monsterId !== m.id);
+  log(state, 'warn', `${defOf(state, m).name}의 심장이 다시 뛴다! 한 번 더 쓰러뜨려야 한다`);
+  return true;
+}
+
 function killMonster(state: GameState, enc: Encounter, m: Monster, close = false): void {
+  if (bossRises(state, m)) return;
   m.hp = 0;
   m.alive = false;
   m.engaged = -1;
@@ -2247,7 +2265,7 @@ export function useItem(state: GameState, item: ItemId): void {
     consumeFromBag(state, 'potion');
     deed(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
-    const heal = zealHeal(h, pct(pct(h.maxHp, 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0)));
+    const heal = zealHeal(h, pct(pct(h.maxHp, deepRule(state, 7) ? pct(35, DEEP_POTION_PCT) : 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0)));
     addTrainXp(state, 'firstAid', 6);
     h.hp = Math.min(h.maxHp, h.hp + heal);
     const cured = (h.debuffs ?? []).some((d) => dot(d.kind));

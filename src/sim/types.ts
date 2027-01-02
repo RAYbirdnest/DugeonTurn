@@ -648,6 +648,8 @@ export interface Monster {
   lost?: number;
   /** 종소리에 이끌려 가는 곳 */
   lure?: { x: number; y: number; left: number };
+  /** 깊은 악몽 5단계: 이 턴부터 나를 찾아다닌다 (v10.1) */
+  huntAt?: number;
   /** 역할(roles.ts): 방패 방향 · 역할 기술을 다시 쓸 때까지 남은 턴 */
   face?: Dir;
   roleCd?: number;
@@ -747,6 +749,8 @@ export interface BossState {
   stage?: 1 | 2 | 3;
   stageTurn?: number;
   rest?: number;
+  /** 깊은 악몽 9단계: 한 번 쓰러졌다 다시 일어났다 */
+  rose?: true;
   next?: number;
   ring?: number;
   /** 이 단계에서 보스가 움직인 횟수 */
@@ -1144,6 +1148,10 @@ export interface RunInfo {
   carry?: boolean;
   /** 이룬 층 목표 수 (v6.9) */
   goals?: number;
+  /** 깊은 악몽의 단계 (v10.1, deep.ts) */
+  deep?: number;
+  /** 3층의 보스를 쓰러뜨렸다 */
+  throne?: true;
 }
 
 export interface GameState {

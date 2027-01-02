@@ -1,4 +1,5 @@
 // 도감과 업적 (v6.4). 판에서 한 일(sim/deeds.ts)과 만난 것을 저장 데이터에 모은다. 화면은 render/codexUi.ts.
+import { DEEP_MAX, deepAfter, deepDone, deepKey, deepOpen } from './sim/deep';
 import { GOALS, type GoalId } from './sim/goals';
 import { isRoomKind, ROOM_KINDS, type RoomKind } from './sim/rooms';
 import { SITE_INFO } from './sim/sites';
@@ -29,7 +30,7 @@ import type { GameState, Item } from './sim/types';
 import { hasLineOfSight, isVisible } from './sim/vision';
 
 /** 판 끝에 한 번 세는 것 */
-type EndId = 'esc' | 'esc3' | 'esc3dungeon' | 'esc3castle' | 'esc3inferno' | 'night' | 'edge' | 'sober' | 'bare' | 'task' | 'duo';
+type EndId = 'esc' | 'esc3' | 'esc3dungeon' | 'esc3castle' | 'esc3inferno' | 'night' | 'deep_dungeon' | 'deep_castle' | 'deep_inferno' | 'edge' | 'sober' | 'bare' | 'task' | 'duo';
 type CountId = DeedId | EndId | `les_${LessonId}`;
 
 export interface Records {
@@ -192,6 +193,10 @@ export interface Feat {
 const total = (r: Records): number => Object.values(r.k).reduce((a: number, b) => a + (b ?? 0), 0);
 const d = (id: CountId) => (r: Records): number => r.d[id] ?? 0;
 const ofMin = (ids: readonly CountId[], each: number) => (r: Records): number => ids.filter((i) => (r.d[i] ?? 0) >= each).length;
+/** 깊은 악몽에서 해낸 단계: 가장 깊은 것 · n단계를 해낸 던전의 수 (v10.1) */
+const DEEP_KEYS = ['deep_dungeon', 'deep_castle', 'deep_inferno'] as const;
+const deepest = (r: Records): number => Math.max(...DEEP_KEYS.map((k) => deepDone(r.d[k])));
+const deepAt = (n: number) => (r: Records): number => DEEP_KEYS.filter((k) => deepDone(r.d[k]) >= n).length;
 const studied = (list: readonly MonsterKind[]) => (r: Records): number => list.filter((k) => researchLevel(r, k) === 3).length;
 const seenN = (prefix: string) => (r: Records): number => r.seen.filter((s) => s.startsWith(prefix)).length;
 
@@ -229,6 +234,10 @@ export const FEATS: readonly Feat[] = [
   { id: 'esc3', cat: 'delve', name: '바닥까지', desc: '3층까지 내려갔다가 탈출 3번', need: 3, count: d('esc3'), gold: 250 },
   { id: 'esc3all', cat: 'delve', name: '세 던전의 끝', desc: '세 던전에서 각각 3층까지 내려갔다가 탈출', need: 3, count: ofMin(['esc3dungeon', 'esc3castle', 'esc3inferno'], 1), gold: 500, title: '심연 정복자' },
   { id: 'night', cat: 'delve', name: '악몽을 걷는 자', desc: '나이트메어 던전에서 탈출 5번', need: 5, count: d('night'), gold: 600, title: '악몽을 걷는 자' },
+  { id: 'deep1', cat: 'delve', name: '더 깊은 잠', desc: '깊은 악몽 1단계에서 3층 보스를 쓰러뜨리고 탈출', need: 1, count: deepest, gold: 200 },
+  { id: 'deep5', cat: 'delve', name: '밤을 건넌 자', desc: '깊은 악몽 5단계를 해내기', need: 5, count: deepest, gold: 600, title: '밤을 건넌 자' },
+  { id: 'deep10', cat: 'delve', name: '새벽을 본 자', desc: '깊은 악몽 10단계를 해내기', need: DEEP_MAX, count: deepest, gold: 1500, title: '새벽을 본 자' },
+  { id: 'deepAll', cat: 'delve', name: '악몽의 끝', desc: '세 던전에서 모두 깊은 악몽 10단계를 해내기', need: 3, count: deepAt(DEEP_MAX), gold: 3000, title: '악몽의 끝' },
   { id: 'edge', cat: 'delve', name: '종이 한 장 차이', desc: '체력 10% 아래로 탈출', need: 1, count: d('edge'), gold: 200, hint: '아슬아슬하게 살아 나오면' },
   { id: 'sober', cat: 'delve', name: '약은 사양', desc: '물약을 마시지 않고 탈출 5번', need: 5, count: d('sober'), gold: 200 },
   { id: 'bare', cat: 'delve', name: '맨몸의 용기', desc: '무기만 들고 방어구와 장신구 없이 탈출', need: 1, count: d('bare'), gold: 300, title: '맨몸의 용사', hint: '무거운 것은 모두 벗어 두고' },
@@ -398,7 +407,12 @@ function endMarks(state: GameState): EndId[] {
 function withRun(r: Records, state: GameState, ended: boolean): Records {
   const nd = { ...r.d };
   for (const [k, n] of Object.entries(state.hero.deeds ?? {}) as [DeedId, number][]) if (k !== 'bossAt') nd[k] = (nd[k] ?? 0) + n;
-  if (ended) for (const k of endMarks(state)) nd[k] = (nd[k] ?? 0) + 1;
+  if (ended) {
+    for (const k of endMarks(state)) nd[k] = (nd[k] ?? 0) + 1;
+    const key = deepKey(state.dungeonTheme ?? 'dungeon');
+    const deep = deepAfter(nd[key], state);
+    if (deep > 0) nd[key] = deep;
+  }
   const nk = { ...r.k };
   for (const [k, n] of Object.entries(state.kills) as [MonsterKind, number][]) if (k !== 'rival') nk[k] = (nk[k] ?? 0) + n;
   return { ...r, d: nd, k: nk, seen: live.size === 0 ? r.seen : [...new Set([...r.seen, ...live])] };
@@ -422,6 +436,9 @@ export interface RunNews {
   /** 도감에 새로 적은 수 · 연구를 마친 수 */
   fresh: number;
   studied: number;
+  /** 깊은 악몽: 처음 해낸 단계 (없으면 0) · 새로 열린 단계 (없으면 0) */
+  deepDone: number;
+  deepNew: number;
 }
 /** 판이 끝났을 때 한 번: 저장할 기록과 결과 화면에 보일 소식 */
 export function settleRecords(r: Records, state: GameState): { next: Records; news: RunNews } {
@@ -430,9 +447,14 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
   const next = noteItems(withRun(r, state, true), gear);
   open = false;
   live = new Set();
+  const key = deepKey(state.dungeonTheme ?? 'dungeon');
+  const was = r.d[key] ?? 0;
+  const is = next.d[key] ?? 0;
   return {
     next,
     news: {
+      deepDone: deepDone(is) > deepDone(was) ? deepDone(is) : 0,
+      deepNew: deepOpen(is) > deepOpen(was) ? deepOpen(is) : 0,
       feats: FEATS.filter((f) => featDone(next, f) && !featDone(r, f)),
       fresh: next.seen.filter((s) => !r.seen.includes(s) && !s.startsWith('b:') && !s.startsWith('q:')).length,
       studied: ALL_MON.filter((k) => researchLevel(next, k) === 3 && researchLevel(r, k) < 3).length,

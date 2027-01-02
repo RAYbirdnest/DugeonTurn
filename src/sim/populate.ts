@@ -1,5 +1,6 @@
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
+import { DEEP_TIERS, deepRule, HUNT_FROM } from './deep';
 import { ROOM_KINDS } from './rooms';
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
 import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
@@ -41,8 +42,8 @@ function center(r: Room): { x: number; y: number } {
   return { x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) };
 }
 
-function rollTier(rng: Rng, diff: Difficulty, min: MonsterTier = 'normal'): MonsterTier {
-  const [n, e] = TIER_WEIGHTS[diff];
+function rollTier(rng: Rng, diff: Difficulty, min: MonsterTier = 'normal', march = false): MonsterTier {
+  const [n, e] = march ? DEEP_TIERS : TIER_WEIGHTS[diff];
   const r = rng.int(0, 99);
   let t: MonsterTier = r < n ? 'normal' : r < n + e ? 'elite' : 'nightmare';
   if (min === 'elite' && t === 'normal') t = 'elite';
@@ -163,6 +164,9 @@ function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
 export function populateDungeon(state: GameState): void {
   const floor = state.floor;
   const mut = state.run?.mutator;
+  // 깊은 악몽 (deep.ts)
+  const march = deepRule(state, 8);
+  const hunter = deepRule(state, 5);
   const rng = createRng((state.seed ^ 0x5bd1e995 ^ Math.imul((floor ?? 1) - 1, 0x27d4eb2f)) >>> 0);
   const diff = state.difficulty;
   const monPool = monsterPoolFor(state.dungeonTheme);
@@ -206,9 +210,9 @@ export function populateDungeon(state: GameState): void {
     const m = createMonster(state.monsters.length, kind, p.x, p.y, r.id, tier, true);
     toughen(state, m);
     // 혼자 하는 던전: 처음에는 나를 모른다
-    if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare');
+    if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare', deepRule(state, 3));
     if (floor !== undefined && tier !== 'normal' && MONSTERS[kind].named === undefined && MONSTERS[kind].boss !== true) {
-      const t = rollTrait(kind, mates, rng, diff === 'nightmare');
+      const t = rollTrait(kind, mates, rng, diff === 'nightmare', deepRule(state, 2));
       if (t !== undefined) m.trait = t;
     }
     state.monsters.push(m);
@@ -216,13 +220,13 @@ export function populateDungeon(state: GameState): void {
   };
   /** 일반 던전은 깊을수록 정예가 잦다 */
   const tierNow = (min: MonsterTier = 'normal'): MonsterTier => {
-    if (floor === undefined || diff === 'nightmare') return rollTier(rng, diff, min);
+    if (floor === undefined || diff === 'nightmare') return rollTier(rng, diff, min, march);
     return min === 'elite' || rng.int(0, 99) < elitePct(floor) ? 'elite' : 'normal';
   };
 
   const plain = others.filter((r) => r !== bossRoom && !r.locked);
   const hunt = floor === 2 && state.run?.contract === 'named';
-  const namedRoom = (rng.int(0, 99) < NAMED_PCT[diff] || hunt) && plain.length > 0 ? plain[rng.int(0, plain.length - 1)] : null;
+  const namedRoom = (rng.int(0, 99) < NAMED_PCT[diff] || hunt || hunter) && plain.length > 0 ? plain[rng.int(0, plain.length - 1)] : null;
 
   for (const room of others) {
     if (room === bossRoom && floor === 1) {
@@ -253,7 +257,14 @@ export function populateDungeon(state: GameState): void {
         if (lead === null) lead = m;
         else m.mood = lead.mood === 'sleep' ? 'sleep' : m.mood === 'sleep' ? 'watch' : m.mood;
       }
-      if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
+      if (room === namedRoom) {
+        const m = addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
+        if (hunter && m !== null) {
+          m.mood = 'watch';
+          m.roomSpawn = false;
+          m.huntAt = (state.turn?.n ?? 0) + HUNT_FROM;
+        }
+      }
     }
     if (room.locked) {
       const p = spot(room, true);
@@ -284,7 +295,7 @@ export function populateDungeon(state: GameState): void {
     const rooms = [...plain].sort((a, b) => manhattan(center(a).x, center(a).y, c.x, c.y) - manhattan(center(b).x, center(b).y, c.x, c.y) || a.id - b.id).slice(0, 5).map((q) => q.id);
     const kinds = rng.pick(SQUADS[state.dungeonTheme ?? 'dungeon']).kinds;
     for (let k = 0; k < 2; k++) {
-      const m = addMon(kinds[k], from, k === 0 ? tierNow() : 'normal', undefined, 2);
+      const m = addMon(kinds[k], from, k === 0 || march ? tierNow() : 'normal', undefined, 2);
       if (m === null) continue;
       m.roomSpawn = false;
       m.mood = 'patrol';
