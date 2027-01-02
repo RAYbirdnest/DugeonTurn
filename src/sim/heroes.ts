@@ -144,5 +144,9 @@ export function mateAt(state: GameState, x: number, y: number): number {
   return state.squad?.findIndex((p, i) => i !== state.me && isActive(p) && p.hero.x === x && p.hero.y === y) ?? -1;
 }
 
-/** 파티에서 적의 체력 %: 함께 싸우는 사람이 한 명 늘 때마다 +60 */
-export const squadHpPct = (state: GameState): number => (state.squad === null ? 100 : 100 + 60 * Math.max(0, state.squad.filter((p) => !isDone(p)).length - 1));
+/** 파티에서 적의 체력 %: 함께 싸우는 사람이 한 명 늘 때마다 +50, 보스는 +60 (v10.2, 그 대신 방마다 적이 늘어난다) */
+const SQUAD_HP = 50;
+const SQUAD_BOSS_HP = 60;
+export const squadHpPct = (state: GameState, boss = false): number => (state.squad === null ? 100 : 100 + (boss ? SQUAD_BOSS_HP : SQUAD_HP) * Math.max(0, state.squad.filter((p) => !isDone(p)).length - 1));
+/** 함께 싸우는 동료의 수 (1층을 채울 때는 아직 칸이 없어 run.mates를 본다) */
+export const matesOf = (state: GameState): number => (state.squad === null ? state.run?.mates ?? 0 : Math.max(0, state.squad.filter((p) => !isDone(p)).length - 1));

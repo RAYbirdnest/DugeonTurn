@@ -55,5 +55,5 @@ export function toughen(state: GameState, m: Monster): void {
   if (state.floor === undefined) return;
   const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
   const p = isRealBoss(m) ? pct(at(BOSS_HP, state.floor), byGrowth(state, f.bossHp)) : pct(at(FLOOR_HP, state.floor), byGrowth(state, f.hp));
-  m.hp = m.maxHp = pct(pct(pct(m.maxHp, p), squadHpPct(state)), deepHpPct(state));
+  m.hp = m.maxHp = pct(pct(pct(m.maxHp, p), squadHpPct(state, isRealBoss(m))), deepHpPct(state));
 }

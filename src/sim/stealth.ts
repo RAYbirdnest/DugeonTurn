@@ -3,7 +3,7 @@ import { DEEP_SIGHT, DEEP_SLEEP_PCT, deepRule, HUNT_EVERY } from './deep';
 import { MONSTERS } from './data';
 import { defOf } from './monsters';
 import { G_SPIKE, groundAt, groundBlocked, SPIKE_EVERY } from './ground';
-import { asSlot, eachHero, heroAt } from './heroes';
+import { asSlot, eachHero, heroAt, standing } from './heroes';
 import { isBlockingTile } from './constants';
 import { rngPercent } from './rng';
 import { isLit } from './torch';
@@ -127,11 +127,20 @@ export function senseTurn(state: GameState): void {
 
 /** 깊은 악몽 「쫓는 자」: 내가 있는 쪽을 다시 짚고 걸어온다 */
 function hunt(state: GameState, m: Monster, first: boolean): void {
-  const h = state.hero;
+  const far = (h: { x: number; y: number }): number => Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
+  const to = standing(state).sort((a, b) => far(a) - far(b))[0];
+  if (to === undefined) return;
   m.mood = 'patrol';
-  m.lure = { x: h.x, y: h.y, left: HUNT_EVERY * 2 };
-  if (first) state.events.push({ type: 'warn', text: `쫓는 자: ${defOf(state, m).name}이(가) 내 냄새를 맡았다. 이제 나를 찾아다닌다` });
-  else if (Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 12 && !hasLineOfSight(state, h.x, h.y, m.x, m.y)) state.events.push({ type: 'info', text: '쫓는 자의 무거운 발소리가 가까워진다' });
+  m.lure = { x: to.x, y: to.y, left: HUNT_EVERY * 2 };
+  // 'warn'은 동료에게도 전해지므로(heroes.ts SHARE) 한 번만 알린다
+  let told = false;
+  eachHero(state, () => {
+    const h = state.hero;
+    if (first && told) return;
+    told = true;
+    if (first) state.events.push({ type: 'warn', text: `쫓는 자: ${defOf(state, m).name}이(가) 냄새를 맡았다. 이제 ${state.squad === null ? '나' : '우리'}를 찾아다닌다` });
+    else if (far(h) <= 12 && !hasLineOfSight(state, h.x, h.y, m.x, m.y)) state.events.push({ type: 'info', text: '쫓는 자의 무거운 발소리가 가까워진다' });
+  });
 }
 
 /** 순찰대: 다음 방으로 걸어간다. 벽 너머 가까이 있으면 발소리가 들린다 */

@@ -1152,6 +1152,8 @@ export interface RunInfo {
   deep?: number;
   /** 3층의 보스를 쓰러뜨렸다 */
   throne?: true;
+  /** 함께 들어가는 동료의 수 (v10.2): 1층은 동료가 오기 전에 채우므로 미리 적는다 */
+  mates?: number;
 }
 
 export interface GameState {

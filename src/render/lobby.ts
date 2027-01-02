@@ -1,5 +1,6 @@
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
+import { deepFee } from '../sim/deep';
 import { changeRect, drawChangeMark } from './faceUi';
 import {
   affinityLevel,
@@ -523,6 +524,8 @@ export interface HomeInfo {
   difficulty: Difficulty;
   /** 고른 던전 테마 (지하미궁 · 저주받은 성) */
   dungeonTheme?: DungeonTheme;
+  /** 고른 깊은 악몽의 단계 (파티원에게는 방장이 고른 것) */
+  deep?: number;
   /** 낀 퍽 수 / 칸 수 */
   perkCount: number;
   perkSlots: number;
@@ -1174,7 +1177,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   ctx.restore();
   const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
   let label = '던전 입장 ▶';
-  let sub: string | undefined = `${THEME_LABEL[curTheme]} · ${DIFFICULTY_LABEL[info.difficulty]}`;
+  let sub: string | undefined = `${THEME_LABEL[curTheme]} · ${diffName(info.difficulty, info.deep)}`;
   if (p !== null && p.amLeader) {
     const ready = p.members.filter((m) => !m.leader && m.ready && m.linked).length;
     const linking = p.members.filter((m) => !m.leader && m.ready && !m.linked).length;
@@ -1206,7 +1209,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     const isNm = info.difficulty === 'nightmare';
     const curT: DungeonTheme = info.dungeonTheme ?? 'dungeon';
     const themeTag = THEME_LABEL[curT];
-    const diffTag = isNm ? `${DIFFICULTY_LABEL[info.difficulty]} (${NIGHTMARE_FEE}G)` : DIFFICULTY_LABEL[info.difficulty];
+    const diffTag = isNm ? `${diffName(info.difficulty, info.deep)} (${deepFee(NIGHTMARE_FEE, info.deep ?? 0)}G)` : DIFFICULTY_LABEL[info.difficulty];
     const accent = isNm ? '#ff5a7a' : curT === 'inferno' ? '#ff7a45' : curT === 'castle' ? '#d47a96' : T.gold;
     const planLabel = me?.linked === true ? `방장 선택 · ${themeTag} · ${diffTag}` : `방장 설정 동기화 중… (${themeTag} · ${diffTag})`;
     const pMax = Math.max(10, Math.floor(H.partyPlan.h * 0.48));
@@ -1298,6 +1301,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
 }
 
 /** 던전 난이도 한 줄 설명 (홈 아래 알림용) */
+/** 난이도의 이름 (깊은 악몽이면 단계까지) */
+export const diffName = (d: Difficulty, deep = 0): string => (d === 'nightmare' && deep > 0 ? `깊은 악몽 ${deep}단계` : DIFFICULTY_LABEL[d]);
+
 export function difficultyNote(d: Difficulty): string {
   return d === 'nightmare' ? '나이트메어: 더 강한 몬스터가 나오고 좋은 장비가 더 잘 나온다 · 입장비 200골드부터 (길잡이)' : '일반: 처음이라면 여기서';
 }
