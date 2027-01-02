@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 c0d8e76 (v10.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 71개 · 31345줄
+# neon-context-02-render.txt · 코드 기준 커밋 c69461d (v10.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 71개 · 31347줄
 
 
 ===== FILE: src/render/actButton.ts (236줄) =====
@@ -9144,7 +9144,7 @@ export function drawScene(ctx: Ctx, w: number, h: number, s: Scene, t: number, d
 // 1인칭 벽 · 바닥 · 천장을 그래픽 칩(WebGL2)으로 그린다 (v7.6): 화면 해상도 그대로 또렷하게.
 // 세로줄마다의 벽 거리는 fps.ts가 셈해 넘겨주고(cols), 여기서는 점마다 색만 정한다. 색과 빛의 규칙은 fps.ts의 castRays와 같게 유지한다.
 // WebGL2가 없거나 느린 흉내(소프트웨어)뿐이면 false를 돌려주고, fps.ts가 예전 방식으로 그린다.
-import { lampDim, MOODS } from './fpsMood';
+import { fogThin, lampDim, MOODS } from './fpsMood';
 import { propImage } from './props';
 import { FINE_TOP, type FineLight } from './torches';
 
@@ -9673,7 +9673,7 @@ export function glDraw(v: GlView): HTMLCanvasElement | null {
   gl.uniform4f(k.loc.uMisc, v.now % 5654867, v.hot ? 1 : 0, v.W, v.H);
   const mood = MOODS[k.theme ?? 'dungeon'];
   gl.uniform1f(k.loc.uLamp, lampDim());
-  gl.uniform4f(k.loc.uMood, k.theme === 'castle' ? 1 : k.theme === 'inferno' ? 2 : 0, mood.thick, v.fine ? 1 : 0, FINE_TOP);
+  gl.uniform4f(k.loc.uMood, k.theme === 'castle' ? 1 : k.theme === 'inferno' ? 2 : 0, mood.thick * fogThin(), v.fine ? 1 : 0, FINE_TOP);
   gl.uniform3f(k.loc.uAmb, ...mood.amb);
   gl.uniform3f(k.loc.uFire, ...mood.fire);
   gl.uniform3f(k.loc.uFog, ...mood.fog);
@@ -10252,7 +10252,7 @@ function drawMarks(ctx: CanvasRenderingContext2D, now: number): void {
 }
 
 
-===== FILE: src/render/fpsMood.ts (157줄) =====
+===== FILE: src/render/fpsMood.ts (159줄) =====
 // 던전의 분위기 (v8.2): 던전마다 다른 빛깔과 안개, 떠다니는 먼지와 재, 부드러운 그림자, 화면 가장자리의 어둠.
 // 화면 전체의 밝기는 흔들지 않는다 (깜빡여 보인다).
 import { UI } from './layout';
@@ -10286,14 +10286,16 @@ export const MOODS: Readonly<Record<MoodTheme, Mood>> = {
 /** 내 등불이 거리 d를 비추는 정도: 바닥 · 벽 · 서 있는 것 (fpsGl.ts의 바닥도 같은 식) */
 let dim = 1;
 /** 마스터리 「밝은 등불」: 어두워지는 정도를 줄여 한 칸쯤 더 멀리 비춘다 */
-export const setLamp = (bright: boolean): void => void (dim = bright ? 0.56 : 1);
+export const setLamp = (bright: boolean): void => void (dim = bright ? 0.3 : 1);
 export const lampDim = (): number => dim;
+/** 밝은 등불은 안개도 걷는다 */
+export const fogThin = (): number => (dim < 1 ? 0.58 : 1);
 export const lampFloor = (d: number): number => Math.min(1.08, 1.3 / (1 + d * d * 0.52 * dim));
 export const lampWall = (d: number): number => Math.min(1.12, 1.45 / (1 + d * d * 0.5 * dim));
 export const lampBody = (d: number): number => Math.min(1, 1.35 / (1 + d * d * 0.36 * dim));
 
 /** 거리 d의 것이 안개를 뚫고 보이는 정도 (fpsGl.ts의 clear와 같은 식) */
-export const clearAt = (m: Mood, d: number): number => Math.exp(-((d * m.thick) ** 1.5));
+export const clearAt = (m: Mood, d: number): number => Math.exp(-((d * m.thick * fogThin()) ** 1.5));
 
 // ---- 부드러운 점 하나 (먼지 · 재 · 그림자에 같이 쓴다) ---------------------------------
 
