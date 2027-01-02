@@ -5,7 +5,8 @@ import { ROOM_KINDS } from './rooms';
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
 import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
-import { toughen } from './floors';
+import { grownPct, toughen } from './floors';
+import { matesOf } from './heroes';
 import { setMood } from './stealth';
 import { addChest } from './inventory';
 import { baseIdsWhere, isPlayableBase, itemValue, makeItem, rollItemOf, type LootCtx } from './items';
@@ -248,7 +249,10 @@ export function populateDungeon(state: GameState): void {
       const base = Math.max(1, rng.int(lo, hi) - (strong ? 1 : 0));
       // 짜인 무리: 서로 돕는 종류끼리, 함께 자거나 함께 깨어 있다
       const squad = floor === undefined ? null : pickSquad(state.dungeonTheme ?? 'dungeon', floor, base, rng);
-      const n = base + (strong ? 0 : squad?.more ?? 0);
+      // 파티 (v10.2): 동료 한 명마다 적이 한 마리 더. 레벨이 낮을 때는 가끔만 는다
+      let extra = 0;
+      for (let k = matesOf(state); k > 0; k--) if (rng.int(0, 99) < grownPct(state)) extra++;
+      const n = base + extra + (strong ? 0 : squad?.more ?? 0);
       let lead: Monster | null = null;
       for (let k = 0; k < n; k++) {
         const m = addMon(squad?.kinds[k % squad.kinds.length] ?? rng.pick(monPool), room, tierNow(strong && rng.int(0, 99) < 60 ? 'elite' : 'normal'), undefined, n);

@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 b6e2236 (v10.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9646줄
+# neon-context-04-rest.txt · 코드 기준 커밋 50f4823 (v10.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9659줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -3879,9 +3879,9 @@ export type GuestMsg =
 
 /** 방장 → 파티원 */
 export type HostMsg =
-  | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme; build?: string }
+  | { t: 'prep'; run: string; difficulty?: Difficulty; dungeonTheme?: DungeonTheme; build?: string; deep?: number }
   /** 방장이 고른 던전 난이도 (나이트메어면 파티원도 입장비를 낸다) */
-  | { t: 'diff'; d: Difficulty; theme?: DungeonTheme }
+  | { t: 'diff'; d: Difficulty; theme?: DungeonTheme; deep?: number }
   /** 로비: 방장이 고른 초상화 */
   | { t: 'face'; n: number; w?: string }
   | { t: 'start'; run: string; v: ViewDelta }
@@ -5969,7 +5969,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (2201줄) =====
+===== FILE: src/patchNotes.ts (2214줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5982,6 +5982,19 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '10.2.0',
+    date: '2027-01-02',
+    title: '둘이서도 위험하게',
+    items: [
+      '파티로 들어가면 방마다 적이 한 마리 더 나온다. 레벨이 낮을 때는 가끔만 나오고, 레벨 12부터는 항상 나온다',
+      '그 대신 파티에서 적 한 마리의 체력은 160%에서 150%로 줄었다. 보스는 160% 그대로다',
+      '「깊은 악몽」을 파티로도 갈 수 있다. 방장이 연 단계까지 고를 수 있고, 파티원도 그 단계의 입장비를 각자 낸다',
+      '깊은 악몽의 기록은 각자 남는다. 아직 열지 못한 단계를 동료와 함께 해내면 내 기록은 한 단계만 오른다',
+      '방장이 내가 준비할 때보다 깊은 단계로 바꾸면 준비가 풀리고 다시 물어본다',
+      '「쫓는 자」는 둘 가운데 가까운 쪽을 찾아간다',
+    ],
+  },
   {
     version: '10.1.0',
     date: '2027-01-02',

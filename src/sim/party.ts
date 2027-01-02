@@ -10,6 +10,7 @@
 // · 쓰러지면 바로 죽지 않고 30턴 남는다. 옆의 동료가 세 번 손을 쓰면 체력 30%로 일어난다 (이 판에서 최대 체력 -20%, 최저 60%)
 // · 30턴이 지나거나 서 있는 동료가 없으면 사망. 가방 · 착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
 // · 아래층은 모두 계단 다섯 칸 안에 모여 뜻이 맞을 때 함께 내려간다. 탈출은 각자
+import { isRealBoss } from './boss';
 import { TURN_TICKS } from './constants';
 import { emptyCamp } from './camp';
 import type { ClassId, SkillId } from './data';
@@ -99,7 +100,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
   const P = slots(state);
   const back = state.me;
   saveSlot(state);
-  const before = squadHpPct(state);
+  const before = [squadHpPct(state), squadHpPct(state, true)];
   const pos = spotBeside(state, P[0].hero.x, P[0].hero.y);
   P.push({
     uid: m.uid,
@@ -164,8 +165,8 @@ export function addMember(state: GameState, m: MemberInfo): number {
   saveSlot(state);
   loadSlot(state, back);
   // 이미 놓인 적도 사람 수에 맞춘다 (앞으로 나올 적은 floors.ts toughen이 맡는다)
-  const ratio = Math.floor((squadHpPct(state) * 100) / before);
-  for (const q of state.monsters) if (q.alive) q.hp = q.maxHp = pct(q.maxHp, ratio);
+  const ratio = [Math.floor((squadHpPct(state) * 100) / before[0]), Math.floor((squadHpPct(state, true) * 100) / before[1])];
+  for (const q of state.monsters) if (q.alive) q.hp = q.maxHp = pct(q.maxHp, ratio[isRealBoss(q) ? 1 : 0]);
   return P.length - 1;
 }
 

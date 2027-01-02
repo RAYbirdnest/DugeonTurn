@@ -1,7 +1,7 @@
-# neon-context-03-main.txt · 코드 기준 커밋 b6e2236 (v10.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 9352줄
+# neon-context-03-main.txt · 코드 기준 커밋 50f4823 (v10.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 1개 · 9363줄
 
 
-===== FILE: src/main.ts (9352줄) =====
+===== FILE: src/main.ts (9363줄) =====
 import { shovePath } from './sim/shove';
 import { isRealBoss } from './sim/boss';
 import { pushable } from './sim/terrain';
@@ -68,7 +68,7 @@ import { AD_DAILY_LIMIT, adProviderName, isAdOpen, showRewarded, todayKey } from
 import { CLASS_PERKS, levelOf, perkDef, perkSlots, validPerks } from './sim/perks';
 import { drawSitePrompt, hitSitePrompt, openSite } from './render/sitePrompt';
 import { siteOptions } from './sim/sites';
-import { difficultyNote, heldOf, merchCompanionArea, type AdvTabInfo } from './render/lobby';
+import { difficultyNote, diffName, heldOf, merchCompanionArea, type AdvTabInfo } from './render/lobby';
 import { drawLoadoutTip, type LoadoutTip, TIP_MS } from './render/loadoutTip';
 import { drawMastery, masteryDown, type MasteryHit, masteryMove, masterySel, masteryUp, type MasteryView, masteryWheel, openMastery } from './render/masteryUi';
 import { invest, mastKey, MASTERY_KEYS, masteryPoints, type MasterySave, masteryUsed, nodeOf, rankOf, reachable, toggleKey, WAY_INFO, type WayId, WAYS } from './sim/mastery';
@@ -162,7 +162,7 @@ import { currentWeapon, giveUpRun } from './sim/combat';
 import { drawExplore, heroHudRight, questTrackerTop, setGuestDown } from './render/render';
 import { drawRunEnd, endToastTop, hitEndLogin, hitEndPacts, runEndDone, type RunXpView, skipRunEnd } from './render/runEnd';
 import { MAX_LEVEL, TICK_MS } from './sim/constants';
-import { CLASSES, CLASS_IDS, DIFFICULTY_LABEL, PLAYABLE_CLASSES, SKILL_SLOTS, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
+import { CLASSES, CLASS_IDS, PLAYABLE_CLASSES, SKILL_SLOTS, SKILLS, skillCoef, THEME_LABEL, type ClassId, type Difficulty, type DungeonTheme, type ItemId, CLASS_SKILLS, classSkillLevel, SCROLLBOOK_SLOTS, type SkillId, ADV_BASIC_SKILLS, advStyleSkills, ADV_SKILL_SLOTS, ADV_STAT_MAX, advPoints, FAMILY_NAME, skillFamily, WEAPON_FAMILY, isWeaponId } from './sim/data';
 import { accessibleContainer, bagCapacity, bagDims, entryDims, EQUIP_SLOTS, pushStacked, rangerMissingBow, recomputeHero, SORT_LABEL, sortActive, sortFromString, sortItems, sortStatLabel, sortToString, stashHasRoom, usedCells, type SortSpec } from './sim/inventory';
 import { cloneItem, COMMON_MATERIAL_IDS, isConsumable, ITEM_BASES, itemBase, itemName, itemTitle, itemValue, makeItem, MATERIAL_IDS, RARITIES, RARITY_LABEL, rerollItemOptions, rollItemOf, stackCount } from './sim/items';
 import { canCraftRecipe, JEWEL_RECIPES, JEWEL_SETS } from './sim/sets';
@@ -1908,8 +1908,7 @@ function advTabInfo(): AdvTabInfo {
 }
 
 /** 나이트메어 입장비 확인창: 길잡이가 200골드를 요구한다 */
-function confirmNightmareFee(party: boolean): Promise<boolean> {
-  const deep = party ? 0 : soloDeep();
+function confirmNightmareFee(party: boolean, deep = myDeep()): Promise<boolean> {
   const fee = deepFee(NIGHTMARE_FEE, deep);
   if (profile.gold < fee) {
     toast(`나이트메어 던전은 길잡이가 있어야 들어갈 수 있다 · 길잡이 비용 ${fee}골드가 모자란다 (지금 ${profile.gold}골드)`, 'err');
@@ -2325,8 +2324,8 @@ function startRun(paid = false, supplyAsked = false, deal?: RunInfo): void {
       return;
     }
   }
-  // 깊은 악몽은 혼자 들어갈 때만 (파티 출정은 host가 있다)
-  const deep = host === null ? soloDeep() : 0;
+  // 파티 출정이면 동료를 부를 때 정한 단계
+  const deep = host === null ? myDeep() : deal?.deep ?? 0;
   const fee = settings.difficulty === 'nightmare' ? deepFee(NIGHTMARE_FEE, deep) : 0;
   if (fee > 0 && !paid) {
     void confirmNightmareFee(false).then((go) => {
@@ -4960,6 +4959,7 @@ function homeInfo(now: number, sb: ReturnType<typeof socialBadges>): HomeInfo {
     advPortrait: state.hero.adv?.portrait,
     difficulty: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDiff : settings.difficulty,
     dungeonTheme: social.party !== null && account !== null && social.party.leader !== account.uid ? partyTheme : settings.dungeonTheme,
+    deep: social.party !== null && account !== null && social.party.leader !== account.uid ? partyDeep : myDeep(),
     perkCount: charPerksNow().length,
     perkSlots: perkSlots(levelOf(charXpNow()).level),
     gear: EQUIP_SLOTS.map((q) => state.equipment[q]),
@@ -5138,26 +5138,16 @@ function selectDifficulty(d: Difficulty): void {
 
 /** 깊은 악몽 (v10.1): 이 던전에서 열린 단계 */
 const deepOpenNow = (): number => deepOpen(myRecords().d[deepKey(settings.dungeonTheme)]);
-/** 혼자 들어갈 때 걸리는 단계 (열리지 않은 단계는 열린 데까지만) */
-const soloDeep = (): number => (account !== null && settings.difficulty === 'nightmare' ? Math.min(settings.deep, deepOpenNow()) : 0);
-/** 출정 창이 파티 출정을 준비하고 있다 */
-function sortieParty(): boolean {
-  const pv = partyView();
-  return !sortieModal.soloOverride && pv !== null && pv.amLeader && pv.members.some((m) => !m.leader && m.ready);
-}
+/** 지금 출정하면 걸리는 단계 (열리지 않은 단계는 열린 데까지만) */
+const myDeep = (): number => (account !== null && settings.difficulty === 'nightmare' ? Math.min(settings.deep, deepOpenNow()) : 0);
 function sortieDeepInfo(): SortieModalInfo['deep'] {
   if (account === null || settings.difficulty !== 'nightmare') return null;
   const v = myRecords().d[deepKey(settings.dungeonTheme)];
-  return { step: soloDeep(), open: deepOpen(v), done: deepDone(v), party: sortieParty() };
+  return { step: myDeep(), open: deepOpen(v), done: deepDone(v) };
 }
 function selectDeep(n: number): void {
   const D = sortieDeepInfo();
   if (D === null) return;
-  if (D.party) {
-    toast('깊은 악몽은 아직 혼자서만 들어갈 수 있다', 'info');
-    haptic('err');
-    return;
-  }
   if (n > D.open) {
     toast(n === 1 ? '이 던전의 나이트메어에서 3층 보스를 쓰러뜨리고 탈출하면 열린다' : `${n}단계 「${DEEP_RULES[n - 1].name}」은(는) ${n - 1}단계를 해내면 열린다`, 'info');
     haptic('err');
@@ -5165,6 +5155,7 @@ function selectDeep(n: number): void {
   }
   settings.deep = n;
   saveSettings();
+  tellPartyDifficulty();
   haptic('tap');
 }
 
@@ -5193,7 +5184,7 @@ function sortieModalInfo(now: number): SortieModalInfo {
   const ws = goldWorkshopSummary(goldSinks, insureKey(), state.equipment);
   const bowErr = rangerBowEntryError();
   const gearErr = settings.difficulty === 'normal' ? normalDungeonGearError() : null;
-  const fee = deepFee(NIGHTMARE_FEE, sortieParty() ? 0 : soloDeep());
+  const fee = deepFee(NIGHTMARE_FEE, myDeep());
   const goldErr = settings.difficulty === 'nightmare' && profile.gold < fee ? `나이트메어 입장비 ${fee}G가 부족하다` : null;
   return {
     theme: account === null && !guestAllowsTheme(settings.dungeonTheme) ? 'dungeon' : settings.dungeonTheme,
@@ -5261,16 +5252,20 @@ function setGuestReady(on: boolean): void {
   }
   // 준비할 때 방장과 아직 연결 전이면 바로 다시 잇는다
   if (on && social.party !== null && !linkOpen(social.party.leader)) relink();
+  const deep = partyDeep;
   const go = (): void => {
+    if (on) readyDeep = deep;
     void runSocial((a) => a.social.setReady(on)).then((r) => {
       if (r !== null) {
-        toast(on ? `준비 완료 (${THEME_LABEL[partyTheme]} · ${DIFFICULTY_LABEL[partyDiff]}) · 방장이 입장하면 함께 들어간다` : '준비를 풀었다', on ? 'ok' : 'info');
+        toast(on ? `준비 완료 (${THEME_LABEL[partyTheme]} · ${diffName(partyDiff, partyDeep)}) · 방장이 입장하면 함께 들어간다` : '준비를 풀었다', on ? 'ok' : 'info');
       }
     });
   };
   if (!on || partyDiff !== 'nightmare') return go();
-  void confirmNightmareFee(true).then((ok) => {
-    if (ok) go();
+  void confirmNightmareFee(true, deep).then((ok) => {
+    if (!ok) return;
+    if (partyDeep > deep) return toast('그사이 방장이 더 깊은 단계를 골랐다 · 다시 준비해 주세요', 'info');
+    go();
   });
 }
 
@@ -8371,6 +8366,7 @@ function syncLink(): void {
   if (key === '' || api === null) {
     partyDiff = 'normal';
     partyTheme = 'dungeon';
+    partyDeep = readyDeep = 0;
     return;
   }
   const amLeader = p?.leader === account?.uid;
@@ -8380,7 +8376,7 @@ function syncLink(): void {
       onOpen: (uid) => {
         linkFails = { count: 0, why: '' };
         tellFace();
-        if (amLeader) link?.send(uid, { t: 'diff', d: settings.difficulty, theme: settings.dungeonTheme } satisfies HostMsg);
+        if (amLeader) link?.send(uid, { t: 'diff', d: settings.difficulty, theme: settings.dungeonTheme, deep: myDeep() } satisfies HostMsg);
       },
       onFail: (_uid, why) => {
         linkFails = { count: linkFails.count + 1, why };
@@ -8401,12 +8397,15 @@ function syncLink(): void {
 function tellPartyDifficulty(): void {
   const p = social.party;
   if (p === null || account === null || p.leader !== account.uid || link === null) return;
-  for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'diff', d: settings.difficulty, theme: settings.dungeonTheme } satisfies HostMsg);
+  for (const u of p.members) if (u !== account.uid && linkOpen(u)) link.send(u, { t: 'diff', d: settings.difficulty, theme: settings.dungeonTheme, deep: myDeep() } satisfies HostMsg);
 }
 
 /** 파티원: 방장이 고른 난이도와 던전 테마 */
 let partyDiff: Difficulty = 'normal';
 let partyTheme: DungeonTheme = 'dungeon';
+/** 파티원: 방장이 고른 깊은 악몽의 단계 · 내가 준비하면서 받아들인 단계 (v10.2) */
+let partyDeep = 0;
+let readyDeep = 0;
 
 function linkOpen(uid: string): boolean {
   return link?.isOpen(uid) === true;
@@ -8459,10 +8458,12 @@ function startPartyRun(paid = false, deal?: RunInfo): void {
     haptic('err');
     return;
   }
-  if (deal === undefined) return pickContract((d) => startPartyRun(paid, d));
+  if (deal === undefined) return pickContract((d) => startPartyRun(paid, d), myDeep());
+  const deep = myDeep();
+  if (deep > 0) deal = { ...deal, deep };
   const run = randId();
   host = { run, stage: 'prep', waiting: new Set(want), joins: new Map(), deadline: performance.now() + 8000, slots: new Map(), caches: new Map(), queues: new Map(), deal, turnAt: 0, guardAt: 0, dueKey: 0, due: new Map(), misses: new Map(), tense: false, shown: 0, beatAt: 0, watch: new Map() };
-  for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty, dungeonTheme: settings.dungeonTheme, build: __BUILD_ID__ } satisfies HostMsg);
+  for (const u of want) link.send(u, { t: 'prep', run, difficulty: settings.difficulty, dungeonTheme: settings.dungeonTheme, build: __BUILD_ID__, deep } satisfies HostMsg);
   toast(`파티원 ${want.length}명을 기다리는 중…`, 'info');
 }
 
@@ -8487,7 +8488,7 @@ function pumpHostPrep(now: number): void {
     }
     return;
   }
-  startRun(true, true, h.deal);
+  startRun(true, true, { ...h.deal, mates: joins.length });
   if (isLobby()) {
     host = null;
     for (const [u] of joins) link?.send(u, { t: 'cancel', why: '방장이 입장하지 못했다' } satisfies HostMsg);
@@ -8839,7 +8840,7 @@ function onHostMsg(m: HostMsg): void {
   switch (m.t) {
     case 'prep': {
       const pt: DungeonTheme = m.dungeonTheme === 'castle' || m.dungeonTheme === 'inferno' ? m.dungeonTheme : 'dungeon';
-      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', pt, typeof m.build === 'string' ? m.build : '');
+      guestPrep(m.run, m.difficulty === 'nightmare' ? 'nightmare' : 'normal', pt, typeof m.build === 'string' ? m.build : '', cleanDeep(m.deep));
       return;
     }
     case 'face':
@@ -8848,16 +8849,19 @@ function onHostMsg(m: HostMsg): void {
     case 'diff': {
       const nextDiff: Difficulty = m.d === 'nightmare' ? 'nightmare' : 'normal';
       const nextTheme: DungeonTheme = m.theme === 'castle' || m.theme === 'inferno' ? m.theme : 'dungeon';
+      const nextDeep = nextDiff === 'nightmare' ? cleanDeep(m.deep) : 0;
       const diffChanged = partyDiff !== nextDiff;
-      const changed = diffChanged || partyTheme !== nextTheme;
+      const changed = diffChanged || partyTheme !== nextTheme || partyDeep !== nextDeep;
       partyDiff = nextDiff;
       partyTheme = nextTheme;
+      partyDeep = nextDeep;
       if (changed && isLobby() && social.party !== null && account !== null && social.party.leader !== account.uid) {
-        if (diffChanged && social.party.ready[account.uid] === true) {
+        // 준비할 때 받아들인 단계보다 깊어져도 다시 물어본다
+        if ((diffChanged || partyDeep > readyDeep) && social.party.ready[account.uid] === true) {
           void api?.social.setReady(false).catch(() => undefined);
-          toast(`방장이 난이도를 ${DIFFICULTY_LABEL[partyDiff]}(으)로 바꿔 준비가 해제됐다 · 다시 준비해 주세요`, partyDiff === 'nightmare' ? 'gold' : 'info');
+          toast(`방장이 난이도를 ${diffName(partyDiff, partyDeep)}(으)로 바꿔 준비가 해제됐다 · 다시 준비해 주세요`, partyDiff === 'nightmare' ? 'gold' : 'info');
         } else {
-          toast(`방장 설정: ${THEME_LABEL[partyTheme]} · ${DIFFICULTY_LABEL[partyDiff]}`, partyDiff === 'nightmare' ? 'gold' : 'info');
+          toast(`방장 설정: ${THEME_LABEL[partyTheme]} · ${diffName(partyDiff, partyDeep)}`, partyDiff === 'nightmare' ? 'gold' : 'info');
         }
       }
       return;
@@ -8987,8 +8991,11 @@ function drawWatch(now: number): void {
   }
 }
 
+/** 받은 단계를 0 ~ 10으로 */
+const cleanDeep = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) ? Math.max(0, Math.min(DEEP_MAX, v)) : 0);
+
 /** 방장이 입장한다: 지금 장비·가방을 챙겨 들어간다 (입장과 같다) */
-function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = 'dungeon', build = ''): void {
+function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme: DungeonTheme = 'dungeon', build = '', deep = 0): void {
   preloadDungeonAssets(); // 늦게 받던 던전 그림이 아직이면 지금 받는다
   const p = social.party;
   if (p === null || account === null || link === null) return;
@@ -9018,7 +9025,11 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
       return no('일반 던전 허용 등급 초과 장비를 보유 중');
     }
   }
-  const fee = difficulty === 'nightmare' ? NIGHTMARE_FEE : 0;
+  if (deep > readyDeep) {
+    toast(`방장이 깊은 악몽 ${deep}단계로 들어갔다 · 그 단계로 다시 준비해 주세요`, 'err');
+    return no('깊은 악몽의 단계를 확인하지 않았다');
+  }
+  const fee = difficulty === 'nightmare' ? deepFee(NIGHTMARE_FEE, deep) : 0;
   if (profile.gold < fee) {
     toast(`나이트메어 길잡이 비용 ${fee}골드가 모자라 함께 들어가지 못했다`, 'err');
     return no(`길잡이 비용 ${fee}골드가 모자란다`);
@@ -9057,7 +9068,7 @@ function guestPrep(run: string, difficulty: Difficulty = 'normal', dungeonTheme:
   beginRecords(myRecords());
   if (fee > 0) {
     profile = { ...profile, gold: profile.gold - fee };
-    toast(`길잡이에게 ${fee}골드를 냈다 · 방장과 나이트메어 던전으로`, 'gold');
+    toast(`길잡이에게 ${fee}골드를 냈다 · 방장과 ${deep > 0 ? `깊은 악몽 ${deep}단계로` : '나이트메어 던전으로'}`, 'gold');
   }
   saveProfile(profile);
   newsUi.open = false;
@@ -9110,7 +9121,7 @@ function guestStart(run: string, v: ViewDelta): void {
   finalized = false;
   acc = 0;
   applySlotExtra();
-  toast(`방장의 ${THEME_LABEL[s2.dungeonTheme ?? 'dungeon']} · ${DIFFICULTY_LABEL[s2.difficulty ?? 'normal']} 던전에 들어왔다`, 'ok');
+  toast(`방장의 ${THEME_LABEL[s2.dungeonTheme ?? 'dungeon']} · ${diffName(s2.difficulty ?? 'normal', s2.run?.deep)}(으)로 들어왔다`, 'ok');
   if (s2.run != null) toast(`${MUTATORS[s2.run.mutator].name}: ${MUTATORS[s2.run.mutator].desc}`, 'gold');
   partyTip();
 }

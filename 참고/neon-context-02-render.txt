@@ -1,4 +1,4 @@
-# neon-context-02-render.txt · 코드 기준 커밋 b6e2236 (v10.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 71개 · 31430줄
+# neon-context-02-render.txt · 코드 기준 커밋 50f4823 (v10.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 71개 · 31436줄
 
 
 ===== FILE: src/render/actButton.ts (236줄) =====
@@ -16597,9 +16597,10 @@ export function drawLoadoutTip(ctx: CanvasRenderingContext2D, tip: LoadoutTip, a
 }
 
 
-===== FILE: src/render/lobby.ts (3192줄) =====
+===== FILE: src/render/lobby.ts (3198줄) =====
 // 로비: 위쪽 탭(직업 · 창고·장비 · 상인 · 거래 · 소셜) + 골드 + 던전 입장. 창고·장비 탭은 인벤토리 화면을 그대로 쓴다.
 // 모든 판·버튼·탭은 theme.ts의 다크 판타지 위젯으로 그린다.
+import { deepFee } from '../sim/deep';
 import { changeRect, drawChangeMark } from './faceUi';
 import {
   affinityLevel,
@@ -17123,6 +17124,8 @@ export interface HomeInfo {
   difficulty: Difficulty;
   /** 고른 던전 테마 (지하미궁 · 저주받은 성) */
   dungeonTheme?: DungeonTheme;
+  /** 고른 깊은 악몽의 단계 (파티원에게는 방장이 고른 것) */
+  deep?: number;
   /** 낀 퍽 수 / 칸 수 */
   perkCount: number;
   perkSlots: number;
@@ -17774,7 +17777,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
   ctx.restore();
   const curTheme: DungeonTheme = info.dungeonTheme ?? 'dungeon';
   let label = '던전 입장 ▶';
-  let sub: string | undefined = `${THEME_LABEL[curTheme]} · ${DIFFICULTY_LABEL[info.difficulty]}`;
+  let sub: string | undefined = `${THEME_LABEL[curTheme]} · ${diffName(info.difficulty, info.deep)}`;
   if (p !== null && p.amLeader) {
     const ready = p.members.filter((m) => !m.leader && m.ready && m.linked).length;
     const linking = p.members.filter((m) => !m.leader && m.ready && !m.linked).length;
@@ -17806,7 +17809,7 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
     const isNm = info.difficulty === 'nightmare';
     const curT: DungeonTheme = info.dungeonTheme ?? 'dungeon';
     const themeTag = THEME_LABEL[curT];
-    const diffTag = isNm ? `${DIFFICULTY_LABEL[info.difficulty]} (${NIGHTMARE_FEE}G)` : DIFFICULTY_LABEL[info.difficulty];
+    const diffTag = isNm ? `${diffName(info.difficulty, info.deep)} (${deepFee(NIGHTMARE_FEE, info.deep ?? 0)}G)` : DIFFICULTY_LABEL[info.difficulty];
     const accent = isNm ? '#ff5a7a' : curT === 'inferno' ? '#ff7a45' : curT === 'castle' ? '#d47a96' : T.gold;
     const planLabel = me?.linked === true ? `방장 선택 · ${themeTag} · ${diffTag}` : `방장 설정 동기화 중… (${themeTag} · ${diffTag})`;
     const pMax = Math.max(10, Math.floor(H.partyPlan.h * 0.48));
@@ -17898,6 +17901,9 @@ export function drawHome(ctx: CanvasRenderingContext2D, w: number, h: number, in
 }
 
 /** 던전 난이도 한 줄 설명 (홈 아래 알림용) */
+/** 난이도의 이름 (깊은 악몽이면 단계까지) */
+export const diffName = (d: Difficulty, deep = 0): string => (d === 'nightmare' && deep > 0 ? `깊은 악몽 ${deep}단계` : DIFFICULTY_LABEL[d]);
+
 export function difficultyNote(d: Difficulty): string {
   return d === 'nightmare' ? '나이트메어: 더 강한 몬스터가 나오고 좋은 장비가 더 잘 나온다 · 입장비 200골드부터 (길잡이)' : '일반: 처음이라면 여기서';
 }
@@ -27625,8 +27631,8 @@ export interface SortieModalInfo {
   soloOverride: boolean;
   /** 출정 시 적용 중인 보험/축복 요약 (없으면 '') */
   activeBuffNote: string;
-  /** 깊은 악몽 (v10.1): 고를 수 없으면 null (일반 던전 · 게스트) · party: 파티라서 못 고른다 */
-  deep: { step: number; open: number; done: number; party: boolean } | null;
+  /** 깊은 악몽 (v10.1): 고를 수 없으면 null (일반 던전 · 게스트) */
+  deep: { step: number; open: number; done: number } | null;
   /** 출정 차단 사유가 있으면 표시 (활 미장착 · 일반 등급 초과 등) */
   blockReason: string | null;
 }
@@ -27856,7 +27862,7 @@ export function drawSortieModal(ctx: CanvasRenderingContext2D, w: number, h: num
   });
 
   // 난이도 선택 2종
-  const fee = deepFee(NIGHTMARE_FEE, info.deep?.party === false ? info.deep.step : 0);
+  const fee = deepFee(NIGHTMARE_FEE, info.deep?.step ?? 0);
   txt(ctx, '난이도', L.diffBtns[0].x, L.diffBtns[0].y - (L.compact ? 15 : 18 * s), labSz, T.goldHi, { bold: true, maxPx: 14 });
   DIFFS.forEach((d, i) => {
     const r = L.diffBtns[i];
@@ -27952,12 +27958,12 @@ function drawDeep(ctx: CanvasRenderingContext2D, L: SortieLayout, D: NonNullable
   const first = L.steps[0];
   const head = '깊은 악몽';
   txt(ctx, head, first.x, first.y - (c ? 14 : 16 * s), (c ? 11 : 12) * s, RED, { bold: true, maxPx: 14 });
-  const side = D.party ? '파티에서는 아직 고를 수 없다' : D.done > 0 ? `이 던전에서 ${D.done}단계까지 해냈다` : '';
+  const side = D.done > 0 ? `이 던전에서 ${D.done}단계까지 해냈다` : '';
   if (side !== '') txt(ctx, side, first.x + L.noteRect.w, first.y - (c ? 14 : 16 * s), small, T.textDim, { align: 'right', maxPx: 12 });
   L.steps.forEach((r, n) => {
-    const can = !D.party && n <= D.open;
-    const on = !D.party && n === D.step;
-    ctx.fillStyle = on ? 'rgba(112,26,44,0.95)' : n > 0 && n <= D.step && !D.party ? 'rgba(66,22,34,0.9)' : hot(r) && can ? 'rgba(44,30,28,0.92)' : 'rgba(18,14,10,0.86)';
+    const can = n <= D.open;
+    const on = n === D.step;
+    ctx.fillStyle = on ? 'rgba(112,26,44,0.95)' : n > 0 && n <= D.step ? 'rgba(66,22,34,0.9)' : hot(r) && can ? 'rgba(44,30,28,0.92)' : 'rgba(18,14,10,0.86)';
     roundRect(ctx, r.x, r.y, r.w, r.h, 4);
     ctx.fill();
     ctx.strokeStyle = on ? '#ff9ab0' : can ? 'rgba(255,90,122,0.6)' : 'rgba(120,96,64,0.3)';
@@ -27975,13 +27981,13 @@ function drawDeep(ctx: CanvasRenderingContext2D, L: SortieLayout, D: NonNullable
   const nr = L.noteRect;
   const rows: { t: string; c: string; b?: boolean }[] = [];
   if (note !== null) rows.push({ ...note, b: true });
-  const rule = D.party ? undefined : DEEP_RULES[D.step - 1];
+  const rule = DEEP_RULES[D.step - 1];
   if (rule !== undefined) {
     rows.push({ t: `${D.step}단계 「${rule.name}」 ${rule.desc}`, c: '#ffc4cf', b: true });
     if (D.step > 1) rows.push({ t: `함께 걸린 규칙: ${DEEP_RULES.slice(0, D.step - 1).map((q) => q.name).join(' · ')}`, c: T.textSub });
     rows.push({ t: deepGainText(D.step), c: '#9ef0c0' });
   } else if (D.open === 0) rows.push({ t: '이 던전의 나이트메어에서 3층 보스를 쓰러뜨리고 탈출하면 깊은 악몽 1단계가 열린다', c: T.textSub });
-  else if (!D.party) rows.push({ t: `단계를 고르면 규칙이 하나씩 더 붙고 보상이 커진다. 3층 보스를 쓰러뜨리고 탈출하면 다음 단계가 열린다`, c: T.textSub });
+  else rows.push({ t: `단계를 고르면 규칙이 하나씩 더 붙고 보상이 커진다. 3층 보스를 쓰러뜨리고 탈출하면 다음 단계가 열린다`, c: T.textSub });
   const fs = (c ? 10.5 : 11.5) * s;
   const lh = fontPx(fs, 13) + 3;
   let left = Math.max(1, Math.floor(nr.h / lh));
@@ -27997,7 +28003,7 @@ function drawDeep(ctx: CanvasRenderingContext2D, L: SortieLayout, D: NonNullable
   }
 }
 
-/** deep: 깊은 악몽의 칸이 보이면 지금 열린 단계 (파티라서 못 고르면 -1), 안 보이면 null */
+/** deep: 깊은 악몽의 칸이 보이면 지금 열린 단계, 안 보이면 null */
 export function hitSortieModal(w: number, h: number, x: number, y: number, deep: number | null): SortieModalHit {
   const L = sortieLayout(w, h, deep !== null);
   if (!inRect(L.box, x, y)) return { kind: 'close' };

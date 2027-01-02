@@ -84,12 +84,12 @@ export const deepKey = (t: DungeonTheme): `deep_${DungeonTheme}` => `deep_${t}`;
 export const deepOpen = (v: number | undefined): number => Math.max(0, Math.min(DEEP_MAX, v ?? 0));
 /** 해낸 단계 */
 export const deepDone = (v: number | undefined): number => Math.max(0, Math.min(DEEP_MAX, (v ?? 0) - 1));
-/** 이번 판이 끝난 뒤의 기록 (조건을 못 채웠으면 그대로) */
+/** 이번 판이 끝난 뒤의 기록 (조건을 못 채웠으면 그대로). 동료를 따라 아직 못 연 단계를 해냈으면 한 단계만 오른다 (v10.2) */
 export function deepAfter(v: number | undefined, state: GameState): number {
   const now = v ?? 0;
   if (state.phase !== 'escaped' || state.difficulty !== 'nightmare' || state.run?.throne !== true) return now;
   const deep = deepOf(state);
-  return deep > deepOpen(now) ? now : Math.max(now, deep + 1);
+  return deep > deepOpen(now) ? now + 1 : Math.max(now, deep + 1);
 }
 
 /** 적의 피해에 단계의 몫을 얹는다 */

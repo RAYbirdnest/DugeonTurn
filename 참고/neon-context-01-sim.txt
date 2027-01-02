@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 b6e2236 (v10.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 58개 · 23123줄
+# neon-context-01-sim.txt · 코드 기준 커밋 50f4823 (v10.2.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 58개 · 23143줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -6768,12 +6768,12 @@ export const deepKey = (t: DungeonTheme): `deep_${DungeonTheme}` => `deep_${t}`;
 export const deepOpen = (v: number | undefined): number => Math.max(0, Math.min(DEEP_MAX, v ?? 0));
 /** 해낸 단계 */
 export const deepDone = (v: number | undefined): number => Math.max(0, Math.min(DEEP_MAX, (v ?? 0) - 1));
-/** 이번 판이 끝난 뒤의 기록 (조건을 못 채웠으면 그대로) */
+/** 이번 판이 끝난 뒤의 기록 (조건을 못 채웠으면 그대로). 동료를 따라 아직 못 연 단계를 해냈으면 한 단계만 오른다 (v10.2) */
 export function deepAfter(v: number | undefined, state: GameState): number {
   const now = v ?? 0;
   if (state.phase !== 'escaped' || state.difficulty !== 'nightmare' || state.run?.throne !== true) return now;
   const deep = deepOf(state);
-  return deep > deepOpen(now) ? now : Math.max(now, deep + 1);
+  return deep > deepOpen(now) ? now + 1 : Math.max(now, deep + 1);
 }
 
 /** 적의 피해에 단계의 몫을 얹는다 */
@@ -8176,7 +8176,7 @@ export function toughen(state: GameState, m: Monster): void {
   if (state.floor === undefined) return;
   const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
   const p = isRealBoss(m) ? pct(at(BOSS_HP, state.floor), byGrowth(state, f.bossHp)) : pct(at(FLOOR_HP, state.floor), byGrowth(state, f.hp));
-  m.hp = m.maxHp = pct(pct(pct(m.maxHp, p), squadHpPct(state)), deepHpPct(state));
+  m.hp = m.maxHp = pct(pct(pct(m.maxHp, p), squadHpPct(state, isRealBoss(m))), deepHpPct(state));
 }
 
 
@@ -9103,7 +9103,7 @@ export const spikesUp = (state: GameState): boolean => state.turn !== undefined 
 export const solidAt = (state: GameState, x: number, y: number): boolean => x < 0 || y < 0 || x >= state.width || y >= state.height || isBlockingTile(state.tiles[y * state.width + x]);
 
 
-===== FILE: src/sim/heroes.ts (149줄) =====
+===== FILE: src/sim/heroes.ts (153줄) =====
 // 영웅이 하나든 둘이든 같은 규칙으로 돌리기 위한 도우미 (v6.0 파티 던전).
 // 파티 판은 영웅마다 칸(PartySlot)이 있고, 한 번에 한 칸을 state에 불러와(loadSlot) 혼자 하는 규칙을 그대로 돌린다.
 // 턴 상태 가운데 턴 번호 · 예고 공격 · 바닥 불 · 폭발은 모두가 함께 쓰므로 되돌려 놓을 때(saveSlot) 다른 칸에도 옮긴다.
@@ -9250,8 +9250,12 @@ export function mateAt(state: GameState, x: number, y: number): number {
   return state.squad?.findIndex((p, i) => i !== state.me && isActive(p) && p.hero.x === x && p.hero.y === y) ?? -1;
 }
 
-/** 파티에서 적의 체력 %: 함께 싸우는 사람이 한 명 늘 때마다 +60 */
-export const squadHpPct = (state: GameState): number => (state.squad === null ? 100 : 100 + 60 * Math.max(0, state.squad.filter((p) => !isDone(p)).length - 1));
+/** 파티에서 적의 체력 %: 함께 싸우는 사람이 한 명 늘 때마다 +50, 보스는 +60 (v10.2, 그 대신 방마다 적이 늘어난다) */
+const SQUAD_HP = 50;
+const SQUAD_BOSS_HP = 60;
+export const squadHpPct = (state: GameState, boss = false): number => (state.squad === null ? 100 : 100 + (boss ? SQUAD_BOSS_HP : SQUAD_HP) * Math.max(0, state.squad.filter((p) => !isDone(p)).length - 1));
+/** 함께 싸우는 동료의 수 (1층을 채울 때는 아직 칸이 없어 run.mates를 본다) */
+export const matesOf = (state: GameState): number => (state.squad === null ? state.run?.mates ?? 0 : Math.max(0, state.squad.filter((p) => !isDone(p)).length - 1));
 
 
 ===== FILE: src/sim/inventory.ts (1317줄) =====
@@ -13174,7 +13178,7 @@ export function pactPower(state: GameState, m: Monster, sneak: boolean): number 
 }
 
 
-===== FILE: src/sim/party.ts (550줄) =====
+===== FILE: src/sim/party.ts (551줄) =====
 // 파티 던전 (v6.0, 방장 기기의 sim): 한 던전에 영웅 2명. 함께 움직이고 함께 싸운다.
 // 칸(PartySlot)마다 영웅 · 가방 · 장비 · 턴 상태를 따로 들고, 한 칸씩 불러와 혼자 하는 규칙을 그대로 돌린다 (heroes.ts).
 //
@@ -13187,6 +13191,7 @@ export function pactPower(state: GameState, m: Monster, sneak: boolean): number 
 // · 쓰러지면 바로 죽지 않고 30턴 남는다. 옆의 동료가 세 번 손을 쓰면 체력 30%로 일어난다 (이 판에서 최대 체력 -20%, 최저 60%)
 // · 30턴이 지나거나 서 있는 동료가 없으면 사망. 가방 · 착용 장비는 그 자리에 유해로 남는다 (안전 주머니는 본인에게)
 // · 아래층은 모두 계단 다섯 칸 안에 모여 뜻이 맞을 때 함께 내려간다. 탈출은 각자
+import { isRealBoss } from './boss';
 import { TURN_TICKS } from './constants';
 import { emptyCamp } from './camp';
 import type { ClassId, SkillId } from './data';
@@ -13276,7 +13281,7 @@ export function addMember(state: GameState, m: MemberInfo): number {
   const P = slots(state);
   const back = state.me;
   saveSlot(state);
-  const before = squadHpPct(state);
+  const before = [squadHpPct(state), squadHpPct(state, true)];
   const pos = spotBeside(state, P[0].hero.x, P[0].hero.y);
   P.push({
     uid: m.uid,
@@ -13341,8 +13346,8 @@ export function addMember(state: GameState, m: MemberInfo): number {
   saveSlot(state);
   loadSlot(state, back);
   // 이미 놓인 적도 사람 수에 맞춘다 (앞으로 나올 적은 floors.ts toughen이 맡는다)
-  const ratio = Math.floor((squadHpPct(state) * 100) / before);
-  for (const q of state.monsters) if (q.alive) q.hp = q.maxHp = pct(q.maxHp, ratio);
+  const ratio = [Math.floor((squadHpPct(state) * 100) / before[0]), Math.floor((squadHpPct(state, true) * 100) / before[1])];
+  for (const q of state.monsters) if (q.alive) q.hp = q.maxHp = pct(q.maxHp, ratio[isRealBoss(q) ? 1 : 0]);
   return P.length - 1;
 }
 
@@ -14666,7 +14671,7 @@ function log(state: GameState, type: EventType, text: string, fx?: CombatFx): vo
 }
 
 
-===== FILE: src/sim/populate.ts (328줄) =====
+===== FILE: src/sim/populate.ts (332줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
 import { DEEP_TIERS, deepRule, HUNT_FROM } from './deep';
@@ -14674,7 +14679,8 @@ import { ROOM_KINDS } from './rooms';
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
 import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
 import { createMonster } from './dungeon';
-import { toughen } from './floors';
+import { grownPct, toughen } from './floors';
+import { matesOf } from './heroes';
 import { setMood } from './stealth';
 import { addChest } from './inventory';
 import { baseIdsWhere, isPlayableBase, itemValue, makeItem, rollItemOf, type LootCtx } from './items';
@@ -14917,7 +14923,10 @@ export function populateDungeon(state: GameState): void {
       const base = Math.max(1, rng.int(lo, hi) - (strong ? 1 : 0));
       // 짜인 무리: 서로 돕는 종류끼리, 함께 자거나 함께 깨어 있다
       const squad = floor === undefined ? null : pickSquad(state.dungeonTheme ?? 'dungeon', floor, base, rng);
-      const n = base + (strong ? 0 : squad?.more ?? 0);
+      // 파티 (v10.2): 동료 한 명마다 적이 한 마리 더. 레벨이 낮을 때는 가끔만 는다
+      let extra = 0;
+      for (let k = matesOf(state); k > 0; k--) if (rng.int(0, 99) < grownPct(state)) extra++;
+      const n = base + extra + (strong ? 0 : squad?.more ?? 0);
       let lead: Monster | null = null;
       for (let k = 0; k < n; k++) {
         const m = addMon(squad?.kinds[k % squad.kinds.length] ?? rng.pick(monPool), room, tierNow(strong && rng.int(0, 99) < 60 ? 'elite' : 'normal'), undefined, n);
@@ -19082,13 +19091,13 @@ export function statHeadline(key: StatKey, v: number): string {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/stealth.ts (218줄) =====
+===== FILE: src/sim/stealth.ts (227줄) =====
 // 기습과 어둠 (v5.0): 방의 몬스터는 자거나, 서서 지키거나, 돌아다닌다. 소리 · 눈길 · 횃불 빛으로 나를 알아챈다.
 import { DEEP_SIGHT, DEEP_SLEEP_PCT, deepRule, HUNT_EVERY } from './deep';
 import { MONSTERS } from './data';
 import { defOf } from './monsters';
 import { G_SPIKE, groundAt, groundBlocked, SPIKE_EVERY } from './ground';
-import { asSlot, eachHero, heroAt } from './heroes';
+import { asSlot, eachHero, heroAt, standing } from './heroes';
 import { isBlockingTile } from './constants';
 import { rngPercent } from './rng';
 import { isLit } from './torch';
@@ -19212,11 +19221,20 @@ export function senseTurn(state: GameState): void {
 
 /** 깊은 악몽 「쫓는 자」: 내가 있는 쪽을 다시 짚고 걸어온다 */
 function hunt(state: GameState, m: Monster, first: boolean): void {
-  const h = state.hero;
+  const far = (h: { x: number; y: number }): number => Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y));
+  const to = standing(state).sort((a, b) => far(a) - far(b))[0];
+  if (to === undefined) return;
   m.mood = 'patrol';
-  m.lure = { x: h.x, y: h.y, left: HUNT_EVERY * 2 };
-  if (first) state.events.push({ type: 'warn', text: `쫓는 자: ${defOf(state, m).name}이(가) 내 냄새를 맡았다. 이제 나를 찾아다닌다` });
-  else if (Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 12 && !hasLineOfSight(state, h.x, h.y, m.x, m.y)) state.events.push({ type: 'info', text: '쫓는 자의 무거운 발소리가 가까워진다' });
+  m.lure = { x: to.x, y: to.y, left: HUNT_EVERY * 2 };
+  // 'warn'은 동료에게도 전해지므로(heroes.ts SHARE) 한 번만 알린다
+  let told = false;
+  eachHero(state, () => {
+    const h = state.hero;
+    if (first && told) return;
+    told = true;
+    if (first) state.events.push({ type: 'warn', text: `쫓는 자: ${defOf(state, m).name}이(가) 냄새를 맡았다. 이제 ${state.squad === null ? '나' : '우리'}를 찾아다닌다` });
+    else if (far(h) <= 12 && !hasLineOfSight(state, h.x, h.y, m.x, m.y)) state.events.push({ type: 'info', text: '쫓는 자의 무거운 발소리가 가까워진다' });
+  });
 }
 
 /** 순찰대: 다음 방으로 걸어간다. 벽 너머 가까이 있으면 발소리가 들린다 */
@@ -21578,7 +21596,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1340줄) =====
+===== FILE: src/sim/types.ts (1342줄) =====
 import type { MasteryMods, MasterySave } from './mastery';
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
@@ -22733,6 +22751,8 @@ export interface RunInfo {
   deep?: number;
   /** 3층의 보스를 쓰러뜨렸다 */
   throne?: true;
+  /** 함께 들어가는 동료의 수 (v10.2): 1층은 동료가 오기 전에 채우므로 미리 적는다 */
+  mates?: number;
 }
 
 export interface GameState {
