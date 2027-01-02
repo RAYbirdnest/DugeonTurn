@@ -17,14 +17,14 @@ export const FAR_SHOT = 3;
 /** 큰 방패에 막힌 화살 · 웅크린 적이 맞은 화살의 피해 % */
 export const FAR_CUT_PCT = 50;
 /** 무기 계열마다의 피해 %: 붙어 싸우면 세고, 멀리서 싸우면 약하다 */
-export const MELEE_PCT: Readonly<Record<ClassId, number>> = { warrior: 118, barbarian: 98, rogue: 148, ranger: 78, mage: 80 };
+export const MELEE_PCT: Readonly<Record<ClassId, number>> = { warrior: 112, barbarian: 90, rogue: 148, ranger: 82, mage: 92 };
 /** 불빛이 닿지 않는 먼 적을 쏘면 들어가는 피해 % (v9.8) */
 export const DARK_SHOT_PCT = 60;
 /** 이만큼 떨어져 어두우면 제대로 겨눌 수 없다 */
 const DARK_SHOT = 4;
 /** 활과 마법 무기는 붙은 적에게 약하다: 받는 피해 % · 막기로 줄이는 피해에서 빠지는 만큼 (v9.8) */
-export const FRAIL_PCT = 130;
-export const FRAIL_GUARD = 15;
+export const FRAIL_PCT = 115;
+export const FRAIL_GUARD = 8;
 /** 맞붙은 승리: 곁의 적을 쓰러뜨리면 회복하는 체력 % */
 export const CLOSE_HEAL_PCT = 2;
 /** 숨은 뒤 다시 숨기까지의 턴 */
