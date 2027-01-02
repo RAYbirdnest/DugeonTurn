@@ -16,12 +16,12 @@ export const DEEP_RULES: readonly DeepRule[] = [
   { name: '타고난 싸움꾼', desc: '모든 정예가 특성을 하나씩 가진다' },
   { name: '얕은 잠', desc: '자는 적이 거의 없고, 한 칸 더 멀리서 알아챈다' },
   { name: '마른 땅', desc: '쉴 때 차는 체력이 절반이 된다' },
-  { name: '쫓는 자', desc: '층마다 네임드 하나가 나를 찾아다닌다' },
+  { name: '쫓는 자', desc: '2층부터 층마다 네임드 하나가 나를 찾아다닌다' },
   { name: '서두르는 안개', desc: '저주의 안개가 20% 빨리 조여 온다' },
   { name: '묽은 물약', desc: '회복 물약이 30% 덜 듣는다' },
   { name: '강자의 행렬', desc: '보통 몬스터가 사라지고 모두 정예 이상이다' },
   { name: '다시 뛰는 심장', desc: '보스가 쓰러진 뒤 한 번 다시 일어난다' },
-  { name: '악몽의 밑바닥', desc: '적이 주는 피해가 15% 더 오른다' },
+  { name: '악몽의 밑바닥', desc: '적이 주는 피해가 한 번 더 크게 오른다' },
 ];
 
 /** 이 판의 단계 (0: 깊은 악몽이 아니다) */
@@ -31,11 +31,15 @@ export const deepRule = (s: { run?: RunInfo; difficulty?: string }, n: number): 
 
 // ---- 규칙의 세기 -----------------------------------------------------------------
 
-/** 단계마다 오르는 적의 피해 · 체력 % */
-const STEP_DMG = 3;
+/** 단계마다 오르는 적의 피해 · 10단계에 더해지는 피해 %. 성과 심연은 바탕이 이미 험해 덜 오른다 (v10.3) */
+const STEP_DMG: Record<DungeonTheme, number> = { dungeon: 3, castle: 2, inferno: 2 };
+const LAST_DMG: Record<DungeonTheme, number> = { dungeon: 15, castle: 10, inferno: 10 };
+/** 단계마다 오르는 적의 체력 % */
 const STEP_HP = 2;
-const LAST_DMG = 15;
-export const deepDmgPct = (s: GameState): number => 100 + deepOf(s) * STEP_DMG + (deepRule(s, 10) ? LAST_DMG : 0);
+export function deepDmgPct(s: GameState): number {
+  const t = s.dungeonTheme ?? 'dungeon';
+  return 100 + deepOf(s) * STEP_DMG[t] + (deepRule(s, 10) ? LAST_DMG[t] : 0);
+}
 export const deepHpPct = (s: GameState): number => 100 + deepOf(s) * STEP_HP;
 /** 1단계: 특별한 공격을 고를 확률 +% · 다시 쓰기까지 줄어드는 턴 */
 export const DEEP_MOVE_PCT = 20;
@@ -45,7 +49,8 @@ export const DEEP_SLEEP_PCT = 8;
 export const DEEP_SIGHT = 1;
 /** 4단계: 쉴 때 회복 % */
 export const DEEP_REST_PCT = 50;
-/** 5단계: 이 턴부터 찾아다닌다 · 몇 턴마다 내 자리를 다시 짚는다 */
+/** 5단계: 이 층부터 나온다 (v10.3) · 그 층에 온 뒤 이만큼 지나면 찾아다닌다 · 몇 턴마다 내 자리를 다시 짚는다 */
+export const HUNT_FLOOR = 2;
 export const HUNT_FROM = 70;
 export const HUNT_EVERY = 12;
 /** 6단계: 안개의 시간 % */

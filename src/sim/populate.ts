@@ -1,6 +1,6 @@
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
-import { DEEP_TIERS, deepRule, HUNT_FROM } from './deep';
+import { DEEP_TIERS, deepRule, HUNT_FLOOR, HUNT_FROM } from './deep';
 import { ROOM_KINDS } from './rooms';
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
 import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
@@ -167,7 +167,7 @@ export function populateDungeon(state: GameState): void {
   const mut = state.run?.mutator;
   // 깊은 악몽 (deep.ts)
   const march = deepRule(state, 8);
-  const hunter = deepRule(state, 5);
+  const hunter = deepRule(state, 5) && (floor ?? 1) >= HUNT_FLOOR;
   const rng = createRng((state.seed ^ 0x5bd1e995 ^ Math.imul((floor ?? 1) - 1, 0x27d4eb2f)) >>> 0);
   const diff = state.difficulty;
   const monPool = monsterPoolFor(state.dungeonTheme);
@@ -262,7 +262,7 @@ export function populateDungeon(state: GameState): void {
         else m.mood = lead.mood === 'sleep' ? 'sleep' : m.mood === 'sleep' ? 'watch' : m.mood;
       }
       if (room === namedRoom) {
-        const m = addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
+        const m = addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 && !hunter ? 'nightmare' : 'elite');
         if (hunter && m !== null) {
           m.mood = 'watch';
           m.roomSpawn = false;
