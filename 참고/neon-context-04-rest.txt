@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 c69461d (v10.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9609줄
+# neon-context-04-rest.txt · 코드 기준 커밋 b6e2236 (v10.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9646줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -1150,8 +1150,9 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
 const MAX_ADV_LEVEL = MASTERY_MAX_LEVEL;
 
 
-===== FILE: src/codex.ts (461줄) =====
+===== FILE: src/codex.ts (483줄) =====
 // 도감과 업적 (v6.4). 판에서 한 일(sim/deeds.ts)과 만난 것을 저장 데이터에 모은다. 화면은 render/codexUi.ts.
+import { DEEP_MAX, deepAfter, deepDone, deepKey, deepOpen } from './sim/deep';
 import { GOALS, type GoalId } from './sim/goals';
 import { isRoomKind, ROOM_KINDS, type RoomKind } from './sim/rooms';
 import { SITE_INFO } from './sim/sites';
@@ -1182,7 +1183,7 @@ import type { GameState, Item } from './sim/types';
 import { hasLineOfSight, isVisible } from './sim/vision';
 
 /** 판 끝에 한 번 세는 것 */
-type EndId = 'esc' | 'esc3' | 'esc3dungeon' | 'esc3castle' | 'esc3inferno' | 'night' | 'edge' | 'sober' | 'bare' | 'task' | 'duo';
+type EndId = 'esc' | 'esc3' | 'esc3dungeon' | 'esc3castle' | 'esc3inferno' | 'night' | 'deep_dungeon' | 'deep_castle' | 'deep_inferno' | 'edge' | 'sober' | 'bare' | 'task' | 'duo';
 type CountId = DeedId | EndId | `les_${LessonId}`;
 
 export interface Records {
@@ -1345,6 +1346,10 @@ export interface Feat {
 const total = (r: Records): number => Object.values(r.k).reduce((a: number, b) => a + (b ?? 0), 0);
 const d = (id: CountId) => (r: Records): number => r.d[id] ?? 0;
 const ofMin = (ids: readonly CountId[], each: number) => (r: Records): number => ids.filter((i) => (r.d[i] ?? 0) >= each).length;
+/** 깊은 악몽에서 해낸 단계: 가장 깊은 것 · n단계를 해낸 던전의 수 (v10.1) */
+const DEEP_KEYS = ['deep_dungeon', 'deep_castle', 'deep_inferno'] as const;
+const deepest = (r: Records): number => Math.max(...DEEP_KEYS.map((k) => deepDone(r.d[k])));
+const deepAt = (n: number) => (r: Records): number => DEEP_KEYS.filter((k) => deepDone(r.d[k]) >= n).length;
 const studied = (list: readonly MonsterKind[]) => (r: Records): number => list.filter((k) => researchLevel(r, k) === 3).length;
 const seenN = (prefix: string) => (r: Records): number => r.seen.filter((s) => s.startsWith(prefix)).length;
 
@@ -1382,6 +1387,10 @@ export const FEATS: readonly Feat[] = [
   { id: 'esc3', cat: 'delve', name: '바닥까지', desc: '3층까지 내려갔다가 탈출 3번', need: 3, count: d('esc3'), gold: 250 },
   { id: 'esc3all', cat: 'delve', name: '세 던전의 끝', desc: '세 던전에서 각각 3층까지 내려갔다가 탈출', need: 3, count: ofMin(['esc3dungeon', 'esc3castle', 'esc3inferno'], 1), gold: 500, title: '심연 정복자' },
   { id: 'night', cat: 'delve', name: '악몽을 걷는 자', desc: '나이트메어 던전에서 탈출 5번', need: 5, count: d('night'), gold: 600, title: '악몽을 걷는 자' },
+  { id: 'deep1', cat: 'delve', name: '더 깊은 잠', desc: '깊은 악몽 1단계에서 3층 보스를 쓰러뜨리고 탈출', need: 1, count: deepest, gold: 200 },
+  { id: 'deep5', cat: 'delve', name: '밤을 건넌 자', desc: '깊은 악몽 5단계를 해내기', need: 5, count: deepest, gold: 600, title: '밤을 건넌 자' },
+  { id: 'deep10', cat: 'delve', name: '새벽을 본 자', desc: '깊은 악몽 10단계를 해내기', need: DEEP_MAX, count: deepest, gold: 1500, title: '새벽을 본 자' },
+  { id: 'deepAll', cat: 'delve', name: '악몽의 끝', desc: '세 던전에서 모두 깊은 악몽 10단계를 해내기', need: 3, count: deepAt(DEEP_MAX), gold: 3000, title: '악몽의 끝' },
   { id: 'edge', cat: 'delve', name: '종이 한 장 차이', desc: '체력 10% 아래로 탈출', need: 1, count: d('edge'), gold: 200, hint: '아슬아슬하게 살아 나오면' },
   { id: 'sober', cat: 'delve', name: '약은 사양', desc: '물약을 마시지 않고 탈출 5번', need: 5, count: d('sober'), gold: 200 },
   { id: 'bare', cat: 'delve', name: '맨몸의 용기', desc: '무기만 들고 방어구와 장신구 없이 탈출', need: 1, count: d('bare'), gold: 300, title: '맨몸의 용사', hint: '무거운 것은 모두 벗어 두고' },
@@ -1551,7 +1560,12 @@ function endMarks(state: GameState): EndId[] {
 function withRun(r: Records, state: GameState, ended: boolean): Records {
   const nd = { ...r.d };
   for (const [k, n] of Object.entries(state.hero.deeds ?? {}) as [DeedId, number][]) if (k !== 'bossAt') nd[k] = (nd[k] ?? 0) + n;
-  if (ended) for (const k of endMarks(state)) nd[k] = (nd[k] ?? 0) + 1;
+  if (ended) {
+    for (const k of endMarks(state)) nd[k] = (nd[k] ?? 0) + 1;
+    const key = deepKey(state.dungeonTheme ?? 'dungeon');
+    const deep = deepAfter(nd[key], state);
+    if (deep > 0) nd[key] = deep;
+  }
   const nk = { ...r.k };
   for (const [k, n] of Object.entries(state.kills) as [MonsterKind, number][]) if (k !== 'rival') nk[k] = (nk[k] ?? 0) + n;
   return { ...r, d: nd, k: nk, seen: live.size === 0 ? r.seen : [...new Set([...r.seen, ...live])] };
@@ -1575,6 +1589,9 @@ export interface RunNews {
   /** 도감에 새로 적은 수 · 연구를 마친 수 */
   fresh: number;
   studied: number;
+  /** 깊은 악몽: 처음 해낸 단계 (없으면 0) · 새로 열린 단계 (없으면 0) */
+  deepDone: number;
+  deepNew: number;
 }
 /** 판이 끝났을 때 한 번: 저장할 기록과 결과 화면에 보일 소식 */
 export function settleRecords(r: Records, state: GameState): { next: Records; news: RunNews } {
@@ -1583,9 +1600,14 @@ export function settleRecords(r: Records, state: GameState): { next: Records; ne
   const next = noteItems(withRun(r, state, true), gear);
   open = false;
   live = new Set();
+  const key = deepKey(state.dungeonTheme ?? 'dungeon');
+  const was = r.d[key] ?? 0;
+  const is = next.d[key] ?? 0;
   return {
     next,
     news: {
+      deepDone: deepDone(is) > deepDone(was) ? deepDone(is) : 0,
+      deepNew: deepOpen(is) > deepOpen(was) ? deepOpen(is) : 0,
       feats: FEATS.filter((f) => featDone(next, f) && !featDone(r, f)),
       fresh: next.seen.filter((s) => !r.seen.includes(s) && !s.startsWith('b:') && !s.startsWith('q:')).length,
       studied: ALL_MON.filter((k) => researchLevel(next, k) === 3 && researchLevel(r, k) < 3).length,
@@ -5947,7 +5969,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (2186줄) =====
+===== FILE: src/patchNotes.ts (2201줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5960,6 +5982,21 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '10.1.0',
+    date: '2027-01-02',
+    title: '깊은 악몽',
+    items: [
+      '나이트메어 위에 「깊은 악몽」 열 단계가 생겼다. 출정 창에서 나이트메어를 고르면 단계 칸이 나온다',
+      '나이트메어에서 3층 보스를 쓰러뜨리고 탈출하면 1단계가 열리고, 단계마다 같은 일을 해내면 다음 단계가 열린다. 던전 세 곳이 따로 오른다',
+      '단계마다 규칙이 하나씩 더 붙고, 앞 단계의 규칙은 그대로 남는다: 날 선 이빨, 타고난 싸움꾼, 얕은 잠, 마른 땅, 쫓는 자, 서두르는 안개, 묽은 물약, 강자의 행렬, 다시 뛰는 심장, 악몽의 밑바닥',
+      '5단계부터는 층마다 네임드 하나가 나를 찾아다닌다. 발소리가 들리면 가까이 왔다는 뜻이다',
+      '9단계부터는 보스가 쓰러진 뒤 한 번 다시 일어난다',
+      '단계마다 경험치와 임무 보상이 10%씩 늘고, 좋은 장비와 보스의 유물이 더 잘 나온다. 입장비도 단계마다 30골드씩 오른다',
+      '단계를 처음 해낼 때마다 단계 × 100골드를 받는다. 새 업적 네 개와 칭호 「밤을 건넌 자」, 「새벽을 본 자」, 「악몽의 끝」이 생겼다',
+      '깊은 악몽은 아직 혼자 들어갈 때만 고를 수 있다',
+    ],
+  },
   {
     version: '10.0.0',
     date: '2027-01-02',

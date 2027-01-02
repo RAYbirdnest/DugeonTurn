@@ -1,4 +1,4 @@
-# neon-context-01-sim.txt · 코드 기준 커밋 c69461d (v10.0.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 57개 · 22961줄
+# neon-context-01-sim.txt · 코드 기준 커밋 b6e2236 (v10.1.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 58개 · 23123줄
 
 
 ===== FILE: src/sim/arenas.ts (52줄) =====
@@ -1829,9 +1829,10 @@ export function cleanCamp(raw: unknown): CampBonus {
 }
 
 
-===== FILE: src/sim/combat.ts (2799줄) =====
+===== FILE: src/sim/combat.ts (2817줄) =====
 // 1:1 결투. 행동 게이지가 차면 플레이어가 직접 행동을 고른다(기본 공격·직업 스킬·무기 스킬·이동, 예약 불가).
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
+import { DEEP_POTION_PCT, deepRule, RISE_HP_PCT } from './deep';
 import { bossFell, bossMark, deed, deedAll } from './deeds';
 import { contractStep, runXpPct } from './run';
 import { byGrowth, floorDmgPct, grownPct } from './floors';
@@ -3897,7 +3898,24 @@ function closeHeal(state: GameState): void {
   log(state, 'item', `맞붙은 승리: 체력 +${amt}`, { fx: { target: 'hero', kind: 'heal', amount: amt, label: '맞붙은 승리' } });
 }
 
+/** 깊은 악몽 9단계: 쓰러진 보스가 한 번 다시 일어난다 */
+function bossRises(state: GameState, m: Monster): boolean {
+  const b = m.boss;
+  if (b === undefined || b.rose === true || !isRealBoss(m) || !deepRule(state, 9)) return false;
+  b.rose = true;
+  b.rest = 2;
+  b.regenTicks = 0;
+  m.hp = Math.max(1, pct(m.maxHp, RISE_HP_PCT));
+  m.poise = m.maxPoise;
+  m.groggy = m.stun = 0;
+  m.castingCheckId = -1;
+  if (state.turn !== undefined) state.turn.winds = state.turn.winds.filter((w) => w.monsterId !== m.id);
+  log(state, 'warn', `${defOf(state, m).name}의 심장이 다시 뛴다! 한 번 더 쓰러뜨려야 한다`);
+  return true;
+}
+
 function killMonster(state: GameState, enc: Encounter, m: Monster, close = false): void {
+  if (bossRises(state, m)) return;
   m.hp = 0;
   m.alive = false;
   m.engaged = -1;
@@ -4079,7 +4097,7 @@ export function useItem(state: GameState, item: ItemId): void {
     consumeFromBag(state, 'potion');
     deed(state, 'potion');
     h.itemCd = ITEM_CD_TICKS;
-    const heal = zealHeal(h, pct(pct(h.maxHp, 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0)));
+    const heal = zealHeal(h, pct(pct(h.maxHp, deepRule(state, 7) ? pct(35, DEEP_POTION_PCT) : 35), 100 + (h.gear.potionPct ?? 0) + (h.camp?.potionPct ?? 0)));
     addTrainXp(state, 'firstAid', 6);
     h.hp = Math.min(h.maxHp, h.hp + heal);
     const cured = (h.debuffs ?? []).some((d) => dot(d.kind));
@@ -6598,8 +6616,9 @@ export const STAND_IN: Readonly<Partial<Record<MonsterKind, { kind: MonsterKind;
 };
 
 
-===== FILE: src/sim/deeds.ts (60줄) =====
+===== FILE: src/sim/deeds.ts (63줄) =====
 // 한 판에서 한 일 세기 (v6.4 도감과 업적). 영웅마다 hero.deeds에 쌓이고, 판이 끝나면 records.ts가 저장 데이터로 옮긴다.
+import { LAST_FLOOR } from './ground';
 import { isActive } from './heroes';
 import type { GameState, Hero } from './types';
 
@@ -6650,6 +6669,8 @@ export function bossMark(state: GameState): void {
 }
 export function bossFell(state: GameState): void {
   if (!counts(state)) return;
+  // 깊은 악몽: 마지막 층의 보스를 쓰러뜨리고 탈출해야 다음 단계가 열린다 (v10.1)
+  if (state.floor === LAST_FLOOR && state.run !== undefined) state.run.throne = true;
   const check = (h: Hero): void => {
     if (h.deeds?.bossAt !== undefined && (h.deeds.hurt ?? 0) === h.deeds.bossAt) add(h, 'clean', 1);
   };
@@ -6658,6 +6679,105 @@ export function bossFell(state: GameState): void {
     if (i !== state.me && isActive(p)) check(p.hero);
   });
 }
+
+
+===== FILE: src/sim/deep.ts (97줄) =====
+// 깊은 악몽 (v10.1): 나이트메어 위에 쌓는 열 단계. 단계마다 규칙이 하나씩 붙고 앞 단계의 규칙은 그대로 남는다.
+// 던전마다 따로 오른다. 3층 보스를 쓰러뜨리고 탈출하면 다음 단계가 열린다.
+import type { DungeonTheme } from './data';
+import type { GameState, RunInfo } from './types';
+import { pct } from './util';
+
+export const DEEP_MAX = 10;
+export interface DeepRule {
+  name: string;
+  /** 창에 보이는 설명 */
+  desc: string;
+}
+/** 단계 1부터 차례로 */
+export const DEEP_RULES: readonly DeepRule[] = [
+  { name: '날 선 이빨', desc: '몬스터가 특별한 공격을 더 자주 쓴다' },
+  { name: '타고난 싸움꾼', desc: '모든 정예가 특성을 하나씩 가진다' },
+  { name: '얕은 잠', desc: '자는 적이 거의 없고, 한 칸 더 멀리서 알아챈다' },
+  { name: '마른 땅', desc: '쉴 때 차는 체력이 절반이 된다' },
+  { name: '쫓는 자', desc: '층마다 네임드 하나가 나를 찾아다닌다' },
+  { name: '서두르는 안개', desc: '저주의 안개가 20% 빨리 조여 온다' },
+  { name: '묽은 물약', desc: '회복 물약이 30% 덜 듣는다' },
+  { name: '강자의 행렬', desc: '보통 몬스터가 사라지고 모두 정예 이상이다' },
+  { name: '다시 뛰는 심장', desc: '보스가 쓰러진 뒤 한 번 다시 일어난다' },
+  { name: '악몽의 밑바닥', desc: '적이 주는 피해가 15% 더 오른다' },
+];
+
+/** 이 판의 단계 (0: 깊은 악몽이 아니다) */
+export const deepOf = (s: { run?: RunInfo; difficulty?: string }): number => (s.difficulty === 'nightmare' ? Math.max(0, Math.min(DEEP_MAX, s.run?.deep ?? 0)) : 0);
+/** n단계의 규칙이 걸려 있다 */
+export const deepRule = (s: { run?: RunInfo; difficulty?: string }, n: number): boolean => deepOf(s) >= n;
+
+// ---- 규칙의 세기 -----------------------------------------------------------------
+
+/** 단계마다 오르는 적의 피해 · 체력 % */
+const STEP_DMG = 3;
+const STEP_HP = 2;
+const LAST_DMG = 15;
+export const deepDmgPct = (s: GameState): number => 100 + deepOf(s) * STEP_DMG + (deepRule(s, 10) ? LAST_DMG : 0);
+export const deepHpPct = (s: GameState): number => 100 + deepOf(s) * STEP_HP;
+/** 1단계: 특별한 공격을 고를 확률 +% · 다시 쓰기까지 줄어드는 턴 */
+export const DEEP_MOVE_PCT = 20;
+export const DEEP_MOVE_CD = 2;
+/** 3단계: 자고 있을 확률 % · 알아보는 거리 + */
+export const DEEP_SLEEP_PCT = 8;
+export const DEEP_SIGHT = 1;
+/** 4단계: 쉴 때 회복 % */
+export const DEEP_REST_PCT = 50;
+/** 5단계: 이 턴부터 찾아다닌다 · 몇 턴마다 내 자리를 다시 짚는다 */
+export const HUNT_FROM = 70;
+export const HUNT_EVERY = 12;
+/** 6단계: 안개의 시간 % */
+export const DEEP_FOG_PCT = 80;
+/** 7단계: 물약의 힘 % */
+export const DEEP_POTION_PCT = 70;
+/** 8단계: 몬스터 등급 [일반, 엘리트, 나이트메어] % */
+export const DEEP_TIERS: readonly [number, number, number] = [0, 85, 15];
+/** 9단계: 다시 일어난 보스의 체력 % */
+export const RISE_HP_PCT = 25;
+
+// ---- 보상 ----------------------------------------------------------------------
+
+/** 입장비 (골드) */
+export const deepFee = (base: number, deep: number): number => base + deep * 30;
+/** 경험치와 임무 보상 % */
+export const deepGainPct = (deep: number): number => 100 + deep * 10;
+/** 좋은 등급이 나오는 보정. 1마다 매우 희귀 이상이 2%p 더 나온다 (items.ts rollRarity) */
+export const deepLoot = (deep: number): number => Math.floor(deep / 2);
+/** 보스가 유물을 떨어뜨릴 확률 (1000분의) */
+export const deepRelic = (base: number, deep: number): number => base + Math.floor((deep * 7) / 2);
+/** 단계마다 처음 성공했을 때 한 번 받는 골드 */
+export const deepPrize = (deep: number): number => deep * 100;
+
+/** 화면용: 이 단계의 보상 한 줄 */
+export function deepGainText(deep: number): string {
+  const loot = deepLoot(deep);
+  return [`경험치 · 임무 보상 +${deepGainPct(deep) - 100}%`, loot > 0 ? `좋은 장비 +${loot * 2}%p` : '', `보스 유물 ${(deepRelic(15, deep) / 10).toFixed(1)}%`].filter((t) => t !== '').join(' · ');
+}
+
+// ---- 기록 ----------------------------------------------------------------------
+// 저장하는 수: 0 아직 · 1 첫 단계가 열렸다 · n+1 n단계를 해냈다 (최대 11)
+
+export const deepKey = (t: DungeonTheme): `deep_${DungeonTheme}` => `deep_${t}`;
+/** 지금 들어갈 수 있는 가장 깊은 단계 */
+export const deepOpen = (v: number | undefined): number => Math.max(0, Math.min(DEEP_MAX, v ?? 0));
+/** 해낸 단계 */
+export const deepDone = (v: number | undefined): number => Math.max(0, Math.min(DEEP_MAX, (v ?? 0) - 1));
+/** 이번 판이 끝난 뒤의 기록 (조건을 못 채웠으면 그대로) */
+export function deepAfter(v: number | undefined, state: GameState): number {
+  const now = v ?? 0;
+  if (state.phase !== 'escaped' || state.difficulty !== 'nightmare' || state.run?.throne !== true) return now;
+  const deep = deepOf(state);
+  return deep > deepOpen(now) ? now : Math.max(now, deep + 1);
+}
+
+/** 적의 피해에 단계의 몫을 얹는다 */
+export const deepHurt = (state: GameState, dmg: number): number => (deepOf(state) === 0 ? dmg : pct(dmg, deepDmgPct(state)));
 
 
 ===== FILE: src/sim/devices.ts (226줄) =====
@@ -7998,8 +8118,9 @@ export function generateDungeon(rng: Rng, size: readonly [number, number, number
 }
 
 
-===== FILE: src/sim/floors.ts (59줄) =====
+===== FILE: src/sim/floors.ts (60줄) =====
 // 층 (v5.0): 깊을수록 적이 강하고 전리품이 좋다. 탈출구는 층마다 새로 열린다.
+import { deepHpPct, deepHurt } from './deep';
 import { isRealBoss } from './boss';
 import { squadHpPct } from './heroes';
 import type { DungeonTheme } from './data';
@@ -8047,7 +8168,7 @@ export function floorDmgPct(state: GameState, m: Monster): number {
   if (state.floor === undefined) return 100;
   const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
   const p = isRealBoss(m) ? pct(at(BOSS_DMG, state.floor), byGrowth(state, f.bossDmg)) : pct(at(FLOOR_DMG, state.floor), byGrowth(state, f.dmg));
-  return state.run?.ease === true ? pct(p, EASE_DMG_PCT) : state.difficulty === 'nightmare' ? pct(p, NIGHTMARE_DMG_PCT) : p;
+  return state.run?.ease === true ? pct(p, EASE_DMG_PCT) : state.difficulty === 'nightmare' ? deepHurt(state, pct(p, NIGHTMARE_DMG_PCT)) : p;
 }
 
 /** 층에 맞춰 체력과 무력화 수치를 올린다 (몬스터를 놓을 때 한 번) */
@@ -8055,7 +8176,7 @@ export function toughen(state: GameState, m: Monster): void {
   if (state.floor === undefined) return;
   const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
   const p = isRealBoss(m) ? pct(at(BOSS_HP, state.floor), byGrowth(state, f.bossHp)) : pct(at(FLOOR_HP, state.floor), byGrowth(state, f.hp));
-  m.hp = m.maxHp = pct(pct(m.maxHp, p), squadHpPct(state));
+  m.hp = m.maxHp = pct(pct(pct(m.maxHp, p), squadHpPct(state)), deepHpPct(state));
 }
 
 
@@ -10452,10 +10573,11 @@ function log(state: GameState, type: EventType, text: string): void {
 }
 
 
-===== FILE: src/sim/items.ts (1372줄) =====
+===== FILE: src/sim/items.ts (1373줄) =====
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
+import { deepOf, deepRelic } from './deep';
 import { lootShift } from './run';
 import type { RunInfo } from './types';
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
@@ -11772,7 +11894,7 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     const lb = Math.floor(luckDropBonusPct(luckOf(state)));
     const br = lootInt(state, 0, 999);
     if (nm) {
-      if (br < 15) items.push(makeArtifactItem(state));
+      if (br < deepRelic(15, deepOf(state))) items.push(makeArtifactItem(state));
       else if (br < 180 + lb * 10) items.push(rollItemOf(state, EQUIP_IDS, 'unique'));
       else if (br < 450 + lb * 10) items.push(rollItemOf(state, EQUIP_IDS, 'legendary'));
       else items.push(rollItemOf(state, EQUIP_IDS, 'rare'));
@@ -12430,9 +12552,10 @@ export function isStrong(state: GameState, m: Monster): boolean {
 }
 
 
-===== FILE: src/sim/moves.ts (455줄) =====
+===== FILE: src/sim/moves.ts (456줄) =====
 // 몬스터와 보스의 추가 기술 (v9.9). 종류마다 하나(보스는 둘)씩, 저마다 다른 답이 있다: 한 칸 비키기 · 파고들기 · 물러나기 · 계속 움직이기 · 세게 때려 끊기 · 적에게 떠넘기기.
 // 모양은 칸 묶음의 목록이고, 목록의 차례대로 한 턴씩 떨어진다. turn.ts(차례 · 착지)와 bossStage.ts(보스 차례), combat.ts(끊기 · 장막)가 부른다.
+import { DEEP_MOVE_CD, DEEP_MOVE_PCT, deepRule } from './deep';
 import { isBlockingTile, TURN_TICKS } from './constants';
 import type { DebuffSpec, MonsterKind } from './data';
 import { createMonster } from './dungeon';
@@ -12751,9 +12874,9 @@ export function moveTurn(state: GameState, m: Monster, d: number, sight: boolean
   const q = MOVES[m.kind]?.[0];
   if (q === undefined || q.every !== undefined || !sight || state.training === true || (m.moveCd ?? 0) > 0 || m.echo === true) return false;
   if (d < q.from || d > q.to || windCount(state) >= maxWinds(state) || (q.when !== undefined && !q.when(state, m))) return false;
-  if (rngPercent(state) >= MOVE_CHANCE[0] + Math.trunc(((MOVE_CHANCE[1] - MOVE_CHANCE[0]) * grownPct(state)) / 100)) return false;
+  if (rngPercent(state) >= (deepRule(state, 1) ? DEEP_MOVE_PCT : 0) + MOVE_CHANCE[0] + Math.trunc(((MOVE_CHANCE[1] - MOVE_CHANCE[0]) * grownPct(state)) / 100)) return false;
   if (!castMove(state, m, q)) return false;
-  m.moveCd = q.cd;
+  m.moveCd = Math.max(2, q.cd - (deepRule(state, 1) ? DEEP_MOVE_CD : 0));
   return true;
 }
 /** 보스의 차례: 단계와 차례가 맞으면 쓴다 */
@@ -14543,9 +14666,10 @@ function log(state: GameState, type: EventType, text: string, fx?: CombatFx): vo
 }
 
 
-===== FILE: src/sim/populate.ts (317줄) =====
+===== FILE: src/sim/populate.ts (328줄) =====
 // 입장할 때 던전을 채운다: 몬스터(등급·보스·네임드) · 보물상자(미믹·잠긴 방 상자) · 잠긴 방과 문 · 이벤트 자리 · 고블린 상인.
 // 방 배치(generateDungeon)와 따로 굴리는 난수를 써서, 로비에서 난이도를 바꿔도 방 모양은 그대로다.
+import { DEEP_TIERS, deepRule, HUNT_FROM } from './deep';
 import { ROOM_KINDS } from './rooms';
 import { CHEST_ROOM_PCT, isBlockingTile, LOCKED_ROOMS, MIMIC_PCT, NAMED_PCT, SITE_COUNT, TIER_WEIGHTS, TILE_DOOR, TILE_FLOOR } from './constants';
 import { bossPoolFor, CLASSES, monsterPoolFor, MONSTERS, namedPoolFor, type Difficulty, type MonsterKind, type MonsterTier } from './data';
@@ -14587,8 +14711,8 @@ function center(r: Room): { x: number; y: number } {
   return { x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) };
 }
 
-function rollTier(rng: Rng, diff: Difficulty, min: MonsterTier = 'normal'): MonsterTier {
-  const [n, e] = TIER_WEIGHTS[diff];
+function rollTier(rng: Rng, diff: Difficulty, min: MonsterTier = 'normal', march = false): MonsterTier {
+  const [n, e] = march ? DEEP_TIERS : TIER_WEIGHTS[diff];
   const r = rng.int(0, 99);
   let t: MonsterTier = r < n ? 'normal' : r < n + e ? 'elite' : 'nightmare';
   if (min === 'elite' && t === 'normal') t = 'elite';
@@ -14709,6 +14833,9 @@ function rollGoblinOffers(state: GameState, rng: Rng): GoblinOffer[] {
 export function populateDungeon(state: GameState): void {
   const floor = state.floor;
   const mut = state.run?.mutator;
+  // 깊은 악몽 (deep.ts)
+  const march = deepRule(state, 8);
+  const hunter = deepRule(state, 5);
   const rng = createRng((state.seed ^ 0x5bd1e995 ^ Math.imul((floor ?? 1) - 1, 0x27d4eb2f)) >>> 0);
   const diff = state.difficulty;
   const monPool = monsterPoolFor(state.dungeonTheme);
@@ -14752,9 +14879,9 @@ export function populateDungeon(state: GameState): void {
     const m = createMonster(state.monsters.length, kind, p.x, p.y, r.id, tier, true);
     toughen(state, m);
     // 혼자 하는 던전: 처음에는 나를 모른다
-    if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare');
+    if (floor !== undefined && mut !== 'restless') setMood(m, rng.int(0, 99), diff === 'nightmare', deepRule(state, 3));
     if (floor !== undefined && tier !== 'normal' && MONSTERS[kind].named === undefined && MONSTERS[kind].boss !== true) {
-      const t = rollTrait(kind, mates, rng, diff === 'nightmare');
+      const t = rollTrait(kind, mates, rng, diff === 'nightmare', deepRule(state, 2));
       if (t !== undefined) m.trait = t;
     }
     state.monsters.push(m);
@@ -14762,13 +14889,13 @@ export function populateDungeon(state: GameState): void {
   };
   /** 일반 던전은 깊을수록 정예가 잦다 */
   const tierNow = (min: MonsterTier = 'normal'): MonsterTier => {
-    if (floor === undefined || diff === 'nightmare') return rollTier(rng, diff, min);
+    if (floor === undefined || diff === 'nightmare') return rollTier(rng, diff, min, march);
     return min === 'elite' || rng.int(0, 99) < elitePct(floor) ? 'elite' : 'normal';
   };
 
   const plain = others.filter((r) => r !== bossRoom && !r.locked);
   const hunt = floor === 2 && state.run?.contract === 'named';
-  const namedRoom = (rng.int(0, 99) < NAMED_PCT[diff] || hunt) && plain.length > 0 ? plain[rng.int(0, plain.length - 1)] : null;
+  const namedRoom = (rng.int(0, 99) < NAMED_PCT[diff] || hunt || hunter) && plain.length > 0 ? plain[rng.int(0, plain.length - 1)] : null;
 
   for (const room of others) {
     if (room === bossRoom && floor === 1) {
@@ -14799,7 +14926,14 @@ export function populateDungeon(state: GameState): void {
         if (lead === null) lead = m;
         else m.mood = lead.mood === 'sleep' ? 'sleep' : m.mood === 'sleep' ? 'watch' : m.mood;
       }
-      if (room === namedRoom) addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
+      if (room === namedRoom) {
+        const m = addMon(rng.pick(namedPool), room, diff === 'nightmare' && rng.int(0, 99) < 40 ? 'nightmare' : 'elite');
+        if (hunter && m !== null) {
+          m.mood = 'watch';
+          m.roomSpawn = false;
+          m.huntAt = (state.turn?.n ?? 0) + HUNT_FROM;
+        }
+      }
     }
     if (room.locked) {
       const p = spot(room, true);
@@ -14830,7 +14964,7 @@ export function populateDungeon(state: GameState): void {
     const rooms = [...plain].sort((a, b) => manhattan(center(a).x, center(a).y, c.x, c.y) - manhattan(center(b).x, center(b).y, c.x, c.y) || a.id - b.id).slice(0, 5).map((q) => q.id);
     const kinds = rng.pick(SQUADS[state.dungeonTheme ?? 'dungeon']).kinds;
     for (let k = 0; k < 2; k++) {
-      const m = addMon(kinds[k], from, k === 0 ? tierNow() : 'normal', undefined, 2);
+      const m = addMon(kinds[k], from, k === 0 || march ? tierNow() : 'normal', undefined, 2);
       if (m === null) continue;
       m.roomSpawn = false;
       m.mood = 'patrol';
@@ -15395,9 +15529,10 @@ export function stepRooms(state: GameState): void {
 }
 
 
-===== FILE: src/sim/run.ts (80줄) =====
+===== FILE: src/sim/run.ts (83줄) =====
 // 판마다 달라지는 것 (v5.0): 던전 변수 하나와 임무 하나. 들어가기 전에 보고 고른다.
 import type { GameState, RunInfo } from './types';
+import { deepGainPct, deepLoot, deepOf } from './deep';
 import { pct } from './util';
 
 export type MutatorId = 'none' | 'dark' | 'restless' | 'rich' | 'crumble' | 'powder' | 'champions' | 'thin';
@@ -15452,8 +15587,10 @@ export function contractStep(state: GameState, id: ContractId, n = 1): void {
 export function contractGold(state: GameState): number {
   const r = state.run;
   if (r === undefined || r.contract === null || state.phase !== 'escaped' || !contractMet(state)) return 0;
-  return CONTRACTS[r.contract].gold * (state.difficulty === 'nightmare' ? 2 : 1);
+  return contractPay(r.contract, state.difficulty === 'nightmare', deepOf(state));
 }
+/** 임무 보상: 나이트메어는 두 배, 깊은 악몽은 단계마다 +10% */
+export const contractPay = (id: ContractId, nightmare: boolean, deep = 0): number => pct(CONTRACTS[id].gold * (nightmare ? 2 : 1), deepGainPct(nightmare ? deep : 0));
 
 /** 화면에 보일 임무 한 줄 */
 export function contractText(state: GameState): string {
@@ -15470,11 +15607,11 @@ export function contractText(state: GameState): string {
 /** 층 · 변수에 따른 처치 경험치 % */
 export function runXpPct(state: GameState): number {
   // 나이트메어는 훨씬 위험한 만큼 1.5배 (v10.0)
-  return pct(pct([100, 100, 125, 150][state.floor ?? 1] ?? 100, state.run?.mutator === 'restless' ? 130 : 100), state.difficulty === 'nightmare' ? 150 : 100);
+  return pct(pct(pct([100, 100, 125, 150][state.floor ?? 1] ?? 100, state.run?.mutator === 'restless' ? 130 : 100), state.difficulty === 'nightmare' ? 150 : 100), deepGainPct(deepOf(state)));
 }
 
 /** 층 · 변수에 따른 드랍 등급 보정 (페이즈 한 단계 = 1) */
-export const lootShift = (s: { floor?: number; run?: RunInfo }): number => ((s.floor ?? 1) - 1) * 2 + (s.run?.mutator === 'crumble' ? 2 : 0);
+export const lootShift = (s: { floor?: number; run?: RunInfo; difficulty?: string }): number => ((s.floor ?? 1) - 1) * 2 + (s.run?.mutator === 'crumble' ? 2 : 0) + deepLoot(deepOf(s));
 
 
 ===== FILE: src/sim/sets.ts (140줄) =====
@@ -16494,7 +16631,8 @@ export function kickPath(state: GameState): { foe: Monster; path: PushPath } | n
 }
 
 
-===== FILE: src/sim/sim.ts (1385줄) =====
+===== FILE: src/sim/sim.ts (1389줄) =====
+import { DEEP_FOG_PCT, DEEP_RULES, deepOf, deepRule } from './deep';
 import { stepRooms } from './rooms';
 import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
@@ -17100,6 +17238,8 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
     const mu = MUTATORS[state.run.mutator];
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
   }
+  const deep = deepOf(state);
+  if (deep > 0) state.events.push({ type: 'warn', text: `깊은 악몽 ${deep}단계 「${DEEP_RULES[deep - 1].name}」: ${DEEP_RULES[deep - 1].desc}` });
   announceGoal(state);
   offerPact(state);
 }
@@ -17139,7 +17279,8 @@ function loadFloor(state: GameState, floor: number): void {
   state.currentRoom = layout.roomOf[h.y * layout.width + h.x];
   if (state.currentRoom >= 0) state.rooms[state.currentRoom].entered = true;
   const speed = pct(TURN_PHASE_PCT, state.run?.mutator === 'crumble' ? 75 : 100);
-  state.phaseLengths = (state.baseLengths ?? state.phaseLengths).map((v) => Math.max(TURN_TICKS * 10, pct(pct(v, speed), FLOOR_TIME_PCT[floor - 1])));
+  const hurry = deepRule(state, 6) ? pct(speed, DEEP_FOG_PCT) : speed;
+  state.phaseLengths = (state.baseLengths ?? state.phaseLengths).map((v) => Math.max(TURN_TICKS * 10, pct(pct(v, hurry), FLOOR_TIME_PCT[floor - 1])));
   populateDungeon(state);
   initPhases(state);
   placeTerrain(state);
@@ -18646,10 +18787,10 @@ export const CHIEF_RANGE = 4;
 export const CHIEF_CUT_PCT = 75;
 
 /** 정예에게 특성을 준다 (일반은 열에 여덟, 나이트메어는 열에 넷). 이미 비슷한 역할이면 다른 특성으로 */
-export function rollTrait(kind: MonsterKind, mates: number, rng: Rng, nightmare = false): TraitId | undefined {
+export function rollTrait(kind: MonsterKind, mates: number, rng: Rng, nightmare = false, sure = false): TraitId | undefined {
   const roll = rng.int(0, 99);
   const k = rng.int(0, 99);
-  if (roll >= (nightmare ? TRAIT_PCT_NM : TRAIT_PCT)) return undefined;
+  if (!sure && roll >= (nightmare ? TRAIT_PCT_NM : TRAIT_PCT)) return undefined;
   const role = roleOf(kind);
   const list = (['chief', 'swift', 'spite', 'blood'] as const).filter((t) => (t !== 'chief' || mates > 1) && (t !== 'spite' || role !== 'bomber') && (t !== 'blood' || role !== 'leech') && (t !== 'swift' || (role !== 'archer' && role !== 'healer')));
   return list[k % list.length];
@@ -18941,11 +19082,12 @@ export function statHeadline(key: StatKey, v: number): string {
 export const STAT_KEYS: readonly StatKey[] = ['agi', 'det', 'dex', 'str', 'int', 'vit', 'wil'];
 
 
-===== FILE: src/sim/stealth.ts (204줄) =====
+===== FILE: src/sim/stealth.ts (218줄) =====
 // 기습과 어둠 (v5.0): 방의 몬스터는 자거나, 서서 지키거나, 돌아다닌다. 소리 · 눈길 · 횃불 빛으로 나를 알아챈다.
+import { DEEP_SIGHT, DEEP_SLEEP_PCT, deepRule, HUNT_EVERY } from './deep';
 import { MONSTERS } from './data';
 import { defOf } from './monsters';
-import { groundBlocked } from './ground';
+import { G_SPIKE, groundAt, groundBlocked, SPIKE_EVERY } from './ground';
 import { asSlot, eachHero, heroAt } from './heroes';
 import { isBlockingTile } from './constants';
 import { rngPercent } from './rng';
@@ -18963,17 +19105,17 @@ export const SIGHT_LIT = 6;
 export const SIGHT_DARK = 2;
 
 /** 처음 상태를 정한다 (보스와 네임드는 언제나 깨어 있다) */
-export function setMood(m: Monster, roll: number, nightmare: boolean): void {
+export function setMood(m: Monster, roll: number, nightmare: boolean, light = false): void {
   const def = MONSTERS[m.kind];
   if (def.boss === true || def.named !== undefined) return;
-  const sleep = nightmare ? 32 : 45;
+  const sleep = light ? DEEP_SLEEP_PCT : nightmare ? 32 : 45;
   m.mood = roll < sleep ? 'sleep' : roll < sleep + 30 ? 'watch' : 'patrol';
   m.look = DIRS[roll % 4];
 }
 
 /** 지금 적이 나를 알아보는 거리 */
 export function sightNow(state: GameState): number {
-  return isLit(state, state.hero.x, state.hero.y) ? SIGHT_LIT : SIGHT_DARK;
+  return (isLit(state, state.hero.x, state.hero.y) ? SIGHT_LIT : SIGHT_DARK) + (deepRule(state, 3) ? DEEP_SIGHT : 0);
 }
 
 /** 화면용: 이 몬스터가 내 쪽을 보고 있다 */
@@ -19049,6 +19191,7 @@ export function senseTurn(state: GameState): void {
     if (!m.alive || m.active || m.mood === undefined) continue;
     // 순찰대는 12턴마다 함께 자리를 옮긴다
     if (m.tour !== undefined && m.lure === undefined && m.mood !== 'sleep' && t.n % 12 === 0) nextRound(state, m);
+    if (m.huntAt !== undefined && t.n >= m.huntAt && (t.n - m.huntAt) % HUNT_EVERY === 0) hunt(state, m, t.n === m.huntAt);
     if (m.lure !== undefined && m.stun <= 0) follow(state, m);
     const near = heroes.filter((i) => {
       const h = i === state.me || state.squad === null ? state.hero : state.squad[i].hero;
@@ -19065,6 +19208,15 @@ export function senseTurn(state: GameState): void {
     if (m.mood === 'patrol' && (t.n + m.id) % 2 === 0) patrol(state, m);
     else if (m.mood === 'watch' && (t.n + m.id * 3) % 9 === 0) m.look = DIRS[(DIRS.indexOf(m.look ?? 'down') + 1) % 4];
   }
+}
+
+/** 깊은 악몽 「쫓는 자」: 내가 있는 쪽을 다시 짚고 걸어온다 */
+function hunt(state: GameState, m: Monster, first: boolean): void {
+  const h = state.hero;
+  m.mood = 'patrol';
+  m.lure = { x: h.x, y: h.y, left: HUNT_EVERY * 2 };
+  if (first) state.events.push({ type: 'warn', text: `쫓는 자: ${defOf(state, m).name}이(가) 내 냄새를 맡았다. 이제 나를 찾아다닌다` });
+  else if (Math.max(Math.abs(m.x - h.x), Math.abs(m.y - h.y)) <= 12 && !hasLineOfSight(state, h.x, h.y, m.x, m.y)) state.events.push({ type: 'info', text: '쫓는 자의 무거운 발소리가 가까워진다' });
 }
 
 /** 순찰대: 다음 방으로 걸어간다. 벽 너머 가까이 있으면 발소리가 들린다 */
@@ -19104,6 +19256,9 @@ function follow(state: GameState, m: Monster): void {
   }
   if (go === null) return;
   m.look = go;
+  // 쫓는 자는 가시가 막 들어간 때를 기다렸다 건넌다
+  const spike = (x: number, y: number): boolean => groundAt(state, x, y) === G_SPIKE;
+  if (m.huntAt !== undefined && state.spikesOff !== true && !spike(m.x, m.y) && spike(m.x + VEC[go][0], m.y + VEC[go][1]) && (state.turn?.n ?? 1) % SPIKE_EVERY !== 1) return;
   m.x += VEC[go][0];
   m.y += VEC[go][1];
 }
@@ -20202,10 +20357,11 @@ export function burstOut(state: GameState, m: Monster, w: TurnWind): void {
 }
 
 
-===== FILE: src/sim/turn.ts (1218줄) =====
+===== FILE: src/sim/turn.ts (1219줄) =====
 // 턴제 던전 (v3.0): 내가 한 번 행동하면 모두가 한 번씩 행동한다. 전투 화면 없이 지도 위에서 싸운다.
 // 한 턴 = TURN_TICKS 틱. 쿨타임 · 디버프 · 페이즈(붕괴) · 탈출은 예전 틱 규칙을 그대로 쓴다.
 // 피해 · 치명타 · 퍽 · 전리품 계산은 combat.ts를 그대로 쓰고, 여기서는 「누가 언제 어디를 때리는지」만 정한다.
+import { DEEP_REST_PCT, deepRule } from './deep';
 import { josa } from './josa';
 import { flankShove, hazardBehindHero, shoveHero, shoveOf } from './shove';
 import { deed } from './deeds';
@@ -21274,13 +21430,13 @@ function settleFight(state: GameState): void {
   }
   if (!t.fighting) h.momentum = momentumStart(h);
   // 주변이 조용하면 조금씩 회복한다 (대신 시간이 흐른다)
-  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n));
+  if (!t.fighting && foes.length === 0 && (h.debuffs ?? []).length === 0 && h.hp < h.maxHp) h.hp = Math.min(h.maxHp, h.hp + restHeal(h, t.n, deepRule(state, 4) ? DEEP_REST_PCT : 100));
 }
 
 /** 조용할 때 한 턴에 차는 체력. 침상 · 인내 훈련의 보너스는 소수점까지 여러 턴에 나눠 모두 들어간다 */
-export function restHeal(h: { maxHp: number; camp?: { staminaRegenPct: number }; mast?: MasteryMods }, n: number): number {
-  const rate = Math.max(1, pct(h.maxHp, REST_PCT)) * (100 + (h.camp?.staminaRegenPct ?? 0) * 2 + mastPct(h, 'rest'));
-  return Math.floor((rate * n) / 100) - Math.floor((rate * (n - 1)) / 100);
+export function restHeal(h: { maxHp: number; camp?: { staminaRegenPct: number }; mast?: MasteryMods }, n: number, share = 100): number {
+  const rate = Math.max(1, pct(h.maxHp, REST_PCT)) * (100 + (h.camp?.staminaRegenPct ?? 0) * 2 + mastPct(h, 'rest')) * share;
+  return Math.floor((rate * n) / 10000) - Math.floor((rate * (n - 1)) / 10000);
 }
 
 /** 세상 한 턴: 시간이 흐르고, 예고된 공격이 떨어지고, 몬스터가 움직인다. 파티 판이면 영웅마다 할 일은 eachHero로 돈다 */
@@ -21422,7 +21578,7 @@ export function worldTurn(state: GameState, hazard: () => void): void {
 }
 
 
-===== FILE: src/sim/types.ts (1332줄) =====
+===== FILE: src/sim/types.ts (1340줄) =====
 import type { MasteryMods, MasterySave } from './mastery';
 import type { RoomData, RoomKind } from './rooms';
 import type { BoonId, FloorGoal } from './goals';
@@ -22073,6 +22229,8 @@ export interface Monster {
   lost?: number;
   /** 종소리에 이끌려 가는 곳 */
   lure?: { x: number; y: number; left: number };
+  /** 깊은 악몽 5단계: 이 턴부터 나를 찾아다닌다 (v10.1) */
+  huntAt?: number;
   /** 역할(roles.ts): 방패 방향 · 역할 기술을 다시 쓸 때까지 남은 턴 */
   face?: Dir;
   roleCd?: number;
@@ -22172,6 +22330,8 @@ export interface BossState {
   stage?: 1 | 2 | 3;
   stageTurn?: number;
   rest?: number;
+  /** 깊은 악몽 9단계: 한 번 쓰러졌다 다시 일어났다 */
+  rose?: true;
   next?: number;
   ring?: number;
   /** 이 단계에서 보스가 움직인 횟수 */
@@ -22569,6 +22729,10 @@ export interface RunInfo {
   carry?: boolean;
   /** 이룬 층 목표 수 (v6.9) */
   goals?: number;
+  /** 깊은 악몽의 단계 (v10.1, deep.ts) */
+  deep?: number;
+  /** 3층의 보스를 쓰러뜨렸다 */
+  throne?: true;
 }
 
 export interface GameState {
