@@ -96,9 +96,9 @@ export interface ExploreLayout {
 }
 
 export interface TurnButtons {
+  /** 스킬 네 칸 (v9.8) */
+  skills: readonly Rect[];
   basic: Rect;
-  skill1: Rect;
-  skill2: Rect;
   weapon: Rect;
   wait: Rect;
   /** 걷어차기 (v5.0) */
@@ -154,11 +154,12 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
     const hb = hotbarLayout(w, h);
     const iw = Math.min(260, Math.round(230 * hb.s));
     const ih = Math.max(34, Math.round(38 * hb.s));
-    // 오른쪽 끝에 세로로: 아래부터 공격 · 스킬 1 · 스킬 2 · 무기 스킬 · 대기
+    // 오른쪽 끝에 세로 두 줄
     const ab = Math.round(Math.max(48, Math.min(66, h * 0.092)));
     const ax = w - 16 - ab;
-    const ay = (ax - 10 > hb.box.x + hb.box.w ? h - 16 : hb.box.y - 10) - ab;
-    const at = (i: number): Rect => ({ x: ax, y: ay - i * (ab + 10), w: ab, h: ab });
+    const al = ax - ab - 10;
+    const ay = (al - 10 > hb.box.x + hb.box.w ? h - 16 : hb.box.y - 10) - ab;
+    const at = (i: number, col = 0): Rect => ({ x: ax - col * (ab + 10), y: ay - i * (ab + 10), w: ab, h: ab });
     return {
       map: hb.map,
       bag: hb.bag,
@@ -170,15 +171,15 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
       interact: { x: Math.round(w / 2 - iw / 2), y: hb.box.y - ih - 28, w: iw, h: ih },
       dpad: null,
       hotbar: hb,
-      turn: { basic: at(0), skill1: at(1), skill2: at(2), weapon: at(3), wait: at(4), kick: at(5) },
+      // 오른쪽 줄: 공격 · 무기 스킬 · 막기 · 차기 / 그 왼쪽 줄: 스킬 네 칸 (v9.8)
+      turn: { basic: at(0), weapon: at(1), wait: at(2), kick: at(3), skills: [0, 1, 2, 3].map((i) => at(i, 1)) },
       // 공격 단추의 왼쪽 곁. 자리가 없으면 아래 막대 위로
-      momentum: ax - 10 - (hb.box.x + hb.box.w) >= 146 ? { x: ax - 10 - 134, y: ay + ab - 30, w: 134, h: 26 } : { x: ax - 10 - 134, y: hb.box.y - 34, w: 134, h: 26 },
+      momentum: al - 10 - (hb.box.x + hb.box.w) >= 146 ? { x: al - 10 - 134, y: ay + ab - 30, w: 134, h: 26 } : { x: al - 10 - 134, y: hb.box.y - 34, w: 134, h: 26 },
     };
   }
   const pad = 12;
   // 아래 줄(엄지): 공격 · 스킬 1 · 스킬 2 · 무기 스킬 / 윗줄: 대기 · 교체 · 물약 · 가방 · 지도
   const gap = 8;
-  const b = Math.max(54, Math.min(76, Math.round(h * 0.18)));
   // 돌기 버튼은 패드 양옆에 따로 둔다 (패드·기록 글에 가리지 않게)
   const key = Math.max(48, Math.min(64, Math.round(h * 0.15)));
   const size = key * 3;
@@ -186,9 +187,11 @@ export function exploreLayout(w: number, h: number): ExploreLayout {
   // 윗줄 여섯 칸이 오른쪽 돌기 버튼에 닿지 않을 만큼만 (좁은 휴대폰)
   const room = Math.floor((w - pad * 2 - (tw + 8) * 2 - size - 6 - gap * 5) / 6);
   const u = Math.max(w >= 620 ? 44 : 46, Math.min(58, Math.round(h * 0.135), w >= 620 ? room : 58));
+  // 아랫줄 여섯 칸: 공격 · 스킬 넷 · 무기 스킬 (v9.8)
+  const b = Math.max(46, Math.min(66, Math.round(h * 0.168), Math.floor((w - pad * 2 - (tw + 8) * 2 - size - 6 - gap * 5) / 6)));
   const big = (i: number): Rect => ({ x: w - pad - b - i * (b + gap), y: h - pad - b, w: b, h: b });
   const small = (i: number): Rect => ({ x: w - pad - u - i * (u + gap), y: h - pad - b - 10 - u, w: u, h: u });
-  const turn: TurnButtons = { basic: big(0), skill1: big(1), skill2: big(2), weapon: big(3), wait: small(0), kick: w >= 620 ? small(5) : { x: w - pad - u, y: small(0).y - gap - u, w: u, h: u } };
+  const turn: TurnButtons = { basic: big(0), skills: [1, 2, 3, 4].map(big), weapon: big(5), wait: small(0), kick: w >= 620 ? small(5) : { x: w - pad - u, y: small(0).y - gap - u, w: u, h: u } };
   const swap = small(1);
   const potion = small(2);
   const bag = small(3);

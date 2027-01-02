@@ -7,7 +7,7 @@ import { deed } from './deeds';
 import { bossSetup, bossTick, summonGuards, turnBlast, currentWeapon, debuffHeroTurn, equippedClassSkill, heroActionInfo, hurtHero, payCooldown, shieldUp, smokeEscape, soloFirstAid, tickHeroCooldowns, tickHeroDebuffs, turnDodge, turnFight, turnFightEnd, turnFightStart, turnFinisher, turnHeroAct, turnMonsterHit, turnSetHit, turnTickMonsters } from './combat';
 import { bossIsChanneling, consumeTripleSlash, isRealBoss, shouldUpgradeTripleSlash } from './boss';
 import { HERO_COMBAT_BASE_FILL, isBlockingTile, TURN_TICKS } from './constants';
-import { SKILLS, type SkillId } from './data';
+import { SKILL_SLOTS, SKILLS, type SkillId } from './data';
 import { aimBasic, aimSkill, ALL_DIRS, basicPct, cheb, DIR_VEC, dirTo, inFrontOf, nearestInReach, SHAPES, WEAPON_SHAPES } from './shapes';
 import { G_BARREL, G_NONE, G_PIT, groundAt, groundBlocked } from './ground';
 import { allOver, asSlot, eachHero, heroAt, isActive, nearHero } from './heroes';
@@ -24,7 +24,7 @@ import { burstOut, trickTurn } from './tricks';
 import { flee, heavyChance, holdLine, surround } from './tactics';
 import { stepPhasesHero, stepPhasesWorld, updateExtraction } from './phases';
 import { rngPercent } from './rng';
-import type { Dir, GameState, Monster, PatternGrade, TurnAction, TurnSet, TurnState, TurnWind } from './types';
+import type { Dir, GameState, Monster, PatternGrade, SkillSlot, TurnAction, TurnSet, TurnState, TurnWind } from './types';
 import { manhattan, pct } from './util';
 import { hasLineOfSight, isVisible, revealAround } from './vision';
 import { distanceField, monsterAt, stepToward } from './world';
@@ -79,8 +79,8 @@ function faceTo(state: GameState, x: number, y: number): void {
 
 export function turnSkillId(state: GameState, action: TurnAction): SkillId | undefined {
   const h = state.hero;
-  if (action === 'classSkill') return equippedClassSkill(h, 0);
-  if (action === 'classSkill2') return equippedClassSkill(h, 1);
+  const slot = (SKILL_SLOTS as readonly string[]).indexOf(action);
+  if (slot >= 0) return equippedClassSkill(h, slot);
   if (action === 'weaponSkill') return currentWeapon(h).skill;
   return undefined;
 }
@@ -201,7 +201,7 @@ function lookAround(state: GameState, dir: Dir): false {
   return false;
 }
 
-function castSkill(state: GameState, action: 'classSkill' | 'classSkill2' | 'weaponSkill', id: SkillId, target?: number, tile?: number): boolean {
+function castSkill(state: GameState, action: SkillSlot | 'weaponSkill', id: SkillId, target?: number, tile?: number): boolean {
   const t = state.turn;
   const h = state.hero;
   if (t === undefined) return false;
@@ -942,7 +942,7 @@ function monsterTurn(state: GameState, m: Monster, field: () => Int16Array): voi
     const sk = (h.sk ??= {});
     if (sk.chased !== true) {
       sk.chased = true;
-      state.events.push({ type: 'warn', text: '활을 본 적이 뛰어온다! 세 칸 안에서는 걸음이 느려진다' });
+      state.events.push({ type: 'warn', text: '멀리서 싸우는 나를 보고 적이 뛰어온다! 세 칸 안에서는 걸음이 느려진다' });
     }
   }
   while (m.moveGauge >= 1000 && !over(state)) {

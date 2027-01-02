@@ -10,7 +10,7 @@ import { AFFINITY_LEVELS, MERCHANT_IDS, rollStock } from './merchants';
 import type { Profile } from './profile';
 import { ARTIFACT_IDS } from './sim/artifacts';
 import { TRAIN_KEYS } from './sim/camp';
-import { GAUGE_MAX, GOLD_POUCH_MAX, GROGGY_TICKS, TILE_WALL } from './sim/constants';
+import { GAUGE_MAX, GROGGY_TICKS, TILE_WALL } from './sim/constants';
 import { PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { ENHANCE_MAX, FORGE_CRAFT_RECIPES } from './sim/forge';
 import { addGoldToPouch, EQUIP_SLOTS } from './sim/inventory';
@@ -322,5 +322,5 @@ export function adminRevealEntireMap(state: GameState): void {
 }
 
 export function adminFillGoldPouch(state: GameState): number {
-  return addGoldToPouch(state, GOLD_POUCH_MAX);
+  return addGoldToPouch(state, 500);
 }

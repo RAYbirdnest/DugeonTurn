@@ -10,8 +10,8 @@ const BOON_SET: Record<BoonId, true> = { loot: true, power: true, heal: true, ex
 const DIR_SET: Record<Dir, true> = { up: true, down: true, left: true, right: true };
 const GRADE_SET: Record<Grade, true> = { perfect: true, great: true, good: true, bad: true, miss: true };
 const ITEM_SET: Record<ItemId, true> = { potion: true, axe: true, star: true, key: true };
-const ACTION_SET: Record<HeroAction, true> = { basic: true, classSkill: true, classSkill2: true, weaponSkill: true, approach: true, retreatStep: true, move: true };
-const TURN_SET: Record<TurnAction, true> = { basic: true, classSkill: true, classSkill2: true, weaponSkill: true, kick: true };
+const ACTION_SET: Record<HeroAction, true> = { basic: true, classSkill: true, classSkill2: true, classSkill3: true, classSkill4: true, weaponSkill: true, approach: true, retreatStep: true, move: true };
+const TURN_SET: Record<TurnAction, true> = { basic: true, classSkill: true, classSkill2: true, classSkill3: true, classSkill4: true, weaponSkill: true, kick: true };
 const PATTERN_SET: Record<PatternGrade, true> = { perfect: true, great: true, good: true };
 const SLOT_SET: Record<EquipSlot, true> = { main: true, sub: true, head: true, chest: true, legs: true, feet: true, hands: true, cloak: true, ring1: true, ring2: true, neck: true, bag: true, pouch: true };
 

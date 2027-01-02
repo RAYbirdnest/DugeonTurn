@@ -2,7 +2,7 @@
 // 거리·사거리 + 스킬체크(받아치기·요격·비전 역장) + 긴급 물러나기 회피 + 반격·무력화·그로기 + 무리(후위·증원).
 import { bossFell, bossMark, deed, deedAll } from './deeds';
 import { contractStep, runXpPct } from './run';
-import { floorDmgPct } from './floors';
+import { byGrowth, floorDmgPct, grownPct } from './floors';
 import { stageFloor } from './bossStage';
 import { groundBlocked } from './ground';
 import {
@@ -11,12 +11,12 @@ import { defOf, isStrong } from './monsters';
 import {
   isBlockingTile, BACKSTEP_BOSS_EVADE_PCT, BACKSTEP_CD_TICKS, BACKSTEP_PENALTY_MELEE_PCT, BACKSTEP_PENALTY_RANGED_PCT, BACKSTEP_PRE_EVADE_TICKS, GAUGE_MAX, TURN_TICKS, GROGGY_BARB_MAX_HITS, GROGGY_BARB_MIN_HITS, GROGGY_CRIT_PCT, GROGGY_ROGUE_MAX_SPOTS, GROGGY_ROGUE_MIN_SPOTS, GROGGY_SLASH_MAX_HITS, GROGGY_SLASH_MIN_HITS, GROGGY_SLASH_TICKS_PER_HIT, GROGGY_TICKS, HERO_ACT_PAUSE_TICKS, ITEM_CD_TICKS, MAGE_CAST_MAX_PCT, MAGE_CAST_MID_PCT, MAGE_CAST_MIN_PCT, MAGE_QUICK_CAST_PCT, MAX_DISTANCE, RANGED_DIST_DMG_PCT, RANGER_AIM_MAX_PCT, RANGER_AIM_MID_PCT, RANGER_AIM_MIN_PCT, RANGER_QUICK_SHOT_PCT, REGROUP_TICKS, RETREAT_CD_TICKS, RETREAT_IMMUNE_TICKS, RETREAT_STUN_TICKS, SPRINT_RESUME, SWAP_CD_TICKS, TICK_MS,
 } from './constants';
-import {
+import { ADV_SKILL_SLOTS, SKILL_SLOTS,
   CLASS_SKILL_LEVELS, CLASS_SKILLS, isBowWeapon, CLASSES, DEBUFF_LABEL, DMG_COLOR, FAMILY_NAME, POISON_MAX_STACKS, SKILL_IDS, SKILLS, SPELL_ELEMENT, SLOW_PCT, WEAKEN_PCT, WEAPONS, skillCoef, skillCoefParts, skillDmgType, skillFamily, type ClassId, type DebuffKind, type DebuffSpec, type DmgType, type Grade, type ItemId, type SkillId, type WeaponDef,
 } from './data';
 import { BASIC_PCT, bursts, costNow, gainMomentum, hasMomentum, fillMomentum, MOMENTUM_CD_PCT, MOMENTUM_WAYS, momentumOf, momentumStart, skillCost } from './momentum';
 import { josa } from './josa';
-import { CLOSE_HEAL_PCT, closeKill, farShot, MELEE_PCT, tossSpot } from './reach';
+import { CLOSE_HEAL_PCT, closeKill, DARK_SHOT_PCT, darkShot, farShot, FRAIL_GUARD, FRAIL_PCT, isFrail, MELEE_PCT, tossSpot } from './reach';
 import { snuff } from './torch';
 import { anyHero, fullPact, has, offerAll, pactBlast, pactPower } from './pacts';
 import { isWeaponArtifact, type ArtifactId } from './artifacts';
@@ -63,18 +63,14 @@ export function effectiveCd(h: Hero, id: SkillId, full = false): number {
 
 /**
  * '직업'(which 0) · '직업 2'(which 1) 버튼에 나가는 스킬.
- * 마법사는 스크롤북에서 고른 주문 하나가 '직업' 버튼이고 '직업 2'는 없다.
+ * v9.8: 모두 네 칸. 마법사는 스크롤북의 주문이 차례로 들어간다 (예전에는 하나를 골라 썼다).
  */
-export function equippedClassSkill(h: Hero, which: 0 | 1): SkillId | undefined {
+export function equippedClassSkill(h: Hero, which: number): SkillId | undefined {
   const cs = h.classSkills ?? [];
   // 모험가는 해금해서 낀 것만 (직업 기본 스킬을 공짜로 주지 않는다)
   const adv = h.adv !== undefined;
-  if (h.classId === 'mage') {
-    if (which === 1) return undefined;
-    const sel = h.spellSel ?? 0;
-    return cs[sel >= 0 && sel < cs.length ? sel : 0] ?? (adv ? undefined : CLASSES.mage.classSkill);
-  }
-  return which === 0 ? (cs[0] ?? (adv ? undefined : CLASSES[h.classId].classSkill)) : cs[1];
+  if (which >= ADV_SKILL_SLOTS) return undefined;
+  return cs[which] ?? (which === 0 && !adv ? CLASSES[h.classId].classSkill : undefined);
 }
 
 /** 마법사 스크롤북에서 주문을 고른다 (등록한 칸만) */
@@ -201,9 +197,11 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
   const classSkill2: ActionInfo =
     cs1 !== undefined
       ? skill(cs1, true)
-      : h.classId === 'mage'
-        ? { label: '스크롤북', ok: false, note: '「주문 바꿈」으로 고르기' }
-        : { label: '빈 칸', ok: false, note: h.adv !== undefined ? emptyNote : `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+      : { label: '빈 칸', ok: false, note: h.adv !== undefined ? emptyNote : `직업 스킬 2 (Lv ${CLASS_SKILL_LEVELS[1]}~)` };
+  const extra = (i: number): ActionInfo => {
+    const id = equippedClassSkill(h, i);
+    return id !== undefined ? skill(id, true) : { label: '빈 칸', ok: false, note: emptyNote };
+  };
   const distMult = w.ranged ? rangedDistPct(h, d) : 100;
   const isMagic = w.dmgType === 'magic';
   // QA 8: 원거리 무기 기본 공격은 사거리 제한 없이 전 거리에서 공격 가능(거리별 데미지 계수 적용)
@@ -231,13 +229,15 @@ export function heroActionInfo(state: GameState, enc: Encounter): Record<HeroAct
       basic: locked(basic),
       classSkill: locked(classSkill1),
       classSkill2: locked(classSkill2),
+      classSkill3: locked(extra(2)),
+      classSkill4: locked(extra(3)),
       weaponSkill: locked(skill(w.skill, false)),
       approach,
       retreatStep,
       move,
     };
   }
-  return { basic, classSkill: classSkill1, classSkill2, weaponSkill: skill(w.skill, false), approach, retreatStep, move };
+  return { basic, classSkill: classSkill1, classSkill2, classSkill3: extra(2), classSkill4: extra(3), weaponSkill: skill(w.skill, false), approach, retreatStep, move };
 }
 
 export function skillDamage(h: Hero, id: SkillId, dist?: number): number {
@@ -768,7 +768,7 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
   }
 
   if (!heroReady(h)) return;
-  if (rangerMissingBow(state) && (action === 'basic' || action === 'classSkill' || action === 'classSkill2' || action === 'weaponSkill')) {
+  if (rangerMissingBow(state) && (action === 'basic' || action === 'weaponSkill' || (SKILL_SLOTS as readonly string[]).includes(action))) {
     log(state, 'warn', '활을 장착해야 공격·스킬을 사용할 수 있다 (가방에서 활 장착)');
     return;
   }
@@ -782,8 +782,10 @@ function heroAct(state: GameState, enc: Encounter, action: HeroAction, aimScore?
   switch (action) {
     case 'classSkill':
     case 'classSkill2':
+    case 'classSkill3':
+    case 'classSkill4':
     case 'weaponSkill': {
-      const id = action === 'weaponSkill' ? w.skill : action === 'classSkill' ? equippedClassSkill(h, 0) : equippedClassSkill(h, 1);
+      const id = action === 'weaponSkill' ? w.skill : equippedClassSkill(h, SKILL_SLOTS.indexOf(action));
       if (id === undefined) return;
       if (h.skillCds[id] > 0 || costNow(state, id, CLASS_SKILLS.mage.includes(id)) > momentumOf(h)) {
         const cost = Math.max(1, pct(h.maxHp, h.mods?.bloodPricePct ?? 0));
@@ -1919,13 +1921,22 @@ function damageMonster(
     }
     if (state.turn.finish !== undefined && poise > 0) finalDmg = pct(finalDmg, state.turn.finish);
     if (state.turn.sneak !== undefined) finalDmg = pct(finalDmg, state.turn.sneak);
-    if (poise > 0 && hasMomentum(state)) finalDmg = pct(finalDmg, MELEE_PCT[state.hero.classId]);
+    if (poise > 0 && hasMomentum(state)) finalDmg = pct(finalDmg, MELEE_PCT[state.hero.classId] < 100 ? byGrowth(state, MELEE_PCT[state.hero.classId]) : MELEE_PCT[state.hero.classId]);
     const pact = pactPower(state, m, state.turn.sneak !== undefined);
     if (pact > 0) finalDmg = pct(finalDmg, 100 + pact);
     const shielded = poise > 0 && state.turn.sunder !== true && shieldUp(state, m);
     if (shielded) finalDmg = Math.max(1, pct(finalDmg, SHIELD_FRONT_PCT));
     const far = poise > 0 && !fromCounter ? farShot(state, m, shielded) : undefined;
     if (far !== undefined && far.pct < 100) finalDmg = Math.max(1, pct(finalDmg, far.pct));
+    const dim = poise > 0 && !fromCounter && darkShot(state, m);
+    if (dim) {
+      finalDmg = Math.max(1, pct(finalDmg, byGrowth(state, DARK_SHOT_PCT)));
+      const sk = (state.hero.sk ??= {});
+      if (sk.dimmed !== true) {
+        sk.dimmed = true;
+        log(state, 'warn', '어둠 속의 먼 적이라 제대로 맞지 않았다 · 세 칸 안이나 불빛 안에 있는 적을 노리세요');
+      }
+    }
     // 방패병이 곁의 사수 · 치유사를 가려 준다
     const ward = poise > 0 && state.turn.sunder !== true && wardOf(state, m, (o) => shieldUp(state, o)) !== undefined;
     if (ward) finalDmg = Math.max(1, pct(finalDmg, WARD_CUT_PCT));
@@ -1939,7 +1950,7 @@ function damageMonster(
     }
     if (m.flee !== undefined) finalDmg = pct(finalDmg, FLEE_HIT_PCT);
     if (m.trait !== 'chief' && underChief(state, m)) finalDmg = Math.max(1, pct(finalDmg, CHIEF_CUT_PCT));
-    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || ward || under || parried, label });
+    state.turn.hits.push({ id: m.id, x: m.x, y: m.y, amount: finalDmg, hero: false, crit: kind === 'crit' && !shielded, blocked: kind === 'blocked' || shielded || far?.blocked === true || dim || ward || under || parried, label });
   }
   // 보스는 단계의 문턱에서 한 번 멈춘다
   m.hp = state.turn !== undefined && state.training !== true ? Math.max(Math.min(m.hp, stageFloor(m)), m.hp - finalDmg) : m.hp - finalDmg;
@@ -2354,7 +2365,7 @@ const GUARD_CUT = 50;
 const GUARD_SHIELD_CUT = 65;
 const GUARD_SWAP_CUT = 80;
 /** 제대로 막았을 때 더 줄어드는 피해 · 완벽한 막기가 이어질 때마다 커지는 반격 피해 */
-const GUARD_GREAT_CUT = 20;
+const GUARD_GREAT_CUT = 18;
 const PARRY_CHAIN_PCT = 20;
 
 /** 예전 전투 계산(퍽 · 치명타 · 전리품)을 그대로 쓰기 위해 이 행동 동안만 전투 상태를 연다 */
@@ -2452,11 +2463,12 @@ export function turnMonsterHit(state: GameState, m: Monster, raw0: number, label
   t.actor = m.id;
   turnFight(state, m, [], 1, (enc) => {
     if (turnEvade(state, m, label)) return;
-    const raw = weakened(pct(pct(raw0, bossDamageDealtPct(m)), floorDmgPct(state, m)), m.debuffs);
+    const raw = weakened(pct(pct(pct(raw0, bossDamageDealtPct(m)), floorDmgPct(state, m)), isFrail(state, m) ? byGrowth(state, FRAIL_PCT) : 100), m.debuffs);
     const guard = t.guard !== '';
     const shield = currentWeapon(h).guardPct > 0;
     const great = t.guard === 'great';
-    const cut = guard ? Math.min(great ? 92 : 85, (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + (great ? GUARD_GREAT_CUT : 0) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
+    const frail = isFrail(state, m) && grownPct(state) >= 50;
+    const cut = guard ? Math.min(great ? 86 : 78, (frail ? -FRAIL_GUARD : 0) + (t.guard === 'swap' ? GUARD_SWAP_CUT : shield ? GUARD_SHIELD_CUT : GUARD_CUT) + (great ? GUARD_GREAT_CUT : 0) + h.gear.judgeMs) : (h.mods?.missReducePct ?? 0);
     const grade: Grade = guard ? 'great' : 'miss';
     const c = plainCheck(m, w, label, raw);
     let dmg = state.training === true ? 0 : Math.max(1, mitigate(h, pct(raw, 100 - cut)));

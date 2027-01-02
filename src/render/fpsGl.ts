@@ -161,7 +161,7 @@ vec3 flat_(float x, float dy) {
   vec2 gy = dir * d / ady;
   vec2 i = floor(w), p = w - i;
   ivec2 c = ivec2(i);
-  float l = min(1.25, 2.4 / (1.0 + d * d * 0.24));
+  float l = min(1.08, 1.3 / (1.0 + d * d * 0.52));
   float k = (isFloor ? l * 1.3 : l * 0.62) * uSide.z;
   float L0 = lightAt(w);
   float L = L0 * (isFloor ? 1.05 : 0.55) * uSide.z;

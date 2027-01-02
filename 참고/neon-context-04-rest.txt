@@ -1,4 +1,4 @@
-# neon-context-04-rest.txt · 코드 기준 커밋 6b5ed66 (v9.7.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9546줄
+# neon-context-04-rest.txt · 코드 기준 커밋 446952f (v9.8.0). 이 묶음을 넣은 커밋은 '참고/' 파일만 더하고 코드는 바꾸지 않는다. BASE는 사용자(또는 muse)가 알려 주는 main 최신 커밋이다. · 파일 32개 · 9569줄
 
 
 ===== FILE: firestore.rules (236줄) =====
@@ -446,7 +446,7 @@ import { AFFINITY_LEVELS, MERCHANT_IDS, rollStock } from './merchants';
 import type { Profile } from './profile';
 import { ARTIFACT_IDS } from './sim/artifacts';
 import { TRAIN_KEYS } from './sim/camp';
-import { GAUGE_MAX, GOLD_POUCH_MAX, GROGGY_TICKS, TILE_WALL } from './sim/constants';
+import { GAUGE_MAX, GROGGY_TICKS, TILE_WALL } from './sim/constants';
 import { PLAYABLE_CLASSES, type ClassId } from './sim/data';
 import { ENHANCE_MAX, FORGE_CRAFT_RECIPES } from './sim/forge';
 import { addGoldToPouch, EQUIP_SLOTS } from './sim/inventory';
@@ -758,7 +758,7 @@ export function adminRevealEntireMap(state: GameState): void {
 }
 
 export function adminFillGoldPouch(state: GameState): number {
-  return addGoldToPouch(state, GOLD_POUCH_MAX);
+  return addGoldToPouch(state, 500);
 }
 
 
@@ -890,7 +890,7 @@ export function todayKey(now = new Date()): string {
 }
 
 
-===== FILE: src/adventurer.ts (249줄) =====
+===== FILE: src/adventurer.ts (250줄) =====
 // 모험가 저장 데이터 (v0.96, v1.0부터 유일한 캐릭터).
 // 모험가는 직업이 없는 캐릭터로 3칸까지 키운다. 창고·골드·은신처·상인은 모험가 모두가 같이 쓰고,
 // 레벨·스탯 배분·해금한 퍽과 스킬·장착 장비는 모험가마다 따로다.
@@ -1030,7 +1030,7 @@ function uniq<T>(xs: readonly T[]): T[] {
 /** sim에 넘길 모험가 영웅 정보 */
 export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
   const f = fixLoadoutRules(a);
-  return { slot, portrait: a.portrait, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
+  return { slot, portrait: a.portrait, name: a.name, level: advLevel(a), base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
 }
 
 /** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
@@ -1134,7 +1134,8 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
   const spells = uniq(list(v.spells).filter((id) => isSpell(id))).slice(0, SCROLLBOOK_SLOTS);
   const slot = typeof v.slot === 'number' && Number.isInteger(v.slot) && v.slot >= 0 && v.slot < ADV_SLOTS ? v.slot : 0;
   const portrait = cleanFace(v.portrait);
-  return { slot, portrait, name: cleanAdvName(v.name) || '모험가', base, skills, spells };
+  const level = typeof v.level === 'number' && Number.isInteger(v.level) ? Math.max(1, Math.min(MAX_ADV_LEVEL, v.level)) : undefined;
+  return { slot, portrait, name: cleanAdvName(v.name) || '모험가', ...(level !== undefined ? { level } : {}), base, skills, spells };
 }
 
 /** 모험가 최고 레벨 (배분 포인트 상한 계산용) */
@@ -1927,7 +1928,7 @@ export function cleanDispatch(raw: unknown): DispatchInfo | undefined {
 }
 
 
-===== FILE: src/duelists.ts (87줄) =====
+===== FILE: src/duelists.ts (93줄) =====
 // 투기장 검투사와 빌린 장비 (v7.2). 검투사는 낮은 순위부터 차례로 겨룬다. 사람마다 버릇(되풀이하는 순서)이 있다.
 import type { ArenaId } from './sim/arenas';
 import { ADV_BASE_STAT, ADV_STAT_MAX, advPoints, CLASS_SKILLS, type ClassId, type SkillId } from './sim/data';
@@ -1969,7 +1970,13 @@ export const DUELISTS: readonly Duelist[] = [
 
 const MAIN: Readonly<Record<string, readonly [string, string | null]>> = { warrior: ['longsword', 'kiteShield'], barbarian: ['greataxe', null], rogue: ['dagger', 'dagger'], ranger: ['shortbow', null], mage: ['staff', null] };
 const GROW: Readonly<Record<string, readonly [StatKey, StatKey]>> = { warrior: ['str', 'vit'], barbarian: ['str', 'vit'], rogue: ['dex', 'agi'], ranger: ['dex', 'agi'], mage: ['int', 'wil'] };
-const PICKS: Readonly<Record<string, readonly SkillId[]>> = { warrior: ['crushingBlow', 'shieldCharge'], barbarian: ['savageStrike', 'leapSmash'], rogue: ['shadowStab', 'poisonDart'], ranger: ['rapidFire', 'snareArrow'], mage: ['fireball', 'frostNova'] };
+const PICKS: Readonly<Record<string, readonly SkillId[]>> = {
+  warrior: ['crushingBlow', 'shieldCharge', 'sweep', 'judgment'],
+  barbarian: ['savageStrike', 'leapSmash', 'axWhirl', 'decapitate'],
+  rogue: ['shadowStab', 'poisonDart', 'throatCut', 'deathDance'],
+  ranger: ['rapidFire', 'snareArrow', 'backstepShot', 'piercingSnipe'],
+  mage: ['fireball', 'frostNova', 'thunderbolt', 'arcaneShield'],
+};
 
 /** 정해진 레벨과 등급의 싸움꾼. 씨앗이 같으면 늘 같은 장비다 */
 export function makeFighter(o: { name: string; family: ClassId; portrait: number; level: number; rarity: Rarity; seed: number; hint?: string }): Fighter {
@@ -1995,7 +2002,7 @@ export function makeFighter(o: { name: string; family: ClassId; portrait: number
     const key = k % 2 === 0 ? a : b;
     if (base[key] < ADV_STAT_MAX) base[key]++;
   }
-  const mine = PICKS[o.family].slice(0, o.level >= 8 ? 2 : 1);
+  const mine = PICKS[o.family].slice(0, o.level >= 20 ? 4 : o.level >= 8 ? 3 : 1);
   const adv: AdvHero = {
     slot: 0,
     portrait: o.portrait,
@@ -3434,8 +3441,8 @@ const BOON_SET: Record<BoonId, true> = { loot: true, power: true, heal: true, ex
 const DIR_SET: Record<Dir, true> = { up: true, down: true, left: true, right: true };
 const GRADE_SET: Record<Grade, true> = { perfect: true, great: true, good: true, bad: true, miss: true };
 const ITEM_SET: Record<ItemId, true> = { potion: true, axe: true, star: true, key: true };
-const ACTION_SET: Record<HeroAction, true> = { basic: true, classSkill: true, classSkill2: true, weaponSkill: true, approach: true, retreatStep: true, move: true };
-const TURN_SET: Record<TurnAction, true> = { basic: true, classSkill: true, classSkill2: true, weaponSkill: true, kick: true };
+const ACTION_SET: Record<HeroAction, true> = { basic: true, classSkill: true, classSkill2: true, classSkill3: true, classSkill4: true, weaponSkill: true, approach: true, retreatStep: true, move: true };
+const TURN_SET: Record<TurnAction, true> = { basic: true, classSkill: true, classSkill2: true, classSkill3: true, classSkill4: true, weaponSkill: true, kick: true };
 const PATTERN_SET: Record<PatternGrade, true> = { perfect: true, great: true, good: true };
 const SLOT_SET: Record<EquipSlot, true> = { main: true, sub: true, head: true, chest: true, legs: true, feet: true, hands: true, cloak: true, ring1: true, ring2: true, neck: true, bag: true, pouch: true };
 
@@ -5932,7 +5939,7 @@ export interface Notice {
 }
 
 
-===== FILE: src/patchNotes.ts (2137줄) =====
+===== FILE: src/patchNotes.ts (2155줄) =====
 // 패치노트: 배포할 때마다 맨 위에 한 항목을 더한다. 게임 안 확성기 창에서 처음부터 지금까지 볼 수 있다.
 // 공지(점검 안내·이벤트 등)는 Firebase 콘솔의 notices 컬렉션에 쓴다.
 // 이 파일은 순수 데이터만 둔다 (import 금지): vite.config.ts가 빌드할 때 읽어 맨 위 항목만 첫 화면에 넣고, 전문은 소식 창을 열 때 따로 불러온다.
@@ -5945,6 +5952,24 @@ export interface PatchNote {
 }
 
 export const PATCH_NOTES: readonly PatchNote[] = [
+  {
+    version: '9.8.0',
+    date: '2027-01-02',
+    title: '어둠이 짙어진다',
+    items: [
+      '던전이 훨씬 어두워졌다. 벽 횃불은 절반 넘게 꺼져 있고, 등불이 닿지 않는 곳에서는 적의 눈빛만 보인다. 벽 횃불은 앞에 서서 켤 수 있고, 너무 어두우면 메뉴의 밝기를 올리면 된다',
+      '적이 훨씬 세졌다. 깊은 던전일수록 더 아프고 더 질기다. 레벨 12까지는 조금씩 세지고, 처음 두 번의 출정은 전보다 덜 아프다. 던전마다 권장 레벨도 바뀌었다: 저주받은 성 14, 불타는 심연 24',
+      '막기로 줄이는 피해의 상한이 낮아졌다',
+      '활과 마법이 약해졌다. 피해가 줄고, 불빛이 없는 네 칸 밖의 적에게는 빗맞으며, 붙은 적에게 더 아프게 맞는다. 적은 마법 무기를 든 모험가에게도 뛰어온다. 대신 검과 단검의 피해는 올랐다',
+      '직업 스킬을 네 개까지 들고 간다. PC는 3 4 5 6, 무기 스킬은 X. 마법 무기도 주문을 바꿔 끼우지 않고 네 주문을 바로 쓴다 (스크롤북은 여섯 칸에서 네 칸이 되었다)',
+      '스킬과 퍽을 꾹 누르고 있으면 설명이 나온다. 던전에서는 그대로 떼면 쓰지 않고, 화면으로 끌면 겨눠서 쓴다',
+      '정해진 무기가 있어야 켜지는 퍽에 무기 이름표가 붙는다. 지금 무기로 꺼져 있으면 붉은색이다',
+      '금화 주머니의 상한이 없어졌다',
+      '장비의 스탯 옵션은 2까지만 붙는다. 물약 회복량과 탈출 시간 옵션은 없어졌고, 이미 붙어 있던 것은 최대 체력과 회피로 바뀌었다',
+      '모험가의 스탯을 크게 줄였다. 레벨마다 1포인트를 받고 한 스탯은 20까지 올릴 수 있다. 넘치게 찍은 모험가는 포인트를 모두 돌려받으니 모험가 화면에서 다시 나눠 주세요',
+      '투기장의 높은 단계 검투사도 스킬을 셋이나 넷 쓴다',
+    ],
+  },
   {
     version: '9.7.0',
     date: '2027-01-02',
@@ -8071,7 +8096,7 @@ export const PATCH_NOTES: readonly PatchNote[] = [
 export const VERSION = PATCH_NOTES[0].version;
 
 
-===== FILE: src/profile.ts (607줄) =====
+===== FILE: src/profile.ts (605줄) =====
 // 판과 판 사이에 남는 것: 창고, 직업별 장비, 안전 주머니, 골드, 상인.
 // 브라우저(localStorage)에 저장하고, Google 로그인했으면 Firebase(users/{uid})에도 올린다 (online/online.ts).
 // 소모품(물약·손도끼)도 창고에 아이템으로 들어간다. 판에는 가방에 챙긴 것만 들고 간다.
@@ -8083,7 +8108,7 @@ import { EQUIP_SLOTS, pouchGold } from './sim/inventory';
 import { ARTIFACTS, isArtifactId } from './sim/artifacts';
 import { ENHANCE_MAX, forgeCategoryOfSlot, isInfusionId } from './sim/forge';
 import { isVoidPouchBase, settleVoidPouchesOnEnd } from './sim/voidPouch';
-import { clampOption, cloneItem, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES } from './sim/items';
+import { clampOption, cloneItem, compactStacks, ITEM_BASES, OPTION_NAME, RARITIES, swapGone } from './sim/items';
 import { bookOf, bookTitle, isReadableBookBase } from './sim/books';
 import { cleanAdventurers, emptyAdventurerSlots, fixLoadoutRules, type AdventurerSave, type AdventurerSlots } from './adventurer';
 import { ADV_SLOTS } from './sim/data';
@@ -8224,14 +8249,12 @@ export function cleanItem(v: unknown, depth = 0): Item | null {
     rarity,
     // 옵션 최대치가 바뀌면(2026-12-13 QA) 예전 아이템도 불러올 때 새 최대치 안으로 자른다
     options: Array.isArray(v.options)
-      ? v.options
-          .map(cleanOption)
-          .filter((o): o is ItemOption => o !== null)
+      ? swapGone(v.options.map(cleanOption).filter((o): o is ItemOption => o !== null))
           // 무기의 '모든 스탯'은 '물리 공격력'으로 바꾼다 (2026-12-13 QA: 무기에는 모든 스탯이 붙지 않는다)
           .map((o) => (effBase.slot === 'weapon' && o.key === 'all' ? { key: 'atk' as const, value: o.value } : o))
           .map(clampOption)
       : [],
-    unique: artDef !== null ? null : ((u) => (u === null ? null : clampOption(u)))(cleanOption(v.unique)),
+    unique: artDef !== null ? null : ((u) => (u === null ? null : clampOption(swapGone([u])[0])))(cleanOption(v.unique)),
   };
   if (artDef !== null) {
     it.artifactId = artDef.id;

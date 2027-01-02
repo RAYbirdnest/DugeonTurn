@@ -5,6 +5,7 @@ import type { ClassId } from './data';
 import { G_BARREL, G_PILLAR, groundAt } from './ground';
 import { defOf } from './monsters';
 import { roleOf } from './roles';
+import { isLit } from './torch';
 import type { GameState, Hero, Monster } from './types';
 import { hasLineOfSight } from './vision';
 import { monsterAt } from './world';
@@ -15,8 +16,15 @@ const cheb = (m: { x: number; y: number }, h: { x: number; y: number }): number 
 export const FAR_SHOT = 3;
 /** 큰 방패에 막힌 화살 · 웅크린 적이 맞은 화살의 피해 % */
 export const FAR_CUT_PCT = 50;
-/** 붙어 싸우는 무기의 피해 % */
-export const MELEE_PCT: Readonly<Record<ClassId, number>> = { warrior: 115, barbarian: 100, rogue: 115, ranger: 100, mage: 100 };
+/** 무기 계열마다의 피해 %: 붙어 싸우면 세고, 멀리서 싸우면 약하다 */
+export const MELEE_PCT: Readonly<Record<ClassId, number>> = { warrior: 118, barbarian: 98, rogue: 148, ranger: 78, mage: 80 };
+/** 불빛이 닿지 않는 먼 적을 쏘면 들어가는 피해 % (v9.8) */
+export const DARK_SHOT_PCT = 60;
+/** 이만큼 떨어져 어두우면 제대로 겨눌 수 없다 */
+const DARK_SHOT = 4;
+/** 활과 마법 무기는 붙은 적에게 약하다: 받는 피해 % · 막기로 줄이는 피해에서 빠지는 만큼 (v9.8) */
+export const FRAIL_PCT = 130;
+export const FRAIL_GUARD = 15;
 /** 맞붙은 승리: 곁의 적을 쓰러뜨리면 회복하는 체력 % */
 export const CLOSE_HEAL_PCT = 2;
 /** 숨은 뒤 다시 숨기까지의 턴 */
@@ -24,13 +32,13 @@ const HIDE_WAIT = 3;
 
 const onFloor = (state: GameState): boolean => state.turn !== undefined && state.duel === undefined && state.training !== true;
 export const isMelee = (h: Hero): boolean => h.classId === 'warrior' || h.classId === 'barbarian' || h.classId === 'rogue';
-const isBow = (h: Hero): boolean => h.classId === 'ranger';
+const isFar = (h: Hero): boolean => h.classId === 'ranger' || h.classId === 'mage';
 /** 몸을 사리는 적: 다가오지 않고 멀리서 일한다 */
 const isShy = (m: Monster): boolean => ['archer', 'healer', 'raiser'].includes(roleOf(m.kind) ?? '');
 
-/** 활을 든 나를 보고 뛰어오는 근접 몬스터 */
+/** 활이나 마법 무기를 든 나를 보고 뛰어오는 근접 몬스터 */
 export function rushesBow(state: GameState, m: Monster, sight: boolean): boolean {
-  return sight && onFloor(state) && isBow(state.hero) && cheb(m, state.hero) >= FAR_SHOT && !isShy(m) && !isRealBoss(m);
+  return sight && onFloor(state) && isFar(state.hero) && cheb(m, state.hero) >= FAR_SHOT && !isShy(m) && !isRealBoss(m);
 }
 
 /** 멀리서 쏜 화살이 맞았다: 덜 들어가는 피해 %, 막혔는지. 몸을 사리는 적은 다음 차례에 숨는다 */
@@ -71,6 +79,14 @@ export function hideTurn(state: GameState, m: Monster, sight: boolean, step: (sc
   m.duck = t.n + 1;
   state.events.push({ type: 'warn', text: `${name}이(가) 웅크렸다 · 다음 화살 피해 절반` });
   return true;
+}
+
+/** 활이나 마법 무기를 든 채 붙은 적에게 맞았다 */
+export const isFrail = (state: GameState, m: Monster): boolean => onFloor(state) && isFar(state.hero) && cheb(m, state.hero) <= 1;
+
+/** 불빛 없는 곳의 먼 적이라 제대로 겨눌 수 없다 (활과 마법) */
+export function darkShot(state: GameState, m: Monster): boolean {
+  return onFloor(state) && isFar(state.hero) && !isRealBoss(m) && cheb(m, state.hero) >= DARK_SHOT && !isLit(state, m.x, m.y);
 }
 
 /** 걷어 내기: 터지는 적을 곁에서 쓰러뜨리면 날아가 떨어지는 칸 (못 날리면 제자리) */

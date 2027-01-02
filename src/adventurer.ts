@@ -137,7 +137,7 @@ function uniq<T>(xs: readonly T[]): T[] {
 /** sim에 넘길 모험가 영웅 정보 */
 export function advHeroOf(a: AdventurerSave, slot: number): AdvHero {
   const f = fixLoadoutRules(a);
-  return { slot, portrait: a.portrait, name: a.name, base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
+  return { slot, portrait: a.portrait, name: a.name, level: advLevel(a), base: advBase(a), skills: [...f.skills], spells: [...f.spells] };
 }
 
 /** 새 모험가 (장비는 받는 쪽에서 아이템으로 만든다) */
@@ -241,7 +241,8 @@ export function cleanAdvHero(raw: unknown): AdvHero | null {
   const spells = uniq(list(v.spells).filter((id) => isSpell(id))).slice(0, SCROLLBOOK_SLOTS);
   const slot = typeof v.slot === 'number' && Number.isInteger(v.slot) && v.slot >= 0 && v.slot < ADV_SLOTS ? v.slot : 0;
   const portrait = cleanFace(v.portrait);
-  return { slot, portrait, name: cleanAdvName(v.name) || '모험가', base, skills, spells };
+  const level = typeof v.level === 'number' && Number.isInteger(v.level) ? Math.max(1, Math.min(MAX_ADV_LEVEL, v.level)) : undefined;
+  return { slot, portrait, name: cleanAdvName(v.name) || '모험가', ...(level !== undefined ? { level } : {}), base, skills, spells };
 }
 
 /** 모험가 최고 레벨 (배분 포인트 상한 계산용) */

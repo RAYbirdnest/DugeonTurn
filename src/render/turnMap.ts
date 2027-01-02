@@ -6,7 +6,7 @@ import { isoldeInDark } from '../sim/boss2';
 import { STAGE_AT, stageOf } from '../sim/bossStage';
 import { currentWeapon, equippedClassSkill } from '../sim/combat';
 import { isBlockingTile, TURN_TICKS } from '../sim/constants';
-import { CLASS_SKILLS, SKILLS, type SkillId, WEAPONS } from '../sim/data';
+import { CLASS_SKILLS, SKILL_SLOTS, SKILLS, type SkillId, WEAPONS } from '../sim/data';
 import { bursts, costNow, isQuick, momentumOf } from '../sim/momentum';
 import { defOf } from '../sim/monsters';
 import { ROLE_INFO, roleOf } from '../sim/roles';
@@ -478,11 +478,12 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
       actButton(ctx, r, { pic: { skill: id }, label: SKILLS[id].name, key, ...coolView(id, cd, now), ...(need > 0 ? { cost: { need, have: momentumOf(h), burst: hot } } : {}), ...(isQuick(state, id) && state.turn?.quickAt !== state.turn?.n ? { fast: true } : {}), ...(hot && cd <= 0 ? { ring: '#ff9a48' } : {}) });
     }
   };
-  skill(B.skill1, equippedClassSkill(h, 0), '3');
-  if (h.classId !== 'mage') skill(B.skill2, equippedClassSkill(h, 1), '4');
-  else if ((h.classSkills?.length ?? 0) > 1) actButton(ctx, B.skill2, { pic: { skill: 'actSwapSpell' }, label: '주문 바꿈', key: '4' });
-  else actButton(ctx, B.skill2, { label: '빈 칸', key: '4', off: true });
-  skill(B.weapon, w.skill, '5');
+  // 셋째 · 넷째 칸은 끼운 것이 있을 때만 보인다 (화면을 가리지 않게)
+  B.skills.forEach((r, i) => {
+    const id = equippedClassSkill(h, i);
+    if (id !== undefined || i < 2) skill(r, id, String(3 + i));
+  });
+  skill(B.weapon, w.skill, 'X');
   actButton(ctx, B.wait, { pic: { skill: guardIcon(state) }, label: '막기', key: 'C' });
   if (state.training !== true) {
     // 차면 어디에 부딪히는지 미리 알려 준다 (v7.8)
@@ -500,11 +501,10 @@ export function drawTurnButtons(ctx: CanvasRenderingContext2D, B: TurnButtons, s
   }
 }
 
-export function hitTurnButton(B: TurnButtons, x: number, y: number): TurnAction | 'wait' | null {
+export function hitTurnButton(B: TurnButtons, x: number, y: number, state: GameState): TurnAction | 'wait' | null {
   const inR = (r: Rect): boolean => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
   if (inR(B.basic)) return 'basic';
-  if (inR(B.skill1)) return 'classSkill';
-  if (inR(B.skill2)) return 'classSkill2';
+  for (let i = 0; i < B.skills.length; i++) if (inR(B.skills[i]) && (i < 2 || equippedClassSkill(state.hero, i) !== undefined)) return SKILL_SLOTS[i];
   if (inR(B.weapon)) return 'weaponSkill';
   if (inR(B.wait)) return 'wait';
   if (inR(B.kick)) return 'kick';
@@ -603,7 +603,7 @@ export type TurnTutStep = 'move' | 'attack' | 'skill' | 'dodge' | 'guard' | 'fin
 export const TURN_TUT: readonly { step: TurnTutStep; title: string; pc: string; touch: string }[] = [
   { step: 'move', title: '한 칸씩 움직이기', pc: 'W A S D로 두 칸 걸어 보세요. Q E로는 돌아봅니다. 내가 움직일 때만 시간이 흐릅니다', touch: '방향 패드로 두 칸 걸어 보세요. 패드 양옆 단추로는 돌아봅니다' },
   { step: 'attack', title: '공격', pc: '허수아비에게 다가가 Space로 공격하세요. 활과 마법은 멀리서도 닿습니다', touch: '허수아비에게 다가가 「공격」을 누르세요. 활과 마법은 멀리서도 닿습니다' },
-  { step: 'skill', title: '스킬', pc: '3 · 4 · 5로 스킬을 써 보세요. 단추의 마름모만큼 「기세」를 씁니다. 기세는 공격과 막기로 모읍니다', touch: '스킬 단추를 눌러 보세요. 단추의 마름모만큼 「기세」를 씁니다. 기세는 공격과 막기로 모읍니다' },
+  { step: 'skill', title: '스킬', pc: '3 · 4 · X로 스킬을 써 보세요. 단추의 마름모만큼 「기세」를 씁니다. 기세는 공격과 막기로 모읍니다', touch: '스킬 단추를 눌러 보세요. 단추의 마름모만큼 「기세」를 씁니다. 기세는 공격과 막기로 모읍니다' },
   { step: 'dodge', title: '피하기', pc: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요', touch: '바닥이 빨개지면 맞는 자리입니다. 화면에 나온 「피할 곳」으로 걸어 나오세요' },
   { step: 'guard', title: '막기', pc: '빨간 칸에서 C로 막으세요. 이 무기는: ', touch: '빨간 칸에서 「막기」. 이 무기는: ' },
   { step: 'finish', title: '마무리', pc: '무력화된 적에게 다가가 Space로 공격하세요. 이 무기는: ', touch: '무력화된 적을 「공격」하세요. 이 무기는: ' },

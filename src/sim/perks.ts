@@ -381,6 +381,12 @@ const PERK_BY_ID = new Map<string, PerkDef>();
 for (const list of Object.values(CLASS_PERKS)) for (const p of list) PERK_BY_ID.set(p.id, p);
 for (const p of ADV_PERKS) PERK_BY_ID.set(p.id, p);
 
+/** 이 퍽이 켜지는 데 필요한 무기 계열 (없으면 무기를 가리지 않는다, 둘이면 둘 다 차야 한다) */
+export function perkNeeds(id: string): readonly ClassId[] {
+  const c = PERK_BY_ID.get(id)?.classId ?? null;
+  return c !== null ? [c] : (ADV_COMBO_FAMILIES[id] ?? []);
+}
+
 export function perkDef(id: string): PerkDef | undefined {
   return PERK_BY_ID.get(id);
 }

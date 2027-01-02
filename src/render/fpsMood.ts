@@ -20,13 +20,19 @@ export interface Mood {
 }
 
 export const MOODS: Readonly<Record<MoodTheme, Mood>> = {
-  // 눅눅한 지하: 따뜻한 횃불, 흙빛 안개
-  dungeon: { amb: [1.05, 1, 0.9], fire: [1.5, 0.96, 0.52], fog: [23, 20, 17], thick: 0.078, shade: '#0d0a08', mote: '#ffdfae' },
+  // 어둠 (v9.8): 내 등불은 두세 칸만 비추고, 그 밖은 횃불 곁이 아니면 거의 보이지 않는다
+  // 눅눅한 지하: 따뜻한 횃불, 새까만 어둠
+  dungeon: { amb: [1.05, 0.96, 0.84], fire: [1.5, 0.92, 0.46], fog: [4, 3.5, 3.5], thick: 0.088, shade: '#0d0a08', mote: '#ffdfae' },
   // 차가운 성: 달빛 같은 푸른 기운과 노란 촛불
-  castle: { amb: [0.95, 1.04, 1.22], fire: [1.4, 1.0, 0.6], fog: [24, 29, 42], thick: 0.079, shade: '#0c0f17', mote: '#cfdcff' },
+  castle: { amb: [0.86, 0.98, 1.2], fire: [1.4, 0.96, 0.54], fog: [4, 5, 9], thick: 0.088, shade: '#0c0f17', mote: '#cfdcff' },
   // 불타는 심연: 붉은 열기
-  inferno: { amb: [1.14, 0.94, 0.86], fire: [1.62, 0.78, 0.36], fog: [46, 18, 11], thick: 0.082, shade: '#170a07', mote: '#ff8a3a' },
+  inferno: { amb: [1.1, 0.86, 0.78], fire: [1.62, 0.74, 0.32], fog: [13, 4, 2.5], thick: 0.09, shade: '#170a07', mote: '#ff8a3a' },
 };
+/** 내 등불이 거리 d를 비추는 정도: 바닥 · 벽 · 서 있는 것 (fpsGl.ts의 바닥도 같은 식) */
+export const lampFloor = (d: number): number => Math.min(1.08, 1.3 / (1 + d * d * 0.52));
+export const lampWall = (d: number): number => Math.min(1.12, 1.45 / (1 + d * d * 0.5));
+export const lampBody = (d: number): number => Math.min(1, 1.35 / (1 + d * d * 0.36));
+
 /** 거리 d의 것이 안개를 뚫고 보이는 정도 (fpsGl.ts의 clear와 같은 식) */
 export const clearAt = (m: Mood, d: number): number => Math.exp(-((d * m.thick) ** 1.5));
 
@@ -140,7 +146,7 @@ export function drawRim(ctx: Ctx, w: number, h: number): void {
     g.fillRect(0, 0, 90, 90);
   }
   const was = ctx.globalAlpha;
-  ctx.globalAlpha = UI.touch ? 0.5 : 0.72;
+  ctx.globalAlpha = UI.touch ? 0.72 : 0.95;
   ctx.drawImage(rim, 0, 0, w, h);
   ctx.globalAlpha = was;
 }

@@ -290,7 +290,7 @@ export const ITEM_BASES: Record<string, ItemBase> = {
     damage: 0,
     classes: null,
     stack: GOLD_POUCH_MAX,
-    desc: '장비창 골드 주머니 전용 칸(가방 칸 미차지 · 최대 500골드) · 탈출 시 보유 골드로 자동 합산',
+    desc: '장비창 골드 주머니 전용 칸(가방 칸 미차지 · 상한 없음) · 탈출 시 보유 골드로 자동 합산',
   },
   voidPouchS: {
     name: '소형 공허 주머니',
@@ -487,8 +487,8 @@ const STAT_OPTIONS: readonly OptionKey[] = ['agi', 'det', 'dex', 'str', 'int', '
 /** 부위별 옵션 풀: 모든 장비·장신구에 행운(luck) 추가 가능 */
 /** 무기에는 '모든 스탯'이 붙지 않고, 대신 '물리 공격력'(최대 3)이 붙는다 [2026-12-13 QA] */
 const WEAPON_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'atk', 'power', 'atkSpd', 'poise', 'crit', 'cdr', 'debuffDur', 'luck'];
-const ARMOR_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'reduce', 'evade', 'debuffRes', 'cdr', 'extract', 'potion', 'luck'];
-const JEWEL_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'power', 'reduce', 'atkSpd', 'crit', 'evade', 'cdr', 'debuffDur', 'debuffRes', 'extract', 'potion', 'luck'];
+const ARMOR_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'reduce', 'evade', 'debuffRes', 'cdr', 'luck'];
+const JEWEL_OPTIONS: readonly OptionKey[] = [...STAT_OPTIONS, 'all', 'hp', 'power', 'reduce', 'atkSpd', 'crit', 'evade', 'cdr', 'debuffDur', 'debuffRes', 'luck'];
 
 /** 행운 수치(0~500) → 고등급 장비 드랍률 보너스(0.00% ~ +5.00%) */
 export function luckDropBonusPct(luck: number): number {
@@ -543,6 +543,7 @@ export function optionText(o: ItemOption): string {
  * QA 3-1: 장비별 고유 스탯 (추가 랜덤 옵션과 별개, 등급이 오를수록 수치가 높아진다).
  * 예: 천 바지 → 민첩, 판금 흉갑 → 활력, 마법사 모자 → 지능, 반지·목걸이·무기 포함.
  */
+export const INNATE_MAX = 2;
 const RARITY_INNATE_STEP: Record<Rarity, number> = {
   plain: 0,
   common: 1,
@@ -717,8 +718,9 @@ export function itemInnateStat(item: Item): { key: StatKey; value: number } | nu
   if (b === undefined) return null;
   const spec = INNATE_STAT_BY_BASE[item.baseId] ?? defaultInnateStat(b);
   if (spec === null) return null;
-  const enhAcc = forgeCategoryOfSlot(b.slot) === 'accessory' ? enhanceLevelOf(item) : 0;
-  return { key: spec.key, value: spec.base + (RARITY_INNATE_STEP[item.rarity] ?? 0) + enhAcc };
+  // v9.8: 고유 스탯도 2까지. 평범~희귀는 1, 좋은 장비와 매우 희귀부터는 2 (장신구 정련은 체력을 올린다)
+  const step = RARITY_INNATE_STEP[item.rarity] ?? 0;
+  return { key: spec.key, value: step >= 3 || (step >= 1 && spec.base >= 2) ? INNATE_MAX : 1 };
 }
 
 export function itemBase(item: Item): ItemBase {
@@ -773,7 +775,7 @@ export function compactStacks(items: readonly Item[]): Item[] {
 }
 
 export function itemTitle(item: Item): string {
-  if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}/${GOLD_POUCH_MAX}G)`;
+  if (item.baseId === 'goldPouch') return `골드 주머니 (${stackCount(item)}G)`;
   if (isVoidPouch(item)) {
     const baseName = itemBase(item).name;
     if (item.sealed !== null && item.sealed !== undefined) return `${baseName} [봉인: ${itemName(item.sealed)}]`;
@@ -827,7 +829,7 @@ export function itemLines(item: Item): string[] {
         '사망 시 주머니 소멸 · 봉인 아이템 창고 자동 보존 / 탈출 시 주머니 유지',
       ];
     }
-    return [`장비 전용 칸 · ${stackCount(item)} / ${GOLD_POUCH_MAX} 골드`, b.desc, '가방 칸을 차지하지 않는다 · 입장 전 충전 불가 · 탈출 시 합산 · 사망 시 소실'];
+    return [`장비 전용 칸 · ${stackCount(item)} 골드`, b.desc, '가방 칸을 차지하지 않는다 · 입장 전 충전 불가 · 탈출 시 합산 · 사망 시 소실'];
   }
   if (b.slot === 'gold') {
     return [`금화 · ${stackCount(item)} 골드`, b.desc];
@@ -990,15 +992,16 @@ function rollRarity(state: LootCtx, floor: Rarity): Rarity {
 }
 
 export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
-  agi: 3,
-  det: 3,
-  dex: 3,
-  str: 3,
-  int: 3,
-  vit: 3,
-  wil: 3,
-  all: 2,
-  atk: 3,
+  // v9.8: 장비 하나가 올리는 스탯은 2까지 (예전 3)
+  agi: 2,
+  det: 2,
+  dex: 2,
+  str: 2,
+  int: 2,
+  vit: 2,
+  wil: 2,
+  all: 1,
+  atk: 2,
   power: 15,
   reduce: 15,
   cdr: 15,
@@ -1007,8 +1010,6 @@ export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
   crit: 15,
   debuffDur: 15,
   debuffRes: 15,
-  extract: 15,
-  potion: 15,
   counter: 15,
   killHeal: 1,
   hp: 20,
@@ -1017,6 +1018,21 @@ export const OPTION_MAX: Partial<Record<OptionKey, number>> = {
   retreat: 15,
   judge: 30,
 };
+
+/** 없앤 옵션(v9.8)은 비슷한 값의 다른 옵션으로 바꾼다: 물약 회복량 → 최대 체력 · 탈출 충전 시간 → 회피 */
+const GONE: Partial<Record<OptionKey, (v: number) => ItemOption>> = {
+  potion: (v) => ({ key: 'hp', value: 4 + Math.floor(v / 2) }),
+  extract: (v) => ({ key: 'evade', value: 1 + Math.floor(v / 6) }),
+};
+/** 저장된 옵션 목록에서 없앤 옵션을 바꾼다 (바꾼 옵션이 이미 있으면 버린다) */
+export function swapGone(list: readonly ItemOption[]): ItemOption[] {
+  const out = list.filter((o) => GONE[o.key] === undefined).map((o) => ({ ...o }));
+  for (const o of list) {
+    const to = GONE[o.key]?.(o.value);
+    if (to !== undefined && !out.some((x) => x.key === to.key)) out.push(to);
+  }
+  return out;
+}
 
 export function clampOption(o: ItemOption): ItemOption {
   const max = OPTION_MAX[o.key];
@@ -1031,9 +1047,9 @@ function optionValue(state: LootCtx, key: OptionKey, tier: number): number {
 function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
   switch (key) {
     case 'all':
-      return lootInt(state, 1, tier >= 2 ? 2 : 1);
+      return 1;
     case 'atk':
-      return lootInt(state, 1, Math.min(3, 1 + tier));
+      return lootInt(state, 1, Math.min(2, 1 + tier));
     case 'hp':
       return lootInt(state, 3 + 2 * tier, 6 + 4 * tier);
     case 'power':
@@ -1048,8 +1064,6 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'crit':
     case 'debuffDur':
     case 'debuffRes':
-    case 'extract':
-    case 'potion':
       return lootInt(state, 3 + 2 * tier, 6 + 3 * tier);
     case 'evade':
       return lootInt(state, 1, Math.min(5, 1 + Math.floor(tier / 2)));
@@ -1066,7 +1080,7 @@ function optionRoll(state: LootCtx, key: OptionKey, tier: number): number {
     case 'killHeal':
       return 1;
     default:
-      return lootInt(state, tier >= 3 ? 2 : 1, Math.min(3, 1 + tier));
+      return lootInt(state, tier >= 3 ? 2 : 1, Math.min(2, 1 + tier));
   }
 }
 
