@@ -657,6 +657,12 @@ export interface Monster {
   provoked?: boolean;
   doom?: number;
   doomHit?: number;
+  /** 추가 기술 (moves.ts, v9.9): 다시 쓸 때까지 · 주문을 외우는 동안 받은 피해 · 단단해짐 · 격노와 장막이 남은 턴 */
+  moveCd?: number;
+  chantHit?: number;
+  shell?: boolean;
+  rage?: number;
+  veil?: number;
   /** 층 목표의 적: 간수 · 표적 (goals.ts) */
   mark?: string;
   /** 순찰대: 돌아다니는 방 번호들과 지금 차례 */
@@ -861,7 +867,23 @@ export interface TurnWind {
   dark?: boolean;
   /** 파티: 노린 영웅의 칸 (이 사람이 벗어나야 회피로 친다) */
   who?: number;
+  /** 추가 기술 (moves.ts, v9.9): 이어지는 묶음 · 남기는 것 · 나를 따라 다시 떨어질 횟수와 사이 턴과 크기 · 다른 몬스터도 맞음 · 나를 따라다님 */
+  combo?: boolean;
+  leave?: 'fire' | 'web' | 'poison';
+  trail?: number;
+  gap?: number;
+  r?: number;
+  pierce?: boolean;
+  follow?: boolean;
+  /** 떨어진 자리로 옮겨 감 · 빗나가면 휘청임 · 기세를 빼앗음 · 떨어진 뒤 쓰러짐 · 외우는 주문 */
+  land?: number;
+  trip?: boolean;
+  sap?: number;
+  selfKill?: boolean;
+  chant?: Chant;
 }
+/** 몬스터가 외우는 주문: 격노 · 사냥 울음 · 장막 · 회복 · 부하 부르기 */
+export type Chant = 'rage' | 'howl' | 'veil' | 'mend' | 'call';
 
 /** 죽은 폭발형이 남긴 폭발 (left가 0이면 다음 내 행동 뒤에 터진다) */
 export interface TurnBomb {
@@ -909,6 +931,8 @@ export interface TurnZone {
   web?: boolean;
   /** 핏빛 웅덩이: 밟으면 흩어진다 */
   blood?: boolean;
+  /** 독 웅덩이 (v9.9) */
+  poison?: boolean;
   /** 만든 보스 (쓰러지면 사라진다) */
   by?: number;
   /** 이만큼 더 지나야 뜨거워진다 (미리 보여 준다) */

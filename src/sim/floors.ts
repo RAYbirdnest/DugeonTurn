@@ -21,9 +21,9 @@ const BOSS_DMG: readonly number[] = [100, 103, 119];
 
 /** 던전마다 적이 얼마나 센가 (피해 % · 체력 %, v9.8). 깊은 던전일수록 장비와 레벨이 좋아지는 만큼 크게 올린다 */
 const THEME_FOE: Readonly<Record<DungeonTheme, { dmg: number; hp: number; bossDmg: number; bossHp: number }>> = {
-  dungeon: { dmg: 255, hp: 115, bossDmg: 140, bossHp: 105 },
-  castle: { dmg: 285, hp: 122, bossDmg: 165, bossHp: 110 },
-  inferno: { dmg: 325, hp: 130, bossDmg: 190, bossHp: 115 },
+  dungeon: { dmg: 280, hp: 115, bossDmg: 140, bossHp: 105 },
+  castle: { dmg: 325, hp: 122, bossDmg: 165, bossHp: 110 },
+  inferno: { dmg: 350, hp: 130, bossDmg: 190, bossHp: 115 },
 };
 /** 이 레벨이 되면 적이 제 힘을 다 쓴다. 그 전에는 레벨 1의 100%에서 조금씩 오른다 */
 const GROWN_LEVEL = 12;
@@ -33,10 +33,10 @@ export function grownPct(state: GameState): number {
   const lv = state.hero.adv?.level ?? GROWN_LEVEL;
   return Math.max(0, Math.min(100, Math.floor(((lv - 1) * 100) / (GROWN_LEVEL - 1))));
 }
-/** 나이트메어는 몬스터 등급이 이미 높아 이만큼만 */
-const NIGHTMARE_DMG_PCT = 88;
+/** 나이트메어에서 더 붙는 피해 % (몬스터 등급의 몫과 따로) */
+const NIGHTMARE_DMG_PCT = 102;
 /** 처음 두 번의 출정에서 적이 주는 피해 % */
-const EASE_DMG_PCT = 80;
+const EASE_DMG_PCT = 72;
 /** 100%에서 full%까지 자란 만큼 */
 export const byGrowth = (state: GameState, full: number): number => 100 + Math.trunc(((full - 100) * grownPct(state)) / 100);
 

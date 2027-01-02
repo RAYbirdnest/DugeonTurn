@@ -148,6 +148,13 @@ vec4 mark(int f, vec2 w, vec2 i, vec2 p) {
   }
   if (f == 13) return vec4(110, 240, 190, edge ? 0.85 : 0.2);
   if (f == 14) return vec4(255, 176, 60, edge || (q > 0.05 && q < 0.085) ? 0.9 : 0.16);
+  if (f == 15) {
+    float an = q > 0.0 ? atan(c.y, c.x) : 0.0;
+    float r = sqrt(q) + 0.05 * sin(an * 4.0 + i.x * 2.0 + i.y * 3.0) + 0.02 * sin(an * 9.0);
+    float bub = sin(w.x * 11.0 + now / 700.0) * sin(w.y * 13.0 - now / 900.0) > 0.8 ? 70.0 : 0.0;
+    return vec4(58.0 + bub, 112.0 + bub, 22.0 + bub * 0.4, r < 0.42 ? 0.8 : r < 0.46 ? 0.5 : 0.0);
+  }
+  if (f == 16) return vec4(190, 90, 255, edge || (q > 0.1 && q < 0.13) ? 0.9 : 0.2);
   return vec4(255, 226, 150, q < 0.012 ? 0.85 : 0.0);
 }
 

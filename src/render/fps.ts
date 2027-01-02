@@ -993,7 +993,7 @@ let zbuf = new Float32Array(1);
 let flags = new Uint8Array(1);
 let marked: number[] = [];
 
-/** 바닥 표시: 1 곧 맞음 · 2 폭발 · 3 거미줄 · 4 용암 · 5 균열 · 6 안개 · 7 한 턴 뒤 · 8 걸어갈 길 · 9~11 조준 · 12 핏빛 웅덩이 · 13 안전한 칸 */
+/** 바닥 표시: 1 곧 맞음 · 2 폭발 · 3 거미줄 · 4 용암 · 5 균열 · 6 안개 · 7 한 턴 뒤 · 8 걸어갈 길 · 9~11 조준 · 12 핏빛 웅덩이 · 13 안전한 칸 · 14 밀려날 칸 · 15 독 웅덩이 · 16 따라다니는 표식 */
 function markFloor(state: GameState, path: readonly number[]): void {
   const n = state.width * state.height;
   if (flags.length !== n) {
@@ -1022,8 +1022,9 @@ function markFloor(state: GameState, path: readonly number[]): void {
     if (!aiming.cancel) for (const i of A.tiles) if (i !== h.y * state.width + h.x) put(i, A.ok ? 9 : 11);
     if (!aiming.cancel && A.ok && A.land !== undefined) put(A.land, 10);
   };
-  for (const z of t.zones) for (const i of z.tiles) put(i, z.web === true ? 3 : z.blood === true ? 12 : (z.soon ?? 0) > 0 ? 7 : z.lava ? 4 : 5);
+  for (const z of t.zones) for (const i of z.tiles) put(i, z.web === true ? 3 : z.poison === true ? 15 : z.blood === true ? 12 : (z.soon ?? 0) > 0 ? 7 : z.lava ? 4 : 5);
   for (const w of t.winds) if (w.delay === 1 || (w.ult === true && w.delay > 1)) for (const i of w.tiles) put(i, 7);
+  for (const w of t.winds) if (w.follow === true && w.delay > 0) for (const i of w.tiles) put(i, 16);
   for (const b of t.bombs) for (const i of b.tiles) put(i, 2);
   for (const w of t.winds) if (w.delay <= 0) for (const i of w.tiles) put(i, 1);
   // 그대로 맞으면 밀려날 칸 (v7.8). 빨간 칸은 덮지 않는다
@@ -1461,6 +1462,19 @@ function castRays(state: GameState, now: number, w: number, h: number): Cam | nu
             const q = (fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5);
             a = edge ? 0.9 : q > 0.05 && q < 0.085 ? 0.9 : 0.16;
             cr = 255; cg = 176; cb = 60;
+          } else if (f === 15) {
+            // 독 웅덩이
+            const ax = fx - 0.5;
+            const ay = fy - 0.5;
+            const q = Math.sqrt(ax * ax + ay * ay) + 0.05 * Math.sin(Math.atan2(ay, ax) * 4 + ix * 2 + iy * 3);
+            const bub = Math.sin(wx * 11 + now / 700) * Math.sin(wy * 13 - now / 900) > 0.8 ? 70 : 0;
+            a = q < 0.42 ? 0.8 : q < 0.46 ? 0.5 : 0;
+            cr = 58 + bub; cg = 112 + bub; cb = 22 + bub * 0.4;
+          } else if (f === 16) {
+            // 나를 따라다니는 표식
+            const q = (fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5);
+            a = edge || (q > 0.1 && q < 0.13) ? 0.9 : 0.2;
+            cr = 190; cg = 90; cb = 255;
           } else {
             const q = (fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5);
             a = q < 0.012 ? 0.85 : 0;
@@ -1811,7 +1825,10 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
     // 파티: 누구를 노리는지
     const toPal = wind.who !== undefined && wind.who !== state.me;
     label = `! ${wind.name}${toPal ? ' → 동료' : ''}${wind.delay > 0 ? ` (${wind.delay + 1}턴)` : ''}`;
-    color = toPal ? '#a8dcff' : '#ffb090';
+    if (wind.chant !== undefined) label += ' · 때려서 끊기';
+    else if (wind.follow === true && !toPal) label += ' · 나를 따라온다';
+    else if (m.shell === true) label += ' · 때려도 단단하다';
+    color = toPal ? '#a8dcff' : wind.chant !== undefined ? '#ffd24a' : '#ffb090';
     const P = toPal ? null : shovePath(state, wind);
     if (P !== null) {
       const bad = P.end === 'pit' || P.end === 'fire' || P.end === 'barrel';
@@ -1855,6 +1872,12 @@ const left = LX + bw / 2 + 70 > map.x && by < map.y + map.h;
   } else if (state.hero.classId === 'ranger' && Math.max(Math.abs(m.x - state.hero.x), Math.abs(m.y - state.hero.y)) >= FAR_SHOT && state.duel === undefined && wideShield(m, state.hero)) {
     label = '큰 방패 · 화살 피해 절반';
     color = '#9fd0ff';
+  } else if ((m.rage ?? 0) > 0) {
+    label = `격노 ${m.rage}턴 · 더 아프게 때린다`;
+    color = '#ff8a5a';
+  } else if ((m.veil ?? 0) > 0) {
+    label = `장막 ${m.veil}턴 · 피해가 덜 들어간다`;
+    color = '#b8a8e8';
   } else if (shieldUp(state, m)) {
     label = '방패 (정면 막음)';
     color = '#9fd0ff';
@@ -2357,7 +2380,7 @@ export function drawRadar(ctx: CanvasRenderingContext2D, w: number, h: number, s
       const i = y * state.width + x;
       if (state.explored[i] === 0 || state.tiles[i] === TILE_WALL) continue;
       const f = flags[i];
-      ctx.fillStyle = state.tiles[i] === TILE_CRACK ? '#8a7a5a' : state.tiles[i] === TILE_DOOR ? '#a8742a' : f === 1 ? '#ff4a30' : f === 2 ? '#ff9a30' : f === 9 ? '#4ac8f0' : f === 10 ? '#7aea90' : f === 11 ? '#6a7682' : f === 12 ? '#a01828' : f === 13 ? '#58c89a' : f === 7 ? '#8a7434' : f === 4 ? '#a84a1c' : f === 5 ? '#7a5530' : f === 6 ? '#5a2450' : f === 3 ? '#8a94a0' : GROUND_COLOR[state.ground?.[i] ?? 0] ?? '#4e4335';
+      ctx.fillStyle = state.tiles[i] === TILE_CRACK ? '#8a7a5a' : state.tiles[i] === TILE_DOOR ? '#a8742a' : f === 1 ? '#ff4a30' : f === 2 ? '#ff9a30' : f === 9 ? '#4ac8f0' : f === 10 ? '#7aea90' : f === 11 ? '#6a7682' : f === 12 ? '#a01828' : f === 15 ? '#4a7a1c' : f === 16 ? '#9a4ad0' : f === 13 ? '#58c89a' : f === 7 ? '#8a7434' : f === 4 ? '#a84a1c' : f === 5 ? '#7a5530' : f === 6 ? '#5a2450' : f === 3 ? '#8a94a0' : GROUND_COLOR[state.ground?.[i] ?? 0] ?? '#4e4335';
       ctx.fillRect(dx * u - u / 2, dy * u - u / 2, u - 1, u - 1);
     }
   }
