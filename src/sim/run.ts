@@ -1,5 +1,6 @@
 // 판마다 달라지는 것 (v5.0): 던전 변수 하나와 임무 하나. 들어가기 전에 보고 고른다.
 import type { GameState, RunInfo } from './types';
+import { deepGainPct, deepLoot, deepOf } from './deep';
 import { pct } from './util';
 
 export type MutatorId = 'none' | 'dark' | 'restless' | 'rich' | 'crumble' | 'powder' | 'champions' | 'thin';
@@ -54,8 +55,10 @@ export function contractStep(state: GameState, id: ContractId, n = 1): void {
 export function contractGold(state: GameState): number {
   const r = state.run;
   if (r === undefined || r.contract === null || state.phase !== 'escaped' || !contractMet(state)) return 0;
-  return CONTRACTS[r.contract].gold * (state.difficulty === 'nightmare' ? 2 : 1);
+  return contractPay(r.contract, state.difficulty === 'nightmare', deepOf(state));
 }
+/** 임무 보상: 나이트메어는 두 배, 깊은 악몽은 단계마다 +10% */
+export const contractPay = (id: ContractId, nightmare: boolean, deep = 0): number => pct(CONTRACTS[id].gold * (nightmare ? 2 : 1), deepGainPct(nightmare ? deep : 0));
 
 /** 화면에 보일 임무 한 줄 */
 export function contractText(state: GameState): string {
@@ -72,8 +75,8 @@ export function contractText(state: GameState): string {
 /** 층 · 변수에 따른 처치 경험치 % */
 export function runXpPct(state: GameState): number {
   // 나이트메어는 훨씬 위험한 만큼 1.5배 (v10.0)
-  return pct(pct([100, 100, 125, 150][state.floor ?? 1] ?? 100, state.run?.mutator === 'restless' ? 130 : 100), state.difficulty === 'nightmare' ? 150 : 100);
+  return pct(pct(pct([100, 100, 125, 150][state.floor ?? 1] ?? 100, state.run?.mutator === 'restless' ? 130 : 100), state.difficulty === 'nightmare' ? 150 : 100), deepGainPct(deepOf(state)));
 }
 
 /** 층 · 변수에 따른 드랍 등급 보정 (페이즈 한 단계 = 1) */
-export const lootShift = (s: { floor?: number; run?: RunInfo }): number => ((s.floor ?? 1) - 1) * 2 + (s.run?.mutator === 'crumble' ? 2 : 0);
+export const lootShift = (s: { floor?: number; run?: RunInfo; difficulty?: string }): number => ((s.floor ?? 1) - 1) * 2 + (s.run?.mutator === 'crumble' ? 2 : 0) + deepLoot(deepOf(s));

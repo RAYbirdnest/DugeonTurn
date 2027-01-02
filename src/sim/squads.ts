@@ -95,10 +95,10 @@ export const CHIEF_RANGE = 4;
 export const CHIEF_CUT_PCT = 75;
 
 /** 정예에게 특성을 준다 (일반은 열에 여덟, 나이트메어는 열에 넷). 이미 비슷한 역할이면 다른 특성으로 */
-export function rollTrait(kind: MonsterKind, mates: number, rng: Rng, nightmare = false): TraitId | undefined {
+export function rollTrait(kind: MonsterKind, mates: number, rng: Rng, nightmare = false, sure = false): TraitId | undefined {
   const roll = rng.int(0, 99);
   const k = rng.int(0, 99);
-  if (roll >= (nightmare ? TRAIT_PCT_NM : TRAIT_PCT)) return undefined;
+  if (!sure && roll >= (nightmare ? TRAIT_PCT_NM : TRAIT_PCT)) return undefined;
   const role = roleOf(kind);
   const list = (['chief', 'swift', 'spite', 'blood'] as const).filter((t) => (t !== 'chief' || mates > 1) && (t !== 'spite' || role !== 'bomber') && (t !== 'blood' || role !== 'leech') && (t !== 'swift' || (role !== 'archer' && role !== 'healer')));
   return list[k % list.length];

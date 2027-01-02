@@ -1,5 +1,6 @@
 // 몬스터와 보스의 추가 기술 (v9.9). 종류마다 하나(보스는 둘)씩, 저마다 다른 답이 있다: 한 칸 비키기 · 파고들기 · 물러나기 · 계속 움직이기 · 세게 때려 끊기 · 적에게 떠넘기기.
 // 모양은 칸 묶음의 목록이고, 목록의 차례대로 한 턴씩 떨어진다. turn.ts(차례 · 착지)와 bossStage.ts(보스 차례), combat.ts(끊기 · 장막)가 부른다.
+import { DEEP_MOVE_CD, DEEP_MOVE_PCT, deepRule } from './deep';
 import { isBlockingTile, TURN_TICKS } from './constants';
 import type { DebuffSpec, MonsterKind } from './data';
 import { createMonster } from './dungeon';
@@ -318,9 +319,9 @@ export function moveTurn(state: GameState, m: Monster, d: number, sight: boolean
   const q = MOVES[m.kind]?.[0];
   if (q === undefined || q.every !== undefined || !sight || state.training === true || (m.moveCd ?? 0) > 0 || m.echo === true) return false;
   if (d < q.from || d > q.to || windCount(state) >= maxWinds(state) || (q.when !== undefined && !q.when(state, m))) return false;
-  if (rngPercent(state) >= MOVE_CHANCE[0] + Math.trunc(((MOVE_CHANCE[1] - MOVE_CHANCE[0]) * grownPct(state)) / 100)) return false;
+  if (rngPercent(state) >= (deepRule(state, 1) ? DEEP_MOVE_PCT : 0) + MOVE_CHANCE[0] + Math.trunc(((MOVE_CHANCE[1] - MOVE_CHANCE[0]) * grownPct(state)) / 100)) return false;
   if (!castMove(state, m, q)) return false;
-  m.moveCd = q.cd;
+  m.moveCd = Math.max(2, q.cd - (deepRule(state, 1) ? DEEP_MOVE_CD : 0));
   return true;
 }
 /** 보스의 차례: 단계와 차례가 맞으면 쓴다 */

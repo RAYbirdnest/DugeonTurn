@@ -1,4 +1,5 @@
 // 층 (v5.0): 깊을수록 적이 강하고 전리품이 좋다. 탈출구는 층마다 새로 열린다.
+import { deepHpPct, deepHurt } from './deep';
 import { isRealBoss } from './boss';
 import { squadHpPct } from './heroes';
 import type { DungeonTheme } from './data';
@@ -46,7 +47,7 @@ export function floorDmgPct(state: GameState, m: Monster): number {
   if (state.floor === undefined) return 100;
   const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
   const p = isRealBoss(m) ? pct(at(BOSS_DMG, state.floor), byGrowth(state, f.bossDmg)) : pct(at(FLOOR_DMG, state.floor), byGrowth(state, f.dmg));
-  return state.run?.ease === true ? pct(p, EASE_DMG_PCT) : state.difficulty === 'nightmare' ? pct(p, NIGHTMARE_DMG_PCT) : p;
+  return state.run?.ease === true ? pct(p, EASE_DMG_PCT) : state.difficulty === 'nightmare' ? deepHurt(state, pct(p, NIGHTMARE_DMG_PCT)) : p;
 }
 
 /** 층에 맞춰 체력과 무력화 수치를 올린다 (몬스터를 놓을 때 한 번) */
@@ -54,5 +55,5 @@ export function toughen(state: GameState, m: Monster): void {
   if (state.floor === undefined) return;
   const f = THEME_FOE[state.dungeonTheme ?? 'dungeon'];
   const p = isRealBoss(m) ? pct(at(BOSS_HP, state.floor), byGrowth(state, f.bossHp)) : pct(at(FLOOR_HP, state.floor), byGrowth(state, f.hp));
-  m.hp = m.maxHp = pct(pct(m.maxHp, p), squadHpPct(state));
+  m.hp = m.maxHp = pct(pct(pct(m.maxHp, p), squadHpPct(state)), deepHpPct(state));
 }

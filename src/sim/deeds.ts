@@ -1,4 +1,5 @@
 // 한 판에서 한 일 세기 (v6.4 도감과 업적). 영웅마다 hero.deeds에 쌓이고, 판이 끝나면 records.ts가 저장 데이터로 옮긴다.
+import { LAST_FLOOR } from './ground';
 import { isActive } from './heroes';
 import type { GameState, Hero } from './types';
 
@@ -49,6 +50,8 @@ export function bossMark(state: GameState): void {
 }
 export function bossFell(state: GameState): void {
   if (!counts(state)) return;
+  // 깊은 악몽: 마지막 층의 보스를 쓰러뜨리고 탈출해야 다음 단계가 열린다 (v10.1)
+  if (state.floor === LAST_FLOOR && state.run !== undefined) state.run.throne = true;
   const check = (h: Hero): void => {
     if (h.deeds?.bossAt !== undefined && (h.deeds.hurt ?? 0) === h.deeds.bossAt) add(h, 'clean', 1);
   };

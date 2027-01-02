@@ -1,6 +1,7 @@
 // 아이템 베이스와 드랍. 등급(커먼~유니크) · 랜덤 옵션 · 칸 크기.
 // 소모품(회복 물약·손도끼)도 칸을 차지하는 아이템이고, 같은 종류끼리 3개까지 겹쳐 쌓인다.
 // 인게임 골드 주머니(goldPouch)와 던전 금화(dungeonGold)는 던전 파밍·고블린 상인 거래에 쓰인다.
+import { deepOf, deepRelic } from './deep';
 import { lootShift } from './run';
 import type { RunInfo } from './types';
 import { BAG_DIMS, CHEST_ITEM_MAX, CHEST_ITEM_MIN, CHEST_POTION_PCT, GOLD_POUCH_MAX, LUCK_MAX, MONSTER_DROP_PCT, PLATE_AGI_PENALTY, PLATE_SPEED_PENALTY_PCT } from './constants';
@@ -1317,7 +1318,7 @@ export function monsterLoot(state: GameState, m: Monster): Item[] {
     const lb = Math.floor(luckDropBonusPct(luckOf(state)));
     const br = lootInt(state, 0, 999);
     if (nm) {
-      if (br < 15) items.push(makeArtifactItem(state));
+      if (br < deepRelic(15, deepOf(state))) items.push(makeArtifactItem(state));
       else if (br < 180 + lb * 10) items.push(rollItemOf(state, EQUIP_IDS, 'unique'));
       else if (br < 450 + lb * 10) items.push(rollItemOf(state, EQUIP_IDS, 'legendary'));
       else items.push(rollItemOf(state, EQUIP_IDS, 'rare'));

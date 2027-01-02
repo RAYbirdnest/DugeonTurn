@@ -1,4 +1,5 @@
 // 지도, 페이즈 배지
+import { deepOf } from '../sim/deep';
 import { goalMarks } from '../sim/goals';
 import { G_STAIRS } from '../sim/ground';
 import { GROUND_COLOR } from './fps';
@@ -31,7 +32,8 @@ export function drawPhaseBadge(ctx: CanvasRenderingContext2D, r: Rect, fontSize:
   const label = isLastPhase(state) ? '안개가 삼키기까지' : shrinking ? '안개 축소 중' : '안개';
   const toExit = ticksToExit(state);
   const left = (ticks: number): string => (state.turn !== undefined ? `${Math.ceil(ticks / TURN_TICKS)}턴` : formatTicks(ticks, TICK_MS));
-  const str = [state.floor !== undefined ? `${state.floor}층` : '', toExit === 0 ? '탈출구 열림' : toExit > 0 ? `탈출구까지 ${left(toExit)}` : '', `${label} ${left(remain)}`].filter((x) => x !== '').join(' · ');
+  const deep = deepOf(state);
+  const str = [state.floor !== undefined ? `${deep > 0 ? `악몽 ${deep} · ` : ''}${state.floor}층` : '', toExit === 0 ? '탈출구 열림' : toExit > 0 ? `탈출구${deep > 0 ? '' : '까지'} ${left(toExit)}` : '', `${label} ${left(remain)}`].filter((x) => x !== '').join(' · ');
   const g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
   if (inFog) {
     const a = 0.72 + 0.22 * Math.sin(realMs / 130);

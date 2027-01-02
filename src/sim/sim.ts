@@ -1,3 +1,4 @@
+import { DEEP_FOG_PCT, DEEP_RULES, deepOf, deepRule } from './deep';
 import { stepRooms } from './rooms';
 import { fixJosa } from './josa';
 import { announceGoal, goalHere, placeGoal, stepGoal, takeBoon, useGoal } from './goals';
@@ -603,6 +604,8 @@ export function enterDungeon(state: GameState, difficulty: Difficulty = 'normal'
     const mu = MUTATORS[state.run.mutator];
     state.events.push({ type: 'warn', text: `${mu.name}: ${mu.desc} · ${mu.good}` });
   }
+  const deep = deepOf(state);
+  if (deep > 0) state.events.push({ type: 'warn', text: `깊은 악몽 ${deep}단계 「${DEEP_RULES[deep - 1].name}」: ${DEEP_RULES[deep - 1].desc}` });
   announceGoal(state);
   offerPact(state);
 }
@@ -642,7 +645,8 @@ function loadFloor(state: GameState, floor: number): void {
   state.currentRoom = layout.roomOf[h.y * layout.width + h.x];
   if (state.currentRoom >= 0) state.rooms[state.currentRoom].entered = true;
   const speed = pct(TURN_PHASE_PCT, state.run?.mutator === 'crumble' ? 75 : 100);
-  state.phaseLengths = (state.baseLengths ?? state.phaseLengths).map((v) => Math.max(TURN_TICKS * 10, pct(pct(v, speed), FLOOR_TIME_PCT[floor - 1])));
+  const hurry = deepRule(state, 6) ? pct(speed, DEEP_FOG_PCT) : speed;
+  state.phaseLengths = (state.baseLengths ?? state.phaseLengths).map((v) => Math.max(TURN_TICKS * 10, pct(pct(v, hurry), FLOOR_TIME_PCT[floor - 1])));
   populateDungeon(state);
   initPhases(state);
   placeTerrain(state);
